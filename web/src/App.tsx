@@ -4,7 +4,9 @@ import { ptyHub } from './api/pty.ts'
 import { boardSocketUrl, connectBoard } from './api/socket.ts'
 import type { Decision, ProjectSummary, Session } from './api/types.ts'
 import { Dashboard } from './components/Dashboard.tsx'
+import { EmptyState } from './components/EmptyState.tsx'
 import { FocusView } from './components/FocusView.tsx'
+import { Icon } from './components/Icon.tsx'
 import { NewSessionDialog } from './components/NewSessionDialog.tsx'
 import { ProjectPanel } from './components/ProjectPanel.tsx'
 import { SessionCard } from './components/SessionCard.tsx'
@@ -336,13 +338,24 @@ export default function App() {
             ) : (
               <section className="focus">
                 <button type="button" className="focus-back" onClick={() => setFocusKey(null)}>
+                  <Icon name="arrow-left" size={14} />
                   {t('focus.back')}
                 </button>
                 <p className="muted empty">{t('focus.missing')}</p>
               </section>
             )
           ) : visible.length === 0 ? (
-            <p className="muted empty">{t('board.empty')}</p>
+            <EmptyState
+              icon="inbox"
+              title={list.length === 0 ? t('board.empty.title') : t('board.emptyFiltered.title')}
+              description={list.length === 0 ? t('board.empty') : t('board.emptyFiltered')}
+              action={
+                <button type="button" className="primary with-icon" onClick={() => openNewSession()}>
+                  <Icon name="plus" size={14} />
+                  {t('board.empty.action')}
+                </button>
+              }
+            />
           ) : (
             <div className="grid">
               {visible.map((s) => (

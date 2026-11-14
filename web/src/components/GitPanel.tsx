@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api/client.ts'
 import type { GitSummary } from '../api/types.ts'
 import { useT } from '../i18n/index.ts'
+import { EmptyState } from './EmptyState.tsx'
 
 interface Props {
   projectId: string
@@ -91,7 +92,7 @@ export function GitPanel({ projectId, load = api.git }: Props) {
             {t('git.commits')}
           </h3>
           {summary.recent_commits.length === 0 ? (
-            <p className="muted">{t('git.noCommits')}</p>
+            <EmptyState icon="git-branch" title={t('git.noCommits')} compact />
           ) : (
             <ul className="git-list" aria-labelledby="git-commits">
               {summary.recent_commits.map((c) => (

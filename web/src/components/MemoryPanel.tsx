@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { api, HttpError } from '../api/client.ts'
 import type { MemoryFile, MemoryListing, MemorySave, MemorySaved } from '../api/types.ts'
 import { useT, type MessageKey } from '../i18n/index.ts'
+import { EmptyState } from './EmptyState.tsx'
+import { Icon } from './Icon.tsx'
 
 interface Props {
   projectId: string
@@ -208,12 +210,13 @@ export function MemoryPanel({ projectId, revision, load = api.memory, save = api
   return (
     <div className="memory-panel">
       {listing.files.length === 0 ? (
-        <p className="muted">{t('memory.empty')}</p>
+        <EmptyState icon="file-text" title={t('memory.empty.title')} description={t('memory.empty')} compact />
       ) : (
         <ul className="memory-files" aria-label={t('memory.files')}>
           {listing.files.map((f) => (
             <li key={f.path}>
               <button type="button" aria-current={f.path === current} onClick={() => choose(f.path)}>
+                <Icon name="file-text" size={14} className="file-icon" />
                 <code>{f.path}</code>
                 {changed.has(f.path) && <span className="memory-changed">{t('memory.changed')}</span>}
               </button>
