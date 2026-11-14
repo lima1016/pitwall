@@ -78,7 +78,11 @@ pub fn apply(session: &mut Session, event: &SessionEvent, now: DateTime<Utc>) {
             session.pending = None;
         }
         // 터미널에서 먼저 답한 경우를 포함해, 도구가 끝났으면 대기 요청은 끝난 것이다.
-        E::ToolFinished => session.pending = None,
+        // 활동 로그는 쌓지 않고 현재 작업 표시만 지운다 (DESIGN.md 4.3, 13장).
+        E::ToolFinished => {
+            session.pending = None;
+            session.current_activity = None;
+        }
         E::PermissionRequested { tool_name, summary } => {
             session.pending = Some(PendingRequest::Permission {
                 tool_name: tool_name.clone(),
@@ -211,9 +215,23 @@ mod tests {
         apply(&mut s, &SessionEvent::ToolFinished, now);
         assert_eq!(s.status, Working);
         assert_eq!(s.pending, None);
+        assert_eq!(s.current_activity, None);
 
         apply(&mut s, &SessionEvent::Stopped, now);
         assert_eq!(s.status, Idle);
+        assert_eq!(s.current_activity, None);
+    }
+
+    /// PostToolUse는 활동 로그를 쌓지 않고 현재 작업 표시만 지운다 (DESIGN.md 4.3, 13장).
+    #[test]
+    fn tool_finished_clears_current_activity() {
+        let now = Utc::now();
+        let mut s = session();
+        apply(&mut s, &ev_tool(), now);
+        assert_eq!(s.current_activity.as_deref(), Some("Bash: ls"));
+
+        apply(&mut s, &SessionEvent::ToolFinished, now);
+        assert_eq!(s.status, Working);
         assert_eq!(s.current_activity, None);
     }
 
