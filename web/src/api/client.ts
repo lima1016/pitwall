@@ -1,4 +1,10 @@
-import type { ApiError, Project, ProjectSummary, Session } from './types.ts'
+import type {
+  ApiError,
+  CreateSessionRequest,
+  Project,
+  ProjectSummary,
+  Session,
+} from './types.ts'
 
 // 토큰은 시작 URL의 `#token=...`으로 받는다. 메모리에만 두고 주소창에서는 지운다 (DESIGN.md 7장).
 let token = ''
@@ -54,4 +60,8 @@ export const api = {
   addProject: (path: string) => request<Project>('POST', '/api/projects', { path }),
   removeProject: (id: string) => request<void>('DELETE', `/api/projects/${encodeURIComponent(id)}`),
   sessions: () => request<Session[]>('GET', '/api/sessions'),
+  createSession: (body: CreateSessionRequest) => request<Session>('POST', '/api/sessions', body),
+  /** owned 세션만. `id`에는 현재 id 또는 owned tag를 쓸 수 있다 */
+  stopSession: (id: string) =>
+    request<void>('POST', `/api/sessions/${encodeURIComponent(id)}/stop`),
 }
