@@ -36,6 +36,8 @@ pub struct AppState {
     pub permission_timeout: Duration,
     /// 메모리 파일 감시. 프로젝트 등록·해제 때 감시 대상을 맞춘다. 없으면 감시하지 않는다.
     pub memory_watch: Option<Arc<MemoryWatcher>>,
+    /// Claude Code 트랜스크립트 홈 (사용량 집계, DESIGN.md 3.3). 못 찾으면 None이고 사용량은 빈 결과다.
+    pub claude_projects_dir: Option<PathBuf>,
 }
 
 impl AppState {
@@ -47,6 +49,7 @@ impl AppState {
             port,
             permission_timeout: pitwall_core::permission::WAIT_TIMEOUT,
             memory_watch: None,
+            claude_projects_dir: pitwall_core::usage::claude_projects_dir(),
         }
     }
 
@@ -84,6 +87,7 @@ pub fn router(state: AppState) -> Router {
             get(api::get_memory).put(api::put_memory),
         )
         .route("/api/projects/{id}/git", get(api::get_git))
+        .route("/api/projects/{id}/usage", get(api::get_usage))
         .route(
             "/api/sessions",
             get(api::list_sessions).post(api::create_session),
@@ -1455,6 +1459,87 @@ mod tests {
         let (s, _, body) = send(&st, get(&format!("/api/projects/{other}/git"))).await;
         assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
         assert!(parse(&body)["error"].is_string());
+    }
+
+    // ---- 사용량 (DESIGN.md 3.3, 6.1) ----
+
+    /// 가짜 트랜스크립트 홈에 `cwd`의 세션 파일 하나를 쓴다. 줄 사이에 깨진 줄을 섞는다.
+    fn write_transcript(home: &std::path::Path, cwd: &std::path::Path, id: &str, cost: f64) {
+        let dir = home.join(pitwall_core::usage::encode_cwd(cwd).unwrap());
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = json!({"type": "cost-state", "sessionId": id, "totalCostUSD": cost,
+            "modelUsage": {"opus": {"inputTokens": 10, "outputTokens": 2, "thinkingTokens": 0,
+                "cacheReadInputTokens": 5, "cacheCreationInputTokens": 7, "costUSD": cost}}});
+        let text = format!("{{\"type\":\"user\"}}\nnot json\n{state}\n");
+        std::fs::write(dir.join(format!("{id}.jsonl")), text).unwrap();
+    }
+
+    #[tokio::test]
+    async fn usage_route_requires_token_and_origin() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (_, id) = plain_project(&st, dir.path());
+        let path = format!("/api/projects/{id}/usage");
+        let (s, _, _) = send(&st, req("GET", &path).body(Body::empty()).unwrap()).await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED);
+        let r = authed("GET", &path)
+            .header(header::ORIGIN, "http://evil.example")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn usage_unknown_project_is_404() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (s, _, body) = send(&st, get("/api/projects/nope/usage")).await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "{body}");
+        assert!(parse(&body)["error"].is_string());
+    }
+
+    #[tokio::test]
+    async fn usage_sums_root_and_worktrees() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = state(dir.path());
+        let (repo, id) = repo_project(&st, dir.path());
+        let wt = pitwall_core::paths::normalize(dir.path()).join("app-feat");
+        pitwall_core::git::add_worktree(&repo, &wt, "feat").unwrap();
+        let home = dir.path().join("claude-projects");
+        write_transcript(&home, &repo, "root-session", 1.5);
+        write_transcript(&home, &wt, "wt-session", 2.5);
+        write_transcript(&home, &dir.path().join("other"), "stranger", 99.0);
+        st.claude_projects_dir = Some(home);
+
+        let (s, _, body) = send(&st, get(&format!("/api/projects/{id}/usage"))).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        let v = parse(&body);
+        assert_eq!(v["total_cost_usd"], 4.0);
+        assert_eq!(v["sessions"].as_array().unwrap().len(), 2);
+        assert_eq!(v["sessions"][0]["session_id"], "wt-session");
+        assert_eq!(v["sessions"][0]["cache_creation_tokens"], 7);
+        assert_eq!(v["by_model"][0]["model"], "opus");
+        assert_eq!(v["by_model"][0]["input_tokens"], 20);
+        assert_eq!(v["by_model"][0]["cost_usd"], 4.0);
+    }
+
+    /// 트랜스크립트가 없는 프로젝트, 홈을 못 찾은 경우는 오류가 아니라 빈 결과다.
+    #[tokio::test]
+    async fn usage_without_transcripts_is_empty_not_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = state(dir.path());
+        let (_, id) = plain_project(&st, dir.path());
+        let empty = json!({"total_cost_usd": 0.0, "by_model": [], "sessions": []});
+
+        st.claude_projects_dir = Some(dir.path().join("no-such-home"));
+        let (s, _, body) = send(&st, get(&format!("/api/projects/{id}/usage"))).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(parse(&body), empty);
+
+        st.claude_projects_dir = None;
+        let (s, _, body) = send(&st, get(&format!("/api/projects/{id}/usage"))).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(parse(&body), empty);
     }
 
     /// 끝-끝: API로 등록한 프로젝트의 CLAUDE.md를 바꾸면 WebSocket으로 memory.changed가 온다.
