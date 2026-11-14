@@ -130,7 +130,7 @@ describe('App with a token', () => {
     await renderWith(owned('tag-1234'))
     fireEvent.click(screen.getByRole('button', { name: 'app-login · tag-1234' }))
     expect(screen.getByTestId('terminal').dataset.tag).toBe('tag-1234')
-    fireEvent.click(screen.getByRole('button', { name: '← All sessions' }))
+    fireEvent.click(screen.getByRole('button', { name: 'All sessions' }))
     expect(screen.queryByTestId('terminal')).toBeNull()
   })
 
@@ -195,7 +195,7 @@ describe('App with a token', () => {
     await renderWith()
     await vi.waitFor(() => expect(useBoard.getState().projects).toHaveLength(1))
 
-    fireEvent.click(screen.getByRole('button', { name: '+ New session' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New session' }))
     fireEvent.change(screen.getByLabelText('Branch'), { target: { value: 'feat/login' } })
     fireEvent.click(screen.getByRole('button', { name: 'Start session' }))
 
