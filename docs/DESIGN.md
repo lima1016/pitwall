@@ -26,7 +26,7 @@
 - 코드 편집기, diff 리뷰, 머지, PR 생성. IDE와 GitHub가 한다.
 - Claude Code 외 다른 에이전트 CLI 지원. 범위가 넓어지면 Orca 같은 도구와 정면으로 비교된다.
 - 원격 접속, 팀 공유, 클라우드 동기화. 로컬 전용이다.
-- Claude Code의 내부 파일(`~/.claude/projects/**/*.jsonl`) 형식에 의존하는 기능. 비공식 형식이라 깨질 수 있다. 꼭 필요하면 "선택 기능"으로만 둔다.
+- Claude Code의 내부 파일(`~/.claude/projects/**/*.jsonl`) 형식에 의존하는 기능. 비공식 형식이라 깨질 수 있다. 꼭 필요하면 "선택 기능"으로만 둔다. 지금 있는 선택 기능은 사용량·비용 집계(3.3) 하나뿐이고, 상태 판단 같은 핵심 흐름은 이 파일을 읽지 않는다.
 
 ### 1.4 포지셔닝
 "IDE 옆에 띄워 두는 Claude Code 관제탑. 안전한 승인, 한 화면 응답, 프로젝트 메모리 관리."
@@ -110,6 +110,7 @@ pitwall/
 │  │  ├─ pty.rs               # owned 세션 spawn, 입출력 스트림
 │  │  ├─ memory.rs            # CLAUDE.md, .claude/ 읽기·쓰기·감시
 │  │  ├─ git.rs               # git 명령 실행, worktree 생성
+│  │  ├─ usage.rs             # 토큰 사용량·비용 집계 (선택 기능, 3.3)
 │  │  └─ events.rs            # 내부 이벤트 버스 (tokio broadcast)
 │  └─ pitwall-cli/            # 실행 파일 `pitwall`
 │     ├─ main.rs              # clap: serve(기본), init, hook, doctor
@@ -139,6 +140,21 @@ pitwall/
 | git | `git` 명령 실행 | `git2`는 쓰지 않는다. worktree 지원과 사용자 git 설정을 그대로 따르기 위해 |
 | 프론트 | React, TypeScript, Vite | 상태 관리는 가볍게 (zustand 정도) |
 | 터미널 렌더링 | xterm.js + fit addon | |
+
+### 3.3 사용량·비용 집계 (선택 기능)
+
+프로젝트별 토큰 사용량과 비용을 보여 준다. M1~M4에 없던 새 기능이고, 이번 범위는 백엔드(`pitwall-core::usage`, REST 하나)뿐이다. 화면은 다음 작업에서 한다.
+
+- 데이터 출처: Claude Code가 세션마다 남기는 트랜스크립트 `<트랜스크립트 홈>/<인코딩된 cwd>/<session_id>.jsonl`. 이 파일은 비공식 형식이라 이 기능만 "선택 기능"으로 읽는다 (1.3). 못 읽어도 다른 기능에는 영향이 없다.
+- 트랜스크립트 홈: `CLAUDE_CONFIG_DIR` 환경 변수가 있으면 그 아래 `projects/`, 없으면 `~/.claude/projects/`.
+- 폴더 이름 인코딩: 세션을 실행한 cwd 문자열에서 `:`, `\`, `/`를 전부 `-`로 바꾼다 (`C:\git\pitwall` → `C--git-pitwall`). 대소문자 같은 다른 변환은 하지 않는다.
+- 파일 한 줄씩 JSON으로 읽고 `type`이 `cost-state`인 줄만 본다. 이 줄에 Claude Code가 계산한 세션 전체 합계(`totalCostUSD`, `modelUsage.<모델>.{inputTokens, outputTokens, thinkingTokens, cacheReadInputTokens, cacheCreationInputTokens, costUSD}`)가 있다. pitwall은 가격표를 두지 않고 이 값을 그대로 쓴다.
+  - 한 파일에 `cost-state`가 여러 줄이면 `totalCostUSD`가 가장 큰 줄 하나를 쓴다 (같으면 뒤의 줄). 합계는 누적값이라 보통 마지막 줄이 가장 크다.
+  - 깨진 줄, 알 수 없는 필드, 숫자가 아닌 값은 그 줄(또는 그 필드)만 건너뛴다. `cost-state`가 없는 파일은 세션 목록에 넣지 않는다.
+  - 파일이 크므로 줄을 `cost-state` 문자열로 먼저 걸러 낸 뒤에만 JSON으로 파싱한다.
+- 프로젝트 집계: 프로젝트 루트와 그 프로젝트의 모든 git worktree(`git worktree list --porcelain`, `git::worktree_paths`)를 cwd로 보고 각 트랜스크립트 폴더를 읽어 합친다. 인코딩 결과가 같은 폴더는 한 번만 읽는다 (메인 worktree는 루트와 같은 경로다).
+- 트랜스크립트가 없는 프로젝트(새 프로젝트, 홈을 못 찾음, 폴더 없음, 권한 없음)는 오류가 아니라 빈 결과(`total_cost_usd: 0`, 빈 목록)다.
+- 안전: 읽기만 한다. 폴더 이름은 등록된 프로젝트 경로와 git이 알려 준 그 프로젝트 worktree 경로로만 만들고, 요청에서 오는 값은 프로젝트 id 하나뿐이다. 인코딩 결과에는 경로 구분자가 남지 않아 트랜스크립트 홈 바로 아래 한 단계 폴더만 가리킨다 (`.`, `..`, 빈 이름은 거부). `.jsonl` 일반 파일만 열고 심볼릭 링크는 따라가지 않는다. 프롬프트·응답 내용은 읽어도 보관하거나 로그에 남기지 않는다 (`cost-state` 줄의 숫자만 쓴다).
 
 ---
 
@@ -316,7 +332,15 @@ enum PendingRequest {
 | GET | `/api/projects/:id/memory` | `CLAUDE.md`, `CLAUDE.local.md`, `.claude/` 아래 텍스트 파일 목록과 내용 |
 | PUT | `/api/projects/:id/memory` | `{ path, content, base_hash }`. 충돌 시 409 |
 | GET | `/api/projects/:id/git` | 현재 브랜치, worktree 목록, 변경 파일 수, 최근 커밋 10개 |
+| GET | `/api/projects/:id/usage` | 프로젝트(루트 + 모든 worktree)의 토큰 사용량과 비용. 없는 프로젝트 404 |
 | POST | `/hooks/:event` | `pitwall hook` 전용 |
+
+#### 사용량 API 세부 (3.3, 13장 결정 기록)
+- `GET /api/projects/:id/usage` → `{ total_cost_usd, by_model: [{ model, input_tokens, output_tokens, thinking_tokens, cache_read_tokens, cache_creation_tokens, cost_usd }], sessions: [{ session_id, cost_usd, input_tokens, output_tokens, thinking_tokens, cache_read_tokens, cache_creation_tokens }] }`.
+  - `total_cost_usd`는 세션별 `totalCostUSD`의 합. `by_model`은 비용이 큰 순(같으면 모델 이름순), `sessions`도 비용이 큰 순(같으면 `session_id`순).
+  - `sessions`의 토큰 필드는 그 세션의 모든 모델 합계다.
+  - 트랜스크립트를 못 찾으면 오류가 아니라 `{ total_cost_usd: 0, by_model: [], sessions: [] }`와 200.
+  - 다른 `/api/*`와 같이 토큰과 Origin 검사 범위 안에 있다.
 
 #### 메모리 API 세부 (M4, 13장 결정 기록)
 - 경로 규칙은 `pitwall-core`의 `memory` 모듈 한 곳에 둔다. REST와 파일 감시가 같은 검사를 쓴다.
@@ -542,4 +566,8 @@ UI 원칙:
 | 2026-11-14 | 오른쪽 패널은 프로젝트를 골랐을 때 전체 보기에서만 보인다 | 패널은 프로젝트 단위라 "전체"나 "미분류"에는 대상이 없다. 크게 보기에서는 터미널 폭이 더 중요하다 |
 | 2026-11-14 | 사이드바 프로젝트 줄에 [▶] 바로 시작 버튼 (메인 폴더, 첫 지시 없음, 확인 창 없음) | 사용자 요청: 프로젝트를 누르면 창 없이 바로 claude를 켜고 싶다. 입력이 필요 없는 위치는 메인 폴더뿐이다. 새 worktree는 브랜치·폴더를 만드는 부수 효과가 있어 한 번 클릭으로 하지 않는다. 기존 [+] 창은 그대로 둔다 |
 | 2026-11-15 | 프로젝트 줄의 [+] [▶] [×] 세 버튼을 호버/포커스 때 나타나는 [▶] + [⋯] 메뉴로 정리 | 피드백: 줄마다 버튼 세 개가 붙어 어수선하다. 자주 쓰는 바로 시작만 남기고 드물게 쓰는 새 worktree 세션·등록 해제는 메뉴로 옮겼다. 동작과 aria-label은 그대로 |
+| 2026-11-15 | 프로젝트별 사용량·비용 집계 `GET /api/projects/:id/usage` 추가 (M1~M4 밖의 새 기능, 백엔드만). Claude Code 트랜스크립트의 `cost-state` 줄을 읽는다 | 사용자 요청: 프로젝트별·전체 토큰 비용을 보고 싶다. Claude Code가 이미 계산해 둔 합계라 가격표를 따로 두지 않는다. 1.3의 "내부 파일 형식에 의존하지 않는다"의 예외로, 이 기능 하나만 "선택 기능"으로 두고 못 읽으면 빈 결과로 처리한다. 다른 기능은 이 파일을 읽지 않는다 |
+| 2026-11-15 | `cost-state`가 여러 줄이면 `totalCostUSD`가 가장 큰 줄을 쓴다 | 누적값이라 마지막 줄과 같은 경우가 대부분이지만, 파일이 이어 붙거나 일부가 잘려도 작은 값으로 덮어쓰지 않는다 |
+| 2026-11-15 | 트랜스크립트 홈을 못 찾거나 폴더·파일이 없거나 줄이 깨져도 오류 없이 건너뛴다 | 트랜스크립트가 아직 없는 새 프로젝트가 많고, 비공식 형식이라 줄 하나가 달라졌다고 전체가 실패하면 안 된다 |
+| 2026-11-15 | 사용량 폴더 이름은 프로젝트 루트와 그 worktree 경로로만 만들고, 인코딩 결과가 `.`/`..`/빈 이름이면 읽지 않는다 | 요청이 통제하는 값이 없어 트랜스크립트 홈 밖을 읽을 길이 없다. 그래도 인코딩 함수 한 곳에서 구분자 제거와 특수 이름 거부를 같이 보장한다 |
 | 2026-11-15 | UI를 Linear 풍 다크 전용 테마로 교체 (CSS 변수, Inter/JetBrains Mono). 기능·DOM 구조는 그대로 | 피드백: 디자인이 밋밋하다. 라이트/다크 분기를 없애 토큰을 한 벌로 줄이고, 그림자 대신 반투명 테두리와 표면 밝기 단계로 입체감을 낸다. 폰트는 Google Fonts에서 불러오므로 오프라인이면 시스템 폰트로 대체된다 |
