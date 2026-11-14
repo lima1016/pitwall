@@ -47,7 +47,9 @@ pub fn transition(current: Status, event: &SessionEvent) -> Status {
         E::PermissionRequested { .. } | E::PermissionPrompt { .. } => Status::NeedsPermission,
         E::InputRequested { .. } => Status::NeedsInput,
         E::Stopped => Status::Idle,
-        E::Ended => Status::Ended,
+        E::Ended | E::ProcessExited { success: true } => Status::Ended,
+        E::ProcessExited { success: false } => Status::Failed,
+        E::StopRequested => Status::Stopped,
     }
 }
 
@@ -103,7 +105,7 @@ pub fn apply(session: &mut Session, event: &SessionEvent, now: DateTime<Utc>) {
                 message: message.clone(),
             });
         }
-        E::Stopped | E::Ended => {
+        E::Stopped | E::Ended | E::ProcessExited { .. } | E::StopRequested => {
             session.pending = None;
             session.current_activity = None;
         }
@@ -298,6 +300,63 @@ mod tests {
             !refresh_stale(&mut s, t0 + Duration::minutes(40)),
             "이미 stale"
         );
+    }
+
+    /// owned 프로세스 종료와 중지 API (DESIGN.md 2.1, 4.5).
+    #[test]
+    fn process_exit_and_stop_transitions() {
+        let exit_ok = SessionEvent::ProcessExited { success: true };
+        let exit_err = SessionEvent::ProcessExited { success: false };
+        for s in [Starting, Working, NeedsPermission, NeedsInput, Idle] {
+            assert_eq!(transition(s, &exit_ok), Ended, "{s:?}");
+            assert_eq!(transition(s, &exit_err), Failed, "{s:?}");
+            assert_eq!(
+                transition(s, &SessionEvent::StopRequested),
+                Stopped,
+                "{s:?}"
+            );
+        }
+        // 중지한 뒤 죽은 프로세스의 종료 코드가 상태를 덮어쓰지 않는다.
+        for s in [Ended, Failed, Stopped] {
+            assert_eq!(transition(s, &exit_err), s, "{s:?}");
+            assert_eq!(transition(s, &SessionEvent::StopRequested), s, "{s:?}");
+        }
+    }
+
+    #[test]
+    fn stop_clears_pending_and_activity() {
+        let now = Utc::now();
+        let mut s = session();
+        s.origin = Origin::Owned {
+            tag: uuid::Uuid::new_v4(),
+        };
+        apply(&mut s, &ev_perm(), now);
+        apply(&mut s, &SessionEvent::StopRequested, now);
+        assert_eq!(s.status, Stopped);
+        assert_eq!(s.pending, None);
+        assert_eq!(s.current_activity, None);
+    }
+
+    #[test]
+    fn owned_sessions_never_go_stale() {
+        let mut s = session();
+        s.origin = Origin::Owned {
+            tag: uuid::Uuid::new_v4(),
+        };
+        let t0 = s.updated_at;
+        assert!(!refresh_stale(&mut s, t0 + Duration::hours(5)));
+    }
+
+    #[test]
+    fn owned_origin_serializes_with_tag() {
+        let tag = uuid::Uuid::nil();
+        let v = serde_json::to_value(Origin::Owned { tag }).unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"kind": "owned", "tag": tag.to_string()})
+        );
+        let v = serde_json::to_value(Origin::Observed).unwrap();
+        assert_eq!(v, serde_json::json!({"kind": "observed"}));
     }
 
     #[test]

@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
+use uuid::Uuid;
 
 use crate::project::ProjectId;
 
@@ -21,6 +22,17 @@ pub type SessionId = String;
 pub enum Origin {
     /// 사용자가 직접 띄운 세션. hook으로만 상태를 받는다.
     Observed,
+    /// pitwall이 PTY로 띄운 세션. `tag`는 spawn 때 `PITWALL_SESSION_TAG`로 심은 값.
+    Owned { tag: Uuid },
+}
+
+impl Origin {
+    pub fn tag(&self) -> Option<Uuid> {
+        match self {
+            Origin::Observed => None,
+            Origin::Owned { tag } => Some(*tag),
+        }
+    }
 }
 
 /// 세션이 사용자에게 요청한 것.
@@ -94,4 +106,10 @@ pub enum SessionEvent {
     },
     Stopped,
     Ended,
+    /// owned 프로세스가 끝남. exit code 0이면 success.
+    ProcessExited {
+        success: bool,
+    },
+    /// 사용자가 pitwall에서 중지.
+    StopRequested,
 }
