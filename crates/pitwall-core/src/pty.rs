@@ -136,8 +136,18 @@ impl PtyManager {
         // slave를 닫아야 프로세스가 끝났을 때 reader가 EOF를 받는다.
         drop(pair.slave);
 
-        let reader = pair.master.try_clone_reader().map_err(|e| spawn_err(&e))?;
-        let writer = pair.master.take_writer().map_err(|e| spawn_err(&e))?;
+        let handles = pair
+            .master
+            .try_clone_reader()
+            .and_then(|r| Ok((r, pair.master.take_writer()?)));
+        let (reader, writer) = match handles {
+            Ok(h) => h,
+            Err(e) => {
+                // 입출력을 못 잡았으면 띄운 프로세스를 남기지 않는다.
+                let _ = child.kill();
+                return Err(spawn_err(&e));
+            }
+        };
         let (tx, _) = broadcast::channel(LIVE_CAPACITY);
         let pty = Arc::new(Pty {
             output: Mutex::new(Output {
