@@ -38,6 +38,7 @@ export default function App() {
   const [actionError, setActionError] = useState<string | null>(null)
   const [focusKey, setFocusKey] = useState<string | null>(null)
   const [stopping, setStopping] = useState<ReadonlySet<string>>(new Set())
+  const [dismissing, setDismissing] = useState<ReadonlySet<string>>(new Set())
   const [creating, setCreating] = useState(false)
   // 응답을 보내는 중인 권한 요청 id
   const [answering, setAnswering] = useState<ReadonlySet<string>>(new Set())
@@ -137,6 +138,28 @@ export default function App() {
       setActionError(t('session.stopFailed', { message: message(e) }))
     } finally {
       setStopping((prev) => {
+        const next = new Set(prev)
+        next.delete(key)
+        return next
+      })
+    }
+  }
+
+  /**
+   * 끝난 세션을 보드에서 지운다. 카드는 서버의 `session.removed`로 사라진다.
+   * owned 세션이 `/clear` 사이에 잠깐 끝난 상태로 보일 때 지우는 경합은 브라우저가 알 수 없어
+   * 서버가 보낸 상태를 그대로 믿는다 (DESIGN.md 13장).
+   */
+  const dismissSession = async (s: Session) => {
+    const key = sessionKey(s)
+    setActionError(null)
+    setDismissing((prev) => new Set(prev).add(key))
+    try {
+      await api.dismissSession(key)
+    } catch (e) {
+      setActionError(t('session.dismissFailed', { message: message(e) }))
+    } finally {
+      setDismissing((prev) => {
         const next = new Set(prev)
         next.delete(key)
         return next
@@ -295,6 +318,8 @@ export default function App() {
                     onAnswer={answerPermission}
                     answering={isAnswering(s)}
                     selected={selectedKey === sessionKey(s) && isWaiting(s)}
+                    onDismiss={dismissSession}
+                    dismissing={dismissing.has(sessionKey(s))}
                   />
                 </div>
               ))}

@@ -399,6 +399,40 @@ describe('App with a token', () => {
     expect(screen.getByText('Bash: npm install')).toBeTruthy()
   })
 
+  it('removes an ended card through the API and drops it on session.removed', async () => {
+    const fetchMock = vi.fn((_path: string, init?: RequestInit) =>
+      Promise.resolve(init?.method === 'DELETE' ? new Response(null, { status: 204 }) : jsonResponse(200, [])),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const ws = await renderWith(owned('claude-session-1', { status: 'ended' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove from board: app-login · claude-s' }))
+    await vi.waitFor(() =>
+      expect(fetchMock.mock.calls.some(([p, i]) => p === '/api/sessions/tag-1234' && i?.method === 'DELETE')).toBe(
+        true,
+      ),
+    )
+    // 카드는 서버 이벤트가 와야 사라진다.
+    expect(screen.getByRole('heading', { name: 'app-login · claude-s' })).toBeTruthy()
+    act(() => ws.emit({ type: 'session.removed', session_id: 'claude-session-1' }))
+    expect(screen.queryByRole('heading', { name: 'app-login · claude-s' })).toBeNull()
+  })
+
+  it('shows an error when removing a card fails', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_path: string, init?: RequestInit) =>
+        Promise.resolve(
+          init?.method === 'DELETE' ? jsonResponse(400, { error: 'session is still running' }) : jsonResponse(200, []),
+        ),
+      ),
+    )
+    await renderWith(session({ status: 'failed' }))
+    fireEvent.click(screen.getByRole('button', { name: /Remove from board/ }))
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'Could not remove the session: session is still running',
+    )
+  })
+
   it('does not stop when the user cancels', async () => {
     const fetchMock = vi.fn((_path: string, _init?: RequestInit) => Promise.resolve(jsonResponse(200, [])))
     vi.stubGlobal('fetch', fetchMock)

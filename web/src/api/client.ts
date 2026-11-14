@@ -99,6 +99,8 @@ export const api = {
   /** owned 세션만. `id`에는 현재 id 또는 owned tag를 쓸 수 있다 */
   stopSession: (id: string) =>
     request<void>('POST', `/api/sessions/${encodeURIComponent(id)}/stop`),
+  /** 끝난 세션을 보드에서 지운다. 204 뒤 서버가 `session.removed`를 보낸다. 살아 있으면 400 */
+  dismissSession: (id: string) => request<void>('DELETE', `/api/sessions/${encodeURIComponent(id)}`),
   /** 보드의 [허용] / [거부]. `id`에는 현재 id 또는 owned tag를 쓸 수 있다 */
   answerPermission: (id: string, body: PermissionAnswer) =>
     request<void>('POST', `/api/sessions/${encodeURIComponent(id)}/permission`, body),

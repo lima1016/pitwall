@@ -47,6 +47,8 @@ export const ko: Record<MessageKey, string> = {
   'session.stopping': '중지하는 중…',
   'session.stopConfirm': '"{name}" 세션을 중지할까요? claude 프로세스가 종료됩니다.',
   'session.stopFailed': '세션을 중지하지 못했습니다: {message}',
+  'session.dismiss': '보드에서 지우기',
+  'session.dismissFailed': '세션을 지우지 못했습니다: {message}',
   'error.dismiss': '닫기',
   'focus.back': '← 전체 보기',
   'focus.switch': '다른 세션',

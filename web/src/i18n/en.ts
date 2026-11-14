@@ -45,6 +45,8 @@ export const en = {
   'session.stopping': 'Stopping…',
   'session.stopConfirm': 'Stop "{name}"? Its claude process will be terminated.',
   'session.stopFailed': 'Could not stop the session: {message}',
+  'session.dismiss': 'Remove from board',
+  'session.dismissFailed': 'Could not remove the session: {message}',
   'error.dismiss': 'Dismiss',
   'focus.back': '← All sessions',
   'focus.switch': 'Other sessions',

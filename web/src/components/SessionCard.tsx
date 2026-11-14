@@ -1,6 +1,6 @@
 import type { Decision, Session } from '../api/types.ts'
 import { useT } from '../i18n/index.ts'
-import { answerableRequestId, canStop, isOwned, isWaiting, sessionName } from '../session.ts'
+import { answerableRequestId, canStop, isFinished, isOwned, isWaiting, sessionName } from '../session.ts'
 import { PermissionActions } from './PermissionActions.tsx'
 import { StatusBadge } from './StatusBadge.tsx'
 
@@ -19,6 +19,9 @@ interface Props {
   answering?: boolean
   /** 키보드로 고른 대기 세션 */
   selected?: boolean
+  /** 끝난 세션을 보드에서 지운다. 끝난 상태일 때만 버튼이 보인다 */
+  onDismiss?: (s: Session) => void
+  dismissing?: boolean
 }
 
 export function SessionCard({
@@ -31,6 +34,8 @@ export function SessionCard({
   onAnswer,
   answering,
   selected,
+  onDismiss,
+  dismissing,
 }: Props) {
   const t = useT()
   const waiting = isWaiting(s)
@@ -55,6 +60,19 @@ export function SessionCard({
           )}
         </h3>
         <StatusBadge status={s.status} />
+        {/* 서버가 끝난 상태로 보낸 카드에만. 상태 판단은 서버를 따른다 (DESIGN.md 13장) */}
+        {onDismiss && isFinished(s) && (
+          <button
+            type="button"
+            className="card-dismiss"
+            title={t('session.dismiss')}
+            aria-label={`${t('session.dismiss')}: ${sessionName(s)}`}
+            disabled={dismissing}
+            onClick={() => onDismiss(s)}
+          >
+            ×
+          </button>
+        )}
       </header>
       <p className="card-meta">
         <span>{projectName ?? t('projects.unclassified')}</span>

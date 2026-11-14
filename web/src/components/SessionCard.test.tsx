@@ -162,4 +162,27 @@ describe('SessionCard', () => {
     expect(screen.getByText('입력 대기')).toBeTruthy()
     expect(screen.getByText('IDE 터미널에서 답하세요.')).toBeTruthy()
   })
+
+  it('offers a dismiss button only for ended, failed or stopped sessions', () => {
+    const onDismiss = vi.fn()
+    const live: Status[] = ['starting', 'working', 'needs_permission', 'needs_input', 'idle']
+    for (const status of live) {
+      render(<SessionCard session={session({ status })} projectName="app" onDismiss={onDismiss} />)
+      expect(screen.queryByRole('button', { name: /Remove from board/ }), status).toBeNull()
+      cleanup()
+    }
+    for (const status of ['ended', 'failed', 'stopped'] as Status[]) {
+      const s = session({ status })
+      render(<SessionCard session={s} projectName="app" onDismiss={onDismiss} />)
+      fireEvent.click(screen.getByRole('button', { name: 'Remove from board: app · abcdef12' }))
+      expect(onDismiss).toHaveBeenLastCalledWith(s)
+      cleanup()
+    }
+    expect(onDismiss).toHaveBeenCalledTimes(3)
+  })
+
+  it('disables the dismiss button while removing', () => {
+    render(<SessionCard session={session({ status: 'ended' })} projectName="app" onDismiss={vi.fn()} dismissing />)
+    expect((screen.getByRole('button', { name: /Remove from board/ }) as HTMLButtonElement).disabled).toBe(true)
+  })
 })

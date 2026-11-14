@@ -291,6 +291,17 @@ code {
   gap: 8px;
   align-items: center;
 }
+.card-dismiss {
+  border: 0;
+  background: none;
+  color: var(--muted);
+  padding: 0 4px;
+  font-size: 16px;
+  line-height: 1;
+}
+.card-dismiss:hover:not(:disabled) {
+  color: var(--fg);
+}
 .card-title {
   margin: 0;
   font-size: 14px;
