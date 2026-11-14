@@ -1,17 +1,29 @@
 //! `pitwall hook <event>`: Claude Code가 실행하는 명령.
 //! stdin의 hook JSON을 서버로 보낸다. 어떤 경우에도 Claude Code를 막지 않는다:
 //! 서버가 꺼져 있거나, 응답이 없거나, 오류가 나도 아무것도 출력하지 않고 exit 0.
+//!
+//! `PermissionRequest`만 서버의 응답을 기다린다 (DESIGN.md 4.4). 사용자가 보드에서 답했으면
+//! 서버가 돌려준 결정 JSON을 그대로 stdout에 쓴다. 그 밖의 모든 경우(타임아웃, 204, 오류,
+//! 이상한 본문)에는 아무것도 쓰지 않는다. 결정 없음 = Claude Code가 터미널에서 묻는다.
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::time::Duration;
+
+use pitwall_core::permission::WAIT_TIMEOUT;
 
 use crate::runtime::{self, Runtime};
 use crate::server::TAG_HEADER;
 
 /// 일반 이벤트 전송 타임아웃. SessionEnd hook 전체 예산(1.5초)보다 짧다.
 const SEND_TIMEOUT: Duration = Duration::from_secs(1);
+/// `PermissionRequest` 전송 타임아웃: 서버 대기 시간 + 여유. 서버의 204나 마지막 순간의
+/// 결정이 도착할 수 있게 한다 (DESIGN.md 13장).
+const PERMISSION_SEND_TIMEOUT: Duration = WAIT_TIMEOUT.saturating_add(Duration::from_secs(5));
+const PERMISSION_EVENT: &str = "PermissionRequest";
 /// stdin 최대 크기. 이보다 큰 입력은 잘라내지 않고 보내지 않는다.
 const MAX_INPUT: u64 = 4 * 1024 * 1024;
+/// 서버 응답 본문 최대 크기. 결정 JSON은 작다.
+const MAX_OUTPUT: u64 = 64 * 1024;
 
 pub fn run(event: &str) {
     let mut body = Vec::new();
@@ -28,7 +40,23 @@ pub fn run(event: &str) {
     };
     // pitwall이 띄운 claude면 spawn 때 심은 tag를 물려받는다 (DESIGN.md 4.5).
     let tag = tag_from(std::env::var(pitwall_core::pty::SESSION_TAG_ENV).ok());
-    let _ = send(&rt, event, &body, tag.as_deref());
+    let mut stdout = std::io::stdout().lock();
+    let _ = deliver(
+        &rt,
+        event,
+        &body,
+        tag.as_deref(),
+        timeout_for(event),
+        &mut stdout,
+    );
+}
+
+fn timeout_for(event: &str) -> Duration {
+    if event == PERMISSION_EVENT {
+        PERMISSION_SEND_TIMEOUT
+    } else {
+        SEND_TIMEOUT
+    }
 }
 
 /// 환경 변수 값을 헤더로 보낼 수 있는 tag로. 검증(uuid)은 서버가 한다.
@@ -38,9 +66,54 @@ fn tag_from(value: Option<String>) -> Option<String> {
     ok.then_some(v)
 }
 
-fn send(rt: &Runtime, event: &str, body: &[u8], tag: Option<&str>) -> Result<(), ureq::Error> {
+/// 이벤트를 보내고, `PermissionRequest`면 서버가 돌려준 결정을 `out`에 쓴다.
+pub(crate) fn deliver(
+    rt: &Runtime,
+    event: &str,
+    body: &[u8],
+    tag: Option<&str>,
+    timeout: Duration,
+    out: &mut impl Write,
+) -> Result<(), ureq::Error> {
+    let mut resp = send(rt, event, body, tag, timeout)?;
+    if event != PERMISSION_EVENT {
+        return Ok(());
+    }
+    let status = resp.status().as_u16();
+    let text = resp
+        .body_mut()
+        .with_config()
+        .limit(MAX_OUTPUT)
+        .read_to_string()?;
+    if let Some(decision) = decision_output(status, &text) {
+        out.write_all(decision.as_bytes())?;
+        out.flush()?;
+    }
+    Ok(())
+}
+
+/// 서버 응답 중 Claude Code에 그대로 넘길 결정. 200이고 올바른 PermissionRequest 결정일 때만.
+fn decision_output(status: u16, body: &str) -> Option<&str> {
+    if status != 200 {
+        return None;
+    }
+    let v: serde_json::Value = serde_json::from_str(body).ok()?;
+    let out = v.get("hookSpecificOutput")?;
+    let behavior = out.get("decision")?.get("behavior")?.as_str()?;
+    let ok = out.get("hookEventName")?.as_str()? == PERMISSION_EVENT
+        && matches!(behavior, "allow" | "deny");
+    ok.then_some(body)
+}
+
+fn send(
+    rt: &Runtime,
+    event: &str,
+    body: &[u8],
+    tag: Option<&str>,
+    timeout: Duration,
+) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(SEND_TIMEOUT))
+        .timeout_global(Some(timeout))
         .http_status_as_error(false)
         .build()
         .into();
@@ -51,17 +124,18 @@ fn send(rt: &Runtime, event: &str, body: &[u8], tag: Option<&str>) -> Result<(),
     if let Some(tag) = tag {
         req = req.header(TAG_HEADER, tag);
     }
-    req.send(body)?;
-    Ok(())
+    req.send(body)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// 요청 하나를 받아 원문을 돌려주는 가짜 서버.
-    fn capture_one_request() -> (u16, std::thread::JoinHandle<String>) {
-        use std::io::Write;
+    const ALLOW: &str = r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}"#;
+    const DENY: &str = r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"no"}}}"#;
+
+    /// 요청 하나를 받아 `response`로 답하고 요청 원문을 돌려주는 가짜 서버.
+    fn serve_one(response: String) -> (u16, std::thread::JoinHandle<String>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let handle = std::thread::spawn(move || {
@@ -77,10 +151,21 @@ mod tests {
                 }
                 buf.extend_from_slice(&chunk[..n]);
             }
-            let _ = sock.write_all(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n");
+            let _ = sock.write_all(response.as_bytes());
             String::from_utf8_lossy(&buf).into_owned()
         });
         (port, handle)
+    }
+
+    fn no_content() -> String {
+        "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n".into()
+    }
+
+    fn ok_json(body: &str) -> String {
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
     }
 
     fn rt(port: u16) -> Runtime {
@@ -91,10 +176,26 @@ mod tests {
         }
     }
 
+    /// 가짜 서버에 `event`를 보내고 stdout에 쓴 내용을 돌려준다.
+    fn deliver_to(response: String, event: &str) -> String {
+        let (port, server) = serve_one(response);
+        let mut out = Vec::new();
+        deliver(&rt(port), event, b"{}", None, timeout_for(event), &mut out).unwrap();
+        server.join().unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
     #[test]
     fn session_tag_is_sent_as_header() {
-        let (port, server) = capture_one_request();
-        send(&rt(port), "SessionStart", b"{}", Some("abc-123")).unwrap();
+        let (port, server) = serve_one(no_content());
+        send(
+            &rt(port),
+            "SessionStart",
+            b"{}",
+            Some("abc-123"),
+            SEND_TIMEOUT,
+        )
+        .unwrap();
         let req = server.join().unwrap().to_ascii_lowercase();
         assert!(req.starts_with("post /hooks/sessionstart "), "{req}");
         assert!(req.contains("x-pitwall-session-tag: abc-123\r\n"), "{req}");
@@ -103,8 +204,8 @@ mod tests {
 
     #[test]
     fn no_tag_means_no_header() {
-        let (port, server) = capture_one_request();
-        send(&rt(port), "Stop", b"{}", None).unwrap();
+        let (port, server) = serve_one(no_content());
+        send(&rt(port), "Stop", b"{}", None, SEND_TIMEOUT).unwrap();
         let req = server.join().unwrap().to_ascii_lowercase();
         assert!(!req.contains("x-pitwall-session-tag"), "{req}");
     }
@@ -131,7 +232,91 @@ mod tests {
             .unwrap()
             .port();
         let start = std::time::Instant::now();
-        assert!(send(&rt(port), "Stop", b"{}", None).is_err());
+        let mut out = Vec::new();
+        assert!(
+            deliver(
+                &rt(port),
+                PERMISSION_EVENT,
+                b"{}",
+                None,
+                timeout_for(PERMISSION_EVENT),
+                &mut out
+            )
+            .is_err()
+        );
+        assert!(out.is_empty());
         assert!(start.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn only_permission_request_waits_longer_than_the_server() {
+        assert_eq!(timeout_for("Stop"), Duration::from_secs(1));
+        assert_eq!(timeout_for("SessionEnd"), Duration::from_secs(1));
+        assert_eq!(timeout_for("PreToolUse"), Duration::from_secs(1));
+        assert_eq!(timeout_for(PERMISSION_EVENT), Duration::from_secs(55));
+        assert!(timeout_for(PERMISSION_EVENT) > WAIT_TIMEOUT);
+        // Claude Code command hook 기본 타임아웃(600초)보다 짧다.
+        assert!(timeout_for(PERMISSION_EVENT) < Duration::from_secs(600));
+    }
+
+    #[test]
+    fn board_decision_is_written_to_stdout_verbatim() {
+        assert_eq!(deliver_to(ok_json(ALLOW), PERMISSION_EVENT), ALLOW);
+        assert_eq!(deliver_to(ok_json(DENY), PERMISSION_EVENT), DENY);
+    }
+
+    /// 가장 중요한 보안 규칙: 서버가 결정을 주지 않으면(204) 아무것도 쓰지 않는다.
+    #[test]
+    fn no_decision_means_no_output() {
+        assert_eq!(deliver_to(no_content(), PERMISSION_EVENT), "");
+    }
+
+    #[test]
+    fn unexpected_responses_produce_no_output() {
+        for body in [
+            "",
+            "not json",
+            "{}",
+            r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","decision":{"behavior":"allow"}}}"#,
+            r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"ask"}}}"#,
+        ] {
+            assert_eq!(deliver_to(ok_json(body), PERMISSION_EVENT), "", "{body}");
+        }
+        // 200이 아니면 본문이 결정처럼 보여도 쓰지 않는다.
+        let resp = format!(
+            "HTTP/1.1 500 Internal Server Error\r\nContent-Length: {}\r\n\r\n{ALLOW}",
+            ALLOW.len()
+        );
+        assert_eq!(deliver_to(resp, PERMISSION_EVENT), "");
+    }
+
+    #[test]
+    fn other_events_never_write_to_stdout() {
+        assert_eq!(deliver_to(ok_json(ALLOW), "PreToolUse"), "");
+        assert_eq!(deliver_to(ok_json(ALLOW), "Stop"), "");
+    }
+
+    /// 서버가 답하지 않으면 타임아웃 뒤 아무것도 쓰지 않는다.
+    #[test]
+    fn silent_server_times_out_without_output() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let hold = std::thread::spawn(move || {
+            let (sock, _) = listener.accept().unwrap();
+            std::thread::sleep(Duration::from_secs(2));
+            drop(sock);
+        });
+        let mut out = Vec::new();
+        let r = deliver(
+            &rt(port),
+            PERMISSION_EVENT,
+            b"{}",
+            None,
+            Duration::from_millis(200),
+            &mut out,
+        );
+        assert!(r.is_err());
+        assert!(out.is_empty());
+        hold.join().unwrap();
     }
 }

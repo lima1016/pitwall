@@ -1057,5 +1057,68 @@ mod tests {
         assert_eq!(hook.await.unwrap().0, StatusCode::OK);
     }
 
+    /// 끝-끝: 실제 서버 + 실제 `pitwall hook` 전송 코드. `run`과 같은 경로로 stdout을 만든다.
+    async fn hook_stdout(port: u16, session: &str, cwd: &std::path::Path) -> String {
+        let rt = crate::runtime::Runtime {
+            port,
+            token: TOKEN.into(),
+            pid: 0,
+        };
+        let body = json!({"session_id": session, "cwd": cwd, "tool_name": "Bash",
+            "tool_input": {"command": "rm -rf node_modules"}})
+        .to_string();
+        tokio::task::spawn_blocking(move || {
+            let mut out = Vec::new();
+            let _ = crate::hook::deliver(
+                &rt,
+                "PermissionRequest",
+                body.as_bytes(),
+                None,
+                Duration::from_secs(10),
+                &mut out,
+            );
+            String::from_utf8(out).unwrap()
+        })
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn end_to_end_hook_prints_board_decision() {
+        let dir = tempfile::tempdir().unwrap();
+        let (st, port) = serve_on_random_port(dir.path()).await;
+        let hook = tokio::spawn({
+            let cwd = dir.path().to_owned();
+            async move { hook_stdout(port, "s1", &cwd).await }
+        });
+        let mut local = st.clone();
+        local.port = 7311;
+        let id = pending_request_id(&local, "s1").await;
+        let (s, _, _) = send(
+            &local,
+            answer("s1", json!({"request_id": id, "decision": "allow"})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NO_CONTENT);
+        assert_eq!(
+            parse(&hook.await.unwrap()),
+            json!({"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}})
+        );
+    }
+
+    /// 끝-끝: 아무도 답하지 않으면 hook은 stdout에 아무것도 쓰지 않는다.
+    #[tokio::test]
+    async fn end_to_end_timeout_prints_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let listener = tokio::net::TcpListener::bind(bind_addr(0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut st = state(dir.path());
+        st.port = port;
+        st.permission_timeout = Duration::from_millis(100);
+        let app = router(st);
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        assert_eq!(hook_stdout(port, "s1", dir.path()).await, "");
+    }
+
     use serde_json::json;
 }
