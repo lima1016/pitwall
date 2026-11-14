@@ -21,6 +21,7 @@ export const en = {
   'waiting.title': 'Waiting for you',
   'waiting.empty': 'Nobody is waiting for you.',
   'board.empty': 'No sessions yet. Start claude in any terminal after running pitwall init.',
+  'board.loadFailed': 'Could not load sessions: {message}',
   'status.starting': 'Starting',
   'status.working': 'Working',
   'status.needs_permission': 'Needs permission',

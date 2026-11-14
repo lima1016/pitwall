@@ -23,6 +23,7 @@ export const ko: Record<MessageKey, string> = {
   'waiting.title': '나를 기다리는 세션',
   'waiting.empty': '기다리는 세션이 없습니다.',
   'board.empty': '아직 세션이 없습니다. pitwall init 후 아무 터미널에서 claude를 실행하세요.',
+  'board.loadFailed': '세션 목록을 불러오지 못했습니다: {message}',
   'status.starting': '시작',
   'status.working': '작업 중',
   'status.needs_permission': '권한 요청',

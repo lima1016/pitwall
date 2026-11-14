@@ -5,7 +5,7 @@ import type { ProjectSummary } from './api/types.ts'
 import { SessionCard } from './components/SessionCard.tsx'
 import { Sidebar } from './components/Sidebar.tsx'
 import { TopBar } from './components/TopBar.tsx'
-import { useLang, useT } from './i18n/index.ts'
+import { translate, useLang, useT } from './i18n/index.ts'
 import { sortSessions, useBoard } from './store.ts'
 
 export default function App() {
@@ -31,7 +31,10 @@ export default function App() {
   useEffect(() => {
     if (!token) return
     api.projects().then(setProjects, (e: unknown) => setError(String(e)))
-    api.sessions().then(setSessions, () => {})
+    api.sessions().then(setSessions, (e: unknown) => {
+      const message = e instanceof Error ? e.message : String(e)
+      setError(translate(useLang.getState().lang, 'board.loadFailed', { message }))
+    })
     return connectBoard({
       url: boardSocketUrl(),
       token,
