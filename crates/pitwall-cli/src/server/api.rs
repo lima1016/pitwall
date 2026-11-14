@@ -7,8 +7,10 @@ use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use pitwall_core::git;
 use pitwall_core::hooks::{HookKind, HookPayload};
 use pitwall_core::launch::{LaunchError, LaunchRequest};
+use pitwall_core::memory::{self, MemoryError};
 use pitwall_core::permission::Decision;
 use pitwall_core::project::AddProjectError;
 use pitwall_core::session::registry::{BoardError, RespondError, StopError};
@@ -50,8 +52,16 @@ pub struct AddProject {
 }
 
 pub async fn add_project(State(st): State<AppState>, Json(body): Json<AddProject>) -> Response {
-    let board = st.board.clone();
-    match blocking(move || board.add_project(&body.path)).await {
+    let s = st.clone();
+    let result = blocking(move || {
+        let r = s.board.add_project(&body.path);
+        if r.is_ok() {
+            s.sync_memory_watch();
+        }
+        r
+    })
+    .await;
+    match result {
         Some(Ok(project)) => (StatusCode::CREATED, Json(project)).into_response(),
         Some(Err(e)) => board_error(e),
         None => internal(),
@@ -59,11 +69,97 @@ pub async fn add_project(State(st): State<AppState>, Json(body): Json<AddProject
 }
 
 pub async fn remove_project(State(st): State<AppState>, Path(id): Path<String>) -> Response {
-    let board = st.board.clone();
-    match blocking(move || board.remove_project(&id)).await {
+    let s = st.clone();
+    let result = blocking(move || {
+        let r = s.board.remove_project(&id);
+        if matches!(r, Ok(true)) {
+            s.sync_memory_watch();
+        }
+        r
+    })
+    .await;
+    match result {
         Some(Ok(true)) => StatusCode::NO_CONTENT.into_response(),
         Some(Ok(false)) => error(StatusCode::NOT_FOUND, "project not found"),
         Some(Err(e)) => board_error(e),
+        None => internal(),
+    }
+}
+
+fn project_not_found() -> Response {
+    error(StatusCode::NOT_FOUND, "project not found")
+}
+
+fn memory_error(e: MemoryError) -> Response {
+    match e {
+        MemoryError::Conflict { ref current_hash } => (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": e.to_string(), "current_hash": current_hash })),
+        )
+            .into_response(),
+        MemoryError::Path(_)
+        | MemoryError::NotText(_)
+        | MemoryError::TooLarge
+        | MemoryError::MissingParent => error(StatusCode::BAD_REQUEST, e),
+        MemoryError::Io(_) => error(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+/// 메모리 파일 목록과 내용 (DESIGN.md 6.1). 내용은 로그에 남기지 않는다.
+pub async fn get_memory(State(st): State<AppState>, Path(id): Path<String>) -> Response {
+    let Some(project) = st.board.project(&id) else {
+        return project_not_found();
+    };
+    match blocking(move || memory::list(&project.path)).await {
+        Some(Ok(listing)) => Json(listing).into_response(),
+        Some(Err(e)) => memory_error(e),
+        None => internal(),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct PutMemory {
+    path: String,
+    content: String,
+    /// 읽었을 때의 해시. null이면 새 파일 만들기.
+    base_hash: Option<String>,
+}
+
+/// 메모리 파일 저장. 해시가 다르면 409, 허용 안 된 경로 400, 없는 프로젝트 404.
+pub async fn put_memory(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<PutMemory>,
+) -> Response {
+    let Some(project) = st.board.project(&id) else {
+        return project_not_found();
+    };
+    let PutMemory {
+        path,
+        content,
+        base_hash,
+    } = body;
+    let rel = path.clone();
+    let result =
+        blocking(move || memory::write(&project.path, &rel, &content, base_hash.as_deref())).await;
+    match result {
+        Some(Ok(hash)) => {
+            tracing::info!(project = %id, path = %path, "memory file saved");
+            Json(json!({ "path": path, "hash": hash })).into_response()
+        }
+        Some(Err(e)) => memory_error(e),
+        None => internal(),
+    }
+}
+
+/// git 패널 요약. git 저장소가 아니거나 git이 실패하면 422 (git 메시지 그대로).
+pub async fn get_git(State(st): State<AppState>, Path(id): Path<String>) -> Response {
+    let Some(project) = st.board.project(&id) else {
+        return project_not_found();
+    };
+    match blocking(move || git::summary(&project.path)).await {
+        Some(Ok(summary)) => Json(summary).into_response(),
+        Some(Err(e)) => error(StatusCode::UNPROCESSABLE_ENTITY, e),
         None => internal(),
     }
 }

@@ -13,6 +13,7 @@ use axum::Router;
 use axum::middleware;
 use axum::routing::{delete, get, post};
 use pitwall_core::launch::Launcher;
+use pitwall_core::memory::watch::MemoryWatcher;
 use pitwall_core::session::registry::Board;
 
 use crate::embed;
@@ -33,6 +34,8 @@ pub struct AppState {
     pub port: u16,
     /// 권한 요청에 대한 사용자 응답을 기다리는 최대 시간. 테스트에서만 줄인다.
     pub permission_timeout: Duration,
+    /// 메모리 파일 감시. 프로젝트 등록·해제 때 감시 대상을 맞춘다. 없으면 감시하지 않는다.
+    pub memory_watch: Option<Arc<MemoryWatcher>>,
 }
 
 impl AppState {
@@ -43,6 +46,23 @@ impl AppState {
             token,
             port,
             permission_timeout: pitwall_core::permission::WAIT_TIMEOUT,
+            memory_watch: None,
+        }
+    }
+
+    /// 감시 대상을 등록된 프로젝트에 맞춘다. 블로킹이다 (감시 등록이 파일 시스템을 본다).
+    pub fn sync_memory_watch(&self) {
+        let Some(watch) = &self.memory_watch else {
+            return;
+        };
+        let projects: Vec<_> = self
+            .board
+            .projects()
+            .into_iter()
+            .map(|s| s.project)
+            .collect();
+        for (project, e) in watch.sync(&projects) {
+            tracing::warn!(%project, "cannot watch memory files: {e}");
         }
     }
 }
@@ -59,6 +79,11 @@ pub fn router(state: AppState) -> Router {
             get(api::list_projects).post(api::add_project),
         )
         .route("/api/projects/{id}", delete(api::remove_project))
+        .route(
+            "/api/projects/{id}/memory",
+            get(api::get_memory).put(api::put_memory),
+        )
+        .route("/api/projects/{id}/git", get(api::get_git))
         .route(
             "/api/sessions",
             get(api::list_sessions).post(api::create_session),
@@ -109,7 +134,16 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
     }
 
     let launcher = Launcher::new(board.clone());
-    let state = AppState::new(board, launcher, token, port);
+    let mut state = AppState::new(board.clone(), launcher, token, port);
+    // 감시를 못 붙여도 서버는 뜬다. 패널은 새로 고침으로 볼 수 있다.
+    match MemoryWatcher::new(board.events()) {
+        Ok(watch) => {
+            state.memory_watch = Some(Arc::new(watch));
+            let st = state.clone();
+            tokio::task::spawn_blocking(move || st.sync_memory_watch()).await?;
+        }
+        Err(e) => tracing::warn!("memory file watching is disabled: {e}"),
+    }
     let result = axum::serve(listener, router(state))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
@@ -1118,6 +1152,277 @@ mod tests {
         let app = router(st);
         tokio::spawn(async move { axum::serve(listener, app).await });
         assert_eq!(hook_stdout(port, "s1", dir.path()).await, "");
+    }
+
+    // ---- 메모리와 git 패널 (DESIGN.md 6.1, M4) ----
+
+    /// `<dir>/app` 폴더를 프로젝트로 등록한다 (git 저장소 아님).
+    fn plain_project(st: &AppState, dir: &std::path::Path) -> (std::path::PathBuf, String) {
+        let root = pitwall_core::paths::normalize(dir).join("app");
+        std::fs::create_dir_all(root.join(".claude")).unwrap();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src").join("main.rs"), "fn main() {}").unwrap();
+        let id = st.board.add_project(&root).unwrap().id;
+        (root, id)
+    }
+
+    fn put_memory(project: &str, body: serde_json::Value) -> Request<Body> {
+        authed("PUT", &format!("/api/projects/{project}/memory"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(json_body(body))
+            .unwrap()
+    }
+
+    fn get(path: &str) -> Request<Body> {
+        authed("GET", path).body(Body::empty()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn memory_and_git_routes_require_token_and_origin() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (_, id) = plain_project(&st, dir.path());
+        for (method, path) in [
+            ("GET", format!("/api/projects/{id}/memory")),
+            ("PUT", format!("/api/projects/{id}/memory")),
+            ("GET", format!("/api/projects/{id}/git")),
+        ] {
+            let r = req(method, &path)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(json_body(
+                    json!({"path": "CLAUDE.md", "content": "x", "base_hash": null}),
+                ))
+                .unwrap();
+            assert_eq!(send(&st, r).await.0, StatusCode::UNAUTHORIZED, "{path}");
+            let r = authed(method, &path)
+                .header(header::ORIGIN, "http://evil.example")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(json_body(
+                    json!({"path": "CLAUDE.md", "content": "x", "base_hash": null}),
+                ))
+                .unwrap();
+            assert_eq!(send(&st, r).await.0, StatusCode::FORBIDDEN, "{path}");
+        }
+        assert!(
+            !pitwall_core::paths::normalize(dir.path())
+                .join("app")
+                .join("CLAUDE.md")
+                .exists()
+        );
+    }
+
+    #[tokio::test]
+    async fn memory_list_and_save_with_conflict_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (root, id) = plain_project(&st, dir.path());
+        std::fs::write(root.join("CLAUDE.md"), "# v1\n").unwrap();
+        std::fs::write(root.join(".claude").join("settings.json"), "{}").unwrap();
+        std::fs::write(root.join(".claude").join("blob.bin"), [0u8, 1]).unwrap();
+
+        let (s, _, body) = send(&st, get(&format!("/api/projects/{id}/memory"))).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        let v = parse(&body);
+        assert_eq!(v["files"][0]["path"], "CLAUDE.md");
+        assert_eq!(v["files"][0]["content"], "# v1\n");
+        assert_eq!(v["files"][1]["path"], ".claude/settings.json");
+        assert_eq!(v["files"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            v["skipped"],
+            json!([{"path": ".claude/blob.bin", "reason": "binary"}])
+        );
+        let h1 = v["files"][0]["hash"].as_str().unwrap().to_owned();
+
+        // 저장 → 파일에 반영, 새 해시
+        let (s, _, body) = send(
+            &st,
+            put_memory(
+                &id,
+                json!({"path": "CLAUDE.md", "content": "# v2\n", "base_hash": h1}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        let h2 = parse(&body)["hash"].as_str().unwrap().to_owned();
+        assert_ne!(h1, h2);
+        assert_eq!(parse(&body)["path"], "CLAUDE.md");
+        assert_eq!(
+            std::fs::read_to_string(root.join("CLAUDE.md")).unwrap(),
+            "# v2\n"
+        );
+
+        // 옛 해시로 다시 저장 → 409, 현재 해시를 알려 주고 파일은 그대로
+        let (s, _, body) = send(
+            &st,
+            put_memory(
+                &id,
+                json!({"path": "CLAUDE.md", "content": "# stale\n", "base_hash": h1}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CONFLICT, "{body}");
+        assert_eq!(parse(&body)["current_hash"], h2.as_str());
+        assert_eq!(
+            std::fs::read_to_string(root.join("CLAUDE.md")).unwrap(),
+            "# v2\n"
+        );
+
+        // 새 파일 만들기
+        let (s, _, body) = send(
+            &st,
+            put_memory(
+                &id,
+                json!({"path": "CLAUDE.local.md", "content": "local", "base_hash": null}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(
+            std::fs::read_to_string(root.join("CLAUDE.local.md")).unwrap(),
+            "local"
+        );
+    }
+
+    #[tokio::test]
+    async fn memory_rejects_paths_outside_allowed_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (root, id) = plain_project(&st, dir.path());
+        let outside = pitwall_core::paths::normalize(dir.path()).join("secret.md");
+        std::fs::write(&outside, "secret").unwrap();
+        for path in [
+            "../secret.md",
+            ".claude/../../secret.md",
+            "src/main.rs",
+            "/etc/passwd",
+            outside.to_str().unwrap(),
+            r"..\secret.md",
+            "CLAUDE.md:ads",
+            ".claude",
+            "",
+        ] {
+            let (s, _, body) = send(
+                &st,
+                put_memory(
+                    &id,
+                    json!({"path": path, "content": "pwned", "base_hash": null}),
+                ),
+            )
+            .await;
+            assert_eq!(s, StatusCode::BAD_REQUEST, "{path}: {body}");
+            assert!(parse(&body)["error"].is_string());
+        }
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "secret");
+        assert_eq!(
+            std::fs::read_to_string(root.join("src").join("main.rs")).unwrap(),
+            "fn main() {}"
+        );
+        // 부모 폴더가 없으면 만들지 않고 400
+        let (s, _, _) = send(
+            &st,
+            put_memory(
+                &id,
+                json!({"path": ".claude/agents/a.md", "content": "x", "base_hash": null}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn memory_and_git_unknown_project_is_404() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        assert_eq!(
+            send(&st, get("/api/projects/nope/memory")).await.0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            send(&st, get("/api/projects/nope/git")).await.0,
+            StatusCode::NOT_FOUND
+        );
+        let (s, _, _) = send(
+            &st,
+            put_memory(
+                "nope",
+                json!({"path": "CLAUDE.md", "content": "x", "base_hash": null}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn git_summary_route() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (repo, id) = repo_project(&st, dir.path());
+        std::fs::write(repo.join("new.txt"), "x").unwrap();
+
+        let (s, _, body) = send(&st, get(&format!("/api/projects/{id}/git"))).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        let v = parse(&body);
+        assert!(v["branch"].is_string());
+        assert_eq!(v["changed_files"], 1);
+        assert_eq!(v["recent_commits"][0]["subject"], "init");
+        assert_eq!(v["worktrees"].as_array().unwrap().len(), 1);
+        assert!(v["worktrees"][0]["path"].is_string());
+
+        // git 저장소가 아니면 422 + git 메시지
+        let plain = tempfile::tempdir().unwrap();
+        let other = st.board.add_project(plain.path()).unwrap().id;
+        let (s, _, body) = send(&st, get(&format!("/api/projects/{other}/git"))).await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert!(parse(&body)["error"].is_string());
+    }
+
+    /// 끝-끝: API로 등록한 프로젝트의 CLAUDE.md를 바꾸면 WebSocket으로 memory.changed가 온다.
+    #[tokio::test]
+    async fn websocket_streams_memory_changed() {
+        use futures_util::StreamExt;
+        let dir = tempfile::tempdir().unwrap();
+        let listener = tokio::net::TcpListener::bind(bind_addr(0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut st = state(dir.path());
+        st.port = port;
+        st.memory_watch = Some(Arc::new(
+            pitwall_core::memory::watch::MemoryWatcher::new(st.board.events()).unwrap(),
+        ));
+        let app = router(st.clone());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let mut ws = connect_ws(port).await;
+
+        let root = pitwall_core::paths::normalize(dir.path()).join("app");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut local = st.clone();
+        local.port = 7311;
+        let (s, _, body) = send(
+            &local,
+            authed("POST", "/api/projects")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(json_body(json!({ "path": root })))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED);
+        let id = parse(&body)["id"].as_str().unwrap().to_owned();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        std::fs::write(root.join("CLAUDE.md"), "edited by a session").unwrap();
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let msg = tokio::time::timeout_at(deadline, ws.next())
+                .await
+                .expect("memory.changed가 와야 한다")
+                .unwrap()
+                .unwrap();
+            let v: serde_json::Value = serde_json::from_str(msg.to_text().unwrap()).unwrap();
+            if v["type"] == "memory.changed" {
+                assert_eq!(v["project_id"], id.as_str());
+                assert_eq!(v["path"], "CLAUDE.md");
+                break;
+            }
+        }
     }
 
     use serde_json::json;
