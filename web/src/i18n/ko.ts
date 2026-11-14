@@ -22,6 +22,8 @@ export const ko: Record<MessageKey, string> = {
   'projects.registerHint': '이 폴더를 프로젝트로 등록',
   'projects.newSession': '{name}에서 새 세션',
   'projects.quickStart': '{name}에서 Claude 바로 시작',
+  'projects.more': '{name} 더보기',
+  'projects.newSessionMenu': '새 worktree로 세션 시작…',
   'projects.quickStartFailed': '{name}에서 Claude를 시작하지 못했습니다: {message}',
   'waiting.title': '나를 기다리는 세션',
   'waiting.empty': '기다리는 세션이 없습니다.',

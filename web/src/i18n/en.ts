@@ -20,6 +20,8 @@ export const en = {
   'projects.registerHint': 'Register this folder as a project',
   'projects.newSession': 'New session in {name}',
   'projects.quickStart': 'Start Claude in {name} now',
+  'projects.more': 'More actions for {name}',
+  'projects.newSessionMenu': 'Start in a new worktree…',
   'projects.quickStartFailed': 'Could not start Claude in {name}: {message}',
   'waiting.title': 'Waiting for you',
   'waiting.empty': 'Nobody is waiting for you.',

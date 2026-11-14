@@ -220,7 +220,8 @@ describe('App with a token', () => {
     )
     await renderWith()
     await vi.waitFor(() => expect(useBoard.getState().projects).toHaveLength(2))
-    fireEvent.click(screen.getByRole('button', { name: 'New session in api' }))
+    fireEvent.click(screen.getByRole('button', { name: 'More actions for api' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'New session in api' }))
     expect((screen.getByLabelText('Project') as HTMLSelectElement).value).toBe('p2')
   })
 

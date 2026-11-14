@@ -31,19 +31,57 @@ function setup(onQuickStart: (projectId: string) => Promise<void> = vi.fn(() => 
 const quickButton = (name: string) =>
   screen.getByRole('button', { name: `Start Claude in ${name} now` }) as HTMLButtonElement
 
+const moreButton = (name: string) => screen.getByRole('button', { name: `More actions for ${name}` })
+const openMenu = (name: string) => fireEvent.click(moreButton(name))
+
 describe('Sidebar', () => {
-  it('opens a new session for the project from its row', () => {
+  it('keeps the row quiet: new session and remove live in the closed more menu', () => {
+    setup()
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(screen.queryByRole('menuitem')).toBeNull()
+    expect(screen.getAllByRole('button', { name: /^More actions for/ })).toHaveLength(2)
+  })
+
+  it('opens a new session for the project from the more menu', () => {
     const p = setup()
-    fireEvent.click(screen.getByRole('button', { name: 'New session in api' }))
+    openMenu('api')
+    fireEvent.click(screen.getByRole('menuitem', { name: 'New session in api' }))
     expect(p.onNewSession).toHaveBeenCalledWith('p2')
     // 줄 선택(필터)은 바뀌지 않는다
     expect(p.onFilter).not.toHaveBeenCalled()
+    // 항목을 고르면 메뉴가 닫힌다
+    expect(screen.queryByRole('menu')).toBeNull()
   })
 
-  it('has no new session shortcut on the "all" row', () => {
+  it('removes the project from the more menu', () => {
+    const p = setup()
+    openMenu('api')
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Remove: api' }))
+    expect(p.onRemove).toHaveBeenCalledWith(projects[1])
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+
+  it('closes the menu with Escape and returns focus to its trigger', () => {
     setup()
-    expect(screen.getAllByRole('button', { name: /^New session in/ })).toHaveLength(2)
+    openMenu('api')
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(document.activeElement).toBe(moreButton('api'))
+  })
+
+  it('closes the menu on an outside click and shows one menu at a time', () => {
+    setup()
+    openMenu('api')
+    openMenu('app')
+    expect(screen.getAllByRole('menu')).toHaveLength(1)
+    fireEvent.mouseDown(document.body)
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+
+  it('has quick start and more only on project rows, not on the "all" row', () => {
+    setup()
     expect(screen.getAllByRole('button', { name: /^Start Claude in/ })).toHaveLength(2)
+    expect(screen.getAllByRole('button', { name: /^More actions for/ })).toHaveLength(2)
   })
 
   describe('quick start', () => {

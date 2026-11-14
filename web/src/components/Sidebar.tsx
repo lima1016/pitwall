@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import type { ProjectSummary, Session } from '../api/types.ts'
 import { useT } from '../i18n/index.ts'
 import type { ProjectFilter } from '../store.ts'
@@ -39,7 +39,29 @@ export function Sidebar({
   const [starting, setStarting] = useState<ReadonlySet<string>>(new Set())
   const startingRef = useRef(new Set<string>())
   const [startError, setStartError] = useState<string | null>(null)
+  // 더보기 메뉴가 열린 프로젝트 id. 한 번에 하나만 열린다.
+  const [menuFor, setMenuFor] = useState<string | null>(null)
+  const navRef = useRef<HTMLUListElement>(null)
   const waiting = sessions.filter(isWaiting)
+
+  // 메뉴 밖을 누르면 닫는다
+  useEffect(() => {
+    if (menuFor === null) return
+    const close = (e: MouseEvent) => {
+      const open = navRef.current?.querySelector('li.menu-open .nav-actions')
+      if (!open?.contains(e.target as Node)) setMenuFor(null)
+    }
+    document.addEventListener('mousedown', close)
+    return () => document.removeEventListener('mousedown', close)
+  }, [menuFor])
+
+  // Esc: 닫고 포커스를 ⋯ 버튼으로 돌려준다
+  const onMenuKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'Escape') return
+    const trigger = e.currentTarget.parentElement?.querySelector<HTMLButtonElement>('.nav-more')
+    setMenuFor(null)
+    trigger?.focus()
+  }
   const unclassified = sessions.filter((s) => s.project_id === null && isLive(s))
 
   const submit = async (e: FormEvent) => {
@@ -65,7 +87,7 @@ export function Sidebar({
   }
 
   const item = (id: ProjectFilter, label: string, list: Session[], extra?: React.ReactNode) => (
-    <li key={id}>
+    <li key={id} className={menuFor === id ? 'menu-open' : undefined}>
       <button
         type="button"
         className={`nav-item${filter === id ? ' active' : ''}`}
@@ -86,25 +108,14 @@ export function Sidebar({
     <aside className="sidebar">
       <section>
         <h2>{t('projects.title')}</h2>
-        <ul className="nav">
+        <ul className="nav" ref={navRef}>
           {item('all', t('projects.all'), sessions)}
           {projects.map((p) =>
             item(
               p.id,
               p.name,
               sessions.filter((s) => s.project_id === p.id),
-              <>
-                {onNewSession && (
-                  <button
-                    type="button"
-                    className="nav-new"
-                    title={t('projects.newSession', { name: p.name })}
-                    aria-label={t('projects.newSession', { name: p.name })}
-                    onClick={() => onNewSession(p.id)}
-                  >
-                    +
-                  </button>
-                )}
+              <div className="nav-actions">
                 {onQuickStart && (
                   <button
                     type="button"
@@ -119,14 +130,47 @@ export function Sidebar({
                 )}
                 <button
                   type="button"
-                  className="nav-remove"
-                title={t('projects.remove')}
-                aria-label={`${t('projects.remove')}: ${p.name}`}
-                  onClick={() => onRemove(p)}
+                  className="nav-more"
+                  title={t('projects.more', { name: p.name })}
+                  aria-label={t('projects.more', { name: p.name })}
+                  aria-haspopup="menu"
+                  aria-expanded={menuFor === p.id}
+                  onClick={() => setMenuFor(menuFor === p.id ? null : p.id)}
                 >
-                  ×
+                  ⋯
                 </button>
-              </>,
+                {menuFor === p.id && (
+                  <div className="nav-menu" role="menu" onKeyDown={onMenuKeyDown}>
+                    {onNewSession && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        title={t('projects.newSession', { name: p.name })}
+                        aria-label={t('projects.newSession', { name: p.name })}
+                        onClick={() => {
+                          setMenuFor(null)
+                          onNewSession(p.id)
+                        }}
+                      >
+                        {t('projects.newSessionMenu')}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="danger-item"
+                      title={t('projects.remove')}
+                      aria-label={`${t('projects.remove')}: ${p.name}`}
+                      onClick={() => {
+                        setMenuFor(null)
+                        onRemove(p)
+                      }}
+                    >
+                      {t('projects.remove')}
+                    </button>
+                  </div>
+                )}
+              </div>,
             ),
           )}
           {unclassified.length > 0 && item('unclassified', t('projects.unclassified'), unclassified)}
