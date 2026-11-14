@@ -2,7 +2,9 @@
 
 use serde::Serialize;
 use tokio::sync::broadcast;
+use uuid::Uuid;
 
+use crate::permission::Resolution;
 use crate::session::{Session, SessionId};
 
 /// WebSocket으로 그대로 직렬화되는 이벤트 (DESIGN.md 6.2).
@@ -13,6 +15,53 @@ pub enum BoardEvent {
     SessionUpserted { session: Box<Session> },
     #[serde(rename = "session.removed")]
     SessionRemoved { session_id: SessionId },
+    /// 보드에서 답할 수 있는 권한 요청이 생겼다.
+    #[serde(rename = "request.created")]
+    RequestCreated {
+        session_id: SessionId,
+        request_id: Uuid,
+        tool_name: String,
+        summary: String,
+    },
+    #[serde(rename = "request.resolved")]
+    RequestResolved {
+        session_id: SessionId,
+        request_id: Uuid,
+        resolution: Resolution,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn request_events_serialize_with_type_tag() {
+        let id = Uuid::nil();
+        let v = serde_json::to_value(BoardEvent::RequestCreated {
+            session_id: "s1".into(),
+            request_id: id,
+            tool_name: "Bash".into(),
+            summary: "Bash: ls".into(),
+        })
+        .unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"type": "request.created", "session_id": "s1",
+                "request_id": id.to_string(), "tool_name": "Bash", "summary": "Bash: ls"})
+        );
+        let v = serde_json::to_value(BoardEvent::RequestResolved {
+            session_id: "s1".into(),
+            request_id: id,
+            resolution: Resolution::Cleared,
+        })
+        .unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"type": "request.resolved", "session_id": "s1",
+                "request_id": id.to_string(), "resolution": "cleared"})
+        );
+    }
 }
 
 #[derive(Debug, Clone)]

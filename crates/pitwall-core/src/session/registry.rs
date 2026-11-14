@@ -3,16 +3,18 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
+use tokio::sync::oneshot;
 use uuid::Uuid;
 
-use super::{Origin, Session, SessionEvent, SessionId, state};
+use super::{Origin, PendingRequest, Session, SessionEvent, SessionId, state};
 use crate::events::{BoardEvent, EventBus};
 use crate::git;
 use crate::hooks::{HookKind, HookPayload};
+use crate::permission::{Decision, PermissionWait, Resolution};
 use crate::project::{
     AddProjectError, Config, ConfigError, Project, ProjectId, ProjectRoots, match_project,
 };
@@ -41,12 +43,22 @@ pub enum StopError {
     NotOwned,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RespondError {
+    /// 없는 세션, 없거나 이미 정리된 요청, 다른 세션의 요청.
+    #[error("permission request not found")]
+    NotFound,
+}
+
 struct Inner {
     config: Config,
     roots: Vec<ProjectRoots>,
     sessions: HashMap<SessionId, Session>,
     /// 아직 UI로 보내지 않은 변경. `flush`가 모아서 보낸다 (PreToolUse 디바운스).
     dirty: HashSet<SessionId>,
+    /// 보드 응답을 기다리는 권한 요청. 키는 request_id.
+    /// 항상 어떤 세션의 `pending` request_id와 짝이다. `pending`에서 빠지면 함께 버린다.
+    waiters: HashMap<Uuid, oneshot::Sender<Decision>>,
 }
 
 pub struct Board {
@@ -77,6 +89,7 @@ impl Board {
                 roots,
                 sessions: HashMap::new(),
                 dirty: HashSet::new(),
+                waiters: HashMap::new(),
             }),
             bus: EventBus::default(),
         })
@@ -115,10 +128,148 @@ impl Board {
         tag: Option<Uuid>,
         now: DateTime<Utc>,
     ) -> Option<SessionId> {
+        self.ingest(kind, payload, tag, payload.to_event(kind), None, now)
+    }
+
+    /// `PermissionRequest` hook: 대기 요청을 만들고 사용자 응답을 기다릴 핸들을 돌려준다
+    /// (DESIGN.md 4.4). session_id가 없으면 None. 끝난 세션이면 곧바로 "결정 없음"으로 끝나는 핸들.
+    pub fn request_permission(
+        self: &Arc<Self>,
+        payload: &HookPayload,
+        tag: Option<Uuid>,
+        now: DateTime<Utc>,
+    ) -> Option<PermissionWait> {
+        let request_id = Uuid::new_v4();
+        let (tx, rx) = oneshot::channel();
+        let mut event = payload.to_event(HookKind::PermissionRequest);
+        if let Some(SessionEvent::PermissionRequested { request_id: id, .. }) = &mut event {
+            *id = Some(request_id);
+        }
+        self.ingest(
+            HookKind::PermissionRequest,
+            payload,
+            tag,
+            event,
+            Some((request_id, tx)),
+            now,
+        )?;
+        Some(PermissionWait::new(self.clone(), request_id, rx))
+    }
+
+    /// 보드에서 받은 사용자 결정을 기다리는 hook에 보낸다. 결정은 한 번만 전달된다.
+    pub fn respond(
+        &self,
+        id_or_tag: &str,
+        request_id: Uuid,
+        decision: Decision,
+        now: DateTime<Utc>,
+    ) -> Result<(), RespondError> {
+        let event = {
+            let mut inner = self.lock();
+            let key = Self::find_key(&inner, id_or_tag).ok_or(RespondError::NotFound)?;
+            let session = inner.sessions.get(&key).ok_or(RespondError::NotFound)?;
+            if state::pending_request_id(session) != Some(request_id) {
+                return Err(RespondError::NotFound);
+            }
+            let tx = inner
+                .waiters
+                .remove(&request_id)
+                .ok_or(RespondError::NotFound)?;
+            let resolution = decision.resolution();
+            if tx.send(decision).is_err() {
+                // 기다리던 쪽이 막 떠났다. 그쪽 Drop이 만료 처리한다.
+                return Err(RespondError::NotFound);
+            }
+            Self::apply_event(
+                &mut inner,
+                &key,
+                &SessionEvent::PermissionAnswered { request_id },
+                now,
+            );
+            inner.dirty.insert(key.clone());
+            BoardEvent::RequestResolved {
+                session_id: key,
+                request_id,
+                resolution,
+            }
+        };
+        self.bus.publish(event);
+        Ok(())
+    }
+
+    /// 기다리던 hook이 떠났다 (타임아웃, 연결 끊김). 아직 대기 중이면 터미널로 넘긴다.
+    pub fn expire_permission(&self, request_id: Uuid, now: DateTime<Utc>) {
+        let event = {
+            let mut inner = self.lock();
+            let Some(key) = inner
+                .sessions
+                .values()
+                .find(|s| state::pending_request_id(s) == Some(request_id))
+                .map(|s| s.id.clone())
+            else {
+                return;
+            };
+            let gone = Self::apply_event(
+                &mut inner,
+                &key,
+                &SessionEvent::PermissionExpired { request_id },
+                now,
+            );
+            inner.dirty.insert(key.clone());
+            gone.map(|request_id| BoardEvent::RequestResolved {
+                session_id: key,
+                request_id,
+                resolution: Resolution::TimedOut,
+            })
+        };
+        if let Some(event) = event {
+            self.bus.publish(event);
+        }
+    }
+
+    /// 상태 머신에 이벤트를 반영하고, `pending`에서 빠진 권한 요청의 waiter를 버린다
+    /// (버리면 기다리던 쪽은 결정 없이 끝난다). 빠진 요청 id를 돌려준다.
+    /// 세션 상태를 바꾸는 곳은 모두 이 함수를 거친다.
+    fn apply_event(
+        inner: &mut Inner,
+        key: &str,
+        event: &SessionEvent,
+        now: DateTime<Utc>,
+    ) -> Option<Uuid> {
+        let session = inner.sessions.get_mut(key)?;
+        let before = state::pending_request_id(session);
+        state::apply(session, event, now);
+        let after = state::pending_request_id(session);
+        let gone = before.filter(|b| after != Some(*b))?;
+        inner.waiters.remove(&gone);
+        Some(gone)
+    }
+
+    fn publish_cleared(&self, session_id: SessionId, gone: Option<Uuid>) {
+        if let Some(request_id) = gone {
+            self.bus.publish(BoardEvent::RequestResolved {
+                session_id,
+                request_id,
+                resolution: Resolution::Cleared,
+            });
+        }
+    }
+
+    /// hook 하나를 반영한다. `waiter`는 그 요청이 실제로 대기 중이 됐을 때만 등록한다.
+    fn ingest(
+        &self,
+        kind: HookKind,
+        payload: &HookPayload,
+        tag: Option<Uuid>,
+        event: Option<SessionEvent>,
+        waiter: Option<(Uuid, oneshot::Sender<Decision>)>,
+        now: DateTime<Utc>,
+    ) -> Option<SessionId> {
         if payload.session_id.is_empty() {
             return None;
         }
         let id = payload.session_id.clone();
+        let mut events = Vec::new();
         let mut inner = self.lock();
 
         let rebound = match tag {
@@ -139,17 +290,46 @@ impl Board {
             inner.sessions.insert(id.clone(), session);
         }
 
-        let session = inner.sessions.get_mut(&id)?;
-        if let Some(event) = payload.to_event(kind) {
-            state::apply(session, &event, now);
-        } else {
-            session.updated_at = now;
-            session.stale = false;
+        match &event {
+            // 터미널에서 먼저 답했거나 같은 세션에 새 요청이 오면 앞 요청은 여기서 정리된다.
+            Some(event) => {
+                if let Some(request_id) = Self::apply_event(&mut inner, &id, event, now) {
+                    events.push(BoardEvent::RequestResolved {
+                        session_id: id.clone(),
+                        request_id,
+                        resolution: Resolution::Cleared,
+                    });
+                }
+            }
+            None => {
+                let session = inner.sessions.get_mut(&id)?;
+                session.updated_at = now;
+                session.stale = false;
+            }
         }
+
+        // 끝난 세션처럼 요청이 대기 상태가 되지 못했으면 tx를 버린다 → 바로 "결정 없음".
+        if let Some((request_id, tx)) = waiter
+            && let Some(PendingRequest::Permission {
+                request_id: Some(pending),
+                tool_name,
+                summary,
+            }) = &inner.sessions.get(&id)?.pending
+            && *pending == request_id
+        {
+            events.push(BoardEvent::RequestCreated {
+                session_id: id.clone(),
+                request_id,
+                tool_name: tool_name.clone(),
+                summary: summary.clone(),
+            });
+            inner.waiters.insert(request_id, tx);
+        }
+
         match rebound {
             // id가 바뀌었으면 기다리지 않고 바로 알린다. 그래야 카드가 잠깐 사라지지 않는다.
             Some(old) => {
-                let snapshot = session.clone();
+                let snapshot = inner.sessions.get(&id)?.clone();
                 inner.dirty.remove(&id);
                 drop(inner);
                 self.bus
@@ -160,7 +340,11 @@ impl Board {
             }
             None => {
                 inner.dirty.insert(id.clone());
+                drop(inner);
             }
+        }
+        for event in events {
+            self.bus.publish(event);
         }
         Some(id)
     }
@@ -234,10 +418,12 @@ impl Board {
     pub fn stop(&self, id_or_tag: &str, now: DateTime<Utc>) -> Result<Uuid, StopError> {
         let mut inner = self.lock();
         let key = Self::find_key(&inner, id_or_tag).ok_or(StopError::NotFound)?;
-        let session = inner.sessions.get_mut(&key).ok_or(StopError::NotFound)?;
+        let session = inner.sessions.get(&key).ok_or(StopError::NotFound)?;
         let tag = session.origin.tag().ok_or(StopError::NotOwned)?;
-        state::apply(session, &SessionEvent::StopRequested, now);
-        inner.dirty.insert(key);
+        let gone = Self::apply_event(&mut inner, &key, &SessionEvent::StopRequested, now);
+        inner.dirty.insert(key.clone());
+        drop(inner);
+        self.publish_cleared(key, gone);
         Ok(tag)
     }
 
@@ -264,13 +450,19 @@ impl Board {
     /// owned 프로세스가 끝났다.
     pub fn process_exited(&self, tag: Uuid, success: bool, now: DateTime<Utc>) {
         let mut inner = self.lock();
-        let Inner {
-            sessions, dirty, ..
-        } = &mut *inner;
-        if let Some(s) = sessions.values_mut().find(|s| s.origin.tag() == Some(tag)) {
-            state::apply(s, &SessionEvent::ProcessExited { success }, now);
-            dirty.insert(s.id.clone());
-        }
+        let Some(key) = inner
+            .sessions
+            .values()
+            .find(|s| s.origin.tag() == Some(tag))
+            .map(|s| s.id.clone())
+        else {
+            return;
+        };
+        let event = SessionEvent::ProcessExited { success };
+        let gone = Self::apply_event(&mut inner, &key, &event, now);
+        inner.dirty.insert(key.clone());
+        drop(inner);
+        self.publish_cleared(key, gone);
     }
 
     pub fn project(&self, id: &str) -> Option<Project> {
@@ -687,6 +879,266 @@ mod tests {
         };
         assert_eq!(status(ok), Status::Ended);
         assert_eq!(status(bad), Status::Failed);
+    }
+
+    // ---- 권한 대기 (DESIGN.md 4.4, 10장: 응답, 타임아웃, 중복 응답, 터미널에서 먼저 답한 경우) ----
+
+    use crate::permission::{Decision, PermissionWait, Resolution};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    const SHORT: Duration = Duration::from_millis(50);
+    const LONG: Duration = Duration::from_secs(10);
+
+    fn arc_board(dir: &Path) -> Arc<Board> {
+        Arc::new(board(dir))
+    }
+
+    fn perm_payload(session: &str, cwd: &Path) -> HookPayload {
+        let mut p = payload(session, cwd);
+        p.tool_name = Some("Bash".into());
+        p.tool_input = Some(serde_json::json!({"command": "rm -rf build"}));
+        p
+    }
+
+    fn ask(b: &Arc<Board>, session: &str, cwd: &Path) -> PermissionWait {
+        b.request_permission(&perm_payload(session, cwd), None, Utc::now())
+            .expect("session_id가 있으면 대기가 생긴다")
+    }
+
+    fn session(b: &Board, id: &str) -> Session {
+        b.sessions(None).into_iter().find(|s| s.id == id).unwrap()
+    }
+
+    fn drain(rx: &mut tokio::sync::broadcast::Receiver<BoardEvent>) -> Vec<BoardEvent> {
+        std::iter::from_fn(|| rx.try_recv().ok()).collect()
+    }
+
+    fn resolutions(events: &[BoardEvent]) -> Vec<Resolution> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                BoardEvent::RequestResolved { resolution, .. } => Some(*resolution),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn request_sets_pending_with_id_and_announces_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = arc_board(dir.path());
+        let mut rx = b.subscribe();
+        let wait = ask(&b, "s1", dir.path());
+        let s = session(&b, "s1");
+        assert_eq!(s.status, Status::NeedsPermission);
+        assert_eq!(
+            s.pending,
+            Some(PendingRequest::Permission {
+                request_id: Some(wait.request_id()),
+                tool_name: "Bash".into(),
+                summary: "Bash: rm -rf build".into(),
+            })
+        );
+        assert_eq!(
+            drain(&mut rx),
+            vec![BoardEvent::RequestCreated {
+                session_id: "s1".into(),
+                request_id: wait.request_id(),
+                tool_name: "Bash".into(),
+                summary: "Bash: rm -rf build".into(),
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn allow_from_board_reaches_waiter_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = arc_board(dir.path());
+        let wait = ask(&b, "s1", dir.path());
+        let id = wait.request_id();
+        let mut rx = b.subscribe();
+        let waiting = tokio::spawn(wait.wait(LONG));
+
+        assert_eq!(b.respond("s1", id, Decision::Allow, Utc::now()), Ok(()));
+        assert_eq!(waiting.await.unwrap(), Some(Decision::Allow));
+        let s = session(&b, "s1");
+        assert_eq!(s.status, Status::Working, "응답 직후 working");
+        assert_eq!(s.pending, None);
+        assert_eq!(resolutions(&drain(&mut rx)), vec![Resolution::Allow]);
+
+        // 중복 응답은 404 (결정은 한 번만 전달된다).
+        assert_eq!(
+            b.respond("s1", id, Decision::Allow, Utc::now()),
+            Err(RespondError::NotFound)
+        );
+        assert!(resolutions(&drain(&mut rx)).is_empty());
+    }
+
+    #[tokio::test]
+    async fn deny_with_message_reaches_waiter() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = arc_board(dir.path());
+        let wait = ask(&b, "s1", dir.path());
+        let id = wait.request_id();
+        let waiting = tokio::spawn(wait.wait(LONG));
+        let deny = Decision::Deny {
+            message: Some("no".into()),
+        };
+        assert_eq!(b.respond("s1", id, deny.clone(), Utc::now()), Ok(()));
+        assert_eq!(waiting.await.unwrap(), Some(deny));
+    }
+
+    /// 가장 중요한 규칙: 아무도 답하지 않으면 결정이 없다. 대신 허용하지 않는다.
+    #[tokio::test]
+    async fn timeout_yields_no_decision_and_hands_over_to_terminal() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = arc_board(dir.path());
+        let wait = ask(&b, "s1", dir.path());
+        let id = wait.request_id();
+        let mut rx = b.subscribe();
+
+        assert_eq!(wait.wait(SHORT).await, None);
+
+        let s = session(&b, "s1");
+        assert_eq!(s.status, Status::NeedsPermission, "터미널이 계속 묻는다");
+        assert!(matches!(
+            s.pending,
+            Some(PendingRequest::Permission {
+                request_id: None,
+                ..
+            })
+        ));
+        assert_eq!(resolutions(&drain(&mut rx)), vec![Resolution::TimedOut]);
+        // 늦은 응답은 404.
+        assert_eq!(
+            b.respond("s1", id, Decision::Allow, Utc::now()),
+            Err(RespondError::NotFound)
+        );
+    }
+
+    /// hook 연결이 끊겨 기다리던 쪽이 사라져도 만료된다.
+    #[tokio::test]
+    async fn dropped_wait_expires_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = arc_board(dir.path());
+        let wait = ask(&b, "s1", dir.path());
+        let id = wait.request_id();
+        drop(wait);
+        assert_eq!(state::pending_request_id(&session(&b, "s1")), None);
+        assert_eq!(
+            b.respond("s1", id, Decision::Allow, Utc::now()),
+            Err(RespondError::NotFound)
+        );
+    }
+
+    /// 터미널에서 먼저 답한 경우: 이후 hook이 대기를 정리하고 기다리던 쪽은 결정 없이 끝난다.
+    #[tokio::test]
+    async fn terminal_answer_cancels_waiter() {
+        for kind in [
+            HookKind::PostToolUse,
+            HookKind::UserPromptSubmit,
+            HookKind::Stop,
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let b = arc_board(dir.path());
+            let wait = ask(&b, "s1", dir.path());
+            let id = wait.request_id();
+            let mut rx = b.subscribe();
+            b.handle_hook(kind, &payload("s1", dir.path()), Utc::now());
+
+            // 긴 타임아웃이어도 바로 끝난다.
+            let got = tokio::time::timeout(Duration::from_secs(5), wait.wait(LONG))
+                .await
+                .expect("정리되면 바로 끝나야 한다");
+            assert_eq!(got, None, "{kind:?}");
+            assert_eq!(session(&b, "s1").pending, None, "{kind:?}");
+            assert_eq!(
+                resolutions(&drain(&mut rx)),
+                vec![Resolution::Cleared],
+                "{kind:?}"
+            );
+            assert_eq!(
+                b.respond("s1", id, Decision::Allow, Utc::now()),
+                Err(RespondError::NotFound),
+                "{kind:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn newer_request_in_same_session_supersedes_older() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = arc_board(dir.path());
+        let first = ask(&b, "s1", dir.path());
+        let first_id = first.request_id();
+        let second = ask(&b, "s1", dir.path());
+        assert_eq!(first.wait(LONG).await, None);
+        assert_eq!(
+            b.respond("s1", first_id, Decision::Allow, Utc::now()),
+            Err(RespondError::NotFound)
+        );
+        let id = second.request_id();
+        let waiting = tokio::spawn(second.wait(LONG));
+        assert_eq!(b.respond("s1", id, Decision::Allow, Utc::now()), Ok(()));
+        assert_eq!(waiting.await.unwrap(), Some(Decision::Allow));
+    }
+
+    #[tokio::test]
+    async fn respond_requires_matching_session_and_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = arc_board(dir.path());
+        let wait = ask(&b, "s1", dir.path());
+        let _other = ask(&b, "s2", dir.path());
+        let id = wait.request_id();
+        let now = Utc::now();
+        assert_eq!(
+            b.respond("nope", id, Decision::Allow, now),
+            Err(RespondError::NotFound)
+        );
+        assert_eq!(
+            b.respond("s2", id, Decision::Allow, now),
+            Err(RespondError::NotFound),
+            "다른 세션의 요청에는 답할 수 없다"
+        );
+        assert_eq!(
+            b.respond("s1", Uuid::new_v4(), Decision::Allow, now),
+            Err(RespondError::NotFound)
+        );
+        assert_eq!(session(&b, "s1").status, Status::NeedsPermission);
+    }
+
+    #[tokio::test]
+    async fn stopping_owned_session_cancels_waiter() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = arc_board(dir.path());
+        let tag = Uuid::new_v4();
+        b.register_owned(tag, dir.path().to_owned(), None, Utc::now());
+        let wait = b
+            .request_permission(&perm_payload("claude-1", dir.path()), Some(tag), Utc::now())
+            .unwrap();
+        b.stop("claude-1", Utc::now()).unwrap();
+        assert_eq!(wait.wait(LONG).await, None);
+    }
+
+    #[tokio::test]
+    async fn ended_session_cannot_be_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = arc_board(dir.path());
+        b.handle_hook(HookKind::SessionEnd, &payload("s1", dir.path()), Utc::now());
+        let wait = ask(&b, "s1", dir.path());
+        assert_eq!(wait.wait(LONG).await, None);
+        assert_eq!(session(&b, "s1").status, Status::Ended);
+    }
+
+    #[test]
+    fn empty_session_id_has_nothing_to_wait_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = arc_board(dir.path());
+        assert!(
+            b.request_permission(&HookPayload::default(), None, Utc::now())
+                .is_none()
+        );
     }
 
     #[test]

@@ -5,6 +5,7 @@ pub mod git;
 pub mod hooks;
 pub mod launch;
 pub mod paths;
+pub mod permission;
 pub mod project;
 pub mod pty;
 pub mod session;
