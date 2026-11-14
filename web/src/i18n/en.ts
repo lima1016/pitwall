@@ -104,6 +104,27 @@ export const en = {
   'git.worktrees': 'Worktrees',
   'git.commits': 'Recent commits',
   'git.noCommits': 'No commits yet.',
+  'memory.loading': 'Loading memory files…',
+  'memory.loadFailed': 'Could not read memory files: {message}',
+  'memory.empty': 'No memory files yet (CLAUDE.md, CLAUDE.local.md, .claude/).',
+  'memory.files': 'Memory files',
+  'memory.skipped': 'Not shown',
+  'memory.skip.binary': 'binary',
+  'memory.skip.too_large': 'over 1 MiB',
+  'memory.changed': 'Just changed',
+  'memory.editor': 'Contents of {path}',
+  'memory.save': 'Save',
+  'memory.saving': 'Saving…',
+  'memory.revert': 'Revert',
+  'memory.saveFailed': 'Could not save: {message}',
+  'memory.discardConfirm': 'Discard unsaved edits to {path}?',
+  'memory.conflict':
+    'This file was changed elsewhere since you started editing. Your edits are kept in the editor. Compare with the latest version below and choose.',
+  'memory.conflictDeleted':
+    'This file was deleted elsewhere since you started editing. Your edits are kept in the editor.',
+  'memory.latest': 'Latest version',
+  'memory.loadLatest': 'Load latest (drop my edits)',
+  'memory.overwrite': 'Save mine anyway',
 } as const
 
 export type MessageKey = keyof typeof en
