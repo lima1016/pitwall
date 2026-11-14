@@ -136,6 +136,19 @@ describe('Dashboard', () => {
     expect(text).toContain('4,567')
   })
 
+  it('labels cost as an API equivalent and shows token totals in the summary', async () => {
+    stubUsage({
+      p1: usage(1, [model('m1', 1, { input_tokens: 1000, output_tokens: 500 })]),
+      p2: usage(0, [model('m2', 0, { input_tokens: 24 })]),
+    })
+    render(<Dashboard projects={projects} sessions={[]} />)
+    await screen.findByTestId('dashboard-total')
+    expect(screen.getAllByText('(API equivalent, for reference)').length).toBeGreaterThan(0)
+    const tokens = screen.getByTestId('dashboard-tokens').textContent
+    expect(tokens).toContain('1,024')
+    expect(tokens).toContain('500')
+  })
+
   it('shows a failed project on its card and leaves it out of the total', async () => {
     stubUsage({ p1: usage(2), p2: json(500, { error: 'disk on fire' }) })
     render(<Dashboard projects={projects} sessions={[]} />)

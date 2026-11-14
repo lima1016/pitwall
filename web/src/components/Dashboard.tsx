@@ -4,6 +4,8 @@ import type { ProjectSummary, ProjectUsage, Session } from '../api/types.ts'
 import { formatTokens, formatUsd } from '../format.ts'
 import { useT } from '../i18n/index.ts'
 import { countByGroup } from '../session.ts'
+import { EmptyState } from './EmptyState.tsx'
+import { Icon } from './Icon.tsx'
 
 /** 카드에 보여 주는 모델 수. 나머지는 "외 N개" */
 const TOP_MODELS = 3
@@ -47,6 +49,47 @@ function useUsages(projects: ProjectSummary[]) {
 
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0)
 
+type Model = ProjectUsage['by_model'][number]
+/** 토큰 종류별 합계. 비용과 같은 비중으로 보여 준다 */
+const tokenTotals = (models: Model[]) => ({
+  input: sum(models.map((m) => m.input_tokens)),
+  output: sum(models.map((m) => m.output_tokens)),
+  cacheRead: sum(models.map((m) => m.cache_read_tokens)),
+  cacheWrite: sum(models.map((m) => m.cache_creation_tokens)),
+})
+type TokenTotals = ReturnType<typeof tokenTotals>
+
+/** 비용이 API 환산값이라는 안내. 정액제 사용자의 실제 청구액이 아니다 (DESIGN.md 8장) */
+function CostNote() {
+  const t = useT()
+  return (
+    <span className="cost-note" title={t('dashboard.costNoteTip')}>
+      <Icon name="info" size={12} />
+      {t('dashboard.costNote')}
+    </span>
+  )
+}
+
+function TokenStats({ totals, testId }: { totals: TokenTotals; testId?: string }) {
+  const t = useT()
+  const cells: [string, number][] = [
+    [t('dashboard.tokenInput'), totals.input],
+    [t('dashboard.tokenOutput'), totals.output],
+    [t('dashboard.tokenCacheRead'), totals.cacheRead],
+    [t('dashboard.tokenCacheWrite'), totals.cacheWrite],
+  ]
+  return (
+    <dl className="token-stats" data-testid={testId} aria-label={t('dashboard.tokens')}>
+      {cells.map(([label, value]) => (
+        <div key={label} className="token-stat">
+          <dt>{label}</dt>
+          <dd>{formatTokens(value)}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
 /** 보드 대신 보이는 전체 프로젝트 사용량/비용 화면 (DESIGN.md 8장) */
 export function Dashboard({ projects, sessions }: { projects: ProjectSummary[]; sessions: Session[] }) {
   const t = useT()
@@ -58,13 +101,21 @@ export function Dashboard({ projects, sessions }: { projects: ProjectSummary[]; 
     return l?.state === 'ok' ? [l.usage] : []
   })
   const total = sum(loaded.map((u) => u.total_cost_usd))
+  const totalTokens = tokenTotals(loaded.flatMap((u) => u.by_model))
   const anyFailed = projects.some((p) => byProject[p.id]?.state === 'error')
 
   return (
     <section className="dashboard" aria-label={t('dashboard.title')}>
       <div className="dash-summary">
         <div className="dash-total">
-          <span className="dash-label">{t('dashboard.totalCost')}</span>
+          <span className="dash-label">{t('dashboard.totalTokens')}</span>
+          <TokenStats totals={totalTokens} testId="dashboard-tokens" />
+        </div>
+        <div className="dash-total">
+          <span className="dash-label">
+            {t('dashboard.totalCost')}
+            <CostNote />
+          </span>
           <strong data-testid="dashboard-total">{formatUsd(total)}</strong>
         </div>
         <dl className="counters">
@@ -87,7 +138,7 @@ export function Dashboard({ projects, sessions }: { projects: ProjectSummary[]; 
       </div>
       {anyFailed && <p className="muted">{t('dashboard.partial')}</p>}
       {projects.length === 0 ? (
-        <p className="muted empty">{t('dashboard.empty')}</p>
+        <EmptyState icon="folder" title={t('dashboard.empty.title')} description={t('dashboard.empty')} />
       ) : (
         <div className="grid">
           {projects.map((p) => (
@@ -121,7 +172,7 @@ function ProjectCard({
           {project.name}
         </h3>
         {loaded.state === 'ok' && (
-          <strong className="dash-cost" data-testid="project-cost">
+          <strong className="dash-cost" data-testid="project-cost" title={t('dashboard.costNoteTip')}>
             {formatUsd(loaded.usage.total_cost_usd)}
           </strong>
         )}
@@ -153,13 +204,18 @@ function ProjectCard({
 
 function UsageDetail({ usage }: { usage: ProjectUsage }) {
   const t = useT()
-  if (usage.by_model.length === 0) return <p className="muted">{t('dashboard.noUsage')}</p>
+  if (usage.by_model.length === 0) {
+    return <EmptyState icon="bar-chart" title={t('dashboard.noUsage')} description={t('dashboard.noUsageHint')} compact />
+  }
   const top = usage.by_model.slice(0, TOP_MODELS)
   const rest = usage.by_model.length - top.length
-  const tokens = (pick: (m: ProjectUsage['by_model'][number]) => number) =>
-    formatTokens(sum(usage.by_model.map(pick)))
   return (
     <>
+      <TokenStats totals={tokenTotals(usage.by_model)} testId="project-tokens" />
+      <div className="dash-subhead">
+        {t('dashboard.models')}
+        <CostNote />
+      </div>
       <table className="dash-models" aria-label={t('dashboard.models')}>
         <tbody>
           {top.map((m) => (
@@ -171,14 +227,6 @@ function UsageDetail({ usage }: { usage: ProjectUsage }) {
         </tbody>
       </table>
       {rest > 0 && <p className="muted">{t('dashboard.moreModels', { count: String(rest) })}</p>}
-      <p className="muted dash-tokens" data-testid="project-tokens" title={t('dashboard.tokens')}>
-        {t('dashboard.tokensLine', {
-          input: tokens((m) => m.input_tokens),
-          output: tokens((m) => m.output_tokens),
-          cacheRead: tokens((m) => m.cache_read_tokens),
-          cacheWrite: tokens((m) => m.cache_creation_tokens),
-        })}
-      </p>
     </>
   )
 }
