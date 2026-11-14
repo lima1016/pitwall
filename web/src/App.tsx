@@ -2,18 +2,38 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api, getToken, HttpError, takeTokenFromLocation } from './api/client.ts'
 import { ptyHub } from './api/pty.ts'
 import { boardSocketUrl, connectBoard } from './api/socket.ts'
-import type { ProjectSummary } from './api/types.ts'
+import type { ProjectSummary, Session } from './api/types.ts'
+import { FocusView } from './components/FocusView.tsx'
 import { SessionCard } from './components/SessionCard.tsx'
 import { Sidebar } from './components/Sidebar.tsx'
 import { TopBar } from './components/TopBar.tsx'
 import { translate, useLang, useT } from './i18n/index.ts'
+import { findByKey, isOwned, sessionKey, sessionName } from './session.ts'
 import { sortSessions, useBoard } from './store.ts'
+
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
+/**
+ * 크게 보기 중인 세션. owned 세션은 첫 hook에서 id가 바뀌며 `session.removed`와 `session.upserted`가
+ * 따로 오므로, 그 사이에 잠깐 목록에서 빠져도 마지막으로 본 세션을 계속 보여 준다 (터미널이 끊기지 않게).
+ */
+function useFocusedSession(list: Session[], key: string | null): Session | undefined {
+  const found = key === null ? undefined : findByKey(list, key)
+  const [last, setLast] = useState<Session | undefined>(undefined)
+  if (found && found !== last) setLast(found)
+  if (found) return found
+  if (key !== null && last && isOwned(last) && sessionKey(last) === key) return last
+  return undefined
+}
 
 export default function App() {
   const t = useT()
   const lang = useLang((s) => s.lang)
   const [token] = useState(() => takeTokenFromLocation() || getToken())
   const [error, setError] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
+  const [focusKey, setFocusKey] = useState<string | null>(null)
+  const [stopping, setStopping] = useState<ReadonlySet<string>>(new Set())
   const { sessions, projects, connection, filter } = useBoard()
   const { applyEvent, setSessions, setProjects, setConnection, setFilter } = useBoard()
 
@@ -21,7 +41,7 @@ export default function App() {
     try {
       setProjects(await api.projects())
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(message(e))
     }
   }, [setProjects])
 
@@ -38,8 +58,7 @@ export default function App() {
         setSessions(list)
       },
       (e: unknown) => {
-        const message = e instanceof Error ? e.message : String(e)
-        setError(translate(useLang.getState().lang, 'board.loadFailed', { message }))
+        setError(translate(useLang.getState().lang, 'board.loadFailed', { message: message(e) }))
       },
     )
     // 보드 이벤트와 터미널 입출력이 같은 /ws 연결을 쓴다 (DESIGN.md 6.2).
@@ -71,6 +90,7 @@ export default function App() {
     filter === 'all' ? true : filter === 'unclassified' ? s.project_id === null : s.project_id === filter,
   )
   const projectName = (id: string | null) => projects.find((p) => p.id === id)?.name ?? null
+  const focused = useFocusedSession(list, focusKey)
 
   const addProject = async (path: string) => {
     setError(null)
@@ -89,7 +109,26 @@ export default function App() {
       if (filter === p.id) setFilter('all')
       await refreshProjects()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(message(e))
+    }
+  }
+
+  const stopSession = async (s: Session) => {
+    if (!window.confirm(t('session.stopConfirm', { name: sessionName(s) }))) return
+    // owned 세션은 tag로 부른다. 그 사이 id가 바뀌어도 서버가 찾는다.
+    const key = sessionKey(s)
+    setActionError(null)
+    setStopping((prev) => new Set(prev).add(key))
+    try {
+      await api.stopSession(key)
+    } catch (e) {
+      setActionError(t('session.stopFailed', { message: message(e) }))
+    } finally {
+      setStopping((prev) => {
+        const next = new Set(prev)
+        next.delete(key)
+        return next
+      })
     }
   }
 
@@ -103,6 +142,15 @@ export default function App() {
       </div>
     )
   }
+
+  const errorBanner = actionError && (
+    <div className="error-banner" role="alert">
+      <span>{actionError}</span>
+      <button type="button" className="link" onClick={() => setActionError(null)}>
+        {t('error.dismiss')}
+      </button>
+    </div>
+  )
 
   return (
     <div className="app">
@@ -118,16 +166,40 @@ export default function App() {
           error={error}
         />
         <main className="board">
-          {visible.length === 0 ? (
+          {errorBanner}
+          {focusKey !== null ? (
+            focused ? (
+              <FocusView
+                session={focused}
+                sessions={list.some((s) => s === focused) ? list : [focused, ...list]}
+                projectName={projectName(focused.project_id)}
+                connection={connection}
+                stopping={stopping.has(sessionKey(focused))}
+                onBack={() => setFocusKey(null)}
+                onSelect={setFocusKey}
+                onStop={stopSession}
+              />
+            ) : (
+              <section className="focus">
+                <button type="button" className="focus-back" onClick={() => setFocusKey(null)}>
+                  {t('focus.back')}
+                </button>
+                <p className="muted empty">{t('focus.missing')}</p>
+              </section>
+            )
+          ) : visible.length === 0 ? (
             <p className="muted empty">{t('board.empty')}</p>
           ) : (
             <div className="grid">
               {visible.map((s) => (
-                <div key={s.id} id={`session-${s.id}`}>
+                <div key={sessionKey(s)} id={`session-${s.id}`}>
                   <SessionCard
                     session={s}
                     projectName={projectName(s.project_id)}
                     onRegister={addProject}
+                    onOpen={() => setFocusKey(sessionKey(s))}
+                    onStop={stopSession}
+                    stopping={stopping.has(sessionKey(s))}
                   />
                 </div>
               ))}

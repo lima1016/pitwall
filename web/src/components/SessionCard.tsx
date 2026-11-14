@@ -1,22 +1,36 @@
 import type { Session } from '../api/types.ts'
 import { useT } from '../i18n/index.ts'
-import { sessionName } from '../session.ts'
+import { canStop, isOwned, sessionName } from '../session.ts'
 import { StatusBadge } from './StatusBadge.tsx'
 
 interface Props {
   session: Session
   projectName: string | null
   onRegister?: (path: string) => void
+  /** 크게 보기 열기 */
+  onOpen?: () => void
+  /** owned 세션 중지 */
+  onStop?: (s: Session) => void
+  stopping?: boolean
 }
 
-export function SessionCard({ session: s, projectName, onRegister }: Props) {
+export function SessionCard({ session: s, projectName, onRegister, onOpen, onStop, stopping }: Props) {
   const t = useT()
   const waiting = s.status === 'needs_permission' || s.status === 'needs_input'
+  const owned = isOwned(s)
+  // owned 세션은 pitwall 터미널에서, observed 세션은 IDE 터미널에서 답한다.
+  const answerHint = owned ? t('card.answerInTerminal') : t('card.answerInIde')
   return (
     <article className={`card${waiting ? ' card-waiting' : ''}`} data-session={s.id}>
       <header className="card-head">
         <h3 className="card-title" title={s.workspace}>
-          {sessionName(s)}
+          {onOpen ? (
+            <button type="button" className="card-open" title={t('card.openHint')} onClick={onOpen}>
+              {sessionName(s)}
+            </button>
+          ) : (
+            sessionName(s)
+          )}
         </h3>
         <StatusBadge status={s.status} />
       </header>
@@ -24,6 +38,12 @@ export function SessionCard({ session: s, projectName, onRegister }: Props) {
         <span>{projectName ?? t('projects.unclassified')}</span>
         <span aria-hidden="true"> · </span>
         <span>{s.branch ?? t('card.noBranch')}</span>
+        {owned && (
+          <>
+            <span aria-hidden="true"> · </span>
+            <span className="card-origin">{t('origin.owned')}</span>
+          </>
+        )}
         {s.stale && <span className="card-stale"> · {t('card.stale')}</span>}
       </p>
 
@@ -32,14 +52,14 @@ export function SessionCard({ session: s, projectName, onRegister }: Props) {
           <div className="card-label">{t('card.permission')}</div>
           <code className="card-code">{s.pending.summary || s.pending.tool_name}</code>
           <p className="card-hint">
-            {t('card.answerInIde')} {t('card.approveLater')}
+            {answerHint} {t('card.approveLater')}
           </p>
         </div>
       )}
       {s.pending?.kind === 'input' && (
         <div className="card-pending">
           <p className="card-message">{s.pending.message}</p>
-          <p className="card-hint">{t('card.answerInIde')}</p>
+          <p className="card-hint">{answerHint}</p>
         </div>
       )}
 
@@ -57,6 +77,13 @@ export function SessionCard({ session: s, projectName, onRegister }: Props) {
         <button type="button" className="link" onClick={() => onRegister(s.workspace)}>
           {t('projects.registerHint')}
         </button>
+      )}
+      {onStop && canStop(s) && (
+        <div className="card-actions">
+          <button type="button" className="danger" disabled={stopping} onClick={() => onStop(s)}>
+            {stopping ? t('session.stopping') : t('session.stop')}
+          </button>
+        </div>
       )}
     </article>
   )

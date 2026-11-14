@@ -1,6 +1,18 @@
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { useEffect } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App.tsx'
+
+// 실제 xterm.js는 jsdom에서 그릴 수 없다. 몇 번 새로 만들어졌는지만 센다.
+const terminal = vi.hoisted(() => ({ mounts: 0 }))
+vi.mock('./components/Terminal.tsx', () => ({
+  Terminal: function FakeTerminal(p: { tag: string }) {
+    useEffect(() => {
+      terminal.mounts++
+    }, [])
+    return <div data-testid="terminal" data-tag={p.tag} />
+  },
+}))
 import { setToken } from './api/client.ts'
 import type { BoardEvent, Session } from './api/types.ts'
 import { useLang } from './i18n/index.ts'
@@ -99,5 +111,80 @@ describe('App with a token', () => {
 
     expect(await screen.findByText('Bash: npm test')).toBeTruthy()
     expect(screen.queryByText(/No sessions yet/)).toBeNull()
+  })
+
+  const owned = (id: string, over: Partial<Session> = {}) =>
+    session({ id, workspace: 'C:/work/app-login', origin: { kind: 'owned', tag: 'tag-1234' }, ...over })
+
+  async function renderWith(...sessions: Session[]) {
+    render(<App />)
+    await screen.findByText(/No sessions yet/)
+    const ws = FakeSocket.instances[0]
+    act(() => ws.onopen?.())
+    for (const s of sessions) act(() => ws.emit({ type: 'session.upserted', session: s }))
+    return ws
+  }
+
+  it('opens the large view from a card and goes back', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(jsonResponse(200, []))))
+    await renderWith(owned('tag-1234'))
+    fireEvent.click(screen.getByRole('button', { name: 'app-login · tag-1234' }))
+    expect(screen.getByTestId('terminal').dataset.tag).toBe('tag-1234')
+    fireEvent.click(screen.getByRole('button', { name: '← All sessions' }))
+    expect(screen.queryByTestId('terminal')).toBeNull()
+  })
+
+  it('keeps the same terminal when the owned session id changes', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(jsonResponse(200, []))))
+    const ws = await renderWith(owned('tag-1234'))
+    fireEvent.click(screen.getByRole('button', { name: 'app-login · tag-1234' }))
+    terminal.mounts = 0
+
+    // 첫 hook: 서버는 옛 id(tag)를 지우고 새 id로 다시 보낸다 (DESIGN.md 4.5).
+    act(() => ws.emit({ type: 'session.removed', session_id: 'tag-1234' }))
+    act(() => ws.emit({ type: 'session.upserted', session: owned('claude-session-1', { status: 'idle' }) }))
+
+    expect(screen.getByTestId('terminal').dataset.tag).toBe('tag-1234')
+    expect(screen.getByRole('heading', { name: 'app-login · claude-s' })).toBeTruthy()
+    expect(terminal.mounts).toBe(0)
+  })
+
+  it('stops an owned session by tag after confirming', async () => {
+    const fetchMock = vi.fn((path: string, _init?: RequestInit) =>
+      Promise.resolve(path.endsWith('/stop') ? new Response(null, { status: 204 }) : jsonResponse(200, [])),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('confirm', vi.fn(() => true))
+    await renderWith(owned('claude-session-1'))
+    fireEvent.click(screen.getByRole('button', { name: 'Stop session' }))
+    await vi.waitFor(() =>
+      expect(fetchMock.mock.calls.some(([p]) => p === '/api/sessions/tag-1234/stop')).toBe(true),
+    )
+  })
+
+  it('shows an error when stopping fails', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string) =>
+        Promise.resolve(
+          path.endsWith('/stop') ? jsonResponse(404, { error: 'session not found' }) : jsonResponse(200, []),
+        ),
+      ),
+    )
+    vi.stubGlobal('confirm', vi.fn(() => true))
+    await renderWith(owned('claude-session-1'))
+    fireEvent.click(screen.getByRole('button', { name: 'Stop session' }))
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'Could not stop the session: session not found',
+    )
+  })
+
+  it('does not stop when the user cancels', async () => {
+    const fetchMock = vi.fn((_path: string, _init?: RequestInit) => Promise.resolve(jsonResponse(200, [])))
+    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('confirm', vi.fn(() => false))
+    await renderWith(owned('claude-session-1'))
+    fireEvent.click(screen.getByRole('button', { name: 'Stop session' }))
+    expect(fetchMock.mock.calls.some(([p]) => String(p).endsWith('/stop'))).toBe(false)
   })
 })

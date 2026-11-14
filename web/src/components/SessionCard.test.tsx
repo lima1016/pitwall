@@ -83,6 +83,47 @@ describe('SessionCard', () => {
     expect(screen.getByText(/No updates for 30\+ min/)).toBeTruthy()
   })
 
+  it('opens the large view from the title', () => {
+    const onOpen = vi.fn()
+    render(<SessionCard session={session()} projectName="app" onOpen={onOpen} />)
+    fireEvent.click(screen.getByRole('button', { name: 'app · abcdef12' }))
+    expect(onOpen).toHaveBeenCalled()
+  })
+
+  it('offers a stop button only for running owned sessions', () => {
+    const onStop = vi.fn()
+    const owned = session({ origin: { kind: 'owned', tag: 'tag-1' } })
+    render(<SessionCard session={owned} projectName="app" onStop={onStop} />)
+    expect(screen.getByText('Started by pitwall')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Stop session' }))
+    expect(onStop).toHaveBeenCalledWith(owned)
+    cleanup()
+
+    render(<SessionCard session={session()} projectName="app" onStop={onStop} />)
+    expect(screen.queryByRole('button', { name: 'Stop session' })).toBeNull()
+    cleanup()
+
+    render(<SessionCard session={{ ...owned, status: 'stopped' }} projectName="app" onStop={onStop} />)
+    expect(screen.queryByRole('button', { name: 'Stop session' })).toBeNull()
+  })
+
+  it('disables the stop button while stopping', () => {
+    const owned = session({ origin: { kind: 'owned', tag: 'tag-1' } })
+    render(<SessionCard session={owned} projectName="app" onStop={vi.fn()} stopping />)
+    expect((screen.getByRole('button', { name: 'Stopping…' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('points owned sessions waiting for input to the terminal, not the IDE', () => {
+    const owned = session({
+      origin: { kind: 'owned', tag: 'tag-1' },
+      status: 'needs_input',
+      pending: { kind: 'input', message: 'Which DB?' },
+    })
+    render(<SessionCard session={owned} projectName="app" />)
+    expect(screen.getByText(/answer in its terminal/)).toBeTruthy()
+    expect(screen.queryByText(/Answer in your IDE terminal/)).toBeNull()
+  })
+
   it('renders in Korean', () => {
     useLang.getState().setLang('ko')
     render(<SessionCard session={session({ status: 'needs_input', pending: { kind: 'input', message: 'q' } })} projectName="app" />)
