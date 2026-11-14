@@ -209,6 +209,77 @@ describe('App with a token', () => {
     })
   })
 
+  const asking = (over: Partial<Session> = {}) =>
+    session({
+      status: 'needs_permission',
+      pending: { kind: 'permission', request_id: 'req-1', tool_name: 'Bash', summary: 'Bash: npm install' },
+      ...over,
+    })
+
+  it('allows a permission request from a card and blocks double clicks', async () => {
+    let finish: (r: Response) => void = () => {}
+    const fetchMock = vi.fn((path: string, _init?: RequestInit) =>
+      path.endsWith('/permission')
+        ? new Promise<Response>((resolve) => (finish = resolve))
+        : Promise.resolve(jsonResponse(200, [])),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    await renderWith(asking())
+    const allow = screen.getByRole('button', { name: 'Allow' }) as HTMLButtonElement
+    fireEvent.click(allow)
+    fireEvent.click(allow)
+    const posts = () => fetchMock.mock.calls.filter(([p]) => String(p).endsWith('/permission'))
+    expect(posts()).toHaveLength(1)
+    expect(posts()[0][0]).toBe('/api/sessions/abcdef1234567890/permission')
+    expect(JSON.parse(String(posts()[0][1]?.body))).toEqual({ request_id: 'req-1', decision: 'allow' })
+    expect((screen.getByRole('button', { name: 'Allow' }) as HTMLButtonElement).disabled).toBe(true)
+
+    await act(async () => finish(new Response(null, { status: 204 })))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('shows an error when the request is already gone', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string) =>
+        Promise.resolve(
+          path.endsWith('/permission')
+            ? jsonResponse(404, { error: 'permission request not found' })
+            : jsonResponse(200, []),
+        ),
+      ),
+    )
+    await renderWith(asking())
+    fireEvent.click(screen.getByRole('button', { name: 'Allow' }))
+    expect((await screen.findByRole('alert')).textContent).toMatch(/already answered or handed to the terminal/)
+    // 다시 누를 수 있게 풀린다
+    expect((screen.getByRole('button', { name: 'Allow' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('shows other answer failures with the server message', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string) =>
+        Promise.resolve(path.endsWith('/permission') ? jsonResponse(500, { error: 'boom' }) : jsonResponse(200, [])),
+      ),
+    )
+    await renderWith(asking())
+    fireEvent.click(screen.getByRole('button', { name: 'Allow' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('Could not send the answer: boom')
+  })
+
+  it('survives request events from the server', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(jsonResponse(200, []))))
+    const ws = await renderWith(asking())
+    act(() =>
+      ws.emit({ type: 'request.created', session_id: 'abcdef1234567890', request_id: 'req-1', tool_name: 'Bash', summary: 'Bash: npm install' }),
+    )
+    act(() =>
+      ws.emit({ type: 'request.resolved', session_id: 'abcdef1234567890', request_id: 'req-1', resolution: 'timed_out' }),
+    )
+    expect(screen.getByText('Bash: npm install')).toBeTruthy()
+  })
+
   it('does not stop when the user cancels', async () => {
     const fetchMock = vi.fn((_path: string, _init?: RequestInit) => Promise.resolve(jsonResponse(200, [])))
     vi.stubGlobal('fetch', fetchMock)

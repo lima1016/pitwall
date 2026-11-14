@@ -1,15 +1,15 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, getToken, HttpError, takeTokenFromLocation } from './api/client.ts'
 import { ptyHub } from './api/pty.ts'
 import { boardSocketUrl, connectBoard } from './api/socket.ts'
-import type { ProjectSummary, Session } from './api/types.ts'
+import type { Decision, ProjectSummary, Session } from './api/types.ts'
 import { FocusView } from './components/FocusView.tsx'
 import { NewSessionDialog } from './components/NewSessionDialog.tsx'
 import { SessionCard } from './components/SessionCard.tsx'
 import { Sidebar } from './components/Sidebar.tsx'
 import { TopBar } from './components/TopBar.tsx'
 import { translate, useLang, useT } from './i18n/index.ts'
-import { findByKey, isOwned, sessionKey, sessionName } from './session.ts'
+import { answerableRequestId, findByKey, isOwned, sessionKey, sessionName } from './session.ts'
 import { sortSessions, useBoard } from './store.ts'
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -36,6 +36,9 @@ export default function App() {
   const [focusKey, setFocusKey] = useState<string | null>(null)
   const [stopping, setStopping] = useState<ReadonlySet<string>>(new Set())
   const [creating, setCreating] = useState(false)
+  // 응답을 보내는 중인 권한 요청 id
+  const [answering, setAnswering] = useState<ReadonlySet<string>>(new Set())
+  const inFlight = useRef(new Set<string>())
   const { sessions, projects, connection, filter } = useBoard()
   const { applyEvent, setSessions, setProjects, setConnection, setFilter } = useBoard()
 
@@ -134,6 +137,42 @@ export default function App() {
     }
   }
 
+  /**
+   * 권한 요청에 답한다. 요청 id 단위로 중복 전송을 막는다 (ref로 같은 렌더 안의 연속 클릭도 막음).
+   * 성공하면 서버가 `session.upserted`로 카드를 갱신한다. 실패는 배너로 보여 준다.
+   */
+  const answerPermission = async (s: Session, decision: Decision, reason?: string) => {
+    const requestId = answerableRequestId(s)
+    if (!requestId || inFlight.current.has(requestId)) return
+    inFlight.current.add(requestId)
+    setAnswering((prev) => new Set(prev).add(requestId))
+    setActionError(null)
+    try {
+      await api.answerPermission(sessionKey(s), {
+        request_id: requestId,
+        decision,
+        ...(decision === 'deny' && reason ? { message: reason } : {}),
+      })
+    } catch (e) {
+      setActionError(
+        e instanceof HttpError && e.status === 404
+          ? t('permission.gone')
+          : t('permission.failed', { message: message(e) }),
+      )
+    } finally {
+      inFlight.current.delete(requestId)
+      setAnswering((prev) => {
+        const next = new Set(prev)
+        next.delete(requestId)
+        return next
+      })
+    }
+  }
+  const isAnswering = (s: Session) => {
+    const id = answerableRequestId(s)
+    return id !== null && answering.has(id)
+  }
+
   // 새 세션은 WebSocket으로도 오지만, 응답을 바로 넣어 두면 곧장 크게 보기를 열 수 있다.
   const sessionCreated = (s: Session) => {
     setCreating(false)
@@ -198,6 +237,8 @@ export default function App() {
                 onBack={() => setFocusKey(null)}
                 onSelect={setFocusKey}
                 onStop={stopSession}
+                onAnswer={answerPermission}
+                answering={isAnswering(focused)}
               />
             ) : (
               <section className="focus">
@@ -220,6 +261,8 @@ export default function App() {
                     onOpen={() => setFocusKey(sessionKey(s))}
                     onStop={stopSession}
                     stopping={stopping.has(sessionKey(s))}
+                    onAnswer={answerPermission}
+                    answering={isAnswering(s)}
                   />
                 </div>
               ))}

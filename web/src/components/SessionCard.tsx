@@ -1,6 +1,7 @@
-import type { Session } from '../api/types.ts'
+import type { Decision, Session } from '../api/types.ts'
 import { useT } from '../i18n/index.ts'
-import { canStop, isOwned, sessionName } from '../session.ts'
+import { answerableRequestId, canStop, isOwned, isWaiting, sessionName } from '../session.ts'
+import { PermissionActions } from './PermissionActions.tsx'
 import { StatusBadge } from './StatusBadge.tsx'
 
 interface Props {
@@ -12,16 +13,37 @@ interface Props {
   /** owned 세션 중지 */
   onStop?: (s: Session) => void
   stopping?: boolean
+  /** 권한 요청 [허용] [거부]. 없으면 버튼을 숨긴다 */
+  onAnswer?: (s: Session, decision: Decision, message?: string) => void
+  /** 응답을 보내는 중 */
+  answering?: boolean
+  /** 키보드로 고른 대기 세션 */
+  selected?: boolean
 }
 
-export function SessionCard({ session: s, projectName, onRegister, onOpen, onStop, stopping }: Props) {
+export function SessionCard({
+  session: s,
+  projectName,
+  onRegister,
+  onOpen,
+  onStop,
+  stopping,
+  onAnswer,
+  answering,
+  selected,
+}: Props) {
   const t = useT()
-  const waiting = s.status === 'needs_permission' || s.status === 'needs_input'
+  const waiting = isWaiting(s)
+  const requestId = answerableRequestId(s)
   const owned = isOwned(s)
   // owned 세션은 pitwall 터미널에서, observed 세션은 IDE 터미널에서 답한다.
   const answerHint = owned ? t('card.answerInTerminal') : t('card.answerInIde')
   return (
-    <article className={`card${waiting ? ' card-waiting' : ''}`} data-session={s.id}>
+    <article
+      className={`card${waiting ? ' card-waiting' : ''}${selected ? ' card-selected' : ''}`}
+      data-session={s.id}
+      aria-current={selected ? 'true' : undefined}
+    >
       <header className="card-head">
         <h3 className="card-title" title={s.workspace}>
           {onOpen ? (
@@ -51,9 +73,11 @@ export function SessionCard({ session: s, projectName, onRegister, onOpen, onSto
         <div className="card-pending">
           <div className="card-label">{t('card.permission')}</div>
           <code className="card-code">{s.pending.summary || s.pending.tool_name}</code>
-          <p className="card-hint">
-            {answerHint} {t('card.approveLater')}
-          </p>
+          {requestId && onAnswer ? (
+            <PermissionActions key={requestId} busy={answering ?? false} onAnswer={(d, m) => onAnswer(s, d, m)} />
+          ) : (
+            <p className="card-hint">{answerHint}</p>
+          )}
         </div>
       )}
       {s.pending?.kind === 'input' && (

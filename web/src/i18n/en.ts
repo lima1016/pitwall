@@ -35,7 +35,6 @@ export const en = {
   'card.activity': 'Now',
   'card.permission': 'Wants to run',
   'card.answerInIde': 'Answer in your IDE terminal.',
-  'card.approveLater': 'Approving from the board comes in a later version.',
   'card.noBranch': 'no branch',
   'card.openHint': 'Open large view',
   'card.answerInTerminal': 'Open the session and answer in its terminal.',
@@ -78,6 +77,17 @@ export const en = {
   'new.submitting': 'Starting…',
   'new.cancel': 'Cancel',
   'new.failed': 'Could not start the session: {message}',
+  'permission.actions': 'Answer the permission request',
+  'permission.allow': 'Allow',
+  'permission.deny': 'Deny',
+  'permission.denyReason': 'Reason for Claude (optional)',
+  'permission.denyPlaceholder': 'e.g. use npm ci instead',
+  'permission.denySubmit': 'Send deny',
+  'permission.cancel': 'Cancel',
+  'permission.sending': 'Sending…',
+  'permission.failed': 'Could not send the answer: {message}',
+  'permission.gone':
+    'This request was already answered or handed to the terminal. If it is still asking, answer there.',
 } as const
 
 export type MessageKey = keyof typeof en

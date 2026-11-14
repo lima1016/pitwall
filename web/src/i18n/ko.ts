@@ -37,7 +37,6 @@ export const ko: Record<MessageKey, string> = {
   'card.activity': '현재',
   'card.permission': '실행하려는 작업',
   'card.answerInIde': 'IDE 터미널에서 답하세요.',
-  'card.approveLater': '보드에서 승인하는 기능은 다음 버전에 들어갑니다.',
   'card.noBranch': '브랜치 없음',
   'card.openHint': '크게 보기',
   'card.answerInTerminal': '세션을 열어 터미널에서 답하세요.',
@@ -79,4 +78,15 @@ export const ko: Record<MessageKey, string> = {
   'new.submitting': '시작하는 중…',
   'new.cancel': '취소',
   'new.failed': '세션을 시작하지 못했습니다: {message}',
+  'permission.actions': '권한 요청에 답하기',
+  'permission.allow': '허용',
+  'permission.deny': '거부',
+  'permission.denyReason': 'Claude에게 전할 사유 (선택)',
+  'permission.denyPlaceholder': '예: 대신 npm ci를 쓰세요',
+  'permission.denySubmit': '거부 보내기',
+  'permission.cancel': '취소',
+  'permission.sending': '보내는 중…',
+  'permission.failed': '응답을 보내지 못했습니다: {message}',
+  'permission.gone':
+    '이미 처리됐거나 터미널로 넘어간 요청입니다. 터미널에서 아직 묻고 있으면 거기서 답하세요.',
 }

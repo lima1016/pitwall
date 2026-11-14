@@ -1,7 +1,8 @@
 import type { ConnectionState } from '../api/socket.ts'
-import type { Session } from '../api/types.ts'
+import type { Decision, Session } from '../api/types.ts'
 import { useT } from '../i18n/index.ts'
-import { canStop, isFinished, sessionKey, sessionName } from '../session.ts'
+import { answerableRequestId, canStop, isFinished, sessionKey, sessionName } from '../session.ts'
+import { PermissionActions } from './PermissionActions.tsx'
 import { StatusBadge } from './StatusBadge.tsx'
 import { Terminal } from './Terminal.tsx'
 
@@ -16,6 +17,10 @@ interface Props {
   /** 다른 세션 열기. 값은 sessionKey */
   onSelect: (key: string) => void
   onStop: (s: Session) => void
+  /** 권한 요청 [허용] [거부] */
+  onAnswer?: (s: Session, decision: Decision, message?: string) => void
+  /** 응답을 보내는 중 */
+  answering?: boolean
 }
 
 /** 크게 보기 (DESIGN.md 8장). owned 세션은 터미널, observed 세션은 IDE 안내. */
@@ -28,10 +33,23 @@ export function FocusView({
   onBack,
   onSelect,
   onStop,
+  onAnswer,
+  answering,
 }: Props) {
   const t = useT()
   const key = sessionKey(s)
   const finished = isFinished(s)
+  const requestId = answerableRequestId(s)
+
+  const permissionBlock = s.pending?.kind === 'permission' && (
+    <div className="card-pending">
+      <div className="card-label">{t('card.permission')}</div>
+      <code className="card-code">{s.pending.summary || s.pending.tool_name}</code>
+      {requestId && onAnswer && (
+        <PermissionActions key={requestId} busy={answering ?? false} onAnswer={(d, m) => onAnswer(s, d, m)} />
+      )}
+    </div>
+  )
 
   return (
     <section className="focus">
@@ -83,6 +101,8 @@ export function FocusView({
 
       {s.origin.kind === 'owned' ? (
         <>
+          {/* owned 세션은 바로 아래 터미널에서도 답할 수 있다. 보드에서 답할 수 있을 때만 버튼을 띄운다 */}
+          {requestId && permissionBlock}
           {connection !== 'open' && !finished && (
             <p className="notice-bar" role="status">
               {t('focus.disconnected')}
@@ -99,12 +119,7 @@ export function FocusView({
         </>
       ) : (
         <div className="focus-observed">
-          {s.pending?.kind === 'permission' && (
-            <div className="card-pending">
-              <div className="card-label">{t('card.permission')}</div>
-              <code className="card-code">{s.pending.summary || s.pending.tool_name}</code>
-            </div>
-          )}
+          {permissionBlock}
           {s.pending?.kind === 'input' && (
             <div className="card-pending">
               <p className="card-message">{s.pending.message}</p>

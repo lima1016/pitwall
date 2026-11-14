@@ -1,4 +1,4 @@
-import { TERMINAL_STATUSES, type Session } from './api/types.ts'
+import { TERMINAL_STATUSES, WAITING_STATUSES, type Session } from './api/types.ts'
 
 /** 카드 제목: 작업 폴더 이름 + 세션 id 앞 8자 */
 export function sessionName(s: Session): string {
@@ -24,6 +24,19 @@ export function isOwned(s: Session): boolean {
 
 export function isFinished(s: Session): boolean {
   return TERMINAL_STATUSES.includes(s.status)
+}
+
+export function isWaiting(s: Session): boolean {
+  return WAITING_STATUSES.includes(s.status)
+}
+
+/**
+ * 보드에서 답할 수 있는 권한 요청의 id. `needs_permission`이고 `request_id`가 있을 때만.
+ * null이면 Notification만 왔거나 타임아웃으로 터미널에 넘어간 요청이다 (DESIGN.md 4.4).
+ */
+export function answerableRequestId(s: Session): string | null {
+  if (s.status !== 'needs_permission' || s.pending?.kind !== 'permission') return null
+  return s.pending.request_id
 }
 
 /** 중지 버튼: pitwall이 띄웠고 아직 끝나지 않은 세션만 */

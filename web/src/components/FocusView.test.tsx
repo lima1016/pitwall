@@ -71,6 +71,61 @@ describe('FocusView', () => {
     expect(screen.queryByRole('button', { name: 'Stop session' })).toBeNull()
   })
 
+  const permission = (request_id: string | null) => ({
+    status: 'needs_permission' as const,
+    pending: { kind: 'permission' as const, request_id, tool_name: 'Bash', summary: 'Bash: npm install' },
+  })
+
+  it('answers an observed permission request from the large view', () => {
+    const onAnswer = vi.fn()
+    const s = session(permission('req-1'))
+    render(
+      <FocusView
+        session={s}
+        sessions={[s]}
+        projectName="app"
+        connection="open"
+        stopping={false}
+        onBack={vi.fn()}
+        onSelect={vi.fn()}
+        onStop={vi.fn()}
+        onAnswer={onAnswer}
+      />,
+    )
+    expect(screen.getByText('Bash: npm install')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Deny' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Send deny' }))
+    expect(onAnswer).toHaveBeenCalledWith(s, 'deny', undefined)
+  })
+
+  it('answers an owned permission request above its terminal', () => {
+    const onAnswer = vi.fn()
+    const s = ownedSession(permission('req-1'))
+    render(
+      <FocusView
+        session={s}
+        sessions={[s]}
+        projectName="app"
+        connection="open"
+        stopping={false}
+        onBack={vi.fn()}
+        onSelect={vi.fn()}
+        onStop={vi.fn()}
+        onAnswer={onAnswer}
+      />,
+    )
+    expect(screen.getByTestId('terminal')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Allow' }))
+    expect(onAnswer).toHaveBeenCalledWith(s, 'allow', undefined)
+  })
+
+  it('has no answer buttons once the request moved to the terminal', () => {
+    setup(session(permission(null)))
+    expect(screen.getByText('Bash: npm install')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Allow' })).toBeNull()
+    expect(screen.getByText(/Answer in your IDE terminal/)).toBeTruthy()
+  })
+
   it('stops an owned session', () => {
     const p = setup(ownedSession())
     fireEvent.click(screen.getByRole('button', { name: 'Stop session' }))

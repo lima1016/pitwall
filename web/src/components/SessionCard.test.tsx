@@ -64,6 +64,38 @@ describe('SessionCard', () => {
     expect(screen.queryByRole('button', { name: /allow/i })).toBeNull()
   })
 
+  const answerable = (over: Partial<Session> = {}) =>
+    session({
+      status: 'needs_permission',
+      pending: { kind: 'permission', request_id: 'req-1', tool_name: 'Bash', summary: 'Bash: npm install' },
+      ...over,
+    })
+
+  it('offers allow and deny when the board can answer the request', () => {
+    const onAnswer = vi.fn()
+    const s = answerable()
+    render(<SessionCard session={s} projectName="app" onAnswer={onAnswer} />)
+    expect(screen.getByText('Bash: npm install')).toBeTruthy()
+    expect(screen.queryByText(/Answer in your IDE terminal/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Allow' }))
+    expect(onAnswer).toHaveBeenCalledWith(s, 'allow', undefined)
+  })
+
+  it('disables the answer buttons while answering', () => {
+    render(<SessionCard session={answerable()} projectName="app" onAnswer={vi.fn()} answering />)
+    expect((screen.getByRole('button', { name: 'Allow' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('does not offer buttons unless the status is needs_permission', () => {
+    render(<SessionCard session={answerable({ status: 'working' })} projectName="app" onAnswer={vi.fn()} />)
+    expect(screen.queryByRole('button', { name: 'Allow' })).toBeNull()
+  })
+
+  it('marks the keyboard-selected card', () => {
+    const { container } = render(<SessionCard session={answerable()} projectName="app" selected />)
+    expect(container.querySelector('.card-selected')).toBeTruthy()
+  })
+
   it('shows the question for needs_input', () => {
     const s = session({ status: 'needs_input', pending: { kind: 'input', message: 'Which DB?' } })
     render(<SessionCard session={s} projectName="app" />)
