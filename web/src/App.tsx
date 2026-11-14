@@ -4,6 +4,7 @@ import { ptyHub } from './api/pty.ts'
 import { boardSocketUrl, connectBoard } from './api/socket.ts'
 import type { ProjectSummary, Session } from './api/types.ts'
 import { FocusView } from './components/FocusView.tsx'
+import { NewSessionDialog } from './components/NewSessionDialog.tsx'
 import { SessionCard } from './components/SessionCard.tsx'
 import { Sidebar } from './components/Sidebar.tsx'
 import { TopBar } from './components/TopBar.tsx'
@@ -34,6 +35,7 @@ export default function App() {
   const [actionError, setActionError] = useState<string | null>(null)
   const [focusKey, setFocusKey] = useState<string | null>(null)
   const [stopping, setStopping] = useState<ReadonlySet<string>>(new Set())
+  const [creating, setCreating] = useState(false)
   const { sessions, projects, connection, filter } = useBoard()
   const { applyEvent, setSessions, setProjects, setConnection, setFilter } = useBoard()
 
@@ -132,6 +134,16 @@ export default function App() {
     }
   }
 
+  // 새 세션은 WebSocket으로도 오지만, 응답을 바로 넣어 두면 곧장 크게 보기를 열 수 있다.
+  const sessionCreated = (s: Session) => {
+    setCreating(false)
+    ptyHub.noteSession(s)
+    // 응답보다 첫 hook(id 변경)이 먼저 왔으면 옛 id로 다시 넣지 않는다 (카드 중복 방지).
+    const known = findByKey(Object.values(useBoard.getState().sessions), sessionKey(s))
+    if (!known) applyEvent({ type: 'session.upserted', session: s })
+    setFocusKey(sessionKey(s))
+  }
+
   if (!token) {
     return (
       <div className="app">
@@ -154,7 +166,15 @@ export default function App() {
 
   return (
     <div className="app">
-      <TopBar sessions={list} connection={connection} />
+      <TopBar sessions={list} connection={connection} onNewSession={() => setCreating(true)} />
+      {creating && (
+        <NewSessionDialog
+          projects={projects}
+          defaultProjectId={focused?.project_id ?? (filter === 'all' ? undefined : filter)}
+          onClose={() => setCreating(false)}
+          onCreated={sessionCreated}
+        />
+      )}
       <div className="layout">
         <Sidebar
           projects={projects}

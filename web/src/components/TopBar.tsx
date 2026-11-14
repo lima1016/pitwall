@@ -2,7 +2,14 @@ import type { ConnectionState } from '../api/socket.ts'
 import type { Session } from '../api/types.ts'
 import { LANGS, useLang, useT } from '../i18n/index.ts'
 
-export function TopBar({ sessions, connection }: { sessions: Session[]; connection: ConnectionState }) {
+interface Props {
+  sessions: Session[]
+  connection: ConnectionState
+  /** 없으면 [+ 새 세션] 버튼을 숨긴다 (토큰이 없을 때) */
+  onNewSession?: () => void
+}
+
+export function TopBar({ sessions, connection, onNewSession }: Props) {
   const t = useT()
   const { lang, setLang } = useLang()
   const count = (pred: (s: Session) => boolean) => sessions.filter(pred).length
@@ -30,6 +37,11 @@ export function TopBar({ sessions, connection }: { sessions: Session[]; connecti
           <dd data-testid="count-done">{done}</dd>
         </div>
       </dl>
+      {onNewSession && (
+        <button type="button" className="primary" onClick={onNewSession}>
+          {t('top.newSession')}
+        </button>
+      )}
       <div className="topbar-right">
         <span className={`conn conn-${connection}`} role="status">
           {t(`conn.${connection}`)}
