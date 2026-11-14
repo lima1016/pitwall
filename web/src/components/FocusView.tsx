@@ -2,6 +2,7 @@ import type { ConnectionState } from '../api/socket.ts'
 import type { Decision, Session } from '../api/types.ts'
 import { useT } from '../i18n/index.ts'
 import { answerableRequestId, canStop, isFinished, sessionKey, sessionName } from '../session.ts'
+import { Icon } from './Icon.tsx'
 import { PermissionActions } from './PermissionActions.tsx'
 import { StatusBadge } from './StatusBadge.tsx'
 import { Terminal } from './Terminal.tsx'
@@ -55,6 +56,7 @@ export function FocusView({
     <section className="focus">
       <nav className="focus-switch" aria-label={t('focus.switch')}>
         <button type="button" className="focus-back" onClick={onBack}>
+          <Icon name="arrow-left" size={14} />
           {t('focus.back')}
         </button>
         <ul>

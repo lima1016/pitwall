@@ -2,10 +2,12 @@ import { useState } from 'react'
 import type { ProjectSummary } from '../api/types.ts'
 import { useT } from '../i18n/index.ts'
 import { GitPanel } from './GitPanel.tsx'
+import { Icon, type IconName } from './Icon.tsx'
 import { MemoryPanel } from './MemoryPanel.tsx'
 
 type Tab = 'memory' | 'git'
 const TABS: readonly Tab[] = ['memory', 'git']
+const TAB_ICONS: Record<Tab, IconName> = { memory: 'file-text', git: 'git-branch' }
 
 interface Props {
   project: ProjectSummary
@@ -23,7 +25,7 @@ export function ProjectPanel({ project, memoryRevision, onClose }: Props) {
       <div className="panel-head">
         <h2 title={project.path}>{project.name}</h2>
         <button type="button" className="panel-close" aria-label={t('panel.close')} title={t('panel.close')} onClick={onClose}>
-          ×
+          <Icon name="x" size={16} />
         </button>
       </div>
       <div className="tabs" role="tablist">
@@ -37,6 +39,7 @@ export function ProjectPanel({ project, memoryRevision, onClose }: Props) {
             aria-controls={`panel-${id}`}
             onClick={() => setTab(id)}
           >
+            <Icon name={TAB_ICONS[id]} size={14} />
             {t(`panel.${id}`)}
           </button>
         ))}

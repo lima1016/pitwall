@@ -1,6 +1,7 @@
 import type { Decision, Session } from '../api/types.ts'
 import { useT } from '../i18n/index.ts'
 import { answerableRequestId, canStop, isFinished, isOwned, isWaiting, sessionName } from '../session.ts'
+import { Icon } from './Icon.tsx'
 import { PermissionActions } from './PermissionActions.tsx'
 import { StatusBadge } from './StatusBadge.tsx'
 
@@ -70,13 +71,14 @@ export function SessionCard({
             disabled={dismissing}
             onClick={() => onDismiss(s)}
           >
-            ×
+            <Icon name="x" size={14} />
           </button>
         )}
       </header>
       <p className="card-meta">
         <span>{projectName ?? t('projects.unclassified')}</span>
         <span aria-hidden="true"> · </span>
+        <Icon name="git-branch" size={12} className="meta-icon" />
         <span className={s.branch ? 'mono' : undefined}>{s.branch ?? t('card.noBranch')}</span>
         {owned && (
           <>

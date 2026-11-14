@@ -3,6 +3,7 @@ import type { ProjectSummary, Session } from '../api/types.ts'
 import { useT } from '../i18n/index.ts'
 import type { ProjectFilter } from '../store.ts'
 import { sessionName } from '../session.ts'
+import { Icon, type IconName } from './Icon.tsx'
 import { StatusBadge } from './StatusBadge.tsx'
 
 interface Props {
@@ -89,7 +90,13 @@ export function Sidebar({
     }
   }
 
-  const item = (id: ProjectFilter, label: string, list: Session[], extra?: React.ReactNode) => (
+  const item = (
+    id: ProjectFilter,
+    label: string,
+    list: Session[],
+    extra?: React.ReactNode,
+    icon: IconName = 'folder',
+  ) => (
     <li key={id} className={menuFor === id ? 'menu-open' : undefined}>
       <button
         type="button"
@@ -97,6 +104,7 @@ export function Sidebar({
         aria-current={filter === id}
         onClick={() => onFilter(id)}
       >
+        <Icon name={icon} size={14} className="nav-icon" />
         <span className="nav-name">{label}</span>
         <span className="nav-count">{list.filter(isLive).length}</span>
         {list.some(isWaiting) && (
@@ -112,7 +120,7 @@ export function Sidebar({
       <section>
         <h2>{t('projects.title')}</h2>
         <ul className="nav" ref={navRef}>
-          {item('all', t('projects.all'), sessions)}
+          {item('all', t('projects.all'), sessions, undefined, 'columns')}
           {projects.map((p) =>
             item(
               p.id,
@@ -128,7 +136,7 @@ export function Sidebar({
                     disabled={starting.has(p.id)}
                     onClick={() => void quickStart(p)}
                   >
-                    ▶
+                    <Icon name="play" size={12} />
                   </button>
                 )}
                 <button
@@ -140,7 +148,7 @@ export function Sidebar({
                   aria-expanded={menuFor === p.id}
                   onClick={() => setMenuFor(menuFor === p.id ? null : p.id)}
                 >
-                  ⋯
+                  <Icon name="more-horizontal" size={16} />
                 </button>
                 {menuFor === p.id && (
                   <div className="nav-menu" role="menu" onKeyDown={onMenuKeyDown}>
@@ -190,7 +198,7 @@ export function Sidebar({
               </div>,
             ),
           )}
-          {unclassified.length > 0 && item('unclassified', t('projects.unclassified'), unclassified)}
+          {unclassified.length > 0 && item('unclassified', t('projects.unclassified'), unclassified, undefined, 'inbox')}
         </ul>
         {startError && (
           <p className="error" role="alert">
@@ -206,7 +214,10 @@ export function Sidebar({
               placeholder={t('projects.addPlaceholder')}
               onChange={(e) => setPath(e.target.value)}
             />
-            <button type="submit">{t('projects.addSubmit')}</button>
+            <button type="submit" title={t('projects.addSubmit')}>
+              <Icon name="plus" size={14} />
+              {t('projects.addSubmit')}
+            </button>
           </div>
           {error && <p className="error">{error}</p>}
         </form>

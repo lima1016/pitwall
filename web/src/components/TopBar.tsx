@@ -2,6 +2,7 @@ import type { ConnectionState } from '../api/socket.ts'
 import type { Session } from '../api/types.ts'
 import { LANGS, useLang, useT } from '../i18n/index.ts'
 import { countByGroup } from '../session.ts'
+import { Icon, Wordmark, type IconName } from './Icon.tsx'
 
 interface Props {
   sessions: Session[]
@@ -15,6 +16,7 @@ interface Props {
 
 export type View = 'board' | 'dashboard'
 const VIEWS: readonly View[] = ['board', 'dashboard']
+const VIEW_ICONS: Record<View, IconName> = { board: 'columns', dashboard: 'layout-dashboard' }
 
 export function TopBar({ sessions, connection, onNewSession, view, onViewChange }: Props) {
   const t = useT()
@@ -24,6 +26,7 @@ export function TopBar({ sessions, connection, onNewSession, view, onViewChange 
   return (
     <header className="topbar">
       <div className="brand">
+        <Wordmark size={22} />
         <h1>pitwall</h1>
         <span className="muted">{t('app.tagline')}</span>
       </div>
@@ -45,13 +48,15 @@ export function TopBar({ sessions, connection, onNewSession, view, onViewChange 
         <div className="view-toggle" role="group" aria-label={t('top.view')}>
           {VIEWS.map((v) => (
             <button key={v} type="button" aria-pressed={view === v} onClick={() => onViewChange(v)}>
+              <Icon name={VIEW_ICONS[v]} size={14} />
               {t(`top.${v}`)}
             </button>
           ))}
         </div>
       )}
       {onNewSession && (
-        <button type="button" className="primary" onClick={onNewSession}>
+        <button type="button" className="primary with-icon" onClick={onNewSession}>
+          <Icon name="plus" size={14} />
           {t('top.newSession')}
         </button>
       )}
