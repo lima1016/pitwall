@@ -288,6 +288,17 @@ describe('App with a token', () => {
     hasFocus.mockRestore()
   })
 
+  it('shows the waiting count in the tab title', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(jsonResponse(200, []))))
+    document.title = 'pitwall'
+    const ws = await renderWith(asking(), session({ id: 'other', status: 'needs_input' }))
+    expect(document.title).toBe('(2) pitwall')
+    act(() => ws.emit({ type: 'session.upserted', session: asking({ status: 'working', pending: null }) }))
+    expect(document.title).toBe('(1) pitwall')
+    act(() => ws.emit({ type: 'session.removed', session_id: 'other' }))
+    expect(document.title).toBe('pitwall')
+  })
+
   it('survives request events from the server', async () => {
     vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(jsonResponse(200, []))))
     const ws = await renderWith(asking())

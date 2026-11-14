@@ -10,7 +10,8 @@ import { Sidebar } from './components/Sidebar.tsx'
 import { TopBar } from './components/TopBar.tsx'
 import { translate, useLang, useT } from './i18n/index.ts'
 import { useWaitingNotifications } from './notify.ts'
-import { answerableRequestId, findByKey, isOwned, sessionKey, sessionName } from './session.ts'
+import { answerableRequestId, findByKey, isOwned, isWaiting, sessionKey, sessionName } from './session.ts'
+import { useTitleBadge } from './title.ts'
 import { sortSessions, useBoard } from './store.ts'
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -98,6 +99,7 @@ export default function App() {
   const projectName = (id: string | null) => projects.find((p) => p.id === id)?.name ?? null
   const focused = useFocusedSession(list, focusKey)
   useWaitingNotifications(list)
+  useTitleBadge(list.filter(isWaiting).length)
 
   const addProject = async (path: string) => {
     setError(null)
