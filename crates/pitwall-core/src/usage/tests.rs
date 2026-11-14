@@ -41,14 +41,45 @@ fn encodes_colon_and_both_slashes() {
 }
 
 #[test]
-fn encoding_leaves_no_separator_and_rejects_special_names() {
-    for p in [r"C:\a\..\b", "/x/y/../z", r"\\server\share\p"] {
+fn encodes_every_non_alphanumeric_char_independently() {
+    // 점, 공백, 밑줄, 괄호, 물결 모두 `-` 하나로. 연속돼도 합치지 않고, 대소문자는 유지.
+    let cases = [
+        (r"C:\Users\Kim Y\my.app", "C--Users-Kim-Y-my-app"),
+        (r"C:\git\my_proj (copy)", "C--git-my-proj--copy-"),
+        ("/home/kim/~/a.b.c", "-home-kim---a-b-c"),
+        (r"D:\Work\Foo.Bar\v1.2", "D--Work-Foo-Bar-v1-2"),
+    ];
+    for (cwd, want) in cases {
+        assert_eq!(encode_cwd(Path::new(cwd)).as_deref(), Some(want), "{cwd}");
+    }
+}
+
+#[test]
+fn encodes_non_ascii_as_dash_per_char() {
+    // 비ASCII는 실측하지 못해 보수적으로 문자 하나당 `-` 하나.
+    assert_eq!(
+        encode_cwd(Path::new("/home/김a")).as_deref(),
+        Some("-home--a")
+    );
+}
+
+#[test]
+fn encoding_output_is_only_ascii_alnum_and_dash_and_rejects_empty() {
+    for p in [
+        r"C:\a\..\b",
+        "/x/y/../z",
+        r"\\server\share\p",
+        ".",
+        "..",
+        "n\0b",
+    ] {
         let e = encode_cwd(Path::new(p)).unwrap();
-        assert!(!e.contains(['/', '\\', ':']), "{e}");
+        assert!(
+            e.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'),
+            "{e}"
+        );
     }
-    for p in ["", ".", "..", "nul\0byte"] {
-        assert_eq!(encode_cwd(Path::new(p)), None, "{p:?}");
-    }
+    assert_eq!(encode_cwd(Path::new("")), None);
 }
 
 #[test]

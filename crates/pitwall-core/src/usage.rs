@@ -43,23 +43,17 @@ pub struct ProjectUsage {
     pub sessions: Vec<SessionUsage>,
 }
 
-/// cwd를 Claude Code 트랜스크립트 폴더 이름으로 바꾼다: `:`, `\`, `/`를 전부 `-`로 (DESIGN.md 3.3).
-/// 결과에는 경로 구분자가 없어 트랜스크립트 홈 바로 아래 한 단계만 가리킨다.
-/// 비었거나 `.`/`..`이거나 NUL이 있으면 None (이런 이름으로는 읽지 않는다).
+/// cwd를 Claude Code 트랜스크립트 폴더 이름으로 바꾼다: ASCII 영문/숫자가 아닌 문자는
+/// 하나하나 `-`로 (연속돼도 합치지 않고, 대소문자는 유지) (DESIGN.md 3.3).
+/// 결과는 `[A-Za-z0-9-]`뿐이라 구분자·`.`·`..`·NUL이 남지 않고 트랜스크립트 홈 바로 아래 한 단계만 가리킨다.
+/// 비어 있으면 None.
 pub fn encode_cwd(cwd: &Path) -> Option<String> {
     let name: String = cwd
         .to_string_lossy()
         .chars()
-        .map(|c| {
-            if matches!(c, ':' | '\\' | '/') {
-                '-'
-            } else {
-                c
-            }
-        })
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect();
-    let bad = name.is_empty() || name == "." || name == ".." || name.contains('\0');
-    (!bad).then_some(name)
+    (!name.is_empty()).then_some(name)
 }
 
 /// 트랜스크립트 홈 계산 (환경을 직접 읽지 않는 순수 함수).
