@@ -1,6 +1,10 @@
 import type {
   ApiError,
   CreateSessionRequest,
+  GitSummary,
+  MemoryListing,
+  MemorySave,
+  MemorySaved,
   PermissionAnswer,
   Project,
   ProjectSummary,
@@ -63,9 +67,12 @@ export function setToken(value: string): void {
 
 export class HttpError extends Error {
   readonly status: number
-  constructor(status: number, message: string) {
+  /** 오류 응답 JSON 본문 (예: 409의 `current_hash`). JSON이 아니면 undefined */
+  readonly body: unknown
+  constructor(status: number, message: string, body?: unknown) {
     super(message)
     this.status = status
+    this.body = body
   }
 }
 
@@ -80,12 +87,14 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   })
   if (!res.ok) {
     let message = res.statusText
+    let errorBody: unknown
     try {
-      message = ((await res.json()) as ApiError).error ?? message
+      errorBody = await res.json()
+      message = (errorBody as ApiError).error ?? message
     } catch {
       // 본문이 JSON이 아니면 상태 문구를 쓴다
     }
-    throw new HttpError(res.status, message)
+    throw new HttpError(res.status, message, errorBody)
   }
   return (res.status === 204 ? undefined : await res.json()) as T
 }
@@ -104,4 +113,12 @@ export const api = {
   /** 보드의 [허용] / [거부]. `id`에는 현재 id 또는 owned tag를 쓸 수 있다 */
   answerPermission: (id: string, body: PermissionAnswer) =>
     request<void>('POST', `/api/sessions/${encodeURIComponent(id)}/permission`, body),
+  /** 프로젝트 메모리 파일 목록과 내용 */
+  memory: (projectId: string) =>
+    request<MemoryListing>('GET', `/api/projects/${encodeURIComponent(projectId)}/memory`),
+  /** 메모리 파일 저장. 충돌이면 409 `HttpError`이고 `body`가 `MemoryConflict` */
+  saveMemory: (projectId: string, body: MemorySave) =>
+    request<MemorySaved>('PUT', `/api/projects/${encodeURIComponent(projectId)}/memory`, body),
+  /** 프로젝트 git 요약. git 실패는 422 */
+  git: (projectId: string) => request<GitSummary>('GET', `/api/projects/${encodeURIComponent(projectId)}/git`),
 }

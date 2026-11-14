@@ -27,6 +27,19 @@ describe('board store', () => {
     expect(useBoard.getState().sessions).toBe(before)
   })
 
+  it('counts memory.changed events per project without touching sessions', () => {
+    const { applyEvent } = useBoard.getState()
+    const before = useBoard.getState().sessions
+    const rev = (id: string) => useBoard.getState().memoryRevision[id] ?? 0
+    const start = rev('p1')
+    applyEvent({ type: 'memory.changed', project_id: 'p1', path: 'CLAUDE.md' })
+    applyEvent({ type: 'memory.changed', project_id: 'p1', path: '.claude/settings.json' })
+    applyEvent({ type: 'memory.changed', project_id: 'p2', path: 'CLAUDE.md' })
+    expect(rev('p1')).toBe(start + 2)
+    expect(rev('p2')).toBeGreaterThan(0)
+    expect(useBoard.getState().sessions).toBe(before)
+  })
+
   it('sorts by most recently updated', () => {
     const sorted = sortSessions([s('old', '2026-01-01'), s('new', '2026-02-01')])
     expect(sorted.map((x) => x.id)).toEqual(['new', 'old'])

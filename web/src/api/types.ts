@@ -84,10 +84,83 @@ export interface CreateSessionRequest {
   prompt?: string
 }
 
+/** 프로젝트 메모리 파일 하나. `hash`는 내용의 SHA-256 16진수 (DESIGN.md 6.1 메모리 API) */
+export interface MemoryFile {
+  /** 프로젝트 루트 기준 상대 경로, 구분자 `/` */
+  path: string
+  content: string
+  hash: string
+}
+
+/** 텍스트가 아니어서 내용을 보내지 않은 파일 */
+export interface MemorySkipped {
+  path: string
+  reason: 'binary' | 'too_large'
+}
+
+/** `GET /api/projects/:id/memory` */
+export interface MemoryListing {
+  files: MemoryFile[]
+  skipped: MemorySkipped[]
+}
+
+/**
+ * `PUT /api/projects/:id/memory` 본문. `base_hash`는 편집을 시작한 내용의 해시,
+ * null이면 새 파일 만들기. 현재 파일과 다르면 409 `MemoryConflict`
+ */
+export interface MemorySave {
+  path: string
+  content: string
+  base_hash: string | null
+}
+
+/** `PUT memory` 성공 200 */
+export interface MemorySaved {
+  path: string
+  hash: string
+}
+
+/** `PUT memory` 409 본문. 파일이 없어졌으면 `current_hash`가 null */
+export interface MemoryConflict {
+  error: string
+  current_hash: string | null
+}
+
+export interface Worktree {
+  path: string
+  head: string | null
+  /** `refs/heads/`를 뗀 이름. detached면 null */
+  branch: string | null
+  detached: boolean
+  bare: boolean
+}
+
+export interface Commit {
+  hash: string
+  short_hash: string
+  author: string
+  /** ISO 8601 */
+  date: string
+  subject: string
+}
+
+/** `GET /api/projects/:id/git`. git 실패는 422 */
+export interface GitSummary {
+  /** detached HEAD면 null */
+  branch: string | null
+  worktrees: Worktree[]
+  /** `git status --porcelain` 줄 수 */
+  changed_files: number
+  /** 최근 10개 */
+  recent_commits: Commit[]
+}
+
 /** WebSocket `/ws` 서버 → 클라이언트 보드 이벤트 */
 export type BoardEvent =
   | { type: 'session.upserted'; session: Session }
   | { type: 'session.removed'; session_id: string }
+  /** 메모리 파일이 바뀌었다 (pitwall이 저장한 변경 포함). 해시는 없다 */
+  | { type: 'memory.changed'; project_id: string; path: string }
   /** 보드에서 답할 수 있는 권한 요청이 생겼다. 카드는 `session.upserted`로도 갱신된다 */
   | { type: 'request.created'; session_id: string; request_id: string; tool_name: string; summary: string }
   | { type: 'request.resolved'; session_id: string; request_id: string; resolution: Resolution }

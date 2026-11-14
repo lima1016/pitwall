@@ -118,3 +118,51 @@ describe('api.stopSession', () => {
     await expect(api.stopSession('obs')).rejects.toThrow('not an owned session')
   })
 })
+
+describe('api.dismissSession', () => {
+  it('deletes the session and accepts 204', async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }))
+    await expect(api.dismissSession('a/b')).resolves.toBeUndefined()
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/sessions/a%2Fb')
+    expect((fetchMock.mock.calls[0][1] as RequestInit).method).toBe('DELETE')
+  })
+})
+
+describe('memory and git', () => {
+  it('reads the memory listing of a project', async () => {
+    const listing = { files: [{ path: 'CLAUDE.md', content: '# hi', hash: 'h1' }], skipped: [] }
+    fetchMock.mockResolvedValue(jsonResponse(200, listing))
+    await expect(api.memory('p 1')).resolves.toEqual(listing)
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/projects/p%201/memory')
+  })
+
+  it('puts a memory file with its base hash', async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, { path: 'CLAUDE.md', hash: 'h2' }))
+    await expect(api.saveMemory('p1', { path: 'CLAUDE.md', content: 'x', base_hash: 'h1' })).resolves.toEqual({
+      path: 'CLAUDE.md',
+      hash: 'h2',
+    })
+    const init = fetchMock.mock.calls[0][1] as RequestInit
+    expect(init.method).toBe('PUT')
+    expect(JSON.parse(String(init.body))).toEqual({ path: 'CLAUDE.md', content: 'x', base_hash: 'h1' })
+  })
+
+  it('keeps the conflict body so the current hash can be read', async () => {
+    fetchMock.mockResolvedValue(jsonResponse(409, { error: 'file changed since it was read', current_hash: 'h3' }))
+    const err: unknown = await api
+      .saveMemory('p1', { path: 'CLAUDE.md', content: 'x', base_hash: 'h1' })
+      .catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(HttpError)
+    const http = err as HttpError
+    expect(http.status).toBe(409)
+    expect(http.message).toBe('file changed since it was read')
+    expect(http.body).toEqual({ error: 'file changed since it was read', current_hash: 'h3' })
+  })
+
+  it('reads the git summary of a project', async () => {
+    const summary = { branch: 'main', worktrees: [], changed_files: 0, recent_commits: [] }
+    fetchMock.mockResolvedValue(jsonResponse(200, summary))
+    await expect(api.git('p1')).resolves.toEqual(summary)
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/projects/p1/git')
+  })
+})
