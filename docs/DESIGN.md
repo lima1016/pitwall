@@ -329,7 +329,7 @@ pitwall은 프로세스를 실행하고 권한 요청에 답할 수 있다. 다�
 
 1. `127.0.0.1`에만 바인딩한다. `0.0.0.0` 옵션은 만들지 않는다.
 2. 서버 시작 시 256비트 랜덤 토큰을 만든다.
-   - 브라우저: 시작 URL `http://127.0.0.1:7311/#token=...`로 전달한다. 프론트는 이를 메모리에 보관하고 `Authorization: Bearer` 헤더로 보낸다. 쿠키는 쓰지 않는다.
+   - 브라우저: 시작 URL `http://127.0.0.1:7311/#token=...`로 전달한다. 프론트는 이를 `sessionStorage`에 보관하고 `Authorization` 헤더(`Bearer` 방식)로 보낸다. 쿠키는 쓰지 않는다. `sessionStorage`는 탭을 닫으면 지워지고 다른 탭과 공유되지 않는다(13장 결정 기록, M2 "새로고침 후 복원" 완료 기준 때문에 메모리 전용에서 바꿈).
    - hook: `~/.pitwall/runtime.json`에서 읽는다.
    - WebSocket: 브라우저 WebSocket은 헤더를 못 붙이므로 `Sec-WebSocket-Protocol: pitwall, <token>`으로 보낸다. 서버는 `pitwall`을 선택해 응답한다. URL 쿼리는 로그에 남을 수 있어 쓰지 않는다.
 3. `Origin` 헤더 검사: REST와 WebSocket 모두 `http://127.0.0.1:<port>`만 허용한다. 다른 웹사이트가 localhost로 요청을 보내는 공격(DNS rebinding, CSRF)을 막는다. `Host` 헤더도 검사한다 (`127.0.0.1:<port>`만).
@@ -466,3 +466,4 @@ UI 원칙:
 | 2026-11-14 | 기존 worktree는 `git worktree list`에 있는 경로만 허용 | API로 임의 폴더에서 프로세스를 띄우지 못하게 한다 |
 | 2026-11-14 | M2 새 세션 창의 기존 worktree는 경로 직접 입력 | worktree 목록 API는 M4(`/api/projects/:id/git`) 범위다. M2에서 API를 늘리지 않고, 서버 검증(4.6)으로 임의 폴더 실행은 막힌다 |
 | 2026-11-14 | 브라우저는 터미널마다 연결당 `pty.attach`를 한 번만 보내고 출력을 직접 보관한다 | 서버에 detach 메시지가 없어 attach할 때마다 링버퍼가 다시 오면 화면에 같은 내용이 두 번 그려진다(React StrictMode 이중 마운트, 화면 전환). 연결당 한 번이면 링버퍼 → 실시간 순서가 한 번만 온다 |
+| 2026-11-14 | 접속 토큰을 메모리 변수 대신 `sessionStorage`에 보관 | M2 완료 기준("새로고침 후에도 화면이 복원된다")과 메모리 전용 저장이 충돌한다. `sessionStorage`는 `localStorage`보다 수명이 짧고(탭을 닫으면 삭제) 쿠키가 아니라 자동 전송되지 않으며 다른 탭·사이트와 공유되지 않아, XSS 외의 공격 표면을 늘리지 않으면서 새로고침 생존 요건을 만족한다 |
