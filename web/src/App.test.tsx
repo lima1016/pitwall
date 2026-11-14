@@ -224,6 +224,94 @@ describe('App with a token', () => {
     expect((screen.getByLabelText('Project') as HTMLSelectElement).value).toBe('p2')
   })
 
+  describe('project panel (M4)', () => {
+    const project = { id: 'p1', name: 'app', path: 'C:/work/app', session_count: 0, waiting_count: 0 }
+
+    function setupProject() {
+      let memory = { files: [{ path: 'CLAUDE.md', content: '# rules', hash: 'h1' }], skipped: [] }
+      const fetchMock = vi.fn((path: string, init?: RequestInit) => {
+        if (path === '/api/projects') return Promise.resolve(jsonResponse(200, [project]))
+        if (path === '/api/projects/p1/memory' && init?.method === 'PUT') {
+          const body = JSON.parse(String(init.body)) as { content: string }
+          memory = { files: [{ path: 'CLAUDE.md', content: body.content, hash: 'h-saved' }], skipped: [] }
+          return Promise.resolve(jsonResponse(200, { path: 'CLAUDE.md', hash: 'h-saved' }))
+        }
+        if (path === '/api/projects/p1/memory') return Promise.resolve(jsonResponse(200, memory))
+        if (path === '/api/projects/p1/git')
+          return Promise.resolve(
+            jsonResponse(200, { branch: 'main', worktrees: [], changed_files: 2, recent_commits: [] }),
+          )
+        return Promise.resolve(jsonResponse(200, []))
+      })
+      vi.stubGlobal('fetch', fetchMock)
+      return {
+        fetchMock,
+        sessionWrites: (content: string) => {
+          memory = { files: [{ path: 'CLAUDE.md', content, hash: 'h-session' }], skipped: [] }
+        },
+      }
+    }
+
+    async function openProject() {
+      const ws = await renderWith()
+      await vi.waitFor(() => expect(useBoard.getState().projects).toHaveLength(1))
+      fireEvent.click(screen.getByRole('button', { name: /^app/ }))
+      return ws
+    }
+
+    it('is hidden until a project is selected', async () => {
+      setupProject()
+      await renderWith()
+      expect(screen.queryByRole('tab', { name: 'Memory' })).toBeNull()
+    })
+
+    it('shows "just changed" when a session edits CLAUDE.md', async () => {
+      const server = setupProject()
+      const ws = await openProject()
+      expect(((await screen.findByRole('textbox', { name: 'Contents of CLAUDE.md' })) as HTMLTextAreaElement).value).toBe(
+        '# rules',
+      )
+      server.sessionWrites('# rules\nfrom a session')
+      act(() => ws.emit({ type: 'memory.changed', project_id: 'p1', path: 'CLAUDE.md' }))
+      expect(await screen.findByText('Just changed')).toBeTruthy()
+    })
+
+    it('saves an edit from the board and does not flag its own change', async () => {
+      const server = setupProject()
+      const ws = await openProject()
+      const editor = (await screen.findByRole('textbox', { name: 'Contents of CLAUDE.md' })) as HTMLTextAreaElement
+      fireEvent.change(editor, { target: { value: '# rules\nfrom the board' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+      await vi.waitFor(() =>
+        expect(server.fetchMock.mock.calls.some(([p, i]) => p === '/api/projects/p1/memory' && i?.method === 'PUT')).toBe(
+          true,
+        ),
+      )
+      const put = server.fetchMock.mock.calls.find(([, i]) => i?.method === 'PUT')
+      expect(JSON.parse(String(put?.[1]?.body))).toEqual({
+        path: 'CLAUDE.md',
+        content: '# rules\nfrom the board',
+        base_hash: 'h1',
+      })
+      await vi.waitFor(() => expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true))
+      act(() => ws.emit({ type: 'memory.changed', project_id: 'p1', path: 'CLAUDE.md' }))
+      await act(async () => {})
+      await vi.waitFor(() =>
+        expect(server.fetchMock.mock.calls.filter(([p, i]) => p === '/api/projects/p1/memory' && i?.method === 'GET')).toHaveLength(
+          2,
+        ),
+      )
+      expect(screen.queryByText('Just changed')).toBeNull()
+    })
+
+    it('switches to the git tab', async () => {
+      setupProject()
+      await openProject()
+      fireEvent.click(screen.getByRole('tab', { name: 'Git' }))
+      expect((await screen.findByTestId('git-changed')).textContent).toBe('2')
+    })
+  })
+
   const asking = (over: Partial<Session> = {}) =>
     session({
       status: 'needs_permission',

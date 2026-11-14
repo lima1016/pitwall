@@ -5,6 +5,7 @@ import { boardSocketUrl, connectBoard } from './api/socket.ts'
 import type { Decision, ProjectSummary, Session } from './api/types.ts'
 import { FocusView } from './components/FocusView.tsx'
 import { NewSessionDialog } from './components/NewSessionDialog.tsx'
+import { ProjectPanel } from './components/ProjectPanel.tsx'
 import { SessionCard } from './components/SessionCard.tsx'
 import { Sidebar } from './components/Sidebar.tsx'
 import { TopBar } from './components/TopBar.tsx'
@@ -51,7 +52,7 @@ export default function App() {
   const inFlight = useRef(new Set<string>())
   // 키보드로 고른 대기 세션 (sessionKey)
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
-  const { sessions, projects, connection, filter } = useBoard()
+  const { sessions, projects, connection, filter, memoryRevision } = useBoard()
   const { applyEvent, setSessions, setProjects, setConnection, setFilter } = useBoard()
 
   const refreshProjects = useCallback(async () => {
@@ -107,6 +108,8 @@ export default function App() {
     filter === 'all' ? true : filter === 'unclassified' ? s.project_id === null : s.project_id === filter,
   )
   const projectName = (id: string | null) => projects.find((p) => p.id === id)?.name ?? null
+  // 오른쪽 패널: 프로젝트를 골랐을 때 전체 보기에서만 (크게 보기는 터미널 폭 우선, DESIGN.md 8장)
+  const panelProject = focusKey === null ? projects.find((p) => p.id === filter) : undefined
   const focused = useFocusedSession(list, focusKey)
   useWaitingNotifications(list)
   useTitleBadge(list.filter(isWaiting).length)
@@ -274,7 +277,7 @@ export default function App() {
           onCreated={sessionCreated}
         />
       )}
-      <div className="layout">
+      <div className={`layout${panelProject ? ' with-panel' : ''}`}>
         <Sidebar
           projects={projects}
           sessions={list}
@@ -333,6 +336,14 @@ export default function App() {
             </div>
           )}
         </main>
+        {panelProject && (
+          // 프로젝트를 바꾸면 편집 상태와 아는 해시를 새로 시작한다
+          <ProjectPanel
+            key={panelProject.id}
+            project={panelProject}
+            memoryRevision={memoryRevision[panelProject.id] ?? 0}
+          />
+        )}
       </div>
     </div>
   )
