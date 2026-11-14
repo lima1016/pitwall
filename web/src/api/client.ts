@@ -6,24 +6,58 @@ import type {
   Session,
 } from './types.ts'
 
-// 토큰은 시작 URL의 `#token=...`으로 받는다. 메모리에만 두고 주소창에서는 지운다 (DESIGN.md 7장).
+// 토큰은 시작 URL의 `#token=...`으로 받는다. sessionStorage에 두고 주소창에서는 지운다 (DESIGN.md 7장).
+// sessionStorage는 탭을 닫으면 지워지고 다른 탭·사이트와 공유되지 않는다. 새로고침에도 남아 있어야
+// M2 완료 기준("새로고침 후에도 화면이 복원된다")을 만족한다 (13장 결정 기록, 2026-11-14).
+const STORAGE_KEY = 'pitwall.token'
+
+function readStoredToken(): string {
+  try {
+    return window.sessionStorage.getItem(STORAGE_KEY) ?? ''
+  } catch {
+    // sessionStorage가 막힌 환경(프라이빗 모드 등)에서도 죽지 않는다.
+    return ''
+  }
+}
+
+function writeStoredToken(value: string): void {
+  try {
+    if (value) {
+      window.sessionStorage.setItem(STORAGE_KEY, value)
+    } else {
+      window.sessionStorage.removeItem(STORAGE_KEY)
+    }
+  } catch {
+    // 저장에 실패해도 getToken()은 메모리 값을 계속 돌려준다.
+  }
+}
+
 let token = ''
 
 export function takeTokenFromLocation(): string {
   const match = /(?:^#|&)token=([0-9a-fA-F]+)/.exec(window.location.hash)
   if (match) {
     token = match[1]
+    writeStoredToken(token)
     history.replaceState(null, '', window.location.pathname + window.location.search)
+    return token
+  }
+  if (!token) {
+    token = readStoredToken()
   }
   return token
 }
 
 export function getToken(): string {
+  if (!token) {
+    token = readStoredToken()
+  }
   return token
 }
 
 export function setToken(value: string): void {
   token = value
+  writeStoredToken(value)
 }
 
 export class HttpError extends Error {

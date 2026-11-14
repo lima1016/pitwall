@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { api, HttpError, setToken } from './client.ts'
+import { api, getToken, HttpError, setToken, takeTokenFromLocation } from './client.ts'
 
 function jsonResponse(status: number, body?: unknown): Response {
   return new Response(body === undefined ? null : JSON.stringify(body), {
@@ -17,7 +17,39 @@ beforeEach(() => {
 })
 afterEach(() => {
   setToken('')
+  window.sessionStorage.clear()
+  window.location.hash = ''
   vi.unstubAllGlobals()
+})
+
+describe('token storage', () => {
+  it('persists the token in sessionStorage so a reload keeps it', () => {
+    setToken('persisted')
+    expect(window.sessionStorage.getItem('pitwall.token')).toBe('persisted')
+    expect(getToken()).toBe('persisted')
+  })
+
+  it('clearing the token removes it from sessionStorage', () => {
+    setToken('x')
+    setToken('')
+    expect(window.sessionStorage.getItem('pitwall.token')).toBeNull()
+  })
+
+  it('takeTokenFromLocation falls back to sessionStorage when the hash is empty', () => {
+    window.sessionStorage.setItem('pitwall.token', 'stored')
+    setToken('') // 메모리는 비웠지만 sessionStorage에는 남아 있다
+    window.sessionStorage.setItem('pitwall.token', 'stored')
+    window.location.hash = ''
+    expect(takeTokenFromLocation()).toBe('stored')
+  })
+
+  it('a token in the URL hash overwrites sessionStorage', () => {
+    window.sessionStorage.setItem('pitwall.token', 'old')
+    window.location.hash = '#token=abc123'
+    expect(takeTokenFromLocation()).toBe('abc123')
+    expect(window.sessionStorage.getItem('pitwall.token')).toBe('abc123')
+    expect(window.location.hash).toBe('')
+  })
 })
 
 describe('api.createSession', () => {
