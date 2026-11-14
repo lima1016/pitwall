@@ -1,0 +1,193 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { api } from '../api/client.ts'
+import type { ProjectSummary, ProjectUsage, Session } from '../api/types.ts'
+import { formatTokens, formatUsd } from '../format.ts'
+import { useT } from '../i18n/index.ts'
+import { countByGroup } from '../session.ts'
+
+/** 카드에 보여 주는 모델 수. 나머지는 "외 N개" */
+const TOP_MODELS = 3
+
+type Loaded =
+  | { state: 'loading' }
+  | { state: 'ok'; usage: ProjectUsage }
+  | { state: 'error'; message: string }
+
+/**
+ * 프로젝트마다 `GET /api/projects/:id/usage`를 불러 모은다 (집계 전용 API는 없다, DESIGN.md 8장).
+ * 프로젝트 목록이 바뀌거나 reload를 부르면 다시 읽고, 늦게 온 옛 응답은 버린다.
+ */
+function useUsages(projects: ProjectSummary[]) {
+  const [byProject, setByProject] = useState<Record<string, Loaded>>({})
+  const generation = useRef(0)
+  // 프로젝트 이름이나 세션 수가 바뀌어도 다시 부르지 않도록 id 목록으로만 판단한다
+  const idsKey = projects.map((p) => p.id).join('\n')
+
+  const load = useCallback((ids: string[]) => {
+    const gen = ++generation.current
+    setByProject(Object.fromEntries(ids.map((id) => [id, { state: 'loading' } as Loaded])))
+    for (const id of ids) {
+      api.usage(id).then(
+        (usage) => {
+          if (gen === generation.current) setByProject((prev) => ({ ...prev, [id]: { state: 'ok', usage } }))
+        },
+        (e: unknown) => {
+          if (gen === generation.current) {
+            setByProject((prev) => ({
+              ...prev,
+              [id]: { state: 'error', message: e instanceof Error ? e.message : String(e) },
+            }))
+          }
+        },
+      )
+    }
+  }, [])
+
+  useEffect(() => {
+    load(idsKey === '' ? [] : idsKey.split('\n'))
+    return () => {
+      generation.current++
+    }
+  }, [idsKey, load])
+
+  const reload = () => load(projects.map((p) => p.id))
+  return { byProject, reload }
+}
+
+const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0)
+
+/** 보드 대신 보이는 전체 프로젝트 사용량/비용 화면 (DESIGN.md 8장) */
+export function Dashboard({ projects, sessions }: { projects: ProjectSummary[]; sessions: Session[] }) {
+  const t = useT()
+  const { byProject, reload } = useUsages(projects)
+  const all = countByGroup(sessions)
+
+  const loaded = projects.flatMap((p) => {
+    const l = byProject[p.id]
+    return l?.state === 'ok' ? [l.usage] : []
+  })
+  const total = sum(loaded.map((u) => u.total_cost_usd))
+  const anyFailed = projects.some((p) => byProject[p.id]?.state === 'error')
+
+  return (
+    <section className="dashboard" aria-label={t('dashboard.title')}>
+      <div className="dash-summary">
+        <div className="dash-total">
+          <span className="dash-label">{t('dashboard.totalCost')}</span>
+          <strong data-testid="dashboard-total">{formatUsd(total)}</strong>
+        </div>
+        <dl className="counters">
+          <div className={all.waiting > 0 ? 'counter hot' : 'counter'}>
+            <dt>{t('top.waiting')}</dt>
+            <dd data-testid="summary-waiting">{all.waiting}</dd>
+          </div>
+          <div className="counter">
+            <dt>{t('top.working')}</dt>
+            <dd data-testid="summary-working">{all.working}</dd>
+          </div>
+          <div className="counter">
+            <dt>{t('top.done')}</dt>
+            <dd data-testid="summary-done">{all.done}</dd>
+          </div>
+        </dl>
+        <button type="button" className="secondary" onClick={reload}>
+          {t('dashboard.refresh')}
+        </button>
+      </div>
+      {anyFailed && <p className="muted">{t('dashboard.partial')}</p>}
+      {projects.length === 0 ? (
+        <p className="muted empty">{t('dashboard.empty')}</p>
+      ) : (
+        <div className="grid">
+          {projects.map((p) => (
+            <ProjectCard
+              key={p.id}
+              project={p}
+              counts={countByGroup(sessions.filter((s) => s.project_id === p.id))}
+              loaded={byProject[p.id] ?? { state: 'loading' }}
+            />
+          ))}
+        </div>
+      )}
+    </section>
+  )
+}
+
+function ProjectCard({
+  project,
+  counts,
+  loaded,
+}: {
+  project: ProjectSummary
+  counts: ReturnType<typeof countByGroup>
+  loaded: Loaded
+}) {
+  const t = useT()
+  return (
+    <article className="card dash-card" aria-label={project.name}>
+      <div className="card-head">
+        <h3 className="card-title" title={project.path}>
+          {project.name}
+        </h3>
+        {loaded.state === 'ok' && (
+          <strong className="dash-cost" data-testid="project-cost">
+            {formatUsd(loaded.usage.total_cost_usd)}
+          </strong>
+        )}
+      </div>
+      <dl className="counters">
+        <div className={counts.waiting > 0 ? 'counter hot' : 'counter'}>
+          <dt>{t('top.waiting')}</dt>
+          <dd data-testid="waiting">{counts.waiting}</dd>
+        </div>
+        <div className="counter">
+          <dt>{t('top.working')}</dt>
+          <dd data-testid="working">{counts.working}</dd>
+        </div>
+        <div className="counter">
+          <dt>{t('top.done')}</dt>
+          <dd data-testid="done">{counts.done}</dd>
+        </div>
+      </dl>
+      {loaded.state === 'loading' && <p className="muted">{t('dashboard.loading')}</p>}
+      {loaded.state === 'error' && (
+        <p className="error" role="alert">
+          {t('dashboard.failed', { message: loaded.message })}
+        </p>
+      )}
+      {loaded.state === 'ok' && <UsageDetail usage={loaded.usage} />}
+    </article>
+  )
+}
+
+function UsageDetail({ usage }: { usage: ProjectUsage }) {
+  const t = useT()
+  if (usage.by_model.length === 0) return <p className="muted">{t('dashboard.noUsage')}</p>
+  const top = usage.by_model.slice(0, TOP_MODELS)
+  const rest = usage.by_model.length - top.length
+  const tokens = (pick: (m: ProjectUsage['by_model'][number]) => number) =>
+    formatTokens(sum(usage.by_model.map(pick)))
+  return (
+    <>
+      <table className="dash-models" aria-label={t('dashboard.models')}>
+        <tbody>
+          {top.map((m) => (
+            <tr key={m.model}>
+              <th scope="row">{m.model}</th>
+              <td>{formatUsd(m.cost_usd)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {rest > 0 && <p className="muted">{t('dashboard.moreModels', { count: String(rest) })}</p>}
+      <p className="muted dash-tokens" data-testid="project-tokens" title={t('dashboard.tokens')}>
+        {t('dashboard.tokensLine', {
+          input: tokens((m) => m.input_tokens),
+          output: tokens((m) => m.output_tokens),
+          cacheRead: tokens((m) => m.cache_read_tokens),
+          cacheWrite: tokens((m) => m.cache_creation_tokens),
+        })}
+      </p>
+    </>
+  )
+}
