@@ -215,6 +215,12 @@ Claude Code ─▶ pitwall hook PermissionRequest ─▶ POST /hooks/PermissionR
 - 터미널 크기 변경(resize)을 지원한다.
 - owned 세션도 hook을 통해 상태를 받는다. 즉 상태 판단 경로는 하나뿐이다. PTY는 입출력 전달만 한다.
 - owned 세션과 hook 이벤트 연결: spawn할 때 환경 변수 `PITWALL_SESSION_TAG=<uuid>`를 넣고, `pitwall hook`이 이 값을 함께 보낸다. 서버는 첫 hook에서 `session_id`와 tag를 묶는다.
+  - 전달: `pitwall hook`은 hook JSON 본문을 건드리지 않고 HTTP 헤더 `X-Pitwall-Session-Tag: <uuid>`로 보낸다. 서버는 uuid로 읽히지 않거나 모르는 tag는 무시한다 (observed로 처리).
+  - 묶기 전 id: spawn 직후에는 Claude `session_id`를 아직 모르므로 세션 id를 tag 문자열로 둔다. 첫 hook에서 id를 `session_id`로 바꾸고 `session.removed`(옛 id)와 `session.upserted`(새 id)를 보낸다. 클라이언트는 `origin.tag`로 같은 세션임을 안다.
+  - 다시 묶기: 묶인 세션이 끝난 상태(`/clear` 뒤의 `SessionEnd` 등)에서 같은 tag로 새 `session_id`가 오면 그 id로 다시 묶는다. 묶인 세션이 살아 있는데 다른 `session_id`가 같은 tag로 오면(세션 안에서 띄운 하위 claude가 env를 물려받은 경우) 그 hook은 observed로 처리한다.
+  - `pty.*` 메시지의 `session_id`는 현재 id와 tag 문자열 둘 다 받는다 (id가 바뀌는 사이의 경합 방지). `pty.output`은 보낼 때의 현재 id를 쓴다.
+- 프로세스 종료: exit code 0이면 `ended`, 아니면 `failed`. 중지 API는 먼저 `stopped`로 바꾼 뒤 프로세스를 죽인다. 종료 후에도 링버퍼는 남겨 마지막 화면을 볼 수 있다.
+- 실행 파일: `PATH`에서 `claude`를 찾는다 (Windows는 `PATHEXT`). Windows에서 찾은 파일이 `.cmd`/`.bat`(npm 설치)이면 인자가 `cmd.exe` 규칙으로 다시 해석되므로, 첫 지시에 `cmd.exe` 특수 문자(`" % ^ & | < > ! ( )`, 줄바꿈)가 있으면 실행하지 않고 오류를 낸다.
 
 ### 4.6 새 세션 만들기
 입력: 프로젝트, 작업 위치, 브랜치 이름, 첫 지시(선택)
@@ -227,6 +233,8 @@ Claude Code ─▶ pitwall hook PermissionRequest ─▶ POST /hooks/PermissionR
 
 - 브랜치 이름 검증: 비어 있으면 안 되고, 공백이 들어가면 안 되며, `git check-ref-format --branch`를 통과해야 한다.
 - worktree 생성이 실패하면 세션을 만들지 않고 git 오류 메시지를 그대로 보여 준다.
+- 기존 worktree는 그 프로젝트의 `git worktree list` 결과에 있는 경로만 받는다 (임의 폴더 실행 방지). 새 worktree 폴더 위치는 기본값만 쓴다.
+- API 응답: 성공 201 + 세션. 입력 오류(브랜치, 위치, worktree 경로, 첫 지시) 400, 없는 프로젝트 404, git 실패 422 (`error`에 git stderr 그대로), 실행 실패 500.
 
 ---
 
@@ -444,3 +452,8 @@ UI 원칙:
 | 2026-11-10 | UI 한국어/영어 지원, 사전 파일 방식 | 사용자 요청. 문구가 적어 i18n 라이브러리 없이 충분. CLI는 오픈소스 관례대로 영어만 |
 | 2026-11-14 | `PostToolUse`는 활동 로그를 쌓지 않고 "현재 작업" 표시만 지운다 | 8장 UI 설계는 세션 카드에 활동 "로그"가 아니라 현재 활동 한 줄만 보여 준다. `Session`에 로그 필드가 없고 M1 완료 기준에도 로그 요구가 없다. 과거 활동 기록이 꼭 필요해지면 그때 별도 마일스톤으로 설계한다 |
 | 2026-11-14 | owned 세션의 첫 지시는 `claude "<prompt>"` 실행 인자로 넘긴다 | PTY에 입력을 쓰려면 claude가 입력을 받을 준비가 됐는지 타이밍을 맞춰야 해서 깨지기 쉽다. 실행 인자는 공식 CLI가 지원하고 타이밍 문제가 없다 |
+| 2026-11-14 | owned 세션은 첫 hook 전까지 tag 문자열을 id로 쓰고, 첫 hook에서 `session_id`로 바꾼다 | `Session.id`는 Claude `session_id`라는 5.1 정의를 지키면서 spawn 직후부터 보드에 보여야 한다. 바꿀 때 removed/upserted를 보내고 `origin.tag`로 이어 준다 |
+| 2026-11-14 | tag는 HTTP 헤더 `X-Pitwall-Session-Tag`로 보낸다 | hook JSON 본문을 그대로 전달하는 4.2 원칙 유지. 본문을 다시 직렬화하지 않아도 된다 |
+| 2026-11-14 | 살아 있는 owned 세션의 tag로 다른 `session_id`가 오면 observed로 처리 | 세션 안에서 띄운 하위 claude가 env를 물려받아 owned 세션 카드를 가로채는 일을 막는다. `/clear`처럼 앞 세션이 끝난 뒤면 다시 묶는다 |
+| 2026-11-14 | Windows에서 `claude`가 배치 파일이면 `cmd.exe` 특수 문자가 든 첫 지시는 거부 | 배치 파일 인자는 `cmd.exe`가 다시 해석해 명령 주입이 가능하다 (BatBadBut). 첫 지시 없이 띄운 뒤 터미널에서 입력하면 된다 |
+| 2026-11-14 | 기존 worktree는 `git worktree list`에 있는 경로만 허용 | API로 임의 폴더에서 프로세스를 띄우지 못하게 한다 |
