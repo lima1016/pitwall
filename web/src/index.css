@@ -774,7 +774,7 @@ button:disabled {
 .dialog-backdrop {
   position: fixed;
   inset: 0;
-  background: rgb(0 0 0 / 0.4);
+  background: rgb(0 0 0 / 0.6);
   display: flex;
   align-items: flex-start;
   justify-content: center;
@@ -785,17 +785,19 @@ button:disabled {
   width: min(560px, 100%);
   max-height: 84vh;
   overflow-y: auto;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 16px 20px;
+  background: var(--surface);
+  border: 1px solid rgb(255 255 255 / 0.1);
+  border-radius: var(--r-lg);
+  padding: 20px 24px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
 }
 .dialog h2 {
   margin: 0;
-  font-size: 16px;
+  font-size: 20px;
+  font-weight: 590;
+  letter-spacing: -0.24px;
 }
 .field {
   display: flex;
@@ -808,6 +810,7 @@ button:disabled {
 .field > label,
 .field > legend {
   font-size: 12px;
+  font-weight: 510;
   color: var(--muted);
   padding: 0;
 }
@@ -816,10 +819,22 @@ button:disabled {
 .field textarea {
   padding: 6px 8px;
   border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--bg);
+  border-radius: var(--r-sm);
+  background: var(--fill-hover);
   color: var(--fg);
   font: inherit;
+}
+.field input:hover,
+.field select:hover,
+.field textarea:hover {
+  border-color: rgb(255 255 255 / 0.14);
+}
+.field input:focus-visible,
+.field select:focus-visible,
+.field textarea:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 0;
+  border-color: var(--brand);
 }
 .radio-row {
   display: flex;
@@ -834,9 +849,10 @@ button:disabled {
 .preview {
   margin: 0;
   padding: 8px 10px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: var(--bg);
   border: 1px solid var(--line);
+  color: var(--fg-2);
   white-space: pre-wrap;
   word-break: break-all;
 }
@@ -913,7 +929,9 @@ button:disabled {
 }
 .project-panel h2 {
   margin: 0;
-  font-size: 14px;
+  font-size: 16px;
+  font-weight: 590;
+  letter-spacing: -0.2px;
 }
 .tabs {
   display: flex;
@@ -925,12 +943,16 @@ button:disabled {
   border-bottom: 2px solid transparent;
   background: none;
   padding: 6px 10px;
+  font-weight: 510;
   color: var(--muted);
+}
+.tabs button:hover {
+  color: var(--fg);
 }
 .tabs button[aria-selected='true'] {
   color: var(--fg);
   border-bottom-color: var(--accent);
-  font-weight: 600;
+  font-weight: 590;
 }
 .panel-toolbar {
   display: flex;
@@ -939,9 +961,10 @@ button:disabled {
 }
 .panel-heading {
   margin: 12px 0 4px;
-  font-size: 12px;
+  font-size: 11px;
+  font-weight: 510;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.06em;
   color: var(--muted);
 }
 .git-facts {
@@ -992,11 +1015,16 @@ button:disabled {
   border: 0;
   background: none;
   padding: 4px 6px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
+  color: var(--fg-2);
+}
+.memory-files button:hover {
+  background: var(--fill-hover);
 }
 .memory-files button[aria-current='true'] {
-  background: var(--bg);
-  font-weight: 600;
+  background: rgb(255 255 255 / 0.07);
+  color: var(--fg);
+  font-weight: 590;
 }
 .memory-files code {
   flex: 1;
@@ -1007,8 +1035,10 @@ button:disabled {
 .memory-changed {
   background: var(--hot-bg);
   color: var(--hot);
-  border-radius: 999px;
+  border: 1px solid rgb(251 146 60 / 0.4);
+  border-radius: var(--r-pill);
   font-size: 11px;
+  font-weight: 510;
   padding: 0 6px;
   white-space: nowrap;
 }
@@ -1016,13 +1046,19 @@ button:disabled {
   width: 100%;
   min-height: 260px;
   resize: vertical;
-  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
-  padding: 8px;
+  line-height: 1.6;
+  padding: 10px;
   border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--bg);
+  border-radius: var(--r-md);
+  background: var(--surface);
   color: var(--fg);
+}
+.memory-editor:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 0;
+  border-color: var(--brand);
 }
 .memory-actions {
   display: flex;
@@ -1035,7 +1071,8 @@ button:disabled {
   flex-direction: column;
   gap: 6px;
   padding: 8px 10px;
-  border-radius: 6px;
+  border: 1px solid rgb(251 146 60 / 0.3);
+  border-radius: var(--r-md);
   background: var(--hot-bg);
   color: var(--hot);
   font-size: 12px;
@@ -1045,8 +1082,9 @@ button:disabled {
   max-height: 200px;
   overflow: auto;
   padding: 6px;
-  border-radius: 4px;
-  background: var(--panel);
+  border-radius: var(--r-xs);
+  font-family: var(--font-mono);
+  background: var(--bg);
   color: var(--fg);
   white-space: pre-wrap;
 }
