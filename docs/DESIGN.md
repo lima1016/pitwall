@@ -219,6 +219,7 @@ Claude Code ─▶ pitwall hook PermissionRequest ─▶ POST /hooks/PermissionR
   - 묶기 전 id: spawn 직후에는 Claude `session_id`를 아직 모르므로 세션 id를 tag 문자열로 둔다. 첫 hook에서 id를 `session_id`로 바꾸고 `session.removed`(옛 id)와 `session.upserted`(새 id)를 보낸다. 클라이언트는 `origin.tag`로 같은 세션임을 안다.
   - 다시 묶기: 묶인 세션이 끝난 상태(`/clear` 뒤의 `SessionEnd` 등)에서 같은 tag로 새 `session_id`가 오면 그 id로 다시 묶는다. 묶인 세션이 살아 있는데 다른 `session_id`가 같은 tag로 오면(세션 안에서 띄운 하위 claude가 env를 물려받은 경우) 그 hook은 observed로 처리한다.
   - `pty.*` 메시지의 `session_id`는 현재 id와 tag 문자열 둘 다 받는다 (id가 바뀌는 사이의 경합 방지). `pty.output`은 보낼 때의 현재 id를 쓴다.
+- Windows ConPTY 시작 질의: ConPTY는 시작할 때 커서 위치 질의(`ESC[6n`)를 보내고 답이 올 때까지 프로세스를 멈춘다. 브라우저가 붙지 않아도 claude가 시작되도록, 첫 출력이 이 질의로 시작하면 서버가 떼어 내고 `ESC[1;1R`로 답한다. 이것 말고는 출력을 해석하지 않는다.
 - 프로세스 종료: exit code 0이면 `ended`, 아니면 `failed`. 중지 API는 먼저 `stopped`로 바꾼 뒤 프로세스를 죽인다. 종료 후에도 링버퍼는 남겨 마지막 화면을 볼 수 있다.
 - 실행 파일: `PATH`에서 `claude`를 찾는다 (Windows는 `PATHEXT`). Windows에서 찾은 파일이 `.cmd`/`.bat`(npm 설치)이면 인자가 `cmd.exe` 규칙으로 다시 해석되므로, 첫 지시에 `cmd.exe` 특수 문자(`" % ^ & | < > ! ( )`, 줄바꿈)가 있으면 실행하지 않고 오류를 낸다.
 
@@ -456,4 +457,5 @@ UI 원칙:
 | 2026-11-14 | tag는 HTTP 헤더 `X-Pitwall-Session-Tag`로 보낸다 | hook JSON 본문을 그대로 전달하는 4.2 원칙 유지. 본문을 다시 직렬화하지 않아도 된다 |
 | 2026-11-14 | 살아 있는 owned 세션의 tag로 다른 `session_id`가 오면 observed로 처리 | 세션 안에서 띄운 하위 claude가 env를 물려받아 owned 세션 카드를 가로채는 일을 막는다. `/clear`처럼 앞 세션이 끝난 뒤면 다시 묶는다 |
 | 2026-11-14 | Windows에서 `claude`가 배치 파일이면 `cmd.exe` 특수 문자가 든 첫 지시는 거부 | 배치 파일 인자는 `cmd.exe`가 다시 해석해 명령 주입이 가능하다 (BatBadBut). 첫 지시 없이 띄운 뒤 터미널에서 입력하면 된다 |
+| 2026-11-14 | Windows ConPTY의 시작 커서 질의 하나는 서버가 답한다 | portable-pty가 `PSEUDOCONSOLE_INHERIT_CURSOR`로 ConPTY를 만들어, 답이 없으면 브라우저가 붙을 때까지 claude가 멈춘다. 링버퍼에 질의를 남기면 나중에 붙은 xterm.js가 답을 claude 입력으로 보내므로 떼어 낸다 |
 | 2026-11-14 | 기존 worktree는 `git worktree list`에 있는 경로만 허용 | API로 임의 폴더에서 프로세스를 띄우지 못하게 한다 |

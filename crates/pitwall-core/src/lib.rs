@@ -5,6 +5,7 @@ pub mod git;
 pub mod hooks;
 pub mod paths;
 pub mod project;
+pub mod pty;
 pub mod session;
 
 /// pitwall 버전 (Cargo 패키지 버전).
