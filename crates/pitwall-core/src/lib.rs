@@ -3,6 +3,7 @@
 pub mod events;
 pub mod git;
 pub mod hooks;
+pub mod launch;
 pub mod paths;
 pub mod project;
 pub mod pty;
