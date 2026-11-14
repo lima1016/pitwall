@@ -44,6 +44,14 @@ pub enum StopError {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DismissError {
+    #[error("session not found")]
+    NotFound,
+    #[error("only ended, failed or stopped sessions can be dismissed")]
+    NotTerminal,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RespondError {
     /// 없는 세션, 없거나 이미 정리된 요청, 다른 세션의 요청.
     #[error("permission request not found")]
@@ -430,6 +438,25 @@ impl Board {
         drop(inner);
         self.publish_cleared(key, gone);
         Ok(tag)
+    }
+
+    /// 끝난 세션(`ended`/`failed`/`stopped`)을 보드에서 지운다. 상태 전환이 아니라 목록에서 빼기.
+    /// 파일이나 git은 건드리지 않는다. 현재 id 또는 tag 문자열을 받는다.
+    pub fn dismiss(&self, id_or_tag: &str) -> Result<(), DismissError> {
+        let key = {
+            let mut inner = self.lock();
+            let key = Self::find_key(&inner, id_or_tag).ok_or(DismissError::NotFound)?;
+            let session = inner.sessions.get(&key).ok_or(DismissError::NotFound)?;
+            if !session.status.is_terminal() {
+                return Err(DismissError::NotTerminal);
+            }
+            inner.sessions.remove(&key);
+            inner.dirty.remove(&key);
+            key
+        };
+        self.bus
+            .publish(BoardEvent::SessionRemoved { session_id: key });
+        Ok(())
     }
 
     /// spawn에 실패한 owned 세션을 없던 일로 한다. 이미 UI로 나갔을 수 있으니 removed를 보낸다.
@@ -884,6 +911,87 @@ mod tests {
         };
         assert_eq!(status(ok), Status::Ended);
         assert_eq!(status(bad), Status::Failed);
+    }
+
+    // ---- 끝난 세션 지우기 (DESIGN.md 6.1 DELETE /api/sessions/:id) ----
+
+    #[test]
+    fn dismiss_removes_terminal_sessions_and_announces_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let now = Utc::now();
+        // ended (hook), failed/stopped (owned)
+        b.handle_hook(HookKind::SessionEnd, &payload("ended", dir.path()), now);
+        let failed = Uuid::new_v4();
+        b.register_owned(failed, dir.path().to_owned(), None, now);
+        b.process_exited(failed, false, now);
+        let stopped = Uuid::new_v4();
+        b.register_owned(stopped, dir.path().to_owned(), None, now);
+        b.stop(&stopped.to_string(), now).unwrap();
+        b.flush();
+        let mut rx = b.subscribe();
+
+        for id in ["ended".to_owned(), failed.to_string(), stopped.to_string()] {
+            assert_eq!(b.dismiss(&id), Ok(()), "{id}");
+            assert_eq!(
+                drain(&mut rx),
+                vec![BoardEvent::SessionRemoved {
+                    session_id: id.clone()
+                }],
+                "{id}"
+            );
+        }
+        assert!(b.sessions(None).is_empty());
+        assert_eq!(b.flush(), 0, "지운 세션의 upsert가 뒤늦게 나가지 않는다");
+    }
+
+    #[test]
+    fn dismiss_rejects_live_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let now = Utc::now();
+        let cases = [
+            (HookKind::SessionStart, Status::Starting),
+            (HookKind::UserPromptSubmit, Status::Working),
+            (HookKind::PermissionRequest, Status::NeedsPermission),
+            (HookKind::Stop, Status::Idle),
+        ];
+        for (kind, status) in cases {
+            let id = format!("{status:?}");
+            b.handle_hook(kind, &payload(&id, dir.path()), now);
+            assert_eq!(session(&b, &id).status, status);
+        }
+        let mut p = payload("NeedsInput", dir.path());
+        p.notification_type = Some("elicitation_dialog".into());
+        b.handle_hook(HookKind::Notification, &p, now);
+        assert_eq!(session(&b, "NeedsInput").status, Status::NeedsInput);
+        b.flush();
+        let mut rx = b.subscribe();
+
+        for s in b.sessions(None) {
+            assert_eq!(b.dismiss(&s.id), Err(DismissError::NotTerminal), "{}", s.id);
+        }
+        assert_eq!(b.sessions(None).len(), 5);
+        assert!(drain(&mut rx).is_empty());
+    }
+
+    #[test]
+    fn dismiss_unknown_session_is_not_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        assert_eq!(b.dismiss("nope"), Err(DismissError::NotFound));
+    }
+
+    /// 지운 뒤 같은 session_id로 hook이 오면 새 세션으로 다시 등록된다.
+    #[test]
+    fn hook_after_dismiss_registers_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let now = Utc::now();
+        b.handle_hook(HookKind::SessionEnd, &payload("s1", dir.path()), now);
+        b.dismiss("s1").unwrap();
+        b.handle_hook(HookKind::SessionStart, &payload("s1", dir.path()), now);
+        assert_eq!(session(&b, "s1").status, Status::Starting);
     }
 
     // ---- 권한 대기 (DESIGN.md 4.4, 10장: 응답, 타임아웃, 중복 응답, 터미널에서 먼저 답한 경우) ----
