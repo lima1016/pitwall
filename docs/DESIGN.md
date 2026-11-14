@@ -354,6 +354,11 @@ pitwall은 프로세스를 실행하고 권한 요청에 답할 수 있다. 다�
 - **크게 보기**: 위쪽에 다른 세션으로 바로 가는 버튼 줄, [← 전체 보기], [세션 중지]
 - **오른쪽 패널**: 선택한 프로젝트의 [메모리] [Git] 탭
 - **새 세션 창**: 프로젝트, 작업 위치(새 worktree / 기존 worktree / 메인 폴더), 브랜치, 첫 지시, 실행될 명령 미리보기
+  - 기존 worktree는 M2에서 경로를 직접 입력받는다. worktree 목록은 M4의 `/api/projects/:id/git`이 생기면 고르기로 바꾼다. 서버가 `git worktree list`로 검증한다 (4.6).
+  - 만들고 나면 새 세션의 크게 보기(터미널)를 바로 연다.
+- **크게 보기와 터미널**: owned 세션은 `origin.tag`로 식별한다. 첫 hook에서 `session_id`가 바뀌어도 같은 화면과 같은 터미널을 유지한다.
+  - 브라우저는 `pty.*`를 tag로 보낸다. 연결 하나에서 터미널마다 `pty.attach`는 한 번만 보내고, 받은 출력은 브라우저가 터미널마다 최대 256KB 보관한다. 화면을 오가면 보관한 출력을 다시 그린다.
+  - 연결이 끊겼다가 다시 붙으면 보관한 출력을 버리고 터미널을 지운 뒤 다시 attach한다 (서버 링버퍼로 복원).
 - **알림**: 브라우저 Notification API. `needs_permission`, `needs_input` 때. 탭 제목에 대기 수 표시 (`(2) pitwall`)
 
 UI 원칙:
@@ -459,3 +464,5 @@ UI 원칙:
 | 2026-11-14 | Windows에서 `claude`가 배치 파일이면 `cmd.exe` 특수 문자가 든 첫 지시는 거부 | 배치 파일 인자는 `cmd.exe`가 다시 해석해 명령 주입이 가능하다 (BatBadBut). 첫 지시 없이 띄운 뒤 터미널에서 입력하면 된다 |
 | 2026-11-14 | Windows ConPTY의 시작 커서 질의 하나는 서버가 답한다 | portable-pty가 `PSEUDOCONSOLE_INHERIT_CURSOR`로 ConPTY를 만들어, 답이 없으면 브라우저가 붙을 때까지 claude가 멈춘다. 링버퍼에 질의를 남기면 나중에 붙은 xterm.js가 답을 claude 입력으로 보내므로 떼어 낸다 |
 | 2026-11-14 | 기존 worktree는 `git worktree list`에 있는 경로만 허용 | API로 임의 폴더에서 프로세스를 띄우지 못하게 한다 |
+| 2026-11-14 | M2 새 세션 창의 기존 worktree는 경로 직접 입력 | worktree 목록 API는 M4(`/api/projects/:id/git`) 범위다. M2에서 API를 늘리지 않고, 서버 검증(4.6)으로 임의 폴더 실행은 막힌다 |
+| 2026-11-14 | 브라우저는 터미널마다 연결당 `pty.attach`를 한 번만 보내고 출력을 직접 보관한다 | 서버에 detach 메시지가 없어 attach할 때마다 링버퍼가 다시 오면 화면에 같은 내용이 두 번 그려진다(React StrictMode 이중 마운트, 화면 전환). 연결당 한 번이면 링버퍼 → 실시간 순서가 한 번만 온다 |
