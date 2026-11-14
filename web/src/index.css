@@ -1,32 +1,39 @@
 :root {
-  color-scheme: light dark;
-  font-family: system-ui, -apple-system, 'Segoe UI', 'Malgun Gothic', sans-serif;
+  color-scheme: dark;
+  font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', 'Malgun Gothic', sans-serif;
+  font-feature-settings: 'cv01', 'ss03';
   font-size: 14px;
-  --bg: #f6f7f9;
-  --panel: #ffffff;
-  --fg: #1b1d21;
-  --muted: #5d6470;
-  --line: #e1e4e8;
-  --accent: #2f6fde;
-  --hot: #c2410c;
-  --hot-bg: #fff4ec;
-  --ok: #15803d;
-  --bad: #b91c1c;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #111316;
-    --panel: #1a1d21;
-    --fg: #e8eaed;
-    --muted: #9aa1ab;
-    --line: #2b2f35;
-    --accent: #6ea1ff;
-    --hot: #fb923c;
-    --hot-bg: #2a1d14;
-    --ok: #4ade80;
-    --bad: #f87171;
-  }
+  --font-mono: 'JetBrains Mono', ui-monospace, 'Cascadia Code', Consolas, monospace;
+  /* 표면 단계: 깊은 배경 → 패널 → 올라온 표면 → 호버 */
+  --bg: #0b0c0d;
+  --panel: #0f1011;
+  --surface: #17181a;
+  --surface-hover: #1d1f22;
+  /* 텍스트 단계 */
+  --fg: #f0f1f2;
+  --fg-2: #c7ccd6;
+  --muted: #8a8f98;
+  --faint: #62666d;
+  /* 브랜드: 버튼 배경 / 링크·활성 / 호버. CTA와 활성 상태에만 쓴다 */
+  --brand: #6e76e8;
+  --accent: #7f8aff;
+  --accent-hover: #929dff;
+  --ring: rgb(110 118 232 / 0.5);
+  /* 테두리는 반투명 흰색, 버튼/카드 배경은 반투명 흰색 */
+  --line: rgb(255 255 255 / 0.08);
+  --line-soft: rgb(255 255 255 / 0.05);
+  --fill: rgb(255 255 255 / 0.02);
+  --fill-hover: rgb(255 255 255 / 0.05);
+  --hot: #fb923c;
+  --hot-bg: rgb(251 146 60 / 0.1);
+  --ok: #10b981;
+  --bad: #f87171;
+  --bad-bg: rgb(248 113 113 / 0.1);
+  --r-xs: 4px;
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 12px;
+  --r-pill: 9999px;
 }
 
 * {
@@ -37,6 +44,8 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--fg);
+  font-weight: 400;
+  -webkit-font-smoothing: antialiased;
 }
 
 button {
@@ -45,9 +54,21 @@ button {
   cursor: pointer;
 }
 
-code {
-  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+/* 키보드 포커스 링: 전역 기본. 개별 규칙이 필요하면 아래에서 덮어쓴다 */
+:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+code,
+.mono {
+  font-family: var(--font-mono);
   font-size: 12px;
+  font-feature-settings: normal;
+}
+
+::selection {
+  background: rgb(110 118 232 / 0.35);
 }
 
 .muted {

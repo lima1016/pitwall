@@ -84,7 +84,7 @@ export function FocusView({
           <p className="card-meta">
             <span>{projectName ?? t('projects.unclassified')}</span>
             <span aria-hidden="true"> · </span>
-            <span>{s.branch ?? t('card.noBranch')}</span>
+            <span className={s.branch ? 'mono' : undefined}>{s.branch ?? t('card.noBranch')}</span>
             <span aria-hidden="true"> · </span>
             <span>{s.origin.kind === 'owned' ? t('origin.owned') : t('origin.observed')}</span>
           </p>

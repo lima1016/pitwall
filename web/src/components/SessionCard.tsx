@@ -77,7 +77,7 @@ export function SessionCard({
       <p className="card-meta">
         <span>{projectName ?? t('projects.unclassified')}</span>
         <span aria-hidden="true"> · </span>
-        <span>{s.branch ?? t('card.noBranch')}</span>
+        <span className={s.branch ? 'mono' : undefined}>{s.branch ?? t('card.noBranch')}</span>
         {owned && (
           <>
             <span aria-hidden="true"> · </span>
