@@ -173,7 +173,7 @@ curl 대신 자체 서브커맨드를 쓴다. Windows와 macOS에서 똑같이 �
 | `SessionStart` | `session_id`, `cwd`, `source`(`startup`/`resume`/`clear`/`compact`/`fork`), `model`(없을 수 있음) | 세션 등록. `cwd`로 프로젝트와 workspace 매칭. 상태 `starting` |
 | `UserPromptSubmit` | `session_id`, `prompt` | 상태 `working`, 마지막 지시 저장 |
 | `PreToolUse` | `session_id`, `tool_name`, `tool_input` | 상태 `working`, "현재 작업" 표시 (예: `Bash: ./gradlew test`). 서버에서 디바운스 |
-| `PostToolUse` | `session_id`, `tool_name` | 활동 로그에 추가 |
+| `PostToolUse` | `session_id`, `tool_name` | "현재 작업" 표시를 지운다 (도구 실행이 끝났다는 뜻). 별도 활동 로그는 M1에 두지 않는다 (13장 결정 기록) |
 | `Notification` | `session_id`, `message`, `title`(선택), `notification_type` | `notification_type`으로 판별 (2.1). 알림 발송 |
 | `PermissionRequest` | `session_id`, `tool_name`, `tool_input` | `needs_permission`, 대기 요청 생성 (4.4) |
 | `Stop` | `session_id`, `last_assistant_message` | 상태 `idle` |
@@ -442,3 +442,4 @@ UI 원칙:
 | 2026-11-10 | Windows `runtime.json`은 별도 ACL 설정 없음 | `%USERPROFILE%` 기본 ACL이 사용자, SYSTEM, Administrators만 허용. 직접 ACL 조작은 unsafe Win32 API가 필요해 M1 범위 대비 위험이 큼 |
 | 2026-11-10 | Origin 없는 요청은 토큰만 검사 | `pitwall hook`은 브라우저가 아니라 Origin을 보내지 않음. 브라우저 공격은 Origin 검사와 토큰으로 막힘 |
 | 2026-11-10 | UI 한국어/영어 지원, 사전 파일 방식 | 사용자 요청. 문구가 적어 i18n 라이브러리 없이 충분. CLI는 오픈소스 관례대로 영어만 |
+| 2026-11-14 | `PostToolUse`는 활동 로그를 쌓지 않고 "현재 작업" 표시만 지운다 | 8장 UI 설계는 세션 카드에 활동 "로그"가 아니라 현재 활동 한 줄만 보여 준다. `Session`에 로그 필드가 없고 M1 완료 기준에도 로그 요구가 없다. 과거 활동 기록이 꼭 필요해지면 그때 별도 마일스톤으로 설계한다 |
