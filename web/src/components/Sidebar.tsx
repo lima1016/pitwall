@@ -12,13 +12,15 @@ interface Props {
   onFilter: (f: ProjectFilter) => void
   onAdd: (path: string) => Promise<void>
   onRemove: (p: ProjectSummary) => void
+  /** 그 프로젝트를 고른 상태로 새 세션 창 열기 */
+  onNewSession?: (projectId: string) => void
   error: string | null
 }
 
 const isLive = (s: Session) => !['ended', 'failed', 'stopped'].includes(s.status)
 const isWaiting = (s: Session) => s.status === 'needs_permission' || s.status === 'needs_input'
 
-export function Sidebar({ projects, sessions, filter, onFilter, onAdd, onRemove, error }: Props) {
+export function Sidebar({ projects, sessions, filter, onFilter, onAdd, onRemove, onNewSession, error }: Props) {
   const t = useT()
   const [path, setPath] = useState('')
   const waiting = sessions.filter(isWaiting)
@@ -60,15 +62,28 @@ export function Sidebar({ projects, sessions, filter, onFilter, onAdd, onRemove,
               p.id,
               p.name,
               sessions.filter((s) => s.project_id === p.id),
-              <button
-                type="button"
-                className="nav-remove"
+              <>
+                {onNewSession && (
+                  <button
+                    type="button"
+                    className="nav-new"
+                    title={t('projects.newSession', { name: p.name })}
+                    aria-label={t('projects.newSession', { name: p.name })}
+                    onClick={() => onNewSession(p.id)}
+                  >
+                    +
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="nav-remove"
                 title={t('projects.remove')}
                 aria-label={`${t('projects.remove')}: ${p.name}`}
-                onClick={() => onRemove(p)}
-              >
-                ×
-              </button>,
+                  onClick={() => onRemove(p)}
+                >
+                  ×
+                </button>
+              </>,
             ),
           )}
           {unclassified.length > 0 && item('unclassified', t('projects.unclassified'), unclassified)}

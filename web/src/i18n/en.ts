@@ -18,6 +18,7 @@ export const en = {
   'projects.remove': 'Remove',
   'projects.removeConfirm': 'Remove "{name}" from pitwall? Files are not touched.',
   'projects.registerHint': 'Register this folder as a project',
+  'projects.newSession': 'New session in {name}',
   'waiting.title': 'Waiting for you',
   'waiting.empty': 'Nobody is waiting for you.',
   'waiting.keys': 'Keys: j / k next / previous waiting session · a allow · d deny (no reason)',

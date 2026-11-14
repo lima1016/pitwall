@@ -40,6 +40,12 @@ export default function App() {
   const [stopping, setStopping] = useState<ReadonlySet<string>>(new Set())
   const [dismissing, setDismissing] = useState<ReadonlySet<string>>(new Set())
   const [creating, setCreating] = useState(false)
+  // 사이드바의 프로젝트별 [+]로 연 경우 그 프로젝트
+  const [createFor, setCreateFor] = useState<string | undefined>(undefined)
+  const openNewSession = (projectId?: string) => {
+    setCreateFor(projectId)
+    setCreating(true)
+  }
   // 응답을 보내는 중인 권한 요청 id
   const [answering, setAnswering] = useState<ReadonlySet<string>>(new Set())
   const inFlight = useRef(new Set<string>())
@@ -259,11 +265,11 @@ export default function App() {
 
   return (
     <div className="app">
-      <TopBar sessions={list} connection={connection} onNewSession={() => setCreating(true)} />
+      <TopBar sessions={list} connection={connection} onNewSession={() => openNewSession()} />
       {creating && (
         <NewSessionDialog
           projects={projects}
-          defaultProjectId={focused?.project_id ?? (filter === 'all' ? undefined : filter)}
+          defaultProjectId={createFor ?? focused?.project_id ?? (filter === 'all' ? undefined : filter)}
           onClose={() => setCreating(false)}
           onCreated={sessionCreated}
         />
@@ -276,6 +282,7 @@ export default function App() {
           onFilter={setFilter}
           onAdd={addProject}
           onRemove={removeProject}
+          onNewSession={openNewSession}
           error={error}
         />
         <main className="board">

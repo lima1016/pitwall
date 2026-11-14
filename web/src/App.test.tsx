@@ -209,6 +209,21 @@ describe('App with a token', () => {
     })
   })
 
+  it('opens the new session dialog with the project chosen from the sidebar', async () => {
+    const projects = [
+      { id: 'p1', name: 'app', path: 'C:/work/app', session_count: 0, waiting_count: 0 },
+      { id: 'p2', name: 'api', path: 'C:/work/api', session_count: 0, waiting_count: 0 },
+    ]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string) => Promise.resolve(jsonResponse(200, path === '/api/projects' ? projects : []))),
+    )
+    await renderWith()
+    await vi.waitFor(() => expect(useBoard.getState().projects).toHaveLength(2))
+    fireEvent.click(screen.getByRole('button', { name: 'New session in api' }))
+    expect((screen.getByLabelText('Project') as HTMLSelectElement).value).toBe('p2')
+  })
+
   const asking = (over: Partial<Session> = {}) =>
     session({
       status: 'needs_permission',
