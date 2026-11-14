@@ -609,5 +609,178 @@ mod tests {
         assert_eq!(v["session"]["status"], "idle");
     }
 
+    type Ws = tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >;
+
+    async fn serve_on_random_port(dir: &std::path::Path) -> (AppState, u16) {
+        let listener = tokio::net::TcpListener::bind(bind_addr(0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut st = state(dir);
+        st.port = port;
+        let app = router(st.clone());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        (st, port)
+    }
+
+    async fn connect_ws(port: u16) -> Ws {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        let mut request = format!("ws://127.0.0.1:{port}/ws")
+            .into_client_request()
+            .unwrap();
+        request.headers_mut().insert(
+            header::SEC_WEBSOCKET_PROTOCOL,
+            format!("pitwall, {TOKEN}").parse().unwrap(),
+        );
+        tokio_tungstenite::connect_async(request).await.unwrap().0
+    }
+
+    async fn ws_send(ws: &mut Ws, v: serde_json::Value) {
+        use futures_util::SinkExt;
+        use tokio_tungstenite::tungstenite::Message;
+        ws.send(Message::text(v.to_string())).await.unwrap();
+    }
+
+    /// `session_id`의 pty.output을 모아 `needle`이 나올 때까지 읽는다. 다른 메시지는 건너뛴다.
+    async fn read_output_until(ws: &mut Ws, session_id: &str, needle: &str) -> String {
+        use base64::Engine;
+        use futures_util::StreamExt;
+        let mut seen = Vec::new();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        loop {
+            let text = String::from_utf8_lossy(&seen).into_owned();
+            if text.contains(needle) {
+                return text;
+            }
+            let msg = tokio::time::timeout_at(deadline, ws.next())
+                .await
+                .unwrap_or_else(|_| panic!("timeout waiting for {needle:?}: {text:?}"))
+                .unwrap()
+                .unwrap();
+            let Ok(text) = msg.to_text() else { continue };
+            let v: serde_json::Value = serde_json::from_str(text).unwrap();
+            if v["type"] == "pty.output" {
+                assert_eq!(v["session_id"], session_id);
+                let data = base64::engine::general_purpose::STANDARD
+                    .decode(v["data"].as_str().unwrap())
+                    .unwrap();
+                seen.extend_from_slice(&data);
+            }
+        }
+    }
+
+    /// 브라우저 터미널: attach → 입력 → 출력, 새로 연결하면 링버퍼로 화면 복원.
+    #[tokio::test]
+    async fn websocket_pty_attach_input_and_restore() {
+        let dir = tempfile::tempdir().unwrap();
+        let (st, port) = serve_on_random_port(dir.path()).await;
+        let (_, project_id) = repo_project(&st, dir.path());
+        let launcher = st.launcher.clone();
+        let session = tokio::task::spawn_blocking(move || {
+            launcher.launch(&pitwall_core::launch::LaunchRequest {
+                project_id,
+                location: pitwall_core::launch::Location::MainFolder,
+                branch: None,
+                worktree: None,
+                prompt: None,
+            })
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        let id = session.id.clone();
+
+        let mut ws = connect_ws(port).await;
+        ws_send(&mut ws, json!({"type": "pty.attach", "session_id": id})).await;
+        ws_send(
+            &mut ws,
+            json!({"type": "pty.resize", "session_id": id, "cols": 100, "rows": 40}),
+        )
+        .await;
+        let line = if cfg!(windows) {
+            "set /a 6000+1234\r\n"
+        } else {
+            "echo $((6000+1234))\n"
+        };
+        ws_send(
+            &mut ws,
+            json!({"type": "pty.input", "session_id": id, "data": line}),
+        )
+        .await;
+        read_output_until(&mut ws, &id, "7234").await;
+
+        // 새로고침: 새 연결에서 attach하면 링버퍼가 먼저 온다.
+        let mut ws2 = connect_ws(port).await;
+        ws_send(&mut ws2, json!({"type": "pty.attach", "session_id": id})).await;
+        read_output_until(&mut ws2, &id, "7234").await;
+
+        // 첫 hook으로 id가 바뀌어도 같은 터미널이 이어진다. 출력에는 새 id를 쓴다.
+        let tag = session.origin.tag().unwrap();
+        st.board.handle_hook_tagged(
+            pitwall_core::hooks::HookKind::SessionStart,
+            &pitwall_core::hooks::HookPayload {
+                session_id: "claude-1".into(),
+                cwd: Some(dir.path().to_owned()),
+                ..Default::default()
+            },
+            Some(tag),
+            chrono::Utc::now(),
+        );
+        let line = if cfg!(windows) {
+            "set /a 1000+2345\r\n"
+        } else {
+            "echo $((1000+2345))\n"
+        };
+        // 옛 id(tag)로 보낸 입력도 받는다.
+        ws_send(
+            &mut ws,
+            json!({"type": "pty.input", "session_id": id, "data": line}),
+        )
+        .await;
+        read_output_until(&mut ws, "claude-1", "3345").await;
+
+        st.launcher.stop("claude-1").unwrap();
+    }
+
+    /// 잘못된 메시지나 observed 세션 attach는 연결을 끊지 않고 무시한다.
+    #[tokio::test]
+    async fn websocket_ignores_bad_pty_messages() {
+        use futures_util::StreamExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (st, port) = serve_on_random_port(dir.path()).await;
+        let mut ws = connect_ws(port).await;
+        ws_send(&mut ws, json!({"type": "pty.attach", "session_id": "nope"})).await;
+        ws_send(
+            &mut ws,
+            json!({"type": "pty.input", "session_id": "nope", "data": "x"}),
+        )
+        .await;
+        ws_send(&mut ws, json!({"type": "bogus"})).await;
+        ws_send(
+            &mut ws,
+            json!({"type": "pty.resize", "session_id": "nope", "cols": 0, "rows": 0}),
+        )
+        .await;
+
+        // 연결은 살아 있다: 이후 이벤트를 계속 받는다.
+        st.board.handle_hook(
+            pitwall_core::hooks::HookKind::Stop,
+            &pitwall_core::hooks::HookPayload {
+                session_id: "s1".into(),
+                cwd: Some(dir.path().to_owned()),
+                ..Default::default()
+            },
+            chrono::Utc::now(),
+        );
+        st.board.flush();
+        let msg = tokio::time::timeout(Duration::from_secs(5), ws.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_str(msg.to_text().unwrap()).unwrap();
+        assert_eq!(v["type"], "session.upserted");
+    }
+
     use serde_json::json;
 }
