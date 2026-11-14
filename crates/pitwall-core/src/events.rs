@@ -5,6 +5,7 @@ use tokio::sync::broadcast;
 use uuid::Uuid;
 
 use crate::permission::Resolution;
+use crate::project::ProjectId;
 use crate::session::{Session, SessionId};
 
 /// WebSocket으로 그대로 직렬화되는 이벤트 (DESIGN.md 6.2).
@@ -29,6 +30,9 @@ pub enum BoardEvent {
         request_id: Uuid,
         resolution: Resolution,
     },
+    /// 허용된 메모리 파일이 바뀌었다 (만들기, 고치기, 지우기). 경로는 프로젝트 기준 `/` 구분.
+    #[serde(rename = "memory.changed")]
+    MemoryChanged { project_id: ProjectId, path: String },
 }
 
 #[cfg(test)]
@@ -60,6 +64,20 @@ mod tests {
             v,
             serde_json::json!({"type": "request.resolved", "session_id": "s1",
                 "request_id": id.to_string(), "resolution": "cleared"})
+        );
+    }
+
+    #[test]
+    fn memory_changed_serializes_with_type_tag() {
+        let v = serde_json::to_value(BoardEvent::MemoryChanged {
+            project_id: "p1".into(),
+            path: ".claude/settings.json".into(),
+        })
+        .unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"type": "memory.changed", "project_id": "p1",
+                "path": ".claude/settings.json"})
         );
     }
 }

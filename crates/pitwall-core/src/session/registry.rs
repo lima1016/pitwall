@@ -108,6 +108,11 @@ impl Board {
         self.bus.subscribe()
     }
 
+    /// 보드 이벤트 버스. 세션 밖의 이벤트(메모리 감시)도 같은 버스로 UI에 보낸다.
+    pub fn events(&self) -> EventBus {
+        self.bus.clone()
+    }
+
     /// hook 하나를 반영한다. 반영한 세션 id를 돌려준다. session_id가 없으면 무시.
     pub fn handle_hook(
         &self,

@@ -13,6 +13,8 @@ use sha2::{Digest, Sha256};
 
 use crate::paths;
 
+pub mod watch;
+
 /// 텍스트 파일로 다루는 최대 크기.
 pub const MAX_FILE_BYTES: u64 = 1024 * 1024;
 /// `.claude/` 아래를 읽을 때의 한도.
