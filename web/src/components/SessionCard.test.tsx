@@ -53,10 +53,10 @@ describe('SessionCard', () => {
     expect(screen.getByText(/fix the tests/)).toBeTruthy()
   })
 
-  it('shows the permission summary and points to the IDE terminal', () => {
+  it('shows the permission summary and points to the IDE terminal when the board cannot answer', () => {
     const s = session({
       status: 'needs_permission',
-      pending: { kind: 'permission', tool_name: 'Bash', summary: 'Bash: rm -rf node_modules' },
+      pending: { kind: 'permission', request_id: null, tool_name: 'Bash', summary: 'Bash: rm -rf node_modules' },
     })
     render(<SessionCard session={s} projectName="app" />)
     expect(screen.getByText('Bash: rm -rf node_modules')).toBeTruthy()

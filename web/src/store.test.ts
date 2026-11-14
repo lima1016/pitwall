@@ -16,6 +16,17 @@ describe('board store', () => {
     expect(useBoard.getState().sessions.a).toBeUndefined()
   })
 
+  it('ignores request events without touching sessions', () => {
+    const { applyEvent } = useBoard.getState()
+    applyEvent({ type: 'session.upserted', session: s('b', '1') })
+    const before = useBoard.getState().sessions
+    applyEvent({ type: 'request.created', session_id: 'b', request_id: 'r1', tool_name: 'Bash', summary: 'Bash: ls' })
+    applyEvent({ type: 'request.resolved', session_id: 'b', request_id: 'r1', resolution: 'timed_out' })
+    // 모르는 타입이 와도 죽지 않는다
+    applyEvent({ type: 'something.new' } as unknown as Parameters<typeof applyEvent>[0])
+    expect(useBoard.getState().sessions).toBe(before)
+  })
+
   it('sorts by most recently updated', () => {
     const sorted = sortSessions([s('old', '2026-01-01'), s('new', '2026-02-01')])
     expect(sorted.map((x) => x.id)).toEqual(['new', 'old'])

@@ -79,6 +79,32 @@ describe('api.createSession', () => {
   })
 })
 
+describe('api.answerPermission', () => {
+  it('posts the decision to the permission endpoint and accepts 204', async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }))
+    await expect(
+      api.answerPermission('tag/1', { request_id: 'r1', decision: 'deny', message: 'use npm ci' }),
+    ).resolves.toBeUndefined()
+    const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(path).toBe('/api/sessions/tag%2F1/permission')
+    expect(init.method).toBe('POST')
+    expect(JSON.parse(String(init.body))).toEqual({
+      request_id: 'r1',
+      decision: 'deny',
+      message: 'use npm ci',
+    })
+  })
+
+  it('rejects with the status when the request is gone', async () => {
+    fetchMock.mockResolvedValue(jsonResponse(404, { error: 'permission request not found' }))
+    const err = await api
+      .answerPermission('s1', { request_id: 'r1', decision: 'allow' })
+      .catch((e: unknown) => e)
+    expect((err as HttpError).status).toBe(404)
+    expect((err as HttpError).message).toBe('permission request not found')
+  })
+})
+
 describe('api.stopSession', () => {
   it('posts to the stop endpoint and accepts 204', async () => {
     fetchMock.mockResolvedValue(new Response(null, { status: 204 }))

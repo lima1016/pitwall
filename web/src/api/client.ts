@@ -1,6 +1,7 @@
 import type {
   ApiError,
   CreateSessionRequest,
+  PermissionAnswer,
   Project,
   ProjectSummary,
   Session,
@@ -98,4 +99,7 @@ export const api = {
   /** owned 세션만. `id`에는 현재 id 또는 owned tag를 쓸 수 있다 */
   stopSession: (id: string) =>
     request<void>('POST', `/api/sessions/${encodeURIComponent(id)}/stop`),
+  /** 보드의 [허용] / [거부]. `id`에는 현재 id 또는 owned tag를 쓸 수 있다 */
+  answerPermission: (id: string, body: PermissionAnswer) =>
+    request<void>('POST', `/api/sessions/${encodeURIComponent(id)}/permission`, body),
 }

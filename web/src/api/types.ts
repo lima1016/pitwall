@@ -21,9 +21,26 @@ export const TERMINAL_STATUSES: readonly Status[] = ['ended', 'failed', 'stopped
  */
 export type Origin = { kind: 'observed' } | { kind: 'owned'; tag: string }
 
+/**
+ * 권한 요청의 `request_id`가 null이면 보드에서 답할 수 없다
+ * (Notification만 왔거나, 타임아웃으로 터미널에 넘어감. DESIGN.md 4.4, 5.1).
+ */
 export type PendingRequest =
-  | { kind: 'permission'; tool_name: string; summary: string }
+  | { kind: 'permission'; request_id: string | null; tool_name: string; summary: string }
   | { kind: 'input'; message: string }
+
+export type Decision = 'allow' | 'deny'
+
+/** `POST /api/sessions/:id/permission` 본문. 응답은 204, 없거나 이미 정리된 요청이면 404 */
+export interface PermissionAnswer {
+  request_id: string
+  decision: Decision
+  /** 거부 사유. 없으면 서버가 기본 사유를 넣는다 */
+  message?: string
+}
+
+/** 대기 요청이 끝난 이유 (`request.resolved`) */
+export type Resolution = 'allow' | 'deny' | 'cleared' | 'timed_out'
 
 export interface Session {
   id: string
@@ -71,6 +88,9 @@ export interface CreateSessionRequest {
 export type BoardEvent =
   | { type: 'session.upserted'; session: Session }
   | { type: 'session.removed'; session_id: string }
+  /** 보드에서 답할 수 있는 권한 요청이 생겼다. 카드는 `session.upserted`로도 갱신된다 */
+  | { type: 'request.created'; session_id: string; request_id: string; tool_name: string; summary: string }
+  | { type: 'request.resolved'; session_id: string; request_id: string; resolution: Resolution }
 
 /** 서버 → 클라이언트 터미널 출력. `session_id`는 보낼 때의 현재 id, `data`는 base64 */
 export interface PtyOutput {
