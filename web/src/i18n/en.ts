@@ -20,6 +20,7 @@ export const en = {
   'projects.registerHint': 'Register this folder as a project',
   'waiting.title': 'Waiting for you',
   'waiting.empty': 'Nobody is waiting for you.',
+  'waiting.keys': 'Keys: j / k next / previous waiting session · a allow · d deny (no reason)',
   'board.empty': 'No sessions yet. Start claude in any terminal after running pitwall init.',
   'board.loadFailed': 'Could not load sessions: {message}',
   'status.starting': 'Starting',

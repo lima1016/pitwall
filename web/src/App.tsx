@@ -11,6 +11,7 @@ import { TopBar } from './components/TopBar.tsx'
 import { translate, useLang, useT } from './i18n/index.ts'
 import { useWaitingNotifications } from './notify.ts'
 import { answerableRequestId, findByKey, isOwned, isWaiting, sessionKey, sessionName } from './session.ts'
+import { nextKey, useShortcuts } from './shortcuts.ts'
 import { useTitleBadge } from './title.ts'
 import { sortSessions, useBoard } from './store.ts'
 
@@ -41,6 +42,8 @@ export default function App() {
   // 응답을 보내는 중인 권한 요청 id
   const [answering, setAnswering] = useState<ReadonlySet<string>>(new Set())
   const inFlight = useRef(new Set<string>())
+  // 키보드로 고른 대기 세션 (sessionKey)
+  const [selectedKey, setSelectedKey] = useState<string | null>(null)
   const { sessions, projects, connection, filter } = useBoard()
   const { applyEvent, setSessions, setProjects, setConnection, setFilter } = useBoard()
 
@@ -177,6 +180,30 @@ export default function App() {
     return id !== null && answering.has(id)
   }
 
+  // 키보드 단축키 (DESIGN.md 8장). 전체 보기에서는 보이는 대기 카드 사이를 고르고,
+  // 크게 보기에서는 대기 세션 사이를 오간다. a/d는 고른(또는 열린) 세션에 답한다.
+  useShortcuts(!creating, (shortcut) => {
+    const inFocus = focusKey !== null
+    if (shortcut === 'next' || shortcut === 'prev') {
+      const keys = (inFocus ? list : visible).filter(isWaiting).map(sessionKey)
+      const key = nextKey(keys, inFocus ? focusKey : selectedKey, shortcut === 'next' ? 1 : -1)
+      if (key === null) return
+      if (inFocus) setFocusKey(key)
+      else setSelectedKey(key)
+      return
+    }
+    const target = inFocus ? focused : selectedKey === null ? undefined : findByKey(visible, selectedKey)
+    if (target) void answerPermission(target, shortcut === 'allow' ? 'allow' : 'deny')
+  })
+
+  // 고른 카드가 화면 밖이면 보이게 스크롤한다.
+  useEffect(() => {
+    if (selectedKey === null) return
+    const s = findByKey(Object.values(useBoard.getState().sessions), selectedKey)
+    const el = s && document.getElementById(`session-${s.id}`)
+    el?.scrollIntoView?.({ block: 'nearest' })
+  }, [selectedKey])
+
   // 새 세션은 WebSocket으로도 오지만, 응답을 바로 넣어 두면 곧장 크게 보기를 열 수 있다.
   const sessionCreated = (s: Session) => {
     setCreating(false)
@@ -267,6 +294,7 @@ export default function App() {
                     stopping={stopping.has(sessionKey(s))}
                     onAnswer={answerPermission}
                     answering={isAnswering(s)}
+                    selected={selectedKey === sessionKey(s) && isWaiting(s)}
                   />
                 </div>
               ))}

@@ -102,6 +102,7 @@ export function Sidebar({ projects, sessions, filter, onFilter, onAdd, onRemove,
             ))}
           </ul>
         )}
+        <p className="shortcut-hint">{t('waiting.keys')}</p>
       </section>
     </aside>
   )

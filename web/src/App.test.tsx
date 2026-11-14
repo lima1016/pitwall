@@ -299,6 +299,94 @@ describe('App with a token', () => {
     expect(document.title).toBe('pitwall')
   })
 
+  describe('keyboard shortcuts', () => {
+    const permissionPosts = (fetchMock: ReturnType<typeof vi.fn>) =>
+      fetchMock.mock.calls.filter(([p]) => String(p).endsWith('/permission'))
+
+    function setupFetch() {
+      const fetchMock = vi.fn((path: string, _init?: RequestInit) =>
+        Promise.resolve(path.endsWith('/permission') ? new Response(null, { status: 204 }) : jsonResponse(200, [])),
+      )
+      vi.stubGlobal('fetch', fetchMock)
+      return fetchMock
+    }
+
+    const first = () => asking({ id: 'first-session', updated_at: '2026-11-10T00:00:02Z' })
+    const second = () =>
+      asking({
+        id: 'second-session',
+        updated_at: '2026-11-10T00:00:01Z',
+        pending: { kind: 'permission', request_id: 'req-2', tool_name: 'Bash', summary: 'Bash: ls' },
+      })
+    const selected = () => document.querySelector('article[aria-current="true"]')?.getAttribute('data-session')
+
+    it('moves between waiting sessions with j/k and allows with a', async () => {
+      const fetchMock = setupFetch()
+      await renderWith(session({ id: 'busy' }), first(), second())
+      expect(selected()).toBeUndefined()
+      fireEvent.keyDown(window, { key: 'j' })
+      expect(selected()).toBe('first-session')
+      fireEvent.keyDown(window, { key: 'j' })
+      expect(selected()).toBe('second-session')
+      fireEvent.keyDown(window, { key: 'k' })
+      fireEvent.keyDown(window, { key: 'k' })
+      expect(selected()).toBe('second-session')
+
+      fireEvent.keyDown(window, { key: 'a' })
+      await vi.waitFor(() => expect(permissionPosts(fetchMock)).toHaveLength(1))
+      expect(permissionPosts(fetchMock)[0][0]).toBe('/api/sessions/second-session/permission')
+      expect(JSON.parse(String(permissionPosts(fetchMock)[0][1]?.body))).toEqual({
+        request_id: 'req-2',
+        decision: 'allow',
+      })
+    })
+
+    it('denies without a reason with d', async () => {
+      const fetchMock = setupFetch()
+      await renderWith(first())
+      fireEvent.keyDown(window, { key: 'j' })
+      fireEvent.keyDown(window, { key: 'd' })
+      await vi.waitFor(() => expect(permissionPosts(fetchMock)).toHaveLength(1))
+      expect(JSON.parse(String(permissionPosts(fetchMock)[0][1]?.body))).toEqual({
+        request_id: 'req-1',
+        decision: 'deny',
+      })
+    })
+
+    it('does nothing until a session is selected', async () => {
+      const fetchMock = setupFetch()
+      await renderWith(first())
+      fireEvent.keyDown(window, { key: 'a' })
+      expect(permissionPosts(fetchMock)).toHaveLength(0)
+    })
+
+    it('ignores keys typed into a text field', async () => {
+      const fetchMock = setupFetch()
+      await renderWith(first())
+      fireEvent.keyDown(window, { key: 'j' })
+      const input = screen.getByLabelText('Add folder')
+      fireEvent.keyDown(input, { key: 'a' })
+      expect(permissionPosts(fetchMock)).toHaveLength(0)
+    })
+
+    it('switches the large view between waiting sessions and answers the open one', async () => {
+      const fetchMock = setupFetch()
+      await renderWith(first(), second())
+      fireEvent.click(screen.getByRole('button', { name: 'app · first-se' }))
+      fireEvent.keyDown(window, { key: 'j' })
+      expect(screen.getByRole('heading', { level: 2, name: 'app · second-s' })).toBeTruthy()
+      fireEvent.keyDown(window, { key: 'a' })
+      await vi.waitFor(() => expect(permissionPosts(fetchMock)).toHaveLength(1))
+      expect(permissionPosts(fetchMock)[0][0]).toBe('/api/sessions/second-session/permission')
+    })
+
+    it('explains the keys', async () => {
+      setupFetch()
+      await renderWith()
+      expect(screen.getByText(/j \/ k/)).toBeTruthy()
+    })
+  })
+
   it('survives request events from the server', async () => {
     vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(jsonResponse(200, []))))
     const ws = await renderWith(asking())

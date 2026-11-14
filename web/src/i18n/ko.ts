@@ -22,6 +22,7 @@ export const ko: Record<MessageKey, string> = {
   'projects.registerHint': '이 폴더를 프로젝트로 등록',
   'waiting.title': '나를 기다리는 세션',
   'waiting.empty': '기다리는 세션이 없습니다.',
+  'waiting.keys': '키보드: j / k 다음 / 이전 대기 세션 · a 허용 · d 거부(사유 없이)',
   'board.empty': '아직 세션이 없습니다. pitwall init 후 아무 터미널에서 claude를 실행하세요.',
   'board.loadFailed': '세션 목록을 불러오지 못했습니다: {message}',
   'status.starting': '시작',
