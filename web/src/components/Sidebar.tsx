@@ -14,6 +14,8 @@ interface Props {
   onRemove: (p: ProjectSummary) => void
   /** 그 프로젝트를 고른 상태로 새 세션 창 열기 */
   onNewSession?: (projectId: string) => void
+  /** 그 프로젝트의 메모리/Git 패널 열기 (필터와 별개, DESIGN.md 8장) */
+  onOpenPanel?: (projectId: string) => void
   /** 창 없이 메인 폴더에서 바로 세션 시작 (DESIGN.md 8장). 실패하면 reject */
   onQuickStart?: (projectId: string) => Promise<void>
   error: string | null
@@ -30,6 +32,7 @@ export function Sidebar({
   onAdd,
   onRemove,
   onNewSession,
+  onOpenPanel,
   onQuickStart,
   error,
 }: Props) {
@@ -141,6 +144,20 @@ export function Sidebar({
                 </button>
                 {menuFor === p.id && (
                   <div className="nav-menu" role="menu" onKeyDown={onMenuKeyDown}>
+                    {onOpenPanel && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        title={t('projects.openPanel', { name: p.name })}
+                        aria-label={t('projects.openPanel', { name: p.name })}
+                        onClick={() => {
+                          setMenuFor(null)
+                          onOpenPanel(p.id)
+                        }}
+                      >
+                        {t('projects.openPanelMenu')}
+                      </button>
+                    )}
                     {onNewSession && (
                       <button
                         type="button"

@@ -11,15 +11,21 @@ interface Props {
   project: ProjectSummary
   /** 그 프로젝트의 `memory.changed` 수 */
   memoryRevision: number
+  onClose: () => void
 }
 
-/** 오른쪽 패널: 선택한 프로젝트의 [메모리] [Git] 탭 (DESIGN.md 8장) */
-export function ProjectPanel({ project, memoryRevision }: Props) {
+/** 오른쪽 패널: 프로젝트 하나의 [메모리] [Git] 탭 (DESIGN.md 8장) */
+export function ProjectPanel({ project, memoryRevision, onClose }: Props) {
   const t = useT()
   const [tab, setTab] = useState<Tab>('memory')
   return (
     <aside className="project-panel" aria-label={t('panel.title', { name: project.name })}>
-      <h2 title={project.path}>{project.name}</h2>
+      <div className="panel-head">
+        <h2 title={project.path}>{project.name}</h2>
+        <button type="button" className="panel-close" aria-label={t('panel.close')} title={t('panel.close')} onClick={onClose}>
+          ×
+        </button>
+      </div>
       <div className="tabs" role="tablist">
         {TABS.map((id) => (
           <button

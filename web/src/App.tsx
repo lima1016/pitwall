@@ -53,6 +53,8 @@ export default function App() {
   const inFlight = useRef(new Set<string>())
   // 키보드로 고른 대기 세션 (sessionKey)
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
+  // 오른쪽 패널(메모리/Git)이 열려 있는 프로젝트 id. 목록 필터(filter)와 따로 관리한다.
+  const [panelProjectId, setPanelProjectId] = useState<string | null>(null)
   const { sessions, projects, connection, filter, memoryRevision } = useBoard()
   const { applyEvent, setSessions, setProjects, setConnection, setFilter } = useBoard()
 
@@ -109,8 +111,9 @@ export default function App() {
     filter === 'all' ? true : filter === 'unclassified' ? s.project_id === null : s.project_id === filter,
   )
   const projectName = (id: string | null) => projects.find((p) => p.id === id)?.name ?? null
-  // 오른쪽 패널: 프로젝트를 골랐을 때 전체 보기에서만 (크게 보기는 터미널 폭 우선, DESIGN.md 8장)
-  const panelProject = focusKey === null ? projects.find((p) => p.id === filter) : undefined
+  // 오른쪽 패널: [⋯] 메뉴로 연 프로젝트. 필터와 별개 상태이고 전체 보기에서만 보인다
+  // (크게 보기는 터미널 폭 우선, DESIGN.md 8장). 등록 해제된 프로젝트면 find가 undefined라 저절로 닫힌다.
+  const panelProject = focusKey === null ? projects.find((p) => p.id === panelProjectId) : undefined
   const focused = useFocusedSession(list, focusKey)
   useWaitingNotifications(list)
   useTitleBadge(list.filter(isWaiting).length)
@@ -130,6 +133,7 @@ export default function App() {
     try {
       await api.removeProject(p.id)
       if (filter === p.id) setFilter('all')
+      if (panelProjectId === p.id) setPanelProjectId(null)
       await refreshProjects()
     } catch (e) {
       setError(message(e))
@@ -292,6 +296,7 @@ export default function App() {
           onAdd={addProject}
           onRemove={removeProject}
           onNewSession={openNewSession}
+          onOpenPanel={setPanelProjectId}
           onQuickStart={quickStart}
           error={error}
         />
@@ -349,6 +354,7 @@ export default function App() {
             key={panelProject.id}
             project={panelProject}
             memoryRevision={memoryRevision[panelProject.id] ?? 0}
+            onClose={() => setPanelProjectId(null)}
           />
         )}
       </div>

@@ -298,17 +298,64 @@ describe('App with a token', () => {
       }
     }
 
+    const openPanelFor = (name: string) => {
+      fireEvent.click(screen.getByRole('button', { name: `More actions for ${name}` }))
+      fireEvent.click(screen.getByRole('menuitem', { name: `Memory and Git for ${name}` }))
+    }
+
     async function openProject() {
       const ws = await renderWith()
       await vi.waitFor(() => expect(useBoard.getState().projects).toHaveLength(1))
-      fireEvent.click(screen.getByRole('button', { name: /^app/ }))
+      openPanelFor('app')
       return ws
     }
 
-    it('is hidden until a project is selected', async () => {
+    it('is hidden until opened from the more menu', async () => {
       setupProject()
       await renderWith()
       expect(screen.queryByRole('tab', { name: 'Memory' })).toBeNull()
+    })
+
+    it('does not open the panel when a project is clicked to filter', async () => {
+      setupProject()
+      await renderWith()
+      await vi.waitFor(() => expect(useBoard.getState().projects).toHaveLength(1))
+      fireEvent.click(screen.getByRole('button', { name: /^app/ }))
+      expect(useBoard.getState().filter).toBe('p1')
+      expect(screen.queryByRole('tab', { name: 'Memory' })).toBeNull()
+    })
+
+    it('keeps the panel open independent of the filter and closes it with the close button', async () => {
+      setupProject()
+      await openProject()
+      expect(await screen.findByRole('tab', { name: 'Memory' })).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: /^All sessions/ }))
+      expect(screen.getByRole('tab', { name: 'Memory' })).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Close panel' }))
+      expect(screen.queryByRole('tab', { name: 'Memory' })).toBeNull()
+    })
+
+    it('switches the panel to another project from its more menu', async () => {
+      const second = { id: 'p2', name: 'api', path: 'C:/work/api', session_count: 0, waiting_count: 0 }
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((path: string) =>
+          Promise.resolve(
+            path === '/api/projects'
+              ? jsonResponse(200, [project, second])
+              : path.endsWith('/memory')
+                ? jsonResponse(200, { files: [], skipped: [] })
+                : jsonResponse(200, []),
+          ),
+        ),
+      )
+      await renderWith()
+      await vi.waitFor(() => expect(useBoard.getState().projects).toHaveLength(2))
+      openPanelFor('app')
+      expect(screen.getByRole('complementary', { name: 'app project panel' })).toBeTruthy()
+      openPanelFor('api')
+      expect(screen.getByRole('complementary', { name: 'api project panel' })).toBeTruthy()
+      expect(screen.queryByRole('complementary', { name: 'app project panel' })).toBeNull()
     })
 
     it('shows "just changed" when a session edits CLAUDE.md', async () => {

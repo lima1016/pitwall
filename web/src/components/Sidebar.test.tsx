@@ -21,6 +21,7 @@ function setup(onQuickStart: (projectId: string) => Promise<void> = vi.fn(() => 
     onAdd: vi.fn(() => Promise.resolve()),
     onRemove: vi.fn(),
     onNewSession: vi.fn(),
+    onOpenPanel: vi.fn(),
     onQuickStart: vi.fn(onQuickStart),
     error: null,
   }
@@ -51,6 +52,22 @@ describe('Sidebar', () => {
     expect(p.onFilter).not.toHaveBeenCalled()
     // 항목을 고르면 메뉴가 닫힌다
     expect(screen.queryByRole('menu')).toBeNull()
+  })
+
+  it('opens the memory/git panel from the more menu without filtering', () => {
+    const p = setup()
+    openMenu('api')
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Memory and Git for api' }))
+    expect(p.onOpenPanel).toHaveBeenCalledWith('p2')
+    expect(p.onFilter).not.toHaveBeenCalled()
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+
+  it('filters only when the project name is clicked', () => {
+    const p = setup()
+    fireEvent.click(screen.getByRole('button', { name: /^api/ }))
+    expect(p.onFilter).toHaveBeenCalledWith('p2')
+    expect(p.onOpenPanel).not.toHaveBeenCalled()
   })
 
   it('removes the project from the more menu', () => {

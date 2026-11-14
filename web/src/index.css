@@ -927,6 +927,25 @@ button:disabled {
   gap: 10px;
   min-width: 0;
 }
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.panel-close {
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+  padding: 2px 8px;
+  border-radius: var(--r-xs);
+}
+.panel-close:hover {
+  background: var(--fill-hover);
+  color: var(--fg);
+}
 .project-panel h2 {
   margin: 0;
   font-size: 16px;
