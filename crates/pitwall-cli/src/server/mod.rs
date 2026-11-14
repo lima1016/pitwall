@@ -12,6 +12,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::middleware;
 use axum::routing::{delete, get, post};
+use pitwall_core::launch::Launcher;
 use pitwall_core::session::registry::Board;
 
 use crate::embed;
@@ -21,11 +22,26 @@ use crate::runtime::{self, Runtime};
 const FLUSH_EVERY: Duration = Duration::from_millis(250);
 const STALE_CHECK_EVERY: Duration = Duration::from_secs(60);
 
+/// `pitwall hook`이 owned 세션 tag를 실어 보내는 헤더 (DESIGN.md 4.5).
+pub const TAG_HEADER: &str = "x-pitwall-session-tag";
+
 #[derive(Clone)]
 pub struct AppState {
     pub board: Arc<Board>,
+    pub launcher: Arc<Launcher>,
     pub token: String,
     pub port: u16,
+}
+
+impl AppState {
+    pub fn new(board: Arc<Board>, launcher: Launcher, token: String, port: u16) -> Self {
+        AppState {
+            board,
+            launcher: Arc::new(launcher),
+            token,
+            port,
+        }
+    }
 }
 
 /// 바인딩 주소. 127.0.0.1 외 주소는 만들 수 없게 포트만 받는다.
@@ -40,7 +56,11 @@ pub fn router(state: AppState) -> Router {
             get(api::list_projects).post(api::add_project),
         )
         .route("/api/projects/{id}", delete(api::remove_project))
-        .route("/api/sessions", get(api::list_sessions))
+        .route(
+            "/api/sessions",
+            get(api::list_sessions).post(api::create_session),
+        )
+        .route("/api/sessions/{id}/stop", post(api::stop_session))
         .route("/hooks/{event}", post(api::receive_hook))
         .route("/ws", get(ws::handler))
         .fallback(embed::static_handler)
@@ -81,7 +101,8 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
         println!("Could not open a browser. Open the URL above manually.");
     }
 
-    let state = AppState { board, token, port };
+    let launcher = Launcher::new(board.clone());
+    let state = AppState::new(board, launcher, token, port);
     let result = axum::serve(listener, router(state))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
@@ -120,12 +141,13 @@ mod tests {
     const TOKEN: &str = "test-token";
     const HOST: &str = "127.0.0.1:7311";
 
+    /// 테스트에서는 claude 대신 셸을 띄운다.
+    const TEST_PROGRAM: &str = if cfg!(windows) { "cmd" } else { "sh" };
+
     fn state(dir: &std::path::Path) -> AppState {
-        AppState {
-            board: Arc::new(Board::load(dir.join("config.toml")).unwrap()),
-            token: TOKEN.into(),
-            port: 7311,
-        }
+        let board = Arc::new(Board::load(dir.join("config.toml")).unwrap());
+        let launcher = Launcher::with_program(board.clone(), TEST_PROGRAM);
+        AppState::new(board, launcher, TOKEN.into(), 7311)
     }
 
     fn req(method: &str, path: &str) -> axum::http::request::Builder {
@@ -248,6 +270,230 @@ mod tests {
         assert_eq!(v[0]["id"], "s1");
         assert_eq!(v[0]["status"], "working");
         assert_eq!(v[0]["last_prompt"], "hi");
+    }
+
+    /// owned 세션: tag 헤더가 있는 첫 hook이 Claude session_id와 묶는다.
+    #[tokio::test]
+    async fn tagged_hook_binds_owned_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let tag = uuid::Uuid::new_v4();
+        st.board
+            .register_owned(tag, dir.path().to_owned(), None, chrono::Utc::now());
+
+        let hook = |session: &str, tag_value: &str| {
+            authed("POST", "/hooks/SessionStart")
+                .header(TAG_HEADER, tag_value)
+                .body(json_body(json!({"session_id": session, "cwd": dir.path()})))
+                .unwrap()
+        };
+        assert_eq!(
+            send(&st, hook("claude-1", &tag.to_string())).await.0,
+            StatusCode::NO_CONTENT
+        );
+        // uuid가 아닌 tag는 무시하고 observed로 처리한다.
+        assert_eq!(
+            send(&st, hook("other", "not-a-uuid")).await.0,
+            StatusCode::NO_CONTENT
+        );
+
+        let (_, _, body) = send(
+            &st,
+            authed("GET", "/api/sessions").body(Body::empty()).unwrap(),
+        )
+        .await;
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let find = |id: &str| {
+            v.as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["id"] == id)
+                .cloned()
+                .unwrap()
+        };
+        assert_eq!(v.as_array().unwrap().len(), 2);
+        assert_eq!(find("claude-1")["origin"]["kind"], "owned");
+        assert_eq!(find("claude-1")["origin"]["tag"], tag.to_string());
+        assert_eq!(find("other")["origin"]["kind"], "observed");
+    }
+
+    /// 커밋 하나가 있는 git 저장소 `<dir>/app`을 만들고 프로젝트로 등록한다.
+    fn repo_project(st: &AppState, dir: &std::path::Path) -> (std::path::PathBuf, String) {
+        let repo = pitwall_core::paths::normalize(dir).join("app");
+        std::fs::create_dir_all(&repo).unwrap();
+        for args in [
+            &["init", "-q"][..],
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.com",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "init",
+            ][..],
+        ] {
+            let ok = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(args)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok);
+        }
+        let id = st.board.add_project(&repo).unwrap().id;
+        (repo, id)
+    }
+
+    fn create(body: serde_json::Value) -> Request<Body> {
+        authed("POST", "/api/sessions")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(json_body(body))
+            .unwrap()
+    }
+
+    fn parse(body: &str) -> serde_json::Value {
+        serde_json::from_str(body).unwrap()
+    }
+
+    #[tokio::test]
+    async fn session_routes_require_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let r = req("POST", "/api/sessions")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(json_body(
+                json!({"project_id": "x", "location": "main_folder"}),
+            ))
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::UNAUTHORIZED);
+        let r = req("POST", "/api/sessions/x/stop")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn create_owned_session_then_stop() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (_, project_id) = repo_project(&st, dir.path());
+
+        let (s, _, body) = send(
+            &st,
+            create(
+                json!({"project_id": project_id, "location": "new_worktree", "branch": "feat/a"}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{body}");
+        let v = parse(&body);
+        assert_eq!(v["origin"]["kind"], "owned");
+        assert_eq!(v["status"], "starting");
+        assert_eq!(v["branch"], "feat/a");
+        assert_eq!(v["project_id"], project_id.as_str());
+        let id = v["id"].as_str().unwrap().to_owned();
+        assert_eq!(v["origin"]["tag"], id.as_str(), "첫 hook 전 id는 tag");
+        assert!(
+            pitwall_core::paths::normalize(dir.path())
+                .join("app-a")
+                .is_dir()
+        );
+
+        let stop = |id: &str| {
+            authed("POST", &format!("/api/sessions/{id}/stop"))
+                .body(Body::empty())
+                .unwrap()
+        };
+        assert_eq!(send(&st, stop(&id)).await.0, StatusCode::NO_CONTENT);
+        let (_, _, body) = send(
+            &st,
+            authed("GET", "/api/sessions").body(Body::empty()).unwrap(),
+        )
+        .await;
+        assert_eq!(parse(&body)[0]["status"], "stopped");
+
+        // observed 세션은 400, 없는 세션은 404.
+        st.board.handle_hook(
+            pitwall_core::hooks::HookKind::SessionStart,
+            &pitwall_core::hooks::HookPayload {
+                session_id: "obs".into(),
+                cwd: Some(dir.path().to_owned()),
+                ..Default::default()
+            },
+            chrono::Utc::now(),
+        );
+        assert_eq!(send(&st, stop("obs")).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(send(&st, stop("nope")).await.0, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn create_session_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (repo, project_id) = repo_project(&st, dir.path());
+
+        let (s, _, _) = send(
+            &st,
+            create(json!({"project_id": "nope", "location": "main_folder"})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+
+        let (s, _, body) = send(
+            &st,
+            create(json!({"project_id": project_id, "location": "new_worktree", "branch": "a b"})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
+        assert!(
+            parse(&body)["error"]
+                .as_str()
+                .unwrap()
+                .contains("whitespace")
+        );
+
+        let (s, _, _) = send(
+            &st,
+            create(json!({"project_id": project_id, "location": "existing_worktree", "worktree": dir.path()})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+
+        // git 실패: 이미 있는 브랜치. git 오류 메시지를 그대로 돌려준다.
+        let ok = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(["branch", "taken"])
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+        let (s, _, body) = send(
+            &st,
+            create(
+                json!({"project_id": project_id, "location": "new_worktree", "branch": "taken"}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert!(parse(&body)["error"].as_str().unwrap().contains("taken"));
+
+        let (s, _, _) = send(
+            &st,
+            create(json!({"project_id": project_id, "location": "somewhere"})),
+        )
+        .await;
+        assert!(s.is_client_error());
+        assert!(
+            st.board.sessions(None).is_empty(),
+            "실패하면 세션을 만들지 않는다"
+        );
     }
 
     #[tokio::test]
