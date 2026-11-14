@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api, getToken, HttpError, takeTokenFromLocation } from './api/client.ts'
+import { ptyHub } from './api/pty.ts'
 import { boardSocketUrl, connectBoard } from './api/socket.ts'
 import type { ProjectSummary } from './api/types.ts'
 import { SessionCard } from './components/SessionCard.tsx'
@@ -31,16 +32,38 @@ export default function App() {
   useEffect(() => {
     if (!token) return
     api.projects().then(setProjects, (e: unknown) => setError(String(e)))
-    api.sessions().then(setSessions, (e: unknown) => {
-      const message = e instanceof Error ? e.message : String(e)
-      setError(translate(useLang.getState().lang, 'board.loadFailed', { message }))
-    })
-    return connectBoard({
+    api.sessions().then(
+      (list) => {
+        list.forEach((s) => ptyHub.noteSession(s))
+        setSessions(list)
+      },
+      (e: unknown) => {
+        const message = e instanceof Error ? e.message : String(e)
+        setError(translate(useLang.getState().lang, 'board.loadFailed', { message }))
+      },
+    )
+    // 보드 이벤트와 터미널 입출력이 같은 /ws 연결을 쓴다 (DESIGN.md 6.2).
+    const conn = connectBoard({
       url: boardSocketUrl(),
       token,
-      onEvent: applyEvent,
-      onState: setConnection,
+      onEvent: (msg) => {
+        if (msg.type === 'pty.output') {
+          ptyHub.handleOutput(msg)
+          return
+        }
+        if (msg.type === 'session.upserted') ptyHub.noteSession(msg.session)
+        applyEvent(msg)
+      },
+      onState: (state) => {
+        setConnection(state)
+        if (state === 'open') ptyHub.connected(conn.send)
+        else ptyHub.disconnected()
+      },
     })
+    return () => {
+      conn.close()
+      ptyHub.disconnected()
+    }
   }, [token, setProjects, setSessions, applyEvent, setConnection])
 
   const list = useMemo(() => sortSessions(Object.values(sessions)), [sessions])

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { connectBoard, defaultBackoff, type ConnectionState } from './socket.ts'
-import type { BoardEvent } from './types.ts'
+import type { ServerMessage } from './types.ts'
 
 class FakeSocket {
   static all: FakeSocket[] = []
@@ -8,12 +8,16 @@ class FakeSocket {
   onmessage: ((m: { data: string }) => void) | null = null
   onclose: (() => void) | null = null
   closed = false
+  sent: string[] = []
   readonly url: string
   readonly protocols: string[]
   constructor(url: string, protocols: string[]) {
     this.url = url
     this.protocols = protocols
     FakeSocket.all.push(this)
+  }
+  send(text: string) {
+    this.sent.push(text)
   }
   close() {
     this.closed = true
@@ -28,9 +32,9 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers())
 
 function setup() {
-  const events: BoardEvent[] = []
+  const events: ServerMessage[] = []
   const states: ConnectionState[] = []
-  const stop = connectBoard({
+  const conn = connectBoard({
     url: 'ws://127.0.0.1:7311/ws',
     token: 'tok',
     onEvent: (e) => events.push(e),
@@ -38,7 +42,7 @@ function setup() {
     createSocket: (url, protocols) => new FakeSocket(url, protocols) as unknown as WebSocket,
     backoff: () => 100,
   })
-  return { events, states, stop }
+  return { events, states, conn }
 }
 
 describe('connectBoard', () => {
@@ -56,6 +60,24 @@ describe('connectBoard', () => {
     expect(events).toEqual([{ type: 'session.removed', session_id: 's1' }])
   })
 
+  it('passes pty.output messages through', () => {
+    const { events } = setup()
+    FakeSocket.all[0].onmessage?.({ data: '{"type":"pty.output","session_id":"s1","data":"aGk="}' })
+    expect(events).toEqual([{ type: 'pty.output', session_id: 's1', data: 'aGk=' }])
+  })
+
+  it('sends client messages only while open', () => {
+    const { conn } = setup()
+    const ws = FakeSocket.all[0]
+    const msg = { type: 'pty.attach', session_id: 't1' } as const
+    expect(conn.send(msg)).toBe(false)
+    ws.onopen?.()
+    expect(conn.send(msg)).toBe(true)
+    expect(ws.sent.map((x) => JSON.parse(x) as unknown)).toEqual([msg])
+    ws.onclose?.()
+    expect(conn.send(msg)).toBe(false)
+  })
+
   it('reconnects after the connection drops', () => {
     const { states } = setup()
     FakeSocket.all[0].onopen?.()
@@ -68,9 +90,9 @@ describe('connectBoard', () => {
     expect(states.at(-1)).toBe('open')
   })
 
-  it('stops reconnecting once stopped', () => {
-    const { stop } = setup()
-    stop()
+  it('stops reconnecting once closed', () => {
+    const { conn } = setup()
+    conn.close()
     expect(FakeSocket.all[0].closed).toBe(true)
     vi.advanceTimersByTime(10_000)
     expect(FakeSocket.all).toHaveLength(1)
