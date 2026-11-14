@@ -94,6 +94,16 @@ export const en = {
     'This request was already answered or handed to the terminal. If it is still asking, answer there.',
   'notify.permission': '{name} needs permission',
   'notify.input': '{name} is waiting for your input',
+  'git.refresh': 'Refresh',
+  'git.loading': 'Loading…',
+  'git.failed': 'Could not read git status: {message}',
+  'git.branch': 'Branch',
+  'git.detached': 'detached HEAD',
+  'git.bare': 'bare',
+  'git.changed': 'Changed files',
+  'git.worktrees': 'Worktrees',
+  'git.commits': 'Recent commits',
+  'git.noCommits': 'No commits yet.',
 } as const
 
 export type MessageKey = keyof typeof en
