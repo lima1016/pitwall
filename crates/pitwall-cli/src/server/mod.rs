@@ -88,6 +88,7 @@ pub fn router(state: AppState) -> Router {
             "/api/sessions",
             get(api::list_sessions).post(api::create_session),
         )
+        .route("/api/sessions/{id}", delete(api::dismiss_session))
         .route("/api/sessions/{id}/stop", post(api::stop_session))
         .route(
             "/api/sessions/{id}/permission",
@@ -471,6 +472,86 @@ mod tests {
         );
         assert_eq!(send(&st, stop("obs")).await.0, StatusCode::BAD_REQUEST);
         assert_eq!(send(&st, stop("nope")).await.0, StatusCode::NOT_FOUND);
+    }
+
+    fn session_hook(st: &AppState, kind: pitwall_core::hooks::HookKind, id: &str) {
+        st.board.handle_hook(
+            kind,
+            &pitwall_core::hooks::HookPayload {
+                session_id: id.into(),
+                cwd: Some(std::env::temp_dir()),
+                ..Default::default()
+            },
+            chrono::Utc::now(),
+        );
+    }
+
+    fn dismiss(id: &str) -> Request<Body> {
+        authed("DELETE", &format!("/api/sessions/{id}"))
+            .body(Body::empty())
+            .unwrap()
+    }
+
+    /// 끝-끝: 끝난 세션을 지우면 204, 목록에서 빠지고 WebSocket으로 session.removed가 온다.
+    #[tokio::test]
+    async fn dismiss_ended_session_streams_removed() {
+        use futures_util::StreamExt;
+        use pitwall_core::hooks::HookKind;
+        let dir = tempfile::tempdir().unwrap();
+        let (st, port) = serve_on_random_port(dir.path()).await;
+        let mut local = st.clone();
+        local.port = 7311;
+        session_hook(&st, HookKind::SessionEnd, "done");
+        st.board.flush();
+        let mut ws = connect_ws(port).await;
+
+        let (s, _, body) = send(&local, dismiss("done")).await;
+        assert_eq!(s, StatusCode::NO_CONTENT, "{body}");
+        assert!(body.is_empty());
+        let (_, _, body) = send(
+            &local,
+            authed("GET", "/api/sessions").body(Body::empty()).unwrap(),
+        )
+        .await;
+        assert_eq!(parse(&body), json!([]));
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let msg = tokio::time::timeout_at(deadline, ws.next())
+                .await
+                .expect("session.removed가 와야 한다")
+                .unwrap()
+                .unwrap();
+            let v: serde_json::Value = serde_json::from_str(msg.to_text().unwrap()).unwrap();
+            if v["type"] == "session.removed" {
+                assert_eq!(v, json!({"type": "session.removed", "session_id": "done"}));
+                break;
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn dismiss_errors_and_requires_token() {
+        use pitwall_core::hooks::HookKind;
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        session_hook(&st, HookKind::SessionEnd, "done");
+        session_hook(&st, HookKind::UserPromptSubmit, "live");
+
+        let r = req("DELETE", "/api/sessions/done")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::UNAUTHORIZED);
+
+        let (s, _, body) = send(&st, dismiss("live")).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        assert!(parse(&body)["error"].is_string());
+        assert_eq!(send(&st, dismiss("nope")).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(
+            st.board.sessions(None).len(),
+            2,
+            "실패한 요청은 아무것도 지우지 않는다"
+        );
     }
 
     #[tokio::test]

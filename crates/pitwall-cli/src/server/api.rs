@@ -13,7 +13,7 @@ use pitwall_core::launch::{LaunchError, LaunchRequest};
 use pitwall_core::memory::{self, MemoryError};
 use pitwall_core::permission::Decision;
 use pitwall_core::project::AddProjectError;
-use pitwall_core::session::registry::{BoardError, RespondError, StopError};
+use pitwall_core::session::registry::{BoardError, DismissError, RespondError, StopError};
 use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
@@ -213,6 +213,15 @@ pub async fn stop_session(State(st): State<AppState>, Path(id): Path<String>) ->
         Some(Err(e @ StopError::NotFound)) => error(StatusCode::NOT_FOUND, e),
         Some(Err(e @ StopError::NotOwned)) => error(StatusCode::BAD_REQUEST, e),
         None => internal(),
+    }
+}
+
+/// 끝난 세션을 보드에서 지운다. 살아 있는 세션 400, 없는 세션 404.
+pub async fn dismiss_session(State(st): State<AppState>, Path(id): Path<String>) -> Response {
+    match st.board.dismiss(&id) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e @ DismissError::NotFound) => error(StatusCode::NOT_FOUND, e),
+        Err(e @ DismissError::NotTerminal) => error(StatusCode::BAD_REQUEST, e),
     }
 }
 
