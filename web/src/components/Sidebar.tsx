@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import type { ProjectSummary, Session } from '../api/types.ts'
 import { useT } from '../i18n/index.ts'
 import type { ProjectFilter } from '../store.ts'
@@ -14,15 +14,31 @@ interface Props {
   onRemove: (p: ProjectSummary) => void
   /** 그 프로젝트를 고른 상태로 새 세션 창 열기 */
   onNewSession?: (projectId: string) => void
+  /** 창 없이 메인 폴더에서 바로 세션 시작 (DESIGN.md 8장). 실패하면 reject */
+  onQuickStart?: (projectId: string) => Promise<void>
   error: string | null
 }
 
 const isLive = (s: Session) => !['ended', 'failed', 'stopped'].includes(s.status)
 const isWaiting = (s: Session) => s.status === 'needs_permission' || s.status === 'needs_input'
 
-export function Sidebar({ projects, sessions, filter, onFilter, onAdd, onRemove, onNewSession, error }: Props) {
+export function Sidebar({
+  projects,
+  sessions,
+  filter,
+  onFilter,
+  onAdd,
+  onRemove,
+  onNewSession,
+  onQuickStart,
+  error,
+}: Props) {
   const t = useT()
   const [path, setPath] = useState('')
+  // 바로 시작을 보내는 중인 프로젝트 id. ref는 같은 렌더 안의 연속 클릭도 막는다.
+  const [starting, setStarting] = useState<ReadonlySet<string>>(new Set())
+  const startingRef = useRef(new Set<string>())
+  const [startError, setStartError] = useState<string | null>(null)
   const waiting = sessions.filter(isWaiting)
   const unclassified = sessions.filter((s) => s.project_id === null && isLive(s))
 
@@ -31,6 +47,21 @@ export function Sidebar({ projects, sessions, filter, onFilter, onAdd, onRemove,
     if (!path.trim()) return
     await onAdd(path.trim())
     setPath('')
+  }
+
+  const quickStart = async (p: ProjectSummary) => {
+    if (!onQuickStart || startingRef.current.has(p.id)) return
+    startingRef.current.add(p.id)
+    setStarting(new Set(startingRef.current))
+    setStartError(null)
+    try {
+      await onQuickStart(p.id)
+    } catch (e) {
+      setStartError(t('projects.quickStartFailed', { name: p.name, message: e instanceof Error ? e.message : String(e) }))
+    } finally {
+      startingRef.current.delete(p.id)
+      setStarting(new Set(startingRef.current))
+    }
   }
 
   const item = (id: ProjectFilter, label: string, list: Session[], extra?: React.ReactNode) => (
@@ -74,6 +105,18 @@ export function Sidebar({ projects, sessions, filter, onFilter, onAdd, onRemove,
                     +
                   </button>
                 )}
+                {onQuickStart && (
+                  <button
+                    type="button"
+                    className="nav-quick"
+                    title={t('projects.quickStart', { name: p.name })}
+                    aria-label={t('projects.quickStart', { name: p.name })}
+                    disabled={starting.has(p.id)}
+                    onClick={() => void quickStart(p)}
+                  >
+                    ▶
+                  </button>
+                )}
                 <button
                   type="button"
                   className="nav-remove"
@@ -88,6 +131,11 @@ export function Sidebar({ projects, sessions, filter, onFilter, onAdd, onRemove,
           )}
           {unclassified.length > 0 && item('unclassified', t('projects.unclassified'), unclassified)}
         </ul>
+        {startError && (
+          <p className="error" role="alert">
+            {startError}
+          </p>
+        )}
         <form className="add-form" onSubmit={submit}>
           <label htmlFor="add-path">{t('projects.add')}</label>
           <div className="add-row">

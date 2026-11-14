@@ -224,6 +224,51 @@ describe('App with a token', () => {
     expect((screen.getByLabelText('Project') as HTMLSelectElement).value).toBe('p2')
   })
 
+  it('starts claude in the main folder from the sidebar and opens its terminal', async () => {
+    const project = { id: 'p1', name: 'app', path: 'C:/work/app', session_count: 0, waiting_count: 0 }
+    const created = owned('tag-1234', { project_id: 'p1', status: 'starting' })
+    const fetchMock = vi.fn((path: string, init?: RequestInit) =>
+      Promise.resolve(
+        path === '/api/projects'
+          ? jsonResponse(200, [project])
+          : path === '/api/sessions' && init?.method === 'POST'
+            ? jsonResponse(201, created)
+            : jsonResponse(200, []),
+      ),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    await renderWith()
+    await vi.waitFor(() => expect(useBoard.getState().projects).toHaveLength(1))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start Claude in app now' }))
+
+    expect((await screen.findByTestId('terminal')).dataset.tag).toBe('tag-1234')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    const post = fetchMock.mock.calls.find(([, i]) => i?.method === 'POST')
+    expect(JSON.parse(String(post?.[1]?.body))).toEqual({ project_id: 'p1', location: 'main_folder' })
+  })
+
+  it('shows the server error when starting from the sidebar fails', async () => {
+    const project = { id: 'p1', name: 'app', path: 'C:/work/app', session_count: 0, waiting_count: 0 }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) =>
+        Promise.resolve(
+          path === '/api/projects'
+            ? jsonResponse(200, [project])
+            : init?.method === 'POST'
+              ? jsonResponse(422, { error: 'not a git repository' })
+              : jsonResponse(200, []),
+        ),
+      ),
+    )
+    await renderWith()
+    await vi.waitFor(() => expect(useBoard.getState().projects).toHaveLength(1))
+    fireEvent.click(screen.getByRole('button', { name: 'Start Claude in app now' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('Could not start Claude in app: not a git repository')
+    expect(screen.queryByTestId('terminal')).toBeNull()
+  })
+
   describe('project panel (M4)', () => {
     const project = { id: 'p1', name: 'app', path: 'C:/work/app', session_count: 0, waiting_count: 0 }
 

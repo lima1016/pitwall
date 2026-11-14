@@ -213,6 +213,17 @@ code {
   padding: 2px 6px;
   font-weight: 600;
 }
+.nav-quick {
+  border: 0;
+  background: none;
+  color: var(--accent);
+  padding: 2px 6px;
+  font-size: 0.8em;
+}
+.nav-quick:disabled {
+  color: var(--muted);
+  cursor: progress;
+}
 .nav-remove {
   border: 0;
   background: none;

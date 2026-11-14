@@ -10,6 +10,7 @@ import { SessionCard } from './components/SessionCard.tsx'
 import { Sidebar } from './components/Sidebar.tsx'
 import { TopBar } from './components/TopBar.tsx'
 import { translate, useLang, useT } from './i18n/index.ts'
+import { emptyForm, toRequest } from './launch.ts'
 import { useWaitingNotifications } from './notify.ts'
 import { answerableRequestId, findByKey, isOwned, isWaiting, sessionKey, sessionName } from './session.ts'
 import { nextKey, useShortcuts } from './shortcuts.ts'
@@ -246,6 +247,11 @@ export default function App() {
     setFocusKey(sessionKey(s))
   }
 
+  // 사이드바 [▶]: 창 없이 메인 폴더에서 첫 지시 없이 시작한다 (DESIGN.md 8장). 오류는 사이드바가 보여 준다.
+  const quickStart = async (projectId: string) => {
+    sessionCreated(await api.createSession(toRequest({ ...emptyForm(projectId), location: 'main_folder' })))
+  }
+
   if (!token) {
     return (
       <div className="app">
@@ -286,6 +292,7 @@ export default function App() {
           onAdd={addProject}
           onRemove={removeProject}
           onNewSession={openNewSession}
+          onQuickStart={quickStart}
           error={error}
         />
         <main className="board">

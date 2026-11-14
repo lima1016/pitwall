@@ -21,6 +21,8 @@ export const ko: Record<MessageKey, string> = {
   'projects.removeConfirm': '"{name}"을(를) pitwall에서 등록 해제할까요? 파일은 건드리지 않습니다.',
   'projects.registerHint': '이 폴더를 프로젝트로 등록',
   'projects.newSession': '{name}에서 새 세션',
+  'projects.quickStart': '{name}에서 Claude 바로 시작',
+  'projects.quickStartFailed': '{name}에서 Claude를 시작하지 못했습니다: {message}',
   'waiting.title': '나를 기다리는 세션',
   'waiting.empty': '기다리는 세션이 없습니다.',
   'waiting.keys': '키보드: j / k 다음 / 이전 대기 세션 · a 허용 · d 거부(사유 없이)',
