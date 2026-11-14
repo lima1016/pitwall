@@ -52,6 +52,35 @@ fn is_within_key(child: &str, parent: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('/') || parent.ends_with('/'))
 }
 
+/// `child`를 `parent` 기준 상대 경로(`/` 구분, 원래 대소문자 유지)로 바꾼다.
+/// 둘 다 정규화한 뒤 조각 단위로 비교한다 (Windows는 대소문자 무시). 밖이면 None, 같으면 "".
+pub fn relative_to(child: &Path, parent: &Path) -> Option<String> {
+    relative_with(&normalize(child), &normalize(parent), cfg!(windows))
+}
+
+fn relative_with(child: &Path, parent: &Path, case_insensitive: bool) -> Option<String> {
+    let same = |a: &std::ffi::OsStr, b: &std::ffi::OsStr| {
+        let (a, b) = (a.to_string_lossy(), b.to_string_lossy());
+        let (a, b) = (a.replace('\\', "/"), b.replace('\\', "/"));
+        if case_insensitive {
+            a.to_lowercase() == b.to_lowercase()
+        } else {
+            a == b
+        }
+    };
+    let mut rest = child.components();
+    for p in parent.components() {
+        let c = rest.next()?;
+        if !same(c.as_os_str(), p.as_os_str()) {
+            return None;
+        }
+    }
+    let parts: Vec<String> = rest
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    Some(parts.join("/"))
+}
+
 /// 사용자 홈 디렉터리.
 pub fn home_dir() -> Option<PathBuf> {
     std::env::home_dir()
@@ -142,6 +171,32 @@ mod tests {
             compare_key(&link.join("src")),
             compare_key(&real.join("src"))
         );
+    }
+
+    #[test]
+    fn relative_to_keeps_case_and_uses_slashes() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join(".claude").join("Commands");
+        std::fs::create_dir_all(&sub).unwrap();
+        assert_eq!(
+            relative_to(&sub.join("Fix.md"), dir.path()).as_deref(),
+            Some(".claude/Commands/Fix.md")
+        );
+        assert_eq!(relative_to(dir.path(), dir.path()).as_deref(), Some(""));
+        assert_eq!(relative_to(dir.path(), &sub), None);
+        let sibling = dir.path().with_file_name("other-dir");
+        assert_eq!(relative_to(&sibling, dir.path()), None);
+    }
+
+    #[test]
+    fn relative_components_respect_case_rule() {
+        let p = Path::new("C:/Work/App/.claude/X.md");
+        assert_eq!(
+            relative_with(p, Path::new("c:/work/app"), true).as_deref(),
+            Some(".claude/X.md")
+        );
+        assert_eq!(relative_with(p, Path::new("c:/work/app"), false), None);
+        assert_eq!(relative_with(p, Path::new("C:/Work/Ap"), true), None);
     }
 
     #[test]
