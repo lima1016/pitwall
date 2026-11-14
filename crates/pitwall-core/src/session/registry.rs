@@ -7,8 +7,9 @@ use std::sync::{Mutex, MutexGuard};
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
+use uuid::Uuid;
 
-use super::{Session, SessionId, state};
+use super::{Origin, Session, SessionEvent, SessionId, state};
 use crate::events::{BoardEvent, EventBus};
 use crate::git;
 use crate::hooks::{HookKind, HookPayload};
@@ -30,6 +31,14 @@ pub enum BoardError {
     Add(#[from] AddProjectError),
     #[error(transparent)]
     Config(#[from] ConfigError),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum StopError {
+    #[error("session not found")]
+    NotFound,
+    #[error("only sessions started by pitwall can be stopped")]
+    NotOwned,
 }
 
 struct Inner {
@@ -93,11 +102,29 @@ impl Board {
         payload: &HookPayload,
         now: DateTime<Utc>,
     ) -> Option<SessionId> {
+        self.handle_hook_tagged(kind, payload, None, now)
+    }
+
+    /// `tag`가 있으면 owned 세션과 묶는다 (DESIGN.md 4.5).
+    /// - 그 tag의 세션이 아직 안 묶였거나(id가 tag) 끝난 상태면 id를 `session_id`로 바꾼다.
+    /// - 살아 있는 세션에 이미 묶였거나 모르는 tag면 observed로 처리한다.
+    pub fn handle_hook_tagged(
+        &self,
+        kind: HookKind,
+        payload: &HookPayload,
+        tag: Option<Uuid>,
+        now: DateTime<Utc>,
+    ) -> Option<SessionId> {
         if payload.session_id.is_empty() {
             return None;
         }
         let id = payload.session_id.clone();
         let mut inner = self.lock();
+
+        let rebound = match tag {
+            Some(tag) if !inner.sessions.contains_key(&id) => Self::rebind(&mut inner, tag, &id),
+            _ => None,
+        };
 
         if !inner.sessions.contains_key(&id) {
             // 서버가 세션 도중에 켜진 경우에도 어떤 hook이든 세션을 만든다.
@@ -119,8 +146,119 @@ impl Board {
             session.updated_at = now;
             session.stale = false;
         }
-        inner.dirty.insert(id.clone());
+        match rebound {
+            // id가 바뀌었으면 기다리지 않고 바로 알린다. 그래야 카드가 잠깐 사라지지 않는다.
+            Some(old) => {
+                let snapshot = session.clone();
+                inner.dirty.remove(&id);
+                drop(inner);
+                self.bus
+                    .publish(BoardEvent::SessionRemoved { session_id: old });
+                self.bus.publish(BoardEvent::SessionUpserted {
+                    session: Box::new(snapshot),
+                });
+            }
+            None => {
+                inner.dirty.insert(id.clone());
+            }
+        }
         Some(id)
+    }
+
+    /// tag의 owned 세션을 `new_id`로 옮긴다. 옮겼으면 옛 id.
+    fn rebind(inner: &mut Inner, tag: Uuid, new_id: &str) -> Option<SessionId> {
+        let unbound = tag.to_string();
+        let old = inner
+            .sessions
+            .values()
+            .find(|s| s.origin.tag() == Some(tag))
+            .filter(|s| s.id == unbound || s.status.is_terminal())
+            .map(|s| s.id.clone())?;
+        let mut session = inner.sessions.remove(&old)?;
+        session.id = new_id.to_owned();
+        inner.dirty.remove(&old);
+        inner.sessions.insert(new_id.to_owned(), session);
+        Some(old)
+    }
+
+    /// pitwall이 띄운 세션을 등록한다. 첫 hook 전까지 id는 tag 문자열이다.
+    pub fn register_owned(
+        &self,
+        tag: Uuid,
+        workspace: PathBuf,
+        branch: Option<String>,
+        now: DateTime<Utc>,
+    ) -> Session {
+        let mut inner = self.lock();
+        let id = tag.to_string();
+        let mut session = Session::new(id.clone(), workspace.clone(), now);
+        session.origin = Origin::Owned { tag };
+        session.branch = branch;
+        session.project_id = Self::match_or_refresh(&mut inner, &workspace);
+        inner.sessions.insert(id.clone(), session.clone());
+        inner.dirty.insert(id);
+        session
+    }
+
+    /// 현재 id 또는 tag 문자열로 세션 키를 찾는다 (id가 바뀌는 사이의 경합 대비).
+    fn find_key(inner: &Inner, id_or_tag: &str) -> Option<SessionId> {
+        if inner.sessions.contains_key(id_or_tag) {
+            return Some(id_or_tag.to_owned());
+        }
+        let tag = Uuid::parse_str(id_or_tag).ok()?;
+        inner
+            .sessions
+            .values()
+            .find(|s| s.origin.tag() == Some(tag))
+            .map(|s| s.id.clone())
+    }
+
+    /// owned 세션이면 tag. 현재 id나 tag 문자열 둘 다 받는다.
+    pub fn owned_tag(&self, id_or_tag: &str) -> Option<Uuid> {
+        let inner = self.lock();
+        let key = Self::find_key(&inner, id_or_tag)?;
+        inner.sessions.get(&key)?.origin.tag()
+    }
+
+    /// tag가 지금 묶인 세션 id.
+    pub fn session_id_for_tag(&self, tag: Uuid) -> Option<SessionId> {
+        let inner = self.lock();
+        inner
+            .sessions
+            .values()
+            .find(|s| s.origin.tag() == Some(tag))
+            .map(|s| s.id.clone())
+    }
+
+    /// 중지 API. 상태를 먼저 `stopped`로 바꾸고 tag를 돌려준다. 프로세스는 호출한 쪽이 죽인다.
+    pub fn stop(&self, id_or_tag: &str, now: DateTime<Utc>) -> Result<Uuid, StopError> {
+        let mut inner = self.lock();
+        let key = Self::find_key(&inner, id_or_tag).ok_or(StopError::NotFound)?;
+        let session = inner.sessions.get_mut(&key).ok_or(StopError::NotFound)?;
+        let tag = session.origin.tag().ok_or(StopError::NotOwned)?;
+        state::apply(session, &SessionEvent::StopRequested, now);
+        inner.dirty.insert(key);
+        Ok(tag)
+    }
+
+    /// owned 프로세스가 끝났다.
+    pub fn process_exited(&self, tag: Uuid, success: bool, now: DateTime<Utc>) {
+        let mut inner = self.lock();
+        let Inner {
+            sessions, dirty, ..
+        } = &mut *inner;
+        if let Some(s) = sessions.values_mut().find(|s| s.origin.tag() == Some(tag)) {
+            state::apply(s, &SessionEvent::ProcessExited { success }, now);
+            dirty.insert(s.id.clone());
+        }
+    }
+
+    pub fn project(&self, id: &str) -> Option<Project> {
+        self.lock()
+            .config
+            .projects()
+            .into_iter()
+            .find(|p| p.id == id)
     }
 
     fn match_or_refresh(inner: &mut Inner, cwd: &Path) -> Option<ProjectId> {
@@ -251,7 +389,7 @@ impl Board {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::{PendingRequest, Status};
+    use crate::session::{Origin, PendingRequest, Status};
 
     fn board(dir: &Path) -> Board {
         Board::load(dir.join("config.toml")).unwrap()
@@ -372,6 +510,163 @@ mod tests {
         b.tick_stale(now + chrono::Duration::minutes(31));
         assert_eq!(b.flush(), 1);
         assert!(b.sessions(None)[0].stale);
+    }
+
+    fn tagged(b: &Board, kind: HookKind, session: &str, cwd: &Path, tag: Uuid) {
+        b.handle_hook_tagged(kind, &payload(session, cwd), Some(tag), Utc::now());
+    }
+
+    #[test]
+    fn register_owned_uses_tag_as_id_until_first_hook() {
+        let dir = tempfile::tempdir().unwrap();
+        let proj = dir.path().join("app");
+        std::fs::create_dir_all(&proj).unwrap();
+        let b = board(dir.path());
+        let p = b.add_project(&proj).unwrap();
+        b.flush();
+        let tag = Uuid::new_v4();
+        let s = b.register_owned(tag, proj.clone(), Some("feat".into()), Utc::now());
+        assert_eq!(s.id, tag.to_string());
+        assert_eq!(s.origin, Origin::Owned { tag });
+        assert_eq!(s.status, Status::Starting);
+        assert_eq!(s.project_id.as_deref(), Some(p.id.as_str()));
+        assert_eq!(s.branch.as_deref(), Some("feat"));
+        assert_eq!(b.flush(), 1);
+        assert_eq!(b.owned_tag(&s.id), Some(tag));
+        assert_eq!(b.session_id_for_tag(tag), Some(s.id));
+    }
+
+    #[test]
+    fn first_tagged_hook_rekeys_owned_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let tag = Uuid::new_v4();
+        b.register_owned(tag, dir.path().to_owned(), None, Utc::now());
+        b.flush();
+        let mut rx = b.subscribe();
+
+        tagged(&b, HookKind::SessionStart, "claude-1", dir.path(), tag);
+        let list = b.sessions(None);
+        assert_eq!(list.len(), 1, "새 세션을 만들지 않고 owned 세션을 묶는다");
+        assert_eq!(list[0].id, "claude-1");
+        assert_eq!(list[0].origin, Origin::Owned { tag });
+
+        match rx.try_recv().unwrap() {
+            BoardEvent::SessionRemoved { session_id } => assert_eq!(session_id, tag.to_string()),
+            e => panic!("unexpected {e:?}"),
+        }
+        match rx.try_recv().unwrap() {
+            BoardEvent::SessionUpserted { session } => assert_eq!(session.id, "claude-1"),
+            e => panic!("unexpected {e:?}"),
+        }
+        // 옛 id(tag)로도, 새 id로도 찾을 수 있다.
+        assert_eq!(b.owned_tag("claude-1"), Some(tag));
+        assert_eq!(b.owned_tag(&tag.to_string()), Some(tag));
+        assert_eq!(b.session_id_for_tag(tag).as_deref(), Some("claude-1"));
+
+        // 이후 hook은 그대로 같은 세션에 반영된다.
+        tagged(&b, HookKind::UserPromptSubmit, "claude-1", dir.path(), tag);
+        assert_eq!(b.sessions(None)[0].status, Status::Working);
+        assert_eq!(b.sessions(None).len(), 1);
+    }
+
+    #[test]
+    fn unknown_tag_is_treated_as_observed() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        tagged(&b, HookKind::SessionStart, "s1", dir.path(), Uuid::new_v4());
+        let s = &b.sessions(None)[0];
+        assert_eq!(s.origin, Origin::Observed);
+        assert_eq!(b.owned_tag("s1"), None);
+    }
+
+    #[test]
+    fn nested_claude_with_inherited_tag_does_not_steal_live_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let tag = Uuid::new_v4();
+        b.register_owned(tag, dir.path().to_owned(), None, Utc::now());
+        tagged(&b, HookKind::SessionStart, "outer", dir.path(), tag);
+        tagged(&b, HookKind::SessionStart, "inner", dir.path(), tag);
+        let inner = b
+            .sessions(None)
+            .into_iter()
+            .find(|s| s.id == "inner")
+            .unwrap();
+        assert_eq!(inner.origin, Origin::Observed);
+        assert_eq!(b.session_id_for_tag(tag).as_deref(), Some("outer"));
+    }
+
+    #[test]
+    fn clear_rebinds_tag_to_new_session_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let tag = Uuid::new_v4();
+        b.register_owned(tag, dir.path().to_owned(), None, Utc::now());
+        tagged(&b, HookKind::SessionStart, "first", dir.path(), tag);
+        tagged(&b, HookKind::SessionEnd, "first", dir.path(), tag);
+        tagged(&b, HookKind::SessionStart, "second", dir.path(), tag);
+        let list = b.sessions(None);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].id, "second");
+        assert_eq!(list[0].status, Status::Starting);
+        assert_eq!(list[0].origin, Origin::Owned { tag });
+    }
+
+    #[test]
+    fn stop_only_owned_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let now = Utc::now();
+        b.handle_hook(HookKind::SessionStart, &payload("obs", dir.path()), now);
+        assert_eq!(b.stop("obs", now), Err(StopError::NotOwned));
+        assert_eq!(b.stop("nope", now), Err(StopError::NotFound));
+
+        let tag = Uuid::new_v4();
+        b.register_owned(tag, dir.path().to_owned(), None, now);
+        b.flush();
+        assert_eq!(b.stop(&tag.to_string(), now), Ok(tag));
+        let s = b
+            .sessions(None)
+            .into_iter()
+            .find(|s| s.id != "obs")
+            .unwrap();
+        assert_eq!(s.status, Status::Stopped);
+        assert_eq!(b.flush(), 1);
+
+        // 죽인 프로세스의 종료 코드가 stopped를 덮어쓰지 않는다.
+        b.process_exited(tag, false, now);
+        let s = b
+            .sessions(None)
+            .into_iter()
+            .find(|s| s.id != "obs")
+            .unwrap();
+        assert_eq!(s.status, Status::Stopped);
+    }
+
+    #[test]
+    fn process_exit_marks_ended_or_failed() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let now = Utc::now();
+        let ok = Uuid::new_v4();
+        let bad = Uuid::new_v4();
+        b.register_owned(ok, dir.path().to_owned(), None, now);
+        b.register_owned(bad, dir.path().to_owned(), None, now);
+        b.flush();
+        b.process_exited(ok, true, now);
+        b.process_exited(bad, false, now);
+        b.process_exited(Uuid::new_v4(), false, now);
+        assert_eq!(b.flush(), 2);
+        let status = |t: Uuid| {
+            b.sessions(None)
+                .into_iter()
+                .find(|s| s.origin.tag() == Some(t))
+                .unwrap()
+                .status
+        };
+        assert_eq!(status(ok), Status::Ended);
+        assert_eq!(status(bad), Status::Failed);
     }
 
     #[test]
