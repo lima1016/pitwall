@@ -44,3 +44,12 @@ claude --settings /tmp/pitwall-test/claude-settings.json   # 다른 터미널에
 - [x] [세션 중지]를 누르면 확인 후 프로세스가 끝나고 상태가 "중지됨"으로 바뀐다
 - [x] Windows에서 전체 흐름이 동작한다 (ConPTY 시작 질의 처리 포함)
 - [ ] 새 worktree로 세션을 만드는 경로는 코드/단위 테스트로만 확인했고 실제 claude로는 아직 안 해봄
+
+## M3. 승인과 알림
+
+- [x] `pitwall init`을 실제 `~/.claude/settings.json`에 적용해도 다른 도구(예: Orca)가 등록한 기존 hook이 그대로 남는다 (백업·병합·복원 실측 확인)
+- [x] hook 연동(SessionStart/UserPromptSubmit/PreToolUse/Stop) 은 실제 설정 파일로 실제 claude를 띄웠을 때도 정상 동작한다
+- [ ] **실제 `PermissionRequest` 승인/거부 왕복은 확인하지 못했다.** 이 환경의 Claude Code 계정은 정책 관리(policy-limits.json)가 적용돼 있어 Bash/Write 같은 일반적인 도구 호출이 권한 질문 없이 자동 승인됐다 (계정/정책에 의존하는 현상으로 보이며 pitwall과 무관해 보인다). 따라서 보드의 [허용]/[거부] 버튼, 50초 타임아웃 후 터미널로 넘어가는 동작, 터미널에서 먼저 답했을 때의 정리 동작은 자동 테스트(oneshot 대기/타임아웃/정리, "응답 없으면 허용 없음" 불변식)와 코드 리뷰로만 확인했다. 권한 질문이 실제로 뜨는 계정/프로젝트 설정에서 다시 확인이 필요하다
+- [x] 보드에서 결정 없이 자동으로 허용하는 코드 경로가 없다 (`Decision::Allow`는 `answer_permission` REST 핸들러 한 곳에서만 생성됨, grep으로 확인)
+- [ ] 브라우저 알림(Notification API), 탭 제목 `(N) pitwall` 배지는 코드 리뷰와 유닛 테스트로만 확인, 실제 브라우저 알림 권한 요청/수신은 미확인
+- [ ] 키보드 단축키(j/k/a/d)가 실제 한글 IME 상태에서도 동작하는지는 미확인
