@@ -205,6 +205,13 @@ Claude Code ─▶ pitwall hook PermissionRequest ─▶ POST /hooks/PermissionR
 - 공식 문서: 결정 없이 exit 0 하면 원래 권한 흐름대로 진행된다. 침묵은 승인이 아니다.
 - **타임아웃 동작**: 정해진 시간(기본 50초. Claude Code hook 타임아웃보다 짧게) 안에 응답이 없으면 **아무 결정도 출력하지 않고 exit 0** 한다. 그러면 Claude Code가 원래대로 터미널에서 사용자에게 묻는다. pitwall이 대신 허용하는 일은 절대 없다.
 - 터미널에서 먼저 답한 경우: 대기 요청이 남아 있을 수 있으므로, 같은 세션에서 `PostToolUse`나 `UserPromptSubmit`, `Stop`이 오면 그 세션의 대기 요청을 정리한다.
+- 구현 세부 (M3, 13장 결정 기록):
+  - 대기 요청의 기준은 세션의 `pending` 하나다. 상태 머신이 `pending`에서 권한 요청을 빼면(터미널 응답, 중지, 종료, 같은 세션의 새 권한 요청) 그 요청의 oneshot도 함께 정리되고, 기다리던 hook은 결정 없이 끝난다.
+  - 서버 대기 시간은 `pitwall_core::permission::WAIT_TIMEOUT`(50초). 결정이 오면 `POST /hooks/PermissionRequest`가 200 + 위 출력 JSON을, 결정이 없으면(타임아웃, 정리됨) 204 빈 본문을 돌려준다. `pitwall hook`은 200이고 본문이 올바른 결정 JSON일 때만 그대로 stdout에 쓴다.
+  - `pitwall hook PermissionRequest`의 HTTP 타임아웃은 서버 대기 시간 + 5초(55초). 서버의 204나 마지막 순간의 결정이 도착할 여유를 둔다. 어느 쪽이 먼저 끝나도 결과는 "출력 없음"이다. Claude Code command hook 기본 타임아웃(600초, 2026-11-14 공식 문서 확인)보다 짧다.
+  - 타임아웃이나 hook 연결 끊김: 세션은 `needs_permission` 그대로 두고(실제로 터미널에서 묻고 있다) `request_id`만 비운다. UI는 "터미널에서 답하세요"로 보여 준다.
+  - 거부할 때 `message`가 없으면 기본 사유("Denied by the user in pitwall.")를 넣는다. 공식 문서가 `message`의 필수 여부를 밝히지 않아 항상 보낸다.
+  - 이미 정리됐거나 없는 요청에 대한 응답은 404. 결정은 한 번만 전달된다.
 - "항상 허용" 같은 규칙 저장 기능은 MVP에서 하지 않는다. 그건 Claude Code의 permissions 설정이 할 일이다.
 
 ### 4.5 owned 세션 (PTY)
@@ -282,7 +289,8 @@ struct Session {
 }
 
 enum PendingRequest {
-    Permission { request_id: Uuid, tool_name: String, summary: String },
+    // request_id가 None이면 보드에서 답할 수 없는 요청(Notification만 왔거나, 타임아웃 뒤 터미널로 넘어감)
+    Permission { request_id: Option<Uuid>, tool_name: String, summary: String },
     Input { message: String },
 }
 ```
@@ -312,7 +320,8 @@ enum PendingRequest {
 서버 → 클라이언트:
 - `session.upserted` (세션 전체 스냅샷)
 - `session.removed`
-- `request.created`, `request.resolved`
+- `request.created` `{ session_id, request_id, tool_name, summary }` (보드에서 답할 수 있는 권한 요청만)
+- `request.resolved` `{ session_id, request_id, resolution }`. `resolution`: `allow`, `deny`, `cleared`(터미널 응답·중지·종료·새 요청으로 정리), `timed_out`(타임아웃 또는 hook 연결 끊김. 터미널로 넘어감)
 - `memory.changed` `{ project_id, path }`
 - `pty.output` `{ session_id, data(base64) }`
 
@@ -467,3 +476,7 @@ UI 원칙:
 | 2026-11-14 | M2 새 세션 창의 기존 worktree는 경로 직접 입력 | worktree 목록 API는 M4(`/api/projects/:id/git`) 범위다. M2에서 API를 늘리지 않고, 서버 검증(4.6)으로 임의 폴더 실행은 막힌다 |
 | 2026-11-14 | 브라우저는 터미널마다 연결당 `pty.attach`를 한 번만 보내고 출력을 직접 보관한다 | 서버에 detach 메시지가 없어 attach할 때마다 링버퍼가 다시 오면 화면에 같은 내용이 두 번 그려진다(React StrictMode 이중 마운트, 화면 전환). 연결당 한 번이면 링버퍼 → 실시간 순서가 한 번만 온다 |
 | 2026-11-14 | 접속 토큰을 메모리 변수 대신 `sessionStorage`에 보관 | M2 완료 기준("새로고침 후에도 화면이 복원된다")과 메모리 전용 저장이 충돌한다. `sessionStorage`는 `localStorage`보다 수명이 짧고(탭을 닫으면 삭제) 쿠키가 아니라 자동 전송되지 않으며 다른 탭·사이트와 공유되지 않아, XSS 외의 공격 표면을 늘리지 않으면서 새로고침 생존 요건을 만족한다 |
+| 2026-11-14 | `PendingRequest::Permission.request_id`를 `Option<Uuid>`로 둔다 | `Notification(permission_prompt)`만 온 요청과 타임아웃으로 터미널에 넘어간 요청은 보드에서 답할 방법이 없다. 상태는 `needs_permission`이 맞으므로 요청은 남기고 "답할 수 없음"을 `None`으로 표시한다 |
+| 2026-11-14 | 대기 oneshot은 세션 `pending`을 따라간다 | 정리 규칙을 상태 머신(state.rs) 한 곳에 두고, oneshot은 `pending`에서 빠지면 함께 버린다. 같은 세션에서 권한 요청이 겹치면 앞 요청은 결정 없이 터미널로 넘어간다(허용으로 처리되는 일 없음) |
+| 2026-11-14 | `pitwall hook PermissionRequest`의 HTTP 타임아웃은 서버 대기(50초) + 5초 | 둘이 같으면 서버의 204나 마지막 순간의 결정과 경합한다. 어느 쪽이든 결과가 "출력 없음"이라 안전하고, 600초 기본 hook 타임아웃보다 충분히 짧다 |
+| 2026-11-14 | 거부 결정에는 항상 `message`를 넣는다 | 공식 문서가 `message`의 필수 여부를 밝히지 않는다. 사유가 없으면 기본 문구를 쓴다 |
