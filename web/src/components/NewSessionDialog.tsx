@@ -1,8 +1,8 @@
 import { useState, type FormEvent, type KeyboardEvent } from 'react'
 import { api } from '../api/client.ts'
-import type { CreateSessionRequest, ProjectSummary, Session } from '../api/types.ts'
+import type { CreateSessionRequest, Location, ProjectSummary, Session } from '../api/types.ts'
 import { useT } from '../i18n/index.ts'
-import { commandPreview, emptyForm, LOCATIONS, toRequest, validate, type LaunchForm } from '../launch.ts'
+import { commandPreview, defaultBranch, emptyForm, LOCATIONS, toRequest, validate, type LaunchForm } from '../launch.ts'
 
 interface Props {
   projects: ProjectSummary[]
@@ -12,7 +12,11 @@ interface Props {
   onCreated: (session: Session) => void
   /** 테스트에서 바꿔 끼운다 */
   create?: (req: CreateSessionRequest) => Promise<Session>
+  /** 브랜치 기본값의 시각. 테스트에서 바꿔 끼운다 */
+  now?: () => Date
 }
+
+const systemNow = () => new Date()
 
 /** 새 세션 창 (DESIGN.md 4.6, 8장) */
 export function NewSessionDialog({
@@ -21,10 +25,12 @@ export function NewSessionDialog({
   onClose,
   onCreated,
   create = api.createSession,
+  now = systemNow,
 }: Props) {
   const t = useT()
   const initial = projects.find((p) => p.id === defaultProjectId)?.id ?? projects[0]?.id ?? ''
-  const [form, setForm] = useState<LaunchForm>(() => emptyForm(initial))
+  // 처음 위치가 새 worktree라 브랜치 기본값을 바로 채운다. 사용자가 고칠 수 있다.
+  const [form, setForm] = useState<LaunchForm>(() => emptyForm(initial, defaultBranch(now())))
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const project = projects.find((p) => p.id === form.projectId)
@@ -32,6 +38,12 @@ export function NewSessionDialog({
   const update = (patch: Partial<LaunchForm>) => {
     setForm((f) => ({ ...f, ...patch }))
     setError(null)
+  }
+
+  // 새 worktree를 고를 때 브랜치 칸이 비어 있으면 기본값을 채운다. 적어 둔 이름은 그대로 둔다.
+  const chooseLocation = (location: Location) => {
+    const fill = location === 'new_worktree' && !form.branch.trim()
+    update(fill ? { location, branch: defaultBranch(now()) } : { location })
   }
 
   const submit = async (e: FormEvent) => {
@@ -98,7 +110,7 @@ export function NewSessionDialog({
                       name="location"
                       value={loc}
                       checked={form.location === loc}
-                      onChange={() => update({ location: loc })}
+                      onChange={() => chooseLocation(loc)}
                     />
                     {t(`new.loc.${loc}`)}
                   </label>

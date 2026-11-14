@@ -89,6 +89,58 @@ describe('NewSessionDialog', () => {
     expect(p.onClose).not.toHaveBeenCalled()
   })
 
+  describe('default branch name', () => {
+    const now = () => new Date(2026, 10, 14, 9, 5, 7)
+    const branch = () => (screen.getByLabelText('Branch') as HTMLInputElement).value
+
+    it('fills a timestamp branch when the dialog opens', () => {
+      setup({ now })
+      expect(branch()).toBe('session-20261114-090507')
+      expect(preview()).toContain('-b session-20261114-090507')
+    })
+
+    it('can be edited and is submitted as typed', async () => {
+      const p = setup({ now })
+      fireEvent.change(screen.getByLabelText('Branch'), { target: { value: 'feat/mine' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Start session' }))
+      await vi.waitFor(() => expect(p.create).toHaveBeenCalled())
+      expect(p.create).toHaveBeenCalledWith({ project_id: 'p1', location: 'new_worktree', branch: 'feat/mine' })
+    })
+
+    it('submits the default branch without typing', async () => {
+      const p = setup({ now })
+      fireEvent.click(screen.getByRole('button', { name: 'Start session' }))
+      await vi.waitFor(() => expect(p.create).toHaveBeenCalled())
+      expect(p.create).toHaveBeenCalledWith({
+        project_id: 'p1',
+        location: 'new_worktree',
+        branch: 'session-20261114-090507',
+      })
+    })
+
+    it('refills an emptied branch when new worktree is chosen again, but keeps a typed one', () => {
+      let tick = 0
+      setup({ now: () => new Date(2026, 10, 14, 9, 5, tick++) })
+      fireEvent.change(screen.getByLabelText('Branch'), { target: { value: '' } })
+      fireEvent.click(screen.getByLabelText('Main folder'))
+      fireEvent.click(screen.getByLabelText('New worktree'))
+      expect(branch()).toMatch(/^session-20261114-0905\d\d$/)
+
+      fireEvent.change(screen.getByLabelText('Branch'), { target: { value: 'feat/keep' } })
+      fireEvent.click(screen.getByLabelText('Existing worktree'))
+      fireEvent.click(screen.getByLabelText('New worktree'))
+      expect(branch()).toBe('feat/keep')
+    })
+
+    it('still rejects an emptied branch on submit', () => {
+      const p = setup({ now })
+      fireEvent.change(screen.getByLabelText('Branch'), { target: { value: '  ' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Start session' }))
+      expect(screen.getByRole('alert').textContent).toBe('Enter a branch name.')
+      expect(p.create).not.toHaveBeenCalled()
+    })
+  })
+
   it('closes with Cancel or Escape', () => {
     const p = setup()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))

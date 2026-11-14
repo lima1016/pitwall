@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { commandPreview, emptyForm, toRequest, validate, worktreeDir, type LaunchForm } from './launch.ts'
+import { commandPreview, defaultBranch, emptyForm, toRequest, validate, worktreeDir, type LaunchForm } from './launch.ts'
 
 const form = (over: Partial<LaunchForm> = {}): LaunchForm => ({ ...emptyForm('p1'), ...over })
+
+describe('defaultBranch', () => {
+  it('builds session-YYYYMMDD-HHMMSS from local time with zero padding', () => {
+    expect(defaultBranch(new Date(2026, 0, 5, 7, 8, 9))).toBe('session-20260105-070809')
+    expect(defaultBranch(new Date(2026, 10, 14, 23, 59, 30))).toBe('session-20261114-235930')
+  })
+
+  it('passes the client-side branch checks', () => {
+    expect(validate(form({ branch: defaultBranch(new Date()) }))).toBeNull()
+  })
+})
 
 describe('worktreeDir', () => {
   it('puts <project>-<last branch segment> next to the project, like the server', () => {

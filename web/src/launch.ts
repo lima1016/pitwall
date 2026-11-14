@@ -12,8 +12,20 @@ export interface LaunchForm {
 
 export const LOCATIONS: readonly Location[] = ['new_worktree', 'existing_worktree', 'main_folder']
 
-export function emptyForm(projectId: string): LaunchForm {
-  return { projectId, location: 'new_worktree', branch: '', worktree: '', prompt: '' }
+export function emptyForm(projectId: string, branch = ''): LaunchForm {
+  return { projectId, location: 'new_worktree', branch, worktree: '', prompt: '' }
+}
+
+const pad = (n: number) => String(n).padStart(2, '0')
+
+/**
+ * 새 worktree 브랜치 기본값 `session-YYYYMMDD-HHMMSS` (브라우저 현지 시각, DESIGN.md 8장).
+ * 숫자와 `-`뿐이라 `git check-ref-format --branch`를 통과한다.
+ */
+export function defaultBranch(now: Date): string {
+  const date = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}`
+  const time = `${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
+  return `session-${date}-${time}`
 }
 
 /** 서버 `git::default_worktree_dir`와 같은 규칙: 프로젝트 옆 `<프로젝트>-<브랜치 마지막 조각>` */
