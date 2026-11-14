@@ -39,8 +39,15 @@ impl Origin {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PendingRequest {
-    Permission { tool_name: String, summary: String },
-    Input { message: String },
+    /// `request_id`가 None이면 보드에서 답할 수 없다 (Notification만 왔거나, 터미널로 넘어감).
+    Permission {
+        request_id: Option<Uuid>,
+        tool_name: String,
+        summary: String,
+    },
+    Input {
+        message: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -92,9 +99,19 @@ pub enum SessionEvent {
         activity: String,
     },
     ToolFinished,
+    /// `request_id`는 보드가 응답을 기다릴 때만 있다.
     PermissionRequested {
+        request_id: Option<Uuid>,
         tool_name: String,
         summary: String,
+    },
+    /// 사용자가 보드에서 허용 또는 거부했다.
+    PermissionAnswered {
+        request_id: Uuid,
+    },
+    /// hook이 더 기다리지 않는다 (타임아웃, 연결 끊김). 터미널이 계속 묻는다.
+    PermissionExpired {
+        request_id: Uuid,
     },
     /// Notification(permission_prompt). PermissionRequest의 보조 신호.
     PermissionPrompt {

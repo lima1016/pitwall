@@ -98,7 +98,9 @@ impl HookPayload {
                 activity: tool_summary(&tool(), self.tool_input.as_ref()),
             },
             HookKind::PostToolUse => SessionEvent::ToolFinished,
+            // request_id는 응답을 기다리는 쪽(Board::request_permission)이 채운다.
             HookKind::PermissionRequest => SessionEvent::PermissionRequested {
+                request_id: None,
                 tool_name: tool(),
                 summary: tool_summary(&tool(), self.tool_input.as_ref()),
             },
@@ -203,6 +205,7 @@ mod tests {
         assert_eq!(
             e,
             Some(SessionEvent::PermissionRequested {
+                request_id: None,
                 tool_name: "Bash".into(),
                 summary: "Bash: rm -rf node_modules".into()
             })

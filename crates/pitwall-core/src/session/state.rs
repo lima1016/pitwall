@@ -2,6 +2,7 @@
 
 use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
+use uuid::Uuid;
 
 use super::{Origin, PendingRequest, Session, SessionEvent};
 
@@ -43,7 +44,12 @@ pub fn transition(current: Status, event: &SessionEvent) -> Status {
     }
     match event {
         E::Started => Status::Starting,
-        E::PromptSubmitted { .. } | E::ToolStarting { .. } | E::ToolFinished => Status::Working,
+        E::PromptSubmitted { .. }
+        | E::ToolStarting { .. }
+        | E::ToolFinished
+        | E::PermissionAnswered { .. } => Status::Working,
+        // 터미널이 계속 묻고 있다. 상태는 그대로.
+        E::PermissionExpired { .. } => current,
         E::PermissionRequested { .. } | E::PermissionPrompt { .. } => Status::NeedsPermission,
         E::InputRequested { .. } => Status::NeedsInput,
         E::Stopped => Status::Idle,
@@ -56,6 +62,12 @@ pub fn transition(current: Status, event: &SessionEvent) -> Status {
 /// 이벤트를 세션에 반영한다. 상태, 대기 요청, 현재 활동을 함께 갱신한다.
 pub fn apply(session: &mut Session, event: &SessionEvent, now: DateTime<Utc>) {
     use SessionEvent as E;
+    // 응답과 만료는 지금 대기 중인 그 요청에만 적용된다. 이미 정리된 요청이면 아무것도 안 한다.
+    if let E::PermissionAnswered { request_id } | E::PermissionExpired { request_id } = event
+        && pending_request_id(session) != Some(*request_id)
+    {
+        return;
+    }
     let next = transition(session.status, event);
     let changed = next != session.status || !session.status.is_terminal();
     session.status = next;
@@ -85,16 +97,30 @@ pub fn apply(session: &mut Session, event: &SessionEvent, now: DateTime<Utc>) {
             session.pending = None;
             session.current_activity = None;
         }
-        E::PermissionRequested { tool_name, summary } => {
+        E::PermissionRequested {
+            request_id,
+            tool_name,
+            summary,
+        } => {
             session.pending = Some(PendingRequest::Permission {
+                request_id: *request_id,
                 tool_name: tool_name.clone(),
                 summary: summary.clone(),
             });
         }
+        E::PermissionAnswered { .. } => {
+            session.pending = None;
+        }
+        E::PermissionExpired { .. } => {
+            if let Some(PendingRequest::Permission { request_id, .. }) = &mut session.pending {
+                *request_id = None;
+            }
+        }
         E::PermissionPrompt { message } => {
-            // PermissionRequest가 먼저 왔으면 그 상세 내용을 유지한다.
+            // PermissionRequest가 먼저 왔으면 그 상세 내용(과 request_id)을 유지한다.
             if !matches!(session.pending, Some(PendingRequest::Permission { .. })) {
                 session.pending = Some(PendingRequest::Permission {
+                    request_id: None,
                     tool_name: String::new(),
                     summary: message.clone(),
                 });
@@ -109,6 +135,14 @@ pub fn apply(session: &mut Session, event: &SessionEvent, now: DateTime<Utc>) {
             session.pending = None;
             session.current_activity = None;
         }
+    }
+}
+
+/// 보드에서 답할 수 있는 권한 요청의 id.
+pub fn pending_request_id(session: &Session) -> Option<Uuid> {
+    match &session.pending {
+        Some(PendingRequest::Permission { request_id, .. }) => *request_id,
+        _ => None,
     }
 }
 
@@ -140,6 +174,7 @@ mod tests {
     }
     fn ev_perm() -> SessionEvent {
         SessionEvent::PermissionRequested {
+            request_id: None,
             tool_name: "Bash".into(),
             summary: "Bash: rm x".into(),
         }
@@ -208,6 +243,7 @@ mod tests {
         assert_eq!(
             s.pending,
             Some(PendingRequest::Permission {
+                request_id: None,
                 tool_name: "Bash".into(),
                 summary: "Bash: rm x".into()
             })
@@ -335,6 +371,110 @@ mod tests {
         assert_eq!(s.status, Stopped);
         assert_eq!(s.pending, None);
         assert_eq!(s.current_activity, None);
+    }
+
+    fn ev_perm_id(id: uuid::Uuid) -> SessionEvent {
+        SessionEvent::PermissionRequested {
+            request_id: Some(id),
+            tool_name: "Bash".into(),
+            summary: "Bash: rm x".into(),
+        }
+    }
+
+    use pending_request_id as pending_id;
+
+    /// 보드에서 답하면 working으로 돌아가고 대기 요청이 사라진다 (DESIGN.md 2.1, 4.4).
+    #[test]
+    fn permission_answer_resumes_working() {
+        let now = Utc::now();
+        let id = uuid::Uuid::new_v4();
+        for s in [Starting, Working, NeedsPermission, NeedsInput, Idle] {
+            assert_eq!(
+                transition(s, &SessionEvent::PermissionAnswered { request_id: id }),
+                Working,
+                "{s:?}"
+            );
+        }
+        let mut s = session();
+        apply(&mut s, &ev_perm_id(id), now);
+        assert_eq!(pending_id(&s), Some(id));
+        apply(
+            &mut s,
+            &SessionEvent::PermissionAnswered { request_id: id },
+            now,
+        );
+        assert_eq!(s.status, Working);
+        assert_eq!(s.pending, None);
+    }
+
+    /// 다른 요청에 대한 응답은 지금 대기 요청을 건드리지 않는다.
+    #[test]
+    fn answer_for_other_request_keeps_pending() {
+        let now = Utc::now();
+        let id = uuid::Uuid::new_v4();
+        let mut s = session();
+        apply(&mut s, &ev_perm_id(id), now);
+        let other = uuid::Uuid::new_v4();
+        apply(
+            &mut s,
+            &SessionEvent::PermissionAnswered { request_id: other },
+            now,
+        );
+        assert_eq!(s.status, NeedsPermission);
+        assert_eq!(pending_id(&s), Some(id));
+        apply(
+            &mut s,
+            &SessionEvent::PermissionExpired { request_id: other },
+            now,
+        );
+        assert_eq!(pending_id(&s), Some(id));
+    }
+
+    /// 타임아웃: 터미널이 계속 묻고 있으므로 상태는 그대로, 보드에서는 답할 수 없게 된다.
+    #[test]
+    fn permission_expiry_keeps_status_but_drops_request_id() {
+        let now = Utc::now();
+        let id = uuid::Uuid::new_v4();
+        let expired = SessionEvent::PermissionExpired { request_id: id };
+        for s in [
+            Starting,
+            Working,
+            NeedsPermission,
+            NeedsInput,
+            Idle,
+            Ended,
+            Stopped,
+        ] {
+            assert_eq!(transition(s, &expired), s, "{s:?}");
+        }
+        let mut s = session();
+        apply(&mut s, &ev_perm_id(id), now);
+        apply(&mut s, &expired, now);
+        assert_eq!(s.status, NeedsPermission);
+        assert_eq!(
+            s.pending,
+            Some(PendingRequest::Permission {
+                request_id: None,
+                tool_name: "Bash".into(),
+                summary: "Bash: rm x".into()
+            })
+        );
+    }
+
+    /// 터미널에서 먼저 답한 경우: PostToolUse, UserPromptSubmit, Stop이 대기 요청을 지운다.
+    #[test]
+    fn terminal_answer_clears_answerable_request() {
+        let now = Utc::now();
+        for e in [
+            SessionEvent::ToolFinished,
+            ev_prompt(),
+            SessionEvent::Stopped,
+        ] {
+            let mut s = session();
+            apply(&mut s, &ev_perm_id(uuid::Uuid::new_v4()), now);
+            apply(&mut s, &e, now);
+            assert_eq!(s.pending, None, "{e:?}");
+        }
     }
 
     #[test]
