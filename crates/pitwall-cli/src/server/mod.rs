@@ -31,6 +31,8 @@ pub struct AppState {
     pub launcher: Arc<Launcher>,
     pub token: String,
     pub port: u16,
+    /// 권한 요청에 대한 사용자 응답을 기다리는 최대 시간. 테스트에서만 줄인다.
+    pub permission_timeout: Duration,
 }
 
 impl AppState {
@@ -40,6 +42,7 @@ impl AppState {
             launcher: Arc::new(launcher),
             token,
             port,
+            permission_timeout: pitwall_core::permission::WAIT_TIMEOUT,
         }
     }
 }
@@ -61,6 +64,10 @@ pub fn router(state: AppState) -> Router {
             get(api::list_sessions).post(api::create_session),
         )
         .route("/api/sessions/{id}/stop", post(api::stop_session))
+        .route(
+            "/api/sessions/{id}/permission",
+            post(api::answer_permission),
+        )
         .route("/hooks/{event}", post(api::receive_hook))
         .route("/ws", get(ws::handler))
         .fallback(embed::static_handler)
@@ -780,6 +787,274 @@ mod tests {
             .unwrap();
         let v: serde_json::Value = serde_json::from_str(msg.to_text().unwrap()).unwrap();
         assert_eq!(v["type"], "session.upserted");
+    }
+
+    // ---- 권한 승인 (DESIGN.md 4.4) ----
+
+    fn permission_hook(session: &str, cwd: &std::path::Path) -> Request<Body> {
+        authed("POST", "/hooks/PermissionRequest")
+            .body(json_body(json!({
+                "session_id": session,
+                "cwd": cwd,
+                "hook_event_name": "PermissionRequest",
+                "tool_name": "Bash",
+                "tool_input": {"command": "rm -rf node_modules"}
+            })))
+            .unwrap()
+    }
+
+    fn answer(session: &str, body: serde_json::Value) -> Request<Body> {
+        authed("POST", &format!("/api/sessions/{session}/permission"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(json_body(body))
+            .unwrap()
+    }
+
+    /// 대기 요청이 생길 때까지 기다렸다가 request_id를 돌려준다.
+    async fn pending_request_id(st: &AppState, session: &str) -> String {
+        for _ in 0..500 {
+            let id = st
+                .board
+                .sessions(None)
+                .into_iter()
+                .find(|s| s.id == session)
+                .and_then(|s| match s.pending {
+                    Some(pitwall_core::session::PendingRequest::Permission {
+                        request_id: Some(id),
+                        ..
+                    }) => Some(id),
+                    _ => None,
+                });
+            if let Some(id) = id {
+                return id.to_string();
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("no pending permission request for {session}");
+    }
+
+    /// 가장 중요한 보안 규칙: 아무도 답하지 않으면 결정 없이 204, 빈 본문. 대신 허용하지 않는다.
+    #[tokio::test]
+    async fn permission_timeout_returns_204_without_any_decision() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = state(dir.path());
+        st.permission_timeout = Duration::from_millis(50);
+
+        let (s, _, body) = send(&st, permission_hook("s1", dir.path())).await;
+        assert_eq!(s, StatusCode::NO_CONTENT);
+        assert!(body.is_empty(), "타임아웃이면 본문이 없어야 한다: {body}");
+        assert!(!body.contains("allow"));
+
+        // 터미널이 계속 묻는다: needs_permission 그대로, 보드에서는 답할 수 없다.
+        let (_, _, body) = send(
+            &st,
+            authed("GET", "/api/sessions").body(Body::empty()).unwrap(),
+        )
+        .await;
+        let v = parse(&body);
+        assert_eq!(v[0]["status"], "needs_permission");
+        assert_eq!(v[0]["pending"]["kind"], "permission");
+        assert_eq!(v[0]["pending"]["request_id"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn default_permission_timeout_is_fifty_seconds() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            state(dir.path()).permission_timeout,
+            Duration::from_secs(50)
+        );
+    }
+
+    #[tokio::test]
+    async fn allow_from_board_is_returned_to_the_hook() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let hook = tokio::spawn({
+            let st = st.clone();
+            let r = permission_hook("s1", dir.path());
+            async move { send(&st, r).await }
+        });
+        let id = pending_request_id(&st, "s1").await;
+
+        let (s, _, _) = send(
+            &st,
+            answer("s1", json!({"request_id": id, "decision": "allow"})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NO_CONTENT);
+
+        let (s, ct, body) = hook.await.unwrap();
+        assert_eq!(s, StatusCode::OK);
+        assert!(ct.starts_with("application/json"), "{ct}");
+        assert_eq!(
+            parse(&body),
+            json!({"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}})
+        );
+
+        // 중복 응답은 404.
+        let (s, _, _) = send(
+            &st,
+            answer("s1", json!({"request_id": id, "decision": "allow"})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn deny_with_message_is_returned_to_the_hook() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let hook = tokio::spawn({
+            let st = st.clone();
+            let r = permission_hook("s1", dir.path());
+            async move { send(&st, r).await }
+        });
+        let id = pending_request_id(&st, "s1").await;
+        let (s, _, _) = send(
+            &st,
+            answer(
+                "s1",
+                json!({"request_id": id, "decision": "deny", "message": "use npm ci"}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NO_CONTENT);
+        let (s, _, body) = hook.await.unwrap();
+        assert_eq!(s, StatusCode::OK);
+        let v = parse(&body);
+        assert_eq!(v["hookSpecificOutput"]["decision"]["behavior"], "deny");
+        assert_eq!(v["hookSpecificOutput"]["decision"]["message"], "use npm ci");
+    }
+
+    /// 터미널에서 먼저 답하면(PostToolUse) 기다리던 hook은 결정 없이 끝난다.
+    #[tokio::test]
+    async fn terminal_answer_ends_waiting_hook_without_decision() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let hook = tokio::spawn({
+            let st = st.clone();
+            let r = permission_hook("s1", dir.path());
+            async move { send(&st, r).await }
+        });
+        let id = pending_request_id(&st, "s1").await;
+        let r = authed("POST", "/hooks/PostToolUse")
+            .body(json_body(json!({"session_id": "s1", "cwd": dir.path()})))
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::NO_CONTENT);
+
+        let (s, _, body) = tokio::time::timeout(Duration::from_secs(5), hook)
+            .await
+            .expect("정리되면 50초를 기다리지 않는다")
+            .unwrap();
+        assert_eq!(s, StatusCode::NO_CONTENT);
+        assert!(body.is_empty());
+        let (s, _, _) = send(
+            &st,
+            answer("s1", json!({"request_id": id, "decision": "allow"})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn permission_answer_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let _hook = tokio::spawn({
+            let st = st.clone();
+            let r = permission_hook("s1", dir.path());
+            async move { send(&st, r).await }
+        });
+        let id = pending_request_id(&st, "s1").await;
+
+        // 토큰 없음
+        let r = req("POST", "/api/sessions/s1/permission")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(json_body(json!({"request_id": id, "decision": "allow"})))
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::UNAUTHORIZED);
+        // 다른 사이트에서 온 요청
+        let r = authed("POST", "/api/sessions/s1/permission")
+            .header(header::ORIGIN, "http://evil.example")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(json_body(json!({"request_id": id, "decision": "allow"})))
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::FORBIDDEN);
+        // 없는 세션, 없는 요청
+        let (s, _, _) = send(
+            &st,
+            answer("nope", json!({"request_id": id, "decision": "allow"})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+        let (s, _, _) = send(
+            &st,
+            answer(
+                "s1",
+                json!({"request_id": uuid::Uuid::new_v4(), "decision": "allow"}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+        // 모르는 결정 값은 받지 않는다.
+        let (s, _, _) = send(
+            &st,
+            answer("s1", json!({"request_id": id, "decision": "always"})),
+        )
+        .await;
+        assert!(s.is_client_error(), "{s}");
+        assert_ne!(s, StatusCode::NOT_FOUND);
+        // 거절된 요청들은 대기 요청을 건드리지 않았다.
+        assert_eq!(pending_request_id(&st, "s1").await, id);
+    }
+
+    #[tokio::test]
+    async fn websocket_streams_request_events() {
+        use futures_util::StreamExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, port) = serve_on_random_port(dir.path()).await;
+        let mut ws = connect_ws(port).await;
+        // 같은 보드에 프로세스 안에서 보낼 요청은 테스트 HOST(7311)에 맞춘다.
+        st.port = 7311;
+        let hook = tokio::spawn({
+            let st = st.clone();
+            let r = permission_hook("s1", dir.path());
+            async move { send(&st, r).await }
+        });
+
+        async fn next_request_event(ws: &mut Ws) -> serde_json::Value {
+            loop {
+                let msg = tokio::time::timeout(Duration::from_secs(5), ws.next())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap();
+                let v: serde_json::Value = serde_json::from_str(msg.to_text().unwrap()).unwrap();
+                if v["type"].as_str().unwrap().starts_with("request.") {
+                    return v;
+                }
+            }
+        }
+
+        let created = next_request_event(&mut ws).await;
+        assert_eq!(created["type"], "request.created");
+        assert_eq!(created["session_id"], "s1");
+        assert_eq!(created["tool_name"], "Bash");
+        assert_eq!(created["summary"], "Bash: rm -rf node_modules");
+        let id = created["request_id"].as_str().unwrap().to_owned();
+
+        let (s, _, _) = send(
+            &st,
+            answer("s1", json!({"request_id": id, "decision": "deny"})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NO_CONTENT);
+        let resolved = next_request_event(&mut ws).await;
+        assert_eq!(resolved["type"], "request.resolved");
+        assert_eq!(resolved["request_id"], id.as_str());
+        assert_eq!(resolved["resolution"], "deny");
+        assert_eq!(hook.await.unwrap().0, StatusCode::OK);
     }
 
     use serde_json::json;
