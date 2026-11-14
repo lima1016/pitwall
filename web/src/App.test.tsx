@@ -405,6 +405,82 @@ describe('App with a token', () => {
     })
   })
 
+  describe('dashboard view', () => {
+    const project = { id: 'p1', name: 'app', path: 'C:/work/app', session_count: 0, waiting_count: 0 }
+
+    function setupUsage() {
+      const fetchMock = vi.fn((path: string) => {
+        if (path === '/api/projects') return Promise.resolve(jsonResponse(200, [project]))
+        if (path === '/api/projects/p1/usage')
+          return Promise.resolve(
+            jsonResponse(200, {
+              total_cost_usd: 3.5,
+              by_model: [
+                {
+                  model: 'claude-opus',
+                  input_tokens: 10,
+                  output_tokens: 20,
+                  thinking_tokens: 0,
+                  cache_read_tokens: 0,
+                  cache_creation_tokens: 0,
+                  cost_usd: 3.5,
+                },
+              ],
+              sessions: [],
+            }),
+          )
+        if (path === '/api/projects/p1/memory') return Promise.resolve(jsonResponse(200, { files: [], skipped: [] }))
+        return Promise.resolve(jsonResponse(200, []))
+      })
+      vi.stubGlobal('fetch', fetchMock)
+      return fetchMock
+    }
+
+    const showDashboard = () => fireEvent.click(screen.getByRole('button', { name: 'Dashboard' }))
+
+    it('switches the main area between the board and the dashboard', async () => {
+      setupUsage()
+      await renderWith(session({ project_id: 'p1' }))
+      await vi.waitFor(() => expect(useBoard.getState().projects).toHaveLength(1))
+      expect(screen.getByText('Bash: npm test')).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Board' }).getAttribute('aria-pressed')).toBe('true')
+
+      showDashboard()
+      expect((await screen.findByTestId('dashboard-total')).textContent).toBe('$3.50')
+      expect(screen.queryByText('Bash: npm test')).toBeNull()
+      expect(screen.getByRole('button', { name: 'Dashboard' }).getAttribute('aria-pressed')).toBe('true')
+
+      fireEvent.click(screen.getByRole('button', { name: 'Board' }))
+      expect(screen.getByText('Bash: npm test')).toBeTruthy()
+      expect(screen.queryByTestId('dashboard-total')).toBeNull()
+    })
+
+    it('returns to the board when a project is picked in the sidebar', async () => {
+      setupUsage()
+      await renderWith()
+      await vi.waitFor(() => expect(useBoard.getState().projects).toHaveLength(1))
+      showDashboard()
+      await screen.findByTestId('dashboard-total')
+      fireEvent.click(screen.getByRole('button', { name: /^app/ }))
+      expect(screen.queryByTestId('dashboard-total')).toBeNull()
+      expect(useBoard.getState().filter).toBe('p1')
+    })
+
+    it('hides the project panel on the dashboard and shows it again on the board', async () => {
+      setupUsage()
+      await renderWith()
+      await vi.waitFor(() => expect(useBoard.getState().projects).toHaveLength(1))
+      fireEvent.click(screen.getByRole('button', { name: 'More actions for app' }))
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Memory and Git for app' }))
+      expect(screen.getByRole('tab', { name: 'Memory' })).toBeTruthy()
+      showDashboard()
+      await screen.findByTestId('dashboard-total')
+      expect(screen.queryByRole('tab', { name: 'Memory' })).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Board' }))
+      expect(screen.getByRole('tab', { name: 'Memory' })).toBeTruthy()
+    })
+  })
+
   const asking = (over: Partial<Session> = {}) =>
     session({
       status: 'needs_permission',

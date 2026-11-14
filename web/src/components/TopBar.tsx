@@ -8,9 +8,15 @@ interface Props {
   connection: ConnectionState
   /** 없으면 [+ 새 세션] 버튼을 숨긴다 (토큰이 없을 때) */
   onNewSession?: () => void
+  /** 보드/대시보드 토글. 둘 다 없으면 토글을 숨긴다 (토큰이 없을 때) */
+  view?: View
+  onViewChange?: (view: View) => void
 }
 
-export function TopBar({ sessions, connection, onNewSession }: Props) {
+export type View = 'board' | 'dashboard'
+const VIEWS: readonly View[] = ['board', 'dashboard']
+
+export function TopBar({ sessions, connection, onNewSession, view, onViewChange }: Props) {
   const t = useT()
   const { lang, setLang } = useLang()
   const { waiting, working, done } = countByGroup(sessions)
@@ -35,6 +41,15 @@ export function TopBar({ sessions, connection, onNewSession }: Props) {
           <dd data-testid="count-done">{done}</dd>
         </div>
       </dl>
+      {view && onViewChange && (
+        <div className="view-toggle" role="group" aria-label={t('top.view')}>
+          {VIEWS.map((v) => (
+            <button key={v} type="button" aria-pressed={view === v} onClick={() => onViewChange(v)}>
+              {t(`top.${v}`)}
+            </button>
+          ))}
+        </div>
+      )}
       {onNewSession && (
         <button type="button" className="primary" onClick={onNewSession}>
           {t('top.newSession')}

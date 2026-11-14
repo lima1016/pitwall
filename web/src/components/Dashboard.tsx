@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api } from '../api/client.ts'
 import type { ProjectSummary, ProjectUsage, Session } from '../api/types.ts'
 import { formatTokens, formatUsd } from '../format.ts'
@@ -18,40 +18,31 @@ type Loaded =
  * 프로젝트 목록이 바뀌거나 reload를 부르면 다시 읽고, 늦게 온 옛 응답은 버린다.
  */
 function useUsages(projects: ProjectSummary[]) {
-  const [byProject, setByProject] = useState<Record<string, Loaded>>({})
-  const generation = useRef(0)
+  const [tick, setTick] = useState(0)
+  const [results, setResults] = useState<{ key: string; data: Record<string, Loaded> }>({ key: '', data: {} })
   // 프로젝트 이름이나 세션 수가 바뀌어도 다시 부르지 않도록 id 목록으로만 판단한다
-  const idsKey = projects.map((p) => p.id).join('\n')
-
-  const load = useCallback((ids: string[]) => {
-    const gen = ++generation.current
-    setByProject(Object.fromEntries(ids.map((id) => [id, { state: 'loading' } as Loaded])))
-    for (const id of ids) {
-      api.usage(id).then(
-        (usage) => {
-          if (gen === generation.current) setByProject((prev) => ({ ...prev, [id]: { state: 'ok', usage } }))
-        },
-        (e: unknown) => {
-          if (gen === generation.current) {
-            setByProject((prev) => ({
-              ...prev,
-              [id]: { state: 'error', message: e instanceof Error ? e.message : String(e) },
-            }))
-          }
-        },
-      )
-    }
-  }, [])
+  const requestKey = `${tick}|${projects.map((p) => p.id).join('\n')}`
 
   useEffect(() => {
-    load(idsKey === '' ? [] : idsKey.split('\n'))
-    return () => {
-      generation.current++
+    let cancelled = false
+    const put = (id: string, value: Loaded) => {
+      if (cancelled) return
+      setResults((prev) => ({ key: requestKey, data: { ...(prev.key === requestKey ? prev.data : {}), [id]: value } }))
     }
-  }, [idsKey, load])
+    for (const id of requestKey.split('|')[1].split('\n').filter(Boolean)) {
+      api.usage(id).then(
+        (usage) => put(id, { state: 'ok', usage }),
+        (e: unknown) => put(id, { state: 'error', message: e instanceof Error ? e.message : String(e) }),
+      )
+    }
+    return () => {
+      cancelled = true
+    }
+  }, [requestKey])
 
-  const reload = () => load(projects.map((p) => p.id))
-  return { byProject, reload }
+  // 이번 요청의 응답이 아직 없는 프로젝트는 비어 있고, 화면에서는 "불러오는 중"이 된다
+  const byProject = results.key === requestKey ? results.data : {}
+  return { byProject, reload: () => setTick((n) => n + 1) }
 }
 
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0)

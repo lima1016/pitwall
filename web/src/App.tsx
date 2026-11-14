@@ -3,12 +3,13 @@ import { api, getToken, HttpError, takeTokenFromLocation } from './api/client.ts
 import { ptyHub } from './api/pty.ts'
 import { boardSocketUrl, connectBoard } from './api/socket.ts'
 import type { Decision, ProjectSummary, Session } from './api/types.ts'
+import { Dashboard } from './components/Dashboard.tsx'
 import { FocusView } from './components/FocusView.tsx'
 import { NewSessionDialog } from './components/NewSessionDialog.tsx'
 import { ProjectPanel } from './components/ProjectPanel.tsx'
 import { SessionCard } from './components/SessionCard.tsx'
 import { Sidebar } from './components/Sidebar.tsx'
-import { TopBar } from './components/TopBar.tsx'
+import { TopBar, type View } from './components/TopBar.tsx'
 import { translate, useLang, useT } from './i18n/index.ts'
 import { emptyForm, toRequest } from './launch.ts'
 import { useWaitingNotifications } from './notify.ts'
@@ -55,6 +56,13 @@ export default function App() {
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
   // 오른쪽 패널(메모리/Git)이 열려 있는 프로젝트 id. 목록 필터(filter)와 따로 관리한다.
   const [panelProjectId, setPanelProjectId] = useState<string | null>(null)
+  // 가운데 영역: 세션 보드 또는 사용량 대시보드 (DESIGN.md 8장)
+  const [view, setView] = useState<View>('board')
+  // 사이드바에서 프로젝트를 고르면 그 프로젝트의 세션을 보러 보드로 돌아온다
+  const pickFilter = (f: string) => {
+    setFilter(f)
+    setView('board')
+  }
   const { sessions, projects, connection, filter, memoryRevision } = useBoard()
   const { applyEvent, setSessions, setProjects, setConnection, setFilter } = useBoard()
 
@@ -113,7 +121,7 @@ export default function App() {
   const projectName = (id: string | null) => projects.find((p) => p.id === id)?.name ?? null
   // 오른쪽 패널: [⋯] 메뉴로 연 프로젝트. 필터와 별개 상태이고 전체 보기에서만 보인다
   // (크게 보기는 터미널 폭 우선, DESIGN.md 8장). 등록 해제된 프로젝트면 find가 undefined라 저절로 닫힌다.
-  const panelProject = focusKey === null ? projects.find((p) => p.id === panelProjectId) : undefined
+  const panelProject = focusKey === null && view === 'board' ? projects.find((p) => p.id === panelProjectId) : undefined
   const focused = useFocusedSession(list, focusKey)
   useWaitingNotifications(list)
   useTitleBadge(list.filter(isWaiting).length)
@@ -219,7 +227,7 @@ export default function App() {
 
   // 키보드 단축키 (DESIGN.md 8장). 전체 보기에서는 보이는 대기 카드 사이를 고르고,
   // 크게 보기에서는 대기 세션 사이를 오간다. a/d는 고른(또는 열린) 세션에 답한다.
-  useShortcuts(!creating, (shortcut) => {
+  useShortcuts(!creating && view === 'board', (shortcut) => {
     const inFocus = focusKey !== null
     if (shortcut === 'next' || shortcut === 'prev') {
       const keys = (inFocus ? list : visible).filter(isWaiting).map(sessionKey)
@@ -244,6 +252,7 @@ export default function App() {
   // 새 세션은 WebSocket으로도 오지만, 응답을 바로 넣어 두면 곧장 크게 보기를 열 수 있다.
   const sessionCreated = (s: Session) => {
     setCreating(false)
+    setView('board')
     ptyHub.noteSession(s)
     // 응답보다 첫 hook(id 변경)이 먼저 왔으면 옛 id로 다시 넣지 않는다 (카드 중복 방지).
     const known = findByKey(Object.values(useBoard.getState().sessions), sessionKey(s))
@@ -278,7 +287,13 @@ export default function App() {
 
   return (
     <div className="app">
-      <TopBar sessions={list} connection={connection} onNewSession={() => openNewSession()} />
+      <TopBar
+        sessions={list}
+        connection={connection}
+        onNewSession={() => openNewSession()}
+        view={view}
+        onViewChange={setView}
+      />
       {creating && (
         <NewSessionDialog
           projects={projects}
@@ -292,7 +307,7 @@ export default function App() {
           projects={projects}
           sessions={list}
           filter={filter}
-          onFilter={setFilter}
+          onFilter={pickFilter}
           onAdd={addProject}
           onRemove={removeProject}
           onNewSession={openNewSession}
@@ -302,7 +317,9 @@ export default function App() {
         />
         <main className="board">
           {errorBanner}
-          {focusKey !== null ? (
+          {view === 'dashboard' ? (
+            <Dashboard projects={projects} sessions={list} />
+          ) : focusKey !== null ? (
             focused ? (
               <FocusView
                 session={focused}
