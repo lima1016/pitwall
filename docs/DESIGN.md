@@ -316,6 +316,26 @@ enum PendingRequest {
 | GET | `/api/projects/:id/git` | 현재 브랜치, worktree 목록, 변경 파일 수, 최근 커밋 10개 |
 | POST | `/hooks/:event` | `pitwall hook` 전용 |
 
+#### 메모리 API 세부 (M4, 13장 결정 기록)
+- 경로 규칙은 `pitwall-core`의 `memory` 모듈 한 곳에 둔다. REST와 파일 감시가 같은 검사를 쓴다.
+  - 경로는 프로젝트 루트 기준 상대 경로, 구분자는 `/`. 허용: `CLAUDE.md`, `CLAUDE.local.md`, `.claude/` 아래 파일. Windows는 대소문자를 무시하고 비교한다.
+  - 거부: 빈 경로, 절대 경로, 드라이브·루트 접두사, `.`/`..` 조각, 빈 조각, `\`, `:`(Windows 대체 데이터 스트림), NUL.
+  - 실제 파일은 심볼릭 링크와 junction을 풀어서 다시 검사한다. 풀린 경로도 프로젝트(정규화한 루트) 안의 허용된 경로여야 한다. 링크로 프로젝트 밖이나 허용되지 않은 파일(`src/` 등)로 나가면 거부한다.
+- 텍스트 파일만: UTF-8이고 NUL 바이트가 없으며 1 MiB 이하. 그 밖의 파일은 목록의 `skipped`에 이유(`binary`, `too_large`)와 함께 보여 주고 내용은 보내지 않는다. 쓰기도 거부한다.
+- `.claude/` 목록은 깊이 8단계, 파일 500개까지만 읽는다. 디렉터리 링크는 따라 내려가지 않는다.
+- `GET /api/projects/:id/memory` → `{ files: [{ path, content, hash }], skipped: [{ path, reason }] }`. `hash`는 내용의 SHA-256 16진수.
+- `PUT /api/projects/:id/memory` `{ path, content, base_hash }`:
+  - `base_hash`가 현재 파일 해시와 다르면 409 `{ error, current_hash }` (파일이 없어졌으면 `current_hash: null`).
+  - `base_hash: null`은 "새 파일 만들기"다. 파일이 이미 있으면 409. 부모 폴더는 이미 있어야 한다 (폴더를 만들지 않는다).
+  - 허용되지 않은 경로, 텍스트가 아닌 대상, 1 MiB 초과 내용은 400. 없는 프로젝트 404. 성공 200 `{ path, hash }`.
+- 파일 감시: 등록된 프로젝트마다 루트(비재귀, `CLAUDE.md`, `CLAUDE.local.md`)와 `.claude/`(재귀)를 `notify`로 감시한다. `.claude/`가 나중에 생기면 그때 감시를 붙인다. 같은 파일의 연속 이벤트는 짧게(200ms) 모아서 `memory.changed`를 한 번 보낸다. pitwall이 저장한 변경도 알린다 (클라이언트가 해시로 구분).
+
+#### git API 세부 (M4)
+- `GET /api/projects/:id/git` → `{ branch, worktrees: [{ path, head, branch, detached, bare }], changed_files, recent_commits: [{ hash, short_hash, author, date, subject }] }`.
+  - `branch`: detached HEAD면 `null`. `changed_files`: `git status --porcelain` 줄 수(추적 안 된 파일 포함). `recent_commits`: `git log -n 10`. 커밋이 없는 저장소면 빈 목록.
+  - 상태 조회 명령은 `git --no-optional-locks`로 실행한다. 다른 세션의 git 작업과 index 잠금으로 부딪히지 않게 한다.
+  - git 저장소가 아니거나 git 실행이 실패하면 422 (`error`에 git stderr). 없는 프로젝트 404.
+
 ### 6.2 WebSocket `/ws`
 서버 → 클라이언트:
 - `session.upserted` (세션 전체 스냅샷)
@@ -490,3 +510,10 @@ UI 원칙:
 | 2026-11-14 | 거부 결정에는 항상 `message`를 넣는다 | 공식 문서가 `message`의 필수 여부를 밝히지 않는다. 사유가 없으면 기본 문구를 쓴다 |
 | 2026-11-14 | 브라우저 알림은 대기 상태로 바뀔 때 한 번, 보드 창에 포커스가 없을 때만 | 재연결 스냅샷이나 새로고침마다 같은 알림이 반복되지 않게 한다. 보고 있는 화면에서 알림은 소음이고, 처음 열 때 이미 대기 중인 세션은 화면에 보인다 |
 | 2026-11-14 | 키보드 단축키 `j`/`k` 이동, `a` 허용, `d` 거부. Enter는 쓰지 않음 | 텍스트 입력과 겹치지 않는 한 글자 키. Enter는 포커스된 버튼의 기본 동작과 겹쳐 의도치 않은 허용 위험이 있다. 키보드 거부는 사유 없이(기본 사유) 보낸다 |
+| 2026-11-14 | 메모리 경로는 요청 경로와 링크를 푼 실제 경로를 둘 다 검사한다 | `..` 검사만으로는 심볼릭 링크·junction으로 프로젝트 밖이나 허용 안 된 파일에 닿는 것을 막지 못한다. 실제 경로도 "프로젝트 안의 허용된 경로"여야 한다 |
+| 2026-11-14 | 메모리 경로에 `\`와 `:`를 받지 않는다 | 구분자를 `/` 하나로 고정해 OS마다 해석이 갈리지 않게 한다. `:`는 Windows 대체 데이터 스트림(`CLAUDE.md:x`)으로 검사를 우회하는 길이다 |
+| 2026-11-14 | 텍스트 파일 기준: UTF-8, NUL 없음, 1 MiB 이하. 나머지는 `skipped`로 표시 | 메모리 파일은 사람이 읽는 작은 텍스트다. 큰 파일이나 바이너리를 JSON에 싣지 않고, 숨기지도 않아 사용자가 이유를 알 수 있다 |
+| 2026-11-14 | `PUT memory`의 `base_hash: null`은 새 파일 만들기, 부모 폴더는 만들지 않는다 | 충돌 검사 규칙 하나로 "없던 파일"까지 다룬다 (있으면 409). 폴더를 만들면 링크 검사 대상이 늘어난다. `CLAUDE.local.md`처럼 루트에 새로 만드는 경우는 충분히 된다 |
+| 2026-11-14 | 해시는 SHA-256 (`sha2` 크레이트) | 충돌 감지가 목적이라 가볍고 표준적인 해시면 된다. 내용 길이 비교 같은 약한 방법은 같은 길이 수정에서 놓친다 |
+| 2026-11-14 | 메모리 감시는 루트 비재귀 + `.claude/` 재귀 | 루트를 재귀로 감시하면 큰 저장소(`node_modules`, `target`)에서 Linux inotify 감시 수가 폭증한다 |
+| 2026-11-14 | git 상태 조회는 `--no-optional-locks`, git 실패는 422 | 패널 조회가 세션들의 git 작업과 index 잠금으로 부딪히지 않게 한다. 422는 4.6의 git 실패 규칙과 같다 |
