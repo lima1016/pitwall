@@ -155,6 +155,35 @@ export interface GitSummary {
   recent_commits: Commit[]
 }
 
+/** 토큰 사용량 묶음. 모델별과 세션별 항목이 공유한다 */
+export interface TokenCounts {
+  input_tokens: number
+  output_tokens: number
+  thinking_tokens: number
+  cache_read_tokens: number
+  cache_creation_tokens: number
+}
+
+export interface ModelUsage extends TokenCounts {
+  model: string
+  cost_usd: number
+}
+
+export interface SessionUsage extends TokenCounts {
+  session_id: string
+  cost_usd: number
+}
+
+/**
+ * `GET /api/projects/:id/usage` (DESIGN.md 6.1). 트랜스크립트가 없으면 오류가 아니라
+ * `total_cost_usd: 0`과 빈 목록이다. `by_model`과 `sessions`는 비용이 큰 순.
+ */
+export interface ProjectUsage {
+  total_cost_usd: number
+  by_model: ModelUsage[]
+  sessions: SessionUsage[]
+}
+
 /** WebSocket `/ws` 서버 → 클라이언트 보드 이벤트 */
 export type BoardEvent =
   | { type: 'session.upserted'; session: Session }

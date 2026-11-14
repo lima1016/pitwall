@@ -1,6 +1,7 @@
 import type { ConnectionState } from '../api/socket.ts'
 import type { Session } from '../api/types.ts'
 import { LANGS, useLang, useT } from '../i18n/index.ts'
+import { countByGroup } from '../session.ts'
 
 interface Props {
   sessions: Session[]
@@ -12,10 +13,7 @@ interface Props {
 export function TopBar({ sessions, connection, onNewSession }: Props) {
   const t = useT()
   const { lang, setLang } = useLang()
-  const count = (pred: (s: Session) => boolean) => sessions.filter(pred).length
-  const waiting = count((s) => s.status === 'needs_permission' || s.status === 'needs_input')
-  const working = count((s) => s.status === 'working' || s.status === 'starting')
-  const done = count((s) => s.status === 'idle' || s.status === 'ended')
+  const { waiting, working, done } = countByGroup(sessions)
 
   return (
     <header className="topbar">

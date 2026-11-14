@@ -8,6 +8,7 @@ import type {
   PermissionAnswer,
   Project,
   ProjectSummary,
+  ProjectUsage,
   Session,
 } from './types.ts'
 
@@ -121,4 +122,7 @@ export const api = {
     request<MemorySaved>('PUT', `/api/projects/${encodeURIComponent(projectId)}/memory`, body),
   /** 프로젝트 git 요약. git 실패는 422 */
   git: (projectId: string) => request<GitSummary>('GET', `/api/projects/${encodeURIComponent(projectId)}/git`),
+  /** 프로젝트(루트 + worktree)의 토큰 사용량과 비용. 트랜스크립트가 없으면 0과 빈 목록 */
+  usage: (projectId: string) =>
+    request<ProjectUsage>('GET', `/api/projects/${encodeURIComponent(projectId)}/usage`),
 }

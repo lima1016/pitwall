@@ -166,3 +166,17 @@ describe('memory and git', () => {
     expect(fetchMock.mock.calls[0][0]).toBe('/api/projects/p1/git')
   })
 })
+
+describe('usage', () => {
+  it('reads the usage of a project', async () => {
+    const usage = { total_cost_usd: 1.5, by_model: [], sessions: [] }
+    fetchMock.mockResolvedValue(jsonResponse(200, usage))
+    await expect(api.usage('p 1')).resolves.toEqual(usage)
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/projects/p%201/usage')
+  })
+
+  it('rejects with HttpError when the project is unknown', async () => {
+    fetchMock.mockResolvedValue(jsonResponse(404, { error: 'project not found' }))
+    await expect(api.usage('nope')).rejects.toMatchObject({ status: 404, message: 'project not found' })
+  })
+})

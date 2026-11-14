@@ -1,4 +1,4 @@
-import { TERMINAL_STATUSES, WAITING_STATUSES, type Session } from './api/types.ts'
+import { TERMINAL_STATUSES, WAITING_STATUSES, type Session, type Status } from './api/types.ts'
 
 /** 카드 제목: 작업 폴더 이름 + 세션 id 앞 8자 */
 export function sessionName(s: Session): string {
@@ -28,6 +28,16 @@ export function isFinished(s: Session): boolean {
 
 export function isWaiting(s: Session): boolean {
   return WAITING_STATUSES.includes(s.status)
+}
+
+/** 상단 바와 대시보드가 같이 쓰는 상태 분류 개수 (failed, stopped는 어느 쪽에도 넣지 않는다) */
+export function countByGroup(list: Session[]): { waiting: number; working: number; done: number } {
+  const count = (statuses: readonly Status[]) => list.filter((s) => statuses.includes(s.status)).length
+  return {
+    waiting: count(WAITING_STATUSES),
+    working: count(['working', 'starting']),
+    done: count(['idle', 'ended']),
+  }
 }
 
 /**
