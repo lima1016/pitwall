@@ -4,6 +4,7 @@ pub mod events;
 pub mod git;
 pub mod hooks;
 pub mod launch;
+pub mod memory;
 pub mod paths;
 pub mod permission;
 pub mod project;
