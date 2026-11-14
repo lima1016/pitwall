@@ -73,6 +73,7 @@ starting ──▶ working ◀──▶ needs_permission
 - observed 세션에서 hook이 일정 시간(기본 30분) 동안 오지 않으면 `stale` 표시를 붙인다. 상태 자체는 바꾸지 않는다.
 - 사용자가 Esc로 중단하면 `Stop` hook이 오지 않는다(공식 문서). 그 세션은 다음 hook이 올 때까지 `working`으로 남고, 오래되면 `stale`로 보인다.
 - `Notification`의 `idle_prompt`는 상태를 바꾸지 않는다 (이미 `idle`).
+- 끝난 상태(`ended`/`failed`/`stopped`)의 세션은 사용자가 보드에서 지울 때까지 남는다 (`DELETE /api/sessions/:id`). 지워도 상태 전환이 아니라 보드 목록에서 빼는 것이다. 같은 `session_id`로 hook이 다시 오면 새 세션으로 등록된다.
 - 상태 전환은 `pitwall-core`의 한 곳(상태 머신 모듈)에서만 일어난다. 테스트로 전환표를 고정한다.
 
 ---
@@ -310,6 +311,7 @@ enum PendingRequest {
 | GET | `/api/sessions` | 전체 세션. `?project=` 필터 |
 | POST | `/api/sessions` | owned 세션 생성 `{ project_id, location, branch?, worktree?, prompt? }` |
 | POST | `/api/sessions/:id/stop` | owned 세션 중지. observed는 400 |
+| DELETE | `/api/sessions/:id` | 끝난 세션(`ended`/`failed`/`stopped`)을 보드에서 지운다. 파일이나 git에는 영향 없음. 살아 있는 세션(`starting`/`working`/`needs_permission`/`needs_input`/`idle`)은 400, 없는 세션 404, 성공 204 + `session.removed` |
 | POST | `/api/sessions/:id/permission` | `{ request_id, decision: "allow" \| "deny", message? }` |
 | GET | `/api/projects/:id/memory` | `CLAUDE.md`, `CLAUDE.local.md`, `.claude/` 아래 텍스트 파일 목록과 내용 |
 | PUT | `/api/projects/:id/memory` | `{ path, content, base_hash }`. 충돌 시 409 |
@@ -340,7 +342,7 @@ enum PendingRequest {
 ### 6.2 WebSocket `/ws`
 서버 → 클라이언트:
 - `session.upserted` (세션 전체 스냅샷)
-- `session.removed`
+- `session.removed` `{ session_id }` (owned 세션 id 바뀜, spawn 실패, 끝난 세션 지우기)
 - `request.created` `{ session_id, request_id, tool_name, summary }` (보드에서 답할 수 있는 권한 요청만)
 - `request.resolved` `{ session_id, request_id, resolution }`. `resolution`: `allow`, `deny`, `cleared`(터미널 응답·중지·종료·새 요청으로 정리), `timed_out`(타임아웃 또는 hook 연결 끊김. 터미널로 넘어감)
 - `memory.changed` `{ project_id, path }`
@@ -518,3 +520,4 @@ UI 원칙:
 | 2026-11-14 | 해시는 SHA-256 (`sha2` 크레이트) | 충돌 감지가 목적이라 가볍고 표준적인 해시면 된다. 내용 길이 비교 같은 약한 방법은 같은 길이 수정에서 놓친다 |
 | 2026-11-14 | 메모리 감시는 루트 비재귀 + `.claude/` 재귀 | 루트를 재귀로 감시하면 큰 저장소(`node_modules`, `target`)에서 Linux inotify 감시 수가 폭증한다 |
 | 2026-11-14 | git 상태 조회는 `--no-optional-locks`, git 실패는 422 | 패널 조회가 세션들의 git 작업과 index 잠금으로 부딪히지 않게 한다. 422는 4.6의 git 실패 규칙과 같다 |
+| 2026-11-14 | 끝난 세션 지우기 `DELETE /api/sessions/:id` 추가 (M1~M4 밖의 작은 기능). 끝난 상태만 허용 | 끝난 세션이 보드에 계속 쌓이고 지울 방법이 없었다. 살아 있는 세션을 지우면 다음 hook에서 다시 생겨 혼란스럽고 대기 중인 권한 요청을 잃으므로 400으로 막는다 |
