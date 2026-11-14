@@ -89,4 +89,6 @@ export const ko: Record<MessageKey, string> = {
   'permission.failed': '응답을 보내지 못했습니다: {message}',
   'permission.gone':
     '이미 처리됐거나 터미널로 넘어간 요청입니다. 터미널에서 아직 묻고 있으면 거기서 답하세요.',
+  'notify.permission': '{name}: 권한 요청',
+  'notify.input': '{name}: 입력 대기',
 }

@@ -9,6 +9,7 @@ import { SessionCard } from './components/SessionCard.tsx'
 import { Sidebar } from './components/Sidebar.tsx'
 import { TopBar } from './components/TopBar.tsx'
 import { translate, useLang, useT } from './i18n/index.ts'
+import { useWaitingNotifications } from './notify.ts'
 import { answerableRequestId, findByKey, isOwned, sessionKey, sessionName } from './session.ts'
 import { sortSessions, useBoard } from './store.ts'
 
@@ -96,6 +97,7 @@ export default function App() {
   )
   const projectName = (id: string | null) => projects.find((p) => p.id === id)?.name ?? null
   const focused = useFocusedSession(list, focusKey)
+  useWaitingNotifications(list)
 
   const addProject = async (path: string) => {
     setError(null)

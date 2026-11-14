@@ -268,6 +268,26 @@ describe('App with a token', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('Could not send the answer: boom')
   })
 
+  it('sends a browser notification when a session starts asking for permission', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(jsonResponse(200, []))))
+    const created: string[] = []
+    vi.stubGlobal(
+      'Notification',
+      Object.assign(
+        function FakeNotification(this: object, title: string) {
+          created.push(title)
+        },
+        { permission: 'granted' },
+      ),
+    )
+    const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(false)
+    const ws = await renderWith(session())
+    act(() => ws.emit({ type: 'session.upserted', session: asking() }))
+    act(() => ws.emit({ type: 'session.upserted', session: asking({ updated_at: '2026-11-10T00:00:01Z' }) }))
+    expect(created).toEqual(['app · abcdef12 needs permission'])
+    hasFocus.mockRestore()
+  })
+
   it('survives request events from the server', async () => {
     vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(jsonResponse(200, []))))
     const ws = await renderWith(asking())

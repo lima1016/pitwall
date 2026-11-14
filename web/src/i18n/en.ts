@@ -88,6 +88,8 @@ export const en = {
   'permission.failed': 'Could not send the answer: {message}',
   'permission.gone':
     'This request was already answered or handed to the terminal. If it is still asking, answer there.',
+  'notify.permission': '{name} needs permission',
+  'notify.input': '{name} is waiting for your input',
 } as const
 
 export type MessageKey = keyof typeof en
