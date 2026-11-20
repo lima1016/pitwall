@@ -163,6 +163,7 @@ export function Dashboard({ projects, sessions }: { projects: ProjectSummary[]; 
         )}
       </div>
       {anyFailed && <p className="muted">{t('dashboard.partial')}</p>}
+      <ModelOverview models={loaded.flatMap((u) => u.by_model)} />
       {costRows.length > 0 && (
         <div className="dash-chart">
           <div className="dash-subhead">
@@ -283,6 +284,86 @@ function UsageDetail({ usage }: { usage: ProjectUsage }) {
           {t('dashboard.moreModels', { count: String(rest) })}
         </p>
       )}
+      <ModelDetails models={usage.by_model} />
     </>
+  )
+}
+
+/** 카드 안의 접이식 표: 모든 모델의 토큰 종류별 사용량과 비용. 접혀 있으면 그리지 않는다 */
+function ModelDetails({ models }: { models: Model[] }) {
+  const t = useT()
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="model-details">
+      <button type="button" className="secondary" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        {t('dashboard.modelDetails')}
+      </button>
+      {open && (
+        <table className="dash-models model-detail-table" aria-label={t('dashboard.modelDetails')}>
+          <thead>
+            <tr>
+              <th scope="col">{t('dashboard.modelCol')}</th>
+              <th scope="col">{t('dashboard.tokenInput')}</th>
+              <th scope="col">{t('dashboard.tokenOutput')}</th>
+              <th scope="col">{t('dashboard.tokenCacheRead')}</th>
+              <th scope="col">{t('dashboard.tokenCacheWrite')}</th>
+              <th scope="col">{t('dashboard.costCol')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {models.map((m) => (
+              <tr key={m.model}>
+                <th scope="row" title={m.model}>
+                  {m.model}
+                </th>
+                <td>{formatTokens(m.input_tokens)}</td>
+                <td>{formatTokens(m.output_tokens)}</td>
+                <td>{formatTokens(m.cache_read_tokens)}</td>
+                <td>{formatTokens(m.cache_creation_tokens)}</td>
+                <td>{formatUsd(m.cost_usd)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  )
+}
+
+/** 같은 이름의 모델을 프로젝트를 가로질러 합산한다. thinking은 출력에 포함 여부가 미확인이라 총 토큰에서 뺀다 */
+function mergeModels(models: Model[]) {
+  const byName = new Map<string, { model: string; cost: number; tokens: number }>()
+  for (const m of models) {
+    const cur = byName.get(m.model) ?? { model: m.model, cost: 0, tokens: 0 }
+    cur.cost += m.cost_usd
+    cur.tokens += m.input_tokens + m.output_tokens + m.cache_read_tokens + m.cache_creation_tokens
+    byName.set(m.model, cur)
+  }
+  return [...byName.values()]
+}
+
+/** 대시보드 상단: 전 프로젝트 합산 모델별 비용·토큰 막대 */
+function ModelOverview({ models }: { models: Model[] }) {
+  const t = useT()
+  const merged = mergeModels(models)
+  if (merged.length === 0) return null
+  const rows = (pick: (m: (typeof merged)[number]) => number, fmt: (n: number) => string): BarRow[] =>
+    merged
+      .map((m) => ({ key: m.model, label: m.model, value: pick(m), valueLabel: fmt(pick(m)) }))
+      .sort((a, b) => b.value - a.value)
+  return (
+    <div className="dash-chart" aria-label={t('dashboard.modelUsage')} role="group">
+      <div className="dash-subhead">{t('dashboard.modelUsage')}</div>
+      <div className="dash-subhead">
+        {t('dashboard.modelCostChart')}
+        <CostNote />
+      </div>
+      <BarList rows={rows((m) => m.cost, formatUsd)} ariaLabel={t('dashboard.modelCostChart')} />
+      <div className="dash-subhead">
+        {t('dashboard.modelTokenChart')}
+        <span className="cost-note">({t('dashboard.modelTokenHint')})</span>
+      </div>
+      <BarList rows={rows((m) => m.tokens, formatTokens)} ariaLabel={t('dashboard.modelTokenChart')} />
+    </div>
   )
 }

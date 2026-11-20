@@ -1197,6 +1197,39 @@ button:disabled {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+/* 모델 이름은 한 줄로. 좁으면 말줄임, 전체 이름은 title */
+.dash-models th[scope='row'] {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 140px;
+  overflow-wrap: normal;
+}
+.model-details {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.model-details > button {
+  align-self: flex-start;
+}
+.model-detail-table {
+  table-layout: auto;
+}
+.model-detail-table th[scope='col'] {
+  padding: 3px 0 3px var(--s-2);
+  text-align: right;
+  font-size: 11px;
+  font-weight: 510;
+  color: var(--muted);
+}
+.model-detail-table th[scope='col']:first-child {
+  padding-left: 0;
+  text-align: left;
+}
+.model-detail-table td {
+  padding-left: var(--s-2);
+}
 .dash-tokens {
   margin: 0;
   font-size: 12px;
