@@ -1577,8 +1577,17 @@ mod tests {
 
         let (s, _, body) = send(&st, get("/api/discover")).await;
         assert_eq!(s, StatusCode::OK, "{body}");
-        let v = parse(&body);
-        assert_eq!(v.as_array().unwrap().len(), 2);
+        // Windows에서는 임시 홈이 있는 드라이브 루트(실제 C:\git 등)도 훑으므로 홈 아래 것만 본다.
+        let under_home = |v: &serde_json::Value| -> Vec<serde_json::Value> {
+            v.as_array()
+                .unwrap()
+                .iter()
+                .filter(|c| std::path::Path::new(c["path"].as_str().unwrap()).starts_with(&home))
+                .cloned()
+                .collect()
+        };
+        let v = under_home(&parse(&body));
+        assert_eq!(v.len(), 2);
         assert_eq!(v[0]["name"], "alpha");
         assert_eq!(
             v[0]["path"],
@@ -1590,8 +1599,8 @@ mod tests {
             .add_project(&home.join("git").join("alpha"))
             .unwrap();
         let (_, _, body) = send(&st, get("/api/discover")).await;
-        let v = parse(&body);
-        assert_eq!(v.as_array().unwrap().len(), 1);
+        let v = under_home(&parse(&body));
+        assert_eq!(v.len(), 1);
         assert_eq!(v[0]["name"], "beta");
     }
 

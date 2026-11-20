@@ -1,5 +1,5 @@
-//! 프로젝트 자동 탐색 (DESIGN.md 6.1). 홈 아래 흔한 개발 폴더에서 git 저장소를 찾는다.
-//! 읽기 전용이고, 경로는 홈에서만 만든다 (요청이 통제하는 값 없음).
+//! 프로젝트 자동 탐색 (DESIGN.md 6.1). 홈(Windows는 홈의 드라이브 루트 포함) 아래 흔한 개발
+//! 폴더에서 git 저장소를 찾는다. 읽기 전용이고, 경로는 홈에서만 만든다 (요청이 통제하는 값 없음).
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -34,13 +34,43 @@ pub struct Candidate {
 }
 
 /// 홈 아래 개발 폴더를 훑어 git 저장소 후보를 만든다. `registered`에 있는 경로는 뺀다.
+///
+/// Windows에서는 홈이 속한 드라이브 루트(`C:\git` 등)도 같은 이름 목록으로 훑는다.
 pub fn discover(home: &Path, registered: &[PathBuf]) -> Vec<Candidate> {
+    discover_with(home, drive_root_of(home).as_deref(), registered)
+}
+
+/// 홈이 속한 드라이브의 루트. 드라이브 개념이 없는 OS나 드라이브 문자가 없는 경로는 `None`.
+fn drive_root_of(home: &Path) -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        if let Some(Component::Prefix(p)) = home.components().next()
+            && matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+        {
+            let mut root = PathBuf::from(p.as_os_str());
+            root.push(r"\");
+            return Some(root);
+        }
+    }
+    let _ = home;
+    None
+}
+
+/// `discover`의 본체. `drive_root`를 인자로 받아 테스트에서 임시 폴더로 바꿀 수 있다.
+fn discover_with(home: &Path, drive_root: Option<&Path>, registered: &[PathBuf]) -> Vec<Candidate> {
     // 등록된 경로와 이미 낸 경로는 같은 키 집합으로 거른다.
     let mut seen: HashSet<String> = registered.iter().map(|p| paths::compare_key(p)).collect();
     let mut found = Vec::new();
     for root in ROOTS {
         let dir = root.iter().fold(home.to_path_buf(), |acc, n| acc.join(n));
         scan(&dir, 1, &mut seen, &mut found);
+    }
+    if let Some(drive) = drive_root {
+        // 드라이브 루트에는 한 단계짜리 이름만 의미가 있다 (Documents/GitHub는 홈 전용).
+        for root in ROOTS.iter().filter(|r| r.len() == 1) {
+            scan(&drive.join(root[0]), 1, &mut seen, &mut found);
+        }
     }
     found.sort_by(|a, b| {
         a.name
@@ -83,6 +113,11 @@ fn scan(dir: &Path, depth: usize, seen: &mut HashSet<String>, found: &mut Vec<Ca
 mod tests {
     use super::*;
     use std::fs;
+
+    /// 기존 테스트는 실제 드라이브 루트(예: C:\git)에 영향받지 않도록 홈만 훑는다.
+    fn discover(home: &Path, registered: &[PathBuf]) -> Vec<Candidate> {
+        discover_with(home, None, registered)
+    }
 
     /// `<home>/<rel>/.git` 디렉터리를 만든다.
     fn repo(home: &Path, rel: &str) -> PathBuf {
@@ -206,6 +241,57 @@ mod tests {
                 dups, 2,
                 "대소문자를 구분하는 파일 시스템에서는 서로 다른 폴더"
             );
+        }
+    }
+
+    #[test]
+    fn scans_drive_root_with_common_names_only() {
+        let home = tempfile::tempdir().unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        repo(home.path(), "git/from-home");
+        repo(drive.path(), "git/on-drive");
+        repo(drive.path(), "dev/team/deep");
+        // Documents/GitHub는 홈 전용이다. 드라이브 루트에서는 보지 않는다.
+        repo(drive.path(), "Documents/GitHub/ignored");
+        // 이름 목록에 없는 폴더도 보지 않는다.
+        repo(drive.path(), "Windows/ignored2");
+        let found = discover_with(home.path(), Some(drive.path()), &[]);
+        assert_eq!(names(&found), ["deep", "from-home", "on-drive"]);
+    }
+
+    #[test]
+    fn drive_root_equal_to_home_is_listed_once() {
+        let home = tempfile::tempdir().unwrap();
+        repo(home.path(), "git/once");
+        let found = discover_with(home.path(), Some(home.path()), &[]);
+        assert_eq!(names(&found), ["once"]);
+    }
+
+    #[test]
+    fn registered_projects_are_excluded_on_drive_root_too() {
+        let home = tempfile::tempdir().unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        let a = repo(drive.path(), "git/a");
+        repo(drive.path(), "git/b");
+        let found = discover_with(home.path(), Some(drive.path()), &[a]);
+        assert_eq!(names(&found), ["b"]);
+    }
+
+    #[test]
+    fn drive_root_of_follows_platform() {
+        if cfg!(windows) {
+            assert_eq!(
+                drive_root_of(Path::new(r"C:\Users\me")),
+                Some(PathBuf::from(r"C:\"))
+            );
+            assert_eq!(
+                drive_root_of(Path::new(r"D:\home")),
+                Some(PathBuf::from(r"D:\"))
+            );
+            // 드라이브 문자가 없는 상대 경로는 루트를 알 수 없다.
+            assert_eq!(drive_root_of(Path::new("relative")), None);
+        } else {
+            assert_eq!(drive_root_of(Path::new("/home/me")), None);
         }
     }
 
