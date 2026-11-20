@@ -122,6 +122,61 @@ describe('SessionCard', () => {
     expect(onOpen).toHaveBeenCalled()
   })
 
+  it('opens the large view once when the title is clicked (no double fire from the card)', () => {
+    const onOpen = vi.fn()
+    render(<SessionCard session={session()} projectName="app" onOpen={onOpen} />)
+    fireEvent.click(screen.getByRole('button', { name: 'app · abcdef12' }))
+    expect(onOpen).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens the large view when an empty part of the card is clicked', () => {
+    const onOpen = vi.fn()
+    render(<SessionCard session={session()} projectName="app" onOpen={onOpen} />)
+    fireEvent.click(screen.getByText('Bash: npm test'))
+    expect(onOpen).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not open the large view when a button or link inside the card is clicked', () => {
+    const onOpen = vi.fn()
+    const onAnswer = vi.fn()
+    const onRegister = vi.fn()
+    const onStop = vi.fn()
+    const owned = session({
+      project_id: null,
+      origin: { kind: 'owned', tag: 'tag-1' },
+      status: 'needs_permission',
+      pending: { kind: 'permission', request_id: 'req-1', tool_name: 'Bash', summary: 'Bash: npm install' },
+    })
+    render(
+      <SessionCard
+        session={owned}
+        projectName={null}
+        onOpen={onOpen}
+        onAnswer={onAnswer}
+        onRegister={onRegister}
+        onStop={onStop}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Allow' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Register this folder as a project' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Stop session' }))
+    expect(onAnswer).toHaveBeenCalled()
+    expect(onRegister).toHaveBeenCalled()
+    expect(onStop).toHaveBeenCalled()
+    expect(onOpen).not.toHaveBeenCalled()
+  })
+
+  it('does not open the large view when dismissing a finished card', () => {
+    const onOpen = vi.fn()
+    const onDismiss = vi.fn()
+    render(
+      <SessionCard session={session({ status: 'ended' })} projectName="app" onOpen={onOpen} onDismiss={onDismiss} />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /^Remove from board/ }))
+    expect(onDismiss).toHaveBeenCalled()
+    expect(onOpen).not.toHaveBeenCalled()
+  })
+
   it('offers a stop button only for running owned sessions', () => {
     const onStop = vi.fn()
     const owned = session({ origin: { kind: 'owned', tag: 'tag-1' } })

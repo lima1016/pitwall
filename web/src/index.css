@@ -717,6 +717,9 @@ code,
   background: var(--fill-hover);
   border-color: rgb(255 255 255 / 0.12);
 }
+.card[data-openable] {
+  cursor: pointer;
+}
 .card-waiting {
   border-color: rgb(251 146 60 / 0.45);
 }

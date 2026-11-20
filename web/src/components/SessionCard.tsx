@@ -48,7 +48,17 @@ export function SessionCard({
     <article
       className={`card${waiting ? ' card-waiting' : ''}${selected ? ' card-selected' : ''}`}
       data-session={s.id}
+      data-openable={onOpen ? '' : undefined}
       aria-current={selected ? 'true' : undefined}
+      // 카드 빈 곳을 눌러도 크게 보기. 안쪽 버튼·링크·입력칸은 자기 동작만 한다 (제목 버튼 포함:
+      // 키보드 접근은 제목 버튼이 맡으므로 카드 자체에는 role/tabIndex를 두지 않는다).
+      onClick={
+        onOpen
+          ? (e) => {
+              if (!(e.target as HTMLElement).closest('button, a, input, textarea, select')) onOpen()
+            }
+          : undefined
+      }
     >
       <header className="card-head">
         <h3 className="card-title" title={s.workspace}>
