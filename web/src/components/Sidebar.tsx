@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import type { ProjectSummary, Session } from '../api/types.ts'
+import type { ProjectSummary, Session, Status } from '../api/types.ts'
 import { useT } from '../i18n/index.ts'
 import type { ProjectFilter } from '../store.ts'
 import { sessionName } from '../session.ts'
@@ -26,6 +26,9 @@ interface Props {
 
 const isLive = (s: Session) => !['ended', 'failed', 'stopped'].includes(s.status)
 const isWaiting = (s: Session) => s.status === 'needs_permission' || s.status === 'needs_input'
+
+// 프로젝트 줄에 점을 찍는 살아 있는 상태 (표시 순서). 색은 StatusBadge의 badge-*와 같다.
+const DOT_STATUSES: readonly Status[] = ['working', 'needs_permission', 'needs_input', 'idle', 'starting']
 
 export function Sidebar({
   projects,
@@ -86,12 +89,37 @@ export function Sidebar({
     }
   }
 
+  // 상태 종류별로 점 하나 + 개수. 색만으로 구분하지 않도록 이름을 title/aria-label에 쓴다.
+  const statusDots = (list: Session[]) => {
+    const dots = DOT_STATUSES.map((st) => ({ st, n: list.filter((s) => s.status === st).length })).filter(
+      (d) => d.n > 0,
+    )
+    if (dots.length === 0) return null
+    return (
+      <span className="nav-dots">
+        {dots.map(({ st, n }) => (
+          <span
+            key={st}
+            className={`nav-dot dot-${st}`}
+            role="img"
+            title={`${t(`status.${st}`)}: ${n}`}
+            aria-label={`${t(`status.${st}`)}: ${n}`}
+          >
+            <i aria-hidden="true" />
+            <span aria-hidden="true">{n}</span>
+          </span>
+        ))}
+      </span>
+    )
+  }
+
   const item = (
     id: ProjectFilter,
     label: string,
     list: Session[],
     extra?: React.ReactNode,
     icon: IconName = 'folder',
+    showDots = false,
   ) => (
     <li key={id} className={menuFor === id ? 'menu-open' : undefined}>
       <button
@@ -102,6 +130,7 @@ export function Sidebar({
       >
         <Icon name={icon} size={14} className="nav-icon" />
         <span className="nav-name">{label}</span>
+        {showDots && statusDots(list)}
         <span className="nav-count">{list.filter(isLive).length}</span>
         {list.some(isWaiting) && (
           <span className="nav-waiting">{list.filter(isWaiting).length}</span>
@@ -115,6 +144,11 @@ export function Sidebar({
     <aside className="sidebar">
       <section>
         <h2>{t('projects.title')}</h2>
+        <button type="button" className="add-project" onClick={() => setAdding(true)}>
+          <Icon name="plus" size={14} />
+          {t('projects.add')}
+        </button>
+        {adding && <AddProjectDialog onAdd={onAdd} onClose={() => setAdding(false)} />}
         <ul className="nav" ref={navRef}>
           {item('all', t('projects.all'), sessions, undefined, 'columns')}
           {projects.map((p) =>
@@ -192,6 +226,8 @@ export function Sidebar({
                   </div>
                 )}
               </div>,
+              'folder',
+              true,
             ),
           )}
           {unclassified.length > 0 && item('unclassified', t('projects.unclassified'), unclassified, undefined, 'inbox')}
@@ -202,11 +238,6 @@ export function Sidebar({
           </p>
         )}
         {error && <p className="error">{error}</p>}
-        <button type="button" className="add-project" onClick={() => setAdding(true)}>
-          <Icon name="plus" size={14} />
-          {t('projects.add')}
-        </button>
-        {adding && <AddProjectDialog onAdd={onAdd} onClose={() => setAdding(false)} />}
       </section>
 
       <section>

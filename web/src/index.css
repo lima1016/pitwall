@@ -332,6 +332,39 @@ code,
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* 프로젝트 줄의 상태별 점 + 개수. 색은 .badge-*와 같은 변수 */
+.nav-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.nav-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 590;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.nav-dot i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.dot-working i,
+.dot-starting i {
+  color: var(--accent);
+}
+.dot-needs_permission i,
+.dot-needs_input i {
+  color: var(--hot);
+}
+.dot-idle i {
+  color: var(--ok);
+}
 /* 세션 개수 배지: 상단 카운터와 같은 테두리 톤 */
 .nav-count {
   min-width: 20px;
@@ -384,10 +417,13 @@ code,
 }
 .nav li:hover .nav-count,
 .nav li:hover .nav-waiting,
+.nav li:hover .nav-dots,
 .nav li:focus-within .nav-count,
 .nav li:focus-within .nav-waiting,
+.nav li:focus-within .nav-dots,
 .nav li.menu-open .nav-count,
-.nav li.menu-open .nav-waiting {
+.nav li.menu-open .nav-waiting,
+.nav li.menu-open .nav-dots {
   opacity: 0;
 }
 /* 호버가 없는 터치 화면에서는 항상 보이고, 배지와 겹치지 않게 자리를 비운다 */
@@ -401,7 +437,8 @@ code,
     padding-left: 0;
   }
   .nav li:hover .nav-count,
-  .nav li:hover .nav-waiting {
+  .nav li:hover .nav-waiting,
+  .nav li:hover .nav-dots {
     opacity: 1;
   }
   .nav-quick,
@@ -486,7 +523,7 @@ code,
   align-items: center;
   gap: var(--s-2);
   width: calc(100% - 16px);
-  margin: var(--s-2) var(--s-2) 0;
+  margin: 0 var(--s-2) var(--s-2);
   padding: 6px 8px;
   border: 1px dashed var(--line);
   border-radius: var(--r-sm);

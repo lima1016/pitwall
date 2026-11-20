@@ -1,6 +1,6 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ProjectSummary } from '../api/types.ts'
+import type { ProjectSummary, Session } from '../api/types.ts'
 import { useLang } from '../i18n/index.ts'
 import { Sidebar } from './Sidebar.tsx'
 
@@ -34,6 +34,72 @@ const quickButton = (name: string) =>
 
 const moreButton = (name: string) => screen.getByRole('button', { name: `More actions for ${name}` })
 const openMenu = (name: string) => fireEvent.click(moreButton(name))
+
+function sess(id: string, project_id: string | null, status: Session['status']): Session {
+  return {
+    id,
+    project_id,
+    workspace: 'C:/work/app',
+    branch: 'main',
+    origin: { kind: 'observed' },
+    status,
+    current_activity: null,
+    last_prompt: null,
+    pending: null,
+    stale: false,
+    started_at: '2026-11-10T00:00:00Z',
+    updated_at: '2026-11-10T00:00:00Z',
+  }
+}
+
+describe('Sidebar status dots', () => {
+  const renderWith = (sessions: Session[]) =>
+    render(
+      <Sidebar
+        projects={projects}
+        sessions={sessions}
+        filter="all"
+        onFilter={vi.fn()}
+        onAdd={vi.fn(() => Promise.resolve())}
+        onRemove={vi.fn()}
+        error={null}
+      />,
+    )
+
+  it('shows one dot per live status with its count on a project row', () => {
+    renderWith([
+      sess('a', 'p1', 'working'),
+      sess('b', 'p1', 'working'),
+      sess('c', 'p1', 'needs_permission'),
+      sess('d', 'p1', 'ended'),
+      sess('e', 'p2', 'idle'),
+    ])
+    const app = screen.getByRole('button', { name: /^app/ })
+    expect(within(app).getByRole('img', { name: 'Working: 2' })).toBeTruthy()
+    expect(within(app).getByRole('img', { name: 'Needs permission: 1' })).toBeTruthy()
+    // 끝난 세션은 점이 없고, 다른 프로젝트 세션은 섞이지 않는다
+    expect(within(app).queryByRole('img', { name: /Ended|Idle/ })).toBeNull()
+    const api = screen.getByRole('button', { name: /^api/ })
+    expect(within(api).getByRole('img', { name: 'Idle: 1' })).toBeTruthy()
+  })
+
+  it('draws no dots on All sessions or when there are no live sessions', () => {
+    renderWith([sess('a', 'p1', 'working')])
+    const all = screen.getByRole('button', { name: /^All sessions/ })
+    expect(within(all).queryByRole('img')).toBeNull()
+    const api = screen.getByRole('button', { name: /^api/ })
+    expect(within(api).queryByRole('img')).toBeNull()
+  })
+})
+
+describe('Sidebar add project placement', () => {
+  it('puts Add project above All sessions', () => {
+    setup()
+    const add = screen.getByRole('button', { name: 'Add project' })
+    const all = screen.getByRole('button', { name: /^All sessions/ })
+    expect(add.compareDocumentPosition(all) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+})
 
 describe('Sidebar add project', () => {
   afterEach(() => vi.unstubAllGlobals())
