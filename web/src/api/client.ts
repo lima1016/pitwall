@@ -1,6 +1,7 @@
 import type {
   ApiError,
   CreateSessionRequest,
+  DiscoverCandidate,
   GitSummary,
   MemoryListing,
   MemorySave,
@@ -103,6 +104,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 export const api = {
   projects: () => request<ProjectSummary[]>('GET', '/api/projects'),
   addProject: (path: string) => request<Project>('POST', '/api/projects', { path }),
+  /** 홈 아래에서 찾은 git 저장소 후보. 이미 등록된 것은 빠져 있다 */
+  discover: () => request<DiscoverCandidate[]>('GET', '/api/discover'),
   removeProject: (id: string) => request<void>('DELETE', `/api/projects/${encodeURIComponent(id)}`),
   sessions: () => request<Session[]>('GET', '/api/sessions'),
   createSession: (body: CreateSessionRequest) => request<Session>('POST', '/api/sessions', body),

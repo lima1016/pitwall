@@ -64,6 +64,12 @@ export interface Project {
   path: string
 }
 
+/** `GET /api/discover`: 프로젝트로 추가할 수 있는 git 저장소 후보 (DESIGN.md 6.1) */
+export interface DiscoverCandidate {
+  path: string
+  name: string
+}
+
 export interface ProjectSummary extends Project {
   session_count: number
   waiting_count: number

@@ -180,3 +180,20 @@ describe('usage', () => {
     await expect(api.usage('nope')).rejects.toMatchObject({ status: 404, message: 'project not found' })
   })
 })
+
+describe('discover', () => {
+  it('reads project candidates with the token', async () => {
+    const found = [{ path: 'C:/git/app', name: 'app' }]
+    fetchMock.mockResolvedValue(jsonResponse(200, found))
+    await expect(api.discover()).resolves.toEqual(found)
+    const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(path).toBe('/api/discover')
+    expect(init.method).toBe('GET')
+    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer tok')
+  })
+
+  it('rejects with HttpError on a server failure', async () => {
+    fetchMock.mockResolvedValue(jsonResponse(500, { error: 'internal error' }))
+    await expect(api.discover()).rejects.toMatchObject({ status: 500, message: 'internal error' })
+  })
+})
