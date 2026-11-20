@@ -7,6 +7,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use pitwall_core::discover;
 use pitwall_core::git;
 use pitwall_core::hooks::{HookKind, HookPayload};
 use pitwall_core::launch::{LaunchError, LaunchRequest};
@@ -65,6 +66,24 @@ pub async fn add_project(State(st): State<AppState>, Json(body): Json<AddProject
     match result {
         Some(Ok(project)) => (StatusCode::CREATED, Json(project)).into_response(),
         Some(Err(e)) => board_error(e),
+        None => internal(),
+    }
+}
+
+/// 프로젝트 추가 후보 (DESIGN.md 6.1). 파일 시스템을 훑으므로 블로킹 스레드에서 돌린다.
+/// 홈을 못 찾으면 빈 목록이다.
+pub async fn discover_projects(State(st): State<AppState>) -> Response {
+    let Some(home) = st.home_dir.clone() else {
+        return Json(Vec::<discover::Candidate>::new()).into_response();
+    };
+    let registered: Vec<PathBuf> = st
+        .board
+        .projects()
+        .into_iter()
+        .map(|s| s.project.path)
+        .collect();
+    match blocking(move || discover::discover(&home, &registered)).await {
+        Some(found) => Json(found).into_response(),
         None => internal(),
     }
 }

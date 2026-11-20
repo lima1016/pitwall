@@ -38,6 +38,8 @@ pub struct AppState {
     pub memory_watch: Option<Arc<MemoryWatcher>>,
     /// Claude Code 트랜스크립트 홈 (사용량 집계, DESIGN.md 3.3). 못 찾으면 None이고 사용량은 빈 결과다.
     pub claude_projects_dir: Option<PathBuf>,
+    /// 프로젝트 자동 탐색의 기준이 되는 사용자 홈 (DESIGN.md 6.1). 못 찾으면 None이고 후보는 빈 목록이다.
+    pub home_dir: Option<PathBuf>,
 }
 
 impl AppState {
@@ -50,6 +52,7 @@ impl AppState {
             permission_timeout: pitwall_core::permission::WAIT_TIMEOUT,
             memory_watch: None,
             claude_projects_dir: pitwall_core::usage::claude_projects_dir(),
+            home_dir: pitwall_core::paths::home_dir(),
         }
     }
 
@@ -81,6 +84,7 @@ pub fn router(state: AppState) -> Router {
             "/api/projects",
             get(api::list_projects).post(api::add_project),
         )
+        .route("/api/discover", get(api::discover_projects))
         .route("/api/projects/{id}", delete(api::remove_project))
         .route(
             "/api/projects/{id}/memory",
@@ -1540,6 +1544,66 @@ mod tests {
         let (s, _, body) = send(&st, get(&format!("/api/projects/{id}/usage"))).await;
         assert_eq!(s, StatusCode::OK, "{body}");
         assert_eq!(parse(&body), empty);
+    }
+
+    // ---- 프로젝트 탐색 (DESIGN.md 6.1) ----
+
+    #[tokio::test]
+    async fn discover_route_requires_token_and_origin() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (s, _, _) = send(
+            &st,
+            req("GET", "/api/discover").body(Body::empty()).unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED);
+        let r = authed("GET", "/api/discover")
+            .header(header::ORIGIN, "http://evil.example")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn discover_lists_repos_and_skips_registered_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = pitwall_core::paths::normalize(dir.path()).join("home");
+        for name in ["alpha", "beta"] {
+            std::fs::create_dir_all(home.join("git").join(name).join(".git")).unwrap();
+        }
+        let mut st = state(dir.path());
+        st.home_dir = Some(home.clone());
+
+        let (s, _, body) = send(&st, get("/api/discover")).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        let v = parse(&body);
+        assert_eq!(v.as_array().unwrap().len(), 2);
+        assert_eq!(v[0]["name"], "alpha");
+        assert_eq!(
+            v[0]["path"],
+            home.join("git").join("alpha").to_str().unwrap()
+        );
+
+        // 등록하면 후보에서 빠진다.
+        st.board
+            .add_project(&home.join("git").join("alpha"))
+            .unwrap();
+        let (_, _, body) = send(&st, get("/api/discover")).await;
+        let v = parse(&body);
+        assert_eq!(v.as_array().unwrap().len(), 1);
+        assert_eq!(v[0]["name"], "beta");
+    }
+
+    /// 홈을 못 찾으면 오류가 아니라 빈 목록이다.
+    #[tokio::test]
+    async fn discover_without_home_is_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = state(dir.path());
+        st.home_dir = None;
+        let (s, _, body) = send(&st, get("/api/discover")).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(parse(&body), json!([]));
     }
 
     /// 끝-끝: API로 등록한 프로젝트의 CLAUDE.md를 바꾸면 WebSocket으로 memory.changed가 온다.

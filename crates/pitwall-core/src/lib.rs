@@ -1,5 +1,6 @@
 //! pitwall 도메인 로직. axum이나 HTTP 타입에 의존하지 않는다.
 
+pub mod discover;
 pub mod events;
 pub mod git;
 pub mod hooks;
