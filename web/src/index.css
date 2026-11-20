@@ -29,6 +29,11 @@
   --ok: #10b981;
   --bad: #f87171;
   --bad-bg: rgb(248 113 113 / 0.1);
+  /* 차트 계열 색 (모델별 비용 등). 마지막은 "기타". 상태 색(--hot/--accent/--ok)과 겹치지 않게 고른다 */
+  --series-1: #7f8aff;
+  --series-2: #2dd4bf;
+  --series-3: #f0abfc;
+  --series-4: #64748b;
   --r-xs: 4px;
   --r-sm: 6px;
   --r-md: 8px;
@@ -1246,6 +1251,82 @@ button:disabled {
 .dash-subhead .cost-note {
   text-transform: none;
   letter-spacing: 0;
+}
+
+/* ── charts (SVG 직접 그림, DESIGN.md 8장) ── */
+.stackbar {
+  display: block;
+  border-radius: var(--r-xs);
+  background: var(--fill-hover);
+  overflow: hidden;
+}
+.dash-states {
+  flex-basis: 100%;
+}
+.dash-chart {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-3);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}
+.barlist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.barlist li {
+  display: grid;
+  grid-template-columns: minmax(80px, 160px) 1fr auto;
+  align-items: center;
+  gap: var(--s-3);
+}
+.bar-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 510;
+  color: var(--fg-2);
+}
+.bar-track {
+  display: block;
+  border-radius: var(--r-xs);
+  background: var(--fill-hover);
+  overflow: hidden;
+}
+.bar-value {
+  min-width: 72px;
+  text-align: right;
+  font-weight: 590;
+  font-variant-numeric: tabular-nums;
+}
+.swatch {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: var(--s-2);
+  border-radius: 2px;
+}
+/* 그려질 때 왼쪽에서 오른쪽으로 짧게 자란다. 움직임을 줄이는 설정이면 끈다 */
+.bar-grow {
+  transform-box: fill-box;
+  transform-origin: left center;
+  animation: bar-grow 400ms ease-out;
+}
+@keyframes bar-grow {
+  from {
+    transform: scaleX(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bar-grow {
+    animation: none;
+  }
 }
 
 /* ── project side panel (M4) ── */

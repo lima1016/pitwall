@@ -4,11 +4,15 @@ import type { ProjectSummary, ProjectUsage, Session } from '../api/types.ts'
 import { formatTokens, formatUsd } from '../format.ts'
 import { useT } from '../i18n/index.ts'
 import { countByGroup } from '../session.ts'
+import { SERIES_COLORS } from './chartColors.ts'
+import { BarList, StackedBar, type BarRow, type Segment } from './charts.tsx'
 import { EmptyState } from './EmptyState.tsx'
 import { Icon } from './Icon.tsx'
 
-/** 카드에 보여 주는 모델 수. 나머지는 "외 N개" */
+/** 카드에 보여 주는 모델 수. 나머지는 "외 N개" (막대에서는 "기타" 한 칸) */
 const TOP_MODELS = 3
+/** 막대에서 상위 모델이 아닌 나머지를 합친 칸의 key. 모델 이름과 겹치지 않게 한다 */
+const OTHER_KEY = '\u0000other'
 
 type Loaded =
   | { state: 'loading' }
@@ -104,6 +108,23 @@ export function Dashboard({ projects, sessions }: { projects: ProjectSummary[]; 
   const totalTokens = tokenTotals(loaded.flatMap((u) => u.by_model))
   const anyFailed = projects.some((p) => byProject[p.id]?.state === 'error')
 
+  // 프로젝트별 비용 비교: 불러온 프로젝트만, 비용이 큰 순 (같으면 목록 순서 유지)
+  const costRows: BarRow[] = projects
+    .flatMap((p) => {
+      const l = byProject[p.id]
+      return l?.state === 'ok' ? [{ key: p.id, label: p.name, value: l.usage.total_cost_usd }] : []
+    })
+    .sort((a, b) => b.value - a.value)
+    .map((r) => ({ ...r, valueLabel: formatUsd(r.value) }))
+
+  const stateSegments: Segment[] = [
+    { key: 'waiting', label: t('top.waiting'), value: all.waiting, color: 'var(--hot)' },
+    { key: 'working', label: t('top.working'), value: all.working, color: 'var(--accent)' },
+    { key: 'done', label: t('top.done'), value: all.done, color: 'var(--ok)' },
+  ]
+  const stateTotal = all.waiting + all.working + all.done
+  const stateLabel = `${t('dashboard.statusChart')}: ${stateSegments.map((s) => `${s.value} ${s.label}`).join(', ')}`
+
   return (
     <section className="dashboard" aria-label={t('dashboard.title')}>
       <div className="dash-summary">
@@ -135,8 +156,22 @@ export function Dashboard({ projects, sessions }: { projects: ProjectSummary[]; 
         <button type="button" className="secondary" onClick={reload}>
           {t('dashboard.refresh')}
         </button>
+        {stateTotal > 0 && (
+          <div className="dash-states">
+            <StackedBar segments={stateSegments} ariaLabel={stateLabel} height={10} />
+          </div>
+        )}
       </div>
       {anyFailed && <p className="muted">{t('dashboard.partial')}</p>}
+      {costRows.length > 0 && (
+        <div className="dash-chart">
+          <div className="dash-subhead">
+            {t('dashboard.byProject')}
+            <CostNote />
+          </div>
+          <BarList rows={costRows} ariaLabel={t('dashboard.byProject')} />
+        </div>
+      )}
       {projects.length === 0 ? (
         <EmptyState icon="folder" title={t('dashboard.empty.title')} description={t('dashboard.empty')} />
       ) : (
@@ -209,6 +244,18 @@ function UsageDetail({ usage }: { usage: ProjectUsage }) {
   }
   const top = usage.by_model.slice(0, TOP_MODELS)
   const rest = usage.by_model.length - top.length
+  // 모델별 비용 비율: 상위 모델은 각자 색, 나머지는 "기타" 한 칸으로 합친다
+  const otherCost = sum(usage.by_model.slice(TOP_MODELS).map((m) => m.cost_usd))
+  const modelSegments: Segment[] = [
+    ...top.map((m, i) => ({ key: m.model, label: m.model, value: m.cost_usd, color: SERIES_COLORS[i] })),
+    ...(rest > 0
+      ? [{ key: OTHER_KEY, label: t('dashboard.otherModels'), value: otherCost, color: SERIES_COLORS[TOP_MODELS] }]
+      : []),
+  ]
+  const modelTotal = sum(modelSegments.map((s) => s.value))
+  const modelLabel = `${t('dashboard.models')}: ${modelSegments
+    .map((s) => `${s.label} ${formatUsd(s.value)} (${Math.round((s.value / modelTotal) * 100)}%)`)
+    .join(', ')}`
   return (
     <>
       <TokenStats totals={tokenTotals(usage.by_model)} testId="project-tokens" />
@@ -216,17 +263,26 @@ function UsageDetail({ usage }: { usage: ProjectUsage }) {
         {t('dashboard.models')}
         <CostNote />
       </div>
+      {modelTotal > 0 && <StackedBar segments={modelSegments} ariaLabel={modelLabel} />}
       <table className="dash-models" aria-label={t('dashboard.models')}>
         <tbody>
-          {top.map((m) => (
+          {top.map((m, i) => (
             <tr key={m.model}>
-              <th scope="row">{m.model}</th>
+              <th scope="row">
+                <span className="swatch" style={{ background: SERIES_COLORS[i] }} aria-hidden="true" />
+                {m.model}
+              </th>
               <td>{formatUsd(m.cost_usd)}</td>
             </tr>
           ))}
         </tbody>
       </table>
-      {rest > 0 && <p className="muted">{t('dashboard.moreModels', { count: String(rest) })}</p>}
+      {rest > 0 && (
+        <p className="muted">
+          <span className="swatch" style={{ background: SERIES_COLORS[TOP_MODELS] }} aria-hidden="true" />
+          {t('dashboard.moreModels', { count: String(rest) })}
+        </p>
+      )}
     </>
   )
 }

@@ -168,6 +168,88 @@ describe('Dashboard', () => {
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4))
   })
 
+  describe('charts', () => {
+    const widths = (root: Element, selector: string) =>
+      [...root.querySelectorAll(selector)].map((r) => Number(r.getAttribute('width')))
+
+    it('draws session states as a stacked bar next to the counters', async () => {
+      stubUsage({ p1: usage(0), p2: usage(0) })
+      render(
+        <Dashboard
+          projects={projects}
+          sessions={[
+            session('a', 'p1', 'needs_permission'),
+            session('b', 'p1', 'working'),
+            session('c', 'p1', 'idle'),
+            session('d', 'p2', 'working'),
+            session('e', null, 'needs_input'),
+          ]}
+        />,
+      )
+      await screen.findByTestId('dashboard-total')
+      const bar = screen.getByRole('img', { name: 'Session states: 2 Needs you, 2 Working, 1 Done' })
+      expect(widths(bar, 'rect[data-key]')).toEqual([40, 40, 20])
+      // 기존 상태 색 변수를 쓴다
+      expect([...bar.querySelectorAll('rect[data-key]')].map((r) => r.getAttribute('fill'))).toEqual([
+        'var(--hot)',
+        'var(--accent)',
+        'var(--ok)',
+      ])
+    })
+
+    it('skips the state bar when there are no sessions', async () => {
+      stubUsage({ p1: usage(0), p2: usage(0) })
+      render(<Dashboard projects={projects} sessions={[]} />)
+      await screen.findByTestId('dashboard-total')
+      expect(screen.queryByRole('img', { name: /^Session states/ })).toBeNull()
+    })
+
+    it('compares cost per project: biggest first with the longest bar', async () => {
+      stubUsage({ p1: usage(2), p2: usage(8) })
+      render(<Dashboard projects={projects} sessions={[]} />)
+      const list = await screen.findByRole('list', { name: 'Cost by project' })
+      const items = within(list).getAllByRole('listitem')
+      expect(items.map((li) => li.textContent)).toEqual(['api$8.00', 'app$2.00'])
+      expect(widths(list, 'rect[data-bar]')).toEqual([100, 25])
+    })
+
+    it('leaves loading and failed projects out of the cost chart', async () => {
+      stubUsage({ p1: usage(2), p2: json(500, { error: 'nope' }) })
+      render(<Dashboard projects={projects} sessions={[]} />)
+      const list = await screen.findByRole('list', { name: 'Cost by project' })
+      expect(within(list).getAllByRole('listitem')).toHaveLength(1)
+      expect(within(list).queryByText('api')).toBeNull()
+    })
+
+    it('shows no cost chart before anything has loaded', () => {
+      stubUsage({ p1: usage(1), p2: usage(1) })
+      render(<Dashboard projects={projects} sessions={[]} />)
+      expect(screen.queryByRole('list', { name: 'Cost by project' })).toBeNull()
+    })
+
+    it('shows model cost shares as a stacked bar in the card, merging the tail into Other', async () => {
+      stubUsage({
+        p1: usage(10, [model('m1', 5), model('m2', 3), model('m3', 1.5), model('m4', 0.4), model('m5', 0.1)]),
+        p2: usage(0),
+      })
+      render(<Dashboard projects={projects} sessions={[]} />)
+      await screen.findByTestId('dashboard-total')
+      const bar = within(card('app')).getByRole('img', { name: /^Cost by model/ })
+      expect(widths(bar, 'rect[data-key]')).toEqual([50, 30, 15, 5])
+      expect(bar.getAttribute('aria-label')).toContain('m1 $5.00 (50%)')
+      expect(bar.getAttribute('aria-label')).toContain('Other $0.50 (5%)')
+      // 표는 범례로 남는다
+      expect(within(card('app')).getByText('m3')).toBeTruthy()
+    })
+
+    it('has no model bar when every model cost is zero', async () => {
+      stubUsage({ p1: usage(0, [model('m1', 0, { input_tokens: 5 })]), p2: usage(0) })
+      render(<Dashboard projects={projects} sessions={[]} />)
+      await screen.findByTestId('dashboard-total')
+      expect(within(card('app')).queryByRole('img', { name: /^Cost by model/ })).toBeNull()
+    })
+  })
+
   it('asks for a project folder when none are registered', () => {
     const fetchMock = stubUsage({})
     render(<Dashboard projects={[]} sessions={[session('a', null, 'working')]} />)
