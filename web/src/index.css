@@ -454,15 +454,127 @@ code,
 .nav-menu .danger-item {
   color: var(--bad);
 }
-.add-form {
+.add-project {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  width: calc(100% - 16px);
   margin: var(--s-2) var(--s-2) 0;
+  padding: 6px 8px;
+  border: 1px dashed var(--line);
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--muted);
+  font-weight: 510;
+}
+.add-project:hover {
+  background: var(--fill-hover);
+  color: var(--fg);
+}
+.add-project:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+/* ── add project dialog ── */
+.add-dialog {
+  width: min(520px, 100%);
+  gap: var(--s-2);
+}
+.dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.dialog-head .icon-button {
+  display: inline-flex;
+  padding: 4px;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: none;
+  color: var(--muted);
+}
+.dialog-head .icon-button:hover {
+  background: var(--fill-hover);
+  color: var(--fg);
+}
+.add-search {
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--fill-hover);
+  color: var(--fg);
+  font: inherit;
+}
+.add-search:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 0;
+  border-color: var(--brand);
+}
+.candidates {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 320px;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: var(--s-1);
+  gap: 2px;
 }
-.add-form label {
+.candidate {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-areas: 'icon name' '. path';
+  column-gap: var(--s-2);
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  text-align: left;
+  color: var(--fg);
+}
+.candidate:hover:not(:disabled),
+.candidate:focus-visible {
+  background: var(--surface-hover);
+}
+.candidate:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.candidate:disabled {
+  opacity: 0.5;
+  cursor: progress;
+}
+.candidate-icon {
+  grid-area: icon;
+  align-self: center;
+  color: var(--muted);
+}
+.candidate-name {
+  grid-area: name;
+  font-weight: 510;
+}
+.candidate-path {
+  grid-area: path;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.manual-add {
+  margin-top: var(--s-1);
   font-size: 12px;
   color: var(--muted);
+}
+.manual-add summary {
+  cursor: pointer;
+  padding: var(--s-1) 0;
+}
+.manual-add .add-row {
+  margin-top: var(--s-1);
 }
 .add-row {
   display: flex;

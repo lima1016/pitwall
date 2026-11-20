@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import type { ProjectSummary, Session } from '../api/types.ts'
 import { useT } from '../i18n/index.ts'
 import type { ProjectFilter } from '../store.ts'
 import { sessionName } from '../session.ts'
+import { AddProjectDialog } from './AddProjectDialog.tsx'
 import { Icon, type IconName } from './Icon.tsx'
 import { StatusBadge } from './StatusBadge.tsx'
 
@@ -11,6 +12,7 @@ interface Props {
   sessions: Session[]
   filter: ProjectFilter
   onFilter: (f: ProjectFilter) => void
+  /** 경로로 프로젝트 등록. 실패하면 reject (추가 창이 오류를 창 안에 보여 준다) */
   onAdd: (path: string) => Promise<void>
   onRemove: (p: ProjectSummary) => void
   /** 그 프로젝트를 고른 상태로 새 세션 창 열기 */
@@ -38,7 +40,8 @@ export function Sidebar({
   error,
 }: Props) {
   const t = useT()
-  const [path, setPath] = useState('')
+  // 프로젝트 추가 창 (DESIGN.md 8장)
+  const [adding, setAdding] = useState(false)
   // 바로 시작을 보내는 중인 프로젝트 id. ref는 같은 렌더 안의 연속 클릭도 막는다.
   const [starting, setStarting] = useState<ReadonlySet<string>>(new Set())
   const startingRef = useRef(new Set<string>())
@@ -67,13 +70,6 @@ export function Sidebar({
     trigger?.focus()
   }
   const unclassified = sessions.filter((s) => s.project_id === null && isLive(s))
-
-  const submit = async (e: FormEvent) => {
-    e.preventDefault()
-    if (!path.trim()) return
-    await onAdd(path.trim())
-    setPath('')
-  }
 
   const quickStart = async (p: ProjectSummary) => {
     if (!onQuickStart || startingRef.current.has(p.id)) return
@@ -205,22 +201,12 @@ export function Sidebar({
             {startError}
           </p>
         )}
-        <form className="add-form" onSubmit={submit}>
-          <label htmlFor="add-path">{t('projects.add')}</label>
-          <div className="add-row">
-            <input
-              id="add-path"
-              value={path}
-              placeholder={t('projects.addPlaceholder')}
-              onChange={(e) => setPath(e.target.value)}
-            />
-            <button type="submit" title={t('projects.addSubmit')}>
-              <Icon name="plus" size={14} />
-              {t('projects.addSubmit')}
-            </button>
-          </div>
-          {error && <p className="error">{error}</p>}
-        </form>
+        {error && <p className="error">{error}</p>}
+        <button type="button" className="add-project" onClick={() => setAdding(true)}>
+          <Icon name="plus" size={14} />
+          {t('projects.add')}
+        </button>
+        {adding && <AddProjectDialog onAdd={onAdd} onClose={() => setAdding(false)} />}
       </section>
 
       <section>

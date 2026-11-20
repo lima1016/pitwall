@@ -125,6 +125,48 @@ describe('App with a token', () => {
     return ws
   }
 
+  it('adds a discovered repo as a project and refreshes the sidebar', async () => {
+    let registered = false
+    const summary = { id: 'p-new', name: 'new-app', path: 'C:/git/new-app', session_count: 0, waiting_count: 0 }
+    const fetchMock = vi.fn((path: string, init?: RequestInit) => {
+      if (path === '/api/discover') return Promise.resolve(jsonResponse(200, [{ path: summary.path, name: summary.name }]))
+      if (path === '/api/projects' && init?.method === 'POST') {
+        registered = true
+        return Promise.resolve(jsonResponse(201, { id: summary.id, name: summary.name, path: summary.path }))
+      }
+      if (path === '/api/projects') return Promise.resolve(jsonResponse(200, registered ? [summary] : []))
+      return Promise.resolve(jsonResponse(200, []))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    await renderWith()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add project' }))
+    fireEvent.click(await screen.findByRole('button', { name: /^new-app/ }))
+
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    const post = fetchMock.mock.calls.find(([p, i]) => p === '/api/projects' && i?.method === 'POST')
+    expect(JSON.parse(String(post?.[1]?.body))).toEqual({ path: 'C:/git/new-app' })
+    expect(await screen.findByRole('button', { name: /^new-app/ })).toBeTruthy()
+  })
+
+  it('keeps the picker open and shows the server error when registering fails', async () => {
+    const fetchMock = vi.fn((path: string, init?: RequestInit) => {
+      if (path === '/api/discover') return Promise.resolve(jsonResponse(200, [{ path: 'C:/git/dup', name: 'dup' }]))
+      if (path === '/api/projects' && init?.method === 'POST')
+        return Promise.resolve(jsonResponse(409, { error: 'project already registered' }))
+      return Promise.resolve(jsonResponse(200, []))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    await renderWith()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add project' }))
+    fireEvent.click(await screen.findByRole('button', { name: /^dup/ }))
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Could not add the project: project already registered',
+    )
+    expect(screen.getByRole('dialog')).toBeTruthy()
+  })
+
   it('opens the large view from a card and goes back', async () => {
     vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(jsonResponse(200, []))))
     await renderWith(owned('tag-1234'))
@@ -636,7 +678,8 @@ describe('App with a token', () => {
       const fetchMock = setupFetch()
       await renderWith(first())
       fireEvent.keyDown(window, { key: 'j' })
-      const input = screen.getByLabelText('Add folder')
+      fireEvent.click(screen.getByRole('button', { name: 'Add project' }))
+      const input = await screen.findByRole('searchbox', { name: 'Search repositories' })
       fireEvent.keyDown(input, { key: 'a' })
       expect(permissionPosts(fetchMock)).toHaveLength(0)
     })

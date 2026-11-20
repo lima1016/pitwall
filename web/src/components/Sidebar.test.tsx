@@ -35,6 +35,63 @@ const quickButton = (name: string) =>
 const moreButton = (name: string) => screen.getByRole('button', { name: `More actions for ${name}` })
 const openMenu = (name: string) => fireEvent.click(moreButton(name))
 
+describe('Sidebar add project', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  const stubDiscover = (found: { path: string; name: string }[]) =>
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve(
+          new Response(JSON.stringify(found), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+        ),
+      ),
+    )
+
+  it('has no inline path form any more, only an add button', () => {
+    setup()
+    expect(screen.queryByLabelText('Add folder')).toBeNull()
+    expect(screen.queryByPlaceholderText(/Folder path/)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Add project' })).toBeTruthy()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('opens the picker, registers the chosen repo and closes the dialog', async () => {
+    stubDiscover([{ path: 'C:/git/new-app', name: 'new-app' }])
+    const p = setup()
+    fireEvent.click(screen.getByRole('button', { name: 'Add project' }))
+    expect(screen.getByRole('dialog', { name: 'Add project' })).toBeTruthy()
+    fireEvent.click(await screen.findByRole('button', { name: /^new-app/ }))
+    expect(p.onAdd).toHaveBeenCalledWith('C:/git/new-app')
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('closes the picker with Escape without registering anything', async () => {
+    stubDiscover([])
+    const p = setup()
+    fireEvent.click(screen.getByRole('button', { name: 'Add project' }))
+    await screen.findByText('No repositories found')
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(p.onAdd).not.toHaveBeenCalled()
+  })
+
+  it('still shows an app-level error under the project list', () => {
+    render(
+      <Sidebar
+        projects={projects}
+        sessions={[]}
+        filter="all"
+        onFilter={vi.fn()}
+        onAdd={vi.fn(() => Promise.resolve())}
+        onRemove={vi.fn()}
+        error="Could not load projects"
+      />,
+    )
+    expect(screen.getByText('Could not load projects')).toBeTruthy()
+  })
+})
+
 describe('Sidebar', () => {
   it('keeps the row quiet: new session and remove live in the closed more menu', () => {
     setup()

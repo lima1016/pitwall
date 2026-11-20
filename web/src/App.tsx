@@ -128,11 +128,17 @@ export default function App() {
   useWaitingNotifications(list)
   useTitleBadge(list.filter(isWaiting).length)
 
+  // 추가 창용: 실패하면 던져서 창이 오류를 보여 주게 한다
+  const registerProject = async (path: string) => {
+    await api.addProject(path)
+    await refreshProjects()
+  }
+
+  // 세션 카드의 "프로젝트로 등록"용: 오류는 사이드바에 보인다
   const addProject = async (path: string) => {
     setError(null)
     try {
-      await api.addProject(path)
-      await refreshProjects()
+      await registerProject(path)
     } catch (e) {
       setError(e instanceof HttpError ? e.message : String(e))
     }
@@ -310,7 +316,7 @@ export default function App() {
           sessions={list}
           filter={filter}
           onFilter={pickFilter}
-          onAdd={addProject}
+          onAdd={registerProject}
           onRemove={removeProject}
           onNewSession={openNewSession}
           onOpenPanel={setPanelProjectId}
