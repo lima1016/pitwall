@@ -228,7 +228,7 @@ export function Dashboard({ projects, sessions }: { projects: ProjectSummary[]; 
       {projects.length === 0 ? (
         <EmptyState icon="folder" title={t('dashboard.empty.title')} description={t('dashboard.empty')} />
       ) : (
-        <div className="grid">
+        <div className="dash-grid">
           {projects.map((p) => (
             <ProjectCard
               key={p.id}
@@ -254,9 +254,9 @@ function ProjectCard({
 }) {
   const t = useT()
   return (
-    <article className="card dash-card" aria-label={project.name}>
-      <div className="card-head">
-        <h3 className="card-title" title={project.path}>
+    <article className="panel dash-card" aria-label={project.name}>
+      <header className="dash-card-head">
+        <h3 className="dash-card-title" title={project.path}>
           {project.name}
         </h3>
         {loaded.state === 'ok' && (
@@ -264,28 +264,36 @@ function ProjectCard({
             {formatUsd(loaded.usage.total_cost_usd)}
           </strong>
         )}
+      </header>
+      <div className="panel-body dash-card-body">
+        <dl className="token-stats mini status-tiles">
+          <div className={counts.waiting > 0 ? 'mini-tile hot' : 'mini-tile'}>
+            <dt className="stat-label">{t('top.waiting')}</dt>
+            <dd className="stat-value" data-testid="waiting">
+              {counts.waiting}
+            </dd>
+          </div>
+          <div className="mini-tile">
+            <dt className="stat-label">{t('top.working')}</dt>
+            <dd className="stat-value" data-testid="working">
+              {counts.working}
+            </dd>
+          </div>
+          <div className="mini-tile">
+            <dt className="stat-label">{t('top.done')}</dt>
+            <dd className="stat-value" data-testid="done">
+              {counts.done}
+            </dd>
+          </div>
+        </dl>
+        {loaded.state === 'loading' && <p className="muted">{t('dashboard.loading')}</p>}
+        {loaded.state === 'error' && (
+          <p className="error" role="alert">
+            {t('dashboard.failed', { message: loaded.message })}
+          </p>
+        )}
+        {loaded.state === 'ok' && <UsageDetail usage={loaded.usage} />}
       </div>
-      <dl className="counters">
-        <div className={counts.waiting > 0 ? 'counter hot' : 'counter'}>
-          <dt>{t('top.waiting')}</dt>
-          <dd data-testid="waiting">{counts.waiting}</dd>
-        </div>
-        <div className="counter">
-          <dt>{t('top.working')}</dt>
-          <dd data-testid="working">{counts.working}</dd>
-        </div>
-        <div className="counter">
-          <dt>{t('top.done')}</dt>
-          <dd data-testid="done">{counts.done}</dd>
-        </div>
-      </dl>
-      {loaded.state === 'loading' && <p className="muted">{t('dashboard.loading')}</p>}
-      {loaded.state === 'error' && (
-        <p className="error" role="alert">
-          {t('dashboard.failed', { message: loaded.message })}
-        </p>
-      )}
-      {loaded.state === 'ok' && <UsageDetail usage={loaded.usage} />}
     </article>
   )
 }
@@ -312,11 +320,11 @@ function UsageDetail({ usage }: { usage: ProjectUsage }) {
   return (
     <>
       <TokenStats totals={tokenTotals(usage.by_model)} testId="project-tokens" mini />
-      <div className="dash-subhead">
+      <div className="dash-subhead dash-divider">
         {t('dashboard.models')}
         <CostNote />
       </div>
-      {modelTotal > 0 && <StackedBar segments={modelSegments} ariaLabel={modelLabel} />}
+      {modelTotal > 0 && <StackedBar segments={modelSegments} ariaLabel={modelLabel} height={12} />}
       <table className="dash-models" aria-label={t('dashboard.models')}>
         <tbody>
           {top.map((m, i) => (

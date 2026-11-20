@@ -1275,10 +1275,57 @@ dl.stat-row .stat-tile {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+.dash-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+  gap: 20px;
+  align-items: start;
+}
 .dash-card {
-  gap: 10px;
+  display: flex;
+  flex-direction: column;
+}
+.dash-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s-3);
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.dash-card-title {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+  font-weight: 590;
+}
+.dash-card-body {
+  gap: 20px;
+}
+.dash-card-body > p {
+  margin: 0;
+}
+/* 섹션 제목: 위 섹션과 옅은 선으로 나눈다 */
+.dash-divider {
+  padding-top: 20px;
+  border-top: 1px solid var(--line-soft);
+}
+.status-tiles {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.mini-tile.hot {
+  border-color: rgb(251 146 60 / 0.4);
+  background: var(--hot-bg);
+}
+.mini-tile.hot .stat-value {
+  color: var(--hot);
 }
 .dash-cost {
+  font-size: 20px;
+  letter-spacing: -0.3px;
   font-weight: 590;
   font-variant-numeric: tabular-nums;
   color: var(--accent);
@@ -1290,7 +1337,7 @@ dl.stat-row .stat-tile {
 }
 .dash-models th,
 .dash-models td {
-  padding: 3px 0;
+  padding: 8px 0;
   border-top: 1px solid var(--line-soft);
   font-weight: 400;
 }
