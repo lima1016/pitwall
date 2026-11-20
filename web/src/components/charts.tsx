@@ -54,7 +54,11 @@ export interface BarRow {
   valueLabel: string
 }
 
-/** 가로 막대 그래프: 이름 + 막대 + 값. 가장 큰 값이 가장 긴 막대다. 순서는 호출하는 쪽이 정한다 */
+/** 막대 한 줄의 높이와 위아래 여백(viewBox 단위 = px). 막대 사이 간격은 이 여백과 CSS 행 간격이 만든다 */
+const BAR_HEIGHT = 28
+const BAR_INSET = 7
+
+/** 가로 막대 그래프: 이름 + 막대(배경 격자선) + 막대 끝의 값. 가장 큰 값이 가장 긴 막대다. 순서는 호출하는 쪽이 정한다 */
 export function BarList({ rows, ariaLabel }: { rows: BarRow[]; ariaLabel: string }) {
   if (rows.length === 0) return null
   const max = Math.max(...rows.map((r) => safe(r.value)))
@@ -67,18 +71,43 @@ export function BarList({ rows, ariaLabel }: { rows: BarRow[]; ariaLabel: string
             <span className="bar-label" title={r.label}>
               {r.label}
             </span>
-            <svg
-              className="bar-track"
-              role="img"
-              aria-label={`${r.label}: ${r.valueLabel}`}
-              width="100%"
-              height="8"
-              viewBox="0 0 100 8"
-              preserveAspectRatio="none"
-            >
-              <rect className="bar-grow" data-bar={r.key} x={0} y={0} width={width} height={8} fill="var(--accent)" />
-            </svg>
-            <span className="bar-value">{r.valueLabel}</span>
+            <div className="bar-plot">
+              <svg
+                className="bar-track"
+                role="img"
+                aria-label={`${r.label}: ${r.valueLabel}`}
+                width="100%"
+                height={BAR_HEIGHT}
+                viewBox={`0 0 100 ${BAR_HEIGHT}`}
+                preserveAspectRatio="none"
+              >
+                {/* 배경 격자선: 25% 간격 세로선. 선 굵기는 늘어나지 않게 non-scaling-stroke */}
+                {[0, 25, 50, 75, 100].map((x) => (
+                  <line
+                    key={x}
+                    className="bar-gridline"
+                    x1={x}
+                    x2={x}
+                    y1={0}
+                    y2={BAR_HEIGHT}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                ))}
+                <rect
+                  className="bar-grow"
+                  data-bar={r.key}
+                  x={0}
+                  y={BAR_INSET}
+                  width={width}
+                  height={BAR_HEIGHT - BAR_INSET * 2}
+                  fill="var(--accent)"
+                />
+              </svg>
+              {/* 값은 막대 끝에 붙인다 */}
+              <span className="bar-value" style={{ left: `${width}%` }}>
+                {r.valueLabel}
+              </span>
+            </div>
           </li>
         )
       })}

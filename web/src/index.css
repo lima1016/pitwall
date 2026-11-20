@@ -1404,14 +1404,28 @@ dl.stat-row .stat-tile {
 .dash-states {
   flex-basis: 100%;
 }
-.dash-chart {
+/* 모델별 사용량 패널: 비용·토큰 두 그래프를 나란히 (좁으면 세로로) */
+.chart-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: var(--s-4);
+}
+.chart-block {
   display: flex;
   flex-direction: column;
-  gap: var(--s-2);
-  padding: var(--s-3);
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
+  gap: var(--s-3);
+  min-width: 0;
+}
+.chart-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 510;
+  color: var(--fg-2);
+}
+.chart-title .cost-note {
+  margin-left: var(--s-2);
 }
 .barlist {
   list-style: none;
@@ -1419,13 +1433,27 @@ dl.stat-row .stat-tile {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--s-2);
 }
+/* 행 사이 옅은 가로선 + 막대 영역의 세로 격자선이 그래프 배경을 이룬다 */
 .barlist li {
   display: grid;
-  grid-template-columns: minmax(80px, 160px) 1fr auto;
+  grid-template-columns: minmax(80px, 160px) minmax(0, 1fr);
   align-items: center;
   gap: var(--s-3);
+  padding: var(--s-1) 0;
+  border-top: 1px solid var(--line-soft);
+}
+.barlist li:last-child {
+  border-bottom: 1px solid var(--line-soft);
+}
+/* 오른쪽 여백은 가장 긴 막대 끝의 값 라벨 자리 */
+.bar-plot {
+  position: relative;
+  margin-right: 88px;
+}
+.bar-gridline {
+  stroke: var(--line);
+  stroke-width: 1;
 }
 .bar-label {
   overflow: hidden;
@@ -1436,13 +1464,14 @@ dl.stat-row .stat-tile {
 }
 .bar-track {
   display: block;
-  border-radius: var(--r-xs);
-  background: var(--fill-hover);
-  overflow: hidden;
+  overflow: visible;
 }
 .bar-value {
-  min-width: 72px;
-  text-align: right;
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  padding-left: var(--s-2);
+  white-space: nowrap;
   font-weight: 590;
   font-variant-numeric: tabular-nums;
 }

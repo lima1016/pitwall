@@ -75,6 +75,14 @@ describe('BarList', () => {
     expect(screen.getByRole('img', { name: 'big-project: $10.00' })).toBeTruthy()
   })
 
+  it('draws faint gridlines behind every bar and puts the value at the bar end', () => {
+    render(<BarList rows={rows} ariaLabel="Cost by project" />)
+    const items = within(screen.getByRole('list')).getAllByRole('listitem')
+    for (const li of items) expect(li.querySelectorAll('line.bar-gridline')).toHaveLength(5)
+    const values = items.map((li) => (li.querySelector('.bar-value') as HTMLElement).style.left)
+    expect(values).toEqual(['100%', '50%', '0%'])
+  })
+
   it('does not divide by zero when every value is zero', () => {
     render(<BarList rows={rows.map((r) => ({ ...r, value: 0 }))} ariaLabel="x" />)
     const widths = [...screen.getByRole('list').querySelectorAll('rect[data-bar]')].map((r) => num(r, 'width'))

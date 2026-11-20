@@ -214,13 +214,16 @@ export function Dashboard({ projects, sessions }: { projects: ProjectSummary[]; 
       {anyFailed && <p className="muted">{t('dashboard.partial')}</p>}
       <ModelOverview models={loaded.flatMap((u) => u.by_model)} />
       {costRows.length > 0 && (
-        <div className="dash-chart">
-          <div className="dash-subhead">
-            {t('dashboard.byProject')}
-            <CostNote />
-          </div>
+        <Panel
+          title={
+            <>
+              {t('dashboard.byProject')}
+              <CostNote />
+            </>
+          }
+        >
           <BarList rows={costRows} ariaLabel={t('dashboard.byProject')} />
-        </div>
+        </Panel>
       )}
       {projects.length === 0 ? (
         <EmptyState icon="folder" title={t('dashboard.empty.title')} description={t('dashboard.empty')} />
@@ -401,18 +404,23 @@ function ModelOverview({ models }: { models: Model[] }) {
       .map((m) => ({ key: m.model, label: m.model, value: pick(m), valueLabel: fmt(pick(m)) }))
       .sort((a, b) => b.value - a.value)
   return (
-    <div className="dash-chart" aria-label={t('dashboard.modelUsage')} role="group">
-      <div className="dash-subhead">{t('dashboard.modelUsage')}</div>
-      <div className="dash-subhead">
-        {t('dashboard.modelCostChart')}
-        <CostNote />
+    <Panel title={t('dashboard.modelUsage')} aria-label={t('dashboard.modelUsage')} role="group">
+      <div className="chart-pair">
+        <div className="chart-block">
+          <div className="chart-title">
+            {t('dashboard.modelCostChart')}
+            <CostNote />
+          </div>
+          <BarList rows={rows((m) => m.cost, formatUsd)} ariaLabel={t('dashboard.modelCostChart')} />
+        </div>
+        <div className="chart-block">
+          <div className="chart-title">
+            {t('dashboard.modelTokenChart')}
+            <span className="cost-note">({t('dashboard.modelTokenHint')})</span>
+          </div>
+          <BarList rows={rows((m) => m.tokens, formatTokens)} ariaLabel={t('dashboard.modelTokenChart')} />
+        </div>
       </div>
-      <BarList rows={rows((m) => m.cost, formatUsd)} ariaLabel={t('dashboard.modelCostChart')} />
-      <div className="dash-subhead">
-        {t('dashboard.modelTokenChart')}
-        <span className="cost-note">({t('dashboard.modelTokenHint')})</span>
-      </div>
-      <BarList rows={rows((m) => m.tokens, formatTokens)} ariaLabel={t('dashboard.modelTokenChart')} />
-    </div>
+    </Panel>
   )
 }
