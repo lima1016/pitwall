@@ -12,13 +12,15 @@ interface Props {
   /** 보드/대시보드 토글. 둘 다 없으면 토글을 숨긴다 (토큰이 없을 때) */
   view?: View
   onViewChange?: (view: View) => void
+  /** 크게 보기 중이던 세션이 있는 채로 대시보드에 온 경우, 그 세션으로 돌아가는 칩 */
+  resumeSession?: { name: string; onResume: () => void }
 }
 
 export type View = 'board' | 'dashboard'
 const VIEWS: readonly View[] = ['board', 'dashboard']
 const VIEW_ICONS: Record<View, IconName> = { board: 'columns', dashboard: 'layout-dashboard' }
 
-export function TopBar({ sessions, connection, onNewSession, view, onViewChange }: Props) {
+export function TopBar({ sessions, connection, onNewSession, view, onViewChange, resumeSession }: Props) {
   const t = useT()
   const { lang, setLang } = useLang()
   const { waiting, working, done } = countByGroup(sessions)
@@ -53,6 +55,12 @@ export function TopBar({ sessions, connection, onNewSession, view, onViewChange 
             </button>
           ))}
         </div>
+      )}
+      {resumeSession && (
+        <button type="button" className="resume-chip" onClick={resumeSession.onResume}>
+          <Icon name="arrow-left" size={12} />
+          {t('top.resume', { name: resumeSession.name })}
+        </button>
       )}
       {onNewSession && (
         <button type="button" className="primary with-icon" onClick={onNewSession}>

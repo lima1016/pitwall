@@ -224,6 +224,28 @@ code,
   font-weight: 590;
 }
 
+/* 대시보드에서 보던 세션으로 돌아가는 칩 */
+.resume-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 3px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 590;
+}
+.resume-chip:hover {
+  color: var(--accent-hover);
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+}
+
 /* ── layout ── */
 .layout {
   display: grid;

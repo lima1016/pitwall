@@ -301,6 +301,11 @@ export default function App() {
         onNewSession={() => openNewSession()}
         view={view}
         onViewChange={setView}
+        resumeSession={
+          view === 'dashboard' && focused
+            ? { name: sessionName(focused), onResume: () => setView('board') }
+            : undefined
+        }
       />
       {creating && (
         <NewSessionDialog

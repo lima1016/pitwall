@@ -120,6 +120,7 @@ export const en = {
   'top.view': 'View',
   'top.board': 'Board',
   'top.dashboard': 'Dashboard',
+  'top.resume': 'Back to {name}',
   'dashboard.title': 'Usage & cost',
   'dashboard.totalCost': 'Total cost',
   'dashboard.refresh': 'Refresh',

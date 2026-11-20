@@ -121,6 +121,7 @@ export const ko: Record<MessageKey, string> = {
   'top.view': '화면',
   'top.board': '보드',
   'top.dashboard': '대시보드',
+  'top.resume': '{name}(으)로 돌아가기',
   'dashboard.title': '사용량·비용',
   'dashboard.totalCost': '총 비용',
   'dashboard.refresh': '새로고침',
