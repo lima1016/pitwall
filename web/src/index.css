@@ -1133,39 +1133,147 @@ button:disabled {
 }
 
 /* ── usage dashboard ── */
+/* 모니터링 보드: 패널 grid. 간격과 패딩은 16~20px로 넉넉하게 (DESIGN.md 8장) */
 .dashboard {
   display: flex;
   flex-direction: column;
-  gap: var(--s-2);
+  gap: 20px;
+  padding-bottom: var(--s-4);
 }
-.dash-summary {
+.dash-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+}
+.dash-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 590;
+  letter-spacing: -0.2px;
+}
+.dash-section-label {
+  margin-bottom: -8px;
+  font-size: 11px;
+  font-weight: 510;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  min-width: 0;
+}
+.panel-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 11px;
+  font-weight: 510;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+.panel-head .cost-note {
+  text-transform: none;
+  letter-spacing: 0;
+}
+.panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  padding: 20px;
+}
+/* 스탯 타일: 큰 숫자 + 아래 작은 라벨 */
+.stat-grid {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(0, 3fr);
+  gap: var(--s-3);
+}
+.stat-row {
+  display: grid;
+  gap: var(--s-3);
+  margin: 0;
+}
+.stat-row.cols-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.stat-row.cols-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.stat-tile {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--s-2);
+  padding: 20px;
+}
+/* dl 안의 타일은 dt(라벨)가 DOM에서 먼저지만 화면에서는 숫자 아래에 둔다 */
+dl.stat-row .stat-tile {
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+}
+.stat-value {
+  margin: 0;
+  font-size: 36px;
+  font-weight: 590;
+  line-height: 1.1;
+  letter-spacing: -0.8px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.stat-value strong {
+  font-weight: inherit;
+}
+.stat-label {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--s-3) var(--s-4);
-  padding: var(--s-3);
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-}
-.dash-total {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.dash-label {
   font-size: 12px;
   font-weight: 510;
   color: var(--muted);
 }
-.dash-total strong {
-  font-size: 26px;
+.stat-label .cost-note {
+  margin-left: 0;
+  margin-right: var(--s-2);
+}
+.stat-tile.hot {
+  border-color: rgb(251 146 60 / 0.4);
+  background: linear-gradient(var(--hot-bg), var(--hot-bg)), var(--surface);
+}
+.stat-tile.hot .stat-value {
+  color: var(--hot);
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  color: var(--fg-2);
+}
+.legend li {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.legend strong {
   font-weight: 590;
-  letter-spacing: -0.4px;
   font-variant-numeric: tabular-nums;
 }
-.dash-summary .secondary {
-  margin-left: auto;
+@media (max-width: 900px) {
+  .stat-grid {
+    grid-template-columns: 1fr;
+  }
+  .stat-row.cols-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 .dash-card {
   gap: 10px;
@@ -1236,31 +1344,31 @@ button:disabled {
   font-variant-numeric: tabular-nums;
 }
 .token-stats {
+  margin: 0;
+}
+/* 프로젝트 패널 안의 작은 타일 (큰 타일은 .stat-tile) */
+.token-stats.mini {
   display: grid;
-  grid-template-columns: repeat(4, auto);
-  gap: var(--s-1) var(--s-3);
-  margin: 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s-2);
 }
-.token-stat {
+.mini-tile {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+  gap: var(--s-1);
   min-width: 0;
+  padding: 12px 16px;
+  background: var(--fill);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-sm);
 }
-.token-stat dt {
-  font-size: 11px;
-  font-weight: 510;
-  color: var(--muted);
-}
-.token-stat dd {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 590;
+.mini-tile .stat-value {
+  font-size: 20px;
   letter-spacing: -0.3px;
-  font-variant-numeric: tabular-nums;
 }
-.dash-card .token-stat dd {
-  font-size: 15px;
+.mini-tile .stat-label {
+  font-size: 11px;
 }
 .cost-note {
   display: inline-flex;

@@ -74,7 +74,38 @@ function CostNote() {
   )
 }
 
-function TokenStats({ totals, testId }: { totals: TokenTotals; testId?: string }) {
+/** 패널: 제목 표시줄 + 내용 영역. Grafana식 모니터링 보드의 기본 단위 (DESIGN.md 8장) */
+function Panel({
+  title,
+  className = '',
+  children,
+  ...rest
+}: {
+  title?: React.ReactNode
+  className?: string
+  children: React.ReactNode
+  role?: string
+  'aria-label'?: string
+}) {
+  return (
+    <div className={`panel ${className}`} {...rest}>
+      {title && <div className="panel-head">{title}</div>}
+      <div className="panel-body">{children}</div>
+    </div>
+  )
+}
+
+/** 큰 숫자 하나를 담는 독립 타일. 라벨은 숫자 아래에 보인다 */
+function StatTile({ label, children }: { label: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <div className="panel stat-tile">
+      <div className="stat-value">{children}</div>
+      <div className="stat-label">{label}</div>
+    </div>
+  )
+}
+
+function TokenStats({ totals, testId, mini = false }: { totals: TokenTotals; testId?: string; mini?: boolean }) {
   const t = useT()
   const cells: [string, number][] = [
     [t('dashboard.tokenInput'), totals.input],
@@ -83,11 +114,11 @@ function TokenStats({ totals, testId }: { totals: TokenTotals; testId?: string }
     [t('dashboard.tokenCacheWrite'), totals.cacheWrite],
   ]
   return (
-    <dl className="token-stats" data-testid={testId} aria-label={t('dashboard.tokens')}>
+    <dl className={`token-stats ${mini ? 'mini' : 'stat-row cols-4'}`} data-testid={testId} aria-label={t('dashboard.tokens')}>
       {cells.map(([label, value]) => (
-        <div key={label} className="token-stat">
-          <dt>{label}</dt>
-          <dd>{formatTokens(value)}</dd>
+        <div key={label} className={mini ? 'token-stat mini-tile' : 'token-stat panel stat-tile'}>
+          <dt className="stat-label">{label}</dt>
+          <dd className="stat-value">{formatTokens(value)}</dd>
         </div>
       ))}
     </dl>
@@ -127,41 +158,59 @@ export function Dashboard({ projects, sessions }: { projects: ProjectSummary[]; 
 
   return (
     <section className="dashboard" aria-label={t('dashboard.title')}>
-      <div className="dash-summary">
-        <div className="dash-total">
-          <span className="dash-label">{t('dashboard.totalTokens')}</span>
-          <TokenStats totals={totalTokens} testId="dashboard-tokens" />
-        </div>
-        <div className="dash-total">
-          <span className="dash-label">
-            {t('dashboard.totalCost')}
-            <CostNote />
-          </span>
-          <strong data-testid="dashboard-total">{formatUsd(total)}</strong>
-        </div>
-        <dl className="counters">
-          <div className={all.waiting > 0 ? 'counter hot' : 'counter'}>
-            <dt>{t('top.waiting')}</dt>
-            <dd data-testid="summary-waiting">{all.waiting}</dd>
-          </div>
-          <div className="counter">
-            <dt>{t('top.working')}</dt>
-            <dd data-testid="summary-working">{all.working}</dd>
-          </div>
-          <div className="counter">
-            <dt>{t('top.done')}</dt>
-            <dd data-testid="summary-done">{all.done}</dd>
-          </div>
-        </dl>
+      <div className="dash-head">
+        <h2 className="dash-title">{t('dashboard.title')}</h2>
         <button type="button" className="secondary" onClick={reload}>
           {t('dashboard.refresh')}
         </button>
-        {stateTotal > 0 && (
-          <div className="dash-states">
-            <StackedBar segments={stateSegments} ariaLabel={stateLabel} height={10} />
-          </div>
-        )}
       </div>
+      <div className="stat-grid">
+        <StatTile
+          label={
+            <>
+              {t('dashboard.totalCost')}
+              <CostNote />
+            </>
+          }
+        >
+          <strong data-testid="dashboard-total">{formatUsd(total)}</strong>
+        </StatTile>
+        <dl className="stat-row cols-3">
+          <div className={all.waiting > 0 ? 'panel stat-tile hot' : 'panel stat-tile'}>
+            <dt className="stat-label">{t('top.waiting')}</dt>
+            <dd className="stat-value" data-testid="summary-waiting">
+              {all.waiting}
+            </dd>
+          </div>
+          <div className="panel stat-tile">
+            <dt className="stat-label">{t('top.working')}</dt>
+            <dd className="stat-value" data-testid="summary-working">
+              {all.working}
+            </dd>
+          </div>
+          <div className="panel stat-tile">
+            <dt className="stat-label">{t('top.done')}</dt>
+            <dd className="stat-value" data-testid="summary-done">
+              {all.done}
+            </dd>
+          </div>
+        </dl>
+      </div>
+      <div className="dash-section-label">{t('dashboard.totalTokens')}</div>
+      <TokenStats totals={totalTokens} testId="dashboard-tokens" />
+      {stateTotal > 0 && (
+        <Panel title={t('dashboard.statusChart')}>
+          <StackedBar segments={stateSegments} ariaLabel={stateLabel} height={12} />
+          <ul className="legend">
+            {stateSegments.map((s) => (
+              <li key={s.key}>
+                <span className="swatch" style={{ background: s.color }} aria-hidden="true" />
+                {s.label} <strong>{s.value}</strong>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
       {anyFailed && <p className="muted">{t('dashboard.partial')}</p>}
       <ModelOverview models={loaded.flatMap((u) => u.by_model)} />
       {costRows.length > 0 && (
@@ -259,7 +308,7 @@ function UsageDetail({ usage }: { usage: ProjectUsage }) {
     .join(', ')}`
   return (
     <>
-      <TokenStats totals={tokenTotals(usage.by_model)} testId="project-tokens" />
+      <TokenStats totals={tokenTotals(usage.by_model)} testId="project-tokens" mini />
       <div className="dash-subhead">
         {t('dashboard.models')}
         <CostNote />
