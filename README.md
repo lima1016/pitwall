@@ -37,16 +37,14 @@ Requires [Claude Code](https://docs.anthropic.com/en/docs/claude-code) (`claude`
 irm https://raw.githubusercontent.com/lima1016/pitwall/main/install.ps1 | iex
 ```
 
-This downloads the latest [release](https://github.com/lima1016/pitwall/releases) (checksum-verified), installs it to `%LOCALAPPDATA%\Programs\pitwall`, adds a **pitwall** Start menu shortcut, and runs `pitwall init` to add the Claude Code hooks (it shows a diff and asks before changing `~/.claude/settings.json`). Run the same command again to update.
+This downloads the latest [release](https://github.com/lima1016/pitwall/releases) (checksum-verified), installs it to `%LOCALAPPDATA%\Programs\pitwall`, adds **pitwall** Start menu and desktop shortcuts, registers it under **Settings → Apps** (per-user, no admin rights), and runs `pitwall init` to add the Claude Code hooks (it shows a diff and asks before changing `~/.claude/settings.json`). Run the same command again to update.
 
 Options (set before running): `$env:PITWALL_VERSION = "v0.1.0"` to pin a version, `$env:PITWALL_SKIP_INIT = "1"` to skip the hook step.
 
-Uninstall:
+Uninstall: **Settings → Apps → pitwall → Uninstall**. It closes pitwall, removes only pitwall's hooks from `~/.claude/settings.json` (after a backup), the shortcuts and the install folder. Your pitwall settings in `~/.pitwall` are kept. Same thing from PowerShell:
 
 ```powershell
-& "$env:LOCALAPPDATA\Programs\pitwall\pitwall.exe" init --uninstall   # removes only pitwall's hooks
-Remove-Item -Recurse "$env:LOCALAPPDATA\Programs\pitwall"
-Remove-Item "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\pitwall.lnk"
+& "$env:LOCALAPPDATA\Programs\pitwall\uninstall.ps1"
 ```
 
 ## Build from source (Windows)
