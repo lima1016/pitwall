@@ -67,7 +67,7 @@ export const en = {
   'origin.observed': 'Started outside pitwall',
   'session.stop': 'Stop session',
   'session.stopping': 'Stopping…',
-  'session.stopConfirm': 'Stop "{name}"? Its claude process will be terminated.',
+  'session.stopConfirm': 'Stop "{name}"? Its claude process will be terminated and the card will be removed from the board.',
   'session.stopFailed': 'Could not stop the session: {message}',
   'session.dismiss': 'Remove from board',
   'session.dismissFailed': 'Could not remove the session: {message}',

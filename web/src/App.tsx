@@ -95,6 +95,8 @@ export default function App() {
   // 응답을 보내는 중인 권한 요청 id
   const [answering, setAnswering] = useState<ReadonlySet<string>>(new Set())
   const inFlight = useRef(new Set<string>())
+  // 사용자가 [세션 중지]를 누른 세션 (sessionKey). 터미널 상태가 되면 자동으로 지운다.
+  const autoDismiss = useRef(new Set<string>())
   // 키보드로 고른 대기 세션 (sessionKey)
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
   // 오른쪽 패널(메모리/Git)이 열려 있는 프로젝트 id. 목록 필터(filter)와 따로 관리한다.
@@ -207,9 +209,12 @@ export default function App() {
     const key = sessionKey(s)
     setActionError(null)
     setStopping((prev) => new Set(prev).add(key))
+    // 터미널 상태가 되면 카드도 지운다 (아래 effect). stop 응답 직후에는 아직 아닐 수 있어 상태 변화를 기다린다.
+    autoDismiss.current.add(key)
     try {
       await api.stopSession(key)
     } catch (e) {
+      autoDismiss.current.delete(key)
       setActionError(t('session.stopFailed', { message: message(e) }))
     } finally {
       setStopping((prev) => {
@@ -231,6 +236,8 @@ export default function App() {
     setDismissing((prev) => new Set(prev).add(key))
     try {
       await api.dismissSession(key)
+      // 크게 보기로 보던 세션이면 보드로 돌아간다 (owned 세션은 마지막으로 본 모습이 남아 있어 직접 닫는다)
+      setFocusKey((cur) => (cur === key ? null : cur))
     } catch (e) {
       setActionError(t('session.dismissFailed', { message: message(e) }))
     } finally {
@@ -241,6 +248,20 @@ export default function App() {
       })
     }
   }
+
+  // 중지를 누른 세션이 터미널 상태가 되면 자동으로 지운다. 스스로 끝난 세션은 대기 목록에 없어 건드리지 않는다.
+  // 실패하면 배너만 띄우고 카드는 남아 기존 [×]로 지울 수 있다.
+  useEffect(() => {
+    for (const key of [...autoDismiss.current]) {
+      const s = findByKey(list, key)
+      if (s && isFinished(s)) {
+        autoDismiss.current.delete(key)
+        void dismissSession(s)
+      }
+    }
+    // dismissSession은 매 렌더 새로 만들어지지만 동작은 같다. 목록이 바뀔 때만 확인하면 된다.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [list])
 
   /**
    * 권한 요청에 답한다. 요청 id 단위로 중복 전송을 막는다 (ref로 같은 렌더 안의 연속 클릭도 막음).

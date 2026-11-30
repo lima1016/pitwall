@@ -69,7 +69,7 @@ export const ko: Record<MessageKey, string> = {
   'origin.observed': 'pitwall 밖에서 시작',
   'session.stop': '세션 중지',
   'session.stopping': '중지하는 중…',
-  'session.stopConfirm': '"{name}" 세션을 중지할까요? claude 프로세스가 종료됩니다.',
+  'session.stopConfirm': '"{name}" 세션을 중지할까요? claude 프로세스가 종료되고 카드도 함께 사라집니다.',
   'session.stopFailed': '세션을 중지하지 못했습니다: {message}',
   'session.dismiss': '보드에서 지우기',
   'session.dismissFailed': '세션을 지우지 못했습니다: {message}',

@@ -844,6 +844,94 @@ describe('App with a token', () => {
     )
   })
 
+  describe('auto-removing a stopped session', () => {
+    const deletes = (fetchMock: ReturnType<typeof vi.fn>) =>
+      fetchMock.mock.calls.filter(([, i]) => (i as RequestInit | undefined)?.method === 'DELETE')
+    const setup = (deleteResponse: () => Response = () => new Response(null, { status: 204 })) => {
+      const fetchMock = vi.fn((path: string, init?: RequestInit) => {
+        if (init?.method === 'DELETE') return Promise.resolve(deleteResponse())
+        return Promise.resolve(path.endsWith('/stop') ? new Response(null, { status: 204 }) : jsonResponse(200, []))
+      })
+      vi.stubGlobal('fetch', fetchMock)
+      vi.stubGlobal('confirm', vi.fn(() => true))
+      return fetchMock
+    }
+    const stopIt = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Stop session' }))
+      await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Stop session' })).toBeTruthy())
+    }
+
+    it('waits for the terminal status before deleting', async () => {
+      const fetchMock = setup()
+      const ws = await renderWith(owned('claude-session-1'))
+      await stopIt()
+      await vi.waitFor(() => expect(fetchMock.mock.calls.some(([p]) => String(p).endsWith('/stop'))).toBe(true))
+      expect(deletes(fetchMock)).toHaveLength(0)
+
+      act(() => ws.emit({ type: 'session.upserted', session: owned('claude-session-1', { status: 'stopped' }) }))
+      await vi.waitFor(() => expect(deletes(fetchMock)).toHaveLength(1))
+      expect(deletes(fetchMock)[0][0]).toBe('/api/sessions/tag-1234')
+      // 같은 상태가 다시 와도 두 번 부르지 않는다
+      act(() => ws.emit({ type: 'session.upserted', session: owned('claude-session-1', { status: 'stopped' }) }))
+      expect(deletes(fetchMock)).toHaveLength(1)
+    })
+
+    it('does not delete a session that ended on its own', async () => {
+      const fetchMock = setup()
+      const ws = await renderWith(owned('claude-session-1'))
+      act(() => ws.emit({ type: 'session.upserted', session: owned('claude-session-1', { status: 'ended' }) }))
+      await Promise.resolve()
+      expect(deletes(fetchMock)).toHaveLength(0)
+    })
+
+    it('does not delete when the stop request fails', async () => {
+      const fetchMock = vi.fn((path: string, init?: RequestInit) =>
+        Promise.resolve(
+          path.endsWith('/stop') ? jsonResponse(404, { error: 'session not found' }) : init?.method === 'DELETE' ? new Response(null, { status: 204 }) : jsonResponse(200, []),
+        ),
+      )
+      vi.stubGlobal('fetch', fetchMock)
+      vi.stubGlobal('confirm', vi.fn(() => true))
+      const ws = await renderWith(owned('claude-session-1'))
+      fireEvent.click(screen.getByRole('button', { name: 'Stop session' }))
+      await screen.findByRole('alert')
+      act(() => ws.emit({ type: 'session.upserted', session: owned('claude-session-1', { status: 'ended' }) }))
+      await Promise.resolve()
+      expect(deletes(fetchMock)).toHaveLength(0)
+    })
+
+    it('keeps the card and shows an error when the delete fails', async () => {
+      const fetchMock = setup(() => jsonResponse(500, { error: 'boom' }))
+      const ws = await renderWith(owned('claude-session-1'))
+      await stopIt()
+      act(() => ws.emit({ type: 'session.upserted', session: owned('claude-session-1', { status: 'stopped' }) }))
+      expect((await screen.findByRole('alert')).textContent).toContain('Could not remove the session: boom')
+      expect(deletes(fetchMock)).toHaveLength(1)
+      expect(screen.getByRole('button', { name: /Remove from board/ })).toBeTruthy()
+    })
+
+    it('returns from the large view to the board once the stopped session is removed', async () => {
+      setup()
+      const ws = await renderWith(owned('claude-session-1'))
+      fireEvent.click(screen.getByRole('button', { name: 'app-login · claude-s' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Stop session' }))
+      await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Stop session' })).toBeTruthy())
+      act(() => ws.emit({ type: 'session.upserted', session: owned('claude-session-1', { status: 'stopped' }) }))
+      act(() => ws.emit({ type: 'session.removed', session_id: 'claude-session-1' }))
+      await vi.waitFor(() => expect(screen.queryByRole('heading', { level: 2, name: /app-login/ })).toBeNull())
+      expect(screen.getByText(/No sessions yet/)).toBeTruthy()
+    })
+
+    it('tells the user the card disappears in the confirm text', async () => {
+      setup()
+      const confirm = vi.fn(() => false)
+      vi.stubGlobal('confirm', confirm)
+      await renderWith(owned('claude-session-1'))
+      fireEvent.click(screen.getByRole('button', { name: 'Stop session' }))
+      expect(String((confirm.mock.calls[0] as unknown[])[0])).toMatch(/card.*removed/i)
+    })
+  })
+
   it('does not stop when the user cancels', async () => {
     const fetchMock = vi.fn((_path: string, _init?: RequestInit) => Promise.resolve(jsonResponse(200, [])))
     vi.stubGlobal('fetch', fetchMock)
