@@ -1,0 +1,252 @@
+// 펫 컨트롤러 (DESIGN.md 8.1 "펫 (앱)"): 세션 → 상태·말풍선, 말풍선 클릭, 가져오기·관리.
+// 파일은 임시 폴더만 쓴다. 파일 선택 창은 가짜 함수로 바꿔 끼운다.
+
+import 'dart:convert';
+import 'dart:ffi';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pitwall_app/api/types.dart';
+import 'package:pitwall_app/i18n/ko.dart';
+import 'package:pitwall_app/pet/pet_controller.dart';
+import 'package:pitwall_app/pet/pet_file_picker.dart';
+import 'package:pitwall_app/pet/pet_mood.dart';
+import 'package:pitwall_app/pet/pet_settings.dart';
+import 'package:pitwall_app/pet/pet_svg.dart';
+
+import 'fakes.dart';
+
+String svg(int r) => '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="$r"/></svg>';
+
+void main() {
+  test('x64 OPENFILENAMEW 구조체 크기는 152바이트', () {
+    if (sizeOf<IntPtr>() == 8) expect(debugOpenFileNameSize, 152);
+  });
+
+  group('상태와 말풍선', () {
+    late FakeBoard board;
+    late PetController pet;
+
+    setUp(() {
+      board = FakeBoard();
+      pet = PetController(board: board, store: PetSettingsStore(null));
+    });
+    tearDown(() {
+      pet.dispose();
+      board.dispose();
+    });
+
+    test('세션 없음 idle, 작업 working, 대기 waiting + 말풍선', () {
+      expect(pet.mood, PetMood.idle);
+      expect(pet.bubble, isNull);
+      board.set([session('a', Status.working)]);
+      expect(pet.mood, PetMood.working);
+      board.set([session('a', Status.working), session('b', Status.needsPermission)]);
+      expect(pet.mood, PetMood.waiting);
+      expect(pet.bubble!.title, Ko.petBubblePermission(1));
+    });
+
+    test('말풍선을 끄면 bubble이 없다 (상태는 그대로)', () {
+      board.set([session('b', Status.needsInput)]);
+      pet.setBubble(false);
+      expect(pet.bubble, isNull);
+      expect(pet.mood, PetMood.waiting);
+    });
+
+    test('말풍선 클릭은 첫 대기 세션 크게 보기만 연다. 권한 응답·중지·지우기 요청은 0건', () {
+      board.set([
+        session('a', Status.working),
+        session('b', Status.needsPermission, tag: 'tag-b'),
+        session('c', Status.needsInput),
+      ]);
+      pet.openFirstWaiting();
+      expect(board.focusKey, 'tag-b');
+      expect(board.writes, isEmpty);
+    });
+
+    test('대기가 없으면 말풍선 클릭은 아무것도 하지 않는다', () {
+      board.set([session('a', Status.working)]);
+      pet.openFirstWaiting();
+      expect(board.focusKey, isNull);
+    });
+  });
+
+  testWidgets('done은 4초 뒤 idle로 돌아간다 (타이머)', (tester) async {
+    var now = DateTime(2026, 11, 30, 9);
+    final board = FakeBoard();
+    final pet = PetController(board: board, store: PetSettingsStore(null), now: () => now);
+    addTearDown(() {
+      pet.dispose();
+      board.dispose();
+    });
+    board.set([session('a', Status.working)]);
+    board.set([session('a', Status.ended)]);
+    expect(pet.mood, PetMood.done);
+    now = now.add(PetMoodTracker.doneFor);
+    await tester.pump(PetMoodTracker.doneFor);
+    expect(pet.mood, PetMood.idle);
+  });
+
+  test('켤 때 이미 끝나 있으면 done 없이 idle', () {
+    final board = FakeBoard();
+    final pet = PetController(board: board, store: PetSettingsStore(null));
+    addTearDown(() {
+      pet.dispose();
+      board.dispose();
+    });
+    board.set([session('a', Status.working)]);
+    pet.setEnabled(false);
+    board.set([session('a', Status.ended)]);
+    pet.setEnabled(true);
+    expect(pet.mood, PetMood.idle);
+  });
+
+  group('가져오기·관리', () {
+    late Directory tmp;
+    late File settingsFile;
+    late FakeBoard board;
+    late PetSettingsStore store;
+    late PetController pet;
+    String? picked;
+    Object? pickError;
+    var picks = 0;
+
+    File write(String name, Object content) {
+      final f = File('${tmp.path}${Platform.pathSeparator}$name');
+      content is String ? f.writeAsStringSync(content) : f.writeAsBytesSync(content as List<int>);
+      return f;
+    }
+
+    PetController make() => PetController(
+      board: board,
+      store: store,
+      pickFile: () async {
+        picks++;
+        if (pickError != null) throw pickError!;
+        return picked;
+      },
+    );
+
+    setUp(() {
+      tmp = Directory.systemTemp.createTempSync('pitwall-pet-ctl-');
+      settingsFile = File('${tmp.path}${Platform.pathSeparator}app_settings.json');
+      settingsFile.writeAsStringSync(jsonEncode({'theme': 'dark'}));
+      store = PetSettingsStore(settingsFile);
+      board = FakeBoard();
+      picked = null;
+      pickError = null;
+      picks = 0;
+      pet = make();
+    });
+    tearDown(() async {
+      await pet.saved;
+      pet.dispose();
+      board.dispose();
+      tmp.deleteSync(recursive: true);
+    });
+
+    test('SVG 가져오기: 새 펫을 만들고 고르며, 다시 켜도 유지된다', () async {
+      picked = write('Cat.svg', svg(4)).path;
+      await pet.importNew();
+      expect(pet.error, isNull);
+      final entry = pet.settings.pets.single;
+      expect(entry.name, 'Cat');
+      expect(pet.settings.selected, entry.id);
+      expect(pet.svgFor(PetMood.working), svg(4));
+      await pet.saved;
+      final again = make();
+      addTearDown(again.dispose);
+      await again.ready;
+      expect(again.settings.selected, entry.id);
+      expect(again.svgFor(PetMood.idle), svg(4));
+      expect(jsonDecode(settingsFile.readAsStringSync())['theme'], 'dark');
+    });
+
+    test('취소하면 아무것도 바뀌지 않고, 창을 못 열면 오류 한 줄', () async {
+      await pet.importNew();
+      expect(picks, 1);
+      expect(pet.settings.pets, isEmpty);
+      expect(pet.error, isNull);
+      pickError = StateError('x');
+      await pet.importNew();
+      expect(pet.error, Ko.petErrPicker);
+    });
+
+    test('크기 초과·깨진 SVG는 오류를 보이고 펫을 만들지 않는다', () async {
+      picked = write('big.svg', utf8.encode(svg(4).replaceFirst('<circle', '${' ' * maxPetSvgBytes}<circle'))).path;
+      await pet.importNew();
+      expect(pet.error, Ko.petErrTooLarge);
+      picked = write('broken.svg', '<svg><g').path;
+      await pet.importNew();
+      expect(pet.error, Ko.petErrBroken);
+      expect(pet.settings.pets, isEmpty);
+      expect(pet.busy, isFalse);
+    });
+
+    test('상태별 그림: 있으면 그 상태에 쓰고, 지우면 기본 그림', () async {
+      picked = write('a.svg', svg(4)).path;
+      await pet.importNew();
+      final id = pet.settings.selected!;
+      picked = write('w.svg', svg(2)).path;
+      await pet.importSlot(id, PetSlot.waiting);
+      expect(pet.settings.pets.single.slots, {PetSlot.base, PetSlot.waiting});
+      expect(pet.svgFor(PetMood.waiting), svg(2));
+      expect(pet.svgFor(PetMood.working), svg(4));
+      await pet.clearSlot(id, PetSlot.waiting);
+      expect(pet.svgFor(PetMood.waiting), svg(4));
+      await pet.clearSlot(id, PetSlot.base);
+      expect(pet.settings.pets.single.slots, {PetSlot.base}, reason: '기본 칸은 지우지 않는다');
+    });
+
+    test('이름 바꾸기 (빈 이름 거절), 삭제하면 폴더를 지우고 내장 펫으로', () async {
+      picked = write('a.svg', svg(4)).path;
+      await pet.importNew();
+      final id = pet.settings.selected!;
+      expect(pet.rename(id, '   '), isFalse);
+      expect(pet.rename(id, '  새 이름 '), isTrue);
+      expect(pet.settings.pets.single.name, '새 이름');
+      final dir = Directory('${store.petsRoot!.path}${Platform.pathSeparator}$id');
+      expect(dir.existsSync(), isTrue);
+      await pet.delete(id);
+      expect(dir.existsSync(), isFalse);
+      expect(pet.settings.pets, isEmpty);
+      expect(pet.settings.selected, isNull);
+      expect(pet.svgFor(PetMood.idle), isNull);
+    });
+
+    test('저장된 파일이 바깥에서 깨졌으면 조용히 내장 펫', () async {
+      picked = write('a.svg', svg(4)).path;
+      await pet.importNew();
+      final id = pet.settings.selected!;
+      await pet.saved;
+      File('${store.petsRoot!.path}${Platform.pathSeparator}$id${Platform.pathSeparator}base.svg')
+          .writeAsStringSync('<svg><oops');
+      final again = make();
+      addTearDown(again.dispose);
+      await again.ready;
+      expect(again.settings.selected, id);
+      expect(again.svgFor(PetMood.idle), isNull);
+      expect(again.error, isNull);
+    });
+
+    test('APPDATA를 모르면 가져오기를 막는다', () async {
+      final none = PetController(board: board, store: PetSettingsStore(null), pickFile: () async => 'x');
+      addTearDown(none.dispose);
+      expect(none.canImport, isFalse);
+      await none.importNew();
+      expect(none.settings.pets, isEmpty);
+    });
+
+    test('크기·위치·켜기 설정은 저장된다', () async {
+      pet.setSize(200);
+      pet.setPosition(PetPosition.corner);
+      pet.setEnabled(false);
+      expect(pet.settings.size, 128);
+      await pet.saved;
+      final back = store.load();
+      expect(back.size, 128);
+      expect(back.position, PetPosition.corner);
+      expect(back.enabled, isFalse);
+    });
+  });
+}
