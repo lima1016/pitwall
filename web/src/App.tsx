@@ -11,11 +11,22 @@ import { NewSessionDialog } from './components/NewSessionDialog.tsx'
 import { ProjectPanel } from './components/ProjectPanel.tsx'
 import { SessionCard } from './components/SessionCard.tsx'
 import { Sidebar } from './components/Sidebar.tsx'
+import { SplitView } from './components/SplitView.tsx'
 import { TopBar, type View } from './components/TopBar.tsx'
 import { translate, useLang, useT } from './i18n/index.ts'
 import { emptyForm, toRequest } from './launch.ts'
 import { useWaitingNotifications } from './notify.ts'
-import { answerableRequestId, findByKey, isOwned, isWaiting, sessionKey, sessionName } from './session.ts'
+import {
+  answerableRequestId,
+  findByKey,
+  isFinished,
+  isOwned,
+  isWaiting,
+  MAX_PINNED,
+  prunePinned,
+  sessionKey,
+  sessionName,
+} from './session.ts'
 import { nextKey, useShortcuts } from './shortcuts.ts'
 import { useTitleBadge } from './title.ts'
 import { sortSessions, useBoard } from './store.ts'
@@ -33,6 +44,36 @@ function useFocusedSession(list: Session[], key: string | null): Session | undef
   if (found) return found
   if (key !== null && last && isOwned(last) && sessionKey(last) === key) return last
   return undefined
+}
+
+/**
+ * 분할 보기에 고정한 세션들 (DESIGN.md 8장). 세션이 `session.removed`로 사라지거나 끝나면 고정에서 뺀다.
+ * owned 세션은 첫 hook에서 id가 바뀌며 목록에서 잠깐 빠지므로, 마지막으로 본 세션을 그 틈에 대신 보여 주고
+ * 고정도 풀지 않는다 (터미널이 끊기지 않게. `useFocusedSession`과 같은 이유).
+ */
+function usePinned(list: Session[]) {
+  const [keys, setKeys] = useState<readonly string[]>([])
+  // 마지막으로 본 owned 세션 (렌더 중 state 갱신: `useFocusedSession`과 같은 방식)
+  const [lastOwned, setLastOwned] = useState<ReadonlyMap<string, Session>>(new Map())
+  if (list.some((s) => isOwned(s) && lastOwned.get(sessionKey(s)) !== s)) {
+    const next = new Map(lastOwned)
+    for (const s of list) if (isOwned(s)) next.set(sessionKey(s), s)
+    setLastOwned(next)
+  }
+  const panes = keys.flatMap((k) => {
+    const s = findByKey(list, k) ?? lastOwned.get(k)
+    return s && !isFinished(s) ? [s] : []
+  })
+  // 없어졌거나 끝난 세션은 고정에서 뺀다 (바뀐 게 없으면 같은 배열이라 다시 그리지 않는다)
+  const pruned = prunePinned(keys, list, new Set(lastOwned.keys()))
+  if (pruned !== keys) setKeys(pruned)
+  const toggle = (key: string) =>
+    setKeys((prev) => {
+      if (prev.includes(key)) return prev.filter((k) => k !== key)
+      return panes.length >= MAX_PINNED ? prev : [...prev, key]
+    })
+  const unpin = (key: string) => setKeys((prev) => prev.filter((k) => k !== key))
+  return { panes, toggle, unpin }
 }
 
 export default function App() {
@@ -123,7 +164,11 @@ export default function App() {
   const projectName = (id: string | null) => projects.find((p) => p.id === id)?.name ?? null
   // 오른쪽 패널: [⋯] 메뉴로 연 프로젝트. 필터와 별개 상태이고 전체 보기에서만 보인다
   // (크게 보기는 터미널 폭 우선, DESIGN.md 8장). 등록 해제된 프로젝트면 find가 undefined라 저절로 닫힌다.
-  const panelProject = focusKey === null && view === 'board' ? projects.find((p) => p.id === panelProjectId) : undefined
+  const pin = usePinned(list)
+  const pinnedKeys = pin.panes.map(sessionKey)
+  const splitActive = pin.panes.length > 0
+  const panelProject =
+    focusKey === null && view === 'board' && !splitActive ? projects.find((p) => p.id === panelProjectId) : undefined
   const focused = useFocusedSession(list, focusKey)
   useWaitingNotifications(list)
   useTitleBadge(list.filter(isWaiting).length)
@@ -235,7 +280,8 @@ export default function App() {
 
   // 키보드 단축키 (DESIGN.md 8장). 전체 보기에서는 보이는 대기 카드 사이를 고르고,
   // 크게 보기에서는 대기 세션 사이를 오간다. a/d는 고른(또는 열린) 세션에 답한다.
-  useShortcuts(!creating && view === 'board', (shortcut) => {
+  // 분할 보기에서는 끈다: 대상 세션이 화면에 없을 수 있어 실수로 답하는 일을 막는다 (DESIGN.md 8장).
+  useShortcuts(!creating && view === 'board' && !splitActive, (shortcut) => {
     const inFocus = focusKey !== null
     if (shortcut === 'next' || shortcut === 'prev') {
       const keys = (inFocus ? list : visible).filter(isWaiting).map(sessionKey)
@@ -332,6 +378,18 @@ export default function App() {
           {errorBanner}
           {view === 'dashboard' ? (
             <Dashboard projects={projects} sessions={list} />
+          ) : splitActive ? (
+            <SplitView
+              panes={pin.panes}
+              others={list.filter((s) => !isFinished(s) && !pinnedKeys.includes(sessionKey(s)))}
+              connection={connection}
+              stopping={stopping}
+              isAnswering={isAnswering}
+              onUnpin={pin.unpin}
+              onPin={pin.toggle}
+              onStop={stopSession}
+              onAnswer={answerPermission}
+            />
           ) : focusKey !== null ? (
             focused ? (
               <FocusView
@@ -345,6 +403,8 @@ export default function App() {
                 onStop={stopSession}
                 onAnswer={answerPermission}
                 answering={isAnswering(focused)}
+                pinnedKeys={pinnedKeys}
+                onTogglePin={pin.toggle}
               />
             ) : (
               <section className="focus">
@@ -383,6 +443,9 @@ export default function App() {
                     selected={selectedKey === sessionKey(s) && isWaiting(s)}
                     onDismiss={dismissSession}
                     dismissing={dismissing.has(sessionKey(s))}
+                    onTogglePin={() => pin.toggle(sessionKey(s))}
+                    pinned={pinnedKeys.includes(sessionKey(s))}
+                    pinFull={pinnedKeys.length >= MAX_PINNED}
                   />
                 </div>
               ))}

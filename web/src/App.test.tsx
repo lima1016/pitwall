@@ -191,6 +191,102 @@ describe('App with a token', () => {
     expect(terminal.mounts).toBe(0)
   })
 
+  describe('split view', () => {
+    const idle = () => vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(jsonResponse(200, []))))
+    const second = (id: string, over: Partial<Session> = {}) =>
+      session({ id, workspace: `C:/work/${id}`, origin: { kind: 'owned', tag: `tag-${id}` }, ...over })
+    const pin = (name: RegExp | string) => fireEvent.click(screen.getByRole('button', { name }))
+
+    it('replaces the board with a split view once a session is pinned, and unpinning the last one restores it', async () => {
+      idle()
+      await renderWith(owned('claude-session-1'))
+      pin('Add to split view: app-login · claude-s')
+      expect(screen.getByRole('region', { name: 'Split view' })).toBeTruthy()
+      expect(screen.getByTestId('terminal').dataset.tag).toBe('tag-1234')
+      expect(screen.queryByText('Started by pitwall')).toBeNull()
+
+      fireEvent.click(screen.getByRole('button', { name: /Remove from split view/ }))
+      expect(screen.queryByRole('region', { name: 'Split view' })).toBeNull()
+      expect(screen.getByText('Started by pitwall')).toBeTruthy()
+    })
+
+    it('pins several sessions side by side and unpins only one', async () => {
+      idle()
+      await renderWith(owned('claude-session-1'), second('two'), second('three'))
+      pin(/Add to split view: app-login/)
+      fireEvent.click(screen.getByRole('button', { name: /Add to split view: two/ }))
+      fireEvent.click(screen.getByRole('button', { name: /Add to split view: three/ }))
+      expect(screen.getAllByTestId('terminal').map((t) => t.dataset.tag)).toEqual(['tag-1234', 'tag-two', 'tag-three'])
+
+      fireEvent.click(screen.getByRole('button', { name: /Remove from split view: two/ }))
+      expect(screen.getAllByTestId('terminal').map((t) => t.dataset.tag)).toEqual(['tag-1234', 'tag-three'])
+    })
+
+    it('stops accepting pins at four', async () => {
+      idle()
+      await renderWith(...['a', 'b', 'c', 'd', 'e'].map((id) => second(id)))
+      for (const id of ['a', 'b', 'c', 'd']) {
+        const target = screen.queryByRole('button', { name: new RegExp(`Add to split view: ${id}`) })
+        if (target) fireEvent.click(target)
+      }
+      expect(screen.getAllByTestId('terminal')).toHaveLength(4)
+      expect((screen.getByRole('button', { name: /Add to split view: e/ }) as HTMLButtonElement).disabled).toBe(true)
+    })
+
+    it('answers a permission request from inside a pane', async () => {
+      const fetchMock = vi.fn((path: string) =>
+        Promise.resolve(path.endsWith('/permission') ? new Response(null, { status: 204 }) : jsonResponse(200, [])),
+      )
+      vi.stubGlobal('fetch', fetchMock)
+      await renderWith(second('one'), second('two', { ...asking(), id: 'two', origin: { kind: 'owned', tag: 'tag-two' } }))
+      pin(/Add to split view: one/)
+      fireEvent.click(screen.getByRole('button', { name: /Add to split view: .* two/ }))
+      fireEvent.click(screen.getByRole('button', { name: 'Allow' }))
+      await vi.waitFor(() =>
+        expect(fetchMock.mock.calls.some(([p]) => p === '/api/sessions/tag-two/permission')).toBe(true),
+      )
+    })
+
+    it('drops a pin when the session is removed or ends, back to the board when none are left', async () => {
+      idle()
+      const ws = await renderWith(session({ id: 'obs-1', workspace: 'C:/work/obs' }), second('two'))
+      pin(/Add to split view: obs/)
+      fireEvent.click(screen.getByRole('button', { name: /Add to split view: two/ }))
+      expect(screen.getAllByRole('article')).toHaveLength(2)
+
+      act(() => ws.emit({ type: 'session.removed', session_id: 'obs-1' }))
+      expect(screen.getAllByRole('article')).toHaveLength(1)
+
+      act(() => ws.emit({ type: 'session.upserted', session: second('two', { status: 'ended' }) }))
+      expect(screen.queryByRole('region', { name: 'Split view' })).toBeNull()
+    })
+
+    it('keeps an owned pane and its terminal when its id is replaced on the first hook', async () => {
+      idle()
+      const ws = await renderWith(owned('tag-1234'))
+      pin(/Add to split view: app-login/)
+      terminal.mounts = 0
+      act(() => ws.emit({ type: 'session.removed', session_id: 'tag-1234' }))
+      expect(screen.getByRole('region', { name: 'Split view' })).toBeTruthy()
+      act(() => ws.emit({ type: 'session.upserted', session: owned('claude-session-1', { status: 'idle' }) }))
+      expect(screen.getByTestId('terminal').dataset.tag).toBe('tag-1234')
+      expect(screen.getByRole('heading', { name: 'app-login · claude-s' })).toBeTruthy()
+      expect(terminal.mounts).toBe(0)
+    })
+
+    it('ignores the a/d shortcuts while the split view is showing', async () => {
+      const fetchMock = vi.fn((path: string) =>
+        Promise.resolve(path.endsWith('/permission') ? new Response(null, { status: 204 }) : jsonResponse(200, [])),
+      )
+      vi.stubGlobal('fetch', fetchMock)
+      await renderWith(asking({ id: 'first-session' }))
+      fireEvent.keyDown(window, { key: 'j' })
+      pin(/Add to split view: app/)
+      fireEvent.keyDown(window, { key: 'a' })
+      expect(fetchMock.mock.calls.some(([p]) => String(p).endsWith('/permission'))).toBe(false)
+    })
+  })
+
   it('stops an owned session by tag after confirming', async () => {
     const fetchMock = vi.fn((path: string, _init?: RequestInit) =>
       Promise.resolve(path.endsWith('/stop') ? new Response(null, { status: 204 }) : jsonResponse(200, [])),

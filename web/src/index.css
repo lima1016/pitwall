@@ -1052,6 +1052,98 @@ button:disabled {
   gap: 8px;
   max-width: 720px;
 }
+/* ── pin button & split view (DESIGN.md 8장) ── */
+.pin-button {
+  display: inline-flex;
+  align-items: center;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  padding: var(--s-1);
+  border-radius: var(--r-xs);
+}
+.pin-button:hover:not(:disabled) {
+  color: var(--fg);
+  background: var(--fill-hover);
+}
+.pin-button.pinned {
+  color: var(--accent);
+}
+.focus-switch li {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.split {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  height: calc(100vh - var(--topbar-h) - 32px);
+  min-height: 360px;
+}
+.split-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  gap: var(--s-2);
+  grid-template-columns: 1fr;
+  grid-auto-rows: minmax(0, 1fr);
+}
+.split-grid[data-count='2'] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.split-grid[data-count='3'],
+.split-grid[data-count='4'] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+}
+/* 3칸이면 마지막 칸이 아래 줄을 가로로 다 채운다 */
+.split-grid[data-count='3'] .split-pane:last-child {
+  grid-column: 1 / -1;
+}
+.split-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  gap: var(--s-1);
+  padding: var(--s-1);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+.split-pane-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-1);
+  min-width: 0;
+}
+.split-pane-head h3 {
+  margin: 0;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 510;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.split-pane-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+.split-pane-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  overflow: auto;
+}
+.split-pane-body .terminal {
+  min-height: 0;
+}
 .terminal {
   flex: 1;
   min-height: 240px;
