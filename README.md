@@ -3,7 +3,7 @@
 > Your pit wall for Claude Code sessions.
 > A lightweight control tower that sits next to your IDE: see every session across every project, approve and reply from one screen, and keep each project's memory in view.
 
-**Status:** alpha. Windows desktop app is usable. The app UI is currently Korean only.
+**Status:** alpha. Windows desktop app is usable. UI: English / 한국어 (follows your Windows display language, switchable in the top bar).
 
 ---
 
