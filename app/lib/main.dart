@@ -11,6 +11,7 @@ import 'notify/desktop_shell.dart';
 import 'server/supervisor.dart';
 import 'settings/app_settings.dart';
 import 'state/board_controller.dart';
+import 'state/sidebar_tree.dart';
 import 'theme/tokens.dart';
 import 'ui/board_view.dart';
 import 'ui/project_panels.dart';
@@ -22,13 +23,15 @@ void main() {
   final supervisor = ServerSupervisor(settings: settings);
   final controller = BoardController(ensureServer: supervisor.ensure)..start();
   final theme = ThemeController(settings);
-  runApp(PitwallApp(controller: controller, theme: theme, supervisor: supervisor));
+  // 사이드바 트리 펼침 상태는 같은 설정 파일에 저장한다 (DESIGN.md 8.1 "사이드바 트리와 프로젝트 = 터미널").
+  final tree = SidebarTree(settings);
+  runApp(PitwallApp(controller: controller, theme: theme, supervisor: supervisor, tree: tree));
   // Windows 알림·작업 표시줄 깜빡임·창 제목 배지 (DESIGN.md 8.1 "알림 (앱)"). runApp 뒤라 채널을 쓸 수 있다.
   DesktopNotifier(controller: controller, shell: ChannelDesktopShell()).start();
 }
 
 /// 사이드바 [⋯] "메모리/Git 보기"가 부른다 (DESIGN.md 8.1 "M5.5 메모리/Git 패널").
-/// 프로젝트 이름 클릭(거르기)과는 별개다. 그 사이 등록 해제된 프로젝트면 아무것도 하지 않는다.
+/// 프로젝트 이름 클릭(그 프로젝트 터미널 열기)과는 별개다. 그 사이 등록 해제된 프로젝트면 아무것도 하지 않는다.
 void openProjectPanels(BuildContext context, BoardController controller, String projectId) {
   for (final pr in controller.board.projects) {
     if (pr.id == projectId) {
@@ -67,9 +70,12 @@ ThemeData themeFor(Palette p) {
 }
 
 class PitwallApp extends StatelessWidget {
-  const PitwallApp({super.key, required this.controller, required this.theme, this.supervisor});
+  const PitwallApp({super.key, required this.controller, required this.theme, this.supervisor, this.tree});
   final BoardController controller;
   final ThemeController theme;
+
+  /// 사이드바 트리 펼침 상태. 없으면(테스트) 사이드바가 저장하지 않는 자체 상태를 쓴다.
+  final SidebarTree? tree;
 
   /// 없으면(테스트) 서버 자동 실행·종료 확인을 붙이지 않는다.
   final ServerSupervisor? supervisor;
@@ -88,7 +94,11 @@ class PitwallApp extends StatelessWidget {
             return Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Sidebar(controller: controller, onOpenPanels: (id) => openProjectPanels(context, controller, id)),
+                Sidebar(
+                  controller: controller,
+                  tree: tree,
+                  onOpenPanels: (id) => openProjectPanels(context, controller, id),
+                ),
                 Expanded(
                   child: sup == null ? main : LaunchGate(supervisor: sup, onRetry: controller.retry, child: main),
                 ),
