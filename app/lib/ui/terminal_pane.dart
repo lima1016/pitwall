@@ -40,7 +40,7 @@ class _TerminalSink implements Sink<String> {
 }
 
 class TerminalPane extends StatefulWidget {
-  const TerminalPane({super.key, required this.hub, required this.tag, this.readOnly = false});
+  const TerminalPane({super.key, required this.hub, required this.tag, this.readOnly = false, this.autofocus = true});
 
   final PtyHub hub;
 
@@ -49,6 +49,11 @@ class TerminalPane extends StatefulWidget {
 
   /// 끝난 세션이나 연결이 끊긴 동안: 화면만 보여 주고 입력은 보내지 않는다.
   final bool readOnly;
+
+  /// 스스로 포커스를 잡는다 (들어올 때, 다시 연결될 때, false → true로 바뀔 때).
+  /// 분할 화면에서는 활성 칸만 true라 키 입력이 활성 칸 터미널로만 간다 (DESIGN.md 8.1).
+  /// 누르면 이 값과 상관없이 포커스를 잡는다.
+  final bool autofocus;
 
   @override
   State<TerminalPane> createState() => _TerminalPaneState();
@@ -133,6 +138,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       _syncInput();
       _focusSoon();
     }
+    if (!old.autofocus && widget.autofocus) _focusSoon();
   }
 
   @override
@@ -149,9 +155,9 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
 
   /// 입력을 받을 수 있으면 다음 프레임에 포커스를 잡는다 (크게 보기 진입, 다시 연결).
   void _focusSoon() {
-    if (widget.readOnly) return;
+    if (widget.readOnly || !widget.autofocus) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && !widget.readOnly) _takeFocus();
+      if (mounted && !widget.readOnly && widget.autofocus) _takeFocus();
     });
   }
 

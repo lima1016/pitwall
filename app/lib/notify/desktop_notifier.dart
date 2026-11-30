@@ -42,8 +42,11 @@ class DesktopNotifier {
     final entered = _tracker.track(sessions);
     if (entered.isEmpty) return;
     // 화면 상태는 지금 값을 잡아 둔다 (창이 앞에 있는지는 비동기로 묻는다).
+    final focusKey = controller.focused?.key;
+    final layout = controller.split;
     final screen = (
-      focusKey: controller.focused?.key,
+      focusKey: focusKey,
+      paneKeys: focusKey == null || layout == null ? const <String>{} : {...layout.paneIds.map(layout.keyOf).nonNulls},
       filter: controller.filter,
       dashboard: controller.view == AppView.dashboard,
     );
@@ -52,7 +55,7 @@ class DesktopNotifier {
 
   Future<void> _deliver(
     List<NotifyEntry> entered,
-    ({String? focusKey, BoardFilter filter, bool dashboard}) screen,
+    ({String? focusKey, Set<String> paneKeys, BoardFilter filter, bool dashboard}) screen,
   ) async {
     NotifyPrefs prefs;
     try {
@@ -69,6 +72,7 @@ class DesktopNotifier {
       ScreenView(
         foreground: foreground,
         focusKey: screen.focusKey,
+        paneKeys: screen.paneKeys,
         filter: screen.filter,
         dashboard: screen.dashboard,
       ),

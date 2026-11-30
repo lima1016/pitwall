@@ -10,8 +10,10 @@ import '../state/board_state.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
 import 'dashboard.dart';
+import 'focus_screen.dart';
 import 'permission_actions.dart';
 import 'session_card.dart';
+import 'stop_confirm.dart';
 import 'terminal_pane.dart';
 import 'theme_switcher.dart';
 
@@ -37,7 +39,7 @@ class MainArea extends StatelessWidget {
       body = Dashboard(key: const ValueKey('dashboard'), controller: controller);
     } else if (focused != null) {
       leading = _FocusHeader(controller: controller, session: focused);
-      body = FocusView(controller: controller, session: focused);
+      body = FocusScreen(controller: controller, session: focused);
     } else {
       leading = _BoardHeader(controller: controller);
       body = BoardGrid(controller: controller);
@@ -220,30 +222,7 @@ class _FocusHeader extends StatelessWidget {
   final BoardController controller;
   final Session session;
 
-  Future<void> _confirmStop(BuildContext context) async {
-    final p = context.pal;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: p.surface,
-        surfaceTintColor: const Color(0x00000000),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(R.lg),
-          side: BorderSide(color: p.line),
-        ),
-        title: Text(Ko.sessionStop, style: F.text(size: 15, weight: 590, color: p.fg)),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: Text(Ko.stopConfirm(session.name), style: F.text(size: 13, color: p.fg2, height: 1.5)),
-        ),
-        actions: [
-          PwButton(label: Ko.permCancel, kind: ButtonKind.secondary, onPressed: () => Navigator.of(ctx).pop(false)),
-          PwButton(label: Ko.stopConfirmButton, kind: ButtonKind.danger, onPressed: () => Navigator.of(ctx).pop(true)),
-        ],
-      ),
-    );
-    if (ok == true) await controller.stopSession(session);
-  }
+  Future<void> _confirmStop(BuildContext context) => confirmStopSession(context, controller, session);
 
   @override
   Widget build(BuildContext context) {
@@ -286,9 +265,21 @@ class _FocusHeader extends StatelessWidget {
 
 /// 크게 보기 (DESIGN.md 8.1 "M5.2 크게 보기").
 class FocusView extends StatelessWidget {
-  const FocusView({super.key, required this.controller, required this.session});
+  const FocusView({
+    super.key,
+    required this.controller,
+    required this.session,
+    this.autofocus = true,
+    this.compact = false,
+  });
   final BoardController controller;
   final Session session;
+
+  /// 터미널이 스스로 포커스를 잡는다. 분할 화면에서는 활성 칸만 true.
+  final bool autofocus;
+
+  /// 분할 칸 안: 여백을 줄이고 터미널 키 안내를 뺀다.
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -328,7 +319,7 @@ class FocusView extends StatelessWidget {
     final owned = s.origin;
     if (owned is OwnedOrigin) {
       return Padding(
-        padding: const EdgeInsets.all(S.s3),
+        padding: EdgeInsets.all(compact ? S.s2 : S.s3),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -340,19 +331,23 @@ class FocusView extends StatelessWidget {
                 clipBehavior: Clip.antiAlias,
                 decoration: BoxDecoration(
                   color: p.terminal.background,
-                  borderRadius: BorderRadius.circular(R.md),
-                  border: Border.all(color: p.line),
+                  borderRadius: BorderRadius.circular(compact ? R.sm : R.md),
+                  // 분할 칸은 칸 테두리가 있으니 안쪽 테두리를 겹쳐 그리지 않는다.
+                  border: compact ? null : Border.all(color: p.line),
                 ),
                 child: TerminalPane(
                   key: ValueKey('terminal-${owned.tag}'),
                   hub: controller.pty,
                   tag: owned.tag,
                   readOnly: finished || !connected,
+                  autofocus: autofocus,
                 ),
               ),
             ),
-            const SizedBox(height: S.s1 + 2),
-            Text(Ko.terminalKeysHint, style: F.text(size: 11, color: p.faint)),
+            if (!compact) ...[
+              const SizedBox(height: S.s1 + 2),
+              Text(Ko.terminalKeysHint, style: F.text(size: 11, color: p.faint)),
+            ],
           ],
         ),
       );
@@ -373,7 +368,7 @@ class FocusView extends StatelessWidget {
 
     // observed: 터미널은 IDE에 있다. 웹과 같은 안내와 지금 상태.
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(S.s4),
+      padding: EdgeInsets.all(compact ? S.s3 : S.s4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

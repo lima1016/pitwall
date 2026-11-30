@@ -54,6 +54,18 @@ abstract final class Ko {
   static const answerInTerminal = '세션을 열어 터미널에서 답하세요.';
   static const terminalKeysHint = '복사 Ctrl+Shift+C · 붙여넣기 Ctrl+V · Ctrl+C는 claude로 보냅니다';
 
+  // 크게 보기 이동과 제자리 분할 (DESIGN.md 8.1)
+  static const focusTabs = '같은 프로젝트 세션';
+  static const focusTabHint = 'Alt+← / Alt+→ 이전·다음 세션 · j / k 대기 세션';
+  static const splitRight = '오른쪽으로 나누기';
+  static const splitDown = '아래로 나누기';
+  static const splitMax = '분할은 최대 4칸입니다. 칸을 닫은 뒤 나누세요.';
+  static const paneClose = '칸 닫기';
+  static const panePickTitle = '세션 고르기';
+  static const panePickHint = '이 칸에 열 같은 프로젝트 세션을 고르세요.';
+  static const panePickEmpty = '이 프로젝트에는 고를 세션이 없습니다.';
+  static const paneAlreadyOpen = '열려 있음';
+
   // 권한 응답 (웹 permission.*)
   static const permAllow = '허용';
   static const permDeny = '거부';

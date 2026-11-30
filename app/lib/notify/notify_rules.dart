@@ -67,12 +67,21 @@ class NotifyTracker {
 
 /// 지금 화면. 창이 앞에 있고 그 세션이 보이면 알리지 않는다.
 class ScreenView {
-  const ScreenView({required this.foreground, this.focusKey, this.filter = const AllFilter(), this.dashboard = false});
+  const ScreenView({
+    required this.foreground,
+    this.focusKey,
+    this.paneKeys = const {},
+    this.filter = const AllFilter(),
+    this.dashboard = false,
+  });
 
   final bool foreground;
 
   /// 크게 보기 중인 세션 key. null이면 보드.
   final String? focusKey;
+
+  /// 크게 보기 분할 칸에 열린 세션 key (`BoardController.split`). 활성 칸이 아니어도 화면에 보인다.
+  final Set<String> paneKeys;
 
   /// 보드에서 거른 범위.
   final BoardFilter filter;
@@ -84,7 +93,7 @@ class ScreenView {
   bool shows(Session s) {
     if (!foreground || dashboard) return false;
     final focus = focusKey;
-    return focus != null ? focus == s.key : filter.matches(s);
+    return focus != null ? focus == s.key || paneKeys.contains(s.key) : filter.matches(s);
   }
 }
 

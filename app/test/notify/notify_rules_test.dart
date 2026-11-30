@@ -133,6 +133,14 @@ void main() {
     test('대시보드: 세션 카드도 크게 보기도 안 보인다 (크게 보던 세션이 남아 있어도)', () {
       expect(const ScreenView(foreground: true, dashboard: true).shows(a), isFalse);
       expect(const ScreenView(foreground: true, dashboard: true, focusKey: 'a').shows(a), isFalse);
+      expect(const ScreenView(foreground: true, dashboard: true, focusKey: 'a', paneKeys: {'b'}).shows(b), isFalse);
+    });
+
+    test('분할 중: 칸에 열린 세션은 활성 칸이 아니어도 보인다', () {
+      const v = ScreenView(foreground: true, focusKey: 'a', paneKeys: {'a', 'b'});
+      expect(v.shows(a), isTrue);
+      expect(v.shows(b), isTrue);
+      expect(v.shows(s('c')), isFalse);
     });
   });
 

@@ -242,7 +242,7 @@ void main() {
       c.board.apply(SessionUpserted(session('claude-12345', tag: 'tag-1', status: Status.idle)));
       c.debugSet();
       await tester.pump();
-      expect(find.text('app · claude-1'), findsOneWidget);
+      expect(find.text('app · claude-1'), findsNWidgets(2), reason: '머리줄과 같은 프로젝트 탭');
 
       await tester.tap(find.text(Ko.detailBack));
       await tester.pump();

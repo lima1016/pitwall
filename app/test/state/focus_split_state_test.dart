@@ -1,0 +1,124 @@
+// 크게 보기·분할 배치가 화면 이동 상태(view·focusKey)와 한 곳(BoardController)에 있는지 (DESIGN.md 8.1 "분할 화면" 구현 세부, 13장).
+
+import 'package:flutter/painting.dart' show Axis;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pitwall_app/api/runtime.dart';
+import 'package:pitwall_app/api/types.dart';
+import 'package:pitwall_app/state/board_controller.dart';
+import 'package:pitwall_app/state/board_state.dart';
+
+Session s(String id, {String? project = 'p1'}) => Session(
+  id: id,
+  projectId: project,
+  workspace: r'C:\git\app',
+  branch: null,
+  origin: const ObservedOrigin(),
+  status: Status.working,
+  currentActivity: null,
+  lastPrompt: null,
+  pending: null,
+  stale: false,
+  startedAt: null,
+  updatedAt: null,
+);
+
+const projects = [
+  ProjectSummary(id: 'p1', name: 'app', path: r'C:\git\app', sessionCount: 0, waitingCount: 0),
+];
+
+BoardController controller(List<Session> sessions) {
+  final c = BoardController(loadRuntime: () => const RuntimeMissing());
+  addTearDown(c.dispose);
+  c.board.replace(projects, sessions);
+  return c;
+}
+
+/// a를 열고 오른쪽으로 나눠 새 칸에 b를 넣는다. 칸 id를 돌려준다.
+(int, int) splitAB(BoardController c) {
+  final a = c.board.byKey('a')!, b = c.board.byKey('b')!;
+  c.openSession(a);
+  final layout = c.split!;
+  final first = layout.activeId;
+  final second = layout.split(Axis.horizontal)!;
+  c.openInPane(second, b);
+  return (first, second);
+}
+
+void main() {
+  test('크게 보기를 열면 한 칸 배치가 생기고, 닫으면 버린다', () {
+    final c = controller([s('a')]);
+    expect(c.split, isNull);
+    c.openSession(c.board.byKey('a')!);
+    expect(c.split!.paneIds.length, 1);
+    expect(c.split!.keyOf(c.split!.activeId), 'a');
+    c.closeSession();
+    expect(c.split, isNull);
+    expect(c.focusKey, isNull);
+  });
+
+  test('대시보드로 가도 분할은 남고, 돌아오면(view=board) 그대로', () {
+    final c = controller([s('a'), s('b')]);
+    final (_, second) = splitAB(c);
+    final layout = c.split;
+    c.setView(AppView.dashboard);
+    expect(c.split, same(layout));
+    c.setView(AppView.board);
+    expect(c.split, same(layout));
+    expect(c.split!.activeId, second);
+    expect(c.focused?.key, 'b');
+  });
+
+  test('분할 중 openSession(알림·카드·사이드바): 칸에 있으면 그 칸 활성, 없으면 활성 칸을 바꾼다. 분할은 유지', () {
+    final c = controller([s('a'), s('b'), s('c')]);
+    final (first, second) = splitAB(c);
+    c.setView(AppView.dashboard);
+
+    c.openSession(c.board.byKey('a')!);
+    expect(c.view, AppView.board);
+    expect(c.split!.activeId, first);
+    expect(c.focused?.key, 'a');
+
+    c.openSession(c.board.byKey('c')!);
+    expect(c.split!.paneIds.map(c.split!.keyOf), ['c', 'b'], reason: '활성 칸(a)이 c로 바뀐다');
+    expect(c.split!.paneIds, [first, second], reason: '칸 수는 늘지 않는다');
+    expect(c.focused?.key, 'c');
+  });
+
+  test('사이드바 범위 고르기는 크게 보기와 함께 분할을 버린다', () {
+    final c = controller([s('a'), s('b')]);
+    splitAB(c);
+    c.setFilter(const AllFilter());
+    expect(c.split, isNull);
+    c.openSession(c.board.byKey('a')!);
+    expect(c.split!.paneIds.length, 1, reason: '다시 열면 한 칸부터');
+  });
+
+  test('closePane: 활성 칸을 닫으면 남은 칸 세션이 지금 세션, 세션 칸이 없으면 보드로', () {
+    final c = controller([s('a'), s('b')]);
+    final (first, second) = splitAB(c);
+    c.closePane(second);
+    expect(c.split!.isSplit, isFalse);
+    expect(c.split!.activeId, first);
+    expect(c.focused?.key, 'a');
+
+    // 고르기 칸만 남으면 보드로 간다.
+    final picker = c.split!.split(Axis.horizontal)!;
+    c.closePane(first);
+    expect(c.split, isNull);
+    expect(c.focused, isNull);
+    expect(picker, isNot(first));
+  });
+
+  test('openInPane: 그 칸에 넣고 활성으로. 칸이 없어졌으면 openSession 규칙', () {
+    final c = controller([s('a'), s('b'), s('c')]);
+    c.openSession(c.board.byKey('a')!);
+    final picker = c.split!.split(Axis.vertical)!;
+    c.openInPane(picker, c.board.byKey('c')!);
+    expect(c.split!.keyOf(picker), 'c');
+    expect(c.split!.activeId, picker);
+    expect(c.focused?.key, 'c');
+
+    c.openInPane(999, c.board.byKey('b')!);
+    expect(c.split!.keyOf(picker), 'b', reason: '없는 칸이면 활성 칸을 바꾼다');
+  });
+}

@@ -1,0 +1,35 @@
+// [세션 중지] 확인창. 크게 보기 머리줄과 분할 칸 머리줄이 같이 쓴다 (DESIGN.md 8장 "중지하면 카드도 사라진다").
+// [중지]를 눌렀을 때만 stop을 보낸다. 사용자 확인 없이 세션을 죽이는 경로는 없다.
+
+import 'package:material_ui/material_ui.dart';
+
+import '../api/types.dart';
+import '../i18n/ko.dart';
+import '../state/board_controller.dart';
+import '../theme/tokens.dart';
+import 'common.dart';
+
+Future<void> confirmStopSession(BuildContext context, BoardController controller, Session session) async {
+  final p = context.pal;
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: p.surface,
+      surfaceTintColor: const Color(0x00000000),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(R.lg),
+        side: BorderSide(color: p.line),
+      ),
+      title: Text(Ko.sessionStop, style: F.text(size: 15, weight: 590, color: p.fg)),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Text(Ko.stopConfirm(session.name), style: F.text(size: 13, color: p.fg2, height: 1.5)),
+      ),
+      actions: [
+        PwButton(label: Ko.permCancel, kind: ButtonKind.secondary, onPressed: () => Navigator.of(ctx).pop(false)),
+        PwButton(label: Ko.stopConfirmButton, kind: ButtonKind.danger, onPressed: () => Navigator.of(ctx).pop(true)),
+      ],
+    ),
+  );
+  if (ok == true) await controller.stopSession(session);
+}

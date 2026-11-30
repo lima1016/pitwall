@@ -21,6 +21,7 @@ import '../api/usage.dart';
 import '../i18n/ko.dart';
 import 'board_state.dart';
 import 'memory_revisions.dart';
+import 'split_layout.dart';
 
 enum ConnectionStatus { connecting, open, reconnecting, serverDown }
 
@@ -99,11 +100,68 @@ class BoardController extends ChangeNotifier {
   void setFilter(BoardFilter f) {
     _filter = f;
     _focusKey = null;
+    _split = null;
     _view = AppView.board;
     _notify();
   }
 
+  /// 크게 보기의 칸 배치 (DESIGN.md 8.1 "분할 화면" 구현 세부). 크게 보기 중에만 있다.
+  /// 화면 이동 상태(`view`·`focusKey`)와 같은 곳에 두어 대시보드를 오가도 남는다.
+  SplitLayout? _split;
+  SplitLayout? get split => _focusKey == null ? null : _split;
+
+  /// 크게 보기의 지금 세션 key. 활성 칸이 고르기 칸이면 마지막으로 활성이던 세션이다.
+  String? get focusKey => _focusKey;
+
+  /// 세션 크게 보기를 연다 (카드, 사이드바, 알림 클릭, 새 세션, 탭, 단축키).
+  /// 분할 중이면 탭과 같은 규칙: 그 세션이 이미 칸에 있으면 그 칸을 활성, 없으면 활성 칸을 그 세션으로.
   void openSession(Session s) {
+    final layout = _split;
+    if (layout == null || focused == null) {
+      _split = SplitLayout(s.key, projectId: s.projectId);
+    } else {
+      layout.show(s.key);
+    }
+    _focus(s);
+  }
+
+  /// 분할 칸에 세션을 넣고 그 칸을 활성으로 (고르기 칸에서 고름, 그 칸에서 만든 새 세션).
+  /// 그 칸이 이미 닫혔으면 [openSession]과 같다.
+  void openInPane(int paneId, Session s) {
+    final layout = split;
+    if (layout == null || !layout.paneIds.contains(paneId)) return openSession(s);
+    layout
+      ..assign(paneId, s.key)
+      ..activate(paneId);
+    _focus(s);
+  }
+
+  /// 분할 칸을 닫는다(세션은 그대로). 활성 칸 세션이 빠지면 활성 칸, 아니면 다른 칸의 세션이 지금 세션이 되고,
+  /// 세션이 있는 칸이 없으면 보드로 돌아간다. 한 칸뿐이면 크게 보기를 닫는다.
+  /// [sessionOf]는 화면이 owned 세션의 id 교체 틈에 마지막 모습을 이어 줄 때 넘긴다.
+  void closePane(int paneId, {Session? Function(String key)? sessionOf}) {
+    final layout = split;
+    if (layout == null || !layout.paneIds.contains(paneId)) return;
+    if (!layout.isSplit) return closeSession();
+    layout.close(paneId);
+    final find = sessionOf ?? board.byKey;
+    final current = _focusKey;
+    if (current != null && layout.paneOf(current) != null && find(current) != null) {
+      // 지금 세션 칸은 남았다. 활성 칸이 고르기여도 지금 세션은 그대로다.
+      return _notify();
+    }
+    for (final id in [layout.activeId, ...layout.paneIds]) {
+      final key = layout.keyOf(id);
+      final s = key == null ? null : find(key);
+      if (s != null) {
+        layout.activate(id);
+        return _focus(s);
+      }
+    }
+    closeSession();
+  }
+
+  void _focus(Session s) {
     _focusKey = s.key;
     _lastFocused = s;
     _view = AppView.board;
@@ -128,9 +186,11 @@ class BoardController extends ChangeNotifier {
     return api.usage(projectId);
   }
 
+  /// 크게 보기를 닫고 보드로 ([← 전체 보기]). 분할 배치도 버린다.
   void closeSession() {
     _focusKey = null;
     _lastFocused = null;
+    _split = null;
     _notify();
   }
 
@@ -378,7 +438,13 @@ class BoardController extends ChangeNotifier {
     _notify();
     try {
       await api.dismissSession(key);
-      if (_focusKey == key) closeSession();
+      // 분할 중이면 그 칸만 닫고 남은 칸으로 이어 간다. 한 칸이면 보드로.
+      final pane = split?.paneOf(key);
+      if (pane != null) {
+        closePane(pane);
+      } else if (_focusKey == key) {
+        closeSession();
+      }
     } on Object catch (e) {
       actionError = Ko.dismissFailed(_failure(e));
     } finally {

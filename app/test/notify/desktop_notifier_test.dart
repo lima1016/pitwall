@@ -1,6 +1,7 @@
 // 보드 변화 → 창 제목, 알림, 깜빡임, 알림 클릭 → 크게 보기 (DESIGN.md 8.1 "알림 (앱)").
 // 가짜 창(FakeShell)과 네트워크 없는 컨트롤러로 본다.
 
+import 'package:flutter/painting.dart' show Axis;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/api/runtime.dart';
 import 'package:pitwall_app/api/types.dart';
@@ -160,6 +161,19 @@ void main() {
 
     await upsert(s('mine1111', status: Status.needsInput));
     expect(shell.toasts, hasLength(1), reason: '보고 있는 세션은 알리지 않는다');
+  });
+
+  test('분할 중 다른 칸에 열린 세션은 보이므로 알리지 않는다. 칸에 없는 세션은 알린다', () async {
+    shell.foreground = true;
+    c.board.replace(projects, [s('mine1111'), s('side2222'), s('aaaa1111')]);
+    c.openSession(c.board.byKey('mine1111')!);
+    c.openInPane(c.split!.split(Axis.horizontal)!, c.board.byKey('side2222')!);
+    c.openSession(c.board.byKey('mine1111')!); // 활성은 다시 mine 칸
+    notifier.start();
+    await upsert(s('side2222', status: Status.needsInput));
+    expect(shell.toasts, isEmpty, reason: '활성이 아닌 칸이라도 화면에 보인다');
+    await upsert(s('aaaa1111', status: Status.needsInput));
+    expect(shell.toasts.single.key, 'aaaa1111');
   });
 
   test('다른 프로젝트로 걸러 보고 있으면 알린다', () async {
