@@ -17,7 +17,8 @@ ModelUsage m(String model, {double cost = 0, int i = 0, int o = 0, int t = 0, in
   costUsd: cost,
 );
 
-ProjectSummary pr(String id) => ProjectSummary(id: id, name: id.toUpperCase(), path: '', sessionCount: 0, waitingCount: 0);
+ProjectSummary pr(String id) =>
+    ProjectSummary(id: id, name: id.toUpperCase(), path: '', sessionCount: 0, waitingCount: 0);
 
 ProjectUsage u(List<ModelUsage> models, {double cost = 0}) =>
     ProjectUsage(totalCostUsd: cost, byModel: models, sessions: const []);
