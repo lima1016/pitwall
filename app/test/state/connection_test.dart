@@ -254,6 +254,28 @@ void main() {
     expect(c.lastError ?? '', isNot(contains('wrong-token-zzz')));
   });
 
+  test('ensureServer: 서버가 준비된 뒤에 연결하고, 실패하면 serverDown. [다시 시도]마다 다시 부른다', () async {
+    var calls = 0;
+    var ready = false;
+    final c = controller = BoardController(
+      loadRuntime: () => readRuntimeFile(rtFile),
+      backoff: (_) => const Duration(milliseconds: 20),
+      ensureServer: () async {
+        calls++;
+        if (ready) writeRuntime(server.port);
+        return ready;
+      },
+    )..start();
+    await until(() => c.status == ConnectionStatus.serverDown);
+    expect(calls, 1);
+    expect(server.wsHeaders, isEmpty, reason: '준비되지 않으면 연결하지 않는다');
+
+    ready = true;
+    c.retry();
+    await until(() => c.status == ConnectionStatus.open);
+    expect(calls, 2);
+  });
+
   test('dispose하면 다시 연결하지 않는다', () async {
     writeRuntime(server.port);
     final c = make()..start();

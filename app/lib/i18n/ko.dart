@@ -49,6 +49,24 @@ abstract final class Ko {
 
   static String waitingCount(int n) => '대기 $n';
 
+  // 서버 자동 실행·종료 (DESIGN.md 9장 M5.1+)
+  static const serverChecking = '서버 확인 중…';
+  static const serverStarting = '서버 시작 중…';
+  static const exeNotFoundTitle = '서버 실행 파일을 찾을 수 없습니다';
+  static const exeNotFoundHint =
+      'pitwall.exe를 앱과 같은 폴더에 두거나, %APPDATA%\\pitwall\\app_settings.json에 '
+      '"server_exe": "<pitwall.exe 절대 경로>"를 넣거나, PATH에 추가하세요.';
+  static const exeSearched = '찾아본 곳';
+  static const startFailedTitle = '서버를 시작하지 못했습니다';
+  static const startFailedTimeout = '15초 안에 서버가 준비되지 않았습니다.';
+  static const startFailedExited = '서버가 시작하자마자 종료되었습니다. 터미널에서 pitwall serve를 실행해 오류를 확인하세요.';
+  static const startFailedSpawn = '서버 실행 파일을 실행할 수 없습니다.';
+  static String exitTitle(int n) => '세션 $n개가 실행 중입니다';
+  static const exitBody = '앱이 띄운 서버에서 세션이 돌아가고 있습니다. 서버를 백그라운드에 두면 세션은 계속 실행되고, 앱을 다시 켜면 이어서 볼 수 있습니다.';
+  static const exitKeep = '서버를 백그라운드에 두고 닫기';
+  static const exitStopAll = '세션까지 모두 종료';
+  static const exitCancel = '취소';
+
   static String status(Status s) => switch (s) {
     Status.starting => '시작',
     Status.working => '작업 중',

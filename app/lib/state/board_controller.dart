@@ -27,9 +27,13 @@ Duration defaultBackoff(int attempt) =>
     Duration(milliseconds: math.min(10000, 500 * math.pow(2, math.min(attempt, 10)).toInt()));
 
 class BoardController extends ChangeNotifier {
-  BoardController({RuntimeLoader? loadRuntime, Duration Function(int attempt)? backoff})
+  BoardController({RuntimeLoader? loadRuntime, Duration Function(int attempt)? backoff, this.ensureServer})
     : _loadRuntime = loadRuntime ?? readRuntime,
       _backoff = backoff ?? defaultBackoff;
+
+  /// 연결 전에 서버를 준비한다(없으면 띄운다, DESIGN.md 9장 M5.1+). 준비되면 true.
+  /// [start]와 [retry]마다 부른다. 없으면 바로 연결한다.
+  final Future<bool> Function()? ensureServer;
 
   final RuntimeLoader _loadRuntime;
   final Duration Function(int) _backoff;
@@ -104,7 +108,26 @@ class BoardController extends ChangeNotifier {
   void start() {
     _everOpen = false;
     _attempt = 0;
-    unawaited(_connect());
+    final ensure = ensureServer;
+    if (ensure == null) {
+      unawaited(_connect());
+      return;
+    }
+    _timer?.cancel();
+    _teardown();
+    final gen = ++_generation;
+    _setStatus(ConnectionStatus.connecting);
+    unawaited(
+      ensure().then((ok) {
+        if (gen != _generation || _disposed) return;
+        if (ok) {
+          unawaited(_connect());
+        } else {
+          _downReason = DownReason.noRuntime;
+          _setStatus(ConnectionStatus.serverDown);
+        }
+      }, onError: (Object _) {}),
+    );
   }
 
   /// [다시 시도] 버튼.
