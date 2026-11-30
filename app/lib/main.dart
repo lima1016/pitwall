@@ -4,6 +4,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'i18n/ko.dart';
+import 'notify/desktop_notifier.dart';
+import 'notify/desktop_shell.dart';
 import 'server/supervisor.dart';
 import 'settings/app_settings.dart';
 import 'state/board_controller.dart';
@@ -18,6 +20,8 @@ void main() {
   final controller = BoardController(ensureServer: supervisor.ensure)..start();
   final theme = ThemeController(settings);
   runApp(PitwallApp(controller: controller, theme: theme, supervisor: supervisor));
+  // Windows 알림·작업 표시줄 깜빡임·창 제목 배지 (DESIGN.md 8.1 "알림 (앱)"). runApp 뒤라 채널을 쓸 수 있다.
+  DesktopNotifier(controller: controller, shell: ChannelDesktopShell()).start();
 }
 
 /// 팔레트 하나로 Material 테마를 만든다. 위젯은 `context.pal`로 같은 값을 읽는다.
