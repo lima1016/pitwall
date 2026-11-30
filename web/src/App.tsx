@@ -24,6 +24,7 @@ import {
   isWaiting,
   MAX_PINNED,
   prunePinned,
+  sameProject,
   sessionKey,
   sessionName,
 } from './session.ts'
@@ -304,6 +305,14 @@ export default function App() {
   // 분할 보기에서는 끈다: 대상 세션이 화면에 없을 수 있어 실수로 답하는 일을 막는다 (DESIGN.md 8장).
   useShortcuts(!creating && view === 'board' && !splitActive, (shortcut) => {
     const inFocus = focusKey !== null
+    if (shortcut === 'tabNext' || shortcut === 'tabPrev') {
+      // 크게 보기에서만. 보드에서는 브라우저의 앞으로/뒤로 가기를 그대로 둔다.
+      if (!inFocus || !focused) return false
+      const keys = sameProject(list, focused).map(sessionKey)
+      const key = nextKey(keys, focusKey, shortcut === 'tabNext' ? 1 : -1)
+      if (key !== null) setFocusKey(key)
+      return
+    }
     if (shortcut === 'next' || shortcut === 'prev') {
       const keys = (inFocus ? list : visible).filter(isWaiting).map(sessionKey)
       const key = nextKey(keys, inFocus ? focusKey : selectedKey, shortcut === 'next' ? 1 : -1)

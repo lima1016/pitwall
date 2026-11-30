@@ -64,6 +64,25 @@ describe('shortcutFor', () => {
     expect(shortcutFor(e)).toBeNull()
   })
 
+  it('maps Alt+Right / Alt+Left to tab moves, and nothing else with Alt', () => {
+    expect(shortcutFor(key('ArrowRight', { altKey: true }))).toBe('tabNext')
+    expect(shortcutFor(key('ArrowLeft', { altKey: true }))).toBe('tabPrev')
+    expect(shortcutFor(key('ArrowRight'))).toBeNull()
+    expect(shortcutFor(key('ArrowRight', { altKey: true, ctrlKey: true }))).toBeNull()
+    expect(shortcutFor(key('ArrowRight', { altKey: true, shiftKey: true }))).toBeNull()
+    expect(shortcutFor(key('ArrowRight', { altKey: true, metaKey: true }))).toBeNull()
+    expect(shortcutFor(key('ArrowRight', { altKey: true, isComposing: true }))).toBeNull()
+    expect(shortcutFor(key('ArrowUp', { altKey: true }))).toBeNull()
+  })
+
+  it('ignores Alt+arrows typed into the terminal and text fields', () => {
+    for (const tag of ['input', 'textarea']) {
+      const e = key('ArrowRight', { altKey: true })
+      Object.defineProperty(e, 'target', { value: document.createElement(tag) })
+      expect(shortcutFor(e), tag).toBeNull()
+    }
+  })
+
   it('still works when a button has focus', () => {
     const e = key('a')
     Object.defineProperty(e, 'target', { value: document.createElement('button') })

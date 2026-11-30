@@ -1,7 +1,7 @@
 import type { ConnectionState } from '../api/socket.ts'
 import type { Decision, Session } from '../api/types.ts'
 import { useT } from '../i18n/index.ts'
-import { answerableRequestId, canStop, isFinished, MAX_PINNED, sessionKey, sessionName } from '../session.ts'
+import { answerableRequestId, canStop, isFinished, MAX_PINNED, sameProject, sessionKey, sessionName } from '../session.ts'
 import { Icon } from './Icon.tsx'
 import { PermissionBlock } from './PermissionBlock.tsx'
 import { PinButton } from './PinButton.tsx'
@@ -59,8 +59,11 @@ export function FocusView({
           <Icon name="arrow-left" size={14} />
           {t('focus.back')}
         </button>
+        <span className="focus-project" title={t('focus.projectLabel')}>
+          {projectName ?? t('projects.unclassified')}
+        </span>
         <ul>
-          {sessions.map((x) => {
+          {sameProject(sessions, s).map((x) => {
             const k = sessionKey(x)
             const current = k === key
             return (
@@ -69,6 +72,7 @@ export function FocusView({
                   type="button"
                   className={`focus-tab${current ? ' active' : ''}`}
                   aria-current={current ? 'page' : undefined}
+                  title={t('focus.tabHint')}
                   onClick={() => onSelect(k)}
                 >
                   <StatusBadge status={x.status} />

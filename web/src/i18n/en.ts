@@ -74,6 +74,8 @@ export const en = {
   'error.dismiss': 'Dismiss',
   'focus.back': 'All sessions',
   'focus.switch': 'Other sessions',
+  'focus.projectLabel': 'Sessions of this project',
+  'focus.tabHint': 'Alt+→ / Alt+←: next / previous session in this project',
   'focus.terminal': 'Terminal of {name}',
   'focus.observed':
     'This session was started outside pitwall, so its terminal is not available here.',

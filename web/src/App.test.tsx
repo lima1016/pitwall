@@ -791,6 +791,35 @@ describe('App with a token', () => {
       expect(permissionPosts(fetchMock)[0][0]).toBe('/api/sessions/second-session/permission')
     })
 
+    it('moves between sessions of the same project with Alt+arrows in the large view', async () => {
+      setupFetch()
+      const inProject = (id: string, project_id: string | null, at: string) =>
+        session({ id, project_id, workspace: `C:/work/${id}`, updated_at: at })
+      await renderWith(
+        inProject('one-aaaaaaa', 'p1', '2026-11-10T00:00:03Z'),
+        inProject('other-bbbbb', 'p2', '2026-11-10T00:00:02Z'),
+        inProject('two-ccccccc', 'p1', '2026-11-10T00:00:01Z'),
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'one-aaaaaaa · one-aaaa' }))
+      const heading = () => document.querySelector('.focus-head h2')?.textContent
+      expect(heading()).toBe('one-aaaaaaa · one-aaaa')
+      fireEvent.keyDown(window, { key: 'ArrowRight', altKey: true })
+      expect(heading()).toBe('two-ccccccc · two-cccc')
+      fireEvent.keyDown(window, { key: 'ArrowRight', altKey: true })
+      expect(heading()).toBe('one-aaaaaaa · one-aaaa')
+      fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true })
+      expect(heading()).toBe('two-ccccccc · two-cccc')
+    })
+
+    it('ignores Alt+arrows on the board and while typing', async () => {
+      setupFetch()
+      await renderWith(session({ id: 'one-aaaaaaa' }), session({ id: 'two-bbbbbbb' }))
+      const prevented = !fireEvent.keyDown(window, { key: 'ArrowRight', altKey: true })
+      // 보드에서는 브라우저의 앞으로 가기를 막지 않는다
+      expect(prevented).toBe(false)
+      expect(screen.queryByRole('heading', { level: 2, name: /one-aaaa/ })).toBeNull()
+    })
+
     it('explains the keys', async () => {
       setupFetch()
       await renderWith()

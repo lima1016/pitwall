@@ -50,6 +50,44 @@ function setup(s: Session, others: Session[] = [], connection: 'open' | 'closed'
   return props
 }
 
+describe('FocusView tabs', () => {
+  const tabNames = () => screen.getAllByRole('button', { name: /· / }).map((b) => b.textContent)
+
+  it('lists only sessions of the same project, with the project name as a label', () => {
+    setup(
+      session({ id: 'aaaaaaaa1', project_id: 'p1' }),
+      [
+        session({ id: 'bbbbbbbb2', project_id: 'p1' }),
+        session({ id: 'cccccccc3', project_id: 'p2' }),
+        session({ id: 'dddddddd4', project_id: null }),
+      ],
+    )
+    const nav = screen.getByRole('navigation', { name: 'Other sessions' })
+    expect(nav.textContent).toContain('aaaaaaaa')
+    expect(nav.textContent).toContain('bbbbbbbb')
+    expect(nav.textContent).not.toContain('cccccccc')
+    expect(nav.textContent).not.toContain('dddddddd')
+    expect(nav.querySelector('.focus-project')?.textContent).toBe('app')
+    expect(tabNames()).toHaveLength(2)
+  })
+
+  it('groups unclassified sessions with each other and labels them', () => {
+    setup(session({ id: 'aaaaaaaa1', project_id: null }), [
+      session({ id: 'bbbbbbbb2', project_id: null }),
+      session({ id: 'cccccccc3', project_id: 'p1' }),
+    ])
+    const nav = screen.getByRole('navigation', { name: 'Other sessions' })
+    expect(nav.textContent).toContain('bbbbbbbb')
+    expect(nav.textContent).not.toContain('cccccccc')
+  })
+
+  it('puts the shortcut hint in each tab title', () => {
+    setup(session({ id: 'aaaaaaaa1' }), [session({ id: 'bbbbbbbb2' })])
+    const tab = screen.getByRole('button', { name: /bbbbbbbb/ })
+    expect(tab.getAttribute('title')).toContain('Alt+')
+  })
+})
+
 describe('FocusView', () => {
   it('opens the terminal for an owned session, keyed by tag', () => {
     setup(ownedSession({ id: 'claude-session-id' }))

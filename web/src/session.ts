@@ -77,6 +77,11 @@ export function prunePinned(
   return kept.length === keys.length ? keys : kept
 }
 
+/** `current`와 같은 프로젝트의 세션들 (미분류는 미분류끼리). 크게 보기 탭 줄과 Alt+←/→가 쓴다 */
+export function sameProject(list: Session[], current: Session): Session[] {
+  return list.filter((s) => s.project_id === current.project_id)
+}
+
 /** 중지 버튼: pitwall이 띄웠고 아직 끝나지 않은 세션만 */
 export function canStop(s: Session): boolean {
   return isOwned(s) && !isFinished(s)

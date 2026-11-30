@@ -76,6 +76,8 @@ export const ko: Record<MessageKey, string> = {
   'error.dismiss': '닫기',
   'focus.back': '전체 보기',
   'focus.switch': '다른 세션',
+  'focus.projectLabel': '이 프로젝트의 세션',
+  'focus.tabHint': 'Alt+→ / Alt+←: 같은 프로젝트의 다음 / 이전 세션',
   'focus.terminal': '{name} 터미널',
   'focus.observed': 'pitwall 밖에서 시작한 세션이라 여기서 터미널을 볼 수 없습니다.',
   'focus.disconnected': 'pitwall 연결이 끊겼습니다. 다시 연결될 때까지 터미널 입력이 멈춥니다.',
