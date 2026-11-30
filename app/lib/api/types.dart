@@ -159,6 +159,15 @@ class Session {
 
   bool get isOwned => origin is OwnedOrigin;
 
+  /// 보드에서 답할 수 있는 권한 요청 id. `needs_permission`이고 `request_id`가 있을 때만 (web `answerableRequestId`).
+  String? get answerableRequestId => switch ((status, pending)) {
+    (Status.needsPermission, PermissionPending(:final requestId)) => requestId,
+    _ => null,
+  };
+
+  /// 중지 버튼: pitwall이 띄웠고 아직 끝나지 않은 세션만 (web `canStop`).
+  bool get canStop => isOwned && !status.isFinished;
+
   /// web `sessionName`: workspace 마지막 조각 · id 앞 8자.
   String get name {
     final parts = workspace.split(RegExp(r'[\\/]')).where((p) => p.isNotEmpty);
@@ -230,10 +239,30 @@ sealed class BoardEvent {
       case 'session.removed':
         final id = _as<String>(m['session_id']);
         return id == null ? null : SessionRemoved(id);
+      case 'pty.output':
+        final id = _as<String>(m['session_id']);
+        final data = _as<String>(m['data']);
+        return id == null || data == null ? null : PtyOutputEvent(id, data);
     }
-    // request.*, memory.changed, pty.output, 모르는 type: M5.1에서는 쓰지 않는다.
+    // request.*, memory.changed, 모르는 type: 카드는 session.upserted로 갱신되므로 쓰지 않는다.
     return IgnoredEvent(type);
   }
+}
+
+/// 서버 → 클라이언트 터미널 출력. `sessionId`는 보낼 때의 현재 id, `data`는 base64.
+class PtyOutputEvent extends BoardEvent {
+  const PtyOutputEvent(this.sessionId, this.data);
+  final String sessionId;
+  final String data;
+}
+
+/// 권한 요청 응답 (`POST /api/sessions/:id/permission`의 `decision`).
+enum Decision {
+  allow('allow'),
+  deny('deny');
+
+  const Decision(this.wire);
+  final String wire;
 }
 
 class SessionUpserted extends BoardEvent {

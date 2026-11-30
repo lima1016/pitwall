@@ -178,8 +178,30 @@ void main() {
       expect((e as SessionRemoved).sessionId, 's1');
     });
 
+    test('pty.output', () {
+      final e = BoardEvent.parse('{"type":"pty.output","session_id":"s1","data":"aGk="}');
+      expect((e as PtyOutputEvent).sessionId, 's1');
+      expect(e.data, 'aGk=');
+      expect(BoardEvent.parse('{"type":"pty.output","session_id":"s1"}'), isNull);
+    });
+
+    test('answerableRequestId: needs_permission이고 request_id가 있을 때만', () {
+      Session with_(String status, String? rid) => Session.fromJson(sessionJson({
+        'status': status,
+        'pending': {'kind': 'permission', 'request_id': rid, 'tool_name': 'Bash', 'summary': 's'},
+      }))!;
+      expect(with_('needs_permission', 'r1').answerableRequestId, 'r1');
+      expect(with_('needs_permission', null).answerableRequestId, isNull);
+      expect(with_('working', 'r1').answerableRequestId, isNull);
+    });
+
+    test('Decision 값', () {
+      expect(Decision.allow.wire, 'allow');
+      expect(Decision.deny.wire, 'deny');
+    });
+
     test('이번 단계에서 쓰지 않는 이벤트와 모르는 type은 IgnoredEvent', () {
-      for (final t in ['request.created', 'request.resolved', 'memory.changed', 'pty.output', 'brand.new']) {
+      for (final t in ['request.created', 'request.resolved', 'memory.changed', 'brand.new']) {
         final e = BoardEvent.parse('{"type":"$t","session_id":"s1"}');
         expect(e, isA<IgnoredEvent>(), reason: t);
         expect((e as IgnoredEvent).type, t);

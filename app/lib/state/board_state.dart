@@ -94,7 +94,7 @@ class BoardState {
         final removed = _byId.remove(sessionId) != null;
         if (removed) _sorted = null;
         return removed;
-      case IgnoredEvent():
+      case IgnoredEvent() || PtyOutputEvent():
         return false;
     }
   }
