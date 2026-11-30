@@ -11,6 +11,7 @@ import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_controller.dart' show ConnectionStatus;
 import 'package:pitwall_app/ui/sidebar.dart';
 import 'package:pitwall_app/ui/title_bar.dart';
+import 'package:pitwall_app/ui/top_bar.dart' show AppTopBar;
 
 import '../widget_test.dart' show FakeController, projects;
 
@@ -92,6 +93,16 @@ void main() {
     await tester.pump();
     expect(calls, contains('resizeTop'));
   });
+
+  // 사용자 보고: 4K(3840px)에서 최대화하면 창 버튼이 x≈2930에 머물렀다. 찾기 자리와 여백이 남는 폭을 반씩 나눴다.
+  for (final w in const [1280.0, 1920.0, 3840.0]) {
+    testWidgets('폭 ${w.toInt()}: 닫기 버튼이 창 오른쪽 끝에 붙고 찾기 자리는 최대 폭을 넘지 않는다', (tester) async {
+      await pump(tester, size: Size(w, 900));
+      expect(tester.getRect(find.byKey(const ValueKey('window-close'))).right, w);
+      expect(tester.getSize(find.byKey(const ValueKey('topbar-search'))).width, lessThanOrEqualTo(AppTopBar.searchMax));
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('창 명령 채널이 없으면(테스트 셸) 창 버튼을 그리지 않는다', (tester) async {
     tester.view.physicalSize = const Size(1400, 900);

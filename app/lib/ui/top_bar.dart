@@ -35,6 +35,9 @@ class AppTopBar extends StatelessWidget {
   /// 이보다 좁으면 로고는 마크만, [+ 새 세션]·탭은 아이콘만.
   static const compactBelow = 800.0;
 
+  /// 찾기 자리 최대 폭 (목업 300px).
+  static const searchMax = 300.0;
+
   @override
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
@@ -46,8 +49,11 @@ class AppTopBar extends StatelessWidget {
       compactBrand: compact,
       children: [
         if (live) _ViewTabs(controller: controller, compact: compact),
-        if (width >= searchBelow) const Flexible(child: _SearchSlot()),
-        const Spacer(),
+        // 찾기 자리는 최대 폭만 쓰고, 남는 빈 폭은 모두 오른쪽 묶음 앞으로 간다(넓은 창에서 창 버튼이 끝에 붙게).
+        if (width >= searchBelow)
+          const Expanded(child: Align(alignment: Alignment.centerLeft, child: _SearchSlot()))
+        else
+          const Spacer(),
         _NewSessionButton(
           compact: compact,
           onPressed: live ? () => openNewSession(context, controller) : null,
@@ -215,7 +221,7 @@ class _SearchSlot extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(left: 14),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 300),
+        constraints: const BoxConstraints(maxWidth: AppTopBar.searchMax),
         child: Tooltip(
           message: L.soon,
           child: Container(
