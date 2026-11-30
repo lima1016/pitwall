@@ -40,7 +40,9 @@ try {
 
         $sum = $rel.assets | Where-Object name -eq "$asset.sha256" | Select-Object -First 1
         if ($sum) {
-            $expected = ((Invoke-WebRequest -Uri $sum.browser_download_url -UseBasicParsing).Content -split '\s+')[0].Trim().ToLower()
+            $sumFile = Join-Path $tmp "$asset.sha256"
+            Invoke-WebRequest -Uri $sum.browser_download_url -OutFile $sumFile -UseBasicParsing
+            $expected = ((Get-Content -Raw $sumFile).Trim() -split '\s+')[0].ToLower()
             $actual = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
             if ($expected -ne $actual) { throw "checksum mismatch (expected $expected, got $actual)" }
             Write-Host "pitwall: checksum OK"
