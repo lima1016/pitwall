@@ -1,7 +1,5 @@
 // M5.5 메모리/Git 패널 화면 (DESIGN.md 8.1 "M5.5 메모리/Git 패널").
 
-import 'dart:async';
-
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
