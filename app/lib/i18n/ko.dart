@@ -92,7 +92,7 @@ class KoStrings extends Strings {
   @override
   final answerInTerminal = '세션을 열어 터미널에서 답하세요.';
   @override
-  final terminalKeysHint = '복사 Ctrl+Shift+C · 붙여넣기 Ctrl+V · Ctrl+C는 claude로 보냅니다';
+  final terminalKeysHint = '복사 Ctrl+Shift+C · 붙여넣기 Ctrl+V · 이미지 Alt+V · Ctrl+C는 claude로 보냅니다';
 
   // 크게 보기 이동과 제자리 분할 (DESIGN.md 8.1)
   @override

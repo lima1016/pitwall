@@ -17,12 +17,16 @@ import '../theme/tokens.dart';
 
 /// 터미널 키 (DESIGN.md 8.1 "M5.2 터미널 키", 13장).
 /// Ctrl+C는 넣지 않아 항상 PTY로 간다. 기본 단축키의 Ctrl+A(전체 선택)는 셸의 줄 처음 이동과 겹쳐 뺀다.
+/// Ctrl+V와 Alt+V는 여기 두지 않고 [TerminalPane]이 먼저 받는다 (M6.6 이미지 붙여넣기).
 final Map<ShortcutActivator, Intent> terminalShortcuts = {
   const SingleActivator(LogicalKeyboardKey.keyC, control: true, shift: true): CopySelectionTextIntent.copy,
-  const SingleActivator(LogicalKeyboardKey.keyV, control: true): const PasteTextIntent(SelectionChangedCause.keyboard),
   const SingleActivator(LogicalKeyboardKey.keyV, control: true, shift: true):
       const PasteTextIntent(SelectionChangedCause.keyboard),
 };
+
+/// Windows용 Claude Code의 "클립보드 이미지 붙여넣기" 키 Alt+V의 VT 표기 (DESIGN.md M6.6).
+/// xterm 패키지는 Alt+글자를 ESC + 대문자로 보내므로(= Alt+Shift+V) 직접 보낸다.
+const imagePasteKey = '\x1bv';
 
 /// 디코딩된 조각을 받는 즉시 터미널에 쓴다. close는 할 일이 없다.
 class _TerminalSink implements Sink<String> {
@@ -233,8 +237,36 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   }
 
   /// 조합 중에는 키를 터미널로 보내지 않는다 (IME가 처리한다). xterm 내장 입력과 같은 규칙.
-  KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) =>
-      _composing != null ? KeyEventResult.skipRemainingHandlers : KeyEventResult.ignored;
+  /// Alt+V·Ctrl+V는 xterm 단축키보다 먼저 여기서 받는다 (M6.6 이미지 붙여넣기).
+  KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
+    if (_composing != null) return KeyEventResult.skipRemainingHandlers;
+    if (event is KeyUpEvent || event.logicalKey != LogicalKeyboardKey.keyV) return KeyEventResult.ignored;
+    final kb = HardwareKeyboard.instance;
+    if (kb.isShiftPressed || kb.isMetaPressed || kb.isAltPressed == kb.isControlPressed) return KeyEventResult.ignored;
+    if (widget.readOnly) return KeyEventResult.handled;
+    if (kb.isAltPressed) {
+      _sendImageKey();
+    } else {
+      _pasteOrImage();
+    }
+    return KeyEventResult.handled;
+  }
+
+  void _sendImageKey() {
+    if (!widget.readOnly) widget.hub.input(widget.tag, imagePasteKey);
+  }
+
+  /// 클립보드에 텍스트가 있으면 텍스트 붙여넣기, 없으면(이미지 등) Claude Code에 이미지 키를 넘긴다.
+  Future<void> _pasteOrImage() async {
+    final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+    if (!mounted || widget.readOnly) return;
+    if (text == null || text.isEmpty) {
+      _sendImageKey();
+      return;
+    }
+    _terminal.paste(text);
+    _controller.clearSelection();
+  }
 
   @override
   TextEditingValue? get currentTextEditingValue => _value;
