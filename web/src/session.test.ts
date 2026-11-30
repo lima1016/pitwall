@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Session } from './api/types.ts'
-import { canStop, countByGroup, findByKey, sessionKey } from './session.ts'
+import { canStop, countByGroup, findByKey, MAX_PINNED, pinnedSessions, prunePinned, sessionKey } from './session.ts'
 
 describe('countByGroup', () => {
   const s = (status: Session['status']) => ({ id: status, origin: { kind: 'observed' }, status }) as Session
@@ -38,5 +38,30 @@ describe('session keys', () => {
     expect(canStop(owned('a', 't', 'stopped'))).toBe(false)
     expect(canStop(owned('a', 't', 'ended'))).toBe(false)
     expect(canStop(observed('o'))).toBe(false)
+  })
+})
+
+describe('pinned sessions (split view)', () => {
+  it('limits the split view to four panes', () => {
+    expect(MAX_PINNED).toBe(4)
+  })
+
+  it('resolves pinned keys to live sessions in pin order', () => {
+    const list = [observed('a'), owned('claude-id', 'tag-1'), owned('old', 'tag-2', 'ended')]
+    expect(pinnedSessions(['tag-1', 'a', 'tag-2', 'gone'], list).map(sessionKey)).toEqual(['tag-1', 'a'])
+  })
+
+  it('prunes removed and finished sessions', () => {
+    const list = [observed('a'), owned('x', 'tag-2', 'stopped')]
+    expect(prunePinned(['a', 'b', 'tag-2'], list, new Set())).toEqual(['a'])
+  })
+
+  it('keeps a missing owned session while its id is being replaced', () => {
+    expect(prunePinned(['tag-1', 'b'], [], new Set(['tag-1']))).toEqual(['tag-1'])
+  })
+
+  it('returns the same array when nothing changes', () => {
+    const keys = ['a']
+    expect(prunePinned(keys, [observed('a')], new Set())).toBe(keys)
   })
 })

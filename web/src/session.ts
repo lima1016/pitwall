@@ -49,6 +49,34 @@ export function answerableRequestId(s: Session): string | null {
   return s.pending.request_id
 }
 
+/** 분할 보기에 고정할 수 있는 최대 세션 수. 이유는 DESIGN.md 8장 "4개 제한의 이유" */
+export const MAX_PINNED = 4
+
+/** 고정한 키를 지금 살아 있는 세션으로 바꾼다. 고정한 순서를 지키고 없어졌거나 끝난 세션은 뺀다 */
+export function pinnedSessions(keys: readonly string[], list: Session[]): Session[] {
+  return keys.flatMap((k) => {
+    const s = findByKey(list, k)
+    return s && !isFinished(s) ? [s] : []
+  })
+}
+
+/**
+ * 고정 목록에서 없어졌거나 끝난 세션을 뺀다. owned 세션은 첫 hook에서 `session.removed`와
+ * `session.upserted`가 따로 와서 잠깐 목록에 없을 수 있으므로, 전에 본 owned 키(`ownedSeen`)는
+ * 없어도 남겨 둔다 (DESIGN.md 8장). 바뀐 게 없으면 같은 배열을 돌려준다.
+ */
+export function prunePinned(
+  keys: readonly string[],
+  list: Session[],
+  ownedSeen: ReadonlySet<string>,
+): readonly string[] {
+  const kept = keys.filter((k) => {
+    const s = findByKey(list, k)
+    return s ? !isFinished(s) : ownedSeen.has(k)
+  })
+  return kept.length === keys.length ? keys : kept
+}
+
 /** 중지 버튼: pitwall이 띄웠고 아직 끝나지 않은 세션만 */
 export function canStop(s: Session): boolean {
   return isOwned(s) && !isFinished(s)
