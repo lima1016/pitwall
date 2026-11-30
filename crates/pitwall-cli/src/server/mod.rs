@@ -78,8 +78,30 @@ pub fn bind_addr(port: u16) -> SocketAddr {
     SocketAddr::from((Ipv4Addr::LOCALHOST, port))
 }
 
+/// 설정 포트 bind가 이 이유로 실패하면 OS가 정하는 포트로 한 번 다시 한다 (DESIGN.md 7장 1항).
+/// Windows 예약 포트 범위(os error 10013)는 `PermissionDenied`로 온다.
+fn should_fallback(kind: std::io::ErrorKind) -> bool {
+    matches!(
+        kind,
+        std::io::ErrorKind::AddrInUse | std::io::ErrorKind::PermissionDenied
+    )
+}
+
+/// `127.0.0.1:<port>`에 바인딩한다. 사용 중이거나 막힌 포트면 `127.0.0.1:0`으로 한 번 폴백한다.
+pub async fn bind_loopback(port: u16) -> std::io::Result<tokio::net::TcpListener> {
+    match tokio::net::TcpListener::bind(bind_addr(port)).await {
+        Ok(listener) => Ok(listener),
+        Err(e) if port != 0 && should_fallback(e.kind()) => {
+            tracing::warn!("port {port} is unavailable ({e}); using a port chosen by the OS");
+            tokio::net::TcpListener::bind(bind_addr(0)).await
+        }
+        Err(e) => Err(e),
+    }
+}
+
 pub fn router(state: AppState) -> Router {
     Router::new()
+        .route("/api/health", get(api::health))
         .route(
             "/api/projects",
             get(api::list_projects).post(api::add_project),
@@ -120,12 +142,22 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
     let config_path = opts.config_path.clone();
     let board = tokio::task::spawn_blocking(move || Board::load(config_path)).await??;
     let board = Arc::new(board);
-    let port = opts.port.unwrap_or_else(|| board.port());
+
+    // 남은 runtime.json이 살아 있는 서버를 가리키면 시작하지 않는다. 죽은 파일이면 아래에서 덮어쓴다.
+    let runtime_path = runtime::path();
+    if let Some(old) = Runtime::read(&runtime_path) {
+        let port = old.port;
+        let pid = old.pid;
+        if tokio::task::spawn_blocking(move || runtime::server_alive(&old)).await? {
+            anyhow::bail!("pitwall is already running on port {port} (pid {pid}).");
+        }
+    }
+
+    let listener = bind_loopback(opts.port.unwrap_or_else(|| board.port())).await?;
+    let port = listener.local_addr()?.port();
     let addr = bind_addr(port);
-    let listener = tokio::net::TcpListener::bind(addr).await?;
 
     let token = runtime::new_token();
-    let runtime_path = runtime::path();
     Runtime {
         port,
         token: token.clone(),
@@ -1662,6 +1694,85 @@ mod tests {
                 break;
             }
         }
+    }
+
+    // ---- 포트 폴백, health, 이중 실행 확인 (DESIGN.md 5장, 6.1, 7장 1항) ----
+
+    #[test]
+    fn falls_back_only_for_in_use_or_permission_denied() {
+        use std::io::ErrorKind;
+        assert!(should_fallback(ErrorKind::AddrInUse));
+        // Windows os error 10013 (예약 포트 범위)은 PermissionDenied로 온다.
+        assert!(should_fallback(ErrorKind::PermissionDenied));
+        assert_eq!(
+            std::io::Error::from_raw_os_error(if cfg!(windows) { 10013 } else { 13 }).kind(),
+            ErrorKind::PermissionDenied
+        );
+        assert!(!should_fallback(ErrorKind::AddrNotAvailable));
+        assert!(!should_fallback(ErrorKind::Other));
+    }
+
+    #[tokio::test]
+    async fn busy_port_falls_back_to_os_port_on_loopback() {
+        let taken = std::net::TcpListener::bind(bind_addr(0)).unwrap();
+        let busy = taken.local_addr().unwrap().port();
+        let listener = bind_loopback(busy).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        assert_eq!(addr.ip().to_string(), "127.0.0.1");
+        assert_ne!(addr.port(), busy);
+        assert_ne!(addr.port(), 0);
+    }
+
+    #[tokio::test]
+    async fn free_port_is_used_as_is() {
+        let free = std::net::TcpListener::bind(bind_addr(0)).unwrap();
+        let port = free.local_addr().unwrap().port();
+        drop(free);
+        let listener = bind_loopback(port).await.unwrap();
+        assert_eq!(listener.local_addr().unwrap().port(), port);
+    }
+
+    #[tokio::test]
+    async fn health_requires_token_and_returns_pid_and_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let r = req("GET", "/api/health").body(Body::empty()).unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::UNAUTHORIZED);
+        let r = authed("GET", "/api/health")
+            .header(header::ORIGIN, "http://evil.example")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::FORBIDDEN);
+
+        let (s, ct, body) = send(&st, get("/api/health")).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(ct.starts_with("application/json"), "{ct}");
+        assert_eq!(
+            parse(&body),
+            json!({"pid": std::process::id(), "version": pitwall_core::VERSION})
+        );
+        assert!(!body.contains(TOKEN));
+    }
+
+    #[tokio::test]
+    async fn server_alive_only_for_answering_server_with_same_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_st, port) = serve_on_random_port(dir.path()).await;
+        let check = |port: u16, token: &str| {
+            let rt = Runtime {
+                port,
+                token: token.into(),
+                pid: 1,
+            };
+            tokio::task::spawn_blocking(move || runtime::server_alive(&rt))
+        };
+        assert!(check(port, TOKEN).await.unwrap());
+        assert!(!check(port, "other-token").await.unwrap(), "다른 토큰");
+
+        let dead = std::net::TcpListener::bind(bind_addr(0)).unwrap();
+        let dead_port = dead.local_addr().unwrap().port();
+        drop(dead);
+        assert!(!check(dead_port, TOKEN).await.unwrap(), "아무도 없는 포트");
     }
 
     use serde_json::json;
