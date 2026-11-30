@@ -21,31 +21,31 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// 보드 서버를 실행한다 (기본 명령)
+    /// Run the board server (default command)
     Serve {
-        /// 사용할 포트 (기본: config.toml의 port, 없으면 7311)
+        /// Port to listen on (default: `port` in config.toml, otherwise 7311)
         #[arg(long)]
         port: Option<u16>,
-        /// 브라우저를 자동으로 열지 않는다
+        /// Don't open the browser automatically
         #[arg(long)]
         no_open: bool,
     },
-    /// Claude Code 사용자 설정에 pitwall hook을 설치한다
+    /// Install pitwall hooks into your Claude Code user settings
     Init {
-        /// diff 확인 없이 바로 적용
+        /// Apply without showing the diff first
         #[arg(long)]
         yes: bool,
-        /// pitwall이 추가한 hook만 제거
+        /// Remove only the hooks pitwall added
         #[arg(long)]
         uninstall: bool,
-        /// 대상 settings.json (기본: ~/.claude/settings.json)
+        /// Target settings.json (default: ~/.claude/settings.json)
         #[arg(long, value_name = "PATH")]
         settings: Option<PathBuf>,
     },
-    /// Claude Code hook에서 호출된다. 직접 실행할 일은 없다
+    /// Called by Claude Code hooks. You don't need to run this yourself
     #[command(hide = true)]
     Hook {
-        /// hook 이벤트 이름 (예: Stop)
+        /// Hook event name (e.g. Stop)
         event: String,
     },
 }
