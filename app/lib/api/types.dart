@@ -1,0 +1,252 @@
+// 서버 API 타입은 app/lib/api/ 한 곳에 모은다 (CLAUDE.md 구조 규칙).
+// 모양은 web/src/api/types.ts와 같다. Rust 정의: crates/pitwall-core/src/session/*.rs, project.rs, events.rs
+//
+// 파싱 원칙: 모르는 필드·상태값·종류가 와도 크래시하지 않는다. 필드가 빠지면 기본값,
+// 아예 못 읽는 항목(id 없음 등)은 그 항목만 건너뛴다 (DESIGN.md 9장 M5.1).
+
+import 'dart:convert';
+
+T? _as<T>(Object? v) => v is T ? v : null;
+
+enum Status {
+  starting('starting'),
+  working('working'),
+  needsPermission('needs_permission'),
+  needsInput('needs_input'),
+  idle('idle'),
+  ended('ended'),
+  failed('failed'),
+  stopped('stopped'),
+
+  /// 서버가 이 앱이 모르는 값을 보냈다.
+  unknown('unknown');
+
+  const Status(this.wire);
+  final String wire;
+
+  static Status parse(Object? v) {
+    for (final s in values) {
+      if (s != unknown && s.wire == v) return s;
+    }
+    return unknown;
+  }
+
+  bool get isWaiting => this == needsPermission || this == needsInput;
+  bool get isFinished => this == ended || this == failed || this == stopped;
+}
+
+/// observed: 사용자가 직접 띄운 세션. owned: pitwall이 PTY로 띄운 세션.
+/// owned 세션의 id는 첫 hook에서 바뀌므로 화면은 tag로 식별한다 (DESIGN.md 4.5).
+sealed class Origin {
+  const Origin();
+
+  static Origin parse(Object? v) {
+    final m = _as<Map>(v);
+    switch (m?['kind']) {
+      case 'observed':
+        return const ObservedOrigin();
+      case 'owned':
+        final tag = _as<String>(m!['tag']);
+        if (tag != null && tag.isNotEmpty) return OwnedOrigin(tag);
+    }
+    return const UnknownOrigin();
+  }
+}
+
+class ObservedOrigin extends Origin {
+  const ObservedOrigin();
+}
+
+class OwnedOrigin extends Origin {
+  const OwnedOrigin(this.tag);
+  final String tag;
+}
+
+class UnknownOrigin extends Origin {
+  const UnknownOrigin();
+}
+
+/// 세션이 사용자에게 요청한 것. 모르는 종류는 null로 본다.
+sealed class PendingRequest {
+  const PendingRequest();
+
+  static PendingRequest? parse(Object? v) {
+    final m = _as<Map>(v);
+    switch (m?['kind']) {
+      case 'permission':
+        return PermissionPending(
+          requestId: _as<String>(m!['request_id']),
+          toolName: _as<String>(m['tool_name']) ?? '',
+          summary: _as<String>(m['summary']) ?? '',
+        );
+      case 'input':
+        return InputPending(_as<String>(m!['message']) ?? '');
+    }
+    return null;
+  }
+}
+
+/// `requestId`가 null이면 보드에서 답할 수 없다 (DESIGN.md 4.4, 5.1).
+class PermissionPending extends PendingRequest {
+  const PermissionPending({required this.requestId, required this.toolName, required this.summary});
+  final String? requestId;
+  final String toolName;
+  final String summary;
+}
+
+class InputPending extends PendingRequest {
+  const InputPending(this.message);
+  final String message;
+}
+
+class Session {
+  const Session({
+    required this.id,
+    required this.projectId,
+    required this.workspace,
+    required this.branch,
+    required this.origin,
+    required this.status,
+    required this.currentActivity,
+    required this.lastPrompt,
+    required this.pending,
+    required this.stale,
+    required this.startedAt,
+    required this.updatedAt,
+  });
+
+  final String id;
+
+  /// null이면 미분류
+  final String? projectId;
+  final String workspace;
+  final String? branch;
+  final Origin origin;
+  final Status status;
+  final String? currentActivity;
+  final String? lastPrompt;
+  final PendingRequest? pending;
+  final bool stale;
+  final DateTime? startedAt;
+  final DateTime? updatedAt;
+
+  /// id가 없으면 null (이 항목만 건너뛴다).
+  static Session? fromJson(Object? json) {
+    final m = _as<Map>(json);
+    final id = _as<String>(m?['id']);
+    if (m == null || id == null || id.isEmpty) return null;
+    return Session(
+      id: id,
+      projectId: _as<String>(m['project_id']),
+      workspace: _as<String>(m['workspace']) ?? '',
+      branch: _as<String>(m['branch']),
+      origin: Origin.parse(m['origin']),
+      status: Status.parse(m['status']),
+      currentActivity: _as<String>(m['current_activity']),
+      lastPrompt: _as<String>(m['last_prompt']),
+      pending: PendingRequest.parse(m['pending']),
+      stale: _as<bool>(m['stale']) ?? false,
+      startedAt: _date(m['started_at']),
+      updatedAt: _date(m['updated_at']),
+    );
+  }
+
+  /// 화면에서 세션을 가리키는 값. owned는 tag, 나머지는 id (web `sessionKey`).
+  String get key => switch (origin) {
+    OwnedOrigin(:final tag) => tag,
+    _ => id,
+  };
+
+  bool get isOwned => origin is OwnedOrigin;
+
+  /// web `sessionName`: workspace 마지막 조각 · id 앞 8자.
+  String get name {
+    final parts = workspace.split(RegExp(r'[\\/]')).where((p) => p.isNotEmpty);
+    final base = parts.isEmpty ? id : parts.last;
+    final short = id.length > 8 ? id.substring(0, 8) : id;
+    return '$base · $short';
+  }
+}
+
+DateTime? _date(Object? v) => v is String ? DateTime.tryParse(v) : null;
+
+class ProjectSummary {
+  const ProjectSummary({
+    required this.id,
+    required this.name,
+    required this.path,
+    required this.sessionCount,
+    required this.waitingCount,
+  });
+
+  final String id;
+  final String name;
+  final String path;
+  final int sessionCount;
+  final int waitingCount;
+
+  static ProjectSummary? fromJson(Object? json) {
+    final m = _as<Map>(json);
+    final id = _as<String>(m?['id']);
+    if (m == null || id == null || id.isEmpty) return null;
+    final name = _as<String>(m['name']);
+    return ProjectSummary(
+      id: id,
+      name: name == null || name.isEmpty ? id : name,
+      path: _as<String>(m['path']) ?? '',
+      sessionCount: _as<int>(m['session_count']) ?? 0,
+      waitingCount: _as<int>(m['waiting_count']) ?? 0,
+    );
+  }
+}
+
+/// `GET /api/projects` 본문. 목록이 아니면 빈 목록, 못 읽는 항목은 건너뛴다.
+List<ProjectSummary> parseProjects(Object? json) =>
+    (_as<List>(json) ?? const []).map(ProjectSummary.fromJson).whereType<ProjectSummary>().toList();
+
+/// `GET /api/sessions` 본문.
+List<Session> parseSessions(Object? json) =>
+    (_as<List>(json) ?? const []).map(Session.fromJson).whereType<Session>().toList();
+
+/// WebSocket `/ws` 서버 → 클라이언트 메시지 (DESIGN.md 6.2).
+sealed class BoardEvent {
+  const BoardEvent();
+
+  /// 깨진 메시지(JSON 아님, type 없음, 필수 값 없음)는 null.
+  static BoardEvent? parse(String text) {
+    final Object? json;
+    try {
+      json = jsonDecode(text);
+    } on FormatException {
+      return null;
+    }
+    final m = _as<Map>(json);
+    final type = _as<String>(m?['type']);
+    if (m == null || type == null) return null;
+    switch (type) {
+      case 'session.upserted':
+        final s = Session.fromJson(m['session']);
+        return s == null ? null : SessionUpserted(s);
+      case 'session.removed':
+        final id = _as<String>(m['session_id']);
+        return id == null ? null : SessionRemoved(id);
+    }
+    // request.*, memory.changed, pty.output, 모르는 type: M5.1에서는 쓰지 않는다.
+    return IgnoredEvent(type);
+  }
+}
+
+class SessionUpserted extends BoardEvent {
+  const SessionUpserted(this.session);
+  final Session session;
+}
+
+class SessionRemoved extends BoardEvent {
+  const SessionRemoved(this.sessionId);
+  final String sessionId;
+}
+
+class IgnoredEvent extends BoardEvent {
+  const IgnoredEvent(this.type);
+  final String type;
+}
