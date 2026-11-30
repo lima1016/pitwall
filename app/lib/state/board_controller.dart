@@ -13,6 +13,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 
 import '../api/client.dart';
+import '../api/launch_types.dart';
 import '../api/pty.dart';
 import '../api/runtime.dart';
 import '../api/types.dart';
@@ -22,6 +23,13 @@ import 'board_state.dart';
 enum ConnectionStatus { connecting, open, reconnecting, serverDown }
 
 enum DownReason { noRuntime, badRuntime, unreachable, unauthorized }
+
+/// 서버에 붙어 있지 않을 때 쓰기 동작이 던진다. 화면에는 [Ko.notConnected]로 보인다.
+class NotConnectedException implements Exception {
+  const NotConnectedException();
+  @override
+  String toString() => Ko.notConnected;
+}
 
 typedef RuntimeLoader = RuntimeResult Function();
 
@@ -415,6 +423,95 @@ class BoardController extends ChangeNotifier {
 
   void _notify() {
     if (!_disposed) notifyListeners();
+  }
+
+  // ---- 사이드바·새 세션·프로젝트 관리 (DESIGN.md 8.1 M5.3). 모두 사용자가 누른 버튼에서만 부른다. ----
+
+  final _quickStarting = <String>{};
+
+  /// 사이드바 프로젝트 목록 아래 오류 (바로 시작·등록 해제 실패).
+  String? sidebarError;
+
+  void clearSidebarError() {
+    sidebarError = null;
+    _notify();
+  }
+
+  bool isQuickStarting(String projectId) => _quickStarting.contains(projectId);
+
+  /// 화면에 보일 오류 문구: 서버 오류 본문, 아니면 "연결되어 있지 않습니다".
+  String errorText(Object e) => _failure(e);
+
+  PitwallApi _requireApi() {
+    final api = _api;
+    if (api == null || _status != ConnectionStatus.open) throw const NotConnectedException();
+    return api;
+  }
+
+  /// 프로젝트 추가 후보. 실패하면 던진다 (추가 창이 오류를 보여 준다).
+  Future<List<DiscoverCandidate>> discover() async => _requireApi().discover();
+
+  /// 경로로 프로젝트 등록 후 목록을 다시 받는다. 실패하면 던진다 (추가 창이 서버 오류를 보여 준다).
+  Future<void> addProject(String path) async {
+    final api = _requireApi();
+    await api.addProject(path);
+    await _reloadProjects(api);
+  }
+
+  /// 등록 해제. 확인 창은 화면이 띄운다. 보던 필터면 전체로 돌린다. 실패는 [sidebarError].
+  Future<void> removeProject(ProjectSummary p) async {
+    sidebarError = null;
+    try {
+      final api = _requireApi();
+      await api.removeProject(p.id);
+      if (_filter case ProjectFilter(:final projectId) when projectId == p.id) _filter = const AllFilter();
+      await _reloadProjects(api);
+    } on Object catch (e) {
+      sidebarError = Ko.projectsRemoveFailed(_failure(e));
+    }
+    _notify();
+  }
+
+  /// 새 세션. 성공하면 보드에 넣고 크게 보기를 연다. 실패하면 던진다 (새 세션 창이 오류를 보여 준다).
+  Future<Session> createSession(CreateSessionRequest req) async {
+    final s = await _requireApi().createSession(req);
+    _sessionCreated(s);
+    return s;
+  }
+
+  /// [▶] 바로 시작: 메인 폴더, 첫 지시 없음. 프로젝트마다 보내는 중에는 다시 보내지 않는다. 실패는 [sidebarError].
+  Future<void> quickStart(ProjectSummary p) async {
+    if (_quickStarting.contains(p.id)) return;
+    _quickStarting.add(p.id);
+    sidebarError = null;
+    _notify();
+    try {
+      await createSession(CreateSessionRequest(projectId: p.id, location: LaunchLocation.mainFolder));
+    } on Object catch (e) {
+      sidebarError = Ko.quickStartFailed(p.name, _failure(e));
+    } finally {
+      _quickStarting.remove(p.id);
+      _notify();
+    }
+  }
+
+  /// 새 세션 창의 기존 worktree 목록 (메인 폴더와 bare 제외). 실패하면 던진다.
+  Future<List<WorktreeEntry>> worktrees(ProjectSummary p) async =>
+      parseLaunchWorktrees(await _requireApi().gitSummary(p.id), p.path);
+
+  Future<void> _reloadProjects(PitwallApi api) async {
+    final list = await api.projects();
+    if (_disposed) return;
+    board.setProjects(list);
+    _notify();
+  }
+
+  /// 새 세션은 `/ws`로도 오지만 응답을 바로 넣어 곧장 크게 보기를 연다. 응답보다 첫 hook(id 변경)이
+  /// 먼저 왔으면 옛 id로 다시 넣지 않는다 (카드 중복 방지, web `sessionCreated`와 같다).
+  void _sessionCreated(Session s) {
+    pty.noteSession(s);
+    if (board.byKey(s.key) == null) board.apply(SessionUpserted(s));
+    openSession(s);
   }
 
   /// 위젯 테스트용: 네트워크 없이 상태를 바꾸고 화면을 갱신한다.

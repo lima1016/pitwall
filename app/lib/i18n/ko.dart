@@ -102,6 +102,62 @@ abstract final class Ko {
   static const exitStopAll = '세션까지 모두 종료';
   static const exitCancel = '취소';
 
+  // ---- M5.3 사이드바·프로젝트 추가·새 세션 (웹 projects.* / add.* / new.*) ----
+  static const projectsDone = '완료';
+  static const projectsAdd = '프로젝트 추가';
+  static const projectsAddPlaceholder = '폴더 경로 (예: C:/work/my-app)';
+  static const projectsAddSubmit = '추가';
+  static const projectsRemove = '등록 해제';
+  static String projectsRemoveConfirm(String name) => '"$name"을(를) pitwall에서 등록 해제할까요? 파일은 건드리지 않습니다.';
+  static String projectsRemoveFailed(String m) => '프로젝트를 등록 해제하지 못했습니다: $m';
+  static String projectsQuickStart(String name) => '$name에서 Claude 바로 시작';
+  static String projectsMore(String name) => '$name 더보기';
+  static const projectsNewSessionMenu = '새 worktree로 세션 시작…';
+  static const projectsOpenPanelMenu = '메모리/Git 보기';
+  static String quickStartFailed(String name, String m) => '$name에서 Claude를 시작하지 못했습니다: $m';
+
+  static const addTitle = '프로젝트 추가';
+  static const addClose = '닫기';
+  static const addSearch = '저장소 검색';
+  static const addSearchPlaceholder = '이름이나 경로로 검색…';
+  static const addSearching = '찾는 중…';
+  static const addEmptyTitle = '찾은 저장소가 없어요';
+  static const addEmpty = '자주 쓰는 개발 폴더 아래에 git 저장소가 없습니다. 아래 "경로 직접 입력"을 쓰세요.';
+  static const addNoMatchTitle = '일치하는 항목 없음';
+  static const addNoMatch = '다른 이름으로 검색하거나 아래에서 경로를 직접 입력하세요.';
+  static String addDiscoverFailed(String m) => '저장소를 찾지 못했습니다: $m';
+  static String addFailed(String m) => '프로젝트를 추가하지 못했습니다: $m';
+  static const addManual = '경로 직접 입력';
+  static const addManualLabel = '폴더 경로';
+
+  static const newTitle = '새 세션';
+  static const newNoProjects = '먼저 왼쪽에서 프로젝트 폴더를 추가하세요.';
+  static const newProject = '프로젝트';
+  static const newLocation = '작업 위치';
+  static const newLocNew = '새 worktree';
+  static const newLocExisting = '기존 worktree';
+  static const newLocMain = '메인 폴더';
+  static const newBranch = '브랜치';
+  static const newBranchPlaceholder = '예: feat/login';
+  static const newBranchRequired = '브랜치 이름을 입력하세요.';
+  static const newBranchSpaces = '브랜치 이름에는 공백을 넣을 수 없습니다.';
+  static const newWorktree = 'worktree';
+  static const newWorktreePlaceholder = '예: C:/work/my-app-login';
+  static const newWorktreeHint = '이 프로젝트의 worktree여야 합니다 (git worktree list에 나오는 경로).';
+  static const newWorktreeRequired = 'worktree를 고르거나 경로를 입력하세요.';
+  static const newWorktreesLoading = 'worktree 목록을 불러오는 중…';
+  static const newNoWorktrees = '이 프로젝트에는 메인 폴더 말고 worktree가 없습니다. 경로를 직접 입력할 수 있습니다.';
+  static String newWorktreesFailed(String m) => 'worktree 목록을 불러오지 못했습니다: $m';
+  static const newDetached = 'detached';
+  static const newMainWarning = '주의: 메인 폴더에서 도는 다른 세션과 같은 파일을 고칠 수 있습니다.';
+  static const newPrompt = '첫 지시 (선택)';
+  static const newPromptPlaceholder = 'Claude가 무엇부터 시작할까요?';
+  static const newPreview = '실행될 명령';
+  static const newSubmit = '세션 시작';
+  static const newSubmitting = '시작하는 중…';
+  static const newCancel = '취소';
+  static String newFailed(String m) => '세션을 시작하지 못했습니다: $m';
+
   static String status(Status s) => switch (s) {
     Status.starting => '시작',
     Status.working => '작업 중',

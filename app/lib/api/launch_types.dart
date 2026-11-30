@@ -1,0 +1,109 @@
+// M5.3 사이드바·새 세션이 쓰는 API 타입 (web/src/api/types.ts의 DiscoverCandidate, Location,
+// CreateSessionRequest, GitSummary.worktrees와 같은 모양). 공용 types.dart와 병합 충돌을 줄이려고 따로 둔다.
+// 파싱 원칙은 types.dart와 같다: 모르는 값에 크래시하지 않고, 못 읽는 항목만 건너뛴다.
+
+T? _as<T>(Object? v) => v is T ? v : null;
+
+/// `GET /api/discover` 항목: 프로젝트로 추가할 수 있는 git 저장소 후보.
+class DiscoverCandidate {
+  const DiscoverCandidate({required this.path, required this.name});
+  final String path;
+  final String name;
+
+  static DiscoverCandidate? fromJson(Object? json) {
+    final m = _as<Map>(json);
+    final path = _as<String>(m?['path']);
+    if (m == null || path == null || path.isEmpty) return null;
+    final name = _as<String>(m['name']);
+    return DiscoverCandidate(path: path, name: name == null || name.isEmpty ? lastSegment(path) : name);
+  }
+}
+
+List<DiscoverCandidate> parseDiscover(Object? json) =>
+    (_as<List>(json) ?? const []).map(DiscoverCandidate.fromJson).whereType<DiscoverCandidate>().toList();
+
+/// 새 세션 작업 위치 (DESIGN.md 4.6).
+enum LaunchLocation {
+  newWorktree('new_worktree'),
+  existingWorktree('existing_worktree'),
+  mainFolder('main_folder');
+
+  const LaunchLocation(this.wire);
+  final String wire;
+}
+
+/// `POST /api/sessions` 본문. 응답은 201 + `Session`.
+class CreateSessionRequest {
+  const CreateSessionRequest({required this.projectId, required this.location, this.branch, this.worktree, this.prompt});
+  final String projectId;
+  final LaunchLocation location;
+  final String? branch;
+  final String? worktree;
+  final String? prompt;
+
+  Map<String, Object?> toJson() => {
+    'project_id': projectId,
+    'location': location.wire,
+    'branch': ?branch,
+    'worktree': ?worktree,
+    'prompt': ?prompt,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is CreateSessionRequest &&
+      other.projectId == projectId &&
+      other.location == location &&
+      other.branch == branch &&
+      other.worktree == worktree &&
+      other.prompt == prompt;
+
+  @override
+  int get hashCode => Object.hash(projectId, location, branch, worktree, prompt);
+
+  @override
+  String toString() => 'CreateSessionRequest(${toJson()})';
+}
+
+/// `GET /api/projects/:id/git`의 `worktrees` 한 줄. 새 세션 창의 "기존 worktree" 고르기에 쓴다.
+class WorktreeEntry {
+  const WorktreeEntry({required this.path, required this.branch, required this.detached, required this.bare});
+  final String path;
+
+  /// `refs/heads/`를 뗀 이름. detached면 null.
+  final String? branch;
+  final bool detached;
+  final bool bare;
+
+  static WorktreeEntry? fromJson(Object? json) {
+    final m = _as<Map>(json);
+    final path = _as<String>(m?['path']);
+    if (m == null || path == null || path.isEmpty) return null;
+    return WorktreeEntry(
+      path: path,
+      branch: _as<String>(m['branch']),
+      detached: _as<bool>(m['detached']) ?? false,
+      bare: _as<bool>(m['bare']) ?? false,
+    );
+  }
+}
+
+/// git 요약 본문에서 고를 수 있는 worktree만 뽑는다: 메인 폴더(`projectPath`)와 bare는 뺀다.
+List<WorktreeEntry> parseLaunchWorktrees(Object? gitSummary, String projectPath) {
+  final list = _as<List>(_as<Map>(gitSummary)?['worktrees']) ?? const [];
+  final main = pathKey(projectPath);
+  return list
+      .map(WorktreeEntry.fromJson)
+      .whereType<WorktreeEntry>()
+      .where((w) => !w.bare && pathKey(w.path) != main)
+      .toList();
+}
+
+/// 경로 비교 키: 구분자를 `/`로, 끝 구분자를 떼고, 소문자로 (Windows는 대소문자를 가리지 않는다).
+String pathKey(String path) => path.replaceAll('\\', '/').replaceAll(RegExp(r'/+$'), '').toLowerCase();
+
+/// 경로의 마지막 조각. 없으면 경로 그대로.
+String lastSegment(String path) {
+  final parts = path.split(RegExp(r'[\\/]')).where((p) => p.isNotEmpty);
+  return parts.isEmpty ? path : parts.last;
+}
