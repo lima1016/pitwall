@@ -240,4 +240,39 @@ describe('SessionCard', () => {
     render(<SessionCard session={session({ status: 'ended' })} projectName="app" onDismiss={vi.fn()} dismissing />)
     expect((screen.getByRole('button', { name: /Remove from board/ }) as HTMLButtonElement).disabled).toBe(true)
   })
+
+  describe('pin to split view', () => {
+    it('toggles the pin without opening the large view', () => {
+      const onOpen = vi.fn()
+      const onTogglePin = vi.fn()
+      render(<SessionCard session={session()} projectName="app" onOpen={onOpen} onTogglePin={onTogglePin} />)
+      const pin = screen.getByRole('button', { name: 'Add to split view: app · abcdef12' })
+      expect(pin.getAttribute('aria-pressed')).toBe('false')
+      fireEvent.click(pin)
+      expect(onTogglePin).toHaveBeenCalledTimes(1)
+      expect(onOpen).not.toHaveBeenCalled()
+    })
+
+    it('shows the pressed state and stays usable at the limit when already pinned', () => {
+      render(<SessionCard session={session()} projectName="app" onTogglePin={vi.fn()} pinned pinFull />)
+      const pin = screen.getByRole('button', { name: /Add to split view/ }) as HTMLButtonElement
+      expect(pin.getAttribute('aria-pressed')).toBe('true')
+      expect(pin.disabled).toBe(false)
+    })
+
+    it('is disabled with a reason when the split view is full', () => {
+      render(<SessionCard session={session()} projectName="app" onTogglePin={vi.fn()} pinFull />)
+      const pin = screen.getByRole('button', { name: /Add to split view/ }) as HTMLButtonElement
+      expect(pin.disabled).toBe(true)
+      expect(pin.title).toMatch(/up to 4 sessions/)
+    })
+
+    it('is hidden without a handler and on finished sessions', () => {
+      render(<SessionCard session={session()} projectName="app" />)
+      expect(screen.queryByRole('button', { name: /Add to split view/ })).toBeNull()
+      cleanup()
+      render(<SessionCard session={session({ status: 'ended' })} projectName="app" onTogglePin={vi.fn()} />)
+      expect(screen.queryByRole('button', { name: /Add to split view/ })).toBeNull()
+    })
+  })
 })

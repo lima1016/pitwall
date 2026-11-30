@@ -1,9 +1,10 @@
 import type { ConnectionState } from '../api/socket.ts'
 import type { Decision, Session } from '../api/types.ts'
 import { useT } from '../i18n/index.ts'
-import { answerableRequestId, canStop, isFinished, sessionKey, sessionName } from '../session.ts'
+import { answerableRequestId, canStop, isFinished, MAX_PINNED, sessionKey, sessionName } from '../session.ts'
 import { Icon } from './Icon.tsx'
-import { PermissionActions } from './PermissionActions.tsx'
+import { PermissionBlock } from './PermissionBlock.tsx'
+import { PinButton } from './PinButton.tsx'
 import { StatusBadge } from './StatusBadge.tsx'
 import { Terminal } from './Terminal.tsx'
 
@@ -22,6 +23,10 @@ interface Props {
   onAnswer?: (s: Session, decision: Decision, message?: string) => void
   /** 응답을 보내는 중 */
   answering?: boolean
+  /** 분할 보기에 고정된 sessionKey들 */
+  pinnedKeys?: readonly string[]
+  /** 있으면 탭마다 [분할 보기에 추가] 버튼을 보인다. 값은 sessionKey */
+  onTogglePin?: (key: string) => void
 }
 
 /** 크게 보기 (DESIGN.md 8장). owned 세션은 터미널, observed 세션은 IDE 안내. */
@@ -36,21 +41,16 @@ export function FocusView({
   onStop,
   onAnswer,
   answering,
+  pinnedKeys,
+  onTogglePin,
 }: Props) {
   const t = useT()
   const key = sessionKey(s)
   const finished = isFinished(s)
   const requestId = answerableRequestId(s)
+  const pinFull = (pinnedKeys?.length ?? 0) >= MAX_PINNED
 
-  const permissionBlock = s.pending?.kind === 'permission' && (
-    <div className="card-pending">
-      <div className="card-label">{t('card.permission')}</div>
-      <code className="card-code">{s.pending.summary || s.pending.tool_name}</code>
-      {requestId && onAnswer && (
-        <PermissionActions key={requestId} busy={answering ?? false} onAnswer={(d, m) => onAnswer(s, d, m)} />
-      )}
-    </div>
-  )
+  const permissionBlock = <PermissionBlock session={s} onAnswer={onAnswer} answering={answering} />
 
   return (
     <section className="focus">
@@ -74,6 +74,14 @@ export function FocusView({
                   <StatusBadge status={x.status} />
                   <span>{sessionName(x)}</span>
                 </button>
+                {onTogglePin && (
+                  <PinButton
+                    session={x}
+                    pinned={pinnedKeys?.includes(k) ?? false}
+                    full={pinFull}
+                    onToggle={() => onTogglePin(k)}
+                  />
+                )}
               </li>
             )
           })}

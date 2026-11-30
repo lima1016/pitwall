@@ -149,8 +149,59 @@ describe('FocusView', () => {
     const nav = screen.getByRole('navigation', { name: 'Other sessions' })
     const current = nav.querySelector('[aria-current="page"]')
     expect(current?.textContent).toContain('app-login')
-    fireEvent.click(screen.getByRole('button', { name: /api · other-se/ }))
+    // 탭마다 [분할 보기에 추가] 버튼도 같은 이름을 담으므로 탭 버튼만 고른다
+    const tab = Array.from(nav.querySelectorAll<HTMLButtonElement>('.focus-tab')).find((b) =>
+      /api · other-se/.test(b.textContent ?? ''),
+    )!
+    fireEvent.click(tab)
     expect(p.onSelect).toHaveBeenCalledWith('other-session-id')
+  })
+
+  describe('pin to split view', () => {
+    function setupPin(pinnedKeys: string[], others: Session[] = []) {
+      const s = ownedSession()
+      const onTogglePin = vi.fn()
+      render(
+        <FocusView
+          session={s}
+          sessions={[s, ...others]}
+          projectName="app"
+          connection="open"
+          stopping={false}
+          onBack={vi.fn()}
+          onSelect={vi.fn()}
+          onStop={vi.fn()}
+          pinnedKeys={pinnedKeys}
+          onTogglePin={onTogglePin}
+        />,
+      )
+      return onTogglePin
+    }
+
+    it('has no pin buttons unless the parent supports the split view', () => {
+      setup(ownedSession())
+      expect(screen.queryByRole('button', { name: /Add to split view/ })).toBeNull()
+    })
+
+    it('toggles a tab by its sessionKey and reports the state with aria-pressed', () => {
+      const other = session({ id: 'other-session-id', workspace: 'C:/work/api' })
+      const onTogglePin = setupPin(['other-session-id'], [other])
+      const mine = screen.getByRole('button', { name: /Add to split view: app-login/ })
+      const theirs = screen.getByRole('button', { name: /Add to split view: api/ })
+      expect(mine.getAttribute('aria-pressed')).toBe('false')
+      expect(theirs.getAttribute('aria-pressed')).toBe('true')
+      fireEvent.click(mine)
+      expect(onTogglePin).toHaveBeenCalledWith('tag-1')
+    })
+
+    it('disables unpinned tabs at the limit with the reason, but still lets pinned ones go', () => {
+      const others = ['a', 'b', 'c'].map((id) => session({ id, workspace: `C:/work/${id}` }))
+      setupPin(['a', 'b', 'c', 'x'], others)
+      const mine = screen.getByRole('button', { name: /Add to split view: app-login/ }) as HTMLButtonElement
+      expect(mine.disabled).toBe(true)
+      expect(mine.title).toMatch(/up to 4 sessions/)
+      expect((screen.getByRole('button', { name: /Add to split view: a ·/ }) as HTMLButtonElement).disabled).toBe(false)
+    })
   })
 
   it('warns that terminal input is paused while disconnected', () => {

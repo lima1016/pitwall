@@ -3,6 +3,7 @@ import { useT } from '../i18n/index.ts'
 import { answerableRequestId, canStop, isFinished, isOwned, isWaiting, sessionName } from '../session.ts'
 import { Icon } from './Icon.tsx'
 import { PermissionActions } from './PermissionActions.tsx'
+import { PinButton } from './PinButton.tsx'
 import { StatusBadge } from './StatusBadge.tsx'
 
 interface Props {
@@ -23,6 +24,11 @@ interface Props {
   /** 끝난 세션을 보드에서 지운다. 끝난 상태일 때만 버튼이 보인다 */
   onDismiss?: (s: Session) => void
   dismissing?: boolean
+  /** 있으면 [분할 보기에 추가] 토글을 보인다 */
+  onTogglePin?: () => void
+  pinned?: boolean
+  /** 고정이 최대 개수다 */
+  pinFull?: boolean
 }
 
 export function SessionCard({
@@ -37,6 +43,9 @@ export function SessionCard({
   selected,
   onDismiss,
   dismissing,
+  onTogglePin,
+  pinned,
+  pinFull,
 }: Props) {
   const t = useT()
   const waiting = isWaiting(s)
@@ -71,6 +80,10 @@ export function SessionCard({
           )}
         </h3>
         <StatusBadge status={s.status} />
+        {/* 끝난 세션은 분할 보기에 둘 수 없다 (고정에서 자동으로 빠진다) */}
+        {onTogglePin && !isFinished(s) && (
+          <PinButton session={s} pinned={pinned ?? false} full={pinFull ?? false} onToggle={onTogglePin} />
+        )}
         {/* 서버가 끝난 상태로 보낸 카드에만. 상태 판단은 서버를 따른다 (DESIGN.md 13장) */}
         {onDismiss && isFinished(s) && (
           <button
