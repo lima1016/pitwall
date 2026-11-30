@@ -23,6 +23,7 @@ import 'board_state.dart';
 import 'memory_revisions.dart';
 import 'project_nav.dart';
 import 'split_layout.dart';
+import 'status_groups.dart';
 
 enum ConnectionStatus { connecting, open, reconnecting, serverDown }
 
@@ -207,6 +208,29 @@ class BoardController extends ChangeNotifier {
   void setView(AppView v) {
     if (v == _view) return;
     _view = v;
+    _notify();
+  }
+
+  // ---- 보드 필터와 보기 (DESIGN.md 8.1 "M6.0 UI 개편" 보드). 크게 보기를 다녀와도 남는다. 저장하지 않는다. ----
+
+  StatusGroup? _boardGroup;
+  bool _boardList = false;
+
+  /// 보드 상태 필터. null이면 전체(세 묶음 모두).
+  StatusGroup? get boardGroup => _boardGroup;
+
+  /// true면 목록 보기(모든 묶음이 목록 줄), false면 카드 보기.
+  bool get boardList => _boardList;
+
+  void setBoardGroup(StatusGroup? g) {
+    if (g == _boardGroup) return;
+    _boardGroup = g;
+    _notify();
+  }
+
+  void setBoardList(bool v) {
+    if (v == _boardList) return;
+    _boardList = v;
     _notify();
   }
 

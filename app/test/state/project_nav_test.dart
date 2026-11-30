@@ -78,26 +78,5 @@ void main() {
     expect(projectSessions(list, 'p1').map((x) => x.id), ['a', 'c']);
     expect(projectSessions(list, 'p9'), isEmpty);
   });
-
-  group('groupByProject', () {
-    test('등록된 프로젝트 순서로 묶고 세션 없는 프로젝트는 뺀다. 미분류와 모르는 프로젝트는 맨 뒤 한 묶음', () {
-      final list = [
-        s('u1', project: null),
-        s('w1', project: 'p2'),
-        s('a1'),
-        s('x1', project: 'gone'),
-        s('a2'),
-      ];
-      final groups = groupByProject(list, projects);
-      expect(groups.map((g) => g.project?.id), ['p1', 'p2', null]);
-      expect(groups[0].sessions.map((x) => x.id), ['a1', 'a2']);
-      expect(groups[1].sessions.map((x) => x.id), ['w1']);
-      expect(groups[2].sessions.map((x) => x.id), ['u1', 'x1'], reason: '보드 순서 그대로');
-    });
-
-    test('미분류가 없으면 미분류 묶음도 없다. 세션이 없으면 빈 목록', () {
-      expect(groupByProject([s('a1')], projects).map((g) => g.project?.id), ['p1']);
-      expect(groupByProject(const [], projects), isEmpty);
-    });
-  });
+  // M6.0: "전체 세션" 보드의 프로젝트별 묶음(groupByProject)은 상태 묶음으로 바뀌었다 (status_groups_test).
 }

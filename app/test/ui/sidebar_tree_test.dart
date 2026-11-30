@@ -241,43 +241,13 @@ void main() {
     });
   });
 
-  group('전체 세션 보드는 프로젝트별로', () {
-    testWidgets('등록 순서대로 머리글 + 카드, 미분류는 맨 뒤. 세션 없는 프로젝트는 머리글 없음', (tester) async {
-      await pumpApp(tester, sessions: [
-        session('uuuu1111', project: null),
-        session('wwww1111', project: 'p2', status: Status.needsInput),
-        session('aaaa1111'),
-      ]);
-      final app = find.byKey(const ValueKey('board-group-p1'));
-      final web = find.byKey(const ValueKey('board-group-p2'));
-      final none = find.byKey(const ValueKey('board-group-unclassified'));
-      expect(app, findsOneWidget);
-      expect(web, findsOneWidget);
-      expect(none, findsOneWidget);
-      expect(find.byKey(const ValueKey('board-group-p3')), findsNothing);
-      double y(Finder f) => tester.getTopLeft(f).dy;
-      expect(y(app), lessThan(y(find.byKey(const ValueKey('card-aaaa1111')))));
-      expect(y(find.byKey(const ValueKey('card-aaaa1111'))), lessThan(y(web)));
-      expect(y(web), lessThan(y(find.byKey(const ValueKey('card-wwww1111')))));
-      expect(y(find.byKey(const ValueKey('card-wwww1111'))), lessThan(y(none)));
-      expect(y(none), lessThan(y(find.byKey(const ValueKey('card-uuuu1111')))));
-    });
-
-    testWidgets('머리글 이름을 누르면 그 프로젝트 터미널', (tester) async {
-      final c = await pumpApp(tester, sessions: [session('aaaa1111'), session('wwww1111', project: 'p2')]);
-      await tester.tap(find.byKey(const ValueKey('board-group-open-p2')));
-      await tester.pumpAndSettle();
-      expect(c.focused?.key, 'wwww1111');
-    });
-
-    testWidgets('미분류 범위는 묶지 않는다', (tester) async {
-      final c = await pumpApp(tester, sessions: [session('uuuu1111', project: null), session('aaaa1111')]);
-      c.setFilter(const UnclassifiedFilter());
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('board-group-unclassified')), findsNothing);
-      expect(find.byKey(const ValueKey('card-uuuu1111')), findsOneWidget);
-      expect(find.byKey(const ValueKey('card-aaaa1111')), findsNothing);
-    });
+  // M6.0: "전체 세션" 보드의 프로젝트별 묶음은 상태 묶음으로 바뀌었다 (board_test.dart).
+  testWidgets('미분류 범위는 미분류 세션만', (tester) async {
+    final c = await pumpApp(tester, sessions: [session('uuuu1111', project: null), session('aaaa1111')]);
+    c.setFilter(const UnclassifiedFilter());
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('card-uuuu1111')), findsOneWidget);
+    expect(find.byKey(const ValueKey('card-aaaa1111')), findsNothing);
   });
 
   for (final theme in [ThemeChoice.dark, ThemeChoice.light]) {

@@ -6,8 +6,8 @@ import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
 import '../state/board_state.dart';
+import '../state/status_groups.dart';
 import '../theme/tokens.dart';
-import 'board_groups.dart';
 import 'common.dart';
 import 'dashboard.dart';
 import 'focus_screen.dart';
@@ -164,15 +164,31 @@ class _BoardHeader extends StatelessWidget {
   }
 }
 
+/// 보드 (DESIGN.md 8.1 "M6.0 UI 개편" 보드): 머리줄(제목·요약·필터·보기 전환) + 상태 묶음
+/// (나를 기다림 / 작업 중 / 완료). 카드 보기에서는 대기·작업 중이 카드, 완료가 목록 줄. 목록 보기는 모두 줄.
 class BoardGrid extends StatelessWidget {
   const BoardGrid({super.key, required this.controller});
   final BoardController controller;
 
-  static const _minCard = 300.0;
-  static const _gap = S.s3;
+  static const _minCard = 330.0;
+  static const _gap = 12.0;
+  static const _padX = 28.0;
+
+  String _title() => switch (controller.filter) {
+    AllFilter() => L.boardAllTitle,
+    UnclassifiedFilter() => L.projectsUnclassified,
+    ProjectFilter(:final projectId) => controller.board.projectName(projectId) ?? L.boardAllTitle,
+  };
+
+  String _groupName(StatusGroup g) => switch (g) {
+    StatusGroup.waiting => L.groupWaiting,
+    StatusGroup.working => L.groupWorking,
+    StatusGroup.done => L.groupDone,
+  };
 
   @override
   Widget build(BuildContext context) {
+    final p = context.pal;
     final board = controller.board;
     final filter = controller.filter;
     final list = board.filtered(filter);
@@ -183,7 +199,13 @@ class BoardGrid extends StatelessWidget {
         lines: [filter is AllFilter ? L.boardEmpty : L.boardEmptyFiltered],
       );
     }
+    final groups = splitByStatus(list);
+    final only = controller.boardGroup;
+    final listMode = controller.boardList;
+    final now = DateTime.now();
+
     Widget card(Session s) => SessionCard(
+      key: ValueKey('card-${s.key}'),
       session: s,
       projectName: board.projectName(s.projectId),
       onOpen: () => controller.openSession(s),
@@ -191,30 +213,188 @@ class BoardGrid extends StatelessWidget {
       onAnswer: (d, m) => controller.answerPermission(s, d, message: m),
       dismissing: controller.isDismissing(s),
       onDismiss: () => controller.dismissSession(s),
+      now: now,
     );
-    // "전체 세션"은 프로젝트별로 묶는다 (DESIGN.md 8.1 "사이드바 트리와 프로젝트 = 터미널").
-    if (filter is AllFilter) return GroupedBoard(controller: controller, card: card, minCard: _minCard, gap: _gap);
+
+    Widget rows(List<Session> sessions) => Container(
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: p.line),
+      ),
+      child: Column(
+        children: [
+          for (var i = 0; i < sessions.length; i++)
+            SessionRow(
+              key: ValueKey('row-${sessions[i].key}'),
+              first: i == 0,
+              session: sessions[i],
+              projectName: board.projectName(sessions[i].projectId),
+              onOpen: () => controller.openSession(sessions[i]),
+              dismissing: controller.isDismissing(sessions[i]),
+              onDismiss: () => controller.dismissSession(sessions[i]),
+              now: now,
+            ),
+        ],
+      ),
+    );
+
     return LayoutBuilder(
       builder: (context, box) {
-        final width = box.maxWidth - S.s4 * 2;
+        final width = box.maxWidth - _padX * 2;
         final cols = ((width + _gap) / (_minCard + _gap)).floor().clamp(1, 6);
-        final cardWidth = (width - _gap * (cols - 1)) / cols;
+        final cardWidth = ((width - _gap * (cols - 1)) / cols).floorToDouble();
+        final shown = [
+          for (final g in StatusGroup.values)
+            if ((only == null || only == g) && groups[g]!.isNotEmpty) g,
+        ];
         return SingleChildScrollView(
-          padding: const EdgeInsets.all(S.s4),
-          child: Wrap(
-            spacing: _gap,
-            runSpacing: _gap,
+          padding: const EdgeInsets.fromLTRB(_padX, 18, _padX, 28),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              for (final s in list)
-                SizedBox(
-                  key: ValueKey('card-${s.key}'),
-                  width: cardWidth,
-                  child: card(s),
-                ),
+              _BoardHead(
+                controller: controller,
+                title: _title(),
+                summary: L.boardSummary(list.length, groups[StatusGroup.waiting]!.length),
+                counts: {for (final g in StatusGroup.values) g: groups[g]!.length},
+                total: list.length,
+                maxWidth: width,
+              ),
+              const SizedBox(height: 14),
+              for (final g in shown) ...[
+                _GroupHeader(key: ValueKey('board-group-${g.name}'), group: g, name: _groupName(g), count: groups[g]!.length),
+                const SizedBox(height: 10),
+                if (listMode || g == StatusGroup.done)
+                  rows(groups[g]!)
+                else
+                  // 대기 카드의 4px 고리(바깥 여백)만큼 간격을 줄여 줄이 맞게 한다.
+                  Wrap(
+                    spacing: _gap,
+                    runSpacing: _gap,
+                    children: [
+                      for (final s in groups[g]!)
+                        SizedBox(width: cardWidth, child: card(s)),
+                    ],
+                  ),
+                const SizedBox(height: 22),
+              ],
             ],
           ),
         );
       },
+    );
+  }
+}
+
+/// 보드 머리줄: 제목(범위 이름), 요약, 상태 필터와 카드/목록 전환. 좁으면 세그먼트가 아래 줄로 내려간다.
+class _BoardHead extends StatelessWidget {
+  const _BoardHead({
+    required this.controller,
+    required this.title,
+    required this.summary,
+    required this.counts,
+    required this.total,
+    required this.maxWidth,
+  });
+  final BoardController controller;
+  final String title;
+  final String summary;
+  final Map<StatusGroup, int> counts;
+  final int total;
+  final double maxWidth;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    Widget fit(Widget w) => ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: maxWidth),
+      child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: w),
+    );
+    final filter = Segmented<StatusGroup?>(
+      keyPrefix: 'board-filter',
+      value: controller.boardGroup,
+      onChanged: controller.setBoardGroup,
+      options: [
+        SegmentOption(null, L.filterAll, id: 'all', count: total),
+        SegmentOption(StatusGroup.waiting, L.filterWaiting, id: 'waiting', count: counts[StatusGroup.waiting]),
+        SegmentOption(StatusGroup.working, L.groupWorking, id: 'working', count: counts[StatusGroup.working]),
+        SegmentOption(StatusGroup.done, L.groupDone, id: 'done', count: counts[StatusGroup.done]),
+      ],
+    );
+    final view = Segmented<bool>(
+      keyPrefix: 'board-view',
+      value: controller.boardList,
+      onChanged: controller.setBoardList,
+      options: [
+        SegmentOption(false, L.viewCards, id: 'cards', icon: Icons.grid_view_rounded, iconOnly: true),
+        SegmentOption(true, L.viewList, id: 'list', icon: Icons.view_list_rounded, iconOnly: true),
+      ],
+    );
+    return Wrap(
+      spacing: 12,
+      runSpacing: 10,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        fit(
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Text(
+                title,
+                key: const ValueKey('board-title'),
+                style: F.text(size: 17, weight: 590, color: p.fg).copyWith(letterSpacing: -0.25),
+              ),
+              const SizedBox(width: 12),
+              Text(summary, style: F.text(size: 12.5, color: p.muted)),
+            ],
+          ),
+        ),
+        fit(Row(mainAxisSize: MainAxisSize.min, children: [filter, const SizedBox(width: 8), view])),
+      ],
+    );
+  }
+}
+
+/// 묶음 머리줄 (목업 `.ghead`): 상태 점, 이름, 개수, 오른쪽 끝까지 구분선.
+class _GroupHeader extends StatelessWidget {
+  const _GroupHeader({super.key, required this.group, required this.name, required this.count});
+  final StatusGroup group;
+  final String name;
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final color = switch (group) {
+      StatusGroup.waiting => p.hot,
+      StatusGroup.working => p.run,
+      StatusGroup.done => p.ok,
+    };
+    return Row(
+      children: [
+        Container(
+          width: 6,
+          height: 6,
+          decoration: BoxDecoration(
+            color: color,
+            shape: BoxShape.circle,
+            boxShadow: group == StatusGroup.waiting ? [BoxShadow(color: p.hotBg, spreadRadius: 3)] : null,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Flexible(
+          flex: 0,
+          child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 12.5, weight: 590, color: p.fg2)),
+        ),
+        const SizedBox(width: 8),
+        Text('$count', style: F.text(size: 12.5, weight: 500, color: p.faint)),
+        const SizedBox(width: 6),
+        Expanded(child: Container(height: 1, color: p.line)),
+      ],
     );
   }
 }

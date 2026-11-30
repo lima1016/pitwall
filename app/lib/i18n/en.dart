@@ -767,7 +767,7 @@ class EnStrings extends Strings {
   }
 
   @override
-  final groupWaiting = 'Waiting for you';
+  final groupWaiting = 'Needs you';
   @override
   final groupWorking = 'Working';
   @override

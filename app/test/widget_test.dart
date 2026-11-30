@@ -151,18 +151,23 @@ void main() {
     expect(c.retries, 1);
   });
 
-  testWidgets('카드: 이름, 프로젝트, 브랜치, 상태, 현재 활동, 마지막 지시', (tester) async {
+  // M6.0 카드 (DESIGN.md 8.1 "M6.0 UI 개편" 보드): 마지막 지시는 카드에서 빠지고(크게 보기에 있다)
+  // 현재 활동은 "도구"와 "대상"으로 나눠 보인다. 완료 묶음은 목록 줄이다(board_test).
+  testWidgets('카드: 이름, 프로젝트, 브랜치, 상태, 현재 활동', (tester) async {
     await pumpApp(
       tester,
       sessions: [
-        session('abcdef1234', status: Status.idle, activity: 'Bash: cargo test', prompt: '테스트 돌려줘'),
+        session('abcdef1234', status: Status.working, activity: 'Bash: cargo test', prompt: '테스트 돌려줘'),
       ],
     );
-    expect(find.text('app · abcdef12'), findsOneWidget);
-    expect(find.text('feat/x'), findsOneWidget);
-    expect(find.text(ko.status(Status.idle)), findsOneWidget);
-    expect(find.text('Bash: cargo test'), findsOneWidget);
-    expect(find.text('테스트 돌려줘'), findsOneWidget);
+    final card = find.byKey(const ValueKey('card-abcdef1234'));
+    expect(find.descendant(of: card, matching: find.text('app · abcdef12')), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.text('app')), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.text('feat/x')), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.text(ko.status(Status.working))), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.text('Bash')), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.text('cargo test')), findsOneWidget);
+    expect(find.text('테스트 돌려줘'), findsNothing);
   });
 
   testWidgets('답할 수 있는 권한 요청: 카드에 [허용] [거부]. 누르기 전엔 0건, 누르면 정확히 1건', (tester) async {
@@ -203,11 +208,21 @@ void main() {
       tester,
       sessions: [session('zzzz9999', project: null, branch: null, status: Status.unknown, stale: true)],
     );
-    expect(find.text(ko.cardNoBranch), findsOneWidget);
-    expect(find.text(ko.status(Status.unknown)), findsOneWidget);
-    expect(find.text(ko.cardStale), findsOneWidget);
-    // 사이드바 줄, 카드의 프로젝트 이름, "전체 세션" 보드의 미분류 묶음 머리글 (8.1 "사이드바 트리와 프로젝트 = 터미널").
-    expect(find.text(ko.projectsUnclassified), findsNWidgets(3));
+    // M6.0: 모르는 상태는 "완료" 묶음의 목록 줄. 브랜치가 없으면 빼고, stale은 메타 줄에 붙는다.
+    final row = find.byKey(const ValueKey('row-zzzz9999'));
+    expect(find.descendant(of: row, matching: find.text(ko.status(Status.unknown))), findsOneWidget);
+    expect(find.descendant(of: row, matching: find.text('${ko.projectsUnclassified} · ${ko.cardStale}')), findsOneWidget);
+    expect(find.text(ko.cardNoBranch), findsNothing);
+    // 사이드바 "미분류" 줄
+    expect(find.text(ko.projectsUnclassified), findsOneWidget);
+  });
+
+  testWidgets('카드: 브랜치가 없으면 브랜치 칸을 빼고, stale이면 메타 줄에 안내', (tester) async {
+    await pumpApp(tester, sessions: [session('yyyy8888', project: null, branch: null, stale: true)]);
+    final card = find.byKey(const ValueKey('card-yyyy8888'));
+    expect(find.descendant(of: card, matching: find.text(ko.projectsUnclassified)), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.text(ko.cardStale)), findsOneWidget);
+    expect(find.text(ko.cardNoBranch), findsNothing);
   });
 
   // 2026-11-30 의미 바뀜 (DESIGN.md 13장): 프로젝트를 누르면 거르기 대신 그 프로젝트 터미널(크게 보기).
