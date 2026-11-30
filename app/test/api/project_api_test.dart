@@ -1,7 +1,6 @@
 // M5.5 메모리/Git API (DESIGN.md 6.1 메모리·git API 세부, 6.2 memory.changed).
 // 파싱은 관대하게, REST는 가짜 HttpServer로 경로·본문·오류 코드를 확인한다.
 
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
