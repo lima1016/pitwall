@@ -292,7 +292,8 @@ void main() {
         session('obs22222', status: Status.needsInput, activity: 'Read: a.rs', prompt: '고쳐줘',
             pending: const InputPending('어느 파일인가요?')),
       ]);
-      await tester.tap(find.text('app · obs22222'));
+      // 대기 세션은 사이드바 인박스에도 이름이 있어 카드를 키로 누른다.
+      await tester.tap(find.byKey(const ValueKey('card-obs22222')));
       await tester.pump();
       expect(find.byType(TerminalView), findsNothing);
       expect(find.text(ko.focusObserved), findsOneWidget);
@@ -304,7 +305,7 @@ void main() {
 
     testWidgets('권한 요청: 크게 보기에도 [허용] [거부]. [거부] → 사유 → 보내기 1건', (tester) async {
       final c = await pumpApp(tester, sessions: [session('obs33333', status: Status.needsPermission, pending: answerable)]);
-      await tester.tap(find.text('app · obs33333'));
+      await tester.tap(find.byKey(const ValueKey('card-obs33333')));
       await tester.pump();
       expect(c.answers, isEmpty);
       await tester.tap(find.text(ko.permDeny));
@@ -491,7 +492,7 @@ void main() {
       await theme.setChoice(ThemeChoice.light);
       await pumpApp(tester, sessions: [session('tag-9', tag: 'tag-9', status: Status.needsPermission, pending: answerable)], theme: theme);
       expect(paletteOf(tester), same(Palette.light));
-      await tester.tap(find.text('app · tag-9'));
+      await tester.tap(find.byKey(const ValueKey('card-tag-9')));
       await tester.pump();
       expect(find.byType(TerminalView), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -509,11 +510,12 @@ void main() {
 
       expect(find.text(ko.serverStarting), findsOneWidget);
       expect(find.byType(Sidebar), findsOneWidget);
-      expect(find.text('app · tag-9'), findsNothing);
+      // 보드(카드)는 아직 없다. 사이드바 인박스에는 이름이 보인다.
+      expect(find.byKey(const ValueKey('card-tag-9')), findsNothing);
 
       sup.set(LaunchPhase.ready);
       await tester.pump();
-      await tester.tap(find.text('app · tag-9'));
+      await tester.tap(find.byKey(const ValueKey('card-tag-9')));
       await tester.pump();
       expect(find.byType(TerminalView), findsOneWidget);
       expect(find.text(ko.permAllow), findsWidgets);

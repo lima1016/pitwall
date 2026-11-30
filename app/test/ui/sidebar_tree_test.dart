@@ -15,6 +15,7 @@ import 'package:pitwall_app/state/sidebar_tree.dart';
 import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/dialog_kit.dart' show PwPressable;
 import 'package:pitwall_app/ui/focus_screen.dart' show SplitPaneView;
+import 'package:pitwall_app/ui/sidebar.dart' show Sidebar;
 
 class FakeController extends BoardController {
   FakeController() : super(loadRuntime: () => const RuntimeMissing());
@@ -149,15 +150,14 @@ void main() {
       expect(tree.isExpanded('p1'), isTrue);
     });
 
-    testWidgets('세션이 없는 프로젝트는 "세션 없음 · ▶ 시작" 줄, [시작]은 바로 시작 1건', (tester) async {
+    // M6.0: "세션 없음 · ▶ 시작" 줄은 없앴다. 시작은 프로젝트 줄의 [▶] (DESIGN.md 8.1 "M6.0 UI 개편").
+    testWidgets('세션이 없는 프로젝트는 펼쳐도 아래 줄이 없다', (tester) async {
       final c = await pumpApp(tester);
       await tester.tap(find.byKey(const ValueKey('tree-chevron-p3')));
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('tree-empty-p3')), findsOneWidget);
-      expect(find.text(ko.navNoSessions), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('tree-empty-start-p3')));
-      await tester.pumpAndSettle();
-      expect(c.quick, ['p3']);
+      expect(find.byKey(const ValueKey('tree-empty-p3')), findsNothing);
+      expect(find.text(ko.navNoSessions), findsNothing);
+      expect(c.quick, isEmpty);
     });
   });
 
@@ -292,12 +292,28 @@ void main() {
         ],
       );
       await tapProject(tester, 'p1');
+      // M6.0: 인박스가 위에 있어 좁은 창에서는 아래 줄까지 스크롤한다.
+      await tester.dragUntilVisible(
+        find.byKey(const ValueKey('tree-chevron-p3')),
+        find.descendant(of: find.byType(Sidebar), matching: find.byType(Scrollable)).first,
+        const Offset(0, -80),
+      );
       await tester.tap(find.byKey(const ValueKey('tree-chevron-p3')));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
+      await tester.dragUntilVisible(
+        find.text(ko.projectsAll),
+        find.descendant(of: find.byType(Sidebar), matching: find.byType(Scrollable)).first,
+        const Offset(0, 80),
+      );
       await tester.tap(find.text(ko.projectsAll));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
+      await tester.dragUntilVisible(
+        projectRow('p3'),
+        find.descendant(of: find.byType(Sidebar), matching: find.byType(Scrollable)).first,
+        const Offset(0, -80),
+      );
       await tapProject(tester, 'p3');
       expect(tester.takeException(), isNull);
     });
