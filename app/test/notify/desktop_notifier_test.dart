@@ -1,0 +1,224 @@
+// 보드 변화 → 창 제목, 알림, 깜빡임, 알림 클릭 → 크게 보기 (DESIGN.md 8.1 "알림 (앱)").
+// 가짜 창(FakeShell)과 네트워크 없는 컨트롤러로 본다.
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pitwall_app/api/runtime.dart';
+import 'package:pitwall_app/api/types.dart';
+import 'package:pitwall_app/notify/desktop_notifier.dart';
+import 'package:pitwall_app/notify/desktop_shell.dart';
+import 'package:pitwall_app/notify/notify_rules.dart';
+import 'package:pitwall_app/state/board_state.dart';
+import 'package:pitwall_app/state/board_controller.dart';
+
+class FakeShell implements DesktopShell {
+  bool foreground = false;
+  final titles = <String>[];
+  final toasts = <ToastSpec>[];
+  int flashes = 0;
+  int fronts = 0;
+  void Function(String? key)? onClick;
+
+  @override
+  Future<bool> isForeground() async => foreground;
+  @override
+  Future<void> setTitle(String title) async => titles.add(title);
+  @override
+  Future<void> flash() async => flashes++;
+  @override
+  Future<void> bringToFront() async => fronts++;
+  @override
+  Future<void> notify(ToastSpec toast) async => toasts.add(toast);
+  @override
+  void setClickHandler(void Function(String? key) handler) => onClick = handler;
+}
+
+/// 쓰기 동작이 불리면 센다. 알림 경로에서는 0이어야 한다.
+class CountingController extends BoardController {
+  CountingController() : super(loadRuntime: () => const RuntimeMissing());
+  int writes = 0;
+
+  @override
+  Future<void> answerPermission(Session s, Decision decision, {String? message}) async => writes++;
+  @override
+  Future<void> stopSession(Session s) async => writes++;
+  @override
+  Future<void> dismissSession(Session s) async => writes++;
+}
+
+Session s(String id, {Status status = Status.working, String? project = 'p1', String? tag}) => Session(
+  id: id,
+  projectId: project,
+  workspace: r'C:\git\app',
+  branch: null,
+  origin: tag == null ? const ObservedOrigin() : OwnedOrigin(tag),
+  status: status,
+  currentActivity: null,
+  lastPrompt: 'prompt',
+  pending: status == Status.needsPermission
+      ? const PermissionPending(requestId: 'r1', toolName: 'Bash', summary: 'Bash: rm -rf x')
+      : null,
+  stale: false,
+  startedAt: null,
+  updatedAt: null,
+);
+
+const projects = [ProjectSummary(id: 'p1', name: 'app', path: r'C:\git\app', sessionCount: 0, waitingCount: 0)];
+
+/// 비동기 전달(isForeground 기다리기)이 끝날 때까지 흘려 보낸다.
+Future<void> settle() async {
+  for (var i = 0; i < 5; i++) {
+    await Future<void>.delayed(Duration.zero);
+  }
+}
+
+void main() {
+  late CountingController c;
+  late FakeShell shell;
+  late DesktopNotifier notifier;
+  var prefs = NotifyPrefs.defaults;
+  var prefsReads = 0;
+
+  setUp(() {
+    c = CountingController();
+    shell = FakeShell();
+    prefs = NotifyPrefs.defaults;
+    prefsReads = 0;
+    notifier = DesktopNotifier(
+      controller: c,
+      shell: shell,
+      loadPrefs: () {
+        prefsReads++;
+        return prefs;
+      },
+    );
+  });
+  tearDown(() {
+    notifier.dispose();
+    c.dispose();
+  });
+
+  Future<void> upsert(Session session) async {
+    c.board.apply(SessionUpserted(session));
+    c.debugSet();
+    await settle();
+  }
+
+  test('창이 뒤에 있을 때 권한 요청: 알림 1건 + 깜빡임, 제목에 대기 수. 같은 요청 갱신은 다시 알리지 않는다', () async {
+    c.board.replace(projects, [s('aaaa1111')]);
+    notifier.start();
+    await settle();
+    expect(shell.titles, ['pitwall']);
+
+    await upsert(s('aaaa1111', status: Status.needsPermission));
+    expect(shell.toasts.single.key, 'aaaa1111');
+    expect(shell.toasts.single.title, 'app · aaaa1111');
+    expect(shell.flashes, 1);
+    expect(shell.titles.last, 'pitwall (1)');
+
+    await upsert(s('aaaa1111', status: Status.needsPermission));
+    c.board.replace(projects, [s('aaaa1111', status: Status.needsPermission)]); // 재연결 스냅샷
+    c.debugSet();
+    await settle();
+    expect(shell.toasts, hasLength(1));
+    expect(shell.flashes, 1);
+
+    await upsert(s('aaaa1111'));
+    expect(shell.titles.last, 'pitwall');
+    await upsert(s('aaaa1111', status: Status.needsPermission));
+    expect(shell.toasts, hasLength(2), reason: '상태가 다시 바뀌면 다시 알린다');
+    expect(c.writes, 0, reason: '알림 경로는 권한 응답·중지를 부르지 않는다');
+  });
+
+  test('제목은 대기 수가 바뀔 때만 다시 쓴다', () async {
+    notifier.start();
+    await settle();
+    await upsert(s('a1'));
+    await upsert(s('a2'));
+    expect(shell.titles, ['pitwall']);
+    await upsert(s('a1', status: Status.needsInput));
+    await upsert(s('a2', status: Status.needsPermission));
+    expect(shell.titles, ['pitwall', 'pitwall (1)', 'pitwall (2)']);
+  });
+
+  test('창이 앞에 있고 보드(전체)를 보고 있으면 알리지도 깜빡이지도 않는다', () async {
+    shell.foreground = true;
+    notifier.start();
+    await upsert(s('aaaa1111', status: Status.needsInput));
+    expect(shell.toasts, isEmpty);
+    expect(shell.flashes, 0);
+    expect(shell.titles.last, 'pitwall (1)');
+  });
+
+  test('창이 앞에 있어도 다른 세션 크게 보기면 알린다 (깜빡이지는 않는다)', () async {
+    shell.foreground = true;
+    c.board.replace(projects, [s('mine1111'), s('aaaa1111')]);
+    c.openSession(c.board.byKey('mine1111')!);
+    notifier.start();
+    await upsert(s('aaaa1111', status: Status.needsInput));
+    expect(shell.toasts.single.key, 'aaaa1111');
+    expect(shell.flashes, 0);
+
+    await upsert(s('mine1111', status: Status.needsInput));
+    expect(shell.toasts, hasLength(1), reason: '보고 있는 세션은 알리지 않는다');
+  });
+
+  test('다른 프로젝트로 걸러 보고 있으면 알린다', () async {
+    shell.foreground = true;
+    c.setFilter(const ProjectFilter('p2'));
+    notifier.start();
+    await upsert(s('aaaa1111', status: Status.needsInput));
+    expect(shell.toasts, hasLength(1));
+  });
+
+  test('설정에서 끈 종류는 알리지 않는다. 설정은 알릴 일이 생길 때마다 다시 읽는다', () async {
+    prefs = const NotifyPrefs(needsPermission: true, needsInput: false, done: false);
+    notifier.start();
+    await upsert(s('a1'));
+    expect(prefsReads, 0, reason: '알릴 일이 없으면 읽지 않는다');
+    await upsert(s('a1', status: Status.needsInput));
+    expect(shell.toasts, isEmpty);
+    expect(shell.flashes, 0);
+    expect(prefsReads, 1);
+
+    prefs = const NotifyPrefs(needsPermission: true, needsInput: true, done: true);
+    await upsert(s('a1', status: Status.idle));
+    expect(shell.toasts.single.key, 'a1');
+  });
+
+  test('설정을 읽다 예외가 나면 기본값으로 알린다', () async {
+    notifier.dispose();
+    notifier = DesktopNotifier(controller: c, shell: shell, loadPrefs: () => throw StateError('broken'));
+    notifier.start();
+    await upsert(s('a1', status: Status.needsPermission));
+    expect(shell.toasts, hasLength(1));
+  });
+
+  test('알림 클릭: 창을 앞으로 + 그 세션 크게 보기 (owned는 tag로)', () async {
+    c.board.replace(projects, [s('claude-1', tag: 'tag-1', status: Status.needsInput)]);
+    notifier.start();
+    shell.onClick!('tag-1');
+    await settle();
+    expect(shell.fronts, 1);
+    expect(c.focused?.key, 'tag-1');
+    expect(c.writes, 0);
+  });
+
+  test('묶음 알림(key 없음)이나 없어진 세션 클릭: 창만 앞으로', () async {
+    c.board.replace(projects, [s('a1')]);
+    notifier.start();
+    shell.onClick!(null);
+    shell.onClick!('gone');
+    await settle();
+    expect(shell.fronts, 2);
+    expect(c.focused, isNull);
+  });
+
+  test('dispose 뒤에는 보드가 바뀌어도 아무것도 하지 않는다', () async {
+    notifier.start();
+    await settle();
+    notifier.dispose();
+    await upsert(s('a1', status: Status.needsPermission));
+    expect(shell.toasts, isEmpty);
+    expect(shell.titles, ['pitwall']);
+  });
+}
