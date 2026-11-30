@@ -1,4 +1,4 @@
-﻿# pitwall installer for Windows.
+# pitwall installer for Windows.
 #
 #   irm https://raw.githubusercontent.com/lima1016/pitwall/main/install.ps1 | iex
 #
