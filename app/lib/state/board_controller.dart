@@ -20,6 +20,7 @@ import '../api/types.dart';
 import '../api/usage.dart';
 import '../i18n/ko.dart';
 import 'board_state.dart';
+import 'memory_revisions.dart';
 
 enum ConnectionStatus { connecting, open, reconnecting, serverDown }
 
@@ -57,6 +58,12 @@ class BoardController extends ChangeNotifier {
 
   /// owned 세션 터미널 입출력. 보드와 같은 `/ws` 연결을 쓴다.
   final pty = PtyHub();
+
+  /// 프로젝트별 `memory.changed` 번호. 메모리/Git 패널(M5.5)이 듣는다.
+  final memory = MemoryRevisions();
+
+  /// 메모리/Git 패널이 REST를 부를 때 쓴다. 연결되어 있지 않으면 null.
+  PitwallApi? get api => _status == ConnectionStatus.open ? _api : null;
 
   ConnectionStatus _status = ConnectionStatus.connecting;
   ConnectionStatus get status => _status;
@@ -219,6 +226,9 @@ class BoardController extends ChangeNotifier {
           case PtyOutputEvent(:final sessionId, data: final out):
             pty.handleOutput(sessionId, out);
             return;
+          case MemoryChanged(:final projectId):
+            memory.bump(projectId);
+            return;
           case SessionUpserted(:final session):
             pty.noteSession(session);
           default:
@@ -260,6 +270,8 @@ class BoardController extends ChangeNotifier {
     lastError = null;
     _status = ConnectionStatus.open;
     _notify();
+    // 끊긴 사이 memory.changed를 놓쳤을 수 있다. 열린 메모리 패널이 다시 읽는다.
+    memory.bumpAll();
     _maybeRefreshProjects();
     _checkAutoDismiss();
   }
@@ -552,6 +564,7 @@ class BoardController extends ChangeNotifier {
     _generation++;
     _timer?.cancel();
     _teardown();
+    memory.dispose();
     super.dispose();
   }
 }

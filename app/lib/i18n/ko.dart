@@ -206,6 +206,48 @@ abstract final class Ko {
   static const dashEmptyTitle = '첫 프로젝트를 추가하세요';
   static const dashEmpty = '아직 프로젝트가 없습니다. 왼쪽에서 폴더를 추가하세요.';
 
+  // 메모리/Git 패널 (M5.5, 웹 panel.* / memory.* / git.*)
+  static String panelTitle(String name) => '$name 프로젝트 패널';
+  static const panelClose = '패널 닫기';
+  static const panelMemory = '메모리';
+  static const panelGit = 'Git';
+  static const memoryLoading = '메모리 파일을 불러오는 중…';
+  static String memoryLoadFailed(String m) => '메모리 파일을 읽지 못했습니다: $m';
+  static const memoryEmptyTitle = '저장된 메모리가 없습니다';
+  static const memoryEmpty = '아직 메모리 파일이 없습니다 (CLAUDE.md, CLAUDE.local.md, .claude/).';
+  static const memoryFiles = '메모리 파일';
+  static const memorySkipped = '보여 주지 않는 파일';
+  static const memorySkipBinary = '텍스트 아님';
+  static const memorySkipTooLarge = '1 MiB 초과';
+  static const memoryChanged = '방금 변경됨';
+  static String memoryEditor(String path) => '$path 내용';
+  static const memorySave = '저장';
+  static const memorySaving = '저장하는 중…';
+  static const memoryRevert = '되돌리기';
+  static const memoryUnsaved = '저장하지 않은 수정';
+  static const memorySaveHint = 'Ctrl+S 저장';
+  static String memorySaveFailed(String m) => '저장하지 못했습니다: $m';
+  static String memoryDiscardConfirm(String path) => '$path의 저장하지 않은 수정을 버릴까요?';
+  static const memoryCloseConfirm = '저장하지 않은 수정이 있습니다. 버리고 패널을 닫을까요?';
+  static const memoryDiscardTitle = '수정 버리기';
+  static const memoryDiscard = '버리기';
+  static const memoryConflict =
+      '편집을 시작한 뒤 다른 곳에서 이 파일이 바뀌었습니다. 내 수정은 편집 칸에 그대로 있습니다. 아래 최신 내용과 비교해서 고르세요.';
+  static const memoryConflictDeleted = '편집을 시작한 뒤 다른 곳에서 이 파일이 지워졌습니다. 내 수정은 편집 칸에 그대로 있습니다.';
+  static const memoryLatest = '최신 내용';
+  static const memoryLoadLatest = '최신 내용 불러오기 (내 수정 버림)';
+  static const memoryOverwrite = '그래도 내 내용으로 저장';
+  static const gitRefresh = '새로고침';
+  static const gitLoading = '불러오는 중…';
+  static String gitFailed(String m) => 'git 상태를 읽지 못했습니다: $m';
+  static const gitBranch = '브랜치';
+  static const gitDetached = 'detached HEAD';
+  static const gitBare = 'bare';
+  static const gitChanged = '변경 파일';
+  static const gitWorktrees = 'worktree';
+  static const gitCommits = '최근 커밋';
+  static const gitNoCommits = '아직 커밋이 없습니다.';
+
   static String status(Status s) => switch (s) {
     Status.starting => '시작',
     Status.working => '작업 중',

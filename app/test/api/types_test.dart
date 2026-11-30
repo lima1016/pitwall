@@ -200,8 +200,8 @@ void main() {
       expect(Decision.deny.wire, 'deny');
     });
 
-    test('이번 단계에서 쓰지 않는 이벤트와 모르는 type은 IgnoredEvent', () {
-      for (final t in ['request.created', 'request.resolved', 'memory.changed', 'brand.new']) {
+    test('쓰지 않는 이벤트와 모르는 type은 IgnoredEvent (memory.changed는 M5.5부터 MemoryChanged)', () {
+      for (final t in ['request.created', 'request.resolved', 'brand.new']) {
         final e = BoardEvent.parse('{"type":"$t","session_id":"s1"}');
         expect(e, isA<IgnoredEvent>(), reason: t);
         expect((e as IgnoredEvent).type, t);
