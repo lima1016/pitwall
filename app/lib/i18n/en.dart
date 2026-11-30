@@ -168,6 +168,10 @@ class EnStrings extends Strings {
   @override
   final sessionDismiss = 'Remove from board';
   @override
+  final tabClose = 'Close tab';
+  @override
+  final tabCloseDismiss = 'Close and remove from board';
+  @override
   String dismissFailed(String m) => 'Could not remove the session: $m';
   @override
   final notConnected = 'Not connected to pitwall.';
@@ -655,6 +659,8 @@ class EnStrings extends Strings {
   @override
   final searchPlaceholder = 'Find sessions and projects, run commands';
   @override
+  final searchIconTip = 'Search (Ctrl K)';
+  @override
   final soon = 'Coming soon';
   @override
   final newSession = 'New session';
@@ -663,9 +669,11 @@ class EnStrings extends Strings {
   @override
   final inboxTitle = 'Waiting for you';
   @override
-  final inboxEmpty = 'Nothing is waiting';
+  String inboxWaiting(int n) => '$n waiting';
   @override
-  String inboxOpenTip(int n) => n == 1 ? '1 session waiting · open it' : '$n sessions waiting · open the first';
+  String inboxOpenTip(int n) => n == 1
+      ? '1 session is waiting for a permission or your input — click to open'
+      : '$n sessions are waiting for a permission or your input — click to open the first';
   @override
   final settingsTitle = 'Settings';
   @override

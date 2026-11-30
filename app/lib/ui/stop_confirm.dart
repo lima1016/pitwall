@@ -1,4 +1,4 @@
-// [세션 중지] 확인창. 크게 보기 머리줄과 분할 칸 머리줄이 같이 쓴다 (DESIGN.md 8장 "중지하면 카드도 사라진다").
+// [세션 중지] 확인창. 보드 카드, 크게 보기 탭 ×, 분할 칸 머리줄이 같이 쓴다 (DESIGN.md 8장 "중지하면 카드도 사라진다").
 // [중지]를 눌렀을 때만 stop을 보낸다. 사용자 확인 없이 세션을 죽이는 경로는 없다.
 
 import 'package:material_ui/material_ui.dart';
@@ -9,7 +9,8 @@ import '../state/board_controller.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
 
-Future<void> confirmStopSession(BuildContext context, BoardController controller, Session session) async {
+/// [중지]를 눌러 stop을 보냈으면 true(요청 실패 여부는 `controller.actionError`), 취소면 false.
+Future<bool> confirmStopSession(BuildContext context, BoardController controller, Session session) async {
   final p = context.pal;
   final ok = await showDialog<bool>(
     context: context,
@@ -31,5 +32,7 @@ Future<void> confirmStopSession(BuildContext context, BoardController controller
       ],
     ),
   );
-  if (ok == true) await controller.stopSession(session);
+  if (ok != true) return false;
+  await controller.stopSession(session);
+  return true;
 }

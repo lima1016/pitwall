@@ -289,11 +289,12 @@ class _FocusScreenState extends State<FocusScreen> {
         children: [
           _FocusTabs(
             projectName: c.board.projectName(current.projectId) ?? L.projectsUnclassified,
-            sessions: sameProject(c.board.sessions, current),
+            sessions: c.focusTabs(current),
             current: current.key,
             open: open,
             canSplit: _layout.canSplit,
             onSelect: _select,
+            onClose: (s) => closeFocusTab(context, c, s),
             onSplit: _split,
           ),
           // 넓으면 오른쪽에 검사 패널 (DESIGN.md 8.1 "M6.0 UI 개편" 크게 보기). 칸 자리는 늘 같은 Row 첫 칸이라
@@ -382,6 +383,7 @@ class _FocusTabs extends StatelessWidget {
     required this.open,
     required this.canSplit,
     required this.onSelect,
+    required this.onClose,
     required this.onSplit,
   });
   final String projectName;
@@ -390,6 +392,7 @@ class _FocusTabs extends StatelessWidget {
   final Set<String> open;
   final bool canSplit;
   final ValueChanged<Session> onSelect;
+  final ValueChanged<Session> onClose;
   final ValueChanged<Axis> onSplit;
 
   @override
@@ -442,6 +445,7 @@ class _FocusTabs extends StatelessWidget {
                         current: s.key == current,
                         open: open.contains(s.key),
                         onTap: () => onSelect(s),
+                        onClose: () => onClose(s),
                       ),
                     ),
                 ],
@@ -466,8 +470,30 @@ class _FocusTabs extends StatelessWidget {
   }
 }
 
-class _Tab extends StatelessWidget {
-  const _Tab({required this.session, required this.current, required this.open, required this.onTap});
+/// 탭 닫기 (DESIGN.md 8.1 "M6.0 UI 개편" 크게 보기 "탭 닫기"). 탭 ×와 가운데 버튼이 부르는 한 곳.
+/// owned 살아 있음 = 기존 중지 확인창을 거쳐야만 중지(취소하면 탭도 그대로), 끝남 = 보드에서 지우기,
+/// observed = 탭만 닫기. 권한 응답은 보내지 않는다.
+Future<void> closeFocusTab(BuildContext context, BoardController c, Session s) async {
+  if (s.canStop) {
+    if (c.isStopping(s)) return;
+    if (!await confirmStopSession(context, c, s)) return;
+    // stop이 실패했으면(오류 배너) 탭을 남겨 다시 시도할 수 있게 한다.
+    if (c.actionError == null) c.leaveTab(s.key);
+    return;
+  }
+  if (s.status.isFinished) {
+    c.leaveTab(s.key);
+    await c.dismissSession(s);
+    return;
+  }
+  c.hideTab(s.key);
+}
+
+/// 탭 × 툴팁: 닫으면 무슨 일이 생기는지 말한다.
+String _closeTip(Session s) => s.canStop ? L.sessionStop : (s.status.isFinished ? L.tabCloseDismiss : L.tabClose);
+
+class _Tab extends StatefulWidget {
+  const _Tab({required this.session, required this.current, required this.open, required this.onTap, required this.onClose});
   final Session session;
   final bool current;
 
@@ -475,27 +501,55 @@ class _Tab extends StatelessWidget {
   final bool open;
   final VoidCallback onTap;
 
+  /// × 또는 가운데(휠) 버튼.
+  final VoidCallback onClose;
+
+  @override
+  State<_Tab> createState() => _TabState();
+}
+
+class _TabState extends State<_Tab> {
+  bool _hover = false;
+
+  static const _closeSize = 16.0;
+
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    final s = session;
+    final s = widget.session;
+    final current = widget.current;
+    final open = widget.open;
     final color = p.status(s.status);
     final waiting = s.status.isWaiting;
-    return Tooltip(
+    // 다른 탭의 ×는 자리만 차지한다(올렸을 때 탭 폭이 흔들리지 않게).
+    final close = current || _hover
+        ? Tooltip(
+            message: _closeTip(s),
+            child: HoverSurface(
+              key: ValueKey('focus-tab-close-${s.key}'),
+              onTap: widget.onClose,
+              color: const Color(0x00000000),
+              noBorder: true,
+              radius: R.sm,
+              padding: const EdgeInsets.all(2),
+              child: Icon(Icons.close, size: _closeSize - 4, color: p.muted),
+            ),
+          )
+        : const SizedBox(width: _closeSize, height: _closeSize);
+    final tab = Tooltip(
       message: '${L.status(s.status)} · ${L.focusTabHint}',
       waitDuration: const Duration(milliseconds: 600),
       child: Semantics(
         button: true,
         selected: current,
         label: '${s.name}, ${L.status(s.status)}',
-        excludeSemantics: true,
         child: HoverSurface(
           key: ValueKey('focus-tab-${s.key}'),
-          onTap: onTap,
+          onTap: widget.onTap,
           radius: R.sm,
           color: current ? p.surface : const Color(0x00000000),
           borderColor: current ? p.line : const Color(0x00000000),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          padding: const EdgeInsets.only(left: 10, right: 4, top: 5, bottom: 5),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -519,10 +573,18 @@ class _Tab extends StatelessWidget {
                 const SizedBox(width: S.s1 + 2),
                 Text(L.status(s.status), style: F.text(size: 11, weight: 590, color: p.hot)),
               ],
+              const SizedBox(width: S.s1),
+              close,
             ],
           ),
         ),
       ),
+    );
+    // 가운데(휠) 버튼 = ×. 왼쪽 버튼 누르기는 그대로 그 세션 보기.
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(onTertiaryTapUp: (_) => widget.onClose(), child: tab),
     );
   }
 }

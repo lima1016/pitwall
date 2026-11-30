@@ -194,7 +194,7 @@ void main() {
           final owned = c.board.sessions.firstWhere((s) => s.origin is OwnedOrigin && !s.status.isWaiting);
           c.openSession(owned);
           await tester.pump();
-          // 좁으면 머리줄의 중지 버튼은 아이콘만(이름은 툴팁).
+          // 세션 중지는 지금 탭의 ×(이름은 툴팁).
           final stops = find.text(en.sessionStop).evaluate().length + find.byTooltip(en.sessionStop).evaluate().length;
           expect(stops, greaterThan(0));
           expectClean(tester);
