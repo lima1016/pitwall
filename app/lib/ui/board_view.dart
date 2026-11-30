@@ -9,6 +9,7 @@ import '../state/board_controller.dart';
 import '../state/board_state.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
+import 'dashboard.dart';
 import 'permission_actions.dart';
 import 'session_card.dart';
 import 'terminal_pane.dart';
@@ -30,6 +31,10 @@ class MainArea extends StatelessWidget {
       body = controller.status == ConnectionStatus.serverDown
           ? ServerDownView(reason: controller.downReason, onRetry: controller.retry)
           : const Center(child: _Spinner());
+    } else if (controller.view == AppView.dashboard) {
+      // 대시보드가 크게 보기보다 우선한다 (DESIGN.md 8.1 "M5.4 대시보드").
+      leading = DashboardLeading(controller: controller);
+      body = Dashboard(key: const ValueKey('dashboard'), controller: controller);
     } else if (focused != null) {
       leading = _FocusHeader(controller: controller, session: focused);
       body = FocusView(controller: controller, session: focused);
@@ -41,7 +46,15 @@ class MainArea extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        TopBar(leading: leading, trailing: ThemeSwitcher(controller: theme)),
+        TopBar(
+          leading: leading,
+          trailing: live
+              ? Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [ViewSwitcher(controller: controller), const SizedBox(width: S.s2), ThemeSwitcher(controller: theme)],
+                )
+              : ThemeSwitcher(controller: theme),
+        ),
         if (error != null) ErrorBanner(message: error, onClose: controller.clearActionError),
         Expanded(child: body),
       ],
@@ -124,10 +137,27 @@ class _BoardHeader extends StatelessWidget {
     return Row(
       children: [
         const SizedBox(width: S.s2),
-        Text(Ko.boardTitle, style: F.text(size: 14, weight: 590, color: p.fg)),
+        // 좁은 창에서는 상단 바 오른쪽(보기·테마 전환)에 자리를 내주고 말줄임한다.
+        Flexible(
+          child: Text(
+            Ko.boardTitle,
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.ellipsis,
+            style: F.text(size: 14, weight: 590, color: p.fg),
+          ),
+        ),
         const SizedBox(width: S.s3),
         if (counts.waiting > 0)
-          Text(Ko.waitingCount(counts.waiting), style: F.text(size: 12, weight: 590, color: p.hot)),
+          Flexible(
+            child: Text(
+              Ko.waitingCount(counts.waiting),
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.ellipsis,
+              style: F.text(size: 12, weight: 590, color: p.hot),
+            ),
+          ),
       ],
     );
   }
