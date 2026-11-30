@@ -1,9 +1,13 @@
 // owned 세션 터미널 (xterm 패키지). 웹 Terminal.tsx와 같은 역할 (DESIGN.md 8.1, 9장 M5.2).
 // 서버가 attach 때 링버퍼를 먼저 보내고 실시간 출력을 이어 보낸다. 출력은 해석하지 않고 그대로 그린다.
 // 입력 내용은 로그에 남기지 않는다.
+//
+// 텍스트 입력(IME, 유니코드)은 xterm 내장을 쓰지 않고 여기서 직접 붙인다 (DESIGN.md 11장, 13장).
+// xterm 4.0.0은 TextInputConfiguration에 viewId를 넣지 않아 Windows 엔진이 setClient를 거절한다.
 
 import 'dart:convert';
 
+import 'package:flutter/gestures.dart' show kPrimaryButton;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:xterm/xterm.dart';
@@ -50,17 +54,28 @@ class TerminalPane extends StatefulWidget {
   State<TerminalPane> createState() => _TerminalPaneState();
 }
 
-class _TerminalPaneState extends State<TerminalPane> implements PtyView {
+class _TerminalPaneState extends State<TerminalPane> with TextInputClient implements PtyView {
   late Terminal _terminal;
   late ByteConversionSink _decoder;
+  late GlobalKey<TerminalViewState> _viewKey;
   final _controller = TerminalController();
+  final _focus = FocusNode(debugLabel: 'terminal');
   VoidCallback? _unsubscribe;
+
+  /// 플랫폼 텍스트 입력 연결. 포커스가 있고 입력을 받을 때만 붙어 있다.
+  TextInputConnection? _connection;
+  TextEditingValue _value = TextEditingValue.empty;
+
+  /// IME 조합 중인 글자. PTY로 보내지 않고 커서 자리에 그리기만 한다.
+  String? _composing;
 
   @override
   void initState() {
     super.initState();
     _newTerminal();
     _unsubscribe = widget.hub.subscribe(widget.tag, this);
+    _focus.addListener(_syncInput);
+    _focusSoon();
   }
 
   /// 새 터미널과 UTF-8 스트리밍 디코더. 조각 경계에서 잘린 멀티바이트 문자(한글)를 이어 붙인다.
@@ -71,6 +86,7 @@ class _TerminalPaneState extends State<TerminalPane> implements PtyView {
     };
     terminal.onResize = (cols, rows, _, _) => _sendSize(cols, rows);
     _terminal = terminal;
+    _viewKey = GlobalKey<TerminalViewState>();
     _reported = null;
     // withCallback은 close 때 한 번만 내보내므로 쓰면 안 된다. 터미널 스트림은 닫히지 않는다.
     _decoder = const Utf8Decoder(
@@ -88,6 +104,7 @@ class _TerminalPaneState extends State<TerminalPane> implements PtyView {
     setState(_newTerminal);
     // 새 터미널도 지금 크기를 서버에 알린다 (첫 레이아웃 뒤).
     WidgetsBinding.instance.addPostFrameCallback((_) => _reportSize());
+    _focusSoon();
   }
 
   /// 서버에 마지막으로 알린 크기. 같은 크기를 다시 보내지 않는다.
@@ -110,15 +127,150 @@ class _TerminalPaneState extends State<TerminalPane> implements PtyView {
       _unsubscribe?.call();
       _newTerminal();
       _unsubscribe = widget.hub.subscribe(widget.tag, this);
+      _focusSoon();
+    }
+    if (old.readOnly != widget.readOnly) {
+      _syncInput();
+      _focusSoon();
     }
   }
 
   @override
   void dispose() {
     _unsubscribe?.call();
+    _focus.removeListener(_syncInput);
+    _closeInput();
+    _focus.dispose();
     _controller.dispose();
     super.dispose();
   }
+
+  // ---- 포커스와 텍스트 입력 ----
+
+  /// 입력을 받을 수 있으면 다음 프레임에 포커스를 잡는다 (크게 보기 진입, 다시 연결).
+  void _focusSoon() {
+    if (widget.readOnly) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !widget.readOnly) _takeFocus();
+    });
+  }
+
+  /// 포커스를 잡고 텍스트 입력을 붙인다. 이미 포커스가 있어도 입력 연결이 끊겼으면 다시 붙인다.
+  void _takeFocus() {
+    _focus.requestFocus();
+    _syncInput();
+  }
+
+  void _syncInput() {
+    if (!mounted) return;
+    if (_focus.hasFocus && !widget.readOnly) {
+      _openInput();
+    } else {
+      _closeInput();
+    }
+  }
+
+  void _openInput() {
+    final c = _connection;
+    if (c != null && c.attached) {
+      c.show();
+      return;
+    }
+    _value = TextEditingValue.empty;
+    final connection = TextInput.attach(
+      this,
+      TextInputConfiguration(
+        // Windows 엔진은 viewId가 없으면 setClient를 거절한다.
+        viewId: View.of(context).viewId,
+        inputAction: TextInputAction.newline,
+        autocorrect: false,
+        enableSuggestions: false,
+        enableIMEPersonalizedLearning: false,
+      ),
+    );
+    _connection = connection;
+    connection.show();
+    connection.setEditingState(_value);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _updateImeRect());
+  }
+
+  void _closeInput() {
+    final c = _connection;
+    _connection = null;
+    if (c != null && c.attached) c.close();
+    _setComposing(null);
+  }
+
+  /// 조합 글자를 xterm 렌더러에 넘긴다. TerminalView가 다시 빌드되면 지워지므로 빌드 뒤에도 다시 넣는다.
+  void _setComposing(String? text) {
+    _composing = text;
+    _applyComposing();
+  }
+
+  void _applyComposing() {
+    final view = _viewKey.currentState;
+    if (view == null || !view.mounted) return;
+    view.renderTerminal.composingText = _composing;
+  }
+
+  /// IME 후보창이 커서 근처에 뜨도록 위치를 알려 준다.
+  void _updateImeRect() {
+    final c = _connection;
+    final view = _viewKey.currentState;
+    if (c == null || !c.attached || view == null || !view.mounted) return;
+    final box = view.renderTerminal;
+    if (!box.hasSize) return;
+    c.setEditableSizeAndTransform(box.size, box.getTransformTo(null));
+    final caret = view.cursorRect;
+    c.setComposingRect(caret);
+    c.setCaretRect(caret);
+  }
+
+  /// 조합 중에는 키를 터미널로 보내지 않는다 (IME가 처리한다). xterm 내장 입력과 같은 규칙.
+  KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) =>
+      _composing != null ? KeyEventResult.skipRemainingHandlers : KeyEventResult.ignored;
+
+  @override
+  TextEditingValue? get currentTextEditingValue => _value;
+
+  @override
+  AutofillScope? get currentAutofillScope => null;
+
+  @override
+  void updateEditingValue(TextEditingValue value) {
+    _value = value;
+    final composing = value.composing;
+    if (composing.isValid && !composing.isCollapsed) {
+      _setComposing(composing.textInside(value.text));
+      _updateImeRect();
+      return;
+    }
+    _setComposing(null);
+    if (value.text.isEmpty) return;
+    // 조합이 끝난 글자만 보낸다. 보낸 뒤 입력 상태를 비워 다음 입력을 새로 받는다.
+    _terminal.textInput(value.text);
+    _value = TextEditingValue.empty;
+    _connection?.setEditingState(_value);
+  }
+
+  /// Enter는 키 이벤트로 이미 보낸다. 여기서 또 보내면 두 번 들어간다.
+  @override
+  void performAction(TextInputAction action) {}
+
+  @override
+  void connectionClosed() {
+    _connection = null;
+    _setComposing(null);
+  }
+
+  @override
+  void updateFloatingCursor(RawFloatingCursorPoint point) {}
+
+  @override
+  void showAutocorrectionPromptRect(int start, int end) {}
+
+  @override
+  void performPrivateCommand(String action, Map<String, dynamic> data) {}
 
   @override
   Widget build(BuildContext context) {
@@ -126,23 +278,35 @@ class _TerminalPaneState extends State<TerminalPane> implements PtyView {
     return LayoutBuilder(
       builder: (context, _) {
         // 레이아웃이 끝나면 크기를 서버 PTY에 맞춰 둔다 (fit이 크기를 바꾸지 않았어도).
-        WidgetsBinding.instance.addPostFrameCallback((_) => _reportSize());
-        return TerminalView(
-          _terminal,
-          key: ObjectKey(_terminal),
-          controller: _controller,
-          theme: p.terminal,
-          textStyle: const TerminalStyle(
-            fontSize: 13,
-            fontFamily: F.mono,
-            fontFamilyFallback: [...F.monoFallback, 'Segoe UI Emoji'],
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _reportSize();
+          if (_composing != null) _applyComposing();
+        });
+        return Listener(
+          // 터미널을 누르면 확실히 포커스를 잡는다. 제스처 경쟁에 끼지 않아 선택·드래그는 그대로다.
+          onPointerDown: (e) {
+            if (!widget.readOnly && e.buttons == kPrimaryButton) _takeFocus();
+          },
+          child: TerminalView(
+            _terminal,
+            key: _viewKey,
+            controller: _controller,
+            focusNode: _focus,
+            theme: p.terminal,
+            textStyle: const TerminalStyle(
+              fontSize: 13,
+              fontFamily: F.mono,
+              fontFamilyFallback: [...F.monoFallback, 'Segoe UI Emoji'],
+            ),
+            padding: const EdgeInsets.all(S.s2),
+            readOnly: widget.readOnly,
+            // 내장 텍스트 입력은 끈다. 글자 키는 키 이벤트의 character로, IME는 위 TextInputClient로 받는다.
+            hardwareKeyboardOnly: true,
+            onKeyEvent: _onKeyEvent,
+            keyboardAppearance: p.brightness,
+            cursorType: TerminalCursorType.block,
+            shortcuts: terminalShortcuts,
           ),
-          padding: const EdgeInsets.all(S.s2),
-          autofocus: !widget.readOnly,
-          readOnly: widget.readOnly,
-          keyboardAppearance: p.brightness,
-          cursorType: TerminalCursorType.block,
-          shortcuts: terminalShortcuts,
         );
       },
     );
