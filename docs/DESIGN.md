@@ -150,7 +150,7 @@ pitwall/
 | 앱 상태 관리 | Flutter 기본 `ChangeNotifier` | 의존성 없음. 상태가 "연결 + 세션/프로젝트 목록" 하나라 riverpod의 provider 그래프가 필요 없다 (13장) |
 | 앱 HTTP/WebSocket | `dart:io` `HttpClient`, `WebSocket` | 헤더를 직접 정할 수 있어 서버 검사(7장)를 그대로 통과한다. 추가 패키지 없음 |
 | 앱 터미널 (M5.2) | `xterm` pub 패키지 | |
-| 앱 폰트 | Inter, JetBrains Mono를 앱에 번들 | `google_fonts`의 실행 중 다운로드는 오프라인에서 실패하고 외부 요청이 생긴다. 번들은 항상 같은 모양이다 |
+| 앱 폰트 | Inter, JetBrains Mono (번들 예정). 지금은 이름만 지정하고 없으면 Segoe UI/맑은 고딕, Cascadia Code/Consolas로 대체 | `google_fonts`의 실행 중 다운로드는 오프라인에서 실패하고 외부 요청이 생긴다. 번들하면 항상 같은 모양이다. M5.1 작업 환경에서 폰트 파일을 받을 수 없어 번들은 뒤로 미뤘다 (13장) |
 
 ### 3.3 사용량·비용 집계 (선택 기능)
 
@@ -520,7 +520,7 @@ pitwall은 프로세스를 실행하고 권한 요청에 답할 수 있다. 다�
 
 웹 UI와 같은 화면 구성과 디자인 톤을 따른다. 다른 점만 적는다.
 
-- **테마 토큰**: `web/src/index.css`의 `:root` 값(표면 4단계, 텍스트 4단계, `--brand`/`--accent`, `--line`/`--fill`, `--hot`/`--ok`/`--bad`, 차트 계열 색, radius `4/6/8/12/pill`, 간격 `4/8/16/24/32`)을 Dart 상수 한 파일(`app/lib/theme/tokens.dart`)에 그대로 옮긴다. 반투명 흰색은 같은 알파 값의 `Color`로 쓴다. 다크 전용이고 그림자는 쓰지 않는다. 폰트는 Inter(본문 400, 강조 510, 제목·활성 590)와 JetBrains Mono(세션 id·브랜치·경로·명령)를 번들한다. 가변 폰트 굵기 510/590은 `FontVariation('wght', …)`로 낸다.
+- **테마 토큰**: `web/src/index.css`의 `:root` 값(표면 4단계, 텍스트 4단계, `--brand`/`--accent`, `--line`/`--fill`, `--hot`/`--ok`/`--bad`, 차트 계열 색, radius `4/6/8/12/pill`, 간격 `4/8/16/24/32`)을 Dart 상수 한 파일(`app/lib/theme/tokens.dart`)에 그대로 옮긴다. 반투명 흰색은 같은 알파 값의 `Color`로 쓴다. 다크 전용이고 그림자는 쓰지 않는다. 폰트는 Inter(본문 400, 강조 510, 제목·활성 590)와 JetBrains Mono(세션 id·브랜치·경로·명령)이고, 웹 CSS와 같은 순서의 시스템 폰트를 대체 목록으로 둔다(`app/lib/theme/tokens.dart`의 `F`). 가변 폰트 굵기 510/590은 `FontVariation('wght', …)`로 내고, 가변 축이 없는 대체 폰트에서는 `FontWeight.w500/w600`이 쓰인다.
 - **상태 배지 색**: 웹 `.badge-*`와 같다. `working`/`starting` = accent, `needs_permission`/`needs_input` = hot(굵게), `idle`/`ended` = ok, `failed` = bad, `stopped` = muted. 서버가 모르는 상태값을 보내면 "알 수 없음"(muted)으로 보이고 크래시하지 않는다. 색만으로 구분하지 않도록 라벨 텍스트를 같이 쓴다.
 - **문구**: 이번 단계는 한국어만 둔다. 문구는 `app/lib/i18n/` 한 곳에 모아 나중에 영어를 더할 수 있게 한다 (웹과 같은 사전 방식).
 - **M5.1 화면** (읽기 전용):
@@ -723,5 +723,5 @@ UI 원칙:
 | 2026-11-30 | Flutter 분할 화면은 제자리 분할(크게 보기에서 [Split] → 그 자리에서 둘로, 경계선 드래그, 닫으면 합쳐짐, 최대 4칸). 웹의 핀 고정 → 별도 분할 보기 방식은 앱에 쓰지 않는다 | 사용자 피드백: "split 누르면 해당 화면에서 좁아져야지 뭔가 창이 뜨는듯한 느낌이자나... 창이 바로 나뉘어야지". VS Code/tmux 방식이 보던 맥락을 잃지 않는다. 4칸 제한은 웹과 같은 이유 |
 | 2026-11-30 | Flutter 앱 상태 관리는 `ChangeNotifier`(Flutter 기본) | riverpod보다 단순한 쪽. 상태가 연결 하나와 세션·프로젝트 목록뿐이고, 의존성을 늘리지 않으며 테스트에서 컨트롤러를 바로 만들어 쓸 수 있다. 화면이 늘어 상태가 얽히면 그때 다시 본다 |
 | 2026-11-30 | Flutter 앱은 REST와 `/ws` 모두 `Authorization: Bearer` 헤더로 토큰을 보내고 `Origin`을 붙이지 않는다. 서버 변경 없음 | `dart:io`는 WebSocket에도 헤더를 붙일 수 있고, 서버 `has_token`은 `/ws`에서도 Bearer를 받는다. Origin 없는 비브라우저 클라이언트 규칙(`pitwall hook`과 같은 경로)이라 서버를 고칠 필요가 없다. 토큰을 하위 프로토콜에 싣지 않으면 업그레이드 응답·프록시 로그에 남을 여지도 줄어든다 |
-| 2026-11-30 | Flutter 앱 폰트(Inter, JetBrains Mono)는 `google_fonts` 실행 중 다운로드 대신 번들(OFL 라이선스 파일 포함) | 오프라인에서도 같은 모양이고, 앱이 외부로 요청을 보내지 않는다(텔레메트리 없음 원칙과 같은 방향) |
+| 2026-11-30 | Flutter 앱 폰트(Inter, JetBrains Mono)는 `google_fonts` 실행 중 다운로드 대신 번들(OFL 라이선스 파일 포함)로 한다. M5.1에서는 폰트 파일을 `app/assets/fonts/`에 넣지 못해, 이름과 시스템 대체 목록(웹 CSS와 같은 순서)만 지정했다. 파일을 넣고 `pubspec.yaml`의 `fonts:`에 등록하면 코드 변경 없이 적용된다 | 오프라인에서도 같은 모양이고, 앱이 외부로 요청을 보내지 않는다(텔레메트리 없음 원칙과 같은 방향). M5.1 작업 환경에서 외부 다운로드가 막혀 있었다. 웹도 Google Fonts를 못 받으면 같은 시스템 폰트로 떨어지므로 지금 모양은 오프라인 웹과 같다 |
 | 2026-11-30 | Flutter 앱은 `/ws`가 열릴 때마다 REST로 세션·프로젝트 목록을 다시 받아 통째로 바꾼다 | 서버 스냅샷은 upsert만 보내서 끊긴 사이 지워진 세션이 남는다. 프로젝트 변경 이벤트도 없다. 웹은 이 동기화를 하지 않지만 앱은 오래 켜 두는 창이라 맞춘다 |
