@@ -14,6 +14,12 @@ web/dist-ssr/
 coverage/
 *.local
 
+# ── Flutter app (app/) ──────────────────────────────
+app/build/
+app/.dart_tool/
+app/.flutter-plugins-dependencies
+app/windows/flutter/ephemeral/
+
 # ── Logs ────────────────────────────────────────────
 *.log
 logs/
