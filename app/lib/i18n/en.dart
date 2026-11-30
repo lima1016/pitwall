@@ -665,9 +665,11 @@ class EnStrings extends Strings {
   @override
   final inboxTitle = 'Waiting for you';
   @override
-  final inboxEmpty = 'Nothing is waiting';
+  String inboxWaiting(int n) => '$n waiting';
   @override
-  String inboxOpenTip(int n) => n == 1 ? '1 session waiting · open it' : '$n sessions waiting · open the first';
+  String inboxOpenTip(int n) => n == 1
+      ? '1 session is waiting for a permission or your input — click to open'
+      : '$n sessions are waiting for a permission or your input — click to open the first';
   @override
   final settingsTitle = 'Settings';
   @override

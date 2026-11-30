@@ -383,7 +383,7 @@ abstract class Strings {
   String get newSession;
   String get newSessionTip;
   String get inboxTitle;
-  String get inboxEmpty;
+  String inboxWaiting(int n);
   String inboxOpenTip(int n);
   // 설정 창
   String get settingsTitle;

@@ -12,6 +12,7 @@ import 'package:pitwall_app/main.dart';
 import 'package:pitwall_app/notify/desktop_shell.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_controller.dart';
+import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/common.dart' show Segmented;
 import 'package:pitwall_app/ui/top_bar.dart';
 
@@ -119,22 +120,67 @@ void main() {
         waiting('perm1111', Status.needsPermission, const Duration(seconds: 5)),
       ],
     );
-    expect(find.byKey(const ValueKey('topbar-inbox-badge')), findsOneWidget);
-    expect(find.descendant(of: find.byKey(const ValueKey('topbar-inbox-badge')), matching: find.text('2')), findsOneWidget);
+    // 아이콘만이 아니라 글자가 있는 주황 알약: "대기 2".
+    final pill = find.byKey(const ValueKey('topbar-inbox'));
+    expect(find.descendant(of: pill, matching: find.text(ko.inboxWaiting(2))), findsOneWidget);
+    expect(ko.inboxWaiting(2), '대기 2');
+    expect(en.inboxWaiting(2), '2 waiting');
     expect(find.byTooltip(ko.inboxOpenTip(2)), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('topbar-inbox')));
+    final pal = tester.element(pill).pal;
+    final box = tester.widget<Container>(find.descendant(of: pill, matching: find.byType(Container)).first);
+    final deco = box.decoration! as BoxDecoration;
+    expect(deco.color, pal.hotBg);
+    expect((deco.border! as Border).top.color, pal.hotLine);
+    expect(
+      tester.widget<Text>(find.descendant(of: pill, matching: find.text(ko.inboxWaiting(2)))).style?.color,
+      pal.hot,
+    );
+    await tester.tap(pill);
     await tester.pump();
     expect(c.focused?.id, 'perm1111');
     expect(c.answers, isEmpty, reason: '여는 것만, 응답은 버튼을 눌렀을 때만');
   });
 
-  testWidgets('대기가 없으면 배지가 없고 인박스 버튼은 막힌다', (tester) async {
+  testWidgets('대기가 없으면 인박스 버튼을 그리지 않는다. 생기면 나타난다', (tester) async {
     final c = await pumpApp(tester, sessions: [session('work1111')]);
-    expect(find.byKey(const ValueKey('topbar-inbox-badge')), findsNothing);
-    expect(find.byTooltip(ko.inboxEmpty), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('topbar-inbox')), warnIfMissed: false);
+    expect(find.byKey(const ValueKey('topbar-inbox')), findsNothing);
+    expect(find.byIcon(Icons.inbox_outlined), findsNothing);
+    c.board.replace(projects, [waiting('input111', Status.needsInput, const Duration(seconds: 3))]);
+    c.debugSet(status: ConnectionStatus.open);
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: find.byKey(const ValueKey('topbar-inbox')), matching: find.text(ko.inboxWaiting(1))), findsOneWidget);
+  });
+
+  testWidgets('인박스 알약은 새로 생길 때 한 번만 짧게 강조한다. 애니메이션 줄이기면 생략', (tester) async {
+    // 공통 설정(애니메이션 줄이기 켬): 움직임이 없다.
+    final c = await pumpApp(tester, sessions: [waiting('input111', Status.needsInput, const Duration(seconds: 3))]);
+    expect(tester.hasRunningAnimations, isFalse);
+
+    // 줄이기를 끄고 다시 생기게 하면 한 번 움직이고 끝난다(끝없이 돌지 않아 pumpAndSettle이 끝난다).
+    tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures();
+    c.board.replace(projects, const []);
+    c.debugSet(status: ConnectionStatus.open);
     await tester.pump();
-    expect(c.focused, isNull);
+    expect(find.byKey(const ValueKey('topbar-inbox')), findsNothing);
+    c.board.replace(projects, [waiting('input111', Status.needsInput, const Duration(seconds: 3))]);
+    c.debugSet(status: ConnectionStatus.open);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.hasRunningAnimations, isTrue);
+    await tester.pumpAndSettle();
+    expect(tester.hasRunningAnimations, isFalse);
+    // 수가 바뀌는 것만으로는 다시 강조하지 않는다.
+    c.board.replace(projects, [
+      waiting('input111', Status.needsInput, const Duration(seconds: 3)),
+      waiting('input222', Status.needsInput, const Duration(seconds: 2)),
+    ]);
+    c.debugSet(status: ConnectionStatus.open);
+    await tester.pump();
+    expect(tester.hasRunningAnimations, isFalse);
+    expect(
+      find.descendant(of: find.byKey(const ValueKey('topbar-inbox')), matching: find.text(ko.inboxWaiting(2))),
+      findsOneWidget,
+    );
   });
 
   group('넘치지 않는다', () {
@@ -218,6 +264,21 @@ void main() {
       expect(find.byTooltip(en.newSessionTip), findsOneWidget);
       expect(find.text(en.viewBoard), findsNothing);
       expect(find.byTooltip(en.viewBoard), findsOneWidget);
+    });
+
+    testWidgets('en 640: 인박스 알약은 수만 보인다', (tester) async {
+      setLanguage(AppLanguage.en);
+      addTearDown(() => setLanguage(AppLanguage.ko));
+      await pumpChrome(
+        tester,
+        640,
+        sessions: [for (var i = 0; i < 3; i++) waiting('w$i', Status.needsInput, Duration(minutes: i))],
+      );
+      final pill = find.byKey(const ValueKey('topbar-inbox'));
+      expect(find.descendant(of: pill, matching: find.text('3')), findsOneWidget);
+      expect(find.descendant(of: pill, matching: find.text(en.inboxWaiting(3))), findsNothing);
+      expect(find.byTooltip(en.inboxOpenTip(3)), findsOneWidget);
+      expectClean(tester);
     });
 
     testWidgets('창을 줄이면 찾기 자리가 부드럽게 줄어든다(최대 360, 최소 180)', (tester) async {

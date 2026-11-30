@@ -650,9 +650,9 @@ class KoStrings extends Strings {
   @override
   final inboxTitle = '나를 기다리는 세션';
   @override
-  final inboxEmpty = '기다리는 세션 없음';
+  String inboxWaiting(int n) => '대기 $n';
   @override
-  String inboxOpenTip(int n) => '나를 기다리는 세션 $n개 · 맨 위 세션 열기';
+  String inboxOpenTip(int n) => '권한·입력을 기다리는 세션 $n개 — 눌러서 열기';
   @override
   final settingsTitle = '설정';
   @override

@@ -62,7 +62,7 @@ class AppTopBar extends StatelessWidget {
               final fit = TopBarFit.of(
                 width: box.maxWidth,
                 left: live ? _segmentWidth(context) : 0,
-                right: _rightWidth(context, settings: settings != null),
+                right: _rightWidth(context, settings: settings != null, waiting: inbox.length),
               );
               final right = Row(
                 mainAxisSize: MainAxisSize.min,
@@ -71,11 +71,16 @@ class AppTopBar extends StatelessWidget {
                     compact: fit.compact,
                     onPressed: live ? () => openNewSession(context, controller) : null,
                   ),
-                  const SizedBox(width: 6),
-                  _InboxButton(
-                    count: inbox.length,
-                    onPressed: inbox.isEmpty ? null : () => controller.openSession(inbox.first),
-                  ),
+                  // 기다리는 세션이 없으면 그리지 않는다. 생길 때마다 새 State라 강조가 한 번 돈다.
+                  if (inbox.isNotEmpty) ...[
+                    const SizedBox(width: 6),
+                    _InboxPill(
+                      count: inbox.length,
+                      compact: fit.compact,
+                      onPressed: () => controller.openSession(inbox.first),
+                    ),
+                  ],
+                  const SizedBox(width: 4),
                   if (settings != null)
                     TopBarIconButton(
                       key: const ValueKey('topbar-settings'),
@@ -135,10 +140,11 @@ class AppTopBar extends StatelessWidget {
     return 6 + cell(L.viewBoard) + cell(L.viewDashboard) + 2;
   }
 
-  /// 글자가 다 보이는 오른쪽 묶음 폭: [+ 새 세션] 6 인박스 [설정].
-  static double _rightWidth(BuildContext context, {required bool settings}) {
+  /// 글자가 다 보이는 오른쪽 묶음 폭: [+ 새 세션] (6 인박스 알약) 4 [설정].
+  static double _rightWidth(BuildContext context, {required bool settings, required int waiting}) {
     final newSession = 43 + _text(context, L.newSession, F.text(size: 13, weight: 590));
-    return newSession + 6 + TopBarIconButton.size + (settings ? TopBarIconButton.size : 0) + 2;
+    final pill = waiting == 0 ? 0.0 : 6 + _InboxPill.chrome + _text(context, L.inboxWaiting(waiting), _InboxPill.style);
+    return newSession + pill + 4 + (settings ? TopBarIconButton.size : 0) + 2;
   }
 }
 
@@ -384,57 +390,107 @@ class _NewSessionButtonState extends State<_NewSessionButton> {
   }
 }
 
-class _InboxButton extends StatelessWidget {
-  const _InboxButton({required this.count, required this.onPressed});
+/// 대기 인박스 알약: 점 + "대기 N" (좁으면 "N"만). 기다리는 세션이 있을 때만 그린다.
+/// 누르면 인박스 맨 위 세션 크게 보기. 새로 생길 때 한 번만 짧게 커졌다 돌아온다("애니메이션 줄이기"면 생략).
+class _InboxPill extends StatefulWidget {
+  const _InboxPill({required this.count, required this.compact, required this.onPressed});
   final int count;
-  final VoidCallback? onPressed;
+  final bool compact;
+  final VoidCallback onPressed;
+
+  static final style = F.text(size: 12, weight: 590);
+
+  /// 글자 말고 차지하는 폭: 좌우 여백 10 + 점 6 + 간격 6 + 테두리 2.
+  static const chrome = 34.0;
+
+  @override
+  State<_InboxPill> createState() => _InboxPillState();
+}
+
+class _InboxPillState extends State<_InboxPill> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 520));
+  late final Animation<double> _scale = TweenSequence<double>([
+    TweenSequenceItem(tween: Tween(begin: 1.0, end: 1.14).chain(CurveTween(curve: Curves.easeOut)), weight: 40),
+    TweenSequenceItem(tween: Tween(begin: 1.14, end: 1.0).chain(CurveTween(curve: Curves.easeInOut)), weight: 60),
+  ]).animate(_c);
+  bool _started = false;
+  bool _hover = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    if (!(MediaQuery.maybeDisableAnimationsOf(context) ?? false)) _c.forward();
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    return TopBarIconButton(
-      key: const ValueKey('topbar-inbox'),
-      icon: Icons.inbox_outlined,
-      tooltip: count == 0 ? L.inboxEmpty : L.inboxOpenTip(count),
-      onPressed: onPressed,
-      dimWhenDisabled: false,
-      badge: count == 0
-          ? null
-          : Container(
-              key: const ValueKey('topbar-inbox-badge'),
-              constraints: const BoxConstraints(minWidth: 15),
-              height: 15,
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: p.hot,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: p.panel, width: 2),
-              ),
-              child: Text(
-                count > 99 ? '99+' : '$count',
-                style: F.text(size: 9.5, weight: 700, color: const Color(0xFF111111)),
+    final tip = L.inboxOpenTip(widget.count);
+    final pill = Container(
+      height: 26,
+      padding: EdgeInsets.symmetric(horizontal: widget.compact ? 8 : 10),
+      decoration: BoxDecoration(
+        color: _hover ? p.hotLine : p.hotBg,
+        borderRadius: BorderRadius.circular(R.pill),
+        border: Border.all(color: p.hotLine),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (!widget.compact) ...[
+            SizedBox(
+              width: 6,
+              height: 6,
+              child: DecoratedBox(
+                decoration: BoxDecoration(color: p.hot, shape: BoxShape.circle),
               ),
             ),
+            const SizedBox(width: 6),
+          ],
+          Text(
+            widget.compact ? '${widget.count}' : L.inboxWaiting(widget.count),
+            maxLines: 1,
+            style: _InboxPill.style.copyWith(color: p.hot),
+          ),
+        ],
+      ),
+    );
+    return Tooltip(
+      message: tip,
+      child: Semantics(
+        button: true,
+        label: tip,
+        excludeSemantics: true,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => setState(() => _hover = true),
+          onExit: (_) => setState(() => _hover = false),
+          child: GestureDetector(
+            key: const ValueKey('topbar-inbox'),
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onPressed,
+            child: ScaleTransition(scale: _scale, child: pill),
+          ),
+        ),
+      ),
     );
   }
 }
 
-/// 상단 바 30px 아이콘 버튼 (목업 `.icon-btn`). 배지는 오른쪽 위에 얹는다.
+/// 상단 바 30px 아이콘 버튼 (목업 `.icon-btn`).
 class TopBarIconButton extends StatefulWidget {
-  const TopBarIconButton({
-    super.key,
-    required this.icon,
-    required this.tooltip,
-    required this.onPressed,
-    this.badge,
-    this.dimWhenDisabled = true,
-  });
+  const TopBarIconButton({super.key, required this.icon, required this.tooltip, required this.onPressed});
   final IconData icon;
   final String tooltip;
   final VoidCallback? onPressed;
-  final Widget? badge;
-  final bool dimWhenDisabled;
 
   /// 버튼 한 변.
   static const size = 30.0;
@@ -466,26 +522,16 @@ class _TopBarIconButtonState extends State<TopBarIconButton> {
             behavior: HitTestBehavior.opaque,
             onTap: widget.onPressed,
             child: Opacity(
-              opacity: enabled || !widget.dimWhenDisabled ? 1 : 0.5,
-              child: SizedBox(
-                width: 30,
-                height: 30,
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    Positioned.fill(
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: hot ? p.fillHover : const Color(0x00000000),
-                          borderRadius: BorderRadius.circular(7),
-                        ),
-                        alignment: Alignment.center,
-                        child: Icon(widget.icon, size: 16, color: hot ? p.fg : p.muted),
-                      ),
-                    ),
-                    if (widget.badge != null) Positioned(top: 1, right: -2, child: widget.badge!),
-                  ],
+              opacity: enabled ? 1 : 0.5,
+              child: Container(
+                width: TopBarIconButton.size,
+                height: TopBarIconButton.size,
+                decoration: BoxDecoration(
+                  color: hot ? p.fillHover : const Color(0x00000000),
+                  borderRadius: BorderRadius.circular(7),
                 ),
+                alignment: Alignment.center,
+                child: Icon(widget.icon, size: 16, color: hot ? p.fg : p.muted),
               ),
             ),
           ),
