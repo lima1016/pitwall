@@ -325,19 +325,14 @@ void main() {
         MaterialApp(
           theme: themeFor(palette),
           home: Scaffold(
-            body: PetScope(controller: pet, child: const Align(alignment: Alignment.topRight, child: PetMenuButton())),
+            // M6.0: 펫 창 대신 설정 창 "펫" 칸에 같은 위젯이 들어간다 (DESIGN.md 8.1 "M6.0 UI 개편").
+            body: SingleChildScrollView(padding: const EdgeInsets.all(24), child: PetSettingsPane(pet: pet)),
           ),
         ),
       );
-      await tester.tap(find.byKey(const ValueKey('pet-menu')));
       await tester.pumpAndSettle();
       return (pet, store);
     }
-
-    testWidgets('PetScope가 없으면 상단 바 버튼이 없다', (tester) async {
-      await tester.pumpWidget(MaterialApp(theme: themeFor(Palette.dark), home: const Scaffold(body: PetMenuButton())));
-      expect(find.byKey(const ValueKey('pet-menu')), findsNothing);
-    });
 
     testWidgets('켜기·위치·말풍선을 바꾸면 저장된다', (tester) async {
       final (pet, store) = await pumpMenu(tester);

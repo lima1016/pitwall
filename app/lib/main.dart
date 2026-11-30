@@ -21,6 +21,7 @@ import 'ui/language_switcher.dart';
 import 'ui/project_panels.dart';
 import 'ui/server_launch.dart';
 import 'ui/sidebar.dart';
+import 'ui/settings_dialog.dart';
 import 'ui/top_bar.dart';
 
 void main() {
@@ -132,7 +133,7 @@ class PitwallApp extends StatelessWidget {
           listenable: controller,
           builder: (context, _) {
             // 이 builder 안에서 새로 만들어야 controller가 바뀔 때 MainArea도 다시 그려진다.
-            final main = MainArea(controller: controller, theme: theme, language: language);
+            final main = MainArea(controller: controller);
             return Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -167,7 +168,18 @@ class PitwallApp extends StatelessWidget {
             children: [
               ListenableBuilder(
                 listenable: controller,
-                builder: (context, _) => AppTopBar(controller: controller, chrome: chrome),
+                builder: (context, _) => AppTopBar(
+                  controller: controller,
+                  chrome: chrome,
+                  onOpenSettings: () => showSettingsDialog(
+                    context,
+                    controller: controller,
+                    theme: theme,
+                    language: language,
+                    pet: this.pet,
+                    supervisor: supervisor,
+                  ),
+                ),
               ),
               Expanded(child: body),
             ],

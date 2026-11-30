@@ -461,13 +461,16 @@ void main() {
   });
 
   group('테마', () {
-    testWidgets('[라이트] [다크] [시스템] 전환', (tester) async {
+    // M6.0: 테마 전환은 설정 창 "일반"에 있다 (DESIGN.md 8.1 "M6.0 UI 개편").
+    testWidgets('설정 창의 [라이트] [다크] [시스템] 전환', (tester) async {
       final theme = ThemeController(SettingsStore(null));
       tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
       addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
       await pumpApp(tester, sessions: [session('aaaa1111')], theme: theme);
       expect(paletteOf(tester), same(Palette.dark), reason: '기본은 시스템(다크)');
 
+      await tester.tap(find.byKey(const ValueKey('topbar-settings')));
+      await tester.pumpAndSettle();
       await tester.tap(find.text(ko.themeLight));
       await tester.pumpAndSettle();
       expect(theme.choice, ThemeChoice.light);

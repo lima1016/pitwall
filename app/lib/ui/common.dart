@@ -247,6 +247,106 @@ class Label extends StatelessWidget {
   );
 }
 
+/// 세그먼트 컨트롤 (목업 `.seg`, DESIGN.md 8.1 "M6.0 UI 개편"): 설정 창의 테마·언어, 보드 필터·보기 전환.
+/// 고른 칸은 `surface` 바탕. 칸마다 `ValueKey('$keyPrefix-$id')`(누르는 곳)와 `…-option`(Semantics).
+/// 아이콘만 있는 칸은 `label`을 툴팁과 접근성 라벨로 쓴다.
+class Segmented<T> extends StatelessWidget {
+  const Segmented({
+    super.key,
+    required this.value,
+    required this.options,
+    required this.onChanged,
+    required this.keyPrefix,
+    this.semanticPrefix,
+  });
+  final T value;
+  final List<SegmentOption<T>> options;
+  final ValueChanged<T> onChanged;
+  final String keyPrefix;
+
+  /// 접근성 라벨 앞에 붙는 이름(예: "테마").
+  final String? semanticPrefix;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    Widget option(SegmentOption<T> o) {
+      final on = o.value == value;
+      final fg = on ? p.fg : p.muted;
+      final iconOnly = o.iconOnly && o.icon != null;
+      Widget pill = Container(
+        height: 24,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          color: on ? p.surface : const Color(0x00000000),
+          borderRadius: BorderRadius.circular(R.sm),
+          border: Border.all(color: on ? p.lineStrong : const Color(0x00000000)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (o.icon != null) Icon(o.icon, size: 14, color: fg),
+            if (o.icon != null && !iconOnly) const SizedBox(width: 6),
+            if (!iconOnly)
+              Text(o.label, maxLines: 1, softWrap: false, style: F.text(size: 12, weight: 550, color: fg)),
+            if (o.count != null) ...[
+              const SizedBox(width: 6),
+              Text(
+                '${o.count}',
+                style: F.text(size: 12, weight: 500, color: p.faint).copyWith(
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ],
+        ),
+      );
+      if (iconOnly) pill = Tooltip(message: o.label, child: pill);
+      final prefix = semanticPrefix;
+      return Semantics(
+        key: ValueKey('$keyPrefix-${o.id}-option'),
+        button: true,
+        selected: on,
+        label: prefix == null ? o.label : '$prefix: ${o.label}',
+        excludeSemantics: true,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
+            key: ValueKey('$keyPrefix-${o.id}'),
+            behavior: HitTestBehavior.opaque,
+            onTap: () => onChanged(o.value),
+            child: pill,
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: p.fillHover,
+        borderRadius: BorderRadius.circular(R.md),
+        border: Border.all(color: p.line),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [for (final o in options) option(o)]),
+    );
+  }
+}
+
+class SegmentOption<T> {
+  const SegmentOption(this.value, this.label, {required this.id, this.icon, this.iconOnly = false, this.count});
+  final T value;
+  final String label;
+
+  /// 키 조각 (`theme-light`의 `light`).
+  final String id;
+  final IconData? icon;
+  final bool iconOnly;
+
+  /// 있으면 라벨 뒤에 흐린 숫자.
+  final int? count;
+}
+
 /// 오류 배너 + [닫기].
 class ErrorBanner extends StatelessWidget {
   const ErrorBanner({super.key, required this.message, required this.onClose});

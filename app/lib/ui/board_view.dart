@@ -4,8 +4,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/types.dart';
 import '../i18n/strings.dart';
-import '../pet/pet_menu.dart';
-import '../settings/app_settings.dart';
 import '../state/board_controller.dart';
 import '../state/board_state.dart';
 import '../theme/tokens.dart';
@@ -13,21 +11,15 @@ import 'board_groups.dart';
 import 'common.dart';
 import 'dashboard.dart';
 import 'focus_screen.dart';
-import 'language_switcher.dart';
 import 'permission_actions.dart';
 import 'project_home.dart';
 import 'session_card.dart';
 import 'stop_confirm.dart';
 import 'terminal_pane.dart';
-import 'theme_switcher.dart';
 
 class MainArea extends StatelessWidget {
-  const MainArea({super.key, required this.controller, required this.theme, this.language});
+  const MainArea({super.key, required this.controller});
   final BoardController controller;
-  final ThemeController theme;
-
-  /// 없으면(테스트) 상단 바에 언어 전환이 없다.
-  final LanguageController? language;
 
   /// 프로젝트 빈 화면의 프로젝트. 그 사이 등록 해제됐으면 null (보드를 보인다).
   ProjectSummary? _homeProject() {
@@ -66,21 +58,11 @@ class MainArea extends StatelessWidget {
       body = BoardGrid(controller: controller);
     }
     final error = controller.actionError;
-    final lang = language;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        TopBar(
-          leading: leading,
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (live) const PetMenuButton(),
-              ThemeSwitcher(controller: theme),
-              if (lang != null) ...[const SizedBox(width: S.s2), LanguageSwitcher(controller: lang)],
-            ],
-          ),
-        ),
+        // 테마·언어 전환과 펫 버튼은 설정 창으로 옮겼다 (DESIGN.md 8.1 "M6.0 UI 개편").
+        TopBar(leading: leading),
         if (error != null) ErrorBanner(message: error, onClose: controller.clearActionError),
         Expanded(child: body),
       ],
@@ -88,15 +70,10 @@ class MainArea extends StatelessWidget {
   }
 }
 
-/// 가운데 영역 머리줄. 왼쪽은 화면마다 다르고 오른쪽에 보기·테마·언어 전환.
+/// 가운데 영역 머리줄 (크게 보기·대시보드·프로젝트 빈 화면). 화면마다 내용이 다르다.
 class TopBar extends StatelessWidget {
-  const TopBar({super.key, required this.leading, required this.trailing});
+  const TopBar({super.key, required this.leading});
   final Widget leading;
-  final Widget trailing;
-
-  /// 왼쪽에 늘 남겨 두는 폭. 오른쪽 전환들이 이보다 많이 차지하려 하면 작게 줄여 그린다
-  /// (영어 라벨이 길거나 창이 아주 좁을 때 넘치지 않게).
-  static const minLeading = 160.0;
 
   @override
   Widget build(BuildContext context) {
@@ -105,18 +82,7 @@ class TopBar extends StatelessWidget {
       height: S.topbarH,
       padding: const EdgeInsets.symmetric(horizontal: S.s3),
       decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line))),
-      child: LayoutBuilder(
-        builder: (context, box) => Row(
-          children: [
-            Expanded(child: leading),
-            const SizedBox(width: S.s3),
-            ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: (box.maxWidth - S.s3 - minLeading).clamp(0.0, double.infinity)),
-              child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerRight, child: trailing),
-            ),
-          ],
-        ),
-      ),
+      child: Row(children: [Expanded(child: leading)]),
     );
   }
 }

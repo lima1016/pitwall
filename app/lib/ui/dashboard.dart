@@ -23,72 +23,7 @@ const _gap = S.s3;
 // 상단 바
 // ---------------------------------------------------------------------------
 
-/// 상단 바의 [보드] [대시보드] 세그먼트 컨트롤. 테마 전환과 같은 모양이다.
-class ViewSwitcher extends StatelessWidget {
-  const ViewSwitcher({super.key, required this.controller});
-  final BoardController controller;
-
-  /// 창이 이보다 좁으면 라벨을 빼고 아이콘만 보인다(이름은 툴팁과 Semantics). 상단 바가 넘치지 않게 한다.
-  static const compactBelow = 1100.0;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.pal;
-    final compact = MediaQuery.sizeOf(context).width < compactBelow;
-    Widget option(AppView v, String label, IconData icon) {
-      final selected = controller.view == v;
-      final pill = AnimatedContainer(
-        duration: const Duration(milliseconds: 120),
-        padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 10, vertical: 4),
-        decoration: BoxDecoration(
-          color: selected ? p.surface : const Color(0x00000000),
-          borderRadius: BorderRadius.circular(R.pill),
-          border: Border.all(color: selected ? p.line : const Color(0x00000000)),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 13, color: selected ? p.accent : p.muted),
-            if (!compact) ...[
-              const SizedBox(width: S.s1),
-              Text(label, style: F.text(size: 12, weight: selected ? 590 : 400, color: selected ? p.fg : p.muted)),
-            ],
-          ],
-        ),
-      );
-      return Semantics(
-        button: true,
-        selected: selected,
-        label: '${L.viewLabel}: $label',
-        excludeSemantics: true,
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
-          child: GestureDetector(
-            key: ValueKey('view-${v.name}'),
-            onTap: () => controller.setView(v),
-            child: compact ? Tooltip(message: label, child: pill) : pill,
-          ),
-        ),
-      );
-    }
-
-    return Container(
-      padding: const EdgeInsets.all(2),
-      decoration: BoxDecoration(
-        color: p.fillHover,
-        borderRadius: BorderRadius.circular(R.pill),
-        border: Border.all(color: p.line),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          option(AppView.board, L.viewBoard, Icons.view_column_outlined),
-          option(AppView.dashboard, L.viewDashboard, Icons.space_dashboard_outlined),
-        ],
-      ),
-    );
-  }
-}
+// [보드] [대시보드] 전환은 M6.0부터 상단 바 탭이다 (top_bar.dart).
 
 /// 대시보드일 때 상단 바 왼쪽: 제목과, 크게 보던 세션이 있으면 돌아가기 칩.
 class DashboardLeading extends StatelessWidget {
