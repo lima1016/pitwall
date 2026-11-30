@@ -6,6 +6,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'project_types.dart';
 import 'runtime.dart';
 import 'types.dart';
 
@@ -108,6 +109,45 @@ class PitwallApi {
     if (pid is! int) throw const FormatException('health');
     return ServerHealth(pid: pid, version: version is String ? version : '');
   }
+
+  // ---- 메모리/Git 패널 (M5.5, DESIGN.md 6.1) ----
+
+  /// JSON 본문을 주고받는 요청. 2xx가 아니면 서버 `{ error }` 문구를 담은 [ApiException].
+  Future<Object?> _json(String method, String path, [Map<String, Object?>? body]) async {
+    final req = await _http.openUrl(method, _uri(path));
+    req.headers.set(HttpHeaders.authorizationHeader, _bearer);
+    req.headers.set(HttpHeaders.acceptHeader, 'application/json');
+    if (body != null) {
+      req.headers.contentType = ContentType.json;
+      req.add(utf8.encode(jsonEncode(body)));
+    }
+    final res = await req.close().timeout(const Duration(seconds: 15));
+    final text = await res.transform(utf8.decoder).join();
+    Object? json;
+    try {
+      json = text.isEmpty ? null : jsonDecode(text);
+    } on FormatException {
+      json = null;
+    }
+    if (res.statusCode >= 200 && res.statusCode < 300) return json;
+    throw ApiException(res.statusCode, json is Map && json['error'] is String ? json['error'] as String : null);
+  }
+
+  /// 메모리 파일 목록과 내용.
+  Future<MemoryListing> memory(String projectId) async =>
+      MemoryListing.parse(await _json('GET', '/api/projects/${_seg(projectId)}/memory'));
+
+  /// 메모리 파일 저장. `baseHash`는 편집을 시작한 내용의 해시, null이면 새 파일. 충돌이면 409 [ApiException].
+  Future<MemorySaved> saveMemory(String projectId, {required String path, required String content, required String? baseHash}) async =>
+      MemorySaved.parse(await _json('PUT', '/api/projects/${_seg(projectId)}/memory', {
+        'path': path,
+        'content': content,
+        'base_hash': baseHash,
+      }));
+
+  /// git 요약. git 실패는 422 (오류 문구는 git stderr).
+  Future<GitSummary> git(String projectId) async =>
+      GitSummary.parse(await _json('GET', '/api/projects/${_seg(projectId)}/git'));
 
   @override
   String toString() => 'PitwallApi(port: ${_runtime.port})';

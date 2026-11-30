@@ -243,8 +243,11 @@ sealed class BoardEvent {
         final id = _as<String>(m['session_id']);
         final data = _as<String>(m['data']);
         return id == null || data == null ? null : PtyOutputEvent(id, data);
+      case 'memory.changed':
+        final project = _as<String>(m['project_id']);
+        return project == null ? null : MemoryChanged(project, _as<String>(m['path']) ?? '');
     }
-    // request.*, memory.changed, 모르는 type: 카드는 session.upserted로 갱신되므로 쓰지 않는다.
+    // request.*, 모르는 type: 카드는 session.upserted로 갱신되므로 쓰지 않는다.
     return IgnoredEvent(type);
   }
 }
@@ -273,6 +276,13 @@ class SessionUpserted extends BoardEvent {
 class SessionRemoved extends BoardEvent {
   const SessionRemoved(this.sessionId);
   final String sessionId;
+}
+
+/// 프로젝트 메모리 파일이 바뀌었다 (pitwall이 저장한 것 포함). 해시는 없다: 패널이 목록을 다시 읽어 비교한다.
+class MemoryChanged extends BoardEvent {
+  const MemoryChanged(this.projectId, this.path);
+  final String projectId;
+  final String path;
 }
 
 class IgnoredEvent extends BoardEvent {
