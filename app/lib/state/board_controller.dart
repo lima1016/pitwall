@@ -21,6 +21,7 @@ import '../api/usage.dart';
 import '../i18n/ko.dart';
 import 'board_state.dart';
 import 'memory_revisions.dart';
+import 'project_nav.dart';
 import 'split_layout.dart';
 
 enum ConnectionStatus { connecting, open, reconnecting, serverDown }
@@ -101,6 +102,31 @@ class BoardController extends ChangeNotifier {
     _filter = f;
     _focusKey = null;
     _split = null;
+    _projectHome = null;
+    _view = AppView.board;
+    _notify();
+  }
+
+  /// 살아 있는 세션이 없는 프로젝트를 눌렀을 때 터미널 자리에 보이는 빈 화면의 프로젝트 id
+  /// (DESIGN.md 8.1 "사이드바 트리와 프로젝트 = 터미널"). 크게 보기 중이면 null.
+  String? _projectHome;
+  String? get projectHome => _focusKey == null ? _projectHome : null;
+
+  /// 사이드바 프로젝트 줄·보드 묶음 머리글: 카드로 거르지 않고 그 프로젝트의 터미널을 연다.
+  /// 고르는 규칙은 [pickProjectSession](승인 대기 > 입력 대기 > 최근 활동). 분할 중이면 [openSession] 규칙.
+  /// 살아 있는 세션이 없으면 크게 보기를 닫고 프로젝트 빈 화면(거르기는 그 프로젝트).
+  void openProject(String projectId) {
+    final target = pickProjectSession(board.sessions, projectId);
+    if (target != null) {
+      _projectHome = null;
+      _filter = const AllFilter();
+      return openSession(target);
+    }
+    _filter = ProjectFilter(projectId);
+    _focusKey = null;
+    _lastFocused = null;
+    _split = null;
+    _projectHome = projectId;
     _view = AppView.board;
     _notify();
   }
@@ -162,6 +188,11 @@ class BoardController extends ChangeNotifier {
   }
 
   void _focus(Session s) {
+    if (_projectHome != null) {
+      // 빈 화면에서 시작한 세션: [← 전체 보기]가 그 프로젝트가 아니라 전체로 가게 한다.
+      _projectHome = null;
+      _filter = const AllFilter();
+    }
     _focusKey = s.key;
     _lastFocused = s;
     _view = AppView.board;
@@ -191,6 +222,7 @@ class BoardController extends ChangeNotifier {
     _focusKey = null;
     _lastFocused = null;
     _split = null;
+    _projectHome = null;
     _notify();
   }
 
@@ -567,6 +599,7 @@ class BoardController extends ChangeNotifier {
       final api = _requireApi();
       await api.removeProject(p.id);
       if (_filter case ProjectFilter(:final projectId) when projectId == p.id) _filter = const AllFilter();
+      if (_projectHome == p.id) _projectHome = null;
       await _reloadProjects(api);
     } on Object catch (e) {
       sidebarError = Ko.projectsRemoveFailed(_failure(e));

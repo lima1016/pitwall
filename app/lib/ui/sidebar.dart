@@ -1,22 +1,28 @@
 // 왼쪽 사이드바 (DESIGN.md 8장, 8.1 M5.3): 워드마크, [프로젝트 추가], 전체 세션·프로젝트·미분류 줄, 연결 상태.
-// 프로젝트 줄: 이름 + 상태 점(종류별 하나) + 살아 있는 수·대기 배지. 호버/포커스 때 [▶] 바로 시작과 [⋯] 메뉴.
-// 이름을 누르면 보드를 거르기만 한다. 쓰기 동작은 모두 사용자가 누른 버튼에서만 부른다.
+// 프로젝트 줄: 꺾쇠 + 이름 + 상태 점(종류별 하나) + 살아 있는 수·대기 배지. 호버/포커스 때 [▶] 바로 시작과 [⋯] 메뉴.
+// 트리 (8.1 "사이드바 트리와 프로젝트 = 터미널"): 프로젝트 줄을 누르면 펼쳐지고 그 프로젝트 터미널이 열린다
+// (`openProject`). 펼친 프로젝트 아래 세션 줄을 누르면 그 세션 터미널. "전체 세션"·"미분류"는 보드 거르기.
+// 쓰기 동작은 모두 사용자가 누른 버튼에서만 부른다.
 
 import 'package:material_ui/material_ui.dart';
 
 import '../api/types.dart';
 import '../i18n/ko.dart';
+import '../settings/app_settings.dart';
 import '../state/board_controller.dart';
 import '../state/board_state.dart';
 import '../state/project_dots.dart';
+import '../state/project_nav.dart';
+import '../state/sidebar_tree.dart';
 import '../theme/tokens.dart';
 import 'add_project_dialog.dart';
 import 'common.dart';
 import 'dialog_kit.dart';
 import 'new_session_dialog.dart';
+import 'sidebar_tree.dart';
 
-class Sidebar extends StatelessWidget {
-  const Sidebar({super.key, required this.controller, this.onOpenPanels, this.now});
+class Sidebar extends StatefulWidget {
+  const Sidebar({super.key, required this.controller, this.onOpenPanels, this.now, this.tree});
   final BoardController controller;
 
   /// [⋯] 메뉴의 "메모리/Git 보기". null이면 항목을 숨긴다 (패널은 따로 만들어 병합 때 잇는다).
@@ -25,7 +31,29 @@ class Sidebar extends StatelessWidget {
   /// 새 worktree 브랜치 기본값의 시각. 테스트에서 바꿔 끼운다.
   final DateTime Function()? now;
 
+  /// 트리 펼침 상태. null이면 저장하지 않는 자체 상태를 쓴다 (테스트).
+  final SidebarTree? tree;
+
   static const width = 248.0;
+
+  @override
+  State<Sidebar> createState() => _SidebarState();
+}
+
+class _SidebarState extends State<Sidebar> {
+  SidebarTree? _own;
+  SidebarTree get _tree => widget.tree ?? (_own ??= SidebarTree(SettingsStore(null)));
+
+  @override
+  void dispose() {
+    _own?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(listenable: _tree, builder: (context, _) => _build(context));
+
+  BoardController get controller => widget.controller;
 
   Future<void> _confirmRemove(BuildContext context, ProjectSummary pr) async {
     final ok = await showConfirm(
@@ -38,12 +66,18 @@ class Sidebar extends StatelessWidget {
     if (ok) await controller.removeProject(pr);
   }
 
-  @override
-  Widget build(BuildContext context) {
+  Widget _build(BuildContext context) {
     final p = context.pal;
     final board = controller.board;
     final filter = controller.filter;
     final error = controller.sidebarError;
+    final tree = _tree;
+    // 크게 보기·빈 화면이 아닐 때만 범위 줄(전체·미분류·거른 프로젝트)을 강조한다.
+    final focusKey = controller.focusKey;
+    final scoped = focusKey == null;
+    final focusedProject = scoped ? null : controller.focused?.projectId;
+    final layout = controller.split;
+    final openKeys = layout == null ? const <String>{} : {...layout.paneIds.map(layout.keyOf).nonNulls};
 
     Widget item(String key, String name, BoardFilter f, {IconData? icon}) {
       final counts = board.counts(f);
@@ -54,7 +88,7 @@ class Sidebar extends StatelessWidget {
         icon: icon,
         live: counts.live,
         waiting: counts.waiting,
-        selected: filter == f,
+        selected: scoped && filter == f,
         onTap: () => controller.setFilter(f),
       );
     }
@@ -63,17 +97,30 @@ class Sidebar extends StatelessWidget {
       final f = ProjectFilter(pr.id);
       final counts = board.counts(f);
       final dots = projectDots(board.sessions.where(f.matches));
-      final open = onOpenPanels;
-      return _ProjectRow(
+      final open = widget.onOpenPanels;
+      final expanded = tree.isExpanded(pr.id);
+      final selected = scoped && filter == f;
+      final row = _ProjectRow(
         key: ValueKey('project-${pr.id}'),
         id: pr.id,
         name: pr.name,
         live: counts.live,
         waiting: counts.waiting,
-        selected: filter == f,
+        selected: selected,
+        emphasized: focusedProject == pr.id,
+        leading: TreeChevron(
+          key: ValueKey('tree-chevron-${pr.id}'),
+          expanded: expanded,
+          active: selected || focusedProject == pr.id,
+          label: expanded ? Ko.navCollapse(pr.name) : Ko.navExpand(pr.name),
+          onPressed: () => tree.toggle(pr.id),
+        ),
         dots: dots,
         tooltip: dotsTitle(dots),
-        onTap: () => controller.setFilter(f),
+        onTap: () {
+          tree.expand(pr.id);
+          controller.openProject(pr.id);
+        },
         quickStarting: controller.isQuickStarting(pr.id),
         onQuickStart: () => controller.quickStart(pr),
         menu: [
@@ -81,15 +128,40 @@ class Sidebar extends StatelessWidget {
           _MenuEntry(
             Ko.projectsNewSessionMenu,
             Icons.call_split,
-            () => showNewSessionDialog(context, controller, projectId: pr.id, now: now),
+            () => showNewSessionDialog(context, controller, projectId: pr.id, now: widget.now),
           ),
           _MenuEntry(Ko.projectsRemove, Icons.link_off, () => _confirmRemove(context, pr), danger: true),
+        ],
+      );
+      if (!expanded) return row;
+      final list = projectSessions(board.sessions, pr.id);
+      return Column(
+        key: ValueKey('tree-${pr.id}'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          row,
+          if (list.isEmpty)
+            SidebarEmptyRow(
+              key: ValueKey('tree-empty-${pr.id}'),
+              projectId: pr.id,
+              projectName: pr.name,
+              onStart: controller.isQuickStarting(pr.id) ? null : () => controller.quickStart(pr),
+            ),
+          for (final s in list)
+            SidebarSessionRow(
+              key: ValueKey('tree-session-${s.key}'),
+              session: s,
+              selected: s.key == focusKey,
+              open: openKeys.contains(s.key),
+              onTap: () => controller.openSession(s),
+            ),
+          const SizedBox(height: S.s1),
         ],
       );
     }
 
     return Container(
-      width: width,
+      width: Sidebar.width,
       decoration: BoxDecoration(
         color: p.panel,
         border: Border(right: BorderSide(color: p.line)),
@@ -214,6 +286,8 @@ class _ProjectRow extends StatefulWidget {
     required this.selected,
     required this.onTap,
     this.icon,
+    this.leading,
+    this.emphasized = false,
     this.dots = const [],
     this.tooltip,
     this.onQuickStart,
@@ -224,6 +298,12 @@ class _ProjectRow extends StatefulWidget {
   final String id;
   final String name;
   final IconData? icon;
+
+  /// 있으면 아이콘 대신 맨 앞에 둔다 (프로젝트 줄의 트리 꺾쇠).
+  final Widget? leading;
+
+  /// 지금 세션이 이 프로젝트에 있다: 배경 없이 이름만 진하게.
+  final bool emphasized;
   final int live;
   final int waiting;
   final bool selected;
@@ -265,7 +345,7 @@ class _ProjectRowState extends State<_ProjectRow> {
       padding: const EdgeInsets.symmetric(horizontal: S.s2, vertical: S.s1 + 3),
       child: Row(
         children: [
-          Icon(widget.icon ?? Icons.folder_outlined, size: 15, color: widget.selected ? p.accent : p.faint),
+          widget.leading ?? Icon(widget.icon ?? Icons.folder_outlined, size: 15, color: widget.selected ? p.accent : p.faint),
           const SizedBox(width: S.s2),
           Expanded(
             child: Text(
@@ -274,8 +354,8 @@ class _ProjectRowState extends State<_ProjectRow> {
               overflow: TextOverflow.ellipsis,
               style: F.text(
                 size: 13,
-                weight: widget.selected ? 590 : 400,
-                color: widget.selected ? p.fg : p.fg2,
+                weight: widget.selected || widget.emphasized ? 590 : 400,
+                color: widget.selected || widget.emphasized ? p.fg : p.fg2,
               ),
             ),
           ),

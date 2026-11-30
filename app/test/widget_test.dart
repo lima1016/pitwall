@@ -199,11 +199,13 @@ void main() {
     expect(find.text(Ko.cardNoBranch), findsOneWidget);
     expect(find.text(Ko.status(Status.unknown)), findsOneWidget);
     expect(find.text(Ko.cardStale), findsOneWidget);
-    expect(find.text(Ko.projectsUnclassified), findsNWidgets(2));
+    // 사이드바 줄, 카드의 프로젝트 이름, "전체 세션" 보드의 미분류 묶음 머리글 (8.1 "사이드바 트리와 프로젝트 = 터미널").
+    expect(find.text(Ko.projectsUnclassified), findsNWidgets(3));
   });
 
-  testWidgets('사이드바: 연결 상태, 프로젝트, 누르면 거른다', (tester) async {
-    await pumpApp(
+  // 2026-11-30 의미 바뀜 (DESIGN.md 13장): 프로젝트를 누르면 거르기 대신 그 프로젝트 터미널(크게 보기).
+  testWidgets('사이드바: 연결 상태, 프로젝트, 누르면 그 프로젝트 터미널', (tester) async {
+    final c = await pumpApp(
       tester,
       sessions: [session('aaaa1111'), session('bbbb2222', project: 'p2', workspace: r'C:\git\web')],
     );
@@ -211,11 +213,13 @@ void main() {
     expect(find.text(Ko.projectsAll), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('project-p2')));
     await tester.pump();
+    expect(c.focused?.key, 'bbbb2222');
+    expect(find.text(Ko.detailBack), findsOneWidget);
     expect(find.text('app · aaaa1111'), findsNothing);
-    expect(find.text('web · bbbb2222'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('project-all')));
     await tester.pump();
     expect(find.text('app · aaaa1111'), findsOneWidget);
+    expect(find.text('web · bbbb2222'), findsOneWidget);
   });
 
   testWidgets('끊기면 보드는 남고 "다시 연결 중" 표시', (tester) async {
@@ -547,10 +551,12 @@ void main() {
       expect(find.byType(ProjectPanelSheet), findsNothing, reason: 'Esc로 닫힌다');
     });
 
-    testWidgets('프로젝트 이름 클릭은 거르기만 하고 패널을 열지 않는다', (tester) async {
+    // 2026-11-30 의미 바뀜 (DESIGN.md 13장): 프로젝트 클릭은 거르기 대신 그 프로젝트를 연다. 패널은 여전히 열지 않는다.
+    testWidgets('프로젝트 이름 클릭은 그 프로젝트를 열고 패널을 열지 않는다', (tester) async {
       final c = await pumpApp(tester, sessions: [session('a', project: 'p1')]);
       await tester.tap(find.text('web'));
       await tester.pumpAndSettle();
+      expect(c.projectHome, 'p2');
       expect(c.filter, const ProjectFilter('p2'));
       expect(find.byType(ProjectPanelSheet), findsNothing);
     });

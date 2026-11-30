@@ -8,10 +8,12 @@ import '../settings/app_settings.dart';
 import '../state/board_controller.dart';
 import '../state/board_state.dart';
 import '../theme/tokens.dart';
+import 'board_groups.dart';
 import 'common.dart';
 import 'dashboard.dart';
 import 'focus_screen.dart';
 import 'permission_actions.dart';
+import 'project_home.dart';
 import 'session_card.dart';
 import 'stop_confirm.dart';
 import 'terminal_pane.dart';
@@ -21,6 +23,16 @@ class MainArea extends StatelessWidget {
   const MainArea({super.key, required this.controller, required this.theme});
   final BoardController controller;
   final ThemeController theme;
+
+  /// 프로젝트 빈 화면의 프로젝트. 그 사이 등록 해제됐으면 null (보드를 보인다).
+  ProjectSummary? _homeProject() {
+    final id = controller.projectHome;
+    if (id == null) return null;
+    for (final pr in controller.board.projects) {
+      if (pr.id == id) return pr;
+    }
+    return null;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -40,6 +52,10 @@ class MainArea extends StatelessWidget {
     } else if (focused != null) {
       leading = _FocusHeader(controller: controller, session: focused);
       body = FocusScreen(controller: controller, session: focused);
+    } else if (_homeProject() case final pr?) {
+      // 살아 있는 세션이 없는 프로젝트: 터미널 자리에 빈 화면 (DESIGN.md 8.1 "사이드바 트리와 프로젝트 = 터미널").
+      leading = ProjectHomeHeader(project: pr);
+      body = ProjectHome(key: ValueKey('home-${pr.id}'), controller: controller, project: pr);
     } else {
       leading = _BoardHeader(controller: controller);
       body = BoardGrid(controller: controller);
@@ -184,6 +200,17 @@ class BoardGrid extends StatelessWidget {
         lines: [filter is AllFilter ? Ko.boardEmpty : Ko.boardEmptyFiltered],
       );
     }
+    Widget card(Session s) => SessionCard(
+      session: s,
+      projectName: board.projectName(s.projectId),
+      onOpen: () => controller.openSession(s),
+      answering: controller.isAnswering(s),
+      onAnswer: (d, m) => controller.answerPermission(s, d, message: m),
+      dismissing: controller.isDismissing(s),
+      onDismiss: () => controller.dismissSession(s),
+    );
+    // "전체 세션"은 프로젝트별로 묶는다 (DESIGN.md 8.1 "사이드바 트리와 프로젝트 = 터미널").
+    if (filter is AllFilter) return GroupedBoard(controller: controller, card: card, minCard: _minCard, gap: _gap);
     return LayoutBuilder(
       builder: (context, box) {
         final width = box.maxWidth - S.s4 * 2;
@@ -199,15 +226,7 @@ class BoardGrid extends StatelessWidget {
                 SizedBox(
                   key: ValueKey('card-${s.key}'),
                   width: cardWidth,
-                  child: SessionCard(
-                    session: s,
-                    projectName: board.projectName(s.projectId),
-                    onOpen: () => controller.openSession(s),
-                    answering: controller.isAnswering(s),
-                    onAnswer: (d, m) => controller.answerPermission(s, d, message: m),
-                    dismissing: controller.isDismissing(s),
-                    onDismiss: () => controller.dismissSession(s),
-                  ),
+                  child: card(s),
                 ),
             ],
           ),

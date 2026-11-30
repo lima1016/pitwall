@@ -1,0 +1,91 @@
+// 사이드바 트리 펼침 상태와 저장 (DESIGN.md 8.1 "사이드바 트리와 프로젝트 = 터미널" 펼침).
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pitwall_app/settings/app_settings.dart';
+import 'package:pitwall_app/state/sidebar_tree.dart';
+
+void main() {
+  late Directory dir;
+  late File file;
+
+  setUp(() {
+    dir = Directory.systemTemp.createTempSync('pitwall_tree_');
+    file = File('${dir.path}${Platform.pathSeparator}pitwall${Platform.pathSeparator}app_settings.json');
+  });
+  tearDown(() => dir.deleteSync(recursive: true));
+
+  Map<String, Object?> json() => (jsonDecode(file.readAsStringSync()) as Map).cast<String, Object?>();
+
+  test('기본은 모두 접힘. 펼치기·접기는 알리고, 이미 펼친 것을 다시 펼치면 알리지 않는다', () {
+    final tree = SidebarTree(SettingsStore(null));
+    addTearDown(tree.dispose);
+    var n = 0;
+    tree.addListener(() => n++);
+    expect(tree.isExpanded('p1'), isFalse);
+    tree.expand('p1');
+    expect(tree.isExpanded('p1'), isTrue);
+    tree.expand('p1');
+    expect(n, 1);
+    tree.toggle('p1');
+    expect(tree.isExpanded('p1'), isFalse);
+    tree.toggle('p2');
+    expect(tree.isExpanded('p2'), isTrue);
+    expect(n, 3);
+  });
+
+  test('펼친 프로젝트 id를 sidebar_expanded에 저장하고 다시 켜면 불러온다. 테마·server_exe·모르는 필드는 그대로', () async {
+    file.parent.createSync(recursive: true);
+    file.writeAsStringSync(jsonEncode({'theme': 'dark', 'server_exe': r'C:\x\pitwall.exe', 'other': 1}));
+    final store = SettingsStore(file);
+    final tree = SidebarTree(store);
+    addTearDown(tree.dispose);
+    tree.expand('p2');
+    tree.expand('p1');
+    await tree.saved;
+    expect(json()['sidebar_expanded'], ['p1', 'p2']);
+    expect(json()['theme'], 'dark');
+    expect(json()['server_exe'], r'C:\x\pitwall.exe');
+    expect(json()['other'], 1);
+
+    final again = SidebarTree(SettingsStore(file));
+    addTearDown(again.dispose);
+    expect(again.isExpanded('p1'), isTrue);
+    expect(again.isExpanded('p2'), isTrue);
+    expect(again.isExpanded('p3'), isFalse);
+  });
+
+  test('테마 저장이 펼침 상태를 지우지 않고, 연달아 저장해도 둘 다 남는다', () async {
+    final store = SettingsStore(file);
+    final tree = SidebarTree(store);
+    addTearDown(tree.dispose);
+    tree.expand('p1');
+    final theme = store.saveTheme(ThemeChoice.light);
+    tree.toggle('p3');
+    await Future.wait([theme, tree.saved]);
+    expect(json()['theme'], 'light');
+    expect(json()['sidebar_expanded'], ['p1', 'p3']);
+  });
+
+  test('없거나 깨졌거나 배열이 아니면 빈 목록. 문자열이 아닌 항목은 건너뛴다', () {
+    expect(SettingsStore(null).loadExpandedProjects(), isEmpty);
+    expect(SettingsStore(file).loadExpandedProjects(), isEmpty);
+    file.parent.createSync(recursive: true);
+    for (final body in ['{', '[]', '{"sidebar_expanded": "p1"}', '{"sidebar_expanded": null}']) {
+      file.writeAsStringSync(body);
+      expect(SettingsStore(file).loadExpandedProjects(), isEmpty, reason: body);
+    }
+    file.writeAsStringSync('{"sidebar_expanded": ["p1", 3, "", "p2"]}');
+    expect(SettingsStore(file).loadExpandedProjects(), {'p1', 'p2'});
+  });
+
+  test('저장 파일에는 토큰·포트 같은 값이 없다', () async {
+    final tree = SidebarTree(SettingsStore(file));
+    addTearDown(tree.dispose);
+    tree.expand('p1');
+    await tree.saved;
+    expect(json().keys.toSet(), {'sidebar_expanded'});
+  });
+}

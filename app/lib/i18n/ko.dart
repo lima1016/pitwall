@@ -276,6 +276,31 @@ abstract final class Ko {
   static const gitCommits = '최근 커밋';
   static const gitNoCommits = '아직 커밋이 없습니다.';
 
+  // 사이드바 트리·프로젝트 = 터미널·프로젝트별 보드 (DESIGN.md 8.1 "사이드바 트리와 프로젝트 = 터미널")
+  static const navNoSessions = '세션 없음';
+  static const navStart = '시작';
+  static String navExpand(String name) => '$name 펼치기';
+  static String navCollapse(String name) => '$name 접기';
+  static String navStartTip(String name) => '$name에서 바로 시작 (메인 폴더)';
+  static String navStatus(Status s) => switch (s) {
+    Status.starting => '시작 중',
+    Status.working => '작업 중',
+    Status.needsPermission => '승인 대기',
+    Status.needsInput => '입력 대기',
+    Status.idle => '유휴',
+    Status.ended => '완료',
+    Status.failed => '실패',
+    Status.stopped => '중지됨',
+    Status.unknown => '알 수 없음',
+  };
+  static const projectHomeEmpty = '실행 중인 세션이 없습니다.';
+  static String projectHomeFinished(int n) => '끝난 세션 $n개는 왼쪽 목록에서 열 수 있습니다.';
+  static const projectHomeHint = '새 세션을 시작하면 Claude 터미널이 바로 열립니다.';
+  static const projectHomeQuickStart = '바로 시작';
+  static const projectHomeQuickStartTip = '메인 폴더에서 첫 지시 없이 Claude를 시작합니다';
+  static const projectHomeNewWorktreeTip = '새 세션 창을 열어 브랜치·작업 위치·첫 지시를 정합니다';
+  static String boardGroupOpen(String name) => '$name 터미널 열기';
+
   static String status(Status s) => switch (s) {
     Status.starting => '시작',
     Status.working => '작업 중',

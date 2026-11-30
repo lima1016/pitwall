@@ -189,11 +189,16 @@ void main() {
       expect(title, contains(Ko.projectsDone));
     });
 
-    testWidgets('프로젝트 이름을 누르면 거르기만 한다 (요청 없음)', (tester) async {
-      final c = await pumpSidebar(tester);
+    // 2026-11-30 의미 바뀜 (DESIGN.md 13장): 프로젝트 클릭 = 거르기 → 그 프로젝트 터미널(없으면 빈 화면).
+    testWidgets('프로젝트 이름을 누르면 그 프로젝트를 연다 (요청 없음)', (tester) async {
+      final c = await pumpSidebar(tester, sessions: [session('a1', project: 'p1')]);
       await tester.tap(find.text('web'));
       await tester.pump();
-      expect(c.filter, const ProjectFilter('p2'));
+      expect(c.projectHome, 'p2', reason: '살아 있는 세션이 없으면 빈 화면');
+      expect(c.focused, isNull);
+      await tester.tap(find.text('app'));
+      await tester.pump();
+      expect(c.focused?.key, 'a1', reason: '세션이 있으면 바로 그 터미널');
       expect([...c.quick, ...c.removed, ...c.added], isEmpty);
       expect(c.created, isEmpty);
     });
