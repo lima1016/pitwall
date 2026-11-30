@@ -53,6 +53,57 @@ void main() {
     await SettingsStore(null).saveTheme(ThemeChoice.light);
   });
 
+  group('server_exe (DESIGN.md 7.2)', () {
+    const exe = r'D:\dev\pitwall\target\release\pitwall.exe';
+    void write(String body) {
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync(body);
+    }
+
+    test('테마와 같은 파일에서 server_exe를 읽는다 (앞뒤 공백 제거)', () {
+      write(jsonEncode({'theme': 'light', 'server_exe': '  $exe '}));
+      final store = SettingsStore(file);
+      expect(store.loadServerExe(), exe);
+      expect(store.loadTheme(), ThemeChoice.light);
+    });
+
+    test('메모장 BOM이 있어도 두 필드를 읽는다', () {
+      write('\uFEFF${jsonEncode({'theme': 'dark', 'server_exe': exe})}');
+      expect(SettingsStore(file).loadServerExe(), exe);
+      expect(SettingsStore(file).loadTheme(), ThemeChoice.dark);
+    });
+
+    test('없음·깨짐·문자열 아님·빈 값은 null', () {
+      expect(SettingsStore(null).loadServerExe(), isNull);
+      expect(SettingsStore(file).loadServerExe(), isNull);
+      for (final body in ['{oops', '[1,2]', '{"server_exe": 3}', '{"server_exe": "  "}', '{"theme": "dark"}']) {
+        write(body);
+        expect(SettingsStore(file).loadServerExe(), isNull, reason: body);
+      }
+    });
+
+    test('테마를 저장해도 server_exe와 모르는 필드는 지우지 않는다', () async {
+      write(jsonEncode({'theme': 'dark', 'server_exe': exe, 'future_field': 1}));
+      await ThemeController(SettingsStore(file)).setChoice(ThemeChoice.light);
+      final json = jsonDecode(file.readAsStringSync()) as Map<String, Object?>;
+      expect(json, {'theme': 'light', 'server_exe': exe, 'future_field': 1});
+      expect(SettingsStore(file).loadServerExe(), exe);
+    });
+
+    test('server_exe만 있는 파일(사용자가 직접 만든 것)에 테마를 더한다', () async {
+      write('\uFEFF${jsonEncode({'server_exe': exe})}');
+      await SettingsStore(file).saveTheme(ThemeChoice.dark);
+      final json = jsonDecode(file.readAsStringSync()) as Map<String, Object?>;
+      expect(json, {'server_exe': exe, 'theme': 'dark'});
+    });
+
+    test('앱(테마 저장)은 server_exe를 만들지 않는다', () async {
+      await SettingsStore(file).saveTheme(ThemeChoice.light);
+      final json = jsonDecode(file.readAsStringSync()) as Map<String, Object?>;
+      expect(json.containsKey('server_exe'), isFalse);
+    });
+  });
+
   group('ThemeController', () {
     test('처음 값은 저장된 값, 바꾸면 알리고 저장한다', () async {
       file.parent.createSync(recursive: true);

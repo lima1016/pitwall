@@ -1,10 +1,8 @@
 // 서버 실행 파일 찾기 순서와 경로 검증 (DESIGN.md 7.2).
 
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:pitwall_app/server/app_settings.dart';
 import 'package:pitwall_app/server/locate.dart';
 
 const appExe = r'C:\Program Files\pitwall\pitwall_app.exe';
@@ -99,39 +97,6 @@ void main() {
       final exe = File('${other.path}\\pitwall.exe')..writeAsStringSync('MZ');
       final r = locateServerExe(appExe: app, settingsExe: exe.path, pathEnv: '');
       expect((r as ExeFound).path, exe.path);
-    });
-  });
-
-  group('app_settings.json의 server_exe', () {
-    late Directory dir;
-    setUp(() => dir = Directory.systemTemp.createTempSync('pitwall_settings_'));
-    tearDown(() => dir.deleteSync(recursive: true));
-
-    File file(String text) => File('${dir.path}\\app_settings.json')..writeAsStringSync(text);
-
-    test('위치: %APPDATA%\\pitwall\\app_settings.json', () {
-      expect(appSettingsFile({'APPDATA': r'C:\Users\me\AppData\Roaming'})?.path,
-          r'C:\Users\me\AppData\Roaming\pitwall\app_settings.json');
-      expect(appSettingsFile({}), isNull);
-      expect(appSettingsFile({'APPDATA': ''}), isNull);
-    });
-
-    test('테마와 함께 있는 server_exe를 읽는다', () {
-      expect(readServerExeSetting(file(jsonEncode({'theme': 'light', 'server_exe': fromSettings}))), fromSettings);
-    });
-
-    test('BOM이 있어도 읽는다', () {
-      expect(readServerExeSetting(file('\uFEFF${jsonEncode({'server_exe': fromSettings})}')), fromSettings);
-    });
-
-    test('없음·깨짐·문자열 아님·빈 값은 null', () {
-      expect(readServerExeSetting(File('${dir.path}\\nope.json')), isNull);
-      expect(readServerExeSetting(null), isNull);
-      expect(readServerExeSetting(file('{oops')), isNull);
-      expect(readServerExeSetting(file('[1,2]')), isNull);
-      expect(readServerExeSetting(file(jsonEncode({'server_exe': 3}))), isNull);
-      expect(readServerExeSetting(file(jsonEncode({'server_exe': '  '}))), isNull);
-      expect(readServerExeSetting(file(jsonEncode({'theme': 'dark'}))), isNull);
     });
   });
 }

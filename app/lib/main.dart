@@ -13,9 +13,10 @@ import 'ui/server_launch.dart';
 import 'ui/sidebar.dart';
 
 void main() {
-  final supervisor = ServerSupervisor();
+  final settings = SettingsStore.forEnvironment();
+  final supervisor = ServerSupervisor(settings: settings);
   final controller = BoardController(ensureServer: supervisor.ensure)..start();
-  final theme = ThemeController(SettingsStore.forEnvironment());
+  final theme = ThemeController(settings);
   runApp(PitwallApp(controller: controller, theme: theme, supervisor: supervisor));
 }
 

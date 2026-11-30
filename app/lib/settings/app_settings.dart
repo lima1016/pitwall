@@ -1,5 +1,6 @@
-// 앱 화면 설정 (DESIGN.md 8.1 "라이트 테마"). `%APPDATA%\pitwall\app_settings.json`.
-// 이 파일에는 화면 설정만 둔다. 토큰·포트·경로 같은 값은 절대 넣지 않는다 (runtime.json과 별개).
+// 앱 설정 (DESIGN.md 8.1 "라이트 테마", 7.2). `%APPDATA%\pitwall\app_settings.json` 한 파일.
+// 필드: `theme`(앱이 읽고 쓴다), `server_exe`(사용자가 직접 넣고 앱은 읽기만 한다).
+// 토큰·포트 같은 값은 절대 넣지 않는다 (runtime.json과 별개). 저장할 때 모르는 필드는 그대로 둔다.
 
 import 'dart:convert';
 import 'dart:io';
@@ -40,27 +41,40 @@ class SettingsStore {
 
   final File? file;
 
-  /// 없거나 깨졌거나 모르는 값이면 시스템.
-  ThemeChoice loadTheme() {
+  /// 파일의 JSON 객체. 없거나 깨졌거나 객체가 아니면 null. 메모장이 붙이는 BOM은 건너뛴다.
+  Map<String, Object?>? _read() {
     final f = file;
-    if (f == null) return ThemeChoice.system;
+    if (f == null) return null;
     try {
-      if (!f.existsSync()) return ThemeChoice.system;
-      final json = jsonDecode(f.readAsStringSync());
-      return json is Map ? ThemeChoice.parse(json['theme']) : ThemeChoice.system;
+      if (!f.existsSync()) return null;
+      var text = f.readAsStringSync();
+      if (text.startsWith('﻿')) text = text.substring(1);
+      final json = jsonDecode(text);
+      return json is Map ? json.cast<String, Object?>() : null;
     } on Object {
-      return ThemeChoice.system;
+      return null;
     }
   }
 
+  /// 없거나 깨졌거나 모르는 값이면 시스템.
+  ThemeChoice loadTheme() => ThemeChoice.parse(_read()?['theme']);
+
+  /// `server_exe` 문자열(앞뒤 공백 제거). 없거나 문자열이 아니거나 비었으면 null. 경로 검증은 locate가 한다.
+  String? loadServerExe() {
+    final v = _read()?['server_exe'];
+    return v is String && v.trim().isNotEmpty ? v.trim() : null;
+  }
+
+  /// `theme`만 바꾸고 나머지 필드(`server_exe`, 모르는 필드)는 그대로 둔다.
   /// 임시 파일에 쓴 뒤 바꿔 넣는다. 실패해도 앱은 계속 동작한다(다음 실행에 기본값).
   Future<void> saveTheme(ThemeChoice choice) async {
     final f = file;
     if (f == null) return;
+    final json = {...?_read(), 'theme': choice.wire};
     try {
       await f.parent.create(recursive: true);
       final tmp = File('${f.path}.tmp');
-      await tmp.writeAsString(const JsonEncoder.withIndent('  ').convert({'theme': choice.wire}), flush: true);
+      await tmp.writeAsString(const JsonEncoder.withIndent('  ').convert(json), flush: true);
       await tmp.rename(f.path);
     } on FileSystemException {
       // 저장 실패는 조용히 넘어간다.

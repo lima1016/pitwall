@@ -16,7 +16,7 @@ import 'package:flutter/foundation.dart';
 import '../api/client.dart';
 import '../api/runtime.dart';
 import '../api/types.dart';
-import 'app_settings.dart';
+import '../settings/app_settings.dart';
 import 'locate.dart';
 import 'process_ops.dart';
 
@@ -37,17 +37,19 @@ enum ExitChoice { keepServer, stopAll, cancel }
 
 typedef HealthProbe = Future<ServerHealth?> Function(RuntimeInfo info);
 
-LocateResult defaultLocate() {
+/// 이 프로세스 환경에서 찾는다. `server_exe`는 테마와 같은 설정 파일([settings])에서 읽는다.
+LocateResult defaultLocate(SettingsStore settings) {
   final env = Platform.environment;
   return locateServerExe(
     appExe: Platform.resolvedExecutable,
-    settingsExe: readServerExeSetting(appSettingsFile(env)),
+    settingsExe: settings.loadServerExe(),
     pathEnv: env['PATH'] ?? env['Path'],
   );
 }
 
 class ServerSupervisor extends ChangeNotifier {
   ServerSupervisor({
+    SettingsStore? settings,
     RuntimeResult Function()? loadRuntime,
     HealthProbe? probe,
     LocateResult Function()? locate,
@@ -58,7 +60,7 @@ class ServerSupervisor extends ChangeNotifier {
     this.sessionsTimeout = const Duration(seconds: 3),
   }) : _loadRuntime = loadRuntime ?? readRuntime,
        _probe = probe ?? probeServer,
-       _locate = locate ?? defaultLocate,
+       _locate = locate ?? (() => defaultLocate(settings ?? SettingsStore.forEnvironment())),
        _ops = ops ?? const SystemProcessOps();
 
   final RuntimeResult Function() _loadRuntime;
