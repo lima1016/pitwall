@@ -11,9 +11,6 @@ class KoStrings extends Strings {
   const KoStrings();
 
   @override
-  final tagline = 'Claude Code 세션 관제탑';
-
-  @override
   final connConnecting = '연결 중…';
   @override
   final connOpen = '실시간';
@@ -265,8 +262,6 @@ class KoStrings extends Strings {
   @override
   final addClose = '닫기';
   @override
-  final addSearch = '저장소 검색';
-  @override
   final addSearchPlaceholder = '이름이나 경로로 검색…';
   @override
   final addSearching = '찾는 중…';
@@ -284,8 +279,6 @@ class KoStrings extends Strings {
   String addFailed(String m) => '프로젝트를 추가하지 못했습니다: $m';
   @override
   final addManual = '경로 직접 입력';
-  @override
-  final addManualLabel = '폴더 경로';
 
   @override
   final newTitle = '새 세션 만들기';
@@ -369,10 +362,6 @@ class KoStrings extends Strings {
   final costNoteTip =
       'Claude Code가 API로 썼다면 이만큼이라고 계산해 로그에 남긴 환산값입니다. 정액제에서 실제로 청구되는 금액이 아닙니다.';
   @override
-  final dashTotalTokens = '토큰 합계';
-  @override
-  final dashTokens = '토큰';
-  @override
   final tokenInput = '입력';
   @override
   final tokenOutput = '출력';
@@ -381,29 +370,9 @@ class KoStrings extends Strings {
   @override
   final tokenCacheWrite = '캐시 쓰기';
   @override
-  final dashStatusChart = '세션 상태';
-  @override
   final dashPartial = '일부 프로젝트는 불러오지 못해 합계에서 빠졌습니다.';
   @override
   final dashModelUsage = '모델별 사용량';
-  @override
-  final dashModelCostChart = '모델별 비용';
-  @override
-  final dashModelTokenChart = '모델별 토큰';
-  @override
-  final dashModelTokenHint = '(입력 + 출력 + 캐시)';
-  @override
-  final dashByProject = '프로젝트별 비용';
-  @override
-  final dashProjects = '프로젝트';
-  @override
-  final dashModels = '모델별 비용';
-  @override
-  final dashOtherModels = '기타';
-  @override
-  String dashMoreModels(int n) => '외 $n개';
-  @override
-  final dashModelDetails = '모델별 자세히 보기';
   @override
   final dashModelCol = '모델';
   @override
@@ -412,10 +381,6 @@ class KoStrings extends Strings {
   final dashLoading = '불러오는 중…';
   @override
   String dashFailed(String m) => '사용량을 불러오지 못했습니다: $m';
-  @override
-  final dashNoUsage = '아직 기록된 사용량이 없습니다.';
-  @override
-  final dashNoUsageHint = '이 프로젝트에서 Claude Code 세션을 실행하면 여기에 사용량이 쌓입니다.';
   @override
   final dashEmptyTitle = '첫 프로젝트를 추가하세요';
   @override
@@ -525,15 +490,9 @@ class KoStrings extends Strings {
 
   // 사이드바 트리·프로젝트 = 터미널·프로젝트별 보드 (DESIGN.md 8.1 "사이드바 트리와 프로젝트 = 터미널")
   @override
-  final navNoSessions = '세션 없음';
-  @override
-  final navStart = '시작';
-  @override
   String navExpand(String name) => '$name 펼치기';
   @override
   String navCollapse(String name) => '$name 접기';
-  @override
-  String navStartTip(String name) => '$name에서 바로 시작 (메인 폴더)';
   @override
   String navStatus(Status s) => switch (s) {
     Status.starting => '시작 중',
@@ -558,8 +517,7 @@ class KoStrings extends Strings {
   final projectHomeQuickStartTip = '메인 폴더에서 첫 지시 없이 Claude를 시작합니다';
   @override
   final projectHomeNewWorktreeTip = '새 세션 창을 열어 브랜치·작업 위치·첫 지시를 정합니다';
-  @override
-  String boardGroupOpen(String name) => '$name 터미널 열기';
+
   // 펫 (DESIGN.md 8.1 "펫 (앱)"). 말풍선에는 개수와 세션 이름만.
   @override
   String petBubblePermission(int n) => '승인 대기 $n개';
@@ -571,8 +529,6 @@ class KoStrings extends Strings {
   final petBubbleOpenHint = '눌러서 첫 대기 세션 열기';
   @override
   final petTitle = '펫';
-  @override
-  final petMenuTooltip = '펫 설정';
   @override
   final petEnabled = '펫 보이기';
   @override
@@ -636,8 +592,6 @@ class KoStrings extends Strings {
   final petSlotNone = '없음 (기본 그림)';
   @override
   final petSave = '저장';
-  @override
-  final petClose = '닫기';
   @override
   final petMoodIdle = '펫: 쉬는 중';
   @override

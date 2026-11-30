@@ -15,9 +15,6 @@ class EnStrings extends Strings {
   const EnStrings();
 
   @override
-  final tagline = 'Your pit wall for Claude Code sessions';
-
-  @override
   final connConnecting = 'Connecting…';
   @override
   final connOpen = 'Live';
@@ -275,8 +272,6 @@ class EnStrings extends Strings {
   @override
   final addClose = 'Close';
   @override
-  final addSearch = 'Search repositories';
-  @override
   final addSearchPlaceholder = 'Search by name or path…';
   @override
   final addSearching = 'Searching…';
@@ -294,8 +289,6 @@ class EnStrings extends Strings {
   String addFailed(String m) => 'Could not add the project: $m';
   @override
   final addManual = 'Enter a path instead';
-  @override
-  final addManualLabel = 'Folder path';
 
   @override
   final newTitle = 'Create session';
@@ -380,10 +373,6 @@ class EnStrings extends Strings {
       'An estimate of what this usage would cost through the API, as recorded by Claude Code. '
       'It is not your actual bill on a flat-rate plan.';
   @override
-  final dashTotalTokens = 'Total tokens';
-  @override
-  final dashTokens = 'Tokens';
-  @override
   final tokenInput = 'Input';
   @override
   final tokenOutput = 'Output';
@@ -392,29 +381,9 @@ class EnStrings extends Strings {
   @override
   final tokenCacheWrite = 'Cache write';
   @override
-  final dashStatusChart = 'Session states';
-  @override
   final dashPartial = 'Some projects could not be loaded and are left out of the total.';
   @override
   final dashModelUsage = 'Usage by model';
-  @override
-  final dashModelCostChart = 'Model cost';
-  @override
-  final dashModelTokenChart = 'Model tokens';
-  @override
-  final dashModelTokenHint = '(input + output + cache)';
-  @override
-  final dashByProject = 'Cost by project';
-  @override
-  final dashProjects = 'Projects';
-  @override
-  final dashModels = 'Cost by model';
-  @override
-  final dashOtherModels = 'Other';
-  @override
-  String dashMoreModels(int n) => '+$n more';
-  @override
-  final dashModelDetails = 'Model details';
   @override
   final dashModelCol = 'Model';
   @override
@@ -423,10 +392,6 @@ class EnStrings extends Strings {
   final dashLoading = 'Loading…';
   @override
   String dashFailed(String m) => 'Could not load usage: $m';
-  @override
-  final dashNoUsage = 'No usage recorded yet.';
-  @override
-  final dashNoUsageHint = 'Usage shows up here after a Claude Code session runs in this project.';
   @override
   final dashEmptyTitle = 'Add your first project';
   @override
@@ -537,15 +502,9 @@ class EnStrings extends Strings {
 
   // 사이드바 트리·프로젝트 = 터미널·프로젝트별 보드
   @override
-  final navNoSessions = 'No sessions';
-  @override
-  final navStart = 'Start';
-  @override
   String navExpand(String name) => 'Expand $name';
   @override
   String navCollapse(String name) => 'Collapse $name';
-  @override
-  String navStartTip(String name) => 'Start now in $name (main folder)';
   @override
   String navStatus(Status s) => switch (s) {
     Status.starting => 'Starting',
@@ -574,8 +533,6 @@ class EnStrings extends Strings {
   final projectHomeQuickStartTip = 'Start Claude in the main folder with no prompt';
   @override
   final projectHomeNewWorktreeTip = 'Open the new session dialog to choose the branch, location and first prompt';
-  @override
-  String boardGroupOpen(String name) => 'Open $name terminal';
 
   // 펫. 말풍선에는 개수와 세션 이름만.
   @override
@@ -588,8 +545,6 @@ class EnStrings extends Strings {
   final petBubbleOpenHint = 'Click to open the first waiting session';
   @override
   final petTitle = 'Pet';
-  @override
-  final petMenuTooltip = 'Pet settings';
   @override
   final petEnabled = 'Show pet';
   @override
@@ -653,8 +608,6 @@ class EnStrings extends Strings {
   final petSlotNone = 'None (base image)';
   @override
   final petSave = 'Save';
-  @override
-  final petClose = 'Close';
   @override
   final petMoodIdle = 'Pet: idle';
   @override

@@ -37,7 +37,6 @@ abstract class Strings {
   const Strings();
 
   final appName = 'pitwall';
-  String get tagline;
 
   String get connConnecting;
   String get connOpen;
@@ -178,7 +177,6 @@ abstract class Strings {
 
   String get addTitle;
   String get addClose;
-  String get addSearch;
   String get addSearchPlaceholder;
   String get addSearching;
   String get addEmptyTitle;
@@ -188,7 +186,6 @@ abstract class Strings {
   String addDiscoverFailed(String m);
   String addFailed(String m);
   String get addManual;
-  String get addManualLabel;
 
   String get newTitle;
   String get newNoProjects;
@@ -231,30 +228,16 @@ abstract class Strings {
   String get dashTotalCost;
   String get costNote;
   String get costNoteTip;
-  String get dashTotalTokens;
-  String get dashTokens;
   String get tokenInput;
   String get tokenOutput;
   String get tokenCacheRead;
   String get tokenCacheWrite;
-  String get dashStatusChart;
   String get dashPartial;
   String get dashModelUsage;
-  String get dashModelCostChart;
-  String get dashModelTokenChart;
-  String get dashModelTokenHint;
-  String get dashByProject;
-  String get dashProjects;
-  String get dashModels;
-  String get dashOtherModels;
-  String dashMoreModels(int n);
-  String get dashModelDetails;
   String get dashModelCol;
   String get dashCostCol;
   String get dashLoading;
   String dashFailed(String m);
-  String get dashNoUsage;
-  String get dashNoUsageHint;
   String get dashEmptyTitle;
   String get dashEmpty;
   String get dashTotalTokenTile;
@@ -310,11 +293,8 @@ abstract class Strings {
   String get gitNoCommits;
 
   // 사이드바 트리·프로젝트 = 터미널·프로젝트별 보드
-  String get navNoSessions;
-  String get navStart;
   String navExpand(String name);
   String navCollapse(String name);
-  String navStartTip(String name);
   String navStatus(Status s);
   String get projectHomeEmpty;
   String projectHomeFinished(int n);
@@ -322,7 +302,6 @@ abstract class Strings {
   String get projectHomeQuickStart;
   String get projectHomeQuickStartTip;
   String get projectHomeNewWorktreeTip;
-  String boardGroupOpen(String name);
 
   // 펫. 말풍선에는 개수와 세션 이름만.
   String petBubblePermission(int n);
@@ -330,7 +309,6 @@ abstract class Strings {
   String petBubbleMixed(int n);
   String get petBubbleOpenHint;
   String get petTitle;
-  String get petMenuTooltip;
   String get petEnabled;
   String get petEnabledHint;
   String get petPosition;
@@ -372,7 +350,6 @@ abstract class Strings {
   String get petSlotClear;
   String get petSlotNone;
   String get petSave;
-  String get petClose;
   String get petMoodIdle;
   String get petMoodWorking;
   String get petMoodWaiting;

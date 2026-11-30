@@ -130,7 +130,8 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('tree-chevron-p2')));
       await tester.pump();
       expect(find.byKey(const ValueKey('tree-empty-p2')), findsNothing);
-      expect(find.text(ko.navNoSessions), findsNothing);
+      // 예전 줄의 문구 (사전에서는 지웠다)
+      expect(find.text('세션 없음'), findsNothing);
     });
 
     testWidgets('[▶] [⋯]는 마우스를 올렸을 때만 보이고 점 자리를 차지한다', (tester) async {

@@ -156,7 +156,8 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('tree-chevron-p3')));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('tree-empty-p3')), findsNothing);
-      expect(find.text(ko.navNoSessions), findsNothing);
+      // 예전 줄의 문구 (사전에서는 지웠다)
+      expect(find.text('세션 없음'), findsNothing);
       expect(c.quick, isEmpty);
     });
   });
