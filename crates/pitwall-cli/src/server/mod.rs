@@ -2,6 +2,7 @@
 
 mod api;
 pub mod auth;
+mod restore;
 mod ws;
 
 use std::net::{Ipv4Addr, SocketAddr};
@@ -14,6 +15,7 @@ use axum::middleware;
 use axum::routing::{delete, get, post};
 use pitwall_core::launch::Launcher;
 use pitwall_core::memory::watch::MemoryWatcher;
+use pitwall_core::restore::Restore;
 use pitwall_core::session::registry::Board;
 
 use crate::embed;
@@ -40,6 +42,8 @@ pub struct AppState {
     pub claude_projects_dir: Option<PathBuf>,
     /// 프로젝트 자동 탐색의 기준이 되는 사용자 홈 (DESIGN.md 6.1). 못 찾으면 None이고 후보는 빈 목록이다.
     pub home_dir: Option<PathBuf>,
+    /// 세션 복원 (M6.3, DESIGN.md 5장 `sessions.json`). None이면 꺼짐: 목록은 비고 기록하지 않는다.
+    pub restore: Option<Arc<Restore>>,
 }
 
 impl AppState {
@@ -53,6 +57,7 @@ impl AppState {
             memory_watch: None,
             claude_projects_dir: pitwall_core::usage::claude_projects_dir(),
             home_dir: pitwall_core::paths::home_dir(),
+            restore: None,
         }
     }
 
@@ -124,6 +129,15 @@ pub fn router(state: AppState) -> Router {
             "/api/sessions/{id}/permission",
             post(api::answer_permission),
         )
+        .route("/api/sessions/resumable", get(restore::list))
+        .route(
+            "/api/sessions/resumable/{session_id}",
+            delete(restore::forget),
+        )
+        .route(
+            "/api/sessions/resumable/{session_id}/resume",
+            post(restore::resume),
+        )
         .route("/hooks/{event}", post(api::receive_hook))
         .route("/ws", get(ws::handler))
         .fallback(embed::static_handler)
@@ -185,6 +199,11 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
         }
         Err(e) => tracing::warn!("memory file watching is disabled: {e}"),
     }
+    // 세션 복원 (M6.3): 켜질 때 sessions.json을 읽고, 보드 이벤트를 따라 기록한다.
+    let path = pitwall_core::restore::default_path();
+    let restore = Arc::new(tokio::task::spawn_blocking(move || restore::open(path)).await?);
+    restore::spawn_recorder(board.clone(), restore.clone());
+    state.restore = Some(restore);
     let result = axum::serve(listener, router(state))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;

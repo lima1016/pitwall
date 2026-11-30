@@ -335,11 +335,25 @@ MVP에는 DB를 두지 않는다.
 | `~/.pitwall/config.toml` | 등록한 프로젝트 목록, 포트, 알림 설정 |
 | `~/.pitwall/runtime.json` | 실행 중인 서버의 포트, 토큰, PID. 서버 정상 종료 시 삭제(아래 추가 규칙). Unix는 권한 0600. Windows는 사용자 프로필 폴더의 기본 ACL에 맡긴다 (결정 기록) |
 | 메모리 상태 | 세션 목록과 상태, 대기 요청, 활동 로그. 서버를 재시작하면 사라진다 |
+| `~/.pitwall/sessions.json` | owned 세션 기록(M6.3 세션 복원). 프롬프트·출력·도구 입력은 남기지 않는다. 아래 규칙 |
 
 `runtime.json` 추가 규칙 (13장 결정 기록, 2026-11-30):
 - `port`는 실제로 바인딩한 포트다. 설정 포트를 못 써서 OS가 정한 포트로 바꿨으면(7장 1항 아래) 그 포트를 쓴다.
 - 서버가 비정상 종료되면(강제 종료, 크래시) 파일이 남는다. 읽는 쪽(`pitwall hook`, 앱)은 남은 파일을 지우지 않는다. hook은 접속 실패로 조용히 끝나고, 앱은 `GET /api/health`로 살아 있는지 본다 (7.2).
 - 서버는 시작할 때 이 파일을 통째로 덮어쓴다. 다만 그 전에 파일이 가리키는 서버가 그 토큰으로 `GET /api/health`에 200을 주면 "이미 실행 중"으로 보고 시작하지 않는다(exit 1). 포트 폴백이 생겨 두 번째 서버가 조용히 다른 포트에 떠 hook을 가로채는 일을 막는다.
+
+`sessions.json` 규칙 (M6.3, 13장 결정 기록, 코드: `pitwall-core::restore`):
+- 위치: `pitwall_home()/sessions.json` (`PITWALL_HOME`을 따른다). 서버만 읽고 쓴다.
+- 형식: `{ "version": 1, "sessions": [기록…] }`. 기록 = `{ tag, session_id, project_id, workspace, location, branch, started_at, last_at, last_status, resumed_from }`.
+  - `tag`: owned 세션 tag(uuid, 기록의 키). `session_id`: hook이 준 Claude `session_id`(공식 필드), 아직 묶이지 않았으면 `null`. `/clear` 등으로 다시 묶이면 새 id로 바뀐다.
+  - `location`: `main_folder`(작업 폴더가 프로젝트 루트) 또는 `worktree`. `workspace`는 작업 폴더 절대 경로.
+  - `last_status`: 마지막으로 쓸 때의 세션 상태(2.1의 이름). `started_at`/`last_at`: RFC 3339.
+  - `resumed_from`: 이 세션이 [이어서 하기]로 띄운 것이면 이어 받은 `session_id`.
+  - 제목·첫 지시·마지막 프롬프트·현재 활동·대기 요청·터미널 출력은 **남기지 않는다**. 제목은 hook 공식 필드에 없고, 지시로 만들면 프롬프트를 남기게 된다. 화면은 브랜치·폴더 이름·시각으로 구분한다.
+- 언제 쓰나: owned 세션이 생길 때, hook으로 `session_id`가 묶이거나 바뀔 때, 상태가 끝남(`ended`/`failed`/`stopped`)으로 바뀌거나 끝남에서 살아날 때, 브랜치·프로젝트가 바뀔 때. 다른 상태 변화(작업 중 ↔ 쉼 등)로는 쓰지 않는다. 서버는 보드 이벤트(`session.upserted`)를 구독해 기록하므로 보드 코드에 손대지 않는다. 이벤트를 놓치면(버스 지연) 보드 전체를 다시 훑는다.
+- 쓰기: 같은 폴더의 `sessions.json.tmp`에 쓰고 `rename`으로 바꾼다(원자적). 쓰기 실패는 경고 로그만 남기고 서버는 계속 동작한다.
+- 상한: 50개. 넘으면 `last_at`이 오래된 것부터 버린다. 같은 `session_id`를 가진 기록은 가장 최근 것 하나만 남기고, `resumed_from`이 있는 기록이 `session_id`를 얻으면 이어 받은 원래 기록(`session_id == resumed_from`)을 지운다(이어서 하기를 여러 번 해도 한 줄).
+- 읽기: 파일이 없으면 빈 목록. JSON이 깨졌거나 `version`이 1이 아니면 덮어쓰지 않고 `sessions.broken-<UTC 시각>.json`으로 이름을 바꿔 두고 빈 목록으로 시작한다(경고 로그). 기록 하나가 깨졌으면 그 기록만 건너뛴다. 모르는 필드는 무시한다.
 
 `config.toml` 예시:
 ```toml
@@ -404,6 +418,9 @@ enum PendingRequest {
 | GET | `/api/projects/:id/usage` | 프로젝트(루트 + 모든 worktree)의 토큰 사용량과 비용. 없는 프로젝트 404 |
 | GET | `/api/health` | 살아 있는 서버인지 확인 (7.2). 토큰 필요. `{ pid, version }`. 다른 상태를 건드리지 않는 가벼운 응답 |
 | POST | `/hooks/:event` | `pitwall hook` 전용 |
+| GET | `/api/sessions/resumable` | 이어서 할 수 있는 세션 목록 (M6.3, 아래 세부) |
+| POST | `/api/sessions/resumable/:session_id/resume` | 같은 위치에서 `claude --resume <session_id>`를 owned로 띄운다. 201 + 세션 |
+| DELETE | `/api/sessions/resumable/:session_id` | 목록과 `sessions.json`에서만 지운다(git·폴더는 건드리지 않음). 204 |
 
 #### 프로젝트 탐색 API 세부 (13장 결정 기록)
 - `GET /api/discover` → `[{ path, name }]`. 사이드바의 "프로젝트 추가"가 직접 경로 입력 대신 고를 후보를 보여 주려고 쓴다. 읽기 전용이고, 요청에서 오는 값이 없다 (경로는 서버가 홈에서만 만든다). 다른 `/api/*`와 같이 토큰과 Origin 검사 범위 안에 있다.
@@ -441,6 +458,23 @@ enum PendingRequest {
   - `branch`: detached HEAD면 `null`. `changed_files`: `git status --porcelain` 줄 수(추적 안 된 파일 포함). `recent_commits`: `git log -n 10`. 커밋이 없는 저장소면 빈 목록.
   - 상태 조회 명령은 `git --no-optional-locks`로 실행한다. 다른 세션의 git 작업과 index 잠금으로 부딪히지 않게 한다.
   - git 저장소가 아니거나 git 실행이 실패하면 422 (`error`에 git stderr). 없는 프로젝트 404.
+
+#### 세션 복원 API 세부 (M6.3, 5장 `sessions.json`)
+- "이어서 할 수 있는 세션"은 **서버가 켜질 때** 읽은 `sessions.json` 기록에서만 고른다(이번 실행에서 끝난 세션은 보드에 그대로 있다). 조건:
+  1. owned 기록이고 `session_id`가 있으며 그 형식이 안전하다(아래).
+  2. 지금 보드에 같은 id의 **살아 있는** 세션이 없다(사용자가 바깥에서 이미 이어서 연 경우 등).
+  3. `project_id`가 아직 등록된 프로젝트이고, `workspace` 폴더가 아직 있다.
+  - 같은 `session_id`는 한 줄만(가장 최근). `last_at` 최근 순.
+- `GET /api/sessions/resumable` → `[{ session_id, project_id, workspace, location, branch, started_at, last_at, last_status }]`. 조건은 요청할 때마다 다시 본다(폴더 삭제, 프로젝트 해제가 바로 반영). 복원 기능이 꺼져 있으면(테스트 등) 빈 목록.
+- `session_id` 형식: 1~128자, ASCII 영문·숫자·`-`·`_`만, 첫 글자는 영문·숫자(`-`로 시작해 플래그로 읽히지 않게). 실제 값은 uuid다. 이 검사로 4.5의 Windows `.cmd` 규칙(`cmd.exe` 특수 문자)도 자연히 지켜지고, 실행 인자 전체를 같은 특수 문자 검사에 한 번 더 통과시킨다.
+- `POST /api/sessions/resumable/:session_id/resume`: 
+  - 형식이 틀리면 400, 목록에 없으면(조건을 못 채움 포함) 404, 같은 id의 살아 있는 세션이 보드에 있으면 409.
+  - 작업 폴더가 프로젝트 루트이거나 그 프로젝트의 `git worktree list`에 있어야 한다(4.6의 "임의 폴더 실행 방지"와 같은 규칙). 아니면 400.
+  - 보드에 같은 id의 **끝난** 세션이 있으면 먼저 보드에서 지운다(`session.removed`). 그래야 새 tag의 첫 hook이 그 id로 묶인다(4.5 묶기 규칙은 이미 있는 id면 묶지 않는다).
+  - 실행은 새 세션 만들기(4.5)와 같은 경로다: `PATH`의 `claude`, 새 tag, 같은 PTY·hook 묶기 규칙. 인자는 `["--resume", <session_id>]`. 브랜치는 그 폴더의 지금 브랜치. 실행 실패 500(세션을 남기지 않는다). 성공하면 201 + 세션이고 그 항목은 목록에서 빠진다. 새 기록에는 `resumed_from`이 붙는다.
+  - 같은 항목에 대한 동시 요청은 하나만 실행된다(목록에서 먼저 빼고, 실패하면 되돌린다).
+- `DELETE /api/sessions/resumable/:session_id`: 형식이 틀리면 400, 목록과 파일 어디에도 없으면 404, 성공 204. 그 `session_id`의 기록을 파일에서 모두 지운다.
+- 이 API들은 WebSocket 이벤트를 따로 보내지 않는다. 앱은 연결할 때와 [이어서 하기]/[지우기] 뒤에 목록을 다시 받는다.
 
 ### 6.2 WebSocket `/ws`
 서버 → 클라이언트:

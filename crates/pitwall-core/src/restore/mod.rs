@@ -1,0 +1,567 @@
+//! 세션 복원 (DESIGN.md 5장 `sessions.json`, 6.1 세션 복원 API, M6.3).
+//! owned 세션의 위치와 Claude `session_id`만 기록해 두고, 서버를 다시 켠 뒤
+//! 같은 폴더에서 `claude --resume <session_id>`로 이어서 띄운다.
+//! 프롬프트·출력·도구 입력은 기록하지 않는다.
+
+use std::collections::HashSet;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::git;
+use crate::launch::{LaunchError, Launcher, is_cmd_special};
+use crate::paths;
+use crate::project::ProjectId;
+use crate::session::registry::Board;
+use crate::session::{Session, Status};
+
+#[cfg(test)]
+mod tests;
+
+/// `pitwall_home()` 안의 파일 이름.
+pub const FILE_NAME: &str = "sessions.json";
+/// 남기는 기록 수 상한. 넘으면 `last_at`이 오래된 것부터 버린다.
+pub const MAX_RECORDS: usize = 50;
+const VERSION: u64 = 1;
+const MAX_ID_LEN: usize = 128;
+
+/// 기본 위치: `pitwall_home()/sessions.json` (`PITWALL_HOME`을 따른다).
+pub fn default_path() -> PathBuf {
+    paths::pitwall_home().join(FILE_NAME)
+}
+
+/// `claude --resume`에 넘겨도 안전한 id인가.
+/// 1~128자, ASCII 영문·숫자·`-`·`_`, 첫 글자는 영문·숫자(플래그로 읽히지 않게).
+pub fn is_safe_session_id(id: &str) -> bool {
+    let mut chars = id.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    id.len() <= MAX_ID_LEN
+        && first.is_ascii_alphanumeric()
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// API와 같은 상태 이름 (DESIGN.md 2.1).
+pub fn status_name(status: Status) -> &'static str {
+    match status {
+        Status::Starting => "starting",
+        Status::Working => "working",
+        Status::NeedsPermission => "needs_permission",
+        Status::NeedsInput => "needs_input",
+        Status::Idle => "idle",
+        Status::Ended => "ended",
+        Status::Failed => "failed",
+        Status::Stopped => "stopped",
+    }
+}
+
+fn is_terminal_name(name: &str) -> bool {
+    matches!(name, "ended" | "failed" | "stopped")
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LocationKind {
+    /// 작업 폴더가 프로젝트 루트.
+    MainFolder,
+    Worktree,
+}
+
+/// `sessions.json`의 기록 하나. 프롬프트·출력·도구 입력은 넣지 않는다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionRecord {
+    /// owned 세션 tag. 기록의 키.
+    pub tag: Uuid,
+    /// hook이 준 Claude `session_id`. 아직 묶이지 않았으면 None.
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub project_id: Option<ProjectId>,
+    pub workspace: PathBuf,
+    pub location: LocationKind,
+    #[serde(default)]
+    pub branch: Option<String>,
+    pub started_at: DateTime<Utc>,
+    pub last_at: DateTime<Utc>,
+    pub last_status: String,
+    /// [이어서 하기]로 띄운 세션이면 이어 받은 `session_id`.
+    #[serde(default)]
+    pub resumed_from: Option<String>,
+}
+
+impl SessionRecord {
+    /// 파일에 다시 쓸 만한 차이인가. 살아 있는 상태끼리의 변화와 시각은 세지 않는다.
+    fn differs_meaningfully(&self, other: &SessionRecord) -> bool {
+        let terminal_changed = is_terminal_name(&self.last_status)
+            != is_terminal_name(&other.last_status)
+            || (is_terminal_name(&other.last_status) && self.last_status != other.last_status);
+        self.session_id != other.session_id
+            || self.project_id != other.project_id
+            || paths::compare_key(&self.workspace) != paths::compare_key(&other.workspace)
+            || self.location != other.location
+            || self.branch != other.branch
+            || self.resumed_from != other.resumed_from
+            || terminal_changed
+    }
+}
+
+/// 파일을 읽은 결과.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoadOutcome {
+    Missing,
+    Loaded,
+    /// 깨진 파일. 덮어쓰지 않고 이름을 바꿔 두었다. 이름을 못 바꿨으면 None이고 쓰지 않는다.
+    Broken {
+        backup: Option<PathBuf>,
+    },
+}
+
+#[derive(Serialize)]
+struct FileOut<'a> {
+    version: u64,
+    sessions: &'a [SessionRecord],
+}
+
+/// `sessions.json` 내용. 최근 순으로 둔다.
+#[derive(Debug)]
+pub struct SessionStore {
+    path: PathBuf,
+    records: Vec<SessionRecord>,
+    /// 깨진 파일을 옮기지 못했다. 덮어쓰지 않으려고 저장하지 않는다.
+    read_only: bool,
+}
+
+impl SessionStore {
+    /// 읽는다. 실패해도 빈 목록으로 시작한다.
+    pub fn load(path: PathBuf) -> (SessionStore, LoadOutcome) {
+        let mut store = SessionStore {
+            path,
+            records: Vec::new(),
+            read_only: false,
+        };
+        let text = match std::fs::read_to_string(&store.path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return (store, LoadOutcome::Missing),
+            Err(_) => {
+                let backup = store.back_up_broken();
+                return (store, LoadOutcome::Broken { backup });
+            }
+        };
+        let Some(entries) = parse_entries(&text) else {
+            let backup = store.back_up_broken();
+            return (store, LoadOutcome::Broken { backup });
+        };
+        for entry in entries {
+            // 기록 하나가 깨졌으면 그 기록만 건너뛴다.
+            if let Ok(r) = serde_json::from_value::<SessionRecord>(entry) {
+                store.records.push(r);
+            }
+        }
+        store.normalize();
+        (store, LoadOutcome::Loaded)
+    }
+
+    fn back_up_broken(&mut self) -> Option<PathBuf> {
+        let stamp = Utc::now().format("%Y%m%dT%H%M%S%.3fZ");
+        let dir = self
+            .path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
+        let mut backup = dir.join(format!("sessions.broken-{stamp}.json"));
+        let mut n = 1;
+        while backup.exists() {
+            backup = dir.join(format!("sessions.broken-{stamp}-{n}.json"));
+            n += 1;
+        }
+        match std::fs::rename(&self.path, &backup) {
+            Ok(()) => Some(backup),
+            Err(_) => {
+                self.read_only = true;
+                None
+            }
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn records(&self) -> &[SessionRecord] {
+        &self.records
+    }
+
+    pub fn find_tag(&self, tag: Uuid) -> Option<&SessionRecord> {
+        self.records.iter().find(|r| r.tag == tag)
+    }
+
+    /// 넣거나 바꾼다. 파일에 다시 쓸 만한 변화면 true (DESIGN.md 5장 "언제 쓰나").
+    pub fn upsert(&mut self, record: SessionRecord) -> bool {
+        let mut changed = match self.records.iter_mut().find(|r| r.tag == record.tag) {
+            Some(old) => {
+                let changed = old.differs_meaningfully(&record);
+                *old = record.clone();
+                changed
+            }
+            None => {
+                self.records.push(record.clone());
+                true
+            }
+        };
+        if let Some(sid) = &record.session_id {
+            // 같은 id는 한 줄만. 이어서 띄운 세션이 id를 받으면 원래 기록도 지운다.
+            let before = self.records.len();
+            self.records.retain(|r| {
+                r.tag == record.tag
+                    || (r.session_id.as_ref() != Some(sid)
+                        && (record.resumed_from.is_none() || r.session_id != record.resumed_from))
+            });
+            changed |= self.records.len() != before;
+        }
+        self.normalize();
+        changed
+    }
+
+    /// 그 `session_id`의 기록을 모두 지운다. 지운 것이 있으면 true.
+    pub fn remove_session_id(&mut self, session_id: &str) -> bool {
+        let before = self.records.len();
+        self.records
+            .retain(|r| r.session_id.as_deref() != Some(session_id));
+        self.records.len() != before
+    }
+
+    /// 최근 순 정렬, 같은 id는 가장 최근 하나, 상한.
+    fn normalize(&mut self) {
+        self.records
+            .sort_by(|a, b| b.last_at.cmp(&a.last_at).then(a.tag.cmp(&b.tag)));
+        let mut seen = HashSet::new();
+        self.records.retain(|r| match &r.session_id {
+            Some(sid) => seen.insert(sid.clone()),
+            None => true,
+        });
+        self.records.truncate(MAX_RECORDS);
+    }
+
+    /// 같은 폴더의 임시 파일에 쓰고 이름을 바꿔 끼운다(원자적). 폴더가 없으면 만든다.
+    pub fn save(&self) -> io::Result<()> {
+        if self.read_only {
+            return Ok(());
+        }
+        if let Some(dir) = self.path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let name = self
+            .path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| FILE_NAME.to_owned());
+        let tmp = self.path.with_file_name(format!("{name}.tmp"));
+        let body = serde_json::to_vec_pretty(&FileOut {
+            version: VERSION,
+            sessions: &self.records,
+        })
+        .map_err(io::Error::other)?;
+        std::fs::write(&tmp, body)?;
+        std::fs::rename(&tmp, &self.path).inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })
+    }
+}
+
+/// `{ "version": 1, "sessions": [...] }`의 기록 배열. 형식이 다르면 None.
+fn parse_entries(text: &str) -> Option<Vec<serde_json::Value>> {
+    let mut v: serde_json::Value = serde_json::from_str(text).ok()?;
+    let obj = v.as_object_mut()?;
+    if obj.get("version")?.as_u64()? != VERSION {
+        return None;
+    }
+    match obj.remove("sessions")? {
+        serde_json::Value::Array(a) => Some(a),
+        _ => None,
+    }
+}
+
+/// `GET /api/sessions/resumable` 항목.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Resumable {
+    pub session_id: String,
+    pub project_id: ProjectId,
+    pub workspace: PathBuf,
+    pub location: LocationKind,
+    pub branch: Option<String>,
+    pub started_at: DateTime<Utc>,
+    pub last_at: DateTime<Utc>,
+    pub last_status: String,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ForgetError {
+    #[error("invalid session id")]
+    InvalidId,
+    #[error("no resumable session with this id")]
+    NotFound,
+    #[error("failed to write sessions.json: {0}")]
+    Io(#[from] io::Error),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ResumeError {
+    #[error("invalid session id")]
+    InvalidId,
+    #[error("no resumable session with this id")]
+    NotFound,
+    #[error("a session with this id is already running")]
+    Running,
+    #[error("not the project folder or one of its worktrees: {0}")]
+    UnknownWorktree(PathBuf),
+    #[error(transparent)]
+    Launch(#[from] LaunchError),
+}
+
+struct Inner {
+    store: SessionStore,
+    /// 서버가 켜질 때 읽은, `session_id`가 있는 기록. 최근 순.
+    candidates: Vec<SessionRecord>,
+    /// 지금 [이어서 하기]가 진행 중인 id. 같은 항목을 두 번 띄우지 않는다.
+    in_flight: HashSet<String>,
+}
+
+/// 기록과 "이어서 할 수 있는 세션" 목록.
+pub struct Restore {
+    inner: Mutex<Inner>,
+}
+
+impl Restore {
+    /// 파일을 읽어 시작한다. 블로킹.
+    pub fn open(path: PathBuf) -> (Restore, LoadOutcome) {
+        let (store, outcome) = SessionStore::load(path);
+        let candidates = store
+            .records()
+            .iter()
+            .filter(|r| r.session_id.is_some())
+            .cloned()
+            .collect();
+        let restore = Restore {
+            inner: Mutex::new(Inner {
+                store,
+                candidates,
+                in_flight: HashSet::new(),
+            }),
+        };
+        (restore, outcome)
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// 보드 세션 하나를 기록에 반영한다. owned만. 파일을 썼으면 true. 블로킹.
+    pub fn observe(&self, session: &Session, board: &Board) -> io::Result<bool> {
+        let Some(tag) = session.origin.tag() else {
+            return Ok(false);
+        };
+        let location = location_of(session.project_id.as_deref(), &session.workspace, board);
+        let mut inner = self.lock();
+        let resumed_from = inner
+            .store
+            .find_tag(tag)
+            .and_then(|r| r.resumed_from.clone());
+        let record = record_of(session, tag, location, resumed_from);
+        if inner.store.upsert(record) {
+            inner.store.save()?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// 이어서 할 수 있는 세션 목록. 조건은 부를 때마다 다시 본다. 블로킹(폴더 확인).
+    pub fn list(&self, board: &Board) -> Vec<Resumable> {
+        let live = live_ids(board);
+        let candidates: Vec<SessionRecord> = {
+            let inner = self.lock();
+            inner
+                .candidates
+                .iter()
+                .filter(|r| {
+                    r.session_id
+                        .as_ref()
+                        .is_some_and(|sid| !inner.in_flight.contains(sid))
+                })
+                .cloned()
+                .collect()
+        };
+        candidates
+            .into_iter()
+            .filter(|r| r.session_id.as_ref().is_some_and(|sid| !live.contains(sid)))
+            .filter_map(|r| resumable(&r, board))
+            .collect()
+    }
+
+    /// 목록과 파일에서 그 id를 지운다. git과 폴더는 건드리지 않는다. 블로킹.
+    pub fn forget(&self, session_id: &str) -> Result<(), ForgetError> {
+        if !is_safe_session_id(session_id) {
+            return Err(ForgetError::InvalidId);
+        }
+        let mut inner = self.lock();
+        let before = inner.candidates.len();
+        inner
+            .candidates
+            .retain(|r| r.session_id.as_deref() != Some(session_id));
+        let in_list = inner.candidates.len() != before;
+        let in_file = inner.store.remove_session_id(session_id);
+        if !in_list && !in_file {
+            return Err(ForgetError::NotFound);
+        }
+        if in_file {
+            inner.store.save()?;
+        }
+        Ok(())
+    }
+
+    /// 같은 폴더에서 `claude --resume <session_id>`를 owned로 띄운다. 블로킹.
+    pub fn resume(&self, launcher: &Launcher, session_id: &str) -> Result<Session, ResumeError> {
+        if !is_safe_session_id(session_id) {
+            return Err(ResumeError::InvalidId);
+        }
+        let board = launcher.board().clone();
+        let record = {
+            let mut inner = self.lock();
+            let record = inner
+                .candidates
+                .iter()
+                .find(|r| r.session_id.as_deref() == Some(session_id))
+                .cloned()
+                .filter(|_| !inner.in_flight.contains(session_id))
+                .ok_or(ResumeError::NotFound)?;
+            // 같은 항목에 대한 동시 요청은 하나만 실행한다.
+            inner.in_flight.insert(session_id.to_owned());
+            record
+        };
+        let result = self.resume_record(launcher, &board, &record, session_id);
+        let mut inner = self.lock();
+        inner.in_flight.remove(session_id);
+        let session = result?;
+        inner
+            .candidates
+            .retain(|r| r.session_id.as_deref() != Some(session_id));
+        if let Some(tag) = session.origin.tag() {
+            let location = location_of(session.project_id.as_deref(), &session.workspace, &board);
+            let record = record_of(&session, tag, location, Some(session_id.to_owned()));
+            inner.store.upsert(record);
+            // 기록을 못 써도 세션은 이미 떴다. 다음 변화 때 다시 쓴다.
+            let _ = inner.store.save();
+        }
+        Ok(session)
+    }
+
+    fn resume_record(
+        &self,
+        launcher: &Launcher,
+        board: &Board,
+        record: &SessionRecord,
+        session_id: &str,
+    ) -> Result<Session, ResumeError> {
+        if live_ids(board).contains(session_id) {
+            return Err(ResumeError::Running);
+        }
+        if resumable(record, board).is_none() {
+            return Err(ResumeError::NotFound);
+        }
+        let project = record
+            .project_id
+            .as_deref()
+            .and_then(|id| board.project(id))
+            .ok_or(ResumeError::NotFound)?;
+        // 4.6 "임의 폴더 실행 방지": 프로젝트 루트나 그 worktree에서만 띄운다.
+        let key = paths::compare_key(&record.workspace);
+        let workspace = if paths::compare_key(&project.path) == key {
+            project.path.clone()
+        } else {
+            git::worktree_paths(&project.path)
+                .into_iter()
+                .find(|p| paths::compare_key(p) == key)
+                .map(|p| paths::normalize(&p))
+                .ok_or_else(|| ResumeError::UnknownWorktree(record.workspace.clone()))?
+        };
+        let args = vec!["--resume".to_owned(), session_id.to_owned()];
+        // Windows `.cmd` 규칙(4.5): 형식 검사로 이미 막히지만 실행 인자 전체를 한 번 더 본다.
+        if args.iter().any(|a| a.chars().any(is_cmd_special)) {
+            return Err(ResumeError::InvalidId);
+        }
+        // 같은 id의 끝난 세션이 보드에 있으면 먼저 지워야 새 tag의 첫 hook이 그 id로 묶인다.
+        if board
+            .sessions(None)
+            .iter()
+            .any(|s| s.id == session_id && s.status.is_terminal())
+        {
+            let _ = board.dismiss(session_id);
+        }
+        Ok(launcher.launch_in(workspace, args)?)
+    }
+}
+
+/// 지금 보드에서 살아 있는(끝나지 않은) 세션 id.
+fn live_ids(board: &Board) -> HashSet<String> {
+    board
+        .sessions(None)
+        .into_iter()
+        .filter(|s| !s.status.is_terminal())
+        .map(|s| s.id)
+        .collect()
+}
+
+fn location_of(project_id: Option<&str>, workspace: &Path, board: &Board) -> LocationKind {
+    match project_id.and_then(|id| board.project(id)) {
+        Some(p) if paths::compare_key(&p.path) != paths::compare_key(workspace) => {
+            LocationKind::Worktree
+        }
+        _ => LocationKind::MainFolder,
+    }
+}
+
+fn record_of(
+    session: &Session,
+    tag: Uuid,
+    location: LocationKind,
+    resumed_from: Option<String>,
+) -> SessionRecord {
+    // 첫 hook 전까지 owned 세션 id는 tag 문자열이다.
+    let session_id = (session.id != tag.to_string()).then(|| session.id.clone());
+    SessionRecord {
+        tag,
+        session_id,
+        project_id: session.project_id.clone(),
+        workspace: session.workspace.clone(),
+        location,
+        branch: session.branch.clone(),
+        started_at: session.started_at,
+        last_at: session.updated_at,
+        last_status: status_name(session.status).to_owned(),
+        resumed_from,
+    }
+}
+
+/// 조건 1·3: 안전한 id, 등록된 프로젝트, 남아 있는 폴더.
+fn resumable(r: &SessionRecord, board: &Board) -> Option<Resumable> {
+    let session_id = r.session_id.clone().filter(|s| is_safe_session_id(s))?;
+    let project_id = r.project_id.clone()?;
+    board.project(&project_id)?;
+    if !r.workspace.is_dir() {
+        return None;
+    }
+    Some(Resumable {
+        session_id,
+        project_id,
+        workspace: r.workspace.clone(),
+        location: r.location,
+        branch: r.branch.clone(),
+        started_at: r.started_at,
+        last_at: r.last_at,
+        last_status: r.last_status.clone(),
+    })
+}

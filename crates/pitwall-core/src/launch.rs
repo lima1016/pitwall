@@ -109,15 +109,41 @@ impl Launcher {
             check_prompt(&program, p)?;
         }
         let (workspace, branch) = resolve_workspace(&project, req)?;
+        self.spawn_owned(program, workspace, branch, spawn_spec_args(prompt))
+    }
 
+    /// 이미 정해진 작업 폴더에서 주어진 인자로 claude를 owned로 띄운다 (M6.3 세션 복원).
+    /// 폴더 검사와 인자 검사는 호출한 쪽이 한다. 브랜치는 그 폴더의 지금 브랜치. 블로킹.
+    pub fn launch_in(&self, workspace: PathBuf, args: Vec<String>) -> Result<Session, LaunchError> {
+        let program = pty::find_program(&self.program)
+            .ok_or_else(|| LaunchError::ProgramNotFound(self.program.clone()))?;
+        let branch = git::current_branch(&workspace);
+        self.spawn_owned(program, workspace, branch, args)
+    }
+
+    /// 보드에 등록하고 PTY로 띄운다. 실패하면 세션을 남기지 않는다.
+    fn spawn_owned(
+        &self,
+        program: PathBuf,
+        workspace: PathBuf,
+        branch: Option<String>,
+        args: Vec<String>,
+    ) -> Result<Session, LaunchError> {
         let tag = Uuid::new_v4();
         let session = self
             .board
             .register_owned(tag, workspace.clone(), branch, Utc::now());
         let board = self.board.clone();
+        let spec = SpawnSpec {
+            program,
+            args,
+            cwd: workspace,
+            cols: INITIAL_COLS,
+            rows: INITIAL_ROWS,
+        };
         let spawned = self.ptys.spawn(
             tag,
-            spawn_spec(program, workspace, prompt),
+            spec,
             Box::new(move |success| board.process_exited(tag, success, Utc::now())),
         );
         if let Err(e) = spawned {
@@ -160,11 +186,16 @@ impl Launcher {
     }
 }
 
+/// 첫 지시는 `claude "<prompt>"` 실행 인자로 넘긴다 (13장).
+fn spawn_spec_args(prompt: Option<&str>) -> Vec<String> {
+    prompt.map(|p| vec![p.to_owned()]).unwrap_or_default()
+}
+
+#[cfg(test)]
 fn spawn_spec(program: PathBuf, cwd: PathBuf, prompt: Option<&str>) -> SpawnSpec {
     SpawnSpec {
         program,
-        // 첫 지시는 `claude "<prompt>"` 실행 인자로 넘긴다 (13장).
-        args: prompt.map(|p| vec![p.to_owned()]).unwrap_or_default(),
+        args: spawn_spec_args(prompt),
         cwd,
         cols: INITIAL_COLS,
         rows: INITIAL_ROWS,
@@ -187,7 +218,7 @@ fn is_batch(program: &Path) -> bool {
             .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"))
 }
 
-fn is_cmd_special(c: char) -> bool {
+pub(crate) fn is_cmd_special(c: char) -> bool {
     matches!(
         c,
         '"' | '%' | '^' | '&' | '|' | '<' | '>' | '!' | '(' | ')' | '\r' | '\n'
