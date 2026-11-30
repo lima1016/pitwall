@@ -1,4 +1,6 @@
-// 여러 화면이 같이 쓰는 작은 위젯: 상태 배지, 빈 상태, 버튼, 호버 표면, 오류 배너.
+// 여러 화면이 같이 쓰는 작은 위젯: 상태 배지, 작업 중 고리, 빈 상태, 버튼, 호버 표면, 오류 배너.
+
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
@@ -6,6 +8,78 @@ import 'package:material_ui/material_ui.dart';
 import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../theme/tokens.dart';
+
+/// 작업 중 고리 (목업 `.spin`): 오른쪽 1/4이 빈 고리가 천천히 돈다.
+/// 접근성 "애니메이션 줄이기"(`MediaQuery.disableAnimations`)면 같은 고리가 멈춰 있다.
+/// `TickerMode`가 꺼진 곳(가려진 경로 등)에서는 프레임을 요청하지 않는다.
+class RunSpinner extends StatefulWidget {
+  const RunSpinner({super.key, required this.color, this.size = 9, this.stroke = 1.5});
+  final Color color;
+  final double size;
+  final double stroke;
+
+  /// 한 바퀴. 목업(0.9초)보다 느리게 돌려 보드에 여러 개가 있어도 산만하지 않게 한다.
+  static const period = Duration(milliseconds: 1600);
+
+  @override
+  State<RunSpinner> createState() => _RunSpinnerState();
+}
+
+class _RunSpinnerState extends State<RunSpinner> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: RunSpinner.period);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
+      _c.stop();
+      _c.value = 0;
+    } else if (!_c.isAnimating) {
+      _c.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => RotationTransition(
+    turns: _c,
+    child: CustomPaint(
+      size: Size.square(widget.size),
+      painter: _ArcPainter(color: widget.color, stroke: widget.stroke),
+    ),
+  );
+}
+
+class _ArcPainter extends CustomPainter {
+  const _ArcPainter({required this.color, required this.stroke});
+  final Color color;
+  final double stroke;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = (Offset.zero & size).deflate(stroke / 2);
+    // 0 = 3시 방향, 시계 방향. 오른쪽 사분면(-45°~45°)을 비운다.
+    canvas.drawArc(
+      rect,
+      math.pi / 4,
+      math.pi * 3 / 2,
+      false,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = stroke
+        ..strokeCap = StrokeCap.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_ArcPainter old) => old.color != color || old.stroke != stroke;
+}
 
 /// 웹 `StatusBadge`: 투명 배경 + 글자색 35% 테두리, 점 + 라벨. 색만으로 구분하지 않는다.
 class StatusBadge extends StatelessWidget {
