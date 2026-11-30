@@ -290,6 +290,39 @@ void main() {
     }
   }
 
+  testWidgets('640px 창: 상단 바(전환 토글 아이콘만 + 긴 이름의 돌아가기 칩)가 넘치지 않는다', (tester) async {
+    final s = Session(
+      id: 'a' * 40,
+      projectId: 'p1',
+      workspace: 'C:\\git\\${'very-long-worktree-name-' * 6}',
+      branch: null,
+      origin: const ObservedOrigin(),
+      status: Status.idle,
+      currentActivity: null,
+      lastPrompt: null,
+      pending: null,
+      stale: false,
+      startedAt: null,
+      updatedAt: null,
+    );
+    final c = await pump(tester, sessions: [s], setup: standard);
+    c.openSession(s);
+    await tester.pumpAndSettle();
+    await openDashboard(tester);
+    // 크게 보기 머리줄은 이 폭에서 이미 좁다(이번 범위 밖). 대시보드에 온 뒤 창을 줄인다.
+    tester.view.physicalSize = const Size(640, 480);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('resume-chip')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('view-board')), matching: find.text(Ko.viewBoard)), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    // 보드 화면도 이 폭에서 넘치지 않는다.
+    c.closeSession();
+    c.setView(AppView.board);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('프로젝트가 없으면 빈 상태', (tester) async {
     final c = DashController();
     addTearDown(c.dispose);
