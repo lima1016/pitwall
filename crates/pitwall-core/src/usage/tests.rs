@@ -258,10 +258,13 @@ fn aggregates_across_cwds_by_model_and_sorts() {
 #[test]
 fn project_usage_includes_git_worktrees() {
     let dir = tempfile::tempdir().unwrap();
-    let repo = crate::git::tests::init_repo(dir.path());
-    let wt = dir.path().join("app-feat");
+    // 제품은 프로젝트·세션 경로를 normalize한 실제 경로로 쓰고, git도 실제 경로를 돌려준다.
+    // 임시 폴더는 8.3 짧은 경로(Windows CI)나 심볼릭 링크(macOS `/var`)일 수 있어서 먼저 푼다.
+    let base = crate::paths::normalize(dir.path());
+    let repo = crate::git::tests::init_repo(&base);
+    let wt = base.join("app-feat");
     crate::git::add_worktree(&repo, &wt, "feat").unwrap();
-    let home = dir.path().join("claude-projects");
+    let home = base.join("claude-projects");
     // git이 돌려주는 경로 표기를 그대로 cwd로 쓴 세션과, 루트 세션.
     write_session(
         &home,
@@ -278,7 +281,7 @@ fn project_usage_includes_git_worktrees() {
     // 상관없는 프로젝트의 세션은 섞이지 않는다.
     write_session(
         &home,
-        &dir.path().join("elsewhere"),
+        &base.join("elsewhere"),
         "x",
         &[cost_state("x", 100.0, json!({"m": model(9, 9, 100.0)}))],
     );
