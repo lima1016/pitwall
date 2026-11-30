@@ -12,6 +12,7 @@ export const en = {
   'projects.title': 'Projects',
   'projects.all': 'All sessions',
   'projects.unclassified': 'Unclassified',
+  'projects.done': 'Done',
   'projects.add': 'Add project',
   'projects.addPlaceholder': 'Folder path, e.g. C:/work/my-app',
   'projects.addSubmit': 'Add',

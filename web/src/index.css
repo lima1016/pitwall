@@ -365,6 +365,17 @@ code,
 .dot-idle i {
   color: var(--ok);
 }
+.dot-failed i {
+  color: var(--bad);
+}
+/* 완료(done)는 옅은 회색 체크 */
+.dot-done {
+  color: var(--muted);
+  opacity: 0.8;
+}
+.dot-failed {
+  color: var(--bad);
+}
 /* 세션 개수 배지: 상단 카운터와 같은 테두리 톤 */
 .nav-count {
   min-width: 20px;

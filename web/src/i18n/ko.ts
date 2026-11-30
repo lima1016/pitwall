@@ -14,6 +14,7 @@ export const ko: Record<MessageKey, string> = {
   'projects.title': '프로젝트',
   'projects.all': '전체 세션',
   'projects.unclassified': '미분류',
+  'projects.done': '완료',
   'projects.add': '프로젝트 추가',
   'projects.addPlaceholder': '폴더 경로 (예: C:/work/my-app)',
   'projects.addSubmit': '추가',

@@ -77,10 +77,44 @@ describe('Sidebar status dots', () => {
     const app = screen.getByRole('button', { name: /^app/ })
     expect(within(app).getByRole('img', { name: 'Working: 2' })).toBeTruthy()
     expect(within(app).getByRole('img', { name: 'Needs permission: 1' })).toBeTruthy()
-    // 끝난 세션은 점이 없고, 다른 프로젝트 세션은 섞이지 않는다
+    // 끝난 세션은 살아 있는 상태 점이 아니라 done 표시로 보이고, 다른 프로젝트 세션은 섞이지 않는다
     expect(within(app).queryByRole('img', { name: /Ended|Idle/ })).toBeNull()
+    expect(within(app).getByRole('img', { name: 'Done: 1' })).toBeTruthy()
     const api = screen.getByRole('button', { name: /^api/ })
     expect(within(api).getByRole('img', { name: 'Idle: 1' })).toBeTruthy()
+  })
+
+  it('counts ended and stopped sessions as done and failed ones separately, after the live dots', () => {
+    renderWith([
+      sess('a', 'p1', 'working'),
+      sess('b', 'p1', 'ended'),
+      sess('c', 'p1', 'stopped'),
+      sess('d', 'p1', 'failed'),
+    ])
+    const app = screen.getByRole('button', { name: /^app/ })
+    const dots = within(app).getAllByRole('img')
+    expect(dots.map((d) => d.getAttribute('aria-label'))).toEqual(['Working: 1', 'Done: 2', 'Failed: 1'])
+    expect(dots[2].className).toContain('dot-failed')
+    expect(dots[1].className).toContain('dot-done')
+    // 숫자 배지는 살아 있는 세션만 센다
+    expect(app.querySelector('.nav-count')?.textContent).toBe('1')
+  })
+
+  it('lists every status count in the row title', () => {
+    renderWith([
+      sess('a', 'p1', 'working'),
+      sess('b', 'p1', 'ended'),
+      sess('c', 'p1', 'stopped'),
+      sess('d', 'p1', 'failed'),
+    ])
+    expect(screen.getByRole('button', { name: /^app/ }).getAttribute('title')).toBe(
+      'Working 1 · Done 2 · Failed 1',
+    )
+  })
+
+  it('shows a done dot even when nothing is alive', () => {
+    renderWith([sess('a', 'p1', 'ended')])
+    expect(within(screen.getByRole('button', { name: /^app/ })).getByRole('img', { name: 'Done: 1' })).toBeTruthy()
   })
 
   it('draws no dots on All sessions or when there are no live sessions', () => {
@@ -89,6 +123,7 @@ describe('Sidebar status dots', () => {
     expect(within(all).queryByRole('img')).toBeNull()
     const api = screen.getByRole('button', { name: /^api/ })
     expect(within(api).queryByRole('img')).toBeNull()
+    expect(api.getAttribute('title')).toBeNull()
   })
 })
 

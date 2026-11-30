@@ -90,22 +90,36 @@ export function Sidebar({
   }
 
   // 상태 종류별로 점 하나 + 개수. 색만으로 구분하지 않도록 이름을 title/aria-label에 쓴다.
+  // 살아 있는 상태 뒤에 끝난 세션: done(ended+stopped)과 failed (DESIGN.md 8장)
+  const statusCounts = (list: Session[]) => {
+    const count = (statuses: readonly Status[]) => list.filter((s) => statuses.includes(s.status)).length
+    return [
+      ...DOT_STATUSES.map((st) => ({ key: st, label: t(`status.${st}`), n: count([st]) })),
+      { key: 'done', label: t('projects.done'), n: count(['ended', 'stopped']) },
+      { key: 'failed', label: t('status.failed'), n: count(['failed']) },
+    ].filter((c) => c.n > 0)
+  }
+  // 호버 title: 상태별 개수 전체 ("Working 1 · Done 2 · Failed 1")
+  const countsTitle = (list: Session[]) =>
+    statusCounts(list)
+      .map((c) => `${c.label} ${c.n}`)
+      .join(' · ') || undefined
+
+  // 상태 종류별로 점 하나 + 개수. 색만으로 구분하지 않도록 이름을 title/aria-label에 쓴다.
   const statusDots = (list: Session[]) => {
-    const dots = DOT_STATUSES.map((st) => ({ st, n: list.filter((s) => s.status === st).length })).filter(
-      (d) => d.n > 0,
-    )
+    const dots = statusCounts(list)
     if (dots.length === 0) return null
     return (
       <span className="nav-dots">
-        {dots.map(({ st, n }) => (
+        {dots.map(({ key, label, n }) => (
           <span
-            key={st}
-            className={`nav-dot dot-${st}`}
+            key={key}
+            className={`nav-dot dot-${key}`}
             role="img"
-            title={`${t(`status.${st}`)}: ${n}`}
-            aria-label={`${t(`status.${st}`)}: ${n}`}
+            title={`${label}: ${n}`}
+            aria-label={`${label}: ${n}`}
           >
-            <i aria-hidden="true" />
+            {key === 'done' ? <Icon name="check-circle" size={10} /> : <i aria-hidden="true" />}
             <span aria-hidden="true">{n}</span>
           </span>
         ))}
@@ -126,6 +140,7 @@ export function Sidebar({
         type="button"
         className={`nav-item${filter === id ? ' active' : ''}`}
         aria-current={filter === id}
+        title={showDots ? countsTitle(list) : undefined}
         onClick={() => onFilter(id)}
       >
         <Icon name={icon} size={14} className="nav-icon" />
