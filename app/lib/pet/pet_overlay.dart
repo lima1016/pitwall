@@ -52,7 +52,7 @@ class PetLayer extends StatelessWidget {
           child: PetFigure(
             key: const ValueKey('pet-figure'),
             mood: pet.mood,
-            svg: pet.svgFor(pet.mood),
+            art: pet.artFor(pet.mood),
             size: size,
           ),
         ),

@@ -1,13 +1,18 @@
-// 펫 그림과 움직임 (DESIGN.md 8.1 "펫 (앱)" 그림·CPU).
-// AnimationController 하나. 창이 앞에 있지 않으면(생명주기가 resumed가 아니면) 멈추고,
-// 시스템이 애니메이션 줄이기를 켰으면 움직이지 않는다. done은 한 번 뛰고 멈춘다.
+// 펫 그림과 움직임 (DESIGN.md 8.1 "펫 (앱)" 그림·CPU·움직이는 SVG).
+// 상태 움직임은 AnimationController 하나, SVG 자체 애니메이션(CSS 부분 집합)은 시계 Ticker 하나.
+// 창이 숨겨지거나 최소화(hidden/paused/detached)면 둘 다 멈춘다. 포커스만 잃은 inactive에서는 계속 움직인다
+// (Windows는 옆 창을 보기만 해도 inactive다). 시스템이 애니메이션 줄이기를 켰으면 원래 그림 한 장으로 정지.
+// done은 한 번 뛰고 멈춘다.
 
 import 'dart:math' as math;
 
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/tokens.dart';
+import 'pet_affine.dart';
+import 'pet_anim.dart';
 import 'pet_mood.dart';
 
 const builtinPetAsset = 'assets/pets/default.svg';
@@ -37,46 +42,71 @@ Widget petPicture(String? svg, double size) {
 Duration petPeriod(PetMood mood) => switch (mood) {
   PetMood.working => const Duration(milliseconds: 1200),
   PetMood.waiting => const Duration(milliseconds: 900),
-  PetMood.idle => const Duration(milliseconds: 4000),
+  PetMood.idle => const Duration(milliseconds: 3200),
   PetMood.done => const Duration(milliseconds: 700),
 };
 
-/// 진행도 [t](0~1)에서 위로 뜬 높이(px), 크기 배율, 불투명도.
-({double lift, double scale, double opacity}) petPose(PetMood mood, double t) {
+/// 진행도 [t](0~1)에서 위로 뜬 높이(px), 크기 배율, 불투명도. 높이는 펫 크기 [size]에 비례한다.
+/// [damped]: SVG가 스스로 움직이면 상태 움직임은 절반만 얹는다(둘이 겹쳐 어지럽지 않게).
+({double lift, double scale, double opacity}) petPose(PetMood mood, double t, {required double size, bool damped = false}) {
   final wave = 0.5 - 0.5 * math.cos(2 * math.pi * t); // 0 → 1 → 0
   final hop = math.sin(math.pi * t); // 0 → 1 → 0 (반주기)
-  return switch (mood) {
-    PetMood.working => (lift: 2 * wave, scale: 1.0, opacity: 1.0),
-    PetMood.waiting => (lift: 6 * hop, scale: 1.06, opacity: 1.0),
-    PetMood.idle => (lift: 0.0, scale: 0.97 + 0.03 * wave, opacity: 0.78),
-    PetMood.done => (lift: 10 * hop, scale: 1.0, opacity: 1.0),
+  final (lift, scale, opacity) = switch (mood) {
+    PetMood.working => (0.06 * wave, 1.0, 1.0),
+    PetMood.waiting => (0.14 * hop, 1.08, 1.0),
+    PetMood.idle => (0.03 * wave, 0.95 + 0.05 * wave, 0.9),
+    PetMood.done => (0.22 * hop, 1.0, 1.0),
   };
+  final k = damped ? 0.5 : 1.0;
+  return (lift: lift * size * k, scale: 1 + (scale - 1) * k, opacity: opacity);
 }
 
+/// [mood]에서 펫 윗변이 가장 높이 올라가는 정도(px, 뜬 높이 + 바닥 기준으로 커진 만큼).
+/// 말풍선을 이만큼 띄워야 뛰는 펫이 말풍선을 덮지 않는다. 줄이지 않은(undamped) 값이라 넉넉하다.
+double petPeakRise(PetMood mood, double size) {
+  final pose = petPose(mood, 0.5, size: size);
+  return pose.lift + (pose.scale - 1) * size;
+}
+
+Matrix4 _matrix4(PetAffine m) => Matrix4(m.a, m.b, 0, 0, m.c, m.d, 0, 0, 0, 0, 1, 0, m.e, m.f, 0, 1);
+
 class PetFigure extends StatefulWidget {
-  const PetFigure({super.key, required this.mood, required this.svg, required this.size});
+  const PetFigure({super.key, required this.mood, required this.art, required this.size});
   final PetMood mood;
-  final String? svg;
+
+  /// 가져온 그림. null이면 내장 펫.
+  final PetArt? art;
   final double size;
 
   @override
   State<PetFigure> createState() => _PetFigureState();
 }
 
-class _PetFigureState extends State<PetFigure> with SingleTickerProviderStateMixin {
+/// 숨김·최소화·종료 중이 아니면 움직인다.
+bool _visible(AppLifecycleState? s) =>
+    s == null || s == AppLifecycleState.resumed || s == AppLifecycleState.inactive;
+
+class _PetFigureState extends State<PetFigure> with TickerProviderStateMixin {
   late final AnimationController _c = AnimationController(vsync: this, duration: petPeriod(widget.mood));
   late final AppLifecycleListener _life;
+
+  /// SVG 자체 애니메이션 시계(초). 멈춘 동안은 흐르지 않는다.
+  late final Ticker _ticker = createTicker(_tick);
+  final _clock = ValueNotifier<double>(0);
+  double _clockBase = 0;
+
   bool _active = true;
   bool _reduce = false;
+
+  bool get _layered => (widget.art?.animated ?? false) && !_reduce;
 
   @override
   void initState() {
     super.initState();
-    final st = WidgetsBinding.instance.lifecycleState;
-    _active = st == null || st == AppLifecycleState.resumed;
+    _active = _visible(WidgetsBinding.instance.lifecycleState);
     _life = AppLifecycleListener(
       onStateChange: (s) {
-        _active = s == AppLifecycleState.resumed;
+        _active = _visible(s);
         _sync(restart: false);
       },
     );
@@ -92,10 +122,29 @@ class _PetFigureState extends State<PetFigure> with SingleTickerProviderStateMix
   @override
   void didUpdateWidget(PetFigure old) {
     super.didUpdateWidget(old);
-    if (old.mood != widget.mood) _sync(restart: true);
+    if (old.art != widget.art) {
+      _stopClock();
+      _clockBase = 0;
+      _clock.value = 0;
+    }
+    _sync(restart: old.mood != widget.mood);
+  }
+
+  void _tick(Duration elapsed) => _clock.value = _clockBase + elapsed.inMicroseconds / 1e6;
+
+  void _stopClock() {
+    if (!_ticker.isActive) return;
+    _ticker.stop();
+    _clockBase = _clock.value;
   }
 
   void _sync({required bool restart}) {
+    if (_layered && _active) {
+      if (!_ticker.isActive) _ticker.start();
+    } else {
+      _stopClock();
+    }
+
     _c.duration = petPeriod(widget.mood);
     if (_reduce) {
       _c.stop();
@@ -107,7 +156,7 @@ class _PetFigureState extends State<PetFigure> with SingleTickerProviderStateMix
       return;
     }
     if (widget.mood == PetMood.done) {
-      // 한 번 뛰고 멈춘다. 멈춘 사이 창이 다시 앞으로 와도 남은 만큼만.
+      // 한 번 뛰고 멈춘다. 멈춘 사이 창이 다시 보여도 남은 만큼만.
       if (restart) {
         _c.forward(from: 0);
       } else if (!_c.isAnimating && !_c.isCompleted) {
@@ -121,15 +170,42 @@ class _PetFigureState extends State<PetFigure> with SingleTickerProviderStateMix
   @override
   void dispose() {
     _life.dispose();
+    _ticker.dispose();
+    _clock.dispose();
     _c.dispose();
     super.dispose();
+  }
+
+  /// 상태 움직임: 바닥 가운데를 기준으로 크기를 바꾸고 위로 띄운다.
+  Matrix4 _poseMatrix(double lift, double scale) {
+    final s = widget.size;
+    return Matrix4.translationValues(s / 2, s - lift, 0)
+      ..multiply(Matrix4.diagonal3Values(scale, scale, 1))
+      ..multiply(Matrix4.translationValues(-s / 2, -s, 0));
   }
 
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
     final size = widget.size;
-    final picture = petPicture(widget.svg, size);
+    final art = widget.art;
+    final layered = _layered;
+    final layers = layered ? art!.layers : const <PetArtLayer>[];
+    final viewToBox = layered ? art!.viewToBox(size) : PetAffine.identity;
+    // 층 그림은 빌드 때 한 번 만든다. 프레임마다 바뀌는 것은 바깥 Transform/Opacity뿐이다.
+    final pictures = [
+      for (final l in layers)
+        RepaintBoundary(
+          child: SvgPicture.string(
+            l.svg,
+            width: size,
+            height: size,
+            fit: BoxFit.contain,
+            errorBuilder: (_, _, _) => SizedBox.square(dimension: size),
+          ),
+        ),
+    ];
+    final still = layered ? null : petPicture(art?.svg, size);
     final waiting = widget.mood == PetMood.waiting;
     return SizedBox.square(
       dimension: size,
@@ -149,13 +225,25 @@ class _PetFigureState extends State<PetFigure> with SingleTickerProviderStateMix
             ),
           Positioned.fill(
             child: AnimatedBuilder(
-              animation: _c,
-              child: picture,
-              builder: (context, child) {
-                final pose = petPose(widget.mood, _c.value);
-                Widget w = Transform.translate(
-                  offset: Offset(0, -pose.lift),
-                  child: Transform.scale(scale: pose.scale, alignment: Alignment.bottomCenter, child: child),
+              animation: Listenable.merge([_c, _clock]),
+              builder: (context, _) {
+                final pose = petPose(widget.mood, _c.value, size: size, damped: layered);
+                final Widget body;
+                if (still != null) {
+                  body = still;
+                } else {
+                  final t = _clock.value;
+                  body = Stack(
+                    children: [
+                      for (var i = 0; i < layers.length; i++)
+                        _layer(i, layers[i], t, viewToBox, pictures[i]),
+                    ],
+                  );
+                }
+                Widget w = Transform(
+                  key: const ValueKey('pet-pose'),
+                  transform: _poseMatrix(pose.lift, pose.scale),
+                  child: body,
                 );
                 if (pose.opacity < 1) w = Opacity(opacity: pose.opacity, child: w);
                 return w;
@@ -164,6 +252,19 @@ class _PetFigureState extends State<PetFigure> with SingleTickerProviderStateMix
           ),
         ],
       ),
+    );
+  }
+
+  Widget _layer(int i, PetArtLayer layer, double t, PetAffine viewToBox, Widget picture) {
+    if (layer.chain.isEmpty) {
+      return Transform(key: ValueKey('pet-layer-$i'), transform: Matrix4.identity(), child: picture);
+    }
+    final s = samplePetLayer(layer, t);
+    final m = viewToBox.conjugate(s.matrix);
+    return Transform(
+      key: ValueKey('pet-layer-$i'),
+      transform: m.isFinite ? _matrix4(m) : Matrix4.identity(),
+      child: Opacity(opacity: s.opacity, child: picture),
     );
   }
 }
