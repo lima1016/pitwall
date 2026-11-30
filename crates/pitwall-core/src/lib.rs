@@ -8,6 +8,7 @@ pub mod launch;
 pub mod memory;
 pub mod paths;
 pub mod permission;
+pub mod process;
 pub mod project;
 pub mod pty;
 pub mod session;

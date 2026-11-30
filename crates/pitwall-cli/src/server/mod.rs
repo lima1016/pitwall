@@ -419,7 +419,7 @@ mod tests {
                 "init",
             ][..],
         ] {
-            let ok = std::process::Command::new("git")
+            let ok = pitwall_core::process::command("git")
                 .arg("-C")
                 .arg(&repo)
                 .args(args)
@@ -628,7 +628,7 @@ mod tests {
         assert_eq!(s, StatusCode::BAD_REQUEST);
 
         // git 실패: 이미 있는 브랜치. git 오류 메시지를 그대로 돌려준다.
-        let ok = std::process::Command::new("git")
+        let ok = pitwall_core::process::command("git")
             .arg("-C")
             .arg(&repo)
             .args(["branch", "taken"])

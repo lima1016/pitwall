@@ -364,18 +364,4 @@ void main() {
       expect(ops.killed, isEmpty);
     });
   });
-
-  group('tasklist 출력 읽기', () {
-    test('pid가 맞는 CSV 줄의 이미지 이름', () {
-      const out = '"pitwall.exe","4242","Console","1","12,345 K"\r\n';
-      expect(parseTasklistImage(out, 4242), 'pitwall.exe');
-      expect(parseTasklistImage(out, 1), isNull);
-    });
-
-    test('없을 때의 안내 문구(언어마다 다름)는 null', () {
-      expect(parseTasklistImage('정보: 지정된 조건에 맞는 작업이 실행되고 있지 않습니다.\r\n', 4242), isNull);
-      expect(parseTasklistImage('INFO: No tasks are running which match the specified criteria.\r\n', 4242), isNull);
-      expect(parseTasklistImage('', 4242), isNull);
-    });
-  });
 }

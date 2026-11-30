@@ -6,13 +6,15 @@
 #include <flutter/method_channel.h>
 #include <windows.h>
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
 
 // 앱 창과 Windows 알림 (docs/DESIGN.md 8.1 "알림 (앱)"). 메서드 채널 "pitwall/desktop".
 // 앱 -> 런너: setTitle {title}, isForeground -> bool, flash, bringToFront,
-//             notify {key?, title, body} -> bool
+//             notify {key?, title, body} -> bool,
+//             processImageName {pid} -> string? (실행 파일 이름, DESIGN.md 7.2)
 // 런너 -> 앱: notificationClicked {key?}
 // 알림은 트레이 아이콘 풍선(Shell_NotifyIconW NIF_INFO)이다. Windows 10/11에서는 토스트로 보인다.
 // 알림 패키지(플러그인)를 쓰지 않는 이유는 DESIGN.md 13장.
@@ -41,6 +43,8 @@ class DesktopChannel {
   bool EnsureTrayIcon();
   void RemoveTrayIcon();
   void SendClicked();
+  // 살아 있는 pid의 실행 파일 이름(예: pitwall.exe, UTF-8). 없거나 끝났으면 nullopt.
+  static std::optional<std::string> ProcessImageName(int64_t pid);
 
   HWND window_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;
