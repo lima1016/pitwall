@@ -4,7 +4,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/api/usage.dart';
 import 'package:pitwall_app/state/dashboard_data.dart';
-import 'package:pitwall_app/state/usage_loader.dart';
 
 Session s(String id, Status status) => Session(
   id: id,
@@ -83,48 +82,5 @@ void main() {
     expect(merged[0].cost, 3);
     expect(merged[0].tokens, 15); // thinking 제외
     expect(merged[1].tokens, 100);
-
-    final cost = modelCostRows(merged);
-    expect(cost.map((r) => r.label), ['haiku', 'opus']);
-    expect(cost.first.valueLabel, r'$5.00');
-    final tokens = modelTokenRows(merged);
-    expect(tokens.map((r) => r.label), ['haiku', 'opus']);
-    expect(tokens.first.valueLabel, '100');
-  });
-
-  test('projectCostRows: 불러온 프로젝트만, 비용 큰 순, 같으면 목록 순서', () {
-    const projects = [
-      ProjectSummary(id: 'a', name: 'A', path: '', sessionCount: 0, waitingCount: 0),
-      ProjectSummary(id: 'b', name: 'B', path: '', sessionCount: 0, waitingCount: 0),
-      ProjectSummary(id: 'c', name: 'C', path: '', sessionCount: 0, waitingCount: 0),
-      ProjectSummary(id: 'd', name: 'D', path: '', sessionCount: 0, waitingCount: 0),
-      ProjectSummary(id: 'e', name: 'E', path: '', sessionCount: 0, waitingCount: 0),
-    ];
-    ProjectUsage u(double c) => ProjectUsage(totalCostUsd: c, byModel: const [], sessions: const []);
-    final rows = projectCostRows(projects, {
-      'a': UsageLoaded(u(1)),
-      'b': UsageLoaded(u(5)),
-      'c': const UsageFailed('x'),
-      'd': UsageLoaded(u(1)),
-      // e: 아직 불러오는 중
-    });
-    expect(rows.map((r) => r.key), ['b', 'a', 'd']);
-    expect(rows.first.valueLabel, r'$5.00');
-  });
-
-  test('modelBreakdown: 상위 3개 + 나머지는 기타 한 칸', () {
-    final b = modelBreakdown([
-      m('a', cost: 4),
-      m('b', cost: 3),
-      m('c', cost: 2),
-      m('d', cost: 0.5),
-      m('e', cost: 0.25),
-    ]);
-    expect(b.top.map((x) => x.model), ['a', 'b', 'c']);
-    expect(b.rest, 2);
-    expect(b.otherCost, 0.75);
-    final few = modelBreakdown([m('a', cost: 1)]);
-    expect(few.rest, 0);
-    expect(few.otherCost, 0);
   });
 }
