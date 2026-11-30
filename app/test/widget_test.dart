@@ -1,5 +1,6 @@
 import 'dart:ui' show AppExitResponse;
 
+import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -297,6 +298,133 @@ void main() {
       await tester.tap(find.text(Ko.stopConfirmButton));
       await tester.pumpAndSettle();
       expect(c.stops, ['tag-3']);
+    });
+  });
+
+  group('크게 보기 터미널 입력', () {
+    /// 가짜 소켓: 보낸 메시지를 모은다. 컨트롤러의 PtyHub(크게 보기가 쓰는 것과 같은 인스턴스)에 붙인다.
+    List<Map<String, Object?>> connectFakeSocket(FakeController c) {
+      final sent = <Map<String, Object?>>[];
+      c.pty.connected((msg) {
+        sent.add(msg);
+        return true;
+      });
+      return sent;
+    }
+
+    List<String> inputs(List<Map<String, Object?>> sent, String tag) => [
+      for (final m in sent)
+        if (m['type'] == 'pty.input' && m['session_id'] == tag) m['data'] as String,
+    ];
+
+    /// 터미널 가운데를 한 번 누른다. xterm은 더블탭을 가리려고 300ms 타이머를 거니 그만큼 흘려 보낸다.
+    Future<void> tapTerminal(WidgetTester tester) async {
+      await tester.tap(find.byType(TerminalView));
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
+    Future<List<Map<String, Object?>>> openOwned(WidgetTester tester, {Status status = Status.starting}) async {
+      // 실제 앱과 같은 데스크톱(Windows) 동작으로 본다.
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final c = await pumpApp(tester, sessions: [session('tag-in', tag: 'tag-in', status: status)]);
+      final sent = connectFakeSocket(c);
+      await tester.tap(find.text('app · tag-in'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(TerminalView), findsOneWidget);
+      return sent;
+    }
+
+    /// 마지막 `TextInput.setClient`의 설정(JSON).
+    Map<String, Object?>? lastClientConfig(WidgetTester tester) {
+      final calls = tester.testTextInput.log.where((c) => c.method == 'TextInput.setClient').toList();
+      if (calls.isEmpty) return null;
+      return ((calls.last.arguments as List)[1] as Map).cast<String, Object?>();
+    }
+
+    testWidgets('크게 보기에 들어오면 탭하지 않아도 텍스트 입력이 붙는다. Windows 엔진이 요구하는 viewId를 담는다', (tester) async {
+      await openOwned(tester);
+      expect(tester.testTextInput.hasAnyClients, isTrue, reason: '탭하지 않아도 바로 칠 수 있어야 한다');
+      final config = lastClientConfig(tester);
+      expect(config, isNotNull);
+      // Windows 엔진(text_input_plugin.cc)은 viewId가 정수가 아니면 setClient를 거절하고
+      // 그 뒤 글자(WM_CHAR, IME, SendInput 유니코드)를 모두 버린다.
+      expect(config!['viewId'], isA<int>());
+      expect(config['viewId'], tester.view.viewId);
+    });
+
+    testWidgets('Windows에서 글자 키(h, i)를 치면 pty.input으로 나간다', (tester) async {
+      final sent = await openOwned(tester);
+      await tapTerminal(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyH, platform: 'windows');
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyI, platform: 'windows');
+      await tester.pump();
+      expect(inputs(sent, 'tag-in'), ['h', 'i']);
+    });
+
+    testWidgets('터미널을 탭하고 글자를 치면 pty.input이 tag와 함께 나간다', (tester) async {
+      final sent = await openOwned(tester);
+      await tapTerminal(tester);
+      tester.testTextInput.enterText('hi');
+      await tester.pump();
+      expect(inputs(sent, 'tag-in'), ['hi']);
+    });
+
+    testWidgets('하드웨어 키(Enter)도 pty.input으로 나간다', (tester) async {
+      final sent = await openOwned(tester);
+      await tapTerminal(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(inputs(sent, 'tag-in'), ['\r']);
+    });
+
+    testWidgets('한글 IME: 조합 중에는 보내지 않고 조합이 끝난 글자만 보낸다', (tester) async {
+      final sent = await openOwned(tester);
+      await tapTerminal(tester);
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(text: '하', selection: TextSelection.collapsed(offset: 1), composing: TextRange(start: 0, end: 1)),
+      );
+      await tester.pump();
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(text: '한', selection: TextSelection.collapsed(offset: 1), composing: TextRange(start: 0, end: 1)),
+      );
+      await tester.pump();
+      expect(inputs(sent, 'tag-in'), isEmpty, reason: '조합 중인 글자는 PTY로 보내지 않는다');
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(text: '한', selection: TextSelection.collapsed(offset: 1)),
+      );
+      await tester.pump();
+      expect(inputs(sent, 'tag-in'), ['한']);
+    });
+
+    testWidgets('끊긴 동안 열었다가 다시 연결되면 탭 없이 바로 입력된다', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final c = await pumpApp(tester, status: ConnectionStatus.reconnecting, sessions: [session('tag-in', tag: 'tag-in')]);
+      final sent = connectFakeSocket(c);
+      await tester.tap(find.text('app · tag-in'));
+      await tester.pump();
+      expect(find.text(Ko.focusDisconnected), findsOneWidget);
+      expect(tester.testTextInput.hasAnyClients, isFalse, reason: '끊긴 동안은 입력을 받지 않는다');
+
+      c.debugSet(status: ConnectionStatus.open);
+      await tester.pump();
+      await tester.pump();
+      expect(tester.testTextInput.hasAnyClients, isTrue);
+      tester.testTextInput.enterText('ok');
+      await tester.pump();
+      expect(inputs(sent, 'tag-in'), ['ok']);
+    });
+
+    testWidgets('끝난 세션은 탭하고 쳐도 보내지 않는다', (tester) async {
+      final sent = await openOwned(tester, status: Status.stopped);
+      await tapTerminal(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyX, platform: 'windows');
+      await tester.pump();
+      expect(tester.testTextInput.hasAnyClients, isFalse, reason: '끝난 세션은 텍스트 입력을 붙이지 않는다');
+      expect(inputs(sent, 'tag-in'), isEmpty);
     });
   });
 
