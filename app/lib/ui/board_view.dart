@@ -1,37 +1,75 @@
-// 가운데 영역: 세션 카드 그리드, 상세 자리표시, 서버 없음 화면.
+// 가운데 영역: 상단 바(테마 전환), 세션 카드 그리드, 크게 보기, 서버 없음 화면.
 
 import 'package:material_ui/material_ui.dart';
 
 import '../api/types.dart';
 import '../i18n/ko.dart';
+import '../settings/app_settings.dart';
 import '../state/board_controller.dart';
 import '../state/board_state.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
+import 'permission_actions.dart';
 import 'session_card.dart';
+import 'terminal_pane.dart';
+import 'theme_switcher.dart';
 
 class MainArea extends StatelessWidget {
-  const MainArea({super.key, required this.controller});
+  const MainArea({super.key, required this.controller, required this.theme});
   final BoardController controller;
+  final ThemeController theme;
 
   @override
   Widget build(BuildContext context) {
-    switch (controller.status) {
-      case ConnectionStatus.serverDown:
-        return ServerDownView(reason: controller.downReason, onRetry: controller.retry);
-      case ConnectionStatus.connecting:
-        return const Center(child: _Spinner());
-      case ConnectionStatus.open || ConnectionStatus.reconnecting:
-        final focused = controller.focused;
-        if (focused != null) {
-          return SessionDetail(
-            session: focused,
-            projectName: controller.board.projectName(focused.projectId),
-            onBack: controller.closeSession,
-          );
-        }
-        return BoardGrid(controller: controller);
+    final focused = controller.focused;
+    final live = controller.status == ConnectionStatus.open || controller.status == ConnectionStatus.reconnecting;
+    final Widget leading;
+    final Widget body;
+    if (!live) {
+      leading = const SizedBox.shrink();
+      body = controller.status == ConnectionStatus.serverDown
+          ? ServerDownView(reason: controller.downReason, onRetry: controller.retry)
+          : const Center(child: _Spinner());
+    } else if (focused != null) {
+      leading = _FocusHeader(controller: controller, session: focused);
+      body = FocusView(controller: controller, session: focused);
+    } else {
+      leading = _BoardHeader(controller: controller);
+      body = BoardGrid(controller: controller);
     }
+    final error = controller.actionError;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TopBar(leading: leading, trailing: ThemeSwitcher(controller: theme)),
+        if (error != null) ErrorBanner(message: error, onClose: controller.clearActionError),
+        Expanded(child: body),
+      ],
+    );
+  }
+}
+
+/// 가운데 영역 머리줄. 왼쪽은 화면마다 다르고 오른쪽에 테마 전환.
+class TopBar extends StatelessWidget {
+  const TopBar({super.key, required this.leading, required this.trailing});
+  final Widget leading;
+  final Widget trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Container(
+      height: S.topbarH,
+      padding: const EdgeInsets.symmetric(horizontal: S.s3),
+      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line))),
+      child: Row(
+        children: [
+          Expanded(child: leading),
+          const SizedBox(width: S.s3),
+          trailing,
+        ],
+      ),
+    );
   }
 }
 
@@ -39,14 +77,17 @@ class _Spinner extends StatelessWidget {
   const _Spinner();
 
   @override
-  Widget build(BuildContext context) => Column(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: C.accent)),
-      const SizedBox(height: S.s3),
-      Text(Ko.connConnecting, style: F.text(size: 13, color: C.muted)),
-    ],
-  );
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: p.accent)),
+        const SizedBox(height: S.s3),
+        Text(Ko.connConnecting, style: F.text(size: 13, color: p.muted)),
+      ],
+    );
+  }
 }
 
 class ServerDownView extends StatelessWidget {
@@ -67,7 +108,27 @@ class ServerDownView extends StatelessWidget {
       icon: Icons.power_settings_new,
       title: Ko.serverDownTitle,
       lines: [?detail, Ko.serverDownHint],
-      action: PrimaryButton(label: Ko.retry, icon: Icons.refresh, onPressed: onRetry),
+      action: PwButton(label: Ko.retry, icon: Icons.refresh, onPressed: onRetry),
+    );
+  }
+}
+
+class _BoardHeader extends StatelessWidget {
+  const _BoardHeader({required this.controller});
+  final BoardController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final counts = controller.board.counts(controller.filter);
+    return Row(
+      children: [
+        const SizedBox(width: S.s2),
+        Text(Ko.boardTitle, style: F.text(size: 14, weight: 590, color: p.fg)),
+        const SizedBox(width: S.s3),
+        if (counts.waiting > 0)
+          Text(Ko.waitingCount(counts.waiting), style: F.text(size: 12, weight: 590, color: p.hot)),
+      ],
     );
   }
 }
@@ -84,72 +145,189 @@ class BoardGrid extends StatelessWidget {
     final board = controller.board;
     final filter = controller.filter;
     final list = board.filtered(filter);
-    final counts = board.counts(filter);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Container(
-          height: S.topbarH,
-          padding: const EdgeInsets.symmetric(horizontal: S.s4),
-          decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: C.line))),
-          child: Row(
+    if (list.isEmpty) {
+      return EmptyState(
+        icon: Icons.dashboard_outlined,
+        title: filter is AllFilter ? Ko.boardEmptyTitle : Ko.boardEmptyFilteredTitle,
+        lines: [filter is AllFilter ? Ko.boardEmpty : Ko.boardEmptyFiltered],
+      );
+    }
+    return LayoutBuilder(
+      builder: (context, box) {
+        final width = box.maxWidth - S.s4 * 2;
+        final cols = ((width + _gap) / (_minCard + _gap)).floor().clamp(1, 6);
+        final cardWidth = (width - _gap * (cols - 1)) / cols;
+        return SingleChildScrollView(
+          padding: const EdgeInsets.all(S.s4),
+          child: Wrap(
+            spacing: _gap,
+            runSpacing: _gap,
             children: [
-              Text(Ko.boardTitle, style: F.text(size: 14, weight: 590)),
-              const SizedBox(width: S.s3),
-              if (counts.waiting > 0)
-                Text(Ko.waitingCount(counts.waiting), style: F.text(size: 12, weight: 590, color: C.hot)),
+              for (final s in list)
+                SizedBox(
+                  key: ValueKey('card-${s.key}'),
+                  width: cardWidth,
+                  child: SessionCard(
+                    session: s,
+                    projectName: board.projectName(s.projectId),
+                    onOpen: () => controller.openSession(s),
+                    answering: controller.isAnswering(s),
+                    onAnswer: (d, m) => controller.answerPermission(s, d, message: m),
+                    dismissing: controller.isDismissing(s),
+                    onDismiss: () => controller.dismissSession(s),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _FocusHeader extends StatelessWidget {
+  const _FocusHeader({required this.controller, required this.session});
+  final BoardController controller;
+  final Session session;
+
+  Future<void> _confirmStop(BuildContext context) async {
+    final p = context.pal;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: p.surface,
+        surfaceTintColor: const Color(0x00000000),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(R.lg),
+          side: BorderSide(color: p.line),
+        ),
+        title: Text(Ko.sessionStop, style: F.text(size: 15, weight: 590, color: p.fg)),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Text(Ko.stopConfirm(session.name), style: F.text(size: 13, color: p.fg2, height: 1.5)),
+        ),
+        actions: [
+          PwButton(label: Ko.permCancel, kind: ButtonKind.secondary, onPressed: () => Navigator.of(ctx).pop(false)),
+          PwButton(label: Ko.stopConfirmButton, kind: ButtonKind.danger, onPressed: () => Navigator.of(ctx).pop(true)),
+        ],
+      ),
+    );
+    if (ok == true) await controller.stopSession(session);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final s = session;
+    final stopping = controller.isStopping(s);
+    return Row(
+      children: [
+        HoverSurface(
+          onTap: controller.closeSession,
+          radius: R.sm,
+          padding: const EdgeInsets.symmetric(horizontal: S.s2, vertical: S.s1 + 2),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.arrow_back, size: 14, color: p.fg2),
+              const SizedBox(width: S.s1 + 2),
+              Text(Ko.detailBack, style: F.text(size: 13, color: p.fg2)),
             ],
           ),
         ),
-        Expanded(
-          child: list.isEmpty
-              ? EmptyState(
-                  icon: Icons.dashboard_outlined,
-                  title: filter is AllFilter ? Ko.boardEmptyTitle : Ko.boardEmptyFilteredTitle,
-                  lines: [filter is AllFilter ? Ko.boardEmpty : Ko.boardEmptyFiltered],
-                )
-              : LayoutBuilder(
-                  builder: (context, box) {
-                    final width = box.maxWidth - S.s4 * 2;
-                    final cols = ((width + _gap) / (_minCard + _gap)).floor().clamp(1, 6);
-                    final cardWidth = (width - _gap * (cols - 1)) / cols;
-                    return SingleChildScrollView(
-                      padding: const EdgeInsets.all(S.s4),
-                      child: Wrap(
-                        spacing: _gap,
-                        runSpacing: _gap,
-                        children: [
-                          for (final s in list)
-                            SizedBox(
-                              key: ValueKey('card-${s.key}'),
-                              width: cardWidth,
-                              child: SessionCard(
-                                session: s,
-                                projectName: board.projectName(s.projectId),
-                                onOpen: () => controller.openSession(s),
-                              ),
-                            ),
-                        ],
-                      ),
-                    );
-                  },
-                ),
+        const SizedBox(width: S.s3),
+        Flexible(
+          child: Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(weight: 590, color: p.fg)),
         ),
+        const SizedBox(width: S.s2),
+        StatusBadge(s.status),
+        const Spacer(),
+        if (s.canStop)
+          PwButton(
+            label: stopping ? Ko.sessionStopping : Ko.sessionStop,
+            icon: Icons.stop_circle_outlined,
+            kind: ButtonKind.danger,
+            onPressed: stopping ? null : () => _confirmStop(context),
+          ),
       ],
     );
   }
 }
 
-/// 카드를 눌렀을 때의 상세 자리표시. 터미널과 승인은 M5.2.
-class SessionDetail extends StatelessWidget {
-  const SessionDetail({super.key, required this.session, required this.projectName, required this.onBack});
+/// 크게 보기 (DESIGN.md 8.1 "M5.2 크게 보기").
+class FocusView extends StatelessWidget {
+  const FocusView({super.key, required this.controller, required this.session});
+  final BoardController controller;
   final Session session;
-  final String? projectName;
-  final VoidCallback onBack;
 
   @override
   Widget build(BuildContext context) {
+    final p = context.pal;
     final s = session;
+    final finished = s.status.isFinished;
+    final connected = controller.status == ConnectionStatus.open;
+
+    Widget notice(IconData icon, String text, Color color) => Padding(
+      padding: const EdgeInsets.only(bottom: S.s2),
+      child: Row(
+        children: [
+          Icon(icon, size: 14, color: color),
+          const SizedBox(width: S.s2),
+          Expanded(child: Text(text, style: F.text(size: 12, color: color))),
+        ],
+      ),
+    );
+
+    final permission = s.pending is PermissionPending
+        ? Container(
+            margin: const EdgeInsets.only(bottom: S.s3),
+            padding: const EdgeInsets.all(S.s3),
+            decoration: BoxDecoration(
+              color: p.surface,
+              borderRadius: BorderRadius.circular(R.md),
+              border: Border.all(color: p.hot.withValues(alpha: 0.35)),
+            ),
+            child: PermissionBlock(
+              session: s,
+              busy: controller.isAnswering(s),
+              onAnswer: (d, m) => controller.answerPermission(s, d, message: m),
+            ),
+          )
+        : null;
+
+    final owned = s.origin;
+    if (owned is OwnedOrigin) {
+      return Padding(
+        padding: const EdgeInsets.all(S.s3),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ?permission,
+            if (finished) notice(Icons.info_outline, Ko.focusFinished, p.muted),
+            if (!connected) notice(Icons.wifi_off, Ko.focusDisconnected, p.hot),
+            Expanded(
+              child: Container(
+                clipBehavior: Clip.antiAlias,
+                decoration: BoxDecoration(
+                  color: p.terminal.background,
+                  borderRadius: BorderRadius.circular(R.md),
+                  border: Border.all(color: p.line),
+                ),
+                child: TerminalPane(
+                  key: ValueKey('terminal-${owned.tag}'),
+                  hub: controller.pty,
+                  tag: owned.tag,
+                  readOnly: finished || !connected,
+                ),
+              ),
+            ),
+            const SizedBox(height: S.s1 + 2),
+            Text(Ko.terminalKeysHint, style: F.text(size: 11, color: p.faint)),
+          ],
+        ),
+      );
+    }
+
     Widget row(String label, String value, {bool mono = false}) => Padding(
       padding: const EdgeInsets.only(bottom: S.s2),
       child: Row(
@@ -157,70 +335,57 @@ class SessionDetail extends StatelessWidget {
         children: [
           SizedBox(width: 96, child: Label(label)),
           Expanded(
-            child: SelectableText(value, style: mono ? F.code(size: 12) : F.text(size: 13, color: C.fg2)),
+            child: SelectableText(value, style: mono ? F.code(size: 12, color: p.fg2) : F.text(size: 13, color: p.fg2)),
           ),
         ],
       ),
     );
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Container(
-          height: S.topbarH,
-          padding: const EdgeInsets.symmetric(horizontal: S.s3),
-          decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: C.line))),
-          child: Row(
-            children: [
-              HoverSurface(
-                onTap: onBack,
-                radius: R.sm,
-                padding: const EdgeInsets.symmetric(horizontal: S.s2, vertical: S.s1 + 2),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
+    // observed: 터미널은 IDE에 있다. 웹과 같은 안내와 지금 상태.
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(S.s4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ?permission,
+          if (s.pending case InputPending(:final message) when message.isNotEmpty)
+            Container(
+              margin: const EdgeInsets.only(bottom: S.s3),
+              padding: const EdgeInsets.all(S.s3),
+              decoration: BoxDecoration(color: p.hotBg, borderRadius: BorderRadius.circular(R.md)),
+              child: SelectableText(message, style: F.text(size: 13, color: p.fg)),
+            ),
+          Container(
+            padding: const EdgeInsets.all(S.s3),
+            decoration: BoxDecoration(
+              color: p.surface,
+              borderRadius: BorderRadius.circular(R.md),
+              border: Border.all(color: p.line),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
                   children: [
-                    const Icon(Icons.arrow_back, size: 14, color: C.fg2),
-                    const SizedBox(width: S.s1 + 2),
-                    Text(Ko.detailBack, style: F.text(size: 13, color: C.fg2)),
+                    Icon(Icons.open_in_new, size: 16, color: p.muted),
+                    const SizedBox(width: S.s2),
+                    Expanded(child: Text(Ko.focusObserved, style: F.text(size: 13, color: p.fg2))),
                   ],
                 ),
-              ),
-              const SizedBox(width: S.s3),
-              Flexible(
-                child: Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(weight: 590)),
-              ),
-              const SizedBox(width: S.s2),
-              StatusBadge(s.status),
-            ],
-          ),
-        ),
-        Expanded(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(S.s4),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                row(Ko.detailProject, projectName ?? Ko.projectsUnclassified),
-                row(Ko.detailWorkspace, s.workspace, mono: true),
-                row(Ko.detailBranch, s.branch ?? Ko.cardNoBranch, mono: s.branch != null),
-                row(Ko.detailOrigin, s.isOwned ? Ko.originOwned : Ko.originObserved),
-                if (s.currentActivity != null) row(Ko.cardActivity, s.currentActivity!, mono: true),
-                if (s.lastPrompt != null) row(Ko.cardLastPrompt, s.lastPrompt!),
-                const SizedBox(height: S.s4),
-                Container(
-                  height: 280,
-                  decoration: BoxDecoration(
-                    color: C.panel,
-                    borderRadius: BorderRadius.circular(R.lg),
-                    border: Border.all(color: C.line),
-                  ),
-                  child: const EmptyState(icon: Icons.terminal, lines: [Ko.detailTerminalLater]),
-                ),
+                const SizedBox(height: S.s1 + 2),
+                Text(Ko.answerInIde, style: F.text(size: 13, weight: 510, color: p.hot)),
               ],
             ),
           ),
-        ),
-      ],
+          const SizedBox(height: S.s4),
+          if (s.currentActivity != null) row(Ko.cardActivity, s.currentActivity!, mono: true),
+          if (s.lastPrompt != null) row(Ko.cardLastPrompt, s.lastPrompt!),
+          row(Ko.detailProject, controller.board.projectName(s.projectId) ?? Ko.projectsUnclassified),
+          row(Ko.detailWorkspace, s.workspace, mono: true),
+          row(Ko.detailBranch, s.branch ?? Ko.cardNoBranch, mono: s.branch != null),
+          row(Ko.detailOrigin, Ko.originObserved),
+        ],
+      ),
     );
   }
 }

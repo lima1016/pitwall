@@ -1,50 +1,198 @@
-// 디자인 토큰: web/src/index.css의 :root 값을 그대로 옮긴다 (DESIGN.md 8.1).
-// 반투명 흰색은 같은 알파 값(0.08 → 0x14 등)의 Color로 쓴다. 다크 전용, 그림자 없음.
+// 디자인 토큰 (DESIGN.md 8.1). 다크 값은 web/src/index.css의 :root를 그대로 옮겼고,
+// 라이트는 같은 이름의 두 번째 세트다(Linear 라이트 톤, 글자 대비 4.5:1 이상).
+// 위젯은 상수 대신 `context.pal`로 지금 테마의 값을 읽는다. 그림자는 쓰지 않는다.
 
 import 'package:material_ui/material_ui.dart';
+import 'package:xterm/xterm.dart' show TerminalTheme;
 
 import '../api/types.dart';
 
-abstract final class C {
+@immutable
+class Palette extends ThemeExtension<Palette> {
+  const Palette({
+    required this.brightness,
+    required this.bg,
+    required this.panel,
+    required this.surface,
+    required this.surfaceHover,
+    required this.fg,
+    required this.fg2,
+    required this.muted,
+    required this.faint,
+    required this.brand,
+    required this.onBrand,
+    required this.accent,
+    required this.accentHover,
+    required this.ring,
+    required this.line,
+    required this.lineSoft,
+    required this.fill,
+    required this.fillHover,
+    required this.hot,
+    required this.hotBg,
+    required this.ok,
+    required this.bad,
+    required this.badBg,
+    required this.series1,
+    required this.series2,
+    required this.series3,
+    required this.series4,
+    required this.terminal,
+  });
+
+  final Brightness brightness;
   // 표면 단계: 깊은 배경 → 패널 → 올라온 표면 → 호버
-  static const bg = Color(0xFF0B0C0D);
-  static const panel = Color(0xFF0F1011);
-  static const surface = Color(0xFF17181A);
-  static const surfaceHover = Color(0xFF1D1F22);
+  final Color bg, panel, surface, surfaceHover;
   // 텍스트 단계
-  static const fg = Color(0xFFF0F1F2);
-  static const fg2 = Color(0xFFC7CCD6);
-  static const muted = Color(0xFF8A8F98);
-  static const faint = Color(0xFF62666D);
+  final Color fg, fg2, muted, faint;
   // 브랜드: CTA와 활성 상태에만 쓴다
-  static const brand = Color(0xFF6E76E8);
-  static const accent = Color(0xFF7F8AFF);
-  static const accentHover = Color(0xFF929DFF);
-  static const ring = Color(0x806E76E8); // rgb(110 118 232 / 0.5)
-  // 테두리·배경은 반투명 흰색
-  static const line = Color(0x14FFFFFF); // 0.08
-  static const lineSoft = Color(0x0DFFFFFF); // 0.05
-  static const fill = Color(0x05FFFFFF); // 0.02
-  static const fillHover = Color(0x0DFFFFFF); // 0.05
-  static const hot = Color(0xFFFB923C);
-  static const hotBg = Color(0x1AFB923C); // 0.1
-  static const ok = Color(0xFF10B981);
-  static const bad = Color(0xFFF87171);
-  static const badBg = Color(0x1AF87171); // 0.1
+  final Color brand, onBrand, accent, accentHover, ring;
+  // 테두리와 카드·버튼 바탕
+  final Color line, lineSoft, fill, fillHover;
+  // 상태
+  final Color hot, hotBg, ok, bad, badBg;
   // 차트 계열 색. 마지막은 "기타"
-  static const series1 = Color(0xFF7F8AFF);
-  static const series2 = Color(0xFF2DD4BF);
-  static const series3 = Color(0xFFF0ABFC);
-  static const series4 = Color(0xFF64748B);
+  final Color series1, series2, series3, series4;
+  final TerminalTheme terminal;
+
+  /// web/src/index.css :root 그대로. 반투명 흰색은 같은 알파 값(0.08 → 0x14 등).
+  static const dark = Palette(
+    brightness: Brightness.dark,
+    bg: Color(0xFF0B0C0D),
+    panel: Color(0xFF0F1011),
+    surface: Color(0xFF17181A),
+    surfaceHover: Color(0xFF1D1F22),
+    fg: Color(0xFFF0F1F2),
+    fg2: Color(0xFFC7CCD6),
+    muted: Color(0xFF8A8F98),
+    faint: Color(0xFF62666D),
+    brand: Color(0xFF6E76E8),
+    onBrand: Color(0xFFFFFFFF),
+    accent: Color(0xFF7F8AFF),
+    accentHover: Color(0xFF929DFF),
+    ring: Color(0x806E76E8),
+    line: Color(0x14FFFFFF), // 0.08
+    lineSoft: Color(0x0DFFFFFF), // 0.05
+    fill: Color(0x05FFFFFF), // 0.02
+    fillHover: Color(0x0DFFFFFF), // 0.05
+    hot: Color(0xFFFB923C),
+    hotBg: Color(0x1AFB923C), // 0.1
+    ok: Color(0xFF10B981),
+    bad: Color(0xFFF87171),
+    badBg: Color(0x1AF87171),
+    series1: Color(0xFF7F8AFF),
+    series2: Color(0xFF2DD4BF),
+    series3: Color(0xFFF0ABFC),
+    series4: Color(0xFF64748B),
+    terminal: _darkTerminal,
+  );
+
+  /// 라이트. 대비(흰 배경 기준): accent 5.0, hot 5.2, ok 5.4, bad 6.4, muted 6.3, fg 17:1.
+  static const light = Palette(
+    brightness: Brightness.light,
+    bg: Color(0xFFFBFBFC),
+    panel: Color(0xFFF4F5F6),
+    surface: Color(0xFFFFFFFF),
+    surfaceHover: Color(0xFFF0F1F3),
+    fg: Color(0xFF1A1B1E),
+    fg2: Color(0xFF3C4048),
+    muted: Color(0xFF5C6068),
+    faint: Color(0xFF8A8F98),
+    brand: Color(0xFF5E6AD2),
+    onBrand: Color(0xFFFFFFFF),
+    accent: Color(0xFF5E6AD2),
+    accentHover: Color(0xFF4C57C2),
+    ring: Color(0x805E6AD2),
+    line: Color(0x14000000), // rgba(0,0,0,0.08)
+    lineSoft: Color(0x0D000000), // 0.05
+    fill: Color(0xFFFFFFFF), // 카드는 배경보다 한 단계 밝은 흰 면
+    fillHover: Color(0x0A000000), // 0.04
+    hot: Color(0xFFC2410C),
+    hotBg: Color(0x1AC2410C),
+    ok: Color(0xFF047857),
+    bad: Color(0xFFB91C1C),
+    badBg: Color(0x14B91C1C),
+    series1: Color(0xFF5E6AD2),
+    series2: Color(0xFF0F766E),
+    series3: Color(0xFFA21CAF),
+    series4: Color(0xFF64748B),
+    terminal: _lightTerminal,
+  );
 
   /// 웹 `.badge-*`와 같은 상태 색. 모르는 상태는 muted.
-  static Color status(Status s) => switch (s) {
+  Color status(Status s) => switch (s) {
     Status.working || Status.starting => accent,
     Status.needsPermission || Status.needsInput => hot,
     Status.idle || Status.ended => ok,
     Status.failed => bad,
     Status.stopped || Status.unknown => muted,
   };
+
+  // 테마는 두 벌을 통째로 바꾼다. 보간하지 않는다(중간 색이 의미 없다).
+  @override
+  Palette copyWith() => this;
+
+  @override
+  Palette lerp(covariant Palette? other, double t) => other == null || t < 0.5 ? this : other;
+}
+
+/// 어두운 배경용 ANSI 16색 (xterm.js 기본과 비슷한 톤).
+const _darkTerminal = TerminalTheme(
+  cursor: Color(0xFFC7CCD6),
+  selection: Color(0x666E76E8),
+  foreground: Color(0xFFF0F1F2),
+  background: Color(0xFF0B0C0D),
+  black: Color(0xFF1D1F22),
+  red: Color(0xFFF87171),
+  green: Color(0xFF34D399),
+  yellow: Color(0xFFFBBF24),
+  blue: Color(0xFF7F8AFF),
+  magenta: Color(0xFFF0ABFC),
+  cyan: Color(0xFF2DD4BF),
+  white: Color(0xFFC7CCD6),
+  brightBlack: Color(0xFF62666D),
+  brightRed: Color(0xFFFCA5A5),
+  brightGreen: Color(0xFF6EE7B7),
+  brightYellow: Color(0xFFFDE68A),
+  brightBlue: Color(0xFFA5B4FC),
+  brightMagenta: Color(0xFFF5D0FE),
+  brightCyan: Color(0xFF99F6E4),
+  brightWhite: Color(0xFFFFFFFF),
+  searchHitBackground: Color(0xFF854D0E),
+  searchHitBackgroundCurrent: Color(0xFF6E76E8),
+  searchHitForeground: Color(0xFFFFFFFF),
+);
+
+/// 흰 배경용 ANSI 16색 (VS Code 라이트 계열). 노랑·흰색 계열도 흰 배경에서 읽히게 어둡게.
+const _lightTerminal = TerminalTheme(
+  cursor: Color(0xFF1A1B1E),
+  selection: Color(0x405E6AD2),
+  foreground: Color(0xFF1A1B1E),
+  background: Color(0xFFFFFFFF),
+  black: Color(0xFF1A1B1E),
+  red: Color(0xFFB91C1C),
+  green: Color(0xFF047857),
+  yellow: Color(0xFF8A6100),
+  blue: Color(0xFF1D4ED8),
+  magenta: Color(0xFFA21CAF),
+  cyan: Color(0xFF0E7490),
+  white: Color(0xFF5C6068),
+  brightBlack: Color(0xFF6B7078),
+  brightRed: Color(0xFFDC2626),
+  brightGreen: Color(0xFF059669),
+  brightYellow: Color(0xFFA16207),
+  brightBlue: Color(0xFF2563EB),
+  brightMagenta: Color(0xFFC026D3),
+  brightCyan: Color(0xFF0891B2),
+  brightWhite: Color(0xFF8A8F98),
+  searchHitBackground: Color(0xFFFDE68A),
+  searchHitBackgroundCurrent: Color(0xFFA5B4FC),
+  searchHitForeground: Color(0xFF1A1B1E),
+);
+
+extension PaletteContext on BuildContext {
+  /// 지금 테마의 토큰. 테마에 없으면 다크.
+  Palette get pal => Theme.of(this).extension<Palette>() ?? Palette.dark;
 }
 
 /// radius (--r-*)
@@ -67,7 +215,7 @@ abstract final class S {
 }
 
 /// 폰트. Inter와 JetBrains Mono를 쓰고, 없으면 웹 CSS와 같은 순서의 시스템 폰트로 대체한다.
-/// (번들은 DESIGN.md 13장 결정 기록 참고)
+/// 색을 주지 않으면 DefaultTextStyle(테마의 fg)을 따른다.
 abstract final class F {
   static const sans = 'Inter';
   static const sansFallback = ['Segoe UI', 'Malgun Gothic'];
@@ -80,7 +228,7 @@ abstract final class F {
     fontVariations: [FontVariation('wght', weight)],
   );
 
-  static TextStyle text({double size = 14, double weight = 400, Color color = C.fg, double? height}) =>
+  static TextStyle text({double size = 14, double weight = 400, Color? color, double? height}) =>
       w(weight).copyWith(
         fontFamily: sans,
         fontFamilyFallback: sansFallback,
@@ -89,7 +237,7 @@ abstract final class F {
         height: height,
       );
 
-  static TextStyle code({double size = 12, double weight = 400, Color color = C.fg2}) => w(weight).copyWith(
+  static TextStyle code({double size = 12, double weight = 400, Color? color}) => w(weight).copyWith(
     fontFamily: mono,
     fontFamilyFallback: monoFallback,
     fontSize: size,

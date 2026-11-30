@@ -40,7 +40,6 @@ abstract final class Ko {
   static const originObserved = 'pitwall 밖에서 시작';
 
   static const detailBack = '전체 보기';
-  static const detailTerminalLater = '터미널과 승인 버튼은 다음 단계(M5.2)에서 이 화면에 들어옵니다.';
   static const detailWorkspace = '작업 위치';
   static const detailBranch = '브랜치';
   static const detailProject = '프로젝트';
