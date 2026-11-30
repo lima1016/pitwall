@@ -655,6 +655,8 @@ class EnStrings extends Strings {
   @override
   final searchPlaceholder = 'Find sessions and projects, run commands';
   @override
+  final searchIconTip = 'Search (Ctrl K)';
+  @override
   final soon = 'Coming soon';
   @override
   final newSession = 'New session';

@@ -378,6 +378,7 @@ abstract class Strings {
   String get windowClose;
   // 상단 바
   String get searchPlaceholder;
+  String get searchIconTip;
   String get soon;
   String get newSession;
   String get newSessionTip;

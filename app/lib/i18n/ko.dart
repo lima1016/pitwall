@@ -640,6 +640,8 @@ class KoStrings extends Strings {
   @override
   final searchPlaceholder = '세션·프로젝트 찾기, 명령 실행';
   @override
+  final searchIconTip = '찾기 (Ctrl K)';
+  @override
   final soon = '곧 지원';
   @override
   final newSession = '새 세션';

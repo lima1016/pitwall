@@ -23,6 +23,9 @@ class TitleBar extends StatelessWidget {
   final List<Widget> children;
 
   static const height = 44.0;
+
+  /// 좁은 창의 로고 칸(마크만) 폭.
+  static const compactBrandWidth = 56.0;
   static const _resizeBand = 4.0;
 
   @override
@@ -33,7 +36,7 @@ class TitleBar extends StatelessWidget {
       children: [
         SizedBox(
           key: const ValueKey('titlebar-brand'),
-          width: compactBrand ? 56 : Sidebar.width,
+          width: compactBrand ? compactBrandWidth : Sidebar.width,
           height: height,
           // 로고는 누를 수 없다: 끌기·두 번 누르기가 아래 층으로 간다.
           child: IgnorePointer(
