@@ -272,6 +272,58 @@ Claude Code ─▶ pitwall hook PermissionRequest ─▶ POST /hooks/PermissionR
 - 기존 worktree는 그 프로젝트의 `git worktree list` 결과에 있는 경로만 받는다 (임의 폴더 실행 방지). 새 worktree 폴더 위치는 기본값만 쓴다.
 - API 응답: 성공 201 + 세션. 입력 오류(브랜치, 위치, worktree 경로, 첫 지시) 400, 없는 프로젝트 404, git 실패 422 (`error`에 git stderr 그대로), 실행 실패 500.
 
+### 4.7 pitwall CLI (M6.4)
+
+에이전트나 스크립트가 실행 중인 pitwall 서버를 통해 owned 세션(작업자)을 띄우고 기다리고 읽는 명령. 서버의 클라이언트일 뿐이고 서버 API는 바꾸지 않는다 (기존 REST 6.1, WebSocket 6.2만 쓴다). 코드는 `crates/pitwall-cli/src/client/`에 둔다.
+
+**연결과 보안**
+- `runtime.json`(`pitwall_core::paths::pitwall_home()`, `PITWALL_HOME` 존중)의 `port`·`token`을 읽어 `http://127.0.0.1:<port>`, `ws://127.0.0.1:<port>/ws`에 붙는다. 다른 호스트는 쓰지 않는다. 앱(7.1)과 같은 "Origin 없는 비브라우저 클라이언트"로, REST와 `/ws` 모두 `Authorization: Bearer <token>` 헤더를 쓴다.
+- 토큰은 메모리에만 두고 stdout·stderr·오류 메시지에 절대 내지 않는다. 서버 응답 본문의 `error`만 보여 준다.
+- `runtime.json`을 지우거나 고치지 않는다(서버 소유, 5장).
+- REST 요청 하나의 시간 제한은 10초(spawn은 git worktree 생성이 있어 60초). 접속 시간 제한은 3초.
+
+**명령** (`<id>`는 세션 id 또는 owned 세션의 tag. 둘 다 `GET /api/sessions`에서 `id`나 `origin.tag`가 같은 세션으로 찾는다. 첫 hook 전후로 id가 바뀌어도(4.5) spawn이 준 tag로 계속 가리킬 수 있다)
+
+| 명령 | 동작 |
+|---|---|
+| `pitwall sessions [--project <p>] [--json]` | 세션 목록. `--project`는 아래 프로젝트 찾기 규칙, `GET /api/sessions?project=<id>` |
+| `pitwall spawn --project <p> (--worktree <branch> \| --main \| --existing <path>) [--prompt <text>] [--wait-start] [--timeout <dur>] [--json]` | owned 세션 생성(`POST /api/sessions`, 4.6). 위치 셋 중 정확히 하나가 필요하다(기본값 없음: 스크립트가 메인 폴더에서 실수로 돌지 않게). 출력은 세션 id(첫 hook 전이라 tag와 같다). `--wait-start`면 첫 hook이 와서 id가 Claude `session_id`로 바뀔 때까지 기다리고 그 id를 낸다(기본 시간 제한 60초) |
+| `pitwall wait <id> --until waiting\|idle\|done\|any [--timeout <dur>] [--json]` | WebSocket 이벤트로 상태를 기다린다. 이미 조건이면 바로 끝난다. 출력은 `<현재 id> <상태>` 한 줄 |
+| `pitwall send <id> <text> [--enter] [--force]` | owned 세션 PTY에 입력(`pty.input`). `--enter`면 글자를 보낸 뒤 Enter(`\r`)를 따로 보낸다 |
+| `pitwall stop <id>` | owned 세션 중지(`POST /api/sessions/:id/stop`). 확인 질문 없음 |
+| `pitwall tail <id> [--follow] [--bytes N]` | `pty.attach`로 링버퍼(최근 출력)를 stdout에 그대로(raw, 제어 문자 포함) 쓴다. `--bytes N`이면 링버퍼의 마지막 N바이트만. `--follow`면 이후 출력도 계속 쓰고 세션이 끝난 상태가 되면 끝난다 |
+
+- `wait --until`: `waiting` = `needs_permission`/`needs_input`, `idle` = `idle`(한 턴을 끝내고 다음 지시를 기다림), `done` = `ended`/`failed`/`stopped`(프로세스가 끝남), `any` = 위 셋 중 아무거나. `waiting`/`idle`을 기다리는 중 세션이 끝난 상태가 되면 더 기다릴 수 없으므로 종료 코드 6.
+- id 따라가기: 기다리는 세션의 `origin.tag`를 기억해서 `session.upserted`의 `id` 또는 `origin.tag`가 같으면 같은 세션으로 본다. `session.removed`가 오면 3초 안에 같은 tag의 `session.upserted`가 오는지 본다(4.5의 id 바뀜은 두 이벤트가 이어서 온다). 오지 않거나 observed 세션이면 "세션이 사라짐"(종료 코드 5).
+- 시간 순서: WebSocket을 먼저 연결(서버가 구독 후 스냅샷을 보낸다)한 다음 REST로 세션을 찾는다. 그 사이의 변경을 놓치지 않는다.
+- `send`가 거절하는 경우(종료 코드 6): observed 세션(PTY가 없다), 끝난 상태의 세션, `needs_permission`인 세션(`--force` 없으면). 권한 프롬프트가 떠 있는 터미널에 스크립트가 보낸 글자("y", Enter 등)가 들어가면 사람 대신 도구 사용을 허락하게 된다. 그 상태에서는 사람이 보드나 터미널에서 답해야 한다. `--force`는 사람이 직접 판단해 쓰는 것이고 스크립트에 넣지 않는 것을 README에 적는다.
+- `send --enter`: Claude Code 입력창은 한 번에 들어온 여러 글자를 붙여넣기로 볼 수 있어 글자와 `\r`을 한 덩어리로 보내면 제출되지 않을 수 있다. 그래서 글자를 보내고 200ms 뒤 `\r`을 따로 보낸다.
+- `tail` 링버퍼 끝 판단: 서버는 `pty.attach`를 받으면 다음 메시지를 읽기 전에 링버퍼를 보낸다. CLI는 attach 뒤 WebSocket Ping을 보내고 Pong이 올 때까지 받은 출력을 링버퍼로 본다(Pong이 5초 안에 안 오면 그때까지 받은 것으로 끝낸다).
+- `sessions`/`wait`/`send`/`stop`/`tail`은 observed 세션도 찾는다. `send`·`stop`·`tail`은 owned만 받는다(observed면 종료 코드 6).
+- 프로젝트 찾기(`--project <p>`): `GET /api/projects`에서 (1) `id`가 같은 것, (2) `name`이 같은 것(Windows·그 밖 모두 대소문자 무시, 둘 이상이면 모호함 오류), (3) 경로로 보고 `paths::compare_key`가 같은 것. 없으면 종료 코드 5. CLI는 프로젝트를 등록하지 않는다(앱·보드에서 등록).
+- `--existing <path>`: 상대 경로는 현재 폴더 기준으로 절대 경로로 바꿔 보낸다. 그 프로젝트의 worktree인지는 서버가 검사한다(4.6).
+- 시간 표기 `<dur>`: `500ms`, `30s`, `5m`, `2h`, 단위 없는 숫자는 초. 0이나 음수, 모르는 단위는 인자 오류. `wait`의 기본은 시간 제한 없음.
+
+**출력 형식**
+- 사람용(기본): `sessions`는 머리줄이 있는 고정 폭 표 `ID  PROJECT  STATUS  ORIGIN  WHERE  AGE`. `PROJECT`는 프로젝트 이름(없으면 `-`), `WHERE`는 브랜치(없으면 workspace 폴더 이름), `AGE`는 `started_at`부터 지난 시간(`45s`, `12m`, `3h`, `2d`). 세션이 없으면 `no sessions` 한 줄. `spawn`은 id 한 줄, `wait`은 `<id> <status>` 한 줄, `send`·`stop`은 출력 없음.
+- `--json`(`sessions`, `spawn`, `wait`): 서버의 세션 객체(5.1, `GET /api/sessions`와 같은 모양)를 그대로 낸다. `sessions`는 배열, `spawn`·`wait`은 객체 하나. 마지막에 줄바꿈 하나.
+- 오류는 stderr에 `pitwall: <설명>` 한 줄. stdout에는 쓰지 않는다.
+
+**종료 코드** (Windows·Unix 같음)
+
+| 코드 | 뜻 |
+|---|---|
+| 0 | 성공 |
+| 1 | 그 밖의 오류 (서버 500, 예상하지 못한 응답, 입출력 실패) |
+| 2 | 잘못된 인자 (clap 기본과 같다. 시간 표기 오류 포함) |
+| 3 | 서버가 실행 중이 아님 (`runtime.json` 없음·깨짐, 접속 거부, 접속 시간 초과, 기다리는 중 연결 끊김) |
+| 4 | 인증 실패 (401/403: `runtime.json`이 다른 서버의 것) |
+| 5 | 없음 (세션·프로젝트 없음, 서버 404, 기다리는 중 세션이 사라짐) |
+| 6 | 거절 (서버 400/409/422, observed 세션에 send/stop/tail, `needs_permission`에 `--force` 없는 send, 끝난 세션에 send, `waiting`/`idle`을 기다리는데 세션이 끝남) |
+| 7 | 시간 초과 (`wait --timeout`, `spawn --wait-start`) |
+
+**만들지 않는 것**: 권한 요청에 답하는 명령(allow/deny). pitwall의 핵심 약속은 "권한은 사람만 답한다"이고(7장, 9장 M6), 에이전트가 CLI로 다른 작업자의 권한을 허락하면 그 약속이 사라진다. 프로젝트 등록·세션 지우기 명령도 이 단계 범위 밖이다.
+
 ---
 
 ## 5. 데이터와 저장
@@ -841,6 +893,7 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
   - 완료 기준: 작업 중 서버(또는 PC)를 재시작해도 앱에서 그 세션을 같은 대화로 이어서 연다.
 - **M6.4 pitwall CLI (#36)**
   - 에이전트·스크립트가 pitwall을 통해 작업자를 다룬다: `pitwall sessions [--json]`, `pitwall spawn --project <p> [--worktree <branch>] [--prompt <text>]`, `pitwall wait <id> --until waiting|done|any [--timeout]`, `pitwall send <id> <text>`, `pitwall stop <id>`, `pitwall tail <id>`. `runtime.json` 토큰으로 기존 REST/WS를 쓴다. 권한 응답 명령은 만들지 않는다(사람만 답한다).
+  - 세부 규칙(인자, 출력 형식, 종료 코드, id 따라가기, `send`의 권한 대기 보호)은 4.7. 서버 API 변경 없음. 테스트: 인자 파싱·시간 표기·표/JSON 출력 단위 테스트, 임시 `PITWALL_HOME`과 실제 서버(무작위 포트, claude 대신 셸)로 sessions/spawn/wait(태그→id 바뀜)/send/stop/tail 통합 테스트, 서버 없음·토큰 틀림 종료 코드.
   - 완료 기준: 한 에이전트가 CLI로 작업자 두 개를 띄우고 "대기/완료"를 기다린 뒤 결과를 읽을 수 있고, 그 과정이 앱 보드에 그대로 보인다.
 - **M6.5 GitHub 연동 (선택, #37, #38, #39)**
   - 연결은 설정 창 "연결된 계정"에서 사용자가 원할 때만 한다. 연결하지 않으면 GitHub 기능은 "GitHub 연결 필요"로 비활성. 토큰은 평문 파일에 두지 않고 Windows 자격 증명 관리자에 저장하고, 로그·화면에 내지 않으며 [연결 해제]가 있다. 연결 방식(OAuth device flow / fine-grained PAT / 로그인된 `gh` 사용)은 이 단계 시작 때 정한다 [확인 필요: device flow는 OAuth 앱 등록이 필요].
@@ -1027,3 +1080,7 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-11-30 | 상단 바 인박스 버튼은 첫 대기 세션(인박스 정렬 맨 위)의 크게 보기를 연다. 펫 설정은 설정 창 "펫" 칸으로 옮기고 펫 창·버튼은 없앤다 | 사이드바 인박스는 늘 보이므로 스크롤·강조는 할 일이 없다. 같은 설정 UI를 두 곳에 두지 않는다 |
 | 2026-11-30 | 보드는 프로젝트별 묶음 대신 상태 묶음(나를 기다림/작업 중/완료)과 필터·카드/목록 전환. 대기 카드의 남은 시간 막대, 모델·토큰 메타, 검사 패널의 변경 파일, "창을 닫을 때 확인" 토글은 넣지 않는다 | 목업 승인(#30). 서버가 요청 마감·모델·토큰·worktree 파일 목록을 주지 않고, 종료 확인에는 끌 설정이 없다. 데이터 없이 그리면 틀린 정보가 되고 새 동작은 범위 밖이다 |
 | 2026-11-30 | 작업 중 pill의 고리는 멈춘 고리 대신 천천히 돈다(1.6초). "애니메이션 줄이기"면 멈춘다. 테스트는 공통 설정에서 플랫폼 "애니메이션 줄이기"를 켠다 | 사용자 지시(#30): 멈춘 고리는 작업 중으로 읽히지 않는다. 끝없는 회전이 테스트의 `pumpAndSettle`을 막지 않게 접근성 설정을 존중하는 방식을 골랐다(실제 사용자 설정과 같은 경로). 이 설정은 `AnimationController` forward도 빠르게 하므로 움직임 시간을 재는 테스트는 그 안에서 다시 끈다 |
+| 2026-11-30 | M6.4 CLI는 권한 응답(allow/deny) 명령을 만들지 않는다. `send`는 세션이 `needs_permission`이면 `--force` 없이 거절한다 | "권한은 사람만 답한다"(7장, M6). 에이전트가 CLI로 다른 작업자의 권한을 허락하는 길이 생기면 보드의 승인 흐름이 의미를 잃는다. 권한 프롬프트가 뜬 터미널에 스크립트가 "y"·Enter를 넣는 것도 같은 결과라 막는다 |
+| 2026-11-30 | M6.4 CLI는 서버 API를 바꾸지 않고 기존 REST/WS만 쓴다. WebSocket 클라이언트는 동기 `tungstenite`(0.29, axum이 이미 쓰는 버전)를 정식 의존성으로 들인다 | 새 crate가 의존성 트리에 늘지 않는다(axum `ws`가 같은 버전을 끌어온다). CLI는 한 번에 연결 하나라 async 런타임 없이 소켓 읽기 시간 제한으로 대기·시간 초과를 처리하는 편이 단순하다 |
+| 2026-11-30 | M6.4 CLI 종료 코드: 0 성공, 1 기타, 2 인자, 3 서버 없음, 4 인증, 5 없음, 6 거절, 7 시간 초과 | 스크립트가 "다시 시도할 일(3)", "고칠 일(2, 4, 5, 6)", "더 기다릴 일(7)"을 메시지 파싱 없이 나눠야 한다. 2는 clap의 인자 오류 코드와 맞췄다 |
+| 2026-11-30 | M6.4 `spawn`은 위치(`--worktree`/`--main`/`--existing`)를 반드시 하나 받는다 | 앱의 기본값(새 worktree)은 브랜치 이름 제안과 함께라 CLI에서 그대로 쓸 수 없고, 메인 폴더를 기본으로 하면 여러 작업자가 같은 폴더에서 파일 충돌을 낸다 |
