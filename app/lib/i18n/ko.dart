@@ -102,6 +102,13 @@ abstract final class Ko {
   static const exitStopAll = '세션까지 모두 종료';
   static const exitCancel = '취소';
 
+  // Windows 알림 (DESIGN.md 8.1 "알림 (앱)"). 세션 이름과 상태만 쓴다. 프롬프트·도구 입력은 넣지 않는다.
+  static const notifyPermission = '권한 요청을 기다립니다';
+  static const notifyInput = '입력을 기다립니다';
+  static const notifyDone = '작업을 마쳤습니다';
+  static String notifyMany(int n) => '세션 $n개를 확인하세요';
+  static String notifyMore(int n) => '외 $n개';
+
   static String status(Status s) => switch (s) {
     Status.starting => '시작',
     Status.working => '작업 중',

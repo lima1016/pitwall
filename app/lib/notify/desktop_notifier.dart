@@ -1,0 +1,76 @@
+// 보드 변화를 보고 창 제목, Windows 알림, 작업 표시줄 깜빡임을 맡는다 (DESIGN.md 8.1 "알림 (앱)").
+// 알림을 누르면 창을 앞으로 가져오고 그 세션 크게 보기를 연다.
+// 이 경로는 화면 상태(크게 보기)만 바꾼다. 권한 응답·세션 중지 같은 쓰기 동작은 부르지 않는다.
+
+import 'dart:async';
+
+import '../state/board_controller.dart';
+import '../state/board_state.dart';
+import 'desktop_shell.dart';
+import 'notify_prefs.dart';
+import 'notify_rules.dart';
+
+class DesktopNotifier {
+  DesktopNotifier({required this.controller, required this.shell, NotifyPrefs Function()? loadPrefs})
+    : _loadPrefs = loadPrefs ?? readNotifyPrefsFromEnvironment;
+
+  final BoardController controller;
+  final DesktopShell shell;
+  final NotifyPrefs Function() _loadPrefs;
+
+  final _tracker = NotifyTracker();
+  int _lastWaiting = -1;
+  bool _started = false;
+  bool _disposed = false;
+
+  void start() {
+    if (_started || _disposed) return;
+    _started = true;
+    shell.setClickHandler(_onClick);
+    controller.addListener(_onChange);
+    _onChange();
+  }
+
+  void _onChange() {
+    if (_disposed) return;
+    final sessions = controller.board.sessions;
+    final waiting = sessions.where((s) => s.status.isWaiting).length;
+    if (waiting != _lastWaiting) {
+      _lastWaiting = waiting;
+      unawaited(shell.setTitle(windowTitle(waiting)));
+    }
+    final entered = _tracker.track(sessions);
+    if (entered.isEmpty) return;
+    // 화면 상태는 지금 값을 잡아 둔다 (창이 앞에 있는지는 비동기로 묻는다).
+    unawaited(_deliver(entered, controller.focused?.key, controller.filter));
+  }
+
+  Future<void> _deliver(List<NotifyEntry> entered, String? focusKey, BoardFilter filter) async {
+    NotifyPrefs prefs;
+    try {
+      prefs = _loadPrefs();
+    } on Object {
+      prefs = NotifyPrefs.defaults;
+    }
+    if (!entered.any((e) => prefs.allows(e.kind))) return;
+    final foreground = await shell.isForeground();
+    if (_disposed) return;
+    final plan = planNotifications(entered, prefs, ScreenView(foreground: foreground, focusKey: focusKey, filter: filter));
+    if (plan.flash) await shell.flash();
+    final toast = plan.toast;
+    if (toast != null) await shell.notify(toast);
+  }
+
+  void _onClick(String? key) {
+    if (_disposed) return;
+    unawaited(shell.bringToFront());
+    final s = controller.board.byKey(key);
+    if (s != null) controller.openSession(s);
+  }
+
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    if (_started) controller.removeListener(_onChange);
+  }
+}
