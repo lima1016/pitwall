@@ -3,9 +3,12 @@
 #include <flutter/standard_method_codec.h>
 #include <shellapi.h>
 
+#include <cstdint>
+#include <iterator>
 #include <utility>
 
 #include "resource.h"
+#include "utils.h"
 
 namespace {
 
@@ -115,9 +118,58 @@ void DesktopChannel::HandleMethodCall(
     }
     result->Success(EncodableValue(
         Notify(Utf16FromUtf8(*title), Utf16FromUtf8(*body), std::move(key))));
+  } else if (method == "processImageName") {
+    const auto* map = std::get_if<EncodableMap>(call.arguments());
+    const EncodableValue* pid = nullptr;
+    if (map != nullptr) {
+      const auto it = map->find(EncodableValue("pid"));
+      if (it != map->end() && (std::holds_alternative<int32_t>(it->second) ||
+                               std::holds_alternative<int64_t>(it->second))) {
+        pid = &it->second;
+      }
+    }
+    if (pid == nullptr) {
+      result->Error("bad_args", "pid is required");
+      return;
+    }
+    // StandardMethodCodec는 32비트에 들어가면 int32, 아니면 int64로 보낸다.
+    const auto name = ProcessImageName(pid->LongValue());
+    result->Success(name ? EncodableValue(*name) : EncodableValue());
   } else {
     result->NotImplemented();
   }
+}
+
+std::optional<std::string> DesktopChannel::ProcessImageName(int64_t pid) {
+  if (pid <= 0 || pid > MAXDWORD) {
+    return std::nullopt;
+  }
+  // 콘솔 프로그램(tasklist)을 실행하지 않고 Win32로 직접 본다 (DESIGN.md 7.2 "자식 프로세스 창").
+  HANDLE process = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE,
+                                 static_cast<DWORD>(pid));
+  if (process == nullptr) {
+    return std::nullopt;
+  }
+  std::optional<std::string> out;
+  DWORD exit_code = 0;
+  // 끝났지만 누가 핸들을 쥐고 있어 아직 열리는 프로세스는 없는 것으로 본다.
+  if (::GetExitCodeProcess(process, &exit_code) && exit_code == STILL_ACTIVE) {
+    wchar_t buffer[MAX_PATH * 4];
+    DWORD size = static_cast<DWORD>(std::size(buffer));
+    if (::QueryFullProcessImageNameW(process, 0, buffer, &size) && size > 0) {
+      std::wstring path(buffer, size);
+      const size_t slash = path.find_last_of(L"\\/");
+      if (slash != std::wstring::npos) {
+        path = path.substr(slash + 1);
+      }
+      out = Utf8FromUtf16(path.c_str());
+    }
+  }
+  ::CloseHandle(process);
+  if (out && out->empty()) {
+    out.reset();
+  }
+  return out;
 }
 
 bool DesktopChannel::HandleMessage(UINT message, WPARAM wparam,
