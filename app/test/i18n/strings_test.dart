@@ -67,6 +67,8 @@ void main() {
     expect(en.panelTitle('web'), 'web project panel');
     expect(en.petErrTooLarge('5MB'), 'The SVG is larger than 5MB.');
     expect(en.petErrTooLarge('5MB', canRaise: true), contains('"${en.petMaxSvg}"'));
+    expect(en.petSizeSidebarCap(216), 'Below the sidebar, shown at 216px to fit its width.');
+    expect(ko.petSizeSidebarCap(216), '사이드바 아래에서는 사이드바 폭에 맞춰 216px로 보입니다.');
     expect(ko.resume('app'), 'app(으)로 돌아가기');
     expect(ko.petErrTooLarge('5MB', canRaise: true), contains('"${ko.petMaxSvg}"'));
   });

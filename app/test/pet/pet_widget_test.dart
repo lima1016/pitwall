@@ -9,11 +9,14 @@ import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/main.dart' show themeFor;
 import 'package:pitwall_app/pet/pet_controller.dart';
+import 'package:pitwall_app/pet/pet_figure.dart';
 import 'package:pitwall_app/pet/pet_library.dart';
 import 'package:pitwall_app/pet/pet_menu.dart';
+import 'package:pitwall_app/pet/pet_mood.dart';
 import 'package:pitwall_app/pet/pet_overlay.dart';
 import 'package:pitwall_app/pet/pet_settings.dart';
 import 'package:pitwall_app/theme/tokens.dart';
+import 'package:pitwall_app/ui/dialog_kit.dart';
 
 import 'fakes.dart';
 
@@ -196,6 +199,53 @@ void main() {
     });
   });
 
+  group('큰 크기 (48~320)', () {
+    test('보이는 크기: 사이드바 위치는 사이드바 폭 안으로 줄이고, 창이 작으면 짧은 변의 절반까지', () {
+      const wide = Size(1200, 800);
+      expect(petDisplaySize(320, PetPosition.sidebar, sidebarWidth: sidebarW, window: wide), sidebarW - petEdge * 2);
+      expect(petDisplaySize(160, PetPosition.sidebar, sidebarWidth: sidebarW, window: wide), 160);
+      expect(petDisplaySize(320, PetPosition.corner, sidebarWidth: sidebarW, window: wide), 320);
+      expect(petDisplaySize(320, PetPosition.corner, sidebarWidth: sidebarW, window: const Size(900, 500)), 250);
+      expect(petDisplaySize(64, PetPosition.corner, sidebarWidth: sidebarW, window: const Size(100, 60)), 48);
+    });
+
+    testWidgets('사이드바 위치에서 320이면 사이드바 폭에 맞춰 그리고 말풍선도 사이드바 안', (tester) async {
+      await pumpLayer(
+        tester,
+        sessions: [session('a', Status.needsPermission)],
+        settings: const PetSettings(size: 320),
+      );
+      final r = tester.getRect(figure);
+      expect(r.left, petEdge);
+      expect(r.width, sidebarW - petEdge * 2);
+      expect(r.right, lessThanOrEqualTo(sidebarW - petEdge));
+      final b = tester.getRect(bubble);
+      expect(b.right, lessThanOrEqualTo(sidebarW - petEdge));
+      // 대기 중 펫이 가장 높이 뛰어도 말풍선을 덮지 않는다
+      final box = tester.getRect(find.descendant(of: bubble, matching: find.byType(PwPressable)));
+      expect(box.bottom, lessThanOrEqualTo(r.top - petPeakRise(PetMood.waiting, r.width)));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('구석 위치 320: 넘침 없이 그리고 말풍선 꼬리는 말풍선 안쪽 위치', (tester) async {
+      await pumpLayer(
+        tester,
+        sessions: [session('a', Status.needsPermission)],
+        settings: const PetSettings(position: PetPosition.corner, size: 320),
+      );
+      final r = tester.getRect(figure);
+      expect(r.width, 320);
+      expect(r.right, screen.width - petEdge);
+      expect(r.bottom, screen.height - petEdge);
+      final box = tester.getRect(find.descendant(of: bubble, matching: find.byType(PwPressable)));
+      final tail = tester.getRect(find.byKey(const ValueKey('pet-bubble-tail')));
+      expect(tail.left, greaterThanOrEqualTo(box.left));
+      expect(tail.right, lessThanOrEqualTo(box.right));
+      expect(box.right, screen.width - petEdge);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
   for (final (name, palette) in [('다크', Palette.dark), ('라이트', Palette.light)]) {
     testWidgets('$name 테마: 말풍선 색은 그 테마 토큰, 넘침 없음', (tester) async {
       await pumpLayer(tester, sessions: [session('a', Status.needsPermission)], palette: palette);
@@ -305,6 +355,26 @@ void main() {
       await tester.pump();
       expect(store.saves.last.enabled, isFalse);
       expect(store.saves.last.position, PetPosition.corner);
+    });
+
+    testWidgets('크기 슬라이더는 48~320(8 단위), 사이드바 위치에서 폭보다 크면 줄어든다는 안내', (tester) async {
+      final (pet, store) = await pumpMenu(tester, settings: const PetSettings(size: 128));
+      final slider = tester.widget<Slider>(find.byKey(const ValueKey('pet-size')));
+      expect(slider.min, 48);
+      expect(slider.max, 320);
+      expect(slider.divisions, (320 - 48) ~/ 8);
+      expect(find.byKey(const ValueKey('pet-size-cap')), findsNothing);
+      pet.setSize(320);
+      await tester.pumpAndSettle();
+      expect(store.saves.last.size, 320);
+      expect(find.text(ko.petSizeValue(320)), findsOneWidget);
+      // 사이드바 폭 248 - 양쪽 16 = 216
+      expect(find.text(ko.petSizeSidebarCap(216)), findsOneWidget);
+      expect(find.byKey(const ValueKey('pet-size-cap')), findsOneWidget);
+      pet.setPosition(PetPosition.corner);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('pet-size-cap')), findsNothing);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('최대 파일 크기: 다섯 값이 보이고, 고르면 저장되고 안내 문구가 바뀐다', (tester) async {

@@ -260,6 +260,13 @@ void main() {
           await tester.pump(const Duration(milliseconds: 400));
           expect(find.text(en.petEnabled), findsOneWidget);
           expectClean(tester);
+          // 크기 슬라이더 끝(320)과 사이드바 폭 안내(216px)도 영어로 넘치지 않는다.
+          pet.setSize(320);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 400));
+          expect(find.text(en.petSizeValue(320)), findsOneWidget);
+          expect(find.text(en.petSizeSidebarCap(216)), findsOneWidget);
+          expectClean(tester);
           expect(hangulTexts(tester), isEmpty);
         });
 

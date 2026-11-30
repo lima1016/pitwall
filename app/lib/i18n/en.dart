@@ -602,6 +602,8 @@ class EnStrings extends Strings {
   @override
   final petSize = 'Size';
   @override
+  String petSizeSidebarCap(int px) => 'Below the sidebar, shown at ${px}px to fit its width.';
+  @override
   final petBubble = 'Waiting bubble';
   @override
   final petBubbleHint = 'When sessions need approval or input, shows the count and the first session name.';

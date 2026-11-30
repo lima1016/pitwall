@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
+import 'pet_anim.dart';
 import 'pet_file_picker.dart';
 import 'pet_library.dart';
 import 'pet_mood.dart';
@@ -64,12 +65,15 @@ class PetController extends ChangeNotifier {
 
   Timer? _doneTimer;
 
-  /// 고른 펫의 칸별 SVG(검사·정리된 글자). 비었으면 내장 펫.
-  Map<PetSlot, String> _svgs = const {};
+  /// 고른 펫의 칸별 그림(검사·정리된 SVG와, CSS 애니메이션이 있으면 미리 나눈 층). 비었으면 내장 펫.
+  Map<PetSlot, PetArt> _arts = const {};
   int _loadGen = 0;
 
-  /// 지금 상태에 그릴 SVG. 상태별이 없으면 기본, 그것도 없으면 null(내장 펫).
-  String? svgFor(PetMood mood) => _svgs[slotFor(mood)] ?? _svgs[PetSlot.base];
+  /// 지금 상태에 그릴 그림. 상태별이 없으면 기본, 그것도 없으면 null(내장 펫).
+  PetArt? artFor(PetMood mood) => _arts[slotFor(mood)] ?? _arts[PetSlot.base];
+
+  /// [artFor]의 SVG 글자.
+  String? svgFor(PetMood mood) => artFor(mood)?.svg;
 
   /// 펫 창 미리보기용: 그 펫의 칸 SVG.
   Future<String?> preview(String id, PetSlot slot) async => library?.load(id, slot);
@@ -172,15 +176,17 @@ class PetController extends ChangeNotifier {
     final gen = ++_loadGen;
     final entry = _settings.selectedEntry;
     final lib = library;
-    final next = <PetSlot, String>{};
+    final next = <PetSlot, PetArt>{};
     if (entry != null && lib != null) {
       for (final slot in entry.slots) {
         final text = await lib.load(entry.id, slot);
-        if (text != null) next[slot] = text;
+        if (gen != _loadGen || _disposed) return;
+        // 층 나누기·미리 파싱은 여기서 한 번만(별도 isolate). 그릴 때는 다시 파싱하지 않는다.
+        if (text != null) next[slot] = await preparePetArt(text);
       }
     }
     if (gen != _loadGen || _disposed) return;
-    _svgs = next;
+    _arts = next;
     _notify();
   }
 

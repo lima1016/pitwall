@@ -338,6 +338,9 @@ abstract class Strings {
   String get petPosCorner;
   String get petSize;
   String petSizeValue(int px) => '${px}px';
+
+  /// 사이드바 아래 위치에서 고른 크기가 사이드바 폭보다 클 때의 안내.
+  String petSizeSidebarCap(int px);
   String get petBubble;
   String get petBubbleHint;
   String get petList;

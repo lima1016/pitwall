@@ -586,7 +586,9 @@ class KoStrings extends Strings {
   @override
   final petSize = '크기';
   @override
-  final petBubble = '대기 말풍선';
+  String petSizeSidebarCap(int px) => '사이드바 아래에서는 사이드바 폭에 맞춰 ${px}px로 보입니다.';
+  @override
+  final petBubble ='대기 말풍선';
   @override
   final petBubbleHint = '승인·입력을 기다리는 세션이 있으면 개수와 첫 세션 이름을 보여 줍니다.';
   @override

@@ -1,0 +1,197 @@
+// 펫 그림과 움직임 (DESIGN.md 8.1 "펫 (앱)" 그림·CPU·움직이는 SVG).
+// 상태 움직임 값(크기 비례, 눈에 보이는 idle), SVG 자체 애니메이션이 있으면 줄인 움직임,
+// 층 그리기와 시간에 따른 변환, 창 포커스를 잃어도(inactive) 움직이고 숨김/최소화에서 멈춤,
+// 애니메이션 줄이기면 정지.
+
+import 'package:flutter/scheduler.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:pitwall_app/main.dart' show themeFor;
+import 'package:pitwall_app/pet/pet_anim.dart';
+import 'package:pitwall_app/pet/pet_figure.dart';
+import 'package:pitwall_app/pet/pet_mood.dart';
+import 'package:pitwall_app/theme/tokens.dart';
+
+import 'pet_fixtures.dart';
+
+Matcher near(double v) => closeTo(v, 1e-9);
+
+/// 펫 그림 바깥(상태 움직임) 변환.
+Matrix4 moodMatrix(WidgetTester tester) =>
+    tester.widget<Transform>(find.byKey(const ValueKey('pet-pose'))).transform;
+
+Matrix4 layerMatrix(WidgetTester tester, int i) =>
+    tester.widget<Transform>(find.byKey(ValueKey('pet-layer-$i'))).transform;
+
+Future<void> pumpFigure(
+  WidgetTester tester, {
+  PetMood mood = PetMood.idle,
+  PetArt? art,
+  double size = 96,
+  bool reduce = false,
+}) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: themeFor(Palette.dark),
+      home: MediaQuery(
+        data: MediaQueryData(disableAnimations: reduce),
+        child: Center(child: PetFigure(mood: mood, art: art, size: size)),
+      ),
+    ),
+  );
+}
+
+void setLife(WidgetTester tester, AppLifecycleState s) => tester.binding.handleAppLifecycleStateChanged(s);
+
+void main() {
+  group('상태 움직임 값', () {
+    test('idle도 눈에 보이게 숨쉰다: 위아래 크기의 3%, 0.95~1.0배, 불투명도 0.9', () {
+      final low = petPose(PetMood.idle, 0, size: 100);
+      final high = petPose(PetMood.idle, 0.5, size: 100);
+      expect(low.lift, near(0));
+      expect(high.lift, near(3));
+      expect(low.scale, near(0.95));
+      expect(high.scale, near(1.0));
+      expect(low.opacity, 0.9);
+      expect(petPeriod(PetMood.idle), const Duration(milliseconds: 3200));
+    });
+
+    test('working/waiting/done은 크기에 비례해 뜬다', () {
+      expect(petPose(PetMood.working, 0.5, size: 100).lift, near(6));
+      expect(petPose(PetMood.working, 0.5, size: 200).lift, near(12));
+      expect(petPose(PetMood.waiting, 0.5, size: 100).lift, near(14));
+      expect(petPose(PetMood.waiting, 0.5, size: 100).scale, near(1.08));
+      expect(petPose(PetMood.done, 0.5, size: 100).lift, near(22));
+      expect(petPose(PetMood.done, 1, size: 100).lift, near(0)); // 한 번 뛰고 제자리
+      for (final m in PetMood.values) {
+        expect(petPose(m, 0.5, size: 100).opacity, greaterThanOrEqualTo(0.9));
+      }
+    });
+
+    test('가장 높이 뛴 때 윗변이 올라가는 높이: 뜬 높이 + 커진 만큼 (말풍선 자리)', () {
+      expect(petPeakRise(PetMood.waiting, 100), near(14 + 8));
+      expect(petPeakRise(PetMood.waiting, 200), near(44));
+      expect(petPeakRise(PetMood.idle, 100), near(3));
+    });
+
+    test('SVG가 스스로 움직이면 상태 움직임은 절반으로 얹는다', () {
+      for (final m in PetMood.values) {
+        final full = petPose(m, 0.5, size: 100);
+        final half = petPose(m, 0.5, size: 100, damped: true);
+        expect(half.lift, near(full.lift / 2), reason: '$m');
+        expect(half.scale - 1, near((full.scale - 1) / 2), reason: '$m');
+      }
+    });
+  });
+
+  group('움직이는 SVG 층', () {
+    final art = buildPetArt(animatedPetSvg);
+
+    testWidgets('층마다 Transform 하나, 시간이 지나면 변환이 바뀐다', (tester) async {
+      await pumpFigure(tester, art: art);
+      for (var i = 0; i < art.layers.length; i++) {
+        expect(find.byKey(ValueKey('pet-layer-$i')), findsOneWidget);
+      }
+      expect(find.byKey(const ValueKey('pet-custom')), findsNothing);
+      final flower0 = layerMatrix(tester, 1).clone();
+      final kid0 = layerMatrix(tester, 2).clone();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(layerMatrix(tester, 1), isNot(flower0));
+      expect(layerMatrix(tester, 2), isNot(kid0));
+      // 정적 층은 그대로(단위 행렬)
+      expect(layerMatrix(tester, 0), Matrix4.identity());
+    });
+
+    testWidgets('층 변환은 viewBox 기준점을 위젯 좌표로 옮긴 회전이다 (flower: 50,50 → 위젯 가운데)', (tester) async {
+      await pumpFigure(tester, art: art, size: 96);
+      await tester.pump(const Duration(milliseconds: 700));
+      final m = layerMatrix(tester, 1);
+      final center = MatrixUtils.transformPoint(m, const Offset(48, 48));
+      expect(center.dx, closeTo(48, 1e-6));
+      expect(center.dy, closeTo(48, 1e-6));
+      expect(MatrixUtils.transformPoint(m, const Offset(96, 48)), isNot(const Offset(96, 48)));
+    });
+
+    testWidgets('mote 층은 불투명도도 움직인다', (tester) async {
+      await pumpFigure(tester, art: art);
+      double opacity() => tester
+          .widget<Opacity>(find.descendant(of: find.byKey(const ValueKey('pet-layer-4')), matching: find.byType(Opacity)))
+          .opacity;
+      final a = opacity();
+      await tester.pump(const Duration(milliseconds: 900));
+      expect(opacity(), isNot(a));
+    });
+
+    testWidgets('애니메이션 줄이기면 층 없이 원래 그림 한 장, 프레임 요청 없음', (tester) async {
+      await pumpFigure(tester, art: art, reduce: true);
+      expect(find.byKey(const ValueKey('pet-custom')), findsOneWidget);
+      expect(find.byKey(const ValueKey('pet-layer-0')), findsNothing);
+      await tester.pump(const Duration(seconds: 1));
+      expect(SchedulerBinding.instance.transientCallbackCount, 0);
+    });
+
+    testWidgets('층이 없는 SVG는 한 장으로 그린다', (tester) async {
+      await pumpFigure(
+        tester,
+        art: buildPetArt('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><rect width="4" height="4"/></svg>'),
+      );
+      expect(find.byKey(const ValueKey('pet-custom')), findsOneWidget);
+      expect(find.byKey(const ValueKey('pet-layer-0')), findsNothing);
+    });
+
+    testWidgets('art가 없으면 내장 펫', (tester) async {
+      await pumpFigure(tester);
+      expect(find.byKey(const ValueKey('pet-builtin')), findsOneWidget);
+    });
+  });
+
+  group('창 상태', () {
+    testWidgets('창이 포커스를 잃어도(inactive) 계속 움직이고, 숨김(hidden)이면 멈추고, 돌아오면 다시 움직인다', (tester) async {
+      addTearDown(() => setLife(tester, AppLifecycleState.resumed));
+      await pumpFigure(tester, art: buildPetArt(animatedPetSvg));
+      setLife(tester, AppLifecycleState.inactive);
+      await tester.pump();
+      final a = layerMatrix(tester, 1).clone();
+      final pose = moodMatrix(tester).clone();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(layerMatrix(tester, 1), isNot(a));
+      expect(moodMatrix(tester), isNot(pose));
+
+      setLife(tester, AppLifecycleState.hidden);
+      await tester.pump();
+      final frozen = layerMatrix(tester, 1).clone();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(layerMatrix(tester, 1), frozen);
+      expect(SchedulerBinding.instance.transientCallbackCount, 0);
+
+      setLife(tester, AppLifecycleState.inactive);
+      setLife(tester, AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(layerMatrix(tester, 1), isNot(frozen));
+    });
+
+    testWidgets('최소화(paused)여도 멈춘다 (내장 펫, 상태 움직임)', (tester) async {
+      addTearDown(() => setLife(tester, AppLifecycleState.resumed));
+      await pumpFigure(tester, mood: PetMood.working);
+      setLife(tester, AppLifecycleState.inactive);
+      setLife(tester, AppLifecycleState.hidden);
+      setLife(tester, AppLifecycleState.paused);
+      await tester.pump();
+      final frozen = moodMatrix(tester).clone();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(moodMatrix(tester), frozen);
+      expect(SchedulerBinding.instance.transientCallbackCount, 0);
+    });
+
+    testWidgets('done은 한 번 뛰고 멈춘다 (SVG가 스스로 움직이지 않으면 프레임 요청도 멈춤)', (tester) async {
+      await pumpFigure(tester, mood: PetMood.working);
+      await pumpFigure(tester, mood: PetMood.done);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(SchedulerBinding.instance.transientCallbackCount, greaterThan(0));
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(SchedulerBinding.instance.transientCallbackCount, 0);
+    });
+  });
+}
