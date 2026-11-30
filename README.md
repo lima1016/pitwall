@@ -3,7 +3,7 @@
 > Your pit wall for Claude Code sessions.
 > A lightweight control tower that sits next to your IDE: see every session across every project, approve and reply from one screen, and keep each project's memory in view.
 
-**Status:** alpha. Windows desktop app is usable. UI: English / 한국어 (follows your Windows display language, switchable in the top bar).
+**Status:** alpha. Windows desktop app is usable. UI: English / 한국어 (follows your Windows display language, switchable in Settings).
 
 ---
 
@@ -19,15 +19,17 @@ pitwall is a pit wall for that: one screen to watch every session, answer the on
 
 ## Features
 
-- **One board for all sessions**: a project → session tree in the sidebar with live status (working / needs you / idle / done / failed).
+- **One board for all sessions**: a project → session tree in the sidebar with live status, and the board grouped into *needs you* / *working* / *done*.
+- **"Needs you" inbox**: every session waiting on a permission prompt or your answer, at the top of the sidebar and as an orange *N waiting* button in the title bar.
 - **Approve in place**: allow or deny permission requests from the app. pitwall never auto-approves.
-- **Launch sessions where they belong**: click a project to open its Claude terminal; start new sessions in the main folder or a new worktree.
-- **Split view**: up to 4 terminals side by side, tabs to switch sessions within a project.
+- **Launch sessions where they belong**: **+ New session** (`N`) or click a project to open its Claude terminal; start in the main folder or a new worktree.
+- **Tabs and split view**: session tabs per project (closing a tab stops that session after a confirmation; middle-click works too), up to 4 terminals side by side.
 - **Dashboard**: token usage per project and per model (API-equivalent cost shown only as a reference).
 - **Project memory & git panel**: view and edit `CLAUDE.md` and `.claude/` rules, see branch, worktrees and recent commits.
 - **Notifications**: Windows notification + taskbar flash when a session needs you.
 - **Desk pet**: a small pet that reacts to session state; import your own SVG.
-- Light / dark theme.
+- **Scriptable**: `pitwall spawn / wait / send / tail` lets an agent or a script run workers through pitwall (see below).
+- Light / dark theme, custom title bar, settings dialog.
 
 ## Quick install (Windows)
 
@@ -106,9 +108,11 @@ Prefer the browser? Run `pitwall.exe` alone — it serves the same board on `htt
 
 ### Uninstall
 
+Installed with the one-line installer: **Settings → Apps → pitwall → Uninstall**. For a folder you built yourself:
+
 ```powershell
-& "$env:LOCALAPPDATA\Programs\pitwall\pitwall.exe" init --uninstall   # removes only pitwall's hooks
-Remove-Item -Recurse "$env:LOCALAPPDATA\Programs\pitwall"
+& "<your folder>\pitwall.exe" init --uninstall   # removes only pitwall's hooks
+Remove-Item -Recurse "<your folder>"
 ```
 
 Local data lives in `~/.pitwall` (server) and `%APPDATA%\pitwall` (app settings, pets). Delete them for a clean slate.
@@ -173,7 +177,15 @@ pitwall can start processes and answer permission prompts, so it is built to be 
 - [x] M0–M4: hooks, board, owned sessions (PTY), approvals, memory & git panels (web)
 - [x] M5: Flutter desktop app — terminal, approvals, sidebar tree, dashboard, split view, notifications, pet, English UI
 - [x] Packaged Windows release + one-line installer
-- [ ] M6: agent workflow — UI refresh with a "waiting for you" inbox, worktree per task, diff review loop, session restore, `pitwall` CLI for agents, optional GitHub integration, tray badge and global shortcut ([milestone](https://github.com/lima1016/pitwall/milestone/8))
+- [ ] M6: agent workflow ([milestone](https://github.com/lima1016/pitwall/milestone/8))
+  - [x] UI refresh: custom title bar, "needs you" inbox, settings dialog, grouped board, new dashboard and icon
+  - [x] `pitwall` CLI for agents and scripts
+  - [x] Uninstall from Settings → Apps
+  - [ ] Connect Claude Code from the app (no `pitwall init` needed), pet quick panel
+  - [ ] Session restore after a restart
+  - [ ] Worktree per task (create, merge back, clean up), tray badge and global shortcut
+  - [ ] Diff review loop: comment on changed lines and send them to the agent
+  - [ ] Optional GitHub integration: start from issues, draft PRs, send failing CI to the agent
 - [ ] Later: winget / scoop, macOS/Linux app
 
 ## Not affiliated with Anthropic
