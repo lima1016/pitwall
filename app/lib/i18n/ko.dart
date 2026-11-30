@@ -160,6 +160,10 @@ class KoStrings extends Strings {
   @override
   final sessionDismiss = '보드에서 지우기';
   @override
+  final tabClose = '탭 닫기';
+  @override
+  final tabCloseDismiss = '닫고 보드에서 지우기';
+  @override
   String dismissFailed(String m) => '세션을 지우지 못했습니다: $m';
   @override
   final notConnected = 'pitwall에 연결되어 있지 않습니다.';
@@ -640,6 +644,8 @@ class KoStrings extends Strings {
   @override
   final searchPlaceholder = '세션·프로젝트 찾기, 명령 실행';
   @override
+  final searchIconTip = '찾기 (Ctrl K)';
+  @override
   final soon = '곧 지원';
   @override
   final newSession = '새 세션';
@@ -648,9 +654,9 @@ class KoStrings extends Strings {
   @override
   final inboxTitle = '나를 기다리는 세션';
   @override
-  final inboxEmpty = '기다리는 세션 없음';
+  String inboxWaiting(int n) => '대기 $n';
   @override
-  String inboxOpenTip(int n) => '나를 기다리는 세션 $n개 · 맨 위 세션 열기';
+  String inboxOpenTip(int n) => '권한·입력을 기다리는 세션 $n개 — 눌러서 열기';
   @override
   final settingsTitle = '설정';
   @override

@@ -1,6 +1,7 @@
 // 크게 보기 이동(같은 프로젝트 탭, Alt+←/→, j/k)과 제자리 분할 (DESIGN.md 8.1).
 
 import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
+import 'package:flutter/gestures.dart' show PointerDeviceKind, kMiddleMouseButton;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -317,7 +318,8 @@ void main() {
       await open(tester, 'obsa1111');
       await splitRight(tester);
       await pick(tester, 'tagc3333');
-      await tester.tap(find.byTooltip(ko.sessionStop));
+      // 칸 머리줄의 [세션 중지](탭 ×도 같은 툴팁이라 칸 안으로 좁힌다).
+      await tester.tap(find.descendant(of: panes.last, matching: find.byTooltip(ko.sessionStop)));
       await tester.pumpAndSettle();
       expect(c.stops, isEmpty);
       await tester.tap(find.text(ko.stopConfirmButton));
@@ -583,6 +585,143 @@ void main() {
       await tester.pump();
       expect(tester.takeException(), isNull);
       expect(c.answers, isEmpty);
+    });
+  });
+
+  group('탭 닫기 (#30)', () {
+    Finder closeOf(String key) => find.byKey(ValueKey('focus-tab-close-$key'));
+
+    Future<void> middleClick(WidgetTester tester, String key) async {
+      await tester.tap(find.byKey(ValueKey('focus-tab-$key')), buttons: kMiddleMouseButton, kind: PointerDeviceKind.mouse);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('머리줄에 [세션 중지] 버튼이 없고, 지금 탭에만 ×가 보인다. 툴팁이 종류를 말한다', (tester) async {
+      windows();
+      final c = await pumpApp(tester, sessions: [owned('taga1111'), session('obsb2222'), owned('tagd4444', status: Status.ended)]);
+      connectFakeSocket(c);
+      await open(tester, 'taga1111');
+      expect(find.text(ko.sessionStop), findsNothing, reason: '머리줄 중지 버튼은 없앴다');
+      expect(closeOf('taga1111'), findsOneWidget);
+      expect(closeOf('obsb2222'), findsNothing, reason: '마우스를 올리지 않은 다른 탭은 ×를 숨긴다');
+      expect(find.byTooltip(ko.sessionStop), findsOneWidget);
+
+      c.openSession(c.board.byKey('obsb2222')!);
+      await tester.pump();
+      expect(find.byTooltip(ko.tabClose), findsOneWidget);
+      c.openSession(c.board.byKey('tagd4444')!);
+      await tester.pump();
+      expect(find.byTooltip(ko.tabCloseDismiss), findsOneWidget);
+    });
+
+    testWidgets('마우스를 올린 탭에도 ×가 보인다', (tester) async {
+      await pumpApp(tester, sessions: [session('obsa1111'), session('obsb2222')]);
+      await open(tester, 'obsa1111');
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.addPointer(location: Offset.zero);
+      await mouse.moveTo(tester.getCenter(find.byKey(const ValueKey('focus-tab-obsb2222'))));
+      await tester.pump();
+      expect(closeOf('obsb2222'), findsOneWidget);
+    });
+
+    testWidgets('owned 살아 있음: × → 중지 확인창. [취소]면 중지 0건·탭 그대로, [중지]면 1건 후 옆 탭으로', (tester) async {
+      windows();
+      final c = await pumpApp(tester, sessions: [owned('taga1111'), session('obsb2222')]);
+      connectFakeSocket(c);
+      await open(tester, 'taga1111');
+      await tester.tap(closeOf('taga1111'));
+      await tester.pumpAndSettle();
+      expect(find.text(ko.stopConfirm('app · taga1111')), findsOneWidget);
+      expect(c.stops, isEmpty, reason: '확인 전에는 중지하지 않는다');
+      await tester.tap(find.text(ko.permCancel));
+      await tester.pumpAndSettle();
+      expect(c.stops, isEmpty);
+      expect(c.focused?.key, 'taga1111', reason: '취소하면 탭도 닫지 않는다');
+
+      await tester.tap(closeOf('taga1111'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(ko.stopConfirmButton));
+      await tester.pumpAndSettle();
+      expect(c.stops, ['taga1111']);
+      expect(c.focused?.key, 'obsb2222', reason: '닫은 탭이 지금 탭이면 옆 탭으로');
+      expect(c.answers, isEmpty);
+      expect(c.dismissals, isEmpty, reason: '지우기는 끝난 상태가 된 뒤 기존 자동 지우기가 한다');
+    });
+
+    testWidgets('가운데 버튼 = ×: owned면 같은 확인창을 거친다(확인 없이 중지 0건)', (tester) async {
+      windows();
+      final c = await pumpApp(tester, sessions: [session('obsa1111'), owned('tagb2222')]);
+      connectFakeSocket(c);
+      await open(tester, 'obsa1111');
+      await middleClick(tester, 'tagb2222');
+      expect(find.text(ko.stopConfirm('app · tagb2222')), findsOneWidget);
+      expect(c.stops, isEmpty);
+      await tester.tap(find.text(ko.permCancel));
+      await tester.pumpAndSettle();
+      expect(c.stops, isEmpty);
+      expect(find.byKey(const ValueKey('focus-tab-tagb2222')), findsOneWidget);
+
+      await middleClick(tester, 'tagb2222');
+      await tester.tap(find.text(ko.stopConfirmButton));
+      await tester.pumpAndSettle();
+      expect(c.stops, ['tagb2222']);
+      expect(c.focused?.key, 'obsa1111', reason: '지금 탭이 아니면 지금 세션은 그대로');
+      expect(c.answers, isEmpty);
+    });
+
+    testWidgets('끝난 세션: 확인 없이 보드에서 지우고 옆 탭으로', (tester) async {
+      final c = await pumpApp(tester, sessions: [session('obsa1111'), session('obsb2222', status: Status.ended)]);
+      await open(tester, 'obsb2222');
+      await tester.tap(closeOf('obsb2222'));
+      await tester.pumpAndSettle();
+      expect(find.text(ko.stopConfirmButton), findsNothing);
+      expect(c.dismissals, ['obsb2222']);
+      expect(c.stops, isEmpty);
+      expect(c.focused?.key, 'obsa1111', reason: '오른쪽 옆이 없으면 왼쪽 옆');
+    });
+
+    testWidgets('observed 살아 있음: 탭만 닫는다(중지·지우기 0건). 다시 열면 탭이 돌아온다', (tester) async {
+      final c = await pumpApp(tester, sessions: [session('obsa1111'), session('obsb2222'), session('obsc3333')]);
+      await open(tester, 'obsa1111');
+      await middleClick(tester, 'obsb2222');
+      expect(find.byKey(const ValueKey('focus-tab-obsb2222')), findsNothing);
+      expect(c.focused?.key, 'obsa1111');
+      expect(c.stops, isEmpty);
+      expect(c.dismissals, isEmpty);
+      expect(c.board.byKey('obsb2222'), isNotNull, reason: '보드 카드는 그대로');
+
+      await tester.tap(closeOf('obsa1111'));
+      await tester.pumpAndSettle();
+      expect(c.focused?.key, 'obsc3333', reason: '오른쪽 옆 탭(닫은 탭은 건너뛴다)');
+
+      c.openSession(c.board.byKey('obsb2222')!);
+      await tester.pump();
+      expect(find.byKey(const ValueKey('focus-tab-obsb2222')), findsOneWidget);
+      expect(c.answers, isEmpty);
+    });
+
+    testWidgets('마지막 탭을 닫으면 보드로 돌아간다', (tester) async {
+      final c = await pumpApp(tester, sessions: [session('obsa1111'), session('webb2222', project: 'p2', workspace: r'C:\git\web')]);
+      await open(tester, 'obsa1111');
+      await tester.tap(closeOf('obsa1111'));
+      await tester.pumpAndSettle();
+      expect(c.focused, isNull);
+      expect(find.byKey(const ValueKey('card-obsa1111')), findsOneWidget);
+    });
+
+    testWidgets('분할 중: 칸에 열린 세션 탭을 닫으면 그 칸만 닫힌다. 칸 머리줄은 그대로', (tester) async {
+      final c = await pumpApp(tester, sessions: [session('obsa1111'), session('obsb2222')]);
+      await open(tester, 'obsa1111');
+      await splitRight(tester);
+      await pick(tester, 'obsb2222');
+      expect(panes, findsNWidgets(2));
+      await tester.tap(closeOf('obsb2222'));
+      await tester.pumpAndSettle();
+      expect(panes, findsOneWidget);
+      expect(c.focused?.key, 'obsa1111');
+      expect(c.stops, isEmpty);
+      expect(c.dismissals, isEmpty);
     });
   });
 }

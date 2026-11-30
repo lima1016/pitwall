@@ -20,6 +20,7 @@ import '../api/types.dart';
 import '../api/usage.dart';
 import '../i18n/strings.dart';
 import 'board_state.dart';
+import 'focus_nav.dart';
 import 'memory_revisions.dart';
 import 'project_nav.dart';
 import 'split_layout.dart';
@@ -143,6 +144,7 @@ class BoardController extends ChangeNotifier {
   /// 세션 크게 보기를 연다 (카드, 사이드바, 알림 클릭, 새 세션, 탭, 단축키).
   /// 분할 중이면 탭과 같은 규칙: 그 세션이 이미 칸에 있으면 그 칸을 활성, 없으면 활성 칸을 그 세션으로.
   void openSession(Session s) {
+    _closedTabs.remove(s.key);
     final layout = _split;
     if (layout == null || focused == null) {
       _split = SplitLayout(s.key, projectId: s.projectId);
@@ -157,6 +159,7 @@ class BoardController extends ChangeNotifier {
   void openInPane(int paneId, Session s) {
     final layout = split;
     if (layout == null || !layout.paneIds.contains(paneId)) return openSession(s);
+    _closedTabs.remove(s.key);
     layout
       ..assign(paneId, s.key)
       ..activate(paneId);
@@ -186,6 +189,45 @@ class BoardController extends ChangeNotifier {
       }
     }
     closeSession();
+  }
+
+  // ---- 크게 보기 탭 닫기 (DESIGN.md 8.1 "M6.0 UI 개편" 크게 보기 "탭 닫기") ----
+
+  /// 탭 줄에서 닫은 observed 세션 key. 다시 열면([openSession]) 돌아온다. 저장하지 않는다.
+  final _closedTabs = <String>{};
+
+  /// 크게 보기 탭 줄: 지금 세션과 같은 프로젝트 세션 중 닫지 않은 것(지금 세션은 늘 포함).
+  List<Session> focusTabs(Session current) => [
+    for (final s in sameProject(board.sessions, current))
+      if (s.key == current.key || !_closedTabs.contains(s.key)) s,
+  ];
+
+  /// observed 세션 탭만 닫는다(세션은 그대로, 보드 카드도 그대로).
+  void hideTab(String key) {
+    _closedTabs.add(key);
+    leaveTab(key);
+    _notify();
+  }
+
+  /// 탭을 닫은 뒤 화면을 옮긴다. 분할 중이면 그 세션 칸만 닫는다. 아니면 닫은 탭이 지금 탭일 때
+  /// 오른쪽 옆(없으면 왼쪽 옆) 탭으로, 남은 탭이 없으면 보드로. 세션에는 아무 요청도 보내지 않는다.
+  void leaveTab(String key) {
+    final layout = split;
+    final cur = focused;
+    if (layout == null || cur == null) return;
+    if (layout.isSplit) {
+      final pane = layout.paneOf(key);
+      if (pane != null) closePane(pane);
+      return;
+    }
+    if (cur.key != key) return;
+    final tabs = sameProject(board.sessions, cur);
+    final i = tabs.indexWhere((s) => s.key == key);
+    bool keep(Session s) => s.key != key && !_closedTabs.contains(s.key);
+    final right = i < 0 ? const <Session>[] : tabs.sublist(i + 1).where(keep);
+    final left = i < 0 ? const <Session>[] : tabs.sublist(0, i).reversed.where(keep);
+    final next = right.isNotEmpty ? right.first : (left.isNotEmpty ? left.first : null);
+    next == null ? closeSession() : openSession(next);
   }
 
   void _focus(Session s) {
