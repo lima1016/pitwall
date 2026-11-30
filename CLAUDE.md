@@ -10,6 +10,7 @@ pitwall: Claude Code 세션 여러 개를 한 화면에서 관리하는 로컬 �
 ## 작업 방식
 - 마일스톤 단위로 진행한다 (M0 → M1 → …). 현재 마일스톤의 완료 기준을 넘는 기능을 미리 만들지 않는다.
 - 기능마다: 테스트 먼저 → 구현 → `cargo fmt`, `cargo clippy -- -D warnings`, `cargo test` 통과 → 커밋.
+  - `app/`을 고쳤으면 `app/`에서 `flutter analyze`(경고 0)와 `flutter test`도 통과해야 한다.
 - 커밋은 작게, Conventional Commits 형식(`feat(core): …`, `fix(cli): …`).
 - 마일스톤이 끝나면 완료 기준을 하나씩 확인한 결과를 요약해서 보고한다.
 
@@ -17,6 +18,7 @@ pitwall: Claude Code 세션 여러 개를 한 화면에서 관리하는 로컬 �
 - `crates/pitwall-core`: 도메인 로직. axum, HTTP 타입에 의존하지 않는다.
 - `crates/pitwall-cli`: 실행 파일, 서버, CLI 명령.
 - `web/`: React + TypeScript + Vite. 서버 API 타입은 한 파일(`web/src/api/types.ts`)에 모은다.
+- `app/`: Flutter 데스크톱 앱(Windows, M5). 서버 API의 클라이언트일 뿐이고 Rust 코어를 직접 쓰지 않는다. API 타입·REST·WebSocket·`runtime.json` 읽기는 `app/lib/api/` 한 곳에 모은다(`web/src/api/types.ts`와 같은 모양). 토큰은 메모리에만 두고 로그·화면에 출력하지 않으며, `127.0.0.1`에만 접속한다 (`docs/DESIGN.md` 7.1).
 - 세션 상태 전환은 `pitwall-core/src/session/state.rs` 한 곳에서만 한다.
 - 경로 처리는 `pitwall-core`의 경로 유틸을 거친다. Windows를 항상 고려한다.
 
@@ -35,4 +37,8 @@ cargo test --workspace
 cargo clippy --workspace -- -D warnings
 cd web && npm run dev               # 프론트 개발 서버 (API는 프록시)
 cd web && npm run build             # 내장용 빌드 → web/dist
+cd app && flutter analyze           # Flutter 앱 정적 검사 (경고 0)
+cd app && flutter test
+cd app && flutter run -d windows    # 앱 실행 (개발, 서버는 따로 띄운다)
+cd app && flutter build windows --release   # → app/build/windows/x64/runner/Release/
 ```
