@@ -1,9 +1,11 @@
 // 펫 SVG 검사·정리 (DESIGN.md 8.1 "펫 (앱)" 보안).
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/pet/pet_svg.dart';
 
 const ok = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4" fill="#f00"/></svg>';
@@ -20,13 +22,19 @@ class CountingHttp extends HttpOverrides {
   }
 }
 
-Future<PetSvgProblem?> problemOf(List<int> bytes) async {
+Future<PetSvgProblem?> problemOf(List<int> bytes, {int? maxBytes}) async {
   try {
-    await checkPetSvg(bytes);
+    await (maxBytes == null ? checkPetSvg(bytes) : checkPetSvg(bytes, maxBytes: maxBytes));
     return null;
   } on PetSvgException catch (e) {
     return e.problem;
   }
+}
+
+/// 정확히 [size] 바이트인 정상 SVG (공백으로 채운다).
+List<int> svgOfSize(int size) {
+  final pad = size - utf8.encode(ok).length;
+  return utf8.encode(ok.replaceFirst('<circle', '${' ' * pad}<circle'));
 }
 
 void main() {
@@ -34,12 +42,70 @@ void main() {
     expect(await checkPetSvg(utf8.encode(ok)), ok);
   });
 
-  test('512KB를 넘으면 거절 (경계 포함)', () async {
-    final pad = maxPetSvgBytes - utf8.encode(ok).length;
-    final exact = utf8.encode(ok.replaceFirst('<circle', '${' ' * pad}<circle'));
-    expect(exact.length, maxPetSvgBytes);
-    expect(await problemOf(exact), isNull);
-    expect(await problemOf([...exact, 32]), PetSvgProblem.tooLarge);
+  test('정한 상한과 정확히 같으면 통과, 1바이트 넘으면 거절', () async {
+    for (final limit in [512 * 1024, 2 * 1024 * 1024]) {
+      final exact = svgOfSize(limit);
+      expect(exact.length, limit);
+      expect(await problemOf(exact, maxBytes: limit), isNull);
+      expect(await problemOf([...exact, 32], maxBytes: limit), PetSvgProblem.tooLarge);
+    }
+  });
+
+  test('상한을 주지 않거나 절대 상한보다 크게 줘도 20MB를 넘으면 거절', () async {
+    final over = List<int>.filled(petSvgHardLimitBytes + 1, 32);
+    expect(await problemOf(over), PetSvgProblem.tooLarge);
+    expect(await problemOf(over, maxBytes: petSvgHardLimitBytes * 4), PetSvgProblem.tooLarge);
+  });
+
+  test('절대 상한과 정확히 같은 큰 SVG도 검사(파싱 포함)를 통과한다', () async {
+    expect(await problemOf(svgOfSize(petSvgHardLimitBytes)), isNull);
+  });
+
+  test('큰 SVG를 검사하는 동안에도 이 isolate(UI)의 타이머가 돈다', () async {
+    // 디코딩·파싱이 이 isolate에서 돌면 그동안 타이머가 하나도 돌지 못한다.
+    final bytes = svgOfSize(petSvgHardLimitBytes);
+    var ticks = 0;
+    final timer = Timer.periodic(const Duration(milliseconds: 5), (_) => ticks++);
+    final sw = Stopwatch()..start();
+    await checkPetSvg(bytes);
+    sw.stop();
+    timer.cancel();
+    final ms = sw.elapsedMilliseconds;
+    if (ms >= 100) {
+      expect(ticks, greaterThanOrEqualTo(ms ~/ 5 ~/ 4), reason: '$ms ms 동안 $ticks번');
+    }
+  });
+
+  test('크기 초과 오류 문구에 그때의 상한이 나온다', () async {
+    try {
+      await checkPetSvg(svgOfSize(512 * 1024 + 1), maxBytes: 512 * 1024);
+      fail('거절해야 한다');
+    } on PetSvgException catch (e) {
+      expect(e.limitBytes, 512 * 1024);
+      expect(e.message, contains('512KB'));
+      expect(e.message, Ko.petErrTooLarge('512KB', canRaise: true));
+    }
+    // 절대 상한에서는 올리라는 안내를 붙이지 않는다.
+    final over = List<int>.filled(petSvgHardLimitBytes + 1, 32);
+    try {
+      await checkPetSvg(over);
+      fail('거절해야 한다');
+    } on PetSvgException catch (e) {
+      expect(e.message, Ko.petErrTooLarge('20MB'));
+    }
+    try {
+      await checkPetSvg(svgOfSize(5 * 1024 * 1024 + 1), maxBytes: 5 * 1024 * 1024);
+      fail('거절해야 한다');
+    } on PetSvgException catch (e) {
+      expect(e.message, contains('5MB'));
+    }
+  });
+
+  test('크기 표시: KB와 MB', () {
+    expect(Ko.petSvgSize(512 * 1024), '512KB');
+    expect(Ko.petSvgSize(2 * 1024 * 1024), '2MB');
+    expect(Ko.petSvgSize(20 * 1024 * 1024), '20MB');
+    expect(Ko.petImportHint('5MB'), contains('5MB'));
   });
 
   test('UTF-8이 아니면, svg 요소가 없으면, XML이 깨졌으면 거절', () async {

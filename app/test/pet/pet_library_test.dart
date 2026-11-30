@@ -10,6 +10,11 @@ import 'package:pitwall_app/pet/pet_svg.dart';
 
 const ok = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>';
 final sep = Platform.pathSeparator;
+const defaultLimit = defaultPetSvgKb * 1024;
+
+/// 정확히 [size] 바이트인 정상 SVG.
+List<int> sized(int size) =>
+    utf8.encode(ok.replaceFirst('<circle', '${' ' * (size - utf8.encode(ok).length)}<circle'));
 
 void main() {
   late Directory tmp;
@@ -46,8 +51,35 @@ void main() {
     expect(a == defaultPetId(), isFalse);
   });
 
+  test('가져오기는 넘겨받은 상한을 따른다 (같으면 통과, 1바이트 넘으면 거절)', () async {
+    const limit = 512 * 1024;
+    final exact = sized(limit);
+    expect((await lib.importNew(src('exact.svg', exact), maxBytes: limit)).slots, {PetSlot.base});
+    await expectLater(
+      lib.importNew(src('over.svg', [...exact, 32]), maxBytes: limit),
+      throwsA(isA<PetSvgException>().having((e) => e.problem, 'p', PetSvgProblem.tooLarge).having((e) => e.limitBytes, 'limit', limit)),
+    );
+    // 상한을 올리면 같은 파일을 받는다.
+    expect((await lib.importNew(src('over.svg', [...exact, 32]), maxBytes: 2 * 1024 * 1024)).slots, {PetSlot.base});
+    // 상태별 칸도 같은 규칙.
+    await expectLater(
+      lib.importSlot('id1', PetSlot.idle, src('over2.svg', [...exact, 32]), maxBytes: limit),
+      throwsA(isA<PetSvgException>().having((e) => e.problem, 'p', PetSvgProblem.tooLarge)),
+    );
+  });
+
+  test('불러오기는 절대 상한만 본다: 상한을 낮춰도 이미 가져온 큰 펫은 그대로', () async {
+    final big = sized(3 * 1024 * 1024);
+    final e = await lib.importNew(src('big.svg', big), maxBytes: 5 * 1024 * 1024);
+    // 사용자가 상한을 512KB로 낮춘 뒤에도 불러오기는 된다.
+    expect(await lib.load(e.id, PetSlot.base), isNotNull);
+    // 바깥에서 절대 상한보다 커진 파일은 null.
+    File('${root.path}$sep${e.id}${sep}base.svg').writeAsBytesSync(sized(petSvgHardLimitBytes + 1));
+    expect(await lib.load(e.id, PetSlot.base), isNull);
+  });
+
   test('크기 초과·깨진 SVG는 거절하고 아무 것도 만들지 않는다', () async {
-    final big = src('big.svg', utf8.encode(ok.replaceFirst('<circle', '${' ' * maxPetSvgBytes}<circle')));
+    final big = src('big.svg', sized(defaultLimit + 1));
     await expectLater(lib.importNew(big), throwsA(isA<PetSvgException>().having((e) => e.problem, 'p', PetSvgProblem.tooLarge)));
     await expectLater(
       lib.importNew(src('broken.svg', '<svg><g>')),

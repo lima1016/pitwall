@@ -1,5 +1,5 @@
 // 펫 관리 (DESIGN.md 8.1 "펫 (앱)" 관리). 상단 바의 펫 버튼 → "펫" 창.
-// 켜기/끄기, 위치, 크기, 말풍선, 펫 목록(고르기·이름 바꾸기·삭제), 상태별 그림, [SVG 가져오기…].
+// 켜기/끄기, 위치, 크기, 말풍선, 펫 목록(고르기·이름 바꾸기·삭제), 상태별 그림, 최대 파일 크기, [SVG 가져오기…].
 
 import 'package:material_ui/material_ui.dart';
 
@@ -204,6 +204,18 @@ class _PetDialogState extends State<PetDialog> {
               ],
               const SizedBox(height: S.s3),
               Row(
+                key: const ValueKey('pet-max-svg'),
+                children: [
+                  SizedBox(width: 88, child: FieldLabel(Ko.petMaxSvg)),
+                  _Segment<int>(
+                    value: s.maxSvgKb,
+                    options: [for (final kb in petSvgLimitChoicesKb) (kb, Ko.petSvgSize(kb * 1024), null)],
+                    onChanged: pet.setMaxSvgKb,
+                  ),
+                ],
+              ),
+              const SizedBox(height: S.s2),
+              Row(
                 children: [
                   PwButton(
                     key: const ValueKey('pet-import'),
@@ -212,7 +224,7 @@ class _PetDialogState extends State<PetDialog> {
                     onPressed: pet.canImport && !pet.busy ? pet.importNew : null,
                   ),
                   const SizedBox(width: S.s3),
-                  Expanded(child: Text(Ko.petImportHint, style: F.text(size: 11, color: p.muted, height: 1.4))),
+                  Expanded(child: Text(Ko.petImportHint(Ko.petSvgSize(s.maxSvgBytes)), style: F.text(size: 11, color: p.muted, height: 1.4))),
                 ],
               ),
               if (error != null) ...[
@@ -277,7 +289,7 @@ class _ToggleRow extends StatelessWidget {
 class _Segment<T> extends StatelessWidget {
   const _Segment({required this.value, required this.options, required this.onChanged});
   final T value;
-  final List<(T, String, IconData)> options;
+  final List<(T, String, IconData?)> options;
   final ValueChanged<T> onChanged;
 
   @override
@@ -306,8 +318,10 @@ class _Segment<T> extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(icon, size: 13, color: v == value ? p.accent : p.muted),
-                  const SizedBox(width: S.s1),
+                  if (icon != null) ...[
+                    Icon(icon, size: 13, color: v == value ? p.accent : p.muted),
+                    const SizedBox(width: S.s1),
+                  ],
                   Text(
                     label,
                     style: F.text(size: 12, weight: v == value ? 590 : 400, color: v == value ? p.fg : p.muted),
