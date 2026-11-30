@@ -1,0 +1,154 @@
+// 보드 데이터(프로젝트, 세션)와 이벤트 적용. 네트워크를 모르는 순수 상태라 테스트가 쉽다.
+
+import '../api/types.dart';
+
+/// 사이드바에서 고른 범위.
+sealed class BoardFilter {
+  const BoardFilter();
+  bool matches(Session s);
+}
+
+class AllFilter extends BoardFilter {
+  const AllFilter();
+  @override
+  bool matches(Session s) => true;
+  @override
+  bool operator ==(Object other) => other is AllFilter;
+  @override
+  int get hashCode => 1;
+}
+
+/// project_id가 null인 세션.
+class UnclassifiedFilter extends BoardFilter {
+  const UnclassifiedFilter();
+  @override
+  bool matches(Session s) => s.projectId == null;
+  @override
+  bool operator ==(Object other) => other is UnclassifiedFilter;
+  @override
+  int get hashCode => 2;
+}
+
+class ProjectFilter extends BoardFilter {
+  const ProjectFilter(this.projectId);
+  final String projectId;
+  @override
+  bool matches(Session s) => s.projectId == projectId;
+  @override
+  bool operator ==(Object other) => other is ProjectFilter && other.projectId == projectId;
+  @override
+  int get hashCode => projectId.hashCode;
+}
+
+/// 범위 하나의 세션 개수. `live`는 끝나지 않은 세션.
+class Counts {
+  const Counts({required this.live, required this.waiting, required this.finished});
+  final int live;
+  final int waiting;
+  final int finished;
+}
+
+class BoardState {
+  List<ProjectSummary> _projects = const [];
+  final Map<String, Session> _byId = {};
+  List<Session>? _sorted;
+
+  List<ProjectSummary> get projects => _projects;
+
+  /// 시작 시각 순(없으면 뒤), 같으면 id 순. 카드 자리가 갱신마다 흔들리지 않게 한다.
+  List<Session> get sessions => _sorted ??= _byId.values.toList()..sort(_compare);
+
+  static int _compare(Session a, Session b) {
+    final sa = a.startedAt, sb = b.startedAt;
+    if (sa != null && sb != null) {
+      final c = sa.compareTo(sb);
+      if (c != 0) return c;
+    } else if (sa != null) {
+      return -1;
+    } else if (sb != null) {
+      return 1;
+    }
+    return a.id.compareTo(b.id);
+  }
+
+  /// REST로 받은 목록으로 통째로 바꾼다 (연결·재연결 때).
+  void replace(List<ProjectSummary> projects, List<Session> sessions) {
+    _projects = List.unmodifiable(projects);
+    _byId.clear();
+    for (final s in sessions) {
+      _upsert(s);
+    }
+    _sorted = null;
+  }
+
+  void setProjects(List<ProjectSummary> projects) => _projects = List.unmodifiable(projects);
+
+  /// 이벤트 하나를 적용한다. 화면이 바뀌어야 하면 true.
+  bool apply(BoardEvent e) {
+    switch (e) {
+      case SessionUpserted(:final session):
+        _upsert(session);
+        _sorted = null;
+        return true;
+      case SessionRemoved(:final sessionId):
+        final removed = _byId.remove(sessionId) != null;
+        if (removed) _sorted = null;
+        return removed;
+      case IgnoredEvent():
+        return false;
+    }
+  }
+
+  void _upsert(Session s) {
+    // owned 세션은 첫 hook에서 id가 바뀐다. 같은 tag의 옛 항목은 새 항목이 대신한다 (DESIGN.md 4.5).
+    if (s.origin case OwnedOrigin(:final tag)) {
+      _byId.removeWhere((id, old) => id != s.id && old.origin is OwnedOrigin && old.key == tag);
+    }
+    _byId[s.id] = s;
+  }
+
+  Session? byKey(String? key) {
+    if (key == null) return null;
+    for (final s in _byId.values) {
+      if (s.key == key) return s;
+    }
+    return null;
+  }
+
+  /// 프로젝트 목록에 없는 project_id. 프로젝트 이벤트가 없어서 목록을 다시 받아야 한다.
+  Set<String> get unknownProjectIds {
+    final known = {for (final p in _projects) p.id};
+    return {
+      for (final s in _byId.values)
+        if (s.projectId != null && !known.contains(s.projectId)) s.projectId!,
+    };
+  }
+
+  bool get hasUnknownProject => unknownProjectIds.isNotEmpty;
+
+  bool get hasUnclassified => _byId.values.any((s) => s.projectId == null);
+
+  String? projectName(String? id) {
+    if (id == null) return null;
+    for (final p in _projects) {
+      if (p.id == id) return p.name;
+    }
+    return null;
+  }
+
+  List<Session> filtered(BoardFilter f) => sessions.where(f.matches).toList();
+
+  Counts counts(BoardFilter f) {
+    var live = 0, waiting = 0, finished = 0;
+    for (final s in _byId.values) {
+      if (!f.matches(s)) continue;
+      if (s.status.isFinished) {
+        finished++;
+      } else {
+        live++;
+        if (s.status.isWaiting) waiting++;
+      }
+    }
+    return Counts(live: live, waiting: waiting, finished: finished);
+  }
+}
