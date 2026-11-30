@@ -16,12 +16,16 @@ import '../api/client.dart';
 import '../api/pty.dart';
 import '../api/runtime.dart';
 import '../api/types.dart';
+import '../api/usage.dart';
 import '../i18n/ko.dart';
 import 'board_state.dart';
 
 enum ConnectionStatus { connecting, open, reconnecting, serverDown }
 
 enum DownReason { noRuntime, badRuntime, unreachable, unauthorized }
+
+/// 가운데 영역: 세션 보드(크게 보기 포함) 또는 사용량 대시보드 (DESIGN.md 8.1 "M5.4 대시보드").
+enum AppView { board, dashboard }
 
 typedef RuntimeLoader = RuntimeResult Function();
 
@@ -80,13 +84,33 @@ class BoardController extends ChangeNotifier {
   void setFilter(BoardFilter f) {
     _filter = f;
     _focusKey = null;
+    _view = AppView.board;
     _notify();
   }
 
   void openSession(Session s) {
     _focusKey = s.key;
     _lastFocused = s;
+    _view = AppView.board;
     _notify();
+  }
+
+  AppView _view = AppView.board;
+
+  /// 대시보드가 크게 보기보다 우선한다. 대시보드에 가도 크게 보던 세션(`focused`)은 남는다(돌아가기 칩).
+  AppView get view => _view;
+
+  void setView(AppView v) {
+    if (v == _view) return;
+    _view = v;
+    _notify();
+  }
+
+  /// `GET /api/projects/:id/usage`. 연결이 없으면 [StateError].
+  Future<ProjectUsage> fetchUsage(String projectId) {
+    final api = _api;
+    if (api == null) return Future.error(StateError('not connected'));
+    return api.usage(projectId);
   }
 
   void closeSession() {
