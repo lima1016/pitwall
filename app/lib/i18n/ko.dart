@@ -288,7 +288,7 @@ class KoStrings extends Strings {
   final addManualLabel = '폴더 경로';
 
   @override
-  final newTitle = '새 세션';
+  final newTitle = '새 세션 만들기';
   @override
   final newNoProjects = '먼저 왼쪽에서 프로젝트 폴더를 추가하세요.';
   @override

@@ -21,7 +21,7 @@ import 'ui/language_switcher.dart';
 import 'ui/project_panels.dart';
 import 'ui/server_launch.dart';
 import 'ui/sidebar.dart';
-import 'ui/title_bar.dart';
+import 'ui/top_bar.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -160,12 +160,18 @@ class PitwallApp extends StatelessWidget {
           );
         }
         // 상단 바가 창 맨 위 전체 폭을 맡고, 사이드바·가운데·펫은 그 아래다 (8.1 "M6.0 UI 개편").
-        body = Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            TitleBar(chrome: chrome),
-            Expanded(child: body),
-          ],
+        body = NewSessionShortcut(
+          controller: controller,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ListenableBuilder(
+                listenable: controller,
+                builder: (context, _) => AppTopBar(controller: controller, chrome: chrome),
+              ),
+              Expanded(child: body),
+            ],
+          ),
         );
         if (sup != null) body = ExitGuard(supervisor: sup, child: body);
         return MaterialApp(

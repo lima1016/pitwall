@@ -75,7 +75,7 @@ class MainArea extends StatelessWidget {
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (live) ...[const PetMenuButton(), ViewSwitcher(controller: controller), const SizedBox(width: S.s2)],
+              if (live) const PetMenuButton(),
               ThemeSwitcher(controller: theme),
               if (lang != null) ...[const SizedBox(width: S.s2), LanguageSwitcher(controller: lang)],
             ],

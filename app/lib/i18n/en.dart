@@ -297,7 +297,7 @@ class EnStrings extends Strings {
   final addManualLabel = 'Folder path';
 
   @override
-  final newTitle = 'New session';
+  final newTitle = 'Create session';
   @override
   final newNoProjects = 'Add a project folder first (left panel).';
   @override
