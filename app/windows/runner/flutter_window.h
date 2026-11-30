@@ -6,6 +6,7 @@
 
 #include <memory>
 
+#include "desktop_channel.h"
 #include "win32_window.h"
 
 // A window that does nothing but host a Flutter view.
@@ -28,6 +29,9 @@ class FlutterWindow : public Win32Window {
 
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
+
+  // 창 제목, 작업 표시줄 깜빡임, Windows 알림 (pitwall/desktop 채널).
+  std::unique_ptr<DesktopChannel> desktop_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_
