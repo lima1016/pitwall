@@ -67,7 +67,7 @@ class NotifyTracker {
 
 /// 지금 화면. 창이 앞에 있고 그 세션이 보이면 알리지 않는다.
 class ScreenView {
-  const ScreenView({required this.foreground, this.focusKey, this.filter = const AllFilter()});
+  const ScreenView({required this.foreground, this.focusKey, this.filter = const AllFilter(), this.dashboard = false});
 
   final bool foreground;
 
@@ -77,8 +77,12 @@ class ScreenView {
   /// 보드에서 거른 범위.
   final BoardFilter filter;
 
+  /// 대시보드를 보고 있다 (`BoardController.view`). 세션 카드도 크게 보기도 화면에 없다.
+  /// 대시보드에서도 [focusKey]는 돌아가기 칩을 위해 남아 있으므로 먼저 본다.
+  final bool dashboard;
+
   bool shows(Session s) {
-    if (!foreground) return false;
+    if (!foreground || dashboard) return false;
     final focus = focusKey;
     return focus != null ? focus == s.key : filter.matches(s);
   }

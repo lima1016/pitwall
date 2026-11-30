@@ -129,6 +129,11 @@ void main() {
       expect(v.shows(b), isFalse);
       expect(const ScreenView(foreground: true, focusKey: 'tag-1').shows(s('claude-1', tag: 'tag-1')), isTrue);
     });
+
+    test('대시보드: 세션 카드도 크게 보기도 안 보인다 (크게 보던 세션이 남아 있어도)', () {
+      expect(const ScreenView(foreground: true, dashboard: true).shows(a), isFalse);
+      expect(const ScreenView(foreground: true, dashboard: true, focusKey: 'a').shows(a), isFalse);
+    });
   });
 
   group('planNotifications', () {

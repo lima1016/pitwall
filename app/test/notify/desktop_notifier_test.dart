@@ -203,6 +203,32 @@ void main() {
     expect(c.writes, 0);
   });
 
+  test('대시보드를 보고 있으면 크게 보던 세션이라도 알린다', () async {
+    shell.foreground = true;
+    c.board.replace(projects, [s('mine1111')]);
+    c.openSession(c.board.byKey('mine1111')!);
+    c.setView(AppView.dashboard);
+    notifier.start();
+    await upsert(s('mine1111', status: Status.needsInput));
+    expect(shell.toasts.single.key, 'mine1111', reason: '대시보드에서는 세션이 화면에 없다');
+    expect(shell.flashes, 0);
+  });
+
+  test('대시보드에서 알림 클릭: 보드로 돌아가 그 세션 크게 보기. 돌아가기 칩과 같은 focusKey/view를 쓴다', () async {
+    c.board.replace(projects, [s('old11111'), s('claude-1', tag: 'tag-1', status: Status.needsInput)]);
+    c.openSession(c.board.byKey('old11111')!);
+    c.setView(AppView.dashboard);
+    expect(c.focused?.key, 'old11111', reason: '돌아가기 칩이 가리키는 세션');
+    notifier.start();
+    shell.onClick!('tag-1');
+    await settle();
+    expect(c.view, AppView.board);
+    expect(c.focused?.key, 'tag-1');
+    c.setView(AppView.dashboard);
+    expect(c.focused?.key, 'tag-1', reason: '칩은 따로 기억하지 않고 마지막으로 연 세션을 가리킨다');
+    expect(c.writes, 0);
+  });
+
   test('묶음 알림(key 없음)이나 없어진 세션 클릭: 창만 앞으로', () async {
     c.board.replace(projects, [s('a1')]);
     notifier.start();

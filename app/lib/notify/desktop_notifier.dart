@@ -42,10 +42,18 @@ class DesktopNotifier {
     final entered = _tracker.track(sessions);
     if (entered.isEmpty) return;
     // 화면 상태는 지금 값을 잡아 둔다 (창이 앞에 있는지는 비동기로 묻는다).
-    unawaited(_deliver(entered, controller.focused?.key, controller.filter));
+    final screen = (
+      focusKey: controller.focused?.key,
+      filter: controller.filter,
+      dashboard: controller.view == AppView.dashboard,
+    );
+    unawaited(_deliver(entered, screen));
   }
 
-  Future<void> _deliver(List<NotifyEntry> entered, String? focusKey, BoardFilter filter) async {
+  Future<void> _deliver(
+    List<NotifyEntry> entered,
+    ({String? focusKey, BoardFilter filter, bool dashboard}) screen,
+  ) async {
     NotifyPrefs prefs;
     try {
       prefs = _loadPrefs();
@@ -55,7 +63,16 @@ class DesktopNotifier {
     if (!entered.any((e) => prefs.allows(e.kind))) return;
     final foreground = await shell.isForeground();
     if (_disposed) return;
-    final plan = planNotifications(entered, prefs, ScreenView(foreground: foreground, focusKey: focusKey, filter: filter));
+    final plan = planNotifications(
+      entered,
+      prefs,
+      ScreenView(
+        foreground: foreground,
+        focusKey: screen.focusKey,
+        filter: screen.filter,
+        dashboard: screen.dashboard,
+      ),
+    );
     if (plan.flash) await shell.flash();
     final toast = plan.toast;
     if (toast != null) await shell.notify(toast);
@@ -65,6 +82,7 @@ class DesktopNotifier {
     if (_disposed) return;
     unawaited(shell.bringToFront());
     final s = controller.board.byKey(key);
+    // 사이드바·카드와 같은 `openSession`: 대시보드면 보드로 돌아가고, 대시보드의 돌아가기 칩도 이 세션을 가리킨다.
     if (s != null) controller.openSession(s);
   }
 
