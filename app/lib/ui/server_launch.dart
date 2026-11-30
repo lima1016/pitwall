@@ -7,7 +7,7 @@ import 'dart:ui' show AppExitResponse;
 
 import 'package:material_ui/material_ui.dart';
 
-import '../i18n/ko.dart';
+import '../i18n/strings.dart';
 import '../server/supervisor.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
@@ -23,25 +23,25 @@ class LaunchGate extends StatelessWidget {
     listenable: supervisor,
     builder: (context, _) => switch (supervisor.phase) {
       LaunchPhase.ready => child,
-      LaunchPhase.idle || LaunchPhase.checking => const _Progress(Ko.serverChecking),
-      LaunchPhase.starting => const _Progress(Ko.serverStarting),
+      LaunchPhase.idle || LaunchPhase.checking => _Progress(L.serverChecking),
+      LaunchPhase.starting => _Progress(L.serverStarting),
       LaunchPhase.notFound => EmptyState(
         icon: Icons.search_off,
-        title: Ko.exeNotFoundTitle,
-        lines: [Ko.exeNotFoundHint, '${Ko.exeSearched}: ${supervisor.searched.join(', ')}'],
-        action: PwButton(label: Ko.retry, icon: Icons.refresh, onPressed: onRetry),
+        title: L.exeNotFoundTitle,
+        lines: [L.exeNotFoundHint, '${L.exeSearched}: ${supervisor.searched.join(', ')}'],
+        action: PwButton(label: L.retry, icon: Icons.refresh, onPressed: onRetry),
       ),
       LaunchPhase.failed => EmptyState(
         icon: Icons.error_outline,
-        title: Ko.startFailedTitle,
+        title: L.startFailedTitle,
         lines: [
           switch (supervisor.failure) {
-            LaunchFailure.timeout => Ko.startFailedTimeout,
-            LaunchFailure.exited => Ko.startFailedExited,
-            LaunchFailure.spawn || null => Ko.startFailedSpawn,
+            LaunchFailure.timeout => L.startFailedTimeout,
+            LaunchFailure.exited => L.startFailedExited,
+            LaunchFailure.spawn || null => L.startFailedSpawn,
           },
         ],
-        action: PwButton(label: Ko.retry, icon: Icons.refresh, onPressed: onRetry),
+        action: PwButton(label: L.retry, icon: Icons.refresh, onPressed: onRetry),
       ),
     },
   );
@@ -134,23 +134,23 @@ class ExitDialog extends StatelessWidget {
         borderRadius: BorderRadius.circular(R.lg),
         side: BorderSide(color: p.line),
       ),
-      title: Text(Ko.exitTitle(count), style: F.text(size: 16, weight: 590, color: p.fg)),
+      title: Text(L.exitTitle(count), style: F.text(size: 16, weight: 590, color: p.fg)),
       content: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 440),
-        child: Text(Ko.exitBody, style: F.text(size: 13, color: p.fg2, height: 1.5)),
+        child: Text(L.exitBody, style: F.text(size: 13, color: p.fg2, height: 1.5)),
       ),
       actions: [
         TextButton(
           key: cancelKey,
           onPressed: () => pick(ExitChoice.cancel),
           style: TextButton.styleFrom(foregroundColor: p.fg2, shape: shape),
-          child: Text(Ko.exitCancel, style: F.text(size: 13, color: p.fg2)),
+          child: Text(L.exitCancel, style: F.text(size: 13, color: p.fg2)),
         ),
         TextButton(
           key: stopAllKey,
           onPressed: () => pick(ExitChoice.stopAll),
           style: TextButton.styleFrom(foregroundColor: p.bad, shape: shape),
-          child: Text(Ko.exitStopAll, style: F.text(size: 13, weight: 510, color: p.bad)),
+          child: Text(L.exitStopAll, style: F.text(size: 13, weight: 510, color: p.bad)),
         ),
         // 기본 동작: 처음 포커스를 받아 Enter로 눌린다. 실수로 눌러도 세션이 살아남는다.
         FilledButton(
@@ -158,7 +158,7 @@ class ExitDialog extends StatelessWidget {
           autofocus: true,
           onPressed: () => pick(ExitChoice.keepServer),
           style: FilledButton.styleFrom(backgroundColor: p.brand, foregroundColor: p.onBrand, shape: shape),
-          child: Text(Ko.exitKeep, style: F.text(size: 13, weight: 510, color: p.onBrand)),
+          child: Text(L.exitKeep, style: F.text(size: 13, weight: 510, color: p.onBrand)),
         ),
       ],
     );

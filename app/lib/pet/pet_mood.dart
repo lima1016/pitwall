@@ -2,7 +2,7 @@
 // 말풍선에는 세션 이름과 개수만 싣는다. 프롬프트·도구 입력·권한 요약·Claude 메시지는 넣지 않는다.
 
 import '../api/types.dart';
-import '../i18n/ko.dart';
+import '../i18n/strings.dart';
 
 enum PetMood { idle, working, waiting, done }
 
@@ -68,6 +68,6 @@ PetBubble? petBubble(Iterable<Session> sessions) {
   }
   if (first == null) return null;
   final n = perm + input;
-  final title = input == 0 ? Ko.petBubblePermission(n) : (perm == 0 ? Ko.petBubbleInput(n) : Ko.petBubbleMixed(n));
+  final title = input == 0 ? L.petBubblePermission(n) : (perm == 0 ? L.petBubbleInput(n) : L.petBubbleMixed(n));
   return PetBubble(title: title, subtitle: first.name, first: first);
 }

@@ -6,7 +6,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
-import '../i18n/ko.dart';
+import '../i18n/strings.dart';
 import 'pet_svg.dart';
 
 enum PetPosition {
@@ -69,7 +69,7 @@ int clampPetSize(num v) {
 /// 이름 정리: 앞뒤 공백 제거, 줄바꿈 없음, 40자. 비면 기본 이름.
 String cleanPetName(String? name) {
   final t = (name ?? '').replaceAll(RegExp(r'[\r\n\t]+'), ' ').trim();
-  if (t.isEmpty) return Ko.petTitle;
+  if (t.isEmpty) return L.petTitle;
   return t.length > maxPetNameLength ? t.substring(0, maxPetNameLength) : t;
 }
 

@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/launch_types.dart';
 import '../api/types.dart';
-import '../i18n/ko.dart';
+import '../i18n/strings.dart';
 import '../state/board_controller.dart';
 import '../state/launch_form.dart';
 import '../theme/tokens.dart';
@@ -164,7 +164,7 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
     } on Object catch (e) {
       if (mounted) {
         setState(() {
-          _error = Ko.newFailed(widget.controller.errorText(e));
+          _error = L.newFailed(widget.controller.errorText(e));
           _submitting = false;
         });
       }
@@ -178,28 +178,28 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
     const gap = SizedBox(height: S.s3);
 
     final body = project == null
-        ? Text(Ko.newNoProjects, style: F.text(size: 13, color: p.muted))
+        ? Text(L.newNoProjects, style: F.text(size: 13, color: p.muted))
         : Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const FieldLabel(Ko.newProject),
+              FieldLabel(L.newProject),
               _ProjectPicker(projects: _projects, selected: project, onSelect: _chooseProject),
               gap,
-              const FieldLabel(Ko.newLocation),
+              FieldLabel(L.newLocation),
               _LocationSegments(value: _location, onChanged: _chooseLocation),
               gap,
               ..._locationFields(context),
-              const FieldLabel(Ko.newPrompt),
+              FieldLabel(L.newPrompt),
               PwTextField(
                 key: const ValueKey('new-prompt'),
                 controller: _prompt,
-                hint: Ko.newPromptPlaceholder,
+                hint: L.newPromptPlaceholder,
                 minLines: 3,
                 maxLines: 6,
                 onChanged: (_) => _changed(),
               ),
               gap,
-              const FieldLabel(Ko.newPreview),
+              FieldLabel(L.newPreview),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: S.s3 - 4, vertical: S.s2 + 2),
                 decoration: BoxDecoration(
@@ -217,14 +217,14 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
           );
 
     return PwDialog(
-      title: Ko.newTitle,
+      title: L.newTitle,
       width: 560,
       onClose: () => Navigator.of(context).pop(),
-      closeTooltip: Ko.newCancel,
+      closeTooltip: L.newCancel,
       actions: [
-        PwButton(label: Ko.newCancel, kind: ButtonKind.secondary, onPressed: () => Navigator.of(context).pop()),
+        PwButton(label: L.newCancel, kind: ButtonKind.secondary, onPressed: () => Navigator.of(context).pop()),
         PwButton(
-          label: _submitting ? Ko.newSubmitting : Ko.newSubmit,
+          label: _submitting ? L.newSubmitting : L.newSubmit,
           icon: Icons.play_arrow_rounded,
           onPressed: project == null || _submitting ? null : _submit,
         ),
@@ -239,13 +239,13 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
     switch (_location) {
       case LaunchLocation.newWorktree:
         return [
-          const FieldLabel(Ko.newBranch),
+          FieldLabel(L.newBranch),
           PwTextField(
             key: const ValueKey('new-branch'),
             controller: _branch,
             mono: true,
             autofocus: true,
-            hint: Ko.newBranchPlaceholder,
+            hint: L.newBranchPlaceholder,
             onChanged: (_) => _changed(),
             onSubmitted: (_) => _submit(),
           ),
@@ -268,7 +268,7 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
                   child: Icon(Icons.warning_amber_rounded, size: 15, color: p.hot),
                 ),
                 const SizedBox(width: S.s2),
-                Expanded(child: Text(Ko.newMainWarning, style: F.text(size: 12, color: p.hot, height: 1.45))),
+                Expanded(child: Text(L.newMainWarning, style: F.text(size: 12, color: p.hot, height: 1.45))),
               ],
             ),
           ),
@@ -281,15 +281,15 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
             key: const ValueKey('new-worktree'),
             controller: _worktreeText,
             mono: true,
-            hint: Ko.newWorktreePlaceholder,
+            hint: L.newWorktreePlaceholder,
             onChanged: (_) => _changed(),
             onSubmitted: (_) => _submit(),
           ),
           const SizedBox(height: S.s1 + 2),
-          Text(Ko.newWorktreeHint, style: F.text(size: 11, color: p.muted)),
+          Text(L.newWorktreeHint, style: F.text(size: 11, color: p.muted)),
         ];
         return [
-          const FieldLabel(Ko.newWorktree),
+          FieldLabel(L.newWorktree),
           ...switch (trees) {
             null || _TreesLoading() => [
               Padding(
@@ -298,7 +298,7 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
                   children: [
                     SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.5, color: p.muted)),
                     const SizedBox(width: S.s2),
-                    Text(Ko.newWorktreesLoading, style: F.text(size: 12, color: p.muted)),
+                    Text(L.newWorktreesLoading, style: F.text(size: 12, color: p.muted)),
                   ],
                 ),
               ),
@@ -314,12 +314,12 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
               ),
             ],
             _TreesOk() => [
-              Text(Ko.newNoWorktrees, style: F.text(size: 12, color: p.muted, height: 1.45)),
+              Text(L.newNoWorktrees, style: F.text(size: 12, color: p.muted, height: 1.45)),
               const SizedBox(height: S.s2),
               ...manual,
             ],
             _TreesFailed(:final message) => [
-              InlineError(Ko.newWorktreesFailed(message)),
+              InlineError(L.newWorktreesFailed(message)),
               const SizedBox(height: S.s2),
               ...manual,
             ],
@@ -394,7 +394,7 @@ class _LocationSegments extends StatelessWidget {
         child: PwPressable(
           onPressed: () => onChanged(loc),
           selected: selected,
-          semanticLabel: '${Ko.newLocation}: $label',
+          semanticLabel: '${L.newLocation}: $label',
           color: selected ? p.surface : const Color(0x00000000),
           borderColor: selected ? p.line : null,
           hoverColor: selected ? const Color(0x00000000) : p.fillHover,
@@ -427,9 +427,9 @@ class _LocationSegments extends StatelessWidget {
       ),
       child: Row(
         children: [
-          option(LaunchLocation.newWorktree, Ko.newLocNew, Icons.call_split),
-          option(LaunchLocation.existingWorktree, Ko.newLocExisting, Icons.account_tree_outlined),
-          option(LaunchLocation.mainFolder, Ko.newLocMain, Icons.folder_outlined),
+          option(LaunchLocation.newWorktree, L.newLocNew, Icons.call_split),
+          option(LaunchLocation.existingWorktree, L.newLocExisting, Icons.account_tree_outlined),
+          option(LaunchLocation.mainFolder, L.newLocMain, Icons.folder_outlined),
         ],
       ),
     );
@@ -484,7 +484,7 @@ class _WorktreeList extends StatelessWidget {
                     ),
                     const SizedBox(width: S.s2),
                     Text(
-                      w.branch ?? Ko.newDetached,
+                      w.branch ?? L.newDetached,
                       style: F.code(size: 11, color: w.branch == null ? p.hot : p.muted),
                     ),
                   ],

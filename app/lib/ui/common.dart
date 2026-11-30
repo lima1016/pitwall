@@ -3,7 +3,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../api/types.dart';
-import '../i18n/ko.dart';
+import '../i18n/strings.dart';
 import '../theme/tokens.dart';
 
 /// 웹 `StatusBadge`: 투명 배경 + 글자색 35% 테두리, 점 + 라벨. 색만으로 구분하지 않는다.
@@ -25,7 +25,7 @@ class StatusBadge extends StatelessWidget {
         children: [
           Container(width: 6, height: 6, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
           const SizedBox(width: S.s1 + 2),
-          Text(Ko.status(status), style: F.text(size: 12, weight: status.isWaiting ? 590 : 510, color: color)),
+          Text(L.status(status), style: F.text(size: 12, weight: status.isWaiting ? 590 : 510, color: color)),
         ],
       ),
     );
@@ -259,7 +259,7 @@ class ErrorBanner extends StatelessWidget {
           Icon(Icons.error_outline, size: 16, color: p.bad),
           const SizedBox(width: S.s2),
           Expanded(child: Text(message, style: F.text(size: 13, color: p.bad))),
-          PwIconButton(icon: Icons.close, tooltip: Ko.errorClose, onPressed: onClose),
+          PwIconButton(icon: Icons.close, tooltip: L.errorClose, onPressed: onClose),
         ],
       ),
     );

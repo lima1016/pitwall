@@ -3,7 +3,7 @@
 import 'dart:convert';
 
 import '../api/launch_types.dart';
-import '../i18n/ko.dart';
+import '../i18n/strings.dart';
 
 class LaunchForm {
   const LaunchForm({
@@ -45,10 +45,10 @@ String worktreeDir(String projectPath, String branch) {
 String? validateLaunch(LaunchForm f) {
   if (f.location == LaunchLocation.newWorktree) {
     final branch = f.branch.trim();
-    if (branch.isEmpty) return Ko.newBranchRequired;
-    if (RegExp(r'\s').hasMatch(branch)) return Ko.newBranchSpaces;
+    if (branch.isEmpty) return L.newBranchRequired;
+    if (RegExp(r'\s').hasMatch(branch)) return L.newBranchSpaces;
   }
-  if (f.location == LaunchLocation.existingWorktree && f.worktree.trim().isEmpty) return Ko.newWorktreeRequired;
+  if (f.location == LaunchLocation.existingWorktree && f.worktree.trim().isEmpty) return L.newWorktreeRequired;
   return null;
 }
 

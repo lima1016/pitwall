@@ -128,12 +128,12 @@ void main() {
     expect(find.byType(ProjectPanelSheet), findsOneWidget);
     expect(find.text('app'), findsOneWidget);
     expect(find.text(r'C:\git\app'), findsOneWidget);
-    expect(find.text(Ko.panelMemory), findsOneWidget);
-    expect(find.text(Ko.panelGit), findsOneWidget);
+    expect(find.text(ko.panelMemory), findsOneWidget);
+    expect(find.text(ko.panelGit), findsOneWidget);
     expect(find.text('CLAUDE.md'), findsWidgets);
     expect(find.text('.claude/notes.md'), findsOneWidget);
     expect(find.text('.claude/logo.png'), findsOneWidget);
-    expect(find.text(Ko.memorySkipBinary), findsOneWidget);
+    expect(find.text(ko.memorySkipBinary), findsOneWidget);
     expect(tester.widget<TextField>(editor).controller!.text, '# rules');
     // 시트는 창 오른쪽에 붙는다.
     final rect = tester.getRect(find.byType(ProjectPanelSheet));
@@ -146,24 +146,24 @@ void main() {
   testWidgets('[저장]은 고치기 전에는 아무것도 보내지 않고, 고친 뒤 한 번 base_hash와 함께 보낸다', (tester) async {
     final h = await pumpHost(tester);
     await open(tester);
-    await tester.tap(find.text(Ko.memorySave));
+    await tester.tap(find.text(ko.memorySave));
     await tester.pump();
     expect(h.source.saves, isEmpty);
 
     await tester.enterText(editor, '# rules\n- 한글');
     await tester.pump();
-    expect(find.text(Ko.memoryUnsaved), findsOneWidget);
-    await tester.tap(find.text(Ko.memorySave));
+    expect(find.text(ko.memoryUnsaved), findsOneWidget);
+    await tester.tap(find.text(ko.memorySave));
     await tester.pumpAndSettle();
     expect(h.source.saves.single.baseHash, 'h1');
     expect(h.source.saves.single.content, '# rules\n- 한글');
-    expect(find.text(Ko.memoryUnsaved), findsNothing);
+    expect(find.text(ko.memoryUnsaved), findsNothing);
 
     // 내 저장이 만든 memory.changed: 표시 없음.
     h.revisions.bump('p1');
     await tester.pumpAndSettle();
     expect(h.source.memoryLoads, 2);
-    expect(find.text(Ko.memoryChanged), findsNothing);
+    expect(find.text(ko.memoryChanged), findsNothing);
   });
 
   testWidgets('Ctrl+S로도 저장한다', (tester) async {
@@ -186,11 +186,11 @@ void main() {
         .withFile(const MemoryFile(path: '.claude/notes.md', content: 'notes 2', hash: 'h2b'));
     h.revisions.bump('p1');
     await tester.pumpAndSettle();
-    expect(find.text(Ko.memoryChanged), findsNWidgets(2));
+    expect(find.text(ko.memoryChanged), findsNWidgets(2));
     expect(tester.widget<TextField>(editor).controller!.text, '# new');
     await tester.tap(find.text('.claude/notes.md'));
     await tester.pumpAndSettle();
-    expect(find.text(Ko.memoryChanged), findsOneWidget);
+    expect(find.text(ko.memoryChanged), findsOneWidget);
     expect(tester.widget<TextField>(editor).controller!.text, 'notes 2');
   });
 
@@ -211,7 +211,7 @@ void main() {
     h.revisions.bump('p1');
     await tester.pumpAndSettle();
     expect(tester.widget<TextField>(editor).controller!.text, 'mine');
-    expect(find.text(Ko.memoryChanged), findsOneWidget);
+    expect(find.text(ko.memoryChanged), findsOneWidget);
   });
 
   testWidgets('409: 안내와 최신 내용, 두 선택지. [그래도 내 내용으로 저장]은 최신 해시로 다시 저장', (tester) async {
@@ -221,18 +221,18 @@ void main() {
     await tester.pump();
     h.source.conflictNext = true;
     h.source.disk = h.source.disk.withFile(const MemoryFile(path: 'CLAUDE.md', content: 'theirs', hash: 'h9'));
-    await tester.tap(find.text(Ko.memorySave));
+    await tester.tap(find.text(ko.memorySave));
     await tester.pumpAndSettle();
-    expect(find.text(Ko.memoryConflict), findsOneWidget);
-    expect(find.text(Ko.memoryLatest), findsOneWidget);
+    expect(find.text(ko.memoryConflict), findsOneWidget);
+    expect(find.text(ko.memoryLatest), findsOneWidget);
     expect(find.text('theirs'), findsOneWidget);
-    expect(find.text(Ko.memoryLoadLatest), findsOneWidget);
+    expect(find.text(ko.memoryLoadLatest), findsOneWidget);
     expect(h.source.saves.length, 1);
 
-    await tester.tap(find.text(Ko.memoryOverwrite));
+    await tester.tap(find.text(ko.memoryOverwrite));
     await tester.pumpAndSettle();
     expect(h.source.saves.map((s) => s.baseHash), ['h1', 'h9']);
-    expect(find.text(Ko.memoryConflict), findsNothing);
+    expect(find.text(ko.memoryConflict), findsNothing);
   });
 
   testWidgets('409: [최신 내용 불러오기]는 아무것도 쓰지 않고 최신 내용으로 바꾼다', (tester) async {
@@ -242,9 +242,9 @@ void main() {
     await tester.pump();
     h.source.conflictNext = true;
     h.source.disk = h.source.disk.withFile(const MemoryFile(path: 'CLAUDE.md', content: 'theirs', hash: 'h9'));
-    await tester.tap(find.text(Ko.memorySave));
+    await tester.tap(find.text(ko.memorySave));
     await tester.pumpAndSettle();
-    await tester.tap(find.text(Ko.memoryLoadLatest));
+    await tester.tap(find.text(ko.memoryLoadLatest));
     await tester.pumpAndSettle();
     expect(h.source.saves.length, 1);
     expect(tester.widget<TextField>(editor).controller!.text, 'theirs');
@@ -257,14 +257,14 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('.claude/notes.md'));
     await tester.pumpAndSettle();
-    expect(find.text(Ko.memoryDiscardConfirm('CLAUDE.md')), findsOneWidget);
-    await tester.tap(find.text(Ko.permCancel));
+    expect(find.text(ko.memoryDiscardConfirm('CLAUDE.md')), findsOneWidget);
+    await tester.tap(find.text(ko.permCancel));
     await tester.pumpAndSettle();
     expect(tester.widget<TextField>(editor).controller!.text, 'mine');
 
     await tester.tap(find.text('.claude/notes.md'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text(Ko.memoryDiscard));
+    await tester.tap(find.text(ko.memoryDiscard));
     await tester.pumpAndSettle();
     expect(tester.widget<TextField>(editor).controller!.text, 'notes');
   });
@@ -272,23 +272,23 @@ void main() {
   testWidgets('[닫기]: 수정이 없으면 바로 닫고, 있으면 확인한다', (tester) async {
     await pumpHost(tester);
     await open(tester);
-    await tester.tap(find.byTooltip(Ko.panelClose));
+    await tester.tap(find.byTooltip(ko.panelClose));
     await tester.pumpAndSettle();
     expect(find.byType(ProjectPanelSheet), findsNothing);
 
     await open(tester);
     await tester.enterText(editor, 'mine');
     await tester.pump();
-    await tester.tap(find.byTooltip(Ko.panelClose));
+    await tester.tap(find.byTooltip(ko.panelClose));
     await tester.pumpAndSettle();
-    expect(find.text(Ko.memoryCloseConfirm), findsOneWidget);
-    await tester.tap(find.text(Ko.permCancel));
+    expect(find.text(ko.memoryCloseConfirm), findsOneWidget);
+    await tester.tap(find.text(ko.permCancel));
     await tester.pumpAndSettle();
     expect(find.byType(ProjectPanelSheet), findsOneWidget);
 
-    await tester.tap(find.byTooltip(Ko.panelClose));
+    await tester.tap(find.byTooltip(ko.panelClose));
     await tester.pumpAndSettle();
-    await tester.tap(find.text(Ko.memoryDiscard));
+    await tester.tap(find.text(ko.memoryDiscard));
     await tester.pumpAndSettle();
     expect(find.byType(ProjectPanelSheet), findsNothing);
   });
@@ -317,23 +317,23 @@ void main() {
   testWidgets('Git 탭: 브랜치, 변경 파일 수, worktree, 최근 커밋, [새로고침]', (tester) async {
     final h = await pumpHost(tester);
     await open(tester);
-    await tester.tap(find.text(Ko.panelGit));
+    await tester.tap(find.text(ko.panelGit));
     await tester.pumpAndSettle();
     expect(h.source.gitLoads, 1);
     expect(find.text('main'), findsWidgets);
     expect(find.text('3'), findsOneWidget);
     expect(find.text(r'C:\git\app-feature'), findsOneWidget);
-    expect(find.text(Ko.gitDetached), findsOneWidget);
+    expect(find.text(ko.gitDetached), findsOneWidget);
     expect(find.text('abcdef1'), findsOneWidget);
     expect(find.text('feat: first'), findsOneWidget);
     expect(find.text('kim · 2026-11-14 09:00'), findsOneWidget);
 
-    await tester.tap(find.text(Ko.gitRefresh));
+    await tester.tap(find.text(ko.gitRefresh));
     await tester.pumpAndSettle();
     expect(h.source.gitLoads, 2);
 
     // 메모리 탭으로 돌아가도 편집 내용이 남는다.
-    await tester.tap(find.text(Ko.panelMemory));
+    await tester.tap(find.text(ko.panelMemory));
     await tester.pumpAndSettle();
     expect(editor, findsOneWidget);
   });
@@ -342,22 +342,22 @@ void main() {
     final h = await pumpHost(tester);
     h.source.gitSummary = const GitSummary(branch: null, changedFiles: 0, worktrees: [], recentCommits: []);
     await open(tester);
-    await tester.tap(find.text(Ko.panelGit));
+    await tester.tap(find.text(ko.panelGit));
     await tester.pumpAndSettle();
-    expect(find.text(Ko.gitDetached), findsOneWidget);
-    expect(find.text(Ko.gitNoCommits), findsOneWidget);
+    expect(find.text(ko.gitDetached), findsOneWidget);
+    expect(find.text(ko.gitNoCommits), findsOneWidget);
 
     h.source.gitError = const ApiException(422, 'fatal: not a git repository');
-    await tester.tap(find.text(Ko.gitRefresh));
+    await tester.tap(find.text(ko.gitRefresh));
     await tester.pumpAndSettle();
-    expect(find.text(Ko.gitFailed('fatal: not a git repository')), findsOneWidget);
+    expect(find.text(ko.gitFailed('fatal: not a git repository')), findsOneWidget);
   });
 
   testWidgets('메모리 파일이 없으면 빈 상태', (tester) async {
     final h = await pumpHost(tester);
     h.source.disk = MemoryListing.empty;
     await open(tester);
-    expect(find.text(Ko.memoryEmptyTitle), findsOneWidget);
+    expect(find.text(ko.memoryEmptyTitle), findsOneWidget);
     expect(editor, findsNothing);
   });
 
@@ -369,10 +369,10 @@ void main() {
         await tester.enterText(editor, 'mine');
         await tester.pump();
         h.source.conflictNext = true;
-        await tester.tap(find.text(Ko.memorySave));
+        await tester.tap(find.text(ko.memorySave));
         await tester.pumpAndSettle();
-        expect(find.text(Ko.memoryOverwrite), findsOneWidget);
-        await tester.tap(find.text(Ko.panelGit));
+        expect(find.text(ko.memoryOverwrite), findsOneWidget);
+        await tester.tap(find.text(ko.panelGit));
         await tester.pumpAndSettle();
         expect(find.text('feat: first'), findsOneWidget);
         expect(tester.takeException(), isNull);
@@ -399,7 +399,7 @@ void main() {
     );
     await open(tester);
     expect(find.byType(ProjectPanelSheet), findsOneWidget);
-    expect(find.text(Ko.memoryLoadFailed(Ko.notConnected)), findsOneWidget);
+    expect(find.text(ko.memoryLoadFailed(ko.notConnected)), findsOneWidget);
   });
 
   testWidgets('사이드바의 프로젝트를 눌러도(필터) 패널은 열리지 않는다', (tester) async {

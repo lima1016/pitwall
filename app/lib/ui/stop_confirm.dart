@@ -4,7 +4,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../api/types.dart';
-import '../i18n/ko.dart';
+import '../i18n/strings.dart';
 import '../state/board_controller.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
@@ -20,14 +20,14 @@ Future<void> confirmStopSession(BuildContext context, BoardController controller
         borderRadius: BorderRadius.circular(R.lg),
         side: BorderSide(color: p.line),
       ),
-      title: Text(Ko.sessionStop, style: F.text(size: 15, weight: 590, color: p.fg)),
+      title: Text(L.sessionStop, style: F.text(size: 15, weight: 590, color: p.fg)),
       content: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 420),
-        child: Text(Ko.stopConfirm(session.name), style: F.text(size: 13, color: p.fg2, height: 1.5)),
+        child: Text(L.stopConfirm(session.name), style: F.text(size: 13, color: p.fg2, height: 1.5)),
       ),
       actions: [
-        PwButton(label: Ko.permCancel, kind: ButtonKind.secondary, onPressed: () => Navigator.of(ctx).pop(false)),
-        PwButton(label: Ko.stopConfirmButton, kind: ButtonKind.danger, onPressed: () => Navigator.of(ctx).pop(true)),
+        PwButton(label: L.permCancel, kind: ButtonKind.secondary, onPressed: () => Navigator.of(ctx).pop(false)),
+        PwButton(label: L.stopConfirmButton, kind: ButtonKind.danger, onPressed: () => Navigator.of(ctx).pop(true)),
       ],
     ),
   );

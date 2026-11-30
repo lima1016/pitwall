@@ -1,0 +1,390 @@
+// 화면 문구 사전의 공통 모양 (DESIGN.md 8.1 "언어"). 한국어(ko.dart)와 영어(en.dart)가 이 클래스를 구현한다.
+// 키를 하나 더하면 두 사전 모두 구현해야 컴파일된다 (빠진 키는 컴파일 오류).
+// 화면은 `L.키`로 지금 언어의 사전을 읽는다. 언어를 바꾸는 것은 `setLanguage` 하나뿐이다.
+
+import '../api/types.dart';
+import 'en.dart';
+import 'ko.dart';
+
+/// 화면 언어. `app_settings.json`의 `language` 값("system"/"ko"/"en")과는 다르다: 이것은 해석된 결과다.
+enum AppLanguage {
+  ko,
+  en;
+
+  Strings get strings => switch (this) {
+    AppLanguage.ko => const KoStrings(),
+    AppLanguage.en => const EnStrings(),
+  };
+}
+
+AppLanguage _language = AppLanguage.ko;
+Strings _current = const KoStrings();
+
+/// 지금 언어. 앱은 시작할 때 설정으로 정한다(`main`). 테스트 기본값은 한국어다.
+AppLanguage get currentLanguage => _language;
+
+/// 지금 언어의 사전. 화면 문구는 모두 이것을 거친다.
+// ignore: non_constant_identifier_names
+Strings get L => _current;
+
+/// 지금 언어를 바꾼다. 다시 그리기는 부르는 쪽(LanguageScope)이 한다.
+void setLanguage(AppLanguage lang) {
+  _language = lang;
+  _current = lang.strings;
+}
+
+abstract class Strings {
+  const Strings();
+
+  final appName = 'pitwall';
+  String get tagline;
+
+  String get connConnecting;
+  String get connOpen;
+  String get connReconnecting;
+  String get connDown;
+
+  String get serverDownTitle;
+  String get serverDownHint;
+  String get retry;
+  String get reasonNoRuntime;
+  String get reasonBadRuntime;
+  String get reasonUnreachable;
+  String get reasonUnauthorized;
+
+  String get projectsTitle;
+  String get projectsAll;
+  String get projectsUnclassified;
+
+  String get boardTitle;
+  String get boardEmptyTitle;
+  String get boardEmpty;
+  String get boardEmptyFilteredTitle;
+  String get boardEmptyFiltered;
+
+  String get cardStale;
+  String get cardLastPrompt;
+  String get cardActivity;
+  String get cardPermission;
+  String get cardNoBranch;
+  String get originOwned;
+  String get originObserved;
+
+  String get detailBack;
+  String get detailWorkspace;
+  String get detailBranch;
+  String get detailProject;
+  String get detailOrigin;
+  String get detailStatus;
+
+  // 크게 보기
+  String get focusObserved;
+  String get focusDisconnected;
+  String get focusFinished;
+  String get answerInIde;
+  String get answerInTerminal;
+  String get terminalKeysHint;
+
+  // 크게 보기 이동과 제자리 분할
+  String get focusTabs;
+  String get focusTabHint;
+  String get splitRight;
+  String get splitDown;
+  String get splitMax;
+  String get paneClose;
+  String get panePickTitle;
+  String get panePickHint;
+  String get panePickEmpty;
+  String get paneAlreadyOpen;
+  String get paneStartTitle;
+  String get paneQuickStart;
+  String get paneQuickStartTip;
+  String get paneNewWorktree;
+  String get paneNewWorktreeTip;
+
+  // 권한 응답
+  String get permAllow;
+  String get permDeny;
+  String get permDenyReason;
+  String get permDenyPlaceholder;
+  String get permDenySubmit;
+  String get permCancel;
+  String get permSending;
+  String get permGone;
+  String permFailed(String m);
+
+  // 세션 중지·지우기
+  String get sessionStop;
+  String get sessionStopping;
+  String stopConfirm(String name);
+  String get stopConfirmButton;
+  String stopFailed(String m);
+  String get sessionDismiss;
+  String dismissFailed(String m);
+  String get notConnected;
+  String get errorClose;
+
+  // 테마
+  String get themeLabel;
+  String get themeLight;
+  String get themeDark;
+  String get themeSystem;
+
+  // 언어 (DESIGN.md 8.1 "언어"). 언어 이름은 어느 사전에서나 그 언어 자신의 말로 쓴다(못 읽는 언어로 바뀌어도 되돌릴 수 있게).
+  // 한글은 ko.dart에만 두므로 영어 사전은 `languageKo`를 한국어 사전에서 빌린다.
+  String get languageLabel;
+  String get languageSystem;
+  String get languageKo;
+  final languageEn = 'English';
+
+  String waitingCount(int n);
+
+  // 서버 자동 실행·종료
+  String get serverChecking;
+  String get serverStarting;
+  String get exeNotFoundTitle;
+  String get exeNotFoundHint;
+  String get exeSearched;
+  String get startFailedTitle;
+  String get startFailedTimeout;
+  String get startFailedExited;
+  String get startFailedSpawn;
+  String exitTitle(int n);
+  String get exitBody;
+  String get exitKeep;
+  String get exitStopAll;
+  String get exitCancel;
+
+  // Windows 알림
+  String get notifyPermission;
+  String get notifyInput;
+  String get notifyDone;
+  String notifyMany(int n);
+  String notifyMore(int n);
+
+  // 사이드바·프로젝트 추가·새 세션
+  String get projectsDone;
+  String get projectsAdd;
+  String get projectsAddPlaceholder;
+  String get projectsAddSubmit;
+  String get projectsRemove;
+  String projectsRemoveConfirm(String name);
+  String projectsRemoveFailed(String m);
+  String projectsQuickStart(String name);
+  String projectsMore(String name);
+  String get projectsNewSessionMenu;
+  String get projectsOpenPanelMenu;
+  String quickStartFailed(String name, String m);
+
+  String get addTitle;
+  String get addClose;
+  String get addSearch;
+  String get addSearchPlaceholder;
+  String get addSearching;
+  String get addEmptyTitle;
+  String get addEmpty;
+  String get addNoMatchTitle;
+  String get addNoMatch;
+  String addDiscoverFailed(String m);
+  String addFailed(String m);
+  String get addManual;
+  String get addManualLabel;
+
+  String get newTitle;
+  String get newNoProjects;
+  String get newProject;
+  String get newLocation;
+  String get newLocNew;
+  String get newLocExisting;
+  String get newLocMain;
+  String get newBranch;
+  String get newBranchPlaceholder;
+  String get newBranchRequired;
+  String get newBranchSpaces;
+  String get newWorktree;
+  String get newWorktreePlaceholder;
+  String get newWorktreeHint;
+  String get newWorktreeRequired;
+  String get newWorktreesLoading;
+  String get newNoWorktrees;
+  String newWorktreesFailed(String m);
+  String get newDetached;
+  String get newMainWarning;
+  String get newPrompt;
+  String get newPromptPlaceholder;
+  String get newPreview;
+  String get newSubmit;
+  String get newSubmitting;
+  String get newCancel;
+  String newFailed(String m);
+
+  // 보드/대시보드 전환과 대시보드
+  String get viewLabel;
+  String get viewBoard;
+  String get viewDashboard;
+  String resume(String name);
+  String get countWaiting;
+  String get countWorking;
+  String get countDone;
+  String get dashTitle;
+  String get dashRefresh;
+  String get dashTotalCost;
+  String get costNote;
+  String get costNoteTip;
+  String get dashTotalTokens;
+  String get dashTokens;
+  String get tokenInput;
+  String get tokenOutput;
+  String get tokenCacheRead;
+  String get tokenCacheWrite;
+  String get dashStatusChart;
+  String get dashPartial;
+  String get dashModelUsage;
+  String get dashModelCostChart;
+  String get dashModelTokenChart;
+  String get dashModelTokenHint;
+  String get dashByProject;
+  String get dashProjects;
+  String get dashModels;
+  String get dashOtherModels;
+  String dashMoreModels(int n);
+  String get dashModelDetails;
+  String get dashModelCol;
+  String get dashCostCol;
+  String get dashLoading;
+  String dashFailed(String m);
+  String get dashNoUsage;
+  String get dashNoUsageHint;
+  String get dashEmptyTitle;
+  String get dashEmpty;
+  String get dashTotalTokenTile;
+  String get dashProjectTokens;
+  String get dashProjectDetails;
+  String get dashNoData;
+  String get tokenTotal;
+  String get dashCostShort;
+  String get dashShortWaiting;
+  String get dashShortWorking;
+  String get dashShortDone;
+  String dashExactTokens(String n);
+
+  // 메모리/Git 패널
+  String panelTitle(String name);
+  String get panelClose;
+  String get panelMemory;
+  String get panelGit;
+  String get memoryLoading;
+  String memoryLoadFailed(String m);
+  String get memoryEmptyTitle;
+  String get memoryEmpty;
+  String get memoryFiles;
+  String get memorySkipped;
+  String get memorySkipBinary;
+  String get memorySkipTooLarge;
+  String get memoryChanged;
+  String memoryEditor(String path);
+  String get memorySave;
+  String get memorySaving;
+  String get memoryRevert;
+  String get memoryUnsaved;
+  String get memorySaveHint;
+  String memorySaveFailed(String m);
+  String memoryDiscardConfirm(String path);
+  String get memoryCloseConfirm;
+  String get memoryDiscardTitle;
+  String get memoryDiscard;
+  String get memoryConflict;
+  String get memoryConflictDeleted;
+  String get memoryLatest;
+  String get memoryLoadLatest;
+  String get memoryOverwrite;
+  String get gitRefresh;
+  String get gitLoading;
+  String gitFailed(String m);
+  String get gitBranch;
+  String get gitDetached;
+  String get gitBare;
+  String get gitChanged;
+  String get gitWorktrees;
+  String get gitCommits;
+  String get gitNoCommits;
+
+  // 사이드바 트리·프로젝트 = 터미널·프로젝트별 보드
+  String get navNoSessions;
+  String get navStart;
+  String navExpand(String name);
+  String navCollapse(String name);
+  String navStartTip(String name);
+  String navStatus(Status s);
+  String get projectHomeEmpty;
+  String projectHomeFinished(int n);
+  String get projectHomeHint;
+  String get projectHomeQuickStart;
+  String get projectHomeQuickStartTip;
+  String get projectHomeNewWorktreeTip;
+  String boardGroupOpen(String name);
+
+  // 펫. 말풍선에는 개수와 세션 이름만.
+  String petBubblePermission(int n);
+  String petBubbleInput(int n);
+  String petBubbleMixed(int n);
+  String get petBubbleOpenHint;
+  String get petTitle;
+  String get petMenuTooltip;
+  String get petEnabled;
+  String get petEnabledHint;
+  String get petPosition;
+  String get petPosSidebar;
+  String get petPosCorner;
+  String get petSize;
+  String petSizeValue(int px) => '${px}px';
+  String get petBubble;
+  String get petBubbleHint;
+  String get petList;
+  String get petBuiltinName;
+  String get petInUse;
+  String get petUse;
+  String get petImport;
+  String petImportHint(String limit);
+  String get petMaxSvg;
+
+  /// SVG 크기 상한 표시. 1MB 단위로 떨어지면 MB, 아니면 KB. 두 언어 같은 표기다.
+  String petSvgSize(int bytes) {
+    const mb = 1024 * 1024;
+    return bytes >= mb && bytes % mb == 0 ? '${bytes ~/ mb}MB' : '${bytes ~/ 1024}KB';
+  }
+
+  String get petImporting;
+  String get petRename;
+  String get petNameHint;
+  String get petNameEmpty;
+  String get petDelete;
+  String petDeleteConfirm(String name);
+  String get petSlots;
+  String get petSlotBase;
+  String get petSlotIdle;
+  String get petSlotWorking;
+  String get petSlotWaiting;
+  String get petSlotDone;
+  String get petSlotImport;
+  String get petSlotClear;
+  String get petSlotNone;
+  String get petSave;
+  String get petClose;
+  String get petMoodIdle;
+  String get petMoodWorking;
+  String get petMoodWaiting;
+  String get petMoodDone;
+  String petErrTooLarge(String limit, {bool canRaise = false});
+  String get petErrNotUtf8;
+  String get petErrDoctype;
+  String get petErrNotSvg;
+  String get petErrBroken;
+  String get petErrUnreadable;
+  String get petErrSave;
+  String get petErrPicker;
+  String get petPickerFilter;
+
+  /// 상태 배지 라벨.
+  String status(Status s);
+}

@@ -6,7 +6,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
-import '../i18n/ko.dart';
+import '../i18n/strings.dart';
 import '../state/dashboard_data.dart';
 import '../state/dashboard_tokens.dart';
 import '../theme/tokens.dart';
@@ -16,20 +16,20 @@ const _grow = Duration(milliseconds: 300);
 
 /// 토큰 종류 순서와 색. 두 테마 모두 같은 토큰 이름을 쓴다.
 List<(String, Color)> tokenKinds(Palette p) => [
-  (Ko.tokenInput, p.series1),
-  (Ko.tokenOutput, p.series2),
-  (Ko.tokenCacheRead, p.series4),
-  (Ko.tokenCacheWrite, p.series3),
+  (L.tokenInput, p.series1),
+  (L.tokenOutput, p.series2),
+  (L.tokenCacheRead, p.series4),
+  (L.tokenCacheWrite, p.series3),
 ];
 
 List<int> _values(TokenTotals t) => [t.input, t.output, t.cacheRead, t.cacheWrite];
 
 /// 네 종류와 합계의 정확한 값 (툴팁·Semantics).
 String exactBreakdown(TokenTotals t, {String sep = '\n'}) {
-  final kinds = [Ko.tokenInput, Ko.tokenOutput, Ko.tokenCacheRead, Ko.tokenCacheWrite];
+  final kinds = [L.tokenInput, L.tokenOutput, L.tokenCacheRead, L.tokenCacheWrite];
   final v = _values(t);
   return [
-    '${Ko.tokenTotal} ${formatTokens(t.all)}',
+    '${L.tokenTotal} ${formatTokens(t.all)}',
     for (var i = 0; i < 4; i++) '${kinds[i]} ${formatTokens(v[i])}',
   ].join(sep);
 }
@@ -72,7 +72,7 @@ class TokenLegend extends StatelessWidget {
               if (values != null) ...[
                 const SizedBox(width: 6),
                 Tooltip(
-                  message: Ko.dashExactTokens(formatTokens(values[i])),
+                  message: L.dashExactTokens(formatTokens(values[i])),
                   waitDuration: const Duration(milliseconds: 300),
                   child: Text(
                     formatCompact(values[i]),
@@ -153,8 +153,8 @@ class _TokenStackRow extends StatelessWidget {
           Expanded(
             child: switch (row.status) {
               RowStatus.ok => _bar(p, t!),
-              RowStatus.noData => _quiet(p, Ko.dashNoData, row.reason == null ? null : Ko.dashFailed(row.reason!)),
-              RowStatus.loading => _quiet(p, Ko.dashLoading, null),
+              RowStatus.noData => _quiet(p, L.dashNoData, row.reason == null ? null : L.dashFailed(row.reason!)),
+              RowStatus.loading => _quiet(p, L.dashLoading, null),
             },
           ),
           SizedBox(
@@ -175,7 +175,7 @@ class _TokenStackRow extends StatelessWidget {
     if (t == null) {
       return Semantics(label: '${row.label}: ${_statusText(row.status)}', excludeSemantics: true, child: body);
     }
-    final costLine = cost == null ? '' : '\n${Ko.dashCostShort} ${formatUsd(cost)} ${Ko.costNote}';
+    final costLine = cost == null ? '' : '\n${L.dashCostShort} ${formatUsd(cost)} ${L.costNote}';
     return Semantics(
       label: '${row.label}: ${exactBreakdown(t, sep: ', ')}',
       excludeSemantics: true,
@@ -187,7 +187,7 @@ class _TokenStackRow extends StatelessWidget {
     );
   }
 
-  static String _statusText(RowStatus s) => s == RowStatus.loading ? Ko.dashLoading : Ko.dashNoData;
+  static String _statusText(RowStatus s) => s == RowStatus.loading ? L.dashLoading : L.dashNoData;
 
   Widget _quiet(Palette p, String text, String? tip) {
     final label = Text(text, maxLines: 1, softWrap: false, style: F.text(size: 12, color: p.muted));

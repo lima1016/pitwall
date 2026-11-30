@@ -3,7 +3,7 @@
 
 import 'package:material_ui/material_ui.dart';
 
-import '../i18n/ko.dart';
+import '../i18n/strings.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
 
@@ -16,7 +16,7 @@ class PwDialog extends StatelessWidget {
     this.actions = const [],
     this.width = 520,
     this.onClose,
-    this.closeTooltip = Ko.addClose,
+    this.closeTooltip,
   });
 
   final String title;
@@ -26,7 +26,8 @@ class PwDialog extends StatelessWidget {
 
   /// 있으면 제목 줄 오른쪽에 [닫기] 아이콘.
   final VoidCallback? onClose;
-  final String closeTooltip;
+  /// 없으면 지금 언어의 "닫기".
+  final String? closeTooltip;
 
   @override
   Widget build(BuildContext context) {
@@ -48,7 +49,7 @@ class PwDialog extends StatelessWidget {
               child: Row(
                 children: [
                   Expanded(child: Text(title, style: F.text(size: 15, weight: 590, color: p.fg))),
-                  if (onClose != null) PwIconButton(icon: Icons.close, tooltip: closeTooltip, onPressed: onClose),
+                  if (onClose != null) PwIconButton(icon: Icons.close, tooltip: closeTooltip ?? L.addClose, onPressed: onClose),
                 ],
               ),
             ),
@@ -269,7 +270,7 @@ Future<bool> showConfirm(
       title: title,
       width: 420,
       actions: [
-        PwButton(label: Ko.permCancel, kind: ButtonKind.secondary, onPressed: () => Navigator.of(ctx).pop(false)),
+        PwButton(label: L.permCancel, kind: ButtonKind.secondary, onPressed: () => Navigator.of(ctx).pop(false)),
         PwButton(
           key: const ValueKey('confirm-ok'),
           label: confirmLabel,

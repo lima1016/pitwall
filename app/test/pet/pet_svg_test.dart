@@ -83,7 +83,7 @@ void main() {
     } on PetSvgException catch (e) {
       expect(e.limitBytes, 512 * 1024);
       expect(e.message, contains('512KB'));
-      expect(e.message, Ko.petErrTooLarge('512KB', canRaise: true));
+      expect(e.message, ko.petErrTooLarge('512KB', canRaise: true));
     }
     // 절대 상한에서는 올리라는 안내를 붙이지 않는다.
     final over = List<int>.filled(petSvgHardLimitBytes + 1, 32);
@@ -91,7 +91,7 @@ void main() {
       await checkPetSvg(over);
       fail('거절해야 한다');
     } on PetSvgException catch (e) {
-      expect(e.message, Ko.petErrTooLarge('20MB'));
+      expect(e.message, ko.petErrTooLarge('20MB'));
     }
     try {
       await checkPetSvg(svgOfSize(5 * 1024 * 1024 + 1), maxBytes: 5 * 1024 * 1024);
@@ -102,10 +102,10 @@ void main() {
   });
 
   test('크기 표시: KB와 MB', () {
-    expect(Ko.petSvgSize(512 * 1024), '512KB');
-    expect(Ko.petSvgSize(2 * 1024 * 1024), '2MB');
-    expect(Ko.petSvgSize(20 * 1024 * 1024), '20MB');
-    expect(Ko.petImportHint('5MB'), contains('5MB'));
+    expect(ko.petSvgSize(512 * 1024), '512KB');
+    expect(ko.petSvgSize(2 * 1024 * 1024), '2MB');
+    expect(ko.petSvgSize(20 * 1024 * 1024), '20MB');
+    expect(ko.petImportHint('5MB'), contains('5MB'));
   });
 
   test('UTF-8이 아니면, svg 요소가 없으면, XML이 깨졌으면 거절', () async {

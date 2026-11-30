@@ -5,7 +5,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
-import 'i18n/ko.dart';
+import 'i18n/strings.dart';
 import 'notify/desktop_notifier.dart';
 import 'notify/desktop_shell.dart';
 import 'pet/pet_controller.dart';
@@ -127,7 +127,7 @@ class PitwallApp extends StatelessWidget {
         }
         if (sup != null) body = ExitGuard(supervisor: sup, child: body);
         return MaterialApp(
-          title: Ko.appName,
+          title: L.appName,
           debugShowCheckedModeBanner: false,
           theme: themeFor(Palette.light),
           darkTheme: themeFor(Palette.dark),

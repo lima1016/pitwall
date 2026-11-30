@@ -7,7 +7,7 @@ import 'dart:isolate';
 
 import 'package:vector_graphics_compiler/vector_graphics_compiler.dart' as vgc;
 
-import '../i18n/ko.dart';
+import '../i18n/strings.dart';
 
 /// 펫 SVG 하나의 절대 상한(20MB). 설정(`max_svg_kb`)이 무엇이든 이보다 큰 파일은 읽지 않는다.
 /// 불러오기(이미 가져온 파일)는 이 값만 본다. 가져오기는 사용자가 고른 더 작은 값을 쓴다.
@@ -26,15 +26,15 @@ class PetSvgException implements Exception {
   final int limitBytes;
 
   String get message => switch (problem) {
-    PetSvgProblem.tooLarge => Ko.petErrTooLarge(
-      Ko.petSvgSize(limitBytes),
+    PetSvgProblem.tooLarge => L.petErrTooLarge(
+      L.petSvgSize(limitBytes),
       canRaise: limitBytes < petSvgHardLimitBytes,
     ),
-    PetSvgProblem.notUtf8 => Ko.petErrNotUtf8,
-    PetSvgProblem.doctype => Ko.petErrDoctype,
-    PetSvgProblem.notSvg => Ko.petErrNotSvg,
-    PetSvgProblem.broken => Ko.petErrBroken,
-    PetSvgProblem.unreadable => Ko.petErrUnreadable,
+    PetSvgProblem.notUtf8 => L.petErrNotUtf8,
+    PetSvgProblem.doctype => L.petErrDoctype,
+    PetSvgProblem.notSvg => L.petErrNotSvg,
+    PetSvgProblem.broken => L.petErrBroken,
+    PetSvgProblem.unreadable => L.petErrUnreadable,
   };
 
   @override

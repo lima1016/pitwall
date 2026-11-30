@@ -3,7 +3,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../api/types.dart';
-import '../i18n/ko.dart';
+import '../i18n/strings.dart';
 import '../pet/pet_menu.dart';
 import '../settings/app_settings.dart';
 import '../state/board_controller.dart';
@@ -121,7 +121,7 @@ class _Spinner extends StatelessWidget {
       children: [
         SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: p.accent)),
         const SizedBox(height: S.s3),
-        Text(Ko.connConnecting, style: F.text(size: 13, color: p.muted)),
+        Text(L.connConnecting, style: F.text(size: 13, color: p.muted)),
       ],
     );
   }
@@ -135,17 +135,17 @@ class ServerDownView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final detail = switch (reason) {
-      DownReason.noRuntime => Ko.reasonNoRuntime,
-      DownReason.badRuntime => Ko.reasonBadRuntime,
-      DownReason.unreachable => Ko.reasonUnreachable,
-      DownReason.unauthorized => Ko.reasonUnauthorized,
+      DownReason.noRuntime => L.reasonNoRuntime,
+      DownReason.badRuntime => L.reasonBadRuntime,
+      DownReason.unreachable => L.reasonUnreachable,
+      DownReason.unauthorized => L.reasonUnauthorized,
       null => null,
     };
     return EmptyState(
       icon: Icons.power_settings_new,
-      title: Ko.serverDownTitle,
-      lines: [?detail, Ko.serverDownHint],
-      action: PwButton(label: Ko.retry, icon: Icons.refresh, onPressed: onRetry),
+      title: L.serverDownTitle,
+      lines: [?detail, L.serverDownHint],
+      action: PwButton(label: L.retry, icon: Icons.refresh, onPressed: onRetry),
     );
   }
 }
@@ -164,7 +164,7 @@ class _BoardHeader extends StatelessWidget {
         // 좁은 창에서는 상단 바 오른쪽(보기·테마 전환)에 자리를 내주고 말줄임한다.
         Flexible(
           child: Text(
-            Ko.boardTitle,
+            L.boardTitle,
             maxLines: 1,
             softWrap: false,
             overflow: TextOverflow.ellipsis,
@@ -175,7 +175,7 @@ class _BoardHeader extends StatelessWidget {
         if (counts.waiting > 0)
           Flexible(
             child: Text(
-              Ko.waitingCount(counts.waiting),
+              L.waitingCount(counts.waiting),
               maxLines: 1,
               softWrap: false,
               overflow: TextOverflow.ellipsis,
@@ -202,8 +202,8 @@ class BoardGrid extends StatelessWidget {
     if (list.isEmpty) {
       return EmptyState(
         icon: Icons.dashboard_outlined,
-        title: filter is AllFilter ? Ko.boardEmptyTitle : Ko.boardEmptyFilteredTitle,
-        lines: [filter is AllFilter ? Ko.boardEmpty : Ko.boardEmptyFiltered],
+        title: filter is AllFilter ? L.boardEmptyTitle : L.boardEmptyFilteredTitle,
+        lines: [filter is AllFilter ? L.boardEmpty : L.boardEmptyFiltered],
       );
     }
     Widget card(Session s) => SessionCard(
@@ -265,7 +265,7 @@ class _FocusHeader extends StatelessWidget {
             children: [
               Icon(Icons.arrow_back, size: 14, color: p.fg2),
               const SizedBox(width: S.s1 + 2),
-              Text(Ko.detailBack, style: F.text(size: 13, color: p.fg2)),
+              Text(L.detailBack, style: F.text(size: 13, color: p.fg2)),
             ],
           ),
         ),
@@ -278,7 +278,7 @@ class _FocusHeader extends StatelessWidget {
         const Spacer(),
         if (s.canStop)
           PwButton(
-            label: stopping ? Ko.sessionStopping : Ko.sessionStop,
+            label: stopping ? L.sessionStopping : L.sessionStop,
             icon: Icons.stop_circle_outlined,
             kind: ButtonKind.danger,
             onPressed: stopping ? null : () => _confirmStop(context),
@@ -349,8 +349,8 @@ class FocusView extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             ?permission,
-            if (finished) notice(Icons.info_outline, Ko.focusFinished, p.muted),
-            if (!connected) notice(Icons.wifi_off, Ko.focusDisconnected, p.hot),
+            if (finished) notice(Icons.info_outline, L.focusFinished, p.muted),
+            if (!connected) notice(Icons.wifi_off, L.focusDisconnected, p.hot),
             Expanded(
               child: Container(
                 clipBehavior: Clip.antiAlias,
@@ -371,7 +371,7 @@ class FocusView extends StatelessWidget {
             ),
             if (!compact) ...[
               const SizedBox(height: S.s1 + 2),
-              Text(Ko.terminalKeysHint, style: F.text(size: 11, color: p.faint)),
+              Text(L.terminalKeysHint, style: F.text(size: 11, color: p.faint)),
             ],
           ],
         ),
@@ -419,21 +419,21 @@ class FocusView extends StatelessWidget {
                   children: [
                     Icon(Icons.open_in_new, size: 16, color: p.muted),
                     const SizedBox(width: S.s2),
-                    Expanded(child: Text(Ko.focusObserved, style: F.text(size: 13, color: p.fg2))),
+                    Expanded(child: Text(L.focusObserved, style: F.text(size: 13, color: p.fg2))),
                   ],
                 ),
                 const SizedBox(height: S.s1 + 2),
-                Text(Ko.answerInIde, style: F.text(size: 13, weight: 510, color: p.hot)),
+                Text(L.answerInIde, style: F.text(size: 13, weight: 510, color: p.hot)),
               ],
             ),
           ),
           const SizedBox(height: S.s4),
-          if (s.currentActivity != null) row(Ko.cardActivity, s.currentActivity!, mono: true),
-          if (s.lastPrompt != null) row(Ko.cardLastPrompt, s.lastPrompt!),
-          row(Ko.detailProject, controller.board.projectName(s.projectId) ?? Ko.projectsUnclassified),
-          row(Ko.detailWorkspace, s.workspace, mono: true),
-          row(Ko.detailBranch, s.branch ?? Ko.cardNoBranch, mono: s.branch != null),
-          row(Ko.detailOrigin, Ko.originObserved),
+          if (s.currentActivity != null) row(L.cardActivity, s.currentActivity!, mono: true),
+          if (s.lastPrompt != null) row(L.cardLastPrompt, s.lastPrompt!),
+          row(L.detailProject, controller.board.projectName(s.projectId) ?? L.projectsUnclassified),
+          row(L.detailWorkspace, s.workspace, mono: true),
+          row(L.detailBranch, s.branch ?? L.cardNoBranch, mono: s.branch != null),
+          row(L.detailOrigin, L.originObserved),
         ],
       ),
     );

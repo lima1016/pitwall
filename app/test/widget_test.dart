@@ -138,9 +138,9 @@ Palette paletteOf(WidgetTester tester) => Theme.of(tester.element(find.byType(Si
 void main() {
   testWidgets('서버가 없으면 안내와 [다시 시도]', (tester) async {
     final c = await pumpApp(tester, status: ConnectionStatus.serverDown, reason: DownReason.noRuntime);
-    expect(find.text(Ko.serverDownTitle), findsOneWidget);
-    expect(find.text(Ko.reasonNoRuntime), findsOneWidget);
-    await tester.tap(find.text(Ko.retry));
+    expect(find.text(ko.serverDownTitle), findsOneWidget);
+    expect(find.text(ko.reasonNoRuntime), findsOneWidget);
+    await tester.tap(find.text(ko.retry));
     expect(c.retries, 1);
   });
 
@@ -153,7 +153,7 @@ void main() {
     );
     expect(find.text('app · abcdef12'), findsOneWidget);
     expect(find.text('feat/x'), findsOneWidget);
-    expect(find.text(Ko.status(Status.idle)), findsOneWidget);
+    expect(find.text(ko.status(Status.idle)), findsOneWidget);
     expect(find.text('Bash: cargo test'), findsOneWidget);
     expect(find.text('테스트 돌려줘'), findsOneWidget);
   });
@@ -163,10 +163,10 @@ void main() {
     expect(find.text('Bash: rm -rf x'), findsOneWidget);
     await tester.pump(const Duration(seconds: 1));
     expect(c.answers, isEmpty);
-    await tester.tap(find.text(Ko.permAllow));
+    await tester.tap(find.text(ko.permAllow));
     await tester.pump();
     expect(c.answers, [('abcdef1234', Decision.allow, null)]);
-    expect(find.text(Ko.detailBack), findsNothing, reason: '카드 안 버튼은 크게 보기를 열지 않는다');
+    expect(find.text(ko.detailBack), findsNothing, reason: '카드 안 버튼은 크게 보기를 열지 않는다');
   });
 
   testWidgets('답할 수 없는 권한 요청: 버튼 없이 안내 (observed는 IDE, owned는 터미널)', (tester) async {
@@ -178,15 +178,15 @@ void main() {
         session('own11111', status: Status.needsPermission, pending: gone, tag: 'own11111'),
       ],
     );
-    expect(find.text(Ko.permAllow), findsNothing);
-    expect(find.text(Ko.answerInIde), findsOneWidget);
-    expect(find.text(Ko.answerInTerminal), findsOneWidget);
+    expect(find.text(ko.permAllow), findsNothing);
+    expect(find.text(ko.answerInIde), findsOneWidget);
+    expect(find.text(ko.answerInTerminal), findsOneWidget);
   });
 
   testWidgets('끝난 세션 카드에만 [×]. 누르면 지우기 1건', (tester) async {
     final c = await pumpApp(tester, sessions: [session('done1111', status: Status.ended), session('live1111')]);
-    expect(find.byTooltip(Ko.sessionDismiss), findsOneWidget);
-    await tester.tap(find.byTooltip(Ko.sessionDismiss));
+    expect(find.byTooltip(ko.sessionDismiss), findsOneWidget);
+    await tester.tap(find.byTooltip(ko.sessionDismiss));
     await tester.pump();
     expect(c.dismissals, ['done1111']);
   });
@@ -196,11 +196,11 @@ void main() {
       tester,
       sessions: [session('zzzz9999', project: null, branch: null, status: Status.unknown, stale: true)],
     );
-    expect(find.text(Ko.cardNoBranch), findsOneWidget);
-    expect(find.text(Ko.status(Status.unknown)), findsOneWidget);
-    expect(find.text(Ko.cardStale), findsOneWidget);
+    expect(find.text(ko.cardNoBranch), findsOneWidget);
+    expect(find.text(ko.status(Status.unknown)), findsOneWidget);
+    expect(find.text(ko.cardStale), findsOneWidget);
     // 사이드바 줄, 카드의 프로젝트 이름, "전체 세션" 보드의 미분류 묶음 머리글 (8.1 "사이드바 트리와 프로젝트 = 터미널").
-    expect(find.text(Ko.projectsUnclassified), findsNWidgets(3));
+    expect(find.text(ko.projectsUnclassified), findsNWidgets(3));
   });
 
   // 2026-11-30 의미 바뀜 (DESIGN.md 13장): 프로젝트를 누르면 거르기 대신 그 프로젝트 터미널(크게 보기).
@@ -209,12 +209,12 @@ void main() {
       tester,
       sessions: [session('aaaa1111'), session('bbbb2222', project: 'p2', workspace: r'C:\git\web')],
     );
-    expect(find.text(Ko.connOpen), findsOneWidget);
-    expect(find.text(Ko.projectsAll), findsOneWidget);
+    expect(find.text(ko.connOpen), findsOneWidget);
+    expect(find.text(ko.projectsAll), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('project-p2')));
     await tester.pump();
     expect(c.focused?.key, 'bbbb2222');
-    expect(find.text(Ko.detailBack), findsOneWidget);
+    expect(find.text(ko.detailBack), findsOneWidget);
     expect(find.text('app · aaaa1111'), findsNothing);
     await tester.tap(find.byKey(const ValueKey('project-all')));
     await tester.pump();
@@ -224,7 +224,7 @@ void main() {
 
   testWidgets('끊기면 보드는 남고 "다시 연결 중" 표시', (tester) async {
     await pumpApp(tester, status: ConnectionStatus.reconnecting, sessions: [session('aaaa1111')]);
-    expect(find.text(Ko.connReconnecting), findsOneWidget);
+    expect(find.text(ko.connReconnecting), findsOneWidget);
     expect(find.text('app · aaaa1111'), findsOneWidget);
   });
 
@@ -246,7 +246,7 @@ void main() {
 
   testWidgets('빈 보드', (tester) async {
     await pumpApp(tester);
-    expect(find.text(Ko.boardEmptyTitle), findsOneWidget);
+    expect(find.text(ko.boardEmptyTitle), findsOneWidget);
   });
 
   group('크게 보기', () {
@@ -255,7 +255,7 @@ void main() {
       await tester.tap(find.text('app · tag-1'));
       await tester.pump();
       expect(find.byType(TerminalView), findsOneWidget);
-      expect(find.text(Ko.sessionStop), findsOneWidget);
+      expect(find.text(ko.sessionStop), findsOneWidget);
 
       c.board.apply(const SessionRemoved('tag-1'));
       c.debugSet();
@@ -266,7 +266,7 @@ void main() {
       await tester.pump();
       expect(find.text('app · claude-1'), findsNWidgets(2), reason: '머리줄과 같은 프로젝트 탭');
 
-      await tester.tap(find.text(Ko.detailBack));
+      await tester.tap(find.text(ko.detailBack));
       await tester.pump();
       expect(find.byType(TerminalView), findsNothing);
     });
@@ -275,9 +275,9 @@ void main() {
       await pumpApp(tester, sessions: [session('tag-2', tag: 'tag-2', status: Status.stopped)]);
       await tester.tap(find.text('app · tag-2'));
       await tester.pump();
-      expect(find.text(Ko.focusFinished), findsOneWidget);
+      expect(find.text(ko.focusFinished), findsOneWidget);
       expect(find.byType(TerminalView), findsOneWidget);
-      expect(find.text(Ko.sessionStop), findsNothing);
+      expect(find.text(ko.sessionStop), findsNothing);
     });
 
     testWidgets('observed 세션: IDE 안내, 현재 활동, 마지막 지시, 입력 대기 메시지. 터미널 없음', (tester) async {
@@ -288,8 +288,8 @@ void main() {
       await tester.tap(find.text('app · obs22222'));
       await tester.pump();
       expect(find.byType(TerminalView), findsNothing);
-      expect(find.text(Ko.focusObserved), findsOneWidget);
-      expect(find.text(Ko.answerInIde), findsOneWidget);
+      expect(find.text(ko.focusObserved), findsOneWidget);
+      expect(find.text(ko.answerInIde), findsOneWidget);
       expect(find.text('Read: a.rs'), findsOneWidget);
       expect(find.text('고쳐줘'), findsOneWidget);
       expect(find.text('어느 파일인가요?'), findsOneWidget);
@@ -300,10 +300,10 @@ void main() {
       await tester.tap(find.text('app · obs33333'));
       await tester.pump();
       expect(c.answers, isEmpty);
-      await tester.tap(find.text(Ko.permDeny));
+      await tester.tap(find.text(ko.permDeny));
       await tester.pump();
       await tester.enterText(find.byType(TextField), '안 돼요');
-      await tester.tap(find.text(Ko.permDenySubmit));
+      await tester.tap(find.text(ko.permDenySubmit));
       await tester.pump();
       expect(c.answers, [('obs33333', Decision.deny, '안 돼요')]);
     });
@@ -312,15 +312,15 @@ void main() {
       final c = await pumpApp(tester, sessions: [session('tag-3', tag: 'tag-3')]);
       await tester.tap(find.text('app · tag-3'));
       await tester.pump();
-      await tester.tap(find.text(Ko.sessionStop));
+      await tester.tap(find.text(ko.sessionStop));
       await tester.pumpAndSettle();
-      expect(find.text(Ko.stopConfirm('app · tag-3')), findsOneWidget);
-      await tester.tap(find.text(Ko.permCancel));
+      expect(find.text(ko.stopConfirm('app · tag-3')), findsOneWidget);
+      await tester.tap(find.text(ko.permCancel));
       await tester.pumpAndSettle();
       expect(c.stops, isEmpty);
-      await tester.tap(find.text(Ko.sessionStop));
+      await tester.tap(find.text(ko.sessionStop));
       await tester.pumpAndSettle();
-      await tester.tap(find.text(Ko.stopConfirmButton));
+      await tester.tap(find.text(ko.stopConfirmButton));
       await tester.pumpAndSettle();
       expect(c.stops, ['tag-3']);
     });
@@ -430,7 +430,7 @@ void main() {
       final sent = connectFakeSocket(c);
       await tester.tap(find.text('app · tag-in'));
       await tester.pump();
-      expect(find.text(Ko.focusDisconnected), findsOneWidget);
+      expect(find.text(ko.focusDisconnected), findsOneWidget);
       expect(tester.testTextInput.hasAnyClients, isFalse, reason: '끊긴 동안은 입력을 받지 않는다');
 
       c.debugSet(status: ConnectionStatus.open);
@@ -461,16 +461,16 @@ void main() {
       await pumpApp(tester, sessions: [session('aaaa1111')], theme: theme);
       expect(paletteOf(tester), same(Palette.dark), reason: '기본은 시스템(다크)');
 
-      await tester.tap(find.text(Ko.themeLight));
+      await tester.tap(find.text(ko.themeLight));
       await tester.pumpAndSettle();
       expect(theme.choice, ThemeChoice.light);
       expect(paletteOf(tester), same(Palette.light));
 
-      await tester.tap(find.text(Ko.themeDark));
+      await tester.tap(find.text(ko.themeDark));
       await tester.pumpAndSettle();
       expect(paletteOf(tester), same(Palette.dark));
 
-      await tester.tap(find.text(Ko.themeSystem));
+      await tester.tap(find.text(ko.themeSystem));
       tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
       await tester.pumpAndSettle();
       expect(paletteOf(tester), same(Palette.light));
@@ -497,7 +497,7 @@ void main() {
       final owned = session('tag-9', tag: 'tag-9', status: Status.needsPermission, pending: answerable);
       final c = await pumpApp(tester, sessions: [owned], theme: theme, supervisor: sup);
 
-      expect(find.text(Ko.serverStarting), findsOneWidget);
+      expect(find.text(ko.serverStarting), findsOneWidget);
       expect(find.byType(Sidebar), findsOneWidget);
       expect(find.text('app · tag-9'), findsNothing);
 
@@ -506,11 +506,11 @@ void main() {
       await tester.tap(find.text('app · tag-9'));
       await tester.pump();
       expect(find.byType(TerminalView), findsOneWidget);
-      expect(find.text(Ko.permAllow), findsWidgets);
+      expect(find.text(ko.permAllow), findsWidgets);
 
       final pending = tester.binding.handleRequestAppExit();
       await tester.pumpAndSettle();
-      expect(find.text(Ko.exitTitle(1)), findsOneWidget);
+      expect(find.text(ko.exitTitle(1)), findsOneWidget);
       final dialog = tester.widget<AlertDialog>(find.byType(AlertDialog));
       expect(dialog.backgroundColor, Palette.light.surface);
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
@@ -536,13 +536,13 @@ void main() {
     testWidgets('"메모리/Git 보기"는 그 프로젝트의 패널 시트를 연다. 거르기·보기 상태는 그대로', (tester) async {
       final c = await pumpApp(tester, sessions: [session('a', project: 'p1')]);
       await openMenu(tester, 'p2');
-      expect(find.text(Ko.projectsOpenPanelMenu), findsOneWidget, reason: '앱에서는 콜백이 연결되어 항목이 보인다');
-      await tester.tap(find.text(Ko.projectsOpenPanelMenu));
+      expect(find.text(ko.projectsOpenPanelMenu), findsOneWidget, reason: '앱에서는 콜백이 연결되어 항목이 보인다');
+      await tester.tap(find.text(ko.projectsOpenPanelMenu));
       await tester.pumpAndSettle();
 
       final sheet = tester.widget<ProjectPanelSheet>(find.byType(ProjectPanelSheet));
       expect(sheet.project.id, 'p2');
-      expect(find.bySemanticsLabel(Ko.panelTitle('web')), findsOneWidget);
+      expect(find.bySemanticsLabel(ko.panelTitle('web')), findsOneWidget);
       expect(c.filter, const AllFilter(), reason: '패널 열기는 거르기와 별개');
       expect(c.view, AppView.board);
 

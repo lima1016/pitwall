@@ -1,7 +1,7 @@
 // 사이드바 프로젝트 줄의 상태 점 (DESIGN.md 8장, 8.1 M5.3. 웹 Sidebar `statusCounts`와 같은 규칙).
 
 import '../api/types.dart';
-import '../i18n/ko.dart';
+import '../i18n/strings.dart';
 
 /// 점 종류. 살아 있는 상태는 이 순서로, 그 뒤 끝난 세션 두 종류.
 enum DotKind {
@@ -22,7 +22,7 @@ enum DotKind {
 
   bool matches(Status s) => this == done ? (s == Status.ended || s == Status.stopped) : s == status;
 
-  String get label => this == done ? Ko.projectsDone : Ko.status(status!);
+  String get label => this == done ? L.projectsDone : L.status(status!);
 }
 
 class StatusDot {

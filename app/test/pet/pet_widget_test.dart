@@ -95,7 +95,7 @@ void main() {
       final waiting = session('abcdef1234', Status.needsPermission);
       await pumpLayer(tester, sessions: [session('w', Status.working), waiting]);
       expect(bubble, findsOneWidget);
-      expect(find.text(Ko.petBubblePermission(1)), findsOneWidget);
+      expect(find.text(ko.petBubblePermission(1)), findsOneWidget);
       expect(find.text(waiting.name), findsOneWidget);
     });
 
@@ -104,7 +104,7 @@ void main() {
       expect(bubble, findsNothing);
       h.board.set([session('a', Status.needsInput)]);
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text(Ko.petBubbleInput(1)), findsOneWidget);
+      expect(find.text(ko.petBubbleInput(1)), findsOneWidget);
       h.board.set([session('a', Status.working)]);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300)); // 사라지는 전환이 끝날 때까지
@@ -126,7 +126,7 @@ void main() {
         tester,
         sessions: [session('a', Status.needsInput, tag: 'tag-a'), session('b', Status.needsPermission)],
       );
-      await tester.tap(find.text(Ko.petBubbleMixed(2)));
+      await tester.tap(find.text(ko.petBubbleMixed(2)));
       await tester.pump();
       expect(h.board.focusKey, 'tag-a');
       expect(h.taps, isEmpty);
@@ -199,7 +199,7 @@ void main() {
   for (final (name, palette) in [('다크', Palette.dark), ('라이트', Palette.light)]) {
     testWidgets('$name 테마: 말풍선 색은 그 테마 토큰, 넘침 없음', (tester) async {
       await pumpLayer(tester, sessions: [session('a', Status.needsPermission)], palette: palette);
-      final title = tester.widget<Text>(find.text(Ko.petBubblePermission(1)));
+      final title = tester.widget<Text>(find.text(ko.petBubblePermission(1)));
       expect(title.style!.color, palette.fg);
       final surface = find.descendant(of: bubble, matching: find.byType(AnimatedContainer));
       final deco = tester.widget<AnimatedContainer>(surface.first).decoration! as BoxDecoration;
@@ -210,10 +210,10 @@ void main() {
 
   testWidgets('상태를 접근성 라벨로도 알린다 (색만으로 구분하지 않음)', (tester) async {
     final h = await pumpLayer(tester, sessions: [session('a', Status.working)]);
-    expect(find.bySemanticsLabel(Ko.petMoodWorking), findsOneWidget);
+    expect(find.bySemanticsLabel(ko.petMoodWorking), findsOneWidget);
     h.board.set([session('a', Status.needsInput)]);
     await tester.pump();
-    expect(find.bySemanticsLabel(Ko.petMoodWaiting), findsOneWidget);
+    expect(find.bySemanticsLabel(ko.petMoodWaiting), findsOneWidget);
     expect(find.byKey(const ValueKey('pet-glow')), findsOneWidget);
   });
 
@@ -291,8 +291,8 @@ void main() {
 
     testWidgets('켜기·위치·말풍선을 바꾸면 저장된다', (tester) async {
       final (pet, store) = await pumpMenu(tester);
-      expect(find.text(Ko.petEnabled), findsOneWidget);
-      expect(find.text(Ko.petBuiltinName), findsOneWidget);
+      expect(find.text(ko.petEnabled), findsOneWidget);
+      expect(find.text(ko.petBuiltinName), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('pet-seg-PetPosition.corner')));
       await tester.pumpAndSettle();
       expect(pet.settings.position, PetPosition.corner);
@@ -309,20 +309,20 @@ void main() {
 
     testWidgets('최대 파일 크기: 다섯 값이 보이고, 고르면 저장되고 안내 문구가 바뀐다', (tester) async {
       final (pet, store) = await pumpMenu(tester);
-      expect(find.text(Ko.petMaxSvg), findsOneWidget);
+      expect(find.text(ko.petMaxSvg), findsOneWidget);
       for (final kb in petSvgLimitChoicesKb) {
         expect(find.byKey(ValueKey('pet-seg-$kb')), findsOneWidget);
       }
-      expect(find.text(Ko.petImportHint('5MB')), findsOneWidget);
+      expect(find.text(ko.petImportHint('5MB')), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('pet-seg-20480')));
       await tester.pumpAndSettle();
       expect(pet.settings.maxSvgKb, 20480);
       expect(store.saves.last.maxSvgKb, 20480);
-      expect(find.text(Ko.petImportHint('20MB')), findsOneWidget);
+      expect(find.text(ko.petImportHint('20MB')), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('pet-seg-512')));
       await tester.pumpAndSettle();
       expect(store.saves.last.maxSvgKb, 512);
-      expect(find.text(Ko.petImportHint('512KB')), findsOneWidget);
+      expect(find.text(ko.petImportHint('512KB')), findsOneWidget);
     });
 
     testWidgets('가져온 펫: 이름 바꾸기(빈 이름 거절)와 상태별 칸 목록, 라이트 테마', (tester) async {
@@ -333,18 +333,18 @@ void main() {
         palette: Palette.light,
       );
       expect(find.text('고양이'), findsOneWidget);
-      expect(find.text(Ko.petInUse), findsOneWidget);
+      expect(find.text(ko.petInUse), findsOneWidget);
       for (final slot in ['idle', 'working', 'waiting', 'done']) {
         expect(find.byKey(ValueKey('pet-slot-$slot')), findsOneWidget);
       }
       expect(find.text('waiting.svg'), findsOneWidget);
 
-      await tester.tap(find.byTooltip(Ko.petRename));
+      await tester.tap(find.byTooltip(ko.petRename));
       await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const ValueKey('pet-rename-field')), '  ');
       await tester.tap(find.byKey(const ValueKey('pet-rename-save')));
       await tester.pumpAndSettle();
-      expect(find.text(Ko.petNameEmpty), findsOneWidget);
+      expect(find.text(ko.petNameEmpty), findsOneWidget);
       await tester.enterText(find.byKey(const ValueKey('pet-rename-field')), '나비');
       await tester.tap(find.byKey(const ValueKey('pet-rename-save')));
       await tester.pumpAndSettle();
@@ -356,10 +356,10 @@ void main() {
     testWidgets('삭제는 확인 창에서 [삭제]를 눌러야 한다', (tester) async {
       const entry = PetEntry(id: 'cat1', name: '고양이', slots: {PetSlot.base});
       final (pet, _) = await pumpMenu(tester, settings: const PetSettings(pets: [entry]));
-      await tester.tap(find.byTooltip(Ko.petDelete));
+      await tester.tap(find.byTooltip(ko.petDelete));
       await tester.pumpAndSettle();
-      expect(find.text(Ko.petDeleteConfirm('고양이')), findsOneWidget);
-      await tester.tap(find.text(Ko.permCancel));
+      expect(find.text(ko.petDeleteConfirm('고양이')), findsOneWidget);
+      await tester.tap(find.text(ko.permCancel));
       await tester.pumpAndSettle();
       expect(pet.settings.pets, hasLength(1));
     });
