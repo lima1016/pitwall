@@ -159,12 +159,6 @@ class PetController extends ChangeNotifier {
 
   void setBubble(bool v) => _update(_settings.copyWith(bubble: v));
 
-  /// 가져오기 상한(KB). [petSvgLimitChoicesKb]에 없는 값은 무시한다.
-  void setMaxSvgKb(int kb) {
-    final v = parsePetSvgKb(kb);
-    if (v != null && v != _settings.maxSvgKb) _update(_settings.copyWith(maxSvgKb: v));
-  }
-
   /// null이면 내장 펫.
   Future<void> select(String? id) async {
     if (id != null && !_settings.pets.any((p) => p.id == id)) return;
@@ -228,7 +222,8 @@ class PetController extends ChangeNotifier {
     if (lib == null || _busy) return;
     final file = await _pickFile();
     if (file == null) return;
-    final entry = await _run(() => lib.importNew(file, maxBytes: _settings.maxSvgBytes));
+    // 상한은 20MB 고정(#31, `petSvgHardLimitBytes`, 라이브러리 기본값).
+    final entry = await _run(() => lib.importNew(file));
     if (entry == null) return;
     _update(_settings.copyWith(pets: [..._settings.pets, entry], selected: () => entry.id));
     await _loadSvgs();
@@ -241,7 +236,7 @@ class PetController extends ChangeNotifier {
     final file = await _pickFile();
     if (file == null) return;
     final ok = await _run(() async {
-      await lib.importSlot(id, slot, file, maxBytes: _settings.maxSvgBytes);
+      await lib.importSlot(id, slot, file);
       return true;
     });
     if (ok != true) return;

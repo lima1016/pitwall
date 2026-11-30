@@ -604,7 +604,6 @@ class KoStrings extends Strings {
   @override
   String petImportHint(String limit) => 'SVG $limit 이하. 상태별 그림이 없으면 기본 그림에 움직임으로 상태를 보여 줍니다.';
   @override
-  final petMaxSvg = '최대 파일 크기';
   @override
   final petImporting = '가져오는 중…';
   @override
@@ -648,8 +647,7 @@ class KoStrings extends Strings {
   @override
   final petMoodDone = '펫: 작업을 마침';
   @override
-  String petErrTooLarge(String limit, {bool canRaise = false}) =>
-      canRaise ? 'SVG가 $limit보다 큽니다. 위의 "$petMaxSvg"에서 상한을 올릴 수 있습니다.' : 'SVG가 $limit보다 큽니다.';
+  String petErrTooLarge(String limit) => 'SVG가 너무 큽니다 (최대 $limit).';
   @override
   final petErrNotUtf8 = 'UTF-8 텍스트 SVG가 아닙니다.';
   @override

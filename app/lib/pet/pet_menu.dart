@@ -12,6 +12,7 @@ import 'pet_controller.dart';
 import 'pet_figure.dart';
 import 'pet_overlay.dart';
 import 'pet_settings.dart';
+import 'pet_svg.dart' show petSvgHardLimitBytes;
 
 /// 사이드바 위치에서 펫이 보이는 최대 크기(사이드바 폭 - 양쪽 여백).
 final int _sidebarCap = (Sidebar.width - petEdge * 2).toInt();
@@ -194,24 +195,7 @@ class _PetSettingsPaneState extends State<PetSettingsPane> {
                 ),
               ],
               const SizedBox(height: S.s3),
-              Row(
-                key: const ValueKey('pet-max-svg'),
-                children: [
-                  SizedBox(width: 88, child: FieldLabel(L.petMaxSvg)),
-                  Flexible(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerLeft,
-                      child: _Segment<int>(
-                        value: s.maxSvgKb,
-                        options: [for (final kb in petSvgLimitChoicesKb) (kb, L.petSvgSize(kb * 1024), null)],
-                        onChanged: pet.setMaxSvgKb,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: S.s2),
+              // 최대 파일 크기는 20MB 고정이라 고르는 칸이 없다(#31). 안내 문구에만 상한을 쓴다.
               Row(
                 children: [
                   PwButton(
@@ -221,7 +205,7 @@ class _PetSettingsPaneState extends State<PetSettingsPane> {
                     onPressed: pet.canImport && !pet.busy ? pet.importNew : null,
                   ),
                   const SizedBox(width: S.s3),
-                  Expanded(child: Text(L.petImportHint(L.petSvgSize(s.maxSvgBytes)), style: F.text(size: 11, color: p.muted, height: 1.4))),
+                  Expanded(child: Text(L.petImportHint(L.petSvgSize(petSvgHardLimitBytes)), style: F.text(size: 11, color: p.muted, height: 1.4))),
                 ],
               ),
               if (error != null) ...[

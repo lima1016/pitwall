@@ -10,7 +10,8 @@ import 'package:pitwall_app/pet/pet_svg.dart';
 
 const ok = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>';
 final sep = Platform.pathSeparator;
-const defaultLimit = defaultPetSvgKb * 1024;
+// #31: 상한은 20MB 고정.
+const defaultLimit = petSvgHardLimitBytes;
 
 /// 정확히 [size] 바이트인 정상 SVG.
 List<int> sized(int size) =>

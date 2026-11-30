@@ -349,7 +349,6 @@ abstract class Strings {
   String get petUse;
   String get petImport;
   String petImportHint(String limit);
-  String get petMaxSvg;
 
   /// SVG 크기 상한 표시. 1MB 단위로 떨어지면 MB, 아니면 KB. 두 언어 같은 표기다.
   String petSvgSize(int bytes) {
@@ -378,7 +377,8 @@ abstract class Strings {
   String get petMoodWorking;
   String get petMoodWaiting;
   String get petMoodDone;
-  String petErrTooLarge(String limit, {bool canRaise = false});
+  /// 상한(20MB 고정, #31)을 넘은 SVG.
+  String petErrTooLarge(String limit);
   String get petErrNotUtf8;
   String get petErrDoctype;
   String get petErrNotSvg;

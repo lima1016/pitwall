@@ -65,12 +65,11 @@ void main() {
     expect(en.quickStartFailed('app', 'boom'), 'Could not start Claude in app: boom');
     expect(en.dashExactTokens('1,234'), '1,234 tokens');
     expect(en.panelTitle('web'), 'web project panel');
-    expect(en.petErrTooLarge('5MB'), 'The SVG is larger than 5MB.');
-    expect(en.petErrTooLarge('5MB', canRaise: true), contains('"${en.petMaxSvg}"'));
+    expect(en.petErrTooLarge('20MB'), 'The SVG is too large (max 20MB).');
     expect(en.petSizeSidebarCap(216), 'Below the sidebar, shown at 216px to fit its width.');
     expect(ko.petSizeSidebarCap(216), '사이드바 아래에서는 사이드바 폭에 맞춰 216px로 보입니다.');
     expect(ko.resume('app'), 'app(으)로 돌아가기');
-    expect(ko.petErrTooLarge('5MB', canRaise: true), contains('"${ko.petMaxSvg}"'));
+    expect(ko.petErrTooLarge('20MB'), 'SVG가 너무 큽니다 (최대 20MB).');
   });
 
   test('언어 중립 문구는 두 사전이 같다', () {

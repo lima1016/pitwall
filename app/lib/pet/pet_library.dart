@@ -58,8 +58,8 @@ class PetLibrary {
   }
 
   /// [src]를 기본 그림으로 하는 새 펫. 검사 실패면 [PetSvgException], 아무것도 만들지 않는다.
-  /// [maxBytes]는 사용자가 고른 가져오기 상한(`PetSettings.maxSvgBytes`).
-  Future<PetEntry> importNew(File src, {int maxBytes = defaultPetSvgKb * 1024}) async {
+  /// 상한은 20MB 고정(#31). [maxBytes]는 테스트가 작은 값으로 바꿔 끼울 때만 쓴다(20MB를 넘을 수 없다).
+  Future<PetEntry> importNew(File src, {int maxBytes = petSvgHardLimitBytes}) async {
     final text = await _readChecked(src, maxBytes);
     var id = _newId();
     while (await _dir(id).exists()) {
@@ -75,7 +75,7 @@ class PetLibrary {
   }
 
   /// 칸 하나를 [src]로 바꾼다.
-  Future<void> importSlot(String id, PetSlot slot, File src, {int maxBytes = defaultPetSvgKb * 1024}) async {
+  Future<void> importSlot(String id, PetSlot slot, File src, {int maxBytes = petSvgHardLimitBytes}) async {
     final target = _file(id, slot);
     final text = await _readChecked(src, maxBytes);
     await _write(target, text);

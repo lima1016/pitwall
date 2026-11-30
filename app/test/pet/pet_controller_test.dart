@@ -187,11 +187,12 @@ void main() {
       expect(pet.error, ko.petErrPicker);
     });
 
-    test('크기 초과·깨진 SVG는 오류를 보이고 펫을 만들지 않는다', () async {
-      pet.setMaxSvgKb(512);
-      picked = write('big.svg', utf8.encode(svg(4).replaceFirst('<circle', '${' ' * (512 * 1024)}<circle'))).path;
+    // #31: 상한은 20MB 고정. 넘으면 가져오지 않고 "최대 20MB"를 알린다.
+    test('20MB를 넘는 SVG·깨진 SVG는 오류를 보이고 펫을 만들지 않는다', () async {
+      picked = write('big.svg', utf8.encode(svg(4).replaceFirst('<circle', '${' ' * (20 * 1024 * 1024)}<circle'))).path;
       await pet.importNew();
-      expect(pet.error, ko.petErrTooLarge('512KB', canRaise: true));
+      expect(pet.error, ko.petErrTooLarge('20MB'));
+      expect(pet.settings.pets, isEmpty);
       picked = write('broken.svg', '<svg><g').path;
       await pet.importNew();
       expect(pet.error, ko.petErrBroken);
@@ -253,31 +254,40 @@ void main() {
       expect(none.settings.pets, isEmpty);
     });
 
-    test('가져오기는 설정한 상한을 따르고, 상한을 낮춰도 이미 가져온 펫은 그대로 보인다', () async {
-      final big = utf8.encode(svg(4).replaceFirst('<circle', '${' ' * (1024 * 1024)}<circle'));
-      pet.setMaxSvgKb(512);
+    test('#31: 예전 기본 상한(5MB)보다 큰 SVG도 20MB 이하면 가져온다', () async {
+      final big = utf8.encode(svg(4).replaceFirst('<circle', '${' ' * (6 * 1024 * 1024)}<circle'));
       picked = write('big.svg', big).path;
       await pet.importNew();
-      expect(pet.error, ko.petErrTooLarge('512KB', canRaise: true));
-      pet.setMaxSvgKb(2048);
-      await pet.importNew();
       expect(pet.error, isNull);
-      final id = pet.settings.selected!;
-      expect(pet.svgFor(PetMood.idle), isNotNull);
-      pet.setMaxSvgKb(512);
-      await pet.select(null);
-      await pet.select(id);
       expect(pet.svgFor(PetMood.idle), isNotNull);
     });
 
-    test('고를 수 없는 상한 값은 무시하고, 고른 값은 저장된다', () async {
-      pet.setMaxSvgKb(3000);
-      expect(pet.settings.maxSvgKb, defaultPetSvgKb);
-      pet.setMaxSvgKb(20480);
-      expect(pet.settings.maxSvgKb, 20480);
-      await pet.saved;
-      expect(store.load().maxSvgKb, 20480);
-      expect((jsonDecode(settingsFile.readAsStringSync())['pet'] as Map)['max_svg_kb'], 20480);
+    test('#31: 예전 설정의 max_svg_kb(512)는 무시하고, 저장하면 빠진다. 다른 필드는 그대로', () async {
+      settingsFile.writeAsStringSync(jsonEncode({
+        'theme': 'light',
+        'language': 'en',
+        'server_exe': r'C:\tools\pitwall.exe',
+        'future': {'x': 1},
+        'pet': {'enabled': false, 'size': 96, 'max_svg_kb': 512},
+      }));
+      final old = make();
+      addTearDown(old.dispose);
+      await old.ready;
+      expect(old.settings.enabled, isFalse);
+      expect(old.settings.size, 96);
+      // 예전 상한 512KB보다 큰 파일도 받는다.
+      picked = write('mid.svg', utf8.encode(svg(4).replaceFirst('<circle', '${' ' * (1024 * 1024)}<circle'))).path;
+      await old.importNew();
+      expect(old.error, isNull);
+      await old.saved;
+      final json = jsonDecode(settingsFile.readAsStringSync()) as Map;
+      expect((json['pet'] as Map).containsKey('max_svg_kb'), isFalse);
+      expect((json['pet'] as Map)['size'], 96);
+      expect((json['pet'] as Map)['enabled'], isFalse);
+      expect(json['theme'], 'light');
+      expect(json['language'], 'en');
+      expect(json['server_exe'], r'C:\tools\pitwall.exe');
+      expect(json['future'], {'x': 1});
     });
 
     test('크기·위치·켜기 설정은 저장된다', () async {

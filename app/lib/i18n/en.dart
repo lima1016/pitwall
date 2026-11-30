@@ -622,8 +622,6 @@ class EnStrings extends Strings {
   String petImportHint(String limit) =>
       'SVG up to $limit. Without per-state images, the base image shows the state through motion.';
   @override
-  final petMaxSvg = 'Max file size';
-  @override
   final petImporting = 'Importing…';
   @override
   final petRename = 'Rename';
@@ -666,9 +664,7 @@ class EnStrings extends Strings {
   @override
   final petMoodDone = 'Pet: finished';
   @override
-  String petErrTooLarge(String limit, {bool canRaise = false}) => canRaise
-      ? 'The SVG is larger than $limit. You can raise the limit under "$petMaxSvg" above.'
-      : 'The SVG is larger than $limit.';
+  String petErrTooLarge(String limit) => 'The SVG is too large (max $limit).';
   @override
   final petErrNotUtf8 = 'Not a UTF-8 text SVG.';
   @override
