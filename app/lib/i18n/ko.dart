@@ -160,6 +160,10 @@ class KoStrings extends Strings {
   @override
   final sessionDismiss = '보드에서 지우기';
   @override
+  final tabClose = '탭 닫기';
+  @override
+  final tabCloseDismiss = '닫고 보드에서 지우기';
+  @override
   String dismissFailed(String m) => '세션을 지우지 못했습니다: $m';
   @override
   final notConnected = 'pitwall에 연결되어 있지 않습니다.';

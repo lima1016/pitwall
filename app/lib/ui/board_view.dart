@@ -14,7 +14,6 @@ import 'focus_screen.dart';
 import 'permission_actions.dart';
 import 'project_home.dart';
 import 'session_card.dart';
-import 'stop_confirm.dart';
 import 'terminal_pane.dart';
 import 'top_bar.dart' show openNewSession;
 
@@ -418,19 +417,14 @@ class _FocusHeader extends StatelessWidget {
 
   static const _narrowBelow = 420.0;
 
-  Future<void> _confirmStop(BuildContext context) => confirmStopSession(context, controller, session);
-
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
     final s = session;
-    final stopping = controller.isStopping(s);
     return LayoutBuilder(
       builder: (context, box) {
-        // 아주 좁으면 상태 배지를 빼고 중지 버튼은 아이콘만 (이름은 툴팁).
+        // 아주 좁으면 상태 배지를 빼고 돌아가기는 아이콘만. 세션 중지는 탭 ×가 맡는다 (DESIGN.md 8.1 "탭 닫기").
         final narrow = box.maxWidth < _narrowBelow;
-        final stopLabel = stopping ? L.sessionStopping : L.sessionStop;
-        final onStop = stopping ? null : () => _confirmStop(context);
         return Row(
           children: [
             // 돌아가기 라벨과 세션 이름은 자리가 모자라면 함께 말줄임한다 (영어 라벨이 더 길 수 있다).
@@ -488,13 +482,6 @@ class _FocusHeader extends StatelessWidget {
                 ],
               ),
             ),
-            if (s.canStop) ...[
-              const SizedBox(width: S.s2),
-              if (narrow)
-                PwIconButton(icon: Icons.stop_circle_outlined, tooltip: stopLabel, onPressed: onStop)
-              else
-                PwButton(label: stopLabel, icon: Icons.stop_circle_outlined, kind: ButtonKind.danger, onPressed: onStop),
-            ],
           ],
         );
       },

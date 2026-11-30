@@ -168,6 +168,10 @@ class EnStrings extends Strings {
   @override
   final sessionDismiss = 'Remove from board';
   @override
+  final tabClose = 'Close tab';
+  @override
+  final tabCloseDismiss = 'Close and remove from board';
+  @override
   String dismissFailed(String m) => 'Could not remove the session: $m';
   @override
   final notConnected = 'Not connected to pitwall.';

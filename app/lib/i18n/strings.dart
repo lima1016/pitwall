@@ -120,6 +120,10 @@ abstract class Strings {
   String stopFailed(String m);
   String get sessionDismiss;
   String dismissFailed(String m);
+
+  /// 크게 보기 탭 × 툴팁: observed(탭만 닫기), 끝난 세션(닫고 보드에서 지우기). owned 살아 있음은 [sessionStop].
+  String get tabClose;
+  String get tabCloseDismiss;
   String get notConnected;
   String get errorClose;
 
