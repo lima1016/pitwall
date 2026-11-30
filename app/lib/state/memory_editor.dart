@@ -36,7 +36,7 @@ class MemoryConflict {
 String describeApiError(Object e) => e is ApiException ? e.toString() : Ko.notConnected;
 
 class MemoryEditor extends ChangeNotifier {
-  MemoryEditor({required MemoryLoader load, required MemorySaver save}) : _load = load, _save = save;
+  MemoryEditor({required this._load, required this._save});
 
   final MemoryLoader _load;
   final MemorySaver _save;
