@@ -6,6 +6,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'launch_types.dart';
 import 'runtime.dart';
 import 'types.dart';
 
@@ -41,7 +42,7 @@ class PitwallApi {
     req.headers.set(HttpHeaders.acceptHeader, 'application/json');
     final res = await req.close().timeout(const Duration(seconds: 10));
     final body = await res.transform(utf8.decoder).join();
-    if (res.statusCode != HttpStatus.ok) throw ApiException(res.statusCode);
+    if (res.statusCode != HttpStatus.ok) throw ApiException(res.statusCode, _errorMessage(body));
     try {
       return jsonDecode(body);
     } on FormatException {
@@ -54,24 +55,44 @@ class PitwallApi {
   Future<List<Session>> sessions() async => parseSessions(await _getJson('/api/sessions'));
 
   /// 본문 없는 성공(204 등)을 기대하는 쓰기 요청. 실패면 [ApiException].
-  Future<void> _write(String method, String path, [Map<String, Object?>? body]) async {
+  Future<void> _write(String method, String path, [Map<String, Object?>? body]) => _send(method, path, body);
+
+  /// 쓰기 요청. 성공이면 응답 JSON(없거나 깨졌으면 null), 실패면 [ApiException].
+  /// 새 worktree 만들기는 git을 돌려 오래 걸릴 수 있어 [timeout]을 따로 받는다.
+  Future<Object?> _send(
+    String method,
+    String path, [
+    Map<String, Object?>? body,
+    Duration timeout = const Duration(seconds: 15),
+  ]) async {
     final req = await _http.openUrl(method, _uri(path));
     req.headers.set(HttpHeaders.authorizationHeader, _bearer);
     if (body != null) {
       req.headers.contentType = ContentType.json;
       req.write(jsonEncode(body));
     }
-    final res = await req.close().timeout(const Duration(seconds: 15));
+    final res = await req.close().timeout(timeout);
     final text = await res.transform(utf8.decoder).join();
-    if (res.statusCode >= 200 && res.statusCode < 300) return;
-    String? message;
+    if (res.statusCode >= 200 && res.statusCode < 300) {
+      if (text.isEmpty) return null;
+      try {
+        return jsonDecode(text);
+      } on FormatException {
+        return null;
+      }
+    }
+    throw ApiException(res.statusCode, _errorMessage(text));
+  }
+
+  /// 오류 본문 `{ error }`의 문구. JSON이 아니면 null (상태 코드만 쓴다).
+  static String? _errorMessage(String text) {
     try {
       final json = jsonDecode(text);
-      if (json is Map && json['error'] is String) message = json['error'] as String;
+      if (json is Map && json['error'] is String) return json['error'] as String;
     } on FormatException {
-      // 본문이 JSON이 아니면 상태 코드만 쓴다.
+      // 본문이 JSON이 아니다.
     }
-    throw ApiException(res.statusCode, message);
+    return null;
   }
 
   static String _seg(String id) => Uri.encodeComponent(id);
@@ -90,6 +111,26 @@ class PitwallApi {
 
   /// 끝난 세션을 보드에서 지운다. 204 뒤 서버가 `session.removed`를 보낸다. 살아 있으면 400.
   Future<void> dismissSession(String id) => _write('DELETE', '/api/sessions/${_seg(id)}');
+
+  // ---- M5.3 사이드바·새 세션. 모두 사용자가 누른 버튼에서만 부른다. ----
+
+  /// 프로젝트 추가 후보 (홈 아래 git 저장소, 등록된 것 제외).
+  Future<List<DiscoverCandidate>> discover() async => parseDiscover(await _getJson('/api/discover'));
+
+  /// 프로젝트 등록. 응답(201 + Project)은 쓰지 않고 목록을 다시 받는다.
+  Future<void> addProject(String path) => _write('POST', '/api/projects', {'path': path});
+
+  /// 프로젝트 등록 해제. 파일은 건드리지 않는다.
+  Future<void> removeProject(String id) => _write('DELETE', '/api/projects/${_seg(id)}');
+
+  /// 새 owned 세션. 응답은 201 + Session. 못 읽으면 [FormatException].
+  Future<Session> createSession(CreateSessionRequest req) async {
+    final json = await _send('POST', '/api/sessions', req.toJson(), const Duration(seconds: 60));
+    return Session.fromJson(json) ?? (throw const FormatException('session'));
+  }
+
+  /// `GET /api/projects/:id/git` 본문 그대로 (git 실패는 422 [ApiException]).
+  Future<Object?> gitSummary(String projectId) => _getJson('/api/projects/${_seg(projectId)}/git');
 
   /// `/ws` 연결. 거절(401/403)이면 [WebSocketException], 서버가 없으면 [SocketException].
   Future<WebSocket> openSocket() => WebSocket.connect(
