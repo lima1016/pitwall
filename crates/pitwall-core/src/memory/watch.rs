@@ -9,6 +9,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
+use notify::event::{CreateKind, RemoveKind};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
 use super::{CLAUDE_DIR, rel_path_of};
@@ -159,11 +160,23 @@ fn collect(
                 if matches!(event.kind, EventKind::Create(_)) || !watching {
                     st.watch_claude_dir(id);
                 }
-            } else if let Some(rel) = rel_path_of(root, path) {
+            } else if let Some(rel) = rel_path_of(root, path)
+                && !is_folder(&event.kind, path)
+            {
                 pending.insert((id.clone(), rel));
             }
         }
     }
+}
+
+/// 폴더 이벤트인가. `.claude/` 아래 폴더는 경로 규칙은 통과하지만 메모리 파일이 아니다.
+/// 이벤트 종류가 폴더라고 알려 주지 않는 OS(Windows 등)가 있어 지금 폴더인지도 본다.
+/// 지워진 폴더는 종류로만 알 수 있어서, 종류를 모르면 알리는 쪽으로 둔다.
+fn is_folder(kind: &EventKind, path: &Path) -> bool {
+    matches!(
+        kind,
+        EventKind::Create(CreateKind::Folder) | EventKind::Remove(RemoveKind::Folder)
+    ) || std::fs::metadata(path).is_ok_and(|m| m.is_dir())
 }
 
 fn is_claude_dir(root: &Path, path: &Path) -> bool {
@@ -247,6 +260,25 @@ mod tests {
 
         fs::remove_file(root.join("CLAUDE.md")).unwrap();
         wait_for(&mut rx, &p.id, "CLAUDE.md");
+    }
+
+    #[test]
+    fn folders_under_claude_dir_are_not_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("app");
+        fs::create_dir_all(root.join(".claude")).unwrap();
+        let p = project(&root);
+        let bus = EventBus::default();
+        let mut rx = bus.subscribe();
+        let w = MemoryWatcher::new(bus).unwrap();
+        w.sync(std::slice::from_ref(&p));
+        settle();
+
+        // 폴더는 메모리 파일이 아니다. 같은 묶음에 들어가면 `.claude/agents`가 먼저 나온다.
+        fs::create_dir(root.join(".claude").join("agents")).unwrap();
+        fs::write(root.join("CLAUDE.md"), "x").unwrap();
+        let seen = wait_for(&mut rx, &p.id, "CLAUDE.md");
+        assert!(seen.iter().all(|s| s == "CLAUDE.md"), "{seen:?}");
     }
 
     #[test]
