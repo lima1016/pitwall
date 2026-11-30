@@ -7,7 +7,6 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../i18n/strings.dart';
-import 'pet_svg.dart';
 
 enum PetPosition {
   sidebar('sidebar'),
@@ -44,17 +43,8 @@ const maxPetSize = 320;
 const defaultPetSize = 64;
 const maxPetNameLength = 40;
 
-/// 펫 SVG 가져오기 상한으로 고를 수 있는 값(KB): 512KB, 2MB, 5MB, 10MB, 20MB.
-/// 가장 큰 값은 절대 상한([petSvgHardLimitBytes])과 같다.
-const petSvgLimitChoicesKb = [512, 2048, 5120, 10240, 20480];
-const defaultPetSvgKb = 5120;
-
-/// 고를 수 있는 값이면 그 값(정수), 아니면 null.
-int? parsePetSvgKb(Object? v) {
-  if (v is! num || !v.isFinite || v != v.roundToDouble()) return null;
-  final kb = v.toInt();
-  return petSvgLimitChoicesKb.contains(kb) ? kb : null;
-}
+// SVG 크기 상한은 20MB 고정(`petSvgHardLimitBytes`, #31). 예전 버전이 쓴 `max_svg_kb`는 읽을 때 무시하고
+// 다음 저장 때 `pet` 객체에서 빠진다.
 
 final _idPattern = RegExp(r'^[a-z0-9]{1,32}$');
 
@@ -112,7 +102,6 @@ class PetSettings {
     this.position = PetPosition.sidebar,
     this.size = defaultPetSize,
     this.bubble = true,
-    this.maxSvgKb = defaultPetSvgKb,
     this.selected,
     this.pets = const [],
   });
@@ -121,12 +110,6 @@ class PetSettings {
   final PetPosition position;
   final int size;
   final bool bubble;
-
-  /// 가져올 SVG의 최대 크기(KB). [petSvgLimitChoicesKb] 중 하나.
-  final int maxSvgKb;
-
-  /// 가져오기 상한(바이트). 어떤 값이 들어와도 절대 상한을 넘지 않는다.
-  int get maxSvgBytes => effectivePetSvgLimit(maxSvgKb * 1024);
 
   /// 고른 펫 id. null이면 내장 펫.
   final String? selected;
@@ -144,7 +127,6 @@ class PetSettings {
     PetPosition? position,
     int? size,
     bool? bubble,
-    int? maxSvgKb,
     String? Function()? selected,
     List<PetEntry>? pets,
   }) => PetSettings(
@@ -152,7 +134,6 @@ class PetSettings {
     position: position ?? this.position,
     size: size == null ? this.size : clampPetSize(size),
     bubble: bubble ?? this.bubble,
-    maxSvgKb: parsePetSvgKb(maxSvgKb) ?? this.maxSvgKb,
     selected: selected == null ? this.selected : selected(),
     pets: pets ?? this.pets,
   );
@@ -162,7 +143,6 @@ class PetSettings {
     'position': position.wire,
     'size': size,
     'bubble': bubble,
-    'max_svg_kb': maxSvgKb,
     'selected': selected,
     'pets': [for (final p in pets) p.toJson()],
   };
@@ -192,7 +172,6 @@ class PetSettings {
       position: position,
       size: size is num && size.isFinite ? clampPetSize(size) : defaultPetSize,
       bubble: bubble is bool ? bubble : true,
-      maxSvgKb: parsePetSvgKb(v['max_svg_kb']) ?? defaultPetSvgKb,
       selected: sel is String && seen.contains(sel) ? sel : null,
       pets: List.unmodifiable(pets),
     );

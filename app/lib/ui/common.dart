@@ -1,10 +1,85 @@
-// 여러 화면이 같이 쓰는 작은 위젯: 상태 배지, 빈 상태, 버튼, 호버 표면, 오류 배너.
+// 여러 화면이 같이 쓰는 작은 위젯: 상태 배지, 작업 중 고리, 빈 상태, 버튼, 호버 표면, 오류 배너.
 
+import 'dart:math' as math;
+
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
 import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../theme/tokens.dart';
+
+/// 작업 중 고리 (목업 `.spin`): 오른쪽 1/4이 빈 고리가 천천히 돈다.
+/// 접근성 "애니메이션 줄이기"(`MediaQuery.disableAnimations`)면 같은 고리가 멈춰 있다.
+/// `TickerMode`가 꺼진 곳(가려진 경로 등)에서는 프레임을 요청하지 않는다.
+class RunSpinner extends StatefulWidget {
+  const RunSpinner({super.key, required this.color, this.size = 9, this.stroke = 1.5});
+  final Color color;
+  final double size;
+  final double stroke;
+
+  /// 한 바퀴. 목업(0.9초)보다 느리게 돌려 보드에 여러 개가 있어도 산만하지 않게 한다.
+  static const period = Duration(milliseconds: 1600);
+
+  @override
+  State<RunSpinner> createState() => _RunSpinnerState();
+}
+
+class _RunSpinnerState extends State<RunSpinner> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: RunSpinner.period);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
+      _c.stop();
+      _c.value = 0;
+    } else if (!_c.isAnimating) {
+      _c.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => RotationTransition(
+    turns: _c,
+    child: CustomPaint(
+      size: Size.square(widget.size),
+      painter: _ArcPainter(color: widget.color, stroke: widget.stroke),
+    ),
+  );
+}
+
+class _ArcPainter extends CustomPainter {
+  const _ArcPainter({required this.color, required this.stroke});
+  final Color color;
+  final double stroke;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = (Offset.zero & size).deflate(stroke / 2);
+    // 0 = 3시 방향, 시계 방향. 오른쪽 사분면(-45°~45°)을 비운다.
+    canvas.drawArc(
+      rect,
+      math.pi / 4,
+      math.pi * 3 / 2,
+      false,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = stroke
+        ..strokeCap = StrokeCap.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_ArcPainter old) => old.color != color || old.stroke != stroke;
+}
 
 /// 웹 `StatusBadge`: 투명 배경 + 글자색 35% 테두리, 점 + 라벨. 색만으로 구분하지 않는다.
 class StatusBadge extends StatelessWidget {
@@ -42,40 +117,158 @@ class StatusBadge extends StatelessWidget {
   }
 }
 
-/// 웹 `EmptyState`: 흐린 아이콘(48px), 제목, 설명, 선택적 버튼을 가운데 정렬.
+/// 빈 상태 하나 (DESIGN.md 8.1 "M6.0 UI 개편" 빈 상태, 목업 `.empty`): 44px 둥근 상자 안 아이콘, 제목, 설명,
+/// 선택인 명령 칩(복사), 선택인 행동 버튼. 보드·서버 없음·프로젝트 빈 화면·대시보드·패널이 모두 쓴다.
 class EmptyState extends StatelessWidget {
-  const EmptyState({super.key, required this.icon, this.title, this.lines = const [], this.action});
+  const EmptyState({
+    super.key,
+    required this.icon,
+    this.title,
+    this.caption,
+    this.lines = const [],
+    this.command,
+    this.action,
+  });
   final IconData icon;
   final String? title;
+
+  /// 제목 아래 mono 한 줄 (경로 등).
+  final String? caption;
   final List<String> lines;
+
+  /// 있으면 `$ 명령` 칩과 [복사].
+  final String? command;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) => Center(
+    child: SingleChildScrollView(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 468), // 420 + 양쪽 24
+        child: Padding(
+          padding: const EdgeInsets.all(S.s4),
+          child: EmptyStateBody(
+            icon: icon,
+            title: title,
+            caption: caption,
+            lines: lines,
+            command: command,
+            action: action,
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// 빈 상태의 내용만 (가운데 정렬·스크롤 없이). 스크롤 안 패널(대시보드, 대화상자)은 이것을 바로 쓴다.
+class EmptyStateBody extends StatelessWidget {
+  const EmptyStateBody({
+    super.key,
+    required this.icon,
+    this.title,
+    this.caption,
+    this.lines = const [],
+    this.command,
+    this.action,
+  });
+  final IconData icon;
+  final String? title;
+  final String? caption;
+  final List<String> lines;
+  final String? command;
   final Widget? action;
 
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    return Center(
-      child: SingleChildScrollView(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 440),
-          child: Padding(
-            padding: const EdgeInsets.all(S.s4),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(icon, size: 48, color: p.faint),
-                if (title != null) ...[
-                  const SizedBox(height: S.s3),
-                  Text(title!, textAlign: TextAlign.center, style: F.text(size: 16, weight: 590, color: p.fg)),
-                ],
-                for (final l in lines) ...[
-                  const SizedBox(height: S.s2),
-                  Text(l, textAlign: TextAlign.center, style: F.text(size: 13, color: p.muted, height: 1.5)),
-                ],
-                if (action != null) ...[const SizedBox(height: S.s4), action!],
-              ],
-            ),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          key: const ValueKey('empty-icon'),
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            color: p.surface,
+            borderRadius: BorderRadius.circular(R.lg),
+            border: Border.all(color: p.line),
           ),
+          child: Icon(icon, size: 22, color: p.muted),
         ),
+        if (title != null) ...[
+          const SizedBox(height: 14),
+          Text(
+            title!,
+            textAlign: TextAlign.center,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: F.text(size: 15, weight: 590, color: p.fg),
+          ),
+        ],
+        if (caption != null) ...[
+          const SizedBox(height: 4),
+          Text(
+            caption!,
+            textAlign: TextAlign.center,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: F.code(size: 11.5, color: p.muted),
+          ),
+        ],
+        for (final l in lines) ...[
+          const SizedBox(height: 10),
+          Text(l, textAlign: TextAlign.center, style: F.text(size: 13, color: p.muted, height: 1.5)),
+        ],
+        if (command != null) ...[const SizedBox(height: 16), CommandChip(command!)],
+        if (action != null) ...[SizedBox(height: command == null ? S.s4 : 16), action!],
+      ],
+    );
+  }
+}
+
+/// 명령 칩 (목업 `.cmdchip`): `termBg`, mono, 흐린 `$` + 명령 + [복사]. 복사하면 아이콘이 체크로 바뀐다.
+class CommandChip extends StatefulWidget {
+  const CommandChip(this.command, {super.key});
+  final String command;
+
+  @override
+  State<CommandChip> createState() => _CommandChipState();
+}
+
+class _CommandChipState extends State<CommandChip> {
+  bool _copied = false;
+
+  Future<void> _copy() async {
+    await Clipboard.setData(ClipboardData(text: widget.command));
+    if (mounted) setState(() => _copied = true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 5, 5, 5),
+      decoration: BoxDecoration(
+        color: p.termBg,
+        borderRadius: BorderRadius.circular(R.md),
+        border: Border.all(color: p.line),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('\$', style: F.code(size: 12, color: p.faint)),
+          const SizedBox(width: 10),
+          Flexible(
+            child: Text(widget.command, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.code(size: 12, color: p.fg)),
+          ),
+          const SizedBox(width: 10),
+          PwIconButton(
+            icon: _copied ? Icons.check : Icons.copy_rounded,
+            tooltip: _copied ? L.copied : L.copyCommand,
+            onPressed: _copy,
+          ),
+        ],
       ),
     );
   }
@@ -245,6 +438,106 @@ class Label extends StatelessWidget {
     upper ? text.toUpperCase() : text,
     style: F.text(size: 11, weight: 510, color: context.pal.muted).copyWith(letterSpacing: upper ? 0.6 : 0),
   );
+}
+
+/// 세그먼트 컨트롤 (목업 `.seg`, DESIGN.md 8.1 "M6.0 UI 개편"): 설정 창의 테마·언어, 보드 필터·보기 전환.
+/// 고른 칸은 `surface` 바탕. 칸마다 `ValueKey('$keyPrefix-$id')`(누르는 곳)와 `…-option`(Semantics).
+/// 아이콘만 있는 칸은 `label`을 툴팁과 접근성 라벨로 쓴다.
+class Segmented<T> extends StatelessWidget {
+  const Segmented({
+    super.key,
+    required this.value,
+    required this.options,
+    required this.onChanged,
+    required this.keyPrefix,
+    this.semanticPrefix,
+  });
+  final T value;
+  final List<SegmentOption<T>> options;
+  final ValueChanged<T> onChanged;
+  final String keyPrefix;
+
+  /// 접근성 라벨 앞에 붙는 이름(예: "테마").
+  final String? semanticPrefix;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    Widget option(SegmentOption<T> o) {
+      final on = o.value == value;
+      final fg = on ? p.fg : p.muted;
+      final iconOnly = o.iconOnly && o.icon != null;
+      Widget pill = Container(
+        height: 24,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          color: on ? p.surface : const Color(0x00000000),
+          borderRadius: BorderRadius.circular(R.sm),
+          border: Border.all(color: on ? p.lineStrong : const Color(0x00000000)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (o.icon != null) Icon(o.icon, size: 14, color: fg),
+            if (o.icon != null && !iconOnly) const SizedBox(width: 6),
+            if (!iconOnly)
+              Text(o.label, maxLines: 1, softWrap: false, style: F.text(size: 12, weight: 550, color: fg)),
+            if (o.count != null) ...[
+              const SizedBox(width: 6),
+              Text(
+                '${o.count}',
+                style: F.text(size: 12, weight: 500, color: p.faint).copyWith(
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ],
+        ),
+      );
+      if (iconOnly) pill = Tooltip(message: o.label, child: pill);
+      final prefix = semanticPrefix;
+      return Semantics(
+        key: ValueKey('$keyPrefix-${o.id}-option'),
+        button: true,
+        selected: on,
+        label: prefix == null ? o.label : '$prefix: ${o.label}',
+        excludeSemantics: true,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
+            key: ValueKey('$keyPrefix-${o.id}'),
+            behavior: HitTestBehavior.opaque,
+            onTap: () => onChanged(o.value),
+            child: pill,
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: p.fillHover,
+        borderRadius: BorderRadius.circular(R.md),
+        border: Border.all(color: p.line),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [for (final o in options) option(o)]),
+    );
+  }
+}
+
+class SegmentOption<T> {
+  const SegmentOption(this.value, this.label, {required this.id, this.icon, this.iconOnly = false, this.count});
+  final T value;
+  final String label;
+
+  /// 키 조각 (`theme-light`의 `light`).
+  final String id;
+  final IconData? icon;
+  final bool iconOnly;
+
+  /// 있으면 라벨 뒤에 흐린 숫자.
+  final int? count;
 }
 
 /// 오류 배너 + [닫기].

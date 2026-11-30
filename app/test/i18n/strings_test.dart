@@ -51,7 +51,6 @@ void main() {
     expect(en.projectHomeFinished(1), startsWith('1 finished session can'));
     expect(en.projectHomeFinished(2), startsWith('2 finished sessions can'));
     expect(en.waitingCount(2), '2 waiting');
-    expect(en.dashMoreModels(3), '+3 more');
 
     expect(ko.exitTitle(1), '세션 1개가 실행 중입니다');
     expect(ko.notifyMany(2), '세션 2개를 확인하세요');
@@ -65,12 +64,11 @@ void main() {
     expect(en.quickStartFailed('app', 'boom'), 'Could not start Claude in app: boom');
     expect(en.dashExactTokens('1,234'), '1,234 tokens');
     expect(en.panelTitle('web'), 'web project panel');
-    expect(en.petErrTooLarge('5MB'), 'The SVG is larger than 5MB.');
-    expect(en.petErrTooLarge('5MB', canRaise: true), contains('"${en.petMaxSvg}"'));
+    expect(en.petErrTooLarge('20MB'), 'The SVG is too large (max 20MB).');
     expect(en.petSizeSidebarCap(216), 'Below the sidebar, shown at 216px to fit its width.');
     expect(ko.petSizeSidebarCap(216), '사이드바 아래에서는 사이드바 폭에 맞춰 216px로 보입니다.');
     expect(ko.resume('app'), 'app(으)로 돌아가기');
-    expect(ko.petErrTooLarge('5MB', canRaise: true), contains('"${ko.petMaxSvg}"'));
+    expect(ko.petErrTooLarge('20MB'), 'SVG가 너무 큽니다 (최대 20MB).');
   });
 
   test('언어 중립 문구는 두 사전이 같다', () {
@@ -87,5 +85,25 @@ void main() {
     }
     expect(en.languageSystem, 'System');
     expect(ko.languageSystem, '시스템');
+  });
+
+  test('M6.0 시간 문구: 초·분·시간·일, 버림, 음수는 0초', () {
+    expect(ko.agoShort(const Duration(seconds: 12)), '12초');
+    expect(ko.agoShort(const Duration(seconds: 179)), '2분');
+    expect(ko.ago(const Duration(minutes: 3)), '3분 전');
+    expect(ko.elapsedFor(const Duration(minutes: 12, seconds: 59)), '12분째');
+    expect(ko.agoShort(const Duration(hours: 5, minutes: 59)), '5시간');
+    expect(ko.agoShort(const Duration(days: 3, hours: 2)), '3일');
+    expect(ko.agoShort(const Duration(seconds: -5)), '0초');
+    expect(en.agoShort(const Duration(seconds: 12)), '12s');
+    expect(en.ago(const Duration(minutes: 3)), '3m ago');
+    expect(en.elapsedFor(const Duration(hours: 2)), 'for 2h');
+  });
+
+  test('M6.0 보드 요약: 대기 0이면 뒤 조각 없음. 영어는 단수·복수', () {
+    expect(ko.boardSummary(7, 2), '세션 7개 · 대기 2');
+    expect(ko.boardSummary(3, 0), '세션 3개');
+    expect(en.boardSummary(1, 0), '1 session');
+    expect(en.boardSummary(7, 2), '7 sessions · 2 waiting');
   });
 }

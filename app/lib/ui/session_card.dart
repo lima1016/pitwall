@@ -1,14 +1,24 @@
-// 세션 카드 (DESIGN.md 8장 가운데, 8.1). 카드 빈 곳을 누르면 크게 보기.
-// 안쪽 버튼([허용] [거부] [×])은 자기 동작만 하고 카드를 열지 않는다.
+// 세션 카드와 목록 줄 (DESIGN.md 8.1 "M6.0 UI 개편" 보드). 카드·줄 빈 곳을 누르면 크게 보기.
+// 안쪽 버튼([허용] [거부…] [×])은 자기 동작만 하고 카드를 열지 않는다. 권한 응답은 버튼을 눌렀을 때만.
+// 서버가 요청 마감·모델·토큰을 주지 않으므로 남은 시간 막대와 모델 메타는 그리지 않는다.
 
 import 'package:material_ui/material_ui.dart';
 
 import '../api/types.dart';
 import '../i18n/strings.dart';
+import '../state/status_groups.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
 import 'permission_actions.dart';
 
+/// `current_activity`를 도구와 대상으로 나눈다("Bash: cargo test" → ("Bash", "cargo test")). 아니면 (null, 전체).
+(String?, String) splitActivity(String activity) {
+  final i = activity.indexOf(': ');
+  if (i <= 0 || i > 40) return (null, activity);
+  return (activity.substring(0, i), activity.substring(i + 2));
+}
+
+/// 대기·작업 중 카드. 완료 묶음은 [SessionRow].
 class SessionCard extends StatelessWidget {
   const SessionCard({
     super.key,
@@ -19,6 +29,7 @@ class SessionCard extends StatelessWidget {
     required this.onAnswer,
     required this.dismissing,
     required this.onDismiss,
+    this.now,
   });
   final Session session;
 
@@ -30,101 +41,394 @@ class SessionCard extends StatelessWidget {
   final bool dismissing;
   final VoidCallback onDismiss;
 
+  /// 경과 시간 기준 (테스트에서 바꿔 끼운다).
+  final DateTime? now;
+
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
     final s = session;
     final waiting = s.status.isWaiting;
-    return HoverSurface(
-      onTap: onOpen,
-      borderColor: waiting ? p.hot.withValues(alpha: 0.35) : p.line,
-      padding: const EdgeInsets.all(S.s3),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    final now = this.now ?? DateTime.now();
+    final pending = s.pending;
+    final updated = s.updatedAt, started = s.startedAt;
+    final foot = waiting
+        ? (updated == null ? null : L.ago(now.difference(updated)))
+        : (started == null || s.status.isFinished ? null : L.elapsedFor(now.difference(started)));
+
+    final children = <Widget>[
+      Row(
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(weight: 590, color: p.fg)),
-              ),
-              const SizedBox(width: S.s2),
-              StatusBadge(s.status),
-              if (s.status.isFinished) ...[
-                const SizedBox(width: S.s1),
-                PwIconButton(icon: Icons.close, tooltip: L.sessionDismiss, onPressed: dismissing ? null : onDismiss),
-              ],
-            ],
+          Expanded(
+            child: Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 13.5, weight: 590, color: p.fg)),
           ),
-          const SizedBox(height: S.s1 + 2),
-          Row(
-            children: [
-              Flexible(
-                child: Text(
-                  projectName ?? L.projectsUnclassified,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: F.text(size: 12, color: p.muted),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: S.s1 + 2),
-                child: Text('·', style: F.text(size: 12, color: p.faint)),
-              ),
-              Icon(Icons.call_split, size: 13, color: p.faint),
-              const SizedBox(width: S.s1),
-              Flexible(
-                child: Text(
-                  s.branch ?? L.cardNoBranch,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: s.branch == null ? F.text(size: 12, color: p.faint) : F.code(size: 12, color: p.muted),
-                ),
-              ),
-            ],
+          const SizedBox(width: S.s2),
+          Flexible(child: StatusPill(s.status)),
+          if (s.status.isFinished) ...[
+            const SizedBox(width: S.s1),
+            PwIconButton(icon: Icons.close, tooltip: L.sessionDismiss, onPressed: dismissing ? null : onDismiss),
+          ],
+        ],
+      ),
+      SessionMeta(projectName: projectName, branch: s.branch, stale: s.stale),
+      if (pending is PermissionPending && s.status == Status.needsPermission)
+        _AskBox(session: s, pending: pending, answering: answering, onAnswer: onAnswer)
+      else if (pending case InputPending(:final message)) ...[
+        if (message.isNotEmpty)
+          Text(
+            '“$message”',
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+            style: F.text(size: 12.5, color: p.fg2, height: 1.45),
           ),
-          if (s.stale) ...[
-            const SizedBox(height: S.s2),
-            Row(
-              children: [
-                Icon(Icons.schedule, size: 13, color: p.muted),
-                const SizedBox(width: S.s1),
-                Text(L.cardStale, style: F.text(size: 12, color: p.muted)),
-              ],
-            ),
-          ],
-          if (s.pending is PermissionPending) ...[
-            const SizedBox(height: S.s3),
-            PermissionBlock(session: s, busy: answering, onAnswer: onAnswer),
-          ],
-          if (s.pending case InputPending(:final message)) ...[
-            const SizedBox(height: S.s3),
-            if (message.isNotEmpty) ...[
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: S.s2, vertical: S.s1 + 2),
-                decoration: BoxDecoration(color: p.hotBg, borderRadius: BorderRadius.circular(R.sm)),
-                child: Text(message, maxLines: 3, overflow: TextOverflow.ellipsis, style: F.text(size: 13, color: p.fg)),
-              ),
-              const SizedBox(height: S.s2),
-            ],
-            AnswerHint(owned: s.isOwned),
-          ],
-          if (s.currentActivity != null) ..._field(p, L.cardActivity, s.currentActivity!, mono: true),
-          if (s.lastPrompt != null) ..._field(p, L.cardLastPrompt, s.lastPrompt!, maxLines: 2),
+        AnswerHint(owned: s.isOwned),
+      ] else if (s.currentActivity case final activity?)
+        ActivityLine(activity),
+      if (foot != null)
+        Container(
+          padding: const EdgeInsets.only(top: 10),
+          decoration: BoxDecoration(border: Border(top: BorderSide(color: p.line))),
+          child: Text(foot, style: F.text(size: 11.5, color: p.faint)),
+        ),
+    ];
+
+    return _CardSurface(
+      hot: waiting,
+      onTap: onOpen,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < children.length; i++) ...[if (i > 0) const SizedBox(height: 10), children[i]],
         ],
       ),
     );
   }
+}
 
-  List<Widget> _field(Palette p, String label, String value, {bool mono = false, int maxLines = 1}) => [
-    const SizedBox(height: S.s3),
-    Label(label),
-    const SizedBox(height: S.s1),
-    Text(
-      value,
-      maxLines: maxLines,
-      overflow: TextOverflow.ellipsis,
-      style: mono ? F.code(color: p.fg2) : F.text(size: 13, color: p.fg2, height: 1.45),
-    ),
-  ];
+/// 카드 바탕 (목업 `.card`, 대기면 `.card.hot`: hotLine 테두리 + 4px hotBg 고리). 그림자 대신 선으로 층을 나눈다.
+class _CardSurface extends StatefulWidget {
+  const _CardSurface({required this.hot, required this.onTap, required this.child});
+  final bool hot;
+  final VoidCallback onTap;
+  final Widget child;
+
+  @override
+  State<_CardSurface> createState() => _CardSurfaceState();
+}
+
+class _CardSurfaceState extends State<_CardSurface> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final border = widget.hot ? p.hotLine : (_hover ? p.lineStrong : p.line);
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: Container(
+          margin: widget.hot ? const EdgeInsets.all(4) : EdgeInsets.zero,
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: p.surface,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: border),
+            boxShadow: widget.hot ? [BoxShadow(color: p.hotBg, spreadRadius: 4)] : null,
+          ),
+          child: widget.child,
+        ),
+      ),
+    );
+  }
+}
+
+/// 상태 pill (목업 `.pill`): 대기는 hot(방패/말풍선), 작업 중은 run(도는 고리 `RunSpinner`), 그 밖은 상태 색 점.
+class StatusPill extends StatelessWidget {
+  const StatusPill(this.status, {super.key});
+  final Status status;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final group = statusGroupOf(status);
+    final (fg, bg) = switch (group) {
+      StatusGroup.waiting => (p.hot, p.hotBg),
+      StatusGroup.working => (p.run, p.runBg),
+      StatusGroup.done => (p.status(status), p.fillHover),
+    };
+    final Widget icon = switch (status) {
+      Status.needsPermission => Icon(Icons.shield_outlined, size: 11, color: fg),
+      Status.needsInput => Icon(Icons.chat_bubble_outline, size: 11, color: fg),
+      // 천천히 도는 고리. 애니메이션 줄이기면 멈춘다.
+      Status.working || Status.starting => RunSpinner(color: fg),
+      _ => Container(width: 6, height: 6, decoration: BoxDecoration(color: fg, shape: BoxShape.circle)),
+    };
+    return Container(
+      height: 20,
+      padding: const EdgeInsets.symmetric(horizontal: 7),
+      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(10)),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          icon,
+          const SizedBox(width: 5),
+          Flexible(
+            child: Text(
+              L.status(status),
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.ellipsis,
+              style: F.text(size: 11, weight: 590, color: fg),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 메타 줄: 폴더 + 프로젝트, 가지 + 브랜치(있을 때만), stale 안내. 모델은 서버가 주지 않는다.
+class SessionMeta extends StatelessWidget {
+  const SessionMeta({super.key, required this.projectName, required this.branch, this.stale = false});
+  final String? projectName;
+  final String? branch;
+  final bool stale;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    Widget item(IconData icon, String text, {bool mono = false}) => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 12, color: p.faint),
+        const SizedBox(width: 5),
+        Flexible(
+          child: Text(
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: mono ? F.code(size: 11, color: p.muted) : F.text(size: 11.5, color: p.muted),
+          ),
+        ),
+      ],
+    );
+    return Wrap(
+      spacing: 12,
+      runSpacing: 4,
+      children: [
+        item(Icons.folder_outlined, projectName ?? L.projectsUnclassified),
+        if (branch case final b?) item(Icons.call_split, b, mono: true),
+        if (stale) item(Icons.schedule, L.cardStale),
+      ],
+    );
+  }
+}
+
+/// 현재 활동: "도구: 대상"이면 도구는 흐린 mono, 대상은 보통 글자.
+class ActivityLine extends StatelessWidget {
+  const ActivityLine(this.activity, {super.key});
+  final String activity;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final (tool, target) = splitActivity(activity);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.baseline,
+      textBaseline: TextBaseline.alphabetic,
+      children: [
+        if (tool != null) ...[
+          Flexible(
+            flex: 0,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 120),
+              child: Text(tool, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.code(size: 12, color: p.faint)),
+            ),
+          ),
+          const SizedBox(width: 8),
+        ],
+        Expanded(
+          child: Text(target, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 12.5, color: p.fg2)),
+        ),
+      ],
+    );
+  }
+}
+
+/// 권한 요청 상자 (목업 `.ask`): 명령 코드 블록 + [허용] [거부…] 또는 어디서 답할지 안내.
+class _AskBox extends StatelessWidget {
+  const _AskBox({required this.session, required this.pending, required this.answering, required this.onAnswer});
+  final Session session;
+  final PermissionPending pending;
+  final bool answering;
+  final AnswerCallback onAnswer;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final requestId = session.answerableRequestId;
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: p.surface2,
+        borderRadius: BorderRadius.circular(R.md),
+        border: Border.all(color: p.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          CommandBlock(pending.summary.isEmpty ? pending.toolName : pending.summary),
+          const SizedBox(height: S.s2),
+          if (requestId != null)
+            // 요청이 바뀌면 사유 입력 상태를 새로 시작한다.
+            PermissionActions(key: ValueKey(requestId), busy: answering, onAnswer: onAnswer)
+          else
+            AnswerHint(owned: session.isOwned),
+        ],
+      ),
+    );
+  }
+}
+
+/// 명령 코드 블록 (`termBg`, mono). 카드에서는 한 줄 말줄임, 검사 패널에서는 줄바꿈.
+class CommandBlock extends StatelessWidget {
+  const CommandBlock(this.text, {super.key, this.wrap = false});
+  final String text;
+  final bool wrap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+      decoration: BoxDecoration(
+        color: p.termBg,
+        borderRadius: BorderRadius.circular(R.sm),
+        border: Border.all(color: p.line),
+      ),
+      child: Text(
+        text,
+        maxLines: wrap ? null : 1,
+        softWrap: wrap,
+        overflow: wrap ? null : TextOverflow.ellipsis,
+        style: F.code(size: 12, color: p.fg),
+      ),
+    );
+  }
+}
+
+/// 목록 줄 (목업 `.lrow`, 높이 40): 상태 아이콘, 제목, "프로젝트 · 브랜치", 상태 글자, 경과. 끝난 세션은 [×].
+class SessionRow extends StatefulWidget {
+  const SessionRow({
+    super.key,
+    required this.session,
+    required this.projectName,
+    required this.onOpen,
+    required this.dismissing,
+    required this.onDismiss,
+    this.first = false,
+    this.now,
+  });
+  final Session session;
+  final String? projectName;
+  final VoidCallback onOpen;
+  final bool dismissing;
+  final VoidCallback onDismiss;
+  final bool first;
+  final DateTime? now;
+
+  @override
+  State<SessionRow> createState() => _SessionRowState();
+}
+
+class _SessionRowState extends State<SessionRow> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final s = widget.session;
+    final now = widget.now ?? DateTime.now();
+    final at = s.updatedAt;
+    final Widget icon = switch (s.status) {
+      Status.idle || Status.ended => Icon(Icons.check, size: 14, color: p.ok),
+      Status.failed => Icon(Icons.error_outline, size: 14, color: p.bad),
+      Status.stopped => Icon(Icons.stop_circle_outlined, size: 14, color: p.muted),
+      final st => Center(
+        child: Container(width: 6, height: 6, decoration: BoxDecoration(color: p.status(st), shape: BoxShape.circle)),
+      ),
+    };
+    final meta = [widget.projectName ?? L.projectsUnclassified, ?s.branch, if (s.stale) L.cardStale].join(' · ');
+    final muted = F.text(size: 12, color: p.muted);
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onOpen,
+        child: Container(
+          height: 40,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          decoration: BoxDecoration(
+            color: _hover ? p.fillHover : const Color(0x00000000),
+            border: widget.first ? null : Border(top: BorderSide(color: p.line)),
+          ),
+          child: LayoutBuilder(
+            builder: (context, box) {
+              final wide = box.maxWidth >= 520;
+              return Row(
+                children: [
+                  SizedBox(width: 18, child: icon),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    flex: 3,
+                    child: Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 13, color: p.fg2)),
+                  ),
+                  if (wide) ...[
+                    const SizedBox(width: 12),
+                    Expanded(
+                      flex: 2,
+                      child: Text(meta, maxLines: 1, overflow: TextOverflow.ellipsis, style: muted),
+                    ),
+                  ],
+                  const SizedBox(width: 12),
+                  Flexible(
+                    flex: 1,
+                    child: Text(
+                      L.status(s.status),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: muted,
+                    ),
+                  ),
+                  if (wide && at != null) ...[
+                    const SizedBox(width: 12),
+                    SizedBox(
+                      width: 72,
+                      child: Text(
+                        L.ago(now.difference(at)),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.right,
+                        style: muted,
+                      ),
+                    ),
+                  ],
+                  if (s.status.isFinished) ...[
+                    const SizedBox(width: 6),
+                    PwIconButton(icon: Icons.close, tooltip: L.sessionDismiss, onPressed: widget.dismissing ? null : widget.onDismiss),
+                  ],
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
 }

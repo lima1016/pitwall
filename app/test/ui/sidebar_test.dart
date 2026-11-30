@@ -155,14 +155,16 @@ Future<void> openMenu(WidgetTester tester, String id) async {
 
 void main() {
   group('사이드바 목록', () {
+    // M6.0: "프로젝트" 섹션 제목 옆 [+] 아이콘 (DESIGN.md 8.1 "M6.0 UI 개편").
     testWidgets('[프로젝트 추가]는 "전체 세션" 위', (tester) async {
       await pumpSidebar(tester);
-      final add = tester.getTopLeft(find.text(ko.projectsAdd));
+      final add = tester.getTopLeft(find.byTooltip(ko.projectsAdd));
       final all = tester.getTopLeft(find.text(ko.projectsAll));
       expect(add.dy, lessThan(all.dy));
     });
 
-    testWidgets('프로젝트 줄: 상태 종류별 점과 개수, 끝난 세션은 완료/실패, 툴팁은 전체 개수. 전체·미분류 줄에는 점 없음', (tester) async {
+    // M6.0: 점 옆 숫자는 없애고 개수는 접근성 라벨·툴팁에만 둔다.
+    testWidgets('프로젝트 줄: 상태 종류별 점(개수는 라벨에), 끝난 세션은 완료/실패, 툴팁은 전체 개수. 전체·미분류 줄에는 점 없음', (tester) async {
       final list = [
         session('a1', status: Status.working),
         session('a2', status: Status.working),
@@ -178,8 +180,10 @@ void main() {
       expect(find.byKey(const ValueKey('dot-p1-done')), findsOneWidget);
       expect(find.byKey(const ValueKey('dot-p1-failed')), findsOneWidget);
       expect(find.byKey(const ValueKey('dot-p1-idle')), findsNothing);
-      expect(find.descendant(of: find.byKey(const ValueKey('dot-p1-working')), matching: find.text('2')), findsOneWidget);
-      expect(find.descendant(of: find.byKey(const ValueKey('dot-p1-done')), matching: find.text('2')), findsOneWidget);
+      String label(String key) => tester.widget<Semantics>(find.byKey(ValueKey(key))).properties.label!;
+      expect(label('dot-p1-working'), '${ko.status(Status.working)}: 2');
+      expect(label('dot-p1-done'), '${ko.projectsDone}: 2');
+      expect(find.descendant(of: find.byKey(const ValueKey('dot-p1-working')), matching: find.text('2')), findsNothing);
       expect(find.byKey(const ValueKey('dot-p2-working')), findsNothing);
       expect(find.byWidgetPredicate((w) => w is KeyedSubtree && '${w.key}'.contains('dot-all')), findsNothing);
       expect(find.byKey(const ValueKey('project-unclassified')), findsOneWidget);
@@ -292,7 +296,7 @@ void main() {
   group('프로젝트 추가 창', () {
     testWidgets('후보 목록(등록된 것 제외), 검색으로 거르고, 누르면 그 경로로 1건 추가 후 닫힌다', (tester) async {
       final c = await pumpSidebar(tester);
-      await tester.tap(find.text(ko.projectsAdd));
+      await tester.tap(find.byTooltip(ko.projectsAdd));
       await tester.pumpAndSettle();
       expect(find.text(ko.addTitle), findsWidgets);
       expect(find.text(r'C:\git\api'), findsOneWidget);
@@ -310,7 +314,7 @@ void main() {
 
     testWidgets('검색 결과가 없으면 안내, 후보가 없으면 빈 상태', (tester) async {
       final c = await pumpSidebar(tester);
-      await tester.tap(find.text(ko.projectsAdd));
+      await tester.tap(find.byTooltip(ko.projectsAdd));
       await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const ValueKey('add-search')), 'zzz');
       await tester.pump();
@@ -319,7 +323,7 @@ void main() {
       await tester.pumpAndSettle();
 
       c.found = const [];
-      await tester.tap(find.text(ko.projectsAdd));
+      await tester.tap(find.byTooltip(ko.projectsAdd));
       await tester.pumpAndSettle();
       expect(find.text(ko.addEmptyTitle), findsOneWidget);
     });
@@ -328,7 +332,7 @@ void main() {
       final c = await pumpSidebar(tester);
       c.discoverError = const ApiException(500, 'scan failed');
       c.addError = const ApiException(409, 'already registered');
-      await tester.tap(find.text(ko.projectsAdd));
+      await tester.tap(find.byTooltip(ko.projectsAdd));
       await tester.pumpAndSettle();
       expect(find.text(ko.addDiscoverFailed('scan failed')), findsOneWidget);
 
@@ -348,7 +352,7 @@ void main() {
 
     testWidgets('Esc로 닫힌다', (tester) async {
       await pumpSidebar(tester);
-      await tester.tap(find.text(ko.projectsAdd));
+      await tester.tap(find.byTooltip(ko.projectsAdd));
       await tester.pumpAndSettle();
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();

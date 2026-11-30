@@ -61,11 +61,18 @@ void main() {
   LanguageController controller({Locale locale = const Locale('ko')}) =>
       LanguageController(SettingsStore(file), systemLocale: () => locale);
 
+  // M6.0: 언어 전환은 상단 바에서 설정 창 "일반"으로 옮겼다 (DESIGN.md 8.1 "M6.0 UI 개편").
+  Future<void> openSettings(WidgetTester tester) async {
+    await tester.tap(find.byKey(const ValueKey('topbar-settings')));
+    await tester.pumpAndSettle();
+  }
+
   group('언어 전환', () {
-    testWidgets('상단 바에 [시스템] [한국어] [English]. 누르면 화면 문구가 바로 영어로, 다시 누르면 한국어로', (tester) async {
+    testWidgets('설정 창에 [시스템] [한국어] [English]. 누르면 화면 문구가 바로 영어로, 다시 누르면 한국어로', (tester) async {
       final lang = controller();
       await pumpApp(tester, language: lang);
       expect(find.text(ko.boardEmptyTitle), findsOneWidget);
+      await openSettings(tester);
       expect(find.text(ko.languageSystem), findsWidgets);
       expect(find.text('한국어'), findsOneWidget);
       expect(find.text('English'), findsOneWidget);
@@ -86,6 +93,7 @@ void main() {
 
     testWidgets('고른 언어는 저장되어 다시 켜도 유지된다', (tester) async {
       await pumpApp(tester, language: controller());
+      await openSettings(tester);
       await tester.tap(find.byKey(const ValueKey('language-en')));
       await tester.pump();
       // 저장은 실제 파일 입출력이라 가짜 시계 밖에서 끝나기를 기다린다.
@@ -102,6 +110,7 @@ void main() {
       expect(again.choice, LanguageChoice.en);
       await pumpApp(tester, language: again);
       expect(find.text(en.boardEmptyTitle), findsOneWidget);
+      await openSettings(tester);
       final selected = tester.getSemantics(find.byKey(const ValueKey('language-en-option')));
       expect(selected.flagsCollection.isSelected, Tristate.isTrue);
     });
@@ -115,9 +124,17 @@ void main() {
       final lang = controller();
       final c = await pumpApp(tester, status: ConnectionStatus.connecting, language: lang);
       expect(find.text(ko.connConnecting), findsWidgets);
+      // 연결 중 스피너가 돌아 pumpAndSettle을 쓸 수 없다.
+      await tester.tap(find.byKey(const ValueKey('topbar-settings')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(find.byKey(const ValueKey('language-en')));
       await tester.pump();
       expect(find.text(en.connConnecting), findsWidgets);
+      expect(find.text(en.settingsGeneral), findsWidgets, reason: '열린 설정 창도 바로 바뀐다');
+      Navigator.of(tester.element(find.byKey(const ValueKey('settings-nav')))).pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
 
       c.debugSet(status: ConnectionStatus.open);
       await tester.pump();
@@ -201,8 +218,10 @@ void main() {
             setup: dash.standard,
           );
           await dash.openDashboard(tester);
-          // 패널 제목은 대문자로 그린다(Label upper).
-          expect(find.text(en.dashProjectTokens.toUpperCase()), findsOneWidget);
+          // 패널 제목은 목업 `.ph`처럼 대문자로 바꾸지 않는다. 머리줄 부제와 타일도 영어.
+          expect(find.text(en.dashProjectTokens), findsOneWidget);
+          expect(find.text(en.dashRange(2)), findsOneWidget);
+          expect(find.text(en.dashCostSub), findsOneWidget);
           expectClean(tester);
           // 프로젝트 상세를 펼쳐 모델 표까지.
           await tester.ensureVisible(find.byKey(const ValueKey('project-toggle-p1')));
@@ -225,7 +244,7 @@ void main() {
           expect(hangulTexts(tester), isEmpty);
         });
 
-        testWidgets('펫 창과 말풍선 ($label)', (tester) async {
+        testWidgets('펫 설정과 말풍선 ($label)', (tester) async {
           tester.view.physicalSize = size;
           tester.view.devicePixelRatio = 1;
           addTearDown(tester.view.reset);
@@ -245,7 +264,15 @@ void main() {
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      const Align(alignment: Alignment.topRight, child: PetMenuButton()),
+                      // 설정 창 "펫" 칸의 내용 폭(좁은 창의 설정 창 본문과 비슷하게).
+                      Align(
+                        alignment: Alignment.topRight,
+                        child: SizedBox(
+                          width: (size.width - 32 - 132).clamp(0, 520).toDouble(),
+                          height: size.height - 32,
+                          child: SingleChildScrollView(padding: const EdgeInsets.all(24), child: PetSettingsPane(pet: pet)),
+                        ),
+                      ),
                       PetLayer(pet: pet, sidebarWidth: Sidebar.width),
                     ],
                   ),
@@ -255,8 +282,6 @@ void main() {
           );
           await tester.pump();
           expect(find.text(en.petBubbleMixed(2)), findsOneWidget);
-          await tester.tap(find.byKey(const ValueKey('pet-menu')));
-          await tester.pump();
           await tester.pump(const Duration(milliseconds: 400));
           expect(find.text(en.petEnabled), findsOneWidget);
           expectClean(tester);

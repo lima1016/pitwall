@@ -76,28 +76,23 @@ void main() {
     }
   });
 
-  test('크기 초과 오류 문구에 그때의 상한이 나온다', () async {
-    try {
-      await checkPetSvg(svgOfSize(512 * 1024 + 1), maxBytes: 512 * 1024);
-      fail('거절해야 한다');
-    } on PetSvgException catch (e) {
-      expect(e.limitBytes, 512 * 1024);
-      expect(e.message, contains('512KB'));
-      expect(e.message, ko.petErrTooLarge('512KB', canRaise: true));
-    }
-    // 절대 상한에서는 올리라는 안내를 붙이지 않는다.
+  // #31: 상한은 20MB 고정. 넘으면 "최대 20MB"를 알린다(상한을 올리라는 안내는 없다).
+  test('20MB를 넘으면 거절하고 오류 문구에 최대 20MB', () async {
     final over = List<int>.filled(petSvgHardLimitBytes + 1, 32);
     try {
       await checkPetSvg(over);
       fail('거절해야 한다');
     } on PetSvgException catch (e) {
+      expect(e.limitBytes, petSvgHardLimitBytes);
       expect(e.message, ko.petErrTooLarge('20MB'));
+      expect(e.message, contains('20MB'));
     }
+    // 상한보다 큰 값을 넘겨도 20MB로 자른다.
     try {
-      await checkPetSvg(svgOfSize(5 * 1024 * 1024 + 1), maxBytes: 5 * 1024 * 1024);
+      await checkPetSvg(over, maxBytes: 1 << 40);
       fail('거절해야 한다');
     } on PetSvgException catch (e) {
-      expect(e.message, contains('5MB'));
+      expect(e.limitBytes, petSvgHardLimitBytes);
     }
   });
 

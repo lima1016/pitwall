@@ -86,30 +86,16 @@ void main() {
       expect(isValidPetId(''), isFalse);
     });
 
-    test('SVG 최대 크기: 기본 5MB, 고를 수 있는 값만 받고 나머지는 기본값', () {
-      expect(petSvgLimitChoicesKb, [512, 2048, 5120, 10240, 20480]);
-      expect(defaultPetSvgKb, 5120);
-      expect(const PetSettings().maxSvgKb, 5120);
-      expect(PetSettings.fromJson({}).maxSvgKb, 5120);
-      for (final kb in petSvgLimitChoicesKb) {
-        expect(PetSettings.fromJson({'max_svg_kb': kb}).maxSvgKb, kb);
-      }
-      expect(PetSettings.fromJson({'max_svg_kb': 2048.0}).maxSvgKb, 2048);
-      for (final bad in [0, -1, 1000, 512.5, 999999, 'big', null, true, double.nan]) {
-        expect(PetSettings.fromJson({'max_svg_kb': bad}).maxSvgKb, defaultPetSvgKb, reason: '$bad');
-      }
-    });
-
-    test('SVG 최대 크기는 절대 상한(20MB)을 넘지 않는다', () {
+    // #31: 사용자가 고르는 상한(max_svg_kb)은 없앴다. 상한은 20MB 고정.
+    test('SVG 크기 상한은 20MB 고정. 예전 max_svg_kb는 읽을 때 무시하고 쓰지 않는다', () {
       expect(petSvgHardLimitBytes, 20 * 1024 * 1024);
-      // 설정 파일을 손으로 고쳐도 상한을 넘는 값은 기본값.
-      expect(PetSettings.fromJson({'max_svg_kb': 40960}).maxSvgKb, defaultPetSvgKb);
-      // 코드에서 직접 만들어도 바이트 상한은 절대 상한으로 자른다.
-      expect(const PetSettings(maxSvgKb: 1 << 30).maxSvgBytes, petSvgHardLimitBytes);
-      expect(const PetSettings(maxSvgKb: 512).maxSvgBytes, 512 * 1024);
-      // copyWith는 고를 수 있는 값만 받는다.
-      expect(const PetSettings().copyWith(maxSvgKb: 2048).maxSvgKb, 2048);
-      expect(const PetSettings(maxSvgKb: 2048).copyWith(maxSvgKb: 3000).maxSvgKb, 2048);
+      for (final old in [512, 2048, 40960, 'big', null]) {
+        final s = PetSettings.fromJson({'max_svg_kb': old, 'size': 96, 'bubble': false});
+        expect(s.size, 96, reason: '다른 필드는 그대로 ($old)');
+        expect(s.bubble, isFalse);
+        expect(s.toJson().containsKey('max_svg_kb'), isFalse);
+      }
+      expect(const PetSettings().toJson().containsKey('max_svg_kb'), isFalse);
     });
 
     test('이름이 없거나 비면 기본 이름, 너무 길면 자른다', () {
@@ -143,7 +129,6 @@ void main() {
         position: PetPosition.corner,
         size: 96,
         bubble: false,
-        maxSvgKb: 10240,
         selected: 'abc',
         pets: [
           PetEntry(id: 'abc', name: '고양이', slots: {PetSlot.base, PetSlot.done}),
@@ -163,8 +148,7 @@ void main() {
       expect(back.position, PetPosition.corner);
       expect(back.size, 96);
       expect(back.bubble, isFalse);
-      expect(back.maxSvgKb, 10240);
-      expect((json['pet'] as Map)['max_svg_kb'], 10240);
+      expect((json['pet'] as Map).containsKey('max_svg_kb'), isFalse);
       expect(back.selected, 'abc');
       expect(back.pets.single.name, '고양이');
       expect(back.pets.single.slots, {PetSlot.base, PetSlot.done});

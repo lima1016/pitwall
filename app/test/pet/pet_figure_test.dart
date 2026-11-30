@@ -30,6 +30,9 @@ Future<void> pumpFigure(
   double size = 96,
   bool reduce = false,
 }) async {
+  // 테스트 공통 설정은 플랫폼 "애니메이션 줄이기"를 켜 둔다(flutter_test_config.dart). 켜져 있으면
+  // AnimationController가 forward를 빨리 끝내므로 실제 앱처럼 시간을 재려면 플랫폼 값도 맞춘다.
+  tester.platformDispatcher.accessibilityFeaturesTestValue = FakeAccessibilityFeatures(disableAnimations: reduce);
   await tester.pumpWidget(
     MaterialApp(
       theme: themeFor(Palette.dark),

@@ -36,25 +36,3 @@ int _compare(Session a, Session b) {
   if (tb == null) return 1;
   return ta.compareTo(tb);
 }
-
-/// "전체 세션" 보드의 한 묶음. `project`가 null이면 미분류(목록에 아직 없는 프로젝트 id 포함).
-class BoardGroup {
-  const BoardGroup(this.project, this.sessions);
-  final ProjectSummary? project;
-  final List<Session> sessions;
-}
-
-/// 등록된 프로젝트 순서로 묶는다. 세션 없는 프로젝트는 빼고, 미분류 묶음은 맨 뒤.
-List<BoardGroup> groupByProject(List<Session> sessions, List<ProjectSummary> projects) {
-  final known = {for (final p in projects) p.id};
-  final groups = <BoardGroup>[
-    for (final p in projects)
-      if (projectSessions(sessions, p.id) case final list when list.isNotEmpty) BoardGroup(p, list),
-  ];
-  final rest = [
-    for (final s in sessions)
-      if (s.projectId == null || !known.contains(s.projectId)) s,
-  ];
-  if (rest.isNotEmpty) groups.add(BoardGroup(null, rest));
-  return groups;
-}

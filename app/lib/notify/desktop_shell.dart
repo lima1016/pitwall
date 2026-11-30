@@ -2,9 +2,80 @@
 // Windows 런너(windows/runner/desktop_channel.cpp)가 Win32를 부르고 메서드 채널 `pitwall/desktop`으로 연다.
 // 알림 패키지(플러그인)를 쓰지 않는 이유는 DESIGN.md 13장. 판단 로직은 이 인터페이스만 안다.
 
+import 'package:flutter/foundation.dart' show ChangeNotifier;
 import 'package:flutter/services.dart';
 
 import 'notify_rules.dart';
+
+/// 커스텀 제목 표시줄의 창 명령 (DESIGN.md 8.1 "M6.0 UI 개편" 창 = 상단 바).
+/// 런너(desktop_channel.cpp)가 같은 방식의 채널 `pitwall/window`로 연다. 알림 채널과 나눈 것은
+/// 앱 쪽 메서드 핸들러가 채널마다 하나뿐이라 알림 클릭 핸들러와 겹치지 않게 하려는 것이다.
+/// 채널이 없거나(테스트, 다른 OS) 오류가 나도 던지지 않는다.
+class WindowChrome extends ChangeNotifier {
+  WindowChrome([MethodChannel? channel]) : _channel = channel ?? const MethodChannel(channelName) {
+    _channel.setMethodCallHandler(_onCall);
+  }
+
+  static const channelName = 'pitwall/window';
+
+  final MethodChannel _channel;
+  bool _maximized = false;
+  bool _disposed = false;
+
+  /// 창이 최대화돼 있는지 (최대화 버튼 아이콘, 위쪽 크기 조절 띠).
+  bool get maximized => _maximized;
+
+  Future<Object?> _onCall(MethodCall call) async {
+    if (call.method == 'maximizedChanged') {
+      final args = call.arguments;
+      final v = args is Map ? args['maximized'] : null;
+      if (v is bool) _set(v);
+    }
+    return null;
+  }
+
+  void _set(bool v) {
+    if (_disposed || v == _maximized) return;
+    _maximized = v;
+    notifyListeners();
+  }
+
+  Future<T?> _call<T>(String method) async {
+    try {
+      return await _channel.invokeMethod<T>(method);
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  /// 처음 최대화 상태를 읽는다.
+  Future<void> init() async {
+    final v = await _call<bool>('isMaximized');
+    if (v != null) _set(v);
+  }
+
+  /// 창 끌기 시작 (누른 채 움직이는 동안 시스템이 옮긴다).
+  Future<void> drag() => _call<void>('drag');
+
+  /// 위쪽 가장자리 크기 조절 시작.
+  Future<void> resizeTop() => _call<void>('resizeTop');
+
+  Future<void> minimize() => _call<void>('minimize');
+
+  Future<void> toggleMaximize() => _call<void>('toggleMaximize');
+
+  /// 창 닫기. 런너가 `WM_CLOSE`를 보내 시스템 X와 같은 종료 확인 흐름을 탄다.
+  Future<void> close() => _call<void>('close');
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _channel.setMethodCallHandler(null);
+    super.dispose();
+  }
+}
 
 abstract interface class DesktopShell {
   /// 앱 창이 맨 앞(활성)이고 최소화되지 않았는지. 모르면 false(알리는 쪽으로).

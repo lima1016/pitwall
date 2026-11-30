@@ -4,6 +4,8 @@
 // (`openProject`). 펼친 프로젝트 아래 세션 줄을 누르면 그 세션 터미널. "전체 세션"·"미분류"는 보드 거르기.
 // 쓰기 동작은 모두 사용자가 누른 버튼에서만 부른다.
 
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../api/types.dart';
@@ -11,6 +13,7 @@ import '../i18n/strings.dart';
 import '../settings/app_settings.dart';
 import '../state/board_controller.dart';
 import '../state/board_state.dart';
+import '../state/inbox.dart';
 import '../state/project_dots.dart';
 import '../state/project_nav.dart';
 import '../state/sidebar_tree.dart';
@@ -44,8 +47,25 @@ class _SidebarState extends State<Sidebar> {
   SidebarTree? _own;
   SidebarTree get _tree => widget.tree ?? (_own ??= SidebarTree(SettingsStore(null)));
 
+  /// 인박스 경과 시간을 1초마다 다시 그린다. 인박스가 비면 멈춘다.
+  Timer? _tick;
+
+  DateTime _now() => (widget.now ?? DateTime.now)();
+
+  void _syncTick(bool needed) {
+    if (needed && _tick == null) {
+      _tick = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (mounted) setState(() {});
+      });
+    } else if (!needed && _tick != null) {
+      _tick!.cancel();
+      _tick = null;
+    }
+  }
+
   @override
   void dispose() {
+    _tick?.cancel();
     _own?.dispose();
     super.dispose();
   }
@@ -78,6 +98,9 @@ class _SidebarState extends State<Sidebar> {
     final focusedProject = scoped ? null : controller.focused?.projectId;
     final layout = controller.split;
     final openKeys = layout == null ? const <String>{} : {...layout.paneIds.map(layout.keyOf).nonNulls};
+    final inbox = inboxSessions(board.sessions);
+    _syncTick(inbox.isNotEmpty);
+    final now = _now();
 
     Widget item(String key, String name, BoardFilter f, {IconData? icon}) {
       final counts = board.counts(f);
@@ -135,18 +158,13 @@ class _SidebarState extends State<Sidebar> {
       );
       if (!expanded) return row;
       final list = projectSessions(board.sessions, pr.id);
+      // 세션이 없으면 줄만 (M6.0: "세션 없음 · ▶ 시작" 줄은 없앴다. 줄의 [▶]로 시작한다).
+      if (list.isEmpty) return KeyedSubtree(key: ValueKey('tree-${pr.id}'), child: row);
       return Column(
         key: ValueKey('tree-${pr.id}'),
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           row,
-          if (list.isEmpty)
-            SidebarEmptyRow(
-              key: ValueKey('tree-empty-${pr.id}'),
-              projectId: pr.id,
-              projectName: pr.name,
-              onStart: controller.isQuickStarting(pr.id) ? null : () => controller.quickStart(pr),
-            ),
           for (final s in list)
             SidebarSessionRow(
               key: ValueKey('tree-session-${s.key}'),
@@ -169,23 +187,44 @@ class _SidebarState extends State<Sidebar> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            height: S.topbarH,
-            padding: const EdgeInsets.symmetric(horizontal: S.s3),
-            decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line))),
-            child: const Row(children: [_Wordmark()]),
-          ),
+          // 로고는 상단 바(제목 표시줄)로 옮겼다 (DESIGN.md 8.1 "M6.0 UI 개편").
           Expanded(
             child: ListView(
-              padding: const EdgeInsets.all(S.s2),
+              padding: const EdgeInsets.fromLTRB(S.s2, 10, S.s2, 10),
               children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(S.s2, S.s2, S.s2, S.s2),
-                  child: Label(L.projectsTitle, upper: true),
+                // "나를 기다리는 세션" 인박스 (DESIGN.md 8.1 "M6.0 UI 개편" 사이드바). 대기가 없으면 섹션째 없다.
+                if (inbox.isNotEmpty) ...[
+                  _SectionHeader(
+                    first: true,
+                    title: L.inboxTitle,
+                    trailing: Text(
+                      '${inbox.length}',
+                      key: const ValueKey('inbox-count'),
+                      style: F.text(size: 11, weight: 590, color: p.hot),
+                    ),
+                  ),
+                  for (final s in inbox)
+                    InboxItem(
+                      key: ValueKey('inbox-${s.key}'),
+                      session: s,
+                      projectName: board.projectName(s.projectId) ?? L.projectsUnclassified,
+                      now: now,
+                      onTap: () => controller.openSession(s),
+                    ),
+                ],
+                _SectionHeader(
+                  first: inbox.isEmpty,
+                  title: L.projectsTitle,
+                  trailing: _RowIconButton(
+                    key: const ValueKey('add-project'),
+                    icon: Icons.add,
+                    tooltip: L.projectsAdd,
+                    color: p.muted,
+                    size: 22,
+                    onPressed: () => showAddProjectDialog(context, controller),
+                  ),
                 ),
-                _AddProjectButton(onPressed: () => showAddProjectDialog(context, controller)),
-                const SizedBox(height: S.s1 + 2),
-                item('all', L.projectsAll, const AllFilter(), icon: Icons.grid_view_rounded),
+                item('all', L.projectsAll, const AllFilter(), icon: Icons.space_dashboard_outlined),
                 for (final pr in board.projects) project(pr),
                 if (board.hasUnclassified)
                   item('unclassified', L.projectsUnclassified, const UnclassifiedFilter(), icon: Icons.inbox_outlined),
@@ -203,10 +242,11 @@ class _SidebarState extends State<Sidebar> {
               ],
             ),
           ),
+          // 아래쪽: 연결 상태 한 줄. 펫은 이 줄 위에 배경 없이 얹힌다(펫 오버레이).
           Container(
-            padding: const EdgeInsets.all(S.s3),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             decoration: BoxDecoration(border: Border(top: BorderSide(color: p.line))),
-            child: ConnectionIndicator(status: controller.status),
+            child: ConnectionIndicator(status: controller.status, port: controller.api?.port),
           ),
         ],
       ),
@@ -214,55 +254,124 @@ class _SidebarState extends State<Sidebar> {
   }
 }
 
-class _Wordmark extends StatelessWidget {
-  const _Wordmark();
+/// 사이드바 섹션 제목 (목업 `.sec`): 11px 흐린 글자, 오른쪽에 개수나 [+].
+class _SectionHeader extends StatelessWidget {
+  const _SectionHeader({required this.title, this.trailing, this.first = false});
+  final String title;
+  final Widget? trailing;
+  final bool first;
 
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    return Row(
-      children: [
-        // 기하학적 워드마크: 보라 사각 안의 두 줄(트랙 + 피트 레인)
-        Container(
-          width: 20,
-          height: 20,
-          decoration: BoxDecoration(color: p.brand, borderRadius: BorderRadius.circular(R.sm - 1)),
-          padding: const EdgeInsets.all(5),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(height: 2, width: 10, color: p.onBrand),
-              Container(height: 2, width: 6, color: p.onBrand.withValues(alpha: 0.7)),
-            ],
+    return Padding(
+      padding: EdgeInsets.fromLTRB(S.s2, first ? 4 : 14, 4, 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: F.text(size: 11, weight: 590, color: p.faint).copyWith(letterSpacing: 0.44),
+            ),
           ),
-        ),
-        const SizedBox(width: S.s2),
-        Text(L.appName, style: F.text(size: 15, weight: 590, color: p.fg)),
-      ],
+          ?trailing,
+        ],
+      ),
     );
   }
 }
 
-/// [+ 프로젝트 추가]: 옅은 테두리의 고스트 버튼.
-class _AddProjectButton extends StatelessWidget {
-  const _AddProjectButton({required this.onPressed});
-  final VoidCallback onPressed;
+/// 인박스 한 줄: 종류 아이콘(권한 = 방패, 입력 = 말풍선), 제목, "종류 · 프로젝트", 경과 시간.
+/// 권한 요약·메시지는 넣지 않는다. 누르면 크게 보기(응답은 하지 않는다).
+class InboxItem extends StatefulWidget {
+  const InboxItem({
+    super.key,
+    required this.session,
+    required this.projectName,
+    required this.now,
+    required this.onTap,
+  });
+  final Session session;
+  final String projectName;
+  final DateTime now;
+  final VoidCallback onTap;
+
+  @override
+  State<InboxItem> createState() => _InboxItemState();
+}
+
+class _InboxItemState extends State<InboxItem> {
+  bool _hover = false;
 
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    return PwPressable(
-      onPressed: onPressed,
-      semanticLabel: L.projectsAdd,
-      borderColor: p.line,
-      padding: const EdgeInsets.symmetric(horizontal: S.s2, vertical: 6),
-      child: Row(
-        children: [
-          Icon(Icons.add, size: 15, color: p.muted),
-          const SizedBox(width: S.s2),
-          Text(L.projectsAdd, style: F.text(size: 13, weight: 510, color: p.fg2)),
-        ],
+    final s = widget.session;
+    final permission = s.status == Status.needsPermission;
+    final at = s.updatedAt;
+    final sub = '${L.status(s.status)} · ${widget.projectName}';
+    return Semantics(
+      button: true,
+      label: '${s.name}, $sub',
+      excludeSemantics: true,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: Container(
+            margin: const EdgeInsets.only(bottom: 1),
+            padding: const EdgeInsets.symmetric(horizontal: S.s2, vertical: 7),
+            decoration: BoxDecoration(
+              color: _hover ? p.fillHover : const Color(0x00000000),
+              borderRadius: BorderRadius.circular(7),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Icon(permission ? Icons.shield_outlined : Icons.chat_bubble_outline, size: 14, color: p.hot),
+                ),
+                const SizedBox(width: S.s2),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        s.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: F.text(size: 12.5, weight: 550, color: p.fg),
+                      ),
+                      Text(
+                        sub,
+                        key: ValueKey('inbox-sub-${s.key}'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: F.text(size: 11.5, color: p.muted),
+                      ),
+                    ],
+                  ),
+                ),
+                if (at != null) ...[
+                  const SizedBox(width: S.s2),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 1),
+                    child: Text(
+                      L.agoShort(widget.now.difference(at)),
+                      style: F.text(size: 11, color: p.faint).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -359,54 +468,23 @@ class _ProjectRowState extends State<_ProjectRow> {
               ),
             ),
           ),
+          // M6.0: 상태 점만 (개수 숫자·살아 있는 수 배지·대기 배지 없음, 개수는 툴팁과 접근성 라벨).
+          // "전체 세션"·"미분류"는 점 대신 살아 있는 수를 흐리게, 0이면 그리지 않는다.
           AnimatedOpacity(
+            key: ValueKey('dots-${widget.id}'),
             opacity: active ? 0 : 1,
             duration: const Duration(milliseconds: 120),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (widget.dots.isNotEmpty) ...[
-                  // 상태 종류가 아주 많으면(최대 7) 줄을 넘지 않게 살짝 줄인다. 보통은 그대로 크기.
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 112),
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerRight,
-                      child: _Dots(projectId: widget.id, dots: widget.dots),
-                    ),
-                  ),
-                  const SizedBox(width: S.s2 - 2),
-                ],
-                if (widget.waiting > 0) ...[
-                  Tooltip(
-                    message: L.waitingCount(widget.waiting),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                      decoration: BoxDecoration(
-                        color: p.hotBg,
-                        borderRadius: BorderRadius.circular(R.pill),
-                        border: Border.all(color: p.hot.withValues(alpha: 0.4)),
-                      ),
-                      child: Text('${widget.waiting}', style: F.text(size: 11, weight: 590, color: p.hot)),
-                    ),
-                  ),
-                  const SizedBox(width: S.s1),
-                ],
-                Container(
-                  constraints: const BoxConstraints(minWidth: 20),
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(R.pill),
-                    border: Border.all(color: p.line),
-                  ),
-                  child: Text(
+            child: widget.dots.isNotEmpty
+                ? Padding(
+                    padding: const EdgeInsets.only(right: 2),
+                    child: _Dots(projectId: widget.id, dots: widget.dots),
+                  )
+                : widget.menu == null && widget.live > 0
+                ? Text(
                     '${widget.live}',
-                    textAlign: TextAlign.center,
-                    style: F.text(size: 11, weight: 510, color: p.muted),
-                  ),
-                ),
-              ],
-            ),
+                    style: F.text(size: 11.5, color: p.faint).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+                  )
+                : const SizedBox.shrink(),
           ),
         ],
       ),
@@ -528,12 +606,14 @@ class _RowIconButton extends StatelessWidget {
     required this.color,
     required this.onPressed,
     this.pressed = false,
+    this.size = 24,
   });
   final IconData icon;
   final String tooltip;
   final Color color;
   final VoidCallback? onPressed;
   final bool pressed;
+  final double size;
 
   @override
   Widget build(BuildContext context) {
@@ -549,14 +629,14 @@ class _RowIconButton extends StatelessWidget {
           color: pressed ? hover : const Color(0x00000000),
           hoverColor: hover,
           radius: R.xs,
-          child: SizedBox(width: 24, height: 24, child: Icon(icon, size: 16, color: color)),
+          child: SizedBox(width: size, height: size, child: Icon(icon, size: size < 24 ? 14 : 16, color: color)),
         ),
       ),
     );
   }
 }
 
-/// 상태 종류별 점 + 개수. 색만으로 구분하지 않도록 툴팁·접근성 라벨에 이름을 쓴다.
+/// 상태 종류별 점 하나씩 (M6.0: 숫자 없음). 대기 점은 옅은 hot 고리. 개수는 접근성 라벨(과 줄 툴팁)에 남는다.
 class _Dots extends StatelessWidget {
   const _Dots({required this.projectId, required this.dots});
   final String projectId;
@@ -569,30 +649,20 @@ class _Dots extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         for (var i = 0; i < dots.length; i++) ...[
-          if (i > 0) const SizedBox(width: 6),
+          if (i > 0) const SizedBox(width: 4),
           Semantics(
             key: ValueKey('dot-$projectId-${dots[i].kind.name}'),
             label: '${dots[i].kind.label}: ${dots[i].count}',
             excludeSemantics: true,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (dots[i].kind == DotKind.done)
-                  Icon(Icons.check_circle_outline, size: 10, color: p.muted)
-                else
-                  Container(
-                    width: 6,
-                    height: 6,
-                    decoration: BoxDecoration(color: p.status(dots[i].kind.status!), shape: BoxShape.circle),
-                  ),
-                const SizedBox(width: 3),
-                Text(
-                  '${dots[i].count}',
-                  style: F.text(size: 11, weight: 590, color: p.muted).copyWith(
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ],
+            child: Container(
+              width: 6,
+              height: 6,
+              margin: const EdgeInsets.symmetric(horizontal: 1),
+              decoration: BoxDecoration(
+                color: dots[i].kind == DotKind.done ? p.ok : p.status(dots[i].kind.status!),
+                shape: BoxShape.circle,
+                boxShadow: dots[i].kind.status?.isWaiting ?? false ? [BoxShadow(color: p.hotBg, spreadRadius: 3)] : null,
+              ),
             ),
           ),
         ],
@@ -601,25 +671,37 @@ class _Dots extends StatelessWidget {
   }
 }
 
-/// 연결 상태 점 + 라벨. 색만으로 구분하지 않도록 라벨을 같이 쓴다.
+/// 연결 상태 점 + 라벨 한 줄. 실시간이고 포트를 알면 "실시간 · `127.0.0.1:포트`".
+/// 색만으로 구분하지 않도록 라벨을 같이 쓴다.
 class ConnectionIndicator extends StatelessWidget {
-  const ConnectionIndicator({super.key, required this.status});
+  const ConnectionIndicator({super.key, required this.status, this.port});
   final ConnectionStatus status;
+  final int? port;
 
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
     final (color, label) = switch (status) {
       ConnectionStatus.connecting => (p.muted, L.connConnecting),
-      ConnectionStatus.open => (p.ok, L.connOpen),
+      ConnectionStatus.open => (p.ok, port == null ? L.connOpen : L.connLive('127.0.0.1:$port')),
       ConnectionStatus.reconnecting => (p.hot, L.connReconnecting),
       ConnectionStatus.serverDown => (p.bad, L.connDown),
     };
     return Row(
       children: [
-        Container(width: 7, height: 7, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
-        const SizedBox(width: S.s2),
-        Expanded(child: Text(label, style: F.text(size: 12, color: p.muted))),
+        Container(
+          width: 7,
+          height: 7,
+          decoration: BoxDecoration(
+            color: color,
+            shape: BoxShape.circle,
+            boxShadow: status == ConnectionStatus.open ? [BoxShadow(color: p.okBg, spreadRadius: 3)] : null,
+          ),
+        ),
+        const SizedBox(width: 7),
+        Expanded(
+          child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 11.5, color: p.muted)),
+        ),
       ],
     );
   }

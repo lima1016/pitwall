@@ -1,6 +1,7 @@
 // 토큰 쌓은 막대 목록과 색 범례 (DESIGN.md 8.1 "M5.4 대시보드" → "가독성 개편 + 프로젝트별 토큰").
 // 한 줄 = 이름 | 입력·출력·캐시 읽기·캐시 쓰기를 쌓은 가로 막대 + 끝에 축약 총 토큰 | 비용(보조).
 // 프로젝트별 토큰과 모델별 사용량이 같은 위젯을 써서 색·열 폭이 맞는다. 패키지 없이 CustomPainter로 그린다.
+// M6.0: 줄 사이 가로선 대신 막대 칸에 25% 간격 세로 눈금선 (목업 `.chart`).
 
 import 'dart:math' as math;
 
@@ -111,8 +112,7 @@ class TokenStackList extends StatelessWidget {
         final labelWidth = labelWidthFor(box.maxWidth);
         return Column(
           children: [
-            for (var i = 0; i < rows.length; i++)
-              _TokenStackRow(row: rows[i], max: max, labelWidth: labelWidth, last: i == rows.length - 1),
+            for (final r in rows) _TokenStackRow(row: r, max: max, labelWidth: labelWidth),
           ],
         );
       },
@@ -121,21 +121,20 @@ class TokenStackList extends StatelessWidget {
 }
 
 class _TokenStackRow extends StatelessWidget {
-  const _TokenStackRow({required this.row, required this.max, required this.labelWidth, required this.last});
+  const _TokenStackRow({required this.row, required this.max, required this.labelWidth});
   final TokenRow row;
   final int max;
   final double labelWidth;
-  final bool last;
 
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
     final t = row.tokens;
     final cost = row.cost;
-    final body = Container(
+    // 줄 사이 선 대신 막대 칸에 25% 간격 눈금선(목업 `.chart`). 줄이 붙어 있어 세로로 이어진다.
+    final body = SizedBox(
       key: ValueKey('token-row-${row.key}'),
       height: TokenStackList.rowHeight,
-      decoration: BoxDecoration(border: last ? null : Border(bottom: BorderSide(color: p.lineSoft))),
       child: Row(
         children: [
           SizedBox(
@@ -151,11 +150,15 @@ class _TokenStackRow extends StatelessWidget {
           ),
           const SizedBox(width: S.s3),
           Expanded(
-            child: switch (row.status) {
-              RowStatus.ok => _bar(p, t!),
-              RowStatus.noData => _quiet(p, L.dashNoData, row.reason == null ? null : L.dashFailed(row.reason!)),
-              RowStatus.loading => _quiet(p, L.dashLoading, null),
-            },
+            child: CustomPaint(
+              key: const ValueKey('bar-grid'),
+              painter: _GridPainter(color: p.lineSoft, reserve: TokenStackList.valueWidth + S.s2),
+              child: switch (row.status) {
+                RowStatus.ok => _bar(p, t!),
+                RowStatus.noData => _quiet(p, L.dashNoData, row.reason == null ? null : L.dashFailed(row.reason!)),
+                RowStatus.loading => _quiet(p, L.dashLoading, null),
+              },
+            ),
           ),
           SizedBox(
             width: TokenStackList.costWidth,
@@ -233,6 +236,27 @@ class _TokenStackRow extends StatelessWidget {
       },
     );
   }
+}
+
+/// 막대 칸의 25%·50%·75%·100% 세로 눈금선. 오른쪽 [reserve]는 막대 끝 숫자 자리라 비운다.
+class _GridPainter extends CustomPainter {
+  const _GridPainter({required this.color, required this.reserve});
+  final Color color;
+  final double reserve;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final plot = size.width - reserve;
+    if (plot <= 0) return;
+    final paint = Paint()..color = color;
+    for (var i = 1; i <= 4; i++) {
+      final x = (plot * i / 4).roundToDouble();
+      canvas.drawRect(Rect.fromLTWH(x - 0.5, 0, 1, size.height), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_GridPainter old) => old.color != color || old.reserve != reserve;
 }
 
 class _StackPainter extends CustomPainter {

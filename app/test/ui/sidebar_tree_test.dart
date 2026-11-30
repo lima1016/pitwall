@@ -15,6 +15,7 @@ import 'package:pitwall_app/state/sidebar_tree.dart';
 import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/dialog_kit.dart' show PwPressable;
 import 'package:pitwall_app/ui/focus_screen.dart' show SplitPaneView;
+import 'package:pitwall_app/ui/sidebar.dart' show Sidebar;
 
 class FakeController extends BoardController {
   FakeController() : super(loadRuntime: () => const RuntimeMissing());
@@ -149,15 +150,15 @@ void main() {
       expect(tree.isExpanded('p1'), isTrue);
     });
 
-    testWidgets('세션이 없는 프로젝트는 "세션 없음 · ▶ 시작" 줄, [시작]은 바로 시작 1건', (tester) async {
+    // M6.0: "세션 없음 · ▶ 시작" 줄은 없앴다. 시작은 프로젝트 줄의 [▶] (DESIGN.md 8.1 "M6.0 UI 개편").
+    testWidgets('세션이 없는 프로젝트는 펼쳐도 아래 줄이 없다', (tester) async {
       final c = await pumpApp(tester);
       await tester.tap(find.byKey(const ValueKey('tree-chevron-p3')));
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('tree-empty-p3')), findsOneWidget);
-      expect(find.text(ko.navNoSessions), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('tree-empty-start-p3')));
-      await tester.pumpAndSettle();
-      expect(c.quick, ['p3']);
+      expect(find.byKey(const ValueKey('tree-empty-p3')), findsNothing);
+      // 예전 줄의 문구 (사전에서는 지웠다)
+      expect(find.text('세션 없음'), findsNothing);
+      expect(c.quick, isEmpty);
     });
   });
 
@@ -241,43 +242,13 @@ void main() {
     });
   });
 
-  group('전체 세션 보드는 프로젝트별로', () {
-    testWidgets('등록 순서대로 머리글 + 카드, 미분류는 맨 뒤. 세션 없는 프로젝트는 머리글 없음', (tester) async {
-      await pumpApp(tester, sessions: [
-        session('uuuu1111', project: null),
-        session('wwww1111', project: 'p2', status: Status.needsInput),
-        session('aaaa1111'),
-      ]);
-      final app = find.byKey(const ValueKey('board-group-p1'));
-      final web = find.byKey(const ValueKey('board-group-p2'));
-      final none = find.byKey(const ValueKey('board-group-unclassified'));
-      expect(app, findsOneWidget);
-      expect(web, findsOneWidget);
-      expect(none, findsOneWidget);
-      expect(find.byKey(const ValueKey('board-group-p3')), findsNothing);
-      double y(Finder f) => tester.getTopLeft(f).dy;
-      expect(y(app), lessThan(y(find.byKey(const ValueKey('card-aaaa1111')))));
-      expect(y(find.byKey(const ValueKey('card-aaaa1111'))), lessThan(y(web)));
-      expect(y(web), lessThan(y(find.byKey(const ValueKey('card-wwww1111')))));
-      expect(y(find.byKey(const ValueKey('card-wwww1111'))), lessThan(y(none)));
-      expect(y(none), lessThan(y(find.byKey(const ValueKey('card-uuuu1111')))));
-    });
-
-    testWidgets('머리글 이름을 누르면 그 프로젝트 터미널', (tester) async {
-      final c = await pumpApp(tester, sessions: [session('aaaa1111'), session('wwww1111', project: 'p2')]);
-      await tester.tap(find.byKey(const ValueKey('board-group-open-p2')));
-      await tester.pumpAndSettle();
-      expect(c.focused?.key, 'wwww1111');
-    });
-
-    testWidgets('미분류 범위는 묶지 않는다', (tester) async {
-      final c = await pumpApp(tester, sessions: [session('uuuu1111', project: null), session('aaaa1111')]);
-      c.setFilter(const UnclassifiedFilter());
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('board-group-unclassified')), findsNothing);
-      expect(find.byKey(const ValueKey('card-uuuu1111')), findsOneWidget);
-      expect(find.byKey(const ValueKey('card-aaaa1111')), findsNothing);
-    });
+  // M6.0: "전체 세션" 보드의 프로젝트별 묶음은 상태 묶음으로 바뀌었다 (board_test.dart).
+  testWidgets('미분류 범위는 미분류 세션만', (tester) async {
+    final c = await pumpApp(tester, sessions: [session('uuuu1111', project: null), session('aaaa1111')]);
+    c.setFilter(const UnclassifiedFilter());
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('card-uuuu1111')), findsOneWidget);
+    expect(find.byKey(const ValueKey('card-aaaa1111')), findsNothing);
   });
 
   for (final theme in [ThemeChoice.dark, ThemeChoice.light]) {
@@ -292,12 +263,28 @@ void main() {
         ],
       );
       await tapProject(tester, 'p1');
+      // M6.0: 인박스가 위에 있어 좁은 창에서는 아래 줄까지 스크롤한다.
+      await tester.dragUntilVisible(
+        find.byKey(const ValueKey('tree-chevron-p3')),
+        find.descendant(of: find.byType(Sidebar), matching: find.byType(Scrollable)).first,
+        const Offset(0, -80),
+      );
       await tester.tap(find.byKey(const ValueKey('tree-chevron-p3')));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
+      await tester.dragUntilVisible(
+        find.text(ko.projectsAll),
+        find.descendant(of: find.byType(Sidebar), matching: find.byType(Scrollable)).first,
+        const Offset(0, 80),
+      );
       await tester.tap(find.text(ko.projectsAll));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
+      await tester.dragUntilVisible(
+        projectRow('p3'),
+        find.descendant(of: find.byType(Sidebar), matching: find.byType(Scrollable)).first,
+        const Offset(0, -80),
+      );
       await tapProject(tester, 'p3');
       expect(tester.takeException(), isNull);
     });

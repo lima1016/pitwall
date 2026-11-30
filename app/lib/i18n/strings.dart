@@ -37,7 +37,6 @@ abstract class Strings {
   const Strings();
 
   final appName = 'pitwall';
-  String get tagline;
 
   String get connConnecting;
   String get connOpen;
@@ -178,7 +177,6 @@ abstract class Strings {
 
   String get addTitle;
   String get addClose;
-  String get addSearch;
   String get addSearchPlaceholder;
   String get addSearching;
   String get addEmptyTitle;
@@ -188,7 +186,6 @@ abstract class Strings {
   String addDiscoverFailed(String m);
   String addFailed(String m);
   String get addManual;
-  String get addManualLabel;
 
   String get newTitle;
   String get newNoProjects;
@@ -228,33 +225,18 @@ abstract class Strings {
   String get countDone;
   String get dashTitle;
   String get dashRefresh;
-  String get dashTotalCost;
   String get costNote;
   String get costNoteTip;
-  String get dashTotalTokens;
-  String get dashTokens;
   String get tokenInput;
   String get tokenOutput;
   String get tokenCacheRead;
   String get tokenCacheWrite;
-  String get dashStatusChart;
   String get dashPartial;
   String get dashModelUsage;
-  String get dashModelCostChart;
-  String get dashModelTokenChart;
-  String get dashModelTokenHint;
-  String get dashByProject;
-  String get dashProjects;
-  String get dashModels;
-  String get dashOtherModels;
-  String dashMoreModels(int n);
-  String get dashModelDetails;
   String get dashModelCol;
   String get dashCostCol;
   String get dashLoading;
   String dashFailed(String m);
-  String get dashNoUsage;
-  String get dashNoUsageHint;
   String get dashEmptyTitle;
   String get dashEmpty;
   String get dashTotalTokenTile;
@@ -267,6 +249,12 @@ abstract class Strings {
   String get dashShortWorking;
   String get dashShortDone;
   String dashExactTokens(String n);
+  // M6.0 대시보드 (목업 #dash): 머리줄 부제와 스탯 타일
+  String dashRange(int projects);
+  String get dashSessionsTile;
+  String get dashTokensTile;
+  String get dashApiCost;
+  String get dashCostSub;
 
   // 메모리/Git 패널
   String panelTitle(String name);
@@ -310,11 +298,8 @@ abstract class Strings {
   String get gitNoCommits;
 
   // 사이드바 트리·프로젝트 = 터미널·프로젝트별 보드
-  String get navNoSessions;
-  String get navStart;
   String navExpand(String name);
   String navCollapse(String name);
-  String navStartTip(String name);
   String navStatus(Status s);
   String get projectHomeEmpty;
   String projectHomeFinished(int n);
@@ -322,7 +307,6 @@ abstract class Strings {
   String get projectHomeQuickStart;
   String get projectHomeQuickStartTip;
   String get projectHomeNewWorktreeTip;
-  String boardGroupOpen(String name);
 
   // 펫. 말풍선에는 개수와 세션 이름만.
   String petBubblePermission(int n);
@@ -330,7 +314,6 @@ abstract class Strings {
   String petBubbleMixed(int n);
   String get petBubbleOpenHint;
   String get petTitle;
-  String get petMenuTooltip;
   String get petEnabled;
   String get petEnabledHint;
   String get petPosition;
@@ -349,7 +332,6 @@ abstract class Strings {
   String get petUse;
   String get petImport;
   String petImportHint(String limit);
-  String get petMaxSvg;
 
   /// SVG 크기 상한 표시. 1MB 단위로 떨어지면 MB, 아니면 KB. 두 언어 같은 표기다.
   String petSvgSize(int bytes) {
@@ -373,12 +355,12 @@ abstract class Strings {
   String get petSlotClear;
   String get petSlotNone;
   String get petSave;
-  String get petClose;
   String get petMoodIdle;
   String get petMoodWorking;
   String get petMoodWaiting;
   String get petMoodDone;
-  String petErrTooLarge(String limit, {bool canRaise = false});
+  /// 상한(20MB 고정, #31)을 넘은 SVG.
+  String petErrTooLarge(String limit);
   String get petErrNotUtf8;
   String get petErrDoctype;
   String get petErrNotSvg;
@@ -388,6 +370,84 @@ abstract class Strings {
   String get petErrPicker;
   String get petPickerFilter;
 
+  // M6.0 UI 개편 (DESIGN.md 8.1 "M6.0 UI 개편")
+  // 창 버튼
+  String get windowMinimize;
+  String get windowMaximize;
+  String get windowRestore;
+  String get windowClose;
+  // 상단 바
+  String get searchPlaceholder;
+  String get soon;
+  String get newSession;
+  String get newSessionTip;
+  String get inboxTitle;
+  String get inboxEmpty;
+  String inboxOpenTip(int n);
+  // 설정 창
+  String get settingsTitle;
+  String get settingsGeneral;
+  String get settingsPet;
+  String get settingsNotify;
+  String get settingsServer;
+  String get settingsAccounts;
+  String get settingsThemeHint;
+  String get settingsLanguageHint;
+  String get settingsPetUnavailable;
+  String get settingsNotifyPermission;
+  String get settingsNotifyInput;
+  String get settingsNotifyDone;
+  String get settingsOn;
+  String get settingsOff;
+  String get settingsNotifyHint;
+  String get settingsNotifyFile;
+  String get settingsServerAddress;
+  String get settingsServerVersion;
+  String get settingsServerOwned;
+  String get settingsYes;
+  String get settingsNo;
+  String get settingsNotConnected;
+  final settingsGithub = 'GitHub';
+  String get settingsGithubHint;
+  String get settingsConnect;
+  // 사이드바
+  String connLive(String address);
+  // 보드
+  String get boardAllTitle;
+  String boardSummary(int sessions, int waiting);
+  String get groupWaiting;
+  String get groupWorking;
+  String get groupDone;
+  String get filterAll;
+  String get filterWaiting;
+  String get viewCards;
+  String get viewList;
+  String get copyCommand;
+  String get copied;
+  // 검사 패널
+  String get inspectorSession;
+  String get detailStarted;
+  // 시간 (초·분·시간·일, 버림)
+  /// 인박스 경과: "12초", "3분".
+  String agoShort(Duration d);
+
+  /// 카드 아래 줄: "3분 전".
+  String ago(Duration d);
+
+  /// 작업 중 카드: "12분째".
+  String elapsedFor(Duration d);
+
   /// 상태 배지 라벨.
   String status(Status s);
 }
+
+/// 시간 단위 하나로 줄인다 (초·분·시간·일, 버림). 음수는 0초.
+(int, TimeUnit) timeUnitOf(Duration d) {
+  final s = d.inSeconds < 0 ? 0 : d.inSeconds;
+  if (s < 60) return (s, TimeUnit.second);
+  if (s < 3600) return (s ~/ 60, TimeUnit.minute);
+  if (s < 86400) return (s ~/ 3600, TimeUnit.hour);
+  return (s ~/ 86400, TimeUnit.day);
+}
+
+enum TimeUnit { second, minute, hour, day }

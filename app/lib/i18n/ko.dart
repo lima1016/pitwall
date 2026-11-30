@@ -11,9 +11,6 @@ class KoStrings extends Strings {
   const KoStrings();
 
   @override
-  final tagline = 'Claude Code 세션 관제탑';
-
-  @override
   final connConnecting = '연결 중…';
   @override
   final connOpen = '실시간';
@@ -47,9 +44,9 @@ class KoStrings extends Strings {
   @override
   final boardTitle = '세션';
   @override
-  final boardEmptyTitle = '보드가 비어 있습니다';
+  final boardEmptyTitle = '아직 세션이 없습니다';
   @override
-  final boardEmpty = '아직 세션이 없습니다. pitwall init 후 아무 터미널에서 claude를 실행하세요.';
+  final boardEmpty = 'pitwall에서 새 세션을 시작하세요. 아무 터미널에서 띄운 Claude Code도 여기에 나타나게 하려면 hook을 한 번 설치합니다.';
   @override
   final boardEmptyFilteredTitle = '이 프로젝트에는 아직 없습니다';
   @override
@@ -265,8 +262,6 @@ class KoStrings extends Strings {
   @override
   final addClose = '닫기';
   @override
-  final addSearch = '저장소 검색';
-  @override
   final addSearchPlaceholder = '이름이나 경로로 검색…';
   @override
   final addSearching = '찾는 중…';
@@ -284,11 +279,9 @@ class KoStrings extends Strings {
   String addFailed(String m) => '프로젝트를 추가하지 못했습니다: $m';
   @override
   final addManual = '경로 직접 입력';
-  @override
-  final addManualLabel = '폴더 경로';
 
   @override
-  final newTitle = '새 세션';
+  final newTitle = '새 세션 만들기';
   @override
   final newNoProjects = '먼저 왼쪽에서 프로젝트 폴더를 추가하세요.';
   @override
@@ -362,16 +355,10 @@ class KoStrings extends Strings {
   @override
   final dashRefresh = '새로고침';
   @override
-  final dashTotalCost = '총 비용';
-  @override
   final costNote = '(API 환산, 참고용)';
   @override
   final costNoteTip =
       'Claude Code가 API로 썼다면 이만큼이라고 계산해 로그에 남긴 환산값입니다. 정액제에서 실제로 청구되는 금액이 아닙니다.';
-  @override
-  final dashTotalTokens = '토큰 합계';
-  @override
-  final dashTokens = '토큰';
   @override
   final tokenInput = '입력';
   @override
@@ -381,29 +368,9 @@ class KoStrings extends Strings {
   @override
   final tokenCacheWrite = '캐시 쓰기';
   @override
-  final dashStatusChart = '세션 상태';
-  @override
   final dashPartial = '일부 프로젝트는 불러오지 못해 합계에서 빠졌습니다.';
   @override
   final dashModelUsage = '모델별 사용량';
-  @override
-  final dashModelCostChart = '모델별 비용';
-  @override
-  final dashModelTokenChart = '모델별 토큰';
-  @override
-  final dashModelTokenHint = '(입력 + 출력 + 캐시)';
-  @override
-  final dashByProject = '프로젝트별 비용';
-  @override
-  final dashProjects = '프로젝트';
-  @override
-  final dashModels = '모델별 비용';
-  @override
-  final dashOtherModels = '기타';
-  @override
-  String dashMoreModels(int n) => '외 $n개';
-  @override
-  final dashModelDetails = '모델별 자세히 보기';
   @override
   final dashModelCol = '모델';
   @override
@@ -412,10 +379,6 @@ class KoStrings extends Strings {
   final dashLoading = '불러오는 중…';
   @override
   String dashFailed(String m) => '사용량을 불러오지 못했습니다: $m';
-  @override
-  final dashNoUsage = '아직 기록된 사용량이 없습니다.';
-  @override
-  final dashNoUsageHint = '이 프로젝트에서 Claude Code 세션을 실행하면 여기에 사용량이 쌓입니다.';
   @override
   final dashEmptyTitle = '첫 프로젝트를 추가하세요';
   @override
@@ -441,6 +404,17 @@ class KoStrings extends Strings {
   final dashShortDone = '완료';
   @override
   String dashExactTokens(String n) => '$n 토큰';
+  // M6.0 대시보드 (DESIGN.md 8.1 "M6.0 UI 개편" 대시보드). 서버가 기간을 거르지 않아 전체 기간이다.
+  @override
+  String dashRange(int projects) => '전체 기간 · 프로젝트 $projects개';
+  @override
+  final dashSessionsTile = '세션';
+  @override
+  final dashTokensTile = '토큰';
+  @override
+  final dashApiCost = 'API 환산 비용';
+  @override
+  final dashCostSub = '구독 요금과 무관한 참고값';
 
   // 메모리/Git 패널 (M5.5, 웹 panel.* / memory.* / git.*)
   @override
@@ -525,15 +499,9 @@ class KoStrings extends Strings {
 
   // 사이드바 트리·프로젝트 = 터미널·프로젝트별 보드 (DESIGN.md 8.1 "사이드바 트리와 프로젝트 = 터미널")
   @override
-  final navNoSessions = '세션 없음';
-  @override
-  final navStart = '시작';
-  @override
   String navExpand(String name) => '$name 펼치기';
   @override
   String navCollapse(String name) => '$name 접기';
-  @override
-  String navStartTip(String name) => '$name에서 바로 시작 (메인 폴더)';
   @override
   String navStatus(Status s) => switch (s) {
     Status.starting => '시작 중',
@@ -558,8 +526,7 @@ class KoStrings extends Strings {
   final projectHomeQuickStartTip = '메인 폴더에서 첫 지시 없이 Claude를 시작합니다';
   @override
   final projectHomeNewWorktreeTip = '새 세션 창을 열어 브랜치·작업 위치·첫 지시를 정합니다';
-  @override
-  String boardGroupOpen(String name) => '$name 터미널 열기';
+
   // 펫 (DESIGN.md 8.1 "펫 (앱)"). 말풍선에는 개수와 세션 이름만.
   @override
   String petBubblePermission(int n) => '승인 대기 $n개';
@@ -571,8 +538,6 @@ class KoStrings extends Strings {
   final petBubbleOpenHint = '눌러서 첫 대기 세션 열기';
   @override
   final petTitle = '펫';
-  @override
-  final petMenuTooltip = '펫 설정';
   @override
   final petEnabled = '펫 보이기';
   @override
@@ -604,7 +569,6 @@ class KoStrings extends Strings {
   @override
   String petImportHint(String limit) => 'SVG $limit 이하. 상태별 그림이 없으면 기본 그림에 움직임으로 상태를 보여 줍니다.';
   @override
-  final petMaxSvg = '최대 파일 크기';
   @override
   final petImporting = '가져오는 중…';
   @override
@@ -638,8 +602,6 @@ class KoStrings extends Strings {
   @override
   final petSave = '저장';
   @override
-  final petClose = '닫기';
-  @override
   final petMoodIdle = '펫: 쉬는 중';
   @override
   final petMoodWorking = '펫: 작업 중';
@@ -648,8 +610,7 @@ class KoStrings extends Strings {
   @override
   final petMoodDone = '펫: 작업을 마침';
   @override
-  String petErrTooLarge(String limit, {bool canRaise = false}) =>
-      canRaise ? 'SVG가 $limit보다 큽니다. 위의 "$petMaxSvg"에서 상한을 올릴 수 있습니다.' : 'SVG가 $limit보다 큽니다.';
+  String petErrTooLarge(String limit) => 'SVG가 너무 큽니다 (최대 $limit).';
   @override
   final petErrNotUtf8 = 'UTF-8 텍스트 SVG가 아닙니다.';
   @override
@@ -666,6 +627,123 @@ class KoStrings extends Strings {
   final petErrPicker = '파일 선택 창을 열지 못했습니다.';
   @override
   final petPickerFilter = 'SVG 이미지 (*.svg)';
+
+  // M6.0 UI 개편
+  @override
+  final windowMinimize = '최소화';
+  @override
+  final windowMaximize = '최대화';
+  @override
+  final windowRestore = '이전 크기로 복원';
+  @override
+  final windowClose = '닫기';
+  @override
+  final searchPlaceholder = '세션·프로젝트 찾기, 명령 실행';
+  @override
+  final soon = '곧 지원';
+  @override
+  final newSession = '새 세션';
+  @override
+  final newSessionTip = '새 세션 (N)';
+  @override
+  final inboxTitle = '나를 기다리는 세션';
+  @override
+  final inboxEmpty = '기다리는 세션 없음';
+  @override
+  String inboxOpenTip(int n) => '나를 기다리는 세션 $n개 · 맨 위 세션 열기';
+  @override
+  final settingsTitle = '설정';
+  @override
+  final settingsGeneral = '일반';
+  @override
+  final settingsPet = '펫';
+  @override
+  final settingsNotify = '알림';
+  @override
+  final settingsServer = '서버';
+  @override
+  final settingsAccounts = '연결된 계정';
+  @override
+  final settingsThemeHint = 'Windows 설정을 따르거나 직접 고릅니다';
+  @override
+  final settingsLanguageHint = '바꾸면 바로 적용됩니다';
+  @override
+  final settingsPetUnavailable = '펫을 쓸 수 없습니다';
+  @override
+  final settingsNotifyPermission = '권한 요청';
+  @override
+  final settingsNotifyInput = '입력 대기';
+  @override
+  final settingsNotifyDone = '작업 완료';
+  @override
+  final settingsOn = '켬';
+  @override
+  final settingsOff = '끔';
+  @override
+  final settingsNotifyHint = 'config.toml에서 바꿉니다. 다음 알림부터 적용됩니다.';
+  @override
+  final settingsNotifyFile = '설정 파일';
+  @override
+  final settingsServerAddress = '주소';
+  @override
+  final settingsServerVersion = '버전';
+  @override
+  final settingsServerOwned = '이 앱이 띄운 서버';
+  @override
+  final settingsYes = '예';
+  @override
+  final settingsNo = '아니요';
+  @override
+  final settingsNotConnected = '연결 안 됨';
+  @override
+  final settingsGithubHint = '연결하면 이슈에서 작업 시작, PR 초안, CI 실패 되돌리기를 쓸 수 있습니다. 선택 사항입니다.';
+  @override
+  final settingsConnect = '연결';
+  @override
+  String connLive(String address) => '실시간 · $address';
+  @override
+  final boardAllTitle = '모든 프로젝트';
+  @override
+  String boardSummary(int sessions, int waiting) => waiting > 0 ? '세션 $sessions개 · 대기 $waiting' : '세션 $sessions개';
+  @override
+  final groupWaiting = '나를 기다림';
+  @override
+  final groupWorking = '작업 중';
+  @override
+  final groupDone = '완료';
+  @override
+  final filterAll = '전체';
+  @override
+  final filterWaiting = '대기';
+  @override
+  final viewCards = '카드';
+  @override
+  final viewList = '목록';
+  @override
+  final copyCommand = '복사';
+  @override
+  final copied = '복사했습니다';
+  @override
+  final inspectorSession = '세션';
+  @override
+  final detailStarted = '시작';
+
+  String _unit(Duration d) {
+    final (n, u) = timeUnitOf(d);
+    return switch (u) {
+      TimeUnit.second => '$n초',
+      TimeUnit.minute => '$n분',
+      TimeUnit.hour => '$n시간',
+      TimeUnit.day => '$n일',
+    };
+  }
+
+  @override
+  String agoShort(Duration d) => _unit(d);
+  @override
+  String ago(Duration d) => '${_unit(d)} 전';
+  @override
+  String elapsedFor(Duration d) => '${_unit(d)}째';
 
   @override
   String status(Status s) => switch (s) {

@@ -18,6 +18,12 @@
 // 런너 -> 앱: notificationClicked {key?}
 // 알림은 트레이 아이콘 풍선(Shell_NotifyIconW NIF_INFO)이다. Windows 10/11에서는 토스트로 보인다.
 // 알림 패키지(플러그인)를 쓰지 않는 이유는 DESIGN.md 13장.
+//
+// 커스텀 제목 표시줄 (DESIGN.md 8.1 "M6.0 UI 개편" 창 = 상단 바). 같은 방식의 채널 "pitwall/window".
+// 앱 -> 런너: drag, resizeTop, minimize, toggleMaximize, close, isMaximized -> bool
+// 런너 -> 앱: maximizedChanged {maximized}
+// WM_NCCALCSIZE에서 위쪽 캡션만 없애고 왼·오른·아래 테두리는 기본 계산에 맡긴다
+// (크기 조절 테두리, 그림자, 스냅·최대화 애니메이션이 그대로 남는다).
 class DesktopChannel {
  public:
   DesktopChannel(flutter::BinaryMessenger* messenger, HWND window);
@@ -25,6 +31,10 @@ class DesktopChannel {
 
   DesktopChannel(const DesktopChannel&) = delete;
   DesktopChannel& operator=(const DesktopChannel&) = delete;
+
+  // 기본 제목 표시줄을 없애도록 창 테두리를 다시 계산시킨다.
+  // FlutterWindow가 이 객체를 desktop_에 넣은 뒤에 불러야 한다.
+  void ApplyFrame();
 
   // 최상위 창 메시지를 먼저 본다. 처리했으면 true.
   bool HandleMessage(UINT message, WPARAM wparam, LPARAM lparam);
@@ -46,8 +56,20 @@ class DesktopChannel {
   // 살아 있는 pid의 실행 파일 이름(예: pitwall.exe, UTF-8). 없거나 끝났으면 nullopt.
   static std::optional<std::string> ProcessImageName(int64_t pid);
 
+  void HandleWindowCall(
+      const flutter::MethodCall<flutter::EncodableValue>& call,
+      std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
+  // 누른 마우스로 시스템 이동/크기 조절 루프를 시작한다 (hit = HTCAPTION, HTTOP).
+  void StartSystemDrag(WPARAM hit);
+  // 최대화 상태가 바뀌었으면 앱에 알린다.
+  void NotifyMaximized();
+  // 최대화 때 화면 밖으로 나가는 테두리 두께 (위쪽을 이만큼 띄운다).
+  int MaximizedInset() const;
+
   HWND window_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> window_channel_;
+  bool maximized_ = false;
   // 탐색기가 다시 시작되면 오는 메시지. 트레이 아이콘을 다시 붙인다.
   UINT taskbar_created_;
   bool tray_added_ = false;

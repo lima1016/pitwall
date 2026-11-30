@@ -1,0 +1,118 @@
+// 커스텀 제목 표시줄 (DESIGN.md 8.1 "M6.0 UI 개편" 창 = 상단 바).
+// 실제 창 끌기·스냅·최대화는 런너에서만 확인된다. 여기서는 앱이 보내는 창 명령과 모양을 본다.
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:pitwall_app/i18n/ko.dart';
+import 'package:pitwall_app/main.dart';
+import 'package:pitwall_app/notify/desktop_shell.dart';
+import 'package:pitwall_app/settings/app_settings.dart';
+import 'package:pitwall_app/state/board_controller.dart' show ConnectionStatus;
+import 'package:pitwall_app/ui/sidebar.dart';
+import 'package:pitwall_app/ui/title_bar.dart';
+import 'package:pitwall_app/ui/top_bar.dart' show AppTopBar;
+
+import '../widget_test.dart' show FakeController, projects;
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const channel = MethodChannel(WindowChrome.channelName);
+  final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+  Future<(List<String>, WindowChrome)> pump(WidgetTester tester, {Size size = const Size(1400, 900)}) async {
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      return call.method == 'isMaximized' ? false : null;
+    });
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final c = FakeController();
+    addTearDown(c.dispose);
+    c.board.replace(projects, const []);
+    c.debugSet(status: ConnectionStatus.open);
+    final chrome = WindowChrome();
+    addTearDown(chrome.dispose);
+    await tester.pumpWidget(PitwallApp(controller: c, theme: ThemeController(SettingsStore(null)), chrome: chrome));
+    return (calls, chrome);
+  }
+
+  testWidgets('상단 바가 창 맨 위 전체 폭(44px)이고 사이드바는 그 아래', (tester) async {
+    await pump(tester);
+    final bar = tester.getRect(find.byType(TitleBar));
+    expect(bar.topLeft, Offset.zero);
+    expect(bar.width, 1400);
+    expect(bar.height, TitleBar.height);
+    expect(TitleBar.height, 44);
+    expect(tester.getRect(find.byType(Sidebar)).top, TitleBar.height);
+  });
+
+  testWidgets('창 버튼: 최소화, 최대화, 닫기 → 런너 명령 하나씩', (tester) async {
+    final (calls, _) = await pump(tester);
+    await tester.tap(find.byKey(const ValueKey('window-minimize')));
+    await tester.tap(find.byKey(const ValueKey('window-maximize')));
+    await tester.tap(find.byKey(const ValueKey('window-close')));
+    await tester.pump();
+    expect(calls.where((m) => m != 'isMaximized'), ['minimize', 'toggleMaximize', 'close']);
+  });
+
+  testWidgets('최대화되면 버튼이 [복원]으로 바뀐다', (tester) async {
+    final (_, chrome) = await pump(tester);
+    expect(find.byTooltip(ko.windowMaximize), findsOneWidget);
+    await messenger.handlePlatformMessage(
+      WindowChrome.channelName,
+      const StandardMethodCodec().encodeMethodCall(const MethodCall('maximizedChanged', {'maximized': true})),
+      (_) {},
+    );
+    await tester.pump();
+    expect(chrome.maximized, isTrue);
+    expect(find.byTooltip(ko.windowRestore), findsOneWidget);
+    expect(find.byTooltip(ko.windowMaximize), findsNothing);
+  });
+
+  testWidgets('빈 곳을 끌면 창 끌기, 두 번 누르면 최대화 전환', (tester) async {
+    final (calls, _) = await pump(tester);
+    final logo = tester.getCenter(find.byKey(const ValueKey('titlebar-brand')));
+    await tester.dragFrom(logo, const Offset(40, 20));
+    await tester.pump();
+    expect(calls, contains('drag'));
+    calls.clear();
+    await tester.tapAt(logo);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tapAt(logo);
+    await tester.pumpAndSettle();
+    expect(calls.where((m) => m != 'isMaximized'), ['toggleMaximize']);
+  });
+
+  testWidgets('위쪽 가장자리를 끌면 크기 조절 (최대화가 아닐 때)', (tester) async {
+    final (calls, _) = await pump(tester);
+    await tester.dragFrom(const Offset(700, 1), const Offset(0, -30));
+    await tester.pump();
+    expect(calls, contains('resizeTop'));
+  });
+
+  // 사용자 보고: 4K(3840px)에서 최대화하면 창 버튼이 x≈2930에 머물렀다. 찾기 자리와 여백이 남는 폭을 반씩 나눴다.
+  for (final w in const [1280.0, 1920.0, 3840.0]) {
+    testWidgets('폭 ${w.toInt()}: 닫기 버튼이 창 오른쪽 끝에 붙고 찾기 자리는 최대 폭을 넘지 않는다', (tester) async {
+      await pump(tester, size: Size(w, 900));
+      expect(tester.getRect(find.byKey(const ValueKey('window-close'))).right, w);
+      expect(tester.getSize(find.byKey(const ValueKey('topbar-search'))).width, lessThanOrEqualTo(AppTopBar.searchMax));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('창 명령 채널이 없으면(테스트 셸) 창 버튼을 그리지 않는다', (tester) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final c = FakeController();
+    addTearDown(c.dispose);
+    c.debugSet(status: ConnectionStatus.open);
+    await tester.pumpWidget(PitwallApp(controller: c, theme: ThemeController(SettingsStore(null))));
+    expect(find.byType(TitleBar), findsOneWidget);
+    expect(find.byKey(const ValueKey('window-close')), findsNothing);
+  });
+}

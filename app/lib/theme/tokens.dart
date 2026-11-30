@@ -38,6 +38,14 @@ class Palette extends ThemeExtension<Palette> {
     required this.series3,
     required this.series4,
     required this.terminal,
+    required this.surface2,
+    required this.lineStrong,
+    required this.hotLine,
+    required this.okBg,
+    required this.run,
+    required this.runBg,
+    required this.termBg,
+    required this.kbd,
   });
 
   final Brightness brightness;
@@ -54,6 +62,10 @@ class Palette extends ThemeExtension<Palette> {
   // 차트 계열 색. 마지막은 "기타"
   final Color series1, series2, series3, series4;
   final TerminalTheme terminal;
+
+  // M6.0 목업(docs/mockups/ui-refresh.html) 단계: 안쪽 상자 면, 진한 선, 대기 카드 테두리,
+  // 완료·작업 중 pill 바탕, 명령 코드 블록 바탕, 단축키 칩 바탕.
+  final Color surface2, lineStrong, hotLine, okBg, run, runBg, termBg, kbd;
 
   /// web/src/index.css :root 그대로. 반투명 흰색은 같은 알파 값(0.08 → 0x14 등).
   static const dark = Palette(
@@ -85,6 +97,14 @@ class Palette extends ThemeExtension<Palette> {
     series3: Color(0xFFF0ABFC),
     series4: Color(0xFF64748B),
     terminal: _darkTerminal,
+    surface2: Color(0xFF1B1C1F),
+    lineStrong: Color(0x1CFFFFFF), // 0.11
+    hotLine: Color(0x47FB923C), // 0.28
+    okBg: Color(0x1A10B981),
+    run: Color(0xFF7F8AFF),
+    runBg: Color(0x1A7F8AFF),
+    termBg: Color(0xFF08090A),
+    kbd: Color(0x0FFFFFFF), // 0.06
   );
 
   /// 라이트. 대비(흰 배경 기준): accent 5.0, hot 5.2, ok 5.4, bad 6.4, muted 6.3, fg 17:1.
@@ -117,6 +137,14 @@ class Palette extends ThemeExtension<Palette> {
     series3: Color(0xFFA21CAF),
     series4: Color(0xFF64748B),
     terminal: _lightTerminal,
+    surface2: Color(0xFFF7F7F8),
+    lineStrong: Color(0x1C000000), // 0.11
+    hotLine: Color(0x47C2410C), // 0.28
+    okBg: Color(0x14047857),
+    run: Color(0xFF5E6AD2),
+    runBg: Color(0x145E6AD2),
+    termBg: Color(0xFFFFFFFF),
+    kbd: Color(0x0D000000), // 0.05
   );
 
   /// 웹 `.badge-*`와 같은 상태 색. 모르는 상태는 muted.
@@ -214,10 +242,11 @@ abstract final class S {
   static const topbarH = 49.0;
 }
 
-/// 폰트. Inter와 JetBrains Mono를 쓰고, 없으면 웹 CSS와 같은 순서의 시스템 폰트로 대체한다.
+/// 폰트 (DESIGN.md 8.1 "M6.0 UI 개편" 글꼴). 앱에 넣은 Pretendard(본문)와 JetBrains Mono(코드)를 쓰고,
+/// 없으면 시스템 폰트로 대체한다. 정적 글꼴이라 510·590은 500·600으로 그린다.
 /// 색을 주지 않으면 DefaultTextStyle(테마의 fg)을 따른다.
 abstract final class F {
-  static const sans = 'Inter';
+  static const sans = 'Pretendard';
   static const sansFallback = ['Segoe UI', 'Malgun Gothic'];
   static const mono = 'JetBrains Mono';
   static const monoFallback = ['Cascadia Code', 'Consolas', 'Malgun Gothic'];

@@ -15,9 +15,6 @@ class EnStrings extends Strings {
   const EnStrings();
 
   @override
-  final tagline = 'Your pit wall for Claude Code sessions';
-
-  @override
   final connConnecting = 'Connecting…';
   @override
   final connOpen = 'Live';
@@ -51,9 +48,10 @@ class EnStrings extends Strings {
   @override
   final boardTitle = 'Sessions';
   @override
-  final boardEmptyTitle = 'The board is empty';
+  final boardEmptyTitle = 'No sessions yet';
   @override
-  final boardEmpty = 'No sessions yet. Start claude in any terminal after running pitwall init.';
+  final boardEmpty =
+      'Start a new session from pitwall. To make Claude Code started in any terminal show up here too, install the hook once.';
   @override
   final boardEmptyFilteredTitle = 'Nothing in this project yet';
   @override
@@ -274,8 +272,6 @@ class EnStrings extends Strings {
   @override
   final addClose = 'Close';
   @override
-  final addSearch = 'Search repositories';
-  @override
   final addSearchPlaceholder = 'Search by name or path…';
   @override
   final addSearching = 'Searching…';
@@ -293,11 +289,9 @@ class EnStrings extends Strings {
   String addFailed(String m) => 'Could not add the project: $m';
   @override
   final addManual = 'Enter a path instead';
-  @override
-  final addManualLabel = 'Folder path';
 
   @override
-  final newTitle = 'New session';
+  final newTitle = 'Create session';
   @override
   final newNoProjects = 'Add a project folder first (left panel).';
   @override
@@ -371,17 +365,11 @@ class EnStrings extends Strings {
   @override
   final dashRefresh = 'Refresh';
   @override
-  final dashTotalCost = 'Total cost';
-  @override
   final costNote = '(API equivalent, for reference)';
   @override
   final costNoteTip =
       'An estimate of what this usage would cost through the API, as recorded by Claude Code. '
       'It is not your actual bill on a flat-rate plan.';
-  @override
-  final dashTotalTokens = 'Total tokens';
-  @override
-  final dashTokens = 'Tokens';
   @override
   final tokenInput = 'Input';
   @override
@@ -391,29 +379,9 @@ class EnStrings extends Strings {
   @override
   final tokenCacheWrite = 'Cache write';
   @override
-  final dashStatusChart = 'Session states';
-  @override
   final dashPartial = 'Some projects could not be loaded and are left out of the total.';
   @override
   final dashModelUsage = 'Usage by model';
-  @override
-  final dashModelCostChart = 'Model cost';
-  @override
-  final dashModelTokenChart = 'Model tokens';
-  @override
-  final dashModelTokenHint = '(input + output + cache)';
-  @override
-  final dashByProject = 'Cost by project';
-  @override
-  final dashProjects = 'Projects';
-  @override
-  final dashModels = 'Cost by model';
-  @override
-  final dashOtherModels = 'Other';
-  @override
-  String dashMoreModels(int n) => '+$n more';
-  @override
-  final dashModelDetails = 'Model details';
   @override
   final dashModelCol = 'Model';
   @override
@@ -422,10 +390,6 @@ class EnStrings extends Strings {
   final dashLoading = 'Loading…';
   @override
   String dashFailed(String m) => 'Could not load usage: $m';
-  @override
-  final dashNoUsage = 'No usage recorded yet.';
-  @override
-  final dashNoUsageHint = 'Usage shows up here after a Claude Code session runs in this project.';
   @override
   final dashEmptyTitle = 'Add your first project';
   @override
@@ -450,6 +414,16 @@ class EnStrings extends Strings {
   final dashShortDone = 'Done';
   @override
   String dashExactTokens(String n) => '$n tokens';
+  @override
+  String dashRange(int projects) => 'All time · ${_plural(projects, '1 project', '$projects projects')}';
+  @override
+  final dashSessionsTile = 'Sessions';
+  @override
+  final dashTokensTile = 'Tokens';
+  @override
+  final dashApiCost = 'API-equivalent cost';
+  @override
+  final dashCostSub = 'For reference, not your subscription bill';
 
   // 메모리/Git 패널 (웹 panel.* / memory.* / git.*)
   @override
@@ -536,15 +510,9 @@ class EnStrings extends Strings {
 
   // 사이드바 트리·프로젝트 = 터미널·프로젝트별 보드
   @override
-  final navNoSessions = 'No sessions';
-  @override
-  final navStart = 'Start';
-  @override
   String navExpand(String name) => 'Expand $name';
   @override
   String navCollapse(String name) => 'Collapse $name';
-  @override
-  String navStartTip(String name) => 'Start now in $name (main folder)';
   @override
   String navStatus(Status s) => switch (s) {
     Status.starting => 'Starting',
@@ -573,8 +541,6 @@ class EnStrings extends Strings {
   final projectHomeQuickStartTip = 'Start Claude in the main folder with no prompt';
   @override
   final projectHomeNewWorktreeTip = 'Open the new session dialog to choose the branch, location and first prompt';
-  @override
-  String boardGroupOpen(String name) => 'Open $name terminal';
 
   // 펫. 말풍선에는 개수와 세션 이름만.
   @override
@@ -587,8 +553,6 @@ class EnStrings extends Strings {
   final petBubbleOpenHint = 'Click to open the first waiting session';
   @override
   final petTitle = 'Pet';
-  @override
-  final petMenuTooltip = 'Pet settings';
   @override
   final petEnabled = 'Show pet';
   @override
@@ -620,8 +584,6 @@ class EnStrings extends Strings {
   @override
   String petImportHint(String limit) =>
       'SVG up to $limit. Without per-state images, the base image shows the state through motion.';
-  @override
-  final petMaxSvg = 'Max file size';
   @override
   final petImporting = 'Importing…';
   @override
@@ -655,8 +617,6 @@ class EnStrings extends Strings {
   @override
   final petSave = 'Save';
   @override
-  final petClose = 'Close';
-  @override
   final petMoodIdle = 'Pet: idle';
   @override
   final petMoodWorking = 'Pet: working';
@@ -665,9 +625,7 @@ class EnStrings extends Strings {
   @override
   final petMoodDone = 'Pet: finished';
   @override
-  String petErrTooLarge(String limit, {bool canRaise = false}) => canRaise
-      ? 'The SVG is larger than $limit. You can raise the limit under "$petMaxSvg" above.'
-      : 'The SVG is larger than $limit.';
+  String petErrTooLarge(String limit) => 'The SVG is too large (max $limit).';
   @override
   final petErrNotUtf8 = 'Not a UTF-8 text SVG.';
   @override
@@ -684,6 +642,127 @@ class EnStrings extends Strings {
   final petErrPicker = 'Could not open the file picker.';
   @override
   final petPickerFilter = 'SVG images (*.svg)';
+
+  // M6.0 UI refresh
+  @override
+  final windowMinimize = 'Minimize';
+  @override
+  final windowMaximize = 'Maximize';
+  @override
+  final windowRestore = 'Restore';
+  @override
+  final windowClose = 'Close';
+  @override
+  final searchPlaceholder = 'Find sessions and projects, run commands';
+  @override
+  final soon = 'Coming soon';
+  @override
+  final newSession = 'New session';
+  @override
+  final newSessionTip = 'New session (N)';
+  @override
+  final inboxTitle = 'Waiting for you';
+  @override
+  final inboxEmpty = 'Nothing is waiting';
+  @override
+  String inboxOpenTip(int n) => n == 1 ? '1 session waiting · open it' : '$n sessions waiting · open the first';
+  @override
+  final settingsTitle = 'Settings';
+  @override
+  final settingsGeneral = 'General';
+  @override
+  final settingsPet = 'Pet';
+  @override
+  final settingsNotify = 'Notifications';
+  @override
+  final settingsServer = 'Server';
+  @override
+  final settingsAccounts = 'Connected accounts';
+  @override
+  final settingsThemeHint = 'Follow Windows or pick one';
+  @override
+  final settingsLanguageHint = 'Applies right away';
+  @override
+  final settingsPetUnavailable = 'The pet is not available';
+  @override
+  final settingsNotifyPermission = 'Permission requests';
+  @override
+  final settingsNotifyInput = 'Waiting for input';
+  @override
+  final settingsNotifyDone = 'Finished work';
+  @override
+  final settingsOn = 'On';
+  @override
+  final settingsOff = 'Off';
+  @override
+  final settingsNotifyHint = 'Change these in config.toml. They apply from the next notification.';
+  @override
+  final settingsNotifyFile = 'Config file';
+  @override
+  final settingsServerAddress = 'Address';
+  @override
+  final settingsServerVersion = 'Version';
+  @override
+  final settingsServerOwned = 'Started by this app';
+  @override
+  final settingsYes = 'Yes';
+  @override
+  final settingsNo = 'No';
+  @override
+  final settingsNotConnected = 'Not connected';
+  @override
+  final settingsGithubHint = 'Connect to start work from issues, draft PRs, and send CI failures back. Optional.';
+  @override
+  final settingsConnect = 'Connect';
+  @override
+  String connLive(String address) => 'Live · $address';
+  @override
+  final boardAllTitle = 'All projects';
+  @override
+  String boardSummary(int sessions, int waiting) {
+    final s = sessions == 1 ? '1 session' : '$sessions sessions';
+    return waiting > 0 ? '$s · $waiting waiting' : s;
+  }
+
+  @override
+  final groupWaiting = 'Needs you';
+  @override
+  final groupWorking = 'Working';
+  @override
+  final groupDone = 'Done';
+  @override
+  final filterAll = 'All';
+  @override
+  final filterWaiting = 'Waiting';
+  @override
+  final viewCards = 'Cards';
+  @override
+  final viewList = 'List';
+  @override
+  final copyCommand = 'Copy';
+  @override
+  final copied = 'Copied';
+  @override
+  final inspectorSession = 'Session';
+  @override
+  final detailStarted = 'Started';
+
+  String _unit(Duration d) {
+    final (n, u) = timeUnitOf(d);
+    return switch (u) {
+      TimeUnit.second => '${n}s',
+      TimeUnit.minute => '${n}m',
+      TimeUnit.hour => '${n}h',
+      TimeUnit.day => '${n}d',
+    };
+  }
+
+  @override
+  String agoShort(Duration d) => _unit(d);
+  @override
+  String ago(Duration d) => '${_unit(d)} ago';
+  @override
+  String elapsedFor(Duration d) => 'for ${_unit(d)}';
 
   @override
   String status(Status s) => switch (s) {

@@ -325,19 +325,14 @@ void main() {
         MaterialApp(
           theme: themeFor(palette),
           home: Scaffold(
-            body: PetScope(controller: pet, child: const Align(alignment: Alignment.topRight, child: PetMenuButton())),
+            // M6.0: 펫 창 대신 설정 창 "펫" 칸에 같은 위젯이 들어간다 (DESIGN.md 8.1 "M6.0 UI 개편").
+            body: SingleChildScrollView(padding: const EdgeInsets.all(24), child: PetSettingsPane(pet: pet)),
           ),
         ),
       );
-      await tester.tap(find.byKey(const ValueKey('pet-menu')));
       await tester.pumpAndSettle();
       return (pet, store);
     }
-
-    testWidgets('PetScope가 없으면 상단 바 버튼이 없다', (tester) async {
-      await tester.pumpWidget(MaterialApp(theme: themeFor(Palette.dark), home: const Scaffold(body: PetMenuButton())));
-      expect(find.byKey(const ValueKey('pet-menu')), findsNothing);
-    });
 
     testWidgets('켜기·위치·말풍선을 바꾸면 저장된다', (tester) async {
       final (pet, store) = await pumpMenu(tester);
@@ -377,22 +372,12 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('최대 파일 크기: 다섯 값이 보이고, 고르면 저장되고 안내 문구가 바뀐다', (tester) async {
-      final (pet, store) = await pumpMenu(tester);
-      expect(find.text(ko.petMaxSvg), findsOneWidget);
-      for (final kb in petSvgLimitChoicesKb) {
-        expect(find.byKey(ValueKey('pet-seg-$kb')), findsOneWidget);
-      }
-      expect(find.text(ko.petImportHint('5MB')), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('pet-seg-20480')));
-      await tester.pumpAndSettle();
-      expect(pet.settings.maxSvgKb, 20480);
-      expect(store.saves.last.maxSvgKb, 20480);
+    // #31: 최대 파일 크기를 고르는 UI는 없앴다. 안내 문구에 고정 상한 20MB만.
+    testWidgets('최대 파일 크기 선택 UI가 없고, 안내는 최대 20MB', (tester) async {
+      await pumpMenu(tester);
+      expect(find.byKey(const ValueKey('pet-max-svg')), findsNothing);
+      expect(find.byKey(const ValueKey('pet-seg-512')), findsNothing);
       expect(find.text(ko.petImportHint('20MB')), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('pet-seg-512')));
-      await tester.pumpAndSettle();
-      expect(store.saves.last.maxSvgKb, 512);
-      expect(find.text(ko.petImportHint('512KB')), findsOneWidget);
     });
 
     testWidgets('가져온 펫: 이름 바꾸기(빈 이름 거절)와 상태별 칸 목록, 라이트 테마', (tester) async {

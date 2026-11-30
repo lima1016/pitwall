@@ -152,10 +152,10 @@ pitwall can start processes and answer permission prompts, so it is built to be 
 ## Roadmap
 
 - [x] M0–M4: hooks, board, owned sessions (PTY), approvals, memory & git panels (web)
-- [x] M5: Flutter desktop app — terminal, approvals, sidebar tree, dashboard, split view, notifications, pet
+- [x] M5: Flutter desktop app — terminal, approvals, sidebar tree, dashboard, split view, notifications, pet, English UI
 - [x] Packaged Windows release + one-line installer
-- [ ] M5 leftovers: "needs you" inbox, top-bar new session
-- [ ] Later: GitHub Releases / winget / scoop, tray badge, global shortcut, macOS/Linux app
+- [ ] M6: agent workflow — UI refresh with a "waiting for you" inbox, worktree per task, diff review loop, session restore, `pitwall` CLI for agents, optional GitHub integration, tray badge and global shortcut ([milestone](https://github.com/lima1016/pitwall/milestone/8))
+- [ ] Later: winget / scoop, macOS/Linux app
 
 ## Not affiliated with Anthropic
 

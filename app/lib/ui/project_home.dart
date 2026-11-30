@@ -87,58 +87,18 @@ class _ProjectHomeState extends State<ProjectHome> {
 
   @override
   Widget build(BuildContext context) {
-    final p = context.pal;
     final pr = widget.project;
     final finished = widget.controller.board.sessions.where((s) => s.projectId == pr.id && s.status.isFinished).length;
-    return Center(
+    // 같은 빈 상태 위젯 (DESIGN.md 8.1 "M6.0 UI 개편" 빈 상태): 프로젝트 이름, 경로(mono), 안내, 시작 버튼.
+    return EmptyState(
       key: const ValueKey('project-home'),
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(S.s4),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 460),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // 터미널 자리라는 것을 보이는 작은 창 모양.
-              Container(
-                width: 64,
-                height: 48,
-                decoration: BoxDecoration(
-                  color: p.surface,
-                  borderRadius: BorderRadius.circular(R.md),
-                  border: Border.all(color: p.line),
-                ),
-                child: Icon(Icons.terminal_rounded, size: 24, color: p.faint),
-              ),
-              const SizedBox(height: S.s3),
-              Text(
-                pr.name,
-                textAlign: TextAlign.center,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: F.text(size: 16, weight: 590, color: p.fg),
-              ),
-              const SizedBox(height: S.s1),
-              Text(
-                pr.path,
-                textAlign: TextAlign.center,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: F.code(size: 11.5, color: p.muted),
-              ),
-              const SizedBox(height: S.s3),
-              Text(
-                finished > 0 ? L.projectHomeFinished(finished) : L.projectHomeEmpty,
-                textAlign: TextAlign.center,
-                style: F.text(size: 13, color: p.fg2, height: 1.5),
-              ),
-              const SizedBox(height: S.s1),
-              Text(
-                L.projectHomeHint,
-                textAlign: TextAlign.center,
-                style: F.text(size: 12.5, color: p.muted, height: 1.5),
-              ),
-              const SizedBox(height: S.s4),
+      icon: Icons.terminal_rounded,
+      title: pr.name,
+      caption: pr.path,
+      lines: [finished > 0 ? L.projectHomeFinished(finished) : L.projectHomeEmpty, L.projectHomeHint],
+      action: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
               Wrap(
                 alignment: WrapAlignment.center,
                 spacing: S.s2,
@@ -168,9 +128,7 @@ class _ProjectHomeState extends State<ProjectHome> {
                 ],
               ),
               if (_error case final err?) ...[const SizedBox(height: S.s3), InlineError(err)],
-            ],
-          ),
-        ),
+        ],
       ),
     );
   }

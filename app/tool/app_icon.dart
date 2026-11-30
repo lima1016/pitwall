@@ -1,0 +1,213 @@
+// 앱 아이콘 만들기 (DESIGN.md 8.1 "M6.0 UI 개편" 앱 아이콘). 패키지 없이 dart:io만 쓴다.
+//
+//   cd app && flutter pub run tool/app_icon.dart     (또는 dart run tool/app_icon.dart)
+//
+// windows/runner/resources/app_icon.ico를 다시 쓴다. 창·작업 표시줄·트레이 아이콘이 모두 이 리소스(IDI_APP_ICON)다.
+// 모양은 상단 바 로고(`BrandMark`, title_bar.dart)와 같은 20단위 좌표: 둥근 사각형(반경 5) 안에 막대 3줄,
+// 마지막 막대만 주황. 어두운 작업 표시줄에서도 보이게 바탕은 밝은 색, 막대는 짙은 색이다.
+// 크기 16/24/32/48/64는 32비트 BMP(DIB + AND 마스크), 256은 PNG로 담는다. 48 미만은 막대를 픽셀 격자에 맞춰 흐려지지 않게 한다.
+// test/tool/app_icon_test.dart가 커밋된 .ico가 이 스크립트 결과와 같은지 확인한다.
+
+import 'dart:io';
+import 'dart:typed_data';
+
+const iconSizes = [16, 24, 32, 48, 64, 256];
+
+/// 바탕 #F0F1F2, 막대 #0B0C0D, 마지막 막대 #FB923C (목업 `--hot`).
+const bgColor = 0xF0F1F2;
+const barColor = 0x0B0C0D;
+const hotColor = 0xFB923C;
+
+const iconPath = 'windows/runner/resources/app_icon.ico';
+
+void main() {
+  final bytes = buildAppIcon();
+  File(iconPath).writeAsBytesSync(bytes);
+  stdout.writeln('$iconPath: ${bytes.length} bytes, sizes $iconSizes');
+}
+
+/// 둥근 사각형 하나 (20단위 좌표).
+class _Shape {
+  const _Shape(this.x, this.y, this.w, this.h, this.r, this.rgb);
+  final double x, y, w, h, r;
+  final int rgb;
+}
+
+/// `BrandMark`와 같은 도형. [snap]이면 픽셀 격자에 맞춘다(작은 크기).
+List<_Shape> _shapes(int size, {required bool snap}) {
+  final k = size / 20;
+  double s(double v) => snap ? (v * k).roundToDouble() : v * k;
+  _Shape bar(double x, double y, double w, int rgb) {
+    final h = snap ? (2.2 * k).round().clamp(1, size).toDouble() : 2.2 * k;
+    return _Shape(s(x), s(y), s(w), h, h / 2, rgb);
+  }
+
+  return [
+    _Shape(0, 0, size.toDouble(), size.toDouble(), 5 * k, bgColor),
+    bar(4.5, 5, 11, barColor),
+    bar(4.5, 8.9, 7.5, barColor),
+    bar(4.5, 12.8, 4.5, hotColor),
+  ];
+}
+
+bool _inside(_Shape s, double px, double py) {
+  if (px < s.x || py < s.y || px > s.x + s.w || py > s.y + s.h) return false;
+  final r = s.r.clamp(0.0, s.w < s.h ? s.w / 2 : s.h / 2);
+  final cx = px < s.x + r ? s.x + r : (px > s.x + s.w - r ? s.x + s.w - r : px);
+  final cy = py < s.y + r ? s.y + r : (py > s.y + s.h - r ? s.y + s.h - r : py);
+  final dx = px - cx, dy = py - cy;
+  return dx * dx + dy * dy <= r * r;
+}
+
+/// RGBA(위에서 아래, 곧은 알파) 픽셀. 픽셀마다 8×8 표본으로 덮인 비율을 구해 도형을 차례로 얹는다.
+Uint8List renderIcon(int size) {
+  const ss = 8;
+  final shapes = _shapes(size, snap: size < 48);
+  final out = Uint8List(size * size * 4);
+  for (var y = 0; y < size; y++) {
+    for (var x = 0; x < size; x++) {
+      var r = 0.0, g = 0.0, b = 0.0, a = 0.0; // 미리 곱한 알파
+      for (final s in shapes) {
+        var hit = 0;
+        for (var j = 0; j < ss; j++) {
+          for (var i = 0; i < ss; i++) {
+            if (_inside(s, x + (i + 0.5) / ss, y + (j + 0.5) / ss)) hit++;
+          }
+        }
+        if (hit == 0) continue;
+        final cov = hit / (ss * ss);
+        r = ((s.rgb >> 16) & 0xFF) * cov + r * (1 - cov);
+        g = ((s.rgb >> 8) & 0xFF) * cov + g * (1 - cov);
+        b = (s.rgb & 0xFF) * cov + b * (1 - cov);
+        a = cov + a * (1 - cov);
+      }
+      final o = (y * size + x) * 4;
+      if (a > 0) {
+        out[o] = (r / a).round().clamp(0, 255);
+        out[o + 1] = (g / a).round().clamp(0, 255);
+        out[o + 2] = (b / a).round().clamp(0, 255);
+        out[o + 3] = (a * 255).round().clamp(0, 255);
+      }
+    }
+  }
+  return out;
+}
+
+/// ICO 파일 전체: 헤더(6) + 항목(16 × n) + 이미지들.
+Uint8List buildAppIcon() {
+  final images = [
+    for (final size in iconSizes) size >= 256 ? encodePng(size, renderIcon(size)) : encodeIconBmp(size, renderIcon(size)),
+  ];
+  final out = BytesBuilder();
+  final head = ByteData(6)
+    ..setUint16(0, 0, Endian.little)
+    ..setUint16(2, 1, Endian.little) // 1 = 아이콘
+    ..setUint16(4, iconSizes.length, Endian.little);
+  out.add(head.buffer.asUint8List());
+  var offset = 6 + 16 * iconSizes.length;
+  for (var i = 0; i < iconSizes.length; i++) {
+    final size = iconSizes[i];
+    final e = ByteData(16)
+      ..setUint8(0, size >= 256 ? 0 : size) // 0 = 256
+      ..setUint8(1, size >= 256 ? 0 : size)
+      ..setUint8(2, 0) // 팔레트 없음
+      ..setUint8(3, 0)
+      ..setUint16(4, 1, Endian.little) // planes
+      ..setUint16(6, 32, Endian.little) // bit count
+      ..setUint32(8, images[i].length, Endian.little)
+      ..setUint32(12, offset, Endian.little);
+    out.add(e.buffer.asUint8List());
+    offset += images[i].length;
+  }
+  for (final img in images) {
+    out.add(img);
+  }
+  return out.toBytes();
+}
+
+/// ICO 안의 BMP: BITMAPINFOHEADER(높이는 XOR+AND 두 장이라 2배) + 아래에서 위로 BGRA + 1비트 AND 마스크.
+Uint8List encodeIconBmp(int size, Uint8List rgba) {
+  final maskStride = ((size + 31) ~/ 32) * 4;
+  final pixelBytes = size * size * 4;
+  final maskBytes = maskStride * size;
+  final b = ByteData(40 + pixelBytes + maskBytes)
+    ..setUint32(0, 40, Endian.little)
+    ..setInt32(4, size, Endian.little)
+    ..setInt32(8, size * 2, Endian.little)
+    ..setUint16(12, 1, Endian.little)
+    ..setUint16(14, 32, Endian.little)
+    ..setUint32(16, 0, Endian.little) // BI_RGB
+    ..setUint32(20, pixelBytes + maskBytes, Endian.little);
+  var o = 40;
+  for (var y = size - 1; y >= 0; y--) {
+    for (var x = 0; x < size; x++) {
+      final i = (y * size + x) * 4;
+      b
+        ..setUint8(o++, rgba[i + 2])
+        ..setUint8(o++, rgba[i + 1])
+        ..setUint8(o++, rgba[i])
+        ..setUint8(o++, rgba[i + 3]);
+    }
+  }
+  // AND 마스크: 완전히 투명한 픽셀만 1.
+  for (var y = size - 1; y >= 0; y--) {
+    for (var x = 0; x < size; x++) {
+      if (rgba[(y * size + x) * 4 + 3] == 0) {
+        final at = o + x ~/ 8;
+        b.setUint8(at, b.getUint8(at) | (0x80 >> (x % 8)));
+      }
+    }
+    o += maskStride;
+  }
+  return b.buffer.asUint8List();
+}
+
+/// RGBA 8비트 PNG. 줄마다 필터 0(없음), 압축은 dart:io ZLibCodec(zlib 형식).
+Uint8List encodePng(int size, Uint8List rgba) {
+  final raw = BytesBuilder();
+  for (var y = 0; y < size; y++) {
+    raw.addByte(0);
+    raw.add(Uint8List.sublistView(rgba, y * size * 4, (y + 1) * size * 4));
+  }
+  final ihdr = ByteData(13)
+    ..setUint32(0, size)
+    ..setUint32(4, size)
+    ..setUint8(8, 8) // 비트 깊이
+    ..setUint8(9, 6) // RGBA
+    ..setUint8(10, 0)
+    ..setUint8(11, 0)
+    ..setUint8(12, 0);
+  final out = BytesBuilder()
+    ..add(const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+    ..add(_chunk('IHDR', ihdr.buffer.asUint8List()))
+    ..add(_chunk('IDAT', ZLibCodec(level: 9).encode(raw.toBytes())))
+    ..add(_chunk('IEND', const []));
+  return out.toBytes();
+}
+
+Uint8List _chunk(String type, List<int> data) {
+  final typeBytes = type.codeUnits;
+  final b = ByteData(12 + data.length)..setUint32(0, data.length);
+  final bytes = b.buffer.asUint8List();
+  bytes.setRange(4, 8, typeBytes);
+  bytes.setRange(8, 8 + data.length, data);
+  b.setUint32(8 + data.length, crc32([...typeBytes, ...data]));
+  return bytes;
+}
+
+final _crcTable = List<int>.generate(256, (n) {
+  var c = n;
+  for (var k = 0; k < 8; k++) {
+    c = (c & 1) != 0 ? 0xEDB88320 ^ (c >> 1) : c >> 1;
+  }
+  return c;
+});
+
+/// PNG 청크 CRC (ISO 3309).
+int crc32(List<int> bytes) {
+  var c = 0xFFFFFFFF;
+  for (final b in bytes) {
+    c = _crcTable[(c ^ b) & 0xFF] ^ (c >> 8);
+  }
+  return c ^ 0xFFFFFFFF;
+}

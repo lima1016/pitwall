@@ -1,4 +1,4 @@
-// 펫 관리 (DESIGN.md 8.1 "펫 (앱)" 관리). 상단 바의 펫 버튼 → "펫" 창.
+// 펫 관리 (DESIGN.md 8.1 "펫 (앱)" 관리). M6.0부터 설정 창 "펫" 칸에만 있다(예전 상단 바 버튼·펫 창은 없앴다).
 // 켜기/끄기, 위치, 크기, 말풍선, 펫 목록(고르기·이름 바꾸기·삭제), 상태별 그림, 최대 파일 크기, [SVG 가져오기…].
 
 import 'package:material_ui/material_ui.dart';
@@ -12,31 +12,7 @@ import 'pet_controller.dart';
 import 'pet_figure.dart';
 import 'pet_overlay.dart';
 import 'pet_settings.dart';
-
-/// 상단 바 버튼. [PetScope]가 없으면(테스트·펫 없는 셸) 아무것도 그리지 않는다.
-class PetMenuButton extends StatelessWidget {
-  const PetMenuButton({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final pet = PetScope.maybeOf(context);
-    if (pet == null) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.only(right: S.s2),
-      child: PwIconButton(
-        key: const ValueKey('pet-menu'),
-        icon: pet.settings.enabled ? Icons.pets : Icons.pets_outlined,
-        tooltip: L.petMenuTooltip,
-        onPressed: () => showPetDialog(context, pet),
-      ),
-    );
-  }
-}
-
-Future<void> showPetDialog(BuildContext context, PetController pet) => showDialog<void>(
-  context: context,
-  builder: (ctx) => PetDialog(pet: pet),
-);
+import 'pet_svg.dart' show petSvgHardLimitBytes;
 
 /// 사이드바 위치에서 펫이 보이는 최대 크기(사이드바 폭 - 양쪽 여백).
 final int _sidebarCap = (Sidebar.width - petEdge * 2).toInt();
@@ -49,15 +25,16 @@ String petSlotLabel(PetSlot s) => switch (s) {
   PetSlot.done => L.petSlotDone,
 };
 
-class PetDialog extends StatefulWidget {
-  const PetDialog({super.key, required this.pet});
+/// 설정 창 "펫" 칸의 내용. 스크롤은 감싸는 쪽(설정 창)이 한다.
+class PetSettingsPane extends StatefulWidget {
+  const PetSettingsPane({super.key, required this.pet});
   final PetController pet;
 
   @override
-  State<PetDialog> createState() => _PetDialogState();
+  State<PetSettingsPane> createState() => _PetSettingsPaneState();
 }
 
-class _PetDialogState extends State<PetDialog> {
+class _PetSettingsPaneState extends State<PetSettingsPane> {
   /// 썸네일(기본 그림) 캐시. 파일을 매번 다시 읽지 않는다.
   final _thumbs = <String, Future<String?>>{};
 
@@ -88,12 +65,7 @@ class _PetDialogState extends State<PetDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return PwDialog(
-      title: L.petTitle,
-      width: 560,
-      closeTooltip: L.petClose,
-      onClose: () => Navigator.of(context).pop(),
-      child: ListenableBuilder(
+    return ListenableBuilder(
         listenable: pet,
         builder: (context, _) {
           final p = context.pal;
@@ -120,13 +92,20 @@ class _PetDialogState extends State<PetDialog> {
                       Row(
                         children: [
                           SizedBox(width: 88, child: FieldLabel(L.petPosition)),
-                          _Segment<PetPosition>(
-                            value: s.position,
-                            options: [
-                              (PetPosition.sidebar, L.petPosSidebar, Icons.view_sidebar_outlined),
-                              (PetPosition.corner, L.petPosCorner, Icons.south_east),
-                            ],
-                            onChanged: pet.setPosition,
+                          // 설정 창 본문이 좁으면(영어, 작은 창) 줄여 그린다.
+                          Flexible(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: _Segment<PetPosition>(
+                                value: s.position,
+                                options: [
+                                  (PetPosition.sidebar, L.petPosSidebar, Icons.view_sidebar_outlined),
+                                  (PetPosition.corner, L.petPosCorner, Icons.south_east),
+                                ],
+                                onChanged: pet.setPosition,
+                              ),
+                            ),
                           ),
                         ],
                       ),
@@ -216,18 +195,7 @@ class _PetDialogState extends State<PetDialog> {
                 ),
               ],
               const SizedBox(height: S.s3),
-              Row(
-                key: const ValueKey('pet-max-svg'),
-                children: [
-                  SizedBox(width: 88, child: FieldLabel(L.petMaxSvg)),
-                  _Segment<int>(
-                    value: s.maxSvgKb,
-                    options: [for (final kb in petSvgLimitChoicesKb) (kb, L.petSvgSize(kb * 1024), null)],
-                    onChanged: pet.setMaxSvgKb,
-                  ),
-                ],
-              ),
-              const SizedBox(height: S.s2),
+              // 최대 파일 크기는 20MB 고정이라 고르는 칸이 없다(#31). 안내 문구에만 상한을 쓴다.
               Row(
                 children: [
                   PwButton(
@@ -237,7 +205,7 @@ class _PetDialogState extends State<PetDialog> {
                     onPressed: pet.canImport && !pet.busy ? pet.importNew : null,
                   ),
                   const SizedBox(width: S.s3),
-                  Expanded(child: Text(L.petImportHint(L.petSvgSize(s.maxSvgBytes)), style: F.text(size: 11, color: p.muted, height: 1.4))),
+                  Expanded(child: Text(L.petImportHint(L.petSvgSize(petSvgHardLimitBytes)), style: F.text(size: 11, color: p.muted, height: 1.4))),
                 ],
               ),
               if (error != null) ...[
@@ -253,7 +221,6 @@ class _PetDialogState extends State<PetDialog> {
             ],
           );
         },
-      ),
     );
   }
 }

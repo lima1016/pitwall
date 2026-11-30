@@ -1,0 +1,79 @@
+// 작업 중 고리 (DESIGN.md 8.1 "M6.0 UI 개편" 작업 중 카드): 실제 앱에서는 천천히 돌고,
+// "애니메이션 줄이기"(MediaQuery.disableAnimations)면 멈춘다. 테스트 공통 설정은 애니메이션 줄이기를 켜 두므로
+// 다른 테스트의 pumpAndSettle이 끝없는 회전에 걸리지 않는다.
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:pitwall_app/api/types.dart';
+import 'package:pitwall_app/main.dart' show themeFor;
+import 'package:pitwall_app/theme/tokens.dart';
+import 'package:pitwall_app/ui/common.dart';
+import 'package:pitwall_app/ui/session_card.dart';
+
+/// 실제 앱처럼 애니메이션 줄이기를 끈다 (이 테스트 안에서만).
+void allowAnimations(WidgetTester tester) {
+  tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures();
+}
+
+Future<void> pumpPill(WidgetTester tester, Status status) => tester.pumpWidget(
+  MaterialApp(
+    theme: themeFor(Palette.dark),
+    home: Center(child: StatusPill(status)),
+  ),
+);
+
+double turns(WidgetTester tester) =>
+    tester.widget<RotationTransition>(find.descendant(of: find.byType(RunSpinner), matching: find.byType(RotationTransition))).turns.value;
+
+void main() {
+  testWidgets('작업 중·시작 중 pill에는 고리, 다른 상태에는 없다', (tester) async {
+    for (final s in [Status.working, Status.starting]) {
+      await pumpPill(tester, s);
+      expect(find.byType(RunSpinner), findsOneWidget, reason: s.name);
+    }
+    for (final s in [Status.idle, Status.needsInput, Status.ended]) {
+      await pumpPill(tester, s);
+      expect(find.byType(RunSpinner), findsNothing, reason: s.name);
+    }
+  });
+
+  testWidgets('테스트 기본값(애니메이션 줄이기)에서는 멈춰 있고 pumpAndSettle이 끝난다', (tester) async {
+    await pumpPill(tester, Status.working);
+    await tester.pumpAndSettle();
+    expect(tester.binding.hasScheduledFrame, isFalse);
+    expect(turns(tester), 0);
+  });
+
+  testWidgets('애니메이션을 허용하면 천천히 돈다 (한 바퀴 1.6초)', (tester) async {
+    allowAnimations(tester);
+    await pumpPill(tester, Status.working);
+    expect(RunSpinner.period, const Duration(milliseconds: 1600));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(turns(tester), closeTo(0.25, 0.01));
+    await tester.pump(const Duration(milliseconds: 800));
+    expect(turns(tester), closeTo(0.75, 0.01));
+    expect(tester.binding.hasScheduledFrame, isTrue);
+  });
+
+  testWidgets('돌던 중 애니메이션 줄이기를 켜면 처음 자리에 멈춘다', (tester) async {
+    allowAnimations(tester);
+    await pumpPill(tester, Status.working);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(turns(tester), greaterThan(0));
+    tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(disableAnimations: true);
+    await tester.pumpAndSettle();
+    expect(turns(tester), 0);
+  });
+
+  testWidgets('TickerMode가 꺼진 곳에서는 프레임을 요청하지 않는다', (tester) async {
+    allowAnimations(tester);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: themeFor(Palette.dark),
+        home: const TickerMode(enabled: false, child: Center(child: StatusPill(Status.working))),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.binding.hasScheduledFrame, isFalse);
+  });
+}
