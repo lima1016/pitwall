@@ -40,7 +40,7 @@ Finder get panes => find.byType(SplitPaneView);
 List<SplitPaneView> paneWidgets(WidgetTester tester) => tester.widgetList<SplitPaneView>(panes).toList();
 
 Future<void> splitRight(WidgetTester tester) async {
-  await tester.tap(find.byTooltip(Ko.splitRight));
+  await tester.tap(find.byTooltip(ko.splitRight));
   await tester.pump();
   await tester.pump();
 }
@@ -98,7 +98,7 @@ void main() {
       await pumpApp(tester, sessions: [session('una11111', project: null), session('unb22222', project: null), session('obsa1111')]);
       await open(tester, 'una11111');
       expect(
-        find.descendant(of: find.byKey(const ValueKey('focus-project-label')), matching: find.text(Ko.projectsUnclassified)),
+        find.descendant(of: find.byKey(const ValueKey('focus-project-label')), matching: find.text(ko.projectsUnclassified)),
         findsOneWidget,
       );
       expect(find.byKey(const ValueKey('focus-tab-unb22222')), findsOneWidget);
@@ -161,7 +161,7 @@ void main() {
         session('obsb2222', status: Status.needsInput, pending: const InputPending('?')),
       ]);
       await open(tester, 'obsa1111');
-      await tester.tap(find.text(Ko.permDeny));
+      await tester.tap(find.text(ko.permDeny));
       await tester.pump();
       await tester.showKeyboard(find.byType(TextField));
       await tester.sendKeyEvent(LogicalKeyboardKey.keyJ);
@@ -190,11 +190,11 @@ void main() {
       expect(c.focused?.key, 'taga1111');
       final ws = paneWidgets(tester);
       expect(ws[1].active, isTrue, reason: '새 칸이 활성');
-      expect(find.text(Ko.panePickTitle), findsWidgets);
+      expect(find.text(ko.panePickTitle), findsWidgets);
       expect(find.byKey(const ValueKey('pick-obsb2222')), findsOneWidget);
       expect(find.byKey(const ValueKey('pick-tagc3333')), findsOneWidget);
       expect(find.byKey(const ValueKey('pick-webd4444')), findsNothing, reason: '다른 프로젝트는 고르지 않는다');
-      expect(find.text(Ko.paneAlreadyOpen), findsOneWidget, reason: '이미 열린 taga는 막는다');
+      expect(find.text(ko.paneAlreadyOpen), findsOneWidget, reason: '이미 열린 taga는 막는다');
       expect(tester.testTextInput.hasAnyClients, isFalse, reason: '고르기 칸이 활성이면 키가 터미널로 가지 않는다');
 
       await pick(tester, 'tagc3333');
@@ -248,12 +248,12 @@ void main() {
       await open(tester, 'obsa1111');
       await splitRight(tester);
       await splitRight(tester);
-      await tester.tap(find.byTooltip(Ko.splitDown));
+      await tester.tap(find.byTooltip(ko.splitDown));
       await tester.pump();
       expect(panes, findsNWidgets(4));
-      expect(find.byTooltip(Ko.splitRight), findsNothing);
-      expect(find.byTooltip(Ko.splitMax), findsNWidgets(2));
-      await tester.tap(find.byTooltip(Ko.splitMax).first);
+      expect(find.byTooltip(ko.splitRight), findsNothing);
+      expect(find.byTooltip(ko.splitMax), findsNWidgets(2));
+      await tester.tap(find.byTooltip(ko.splitMax).first);
       await tester.pump();
       expect(panes, findsNWidgets(4));
       expect(tester.takeException(), isNull);
@@ -267,13 +267,13 @@ void main() {
       final before = tester.state(find.byType(TerminalPane));
       await splitRight(tester);
       await pick(tester, 'obsb2222');
-      expect(find.byTooltip(Ko.paneClose), findsNWidgets(2));
+      expect(find.byTooltip(ko.paneClose), findsNWidgets(2));
 
-      await tester.tap(find.byTooltip(Ko.paneClose).last);
+      await tester.tap(find.byTooltip(ko.paneClose).last);
       await tester.pump();
       await tester.pump();
       expect(panes, findsOneWidget);
-      expect(find.byTooltip(Ko.paneClose), findsNothing);
+      expect(find.byTooltip(ko.paneClose), findsNothing);
       expect(tester.state(find.byType(TerminalPane)), same(before));
       expect(c.focused?.key, 'taga1111');
       expect(c.stops, isEmpty);
@@ -305,7 +305,7 @@ void main() {
       await pick(tester, 'obsp2222');
       await tester.pump(const Duration(seconds: 1));
       expect(c.answers, isEmpty, reason: '자동으로 허용하지 않는다');
-      await tester.tap(find.descendant(of: panes.last, matching: find.text(Ko.permAllow)));
+      await tester.tap(find.descendant(of: panes.last, matching: find.text(ko.permAllow)));
       await tester.pump();
       expect(c.answers, [('obsp2222', Decision.allow, null)]);
     });
@@ -317,10 +317,10 @@ void main() {
       await open(tester, 'obsa1111');
       await splitRight(tester);
       await pick(tester, 'tagc3333');
-      await tester.tap(find.byTooltip(Ko.sessionStop));
+      await tester.tap(find.byTooltip(ko.sessionStop));
       await tester.pumpAndSettle();
       expect(c.stops, isEmpty);
-      await tester.tap(find.text(Ko.stopConfirmButton));
+      await tester.tap(find.text(ko.stopConfirmButton));
       await tester.pumpAndSettle();
       expect(c.stops, ['tagc3333']);
     });
@@ -413,7 +413,7 @@ void main() {
       await pumpApp(tester, sessions: [session('obsa1111'), session('obsb2222')]);
       await open(tester, 'obsa1111');
       await splitRight(tester);
-      await tester.tap(find.text(Ko.detailBack));
+      await tester.tap(find.text(ko.detailBack));
       await tester.pump();
       expect(panes, findsNothing);
       await open(tester, 'obsa1111');
@@ -492,7 +492,7 @@ void main() {
         await open(tester, 'taga1111');
         await splitRight(tester);
         final picker = paneWidgets(tester)[1].paneId;
-        expect(find.text(Ko.paneAlreadyOpen), findsOneWidget, reason: '고를 수 있는 세션이 없어도 새로 시작할 수 있다');
+        expect(find.text(ko.paneAlreadyOpen), findsOneWidget, reason: '고를 수 있는 세션이 없어도 새로 시작할 수 있다');
 
         await tester.tap(find.byKey(const ValueKey('pane-quick-start')));
         await tester.pump();
@@ -522,7 +522,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(NewSessionDialog), findsOneWidget);
         expect(c.creates, isEmpty, reason: '창을 열기만 해서는 보내지 않는다');
-        await tester.tap(find.text(Ko.newSubmit));
+        await tester.tap(find.text(ko.newSubmit));
         await tester.pumpAndSettle();
         expect(find.byType(NewSessionDialog), findsNothing);
         final (req, pane) = c.creates.single;
@@ -541,7 +541,7 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('pane-quick-start')));
         await tester.pump();
         await tester.pump();
-        expect(find.text(Ko.newFailed(Ko.notConnected)), findsOneWidget);
+        expect(find.text(ko.newFailed(ko.notConnected)), findsOneWidget);
         expect(paneWidgets(tester)[1].sessionKey, isNull);
         expect(c.focused?.key, 'obsa1111');
         await tester.tap(find.byKey(const ValueKey('pane-quick-start')));
@@ -572,10 +572,10 @@ void main() {
       await open(tester, 'taga1111');
       await splitRight(tester);
       await pick(tester, 'obsb2222');
-      await tester.tap(find.byTooltip(Ko.splitDown));
+      await tester.tap(find.byTooltip(ko.splitDown));
       await tester.pump();
       await pick(tester, 'tagc3333');
-      await tester.tap(find.byTooltip(Ko.splitDown));
+      await tester.tap(find.byTooltip(ko.splitDown));
       await tester.pump();
       await pick(tester, 'obsd4444');
       expect(panes, findsNWidgets(4));

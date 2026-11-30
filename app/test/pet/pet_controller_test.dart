@@ -14,6 +14,7 @@ import 'package:pitwall_app/pet/pet_mood.dart';
 import 'package:pitwall_app/pet/pet_settings.dart';
 
 import 'fakes.dart';
+import 'pet_fixtures.dart';
 
 String svg(int r) => '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="$r"/></svg>';
 
@@ -42,7 +43,7 @@ void main() {
       expect(pet.mood, PetMood.working);
       board.set([session('a', Status.working), session('b', Status.needsPermission)]);
       expect(pet.mood, PetMood.waiting);
-      expect(pet.bubble!.title, Ko.petBubblePermission(1));
+      expect(pet.bubble!.title, ko.petBubblePermission(1));
     });
 
     test('말풍선을 끄면 bubble이 없다 (상태는 그대로)', () {
@@ -161,6 +162,21 @@ void main() {
       expect(jsonDecode(settingsFile.readAsStringSync())['theme'], 'dark');
     });
 
+    test('CSS 애니메이션이 있는 SVG는 불러올 때 한 번 층으로 나눠 둔다, 없으면 층 없음', () async {
+      picked = write('Garden.svg', animatedPetSvg).path;
+      await pet.importNew();
+      expect(pet.error, isNull);
+      final art = pet.artFor(PetMood.idle)!;
+      expect(art.animated, isTrue);
+      expect(art.layers.length, 7);
+      expect(art.svg, animatedPetSvg);
+      expect(pet.svgFor(PetMood.idle), animatedPetSvg);
+
+      picked = write('Plain.svg', svg(4)).path;
+      await pet.importNew();
+      expect(pet.artFor(PetMood.idle)!.animated, isFalse);
+    });
+
     test('취소하면 아무것도 바뀌지 않고, 창을 못 열면 오류 한 줄', () async {
       await pet.importNew();
       expect(picks, 1);
@@ -168,17 +184,17 @@ void main() {
       expect(pet.error, isNull);
       pickError = StateError('x');
       await pet.importNew();
-      expect(pet.error, Ko.petErrPicker);
+      expect(pet.error, ko.petErrPicker);
     });
 
     test('크기 초과·깨진 SVG는 오류를 보이고 펫을 만들지 않는다', () async {
       pet.setMaxSvgKb(512);
       picked = write('big.svg', utf8.encode(svg(4).replaceFirst('<circle', '${' ' * (512 * 1024)}<circle'))).path;
       await pet.importNew();
-      expect(pet.error, Ko.petErrTooLarge('512KB', canRaise: true));
+      expect(pet.error, ko.petErrTooLarge('512KB', canRaise: true));
       picked = write('broken.svg', '<svg><g').path;
       await pet.importNew();
-      expect(pet.error, Ko.petErrBroken);
+      expect(pet.error, ko.petErrBroken);
       expect(pet.settings.pets, isEmpty);
       expect(pet.busy, isFalse);
     });
@@ -242,7 +258,7 @@ void main() {
       pet.setMaxSvgKb(512);
       picked = write('big.svg', big).path;
       await pet.importNew();
-      expect(pet.error, Ko.petErrTooLarge('512KB', canRaise: true));
+      expect(pet.error, ko.petErrTooLarge('512KB', canRaise: true));
       pet.setMaxSvgKb(2048);
       await pet.importNew();
       expect(pet.error, isNull);
@@ -265,13 +281,15 @@ void main() {
     });
 
     test('크기·위치·켜기 설정은 저장된다', () async {
+      pet.setSize(999);
+      expect(pet.settings.size, 320);
       pet.setSize(200);
       pet.setPosition(PetPosition.corner);
       pet.setEnabled(false);
-      expect(pet.settings.size, 128);
+      expect(pet.settings.size, 200);
       await pet.saved;
       final back = store.load();
-      expect(back.size, 128);
+      expect(back.size, 200);
       expect(back.position, PetPosition.corner);
       expect(back.enabled, isFalse);
     });

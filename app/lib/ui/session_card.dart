@@ -4,7 +4,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../api/types.dart';
-import '../i18n/ko.dart';
+import '../i18n/strings.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
 import 'permission_actions.dart';
@@ -51,7 +51,7 @@ class SessionCard extends StatelessWidget {
               StatusBadge(s.status),
               if (s.status.isFinished) ...[
                 const SizedBox(width: S.s1),
-                PwIconButton(icon: Icons.close, tooltip: Ko.sessionDismiss, onPressed: dismissing ? null : onDismiss),
+                PwIconButton(icon: Icons.close, tooltip: L.sessionDismiss, onPressed: dismissing ? null : onDismiss),
               ],
             ],
           ),
@@ -60,7 +60,7 @@ class SessionCard extends StatelessWidget {
             children: [
               Flexible(
                 child: Text(
-                  projectName ?? Ko.projectsUnclassified,
+                  projectName ?? L.projectsUnclassified,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: F.text(size: 12, color: p.muted),
@@ -74,7 +74,7 @@ class SessionCard extends StatelessWidget {
               const SizedBox(width: S.s1),
               Flexible(
                 child: Text(
-                  s.branch ?? Ko.cardNoBranch,
+                  s.branch ?? L.cardNoBranch,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: s.branch == null ? F.text(size: 12, color: p.faint) : F.code(size: 12, color: p.muted),
@@ -88,7 +88,7 @@ class SessionCard extends StatelessWidget {
               children: [
                 Icon(Icons.schedule, size: 13, color: p.muted),
                 const SizedBox(width: S.s1),
-                Text(Ko.cardStale, style: F.text(size: 12, color: p.muted)),
+                Text(L.cardStale, style: F.text(size: 12, color: p.muted)),
               ],
             ),
           ],
@@ -109,8 +109,8 @@ class SessionCard extends StatelessWidget {
             ],
             AnswerHint(owned: s.isOwned),
           ],
-          if (s.currentActivity != null) ..._field(p, Ko.cardActivity, s.currentActivity!, mono: true),
-          if (s.lastPrompt != null) ..._field(p, Ko.cardLastPrompt, s.lastPrompt!, maxLines: 2),
+          if (s.currentActivity != null) ..._field(p, L.cardActivity, s.currentActivity!, mono: true),
+          if (s.lastPrompt != null) ..._field(p, L.cardLastPrompt, s.lastPrompt!, maxLines: 2),
         ],
       ),
     );

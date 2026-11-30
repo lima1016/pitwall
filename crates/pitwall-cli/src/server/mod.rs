@@ -821,8 +821,8 @@ mod tests {
                 .unwrap();
             let Ok(text) = msg.to_text() else { continue };
             let v: serde_json::Value = serde_json::from_str(text).unwrap();
-            if v["type"] == "pty.output" {
-                assert_eq!(v["session_id"], session_id);
+            // id가 바뀌기 전에 나온 출력이 버퍼에 남아 있을 수 있다. 찾는 id의 출력만 모은다.
+            if v["type"] == "pty.output" && v["session_id"] == session_id {
                 let data = base64::engine::general_purpose::STANDARD
                     .decode(v["data"].as_str().unwrap())
                     .unwrap();

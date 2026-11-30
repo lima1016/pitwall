@@ -157,8 +157,8 @@ void main() {
   group('사이드바 목록', () {
     testWidgets('[프로젝트 추가]는 "전체 세션" 위', (tester) async {
       await pumpSidebar(tester);
-      final add = tester.getTopLeft(find.text(Ko.projectsAdd));
-      final all = tester.getTopLeft(find.text(Ko.projectsAll));
+      final add = tester.getTopLeft(find.text(ko.projectsAdd));
+      final all = tester.getTopLeft(find.text(ko.projectsAll));
       expect(add.dy, lessThan(all.dy));
     });
 
@@ -186,7 +186,7 @@ void main() {
 
       final title = dotsTitle(projectDots(list.where((s) => s.projectId == 'p1')))!;
       expect(find.byTooltip(title), findsOneWidget);
-      expect(title, contains(Ko.projectsDone));
+      expect(title, contains(ko.projectsDone));
     });
 
     // 2026-11-30 의미 바뀜 (DESIGN.md 13장): 프로젝트 클릭 = 거르기 → 그 프로젝트 터미널(없으면 빈 화면).
@@ -214,7 +214,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('quick-p1')));
       await tester.pumpAndSettle();
       expect(c.quick, ['p1']);
-      expect(find.text(Ko.newTitle), findsNothing, reason: '바로 시작은 창을 띄우지 않는다');
+      expect(find.text(ko.newTitle), findsNothing, reason: '바로 시작은 창을 띄우지 않는다');
       expect(c.filter, const AllFilter(), reason: '[▶]는 거르기를 바꾸지 않는다');
     });
 
@@ -243,28 +243,28 @@ void main() {
 
     testWidgets('바로 시작 오류는 프로젝트 목록 아래에 보인다', (tester) async {
       final c = await pumpSidebar(tester);
-      c.sidebarError = Ko.quickStartFailed('app', 'not a git repository');
+      c.sidebarError = ko.quickStartFailed('app', 'not a git repository');
       c.debugSet();
       await tester.pump();
-      expect(find.text(Ko.quickStartFailed('app', 'not a git repository')), findsOneWidget);
+      expect(find.text(ko.quickStartFailed('app', 'not a git repository')), findsOneWidget);
     });
 
     testWidgets('[⋯] 메뉴: onOpenPanels가 없으면 "메모리/Git 보기"를 숨긴다', (tester) async {
       await pumpSidebar(tester);
       await openMenu(tester, 'p1');
-      expect(find.text(Ko.projectsNewSessionMenu), findsOneWidget);
-      expect(find.text(Ko.projectsRemove), findsOneWidget);
-      expect(find.text(Ko.projectsOpenPanelMenu), findsNothing);
+      expect(find.text(ko.projectsNewSessionMenu), findsOneWidget);
+      expect(find.text(ko.projectsRemove), findsOneWidget);
+      expect(find.text(ko.projectsOpenPanelMenu), findsNothing);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
-      expect(find.text(Ko.projectsRemove), findsNothing, reason: 'Esc로 닫힌다');
+      expect(find.text(ko.projectsRemove), findsNothing, reason: 'Esc로 닫힌다');
     });
 
     testWidgets('[⋯] 메뉴: onOpenPanels가 있으면 항목이 보이고 그 프로젝트 id로 부른다', (tester) async {
       final opened = <String>[];
       final c = await pumpSidebar(tester, onOpenPanels: opened.add);
       await openMenu(tester, 'p2');
-      await tester.tap(find.text(Ko.projectsOpenPanelMenu));
+      await tester.tap(find.text(ko.projectsOpenPanelMenu));
       await tester.pumpAndSettle();
       expect(opened, ['p2']);
       expect(c.filter, const AllFilter(), reason: '패널 열기는 거르기와 별개');
@@ -273,15 +273,15 @@ void main() {
     testWidgets('등록 해제는 확인 창에서 [등록 해제]를 눌러야 1건, [취소]면 0건', (tester) async {
       final c = await pumpSidebar(tester);
       await openMenu(tester, 'p2');
-      await tester.tap(find.text(Ko.projectsRemove));
+      await tester.tap(find.text(ko.projectsRemove));
       await tester.pumpAndSettle();
-      expect(find.text(Ko.projectsRemoveConfirm('web')), findsOneWidget);
-      await tester.tap(find.text(Ko.permCancel));
+      expect(find.text(ko.projectsRemoveConfirm('web')), findsOneWidget);
+      await tester.tap(find.text(ko.permCancel));
       await tester.pumpAndSettle();
       expect(c.removed, isEmpty);
 
       await openMenu(tester, 'p2');
-      await tester.tap(find.text(Ko.projectsRemove));
+      await tester.tap(find.text(ko.projectsRemove));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('confirm-ok')));
       await tester.pumpAndSettle();
@@ -292,9 +292,9 @@ void main() {
   group('프로젝트 추가 창', () {
     testWidgets('후보 목록(등록된 것 제외), 검색으로 거르고, 누르면 그 경로로 1건 추가 후 닫힌다', (tester) async {
       final c = await pumpSidebar(tester);
-      await tester.tap(find.text(Ko.projectsAdd));
+      await tester.tap(find.text(ko.projectsAdd));
       await tester.pumpAndSettle();
-      expect(find.text(Ko.addTitle), findsWidgets);
+      expect(find.text(ko.addTitle), findsWidgets);
       expect(find.text(r'C:\git\api'), findsOneWidget);
       expect(find.text(r'C:\git\docs'), findsOneWidget);
       expect(find.text('c:/GIT/app'), findsNothing, reason: '이미 등록된 p1');
@@ -310,45 +310,45 @@ void main() {
 
     testWidgets('검색 결과가 없으면 안내, 후보가 없으면 빈 상태', (tester) async {
       final c = await pumpSidebar(tester);
-      await tester.tap(find.text(Ko.projectsAdd));
+      await tester.tap(find.text(ko.projectsAdd));
       await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const ValueKey('add-search')), 'zzz');
       await tester.pump();
-      expect(find.text(Ko.addNoMatchTitle), findsOneWidget);
-      await tester.tap(find.byTooltip(Ko.addClose));
+      expect(find.text(ko.addNoMatchTitle), findsOneWidget);
+      await tester.tap(find.byTooltip(ko.addClose));
       await tester.pumpAndSettle();
 
       c.found = const [];
-      await tester.tap(find.text(Ko.projectsAdd));
+      await tester.tap(find.text(ko.projectsAdd));
       await tester.pumpAndSettle();
-      expect(find.text(Ko.addEmptyTitle), findsOneWidget);
+      expect(find.text(ko.addEmptyTitle), findsOneWidget);
     });
 
     testWidgets('탐색 실패는 오류, 직접 입력은 계속 쓸 수 있다. 추가 실패는 창 안에 서버 오류', (tester) async {
       final c = await pumpSidebar(tester);
       c.discoverError = const ApiException(500, 'scan failed');
       c.addError = const ApiException(409, 'already registered');
-      await tester.tap(find.text(Ko.projectsAdd));
+      await tester.tap(find.text(ko.projectsAdd));
       await tester.pumpAndSettle();
-      expect(find.text(Ko.addDiscoverFailed('scan failed')), findsOneWidget);
+      expect(find.text(ko.addDiscoverFailed('scan failed')), findsOneWidget);
 
-      await tester.tap(find.text(Ko.addManual));
+      await tester.tap(find.text(ko.addManual));
       await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const ValueKey('add-manual')), r'  D:\work\x  ');
-      await tester.tap(find.text(Ko.projectsAddSubmit));
+      await tester.tap(find.text(ko.projectsAddSubmit));
       await tester.pumpAndSettle();
-      expect(find.text(Ko.addFailed('already registered')), findsOneWidget);
+      expect(find.text(ko.addFailed('already registered')), findsOneWidget);
       expect(find.byKey(const ValueKey('add-search')), findsOneWidget, reason: '실패하면 창이 남는다');
 
       c.addError = null;
-      await tester.tap(find.text(Ko.projectsAddSubmit));
+      await tester.tap(find.text(ko.projectsAddSubmit));
       await tester.pumpAndSettle();
       expect(c.added, [r'D:\work\x']);
     });
 
     testWidgets('Esc로 닫힌다', (tester) async {
       await pumpSidebar(tester);
-      await tester.tap(find.text(Ko.projectsAdd));
+      await tester.tap(find.text(ko.projectsAdd));
       await tester.pumpAndSettle();
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
@@ -360,9 +360,9 @@ void main() {
     Future<FakeController> openNew(WidgetTester tester, {String id = 'p2', Palette palette = Palette.dark}) async {
       final c = await pumpSidebar(tester, palette: palette);
       await openMenu(tester, id);
-      await tester.tap(find.text(Ko.projectsNewSessionMenu));
+      await tester.tap(find.text(ko.projectsNewSessionMenu));
       await tester.pumpAndSettle();
-      expect(find.text(Ko.newTitle), findsOneWidget);
+      expect(find.text(ko.newTitle), findsOneWidget);
       return c;
     }
 
@@ -377,37 +377,37 @@ void main() {
 
       await tester.enterText(find.byKey(const ValueKey('new-branch')), 'feat/login');
       await tester.enterText(find.byKey(const ValueKey('new-prompt')), '  테스트 고쳐줘 ');
-      await tester.tap(find.text(Ko.newSubmit));
+      await tester.tap(find.text(ko.newSubmit));
       await tester.pumpAndSettle();
       expect(c.created, [
         const CreateSessionRequest(projectId: 'p2', location: LaunchLocation.newWorktree, branch: 'feat/login', prompt: '테스트 고쳐줘'),
       ]);
-      expect(find.text(Ko.newTitle), findsNothing, reason: '만들면 닫힌다');
+      expect(find.text(ko.newTitle), findsNothing, reason: '만들면 닫힌다');
     });
 
     testWidgets('브랜치를 비우면 보내지 않고 안내. 공백도 안 된다', (tester) async {
       final c = await openNew(tester);
       await tester.enterText(find.byKey(const ValueKey('new-branch')), '');
-      await tester.tap(find.text(Ko.newSubmit));
+      await tester.tap(find.text(ko.newSubmit));
       await tester.pumpAndSettle();
-      expect(find.text(Ko.newBranchRequired), findsOneWidget);
+      expect(find.text(ko.newBranchRequired), findsOneWidget);
       await tester.enterText(find.byKey(const ValueKey('new-branch')), 'a b');
-      await tester.tap(find.text(Ko.newSubmit));
+      await tester.tap(find.text(ko.newSubmit));
       await tester.pumpAndSettle();
-      expect(find.text(Ko.newBranchSpaces), findsOneWidget);
+      expect(find.text(ko.newBranchSpaces), findsOneWidget);
       expect(c.created, isEmpty);
     });
 
     testWidgets('기존 worktree: 목록에서 골라 보낸다', (tester) async {
       final c = await openNew(tester, id: 'p1');
-      await tester.tap(find.text(Ko.newLocExisting));
+      await tester.tap(find.text(ko.newLocExisting));
       await tester.pumpAndSettle();
-      await tester.tap(find.text(Ko.newSubmit));
+      await tester.tap(find.text(ko.newSubmit));
       await tester.pumpAndSettle();
-      expect(find.text(Ko.newWorktreeRequired), findsOneWidget);
+      expect(find.text(ko.newWorktreeRequired), findsOneWidget);
       await tester.tap(find.text('C:/git/app-login'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text(Ko.newSubmit));
+      await tester.tap(find.text(ko.newSubmit));
       await tester.pumpAndSettle();
       expect(c.created, [
         const CreateSessionRequest(projectId: 'p1', location: LaunchLocation.existingWorktree, worktree: 'C:/git/app-login'),
@@ -418,13 +418,13 @@ void main() {
       final c = await pumpSidebar(tester);
       c.trees = const [];
       await openMenu(tester, 'p1');
-      await tester.tap(find.text(Ko.projectsNewSessionMenu));
+      await tester.tap(find.text(ko.projectsNewSessionMenu));
       await tester.pumpAndSettle();
-      await tester.tap(find.text(Ko.newLocExisting));
+      await tester.tap(find.text(ko.newLocExisting));
       await tester.pumpAndSettle();
-      expect(find.text(Ko.newNoWorktrees), findsOneWidget);
+      expect(find.text(ko.newNoWorktrees), findsOneWidget);
       await tester.enterText(find.byKey(const ValueKey('new-worktree')), 'C:/w/x');
-      await tester.tap(find.text(Ko.newSubmit));
+      await tester.tap(find.text(ko.newSubmit));
       await tester.pumpAndSettle();
       expect(c.created.single.worktree, 'C:/w/x');
     });
@@ -432,15 +432,15 @@ void main() {
     testWidgets('메인 폴더: 주의 문구, 브랜치 없이 보낸다. 새 worktree로 돌아오면 비운 브랜치를 다시 채운다', (tester) async {
       final c = await openNew(tester);
       await tester.enterText(find.byKey(const ValueKey('new-branch')), '');
-      await tester.tap(find.text(Ko.newLocMain));
+      await tester.tap(find.text(ko.newLocMain));
       await tester.pumpAndSettle();
-      expect(find.text(Ko.newMainWarning), findsOneWidget);
-      await tester.tap(find.text(Ko.newLocNew));
+      expect(find.text(ko.newMainWarning), findsOneWidget);
+      await tester.tap(find.text(ko.newLocNew));
       await tester.pumpAndSettle();
       expect(field(tester, 'new-branch').controller.text, 'session-20261130-090507');
-      await tester.tap(find.text(Ko.newLocMain));
+      await tester.tap(find.text(ko.newLocMain));
       await tester.pumpAndSettle();
-      await tester.tap(find.text(Ko.newSubmit));
+      await tester.tap(find.text(ko.newSubmit));
       await tester.pumpAndSettle();
       expect(c.created, [const CreateSessionRequest(projectId: 'p2', location: LaunchLocation.mainFolder)]);
     });
@@ -448,15 +448,15 @@ void main() {
     testWidgets('서버 오류는 창 안에 보이고 창은 남는다. [취소]는 아무것도 보내지 않는다', (tester) async {
       final c = await openNew(tester);
       c.createError = const ApiException(400, 'invalid reference');
-      await tester.tap(find.text(Ko.newSubmit));
+      await tester.tap(find.text(ko.newSubmit));
       await tester.pumpAndSettle();
-      expect(find.text(Ko.newFailed('invalid reference')), findsOneWidget);
-      expect(find.text(Ko.newTitle), findsOneWidget);
+      expect(find.text(ko.newFailed('invalid reference')), findsOneWidget);
+      expect(find.text(ko.newTitle), findsOneWidget);
       c.createError = null;
       c.created.clear();
-      await tester.tap(find.text(Ko.newCancel));
+      await tester.tap(find.text(ko.newCancel));
       await tester.pumpAndSettle();
-      expect(find.text(Ko.newTitle), findsNothing);
+      expect(find.text(ko.newTitle), findsNothing);
       expect(c.created, isEmpty);
     });
 
@@ -465,7 +465,7 @@ void main() {
       tester.view.physicalSize = const Size(700, 520);
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      await tester.tap(find.text(Ko.newLocExisting));
+      await tester.tap(find.text(ko.newLocExisting));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     });

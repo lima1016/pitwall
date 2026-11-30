@@ -152,7 +152,7 @@ void main() {
       expect(plan.flash, isTrue);
       expect(plan.toast!.key, 'abcdef1234');
       expect(plan.toast!.title, 'app · abcdef12');
-      expect(plan.toast!.body, Ko.notifyPermission);
+      expect(plan.toast!.body, ko.notifyPermission);
     });
 
     test('창이 앞에 있고 그 세션이 보이면 아무것도 하지 않는다', () {
@@ -189,7 +189,7 @@ void main() {
         const NotifyPrefs(needsPermission: true, needsInput: true, done: true),
         const ScreenView(foreground: false),
       );
-      expect(doneOn.toast!.body, Ko.notifyDone);
+      expect(doneOn.toast!.body, ko.notifyDone);
     });
 
     test('입력 대기 문구', () {
@@ -198,7 +198,7 @@ void main() {
         NotifyPrefs.defaults,
         const ScreenView(foreground: false),
       );
-      expect(plan.toast!.body, Ko.notifyInput);
+      expect(plan.toast!.body, ko.notifyInput);
     });
 
     test('여러 세션이면 알림 하나로 묶는다. 누르면 창만 앞으로(key 없음), 이름은 3개까지', () {
@@ -208,11 +208,11 @@ void main() {
       ];
       final plan = planNotifications(list, NotifyPrefs.defaults, const ScreenView(foreground: false));
       expect(plan.toast!.key, isNull);
-      expect(plan.toast!.title, Ko.notifyMany(4));
+      expect(plan.toast!.title, ko.notifyMany(4));
       expect(plan.toast!.body, contains('app · s1aaaaaa'));
       expect(plan.toast!.body, contains('app · s3cccccc'));
       expect(plan.toast!.body, isNot(contains('s4dddddd')));
-      expect(plan.toast!.body, contains(Ko.notifyMore(1)));
+      expect(plan.toast!.body, contains(ko.notifyMore(1)));
     });
 
     test('보이는 세션은 묶음에서 빠진다. 남은 게 하나면 그 세션 알림', () {

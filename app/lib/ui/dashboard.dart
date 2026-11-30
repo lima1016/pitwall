@@ -4,7 +4,7 @@
 
 import 'package:material_ui/material_ui.dart';
 
-import '../i18n/ko.dart';
+import '../i18n/strings.dart';
 import '../state/board_controller.dart';
 import '../state/dashboard_data.dart';
 import '../state/dashboard_tokens.dart';
@@ -59,7 +59,7 @@ class ViewSwitcher extends StatelessWidget {
       return Semantics(
         button: true,
         selected: selected,
-        label: '${Ko.viewLabel}: $label',
+        label: '${L.viewLabel}: $label',
         excludeSemantics: true,
         child: MouseRegion(
           cursor: SystemMouseCursors.click,
@@ -82,8 +82,8 @@ class ViewSwitcher extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          option(AppView.board, Ko.viewBoard, Icons.view_column_outlined),
-          option(AppView.dashboard, Ko.viewDashboard, Icons.space_dashboard_outlined),
+          option(AppView.board, L.viewBoard, Icons.view_column_outlined),
+          option(AppView.dashboard, L.viewDashboard, Icons.space_dashboard_outlined),
         ],
       ),
     );
@@ -109,7 +109,7 @@ class DashboardLeading extends StatelessWidget {
             if (showTitle)
               Flexible(
                 child: Text(
-                  Ko.viewDashboard,
+                  L.viewDashboard,
                   maxLines: 1,
                   softWrap: false,
                   overflow: TextOverflow.ellipsis,
@@ -146,7 +146,7 @@ class _ResumeChipState extends State<ResumeChip> {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    final label = Ko.resume(widget.name);
+    final label = L.resume(widget.name);
     final fg = _hover ? p.accentHover : p.accent;
     return Semantics(
       button: true,
@@ -271,8 +271,8 @@ class _DashboardState extends State<Dashboard> {
           // 제목 줄
           Row(
             children: [
-              Expanded(child: Text(Ko.dashTitle, style: F.text(size: 18, weight: 590, color: p.fg))),
-              PwButton(label: Ko.dashRefresh, icon: Icons.refresh, kind: ButtonKind.secondary, onPressed: _loader.reload),
+              Expanded(child: Text(L.dashTitle, style: F.text(size: 18, weight: 590, color: p.fg))),
+              PwButton(label: L.dashRefresh, icon: Icons.refresh, kind: ButtonKind.secondary, onPressed: _loader.reload),
             ],
           ),
           const SizedBox(height: _pad),
@@ -284,17 +284,17 @@ class _DashboardState extends State<Dashboard> {
               StatTile(
                 valueKey: 'summary-tokens',
                 value: formatCompact(tokens.all),
-                tooltip: Ko.dashExactTokens(formatTokens(tokens.all)),
-                label: _statLabel(p, Ko.dashTotalTokenTile),
+                tooltip: L.dashExactTokens(formatTokens(tokens.all)),
+                label: _statLabel(p, L.dashTotalTokenTile),
               ),
               StatTile(
                 valueKey: 'summary-waiting',
                 value: '${all.waiting}',
-                label: _statLabel(p, Ko.countWaiting),
+                label: _statLabel(p, L.countWaiting),
                 hot: all.waiting > 0,
               ),
-              StatTile(valueKey: 'summary-working', value: '${all.working}', label: _statLabel(p, Ko.countWorking)),
-              StatTile(valueKey: 'summary-done', value: '${all.done}', label: _statLabel(p, Ko.countDone)),
+              StatTile(valueKey: 'summary-working', value: '${all.working}', label: _statLabel(p, L.countWorking)),
+              StatTile(valueKey: 'summary-done', value: '${all.done}', label: _statLabel(p, L.countDone)),
               StatTile(
                 valueKey: 'dashboard-total',
                 value: formatUsd(totalCost),
@@ -303,7 +303,7 @@ class _DashboardState extends State<Dashboard> {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   spacing: S.s2,
                   runSpacing: 2,
-                  children: [_statLabel(p, Ko.dashTotalCost), const CostNote()],
+                  children: [_statLabel(p, L.dashTotalCost), const CostNote()],
                 ),
               ),
             ],
@@ -314,20 +314,20 @@ class _DashboardState extends State<Dashboard> {
               children: [
                 Icon(Icons.info_outline, size: 13, color: p.muted),
                 const SizedBox(width: S.s2),
-                Expanded(child: Text(Ko.dashPartial, style: F.text(size: 12, color: p.muted))),
+                Expanded(child: Text(L.dashPartial, style: F.text(size: 12, color: p.muted))),
               ],
             ),
           ],
           const SizedBox(height: _gap),
           if (projects.isEmpty)
             DashPanel(
-              child: _Empty(icon: Icons.folder_open_outlined, title: Ko.dashEmptyTitle, hint: Ko.dashEmpty),
+              child: _Empty(icon: Icons.folder_open_outlined, title: L.dashEmptyTitle, hint: L.dashEmpty),
             )
           else ...[
             // 핵심 패널: 어느 프로젝트가 토큰을 얼마나 썼나.
             DashPanel(
               key: const ValueKey('project-token-chart'),
-              title: const PanelTitle(Ko.dashProjectTokens, costNote: true),
+              title: PanelTitle(L.dashProjectTokens, costNote: true),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -341,7 +341,7 @@ class _DashboardState extends State<Dashboard> {
               const SizedBox(height: _gap),
               DashPanel(
                 key: const ValueKey('model-usage-panel'),
-                title: const PanelTitle(Ko.dashModelUsage, costNote: true),
+                title: PanelTitle(L.dashModelUsage, costNote: true),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -355,7 +355,7 @@ class _DashboardState extends State<Dashboard> {
             const SizedBox(height: _gap),
             DashPanel(
               key: const ValueKey('project-details'),
-              title: const PanelTitle(Ko.dashProjectDetails),
+              title: PanelTitle(L.dashProjectDetails),
               padding: S.s2,
               child: ProjectDetailList(rows: projectRows, projects: projects, sessions: sessions, loads: loads),
             ),
@@ -417,7 +417,7 @@ class CostNote extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.pal;
     return Tooltip(
-      message: Ko.costNoteTip,
+      message: L.costNoteTip,
       waitDuration: const Duration(milliseconds: 300),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -425,7 +425,7 @@ class CostNote extends StatelessWidget {
           Icon(Icons.info_outline, size: 12, color: p.muted),
           const SizedBox(width: 3),
           // 좁은 타일에서는 줄을 바꾼다.
-          Flexible(child: Text(Ko.costNote, style: F.text(size: 11, color: p.muted))),
+          Flexible(child: Text(L.costNote, style: F.text(size: 11, color: p.muted))),
         ],
       ),
     );

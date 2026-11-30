@@ -11,7 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api/client.dart';
 import '../api/project_types.dart';
 import '../api/types.dart';
-import '../i18n/ko.dart';
+import '../i18n/strings.dart';
 import '../state/board_controller.dart';
 import '../state/memory_editor.dart';
 import '../state/memory_revisions.dart';
@@ -27,7 +27,7 @@ abstract interface class ProjectSource {
   Future<GitSummary> git(String projectId);
 }
 
-/// 연결되어 있지 않을 때. 화면에는 [Ko.notConnected]로 보인다 ([describeApiError]).
+/// 연결되어 있지 않을 때. 화면에는 [L.notConnected]로 보인다 ([describeApiError]).
 class _NotConnected implements Exception {
   const _NotConnected();
 }
@@ -81,7 +81,7 @@ Future<void> showProjectPanelSheet(
   return showGeneralDialog<void>(
     context: context,
     barrierDismissible: true,
-    barrierLabel: Ko.panelClose,
+    barrierLabel: L.panelClose,
     barrierColor: p.brightness == Brightness.dark ? const Color(0x73000000) : const Color(0x290B0C0D),
     transitionDuration: const Duration(milliseconds: 220),
     pageBuilder: (context, _, _) => ProjectPanelSheet(
@@ -110,14 +110,14 @@ Future<bool> _confirmDiscard(BuildContext context, String message) async {
       backgroundColor: p.surface,
       surfaceTintColor: const Color(0x00000000),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(R.lg), side: BorderSide(color: p.line)),
-      title: Text(Ko.memoryDiscardTitle, style: F.text(size: 15, weight: 590, color: p.fg)),
+      title: Text(L.memoryDiscardTitle, style: F.text(size: 15, weight: 590, color: p.fg)),
       content: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 420),
         child: Text(message, style: F.text(size: 13, color: p.fg2, height: 1.5)),
       ),
       actions: [
-        PwButton(label: Ko.permCancel, kind: ButtonKind.secondary, onPressed: () => Navigator.of(ctx).pop(false)),
-        PwButton(label: Ko.memoryDiscard, kind: ButtonKind.danger, onPressed: () => Navigator.of(ctx).pop(true)),
+        PwButton(label: L.permCancel, kind: ButtonKind.secondary, onPressed: () => Navigator.of(ctx).pop(false)),
+        PwButton(label: L.memoryDiscard, kind: ButtonKind.danger, onPressed: () => Navigator.of(ctx).pop(true)),
       ],
     ),
   );
@@ -204,7 +204,7 @@ class _ProjectPanelSheetState extends State<ProjectPanelSheet> {
   }
 
   Future<void> _onPopBlocked() async {
-    if (!await _confirmDiscard(context, Ko.memoryCloseConfirm) || !mounted || _closed) return;
+    if (!await _confirmDiscard(context, L.memoryCloseConfirm) || !mounted || _closed) return;
     _closed = true;
     Navigator.of(context).pop();
   }
@@ -236,7 +236,7 @@ class _ProjectPanelSheetState extends State<ProjectPanelSheet> {
           child: Semantics(
             container: true,
             explicitChildNodes: true,
-            label: Ko.panelTitle(project.name),
+            label: L.panelTitle(project.name),
             child: Material(
               color: p.panel,
               child: DecoratedBox(
@@ -306,7 +306,7 @@ class _Header extends StatelessWidget {
             ),
           ),
           const SizedBox(width: S.s2),
-          PwIconButton(icon: Icons.close, tooltip: Ko.panelClose, onPressed: onClose),
+          PwIconButton(icon: Icons.close, tooltip: L.panelClose, onPressed: onClose),
         ],
       ),
     );
@@ -358,8 +358,8 @@ class _Tabs extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          tab(ProjectPanelTab.memory, Icons.description_outlined, Ko.panelMemory),
-          tab(ProjectPanelTab.git, Icons.call_split, Ko.panelGit),
+          tab(ProjectPanelTab.memory, Icons.description_outlined, L.panelMemory),
+          tab(ProjectPanelTab.git, Icons.call_split, L.panelGit),
         ],
       ),
     );
@@ -456,7 +456,7 @@ class _MemoryTabState extends State<_MemoryTab> {
   Future<void> _choose(String path) async {
     final edit = _e.edit;
     if (edit != null && _e.needsDiscardConfirm(path)) {
-      if (!await _confirmDiscard(context, Ko.memoryDiscardConfirm(edit.path)) || !mounted) return;
+      if (!await _confirmDiscard(context, L.memoryDiscardConfirm(edit.path)) || !mounted) return;
     }
     _e.choose(path);
   }
@@ -469,15 +469,15 @@ class _MemoryTabState extends State<_MemoryTab> {
         final listing = _e.listing;
         final err = _e.loadError;
         if (listing == null) {
-          if (err == null) return const _Loading(Ko.memoryLoading);
+          if (err == null) return _Loading(L.memoryLoading);
           return Padding(
             padding: const EdgeInsets.all(S.s3),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _InlineError(Ko.memoryLoadFailed(err)),
+                _InlineError(L.memoryLoadFailed(err)),
                 const SizedBox(height: 12),
-                PwButton(label: Ko.retry, icon: Icons.refresh, kind: ButtonKind.secondary, onPressed: _e.reload),
+                PwButton(label: L.retry, icon: Icons.refresh, kind: ButtonKind.secondary, onPressed: _e.reload),
               ],
             ),
           );
@@ -486,9 +486,9 @@ class _MemoryTabState extends State<_MemoryTab> {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (err != null) Padding(padding: const EdgeInsets.all(S.s3), child: _InlineError(Ko.memoryLoadFailed(err))),
-              const Expanded(
-                child: EmptyState(icon: Icons.description_outlined, title: Ko.memoryEmptyTitle, lines: [Ko.memoryEmpty]),
+              if (err != null) Padding(padding: const EdgeInsets.all(S.s3), child: _InlineError(L.memoryLoadFailed(err))),
+              Expanded(
+                child: EmptyState(icon: Icons.description_outlined, title: L.memoryEmptyTitle, lines: [L.memoryEmpty]),
               ),
               if (listing.skipped.isNotEmpty)
                 ConstrainedBox(
@@ -539,9 +539,9 @@ class _MemoryTabState extends State<_MemoryTab> {
     if (skipped.isEmpty) return const [];
     final p = context.pal;
     return [
-      const Padding(
-        padding: EdgeInsets.fromLTRB(S.s2, S.s3, S.s2, S.s1 + 2),
-        child: Label(Ko.memorySkipped, upper: true),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(S.s2, S.s3, S.s2, S.s1 + 2),
+        child: Label(L.memorySkipped, upper: true),
       ),
       for (final s in skipped)
         Padding(
@@ -556,8 +556,8 @@ class _MemoryTabState extends State<_MemoryTab> {
               const SizedBox(width: S.s1 + 2),
               Text(
                 switch (s.reason) {
-                  'binary' => Ko.memorySkipBinary,
-                  'too_large' => Ko.memorySkipTooLarge,
+                  'binary' => L.memorySkipBinary,
+                  'too_large' => L.memorySkipTooLarge,
                   final other => other,
                 },
                 style: F.text(size: 11, color: p.muted),
@@ -583,13 +583,13 @@ class _FileList extends StatelessWidget {
     final changed = editor.changed;
     final editingPath = editor.edit?.path;
     return Semantics(
-      label: Ko.memoryFiles,
+      label: L.memoryFiles,
       child: ListView(
         padding: const EdgeInsets.all(S.s2),
         children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(S.s2, S.s1, S.s2, S.s1 + 2),
-            child: Label(Ko.memoryFiles, upper: true),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(S.s2, S.s1, S.s2, S.s1 + 2),
+            child: Label(L.memoryFiles, upper: true),
           ),
           for (final f in files)
             Padding(
@@ -623,7 +623,7 @@ class _FileList extends StatelessWidget {
                       if (editingPath == f.path) ...[
                         const SizedBox(width: S.s1),
                         Tooltip(
-                          message: Ko.memoryUnsaved,
+                          message: L.memoryUnsaved,
                           child: Container(width: 6, height: 6, decoration: BoxDecoration(color: p.accent, shape: BoxShape.circle)),
                         ),
                       ],
@@ -632,7 +632,7 @@ class _FileList extends StatelessWidget {
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
                           decoration: BoxDecoration(color: p.hotBg, borderRadius: BorderRadius.circular(R.pill)),
-                          child: Text(Ko.memoryChanged, style: F.text(size: 10.5, weight: 590, color: p.hot)),
+                          child: Text(L.memoryChanged, style: F.text(size: 10.5, weight: 590, color: p.hot)),
                         ),
                       ],
                     ],
@@ -685,14 +685,14 @@ class _EditorPane extends StatelessWidget {
                   if (e.editing) ...[
                     Container(width: 6, height: 6, decoration: BoxDecoration(color: p.accent, shape: BoxShape.circle)),
                     const SizedBox(width: S.s1 + 2),
-                    Text(Ko.memoryUnsaved, style: F.text(size: 11.5, weight: 510, color: p.accent)),
+                    Text(L.memoryUnsaved, style: F.text(size: 11.5, weight: 510, color: p.accent)),
                   ],
                 ],
               ),
               const SizedBox(height: S.s2),
               Expanded(
                 child: Semantics(
-                  label: Ko.memoryEditor(current),
+                  label: L.memoryEditor(current),
                   textField: true,
                   child: TextField(
                     key: const ValueKey('memory-editor'),
@@ -726,22 +726,22 @@ class _EditorPane extends StatelessWidget {
               ],
               if (saveError != null) ...[
                 const SizedBox(height: 12),
-                _InlineError(Ko.memorySaveFailed(saveError)),
+                _InlineError(L.memorySaveFailed(saveError)),
               ],
               const SizedBox(height: 12),
               Row(
                 children: [
                   Expanded(
-                    child: Text(Ko.memorySaveHint, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 11, color: p.faint)),
+                    child: Text(L.memorySaveHint, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 11, color: p.faint)),
                   ),
                   PwButton(
-                    label: Ko.memoryRevert,
+                    label: L.memoryRevert,
                     kind: ButtonKind.secondary,
                     onPressed: e.editing && !e.saving ? e.revert : null,
                   ),
                   const SizedBox(width: S.s2),
                   PwButton(
-                    label: e.saving ? Ko.memorySaving : Ko.memorySave,
+                    label: e.saving ? L.memorySaving : L.memorySave,
                     onPressed: e.canSave ? () => unawaited(e.save()) : null,
                   ),
                 ],
@@ -784,7 +784,7 @@ class _ConflictBox extends StatelessWidget {
                   const SizedBox(width: S.s2),
                   Expanded(
                     child: Text(
-                      latest != null ? Ko.memoryConflict : Ko.memoryConflictDeleted,
+                      latest != null ? L.memoryConflict : L.memoryConflictDeleted,
                       style: F.text(size: 12.5, color: p.fg, height: 1.5),
                     ),
                   ),
@@ -792,7 +792,7 @@ class _ConflictBox extends StatelessWidget {
               ),
               if (latest != null) ...[
                 const SizedBox(height: S.s2 + 2),
-                const Label(Ko.memoryLatest),
+                Label(L.memoryLatest),
                 const SizedBox(height: S.s1 + 2),
                 Container(
                   constraints: const BoxConstraints(maxHeight: 160),
@@ -813,12 +813,12 @@ class _ConflictBox extends StatelessWidget {
                 runSpacing: S.s2,
                 children: [
                   PwButton(
-                    label: Ko.memoryLoadLatest,
+                    label: L.memoryLoadLatest,
                     kind: ButtonKind.secondary,
                     onPressed: editor.saving ? null : editor.loadLatest,
                   ),
                   PwButton(
-                    label: Ko.memoryOverwrite,
+                    label: L.memoryOverwrite,
                     kind: ButtonKind.danger,
                     onPressed: editor.saving ? null : () => unawaited(editor.overwrite()),
                   ),
@@ -879,7 +879,7 @@ class _GitTabState extends State<_GitTab> {
     final p = context.pal;
     final s = _summary;
     final err = _error;
-    if (s == null && err == null) return const _Loading(Ko.gitLoading);
+    if (s == null && err == null) return _Loading(L.gitLoading);
     return ListView(
       padding: const EdgeInsets.all(S.s3),
       children: [
@@ -887,7 +887,7 @@ class _GitTabState extends State<_GitTab> {
           children: [
             const Spacer(),
             PwButton(
-              label: _loading ? Ko.gitLoading : Ko.gitRefresh,
+              label: _loading ? L.gitLoading : L.gitRefresh,
               icon: Icons.refresh,
               kind: ButtonKind.secondary,
               onPressed: _loading ? null : () => unawaited(_load()),
@@ -895,7 +895,7 @@ class _GitTabState extends State<_GitTab> {
           ],
         ),
         const SizedBox(height: 12),
-        if (err != null) ...[_InlineError(Ko.gitFailed(err)), const SizedBox(height: S.s3)],
+        if (err != null) ...[_InlineError(L.gitFailed(err)), const SizedBox(height: S.s3)],
         if (s != null) ...[
           IntrinsicHeight(
             child: Row(
@@ -904,10 +904,10 @@ class _GitTabState extends State<_GitTab> {
                 Expanded(
                   flex: 3,
                   child: _Stat(
-                    label: Ko.gitBranch,
+                    label: L.gitBranch,
                     icon: Icons.call_split,
                     child: Text(
-                      s.branch ?? Ko.gitDetached,
+                      s.branch ?? L.gitDetached,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: F.code(size: 14, weight: 510, color: s.branch == null ? p.hot : p.fg),
@@ -918,7 +918,7 @@ class _GitTabState extends State<_GitTab> {
                 Expanded(
                   flex: 2,
                   child: _Stat(
-                    label: Ko.gitChanged,
+                    label: L.gitChanged,
                     icon: Icons.edit_note,
                     child: Text('${s.changedFiles}', style: F.text(size: 22, weight: 590, color: p.fg).copyWith(height: 1.1)),
                   ),
@@ -927,7 +927,7 @@ class _GitTabState extends State<_GitTab> {
             ),
           ),
           const SizedBox(height: S.s4),
-          _SectionTitle(Ko.gitWorktrees, count: s.worktrees.length),
+          _SectionTitle(L.gitWorktrees, count: s.worktrees.length),
           const SizedBox(height: S.s2),
           if (s.worktrees.isNotEmpty)
             _Rows(
@@ -948,7 +948,7 @@ class _GitTabState extends State<_GitTab> {
                       ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 160),
                         child: Text(
-                          w.bare ? Ko.gitBare : (w.detached || w.branch == null ? Ko.gitDetached : w.branch!),
+                          w.bare ? L.gitBare : (w.detached || w.branch == null ? L.gitDetached : w.branch!),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: F.code(size: 11.5, color: p.muted),
@@ -959,12 +959,12 @@ class _GitTabState extends State<_GitTab> {
               ],
             ),
           const SizedBox(height: S.s4),
-          _SectionTitle(Ko.gitCommits, count: s.recentCommits.length),
+          _SectionTitle(L.gitCommits, count: s.recentCommits.length),
           const SizedBox(height: S.s2),
           if (s.recentCommits.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: S.s2),
-              child: Text(Ko.gitNoCommits, style: F.text(size: 13, color: p.muted)),
+              child: Text(L.gitNoCommits, style: F.text(size: 13, color: p.muted)),
             )
           else
             _Rows(

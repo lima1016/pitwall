@@ -5,7 +5,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../api/types.dart';
-import '../i18n/ko.dart';
+import '../i18n/strings.dart';
 import '../state/board_controller.dart';
 import '../state/board_state.dart';
 import '../state/project_nav.dart';
@@ -77,7 +77,7 @@ class _GroupHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.pal;
     final pr = project;
-    final name = pr?.name ?? Ko.projectsUnclassified;
+    final name = pr?.name ?? L.projectsUnclassified;
     final title = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -106,12 +106,12 @@ class _GroupHeader extends StatelessWidget {
             child: onOpen == null
                 ? Padding(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4), child: title)
                 : Tooltip(
-                    message: Ko.boardGroupOpen(name),
+                    message: L.boardGroupOpen(name),
                     waitDuration: const Duration(milliseconds: 500),
                     child: PwPressable(
                       key: ValueKey('board-group-open-${pr!.id}'),
                       onPressed: onOpen,
-                      semanticLabel: Ko.boardGroupOpen(name),
+                      semanticLabel: L.boardGroupOpen(name),
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                       child: title,
                     ),
@@ -130,7 +130,7 @@ class _GroupHeader extends StatelessWidget {
           ),
           if (counts.waiting > 0) ...[
             const SizedBox(width: S.s2),
-            Text(Ko.waitingCount(counts.waiting), style: F.text(size: 12, weight: 590, color: p.hot)),
+            Text(L.waitingCount(counts.waiting), style: F.text(size: 12, weight: 590, color: p.hot)),
           ],
         ],
       ),

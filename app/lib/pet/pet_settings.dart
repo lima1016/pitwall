@@ -6,7 +6,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
-import '../i18n/ko.dart';
+import '../i18n/strings.dart';
 import 'pet_svg.dart';
 
 enum PetPosition {
@@ -39,7 +39,8 @@ enum PetSlot {
 }
 
 const minPetSize = 48;
-const maxPetSize = 128;
+/// 설정 값의 상한. 보이는 크기는 위치·창 크기에 따라 더 작을 수 있다(`petDisplaySize`).
+const maxPetSize = 320;
 const defaultPetSize = 64;
 const maxPetNameLength = 40;
 
@@ -60,7 +61,7 @@ final _idPattern = RegExp(r'^[a-z0-9]{1,32}$');
 /// 앱이 만든 id 형식. 이 형식이 아니면 경로로 쓰지 않는다.
 bool isValidPetId(String id) => _idPattern.hasMatch(id);
 
-/// 48~128, 8 단위.
+/// 48~320, 8 단위.
 int clampPetSize(num v) {
   final snapped = ((v / 8).round() * 8).clamp(minPetSize, maxPetSize);
   return snapped.toInt();
@@ -69,7 +70,7 @@ int clampPetSize(num v) {
 /// 이름 정리: 앞뒤 공백 제거, 줄바꿈 없음, 40자. 비면 기본 이름.
 String cleanPetName(String? name) {
   final t = (name ?? '').replaceAll(RegExp(r'[\r\n\t]+'), ' ').trim();
-  if (t.isEmpty) return Ko.petTitle;
+  if (t.isEmpty) return L.petTitle;
   return t.length > maxPetNameLength ? t.substring(0, maxPetNameLength) : t;
 }
 

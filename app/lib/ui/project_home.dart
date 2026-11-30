@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/launch_types.dart';
 import '../api/types.dart';
-import '../i18n/ko.dart';
+import '../i18n/strings.dart';
 import '../state/board_controller.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
@@ -74,7 +74,7 @@ class _ProjectHomeState extends State<ProjectHome> {
         CreateSessionRequest(projectId: widget.project.id, location: LaunchLocation.mainFolder),
       );
     } on Object catch (e) {
-      if (mounted) setState(() => _error = Ko.newFailed(widget.controller.errorText(e)));
+      if (mounted) setState(() => _error = L.newFailed(widget.controller.errorText(e)));
     } finally {
       if (mounted) setState(() => _starting = false);
     }
@@ -128,13 +128,13 @@ class _ProjectHomeState extends State<ProjectHome> {
               ),
               const SizedBox(height: S.s3),
               Text(
-                finished > 0 ? Ko.projectHomeFinished(finished) : Ko.projectHomeEmpty,
+                finished > 0 ? L.projectHomeFinished(finished) : L.projectHomeEmpty,
                 textAlign: TextAlign.center,
                 style: F.text(size: 13, color: p.fg2, height: 1.5),
               ),
               const SizedBox(height: S.s1),
               Text(
-                Ko.projectHomeHint,
+                L.projectHomeHint,
                 textAlign: TextAlign.center,
                 style: F.text(size: 12.5, color: p.muted, height: 1.5),
               ),
@@ -145,21 +145,21 @@ class _ProjectHomeState extends State<ProjectHome> {
                 runSpacing: S.s2,
                 children: [
                   Tooltip(
-                    message: Ko.projectHomeQuickStartTip,
+                    message: L.projectHomeQuickStartTip,
                     waitDuration: const Duration(milliseconds: 600),
                     child: PwButton(
                       key: const ValueKey('home-quick-start'),
-                      label: _starting ? Ko.newSubmitting : Ko.projectHomeQuickStart,
+                      label: _starting ? L.newSubmitting : L.projectHomeQuickStart,
                       icon: Icons.play_arrow_rounded,
                       onPressed: _starting ? null : _quickStart,
                     ),
                   ),
                   Tooltip(
-                    message: Ko.projectHomeNewWorktreeTip,
+                    message: L.projectHomeNewWorktreeTip,
                     waitDuration: const Duration(milliseconds: 600),
                     child: PwButton(
                       key: const ValueKey('home-new-worktree'),
-                      label: Ko.paneNewWorktree,
+                      label: L.paneNewWorktree,
                       icon: Icons.call_split,
                       kind: ButtonKind.secondary,
                       onPressed: _starting ? null : _newWorktree,

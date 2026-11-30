@@ -59,11 +59,11 @@ void main() {
   group('종료 대화상자', () {
     testWidgets('세션 수와 세 버튼을 보여 준다', (tester) async {
       await pumpDialogHost(tester, [], count: 3);
-      expect(find.text(Ko.exitTitle(3)), findsOneWidget);
+      expect(find.text(ko.exitTitle(3)), findsOneWidget);
       expect(find.text('세션 3개가 실행 중입니다'), findsOneWidget);
-      expect(find.text(Ko.exitKeep), findsOneWidget);
-      expect(find.text(Ko.exitStopAll), findsOneWidget);
-      expect(find.text(Ko.exitCancel), findsOneWidget);
+      expect(find.text(ko.exitKeep), findsOneWidget);
+      expect(find.text(ko.exitStopAll), findsOneWidget);
+      expect(find.text(ko.exitCancel), findsOneWidget);
     });
 
     testWidgets('기본 버튼은 백그라운드 유지: 처음 포커스를 받고 Enter로 눌린다', (tester) async {
@@ -117,7 +117,7 @@ void main() {
 
       var pending = tester.binding.handleRequestAppExit();
       await tester.pumpAndSettle();
-      expect(find.text(Ko.exitTitle(2)), findsOneWidget);
+      expect(find.text(ko.exitTitle(2)), findsOneWidget);
       await tester.tap(find.byKey(ExitDialog.cancelKey));
       await tester.pumpAndSettle();
       expect(await pending, AppExitResponse.cancel);
@@ -145,7 +145,7 @@ void main() {
 
     testWidgets('시작 중에는 "서버 시작 중…", 준비되면 보드', (tester) async {
       final (sup, _) = await pumpGate(tester, LaunchPhase.starting);
-      expect(find.text(Ko.serverStarting), findsOneWidget);
+      expect(find.text(ko.serverStarting), findsOneWidget);
       expect(find.text('board'), findsNothing);
       sup.set(LaunchPhase.ready);
       await tester.pump();
@@ -159,10 +159,10 @@ void main() {
       addTearDown(sup.dispose);
       var retried = 0;
       await tester.pumpWidget(host(LaunchGate(supervisor: sup, onRetry: () => retried++, child: const Text('board'))));
-      expect(find.text(Ko.exeNotFoundTitle), findsOneWidget);
-      expect(find.text(Ko.exeNotFoundHint), findsOneWidget);
+      expect(find.text(ko.exeNotFoundTitle), findsOneWidget);
+      expect(find.text(ko.exeNotFoundHint), findsOneWidget);
       expect(find.textContaining(r'C:\app\pitwall.exe'), findsOneWidget);
-      await tester.tap(find.text(Ko.retry));
+      await tester.tap(find.text(ko.retry));
       expect(retried, 1);
     });
 
@@ -171,9 +171,9 @@ void main() {
       sup.fakeFailure = LaunchFailure.timeout;
       sup.set(LaunchPhase.failed);
       await tester.pump();
-      expect(find.text(Ko.startFailedTitle), findsOneWidget);
-      expect(find.text(Ko.startFailedTimeout), findsOneWidget);
-      await tester.tap(find.text(Ko.retry));
+      expect(find.text(ko.startFailedTitle), findsOneWidget);
+      expect(find.text(ko.startFailedTimeout), findsOneWidget);
+      await tester.tap(find.text(ko.retry));
       expect(retries, [1]);
     });
   });

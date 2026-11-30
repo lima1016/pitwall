@@ -1,0 +1,91 @@
+// 화면 문구 사전 (DESIGN.md 8.1 "언어"): 두 사전이 같은 키를 갖고(컴파일로 보장), 함수형 문구가 언어마다 맞게 나온다.
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pitwall_app/api/types.dart';
+import 'package:pitwall_app/i18n/en.dart';
+import 'package:pitwall_app/i18n/ko.dart';
+import 'package:pitwall_app/i18n/strings.dart';
+
+final _hangul = RegExp(r'[ㄱ-ㆎ가-힣]');
+
+void main() {
+  test('테스트 기본 언어는 한국어다', () {
+    expect(currentLanguage, AppLanguage.ko);
+    expect(L, same(ko));
+  });
+
+  test('setLanguage로 현재 사전이 바뀐다', () {
+    setLanguage(AppLanguage.en);
+    expect(currentLanguage, AppLanguage.en);
+    expect(L.permAllow, 'Allow');
+    setLanguage(AppLanguage.ko);
+    expect(L.permAllow, '허용');
+  });
+
+  test('상태 이름: 모든 상태에 두 언어 모두 비어 있지 않고 영어에는 한글이 없다', () {
+    for (final s in Status.values) {
+      for (final dict in [ko, en]) {
+        expect(dict.status(s), isNotEmpty, reason: '$s');
+        expect(dict.navStatus(s), isNotEmpty, reason: '$s');
+      }
+      expect(en.status(s), isNot(matches(_hangul)), reason: '$s');
+      expect(en.navStatus(s), isNot(matches(_hangul)), reason: '$s');
+    }
+    expect(en.status(Status.needsPermission), 'Needs permission');
+    expect(en.navStatus(Status.needsPermission), 'Needs approval');
+    expect(en.status(Status.unknown), 'Unknown');
+    expect(ko.status(Status.needsPermission), '권한 요청');
+    expect(ko.navStatus(Status.idle), '유휴');
+  });
+
+  test('개수 문구: 영어는 단수·복수를 가른다, 한국어는 그대로', () {
+    expect(en.exitTitle(1), '1 session is running');
+    expect(en.exitTitle(3), '3 sessions are running');
+    expect(en.notifyMany(2), '2 sessions need you');
+    expect(en.notifyMore(4), '+4 more');
+    expect(en.petBubblePermission(1), '1 needs approval');
+    expect(en.petBubblePermission(2), '2 need approval');
+    expect(en.petBubbleInput(1), '1 needs input');
+    expect(en.petBubbleInput(5), '5 need input');
+    expect(en.petBubbleMixed(3), '3 waiting');
+    expect(en.projectHomeFinished(1), startsWith('1 finished session can'));
+    expect(en.projectHomeFinished(2), startsWith('2 finished sessions can'));
+    expect(en.waitingCount(2), '2 waiting');
+    expect(en.dashMoreModels(3), '+3 more');
+
+    expect(ko.exitTitle(1), '세션 1개가 실행 중입니다');
+    expect(ko.notifyMany(2), '세션 2개를 확인하세요');
+    expect(ko.petBubblePermission(2), '승인 대기 2개');
+    expect(ko.projectHomeFinished(3), '끝난 세션 3개는 왼쪽 목록에서 열 수 있습니다.');
+  });
+
+  test('이름·메시지 인자 문구', () {
+    expect(en.stopConfirm('app'), startsWith('Stop "app"?'));
+    expect(en.resume('app · 1234'), 'Back to app · 1234');
+    expect(en.quickStartFailed('app', 'boom'), 'Could not start Claude in app: boom');
+    expect(en.dashExactTokens('1,234'), '1,234 tokens');
+    expect(en.panelTitle('web'), 'web project panel');
+    expect(en.petErrTooLarge('5MB'), 'The SVG is larger than 5MB.');
+    expect(en.petErrTooLarge('5MB', canRaise: true), contains('"${en.petMaxSvg}"'));
+    expect(en.petSizeSidebarCap(216), 'Below the sidebar, shown at 216px to fit its width.');
+    expect(ko.petSizeSidebarCap(216), '사이드바 아래에서는 사이드바 폭에 맞춰 216px로 보입니다.');
+    expect(ko.resume('app'), 'app(으)로 돌아가기');
+    expect(ko.petErrTooLarge('5MB', canRaise: true), contains('"${ko.petMaxSvg}"'));
+  });
+
+  test('언어 중립 문구는 두 사전이 같다', () {
+    expect(en.appName, ko.appName);
+    expect(en.petSvgSize(5 * 1024 * 1024), '5MB');
+    expect(ko.petSvgSize(512 * 1024), '512KB');
+    expect(en.petSizeValue(64), ko.petSizeValue(64));
+  });
+
+  test('언어 이름은 어느 사전에서나 그 언어 자신의 말이다', () {
+    for (final dict in [ko, en]) {
+      expect(dict.languageKo, '한국어');
+      expect(dict.languageEn, 'English');
+    }
+    expect(en.languageSystem, 'System');
+    expect(ko.languageSystem, '시스템');
+  });
+}

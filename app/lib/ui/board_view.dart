@@ -3,7 +3,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../api/types.dart';
-import '../i18n/ko.dart';
+import '../i18n/strings.dart';
 import '../pet/pet_menu.dart';
 import '../settings/app_settings.dart';
 import '../state/board_controller.dart';
@@ -13,6 +13,7 @@ import 'board_groups.dart';
 import 'common.dart';
 import 'dashboard.dart';
 import 'focus_screen.dart';
+import 'language_switcher.dart';
 import 'permission_actions.dart';
 import 'project_home.dart';
 import 'session_card.dart';
@@ -21,9 +22,12 @@ import 'terminal_pane.dart';
 import 'theme_switcher.dart';
 
 class MainArea extends StatelessWidget {
-  const MainArea({super.key, required this.controller, required this.theme});
+  const MainArea({super.key, required this.controller, required this.theme, this.language});
   final BoardController controller;
   final ThemeController theme;
+
+  /// 없으면(테스트) 상단 바에 언어 전환이 없다.
+  final LanguageController? language;
 
   /// 프로젝트 빈 화면의 프로젝트. 그 사이 등록 해제됐으면 null (보드를 보인다).
   ProjectSummary? _homeProject() {
@@ -62,22 +66,20 @@ class MainArea extends StatelessWidget {
       body = BoardGrid(controller: controller);
     }
     final error = controller.actionError;
+    final lang = language;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         TopBar(
           leading: leading,
-          trailing: live
-              ? Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const PetMenuButton(),
-                    ViewSwitcher(controller: controller),
-                    const SizedBox(width: S.s2),
-                    ThemeSwitcher(controller: theme),
-                  ],
-                )
-              : ThemeSwitcher(controller: theme),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (live) ...[const PetMenuButton(), ViewSwitcher(controller: controller), const SizedBox(width: S.s2)],
+              ThemeSwitcher(controller: theme),
+              if (lang != null) ...[const SizedBox(width: S.s2), LanguageSwitcher(controller: lang)],
+            ],
+          ),
         ),
         if (error != null) ErrorBanner(message: error, onClose: controller.clearActionError),
         Expanded(child: body),
@@ -86,11 +88,15 @@ class MainArea extends StatelessWidget {
   }
 }
 
-/// 가운데 영역 머리줄. 왼쪽은 화면마다 다르고 오른쪽에 테마 전환.
+/// 가운데 영역 머리줄. 왼쪽은 화면마다 다르고 오른쪽에 보기·테마·언어 전환.
 class TopBar extends StatelessWidget {
   const TopBar({super.key, required this.leading, required this.trailing});
   final Widget leading;
   final Widget trailing;
+
+  /// 왼쪽에 늘 남겨 두는 폭. 오른쪽 전환들이 이보다 많이 차지하려 하면 작게 줄여 그린다
+  /// (영어 라벨이 길거나 창이 아주 좁을 때 넘치지 않게).
+  static const minLeading = 160.0;
 
   @override
   Widget build(BuildContext context) {
@@ -99,12 +105,17 @@ class TopBar extends StatelessWidget {
       height: S.topbarH,
       padding: const EdgeInsets.symmetric(horizontal: S.s3),
       decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line))),
-      child: Row(
-        children: [
-          Expanded(child: leading),
-          const SizedBox(width: S.s3),
-          trailing,
-        ],
+      child: LayoutBuilder(
+        builder: (context, box) => Row(
+          children: [
+            Expanded(child: leading),
+            const SizedBox(width: S.s3),
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: (box.maxWidth - S.s3 - minLeading).clamp(0.0, double.infinity)),
+              child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerRight, child: trailing),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -121,7 +132,7 @@ class _Spinner extends StatelessWidget {
       children: [
         SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: p.accent)),
         const SizedBox(height: S.s3),
-        Text(Ko.connConnecting, style: F.text(size: 13, color: p.muted)),
+        Text(L.connConnecting, style: F.text(size: 13, color: p.muted)),
       ],
     );
   }
@@ -135,17 +146,17 @@ class ServerDownView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final detail = switch (reason) {
-      DownReason.noRuntime => Ko.reasonNoRuntime,
-      DownReason.badRuntime => Ko.reasonBadRuntime,
-      DownReason.unreachable => Ko.reasonUnreachable,
-      DownReason.unauthorized => Ko.reasonUnauthorized,
+      DownReason.noRuntime => L.reasonNoRuntime,
+      DownReason.badRuntime => L.reasonBadRuntime,
+      DownReason.unreachable => L.reasonUnreachable,
+      DownReason.unauthorized => L.reasonUnauthorized,
       null => null,
     };
     return EmptyState(
       icon: Icons.power_settings_new,
-      title: Ko.serverDownTitle,
-      lines: [?detail, Ko.serverDownHint],
-      action: PwButton(label: Ko.retry, icon: Icons.refresh, onPressed: onRetry),
+      title: L.serverDownTitle,
+      lines: [?detail, L.serverDownHint],
+      action: PwButton(label: L.retry, icon: Icons.refresh, onPressed: onRetry),
     );
   }
 }
@@ -164,7 +175,7 @@ class _BoardHeader extends StatelessWidget {
         // 좁은 창에서는 상단 바 오른쪽(보기·테마 전환)에 자리를 내주고 말줄임한다.
         Flexible(
           child: Text(
-            Ko.boardTitle,
+            L.boardTitle,
             maxLines: 1,
             softWrap: false,
             overflow: TextOverflow.ellipsis,
@@ -175,7 +186,7 @@ class _BoardHeader extends StatelessWidget {
         if (counts.waiting > 0)
           Flexible(
             child: Text(
-              Ko.waitingCount(counts.waiting),
+              L.waitingCount(counts.waiting),
               maxLines: 1,
               softWrap: false,
               overflow: TextOverflow.ellipsis,
@@ -202,8 +213,8 @@ class BoardGrid extends StatelessWidget {
     if (list.isEmpty) {
       return EmptyState(
         icon: Icons.dashboard_outlined,
-        title: filter is AllFilter ? Ko.boardEmptyTitle : Ko.boardEmptyFilteredTitle,
-        lines: [filter is AllFilter ? Ko.boardEmpty : Ko.boardEmptyFiltered],
+        title: filter is AllFilter ? L.boardEmptyTitle : L.boardEmptyFilteredTitle,
+        lines: [filter is AllFilter ? L.boardEmpty : L.boardEmptyFiltered],
       );
     }
     Widget card(Session s) => SessionCard(
@@ -247,6 +258,8 @@ class _FocusHeader extends StatelessWidget {
   final BoardController controller;
   final Session session;
 
+  static const _narrowBelow = 420.0;
+
   Future<void> _confirmStop(BuildContext context) => confirmStopSession(context, controller, session);
 
   @override
@@ -254,36 +267,79 @@ class _FocusHeader extends StatelessWidget {
     final p = context.pal;
     final s = session;
     final stopping = controller.isStopping(s);
-    return Row(
-      children: [
-        HoverSurface(
-          onTap: controller.closeSession,
-          radius: R.sm,
-          padding: const EdgeInsets.symmetric(horizontal: S.s2, vertical: S.s1 + 2),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.arrow_back, size: 14, color: p.fg2),
-              const SizedBox(width: S.s1 + 2),
-              Text(Ko.detailBack, style: F.text(size: 13, color: p.fg2)),
+    return LayoutBuilder(
+      builder: (context, box) {
+        // 아주 좁으면 상태 배지를 빼고 중지 버튼은 아이콘만 (이름은 툴팁).
+        final narrow = box.maxWidth < _narrowBelow;
+        final stopLabel = stopping ? L.sessionStopping : L.sessionStop;
+        final onStop = stopping ? null : () => _confirmStop(context);
+        return Row(
+          children: [
+            // 돌아가기 라벨과 세션 이름은 자리가 모자라면 함께 말줄임한다 (영어 라벨이 더 길 수 있다).
+            Expanded(
+              child: Row(
+                children: [
+                  if (narrow)
+                    Tooltip(
+                      message: L.detailBack,
+                      child: HoverSurface(
+                        onTap: controller.closeSession,
+                        radius: R.sm,
+                        padding: const EdgeInsets.all(S.s1 + 2),
+                        child: Icon(Icons.arrow_back, size: 14, color: p.fg2),
+                      ),
+                    )
+                  else
+                    Flexible(
+                      child: HoverSurface(
+                        onTap: controller.closeSession,
+                        radius: R.sm,
+                        padding: const EdgeInsets.symmetric(horizontal: S.s2, vertical: S.s1 + 2),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.arrow_back, size: 14, color: p.fg2),
+                            const SizedBox(width: S.s1 + 2),
+                            Flexible(
+                              child: Text(
+                                L.detailBack,
+                                maxLines: 1,
+                                softWrap: false,
+                                overflow: TextOverflow.ellipsis,
+                                style: F.text(size: 13, color: p.fg2),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  const SizedBox(width: S.s3),
+                  Flexible(
+                    flex: 2,
+                    child: Text(
+                      s.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: F.text(weight: 590, color: p.fg),
+                    ),
+                  ),
+                  if (!narrow) ...[
+                    const SizedBox(width: S.s2),
+                    Flexible(child: StatusBadge(s.status, shrink: true)),
+                  ],
+                ],
+              ),
+            ),
+            if (s.canStop) ...[
+              const SizedBox(width: S.s2),
+              if (narrow)
+                PwIconButton(icon: Icons.stop_circle_outlined, tooltip: stopLabel, onPressed: onStop)
+              else
+                PwButton(label: stopLabel, icon: Icons.stop_circle_outlined, kind: ButtonKind.danger, onPressed: onStop),
             ],
-          ),
-        ),
-        const SizedBox(width: S.s3),
-        Flexible(
-          child: Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(weight: 590, color: p.fg)),
-        ),
-        const SizedBox(width: S.s2),
-        StatusBadge(s.status),
-        const Spacer(),
-        if (s.canStop)
-          PwButton(
-            label: stopping ? Ko.sessionStopping : Ko.sessionStop,
-            icon: Icons.stop_circle_outlined,
-            kind: ButtonKind.danger,
-            onPressed: stopping ? null : () => _confirmStop(context),
-          ),
-      ],
+          ],
+        );
+      },
     );
   }
 }
@@ -349,8 +405,8 @@ class FocusView extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             ?permission,
-            if (finished) notice(Icons.info_outline, Ko.focusFinished, p.muted),
-            if (!connected) notice(Icons.wifi_off, Ko.focusDisconnected, p.hot),
+            if (finished) notice(Icons.info_outline, L.focusFinished, p.muted),
+            if (!connected) notice(Icons.wifi_off, L.focusDisconnected, p.hot),
             Expanded(
               child: Container(
                 clipBehavior: Clip.antiAlias,
@@ -371,7 +427,7 @@ class FocusView extends StatelessWidget {
             ),
             if (!compact) ...[
               const SizedBox(height: S.s1 + 2),
-              Text(Ko.terminalKeysHint, style: F.text(size: 11, color: p.faint)),
+              Text(L.terminalKeysHint, style: F.text(size: 11, color: p.faint)),
             ],
           ],
         ),
@@ -419,21 +475,21 @@ class FocusView extends StatelessWidget {
                   children: [
                     Icon(Icons.open_in_new, size: 16, color: p.muted),
                     const SizedBox(width: S.s2),
-                    Expanded(child: Text(Ko.focusObserved, style: F.text(size: 13, color: p.fg2))),
+                    Expanded(child: Text(L.focusObserved, style: F.text(size: 13, color: p.fg2))),
                   ],
                 ),
                 const SizedBox(height: S.s1 + 2),
-                Text(Ko.answerInIde, style: F.text(size: 13, weight: 510, color: p.hot)),
+                Text(L.answerInIde, style: F.text(size: 13, weight: 510, color: p.hot)),
               ],
             ),
           ),
           const SizedBox(height: S.s4),
-          if (s.currentActivity != null) row(Ko.cardActivity, s.currentActivity!, mono: true),
-          if (s.lastPrompt != null) row(Ko.cardLastPrompt, s.lastPrompt!),
-          row(Ko.detailProject, controller.board.projectName(s.projectId) ?? Ko.projectsUnclassified),
-          row(Ko.detailWorkspace, s.workspace, mono: true),
-          row(Ko.detailBranch, s.branch ?? Ko.cardNoBranch, mono: s.branch != null),
-          row(Ko.detailOrigin, Ko.originObserved),
+          if (s.currentActivity != null) row(L.cardActivity, s.currentActivity!, mono: true),
+          if (s.lastPrompt != null) row(L.cardLastPrompt, s.lastPrompt!),
+          row(L.detailProject, controller.board.projectName(s.projectId) ?? L.projectsUnclassified),
+          row(L.detailWorkspace, s.workspace, mono: true),
+          row(L.detailBranch, s.branch ?? L.cardNoBranch, mono: s.branch != null),
+          row(L.detailOrigin, L.originObserved),
         ],
       ),
     );

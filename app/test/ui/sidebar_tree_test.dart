@@ -106,10 +106,10 @@ void main() {
       expect(sessionRow('aaaa1111'), findsOneWidget);
       expect(sessionRow('wwww1111'), findsNothing, reason: '다른 프로젝트는 접힌 그대로');
       expect(find.descendant(of: sessionRow('aaaa1111'), matching: find.text('feat/login')), findsOneWidget);
-      expect(find.descendant(of: sessionRow('aaaa1111'), matching: find.text(Ko.navStatus(Status.working))), findsOneWidget);
+      expect(find.descendant(of: sessionRow('aaaa1111'), matching: find.text(ko.navStatus(Status.working))), findsOneWidget);
       expect(find.descendant(of: sessionRow('bbbb2222'), matching: find.text('app · bbbb2222')), findsOneWidget);
-      expect(find.descendant(of: sessionRow('bbbb2222'), matching: find.text(Ko.navStatus(Status.needsPermission))), findsOneWidget);
-      expect(find.descendant(of: sessionRow('cccc3333'), matching: find.text(Ko.navStatus(Status.ended))), findsOneWidget);
+      expect(find.descendant(of: sessionRow('bbbb2222'), matching: find.text(ko.navStatus(Status.needsPermission))), findsOneWidget);
+      expect(find.descendant(of: sessionRow('cccc3333'), matching: find.text(ko.navStatus(Status.ended))), findsOneWidget);
       // 보드 순서 그대로
       expect(tester.getTopLeft(sessionRow('aaaa1111')).dy, lessThan(tester.getTopLeft(sessionRow('bbbb2222')).dy));
       expect(tester.getTopLeft(sessionRow('bbbb2222')).dy, lessThan(tester.getTopLeft(sessionRow('cccc3333')).dy));
@@ -119,10 +119,10 @@ void main() {
       await pumpApp(tester, sessions: [session('bbbb2222', status: Status.needsInput), session('aaaa1111')]);
       await tapProject(tester, 'p1');
       final hot = tester.widget<Text>(
-        find.descendant(of: sessionRow('bbbb2222'), matching: find.text(Ko.navStatus(Status.needsInput))),
+        find.descendant(of: sessionRow('bbbb2222'), matching: find.text(ko.navStatus(Status.needsInput))),
       );
       final calm = tester.widget<Text>(
-        find.descendant(of: sessionRow('aaaa1111'), matching: find.text(Ko.navStatus(Status.working))),
+        find.descendant(of: sessionRow('aaaa1111'), matching: find.text(ko.navStatus(Status.working))),
       );
       expect(hot.style!.color, Palette.dark.hot);
       expect(hot.style!.color, isNot(calm.style!.color));
@@ -154,7 +154,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('tree-chevron-p3')));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('tree-empty-p3')), findsOneWidget);
-      expect(find.text(Ko.navNoSessions), findsOneWidget);
+      expect(find.text(ko.navNoSessions), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('tree-empty-start-p3')));
       await tester.pumpAndSettle();
       expect(c.quick, ['p3']);
@@ -170,7 +170,7 @@ void main() {
       ]);
       await tapProject(tester, 'p1');
       expect(c.focused?.key, 'bbbb2222');
-      expect(find.text(Ko.detailBack), findsOneWidget, reason: '크게 보기 머리줄');
+      expect(find.text(ko.detailBack), findsOneWidget, reason: '크게 보기 머리줄');
       expect(find.byKey(const ValueKey('card-aaaa1111')), findsNothing, reason: '카드 보드가 아니다');
       expect(rowSelected(tester, 'bbbb2222'), isTrue);
       expect(rowSelected(tester, 'aaaa1111'), isFalse);
@@ -193,7 +193,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(sessionRow('aaaa1111'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip(Ko.splitRight));
+      await tester.tap(find.byTooltip(ko.splitRight));
       await tester.pumpAndSettle();
       await tester.tap(sessionRow('cccc3333'));
       await tester.pumpAndSettle();
@@ -207,7 +207,7 @@ void main() {
       await tapProject(tester, 'p3');
       expect(c.focused, isNull);
       expect(find.byKey(const ValueKey('project-home')), findsOneWidget);
-      expect(find.text(Ko.projectHomeFinished(1)), findsOneWidget);
+      expect(find.text(ko.projectHomeFinished(1)), findsOneWidget);
       expect(c.creates, isEmpty, reason: '누르기 전에는 아무 요청도 없다');
       await tester.tap(find.byKey(const ValueKey('home-quick-start')));
       await tester.pumpAndSettle();
@@ -220,13 +220,13 @@ void main() {
       final c = await pumpApp(tester);
       c.createError = const NotConnectedException();
       await tapProject(tester, 'p2');
-      expect(find.text(Ko.projectHomeEmpty), findsOneWidget);
+      expect(find.text(ko.projectHomeEmpty), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('home-quick-start')));
       await tester.pumpAndSettle();
-      expect(find.text(Ko.newFailed(Ko.notConnected)), findsOneWidget);
+      expect(find.text(ko.newFailed(ko.notConnected)), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('home-new-worktree')));
       await tester.pumpAndSettle();
-      expect(find.text(Ko.newTitle), findsOneWidget);
+      expect(find.text(ko.newTitle), findsOneWidget);
       expect(find.byKey(const ValueKey('new-project-p2')), findsOneWidget);
     });
 
@@ -234,7 +234,7 @@ void main() {
       final c = await pumpApp(tester, sessions: [session('aaaa1111')]);
       await tapProject(tester, 'p2');
       expect(c.projectHome, 'p2');
-      await tester.tap(find.text(Ko.projectsAll));
+      await tester.tap(find.text(ko.projectsAll));
       await tester.pumpAndSettle();
       expect(c.projectHome, isNull);
       expect(find.byKey(const ValueKey('card-aaaa1111')), findsOneWidget);
@@ -295,7 +295,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('tree-chevron-p3')));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      await tester.tap(find.text(Ko.projectsAll));
+      await tester.tap(find.text(ko.projectsAll));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       await tapProject(tester, 'p3');

@@ -18,7 +18,7 @@ import '../api/pty.dart';
 import '../api/runtime.dart';
 import '../api/types.dart';
 import '../api/usage.dart';
-import '../i18n/ko.dart';
+import '../i18n/strings.dart';
 import 'board_state.dart';
 import 'memory_revisions.dart';
 import 'project_nav.dart';
@@ -28,11 +28,11 @@ enum ConnectionStatus { connecting, open, reconnecting, serverDown }
 
 enum DownReason { noRuntime, badRuntime, unreachable, unauthorized }
 
-/// 서버에 붙어 있지 않을 때 쓰기 동작이 던진다. 화면에는 [Ko.notConnected]로 보인다.
+/// 서버에 붙어 있지 않을 때 쓰기 동작이 던진다. 화면에는 [L.notConnected]로 보인다.
 class NotConnectedException implements Exception {
   const NotConnectedException();
   @override
-  String toString() => Ko.notConnected;
+  String toString() => L.notConnected;
 }
 
 /// 가운데 영역: 세션 보드(크게 보기 포함) 또는 사용량 대시보드 (DESIGN.md 8.1 "M5.4 대시보드").
@@ -413,7 +413,7 @@ class BoardController extends ChangeNotifier {
   bool isStopping(Session s) => _stopping.contains(s.key);
   bool isDismissing(Session s) => _dismissing.contains(s.key);
 
-  String _failure(Object e) => e is ApiException ? e.toString() : Ko.notConnected;
+  String _failure(Object e) => e is ApiException ? e.toString() : L.notConnected;
 
   /// [허용] / [거부 보내기]. 요청 id마다 보내는 중에는 다시 보내지 않는다.
   /// 답할 수 없는 요청(request_id 없음)은 보내지 않는다. 자동으로 부르는 곳은 없다.
@@ -422,7 +422,7 @@ class BoardController extends ChangeNotifier {
     if (requestId == null || _answering.contains(requestId)) return;
     final api = _api;
     if (api == null || _status != ConnectionStatus.open) {
-      actionError = Ko.permFailed(Ko.notConnected);
+      actionError = L.permFailed(L.notConnected);
       _notify();
       return;
     }
@@ -432,7 +432,7 @@ class BoardController extends ChangeNotifier {
     try {
       await api.answerPermission(s.key, requestId, decision, message: message);
     } on Object catch (e) {
-      actionError = e is ApiException && e.statusCode == HttpStatus.notFound ? Ko.permGone : Ko.permFailed(_failure(e));
+      actionError = e is ApiException && e.statusCode == HttpStatus.notFound ? L.permGone : L.permFailed(_failure(e));
     } finally {
       _answering.remove(requestId);
       _notify();
@@ -452,7 +452,7 @@ class BoardController extends ChangeNotifier {
       await api.stopSession(key);
     } on Object catch (e) {
       _autoDismiss.remove(key);
-      actionError = Ko.stopFailed(_failure(e));
+      actionError = L.stopFailed(_failure(e));
     } finally {
       _stopping.remove(key);
       _notify();
@@ -478,7 +478,7 @@ class BoardController extends ChangeNotifier {
         closeSession();
       }
     } on Object catch (e) {
-      actionError = Ko.dismissFailed(_failure(e));
+      actionError = L.dismissFailed(_failure(e));
     } finally {
       _dismissing.remove(key);
       _notify();
@@ -602,7 +602,7 @@ class BoardController extends ChangeNotifier {
       if (_projectHome == p.id) _projectHome = null;
       await _reloadProjects(api);
     } on Object catch (e) {
-      sidebarError = Ko.projectsRemoveFailed(_failure(e));
+      sidebarError = L.projectsRemoveFailed(_failure(e));
     }
     _notify();
   }
@@ -624,7 +624,7 @@ class BoardController extends ChangeNotifier {
     try {
       await createSession(CreateSessionRequest(projectId: p.id, location: LaunchLocation.mainFolder));
     } on Object catch (e) {
-      sidebarError = Ko.quickStartFailed(p.name, _failure(e));
+      sidebarError = L.quickStartFailed(p.name, _failure(e));
     } finally {
       _quickStarting.remove(p.id);
       _notify();

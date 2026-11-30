@@ -1,13 +1,17 @@
 // 앱 설정 (DESIGN.md 8.1 "라이트 테마", 7.2). `%APPDATA%\pitwall\app_settings.json` 한 파일.
 // 필드: `theme`(앱이 읽고 쓴다), `server_exe`(사용자가 직접 넣고 앱은 읽기만 한다),
-// `sidebar_expanded`(사이드바 트리에서 펼친 프로젝트 id 배열, 앱이 읽고 쓴다).
+// `sidebar_expanded`(사이드바 트리에서 펼친 프로젝트 id 배열, 앱이 읽고 쓴다),
+// `language`("system" | "ko" | "en", 앱이 읽고 쓴다, DESIGN.md 8.1 "언어").
 // 토큰·포트 같은 값은 절대 넣지 않는다 (runtime.json과 별개). 저장할 때 모르는 필드는 그대로 둔다.
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show Locale, PlatformDispatcher;
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart' show ThemeMode;
+
+import '../i18n/strings.dart';
 
 enum ThemeChoice {
   light('light', ThemeMode.light),
@@ -25,6 +29,30 @@ enum ThemeChoice {
     return system;
   }
 }
+
+/// 화면 언어 설정 (DESIGN.md 8.1 "언어"). `system`은 Windows UI 언어를 따른다.
+enum LanguageChoice {
+  system('system'),
+  ko('ko'),
+  en('en');
+
+  const LanguageChoice(this.wire);
+  final String wire;
+
+  static LanguageChoice parse(Object? v) {
+    for (final c in values) {
+      if (c.wire == v) return c;
+    }
+    return system;
+  }
+}
+
+/// 설정을 실제 언어로 푼다. system은 로케일 언어가 한국어(`ko`)면 한국어, 그 밖에는 영어.
+AppLanguage resolveLanguage(LanguageChoice choice, Locale system) => switch (choice) {
+  LanguageChoice.ko => AppLanguage.ko,
+  LanguageChoice.en => AppLanguage.en,
+  LanguageChoice.system => system.languageCode == 'ko' ? AppLanguage.ko : AppLanguage.en,
+};
 
 /// `%APPDATA%\pitwall\app_settings.json`. APPDATA를 모르면 null (저장하지 않는다).
 File? settingsFile(Map<String, String> env) {
@@ -69,6 +97,12 @@ class SettingsStore {
   /// `theme`만 바꾸고 나머지 필드(`server_exe`, 모르는 필드)는 그대로 둔다.
   /// 임시 파일에 쓴 뒤 바꿔 넣는다. 실패해도 앱은 계속 동작한다(다음 실행에 기본값).
   Future<void> saveTheme(ThemeChoice choice) => _save('theme', choice.wire);
+
+  /// `language`. 없거나 깨졌거나 모르는 값이면 system.
+  LanguageChoice loadLanguage() => LanguageChoice.parse(_read()?['language']);
+
+  /// `language`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
+  Future<void> saveLanguage(LanguageChoice choice) => _save('language', choice.wire);
 
   /// 사이드바 트리에서 펼친 프로젝트 id (`sidebar_expanded`, DESIGN.md 8.1 "사이드바 트리").
   /// 없거나 깨졌거나 배열이 아니면 빈 집합. 비어 있지 않은 문자열만 읽는다.
@@ -120,5 +154,42 @@ class ThemeController extends ChangeNotifier {
     _choice = c;
     notifyListeners();
     await _store.saveTheme(c);
+  }
+}
+
+/// 언어 선택 상태 (DESIGN.md 8.1 "언어"). 현재 사전(`L`)을 바꾸는 곳은 이것 하나다.
+/// 만들 때 저장된 값으로 현재 사전을 맞추고, 바꾸면 사전을 바꾼 뒤 화면에 알리고 저장한다.
+class LanguageController extends ChangeNotifier {
+  LanguageController(this._store, {Locale Function()? systemLocale})
+    : _systemLocale = systemLocale ?? (() => PlatformDispatcher.instance.locale),
+      _choice = _store.loadLanguage() {
+    _apply();
+  }
+
+  final SettingsStore _store;
+  final Locale Function() _systemLocale;
+  LanguageChoice _choice;
+  LanguageChoice get choice => _choice;
+  AppLanguage get language => resolveLanguage(_choice, _systemLocale());
+
+  /// 현재 사전을 지금 설정에 맞춘다. 바뀌었으면 true.
+  bool _apply() {
+    final next = language;
+    if (next == currentLanguage) return false;
+    setLanguage(next);
+    return true;
+  }
+
+  Future<void> setChoice(LanguageChoice c) async {
+    if (c == _choice) return;
+    _choice = c;
+    _apply();
+    notifyListeners();
+    await _store.saveLanguage(c);
+  }
+
+  /// Windows 표시 언어가 바뀌었을 때 (`didChangeLocales`). system일 때만 결과가 달라진다.
+  void systemLocaleChanged() {
+    if (_apply()) notifyListeners();
   }
 }

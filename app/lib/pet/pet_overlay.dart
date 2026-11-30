@@ -2,9 +2,11 @@
 // 앱 셸의 Stack에 [PetLayer] 하나만 얹는다. 펫 그림은 IgnorePointer라 그 자리 클릭도 아래로 가고,
 // 클릭을 받는 것은 말풍선뿐이다. 오버레이의 나머지 영역은 hit test 대상이 아니다.
 
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
-import '../i18n/ko.dart';
+import '../i18n/strings.dart';
 import '../theme/tokens.dart';
 import '../ui/dialog_kit.dart';
 import 'pet_controller.dart';
@@ -24,11 +26,20 @@ class PetScope extends InheritedNotifier<PetController> {
 const petSidebarBottom = 56.0;
 const petEdge = S.s3;
 
+/// 실제로 그리는 펫 크기. 설정 값([size], 48~320)을 위치·창 크기에 맞춰 줄인다:
+/// 사이드바 위치는 사이드바 폭 안(양쪽 [petEdge]), 어느 위치든 창 짧은 변의 절반까지. 최소 48.
+double petDisplaySize(int size, PetPosition position, {required double sidebarWidth, required Size window}) {
+  var d = size.toDouble();
+  if (position == PetPosition.sidebar) d = math.min(d, sidebarWidth - petEdge * 2);
+  d = math.min(d, window.shortestSide / 2);
+  return math.max(d, minPetSize.toDouble());
+}
+
 String petMoodLabel(PetMood m) => switch (m) {
-  PetMood.idle => Ko.petMoodIdle,
-  PetMood.working => Ko.petMoodWorking,
-  PetMood.waiting => Ko.petMoodWaiting,
-  PetMood.done => Ko.petMoodDone,
+  PetMood.idle => L.petMoodIdle,
+  PetMood.working => L.petMoodWorking,
+  PetMood.waiting => L.petMoodWaiting,
+  PetMood.done => L.petMoodDone,
 };
 
 /// 셸 Stack의 자식으로 넣는다. [sidebarWidth]는 사이드바 위젯의 폭 상수.
@@ -43,8 +54,8 @@ class PetLayer extends StatelessWidget {
     builder: (context, _) {
       final s = pet.settings;
       if (!s.enabled) return const Positioned(left: 0, top: 0, child: SizedBox.shrink());
-      final size = s.size.toDouble();
       final sidebar = s.position == PetPosition.sidebar;
+      final size = petDisplaySize(s.size, s.position, sidebarWidth: sidebarWidth, window: MediaQuery.sizeOf(context));
       final bubble = pet.bubble;
       final figure = IgnorePointer(
         child: Semantics(
@@ -52,7 +63,7 @@ class PetLayer extends StatelessWidget {
           child: PetFigure(
             key: const ValueKey('pet-figure'),
             mood: pet.mood,
-            svg: pet.svgFor(pet.mood),
+            art: pet.artFor(pet.mood),
             size: size,
           ),
         ),
@@ -75,7 +86,8 @@ class PetLayer extends StatelessWidget {
                 ? const SizedBox.shrink(key: ValueKey('pet-no-bubble'))
                 : Padding(
                     key: const ValueKey('pet-bubble'),
-                    padding: const EdgeInsets.only(bottom: S.s1 + 2),
+                    // 대기 중에 펫이 뛰어올라도 말풍선을 덮지 않게 그 높이만큼 띄운다.
+                    padding: EdgeInsets.only(bottom: S.s1 + 2 + petPeakRise(PetMood.waiting, size)),
                     child: PetBubbleView(
                       bubble: bubble,
                       tailLeft: sidebar,
@@ -121,13 +133,15 @@ class PetBubbleView extends StatelessWidget {
     final p = context.pal;
     final border = p.hot.withValues(alpha: 0.45);
     final inset = (tailInset - _tailW / 2).clamp(R.lg, double.infinity);
+    // 펫이 크면 꼬리가 펫 가운데를 가리키도록 말풍선을 최소 그 자리까지 넓힌다(최대 폭 안에서).
+    final minWidth = math.min(inset + _tailW + R.lg, maxWidth);
     return Semantics(
       container: true,
-      label: '${bubble.title}, ${bubble.subtitle}. ${Ko.petBubbleOpenHint}',
+      label: '${bubble.title}, ${bubble.subtitle}. ${L.petBubbleOpenHint}',
       excludeSemantics: true,
       button: true,
       child: Tooltip(
-        message: Ko.petBubbleOpenHint,
+        message: L.petBubbleOpenHint,
         waitDuration: const Duration(milliseconds: 600),
         child: ConstrainedBox(
           constraints: BoxConstraints(maxWidth: maxWidth),
@@ -135,51 +149,55 @@ class PetBubbleView extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: tailLeft ? CrossAxisAlignment.start : CrossAxisAlignment.end,
             children: [
-              PwPressable(
-                onPressed: onTap,
-                color: p.surface,
-                hoverColor: p.fillHover,
-                borderColor: border,
-                radius: R.md + 2,
-                padding: const EdgeInsets.fromLTRB(10, 7, 8, 7),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 7,
-                      height: 7,
-                      decoration: BoxDecoration(color: p.hot, shape: BoxShape.circle),
-                    ),
-                    const SizedBox(width: S.s2),
-                    Flexible(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            bubble.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: F.text(size: 12, weight: 590, color: p.fg),
-                          ),
-                          const SizedBox(height: 1),
-                          Text(
-                            bubble.subtitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: F.text(size: 11, color: p.muted),
-                          ),
-                        ],
+              ConstrainedBox(
+                constraints: BoxConstraints(minWidth: minWidth),
+                child: PwPressable(
+                  onPressed: onTap,
+                  color: p.surface,
+                  hoverColor: p.fillHover,
+                  borderColor: border,
+                  radius: R.md + 2,
+                  padding: const EdgeInsets.fromLTRB(10, 7, 8, 7),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(color: p.hot, shape: BoxShape.circle),
                       ),
-                    ),
-                    const SizedBox(width: S.s1 + 2),
-                    Icon(Icons.chevron_right, size: 14, color: p.muted),
-                  ],
+                      const SizedBox(width: S.s2),
+                      Flexible(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              bubble.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: F.text(size: 12, weight: 590, color: p.fg),
+                            ),
+                            const SizedBox(height: 1),
+                            Text(
+                              bubble.subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: F.text(size: 11, color: p.muted),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: S.s1 + 2),
+                      Icon(Icons.chevron_right, size: 14, color: p.muted),
+                    ],
+                  ),
                 ),
               ),
               Padding(
                 padding: tailLeft ? EdgeInsets.only(left: inset) : EdgeInsets.only(right: inset),
                 child: CustomPaint(
+                  key: const ValueKey('pet-bubble-tail'),
                   size: const Size(_tailW, _tailH),
                   painter: _TailPainter(fill: p.surface, border: border),
                 ),

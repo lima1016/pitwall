@@ -3,10 +3,11 @@
 
 import 'package:material_ui/material_ui.dart';
 
-import '../i18n/ko.dart';
+import '../i18n/strings.dart';
 import '../theme/tokens.dart';
 import '../ui/common.dart';
 import '../ui/dialog_kit.dart';
+import '../ui/sidebar.dart' show Sidebar;
 import 'pet_controller.dart';
 import 'pet_figure.dart';
 import 'pet_overlay.dart';
@@ -25,7 +26,7 @@ class PetMenuButton extends StatelessWidget {
       child: PwIconButton(
         key: const ValueKey('pet-menu'),
         icon: pet.settings.enabled ? Icons.pets : Icons.pets_outlined,
-        tooltip: Ko.petMenuTooltip,
+        tooltip: L.petMenuTooltip,
         onPressed: () => showPetDialog(context, pet),
       ),
     );
@@ -37,12 +38,15 @@ Future<void> showPetDialog(BuildContext context, PetController pet) => showDialo
   builder: (ctx) => PetDialog(pet: pet),
 );
 
+/// 사이드바 위치에서 펫이 보이는 최대 크기(사이드바 폭 - 양쪽 여백).
+final int _sidebarCap = (Sidebar.width - petEdge * 2).toInt();
+
 String petSlotLabel(PetSlot s) => switch (s) {
-  PetSlot.base => Ko.petSlotBase,
-  PetSlot.idle => Ko.petSlotIdle,
-  PetSlot.working => Ko.petSlotWorking,
-  PetSlot.waiting => Ko.petSlotWaiting,
-  PetSlot.done => Ko.petSlotDone,
+  PetSlot.base => L.petSlotBase,
+  PetSlot.idle => L.petSlotIdle,
+  PetSlot.working => L.petSlotWorking,
+  PetSlot.waiting => L.petSlotWaiting,
+  PetSlot.done => L.petSlotDone,
 };
 
 class PetDialog extends StatefulWidget {
@@ -72,9 +76,9 @@ class _PetDialogState extends State<PetDialog> {
   Future<void> _delete(PetEntry e) async {
     final ok = await showConfirm(
       context,
-      title: Ko.petDelete,
-      body: Ko.petDeleteConfirm(e.name),
-      confirmLabel: Ko.petDelete,
+      title: L.petDelete,
+      body: L.petDeleteConfirm(e.name),
+      confirmLabel: L.petDelete,
       danger: true,
     );
     if (!ok) return;
@@ -85,9 +89,9 @@ class _PetDialogState extends State<PetDialog> {
   @override
   Widget build(BuildContext context) {
     return PwDialog(
-      title: Ko.petTitle,
+      title: L.petTitle,
       width: 560,
-      closeTooltip: Ko.petClose,
+      closeTooltip: L.petClose,
       onClose: () => Navigator.of(context).pop(),
       child: ListenableBuilder(
         listenable: pet,
@@ -100,8 +104,8 @@ class _PetDialogState extends State<PetDialog> {
             children: [
               _ToggleRow(
                 key: const ValueKey('pet-enabled'),
-                title: Ko.petEnabled,
-                hint: Ko.petEnabledHint,
+                title: L.petEnabled,
+                hint: L.petEnabledHint,
                 value: s.enabled,
                 onChanged: pet.setEnabled,
               ),
@@ -115,12 +119,12 @@ class _PetDialogState extends State<PetDialog> {
                     children: [
                       Row(
                         children: [
-                          SizedBox(width: 88, child: FieldLabel(Ko.petPosition)),
+                          SizedBox(width: 88, child: FieldLabel(L.petPosition)),
                           _Segment<PetPosition>(
                             value: s.position,
-                            options: const [
-                              (PetPosition.sidebar, Ko.petPosSidebar, Icons.view_sidebar_outlined),
-                              (PetPosition.corner, Ko.petPosCorner, Icons.south_east),
+                            options: [
+                              (PetPosition.sidebar, L.petPosSidebar, Icons.view_sidebar_outlined),
+                              (PetPosition.corner, L.petPosCorner, Icons.south_east),
                             ],
                             onChanged: pet.setPosition,
                           ),
@@ -129,7 +133,7 @@ class _PetDialogState extends State<PetDialog> {
                       const SizedBox(height: S.s2),
                       Row(
                         children: [
-                          SizedBox(width: 88, child: FieldLabel(Ko.petSize)),
+                          SizedBox(width: 88, child: FieldLabel(L.petSize)),
                           Expanded(
                             child: SliderTheme(
                               data: SliderThemeData(
@@ -147,7 +151,7 @@ class _PetDialogState extends State<PetDialog> {
                                 max: maxPetSize.toDouble(),
                                 divisions: (maxPetSize - minPetSize) ~/ 8,
                                 value: s.size.toDouble(),
-                                label: Ko.petSizeValue(s.size),
+                                label: L.petSizeValue(s.size),
                                 onChanged: (v) => pet.setSize(v.round()),
                               ),
                             ),
@@ -155,18 +159,27 @@ class _PetDialogState extends State<PetDialog> {
                           SizedBox(
                             width: 48,
                             child: Text(
-                              Ko.petSizeValue(s.size),
+                              L.petSizeValue(s.size),
                               textAlign: TextAlign.right,
                               style: F.code(size: 12, color: p.fg2),
                             ),
                           ),
                         ],
                       ),
+                      if (s.position == PetPosition.sidebar && s.size > _sidebarCap)
+                        Padding(
+                          key: const ValueKey('pet-size-cap'),
+                          padding: const EdgeInsets.only(left: 88, top: S.s1),
+                          child: Text(
+                            L.petSizeSidebarCap(_sidebarCap),
+                            style: F.text(size: 11, color: p.muted),
+                          ),
+                        ),
                       const SizedBox(height: S.s2),
                       _ToggleRow(
                         key: const ValueKey('pet-bubble-toggle'),
-                        title: Ko.petBubble,
-                        hint: Ko.petBubbleHint,
+                        title: L.petBubble,
+                        hint: L.petBubbleHint,
                         value: s.bubble,
                         onChanged: pet.setBubble,
                       ),
@@ -177,11 +190,11 @@ class _PetDialogState extends State<PetDialog> {
               const SizedBox(height: S.s3),
               Divider(height: 1, color: p.lineSoft),
               const SizedBox(height: S.s3),
-              const Label(Ko.petList, upper: true),
+              Label(L.petList, upper: true),
               const SizedBox(height: S.s2),
               _PetTile(
                 key: const ValueKey('pet-tile-builtin'),
-                name: Ko.petBuiltinName,
+                name: L.petBuiltinName,
                 selected: s.selected == null,
                 thumb: builtinPetPicture(36),
                 onSelect: () => pet.select(null),
@@ -206,10 +219,10 @@ class _PetDialogState extends State<PetDialog> {
               Row(
                 key: const ValueKey('pet-max-svg'),
                 children: [
-                  SizedBox(width: 88, child: FieldLabel(Ko.petMaxSvg)),
+                  SizedBox(width: 88, child: FieldLabel(L.petMaxSvg)),
                   _Segment<int>(
                     value: s.maxSvgKb,
-                    options: [for (final kb in petSvgLimitChoicesKb) (kb, Ko.petSvgSize(kb * 1024), null)],
+                    options: [for (final kb in petSvgLimitChoicesKb) (kb, L.petSvgSize(kb * 1024), null)],
                     onChanged: pet.setMaxSvgKb,
                   ),
                 ],
@@ -219,12 +232,12 @@ class _PetDialogState extends State<PetDialog> {
                 children: [
                   PwButton(
                     key: const ValueKey('pet-import'),
-                    label: pet.busy ? Ko.petImporting : Ko.petImport,
+                    label: pet.busy ? L.petImporting : L.petImport,
                     icon: Icons.upload_file,
                     onPressed: pet.canImport && !pet.busy ? pet.importNew : null,
                   ),
                   const SizedBox(width: S.s3),
-                  Expanded(child: Text(Ko.petImportHint(Ko.petSvgSize(s.maxSvgBytes)), style: F.text(size: 11, color: p.muted, height: 1.4))),
+                  Expanded(child: Text(L.petImportHint(L.petSvgSize(s.maxSvgBytes)), style: F.text(size: 11, color: p.muted, height: 1.4))),
                 ],
               ),
               if (error != null) ...[
@@ -233,7 +246,7 @@ class _PetDialogState extends State<PetDialog> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Expanded(child: InlineError(error)),
-                    PwIconButton(icon: Icons.close, tooltip: Ko.errorClose, onPressed: pet.clearError),
+                    PwIconButton(icon: Icons.close, tooltip: L.errorClose, onPressed: pet.clearError),
                   ],
                 ),
               ],
@@ -369,7 +382,7 @@ class _PetTile extends StatelessWidget {
           PwPressable(
             onPressed: selected ? null : onSelect,
             selected: selected,
-            semanticLabel: selected ? '$name, ${Ko.petInUse}' : '$name, ${Ko.petUse}',
+            semanticLabel: selected ? '$name, ${L.petInUse}' : '$name, ${L.petUse}',
             radius: R.md,
             padding: const EdgeInsets.symmetric(horizontal: S.s2 + 2, vertical: S.s2),
             child: Row(
@@ -397,16 +410,16 @@ class _PetTile extends StatelessWidget {
                       color: p.accent.withValues(alpha: 0.14),
                       borderRadius: BorderRadius.circular(R.pill),
                     ),
-                    child: Text(Ko.petInUse, style: F.text(size: 11, weight: 510, color: p.accent)),
+                    child: Text(L.petInUse, style: F.text(size: 11, weight: 510, color: p.accent)),
                   )
                 else
-                  Text(Ko.petUse, style: F.text(size: 12, color: p.muted)),
+                  Text(L.petUse, style: F.text(size: 12, color: p.muted)),
                 if (onRename != null) ...[
                   const SizedBox(width: S.s2),
-                  PwIconButton(icon: Icons.edit_outlined, tooltip: Ko.petRename, onPressed: onRename),
+                  PwIconButton(icon: Icons.edit_outlined, tooltip: L.petRename, onPressed: onRename),
                 ],
                 if (onRename != null)
-                  PwIconButton(icon: Icons.delete_outline, tooltip: Ko.petDelete, onPressed: onDelete),
+                  PwIconButton(icon: Icons.delete_outline, tooltip: L.petDelete, onPressed: onDelete),
               ],
             ),
           ),
@@ -432,7 +445,7 @@ class _SlotList extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Label(Ko.petSlots),
+          Label(L.petSlots),
           const SizedBox(height: S.s1),
           for (final slot in PetSlot.values.where((s) => s != PetSlot.base))
             Padding(
@@ -449,7 +462,7 @@ class _SlotList extends StatelessWidget {
                   const SizedBox(width: S.s1 + 2),
                   Expanded(
                     child: Text(
-                      entry.slots.contains(slot) ? slot.fileName : Ko.petSlotNone,
+                      entry.slots.contains(slot) ? slot.fileName : L.petSlotNone,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: entry.slots.contains(slot)
@@ -458,9 +471,9 @@ class _SlotList extends StatelessWidget {
                     ),
                   ),
                   if (entry.slots.contains(slot))
-                    _SmallLink(label: Ko.petSlotClear, onPressed: pet.busy ? null : () => pet.clearSlot(entry.id, slot)),
+                    _SmallLink(label: L.petSlotClear, onPressed: pet.busy ? null : () => pet.clearSlot(entry.id, slot)),
                   _SmallLink(
-                    label: Ko.petSlotImport,
+                    label: L.petSlotImport,
                     onPressed: pet.busy || !pet.canImport ? null : () => pet.importSlot(entry.id, slot),
                   ),
                 ],
@@ -517,11 +530,11 @@ class _RenameDialogState extends State<_RenameDialog> {
 
   @override
   Widget build(BuildContext context) => PwDialog(
-    title: Ko.petRename,
+    title: L.petRename,
     width: 400,
     actions: [
-      PwButton(label: Ko.permCancel, kind: ButtonKind.secondary, onPressed: () => Navigator.of(context).pop()),
-      PwButton(key: const ValueKey('pet-rename-save'), label: Ko.petSave, onPressed: _submit),
+      PwButton(label: L.permCancel, kind: ButtonKind.secondary, onPressed: () => Navigator.of(context).pop()),
+      PwButton(key: const ValueKey('pet-rename-save'), label: L.petSave, onPressed: _submit),
     ],
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -529,11 +542,11 @@ class _RenameDialogState extends State<_RenameDialog> {
         PwTextField(
           key: const ValueKey('pet-rename-field'),
           controller: _text,
-          hint: Ko.petNameHint,
+          hint: L.petNameHint,
           autofocus: true,
           onSubmitted: (_) => _submit(),
         ),
-        if (_empty) ...[const SizedBox(height: S.s2), const InlineError(Ko.petNameEmpty)],
+        if (_empty) ...[const SizedBox(height: S.s2), InlineError(L.petNameEmpty)],
       ],
     ),
   );

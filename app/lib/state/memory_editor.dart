@@ -10,7 +10,7 @@ import 'package:flutter/foundation.dart';
 
 import '../api/client.dart';
 import '../api/project_types.dart';
-import '../i18n/ko.dart';
+import '../i18n/strings.dart';
 
 typedef MemoryLoader = Future<MemoryListing> Function();
 typedef MemorySaver = Future<MemorySaved> Function(String path, String content, String? baseHash);
@@ -33,7 +33,7 @@ class MemoryConflict {
 }
 
 /// 화면에 보일 오류 문구. 서버 `{ error }` 문구만 쓰고 그 밖의 예외 내용은 보이지 않는다.
-String describeApiError(Object e) => e is ApiException ? e.toString() : Ko.notConnected;
+String describeApiError(Object e) => e is ApiException ? e.toString() : L.notConnected;
 
 class MemoryEditor extends ChangeNotifier {
   MemoryEditor({required this._load, required this._save});
