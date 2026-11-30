@@ -1,0 +1,528 @@
+// 새 세션 창 (DESIGN.md 4.6, 8장 "새 세션 창", 8.1 M5.3. 웹 NewSessionDialog와 같은 동작).
+// 기존 worktree는 경로 입력 대신 GET /api/projects/:id/git 목록에서 고른다(없거나 실패하면 직접 입력).
+
+import 'package:material_ui/material_ui.dart';
+
+import '../api/launch_types.dart';
+import '../api/types.dart';
+import '../i18n/ko.dart';
+import '../state/board_controller.dart';
+import '../state/launch_form.dart';
+import '../theme/tokens.dart';
+import 'common.dart';
+import 'dialog_kit.dart';
+
+/// 그 프로젝트를 고른 새 세션 창. 만들면 컨트롤러가 새 세션의 크게 보기를 연다.
+Future<void> showNewSessionDialog(
+  BuildContext context,
+  BoardController controller, {
+  String? projectId,
+  DateTime Function()? now,
+}) => showDialog<void>(
+  context: context,
+  builder: (_) => NewSessionDialog(controller: controller, projectId: projectId, now: now ?? DateTime.now),
+);
+
+class NewSessionDialog extends StatefulWidget {
+  const NewSessionDialog({super.key, required this.controller, this.projectId, required this.now});
+  final BoardController controller;
+  final String? projectId;
+  final DateTime Function() now;
+
+  @override
+  State<NewSessionDialog> createState() => _NewSessionDialogState();
+}
+
+/// worktree 목록 불러오기 상태 (프로젝트마다 한 번).
+sealed class _Trees {
+  const _Trees();
+}
+
+class _TreesLoading extends _Trees {
+  const _TreesLoading();
+}
+
+class _TreesOk extends _Trees {
+  const _TreesOk(this.list);
+  final List<WorktreeEntry> list;
+}
+
+class _TreesFailed extends _Trees {
+  const _TreesFailed(this.message);
+  final String message;
+}
+
+class _NewSessionDialogState extends State<NewSessionDialog> {
+  late String _projectId;
+  LaunchLocation _location = LaunchLocation.newWorktree;
+  late final TextEditingController _branch;
+  final _worktreeText = TextEditingController();
+  final _prompt = TextEditingController();
+  String? _pickedWorktree;
+  String? _error;
+  bool _submitting = false;
+  final _trees = <String, _Trees>{};
+
+  List<ProjectSummary> get _projects => widget.controller.board.projects;
+
+  ProjectSummary? get _project {
+    for (final p in _projects) {
+      if (p.id == _projectId) return p;
+    }
+    return null;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    final list = _projects;
+    _projectId = list.any((p) => p.id == widget.projectId) ? widget.projectId! : (list.isEmpty ? '' : list.first.id);
+    // 처음 위치가 새 worktree라 브랜치 기본값을 바로 채운다. 사용자가 고칠 수 있다.
+    _branch = TextEditingController(text: defaultBranch(widget.now()));
+  }
+
+  @override
+  void dispose() {
+    _branch.dispose();
+    _worktreeText.dispose();
+    _prompt.dispose();
+    super.dispose();
+  }
+
+  _Trees? get _treesNow => _trees[_projectId];
+
+  /// 기존 worktree에서 실제로 보낼 경로: 목록이 있으면 고른 것, 없으면 직접 입력.
+  String get _worktreeValue => switch (_treesNow) {
+    _TreesOk(:final list) when list.isNotEmpty => _pickedWorktree ?? '',
+    _ => _worktreeText.text,
+  };
+
+  LaunchForm get _form => LaunchForm(
+    projectId: _projectId,
+    location: _location,
+    branch: _branch.text,
+    worktree: _worktreeValue,
+    prompt: _prompt.text,
+  );
+
+  void _changed() => setState(() => _error = null);
+
+  void _loadTrees() {
+    final p = _project;
+    if (p == null || _trees.containsKey(p.id)) return;
+    _trees[p.id] = const _TreesLoading();
+    widget.controller.worktrees(p).then(
+      (list) {
+        if (mounted) setState(() => _trees[p.id] = _TreesOk(list));
+      },
+      onError: (Object e) {
+        if (mounted) setState(() => _trees[p.id] = _TreesFailed(widget.controller.errorText(e)));
+      },
+    );
+  }
+
+  void _chooseLocation(LaunchLocation loc) {
+    setState(() {
+      _location = loc;
+      _error = null;
+      // 새 worktree를 고를 때 브랜치 칸이 비어 있으면 기본값을 채운다. 적어 둔 이름은 그대로 둔다.
+      if (loc == LaunchLocation.newWorktree && _branch.text.trim().isEmpty) {
+        _branch.text = defaultBranch(widget.now());
+      }
+    });
+    if (loc == LaunchLocation.existingWorktree) _loadTrees();
+  }
+
+  void _chooseProject(String id) {
+    setState(() {
+      _projectId = id;
+      _pickedWorktree = null;
+      _error = null;
+    });
+    if (_location == LaunchLocation.existingWorktree) _loadTrees();
+  }
+
+  Future<void> _submit() async {
+    if (_project == null || _submitting) return;
+    final form = _form;
+    final problem = validateLaunch(form);
+    if (problem != null) {
+      setState(() => _error = problem);
+      return;
+    }
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+    try {
+      await widget.controller.createSession(toRequest(form));
+      if (mounted) Navigator.of(context).pop();
+    } on Object catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = Ko.newFailed(widget.controller.errorText(e));
+          _submitting = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final project = _project;
+    const gap = SizedBox(height: S.s3);
+
+    final body = project == null
+        ? Text(Ko.newNoProjects, style: F.text(size: 13, color: p.muted))
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const FieldLabel(Ko.newProject),
+              _ProjectPicker(projects: _projects, selected: project, onSelect: _chooseProject),
+              gap,
+              const FieldLabel(Ko.newLocation),
+              _LocationSegments(value: _location, onChanged: _chooseLocation),
+              gap,
+              ..._locationFields(context),
+              const FieldLabel(Ko.newPrompt),
+              PwTextField(
+                key: const ValueKey('new-prompt'),
+                controller: _prompt,
+                hint: Ko.newPromptPlaceholder,
+                minLines: 3,
+                maxLines: 6,
+                onChanged: (_) => _changed(),
+              ),
+              gap,
+              const FieldLabel(Ko.newPreview),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: S.s3 - 4, vertical: S.s2 + 2),
+                decoration: BoxDecoration(
+                  color: p.bg,
+                  borderRadius: BorderRadius.circular(R.sm),
+                  border: Border.all(color: p.lineSoft),
+                ),
+                child: SelectableText(
+                  commandPreview(project.path, _form),
+                  style: F.code(size: 12, color: p.fg2).copyWith(height: 1.6),
+                ),
+              ),
+              if (_error != null) ...[const SizedBox(height: S.s3 - 4), InlineError(_error!)],
+            ],
+          );
+
+    return PwDialog(
+      title: Ko.newTitle,
+      width: 560,
+      onClose: () => Navigator.of(context).pop(),
+      closeTooltip: Ko.newCancel,
+      actions: [
+        PwButton(label: Ko.newCancel, kind: ButtonKind.secondary, onPressed: () => Navigator.of(context).pop()),
+        PwButton(
+          label: _submitting ? Ko.newSubmitting : Ko.newSubmit,
+          icon: Icons.play_arrow_rounded,
+          onPressed: project == null || _submitting ? null : _submit,
+        ),
+      ],
+      child: body,
+    );
+  }
+
+  List<Widget> _locationFields(BuildContext context) {
+    final p = context.pal;
+    const gap = SizedBox(height: S.s3);
+    switch (_location) {
+      case LaunchLocation.newWorktree:
+        return [
+          const FieldLabel(Ko.newBranch),
+          PwTextField(
+            key: const ValueKey('new-branch'),
+            controller: _branch,
+            mono: true,
+            autofocus: true,
+            hint: Ko.newBranchPlaceholder,
+            onChanged: (_) => _changed(),
+            onSubmitted: (_) => _submit(),
+          ),
+          gap,
+        ];
+      case LaunchLocation.mainFolder:
+        return [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: S.s3 - 4, vertical: S.s2),
+            decoration: BoxDecoration(
+              color: p.hotBg,
+              borderRadius: BorderRadius.circular(R.sm),
+              border: Border.all(color: p.hot.withValues(alpha: 0.3)),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 1),
+                  child: Icon(Icons.warning_amber_rounded, size: 15, color: p.hot),
+                ),
+                const SizedBox(width: S.s2),
+                Expanded(child: Text(Ko.newMainWarning, style: F.text(size: 12, color: p.hot, height: 1.45))),
+              ],
+            ),
+          ),
+          gap,
+        ];
+      case LaunchLocation.existingWorktree:
+        final trees = _treesNow;
+        final manual = [
+          PwTextField(
+            key: const ValueKey('new-worktree'),
+            controller: _worktreeText,
+            mono: true,
+            hint: Ko.newWorktreePlaceholder,
+            onChanged: (_) => _changed(),
+            onSubmitted: (_) => _submit(),
+          ),
+          const SizedBox(height: S.s1 + 2),
+          Text(Ko.newWorktreeHint, style: F.text(size: 11, color: p.muted)),
+        ];
+        return [
+          const FieldLabel(Ko.newWorktree),
+          ...switch (trees) {
+            null || _TreesLoading() => [
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: S.s2),
+                child: Row(
+                  children: [
+                    SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.5, color: p.muted)),
+                    const SizedBox(width: S.s2),
+                    Text(Ko.newWorktreesLoading, style: F.text(size: 12, color: p.muted)),
+                  ],
+                ),
+              ),
+            ],
+            _TreesOk(:final list) when list.isNotEmpty => [
+              _WorktreeList(
+                list: list,
+                selected: _pickedWorktree,
+                onSelect: (path) => setState(() {
+                  _pickedWorktree = path;
+                  _error = null;
+                }),
+              ),
+            ],
+            _TreesOk() => [
+              Text(Ko.newNoWorktrees, style: F.text(size: 12, color: p.muted, height: 1.45)),
+              const SizedBox(height: S.s2),
+              ...manual,
+            ],
+            _TreesFailed(:final message) => [
+              InlineError(Ko.newWorktreesFailed(message)),
+              const SizedBox(height: S.s2),
+              ...manual,
+            ],
+          },
+          gap,
+        ];
+    }
+  }
+}
+
+/// 프로젝트 고르기: 입력칸 모양의 버튼 + 메뉴.
+class _ProjectPicker extends StatelessWidget {
+  const _ProjectPicker({required this.projects, required this.selected, required this.onSelect});
+  final List<ProjectSummary> projects;
+  final ProjectSummary selected;
+  final ValueChanged<String> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    Widget line(ProjectSummary pr, {bool trailing = false}) => Row(
+      key: trailing ? ValueKey('new-project-${pr.id}') : null,
+      children: [
+        Icon(Icons.folder_outlined, size: 15, color: p.muted),
+        const SizedBox(width: S.s2),
+        Text(pr.name, style: F.text(size: 13, weight: 510, color: p.fg)),
+        const SizedBox(width: S.s2),
+        Flexible(
+          child: Text(pr.path, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.code(size: 12, color: p.muted)),
+        ),
+        if (trailing) ...[const Spacer(), Icon(Icons.unfold_more, size: 15, color: p.muted)],
+      ],
+    );
+
+    return LayoutBuilder(
+      builder: (context, box) => MenuAnchor(
+        style: pwMenuStyle(context, minWidth: box.maxWidth),
+        alignmentOffset: const Offset(0, 4),
+        menuChildren: [
+          for (final pr in projects)
+            MenuItemButton(
+              style: pwMenuItemStyle(context),
+              onPressed: () => onSelect(pr.id),
+              leadingIcon: Icon(Icons.check, size: 14, color: pr.id == selected.id ? p.accent : const Color(0x00000000)),
+              child: ConstrainedBox(constraints: BoxConstraints(maxWidth: box.maxWidth - 64), child: line(pr)),
+            ),
+        ],
+        builder: (context, menu, _) => PwPressable(
+          onPressed: projects.length < 2 ? null : () => menu.isOpen ? menu.close() : menu.open(),
+          color: p.bg,
+          borderColor: p.line,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+          child: line(selected, trailing: true),
+        ),
+      ),
+    );
+  }
+}
+
+/// [새 worktree] [기존 worktree] [메인 폴더] 세그먼트 (상단 바 테마 전환과 같은 모양).
+class _LocationSegments extends StatelessWidget {
+  const _LocationSegments({required this.value, required this.onChanged});
+  final LaunchLocation value;
+  final ValueChanged<LaunchLocation> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    Widget option(LaunchLocation loc, String label, IconData icon) {
+      final selected = value == loc;
+      return Expanded(
+        child: PwPressable(
+          onPressed: () => onChanged(loc),
+          selected: selected,
+          semanticLabel: '${Ko.newLocation}: $label',
+          color: selected ? p.surface : const Color(0x00000000),
+          borderColor: selected ? p.line : null,
+          hoverColor: selected ? const Color(0x00000000) : p.fillHover,
+          padding: const EdgeInsets.symmetric(horizontal: S.s2, vertical: 6),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 14, color: selected ? p.accent : p.muted),
+              const SizedBox(width: S.s1 + 2),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: F.text(size: 12, weight: selected ? 590 : 400, color: selected ? p.fg : p.muted),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: p.fillHover,
+        borderRadius: BorderRadius.circular(R.sm + 2),
+        border: Border.all(color: p.line),
+      ),
+      child: Row(
+        children: [
+          option(LaunchLocation.newWorktree, Ko.newLocNew, Icons.call_split),
+          option(LaunchLocation.existingWorktree, Ko.newLocExisting, Icons.account_tree_outlined),
+          option(LaunchLocation.mainFolder, Ko.newLocMain, Icons.folder_outlined),
+        ],
+      ),
+    );
+  }
+}
+
+/// 기존 worktree 목록. 하나를 고른다 (라디오처럼).
+class _WorktreeList extends StatelessWidget {
+  const _WorktreeList({required this.list, required this.selected, required this.onSelect});
+  final List<WorktreeEntry> list;
+  final String? selected;
+  final ValueChanged<String> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Container(
+      constraints: const BoxConstraints(maxHeight: 200),
+      decoration: BoxDecoration(
+        color: p.bg,
+        borderRadius: BorderRadius.circular(R.sm),
+        border: Border.all(color: p.line),
+      ),
+      child: ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.all(S.s1),
+        children: [
+          for (final w in list)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 2),
+              child: PwPressable(
+                onPressed: () => onSelect(w.path),
+                selected: w.path == selected,
+                semanticLabel: w.path,
+                color: w.path == selected ? p.fillHover : const Color(0x00000000),
+                padding: const EdgeInsets.symmetric(horizontal: S.s2, vertical: 6),
+                child: Row(
+                  children: [
+                    Icon(
+                      w.path == selected ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+                      size: 15,
+                      color: w.path == selected ? p.accent : p.faint,
+                    ),
+                    const SizedBox(width: S.s2),
+                    Expanded(
+                      child: Text(
+                        w.path,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: F.code(size: 12, color: w.path == selected ? p.fg : p.fg2),
+                      ),
+                    ),
+                    const SizedBox(width: S.s2),
+                    Text(
+                      w.branch ?? Ko.newDetached,
+                      style: F.code(size: 11, color: w.branch == null ? p.hot : p.muted),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 사이드바 [⋯]와 프로젝트 고르기가 같이 쓰는 메뉴 모양: 표면색, 옅은 테두리, 그림자 없음.
+MenuStyle pwMenuStyle(BuildContext context, {double minWidth = 200}) {
+  final p = context.pal;
+  return MenuStyle(
+    backgroundColor: WidgetStatePropertyAll(p.surface),
+    surfaceTintColor: const WidgetStatePropertyAll(Color(0x00000000)),
+    elevation: const WidgetStatePropertyAll(0),
+    padding: const WidgetStatePropertyAll(EdgeInsets.all(S.s1)),
+    minimumSize: WidgetStatePropertyAll(Size(minWidth, 0)),
+    shape: WidgetStatePropertyAll(
+      RoundedRectangleBorder(borderRadius: BorderRadius.circular(R.md), side: BorderSide(color: p.line)),
+    ),
+  );
+}
+
+ButtonStyle pwMenuItemStyle(BuildContext context, {bool danger = false}) {
+  final p = context.pal;
+  final fg = danger ? p.bad : p.fg2;
+  return ButtonStyle(
+    foregroundColor: WidgetStatePropertyAll(fg),
+    iconColor: WidgetStatePropertyAll(fg),
+    backgroundColor: WidgetStateProperty.resolveWith(
+      (s) => s.contains(WidgetState.hovered) || s.contains(WidgetState.focused)
+          ? (danger ? p.badBg : p.surfaceHover)
+          : const Color(0x00000000),
+    ),
+    overlayColor: const WidgetStatePropertyAll(Color(0x00000000)),
+    textStyle: WidgetStatePropertyAll(F.text(size: 13, weight: 510)),
+    padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 10, vertical: 7)),
+    minimumSize: const WidgetStatePropertyAll(Size(0, 32)),
+    shape: WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: BorderRadius.circular(R.sm))),
+  );
+}
