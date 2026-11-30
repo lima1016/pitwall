@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pitwall_app/api/launch_types.dart';
 import 'package:pitwall_app/api/runtime.dart';
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/i18n/ko.dart';
@@ -38,6 +39,23 @@ class FakeController extends BoardController {
 
   @override
   Future<void> dismissSession(Session s) async => dismissals.add(s.key);
+
+  /// 있으면 새 세션 요청을 서버 대신 받는다: 요청과 칸을 기록하고, 돌려준 세션을 실제 컨트롤러처럼 연다.
+  /// null을 돌려주면(또는 던지면) 실패.
+  Session? Function(CreateSessionRequest req)? onCreate;
+  final creates = <(CreateSessionRequest, int?)>[];
+
+  @override
+  Future<Session> createSession(CreateSessionRequest req, {int? intoPane}) async {
+    final make = onCreate;
+    if (make == null) return super.createSession(req, intoPane: intoPane);
+    creates.add((req, intoPane));
+    final s = make(req);
+    if (s == null) throw const NotConnectedException();
+    board.apply(SessionUpserted(s));
+    intoPane == null ? openSession(s) : openInPane(intoPane, s);
+    return s;
+  }
 }
 
 Session session(

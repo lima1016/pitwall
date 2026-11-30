@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/painting.dart' show Axis;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/api/client.dart';
 import 'package:pitwall_app/api/launch_types.dart';
@@ -222,6 +223,23 @@ void main() {
     await pending;
     expect(c.board.sessions.map((x) => x.id), ['claude-1']);
     expect(c.focused?.id, 'claude-1');
+  });
+
+  test('createSession(intoPane): 분할 새 칸에서 만든 세션은 그 칸에 열리고 그 칸이 활성', () async {
+    final c = await connected();
+    server.push({'type': 'session.upserted', 'session': owned('tag-a', 'tag-a', status: 'working')});
+    await until(() => c.board.byKey('tag-a') != null);
+    c.openSession(c.board.byKey('tag-a')!);
+    final picker = c.split!.split(Axis.horizontal)!;
+    c.split!.activate(c.split!.paneIds.first); // 응답을 기다리는 동안 다른 칸을 눌렀다.
+    server.onWrite = (m, p, b) => (status: 201, body: owned('tag-n', 'tag-n'));
+    await c.createSession(
+      const CreateSessionRequest(projectId: 'p1', location: LaunchLocation.mainFolder),
+      intoPane: picker,
+    );
+    expect(c.split!.paneIds.map(c.split!.keyOf), ['tag-a', 'tag-n']);
+    expect(c.split!.activeId, picker);
+    expect(c.focused?.key, 'tag-n');
   });
 
   test('createSession 실패: ApiException을 던지고 보드는 그대로', () async {

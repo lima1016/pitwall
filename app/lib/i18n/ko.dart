@@ -65,6 +65,11 @@ abstract final class Ko {
   static const panePickHint = '이 칸에 열 같은 프로젝트 세션을 고르세요.';
   static const panePickEmpty = '이 프로젝트에는 고를 세션이 없습니다.';
   static const paneAlreadyOpen = '열려 있음';
+  static const paneStartTitle = '새 세션 시작';
+  static const paneQuickStart = '바로 시작 (메인 폴더)';
+  static const paneQuickStartTip = '메인 폴더에서 첫 지시 없이 Claude를 시작해 이 칸에 엽니다';
+  static const paneNewWorktree = '새 worktree로…';
+  static const paneNewWorktreeTip = '새 세션 창을 열어 브랜치·작업 위치·첫 지시를 정합니다. 만든 세션은 이 칸에 열립니다';
 
   // 권한 응답 (웹 permission.*)
   static const permAllow = '허용';

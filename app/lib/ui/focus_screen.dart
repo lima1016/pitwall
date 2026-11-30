@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:xterm/xterm.dart' show TerminalView;
 
+import '../api/launch_types.dart';
 import '../api/types.dart';
 import '../i18n/ko.dart';
 import '../state/board_controller.dart';
@@ -19,6 +20,8 @@ import '../state/split_layout.dart';
 import '../theme/tokens.dart';
 import 'board_view.dart' show FocusView;
 import 'common.dart';
+import 'dialog_kit.dart' show InlineError;
+import 'new_session_dialog.dart';
 import 'stop_confirm.dart';
 
 /// owned 세션은 첫 hook에서 `session.removed`와 `session.upserted`가 따로 온다 (DESIGN.md 4.5).
@@ -339,6 +342,7 @@ class _FocusScreenState extends State<FocusScreen> {
       active: id == _layout.activeId,
       split: _layout.isSplit,
       candidates: key == null ? [for (final s in c.board.sessions) if (s.projectId == projectId) s] : const [],
+      projectId: projectId,
       open: open,
       onActivate: () => _activate(id),
       onClose: () => _closePane(id),
@@ -513,6 +517,7 @@ class SplitPaneView extends StatelessWidget {
     required this.active,
     required this.split,
     required this.candidates,
+    this.projectId,
     required this.open,
     required this.onActivate,
     required this.onClose,
@@ -531,6 +536,9 @@ class SplitPaneView extends StatelessWidget {
   /// 고르기 칸 목록 (같은 프로젝트 세션).
   final List<Session> candidates;
 
+  /// 고르기 칸의 프로젝트 (새 세션을 시작할 곳). 미분류면 null.
+  final String? projectId;
+
   /// 칸에 열린 세션 key.
   final Set<String> open;
   final VoidCallback onActivate;
@@ -545,7 +553,14 @@ class SplitPaneView extends StatelessWidget {
     if (s != null) {
       body = FocusView(controller: controller, session: s, autofocus: active, compact: split);
     } else if (sessionKey == null) {
-      body = _PanePicker(candidates: candidates, open: open, onPick: onPick);
+      body = _PanePicker(
+        controller: controller,
+        paneId: paneId,
+        projectId: projectId,
+        candidates: candidates,
+        open: open,
+        onPick: onPick,
+      );
     } else {
       body = const SizedBox.shrink();
     }
@@ -634,16 +649,69 @@ class _PaneHeader extends StatelessWidget {
   }
 }
 
-/// 새 칸: 같은 프로젝트 세션 고르기. 이미 다른 칸에 열린 세션은 막는다.
-class _PanePicker extends StatelessWidget {
-  const _PanePicker({required this.candidates, required this.open, required this.onPick});
+/// 새 칸: 같은 프로젝트 세션 고르기(이미 다른 칸에 열린 세션은 막는다)와 새 세션 시작.
+/// 새 세션은 사이드바와 같은 컨트롤러 기능(`createSession`, 새 세션 창)을 쓰고, 만든 세션은 이 칸에 열린다.
+class _PanePicker extends StatefulWidget {
+  const _PanePicker({
+    required this.controller,
+    required this.paneId,
+    required this.projectId,
+    required this.candidates,
+    required this.open,
+    required this.onPick,
+  });
+  final BoardController controller;
+  final int paneId;
+
+  /// 나눈 칸 세션의 프로젝트. 미분류(null)거나 등록 해제됐으면 새 세션을 시작할 곳이 없다.
+  final String? projectId;
   final List<Session> candidates;
   final Set<String> open;
   final ValueChanged<Session> onPick;
 
   @override
+  State<_PanePicker> createState() => _PanePickerState();
+}
+
+class _PanePickerState extends State<_PanePicker> {
+  bool _starting = false;
+  String? _error;
+
+  ProjectSummary? get _project {
+    for (final pr in widget.controller.board.projects) {
+      if (pr.id == widget.projectId) return pr;
+    }
+    return null;
+  }
+
+  /// [바로 시작]: 사이드바 [▶]와 같은 요청(메인 폴더, 첫 지시 없음). 누를 때만 보낸다.
+  Future<void> _quickStart(ProjectSummary pr) async {
+    if (_starting) return;
+    setState(() {
+      _starting = true;
+      _error = null;
+    });
+    try {
+      await widget.controller.createSession(
+        CreateSessionRequest(projectId: pr.id, location: LaunchLocation.mainFolder),
+        intoPane: widget.paneId,
+      );
+    } on Object catch (e) {
+      if (mounted) setState(() => _error = Ko.newFailed(widget.controller.errorText(e)));
+    } finally {
+      if (mounted) setState(() => _starting = false);
+    }
+  }
+
+  void _newWorktree(ProjectSummary pr) {
+    setState(() => _error = null);
+    showNewSessionDialog(context, widget.controller, projectId: pr.id, intoPane: widget.paneId);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final p = context.pal;
+    final pr = _project;
     return SingleChildScrollView(
       padding: const EdgeInsets.all(S.s3),
       child: Align(
@@ -655,16 +723,51 @@ class _PanePicker extends StatelessWidget {
             children: [
               Text(Ko.panePickHint, style: F.text(size: 12, color: p.muted)),
               const SizedBox(height: S.s2),
-              if (candidates.isEmpty)
+              if (widget.candidates.isEmpty)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: S.s3),
                   child: Text(Ko.panePickEmpty, style: F.text(size: 13, color: p.fg2)),
                 ),
-              for (final s in candidates)
+              for (final s in widget.candidates)
                 Padding(
                   padding: const EdgeInsets.only(bottom: S.s1 + 2),
-                  child: _PickRow(session: s, open: open.contains(s.key), onPick: () => onPick(s)),
+                  child: _PickRow(session: s, open: widget.open.contains(s.key), onPick: () => widget.onPick(s)),
                 ),
+              if (pr != null) ...[
+                const SizedBox(height: S.s3),
+                Container(height: 1, color: p.line),
+                const SizedBox(height: S.s3),
+                Text(Ko.paneStartTitle, style: F.text(size: 12, weight: 590, color: p.fg2)),
+                const SizedBox(height: S.s2),
+                Wrap(
+                  spacing: S.s2,
+                  runSpacing: S.s2,
+                  children: [
+                    Tooltip(
+                      message: Ko.paneQuickStartTip,
+                      waitDuration: const Duration(milliseconds: 600),
+                      child: PwButton(
+                        key: const ValueKey('pane-quick-start'),
+                        label: _starting ? Ko.newSubmitting : Ko.paneQuickStart,
+                        icon: Icons.play_arrow_rounded,
+                        onPressed: _starting ? null : () => _quickStart(pr),
+                      ),
+                    ),
+                    Tooltip(
+                      message: Ko.paneNewWorktreeTip,
+                      waitDuration: const Duration(milliseconds: 600),
+                      child: PwButton(
+                        key: const ValueKey('pane-new-worktree'),
+                        label: Ko.paneNewWorktree,
+                        icon: Icons.call_split,
+                        kind: ButtonKind.secondary,
+                        onPressed: _starting ? null : () => _newWorktree(pr),
+                      ),
+                    ),
+                  ],
+                ),
+                if (_error case final err?) ...[const SizedBox(height: S.s2), InlineError(err)],
+              ],
             ],
           ),
         ),

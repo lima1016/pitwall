@@ -4,12 +4,14 @@ import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pitwall_app/api/launch_types.dart';
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/state/board_state.dart';
 import 'package:pitwall_app/ui/focus_screen.dart';
+import 'package:pitwall_app/ui/new_session_dialog.dart';
 import 'package:pitwall_app/ui/terminal_pane.dart';
 import 'package:xterm/xterm.dart' show TerminalView;
 
@@ -479,6 +481,81 @@ void main() {
       expect(panes, findsNothing);
       await open(tester, 'obsb2222');
       expect(panes, findsOneWidget);
+    });
+
+    group('새 칸에서 새 세션', () {
+      testWidgets('[바로 시작]: 메인 폴더 요청, 만든 세션이 그 칸에 열리고 키는 그 칸 터미널로만', (tester) async {
+        windows();
+        final c = await pumpApp(tester, sessions: [owned('taga1111')]);
+        final sent = connectFakeSocket(c);
+        c.onCreate = (req) => owned('tagn9999');
+        await open(tester, 'taga1111');
+        await splitRight(tester);
+        final picker = paneWidgets(tester)[1].paneId;
+        expect(find.text(Ko.paneAlreadyOpen), findsOneWidget, reason: '고를 수 있는 세션이 없어도 새로 시작할 수 있다');
+
+        await tester.tap(find.byKey(const ValueKey('pane-quick-start')));
+        await tester.pump();
+        await tester.pump();
+        final (req, pane) = c.creates.single;
+        expect((req.projectId, req.location, req.prompt), ('p1', LaunchLocation.mainFolder, null));
+        expect(pane, picker);
+        expect(paneWidgets(tester).map((p) => p.sessionKey), ['taga1111', 'tagn9999']);
+        expect(paneWidgets(tester)[1].active, isTrue);
+        expect(c.focused?.key, 'tagn9999');
+        expect(find.byType(TerminalView), findsNWidgets(2));
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyZ, platform: 'windows');
+        await tester.pump();
+        expect(inputs(sent, 'tagn9999'), ['z']);
+        expect(inputs(sent, 'taga1111'), isEmpty);
+      });
+
+      testWidgets('[새 worktree로…]: 그 프로젝트 새 세션 창(새 worktree)을 열고, 만든 세션은 그 칸에', (tester) async {
+        final c = await pumpApp(tester, sessions: [session('obsa1111'), session('obsb2222')]);
+        c.onCreate = (req) => session('obsn9999');
+        await open(tester, 'obsa1111');
+        await splitRight(tester);
+        final picker = paneWidgets(tester)[1].paneId;
+
+        await tester.tap(find.byKey(const ValueKey('pane-new-worktree')));
+        await tester.pumpAndSettle();
+        expect(find.byType(NewSessionDialog), findsOneWidget);
+        expect(c.creates, isEmpty, reason: '창을 열기만 해서는 보내지 않는다');
+        await tester.tap(find.text(Ko.newSubmit));
+        await tester.pumpAndSettle();
+        expect(find.byType(NewSessionDialog), findsNothing);
+        final (req, pane) = c.creates.single;
+        expect((req.projectId, req.location), ('p1', LaunchLocation.newWorktree));
+        expect(req.branch, isNotEmpty);
+        expect(pane, picker);
+        expect(paneWidgets(tester).map((p) => p.sessionKey), ['obsa1111', 'obsn9999']);
+        expect(c.focused?.key, 'obsn9999');
+      });
+
+      testWidgets('실패하면 칸 안에 오류, 고르기는 그대로. 다시 누를 수 있다', (tester) async {
+        final c = await pumpApp(tester, sessions: [session('obsa1111')]);
+        c.onCreate = (req) => null;
+        await open(tester, 'obsa1111');
+        await splitRight(tester);
+        await tester.tap(find.byKey(const ValueKey('pane-quick-start')));
+        await tester.pump();
+        await tester.pump();
+        expect(find.text(Ko.newFailed(Ko.notConnected)), findsOneWidget);
+        expect(paneWidgets(tester)[1].sessionKey, isNull);
+        expect(c.focused?.key, 'obsa1111');
+        await tester.tap(find.byKey(const ValueKey('pane-quick-start')));
+        await tester.pump();
+        expect(c.creates, hasLength(2));
+      });
+
+      testWidgets('미분류 세션을 나눈 칸에는 새 세션 버튼이 없다 (프로젝트가 없어 시작할 곳이 없다)', (tester) async {
+        await pumpApp(tester, sessions: [session('una11111', project: null)]);
+        await open(tester, 'una11111');
+        await splitRight(tester);
+        expect(find.byKey(const ValueKey('pane-quick-start')), findsNothing);
+        expect(find.byKey(const ValueKey('pane-new-worktree')), findsNothing);
+      });
     });
 
     testWidgets('라이트 테마, 좁은 창, 4칸에서도 넘치지 않는다', (tester) async {

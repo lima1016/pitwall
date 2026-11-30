@@ -13,20 +13,24 @@ import 'common.dart';
 import 'dialog_kit.dart';
 
 /// 그 프로젝트를 고른 새 세션 창. 만들면 컨트롤러가 새 세션의 크게 보기를 연다.
+/// [intoPane]: 분할 새 칸에서 열었으면 그 칸 id. 만든 세션이 그 칸에 열린다.
 Future<void> showNewSessionDialog(
   BuildContext context,
   BoardController controller, {
   String? projectId,
+  int? intoPane,
   DateTime Function()? now,
 }) => showDialog<void>(
   context: context,
-  builder: (_) => NewSessionDialog(controller: controller, projectId: projectId, now: now ?? DateTime.now),
+  builder: (_) =>
+      NewSessionDialog(controller: controller, projectId: projectId, intoPane: intoPane, now: now ?? DateTime.now),
 );
 
 class NewSessionDialog extends StatefulWidget {
-  const NewSessionDialog({super.key, required this.controller, this.projectId, required this.now});
+  const NewSessionDialog({super.key, required this.controller, this.projectId, this.intoPane, required this.now});
   final BoardController controller;
   final String? projectId;
+  final int? intoPane;
   final DateTime Function() now;
 
   @override
@@ -155,7 +159,7 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
       _error = null;
     });
     try {
-      await widget.controller.createSession(toRequest(form));
+      await widget.controller.createSession(toRequest(form), intoPane: widget.intoPane);
       if (mounted) Navigator.of(context).pop();
     } on Object catch (e) {
       if (mounted) {

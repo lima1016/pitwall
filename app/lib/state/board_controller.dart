@@ -575,9 +575,10 @@ class BoardController extends ChangeNotifier {
   }
 
   /// 새 세션. 성공하면 보드에 넣고 크게 보기를 연다. 실패하면 던진다 (새 세션 창이 오류를 보여 준다).
-  Future<Session> createSession(CreateSessionRequest req) async {
+  /// [intoPane]: 분할 새 칸에서 시작했으면 그 칸 id. 만든 세션이 그 칸에 열린다 ([openInPane]).
+  Future<Session> createSession(CreateSessionRequest req, {int? intoPane}) async {
     final s = await _requireApi().createSession(req);
-    _sessionCreated(s);
+    _sessionCreated(s, intoPane);
     return s;
   }
 
@@ -610,10 +611,10 @@ class BoardController extends ChangeNotifier {
 
   /// 새 세션은 `/ws`로도 오지만 응답을 바로 넣어 곧장 크게 보기를 연다. 응답보다 첫 hook(id 변경)이
   /// 먼저 왔으면 옛 id로 다시 넣지 않는다 (카드 중복 방지, web `sessionCreated`와 같다).
-  void _sessionCreated(Session s) {
+  void _sessionCreated(Session s, int? intoPane) {
     pty.noteSession(s);
     if (board.byKey(s.key) == null) board.apply(SessionUpserted(s));
-    openSession(s);
+    intoPane == null ? openSession(s) : openInPane(intoPane, s);
   }
 
   /// 위젯 테스트용: 네트워크 없이 상태를 바꾸고 화면을 갱신한다.

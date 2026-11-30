@@ -58,7 +58,7 @@ class FakeController extends BoardController {
   Future<void> quickStart(ProjectSummary p) async => quick.add(p.id);
 
   @override
-  Future<Session> createSession(CreateSessionRequest req) async {
+  Future<Session> createSession(CreateSessionRequest req, {int? intoPane}) async {
     if (createError != null) throw createError!;
     created.add(req);
     return session('tag-new', tag: 'tag-new', status: Status.starting);
