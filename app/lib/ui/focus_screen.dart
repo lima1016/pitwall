@@ -624,18 +624,24 @@ class _PaneHeader extends StatelessWidget {
               ),
             ),
           ] else ...[
-            Flexible(
-              child: Text(
-                s.name,
-                key: ValueKey('pane-title-${s.key}'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: F.text(size: 12.5, weight: active ? 590 : 510, color: active ? p.fg : p.fg2),
+            // 좁은 칸에서는 이름과 상태 이름을 함께 말줄임한다.
+            Expanded(
+              child: Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      s.name,
+                      key: ValueKey('pane-title-${s.key}'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: F.text(size: 12.5, weight: active ? 590 : 510, color: active ? p.fg : p.fg2),
+                    ),
+                  ),
+                  const SizedBox(width: S.s2),
+                  Flexible(child: StatusBadge(s.status, shrink: true)),
+                ],
               ),
             ),
-            const SizedBox(width: S.s2),
-            StatusBadge(s.status),
-            const Spacer(),
             if (s.canStop)
               PwIconButton(
                 icon: Icons.stop_circle_outlined,
@@ -741,29 +747,36 @@ class _PanePickerState extends State<_PanePicker> {
                 const SizedBox(height: S.s3),
                 Text(L.paneStartTitle, style: F.text(size: 12, weight: 590, color: p.fg2)),
                 const SizedBox(height: S.s2),
+                // 칸이 버튼보다 좁으면 버튼을 줄여 그린다 (영어 라벨이 더 길 수 있다).
                 Wrap(
                   spacing: S.s2,
                   runSpacing: S.s2,
                   children: [
-                    Tooltip(
-                      message: L.paneQuickStartTip,
-                      waitDuration: const Duration(milliseconds: 600),
-                      child: PwButton(
-                        key: const ValueKey('pane-quick-start'),
-                        label: _starting ? L.newSubmitting : L.paneQuickStart,
-                        icon: Icons.play_arrow_rounded,
-                        onPressed: _starting ? null : () => _quickStart(pr),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Tooltip(
+                        message: L.paneQuickStartTip,
+                        waitDuration: const Duration(milliseconds: 600),
+                        child: PwButton(
+                          key: const ValueKey('pane-quick-start'),
+                          label: _starting ? L.newSubmitting : L.paneQuickStart,
+                          icon: Icons.play_arrow_rounded,
+                          onPressed: _starting ? null : () => _quickStart(pr),
+                        ),
                       ),
                     ),
-                    Tooltip(
-                      message: L.paneNewWorktreeTip,
-                      waitDuration: const Duration(milliseconds: 600),
-                      child: PwButton(
-                        key: const ValueKey('pane-new-worktree'),
-                        label: L.paneNewWorktree,
-                        icon: Icons.call_split,
-                        kind: ButtonKind.secondary,
-                        onPressed: _starting ? null : () => _newWorktree(pr),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Tooltip(
+                        message: L.paneNewWorktreeTip,
+                        waitDuration: const Duration(milliseconds: 600),
+                        child: PwButton(
+                          key: const ValueKey('pane-new-worktree'),
+                          label: L.paneNewWorktree,
+                          icon: Icons.call_split,
+                          kind: ButtonKind.secondary,
+                          onPressed: _starting ? null : () => _newWorktree(pr),
+                        ),
                       ),
                     ),
                   ],
@@ -822,10 +835,18 @@ class _PickRow extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: S.s2),
-              StatusBadge(s.status),
+              Flexible(child: StatusBadge(s.status, shrink: true)),
               const SizedBox(width: S.s2),
               if (open)
-                Text(L.paneAlreadyOpen, style: F.text(size: 11, color: p.muted))
+                Flexible(
+                  child: Text(
+                    L.paneAlreadyOpen,
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.ellipsis,
+                    style: F.text(size: 11, color: p.muted),
+                  ),
+                )
               else
                 Icon(Icons.arrow_forward, size: 14, color: p.muted),
             ],

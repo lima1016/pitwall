@@ -17,12 +17,16 @@ import 'state/board_controller.dart';
 import 'state/sidebar_tree.dart';
 import 'theme/tokens.dart';
 import 'ui/board_view.dart';
+import 'ui/language_switcher.dart';
 import 'ui/project_panels.dart';
 import 'ui/server_launch.dart';
 import 'ui/sidebar.dart';
 
 void main() {
+  WidgetsFlutterBinding.ensureInitialized();
   final settings = SettingsStore.forEnvironment();
+  // 화면 언어를 가장 먼저 정한다 (DESIGN.md 8.1 "언어"). 아래 컨트롤러들이 만드는 문구도 이 언어를 쓴다.
+  final language = LanguageController(settings);
   final supervisor = ServerSupervisor(settings: settings);
   final controller = BoardController(ensureServer: supervisor.ensure)..start();
   final theme = ThemeController(settings);
@@ -30,7 +34,16 @@ void main() {
   final tree = SidebarTree(settings);
   // 펫 (DESIGN.md 8.1 "펫 (앱)"). 설정은 같은 app_settings.json의 `pet`.
   final pet = PetController(board: controller, store: PetSettingsStore(settings.file));
-  runApp(PitwallApp(controller: controller, theme: theme, supervisor: supervisor, tree: tree, pet: pet));
+  runApp(
+    PitwallApp(
+      controller: controller,
+      theme: theme,
+      supervisor: supervisor,
+      tree: tree,
+      pet: pet,
+      language: language,
+    ),
+  );
   // Windows 알림·작업 표시줄 깜빡임·창 제목 배지 (DESIGN.md 8.1 "알림 (앱)"). runApp 뒤라 채널을 쓸 수 있다.
   DesktopNotifier(controller: controller, shell: ChannelDesktopShell()).start();
 }
@@ -75,9 +88,20 @@ ThemeData themeFor(Palette p) {
 }
 
 class PitwallApp extends StatelessWidget {
-  const PitwallApp({super.key, required this.controller, required this.theme, this.supervisor, this.tree, this.pet});
+  const PitwallApp({
+    super.key,
+    required this.controller,
+    required this.theme,
+    this.supervisor,
+    this.tree,
+    this.pet,
+    this.language,
+  });
   final BoardController controller;
   final ThemeController theme;
+
+  /// 화면 언어. 없으면(테스트) 언어 전환이 없고 지금 사전(테스트 기본 한국어)을 그대로 쓴다.
+  final LanguageController? language;
 
   /// 사이드바 트리 펼침 상태. 없으면(테스트) 사이드바가 저장하지 않는 자체 상태를 쓴다.
   final SidebarTree? tree;
@@ -91,14 +115,15 @@ class PitwallApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final sup = supervisor;
-    return ListenableBuilder(
+    final lang = language;
+    final app = ListenableBuilder(
       listenable: theme,
       builder: (context, _) {
         Widget body = ListenableBuilder(
           listenable: controller,
           builder: (context, _) {
             // 이 builder 안에서 새로 만들어야 controller가 바뀔 때 MainArea도 다시 그려진다.
-            final main = MainArea(controller: controller, theme: theme);
+            final main = MainArea(controller: controller, theme: theme, language: language);
             return Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -138,5 +163,7 @@ class PitwallApp extends StatelessWidget {
         );
       },
     );
+    // 언어를 바꾸면 앱 전체(대화상자 포함)를 바로 다시 그린다. 재시작은 필요 없다.
+    return lang == null ? app : LanguageScope(controller: lang, child: app);
   }
 }

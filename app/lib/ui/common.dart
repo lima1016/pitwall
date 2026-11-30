@@ -8,12 +8,22 @@ import '../theme/tokens.dart';
 
 /// 웹 `StatusBadge`: 투명 배경 + 글자색 35% 테두리, 점 + 라벨. 색만으로 구분하지 않는다.
 class StatusBadge extends StatelessWidget {
-  const StatusBadge(this.status, {super.key});
+  const StatusBadge(this.status, {super.key, this.shrink = false});
   final Status status;
+
+  /// 자리가 모자라면 상태 이름을 말줄임한다. 부르는 쪽이 Flexible로 감싸야 한다 (좁은 분할 칸, 영어 상태 이름이 더 길다).
+  final bool shrink;
 
   @override
   Widget build(BuildContext context) {
     final color = context.pal.status(status);
+    final label = Text(
+      L.status(status),
+      maxLines: 1,
+      softWrap: false,
+      overflow: shrink ? TextOverflow.ellipsis : null,
+      style: F.text(size: 12, weight: status.isWaiting ? 590 : 510, color: color),
+    );
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
       decoration: BoxDecoration(
@@ -25,7 +35,7 @@ class StatusBadge extends StatelessWidget {
         children: [
           Container(width: 6, height: 6, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
           const SizedBox(width: S.s1 + 2),
-          Text(L.status(status), style: F.text(size: 12, weight: status.isWaiting ? 590 : 510, color: color)),
+          if (shrink) Flexible(child: label) else label,
         ],
       ),
     );

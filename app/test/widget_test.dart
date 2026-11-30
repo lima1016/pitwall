@@ -98,8 +98,10 @@ Future<FakeController> pumpApp(
   List<Session> sessions = const [],
   ThemeController? theme,
   ServerSupervisor? supervisor,
+  LanguageController? language,
+  Size size = const Size(1400, 900),
 }) async {
-  tester.view.physicalSize = const Size(1400, 900);
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final c = FakeController();
@@ -107,7 +109,12 @@ Future<FakeController> pumpApp(
   c.board.replace(projects, sessions);
   c.debugSet(status: status, reason: reason);
   await tester.pumpWidget(
-    PitwallApp(controller: c, theme: theme ?? ThemeController(SettingsStore(null)), supervisor: supervisor),
+    PitwallApp(
+      controller: c,
+      theme: theme ?? ThemeController(SettingsStore(null)),
+      supervisor: supervisor,
+      language: language,
+    ),
   );
   return c;
 }
