@@ -3,13 +3,15 @@
 #   irm https://raw.githubusercontent.com/lima1016/pitwall/main/install.ps1 | iex
 #
 # Downloads the latest GitHub Release zip, installs to %LOCALAPPDATA%\Programs\pitwall,
-# adds a Start menu shortcut, and runs `pitwall init` (shows a diff and asks before
-# touching ~/.claude/settings.json).
+# adds Start menu and desktop shortcuts, registers pitwall under Settings > Apps
+# (per-user, no admin rights) so it can be uninstalled from there, and runs
+# `pitwall init` (shows a diff and asks before touching ~/.claude/settings.json).
 #
 # Optional environment variables:
 #   PITWALL_VERSION      tag to install (e.g. v0.1.0). Default: latest release.
 #   PITWALL_INSTALL_DIR  install folder. Default: %LOCALAPPDATA%\Programs\pitwall
 #   PITWALL_SKIP_INIT=1  do not run `pitwall init`
+#   PITWALL_NO_DESKTOP=1 do not create a desktop shortcut
 #   PITWALL_ZIP          install from a local zip instead of downloading (for testing)
 
 $ErrorActionPreference = 'Stop'
@@ -66,15 +68,67 @@ try {
     if (Test-Path $data) { Remove-Item -Recurse -Force $data }   # drop stale Flutter assets
     Copy-Item -Recurse -Force (Join-Path $unz '*') $dest
 
-    # Start menu shortcut
-    $lnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'pitwall.lnk'
-    $sh = New-Object -ComObject WScript.Shell
-    $s = $sh.CreateShortcut($lnk)
-    $s.TargetPath = Join-Path $dest 'pitwall_app.exe'
-    $s.WorkingDirectory = $dest
-    $s.Save()
-
+    $app = Join-Path $dest 'pitwall_app.exe'
     $exe = Join-Path $dest 'pitwall.exe'
+    $sh = New-Object -ComObject WScript.Shell
+    function New-PitwallShortcut($path) {
+        $s = $sh.CreateShortcut($path)
+        $s.TargetPath = $app
+        $s.WorkingDirectory = $dest
+        $s.IconLocation = "$app,0"
+        $s.Save()
+    }
+
+    # Start menu shortcut (+ desktop unless PITWALL_NO_DESKTOP=1)
+    $lnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'pitwall.lnk'
+    New-PitwallShortcut $lnk
+    $desk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'pitwall.lnk'
+    if ($env:PITWALL_NO_DESKTOP -ne '1') { New-PitwallShortcut $desk }
+
+    # Uninstaller next to the app. Settings > Apps > pitwall > Uninstall runs it.
+    $uninstall = Join-Path $dest 'uninstall.ps1'
+    @'
+# pitwall uninstaller (written by install.ps1). Removes only what install.ps1 added;
+# keeps your pitwall settings in ~/.pitwall so a reinstall picks them up.
+$ErrorActionPreference = 'Continue'
+$dest = Split-Path -Parent $MyInvocation.MyCommand.Path
+Write-Host "pitwall: uninstalling from $dest"
+Get-Process pitwall_app, pitwall -ErrorAction SilentlyContinue |
+    Where-Object { $_.Path -and $_.Path.StartsWith($dest, [StringComparison]::OrdinalIgnoreCase) } |
+    Stop-Process -Force
+Start-Sleep -Milliseconds 800
+$exe = Join-Path $dest 'pitwall.exe'
+if (Test-Path $exe) {
+    # Removes only pitwall's hooks from ~/.claude/settings.json (backup first).
+    & $exe init --uninstall --yes
+}
+foreach ($l in @(
+    (Join-Path ([Environment]::GetFolderPath('Programs')) 'pitwall.lnk'),
+    (Join-Path ([Environment]::GetFolderPath('Desktop')) 'pitwall.lnk'))) {
+    Remove-Item $l -Force -ErrorAction SilentlyContinue
+}
+Remove-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\pitwall' -Recurse -Force -ErrorAction SilentlyContinue
+# This script lives inside $dest, so delete the folder after it exits.
+Start-Process -WindowStyle Hidden cmd.exe -ArgumentList '/c', "ping -n 3 127.0.0.1 >nul & rmdir /s /q `"$dest`""
+Write-Host "pitwall: removed. Your settings are kept in $env:USERPROFILE\.pitwall"
+'@ | Set-Content -Encoding UTF8 $uninstall
+
+    # Register under Settings > Apps (per-user)
+    $ver = ((& $exe --version) -replace '^pitwall\s+', '').Trim()
+    $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\pitwall'
+    New-Item -Path $key -Force | Out-Null
+    $size = [int]((Get-ChildItem -Recurse -File $dest | Measure-Object Length -Sum).Sum / 1KB)
+    $cmd = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$uninstall`""
+    $props = @{
+        DisplayName = 'pitwall'; DisplayVersion = $ver; Publisher = 'pitwall';
+        DisplayIcon = "$app,0"; InstallLocation = $dest;
+        UninstallString = $cmd; QuietUninstallString = $cmd;
+        URLInfoAbout = "https://github.com/$repo"; HelpLink = "https://github.com/$repo/issues"
+    }
+    foreach ($k in $props.Keys) { Set-ItemProperty -Path $key -Name $k -Value $props[$k] }
+    foreach ($k in 'NoModify', 'NoRepair') { New-ItemProperty -Path $key -Name $k -Value 1 -PropertyType DWord -Force | Out-Null }
+    New-ItemProperty -Path $key -Name EstimatedSize -Value $size -PropertyType DWord -Force | Out-Null
+
     Write-Host "pitwall: installed to $dest ($(& $exe --version))"
 
     if ($env:PITWALL_SKIP_INIT -ne '1') {
@@ -84,9 +138,8 @@ try {
     }
 
     Write-Host ""
-    Write-Host "Done. Start 'pitwall' from the Start menu, or run:"
-    Write-Host "  & '$(Join-Path $dest 'pitwall_app.exe')'"
-    Write-Host "Uninstall: & '$exe' init --uninstall; Remove-Item -Recurse '$dest'; Remove-Item '$lnk'"
+    Write-Host "Done. Start 'pitwall' from the Start menu or the desktop shortcut."
+    Write-Host "Uninstall: Settings > Apps > pitwall > Uninstall (or run '$uninstall')"
 }
 finally {
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
