@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/types.dart';
 import '../i18n/ko.dart';
+import '../pet/pet_menu.dart';
 import '../settings/app_settings.dart';
 import '../state/board_controller.dart';
 import '../state/board_state.dart';
@@ -53,7 +54,12 @@ class MainArea extends StatelessWidget {
           trailing: live
               ? Row(
                   mainAxisSize: MainAxisSize.min,
-                  children: [ViewSwitcher(controller: controller), const SizedBox(width: S.s2), ThemeSwitcher(controller: theme)],
+                  children: [
+                    const PetMenuButton(),
+                    ViewSwitcher(controller: controller),
+                    const SizedBox(width: S.s2),
+                    ThemeSwitcher(controller: theme),
+                  ],
                 )
               : ThemeSwitcher(controller: theme),
         ),

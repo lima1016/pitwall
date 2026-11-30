@@ -8,6 +8,9 @@ import 'package:material_ui/material_ui.dart';
 import 'i18n/ko.dart';
 import 'notify/desktop_notifier.dart';
 import 'notify/desktop_shell.dart';
+import 'pet/pet_controller.dart';
+import 'pet/pet_overlay.dart';
+import 'pet/pet_settings.dart';
 import 'server/supervisor.dart';
 import 'settings/app_settings.dart';
 import 'state/board_controller.dart';
@@ -22,7 +25,9 @@ void main() {
   final supervisor = ServerSupervisor(settings: settings);
   final controller = BoardController(ensureServer: supervisor.ensure)..start();
   final theme = ThemeController(settings);
-  runApp(PitwallApp(controller: controller, theme: theme, supervisor: supervisor));
+  // 펫 (DESIGN.md 8.1 "펫 (앱)"). 설정은 같은 app_settings.json의 `pet`.
+  final pet = PetController(board: controller, store: PetSettingsStore(settings.file));
+  runApp(PitwallApp(controller: controller, theme: theme, supervisor: supervisor, pet: pet));
   // Windows 알림·작업 표시줄 깜빡임·창 제목 배지 (DESIGN.md 8.1 "알림 (앱)"). runApp 뒤라 채널을 쓸 수 있다.
   DesktopNotifier(controller: controller, shell: ChannelDesktopShell()).start();
 }
@@ -67,12 +72,15 @@ ThemeData themeFor(Palette p) {
 }
 
 class PitwallApp extends StatelessWidget {
-  const PitwallApp({super.key, required this.controller, required this.theme, this.supervisor});
+  const PitwallApp({super.key, required this.controller, required this.theme, this.supervisor, this.pet});
   final BoardController controller;
   final ThemeController theme;
 
   /// 없으면(테스트) 서버 자동 실행·종료 확인을 붙이지 않는다.
   final ServerSupervisor? supervisor;
+
+  /// 없으면(테스트) 펫 오버레이와 상단 바 펫 버튼이 없다.
+  final PetController? pet;
 
   @override
   Widget build(BuildContext context) {
@@ -96,6 +104,17 @@ class PitwallApp extends StatelessWidget {
             );
           },
         );
+        // 펫은 셸 위 오버레이 한 곳에서만 얹는다. 펫 바깥은 hit test 대상이 아니다 (8.1 "펫 (앱)").
+        final pet = this.pet;
+        if (pet != null) {
+          body = PetScope(
+            controller: pet,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [body, PetLayer(pet: pet, sidebarWidth: Sidebar.width)],
+            ),
+          );
+        }
         if (sup != null) body = ExitGuard(supervisor: sup, child: body);
         return MaterialApp(
           title: Ko.appName,
