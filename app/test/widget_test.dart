@@ -1,9 +1,13 @@
+import 'dart:ui' show AppExitResponse;
+
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/runtime.dart';
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/main.dart';
+import 'package:pitwall_app/server/supervisor.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/theme/tokens.dart';
@@ -71,6 +75,7 @@ Future<FakeController> pumpApp(
   DownReason? reason,
   List<Session> sessions = const [],
   ThemeController? theme,
+  ServerSupervisor? supervisor,
 }) async {
   tester.view.physicalSize = const Size(1400, 900);
   tester.view.devicePixelRatio = 1;
@@ -79,8 +84,31 @@ Future<FakeController> pumpApp(
   addTearDown(c.dispose);
   c.board.replace(projects, sessions);
   c.debugSet(status: status, reason: reason);
-  await tester.pumpWidget(PitwallApp(controller: c, theme: theme ?? ThemeController(SettingsStore(null))));
+  await tester.pumpWidget(
+    PitwallApp(controller: c, theme: theme ?? ThemeController(SettingsStore(null)), supervisor: supervisor),
+  );
   return c;
+}
+
+/// 단계만 바꿔 끼우는 supervisor. 창 X는 ask에 살아 있는 세션 수를 넘기고 고른 값을 기록한다.
+class FakeSupervisor extends ServerSupervisor {
+  LaunchPhase fakePhase = LaunchPhase.starting;
+  final choices = <ExitChoice>[];
+
+  @override
+  LaunchPhase get phase => fakePhase;
+
+  void set(LaunchPhase p) {
+    fakePhase = p;
+    notifyListeners();
+  }
+
+  @override
+  Future<bool> handleExit(Future<ExitChoice> Function(int liveOwned) ask) async {
+    final c = await ask(1);
+    choices.add(c);
+    return c != ExitChoice.cancel;
+  }
 }
 
 Palette paletteOf(WidgetTester tester) => Theme.of(tester.element(find.byType(Sidebar))).extension<Palette>()!;
@@ -304,6 +332,40 @@ void main() {
       await tester.pump();
       expect(find.byType(TerminalView), findsOneWidget);
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('서버 자동 실행과 함께 (M5.1+ × M5.2)', () {
+    testWidgets('시작 중에도 사이드바, 준비되면 크게 보기·권한 버튼. 창 X는 테마 색 대화상자, 기본은 서버 남겨 두기', (tester) async {
+      final sup = FakeSupervisor();
+      addTearDown(sup.dispose);
+      final theme = ThemeController(SettingsStore(null));
+      await theme.setChoice(ThemeChoice.light);
+      final owned = session('tag-9', tag: 'tag-9', status: Status.needsPermission, pending: answerable);
+      final c = await pumpApp(tester, sessions: [owned], theme: theme, supervisor: sup);
+
+      expect(find.text(Ko.serverStarting), findsOneWidget);
+      expect(find.byType(Sidebar), findsOneWidget);
+      expect(find.text('app · tag-9'), findsNothing);
+
+      sup.set(LaunchPhase.ready);
+      await tester.pump();
+      await tester.tap(find.text('app · tag-9'));
+      await tester.pump();
+      expect(find.byType(TerminalView), findsOneWidget);
+      expect(find.text(Ko.permAllow), findsWidgets);
+
+      final pending = tester.binding.handleRequestAppExit();
+      await tester.pumpAndSettle();
+      expect(find.text(Ko.exitTitle(1)), findsOneWidget);
+      final dialog = tester.widget<AlertDialog>(find.byType(AlertDialog));
+      expect(dialog.backgroundColor, Palette.light.surface);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(await pending, AppExitResponse.exit);
+      expect(sup.choices, [ExitChoice.keepServer]);
+      expect(c.stops, isEmpty, reason: '기본 선택은 세션을 건드리지 않는다');
+      expect(c.answers, isEmpty, reason: '권한 응답은 버튼을 눌렀을 때만');
     });
   });
 }
