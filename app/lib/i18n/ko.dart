@@ -47,6 +47,42 @@ abstract final class Ko {
   static const detailOrigin = '시작한 곳';
   static const detailStatus = '상태';
 
+  // 크게 보기 (웹 focus.*)
+  static const focusObserved = 'pitwall 밖에서 시작한 세션이라 여기서 터미널을 볼 수 없습니다.';
+  static const focusDisconnected = 'pitwall 연결이 끊겼습니다. 다시 연결될 때까지 터미널 입력이 멈춥니다.';
+  static const focusFinished = '세션이 끝났습니다. 마지막 화면입니다.';
+  static const answerInIde = 'IDE 터미널에서 답하세요.';
+  static const answerInTerminal = '세션을 열어 터미널에서 답하세요.';
+  static const terminalKeysHint = '복사 Ctrl+Shift+C · 붙여넣기 Ctrl+V · Ctrl+C는 claude로 보냅니다';
+
+  // 권한 응답 (웹 permission.*)
+  static const permAllow = '허용';
+  static const permDeny = '거부';
+  static const permDenyReason = 'Claude에게 전할 사유 (선택)';
+  static const permDenyPlaceholder = '예: 대신 npm ci를 쓰세요';
+  static const permDenySubmit = '거부 보내기';
+  static const permCancel = '취소';
+  static const permSending = '보내는 중…';
+  static const permGone = '이미 처리됐거나 터미널로 넘어간 요청입니다. 터미널에서 아직 묻고 있으면 거기서 답하세요.';
+  static String permFailed(String m) => '응답을 보내지 못했습니다: $m';
+
+  // 세션 중지·지우기 (웹 session.*)
+  static const sessionStop = '세션 중지';
+  static const sessionStopping = '중지하는 중…';
+  static String stopConfirm(String name) => '"$name" 세션을 중지할까요? claude 프로세스가 종료되고 카드도 함께 사라집니다.';
+  static const stopConfirmButton = '중지';
+  static String stopFailed(String m) => '세션을 중지하지 못했습니다: $m';
+  static const sessionDismiss = '보드에서 지우기';
+  static String dismissFailed(String m) => '세션을 지우지 못했습니다: $m';
+  static const notConnected = 'pitwall에 연결되어 있지 않습니다.';
+  static const errorClose = '닫기';
+
+  // 테마
+  static const themeLabel = '테마';
+  static const themeLight = '라이트';
+  static const themeDark = '다크';
+  static const themeSystem = '시스템';
+
   static String waitingCount(int n) => '대기 $n';
 
   static String status(Status s) => switch (s) {

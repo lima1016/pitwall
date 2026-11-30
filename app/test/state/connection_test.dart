@@ -1,11 +1,15 @@
 // 가짜 HttpServer(dart:io)로 REST + /ws 연결, 헤더(DESIGN.md 7.1), 재연결을 확인한다.
 // testWidgets가 아닌 test라서 HttpClient가 진짜 소켓을 쓴다.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pitwall_app/api/pty.dart';
 import 'package:pitwall_app/api/runtime.dart';
+import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/state/board_controller.dart';
 
 const token = 'test-token-0123456789abcdef';
@@ -18,6 +22,16 @@ class FakeServer {
   final wsHeaders = <HttpHeaders>[];
   final sockets = <WebSocket>[];
   int restCalls = 0;
+
+  /// GET이 아닌 요청 (권한 응답, 중지, 지우기).
+  final writes = <({String method, String path, Object? body})>[];
+  int writeStatus = HttpStatus.noContent;
+
+  /// 있으면 쓰기 응답을 이 신호까지 미룬다 (보내는 중 상태 확인용).
+  Completer<void>? holdWrites;
+
+  /// 클라이언트가 /ws로 보낸 메시지 (pty.*).
+  final wsReceived = <Map<String, Object?>>[];
 
   List<Object?> projects = [
     {'id': 'p1', 'name': 'app', 'path': r'C:\git\app', 'session_count': 1, 'waiting_count': 0},
@@ -43,13 +57,28 @@ class FakeServer {
       }
       final ws = await WebSocketTransformer.upgrade(r);
       sockets.add(ws);
-      ws.listen((_) {});
+      ws.listen((m) {
+        if (m is String) wsReceived.add(jsonDecode(m) as Map<String, Object?>);
+      });
       return;
     }
     restHeaders[r.uri.path] = r.headers;
     restCalls++;
     if (!_authed(r)) {
       r.response.statusCode = HttpStatus.unauthorized;
+      await r.response.close();
+      return;
+    }
+    if (r.method != 'GET') {
+      final text = await utf8.decoder.bind(r).join();
+      writes.add((method: r.method, path: r.uri.path, body: text.isEmpty ? null : jsonDecode(text)));
+      final gate = holdWrites;
+      if (gate != null) await gate.future;
+      r.response.statusCode = writeStatus;
+      if (writeStatus >= 400) {
+        r.response.headers.contentType = ContentType.json;
+        r.response.write(jsonEncode({'error': 'server says no'}));
+      }
       await r.response.close();
       return;
     }
@@ -264,4 +293,155 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 150));
     expect(server.wsHeaders.length, 1);
   });
+
+  // ---- M5.2: 권한 응답, 중지, 지우기, 터미널 ----
+
+  Map<String, Object?> permissionSession({String id = 'perm', String? requestId = 'req-1', Map<String, Object?>? origin}) => {
+    'id': id,
+    'project_id': 'p1',
+    'workspace': r'C:\git\app',
+    'origin': origin ?? {'kind': 'observed'},
+    'status': 'needs_permission',
+    'pending': {'kind': 'permission', 'request_id': requestId, 'tool_name': 'Bash', 'summary': 'Bash: rm -rf x'},
+  };
+
+  Future<BoardController> connected() async {
+    writeRuntime(server.port);
+    final c = make()..start();
+    await until(() => c.status == ConnectionStatus.open && c.board.sessions.isNotEmpty);
+    return c;
+  }
+
+  test('권한 요청이 있어도 사용자가 누르지 않으면 아무것도 보내지 않는다', () async {
+    server.sessions = [permissionSession()];
+    final c = await connected();
+    server.push({'type': 'request.created', 'session_id': 'perm', 'request_id': 'req-1', 'tool_name': 'Bash', 'summary': 's'});
+    server.push({'type': 'session.upserted', 'session': permissionSession()});
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(server.writes, isEmpty);
+    expect(c.board.sessions.single.answerableRequestId, 'req-1');
+  });
+
+  test('[허용] 한 번 = POST 한 번. 본문은 request_id + allow, 보내는 중 다시 불러도 보내지 않는다', () async {
+    server.sessions = [permissionSession()];
+    final c = await connected();
+    final s = c.board.sessions.single;
+    server.holdWrites = Completer<void>();
+    final first = c.answerPermission(s, Decision.allow);
+    await until(() => server.writes.isNotEmpty, what: 'first POST');
+    expect(c.isAnswering(s), isTrue);
+    await c.answerPermission(s, Decision.allow); // 보내는 중 두 번째 클릭
+    server.holdWrites!.complete();
+    await first;
+    expect(c.isAnswering(s), isFalse);
+    expect(server.writes.length, 1);
+    final w = server.writes.single;
+    expect(w.method, 'POST');
+    expect(w.path, '/api/sessions/perm/permission');
+    expect(w.body, {'request_id': 'req-1', 'decision': 'allow'});
+    expect(c.actionError, isNull);
+  });
+
+  test('[거부] 사유 있으면 message, 없으면 빼고 보낸다. owned 세션은 tag로 부른다', () async {
+    server.sessions = [
+      permissionSession(id: 'claude-1', requestId: 'req-2', origin: {'kind': 'owned', 'tag': 'tag-1'}),
+    ];
+    final c = await connected();
+    final s = c.board.sessions.single;
+    await c.answerPermission(s, Decision.deny, message: 'npm ci를 쓰세요');
+    await c.answerPermission(s, Decision.deny);
+    expect(server.writes.map((w) => w.path), ['/api/sessions/tag-1/permission', '/api/sessions/tag-1/permission']);
+    expect(server.writes[0].body, {'request_id': 'req-2', 'decision': 'deny', 'message': 'npm ci를 쓰세요'});
+    expect(server.writes[1].body, {'request_id': 'req-2', 'decision': 'deny'});
+  });
+
+  test('답할 수 없는 요청(request_id 없음)은 보내지 않는다', () async {
+    server.sessions = [permissionSession(requestId: null)];
+    final c = await connected();
+    await c.answerPermission(c.board.sessions.single, Decision.allow);
+    expect(server.writes, isEmpty);
+  });
+
+  test('404면 "이미 처리됨" 오류, 그 밖은 실패 오류', () async {
+    server.sessions = [permissionSession()];
+    final c = await connected();
+    server.writeStatus = HttpStatus.notFound;
+    await c.answerPermission(c.board.sessions.single, Decision.allow);
+    expect(c.actionError, contains('이미 처리됐거나'));
+    server.writeStatus = HttpStatus.internalServerError;
+    await c.answerPermission(c.board.sessions.single, Decision.allow);
+    expect(c.actionError, contains('server says no'));
+  });
+
+  test('중지하면 POST /stop, 세션이 끝난 상태가 되면 DELETE로 자동 지운다', () async {
+    server.sessions = [
+      {'id': 'claude-1', 'project_id': 'p1', 'origin': {'kind': 'owned', 'tag': 'tag-1'}, 'status': 'working'},
+    ];
+    final c = await connected();
+    await c.stopSession(c.board.sessions.single);
+    expect(server.writes.single.path, '/api/sessions/tag-1/stop');
+    server.push({
+      'type': 'session.upserted',
+      'session': {'id': 'claude-1', 'project_id': 'p1', 'origin': {'kind': 'owned', 'tag': 'tag-1'}, 'status': 'stopped'},
+    });
+    await until(() => server.writes.length == 2, what: 'auto dismiss');
+    expect(server.writes[1].method, 'DELETE');
+    expect(server.writes[1].path, '/api/sessions/tag-1');
+  });
+
+  test('스스로 끝난 세션은 자동으로 지우지 않는다. [×]는 DELETE 한 번', () async {
+    final c = await connected();
+    server.push({'type': 'session.upserted', 'session': {'id': 's1', 'project_id': 'p1', 'status': 'ended'}});
+    await until(() => c.board.sessions.single.status == Status.ended);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(server.writes, isEmpty);
+    await c.dismissSession(c.board.sessions.single);
+    expect(server.writes.single.method, 'DELETE');
+    expect(server.writes.single.path, '/api/sessions/s1');
+  });
+
+  test('터미널: 붙어 있으면 연결 때 attach 한 번, 출력은 그 터미널로, 재연결하면 reset 후 다시 attach', () async {
+    server.sessions = [
+      {'id': 'tag-1', 'project_id': 'p1', 'origin': {'kind': 'owned', 'tag': 'tag-1'}, 'status': 'working'},
+    ];
+    final c = await connected();
+    final view = _View();
+    c.pty.subscribe('tag-1', view);
+    await until(() => server.wsReceived.where((m) => m['type'] == 'pty.attach').length == 1, what: 'attach');
+
+    server.push({'type': 'pty.output', 'session_id': 'tag-1', 'data': base64Encode(utf8.encode('hi'))});
+    await until(() => view.text == 'hi', what: 'output');
+    // 첫 hook: id가 바뀌고 새 id로 출력이 온다.
+    server.push({'type': 'session.removed', 'session_id': 'tag-1'});
+    server.push({
+      'type': 'session.upserted',
+      'session': {'id': 'claude-1', 'project_id': 'p1', 'origin': {'kind': 'owned', 'tag': 'tag-1'}, 'status': 'working'},
+    });
+    server.push({'type': 'pty.output', 'session_id': 'claude-1', 'data': base64Encode(utf8.encode('!'))});
+    await until(() => view.text == 'hi!', what: 'output after id swap');
+
+    expect(c.pty.input('tag-1', '한글\r'), isTrue);
+    await until(() => server.wsReceived.any((m) => m['type'] == 'pty.input'), what: 'input');
+    expect(server.wsReceived.firstWhere((m) => m['type'] == 'pty.input'),
+        {'type': 'pty.input', 'session_id': 'tag-1', 'data': '한글\r'});
+
+    await server.dropSockets();
+    await until(() => view.resets == 1, what: 'reset on reconnect');
+    await until(() => server.wsReceived.where((m) => m['type'] == 'pty.attach').length == 2, what: 'reattach');
+  });
+}
+
+class _View implements PtyView {
+  final _bytes = <int>[];
+  int resets = 0;
+  String get text => utf8.decode(_bytes, allowMalformed: true);
+
+  @override
+  void write(Uint8List data) => _bytes.addAll(data);
+
+  @override
+  void reset() {
+    resets++;
+    _bytes.clear();
+  }
 }

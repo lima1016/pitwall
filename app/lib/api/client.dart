@@ -11,15 +11,16 @@ import 'types.dart';
 
 const loopbackHost = '127.0.0.1';
 
-/// HTTP 오류. 응답 본문은 담지 않는다 (상태 코드만 보인다).
+/// HTTP 오류. 서버 오류 본문 `{ error }`의 문구만 담는다 (예: git 오류). 토큰은 담기지 않는다.
 class ApiException implements Exception {
-  const ApiException(this.statusCode);
+  const ApiException(this.statusCode, [this.serverMessage]);
   final int statusCode;
+  final String? serverMessage;
 
   bool get isAuth => statusCode == HttpStatus.unauthorized || statusCode == HttpStatus.forbidden;
 
   @override
-  String toString() => 'HTTP $statusCode';
+  String toString() => serverMessage ?? 'HTTP $statusCode';
 }
 
 class PitwallApi {
@@ -51,6 +52,44 @@ class PitwallApi {
   Future<List<ProjectSummary>> projects() async => parseProjects(await _getJson('/api/projects'));
 
   Future<List<Session>> sessions() async => parseSessions(await _getJson('/api/sessions'));
+
+  /// 본문 없는 성공(204 등)을 기대하는 쓰기 요청. 실패면 [ApiException].
+  Future<void> _write(String method, String path, [Map<String, Object?>? body]) async {
+    final req = await _http.openUrl(method, _uri(path));
+    req.headers.set(HttpHeaders.authorizationHeader, _bearer);
+    if (body != null) {
+      req.headers.contentType = ContentType.json;
+      req.write(jsonEncode(body));
+    }
+    final res = await req.close().timeout(const Duration(seconds: 15));
+    final text = await res.transform(utf8.decoder).join();
+    if (res.statusCode >= 200 && res.statusCode < 300) return;
+    String? message;
+    try {
+      final json = jsonDecode(text);
+      if (json is Map && json['error'] is String) message = json['error'] as String;
+    } on FormatException {
+      // 본문이 JSON이 아니면 상태 코드만 쓴다.
+    }
+    throw ApiException(res.statusCode, message);
+  }
+
+  static String _seg(String id) => Uri.encodeComponent(id);
+
+  /// 보드의 [허용] / [거부]. 사용자가 누른 버튼에서만 부른다 (DESIGN.md 4.4, CLAUDE.md).
+  /// `id`에는 현재 id 또는 owned tag를 쓸 수 있다. 없거나 이미 정리된 요청이면 404.
+  Future<void> answerPermission(String id, String requestId, Decision decision, {String? message}) =>
+      _write('POST', '/api/sessions/${_seg(id)}/permission', {
+        'request_id': requestId,
+        'decision': decision.wire,
+        if (decision == Decision.deny && message != null && message.isNotEmpty) 'message': message,
+      });
+
+  /// owned 세션 중지. observed는 400.
+  Future<void> stopSession(String id) => _write('POST', '/api/sessions/${_seg(id)}/stop');
+
+  /// 끝난 세션을 보드에서 지운다. 204 뒤 서버가 `session.removed`를 보낸다. 살아 있으면 400.
+  Future<void> dismissSession(String id) => _write('DELETE', '/api/sessions/${_seg(id)}');
 
   /// `/ws` 연결. 거절(401/403)이면 [WebSocketException], 서버가 없으면 [SocketException].
   Future<WebSocket> openSocket() => WebSocket.connect(

@@ -6,14 +6,17 @@
 // 처음부터 서버가 없으면 "서버가 실행 중이 아닙니다" 상태로 멈추고 [다시 시도]를 기다린다.
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
 import '../api/client.dart';
+import '../api/pty.dart';
 import '../api/runtime.dart';
 import '../api/types.dart';
+import '../i18n/ko.dart';
 import 'board_state.dart';
 
 enum ConnectionStatus { connecting, open, reconnecting, serverDown }
@@ -35,6 +38,9 @@ class BoardController extends ChangeNotifier {
   final Duration Function(int) _backoff;
 
   final board = BoardState();
+
+  /// owned 세션 터미널 입출력. 보드와 같은 `/ws` 연결을 쓴다.
+  final pty = PtyHub();
 
   ConnectionStatus _status = ConnectionStatus.connecting;
   ConnectionStatus get status => _status;
@@ -143,6 +149,8 @@ class BoardController extends ChangeNotifier {
       return;
     }
     _socket = ws;
+    // 보고 있는 터미널을 다시 attach한다 (재연결이면 화면을 지우고 링버퍼부터 다시 받는다).
+    pty.connected(_sendWs);
 
     final early = <BoardEvent>[];
     var synced = false;
@@ -151,6 +159,15 @@ class BoardController extends ChangeNotifier {
         if (data is! String) return;
         final e = BoardEvent.parse(data);
         if (e == null) return;
+        // 터미널 출력과 id → tag 학습은 목록 동기화를 기다리지 않는다.
+        switch (e) {
+          case PtyOutputEvent(:final sessionId, data: final out):
+            pty.handleOutput(sessionId, out);
+            return;
+          case SessionUpserted(:final session):
+            pty.noteSession(session);
+          default:
+        }
         if (synced) {
           _applyLive(e);
         } else {
@@ -175,6 +192,9 @@ class BoardController extends ChangeNotifier {
 
     _askedProjectIds.clear();
     board.replace(projects, sessions);
+    for (final s in sessions) {
+      pty.noteSession(s);
+    }
     for (final e in early) {
       board.apply(e);
     }
@@ -186,12 +206,128 @@ class BoardController extends ChangeNotifier {
     _status = ConnectionStatus.open;
     _notify();
     _maybeRefreshProjects();
+    _checkAutoDismiss();
   }
 
   void _applyLive(BoardEvent e) {
     final changed = board.apply(e);
     _maybeRefreshProjects();
-    if (changed) _notify();
+    if (changed) {
+      _checkAutoDismiss();
+      _notify();
+    }
+  }
+
+  bool _sendWs(Map<String, Object?> msg) {
+    final ws = _socket;
+    if (ws == null || ws.readyState != WebSocket.open) return false;
+    try {
+      ws.add(jsonEncode(msg));
+      return true;
+    } on Object {
+      return false;
+    }
+  }
+
+  // ---- 쓰기 동작 (DESIGN.md 9장 M5.2). 모두 사용자가 누른 버튼에서만 부른다. ----
+
+  final _answering = <String>{};
+  final _stopping = <String>{};
+  final _dismissing = <String>{};
+
+  /// 중지를 누른 세션(key). 끝난 상태가 되면 자동으로 지운다 (DESIGN.md 8장 "중지하면 카드도 사라진다").
+  final _autoDismiss = <String>{};
+
+  /// 화면 위쪽 오류 배너. 응답 본문의 서버 오류 문구만 담는다.
+  String? actionError;
+
+  void clearActionError() {
+    actionError = null;
+    _notify();
+  }
+
+  bool isAnswering(Session s) {
+    final id = s.answerableRequestId;
+    return id != null && _answering.contains(id);
+  }
+
+  bool isStopping(Session s) => _stopping.contains(s.key);
+  bool isDismissing(Session s) => _dismissing.contains(s.key);
+
+  String _failure(Object e) => e is ApiException ? e.toString() : Ko.notConnected;
+
+  /// [허용] / [거부 보내기]. 요청 id마다 보내는 중에는 다시 보내지 않는다.
+  /// 답할 수 없는 요청(request_id 없음)은 보내지 않는다. 자동으로 부르는 곳은 없다.
+  Future<void> answerPermission(Session s, Decision decision, {String? message}) async {
+    final requestId = s.answerableRequestId;
+    if (requestId == null || _answering.contains(requestId)) return;
+    final api = _api;
+    if (api == null || _status != ConnectionStatus.open) {
+      actionError = Ko.permFailed(Ko.notConnected);
+      _notify();
+      return;
+    }
+    _answering.add(requestId);
+    actionError = null;
+    _notify();
+    try {
+      await api.answerPermission(s.key, requestId, decision, message: message);
+    } on Object catch (e) {
+      actionError = e is ApiException && e.statusCode == HttpStatus.notFound ? Ko.permGone : Ko.permFailed(_failure(e));
+    } finally {
+      _answering.remove(requestId);
+      _notify();
+    }
+  }
+
+  /// owned 세션 중지. 끝난 상태가 되면 카드도 지운다. 확인창은 화면이 띄운다.
+  Future<void> stopSession(Session s) async {
+    final key = s.key;
+    final api = _api;
+    if (api == null || _stopping.contains(key)) return;
+    _stopping.add(key);
+    _autoDismiss.add(key);
+    actionError = null;
+    _notify();
+    try {
+      await api.stopSession(key);
+    } on Object catch (e) {
+      _autoDismiss.remove(key);
+      actionError = Ko.stopFailed(_failure(e));
+    } finally {
+      _stopping.remove(key);
+      _notify();
+    }
+    _checkAutoDismiss();
+  }
+
+  /// 끝난 세션을 보드에서 지운다. 카드는 서버의 `session.removed`로 사라진다.
+  Future<void> dismissSession(Session s) async {
+    final key = s.key;
+    final api = _api;
+    if (api == null || _dismissing.contains(key)) return;
+    _dismissing.add(key);
+    actionError = null;
+    _notify();
+    try {
+      await api.dismissSession(key);
+      if (_focusKey == key) closeSession();
+    } on Object catch (e) {
+      actionError = Ko.dismissFailed(_failure(e));
+    } finally {
+      _dismissing.remove(key);
+      _notify();
+    }
+  }
+
+  void _checkAutoDismiss() {
+    for (final key in _autoDismiss.toList()) {
+      final s = board.byKey(key);
+      if (s != null && s.status.isFinished) {
+        _autoDismiss.remove(key);
+        unawaited(dismissSession(s));
+      }
+    }
   }
 
   /// 모르는 project_id가 보이면 프로젝트 목록을 다시 받는다. 같은 id로는 한 번만 묻는다.
@@ -239,6 +375,7 @@ class BoardController extends ChangeNotifier {
   }
 
   void _teardown() {
+    pty.disconnected();
     unawaited(_sub?.cancel());
     _sub = null;
     unawaited(_socket?.close());
