@@ -1,5 +1,6 @@
 // 앱 설정 (DESIGN.md 8.1 "라이트 테마", 7.2). `%APPDATA%\pitwall\app_settings.json` 한 파일.
-// 필드: `theme`(앱이 읽고 쓴다), `server_exe`(사용자가 직접 넣고 앱은 읽기만 한다).
+// 필드: `theme`(앱이 읽고 쓴다), `server_exe`(사용자가 직접 넣고 앱은 읽기만 한다),
+// `sidebar_expanded`(사이드바 트리에서 펼친 프로젝트 id 배열, 앱이 읽고 쓴다).
 // 토큰·포트 같은 값은 절대 넣지 않는다 (runtime.json과 별개). 저장할 때 모르는 필드는 그대로 둔다.
 
 import 'dart:convert';
@@ -67,18 +68,42 @@ class SettingsStore {
 
   /// `theme`만 바꾸고 나머지 필드(`server_exe`, 모르는 필드)는 그대로 둔다.
   /// 임시 파일에 쓴 뒤 바꿔 넣는다. 실패해도 앱은 계속 동작한다(다음 실행에 기본값).
-  Future<void> saveTheme(ThemeChoice choice) async {
+  Future<void> saveTheme(ThemeChoice choice) => _save('theme', choice.wire);
+
+  /// 사이드바 트리에서 펼친 프로젝트 id (`sidebar_expanded`, DESIGN.md 8.1 "사이드바 트리").
+  /// 없거나 깨졌거나 배열이 아니면 빈 집합. 비어 있지 않은 문자열만 읽는다.
+  Set<String> loadExpandedProjects() {
+    final v = _read()?['sidebar_expanded'];
+    if (v is! List) return {};
+    return {
+      for (final e in v)
+        if (e is String && e.isNotEmpty) e,
+    };
+  }
+
+  /// `sidebar_expanded`만 바꾼다(정렬해서 저장). 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
+  Future<void> saveExpandedProjects(Iterable<String> ids) => _save('sidebar_expanded', [...ids]..sort());
+
+  /// 저장은 한 번에 하나씩 차례로 한다 (같은 임시 파일을 두 저장이 동시에 쓰지 않게, 앞 저장의 값을 지우지 않게).
+  Future<void> _queue = Future.value();
+
+  Future<void> _save(String key, Object value) {
     final f = file;
-    if (f == null) return;
-    final json = {...?_read(), 'theme': choice.wire};
-    try {
-      await f.parent.create(recursive: true);
-      final tmp = File('${f.path}.tmp');
-      await tmp.writeAsString(const JsonEncoder.withIndent('  ').convert(json), flush: true);
-      await tmp.rename(f.path);
-    } on FileSystemException {
-      // 저장 실패는 조용히 넘어간다.
-    }
+    if (f == null) return Future.value();
+    final next = _queue.then((_) async {
+      final json = {...?_read(), key: value};
+      try {
+        await f.parent.create(recursive: true);
+        final tmp = File('${f.path}.tmp');
+        await tmp.writeAsString(const JsonEncoder.withIndent('  ').convert(json), flush: true);
+        await tmp.rename(f.path);
+      } on FileSystemException {
+        // 저장 실패는 조용히 넘어간다.
+      }
+    });
+    // 예상 못 한 오류가 나도 다음 저장은 이어서 한다.
+    _queue = next.catchError((Object _) {});
+    return next;
   }
 }
 
