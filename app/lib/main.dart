@@ -1,6 +1,8 @@
 // pitwall 데스크톱 앱 (DESIGN.md 9장 M5). 서버 REST/WebSocket API의 클라이언트.
 // M5.1+: 서버가 없으면 띄우고, 창을 닫을 때 정리한다. M5.2: 터미널, 권한 버튼, 라이트 테마.
 
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'i18n/ko.dart';
@@ -11,6 +13,7 @@ import 'settings/app_settings.dart';
 import 'state/board_controller.dart';
 import 'theme/tokens.dart';
 import 'ui/board_view.dart';
+import 'ui/project_panels.dart';
 import 'ui/server_launch.dart';
 import 'ui/sidebar.dart';
 
@@ -22,6 +25,17 @@ void main() {
   runApp(PitwallApp(controller: controller, theme: theme, supervisor: supervisor));
   // Windows 알림·작업 표시줄 깜빡임·창 제목 배지 (DESIGN.md 8.1 "알림 (앱)"). runApp 뒤라 채널을 쓸 수 있다.
   DesktopNotifier(controller: controller, shell: ChannelDesktopShell()).start();
+}
+
+/// 사이드바 [⋯] "메모리/Git 보기"가 부른다 (DESIGN.md 8.1 "M5.5 메모리/Git 패널").
+/// 프로젝트 이름 클릭(거르기)과는 별개다. 그 사이 등록 해제된 프로젝트면 아무것도 하지 않는다.
+void openProjectPanels(BuildContext context, BoardController controller, String projectId) {
+  for (final pr in controller.board.projects) {
+    if (pr.id == projectId) {
+      unawaited(showProjectPanels(context, controller, pr));
+      return;
+    }
+  }
 }
 
 /// 팔레트 하나로 Material 테마를 만든다. 위젯은 `context.pal`로 같은 값을 읽는다.
@@ -74,7 +88,7 @@ class PitwallApp extends StatelessWidget {
             return Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Sidebar(controller: controller),
+                Sidebar(controller: controller, onOpenPanels: (id) => openProjectPanels(context, controller, id)),
                 Expanded(
                   child: sup == null ? main : LaunchGate(supervisor: sup, onRetry: controller.retry, child: main),
                 ),

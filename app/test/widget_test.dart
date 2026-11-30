@@ -1,6 +1,7 @@
 import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -11,7 +12,9 @@ import 'package:pitwall_app/main.dart';
 import 'package:pitwall_app/server/supervisor.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_controller.dart';
+import 'package:pitwall_app/state/board_state.dart';
 import 'package:pitwall_app/theme/tokens.dart';
+import 'package:pitwall_app/ui/project_panels.dart';
 import 'package:pitwall_app/ui/sidebar.dart';
 import 'package:xterm/xterm.dart' show TerminalView;
 
@@ -494,6 +497,44 @@ void main() {
       expect(sup.choices, [ExitChoice.keepServer]);
       expect(c.stops, isEmpty, reason: '기본 선택은 세션을 건드리지 않는다');
       expect(c.answers, isEmpty, reason: '권한 응답은 버튼을 눌렀을 때만');
+    });
+  });
+
+  group('사이드바 [⋯] → 메모리/Git 패널 (M5.3 × M5.5)', () {
+    Future<void> openMenu(WidgetTester tester, String id) async {
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.addPointer(location: Offset.zero);
+      await mouse.moveTo(tester.getCenter(find.byKey(ValueKey('project-$id'))));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ValueKey('more-$id')));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('"메모리/Git 보기"는 그 프로젝트의 패널 시트를 연다. 거르기·보기 상태는 그대로', (tester) async {
+      final c = await pumpApp(tester, sessions: [session('a', project: 'p1')]);
+      await openMenu(tester, 'p2');
+      expect(find.text(Ko.projectsOpenPanelMenu), findsOneWidget, reason: '앱에서는 콜백이 연결되어 항목이 보인다');
+      await tester.tap(find.text(Ko.projectsOpenPanelMenu));
+      await tester.pumpAndSettle();
+
+      final sheet = tester.widget<ProjectPanelSheet>(find.byType(ProjectPanelSheet));
+      expect(sheet.project.id, 'p2');
+      expect(find.bySemanticsLabel(Ko.panelTitle('web')), findsOneWidget);
+      expect(c.filter, const AllFilter(), reason: '패널 열기는 거르기와 별개');
+      expect(c.view, AppView.board);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(ProjectPanelSheet), findsNothing, reason: 'Esc로 닫힌다');
+    });
+
+    testWidgets('프로젝트 이름 클릭은 거르기만 하고 패널을 열지 않는다', (tester) async {
+      final c = await pumpApp(tester, sessions: [session('a', project: 'p1')]);
+      await tester.tap(find.text('web'));
+      await tester.pumpAndSettle();
+      expect(c.filter, const ProjectFilter('p2'));
+      expect(find.byType(ProjectPanelSheet), findsNothing);
     });
   });
 }
