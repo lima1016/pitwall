@@ -87,7 +87,12 @@ DesktopChannel::DesktopChannel(flutter::BinaryMessenger* messenger,
         HandleWindowCall(call, std::move(result));
       });
   maximized_ = ::IsZoomed(window_) != FALSE;
+}
+
+void DesktopChannel::ApplyFrame() {
   // 창은 이미 만들어졌으므로 WM_NCCALCSIZE를 다시 받아 기본 제목 표시줄을 없앤다.
+  // 생성자 안에서 부르면 FlutterWindow::desktop_이 아직 비어 있어 메시지가 기본 처리로
+  // 가고 캡션이 남는다. desktop_에 넣은 뒤에 부른다.
   ::SetWindowPos(window_, nullptr, 0, 0, 0, 0,
                  SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
                      SWP_NOOWNERZORDER | SWP_NOACTIVATE);

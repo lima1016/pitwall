@@ -27,6 +27,7 @@ bool FlutterWindow::OnCreate() {
   RegisterPlugins(flutter_controller_->engine());
   desktop_ = std::make_unique<DesktopChannel>(
       flutter_controller_->engine()->messenger(), GetHandle());
+  desktop_->ApplyFrame();
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {

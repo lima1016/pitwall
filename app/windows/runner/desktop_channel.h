@@ -32,6 +32,10 @@ class DesktopChannel {
   DesktopChannel(const DesktopChannel&) = delete;
   DesktopChannel& operator=(const DesktopChannel&) = delete;
 
+  // 기본 제목 표시줄을 없애도록 창 테두리를 다시 계산시킨다.
+  // FlutterWindow가 이 객체를 desktop_에 넣은 뒤에 불러야 한다.
+  void ApplyFrame();
+
   // 최상위 창 메시지를 먼저 본다. 처리했으면 true.
   bool HandleMessage(UINT message, WPARAM wparam, LPARAM lparam);
 
