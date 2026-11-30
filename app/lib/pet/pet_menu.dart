@@ -7,6 +7,7 @@ import '../i18n/ko.dart';
 import '../theme/tokens.dart';
 import '../ui/common.dart';
 import '../ui/dialog_kit.dart';
+import '../ui/sidebar.dart' show Sidebar;
 import 'pet_controller.dart';
 import 'pet_figure.dart';
 import 'pet_overlay.dart';
@@ -36,6 +37,9 @@ Future<void> showPetDialog(BuildContext context, PetController pet) => showDialo
   context: context,
   builder: (ctx) => PetDialog(pet: pet),
 );
+
+/// 사이드바 위치에서 펫이 보이는 최대 크기(사이드바 폭 - 양쪽 여백).
+final int _sidebarCap = (Sidebar.width - petEdge * 2).toInt();
 
 String petSlotLabel(PetSlot s) => switch (s) {
   PetSlot.base => Ko.petSlotBase,
@@ -162,6 +166,15 @@ class _PetDialogState extends State<PetDialog> {
                           ),
                         ],
                       ),
+                      if (s.position == PetPosition.sidebar && s.size > _sidebarCap)
+                        Padding(
+                          key: const ValueKey('pet-size-cap'),
+                          padding: const EdgeInsets.only(left: 88, top: S.s1),
+                          child: Text(
+                            Ko.petSizeSidebarCap(_sidebarCap),
+                            style: F.text(size: 11, color: p.muted),
+                          ),
+                        ),
                       const SizedBox(height: S.s2),
                       _ToggleRow(
                         key: const ValueKey('pet-bubble-toggle'),
