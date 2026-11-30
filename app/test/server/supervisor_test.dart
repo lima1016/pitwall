@@ -1,0 +1,381 @@
+// 서버 자동 실행·종료 (DESIGN.md 7.2, 9장 M5.1+).
+// 가짜 HttpServer(health, sessions, stop)와 가짜 프로세스로 시작 판정·대기·종료 분기를 확인한다.
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pitwall_app/api/client.dart';
+import 'package:pitwall_app/api/runtime.dart';
+import 'package:pitwall_app/server/locate.dart';
+import 'package:pitwall_app/server/process_ops.dart';
+import 'package:pitwall_app/server/supervisor.dart';
+
+const token = 'tok-0123456789abcdef';
+const exe = r'C:\apps\pitwall\pitwall.exe';
+
+class FakeServer {
+  late HttpServer _server;
+  int get port => _server.port;
+  int healthPid = 4242;
+  List<Object?> sessions = [];
+  final stopped = <String>[];
+  int sessionCalls = 0;
+
+  Future<void> start() async {
+    _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    _server.listen(_handle);
+  }
+
+  Future<void> _handle(HttpRequest r) async {
+    if (r.headers.value(HttpHeaders.authorizationHeader) != 'Bearer $token') {
+      r.response.statusCode = HttpStatus.unauthorized;
+      return r.response.close();
+    }
+    final seg = r.uri.pathSegments;
+    if (r.method == 'GET' && r.uri.path == '/api/health') {
+      r.response.write(jsonEncode({'pid': healthPid, 'version': '0.1.0'}));
+    } else if (r.method == 'GET' && r.uri.path == '/api/sessions') {
+      sessionCalls++;
+      r.response.write(jsonEncode(sessions));
+    } else if (r.method == 'POST' && seg.length == 4 && seg[0] == 'api' && seg[3] == 'stop') {
+      stopped.add(seg[2]);
+      r.response.statusCode = HttpStatus.noContent;
+    } else {
+      r.response.statusCode = HttpStatus.notFound;
+    }
+    await r.response.close();
+  }
+
+  Future<void> stop() => _server.close(force: true);
+}
+
+class FakeOps implements ProcessOps {
+  FakeOps({this.pid = 4242});
+  final int pid;
+  final started = <(String, List<String>, String)>[];
+  final killed = <int>[];
+
+  /// 실행되면 부르는 콜백 (가짜 서버가 runtime.json을 쓰는 흉내).
+  void Function()? onStart;
+
+  /// pid → 이미지 이름. 없으면 그 프로세스가 없다.
+  final images = <int, String>{};
+
+  @override
+  Future<int> startDetached(String exe, List<String> args, {required String workingDirectory}) async {
+    started.add((exe, args, workingDirectory));
+    images[pid] = 'pitwall.exe';
+    onStart?.call();
+    return pid;
+  }
+
+  @override
+  Future<String?> imageName(int pid) async => images[pid];
+
+  @override
+  bool kill(int pid) {
+    killed.add(pid);
+    images.remove(pid);
+    return true;
+  }
+}
+
+Map<String, Object?> sessionJson(String id, String status, {String? tag}) => {
+  'id': id,
+  'project_id': 'p1',
+  'workspace': r'C:\git\app',
+  'origin': tag == null ? {'kind': 'observed'} : {'kind': 'owned', 'tag': tag},
+  'status': status,
+};
+
+void main() {
+  late Directory dir;
+  late File rtFile;
+  late FakeServer server;
+  late FakeOps ops;
+
+  void writeRuntime({required int port, String tok = token, int pid = 4242}) =>
+      rtFile.writeAsStringSync(jsonEncode({'port': port, 'token': tok, 'pid': pid}));
+
+  Future<int> deadPort() async {
+    final s = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final p = s.port;
+    await s.close();
+    return p;
+  }
+
+  ServerSupervisor make({LocateResult? locate, Duration startTimeout = const Duration(seconds: 5)}) =>
+      ServerSupervisor(
+        loadRuntime: () => readRuntimeFile(rtFile),
+        locate: () => locate ?? const ExeFound(exe, ExeSource.besideApp),
+        ops: ops,
+        startTimeout: startTimeout,
+        pollEvery: const Duration(milliseconds: 20),
+        aliveCheckEvery: const Duration(milliseconds: 40),
+      );
+
+  /// 실행되면 잠시 뒤 가짜 서버 주소로 runtime.json을 쓴다.
+  void serverWritesRuntimeOnStart({Duration after = const Duration(milliseconds: 60)}) {
+    ops.onStart = () => Timer(after, () => writeRuntime(port: server.port, pid: ops.pid));
+  }
+
+  setUp(() async {
+    dir = Directory.systemTemp.createTempSync('pitwall_sup_');
+    rtFile = File('${dir.path}${Platform.pathSeparator}runtime.json');
+    server = FakeServer();
+    await server.start();
+    ops = FakeOps();
+  });
+
+  tearDown(() async {
+    await server.stop();
+    dir.deleteSync(recursive: true);
+  });
+
+  group('죽은 runtime.json 판정 (probeServer)', () {
+    test('살아 있음: 200이고 pid가 같다', () async {
+      final h = await probeServer(RuntimeInfo(port: server.port, token: token, pid: 4242));
+      expect(h?.pid, 4242);
+    });
+
+    test('접속 거부', () async {
+      expect(await probeServer(RuntimeInfo(port: await deadPort(), token: token, pid: 4242)), isNull);
+    });
+
+    test('401 (다른 서버의 토큰)', () async {
+      expect(await probeServer(RuntimeInfo(port: server.port, token: 'stale', pid: 4242)), isNull);
+    });
+
+    test('pid가 다르다 (포트를 다른 서버가 쓰고 있다)', () async {
+      expect(await probeServer(RuntimeInfo(port: server.port, token: token, pid: 1)), isNull);
+    });
+
+    test('응답 없는 서버는 타임아웃', () async {
+      final silent = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      silent.listen((_) {}); // 받기만 하고 답하지 않는다
+      final sw = Stopwatch()..start();
+      final h = await probeServer(
+        RuntimeInfo(port: silent.port, token: token, pid: 4242),
+        timeout: const Duration(milliseconds: 200),
+      );
+      expect(h, isNull);
+      expect(sw.elapsed, lessThan(const Duration(seconds: 3)));
+      await silent.close();
+    });
+  });
+
+  group('시작', () {
+    test('살아 있는 서버가 있으면 띄우지 않고 붙는다 (앱 소유 아님)', () async {
+      writeRuntime(port: server.port);
+      final s = make();
+      expect(await s.ensure(), isTrue);
+      expect(s.phase, LaunchPhase.ready);
+      expect(s.ownsServer, isFalse);
+      expect(ops.started, isEmpty);
+    });
+
+    test('runtime.json이 없으면 serve --no-open을 띄우고 새 pid의 runtime.json을 기다린다', () async {
+      serverWritesRuntimeOnStart();
+      final s = make();
+      final phases = <LaunchPhase>[];
+      s.addListener(() => phases.add(s.phase));
+      expect(await s.ensure(), isTrue);
+      final (startedExe, args, cwd) = ops.started.single;
+      expect(startedExe, exe);
+      expect(args, ['serve', '--no-open']);
+      expect(cwd, r'C:\apps\pitwall');
+      expect(phases, contains(LaunchPhase.starting));
+      expect(s.phase, LaunchPhase.ready);
+      expect(s.ownsServer, isTrue);
+      expect(s.ownedPid, 4242);
+    });
+
+    test('죽은 runtime.json(접속 거부)은 지우지 않고 무시한 채 새 서버를 띄운다', () async {
+      writeRuntime(port: await deadPort(), pid: 999);
+      serverWritesRuntimeOnStart();
+      final s = make();
+      expect(await s.ensure(), isTrue);
+      expect(ops.started, hasLength(1));
+      expect(s.ownsServer, isTrue);
+    });
+
+    test('남은 파일이 옛 pid를 가리키는 동안은 기다린다 (새 pid가 써질 때까지)', () async {
+      // 같은 포트에 서버가 있지만 runtime.json은 옛 pid(999)라 죽은 파일로 본다.
+      writeRuntime(port: server.port, pid: 999);
+      serverWritesRuntimeOnStart(after: const Duration(milliseconds: 150));
+      final s = make();
+      expect(await s.ensure(), isTrue);
+      expect(ops.started, hasLength(1));
+      expect(s.ownedPid, 4242);
+    });
+
+    test('토큰이 틀린 runtime.json(401)도 죽은 파일', () async {
+      writeRuntime(port: server.port, tok: 'stale-token');
+      serverWritesRuntimeOnStart();
+      final s = make();
+      expect(await s.ensure(), isTrue);
+      expect(ops.started, hasLength(1));
+    });
+
+    test('시간 안에 준비되지 않으면 timeout으로 실패하고, 띄운 프로세스는 확인 후 끈다', () async {
+      final s = make(startTimeout: const Duration(milliseconds: 300));
+      final sw = Stopwatch()..start();
+      expect(await s.ensure(), isFalse);
+      expect(sw.elapsed, lessThan(const Duration(seconds: 3)));
+      expect(s.phase, LaunchPhase.failed);
+      expect(s.failure, LaunchFailure.timeout);
+      expect(ops.killed, [4242]);
+      expect(s.ownsServer, isFalse);
+    });
+
+    test('프로세스가 먼저 사라지면 기다리지 않고 exited로 실패', () async {
+      ops.onStart = () => ops.images.clear();
+      final s = make(startTimeout: const Duration(seconds: 10));
+      final sw = Stopwatch()..start();
+      expect(await s.ensure(), isFalse);
+      expect(sw.elapsed, lessThan(const Duration(seconds: 3)));
+      expect(s.failure, LaunchFailure.exited);
+      expect(ops.killed, isEmpty);
+    });
+
+    test('실행 파일을 못 찾으면 띄우지 않고 본 위치를 알려 준다', () async {
+      final s = make(locate: const ExeNotFound([r'C:\app\pitwall.exe', 'PATH']));
+      expect(await s.ensure(), isFalse);
+      expect(s.phase, LaunchPhase.notFound);
+      expect(s.searched, [r'C:\app\pitwall.exe', 'PATH']);
+      expect(ops.started, isEmpty);
+    });
+
+    test('동시에 두 번 불러도 한 번만 띄운다', () async {
+      serverWritesRuntimeOnStart();
+      final s = make();
+      final r = await Future.wait([s.ensure(), s.ensure()]);
+      expect(r, [true, true]);
+      expect(ops.started, hasLength(1));
+    });
+  });
+
+  group('종료', () {
+    Future<ServerSupervisor> owned() async {
+      serverWritesRuntimeOnStart(after: Duration.zero);
+      final s = make();
+      expect(await s.ensure(), isTrue);
+      expect(s.ownsServer, isTrue);
+      return s;
+    }
+
+    Future<ExitChoice> Function(int) asker(List<int> asked, ExitChoice answer) => (n) async {
+      asked.add(n);
+      return answer;
+    };
+
+    test('앱이 띄우지 않은 서버: 묻지 않고 종료, 서버는 그대로', () async {
+      writeRuntime(port: server.port);
+      final s = make();
+      await s.ensure();
+      server.sessions = [sessionJson('a', 'working', tag: 'a')];
+      final asked = <int>[];
+      expect(await s.handleExit(asker(asked, ExitChoice.stopAll)), isTrue);
+      expect(asked, isEmpty);
+      expect(ops.killed, isEmpty);
+      expect(server.stopped, isEmpty);
+      expect(server.sessionCalls, 0);
+    });
+
+    test('서버를 못 띄웠을 때도 그냥 종료', () async {
+      final s = make(locate: const ExeNotFound(['PATH']));
+      await s.ensure();
+      expect(await s.handleExit(asker([], ExitChoice.stopAll)), isTrue);
+      expect(ops.killed, isEmpty);
+    });
+
+    test('앱이 띄웠고 살아 있는 owned 세션 0개: 묻지 않고 서버를 끈다', () async {
+      final s = await owned();
+      server.sessions = [
+        sessionJson('done', 'ended', tag: 'done'),
+        sessionJson('stop', 'stopped', tag: 'stop'),
+        sessionJson('obs', 'working'), // observed는 세지 않는다
+      ];
+      final asked = <int>[];
+      expect(await s.handleExit(asker(asked, ExitChoice.cancel)), isTrue);
+      expect(asked, isEmpty);
+      expect(ops.killed, [4242]);
+      expect(server.stopped, isEmpty);
+    });
+
+    group('앱이 띄웠고 살아 있는 owned 세션이 있다', () {
+      setUp(() {
+        server.sessions = [
+          sessionJson('s1', 'working', tag: 's1'),
+          sessionJson('claude-2', 'idle', tag: 't2'),
+          sessionJson('s3', 'mystery_state', tag: 's3'), // 모르는 상태도 살아 있다고 본다
+          sessionJson('old', 'failed', tag: 'old'),
+        ];
+      });
+
+      test('[백그라운드에 두고 닫기]: 서버와 세션을 그대로 두고 종료', () async {
+        final s = await owned();
+        final asked = <int>[];
+        expect(await s.handleExit(asker(asked, ExitChoice.keepServer)), isTrue);
+        expect(asked, [3]);
+        expect(ops.killed, isEmpty);
+        expect(server.stopped, isEmpty);
+      });
+
+      test('[취소]: 닫지 않는다', () async {
+        final s = await owned();
+        expect(await s.handleExit(asker([], ExitChoice.cancel)), isFalse);
+        expect(ops.killed, isEmpty);
+        expect(server.stopped, isEmpty);
+        expect(s.ownsServer, isTrue);
+      });
+
+      test('[세션까지 모두 종료]: 살아 있는 세션마다 stop을 보낸 뒤 서버를 끈다', () async {
+        final s = await owned();
+        expect(await s.handleExit(asker([], ExitChoice.stopAll)), isTrue);
+        expect(server.stopped, unorderedEquals(['s1', 'claude-2', 's3']));
+        expect(ops.killed, [4242]);
+      });
+    });
+
+    test('세션 목록을 못 받으면 0개로 보지 않는다: 묻지도 끄지도 않고 종료', () async {
+      final s = await owned();
+      await server.stop();
+      final asked = <int>[];
+      expect(await s.handleExit(asker(asked, ExitChoice.stopAll)), isTrue);
+      expect(asked, isEmpty);
+      expect(ops.killed, isEmpty);
+      await server.start(); // tearDown용
+    });
+
+    test('pid의 이미지가 pitwall.exe가 아니면 끄지 않는다', () async {
+      final s = await owned();
+      ops.images[4242] = 'notepad.exe';
+      expect(await s.handleExit(asker([], ExitChoice.cancel)), isTrue);
+      expect(ops.killed, isEmpty);
+    });
+
+    test('health pid가 띄운 pid와 다르면(서버가 바뀌었다) 끄지 않는다', () async {
+      final s = await owned();
+      server.healthPid = 5555;
+      expect(await s.handleExit(asker([], ExitChoice.cancel)), isTrue);
+      expect(ops.killed, isEmpty);
+    });
+  });
+
+  group('tasklist 출력 읽기', () {
+    test('pid가 맞는 CSV 줄의 이미지 이름', () {
+      const out = '"pitwall.exe","4242","Console","1","12,345 K"\r\n';
+      expect(parseTasklistImage(out, 4242), 'pitwall.exe');
+      expect(parseTasklistImage(out, 1), isNull);
+    });
+
+    test('없을 때의 안내 문구(언어마다 다름)는 null', () {
+      expect(parseTasklistImage('정보: 지정된 조건에 맞는 작업이 실행되고 있지 않습니다.\r\n', 4242), isNull);
+      expect(parseTasklistImage('INFO: No tasks are running which match the specified criteria.\r\n', 4242), isNull);
+      expect(parseTasklistImage('', 4242), isNull);
+    });
+  });
+}

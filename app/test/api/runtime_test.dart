@@ -61,6 +61,16 @@ void main() {
       final info = (r as RuntimeOk).info;
       expect(info.port, 7311);
       expect(info.token, 'abc123');
+      expect(info.pid, 42);
+    });
+
+    test('pid가 없거나 숫자가 아니면 null (포트·토큰은 그대로 쓴다)', () {
+      for (final body in ['{"port": 1, "token": "t"}', '{"port": 1, "token": "t", "pid": "42"}', '{"port": 1, "token": "t", "pid": 0}']) {
+        final f = file('runtime.json')..writeAsStringSync(body);
+        final r = readRuntimeFile(f);
+        expect(r, isA<RuntimeOk>(), reason: body);
+        expect((r as RuntimeOk).info.pid, isNull, reason: body);
+      }
     });
 
     test('UTF-8 BOM이 있어도 읽는다', () {

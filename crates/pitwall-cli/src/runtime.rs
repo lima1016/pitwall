@@ -37,6 +37,24 @@ impl Runtime {
     }
 }
 
+/// 살아 있는 서버 확인에 쓰는 짧은 타임아웃.
+const HEALTH_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// `rt`가 가리키는 서버가 그 토큰으로 `GET /api/health`에 200을 주면 true (DESIGN.md 5장, 7.2).
+/// 접속 거부·타임아웃·401 등은 모두 "죽은 파일"이다. 블로킹이다.
+pub fn server_alive(rt: &Runtime) -> bool {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(HEALTH_TIMEOUT))
+        .http_status_as_error(false)
+        .build()
+        .into();
+    agent
+        .get(format!("http://127.0.0.1:{}/api/health", rt.port))
+        .header("Authorization", format!("Bearer {}", rt.token))
+        .call()
+        .is_ok_and(|r| r.status() == 200)
+}
+
 /// Unix는 0600으로 만든다. Windows는 사용자 프로필의 기본 ACL에 맡긴다 (DESIGN.md 결정 기록).
 #[cfg(unix)]
 fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
@@ -66,6 +84,28 @@ mod tests {
         assert_eq!(a.len(), 64);
         assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
         assert_ne!(a, new_token());
+    }
+
+    /// 죽은 서버가 남긴 파일도 새 서버가 통째로 덮어쓴다 (DESIGN.md 5장).
+    #[test]
+    fn write_overwrites_stale_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("runtime.json");
+        std::fs::write(
+            &p,
+            r#"{"port": 7311, "token": "old-token-with-a-much-longer-value", "pid": 99999, "extra": "x"}"#,
+        )
+        .unwrap();
+        let rt = Runtime {
+            port: 50123,
+            token: "new".into(),
+            pid: 2,
+        };
+        rt.write(&p).unwrap();
+        assert_eq!(Runtime::read(&p), Some(rt));
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(!text.contains("old-token"), "{text}");
+        assert!(!text.contains("extra"), "{text}");
     }
 
     #[test]

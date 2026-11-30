@@ -44,6 +44,11 @@ fn internal() -> Response {
     error(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
 }
 
+/// 살아 있는 서버인지 확인 (DESIGN.md 6.1, 7.2). 토큰 검사는 `auth::guard`가 한다.
+pub async fn health() -> Response {
+    Json(json!({ "pid": std::process::id(), "version": pitwall_core::VERSION })).into_response()
+}
+
 pub async fn list_projects(State(st): State<AppState>) -> Response {
     Json(st.board.projects()).into_response()
 }

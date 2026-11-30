@@ -6,13 +6,16 @@ import 'dart:io';
 
 /// 서버 접속 정보. `toString`에 토큰을 넣지 않는다.
 class RuntimeInfo {
-  const RuntimeInfo({required this.port, required this.token});
+  const RuntimeInfo({required this.port, required this.token, this.pid});
 
   final int port;
   final String token;
 
+  /// 파일을 쓴 서버 프로세스 pid. 없거나 숫자가 아니면 null (7.2 살아 있는 서버 판정에 쓴다).
+  final int? pid;
+
   @override
-  String toString() => 'RuntimeInfo(port: $port)';
+  String toString() => 'RuntimeInfo(port: $port, pid: $pid)';
 }
 
 sealed class RuntimeResult {
@@ -76,5 +79,6 @@ RuntimeResult readRuntimeFile(File? file) {
   final token = json['token'];
   if (port is! int || port < 1 || port > 65535) return const RuntimeInvalid();
   if (token is! String || token.isEmpty) return const RuntimeInvalid();
-  return RuntimeOk(RuntimeInfo(port: port, token: token));
+  final pid = json['pid'];
+  return RuntimeOk(RuntimeInfo(port: port, token: token, pid: pid is int && pid > 0 ? pid : null));
 }

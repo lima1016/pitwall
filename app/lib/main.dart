@@ -1,18 +1,22 @@
 // pitwall 데스크톱 앱 (DESIGN.md 9장 M5). 서버 REST/WebSocket API의 클라이언트.
+// M5.1+: 서버가 없으면 띄우고, 창을 닫을 때 정리한다. M5.2: 터미널, 권한 버튼, 라이트 테마.
 
 import 'package:material_ui/material_ui.dart';
 
 import 'i18n/ko.dart';
+import 'server/supervisor.dart';
 import 'settings/app_settings.dart';
 import 'state/board_controller.dart';
 import 'theme/tokens.dart';
 import 'ui/board_view.dart';
+import 'ui/server_launch.dart';
 import 'ui/sidebar.dart';
 
 void main() {
-  final controller = BoardController()..start();
+  final supervisor = ServerSupervisor();
+  final controller = BoardController(ensureServer: supervisor.ensure)..start();
   final theme = ThemeController(SettingsStore.forEnvironment());
-  runApp(PitwallApp(controller: controller, theme: theme));
+  runApp(PitwallApp(controller: controller, theme: theme, supervisor: supervisor));
 }
 
 /// 팔레트 하나로 Material 테마를 만든다. 위젯은 `context.pal`로 같은 값을 읽는다.
@@ -44,35 +48,47 @@ ThemeData themeFor(Palette p) {
 }
 
 class PitwallApp extends StatelessWidget {
-  const PitwallApp({super.key, required this.controller, required this.theme});
+  const PitwallApp({super.key, required this.controller, required this.theme, this.supervisor});
   final BoardController controller;
   final ThemeController theme;
 
+  /// 없으면(테스트) 서버 자동 실행·종료 확인을 붙이지 않는다.
+  final ServerSupervisor? supervisor;
+
   @override
   Widget build(BuildContext context) {
+    final sup = supervisor;
     return ListenableBuilder(
       listenable: theme,
-      builder: (context, _) => MaterialApp(
-        title: Ko.appName,
-        debugShowCheckedModeBanner: false,
-        theme: themeFor(Palette.light),
-        darkTheme: themeFor(Palette.dark),
-        themeMode: theme.choice.mode,
-        // 테마 전환은 즉시 바꾼다 (보간된 중간 색은 의미가 없다).
-        themeAnimationDuration: Duration.zero,
-        home: Scaffold(
-          body: ListenableBuilder(
-            listenable: controller,
-            builder: (context, _) => Row(
+      builder: (context, _) {
+        Widget body = ListenableBuilder(
+          listenable: controller,
+          builder: (context, _) {
+            // 이 builder 안에서 새로 만들어야 controller가 바뀔 때 MainArea도 다시 그려진다.
+            final main = MainArea(controller: controller, theme: theme);
+            return Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Sidebar(controller: controller),
-                Expanded(child: MainArea(controller: controller, theme: theme)),
+                Expanded(
+                  child: sup == null ? main : LaunchGate(supervisor: sup, onRetry: controller.retry, child: main),
+                ),
               ],
-            ),
-          ),
-        ),
-      ),
+            );
+          },
+        );
+        if (sup != null) body = ExitGuard(supervisor: sup, child: body);
+        return MaterialApp(
+          title: Ko.appName,
+          debugShowCheckedModeBanner: false,
+          theme: themeFor(Palette.light),
+          darkTheme: themeFor(Palette.dark),
+          themeMode: theme.choice.mode,
+          // 테마 전환은 즉시 바꾼다 (보간된 중간 색은 의미가 없다).
+          themeAnimationDuration: Duration.zero,
+          home: Scaffold(body: body),
+        );
+      },
     );
   }
 }

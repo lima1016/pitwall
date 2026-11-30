@@ -1,0 +1,233 @@
+// 서버 자동 실행·종료 (DESIGN.md 7.2, 9장 M5.1+).
+//
+// 시작: runtime.json → health. 살아 있으면 그 서버를 쓴다(앱 소유 아님). 없거나 죽었으면
+// 실행 파일을 찾아 `serve --no-open`을 detached로 띄우고, 새 pid의 runtime.json과 health를 기다린다.
+// 죽은 runtime.json은 지우지 않는다(서버 소유, 새 서버가 덮어쓴다).
+//
+// 종료: 이번 실행에서 띄운 서버만 끈다. 살아 있는 owned 세션이 0개로 확인될 때만 묻지 않고 끄고,
+// 있으면 사용자에게 묻는다. 끄기 전에 health pid와 이미지 이름(pitwall.exe)을 확인한다.
+// 사용자 확인 없이 세션을 죽이는 경로는 없다.
+
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+
+import '../api/client.dart';
+import '../api/runtime.dart';
+import '../api/types.dart';
+import 'app_settings.dart';
+import 'locate.dart';
+import 'process_ops.dart';
+
+enum LaunchPhase { idle, checking, starting, ready, notFound, failed }
+
+enum LaunchFailure {
+  /// 실행 파일을 실행하지 못했다.
+  spawn,
+
+  /// 준비되기 전에 프로세스가 사라졌다.
+  exited,
+
+  /// 시간 안에 준비되지 않았다.
+  timeout,
+}
+
+enum ExitChoice { keepServer, stopAll, cancel }
+
+typedef HealthProbe = Future<ServerHealth?> Function(RuntimeInfo info);
+
+LocateResult defaultLocate() {
+  final env = Platform.environment;
+  return locateServerExe(
+    appExe: Platform.resolvedExecutable,
+    settingsExe: readServerExeSetting(appSettingsFile(env)),
+    pathEnv: env['PATH'] ?? env['Path'],
+  );
+}
+
+class ServerSupervisor extends ChangeNotifier {
+  ServerSupervisor({
+    RuntimeResult Function()? loadRuntime,
+    HealthProbe? probe,
+    LocateResult Function()? locate,
+    ProcessOps? ops,
+    this.startTimeout = const Duration(seconds: 15),
+    this.pollEvery = const Duration(milliseconds: 200),
+    this.aliveCheckEvery = const Duration(seconds: 1),
+    this.sessionsTimeout = const Duration(seconds: 3),
+  }) : _loadRuntime = loadRuntime ?? readRuntime,
+       _probe = probe ?? probeServer,
+       _locate = locate ?? defaultLocate,
+       _ops = ops ?? const SystemProcessOps();
+
+  final RuntimeResult Function() _loadRuntime;
+  final HealthProbe _probe;
+  final LocateResult Function() _locate;
+  final ProcessOps _ops;
+  final Duration startTimeout;
+  final Duration pollEvery;
+  final Duration aliveCheckEvery;
+  final Duration sessionsTimeout;
+
+  LaunchPhase _phase = LaunchPhase.idle;
+  LaunchPhase get phase => _phase;
+
+  LaunchFailure? _failure;
+  LaunchFailure? get failure => _failure;
+
+  List<String> _searched = const [];
+
+  /// 실행 파일을 못 찾았을 때 본 위치(화면 안내용).
+  List<String> get searched => _searched;
+
+  int? _ownedPid;
+  RuntimeInfo? _ownedRuntime;
+
+  /// 이번 실행에서 앱이 띄운 서버 pid.
+  int? get ownedPid => _ownedPid;
+  bool get ownsServer => _ownedPid != null;
+
+  Future<bool>? _inflight;
+  bool _disposed = false;
+
+  /// 쓸 수 있는 서버를 준비한다. 준비되면 true. 진행 중이면 같은 결과를 기다린다.
+  Future<bool> ensure() => _inflight ??= _ensure().whenComplete(() => _inflight = null);
+
+  Future<bool> _ensure() async {
+    _failure = null;
+    _set(LaunchPhase.checking);
+
+    final initial = _loadRuntime();
+    if (initial case RuntimeOk(:final info) when await _probe(info) != null) {
+      _set(LaunchPhase.ready);
+      return true;
+    }
+    // 이미 죽었다고 본 파일은 대기 중에 다시 묻지 않는다 (Windows는 닫힌 포트 접속 거부도 ~2초 걸린다).
+    final stale = initial is RuntimeOk ? _key(initial.info) : null;
+
+    final String exe;
+    switch (_locate()) {
+      case ExeFound(:final path):
+        exe = path;
+      case ExeNotFound(:final searched):
+        _searched = searched;
+        _set(LaunchPhase.notFound);
+        return false;
+    }
+
+    _set(LaunchPhase.starting);
+    final int pid;
+    try {
+      pid = await _ops.startDetached(exe, const ['serve', '--no-open'], workingDirectory: dirnameOf(exe));
+    } catch (_) {
+      return _fail(LaunchFailure.spawn);
+    }
+
+    final sw = Stopwatch()..start();
+    var lastAliveCheck = Duration.zero;
+    while (sw.elapsed < startTimeout) {
+      await Future<void>.delayed(pollEvery);
+      if (_disposed) return false;
+      final rt = _loadRuntime();
+      if (rt case RuntimeOk(:final info) when _key(info) != stale) {
+        final h = await _probe(info);
+        if (h != null) {
+          // 우리가 띄운 서버. 다른 서버가 먼저 떴다면(우리 것은 "이미 실행 중"으로 끝난다) 그 서버를 쓴다.
+          if (h.pid == pid) {
+            _ownedPid = pid;
+            _ownedRuntime = info;
+          }
+          _set(LaunchPhase.ready);
+          return true;
+        }
+      }
+      if (sw.elapsed - lastAliveCheck >= aliveCheckEvery) {
+        lastAliveCheck = sw.elapsed;
+        if (await _ops.imageName(pid) == null) return _fail(LaunchFailure.exited);
+      }
+    }
+    // 준비되지 않은 채 남은 프로세스: runtime.json에 이름을 올리지 못했으니 세션도 없다. 확인 후 끈다.
+    if (_isServerImage(await _ops.imageName(pid))) _ops.kill(pid);
+    return _fail(LaunchFailure.timeout);
+  }
+
+  /// 같은 파일 내용인지 비교하는 값. 토큰은 비교에만 쓰고 밖으로 내보내지 않는다.
+  static (int, int?, String) _key(RuntimeInfo i) => (i.port, i.pid, i.token);
+
+  bool _fail(LaunchFailure f) {
+    _failure = f;
+    _set(LaunchPhase.failed);
+    return false;
+  }
+
+  /// 창 X. true면 앱을 닫는다. [ask]는 살아 있는 owned 세션 수를 받아 사용자 선택을 돌려준다.
+  Future<bool> handleExit(Future<ExitChoice> Function(int liveOwned) ask) async {
+    final info = _ownedRuntime;
+    if (_ownedPid == null || info == null) return true;
+
+    final api = PitwallApi(info);
+    try {
+      final List<Session> sessions;
+      try {
+        sessions = await api.sessions().timeout(sessionsTimeout);
+      } catch (_) {
+        // 0개임을 확인하지 못했다: 서버를 끄지 않고 둔다.
+        return true;
+      }
+      // observed는 서버가 꺼져도 hook이 조용히 끝난다. 모르는 origin은 보수적으로 센다.
+      final live = sessions.where((s) => s.origin is! ObservedOrigin && !s.status.isFinished).toList();
+      if (live.isEmpty) {
+        await _stopOwnedServer();
+        return true;
+      }
+      switch (await ask(live.length)) {
+        case ExitChoice.cancel:
+          return false;
+        case ExitChoice.keepServer:
+          return true;
+        case ExitChoice.stopAll:
+          for (final s in live) {
+            try {
+              await api.stopSession(s.id);
+            } catch (_) {
+              // 서버를 끄면 남은 PTY도 함께 닫힌다. 사용자가 고른 동작이다.
+            }
+          }
+          await _stopOwnedServer();
+          return true;
+      }
+    } finally {
+      api.close();
+    }
+  }
+
+  /// 띄운 서버가 맞는지 두 가지로 확인한 뒤에만 끈다. 끄면 true.
+  Future<bool> _stopOwnedServer() async {
+    final pid = _ownedPid;
+    final info = _ownedRuntime;
+    if (pid == null || info == null) return false;
+    final h = await _probe(info);
+    if (h == null || h.pid != pid) return false;
+    if (!_isServerImage(await _ops.imageName(pid))) return false;
+    final ok = _ops.kill(pid);
+    if (ok) {
+      _ownedPid = null;
+      _ownedRuntime = null;
+    }
+    return ok;
+  }
+
+  static bool _isServerImage(String? name) => name != null && name.toLowerCase() == serverExeName;
+
+  void _set(LaunchPhase p) {
+    _phase = p;
+    if (!_disposed) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+}
