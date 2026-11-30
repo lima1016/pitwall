@@ -3,7 +3,7 @@
 > Your pit wall for Claude Code sessions.
 > A lightweight control tower that sits next to your IDE: see every session across every project, approve and reply from one screen, and keep each project's memory in view.
 
-**Status:** alpha. Windows desktop app is usable. UI: English / 한국어 (follows your Windows display language, switchable in Settings).
+**Status:** alpha. Windows only — macOS is not supported. Windows desktop app is usable. UI: English / 한국어 (follows your Windows display language, switchable in Settings).
 
 ---
 
@@ -186,7 +186,9 @@ pitwall can start processes and answer permission prompts, so it is built to be 
   - [ ] Worktree per task (create, merge back, clean up), tray badge and global shortcut
   - [ ] Diff review loop: comment on changed lines and send them to the agent
   - [ ] Optional GitHub integration: start from issues, draft PRs, send failing CI to the agent
-- [ ] Later: winget / scoop, macOS/Linux app
+- [ ] Later: winget / scoop
+
+macOS is not supported and not planned.
 
 ## Not affiliated with Anthropic
 
