@@ -51,9 +51,10 @@ class EnStrings extends Strings {
   @override
   final boardTitle = 'Sessions';
   @override
-  final boardEmptyTitle = 'The board is empty';
+  final boardEmptyTitle = 'No sessions yet';
   @override
-  final boardEmpty = 'No sessions yet. Start claude in any terminal after running pitwall init.';
+  final boardEmpty =
+      'Start a new session from pitwall. To make Claude Code started in any terminal show up here too, install the hook once.';
   @override
   final boardEmptyFilteredTitle = 'Nothing in this project yet';
   @override

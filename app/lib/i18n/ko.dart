@@ -47,9 +47,9 @@ class KoStrings extends Strings {
   @override
   final boardTitle = '세션';
   @override
-  final boardEmptyTitle = '보드가 비어 있습니다';
+  final boardEmptyTitle = '아직 세션이 없습니다';
   @override
-  final boardEmpty = '아직 세션이 없습니다. pitwall init 후 아무 터미널에서 claude를 실행하세요.';
+  final boardEmpty = 'pitwall에서 새 세션을 시작하세요. 아무 터미널에서 띄운 Claude Code도 여기에 나타나게 하려면 hook을 한 번 설치합니다.';
   @override
   final boardEmptyFilteredTitle = '이 프로젝트에는 아직 없습니다';
   @override

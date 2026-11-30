@@ -16,6 +16,7 @@ import 'project_home.dart';
 import 'session_card.dart';
 import 'stop_confirm.dart';
 import 'terminal_pane.dart';
+import 'top_bar.dart' show openNewSession;
 
 class MainArea extends StatelessWidget {
   const MainArea({super.key, required this.controller});
@@ -193,10 +194,21 @@ class BoardGrid extends StatelessWidget {
     final filter = controller.filter;
     final list = board.filtered(filter);
     if (list.isEmpty) {
+      // 범위 전체가 비었으면 hook 설치 명령과 [+ 새 세션], 필터로 비었으면 제목·설명만 (8.1 "M6.0 UI 개편" 빈 상태).
+      final all = filter is AllFilter;
       return EmptyState(
-        icon: Icons.dashboard_outlined,
-        title: filter is AllFilter ? L.boardEmptyTitle : L.boardEmptyFilteredTitle,
-        lines: [filter is AllFilter ? L.boardEmpty : L.boardEmptyFiltered],
+        icon: all ? Icons.terminal : Icons.filter_alt_outlined,
+        title: all ? L.boardEmptyTitle : L.boardEmptyFilteredTitle,
+        lines: [all ? L.boardEmpty : L.boardEmptyFiltered],
+        command: all ? 'pitwall init' : null,
+        action: all
+            ? PwButton(
+                key: const ValueKey('empty-new-session'),
+                label: L.newSession,
+                icon: Icons.add,
+                onPressed: () => openNewSession(context, controller),
+              )
+            : null,
       );
     }
     final groups = splitByStatus(list);

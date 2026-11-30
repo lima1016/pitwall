@@ -225,19 +225,8 @@ class _Empty extends StatelessWidget {
   final String body;
 
   @override
-  Widget build(BuildContext context) {
-    final p = context.pal;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: S.s3),
-      child: Column(
-        children: [
-          Icon(Icons.folder_off_outlined, size: 32, color: p.faint),
-          const SizedBox(height: S.s2),
-          Text(title, textAlign: TextAlign.center, style: F.text(size: 14, weight: 590, color: p.fg)),
-          const SizedBox(height: S.s1),
-          Text(body, textAlign: TextAlign.center, style: F.text(size: 12, color: p.muted, height: 1.5)),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: S.s3),
+    child: EmptyStateBody(icon: Icons.folder_off_outlined, title: title, lines: [body]),
+  );
 }

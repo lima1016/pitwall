@@ -476,7 +476,7 @@ class StatTile extends StatelessWidget {
   }
 }
 
-/// 패널 안의 작은 빈 상태 (스크롤 안에 들어가므로 공용 EmptyState 대신 쓴다).
+/// 패널 안의 빈 상태 (스크롤 안에 들어가므로 가운데 정렬·스크롤 없는 공용 본문을 쓴다).
 class _Empty extends StatelessWidget {
   const _Empty({required this.icon, required this.title, required this.hint});
   final IconData icon;
@@ -484,19 +484,8 @@ class _Empty extends StatelessWidget {
   final String hint;
 
   @override
-  Widget build(BuildContext context) {
-    final p = context.pal;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: S.s2),
-      child: Column(
-        children: [
-          Icon(icon, size: 32, color: p.faint),
-          const SizedBox(height: S.s2 + 2),
-          Text(title, textAlign: TextAlign.center, style: F.text(size: 13, weight: 590, color: p.fg2)),
-          const SizedBox(height: S.s1),
-          Text(hint, textAlign: TextAlign.center, style: F.text(size: 12, color: p.muted, height: 1.5)),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: S.s2),
+    child: EmptyStateBody(icon: icon, title: title, lines: [hint]),
+  );
 }

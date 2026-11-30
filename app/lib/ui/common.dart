@@ -1,5 +1,6 @@
 // 여러 화면이 같이 쓰는 작은 위젯: 상태 배지, 빈 상태, 버튼, 호버 표면, 오류 배너.
 
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
 import '../api/types.dart';
@@ -42,40 +43,158 @@ class StatusBadge extends StatelessWidget {
   }
 }
 
-/// 웹 `EmptyState`: 흐린 아이콘(48px), 제목, 설명, 선택적 버튼을 가운데 정렬.
+/// 빈 상태 하나 (DESIGN.md 8.1 "M6.0 UI 개편" 빈 상태, 목업 `.empty`): 44px 둥근 상자 안 아이콘, 제목, 설명,
+/// 선택인 명령 칩(복사), 선택인 행동 버튼. 보드·서버 없음·프로젝트 빈 화면·대시보드·패널이 모두 쓴다.
 class EmptyState extends StatelessWidget {
-  const EmptyState({super.key, required this.icon, this.title, this.lines = const [], this.action});
+  const EmptyState({
+    super.key,
+    required this.icon,
+    this.title,
+    this.caption,
+    this.lines = const [],
+    this.command,
+    this.action,
+  });
   final IconData icon;
   final String? title;
+
+  /// 제목 아래 mono 한 줄 (경로 등).
+  final String? caption;
   final List<String> lines;
+
+  /// 있으면 `$ 명령` 칩과 [복사].
+  final String? command;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) => Center(
+    child: SingleChildScrollView(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 468), // 420 + 양쪽 24
+        child: Padding(
+          padding: const EdgeInsets.all(S.s4),
+          child: EmptyStateBody(
+            icon: icon,
+            title: title,
+            caption: caption,
+            lines: lines,
+            command: command,
+            action: action,
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// 빈 상태의 내용만 (가운데 정렬·스크롤 없이). 스크롤 안 패널(대시보드, 대화상자)은 이것을 바로 쓴다.
+class EmptyStateBody extends StatelessWidget {
+  const EmptyStateBody({
+    super.key,
+    required this.icon,
+    this.title,
+    this.caption,
+    this.lines = const [],
+    this.command,
+    this.action,
+  });
+  final IconData icon;
+  final String? title;
+  final String? caption;
+  final List<String> lines;
+  final String? command;
   final Widget? action;
 
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    return Center(
-      child: SingleChildScrollView(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 440),
-          child: Padding(
-            padding: const EdgeInsets.all(S.s4),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(icon, size: 48, color: p.faint),
-                if (title != null) ...[
-                  const SizedBox(height: S.s3),
-                  Text(title!, textAlign: TextAlign.center, style: F.text(size: 16, weight: 590, color: p.fg)),
-                ],
-                for (final l in lines) ...[
-                  const SizedBox(height: S.s2),
-                  Text(l, textAlign: TextAlign.center, style: F.text(size: 13, color: p.muted, height: 1.5)),
-                ],
-                if (action != null) ...[const SizedBox(height: S.s4), action!],
-              ],
-            ),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          key: const ValueKey('empty-icon'),
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            color: p.surface,
+            borderRadius: BorderRadius.circular(R.lg),
+            border: Border.all(color: p.line),
           ),
+          child: Icon(icon, size: 22, color: p.muted),
         ),
+        if (title != null) ...[
+          const SizedBox(height: 14),
+          Text(
+            title!,
+            textAlign: TextAlign.center,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: F.text(size: 15, weight: 590, color: p.fg),
+          ),
+        ],
+        if (caption != null) ...[
+          const SizedBox(height: 4),
+          Text(
+            caption!,
+            textAlign: TextAlign.center,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: F.code(size: 11.5, color: p.muted),
+          ),
+        ],
+        for (final l in lines) ...[
+          const SizedBox(height: 10),
+          Text(l, textAlign: TextAlign.center, style: F.text(size: 13, color: p.muted, height: 1.5)),
+        ],
+        if (command != null) ...[const SizedBox(height: 16), CommandChip(command!)],
+        if (action != null) ...[SizedBox(height: command == null ? S.s4 : 16), action!],
+      ],
+    );
+  }
+}
+
+/// 명령 칩 (목업 `.cmdchip`): `termBg`, mono, 흐린 `$` + 명령 + [복사]. 복사하면 아이콘이 체크로 바뀐다.
+class CommandChip extends StatefulWidget {
+  const CommandChip(this.command, {super.key});
+  final String command;
+
+  @override
+  State<CommandChip> createState() => _CommandChipState();
+}
+
+class _CommandChipState extends State<CommandChip> {
+  bool _copied = false;
+
+  Future<void> _copy() async {
+    await Clipboard.setData(ClipboardData(text: widget.command));
+    if (mounted) setState(() => _copied = true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 5, 5, 5),
+      decoration: BoxDecoration(
+        color: p.termBg,
+        borderRadius: BorderRadius.circular(R.md),
+        border: Border.all(color: p.line),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('\$', style: F.code(size: 12, color: p.faint)),
+          const SizedBox(width: 10),
+          Flexible(
+            child: Text(widget.command, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.code(size: 12, color: p.fg)),
+          ),
+          const SizedBox(width: 10),
+          PwIconButton(
+            icon: _copied ? Icons.check : Icons.copy_rounded,
+            tooltip: _copied ? L.copied : L.copyCommand,
+            onPressed: _copy,
+          ),
+        ],
       ),
     );
   }
