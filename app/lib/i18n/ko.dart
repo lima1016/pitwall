@@ -165,6 +165,47 @@ abstract final class Ko {
   static const newCancel = '취소';
   static String newFailed(String m) => '세션을 시작하지 못했습니다: $m';
 
+  // 보드/대시보드 전환과 대시보드 (웹 top.*, dashboard.*, DESIGN.md 8.1 "M5.4 대시보드")
+  static const viewLabel = '화면';
+  static const viewBoard = '보드';
+  static const viewDashboard = '대시보드';
+  static String resume(String name) => '$name(으)로 돌아가기';
+  static const countWaiting = '입력 대기';
+  static const countWorking = '작업 중';
+  static const countDone = '완료';
+  static const dashTitle = '사용량·비용';
+  static const dashRefresh = '새로고침';
+  static const dashTotalCost = '총 비용';
+  static const costNote = '(API 환산, 참고용)';
+  static const costNoteTip =
+      'Claude Code가 API로 썼다면 이만큼이라고 계산해 로그에 남긴 환산값입니다. 정액제에서 실제로 청구되는 금액이 아닙니다.';
+  static const dashTotalTokens = '토큰 합계';
+  static const dashTokens = '토큰';
+  static const tokenInput = '입력';
+  static const tokenOutput = '출력';
+  static const tokenCacheRead = '캐시 읽기';
+  static const tokenCacheWrite = '캐시 쓰기';
+  static const dashStatusChart = '세션 상태';
+  static const dashPartial = '일부 프로젝트는 불러오지 못해 합계에서 빠졌습니다.';
+  static const dashModelUsage = '모델별 사용량';
+  static const dashModelCostChart = '모델별 비용';
+  static const dashModelTokenChart = '모델별 토큰';
+  static const dashModelTokenHint = '(입력 + 출력 + 캐시)';
+  static const dashByProject = '프로젝트별 비용';
+  static const dashProjects = '프로젝트';
+  static const dashModels = '모델별 비용';
+  static const dashOtherModels = '기타';
+  static String dashMoreModels(int n) => '외 $n개';
+  static const dashModelDetails = '모델별 자세히 보기';
+  static const dashModelCol = '모델';
+  static const dashCostCol = '비용';
+  static const dashLoading = '불러오는 중…';
+  static String dashFailed(String m) => '사용량을 불러오지 못했습니다: $m';
+  static const dashNoUsage = '아직 기록된 사용량이 없습니다.';
+  static const dashNoUsageHint = '이 프로젝트에서 Claude Code 세션을 실행하면 여기에 사용량이 쌓입니다.';
+  static const dashEmptyTitle = '첫 프로젝트를 추가하세요';
+  static const dashEmpty = '아직 프로젝트가 없습니다. 왼쪽에서 폴더를 추가하세요.';
+
   static String status(Status s) => switch (s) {
     Status.starting => '시작',
     Status.working => '작업 중',
