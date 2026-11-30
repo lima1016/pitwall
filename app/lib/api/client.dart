@@ -61,6 +61,49 @@ class PitwallApi {
 
   void close() => _http.close(force: true);
 
+  /// `GET /api/health` (DESIGN.md 6.1, 7.2). 본문이 틀리면 [FormatException].
+  Future<ServerHealth> health() async {
+    final json = await _getJson('/api/health');
+    final pid = json is Map ? json['pid'] : null;
+    final version = json is Map ? json['version'] : null;
+    if (pid is! int) throw const FormatException('health');
+    return ServerHealth(pid: pid, version: version is String ? version : '');
+  }
+
+  /// `POST /api/sessions/:id/stop`. 204가 아니면 [ApiException].
+  Future<void> stopSession(String id) async {
+    final req = await _http.postUrl(
+      Uri(scheme: 'http', host: loopbackHost, port: _runtime.port, pathSegments: ['api', 'sessions', id, 'stop']),
+    );
+    req.headers.set(HttpHeaders.authorizationHeader, _bearer);
+    final res = await req.close().timeout(const Duration(seconds: 10));
+    await res.drain<void>();
+    if (res.statusCode != HttpStatus.noContent) throw ApiException(res.statusCode);
+  }
+
   @override
   String toString() => 'PitwallApi(port: ${_runtime.port})';
+}
+
+/// `GET /api/health` 본문.
+class ServerHealth {
+  const ServerHealth({required this.pid, required this.version});
+  final int pid;
+  final String version;
+}
+
+/// `info`가 살아 있는 서버를 가리키면 health, 아니면 null (DESIGN.md 7.2).
+/// 접속 거부·타임아웃·401/403·본문 깨짐·`runtime.json` pid와 다른 pid는 모두 "죽은 파일"이다.
+Future<ServerHealth?> probeServer(RuntimeInfo info, {Duration timeout = const Duration(milliseconds: 1500)}) async {
+  final api = PitwallApi(info);
+  try {
+    final h = await api.health().timeout(timeout);
+    final expected = info.pid;
+    if (expected != null && h.pid != expected) return null;
+    return h;
+  } catch (_) {
+    return null;
+  } finally {
+    api.close();
+  }
 }
