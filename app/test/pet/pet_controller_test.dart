@@ -281,13 +281,15 @@ void main() {
     });
 
     test('크기·위치·켜기 설정은 저장된다', () async {
+      pet.setSize(999);
+      expect(pet.settings.size, 320);
       pet.setSize(200);
       pet.setPosition(PetPosition.corner);
       pet.setEnabled(false);
-      expect(pet.settings.size, 128);
+      expect(pet.settings.size, 200);
       await pet.saved;
       final back = store.load();
-      expect(back.size, 128);
+      expect(back.size, 200);
       expect(back.position, PetPosition.corner);
       expect(back.enabled, isFalse);
     });

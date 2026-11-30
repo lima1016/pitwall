@@ -39,7 +39,8 @@ enum PetSlot {
 }
 
 const minPetSize = 48;
-const maxPetSize = 128;
+/// 설정 값의 상한. 보이는 크기는 위치·창 크기에 따라 더 작을 수 있다(`petDisplaySize`).
+const maxPetSize = 320;
 const defaultPetSize = 64;
 const maxPetNameLength = 40;
 
@@ -60,7 +61,7 @@ final _idPattern = RegExp(r'^[a-z0-9]{1,32}$');
 /// 앱이 만든 id 형식. 이 형식이 아니면 경로로 쓰지 않는다.
 bool isValidPetId(String id) => _idPattern.hasMatch(id);
 
-/// 48~128, 8 단위.
+/// 48~320, 8 단위.
 int clampPetSize(num v) {
   final snapped = ((v / 8).round() * 8).clamp(minPetSize, maxPetSize);
   return snapped.toInt();

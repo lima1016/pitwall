@@ -48,12 +48,20 @@ void main() {
       expect(s.selected, isNull);
     });
 
-    test('크기는 48~128, 8 단위로 맞춘다', () {
+    test('크기는 48~320, 8 단위로 맞춘다', () {
+      expect(minPetSize, 48);
+      expect(maxPetSize, 320);
       expect(PetSettings.fromJson({'size': 10}).size, 48);
-      expect(PetSettings.fromJson({'size': 999}).size, 128);
+      expect(PetSettings.fromJson({'size': 999}).size, 320);
+      expect(PetSettings.fromJson({'size': 321}).size, 320);
+      expect(PetSettings.fromJson({'size': 200}).size, 200);
       expect(PetSettings.fromJson({'size': 70}).size, 72);
       expect(PetSettings.fromJson({'size': 96.0}).size, 96);
+      expect(PetSettings.fromJson({'size': double.infinity}).size, 64);
+      expect(PetSettings.fromJson({'size': '200'}).size, 64);
       expect(clampPetSize(51), 48);
+      expect(const PetSettings().copyWith(size: 5000).size, 320);
+      expect(PetSettings.fromJson(const PetSettings(size: 320).toJson()).size, 320);
     });
 
     test('형식이 아닌 id(경로 탈출 등)와 중복 id는 버리고, 없는 펫을 고른 상태면 내장 펫', () {
