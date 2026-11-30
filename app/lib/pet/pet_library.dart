@@ -1,0 +1,104 @@
+// 가져온 펫 파일 (DESIGN.md 8.1 "펫 (앱)" 저장). `%APPDATA%\pitwall\pets\<id>\<slot>.svg`.
+// 검사를 통과한 정리된 내용만 복사한다. 원본 경로는 기억하지 않는다.
+// id는 앱이 만든 형식(`isValidPetId`)만 경로로 쓴다.
+
+import 'dart:io';
+import 'dart:math';
+
+import 'pet_settings.dart';
+import 'pet_svg.dart';
+
+/// 시각 + 난수, 소문자 영숫자 32자 이하.
+String defaultPetId() {
+  final t = DateTime.now().microsecondsSinceEpoch.toRadixString(36);
+  final r = Random.secure().nextInt(1 << 30).toRadixString(36);
+  return '$t$r';
+}
+
+/// 파일 이름(확장자 뺀)에서 펫 이름.
+String petNameFromPath(String path) {
+  final base = path.split(RegExp(r'[\\/]')).last;
+  final dot = base.lastIndexOf('.');
+  return cleanPetName(dot > 0 ? base.substring(0, dot) : (dot == 0 ? '' : base));
+}
+
+class PetLibrary {
+  PetLibrary(this.root, {String Function()? newId}) : _newId = newId ?? defaultPetId;
+
+  final Directory root;
+  final String Function() _newId;
+
+  String _sep() => Platform.pathSeparator;
+
+  Directory _dir(String id) {
+    if (!isValidPetId(id)) throw ArgumentError.value(id, 'id', 'invalid pet id');
+    return Directory('${root.path}${_sep()}$id');
+  }
+
+  File _file(String id, PetSlot slot) => File('${_dir(id).path}${_sep()}${slot.fileName}');
+
+  static Future<String> _readChecked(File src) async {
+    final List<int> bytes;
+    try {
+      // 크기를 먼저 보고 큰 파일은 읽지 않는다.
+      if (await src.length() > maxPetSvgBytes) throw const PetSvgException(PetSvgProblem.tooLarge);
+      bytes = await src.readAsBytes();
+    } on FileSystemException {
+      throw const PetSvgException(PetSvgProblem.unreadable);
+    }
+    return checkPetSvg(bytes);
+  }
+
+  Future<void> _write(File f, String text) async {
+    await f.parent.create(recursive: true);
+    final tmp = File('${f.path}.tmp');
+    await tmp.writeAsString(text, flush: true);
+    await tmp.rename(f.path);
+  }
+
+  /// [src]를 기본 그림으로 하는 새 펫. 검사 실패면 [PetSvgException], 아무것도 만들지 않는다.
+  Future<PetEntry> importNew(File src) async {
+    final text = await _readChecked(src);
+    var id = _newId();
+    while (await _dir(id).exists()) {
+      id = _newId();
+    }
+    try {
+      await _write(_file(id, PetSlot.base), text);
+    } on FileSystemException {
+      await _tryDelete(_dir(id));
+      rethrow;
+    }
+    return PetEntry(id: id, name: petNameFromPath(src.path), slots: const {PetSlot.base});
+  }
+
+  /// 칸 하나를 [src]로 바꾼다.
+  Future<void> importSlot(String id, PetSlot slot, File src) async {
+    final target = _file(id, slot);
+    final text = await _readChecked(src);
+    await _write(target, text);
+  }
+
+  Future<void> removeSlot(String id, PetSlot slot) async {
+    final f = _file(id, slot);
+    if (await f.exists()) await f.delete();
+  }
+
+  Future<void> delete(String id) async => _tryDelete(_dir(id));
+
+  Future<void> _tryDelete(Directory d) async {
+    if (await d.exists()) await d.delete(recursive: true);
+  }
+
+  /// 칸 내용(정리된 SVG). 없거나 형식이 아니거나 검사에 실패하면 null (조용히 내장 펫으로).
+  Future<String?> load(String id, PetSlot slot) async {
+    if (!isValidPetId(id)) return null;
+    try {
+      return await _readChecked(_file(id, slot));
+    } on PetSvgException {
+      return null;
+    } on FileSystemException {
+      return null;
+    }
+  }
+}
