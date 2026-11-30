@@ -222,6 +222,17 @@ abstract final class Ko {
   static const dashNoUsageHint = '이 프로젝트에서 Claude Code 세션을 실행하면 여기에 사용량이 쌓입니다.';
   static const dashEmptyTitle = '첫 프로젝트를 추가하세요';
   static const dashEmpty = '아직 프로젝트가 없습니다. 왼쪽에서 폴더를 추가하세요.';
+  // 대시보드 가독성 개편 + 프로젝트별 토큰 (DESIGN.md 8.1)
+  static const dashTotalTokenTile = '총 토큰';
+  static const dashProjectTokens = '프로젝트별 토큰';
+  static const dashProjectDetails = '프로젝트 상세';
+  static const dashNoData = '데이터 없음';
+  static const tokenTotal = '합계';
+  static const dashCostShort = '비용';
+  static const dashShortWaiting = '대기';
+  static const dashShortWorking = '작업';
+  static const dashShortDone = '완료';
+  static String dashExactTokens(String n) => '$n 토큰';
 
   // 메모리/Git 패널 (M5.5, 웹 panel.* / memory.* / git.*)
   static String panelTitle(String name) => '$name 프로젝트 패널';

@@ -1,5 +1,5 @@
-// M5.4 대시보드 위젯: 보드/대시보드 전환, 웹과 같은 숫자, 비용 안내, 자세히 보기, 돌아가기 칩,
-// 다크·라이트·좁은 창에서 넘침 없음 (DESIGN.md 8.1 "M5.4 대시보드").
+// M5.4 대시보드 위젯: 보드/대시보드 전환, 웹과 같은 합계, 비용 안내, 돌아가기 칩, 다크·라이트·좁은 창에서 넘침 없음,
+// 가독성 개편(작은 숫자·축약, 프로젝트별 토큰 막대, 데이터 없음, 프로젝트 상세 펼침) (DESIGN.md 8.1 "M5.4 대시보드").
 
 import 'dart:async';
 
@@ -118,6 +118,19 @@ void standard(DashController c) {
   c.results['p2'] = () => webUsage;
 }
 
+String textOf(WidgetTester tester, String key) {
+  final w = tester.widget<Text>(find.descendant(of: find.byKey(ValueKey(key)), matching: find.byType(Text)).first);
+  return w.data ?? w.textSpan!.toPlainText();
+}
+
+List<String> tooltipMessages(WidgetTester tester) =>
+    [for (final t in tester.widgetList<Tooltip>(find.byType(Tooltip))) t.message ?? ''];
+
+List<String?> barLabels(WidgetTester tester, Finder within) => tester
+    .widgetList<Text>(find.descendant(of: within, matching: find.byKey(const ValueKey('bar-label'))))
+    .map((t) => t.data)
+    .toList();
+
 void main() {
   testWidgets('상단 바 [보드 | 대시보드] 전환', (tester) async {
     final c = await pump(tester, setup: standard);
@@ -142,52 +155,81 @@ void main() {
     expect(find.byKey(const ValueKey('view-dashboard')), findsNothing);
   });
 
-  testWidgets('웹과 같은 숫자: 총 비용, 상태별 수, 토큰 합계, 프로젝트별 비용', (tester) async {
+  testWidgets('웹과 같은 합계: 총 토큰(축약 + 정확한 값 툴팁), 총 비용, 상태별 수', (tester) async {
     await pump(tester, sessions: liveSessions, setup: standard);
     await openDashboard(tester);
 
-    String textOf(String key) {
-      final w = tester.widget(find.descendant(of: find.byKey(ValueKey(key)), matching: find.byType(Text)).first);
-      return (w as Text).data ?? (w).textSpan!.toPlainText();
-    }
+    // app 33,400 + 30 + 1 + 1, web 10 (thinking 제외)
+    expect(textOf(tester, 'summary-tokens'), '33.4K');
+    expect(tooltipMessages(tester), contains(Ko.dashExactTokens('33,442')));
+    expect(textOf(tester, 'dashboard-total'), r'$15.50');
+    expect(textOf(tester, 'summary-waiting'), '1');
+    expect(textOf(tester, 'summary-working'), '2');
+    expect(textOf(tester, 'summary-done'), '1');
 
-    expect(textOf('dashboard-total'), r'$15.50');
-    expect(textOf('summary-waiting'), '1');
-    expect(textOf('summary-working'), '2');
-    expect(textOf('summary-done'), '1');
-    expect(textOf('tokens-input'), '1,017');
-    expect(textOf('tokens-output'), '2,025');
-    expect(textOf('tokens-cache-read'), '30,000');
-    expect(textOf('tokens-cache-write'), '400');
-
-    // 비용 옆 안내 (총 비용, 모델별 비용 그래프, 프로젝트별 비용, 프로젝트 패널 모델별 비용 ×2)
-    expect(find.text(Ko.costNote), findsNWidgets(5));
-
-    // 프로젝트별 비용: 큰 순
-    final costPanel = find.byKey(const ValueKey('project-cost-chart'));
-    final labels = tester
-        .widgetList<Text>(find.descendant(of: costPanel, matching: find.byKey(const ValueKey('bar-label'))))
-        .map((t) => t.data)
-        .toList();
-    expect(labels, ['app', 'web']);
-    expect(find.descendant(of: costPanel, matching: find.text(r'$12.50')), findsOneWidget);
-    expect(find.descendant(of: costPanel, matching: find.text(r'$3.00')), findsOneWidget);
-
-    // 모델별 비용: 프로젝트를 가로질러 합친다 (sonnet 1.5 + 3)
-    final modelCost = find.byKey(const ValueKey('model-cost-chart'));
-    expect(find.descendant(of: modelCost, matching: find.text(r'$4.50')), findsOneWidget);
-    // 모델별 토큰: opus = 1000+2000+30000+400 (thinking 제외)
-    final modelTokens = find.byKey(const ValueKey('model-token-chart'));
-    expect(find.descendant(of: modelTokens, matching: find.text('33,400')), findsOneWidget);
-
-    // 프로젝트 패널: 상위 3개 + 외 1개, 상태 미니 타일
-    final appPanel = find.byKey(const ValueKey('project-panel-p1'));
-    expect(find.descendant(of: appPanel, matching: find.text(Ko.dashMoreModels(1))), findsOneWidget);
-    expect(find.descendant(of: appPanel, matching: find.text('claude-x')), findsNothing);
+    // 비용은 보조 정보: 총 비용 타일, 프로젝트별 토큰, 모델별 사용량에 안내
+    expect(find.text(Ko.costNote), findsNWidgets(3));
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('불러오는 중, 실패한 프로젝트, 사용량 없음', (tester) async {
+  testWidgets('스탯 타일 숫자는 작게(24px 이하), 라벨은 12px', (tester) async {
+    await pump(tester, sessions: liveSessions, setup: standard);
+    await openDashboard(tester);
+    for (final key in ['summary-tokens', 'summary-waiting', 'dashboard-total']) {
+      final t = tester.widget<Text>(find.descendant(of: find.byKey(ValueKey(key)), matching: find.byType(Text)));
+      expect(t.style!.fontSize, lessThanOrEqualTo(24), reason: key);
+    }
+    final label = tester.widget<Text>(find.text(Ko.dashTotalTokenTile));
+    expect(label.style!.fontSize, 12);
+  });
+
+  testWidgets('프로젝트별 토큰: 쌓은 막대, 총 토큰 순, 끝에 축약 숫자, 범례 하나, 정확한 값 툴팁', (tester) async {
+    await pump(
+      tester,
+      sessions: liveSessions,
+      setup: (c) {
+        // web이 목록에서 뒤지만 더 많이 썼다 → 먼저 나온다.
+        c.results['p1'] = () => webUsage;
+        c.results['p2'] = () => appUsage;
+      },
+    );
+    await openDashboard(tester);
+    final chart = find.byKey(const ValueKey('project-token-chart'));
+    expect(chart, findsOneWidget);
+    expect(barLabels(tester, chart), ['web', 'app']);
+    final appRow = find.byKey(const ValueKey('token-row-p2'));
+    expect(find.descendant(of: appRow, matching: find.byType(CustomPaint)), findsWidgets);
+    expect(find.descendant(of: appRow, matching: find.text('33.4K')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('token-row-p1')), matching: find.text('10')), findsOneWidget);
+    // 비용은 같은 줄 끝에 보조로
+    expect(find.descendant(of: appRow, matching: find.text(r'$12.50')), findsOneWidget);
+
+    // 범례 하나: 네 종류 + 전체 합계 축약
+    final legend = find.descendant(of: chart, matching: find.byKey(const ValueKey('token-legend')));
+    expect(legend, findsOneWidget);
+    for (final kind in [Ko.tokenInput, Ko.tokenOutput, Ko.tokenCacheRead, Ko.tokenCacheWrite]) {
+      expect(find.descendant(of: legend, matching: find.text(kind)), findsOneWidget);
+    }
+    expect(find.descendant(of: legend, matching: find.text('30K')), findsOneWidget);
+
+    // 줄 툴팁에 정확한 값
+    final tips = tooltipMessages(tester);
+    expect(tips.any((m) => m.contains('캐시 읽기 30,000') && m.contains('합계 33,432')), isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('모델별 사용량: 같은 쌓은 막대, 프로젝트를 가로질러 합친 토큰과 비용', (tester) async {
+    await pump(tester, setup: standard);
+    await openDashboard(tester);
+    final models = find.byKey(const ValueKey('model-token-chart'));
+    expect(barLabels(tester, models).first, 'claude-opus-4');
+    // opus = 1000+2000+30000+400
+    expect(find.descendant(of: models, matching: find.text('33.4K')), findsOneWidget);
+    // sonnet 비용 1.5 + 3
+    expect(find.descendant(of: models, matching: find.text(r'$4.50')), findsOneWidget);
+  });
+
+  testWidgets('못 읽거나 비어 있는 프로젝트는 조용히 "데이터 없음"', (tester) async {
     await pump(
       tester,
       setup: (c) {
@@ -196,16 +238,28 @@ void main() {
       },
     );
     await openDashboard(tester);
+    final chart = find.byKey(const ValueKey('project-token-chart'));
+    expect(find.descendant(of: chart, matching: find.text(Ko.dashNoData)), findsNWidgets(2));
+    // 빨간 오류 문구는 화면에 없고 툴팁으로만
+    expect(find.text(Ko.dashFailed('git failed')), findsNothing);
+    expect(tooltipMessages(tester), contains(Ko.dashFailed('git failed')));
     expect(find.text(Ko.dashPartial), findsOneWidget);
-    expect(find.text(Ko.dashFailed('git failed')), findsOneWidget);
-    expect(find.text(Ko.dashNoUsage), findsOneWidget);
     expect(find.byKey(const ValueKey('model-usage-panel')), findsNothing);
+    expect(textOf(tester, 'summary-tokens'), '0');
+
+    // 상세를 펼쳐도 데이터 없음
+    await tester.tap(find.byKey(const ValueKey('project-toggle-p2')));
+    await tester.pumpAndSettle();
+    final webPanel = find.byKey(const ValueKey('project-panel-p2'));
+    expect(find.descendant(of: webPanel, matching: find.text(Ko.dashNoData)), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
-  testWidgets('응답이 오기 전에는 패널마다 불러오는 중', (tester) async {
+  testWidgets('응답이 오기 전에는 줄마다 불러오는 중', (tester) async {
     await pump(tester);
     await openDashboard(tester);
-    expect(find.text(Ko.dashLoading), findsNWidgets(2));
+    final chart = find.byKey(const ValueKey('project-token-chart'));
+    expect(find.descendant(of: chart, matching: find.text(Ko.dashLoading)), findsNWidgets(2));
   });
 
   testWidgets('[새로고침]은 다시 부른다', (tester) async {
@@ -217,20 +271,40 @@ void main() {
     expect(c.fetched, hasLength(4));
   });
 
-  testWidgets('모델별 자세히 보기: 접혀 있으면 표가 없고, 펼치면 모든 모델', (tester) async {
-    await pump(tester, setup: standard);
+  testWidgets('프로젝트 상세: 접혀 있으면 표가 없고, 펼치면 정확한 토큰과 모든 모델', (tester) async {
+    await pump(tester, sessions: liveSessions, setup: standard);
     await openDashboard(tester);
     final appPanel = find.byKey(const ValueKey('project-panel-p1'));
-    final toggle = find.descendant(of: appPanel, matching: find.text(Ko.dashModelDetails));
+    expect(appPanel, findsOneWidget);
+    // 접힌 줄: 축약 총 토큰
+    expect(find.descendant(of: appPanel, matching: find.text('33.4K')), findsOneWidget);
     expect(find.byKey(const ValueKey('model-detail-table')), findsNothing);
+
+    final toggle = find.byKey(const ValueKey('project-toggle-p1'));
     await tester.ensureVisible(toggle);
     await tester.tap(toggle);
     await tester.pumpAndSettle();
+    expect(
+      tester.getSemantics(toggle),
+      matchesSemantics(
+        isButton: true,
+        hasExpandedState: true,
+        isExpanded: true,
+        hasTapAction: true,
+        label: 'app, ${Ko.countWaiting} 1, ${Ko.countWorking} 1, ${Ko.countDone} 1, ${Ko.dashTotalTokenTile} 33,432',
+      ),
+    );
     final table = find.descendant(of: appPanel, matching: find.byKey(const ValueKey('model-detail-table')));
     expect(table, findsOneWidget);
     expect(find.descendant(of: table, matching: find.text('claude-x')), findsOneWidget);
     expect(find.descendant(of: table, matching: find.text('30,000')), findsOneWidget);
     expect(find.descendant(of: table, matching: find.text(r'$10.25')), findsOneWidget);
+    // 정확한 토큰 네 종류 (프로젝트 합계)
+    expect(find.descendant(of: appPanel, matching: find.text('1,012')), findsOneWidget);
+
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('model-detail-table')), findsNothing);
   });
 
   testWidgets('돌아가기 칩: 크게 보기 중 대시보드에 오면 보이고, 누르면 그 세션 크게 보기', (tester) async {
@@ -280,11 +354,12 @@ void main() {
       testWidgets('${theme.name} ${size.width.toInt()}px: 넘침·오류 없이 그린다', (tester) async {
         await pump(tester, sessions: liveSessions, theme: theme, size: size, setup: standard);
         await openDashboard(tester);
-        final appPanel = find.byKey(const ValueKey('project-panel-p1'));
-        final toggle = find.descendant(of: appPanel, matching: find.text(Ko.dashModelDetails));
+        expect(find.byKey(const ValueKey('project-token-chart')), findsOneWidget);
+        final toggle = find.byKey(const ValueKey('project-toggle-p1'));
         await tester.ensureVisible(toggle);
         await tester.tap(toggle);
         await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('model-detail-table')), findsOneWidget);
         expect(tester.takeException(), isNull);
       });
     }
