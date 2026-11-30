@@ -1,0 +1,567 @@
+//! CLI 명령을 실제 서버에 붙여 본다 (DESIGN.md 4.7). 서버는 임시 폴더의 설정과 `runtime.json`을 쓰고,
+//! claude 대신 셸을 띄운다. 사용자의 `~/.pitwall`은 건드리지 않는다.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use clap::Parser;
+use pitwall_core::hooks::{HookKind, HookPayload};
+use pitwall_core::launch::Launcher;
+use pitwall_core::session::registry::Board;
+use serde_json::Value;
+
+use super::{CliResult, Command, Ctx, Exit, execute};
+use crate::runtime::Runtime;
+use crate::server::{AppState, bind_addr, router};
+
+/// 테스트에서는 claude 대신 셸을 띄운다.
+const TEST_PROGRAM: &str = if cfg!(windows) { "cmd" } else { "sh" };
+
+#[derive(Parser)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+fn parse(args: &[&str]) -> Result<Command, clap::Error> {
+    Cli::try_parse_from(std::iter::once("pitwall").chain(args.iter().copied())).map(|c| c.command)
+}
+
+/// 명령 하나를 실행하고 (결과, stdout).
+fn run(ctx: &Ctx, args: &[&str]) -> (CliResult, String) {
+    let cmd = parse(args).unwrap_or_else(|e| panic!("{args:?}: {e}"));
+    let mut out = Vec::new();
+    let result = execute(cmd, ctx, &mut out);
+    (result, String::from_utf8_lossy(&out).into_owned())
+}
+
+fn ok(ctx: &Ctx, args: &[&str]) -> String {
+    let (result, out) = run(ctx, args);
+    result.unwrap_or_else(|e| panic!("{args:?}: {e:?}"));
+    out
+}
+
+fn exit_of(ctx: &Ctx, args: &[&str]) -> Exit {
+    let (result, out) = run(ctx, args);
+    assert_eq!(out, "", "오류일 때 stdout에는 쓰지 않는다: {args:?}");
+    result.expect_err(&format!("{args:?} should fail")).exit
+}
+
+struct Server {
+    st: AppState,
+    ctx: Ctx,
+    repo: PathBuf,
+    _rt: tokio::runtime::Runtime,
+    _dir: tempfile::TempDir,
+}
+
+impl Server {
+    /// 서버를 띄우고, 프로젝트 `app`(커밋 하나 있는 git 저장소)을 등록하고, `runtime.json`을 쓴다.
+    fn start() -> Server {
+        let dir = tempfile::tempdir().unwrap();
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let board = Arc::new(Board::load(dir.path().join("config.toml")).unwrap());
+        let listener = rt
+            .block_on(tokio::net::TcpListener::bind(bind_addr(0)))
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let launcher = Launcher::with_program(board.clone(), TEST_PROGRAM);
+        let st = AppState::new(board.clone(), launcher, crate::runtime::new_token(), port);
+        let app = router(st.clone());
+        rt.spawn(async move { axum::serve(listener, app).await });
+        // 실제 서버처럼 모아 둔 변경을 주기적으로 WebSocket에 내보낸다.
+        rt.spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                board.flush();
+            }
+        });
+
+        let repo = make_repo(dir.path());
+        st.board.add_project(&repo).unwrap();
+        let runtime_path = dir.path().join("home").join("runtime.json");
+        Runtime {
+            port,
+            token: st.token.clone(),
+            pid: std::process::id(),
+        }
+        .write(&runtime_path)
+        .unwrap();
+        let ctx = Ctx {
+            runtime_path,
+            cwd: dir.path().to_owned(),
+        };
+        Server {
+            st,
+            ctx,
+            repo,
+            _rt: rt,
+            _dir: dir,
+        }
+    }
+
+    /// Claude Code hook이 온 것처럼 보드에 넣는다. `tag`가 있으면 owned 세션과 묶는다 (4.5).
+    fn hook(&self, kind: HookKind, session_id: &str, tag: Option<&str>) {
+        let payload = HookPayload {
+            session_id: session_id.into(),
+            cwd: Some(self.repo.clone()),
+            ..Default::default()
+        };
+        let tag = tag.map(|t| t.parse().unwrap());
+        self.st
+            .board
+            .handle_hook_tagged(kind, &payload, tag, chrono::Utc::now());
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        for s in self.st.board.sessions(None) {
+            let _ = self.st.launcher.stop(&s.id);
+        }
+    }
+}
+
+fn make_repo(dir: &Path) -> PathBuf {
+    let repo = pitwall_core::paths::normalize(dir).join("app");
+    std::fs::create_dir_all(&repo).unwrap();
+    for args in [
+        &["init", "-q"][..],
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "init",
+        ][..],
+    ] {
+        let ok = pitwall_core::process::command("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(args)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+    }
+    repo
+}
+
+fn sessions_json(ctx: &Ctx) -> Vec<Value> {
+    serde_json::from_str::<Value>(&ok(ctx, &["sessions", "--json"]))
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+/// `cond`가 참이 될 때까지 (최대 15초) 다시 본다.
+fn eventually<T>(what: &str, mut cond: impl FnMut() -> Option<T>) -> T {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        if let Some(v) = cond() {
+            return v;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// 셸에 보내면 `7234` 같은 계산 결과를 찍는 줄 (Enter는 `--enter`가 붙인다).
+fn sum_line(a: u32, b: u32) -> String {
+    if cfg!(windows) {
+        format!("set /a {a}+{b}")
+    } else {
+        format!("echo $(({a}+{b}))")
+    }
+}
+
+#[test]
+fn arguments_are_checked_by_clap_with_exit_code_2() {
+    let usage = |args: &[&str]| {
+        let e = parse(args).err().unwrap_or_else(|| panic!("{args:?}"));
+        assert_eq!(e.exit_code(), Exit::Usage as i32, "{args:?}");
+    };
+    usage(&["spawn", "--project", "app"]);
+    usage(&["spawn", "--project", "app", "--main", "--worktree", "b"]);
+    usage(&["spawn", "--project", "app", "--main", "--timeout", "5s"]);
+    usage(&["wait", "s1"]);
+    usage(&["wait", "s1", "--until", "running"]);
+    usage(&["wait", "s1", "--until", "idle", "--timeout", "0"]);
+    usage(&["wait", "s1", "--until", "idle", "--timeout", "1d"]);
+    usage(&["send", "s1"]);
+    usage(&["tail", "s1", "--bytes", "-1"]);
+
+    let Command::Wait { until, timeout, .. } =
+        parse(&["wait", "s1", "--until", "waiting", "--timeout", "90s"]).unwrap()
+    else {
+        panic!("wait")
+    };
+    assert_eq!(until, super::Until::Waiting);
+    assert_eq!(timeout, Some(Duration::from_secs(90)));
+    let Command::Spawn(args) = parse(&[
+        "spawn",
+        "--project",
+        "app",
+        "--existing",
+        "../wt",
+        "--wait-start",
+        "--timeout",
+        "2m",
+    ])
+    .unwrap() else {
+        panic!("spawn")
+    };
+    assert_eq!(args.place.existing, Some(PathBuf::from("../wt")));
+    assert_eq!(args.timeout, Some(Duration::from_secs(120)));
+}
+
+#[test]
+fn without_a_server_every_command_exits_3() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ctx = Ctx {
+        runtime_path: dir.path().join("runtime.json"),
+        cwd: dir.path().to_owned(),
+    };
+    let commands: [&[&str]; 6] = [
+        &["sessions"],
+        &["spawn", "--project", "app", "--main"],
+        &["wait", "s1", "--until", "any"],
+        &["send", "s1", "hi"],
+        &["stop", "s1"],
+        &["tail", "s1"],
+    ];
+    // runtime.json 없음
+    for args in commands {
+        assert_eq!(exit_of(&ctx, args), Exit::NotRunning, "{args:?}");
+    }
+    // 깨진 파일
+    std::fs::write(&ctx.runtime_path, "{not json").unwrap();
+    assert_eq!(exit_of(&ctx, &["sessions"]), Exit::NotRunning);
+    // 죽은 서버의 파일 (아무도 듣지 않는 포트)
+    let port = std::net::TcpListener::bind(bind_addr(0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    ctx.runtime_path = dir.path().join("dead.json");
+    Runtime {
+        port,
+        token: "t".into(),
+        pid: 1,
+    }
+    .write(&ctx.runtime_path)
+    .unwrap();
+    for args in commands {
+        assert_eq!(exit_of(&ctx, args), Exit::NotRunning, "{args:?}");
+    }
+}
+
+#[test]
+fn a_token_from_another_server_exits_4_and_is_never_printed() {
+    let server = Server::start();
+    let wrong = "0123456789abcdef-wrong-token";
+    Runtime {
+        port: server.st.port,
+        token: wrong.into(),
+        pid: 1,
+    }
+    .write(&server.ctx.runtime_path)
+    .unwrap();
+    for args in [&["sessions"][..], &["wait", "s1", "--until", "any"][..]] {
+        let (result, out) = run(&server.ctx, args);
+        let e = result.unwrap_err();
+        assert_eq!(e.exit, Exit::Auth, "{args:?}");
+        assert!(!e.message.contains(wrong) && !out.contains(wrong));
+    }
+}
+
+#[test]
+fn sessions_spawn_and_stop() {
+    let server = Server::start();
+    let ctx = &server.ctx;
+    assert_eq!(ok(ctx, &["sessions"]), "no sessions\n");
+
+    let id = ok(ctx, &["spawn", "--project", "app", "--main"]);
+    let id = id.trim_end().to_owned();
+    assert!(
+        uuid::Uuid::parse_str(&id).is_ok(),
+        "첫 hook 전 id는 tag: {id}"
+    );
+
+    let table = ok(ctx, &["sessions"]);
+    let mut lines = table.lines();
+    assert!(lines.next().unwrap().starts_with("ID"));
+    let row = lines.next().unwrap();
+    assert!(row.starts_with(&id), "{row}");
+    for cell in ["app", "starting", "owned"] {
+        assert!(row.contains(cell), "{row}");
+    }
+
+    // 프로젝트는 이름(대소문자 무시)·경로로 찾고, 새 worktree에서도 띄운다.
+    let v: Value = serde_json::from_str(&ok(
+        ctx,
+        &[
+            "spawn",
+            "--project",
+            "APP",
+            "--worktree",
+            "feat/cli",
+            "--json",
+        ],
+    ))
+    .unwrap();
+    assert_eq!(v["branch"], "feat/cli");
+    assert_eq!(v["origin"]["kind"], "owned");
+    let second = v["id"].as_str().unwrap().to_owned();
+
+    let list = sessions_json(ctx);
+    assert_eq!(list.len(), 2);
+    let repo = server.repo.to_string_lossy().into_owned();
+    let filtered: Value =
+        serde_json::from_str(&ok(ctx, &["sessions", "--project", &repo, "--json"])).unwrap();
+    assert_eq!(filtered.as_array().unwrap().len(), 2);
+    assert_eq!(
+        exit_of(ctx, &["sessions", "--project", "nope"]),
+        Exit::NotFound
+    );
+    assert_eq!(
+        exit_of(ctx, &["spawn", "--project", "nope", "--main"]),
+        Exit::NotFound
+    );
+    // 서버가 거절하는 요청 (이미 있는 브랜치) → 6
+    assert_eq!(
+        exit_of(
+            ctx,
+            &["spawn", "--project", "app", "--worktree", "feat/cli"]
+        ),
+        Exit::Refused
+    );
+
+    assert_eq!(ok(ctx, &["stop", &id]), "");
+    assert_eq!(ok(ctx, &["stop", &second]), "");
+    for s in sessions_json(ctx) {
+        assert_eq!(s["status"], "stopped", "{s}");
+    }
+    assert_eq!(exit_of(ctx, &["stop", "no-such-session"]), Exit::NotFound);
+}
+
+#[test]
+fn wait_follows_the_tag_to_the_claude_session_id() {
+    let server = Server::start();
+    let ctx = &server.ctx;
+    let tag = ok(ctx, &["spawn", "--project", "app", "--main"])
+        .trim_end()
+        .to_owned();
+
+    std::thread::scope(|scope| {
+        let waiter =
+            scope.spawn(|| ok(ctx, &["wait", &tag, "--until", "idle", "--timeout", "20s"]));
+        // wait가 붙을 시간을 준 뒤 첫 hook(id 바뀜)과 Stop(한 턴 끝)을 보낸다.
+        std::thread::sleep(Duration::from_millis(500));
+        server.hook(HookKind::SessionStart, "claude-1", Some(&tag));
+        std::thread::sleep(Duration::from_millis(200));
+        server.hook(HookKind::Stop, "claude-1", None);
+        assert_eq!(waiter.join().unwrap(), "claude-1 idle\n");
+    });
+
+    // 이미 조건이면 바로 끝난다. tag로도 찾는다.
+    assert_eq!(
+        ok(ctx, &["wait", &tag, "--until", "any"]),
+        "claude-1 idle\n"
+    );
+    let v: Value =
+        serde_json::from_str(&ok(ctx, &["wait", "claude-1", "--until", "idle", "--json"])).unwrap();
+    assert_eq!(v["id"], "claude-1");
+    assert_eq!(v["origin"]["tag"], tag.as_str());
+
+    let (result, _) = run(
+        ctx,
+        &[
+            "wait",
+            "claude-1",
+            "--until",
+            "waiting",
+            "--timeout",
+            "300ms",
+        ],
+    );
+    let e = result.unwrap_err();
+    assert_eq!(e.exit, Exit::Timeout);
+    assert!(e.message.contains("claude-1 is idle"), "{}", e.message);
+    assert_eq!(
+        exit_of(ctx, &["wait", "nope", "--until", "any"]),
+        Exit::NotFound
+    );
+
+    ok(ctx, &["stop", &tag]);
+    assert_eq!(
+        exit_of(ctx, &["wait", "claude-1", "--until", "idle"]),
+        Exit::Refused,
+        "끝난 세션은 idle이 되지 않는다"
+    );
+    assert_eq!(
+        ok(ctx, &["wait", "claude-1", "--until", "done"]),
+        "claude-1 stopped\n"
+    );
+}
+
+#[test]
+fn spawn_wait_start_prints_the_claude_session_id() {
+    let server = Server::start();
+    let ctx = &server.ctx;
+    std::thread::scope(|scope| {
+        let spawner = scope.spawn(|| {
+            ok(
+                ctx,
+                &[
+                    "spawn",
+                    "--project",
+                    "app",
+                    "--main",
+                    "--wait-start",
+                    "--timeout",
+                    "20s",
+                ],
+            )
+        });
+        let tag = eventually("the spawned session", || {
+            sessions_json(ctx)
+                .first()
+                .and_then(|s| s["id"].as_str().map(str::to_owned))
+        });
+        server.hook(HookKind::SessionStart, "claude-2", Some(&tag));
+        assert_eq!(spawner.join().unwrap(), "claude-2\n");
+    });
+
+    let (result, out) = run(
+        ctx,
+        &[
+            "spawn",
+            "--project",
+            "app",
+            "--main",
+            "--wait-start",
+            "--timeout",
+            "300ms",
+        ],
+    );
+    assert_eq!(out, "");
+    assert_eq!(result.unwrap_err().exit, Exit::Timeout);
+}
+
+#[test]
+fn send_and_tail_through_the_terminal() {
+    let server = Server::start();
+    let ctx = &server.ctx;
+    let id = ok(ctx, &["spawn", "--project", "app", "--main"])
+        .trim_end()
+        .to_owned();
+
+    assert_eq!(
+        ok(ctx, &["send", &id, &sum_line(6000, 1234), "--enter"]),
+        ""
+    );
+    eventually("7234 in the terminal", || {
+        ok(ctx, &["tail", &id]).contains("7234").then_some(())
+    });
+    let last = ok(ctx, &["tail", &id, "--bytes", "4"]);
+    assert!(last.len() <= 4, "{last:?}");
+
+    // id가 바뀐 뒤에도 tag로 보낸다. --follow는 세션이 끝나면 끝난다.
+    server.hook(HookKind::SessionStart, "claude-3", Some(&id));
+    std::thread::scope(|scope| {
+        let follower = scope.spawn(|| ok(ctx, &["tail", &id, "--follow"]));
+        std::thread::sleep(Duration::from_millis(500));
+        ok(ctx, &["send", &id, &sum_line(1000, 2345), "--enter"]);
+        eventually("3345 in the terminal", || {
+            ok(ctx, &["tail", "claude-3"])
+                .contains("3345")
+                .then_some(())
+        });
+        ok(ctx, &["stop", &id]);
+        let followed = follower.join().unwrap();
+        assert!(followed.contains("3345"), "{followed:?}");
+    });
+
+    assert_eq!(
+        exit_of(ctx, &["send", &id, "x"]),
+        Exit::Refused,
+        "끝난 세션"
+    );
+    assert_eq!(exit_of(ctx, &["send", &id, ""]), Exit::Usage);
+    assert_eq!(exit_of(ctx, &["send", "nope", "x"]), Exit::NotFound);
+    assert_eq!(exit_of(ctx, &["tail", "nope"]), Exit::NotFound);
+}
+
+#[test]
+fn observed_sessions_have_no_terminal_to_send_stop_or_tail() {
+    let server = Server::start();
+    let ctx = &server.ctx;
+    server.hook(HookKind::UserPromptSubmit, "obs-1", None);
+    let table = ok(ctx, &["sessions"]);
+    assert!(
+        table.contains("obs-1") && table.contains("observed"),
+        "{table}"
+    );
+    for args in [
+        &["send", "obs-1", "hi"][..],
+        &["stop", "obs-1"][..],
+        &["tail", "obs-1"][..],
+    ] {
+        assert_eq!(exit_of(ctx, args), Exit::Refused, "{args:?}");
+    }
+    // 기다리기는 observed 세션도 된다.
+    server.hook(HookKind::Stop, "obs-1", None);
+    assert_eq!(
+        ok(
+            ctx,
+            &["wait", "obs-1", "--until", "idle", "--timeout", "10s"]
+        ),
+        "obs-1 idle\n"
+    );
+}
+
+#[test]
+fn send_refuses_a_session_waiting_for_a_permission_answer_without_force() {
+    let server = Server::start();
+    let ctx = &server.ctx;
+    let tag = ok(ctx, &["spawn", "--project", "app", "--main"])
+        .trim_end()
+        .to_owned();
+    server.hook(HookKind::SessionStart, "claude-4", Some(&tag));
+    let payload = HookPayload {
+        session_id: "claude-4".into(),
+        cwd: Some(server.repo.clone()),
+        tool_name: Some("Bash".into()),
+        ..Default::default()
+    };
+    let _pending = server
+        .st
+        .board
+        .request_permission(&payload, None, chrono::Utc::now())
+        .unwrap();
+    assert_eq!(
+        ok(ctx, &["wait", &tag, "--until", "waiting"]),
+        "claude-4 needs_permission\n"
+    );
+
+    let (result, out) = run(ctx, &["send", &tag, "y", "--enter"]);
+    assert_eq!(out, "");
+    let e = result.unwrap_err();
+    assert_eq!(e.exit, Exit::Refused);
+    assert!(e.message.contains("--force"), "{}", e.message);
+    // 사람이 직접 판단해 --force를 붙이면 보낸다.
+    assert_eq!(ok(ctx, &["send", &tag, "echo", "--force"]), "");
+}

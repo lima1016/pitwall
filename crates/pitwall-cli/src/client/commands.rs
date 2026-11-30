@@ -1,0 +1,529 @@
+//! 명령 본체 (DESIGN.md 4.7).
+
+use std::io::Write;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use base64::Engine;
+use serde_json::{Value, json};
+
+use super::format::{Until, is_terminal, session_table, str_field, tag_of};
+use super::http::{Conn, REQUEST_TIMEOUT, SPAWN_TIMEOUT, encode};
+use super::track::Tracked;
+use super::ws::{Incoming, Ws};
+use super::{CliError, CliResult, Ctx, Exit, SpawnArgs};
+
+/// `session.removed` 뒤에 같은 tag의 세션이 다시 오기를 기다리는 시간 (id 바뀜, 4.5).
+const REMOVED_GRACE: Duration = Duration::from_secs(3);
+/// `spawn --wait-start`의 기본 시간 제한.
+const START_TIMEOUT: Duration = Duration::from_secs(60);
+/// `send --enter`: 글자와 Enter 사이 간격. 한 덩어리로 가면 붙여넣기로 보일 수 있다.
+const ENTER_DELAY: Duration = Duration::from_millis(200);
+/// `tail --follow`: 세션이 끝난 뒤 남은 출력을 기다리는 시간.
+const DRAIN_QUIET: Duration = Duration::from_millis(300);
+
+fn write_out(out: &mut dyn Write, bytes: &[u8]) -> CliResult {
+    out.write_all(bytes)
+        .and_then(|()| out.flush())
+        .map_err(|_| CliError::new(Exit::Other, "could not write output"))
+}
+
+fn write_json(out: &mut dyn Write, v: &Value) -> CliResult {
+    write_out(out, format!("{v}\n").as_bytes())
+}
+
+fn as_list(v: Value) -> CliResult<Vec<Value>> {
+    match v {
+        Value::Array(list) => Ok(list),
+        _ => Err(CliError::new(
+            Exit::Other,
+            "unexpected response from the server",
+        )),
+    }
+}
+
+/// `id`나 `origin.tag`가 같은 세션.
+fn find_session(conn: &Conn, id: &str) -> CliResult<Value> {
+    as_list(conn.get("/api/sessions")?)?
+        .into_iter()
+        .find(|s| str_field(s, "id") == Some(id) || tag_of(s) == Some(id))
+        .ok_or_else(|| CliError::new(Exit::NotFound, format!("no session with id {id:?}")))
+}
+
+/// 프로젝트 찾기: id → 이름(대소문자 무시) → 경로.
+pub fn pick_project<'a>(projects: &'a [Value], wanted: &str, cwd: &Path) -> CliResult<&'a Value> {
+    if let Some(p) = projects.iter().find(|p| str_field(p, "id") == Some(wanted)) {
+        return Ok(p);
+    }
+    let lower = wanted.to_lowercase();
+    let mut by_name = projects
+        .iter()
+        .filter(|p| str_field(p, "name").is_some_and(|n| n.to_lowercase() == lower));
+    if let Some(first) = by_name.next() {
+        if by_name.next().is_some() {
+            return Err(CliError::new(
+                Exit::Usage,
+                format!("more than one project is named {wanted:?}. Use its id or path instead."),
+            ));
+        }
+        return Ok(first);
+    }
+    let key = pitwall_core::paths::compare_key(&cwd.join(wanted));
+    projects
+        .iter()
+        .find(|p| {
+            str_field(p, "path")
+                .is_some_and(|path| pitwall_core::paths::compare_key(Path::new(path)) == key)
+        })
+        .ok_or_else(|| {
+            CliError::new(
+                Exit::NotFound,
+                format!(
+                    "no registered project matches {wanted:?}. Add it in the pitwall app or board first."
+                ),
+            )
+        })
+}
+
+fn require_owned(session: &Value, what: &str) -> CliResult {
+    if tag_of(session).is_some() {
+        return Ok(());
+    }
+    Err(CliError::new(
+        Exit::Refused,
+        format!(
+            "cannot {what} session {}: pitwall did not start it, so it has no terminal for it",
+            str_field(session, "id").unwrap_or_default()
+        ),
+    ))
+}
+
+pub fn sessions(ctx: &Ctx, project: Option<&str>, json: bool, out: &mut dyn Write) -> CliResult {
+    let conn = Conn::load(&ctx.runtime_path)?;
+    let projects = as_list(conn.get("/api/projects")?)?;
+    let path = match project {
+        Some(wanted) => {
+            let p = pick_project(&projects, wanted, &ctx.cwd)?;
+            format!(
+                "/api/sessions?project={}",
+                encode(str_field(p, "id").unwrap_or_default())
+            )
+        }
+        None => "/api/sessions".to_owned(),
+    };
+    let list = conn.get(&path)?;
+    if json {
+        return write_json(out, &list);
+    }
+    let table = session_table(&as_list(list)?, &projects, chrono::Utc::now());
+    write_out(out, table.as_bytes())
+}
+
+/// `POST /api/sessions` 본문 (DESIGN.md 4.6).
+pub fn launch_body(project_id: &str, args: &SpawnArgs, cwd: &Path) -> Value {
+    let place = &args.place;
+    let (location, branch, worktree) = if let Some(branch) = &place.worktree {
+        ("new_worktree", Some(branch.clone()), None)
+    } else if let Some(path) = &place.existing {
+        let absolute = pitwall_core::paths::normalize(&cwd.join(path));
+        ("existing_worktree", None, Some(absolute))
+    } else {
+        ("main_folder", None, None)
+    };
+    json!({
+        "project_id": project_id,
+        "location": location,
+        "branch": branch,
+        "worktree": worktree,
+        "prompt": args.prompt,
+    })
+}
+
+pub fn spawn(ctx: &Ctx, args: &SpawnArgs, out: &mut dyn Write) -> CliResult {
+    let conn = Conn::load(&ctx.runtime_path)?;
+    let projects = as_list(conn.get("/api/projects")?)?;
+    let project = pick_project(&projects, &args.project, &ctx.cwd)?;
+    let body = launch_body(str_field(project, "id").unwrap_or_default(), args, &ctx.cwd);
+    // 만들기 전에 붙어야 첫 hook의 id 바뀜을 놓치지 않는다.
+    let mut ws = match args.wait_start {
+        true => Some(Ws::connect(&conn)?),
+        false => None,
+    };
+    let session = conn.post("/api/sessions", Some(&body), SPAWN_TIMEOUT)?;
+    let mut tracked = Tracked::new(session);
+    if let Some(ws) = &mut ws {
+        let limit = args.timeout.unwrap_or(START_TIMEOUT);
+        follow(ws, &mut tracked, Some(Instant::now() + limit), |t| {
+            if t.tag() != Some(t.id()) {
+                Verdict::Done
+            } else if is_terminal(t.status()) {
+                Verdict::Fail(CliError::new(
+                    Exit::Refused,
+                    format!(
+                        "session {} ended ({}) before Claude Code reported in",
+                        t.id(),
+                        t.status()
+                    ),
+                ))
+            } else {
+                Verdict::Keep
+            }
+        })
+        .map_err(|e| timeout_hint(e, &tracked, "Claude Code to report in", limit))?;
+    }
+    if let Some(ws) = ws {
+        ws.close();
+    }
+    if args.json {
+        return write_json(out, &tracked.session);
+    }
+    write_out(out, format!("{}\n", tracked.id()).as_bytes())
+}
+
+enum Verdict {
+    Done,
+    Fail(CliError),
+    Keep,
+}
+
+/// 시간 초과 오류에 무엇을 기다렸는지 붙인다. 다른 오류는 그대로.
+fn timeout_hint(e: CliError, t: &Tracked, what: &str, limit: Duration) -> CliError {
+    if e.exit != Exit::Timeout {
+        return e;
+    }
+    CliError::new(
+        Exit::Timeout,
+        format!(
+            "timed out after {limit:?} waiting for {what} (session {} is {})",
+            t.id(),
+            t.status()
+        ),
+    )
+}
+
+/// `check`가 끝났다고 할 때까지 이벤트로 세션을 따라간다.
+/// 세션이 사라지면 종료 코드 5, `deadline`이 지나면 7.
+fn follow(
+    ws: &mut Ws,
+    t: &mut Tracked,
+    deadline: Option<Instant>,
+    check: impl Fn(&Tracked) -> Verdict,
+) -> CliResult {
+    loop {
+        // observed 세션은 id가 바뀌지 않으니 지워지면 곧 사라진 것이다.
+        let gone_at = t.removed_at.map(|at| match t.tag() {
+            Some(_) => at + REMOVED_GRACE,
+            None => at,
+        });
+        if gone_at.is_none() {
+            match check(t) {
+                Verdict::Done => return Ok(()),
+                Verdict::Fail(e) => return Err(e),
+                Verdict::Keep => {}
+            }
+        }
+        let next = match (deadline, gone_at) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        match ws.next(next)? {
+            Some(Incoming::Event(v)) => t.apply(&v, Instant::now()),
+            Some(Incoming::Pong) => {}
+            None => {
+                let now = Instant::now();
+                if gone_at.is_some_and(|g| now >= g) {
+                    return Err(CliError::new(
+                        Exit::NotFound,
+                        format!("session {} is gone from the board", t.id()),
+                    ));
+                }
+                if deadline.is_some_and(|d| now >= d) {
+                    return Err(CliError::new(Exit::Timeout, "timed out"));
+                }
+            }
+        }
+    }
+}
+
+pub fn wait(
+    ctx: &Ctx,
+    id: &str,
+    until: Until,
+    timeout: Option<Duration>,
+    json: bool,
+    out: &mut dyn Write,
+) -> CliResult {
+    let conn = Conn::load(&ctx.runtime_path)?;
+    let deadline = timeout.map(|d| Instant::now() + d);
+    // WebSocket이 먼저다: 서버가 구독한 뒤에 REST로 읽어야 그 사이의 변경을 놓치지 않는다.
+    let mut ws = Ws::connect(&conn)?;
+    let mut tracked = Tracked::new(find_session(&conn, id)?);
+    let result = follow(&mut ws, &mut tracked, deadline, |t| {
+        if until.matches(t.status()) {
+            Verdict::Done
+        } else if is_terminal(t.status()) {
+            Verdict::Fail(CliError::new(
+                Exit::Refused,
+                format!(
+                    "session {} is {} and will not change any more",
+                    t.id(),
+                    t.status()
+                ),
+            ))
+        } else {
+            Verdict::Keep
+        }
+    });
+    ws.close();
+    result.map_err(|e| {
+        timeout_hint(
+            e,
+            &tracked,
+            "the session",
+            timeout.unwrap_or(Duration::ZERO),
+        )
+    })?;
+    if json {
+        return write_json(out, &tracked.session);
+    }
+    write_out(
+        out,
+        format!("{} {}\n", tracked.id(), tracked.status()).as_bytes(),
+    )
+}
+
+/// `send`를 보내도 되는 세션인지 (DESIGN.md 4.7). 권한 프롬프트에 글자를 넣는 것은 `--force`만.
+pub fn check_send(session: &Value, force: bool) -> CliResult {
+    require_owned(session, "send to")?;
+    let id = str_field(session, "id").unwrap_or_default();
+    let status = str_field(session, "status").unwrap_or_default();
+    if is_terminal(status) {
+        return Err(CliError::new(
+            Exit::Refused,
+            format!("cannot send to session {id}: it is {status}"),
+        ));
+    }
+    if status == "needs_permission" && !force {
+        return Err(CliError::new(
+            Exit::Refused,
+            format!(
+                "session {id} is waiting for a permission answer. Text sent now could answer that prompt, \
+                 and only a person may do that: answer it on the pitwall board. (--force sends anyway.)"
+            ),
+        ));
+    }
+    Ok(())
+}
+
+pub fn send(ctx: &Ctx, id: &str, text: &str, enter: bool, force: bool) -> CliResult {
+    if text.is_empty() && !enter {
+        return Err(CliError::new(
+            Exit::Usage,
+            "nothing to send: the text is empty and --enter is not set",
+        ));
+    }
+    let conn = Conn::load(&ctx.runtime_path)?;
+    let session = find_session(&conn, id)?;
+    check_send(&session, force)?;
+    let session_id = str_field(&session, "id").unwrap_or_default();
+    let mut ws = Ws::connect(&conn)?;
+    if !text.is_empty() {
+        ws.input(session_id, text)?;
+    }
+    if enter {
+        if !text.is_empty() {
+            std::thread::sleep(ENTER_DELAY);
+        }
+        ws.input(session_id, "\r")?;
+    }
+    // 서버가 입력을 PTY에 쓴 뒤에 끊는다.
+    ws.sync(|_| {})?;
+    ws.close();
+    Ok(())
+}
+
+pub fn stop(ctx: &Ctx, id: &str) -> CliResult {
+    let conn = Conn::load(&ctx.runtime_path)?;
+    let session = find_session(&conn, id)?;
+    require_owned(&session, "stop")?;
+    let path = format!(
+        "/api/sessions/{}/stop",
+        encode(str_field(&session, "id").unwrap_or_default())
+    );
+    conn.post(&path, None, REQUEST_TIMEOUT).map(|_| ())
+}
+
+/// `pty.output`이면 그 바이트.
+fn output_bytes(event: &Value) -> Option<Vec<u8>> {
+    if str_field(event, "type") != Some("pty.output") {
+        return None;
+    }
+    base64::engine::general_purpose::STANDARD
+        .decode(str_field(event, "data")?)
+        .ok()
+}
+
+pub fn tail(
+    ctx: &Ctx,
+    id: &str,
+    follow: bool,
+    bytes: Option<usize>,
+    out: &mut dyn Write,
+) -> CliResult {
+    let conn = Conn::load(&ctx.runtime_path)?;
+    let mut ws = Ws::connect(&conn)?;
+    let session = find_session(&conn, id)?;
+    require_owned(&session, "tail")?;
+    let mut tracked = Tracked::new(session);
+    // 이 연결은 터미널 하나만 attach하므로 오는 pty.output은 모두 이 세션의 것이다.
+    ws.attach(tracked.id())?;
+    let mut backlog = Vec::new();
+    ws.sync(|v| match output_bytes(&v) {
+        Some(chunk) => backlog.extend_from_slice(&chunk),
+        None => tracked.apply(&v, Instant::now()),
+    })?;
+    let start = bytes.map_or(0, |n| backlog.len().saturating_sub(n));
+    write_out(out, &backlog[start..])?;
+    if !follow {
+        ws.close();
+        return Ok(());
+    }
+    loop {
+        let quiet = if is_terminal(tracked.status()) {
+            Some(DRAIN_QUIET)
+        } else {
+            tracked.removed_at.map(|_| REMOVED_GRACE)
+        };
+        match ws.next(quiet.map(|q| Instant::now() + q))? {
+            Some(Incoming::Event(v)) => match output_bytes(&v) {
+                Some(chunk) => write_out(out, &chunk)?,
+                None => tracked.apply(&v, Instant::now()),
+            },
+            Some(Incoming::Pong) => {}
+            None if quiet.is_some() => {
+                ws.close();
+                return Ok(());
+            }
+            None => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::client::Place;
+
+    fn projects() -> Vec<Value> {
+        vec![
+            json!({"id": "p1", "name": "App", "path": "/nowhere/pitwall-test/app"}),
+            json!({"id": "p2", "name": "twin", "path": "/nowhere/pitwall-test/a/twin"}),
+            json!({"id": "p3", "name": "Twin", "path": "/nowhere/pitwall-test/b/twin"}),
+        ]
+    }
+
+    #[test]
+    fn project_by_id_name_or_path() {
+        let list = projects();
+        let cwd = Path::new("/nowhere/pitwall-test");
+        let id = |r: CliResult<&Value>| r.map(|p| p["id"].as_str().unwrap().to_owned());
+        assert_eq!(id(pick_project(&list, "p2", cwd)), Ok("p2".into()));
+        assert_eq!(id(pick_project(&list, "app", cwd)), Ok("p1".into()));
+        assert_eq!(
+            id(pick_project(&list, "/nowhere/pitwall-test/b/twin/", cwd)),
+            Ok("p3".into())
+        );
+        assert_eq!(id(pick_project(&list, "a/twin", cwd)), Ok("p2".into()));
+        assert_eq!(
+            pick_project(&list, "twin", cwd).unwrap_err().exit,
+            Exit::Usage
+        );
+        assert_eq!(
+            pick_project(&list, "nope", cwd).unwrap_err().exit,
+            Exit::NotFound
+        );
+    }
+
+    fn args(place: Place, prompt: Option<&str>) -> SpawnArgs {
+        SpawnArgs {
+            project: "app".into(),
+            place,
+            prompt: prompt.map(str::to_owned),
+            wait_start: false,
+            timeout: None,
+            json: false,
+        }
+    }
+
+    #[test]
+    fn launch_body_for_each_place() {
+        let cwd = Path::new("/nowhere/pitwall-test");
+        let place = |worktree: Option<&str>, main, existing: Option<&str>| Place {
+            worktree: worktree.map(str::to_owned),
+            main,
+            existing: existing.map(Into::into),
+        };
+        assert_eq!(
+            launch_body(
+                "p1",
+                &args(place(Some("feat/x"), false, None), Some("go")),
+                cwd
+            ),
+            json!({"project_id": "p1", "location": "new_worktree", "branch": "feat/x",
+                   "worktree": null, "prompt": "go"})
+        );
+        assert_eq!(
+            launch_body("p1", &args(place(None, true, None), None), cwd),
+            json!({"project_id": "p1", "location": "main_folder", "branch": null,
+                   "worktree": null, "prompt": null})
+        );
+        let body = launch_body("p1", &args(place(None, false, Some("wt/a")), None), cwd);
+        assert_eq!(body["location"], "existing_worktree");
+        let sent = body["worktree"].as_str().unwrap();
+        assert!(Path::new(sent).is_absolute(), "{sent}");
+        assert!(
+            sent.replace('\\', "/").ends_with("pitwall-test/wt/a"),
+            "{sent}"
+        );
+    }
+
+    #[test]
+    fn send_is_refused_for_observed_ended_and_permission_prompts() {
+        let owned = |status: &str| {
+            json!({"id": "s1", "status": status,
+                   "origin": {"kind": "owned", "tag": "3f0c1c4e-0000-4000-8000-000000000001"}})
+        };
+        let observed = json!({"id": "s2", "status": "working", "origin": {"kind": "observed"}});
+        assert_eq!(check_send(&observed, true).unwrap_err().exit, Exit::Refused);
+        for status in ["ended", "failed", "stopped"] {
+            assert_eq!(
+                check_send(&owned(status), true).unwrap_err().exit,
+                Exit::Refused,
+                "{status}"
+            );
+        }
+        for status in ["starting", "working", "needs_input", "idle"] {
+            assert_eq!(check_send(&owned(status), false), Ok(()), "{status}");
+        }
+        let e = check_send(&owned("needs_permission"), false).unwrap_err();
+        assert_eq!(e.exit, Exit::Refused);
+        assert!(e.message.contains("--force"), "{}", e.message);
+        assert_eq!(check_send(&owned("needs_permission"), true), Ok(()));
+    }
+
+    #[test]
+    fn only_pty_output_carries_bytes() {
+        assert_eq!(
+            output_bytes(&json!({"type": "pty.output", "session_id": "s", "data": "aGkK"})),
+            Some(b"hi\n".to_vec())
+        );
+        assert_eq!(
+            output_bytes(&json!({"type": "session.removed", "session_id": "s"})),
+            None
+        );
+        assert_eq!(
+            output_bytes(&json!({"type": "pty.output", "data": "!!"})),
+            None
+        );
+    }
+}

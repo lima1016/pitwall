@@ -1,5 +1,6 @@
 //! `pitwall` 실행 파일. 인자가 없으면 서버를 띄운다.
 
+mod client;
 mod embed;
 mod hook;
 mod init;
@@ -48,6 +49,9 @@ enum Command {
         /// Hook event name (e.g. Stop)
         event: String,
     },
+    // 실행 중인 서버에 붙는 명령 (sessions, spawn, wait, send, stop, tail). DESIGN.md 4.7
+    #[command(flatten)]
+    Client(client::Command),
 }
 
 fn main() -> ExitCode {
@@ -67,6 +71,7 @@ fn main() -> ExitCode {
             settings,
         } => run_init(yes, uninstall, settings),
         Command::Serve { port, no_open } => run_serve(port, !no_open),
+        Command::Client(command) => client::run(command),
     }
 }
 
