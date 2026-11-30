@@ -3,7 +3,7 @@
 > Your pit wall for Claude Code sessions.
 > A lightweight control tower that sits next to your IDE: see every session across every project, approve and reply from one screen, and keep each project's memory in view.
 
-**Status:** alpha. Windows desktop app is usable; build from source (no prebuilt release yet). The app UI is currently Korean only.
+**Status:** alpha. Windows desktop app is usable. The app UI is currently Korean only.
 
 ---
 
@@ -29,7 +29,27 @@ pitwall is a pit wall for that: one screen to watch every session, answer the on
 - **Desk pet**: a small pet that reacts to session state; import your own SVG.
 - Light / dark theme.
 
-## Install (Windows, from source)
+## Quick install (Windows)
+
+Requires [Claude Code](https://docs.anthropic.com/en/docs/claude-code) (`claude` on `PATH`). In PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/lima1016/pitwall/main/install.ps1 | iex
+```
+
+This downloads the latest [release](https://github.com/lima1016/pitwall/releases) (checksum-verified), installs it to `%LOCALAPPDATA%\Programs\pitwall`, adds a **pitwall** Start menu shortcut, and runs `pitwall init` to add the Claude Code hooks (it shows a diff and asks before changing `~/.claude/settings.json`). Run the same command again to update.
+
+Options (set before running): `$env:PITWALL_VERSION = "v0.1.0"` to pin a version, `$env:PITWALL_SKIP_INIT = "1"` to skip the hook step.
+
+Uninstall:
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\pitwall\pitwall.exe" init --uninstall   # removes only pitwall's hooks
+Remove-Item -Recurse "$env:LOCALAPPDATA\Programs\pitwall"
+Remove-Item "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\pitwall.lnk"
+```
+
+## Build from source (Windows)
 
 ### 1. Prerequisites
 
@@ -133,7 +153,8 @@ pitwall can start processes and answer permission prompts, so it is built to be 
 
 - [x] M0–M4: hooks, board, owned sessions (PTY), approvals, memory & git panels (web)
 - [x] M5: Flutter desktop app — terminal, approvals, sidebar tree, dashboard, split view, notifications, pet
-- [ ] M5 leftovers: "needs you" inbox, top-bar new session, packaged release (zip)
+- [x] Packaged Windows release + one-line installer
+- [ ] M5 leftovers: "needs you" inbox, top-bar new session
 - [ ] Later: GitHub Releases / winget / scoop, tray badge, global shortcut, macOS/Linux app
 
 ## Not affiliated with Anthropic
