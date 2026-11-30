@@ -1,0 +1,109 @@
+// 프로젝트 줄 누르기 = 그 프로젝트 터미널 (DESIGN.md 8.1 "사이드바 트리와 프로젝트 = 터미널", 13장).
+
+import 'package:flutter/painting.dart' show Axis;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pitwall_app/api/runtime.dart';
+import 'package:pitwall_app/api/types.dart';
+import 'package:pitwall_app/state/board_controller.dart';
+import 'package:pitwall_app/state/board_state.dart';
+
+Session s(String id, {String? project = 'p1', Status status = Status.working}) => Session(
+  id: id,
+  projectId: project,
+  workspace: r'C:\git\app',
+  branch: null,
+  origin: const ObservedOrigin(),
+  status: status,
+  currentActivity: null,
+  lastPrompt: null,
+  pending: null,
+  stale: false,
+  startedAt: null,
+  updatedAt: null,
+);
+
+const projects = [
+  ProjectSummary(id: 'p1', name: 'app', path: r'C:\git\app', sessionCount: 0, waitingCount: 0),
+  ProjectSummary(id: 'p2', name: 'web', path: r'C:\git\web', sessionCount: 0, waitingCount: 0),
+];
+
+BoardController controller(List<Session> sessions) {
+  final c = BoardController(loadRuntime: () => const RuntimeMissing());
+  addTearDown(c.dispose);
+  c.board.replace(projects, sessions);
+  return c;
+}
+
+void main() {
+  test('대기 세션을 크게 보기로 연다. 대시보드면 보드로, 거르기는 전체로', () {
+    final c = controller([s('a'), s('b', status: Status.needsInput), s('w', project: 'p2')]);
+    c.setFilter(const UnclassifiedFilter());
+    c.setView(AppView.dashboard);
+    c.openProject('p1');
+    expect(c.focused?.key, 'b');
+    expect(c.view, AppView.board);
+    expect(c.filter, const AllFilter());
+    expect(c.projectHome, isNull);
+  });
+
+  test('살아 있는 세션이 없으면 프로젝트 빈 화면: 크게 보기 없음, 거르기는 그 프로젝트', () {
+    final c = controller([s('a'), s('done', project: 'p2', status: Status.ended)]);
+    c.openSession(c.board.byKey('a')!);
+    c.openProject('p2');
+    expect(c.projectHome, 'p2');
+    expect(c.focused, isNull);
+    expect(c.split, isNull);
+    expect(c.filter, const ProjectFilter('p2'));
+  });
+
+  test('빈 화면에서 세션을 열면 빈 화면이 끝나고 거르기는 전체로 ([← 전체 보기]가 전체로 간다)', () {
+    final c = controller([s('a')]);
+    c.openProject('p2');
+    c.openSession(c.board.byKey('a')!);
+    expect(c.projectHome, isNull);
+    expect(c.focused?.key, 'a');
+    c.closeSession();
+    expect(c.filter, const AllFilter());
+    expect(c.projectHome, isNull);
+  });
+
+  test('범위 고르기·크게 보기 닫기는 빈 화면을 끝낸다', () {
+    final c = controller(const []);
+    c.openProject('p1');
+    c.setFilter(const AllFilter());
+    expect(c.projectHome, isNull);
+    c.openProject('p1');
+    c.closeSession();
+    expect(c.projectHome, isNull);
+  });
+
+  test('분할 중: 이미 칸에 있으면 그 칸을 활성, 없으면 활성 칸을 그 세션으로. 칸 수는 그대로', () {
+    final c = controller([s('a'), s('b'), s('w', project: 'p2', status: Status.needsPermission)]);
+    c.openSession(c.board.byKey('a')!);
+    final layout = c.split!;
+    final first = layout.activeId;
+    final second = layout.split(Axis.horizontal)!;
+    c.openInPane(second, c.board.byKey('b')!);
+
+    c.openProject('p2');
+    expect(c.split!.paneIds.map(c.split!.keyOf), ['a', 'w'], reason: '활성 칸(b)이 w로');
+    expect(c.focused?.key, 'w');
+
+    c.openSession(c.board.byKey('a')!);
+    expect(c.split!.activeId, first);
+    c.openProject('p2');
+    expect(c.split!.activeId, second, reason: 'w가 이미 열린 칸을 활성');
+    expect(c.split!.paneIds.length, 2);
+  });
+
+  test('분할 중 살아 있는 세션이 없는 프로젝트를 누르면 분할을 버리고 빈 화면', () {
+    final c = controller([s('a'), s('b')]);
+    c.openSession(c.board.byKey('a')!);
+    c.split!.split(Axis.horizontal);
+    c.openProject('p2');
+    expect(c.split, isNull);
+    expect(c.projectHome, 'p2');
+    c.openSession(c.board.byKey('b')!);
+    expect(c.split!.paneIds.length, 1, reason: '다시 열면 한 칸부터');
+  });
+}
