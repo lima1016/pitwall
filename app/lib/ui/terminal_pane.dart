@@ -20,6 +20,21 @@ final Map<ShortcutActivator, Intent> terminalShortcuts = {
       const PasteTextIntent(SelectionChangedCause.keyboard),
 };
 
+/// 디코딩된 조각을 받는 즉시 터미널에 쓴다. close는 할 일이 없다.
+class _TerminalSink implements Sink<String> {
+  _TerminalSink(this._terminal);
+
+  final Terminal _terminal;
+
+  @override
+  void add(String data) {
+    if (data.isNotEmpty) _terminal.write(data);
+  }
+
+  @override
+  void close() {}
+}
+
 class TerminalPane extends StatefulWidget {
   const TerminalPane({super.key, required this.hub, required this.tag, this.readOnly = false});
 
@@ -57,11 +72,10 @@ class _TerminalPaneState extends State<TerminalPane> implements PtyView {
     terminal.onResize = (cols, rows, _, _) => _sendSize(cols, rows);
     _terminal = terminal;
     _reported = null;
-    _decoder = const Utf8Decoder(allowMalformed: true).startChunkedConversion(
-      StringConversionSink.withCallback((s) {
-        if (s.isNotEmpty) terminal.write(s);
-      }),
-    );
+    // withCallback은 close 때 한 번만 내보내므로 쓰면 안 된다. 터미널 스트림은 닫히지 않는다.
+    _decoder = const Utf8Decoder(
+      allowMalformed: true,
+    ).startChunkedConversion(StringConversionSink.from(_TerminalSink(terminal)));
   }
 
   @override
