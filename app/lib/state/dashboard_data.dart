@@ -79,6 +79,10 @@ class MergedModel {
   final String model;
   double cost = 0;
   int tokens = 0;
+  int input = 0, output = 0, cacheRead = 0, cacheWrite = 0;
+
+  /// 종류별 합계 (프로젝트별 토큰과 같은 쌓은 막대용).
+  TokenTotals get totals => TokenTotals(input: input, output: output, cacheRead: cacheRead, cacheWrite: cacheWrite);
 }
 
 /// 처음 나온 순서를 지킨다 (정렬은 막대 목록을 만들 때 한다).
@@ -88,6 +92,10 @@ List<MergedModel> mergeModels(Iterable<ModelUsage> models) {
     final cur = byName.putIfAbsent(m.model, () => MergedModel(m.model));
     cur.cost += m.costUsd;
     cur.tokens += m.inputTokens + m.outputTokens + m.cacheReadTokens + m.cacheCreationTokens;
+    cur.input += m.inputTokens;
+    cur.output += m.outputTokens;
+    cur.cacheRead += m.cacheReadTokens;
+    cur.cacheWrite += m.cacheCreationTokens;
   }
   return byName.values.toList();
 }
