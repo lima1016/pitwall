@@ -1,0 +1,107 @@
+// 펫 파일 가져오기·불러오기·삭제 (DESIGN.md 8.1 "펫 (앱)" 저장·보안). 임시 폴더만 쓴다.
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pitwall_app/pet/pet_library.dart';
+import 'package:pitwall_app/pet/pet_settings.dart';
+import 'package:pitwall_app/pet/pet_svg.dart';
+
+const ok = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>';
+final sep = Platform.pathSeparator;
+
+void main() {
+  late Directory tmp;
+  late Directory root;
+  late PetLibrary lib;
+  var n = 0;
+
+  setUp(() {
+    tmp = Directory.systemTemp.createTempSync('pitwall-pet-lib-');
+    root = Directory('${tmp.path}${sep}pets');
+    lib = PetLibrary(root, newId: () => 'id${++n}');
+  });
+  tearDown(() => tmp.deleteSync(recursive: true));
+
+  File src(String name, Object content) {
+    final f = File('${tmp.path}$sep$name');
+    content is String ? f.writeAsStringSync(content) : f.writeAsBytesSync(content as List<int>);
+    return f;
+  }
+
+  test('새 펫: 검사 통과한 파일을 pets/<id>/base.svg로 복사, 이름은 파일 이름', () async {
+    final entry = await lib.importNew(src('My Cat.svg', ok));
+    expect(entry.id, 'id1');
+    expect(entry.name, 'My Cat');
+    expect(entry.slots, {PetSlot.base});
+    final copied = File('${root.path}${sep}id1${sep}base.svg');
+    expect(copied.readAsStringSync(), ok);
+    expect(await lib.load('id1', PetSlot.base), ok);
+  });
+
+  test('기본 id 생성기는 형식에 맞는 id를 만든다', () {
+    final a = defaultPetId();
+    expect(isValidPetId(a), isTrue);
+    expect(a == defaultPetId(), isFalse);
+  });
+
+  test('크기 초과·깨진 SVG는 거절하고 아무 것도 만들지 않는다', () async {
+    final big = src('big.svg', utf8.encode(ok.replaceFirst('<circle', '${' ' * maxPetSvgBytes}<circle')));
+    await expectLater(lib.importNew(big), throwsA(isA<PetSvgException>().having((e) => e.problem, 'p', PetSvgProblem.tooLarge)));
+    await expectLater(
+      lib.importNew(src('broken.svg', '<svg><g>')),
+      throwsA(isA<PetSvgException>().having((e) => e.problem, 'p', PetSvgProblem.broken)),
+    );
+    await expectLater(
+      lib.importNew(File('${tmp.path}${sep}missing.svg')),
+      throwsA(isA<PetSvgException>().having((e) => e.problem, 'p', PetSvgProblem.unreadable)),
+    );
+    expect(root.existsSync() ? root.listSync() : const [], isEmpty);
+  });
+
+  test('저장되는 파일은 외부 href를 지운 내용이다', () async {
+    final e = await lib.importNew(
+      src('x.svg', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><image href="https://evil.example/a.png"/></svg>'),
+    );
+    expect((await lib.load(e.id, PetSlot.base))!.contains('evil.example'), isFalse);
+  });
+
+  test('상태별 칸 가져오기·지우기, 펫 삭제', () async {
+    final e = await lib.importNew(src('a.svg', ok));
+    await lib.importSlot(e.id, PetSlot.waiting, src('w.svg', ok.replaceFirst('r="4"', 'r="3"')));
+    expect((await lib.load(e.id, PetSlot.waiting))!.contains('r="3"'), isTrue);
+    await expectLater(lib.importSlot(e.id, PetSlot.done, src('bad.svg', 'nope')), throwsA(isA<PetSvgException>()));
+    expect(File('${root.path}$sep${e.id}${sep}done.svg').existsSync(), isFalse);
+
+    await lib.removeSlot(e.id, PetSlot.waiting);
+    expect(await lib.load(e.id, PetSlot.waiting), isNull);
+
+    await lib.delete(e.id);
+    expect(Directory('${root.path}$sep${e.id}').existsSync(), isFalse);
+  });
+
+  test('불러올 때도 검사한다: 바깥에서 깨지거나 커진 파일은 null', () async {
+    final e = await lib.importNew(src('a.svg', ok));
+    final f = File('${root.path}$sep${e.id}${sep}base.svg');
+    f.writeAsStringSync('<svg><broken');
+    expect(await lib.load(e.id, PetSlot.base), isNull);
+    f.writeAsStringSync('<!DOCTYPE svg><svg xmlns="http://www.w3.org/2000/svg"/>');
+    expect(await lib.load(e.id, PetSlot.base), isNull);
+    f.deleteSync();
+    expect(await lib.load(e.id, PetSlot.base), isNull);
+  });
+
+  test('형식이 아닌 id는 경로로 쓰지 않는다', () async {
+    expect(await lib.load('..', PetSlot.base), isNull);
+    await expectLater(lib.delete(r'..\..'), throwsArgumentError);
+    await expectLater(lib.importSlot('../x', PetSlot.base, src('a.svg', ok)), throwsArgumentError);
+    expect(tmp.existsSync(), isTrue);
+  });
+
+  test('파일 이름에서 펫 이름 만들기', () {
+    expect(petNameFromPath(r'C:\pics\Robot Friend.SVG'), 'Robot Friend');
+    expect(petNameFromPath('/x/.svg'), '펫');
+    expect(petNameFromPath('/x/${'n' * 80}.svg').length, maxPetNameLength);
+  });
+}
