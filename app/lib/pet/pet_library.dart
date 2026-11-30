@@ -37,16 +37,17 @@ class PetLibrary {
 
   File _file(String id, PetSlot slot) => File('${_dir(id).path}${_sep()}${slot.fileName}');
 
-  static Future<String> _readChecked(File src) async {
+  static Future<String> _readChecked(File src, int maxBytes) async {
+    final limit = effectivePetSvgLimit(maxBytes);
     final List<int> bytes;
     try {
       // 크기를 먼저 보고 큰 파일은 읽지 않는다.
-      if (await src.length() > maxPetSvgBytes) throw const PetSvgException(PetSvgProblem.tooLarge);
+      if (await src.length() > limit) throw PetSvgException(PetSvgProblem.tooLarge, limitBytes: limit);
       bytes = await src.readAsBytes();
     } on FileSystemException {
       throw const PetSvgException(PetSvgProblem.unreadable);
     }
-    return checkPetSvg(bytes);
+    return checkPetSvg(bytes, maxBytes: limit);
   }
 
   Future<void> _write(File f, String text) async {
@@ -57,8 +58,9 @@ class PetLibrary {
   }
 
   /// [src]를 기본 그림으로 하는 새 펫. 검사 실패면 [PetSvgException], 아무것도 만들지 않는다.
-  Future<PetEntry> importNew(File src) async {
-    final text = await _readChecked(src);
+  /// [maxBytes]는 사용자가 고른 가져오기 상한(`PetSettings.maxSvgBytes`).
+  Future<PetEntry> importNew(File src, {int maxBytes = defaultPetSvgKb * 1024}) async {
+    final text = await _readChecked(src, maxBytes);
     var id = _newId();
     while (await _dir(id).exists()) {
       id = _newId();
@@ -73,9 +75,9 @@ class PetLibrary {
   }
 
   /// 칸 하나를 [src]로 바꾼다.
-  Future<void> importSlot(String id, PetSlot slot, File src) async {
+  Future<void> importSlot(String id, PetSlot slot, File src, {int maxBytes = defaultPetSvgKb * 1024}) async {
     final target = _file(id, slot);
-    final text = await _readChecked(src);
+    final text = await _readChecked(src, maxBytes);
     await _write(target, text);
   }
 
@@ -91,10 +93,11 @@ class PetLibrary {
   }
 
   /// 칸 내용(정리된 SVG). 없거나 형식이 아니거나 검사에 실패하면 null (조용히 내장 펫으로).
+  /// 크기는 절대 상한만 본다: 가져오기 상한을 낮춰도 이미 가져온 더 큰 펫은 그대로 보인다.
   Future<String?> load(String id, PetSlot slot) async {
     if (!isValidPetId(id)) return null;
     try {
-      return await _readChecked(_file(id, slot));
+      return await _readChecked(_file(id, slot), petSvgHardLimitBytes);
     } on PetSvgException {
       return null;
     } on FileSystemException {

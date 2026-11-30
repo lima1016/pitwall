@@ -307,6 +307,24 @@ void main() {
       expect(store.saves.last.position, PetPosition.corner);
     });
 
+    testWidgets('최대 파일 크기: 다섯 값이 보이고, 고르면 저장되고 안내 문구가 바뀐다', (tester) async {
+      final (pet, store) = await pumpMenu(tester);
+      expect(find.text(Ko.petMaxSvg), findsOneWidget);
+      for (final kb in petSvgLimitChoicesKb) {
+        expect(find.byKey(ValueKey('pet-seg-$kb')), findsOneWidget);
+      }
+      expect(find.text(Ko.petImportHint('5MB')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('pet-seg-20480')));
+      await tester.pumpAndSettle();
+      expect(pet.settings.maxSvgKb, 20480);
+      expect(store.saves.last.maxSvgKb, 20480);
+      expect(find.text(Ko.petImportHint('20MB')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('pet-seg-512')));
+      await tester.pumpAndSettle();
+      expect(store.saves.last.maxSvgKb, 512);
+      expect(find.text(Ko.petImportHint('512KB')), findsOneWidget);
+    });
+
     testWidgets('가져온 펫: 이름 바꾸기(빈 이름 거절)와 상태별 칸 목록, 라이트 테마', (tester) async {
       const entry = PetEntry(id: 'cat1', name: '고양이', slots: {PetSlot.base, PetSlot.waiting});
       final (pet, _) = await pumpMenu(

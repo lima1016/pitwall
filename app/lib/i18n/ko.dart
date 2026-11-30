@@ -321,7 +321,15 @@ abstract final class Ko {
   static const petInUse = '사용 중';
   static const petUse = '이 펫 쓰기';
   static const petImport = 'SVG 가져오기…';
-  static const petImportHint = 'SVG 512KB 이하. 상태별 그림이 없으면 기본 그림에 움직임으로 상태를 보여 줍니다.';
+  static String petImportHint(String limit) => 'SVG $limit 이하. 상태별 그림이 없으면 기본 그림에 움직임으로 상태를 보여 줍니다.';
+  static const petMaxSvg = '최대 파일 크기';
+
+  /// SVG 크기 상한 표시. 1MB 단위로 떨어지면 MB, 아니면 KB.
+  static String petSvgSize(int bytes) {
+    const mb = 1024 * 1024;
+    return bytes >= mb && bytes % mb == 0 ? '${bytes ~/ mb}MB' : '${bytes ~/ 1024}KB';
+  }
+
   static const petImporting = '가져오는 중…';
   static const petRename = '이름 바꾸기';
   static const petNameHint = '펫 이름';
@@ -343,7 +351,8 @@ abstract final class Ko {
   static const petMoodWorking = '펫: 작업 중';
   static const petMoodWaiting = '펫: 대기 중인 세션이 있음';
   static const petMoodDone = '펫: 작업을 마침';
-  static const petErrTooLarge = 'SVG가 512KB보다 큽니다.';
+  static String petErrTooLarge(String limit, {bool canRaise = false}) =>
+      canRaise ? 'SVG가 $limit보다 큽니다. 위의 "$petMaxSvg"에서 상한을 올릴 수 있습니다.' : 'SVG가 $limit보다 큽니다.';
   static const petErrNotUtf8 = 'UTF-8 텍스트 SVG가 아닙니다.';
   static const petErrDoctype = 'DOCTYPE·ENTITY가 든 SVG는 받지 않습니다.';
   static const petErrNotSvg = 'SVG 파일이 아닙니다.';
