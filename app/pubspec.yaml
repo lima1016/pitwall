@@ -24,3 +24,21 @@ flutter:
   uses-material-design: true
   assets:
     - assets/pets/default.svg
+  # 글꼴 (SIL OFL, 라이선스는 같은 폴더의 *-OFL.txt). DESIGN.md 8.1 "M6.0 UI 개편".
+  fonts:
+    - family: Pretendard
+      fonts:
+        - asset: assets/fonts/Pretendard-Regular.otf
+          weight: 400
+        - asset: assets/fonts/Pretendard-Medium.otf
+          weight: 500
+        - asset: assets/fonts/Pretendard-SemiBold.otf
+          weight: 600
+        - asset: assets/fonts/Pretendard-Bold.otf
+          weight: 700
+    - family: JetBrains Mono
+      fonts:
+        - asset: assets/fonts/JetBrainsMono-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/JetBrainsMono-Medium.ttf
+          weight: 500
