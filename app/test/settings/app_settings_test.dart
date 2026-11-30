@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pitwall_app/i18n/strings.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 
 void main() {
@@ -124,6 +126,116 @@ void main() {
       expect(ThemeChoice.light.mode.name, 'light');
       expect(ThemeChoice.dark.mode.name, 'dark');
       expect(ThemeChoice.system.mode.name, 'system');
+    });
+  });
+
+  group('language (DESIGN.md 8.1 "언어")', () {
+    void write(String body) {
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync(body);
+    }
+
+    test('없음·깨짐·모르는 값·잘못된 타입이면 system', () {
+      expect(SettingsStore(null).loadLanguage(), LanguageChoice.system);
+      expect(SettingsStore(file).loadLanguage(), LanguageChoice.system);
+      for (final body in ['{oops', '[]', '{}', '{"language": "ja"}', '{"language": "KO"}', '{"language": 1}']) {
+        write(body);
+        expect(SettingsStore(file).loadLanguage(), LanguageChoice.system, reason: body);
+      }
+    });
+
+    test('저장하고 다시 읽는다', () async {
+      final store = SettingsStore(file);
+      for (final c in LanguageChoice.values) {
+        await store.saveLanguage(c);
+        expect(SettingsStore(file).loadLanguage(), c);
+      }
+      final json = jsonDecode(file.readAsStringSync()) as Map<String, Object?>;
+      expect(json, {'language': 'en'}, reason: '언어 말고 다른 값(토큰·포트 등)은 넣지 않는다');
+    });
+
+    test('언어를 저장해도 theme·server_exe·sidebar_expanded·pet·모르는 필드는 그대로', () async {
+      final before = {
+        'theme': 'dark',
+        'server_exe': r'D:\pitwall.exe',
+        'sidebar_expanded': ['p1'],
+        'pet': {'enabled': true, 'size': 64},
+        'future_field': 1,
+      };
+      write('\uFEFF${jsonEncode(before)}');
+      await LanguageController(SettingsStore(file), systemLocale: () => const Locale('ko')).setChoice(LanguageChoice.en);
+      final json = jsonDecode(file.readAsStringSync()) as Map<String, Object?>;
+      expect(json, {...before, 'language': 'en'});
+    });
+
+    test('테마를 저장해도 language는 그대로', () async {
+      write(jsonEncode({'language': 'en'}));
+      await SettingsStore(file).saveTheme(ThemeChoice.light);
+      expect(SettingsStore(file).loadLanguage(), LanguageChoice.en);
+    });
+
+    test('system 해석: Windows UI 언어가 한국어면 ko, 그 밖에는 en', () {
+      expect(resolveLanguage(LanguageChoice.system, const Locale('ko')), AppLanguage.ko);
+      expect(resolveLanguage(LanguageChoice.system, const Locale('ko', 'KR')), AppLanguage.ko);
+      for (final l in [const Locale('en'), const Locale('en', 'US'), const Locale('ja', 'JP'), const Locale('zh'), const Locale('und')]) {
+        expect(resolveLanguage(LanguageChoice.system, l), AppLanguage.en, reason: '$l');
+      }
+      expect(resolveLanguage(LanguageChoice.ko, const Locale('en')), AppLanguage.ko);
+      expect(resolveLanguage(LanguageChoice.en, const Locale('ko')), AppLanguage.en);
+    });
+  });
+
+  group('LanguageController', () {
+    test('처음 값은 저장된 값이고 현재 사전(L)을 그 언어로 맞춘다', () {
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync('{"language": "en"}');
+      final c = LanguageController(SettingsStore(file), systemLocale: () => const Locale('ko'));
+      expect(c.choice, LanguageChoice.en);
+      expect(c.language, AppLanguage.en);
+      expect(currentLanguage, AppLanguage.en);
+      expect(L.permAllow, 'Allow');
+    });
+
+    test('system이면 시스템 로케일을 따른다', () {
+      LanguageController(SettingsStore(null), systemLocale: () => const Locale('ja'));
+      expect(currentLanguage, AppLanguage.en);
+      LanguageController(SettingsStore(null), systemLocale: () => const Locale('ko', 'KR'));
+      expect(currentLanguage, AppLanguage.ko);
+    });
+
+    test('바꾸면 알리고 저장하고 현재 사전을 바꾼다. 같은 값이면 알리지 않는다', () async {
+      final c = LanguageController(SettingsStore(file), systemLocale: () => const Locale('ko'));
+      expect(c.choice, LanguageChoice.system);
+      expect(currentLanguage, AppLanguage.ko);
+      var notified = 0;
+      c.addListener(() => notified++);
+      await c.setChoice(LanguageChoice.en);
+      expect(notified, 1);
+      expect(L.permAllow, 'Allow');
+      expect(SettingsStore(file).loadLanguage(), LanguageChoice.en);
+      await c.setChoice(LanguageChoice.en);
+      expect(notified, 1, reason: '같은 값이면 알리지 않는다');
+      await c.setChoice(LanguageChoice.system);
+      expect(notified, 2);
+      expect(currentLanguage, AppLanguage.ko);
+    });
+
+    test('system일 때 시스템 언어가 바뀌면 따라가고, 직접 고른 언어는 그대로', () async {
+      var locale = const Locale('ko');
+      final c = LanguageController(SettingsStore(null), systemLocale: () => locale);
+      var notified = 0;
+      c.addListener(() => notified++);
+      locale = const Locale('en');
+      c.systemLocaleChanged();
+      expect(currentLanguage, AppLanguage.en);
+      expect(notified, 1);
+      c.systemLocaleChanged();
+      expect(notified, 1, reason: '해석 결과가 같으면 알리지 않는다');
+
+      await c.setChoice(LanguageChoice.ko);
+      locale = const Locale('ja');
+      c.systemLocaleChanged();
+      expect(currentLanguage, AppLanguage.ko);
     });
   });
 }
