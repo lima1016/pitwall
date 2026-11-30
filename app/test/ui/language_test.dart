@@ -218,8 +218,10 @@ void main() {
             setup: dash.standard,
           );
           await dash.openDashboard(tester);
-          // 패널 제목은 대문자로 그린다(Label upper).
-          expect(find.text(en.dashProjectTokens.toUpperCase()), findsOneWidget);
+          // 패널 제목은 목업 `.ph`처럼 대문자로 바꾸지 않는다. 머리줄 부제와 타일도 영어.
+          expect(find.text(en.dashProjectTokens), findsOneWidget);
+          expect(find.text(en.dashRange(2)), findsOneWidget);
+          expect(find.text(en.dashCostSub), findsOneWidget);
           expectClean(tester);
           // 프로젝트 상세를 펼쳐 모델 표까지.
           await tester.ensureVisible(find.byKey(const ValueKey('project-toggle-p1')));

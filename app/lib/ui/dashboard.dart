@@ -1,9 +1,11 @@
 // 사용량·비용 대시보드 (DESIGN.md 8장 "사용량/비용 대시보드"·"모니터링 보드 레이아웃", 8.1 "M5.4 대시보드").
 // 웹 web/src/components/Dashboard.tsx를 옮겼다. 상단 바의 [보드 | 대시보드] 전환과 돌아가기 칩도 여기 둔다.
-// 본문은 앱만 토큰 중심으로 다시 짰다 (8.1 "가독성 개편 + 프로젝트별 토큰"): 요약 → 프로젝트별 토큰 → 모델별 → 프로젝트 상세.
+// 본문은 앱만 토큰 중심으로 다시 짰고 (8.1 "가독성 개편 + 프로젝트별 토큰"), M6.0에서 목업 `#dash` 모양으로 맞췄다:
+// 머리줄 → 스탯 타일 4개 → [모델별 | 프로젝트별] 패널 → 프로젝트 상세 패널 (8.1 "M6.0 UI 개편" 대시보드).
 
 import 'package:material_ui/material_ui.dart';
 
+import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
 import '../state/dashboard_data.dart';
@@ -15,9 +17,13 @@ import 'common.dart';
 import 'dashboard_projects.dart';
 import 'dashboard_token_chart.dart';
 
-/// 대시보드 안 패딩·간격. 다른 화면의 8px 밀도 규칙 대신 넉넉하게 둔다 (DESIGN.md 8장).
-const _pad = 20.0;
-const _gap = S.s3;
+/// 목업 `.dash`/`.panel`/`.tile` 간격: 좌우 28, 패널·타일 사이 16, 패널 본문 18, 제목 줄 12×16.
+const _padX = 28.0;
+const _gap = 16.0;
+const _pad = 18.0;
+
+/// 이 폭 이상이면 모델별·프로젝트별 패널을 나란히 (목업 `.charts` 1.4fr 1fr).
+const _sideBySide = 880.0;
 
 // ---------------------------------------------------------------------------
 // 상단 바
@@ -195,56 +201,99 @@ class _DashboardState extends State<Dashboard> {
     final tokens = TokenTotals.of(allModels);
     final anyFailed = loads.values.any((l) => l is UsageFailed);
     final all = countByGroup(sessions);
+    final permission = sessions.where((s) => s.status == Status.needsPermission).length;
+    final input = sessions.where((s) => s.status == Status.needsInput).length;
     final projectRows = projectTokenRows(projects, loads);
     final modelRows = modelTokenStackRows(mergeModels(allModels));
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(S.s4),
+    // 프로젝트별 토큰: 범례(전체 합계 포함) + 쌓은 막대. 비용 열이 있어 머리줄에 참고값 안내.
+    final projectPanel = DashPanel(
+      key: const ValueKey('project-token-chart'),
+      title: L.dashProjectTokens,
+      trailing: const CostNote(),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // 제목 줄
-          Row(
-            children: [
-              Expanded(child: Text(L.dashTitle, style: F.text(size: 18, weight: 590, color: p.fg))),
-              PwButton(label: L.dashRefresh, icon: Icons.refresh, kind: ButtonKind.secondary, onPressed: _loader.reload),
-            ],
-          ),
-          const SizedBox(height: _pad),
-          // 요약 줄: 총 토큰이 먼저, 비용은 맨 끝의 보조 정보.
+          TokenLegend(key: const ValueKey('token-legend'), totals: tokens),
+          const SizedBox(height: S.s3),
+          TokenStackList(rows: projectRows),
+        ],
+      ),
+    );
+    final modelPanel = modelRows.isEmpty
+        ? null
+        : DashPanel(
+            key: const ValueKey('model-usage-panel'),
+            title: L.dashModelUsage,
+            trailing: const CostNote(),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const TokenLegend(),
+                const SizedBox(height: S.s3),
+                TokenStackList(key: const ValueKey('model-token-chart'), rows: modelRows),
+              ],
+            ),
+          );
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(_padX, 18, _padX, 28),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _DashHead(projects: projects.length, onRefresh: _loader.reload),
+          const SizedBox(height: 14),
+          // 스탯 타일 4개 (목업 `.tiles`). 값은 이미 있는 데이터로만 만든다.
           _Grid(
-            minWidth: 150,
+            minWidth: 170,
             equalHeight: true,
             children: [
               StatTile(
+                valueKey: 'summary-sessions',
+                label: L.dashSessionsTile,
+                value: '${sessions.length}',
+                sub: _sub(p, '${L.countWorking} ${all.working} · ${L.countDone} ${all.done}'),
+              ),
+              StatTile(
                 valueKey: 'summary-tokens',
+                label: L.dashTokensTile,
                 value: formatCompact(tokens.all),
                 tooltip: L.dashExactTokens(formatTokens(tokens.all)),
-                label: _statLabel(p, L.dashTotalTokenTile),
+                sub: _sub(
+                  p,
+                  '${L.tokenInput} ${formatCompact(tokens.input)} · ${L.tokenOutput} ${formatCompact(tokens.output)}',
+                ),
               ),
               StatTile(
                 valueKey: 'summary-waiting',
+                label: L.groupWaiting,
                 value: '${all.waiting}',
-                label: _statLabel(p, L.countWaiting),
                 hot: all.waiting > 0,
+                sub: _sub(
+                  p,
+                  '${L.status(Status.needsPermission)} $permission · ${L.status(Status.needsInput)} $input',
+                ),
               ),
-              StatTile(valueKey: 'summary-working', value: '${all.working}', label: _statLabel(p, L.countWorking)),
-              StatTile(valueKey: 'summary-done', value: '${all.done}', label: _statLabel(p, L.countDone)),
               StatTile(
                 valueKey: 'dashboard-total',
+                label: L.dashApiCost,
                 value: formatUsd(totalCost),
-                muted: true,
-                label: Wrap(
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: S.s2,
-                  runSpacing: 2,
-                  children: [_statLabel(p, L.dashTotalCost), const CostNote()],
+                sub: Tooltip(
+                  message: L.costNoteTip,
+                  waitDuration: const Duration(milliseconds: 300),
+                  child: Row(
+                    children: [
+                      Flexible(child: _sub(p, L.dashCostSub)),
+                      const SizedBox(width: 4),
+                      Icon(Icons.info_outline, size: 12, color: p.faint),
+                    ],
+                  ),
                 ),
               ),
             ],
           ),
           if (anyFailed) ...[
-            const SizedBox(height: S.s3 - 4),
+            const SizedBox(height: S.s3),
             Row(
               children: [
                 Icon(Icons.info_outline, size: 13, color: p.muted),
@@ -259,38 +308,30 @@ class _DashboardState extends State<Dashboard> {
               child: _Empty(icon: Icons.folder_open_outlined, title: L.dashEmptyTitle, hint: L.dashEmpty),
             )
           else ...[
-            // 핵심 패널: 어느 프로젝트가 토큰을 얼마나 썼나.
-            DashPanel(
-              key: const ValueKey('project-token-chart'),
-              title: PanelTitle(L.dashProjectTokens, costNote: true),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  TokenLegend(key: const ValueKey('token-legend'), totals: tokens),
-                  const SizedBox(height: S.s3 - 4),
-                  TokenStackList(rows: projectRows),
-                ],
-              ),
-            ),
-            if (modelRows.isNotEmpty) ...[
-              const SizedBox(height: _gap),
-              DashPanel(
-                key: const ValueKey('model-usage-panel'),
-                title: PanelTitle(L.dashModelUsage, costNote: true),
-                child: Column(
+            // 목업 `.charts`: 넓으면 [모델별 1.4 | 프로젝트별 1], 좁으면 핵심인 프로젝트별이 위.
+            LayoutBuilder(
+              builder: (context, box) {
+                if (modelPanel == null) return projectPanel;
+                if (box.maxWidth >= _sideBySide) {
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(flex: 14, child: modelPanel),
+                      const SizedBox(width: _gap),
+                      Expanded(flex: 10, child: projectPanel),
+                    ],
+                  );
+                }
+                return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const TokenLegend(),
-                    const SizedBox(height: S.s3 - 4),
-                    TokenStackList(key: const ValueKey('model-token-chart'), rows: modelRows),
-                  ],
-                ),
-              ),
-            ],
+                  children: [projectPanel, const SizedBox(height: _gap), modelPanel],
+                );
+              },
+            ),
             const SizedBox(height: _gap),
             DashPanel(
               key: const ValueKey('project-details'),
-              title: PanelTitle(L.dashProjectDetails),
+              title: L.dashProjectDetails,
               padding: S.s2,
               child: ProjectDetailList(rows: projectRows, projects: projects, sessions: sessions, loads: loads),
             ),
@@ -300,7 +341,57 @@ class _DashboardState extends State<Dashboard> {
     );
   }
 
-  Widget _statLabel(Palette p, String text) => Text(text, style: F.text(size: 12, weight: 510, color: p.muted));
+  /// 타일 부제 (목업 `.tile .d`).
+  static Widget _sub(Palette p, String text) => Text(
+    text,
+    maxLines: 2,
+    overflow: TextOverflow.ellipsis,
+    style: tabular(F.text(size: 11.5, color: p.faint)),
+  );
+}
+
+/// 대시보드 머리줄 (목업 `#dash .head`): 제목 + "전체 기간 · 프로젝트 N개" + [새로고침].
+/// 목업의 기간 세그먼트(오늘/7일/30일)는 없다: 사용량 API가 기간을 거르지 않는다 (8.1 "M6.0 UI 개편" 대시보드).
+class _DashHead extends StatelessWidget {
+  const _DashHead({required this.projects, required this.onRefresh});
+  final int projects;
+  final VoidCallback onRefresh;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Row(
+      key: const ValueKey('dash-head'),
+      children: [
+        Expanded(
+          child: Wrap(
+            spacing: 12,
+            runSpacing: 2,
+            crossAxisAlignment: WrapCrossAlignment.end,
+            children: [
+              Text(
+                L.dashTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: F.text(size: 17, weight: 590, color: p.fg).copyWith(letterSpacing: -0.25),
+              ),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 1),
+                child: Text(
+                  L.dashRange(projects),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: F.text(size: 12.5, color: p.muted),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: S.s2),
+        PwButton(label: L.dashRefresh, icon: Icons.refresh, kind: ButtonKind.secondary, onPressed: onRefresh),
+      ],
+    );
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -357,23 +448,25 @@ class CostNote extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.info_outline, size: 12, color: p.muted),
-          const SizedBox(width: 3),
-          // 좁은 타일에서는 줄을 바꾼다.
-          Flexible(child: Text(L.costNote, style: F.text(size: 11, color: p.muted))),
+          Icon(Icons.info_outline, size: 12, color: p.faint),
+          const SizedBox(width: 4),
+          // 좁은 패널에서는 줄을 바꾼다.
+          Flexible(child: Text(L.costNote, style: F.text(size: 11.5, weight: 500, color: p.faint))),
         ],
       ),
     );
   }
 }
 
-/// Grafana식 패널: 제목 표시줄(작은 라벨 + 옅은 아래 테두리) + 내용. 그림자 없이 표면과 테두리로만 구분한다.
+/// 목업 `.panel`: 표면 + 1px 테두리(반경 10), 제목 줄(`.ph`: 12×16, 12.5px 600, 아래 구분선, 오른쪽 안내) + 본문(18).
 class DashPanel extends StatelessWidget {
   const DashPanel({super.key, this.title, this.trailing, required this.child, this.padding = _pad});
-  final Widget? title;
+  final String? title;
   final Widget? trailing;
   final Widget child;
   final double padding;
+
+  static const radius = 10.0;
 
   @override
   Widget build(BuildContext context) {
@@ -381,7 +474,7 @@ class DashPanel extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: p.surface,
-        borderRadius: BorderRadius.circular(R.md),
+        borderRadius: BorderRadius.circular(radius),
         border: Border.all(color: p.line),
       ),
       child: Column(
@@ -389,12 +482,21 @@ class DashPanel extends StatelessWidget {
         children: [
           if (title != null)
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: _pad, vertical: 12),
-              decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.lineSoft))),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line))),
+              // 안내는 오른쪽 끝 (목업 `.ph` space-between). 둘 다 길면 반씩 나눠 말줄임·줄바꿈.
               child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Expanded(child: title!),
-                  if (trailing != null) ...[const SizedBox(width: S.s2), trailing!],
+                  Flexible(
+                    child: Text(
+                      title!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: F.text(size: 12.5, weight: 590, color: p.fg2),
+                    ),
+                  ),
+                  if (trailing != null) ...[const SizedBox(width: S.s2), Flexible(child: trailing!)],
                 ],
               ),
             ),
@@ -405,71 +507,58 @@ class DashPanel extends StatelessWidget {
   }
 }
 
-/// 패널 제목: 작은 대문자 라벨. 비용 열이 있는 패널이면 안내를 붙인다.
-class PanelTitle extends StatelessWidget {
-  const PanelTitle(this.text, {super.key, this.costNote = false});
-  final String text;
-  final bool costNote;
-
-  @override
-  Widget build(BuildContext context) => Wrap(
-    crossAxisAlignment: WrapCrossAlignment.center,
-    spacing: S.s2,
-    runSpacing: 2,
-    children: [Label(text, upper: true), if (costNote) const CostNote()],
-  );
-}
-
-/// 요약 숫자 하나 + 아래 라벨. 숫자는 22px로 작게, 축약했으면 정확한 값은 툴팁.
-/// 입력 대기가 있으면 hot, 비용처럼 보조 정보면 muted.
+/// 목업 `.tile`: 라벨(12px) → 큰 숫자(30px) → 부제(11.5px). 축약했으면 정확한 값은 툴팁.
+/// 나를 기다리는 세션이 있으면 hot.
 class StatTile extends StatelessWidget {
   const StatTile({
     super.key,
     required this.value,
     required this.label,
     required this.valueKey,
+    this.sub,
     this.hot = false,
-    this.muted = false,
     this.tooltip,
   });
   final String value;
-  final Widget label;
+  final String label;
   final String valueKey;
+  final Widget? sub;
   final bool hot;
-  final bool muted;
   final String? tooltip;
 
-  static const valueSize = 22.0;
+  static const valueSize = 30.0;
 
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    final color = hot ? p.hot : (muted ? p.fg2 : p.fg);
     Widget number = KeyedSubtree(
       key: ValueKey(valueKey),
       child: Text(
         value,
         maxLines: 1,
-        style: tabular(F.text(size: valueSize, weight: 590, color: color, height: 1.15)).copyWith(letterSpacing: -0.3),
+        style: tabular(
+          F.text(size: valueSize, weight: 650, color: hot ? p.hot : p.fg, height: 1.2),
+        ).copyWith(letterSpacing: -0.6),
       ),
     );
     if (tooltip != null) {
       number = Tooltip(message: tooltip, waitDuration: const Duration(milliseconds: 300), child: number);
     }
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: S.s3, vertical: 14),
+      padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
       decoration: BoxDecoration(
         color: hot ? Color.alphaBlend(p.hotBg, p.surface) : p.surface,
-        borderRadius: BorderRadius.circular(R.md),
-        border: Border.all(color: hot ? p.hot.withValues(alpha: 0.4) : p.line),
+        borderRadius: BorderRadius.circular(DashPanel.radius),
+        border: Border.all(color: hot ? p.hotLine : p.line),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          label,
-          const SizedBox(height: S.s1 + 2),
+          Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 12, color: p.muted)),
+          const SizedBox(height: 6),
           // 아주 좁은 칸에서도 넘치지 않게 칸에 맞게 줄인다.
           FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: number),
+          if (sub != null) ...[const SizedBox(height: 2), sub!],
         ],
       ),
     );

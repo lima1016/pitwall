@@ -365,8 +365,6 @@ class EnStrings extends Strings {
   @override
   final dashRefresh = 'Refresh';
   @override
-  final dashTotalCost = 'Total cost';
-  @override
   final costNote = '(API equivalent, for reference)';
   @override
   final costNoteTip =
@@ -416,6 +414,16 @@ class EnStrings extends Strings {
   final dashShortDone = 'Done';
   @override
   String dashExactTokens(String n) => '$n tokens';
+  @override
+  String dashRange(int projects) => 'All time · ${_plural(projects, '1 project', '$projects projects')}';
+  @override
+  final dashSessionsTile = 'Sessions';
+  @override
+  final dashTokensTile = 'Tokens';
+  @override
+  final dashApiCost = 'API-equivalent cost';
+  @override
+  final dashCostSub = 'For reference, not your subscription bill';
 
   // 메모리/Git 패널 (웹 panel.* / memory.* / git.*)
   @override

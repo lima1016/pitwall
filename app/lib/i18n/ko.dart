@@ -355,8 +355,6 @@ class KoStrings extends Strings {
   @override
   final dashRefresh = '새로고침';
   @override
-  final dashTotalCost = '총 비용';
-  @override
   final costNote = '(API 환산, 참고용)';
   @override
   final costNoteTip =
@@ -406,6 +404,17 @@ class KoStrings extends Strings {
   final dashShortDone = '완료';
   @override
   String dashExactTokens(String n) => '$n 토큰';
+  // M6.0 대시보드 (DESIGN.md 8.1 "M6.0 UI 개편" 대시보드). 서버가 기간을 거르지 않아 전체 기간이다.
+  @override
+  String dashRange(int projects) => '전체 기간 · 프로젝트 $projects개';
+  @override
+  final dashSessionsTile = '세션';
+  @override
+  final dashTokensTile = '토큰';
+  @override
+  final dashApiCost = 'API 환산 비용';
+  @override
+  final dashCostSub = '구독 요금과 무관한 참고값';
 
   // 메모리/Git 패널 (M5.5, 웹 panel.* / memory.* / git.*)
   @override

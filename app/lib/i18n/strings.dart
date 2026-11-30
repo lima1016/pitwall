@@ -225,7 +225,6 @@ abstract class Strings {
   String get countDone;
   String get dashTitle;
   String get dashRefresh;
-  String get dashTotalCost;
   String get costNote;
   String get costNoteTip;
   String get tokenInput;
@@ -250,6 +249,12 @@ abstract class Strings {
   String get dashShortWorking;
   String get dashShortDone;
   String dashExactTokens(String n);
+  // M6.0 대시보드 (목업 #dash): 머리줄 부제와 스탯 타일
+  String dashRange(int projects);
+  String get dashSessionsTile;
+  String get dashTokensTile;
+  String get dashApiCost;
+  String get dashCostSub;
 
   // 메모리/Git 패널
   String panelTitle(String name);

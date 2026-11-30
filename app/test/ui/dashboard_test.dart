@@ -1,5 +1,6 @@
 // M5.4 대시보드 위젯: 보드/대시보드 전환, 웹과 같은 합계, 비용 안내, 돌아가기 칩, 다크·라이트·좁은 창에서 넘침 없음,
-// 가독성 개편(작은 숫자·축약, 프로젝트별 토큰 막대, 데이터 없음, 프로젝트 상세 펼침) (DESIGN.md 8.1 "M5.4 대시보드").
+// 가독성 개편(축약, 프로젝트별 토큰 막대, 데이터 없음, 프로젝트 상세 펼침) (DESIGN.md 8.1 "M5.4 대시보드"),
+// M6.0 목업 모양(머리줄, 스탯 타일 4개, 패널 제목 줄, 나란한 차트 패널, 눈금선) (8.1 "M6.0 UI 개편" 대시보드).
 
 import 'dart:async';
 
@@ -14,6 +15,8 @@ import 'package:pitwall_app/main.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/state/board_state.dart';
+import 'package:pitwall_app/ui/common.dart' show Segmented;
+import 'package:pitwall_app/ui/dashboard.dart' show CostNote;
 
 /// 네트워크 없이 사용량을 돌려주는 컨트롤러. 쓰기 동작은 없다.
 class DashController extends BoardController {
@@ -155,32 +158,81 @@ void main() {
     expect(find.byKey(const ValueKey('view-dashboard')), findsNothing);
   });
 
-  testWidgets('웹과 같은 합계: 총 토큰(축약 + 정확한 값 툴팁), 총 비용, 상태별 수', (tester) async {
+  testWidgets('웹과 같은 합계: 스탯 타일 4개(세션·토큰·나를 기다림·API 환산 비용)와 부제', (tester) async {
     await pump(tester, sessions: liveSessions, setup: standard);
     await openDashboard(tester);
 
-    // app 33,400 + 30 + 1 + 1, web 10 (thinking 제외)
+    // 세션 5개: 작업 중 = working + starting, 완료 = idle + ended (failed는 어느 쪽도 아니다)
+    expect(textOf(tester, 'summary-sessions'), '5');
+    expect(find.text('${ko.countWorking} 2 · ${ko.countDone} 1'), findsOneWidget);
+    // app 33,400 + 30 + 1 + 1, web 10 (thinking 제외). 입력 1,017 · 출력 2,025
     expect(textOf(tester, 'summary-tokens'), '33.4K');
     expect(tooltipMessages(tester), contains(ko.dashExactTokens('33,442')));
-    expect(textOf(tester, 'dashboard-total'), r'$15.50');
+    expect(find.text('${ko.tokenInput} 1K · ${ko.tokenOutput} 2K'), findsOneWidget);
+    // 나를 기다림 = 권한 요청 + 입력 대기
     expect(textOf(tester, 'summary-waiting'), '1');
-    expect(textOf(tester, 'summary-working'), '2');
-    expect(textOf(tester, 'summary-done'), '1');
-
-    // 비용은 보조 정보: 총 비용 타일, 프로젝트별 토큰, 모델별 사용량에 안내
-    expect(find.text(ko.costNote), findsNWidgets(3));
+    expect(
+      find.text('${ko.status(Status.needsPermission)} 1 · ${ko.status(Status.needsInput)} 0'),
+      findsOneWidget,
+    );
+    // 비용은 참고값: 타일 부제 + 설명 툴팁, 비용 열이 있는 두 패널 머리줄에 안내
+    expect(textOf(tester, 'dashboard-total'), r'$15.50');
+    expect(find.text(ko.dashApiCost), findsOneWidget);
+    expect(find.text(ko.dashCostSub), findsOneWidget);
+    expect(tooltipMessages(tester), contains(ko.costNoteTip));
+    expect(find.text(ko.costNote), findsNWidgets(2));
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('스탯 타일 숫자는 작게(24px 이하), 라벨은 12px', (tester) async {
+  testWidgets('머리줄: 제목, "전체 기간 · 프로젝트 N개" 부제, [새로고침]. 기간 세그먼트는 없다(서버가 기간을 거르지 않는다)', (tester) async {
+    await pump(tester, setup: standard);
+    await openDashboard(tester);
+    final head = find.byKey(const ValueKey('dash-head'));
+    expect(find.descendant(of: head, matching: find.text(ko.dashTitle)), findsOneWidget);
+    expect(find.descendant(of: head, matching: find.text(ko.dashRange(2))), findsOneWidget);
+    expect(find.descendant(of: head, matching: find.text(ko.dashRefresh)), findsOneWidget);
+    expect(find.descendant(of: head, matching: find.byType(Segmented<int>)), findsNothing);
+    expect(tester.widget<Text>(find.text(ko.dashTitle)).style!.fontSize, 17);
+  });
+
+  testWidgets('스탯 타일: 목업처럼 큰 숫자(30px), 라벨 12px, 부제 11.5px', (tester) async {
     await pump(tester, sessions: liveSessions, setup: standard);
     await openDashboard(tester);
-    for (final key in ['summary-tokens', 'summary-waiting', 'dashboard-total']) {
+    for (final key in ['summary-sessions', 'summary-tokens', 'summary-waiting', 'dashboard-total']) {
       final t = tester.widget<Text>(find.descendant(of: find.byKey(ValueKey(key)), matching: find.byType(Text)));
-      expect(t.style!.fontSize, lessThanOrEqualTo(24), reason: key);
+      expect(t.style!.fontSize, 30, reason: key);
     }
-    final label = tester.widget<Text>(find.text(ko.dashTotalTokenTile));
-    expect(label.style!.fontSize, 12);
+    expect(tester.widget<Text>(find.text(ko.dashTokensTile)).style!.fontSize, 12);
+    expect(tester.widget<Text>(find.text(ko.dashCostSub)).style!.fontSize, 11.5);
+  });
+
+  testWidgets('넓으면 모델별(왼쪽, 더 넓게)과 프로젝트별(오른쪽) 패널이 나란히, 좁으면 프로젝트별이 위', (tester) async {
+    await pump(tester, setup: standard);
+    await openDashboard(tester);
+    final model = find.byKey(const ValueKey('model-usage-panel'));
+    final project = find.byKey(const ValueKey('project-token-chart'));
+    expect(tester.getTopLeft(model).dy, tester.getTopLeft(project).dy);
+    expect(tester.getTopLeft(model).dx, lessThan(tester.getTopLeft(project).dx));
+    expect(tester.getSize(model).width, greaterThan(tester.getSize(project).width));
+    // 두 패널 사이 16px
+    expect(tester.getTopLeft(project).dx - tester.getTopRight(model).dx, closeTo(16, 0.01));
+
+    tester.view.physicalSize = const Size(820, 640);
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(project).dy, lessThan(tester.getTopLeft(model).dy));
+    expect(tester.getTopLeft(project).dx, tester.getTopLeft(model).dx);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('패널: 제목 줄(12.5px) + 구분선 + 본문, 막대 칸에 25% 눈금선', (tester) async {
+    await pump(tester, setup: standard);
+    await openDashboard(tester);
+    expect(tester.widget<Text>(find.text(ko.dashProjectTokens)).style!.fontSize, 12.5);
+    final chart = find.byKey(const ValueKey('project-token-chart'));
+    expect(find.descendant(of: chart, matching: find.byKey(const ValueKey('bar-grid'))), findsWidgets);
+    // 참고값 안내는 제목 줄 오른쪽 끝 (패딩 16 + 테두리 1)
+    final note = find.descendant(of: chart, matching: find.byType(CostNote));
+    expect(tester.getRect(chart).right - tester.getRect(note).right, closeTo(17, 0.5));
   });
 
   testWidgets('프로젝트별 토큰: 쌓은 막대, 총 토큰 순, 끝에 축약 숫자, 범례 하나, 정확한 값 툴팁', (tester) async {
@@ -350,7 +402,7 @@ void main() {
   });
 
   for (final theme in [ThemeChoice.dark, ThemeChoice.light]) {
-    for (final size in [const Size(1400, 900), const Size(820, 640)]) {
+    for (final size in [const Size(1400, 900), const Size(820, 640), const Size(640, 480)]) {
       testWidgets('${theme.name} ${size.width.toInt()}px: 넘침·오류 없이 그린다', (tester) async {
         await pump(tester, sessions: liveSessions, theme: theme, size: size, setup: standard);
         await openDashboard(tester);
