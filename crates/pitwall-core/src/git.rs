@@ -1,17 +1,13 @@
 //! git 명령 실행. `git2`는 쓰지 않는다 (DESIGN.md 3.2).
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+
+use crate::process::command;
 
 use serde::Serialize;
 
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .ok()?;
+    let out = command("git").arg("-C").arg(dir).args(args).output().ok()?;
     out.status
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
@@ -150,7 +146,7 @@ pub struct GitError(pub String);
 
 /// 실패하면 stderr를 오류로 돌려준다.
 fn git_checked(dir: &Path, args: &[&std::ffi::OsStr]) -> Result<String, GitError> {
-    let out = Command::new("git")
+    let out = command("git")
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -284,7 +280,7 @@ pub(crate) mod tests {
                 "init",
             ][..],
         ] {
-            let ok = Command::new("git")
+            let ok = command("git")
                 .arg("-C")
                 .arg(&repo)
                 .args(args)
@@ -411,7 +407,7 @@ pub(crate) mod tests {
     }
 
     fn commit(repo: &Path, msg: &str) {
-        let ok = Command::new("git")
+        let ok = command("git")
             .arg("-C")
             .arg(repo)
             .args([
@@ -467,7 +463,7 @@ pub(crate) mod tests {
     #[test]
     fn summary_of_repo_without_commits() {
         let dir = tempfile::tempdir().unwrap();
-        let ok = Command::new("git")
+        let ok = command("git")
             .arg("-C")
             .arg(dir.path())
             .args(["init", "-q"])
@@ -485,7 +481,7 @@ pub(crate) mod tests {
     fn summary_of_detached_head_has_no_branch() {
         let dir = tempfile::tempdir().unwrap();
         let repo = init_repo(dir.path());
-        let ok = Command::new("git")
+        let ok = command("git")
             .arg("-C")
             .arg(&repo)
             .args(["checkout", "-q", "--detach"])

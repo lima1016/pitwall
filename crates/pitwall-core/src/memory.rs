@@ -653,7 +653,7 @@ mod tests {
         std::os::unix::fs::symlink(target, link).unwrap();
         #[cfg(windows)]
         {
-            let ok = std::process::Command::new("cmd")
+            let ok = crate::process::command("cmd")
                 .arg("/C")
                 .arg("mklink")
                 .arg("/J")
