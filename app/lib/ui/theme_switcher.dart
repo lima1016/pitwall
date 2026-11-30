@@ -2,7 +2,7 @@
 
 import 'package:material_ui/material_ui.dart';
 
-import '../i18n/ko.dart';
+import '../i18n/strings.dart';
 import '../settings/app_settings.dart';
 import '../theme/tokens.dart';
 
@@ -18,7 +18,7 @@ class ThemeSwitcher extends StatelessWidget {
       return Semantics(
         button: true,
         selected: selected,
-        label: '${Ko.themeLabel}: $label',
+        label: '${L.themeLabel}: $label',
         excludeSemantics: true,
         child: MouseRegion(
           cursor: SystemMouseCursors.click,
@@ -56,9 +56,9 @@ class ThemeSwitcher extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          option(ThemeChoice.light, Ko.themeLight, Icons.light_mode_outlined),
-          option(ThemeChoice.dark, Ko.themeDark, Icons.dark_mode_outlined),
-          option(ThemeChoice.system, Ko.themeSystem, Icons.desktop_windows_outlined),
+          option(ThemeChoice.light, L.themeLight, Icons.light_mode_outlined),
+          option(ThemeChoice.dark, L.themeDark, Icons.dark_mode_outlined),
+          option(ThemeChoice.system, L.themeSystem, Icons.desktop_windows_outlined),
         ],
       ),
     );

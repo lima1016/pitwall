@@ -5,7 +5,7 @@
 // 문구는 세션 이름과 상태만. 프롬프트·도구 입력·권한 요약·Claude 메시지는 쓰지 않는다.
 
 import '../api/types.dart';
-import '../i18n/ko.dart';
+import '../i18n/strings.dart';
 import '../state/board_state.dart';
 
 enum NotifyKind { permission, input, done }
@@ -116,9 +116,9 @@ class NotifyPlan {
 }
 
 String _kindText(NotifyKind k) => switch (k) {
-  NotifyKind.permission => Ko.notifyPermission,
-  NotifyKind.input => Ko.notifyInput,
-  NotifyKind.done => Ko.notifyDone,
+  NotifyKind.permission => L.notifyPermission,
+  NotifyKind.input => L.notifyInput,
+  NotifyKind.done => L.notifyDone,
 };
 
 /// 묶음 알림 본문에 넣는 이름 수.
@@ -139,12 +139,12 @@ NotifyPlan planNotifications(List<NotifyEntry> entries, NotifyPrefs prefs, Scree
     final rest = hidden.length - _maxNames;
     toast = ToastSpec(
       key: null,
-      title: Ko.notifyMany(hidden.length),
-      body: rest > 0 ? '$names ${Ko.notifyMore(rest)}' : names,
+      title: L.notifyMany(hidden.length),
+      body: rest > 0 ? '$names ${L.notifyMore(rest)}' : names,
     );
   }
   return NotifyPlan(toast: toast, flash: !view.foreground);
 }
 
 /// 창 제목. 대기 세션이 있으면 `pitwall (2)`.
-String windowTitle(int waiting) => waiting > 0 ? '${Ko.appName} ($waiting)' : Ko.appName;
+String windowTitle(int waiting) => waiting > 0 ? '${L.appName} ($waiting)' : L.appName;

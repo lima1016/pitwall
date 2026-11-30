@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/types.dart';
 import '../api/usage.dart';
-import '../i18n/ko.dart';
+import '../i18n/strings.dart';
 import '../state/dashboard_data.dart';
 import '../state/dashboard_tokens.dart';
 import '../state/usage_loader.dart';
@@ -113,10 +113,10 @@ class _ProjectDetailRowState extends State<ProjectDetailRow> {
     final c = widget.counts;
     final r = widget.row;
     final tokens = r.tokens == null
-        ? (r.status == RowStatus.loading ? Ko.dashLoading : Ko.dashNoData)
-        : '${Ko.dashTotalTokenTile} ${formatTokens(r.total)}';
-    return '${widget.project.name}, ${Ko.countWaiting} ${c.waiting}, ${Ko.countWorking} ${c.working}, '
-        '${Ko.countDone} ${c.done}, $tokens';
+        ? (r.status == RowStatus.loading ? L.dashLoading : L.dashNoData)
+        : '${L.dashTotalTokenTile} ${formatTokens(r.total)}';
+    return '${widget.project.name}, ${L.countWaiting} ${c.waiting}, ${L.countWorking} ${c.working}, '
+        '${L.countDone} ${c.done}, $tokens';
   }
 
   Widget _header(Palette p) {
@@ -147,11 +147,11 @@ class _ProjectDetailRowState extends State<ProjectDetailRow> {
               ),
             ),
             if (showCounts) ...[
-              _count(p, Ko.dashShortWaiting, c.waiting, hot: c.waiting > 0),
+              _count(p, L.dashShortWaiting, c.waiting, hot: c.waiting > 0),
               const SizedBox(width: S.s3),
-              _count(p, Ko.dashShortWorking, c.working),
+              _count(p, L.dashShortWorking, c.working),
               const SizedBox(width: S.s3),
-              _count(p, Ko.dashShortDone, c.done),
+              _count(p, L.dashShortDone, c.done),
               const SizedBox(width: S.s4),
             ],
             SizedBox(
@@ -159,7 +159,7 @@ class _ProjectDetailRowState extends State<ProjectDetailRow> {
               child: r.tokens == null
                   ? null
                   : Tooltip(
-                      message: Ko.dashExactTokens(formatTokens(r.total)),
+                      message: L.dashExactTokens(formatTokens(r.total)),
                       waitDuration: const Duration(milliseconds: 300),
                       child: Text(
                         formatCompact(r.total),
@@ -174,7 +174,7 @@ class _ProjectDetailRowState extends State<ProjectDetailRow> {
               child: r.cost == null
                   ? null
                   : Tooltip(
-                      message: Ko.costNoteTip,
+                      message: L.costNoteTip,
                       waitDuration: const Duration(milliseconds: 300),
                       child: Text(
                         formatUsd(r.cost!),
@@ -202,12 +202,12 @@ class _ProjectDetailRowState extends State<ProjectDetailRow> {
   Widget _body(Palette p) {
     final quiet = F.text(size: 12, color: p.muted);
     return switch (widget.load) {
-      UsageLoading() => Text(Ko.dashLoading, style: quiet),
+      UsageLoading() => Text(L.dashLoading, style: quiet),
       UsageFailed(:final message) => Align(
         alignment: Alignment.centerLeft,
-        child: Tooltip(message: Ko.dashFailed(message), child: Text(Ko.dashNoData, style: quiet)),
+        child: Tooltip(message: L.dashFailed(message), child: Text(L.dashNoData, style: quiet)),
       ),
-      UsageLoaded() when widget.row.tokens == null => Text(Ko.dashNoData, style: quiet),
+      UsageLoaded() when widget.row.tokens == null => Text(L.dashNoData, style: quiet),
       UsageLoaded(:final usage) => _detail(p, usage),
     };
   }
@@ -280,12 +280,12 @@ class ModelTable extends StatelessWidget {
               TableRow(
                 decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line))),
                 children: [
-                  cell(Text(Ko.dashModelCol, style: head), right: false),
-                  cell(Text(Ko.tokenInput, style: head)),
-                  cell(Text(Ko.tokenOutput, style: head)),
-                  cell(Text(Ko.tokenCacheRead, style: head)),
-                  cell(Text(Ko.tokenCacheWrite, style: head)),
-                  cell(Text(Ko.dashCostCol, style: head)),
+                  cell(Text(L.dashModelCol, style: head), right: false),
+                  cell(Text(L.tokenInput, style: head)),
+                  cell(Text(L.tokenOutput, style: head)),
+                  cell(Text(L.tokenCacheRead, style: head)),
+                  cell(Text(L.tokenCacheWrite, style: head)),
+                  cell(Text(L.dashCostCol, style: head)),
                 ],
               ),
               for (final m in models)

@@ -5,7 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../api/client.dart';
 import '../api/usage.dart';
-import '../i18n/ko.dart';
+import '../i18n/strings.dart';
 
 sealed class UsageLoad {
   const UsageLoad();
@@ -73,8 +73,8 @@ class UsageLoader extends ChangeNotifier {
   /// 화면에 보일 실패 이유. 토큰이 섞일 여지가 없도록 예외 문자열은 쓰지 않는다.
   static String describe(Object e) => switch (e) {
     ApiException() => e.toString(),
-    StateError() => Ko.notConnected,
-    _ => Ko.reasonUnreachable,
+    StateError() => L.notConnected,
+    _ => L.reasonUnreachable,
   };
 
   @override

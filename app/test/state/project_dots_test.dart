@@ -41,7 +41,7 @@ void main() {
 
   test('툴팁: 상태별 개수 전체를 " · "로', () {
     final dots = projectDots([s('a', Status.working), s('b', Status.ended), s('c', Status.stopped), s('d', Status.failed)]);
-    expect(dotsTitle(dots), '${Ko.status(Status.working)} 1 · ${Ko.projectsDone} 2 · ${Ko.status(Status.failed)} 1');
+    expect(dotsTitle(dots), '${ko.status(Status.working)} 1 · ${ko.projectsDone} 2 · ${ko.status(Status.failed)} 1');
     expect(dotsTitle(projectDots(const [])), isNull);
   });
 }

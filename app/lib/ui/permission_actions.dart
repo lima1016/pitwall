@@ -4,7 +4,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../api/types.dart';
-import '../i18n/ko.dart';
+import '../i18n/strings.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
 
@@ -44,14 +44,14 @@ class _PermissionActionsState extends State<PermissionActions> {
     final p = context.pal;
     final busy = widget.busy;
     final sending = busy
-        ? Text(Ko.permSending, style: F.text(size: 12, color: p.muted))
+        ? Text(L.permSending, style: F.text(size: 12, color: p.muted))
         : const SizedBox.shrink();
 
     if (_denying) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Label(Ko.permDenyReason),
+          Label(L.permDenyReason),
           const SizedBox(height: S.s1),
           TextField(
             controller: _reason,
@@ -62,7 +62,7 @@ class _PermissionActionsState extends State<PermissionActions> {
             cursorColor: p.accent,
             decoration: InputDecoration(
               isDense: true,
-              hintText: Ko.permDenyPlaceholder,
+              hintText: L.permDenyPlaceholder,
               hintStyle: F.text(size: 13, color: p.faint),
               filled: true,
               fillColor: p.surface,
@@ -87,9 +87,9 @@ class _PermissionActionsState extends State<PermissionActions> {
             runSpacing: S.s2,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              PwButton(label: Ko.permDenySubmit, kind: ButtonKind.danger, onPressed: busy ? null : _sendDeny),
+              PwButton(label: L.permDenySubmit, kind: ButtonKind.danger, onPressed: busy ? null : _sendDeny),
               PwButton(
-                label: Ko.permCancel,
+                label: L.permCancel,
                 kind: ButtonKind.secondary,
                 onPressed: busy ? null : () => setState(() => _denying = false),
               ),
@@ -106,12 +106,12 @@ class _PermissionActionsState extends State<PermissionActions> {
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         PwButton(
-          label: Ko.permAllow,
+          label: L.permAllow,
           icon: Icons.check,
           onPressed: busy ? null : () => widget.onAnswer(Decision.allow, null),
         ),
         PwButton(
-          label: Ko.permDeny,
+          label: L.permDeny,
           icon: Icons.close,
           kind: ButtonKind.danger,
           onPressed: busy ? null : () => setState(() => _denying = true),
@@ -139,7 +139,7 @@ class PermissionBlock extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Label(Ko.cardPermission),
+        Label(L.cardPermission),
         const SizedBox(height: S.s1),
         Container(
           width: double.infinity,
@@ -176,7 +176,7 @@ class AnswerHint extends StatelessWidget {
         Icon(owned ? Icons.terminal : Icons.open_in_new, size: 13, color: p.hot),
         const SizedBox(width: S.s1 + 2),
         Flexible(
-          child: Text(owned ? Ko.answerInTerminal : Ko.answerInIde, style: F.text(size: 12, color: p.hot)),
+          child: Text(owned ? L.answerInTerminal : L.answerInIde, style: F.text(size: 12, color: p.hot)),
         ),
       ],
     );

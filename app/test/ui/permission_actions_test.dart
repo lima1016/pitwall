@@ -31,13 +31,13 @@ void main() {
     final calls = await pump(tester);
     await tester.pump(const Duration(seconds: 2));
     expect(calls, isEmpty);
-    expect(find.text(Ko.permAllow), findsOneWidget);
-    expect(find.text(Ko.permDeny), findsOneWidget);
+    expect(find.text(ko.permAllow), findsOneWidget);
+    expect(find.text(ko.permDeny), findsOneWidget);
   });
 
   testWidgets('[허용]을 누르면 allow 정확히 1건, 사유 없음', (tester) async {
     final calls = await pump(tester);
-    await tester.tap(find.text(Ko.permAllow));
+    await tester.tap(find.text(ko.permAllow));
     await tester.pump();
     expect(calls.length, 1);
     expect(calls.single.decision, Decision.allow);
@@ -46,11 +46,11 @@ void main() {
 
   testWidgets('[거부]는 사유 입력을 먼저 열고, [거부 보내기]에서 deny 1건 + 사유', (tester) async {
     final calls = await pump(tester);
-    await tester.tap(find.text(Ko.permDeny));
+    await tester.tap(find.text(ko.permDeny));
     await tester.pump();
     expect(calls, isEmpty, reason: '[거부]만 눌러서는 보내지 않는다');
     await tester.enterText(find.byType(TextField), '  npm ci를 쓰세요  ');
-    await tester.tap(find.text(Ko.permDenySubmit));
+    await tester.tap(find.text(ko.permDenySubmit));
     await tester.pump();
     expect(calls.length, 1);
     expect(calls.single.decision, Decision.deny);
@@ -59,9 +59,9 @@ void main() {
 
   testWidgets('사유가 비면 message 없이 deny', (tester) async {
     final calls = await pump(tester);
-    await tester.tap(find.text(Ko.permDeny));
+    await tester.tap(find.text(ko.permDeny));
     await tester.pump();
-    await tester.tap(find.text(Ko.permDenySubmit));
+    await tester.tap(find.text(ko.permDenySubmit));
     await tester.pump();
     expect(calls.single.decision, Decision.deny);
     expect(calls.single.message, isNull);
@@ -69,19 +69,19 @@ void main() {
 
   testWidgets('[취소]하면 처음 버튼으로 돌아가고 아무것도 보내지 않는다', (tester) async {
     final calls = await pump(tester);
-    await tester.tap(find.text(Ko.permDeny));
+    await tester.tap(find.text(ko.permDeny));
     await tester.pump();
-    await tester.tap(find.text(Ko.permCancel));
+    await tester.tap(find.text(ko.permCancel));
     await tester.pump();
     expect(calls, isEmpty);
-    expect(find.text(Ko.permAllow), findsOneWidget);
+    expect(find.text(ko.permAllow), findsOneWidget);
   });
 
   testWidgets('보내는 중에는 눌러도 보내지 않는다', (tester) async {
     final calls = await pump(tester, busy: true);
-    expect(find.text(Ko.permSending), findsOneWidget);
-    await tester.tap(find.text(Ko.permAllow), warnIfMissed: false);
-    await tester.tap(find.text(Ko.permDeny), warnIfMissed: false);
+    expect(find.text(ko.permSending), findsOneWidget);
+    await tester.tap(find.text(ko.permAllow), warnIfMissed: false);
+    await tester.tap(find.text(ko.permDeny), warnIfMissed: false);
     await tester.pump();
     expect(calls, isEmpty);
   });

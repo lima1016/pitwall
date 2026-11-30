@@ -5,7 +5,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../api/types.dart';
-import '../i18n/ko.dart';
+import '../i18n/strings.dart';
 import '../theme/tokens.dart';
 import 'dialog_kit.dart' show PwPressable;
 
@@ -108,17 +108,17 @@ class SidebarSessionRow extends StatelessWidget {
               borderRadius: BorderRadius.circular(R.pill),
               border: Border.all(color: p.hot.withValues(alpha: 0.4)),
             ),
-            child: Text(Ko.navStatus(s.status), style: F.text(size: 10.5, weight: 590, color: p.hot)),
+            child: Text(L.navStatus(s.status), style: F.text(size: 10.5, weight: 590, color: p.hot)),
           )
         : Text(
-            Ko.navStatus(s.status),
+            L.navStatus(s.status),
             style: F.text(size: 11, weight: 510, color: s.status == Status.failed ? p.bad : p.muted),
           );
 
     Widget row = PwPressable(
       onPressed: onTap,
       selected: selected,
-      semanticLabel: '${s.name}, ${Ko.status(s.status)}',
+      semanticLabel: '${s.name}, ${L.status(s.status)}',
       color: selected ? rowBg : const Color(0x00000000),
       padding: const EdgeInsets.fromLTRB(S.s2, 5, 6, 5),
       child: Row(
@@ -169,7 +169,7 @@ class SidebarSessionRow extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 1),
       child: _Guide(
         child: Tooltip(
-          message: '${s.name} · ${Ko.status(s.status)}',
+          message: '${s.name} · ${L.status(s.status)}',
           waitDuration: const Duration(milliseconds: 500),
           child: row,
         ),
@@ -203,20 +203,20 @@ class SidebarEmptyRow extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(S.s2, 3, 6, 3),
           child: Row(
             children: [
-              Text(Ko.navNoSessions, style: F.text(size: 12, color: p.muted)),
+              Text(L.navNoSessions, style: F.text(size: 12, color: p.muted)),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: S.s1 + 2),
                 child: Text('·', style: F.text(size: 12, color: p.faint)),
               ),
               Tooltip(
-                message: Ko.navStartTip(projectName),
+                message: L.navStartTip(projectName),
                 waitDuration: const Duration(milliseconds: 500),
                 child: Opacity(
                   opacity: enabled ? 1 : 0.45,
                   child: PwPressable(
                     key: ValueKey('tree-empty-start-$projectId'),
                     onPressed: onStart,
-                    semanticLabel: Ko.navStartTip(projectName),
+                    semanticLabel: L.navStartTip(projectName),
                     radius: R.xs,
                     padding: const EdgeInsets.fromLTRB(2, 2, 6, 2),
                     child: Row(
@@ -224,7 +224,7 @@ class SidebarEmptyRow extends StatelessWidget {
                       children: [
                         Icon(Icons.play_arrow_rounded, size: 14, color: p.accent),
                         const SizedBox(width: 2),
-                        Text(Ko.navStart, style: F.text(size: 12, weight: 510, color: p.accent)),
+                        Text(L.navStart, style: F.text(size: 12, weight: 510, color: p.accent)),
                       ],
                     ),
                   ),

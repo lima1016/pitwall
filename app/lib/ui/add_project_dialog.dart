@@ -4,7 +4,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../api/launch_types.dart';
-import '../i18n/ko.dart';
+import '../i18n/strings.dart';
 import '../state/board_controller.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
@@ -70,7 +70,7 @@ class _AddProjectDialogState extends State<AddProjectDialog> {
       await widget.controller.addProject(path);
       if (mounted) Navigator.of(context).pop();
     } on Object catch (e) {
-      if (mounted) setState(() => _error = Ko.addFailed(widget.controller.errorText(e)));
+      if (mounted) setState(() => _error = L.addFailed(widget.controller.errorText(e)));
     } finally {
       if (mounted) setState(() => _adding = false);
     }
@@ -86,7 +86,7 @@ class _AddProjectDialogState extends State<AddProjectDialog> {
     if (_discoverError != null) {
       status = Padding(
         padding: const EdgeInsets.symmetric(vertical: S.s3),
-        child: InlineError(Ko.addDiscoverFailed(_discoverError!)),
+        child: InlineError(L.addDiscoverFailed(_discoverError!)),
       );
     } else if (found == null) {
       status = Padding(
@@ -96,14 +96,14 @@ class _AddProjectDialogState extends State<AddProjectDialog> {
           children: [
             SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 1.5, color: p.muted)),
             const SizedBox(width: S.s2),
-            Text(Ko.addSearching, style: F.text(size: 13, color: p.muted)),
+            Text(L.addSearching, style: F.text(size: 13, color: p.muted)),
           ],
         ),
       );
     } else if (found.isEmpty) {
-      status = _Empty(title: Ko.addEmptyTitle, body: Ko.addEmpty);
+      status = _Empty(title: L.addEmptyTitle, body: L.addEmpty);
     } else if (shown.isEmpty) {
-      status = _Empty(title: Ko.addNoMatchTitle, body: Ko.addNoMatch);
+      status = _Empty(title: L.addNoMatchTitle, body: L.addNoMatch);
     } else {
       status = ConstrainedBox(
         constraints: const BoxConstraints(maxHeight: 300),
@@ -121,7 +121,7 @@ class _AddProjectDialogState extends State<AddProjectDialog> {
     }
 
     return PwDialog(
-      title: Ko.addTitle,
+      title: L.addTitle,
       onClose: () => Navigator.of(context).pop(),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -130,7 +130,7 @@ class _AddProjectDialogState extends State<AddProjectDialog> {
             key: const ValueKey('add-search'),
             controller: _query,
             autofocus: true,
-            hint: Ko.addSearchPlaceholder,
+            hint: L.addSearchPlaceholder,
             prefixIcon: Icons.search,
             onChanged: (_) => setState(() {}),
             onSubmitted: (_) {
@@ -155,7 +155,7 @@ class _AddProjectDialogState extends State<AddProjectDialog> {
                   child: Icon(Icons.chevron_right, size: 16, color: p.muted),
                 ),
                 const SizedBox(width: S.s1),
-                Text(Ko.addManual, style: F.text(size: 13, weight: 510, color: p.fg2)),
+                Text(L.addManual, style: F.text(size: 13, weight: 510, color: p.fg2)),
               ],
             ),
           ),
@@ -169,13 +169,13 @@ class _AddProjectDialogState extends State<AddProjectDialog> {
                     controller: _manual,
                     autofocus: true,
                     mono: true,
-                    hint: Ko.projectsAddPlaceholder,
+                    hint: L.projectsAddPlaceholder,
                     onSubmitted: (v) => _add(v.trim()),
                   ),
                 ),
                 const SizedBox(width: S.s2),
                 PwButton(
-                  label: Ko.projectsAddSubmit,
+                  label: L.projectsAddSubmit,
                   onPressed: _adding ? null : () => _add(_manual.text.trim()),
                 ),
               ],

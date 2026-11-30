@@ -8,7 +8,7 @@ import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
 
-import '../i18n/ko.dart';
+import '../i18n/strings.dart';
 
 /// 고른 파일 경로. 취소하면 null. 창을 못 열면 예외.
 typedef PickSvgFile = Future<String?> Function();
@@ -17,7 +17,7 @@ typedef PickSvgFile = Future<String?> Function();
 Future<String?> pickSvgFileWin32() async {
   if (!Platform.isWindows) return null;
   final owner = _ownWindow();
-  final filter = '${Ko.petPickerFilter}\u0000*.svg\u0000\u0000';
+  final filter = '${L.petPickerFilter}\u0000*.svg\u0000\u0000';
   return Isolate.run(() => _pick(owner, filter));
 }
 

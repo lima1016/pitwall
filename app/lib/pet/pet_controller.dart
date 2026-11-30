@@ -7,7 +7,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
-import '../i18n/ko.dart';
+import '../i18n/strings.dart';
 import '../state/board_controller.dart';
 import 'pet_anim.dart';
 import 'pet_file_picker.dart';
@@ -197,7 +197,7 @@ class PetController extends ChangeNotifier {
       final path = await _pick();
       return path == null ? null : File(path);
     } on Object {
-      _error = Ko.petErrPicker;
+      _error = L.petErrPicker;
       _notify();
       return null;
     }
@@ -214,7 +214,7 @@ class PetController extends ChangeNotifier {
       _error = e.message;
       return null;
     } on FileSystemException {
-      _error = Ko.petErrSave;
+      _error = L.petErrSave;
       return null;
     } finally {
       _busy = false;

@@ -136,18 +136,18 @@ void main() {
     final c = await pump(tester, setup: standard);
     expect(find.byKey(const ValueKey('view-board')), findsOneWidget);
     expect(find.byKey(const ValueKey('view-dashboard')), findsOneWidget);
-    expect(find.text(Ko.dashTitle), findsNothing);
+    expect(find.text(ko.dashTitle), findsNothing);
 
     await openDashboard(tester);
     expect(c.view, AppView.dashboard);
-    expect(find.text(Ko.dashTitle), findsOneWidget);
+    expect(find.text(ko.dashTitle), findsOneWidget);
     expect(c.fetched, unorderedEquals(['p1', 'p2']));
 
     await tester.tap(find.byKey(const ValueKey('view-board')));
     await tester.pumpAndSettle();
     expect(c.view, AppView.board);
-    expect(find.text(Ko.dashTitle), findsNothing);
-    expect(find.text(Ko.boardTitle), findsOneWidget);
+    expect(find.text(ko.dashTitle), findsNothing);
+    expect(find.text(ko.boardTitle), findsOneWidget);
   });
 
   testWidgets('연결되지 않았으면 전환 토글이 없다', (tester) async {
@@ -161,14 +161,14 @@ void main() {
 
     // app 33,400 + 30 + 1 + 1, web 10 (thinking 제외)
     expect(textOf(tester, 'summary-tokens'), '33.4K');
-    expect(tooltipMessages(tester), contains(Ko.dashExactTokens('33,442')));
+    expect(tooltipMessages(tester), contains(ko.dashExactTokens('33,442')));
     expect(textOf(tester, 'dashboard-total'), r'$15.50');
     expect(textOf(tester, 'summary-waiting'), '1');
     expect(textOf(tester, 'summary-working'), '2');
     expect(textOf(tester, 'summary-done'), '1');
 
     // 비용은 보조 정보: 총 비용 타일, 프로젝트별 토큰, 모델별 사용량에 안내
-    expect(find.text(Ko.costNote), findsNWidgets(3));
+    expect(find.text(ko.costNote), findsNWidgets(3));
     expect(tester.takeException(), isNull);
   });
 
@@ -179,7 +179,7 @@ void main() {
       final t = tester.widget<Text>(find.descendant(of: find.byKey(ValueKey(key)), matching: find.byType(Text)));
       expect(t.style!.fontSize, lessThanOrEqualTo(24), reason: key);
     }
-    final label = tester.widget<Text>(find.text(Ko.dashTotalTokenTile));
+    final label = tester.widget<Text>(find.text(ko.dashTotalTokenTile));
     expect(label.style!.fontSize, 12);
   });
 
@@ -207,7 +207,7 @@ void main() {
     // 범례 하나: 네 종류 + 전체 합계 축약
     final legend = find.descendant(of: chart, matching: find.byKey(const ValueKey('token-legend')));
     expect(legend, findsOneWidget);
-    for (final kind in [Ko.tokenInput, Ko.tokenOutput, Ko.tokenCacheRead, Ko.tokenCacheWrite]) {
+    for (final kind in [ko.tokenInput, ko.tokenOutput, ko.tokenCacheRead, ko.tokenCacheWrite]) {
       expect(find.descendant(of: legend, matching: find.text(kind)), findsOneWidget);
     }
     expect(find.descendant(of: legend, matching: find.text('30K')), findsOneWidget);
@@ -239,11 +239,11 @@ void main() {
     );
     await openDashboard(tester);
     final chart = find.byKey(const ValueKey('project-token-chart'));
-    expect(find.descendant(of: chart, matching: find.text(Ko.dashNoData)), findsNWidgets(2));
+    expect(find.descendant(of: chart, matching: find.text(ko.dashNoData)), findsNWidgets(2));
     // 빨간 오류 문구는 화면에 없고 툴팁으로만
-    expect(find.text(Ko.dashFailed('git failed')), findsNothing);
-    expect(tooltipMessages(tester), contains(Ko.dashFailed('git failed')));
-    expect(find.text(Ko.dashPartial), findsOneWidget);
+    expect(find.text(ko.dashFailed('git failed')), findsNothing);
+    expect(tooltipMessages(tester), contains(ko.dashFailed('git failed')));
+    expect(find.text(ko.dashPartial), findsOneWidget);
     expect(find.byKey(const ValueKey('model-usage-panel')), findsNothing);
     expect(textOf(tester, 'summary-tokens'), '0');
 
@@ -251,7 +251,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('project-toggle-p2')));
     await tester.pumpAndSettle();
     final webPanel = find.byKey(const ValueKey('project-panel-p2'));
-    expect(find.descendant(of: webPanel, matching: find.text(Ko.dashNoData)), findsOneWidget);
+    expect(find.descendant(of: webPanel, matching: find.text(ko.dashNoData)), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -259,14 +259,14 @@ void main() {
     await pump(tester);
     await openDashboard(tester);
     final chart = find.byKey(const ValueKey('project-token-chart'));
-    expect(find.descendant(of: chart, matching: find.text(Ko.dashLoading)), findsNWidgets(2));
+    expect(find.descendant(of: chart, matching: find.text(ko.dashLoading)), findsNWidgets(2));
   });
 
   testWidgets('[새로고침]은 다시 부른다', (tester) async {
     final c = await pump(tester, setup: standard);
     await openDashboard(tester);
     expect(c.fetched, hasLength(2));
-    await tester.tap(find.text(Ko.dashRefresh));
+    await tester.tap(find.text(ko.dashRefresh));
     await tester.pumpAndSettle();
     expect(c.fetched, hasLength(4));
   });
@@ -291,7 +291,7 @@ void main() {
         hasExpandedState: true,
         isExpanded: true,
         hasTapAction: true,
-        label: 'app, ${Ko.countWaiting} 1, ${Ko.countWorking} 1, ${Ko.countDone} 1, ${Ko.dashTotalTokenTile} 33,432',
+        label: 'app, ${ko.countWaiting} 1, ${ko.countWorking} 1, ${ko.countDone} 1, ${ko.dashTotalTokenTile} 33,432',
       ),
     );
     final table = find.descendant(of: appPanel, matching: find.byKey(const ValueKey('model-detail-table')));
@@ -317,19 +317,19 @@ void main() {
     await tester.pumpAndSettle();
     c.openSession(s);
     await tester.pumpAndSettle();
-    expect(find.text(Ko.detailBack), findsOneWidget);
+    expect(find.text(ko.detailBack), findsOneWidget);
 
     await openDashboard(tester);
-    expect(find.text(Ko.dashTitle), findsOneWidget);
-    expect(find.text(Ko.detailBack), findsNothing);
+    expect(find.text(ko.dashTitle), findsOneWidget);
+    expect(find.text(ko.detailBack), findsNothing);
     final chip = find.byKey(const ValueKey('resume-chip'));
     expect(chip, findsOneWidget);
-    expect(find.descendant(of: chip, matching: find.text(Ko.resume(s.name))), findsOneWidget);
+    expect(find.descendant(of: chip, matching: find.text(ko.resume(s.name))), findsOneWidget);
 
     await tester.tap(chip);
     await tester.pumpAndSettle();
     expect(c.view, AppView.board);
-    expect(find.text(Ko.detailBack), findsOneWidget);
+    expect(find.text(ko.detailBack), findsOneWidget);
     expect(find.byKey(const ValueKey('resume-chip')), findsNothing);
   });
 
@@ -340,13 +340,13 @@ void main() {
     c.setFilter(const ProjectFilter('p1'));
     await tester.pumpAndSettle();
     expect(c.view, AppView.board);
-    expect(find.text(Ko.dashTitle), findsNothing);
+    expect(find.text(ko.dashTitle), findsNothing);
 
     c.setView(AppView.dashboard);
     c.openSession(s);
     await tester.pumpAndSettle();
     expect(c.view, AppView.board);
-    expect(find.text(Ko.detailBack), findsOneWidget);
+    expect(find.text(ko.detailBack), findsOneWidget);
   });
 
   for (final theme in [ThemeChoice.dark, ThemeChoice.light]) {
@@ -388,7 +388,7 @@ void main() {
     tester.view.physicalSize = const Size(640, 480);
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('resume-chip')), findsOneWidget);
-    expect(find.descendant(of: find.byKey(const ValueKey('view-board')), matching: find.text(Ko.viewBoard)), findsNothing);
+    expect(find.descendant(of: find.byKey(const ValueKey('view-board')), matching: find.text(ko.viewBoard)), findsNothing);
     expect(tester.takeException(), isNull);
 
     // 보드 화면도 이 폭에서 넘치지 않는다.
@@ -408,7 +408,7 @@ void main() {
     c.debugSet(status: ConnectionStatus.open);
     await tester.pumpWidget(PitwallApp(controller: c, theme: ThemeController(SettingsStore(null))));
     await openDashboard(tester);
-    expect(find.text(Ko.dashEmptyTitle), findsOneWidget);
+    expect(find.text(ko.dashEmptyTitle), findsOneWidget);
     expect(c.fetched, isEmpty);
   });
 }

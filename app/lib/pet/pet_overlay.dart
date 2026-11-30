@@ -6,7 +6,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
-import '../i18n/ko.dart';
+import '../i18n/strings.dart';
 import '../theme/tokens.dart';
 import '../ui/dialog_kit.dart';
 import 'pet_controller.dart';
@@ -36,10 +36,10 @@ double petDisplaySize(int size, PetPosition position, {required double sidebarWi
 }
 
 String petMoodLabel(PetMood m) => switch (m) {
-  PetMood.idle => Ko.petMoodIdle,
-  PetMood.working => Ko.petMoodWorking,
-  PetMood.waiting => Ko.petMoodWaiting,
-  PetMood.done => Ko.petMoodDone,
+  PetMood.idle => L.petMoodIdle,
+  PetMood.working => L.petMoodWorking,
+  PetMood.waiting => L.petMoodWaiting,
+  PetMood.done => L.petMoodDone,
 };
 
 /// 셸 Stack의 자식으로 넣는다. [sidebarWidth]는 사이드바 위젯의 폭 상수.
@@ -137,11 +137,11 @@ class PetBubbleView extends StatelessWidget {
     final minWidth = math.min(inset + _tailW + R.lg, maxWidth);
     return Semantics(
       container: true,
-      label: '${bubble.title}, ${bubble.subtitle}. ${Ko.petBubbleOpenHint}',
+      label: '${bubble.title}, ${bubble.subtitle}. ${L.petBubbleOpenHint}',
       excludeSemantics: true,
       button: true,
       child: Tooltip(
-        message: Ko.petBubbleOpenHint,
+        message: L.petBubbleOpenHint,
         waitDuration: const Duration(milliseconds: 600),
         child: ConstrainedBox(
           constraints: BoxConstraints(maxWidth: maxWidth),

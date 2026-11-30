@@ -32,13 +32,13 @@ void main() {
 
   group('validateLaunch', () {
     test('새 worktree는 공백 없는 브랜치가 필요하다', () {
-      expect(validateLaunch(form(branch: '  ')), Ko.newBranchRequired);
-      expect(validateLaunch(form(branch: 'feat login')), Ko.newBranchSpaces);
+      expect(validateLaunch(form(branch: '  ')), ko.newBranchRequired);
+      expect(validateLaunch(form(branch: 'feat login')), ko.newBranchSpaces);
       expect(validateLaunch(form(branch: 'feat/login')), isNull);
     });
 
     test('기존 worktree는 경로가 필요하다', () {
-      expect(validateLaunch(form(location: LaunchLocation.existingWorktree)), Ko.newWorktreeRequired);
+      expect(validateLaunch(form(location: LaunchLocation.existingWorktree)), ko.newWorktreeRequired);
       expect(validateLaunch(form(location: LaunchLocation.existingWorktree, worktree: 'C:/work/app-x')), isNull);
     });
 

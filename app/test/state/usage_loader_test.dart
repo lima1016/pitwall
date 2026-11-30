@@ -72,9 +72,9 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect((l.of('a') as UsageFailed).message, 'git failed');
     expect((l.of('b') as UsageFailed).message, 'HTTP 500');
-    expect((l.of('c') as UsageFailed).message, Ko.notConnected);
+    expect((l.of('c') as UsageFailed).message, ko.notConnected);
     // 예외 문자열을 그대로 보이지 않는다
-    expect((l.of('d') as UsageFailed).message, Ko.reasonUnreachable);
+    expect((l.of('d') as UsageFailed).message, ko.reasonUnreachable);
   });
 
   test('dispose 뒤에 온 응답은 무시한다', () async {

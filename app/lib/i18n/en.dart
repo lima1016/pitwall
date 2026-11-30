@@ -1,0 +1,700 @@
+// 영어 화면 문구 (DESIGN.md 8.1 "언어"). 키는 ko.dart와 같다(`Strings`를 구현).
+// 웹 web/src/i18n/en.ts에 같은 뜻의 키가 있으면 그 말을 그대로 쓴다.
+
+import '../api/types.dart';
+import 'ko.dart';
+import 'strings.dart';
+
+/// 영어 사전.
+const en = EnStrings();
+
+/// 개수에 따라 단수/복수 문구를 고른다.
+String _plural(int n, String one, String many) => n == 1 ? one : many;
+
+class EnStrings extends Strings {
+  const EnStrings();
+
+  @override
+  final tagline = 'Your pit wall for Claude Code sessions';
+
+  @override
+  final connConnecting = 'Connecting…';
+  @override
+  final connOpen = 'Live';
+  @override
+  final connReconnecting = 'Disconnected. Reconnecting…';
+  @override
+  final connDown = 'No server';
+
+  @override
+  final serverDownTitle = 'The server is not running';
+  @override
+  final serverDownHint = 'Run pitwall in a terminal, then try again.';
+  @override
+  final retry = 'Try again';
+  @override
+  final reasonNoRuntime = 'runtime.json was not found.';
+  @override
+  final reasonBadRuntime = 'Could not read runtime.json.';
+  @override
+  final reasonUnreachable = 'Could not reach the server.';
+  @override
+  final reasonUnauthorized = 'The server refused the connection (authentication failed).';
+
+  @override
+  final projectsTitle = 'Projects';
+  @override
+  final projectsAll = 'All sessions';
+  @override
+  final projectsUnclassified = 'Unclassified';
+
+  @override
+  final boardTitle = 'Sessions';
+  @override
+  final boardEmptyTitle = 'The board is empty';
+  @override
+  final boardEmpty = 'No sessions yet. Start claude in any terminal after running pitwall init.';
+  @override
+  final boardEmptyFilteredTitle = 'Nothing in this project yet';
+  @override
+  final boardEmptyFiltered = 'This project has no sessions.';
+
+  @override
+  final cardStale = 'No updates for 30+ min';
+  @override
+  final cardLastPrompt = 'Last prompt';
+  @override
+  final cardActivity = 'Now';
+  @override
+  final cardPermission = 'Wants to run';
+  @override
+  final cardNoBranch = 'no branch';
+  @override
+  final originOwned = 'Started by pitwall';
+  @override
+  final originObserved = 'Started outside pitwall';
+
+  @override
+  final detailBack = 'All sessions';
+  @override
+  final detailWorkspace = 'Workspace';
+  @override
+  final detailBranch = 'Branch';
+  @override
+  final detailProject = 'Project';
+  @override
+  final detailOrigin = 'Started from';
+  @override
+  final detailStatus = 'Status';
+
+  // 크게 보기
+  @override
+  final focusObserved = 'This session was started outside pitwall, so its terminal is not available here.';
+  @override
+  final focusDisconnected = 'Disconnected from pitwall. Terminal input is paused until it reconnects.';
+  @override
+  final focusFinished = 'The session has ended. This is its last screen.';
+  @override
+  final answerInIde = 'Answer in your IDE terminal.';
+  @override
+  final answerInTerminal = 'Open the session and answer in its terminal.';
+  @override
+  final terminalKeysHint = 'Copy Ctrl+Shift+C · Paste Ctrl+V · Ctrl+C goes to claude';
+
+  // 크게 보기 이동과 제자리 분할
+  @override
+  final focusTabs = 'Sessions in this project';
+  @override
+  final focusTabHint = 'Alt+← / Alt+→ previous / next session · j / k waiting sessions';
+  @override
+  final splitRight = 'Split right';
+  @override
+  final splitDown = 'Split down';
+  @override
+  final splitMax = 'Up to 4 panes. Close one to split again.';
+  @override
+  final paneClose = 'Close pane';
+  @override
+  final panePickTitle = 'Pick a session';
+  @override
+  final panePickHint = 'Pick a session from this project to open in this pane.';
+  @override
+  final panePickEmpty = 'No sessions to pick in this project.';
+  @override
+  final paneAlreadyOpen = 'Already open';
+  @override
+  final paneStartTitle = 'Start a new session';
+  @override
+  final paneQuickStart = 'Start now (main folder)';
+  @override
+  final paneQuickStartTip = 'Start Claude in the main folder with no prompt and open it in this pane';
+  @override
+  final paneNewWorktree = 'New worktree…';
+  @override
+  final paneNewWorktreeTip =
+      'Open the new session dialog to choose the branch, location and first prompt. The session opens in this pane';
+
+  // 권한 응답 (웹 permission.*)
+  @override
+  final permAllow = 'Allow';
+  @override
+  final permDeny = 'Deny';
+  @override
+  final permDenyReason = 'Reason for Claude (optional)';
+  @override
+  final permDenyPlaceholder = 'e.g. use npm ci instead';
+  @override
+  final permDenySubmit = 'Send deny';
+  @override
+  final permCancel = 'Cancel';
+  @override
+  final permSending = 'Sending…';
+  @override
+  final permGone =
+      'This request was already answered or handed to the terminal. If it is still asking, answer there.';
+  @override
+  String permFailed(String m) => 'Could not send the answer: $m';
+
+  // 세션 중지·지우기 (웹 session.*)
+  @override
+  final sessionStop = 'Stop session';
+  @override
+  final sessionStopping = 'Stopping…';
+  @override
+  String stopConfirm(String name) =>
+      'Stop "$name"? Its claude process will be terminated and the card will be removed from the board.';
+  @override
+  final stopConfirmButton = 'Stop';
+  @override
+  String stopFailed(String m) => 'Could not stop the session: $m';
+  @override
+  final sessionDismiss = 'Remove from board';
+  @override
+  String dismissFailed(String m) => 'Could not remove the session: $m';
+  @override
+  final notConnected = 'Not connected to pitwall.';
+  @override
+  final errorClose = 'Close';
+
+  // 테마
+  @override
+  final themeLabel = 'Theme';
+  @override
+  final themeLight = 'Light';
+  @override
+  final themeDark = 'Dark';
+  @override
+  final themeSystem = 'System';
+
+  // 언어. 한국어 이름은 한국어 사전의 것을 그대로 쓴다.
+  @override
+  final languageLabel = 'Language';
+  @override
+  final languageSystem = 'System';
+  @override
+  String get languageKo => ko.languageKo;
+
+  @override
+  String waitingCount(int n) => '$n waiting';
+
+  // 서버 자동 실행·종료
+  @override
+  final serverChecking = 'Checking server…';
+  @override
+  final serverStarting = 'Starting server…';
+  @override
+  final exeNotFoundTitle = 'Server executable not found';
+  @override
+  final exeNotFoundHint =
+      'Put pitwall.exe next to the app, add "server_exe": "<absolute path to pitwall.exe>" to '
+      '%APPDATA%\\pitwall\\app_settings.json, or add it to PATH.';
+  @override
+  final exeSearched = 'Searched';
+  @override
+  final startFailedTitle = 'Could not start the server';
+  @override
+  final startFailedTimeout = 'The server was not ready within 15 seconds.';
+  @override
+  final startFailedExited = 'The server exited right after starting. Run pitwall serve in a terminal to see the error.';
+  @override
+  final startFailedSpawn = 'Could not run the server executable.';
+  @override
+  String exitTitle(int n) => _plural(n, '1 session is running', '$n sessions are running');
+  @override
+  final exitBody =
+      'Sessions are running on the server this app started. If you keep the server in the background, '
+      'they keep running and you can pick up where you left off when you reopen the app.';
+  @override
+  final exitKeep = 'Close and keep server running';
+  @override
+  final exitStopAll = 'Stop all sessions too';
+  @override
+  final exitCancel = 'Cancel';
+
+  // Windows 알림. 세션 이름과 상태만 쓴다.
+  @override
+  final notifyPermission = 'Needs permission';
+  @override
+  final notifyInput = 'Waiting for your input';
+  @override
+  final notifyDone = 'Finished';
+  @override
+  String notifyMany(int n) => _plural(n, '1 session needs you', '$n sessions need you');
+  @override
+  String notifyMore(int n) => '+$n more';
+
+  // 사이드바·프로젝트 추가·새 세션 (웹 projects.* / add.* / new.*)
+  @override
+  final projectsDone = 'Done';
+  @override
+  final projectsAdd = 'Add project';
+  @override
+  final projectsAddPlaceholder = 'Folder path, e.g. C:/work/my-app';
+  @override
+  final projectsAddSubmit = 'Add';
+  @override
+  final projectsRemove = 'Remove';
+  @override
+  String projectsRemoveConfirm(String name) => 'Remove "$name" from pitwall? Files are not touched.';
+  @override
+  String projectsRemoveFailed(String m) => 'Could not remove the project: $m';
+  @override
+  String projectsQuickStart(String name) => 'Start Claude in $name now';
+  @override
+  String projectsMore(String name) => 'More actions for $name';
+  @override
+  final projectsNewSessionMenu = 'Start in a new worktree…';
+  @override
+  final projectsOpenPanelMenu = 'View memory / Git';
+  @override
+  String quickStartFailed(String name, String m) => 'Could not start Claude in $name: $m';
+
+  @override
+  final addTitle = 'Add project';
+  @override
+  final addClose = 'Close';
+  @override
+  final addSearch = 'Search repositories';
+  @override
+  final addSearchPlaceholder = 'Search by name or path…';
+  @override
+  final addSearching = 'Searching…';
+  @override
+  final addEmptyTitle = 'No repositories found';
+  @override
+  final addEmpty = 'Nothing under your usual dev folders. Use "Enter a path instead" below.';
+  @override
+  final addNoMatchTitle = 'No matches';
+  @override
+  final addNoMatch = 'Try another name, or enter the path yourself below.';
+  @override
+  String addDiscoverFailed(String m) => 'Could not search for repositories: $m';
+  @override
+  String addFailed(String m) => 'Could not add the project: $m';
+  @override
+  final addManual = 'Enter a path instead';
+  @override
+  final addManualLabel = 'Folder path';
+
+  @override
+  final newTitle = 'New session';
+  @override
+  final newNoProjects = 'Add a project folder first (left panel).';
+  @override
+  final newProject = 'Project';
+  @override
+  final newLocation = 'Where to work';
+  @override
+  final newLocNew = 'New worktree';
+  @override
+  final newLocExisting = 'Existing worktree';
+  @override
+  final newLocMain = 'Main folder';
+  @override
+  final newBranch = 'Branch';
+  @override
+  final newBranchPlaceholder = 'e.g. feat/login';
+  @override
+  final newBranchRequired = 'Enter a branch name.';
+  @override
+  final newBranchSpaces = 'Branch names cannot contain spaces.';
+  @override
+  final newWorktree = 'Worktree';
+  @override
+  final newWorktreePlaceholder = 'e.g. C:/work/my-app-login';
+  @override
+  final newWorktreeHint = 'Must be a worktree of this project (as listed by git worktree list).';
+  @override
+  final newWorktreeRequired = 'Pick a worktree or enter its path.';
+  @override
+  final newWorktreesLoading = 'Loading worktrees…';
+  @override
+  final newNoWorktrees = 'This project has no worktrees besides the main folder. You can enter a path instead.';
+  @override
+  String newWorktreesFailed(String m) => 'Could not load worktrees: $m';
+  @override
+  final newDetached = 'detached';
+  @override
+  final newMainWarning = 'Careful: other sessions in the main folder may edit the same files.';
+  @override
+  final newPrompt = 'First prompt (optional)';
+  @override
+  final newPromptPlaceholder = 'What should Claude start with?';
+  @override
+  final newPreview = 'Command to run';
+  @override
+  final newSubmit = 'Start session';
+  @override
+  final newSubmitting = 'Starting…';
+  @override
+  final newCancel = 'Cancel';
+  @override
+  String newFailed(String m) => 'Could not start the session: $m';
+
+  // 보드/대시보드 전환과 대시보드 (웹 top.*, dashboard.*)
+  @override
+  final viewLabel = 'View';
+  @override
+  final viewBoard = 'Board';
+  @override
+  final viewDashboard = 'Dashboard';
+  @override
+  String resume(String name) => 'Back to $name';
+  @override
+  final countWaiting = 'Needs you';
+  @override
+  final countWorking = 'Working';
+  @override
+  final countDone = 'Done';
+  @override
+  final dashTitle = 'Usage & cost';
+  @override
+  final dashRefresh = 'Refresh';
+  @override
+  final dashTotalCost = 'Total cost';
+  @override
+  final costNote = '(API equivalent, for reference)';
+  @override
+  final costNoteTip =
+      'An estimate of what this usage would cost through the API, as recorded by Claude Code. '
+      'It is not your actual bill on a flat-rate plan.';
+  @override
+  final dashTotalTokens = 'Total tokens';
+  @override
+  final dashTokens = 'Tokens';
+  @override
+  final tokenInput = 'Input';
+  @override
+  final tokenOutput = 'Output';
+  @override
+  final tokenCacheRead = 'Cache read';
+  @override
+  final tokenCacheWrite = 'Cache write';
+  @override
+  final dashStatusChart = 'Session states';
+  @override
+  final dashPartial = 'Some projects could not be loaded and are left out of the total.';
+  @override
+  final dashModelUsage = 'Usage by model';
+  @override
+  final dashModelCostChart = 'Model cost';
+  @override
+  final dashModelTokenChart = 'Model tokens';
+  @override
+  final dashModelTokenHint = '(input + output + cache)';
+  @override
+  final dashByProject = 'Cost by project';
+  @override
+  final dashProjects = 'Projects';
+  @override
+  final dashModels = 'Cost by model';
+  @override
+  final dashOtherModels = 'Other';
+  @override
+  String dashMoreModels(int n) => '+$n more';
+  @override
+  final dashModelDetails = 'Model details';
+  @override
+  final dashModelCol = 'Model';
+  @override
+  final dashCostCol = 'Cost';
+  @override
+  final dashLoading = 'Loading…';
+  @override
+  String dashFailed(String m) => 'Could not load usage: $m';
+  @override
+  final dashNoUsage = 'No usage recorded yet.';
+  @override
+  final dashNoUsageHint = 'Usage shows up here after a Claude Code session runs in this project.';
+  @override
+  final dashEmptyTitle = 'Add your first project';
+  @override
+  final dashEmpty = 'No projects yet. Add a folder in the sidebar.';
+  @override
+  final dashTotalTokenTile = 'Total tokens';
+  @override
+  final dashProjectTokens = 'Tokens by project';
+  @override
+  final dashProjectDetails = 'Project details';
+  @override
+  final dashNoData = 'No data';
+  @override
+  final tokenTotal = 'Total';
+  @override
+  final dashCostShort = 'Cost';
+  @override
+  final dashShortWaiting = 'Waiting';
+  @override
+  final dashShortWorking = 'Working';
+  @override
+  final dashShortDone = 'Done';
+  @override
+  String dashExactTokens(String n) => '$n tokens';
+
+  // 메모리/Git 패널 (웹 panel.* / memory.* / git.*)
+  @override
+  String panelTitle(String name) => '$name project panel';
+  @override
+  final panelClose = 'Close panel';
+  @override
+  final panelMemory = 'Memory';
+  @override
+  final panelGit = 'Git';
+  @override
+  final memoryLoading = 'Loading memory files…';
+  @override
+  String memoryLoadFailed(String m) => 'Could not read memory files: $m';
+  @override
+  final memoryEmptyTitle = 'Nothing saved yet';
+  @override
+  final memoryEmpty = 'No memory files yet (CLAUDE.md, CLAUDE.local.md, .claude/).';
+  @override
+  final memoryFiles = 'Memory files';
+  @override
+  final memorySkipped = 'Not shown';
+  @override
+  final memorySkipBinary = 'not text';
+  @override
+  final memorySkipTooLarge = 'over 1 MiB';
+  @override
+  final memoryChanged = 'Just changed';
+  @override
+  String memoryEditor(String path) => 'Contents of $path';
+  @override
+  final memorySave = 'Save';
+  @override
+  final memorySaving = 'Saving…';
+  @override
+  final memoryRevert = 'Revert';
+  @override
+  final memoryUnsaved = 'Unsaved changes';
+  @override
+  final memorySaveHint = 'Ctrl+S to save';
+  @override
+  String memorySaveFailed(String m) => 'Could not save: $m';
+  @override
+  String memoryDiscardConfirm(String path) => 'Discard unsaved edits to $path?';
+  @override
+  final memoryCloseConfirm = 'You have unsaved edits. Discard them and close the panel?';
+  @override
+  final memoryDiscardTitle = 'Discard edits';
+  @override
+  final memoryDiscard = 'Discard';
+  @override
+  final memoryConflict =
+      'This file was changed elsewhere since you started editing. Your edits are kept in the editor. '
+      'Compare with the latest version below and choose.';
+  @override
+  final memoryConflictDeleted =
+      'This file was deleted elsewhere since you started editing. Your edits are kept in the editor.';
+  @override
+  final memoryLatest = 'Latest version';
+  @override
+  final memoryLoadLatest = 'Load latest (drop my edits)';
+  @override
+  final memoryOverwrite = 'Save mine anyway';
+  @override
+  final gitRefresh = 'Refresh';
+  @override
+  final gitLoading = 'Loading…';
+  @override
+  String gitFailed(String m) => 'Could not read git status: $m';
+  @override
+  final gitBranch = 'Branch';
+  @override
+  final gitDetached = 'detached HEAD';
+  @override
+  final gitBare = 'bare';
+  @override
+  final gitChanged = 'Changed files';
+  @override
+  final gitWorktrees = 'Worktrees';
+  @override
+  final gitCommits = 'Recent commits';
+  @override
+  final gitNoCommits = 'No commits yet.';
+
+  // 사이드바 트리·프로젝트 = 터미널·프로젝트별 보드
+  @override
+  final navNoSessions = 'No sessions';
+  @override
+  final navStart = 'Start';
+  @override
+  String navExpand(String name) => 'Expand $name';
+  @override
+  String navCollapse(String name) => 'Collapse $name';
+  @override
+  String navStartTip(String name) => 'Start now in $name (main folder)';
+  @override
+  String navStatus(Status s) => switch (s) {
+    Status.starting => 'Starting',
+    Status.working => 'Working',
+    Status.needsPermission => 'Needs approval',
+    Status.needsInput => 'Needs input',
+    Status.idle => 'Idle',
+    Status.ended => 'Done',
+    Status.failed => 'Failed',
+    Status.stopped => 'Stopped',
+    Status.unknown => 'Unknown',
+  };
+  @override
+  final projectHomeEmpty = 'No sessions running.';
+  @override
+  String projectHomeFinished(int n) => _plural(
+    n,
+    '1 finished session can be opened from the list on the left.',
+    '$n finished sessions can be opened from the list on the left.',
+  );
+  @override
+  final projectHomeHint = 'Start a session and its Claude terminal opens right away.';
+  @override
+  final projectHomeQuickStart = 'Start now';
+  @override
+  final projectHomeQuickStartTip = 'Start Claude in the main folder with no prompt';
+  @override
+  final projectHomeNewWorktreeTip = 'Open the new session dialog to choose the branch, location and first prompt';
+  @override
+  String boardGroupOpen(String name) => 'Open $name terminal';
+
+  // 펫. 말풍선에는 개수와 세션 이름만.
+  @override
+  String petBubblePermission(int n) => _plural(n, '1 needs approval', '$n need approval');
+  @override
+  String petBubbleInput(int n) => _plural(n, '1 needs input', '$n need input');
+  @override
+  String petBubbleMixed(int n) => '$n waiting';
+  @override
+  final petBubbleOpenHint = 'Click to open the first waiting session';
+  @override
+  final petTitle = 'Pet';
+  @override
+  final petMenuTooltip = 'Pet settings';
+  @override
+  final petEnabled = 'Show pet';
+  @override
+  final petEnabledHint = 'A small pet that reacts to session states. Clicks pass through it to the screen below.';
+  @override
+  final petPosition = 'Position';
+  @override
+  final petPosSidebar = 'Below sidebar';
+  @override
+  final petPosCorner = 'Bottom right';
+  @override
+  final petSize = 'Size';
+  @override
+  String petSizeSidebarCap(int px) => 'Below the sidebar, shown at ${px}px to fit its width.';
+  @override
+  final petBubble = 'Waiting bubble';
+  @override
+  final petBubbleHint = 'When sessions need approval or input, shows the count and the first session name.';
+  @override
+  final petList = 'Pets';
+  @override
+  final petBuiltinName = 'Pit (default)';
+  @override
+  final petInUse = 'In use';
+  @override
+  final petUse = 'Use this pet';
+  @override
+  final petImport = 'Import SVG…';
+  @override
+  String petImportHint(String limit) =>
+      'SVG up to $limit. Without per-state images, the base image shows the state through motion.';
+  @override
+  final petMaxSvg = 'Max file size';
+  @override
+  final petImporting = 'Importing…';
+  @override
+  final petRename = 'Rename';
+  @override
+  final petNameHint = 'Pet name';
+  @override
+  final petNameEmpty = 'Enter a name.';
+  @override
+  final petDelete = 'Delete';
+  @override
+  String petDeleteConfirm(String name) => 'Delete the pet "$name"? Its imported SVG files are deleted too.';
+  @override
+  final petSlots = 'Per-state images';
+  @override
+  final petSlotBase = 'Base';
+  @override
+  final petSlotIdle = 'Idle';
+  @override
+  final petSlotWorking = 'Working';
+  @override
+  final petSlotWaiting = 'Waiting';
+  @override
+  final petSlotDone = 'Done';
+  @override
+  final petSlotImport = 'Import…';
+  @override
+  final petSlotClear = 'Clear';
+  @override
+  final petSlotNone = 'None (base image)';
+  @override
+  final petSave = 'Save';
+  @override
+  final petClose = 'Close';
+  @override
+  final petMoodIdle = 'Pet: idle';
+  @override
+  final petMoodWorking = 'Pet: working';
+  @override
+  final petMoodWaiting = 'Pet: sessions are waiting';
+  @override
+  final petMoodDone = 'Pet: finished';
+  @override
+  String petErrTooLarge(String limit, {bool canRaise = false}) => canRaise
+      ? 'The SVG is larger than $limit. You can raise the limit under "$petMaxSvg" above.'
+      : 'The SVG is larger than $limit.';
+  @override
+  final petErrNotUtf8 = 'Not a UTF-8 text SVG.';
+  @override
+  final petErrDoctype = 'SVGs with DOCTYPE or ENTITY declarations are not accepted.';
+  @override
+  final petErrNotSvg = 'Not an SVG file.';
+  @override
+  final petErrBroken = 'Could not read the SVG (broken file).';
+  @override
+  final petErrUnreadable = 'Could not read the file.';
+  @override
+  final petErrSave = 'Could not save the pet file.';
+  @override
+  final petErrPicker = 'Could not open the file picker.';
+  @override
+  final petPickerFilter = 'SVG images (*.svg)';
+
+  @override
+  String status(Status s) => switch (s) {
+    Status.starting => 'Starting',
+    Status.working => 'Working',
+    Status.needsPermission => 'Needs permission',
+    Status.needsInput => 'Needs input',
+    Status.idle => 'Idle',
+    Status.ended => 'Ended',
+    Status.failed => 'Failed',
+    Status.stopped => 'Stopped',
+    Status.unknown => 'Unknown',
+  };
+}

@@ -13,7 +13,7 @@ import 'package:xterm/xterm.dart' show TerminalView;
 
 import '../api/launch_types.dart';
 import '../api/types.dart';
-import '../i18n/ko.dart';
+import '../i18n/strings.dart';
 import '../state/board_controller.dart';
 import '../state/focus_nav.dart';
 import '../state/split_layout.dart';
@@ -48,8 +48,10 @@ FocusShortcut? focusShortcutFor(KeyEvent e, HardwareKeyboard kb) {
   }
   if (alt || ctrl || shift || meta) return null;
   final ch = e.character;
-  if (ch == 'j' || ch == 'ㅓ' || e.logicalKey == LogicalKeyboardKey.keyJ) return FocusShortcut.next;
-  if (ch == 'k' || ch == 'ㅏ' || e.logicalKey == LogicalKeyboardKey.keyK) return FocusShortcut.prev;
+  // 두벌식에서 j/k 자리 글자 ㅓ(U+3153)/ㅏ(U+314F). 화면 문구가 아니라 키 비교값이라 사전에 두지 않고 코드로 쓴다.
+  final code = ch != null && ch.length == 1 ? ch.codeUnitAt(0) : null;
+  if (ch == 'j' || code == 0x3153 || e.logicalKey == LogicalKeyboardKey.keyJ) return FocusShortcut.next;
+  if (ch == 'k' || code == 0x314F || e.logicalKey == LogicalKeyboardKey.keyK) return FocusShortcut.prev;
   return null;
 }
 
@@ -285,7 +287,7 @@ class _FocusScreenState extends State<FocusScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _FocusTabs(
-            projectName: c.board.projectName(current.projectId) ?? Ko.projectsUnclassified,
+            projectName: c.board.projectName(current.projectId) ?? L.projectsUnclassified,
             sessions: sameProject(c.board.sessions, current),
             current: current.key,
             open: open,
@@ -383,7 +385,7 @@ class _FocusTabs extends StatelessWidget {
       child: Row(
         children: [
           Semantics(
-            label: Ko.focusTabs,
+            label: L.focusTabs,
             child: ConstrainedBox(
               key: const ValueKey('focus-project-label'),
               constraints: const BoxConstraints(maxWidth: 180),
@@ -429,13 +431,13 @@ class _FocusTabs extends StatelessWidget {
           const SizedBox(width: S.s2),
           PwIconButton(
             icon: Icons.vertical_split_outlined,
-            tooltip: canSplit ? Ko.splitRight : Ko.splitMax,
+            tooltip: canSplit ? L.splitRight : L.splitMax,
             onPressed: canSplit ? () => onSplit(Axis.horizontal) : null,
           ),
           const SizedBox(width: 2),
           PwIconButton(
             icon: Icons.horizontal_split_outlined,
-            tooltip: canSplit ? Ko.splitDown : Ko.splitMax,
+            tooltip: canSplit ? L.splitDown : L.splitMax,
             onPressed: canSplit ? () => onSplit(Axis.vertical) : null,
           ),
         ],
@@ -460,12 +462,12 @@ class _Tab extends StatelessWidget {
     final color = p.status(s.status);
     final waiting = s.status.isWaiting;
     return Tooltip(
-      message: '${Ko.status(s.status)} · ${Ko.focusTabHint}',
+      message: '${L.status(s.status)} · ${L.focusTabHint}',
       waitDuration: const Duration(milliseconds: 600),
       child: Semantics(
         button: true,
         selected: current,
-        label: '${s.name}, ${Ko.status(s.status)}',
+        label: '${s.name}, ${L.status(s.status)}',
         excludeSemantics: true,
         child: HoverSurface(
           key: ValueKey('focus-tab-${s.key}'),
@@ -495,7 +497,7 @@ class _Tab extends StatelessWidget {
               // 대기 상태는 색만으로 구분하지 않게 라벨도 붙인다.
               if (waiting) ...[
                 const SizedBox(width: S.s1 + 2),
-                Text(Ko.status(s.status), style: F.text(size: 11, weight: 590, color: p.hot)),
+                Text(L.status(s.status), style: F.text(size: 11, weight: 590, color: p.hot)),
               ],
             ],
           ),
@@ -615,34 +617,40 @@ class _PaneHeader extends StatelessWidget {
             const SizedBox(width: S.s2),
             Expanded(
               child: Text(
-                Ko.panePickTitle,
+                L.panePickTitle,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: F.text(size: 12.5, weight: 590, color: active ? p.fg : p.fg2),
               ),
             ),
           ] else ...[
-            Flexible(
-              child: Text(
-                s.name,
-                key: ValueKey('pane-title-${s.key}'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: F.text(size: 12.5, weight: active ? 590 : 510, color: active ? p.fg : p.fg2),
+            // 좁은 칸에서는 이름과 상태 이름을 함께 말줄임한다.
+            Expanded(
+              child: Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      s.name,
+                      key: ValueKey('pane-title-${s.key}'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: F.text(size: 12.5, weight: active ? 590 : 510, color: active ? p.fg : p.fg2),
+                    ),
+                  ),
+                  const SizedBox(width: S.s2),
+                  Flexible(child: StatusBadge(s.status, shrink: true)),
+                ],
               ),
             ),
-            const SizedBox(width: S.s2),
-            StatusBadge(s.status),
-            const Spacer(),
             if (s.canStop)
               PwIconButton(
                 icon: Icons.stop_circle_outlined,
-                tooltip: stopping ? Ko.sessionStopping : Ko.sessionStop,
+                tooltip: stopping ? L.sessionStopping : L.sessionStop,
                 onPressed: stopping ? null : () => confirmStopSession(context, controller, s),
               ),
           ],
           const SizedBox(width: 2),
-          PwIconButton(icon: Icons.close, tooltip: Ko.paneClose, onPressed: onClose),
+          PwIconButton(icon: Icons.close, tooltip: L.paneClose, onPressed: onClose),
         ],
       ),
     );
@@ -697,7 +705,7 @@ class _PanePickerState extends State<_PanePicker> {
         intoPane: widget.paneId,
       );
     } on Object catch (e) {
-      if (mounted) setState(() => _error = Ko.newFailed(widget.controller.errorText(e)));
+      if (mounted) setState(() => _error = L.newFailed(widget.controller.errorText(e)));
     } finally {
       if (mounted) setState(() => _starting = false);
     }
@@ -721,12 +729,12 @@ class _PanePickerState extends State<_PanePicker> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(Ko.panePickHint, style: F.text(size: 12, color: p.muted)),
+              Text(L.panePickHint, style: F.text(size: 12, color: p.muted)),
               const SizedBox(height: S.s2),
               if (widget.candidates.isEmpty)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: S.s3),
-                  child: Text(Ko.panePickEmpty, style: F.text(size: 13, color: p.fg2)),
+                  child: Text(L.panePickEmpty, style: F.text(size: 13, color: p.fg2)),
                 ),
               for (final s in widget.candidates)
                 Padding(
@@ -737,31 +745,38 @@ class _PanePickerState extends State<_PanePicker> {
                 const SizedBox(height: S.s3),
                 Container(height: 1, color: p.line),
                 const SizedBox(height: S.s3),
-                Text(Ko.paneStartTitle, style: F.text(size: 12, weight: 590, color: p.fg2)),
+                Text(L.paneStartTitle, style: F.text(size: 12, weight: 590, color: p.fg2)),
                 const SizedBox(height: S.s2),
+                // 칸이 버튼보다 좁으면 버튼을 줄여 그린다 (영어 라벨이 더 길 수 있다).
                 Wrap(
                   spacing: S.s2,
                   runSpacing: S.s2,
                   children: [
-                    Tooltip(
-                      message: Ko.paneQuickStartTip,
-                      waitDuration: const Duration(milliseconds: 600),
-                      child: PwButton(
-                        key: const ValueKey('pane-quick-start'),
-                        label: _starting ? Ko.newSubmitting : Ko.paneQuickStart,
-                        icon: Icons.play_arrow_rounded,
-                        onPressed: _starting ? null : () => _quickStart(pr),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Tooltip(
+                        message: L.paneQuickStartTip,
+                        waitDuration: const Duration(milliseconds: 600),
+                        child: PwButton(
+                          key: const ValueKey('pane-quick-start'),
+                          label: _starting ? L.newSubmitting : L.paneQuickStart,
+                          icon: Icons.play_arrow_rounded,
+                          onPressed: _starting ? null : () => _quickStart(pr),
+                        ),
                       ),
                     ),
-                    Tooltip(
-                      message: Ko.paneNewWorktreeTip,
-                      waitDuration: const Duration(milliseconds: 600),
-                      child: PwButton(
-                        key: const ValueKey('pane-new-worktree'),
-                        label: Ko.paneNewWorktree,
-                        icon: Icons.call_split,
-                        kind: ButtonKind.secondary,
-                        onPressed: _starting ? null : () => _newWorktree(pr),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Tooltip(
+                        message: L.paneNewWorktreeTip,
+                        waitDuration: const Duration(milliseconds: 600),
+                        child: PwButton(
+                          key: const ValueKey('pane-new-worktree'),
+                          label: L.paneNewWorktree,
+                          icon: Icons.call_split,
+                          kind: ButtonKind.secondary,
+                          onPressed: _starting ? null : () => _newWorktree(pr),
+                        ),
                       ),
                     ),
                   ],
@@ -811,7 +826,7 @@ class _PickRow extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      s.branch ?? Ko.cardNoBranch,
+                      s.branch ?? L.cardNoBranch,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: s.branch != null ? F.code(size: 11, color: p.muted) : F.text(size: 11, color: p.muted),
@@ -820,10 +835,18 @@ class _PickRow extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: S.s2),
-              StatusBadge(s.status),
+              Flexible(child: StatusBadge(s.status, shrink: true)),
               const SizedBox(width: S.s2),
               if (open)
-                Text(Ko.paneAlreadyOpen, style: F.text(size: 11, color: p.muted))
+                Flexible(
+                  child: Text(
+                    L.paneAlreadyOpen,
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.ellipsis,
+                    style: F.text(size: 11, color: p.muted),
+                  ),
+                )
               else
                 Icon(Icons.arrow_forward, size: 14, color: p.muted),
             ],

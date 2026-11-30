@@ -7,7 +7,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../api/types.dart';
-import '../i18n/ko.dart';
+import '../i18n/strings.dart';
 import '../settings/app_settings.dart';
 import '../state/board_controller.dart';
 import '../state/board_state.dart';
@@ -58,9 +58,9 @@ class _SidebarState extends State<Sidebar> {
   Future<void> _confirmRemove(BuildContext context, ProjectSummary pr) async {
     final ok = await showConfirm(
       context,
-      title: Ko.projectsRemove,
-      body: Ko.projectsRemoveConfirm(pr.name),
-      confirmLabel: Ko.projectsRemove,
+      title: L.projectsRemove,
+      body: L.projectsRemoveConfirm(pr.name),
+      confirmLabel: L.projectsRemove,
       danger: true,
     );
     if (ok) await controller.removeProject(pr);
@@ -112,7 +112,7 @@ class _SidebarState extends State<Sidebar> {
           key: ValueKey('tree-chevron-${pr.id}'),
           expanded: expanded,
           active: selected || focusedProject == pr.id,
-          label: expanded ? Ko.navCollapse(pr.name) : Ko.navExpand(pr.name),
+          label: expanded ? L.navCollapse(pr.name) : L.navExpand(pr.name),
           onPressed: () => tree.toggle(pr.id),
         ),
         dots: dots,
@@ -124,13 +124,13 @@ class _SidebarState extends State<Sidebar> {
         quickStarting: controller.isQuickStarting(pr.id),
         onQuickStart: () => controller.quickStart(pr),
         menu: [
-          if (open != null) _MenuEntry(Ko.projectsOpenPanelMenu, Icons.article_outlined, () => open(pr.id)),
+          if (open != null) _MenuEntry(L.projectsOpenPanelMenu, Icons.article_outlined, () => open(pr.id)),
           _MenuEntry(
-            Ko.projectsNewSessionMenu,
+            L.projectsNewSessionMenu,
             Icons.call_split,
             () => showNewSessionDialog(context, controller, projectId: pr.id, now: widget.now),
           ),
-          _MenuEntry(Ko.projectsRemove, Icons.link_off, () => _confirmRemove(context, pr), danger: true),
+          _MenuEntry(L.projectsRemove, Icons.link_off, () => _confirmRemove(context, pr), danger: true),
         ],
       );
       if (!expanded) return row;
@@ -179,16 +179,16 @@ class _SidebarState extends State<Sidebar> {
             child: ListView(
               padding: const EdgeInsets.all(S.s2),
               children: [
-                const Padding(
-                  padding: EdgeInsets.fromLTRB(S.s2, S.s2, S.s2, S.s2),
-                  child: Label(Ko.projectsTitle, upper: true),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(S.s2, S.s2, S.s2, S.s2),
+                  child: Label(L.projectsTitle, upper: true),
                 ),
                 _AddProjectButton(onPressed: () => showAddProjectDialog(context, controller)),
                 const SizedBox(height: S.s1 + 2),
-                item('all', Ko.projectsAll, const AllFilter(), icon: Icons.grid_view_rounded),
+                item('all', L.projectsAll, const AllFilter(), icon: Icons.grid_view_rounded),
                 for (final pr in board.projects) project(pr),
                 if (board.hasUnclassified)
-                  item('unclassified', Ko.projectsUnclassified, const UnclassifiedFilter(), icon: Icons.inbox_outlined),
+                  item('unclassified', L.projectsUnclassified, const UnclassifiedFilter(), icon: Icons.inbox_outlined),
                 if (error != null)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(S.s2, S.s2, 0, 0),
@@ -196,7 +196,7 @@ class _SidebarState extends State<Sidebar> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Expanded(child: InlineError(error)),
-                        PwIconButton(icon: Icons.close, tooltip: Ko.errorClose, onPressed: controller.clearSidebarError),
+                        PwIconButton(icon: Icons.close, tooltip: L.errorClose, onPressed: controller.clearSidebarError),
                       ],
                     ),
                   ),
@@ -238,7 +238,7 @@ class _Wordmark extends StatelessWidget {
           ),
         ),
         const SizedBox(width: S.s2),
-        Text(Ko.appName, style: F.text(size: 15, weight: 590, color: p.fg)),
+        Text(L.appName, style: F.text(size: 15, weight: 590, color: p.fg)),
       ],
     );
   }
@@ -254,14 +254,14 @@ class _AddProjectButton extends StatelessWidget {
     final p = context.pal;
     return PwPressable(
       onPressed: onPressed,
-      semanticLabel: Ko.projectsAdd,
+      semanticLabel: L.projectsAdd,
       borderColor: p.line,
       padding: const EdgeInsets.symmetric(horizontal: S.s2, vertical: 6),
       child: Row(
         children: [
           Icon(Icons.add, size: 15, color: p.muted),
           const SizedBox(width: S.s2),
-          Text(Ko.projectsAdd, style: F.text(size: 13, weight: 510, color: p.fg2)),
+          Text(L.projectsAdd, style: F.text(size: 13, weight: 510, color: p.fg2)),
         ],
       ),
     );
@@ -379,7 +379,7 @@ class _ProjectRowState extends State<_ProjectRow> {
                 ],
                 if (widget.waiting > 0) ...[
                   Tooltip(
-                    message: Ko.waitingCount(widget.waiting),
+                    message: L.waitingCount(widget.waiting),
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
                       decoration: BoxDecoration(
@@ -466,7 +466,7 @@ class _ProjectRowState extends State<_ProjectRow> {
                   _RowIconButton(
                     key: ValueKey('quick-${widget.id}'),
                     icon: Icons.play_arrow_rounded,
-                    tooltip: Ko.projectsQuickStart(widget.name),
+                    tooltip: L.projectsQuickStart(widget.name),
                     color: p.accent,
                     onPressed: widget.quickStarting ? null : widget.onQuickStart,
                   ),
@@ -489,7 +489,7 @@ class _ProjectRowState extends State<_ProjectRow> {
                     builder: (context, menu, _) => _RowIconButton(
                       key: ValueKey('more-${widget.id}'),
                       icon: Icons.more_horiz,
-                      tooltip: Ko.projectsMore(widget.name),
+                      tooltip: L.projectsMore(widget.name),
                       color: _menuOpen ? p.fg : p.muted,
                       pressed: _menuOpen,
                       onPressed: () => menu.isOpen ? menu.close() : menu.open(),
@@ -610,10 +610,10 @@ class ConnectionIndicator extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.pal;
     final (color, label) = switch (status) {
-      ConnectionStatus.connecting => (p.muted, Ko.connConnecting),
-      ConnectionStatus.open => (p.ok, Ko.connOpen),
-      ConnectionStatus.reconnecting => (p.hot, Ko.connReconnecting),
-      ConnectionStatus.serverDown => (p.bad, Ko.connDown),
+      ConnectionStatus.connecting => (p.muted, L.connConnecting),
+      ConnectionStatus.open => (p.ok, L.connOpen),
+      ConnectionStatus.reconnecting => (p.hot, L.connReconnecting),
+      ConnectionStatus.serverDown => (p.bad, L.connDown),
     };
     return Row(
       children: [

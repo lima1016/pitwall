@@ -43,7 +43,7 @@ void main() {
       expect(pet.mood, PetMood.working);
       board.set([session('a', Status.working), session('b', Status.needsPermission)]);
       expect(pet.mood, PetMood.waiting);
-      expect(pet.bubble!.title, Ko.petBubblePermission(1));
+      expect(pet.bubble!.title, ko.petBubblePermission(1));
     });
 
     test('말풍선을 끄면 bubble이 없다 (상태는 그대로)', () {
@@ -184,17 +184,17 @@ void main() {
       expect(pet.error, isNull);
       pickError = StateError('x');
       await pet.importNew();
-      expect(pet.error, Ko.petErrPicker);
+      expect(pet.error, ko.petErrPicker);
     });
 
     test('크기 초과·깨진 SVG는 오류를 보이고 펫을 만들지 않는다', () async {
       pet.setMaxSvgKb(512);
       picked = write('big.svg', utf8.encode(svg(4).replaceFirst('<circle', '${' ' * (512 * 1024)}<circle'))).path;
       await pet.importNew();
-      expect(pet.error, Ko.petErrTooLarge('512KB', canRaise: true));
+      expect(pet.error, ko.petErrTooLarge('512KB', canRaise: true));
       picked = write('broken.svg', '<svg><g').path;
       await pet.importNew();
-      expect(pet.error, Ko.petErrBroken);
+      expect(pet.error, ko.petErrBroken);
       expect(pet.settings.pets, isEmpty);
       expect(pet.busy, isFalse);
     });
@@ -258,7 +258,7 @@ void main() {
       pet.setMaxSvgKb(512);
       picked = write('big.svg', big).path;
       await pet.importNew();
-      expect(pet.error, Ko.petErrTooLarge('512KB', canRaise: true));
+      expect(pet.error, ko.petErrTooLarge('512KB', canRaise: true));
       pet.setMaxSvgKb(2048);
       await pet.importNew();
       expect(pet.error, isNull);
