@@ -667,6 +667,123 @@ class KoStrings extends Strings {
   @override
   final petPickerFilter = 'SVG 이미지 (*.svg)';
 
+  // M6.0 UI 개편
+  @override
+  final windowMinimize = '최소화';
+  @override
+  final windowMaximize = '최대화';
+  @override
+  final windowRestore = '이전 크기로 복원';
+  @override
+  final windowClose = '닫기';
+  @override
+  final searchPlaceholder = '세션·프로젝트 찾기, 명령 실행';
+  @override
+  final soon = '곧 지원';
+  @override
+  final newSession = '새 세션';
+  @override
+  final newSessionTip = '새 세션 (N)';
+  @override
+  final inboxTitle = '나를 기다리는 세션';
+  @override
+  final inboxEmpty = '기다리는 세션 없음';
+  @override
+  String inboxOpenTip(int n) => '나를 기다리는 세션 $n개 · 맨 위 세션 열기';
+  @override
+  final settingsTitle = '설정';
+  @override
+  final settingsGeneral = '일반';
+  @override
+  final settingsPet = '펫';
+  @override
+  final settingsNotify = '알림';
+  @override
+  final settingsServer = '서버';
+  @override
+  final settingsAccounts = '연결된 계정';
+  @override
+  final settingsThemeHint = 'Windows 설정을 따르거나 직접 고릅니다';
+  @override
+  final settingsLanguageHint = '바꾸면 바로 적용됩니다';
+  @override
+  final settingsPetUnavailable = '펫을 쓸 수 없습니다';
+  @override
+  final settingsNotifyPermission = '권한 요청';
+  @override
+  final settingsNotifyInput = '입력 대기';
+  @override
+  final settingsNotifyDone = '작업 완료';
+  @override
+  final settingsOn = '켬';
+  @override
+  final settingsOff = '끔';
+  @override
+  final settingsNotifyHint = 'config.toml에서 바꿉니다. 다음 알림부터 적용됩니다.';
+  @override
+  final settingsNotifyFile = '설정 파일';
+  @override
+  final settingsServerAddress = '주소';
+  @override
+  final settingsServerVersion = '버전';
+  @override
+  final settingsServerOwned = '이 앱이 띄운 서버';
+  @override
+  final settingsYes = '예';
+  @override
+  final settingsNo = '아니요';
+  @override
+  final settingsNotConnected = '연결 안 됨';
+  @override
+  final settingsGithubHint = '연결하면 이슈에서 작업 시작, PR 초안, CI 실패 되돌리기를 쓸 수 있습니다. 선택 사항입니다.';
+  @override
+  final settingsConnect = '연결';
+  @override
+  String connLive(String address) => '실시간 · $address';
+  @override
+  final boardAllTitle = '모든 프로젝트';
+  @override
+  String boardSummary(int sessions, int waiting) => waiting > 0 ? '세션 $sessions개 · 대기 $waiting' : '세션 $sessions개';
+  @override
+  final groupWaiting = '나를 기다림';
+  @override
+  final groupWorking = '작업 중';
+  @override
+  final groupDone = '완료';
+  @override
+  final filterAll = '전체';
+  @override
+  final filterWaiting = '대기';
+  @override
+  final viewCards = '카드';
+  @override
+  final viewList = '목록';
+  @override
+  final copyCommand = '복사';
+  @override
+  final copied = '복사했습니다';
+  @override
+  final inspectorSession = '세션';
+  @override
+  final detailStarted = '시작';
+
+  String _unit(Duration d) {
+    final (n, u) = timeUnitOf(d);
+    return switch (u) {
+      TimeUnit.second => '$n초',
+      TimeUnit.minute => '$n분',
+      TimeUnit.hour => '$n시간',
+      TimeUnit.day => '$n일',
+    };
+  }
+
+  @override
+  String agoShort(Duration d) => _unit(d);
+  @override
+  String ago(Duration d) => '${_unit(d)} 전';
+  @override
+  String elapsedFor(Duration d) => '${_unit(d)}째';
+
   @override
   String status(Status s) => switch (s) {
     Status.starting => '시작',

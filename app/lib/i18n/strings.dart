@@ -388,6 +388,84 @@ abstract class Strings {
   String get petErrPicker;
   String get petPickerFilter;
 
+  // M6.0 UI 개편 (DESIGN.md 8.1 "M6.0 UI 개편")
+  // 창 버튼
+  String get windowMinimize;
+  String get windowMaximize;
+  String get windowRestore;
+  String get windowClose;
+  // 상단 바
+  String get searchPlaceholder;
+  String get soon;
+  String get newSession;
+  String get newSessionTip;
+  String get inboxTitle;
+  String get inboxEmpty;
+  String inboxOpenTip(int n);
+  // 설정 창
+  String get settingsTitle;
+  String get settingsGeneral;
+  String get settingsPet;
+  String get settingsNotify;
+  String get settingsServer;
+  String get settingsAccounts;
+  String get settingsThemeHint;
+  String get settingsLanguageHint;
+  String get settingsPetUnavailable;
+  String get settingsNotifyPermission;
+  String get settingsNotifyInput;
+  String get settingsNotifyDone;
+  String get settingsOn;
+  String get settingsOff;
+  String get settingsNotifyHint;
+  String get settingsNotifyFile;
+  String get settingsServerAddress;
+  String get settingsServerVersion;
+  String get settingsServerOwned;
+  String get settingsYes;
+  String get settingsNo;
+  String get settingsNotConnected;
+  final settingsGithub = 'GitHub';
+  String get settingsGithubHint;
+  String get settingsConnect;
+  // 사이드바
+  String connLive(String address);
+  // 보드
+  String get boardAllTitle;
+  String boardSummary(int sessions, int waiting);
+  String get groupWaiting;
+  String get groupWorking;
+  String get groupDone;
+  String get filterAll;
+  String get filterWaiting;
+  String get viewCards;
+  String get viewList;
+  String get copyCommand;
+  String get copied;
+  // 검사 패널
+  String get inspectorSession;
+  String get detailStarted;
+  // 시간 (초·분·시간·일, 버림)
+  /// 인박스 경과: "12초", "3분".
+  String agoShort(Duration d);
+
+  /// 카드 아래 줄: "3분 전".
+  String ago(Duration d);
+
+  /// 작업 중 카드: "12분째".
+  String elapsedFor(Duration d);
+
   /// 상태 배지 라벨.
   String status(Status s);
 }
+
+/// 시간 단위 하나로 줄인다 (초·분·시간·일, 버림). 음수는 0초.
+(int, TimeUnit) timeUnitOf(Duration d) {
+  final s = d.inSeconds < 0 ? 0 : d.inSeconds;
+  if (s < 60) return (s, TimeUnit.second);
+  if (s < 3600) return (s ~/ 60, TimeUnit.minute);
+  if (s < 86400) return (s ~/ 3600, TimeUnit.hour);
+  return (s ~/ 86400, TimeUnit.day);
+}
+
+enum TimeUnit { second, minute, hour, day }

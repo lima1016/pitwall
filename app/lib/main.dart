@@ -21,6 +21,7 @@ import 'ui/language_switcher.dart';
 import 'ui/project_panels.dart';
 import 'ui/server_launch.dart';
 import 'ui/sidebar.dart';
+import 'ui/title_bar.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -34,6 +35,8 @@ void main() {
   final tree = SidebarTree(settings);
   // 펫 (DESIGN.md 8.1 "펫 (앱)"). 설정은 같은 app_settings.json의 `pet`.
   final pet = PetController(board: controller, store: PetSettingsStore(settings.file));
+  // 커스텀 제목 표시줄의 창 명령 (DESIGN.md 8.1 "M6.0 UI 개편" 창 = 상단 바).
+  final chrome = WindowChrome();
   runApp(
     PitwallApp(
       controller: controller,
@@ -42,8 +45,10 @@ void main() {
       tree: tree,
       pet: pet,
       language: language,
+      chrome: chrome,
     ),
   );
+  unawaited(chrome.init());
   // Windows 알림·작업 표시줄 깜빡임·창 제목 배지 (DESIGN.md 8.1 "알림 (앱)"). runApp 뒤라 채널을 쓸 수 있다.
   DesktopNotifier(controller: controller, shell: ChannelDesktopShell()).start();
 }
@@ -96,8 +101,12 @@ class PitwallApp extends StatelessWidget {
     this.tree,
     this.pet,
     this.language,
+    this.chrome,
   });
   final BoardController controller;
+
+  /// 창 명령(끌기·창 버튼). 없으면(테스트) 상단 바에 창 버튼이 없다.
+  final WindowChrome? chrome;
   final ThemeController theme;
 
   /// 화면 언어. 없으면(테스트) 언어 전환이 없고 지금 사전(테스트 기본 한국어)을 그대로 쓴다.
@@ -150,6 +159,14 @@ class PitwallApp extends StatelessWidget {
             ),
           );
         }
+        // 상단 바가 창 맨 위 전체 폭을 맡고, 사이드바·가운데·펫은 그 아래다 (8.1 "M6.0 UI 개편").
+        body = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TitleBar(chrome: chrome),
+            Expanded(child: body),
+          ],
+        );
         if (sup != null) body = ExitGuard(supervisor: sup, child: body);
         return MaterialApp(
           title: L.appName,

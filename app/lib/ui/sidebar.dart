@@ -169,12 +169,7 @@ class _SidebarState extends State<Sidebar> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            height: S.topbarH,
-            padding: const EdgeInsets.symmetric(horizontal: S.s3),
-            decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line))),
-            child: const Row(children: [_Wordmark()]),
-          ),
+          // 로고는 상단 바(제목 표시줄)로 옮겼다 (DESIGN.md 8.1 "M6.0 UI 개편").
           Expanded(
             child: ListView(
               padding: const EdgeInsets.all(S.s2),
@@ -210,36 +205,6 @@ class _SidebarState extends State<Sidebar> {
           ),
         ],
       ),
-    );
-  }
-}
-
-class _Wordmark extends StatelessWidget {
-  const _Wordmark();
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.pal;
-    return Row(
-      children: [
-        // 기하학적 워드마크: 보라 사각 안의 두 줄(트랙 + 피트 레인)
-        Container(
-          width: 20,
-          height: 20,
-          decoration: BoxDecoration(color: p.brand, borderRadius: BorderRadius.circular(R.sm - 1)),
-          padding: const EdgeInsets.all(5),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(height: 2, width: 10, color: p.onBrand),
-              Container(height: 2, width: 6, color: p.onBrand.withValues(alpha: 0.7)),
-            ],
-          ),
-        ),
-        const SizedBox(width: S.s2),
-        Text(L.appName, style: F.text(size: 15, weight: 590, color: p.fg)),
-      ],
     );
   }
 }

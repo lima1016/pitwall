@@ -72,17 +72,88 @@ DesktopChannel::DesktopChannel(flutter::BinaryMessenger* messenger,
       channel_(std::make_unique<flutter::MethodChannel<EncodableValue>>(
           messenger, "pitwall/desktop",
           &flutter::StandardMethodCodec::GetInstance())),
+      window_channel_(std::make_unique<flutter::MethodChannel<EncodableValue>>(
+          messenger, "pitwall/window",
+          &flutter::StandardMethodCodec::GetInstance())),
       taskbar_created_(::RegisterWindowMessageW(L"TaskbarCreated")) {
   channel_->SetMethodCallHandler(
       [this](const Call& call,
              std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
         HandleMethodCall(call, std::move(result));
       });
+  window_channel_->SetMethodCallHandler(
+      [this](const Call& call,
+             std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
+        HandleWindowCall(call, std::move(result));
+      });
+  maximized_ = ::IsZoomed(window_) != FALSE;
+  // 창은 이미 만들어졌으므로 WM_NCCALCSIZE를 다시 받아 기본 제목 표시줄을 없앤다.
+  ::SetWindowPos(window_, nullptr, 0, 0, 0, 0,
+                 SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
+                     SWP_NOOWNERZORDER | SWP_NOACTIVATE);
 }
 
 DesktopChannel::~DesktopChannel() {
   channel_->SetMethodCallHandler(nullptr);
+  window_channel_->SetMethodCallHandler(nullptr);
   RemoveTrayIcon();
+}
+
+void DesktopChannel::HandleWindowCall(
+    const Call& call,
+    std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
+  const std::string& method = call.method_name();
+  if (method == "isMaximized") {
+    result->Success(EncodableValue(::IsZoomed(window_) != FALSE));
+    return;
+  }
+  if (method != "drag" && method != "resizeTop" && method != "minimize" &&
+      method != "toggleMaximize" && method != "close") {
+    result->NotImplemented();
+    return;
+  }
+  // 이동·크기 조절 루프는 마우스를 뗄 때까지 돌아오지 않으므로 먼저 답한다.
+  result->Success();
+  if (method == "drag") {
+    StartSystemDrag(HTCAPTION);
+  } else if (method == "resizeTop") {
+    if (!::IsZoomed(window_)) {
+      StartSystemDrag(HTTOP);
+    }
+  } else if (method == "minimize") {
+    ::ShowWindow(window_, SW_MINIMIZE);
+  } else if (method == "toggleMaximize") {
+    ::ShowWindow(window_, ::IsZoomed(window_) ? SW_RESTORE : SW_MAXIMIZE);
+  } else if (method == "close") {
+    // 시스템 X와 같은 길: Flutter 엔진이 앱에 종료 요청을 보내 종료 확인(ExitGuard)을 탄다.
+    ::PostMessageW(window_, WM_CLOSE, 0, 0);
+  }
+}
+
+void DesktopChannel::StartSystemDrag(WPARAM hit) {
+  POINT pt{};
+  ::GetCursorPos(&pt);
+  // Flutter 화면(자식 창)이 쥔 마우스 캡처를 놓아야 시스템 루프가 마우스를 받는다.
+  ::ReleaseCapture();
+  ::SendMessageW(window_, WM_NCLBUTTONDOWN, hit, MAKELPARAM(pt.x, pt.y));
+}
+
+int DesktopChannel::MaximizedInset() const {
+  const UINT dpi = ::GetDpiForWindow(window_);
+  return ::GetSystemMetricsForDpi(SM_CYFRAME, dpi) +
+         ::GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+}
+
+void DesktopChannel::NotifyMaximized() {
+  const bool now = ::IsZoomed(window_) != FALSE;
+  if (now == maximized_) {
+    return;
+  }
+  maximized_ = now;
+  EncodableMap args;
+  args[EncodableValue("maximized")] = EncodableValue(now);
+  window_channel_->InvokeMethod(
+      "maximizedChanged", std::make_unique<EncodableValue>(std::move(args)));
 }
 
 void DesktopChannel::HandleMethodCall(
@@ -174,6 +245,22 @@ std::optional<std::string> DesktopChannel::ProcessImageName(int64_t pid) {
 
 bool DesktopChannel::HandleMessage(UINT message, WPARAM wparam,
                                    LPARAM lparam) {
+  if (message == WM_NCCALCSIZE && wparam == TRUE) {
+    // 기본 계산(왼·오른·아래 테두리)을 받은 뒤 위쪽만 원래 창 위치로 되돌린다 = 캡션 없음.
+    auto* params = reinterpret_cast<NCCALCSIZE_PARAMS*>(lparam);
+    const LONG top = params->rgrc[0].top;
+    ::DefWindowProcW(window_, message, wparam, lparam);
+    params->rgrc[0].top = top;
+    if (::IsZoomed(window_)) {
+      // 최대화된 창은 테두리 두께만큼 화면 밖으로 나간다. 상단 바가 잘리지 않게 띄운다.
+      params->rgrc[0].top += MaximizedInset();
+    }
+    return true;  // FlutterWindow가 0을 돌려준다.
+  }
+  if (message == WM_SIZE) {
+    NotifyMaximized();
+    return false;  // 자식 창 크기 맞추기는 기본 처리에 맡긴다.
+  }
   if (taskbar_created_ != 0 && message == taskbar_created_) {
     if (tray_added_) {
       tray_added_ = false;

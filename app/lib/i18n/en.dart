@@ -685,6 +685,127 @@ class EnStrings extends Strings {
   @override
   final petPickerFilter = 'SVG images (*.svg)';
 
+  // M6.0 UI refresh
+  @override
+  final windowMinimize = 'Minimize';
+  @override
+  final windowMaximize = 'Maximize';
+  @override
+  final windowRestore = 'Restore';
+  @override
+  final windowClose = 'Close';
+  @override
+  final searchPlaceholder = 'Find sessions and projects, run commands';
+  @override
+  final soon = 'Coming soon';
+  @override
+  final newSession = 'New session';
+  @override
+  final newSessionTip = 'New session (N)';
+  @override
+  final inboxTitle = 'Waiting for you';
+  @override
+  final inboxEmpty = 'Nothing is waiting';
+  @override
+  String inboxOpenTip(int n) => n == 1 ? '1 session waiting · open it' : '$n sessions waiting · open the first';
+  @override
+  final settingsTitle = 'Settings';
+  @override
+  final settingsGeneral = 'General';
+  @override
+  final settingsPet = 'Pet';
+  @override
+  final settingsNotify = 'Notifications';
+  @override
+  final settingsServer = 'Server';
+  @override
+  final settingsAccounts = 'Connected accounts';
+  @override
+  final settingsThemeHint = 'Follow Windows or pick one';
+  @override
+  final settingsLanguageHint = 'Applies right away';
+  @override
+  final settingsPetUnavailable = 'The pet is not available';
+  @override
+  final settingsNotifyPermission = 'Permission requests';
+  @override
+  final settingsNotifyInput = 'Waiting for input';
+  @override
+  final settingsNotifyDone = 'Finished work';
+  @override
+  final settingsOn = 'On';
+  @override
+  final settingsOff = 'Off';
+  @override
+  final settingsNotifyHint = 'Change these in config.toml. They apply from the next notification.';
+  @override
+  final settingsNotifyFile = 'Config file';
+  @override
+  final settingsServerAddress = 'Address';
+  @override
+  final settingsServerVersion = 'Version';
+  @override
+  final settingsServerOwned = 'Started by this app';
+  @override
+  final settingsYes = 'Yes';
+  @override
+  final settingsNo = 'No';
+  @override
+  final settingsNotConnected = 'Not connected';
+  @override
+  final settingsGithubHint = 'Connect to start work from issues, draft PRs, and send CI failures back. Optional.';
+  @override
+  final settingsConnect = 'Connect';
+  @override
+  String connLive(String address) => 'Live · $address';
+  @override
+  final boardAllTitle = 'All projects';
+  @override
+  String boardSummary(int sessions, int waiting) {
+    final s = sessions == 1 ? '1 session' : '$sessions sessions';
+    return waiting > 0 ? '$s · $waiting waiting' : s;
+  }
+
+  @override
+  final groupWaiting = 'Waiting for you';
+  @override
+  final groupWorking = 'Working';
+  @override
+  final groupDone = 'Done';
+  @override
+  final filterAll = 'All';
+  @override
+  final filterWaiting = 'Waiting';
+  @override
+  final viewCards = 'Cards';
+  @override
+  final viewList = 'List';
+  @override
+  final copyCommand = 'Copy';
+  @override
+  final copied = 'Copied';
+  @override
+  final inspectorSession = 'Session';
+  @override
+  final detailStarted = 'Started';
+
+  String _unit(Duration d) {
+    final (n, u) = timeUnitOf(d);
+    return switch (u) {
+      TimeUnit.second => '${n}s',
+      TimeUnit.minute => '${n}m',
+      TimeUnit.hour => '${n}h',
+      TimeUnit.day => '${n}d',
+    };
+  }
+
+  @override
+  String agoShort(Duration d) => _unit(d);
+  @override
+  String ago(Duration d) => '${_unit(d)} ago';
+  @override
+  String elapsedFor(Duration d) => 'for ${_unit(d)}';
+
   @override
   String status(Status s) => switch (s) {
     Status.starting => 'Starting',
