@@ -33,6 +33,12 @@ pub enum BoardEvent {
     /// 허용된 메모리 파일이 바뀌었다 (만들기, 고치기, 지우기). 경로는 프로젝트 기준 `/` 구분.
     #[serde(rename = "memory.changed")]
     MemoryChanged { project_id: ProjectId, path: String },
+    /// Jira 알림 하나 (DESIGN.md M6.5-J1).
+    #[serde(rename = "jira.notice")]
+    JiraNotice { notice: Box<crate::jira::Notice> },
+    /// 안 읽은 Jira 알림 수가 바뀌었다.
+    #[serde(rename = "jira.unread")]
+    JiraUnread { count: usize },
 }
 
 #[cfg(test)]
