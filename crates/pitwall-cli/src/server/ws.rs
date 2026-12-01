@@ -3,15 +3,18 @@
 //! 브라우저 → 서버: `pty.attach`, `pty.detach`, `pty.input`, `pty.resize`.
 
 use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
 
 use axum::extract::State;
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::{Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
 use axum::response::Response;
 use base64::Engine;
 use pitwall_core::events::BoardEvent;
+use pitwall_core::pty::Attachment;
+use pitwall_core::session::registry::Board;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
-use tokio::sync::mpsc;
+use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
@@ -20,6 +23,8 @@ use super::auth::WS_PROTOCOL;
 
 /// attach한 터미널 출력이 소켓으로 나가기 전에 쌓이는 메시지 수.
 const OUTPUT_QUEUE: usize = 256;
+/// 직렬화한 보드 이벤트를 연결들에 나눠 주는 채널 크기. 밀린 연결은 전체 상태를 다시 받는다.
+const FEED_CAPACITY: usize = 256;
 
 /// 브라우저 → 서버. 입력 내용은 로그에 남기지 않는다.
 #[derive(Debug, Deserialize)]
@@ -56,6 +61,49 @@ fn output_json(session_id: &str, bytes: &[u8]) -> Option<String> {
     .ok()
 }
 
+/// 중계가 연결들에 나눠 주는 것.
+#[derive(Debug, Clone)]
+enum FeedItem {
+    /// 보드 이벤트와 그 JSON. JSON은 한 번만 만들고 모든 연결이 같은 버퍼를 쓴다.
+    Event(Arc<BoardEvent>, Utf8Bytes),
+    /// 중계가 보드 이벤트를 놓쳤다. 연결마다 전체 상태를 다시 보낸다.
+    Resync,
+}
+
+/// 보드 이벤트를 한 번만 직렬화해서 모든 WebSocket 연결에 나눠 주는 중계.
+/// 첫 연결 때 중계 작업을 띄운다 (그때는 tokio 런타임 안이다).
+#[derive(Default)]
+pub struct Feed {
+    tx: OnceLock<broadcast::Sender<FeedItem>>,
+}
+
+impl Feed {
+    fn subscribe(&self, board: &Board) -> broadcast::Receiver<FeedItem> {
+        self.tx
+            .get_or_init(|| {
+                let (tx, _) = broadcast::channel(FEED_CAPACITY);
+                tokio::spawn(relay(board.subscribe(), tx.clone()));
+                tx
+            })
+            .subscribe()
+    }
+}
+
+async fn relay(mut rx: broadcast::Receiver<BoardEvent>, tx: broadcast::Sender<FeedItem>) {
+    loop {
+        let item = match rx.recv().await {
+            Ok(event) => match serde_json::to_string(&event) {
+                Ok(text) => FeedItem::Event(Arc::new(event), text.into()),
+                Err(_) => continue,
+            },
+            Err(RecvError::Lagged(_)) => FeedItem::Resync,
+            Err(RecvError::Closed) => return,
+        };
+        // 연결이 하나도 없으면 받을 곳이 없다. 오류가 아니다.
+        let _ = tx.send(item);
+    }
+}
+
 pub async fn handler(State(st): State<AppState>, ws: WebSocketUpgrade) -> Response {
     ws.protocols([WS_PROTOCOL])
         .on_upgrade(move |socket| run(socket, st))
@@ -66,57 +114,103 @@ async fn send_snapshot(socket: &mut WebSocket, st: &AppState) -> bool {
         let event = BoardEvent::SessionUpserted {
             session: Box::new(session),
         };
-        if !send(socket, &event).await {
+        let Ok(text) = serde_json::to_string(&event) else {
+            continue;
+        };
+        if !send_text(socket, text).await {
             return false;
         }
     }
     true
 }
 
-async fn send(socket: &mut WebSocket, event: &BoardEvent) -> bool {
-    match serde_json::to_string(event) {
-        Ok(text) => send_text(socket, text).await,
-        Err(_) => true,
-    }
-}
-
-async fn send_text(socket: &mut WebSocket, text: String) -> bool {
+async fn send_text(socket: &mut WebSocket, text: impl Into<Utf8Bytes>) -> bool {
     socket.send(Message::Text(text.into())).await.is_ok()
 }
 
-/// 연결 하나가 attach한 터미널들. 연결이 끝나면 전달 작업을 모두 멈춘다.
-struct Attached {
-    tasks: HashMap<Uuid, JoinHandle<()>>,
+/// attach한 터미널 하나의 전달 작업.
+struct Forward {
+    task: JoinHandle<()>,
+    /// 출력에 쓰는 현재 세션 id. 첫 hook에서 tag 문자열이 Claude session_id로 바뀐다.
+    /// 출력 조각마다 보드를 뒤지지 않고, 연결이 받는 보드 이벤트로 갱신한다.
+    id: watch::Sender<String>,
 }
 
-impl Drop for Attached {
+impl Drop for Forward {
     fn drop(&mut self) {
-        for task in self.tasks.values() {
-            task.abort();
+        self.task.abort();
+    }
+}
+
+/// 연결 하나가 attach한 터미널들. 연결이 끝나면 전달 작업을 모두 멈춘다.
+#[derive(Default)]
+struct Attached {
+    tasks: HashMap<Uuid, Forward>,
+}
+
+impl Attached {
+    /// 보드 이벤트에서 attach한 터미널의 현재 id를 갱신한다.
+    fn note_event(&self, event: &BoardEvent) {
+        match event {
+            BoardEvent::SessionUpserted { session } => {
+                if let Some(f) = session.origin.tag().and_then(|tag| self.tasks.get(&tag)) {
+                    set_id(&f.id, &session.id);
+                }
+            }
+            // 지워진 세션의 출력은 tag 문자열로 보낸다 (전처럼 보드에 없으면 tag).
+            BoardEvent::SessionRemoved { session_id } => {
+                for (tag, f) in &self.tasks {
+                    if *f.id.borrow() == *session_id {
+                        set_id(&f.id, &tag.to_string());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// 보드 이벤트를 놓쳤을 때: 현재 id를 보드에서 다시 읽는다.
+    fn refresh_ids(&self, board: &Board) {
+        for (tag, f) in &self.tasks {
+            let id = board
+                .session_id_for_tag(*tag)
+                .unwrap_or_else(|| tag.to_string());
+            set_id(&f.id, &id);
         }
     }
 }
 
+fn set_id(tx: &watch::Sender<String>, id: &str) {
+    tx.send_if_modified(|cur| {
+        if cur == id {
+            false
+        } else {
+            id.clone_into(cur);
+            true
+        }
+    });
+}
+
 async fn run(mut socket: WebSocket, st: AppState) {
     // 구독을 먼저 해야 스냅샷과 그 사이의 변경을 놓치지 않는다.
-    let mut rx = st.board.subscribe();
+    let mut rx = st.ws_feed.subscribe(&st.board);
     if !send_snapshot(&mut socket, &st).await {
         return;
     }
     let (out_tx, mut out_rx) = mpsc::channel::<String>(OUTPUT_QUEUE);
-    let mut attached = Attached {
-        tasks: HashMap::new(),
-    };
+    let mut attached = Attached::default();
     loop {
         tokio::select! {
-            event = rx.recv() => match event {
-                Ok(event) => {
-                    if !send(&mut socket, &event).await {
+            item = rx.recv() => match item {
+                Ok(FeedItem::Event(event, text)) => {
+                    attached.note_event(&event);
+                    if !send_text(&mut socket, text).await {
                         return;
                     }
                 }
                 // 너무 밀렸으면 전체 상태를 다시 보낸다.
-                Err(RecvError::Lagged(_)) => {
+                Ok(FeedItem::Resync) | Err(RecvError::Lagged(_)) => {
+                    attached.refresh_ids(&st.board);
                     if !send_snapshot(&mut socket, &st).await {
                         return;
                     }
@@ -141,6 +235,32 @@ async fn run(mut socket: WebSocket, st: AppState) {
     }
 }
 
+/// 터미널 출력을 연결의 보내기 큐로 넘기는 작업.
+fn forward(
+    mut live: broadcast::Receiver<Arc<[u8]>>,
+    id: watch::Receiver<String>,
+    out: mpsc::Sender<String>,
+) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        loop {
+            match live.recv().await {
+                Ok(chunk) => {
+                    let Some(text) = output_json(&id.borrow(), &chunk) else {
+                        continue;
+                    };
+                    if out.send(text).await.is_err() {
+                        return;
+                    }
+                }
+                Err(RecvError::Lagged(n)) => {
+                    tracing::debug!(skipped = n, "pty output lagged");
+                }
+                Err(RecvError::Closed) => return,
+            }
+        }
+    })
+}
+
 /// 브라우저 메시지 하나를 처리한다. 잘못된 메시지는 무시한다. 소켓이 끊겼으면 false.
 async fn handle_client(
     socket: &mut WebSocket,
@@ -158,49 +278,25 @@ async fn handle_client(
     };
     match msg {
         ClientMessage::Attach { session_id } => {
-            let Ok((tag, attachment)) = st.launcher.attach(&session_id) else {
+            let Ok((tag, Attachment { backlog, live })) = st.launcher.attach(&session_id) else {
                 tracing::debug!(session = %session_id, "pty.attach: not an owned session");
                 return true;
             };
-            if let Some(old) = attached.tasks.remove(&tag) {
-                old.abort();
-            }
+            // 이전 전달 작업은 Forward를 버릴 때 멈춘다.
+            attached.tasks.remove(&tag);
             // 끝난 PTY의 전달 작업은 스스로 끝난다. 목록에서도 치운다.
-            attached.tasks.retain(|_, task| !task.is_finished());
+            attached.tasks.retain(|_, f| !f.task.is_finished());
             // 링버퍼 먼저. 그 뒤 실시간 출력 (attach가 둘 사이를 빈틈없이 잇는다).
             let id = st.board.session_id_for_tag(tag).unwrap_or(session_id);
-            if !attachment.backlog.is_empty()
-                && let Some(text) = output_json(&id, &attachment.backlog)
+            if !backlog.is_empty()
+                && let Some(text) = output_json(&id, &backlog)
                 && !send_text(socket, text).await
             {
                 return false;
             }
-            let board = st.board.clone();
-            let out = out_tx.clone();
-            let mut live = attachment.live;
-            let task = tokio::spawn(async move {
-                loop {
-                    match live.recv().await {
-                        Ok(chunk) => {
-                            // id는 첫 hook에서 바뀔 수 있으니 보낼 때마다 현재 id를 쓴다.
-                            let id = board
-                                .session_id_for_tag(tag)
-                                .unwrap_or_else(|| tag.to_string());
-                            let Some(text) = output_json(&id, &chunk) else {
-                                continue;
-                            };
-                            if out.send(text).await.is_err() {
-                                return;
-                            }
-                        }
-                        Err(RecvError::Lagged(n)) => {
-                            tracing::debug!(skipped = n, "pty output lagged");
-                        }
-                        Err(RecvError::Closed) => return,
-                    }
-                }
-            });
-            attached.tasks.insert(tag, task);
+            let (id_tx, id_rx) = watch::channel(id);
+            let task = forward(live, id_rx, out_tx.clone());
+            attached.tasks.insert(tag, Forward { task, id: id_tx });
         }
         ClientMessage::Detach { session_id } => {
             // 보드에서 이미 지운 세션이면 tag 문자열로 온 것만 찾는다.
@@ -208,8 +304,8 @@ async fn handle_client(
                 .board
                 .owned_tag(&session_id)
                 .or_else(|| session_id.parse::<Uuid>().ok());
-            if let Some(task) = tag.and_then(|tag| attached.tasks.remove(&tag)) {
-                task.abort();
+            if let Some(tag) = tag {
+                attached.tasks.remove(&tag);
             }
         }
         ClientMessage::Input { session_id, data } => {
@@ -275,5 +371,80 @@ mod tests {
         assert_eq!(v["type"], "pty.output");
         assert_eq!(v["session_id"], "s1");
         assert_eq!(v["data"], "G1szMW1oaQ==");
+    }
+
+    fn board(dir: &std::path::Path) -> Arc<Board> {
+        Arc::new(Board::load(dir.join("config.toml")).unwrap())
+    }
+
+    /// 보드 이벤트는 한 번만 직렬화하고 모든 연결이 같은 버퍼를 받는다.
+    #[tokio::test]
+    async fn feed_serializes_each_event_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let feed = Feed::default();
+        let mut a = feed.subscribe(&b);
+        let mut c = feed.subscribe(&b);
+        b.events().publish(BoardEvent::MemoryChanged {
+            project_id: "p".into(),
+            path: "CLAUDE.md".into(),
+        });
+        let wait = std::time::Duration::from_secs(5);
+        let (Ok(Ok(FeedItem::Event(_, ta))), Ok(Ok(FeedItem::Event(_, tc)))) = (
+            tokio::time::timeout(wait, a.recv()).await,
+            tokio::time::timeout(wait, c.recv()).await,
+        ) else {
+            panic!("두 연결 모두 이벤트를 받아야 한다");
+        };
+        assert_eq!(ta.as_str(), tc.as_str());
+        assert!(ta.as_str().contains("memory.changed"));
+        assert_eq!(ta.as_str().as_ptr(), tc.as_str().as_ptr(), "같은 버퍼");
+    }
+
+    fn forward_with(tag: Uuid, id: &str) -> (Attached, watch::Receiver<String>) {
+        let (id_tx, id_rx) = watch::channel(id.to_owned());
+        let mut attached = Attached::default();
+        attached.tasks.insert(
+            tag,
+            Forward {
+                task: tokio::spawn(async {}),
+                id: id_tx,
+            },
+        );
+        (attached, id_rx)
+    }
+
+    /// 출력의 현재 id는 보드 이벤트로 바뀐다 (출력 조각마다 보드를 뒤지지 않는다).
+    #[tokio::test]
+    async fn current_id_follows_board_events() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let tag = Uuid::new_v4();
+        let session = b.register_owned(tag, dir.path().to_owned(), None, chrono::Utc::now());
+        let (attached, id) = forward_with(tag, &session.id);
+
+        let mut bound = session.clone();
+        bound.id = "claude-1".into();
+        attached.note_event(&BoardEvent::SessionRemoved {
+            session_id: session.id.clone(),
+        });
+        assert_eq!(*id.borrow(), tag.to_string());
+        attached.note_event(&BoardEvent::SessionUpserted {
+            session: Box::new(bound),
+        });
+        assert_eq!(*id.borrow(), "claude-1");
+
+        // 다른 세션의 이벤트는 건드리지 않는다.
+        let mut other = session.clone();
+        other.id = "x".into();
+        other.origin = pitwall_core::session::Origin::Observed;
+        attached.note_event(&BoardEvent::SessionUpserted {
+            session: Box::new(other),
+        });
+        assert_eq!(*id.borrow(), "claude-1");
+
+        // 이벤트를 놓쳤으면 보드에서 다시 읽는다 (보드에는 아직 tag 문자열).
+        attached.refresh_ids(&b);
+        assert_eq!(*id.borrow(), tag.to_string());
     }
 }
