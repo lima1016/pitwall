@@ -3,6 +3,7 @@
 mod client;
 mod embed;
 mod hook;
+mod hook_exe;
 mod init;
 mod logfile;
 mod runtime;
@@ -151,7 +152,11 @@ fn run_init(yes: bool, uninstall: bool, settings: Option<PathBuf>) -> ExitCode {
         return ExitCode::FAILURE;
     };
     let exe = match std::env::current_exe() {
-        Ok(p) => pitwall_core::paths::normalize(&p),
+        // 서버와 같은 hook 사본을 쓴다 (DESIGN.md 4.1 "hook 실행 파일").
+        Ok(p) => hook_exe::for_hooks(
+            pitwall_core::paths::normalize(&p),
+            &pitwall_core::paths::pitwall_home(),
+        ),
         Err(e) => {
             eprintln!("pitwall: could not find the pitwall executable path: {e}");
             return ExitCode::FAILURE;

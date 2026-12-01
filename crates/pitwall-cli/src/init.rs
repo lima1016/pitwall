@@ -63,7 +63,8 @@ pub fn write_session_settings(path: &Path, exe: &Path) -> Result<(), InitError> 
     std::fs::write(path, text).map_err(io)
 }
 
-/// pitwall이 추가한 명령인지. 실행 파일 이름(`pitwall`, `pitwall.exe`)과 ` hook `이 함께 있어야 한다.
+/// pitwall이 추가한 명령인지. 실행 파일 이름(`pitwall`, `pitwall.exe`, hook 사본 `pitwall-hook(.exe)`)과
+/// ` hook `이 함께 있어야 한다.
 pub fn is_pitwall_command(cmd: &str) -> bool {
     let lower = cmd.to_ascii_lowercase();
     let Some((program, _)) = lower.split_once(" hook ") else {
@@ -71,7 +72,10 @@ pub fn is_pitwall_command(cmd: &str) -> bool {
     };
     let program = program.trim().trim_matches('"');
     let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
-    name == "pitwall" || name == "pitwall.exe"
+    matches!(
+        name,
+        "pitwall" | "pitwall.exe" | "pitwall-hook" | "pitwall-hook.exe"
+    )
 }
 
 fn shape(msg: &str) -> InitError {
@@ -492,6 +496,13 @@ mod tests {
             );
             assert_eq!(hooks[kind.as_str()][0]["hooks"][0]["type"], "command");
         }
+    }
+
+    #[test]
+    fn hook_copy_commands_are_pitwall_commands() {
+        let copy = PathBuf::from(r"C:\Users\me\.pitwall\bin\pitwall-hook.exe");
+        assert!(is_pitwall_command(&hook_command(&copy, HookKind::Stop)));
+        assert!(!is_pitwall_command(r#""C:/x/pitwall-hooks.exe" hook Stop"#));
     }
 
     #[test]

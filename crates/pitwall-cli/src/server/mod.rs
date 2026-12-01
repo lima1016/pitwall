@@ -249,15 +249,25 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
         println!("Could not open a browser. Open the URL above manually.");
     }
 
+    // hook은 서버 exe가 아니라 pitwall 홈의 사본을 실행한다. 빌드·업데이트가 실행 중인 exe와 부딪히지 않게
+    // (DESIGN.md 4.1 "hook 실행 파일"). 세션 hook과 전역 hook 설치 둘 다 이 경로를 쓴다.
+    let home = runtime_path.parent().map(std::path::Path::to_path_buf);
     let exe = std::env::current_exe()
         .ok()
         .map(|p| pitwall_core::paths::normalize(&p));
+    let hook_exe = match (exe, home.clone()) {
+        (Some(exe), Some(home)) => {
+            Some(tokio::task::spawn_blocking(move || crate::hook_exe::for_hooks(exe, &home)).await?)
+        }
+        (exe, _) => exe,
+    };
     let launcher = session_hooked(
         Launcher::new(board.clone()),
-        runtime_path.parent(),
-        exe.as_deref(),
+        home.as_deref(),
+        hook_exe.as_deref(),
     );
     let mut state = AppState::new(board.clone(), launcher, token, port);
+    state.hook_exe = hook_exe;
     // 감시를 못 붙여도 서버는 뜬다. 패널은 새로 고침으로 볼 수 있다.
     match MemoryWatcher::new(board.events()) {
         Ok(watch) => {
