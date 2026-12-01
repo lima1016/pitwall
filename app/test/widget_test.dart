@@ -293,8 +293,9 @@ void main() {
     expect(find.descendant(of: row, matching: find.text(ko.status(Status.unknown))), findsOneWidget);
     expect(find.descendant(of: row, matching: find.text('${ko.projectsUnclassified} · ${ko.cardStale}')), findsOneWidget);
     expect(find.text(ko.cardNoBranch), findsNothing);
-    // 사이드바 "미분류" 줄
-    expect(find.text(ko.projectsUnclassified), findsOneWidget);
+    // 사이드바 "미분류" 줄과 보드의 "미분류" 프로젝트 머리줄
+    expect(find.text(ko.projectsUnclassified), findsNWidgets(2));
+    expect(find.descendant(of: find.byKey(const ValueKey('board-project--')), matching: find.text(ko.projectsUnclassified)), findsOneWidget);
   });
 
   testWidgets('카드: 브랜치가 없으면 브랜치 칸을 빼고, stale이면 메타 줄에 안내', (tester) async {
