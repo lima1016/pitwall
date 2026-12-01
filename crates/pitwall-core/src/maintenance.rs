@@ -741,7 +741,9 @@ mod tests {
         for i in 1..=5 {
             put(&fx.home.join(name(i)), SystemTime::now());
         }
-        let other = fx.home.join("settings.local.json.pitwall-backup-20261201000009");
+        let other = fx
+            .home
+            .join("settings.local.json.pitwall-backup-20261201000009");
         put(&other, old());
         let items = scan_now(&fx, &none());
         let item = row(&items, DiskItemId::PitwallBackups);
