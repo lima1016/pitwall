@@ -132,7 +132,7 @@ class PitwallApp extends StatelessWidget {
   /// 없으면(테스트) 서버 자동 실행·종료 확인을 붙이지 않는다.
   final ServerSupervisor? supervisor;
 
-  /// 없으면(테스트) 펫 오버레이와 상단 바 펫 버튼이 없다.
+  /// 없으면(테스트) 펫 오버레이와 사이드바 아래쪽 펫 버튼(빠른 패널)이 없다.
   final PetController? pet;
 
   /// 앱 안 업데이트 (DESIGN.md M6.6). 없으면(테스트) 업데이트 줄과 알약이 없다.
@@ -212,7 +212,6 @@ class PitwallApp extends StatelessWidget {
                       controller: controller,
                       theme: theme,
                       language: language,
-                      pet: this.pet,
                       supervisor: supervisor,
                       update: update,
                     ),
