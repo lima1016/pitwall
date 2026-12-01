@@ -38,6 +38,11 @@ GitSummary summary({List<Worktree>? trees}) => GitSummary(
 
 Finder get panel => find.byKey(const ValueKey('right-panel'));
 Finder get rail => find.byKey(const ValueKey('right-panel-rail'));
+
+/// 오른쪽 줄의 화살표: 접혀 있으면 [<](펴기), 겹쳐 펴져 있으면 [>](접기).
+void expectRailArrow(WidgetTester tester, IconData icon) {
+  expect(find.descendant(of: rail, matching: find.byIcon(icon)), findsOneWidget);
+}
 Finder card(String path) => find.byKey(ValueKey('wt-${pathKey(path)}'));
 Finder startIn(String path) => find.byKey(ValueKey('wt-start-${pathKey(path)}'));
 
@@ -382,6 +387,14 @@ void main() {
       expect(panel, findsOneWidget);
       expect(tester.getSize(find.byType(SplitPaneView)).width, w);
       expect(tester.takeException(), isNull);
+      // 접기 버튼은 하나: 겹쳐 뜬 패널 머리줄의 [>]는 숨기고, 오른쪽 줄의 화살표가 [>](접기)로 바뀐다.
+      expect(find.byKey(const ValueKey('right-panel-close')), findsNothing);
+      expectRailArrow(tester, Icons.chevron_right);
+      await tester.tap(rail);
+      await settle(tester);
+      expect(panel, findsNothing);
+      expectRailArrow(tester, Icons.chevron_left);
+      expect(tester.getSize(find.byType(SplitPaneView)).width, w, reason: '줄은 그대로라 칸 폭도 그대로');
     });
 
     testWidgets('미분류 세션은 안내 한 줄. git을 부르지 않는다', (tester) async {
@@ -679,6 +692,8 @@ void main() {
       await settle(tester);
       expect(panel, findsOneWidget);
       expectClean(tester);
+      expect(find.byKey(const ValueKey('right-panel-close')), findsNothing, reason: '접기 버튼은 줄 하나');
+      expectRailArrow(tester, Icons.chevron_right);
     });
   });
 }
