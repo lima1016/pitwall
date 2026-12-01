@@ -103,7 +103,7 @@ fn fixture(seed: &[&str]) -> Fixture {
 
     let launcher = Launcher::with_program(board.clone(), fake_claude(&root).to_string_lossy());
     let mut st = AppState::new(board, launcher, TOKEN.into(), 7311);
-    st.restore = Some(Arc::new(open(file)));
+    st.restore = Some(Arc::new(open(file, None)));
     Fixture {
         _dir: dir,
         root,

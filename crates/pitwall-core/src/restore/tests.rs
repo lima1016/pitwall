@@ -785,3 +785,55 @@ fn resume_passes_session_settings_first() {
         &format!("ARGS=--settings {} --resume {SID}", settings.display()),
     );
 }
+
+// ---- 대화 기록 파일 확인 (CLAUDE.md 예외 2, 2026-12-02 "orca처럼") ----
+
+/// 대화 기록 파일이 없는 세션은 목록에 넣지 않는다. 파일 이름만 보고 내용은 읽지 않는다.
+#[test]
+fn list_hides_sessions_without_a_transcript_file() {
+    let f = fixture();
+    seed(
+        &f,
+        &[
+            rec_for(&f, Some("has-file"), 2),
+            rec_for(&f, Some("no-file"), 1),
+        ],
+    );
+    let projects = f.root.join("claude-projects");
+    std::fs::create_dir_all(projects.join("C--git-app")).unwrap();
+    std::fs::create_dir_all(projects.join("C--git-other")).unwrap();
+    std::fs::write(projects.join("C--git-other").join("has-file.jsonl"), b"").unwrap();
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let r = r.with_transcripts(projects);
+    assert_eq!(
+        ids(&r.list(&f.board)),
+        vec!["has-file"],
+        "어느 프로젝트 폴더에 있든 찾는다"
+    );
+}
+
+/// 대화 기록 폴더를 못 찾으면 "모름"으로 보고 빼지 않는다 (예전 동작).
+#[test]
+fn missing_projects_dir_does_not_hide_anything() {
+    let f = fixture();
+    seed(&f, &[rec_for(&f, Some("a"), 1)]);
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let r = r.with_transcripts(f.root.join("no-such-dir"));
+    assert_eq!(ids(&r.list(&f.board)), vec!["a"]);
+}
+
+/// [이어서]도 같은 조건을 본다: 기록 파일이 없으면 띄우지 않는다.
+#[test]
+fn resume_refuses_without_a_transcript_file() {
+    let f = fixture();
+    seed(&f, &[rec_for(&f, Some(SID), 1)]);
+    let projects = f.root.join("claude-projects");
+    std::fs::create_dir_all(projects.join("x")).unwrap();
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let r = r.with_transcripts(projects);
+    let launcher = Launcher::with_program(f.board.clone(), fake_claude(&f.root).to_string_lossy());
+    assert!(matches!(
+        r.resume(&launcher, SID),
+        Err(ResumeError::NotFound)
+    ));
+}

@@ -19,6 +19,8 @@ use crate::project::ProjectId;
 use crate::session::registry::Board;
 use crate::session::{Session, Status};
 
+mod transcript;
+
 #[cfg(test)]
 mod tests;
 
@@ -350,6 +352,8 @@ struct Inner {
 /// 기록과 "이어서 할 수 있는 세션" 목록.
 pub struct Restore {
     inner: Mutex<Inner>,
+    /// Claude Code `projects` 폴더. 있으면 대화 기록 파일이 있는 세션만 이어서 할 수 있다 (조건 4).
+    transcripts: Option<PathBuf>,
 }
 
 impl Restore {
@@ -368,8 +372,23 @@ impl Restore {
                 candidates,
                 in_flight: HashSet::new(),
             }),
+            transcripts: None,
         };
         (restore, outcome)
+    }
+
+    /// Claude Code `projects` 폴더를 알려 준다. 대화 기록 파일이 없는 세션은 목록·[이어서]에서 뺀다.
+    pub fn with_transcripts(mut self, projects: PathBuf) -> Self {
+        self.transcripts = Some(projects);
+        self
+    }
+
+    /// 조건 4: 대화 기록 파일이 없다고 확인된 경우만 거짓. 모르면 참.
+    fn has_conversation(&self, session_id: &str) -> bool {
+        self.transcripts
+            .as_deref()
+            .and_then(|dir| transcript::has_transcript(dir, session_id))
+            .unwrap_or(true)
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -439,6 +458,7 @@ impl Restore {
             .into_iter()
             .filter(|r| r.session_id.as_ref().is_some_and(|sid| !live.contains(sid)))
             .filter_map(|r| resumable(&r, board))
+            .filter(|r| self.has_conversation(&r.session_id))
             .collect()
     }
 
@@ -527,7 +547,7 @@ impl Restore {
         if live_ids(board).contains(session_id) {
             return Err(ResumeError::Running);
         }
-        if resumable(record, board).is_none() {
+        if resumable(record, board).is_none() || !self.has_conversation(session_id) {
             return Err(ResumeError::NotFound);
         }
         let project = record
