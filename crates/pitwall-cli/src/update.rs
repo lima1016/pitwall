@@ -141,7 +141,11 @@ fn swap(target: &Path, new: &Path, old: &Path, ops: &mut impl Ops) -> Outcome {
 
 fn result_json(outcome: Outcome, version: Option<&str>) -> String {
     let mut v = serde_json::Map::new();
-    let status = if outcome == Outcome::Ok { "ok" } else { "failed" };
+    let status = if outcome == Outcome::Ok {
+        "ok"
+    } else {
+        "failed"
+    };
     v.insert("status".into(), status.into());
     if let Some(r) = outcome.reason() {
         v.insert("reason".into(), r.into());
@@ -260,7 +264,11 @@ mod tests {
         let r: serde_json::Value = serde_json::from_str(&read(&work.join("result.json"))).unwrap();
         assert_eq!(r["status"], "failed");
         assert_eq!(r["reason"], "in_use");
-        assert_eq!(ops.launched, vec![target.join(APP_EXE)], "옛 앱을 다시 띄운다");
+        assert_eq!(
+            ops.launched,
+            vec![target.join(APP_EXE)],
+            "옛 앱을 다시 띄운다"
+        );
     }
 
     #[test]
@@ -294,7 +302,10 @@ mod tests {
         let mut ops = FakeOps::new(&work);
         assert_eq!(apply(&target, None, &mut ops), Outcome::NothingToDo);
         assert_eq!(ops.renames, 0);
-        assert!(work.join("old").join(APP_EXE).is_file(), "옛 버전을 지우지 않는다");
+        assert!(
+            work.join("old").join(APP_EXE).is_file(),
+            "옛 버전을 지우지 않는다"
+        );
         assert!(ops.launched.is_empty());
     }
 
