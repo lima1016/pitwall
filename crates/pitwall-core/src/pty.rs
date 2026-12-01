@@ -585,10 +585,14 @@ mod tests {
     #[cfg(windows)]
     fn alive(pid: u32) -> bool {
         let out = crate::process::command("tasklist")
-            .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+            .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
             .output()
             .unwrap();
-        String::from_utf8_lossy(&out.stdout).contains(&pid.to_string())
+        // CSV 둘째 칸이 정확히 그 pid인 줄이 있어야 살아 있다 (숫자 일부 일치 방지).
+        let field = format!("\"{pid}\"");
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .any(|l| l.split(',').nth(1) == Some(field.as_str()))
     }
 
     /// #72: 중지는 자식(`cmd.exe`, npm의 `claude.cmd`)만이 아니라 그 아래 프로세스까지 죽인다.
