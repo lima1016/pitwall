@@ -955,6 +955,41 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
   - **8. 서버 로그 파일**: `pitwall serve`는 stderr와 함께 `<pitwall_home>/logs/server.log`(기본 `~/.pitwall/logs/server.log`)에 쓴다. 새 의존성 없이 `tracing_subscriber` writer로 붙이고, 5MB를 넘으면 `server.log.1` 하나로 돌린다. 패닉 훅이 패닉 메시지와 위치를 같은 로그에 `error`로 남긴다. 로그 수준 기본 `info`, `RUST_LOG`로 바꾼다. 프롬프트·도구 입력은 지금처럼 남기지 않는다. 로그 파일을 열 수 없으면 stderr만 쓴다.
   - **9. 오래 켜 두기 테스트**: Rust: 끝난 PTY가 상한(테스트는 작은 값)을 넘지 않고 오래된 것부터 빠짐, 세션을 지우면 PTY도 없음, `pty.detach` 뒤에는 출력이 오지 않고 다시 attach하면 링버퍼가 옴(서버 끝-끝), 로그 회전. Dart: 터미널을 붙였다 떼기를 반복해도 `PtyHub` 항목·보관 바이트가 0으로 돌아오고 attach마다 detach가 한 번씩 나감, 5초 안에 다시 붙으면 detach 없음(가짜 시계), 활동만 바뀐 upsert에 `shell`이 울리지 않음, `AgoText`는 경계마다 한 번 다시 그리고 dispose 뒤 타이머가 없음, 오류 로그 회전.
   - 완료 기준: 위 테스트와 게이트 통과. profile 빌드로 "세션 20개 열고 닫기 + 1시간 켜 두기" 전후 숫자를 13장에 남긴다(측정은 설치본에서 사람이 한다).
+- **M6.9 대시보드 개편: 토큰·비용을 빼고 디스크 정리, worktree 정리, pitwall 상태 (사용자 요청, 2026-12-01)**
+  - 대시보드 구성이 바뀐다 (앱만): 토큰·비용 표시(총 토큰·총 비용 타일, 모델별 사용량, 프로젝트별 토큰, 프로젝트 상세)를 모두 뺀다. 남는 것은 위에서부터 [세션] 타일 줄(입력 대기 · 작업 중 · 완료, 셈 규칙은 M5.4 `countByGroup` 그대로) → [디스크] → [worktree] → [pitwall] 패널이다. 앱은 대시보드에서 `GET /api/projects/:id/usage`를 더는 부르지 않는다. 서버의 `usage.rs`와 사용량 API, 웹 대시보드는 그대로 둔다(웹을 어떻게 할지는 M7 메모). 이 항목이 M5.4·M6.0의 앱 대시보드 배치 규칙을 대신한다.
+  - 왜: Claude Code를 오래 쓰면 `~/.claude`와 `%TEMP%`에 기록·임시 파일이 쌓여 디스크를 먹고 PC가 느려진다(사용자 보고). 대시보드에서 크기를 보고 지우게 한다. 같은 패널에 다 쓴 worktree 정리와 pitwall 자신의 무게(오래 켜 두기 목표, M6.7)를 보여 준다.
+  - 하지 않는 것: 폴더 자체를 지우지 않는다(폴더 안 파일만). 사용자가 경로를 입력해 지우게 하지 않는다. 자동·주기 정리를 하지 않는다(누를 때만). `memory/`, `settings.json`, `plugins/`, 로그인 정보, `history.jsonl`은 건드리지 않는다. 휴지통으로 옮기지 않고 바로 지운다(용량 확보가 목적, 확인 창에서 알린다). 웹(`web/`)은 이번 범위 밖이다(앱만).
+  - 가벼움: 계속 도는 타이머·감시가 없다. 크기 재기는 대시보드를 열거나 [다시 재기]를 누를 때만 서버의 blocking 작업으로 한다. 한 번에 하나의 재기/정리만 돈다(겹치면 409).
+  - **디스크 항목** (서버가 위치를 정한다. `~/.claude`는 `CLAUDE_CONFIG_DIR`가 있으면 그 폴더, `%TEMP%`는 서버의 `std::env::temp_dir()`):
+    | id | 위치 | 지우는 것 | 보호 |
+    |---|---|---|---|
+    | `claude_cache` | `~/.claude/{paste-cache, shell-snapshots, debug, image-cache, todos, statsig, logs}` | 안의 파일 | 기간 |
+    | `claude_checkpoints` | `~/.claude/file-history/<session_id>/` | 세션 폴더 안의 파일 | 기간 + 세션 보호 |
+    | `claude_transcripts` | `~/.claude/projects/<프로젝트>/<session_id>.jsonl`, 같은 이름의 `<session_id>/` 폴더 안 파일(subagents, tool-results) | 파일 | 기간 + 세션 보호. `memory/`는 목록에도 넣지 않는다 |
+    | `temp` | `%TEMP%` 아래 전체 | 파일, 그 뒤 비게 된 하위 폴더 | 기간 |
+    | `pitwall_backups` | `settings.json.pitwall-backup-*` (`pitwall init`이 만든 것) | 가장 최근 3개를 뺀 나머지 | 개수 |
+    - 폴더 목록은 공식 문서(code.claude.com/docs/en/claude-directory, "Cleaned up automatically")가 Claude Code가 스스로 지우는 것으로 적은 경로만 고른다. 파일 이름과 수정 시각만 보고 내용은 읽지 않는다. `plans/`, `tasks/`, `uploads/`, `backups/`, `cache/`, `telemetry/`, `plugins/`는 넣지 않는다.
+    - `claude_cache`는 기간만 본다(세션 id로 거르지 않는다). N일 넘게 살아 있는 세션의 셸 스냅샷이 지워질 수 있지만, Claude Code가 정상 종료 때 스스로 지우는 파일이라 다시 만들어진다(빌더 판단, 2026-12-01).
+    - 기간: 수정 시각이 N일보다 오래된 파일만 지운다. N은 7(기본)/14/30 중 고른다. 기간은 재기 요청마다 넘기고 저장하지 않는다.
+    - 세션 보호: 세션 id(`<session_id>.jsonl`의 파일 이름, `file-history/<session_id>`의 폴더 이름)가 다음 중 하나면 기간과 상관없이 남긴다. ① 보드에 끝나지 않은 세션으로 있다 ② M6.3 "이어서 할 수 있는 세션" 목록에 있다(M6.3이 들어오기 전이면 이 규칙은 빈 목록) ③ 수정 시각이 기간 안이다.
+    - 사용 중: 지우다가 실패하면(Windows에서 다른 프로세스가 연 파일, 권한 없음) 그 파일은 건너뛰고 셈만 한다. 다시 시도하지 않는다.
+    - 안전: 심볼릭 링크·정션·재분석 지점은 따라가지도 지우지도 않는다(링크 자체도 남긴다). 지우기 직전에 대상의 정규화된 경로가 그 항목의 루트 아래인지 다시 확인한다. 각 항목 루트 폴더 자체는 지우지 않는다.
+  - **worktree 정리**: 등록된 프로젝트마다 `git worktree list --porcelain`의 메인이 아닌 worktree를 보여 준다. 줄마다 경로, 브랜치, 기준 브랜치에 합쳐졌는지(`git branch --merged`), 저장하지 않은 변경 여부(`git status --porcelain`), 그 경로에서 끝나지 않은 세션이 있는지.
+    - [지우기]는 `git worktree remove <경로>`(`--force` 없음)다. 변경이 있거나 세션이 살아 있으면 버튼을 끄고 이유를 보인다. git이 거절하면 그 메시지를 보이고 건너뛴다.
+    - "합쳐짐" 표시는 참고용이다. 기준은 `refs/remotes/origin/HEAD`가 가리키는 브랜치(없으면 `origin/main`, 그것도 없으면 메인 worktree의 현재 브랜치)이고 `git branch --merged <기준>`으로 본다. fetch는 하지 않는다(네트워크 없음). GitHub squash 병합은 여기서 "합쳐짐"으로 안 보일 수 있다.
+    - worktree 지우기는 "합쳐짐"과 상관없이 변경 없음 + 살아 있는 세션 없음이면 된다. "브랜치도 지우기"(기본 끔)는 `git branch -d`(대문자 `-D` 없음)를 메인 worktree에서 실행하고, git이 거절하면 worktree만 지운 채 그 메시지를 보인다.
+    - pitwall이 만든 worktree만이 아니라 메인이 아닌 worktree 전부를 보여 준다. 크기는 재지 않는다(빌드 산출물로 커서 오래 걸린다).
+  - **pitwall 상태**: 서버 가동 시간, PID, 세션 수(살아 있음/끝남), PTY 수(살아 있음/끝남)와 링버퍼 합계 바이트, 앱 메모리(`ProcessInfo.currentRss`)와 서버 메모리. 서버 메모리는 새 Rust 의존성 없이 앱 runner 채널(`pitwall/desktop`)에 `processMemory {pid}` 메서드를 더해 얻는다(`OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `GetProcessMemoryInfo`의 `WorkingSetSize`, `processImageName`과 같은 방식). 앱은 콘솔 프로그램(`tasklist`)을 부르지 않는다(7.2 "자식 프로세스 창"). PID는 `runtime.json`의 값이고, 대시보드를 열 때와 [다시 재기] 때만 부른다. 실패하면 "알 수 없음".
+  - API (모두 토큰·Origin 검사 안, 6.1):
+    - `GET /api/maintenance/disk?days=7` → `{ days, items: [{ id, root, total_bytes, total_files, removable_bytes, removable_files, protected_files }] }`. 루트가 없으면 0으로 채운 줄.
+    - `POST /api/maintenance/disk/clean` `{ ids: [...], days }` → `{ removed_files, removed_bytes, skipped_in_use, skipped_protected }`. 지우는 대상은 서버가 그 자리에서 다시 고른다(재기 결과를 믿지 않는다).
+    - `GET /api/maintenance/worktrees` → `{ projects: [{ project_id, worktrees: [{ path, branch, merged, dirty, live_session }] }] }`.
+    - `POST /api/maintenance/worktrees/remove` `{ project_id, path, delete_branch }` → 204 또는 409 `{ error }`. `path`는 그 프로젝트의 `git worktree list`에 있고 메인이 아닐 때만 받는다.
+    - `GET /api/status` → `{ pid, uptime_secs, sessions_live, sessions_ended, ptys_live, ptys_exited, ring_bytes }`.
+  - 앱 화면: 탭 없이 패널을 위아래로 둔다(위 구성). 디스크 패널은 기간 고르기, 항목별 줄(이름, 전체 크기, 지울 수 있는 크기와 파일 수, 보호된 수, 체크박스), [선택 항목 정리]. 기본 체크는 `claude_cache`·`temp`·`pitwall_backups`이고, 체크포인트와 대화 기록은 사용자가 직접 체크한다. 확인 창에 지울 크기·파일 수와 "바로 삭제되어 되돌릴 수 없고, 지운 세션은 이어서 하기(resume)·되돌리기(rewind)를 할 수 없다"를 적는다. 대화 기록을 지우면 서버 사용량 API(웹)의 합계도 줄어든다는 점은 앱에서 비용을 보여 주지 않으므로 따로 알리지 않는다. 끝나면 "N개 지움, M개 사용 중이라 건너뜀"을 보이고 다시 잰다.
+  - 코드 위치: 디스크 재기·지우기는 `pitwall-core/src/maintenance.rs`(경로는 `paths` 유틸, Windows 우선), worktree는 `git.rs`에 함수 추가, 라우트는 `pitwall-cli/src/server/`, 앱은 `app/lib/api/`(타입·REST)와 `app/lib/ui/dashboard_maintenance.dart`.
+  - 이 마일스톤은 Claude Code 내부 폴더의 파일을 지운다. 내부 파일 *형식*은 읽지 않지만, CLAUDE.md의 "내부 파일 형식 의존 금지" 예외 목록에 `maintenance.rs`를 더한다(usage.rs와 같은 조건: 폴더가 없거나 구조가 바뀌면 조용히 0, 다른 기능을 깨지 않는다).
+  - 완료 기준: ① 대시보드를 열면 다섯 항목의 크기가 보인다 ② 7일 기준 정리 뒤 기간 안 파일, 살아 있는 세션·이어서 하기 목록의 세션 파일, `memory/`가 그대로다 ③ 열려 있는 파일은 건너뛰고 셈에 나온다 ④ 정션이 있어도 그 밖의 파일은 지워지지 않는다(테스트) ⑤ 변경 있는 worktree는 지울 수 없고 합쳐진 worktree는 지워진다 ⑥ pitwall 패널에 앱·서버 메모리와 PTY 수가 보인다 ⑦ 대시보드를 열지 않으면 아무것도 돌지 않는다 ⑧ 앱 대시보드에 토큰·비용이 없고 사용량 API를 부르지 않는다.
 
 ### M7 이후 (범위 밖, 메모만)
 - 배포: `npx pitwall-cli`, scoop, winget, Homebrew
@@ -1158,3 +1193,5 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-12-01 | 릴리스 워크플로에서 `--prerelease`를 뺀다. v0.2.1은 정식(latest) 릴리스로 바꿨다 | v0.1.0~v0.2.1이 모두 사전 릴리스라 `releases/latest`가 404였다. 앱 업데이트 확인(M6.6)이 다음 버전을 찾지 못한다. install.ps1은 `releases?per_page=1`이라 영향이 없었다 |
 | 2026-12-01 | 상단 바(설정 옆)의 [+ 새 세션] 버튼을 없앤다. 단축키 `N`, 사이드바·프로젝트 화면·빈 보드의 새 세션 버튼은 그대로 둔다 | 사용자 요청: "설정 옆에 새 세션 버튼 없애줘". 새 세션은 프로젝트를 고르고 시작하는 일이라 사이드바·프로젝트 화면에서 이미 할 수 있고, 상단 바 주 버튼이 겹쳤다 |
 | 2026-12-01 | M6.7 오래 켜 두기: 끝난 PTY는 최근 16개만, 세션을 지우면 PTY도 지운다. `pty.detach`를 더하고 앱은 화면이 없는 터미널을 5초 뒤 detach한다. 스크롤백 3000줄. 활동 글자만 바뀐 upsert는 사이드바·상단 바를 다시 빌드하지 않는다. 사이드바 1초 타이머 대신 시간 글자만 경계마다. 앱 오류는 `app.log`, 서버는 `server.log`(각 1개 회전) | 사용자 요청("계속 켜 놓으면 메모리 먹는 것, 성능, 안정성"). 코드 읽기로 찾은 원인: 서버 PTY 맵이 끝난 세션을 지우지 않고(세션당 256KB 링버퍼), 서버에 detach가 없어 한 번 연 세션의 출력을 앱이 끝까지 받아 JSON·base64를 풀고 256KB씩 보관했고, hook마다 셸 전체를 다시 빌드했다. 웹은 detach를 몰라도 되게 서버는 옛 동작을 유지한다. 로그는 새 의존성 없이(이 PC에 Rust가 없어 Cargo.lock을 갱신할 수 없다) 직접 회전한다 |
+| 2026-12-01 | M6.9 관리 패널: 디스크 정리(공식 문서가 Claude Code 자동 정리 대상으로 적은 폴더·대화 기록·체크포인트·%TEMP%·init 백업의 파일만, 기간 N일, 살아 있는 세션·이어서 하기 세션 보호, 사용 중이면 건너뜀), worktree 정리(`git worktree remove`, force 없음), pitwall 상태(앱 RSS + runner 채널 `processMemory`) | 사용자 요청("쓰레기 값·임시값·cache가 쌓기만 하고 삭제는 안 하니 pitwall에서 관리", 디스크 용량, "사용 중이면 건너뛰면 된다", "폴더가 아니라 하위 파일만"). `claude purge`는 공식이지만 그 프로젝트의 `memory/`까지 지우고 세션을 골라 남길 수 없어 쓰지 않는다. `cleanupPeriodDays`만 줄이는 방법은 바로 지워지지 않고 사용자 `settings.json`을 고쳐야 한다. 서버 메모리는 새 Rust 의존성 없이(이 PC에서 Cargo.lock을 갱신할 수 없다, M6.7) 앱 runner 채널로 잰다. `tasklist`는 콘솔 창이 번쩍이고 출력이 언어마다 달라 쓰지 않는다(2026-11-30 결정과 같은 이유) |
+| 2026-12-01 | 앱 대시보드에서 토큰·비용 표시를 모두 뺀다. 세션 수 타일만 남기고 디스크·worktree·pitwall 패널을 둔다(M6.9). 서버 사용량 API와 웹은 그대로 | 사용자 요청("토큰, 비용 기록 왜해? 대시보드 지금 저거 다 뺄껀데? 파일 정리랑 메모리 등 이런 거 다 추가하기로 했잖아"). 앱이 대시보드를 열 때 프로젝트마다 사용량 API를 부르던 비용도 없어진다 |
