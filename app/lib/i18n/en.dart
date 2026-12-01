@@ -230,6 +230,12 @@ class EnStrings extends Strings {
   @override
   final rpCleanup = 'Clean up worktree';
   @override
+  final rpSessionOpen = 'Open';
+  @override
+  final rpSessionDelete = 'Delete session';
+  @override
+  final rpSessionDeleteObserved = 'Sessions started from your own terminal can be deleted once they end';
+  @override
   String rpCleanupConfirm(String path) =>
       'Delete the folder $path (git worktree remove). A merged branch is deleted too; an unmerged branch is kept.';
   @override
@@ -784,9 +790,9 @@ class EnStrings extends Strings {
   @override
   final windowClose = 'Close';
   @override
-  final searchPlaceholder = 'Find sessions and projects, run commands';
+  final sidebarCollapse = 'Hide sidebar';
   @override
-  final searchIconTip = 'Search (Ctrl+K)';
+  final sidebarExpand = 'Show sidebar';
   @override
   final soon = 'Coming soon';
   @override
