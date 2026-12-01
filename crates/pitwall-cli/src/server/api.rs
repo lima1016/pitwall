@@ -1,6 +1,10 @@
 //! REST 핸들러와 hook 수신.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::SystemTime;
 
 use axum::Json;
 use axum::body::Bytes;
@@ -11,6 +15,7 @@ use pitwall_core::discover;
 use pitwall_core::git;
 use pitwall_core::hooks::{HookKind, HookPayload};
 use pitwall_core::launch::{LaunchError, LaunchRequest};
+use pitwall_core::maintenance;
 use pitwall_core::memory::{self, MemoryError};
 use pitwall_core::permission::Decision;
 use pitwall_core::project::AddProjectError;
@@ -445,4 +450,128 @@ pub async fn answer_permission(
         }
         Err(e @ RespondError::NotFound) => error(StatusCode::NOT_FOUND, e),
     }
+}
+
+// ---- M6.9 관리 패널 (DESIGN.md 9장 M6.9) ----
+// 타이머 없이 요청이 올 때만 잰다. 디스크 재기·정리는 한 번에 하나만 돈다.
+
+/// `maintenance_busy`를 잡고 있는 동안 살아 있는 표시. 떨어질 때 푼다.
+/// blocking 작업 안으로 옮겨서, 요청이 끊겨도 작업이 끝날 때까지 다음 요청을 막는다.
+struct BusyGuard(Arc<AtomicBool>);
+
+impl BusyGuard {
+    fn take(flag: &Arc<AtomicBool>) -> Option<BusyGuard> {
+        flag.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .ok()
+            .map(|_| BusyGuard(flag.clone()))
+    }
+}
+
+impl Drop for BusyGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+fn busy() -> Response {
+    error(
+        StatusCode::CONFLICT,
+        "another disk scan or cleanup is running",
+    )
+}
+
+fn check_days(days: u32) -> Result<u32, Response> {
+    if maintenance::ALLOWED_DAYS.contains(&days) {
+        Ok(days)
+    } else {
+        Err(error(StatusCode::BAD_REQUEST, "days must be 7, 14 or 30"))
+    }
+}
+
+fn disk_roots(st: &AppState) -> maintenance::DiskRoots {
+    maintenance::DiskRoots {
+        claude_home: st.claude_home.clone(),
+        temp: st.temp_dir.clone(),
+    }
+}
+
+/// 기간과 상관없이 남길 세션 id: 보드에서 끝나지 않은 세션.
+fn protected_sessions(st: &AppState) -> HashSet<String> {
+    // M6.3: 이어서 하기 목록도 여기에 더한다.
+    st.board
+        .sessions(None)
+        .into_iter()
+        .filter(|s| !s.status.is_terminal())
+        .map(|s| s.id)
+        .collect()
+}
+
+#[derive(Deserialize)]
+pub struct DiskQuery {
+    days: Option<u32>,
+}
+
+pub async fn disk_scan(State(st): State<AppState>, Query(q): Query<DiskQuery>) -> Response {
+    let days = match check_days(q.days.unwrap_or(7)) {
+        Ok(d) => d,
+        Err(r) => return r,
+    };
+    let Some(guard) = BusyGuard::take(&st.maintenance_busy) else {
+        return busy();
+    };
+    let roots = disk_roots(&st);
+    let keep = protected_sessions(&st);
+    let items = blocking(move || {
+        let _guard = guard;
+        maintenance::scan(&roots, days, &keep, SystemTime::now())
+    })
+    .await;
+    match items {
+        Some(items) => Json(json!({ "days": days, "items": items })).into_response(),
+        None => internal(),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct DiskClean {
+    ids: Vec<maintenance::DiskItemId>,
+    days: u32,
+}
+
+pub async fn disk_clean(State(st): State<AppState>, Json(body): Json<DiskClean>) -> Response {
+    let days = match check_days(body.days) {
+        Ok(d) => d,
+        Err(r) => return r,
+    };
+    let Some(guard) = BusyGuard::take(&st.maintenance_busy) else {
+        return busy();
+    };
+    let roots = disk_roots(&st);
+    let keep = protected_sessions(&st);
+    let report = blocking(move || {
+        let _guard = guard;
+        maintenance::clean(&roots, &body.ids, days, &keep, SystemTime::now())
+    })
+    .await;
+    match report {
+        Some(report) => Json(report).into_response(),
+        None => internal(),
+    }
+}
+
+/// pitwall 자신의 상태. 서버 메모리는 앱이 runner 채널로 잰다(이 API에는 없다).
+pub async fn server_status(State(st): State<AppState>) -> Response {
+    let sessions = st.board.sessions(None);
+    let live = sessions.iter().filter(|s| !s.status.is_terminal()).count();
+    let pty = st.launcher.pty_stats();
+    Json(json!({
+        "pid": std::process::id(),
+        "uptime_secs": st.started_at.elapsed().as_secs(),
+        "sessions_live": live,
+        "sessions_ended": sessions.len() - live,
+        "ptys_live": pty.live,
+        "ptys_exited": pty.exited,
+        "ring_bytes": pty.ring_bytes,
+    }))
+    .into_response()
 }

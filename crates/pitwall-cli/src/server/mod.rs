@@ -45,6 +45,14 @@ pub struct AppState {
     pub claude_settings: Option<PathBuf>,
     /// hook 명령에 넣는 pitwall 실행 파일. 기본은 지금 서버 실행 파일. 테스트 빌드 기본값은 None.
     pub hook_exe: Option<PathBuf>,
+    /// 디스크 정리 대상 `~/.claude` (M6.9). 테스트 빌드 기본값은 None이라 실제 폴더를 건드릴 수 없다.
+    pub claude_home: Option<PathBuf>,
+    /// 디스크 정리 대상 `%TEMP%` (M6.9). 테스트 빌드 기본값은 없는 폴더다.
+    pub temp_dir: PathBuf,
+    /// 서버 시작 시각 (`/api/status`의 가동 시간).
+    pub started_at: std::time::Instant,
+    /// 디스크 재기·정리가 도는 중이면 true. 한 번에 하나만 돈다(겹치면 409).
+    pub maintenance_busy: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl AppState {
@@ -70,6 +78,18 @@ impl AppState {
                     .ok()
                     .map(|p| pitwall_core::paths::normalize(&p))
             },
+            claude_home: if cfg!(test) {
+                None
+            } else {
+                pitwall_core::paths::claude_home()
+            },
+            temp_dir: if cfg!(test) {
+                std::env::temp_dir().join("pitwall-test-no-such-temp-dir")
+            } else {
+                std::env::temp_dir()
+            },
+            started_at: std::time::Instant::now(),
+            maintenance_busy: Arc::default(),
         }
     }
 
@@ -141,6 +161,9 @@ pub fn router(state: AppState) -> Router {
             "/api/sessions/{id}/permission",
             post(api::answer_permission),
         )
+        .route("/api/maintenance/disk", get(api::disk_scan))
+        .route("/api/maintenance/disk/clean", post(api::disk_clean))
+        .route("/api/status", get(api::server_status))
         .route("/api/hooks/status", get(api::hooks_status))
         .route("/api/hooks/preview", get(api::hooks_preview))
         .route("/api/hooks/install", post(api::hooks_install))
@@ -2049,6 +2072,154 @@ mod tests {
         let dead_port = dead.local_addr().unwrap().port();
         drop(dead);
         assert!(!check(dead_port, TOKEN).await.unwrap(), "아무도 없는 포트");
+    }
+
+    // ---- M6.9 관리 API ----
+
+    /// 디스크 루트를 임시 폴더로 돌린 상태. `(state, claude_home, temp)`.
+    fn maint_state(dir: &std::path::Path) -> (AppState, PathBuf, PathBuf) {
+        let mut st = state(dir);
+        let home = dir.join("claude");
+        let temp = dir.join("temp");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&temp).unwrap();
+        st.claude_home = Some(home.clone());
+        st.temp_dir = temp.clone();
+        (st, home, temp)
+    }
+
+    fn old_file(path: &std::path::Path) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"0123456789").unwrap();
+        let f = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        f.set_modified(std::time::SystemTime::now() - Duration::from_secs(40 * 86_400))
+            .unwrap();
+    }
+
+    #[test]
+    fn test_state_has_no_real_disk_roots() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        assert!(st.claude_home.is_none());
+        assert!(!st.temp_dir.exists());
+    }
+
+    #[tokio::test]
+    async fn maintenance_requires_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let (st, _, _) = maint_state(dir.path());
+        for (method, path) in [
+            ("GET", "/api/maintenance/disk"),
+            ("POST", "/api/maintenance/disk/clean"),
+            ("GET", "/api/status"),
+        ] {
+            let r = req(method, path).body(Body::empty()).unwrap();
+            assert_eq!(send(&st, r).await.0, StatusCode::UNAUTHORIZED, "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn disk_scan_returns_five_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let (st, _, temp) = maint_state(dir.path());
+        old_file(&temp.join("a.tmp"));
+        let r = authed("GET", "/api/maintenance/disk")
+            .body(Body::empty())
+            .unwrap();
+        let (status, _, body) = send(&st, r).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["days"], 7);
+        let items = v["items"].as_array().unwrap();
+        assert_eq!(items.len(), 5);
+        let t = items.iter().find(|i| i["id"] == "temp").unwrap();
+        assert_eq!(t["removable_files"], 1);
+    }
+
+    #[tokio::test]
+    async fn disk_bad_days_is_400() {
+        let dir = tempfile::tempdir().unwrap();
+        let (st, _, _) = maint_state(dir.path());
+        let r = authed("GET", "/api/maintenance/disk?days=3")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::BAD_REQUEST);
+        let r = authed("POST", "/api/maintenance/disk/clean")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(json_body(json!({ "ids": ["temp"], "days": 0 })))
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn disk_clean_removes_and_protects_live_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        let (st, home, temp) = maint_state(dir.path());
+        let tmp_file = temp.join("x").join("old.tmp");
+        let live = home.join("projects").join("p").join("live1.jsonl");
+        let gone = home.join("projects").join("p").join("gone1.jsonl");
+        for f in [&tmp_file, &live, &gone] {
+            old_file(f);
+        }
+        session_hook(&st, pitwall_core::hooks::HookKind::SessionStart, "live1");
+        let r = authed("POST", "/api/maintenance/disk/clean")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(json_body(
+                json!({ "ids": ["temp", "claude_transcripts"], "days": 7 }),
+            ))
+            .unwrap();
+        let (status, _, body) = send(&st, r).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["removed_files"], 2, "{body}");
+        assert_eq!(v["skipped_protected"], 1, "{body}");
+        assert!(!tmp_file.exists());
+        assert!(!gone.exists());
+        assert!(live.exists(), "살아 있는 세션의 기록은 남는다");
+        assert!(temp.exists());
+    }
+
+    #[tokio::test]
+    async fn disk_busy_is_409() {
+        let dir = tempfile::tempdir().unwrap();
+        let (st, _, _) = maint_state(dir.path());
+        st.maintenance_busy
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let r = authed("GET", "/api/maintenance/disk")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::CONFLICT);
+        st.maintenance_busy
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        let r = authed("GET", "/api/maintenance/disk")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::OK);
+        assert!(
+            !st.maintenance_busy
+                .load(std::sync::atomic::Ordering::SeqCst),
+            "끝나면 풀린다"
+        );
+    }
+
+    #[tokio::test]
+    async fn status_reports_pid_and_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let (st, _, _) = maint_state(dir.path());
+        session_hook(&st, pitwall_core::hooks::HookKind::SessionStart, "a1");
+        session_hook(&st, pitwall_core::hooks::HookKind::SessionStart, "b1");
+        session_hook(&st, pitwall_core::hooks::HookKind::SessionEnd, "b1");
+        let r = authed("GET", "/api/status").body(Body::empty()).unwrap();
+        let (status, _, body) = send(&st, r).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["pid"], std::process::id());
+        assert_eq!(v["sessions_live"], 1, "{body}");
+        assert_eq!(v["sessions_ended"], 1, "{body}");
+        assert_eq!(v["ptys_live"], 0);
+        assert_eq!(v["ptys_exited"], 0);
+        assert!(v["uptime_secs"].is_u64());
+        assert!(v["ring_bytes"].is_u64());
     }
 
     use serde_json::json;

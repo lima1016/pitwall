@@ -414,6 +414,10 @@ enum PendingRequest {
 | GET | `/api/hooks/preview` | 설치하면 바뀔 내용. `{ settings_path, changes: [{ event, command, action: "add" \| "update" }], diff, backup }`(`backup` = 지금 파일이 있어 백업이 생긴다). 쓰지 않는다 |
 | POST | `/api/hooks/install` | 백업 후 병합해서 쓴다. `{ state, settings_path, changed, backup_path }`(`backup_path`는 백업이 없으면 null) |
 | POST | `/api/hooks/uninstall` | pitwall 항목만 지운다. 응답 모양은 install과 같다 |
+| GET | `/api/maintenance/disk?days=7` | 디스크 항목 다섯 개의 크기와 지울 수 있는 양 (M6.9). `days`는 7(기본)/14/30, 그 밖은 400. 재기·정리가 도는 중이면 409 |
+| POST | `/api/maintenance/disk/clean` | `{ ids, days }` 기간이 지난 파일만 지운다 (M6.9). `{ removed_files, removed_bytes, skipped_in_use, skipped_protected }`. 대상은 서버가 다시 고른다. 400·409는 위와 같다 |
+| GET | `/api/maintenance/worktrees` | 프로젝트마다 메인이 아닌 worktree와 합쳐짐·변경·세션 표시 (M6.9). 지우기는 M6.1의 `worktrees/remove` |
+| GET | `/api/status` | pitwall 상태 (M6.9). `{ pid, uptime_secs, sessions_live, sessions_ended, ptys_live, ptys_exited, ring_bytes }` |
 
 #### 프로젝트 탐색 API 세부 (13장 결정 기록)
 - `GET /api/discover` → `[{ path, name }]`. 사이드바의 "프로젝트 추가"가 직접 경로 입력 대신 고를 후보를 보여 주려고 쓴다. 읽기 전용이고, 요청에서 오는 값이 없다 (경로는 서버가 홈에서만 만든다). 다른 `/api/*`와 같이 토큰과 Origin 검사 범위 안에 있다.
