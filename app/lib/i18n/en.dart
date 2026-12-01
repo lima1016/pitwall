@@ -93,7 +93,7 @@ class EnStrings extends Strings {
   @override
   final answerInTerminal = 'Open the session and answer in its terminal.';
   @override
-  final terminalKeysHint = 'Copy Ctrl+Shift+C · Paste Ctrl+V · Image Alt+V · Ctrl+C goes to claude';
+  final terminalKeysHint = 'New line Shift+Enter · Copy Ctrl+Shift+C · Paste Ctrl+V · Image Alt+V · Ctrl+C interrupts claude';
 
   // 크게 보기 이동과 제자리 분할
   @override

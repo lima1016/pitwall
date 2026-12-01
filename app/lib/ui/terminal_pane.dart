@@ -33,6 +33,11 @@ const terminalScrollback = 3000;
 /// xterm 패키지는 Alt+글자를 ESC + 대문자로 보내므로(= Alt+Shift+V) 직접 보낸다.
 const imagePasteKey = '\x1bv';
 
+/// Shift+Enter로 보내는 줄바꿈 (Claude Code 공식 문서 interactive-mode "Multiline input", terminal-config).
+/// 제출하지 않고 줄을 바꾸는 키는 어느 터미널에서나 Ctrl+J(LF)다. xterm 패키지는 Shift+Enter를
+/// `\x1b[13;2u`로 보내는데, 앱 터미널에서는 이것이 줄바꿈이 아니라 제출로 받아졌다(사용자 보고 2026-12-01).
+const newlineKey = '\n';
+
 /// 디코딩된 조각을 받는 즉시 터미널에 쓴다. close는 할 일이 없다.
 class _TerminalSink implements Sink<String> {
   _TerminalSink(this._terminal);
@@ -260,13 +265,17 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   }
 
   /// 조합 중에는 키를 터미널로 보내지 않는다 (IME가 처리한다). xterm 내장 입력과 같은 규칙.
-  /// Alt+V·Ctrl+V는 xterm 단축키보다 먼저 여기서 받는다 (M6.6 이미지 붙여넣기).
+  /// Alt+V·Ctrl+V는 xterm 단축키보다 먼저 여기서 받는다 (M6.6 이미지 붙여넣기). Shift+Enter는 LF로 바꿔 보낸다.
   /// 글자는 텍스트 입력 한 통로로만 받는다: 텍스트 입력이 붙어 있으면 글자 키는 처리하지 않은 것으로
   /// 돌려 엔진이 텍스트 입력으로 넘기게 한다(TextField와 같은 경로). 둘 다 보내면 두 번 쳐진다.
   KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
     if (_composing != null) return KeyEventResult.skipRemainingHandlers;
     if (event is KeyUpEvent) return KeyEventResult.ignored;
     final kb = HardwareKeyboard.instance;
+    if (_isShiftEnter(event, kb)) {
+      if (!widget.readOnly) widget.hub.input(widget.tag, newlineKey);
+      return KeyEventResult.handled;
+    }
     if (_isTextKey(event, kb) && (_connection?.attached ?? false)) return KeyEventResult.skipRemainingHandlers;
     if (event.logicalKey != LogicalKeyboardKey.keyV) return KeyEventResult.ignored;
     if (kb.isShiftPressed || kb.isMetaPressed || kb.isAltPressed == kb.isControlPressed) return KeyEventResult.ignored;
@@ -277,6 +286,12 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       _pasteOrImage();
     }
     return KeyEventResult.handled;
+  }
+
+  /// Shift만 누른 Enter(숫자패드 Enter 포함). 키 반복도 같다.
+  static bool _isShiftEnter(KeyEvent event, HardwareKeyboard kb) {
+    final enter = event.logicalKey == LogicalKeyboardKey.enter || event.logicalKey == LogicalKeyboardKey.numpadEnter;
+    return enter && kb.isShiftPressed && !kb.isControlPressed && !kb.isAltPressed && !kb.isMetaPressed;
   }
 
   /// 인쇄 가능한 글자를 내는 키. Ctrl·Alt·Win이 없거나 AltGr(Ctrl+Alt)일 때만.
