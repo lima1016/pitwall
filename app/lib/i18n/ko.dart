@@ -470,10 +470,6 @@ class KoStrings extends Strings {
 
   // 보드/대시보드 전환과 대시보드 (웹 top.*, dashboard.*, DESIGN.md 8.1 "M5.4 대시보드")
   @override
-  final viewLabel = '화면';
-  @override
-  final viewBoard = '보드';
-  @override
   final viewDashboard = '대시보드';
   @override
   String resume(String name) => '$name(으)로 돌아가기';
@@ -779,6 +775,10 @@ class KoStrings extends Strings {
   final inboxTitle = '나를 기다림';
   @override
   String inboxWaiting(int n) => '대기 $n';
+  @override
+  String chipWorking(int n) => '작업 $n';
+  @override
+  String chipDone(int n) => '완료 $n';
   @override
   String inboxOpenTip(int n) => '권한·입력을 기다리는 세션 $n개 — 눌러서 열기';
   @override

@@ -481,10 +481,6 @@ class EnStrings extends Strings {
 
   // 보드/대시보드 전환과 대시보드 (웹 top.*, dashboard.*)
   @override
-  final viewLabel = 'View';
-  @override
-  final viewBoard = 'Board';
-  @override
   final viewDashboard = 'Dashboard';
   @override
   String resume(String name) => 'Back to $name';
@@ -798,6 +794,10 @@ class EnStrings extends Strings {
   final inboxTitle = 'Waiting for you';
   @override
   String inboxWaiting(int n) => '$n waiting';
+  @override
+  String chipWorking(int n) => '$n working';
+  @override
+  String chipDone(int n) => '$n done';
   @override
   String inboxOpenTip(int n) => n == 1
       ? '1 session is waiting for a permission or your input — click to open'

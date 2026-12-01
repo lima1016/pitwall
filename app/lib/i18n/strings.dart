@@ -294,8 +294,6 @@ abstract class Strings {
   String newFailed(String m);
 
   // 보드/대시보드 전환과 대시보드
-  String get viewLabel;
-  String get viewBoard;
   String get viewDashboard;
   String resume(String name);
   String get dashLoading;
@@ -456,6 +454,8 @@ abstract class Strings {
   String get newSession;
   String get inboxTitle;
   String inboxWaiting(int n);
+  String chipWorking(int n);
+  String chipDone(int n);
   String inboxOpenTip(int n);
   // 설정 창
   String get settingsTitle;

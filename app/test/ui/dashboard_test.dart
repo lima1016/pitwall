@@ -145,7 +145,7 @@ bool checked(WidgetTester tester, DiskItemId id) =>
     tester.widget<Checkbox>(find.byKey(ValueKey('disk-check-${id.wire}'))).value == true;
 
 void main() {
-  testWidgets('상단 바 [보드 | 대시보드] 전환. 열 때 한 번만 잰다(타이머 없음)', (tester) async {
+  testWidgets('상단 바 [대시보드] 버튼으로 오간다. 열 때 한 번만 잰다(타이머 없음)', (tester) async {
     final c = await pump(tester);
     expect(head, findsNothing);
     expect(c.fake.calls, isEmpty, reason: '대시보드를 열지 않으면 아무것도 돌지 않는다');
@@ -157,7 +157,7 @@ void main() {
     await tester.pump(const Duration(minutes: 5));
     expect(c.fake.calls.length, 2, reason: '저절로 다시 재지 않는다');
 
-    await tester.tap(find.byKey(const ValueKey('view-board')));
+    await tester.tap(find.byKey(const ValueKey('view-dashboard')));
     await tester.pumpAndSettle();
     expect(c.view, AppView.board);
     expect(head, findsNothing);
@@ -277,7 +277,7 @@ void main() {
     await openDashboard(tester);
     expect(find.byKey(const ValueKey('resume-chip')), findsNothing);
 
-    await tester.tap(find.byKey(const ValueKey('view-board')));
+    await tester.tap(find.byKey(const ValueKey('view-dashboard')));
     await tester.pumpAndSettle();
     c.openSession(s);
     await tester.pumpAndSettle();
