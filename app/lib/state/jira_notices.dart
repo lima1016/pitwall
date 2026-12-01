@@ -14,6 +14,9 @@ class JiraNotices extends ChangeNotifier {
   /// Jira 계정이 연결돼 있다. 아니면 [◆ Jira] 버튼·탭이 없다.
   bool hasJira = false;
   int unread = 0;
+
+  /// 서버 알림 번호 (읽음 요청에 쓴다).
+  int seq = 0;
   List<JiraNotice> notices = const [];
   List<JiraSiteStatus> sites = const [];
 
@@ -35,9 +38,14 @@ class JiraNotices extends ChangeNotifier {
       hasJira = await api.hasJiraAccount();
       if (hasJira) {
         final o = await api.jiraNotices();
-        notices = o.notices;
-        unread = o.unread;
-        sites = o.sites;
+        // 응답을 기다리는 사이 이벤트가 먼저 왔으면 그쪽이 새것이다. 목록은 합치고 번호가 큰 쪽을 쓴다.
+        final known = {for (final n in notices) n.key};
+        notices = [...notices, ...o.notices.where((n) => !known.contains(n.key))].take(50).toList();
+        if (o.seq >= seq) {
+          seq = o.seq;
+          unread = o.unread;
+          sites = o.sites;
+        }
       } else {
         notices = const [];
         unread = 0;
@@ -56,8 +64,10 @@ class JiraNotices extends ChangeNotifier {
     _notify();
   }
 
-  void onUnread(int count) {
+  void onUnread(int count, {int seq = 0, List<JiraSiteStatus>? sites}) {
     unread = count;
+    if (seq > this.seq) this.seq = seq;
+    if (sites != null) this.sites = sites;
     if (_batch.isNotEmpty) {
       final batch = List<JiraNotice>.of(_batch);
       _batch.clear();
@@ -72,7 +82,7 @@ class JiraNotices extends ChangeNotifier {
     if (unread == 0 || api == null) return;
     unread = 0;
     _notify();
-    unawaited(api.jiraMarkRead().catchError((Object _) {}));
+    unawaited(api.jiraMarkRead(seq).catchError((Object _) {}));
   }
 
   @override

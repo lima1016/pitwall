@@ -67,8 +67,35 @@ struct SiteState {
 struct Inner {
     seen: Option<SeenFile>,
     notices: VecDeque<Notice>,
-    unread: usize,
+    /// 이번 서버 실행에서 받은 알림 수(일련번호). 안 읽은 수 = `received - read_upto`.
+    received: u64,
+    /// 앱이 "여기까지 봤다"고 알려 온 번호. 그 뒤에 온 알림은 읽음 요청이 지우지 않는다.
+    read_upto: u64,
     sites: HashMap<Uuid, SiteState>,
+}
+
+impl Inner {
+    fn unread(&self) -> u64 {
+        self.received - self.read_upto
+    }
+
+    fn sites_json(&self) -> Value {
+        Value::Array(
+            self.sites
+                .iter()
+                .map(|(id, s)| {
+                    let state = if s.failures >= FAILING_AFTER {
+                        "failing"
+                    } else if s.skip > 0 {
+                        "waiting"
+                    } else {
+                        "ok"
+                    };
+                    json!({ "site_id": id, "state": state, "error": s.error, "next_check_at": s.next_check_at })
+                })
+                .collect(),
+        )
+    }
 }
 
 pub struct JiraNotify {
@@ -160,14 +187,26 @@ impl JiraNotify {
         };
         let now = Utc::now();
         let next = now + chrono::Duration::minutes(i64::from(settings.interval_minutes));
-        let mut seen = lock(&self.inner)
-            .seen
-            .take()
-            .unwrap_or_else(|| self.seen_store.load());
+        let previous = lock(&self.inner).seen.clone();
+        let mut seen = previous.clone().unwrap_or_else(|| self.seen_store.load());
         let mut states: HashMap<Uuid, SiteState> = lock(&self.inner).sites.clone();
         let http = self.http.clone();
         let store = self.seen_store.clone();
-        let (seen, states, fresh, asked) = tokio::task::spawn_blocking(move || {
+        // 사이트가 여럿이면 알림 앞에 붙일 이름 (이름이 있으면 이름, 없으면 호스트).
+        let label = |a: &Account| -> Option<String> {
+            (sites.len() > 1).then(|| {
+                a.label.clone().unwrap_or_else(|| {
+                    a.base_url
+                        .split("://")
+                        .nth(1)
+                        .unwrap_or(&a.base_url)
+                        .to_owned()
+                })
+            })
+        };
+        let labels: HashMap<Uuid, Option<String>> =
+            sites.iter().map(|(a, _)| (a.id, label(a))).collect();
+        let joined = tokio::task::spawn_blocking(move || {
             let _permit = permit;
             let mut fresh = Vec::new();
             let mut asked = 0;
@@ -186,8 +225,15 @@ impl JiraNotify {
                 asked += 1;
                 match check_once(http.as_ref(), account, secret, since) {
                     Ok(found) => {
-                        fresh.extend(site.filter_new(found));
-                        site.last_checked = Some(now);
+                        let mut new = site.filter_new(found.notices);
+                        for n in &mut new {
+                            n.site = labels.get(&account.id).cloned().flatten();
+                        }
+                        fresh.extend(new);
+                        // 일부(댓글)를 못 읽었으면 기준 시각을 넘기지 않는다: 다음에 다시 묻고 키가 중복을 거른다.
+                        if found.complete {
+                            site.last_checked = Some(now);
+                        }
                         state.failures = 0;
                         state.error = None;
                     }
@@ -206,9 +252,13 @@ impl JiraNotify {
             }
             (seen, states, fresh, asked)
         })
-        .await
-        .unwrap_or_default();
-        let unread = {
+        .await;
+        // 확인 작업이 패닉하면 기록을 비우지 않는다(이전 기록 그대로, 저장도 하지 않았다).
+        let Ok((seen, states, fresh, asked)) = joined else {
+            lock(&self.inner).seen = previous;
+            return 0;
+        };
+        let (unread, seq, sites) = {
             let mut inner = lock(&self.inner);
             inner.seen = Some(seen);
             inner.sites = states;
@@ -216,8 +266,8 @@ impl JiraNotify {
                 inner.notices.push_front(n.clone());
             }
             inner.notices.truncate(KEEP_NOTICES);
-            inner.unread += fresh.len();
-            inner.unread
+            inner.received += fresh.len() as u64;
+            (inner.unread(), inner.received, inner.sites_json())
         };
         let bus = st.board.events();
         for n in fresh.iter().rev() {
@@ -225,36 +275,29 @@ impl JiraNotify {
                 notice: Box::new(n.clone()),
             });
         }
-        if !fresh.is_empty() {
-            bus.publish(BoardEvent::JiraUnread { count: unread });
-        }
+        // 새 알림이 없어도 사이트 상태(실패·다음 확인)가 바뀌었을 수 있어 매번 보낸다. 5분에 한 번 정도다.
+        bus.publish(BoardEvent::JiraUnread {
+            count: unread as usize,
+            seq,
+            sites,
+        });
         asked
     }
 
     fn overview(&self) -> Value {
         let inner = lock(&self.inner);
-        let sites: Vec<Value> = inner
-            .sites
-            .iter()
-            .map(|(id, s)| {
-                let state = if s.failures >= FAILING_AFTER {
-                    "failing"
-                } else if s.skip > 0 {
-                    "waiting"
-                } else {
-                    "ok"
-                };
-                json!({ "site_id": id, "state": state, "error": s.error, "next_check_at": s.next_check_at })
-            })
-            .collect();
-        json!({ "notices": inner.notices, "unread": inner.unread, "sites": sites })
+        json!({ "notices": inner.notices, "unread": inner.unread(), "seq": inner.received, "sites": inner.sites_json() })
     }
 
-    fn mark_read(&self) -> bool {
+    /// `upto`번까지 읽음. 없으면 전부. 바뀌었으면 (안 읽은 수, 번호, 사이트 상태).
+    fn mark_read(&self, upto: Option<u64>) -> Option<(u64, u64, Value)> {
         let mut inner = lock(&self.inner);
-        let changed = inner.unread != 0;
-        inner.unread = 0;
-        changed
+        let upto = upto.unwrap_or(inner.received).min(inner.received);
+        if upto <= inner.read_upto {
+            return None;
+        }
+        inner.read_upto = upto;
+        Some((inner.unread(), inner.received, inner.sites_json()))
     }
 }
 
@@ -264,11 +307,21 @@ pub async fn notices(State(st): State<AppState>) -> Response {
     Json(st.jira.overview()).into_response()
 }
 
-pub async fn read(State(st): State<AppState>) -> Response {
-    if st.jira.mark_read() {
-        st.board
-            .events()
-            .publish(BoardEvent::JiraUnread { count: 0 });
+#[derive(Debug, Default, Deserialize)]
+pub struct ReadBody {
+    /// 앱이 본 마지막 알림 번호(`jira.unread`의 `seq`). 그 뒤에 온 알림은 남는다.
+    #[serde(default)]
+    seq: Option<u64>,
+}
+
+pub async fn read(State(st): State<AppState>, body: Option<Json<ReadBody>>) -> Response {
+    let seq = body.and_then(|Json(b)| b.seq);
+    if let Some((count, seq, sites)) = st.jira.mark_read(seq) {
+        st.board.events().publish(BoardEvent::JiraUnread {
+            count: count as usize,
+            seq,
+            sites,
+        });
     }
     StatusCode::NO_CONTENT.into_response()
 }
@@ -416,7 +469,16 @@ mod tests {
         while let Ok(e) = rx.try_recv() {
             got.push(serde_json::to_value(e).unwrap()["type"].clone());
         }
-        assert_eq!(got, vec![json!("jira.notice"), json!("jira.unread")]);
+        assert_eq!(
+            got,
+            vec![
+                json!("jira.unread"),
+                json!("jira.notice"),
+                json!("jira.unread"),
+                json!("jira.unread")
+            ],
+            "확인마다 상태를 보내고, 알림은 한 번만"
+        );
         let o = f.st.jira.overview();
         assert_eq!(o["unread"], 1);
         assert_eq!(o["notices"][0]["issue_key"], "PW-1");
@@ -429,9 +491,9 @@ mod tests {
         f.st.jira.tick(&f.st).await;
         *lock(&f.script.reply) = Ok(assigned("PW-1"));
         f.st.jira.tick(&f.st).await;
-        assert!(f.st.jira.mark_read());
+        assert!(f.st.jira.mark_read(None).is_some());
         assert_eq!(f.st.jira.overview()["unread"], 0);
-        assert!(!f.st.jira.mark_read());
+        assert!(f.st.jira.mark_read(None).is_none());
     }
 
     #[tokio::test]
@@ -519,5 +581,52 @@ mod tests {
         );
         connect(&f);
         assert_eq!(f.st.jira.tick(&f.st).await, 0, "끄면 묻지 않는다");
+    }
+
+    #[tokio::test]
+    async fn read_upto_keeps_notices_that_arrived_after() {
+        let f = fixture().await;
+        connect(&f);
+        f.st.jira.tick(&f.st).await;
+        *lock(&f.script.reply) = Ok(assigned("PW-1"));
+        f.st.jira.tick(&f.st).await; // seq 1
+        *lock(&f.script.reply) = Ok(assigned("PW-2"));
+        f.st.jira.tick(&f.st).await; // seq 2
+        // 앱은 1번까지만 보고 읽음을 보냈다. 그 사이 온 2번은 남아야 한다.
+        assert_eq!(f.st.jira.mark_read(Some(1)).map(|r| r.0), Some(1));
+        assert_eq!(f.st.jira.overview()["unread"], 1);
+    }
+
+    #[tokio::test]
+    async fn incomplete_check_does_not_advance_window() {
+        struct Flaky;
+        impl JiraHttp for Flaky {
+            fn get(&self, _: &Account, _: &Secret, path: &str) -> Result<Value, CheckError> {
+                if path.contains("/comment?") {
+                    return Err(CheckError::Unreachable);
+                }
+                if path.contains("comment%20~") {
+                    return Ok(
+                        json!({ "issues": [ { "key": "PW-2", "fields": { "summary": "s" } } ] }),
+                    );
+                }
+                Ok(json!({ "issues": [] }))
+            }
+        }
+        let mut f = fixture().await;
+        let dir = tempfile::tempdir().unwrap();
+        let jira = Arc::new(JiraNotify::new(
+            SeenStore::new(dir.path().join("s.json")),
+            dir.path().join("n.json"),
+            Arc::new(Flaky),
+        ));
+        f.st.jira = jira.clone();
+        connect(&f);
+        jira.tick(&f.st).await;
+        let first = lock(&jira.inner).seen.clone().unwrap();
+        let base = first.sites.values().next().unwrap().last_checked;
+        jira.tick(&f.st).await;
+        let after = lock(&jira.inner).seen.clone().unwrap();
+        assert_eq!(after.sites.values().next().unwrap().last_checked, base);
     }
 }

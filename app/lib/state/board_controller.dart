@@ -528,8 +528,8 @@ class BoardController extends ChangeNotifier {
           case JiraNoticeEvent(:final notice):
             jira.onNotice(notice);
             return;
-          case JiraUnreadEvent(:final count):
-            jira.onUnread(count);
+          case JiraUnreadEvent(:final count, :final seq, :final sites):
+            jira.onUnread(count, seq: seq, sites: sites);
             return;
           case SessionUpserted(:final session):
             pty.noteSession(session);

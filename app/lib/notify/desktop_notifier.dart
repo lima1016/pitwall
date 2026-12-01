@@ -96,18 +96,25 @@ class DesktopNotifier {
   /// Jira 화면을 앞에서 보고 있으면 띄우지 않는다.
   Future<void> _deliverJira(List<JiraNotice> batch) async {
     if (_disposed || batch.isEmpty) return;
-    final watching = controller.view == AppView.jira;
+    // Jira 화면이나 크게 보기 오른쪽 [Jira] 탭을 보고 있으면 목록이 바로 보인다.
+    final watching =
+        controller.view == AppView.jira ||
+        (controller.view == AppView.board &&
+            controller.focused != null &&
+            controller.rightPanelTab == RightPanelTab.jira);
     if (watching && await shell.isForeground()) return;
     if (_disposed) return;
     final ToastSpec toast;
     if (batch.length == 1) {
       final n = batch.first;
+      final title = switch (n.kind) {
+        JiraNoticeKind.assigned => L.jiraToastAssigned(n.issueKey),
+        JiraNoticeKind.mentioned => L.jiraToastMentioned(n.issueKey),
+      };
       toast = ToastSpec(
         key: jiraKey,
-        title: switch (n.kind) {
-          JiraNoticeKind.assigned => L.jiraToastAssigned(n.issueKey),
-          JiraNoticeKind.mentioned => L.jiraToastMentioned(n.issueKey),
-        },
+        // 사이트가 여럿이면 어느 Jira인지 앞에 붙인다.
+        title: n.site == null ? title : '[${n.site}] $title',
         body: '${n.summary} — ${n.actor}',
       );
     } else {

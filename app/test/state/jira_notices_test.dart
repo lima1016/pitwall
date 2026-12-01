@@ -25,8 +25,12 @@ class FakeJiraApi implements JiraApi {
   @override
   Future<JiraOverview> jiraNotices() async =>
       overview ?? const JiraOverview(notices: [], unread: 0, sites: []);
+  final readSeqs = <int>[];
   @override
-  Future<void> jiraMarkRead() async => reads++;
+  Future<void> jiraMarkRead(int seq) async {
+    reads++;
+    readSeqs.add(seq);
+  }
   @override
   Future<JiraNotifySettings> jiraSettings() async => settings;
   @override
@@ -52,7 +56,10 @@ void main() {
     final n = (e as JiraNoticeEvent).notice;
     expect((n.kind, n.issueKey, n.excerpt), (JiraNoticeKind.mentioned, 'PW-1', 'hi'));
     expect(n.toString().contains('hi'), isFalse, reason: '댓글 내용은 문자열에 넣지 않는다');
-    expect((BoardEvent.parse('{"type":"jira.unread","count":3}') as JiraUnreadEvent).count, 3);
+    final u = BoardEvent.parse(
+      '{"type":"jira.unread","count":3,"seq":7,"sites":[{"site_id":"s1","state":"failing","error":"unauthorized"}]}',
+    ) as JiraUnreadEvent;
+    expect((u.count, u.seq, u.sites.single.state, u.sites.single.error), (3, 7, JiraSiteState.failing, 'unauthorized'));
     expect(BoardEvent.parse('{"type":"jira.notice","notice":{"kind":"x"}}'), isNull);
   });
 
@@ -78,10 +85,10 @@ void main() {
     j.markRead();
     expect(api.reads, 0);
     j.onNotice(notice('PW-1'));
-    j.onUnread(1);
+    j.onUnread(1, seq: 4);
     j.markRead();
     await Future<void>.delayed(Duration.zero);
-    expect((api.reads, j.unread), (1, 0));
+    expect((api.reads, j.unread, api.readSeqs.single), (1, 0, 4));
   });
 
   group('Windows 알림', () {
@@ -172,5 +179,15 @@ void main() {
       expect(api.reads, 0);
       expect(c.jira.unread, 2);
     });
+  });
+
+  test('목록 응답보다 이벤트가 먼저 오면 이벤트를 지키고 합친다', () async {
+    final api = FakeJiraApi(overview: JiraOverview(notices: [notice('PW-1')], unread: 1, sites: const [], seq: 1));
+    final j = JiraNotices();
+    j.onNotice(notice('PW-2'));
+    j.onUnread(2, seq: 2);
+    await j.reload(api);
+    expect(j.notices.map((n) => n.issueKey), ['PW-2', 'PW-1']);
+    expect((j.unread, j.seq), (2, 2));
   });
 }

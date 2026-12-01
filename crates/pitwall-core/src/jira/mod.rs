@@ -34,6 +34,9 @@ pub enum NoticeKind {
 #[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct Notice {
     pub site_id: Uuid,
+    /// Jira 사이트가 여럿일 때 알림 앞에 붙일 사이트 이름. 하나면 없다(서버가 채운다).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub site: Option<String>,
     pub kind: NoticeKind,
     pub issue_key: String,
     pub summary: String,
@@ -134,18 +137,57 @@ fn str_field<'a>(v: &'a Value, path: &[&str]) -> Option<&'a str> {
     cur.as_str()
 }
 
+/// [`check_once`] 결과.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckResult {
+    pub notices: Vec<Notice>,
+    /// 일부 요청(멘션 후보의 댓글)이 실패했다. 서버는 이때 기준 시각을 넘기지 않아 다음에 다시 묻는다.
+    pub complete: bool,
+}
+
+/// 멘션 댓글 시각을 거를 때 Jira 서버와 이 PC의 시계 차이를 봐주는 여유(분). 중복은 본 것 기록이 막는다.
+const CLOCK_SLACK_MINUTES: i64 = 5;
+
+/// "나"를 가리킬 수 있는 값들: Cloud는 accountId, Server/DC는 name과 key(Jira 8+ 사용자는 `JIRAUSER…` key).
+fn my_ids(
+    http: &dyn JiraHttp,
+    account: &Account,
+    secret: &Secret,
+) -> Result<Vec<String>, CheckError> {
+    let me = http.get(account, secret, "/rest/api/2/myself")?;
+    let mut ids: Vec<String> = ["accountId", "name", "key"]
+        .iter()
+        .filter_map(|k| me.get(*k).and_then(Value::as_str).map(str::to_owned))
+        .collect();
+    if let Some(login) = &account.login {
+        ids.push(login.clone());
+    }
+    ids.sort();
+    ids.dedup();
+    Ok(ids)
+}
+
+fn is_me(user: &Value, ids: &[String]) -> bool {
+    ["accountId", "name", "key"].iter().any(|k| {
+        user.get(*k)
+            .and_then(Value::as_str)
+            .is_some_and(|v| ids.iter().any(|id| id == v))
+    })
+}
+
 /// 한 사이트에 최근 `since_minutes`분 동안의 할당·멘션을 묻는다. 중복 거르기는 하지 않는다.
 pub fn check_once(
     http: &dyn JiraHttp,
     account: &Account,
     secret: &Secret,
     since_minutes: u32,
-) -> Result<Vec<Notice>, CheckError> {
+) -> Result<CheckResult, CheckError> {
     let cloud = is_cloud(account);
-    let me = account.login.clone().unwrap_or_default();
+    let ids = my_ids(http, account, secret)?;
     let n = since_minutes.clamp(2, 1440);
     let browse = |key: &str| format!("{}/browse/{key}", account.base_url);
     let mut out = Vec::new();
+    let mut complete = true;
 
     // 1. 할당: 담당자가 나로 바뀐 것 + 나에게 할당된 채 만들어진 것.
     let jql = format!(
@@ -173,51 +215,51 @@ pub fn check_once(
         };
         let fields = issue.get("fields").cloned().unwrap_or(Value::Null);
         let summary = str_field(&fields, &["summary"]).unwrap_or("").to_owned();
-        // 최신 변경부터: 담당자가 나로 바뀐 항목.
+        // 담당자가 나로 바뀐 변경 중 가장 최근 것 (histories 순서는 믿지 않고 시각으로 고른다).
+        // Server/DC의 `to`는 user key라 name·key를 모두 본다.
         let change = issue
             .pointer("/changelog/histories")
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
-            .find(|h| {
+            .filter(|h| {
                 h.get("items")
                     .and_then(Value::as_array)
                     .into_iter()
                     .flatten()
                     .any(|it| {
                         it.get("field").and_then(Value::as_str) == Some("assignee")
-                            && it.get("to").and_then(Value::as_str) == Some(me.as_str())
+                            && it
+                                .get("to")
+                                .and_then(Value::as_str)
+                                .is_some_and(|to| ids.iter().any(|id| id == to))
                     })
-            });
-        let (actor, at, actor_id) = match change {
-            Some(h) => (
-                h.get("author")
-                    .map(|a| display(a, cloud))
-                    .unwrap_or_default(),
-                h.get("created").and_then(Value::as_str).unwrap_or(""),
-                h.get("author").and_then(|a| user_id(a, cloud)),
-            ),
+            })
+            .max_by_key(|h| h.get("created").and_then(Value::as_str).unwrap_or(""));
+        let (actor, at, actor_is_me) = match change {
+            Some(h) => {
+                let author = h.get("author").cloned().unwrap_or(Value::Null);
+                (
+                    display(&author, cloud),
+                    h.get("created").and_then(Value::as_str).unwrap_or(""),
+                    is_me(&author, &ids),
+                )
+            }
             None => {
                 let reporter = fields.get("reporter").cloned().unwrap_or(Value::Null);
                 (
                     display(&reporter, cloud),
                     str_field(&fields, &["created"]).unwrap_or(""),
-                    None,
+                    is_me(&reporter, &ids),
                 )
             }
-        };
-        let actor_is_me = match change {
-            Some(_) => actor_id == Some(me.as_str()),
-            None => fields
-                .get("reporter")
-                .and_then(|r| user_id(r, cloud))
-                .is_some_and(|r| r == me),
         };
         if actor_is_me || at.is_empty() {
             continue;
         }
         out.push(Notice {
             site_id: account.id,
+            site: None,
             kind: NoticeKind::Assigned,
             issue_key: key.to_owned(),
             summary,
@@ -241,7 +283,7 @@ pub fn check_once(
             false,
         ),
     )?;
-    let since = chrono::Utc::now() - chrono::Duration::minutes(i64::from(n));
+    let since = chrono::Utc::now() - chrono::Duration::minutes(i64::from(n) + CLOCK_SLACK_MINUTES);
     for issue in res
         .get("issues")
         .and_then(Value::as_array)
@@ -254,14 +296,18 @@ pub fn check_once(
         let summary = str_field(issue, &["fields", "summary"])
             .unwrap_or("")
             .to_owned();
-        let comments = http.get(
+        // 이슈 하나의 댓글을 못 읽어도 다른 결과는 살린다. 기준 시각은 넘기지 않는다.
+        let Ok(comments) = http.get(
             account,
             secret,
             &format!(
                 "/rest/api/2/issue/{}/comment?orderBy=-created&maxResults={MAX_COMMENTS}",
                 encode(key)
             ),
-        )?;
+        ) else {
+            complete = false;
+            continue;
+        };
         for c in comments
             .get("comments")
             .and_then(Value::as_array)
@@ -274,9 +320,7 @@ pub fn check_once(
                 .unwrap_or(true);
             let body = c.get("body").and_then(Value::as_str).unwrap_or("");
             let author = c.get("author").cloned().unwrap_or(Value::Null);
-            if !recent
-                || user_id(&author, cloud) == Some(me.as_str())
-                || !mentions_me(body, &me, cloud)
+            if !recent || is_me(&author, &ids) || !ids.iter().any(|id| mentions_me(body, id, cloud))
             {
                 continue;
             }
@@ -285,6 +329,7 @@ pub fn check_once(
             };
             out.push(Notice {
                 site_id: account.id,
+                site: None,
                 kind: NoticeKind::Mentioned,
                 issue_key: key.to_owned(),
                 summary: summary.clone(),
@@ -295,7 +340,10 @@ pub fn check_once(
             });
         }
     }
-    Ok(out)
+    Ok(CheckResult {
+        notices: out,
+        complete,
+    })
 }
 
 #[cfg(test)]
@@ -366,7 +414,9 @@ pub(crate) mod tests {
             )],
             calls: Mutex::default(),
         };
-        let n = check_once(&f, &jira(JiraKind::Server, "me"), &secret(), 6).unwrap();
+        let n = check_once(&f, &jira(JiraKind::Server, "me"), &secret(), 6)
+            .unwrap()
+            .notices;
         assert_eq!(n.len(), 1);
         assert_eq!(n[0].kind, NoticeKind::Assigned);
         assert_eq!(n[0].actor, "KIM");
@@ -381,7 +431,9 @@ pub(crate) mod tests {
             routes: vec![("assignee%20CHANGED", json!({ "issues": [issue] }))],
             calls: Mutex::default(),
         };
-        let n = check_once(&f, &jira(JiraKind::Server, "me"), &secret(), 6).unwrap();
+        let n = check_once(&f, &jira(JiraKind::Server, "me"), &secret(), 6)
+            .unwrap()
+            .notices;
         assert_eq!(n[0].actor, "Park");
         assert_eq!(n[0].key, "assigned:PW-50:2026-12-02T02:00:00.000+0000");
     }
@@ -409,6 +461,7 @@ pub(crate) mod tests {
         assert!(
             check_once(&f, &jira(JiraKind::Server, "me"), &secret(), 6)
                 .unwrap()
+                .notices
                 .is_empty()
         );
     }
@@ -438,7 +491,9 @@ pub(crate) mod tests {
             ],
             calls: Mutex::default(),
         };
-        let n = check_once(&f, &jira(JiraKind::Cloud, "acc1"), &secret(), 6).unwrap();
+        let n = check_once(&f, &jira(JiraKind::Cloud, "acc1"), &secret(), 6)
+            .unwrap()
+            .notices;
         assert_eq!(n.len(), 1);
         assert_eq!(n[0].kind, NoticeKind::Mentioned);
         assert_eq!(n[0].actor, "Lee");
@@ -465,6 +520,7 @@ pub(crate) mod tests {
         assert!(
             check_once(&f, &jira(JiraKind::Server, "me"), &secret(), 6)
                 .unwrap()
+                .notices
                 .is_empty()
         );
     }
@@ -481,10 +537,15 @@ pub(crate) mod tests {
             };
             check_once(&f, &jira(kind, "me"), &secret(), 1).unwrap();
             let calls = f.calls.lock().unwrap();
-            assert_eq!(calls.len(), 2, "후보가 없으면 댓글 요청 없음");
-            assert!(calls.iter().all(|c| c.starts_with(want)), "{calls:?}");
-            assert!(calls[0].contains("expand=changelog"));
-            assert!(calls[0].contains("-2m"), "최소 2분: {}", calls[0]);
+            assert_eq!(
+                calls.len(),
+                3,
+                "myself + 검색 2번, 후보가 없으면 댓글 요청 없음"
+            );
+            assert_eq!(calls[0], "/rest/api/2/myself");
+            assert!(calls[1..].iter().all(|c| c.starts_with(want)), "{calls:?}");
+            assert!(calls[1].contains("expand=changelog"));
+            assert!(calls[1].contains("-2m"), "최소 2분: {}", calls[1]);
         }
     }
 
@@ -496,10 +557,61 @@ pub(crate) mod tests {
             issue_key: "PW-1".into(),
             summary: "s".into(),
             actor: "a".into(),
+            site: None,
             excerpt: Some("비밀스러운 댓글".into()),
             url: "u".into(),
             key: "mentioned:1".into(),
         };
         assert!(!format!("{n:?}").contains("비밀스러운"));
+    }
+
+    #[test]
+    fn server_changelog_uses_user_key_and_latest_change() {
+        // 예전에 김이 나에게 할당 → 풀림 → 오늘 박이 다시 할당. histories는 오래된 것부터 온다.
+        let issue = json!({ "key": "PW-9", "fields": { "summary": "s", "reporter": { "name": "me", "key": "JIRAUSER100" }, "created": "2026-01-01T00:00:00.000+0000" },
+            "changelog": { "histories": [
+                { "author": { "name": "kim", "key": "JIRAUSER1", "displayName": "Kim" }, "created": "2026-03-01T00:00:00.000+0000", "items": [ { "field": "assignee", "to": "JIRAUSER100" } ] },
+                { "author": { "name": "kim", "key": "JIRAUSER1" }, "created": "2026-04-01T00:00:00.000+0000", "items": [ { "field": "assignee", "to": null } ] },
+                { "author": { "name": "park", "key": "JIRAUSER2", "displayName": "Park" }, "created": "2026-12-02T01:00:00.000+0000", "items": [ { "field": "assignee", "to": "JIRAUSER100" } ] } ] } });
+        let f = FakeJira {
+            routes: vec![
+                (
+                    "/myself",
+                    json!({ "name": "me", "key": "JIRAUSER100", "displayName": "Me" }),
+                ),
+                ("assignee%20CHANGED", json!({ "issues": [issue] })),
+            ],
+            calls: Mutex::default(),
+        };
+        let n = check_once(&f, &jira(JiraKind::Server, "me"), &secret(), 6)
+            .unwrap()
+            .notices;
+        assert_eq!(n.len(), 1, "내가 보고한 이슈여도 남이 할당하면 알린다");
+        assert_eq!(n[0].actor, "Park");
+        assert_eq!(n[0].key, "assigned:PW-9:2026-12-02T01:00:00.000+0000");
+    }
+
+    #[test]
+    fn failed_comment_fetch_keeps_other_results_but_is_incomplete() {
+        struct Flaky;
+        impl JiraHttp for Flaky {
+            fn get(&self, _: &Account, _: &Secret, path: &str) -> Result<Value, CheckError> {
+                if path.contains("/comment?") {
+                    return Err(CheckError::Unreachable);
+                }
+                if path.contains("assignee%20CHANGED") {
+                    return Ok(json!({ "issues": [assigned_issue("PW-1", "kim", "me")] }));
+                }
+                if path.contains("comment%20~") {
+                    return Ok(
+                        json!({ "issues": [ { "key": "PW-2", "fields": { "summary": "s" } } ] }),
+                    );
+                }
+                Ok(json!({}))
+            }
+        }
+        let r = check_once(&Flaky, &jira(JiraKind::Server, "me"), &secret(), 6).unwrap();
+        assert_eq!(r.notices.len(), 1);
+        assert!(!r.complete);
     }
 }

@@ -90,7 +90,7 @@ mod tests {
         let base = format!("http://{}", listener.local_addr().unwrap());
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            for stream in listener.incoming().take(3) {
+            for stream in listener.incoming().take(4) {
                 let mut s = stream.unwrap();
                 let mut buf = Vec::new();
                 let mut chunk = [0u8; 2048];
@@ -133,16 +133,21 @@ mod tests {
         a.base_url = base;
         a.allow_insecure = true;
         let n = check_once(&UreqJira, &a, &Secret::new("pat-1".into()), 6).unwrap();
-        assert!(n.is_empty());
-        let reqs: Vec<String> = rx.iter().take(3).collect();
-        assert!(reqs[0].starts_with("GET /rest/api/2/search?jql=%28assignee%20CHANGED%20TO%20currentUser%28%29%20AFTER%20-6m%29"), "{}", reqs[0]);
-        assert!(reqs[0].contains("expand=changelog"));
+        assert!(n.notices.is_empty() && n.complete);
+        let reqs: Vec<String> = rx.iter().take(4).collect();
+        assert!(
+            reqs[0].starts_with("GET /rest/api/2/myself "),
+            "{}",
+            reqs[0]
+        );
+        assert!(reqs[1].starts_with("GET /rest/api/2/search?jql=%28assignee%20CHANGED%20TO%20currentUser%28%29%20AFTER%20-6m%29"), "{}", reqs[1]);
+        assert!(reqs[1].contains("expand=changelog"));
         assert!(reqs.iter().all(|r| r.contains("Bearer pat-1")));
         assert!(
-            reqs[2]
+            reqs[3]
                 .starts_with("GET /rest/api/2/issue/PW-7/comment?orderBy=-created&maxResults=10 "),
             "{}",
-            reqs[2]
+            reqs[3]
         );
     }
 }

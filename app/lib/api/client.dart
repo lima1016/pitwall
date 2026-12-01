@@ -330,7 +330,7 @@ class PitwallApi implements AccountsApi, JiraApi {
       JiraOverview.parse(await _json('GET', '/api/jira/notices')) ?? (throw const FormatException('jira notices'));
 
   @override
-  Future<void> jiraMarkRead() async => _json('POST', '/api/jira/notices/read');
+  Future<void> jiraMarkRead(int seq) async => _json('POST', '/api/jira/notices/read', {'seq': seq});
 
   @override
   Future<JiraNotifySettings> jiraSettings() async =>

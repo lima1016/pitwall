@@ -258,7 +258,9 @@ sealed class BoardEvent {
         return n == null ? null : JiraNoticeEvent(n);
       case 'jira.unread':
         final c = _as<int>(m['count']);
-        return c == null ? null : JiraUnreadEvent(c);
+        return c == null
+            ? null
+            : JiraUnreadEvent(c, seq: _as<int>(m['seq']) ?? 0, sites: JiraSiteStatus.parseList(m['sites']));
     }
     // request.*, 모르는 type: 카드는 session.upserted로 갱신되므로 쓰지 않는다.
     return IgnoredEvent(type);
@@ -271,10 +273,12 @@ class JiraNoticeEvent extends BoardEvent {
   final JiraNotice notice;
 }
 
-/// 안 읽은 Jira 알림 수.
+/// 안 읽은 Jira 알림 수와 사이트 상태. 서버가 확인할 때마다·읽음 처리 때 보낸다.
 class JiraUnreadEvent extends BoardEvent {
-  const JiraUnreadEvent(this.count);
+  const JiraUnreadEvent(this.count, {this.seq = 0, this.sites = const []});
   final int count;
+  final int seq;
+  final List<JiraSiteStatus> sites;
 }
 
 /// 서버 → 클라이언트 터미널 출력. `sessionId`는 보낼 때의 현재 id, `data`는 base64.

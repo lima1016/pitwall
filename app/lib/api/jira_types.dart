@@ -21,9 +21,13 @@ class JiraNotice {
     required this.url,
     required this.key,
     this.excerpt,
+    this.site,
   });
 
   final String siteId;
+
+  /// Jira 사이트가 여럿일 때 사이트 이름. 하나면 null.
+  final String? site;
   final JiraNoticeKind kind;
   final String issueKey;
   final String summary;
@@ -49,6 +53,7 @@ class JiraNotice {
       summary: s('summary') ?? '',
       actor: s('actor') ?? '',
       excerpt: s('excerpt'),
+      site: s('site'),
       url: url,
       key: key,
     );
@@ -72,6 +77,17 @@ enum JiraSiteState {
 
 class JiraSiteStatus {
   const JiraSiteStatus({required this.siteId, required this.state, this.error, this.nextCheckAt});
+
+  static List<JiraSiteStatus> parseList(Object? json) => [
+    for (final s in (json is List ? json : const []))
+      if (s is Map && s['site_id'] is String)
+        JiraSiteStatus(
+          siteId: s['site_id'] as String,
+          state: JiraSiteState.parse(s['state']),
+          error: s['error'] is String ? s['error'] as String : null,
+          nextCheckAt: s['next_check_at'] is String ? DateTime.tryParse(s['next_check_at'] as String) : null,
+        ),
+  ];
   final String siteId;
   final JiraSiteState state;
 
@@ -82,10 +98,13 @@ class JiraSiteStatus {
 
 /// `GET /api/jira/notices`.
 class JiraOverview {
-  const JiraOverview({required this.notices, required this.unread, required this.sites});
+  const JiraOverview({required this.notices, required this.unread, required this.sites, this.seq = 0});
   final List<JiraNotice> notices;
   final int unread;
   final List<JiraSiteStatus> sites;
+
+  /// 서버가 이번 실행에서 받은 알림 번호. 읽음 요청에 돌려준다.
+  final int seq;
 
   static JiraOverview? parse(Object? json) {
     if (json is! Map) return null;
@@ -93,17 +112,12 @@ class JiraOverview {
         .map(JiraNotice.parse)
         .whereType<JiraNotice>()
         .toList();
-    final sites = <JiraSiteStatus>[
-      for (final s in (json['sites'] is List ? json['sites'] as List : const []))
-        if (s is Map && s['site_id'] is String)
-          JiraSiteStatus(
-            siteId: s['site_id'] as String,
-            state: JiraSiteState.parse(s['state']),
-            error: s['error'] is String ? s['error'] as String : null,
-            nextCheckAt: s['next_check_at'] is String ? DateTime.tryParse(s['next_check_at'] as String) : null,
-          ),
-    ];
-    return JiraOverview(notices: notices, unread: json['unread'] is int ? json['unread'] as int : 0, sites: sites);
+    return JiraOverview(
+      notices: notices,
+      unread: json['unread'] is int ? json['unread'] as int : 0,
+      sites: JiraSiteStatus.parseList(json['sites']),
+      seq: json['seq'] is int ? json['seq'] as int : 0,
+    );
   }
 }
 
@@ -136,7 +150,8 @@ class JiraNotifySettings {
 /// Jira 알림 호출. [PitwallApi]가 구현하고, 테스트는 가짜를 쓴다.
 abstract interface class JiraApi {
   Future<JiraOverview> jiraNotices();
-  Future<void> jiraMarkRead();
+  /// [seq]번 알림까지 읽음. 그 뒤에 온 알림은 남는다.
+  Future<void> jiraMarkRead(int seq);
   Future<JiraNotifySettings> jiraSettings();
   Future<JiraNotifySettings> putJiraSettings(JiraNotifySettings s);
 

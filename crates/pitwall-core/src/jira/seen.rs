@@ -42,10 +42,12 @@ impl SiteSeen {
         out
     }
 
-    /// 다음 확인이 물을 분: 지난 확인 이후 + 1분 겹침. 처음이면 None(기준만 적는다).
+    /// 다음 확인이 물을 분: 지난 확인 이후(올림) + 2분 겹침. 처음이면 None(기준만 적는다).
     pub fn since_minutes(&self, now: DateTime<Utc>) -> Option<u32> {
         let last = self.last_checked?;
-        let mins = (now - last).num_minutes().max(0) + 1;
+        // 올림 + 겹침 2분: 확인 자체가 수십 초 걸려도 창 경계의 일이 빠지지 않게. 중복은 키가 거른다.
+        let secs = (now - last).num_seconds().max(0);
+        let mins = (secs + 59) / 60 + 2;
         Some(mins.clamp(2, 1440) as u32)
     }
 }
@@ -92,6 +94,7 @@ mod tests {
     fn notice(key: &str) -> Notice {
         Notice {
             site_id: Uuid::nil(),
+            site: None,
             kind: NoticeKind::Assigned,
             issue_key: "PW-1".into(),
             summary: String::new(),
@@ -124,7 +127,9 @@ mod tests {
         let mut s = SiteSeen::default();
         assert_eq!(s.since_minutes(now), None);
         s.last_checked = Some(now - chrono::Duration::minutes(5));
-        assert_eq!(s.since_minutes(now), Some(6));
+        assert_eq!(s.since_minutes(now), Some(7));
+        s.last_checked = Some(now - chrono::Duration::seconds(301));
+        assert_eq!(s.since_minutes(now), Some(8));
         s.last_checked = Some(now);
         assert_eq!(s.since_minutes(now), Some(2));
         s.last_checked = Some(now - chrono::Duration::days(9));
