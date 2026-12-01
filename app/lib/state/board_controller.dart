@@ -417,8 +417,8 @@ class BoardController extends ChangeNotifier {
         if (e == null) return;
         // 터미널 출력과 id → tag 학습은 목록 동기화를 기다리지 않는다.
         switch (e) {
-          case PtyOutputEvent(:final sessionId, data: final out):
-            pty.handleOutput(sessionId, out);
+          case PtyOutputEvent(:final sessionId, data: final out, :final reset):
+            pty.handleOutput(sessionId, out, reset: reset);
             return;
           case MemoryChanged(:final projectId):
             memory.bump(projectId);

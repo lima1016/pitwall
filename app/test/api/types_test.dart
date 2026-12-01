@@ -182,6 +182,9 @@ void main() {
       final e = BoardEvent.parse('{"type":"pty.output","session_id":"s1","data":"aGk="}');
       expect((e as PtyOutputEvent).sessionId, 's1');
       expect(e.data, 'aGk=');
+      expect(e.reset, isFalse);
+      final r = BoardEvent.parse('{"type":"pty.output","session_id":"s1","data":"aGk=","reset":true}');
+      expect((r as PtyOutputEvent).reset, isTrue);
       expect(BoardEvent.parse('{"type":"pty.output","session_id":"s1"}'), isNull);
     });
 

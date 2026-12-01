@@ -51,12 +51,20 @@ enum ClientMessage {
 struct PtyOutput<'a> {
     session_id: &'a str,
     data: String,
+    /// true면 클라이언트가 그 터미널을 지우고 `data`(링버퍼 전체)부터 다시 그린다 (DESIGN.md 6.2).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    reset: bool,
 }
 
 fn output_json(session_id: &str, bytes: &[u8]) -> Option<String> {
+    output_message(session_id, bytes, false)
+}
+
+fn output_message(session_id: &str, bytes: &[u8], reset: bool) -> Option<String> {
     serde_json::to_string(&PtyOutput {
         session_id,
         data: base64::engine::general_purpose::STANDARD.encode(bytes),
+        reset,
     })
     .ok()
 }
@@ -236,10 +244,12 @@ async fn run(mut socket: WebSocket, st: AppState) {
 }
 
 /// 터미널 출력을 연결의 보내기 큐로 넘기는 작업.
+/// 밀려서 중간 출력을 놓치면 `resync`로 링버퍼와 새 구독을 다시 받아 `reset`으로 보낸다.
 fn forward(
     mut live: broadcast::Receiver<Arc<[u8]>>,
     id: watch::Receiver<String>,
     out: mpsc::Sender<String>,
+    resync: impl Fn() -> Option<Attachment> + Send + 'static,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
         loop {
@@ -253,7 +263,17 @@ fn forward(
                     }
                 }
                 Err(RecvError::Lagged(n)) => {
-                    tracing::debug!(skipped = n, "pty output lagged");
+                    // 놓친 출력을 건너뛰면 xterm 상태(대체 화면, 커서, 색)가 어긋난다.
+                    // attach처럼 링버퍼부터 다시 보내되 클라이언트가 화면을 지우게 한다.
+                    tracing::debug!(skipped = n, "pty output lagged; resending ring buffer");
+                    let Some(again) = resync() else { return };
+                    live = again.live;
+                    let Some(text) = output_message(&id.borrow(), &again.backlog, true) else {
+                        continue;
+                    };
+                    if out.send(text).await.is_err() {
+                        return;
+                    }
                 }
                 Err(RecvError::Closed) => return,
             }
@@ -295,7 +315,9 @@ async fn handle_client(
                 return false;
             }
             let (id_tx, id_rx) = watch::channel(id);
-            let task = forward(live, id_rx, out_tx.clone());
+            let launcher = st.launcher.clone();
+            let resync = move || launcher.attach(&tag.to_string()).ok().map(|(_, a)| a);
+            let task = forward(live, id_rx, out_tx.clone(), resync);
             attached.tasks.insert(tag, Forward { task, id: id_tx });
         }
         ClientMessage::Detach { session_id } => {
@@ -371,6 +393,51 @@ mod tests {
         assert_eq!(v["type"], "pty.output");
         assert_eq!(v["session_id"], "s1");
         assert_eq!(v["data"], "G1szMW1oaQ==");
+    }
+
+    #[test]
+    fn reset_is_sent_only_when_set() {
+        let v: serde_json::Value = serde_json::from_str(&output_json("s1", b"x").unwrap()).unwrap();
+        assert!(v.get("reset").is_none());
+        let v: serde_json::Value =
+            serde_json::from_str(&output_message("s1", b"x", true).unwrap()).unwrap();
+        assert_eq!(v["reset"], true);
+    }
+
+    /// 실시간 출력이 밀리면(Lagged) 링버퍼를 `reset`으로 다시 보내고 새 구독으로 이어 간다.
+    #[tokio::test]
+    async fn lagged_output_is_resynced_from_ring_buffer() {
+        use base64::Engine;
+        let (tx, live) = broadcast::channel::<Arc<[u8]>>(2);
+        for i in 0..5u8 {
+            tx.send(Arc::from(&[b'0' + i][..])).unwrap();
+        }
+        let (tx2, live2) = broadcast::channel::<Arc<[u8]>>(8);
+        let fresh = std::sync::Mutex::new(Some(live2));
+        let (_id_tx, id) = watch::channel("s1".to_owned());
+        let (out, mut out_rx) = mpsc::channel(8);
+        let _task = forward(live, id, out, move || {
+            Some(Attachment {
+                backlog: b"SNAP".to_vec(),
+                live: fresh.lock().unwrap().take()?,
+            })
+        });
+        let wait = std::time::Duration::from_secs(5);
+        let next = |text: Option<String>| -> serde_json::Value {
+            serde_json::from_str(&text.expect("출력이 와야 한다")).unwrap()
+        };
+        let first = next(tokio::time::timeout(wait, out_rx.recv()).await.unwrap());
+        assert_eq!(first["reset"], true);
+        assert_eq!(first["session_id"], "s1");
+        let data = base64::engine::general_purpose::STANDARD
+            .decode(first["data"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(data, b"SNAP");
+
+        tx2.send(Arc::from(&b"after"[..])).unwrap();
+        let second = next(tokio::time::timeout(wait, out_rx.recv()).await.unwrap());
+        assert!(second.get("reset").is_none());
+        assert_eq!(second["data"], "YWZ0ZXI=");
     }
 
     fn board(dir: &std::path::Path) -> Arc<Board> {

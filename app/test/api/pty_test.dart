@@ -118,6 +118,34 @@ void main() {
     expect(v.text, 'early late');
   });
 
+  test('reset 출력은 화면과 보관 출력을 지우고 새 data부터 그린다', () {
+    final hub = PtyHub();
+    hub.connected(Wire().send);
+    final v = FakeView();
+    hub.subscribe('tag-1', v);
+    hub.noteSession(owned('claude-1', 'tag-1'));
+    hub.handleOutput('claude-1', b64('old'));
+    hub.handleOutput('claude-1', b64('SNAP'), reset: true);
+    expect(v.resets, 1);
+    expect(v.text, 'SNAP');
+    final late = FakeView();
+    hub.subscribe('tag-1', late);
+    expect(late.text, 'SNAP');
+  });
+
+  test('모르는 id의 reset 출력은 잡아 둔 것을 버리고, 흘려보낼 때 화면을 지운다', () {
+    final hub = PtyHub();
+    hub.connected(Wire().send);
+    final v = FakeView();
+    hub.subscribe('tag-1', v);
+    hub.handleOutput('tag-1', b64('before '));
+    hub.handleOutput('claude-1', b64('early'));
+    hub.handleOutput('claude-1', b64('SNAP'), reset: true);
+    hub.noteSession(owned('claude-1', 'tag-1'));
+    expect(v.resets, 1);
+    expect(v.text, 'SNAP');
+  });
+
   test('잡아 두는 출력은 maxPending개까지', () {
     final hub = PtyHub(maxPending: 2);
     hub.connected(Wire().send);

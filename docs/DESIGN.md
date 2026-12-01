@@ -466,7 +466,7 @@ enum PendingRequest {
 - `request.created` `{ session_id, request_id, tool_name, summary }` (보드에서 답할 수 있는 권한 요청만)
 - `request.resolved` `{ session_id, request_id, resolution }`. `resolution`: `allow`, `deny`, `cleared`(터미널 응답·중지·종료·새 요청으로 정리), `timed_out`(타임아웃 또는 hook 연결 끊김. 터미널로 넘어감)
 - `memory.changed` `{ project_id, path }`
-- `pty.output` `{ session_id, data(base64) }`
+- `pty.output` `{ session_id, data(base64), reset? }`. `reset: true`면 클라이언트는 그 터미널 화면과 보관 출력을 지우고 `data`(서버 링버퍼 전체)부터 다시 그린다. 서버는 출력 전달이 밀려 중간 출력을 놓쳤을 때(실시간 채널 `Lagged`) 이렇게 다시 맞춘다. 보통 출력과 attach 직후 링버퍼에는 `reset`이 없다.
 
 클라이언트 → 서버:
 - `pty.input` `{ session_id, data }`
@@ -1236,3 +1236,4 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-12-01 | owned 세션은 `CLAUDE_CODE_NO_FLICKER=1`로 fullscreen 렌더러를 켜고 띄운다. 이미 그 변수가 있으면 따른다(끄는 방법) | 사용자 요청("처음 켜질 때 tui fullscreen 켜진 상태로"). 공식 문서(code.claude.com/docs/en/fullscreen)에 있는 실행별 방법이라 사용자 `settings.json`을 고치지 않는다. `--settings '{"tui":"fullscreen"}'`는 `tui`를 받는지 문서로 확인하지 못했고, `claude.cmd`면 `"`·`{`를 cmd.exe가 다시 해석한다. 남은 일: 링버퍼에서 대체 화면 진입 시퀀스가 밀려나면 다시 붙을 때 화면이 깨질 수 있고, ConPTY 잔상(`CLAUDE_CODE_ALT_SCREEN_FULL_REPAINT`)과 앱 `xterm2`의 마우스 전달은 따로 확인한다 |
 | 2026-12-01 | 메모리 경로 규칙에서 `.claude/worktrees/` 아래와 목록 한도보다 깊은 경로를 뺀다. 메모리 감시는 루트를 등록 때 한 번만 정규화하고, 이벤트가 이어져도 1초 안에는 `memory.changed`를 보낸다 | 리뷰 지적. `.claude/worktrees/<이름>/target`·`node_modules` 변경이 감시기로 쏟아져 이벤트마다 잠금 안에서 경로를 여러 번 정규화했고, 끊이지 않는 이벤트 때문에 200ms 모으기가 끝나지 않아 `memory.changed`가 아예 안 나갔다. worktree 체크아웃은 메모리 파일이 아니고 목록에도 쓸모없는 소스 파일이 섞였다 |
 | 2026-12-01 | PTY 입력은 PTY마다 쓰기 스레드 하나가 크기 256의 큐로 받는다. 큐가 차면 입력을 버린다 | 리뷰 지적. 쓰기가 입력 잠금을 잡은 채 막히면(프로세스가 입력을 안 읽음) 같은 잠금을 쓰던 중지·resize·종료 스레드와, 쓰기를 기다리던 WebSocket 연결 전체가 멈췄다. 큐가 찬 상태는 이미 입력이 전달되지 않는 상태라, 연결을 멈추는 것보다 넘친 입력을 버리는 편이 낫다 |
+| 2026-12-01 | `pty.output`에 `reset`(선택)을 더한다. 출력 전달이 밀려 중간 출력을 놓치면 서버가 링버퍼 전체를 `reset: true`로 다시 보낸다. 보드 이벤트는 서버에서 한 번만 JSON으로 만들어 모든 연결이 나눠 쓰고, 출력의 현재 id는 연결마다 보드 이벤트로 갱신해 둔다 | 리뷰 지적. 놓친 출력을 버리면 xterm 상태(대체 화면, 커서, 색)가 어긋난 채 남는다. attach처럼 링버퍼를 다시 보내되, 클라이언트가 이어 붙이면 화면이 겹치므로 지우라는 표시가 필요하다. 출력 조각마다 보드 전체 잠금과 선형 탐색을 하던 것, 연결마다 같은 이벤트를 다시 직렬화하던 것도 함께 줄인다 |
