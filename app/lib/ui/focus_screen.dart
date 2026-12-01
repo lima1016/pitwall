@@ -20,6 +20,7 @@ import '../state/split_layout.dart';
 import '../theme/tokens.dart';
 import 'board_view.dart' show FocusView;
 import 'common.dart';
+import 'dashboard.dart' show ResumeChip;
 import 'dialog_kit.dart' show InlineError;
 import 'focus_footer.dart';
 import 'new_session_dialog.dart';
@@ -333,6 +334,16 @@ class _FocusScreenState extends State<FocusScreen> {
               null => null,
             },
             starting: current.projectId != null && c.isQuickStarting(current.projectId!),
+            afterAnswer: switch (c.afterAnswer) {
+              (:final session, :final next) => ResumeChip(
+                key: const ValueKey('after-answer-chip'),
+                name: session.name,
+                label: next ? L.afterAnswerNext(session.name) : L.afterAnswerBack(session.name),
+                icon: next ? Icons.arrow_forward : Icons.arrow_back,
+                onTap: () => _select(session),
+              ),
+              null => null,
+            },
           ),
           Expanded(
             child: Padding(
@@ -475,6 +486,7 @@ class _FocusTabs extends StatelessWidget {
     required this.onSplit,
     required this.onNew,
     required this.starting,
+    this.afterAnswer,
   });
   final List<Session> sessions;
   final String current;
@@ -489,6 +501,9 @@ class _FocusTabs extends StatelessWidget {
 
   /// 그 프로젝트를 보내는 중이면 [+]를 잠깐 끈다.
   final bool starting;
+
+  /// 권한에 답한 뒤 "다음 대기 / 이전 세션" 칩. 탭 줄 오른쪽 끝.
+  final Widget? afterAnswer;
 
   @override
   Widget build(BuildContext context) {
@@ -532,6 +547,10 @@ class _FocusTabs extends StatelessWidget {
               ),
             ),
           ),
+          if (afterAnswer case final chip?) ...[
+            const SizedBox(width: S.s2),
+            Flexible(flex: 0, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 260), child: chip)),
+          ],
         ],
       ),
     );

@@ -532,6 +532,8 @@ abstract class Strings {
   // 2026-12-01 UX 다듬기 (DESIGN.md 8.1)
   String get codeExpand;
   String get codeCollapse;
+  String afterAnswerNext(String name);
+  String afterAnswerBack(String name);
 
   /// 상태 배지 라벨.
   String status(Status s);

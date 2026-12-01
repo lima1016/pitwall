@@ -910,6 +910,10 @@ class KoStrings extends Strings {
   final codeExpand = '전체 보기';
   @override
   final codeCollapse = '접기';
+  @override
+  String afterAnswerNext(String name) => '다음 대기: $name';
+  @override
+  String afterAnswerBack(String name) => '이전 세션: $name';
 
   @override
   String status(Status s) => switch (s) {

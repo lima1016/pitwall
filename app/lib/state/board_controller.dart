@@ -232,7 +232,39 @@ class BoardController extends ChangeNotifier {
     next == null ? closeSession() : openSession(next);
   }
 
+  // ---- 권한에 답한 뒤 갈 곳 (DESIGN.md 8.1 "답한 뒤 칩", 2026-12-01). 앱 메모리에만 둔다. ----
+
+  /// 지금 세션 바로 전에 크게 보던 세션 key. 보드에서 열었으면 null.
+  String? _previousKey;
+
+  /// 크게 보기에서 권한에 답한 세션 key. 다른 세션으로 옮기면 지운다.
+  String? _answeredKey;
+
+  /// 크게 보기 권한 상자에서 [허용]/[거부]를 누른 직후 화면이 부른다. 지금 세션일 때만 기억한다.
+  void noteAnswered(Session s) {
+    if (s.key != _focusKey || _answeredKey == s.key) return;
+    _answeredKey = s.key;
+    _notify(shell: false);
+  }
+
+  /// 답한 뒤 칩이 가리킬 세션: 다른 대기 세션이 있으면 그다음 대기 세션(`next` true),
+  /// 없으면 바로 전에 보던 세션(`next` false). 답하지 않았거나 갈 곳이 없으면 null.
+  ({Session session, bool next})? get afterAnswer {
+    final key = _answeredKey;
+    if (key == null || key != _focusKey) return null;
+    final k = nextKey(waitingKeys(board.sessions), key, 1);
+    final wait = k == null || k == key ? null : board.byKey(k);
+    if (wait != null) return (session: wait, next: true);
+    final prev = _previousKey;
+    final back = prev == null || prev == key ? null : board.byKey(prev);
+    return back == null ? null : (session: back, next: false);
+  }
+
   void _focus(Session s) {
+    if (_focusKey != s.key) {
+      if (_focusKey != null) _previousKey = _focusKey;
+      _answeredKey = null;
+    }
     if (_projectHome != null) {
       // 빈 화면에서 시작한 세션: [← 전체 보기]가 그 프로젝트가 아니라 전체로 가게 한다.
       _projectHome = null;
@@ -326,6 +358,8 @@ class BoardController extends ChangeNotifier {
   /// 크게 보기를 닫고 보드로 ([← 전체 보기]). 분할 배치도 버린다.
   void closeSession() {
     _focusKey = null;
+    _previousKey = null;
+    _answeredKey = null;
     _lastFocused = null;
     _split = null;
     _projectHome = null;

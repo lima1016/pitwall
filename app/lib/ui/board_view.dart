@@ -467,7 +467,11 @@ class FocusView extends StatelessWidget {
             child: PermissionBlock(
               session: s,
               busy: controller.isAnswering(s),
-              onAnswer: (d, m) => controller.answerPermission(s, d, message: m),
+              onAnswer: (d, m) {
+                // 답한 뒤 "다음 대기 / 이전 세션" 칩 (DESIGN.md 8.1, 2026-12-01).
+                controller.noteAnswered(s);
+                controller.answerPermission(s, d, message: m);
+              },
             ),
           )
         : null;

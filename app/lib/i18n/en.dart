@@ -936,6 +936,10 @@ class EnStrings extends Strings {
   final codeExpand = 'Show all';
   @override
   final codeCollapse = 'Collapse';
+  @override
+  String afterAnswerNext(String name) => 'Next waiting: $name';
+  @override
+  String afterAnswerBack(String name) => 'Back to $name';
 
   @override
   String status(Status s) => switch (s) {
