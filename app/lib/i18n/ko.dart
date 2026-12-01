@@ -186,6 +186,12 @@ class KoStrings extends Strings {
   @override
   final filesEmpty = '파일이 없습니다.';
   @override
+  final filesSearchHint = '파일 이름 검색';
+  @override
+  final filesSearchClear = '검색 지우기 (Esc)';
+  @override
+  final filesNoMatch = '맞는 파일이 없습니다.';
+  @override
   final fileMention = '@ 세션에 넣기';
   @override
   final fileMentionWaiting = '응답을 기다리는 중에는 넣지 않습니다';

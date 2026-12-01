@@ -141,6 +141,9 @@ abstract class Strings {
   String filesLoadFailed(String m);
   String get filesTruncated;
   String get filesEmpty;
+  String get filesSearchHint;
+  String get filesSearchClear;
+  String get filesNoMatch;
   String get fileMention;
   String get fileMentionWaiting;
   String get fileMentionStarting;

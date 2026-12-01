@@ -128,11 +128,23 @@ void main() {
       expect(c.focused?.key, 'obsb2222');
     });
 
+    testWidgets('[여기서 세션 시작]: 끝나지 않은 세션이 있는 카드에는 없다. 끝난 세션만 있으면 있다', (tester) async {
+      await pumpWithGit(tester, sessions: [
+        session('obsa1111'),
+        session('obsb2222', workspace: 'C:/git/app-login', status: Status.ended),
+      ]);
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      expect(startIn(r'C:\git\app'), findsNothing, reason: '지금 세션이 도는 메인 폴더');
+      expect(startIn('C:/git/app-login'), findsOneWidget, reason: '끝난 세션뿐');
+      expect(startIn('C:/git/app-api'), findsOneWidget, reason: '세션 없음');
+    });
+
     testWidgets('[여기서 세션 시작]: 메인 폴더는 main_folder, worktree는 existing_worktree(그 경로). 첫 지시 없음', (tester) async {
-      final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111', workspace: 'C:/git/app-x')]);
       var n = 0;
       c.onCreate = (req) => session('new${n++}0000', workspace: req.worktree ?? r'C:\git\app');
-      await open(tester, 'obsa1111');
+      await tester.tap(find.textContaining('obsa1111').first);
       await settle(tester);
       await tester.tap(startIn('C:/git/app-login'));
       await settle(tester);
@@ -398,7 +410,7 @@ void main() {
           await open(tester, 'obsa1111');
           await settle(tester);
           expect(panel, findsOneWidget);
-          expect(find.text((lang == AppLanguage.en ? en : ko).rpStartHere), findsNWidgets(3));
+          expect(find.text((lang == AppLanguage.en ? en : ko).rpStartHere), findsOneWidget, reason: '세션이 없는 app-x만');
           expectClean(tester);
         });
       }
@@ -525,6 +537,32 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text(ko.fileSkippedBinary), findsOneWidget);
       expect(c.contentCalls, ['README.md', 'src/main.rs', 'src/main.rs']);
+    });
+
+    testWidgets('파일 이름 검색: 받은 목록을 거르고(서버 다시 안 부름), 결과를 누르면 시트. 지우면 트리로', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111')], tab: RightPanelTab.files);
+      c.onFileContent = (_, path) async => FileContent(path: path, content: 'x');
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      await tester.enterText(find.byKey(const ValueKey('files-search')), 'VIEW');
+      await settle(tester);
+      expect(find.byKey(const ValueKey('files-search-results')), findsOneWidget);
+      expect(row('src/ui/view.dart'), findsOneWidget, reason: '접힌 폴더 안 파일도 찾는다');
+      expect(row('README.md'), findsNothing);
+      expect(c.fileCalls, hasLength(1));
+      await tester.tap(row('src/ui/view.dart'));
+      await tester.pumpAndSettle();
+      expect(c.contentCalls, ['src/ui/view.dart']);
+      await tester.tap(find.byKey(const ValueKey('file-sheet-close')));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byKey(const ValueKey('files-search')), 'zzz');
+      await settle(tester);
+      expect(find.text(ko.filesNoMatch), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('files-search-clear')));
+      await settle(tester);
+      expect(row('README.md'), findsOneWidget);
+      expect(row('src/ui/view.dart'), findsNothing, reason: '트리로 돌아가면 다시 접혀 있다');
     });
 
     testWidgets('목록이 많으면 잘림 안내. root가 이 프로젝트 worktree가 아니면(400) 안내 한 줄', (tester) async {
