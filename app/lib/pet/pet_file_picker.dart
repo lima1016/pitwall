@@ -14,10 +14,13 @@ import '../i18n/strings.dart';
 typedef PickSvgFile = Future<String?> Function();
 
 /// Windows가 아니면 아무것도 열지 않는다(null).
-Future<String?> pickSvgFileWin32() async {
+Future<String?> pickSvgFileWin32() => pickFileWin32(L.petPickerFilter, '*.svg');
+
+/// 파일 하나를 고르는 Windows 대화상자. [label]은 형식 이름, [pattern]은 `*.zip` 꼴. 업데이트 zip 고르기도 쓴다.
+Future<String?> pickFileWin32(String label, String pattern) async {
   if (!Platform.isWindows) return null;
   final owner = appOwnerWindow();
-  final filter = '${L.petPickerFilter}\u0000*.svg\u0000\u0000';
+  final filter = '$label\u0000$pattern\u0000\u0000';
   return Isolate.run(() => _pick(owner, filter));
 }
 
@@ -173,7 +176,12 @@ String? _pick(int owner, String filter) {
       ..nFilterIndex = 1
       ..lpstrFile = file
       ..nMaxFile = _maxPath
-      ..flags = _ofnExplorer | _ofnFileMustExist | _ofnPathMustExist | _ofnNoChangeDir | _ofnHideReadOnly |
+      ..flags =
+          _ofnExplorer |
+          _ofnFileMustExist |
+          _ofnPathMustExist |
+          _ofnNoChangeDir |
+          _ofnHideReadOnly |
           _ofnDontAddToRecent;
     if (getOpen(ofn) == 0) {
       // 0이면 취소, 아니면 대화상자 오류.

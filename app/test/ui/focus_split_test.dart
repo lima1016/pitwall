@@ -12,6 +12,7 @@ import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/state/board_state.dart';
 import 'package:pitwall_app/state/split_layout.dart' show SplitBranch;
+import 'package:pitwall_app/ui/board_view.dart' show TopBar;
 import 'package:pitwall_app/ui/focus_screen.dart';
 import 'package:pitwall_app/ui/new_session_dialog.dart';
 import 'package:pitwall_app/ui/terminal_pane.dart';
@@ -111,18 +112,15 @@ void windows() {
 
 void main() {
   group('같은 프로젝트 탭', () {
-    testWidgets('지금 세션과 같은 프로젝트 세션만, 맨 앞에 프로젝트 이름. 누르면 바뀐다', (tester) async {
+    testWidgets('지금 세션과 같은 프로젝트 세션만. 프로젝트 이름·위 머리줄은 없다. 누르면 바뀐다', (tester) async {
       final c = await pumpApp(tester, sessions: [
         session('obsa1111'),
         session('obsb2222'),
         session('webc3333', project: 'p2', workspace: r'C:\git\web'),
       ]);
       await open(tester, 'obsa1111');
-      expect(find.byKey(const ValueKey('focus-project-label')), findsOneWidget);
-      expect(
-        find.descendant(of: find.byKey(const ValueKey('focus-project-label')), matching: find.text('app')),
-        findsOneWidget,
-      );
+      expect(find.byKey(const ValueKey('focus-project-label')), findsNothing, reason: '사이드바와 겹친다');
+      expect(find.byType(TopBar), findsNothing, reason: '터미널을 크게 쓴다 (돌아가기는 사이드바 "전체 세션")');
       expect(find.byKey(const ValueKey('focus-tab-obsa1111')), findsOneWidget);
       expect(find.byKey(const ValueKey('focus-tab-obsb2222')), findsOneWidget);
       expect(find.byKey(const ValueKey('focus-tab-webc3333')), findsNothing, reason: '다른 프로젝트는 빠진다');
@@ -132,15 +130,25 @@ void main() {
       expect(c.focused?.key, 'obsb2222');
     });
 
-    testWidgets('미분류는 미분류끼리, 라벨은 "미분류"', (tester) async {
+    testWidgets('미분류는 미분류끼리. 시작할 프로젝트가 없으니 [+]도 없다', (tester) async {
       await pumpApp(tester, sessions: [session('una11111', project: null), session('unb22222', project: null), session('obsa1111')]);
       await open(tester, 'una11111');
-      expect(
-        find.descendant(of: find.byKey(const ValueKey('focus-project-label')), matching: find.text(ko.projectsUnclassified)),
-        findsOneWidget,
-      );
       expect(find.byKey(const ValueKey('focus-tab-unb22222')), findsOneWidget);
       expect(find.byKey(const ValueKey('focus-tab-obsa1111')), findsNothing);
+      expect(find.byKey(const ValueKey('focus-tab-new')), findsNothing);
+    });
+
+    testWidgets('탭 끝 [+]: 지금 프로젝트 메인 폴더로 바로 시작(첫 지시 없음, 사이드바 [▶]와 같은 결)', (tester) async {
+      final c = await pumpApp(tester, sessions: [session('obsa1111'), session('webc3333', project: 'p2', workspace: r'C:\git\web')]);
+      c.onCreate = (req) => session('newx0000');
+      await open(tester, 'obsa1111');
+      final plus = find.byKey(const ValueKey('focus-tab-new'));
+      expect(plus, findsOneWidget);
+      expect(tester.getTopLeft(plus).dx, greaterThan(tester.getTopLeft(find.byKey(const ValueKey('focus-tab-obsa1111'))).dx));
+      await tester.tap(plus);
+      await tester.pump();
+      await tester.pump();
+      expect(c.creates, [(const CreateSessionRequest(projectId: 'p1', location: LaunchLocation.mainFolder), null)]);
     });
   });
 
@@ -523,11 +531,11 @@ void main() {
       expect(c.focused?.key, 'obsa1111');
     });
 
-    testWidgets('[← 전체 보기]로 나가면 분할을 버리고, 다시 열면 한 칸', (tester) async {
+    testWidgets('사이드바 "전체 세션"으로 나가면 분할을 버리고, 다시 열면 한 칸', (tester) async {
       await pumpApp(tester, sessions: [session('obsa1111'), session('obsb2222')]);
       await open(tester, 'obsa1111');
       await splitRight(tester);
-      await tester.tap(find.text(ko.detailBack));
+      await tester.tap(find.byKey(const ValueKey('project-all')));
       await tester.pump();
       expect(panes, findsNothing);
       await open(tester, 'obsa1111');
