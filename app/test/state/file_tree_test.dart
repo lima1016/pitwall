@@ -32,6 +32,14 @@ void main() {
     });
 
     test('빈 목록', () => expect(FileTree.build(const []).visible({}), isEmpty));
+
+    test('정렬되지 않은 목록(같은 폴더를 다시 들르거나 중복이 떨어져 있어도)은 정렬된 목록과 같은 트리', () {
+      const messy = ['src/b.rs', 'docs/z.md', 'src/a.rs', 'src/ui/x.dart', 'src/b.rs', 'top.md', 'src/ui/x.dart', 'docs/Y.md'];
+      final sorted = [...messy]..sort();
+      const all = {'src', 'src/ui', 'docs'};
+      expect(rows(FileTree.build(messy), all), rows(FileTree.build(sorted), all));
+      expect(rows(FileTree.build(messy), all), ['docs/', '  Y.md', '  z.md', 'src/', '  ui/', '    x.dart', '  a.rs', '  b.rs', 'top.md']);
+    });
   });
 
   group('파일 이름 검색', () {
