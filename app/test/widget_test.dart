@@ -12,6 +12,7 @@ import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/main.dart';
 import 'package:pitwall_app/server/supervisor.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
+import 'package:pitwall_app/update/update_controller.dart';
 import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/state/board_state.dart';
 import 'package:pitwall_app/theme/tokens.dart';
@@ -99,6 +100,7 @@ Future<FakeController> pumpApp(
   ThemeController? theme,
   ServerSupervisor? supervisor,
   LanguageController? language,
+  UpdateController? update,
   Size size = const Size(1400, 900),
 }) async {
   tester.view.physicalSize = size;
@@ -114,6 +116,7 @@ Future<FakeController> pumpApp(
       theme: theme ?? ThemeController(SettingsStore(null)),
       supervisor: supervisor,
       language: language,
+      update: update,
     ),
   );
   return c;

@@ -1,7 +1,8 @@
 // 앱 설정 (DESIGN.md 8.1 "라이트 테마", 7.2). `%APPDATA%\pitwall\app_settings.json` 한 파일.
 // 필드: `theme`(앱이 읽고 쓴다), `server_exe`(사용자가 직접 넣고 앱은 읽기만 한다),
 // `sidebar_expanded`(사이드바 트리에서 펼친 프로젝트 id 배열, 앱이 읽고 쓴다),
-// `language`("system" | "ko" | "en", 앱이 읽고 쓴다, DESIGN.md 8.1 "언어").
+// `language`("system" | "ko" | "en", 앱이 읽고 쓴다, DESIGN.md 8.1 "언어"),
+// `update_check`(bool, 기본 true, 앱이 읽고 쓴다, DESIGN.md M6.6).
 // 토큰·포트 같은 값은 절대 넣지 않는다 (runtime.json과 별개). 저장할 때 모르는 필드는 그대로 둔다.
 
 import 'dart:convert';
@@ -117,6 +118,12 @@ class SettingsStore {
 
   /// `sidebar_expanded`만 바꾼다(정렬해서 저장). 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
   Future<void> saveExpandedProjects(Iterable<String> ids) => _save('sidebar_expanded', [...ids]..sort());
+
+  /// 업데이트 자동 확인 (`update_check`, DESIGN.md M6.6). `false`일 때만 끈다(없거나 깨졌으면 켬).
+  bool loadUpdateCheck() => _read()?['update_check'] != false;
+
+  /// `update_check`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
+  Future<void> saveUpdateCheck(bool on) => _save('update_check', on);
 
   /// 저장은 한 번에 하나씩 차례로 한다 (같은 임시 파일을 두 저장이 동시에 쓰지 않게, 앞 저장의 값을 지우지 않게).
   Future<void> _queue = Future.value();

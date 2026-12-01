@@ -23,6 +23,7 @@ import 'ui/server_launch.dart';
 import 'ui/sidebar.dart';
 import 'ui/settings_dialog.dart';
 import 'ui/top_bar.dart';
+import 'update/update_controller.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -38,6 +39,8 @@ void main() {
   final pet = PetController(board: controller, store: PetSettingsStore(settings.file));
   // 커스텀 제목 표시줄의 창 명령 (DESIGN.md 8.1 "M6.0 UI 개편" 창 = 상단 바).
   final chrome = WindowChrome();
+  // 앱 안 업데이트 (DESIGN.md M6.6). 자동 확인이 켜져 있으면 시작 5초 뒤 한 번 GitHub에 묻는다.
+  final update = UpdateController(store: settings)..scheduleAutoCheck();
   runApp(
     PitwallApp(
       controller: controller,
@@ -47,6 +50,7 @@ void main() {
       pet: pet,
       language: language,
       chrome: chrome,
+      update: update,
     ),
   );
   unawaited(chrome.init());
@@ -103,6 +107,7 @@ class PitwallApp extends StatelessWidget {
     this.pet,
     this.language,
     this.chrome,
+    this.update,
   });
   final BoardController controller;
 
@@ -121,6 +126,9 @@ class PitwallApp extends StatelessWidget {
 
   /// 없으면(테스트) 펫 오버레이와 상단 바 펫 버튼이 없다.
   final PetController? pet;
+
+  /// 앱 안 업데이트 (DESIGN.md M6.6). 없으면(테스트) 업데이트 줄과 알약이 없다.
+  final UpdateController? update;
 
   @override
   Widget build(BuildContext context) {
@@ -167,10 +175,11 @@ class PitwallApp extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               ListenableBuilder(
-                listenable: controller,
+                listenable: Listenable.merge([controller, ?update]),
                 builder: (context, _) => AppTopBar(
                   controller: controller,
                   chrome: chrome,
+                  update: update,
                   onOpenSettings: () => showSettingsDialog(
                     context,
                     controller: controller,
@@ -178,6 +187,7 @@ class PitwallApp extends StatelessWidget {
                     language: language,
                     pet: this.pet,
                     supervisor: supervisor,
+                    update: update,
                   ),
                 ),
               ),

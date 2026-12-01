@@ -415,6 +415,24 @@ abstract class Strings {
   final settingsGithub = 'GitHub';
   String get settingsGithubHint;
   String get settingsConnect;
+  // 앱 안 업데이트 (DESIGN.md M6.6)
+  String get updateCurrent;
+  String get updateAuto;
+  String get updateAutoHint;
+  String get updateNotChecked;
+  String get updateChecking;
+  String get updateLatest;
+  String updateAvailable(String tag);
+  String get updateFailed;
+  String get updateCheckNow;
+  String get updateInstall;
+  String get updateNotInstallable;
+  String updatePill(String tag);
+  String get updatePillTip;
+  String get updateConfirmTitle;
+  String updateConfirmBody(String tag);
+  String updateSessionsEnd(int n);
+  String get updateLaunchFailed;
   // 사이드바
   String connLive(String address);
   // 보드

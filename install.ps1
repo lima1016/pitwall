@@ -13,6 +13,8 @@
 #   PITWALL_SKIP_INIT=1  do not run `pitwall init`
 #   PITWALL_NO_DESKTOP=1 do not create a desktop shortcut
 #   PITWALL_ZIP          install from a local zip instead of downloading (for testing)
+#   PITWALL_UPDATE=1     in-app update: skip `pitwall init`, refresh the desktop shortcut only if it
+#                        already exists, start the app when done, and wait for Enter on failure
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -20,6 +22,7 @@ $ProgressPreference = 'SilentlyContinue'
 $repo  = 'lima1016/pitwall'
 $asset = 'pitwall-windows-x64.zip'
 $dest  = if ($env:PITWALL_INSTALL_DIR) { $env:PITWALL_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\pitwall' }
+$update = $env:PITWALL_UPDATE -eq '1'
 $tmp   = Join-Path ([IO.Path]::GetTempPath()) ("pitwall-install-" + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force $tmp | Out-Null
 
@@ -83,7 +86,13 @@ try {
     $lnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'pitwall.lnk'
     New-PitwallShortcut $lnk
     $desk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'pitwall.lnk'
-    if ($env:PITWALL_NO_DESKTOP -ne '1') { New-PitwallShortcut $desk }
+    if ($update) {
+        if (Test-Path $desk) { New-PitwallShortcut $desk }   # do not bring back a deleted shortcut
+    } elseif ($env:PITWALL_NO_DESKTOP -ne '1') { New-PitwallShortcut $desk }
+
+    # Windows keeps showing the old icon for the same exe path until its icon cache is refreshed.
+    $ie4 = Join-Path $env:WINDIR 'System32\ie4uinit.exe'
+    if (Test-Path $ie4) { try { & $ie4 -show } catch { } }
 
     # Uninstaller next to the app. Settings > Apps > pitwall > Uninstall runs it.
     $uninstall = Join-Path $dest 'uninstall.ps1'
@@ -131,6 +140,12 @@ Write-Host "pitwall: removed. Your settings are kept in $env:USERPROFILE\.pitwal
 
     Write-Host "pitwall: installed to $dest ($(& $exe --version))"
 
+    if ($update) {
+        Write-Host "pitwall: starting the app"
+        Start-Process -FilePath $app -WorkingDirectory $dest
+        return
+    }
+
     if ($env:PITWALL_SKIP_INIT -ne '1') {
         Write-Host ""
         Write-Host "pitwall: installing Claude Code hooks (you will see a diff and be asked to confirm)"
@@ -140,6 +155,14 @@ Write-Host "pitwall: removed. Your settings are kept in $env:USERPROFILE\.pitwal
     Write-Host ""
     Write-Host "Done. Start 'pitwall' from the Start menu or the desktop shortcut."
     Write-Host "Uninstall: Settings > Apps > pitwall > Uninstall (or run '$uninstall')"
+}
+catch {
+    if ($update) {
+        Write-Host ""
+        Write-Host "pitwall: update failed: $($_.Exception.Message)" -ForegroundColor Red
+        Read-Host "Press Enter to close" | Out-Null
+    }
+    throw
 }
 finally {
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue

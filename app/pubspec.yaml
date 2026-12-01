@@ -2,7 +2,7 @@ name: pitwall_app
 description: "pitwall 데스크톱 앱 (Windows). pitwall 서버 REST/WebSocket API의 클라이언트."
 publish_to: 'none'
 
-version: 0.2.0+2
+version: 0.2.1+3
 
 environment:
   sdk: ^3.14.0

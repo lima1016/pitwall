@@ -16,7 +16,10 @@ import '../server/supervisor.dart';
 import '../settings/app_settings.dart';
 import '../state/board_controller.dart';
 import '../theme/tokens.dart';
+import '../update/update_controller.dart';
+import '../update/version.dart';
 import 'common.dart';
+import 'update_dialog.dart';
 
 enum SettingsSection { general, pet, notify, server, accounts }
 
@@ -27,6 +30,7 @@ Future<void> showSettingsDialog(
   LanguageController? language,
   PetController? pet,
   ServerSupervisor? supervisor,
+  UpdateController? update,
   File? notifyFile,
 }) => showDialog<void>(
   context: context,
@@ -36,6 +40,7 @@ Future<void> showSettingsDialog(
     language: language,
     pet: pet,
     supervisor: supervisor,
+    update: update,
     notifyFile: notifyFile ?? configFile(Platform.environment),
   ),
 );
@@ -48,6 +53,7 @@ class SettingsDialog extends StatefulWidget {
     this.language,
     this.pet,
     this.supervisor,
+    this.update,
     this.notifyFile,
   });
   final BoardController controller;
@@ -61,6 +67,9 @@ class SettingsDialog extends StatefulWidget {
 
   /// 없으면 "이 앱이 띄운 서버"는 아니요.
   final ServerSupervisor? supervisor;
+
+  /// 앱 안 업데이트 (DESIGN.md M6.6). 없으면(테스트 셸) 업데이트 줄이 없다.
+  final UpdateController? update;
 
   /// 알림 설정을 읽을 `config.toml`. 없으면 기본값.
   final File? notifyFile;
@@ -179,8 +188,9 @@ class _SettingsDialogState extends State<SettingsDialog> {
 
   Widget _general() {
     final lang = widget.language;
+    final update = widget.update;
     return ListenableBuilder(
-      listenable: Listenable.merge([widget.theme, ?lang]),
+      listenable: Listenable.merge([widget.theme, ?lang, ?update]),
       builder: (context, _) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -216,9 +226,60 @@ class _SettingsDialogState extends State<SettingsDialog> {
                 ],
               ),
             ),
+          if (update != null) ..._update(update),
         ],
       ),
     );
+  }
+
+  /// "업데이트" 줄들 (DESIGN.md M6.6 "화면"): 현재 버전, 자동 확인 켬/끔, 상태 + [지금 확인]/[업데이트].
+  List<Widget> _update(UpdateController u) {
+    final available = u.available;
+    final status = switch (u.phase) {
+      UpdatePhase.idle => L.updateNotChecked,
+      UpdatePhase.checking => L.updateChecking,
+      UpdatePhase.upToDate => L.updateLatest,
+      UpdatePhase.available => L.updateAvailable(available!.tag),
+      UpdatePhase.failed => L.updateFailed,
+    };
+    final checking = u.phase == UpdatePhase.checking;
+    return [
+      _SettingRow(
+        title: L.updateCurrent,
+        control: _ReadOnlyValue(appVersion, mono: true),
+      ),
+      _SettingRow(
+        title: L.updateAuto,
+        hint: L.updateAutoHint,
+        control: Segmented<bool>(
+          keyPrefix: 'update-auto',
+          semanticPrefix: L.updateAuto,
+          value: u.autoCheck,
+          onChanged: u.setAutoCheck,
+          options: [
+            SegmentOption(true, L.settingsOn, id: 'on'),
+            SegmentOption(false, L.settingsOff, id: 'off'),
+          ],
+        ),
+      ),
+      _SettingRow(
+        key: const ValueKey('update-status'),
+        title: status,
+        hint: available != null && !u.canInstall ? L.updateNotInstallable : null,
+        control: available != null
+            ? PwButton(
+                key: const ValueKey('update-install'),
+                label: L.updateInstall,
+                onPressed: u.canInstall ? () => confirmUpdate(context, u, widget.controller) : null,
+              )
+            : PwButton(
+                key: const ValueKey('update-check-now'),
+                label: L.updateCheckNow,
+                kind: ButtonKind.secondary,
+                onPressed: checking ? null : u.checkNow,
+              ),
+      ),
+    ];
   }
 
   Widget _pet() {

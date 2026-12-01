@@ -92,7 +92,7 @@ class KoStrings extends Strings {
   @override
   final answerInTerminal = '세션을 열어 터미널에서 답하세요.';
   @override
-  final terminalKeysHint = '복사 Ctrl+Shift+C · 붙여넣기 Ctrl+V · Ctrl+C는 claude로 보냅니다';
+  final terminalKeysHint = '복사 Ctrl+Shift+C · 붙여넣기 Ctrl+V · 이미지 Alt+V · Ctrl+C는 claude로 보냅니다';
 
   // 크게 보기 이동과 제자리 분할 (DESIGN.md 8.1)
   @override
@@ -705,6 +705,40 @@ class KoStrings extends Strings {
   final settingsGithubHint = '연결하면 이슈에서 작업 시작, PR 초안, CI 실패 되돌리기를 쓸 수 있습니다. 선택 사항입니다.';
   @override
   final settingsConnect = '연결';
+  @override
+  final updateCurrent = '현재 버전';
+  @override
+  final updateAuto = '업데이트 자동 확인';
+  @override
+  final updateAutoHint = '앱을 켤 때와 그 뒤 6시간마다 GitHub에서 새 릴리스를 확인합니다.';
+  @override
+  final updateNotChecked = '아직 확인하지 않았습니다';
+  @override
+  final updateChecking = '확인 중…';
+  @override
+  final updateLatest = '최신 버전입니다';
+  @override
+  String updateAvailable(String tag) => '$tag 버전을 설치할 수 있습니다';
+  @override
+  final updateFailed = '확인하지 못했습니다';
+  @override
+  final updateCheckNow = '지금 확인';
+  @override
+  final updateInstall = '업데이트';
+  @override
+  final updateNotInstallable = '설치 스크립트로 설치한 경우에만 앱에서 업데이트할 수 있습니다';
+  @override
+  String updatePill(String tag) => '$tag 업데이트';
+  @override
+  final updatePillTip = '새 버전 설치';
+  @override
+  final updateConfirmTitle = '업데이트';
+  @override
+  String updateConfirmBody(String tag) => 'pitwall을 닫고 $tag 버전을 설치합니다. 설치 창이 열리고 끝나면 pitwall이 다시 켜집니다.';
+  @override
+  String updateSessionsEnd(int n) => '실행 중인 세션 $n개가 끝납니다';
+  @override
+  final updateLaunchFailed = '설치 창을 열지 못했습니다';
   @override
   String connLive(String address) => '실시간 · $address';
   @override

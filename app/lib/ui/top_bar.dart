@@ -1,5 +1,5 @@
 // 상단 바 구성 (DESIGN.md 8.1 "M6.0 UI 개편" 상단 바 구성).
-// 로고 · [보드] [대시보드] 탭 · 찾기 자리(동작 없음, M6.4 뒤) · 여백 · [+ 새 세션](N) · 대기 인박스 · 설정 · 창 버튼.
+// 로고 · [보드] [대시보드] 탭 · 찾기 자리(동작 없음, M6.4 뒤) · 여백 · [+ 새 세션](N) · 대기 인박스 · 업데이트 알약(M6.6) · 설정 · 창 버튼.
 // 빈 곳은 창 끌기 영역이다(TitleBar). 새 세션·인박스는 사용자가 누를 때만 동작하고, 권한 응답은 하지 않는다.
 
 import 'package:flutter/services.dart';
@@ -10,12 +10,14 @@ import '../notify/desktop_shell.dart';
 import '../state/board_controller.dart';
 import '../state/inbox.dart';
 import '../theme/tokens.dart';
+import '../update/update_controller.dart';
 import 'add_project_dialog.dart';
 import 'common.dart' show SegmentOption, Segmented;
 import 'focus_screen.dart' show isTypingFocus;
 import 'new_session_dialog.dart';
 import 'sidebar.dart' show Sidebar;
 import 'title_bar.dart';
+import 'update_dialog.dart';
 
 /// [+ 새 세션]과 `N`이 같이 쓴다. 프로젝트가 하나도 없으면 프로젝트 추가 창.
 Future<void> openNewSession(BuildContext context, BoardController controller) =>
@@ -28,9 +30,12 @@ bool _live(BoardController c) => c.status == ConnectionStatus.open || c.status =
 /// 좁아지면 ① 찾기 자리가 360→180px로 줄고 ② 그래도 안 되면 돋보기로 접히고
 /// ③ 그래도 안 되면 세그먼트·[+ 새 세션]이 아이콘만이 된다. 어느 폭에서도 넘치지 않는다.
 class AppTopBar extends StatelessWidget {
-  const AppTopBar({super.key, required this.controller, this.chrome, this.onOpenSettings});
+  const AppTopBar({super.key, required this.controller, this.chrome, this.onOpenSettings, this.update});
   final BoardController controller;
   final WindowChrome? chrome;
+
+  /// 앱 안 업데이트 (DESIGN.md M6.6). 새 버전이 있으면 설정 왼쪽에 알약. 없으면(테스트) 알약이 없다.
+  final UpdateController? update;
 
   /// 설정(⚙). 없으면 버튼을 그리지 않는다.
   final VoidCallback? onOpenSettings;
@@ -52,6 +57,8 @@ class AppTopBar extends StatelessWidget {
     final live = _live(controller);
     final inbox = inboxSessions(controller.board.sessions);
     final settings = onOpenSettings;
+    final u = update;
+    final newVersion = u != null && u.canInstall ? u.available : null;
     return TitleBar(
       chrome: chrome,
       compactBrand: width < compactBelow,
@@ -62,7 +69,12 @@ class AppTopBar extends StatelessWidget {
               final fit = TopBarFit.of(
                 width: box.maxWidth,
                 left: live ? _segmentWidth(context) : 0,
-                right: _rightWidth(context, settings: settings != null, waiting: inbox.length),
+                right: _rightWidth(
+                  context,
+                  settings: settings != null,
+                  waiting: inbox.length,
+                  update: newVersion == null ? null : L.updatePill(newVersion.tag),
+                ),
               );
               final right = Row(
                 mainAxisSize: MainAxisSize.min,
@@ -78,6 +90,14 @@ class AppTopBar extends StatelessWidget {
                       count: inbox.length,
                       compact: fit.compact,
                       onPressed: () => controller.openSession(inbox.first),
+                    ),
+                  ],
+                  if (newVersion != null) ...[
+                    const SizedBox(width: 6),
+                    _UpdatePill(
+                      label: L.updatePill(newVersion.tag),
+                      compact: fit.compact,
+                      onPressed: () => confirmUpdate(context, u!, controller),
                     ),
                   ],
                   const SizedBox(width: 4),
@@ -140,11 +160,12 @@ class AppTopBar extends StatelessWidget {
     return 6 + cell(L.viewBoard) + cell(L.viewDashboard) + 2;
   }
 
-  /// 글자가 다 보이는 오른쪽 묶음 폭: [+ 새 세션] (6 인박스 알약) 4 [설정].
-  static double _rightWidth(BuildContext context, {required bool settings, required int waiting}) {
+  /// 글자가 다 보이는 오른쪽 묶음 폭: [+ 새 세션] (6 인박스 알약) (6 업데이트 알약) 4 [설정].
+  static double _rightWidth(BuildContext context, {required bool settings, required int waiting, String? update}) {
     final newSession = 43 + _text(context, L.newSession, F.text(size: 13, weight: 590));
     final pill = waiting == 0 ? 0.0 : 6 + _InboxPill.chrome + _text(context, L.inboxWaiting(waiting), _InboxPill.style);
-    return newSession + pill + 4 + (settings ? TopBarIconButton.size : 0) + 2;
+    final upd = update == null ? 0.0 : 6 + _UpdatePill.chrome + _text(context, update, _UpdatePill.style);
+    return newSession + pill + upd + 4 + (settings ? TopBarIconButton.size : 0) + 2;
   }
 }
 
@@ -532,6 +553,65 @@ class _TopBarIconButtonState extends State<TopBarIconButton> {
                 ),
                 alignment: Alignment.center,
                 child: Icon(widget.icon, size: 16, color: hot ? p.fg : p.muted),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 새 버전 알림 알약 (DESIGN.md M6.6 "화면"): `brand` 바탕. 누르면 업데이트 확인창. 좁으면 아이콘만.
+class _UpdatePill extends StatefulWidget {
+  const _UpdatePill({required this.label, required this.compact, required this.onPressed});
+  final String label;
+  final bool compact;
+  final VoidCallback onPressed;
+
+  static final style = F.text(size: 12, weight: 590);
+
+  /// 글자 말고 차지하는 폭: 좌우 여백 20 + 아이콘 13 + 간격 5.
+  static const chrome = 38.0;
+
+  @override
+  State<_UpdatePill> createState() => _UpdatePillState();
+}
+
+class _UpdatePillState extends State<_UpdatePill> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Tooltip(
+      message: L.updatePillTip,
+      child: Semantics(
+        button: true,
+        label: widget.label,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => setState(() => _hover = true),
+          onExit: (_) => setState(() => _hover = false),
+          child: GestureDetector(
+            key: const ValueKey('topbar-update'),
+            onTap: widget.onPressed,
+            child: Container(
+              height: 26,
+              padding: EdgeInsets.symmetric(horizontal: widget.compact ? 7 : 10),
+              decoration: BoxDecoration(
+                color: _hover ? p.accentHover : p.brand,
+                borderRadius: BorderRadius.circular(R.pill),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.system_update_alt, size: 13, color: p.onBrand),
+                  if (!widget.compact) ...[
+                    const SizedBox(width: 5),
+                    Text(widget.label, maxLines: 1, style: _UpdatePill.style.copyWith(color: p.onBrand)),
+                  ],
+                ],
               ),
             ),
           ),
