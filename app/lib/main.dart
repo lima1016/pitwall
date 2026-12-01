@@ -2,6 +2,7 @@
 // M5.1+: 서버가 없으면 띄우고, 창을 닫을 때 정리한다. M5.2: 터미널, 권한 버튼, 라이트 테마.
 
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -13,6 +14,7 @@ import 'pet/pet_overlay.dart';
 import 'pet/pet_settings.dart';
 import 'server/supervisor.dart';
 import 'settings/app_settings.dart';
+import 'settings/error_log.dart';
 import 'state/board_controller.dart';
 import 'state/sidebar_tree.dart';
 import 'theme/tokens.dart';
@@ -27,6 +29,8 @@ import 'update/update_controller.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  // 잡은 오류를 %APPDATA%\pitwall\logs\app.log에 남긴다 (DESIGN.md M6.7). 기존 처리도 그대로 한다.
+  ErrorLog(errorLogFile(Platform.environment)).install();
   final settings = SettingsStore.forEnvironment();
   // 화면 언어를 가장 먼저 정한다 (DESIGN.md 8.1 "언어"). 아래 컨트롤러들이 만드는 문구도 이 언어를 쓴다.
   final language = LanguageController(settings);
