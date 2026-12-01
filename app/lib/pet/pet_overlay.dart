@@ -201,9 +201,14 @@ class _PetLayerState extends State<PetLayer> implements PetPointerHandler {
     // 말풍선은 펫이 화면 왼쪽 절반이면 왼쪽 정렬(꼬리 왼쪽), 오른쪽 절반이면 오른쪽 정렬.
     final leftSide = at.dx + size / 2 <= area.width / 2;
     final bubble = pet.bubble;
-    Widget art = PetFigure(key: const ValueKey('pet-figure'), mood: pet.mood, art: pet.artFor(pet.mood), size: size);
-    // 흐리게: 펫 그림만. 말풍선은 그대로 읽힌다.
-    if (s.fade > 0) art = Opacity(key: const ValueKey('pet-fade'), opacity: 1 - s.fade, child: art);
+    // 흐리게: 펫 그림만. 말풍선은 그대로 읽힌다. 0이어도 Opacity를 늘 둔다: 0일 때만 빼면 흐리게를 켜고 끌 때
+    // 위젯 구조가 바뀌어 PetFigure가 새로 만들어지고, 움직임 시계와 구운 그림이 처음으로 돌아가 펫이 튄다.
+    // (불투명도 1이면 Opacity는 따로 합성하지 않고 그대로 그린다.)
+    final Widget art = Opacity(
+      key: const ValueKey('pet-fade-art'),
+      opacity: 1 - s.fade,
+      child: PetFigure(key: const ValueKey('pet-figure'), mood: pet.mood, art: pet.artFor(pet.mood), size: size),
+    );
     final figure = Tooltip(
       message: L.petDragHint,
       waitDuration: const Duration(milliseconds: 900),
