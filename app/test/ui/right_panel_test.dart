@@ -1,9 +1,10 @@
 // 크게 보기 오른쪽 worktree 패널 (DESIGN.md 8.1 "분할 화면" 2026-12-01 오른쪽 패널, 목업 docs/mockups/worktree-tab.html).
 
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryButton;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/client.dart' show ApiException;
+import 'package:pitwall_app/api/file_types.dart';
 import 'package:pitwall_app/api/launch_types.dart';
 import 'package:pitwall_app/api/project_types.dart';
 import 'package:pitwall_app/api/types.dart';
@@ -11,6 +12,8 @@ import 'package:pitwall_app/i18n/en.dart';
 import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/i18n/strings.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
+import 'package:pitwall_app/state/board_controller.dart' show RightPanelTab;
+import 'package:pitwall_app/state/board_state.dart' show ProjectFilter;
 import 'package:pitwall_app/ui/focus_screen.dart' show SplitPaneView;
 
 import '../widget_test.dart' show FakeController, pumpApp, session;
@@ -35,6 +38,11 @@ GitSummary summary({List<Worktree>? trees}) => GitSummary(
 
 Finder get panel => find.byKey(const ValueKey('right-panel'));
 Finder get rail => find.byKey(const ValueKey('right-panel-rail'));
+
+/// 오른쪽 줄의 화살표: 접혀 있으면 [<](펴기), 겹쳐 펴져 있으면 [>](접기).
+void expectRailArrow(WidgetTester tester, IconData icon) {
+  expect(find.descendant(of: rail, matching: find.byIcon(icon)), findsOneWidget);
+}
 Finder card(String path) => find.byKey(ValueKey('wt-${pathKey(path)}'));
 Finder startIn(String path) => find.byKey(ValueKey('wt-start-${pathKey(path)}'));
 
@@ -43,27 +51,54 @@ Future<void> settle(WidgetTester tester) async {
   await tester.pump();
 }
 
-/// Ctrl+Shift+E: 패널 접고 펴기.
-Future<void> panelKey(WidgetTester tester) async {
-  await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-  await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
-  await tester.sendKeyEvent(LogicalKeyboardKey.keyE, platform: 'windows');
-  await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
-  await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-  await settle(tester);
-}
-
 Future<FakeController> pumpWithGit(
   WidgetTester tester, {
   required List<Session> sessions,
   GitSummary? git,
   Size size = const Size(1400, 900),
   ThemeController? theme,
+  RightPanelTab tab = RightPanelTab.worktrees,
+  List<String> files = const ['README.md', 'src/main.rs', 'src/ui/view.dart', 'docs/my notes.md'],
+  bool truncated = false,
+  bool keepBoardGit = false,
 }) async {
-  final c = await pumpApp(tester, sessions: sessions, size: size, theme: theme);
-  c.onGit = (_) async => git ?? summary();
+  final c = await pumpApp(
+    tester,
+    sessions: sessions,
+    size: size,
+    theme: theme,
+    setup: (c) {
+      c.onGit = (_) async => git ?? summary();
+      c.onFiles = (_, root) async => FileListing(root: root, files: files, truncated: truncated);
+      c.setRightPanelTab(tab);
+    },
+  );
+  // 보드의 worktree 패널이 띄우자마자 읽은 것은 지운다(크게 보기 패널만 세는 테스트). 보드 패널 테스트는 남긴다.
+  await settle(tester);
+  if (!keepBoardGit) c.gitCalls.clear();
   return c;
 }
+
+Finder row(String path) => find.byKey(ValueKey('file-$path'));
+
+TestGesture? _mouse;
+
+/// 마우스를 그 줄 위에 올린다 (줄 끝 아이콘은 올렸을 때만 보인다). 테스트 하나에 마우스 하나를 쓴다.
+Future<void> hover(WidgetTester tester, Finder f) async {
+  var g = _mouse;
+  if (g == null) {
+    g = _mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await g.addPointer(location: Offset.zero);
+    addTearDown(() async {
+      await _mouse?.removePointer();
+      _mouse = null;
+    });
+  }
+  await g.moveTo(tester.getCenter(f));
+  await tester.pump();
+}
+
+Finder mentionIn(Finder f) => find.descendant(of: f, matching: find.byIcon(Icons.alternate_email));
 
 void main() {
   group('worktree 패널', () {
@@ -99,11 +134,23 @@ void main() {
       expect(c.focused?.key, 'obsb2222');
     });
 
+    testWidgets('[여기서 세션 시작]: 끝나지 않은 세션이 있는 카드에는 없다. 끝난 세션만 있으면 있다', (tester) async {
+      await pumpWithGit(tester, sessions: [
+        session('obsa1111'),
+        session('obsb2222', workspace: 'C:/git/app-login', status: Status.ended),
+      ]);
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      expect(startIn(r'C:\git\app'), findsNothing, reason: '지금 세션이 도는 메인 폴더');
+      expect(startIn('C:/git/app-login'), findsOneWidget, reason: '끝난 세션뿐');
+      expect(startIn('C:/git/app-api'), findsOneWidget, reason: '세션 없음');
+    });
+
     testWidgets('[여기서 세션 시작]: 메인 폴더는 main_folder, worktree는 existing_worktree(그 경로). 첫 지시 없음', (tester) async {
-      final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111', workspace: 'C:/git/app-x')]);
       var n = 0;
       c.onCreate = (req) => session('new${n++}0000', workspace: req.worktree ?? r'C:\git\app');
-      await open(tester, 'obsa1111');
+      await tester.tap(find.textContaining('obsa1111').first);
       await settle(tester);
       await tester.tap(startIn('C:/git/app-login'));
       await settle(tester);
@@ -146,6 +193,151 @@ void main() {
       expect(c.answers, isEmpty);
     });
 
+    testWidgets('정렬: 정리 아이콘은 브랜치 이름 길이와 상관없이 카드 오른쪽 끝. 세션 상태 글자는 [중지] 유무와 상관없이 같은 자리', (tester) async {
+      final c = await pumpWithGit(
+        tester,
+        sessions: [
+          session('obsa1111'),
+          owned('tagb2222'),
+        ],
+        git: summary(trees: const [
+          Worktree(path: 'C:/git/app', branch: 'main'),
+          Worktree(path: 'C:/git/app-a', branch: 'a'),
+          Worktree(path: 'C:/git/app-long', branch: 'feat/a-much-longer-branch-name'),
+        ]),
+      );
+      connectFakeSocket(c);
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      double right(String key) => tester.getRect(find.byKey(ValueKey(key))).right;
+      final short = pathKey('C:/git/app-a'), long = pathKey('C:/git/app-long');
+      expect(right('wt-cleanup-$short'), right('wt-cleanup-$long'));
+      final cardRight = tester.getRect(card('C:/git/app-a')).right;
+      expect(cardRight - right('wt-cleanup-$short'), lessThan(16), reason: '카드 오른쪽 끝에 붙는다');
+
+      // 같은 카드(메인 폴더)의 observed 줄(중지 없음)과 owned 줄(중지 있음)의 상태 글자 오른쪽 끝이 같다.
+      double statusRight(String id) => tester
+          .getRect(find.descendant(of: find.byKey(ValueKey('wt-session-$id')), matching: find.text(ko.status(Status.working))))
+          .right;
+      expect(find.byKey(const ValueKey('wt-stop-tagb2222')), findsOneWidget);
+      expect(statusRight('obsa1111'), statusRight('tagb2222'));
+    });
+
+    group('세션 줄 오른쪽 클릭 메뉴', () {
+      Finder row(String id) => find.byKey(ValueKey('wt-session-$id'));
+      Future<void> rightClick(WidgetTester tester, String id) async {
+        await tester.tap(row(id), buttons: kSecondaryButton);
+        await tester.pumpAndSettle();
+      }
+
+      Finder item(String text) => find.widgetWithText(MenuItemButton, text);
+
+      testWidgets('열기·경로 복사·세션 삭제가 있다. [열기]는 크게 보기', (tester) async {
+        final c = await pumpWithGit(tester, sessions: [session('obsa1111'), owned('tagb2222')]);
+        connectFakeSocket(c);
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await rightClick(tester, 'tagb2222');
+        expect(item(ko.rpSessionOpen), findsOneWidget);
+        expect(item(ko.tabCopyPath), findsOneWidget);
+        expect(item(ko.rpSessionDelete), findsOneWidget);
+        expect(c.focused?.key, 'obsa1111', reason: '오른쪽 클릭만으로는 열지 않는다');
+        await tester.tap(item(ko.rpSessionOpen));
+        await tester.pumpAndSettle();
+        expect(c.focused?.key, 'tagb2222');
+      });
+
+      testWidgets('[세션 삭제] owned 살아 있음: 중지 확인창을 거친다. 취소면 0건, 확인이면 stop 1건', (tester) async {
+        windows();
+        final c = await pumpWithGit(tester, sessions: [session('obsa1111'), owned('tagb2222')]);
+        connectFakeSocket(c);
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await rightClick(tester, 'tagb2222');
+        await tester.tap(item(ko.rpSessionDelete));
+        await tester.pumpAndSettle();
+        expect(find.text(ko.stopConfirm('app · tagb2222')), findsOneWidget);
+        await tester.tap(find.text(ko.permCancel));
+        await tester.pumpAndSettle();
+        expect(c.stops, isEmpty);
+
+        await rightClick(tester, 'tagb2222');
+        await tester.tap(item(ko.rpSessionDelete));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(ko.stopConfirmButton));
+        await tester.pumpAndSettle();
+        expect(c.stops, ['tagb2222']);
+        expect(c.answers, isEmpty);
+      });
+
+      testWidgets('[세션 삭제] 끝난 세션: 바로 보드에서 지운다', (tester) async {
+        final c = await pumpWithGit(tester, sessions: [
+          session('obsa1111'),
+          session('obsc3333', tag: 'obsc3333', status: Status.ended),
+        ]);
+        connectFakeSocket(c);
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await rightClick(tester, 'obsc3333');
+        await tester.tap(item(ko.rpSessionDelete));
+        await tester.pumpAndSettle();
+        expect(c.dismissals, ['obsc3333']);
+        expect(c.stops, isEmpty);
+      });
+
+      testWidgets('[세션 삭제] 터미널에서 띄운 살아 있는 세션: 꺼져 있고 이유를 적는다', (tester) async {
+        final c = await pumpWithGit(tester, sessions: [session('obsa1111'), session('obsb2222')]);
+        connectFakeSocket(c);
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await rightClick(tester, 'obsb2222');
+        expect(tester.widget<MenuItemButton>(item(ko.rpSessionDelete)).onPressed, isNull);
+        expect(find.text(ko.rpSessionDeleteObserved), findsOneWidget);
+        expect(c.stops, isEmpty);
+        expect(c.dismissals, isEmpty);
+      });
+    });
+
+    group('정리 (M6.1, 합치기는 2026-12-02에 없앰)', () {
+      Finder mergeOf(String path) => find.byKey(ValueKey('wt-merge-${pathKey(path)}'));
+      Finder cleanupOf(String path) => find.byKey(ValueKey('wt-cleanup-${pathKey(path)}'));
+      final message = find.byKey(const ValueKey('wt-op-message'));
+
+      testWidgets('[정리]는 브랜치 worktree 카드에만 있다. [합치기]는 어디에도 없다', (tester) async {
+        await pumpWithGit(tester, sessions: [session('obsa1111')]);
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        expect(mergeOf('C:/git/app-login'), findsNothing);
+        expect(cleanupOf('C:/git/app-login'), findsOneWidget);
+        expect(mergeOf(r'C:\gitpp'), findsNothing);
+        expect(cleanupOf(r'C:\gitpp'), findsNothing);
+        expect(mergeOf('C:/git/app-x'), findsNothing);
+        expect(cleanupOf('C:/git/app-x'), findsNothing);
+      });
+
+      testWidgets('[정리]: 확인 창에서 눌러야 1건. 안 합쳐진 브랜치는 남겼다고 알린다. 막히면 서버 문구', (tester) async {
+        final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+        c.onRemove = (path) async => const WorktreeRemoved(branch: 'feat/api', branchDeleted: false);
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await tester.tap(cleanupOf('C:/git/app-api'));
+        await tester.pumpAndSettle();
+        expect(find.text(ko.rpCleanupConfirm('C:/git/app-api')), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pumpAndSettle();
+        expect(c.worktreeOps, [('remove', 'C:/git/app-api')]);
+        expect(find.text(ko.rpCleanedKeptBranch('feat/api')), findsOneWidget);
+
+        c.onRemove = (path) => Future.error(const ApiException(409, 'a session is still running'));
+        await tester.tap(cleanupOf('C:/git/app-login'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pumpAndSettle();
+        expect(message, findsOneWidget);
+        expect(find.textContaining('a session is still running'), findsOneWidget);
+      });
+    });
+
     testWidgets('[새 worktree…]는 그 프로젝트를 고른 새 세션 창을 연다', (tester) async {
       await pumpWithGit(tester, sessions: [session('obsa1111')]);
       await open(tester, 'obsa1111');
@@ -168,21 +360,6 @@ void main() {
       await tester.tap(rail);
       await settle(tester);
       expect(panel, findsOneWidget);
-    });
-
-    testWidgets('Ctrl+Shift+E로 접고 편다. 터미널에 포커스가 있어도, 터미널로는 아무것도 보내지 않는다', (tester) async {
-      windows();
-      final c = await pumpWithGit(tester, sessions: [owned('taga1111')]);
-      final sent = connectFakeSocket(c);
-      await open(tester, 'taga1111');
-      await settle(tester);
-      expect(tester.testTextInput.hasAnyClients, isTrue);
-      await panelKey(tester);
-      expect(panel, findsNothing);
-      expect(c.rightPanel, isFalse);
-      await panelKey(tester);
-      expect(panel, findsOneWidget);
-      expect(inputs(sent, 'taga1111'), isEmpty);
     });
 
     testWidgets('접은 상태는 크게 보기를 다녀와도 남는다', (tester) async {
@@ -210,6 +387,14 @@ void main() {
       expect(panel, findsOneWidget);
       expect(tester.getSize(find.byType(SplitPaneView)).width, w);
       expect(tester.takeException(), isNull);
+      // 접기 버튼은 하나: 겹쳐 뜬 패널 머리줄의 [>]는 숨기고, 오른쪽 줄의 화살표가 [>](접기)로 바뀐다.
+      expect(find.byKey(const ValueKey('right-panel-close')), findsNothing);
+      expectRailArrow(tester, Icons.chevron_right);
+      await tester.tap(rail);
+      await settle(tester);
+      expect(panel, findsNothing);
+      expectRailArrow(tester, Icons.chevron_left);
+      expect(tester.getSize(find.byType(SplitPaneView)).width, w, reason: '줄은 그대로라 칸 폭도 그대로');
     });
 
     testWidgets('미분류 세션은 안내 한 줄. git을 부르지 않는다', (tester) async {
@@ -270,10 +455,245 @@ void main() {
           await open(tester, 'obsa1111');
           await settle(tester);
           expect(panel, findsOneWidget);
-          expect(find.text((lang == AppLanguage.en ? en : ko).rpStartHere), findsNWidgets(3));
+          expect(find.text((lang == AppLanguage.en ? en : ko).rpStartHere), findsOneWidget, reason: '세션이 없는 app-x만');
           expectClean(tester);
         });
       }
     }
+  });
+
+  group('파일 탭', () {
+    testWidgets('[파일] 탭: 지금 세션 workspace로 목록을 읽고 git은 부르지 않는다. 폴더 먼저, 처음엔 접힘', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111')], tab: RightPanelTab.files);
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      expect(c.fileCalls, [('p1', r'C:\git\app')]);
+      expect(c.gitCalls, isEmpty);
+      final ys = [for (final p in ['docs', 'src', 'README.md']) tester.getTopLeft(row(p)).dy];
+      expect(ys, orderedEquals([...ys]..sort()));
+      expect(row('src/main.rs'), findsNothing);
+      await tester.tap(row('src'));
+      await settle(tester);
+      expect(row('src/main.rs'), findsOneWidget);
+      expect(row('src/ui'), findsOneWidget);
+      expect(row('src/ui/view.dart'), findsNothing);
+      await tester.tap(row('src'));
+      await settle(tester);
+      expect(row('src/main.rs'), findsNothing);
+    });
+
+    testWidgets('처음 탭은 [파일]이다', (tester) async {
+      final c = await pumpApp(tester, sessions: [session('obsa1111')]);
+      expect(c.rightPanelTab, RightPanelTab.files);
+    });
+
+    testWidgets('탭을 바꾸면 그 탭만 읽고, 고른 탭은 컨트롤러에 남는다. [새로고침]은 지금 탭을 다시 읽는다', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111')], tab: RightPanelTab.files);
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      await tester.tap(find.byKey(const ValueKey('right-panel-tab-worktrees')));
+      await settle(tester);
+      expect(c.rightPanelTab, RightPanelTab.worktrees);
+      expect(c.gitCalls, ['p1']);
+      expect(card(r'C:\git\app'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('right-panel-tab-files')));
+      await settle(tester);
+      expect(c.fileCalls, hasLength(1), reason: '같은 root는 다시 읽지 않는다');
+      await tester.tap(find.byKey(const ValueKey('right-panel-refresh')));
+      await settle(tester);
+      expect(c.fileCalls, hasLength(2));
+      expect(c.gitCalls, ['p1']);
+    });
+
+    testWidgets('[@ 세션에 넣기]: owned working 세션 터미널에 `@경로 `만 보낸다(Enter 없음)', (tester) async {
+      windows();
+      final c = await pumpWithGit(tester, sessions: [owned('taga1111')], tab: RightPanelTab.files);
+      final sent = connectFakeSocket(c);
+      await open(tester, 'taga1111');
+      await settle(tester);
+      await hover(tester, row('README.md'));
+      await tester.tap(mentionIn(row('README.md')));
+      await settle(tester);
+      expect(inputs(sent, 'taga1111'), ['@README.md ']);
+    });
+
+    testWidgets('응답을 기다리는 중·공백 경로는 비활성이라 눌러도 보내지 않는다. observed에는 버튼이 없다', (tester) async {
+      windows();
+      final c = await pumpWithGit(
+        tester,
+        sessions: [owned('taga1111', status: Status.needsPermission), session('obsb2222')],
+        tab: RightPanelTab.files,
+      );
+      final sent = connectFakeSocket(c);
+      await open(tester, 'taga1111');
+      await settle(tester);
+      await hover(tester, row('README.md'));
+      expect(mentionIn(row('README.md')), findsOneWidget);
+      await tester.tap(mentionIn(row('README.md')), warnIfMissed: false);
+      await settle(tester);
+      expect(inputs(sent, 'taga1111'), isEmpty);
+
+      c.board.apply(SessionUpserted(owned('taga1111', status: Status.idle)));
+      c.debugSet();
+      await settle(tester);
+      await tester.tap(row('docs'));
+      await settle(tester);
+      await hover(tester, row('docs/my notes.md'));
+      await tester.tap(mentionIn(row('docs/my notes.md')), warnIfMissed: false);
+      await settle(tester);
+      expect(inputs(sent, 'taga1111'), isEmpty);
+
+      c.openSession(c.board.byKey('obsb2222')!);
+      await settle(tester);
+      await hover(tester, row('README.md'));
+      expect(mentionIn(row('README.md')), findsNothing);
+      expect(find.descendant(of: row('README.md'), matching: find.byIcon(Icons.copy_rounded)), findsOneWidget);
+    });
+
+    testWidgets('파일을 누르면 시트에 줄 번호와 내용. 바이너리는 안내, 오류는 [다시 시도]', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111')], tab: RightPanelTab.files);
+      var fail = true;
+      c.onFileContent = (_, path) async => switch (path) {
+        'README.md' => const FileContent(path: 'README.md', content: '# hello\nline two\n'),
+        'src/main.rs' when fail => throw const ApiException(400, 'file is ignored by git'),
+        _ => const FileContent(path: 'x', skipped: 'binary'),
+      };
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      await tester.tap(row('README.md'));
+      await tester.pumpAndSettle();
+      final sheet = find.byKey(const ValueKey('file-sheet'));
+      expect(sheet, findsOneWidget);
+      expect(find.descendant(of: sheet, matching: find.text('# hello')), findsOneWidget);
+      expect(find.descendant(of: sheet, matching: find.text('line two')), findsOneWidget);
+      expect(find.descendant(of: sheet, matching: find.text('2')), findsOneWidget);
+      expect(find.descendant(of: sheet, matching: find.text('3')), findsNothing, reason: '끝 빈 줄은 줄로 치지 않는다');
+      await tester.tap(find.byKey(const ValueKey('file-sheet-close')));
+      await tester.pumpAndSettle();
+      expect(sheet, findsNothing);
+
+      await tester.tap(row('src'));
+      await settle(tester);
+      await tester.tap(row('src/main.rs'));
+      await tester.pumpAndSettle();
+      expect(find.text(ko.fileLoadFailed('file is ignored by git')), findsOneWidget);
+      fail = false;
+      await tester.tap(find.byKey(const ValueKey('file-sheet-retry')));
+      await tester.pumpAndSettle();
+      expect(find.text(ko.fileSkippedBinary), findsOneWidget);
+      expect(c.contentCalls, ['README.md', 'src/main.rs', 'src/main.rs']);
+    });
+
+    testWidgets('파일 이름 검색: 받은 목록을 거르고(서버 다시 안 부름), 결과를 누르면 시트. 지우면 트리로', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111')], tab: RightPanelTab.files);
+      c.onFileContent = (_, path) async => FileContent(path: path, content: 'x');
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      await tester.enterText(find.byKey(const ValueKey('files-search')), 'VIEW');
+      await settle(tester);
+      expect(find.byKey(const ValueKey('files-search-results')), findsOneWidget);
+      expect(row('src/ui/view.dart'), findsOneWidget, reason: '접힌 폴더 안 파일도 찾는다');
+      expect(row('README.md'), findsNothing);
+      expect(c.fileCalls, hasLength(1));
+      await tester.tap(row('src/ui/view.dart'));
+      await tester.pumpAndSettle();
+      expect(c.contentCalls, ['src/ui/view.dart']);
+      await tester.tap(find.byKey(const ValueKey('file-sheet-close')));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byKey(const ValueKey('files-search')), 'zzz');
+      await settle(tester);
+      expect(find.text(ko.filesNoMatch), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('files-search-clear')));
+      await settle(tester);
+      expect(row('README.md'), findsOneWidget);
+      expect(row('src/ui/view.dart'), findsNothing, reason: '트리로 돌아가면 다시 접혀 있다');
+    });
+
+    testWidgets('목록이 많으면 잘림 안내. root가 이 프로젝트 worktree가 아니면(400) 안내 한 줄', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111')], tab: RightPanelTab.files, truncated: true);
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      expect(find.byKey(const ValueKey('files-truncated')), findsOneWidget);
+      c.onFiles = (_, _) async => throw const ApiException(400, 'root is not a worktree of this project');
+      await tester.tap(find.byKey(const ValueKey('right-panel-refresh')));
+      await settle(tester);
+      expect(find.text(ko.filesNotWorktree), findsOneWidget);
+    });
+
+    for (final lang in AppLanguage.values) {
+      testWidgets('넘치지 않는다 ${lang.name}', (tester) async {
+        setLanguage(lang);
+        addTearDown(() => setLanguage(AppLanguage.ko));
+        final long = '${'very-long-folder-name-' * 4}/${'deep/' * 12}file-with-a-very-long-name.dart';
+        await pumpWithGit(
+          tester,
+          sessions: [session('obsa1111', branch: 'feat/${'very-long-branch-' * 6}')],
+          tab: RightPanelTab.files,
+          files: [long, 'a-file-with-a-rather-long-name-${'x' * 40}.txt'],
+          truncated: true,
+        );
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await hover(tester, find.byKey(ValueKey('file-a-file-with-a-rather-long-name-${'x' * 40}.txt')));
+        expectClean(tester);
+      });
+    }
+  });
+
+
+  // M6.9 피드백 (DESIGN.md 13장 2026-12-01): worktree는 대시보드가 아니라 "전체 세션" 보드의 오른쪽 패널에서 본다.
+  group('보드의 worktree 패널', () {
+    testWidgets('넓은 창의 보드에는 [worktree]만 있는 패널이 열리고, 프로젝트를 골라 그 worktree를 본다', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('a1')], keepBoardGit: true);
+      expect(c.focused, isNull);
+      expect(panel, findsOneWidget);
+      expect(find.byKey(const ValueKey('right-panel-tab-files-option')), findsNothing, reason: '세션이 없어 [파일] 탭은 없다');
+      final picker = find.byKey(const ValueKey('right-panel-project'));
+      expect(find.descendant(of: picker, matching: find.text('app')), findsOneWidget);
+      expect(card('C:/git/app-login'), findsOneWidget);
+      expect(c.gitCalls, ['p1']);
+
+      await tester.tap(picker);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('web').last);
+      await tester.pumpAndSettle();
+      expect(c.gitCalls, ['p1', 'p2']);
+      expect(find.descendant(of: picker, matching: find.text('web')), findsOneWidget);
+    });
+
+    testWidgets('사이드바에서 프로젝트를 고르면 그 프로젝트가 먼저 보인다', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('a1'), session('b1', project: 'p2')], keepBoardGit: true);
+      c.setFilter(const ProjectFilter('p2'));
+      await settle(tester);
+      expect(find.descendant(of: find.byKey(const ValueKey('right-panel-project')), matching: find.text('web')),
+          findsOneWidget);
+      expect(c.gitCalls.last, 'p2');
+    });
+
+    testWidgets('접으면 줄만 남고, 줄을 누르면 다시 편다', (tester) async {
+      await pumpWithGit(tester, sessions: [session('a1')]);
+      await settle(tester);
+      await tester.tap(find.byKey(const ValueKey('right-panel-close')));
+      await settle(tester);
+      expect(panel, findsNothing);
+      expect(rail, findsOneWidget);
+      await tester.tap(rail);
+      await settle(tester);
+      expect(panel, findsOneWidget);
+    });
+
+    testWidgets('좁은 창(820)은 처음에 접혀 있고 넘치지 않는다', (tester) async {
+      await pumpWithGit(tester, sessions: [session('a1')], size: const Size(820, 640));
+      await settle(tester);
+      expect(panel, findsNothing);
+      expect(rail, findsOneWidget);
+      await tester.tap(rail);
+      await settle(tester);
+      expect(panel, findsOneWidget);
+      expectClean(tester);
+      expect(find.byKey(const ValueKey('right-panel-close')), findsNothing, reason: '접기 버튼은 줄 하나');
+      expectRailArrow(tester, Icons.chevron_right);
+    });
   });
 }

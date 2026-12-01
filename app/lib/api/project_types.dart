@@ -159,5 +159,21 @@ class GitSummary {
   }
 }
 
+// ---- worktree 정리 (DESIGN.md M6.1 "worktree 동작") ----
+
+/// `POST /api/projects/:id/worktrees/remove` 성공.
+class WorktreeRemoved {
+  const WorktreeRemoved({required this.branch, required this.branchDeleted});
+  final String branch;
+
+  /// 합쳐진 브랜치라 지웠다. false면 브랜치는 남아 있다.
+  final bool branchDeleted;
+
+  static WorktreeRemoved parse(Object? json) {
+    final m = _as<Map>(json);
+    return WorktreeRemoved(branch: _as<String>(m?['branch']) ?? '', branchDeleted: m?['branch_deleted'] == true);
+  }
+}
+
 /// `2026-11-14T09:00:00+09:00` → `2026-11-14 09:00` (웹 `shortDate`, 작성자 시각 그대로).
 String shortCommitDate(String iso) => iso.length < 16 ? iso : iso.substring(0, 16).replaceFirst('T', ' ');

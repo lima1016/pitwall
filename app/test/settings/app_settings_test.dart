@@ -238,4 +238,26 @@ void main() {
       expect(currentLanguage, AppLanguage.ko);
     });
   });
+
+  group('알림 켬/끔 (`notifications`, DESIGN.md 8.1 "알림 (앱)")', () {
+    test('없거나 깨졌거나 객체가 아니면 빈 값. bool이 아닌 값과 모르는 키는 버린다', () {
+      expect(SettingsStore(file).loadNotifyOverrides(), isEmpty);
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync('{"notifications": "off"}');
+      expect(SettingsStore(file).loadNotifyOverrides(), isEmpty);
+      file.writeAsStringSync('{"notifications": {"done": false, "needs_input": "no", "other": true}}');
+      expect(SettingsStore(file).loadNotifyOverrides(), {'done': false});
+    });
+
+    test('한 값만 바꾸고 다른 알림 값·다른 필드는 그대로 둔다', () async {
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync('{"theme": "dark", "server_exe": "C:/x/pitwall.exe", "notifications": {"needs_input": false}}');
+      final store = SettingsStore(file);
+      await Future.wait([store.saveNotifyOverride('done', false), store.saveNotifyOverride('needs_permission', true)]);
+      final json = jsonDecode(file.readAsStringSync()) as Map;
+      expect(json['theme'], 'dark');
+      expect(json['server_exe'], 'C:/x/pitwall.exe');
+      expect(json['notifications'], {'needs_input': false, 'done': false, 'needs_permission': true});
+    });
+  });
 }

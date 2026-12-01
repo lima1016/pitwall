@@ -10,6 +10,53 @@ import '../theme/tokens.dart';
 import 'common.dart';
 import 'dialog_kit.dart' show InlineError;
 
+/// 앱을 켜고 처음 hook이 없거나 낡았다고 알게 되면 연결 창(미리 보기)을 바로 한 번 연다.
+/// 창을 닫으면 이번 실행 동안은 다시 열지 않는다(카드·사이드바 줄로 언제든 다시 연다).
+/// 쓰기는 창의 [추가]를 눌러야만 한다 (DESIGN.md 8.1 "Claude Code 연결 카드" 2026-12-01).
+class HooksAutoPrompt extends StatefulWidget {
+  const HooksAutoPrompt({super.key, required this.controller, required this.child});
+  final BoardController controller;
+  final Widget child;
+
+  @override
+  State<HooksAutoPrompt> createState() => _HooksAutoPromptState();
+}
+
+class _HooksAutoPromptState extends State<HooksAutoPrompt> {
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_check);
+    _check();
+  }
+
+  @override
+  void didUpdateWidget(HooksAutoPrompt old) {
+    super.didUpdateWidget(old);
+    if (old.controller != widget.controller) {
+      old.controller.removeListener(_check);
+      widget.controller.addListener(_check);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_check);
+    super.dispose();
+  }
+
+  void _check() {
+    if (!mounted || !widget.controller.takeHooksPrompt()) return;
+    // 빌드 중에 알림이 올 수 있어 다음 프레임에 연다.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) showHooksConnectDialog(context, widget.controller);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
 /// hook이 없거나 경로가 낡았을 때 보드 위에 보이는 카드. 상태를 모르면 그리지 않는다.
 class HooksConnectCard extends StatelessWidget {
   const HooksConnectCard({super.key, required this.controller});
@@ -317,13 +364,11 @@ class _HooksSettingsSectionState extends State<HooksSettingsSection> {
         };
         return Container(
           key: const ValueKey('settings-claude'),
-          padding: const EdgeInsets.symmetric(vertical: 14),
-          decoration: BoxDecoration(border: Border(top: BorderSide(color: p.line))),
+          // 설정 창의 "Claude Code" 묶음 카드 안에 들어간다. 제목은 카드가 단다.
+          padding: const EdgeInsets.all(14),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(L.settingsClaude, style: F.text(size: 13, weight: 550, color: p.fg)),
-              const SizedBox(height: 2),
               Text(L.hooksSettingsHint, style: F.text(size: 12, color: p.muted)),
               const SizedBox(height: S.s2),
               Row(

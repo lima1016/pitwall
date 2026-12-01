@@ -8,6 +8,7 @@ import 'dart:ui' show Tristate;
 import 'package:flutter/rendering.dart' show RenderFlex;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pitwall_app/api/maintenance.dart';
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/i18n/en.dart';
 import 'package:pitwall_app/i18n/ko.dart';
@@ -218,17 +219,14 @@ void main() {
             sessions: dash.liveSessions,
             theme: light ? ThemeChoice.light : ThemeChoice.dark,
             size: size,
-            setup: dash.standard,
           );
           await dash.openDashboard(tester);
-          // 패널 제목은 목업 `.ph`처럼 대문자로 바꾸지 않는다. 머리줄 부제와 타일도 영어.
-          expect(find.text(en.dashProjectTokens), findsOneWidget);
-          expect(find.text(en.dashRange(2)), findsOneWidget);
-          expect(find.text(en.dashCostSub), findsOneWidget);
+          // 관리 패널 제목과 디스크 줄도 영어 (M6.9).
+          expect(find.text(en.dashManageTitle), findsWidgets);
+          expect(find.text(en.diskPanel), findsOneWidget);
+          expect(find.text(en.diskItem(DiskItemId.temp)), findsOneWidget);
           expectClean(tester);
-          // 프로젝트 상세를 펼쳐 모델 표까지.
-          await tester.ensureVisible(find.byKey(const ValueKey('project-toggle-p1')));
-          await tester.tap(find.byKey(const ValueKey('project-toggle-p1')));
+          await tester.ensureVisible(find.byKey(const ValueKey('disk-clean')));
           await tester.pumpAndSettle();
           expectClean(tester);
           expect(hangulTexts(tester), isEmpty);
@@ -276,7 +274,7 @@ void main() {
                           child: SingleChildScrollView(padding: const EdgeInsets.all(24), child: PetSettingsPane(pet: pet)),
                         ),
                       ),
-                      PetLayer(pet: pet, sidebarWidth: Sidebar.width),
+                      PetLayer(pet: pet),
                     ],
                   ),
                 ),
@@ -288,12 +286,13 @@ void main() {
           await tester.pump(const Duration(milliseconds: 400));
           expect(find.text(en.petEnabled), findsOneWidget);
           expectClean(tester);
-          // 크기 슬라이더 끝(320)과 사이드바 폭 안내(216px)도 영어로 넘치지 않는다.
+          // 크기 슬라이더 끝(320)과 흐리게 80%도 영어로 넘치지 않는다.
           pet.setSize(320);
+          pet.setFade(maxPetFade);
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 400));
           expect(find.text(en.petSizeValue(320)), findsOneWidget);
-          expect(find.text(en.petSizeSidebarCap(216)), findsOneWidget);
+          expect(find.text(en.petFadeValue(80)), findsOneWidget);
           expectClean(tester);
           expect(hangulTexts(tester), isEmpty);
         });

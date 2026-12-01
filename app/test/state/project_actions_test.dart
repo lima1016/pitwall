@@ -41,6 +41,10 @@ class FakeServer {
   ];
   Map<String, Reply> git = {};
 
+  /// `GET /api/sessions/resumable` (M6.3). 상태를 바꿔 실패를 흉내 낸다.
+  Object? resumable = [];
+  int resumableStatus = 200;
+
   Future<void> start() async {
     _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     _server.listen(_handle);
@@ -64,6 +68,7 @@ class FakeServer {
         '/api/projects' => (status: 200, body: projects),
         '/api/sessions' => (status: 200, body: sessions),
         '/api/discover' => (status: 200, body: discover),
+        '/api/sessions/resumable' => (status: resumableStatus, body: resumableStatus == 200 ? resumable : {'error': 'boom'}),
         _ => git[path] ?? (status: 404, body: {'error': 'not found'}),
       };
     } else {
@@ -146,6 +151,22 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 100));
     expect(server.writes, isEmpty);
     expect(server.gets, isNot(contains('/api/discover')));
+  });
+
+  test('resumeSession: POST /api/sessions/resumable/:id/resume, 응답 세션을 돌려준다', () async {
+    final c = await connected();
+    server.onWrite = (m, p, b) => (status: 201, body: owned('abc', 't-1'));
+    final s = await c.api!.resumeSession('abc');
+    final w = server.writes.single;
+    expect((w.method, w.path, w.body), ('POST', '/api/sessions/resumable/abc/resume', null));
+    expect(s.id, 'abc');
+  });
+
+  test('forgetResumable: DELETE /api/sessions/resumable/:id', () async {
+    final c = await connected();
+    await c.api!.forgetResumable('abc');
+    final w = server.writes.single;
+    expect((w.method, w.path), ('DELETE', '/api/sessions/resumable/abc'));
   });
 
   test('discover: GET /api/discover 후보', () async {
@@ -253,8 +274,9 @@ void main() {
     expect(c.focused, isNull);
   });
 
-  test('quickStart: 메인 폴더 + 첫 지시 없음. 보내는 중엔 그 프로젝트를 다시 보내지 않고, 끝나면 크게 보기', () async {
+  test('quickStart: 새 worktree + 자동 브랜치, 첫 지시 없음. 보내는 중엔 그 프로젝트를 다시 보내지 않고, 끝나면 크게 보기', () async {
     final c = await connected();
+    c.clock = () => DateTime(2026, 12, 1, 9, 5, 7);
     server.holdWrites = Completer<void>();
     server.onWrite = (m, p, b) => (status: 201, body: owned('tag-q', 'tag-q'));
     final first = c.quickStart(c.board.projects.first);
@@ -264,7 +286,7 @@ void main() {
     server.holdWrites!.complete();
     await first;
     expect(server.writes.length, 1);
-    expect(server.writes.single.body, {'project_id': 'p1', 'location': 'main_folder'});
+    expect(server.writes.single.body, {'project_id': 'p1', 'location': 'new_worktree', 'branch': 'session-20261201-090507'});
     expect(c.isQuickStarting('p1'), isFalse);
     expect(c.focused?.key, 'tag-q');
   });
@@ -299,5 +321,24 @@ void main() {
     final c = controller = BoardController(loadRuntime: () => const RuntimeMissing());
     await expectLater(c.discover(), throwsA(isA<NotConnectedException>()));
     expect(c.errorText(const NotConnectedException()), isNotEmpty);
+  });
+
+  test('quickStartMain([⋯] 메인 폴더에서 시작): 메인 폴더 + 첫 지시 없음', () async {
+    final c = await connected();
+    server.onWrite = (m, p, b) => (status: 201, body: owned('tag-m', 'tag-m'));
+    await c.quickStartMain(c.board.projects.first);
+    expect(server.writes.single.body, {'project_id': 'p1', 'location': 'main_folder'});
+  });
+
+  test('quickRequest: 같은 초에 같은 프로젝트로 또 만들면 -2, -3을 붙인다. 다른 프로젝트는 그대로', () {
+    final c = BoardController(loadRuntime: () => const RuntimeMissing());
+    addTearDown(c.dispose);
+    c.clock = () => DateTime(2026, 12, 1, 9, 5, 7);
+    expect(c.quickRequest('p1').branch, 'session-20261201-090507');
+    expect(c.quickRequest('p1').branch, 'session-20261201-090507-2');
+    expect(c.quickRequest('p1').branch, 'session-20261201-090507-3');
+    expect(c.quickRequest('p2').branch, 'session-20261201-090507');
+    expect(c.quickRequest('p2').location, LaunchLocation.newWorktree);
+    expect(c.quickRequest('p2').prompt, isNull);
   });
 }

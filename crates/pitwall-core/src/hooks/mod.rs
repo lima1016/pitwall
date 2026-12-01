@@ -94,7 +94,7 @@ impl HookPayload {
             HookKind::SessionStart => SessionEvent::Started,
             HookKind::SessionEnd => SessionEvent::Ended,
             HookKind::UserPromptSubmit => SessionEvent::PromptSubmitted {
-                prompt: self.prompt.clone().unwrap_or_default(),
+                prompt: truncate(self.prompt.as_deref().unwrap_or_default(), PROMPT_MAX),
             },
             HookKind::PreToolUse => SessionEvent::ToolStarting {
                 activity: tool_summary(&tool(), self.tool_input.as_ref()),
@@ -125,6 +125,8 @@ impl HookPayload {
 }
 
 const SUMMARY_MAX: usize = 120;
+/// 마지막 지시(`last_prompt`)로 남기는 최대 글자 수. 세션 upsert마다 UI로 나가므로 앞부분만 둔다.
+const PROMPT_MAX: usize = 300;
 
 /// 카드에 보여 줄 한 줄 요약. 예: `Bash: ./gradlew test`
 pub fn tool_summary(tool_name: &str, input: Option<&serde_json::Value>) -> String {
@@ -266,5 +268,27 @@ mod tests {
         assert_eq!(s.chars().count(), SUMMARY_MAX);
         assert!(!s.contains("second"));
         assert_eq!(tool_summary("Task", None), "Task");
+    }
+
+    /// 마지막 지시는 upsert마다 나가므로 앞부분만 둔다. 한글처럼 여러 바이트 글자도 글자 단위로 자른다.
+    #[test]
+    fn prompt_is_truncated_on_char_boundary() {
+        let prompt_of = |text: String| {
+            let p = HookPayload {
+                prompt: Some(text),
+                ..Default::default()
+            };
+            match p.to_event(HookKind::UserPromptSubmit) {
+                Some(SessionEvent::PromptSubmitted { prompt }) => prompt,
+                e => panic!("unexpected {e:?}"),
+            }
+        };
+        let long = prompt_of("가".repeat(PROMPT_MAX * 3));
+        assert_eq!(long.chars().count(), PROMPT_MAX);
+        assert!(long.ends_with('…'));
+        let short = "짧은 지시\n둘째 줄".to_owned();
+        assert_eq!(prompt_of(short.clone()), short);
+        let exact = "x".repeat(PROMPT_MAX);
+        assert_eq!(prompt_of(exact.clone()), exact);
     }
 }

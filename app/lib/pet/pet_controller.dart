@@ -11,6 +11,7 @@ import '../i18n/strings.dart';
 import '../state/board_controller.dart';
 import 'pet_anim.dart';
 import 'pet_file_picker.dart';
+import 'pet_grip.dart';
 import 'pet_library.dart';
 import 'pet_mood.dart';
 import 'pet_settings.dart';
@@ -49,6 +50,9 @@ class PetController extends ChangeNotifier {
 
   final BoardController board;
   final PetSettingsStore _store;
+
+  /// 펫 그림 자리와 마우스 처리 (빠른 패널 위에서도 펫을 끌 수 있게, pet_grip.dart).
+  final grip = PetGrip();
 
   /// null이면(APPDATA를 모름) 가져오기를 막는다.
   final PetLibrary? library;
@@ -157,7 +161,14 @@ class PetController extends ChangeNotifier {
     _loaded = _loadSvgs();
   }
 
-  void setPosition(PetPosition v) => _update(_settings.copyWith(position: v));
+  /// 끌어다 놓은 자리 (DESIGN.md 8.1 "펫 (앱)" 위치). 끄는 동안이 아니라 놓을 때 한 번만 부른다(저장 한 번).
+  void setPlace(double x, double y) => _update(_settings.copyWith(x: x, y: y));
+
+  /// 펫 그림 흐리게 (0~[maxPetFade]).
+  void setFade(double v) {
+    final f = clampPetFade(v);
+    if (f != _settings.fade) _update(_settings.copyWith(fade: f));
+  }
   void setSize(int v) {
     final s = clampPetSize(v);
     if (s != _settings.size) _update(_settings.copyWith(size: s));
@@ -300,6 +311,7 @@ class PetController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    grip.dispose();
     _doneTimer?.cancel();
     board.removeListener(_onBoard);
     super.dispose();

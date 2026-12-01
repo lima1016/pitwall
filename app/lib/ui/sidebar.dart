@@ -8,8 +8,10 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../api/hooks_types.dart';
 import '../api/types.dart';
 import '../i18n/strings.dart';
+import '../pet/pet_quick.dart';
 import '../settings/app_settings.dart';
 import '../state/board_controller.dart';
 import '../state/board_state.dart';
@@ -21,7 +23,9 @@ import '../theme/tokens.dart';
 import 'add_project_dialog.dart';
 import 'common.dart';
 import 'dialog_kit.dart';
+import 'hooks_connect.dart' show showHooksConnectDialog;
 import 'new_session_dialog.dart';
+import 'sidebar_resume.dart';
 import 'sidebar_tree.dart';
 
 class Sidebar extends StatefulWidget {
@@ -45,10 +49,30 @@ class Sidebar extends StatefulWidget {
 
 class _SidebarState extends State<Sidebar> {
   SidebarTree? _own;
+
+  /// "끝난 N개"를 펼친 프로젝트 id. 저장하지 않는다(기본은 접힘).
+  final _endedOpen = <String>{};
   SidebarTree get _tree => widget.tree ?? (_own ??= SidebarTree(SettingsStore(null)));
 
   // 인박스 경과 시간은 줄마다 `AgoText`가 자기 경계에 맞춰 스스로 다시 그린다.
   // 사이드바 전체를 1초마다 다시 빌드하지 않는다 (DESIGN.md M6.7).
+
+  /// "이어서 하기"를 편 프로젝트 (M6.3). 저장하지 않는다.
+  final _resumeOpen = <String>{};
+
+  /// 처음 받은 이어서 할 세션 목록이면 그 프로젝트와 "이어서 하기"를 한 번 펼친다. 빌드 뒤에 바꾼다.
+  void _consumeResumeAutoExpand(SidebarTree tree) {
+    final ids = controller.takeResumeAutoExpand();
+    if (ids.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      setState(() => _resumeOpen.addAll(ids));
+      for (final id in ids) {
+        tree.expand(id);
+      }
+    });
+  }
+
   DateTime _now() => (widget.now ?? DateTime.now)();
 
   @override
@@ -57,8 +81,13 @@ class _SidebarState extends State<Sidebar> {
     super.dispose();
   }
 
+  // Tab 순서는 위젯 순서(위에서 아래)로 한다. 읽기 순서 정책은 줄 안에 꺾쇠·[▶]·[⋯]가 겹친 프로젝트 줄에서
+  // 같은 줄을 오가며 빠져나오지 못했다 (DESIGN.md 8.1 "키보드 접근성").
   @override
-  Widget build(BuildContext context) => ListenableBuilder(listenable: _tree, builder: (context, _) => _build(context));
+  Widget build(BuildContext context) => FocusTraversalGroup(
+    policy: WidgetOrderTraversalPolicy(),
+    child: ListenableBuilder(listenable: _tree, builder: (context, _) => _build(context)),
+  );
 
   BoardController get controller => widget.controller;
 
@@ -86,6 +115,8 @@ class _SidebarState extends State<Sidebar> {
     final layout = controller.split;
     final openKeys = layout == null ? const <String>{} : {...layout.paneIds.map(layout.keyOf).nonNulls};
     final inbox = inboxSessions(board.sessions);
+    final now = _now();
+    _consumeResumeAutoExpand(tree);
 
     Widget item(String key, String name, BoardFilter f, {IconData? icon}) {
       final counts = board.counts(f);
@@ -138,26 +169,64 @@ class _SidebarState extends State<Sidebar> {
             Icons.call_split,
             () => showNewSessionDialog(context, controller, projectId: pr.id, now: widget.now),
           ),
+          // 한 번 누르기 시작은 새 worktree다. 메인 폴더에서 바로 시작은 여기로 옮겼다 (2026-12-01).
+          _MenuEntry(L.projectsMainFolderMenu, Icons.folder_outlined, () => controller.quickStartMain(pr)),
           _MenuEntry(L.projectsRemove, Icons.link_off, () => _confirmRemove(context, pr), danger: true),
         ],
       );
       if (!expanded) return row;
       final list = projectSessions(board.sessions, pr.id);
+      // 이어서 할 세션 (M6.3): 세션 줄들 아래 "이어서 하기 N", 펴면 그 줄들.
+      final resumable = controller.resumableFor(pr.id);
+      final resumeOpen = _resumeOpen.contains(pr.id);
+      final resume = [
+        if (resumable.isNotEmpty)
+          ResumeGroupHeader(
+            key: ValueKey('resume-head-${pr.id}'),
+            count: resumable.length,
+            open: resumeOpen,
+            onToggle: () => setState(() => resumeOpen ? _resumeOpen.remove(pr.id) : _resumeOpen.add(pr.id)),
+          ),
+        if (resumeOpen)
+          for (final r in resumable)
+            ResumeRow(
+              key: ValueKey('resume-${r.sessionId}'),
+              item: r,
+              now: now,
+              busy: controller.isResuming(r.sessionId),
+              onResume: () => controller.resumeSession(r),
+              onForget: () => controller.forgetResumable(r),
+            ),
+      ];
       // 세션이 없으면 줄만 (M6.0: "세션 없음 · ▶ 시작" 줄은 없앴다. 줄의 [▶]로 시작한다).
-      if (list.isEmpty) return KeyedSubtree(key: ValueKey('tree-${pr.id}'), child: row);
+      if (list.isEmpty && resume.isEmpty) return KeyedSubtree(key: ValueKey('tree-${pr.id}'), child: row);
+      // 끝난 세션은 "끝난 N개" 줄 하나로 접는다(펼치면 보인다). 지금 보거나 칸에 열린 끝난 세션은 접혀도 보인다.
+      final finished = [for (final s in list) if (s.status.isFinished) s];
+      final showFinished = _endedOpen.contains(pr.id);
+      Widget sessionRow(Session s) => SidebarSessionRow(
+        key: ValueKey('tree-session-${s.key}'),
+        session: s,
+        selected: s.key == focusKey,
+        open: openKeys.contains(s.key),
+        unseen: controller.isUnseenDone(s),
+        controller: controller,
+        onTap: () => controller.openSession(s),
+      );
       return Column(
         key: ValueKey('tree-${pr.id}'),
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           row,
           for (final s in list)
-            SidebarSessionRow(
-              key: ValueKey('tree-session-${s.key}'),
-              session: s,
-              selected: s.key == focusKey,
-              open: openKeys.contains(s.key),
-              onTap: () => controller.openSession(s),
+            if (!s.status.isFinished || showFinished || s.key == focusKey || openKeys.contains(s.key)) sessionRow(s),
+          if (finished.isNotEmpty)
+            SidebarEndedToggle(
+              key: ValueKey('tree-ended-${pr.id}'),
+              count: finished.length,
+              expanded: showFinished,
+              onPressed: () => setState(() => showFinished ? _endedOpen.remove(pr.id) : _endedOpen.add(pr.id)),
             ),
+          ...resume,
           const SizedBox(height: S.s1),
         ],
       );
@@ -227,11 +296,29 @@ class _SidebarState extends State<Sidebar> {
               ],
             ),
           ),
-          // 아래쪽: 연결 상태 한 줄. 펫은 이 줄 위에 배경 없이 얹힌다(펫 오버레이).
+          // 아래쪽: 연결 상태 한 줄 + 오른쪽 끝 펫 버튼(빠른 패널, #30). 펫은 이 줄 위에 배경 없이 얹힌다(펫 오버레이).
+          // 버튼(23px)이 들어와도 줄 높이가 예전과 같게 위아래 여백을 줄였다.
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
             decoration: BoxDecoration(border: Border(top: BorderSide(color: p.line))),
-            child: ConnectionIndicator(status: controller.status, port: controller.api?.port),
+            // hook 미연결 줄(2026-12-01)이 붙으면 그만큼만 높아진다. 평소에는 예전과 같은 23px.
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 23),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: ConnectionIndicator(
+                      status: controller.status,
+                      port: controller.api?.port,
+                      hooks: controller.hooks?.state,
+                      onConnectHooks: () => showHooksConnectDialog(context, controller),
+                    ),
+                  ),
+                  // 패널은 사이드바 오른쪽 바깥에 띄운다. 사이드바 아래의 펫을 가리지 않게.
+                  const PetQuickButton(besideX: Sidebar.width),
+                ],
+              ),
+            ),
           ),
         ],
       ),
@@ -307,56 +394,60 @@ class _InboxItemState extends State<InboxItem> {
         cursor: SystemMouseCursors.click,
         onEnter: (_) => setState(() => _hover = true),
         onExit: (_) => setState(() => _hover = false),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.onTap,
-          child: Container(
-            margin: const EdgeInsets.only(bottom: 1),
-            padding: const EdgeInsets.symmetric(horizontal: S.s2, vertical: 7),
-            decoration: BoxDecoration(
-              color: _hover ? p.fillHover : const Color(0x00000000),
-              borderRadius: BorderRadius.circular(7),
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(top: 2),
-                  child: Icon(permission ? Icons.shield_outlined : Icons.chat_bubble_outline, size: 14, color: p.hot),
-                ),
-                const SizedBox(width: S.s2),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        s.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: F.text(size: 12.5, weight: 550, color: p.fg),
-                      ),
-                      Text(
-                        sub,
-                        key: ValueKey('inbox-sub-${s.key}'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: F.text(size: 11.5, color: p.muted),
-                      ),
-                    ],
-                  ),
-                ),
-                if (at != null) ...[
-                  const SizedBox(width: S.s2),
+        child: PwFocusable(
+          onActivate: widget.onTap,
+          builder: (context, focused) => GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onTap,
+            child: Container(
+              margin: const EdgeInsets.only(bottom: 1),
+              padding: const EdgeInsets.symmetric(horizontal: S.s2, vertical: 7),
+              decoration: BoxDecoration(
+                color: _hover ? p.fillHover : const Color(0x00000000),
+                borderRadius: BorderRadius.circular(7),
+              ),
+              foregroundDecoration: focused ? focusRing(context, 7) : null,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                   Padding(
-                    padding: const EdgeInsets.only(top: 1),
-                    child: AgoText(
-                      at: at,
-                      clock: widget.clock,
-                      style: F.text(size: 11, color: p.faint).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Icon(permission ? Icons.shield_outlined : Icons.chat_bubble_outline, size: 14, color: p.hot),
+                  ),
+                  const SizedBox(width: S.s2),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          s.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: F.text(size: 12.5, weight: 550, color: p.fg),
+                        ),
+                        Text(
+                          sub,
+                          key: ValueKey('inbox-sub-${s.key}'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: F.text(size: 11.5, color: p.muted),
+                        ),
+                      ],
                     ),
                   ),
+                  if (at != null) ...[
+                    const SizedBox(width: S.s2),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 1),
+                      child: AgoText(
+                        at: at,
+                        clock: widget.clock,
+                        style: F.text(size: 11, color: p.faint).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+                      ),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),
@@ -666,11 +757,14 @@ class _Dots extends StatelessWidget {
 }
 
 /// 연결 상태 점 + 라벨 한 줄. 실시간이고 포트를 알면 "실시간 · `127.0.0.1:포트`".
-/// 색만으로 구분하지 않도록 라벨을 같이 쓴다.
+/// 색만으로 구분하지 않도록 라벨을 같이 쓴다. 연결됐는데 hook이 없거나 낡았으면([hooks]) 아래에
+/// "hook 미연결 · 연결하기" 한 줄(누르면 [onConnectHooks], 보드 연결 카드와 같은 미리 보기 흐름).
 class ConnectionIndicator extends StatelessWidget {
-  const ConnectionIndicator({super.key, required this.status, this.port});
+  const ConnectionIndicator({super.key, required this.status, this.port, this.hooks, this.onConnectHooks});
   final ConnectionStatus status;
   final int? port;
+  final HookState? hooks;
+  final VoidCallback? onConnectHooks;
 
   @override
   Widget build(BuildContext context) {
@@ -681,7 +775,7 @@ class ConnectionIndicator extends StatelessWidget {
       ConnectionStatus.reconnecting => (p.hot, L.connReconnecting),
       ConnectionStatus.serverDown => (p.bad, L.connDown),
     };
-    return Row(
+    final line = Row(
       children: [
         Container(
           width: 7,
@@ -695,6 +789,62 @@ class ConnectionIndicator extends StatelessWidget {
         const SizedBox(width: 7),
         Expanded(
           child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 11.5, color: p.muted)),
+        ),
+      ],
+    );
+    final h = hooks;
+    final connect = onConnectHooks;
+    if (status != ConnectionStatus.open || h == null || !h.needsConnect || connect == null) return line;
+    final text = h == HookState.outdated ? L.hooksSidebarOutdated : L.hooksSidebarMissing;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        line,
+        const SizedBox(height: 4),
+        Tooltip(
+          message: L.hooksCardBody,
+          waitDuration: const Duration(milliseconds: 600),
+          child: Semantics(
+            button: true,
+            label: '$text · ${L.hooksConnect}',
+            excludeSemantics: true,
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: PwFocusable(
+                onActivate: connect,
+                builder: (context, focused) => GestureDetector(
+                  key: const ValueKey('sidebar-hooks-connect'),
+                  behavior: HitTestBehavior.opaque,
+                  onTap: connect,
+                  child: Container(
+                    foregroundDecoration: focused ? focusRing(context, R.xs) : null,
+                    child: Row(
+                      children: [
+                        Icon(Icons.power_off_outlined, size: 12, color: p.hot),
+                        const SizedBox(width: 5),
+                        Flexible(
+                          child: Text.rich(
+                            TextSpan(
+                              children: [
+                                TextSpan(text: '$text · ', style: F.text(size: 11.5, color: p.hot)),
+                                TextSpan(
+                                  text: L.hooksConnect,
+                                  style: F.text(size: 11.5, weight: 590, color: p.accent),
+                                ),
+                              ],
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
         ),
       ],
     );

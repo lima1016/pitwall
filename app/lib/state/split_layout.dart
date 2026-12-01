@@ -39,6 +39,9 @@ double clampRatio(double ratio, double total, double min) {
   return ratio.clamp(lo, 1 - lo);
 }
 
+/// 탭을 놓은 칸 안의 자리 (DESIGN.md 8.1 "탭 끌어다 나누기").
+enum DropEdge { left, right, top, bottom, center }
+
 class SplitLayout extends ChangeNotifier {
   SplitLayout(String sessionKey, {String? projectId}) {
     _panes[_nextId] = _Pane(sessionKey, projectId);
@@ -145,6 +148,38 @@ class SplitLayout extends ChangeNotifier {
     _panes.remove(id);
     if (_active == id) _active = _leaves(filler!).first;
     notifyListeners();
+  }
+
+  /// 탭을 끌어 [target] 칸의 [edge]에 놓는다. 가장자리면 그 방향으로 나눠 새 칸에, 가운데면 그 칸을 [key]로.
+  /// 다른 칸에 있던 세션이면 그 칸을 닫는다(옮기기). 그 세션을 보이게 된 칸 id, 아무 일도 없으면 null.
+  int? dropAt(int target, String key, DropEdge edge) {
+    if (!_panes.containsKey(target)) return null;
+    final source = paneOf(key);
+    if (source == target) return null;
+    final int shown;
+    if (edge == DropEdge.center) {
+      _panes[target]!.sessionKey = key;
+      shown = target;
+    } else {
+      if (!canSplit) return null;
+      shown = _nextId++;
+      _panes[shown] = _Pane(key, _panes[target]!.projectId);
+      final axis = edge == DropEdge.left || edge == DropEdge.right ? Axis.horizontal : Axis.vertical;
+      final before = edge == DropEdge.left || edge == DropEdge.top;
+      _root = _replace(
+        _root,
+        target,
+        (leaf) => before ? SplitBranch(axis, SplitLeaf(shown), leaf) : SplitBranch(axis, leaf, SplitLeaf(shown)),
+      );
+    }
+    _active = shown;
+    // 옮기기면 close가 알린다. 한 번만 알린다.
+    if (source != null) {
+      close(source);
+    } else {
+      notifyListeners();
+    }
+    return shown;
   }
 
   /// 경계선 드래그. 자르기(최소 크기)는 화면이 크기를 알고 [clampRatio]로 한다.

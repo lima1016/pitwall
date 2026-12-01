@@ -2,6 +2,8 @@
 // 키를 하나 더하면 두 사전 모두 구현해야 컴파일된다 (빠진 키는 컴파일 오류).
 // 화면은 `L.키`로 지금 언어의 사전을 읽는다. 언어를 바꾸는 것은 `setLanguage` 하나뿐이다.
 
+import '../api/accounts_types.dart';
+import '../api/maintenance.dart';
 import '../api/types.dart';
 import 'en.dart';
 import 'ko.dart';
@@ -83,8 +85,6 @@ abstract class Strings {
   String get terminalKeysHint;
 
   // 크게 보기 이동과 제자리 분할
-  String get focusTabs;
-  String get focusTabHint;
   String get splitRight;
   String get splitDown;
   String get splitMax;
@@ -133,6 +133,36 @@ abstract class Strings {
   String get rpExpand;
   String get rpUnclassified;
   String rpLoadFailed(String m);
+
+  /// 오른쪽 패널 파일 탭과 파일 시트 (DESIGN.md 8.1 "2026-12-01 오른쪽 패널 파일 탭").
+  String get rpTabFiles;
+  String filesCurrent(String name);
+  String get filesNotWorktree;
+  String filesLoadFailed(String m);
+  String get filesTruncated;
+  String get filesEmpty;
+  String get filesSearchHint;
+  String get filesSearchClear;
+  String get filesNoMatch;
+  String get fileMention;
+  String get fileMentionWaiting;
+  String get fileMentionStarting;
+  String get fileMentionSpace;
+  String get fileCopyPath;
+  String get fileSkippedBinary;
+  String get fileSkippedTooLarge;
+  String fileLoadFailed(String m);
+
+  /// 오른쪽 worktree 패널의 합치기·정리 (DESIGN.md M6.1 "worktree 동작").
+  String get rpCleanup;
+  String get rpPickProject;
+  String get rpSessionOpen;
+  String get rpSessionDelete;
+  String get rpSessionDeleteObserved;
+  String rpCleanupConfirm(String path);
+  String rpCleaned(String branch);
+  String rpCleanedKeptBranch(String branch);
+  String rpOpFailed(String m);
 
   // Claude Code hook 연결 (DESIGN.md 8.1 "Claude Code 연결 카드", #40)
   String get hooksCardTitle;
@@ -216,6 +246,12 @@ abstract class Strings {
   String get projectsOpenPanelMenu;
   String quickStartFailed(String name, String m);
 
+  // 세션 복원 (M6.3)
+  String resumeFailed(String error);
+  String get resumeGroup;
+  String get resumeAction;
+  String get resumeForgetTip;
+
   String get addTitle;
   String get addClose;
   String get addSearchPlaceholder;
@@ -259,45 +295,41 @@ abstract class Strings {
   String newFailed(String m);
 
   // 보드/대시보드 전환과 대시보드
-  String get viewLabel;
-  String get viewBoard;
   String get viewDashboard;
   String resume(String name);
-  String get countWaiting;
-  String get countWorking;
-  String get countDone;
-  String get dashTitle;
-  String get dashRefresh;
-  String get costNote;
-  String get costNoteTip;
-  String get tokenInput;
-  String get tokenOutput;
-  String get tokenCacheRead;
-  String get tokenCacheWrite;
-  String get dashPartial;
-  String get dashModelUsage;
-  String get dashModelCol;
-  String get dashCostCol;
   String get dashLoading;
-  String dashFailed(String m);
-  String get dashEmptyTitle;
-  String get dashEmpty;
-  String get dashTotalTokenTile;
-  String get dashProjectTokens;
-  String get dashProjectDetails;
-  String get dashNoData;
-  String get tokenTotal;
-  String get dashCostShort;
-  String get dashShortWaiting;
-  String get dashShortWorking;
-  String get dashShortDone;
-  String dashExactTokens(String n);
-  // M6.0 대시보드 (목업 #dash): 머리줄 부제와 스탯 타일
-  String dashRange(int projects);
-  String get dashSessionsTile;
-  String get dashTokensTile;
-  String get dashApiCost;
-  String get dashCostSub;
+  // M6.9 관리 패널 (DESIGN.md 9장 M6.9)
+  String get dashManageTitle;
+  String get dashRemeasure;
+  String get tileRemovable;
+  String tileRemovableSub(int files);
+  String get tileDisk;
+  String get tileDiskSub;
+  String get tileMemory;
+  String tileMemorySub(String app, String server);
+  String get tileTerminals;
+  String tileTerminalsSub(int exited, String uptime);
+  String diskCleanSized(String size);
+  String get diskPanel;
+  String get diskOlderThan;
+  String diskDays(int days);
+  String diskItem(DiskItemId id);
+  String diskItemHint(DiskItemId id);
+  String diskProtected(int files);
+  String get diskNoFolder;
+  String get diskClean;
+  String diskConfirm(String size, int files);
+  String get diskConfirmOk;
+  String diskResult(int total, int removed, String size, int inUse);
+  String diskFailed(String m);
+  String get diskLoading;
+  String get diskTimedOut;
+  String get diskCleaning;
+  String get diskNothingChecked;
+  String diskNothingOld(int days);
+  String diskNoneOld(int days, String total);
+  String get pwUnknown;
+  String pwUptimeValue(int secs);
 
   // 메모리/Git 패널
   String panelTitle(String name);
@@ -357,16 +389,16 @@ abstract class Strings {
   String petBubbleMixed(int n);
   String get petBubbleOpenHint;
   String get petTitle;
+  String get petQuickOpen;
   String get petEnabled;
   String get petEnabledHint;
-  String get petPosition;
-  String get petPosSidebar;
-  String get petPosCorner;
+  String get petDragHint;
   String get petSize;
+  String get petFade;
+  String petFadeValue(int percent) => '$percent%';
   String petSizeValue(int px) => '${px}px';
 
   /// 사이드바 아래 위치에서 고른 크기가 사이드바 폭보다 클 때의 안내.
-  String petSizeSidebarCap(int px);
   String get petBubble;
   String get petBubbleHint;
   String get petList;
@@ -421,39 +453,106 @@ abstract class Strings {
   String get windowRestore;
   String get windowClose;
   // 상단 바
-  String get searchPlaceholder;
-  String get searchIconTip;
-  String get soon;
+  String get sidebarCollapse;
+  String get sidebarExpand;
   String get newSession;
   String get inboxTitle;
   String inboxWaiting(int n);
+  String chipWorking(int n);
+  String contextTip(int percent);
+  String get detailContext;
+  String get detailActivity;
+  String chipDone(int n);
   String inboxOpenTip(int n);
   // 설정 창
   String get settingsTitle;
   String get settingsGeneral;
-  String get settingsPet;
   String get settingsNotify;
   String get settingsServer;
   String get settingsAccounts;
   String get settingsThemeHint;
   String get settingsLanguageHint;
-  String get settingsPetUnavailable;
   String get settingsNotifyPermission;
   String get settingsNotifyInput;
   String get settingsNotifyDone;
   String get settingsOn;
   String get settingsOff;
   String get settingsNotifyHint;
-  String get settingsNotifyFile;
   String get settingsServerAddress;
   String get settingsServerVersion;
-  String get settingsServerOwned;
-  String get settingsYes;
-  String get settingsNo;
+  String get settingsServerOnClose;
+  String get settingsServerStops;
+  String get settingsServerStopsHint;
+  String get settingsServerKeeps;
+  String get settingsServerKeepsHint;
   String get settingsNotConnected;
   final settingsGithub = 'GitHub';
-  String get settingsGithubHint;
   String get settingsConnect;
+  // 연결된 계정 (DESIGN.md M6.5)
+  final accGitlab = 'GitLab';
+  final accJira = 'Jira';
+  String get accGithubHint;
+  String get accGhMissing;
+  String get accGhLoggedOut;
+  String get accGhEnterprise;
+  String get accGhHostError;
+  String get accGitlabHint;
+  String get accJiraHint;
+  String get accAdd;
+  String get accRecheck;
+  String get accDisconnect;
+  String get accReplaceToken;
+  String get accNone;
+  String get accChecking;
+  String get accNotChecked;
+  String get accInsecure;
+  String get accNoServer;
+  String get accLoadFailed;
+  String accDisconnectTitle(String name);
+  String get accDisconnectBody;
+  String get accAddGitlab;
+  String get accAddJira;
+  String accReplaceTitle(String name);
+  String get accUrl;
+  String get accEmail;
+  String get accToken;
+  String get accLabel;
+  String get accJiraCloud;
+  String get accJiraServer;
+  String get accAllowInsecure;
+  String get accTokenWhere;
+  String get accGitlabScope;
+  String get accJiraServerPat;
+  String get accTokenStored;
+  String accCheckMessage(AccountCheck c);
+  // Jira 알림 (DESIGN.md M6.5-J1)
+  String get viewJira;
+  String get jiraNotices;
+  String get jiraNoNotices;
+  String jiraNextCheck(String time);
+  String jiraFailing(String error);
+  String jiraAssignedBy(String who);
+  String jiraMentionedBy(String who);
+  String jiraToastAssigned(String key);
+  String jiraToastMentioned(String key);
+  String jiraToastMany(int n);
+  String get settingsJiraGroup;
+  String get settingsJiraNotify;
+  String get settingsJiraInterval;
+  String settingsJiraMinutes(int n);
+  String get settingsJiraHint;
+  String get settingsGeneralDesc;
+  String get settingsNotifyDesc;
+  String get settingsServerDesc;
+  String get settingsAccountsDesc;
+  String get settingsGroupAppearance;
+  String get settingsUpdate;
+  String get settingsUpdateDesc;
+  String get settingsClaudeDesc;
+  String get settingsGroupHooks;
+  String settingsVersionFooter(String version);
+  String get settingsGroupNotify;
+  String get settingsGroupServer;
   // 앱 안 업데이트 (DESIGN.md M6.6)
   String get updateCurrent;
   String get updateAuto;
@@ -495,7 +594,6 @@ abstract class Strings {
   // 보드
   String get boardAllTitle;
   String boardSummary(int sessions, int waiting);
-  String get groupWaiting;
   String get groupWorking;
   String get groupDone;
   String get filterAll;
@@ -505,7 +603,6 @@ abstract class Strings {
   String get copyCommand;
   String get copied;
   // 크게 보기 아래 정보 줄
-  String get detailStarted;
   // 시간 (초·분·시간·일, 버림)
   /// 인박스 경과: "12초", "3분".
   String agoShort(Duration d);
@@ -515,6 +612,20 @@ abstract class Strings {
 
   /// 작업 중 카드: "12분째".
   String elapsedFor(Duration d);
+
+  // 2026-12-01 UX 다듬기 (DESIGN.md 8.1)
+  String get codeExpand;
+  String get codeCollapse;
+  String afterAnswerNext(String name);
+  String afterAnswerBack(String name);
+  String get hooksSidebarMissing;
+  String get hooksSidebarOutdated;
+  String get projectsMainFolderMenu;
+  String get unseenDone;
+  String get clearFinished;
+  String get clearFinishedTitle;
+  String clearFinishedBody(int n);
+  String treeEnded(int n);
 
   /// 상태 배지 라벨.
   String status(Status s);

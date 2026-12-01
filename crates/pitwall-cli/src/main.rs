@@ -3,10 +3,12 @@
 mod client;
 mod embed;
 mod hook;
+mod hook_exe;
 mod init;
 mod logfile;
 mod runtime;
 mod server;
+mod statusline;
 mod update;
 
 use std::path::PathBuf;
@@ -52,7 +54,13 @@ enum Command {
     Hook {
         /// Hook event name (e.g. Stop)
         event: String,
+        /// Set by the per-session hooks pitwall passes with `claude --settings` (DESIGN.md 4.5)
+        #[arg(long)]
+        session: bool,
     },
+    /// Called by Claude Code as the status line of sessions pitwall starts. You don't need to run this yourself
+    #[command(hide = true)]
+    Statusline,
     /// Swap in an update the app has staged. Run by the app (DESIGN.md M6.8)
     #[command(hide = true, name = "update-apply")]
     UpdateApply {
@@ -75,8 +83,13 @@ fn main() -> ExitCode {
         no_open: false,
     }) {
         // hook은 stdout을 Claude Code가 읽으므로 로그를 켜지 않고 항상 exit 0.
-        Command::Hook { event } => {
-            hook::run(&event);
+        // statusLine: hook처럼 로그 없이, 출력은 사용자 상태 줄의 것만, 항상 exit 0 (DESIGN.md 4.5).
+        Command::Statusline => {
+            statusline::run();
+            ExitCode::SUCCESS
+        }
+        Command::Hook { event, session } => {
+            hook::run(&event, session);
             ExitCode::SUCCESS
         }
         Command::Init {
@@ -148,7 +161,11 @@ fn run_init(yes: bool, uninstall: bool, settings: Option<PathBuf>) -> ExitCode {
         return ExitCode::FAILURE;
     };
     let exe = match std::env::current_exe() {
-        Ok(p) => pitwall_core::paths::normalize(&p),
+        // 서버와 같은 hook 사본을 쓴다 (DESIGN.md 4.1 "hook 실행 파일").
+        Ok(p) => hook_exe::for_hooks(
+            pitwall_core::paths::normalize(&p),
+            &pitwall_core::paths::pitwall_home(),
+        ),
         Err(e) => {
             eprintln!("pitwall: could not find the pitwall executable path: {e}");
             return ExitCode::FAILURE;

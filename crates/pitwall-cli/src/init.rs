@@ -31,7 +31,50 @@ pub fn hook_command(exe: &Path, kind: HookKind) -> String {
     format!("\"{exe}\" hook {}", kind.as_str())
 }
 
-/// pitwall이 추가한 명령인지. 실행 파일 이름(`pitwall`, `pitwall.exe`)과 ` hook `이 함께 있어야 한다.
+/// 세션 hook으로 실행될 때 `pitwall hook <event>` 뒤에 붙는 표시 (DESIGN.md 4.5 "세션 hook").
+pub const SESSION_FLAG: &str = "--session";
+
+/// owned 세션의 statusLine 명령 (DESIGN.md 4.5 "세션 컨텍스트"). hook 명령처럼 `/` 경로를 따옴표로 감싼다.
+pub fn statusline_command(exe: &Path) -> String {
+    let exe = exe.to_string_lossy().replace('\\', "/");
+    format!("\"{exe}\" statusline")
+}
+
+/// owned 세션에 `claude --settings`로 넘기는 설정. 모든 hook을 `--session` 표시와 함께 넣고,
+/// 상태 줄은 `pitwall statusline`(컨텍스트 사용률을 보내고 사용자 상태 줄을 이어 실행)으로 둔다.
+/// 사용자 `settings.json`에는 쓰지 않는다.
+pub fn session_settings(exe: &Path) -> Value {
+    let hooks: Map<String, Value> = HookKind::ALL
+        .into_iter()
+        .map(|kind| {
+            let command = format!("{} {SESSION_FLAG}", hook_command(exe, kind));
+            (
+                kind.as_str().to_owned(),
+                json!([{ "hooks": [{ "type": "command", "command": command }] }]),
+            )
+        })
+        .collect();
+    json!({
+        "hooks": hooks,
+        "statusLine": { "type": "command", "command": statusline_command(exe), "padding": 0 },
+    })
+}
+
+/// [`session_settings`]를 파일로 쓴다(폴더가 없으면 만든다). 같은 내용이면 다시 써도 된다.
+pub fn write_session_settings(path: &Path, exe: &Path) -> Result<(), InitError> {
+    let io = |source| InitError::Io {
+        path: path.to_path_buf(),
+        source,
+    };
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(io)?;
+    }
+    let text = serde_json::to_string_pretty(&session_settings(exe)).expect("json");
+    std::fs::write(path, text).map_err(io)
+}
+
+/// pitwall이 추가한 명령인지. 실행 파일 이름(`pitwall`, `pitwall.exe`, hook 사본 `pitwall-hook(.exe)`)과
+/// ` hook `이 함께 있어야 한다.
 pub fn is_pitwall_command(cmd: &str) -> bool {
     let lower = cmd.to_ascii_lowercase();
     let Some((program, _)) = lower.split_once(" hook ") else {
@@ -39,7 +82,10 @@ pub fn is_pitwall_command(cmd: &str) -> bool {
     };
     let program = program.trim().trim_matches('"');
     let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
-    name == "pitwall" || name == "pitwall.exe"
+    matches!(
+        name,
+        "pitwall" | "pitwall.exe" | "pitwall-hook" | "pitwall-hook.exe"
+    )
 }
 
 fn shape(msg: &str) -> InitError {
@@ -443,6 +489,61 @@ mod tests {
 
     fn exe() -> PathBuf {
         PathBuf::from(EXE)
+    }
+
+    #[test]
+    fn session_settings_have_every_hook_with_the_session_flag() {
+        let v = session_settings(&exe());
+        let hooks = v["hooks"].as_object().unwrap();
+        assert_eq!(hooks.len(), HookKind::ALL.len());
+        for kind in HookKind::ALL {
+            let cmd = hooks[kind.as_str()][0]["hooks"][0]["command"]
+                .as_str()
+                .unwrap();
+            assert_eq!(
+                cmd,
+                format!("{} {SESSION_FLAG}", hook_command(&exe(), kind))
+            );
+            assert_eq!(hooks[kind.as_str()][0]["hooks"][0]["type"], "command");
+        }
+    }
+
+    /// owned 세션의 상태 줄은 `pitwall statusline` (DESIGN.md 4.5 "세션 컨텍스트").
+    #[test]
+    fn session_settings_set_the_statusline_command() {
+        let v = session_settings(&exe());
+        assert_eq!(v["statusLine"]["type"], "command");
+        assert_eq!(v["statusLine"]["command"], statusline_command(&exe()));
+        assert_eq!(v["statusLine"]["padding"], 0);
+        let cmd = statusline_command(&exe());
+        assert!(
+            cmd.starts_with('"') && cmd.ends_with("\" statusline"),
+            "{cmd}"
+        );
+        assert!(!cmd.contains('\\'), "Git Bash에서 깨지지 않게 /로: {cmd}");
+    }
+
+    #[test]
+    fn hook_copy_commands_are_pitwall_commands() {
+        let copy = PathBuf::from(r"C:\Users\me\.pitwall\bin\pitwall-hook.exe");
+        assert!(is_pitwall_command(&hook_command(&copy, HookKind::Stop)));
+        assert!(!is_pitwall_command(r#""C:/x/pitwall-hooks.exe" hook Stop"#));
+    }
+
+    #[test]
+    fn session_hook_commands_are_still_pitwall_commands() {
+        // 사용자가 이 줄을 전역 settings.json에 옮겨 붙여도 pitwall 것으로 알아본다.
+        let cmd = format!("{} {SESSION_FLAG}", hook_command(&exe(), HookKind::Stop));
+        assert!(is_pitwall_command(&cmd));
+    }
+
+    #[test]
+    fn write_session_settings_creates_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nested").join("session-hooks.json");
+        write_session_settings(&path, &exe()).unwrap();
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(v, session_settings(&exe()));
     }
 
     fn opts(settings: PathBuf, yes: bool, uninstall: bool) -> Options {

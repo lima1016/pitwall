@@ -6,7 +6,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/types.dart';
 import '../i18n/strings.dart';
+import '../state/board_controller.dart';
 import '../theme/tokens.dart';
+import 'common.dart' show UnseenDot;
+import 'context_chip.dart';
 import 'dialog_kit.dart' show PwPressable;
 
 /// 세션 줄의 들여쓰기 (꺾쇠 가운데에 안내선이 오게).
@@ -68,6 +71,50 @@ class _Guide extends StatelessWidget {
   }
 }
 
+/// 프로젝트 트리 끝의 "끝난 N개" 줄 (DESIGN.md 8.1 "끝난 세션 정리", 2026-12-01). 누르면 끝난 세션 줄을 펴고 접는다.
+class SidebarEndedToggle extends StatelessWidget {
+  const SidebarEndedToggle({super.key, required this.count, required this.expanded, required this.onPressed});
+  final int count;
+  final bool expanded;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 1),
+      child: _Guide(
+        child: PwPressable(
+          onPressed: onPressed,
+          semanticLabel: L.treeEnded(count),
+          padding: const EdgeInsets.fromLTRB(S.s2, 4, 6, 4),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 12,
+                child: AnimatedRotation(
+                  turns: expanded ? 0.25 : 0,
+                  duration: const Duration(milliseconds: 140),
+                  child: Icon(Icons.chevron_right_rounded, size: 12, color: p.faint),
+                ),
+              ),
+              const SizedBox(width: S.s2 - 1),
+              Expanded(
+                child: Text(
+                  L.treeEnded(count),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: F.text(size: 11.5, color: p.muted),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// 펼친 프로젝트 아래 세션 한 줄: 상태 점, 이름(브랜치가 있으면 브랜치), 짧은 상태 글자.
 /// 대기 세션은 점에 hot 고리, 상태 글자는 hot pill로 눈에 띄게. 색만으로 구분하지 않게 글자를 같이 쓴다.
 class SidebarSessionRow extends StatelessWidget {
@@ -77,8 +124,16 @@ class SidebarSessionRow extends StatelessWidget {
     required this.selected,
     required this.onTap,
     this.open = false,
+    this.unseen = false,
+    this.controller,
   });
   final Session session;
+
+  /// 있으면 컨텍스트 칩이 사용률만 바뀐 갱신에도 다시 그린다 (사이드바는 활동만 바뀐 갱신에 다시 빌드하지 않는다).
+  final BoardController? controller;
+
+  /// 끝났는데 아직 열어 보지 않았다 (DESIGN.md 8.1 "완료 표시"): 상태 글자 앞에 점.
+  final bool unseen;
 
   /// 지금 크게 보는 세션 (분할이면 활성 칸).
   final bool selected;
@@ -145,6 +200,8 @@ class SidebarSessionRow extends StatelessWidget {
             ),
           ),
           const SizedBox(width: S.s1 + 2),
+          if (unseen) ...[UnseenDot(key: ValueKey('unseen-tree-${s.key}')), const SizedBox(width: 5)],
+          if (s.contextPercent != null) ...[ContextChip(session: s, controller: controller), const SizedBox(width: 5)],
           status,
         ],
       ),

@@ -7,6 +7,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pitwall_app/api/client.dart';
 import 'package:pitwall_app/api/hooks_types.dart';
 import 'package:pitwall_app/api/pty.dart';
 import 'package:pitwall_app/api/runtime.dart';
@@ -161,6 +162,15 @@ void main() {
     controller = null;
     await server.stop();
     dir.deleteSync(recursive: true);
+  });
+
+  test('/ws는 15초마다 ping을 보낸다: 서버가 멈추면 pong이 없어 끊고 다시 연결한다', () async {
+    final api = PitwallApi(RuntimeInfo(port: server.port, token: token));
+    addTearDown(api.close);
+    final ws = await api.openSocket();
+    addTearDown(ws.close);
+    expect(wsPingInterval, const Duration(seconds: 15));
+    expect(ws.pingInterval, wsPingInterval);
   });
 
   test('REST와 /ws 헤더: Host는 127.0.0.1:<port>, Origin 없음, Bearer 토큰, 하위 프로토콜 없음', () async {
@@ -524,4 +534,7 @@ class _View implements PtyView {
     resets++;
     _bytes.clear();
   }
+
+  @override
+  void focus() {}
 }

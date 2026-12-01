@@ -8,10 +8,14 @@ import '../state/board_controller.dart';
 import '../state/board_state.dart';
 import '../state/status_groups.dart';
 import '../theme/tokens.dart';
+import 'board_worktrees.dart';
 import 'common.dart';
+import 'dialog_kit.dart' show showConfirm;
 import 'dashboard.dart';
+import 'jira_view.dart';
 import 'focus_screen.dart';
 import 'hooks_connect.dart';
+import 'live_session.dart';
 import 'permission_actions.dart';
 import 'project_home.dart';
 import 'session_card.dart';
@@ -44,6 +48,10 @@ class MainArea extends StatelessWidget {
       body = controller.status == ConnectionStatus.serverDown
           ? ServerDownView(reason: controller.downReason, onRetry: controller.retry)
           : const Center(child: _Spinner());
+    } else if (controller.view == AppView.jira && controller.jira.hasJira) {
+      // Jira 화면 (DESIGN.md M6.5-J1): 1단계는 알림 목록. 대시보드와 같이 크게 보기보다 우선한다.
+      leading = const SizedBox.shrink();
+      body = JiraView(key: const ValueKey('jira-view'), jira: controller.jira);
     } else if (controller.view == AppView.dashboard) {
       // 대시보드가 크게 보기보다 우선한다 (DESIGN.md 8.1 "M5.4 대시보드").
       leading = DashboardLeading(controller: controller);
@@ -58,23 +66,31 @@ class MainArea extends StatelessWidget {
     } else {
       leading = _BoardHeader(controller: controller);
       // hook이 없거나 경로가 낡았으면 보드(빈 상태 포함) 위에 연결 카드 (DESIGN.md 8.1 "Claude Code 연결 카드").
-      body = Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          HooksConnectCard(controller: controller),
-          Expanded(child: BoardGrid(controller: controller)),
-        ],
+      // 오른쪽에 worktree 패널 (13장 2026-12-01: worktree는 대시보드가 아니라 "전체 세션" 보드에서 본다).
+      body = BoardWithWorktrees(
+        controller: controller,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            HooksConnectCard(controller: controller),
+            Expanded(child: BoardGrid(controller: controller)),
+          ],
+        ),
       );
     }
     final error = controller.actionError;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        // 테마·언어 전환과 펫 버튼은 설정 창으로 옮겼다 (DESIGN.md 8.1 "M6.0 UI 개편").
-        if (leading != null) TopBar(leading: leading),
-        if (error != null) ErrorBanner(message: error, onClose: controller.clearActionError),
-        Expanded(child: body),
-      ],
+    // hook이 없으면 처음 한 번 연결 창을 바로 연다 (DESIGN.md 8.1 "Claude Code 연결 카드" 2026-12-01).
+    return HooksAutoPrompt(
+      controller: controller,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // 테마·언어 전환과 펫 버튼은 설정 창으로 옮겼다 (DESIGN.md 8.1 "M6.0 UI 개편").
+          if (leading != null) TopBar(leading: leading),
+          if (error != null) ErrorBanner(message: error, onClose: controller.clearActionError),
+          Expanded(child: body),
+        ],
+      ),
     );
   }
 }
@@ -189,12 +205,6 @@ class BoardGrid extends StatelessWidget {
     ProjectFilter(:final projectId) => controller.board.projectName(projectId) ?? L.boardAllTitle,
   };
 
-  String _groupName(StatusGroup g) => switch (g) {
-    StatusGroup.waiting => L.groupWaiting,
-    StatusGroup.working => L.groupWorking,
-    StatusGroup.done => L.groupDone,
-  };
-
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
@@ -234,6 +244,7 @@ class BoardGrid extends StatelessWidget {
       dismissing: controller.isDismissing(s),
       onDismiss: () => controller.dismissSession(s),
       now: now,
+      live: controller,
     );
 
     Widget rows(List<Session> sessions) => Container(
@@ -255,6 +266,8 @@ class BoardGrid extends StatelessWidget {
               dismissing: controller.isDismissing(sessions[i]),
               onDismiss: () => controller.dismissSession(sessions[i]),
               now: now,
+              live: controller,
+              unseen: controller.isUnseenDone(sessions[i]),
             ),
         ],
       ),
@@ -265,10 +278,8 @@ class BoardGrid extends StatelessWidget {
         final width = box.maxWidth - _padX * 2;
         final cols = ((width + _gap) / (_minCard + _gap)).floor().clamp(1, 6);
         final cardWidth = ((width - _gap * (cols - 1)) / cols).floorToDouble();
-        final shown = [
-          for (final g in StatusGroup.values)
-            if ((only == null || only == g) && groups[g]!.isNotEmpty) g,
-        ];
+        // 프로젝트별로 묶는다 (DESIGN.md 8.1 "보드 프로젝트별 묶기"). 상태 필터는 먼저 적용한다.
+        final projects = groupByProject(only == null ? list : groups[only]!, [for (final pr in board.projects) pr.id]);
         return SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(_padX, 18, _padX, 28),
           child: Column(
@@ -281,29 +292,75 @@ class BoardGrid extends StatelessWidget {
                 counts: {for (final g in StatusGroup.values) g: groups[g]!.length},
                 total: list.length,
                 maxWidth: width,
+                // 지금 범위에 끝난 세션이 있으면 [끝난 세션 지우기] (확인 후 하나씩 기존 DELETE).
+                action: _clearFinished(context, list),
               ),
               const SizedBox(height: 14),
-              for (final g in shown) ...[
-                _GroupHeader(key: ValueKey('board-group-${g.name}'), group: g, name: _groupName(g), count: groups[g]!.length),
-                const SizedBox(height: 10),
-                if (listMode || g == StatusGroup.done)
-                  rows(groups[g]!)
-                else
-                  // 대기 카드의 4px 고리(바깥 여백)만큼 간격을 줄여 줄이 맞게 한다.
-                  Wrap(
-                    spacing: _gap,
-                    runSpacing: _gap,
-                    children: [
-                      for (final s in groups[g]!)
-                        SizedBox(width: cardWidth, child: card(s)),
-                    ],
+              for (final pg in projects) ...() {
+                // 카드 보기: 대기·작업 중은 카드, 완료는 그 아래 줄 목록(지금까지의 완료 묶음과 같은 밀도).
+                final active = [for (final s in pg.sessions) if (statusGroupOf(s.status) != StatusGroup.done) s];
+                final done = [for (final s in pg.sessions) if (statusGroupOf(s.status) == StatusGroup.done) s];
+                return [
+                  _ProjectHeader(
+                    key: ValueKey('board-project-${pg.projectId ?? '-'}'),
+                    name: board.projectName(pg.projectId) ?? L.projectsUnclassified,
+                    sessions: pg.sessions,
                   ),
-                const SizedBox(height: 22),
-              ],
+                  const SizedBox(height: 10),
+                  if (listMode)
+                    rows(pg.sessions)
+                  else ...[
+                    if (active.isNotEmpty)
+                      // 대기 카드의 4px 고리(바깥 여백)만큼 간격을 줄여 줄이 맞게 한다.
+                      Wrap(
+                        spacing: _gap,
+                        runSpacing: _gap,
+                        children: [
+                          for (final s in active)
+                            SizedBox(width: cardWidth, child: card(s)),
+                        ],
+                      ),
+                    if (active.isNotEmpty && done.isNotEmpty) const SizedBox(height: _gap),
+                    if (done.isNotEmpty) rows(done),
+                  ],
+                  const SizedBox(height: 22),
+                ];
+              }(),
             ],
           ),
         );
       },
+    );
+  }
+
+  Widget? _clearFinished(BuildContext context, List<Session> scope) {
+    final finished = [for (final s in scope) if (s.status.isFinished) s];
+    if (finished.isEmpty) return null;
+    final p = context.pal;
+    return HoverSurface(
+      key: const ValueKey('clear-finished'),
+      color: const Color(0x00000000),
+      noBorder: true,
+      radius: R.sm,
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      onTap: () async {
+        final ok = await showConfirm(
+          context,
+          title: L.clearFinishedTitle,
+          body: L.clearFinishedBody(finished.length),
+          confirmLabel: L.clearFinished,
+          danger: true,
+        );
+        if (ok) await controller.dismissFinished(finished);
+      },
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.delete_sweep_outlined, size: 14, color: p.muted),
+          const SizedBox(width: 4),
+          Text(L.clearFinished, style: F.text(size: 12, color: p.muted)),
+        ],
+      ),
     );
   }
 }
@@ -317,6 +374,7 @@ class _BoardHead extends StatelessWidget {
     required this.counts,
     required this.total,
     required this.maxWidth,
+    this.action,
   });
   final BoardController controller;
   final String title;
@@ -324,6 +382,9 @@ class _BoardHead extends StatelessWidget {
   final Map<StatusGroup, int> counts;
   final int total;
   final double maxWidth;
+
+  /// 세그먼트 뒤 동작 ([끝난 세션 지우기]). 없으면 그리지 않는다.
+  final Widget? action;
 
   @override
   Widget build(BuildContext context) {
@@ -374,21 +435,24 @@ class _BoardHead extends StatelessWidget {
           ),
         ),
         fit(Row(mainAxisSize: MainAxisSize.min, children: [filter, const SizedBox(width: 8), view])),
+        ?action,
       ],
     );
   }
 }
 
-/// 묶음 머리줄 (목업 `.ghead`): 상태 점, 이름, 개수, 오른쪽 끝까지 구분선.
-class _GroupHeader extends StatelessWidget {
-  const _GroupHeader({super.key, required this.group, required this.name, required this.count});
-  final StatusGroup group;
+/// 프로젝트 머리줄 (목업 `.ghead` 모양): 상태 점, 프로젝트 이름, 세션 수, 오른쪽 끝까지 구분선.
+/// 점 색은 그 프로젝트에서 가장 급한 상태(대기 > 작업 중 > 완료).
+class _ProjectHeader extends StatelessWidget {
+  const _ProjectHeader({super.key, required this.name, required this.sessions});
   final String name;
-  final int count;
+  final List<Session> sessions;
 
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
+    final count = sessions.length;
+    final group = sessions.isEmpty ? StatusGroup.done : statusGroupOf(sessions.first.status);
     final color = switch (group) {
       StatusGroup.waiting => p.hot,
       StatusGroup.working => p.run,
@@ -467,7 +531,11 @@ class FocusView extends StatelessWidget {
             child: PermissionBlock(
               session: s,
               busy: controller.isAnswering(s),
-              onAnswer: (d, m) => controller.answerPermission(s, d, message: m),
+              onAnswer: (d, m) {
+                // 답한 뒤 "다음 대기 / 이전 세션" 칩 (DESIGN.md 8.1, 2026-12-01).
+                controller.noteAnswered(s);
+                controller.answerPermission(s, d, message: m);
+              },
             ),
           )
         : null;
@@ -559,8 +627,18 @@ class FocusView extends StatelessWidget {
             ),
           ),
           const SizedBox(height: S.s4),
-          if (s.currentActivity != null) row(L.cardActivity, s.currentActivity!, mono: true),
-          if (s.lastPrompt != null) row(L.cardLastPrompt, s.lastPrompt!),
+          // 활동 글자만 바뀐 갱신은 이 두 줄만 다시 그린다 (DESIGN.md M6.7).
+          LiveSession(
+            session: s,
+            controller: controller,
+            builder: (context, s) => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (s.currentActivity != null) row(L.cardActivity, s.currentActivity!, mono: true),
+                if (s.lastPrompt != null) row(L.cardLastPrompt, s.lastPrompt!),
+              ],
+            ),
+          ),
           row(L.detailProject, controller.board.projectName(s.projectId) ?? L.projectsUnclassified),
           row(L.detailWorkspace, s.workspace, mono: true),
           row(L.detailBranch, s.branch ?? L.cardNoBranch, mono: s.branch != null),

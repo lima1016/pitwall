@@ -54,6 +54,8 @@ export interface Session {
   last_prompt: string | null
   pending: PendingRequest | null
   stale: boolean
+  /** 컨텍스트 창 사용률 0~100. owned 세션의 statusLine에서만 온다 (DESIGN.md 4.5). 모르면 null. */
+  context_percent?: number | null
   started_at: string
   updated_at: string
 }
@@ -199,12 +201,17 @@ export type BoardEvent =
   /** 보드에서 답할 수 있는 권한 요청이 생겼다. 카드는 `session.upserted`로도 갱신된다 */
   | { type: 'request.created'; session_id: string; request_id: string; tool_name: string; summary: string }
   | { type: 'request.resolved'; session_id: string; request_id: string; resolution: Resolution }
+  /** Jira 알림 (DESIGN.md M6.5-J1). 웹은 쓰지 않는다(앱 전용) */
+  | { type: 'jira.notice'; notice: unknown }
+  | { type: 'jira.unread'; count: number }
 
 /** 서버 → 클라이언트 터미널 출력. `session_id`는 보낼 때의 현재 id, `data`는 base64 */
 export interface PtyOutput {
   type: 'pty.output'
   session_id: string
   data: string
+  /** true면 그 터미널을 지우고 `data`(서버 링버퍼 전체)부터 다시 그린다. 서버가 출력을 놓쳤을 때 온다 */
+  reset?: boolean
 }
 
 export type ServerMessage = BoardEvent | PtyOutput

@@ -1,0 +1,839 @@
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use chrono::{DateTime, TimeZone, Utc};
+use uuid::Uuid;
+
+use super::*;
+use crate::git;
+use crate::hooks::{HookKind, HookPayload};
+use crate::launch::Launcher;
+use crate::session::registry::Board;
+use crate::session::{Session, Status};
+
+fn at(min: i64) -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 11, 30, 9, 0, 0).unwrap() + chrono::Duration::minutes(min)
+}
+
+fn record(tag: Uuid, session_id: Option<&str>, last: i64) -> SessionRecord {
+    SessionRecord {
+        tag,
+        session_id: session_id.map(str::to_owned),
+        project_id: Some("p1".into()),
+        workspace: PathBuf::from("/w/app"),
+        location: LocationKind::MainFolder,
+        branch: Some("main".into()),
+        started_at: at(0),
+        last_at: at(last),
+        last_status: "working".into(),
+        resumed_from: None,
+        prompted: true,
+    }
+}
+
+fn store_in(dir: &Path) -> SessionStore {
+    SessionStore::load(dir.join(FILE_NAME)).0
+}
+
+// ---- 형식 검사 ----
+
+#[test]
+fn session_id_format_allows_only_safe_ids() {
+    for ok in [
+        "0b6c5f5e-6d3a-4c0b-9a51-3f1f0c2d9e7a",
+        "abc",
+        "A_b-9",
+        &"a".repeat(128),
+    ] {
+        assert!(is_safe_session_id(ok), "{ok:?}");
+    }
+    for bad in [
+        "",
+        "-r",
+        "--resume",
+        "_x",
+        "a b",
+        "a&calc",
+        "100%",
+        "a\"b",
+        "a\nb",
+        "a/b",
+        "a\\b",
+        "a.b",
+        "한글",
+        &"a".repeat(129),
+    ] {
+        assert!(!is_safe_session_id(bad), "{bad:?}");
+    }
+}
+
+// ---- 저장과 읽기 ----
+
+#[test]
+fn missing_file_loads_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, outcome) = SessionStore::load(dir.path().join(FILE_NAME));
+    assert_eq!(outcome, LoadOutcome::Missing);
+    assert!(store.records().is_empty());
+}
+
+#[test]
+fn save_and_load_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = store_in(dir.path());
+    let a = record(Uuid::new_v4(), Some("s-a"), 1);
+    assert!(store.upsert(a.clone()));
+    store.save().unwrap();
+
+    let (loaded, outcome) = SessionStore::load(dir.path().join(FILE_NAME));
+    assert_eq!(outcome, LoadOutcome::Loaded);
+    assert_eq!(loaded.records(), &[a]);
+
+    let text = std::fs::read_to_string(dir.path().join(FILE_NAME)).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(v["version"], 1);
+    assert_eq!(v["sessions"][0]["session_id"], "s-a");
+    assert_eq!(v["sessions"][0]["location"], "main_folder");
+}
+
+#[test]
+fn save_is_atomic_and_leaves_no_temp_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = store_in(&dir.path().join("nested"));
+    store.upsert(record(Uuid::new_v4(), Some("s"), 1));
+    // 폴더가 없어도 만든다.
+    store.save().unwrap();
+    let names: Vec<String> = std::fs::read_dir(dir.path().join("nested"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, vec![FILE_NAME.to_owned()]);
+
+    // 남은 임시 파일이 있어도(이전 쓰기 중 끊김) 덮어쓰고 바꿔 끼운다.
+    let tmp = dir.path().join("nested").join(format!("{FILE_NAME}.tmp"));
+    std::fs::write(&tmp, "garbage").unwrap();
+    store.upsert(record(Uuid::new_v4(), Some("t"), 2));
+    store.save().unwrap();
+    assert!(!tmp.exists());
+    let (loaded, _) = SessionStore::load(dir.path().join("nested").join(FILE_NAME));
+    assert_eq!(loaded.records().len(), 2);
+}
+
+#[test]
+fn broken_file_is_backed_up_not_overwritten() {
+    for content in [
+        "{ not json",
+        r#"{"version": 2, "sessions": []}"#,
+        r#"["a"]"#,
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        std::fs::write(&path, content).unwrap();
+        let (mut store, outcome) = SessionStore::load(path.clone());
+        let LoadOutcome::Broken {
+            backup: Some(backup),
+        } = outcome
+        else {
+            panic!("{outcome:?}")
+        };
+        assert!(store.records().is_empty());
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), content);
+        let name = backup.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(
+            name.starts_with("sessions.broken-") && name.ends_with(".json"),
+            "{name}"
+        );
+        assert_eq!(backup.parent(), path.parent());
+        // 새로 쓰면 원래 이름에 새 파일이 생기고 백업은 그대로다.
+        store.upsert(record(Uuid::new_v4(), Some("s"), 1));
+        store.save().unwrap();
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), content);
+        assert_eq!(SessionStore::load(path).1, LoadOutcome::Loaded);
+    }
+}
+
+#[test]
+fn bad_entries_are_skipped_and_unknown_fields_ignored() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(FILE_NAME);
+    let good = record(Uuid::new_v4(), Some("ok"), 1);
+    let mut good_json = serde_json::to_value(&good).unwrap();
+    good_json["future_field"] = "x".into();
+    let doc = serde_json::json!({
+        "version": 1,
+        "sessions": [good_json, {"tag": "not-a-uuid"}, 42],
+        "extra": true
+    });
+    std::fs::write(&path, doc.to_string()).unwrap();
+    let (store, outcome) = SessionStore::load(path);
+    assert_eq!(outcome, LoadOutcome::Loaded);
+    assert_eq!(store.records(), &[good]);
+}
+
+#[test]
+fn keeps_at_most_fifty_dropping_oldest() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = store_in(dir.path());
+    let tags: Vec<Uuid> = (0..MAX_RECORDS + 5).map(|_| Uuid::new_v4()).collect();
+    for (i, tag) in tags.iter().enumerate() {
+        store.upsert(record(*tag, Some(&format!("s{i}")), i as i64));
+    }
+    assert_eq!(store.records().len(), MAX_RECORDS);
+    // 최근 순이고, 가장 오래된 5개가 빠졌다.
+    assert_eq!(store.records()[0].tag, *tags.last().unwrap());
+    assert!(!store.records().iter().any(|r| r.tag == tags[4]));
+    assert!(store.records().iter().any(|r| r.tag == tags[5]));
+
+    store.save().unwrap();
+    // 손으로 늘린 파일도 읽을 때 자른다.
+    let path = dir.path().join(FILE_NAME);
+    let mut v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let extra = serde_json::to_value(record(Uuid::new_v4(), Some("old"), -10)).unwrap();
+    v["sessions"].as_array_mut().unwrap().push(extra);
+    std::fs::write(&path, v.to_string()).unwrap();
+    let (loaded, _) = SessionStore::load(path);
+    assert_eq!(loaded.records().len(), MAX_RECORDS);
+    assert!(
+        !loaded
+            .records()
+            .iter()
+            .any(|r| r.session_id.as_deref() == Some("old"))
+    );
+}
+
+#[test]
+fn upsert_reports_only_meaningful_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = store_in(dir.path());
+    let tag = Uuid::new_v4();
+    let mut r = record(tag, None, 1);
+    assert!(store.upsert(r.clone()), "새 기록");
+    r.last_at = at(2);
+    r.last_status = "idle".into();
+    assert!(
+        !store.upsert(r.clone()),
+        "살아 있는 상태끼리 바뀐 것은 쓰지 않는다"
+    );
+    r.session_id = Some("s1".into());
+    assert!(store.upsert(r.clone()), "id 묶기");
+    r.last_status = "ended".into();
+    assert!(store.upsert(r.clone()), "끝남");
+    r.last_status = "stopped".into();
+    assert!(store.upsert(r.clone()), "다른 끝남");
+    r.last_status = "starting".into();
+    assert!(store.upsert(r.clone()), "끝남에서 살아남");
+    r.branch = Some("other".into());
+    assert!(store.upsert(r.clone()), "브랜치");
+    assert_eq!(store.records().len(), 1);
+}
+
+#[test]
+fn same_session_id_keeps_only_newest_and_resume_replaces_origin() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = store_in(dir.path());
+    let (a, b, c) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    store.upsert(record(a, Some("s1"), 1));
+    store.upsert(record(b, Some("s1"), 2));
+    assert_eq!(store.records().len(), 1);
+    assert_eq!(store.records()[0].tag, b);
+
+    // 이어서 띄운 세션이 새 id를 받으면 원래 기록을 지운다.
+    let mut resumed = record(c, None, 3);
+    resumed.resumed_from = Some("s1".into());
+    store.upsert(resumed.clone());
+    assert_eq!(
+        store.records().len(),
+        2,
+        "id를 받기 전에는 원래 기록을 둔다"
+    );
+    resumed.session_id = Some("s2".into());
+    store.upsert(resumed);
+    assert_eq!(store.records().len(), 1);
+    assert_eq!(store.records()[0].session_id.as_deref(), Some("s2"));
+}
+
+#[test]
+fn remove_session_id_drops_all_matching() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = store_in(dir.path());
+    store.upsert(record(Uuid::new_v4(), Some("s1"), 1));
+    store.upsert(record(Uuid::new_v4(), Some("s2"), 2));
+    assert!(store.remove_session_id("s1"));
+    assert!(!store.remove_session_id("s1"));
+    assert_eq!(store.records().len(), 1);
+}
+
+// ---- 보드에서 기록하기 ----
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+    repo: PathBuf,
+    board: Arc<Board>,
+    project_id: String,
+}
+
+fn fixture() -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let root = paths::normalize(dir.path());
+    let repo = git::tests::init_repo(&root);
+    let board = Arc::new(Board::load(root.join("config.toml")).unwrap());
+    let project_id = board.add_project(&repo).unwrap().id;
+    Fixture {
+        _dir: dir,
+        root,
+        repo,
+        board,
+        project_id,
+    }
+}
+
+fn hook(board: &Board, kind: HookKind, json: serde_json::Value, tag: Option<Uuid>) {
+    let payload = HookPayload::parse(json.to_string().as_bytes()).unwrap();
+    board.handle_hook_tagged(kind, &payload, tag, Utc::now());
+}
+
+fn owned(f: &Fixture, sid: &str) -> (Uuid, Session) {
+    let tag = Uuid::new_v4();
+    f.board
+        .register_owned(tag, f.repo.clone(), Some("main".into()), Utc::now());
+    hook(
+        &f.board,
+        HookKind::SessionStart,
+        serde_json::json!({"session_id": sid, "cwd": f.repo}),
+        Some(tag),
+    );
+    let s = f
+        .board
+        .sessions(None)
+        .into_iter()
+        .find(|s| s.origin.tag() == Some(tag))
+        .unwrap();
+    (tag, s)
+}
+
+fn observe_all(r: &Restore, board: &Board) {
+    for s in board.sessions(None) {
+        r.observe(&s, board).unwrap();
+    }
+}
+
+#[test]
+fn observe_records_owned_sessions_only() {
+    let f = fixture();
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let tag = Uuid::new_v4();
+    let s = f
+        .board
+        .register_owned(tag, f.repo.clone(), Some("main".into()), Utc::now());
+    assert!(r.observe(&s, &f.board).unwrap(), "만들 때 쓴다");
+    // observed 세션은 남기지 않는다.
+    hook(
+        &f.board,
+        HookKind::SessionStart,
+        serde_json::json!({"session_id": "observed-1", "cwd": f.repo}),
+        None,
+    );
+    observe_all(&r, &f.board);
+    let (store, _) = SessionStore::load(f.root.join(FILE_NAME));
+    assert_eq!(store.records().len(), 1);
+    let rec = &store.records()[0];
+    assert_eq!(rec.tag, tag);
+    assert_eq!(rec.session_id, None, "묶이기 전에는 id가 없다");
+    assert_eq!(rec.project_id.as_deref(), Some(f.project_id.as_str()));
+    assert_eq!(rec.location, LocationKind::MainFolder);
+    assert_eq!(rec.last_status, "starting");
+}
+
+#[test]
+fn observe_follows_binding_worktree_and_end() {
+    let f = fixture();
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let wt = f.root.join("app-x");
+    git::add_worktree(&f.repo, &wt, "x").unwrap();
+    let tag = Uuid::new_v4();
+    let s = f
+        .board
+        .register_owned(tag, paths::normalize(&wt), Some("x".into()), Utc::now());
+    r.observe(&s, &f.board).unwrap();
+    hook(
+        &f.board,
+        HookKind::SessionStart,
+        serde_json::json!({"session_id": "sid-1", "cwd": wt}),
+        Some(tag),
+    );
+    observe_all(&r, &f.board);
+    f.board.process_exited(tag, true, Utc::now());
+    observe_all(&r, &f.board);
+
+    let (store, _) = SessionStore::load(f.root.join(FILE_NAME));
+    let rec = &store.records()[0];
+    assert_eq!(rec.session_id.as_deref(), Some("sid-1"));
+    assert_eq!(rec.location, LocationKind::Worktree);
+    assert_eq!(rec.branch.as_deref(), Some("x"));
+    assert_eq!(rec.last_status, "ended");
+    assert_eq!(paths::compare_key(&rec.workspace), paths::compare_key(&wt));
+}
+
+#[test]
+fn prompts_and_tool_input_never_reach_the_file() {
+    let f = fixture();
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let (tag, _) = owned(&f, "sid-secret");
+    hook(
+        &f.board,
+        HookKind::UserPromptSubmit,
+        serde_json::json!({"session_id": "sid-secret", "cwd": f.repo,
+            "prompt": "SECRET-PROMPT-1234"}),
+        Some(tag),
+    );
+    hook(
+        &f.board,
+        HookKind::PreToolUse,
+        serde_json::json!({"session_id": "sid-secret", "cwd": f.repo,
+            "tool_name": "Bash", "tool_input": {"command": "echo SECRET-TOOL-5678"}}),
+        Some(tag),
+    );
+    let s = f.board.sessions(None).remove(0);
+    assert!(s.last_prompt.is_some() || s.current_activity.is_some());
+    observe_all(&r, &f.board);
+    f.board.process_exited(tag, true, Utc::now());
+    observe_all(&r, &f.board);
+    let text = std::fs::read_to_string(f.root.join(FILE_NAME)).unwrap();
+    assert!(text.contains("sid-secret"));
+    assert!(!text.contains("SECRET-PROMPT"), "{text}");
+    assert!(!text.contains("SECRET-TOOL"), "{text}");
+}
+
+// ---- 이어서 할 수 있는 조건 ----
+
+fn seed(f: &Fixture, recs: &[SessionRecord]) {
+    let mut store = SessionStore::load(f.root.join(FILE_NAME)).0;
+    for r in recs {
+        store.upsert(r.clone());
+    }
+    store.save().unwrap();
+}
+
+fn rec_for(f: &Fixture, sid: Option<&str>, last: i64) -> SessionRecord {
+    SessionRecord {
+        project_id: Some(f.project_id.clone()),
+        workspace: f.repo.clone(),
+        ..record(Uuid::new_v4(), sid, last)
+    }
+}
+
+fn ids(list: &[Resumable]) -> Vec<String> {
+    list.iter().map(|r| r.session_id.clone()).collect()
+}
+
+#[test]
+fn resumable_conditions() {
+    let f = fixture();
+    let gone = f.root.join("deleted-worktree");
+    let mut no_folder = rec_for(&f, Some("no-folder"), 5);
+    no_folder.workspace = gone;
+    let mut other_project = rec_for(&f, Some("other-project"), 6);
+    other_project.project_id = Some("nope".into());
+    let mut unsafe_id = rec_for(&f, None, 7);
+    unsafe_id.session_id = Some("-rf".into());
+    seed(
+        &f,
+        &[
+            rec_for(&f, Some("ok-old"), 1),
+            rec_for(&f, Some("ok-new"), 3),
+            rec_for(&f, None, 4),
+            no_folder,
+            other_project,
+            unsafe_id,
+            rec_for(&f, Some("live"), 8),
+        ],
+    );
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    // 지금 살아 있는 세션과 겹친다 (바깥에서 이미 이어서 열었다).
+    hook(
+        &f.board,
+        HookKind::SessionStart,
+        serde_json::json!({"session_id": "live", "cwd": f.repo}),
+        None,
+    );
+    let list = r.list(&f.board);
+    assert_eq!(ids(&list), vec!["ok-new", "ok-old"]);
+    assert_eq!(list[0].location, LocationKind::MainFolder);
+    assert_eq!(list[0].project_id, f.project_id);
+
+    // 살아 있던 세션이 끝나면 다시 보인다.
+    hook(
+        &f.board,
+        HookKind::SessionEnd,
+        serde_json::json!({"session_id": "live", "cwd": f.repo}),
+        None,
+    );
+    assert_eq!(ids(&r.list(&f.board)), vec!["live", "ok-new", "ok-old"]);
+}
+
+fn prompt(f: &Fixture, sid: &str, tag: Uuid) {
+    hook(
+        &f.board,
+        HookKind::UserPromptSubmit,
+        serde_json::json!({"session_id": sid, "cwd": f.repo, "prompt": "hi"}),
+        Some(tag),
+    );
+}
+
+/// 2026-12-02: 이번 실행에서 끝난 세션도 서버를 다시 켜지 않고 바로 목록에 나온다.
+#[test]
+fn sessions_ended_this_run_become_resumable() {
+    let f = fixture();
+    let (r, outcome) = Restore::open(f.root.join(FILE_NAME));
+    assert_eq!(outcome, LoadOutcome::Missing);
+    let (tag, _) = owned(&f, "this-run");
+    prompt(&f, "this-run", tag);
+    observe_all(&r, &f.board);
+    assert!(r.list(&f.board).is_empty(), "살아 있는 동안은 목록에 없다");
+    f.board.process_exited(tag, true, Utc::now());
+    observe_all(&r, &f.board);
+    assert_eq!(ids(&r.list(&f.board)), vec!["this-run"]);
+    // 다시 켜도 그대로 하나.
+    let (r2, _) = Restore::open(f.root.join(FILE_NAME));
+    assert_eq!(ids(&r2.list(&f.board)), vec!["this-run"]);
+}
+
+/// 2026-12-02: 지시를 한 번도 받지 않은 세션은 대화 기록이 없어 `--resume`이 실패한다. 목록에 넣지 않는다.
+#[test]
+fn never_prompted_sessions_are_not_resumable() {
+    let f = fixture();
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let (tag, _) = owned(&f, "no-prompt");
+    f.board.process_exited(tag, true, Utc::now());
+    observe_all(&r, &f.board);
+    assert!(r.list(&f.board).is_empty());
+    let (r2, _) = Restore::open(f.root.join(FILE_NAME));
+    assert!(r2.list(&f.board).is_empty(), "다시 켜도 없다");
+    // `prompted`가 없는 예전 파일의 기록도 넣지 않는다.
+    let mut old = rec_for(&f, Some("legacy"), 1);
+    old.prompted = false;
+    seed(&f, &[old]);
+    let (r3, _) = Restore::open(f.root.join(FILE_NAME));
+    assert!(r3.list(&f.board).is_empty());
+}
+
+/// [이어서 하기]로 띄운 세션은 새 지시 없이 끝나도 이어 받은 대화가 있으니 다시 목록에 나온다.
+#[test]
+fn resumed_session_keeps_prompted_and_returns_to_list() {
+    let f = fixture();
+    seed(&f, &[rec_for(&f, Some(SID), 1)]);
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let launcher = Launcher::with_program(f.board.clone(), fake_claude(&f.root).to_string_lossy());
+    let s = r.resume(&launcher, SID).unwrap();
+    let tag = s.origin.tag().unwrap();
+    hook(
+        &f.board,
+        HookKind::SessionStart,
+        serde_json::json!({"session_id": SID, "cwd": f.repo, "source": "resume"}),
+        Some(tag),
+    );
+    observe_all(&r, &f.board);
+    assert!(r.list(&f.board).is_empty());
+    f.board.process_exited(tag, true, Utc::now());
+    observe_all(&r, &f.board);
+    assert_eq!(ids(&r.list(&f.board)), vec![SID]);
+}
+
+#[test]
+fn forget_removes_from_list_and_file() {
+    let f = fixture();
+    seed(&f, &[rec_for(&f, Some("a"), 1), rec_for(&f, Some("b"), 2)]);
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    assert!(matches!(r.forget("-x"), Err(ForgetError::InvalidId)));
+    assert!(matches!(r.forget("zzz"), Err(ForgetError::NotFound)));
+    r.forget("a").unwrap();
+    assert_eq!(ids(&r.list(&f.board)), vec!["b"]);
+    let (store, _) = SessionStore::load(f.root.join(FILE_NAME));
+    assert_eq!(store.records().len(), 1);
+    assert!(matches!(r.forget("a"), Err(ForgetError::NotFound)));
+}
+
+// ---- 이어서 하기 ----
+
+/// 받은 인자를 그대로 출력하고 끝나는 가짜 claude.
+pub(crate) fn fake_claude(dir: &Path) -> PathBuf {
+    if cfg!(windows) {
+        let p = dir.join("fake-claude.cmd");
+        std::fs::write(&p, "@echo off\r\necho ARGS=%*\r\n").unwrap();
+        p
+    } else {
+        let p = dir.join("fake-claude");
+        std::fs::write(&p, "#!/bin/sh\necho \"ARGS=$*\"\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        p
+    }
+}
+
+pub(crate) fn wait_output(launcher: &Launcher, id: &str, want: &str) -> String {
+    let start = Instant::now();
+    loop {
+        let (_, att) = launcher.attach(id).unwrap();
+        let text = String::from_utf8_lossy(&att.backlog).into_owned();
+        if text.contains(want) {
+            return text;
+        }
+        assert!(start.elapsed() < Duration::from_secs(15), "{text:?}");
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
+const SID: &str = "0b6c5f5e-6d3a-4c0b-9a51-3f1f0c2d9e7a";
+
+#[test]
+fn resume_runs_claude_with_resume_flag_in_same_folder() {
+    let f = fixture();
+    let wt = f.root.join("app-y");
+    git::add_worktree(&f.repo, &wt, "y").unwrap();
+    let mut rec = rec_for(&f, Some(SID), 1);
+    rec.workspace = paths::normalize(&wt);
+    rec.location = LocationKind::Worktree;
+    seed(&f, &[rec]);
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let launcher = Launcher::with_program(f.board.clone(), fake_claude(&f.root).to_string_lossy());
+
+    let s = r.resume(&launcher, SID).unwrap();
+    assert_eq!(paths::compare_key(&s.workspace), paths::compare_key(&wt));
+    assert_eq!(s.branch.as_deref(), Some("y"));
+    let tag = s.origin.tag().expect("owned");
+    assert_eq!(s.id, tag.to_string(), "새 tag로 띄운다");
+    wait_output(&launcher, &s.id, &format!("ARGS=--resume {SID}"));
+
+    // 목록에서 빠지고, 새 기록에 이어 받은 id가 붙는다.
+    assert!(r.list(&f.board).is_empty());
+    assert!(matches!(
+        r.resume(&launcher, SID),
+        Err(ResumeError::NotFound)
+    ));
+    let (store, _) = SessionStore::load(f.root.join(FILE_NAME));
+    let new = store.records().iter().find(|x| x.tag == tag).unwrap();
+    assert_eq!(new.resumed_from.as_deref(), Some(SID));
+
+    // 첫 hook이 같은 id로 오면 새 tag에 묶이고 원래 기록은 한 줄로 합쳐진다.
+    hook(
+        &f.board,
+        HookKind::SessionStart,
+        serde_json::json!({"session_id": SID, "cwd": wt, "source": "resume"}),
+        Some(tag),
+    );
+    observe_all(&r, &f.board);
+    let (store, _) = SessionStore::load(f.root.join(FILE_NAME));
+    assert_eq!(store.records().len(), 1);
+    assert_eq!(store.records()[0].tag, tag);
+    assert_eq!(store.records()[0].session_id.as_deref(), Some(SID));
+}
+
+#[test]
+fn resume_errors() {
+    let f = fixture();
+    let mut stray = rec_for(&f, Some("stray"), 2);
+    stray.workspace = f.root.clone(); // 프로젝트 폴더도 worktree도 아니다
+    seed(&f, &[rec_for(&f, Some(SID), 1), stray]);
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let launcher = Launcher::with_program(f.board.clone(), fake_claude(&f.root).to_string_lossy());
+
+    assert!(matches!(
+        r.resume(&launcher, "-x"),
+        Err(ResumeError::InvalidId)
+    ));
+    assert!(matches!(
+        r.resume(&launcher, "unknown"),
+        Err(ResumeError::NotFound)
+    ));
+    assert!(matches!(
+        r.resume(&launcher, "stray"),
+        Err(ResumeError::UnknownWorktree(_))
+    ));
+    assert_eq!(
+        ids(&r.list(&f.board)),
+        vec!["stray", SID],
+        "실패하면 목록에 남는다"
+    );
+
+    // 같은 id가 보드에서 살아 있으면 409 감.
+    hook(
+        &f.board,
+        HookKind::SessionStart,
+        serde_json::json!({"session_id": SID, "cwd": f.repo}),
+        None,
+    );
+    assert!(matches!(
+        r.resume(&launcher, SID),
+        Err(ResumeError::Running)
+    ));
+
+    // 끝난 세션이면 보드에서 지우고 이어서 연다.
+    hook(
+        &f.board,
+        HookKind::SessionEnd,
+        serde_json::json!({"session_id": SID, "cwd": f.repo}),
+        None,
+    );
+    let s = r.resume(&launcher, SID).unwrap();
+    assert!(!f.board.sessions(None).iter().any(|x| x.id == SID));
+    assert!(f.board.sessions(None).iter().any(|x| x.id == s.id));
+    wait_output(&launcher, &s.id, "ARGS=--resume");
+
+    // 실행 파일이 없으면 실패하고 목록에 남는다.
+    seed(&f, &[rec_for(&f, Some("again"), 9)]);
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let missing = Launcher::with_program(f.board.clone(), "pitwall-test-no-such-program");
+    assert!(matches!(
+        r.resume(&missing, "again"),
+        Err(ResumeError::Launch(_))
+    ));
+    assert!(ids(&r.list(&f.board)).contains(&"again".to_owned()));
+}
+
+#[test]
+fn status_names_match_api() {
+    assert_eq!(status_name(Status::NeedsPermission), "needs_permission");
+    assert_eq!(status_name(Status::Ended), "ended");
+}
+
+/// 이어서 띄운 세션이 hook 하나 없이 실패로 끝나면(대화 기록이 지워짐 등) 원래 기록도 지운다.
+#[test]
+fn failed_resume_without_binding_drops_origin() {
+    let f = fixture();
+    let tag = Uuid::new_v4();
+    seed(
+        &f,
+        &[
+            rec_for(&f, Some("gone"), 0),
+            SessionRecord {
+                resumed_from: Some("gone".into()),
+                ..rec_for(&f, None, 1)
+            },
+        ],
+    );
+    let mut store = SessionStore::load(f.root.join(FILE_NAME)).0;
+    let mut resumed = store.records()[0].clone();
+    if resumed.resumed_from.is_none() {
+        resumed = store.records()[1].clone();
+    }
+    store.remove_tag(resumed.tag);
+    store.upsert(SessionRecord { tag, ..resumed });
+    store.save().unwrap();
+
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    f.board
+        .register_owned(tag, f.repo.clone(), Some("main".into()), Utc::now());
+    f.board.process_exited(tag, false, Utc::now());
+    observe_all(&r, &f.board);
+
+    let (store, _) = SessionStore::load(f.root.join(FILE_NAME));
+    assert!(store.records().is_empty(), "{:?}", store.records());
+}
+
+/// 한 번이라도 묶였던 세션이 실패로 끝난 것은 그대로 이어서 할 수 있다.
+#[test]
+fn failed_session_with_binding_is_kept() {
+    let f = fixture();
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let (tag, _) = owned(&f, "sid-1");
+    f.board.process_exited(tag, false, Utc::now());
+    observe_all(&r, &f.board);
+    let (store, _) = SessionStore::load(f.root.join(FILE_NAME));
+    assert_eq!(store.records()[0].session_id.as_deref(), Some("sid-1"));
+    assert_eq!(store.records()[0].last_status, "failed");
+}
+
+/// 디스크 정리(M6.9)가 지우지 말아야 할 대화: 파일에 있는 모든 `session_id`.
+#[test]
+fn known_session_ids_lists_every_recorded_id() {
+    let f = fixture();
+    seed(
+        &f,
+        &[
+            rec_for(&f, Some("a"), 0),
+            rec_for(&f, Some("b"), 1),
+            rec_for(&f, None, 2),
+        ],
+    );
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let mut ids: Vec<String> = r.known_session_ids().into_iter().collect();
+    ids.sort();
+    assert_eq!(ids, ["a", "b"]);
+}
+
+/// 세션 hook(#93): [이어서 하기]도 `--settings <파일>`을 `--resume`보다 앞에 넣어 띄운다.
+/// 빠지면 서버가 그 owned 세션의 hook을 버려 상태가 바뀌지 않는다.
+#[test]
+fn resume_passes_session_settings_first() {
+    let f = fixture();
+    seed(&f, &[rec_for(&f, Some(SID), 1)]);
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let settings = f.root.join("session-hooks.json");
+    let launcher = Launcher::with_program(f.board.clone(), fake_claude(&f.root).to_string_lossy())
+        .with_session_settings(settings.clone());
+    assert!(launcher.uses_session_hooks());
+    let s = r.resume(&launcher, SID).unwrap();
+    wait_output(
+        &launcher,
+        &s.id,
+        &format!("ARGS=--settings {} --resume {SID}", settings.display()),
+    );
+}
+
+// ---- 대화 기록 파일 확인 (CLAUDE.md 예외 2, 2026-12-02 "orca처럼") ----
+
+/// 대화 기록 파일이 없는 세션은 목록에 넣지 않는다. 파일 이름만 보고 내용은 읽지 않는다.
+#[test]
+fn list_hides_sessions_without_a_transcript_file() {
+    let f = fixture();
+    seed(
+        &f,
+        &[
+            rec_for(&f, Some("has-file"), 2),
+            rec_for(&f, Some("no-file"), 1),
+        ],
+    );
+    let projects = f.root.join("claude-projects");
+    std::fs::create_dir_all(projects.join("C--git-app")).unwrap();
+    std::fs::create_dir_all(projects.join("C--git-other")).unwrap();
+    std::fs::write(projects.join("C--git-other").join("has-file.jsonl"), b"").unwrap();
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let r = r.with_transcripts(projects);
+    assert_eq!(
+        ids(&r.list(&f.board)),
+        vec!["has-file"],
+        "어느 프로젝트 폴더에 있든 찾는다"
+    );
+}
+
+/// 대화 기록 폴더를 못 찾으면 "모름"으로 보고 빼지 않는다 (예전 동작).
+#[test]
+fn missing_projects_dir_does_not_hide_anything() {
+    let f = fixture();
+    seed(&f, &[rec_for(&f, Some("a"), 1)]);
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let r = r.with_transcripts(f.root.join("no-such-dir"));
+    assert_eq!(ids(&r.list(&f.board)), vec!["a"]);
+}
+
+/// [이어서]도 같은 조건을 본다: 기록 파일이 없으면 띄우지 않는다.
+#[test]
+fn resume_refuses_without_a_transcript_file() {
+    let f = fixture();
+    seed(&f, &[rec_for(&f, Some(SID), 1)]);
+    let projects = f.root.join("claude-projects");
+    std::fs::create_dir_all(projects.join("x")).unwrap();
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let r = r.with_transcripts(projects);
+    let launcher = Launcher::with_program(f.board.clone(), fake_claude(&f.root).to_string_lossy());
+    assert!(matches!(
+        r.resume(&launcher, SID),
+        Err(ResumeError::NotFound)
+    ));
+}

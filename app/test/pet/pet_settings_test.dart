@@ -21,11 +21,55 @@ void main() {
   Map<String, Object?> readJson() => jsonDecode(file.readAsStringSync()) as Map<String, Object?>;
 
   group('PetSettings.fromJson', () {
-    test('없거나 객체가 아니면 기본값 (켜짐, 사이드바, 64, 말풍선 켬, 내장 펫)', () {
+    test('자리: place.x·y(0~1로 맞춤), 깨진 값은 그 값만 기본(오른쪽 아래). 저장하고 다시 읽으면 같다', () {
+      final s = PetSettings.fromJson({
+        'place': {'x': 0.25, 'y': 3},
+      });
+      expect((s.x, s.y), (0.25, 1.0));
+      final broken = PetSettings.fromJson({
+        'place': {'x': 'a', 'y': double.nan},
+      });
+      expect((broken.x, broken.y), (defaultPetX, defaultPetY));
+      expect(PetSettings.fromJson({'place': 3}).x, defaultPetX);
+      final back = PetSettings.fromJson(s.toJson());
+      expect((back.x, back.y), (0.25, 1.0));
+      expect(s.toJson().containsKey('position'), isFalse, reason: '예전 위치 선택은 저장하지 않는다');
+    });
+
+    test('예전 position을 옮겨 읽는다: corner = 오른쪽 아래, sidebar·없음 = 기본 자리. place가 있으면 place', () {
+      expect(PetSettings.fromJson({'position': 'corner'}).x, 1);
+      expect(PetSettings.fromJson({'position': 'corner'}).y, 0);
+      expect(PetSettings.fromJson({'position': 'sidebar'}).x, defaultPetX);
+      // #87 버전이 저장한 끌어 놓은 자리(position free + free.x·y)는 그대로 이어받는다.
+      final old = PetSettings.fromJson({
+        'position': 'free',
+        'free': {'x': 0.3, 'y': 0.7},
+      });
+      expect((old.x, old.y), (0.3, 0.7));
+      expect(old.toJson().containsKey('free'), isFalse);
+      expect(
+        PetSettings.fromJson({
+          'position': 'corner',
+          'place': {'x': 0.1, 'y': 0.2},
+        }).x,
+        0.1,
+      );
+    });
+
+    test('흐리게: 0~0.8, 5% 단위. 깨졌으면 0. 저장하고 다시 읽으면 같다', () {
+      expect(PetSettings.fromJson({'fade': 0.33}).fade, 0.35);
+      expect(PetSettings.fromJson({'fade': 5}).fade, maxPetFade);
+      expect(PetSettings.fromJson({'fade': -1}).fade, 0);
+      expect(PetSettings.fromJson({'fade': 'x'}).fade, 0);
+      expect(PetSettings.fromJson(const PetSettings(fade: 0.4).toJson()).fade, 0.4);
+    });
+
+    test('없거나 객체가 아니면 기본값 (켜짐, 오른쪽 아래, 64, 흐리게 0, 말풍선 켬, 내장 펫)', () {
       for (final v in [null, 'x', 3, <Object?>[]]) {
         final s = PetSettings.fromJson(v);
         expect(s.enabled, isTrue);
-        expect(s.position, PetPosition.sidebar);
+        expect((s.x, s.y), (1.0, 0.0));
+        expect(s.fade, 0);
         expect(s.size, 64);
         expect(s.bubble, isTrue);
         expect(s.selected, isNull);
@@ -42,7 +86,7 @@ void main() {
         'selected': 7,
       });
       expect(s.enabled, isTrue);
-      expect(s.position, PetPosition.sidebar);
+      expect(s.x, defaultPetX);
       expect(s.size, 64);
       expect(s.bubble, isFalse);
       expect(s.selected, isNull);
@@ -116,7 +160,7 @@ void main() {
       expect(store.load().enabled, isTrue);
       file.writeAsStringSync('{not json');
       expect(store.load().size, 64);
-      expect(PetSettingsStore(null).load().position, PetPosition.sidebar);
+      expect(PetSettingsStore(null).load().x, defaultPetX);
     });
 
     test('저장하면 pet만 바꾸고 theme·server_exe·모르는 필드는 그대로 둔다', () async {
@@ -126,7 +170,9 @@ void main() {
       final store = PetSettingsStore(file);
       const settings = PetSettings(
         enabled: false,
-        position: PetPosition.corner,
+        x: 0.3,
+        y: 0.6,
+        fade: 0.25,
         size: 96,
         bubble: false,
         selected: 'abc',
@@ -145,7 +191,7 @@ void main() {
 
       final back = store.load();
       expect(back.enabled, isFalse);
-      expect(back.position, PetPosition.corner);
+      expect((back.x, back.y, back.fade), (0.3, 0.6, 0.25));
       expect(back.size, 96);
       expect(back.bubble, isFalse);
       expect((json['pet'] as Map).containsKey('max_svg_kb'), isFalse);

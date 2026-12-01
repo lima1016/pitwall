@@ -143,6 +143,48 @@ class StatusBadge extends StatelessWidget {
   }
 }
 
+/// 상태 기호 (DESIGN.md 8.1 "완료 표시"): 완료(`idle`/`ended`) = 체크 `ok`, 실패 = 오류 `bad`, 중지 = 정지 `muted`,
+/// 그 밖은 상태 색 점. 색만으로 구분하지 않게 끝난 상태는 모양이 다르다. 목록 줄·탭이 같이 쓴다.
+class StatusGlyph extends StatelessWidget {
+  const StatusGlyph(this.status, {super.key, this.size = 14});
+  final Status status;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return switch (status) {
+      Status.idle || Status.ended => Icon(Icons.check, size: size, color: p.ok),
+      Status.failed => Icon(Icons.error_outline, size: size, color: p.bad),
+      Status.stopped => Icon(Icons.stop_circle_outlined, size: size, color: p.muted),
+      final st => SizedBox.square(
+        dimension: size,
+        child: Center(
+          child: Container(width: 6, height: 6, decoration: BoxDecoration(color: p.status(st), shape: BoxShape.circle)),
+        ),
+      ),
+    };
+  }
+}
+
+/// 확인하지 않은 완료 점 (accent 7px). 접근성 라벨·툴팁은 "새로 끝남".
+class UnseenDot extends StatelessWidget {
+  const UnseenDot({super.key});
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: L.unseenDone,
+    child: Semantics(
+      label: L.unseenDone,
+      child: Container(
+        width: 7,
+        height: 7,
+        decoration: BoxDecoration(color: context.pal.accent, shape: BoxShape.circle),
+      ),
+    ),
+  );
+}
+
 /// 빈 상태 하나 (DESIGN.md 8.1 "M6.0 UI 개편" 빈 상태, 목업 `.empty`): 44px 둥근 상자 안 아이콘, 제목, 설명,
 /// 선택인 명령 칩(복사), 선택인 행동 버튼. 보드·서버 없음·프로젝트 빈 화면·대시보드·패널이 모두 쓴다.
 class EmptyState extends StatelessWidget {
@@ -300,7 +342,49 @@ class _CommandChipState extends State<CommandChip> {
   }
 }
 
+/// 키보드로 닿고(Tab) Enter/Space로 누를 수 있게 감싼다 (DESIGN.md 8.1 "키보드 접근성", 2026-12-01).
+/// [builder]는 키보드 포커스 표시를 그릴지(`focused`)를 받는다. 마우스 누르기와 호버는 부르는 쪽이 맡는다.
+/// [onActivate]가 null이면 포커스를 받지 않는다. 마우스로 눌러도 포커스를 가져가지 않는다(터미널 포커스 유지).
+class PwFocusable extends StatefulWidget {
+  const PwFocusable({super.key, required this.onActivate, required this.builder, this.focusNode});
+  final VoidCallback? onActivate;
+  final Widget Function(BuildContext context, bool focused) builder;
+  final FocusNode? focusNode;
+
+  @override
+  State<PwFocusable> createState() => _PwFocusableState();
+}
+
+class _PwFocusableState extends State<PwFocusable> {
+  bool _focus = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = widget.onActivate != null;
+    return FocusableActionDetector(
+      focusNode: widget.focusNode,
+      enabled: enabled,
+      // 커서와 호버는 부르는 쪽 MouseRegion이 정한다.
+      mouseCursor: MouseCursor.defer,
+      onShowFocusHighlight: (v) {
+        if (v != _focus) setState(() => _focus = v);
+      },
+      actions: {
+        ActivateIntent: CallbackAction<ActivateIntent>(onInvoke: (_) => widget.onActivate?.call()),
+      },
+      child: widget.builder(context, _focus && enabled),
+    );
+  }
+}
+
+/// 키보드 포커스 표시 (웹 `:focus-visible` outline). 레이아웃을 흔들지 않게 위에 덧그린다.
+BoxDecoration focusRing(BuildContext context, double radius) => BoxDecoration(
+  borderRadius: BorderRadius.circular(radius),
+  border: Border.all(color: context.pal.ring, width: 2),
+);
+
 /// 마우스를 올리면 배경이 한 단계 바뀌는 누를 수 있는 표면. 색을 주지 않으면 팔레트의 fill/fillHover/line.
+/// 누를 수 있으면 키보드로도 닿고(Tab) Enter/Space로 누른다. 포커스면 ring 테두리.
 class HoverSurface extends StatefulWidget {
   const HoverSurface({
     super.key,
@@ -329,6 +413,21 @@ class HoverSurface extends StatefulWidget {
 class _HoverSurfaceState extends State<HoverSurface> {
   bool _hover = false;
 
+  /// 이번 빌드에서 바탕색이 위젯 값으로 바뀌었다(호버가 아니라 선택 표시 등). 그러면 페이드하지 않는다.
+  bool _instant = false;
+
+  @override
+  void didUpdateWidget(HoverSurface old) {
+    super.didUpdateWidget(old);
+    _instant = old.color != widget.color;
+  }
+
+  @override
+  void setState(VoidCallback fn) {
+    _instant = false;
+    super.setState(fn);
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
@@ -339,19 +438,24 @@ class _HoverSurfaceState extends State<HoverSurface> {
       cursor: tappable ? SystemMouseCursors.click : MouseCursor.defer,
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
-          padding: widget.padding,
-          decoration: BoxDecoration(
-            // 호버색이 반투명이면 바탕 위에 겹쳐 칠한다 (라이트의 흰 카드 위 4% 검정).
-            color: _hover && tappable ? Color.alphaBlend(hover, base) : base,
-            borderRadius: BorderRadius.circular(widget.radius),
-            border: widget.noBorder ? null : Border.all(color: widget.borderColor ?? p.line),
+      child: PwFocusable(
+        onActivate: widget.onTap,
+        builder: (context, focused) => GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            // 바탕색(선택 표시)이 바뀐 빌드는 바로, 호버만 페이드 (2026-12-02: 탭을 오가면 줄이 깜빡였다).
+            duration: _instant ? Duration.zero : const Duration(milliseconds: 120),
+            padding: widget.padding,
+            decoration: BoxDecoration(
+              // 호버색이 반투명이면 바탕 위에 겹쳐 칠한다 (라이트의 흰 카드 위 4% 검정).
+              color: _hover && tappable ? Color.alphaBlend(hover, base) : base,
+              borderRadius: BorderRadius.circular(widget.radius),
+              border: widget.noBorder ? null : Border.all(color: widget.borderColor ?? p.line),
+            ),
+            foregroundDecoration: focused ? focusRing(context, widget.radius) : null,
+            child: widget.child,
           ),
-          child: widget.child,
         ),
       ),
     );
@@ -530,11 +634,16 @@ class Segmented<T> extends StatelessWidget {
         excludeSemantics: true,
         child: MouseRegion(
           cursor: SystemMouseCursors.click,
-          child: GestureDetector(
-            key: ValueKey('$keyPrefix-${o.id}'),
-            behavior: HitTestBehavior.opaque,
-            onTap: () => onChanged(o.value),
-            child: pill,
+          child: PwFocusable(
+            onActivate: () => onChanged(o.value),
+            builder: (context, focused) => GestureDetector(
+              key: ValueKey('$keyPrefix-${o.id}'),
+              behavior: HitTestBehavior.opaque,
+              onTap: () => onChanged(o.value),
+              child: focused
+                  ? DecoratedBox(position: DecorationPosition.foreground, decoration: focusRing(context, R.sm), child: pill)
+                  : pill,
+            ),
           ),
         ),
       );
@@ -643,4 +752,17 @@ Duration untilNextAgoUnit(Duration elapsed) {
       ? hour
       : day;
   return Duration(milliseconds: step - ms % step);
+}
+
+/// 바이트 크기: 1024 단위, 소수 한 자리 (예: `512 B`, `1.5 KB`, `2.0 GB`).
+String formatBytes(int bytes) {
+  if (bytes < 1024) return '${bytes < 0 ? 0 : bytes} B';
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  var v = bytes / 1024;
+  var i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return '${v.toStringAsFixed(1)} ${units[i]}';
 }

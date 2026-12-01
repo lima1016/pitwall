@@ -139,6 +139,48 @@ pub fn summary(repo: &Path) -> Result<GitSummary, GitError> {
     })
 }
 
+/// `git worktree list --porcelain`. 저장소가 아니면 git 오류.
+pub fn worktrees(repo: &Path) -> Result<Vec<Worktree>, GitError> {
+    git_readonly(repo, &["worktree", "list", "--porcelain"]).map(|s| parse_worktrees(&s))
+}
+
+/// 추적 파일과 무시되지 않은 새 파일 (`ls-files -z`, NUL 구분 원문). 파일 API용 (DESIGN.md 6.1).
+pub fn ls_files(dir: &Path) -> Result<String, GitError> {
+    git_readonly(
+        dir,
+        &[
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+        ],
+    )
+}
+
+/// `rel`(`dir` 기준 상대 경로)이 git 무시 대상인지. 추적 중인 파일은 무시 대상이 아니다.
+pub fn is_ignored(dir: &Path, rel: &str) -> Result<bool, GitError> {
+    let out = command("git")
+        .arg("--no-optional-locks")
+        .arg("-C")
+        .arg(dir)
+        .args(["check-ignore", "-q", "--", rel])
+        .output()
+        .map_err(|e| GitError(format!("failed to run git: {e}")))?;
+    match out.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => {
+            let msg = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+            Err(GitError(if msg.is_empty() {
+                format!("git exited with {}", out.status)
+            } else {
+                msg
+            }))
+        }
+    }
+}
+
 /// git 명령 실패. 메시지는 git stderr 그대로 (DESIGN.md 4.6).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
@@ -242,6 +284,134 @@ pub fn current_branch(dir: &Path) -> Option<String> {
     let name = git(dir, &["rev-parse", "--abbrev-ref", "HEAD"])?;
     let name = name.trim();
     (!name.is_empty() && name != "HEAD").then(|| name.to_owned())
+}
+
+// ---- worktree 합치기·정리 (DESIGN.md M6.1 "worktree 동작") ----
+// 사용자가 누를 때만 부른다. 막히는 조건이면 아무것도 바꾸지 않고 돌려준다.
+
+/// worktree 정리 실패.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum WorktreeOpError {
+    /// 그 프로젝트의 `git worktree list`에 없는 경로.
+    #[error("not a worktree of this project")]
+    NotWorktree,
+    /// 메인 폴더(프로젝트 경로)는 지울 수 없다.
+    #[error("the main folder cannot be removed")]
+    MainFolder,
+    /// detached HEAD나 bare worktree.
+    #[error("this worktree has no branch")]
+    NoBranch,
+    /// 지금 상태로는 할 수 없다(커밋 안 된 변경, 살아 있는 세션 등). 아무것도 바꾸지 않았다.
+    #[error("{0}")]
+    Blocked(String),
+    #[error(transparent)]
+    Git(#[from] GitError),
+}
+
+/// 정리 대상: 메인 폴더, worktree 경로(git이 준 그대로), 브랜치.
+struct Target {
+    main: PathBuf,
+    path: PathBuf,
+    branch: String,
+}
+
+fn target(project: &Path, path: &Path) -> Result<Target, WorktreeOpError> {
+    let list = parse_worktrees(&git_readonly(
+        project,
+        &["worktree", "list", "--porcelain"],
+    )?);
+    // git은 메인 worktree를 맨 앞에 준다.
+    let main = list
+        .iter()
+        .find(|w| !w.bare)
+        .map(|w| w.path.clone())
+        .ok_or(WorktreeOpError::NotWorktree)?;
+    let key = crate::paths::compare_key(path);
+    if key == crate::paths::compare_key(project) || key == crate::paths::compare_key(&main) {
+        return Err(WorktreeOpError::MainFolder);
+    }
+    let w = list
+        .into_iter()
+        .find(|w| crate::paths::compare_key(&w.path) == key)
+        .ok_or(WorktreeOpError::NotWorktree)?;
+    match (w.bare, w.branch) {
+        (false, Some(branch)) => Ok(Target {
+            main,
+            path: w.path,
+            branch,
+        }),
+        _ => Err(WorktreeOpError::NoBranch),
+    }
+}
+
+/// 커밋 안 된 변경이 있는지. `untracked`면 추적 안 된 파일도 센다.
+fn has_changes(dir: &Path, untracked: bool) -> Result<bool, GitError> {
+    let flag = if untracked {
+        "--untracked-files=normal"
+    } else {
+        "--untracked-files=no"
+    };
+    Ok(git_readonly(dir, &["status", "--porcelain", flag])?
+        .lines()
+        .any(|l| !l.trim().is_empty()))
+}
+
+/// `a`가 `b`의 조상(또는 같음)인지. 판단할 수 없으면 false.
+fn is_ancestor(dir: &Path, a: &str, b: &str) -> bool {
+    git(dir, &["merge-base", "--is-ancestor", a, b]).is_some()
+}
+
+/// [`remove_worktree`] 결과.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Removed {
+    pub branch: String,
+    /// 메인 폴더 HEAD에 이미 합쳐진 브랜치라 지웠다. false면 브랜치는 남아 있다.
+    pub branch_deleted: bool,
+}
+
+/// worktree를 지운다(`--force` 없음). 브랜치는 메인 폴더 HEAD에 합쳐졌을 때만 `branch -d`로 지운다.
+/// `live_session`이면(그 경로에서 끝나지 않은 세션이 있음) 막는다. 확인은 부르는 쪽이 받는다.
+pub fn remove_worktree(
+    project: &Path,
+    path: &Path,
+    live_session: bool,
+) -> Result<Removed, WorktreeOpError> {
+    let t = target(project, path)?;
+    if live_session {
+        return Err(WorktreeOpError::Blocked(
+            "a session is still running in this worktree. Stop it first.".into(),
+        ));
+    }
+    if has_changes(&t.path, true)? {
+        return Err(WorktreeOpError::Blocked(format!(
+            "'{}' has uncommitted changes. Commit or discard them first.",
+            t.branch
+        )));
+    }
+    git_checked(
+        &t.main,
+        &["worktree".as_ref(), "remove".as_ref(), t.path.as_os_str()],
+    )?;
+    let source = format!("refs/heads/{}", t.branch);
+    let merged = is_ancestor(&t.main, &source, "HEAD");
+    // 합쳐진 브랜치를 못 지웠으면 "안 합쳐서 남김"과 섞지 않고 오류로 알린다. worktree는 이미 지워졌다.
+    if merged {
+        let deleted = git_checked(
+            &t.main,
+            &["branch".as_ref(), "-d".as_ref(), t.branch.as_ref()],
+        );
+        if let Err(GitError(why)) = deleted {
+            return Err(WorktreeOpError::Blocked(format!(
+                "the worktree was removed, but deleting the merged branch '{}' failed: {}",
+                t.branch,
+                why.trim()
+            )));
+        }
+    }
+    Ok(Removed {
+        branch: t.branch,
+        branch_deleted: merged,
+    })
 }
 
 #[cfg(test)]
@@ -492,6 +662,119 @@ pub(crate) mod tests {
         let s = summary(&repo).unwrap();
         assert_eq!(s.branch, None);
         assert!(s.worktrees[0].detached);
+    }
+
+    // ---- worktree 합치기·정리 (DESIGN.md M6.1) ----
+
+    fn run(dir: &Path, args: &[&str]) {
+        let ok = command("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "git {args:?}");
+    }
+
+    /// merge commit을 만들 수 있게 저장소에 사용자 설정을 둔다. worktree도 같은 설정을 쓴다.
+    fn repo_with_identity(tmp: &Path) -> PathBuf {
+        let repo = init_repo(tmp);
+        run(&repo, &["config", "user.name", "t"]);
+        run(&repo, &["config", "user.email", "t@example.com"]);
+        run(&repo, &["config", "commit.gpgsign", "false"]);
+        repo
+    }
+
+    fn commit_file(dir: &Path, name: &str, content: &str) {
+        std::fs::write(dir.join(name), content).unwrap();
+        run(dir, &["add", name]);
+        run(dir, &["commit", "-q", "-m", name]);
+    }
+
+    fn branch_exists(repo: &Path, b: &str) -> bool {
+        git(repo, &["rev-parse", "--verify", &format!("refs/heads/{b}")]).is_some()
+    }
+
+    #[test]
+    fn remove_rejects_main_unknown_and_detached() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repo_with_identity(dir.path());
+        assert_eq!(
+            remove_worktree(&repo, &repo, false).unwrap_err(),
+            WorktreeOpError::MainFolder
+        );
+        let elsewhere = dir.path().join("not-a-worktree");
+        std::fs::create_dir(&elsewhere).unwrap();
+        assert_eq!(
+            remove_worktree(&repo, &elsewhere, false).unwrap_err(),
+            WorktreeOpError::NotWorktree
+        );
+        let detached = dir.path().join("app-detached");
+        run(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "--detach",
+                detached.to_str().unwrap(),
+            ],
+        );
+        assert_eq!(
+            remove_worktree(&repo, &detached, false).unwrap_err(),
+            WorktreeOpError::NoBranch
+        );
+        assert!(detached.is_dir());
+    }
+
+    #[test]
+    fn remove_is_blocked_by_live_session_and_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repo_with_identity(dir.path());
+        let wt = dir.path().join("app-feat");
+        add_worktree(&repo, &wt, "feat").unwrap();
+
+        assert!(matches!(
+            remove_worktree(&repo, &wt, true),
+            Err(WorktreeOpError::Blocked(_))
+        ));
+        std::fs::write(wt.join("scratch.txt"), "s").unwrap();
+        assert!(matches!(
+            remove_worktree(&repo, &wt, false),
+            Err(WorktreeOpError::Blocked(_))
+        ));
+        assert!(wt.join("scratch.txt").exists());
+        assert!(branch_exists(&repo, "feat"));
+    }
+
+    #[test]
+    fn remove_deletes_merged_branch_and_keeps_unmerged_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repo_with_identity(dir.path());
+
+        let done = dir.path().join("app-done");
+        add_worktree(&repo, &done, "done").unwrap();
+        commit_file(&done, "d.txt", "d");
+        run(&repo, &["merge", "-q", "--no-ff", "--no-edit", "done"]);
+        let r = remove_worktree(&repo, &done, false).unwrap();
+        assert_eq!(
+            r,
+            Removed {
+                branch: "done".into(),
+                branch_deleted: true
+            }
+        );
+        assert!(!done.exists());
+        assert!(!branch_exists(&repo, "done"));
+
+        let wip = dir.path().join("app-wip");
+        add_worktree(&repo, &wip, "wip").unwrap();
+        commit_file(&wip, "w.txt", "w");
+        let r = remove_worktree(&repo, &wip, false).unwrap();
+        assert!(!r.branch_deleted, "unmerged branch is kept");
+        assert!(!wip.exists());
+        assert!(branch_exists(&repo, "wip"));
     }
 
     #[test]

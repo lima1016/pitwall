@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>pitwall — 세션 복원 목업</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root, [data-theme="dark"] {
+  --bg:#0B0C0D; --panel:#0F1011; --surface:#151618; --surface-2:#1B1C1F; --hover:rgba(255,255,255,.04);
+  --fg:#F0F1F2; --fg2:#C7CCD6; --muted:#8A8F98; --faint:#5C6068;
+  --line:rgba(255,255,255,.07); --line-strong:rgba(255,255,255,.11);
+  --brand:#7F8AFF; --brand-solid:#5E6AD2; --on-brand:#fff;
+  --hot:#FB923C; --hot-bg:rgba(251,146,60,.10); --hot-line:rgba(251,146,60,.28);
+  --ok:#34D399; --bad:#F87171; --run:#7F8AFF; --run-bg:rgba(127,138,255,.10);
+  --kbd:rgba(255,255,255,.06);
+}
+[data-theme="light"] {
+  --bg:#FBFBFC; --panel:#F4F5F6; --surface:#FFFFFF; --surface-2:#F7F7F8; --hover:rgba(0,0,0,.035);
+  --fg:#1A1B1E; --fg2:#3C4048; --muted:#6B7078; --faint:#9A9EA6;
+  --line:rgba(0,0,0,.07); --line-strong:rgba(0,0,0,.11);
+  --brand:#5E6AD2; --brand-solid:#5E6AD2; --on-brand:#fff;
+  --hot:#EA7317; --hot-bg:rgba(234,115,23,.08); --hot-line:rgba(234,115,23,.28);
+  --ok:#0F9F6E; --bad:#DC4B4B; --run:#5E6AD2; --run-bg:rgba(94,106,210,.08);
+  --kbd:rgba(0,0,0,.05);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:"Pretendard Variable",Pretendard,-apple-system,"Segoe UI",sans-serif;font-size:13px;line-height:1.45;color:var(--fg);background:var(--bg);-webkit-font-smoothing:antialiased;font-feature-settings:"tnum" 1;padding:24px 16px 48px}
+.mono{font-family:"JetBrains Mono",ui-monospace,Consolas,monospace;font-size:11.5px}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+svg.i{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.page{max-width:1240px;margin:0 auto}
+.head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:18px;flex-wrap:wrap}
+h1{font-size:18px;font-weight:650;letter-spacing:-.01em}
+.lead{color:var(--muted);margin-top:4px;max-width:760px}
+.theme{display:flex;gap:2px;padding:2px;border-radius:8px;box-shadow:inset 0 0 0 1px var(--line)}
+.theme button{height:26px;padding:0 10px;border-radius:6px;color:var(--muted);font-size:12px}
+.theme button.on{background:var(--surface);color:var(--fg);box-shadow:inset 0 0 0 1px var(--line)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+@media (max-width:980px){.grid{grid-template-columns:1fr}}
+.opt h2{font-size:14px;font-weight:650;display:flex;align-items:center;gap:8px;margin-bottom:4px}
+.tag{font-size:11px;font-weight:600;padding:1px 7px;border-radius:999px;background:var(--run-bg);color:var(--brand)}
+.opt p.note{color:var(--muted);margin-bottom:10px;font-size:12.5px}
+.win{border-radius:10px;overflow:hidden;box-shadow:0 0 0 1px var(--line-strong),0 8px 24px rgba(0,0,0,.25);background:var(--bg);display:grid;grid-template-columns:232px 1fr;height:460px}
+@media (max-width:560px){.win{grid-template-columns:1fr;height:auto}.win .main{display:none}}
+.sb{background:var(--panel);border-right:1px solid var(--line);padding:10px 8px;overflow:hidden}
+.sec{display:flex;align-items:center;justify-content:space-between;padding:4px 8px 6px;color:var(--faint);font-size:11px;font-weight:600;letter-spacing:.04em}
+.row{display:flex;align-items:center;gap:8px;height:28px;padding:0 8px;border-radius:7px;color:var(--fg2);white-space:nowrap}
+.row:hover{background:var(--hover)}
+.row .name{flex:1;overflow:hidden;text-overflow:ellipsis}
+.row .meta{color:var(--faint);font-size:11px}
+.dot{width:7px;height:7px;border-radius:50%;flex:none;background:var(--faint)}
+.dot.run{background:var(--run)} .dot.hot{background:var(--hot)} .dot.ok{background:var(--ok)}
+.sub{padding-left:22px;height:26px;font-size:12.5px}
+.sub .br{font-family:"JetBrains Mono",monospace;font-size:11.5px}
+.resume-h{padding-left:22px;height:26px;font-size:12px;color:var(--muted)}
+.resume-h .cnt{min-width:16px;height:16px;padding:0 5px;border-radius:8px;background:var(--kbd);color:var(--fg2);font-size:10.5px;display:grid;place-items:center}
+.resume-h.new{color:var(--brand)}
+.resume-h.new .cnt{background:var(--run-bg);color:var(--brand)}
+.rrow{padding-left:36px;height:26px;font-size:12px;color:var(--muted);position:relative}
+.rrow .acts{display:none;gap:2px}
+.rrow:hover .acts,.rrow.show .acts{display:flex}
+.rrow:hover .meta,.rrow.show .meta{display:none}
+.mini{height:20px;padding:0 7px;border-radius:5px;font-size:11px;font-weight:600}
+.mini.go{background:var(--brand-solid);color:var(--on-brand)}
+.mini.x{width:20px;padding:0;display:grid;place-items:center;color:var(--faint)}
+.mini.x:hover{color:var(--fg);background:var(--hover)}
+.main{padding:14px 16px;overflow:hidden;display:flex;flex-direction:column;gap:12px}
+.title{display:flex;align-items:center;justify-content:space-between}
+.title b{font-size:14px;font-weight:650}
+.title span{color:var(--faint);font-size:12px}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px}
+.card{background:var(--surface);border-radius:9px;box-shadow:inset 0 0 0 1px var(--line);padding:10px 11px;display:flex;flex-direction:column;gap:6px;min-height:88px}
+.card .t{display:flex;align-items:center;gap:7px;font-weight:600;font-size:12.5px}
+.card .s{color:var(--muted);font-size:11.5px}
+.card.dim{opacity:.55}
+.band{border-radius:10px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line-strong);padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.band .bh{display:flex;align-items:center;gap:8px}
+.band .bh b{font-weight:650;font-size:12.5px}
+.band .bh .sp{flex:1}
+.band .bh .hint{color:var(--faint);font-size:11.5px}
+.rline{display:grid;grid-template-columns:1fr auto auto;align-items:center;gap:10px;height:32px;padding:0 4px 0 8px;border-radius:7px}
+.rline:hover{background:var(--hover)}
+.rline .w{display:flex;align-items:center;gap:8px;min-width:0}
+.rline .w .p{font-weight:600}
+.rline .w .br{font-family:"JetBrains Mono",monospace;font-size:11.5px;color:var(--fg2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rline .when{color:var(--faint);font-size:11.5px;white-space:nowrap}
+.btn{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 9px;border-radius:6px;font-weight:600;font-size:11.5px;white-space:nowrap}
+.btn.go{background:var(--brand-solid);color:var(--on-brand)}
+.btn.ghost{color:var(--muted);box-shadow:inset 0 0 0 1px var(--line-strong)}
+.link{color:var(--muted);font-size:11.5px}
+.link:hover{color:var(--fg)}
+.foot{margin-top:22px;display:grid;grid-template-columns:1fr 1fr;gap:20px;color:var(--fg2)}
+@media (max-width:980px){.foot{grid-template-columns:1fr}}
+.foot ul{padding-left:18px;display:flex;flex-direction:column;gap:4px;font-size:12.5px}
+.foot h3{font-size:12.5px;font-weight:650;margin-bottom:6px}
+.common{margin-top:22px;padding:12px 14px;border-radius:10px;box-shadow:inset 0 0 0 1px var(--line);color:var(--fg2);font-size:12.5px}
+.common b{color:var(--fg)}
+.common ul{padding-left:18px;margin-top:6px;display:flex;flex-direction:column;gap:3px}
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="head">
+    <div>
+      <h1>세션 복원 (M6.3, #35) — 어디에 보일까</h1>
+      <p class="lead">서버나 PC를 다시 켠 뒤, 끝나기 전 owned 세션을 <span class="mono">claude --resume</span>으로 같은 폴더에서 이어 연다. 아래 두 배치를 비교한다. 같은 데이터: myapp 2개(main 폴더, worktree <span class="mono">feat/login</span>), pitwall 1개.</p>
+    </div>
+    <div class="theme" role="group" aria-label="테마">
+      <button class="on" data-t="dark">다크</button><button data-t="light">라이트</button>
+    </div>
+  </div>
+
+  <div class="grid">
+    <!-- A: 사이드바 -->
+    <section class="opt">
+      <h2>A. 사이드바 프로젝트 아래 <span class="tag">추천</span></h2>
+      <p class="note">프로젝트마다 접히는 "이어서 하기 N" 줄. 펴면 세션 줄, 마우스를 올리면 [이어서] [×].</p>
+      <div class="win">
+        <div class="sb">
+          <div class="sec">프로젝트 <span>+</span></div>
+          <div class="row"><span class="dot run"></span><span class="name">myapp</span><span class="meta">1</span></div>
+          <div class="row sub"><span class="dot run"></span><span class="name br">main</span><span class="meta">작업 중</span></div>
+          <div class="row resume-h new">
+            <svg class="i" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>
+            <span class="name">이어서 하기</span><span class="cnt">2</span>
+            <svg class="i" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+          </div>
+          <div class="row rrow show"><span class="name br mono">feat/login</span><span class="meta">3시간 전</span>
+            <span class="acts"><button class="mini go">이어서</button><button class="mini x" title="목록에서 지우기">×</button></span></div>
+          <div class="row rrow"><span class="name br mono">main</span><span class="meta">어제</span>
+            <span class="acts"><button class="mini go">이어서</button><button class="mini x" title="목록에서 지우기">×</button></span></div>
+          <div class="row" style="margin-top:4px"><span class="dot"></span><span class="name">pitwall</span></div>
+          <div class="row resume-h">
+            <svg class="i" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>
+            <span class="name">이어서 하기</span><span class="cnt">1</span>
+            <svg class="i" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+          </div>
+          <div class="row" style="margin-top:4px"><span class="dot"></span><span class="name">docs-site</span></div>
+        </div>
+        <div class="main">
+          <div class="title"><b>전체 세션</b><span>1개</span></div>
+          <div class="cards">
+            <div class="card"><div class="t"><span class="dot run"></span>myapp · main</div><div class="s">작업 중 · Edit src/app.ts</div></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- B: 보드 맨 위 -->
+    <section class="opt">
+      <h2>B. 보드 맨 위 묶음</h2>
+      <p class="note">보드(전체 세션) 위에 접을 수 있는 띠 하나. 모든 프로젝트의 이어서 할 세션이 한곳에.</p>
+      <div class="win">
+        <div class="sb">
+          <div class="sec">프로젝트 <span>+</span></div>
+          <div class="row"><span class="dot run"></span><span class="name">myapp</span><span class="meta">1</span></div>
+          <div class="row sub"><span class="dot run"></span><span class="name br">main</span><span class="meta">작업 중</span></div>
+          <div class="row" style="margin-top:4px"><span class="dot"></span><span class="name">pitwall</span></div>
+          <div class="row" style="margin-top:4px"><span class="dot"></span><span class="name">docs-site</span></div>
+        </div>
+        <div class="main">
+          <div class="band">
+            <div class="bh">
+              <svg class="i" viewBox="0 0 24 24" style="color:var(--brand)"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>
+              <b>이어서 할 수 있는 세션 3</b><span class="hint">pitwall을 다시 켜기 전에 끝나지 않은 세션</span>
+              <span class="sp"></span><button class="link">접기</button>
+            </div>
+            <div class="rline"><div class="w"><span class="p">myapp</span><span class="br">feat/login</span></div><span class="when">3시간 전</span><span><button class="btn go">이어서 하기</button> <button class="btn ghost">지우기</button></span></div>
+            <div class="rline"><div class="w"><span class="p">myapp</span><span class="br">main</span></div><span class="when">어제</span><span><button class="btn go">이어서 하기</button> <button class="btn ghost">지우기</button></span></div>
+            <div class="rline"><div class="w"><span class="p">pitwall</span><span class="br">feat/restore</span></div><span class="when">어제</span><span><button class="btn go">이어서 하기</button> <button class="btn ghost">지우기</button></span></div>
+          </div>
+          <div class="title"><b>전체 세션</b><span>1개</span></div>
+          <div class="cards">
+            <div class="card"><div class="t"><span class="dot run"></span>myapp · main</div><div class="s">작업 중 · Edit src/app.ts</div></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="foot">
+    <div>
+      <h3>A 장점 / 단점</h3>
+      <ul>
+        <li>어느 프로젝트의 작업인지 위치로 바로 보인다.</li>
+        <li>보드·크게 보기·대시보드 어디에 있어도 보인다(사이드바는 늘 있다).</li>
+        <li>프로젝트가 많고 각각 기록이 있으면 사이드바가 길어진다 → 기본은 접힘, 처음 켰을 때만 편다.</li>
+      </ul>
+    </div>
+    <div>
+      <h3>B 장점 / 단점</h3>
+      <ul>
+        <li>한곳에 다 모여 있고 버튼이 크다.</li>
+        <li>보드에 있을 때만 보인다. 크게 보기로 바로 들어가면 못 본다.</li>
+        <li>지금 돌아가는 세션 카드 위에 자리를 차지한다(접기로 줄일 수는 있다).</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="common">
+    <b>둘 다 같은 동작</b>
+    <ul>
+      <li>[이어서 하기]: 같은 폴더에서 <span class="mono">claude --resume &lt;session_id&gt;</span>를 띄우고 바로 크게 보기로 연다. 목록에서 빠진다.</li>
+      <li>[지우기 / ×]: 목록과 <span class="mono">sessions.json</span>에서만 지운다. git 브랜치·worktree·폴더는 그대로.</li>
+      <li>프로젝트를 등록 해제했거나 폴더가 지워졌으면 목록에 나오지 않는다. 목록은 서버가 켜질 때 읽은 기록에서만 만든다.</li>
+      <li>표시: 브랜치(없으면 폴더 이름) + 마지막 활동 시각. 제목·지시문은 저장하지 않아서 보여 줄 수 없다.</li>
+    </ul>
+  </div>
+</div>
+<script>
+document.querySelectorAll('.theme button').forEach(b=>b.addEventListener('click',()=>{
+  document.documentElement.dataset.theme=b.dataset.t;
+  document.querySelectorAll('.theme button').forEach(x=>x.classList.toggle('on',x===b));
+}));
+</script>
+</body>
+</html>

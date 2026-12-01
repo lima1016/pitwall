@@ -1,6 +1,7 @@
 #include "desktop_channel.h"
 
 #include <flutter/standard_method_codec.h>
+#include <psapi.h>
 #include <shellapi.h>
 
 #include <cstdint>
@@ -211,9 +212,45 @@ void DesktopChannel::HandleMethodCall(
     // StandardMethodCodec는 32비트에 들어가면 int32, 아니면 int64로 보낸다.
     const auto name = ProcessImageName(pid->LongValue());
     result->Success(name ? EncodableValue(*name) : EncodableValue());
+  } else if (method == "processMemory") {
+    const auto* map = std::get_if<EncodableMap>(call.arguments());
+    const EncodableValue* pid = nullptr;
+    if (map != nullptr) {
+      const auto it = map->find(EncodableValue("pid"));
+      if (it != map->end() && (std::holds_alternative<int32_t>(it->second) ||
+                               std::holds_alternative<int64_t>(it->second))) {
+        pid = &it->second;
+      }
+    }
+    if (pid == nullptr) {
+      result->Error("bad_args", "pid is required");
+      return;
+    }
+    const auto bytes = ProcessMemory(pid->LongValue());
+    result->Success(bytes ? EncodableValue(*bytes) : EncodableValue());
   } else {
     result->NotImplemented();
   }
+}
+
+std::optional<int64_t> DesktopChannel::ProcessMemory(int64_t pid) {
+  if (pid <= 0 || pid > MAXDWORD) {
+    return std::nullopt;
+  }
+  // 대시보드 pitwall 상태(M6.9). 콘솔 프로그램 없이 Win32로 working set을 읽는다.
+  HANDLE process = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE,
+                                 static_cast<DWORD>(pid));
+  if (process == nullptr) {
+    return std::nullopt;
+  }
+  std::optional<int64_t> out;
+  PROCESS_MEMORY_COUNTERS counters{};
+  counters.cb = sizeof(counters);
+  if (::GetProcessMemoryInfo(process, &counters, sizeof(counters))) {
+    out = static_cast<int64_t>(counters.WorkingSetSize);
+  }
+  ::CloseHandle(process);
+  return out;
 }
 
 std::optional<std::string> DesktopChannel::ProcessImageName(int64_t pid) {

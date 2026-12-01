@@ -25,7 +25,10 @@ pub async fn guard(State(st): State<AppState>, req: Request, next: Next) -> Resp
     }
 
     let path = req.uri().path();
-    let protected = path.starts_with("/api/") || path.starts_with("/hooks/") || path == "/ws";
+    let protected = path.starts_with("/api/")
+        || path.starts_with("/hooks/")
+        || path == "/statusline"
+        || path == "/ws";
     if protected && !has_token(headers, &st.token) {
         return (StatusCode::UNAUTHORIZED, "missing or invalid token").into_response();
     }

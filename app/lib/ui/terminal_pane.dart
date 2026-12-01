@@ -25,22 +25,6 @@ final Map<ShortcutActivator, Intent> terminalShortcuts = {
       const PasteTextIntent(SelectionChangedCause.keyboard),
 };
 
-/// 크게 보기 나누기 단축키 Ctrl+\ / Ctrl+Shift+\ (DESIGN.md 8.1 "분할 화면" 2026-12-01).
-/// 한국어 키보드의 ₩ 키도 같은 물리 키라 물리 키로도 본다. 키 뗌·반복도 같이 막는다.
-bool isSplitKey(KeyEvent e) {
-  final kb = HardwareKeyboard.instance;
-  final backslash = e.logicalKey == LogicalKeyboardKey.backslash || e.physicalKey == PhysicalKeyboardKey.backslash;
-  return backslash && kb.isControlPressed && !kb.isAltPressed && !kb.isMetaPressed;
-}
-
-/// 크게 보기 오른쪽 패널 접고 펴기 Ctrl+Shift+E (DESIGN.md 8.1 "분할 화면" 2026-12-01 오른쪽 패널).
-/// Ctrl+B는 Claude Code가 쓰므로 쓰지 않는다. Shift 없는 Ctrl+E(줄 끝)는 그대로 터미널로 간다.
-bool isPanelKey(KeyEvent e) {
-  final kb = HardwareKeyboard.instance;
-  final key = e.logicalKey == LogicalKeyboardKey.keyE || e.physicalKey == PhysicalKeyboardKey.keyE;
-  return key && kb.isControlPressed && kb.isShiftPressed && !kb.isAltPressed && !kb.isMetaPressed;
-}
-
 /// 칸마다 보관하는 스크롤백 줄 수 (DESIGN.md M6.7). 다시 붙으면 어차피 서버 링버퍼(256KB)만큼만
 /// 복원되므로 5000줄에서 줄였다. 넓은 창에서 칸당 메모리가 약 40% 준다.
 const terminalScrollback = 3000;
@@ -48,6 +32,11 @@ const terminalScrollback = 3000;
 /// Windows용 Claude Code의 "클립보드 이미지 붙여넣기" 키 Alt+V의 VT 표기 (DESIGN.md M6.6).
 /// xterm 패키지는 Alt+글자를 ESC + 대문자로 보내므로(= Alt+Shift+V) 직접 보낸다.
 const imagePasteKey = '\x1bv';
+
+/// Shift+Enter로 보내는 줄바꿈 (Claude Code 공식 문서 interactive-mode "Multiline input", terminal-config).
+/// 제출하지 않고 줄을 바꾸는 키는 어느 터미널에서나 Ctrl+J(LF)다. xterm 패키지는 Shift+Enter를
+/// `\x1b[13;2u`로 보내는데, 앱 터미널에서는 이것이 줄바꿈이 아니라 제출로 받아졌다(사용자 보고 2026-12-01).
+const newlineKey = '\n';
 
 /// 디코딩된 조각을 받는 즉시 터미널에 쓴다. close는 할 일이 없다.
 class _TerminalSink implements Sink<String> {
@@ -148,6 +137,9 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   /// 서버에 마지막으로 알린 크기. 같은 크기를 다시 보내지 않는다.
   (int, int)? _reported;
 
+  /// 레이아웃 뒤 크기 알림 콜백이 이미 걸려 있다.
+  bool _afterLayoutScheduled = false;
+
   void _sendSize(int cols, int rows) {
     if (cols <= 0 || rows <= 0 || _reported == (cols, rows)) return;
     if (widget.hub.resize(widget.tag, cols, rows)) _reported = (cols, rows);
@@ -192,6 +184,11 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && !widget.readOnly && widget.autofocus) _takeFocus();
     });
+  }
+
+  @override
+  void focus() {
+    if (mounted && !widget.readOnly) _takeFocus();
   }
 
   /// 포커스를 잡고 텍스트 입력을 붙인다. 이미 포커스가 있어도 입력 연결이 끊겼으면 다시 붙인다.
@@ -268,15 +265,17 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   }
 
   /// 조합 중에는 키를 터미널로 보내지 않는다 (IME가 처리한다). xterm 내장 입력과 같은 규칙.
-  /// Alt+V·Ctrl+V는 xterm 단축키보다 먼저 여기서 받는다 (M6.6 이미지 붙여넣기).
+  /// Alt+V·Ctrl+V는 xterm 단축키보다 먼저 여기서 받는다 (M6.6 이미지 붙여넣기). Shift+Enter는 LF로 바꿔 보낸다.
   /// 글자는 텍스트 입력 한 통로로만 받는다: 텍스트 입력이 붙어 있으면 글자 키는 처리하지 않은 것으로
   /// 돌려 엔진이 텍스트 입력으로 넘기게 한다(TextField와 같은 경로). 둘 다 보내면 두 번 쳐진다.
   KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
     if (_composing != null) return KeyEventResult.skipRemainingHandlers;
-    // Ctrl+\ / Ctrl+Shift+\는 크게 보기 나누기 단축키다(FocusScreen이 받는다). 0x1C를 claude로 보내지 않는다.
-    if (isSplitKey(event) || isPanelKey(event)) return KeyEventResult.skipRemainingHandlers;
     if (event is KeyUpEvent) return KeyEventResult.ignored;
     final kb = HardwareKeyboard.instance;
+    if (_isShiftEnter(event, kb)) {
+      if (!widget.readOnly) widget.hub.input(widget.tag, newlineKey);
+      return KeyEventResult.handled;
+    }
     if (_isTextKey(event, kb) && (_connection?.attached ?? false)) return KeyEventResult.skipRemainingHandlers;
     if (event.logicalKey != LogicalKeyboardKey.keyV) return KeyEventResult.ignored;
     if (kb.isShiftPressed || kb.isMetaPressed || kb.isAltPressed == kb.isControlPressed) return KeyEventResult.ignored;
@@ -287,6 +286,12 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       _pasteOrImage();
     }
     return KeyEventResult.handled;
+  }
+
+  /// Shift만 누른 Enter(숫자패드 Enter 포함). 키 반복도 같다.
+  static bool _isShiftEnter(KeyEvent event, HardwareKeyboard kb) {
+    final enter = event.logicalKey == LogicalKeyboardKey.enter || event.logicalKey == LogicalKeyboardKey.numpadEnter;
+    return enter && kb.isShiftPressed && !kb.isControlPressed && !kb.isAltPressed && !kb.isMetaPressed;
   }
 
   /// 인쇄 가능한 글자를 내는 키. Ctrl·Alt·Win이 없거나 AltGr(Ctrl+Alt)일 때만.
@@ -391,10 +396,15 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     return LayoutBuilder(
       builder: (context, _) {
         // 레이아웃이 끝나면 크기를 서버 PTY에 맞춰 둔다 (fit이 크기를 바꾸지 않았어도).
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          _reportSize();
-          if (_composing != null) _applyComposing();
-        });
+        // 한 프레임에 여러 번 빌드돼도 콜백은 하나만 건다 (DESIGN.md M6.7).
+        if (!_afterLayoutScheduled) {
+          _afterLayoutScheduled = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            _afterLayoutScheduled = false;
+            _reportSize();
+            if (_composing != null) _applyComposing();
+          });
+        }
         return Listener(
           // 터미널을 누르면 확실히 포커스를 잡는다. 제스처 경쟁에 끼지 않아 선택·드래그는 그대로다.
           onPointerDown: (e) {

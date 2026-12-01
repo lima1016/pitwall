@@ -8,14 +8,6 @@ import 'package:flutter/foundation.dart';
 
 import '../i18n/strings.dart';
 
-enum PetPosition {
-  sidebar('sidebar'),
-  corner('corner');
-
-  const PetPosition(this.wire);
-  final String wire;
-}
-
 /// 펫 그림 칸. `base`는 필수, 나머지는 상태별 선택.
 enum PetSlot {
   base('base'),
@@ -99,21 +91,30 @@ class PetEntry {
 class PetSettings {
   const PetSettings({
     this.enabled = true,
-    this.position = PetPosition.sidebar,
     this.size = defaultPetSize,
     this.bubble = true,
     this.selected,
     this.pets = const [],
+    this.x = defaultPetX,
+    this.y = defaultPetY,
+    this.fade = 0,
   });
 
   final bool enabled;
-  final PetPosition position;
   final int size;
   final bool bubble;
 
   /// 고른 펫 id. null이면 내장 펫.
   final String? selected;
   final List<PetEntry> pets;
+
+  /// 펫 자리 (DESIGN.md 8.1 "펫 (앱)" 위치). 펫이 움직일 수 있는 범위(오버레이에서 펫 크기와 양쪽 여백을 뺀
+  /// 폭·높이)에서의 비율 0~1. x는 왼쪽에서, y는 아래에서 잰다. 비율이라 창 크기가 바뀌어도 창 안에 있다.
+  final double x;
+  final double y;
+
+  /// 펫 그림을 흐리게 하는 정도 0~[maxPetFade] (0 = 원래대로). 말풍선은 흐리게 하지 않는다.
+  final double fade;
 
   PetEntry? get selectedEntry {
     for (final p in pets) {
@@ -124,23 +125,28 @@ class PetSettings {
 
   PetSettings copyWith({
     bool? enabled,
-    PetPosition? position,
     int? size,
     bool? bubble,
     String? Function()? selected,
     List<PetEntry>? pets,
+    double? x,
+    double? y,
+    double? fade,
   }) => PetSettings(
     enabled: enabled ?? this.enabled,
-    position: position ?? this.position,
     size: size == null ? this.size : clampPetSize(size),
     bubble: bubble ?? this.bubble,
     selected: selected == null ? this.selected : selected(),
     pets: pets ?? this.pets,
+    x: x == null ? this.x : clampPetFraction(x),
+    y: y == null ? this.y : clampPetFraction(y),
+    fade: fade == null ? this.fade : clampPetFade(fade),
   );
 
   Map<String, Object?> toJson() => {
     'enabled': enabled,
-    'position': position.wire,
+    'place': {'x': x, 'y': y},
+    'fade': fade,
     'size': size,
     'bubble': bubble,
     'selected': selected,
@@ -148,6 +154,8 @@ class PetSettings {
   };
 
   /// 깨진 값은 그 값만 기본값. 형식이 아닌 id·중복 id·base 없는 펫은 버린다.
+  /// 자리: `place`가 있으면 그 값, 없고 #87 버전의 `free`가 있으면 그 값. 둘 다 없으면 예전 `position`을
+  /// 옮겨 읽는다(`corner` = 오른쪽 아래, `sidebar`·없음 = 기본 자리). 다음 저장 때 `position`·`free`는 빠진다.
   static PetSettings fromJson(Object? v) {
     if (v is! Map) return const PetSettings();
     final pets = <PetEntry>[];
@@ -163,20 +171,37 @@ class PetSettings {
     final bubble = v['bubble'];
     final size = v['size'];
     final sel = v['selected'];
-    var position = PetPosition.sidebar;
-    for (final p in PetPosition.values) {
-      if (p.wire == v['position']) position = p;
-    }
+    final fade = v['fade'];
+    // #87 버전은 끌어 놓은 자리를 `free`에 저장했다. `place`가 없으면 그 값을 쓴다.
+    final place = v['place'] is Map ? v['place'] : (v['free'] is Map ? v['free'] : null);
+    double fraction(Object? n, double fallback) => n is num && n.isFinite ? clampPetFraction(n.toDouble()) : fallback;
+    final x = place is Map ? fraction(place['x'], defaultPetX) : (v['position'] == 'corner' ? 1.0 : defaultPetX);
+    final y = place is Map ? fraction(place['y'], defaultPetY) : defaultPetY;
     return PetSettings(
       enabled: enabled is bool ? enabled : true,
-      position: position,
       size: size is num && size.isFinite ? clampPetSize(size) : defaultPetSize,
       bubble: bubble is bool ? bubble : true,
       selected: sel is String && seen.contains(sel) ? sel : null,
       pets: List.unmodifiable(pets),
+      x: x,
+      y: y,
+      fade: fade is num && fade.isFinite ? clampPetFade(fade.toDouble()) : 0,
     );
   }
 }
+
+/// 기본 자리: 오른쪽 아래 구석. 왼쪽 아래는 사이드바 아래쪽 줄(연결 상태·펫 버튼)을 가린다.
+const defaultPetX = 1.0;
+const defaultPetY = 0.0;
+
+/// 흐리게 상한. 더 흐리면 펫이 안 보여 켠 이유가 없다.
+const maxPetFade = 0.8;
+
+/// 흐리게는 0~[maxPetFade], 5% 단위.
+double clampPetFade(double v) => v.isNaN ? 0 : ((v * 20).round() / 20).clamp(0.0, maxPetFade).toDouble();
+
+/// 자유 위치 비율은 0~1.
+double clampPetFraction(double v) => v.isNaN ? 0 : v.clamp(0.0, 1.0).toDouble();
 
 /// `app_settings.json` 안의 `pet`만 읽고 쓴다. 파일 위치는 `SettingsStore`와 같다.
 class PetSettingsStore {

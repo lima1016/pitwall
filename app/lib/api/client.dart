@@ -6,20 +6,27 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'accounts_types.dart';
+import 'file_types.dart';
 import 'hooks_types.dart';
+import 'jira_types.dart';
 import 'launch_types.dart';
+import 'maintenance.dart';
 import 'project_types.dart';
+import 'restore_types.dart';
 import 'runtime.dart';
 import 'types.dart';
-import 'usage.dart';
 
 const loopbackHost = '127.0.0.1';
 
 /// HTTP 오류. 서버 오류 본문 `{ error }`의 문구만 담는다 (예: git 오류). 토큰은 담기지 않는다.
 class ApiException implements Exception {
-  const ApiException(this.statusCode, [this.serverMessage]);
+  const ApiException(this.statusCode, [this.serverMessage, this.body]);
   final int statusCode;
   final String? serverMessage;
+
+  /// 오류 응답 JSON 전체 (예: 합치기 충돌의 `conflicts`). 없으면 null.
+  final Object? body;
 
   bool get isAuth => statusCode == HttpStatus.unauthorized || statusCode == HttpStatus.forbidden;
 
@@ -27,7 +34,10 @@ class ApiException implements Exception {
   String toString() => serverMessage ?? 'HTTP $statusCode';
 }
 
-class PitwallApi {
+/// `/ws` ping 간격 (DESIGN.md 8.1). 서버(tungstenite)는 ping에 pong을 자동으로 답한다.
+const wsPingInterval = Duration(seconds: 15);
+
+class PitwallApi implements AccountsApi, JiraApi {
   PitwallApi(this._runtime) : _http = HttpClient()..connectionTimeout = const Duration(seconds: 3);
 
   final RuntimeInfo _runtime;
@@ -37,7 +47,8 @@ class PitwallApi {
 
   String get _bearer => 'Bearer ${_runtime.token}';
 
-  Uri _uri(String path) => Uri(scheme: 'http', host: loopbackHost, port: _runtime.port, path: path);
+  Uri _uri(String path, [Map<String, String>? query]) =>
+      Uri(scheme: 'http', host: loopbackHost, port: _runtime.port, path: path, queryParameters: query);
 
   Future<Object?> _getJson(String path) async {
     final req = await _http.getUrl(_uri(path));
@@ -56,10 +67,6 @@ class PitwallApi {
   Future<List<ProjectSummary>> projects() async => parseProjects(await _getJson('/api/projects'));
 
   Future<List<Session>> sessions() async => parseSessions(await _getJson('/api/sessions'));
-
-  /// 프로젝트(루트 + worktree)의 토큰 사용량과 비용 (DESIGN.md 6.1). 없는 프로젝트 404.
-  Future<ProjectUsage> usage(String projectId) async =>
-      ProjectUsage.fromJson(await _getJson('/api/projects/${_seg(projectId)}/usage'));
 
   /// 본문 없는 성공(204 등)을 기대하는 쓰기 요청. 실패면 [ApiException].
   Future<void> _write(String method, String path, [Map<String, Object?>? body]) => _send(method, path, body);
@@ -136,15 +143,30 @@ class PitwallApi {
     return Session.fromJson(json) ?? (throw const FormatException('session'));
   }
 
+  // ---- M6.3 세션 복원 (DESIGN.md 6.1). 목록은 연결할 때, 나머지는 사용자가 누른 버튼에서만 부른다. ----
+
+  /// 이어서 할 수 있는 세션 목록.
+  Future<List<Resumable>> resumable() async => parseResumable(await _getJson('/api/sessions/resumable'));
+
+  /// 같은 폴더에서 `claude --resume <id>`를 owned로 띄운다. 응답은 201 + Session. 못 읽으면 [FormatException].
+  Future<Session> resumeSession(String sessionId) async {
+    final json = await _send('POST', '/api/sessions/resumable/${_seg(sessionId)}/resume', null, const Duration(seconds: 60));
+    return Session.fromJson(json) ?? (throw const FormatException('session'));
+  }
+
+  /// 목록과 `sessions.json`에서만 지운다. git·폴더는 그대로. 없으면 404.
+  Future<void> forgetResumable(String sessionId) => _write('DELETE', '/api/sessions/resumable/${_seg(sessionId)}');
+
   /// `GET /api/projects/:id/git` 본문 그대로 (git 실패는 422 [ApiException]).
   Future<Object?> gitSummary(String projectId) => _getJson('/api/projects/${_seg(projectId)}/git');
 
   /// `/ws` 연결. 거절(401/403)이면 [WebSocketException], 서버가 없으면 [SocketException].
+  /// [wsPingInterval]마다 ping을 보내 그 안에 pong이 없으면 끊는다(멈춘 서버를 알아채고 다시 연결한다).
   Future<WebSocket> openSocket() => WebSocket.connect(
     Uri(scheme: 'ws', host: loopbackHost, port: _runtime.port, path: '/ws').toString(),
     headers: {HttpHeaders.authorizationHeader: _bearer},
     customClient: _http,
-  ).timeout(const Duration(seconds: 10));
+  ).timeout(const Duration(seconds: 10)).then((ws) => ws..pingInterval = wsPingInterval);
 
   void close() => _http.close(force: true);
 
@@ -160,15 +182,21 @@ class PitwallApi {
   // ---- 메모리/Git 패널 (M5.5, DESIGN.md 6.1) ----
 
   /// JSON 본문을 주고받는 요청. 2xx가 아니면 서버 `{ error }` 문구를 담은 [ApiException].
-  Future<Object?> _json(String method, String path, [Map<String, Object?>? body]) async {
-    final req = await _http.openUrl(method, _uri(path));
+  Future<Object?> _json(
+    String method,
+    String path, [
+    Map<String, Object?>? body,
+    Map<String, String>? query,
+    Duration timeout = const Duration(seconds: 15),
+  ]) async {
+    final req = await _http.openUrl(method, _uri(path, query));
     req.headers.set(HttpHeaders.authorizationHeader, _bearer);
     req.headers.set(HttpHeaders.acceptHeader, 'application/json');
     if (body != null) {
       req.headers.contentType = ContentType.json;
       req.add(utf8.encode(jsonEncode(body)));
     }
-    final res = await req.close().timeout(const Duration(seconds: 15));
+    final res = await req.close().timeout(timeout);
     final text = await res.transform(utf8.decoder).join();
     Object? json;
     try {
@@ -177,7 +205,7 @@ class PitwallApi {
       json = null;
     }
     if (res.statusCode >= 200 && res.statusCode < 300) return json;
-    throw ApiException(res.statusCode, json is Map && json['error'] is String ? json['error'] as String : null);
+    throw ApiException(res.statusCode, json is Map && json['error'] is String ? json['error'] as String : null, json);
   }
 
   /// 메모리 파일 목록과 내용.
@@ -196,6 +224,37 @@ class PitwallApi {
   Future<GitSummary> git(String projectId) async =>
       GitSummary.parse(await _json('GET', '/api/projects/${_seg(projectId)}/git'));
 
+  // ---- 읽기 전용 파일 (DESIGN.md 6.1 "파일 API 세부") ----
+
+  /// worktree `root`의 파일 목록. 그 프로젝트 worktree가 아니면 400, git 실패 422 [ApiException].
+  Future<FileListing> files(String projectId, String root) async =>
+      FileListing.parse(await _json('GET', '/api/projects/${_seg(projectId)}/files', null, {'root': root}));
+
+  /// 파일 하나의 내용. 바이너리·1 MiB 초과는 `skipped`.
+  Future<FileContent> fileContent(String projectId, String root, String path) async => FileContent.parse(
+    await _json('GET', '/api/projects/${_seg(projectId)}/files/content', null, {'root': root, 'path': path}),
+  );
+
+  /// worktree를 지우고, 합쳐진 브랜치면 브랜치도 지운다 (DESIGN.md M6.1). 살아 있는 세션·변경이 있으면 409.
+  Future<WorktreeRemoved> removeWorktree(String projectId, String path) async =>
+      WorktreeRemoved.parse(await _json('POST', '/api/projects/${_seg(projectId)}/worktrees/remove', {'path': path}));
+
+  // ---- M6.9 관리 패널 (DESIGN.md 9장 M6.9) ----
+  // 대시보드를 열 때와 [새로고침]을 누를 때만 부른다. 재기·정리가 겹치면 409.
+  // %TEMP%에 파일이 많으면 처음 재는 데 15초를 넘길 수 있어(디스크 캐시가 비어 있을 때) 디스크만 2분까지 기다린다.
+
+  /// 디스크 항목 다섯 개. `days`는 1/3/5.
+  Future<DiskScan> diskScan(int days) async => DiskScan.parse(await _json('GET', '/api/maintenance/disk', null, {'days': '$days'}, _diskTimeout));
+
+  static const _diskTimeout = Duration(minutes: 2);
+
+  /// 고른 항목에서 기간이 지난 파일만 지운다.
+  Future<CleanReport> cleanDisk(Set<DiskItemId> ids, int days) async => CleanReport.parse(
+      await _json('POST', '/api/maintenance/disk/clean', {'ids': [for (final id in ids) id.wire], 'days': days}, null, _diskTimeout));
+
+  /// 서버 pid·가동 시간·세션·PTY 수.
+  Future<ServerStatus> serverStatus() async => ServerStatus.parse(await _json('GET', '/api/status'));
+
   // ---- Claude Code hook 설치 (DESIGN.md 4.1 "앱에서 연결하기", #40) ----
 
   /// 설치 상태. 깨진 설정이면 422, 경로를 모르면 503 [ApiException].
@@ -213,6 +272,79 @@ class PitwallApi {
   /// pitwall 항목만 지운다. 사용자가 확인한 [연결 해제]에서만 부른다.
   Future<HookApplied> hooksUninstall() async =>
       HookApplied.parse(await _json('POST', '/api/hooks/uninstall')) ?? (throw const FormatException('hooks uninstall'));
+
+  // ---- 연결된 계정 (DESIGN.md M6.5, 7.3) ----
+  // 서버는 외부 확인을 10초에 끊지만 동시 4개 제한으로 줄을 설 수 있어 넉넉히 기다린다.
+  static const _slow = Duration(seconds: 45);
+
+  @override
+  Future<AccountsOverview> accounts() async =>
+      AccountsOverview.parse(await _json('GET', '/api/accounts')) ?? (throw const FormatException('accounts'));
+
+  @override
+  Future<GithubStatus> checkGithub() async =>
+      GithubStatus.parse(await _json('POST', '/api/accounts/github/check', null, null, _slow)) ?? (throw const FormatException('github'));
+
+  @override
+  Future<ConnectedAccount> addAccount({
+    required AccountProvider provider,
+    JiraKind? kind,
+    required String baseUrl,
+    String? email,
+    required String token,
+    String? label,
+    bool allowInsecure = false,
+  }) async =>
+      ConnectedAccount.parse(
+        await _json('POST', '/api/accounts', {
+          'provider': provider.wire,
+          'kind': kind?.wire,
+          'base_url': baseUrl,
+          'email': email,
+          'token': token,
+          'label': label,
+          'allow_insecure': allowInsecure,
+        }, null, _slow),
+      ) ??
+      (throw const FormatException('account'));
+
+  @override
+  Future<ConnectedAccount> checkAccount(String id, {bool ifStale = false}) async =>
+      ConnectedAccount.parse(
+        await _json('POST', '/api/accounts/${_seg(id)}/check', null, ifStale ? {'if_stale': '1'} : null, _slow),
+      ) ??
+      (throw const FormatException('account'));
+
+  @override
+  Future<ConnectedAccount> replaceToken(String id, String token) async =>
+      ConnectedAccount.parse(await _json('PUT', '/api/accounts/${_seg(id)}/token', {'token': token}, null, _slow)) ??
+      (throw const FormatException('account'));
+
+  @override
+  Future<void> removeAccount(String id) async => _json('DELETE', '/api/accounts/${_seg(id)}');
+
+  // ---- Jira 알림 (DESIGN.md M6.5-J1) ----
+
+  @override
+  Future<JiraOverview> jiraNotices() async =>
+      JiraOverview.parse(await _json('GET', '/api/jira/notices')) ?? (throw const FormatException('jira notices'));
+
+  @override
+  Future<void> jiraMarkRead(int seq) async => _json('POST', '/api/jira/notices/read', {'seq': seq});
+
+  @override
+  Future<JiraNotifySettings> jiraSettings() async =>
+      JiraNotifySettings.parse(await _json('GET', '/api/jira/notify-settings')) ??
+      (throw const FormatException('jira settings'));
+
+  @override
+  Future<JiraNotifySettings> putJiraSettings(JiraNotifySettings s) async =>
+      JiraNotifySettings.parse(await _json('PUT', '/api/jira/notify-settings', s.toJson())) ??
+      (throw const FormatException('jira settings'));
+
+  @override
+  Future<bool> hasJiraAccount() async =>
+      (await accounts()).accounts.any((a) => a.provider == AccountProvider.jira);
 
   @override
   String toString() => 'PitwallApi(port: ${_runtime.port})';

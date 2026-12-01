@@ -1,8 +1,10 @@
 // 앱 설정 (DESIGN.md 8.1 "라이트 테마", 7.2). `%APPDATA%\pitwall\app_settings.json` 한 파일.
 // 필드: `theme`(앱이 읽고 쓴다), `server_exe`(사용자가 직접 넣고 앱은 읽기만 한다),
 // `sidebar_expanded`(사이드바 트리에서 펼친 프로젝트 id 배열, 앱이 읽고 쓴다),
+// `sidebar_collapsed`(bool, 기본 false, 사이드바 전체 접기, 앱이 읽고 쓴다, DESIGN.md 8.1 "사이드바 접기"),
 // `language`("system" | "ko" | "en", 앱이 읽고 쓴다, DESIGN.md 8.1 "언어"),
-// `update_check`(bool, 기본 true, 앱이 읽고 쓴다, DESIGN.md M6.6).
+// `update_check`(bool, 기본 true, 앱이 읽고 쓴다, DESIGN.md M6.6),
+// `notifications`(`needs_permission`/`needs_input`/`done` → bool, 사용자가 설정 창에서 바꾼 값만, DESIGN.md 8.1 "알림 (앱)").
 // 토큰·포트 같은 값은 절대 넣지 않는다 (runtime.json과 별개). 저장할 때 모르는 필드는 그대로 둔다.
 
 import 'dart:convert';
@@ -119,20 +121,50 @@ class SettingsStore {
   /// `sidebar_expanded`만 바꾼다(정렬해서 저장). 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
   Future<void> saveExpandedProjects(Iterable<String> ids) => _save('sidebar_expanded', [...ids]..sort());
 
+  /// 사이드바를 접어 두었는지 (`sidebar_collapsed`, DESIGN.md 8.1 "사이드바 접기"). `true`일 때만 접힘.
+  bool loadSidebarCollapsed() => _read()?['sidebar_collapsed'] == true;
+
+  /// `sidebar_collapsed`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
+  Future<void> saveSidebarCollapsed(bool collapsed) => _save('sidebar_collapsed', collapsed);
+
   /// 업데이트 자동 확인 (`update_check`, DESIGN.md M6.6). `false`일 때만 끈다(없거나 깨졌으면 켬).
   bool loadUpdateCheck() => _read()?['update_check'] != false;
 
   /// `update_check`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
   Future<void> saveUpdateCheck(bool on) => _save('update_check', on);
 
+  /// 알림 종류 이름. config.toml `[notifications]`의 키와 같다.
+  static const notifyKeys = ['needs_permission', 'needs_input', 'done'];
+
+  /// 설정 창에서 바꾼 알림 켬/끔 (`notifications`). 적힌 키만 돌려준다.
+  /// 없거나 깨졌거나 객체가 아니면 빈 값. 모르는 키와 bool이 아닌 값은 버린다.
+  Map<String, bool> loadNotifyOverrides() => _notifyOverrides(_read());
+
+  static Map<String, bool> _notifyOverrides(Map<String, Object?>? json) {
+    final v = json?['notifications'];
+    if (v is! Map) return {};
+    return {
+      for (final k in notifyKeys)
+        if (v[k] case final bool b) k: b,
+    };
+  }
+
+  /// 알림 하나만 바꾼다. 다른 알림 값과 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
+  Future<void> saveNotifyOverride(String key, bool on) =>
+      _update('notifications', (json) => {..._notifyOverrides(json), key: on});
+
   /// 저장은 한 번에 하나씩 차례로 한다 (같은 임시 파일을 두 저장이 동시에 쓰지 않게, 앞 저장의 값을 지우지 않게).
   Future<void> _queue = Future.value();
 
-  Future<void> _save(String key, Object value) {
+  Future<void> _save(String key, Object value) => _update(key, (_) => value);
+
+  /// [key] 값을 지금 파일 내용으로 계산해 바꾼다. 계산도 차례 안에서 해서 앞 저장의 값을 잃지 않는다.
+  Future<void> _update(String key, Object Function(Map<String, Object?>? json) value) {
     final f = file;
     if (f == null) return Future.value();
     final next = _queue.then((_) async {
-      final json = {...?_read(), key: value};
+      final old = _read();
+      final json = {...?old, key: value(old)};
       try {
         await f.parent.create(recursive: true);
         final tmp = File('${f.path}.tmp');

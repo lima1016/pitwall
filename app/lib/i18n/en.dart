@@ -1,6 +1,8 @@
 // 영어 화면 문구 (DESIGN.md 8.1 "언어"). 키는 ko.dart와 같다(`Strings`를 구현).
 // 웹 web/src/i18n/en.ts에 같은 뜻의 키가 있으면 그 말을 그대로 쓴다.
 
+import '../api/accounts_types.dart';
+import '../api/maintenance.dart';
 import '../api/types.dart';
 import 'ko.dart';
 import 'strings.dart';
@@ -71,7 +73,7 @@ class EnStrings extends Strings {
   final originObserved = 'Started outside pitwall';
 
   @override
-  final focusNewTab = 'New session (start in the main folder)';
+  final focusNewTab = 'New session (start now in a new worktree)';
   @override
   final detailWorkspace = 'Workspace';
   @override
@@ -93,13 +95,9 @@ class EnStrings extends Strings {
   @override
   final answerInTerminal = 'Open the session and answer in its terminal.';
   @override
-  final terminalKeysHint = 'Copy Ctrl+Shift+C · Paste Ctrl+V · Image Alt+V · Ctrl+C goes to claude';
+  final terminalKeysHint = 'New line Shift+Enter · Copy Ctrl+Shift+C · Paste Ctrl+V · Image Alt+V · Ctrl+C interrupts claude';
 
   // 크게 보기 이동과 제자리 분할
-  @override
-  final focusTabs = 'Sessions in this project';
-  @override
-  final focusTabHint = 'Alt+← / Alt+→ previous / next session · j / k waiting sessions';
   @override
   final splitRight = 'Split right';
   @override
@@ -119,9 +117,9 @@ class EnStrings extends Strings {
   @override
   final paneStartTitle = 'Start a new session';
   @override
-  final paneQuickStart = 'Start now (main folder)';
+  final paneQuickStart = 'Start now (new worktree)';
   @override
-  final paneQuickStartTip = 'Start Claude in the main folder with no prompt and open it in this pane';
+  final paneQuickStartTip = 'Start Claude in a new worktree (auto branch name) with no prompt and open it in this pane';
   @override
   final paneNewWorktree = 'New worktree…';
   @override
@@ -173,13 +171,66 @@ class EnStrings extends Strings {
   @override
   final rpStartHere = 'Start here';
   @override
-  final rpCollapse = 'Collapse panel (Ctrl+Shift+E)';
+  final rpCollapse = 'Collapse panel';
   @override
-  final rpExpand = 'Expand panel (Ctrl+Shift+E)';
+  final rpExpand = 'Expand panel';
   @override
   final rpUnclassified = 'Worktrees are shown only for sessions in a registered project.';
   @override
   String rpLoadFailed(String m) => 'Could not read worktrees: $m';
+  @override
+  final rpTabFiles = 'Files';
+  @override
+  String filesCurrent(String name) => '$name · worktree of this tab';
+  @override
+  final filesNotWorktree = "This session's working folder is not a worktree of this project.";
+  @override
+  String filesLoadFailed(String m) => 'Could not read the file list: $m';
+  @override
+  final filesTruncated = 'Too many files: only the first 20,000 are shown.';
+  @override
+  final filesEmpty = 'No files.';
+  @override
+  final filesSearchHint = 'Search file names';
+  @override
+  final filesSearchClear = 'Clear search (Esc)';
+  @override
+  final filesNoMatch = 'No matching files.';
+  @override
+  final fileMention = '@ Insert into session';
+  @override
+  final fileMentionWaiting = 'Not inserted while the session is waiting for an answer';
+  @override
+  final fileMentionStarting = 'Not inserted while the session is starting';
+  @override
+  final fileMentionSpace = 'Paths with spaces are not inserted: the official docs do not describe an @ form for them. Use [Copy path]';
+  @override
+  final fileCopyPath = 'Copy path';
+  @override
+  final fileSkippedBinary = 'Binary file: not shown.';
+  @override
+  final fileSkippedTooLarge = 'Larger than 1 MiB: not shown.';
+  @override
+  String fileLoadFailed(String m) => 'Could not read the file: $m';
+  @override
+  final rpCleanup = 'Clean up worktree';
+  @override
+  final rpPickProject = 'Choose a project to see its worktrees';
+  @override
+  final rpSessionOpen = 'Open';
+  @override
+  final rpSessionDelete = 'Delete session';
+  @override
+  final rpSessionDeleteObserved = 'Sessions started from your own terminal can be deleted once they end';
+  @override
+  String rpCleanupConfirm(String path) =>
+      'Delete the folder $path (git worktree remove). A merged branch is deleted too; an unmerged branch is kept.';
+  @override
+  String rpCleaned(String branch) => 'Removed the worktree and the $branch branch.';
+  @override
+  String rpCleanedKeptBranch(String branch) => 'Removed the worktree. $branch is not merged yet, so the branch was kept.';
+  @override
+  String rpOpFailed(String m) => 'Could not do that: $m';
   @override
   final hooksCardTitle = 'Connect Claude Code';
   @override
@@ -324,7 +375,7 @@ class EnStrings extends Strings {
   @override
   String projectsRemoveFailed(String m) => 'Could not remove the project: $m';
   @override
-  String projectsQuickStart(String name) => 'Start Claude in $name now';
+  String projectsQuickStart(String name) => '$name: start Claude now in a new worktree';
   @override
   String projectsMore(String name) => 'More actions for $name';
   @override
@@ -333,6 +384,16 @@ class EnStrings extends Strings {
   final projectsOpenPanelMenu = 'View memory / Git';
   @override
   String quickStartFailed(String name, String m) => 'Could not start Claude in $name: $m';
+
+  // Session restore (M6.3)
+  @override
+  String resumeFailed(String error) => "Couldn't resume: $error";
+  @override
+  final resumeGroup = 'Resume';
+  @override
+  final resumeAction = 'Resume';
+  @override
+  final resumeForgetTip = 'Remove from list — git and folders stay';
 
   @override
   final addTitle = 'Add project';
@@ -418,83 +479,94 @@ class EnStrings extends Strings {
 
   // 보드/대시보드 전환과 대시보드 (웹 top.*, dashboard.*)
   @override
-  final viewLabel = 'View';
-  @override
-  final viewBoard = 'Board';
-  @override
   final viewDashboard = 'Dashboard';
   @override
   String resume(String name) => 'Back to $name';
   @override
-  final countWaiting = 'Needs you';
-  @override
-  final countWorking = 'Working';
-  @override
-  final countDone = 'Done';
-  @override
-  final dashTitle = 'Usage & cost';
-  @override
-  final dashRefresh = 'Refresh';
-  @override
-  final costNote = '(API equivalent, for reference)';
-  @override
-  final costNoteTip =
-      'An estimate of what this usage would cost through the API, as recorded by Claude Code. '
-      'It is not your actual bill on a flat-rate plan.';
-  @override
-  final tokenInput = 'Input';
-  @override
-  final tokenOutput = 'Output';
-  @override
-  final tokenCacheRead = 'Cache read';
-  @override
-  final tokenCacheWrite = 'Cache write';
-  @override
-  final dashPartial = 'Some projects could not be loaded and are left out of the total.';
-  @override
-  final dashModelUsage = 'Usage by model';
-  @override
-  final dashModelCol = 'Model';
-  @override
-  final dashCostCol = 'Cost';
-  @override
   final dashLoading = 'Loading…';
+
+  // M6.9 management panels (DESIGN.md 9 M6.9)
   @override
-  String dashFailed(String m) => 'Could not load usage: $m';
+  final dashManageTitle = 'Dashboard';
   @override
-  final dashEmptyTitle = 'Add your first project';
+  final dashRemeasure = 'Refresh';
   @override
-  final dashEmpty = 'No projects yet. Add a folder in the sidebar.';
+  final tileRemovable = 'Can free up';
   @override
-  final dashTotalTokenTile = 'Total tokens';
+  String tileRemovableSub(int files) => 'Checked items · ${_plural(files, '1 file', '$files files')}';
   @override
-  final dashProjectTokens = 'Tokens by project';
+  final tileDisk = 'Disk used';
   @override
-  final dashProjectDetails = 'Project details';
+  final tileDiskSub = 'Claude Code folders + temp folder';
   @override
-  final dashNoData = 'No data';
+  final tileMemory = 'Memory';
   @override
-  final tokenTotal = 'Total';
+  String tileMemorySub(String app, String server) => 'App $app · server $server';
   @override
-  final dashCostShort = 'Cost';
+  final tileTerminals = 'Terminals';
   @override
-  final dashShortWaiting = 'Waiting';
+  String tileTerminalsSub(int exited, String uptime) => '$exited exited · up $uptime';
   @override
-  final dashShortWorking = 'Working';
+  String diskCleanSized(String size) => 'Free up $size';
   @override
-  final dashShortDone = 'Done';
+  final diskPanel = 'Disk';
   @override
-  String dashExactTokens(String n) => '$n tokens';
+  final diskOlderThan = 'Files not modified for';
   @override
-  String dashRange(int projects) => 'All time · ${_plural(projects, '1 project', '$projects projects')}';
+  String diskDays(int days) => '${days}d+';
   @override
-  final dashSessionsTile = 'Sessions';
+  String diskItem(DiskItemId id) => switch (id) {
+    DiskItemId.claudeCache => 'Claude Code cache',
+    DiskItemId.claudeCheckpoints => 'File backups for rewind',
+    DiskItemId.claudeTranscripts => 'Past conversations',
+    DiskItemId.temp => 'Windows temp folder',
+    DiskItemId.pitwallBackups => 'Claude Code settings backups',
+  };
   @override
-  final dashTokensTile = 'Tokens';
+  String diskItemHint(DiskItemId id) => switch (id) {
+    DiskItemId.claudeCache => 'Short-lived Claude Code files: pastes, shell snapshots, debug logs',
+    DiskItemId.claudeCheckpoints => 'Originals saved before Claude edits a file. Deleting them ends /rewind for that session',
+    DiskItemId.claudeTranscripts => 'Deleting them means that conversation can no longer be resumed',
+    DiskItemId.temp => '%TEMP%, shared by every app, not just Claude Code',
+    DiskItemId.pitwallBackups => 'settings.json backups pitwall made when connecting hooks. The newest 3 are kept',
+  };
   @override
-  final dashApiCost = 'API-equivalent cost';
+  String diskProtected(int files) => '$files kept (recent or running)';
   @override
-  final dashCostSub = 'For reference, not your subscription bill';
+  final diskNoFolder = 'No folder';
+  @override
+  final diskClean = 'Clean selected';
+  @override
+  String diskConfirm(String size, int files) =>
+      'Permanently delete $files files ($size). This cannot be undone, and deleted sessions can no longer be resumed or rewound.';
+  @override
+  final diskConfirmOk = 'Delete';
+  @override
+  String diskResult(int total, int removed, String size, int inUse) => inUse == 0
+      ? 'Deleted ${_plural(removed, '1 file', '$removed files')} ($size).'
+      : 'Deleted $removed of $total files ($size). $inUse were in use and were not deleted.';
+  @override
+  String diskFailed(String m) => 'Could not check disk usage: $m';
+  @override
+  final diskLoading = 'Checking disk usage… this can take a moment with many files.';
+  @override
+  final diskTimedOut = 'It took too long and stopped. Press Refresh to try again.';
+  @override
+  final diskCleaning = 'Cleaning…';
+  @override
+  final diskNothingChecked = 'Check the items to clean.';
+  @override
+  String diskNoneOld(int days, String total) => 'Nothing older than $days days · $total total';
+  @override
+  String diskNothingOld(int days) => 'The checked items have no files older than $days days. Check other items or pick a shorter period.';
+  @override
+  final pwUnknown = 'Unknown';
+  @override
+  String pwUptimeValue(int secs) {
+    final h = secs ~/ 3600, m = secs % 3600 ~/ 60;
+    return h > 0 ? '${h}h ${m}m' : '${m}m';
+  }
+
 
   // 메모리/Git 패널 (웹 panel.* / memory.* / git.*)
   @override
@@ -586,7 +658,7 @@ class EnStrings extends Strings {
   String navCollapse(String name) => 'Collapse $name';
   @override
   String navStatus(Status s) => switch (s) {
-    Status.starting => 'Starting',
+    Status.starting => 'Ready',
     Status.working => 'Working',
     Status.needsPermission => 'Needs approval',
     Status.needsInput => 'Needs input',
@@ -609,7 +681,7 @@ class EnStrings extends Strings {
   @override
   final projectHomeQuickStart = 'Start now';
   @override
-  final projectHomeQuickStartTip = 'Start Claude in the main folder with no prompt';
+  final projectHomeQuickStartTip = 'Start Claude in a new worktree (auto branch name) with no prompt';
   @override
   final projectHomeNewWorktreeTip = 'Open the new session dialog to choose the branch, location and first prompt';
 
@@ -625,19 +697,17 @@ class EnStrings extends Strings {
   @override
   final petTitle = 'Pet';
   @override
+  final petQuickOpen = 'Pet settings';
+  @override
   final petEnabled = 'Show pet';
   @override
   final petEnabledHint = 'A small pet that reacts to session states. Clicks pass through it to the screen below.';
   @override
-  final petPosition = 'Position';
-  @override
-  final petPosSidebar = 'Below sidebar';
-  @override
-  final petPosCorner = 'Bottom right';
+  final petDragHint = 'Drag to move · Right-click: pet settings';
   @override
   final petSize = 'Size';
   @override
-  String petSizeSidebarCap(int px) => 'Below the sidebar, shown at ${px}px to fit its width.';
+  final petFade = 'Fade';
   @override
   final petBubble = 'Waiting bubble';
   @override
@@ -666,7 +736,7 @@ class EnStrings extends Strings {
   @override
   final petDelete = 'Delete';
   @override
-  String petDeleteConfirm(String name) => 'Delete the pet "$name"? Its imported SVG files are deleted too.';
+  String petDeleteConfirm(String name) => 'Delete the pet "$name"?';
   @override
   final petSlots = 'Per-state images';
   @override
@@ -724,11 +794,9 @@ class EnStrings extends Strings {
   @override
   final windowClose = 'Close';
   @override
-  final searchPlaceholder = 'Find sessions and projects, run commands';
+  final sidebarCollapse = 'Hide sidebar';
   @override
-  final searchIconTip = 'Search (Ctrl+K)';
-  @override
-  final soon = 'Coming soon';
+  final sidebarExpand = 'Show sidebar';
   @override
   final newSession = 'New session';
   @override
@@ -737,6 +805,16 @@ class EnStrings extends Strings {
   @override
   String inboxWaiting(int n) => '$n waiting';
   @override
+  String contextTip(int percent) => 'Context $percent% used';
+  @override
+  final detailContext = 'Context';
+  @override
+  final detailActivity = 'Doing';
+  @override
+  String chipWorking(int n) => '$n working';
+  @override
+  String chipDone(int n) => '$n done';
+  @override
   String inboxOpenTip(int n) => n == 1
       ? '1 session is waiting for a permission or your input — click to open'
       : '$n sessions are waiting for a permission or your input — click to open the first';
@@ -744,8 +822,6 @@ class EnStrings extends Strings {
   final settingsTitle = 'Settings';
   @override
   final settingsGeneral = 'General';
-  @override
-  final settingsPet = 'Pet';
   @override
   final settingsNotify = 'Notifications';
   @override
@@ -757,8 +833,6 @@ class EnStrings extends Strings {
   @override
   final settingsLanguageHint = 'Applies right away';
   @override
-  final settingsPetUnavailable = 'The pet is not available';
-  @override
   final settingsNotifyPermission = 'Permission requests';
   @override
   final settingsNotifyInput = 'Waiting for input';
@@ -769,25 +843,160 @@ class EnStrings extends Strings {
   @override
   final settingsOff = 'Off';
   @override
-  final settingsNotifyHint = 'Change these in config.toml. They apply from the next notification.';
-  @override
-  final settingsNotifyFile = 'Config file';
+  final settingsNotifyHint = 'All on by default. Changes apply from the next notification.';
   @override
   final settingsServerAddress = 'Address';
   @override
   final settingsServerVersion = 'Version';
   @override
-  final settingsServerOwned = 'Started by this app';
+  final settingsServerOnClose = 'When you close the app';
   @override
-  final settingsYes = 'Yes';
+  final settingsServerStops = 'Server stops too';
   @override
-  final settingsNo = 'No';
+  final settingsServerStopsHint = "If sessions are running, you'll be asked first";
+  @override
+  final settingsServerKeeps = 'Server keeps running';
+  @override
+  final settingsServerKeepsHint = 'Reopening the app connects to it again';
   @override
   final settingsNotConnected = 'Not connected';
   @override
-  final settingsGithubHint = 'Connect to start work from issues, draft PRs, and send CI failures back. Optional.';
-  @override
   final settingsConnect = 'Connect';
+  @override
+  final accGithubHint = 'Uses your GitHub CLI (gh) login. pitwall does not keep a GitHub token.';
+  @override
+  final accGhMissing = 'GitHub CLI (gh) is not installed. Install it, then sign in with the command below.';
+  @override
+  final accGhLoggedOut = 'gh is not signed in. Run the command below, then press Check again.';
+  @override
+  final accGhEnterprise = 'Add GitHub Enterprise with gh auth login --hostname <host>.';
+  @override
+  final accGhHostError = 'Sign-in expired';
+  @override
+  final accGitlabHint = 'Self-hosted GitLab works too. Connect with the address and a personal access token.';
+  @override
+  final accJiraHint = 'Connect Jira Cloud or your company Jira (Server/Data Center).';
+  @override
+  final accAdd = 'Add';
+  @override
+  final accRecheck = 'Check again';
+  @override
+  final accDisconnect = 'Disconnect';
+  @override
+  final accReplaceToken = 'Replace token';
+  @override
+  final accNone = 'No accounts connected';
+  @override
+  final accChecking = 'Checking…';
+  @override
+  final accNotChecked = 'Not checked yet';
+  @override
+  final accInsecure = 'Not encrypted';
+  @override
+  final accNoServer = 'Connect to the server to manage accounts.';
+  @override
+  final accLoadFailed = 'Could not load accounts.';
+  @override
+  String accDisconnectTitle(String name) => "Disconnect '$name'";
+  @override
+  final accDisconnectBody = 'The saved token is also removed from Credential Manager on this PC.';
+  @override
+  final accAddGitlab = 'Connect GitLab';
+  @override
+  final accAddJira = 'Connect Jira';
+  @override
+  String accReplaceTitle(String name) => "Replace token for '$name'";
+  @override
+  final accUrl = 'Address';
+  @override
+  final accEmail = 'Atlassian email';
+  @override
+  final accToken = 'Token';
+  @override
+  final accLabel = 'Name (optional)';
+  @override
+  final accJiraCloud = 'Cloud';
+  @override
+  final accJiraServer = 'Server / Data Center';
+  @override
+  final accAllowInsecure = 'Allow an unencrypted connection (internal network only)';
+  @override
+  final accTokenWhere = 'Create a token at';
+  @override
+  final accGitlabScope = 'The read_api scope is enough.';
+  @override
+  final accJiraServerPat = 'Uses a personal access token (Jira 8.14 or later).';
+  @override
+  final accTokenStored = 'The token is stored only in Windows Credential Manager on this PC.';
+  @override
+  String accCheckMessage(AccountCheck c) => switch (c) {
+    AccountCheck.ok => 'Connected',
+    AccountCheck.unauthorized => 'The token is wrong or expired',
+    AccountCheck.unreachable => 'Cannot reach the server. Check your internal network or VPN',
+    AccountCheck.tls => 'The certificate is not trusted. Check that your company certificate is installed on this PC',
+    AccountCheck.notFound => 'No API at this address. Check the path',
+    AccountCheck.redirect => 'The server redirects elsewhere. Try the final address',
+    AccountCheck.httpInsecure => 'This address is not encrypted. On an internal network, tick Allow below',
+    AccountCheck.invalidUrl => 'Enter an address like https://host',
+    AccountCheck.invalidInput => 'Fill in the empty fields',
+    AccountCheck.unsupportedOs => 'Tokens cannot be stored securely on this OS',
+    AccountCheck.loginMismatch => "This token belongs to another user. Disconnect, then add it again",
+    AccountCheck.other => 'Could not connect',
+  };
+  @override
+  final viewJira = 'Jira';
+  @override
+  final jiraNotices = 'Jira notifications';
+  @override
+  final jiraNoNotices = 'No new notifications';
+  @override
+  String jiraNextCheck(String time) => "Next check $time";
+  @override
+  String jiraFailing(String error) => "Check failed: $error";
+  @override
+  String jiraAssignedBy(String who) => "$who assigned it to you";
+  @override
+  String jiraMentionedBy(String who) => "$who mentioned you in a comment";
+  @override
+  String jiraToastAssigned(String key) => "Jira · $key assigned to you";
+  @override
+  String jiraToastMentioned(String key) => "Jira · $key mentioned you";
+  @override
+  String jiraToastMany(int n) => "Jira · $n new notifications";
+  @override
+  final settingsJiraGroup = 'Jira notifications';
+  @override
+  final settingsJiraNotify = 'Assignments and mentions';
+  @override
+  final settingsJiraInterval = 'Check every';
+  @override
+  String settingsJiraMinutes(int n) => "$n min";
+  @override
+  final settingsJiraHint = 'pitwall asks Jira only while the app is open.';
+  @override
+  final settingsGeneralDesc = 'Theme and language';
+  @override
+  final settingsNotifyDesc = 'When to show a Windows notification';
+  @override
+  final settingsServerDesc = 'The local pitwall server this app is connected to';
+  @override
+  final settingsAccountsDesc = 'Connect outside services (optional)';
+  @override
+  final settingsGroupAppearance = 'Appearance';
+  @override
+  final settingsUpdate = 'Updates';
+  @override
+  final settingsUpdateDesc = 'Your pitwall version and new releases';
+  @override
+  final settingsClaudeDesc = 'The hooks Claude Code uses to report session status to pitwall';
+  @override
+  final settingsGroupHooks = 'Hook connection';
+  @override
+  String settingsVersionFooter(String version) => 'pitwall v$version';
+  @override
+  final settingsGroupNotify = 'Notify me when';
+  @override
+  final settingsGroupServer = 'Local server';
   @override
   final updateCurrent = 'Current version';
   @override
@@ -870,8 +1079,6 @@ class EnStrings extends Strings {
   }
 
   @override
-  final groupWaiting = 'Needs you';
-  @override
   final groupWorking = 'Working';
   @override
   final groupDone = 'Done';
@@ -887,8 +1094,6 @@ class EnStrings extends Strings {
   final copyCommand = 'Copy';
   @override
   final copied = 'Copied';
-  @override
-  final detailStarted = 'Started';
 
   String _unit(Duration d) {
     final (n, u) = timeUnitOf(d);
@@ -907,9 +1112,36 @@ class EnStrings extends Strings {
   @override
   String elapsedFor(Duration d) => 'for ${_unit(d)}';
 
+  // 2026-12-01 UX polish (DESIGN.md 8.1)
+  @override
+  final codeExpand = 'Show all';
+  @override
+  final codeCollapse = 'Collapse';
+  @override
+  String afterAnswerNext(String name) => 'Next waiting: $name';
+  @override
+  String afterAnswerBack(String name) => 'Back to $name';
+  @override
+  final hooksSidebarMissing = 'Hooks not connected';
+  @override
+  final hooksSidebarOutdated = 'Hook path outdated';
+  @override
+  final projectsMainFolderMenu = 'Start in the main folder';
+  @override
+  final unseenDone = 'Newly finished (not opened yet)';
+  @override
+  final clearFinished = 'Clear finished';
+  @override
+  final clearFinishedTitle = 'Clear finished sessions?';
+  @override
+  String clearFinishedBody(int n) =>
+      'Remove $n finished session${n == 1 ? '' : 's'} (ended, failed, stopped) from the board. Idle and running sessions stay.';
+  @override
+  String treeEnded(int n) => '$n finished';
+
   @override
   String status(Status s) => switch (s) {
-    Status.starting => 'Starting',
+    Status.starting => 'Ready',
     Status.working => 'Working',
     Status.needsPermission => 'Needs permission',
     Status.needsInput => 'Needs input',

@@ -5,9 +5,10 @@ import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pitwall_app/api/file_types.dart';
 import 'package:pitwall_app/api/hooks_types.dart';
 import 'package:pitwall_app/api/launch_types.dart';
-import 'package:pitwall_app/api/project_types.dart' show GitSummary;
+import 'package:pitwall_app/api/project_types.dart' show GitSummary, WorktreeRemoved;
 import 'package:pitwall_app/api/runtime.dart';
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/i18n/ko.dart';
@@ -17,6 +18,7 @@ import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/update/update_controller.dart';
 import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/state/board_state.dart';
+import 'package:pitwall_app/state/sidebar_tree.dart';
 import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/project_panels.dart';
 import 'package:pitwall_app/ui/sidebar.dart';
@@ -25,7 +27,10 @@ import 'ui/terminal_typing.dart';
 
 /// 네트워크 없이 상태만 바꿔 끼우는 컨트롤러. 쓰기 동작은 세기만 한다.
 class FakeController extends BoardController {
-  FakeController() : super(loadRuntime: () => const RuntimeMissing());
+  // 연결 창 자동 열기는 끈다(대부분의 테스트는 카드를 직접 누른다). 그 동작은 hooks_connect_test가 켜서 본다.
+  FakeController() : super(loadRuntime: () => const RuntimeMissing()) {
+    hooksPromptEnabled = false;
+  }
   int retries = 0;
   final answers = <(String, Decision, String?)>[];
   final stops = <String>[];
@@ -44,7 +49,7 @@ class FakeController extends BoardController {
   @override
   Future<void> dismissSession(Session s) async => dismissals.add(s.key);
 
-  /// 있으면 git 요약을 서버 대신 준다. 없으면 실제 컨트롤러처럼 (연결 없음) 실패한다.
+  /// 있으면 git 요약을 서버 대신 준다. 없으면 빈 요약(보드의 worktree 패널이 화면을 띄우자마자 읽는다).
   Future<GitSummary> Function(String projectId)? onGit;
   final gitCalls = <String>[];
 
@@ -52,7 +57,40 @@ class FakeController extends BoardController {
   Future<GitSummary> fetchGit(String projectId) {
     gitCalls.add(projectId);
     final f = onGit;
-    return f == null ? super.fetchGit(projectId) : f(projectId);
+    return f == null
+        ? Future.value(const GitSummary(branch: null, worktrees: [], changedFiles: 0, recentCommits: []))
+        : f(projectId);
+  }
+
+  /// 있으면 파일 목록·내용을 서버 대신 준다 (오른쪽 패널 파일 탭). 없으면 연결 없음으로 실패한다.
+  Future<FileListing> Function(String projectId, String root)? onFiles;
+  Future<FileContent> Function(String root, String path)? onFileContent;
+  final fileCalls = <(String, String)>[];
+  final contentCalls = <String>[];
+
+  @override
+  Future<FileListing> fetchFiles(String projectId, String root) {
+    fileCalls.add((projectId, root));
+    final f = onFiles;
+    return f == null ? super.fetchFiles(projectId, root) : f(projectId, root);
+  }
+
+  @override
+  Future<FileContent> fetchFileContent(String projectId, String root, String path) {
+    contentCalls.add(path);
+    final f = onFileContent;
+    return f == null ? super.fetchFileContent(projectId, root, path) : f(root, path);
+  }
+
+  /// worktree 정리(M6.1): 요청을 기록하고, 있으면 이 함수의 결과(던지면 실패)를 준다.
+  final worktreeOps = <(String, String)>[];
+  Future<WorktreeRemoved> Function(String path)? onRemove;
+
+  @override
+  Future<WorktreeRemoved> removeWorktree(String projectId, String path) {
+    worktreeOps.add(('remove', path));
+    final f = onRemove;
+    return f == null ? super.removeWorktree(projectId, path) : f(path);
   }
 
   /// 있으면 새 세션 요청을 서버 대신 받는다: 요청과 칸을 기록하고, 돌려준 세션을 실제 컨트롤러처럼 연다.
@@ -104,6 +142,7 @@ Session session(
   String? tag,
   bool stale = false,
   String workspace = r'C:\git\app',
+  int? context,
 }) => Session(
   id: id,
   projectId: project,
@@ -117,6 +156,7 @@ Session session(
   stale: stale,
   startedAt: null,
   updatedAt: null,
+  contextPercent: context,
 );
 
 const projects = [
@@ -135,7 +175,9 @@ Future<FakeController> pumpApp(
   ServerSupervisor? supervisor,
   LanguageController? language,
   UpdateController? update,
+  SidebarTree? tree,
   Size size = const Size(1400, 900),
+  void Function(FakeController c)? setup,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -144,6 +186,7 @@ Future<FakeController> pumpApp(
   addTearDown(c.dispose);
   c.board.replace(projects, sessions);
   c.debugSet(status: status, reason: reason);
+  setup?.call(c);
   await tester.pumpWidget(
     PitwallApp(
       controller: c,
@@ -151,6 +194,7 @@ Future<FakeController> pumpApp(
       supervisor: supervisor,
       language: language,
       update: update,
+      tree: tree,
     ),
   );
   return c;
@@ -204,7 +248,8 @@ void main() {
     expect(find.descendant(of: card, matching: find.text(ko.status(Status.working))), findsOneWidget);
     expect(find.descendant(of: card, matching: find.text('Bash')), findsOneWidget);
     expect(find.descendant(of: card, matching: find.text('cargo test')), findsOneWidget);
-    expect(find.text('테스트 돌려줘'), findsNothing);
+    // 2026-12-01: 마지막 지시는 카드에 글자로 보이지 않는다(툴팁에만, session_hint_test).
+    expect(find.descendant(of: card, matching: find.text('테스트 돌려줘')), findsNothing);
   });
 
   testWidgets('답할 수 있는 권한 요청: 카드에 [허용] [거부]. 누르기 전엔 0건, 누르면 정확히 1건', (tester) async {
@@ -250,8 +295,9 @@ void main() {
     expect(find.descendant(of: row, matching: find.text(ko.status(Status.unknown))), findsOneWidget);
     expect(find.descendant(of: row, matching: find.text('${ko.projectsUnclassified} · ${ko.cardStale}')), findsOneWidget);
     expect(find.text(ko.cardNoBranch), findsNothing);
-    // 사이드바 "미분류" 줄
-    expect(find.text(ko.projectsUnclassified), findsOneWidget);
+    // 사이드바 "미분류" 줄과 보드의 "미분류" 프로젝트 머리줄
+    expect(find.text(ko.projectsUnclassified), findsNWidgets(2));
+    expect(find.descendant(of: find.byKey(const ValueKey('board-project--')), matching: find.text(ko.projectsUnclassified)), findsOneWidget);
   });
 
   testWidgets('카드: 브랜치가 없으면 브랜치 칸을 빼고, stale이면 메타 줄에 안내', (tester) async {

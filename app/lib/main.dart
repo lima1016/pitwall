@@ -59,6 +59,7 @@ void main() {
       language: language,
       chrome: chrome,
       update: update,
+      settings: settings,
     ),
   );
   unawaited(chrome.init());
@@ -116,6 +117,7 @@ class PitwallApp extends StatelessWidget {
     this.language,
     this.chrome,
     this.update,
+    this.settings,
   });
   final BoardController controller;
 
@@ -132,11 +134,14 @@ class PitwallApp extends StatelessWidget {
   /// 없으면(테스트) 서버 자동 실행·종료 확인을 붙이지 않는다.
   final ServerSupervisor? supervisor;
 
-  /// 없으면(테스트) 펫 오버레이와 상단 바 펫 버튼이 없다.
+  /// 없으면(테스트) 펫 오버레이와 사이드바 아래쪽 펫 버튼(빠른 패널)이 없다.
   final PetController? pet;
 
   /// 앱 안 업데이트 (DESIGN.md M6.6). 없으면(테스트) 업데이트 줄과 알약이 없다.
   final UpdateController? update;
+
+  /// 앱 설정 파일 (설정 창의 알림 켬/끔 저장). 없으면(테스트) 저장하지 않는다.
+  final SettingsStore? settings;
 
   @override
   Widget build(BuildContext context) {
@@ -146,28 +151,32 @@ class PitwallApp extends StatelessWidget {
       listenable: theme,
       builder: (context, _) {
         // 뼈대(사이드바)는 `controller.shell`만 듣는다: 세션의 활동 글자만 바뀐 갱신(작업 중 hook 대부분)에는
-        // 다시 빌드하지 않는다. 가운데 영역은 카드에 활동 줄이 있어 모든 변화를 듣는다 (DESIGN.md M6.7).
+        // 다시 빌드하지 않는다. 가운데 영역도 `controller.content`만 듣고, 활동 줄·시간 글자는 그 작은 위젯
+        // (`LiveSession`)만 다시 그린다. 터미널·보드 전체가 hook마다 다시 빌드되지 않는다 (DESIGN.md M6.7).
+        // 사이드바 접기(8.1 "사이드바 접기")는 `tree`가 기억한다. 없으면(테스트) 늘 펼침, 상단 바 버튼도 없다.
+        final tree = this.tree;
         Widget body = ListenableBuilder(
-          listenable: controller.shell,
+          listenable: Listenable.merge([controller.shell, ?tree]),
           builder: (context, _) {
             // 사이드바·가운데·상단 바·펫은 각자 RepaintBoundary 안에 둔다: 한쪽이 움직여도(펫 프레임,
             // 인박스 시간 글자) 다른 쪽 글자를 다시 칠하지 않는다 (DESIGN.md 13장 2026-12-01 "앱 성능 2차").
             final main = RepaintBoundary(
               child: ListenableBuilder(
-                listenable: controller,
+                listenable: controller.content,
                 builder: (context, _) => MainArea(controller: controller),
               ),
             );
             return Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                RepaintBoundary(
-                  child: Sidebar(
-                    controller: controller,
-                    tree: tree,
-                    onOpenPanels: (id) => openProjectPanels(context, controller, id),
+                if (!(tree?.collapsed ?? false))
+                  RepaintBoundary(
+                    child: Sidebar(
+                      controller: controller,
+                      tree: tree,
+                      onOpenPanels: (id) => openProjectPanels(context, controller, id),
+                    ),
                   ),
-                ),
                 Expanded(
                   child: sup == null ? main : LaunchGate(supervisor: sup, onRetry: controller.retry, child: main),
                 ),
@@ -184,39 +193,38 @@ class PitwallApp extends StatelessWidget {
               fit: StackFit.expand,
               children: [
                 body,
-                PetLayer(pet: pet, sidebarWidth: Sidebar.width),
+                PetLayer(pet: pet),
               ],
             ),
           );
         }
         // 상단 바가 창 맨 위 전체 폭을 맡고, 사이드바·가운데·펫은 그 아래다 (8.1 "M6.0 UI 개편").
-        body = NewSessionShortcut(
-          controller: controller,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              ListenableBuilder(
-                listenable: Listenable.merge([controller.shell, ?update]),
-                builder: (context, _) => RepaintBoundary(
-                  child: AppTopBar(
+        body = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ListenableBuilder(
+              listenable: Listenable.merge([controller.shell, ?update, ?tree]),
+              builder: (context, _) => RepaintBoundary(
+                child: AppTopBar(
+                  controller: controller,
+                  chrome: chrome,
+                  update: update,
+                  sidebarCollapsed: tree?.collapsed ?? false,
+                  onToggleSidebar: tree?.toggleCollapsed,
+                  onOpenSettings: () => showSettingsDialog(
+                    context,
                     controller: controller,
-                    chrome: chrome,
+                    theme: theme,
+                    language: language,
+                    supervisor: supervisor,
                     update: update,
-                    onOpenSettings: () => showSettingsDialog(
-                      context,
-                      controller: controller,
-                      theme: theme,
-                      language: language,
-                      pet: this.pet,
-                      supervisor: supervisor,
-                      update: update,
-                    ),
+                    settings: settings,
                   ),
                 ),
               ),
-              Expanded(child: body),
-            ],
-          ),
+            ),
+            Expanded(child: body),
+          ],
         );
         if (sup != null) body = ExitGuard(supervisor: sup, child: body);
         return MaterialApp(

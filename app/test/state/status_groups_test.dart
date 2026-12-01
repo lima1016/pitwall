@@ -21,7 +21,48 @@ Session _s(String id, Status status) => Session(
   updatedAt: null,
 );
 
+Session _p(String id, String? project, Status status) => Session(
+  id: id,
+  projectId: project,
+  workspace: 'w',
+  branch: null,
+  origin: const ObservedOrigin(),
+  status: status,
+  currentActivity: null,
+  lastPrompt: null,
+  pending: null,
+  stale: false,
+  startedAt: null,
+  updatedAt: null,
+);
+
 void main() {
+  group('프로젝트별 묶기', () {
+    List<String> ids(ProjectGroup g) => [for (final s in g.sessions) s.id];
+
+    test('대기 세션이 있는 프로젝트 먼저, 그다음 등록 순서, 미분류는 맨 끝. 안은 대기→작업 중→완료', () {
+      final groups = groupByProject([
+        _p('u1', null, Status.needsInput),
+        _p('a-done', 'a', Status.idle),
+        _p('b-work', 'b', Status.working),
+        _p('a-work', 'a', Status.working),
+        _p('c-ask', 'c', Status.needsPermission),
+        _p('c-done', 'c', Status.ended),
+      ], ['a', 'b', 'c']);
+      expect([for (final g in groups) g.projectId], ['c', 'a', 'b', null]);
+      expect(ids(groups[0]), ['c-ask', 'c-done']);
+      expect(ids(groups[1]), ['a-work', 'a-done']);
+      expect(groups[0].waiting, 1);
+      expect(groups[3].waiting, 1, reason: '미분류는 대기가 있어도 맨 끝');
+    });
+
+    test('등록 목록에 없는 프로젝트는 등록된 것 뒤, 처음 나온 순서. 빈 입력은 빈 목록', () {
+      final groups = groupByProject([_p('x', 'z', Status.idle), _p('y', 'a', Status.idle), _p('w', 'q', Status.idle)], ['a']);
+      expect([for (final g in groups) g.projectId], ['a', 'z', 'q']);
+      expect(groupByProject(const [], ['a']), isEmpty);
+    });
+  });
+
   test('상태 → 묶음: 대기 / 작업 중(working·starting) / 완료(그 밖 모두)', () {
     expect(statusGroupOf(Status.needsPermission), StatusGroup.waiting);
     expect(statusGroupOf(Status.needsInput), StatusGroup.waiting);

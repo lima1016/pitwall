@@ -4,7 +4,7 @@
 //! - 요청 경로: 프로젝트 루트 기준 상대 경로, `/` 구분. [`check_rel_path`]
 //! - 실제 경로: 링크를 푼 경로도 프로젝트 안의 허용된 경로여야 한다. [`resolve`]
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -23,6 +23,8 @@ const MAX_FILES: usize = 500;
 
 const ROOT_FILES: [&str; 2] = ["CLAUDE.md", "CLAUDE.local.md"];
 const CLAUDE_DIR: &str = ".claude";
+/// Claude Code가 worktree 체크아웃을 두는 `.claude/` 아래 폴더. 메모리 파일이 아니다.
+const WORKTREES_DIR: &str = "worktrees";
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PathError {
@@ -116,6 +118,27 @@ fn is_device_name(segment: &str) -> bool {
 
 /// 요청 경로 검사. 파일 시스템을 보지 않는다 (지워진 파일의 감시 이벤트에도 쓴다).
 pub fn check_rel_path(rel: &str) -> Result<(), PathError> {
+    let segments = check_rel_segments(rel)?;
+    let allowed = match segments.as_slice() {
+        [name] => ROOT_FILES.iter().any(|f| eq_name(f, name)),
+        // `.claude` + 폴더 (MAX_DEPTH - 1)단계 + 파일: 목록([`walk`])이 읽는 깊이와 같다.
+        [dir, first, ..] => {
+            eq_name(dir, CLAUDE_DIR)
+                && !eq_name(first, WORKTREES_DIR)
+                && segments.len() <= MAX_DEPTH + 1
+        }
+        [] => false,
+    };
+    if allowed {
+        Ok(())
+    } else {
+        Err(PathError::NotAllowed)
+    }
+}
+
+/// 허용 목록과 상관없는 상대 경로 모양 검사. 통과하면 `/`로 나눈 조각들.
+/// 메모리 API와 파일 API(`crate::files`)가 같이 쓴다.
+pub fn check_rel_segments(rel: &str) -> Result<Vec<&str>, PathError> {
     if rel.is_empty() {
         return Err(PathError::Empty);
     }
@@ -139,16 +162,7 @@ pub fn check_rel_path(rel: &str) -> Result<(), PathError> {
             return Err(PathError::Invalid);
         }
     }
-    let allowed = match segments.as_slice() {
-        [name] => ROOT_FILES.iter().any(|f| eq_name(f, name)),
-        [dir, _, ..] => eq_name(dir, CLAUDE_DIR),
-        [] => false,
-    };
-    if allowed {
-        Ok(())
-    } else {
-        Err(PathError::NotAllowed)
-    }
+    Ok(segments)
 }
 
 /// 감시 이벤트용: 절대 경로를 허용된 상대 경로로 바꾼다. 허용되지 않으면 None.
@@ -198,12 +212,16 @@ fn resolve(root: &Path, rel: &str) -> Result<Target, MemoryError> {
     Ok(target)
 }
 
-/// 텍스트면 내용. 아니면 이유.
-fn read_text(path: &Path) -> Result<Result<String, SkipReason>, MemoryError> {
+/// 텍스트면 내용. 아니면 이유. 파일 API도 같이 쓴다.
+pub(crate) fn read_text(path: &Path) -> Result<Result<String, SkipReason>, MemoryError> {
     if std::fs::metadata(path)?.len() > MAX_FILE_BYTES {
         return Ok(Err(SkipReason::TooLarge));
     }
-    let bytes = std::fs::read(path)?;
+    // 크기를 본 뒤 파일이 커져도 한도 + 1바이트까지만 읽는다.
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(MAX_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_FILE_BYTES {
         return Ok(Err(SkipReason::TooLarge));
     }
@@ -280,6 +298,10 @@ fn walk(dir: &Path, rel: &str, depth: usize, out: &mut Vec<String>) {
         let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
             continue;
         };
+        // worktree 체크아웃(`.claude/worktrees/`)은 경로 규칙에서 빠지므로 내려가지도 않는다.
+        if depth == 0 && eq_name(&name, WORKTREES_DIR) {
+            continue;
+        }
         let child = format!("{rel}/{name}");
         let Ok(ft) = entry.file_type() else { continue };
         if ft.is_dir() {
@@ -336,7 +358,7 @@ pub fn write(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::fs;
 
@@ -405,6 +427,15 @@ mod tests {
             ("sub/CLAUDE.md", PathError::NotAllowed),
             ("sub/.claude/x.md", PathError::NotAllowed),
             ("CLAUDE.mdx", PathError::NotAllowed),
+            // Claude Code worktree 체크아웃은 메모리 파일이 아니다.
+            (".claude/worktrees", PathError::NotAllowed),
+            (".claude/worktrees/feat/CLAUDE.md", PathError::NotAllowed),
+            (
+                ".claude/worktrees/feat/target/debug/x.d",
+                PathError::NotAllowed,
+            ),
+            // 목록 한도(MAX_DEPTH)보다 깊은 경로
+            (".claude/1/2/3/4/5/6/7/8/x.md", PathError::NotAllowed),
         ];
         for (rel, want) in cases {
             assert_eq!(check_rel_path(rel).as_ref(), Err(want), "{rel:?}");
@@ -418,6 +449,21 @@ mod tests {
         // 장치 이름 비슷한 일반 이름은 괜찮다.
         assert_eq!(check_rel_path(".claude/console.md"), Ok(()));
         assert_eq!(check_rel_path(".claude/com10.md"), Ok(()));
+        // Windows는 대소문자를 무시해 worktree로 막고, 다른 OS는 `.Claude`라서 막는다.
+        assert!(check_rel_path(".Claude/WorkTrees/x/CLAUDE.md").is_err());
+        assert_eq!(
+            check_rel_path(".claude/WorkTrees/x/CLAUDE.md").is_ok(),
+            !cfg!(windows)
+        );
+    }
+
+    #[test]
+    fn depth_rule_matches_listing_limit() {
+        // `.claude` + 폴더 7단계 + 파일 = 조각 MAX_DEPTH + 1개까지.
+        assert_eq!(check_rel_path(".claude/1/2/3/4/5/6/7/x.md"), Ok(()));
+        // `.claude/worktrees` 바로 그 폴더만 막는다. 비슷한 이름이나 더 깊은 곳은 괜찮다.
+        assert_eq!(check_rel_path(".claude/worktrees.md"), Ok(()));
+        assert_eq!(check_rel_path(".claude/commands/worktrees/x.md"), Ok(()));
     }
 
     #[test]
@@ -519,6 +565,18 @@ mod tests {
                 .iter()
                 .any(|f| f.path.ends_with("too-deep.md"))
         );
+    }
+
+    #[test]
+    fn listing_skips_worktree_checkouts() {
+        let (_d, root, _) = setup();
+        let wt = root.join(".claude").join("worktrees").join("feat");
+        fs::create_dir_all(wt.join(".claude")).unwrap();
+        fs::write(wt.join("CLAUDE.md"), "x").unwrap();
+        fs::write(wt.join(".claude").join("settings.json"), "{}").unwrap();
+        let listing = list(&root).unwrap();
+        let paths: Vec<_> = listing.files.iter().map(|f| f.path.as_str()).collect();
+        assert!(!paths.iter().any(|p| p.contains("worktrees")), "{paths:?}");
     }
 
     #[test]
@@ -633,7 +691,7 @@ mod tests {
     // ---- 링크로 탈출하기 ----
 
     /// 파일 심볼릭 링크. Windows에서 권한(개발자 모드)이 없으면 None.
-    fn file_link(target: &Path, link: &Path) -> Option<()> {
+    pub(crate) fn file_link(target: &Path, link: &Path) -> Option<()> {
         #[cfg(unix)]
         let r = std::os::unix::fs::symlink(target, link);
         #[cfg(windows)]
@@ -648,7 +706,7 @@ mod tests {
     }
 
     /// 디렉터리 링크. Windows는 관리자 권한이 필요 없는 junction을 쓴다.
-    fn dir_link(target: &Path, link: &Path) {
+    pub(crate) fn dir_link(target: &Path, link: &Path) {
         #[cfg(unix)]
         std::os::unix::fs::symlink(target, link).unwrap();
         #[cfg(windows)]

@@ -1,6 +1,10 @@
 //! REST 핸들러와 hook 수신.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::SystemTime;
 
 use axum::Json;
 use axum::body::Bytes;
@@ -8,10 +12,13 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use pitwall_core::discover;
+use pitwall_core::files::{self, FilesError};
 use pitwall_core::git;
 use pitwall_core::hooks::{HookKind, HookPayload};
 use pitwall_core::launch::{LaunchError, LaunchRequest};
+use pitwall_core::maintenance;
 use pitwall_core::memory::{self, MemoryError};
+use pitwall_core::paths;
 use pitwall_core::permission::Decision;
 use pitwall_core::project::AddProjectError;
 use pitwall_core::session::registry::{BoardError, DismissError, RespondError, StopError};
@@ -20,7 +27,7 @@ use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
 
-use super::{AppState, TAG_HEADER};
+use super::{AppState, SOURCE_HEADER, SOURCE_SESSION, TAG_HEADER};
 use crate::init::{self, InitError};
 
 fn error(status: StatusCode, message: impl ToString) -> Response {
@@ -275,6 +282,115 @@ pub async fn get_git(State(st): State<AppState>, Path(id): Path<String>) -> Resp
     }
 }
 
+// ---- worktree 정리 (DESIGN.md M6.1 "worktree 동작", 6.1) ----
+// 사용자가 앱 확인 창에서 누를 때만 온다. 경로 검증·막힘 판단은 `git::remove_worktree`가 한다.
+
+#[derive(Deserialize)]
+pub struct WorktreeTarget {
+    path: PathBuf,
+}
+
+fn worktree_error(e: git::WorktreeOpError) -> Response {
+    use git::WorktreeOpError as E;
+    match e {
+        e @ E::Blocked(_) => error(StatusCode::CONFLICT, e),
+        e @ (E::NotWorktree | E::MainFolder | E::NoBranch) => error(StatusCode::BAD_REQUEST, e),
+        e @ E::Git(_) => error(StatusCode::UNPROCESSABLE_ENTITY, e),
+    }
+}
+
+/// worktree를 지우고, 합쳐진 브랜치면 브랜치도 지운다. 그 경로 안에 끝나지 않은 세션이 있으면 409.
+pub async fn remove_worktree(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<WorktreeTarget>,
+) -> Response {
+    let Some(project) = st.board.project(&id) else {
+        return project_not_found();
+    };
+    let live = st
+        .board
+        .sessions(None)
+        .iter()
+        .any(|s| !s.status.is_terminal() && paths::is_within(&s.workspace, &body.path));
+    match blocking(move || git::remove_worktree(&project.path, &body.path, live)).await {
+        Some(Ok(removed)) => Json(removed).into_response(),
+        Some(Err(e)) => worktree_error(e),
+        None => internal(),
+    }
+}
+
+// ---- 읽기 전용 파일 API (DESIGN.md 6.1 "파일 API 세부") ----
+// 파일 경로와 내용은 로그에 남기지 않는다(오류도 종류만).
+
+fn files_error(e: FilesError) -> Response {
+    let status = match &e {
+        FilesError::NotFound => StatusCode::NOT_FOUND,
+        FilesError::Git(_) => StatusCode::UNPROCESSABLE_ENTITY,
+        FilesError::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        FilesError::Path(_)
+        | FilesError::GitDir
+        | FilesError::NotWorktree
+        | FilesError::Escapes
+        | FilesError::NotAFile
+        | FilesError::Ignored => StatusCode::BAD_REQUEST,
+    };
+    error(status, e)
+}
+
+#[derive(Deserialize)]
+pub struct FilesQuery {
+    root: PathBuf,
+}
+
+#[derive(Deserialize)]
+pub struct FileContentQuery {
+    root: PathBuf,
+    path: String,
+}
+
+/// worktree 하나의 파일 목록. root가 그 프로젝트 worktree가 아니면 400, git 실패 422.
+pub async fn get_files(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<FilesQuery>,
+) -> Response {
+    let Some(project) = st.board.project(&id) else {
+        return project_not_found();
+    };
+    let result = blocking(move || {
+        let root = files::find_worktree(&project.path, &q.root)?;
+        files::list(&root)
+    })
+    .await;
+    match result {
+        Some(Ok(listing)) => Json(listing).into_response(),
+        Some(Err(e)) => files_error(e),
+        None => internal(),
+    }
+}
+
+/// worktree 안 텍스트 파일 하나. 바이너리·1 MiB 초과는 200 + `skipped`.
+pub async fn get_file_content(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<FileContentQuery>,
+) -> Response {
+    let Some(project) = st.board.project(&id) else {
+        return project_not_found();
+    };
+    let result = blocking(move || {
+        let root = files::find_worktree(&project.path, &q.root)?;
+        files::read(&root, &q.path)
+    })
+    .await;
+    match result {
+        Some(Ok(file)) => Json(file).into_response(),
+        Some(Err(e)) => files_error(e),
+        None => internal(),
+    }
+}
+
 /// 프로젝트(루트 + 모든 worktree)의 토큰 사용량과 비용 (DESIGN.md 3.3).
 /// 트랜스크립트가 없거나 못 읽으면 오류가 아니라 빈 결과다. 없는 프로젝트만 404.
 pub async fn get_usage(State(st): State<AppState>, Path(id): Path<String>) -> Response {
@@ -375,6 +491,15 @@ pub async fn receive_hook(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| Uuid::parse_str(v.trim()).ok());
     tracing::debug!(event = kind.as_str(), session = %payload.session_id, owned = tag.is_some(), "hook");
+    // 세션 hook을 켰으면 owned 세션 이벤트는 세션 hook으로만 받는다. 전역 hook에서 온 같은 이벤트는
+    // 버린다(두 번 처리하지 않게, PermissionRequest면 결정 없음). DESIGN.md 4.5 "세션 hook".
+    let from_session = headers
+        .get(SOURCE_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim() == SOURCE_SESSION);
+    if tag.is_some() && !from_session && st.launcher.uses_session_hooks() {
+        return StatusCode::NO_CONTENT.into_response();
+    }
     if kind == HookKind::PermissionRequest {
         return wait_for_permission(st, payload, tag).await;
     }
@@ -384,6 +509,30 @@ pub async fn receive_hook(
         Some(_) => StatusCode::NO_CONTENT.into_response(),
         None => internal(),
     }
+}
+
+#[derive(Deserialize)]
+pub struct StatusLineReport {
+    session_id: String,
+    used_percentage: Option<f64>,
+}
+
+/// `pitwall statusline` 전용 (DESIGN.md 4.5 "세션 컨텍스트"). owned 세션의 컨텍스트 사용률만 넣는다.
+/// tag가 없으면(바깥 세션) 아무것도 하지 않는다. 늘 204: 상태 줄을 늦추지 않는다.
+pub async fn receive_statusline(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<StatusLineReport>,
+) -> Response {
+    let tag = headers
+        .get(TAG_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| Uuid::parse_str(v.trim()).ok());
+    if tag.is_some() {
+        st.board
+            .set_context(&body.session_id, tag, body.used_percentage);
+    }
+    StatusCode::NO_CONTENT.into_response()
 }
 
 /// `PermissionRequest`: 사용자가 보드에서 답할 때까지 기다린다 (DESIGN.md 4.4).
@@ -445,4 +594,133 @@ pub async fn answer_permission(
         }
         Err(e @ RespondError::NotFound) => error(StatusCode::NOT_FOUND, e),
     }
+}
+
+// ---- M6.9 관리 패널 (DESIGN.md 9장 M6.9) ----
+// 타이머 없이 요청이 올 때만 잰다. 디스크 재기·정리는 한 번에 하나만 돈다.
+
+/// `maintenance_busy`를 잡고 있는 동안 살아 있는 표시. 떨어질 때 푼다.
+/// blocking 작업 안으로 옮겨서, 요청이 끊겨도 작업이 끝날 때까지 다음 요청을 막는다.
+struct BusyGuard(Arc<AtomicBool>);
+
+impl BusyGuard {
+    fn take(flag: &Arc<AtomicBool>) -> Option<BusyGuard> {
+        flag.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .ok()
+            .map(|_| BusyGuard(flag.clone()))
+    }
+}
+
+impl Drop for BusyGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+fn busy() -> Response {
+    error(
+        StatusCode::CONFLICT,
+        "another disk scan or cleanup is running",
+    )
+}
+
+fn days_ok(days: u32) -> bool {
+    maintenance::ALLOWED_DAYS.contains(&days)
+}
+
+fn bad_days() -> Response {
+    error(StatusCode::BAD_REQUEST, "days must be 1, 3 or 5")
+}
+
+fn disk_roots(st: &AppState) -> maintenance::DiskRoots {
+    maintenance::DiskRoots {
+        claude_home: st.claude_home.clone(),
+        temp: st.temp_dir.clone(),
+    }
+}
+
+/// 기간과 상관없이 남길 세션 id: 보드에서 끝나지 않은 세션.
+pub(crate) fn protected_sessions(st: &AppState) -> HashSet<String> {
+    let mut keep: HashSet<String> = st
+        .board
+        .sessions(None)
+        .into_iter()
+        .filter(|s| !s.status.is_terminal())
+        .map(|s| s.id)
+        .collect();
+    // M6.3: [이어서 하기] 기록에 있는 대화는 지우지 않는다(지우면 `claude --resume`이 깨진다).
+    if let Some(restore) = &st.restore {
+        keep.extend(restore.known_session_ids());
+    }
+    keep
+}
+
+#[derive(Deserialize)]
+pub struct DiskQuery {
+    days: Option<u32>,
+}
+
+pub async fn disk_scan(State(st): State<AppState>, Query(q): Query<DiskQuery>) -> Response {
+    let days = q.days.unwrap_or(1);
+    if !days_ok(days) {
+        return bad_days();
+    }
+    let Some(guard) = BusyGuard::take(&st.maintenance_busy) else {
+        return busy();
+    };
+    let roots = disk_roots(&st);
+    let keep = protected_sessions(&st);
+    let items = blocking(move || {
+        let _guard = guard;
+        maintenance::scan(&roots, days, &keep, SystemTime::now())
+    })
+    .await;
+    match items {
+        Some(items) => Json(json!({ "days": days, "items": items })).into_response(),
+        None => internal(),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct DiskClean {
+    ids: Vec<maintenance::DiskItemId>,
+    days: u32,
+}
+
+pub async fn disk_clean(State(st): State<AppState>, Json(body): Json<DiskClean>) -> Response {
+    let days = body.days;
+    if !days_ok(days) {
+        return bad_days();
+    }
+    let Some(guard) = BusyGuard::take(&st.maintenance_busy) else {
+        return busy();
+    };
+    let roots = disk_roots(&st);
+    let keep = protected_sessions(&st);
+    let report = blocking(move || {
+        let _guard = guard;
+        maintenance::clean(&roots, &body.ids, days, &keep, SystemTime::now())
+    })
+    .await;
+    match report {
+        Some(report) => Json(report).into_response(),
+        None => internal(),
+    }
+}
+
+/// pitwall 자신의 상태. 서버 메모리는 앱이 runner 채널로 잰다(이 API에는 없다).
+pub async fn server_status(State(st): State<AppState>) -> Response {
+    let sessions = st.board.sessions(None);
+    let live = sessions.iter().filter(|s| !s.status.is_terminal()).count();
+    let pty = st.launcher.pty_stats();
+    Json(json!({
+        "pid": std::process::id(),
+        "uptime_secs": st.started_at.elapsed().as_secs(),
+        "sessions_live": live,
+        "sessions_ended": sessions.len() - live,
+        "ptys_live": pty.live,
+        "ptys_exited": pty.exited,
+        "ring_bytes": pty.ring_bytes,
+    }))
+    .into_response()
 }

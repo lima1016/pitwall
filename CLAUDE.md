@@ -12,13 +12,14 @@ pitwall: Claude Code 세션 여러 개를 한 화면에서 관리하는 로컬 �
 - 기능마다: 테스트 먼저 → 구현 → `cargo fmt`, `cargo clippy -- -D warnings`, `cargo test` 통과 → 커밋.
   - `app/`을 고쳤으면 `app/`에서 `flutter analyze`(경고 0)와 `flutter test`도 통과해야 한다.
 - 커밋은 작게, Conventional Commits 형식(`feat(core): …`, `fix(cli): …`).
+- 브랜치 흐름: 기능 브랜치는 `develop`에서 따고, PR은 `develop`으로 보낸다. 로컬에서 `develop`을 띄워 확인한 뒤 `develop` → `main` PR로 올린다. `main`에 직접 PR을 보내지 않는다 (릴리스 태그는 `main`에서만). GitHub `main` 보호가 PR·CI 통과·`main-source` 체크(develop에서 온 PR만)를 요구하고 직접 push를 막는다.
 - 마일스톤이 끝나면 완료 기준을 하나씩 확인한 결과를 요약해서 보고한다.
 
 ## 구조 규칙
 - `crates/pitwall-core`: 도메인 로직. axum, HTTP 타입에 의존하지 않는다.
 - `crates/pitwall-cli`: 실행 파일, 서버, CLI 명령.
 - `web/`: React + TypeScript + Vite. 서버 API 타입은 한 파일(`web/src/api/types.ts`)에 모은다.
-- `app/`: Flutter 데스크톱 앱(Windows, M5). 서버 API의 클라이언트일 뿐이고 Rust 코어를 직접 쓰지 않는다. API 타입·REST·WebSocket·`runtime.json` 읽기는 `app/lib/api/` 한 곳에 모은다(`web/src/api/types.ts`와 같은 모양). 토큰은 메모리에만 두고 로그·화면에 출력하지 않으며, `127.0.0.1`에만 접속한다 (`docs/DESIGN.md` 7.1). 예외는 앱 업데이트(`app/lib/update/`: `api.github.com` 확인, 사용자가 누를 때 릴리스 자산 내려받기) 하나뿐이다 (7장 7, M6.6, M6.8).
+- `app/`: Flutter 데스크톱 앱(Windows, M5). 서버 API의 클라이언트일 뿐이고 Rust 코어를 직접 쓰지 않는다. API 타입·REST·WebSocket·`runtime.json` 읽기는 `app/lib/api/` 한 곳에 모은다(`web/src/api/types.ts`와 같은 모양). 토큰은 메모리에만 두고 로그·화면에 출력하지 않으며, `127.0.0.1`에만 접속한다 (`docs/DESIGN.md` 7.1). 예외는 앱 업데이트(`app/lib/update/`: `api.github.com` 확인, 사용자가 누를 때 릴리스 자산 내려받기) 하나뿐이다 (7장 7, M6.6, M6.8). 연결된 계정(GitHub·GitLab·Jira, M6.5)의 외부 접속은 앱이 아니라 서버가 등록된 주소로만 한다 (`docs/DESIGN.md` 7.3). 토큰은 Windows 자격 증명 관리자에만 둔다.
 - 세션 상태 전환은 `pitwall-core/src/session/state.rs` 한 곳에서만 한다.
 - 경로 처리는 `pitwall-core`의 경로 유틸을 거친다. Windows를 항상 고려한다.
 
@@ -28,6 +29,8 @@ pitwall: Claude Code 세션 여러 개를 한 화면에서 관리하는 로컬 �
 - 권한 요청에 pitwall이 사용자 응답 없이 `allow`를 내보내는 코드를 만들지 않는다.
 - `~/.claude/projects/**/*.jsonl` 같은 Claude Code 내부 파일 형식에 의존하지 않는다.
   - 예외: 사용량/비용 대시보드(`pitwall-core/src/usage.rs`) 하나만 사용자 요청으로 이 내부 형식을 읽는다 (`docs/DESIGN.md` 3.3). 포맷이 바뀌거나 파일이 없으면 조용히 빈 결과로 떨어져야 하고, 이 파일 때문에 다른 기능이 깨지면 안 된다. 다른 코드에서 이 파일을 읽지 않는다.
+  - 예외 2: 세션 복원(`pitwall-core/src/restore/`, M6.3)은 [이어서 하기] 목록에 넣기 전에 `<projects>/*/<session_id>.jsonl` 파일이 **있는지만** 본다(내용은 읽지 않는다). 사용자 결정(2026-12-02, "읽는거로 바꿔 orca처럼"). `projects` 폴더를 못 찾거나 읽을 수 없으면 "모름"으로 보고 목록에서 빼지 않는다.
+  - 예외: 디스크 정리(`pitwall-core/src/maintenance.rs`)는 Claude Code가 스스로 지우는 폴더(`docs/DESIGN.md` M6.9)의 파일 이름·크기·수정 시각만 보고 기간이 지난 파일을 지운다. 내용은 읽지 않는다. 폴더가 없거나 구조가 바뀌면 조용히 0으로 떨어져야 하고, 이 파일 때문에 다른 기능이 깨지면 안 된다.
 - 프롬프트 내용이나 도구 입력을 기본 로그에 남기지 않는다.
 
 ## 자주 쓰는 명령

@@ -74,6 +74,7 @@ starting ──▶ working ◀──▶ needs_permission
 - 사용자가 Esc로 중단하면 `Stop` hook이 오지 않는다(공식 문서). 그 세션은 다음 hook이 올 때까지 `working`으로 남고, 오래되면 `stale`로 보인다.
 - `Notification`의 `idle_prompt`는 상태를 바꾸지 않는다 (이미 `idle`).
 - 끝난 상태(`ended`/`failed`/`stopped`)의 세션은 사용자가 보드에서 지울 때까지 남는다 (`DELETE /api/sessions/:id`). 지워도 상태 전환이 아니라 보드 목록에서 빼는 것이다. 같은 `session_id`로 hook이 다시 오면 새 세션으로 등록된다.
+- 단 끝난 observed 세션은 서버가 최근 30개까지만 남긴다. 넘으면 가장 오래전에 갱신된 것부터 목록에서 빼고 `session.removed`를 보낸다(사용자가 지운 것과 같다). owned 세션은 세지 않는다(끝난 PTY는 따로 최근 16개, 4.5). 오래 켜 두면 IDE에서 띄웠다 끝낸 세션이 끝없이 쌓이기 때문이다 (13장 결정 기록).
 - 상태 전환은 `pitwall-core`의 한 곳(상태 머신 모듈)에서만 일어난다. 테스트로 전환표를 고정한다.
 
 ---
@@ -163,6 +164,7 @@ pitwall/
   - 한 파일에 `cost-state`가 여러 줄이면 `totalCostUSD`가 가장 큰 줄 하나를 쓴다 (같으면 뒤의 줄). 합계는 누적값이라 보통 마지막 줄이 가장 크다.
   - 깨진 줄, 알 수 없는 필드, 숫자가 아닌 값은 그 줄(또는 그 필드)만 건너뛴다. `cost-state`가 없는 파일은 세션 목록에 넣지 않는다.
   - 파일이 크므로 줄을 `cost-state` 문자열로 먼저 걸러 낸 뒤에만 JSON으로 파싱한다.
+  - 파일마다 읽은 결과를 (경로, 크기, 수정 시각)으로 메모리에 캐시한다. 셋이 같으면 다시 읽지 않는다 (요청마다 모든 트랜스크립트를 다시 읽지 않게). 캐시는 파일 4096개를 넘으면 비운다.
 - 프로젝트 집계: 프로젝트 루트와 그 프로젝트의 모든 git worktree(`git worktree list --porcelain`, `git::worktree_paths`)를 cwd로 보고 각 트랜스크립트 폴더를 읽어 합친다. 인코딩 결과가 같은 폴더는 한 번만 읽는다 (메인 worktree는 루트와 같은 경로다).
 - 트랜스크립트가 없는 프로젝트(새 프로젝트, 홈을 못 찾음, 폴더 없음, 권한 없음)는 오류가 아니라 빈 결과(`total_cost_usd: 0`, 빈 목록)다.
 - 안전: 읽기만 한다. 폴더 이름은 등록된 프로젝트 경로와 git이 알려 준 그 프로젝트 worktree 경로로만 만들고, 요청에서 오는 값은 프로젝트 id 하나뿐이다. 인코딩 결과는 `[A-Za-z0-9-]`뿐이라 구분자나 `.`, `..`이 남지 않고 트랜스크립트 홈 바로 아래 한 단계 폴더만 가리킨다 (빈 이름은 거부). `.jsonl` 일반 파일만 열고 심볼릭 링크는 따라가지 않는다. 프롬프트·응답 내용은 읽어도 보관하거나 로그에 남기지 않는다 (`cost-state` 줄의 숫자만 쓴다).
@@ -190,6 +192,10 @@ pitwall/
   - 상태: `installed` = 등록할 8개 이벤트 모두에 지금 실행 파일 경로의 pitwall 명령이 있다. `missing` = pitwall 명령이 하나도 없다(파일이 없어도). `outdated` = pitwall 명령은 있지만 일부 이벤트가 빠졌거나 실행 파일 경로가 지금 서버와 다르다(예: 앱을 옮겨 설치함). 비교는 `hook_command`로 만든 문자열 그대로.
   - 파일이 JSON으로 읽히지 않거나 모양이 다르면 쓰지 않고 422 `{ error }`(CLI와 같은 문구).
   - 다른 `/api/*`처럼 토큰·Origin·Host 검사 범위 안이다. 요청 본문은 받지 않는다(경로·명령은 서버가 정한다). 파일 I/O는 `spawn_blocking`.
+- **hook 실행 파일 (2026-12-01)**: hook 명령은 서버 exe가 아니라 pitwall 홈의 사본 `bin/pitwall-hook.exe`(Windows 밖은 `pitwall-hook`)를 실행한다. Claude Code는 이벤트마다 hook을 실행하고, Windows는 실행 중인 exe를 덮어쓰지 못하게 하므로, hook이 서버 exe를 직접 가리키면 `cargo build`·앱 업데이트가 "Access is denied"로 부딪혔다.
+  - 서버가 켜질 때(그리고 `pitwall init`이) 자기 exe와 내용이 다르면 사본을 바꾼다: 새 사본을 `.new`로 쓰고, 지금 사본은 이름을 `.old`로 바꿔 치운 뒤(실행 중이어도 Windows가 허용) 새 사본을 놓는다. 같으면 쓰지 않는다. 남은 `.new`/`.old`는 다음 시작 때 지운다. 사본을 못 만들면 예전처럼 서버 exe 경로를 쓴다.
+  - 전역 설치(`AppState.hook_exe`, `pitwall init`)와 세션 hook(4.5) 모두 이 사본 경로를 쓴다. 그래서 예전 경로로 연결한 사용자는 상태가 `outdated`로 바뀌고, 앱의 연결 카드로 한 번 다시 연결한다(전역 설정은 사용자 확인 없이 바꾸지 않는다).
+  - `--uninstall`·`is_pitwall_command` 식별 규칙에 `pitwall-hook`/`pitwall-hook.exe` 이름을 더한다.
 
 ### 4.2 `pitwall hook <event>` 서브커맨드
 curl 대신 자체 서브커맨드를 쓴다. Windows와 macOS에서 똑같이 동작하고, 토큰 처리와 실패 처리를 한 곳에서 할 수 있다.
@@ -199,13 +205,14 @@ curl 대신 자체 서브커맨드를 쓴다. Windows와 macOS에서 똑같이 �
 - **서버가 꺼져 있거나 응답이 없으면 아무것도 출력하지 않고 exit 0.** Claude Code 작업을 절대 막지 않는다.
 - 일반 이벤트는 짧은 타임아웃(1초)으로 보내고 응답을 기다리지 않는다.
 - `PermissionRequest`만 응답을 기다린다 (4.4).
+- 본문은 4 MiB까지 보낸다. 넘으면 보내지 않는다. 서버 `/hooks/<event>`도 같은 상수로 한도를 둔다 (어긋나면 큰 권한 요청이 413으로 조용히 사라진다).
 
 ### 4.3 이벤트별 처리
 
 | hook | 사용하는 필드 | 처리 |
 |---|---|---|
 | `SessionStart` | `session_id`, `cwd`, `source`(`startup`/`resume`/`clear`/`compact`/`fork`), `model`(없을 수 있음) | 세션 등록. `cwd`로 프로젝트와 workspace 매칭. 상태 `starting` |
-| `UserPromptSubmit` | `session_id`, `prompt` | 상태 `working`, 마지막 지시 저장 |
+| `UserPromptSubmit` | `session_id`, `prompt` | 상태 `working`, 마지막 지시 저장. 앞 300자까지만 남긴다(넘으면 끝에 `…`, 13장 결정 기록) |
 | `PreToolUse` | `session_id`, `tool_name`, `tool_input` | 상태 `working`, "현재 작업" 표시 (예: `Bash: ./gradlew test`). 서버에서 디바운스 |
 | `PostToolUse` | `session_id`, `tool_name` | "현재 작업" 표시를 지운다 (도구 실행이 끝났다는 뜻). 별도 활동 로그는 M1에 두지 않는다 (13장 결정 기록) |
 | `Notification` | `session_id`, `message`, `title`(선택), `notification_type` | `notification_type`으로 판별 (2.1). 알림 발송 |
@@ -254,14 +261,29 @@ Claude Code ─▶ pitwall hook PermissionRequest ─▶ POST /hooks/PermissionR
 - 출력은 바이트 스트림 그대로 WebSocket으로 보내고, 브라우저의 xterm.js가 그린다. 서버는 출력을 해석하지 않는다.
 - 서버는 세션마다 최근 출력 일부(예: 256KB 링버퍼)를 보관해서, 브라우저를 새로 열어도 화면을 복원한다.
 - 터미널 크기 변경(resize)을 지원한다.
+- 입력은 PTY마다 하나인 쓰기 스레드가 큐(256조각)로 받아 순서대로 쓴다. 보내는 쪽(WebSocket)은 쓰기를 기다리지 않는다. 프로세스가 입력을 읽지 않아 큐가 차면 그 입력은 버린다(디버그 로그). 쓰기와 resize·중지는 잠금을 나눠, 막힌 쓰기가 중지 버튼·resize·종료 처리·WebSocket 연결을 붙잡지 않는다.
 - owned 세션도 hook을 통해 상태를 받는다. 즉 상태 판단 경로는 하나뿐이다. PTY는 입출력 전달만 한다.
+- fullscreen 화면: spawn할 때 `CLAUDE_CODE_NO_FLICKER=1`을 넣어 Claude Code를 fullscreen 렌더러(대체 화면, 보이는 부분만 그림, 마우스 처리)로 띄운다. 사용자 `settings.json`은 건드리지 않는다. pitwall을 띄운 환경에 `CLAUDE_CODE_NO_FLICKER`가 이미 있으면(예: `0`으로 끄기) 그 값을 그대로 물려주고 덮어쓰지 않는다 (13장 결정 기록, 2026-12-01).
 - owned 세션과 hook 이벤트 연결: spawn할 때 환경 변수 `PITWALL_SESSION_TAG=<uuid>`를 넣고, `pitwall hook`이 이 값을 함께 보낸다. 서버는 첫 hook에서 `session_id`와 tag를 묶는다.
   - 전달: `pitwall hook`은 hook JSON 본문을 건드리지 않고 HTTP 헤더 `X-Pitwall-Session-Tag: <uuid>`로 보낸다. 서버는 uuid로 읽히지 않거나 모르는 tag는 무시한다 (observed로 처리).
   - 묶기 전 id: spawn 직후에는 Claude `session_id`를 아직 모르므로 세션 id를 tag 문자열로 둔다. 첫 hook에서 id를 `session_id`로 바꾸고 `session.removed`(옛 id)와 `session.upserted`(새 id)를 보낸다. 클라이언트는 `origin.tag`로 같은 세션임을 안다.
   - 다시 묶기: 묶인 세션이 끝난 상태(`/clear` 뒤의 `SessionEnd` 등)에서 같은 tag로 새 `session_id`가 오면 그 id로 다시 묶는다. 묶인 세션이 살아 있는데 다른 `session_id`가 같은 tag로 오면(세션 안에서 띄운 하위 claude가 env를 물려받은 경우) 그 hook은 observed로 처리한다.
+  - `/clear` 순서 뒤바뀜: `/clear`의 새 `SessionStart`(`source`가 `clear`)는 hook마다 따로 보내므로 앞 세션의 `SessionEnd`보다 먼저 도착할 수 있다. 그래서 `source`가 `clear`인 `SessionStart`는 묶인 세션이 살아 있어도 그 id로 다시 묶는다. 옮긴 뒤 같은 tag로 오는 옛 `session_id`의 hook(늦게 온 `SessionEnd` 등)은 버린다(서버가 켜져 있는 동안 최근 64개 기억). 결과는 순서대로 왔을 때와 같다. 옛 id의 `SessionStart`(`/resume`으로 돌아온 경우)는 버리지 않고 위 규칙대로 다시 묶는다.
+  - 지운 owned 세션의 tag (#72): 보드에서 지운(dismiss) owned 세션의 tag는 서버가 켜져 있는 동안 기억한다(최근 64개). 그 tag를 단 hook이 오면 세션을 새로 만들지 않고 버린다. 중지 직후 앱이 바로 지운 뒤에도 늦게 도착한 `Stop`/`SessionEnd`(또는 살아남은 프로세스의 hook)가 observed 세션으로 다시 생겨 "pitwall 밖에서 시작한 세션" 탭이 뜨던 문제를 막는다. tag 없는 hook과 기억하지 않은 tag(서버 재시작 뒤 등)는 지금처럼 observed로 처리한다.
   - `pty.*` 메시지의 `session_id`는 현재 id와 tag 문자열 둘 다 받는다 (id가 바뀌는 사이의 경합 방지). `pty.output`은 보낼 때의 현재 id를 쓴다.
+- **세션 hook (2026-12-01)**: owned 세션은 사용자 `settings.json`에 pitwall hook이 없어도(연결하기 전이어도) 상태가 보여야 한다. 서버가 켜질 때 pitwall 홈(`runtime.json`과 같은 폴더)에 `session-hooks.json`(`{"hooks": {<HookKind::ALL 각각>: [{"hooks":[{"type":"command","command":"\"<지금 서버 exe>\" hook <이벤트> --session"}]}]}}`)을 쓰고, owned 세션을 `claude --settings <그 파일> [첫 지시]`로 띄운다. 전역 `settings.json`은 건드리지 않는다.
+  - Claude Code는 `--settings`의 hook과 사용자·프로젝트 설정의 hook을 **둘 다** 실행한다(2026-12-01 이 PC에서 `claude -p --settings`로 확인: `--settings`의 SessionStart/UserPromptSubmit/Stop hook이 돌았고, 전역 pitwall hook도 같은 세션을 보냈다. 공식 문서 hooks "Hook entries merge across settings levels"). 그래서 전역 pitwall hook이 있으면 owned 세션 이벤트가 두 번 온다.
+  - 중복 막기: `--session`으로 실행된 `pitwall hook`은 `X-Pitwall-Hook-Source: session` 헤더를 붙인다. 서버는 세션 hook을 켰을 때, **owned tag가 있는데 이 헤더가 없는** hook(전역 hook에서 온 것)을 아무것도 하지 않고 204로 끝낸다. `PermissionRequest`도 204(결정 없음)라 세션 hook 쪽 대기만 남는다. 전역 hook이 예전 exe를 가리켜도 같다. tag가 없는 hook(바깥 세션)은 지금처럼 처리한다.
+  - 같이 바뀌는 점: owned 세션 안에서 띄운 하위 claude(env로 tag를 물려받음)는 `--settings`가 없어 전역 hook으로만 보내므로, 세션 hook을 켜면 보드에 observed로 따로 뜨지 않는다(위 "다시 묶기"의 observed 처리 대신 버려진다).
+  - 파일을 못 쓰거나 exe 경로를 모르면(테스트 빌드 포함) 세션 hook을 끄고 예전처럼 전역 hook에만 기댄다. Windows 배치 파일(`claude.cmd`)로 띄울 때 파일 경로에 cmd 특수 문자가 있으면 마찬가지로 끈다(4.5 첫 지시 규칙과 같은 이유).
+- **세션 컨텍스트 (2026-12-02)**: owned 세션의 컨텍스트 창 사용률(%)을 카드·탭·사이드바에 보인다. hook 입력에는 이 값이 없고, 대화 기록 `.jsonl`은 읽지 않는다(CLAUDE.md). 공식 경로인 statusLine 입력 JSON의 `context_window.used_percentage`(code.claude.com/docs/en/statusline)를 쓴다.
+  - 넣는 곳: 세션 hook과 같은 `session-hooks.json`에 `"statusLine": {"type":"command","command":"\"<hook exe>\" statusline","padding":0}`을 더한다. `--settings`는 사용자·프로젝트 설정보다 우선하므로(code.claude.com/docs/en/settings) owned 세션에서는 이 명령이 실행된다. 사용자 `settings.json`은 건드리지 않는다. pitwall 밖에서 띄운 세션에는 들어가지 않아 사용률이 없다(`null`).
+  - `pitwall statusline`: stdin(최대 1 MB)에서 `session_id`와 `context_window.used_percentage`(없거나 `null`이면 `null`)만 꺼내 `POST /statusline { session_id, used_percentage }`(hook과 같은 토큰, owned tag 헤더)로 보낸다. 타임아웃 300 ms, 실패는 무시한다. 대화 내용·경로는 보내지 않는다.
+  - **원래 상태 줄 이어 실행**: 사용자가 쓰던 statusLine이 있으면 그것을 같은 stdin으로 실행하고 stdout을 그대로 내보낸다(예: Orca의 상태 줄이 계속 값을 받는다). 찾는 순서는 Claude Code 우선순위대로 `<project_dir>/.claude/settings.local.json` → `<project_dir>/.claude/settings.json` → 사용자 설정(`CLAUDE_CONFIG_DIR` 또는 `~/.claude/settings.json`). `project_dir`은 입력의 `workspace.project_dir`(없으면 `cwd`). `type`이 `command`가 아니거나 pitwall 자신의 `statusline` 명령이면 건너뛴다(재귀 방지). 셸은 Claude Code와 같게: Windows는 Git Bash(`CLAUDE_CODE_GIT_BASH_PATH` 또는 PATH의 `bash`, `System32ash.exe`(WSL)는 제외), 없으면 `powershell -NoProfile -Command`; 그 밖은 `sh -c`. 5초가 넘으면 끊고 아무것도 내보내지 않는다. 없으면 아무것도 출력하지 않는다(상태 줄이 비어 있는 것은 전과 같다).
+  - 서버: `Session.context_percent`(0~100 정수, 반올림·자름, 모르면 `null`). owned 세션만 받고, session_id로 못 찾으면 tag로 찾는다. 값이 바뀔 때만 `session.upserted`, `updated_at`은 건드리지 않는다(목록 순서가 흔들리지 않게). 상태 전환이 아니다.
+  - 앱: 카드, 크게 보기 탭, 사이드바 세션 줄, 오른쪽 worktree 패널 세션 줄, 크게 보기 아래 정보 줄에 **막대 게이지 + `NN%`**를 늘 보인다(마우스를 올리지 않아도 얼마나 찼는지 보이게, 2026-12-02 사용자 요청. 툴팁 "컨텍스트 NN% 사용"은 설명). 막대와 글자는 70% 미만 `accent`/`fg2`, 70% 이상 `hot`(주황), 90% 이상 `bad`(빨강). `null`이면 그리지 않는다. 끄기는 기존 [세션 중지](확인창)를 쓴다.
 - Windows ConPTY 시작 질의: ConPTY는 시작할 때 커서 위치 질의(`ESC[6n`)를 보내고 답이 올 때까지 프로세스를 멈춘다. 브라우저가 붙지 않아도 claude가 시작되도록, 첫 출력이 이 질의로 시작하면 서버가 떼어 내고 `ESC[1;1R`로 답한다. 이것 말고는 출력을 해석하지 않는다.
-- 프로세스 종료: exit code 0이면 `ended`, 아니면 `failed`. 중지 API는 먼저 `stopped`로 바꾼 뒤 프로세스를 죽인다. 종료 후에도 링버퍼는 남겨 마지막 화면을 볼 수 있다. 끝난 PTY는 최근 16개까지만 남기고, 보드에서 세션을 지우면 그 PTY도 지운다(M6.7).
+- 프로세스 종료: exit code 0이면 `ended`, 아니면 `failed`. 중지 API는 먼저 `stopped`로 바꾼 뒤 프로세스를 죽인다. Windows에서 직접 자식(`claude.cmd`면 `cmd.exe`)만 죽여도, 프로세스가 끝나면 ConPTY를 닫으므로 같은 콘솔에 붙은 손자 프로세스(`node`)도 함께 끝난다. 테스트 `kill_takes_down_the_whole_tree`가 이를 지킨다(#72). 종료 후에도 링버퍼는 남겨 마지막 화면을 볼 수 있다. 끝난 PTY는 최근 16개까지만 남기고, 보드에서 세션을 지우면 그 PTY도 지운다(M6.7).
 - 실행 파일: `PATH`에서 `claude`를 찾는다 (Windows는 `PATHEXT`). Windows에서 찾은 파일이 `.cmd`/`.bat`(npm 설치)이면 인자가 `cmd.exe` 규칙으로 다시 해석되므로, 첫 지시에 `cmd.exe` 특수 문자(`" % ^ & | < > ! ( )`, 줄바꿈)가 있으면 실행하지 않고 오류를 낸다.
 
 ### 4.6 새 세션 만들기
@@ -339,13 +361,32 @@ MVP에는 DB를 두지 않는다.
 | 파일 | 내용 |
 |---|---|
 | `~/.pitwall/config.toml` | 등록한 프로젝트 목록, 포트, 알림 설정 |
+| `~/.pitwall/accounts.json` | 연결된 계정(M6.5, 7.3) 목록: provider, 주소, 표시 이름 등 비밀이 아닌 것만. 토큰은 Windows 자격 증명 관리자(`pitwall:account:<id>`). 연결이 없으면 파일도 없다 |
+| `~/.pitwall/jira_seen.json` | Jira 알림(M6.5-J1)에서 사이트마다 마지막 확인 시각과 이미 알린 키 최근 500개. 다시 켜도 같은 일을 다시 알리지 않게 한다 |
+| `~/.pitwall/jira_notify.json` | Jira 알림 설정 `{ enabled, interval_minutes }`(기본 켬, 5분). 앱 설정 화면이 API로 읽고 쓴다 |
 | `~/.pitwall/runtime.json` | 실행 중인 서버의 포트, 토큰, PID. 서버 정상 종료 시 삭제(아래 추가 규칙). Unix는 권한 0600. Windows는 사용자 프로필 폴더의 기본 ACL에 맡긴다 (결정 기록) |
 | 메모리 상태 | 세션 목록과 상태, 대기 요청, 활동 로그. 서버를 재시작하면 사라진다 |
+| `~/.pitwall/sessions.json` | owned 세션 기록(M6.3 세션 복원). 프롬프트·출력·도구 입력은 남기지 않는다. 아래 규칙 |
 
 `runtime.json` 추가 규칙 (13장 결정 기록, 2026-11-30):
 - `port`는 실제로 바인딩한 포트다. 설정 포트를 못 써서 OS가 정한 포트로 바꿨으면(7장 1항 아래) 그 포트를 쓴다.
 - 서버가 비정상 종료되면(강제 종료, 크래시) 파일이 남는다. 읽는 쪽(`pitwall hook`, 앱)은 남은 파일을 지우지 않는다. hook은 접속 실패로 조용히 끝나고, 앱은 `GET /api/health`로 살아 있는지 본다 (7.2).
 - 서버는 시작할 때 이 파일을 통째로 덮어쓴다. 다만 그 전에 파일이 가리키는 서버가 그 토큰으로 `GET /api/health`에 200을 주면 "이미 실행 중"으로 보고 시작하지 않는다(exit 1). 포트 폴백이 생겨 두 번째 서버가 조용히 다른 포트에 떠 hook을 가로채는 일을 막는다.
+
+`sessions.json` 규칙 (M6.3, 13장 결정 기록, 코드: `pitwall-core::restore`):
+- 위치: `pitwall_home()/sessions.json` (`PITWALL_HOME`을 따른다). 서버만 읽고 쓴다.
+- 형식: `{ "version": 1, "sessions": [기록…] }`. 기록 = `{ tag, session_id, project_id, workspace, location, branch, started_at, last_at, last_status, resumed_from, prompted }`.
+  - `prompted`: 이 대화가 지시를 한 번이라도 받았는가(`UserPromptSubmit` hook, 첫 지시 포함). [이어서 하기]로 띄운 세션은 이어 받은 기록의 값을 물려받는다. 없는 기록(예전 파일)은 false. 지시 없이 띄웠다 닫은 세션은 Claude Code가 대화 기록을 만들지 않아 `--resume`이 "대화 없음"으로 끝나므로 목록에 넣지 않는다(2026-12-02 사용자 보고).
+  - `tag`: owned 세션 tag(uuid, 기록의 키). `session_id`: hook이 준 Claude `session_id`(공식 필드), 아직 묶이지 않았으면 `null`. `/clear` 등으로 다시 묶이면 새 id로 바뀐다.
+  - `location`: `main_folder`(작업 폴더가 프로젝트 루트) 또는 `worktree`. `workspace`는 작업 폴더 절대 경로.
+  - `last_status`: 마지막으로 쓸 때의 세션 상태(2.1의 이름). `started_at`/`last_at`: RFC 3339.
+  - `resumed_from`: 이 세션이 [이어서 하기]로 띄운 것이면 이어 받은 `session_id`.
+  - 제목·첫 지시·마지막 프롬프트·현재 활동·대기 요청·터미널 출력은 **남기지 않는다**. 제목은 hook 공식 필드에 없고, 지시로 만들면 프롬프트를 남기게 된다. 화면은 브랜치·폴더 이름·시각으로 구분한다.
+- 언제 쓰나: owned 세션이 생길 때, hook으로 `session_id`가 묶이거나 바뀔 때, 상태가 끝남(`ended`/`failed`/`stopped`)으로 바뀌거나 끝남에서 살아날 때, 브랜치·프로젝트가 바뀔 때. 다른 상태 변화(작업 중 ↔ 쉼 등)로는 쓰지 않는다. 서버는 보드 이벤트(`session.upserted`)를 구독해 기록하므로 보드 코드에 손대지 않는다. 이벤트를 놓치면(버스 지연) 보드 전체를 다시 훑는다.
+- 쓰기: 같은 폴더의 `sessions.json.tmp`에 쓰고 디스크에 내린 뒤(`sync_all`) `rename`으로 바꾼다(원자적). 쓰기 실패는 경고 로그만 남기고 서버는 계속 동작한다.
+- 상한: 50개. 넘으면 `last_at`이 오래된 것부터 버린다. 같은 `session_id`를 가진 기록은 가장 최근 것 하나만 남기고, `resumed_from`이 있는 기록이 `session_id`를 얻으면 이어 받은 원래 기록(`session_id == resumed_from`)을 지운다(이어서 하기를 여러 번 해도 한 줄).
+- 이어 열 수 없게 된 대화: `resumed_from`이 있는 기록이 `session_id`를 한 번도 얻지 못하고 `failed`로 끝나면(hook 하나 없이 `claude --resume`이 끝남. Claude가 오래된 대화 기록을 지웠거나 id를 거절한 경우) 그 기록과 원래 기록(`session_id == resumed_from`)을 함께 지운다. 대화 기록이 남아 있는지는 Claude 내부 파일이라 미리 보지 않는다("절대 하지 말 것").
+- 읽기: 파일이 없으면 빈 목록. JSON이 깨졌거나 `version`이 1이 아니면 덮어쓰지 않고 `sessions.broken-<UTC 시각>.json`으로 이름을 바꿔 두고 빈 목록으로 시작한다(경고 로그). 기록 하나가 깨졌으면 그 기록만 건너뛴다. 모르는 필드는 무시한다.
 
 `config.toml` 예시:
 ```toml
@@ -358,7 +399,7 @@ path = "C:/work/cdp-backend"
 [notifications]
 needs_permission = true
 needs_input = true
-done = false
+done = true
 ```
 
 ### 5.1 핵심 타입 (Rust 기준 개요)
@@ -407,13 +448,32 @@ enum PendingRequest {
 | GET | `/api/projects/:id/memory` | `CLAUDE.md`, `CLAUDE.local.md`, `.claude/` 아래 텍스트 파일 목록과 내용 |
 | PUT | `/api/projects/:id/memory` | `{ path, content, base_hash }`. 충돌 시 409 |
 | GET | `/api/projects/:id/git` | 현재 브랜치, worktree 목록, 변경 파일 수, 최근 커밋 10개 |
+| GET | `/api/projects/:id/files?root=` | 그 프로젝트 worktree(`root`) 하나의 파일 목록(`git ls-files`, 무시 파일 제외). 읽기 전용 (아래 "파일 API 세부") |
+| GET | `/api/projects/:id/files/content?root=&path=` | 그 worktree 안 텍스트 파일 하나의 내용. 읽기 전용 |
+| POST | `/api/projects/:id/worktrees/remove` | `{ path }` worktree를 지우고 합쳐진 브랜치면 브랜치도 지운다 (M6.1). `{ branch, branch_deleted }`. 살아 있는 세션·커밋 안 된 변경 409 |
 | GET | `/api/projects/:id/usage` | 프로젝트(루트 + 모든 worktree)의 토큰 사용량과 비용. 없는 프로젝트 404 |
 | GET | `/api/health` | 살아 있는 서버인지 확인 (7.2). 토큰 필요. `{ pid, version }`. 다른 상태를 건드리지 않는 가벼운 응답 |
 | POST | `/hooks/:event` | `pitwall hook` 전용 |
+| POST | `/statusline` | `pitwall statusline` 전용. `{ session_id, used_percentage }` → owned 세션의 `context_percent` (4.5 "세션 컨텍스트"). 204 |
+| GET | `/api/accounts` | 연결된 계정(M6.5, 7.3). `{ github: null \| { state: "not_installed" \| "logged_out" \| "hosts", hosts: [{host, login, ok}] }, accounts: [{ id, provider, kind?, base_url, email?, label?, allow_insecure, login?, verified_at?, status?, checked_at? }] }`. 외부 요청 없음(캐시만). 토큰은 어떤 응답에도 없다 |
+| POST | `/api/accounts/github/check` | `gh auth status --json hosts --active`를 지금 실행(5초 제한)하고 결과를 캐시 |
+| POST | `/api/accounts` | `{ provider: "gitlab" \| "jira", kind?: "cloud" \| "server", base_url, email?, token, label?, allow_insecure? }` → 사용자 조회로 확인 후 저장, 201. 확인 실패 422 `{ error: <code> }`(아무것도 저장 안 함), 주소 오류 400 `{ error: "invalid_url" \| "http_insecure" }` |
+| POST | `/api/accounts/:id/check` | 저장된 토큰으로 다시 확인. `?if_stale=1`이면 10분 안의 결과는 그대로 |
+| PUT | `/api/accounts/:id/token` | `{ token }` 같은 사용자 토큰일 때만 바꾼다. 다르면 422 `login_mismatch` |
+| DELETE | `/api/accounts/:id` | 목록과 자격 증명에서 지운다. 204 |
+| GET | `/api/jira/notices` | Jira 알림(M6.5-J1): 이번 서버 실행에서 받은 최근 알림 50개, `unread`, 사이트별 상태 `{ site_id, state: "ok"\|"failing"\|"waiting", error?, next_check_at? }`. 외부 요청 없음 |
+| POST | `/api/jira/notices/read` | 모두 읽음. 204 |
+| GET/PUT | `/api/jira/notify-settings` | `{ enabled, interval_minutes: 1\|5\|15 }`. 그 밖의 값은 400 |
 | GET | `/api/hooks/status` | Claude Code hook 설치 상태 (4.1). `{ state: "installed" \| "missing" \| "outdated", settings_path }`. 읽기만 한다 |
 | GET | `/api/hooks/preview` | 설치하면 바뀔 내용. `{ settings_path, changes: [{ event, command, action: "add" \| "update" }], diff, backup }`(`backup` = 지금 파일이 있어 백업이 생긴다). 쓰지 않는다 |
 | POST | `/api/hooks/install` | 백업 후 병합해서 쓴다. `{ state, settings_path, changed, backup_path }`(`backup_path`는 백업이 없으면 null) |
 | POST | `/api/hooks/uninstall` | pitwall 항목만 지운다. 응답 모양은 install과 같다 |
+| GET | `/api/sessions/resumable` | 이어서 할 수 있는 세션 목록 (M6.3, 아래 세부) |
+| POST | `/api/sessions/resumable/:session_id/resume` | 같은 위치에서 `claude --resume <session_id>`를 owned로 띄운다. 201 + 세션 |
+| DELETE | `/api/sessions/resumable/:session_id` | 목록과 `sessions.json`에서만 지운다(git·폴더는 건드리지 않음). 204 |
+| GET | `/api/maintenance/disk?days=1` | 디스크 항목 다섯 개의 크기와 지울 수 있는 양 (M6.9). `days`는 1(기본)/3/5, 그 밖은 400. 재기·정리가 도는 중이면 409 |
+| POST | `/api/maintenance/disk/clean` | `{ ids, days }` 기간이 지난 파일만 지운다 (M6.9). `{ removed_files, removed_bytes, skipped_in_use, skipped_protected }`. 대상은 서버가 다시 고른다. 400·409는 위와 같다 |
+| GET | `/api/status` | pitwall 상태 (M6.9). `{ pid, uptime_secs, sessions_live, sessions_ended, ptys_live, ptys_exited, ring_bytes }` |
 
 #### 프로젝트 탐색 API 세부 (13장 결정 기록)
 - `GET /api/discover` → `[{ path, name }]`. 사이드바의 "프로젝트 추가"가 직접 경로 입력 대신 고를 후보를 보여 주려고 쓴다. 읽기 전용이고, 요청에서 오는 값이 없다 (경로는 서버가 홈에서만 만든다). 다른 `/api/*`와 같이 토큰과 Origin 검사 범위 안에 있다.
@@ -434,6 +494,7 @@ enum PendingRequest {
 #### 메모리 API 세부 (M4, 13장 결정 기록)
 - 경로 규칙은 `pitwall-core`의 `memory` 모듈 한 곳에 둔다. REST와 파일 감시가 같은 검사를 쓴다.
   - 경로는 프로젝트 루트 기준 상대 경로, 구분자는 `/`. 허용: `CLAUDE.md`, `CLAUDE.local.md`, `.claude/` 아래 파일. Windows는 대소문자를 무시하고 비교한다.
+  - 단 `.claude/worktrees/` 아래는 허용하지 않는다 (Claude Code가 worktree 체크아웃을 두는 곳이라 메모리 파일이 아니고, `target/`·`node_modules/`처럼 파일이 많다). `.claude/` 아래 깊이도 목록 한도와 같게 둔다: 경로 조각 9개(`.claude` + 폴더 7단계 + 파일)까지. 목록·읽기·쓰기·감시가 이 규칙 하나를 쓴다.
   - 거부: 빈 경로, 절대 경로, 드라이브·루트 접두사, `.`/`..` 조각, 빈 조각, `\`, `:`(Windows 대체 데이터 스트림), NUL, `.`이나 공백으로 끝나는 조각(Windows가 지워서 해석함), Windows 장치 이름(`CON`, `NUL`, `COM1` 등).
   - 하드 링크는 경로로 구별할 수 없어 막지 못한다 (프로젝트 폴더에 쓸 수 있는 사람만 만들 수 있다).
   - 실제 파일은 심볼릭 링크와 junction을 풀어서 다시 검사한다. 풀린 경로도 프로젝트(정규화한 루트) 안의 허용된 경로여야 한다. 링크로 프로젝트 밖이나 허용되지 않은 파일(`src/` 등)로 나가면 거부한다.
@@ -444,7 +505,8 @@ enum PendingRequest {
   - `base_hash`가 현재 파일 해시와 다르면 409 `{ error, current_hash }` (파일이 없어졌으면 `current_hash: null`).
   - `base_hash: null`은 "새 파일 만들기"다. 파일이 이미 있으면 409. 부모 폴더는 이미 있어야 한다 (폴더를 만들지 않는다).
   - 허용되지 않은 경로, 텍스트가 아닌 대상, 1 MiB 초과 내용은 400. 없는 프로젝트 404. 성공 200 `{ path, hash }`.
-- 파일 감시: 등록된 프로젝트마다 루트(비재귀, `CLAUDE.md`, `CLAUDE.local.md`)와 `.claude/`(재귀)를 `notify`로 감시한다. `.claude/`가 나중에 생기면 그때 감시를 붙인다. 같은 파일의 연속 이벤트는 짧게(200ms) 모아서 `memory.changed`를 한 번 보낸다. pitwall이 저장한 변경도 알린다 (클라이언트가 해시로 구분).
+- 파일 감시: 등록된 프로젝트마다 루트(비재귀, `CLAUDE.md`, `CLAUDE.local.md`)와 `.claude/`(재귀)를 `notify`로 감시한다. `.claude/`가 나중에 생기면 그때 감시를 붙인다. 같은 파일의 연속 이벤트는 짧게(200ms) 모아서 `memory.changed`를 한 번 보낸다. 이벤트가 끊이지 않아도 모으기 시작한 뒤 1초 안에는 보낸다. 허용되지 않는 경로의 이벤트는 모으는 시간을 늘리지 않는다. pitwall이 저장한 변경도 알린다 (클라이언트가 해시로 구분).
+  - 감시 루트는 등록할 때 한 번만 정규화하고 그 경로로 감시를 건다. 이벤트 경로는 그 루트와 조각 단위 문자열 비교(Windows 대소문자 무시)와 경로 규칙 검사로 먼저 거르고, 디스크를 보는 일(폴더인지 확인)은 걸러진 이벤트에만, 감시 상태 잠금 밖에서 한다.
 
 #### git API 세부 (M4)
 - `GET /api/projects/:id/git` → `{ branch, worktrees: [{ path, head, branch, detached, bare }], changed_files, recent_commits: [{ hash, short_hash, author, date, subject }] }`.
@@ -452,14 +514,51 @@ enum PendingRequest {
   - 상태 조회 명령은 `git --no-optional-locks`로 실행한다. 다른 세션의 git 작업과 index 잠금으로 부딪히지 않게 한다.
   - git 저장소가 아니거나 git 실행이 실패하면 422 (`error`에 git stderr). 없는 프로젝트 404.
 
+#### 파일 API 세부 (2026-12-01, 앱 오른쪽 패널 파일 탭, 13장)
+- 목적: 크게 보기 오른쪽 패널에서 지금 세션 worktree의 폴더 구조를 보고 파일 내용을 읽는다. **읽기 전용**이다. 쓰기·지우기·이름 바꾸기 API는 만들지 않는다.
+- `root`(쿼리): 절대 경로. 그 프로젝트의 `git worktree list` 경로(bare 제외, 메인 폴더 포함) 중 하나이거나 그 **안**이어야 한다(`paths::is_within`, 여럿이면 가장 깊은 worktree). 세션 작업 위치가 worktree 하위 폴더일 수 있어서다(observed 세션, `project::match_project`와 같은 규칙). 아니면 400. 서버는 요청 문자열이 아니라 **그 목록에서 찾은 worktree 경로**를 root로 쓰고, 목록·내용의 경로는 모두 그 worktree 기준이다. 목록 응답에 그 경로를 `root`로 돌려준다. 없는 프로젝트 404.
+- `GET /api/projects/:id/files?root=` → `{ root, files: ["src/main.rs", …], truncated }`(`root`는 서버가 고른 worktree 경로).
+  - `git --no-optional-locks -C <root> ls-files -z --cached --others --exclude-standard`. 추적 파일과 무시되지 않은 새 파일(untracked)만 나온다. `.gitignore`된 것(`node_modules`, `target`, `.env` 등)은 나오지 않는다.
+  - 경로는 root 기준 상대 경로, 구분자 `/`. 중복을 빼고 정렬한다. `.git` 조각이 든 경로는 뺀다.
+  - 최대 20,000개. 넘으면 앞 20,000개와 `truncated: true`.
+  - git 실패(저장소 아님 등)는 422 (`error`에 git stderr).
+- `GET /api/projects/:id/files/content?root=&path=` → 200 `{ path, content }` 또는 200 `{ path, skipped: "binary" | "too_large" }`(내용 없음).
+  - `path` 검사는 메모리 API와 같은 `check_rel_path`(빈 경로·절대 경로·`..`·`\`·`:`·NUL·`.`/공백으로 끝나는 조각·장치 이름 거부)에 더해, 어느 조각이든 `.git`(대소문자 무시)이면 400.
+  - 실제 파일은 심볼릭 링크·junction을 풀어서 다시 검사한다. 풀린 경로도 정규화한 root 안이어야 한다. 밖이면 400. 디렉터리 등 파일이 아니면 400, 없으면 404.
+  - `git check-ignore -q`로 무시 대상이면 400. 목록에 안 나오는 파일(`.env` 등)을 경로를 알아도 내용으로 꺼내지 못하게 한다.
+  - 텍스트만: UTF-8, NUL 없음, 1 MiB 이하(메모리 API와 같은 `read_text`). 아니면 `skipped`.
+  - 경로 검사·링크 풀기·텍스트 읽기는 `pitwall-core`에서 메모리 API와 같은 코드를 쓴다(복사하지 않고 공용 함수로 뺀다).
+- 둘 다 `spawn_blocking`. 다른 `/api/*`처럼 토큰·Origin 검사 안. 서버 로그에 파일 경로와 내용을 남기지 않는다(오류도 종류만).
+- 파일 감시는 하지 않는다. 앱이 [새로고침]이나 root가 바뀔 때 다시 읽는다.
+#### 세션 복원 API 세부 (M6.3, 5장 `sessions.json`)
+- "이어서 할 수 있는 세션"은 서버가 켜질 때 읽은 `sessions.json` 기록에, **이번 실행에서 끝난 owned 세션**을 더한 것이다(2026-12-02 사용자 요청 "그냥 닫기 버튼 누르면 동작하게": 앱을 닫아도 서버는 계속 돌기 때문에, 서버를 다시 켜야만 목록에 나오면 중지한 세션을 다시 열 수 없다). 끝난 세션이 보드에 남아 있어도 목록에 보인다. 조건:
+  1. owned 기록이고 `session_id`가 있으며 그 형식이 안전하다(아래). `prompted`가 참이다.
+  4. Claude Code의 대화 기록 파일이 있다: Claude 설정 폴더(`CLAUDE_CONFIG_DIR` 또는 `~/.claude`)의 `projects/*/<session_id>.jsonl` 중 하나가 파일로 있다. 내용은 읽지 않는다(CLAUDE.md 예외 2). `projects` 폴더가 없거나 읽을 수 없으면 이 조건은 건너뛴다(빼지 않는다). Claude가 오래된 대화를 지웠거나(`cleanupPeriodDays`) 첫 메시지 전에 끝난 세션을 미리 거른다. Orca도 다시 열기 전에 대화 기록을 찾는다(2026-12-02 사용자 요청 "orca처럼").
+  2. 지금 보드에 같은 id의 **살아 있는** 세션이 없다(사용자가 바깥에서 이미 이어서 연 경우 등).
+  3. `project_id`가 아직 등록된 프로젝트이고, `workspace` 폴더가 아직 있다.
+  - 같은 `session_id`는 한 줄만(가장 최근). `last_at` 최근 순.
+- `GET /api/sessions/resumable` → `[{ session_id, project_id, workspace, location, branch, started_at, last_at, last_status }]`. 조건은 요청할 때마다 다시 본다(폴더 삭제, 프로젝트 해제가 바로 반영). 복원 기능이 꺼져 있으면(테스트 등) 빈 목록.
+- `session_id` 형식: 1~128자, ASCII 영문·숫자·`-`·`_`만, 첫 글자는 영문·숫자(`-`로 시작해 플래그로 읽히지 않게). 실제 값은 uuid다. 이 검사로 4.5의 Windows `.cmd` 규칙(`cmd.exe` 특수 문자)도 자연히 지켜지고, 실행 인자 전체를 같은 특수 문자 검사에 한 번 더 통과시킨다.
+- `POST /api/sessions/resumable/:session_id/resume`: 
+  - 형식이 틀리면 400, 목록에 없으면(조건을 못 채움 포함) 404, 같은 id의 살아 있는 세션이 보드에 있으면 409.
+  - 작업 폴더가 프로젝트 루트이거나 그 프로젝트의 `git worktree list`에 있어야 한다(4.6의 "임의 폴더 실행 방지"와 같은 규칙). 아니면 400.
+  - 보드에 같은 id의 **끝난** 세션이 있으면 먼저 보드에서 지운다(`session.removed`). 그래야 새 tag의 첫 hook이 그 id로 묶인다(4.5 묶기 규칙은 이미 있는 id면 묶지 않는다).
+  - 실행은 새 세션 만들기(4.5)와 같은 경로다: `PATH`의 `claude`, 새 tag, 같은 PTY·hook 묶기 규칙. 인자는 `["--resume", <session_id>]`이고, 세션 hook이 켜져 있으면 새 세션과 같이 맨 앞에 `--settings <파일>`이 붙는다(4.5 "세션 hook". 빠지면 서버가 그 세션의 hook을 버린다). 브랜치는 그 폴더의 지금 브랜치. 실행 실패 500(세션을 남기지 않는다). 성공하면 201 + 세션이고 그 항목은 목록에서 빠진다. 새 기록에는 `resumed_from`이 붙는다.
+  - `claude --resume <session_id>`의 공식 동작 (CLI reference·Sessions 문서, 2026-12-01 확인): ID·이름·트랜스크립트 경로를 받는다. `--fork-session` 없이는 **같은 session_id를 이어 쓴다**(그래서 위의 "끝난 세션을 먼저 지운다"가 필요하다). ID는 지금 폴더와 그 worktree에서 먼저 찾고 다른 프로젝트까지 찾으므로 폴더가 달라도 열리지만, pitwall은 원래 폴더에서만 띄운다. 같은 세션을 두 곳에서 동시에 이어 열면 한 트랜스크립트에 같이 쓴다: pitwall 안에서는 409로 막지만 바깥 터미널에서 따로 연 것은 막지 못한다(알려진 한계).
+  - 같은 항목에 대한 동시 요청은 하나만 실행된다(목록에서 먼저 빼고, 실패하면 되돌린다).
+- `DELETE /api/sessions/resumable/:session_id`: 형식이 틀리면 400, 목록과 파일 어디에도 없으면 404, 성공 204. 그 `session_id`의 기록을 파일에서 모두 지운다.
+- 이 API들은 WebSocket 이벤트를 따로 보내지 않는다. 앱은 연결할 때와 [이어서 하기]/[지우기] 뒤에 목록을 다시 받는다.
+
 ### 6.2 WebSocket `/ws`
 서버 → 클라이언트:
 - `session.upserted` (세션 전체 스냅샷)
-- `session.removed` `{ session_id }` (owned 세션 id 바뀜, spawn 실패, 끝난 세션 지우기)
+- `session.removed` `{ session_id }` (owned 세션 id 바뀜, spawn 실패, 끝난 세션 지우기, 끝난 observed 세션이 30개를 넘어 오래된 것 빼기)
 - `request.created` `{ session_id, request_id, tool_name, summary }` (보드에서 답할 수 있는 권한 요청만)
 - `request.resolved` `{ session_id, request_id, resolution }`. `resolution`: `allow`, `deny`, `cleared`(터미널 응답·중지·종료·새 요청으로 정리), `timed_out`(타임아웃 또는 hook 연결 끊김. 터미널로 넘어감)
 - `memory.changed` `{ project_id, path }`
-- `pty.output` `{ session_id, data(base64) }`
+- `jira.notice` `{ notice: { site_id, kind: "assigned"|"mentioned", issue_key, summary, actor, excerpt?, url, key } }` (M6.5-J1). `excerpt`는 멘션 댓글 앞 80자이고 로그에 남기지 않는다
+- `jira.unread` `{ count }`
+- `pty.output` `{ session_id, data(base64), reset? }`. `reset: true`면 클라이언트는 그 터미널 화면과 보관 출력을 지우고 `data`(서버 링버퍼 전체)부터 다시 그린다. 서버는 출력 전달이 밀려 중간 출력을 놓쳤을 때(실시간 채널 `Lagged`) 이렇게 다시 맞춘다. 보통 출력과 attach 직후 링버퍼에는 `reset`이 없다.
 
 클라이언트 → 서버:
 - `pty.input` `{ session_id, data }`
@@ -483,9 +582,11 @@ pitwall은 프로세스를 실행하고 권한 요청에 답할 수 있다. 다�
    - `Origin`이 없는 요청(`pitwall hook` 같은 비브라우저 클라이언트)은 허용하되 토큰은 반드시 검사한다.
    - 개발 중 Vite 프록시는 `Origin`과 `Host`를 백엔드 주소로 바꿔서 전달한다.
 4. 메모리 편집 API는 등록된 프로젝트 경로 아래의 허용된 파일(`CLAUDE.md`, `CLAUDE.local.md`, `.claude/**`의 텍스트 파일)만 다룬다. `..` 같은 경로 탈출을 막는다.
+   - 파일 API(6.1 "파일 API 세부")는 읽기만 한다. 등록된 프로젝트의 worktree 안, `.git` 밖, git이 무시하지 않는 텍스트 파일만 내준다. 링크로 worktree 밖에 닿는 것도 막는다.
 5. 서버 로그에 프롬프트 내용과 도구 입력을 기본으로 남기지 않는다.
 6. 텔레메트리 없음.
 7. 외부 접속은 앱의 업데이트뿐이다: 확인(M6.6, `api.github.com` 최신 릴리스 읽기)과, 사용자가 [업데이트]를 눌렀을 때 그 릴리스의 zip·`.sha256` 자산 내려받기(M6.8, `github.com/lima1016/pitwall/releases/download/…`와 그 리디렉션). 토큰·사용자 정보를 보내지 않고, 설정 `update_check`를 끄면 사용자가 [지금 확인]을 누르기 전에는 접속하지 않는다. sha256 검증은 앱이 한다.
+8. 연결된 계정(M6.5)의 외부 접속은 **서버**가 사용자가 등록한 주소로만 한다. 규칙은 7.3. 앱은 여전히 `127.0.0.1`(과 7항의 업데이트)에만 접속한다.
 
 ### 7.1 Flutter 데스크톱 클라이언트 인증 (M5)
 
@@ -499,6 +600,30 @@ pitwall은 프로세스를 실행하고 권한 요청에 답할 수 있다. 다�
 - **토큰 전달**: REST와 `/ws` 모두 `Authorization: Bearer <token>` 헤더다. `has_token`은 경로와 상관없이 Bearer를 먼저 보므로 `/ws`도 이 헤더로 통과한다. 브라우저와 달리 `dart:io` `WebSocket.connect(url, headers: …)`는 헤더를 붙일 수 있어 `Sec-WebSocket-Protocol`에 토큰을 싣지 않는다 (업그레이드 응답에 프로토콜이 되돌아오지 않게, 하위 프로토콜은 요청하지 않는다. 서버의 `ws.protocols(["pitwall"])`는 클라이언트가 요청하지 않으면 아무것도 고르지 않고 업그레이드한다).
 - **검증**: M5.1 테스트에서 가짜 `HttpServer`로 앱이 실제로 보내는 헤더를 받아 `Host == 127.0.0.1:<port>`, `Origin` 없음, `Authorization == Bearer <token>`, `/ws`에 토큰이 든 `Sec-WebSocket-Protocol` 없음을 고정한다. 실제 서버(`PITWALL_HOME`을 임시 폴더로 둔 `pitwall serve`)에 붙는지는 수동 시나리오로 한 번 더 본다.
 - 401(토큰 틀림: 서버가 다시 떠서 토큰이 바뀐 경우 등)이나 403을 받으면 `runtime.json`을 다시 읽어 재시도한다. 응답 본문은 화면에 그대로 보여 주지 않는다 (토큰이 들어갈 일은 없지만 원칙상 상태 코드만 보인다).
+
+### 7.3 연결된 계정의 외부 접속 (M6.5, #37)
+
+설계 원문: `docs/superpowers/specs/2026-12-01-m6-5-connected-accounts-design.md`.
+
+- **누가**: 서버(`pitwall-core::accounts`)만. GitHub은 `gh` CLI가 접속하고 pitwall은 GitHub 토큰을 갖지 않는다. GitLab·Jira는 서버가 ureq로 접속한다.
+- **어디로**: 등록된 `base_url`의 호스트·포트뿐. 리디렉트를 따라가지 않는다(3xx → `redirect`, 토큰이 다른 호스트로 가지 않게). `base_url`은 경로를 포함할 수 있고 끝 `/`를 지운다. 쿼리·프래그먼트가 있으면 거절.
+- **언제**: 사용자가 연결된 계정 화면을 열 때(마지막 확인이 10분보다 오래된 계정만), [다시 확인]·[추가]·[토큰 바꾸기]를 누를 때만. 서버 시작·타이머·백그라운드에서는 접속하지 않는다.
+- **http**: 기본 거절(`http_insecure`). 사용자가 추가 대화상자에서 "암호화 안 된 연결 허용(사내망 전용)"을 체크했을 때만 저장하고 목록에 경고를 표시한다.
+- **인증서·프록시**: TLS는 native-tls(Windows는 SChannel)라 Windows 인증서 저장소의 회사 루트 인증서를 그대로 믿는다. 프록시는 `HTTPS_PROXY`/`HTTP_PROXY`/`NO_PROXY` 환경 변수(ureq `Proxy::try_from_env`). Windows 시스템 프록시 설정은 읽지 않는다.
+- **제한**: 연결 5초, 전체 10초, 응답 본문 256 KiB, 동시 확인 4개(블로킹 작업이 permit을 쥐어 요청이 취소돼도 넘지 않는다), 같은 계정 확인이 돌고 있으면 그 결과를 기다린다. 토큰을 바꾸면 그 전에 시작한 확인 결과는 버린다. 앱은 이 요청들을 45초까지 기다린다.
+- **저장 순서**: 토큰을 자격 증명 관리자에 먼저 쓰고 성공하면 목록에 넣는다. `accounts.json`은 저장 락 안에서 그때의 목록을 쓴다(동시 저장이 섞이거나 오래된 목록으로 덮이지 않는다). 토큰을 바꾸는 동안 연결 해제됐으면 방금 쓴 토큰을 지운다. 같은 계정 판단은 `login`(바뀌지 않는 식별자)으로 한다.
+- **확인 요청**:
+
+| provider | 요청 | 인증 | 사용자 식별자(`login`) / 표시 이름 |
+|---|---|---|---|
+| GitLab | `GET <base>/api/v4/user` | `PRIVATE-TOKEN: <token>` | `username` / 같음 |
+| Jira Cloud | `GET <base>/rest/api/3/myself` | Basic `email:API 토큰` | `accountId` / `displayName` |
+| Jira Server/DC | `GET <base>/rest/api/2/myself` | `Bearer <PAT>` (Jira 8.14+) | `name` / `displayName` |
+| GitHub | `gh auth status --json hosts --active` (절대 `--show-token` 없이) | `gh` 로그인 | 호스트별 `login` |
+
+- **오류 코드**: `unauthorized`(401/403), `unreachable`(DNS·접속 거부·시간 초과), `tls`, `not_found`(404), `redirect`, `http_insecure`, `unsupported_os`, `login_mismatch`, `other`(그 밖, 본문 초과 포함).
+- **토큰**: 요청 본문으로 한 번 받아 확인 → 자격 증명 관리자에 쓰고 버린다. 확인할 때마다 자격 증명 관리자에서 읽어 요청 하나에만 쓴다. 로그·tracing·응답·오류 문자열에 넣지 않는다(`Secret` 타입의 `Debug`는 `***`). Windows가 아니면 `unsupported_os`.
+- **주기 확인 예외 (Jira 알림, M6.5-J1)**: 연결된 계정 중 Jira만, 다음이 모두 맞을 때 서버가 주기적으로 묻는다: Jira 계정 1개 이상, 알림 켬(`jira_notify.json`), `/ws` 클라이언트 1개 이상(앱이 꺼져 있으면 묻지 않는다). 간격 1·5·15분(기본 5). 한 번에 사이트마다 할당 검색 1번(최대 50, `expand=changelog`), 멘션 후보 검색 1번(최대 20), 후보가 있을 때만 이슈마다 댓글 1번(최대 10). 시간 조건은 서버 시간대 문제를 피하려고 상대 시간 `-<분>m`(지난 확인 이후 + 1분 겹침)만 쓴다. 429면 그 사이트는 두 주기 건너뛰고, 실패해도 재시도 루프 없이 다음 주기를 기다린다. API: Cloud `/rest/api/2/search/jql`(예전 `/search`는 제거 중, CHANGE-2046), Server/DC `/rest/api/2/search`, 댓글 `/rest/api/2/issue/{key}/comment?orderBy=-created`. Cloud도 v2를 써서 멘션이 wiki 표기(`[~accountid:<id>]`, Server는 `[~<name>]`)로 온다. 출처: Jira Cloud OpenAPI `swagger.v3.json`, Jira Server REST 9.12
 
 ### 7.2 앱이 서버를 띄우고 끌 때 (M5.1+, 9장)
 
@@ -619,21 +744,23 @@ pitwall은 프로세스를 실행하고 권한 요청에 답할 수 있다. 다�
   - **저장**: `%APPDATA%\pitwall\app_settings.json`(`{"theme": "light" | "dark" | "system"}`)에 저장해 다시 켜도 유지한다. 파일이 없거나 깨졌거나 모르는 값이면 시스템으로 시작한다. 이 파일에는 테마 같은 화면 설정만 두고 토큰·포트·경로 같은 값은 절대 넣지 않는다(`runtime.json`과 다른 파일, 다른 폴더). 쓰기는 임시 파일에 쓴 뒤 바꿔 넣는다.
     - 예외 하나 (2026-11-30, 7.2): `server_exe`(선택, 문자열, `pitwall.exe` 절대 경로). 비밀 값이 아니고 사용자가 직접 넣는 값이다. 앱은 읽기만 하고 쓰지 않는다. 테마를 저장할 때는 모르는 필드(`server_exe` 포함)를 지우지 않고 그대로 둔다.
   - **터미널 색**도 테마를 따라 바뀐다. 다크는 배경 `bg`·글자 `fg`와 어두운 배경용 ANSI 16색, 라이트는 흰 배경·`fg` 글자와 흰 배경에서 읽히는 ANSI 16색(VS Code 라이트 계열)이다.
+  - **다크 = Dracula (2026-12-01, 사용자 요청: "다크 모드 너무 어두워서 드라큘라 테마로")**: 앱 `Palette.dark`만 Dracula 색으로 바꾼다(웹은 그대로). 표면은 `bg` `#282a36`(Dracula 배경), `panel` `#21222c`(사이드바·설정 목록, VS Code Dracula처럼 한 단계 어둡게), `surface` `#343746`, `surfaceHover` `#3c3f52`, `surface2` `#2e303e`, `termBg` `#21222c`. 글자 `fg` `#f8f8f2`, `fg2` `#d6d7e0`, `muted` `#a3abd0`(배경 대비 약 6:1), `faint` `#6272a4`(Dracula comment, 보조 라벨만). 브랜드·작업 중 `#bd93f9`(purple), 브랜드 버튼 글자 `onBrand`는 `#282a36`(흰 글자는 대비가 모자란다). `hot` `#ffb86c`(orange), `ok` `#50fa7b`(green), `bad` `#ff5555`(red), 준비됨 `#8be9fd`(cyan), 차트 계열 purple·cyan·pink·comment. 터미널은 Dracula 배경·글자와 Dracula ANSI 16색이다. 라이트는 그대로다.
+  - **상태 `starting` = "준비됨"**: Claude가 켜졌고 첫 지시를 기다리는 상태라 "시작 중"이 아니라 "준비됨"(Ready)으로 부르고, 작업 중(`run`, 보라)과 구별되는 `ready` 색(다크 `#8be9fd`, 라이트 `#0e7490`)과 `readyBg`를 쓴다. pill은 도는 고리가 아니라 점이다. 묶음(작업 중 그룹)과 펫 반응은 그대로다.
 - **M5.2 크게 보기**: 카드를 누르면 연다.
-  - 머리줄: [← 전체 보기], 세션 이름, 상태 배지, owned이고 끝나지 않았으면 [세션 중지](확인창: "카드도 함께 사라집니다"). 같은 프로젝트 탭과 `Alt+←/→`는 M5.3.
+  - 머리줄: [← 전체 보기], 세션 이름, 상태 배지, owned이고 끝나지 않았으면 [세션 중지](확인창: "카드도 함께 사라집니다"). 같은 프로젝트 탭과 `Alt+←/→`는 M5.3. (→ 2026-12-01: 머리줄은 없애고 탭 줄부터, 중지는 탭 닫기로. 8.1 "M6.0 UI 개편"의 "앱 크게 보기 머리줄·프로젝트 라벨 없앰")
   - 권한 요청이 보드에서 답할 수 있으면(`needs_permission`이고 `request_id`가 있음) 터미널 위에 요약과 [허용] [거부]. 아니면 owned는 "터미널에서 답하세요", observed는 "IDE 터미널에서 답하세요".
   - owned 세션: `xterm` 터미널(입력 가능). 끝난 세션은 마지막 화면을 읽기 전용으로 보여 주고 "세션이 끝났습니다. 마지막 화면입니다." 연결이 끊긴 동안은 "연결이 끊겼습니다. 다시 연결될 때까지 터미널 입력이 멈춥니다."
   - observed 세션: 웹과 같은 "pitwall 밖에서 시작한 세션이라 여기서 터미널을 볼 수 없습니다" + "IDE 터미널에서 답하세요" 안내, 현재 활동, 마지막 지시, 입력 대기 메시지.
   - 카드: 답할 수 있는 권한 요청이면 카드에도 [허용] [거부]. 끝난 세션 카드에는 [×](보드에서 지우기). 카드 안 버튼은 카드 열기와 따로 동작한다.
-- **크게 보기 이동 (앱, M5.3 앞당김 2026-11-30)**: 웹 8장 "같은 프로젝트 탭"과 M3 `j`/`k`를 앱으로 옮긴다.
-  - 머리줄 아래에 탭 줄 하나: 맨 앞에 프로젝트 이름 라벨(미분류면 "미분류"), 그 뒤로 지금 세션과 `project_id`가 같은 세션(미분류는 미분류끼리)만 보드와 같은 순서로. 탭은 상태 배지 + 이름, 지금 세션은 활성 모양. 누르면 그 세션으로 바뀐다. 툴팁에 단축키 힌트. 탭이 많으면 가로로 스크롤된다. 오른쪽 끝에 분할 버튼(아래 "분할 화면").
-  - `Alt+→`/`Alt+←`: 탭 줄의 다음/이전 세션(끝에서 돌아감). `j`/`k`: 모든 세션 중 대기(`needs_permission`/`needs_input`) 세션의 다음/이전(돌아감, 지금 세션이 대기가 아니면 처음/끝부터). 웹 `shortcutFor`와 같은 규칙: Alt 화살표는 Ctrl/Shift/Meta 없이, `j`/`k`(두벌식 `ㅓ`/`ㅏ`도)는 수식키 없이, 키 반복은 무시한다. 포커스가 텍스트 입력칸이나 터미널에 있으면 **아무것도 하지 않고 키를 그쪽에 양보한다**(터미널에서 `Alt+←/→`는 단어 이동). owned 세션은 크게 보기에 들어오면 터미널이 포커스를 잡으므로(웹도 같다) 이 단축키는 observed 세션이나 터미널 밖(버튼 등)에 포커스가 있을 때 동작한다. 크게 보기에서만 켜고 분할(2칸 이상) 중에는 끈다(웹과 같은 이유). 보드의 `j`/`k` 선택과 `a`/`d`는 이번 범위가 아니다.
+- **크게 보기 이동 (앱, M5.3 앞당김 2026-11-30)**: 웹 8장 "같은 프로젝트 탭"과 M3 `j`/`k`를 앱으로 옮긴다. (→ 2026-12-01: 앱의 키 이동은 모두 없앴다. 아래 "앱 단축키 없앰", 13장)
+  - 머리줄 아래에 탭 줄 하나(→ 2026-12-01: 머리줄과 앞의 프로젝트 라벨은 없앴다): 맨 앞에 프로젝트 이름 라벨(미분류면 "미분류"), 그 뒤로 지금 세션과 `project_id`가 같은 세션(미분류는 미분류끼리)만 보드와 같은 순서로. 탭은 상태 배지 + 이름, 지금 세션은 활성 모양. 누르면 그 세션으로 바뀐다. 툴팁에 이름·마지막 지시·상태(단축키 힌트는 2026-12-01에 없앴다). 탭이 많으면 가로로 스크롤된다. 오른쪽 끝에 분할 버튼(아래 "분할 화면").
+  - **2026-12-01 앱 단축키 없앰**: 크게 보기의 `Alt+→`/`Alt+←`(같은 프로젝트 탭), `j`/`k`와 `Ctrl+Alt+J`/`Ctrl+Alt+K`(다음·이전 대기 세션)를 없앴다(사용자 요청, 13장). 앱은 이 키를 가로채지 않고 모두 터미널(Claude Code)로 보낸다. 이동은 탭 줄·사이드바·인박스를 누르거나, 권한에 답한 뒤 뜨는 칩("다음 대기: X" / "이전 세션: X")으로 한다. 앱에 남은 키는 터미널 입력을 돕는 키(8.1 "M5.2 터미널 키", M6.6 이미지 붙여넣기), 메모리 편집기 `Ctrl+S`, 입력칸의 `Esc`, 키보드 접근성(Tab/Enter/Space, 목록 안 화살표)뿐이다.
   - 크게 보기로 보던 세션이 지워지면(`session.removed`) 보드로 돌아간다(웹과 같다). owned 세션은 id 교체 틈(4.5)을 기다리려고 1.5초 동안 같은 tag가 다시 오지 않을 때만 지워진 것으로 본다. 이 앱에서 지우는 중(`dismissSession`)인 세션은 기다리지 않는다.
 - **M5.2 터미널 키**: `Ctrl+C`는 항상 터미널로 간다(claude 중단). 복사는 `Ctrl+Shift+C`, 붙여넣기는 `Ctrl+V`와 `Ctrl+Shift+V`. xterm 패키지 기본 단축키의 `Ctrl+A`(전체 선택)는 셸의 줄 처음 이동과 겹쳐 뺀다. 한글 입력은 Flutter 텍스트 입력(IME 조합)을 거친다. 텍스트 입력 연결은 xterm 내장(`CustomTextEdit`)을 쓰지 않고 `TerminalPane`이 직접 붙인다(13장 2026-11-30 결정). 크게 보기에 들어오거나 다시 연결되면 터미널이 바로 포커스를 갖고, 터미널을 누르면 다시 포커스를 잡는다. 끝난 세션·끊김 동안은 포커스와 텍스트 입력을 붙이지 않는다. 한계는 11장. → M6.6: 이미지 붙여넣기(아래 "M6.6 이미지 붙여넣기").
 - **M5.4 대시보드** (웹 8장 "보드/대시보드 전환", "사용량/비용 대시보드", "모니터링 보드 레이아웃"을 그대로 옮긴다. 다른 점만 적는다):
   - **전환**: 연결된 동안 상단 바 오른쪽(테마 전환 왼쪽)에 [보드] [대시보드] 세그먼트 컨트롤(→ M6.0: 상단 바 왼쪽 탭). 상태는 `BoardController.view`(`AppView.board`/`dashboard`)다. 대시보드가 크게 보기보다 우선이다(크게 보기 중에 [대시보드]를 눌러도 `focusKey`는 그대로 남는다). 사이드바에서 범위(프로젝트·전체·미분류)를 고르거나 세션을 열면(`openSession`) 보드로 돌아간다.
   - **돌아가기 칩**: 대시보드에서 크게 보기로 보던 세션이 있으면 상단 바 왼쪽(대시보드 제목 옆)에 "〈세션 이름〉(으)로 돌아가기" 칩(뒤로 화살표 아이콘, accent 반투명 pill, 이름이 길면 말줄임). 누르면 `view = board`가 되어 그 세션의 크게 보기로 바로 간다. 보던 세션이 없거나 지워졌으면 칩은 없다.
-  - **데이터**: 대시보드에 들어올 때마다 프로젝트마다 `GET /api/projects/:id/usage`를 따로 부른다(새 집계 API 없음, 6.1). 프로젝트 id 목록이 바뀌거나 [새로고침]을 누르면 다시 부르고, 늦게 온 옛 응답은 버린다. 실패한 프로젝트만 패널에 오류(서버 오류 문구 또는 상태 코드, 연결 실패는 고정 문구)를 보이고 합계에서 뺀다. 세션 수는 보드와 같은 세션 목록(필터와 무관한 전체)에서 웹 `countByGroup` 규칙(입력 대기 = `needs_permission`+`needs_input`, 작업 중 = `working`+`starting`, 완료 = `idle`+`ended`)으로 센다.
+  - **데이터**: 대시보드에 들어올 때마다 프로젝트마다 `GET /api/projects/:id/usage`를 따로 부른다(새 집계 API 없음, 6.1). 프로젝트 id 목록이 바뀌거나 [새로고침]을 누르거나 `/ws`가 다시 열리면(`BoardController.connectionEpoch`가 바뀐다. 끊긴 동안 실패한 요청이 남아 있을 수 있다, 13장 2026-12-01) 다시 부르고, 늦게 온 옛 응답은 버린다. 끊긴 동안(reconnecting)은 부르지 않는다. 실패한 프로젝트만 패널에 오류(서버 오류 문구 또는 상태 코드, 연결 실패는 고정 문구)를 보이고 합계에서 뺀다. 세션 수는 보드와 같은 세션 목록(필터와 무관한 전체)에서 웹 `countByGroup` 규칙(입력 대기 = `needs_permission`+`needs_input`, 작업 중 = `working`+`starting`, 완료 = `idle`+`ended`)으로 센다.
   - **숫자 형식**: 웹과 같다. 비용 `$1,234.50`(소수 2자리, 천단위), 토큰 `1,234,567`. 숫자는 고정폭 숫자(tabular figures)로 그려 갱신 때 흔들리지 않게 한다.
   - **비용 표기**: 비용이 보이는 모든 곳(총 비용 타일, 모델별 비용 그래프, 프로젝트별 비용 패널, 프로젝트 패널의 모델별 비용)에 "(API 환산, 참고용)"을 정보 아이콘과 함께 붙이고, 마우스를 올리면 웹 `costNoteTip`과 같은 설명을 툴팁으로 보인다. 프로젝트 패널 머리줄의 비용 숫자도 같은 툴팁을 단다.
   - **차트**: `CustomPainter`로 직접 그린다(외부 패키지 없음, 13장). 가로 막대 목록(이름 + 격자선 25% 간격 + 막대 + 막대 끝 값, 행 사이 옅은 가로선, 큰 순 정렬은 호출하는 쪽)과 가로 스택 막대(상태 분포, 모델별 비율) 두 가지뿐이다. 막대는 처음 그릴 때 약 300ms 늘어나며, 각 막대·스택은 `Semantics` 라벨로 값을 요약한다(색만으로 구분하지 않고 값 텍스트를 같이 쓴다). 색은 `context.pal`의 `accent`, 상태 색(`hot`/`accent`/`ok`), 차트 계열 색(`series1~4`)만 쓴다. 다크·라이트 모두 같은 코드다.
@@ -656,7 +783,7 @@ pitwall은 프로세스를 실행하고 권한 요청에 답할 수 있다. 다�
 - **M5.3 사이드바·새 세션·프로젝트 관리** (웹 8장 "프로젝트 추가 창", "프로젝트 줄 액션", "프로젝트에서 바로 시작", "새 세션 창"과 같은 동작. 다른 점만 적는다):
   - [프로젝트 추가]는 PROJECTS 라벨 아래, "전체 세션" 위(→ M6.0: "프로젝트" 섹션 제목 옆 [+] 아이콘). 누르면 추가 창: 열 때 `GET /api/discover`, 검색 칸(이름·경로, 대소문자 무시 부분 일치), 항목을 누르면 `POST /api/projects { path }` 후 프로젝트 목록을 다시 받고 닫는다. 서버가 이미 등록된 것을 빼고 주지만 앱도 등록된 경로(대소문자·구분자 무시)는 한 번 더 뺀다. 경로 직접 입력은 창 아래 접힌 "경로 직접 입력"(펼치면 입력칸 + [추가]). → 2026-12-01: 직접 입력 대신 목록 아래 [폴더 선택…] 버튼이 Windows 폴더 선택 창(`IFileOpenDialog` + `FOS_PICKFOLDERS`, dart:ffi, 앱 창 소유, 별도 isolate)을 연다. 고르면 그 경로로 바로 등록하고, 취소하면 아무것도 하지 않는다. 창을 열 수 없을 때(Windows가 아님, COM 오류)만 예전 직접 입력칸을 펼친다. 폴더 선택 창 주소 칸에 경로를 붙여 넣을 수도 있다. 실패는 창 안에 서버 오류 그대로. Esc·[닫기]로 닫는다.
   - 프로젝트 줄: 폴더 아이콘, 이름, 상태 점(살아 있는 상태 `working`/`needs_permission`/`needs_input`/`idle`/`starting` 순서로 종류별 하나씩, 색은 상태 배지와 같다), 그 뒤 `done`(ended+stopped, 체크 아이콘, muted)과 `failed`(bad) 점. 점 옆에 개수. 줄 툴팁은 상태별 개수 전체("작업 중 1 · 완료 2 · 실패 1"). 오른쪽 숫자 배지(살아 있는 수)와 대기 배지는 그대로. "전체 세션"과 "미분류"는 점 없이 숫자만. → M6.0: 점만 남기고 점 옆 개수·숫자 배지·대기 배지는 없앤다(개수는 툴팁에). "전체 세션"·"미분류"의 숫자는 0이면 그리지 않는다.
-  - 마우스를 올리거나 줄 안에 키보드 포커스가 있으면 숫자 배지 자리에 [▶](바로 시작)와 [⋯]가 나타난다. [▶]는 확인 창 없이 `POST /api/sessions { project_id, location: "main_folder" }`(첫 지시 없음), 보내는 중엔 그 줄의 [▶]를 막고, 실패하면 프로젝트 목록 아래에 오류. [⋯] 메뉴: "메모리/Git 보기"(사이드바 위젯의 선택 콜백 `onOpenPanels(projectId)`가 있을 때만. 앱(`main.dart`)은 이것을 M5.5 패널의 `showProjectPanels`에 이어 항상 보인다), "새 worktree로 세션 시작…"(그 프로젝트를 고른 새 세션 창), "등록 해제"(확인 창에서 [등록 해제]를 눌러야 `DELETE /api/projects/:id`. 보던 필터면 "전체 세션"으로). 메뉴는 바깥 클릭·Esc·항목 선택으로 닫힌다.
+  - 마우스를 올리거나 줄 안에 키보드 포커스가 있으면 숫자 배지 자리에 [▶](바로 시작)와 [⋯]가 나타난다. [▶]는 확인 창 없이 `POST /api/sessions { project_id, location: "main_folder" }`(첫 지시 없음)(→ 2026-12-01: `new_worktree` + 자동 브랜치, 아래 "한 번 누르기 시작 = 새 worktree". 메인 폴더는 [⋯] "메인 폴더에서 시작"), 보내는 중엔 그 줄의 [▶]를 막고, 실패하면 프로젝트 목록 아래에 오류. [⋯] 메뉴: "메모리/Git 보기"(사이드바 위젯의 선택 콜백 `onOpenPanels(projectId)`가 있을 때만. 앱(`main.dart`)은 이것을 M5.5 패널의 `showProjectPanels`에 이어 항상 보인다), "새 worktree로 세션 시작…"(그 프로젝트를 고른 새 세션 창), "등록 해제"(확인 창에서 [등록 해제]를 눌러야 `DELETE /api/projects/:id`. 보던 필터면 "전체 세션"으로). 메뉴는 바깥 클릭·Esc·항목 선택으로 닫힌다.
   - 프로젝트 이름 클릭은 보드 거르기만 한다. 크게 보기를 보고 있었으면 보드로 돌아간다(기존 `setFilter`).
     - → 2026-11-30 바뀜: 프로젝트 줄을 누르면 거르지 않고 그 프로젝트의 터미널을 연다(아래 "사이드바 트리와 프로젝트 = 터미널"). "전체 세션"·"미분류" 줄은 그대로 `setFilter`.
   - 새 세션 창: 프로젝트, 작업 위치(새 worktree / 기존 worktree / 메인 폴더 세그먼트), 새 worktree 브랜치(열 때와 새 worktree를 고를 때 비어 있으면 `session-YYYYMMDD-HHMMSS`, 현지 시각, 수정 가능), 기존 worktree는 `GET /api/projects/:id/git`의 `worktrees`에서 메인 폴더와 bare를 뺀 목록에서 고른다(불러오기 실패·없음이면 안내와 함께 경로 직접 입력칸), 메인 폴더면 주의 문구, 첫 지시(선택), 실행될 명령 미리보기. 검사는 웹 `launch.ts`와 같다(브랜치 비어 있음·공백, worktree 비어 있음). 성공하면 창을 닫고 응답 세션을 보드에 넣은 뒤(같은 tag가 이미 왔으면 넣지 않는다) 그 세션의 크게 보기를 연다. [▶]도 같다.
@@ -670,19 +797,42 @@ pitwall은 프로세스를 실행하고 권한 요청에 답할 수 있다. 다�
   - [Split]은 포커스된 칸을 나눈다. 나누는 방향은 칸의 긴 쪽(가로가 길면 좌우, 세로가 길면 위아래)이다.
   - **구현 세부 (2026-11-30, M5.5에서 앞당김)**. 위 요구사항을 아래처럼 구현한다. 달라진 점은 13장에 적었다.
     - [Split]은 크게 보기 탭 줄 오른쪽 끝의 아이콘 버튼 두 개 [오른쪽으로 나누기] [아래로 나누기](툴팁)다. 방향은 사용자가 고른다(위 "긴 쪽" 자동 규칙 대신, 사용자 지시). 활성 칸을 나누고, 새 칸이 활성이 된다. 4칸이면 둘 다 비활성이고 툴팁이 이유를 말한다. → 2026-12-01 바뀜(아래 줄, 13장).
-    - **2026-12-01 탭 메뉴로 옮김**: 탭 줄에는 아이콘 버튼을 두지 않는다. 탭을 오른쪽 클릭하면 메뉴가 뜬다: [오른쪽으로 나누기 `Ctrl+\`] [아래로 나누기 `Ctrl+Shift+\`] / [작업 위치 경로 복사] / 그 탭의 닫기 동작(탭 ×와 같은 `closeFocusTab`, 이름도 × 툴팁과 같다). 나누기 동작은 그대로다(활성 칸을 나누고 새 칸은 고르기 칸). 4칸이면 나누기 두 항목이 막히고 메뉴에 이유(`splitMax`)를 한 줄 보인다.
-      - 단축키 `Ctrl+\`(오른쪽) / `Ctrl+Shift+\`(아래)는 크게 보기 화면이 떠 있는 동안 터미널보다 먼저 받는다(`HardwareKeyboard` 처리기). 터미널에서 `Ctrl+\`는 SIGQUIT 문자(0x1C)라 Claude Code가 쓰지 않는다. 한국어 키보드의 `₩` 키도 같은 물리 키라 같이 받는다. 분할 중에도 쓴다(4칸이면 아무 일도 없다). 텍스트 입력칸(대화상자 등)에 포커스가 있으면 양보한다.
-      - 탭은 키보드 포커스를 받지 않으므로 메뉴는 마우스로만 연다. 키보드로는 위 단축키를 쓴다.
+    - **2026-12-01 탭 메뉴로 옮김**: 탭 줄에는 아이콘 버튼을 두지 않는다. 탭을 오른쪽 클릭하면 메뉴가 뜬다: [오른쪽으로 나누기] [아래로 나누기] / [작업 위치 경로 복사] / 그 탭의 닫기 동작(탭 ×와 같은 `closeFocusTab`, 이름도 × 툴팁과 같다). 나누기 동작은 그대로다(활성 칸을 나누고 새 칸은 고르기 칸). 4칸이면 나누기 두 항목이 막히고 메뉴에 이유(`splitMax`)를 한 줄 보인다.
+      - 나누기 단축키(`Ctrl+\` / `Ctrl+Shift+\`)는 두었다가 2026-12-01에 없앴다(위 "앱 단축키 없앰"). 이 키는 터미널로 간다. 나누기는 탭 메뉴로만 한다.
+      - 탭은 키보드 포커스를 받지 않으므로 메뉴는 마우스로만 연다. → 2026-12-01: 탭도 Tab으로 포커스를 받고 Enter/Space로 고른다(아래 "키보드 접근성"). 메뉴는 그대로 마우스(오른쪽 클릭)로만 열고, 나누기 단축키는 없다.
+    - **2026-12-01 탭 끌어다 나누기** (사용자 요청 "orca 보면 탭 끌어다 당겨서 split 가능하게 하자나 이거도 넣으면 좋을꺼같아"): 탭 줄의 탭을 끌어 칸 위에 놓는다. 끄는 동안 칸 위에 놓일 자리를 반투명하게 보인다.
+      - 놓을 자리: 칸의 왼쪽·오른쪽·위·아래 가장자리(칸 폭·높이의 25%)면 그 칸을 그 방향으로 나누고 새 칸에 그 세션을 넣는다(새 칸이 활성). 가운데면 나누지 않고 그 칸의 세션을 바꾼다(탭 누름과 같다).
+      - 이미 다른 칸에 떠 있는 세션이면 복사가 아니라 옮긴다: 원래 칸을 닫는다. 같은 세션이 두 칸에 뜨지 않는다. 자기 칸 위에 놓으면 아무 일도 없다. 칸이 하나뿐이고 그 칸의 세션을 그 칸 가장자리에 놓으면 아무 일도 없다(옮길 곳이 자기 자신).
+      - 4칸이면 가장자리 자리는 보이지 않고 가운데만 받는다(`splitMax`와 같은 이유).
+      - 칸 밖(탭 줄 등)에 놓으면 취소다(Flutter `Draggable`은 Esc 취소가 없어 넣지 않는다). 끌지 않은 클릭·가운데 클릭·오른쪽 클릭 메뉴는 그대로다. 끌기는 6px 넘게 움직여야 시작한다(`Draggable` 기본은 마우스 1px이라 살짝 흔들린 클릭이 끌기로 바뀌어 탭 전환·×가 먹지 않는다). 그 칸에 이미 있는 세션을 그 칸 위로 끌면 받지 않고 자리도 보이지 않는다(놓아도 아무 일이 없으므로).
+      - 모델: `SplitLayout.dropAt(target, key, edge)` 하나가 나누기·옮기기·바꾸기를 한다(`edge` = left/right/top/bottom/center). 화면은 위치를 `edge`로 바꾸기만 한다.
     - **2026-12-01 오른쪽 패널 (worktree)** (목업 `docs/mockups/worktree-tab.html`, 13장): 크게 보기 오른쪽에 접었다 펼 수 있는 패널을 둔다. 왼쪽 사이드바(프로젝트 목록)는 그대로다. 패널은 지금 세션(활성 칸)의 프로젝트를 보여 준다.
-      - 머리줄: 패널 이름 [worktree] / [새로고침] / [접기 ›]. 접으면 오른쪽 끝에 얇은 줄(28px)이 남고 그 줄을 누르면 다시 편다. 키 `Ctrl+Shift+E`로도 접고 편다(분할 키와 같은 방법으로 터미널보다 먼저 받고, 대화상자가 떠 있으면 양보한다). 목업의 `Ctrl+B`는 Claude Code가 "실행 중 명령을 백그라운드로" 쓰는 키라 쓰지 않는다. 탭 줄에는 패널 버튼을 두지 않는다.
-      - 열림/닫힘은 사용자가 바꾸기 전까지 "자동"이다: 크게 보기 너비가 980px 이상이면 열림, 좁으면 닫힘. 사용자가 바꾸면 그 값을 컨트롤러에 둔다(크게 보기를 다녀와도 남고, 저장하지 않는다). 좁은 창에서 열면 패널이 터미널 위에 겹쳐 뜬다(칸 크기를 줄이지 않는다).
-      - 내용: `GET /api/projects/:id/git`의 `worktrees`(bare 제외). 메인 폴더(프로젝트 경로)를 맨 위에 "메인 폴더"로, 나머지는 브랜치 이름 순. 카드마다 브랜치(detached면 "detached HEAD"), 경로(말줄임, 전체는 툴팁), 그 경로에서 도는 세션들(세션 `workspace`와 경로 비교 키가 같은 것, 상태 점·이름·상태. 누르면 그 세션 크게 보기. pitwall이 띄운 살아 있는 세션(`canStop`)은 줄 끝에 [⏹ 중지]: 분할 칸 머리줄과 같은 중지 확인창을 거쳐야만 stop, 중지 중엔 비활성. observed·끝난 세션에는 두지 않는다). 카드 [여기서 세션 시작]은 메인 폴더면 `main_folder`, 아니면 `existing_worktree`(그 경로)로 `createSession`을 바로 보낸다(첫 지시 없음, 사이드바 [▶]와 같은 결). 맨 위 [새 worktree…]는 그 프로젝트를 고른 새 세션 창을 연다.
+      - 머리줄: 패널 이름 [worktree] / [새로고침] / [접기 ›]. 접으면 오른쪽 끝에 얇은 줄(28px)이 남고 그 줄을 누르면 다시 편다. 접고 펴는 키는 없다(`Ctrl+Shift+E`는 2026-12-01에 없앴다, 위 "앱 단축키 없앰"). 버튼 툴팁에도 키를 적지 않는다. 탭 줄에는 패널 버튼을 두지 않는다.
+      - 좁은 창(980px 미만)에서 펴면 패널이 칸 위에 겹치고 오른쪽 줄은 그대로 남는다(줄이 빠지면 칸·터미널 폭이 바뀐다). 이때 접기 버튼은 하나만: 머리줄의 [접기 ›]는 숨기고 줄의 화살표가 ‹(펴기)에서 ›(접기)로 바뀐다(2026-12-02 사용자 요청: "새로고침 옆 ›와 그 옆 ‹가 너무 겹친다").
+      - 열림/닫힘은 사용자가 바꾸기 전까지 "자동"이다: 크게 보기 너비가 980px 이상이면 열림, 좁으면 닫힘. 사용자가 바꾸면 그 값을 컨트롤러에 둔다(크게 보기를 다녀와도 남고, 저장하지 않는다). 좁은 창에서 열면 패널이 터미널 위에 겹쳐 뜬다(칸 크기를 줄이지 않는다). 겹친 층은 그림자 없이 왼쪽 `lineStrong` 선으로 나눈다(테마 토큰 "그림자는 쓰지 않는다", 2026-12-01).
+      - 내용: `GET /api/projects/:id/git`의 `worktrees`(bare 제외). 메인 폴더(프로젝트 경로)를 맨 위에 "메인 폴더"로, 나머지는 브랜치 이름 순. 카드마다 브랜치(detached면 "detached HEAD"), 경로(말줄임, 전체는 툴팁), 그 경로에서 도는 세션들(세션 `workspace`와 경로 비교 키가 같은 것, 상태 점·이름·상태. 누르면 그 세션 크게 보기. pitwall이 띄운 살아 있는 세션(`canStop`)은 줄 끝에 [⏹ 중지]: 분할 칸 머리줄과 같은 중지 확인창을 거쳐야만 stop, 중지 중엔 비활성. observed·끝난 세션에는 두지 않는다). 카드 [여기서 세션 시작](그 worktree에 끝나지 않은 세션이 없을 때만 보인다. 이미 도는 세션이 있으면 헷갈려서 2026-12-01에 숨겼다)은 메인 폴더면 `main_folder`, 아니면 `existing_worktree`(그 경로)로 `createSession`을 바로 보낸다(첫 지시 없음, 사이드바 [▶]와 같은 결). 맨 위 [새 worktree…]는 그 프로젝트를 고른 새 세션 창을 연다.
       - 프로젝트가 바뀌거나 그 프로젝트 세션들의 작업 폴더 모음이 바뀌면(새 worktree 세션이 생김) 다시 읽는다. 미분류 세션이면 "등록된 프로젝트의 세션만 worktree를 볼 수 있습니다" 한 줄. 연결이 없거나 git 실패는 패널 안 오류 한 줄과 [새로고침].
-      - 바뀐 파일 수, 파일 트리, [파일 보기]는 다음 단계(파일 탭, 새 서버 API)에서 넣는다.
+      - 메인 폴더가 아닌 브랜치 카드에는 [정리] 아이콘 버튼 (M6.1 "worktree 동작". [main에 합치기]는 2026-12-02에 없앰). 아이콘은 브랜치 이름 길이와 상관없이 카드 머리줄 오른쪽 끝에 붙는다(이름·메인 배지가 남는 폭을 맡고 이름은 말줄임). 세션 줄의 [중지] 아이콘이 없는 줄도 그 자리를 비워 두어 상태 글자가 줄마다 같은 곳에 선다.
+      - **세션 줄 메뉴** (2026-12-01): 세션 줄을 오른쪽 클릭하면 메뉴 [열기](크게 보기) / [작업 위치 경로 복사] / 구분선 / [세션 삭제]. [세션 삭제]는 owned 살아 있음이면 [중지]와 같은 확인창을 거쳐야만 중지하고(끝나면 보드에서도 지운다, 기존 자동 지우기), 끝난 세션이면 바로 보드에서 지운다(`DELETE /api/sessions/:id`, 보드 카드 ×와 같다). 터미널에서 띄운 살아 있는 세션(observed)은 pitwall이 끌 수 없어 항목을 끄고 아래에 "끝난 뒤에 지울 수 있다" 한 줄을 적는다. 오른쪽 클릭만으로는 아무것도 열거나 지우지 않는다.
+      - 바뀐 파일 수, 파일 트리, [파일 보기]는 다음 단계(파일 탭, 새 서버 API)에서 넣는다. → 파일 트리는 아래 "파일 탭"(2026-12-01). 바뀐 파일 수·M/A 표시는 아직 아니다.
+    - **2026-12-01 오른쪽 패널 파일 탭** (목업 `docs/mockups/worktree-tab.html` ①, 13장): 지금 세션 worktree의 폴더 구조를 보고 파일을 눌러 읽는다. 경로를 세션 입력창에 넣을 수 있다.
+      - 패널 머리줄의 이름 자리를 탭 두 개 [파일] [worktree]로 바꾼다. [새로고침]·[접기 ›]는 그대로(지금 탭을 다시 읽는다). 처음엔 [파일]. 고른 탭은 컨트롤러에 둔다(크게 보기를 다녀와도 남고, 저장하지 않는다). 300px 폭에 들어가도록 탭은 아이콘 없이 글자만 쓰고, worktree를 읽는 동안은 [새로고침] 자리에 도는 표시를 둔다. [파일] 탭은 한 번 열면 [worktree]를 다녀와도 다시 읽지 않는다.
+      - root = 활성 칸 세션의 `workspace`. 위에 한 줄로 그 worktree의 브랜치(없으면 폴더 이름)와 "지금 탭의 worktree". 미분류 세션이면 worktree 탭과 같은 안내 한 줄. 서버가 400(등록된 worktree가 아님, 예: 지워진 worktree)이면 "이 세션의 작업 위치는 이 프로젝트의 worktree가 아닙니다" 한 줄.
+      - 목록: `GET /files`의 평평한 목록으로 앱이 트리를 만든다. 폴더 먼저, 그다음 파일, 각각 이름순(대소문자 무시). 처음엔 모두 접힘. 폴더를 누르면 펴고 접는다. 편 폴더 모음은 root마다 컨트롤러에 둔다(앱을 끄면 사라진다). 많은 줄은 보이는 것만 그린다(`ListView.builder`). `truncated`면 맨 아래 "파일이 많아 20,000개까지만 보입니다" 한 줄.
+      - root가 바뀌면(활성 칸 세션이 다른 worktree) 다시 읽는다. 같은 root면 다시 읽지 않는다. 파일 감시는 없다(새 파일은 [새로고침]).
+      - **파일 이름 검색** (2026-12-01 추가): 목록 위 검색칸. 이미 받은 목록을 앱에서 거른다(서버를 다시 부르지 않는다). 공백으로 나눈 낱말이 모두 경로에 들어 있으면(대소문자 무시) 맞는다. 결과는 평평한 목록으로, 파일 이름에 맞은 것 먼저, 그다음 경로 순. 줄에는 파일 이름 뒤에 폴더 경로를 흐리게. 누르기·[@ 세션에 넣기]·[경로 복사]는 트리 줄과 같다. [×]나 Esc로 지우면 트리로 돌아간다. root가 바뀌면 검색어도 지운다.
+        - 비용: 처음 검색할 때 소문자 경로 색인(`FileIndex`)을 한 번 만들고(대문자가 없는 경로는 같은 문자열을 써서 메모리가 늘지 않는다), 글자마다 목록을 한 번만 훑는다. 서버가 정렬해 주므로 다시 정렬하지 않고 "이름에 맞음 / 경로에만 맞음"으로 나누기만 한다. 같은 검색어면 지난 결과를, 폴더를 펴고 접지 않았으면 지난 트리 줄을 그대로 쓴다(세션 상태가 바뀌어 다시 그려도 다시 계산하지 않는다). 2만 개 기준 테스트 모드에서 검색 한 번이 63ms에서 약 2ms로 줄었다.
+        - 트리 만들기 비용 (2026-12-02): `FileTree.build`는 노드마다 소문자 이름 키를 한 번만 만들어 정렬 비교에서 `toLowerCase`를 다시 부르지 않고, 직전 부모 폴더를 기억해 같은 폴더 파일이 이어서 올 때(서버 정렬) 부모 경로 자르기·맵 조회를 건너뛴다. 중복 제거는 경로 전체 집합 대신 정렬 뒤 이웃끼리 비교한다(입력 순서와 상관없이 맞다). 디버그 테스트 2만 개 기준 깊은 구조 3.8 → 2.9ms, 한 폴더 1000개씩 9 → 4ms. isolate로 옮기는 것은 2만 개 문자열을 넘기는 비용이 build 자체와 비슷해 하지 않는다.
+      - 파일 줄을 누르면 **파일 시트**를 연다(아래). 줄에 마우스를 올리면 끝에 아이콘 두 개: [@ 세션에 넣기] [경로 복사]. 폴더 줄도 같다.
+      - **[@ 세션에 넣기]**: 활성 칸 세션의 터미널 입력으로 `@<상대 경로> `(끝에 공백 하나, 구분자 `/`, 폴더도 끝 `/` 없이)를 `pty.input`으로 보낸다. **Enter는 보내지 않는다**(사용자가 이어서 쓰고 직접 보낸다). 보낸 뒤 포커스를 그 터미널로 옮긴다. pitwall이 띄운 세션(`isOwned`)이고 작업 위치가 그 worktree 루트일 때만 보인다(하위 폴더면 `@` 상대 경로가 어긋나므로 두지 않는다. pitwall이 띄운 세션은 늘 루트에서 시작한다). **상태가 `working`이나 `idle`일 때만 누를 수 있다**: `needs_permission`·`needs_input`이면 터미널에 Claude Code 선택 메뉴가 떠 있어 경로의 글자(예 숫자)가 메뉴를 고를 수 있고, 그러면 사용자 응답 없이 권한을 허용하는 셈이 된다(CLAUDE.md 금지). 그때는 비활성이고 툴팁에 "응답을 기다리는 중에는 넣지 않습니다". `starting`도 비활성. 경로에 공백이 있으면 막고 툴팁에 이유("공백이 든 경로는 @ 참조 형식이 공식 문서에 없어 넣지 않습니다. [경로 복사]를 쓰세요"). `@` 참조 동작은 공식 문서(code.claude.com common-workflows "Reference files and directories": 파일은 내용, 폴더는 목록, 상대/절대 경로)로 확인했다. 공백·`\` 경로는 문서에 없다.
+      - **[경로 복사]**: root 기준 상대 경로(`/`)를 클립보드에. 잠깐 체크 표시.
+      - **파일 시트**: 메모리 시트(`ProjectPanelSheet`)와 같은 모양으로 창 오른쪽에서 밀려 나온다(폭 `min(640, 창 폭의 55%)`, 최소 420, 창 높이 전체). 머리줄: 파일 이름, 상대 경로(말줄임), [@ 세션에 넣기](위와 같은 조건. 누르면 시트를 닫고 넣는다: 시트가 떠 있으면 터미널이 키 입력을 받지 못한다), [경로 복사], [닫기]. 본문: mono 글꼴, 왼쪽 줄 번호, 줄바꿈 없이 가로 스크롤, 글자 선택·복사 가능, 줄 단위로 보이는 것만 그린다. `skipped`면 "바이너리 파일이라 보여 주지 않습니다" / "1 MiB가 넘어 보여 주지 않습니다". 오류는 시트 안 한 줄과 [다시 시도]. 바깥(흐린 배경)·Esc·[닫기]로 닫는다. 한 번에 한 파일. 열 때마다 서버에서 다시 읽는다(캐시 없음).
+      - 이번에 하지 않는 것: 수정, 파일 내용 검색(grep), 문법 강조, git 변경 표시(M/A), 이미지 미리보기, 웹 UI, 파일 감시, 가운데 파일 탭(목업의 "가운데 읽기 전용 탭"은 시트로 대신한다. 나란히 보기가 필요해지면 다시 정한다).
+      - API 타입·호출은 `app/lib/api/`(파일 타입은 `file_types.dart`)에 둔다.
     - 배치는 이진 트리다. 나누면 활성 칸 자리가 [기존 칸 | 새 칸](또는 위/아래)으로 바뀌고 비율은 반반. 같은 칸 위젯은 `GlobalKey`로 옮겨 붙여 터미널 상태(스크롤, 포커스, 구독)가 그대로다.
     - **상태는 하나**: 배치(`SplitLayout`)는 화면 위젯이 아니라 `BoardController.split`에 두고, 화면 이동 상태(`view`·`focusKey`, 13장 2026-11-30 "화면 이동 상태" 결정)와 같은 곳에서 바꾼다. 크게 보기를 열면(`openSession`) 한 칸 배치가 생기고, 크게 보기를 닫으면(`closeSession`, [← 전체 보기], 사이드바 범위 고르기) 버린다. 대시보드로 가도 버리지 않으므로 돌아가기 칩을 누르면 나눠 둔 칸 그대로 돌아온다(웹 `pinnedKeys`가 대시보드를 오가도 남는 것과 같다).
     - **바깥에서 세션 열기**: 카드·사이드바·알림 클릭·새 세션이 모두 부르는 `openSession`은 분할 중이면 탭과 같은 규칙을 쓴다(그 세션이 이미 칸에 있으면 그 칸을 활성, 없으면 활성 칸을 그 세션으로 바꾼다). 분할은 유지되고 칸 수는 늘지 않는다.
-    - 새 칸은 "같은 프로젝트의 세션 고르기" 목록이다. 나눈 칸 세션과 같은 프로젝트 세션을 보드 순서로 보여 주고, 이미 다른 칸에 열린 세션은 "열려 있음"으로 막는다. 고르면 그 칸이 그 세션이 된다. 목록 아래 "새 세션 시작"(그 프로젝트가 등록돼 있을 때만, 미분류는 없음): [바로 시작 (메인 폴더)]은 사이드바 [▶]와 같은 요청(메인 폴더, 첫 지시 없음)을 바로 보내고, [새 worktree로…]는 그 프로젝트를 고른 새 세션 창(처음 위치 새 worktree, 사이드바와 같은 창)을 연다. 둘 다 `createSession(req, intoPane: 칸 id)`라 만든 세션은 응답을 기다리는 사이 다른 칸을 눌렀어도 그 칸에 열리고 그 칸이 활성이 된다(`openInPane`, 그 칸이 닫혔으면 `openSession` 규칙). 보내는 동안 두 버튼은 막히고, 실패하면 칸 안에 서버 오류를 보이고 고르기는 그대로다.
+    - 새 칸은 "같은 프로젝트의 세션 고르기" 목록이다. 나눈 칸 세션과 같은 프로젝트 세션을 보드 순서로 보여 주고, 이미 다른 칸에 열린 세션은 "열려 있음"으로 막는다. 고르면 그 칸이 그 세션이 된다. 목록 아래 "새 세션 시작"(그 프로젝트가 등록돼 있을 때만, 미분류는 없음): [바로 시작 (메인 폴더)]은 사이드바 [▶]와 같은 요청(메인 폴더, 첫 지시 없음)을 바로 보내고(→ 2026-12-01: [바로 시작 (새 worktree)], 사이드바 [▶]와 같은 새 worktree 요청), [새 worktree로…]는 그 프로젝트를 고른 새 세션 창(처음 위치 새 worktree, 사이드바와 같은 창)을 연다. 둘 다 `createSession(req, intoPane: 칸 id)`라 만든 세션은 응답을 기다리는 사이 다른 칸을 눌렀어도 그 칸에 열리고 그 칸이 활성이 된다(`openInPane`, 그 칸이 닫혔으면 `openSession` 규칙). 보내는 동안 두 버튼은 막히고, 실패하면 칸 안에 서버 오류를 보이고 고르기는 그대로다.
     - 경계선: 칸 사이 8px 잡기 영역 가운데에 짧은 손잡이(`line` 색, 칸 테두리가 이미 경계를 보여 주므로 전체 길이 선은 겹쳐 그리지 않는다). 마우스를 올리거나 끄는 동안 전체 길이 2px accent 선이 되고 커서가 좌우/상하 크기 조절 모양이 된다. 비율은 칸 최소 크기(폭 240, 높이 140 논리 픽셀)를 지키게 자른다. 공간이 두 최소 크기보다 작으면 반반.
     - 활성 칸: 칸 아무 곳이나 누르면 활성. 활성 칸은 accent 테두리, 나머지는 `line` 테두리. 활성 칸 세션이 크게 보기의 "지금 세션"이다(머리줄 이름·중지, 탭 줄의 활성 탭과 같은 프로젝트 범위). 키 입력은 활성 칸 터미널로만 간다: 터미널은 활성 칸일 때만 스스로 포커스를 잡고(`TerminalPane.autofocus`), 터미널 없는 칸(고르기·observed·끝난 세션)이 활성이 되면 포커스를 터미널 밖으로 옮긴다.
     - 탭 줄은 분할 중에도 보인다. 탭을 누르면 그 세션이 이미 칸에 있으면 그 칸을 활성으로, 없으면 활성 칸을 그 세션으로 바꾼다.
@@ -697,11 +847,12 @@ pitwall은 프로세스를 실행하고 권한 요청에 답할 수 있다. 다�
   - **살아 있는 세션이 없으면 프로젝트 빈 화면** (`BoardController.projectHome`): 크게 보기를 닫고(분할도 버린다, 범위 고르기와 같다) 터미널 자리에 빈 상태: 프로젝트 이름, "실행 중인 세션이 없습니다"(끝난 세션이 있으면 "끝난 세션 N개는 왼쪽 목록에서 열 수 있습니다"), [바로 시작](사이드바 [▶]와 같은 요청, 보내는 중엔 막힘, 실패는 그 아래 서버 오류) [새 worktree로…](그 프로젝트를 고른 새 세션 창). 만든 세션은 `createSession` → `openSession`이라 터미널이 바로 열린다. 이 화면 동안 `filter`는 그 프로젝트(`ProjectFilter`)라 알림의 "보이는 세션" 판단도 그 프로젝트 범위다. 그 사이 프로젝트가 등록 해제되면 보드로.
   - **세션 줄 누르기 = 그 세션 터미널** (`openSession`, 카드·알림과 같은 규칙. 분할 중이면 활성 칸에 연다, 이미 다른 칸에 있으면 그 칸을 활성). 지금 보고 있는 세션 줄(보드 보기에서 `focusKey`)은 줄 배경 + 왼쪽 accent 선 + 굵은 글자로 강조, 분할의 다른 칸에 열린 세션은 글자만 한 단계 진하게. 프로젝트 줄은 그 프로젝트 빈 화면을 볼 때 강조하고, 지금 세션이 그 프로젝트에 있으면 이름만 진하게 한다. "전체 세션"·"미분류" 줄은 크게 보기·빈 화면이 아닐 때 그 범위면 강조.
   - **"전체 세션" 보드는 프로젝트별로 묶는다** (→ M6.0: 상태 묶음 "나를 기다림/작업 중/완료"로 바뀐다. 아래 "M6.0 UI 개편" 보드): 등록된 프로젝트 순서대로 머리글(꺾쇠 없는 폴더 아이콘, 이름 버튼(누르면 `openProject`), 살아 있는 수, 대기 수) + 그 아래 카드 그리드. 세션 없는 프로젝트는 머리글도 없다. 미분류(그리고 목록에 아직 없는 프로젝트 id)는 맨 뒤 "미분류" 묶음. "미분류" 범위나 테스트용 프로젝트 범위(`setFilter(ProjectFilter)`)는 묶지 않고 예전처럼 한 그리드.
-  - 그대로인 것: [⋯] 메뉴(메모리/Git, 새 worktree, 등록 해제), [▶], 상태 점·개수, 알림 클릭 → `openSession`, 돌아가기 칩, 같은 프로젝트 탭, `Alt+←/→`, `j`/`k`, 분할, 터미널 입력.
+  - 그대로인 것: [⋯] 메뉴(메모리/Git, 새 worktree, 등록 해제), [▶], 상태 점·개수, 알림 클릭 → `openSession`, 돌아가기 칩, 같은 프로젝트 탭, 분할, 터미널 입력.
 - **알림 (앱, 2026-11-30)**. 웹 8장 "알림" 규칙에 데스크톱 동작을 더한다.
   - **언제**: 세션 상태가 `needs_permission`/`needs_input`으로 **바뀔 때** 한 번 (웹 `trackWaiting`과 같다. owned 세션은 tag로 기억해 id가 바뀌어도 다시 알리지 않는다). 같은 상태가 다시 와도(스냅샷, 재연결, 같은 요청) 다시 알리지 않고, 다른 상태로 갔다가 돌아오면 다시 알린다. `needs_permission` ↔ `needs_input`도 바뀐 것이다.
-  - **설정**: `config.toml`의 `[notifications]` `needs_permission`/`needs_input`/`done`(기본 true/true/false, 5장)을 따른다. `done`은 상단 바 "완료"와 같은 분류(`idle`, `ended`)로 바뀔 때다. `idle` ↔ `ended`는 같은 "완료"라 다시 알리지 않는다. 처음 보는 세션이 이미 완료 상태면 알리지 않는다(앱을 켤 때 끝난 세션이 한꺼번에 알려지지 않게).
+  - **설정**: `config.toml`의 `[notifications]` `needs_permission`/`needs_input`/`done`(기본 true/true/true, 5장. 완료도 2026-12-01부터 기본으로 켠다)을 따른다. `done`은 상단 바 "완료"와 같은 분류(`idle`, `ended`)로 바뀔 때다. `idle` ↔ `ended`는 같은 "완료"라 다시 알리지 않는다. 처음 보는 세션이 이미 완료 상태면 알리지 않는다(앱을 켤 때 끝난 세션이 한꺼번에 알려지지 않게).
     - 서버에 설정을 내려주는 API가 없어서, 앱이 `runtime.json`과 같은 폴더(7.1 규칙)의 `config.toml`을 **읽기만** 한다. 알릴 일이 생길 때마다 다시 읽어 고친 값이 바로 적용된다. 파일이 없거나 깨졌거나 값이 true/false가 아니면 기본값. `[notifications]` 표 안의 `키 = true|false`와 최상위 `notifications.키 = …`만 읽는 최소 파서다.
+    - → 2026-12-01: 사용자가 설정 창 "알림"에서 켬·끔을 바꿀 수 있다. 바꾼 값은 앱 설정 `app_settings.json`의 `notifications`(`needs_permission`/`needs_input`/`done` → bool)에 저장하고 `config.toml`보다 앞선다. 바꾼 적 없는 값은 위처럼 `config.toml`, 없으면 켬이다. 앱은 여전히 `config.toml`을 쓰지 않는다(서버가 프로젝트를 저장할 때 자기가 가진 값으로 통째로 다시 써서 앱이 쓴 값이 사라진다).
   - **띄우지 않는 경우**: 앱 창이 앞에 있고 그 세션이 화면에 보일 때. "보인다"는 크게 보기로 그 세션을 보고 있거나(분할 중이면 어느 칸에든 열려 있으면, `BoardController.split`), 보드(크게 보기 아님)에서 지금 거른 범위에 그 세션이 들어 있는 경우다. 대시보드(M5.4 `view = dashboard`)를 보고 있으면 크게 보던 세션(돌아가기 칩)이 남아 있어도 어떤 세션도 보이지 않는 것으로 본다. 웹은 창에 포커스가 있으면 모두 알리지 않지만, 앱은 다른 세션 크게 보기(터미널)에 들어가 있으면 대기 세션 카드가 안 보이므로 알린다(사용자 지시).
   - **모양**: Windows 알림. 제목은 세션 이름(`sessionName` 규칙), 본문은 상태 문구("권한 요청을 기다립니다" / "입력을 기다립니다" / "작업을 마쳤습니다")뿐이다. 프롬프트, 도구 입력, 권한 요약, Claude 메시지는 넣지 않는다(7장 5항 취지. 알림 센터에 기록이 남는다). 한 번에 여러 세션이면 알림 하나로 묶는다("세션 N개를 확인하세요" + 이름 최대 3개).
   - **누르면**: 앱 창을 앞으로(최소화돼 있으면 복원) 가져오고 그 세션 크게 보기를 연다. 카드 클릭과 같은 `BoardController.openSession`이라 대시보드에 있었으면 보드로 돌아가고, 이후 대시보드의 돌아가기 칩도 이 세션을 가리킨다(따로 기억하는 상태 없음). 묶음 알림이거나 세션이 이미 없으면 창만 앞으로 가져온다. 알림에는 [허용] 같은 버튼이 없다. 권한 응답은 앱 화면의 버튼으로만 한다.
@@ -717,7 +868,7 @@ pitwall은 프로세스를 실행하고 권한 요청에 답할 수 있다. 다�
   - 저장이 끝났는데 그 사이 사용자가 더 고쳤으면 편집은 남기고 기준 해시만 저장 응답의 해시로 바꾼다(다음 저장이 내 저장과 충돌하지 않게).
   - **Git 탭**: 현재 브랜치(detached면 "detached HEAD"), 변경 파일 수, worktree 목록(경로 mono + 브랜치/detached/bare), 최근 커밋 10개(짧은 해시, 제목, 작성자 · 날짜), [새로고침]. 실패(422)는 git 오류 문구를 그대로 보인다. 탭을 처음 열 때 읽는다.
 - **펫 (앱, 2026-11-30)**. 사용자 요청 원문: "orca 보면 pet 이런거있자나 우리도 방해되지 않을 특정 위치에 펫 놔둘수있게 할수있나? svg 올리면." 세션 상태를 보여 주는 작은 데스크톱 컴패니언이다. 앱만의 기능이고 새 API·서버 변경은 없다. 코드는 `app/lib/pet/`에 모은다.
-  - **상태 매핑** (`petMoodOf`, 순수 함수, 거른 범위와 상관없이 전체 세션): `needs_permission`/`needs_input`이 하나라도 있으면 `waiting`, 아니면 `working`/`starting`이 하나라도 있으면 `working`, 아니면 세션이 하나 이상 있으면(모두 `idle`/`ended`/`failed`/`stopped`/모르는 상태) `done`, 세션이 없으면 `idle`. `done`은 **잠깐**만이다: `working`/`waiting`에서 `done`으로 바뀐 순간부터 4초 동안만 보이고 그 뒤 `idle`. 앱을 켰을 때(또는 펫을 켰을 때) 이미 다 끝나 있으면 `done`을 건너뛰고 `idle`이다(알림의 "완료 첫 관찰 무시"와 같은 이유).
+  - **상태 매핑** (`petMoodOf`, 순수 함수, 거른 범위와 상관없이 전체 세션): `needs_permission`/`needs_input`이 하나라도 있으면 `waiting`, 아니면 `working`이 하나라도 있으면 `working`, 아니면 세션이 하나 이상 있으면(모두 `starting`/`idle`/`ended`/`failed`/`stopped`/모르는 상태) `done`. `starting`은 "준비됨"(첫 지시를 기다림)이라 작업 중으로 세지 않는다(2026-12-01, 13장. 그전에는 "시작 중"이라 `working`으로 셌다), 세션이 없으면 `idle`. `done`은 **잠깐**만이다: `working`/`waiting`에서 `done`으로 바뀐 순간부터 4초 동안만 보이고 그 뒤 `idle`. 앱을 켰을 때(또는 펫을 켰을 때) 이미 다 끝나 있으면 `done`을 건너뛰고 `idle`이다(알림의 "완료 첫 관찰 무시"와 같은 이유).
   - **그림**: 펫마다 기본 SVG 하나(`base`)와 선택인 상태별 SVG(`idle`/`working`/`waiting`/`done`). 지금 상태의 SVG가 있으면 그것, 없으면 기본 SVG를 그린다. 상태 움직임은 SVG와 상관없이 상태마다 같고, 뜨는 높이는 px 고정이 아니라 **펫 크기의 비율**이다(2026-11-30 사용자 피드백 "별로 움직이는지 모르겠다"로 키움): `working` 가볍게 위아래(1.2초, 크기의 6%), `waiting` 통통 튀기(0.9초, 14%) + 살짝 크게(1.08배) + 뒤에 옅은 `hot` 후광, `idle` 숨쉬기(3.2초, 위아래 3% + 0.95~1.0배) + 불투명도 0.9, `done` 한 번 점프(0.7초, 22%) 후 멈춤. 크기 변화는 바닥 가운데 기준. SVG가 스스로 움직이면(아래 "움직이는 SVG") 상태 움직임은 절반(높이·배율 변화 모두)만 얹는다(둘이 겹쳐 어지럽지 않게, 불투명도는 그대로). 값은 `petPose` 테스트로 고정한다. 앱에 내장 펫 하나(`app/assets/pets/default.svg`, 직접 그린 단순한 도형, 저장소 MIT)가 있다.
   - **움직이는 SVG (CSS 애니메이션 부분 집합, 2026-11-30)**: `flutter_svg`는 CSS 애니메이션을 그리지 않아, `<style>`의 `@keyframes`로 움직이는 SVG가 정지 그림이 됐다. 앱이 직접 부분 집합을 읽어 움직인다(`pet_css.dart`, `pet_anim.dart`).
     - 읽는 것: `<style>` 안의 `#id`·`.class` 선택자(태그를 붙여도 됨, 쉼표 목록)와 요소의 `style` 속성에서 `animation`(줄임형과 개별 속성: 이름, 길이, timing-function, delay, iteration-count, direction), `transform-origin`(px·%·키워드), `transform-box`. timing은 `linear`/`ease`/`ease-in`/`ease-out`/`ease-in-out`/`cubic-bezier()`, delay는 음수 포함, 반복은 `infinite` 또는 숫자, 방향은 `normal`/`reverse`/`alternate`/`alternate-reverse`. `@keyframes`는 퍼센트·`from`/`to`·묶음(`0%,100%`). 키프레임 속성은 `transform`의 `rotate`(deg/turn/rad/grad), `scale`/`scaleX`/`scaleY`, `translate`/`translateX`/`translateY`(px)와 `opacity`.
@@ -725,14 +876,23 @@ pitwall은 프로세스를 실행하고 권한 요청에 답할 수 있다. 다�
     - 그리는 법(**층 방식**): 애니메이션이 걸린 요소마다 "그 요소의 그림만 남긴" 같은 viewBox의 SVG 층을 만들고, 사이의 정적 그림도 문서 순서를 지키며 층으로 묶는다. 층들을 `Stack`에 문서 순서로 쌓고 층마다 Flutter `Transform`/`Opacity`만 프레임마다 바꾼다(SVG는 다시 파싱하지 않는다). 층 그림은 처음 한 번 `펫 크기 × devicePixelRatio` 비트맵으로 구워 두고 프레임마다 그 비트맵만 옮겨 그린다(굽는 동안은 그 층의 `SvgPicture`). Impeller(Flutter 3.50 Windows 기본)에는 래스터 캐시가 없어 `RepaintBoundary`로 감싸도 층 그림(마스크·블러·그림자 필터 포함)을 프레임마다 다시 그리기 때문이다(13장 2026-12-01). `transform-origin`은 viewBox 좌표를 `BoxFit.contain` 배치에 맞춰 위젯 좌표로 옮긴다. 중첩된 애니메이션 요소(예: 링 회전 안의 아이 hop)는 바깥부터 체인으로 합성하고, class로 여러 요소에 같은 애니메이션이 걸리면 요소마다 층이다. 움직이는 요소의 `transform` 속성은 CSS가 덮으므로 무시한다.
     - 층은 **32개까지**. 문서 순서로 하나씩 더해 보고 넘으면 그 요소(와 그 아래)는 정적 층에 남는다. 층 만들기·미리 파싱은 불러올 때 한 번, 별도 isolate에서 한다.
     - 시계는 `Ticker` 하나. 상태 움직임과 같은 규칙으로 멈춘다(아래 CPU).
-  - **CPU**: 상태 움직임은 `AnimationController` 하나, SVG 자체 움직임은 `Ticker` 하나. 창이 **숨겨지거나 최소화**(`hidden`/`paused`/`detached`)면 둘 다 멈춘다. 포커스만 잃은 `inactive`에서는 계속 움직인다(Windows는 옆 창을 보기만 해도 `inactive`라, 터미널을 보는 동안 펫이 멈춰 보였다). `MediaQuery.disableAnimations`면 층 없이 원래 SVG 한 장을 정지로 그리고 프레임을 요청하지 않는다. `done`은 한 번 돌고 멈춘다(SVG 자체 움직임이 없으면 프레임 요청도 멈춤). 펫이 꺼져 있으면 위젯이 없고 고른 펫 그림도 읽어 두지 않는다(켜면 다시 읽는다). 정지 그림(내장 펫, 층 없는 SVG, 애니메이션 줄이기의 한 장)도 층처럼 한 번 비트맵으로 구워 그린다: 펫이 멈춰 있어도 터미널 출력 등으로 창이 다시 그려지면 Impeller가 벡터·블러를 다시 그리기 때문이다. 펫 오버레이는 자기 `RepaintBoundary` 안에 있어 펫 프레임이 셸의 다른 부분을 다시 칠하지 않는다(13장 2026-12-01 "앱 성능 2차").
+  - **CPU**: 상태 움직임은 `AnimationController` 하나, SVG 자체 움직임은 `Ticker` 하나. 창이 **숨겨지거나 최소화**(`hidden`/`paused`/`detached`)면 둘 다 멈춘다. 포커스만 잃은 `inactive`에서는 **10초까지만** 움직이고 그 뒤 둘 다 멈춘다(Windows는 옆 창을 보기만 해도 `inactive`라 바로 멈추면 터미널을 보는 동안 펫이 멈춰 보였고, 다른 창에 완전히 가려져도 `hidden`을 알리지 않아 계속 움직이게 두면 뒤에 깔린 창이 프레임마다 그렸다, 13장 2026-12-01). `resumed`가 되면 바로 다시 움직이고, `inactive`인 채로 펫 상태(`mood`)가 바뀌면 바로 움직이며 그때부터 다시 10초를 센다. `MediaQuery.disableAnimations`면 층 없이 원래 SVG 한 장을 정지로 그리고 프레임을 요청하지 않는다. `done`은 한 번 돌고 멈춘다(SVG 자체 움직임이 없으면 프레임 요청도 멈춤). 펫이 꺼져 있으면 위젯이 없고 고른 펫 그림도 읽어 두지 않는다(켜면 다시 읽는다). 정지 그림(내장 펫, 층 없는 SVG, 애니메이션 줄이기의 한 장)도 층처럼 한 번 비트맵으로 구워 그린다: 펫이 멈춰 있어도 터미널 출력 등으로 창이 다시 그려지면 Impeller가 벡터·블러를 다시 그리기 때문이다. 구운 비트맵은 (그림, 층인지, 크기, dpr)마다 펫 위젯 안에 최근 6벌까지(합계 픽셀 상한 `petBakeBudgetPixels`의 2배) 두고, 상태별 그림으로 바뀔 때 이미 구운 것이면 바로 그 비트맵을 쓴다. 새로 굽는 동안은 바로 전 비트맵(그 그림 그대로)을 계속 그리고 `SvgPicture`로 돌아가지 않는다(상태가 바뀔 때마다 벡터 그리기로 떨어지지 않게). 처음 한 번은 구운 것이 없으니 `SvgPicture`다. 펫 오버레이는 자기 `RepaintBoundary` 안에 있어 펫 프레임이 셸의 다른 부분을 다시 칠하지 않는다(13장 2026-12-01 "앱 성능 2차").
   - **말풍선**: `waiting`이고 설정이 켜져 있으면(기본 켬) 펫 위에 짧은 말풍선. 첫 줄은 개수: 모두 권한이면 "승인 대기 N개", 모두 입력이면 "입력 대기 N개", 섞이면 "대기 N개". 둘째 줄은 첫 대기 세션(보드 순서) 이름(`sessionName` 규칙, 말줄임). 프롬프트·도구 입력·권한 요약·Claude 메시지는 절대 넣지 않는다(7장 5항, 알림과 같은 원칙). 누르면 그 세션 크게 보기(`BoardController.openSession`, 카드·알림 클릭과 같은 경로). 권한 응답 버튼은 없다.
-  - **위치** (설정, 둘 중 하나): (a) **사이드바 아래**(기본): 사이드바 영역(왼쪽 `Sidebar.width`) 아래쪽, 왼쪽 16px, 연결 상태 줄 위(창 아래에서 56px). (b) **오른쪽 아래 구석**: 창 오른쪽·아래에서 16px. 앱 셸(`main.dart`)의 `Stack` 오버레이 한 곳에서만 얹는다. 사이드바 위젯 내부는 건드리지 않는다. 말풍선은 두 위치 모두 펫 위에 뜨고, 사이드바 위치에서는 사이드바 폭 안으로, 구석에서는 오른쪽 정렬(최대 폭 280px)로 그린다. 말풍선은 `waiting`에서 펫이 가장 높이 뛴 높이(`petPeakRise`, 크기의 22%)만큼 더 띄워 큰 펫이 뛰어도 덮지 않는다. 꼬리는 펫 가운데를 가리키고, 펫이 커서 꼬리 자리가 말풍선보다 바깥이면 말풍선을 그 자리까지 넓힌다(최대 폭 안에서).
-  - **크기**: 기본 64px, 설정 값 48~320px(8px 단위, 2026-11-30 사용자 요청 "크기도 좀 더 키우고 싶어"로 128에서 올림). 설정 파일 값도 이 범위로 맞추고 숫자가 아니면 기본값. **보이는 크기**(`petDisplaySize`)는 설정 값을 위치·창에 맞춰 줄인 것이다: 사이드바 위치에서는 사이드바 폭 안(`Sidebar.width` − 양쪽 16px = 216px)까지만 크고 화면 쪽으로 넘치지 않는다(사이드바 줄을 가리지 않고 터미널 위로도 넘어가지 않게). 어느 위치든 창 짧은 변의 절반까지, 최소 48px. 더 크게 보고 싶으면 오른쪽 아래 위치를 쓴다. 저장 값은 줄이지 않으므로 위치를 바꾸면 원래 크기로 보인다.
-  - **클릭 통과**: 펫 그림은 `IgnorePointer`라 펫 자리 클릭도 그 아래(사이드바 줄, 터미널)로 간다. 오버레이에서 클릭을 받는 것은 말풍선뿐이다. 오버레이의 나머지 영역은 hit test 대상이 아니다.
-  - **관리**: 상단 바 오른쪽(보기 전환 왼쪽)의 펫 아이콘 버튼 → "펫" 창(→ M6.0: 버튼과 창을 없애고 같은 내용을 설정 창 "펫" 칸으로 옮긴다). 켜기/끄기, 위치(세그먼트 [사이드바 아래] [오른쪽 아래]), 크기 슬라이더(48~320, 8px 단위, 사이드바 위치에서 216px보다 크면 "사이드바 아래에서는 사이드바 폭에 맞춰 216px로 보입니다" 안내 한 줄), 말풍선 켜기, 펫 목록(내장 펫 + 가져온 펫, 썸네일과 이름, 누르면 고름). 가져온 펫마다 [이름 바꾸기](빈 이름 거절, 40자까지) [삭제](확인 창), 상태별 칸 4개([가져오기…] / 있으면 [지우기]). 목록 아래 [SVG 가져오기…]. 안내 문구와 크기 초과 오류에는 고정 상한("최대 20MB")이 보인다(#31로 "최대 파일 크기" 세그먼트는 없앴다). [SVG 가져오기…]는 고른 파일을 기본 SVG로 하는 새 펫을 만들고(이름은 파일 이름) 그 펫을 고른다. 내장 펫은 이름 바꾸기·삭제·상태별 칸이 없다. 오류(크기 초과·깨진 SVG 등)는 창 안 한 줄로 보인다.
+  - **위치** (2026-12-01 바꿈, 13장. 예전 [사이드바 아래]·[오른쪽 아래] 선택은 없앴다): 펫 그림을 마우스로 끌어 창 안(상단 바 아래 오버레이) 아무 곳에나 놓는다. 고르는 위치 설정은 없다.
+    - 끄는 동안 펫이 커서를 따라온다(누른 곳 기준, 끌기 문턱만큼 늦지 않게). 놓으면 그 자리를 저장한다. 저장은 놓을 때 한 번(끄는 동안은 저장하지 않는다), 움직이지 않고 눌렀다 떼면 저장하지 않는다. 끌기가 취소되면(다른 제스처가 가져감 등) 저장하지 않고 원래 자리로 돌아간다.
+    - 창 끝까지 붙여 놓을 수 있다(가장자리 여백 0, 2026-12-01 사용자 보고 "왼쪽 화면 끝까지 못 놔, 벽 같은 게 있어서"). 창 밖으로는 못 나간다. SVG 안의 투명한 여백은 그대로 보인다.
+    - 자리는 펫이 움직일 수 있는 범위(오버레이 폭·높이에서 펫 크기를 뺀 것)에서의 비율 0~1(x는 왼쪽에서, y는 아래에서)로 저장한다. 창 크기가 바뀌어도 창 밖으로 나가지 않는다.
+    - 기본 자리(저장된 자리가 없을 때)는 오른쪽 아래 구석(x 1, y 0)이다. 왼쪽 아래는 사이드바 아래쪽 줄(연결 상태·펫 버튼)을 가린다. #87 버전이 저장한 끌어 놓은 자리(`free: {x, y}`)는 그대로 이어받고, 그보다 예전 설정의 `position: "corner"`는 오른쪽 아래로, `"sidebar"`·없음은 기본 자리로 옮겨 읽는다.
+    - 말풍선은 펫 가운데가 오버레이 왼쪽 절반이면 왼쪽 정렬(꼬리 왼쪽), 오른쪽 절반이면 오른쪽 정렬이다. 펫 그림의 그쪽 끝을 고정해 말풍선이 넓어도 펫이 밀리지 않는다. 사이드바를 접고 펴도 펫 자리는 그대로다(오버레이는 상단 바 아래 전체다).
+  - **크기**: 기본 64px, 설정 값 48~320px(8px 단위, 2026-11-30 사용자 요청 "크기도 좀 더 키우고 싶어"로 128에서 올림). 설정 파일 값도 이 범위로 맞추고 숫자가 아니면 기본값. **보이는 크기**(`petDisplaySize`)는 창 짧은 변의 절반까지, 최소 48px로 줄인 것이다(예전 사이드바 위치의 216px 상한은 위치 선택과 같이 없앴다). 저장 값은 줄이지 않는다.
+  - **흐리게** (2026-12-01, 13장, 사용자 요청 "불러온 svg 흐림도 설정할 수 있어? 좀 흐리게 만들어서 보고 싶은 사람도 있잖아"): 펫 그림의 불투명도를 낮춘다. 설정 값 0~80%(5% 단위, 기본 0 = 원래대로, 80%보다 흐리면 펫이 안 보여 상한). 내장 펫·가져온 펫 모두 같은 값 하나. 말풍선은 흐리게 하지 않는다(읽혀야 한다). 0이어도 `Opacity`(불투명도 1)를 늘 둔다: 0일 때만 빼면 흐리게를 켜고 끌 때 위젯 구조가 바뀌어 펫 그림(`PetFigure`)이 새로 만들어지고, 움직임 시계와 구운 그림이 처음으로 돌아가 펫이 튄다(2026-12-02 사용자 보고 "흐리게 하면 svg가 이동해", 13장).
+  - **클릭·커서** (2026-12-01 바꿈, 13장): 펫 그림은 마우스를 받는다 — 끌면 옮기고(위 "위치"), 오른쪽 클릭이면 펫 빠른 패널을 펫 옆에 연다(사이드바를 접어 아래쪽 줄의 펫 버튼이 안 보일 때도 설정할 수 있다). 오래 올리면 툴팁 "끌어서 옮기기 · 오른쪽 클릭: 펫 설정". 펫 자리의 클릭은 그 아래(사이드바 줄, 터미널)로 가지 않는다(예전 `IgnorePointer` 클릭 통과는 없앴다. 가리면 펫을 옮긴다). 오버레이에서 클릭을 받는 것은 펫 그림과 말풍선뿐이고 나머지 영역은 hit test 대상이 아니다. 펫을 끄면 오버레이 전체가 통과한다.
+    - **커서** (2026-12-01, 사용자 요청 "그냥 window에서 기본으로 하는 손으로"): 펫 위에서는 Windows 기본 손 커서(링크 위와 같은 `SystemMouseCursors.click`, 끄는 동안도 같다). Windows에는 손바닥(grab) 시스템 커서가 없어(Flutter `grab`은 화살표로 나온다) 한때 앱이 손바닥 아이콘을 직접 그렸으나, 모양·색이 시스템 커서와 달라 없앴다.
+    - **빠른 패널이 열려 있어도 끌기** (2026-12-01 사용자 보고 "펫 설정 열면 펫은 못 움직이네"): 빠른 패널은 대화상자라 투명한 막이 펫을 덮는다. 패널은 펫 자리에 투명한 손잡이(`PetGripArea`)를 두고, 손잡이가 받은 마우스를 펫 층에 넘긴다(`PetGrip`: 펫 층이 그린 뒤 펫 그림의 화면 좌표를 알리고, 끌기 처리기는 펫 층 하나). 그래서 패널을 연 채 펫을 끌어 바꾼 값을 보며 자리를 옮길 수 있고, 펫을 끄는 것은 패널 바깥 누르기로 치지 않아 패널은 열린 채다. 손잡이는 패널보다 아래라 패널과 겹치는 곳은 패널이 받는다.
+  - **관리**: 상단 바 오른쪽(보기 전환 왼쪽)의 펫 아이콘 버튼 → "펫" 창(→ M6.0: 버튼과 창을 없애고 같은 내용을 설정 창 "펫" 칸으로 옮긴다 → 2026-12-01 #30: 설정 창 "펫" 칸도 없애고 **사이드바 아래쪽 줄의 펫 버튼 → 빠른 패널** 한 곳으로 옮긴다. 아래 "빠른 패널"). 켜기/끄기, 크기 슬라이더(48~320, 8px 단위), 흐리게 슬라이더(0~80%, 5% 단위), 말풍선 켜기(위치 선택은 없다: 펫을 끌어서 놓는다. 켜기·말풍선의 설명은 줄이 아니라 이름 툴팁), 펫 목록(내장 펫 + 가져온 펫, 썸네일과 이름, 누르면 고름). 가져온 펫마다 [이름 바꾸기](빈 이름 거절, 40자까지) [삭제](확인 창), 상태별 칸 4개([가져오기…] / 있으면 [지우기]). 목록 아래 [SVG 가져오기…](안내 문구는 버튼 툴팁). 안내 문구와 크기 초과 오류에는 고정 상한("최대 20MB")이 보인다(#31로 "최대 파일 크기" 세그먼트는 없앴다). [SVG 가져오기…]는 고른 파일을 기본 SVG로 하는 새 펫을 만들고(이름은 파일 이름) 그 펫을 고른다. 내장 펫은 이름 바꾸기·삭제·상태별 칸이 없다. 오류(크기 초과·깨진 SVG 등)는 창 안 한 줄로 보인다.
+  - **빠른 패널** (2026-12-01, #30, 사용자 요청 원문: "orca 처럼 밑에 footer 쪽에 pet 설정 바로 할수있게 하고싶은데"): 사이드바 아래쪽 줄 오른쪽 끝의 작은 펫 아이콘 버튼(툴팁 "펫 설정", 펫이 켜져 있으면 채운 아이콘, 꺼져 있으면 윤곽 아이콘)을 누르면 사이드바 오른쪽 바깥에 작은 팝오버가 뜬다. 내용은 위 "관리"의 설정 UI 그대로(`PetSettingsPane`, 같은 위젯 하나, 새로 만들지 않는다). 바꾼 값은 즉시 반영·저장된다(따로 [저장] 없음). 팝오버: 머리줄(제목 "펫" + [닫기]), 폭 최대 300px(창이 좁으면 창 폭 − 16px, 2026-12-01 360에서 줄임), 왼쪽 끝은 사이드바 오른쪽 끝 + 6px, 아래 끝은 버튼 아래 끝에 맞춘다. 사이드바 아래의 펫을 가리지 않아 바꾼 값이 펫에 어떻게 보이는지 바로 본다(2026-12-01 사용자 보고 "펫 설정이 너무 pet이랑 겹쳐서 아예 안보이는데"). 오른쪽에 자리가 없을 만큼 창이 좁으면 예전처럼 버튼 위에 띄운다(오른쪽 끝을 버튼에 맞추고 좌우 8px 안). 높이는 남는 공간까지(넘치면 안에서 스크롤). 배경은 어둡게 하지 않는다. Esc·바깥 클릭·[닫기]로 닫힌다. 이름 바꾸기·삭제 확인 창은 팝오버 위에 뜬다. 펫 컨트롤러가 없으면(테스트) 버튼을 그리지 않는다. 펫 그림을 오른쪽 클릭해도 같은 패널이 펫 옆에 뜬다(2026-12-01, 위 "클릭").
   - **파일 선택**: Win32 `GetOpenFileNameW`(comdlg32)를 `dart:ffi`로 직접 부른다(필터 `*.svg`, 파일 있어야 함, 현재 폴더 안 바꿈). UI가 멈추지 않게 별도 isolate에서 부르고, 앱 창을 소유자로 둔다. `file_selector` 플러그인은 쓰지 않는다(13장).
-  - **저장**: 가져온 파일은 검사를 통과하면 `%APPDATA%\pitwall\pets\<id>\<slot>.svg`(`slot` = `base`/`idle`/`working`/`waiting`/`done`)로 복사한다. 원본 경로는 저장하지 않는다. `id`는 앱이 만든 `[a-z0-9]{1,32}`이고, 설정에서 읽은 `id`가 이 형식이 아니면 그 항목은 버린다(경로 탈출 방지). 메타데이터와 선택 상태는 `app_settings.json`의 `pet` 객체 하나: `{ "enabled": bool, "position": "sidebar"|"corner", "size": 48~320, "bubble": bool, "selected": id|null, "pets": [{ "id", "name", "slots": ["base", …] }] }`. 저장할 때 `theme`·`server_exe`·모르는 필드는 그대로 둔다(테마 저장과 같은 규칙, 임시 파일 후 바꿔 넣기). 예전 버전이 쓴 `pet.max_svg_kb`는 읽을 때 무시하고 다음 저장 때 `pet` 객체에서 빠진다(다른 필드는 그대로, #31). 값이 깨졌으면 그 값만 기본값. 토큰·포트는 넣지 않는다. 삭제하면 그 폴더를 지우고, 고른 펫이었으면 내장 펫으로 돌아간다.
+  - **저장**: 가져온 파일은 검사를 통과하면 `%APPDATA%\pitwall\pets\<id>\<slot>.svg`(`slot` = `base`/`idle`/`working`/`waiting`/`done`)로 복사한다. 원본 경로는 저장하지 않는다. `id`는 앱이 만든 `[a-z0-9]{1,32}`이고, 설정에서 읽은 `id`가 이 형식이 아니면 그 항목은 버린다(경로 탈출 방지). 메타데이터와 선택 상태는 `app_settings.json`의 `pet` 객체 하나: `{ "enabled": bool, "place": { "x": 0~1, "y": 0~1 }, "fade": 0~0.8, "size": 48~320, "bubble": bool, "selected": id|null, "pets": [{ "id", "name", "slots": ["base", …] }] }`. 저장할 때 `theme`·`server_exe`·모르는 필드는 그대로 둔다(테마 저장과 같은 규칙, 임시 파일 후 바꿔 넣기). 예전 버전이 쓴 `pet.position`·`pet.free`는 위 "위치"대로 옮겨 읽고 다음 저장 때 빠진다. `pet.max_svg_kb`는 읽을 때 무시하고 다음 저장 때 `pet` 객체에서 빠진다(다른 필드는 그대로, #31). 값이 깨졌으면 그 값만 기본값. 토큰·포트는 넣지 않는다. 삭제하면 그 폴더를 지우고, 고른 펫이었으면 내장 펫으로 돌아간다.
   - **보안**: SVG 크기는 가져올 때와 불러올 때 모두 고정 상한 20MB(코드 상수 `petSvgHardLimitBytes`) 이하다(#31, 사용자가 고르는 상한은 없앴다). 넘으면 가져오지 않고 "최대 20MB"를 알린다. 그 밖에 UTF-8, `<!DOCTYPE`·`<!ENTITY` 없음(엔티티 확장 차단), `<svg` 요소 있음, `vector_graphics_compiler`로 미리 파싱해 성공해야 받는다. 크기 검사 뒤의 디코딩·검사·미리 파싱은 수 MB 파일에서도 UI가 멈추지 않게 모두 별도 isolate(`Isolate.run`)에서 한다. 가져올 때와 불러올 때(파일이 바깥에서 바뀌었을 수 있다) 둘 다 검사하고, 불러오기·그리기에 실패하면 오류 없이 내장 펫을 그린다. 그리기 전에 `href`/`xlink:href` 값 중 `#…`(문서 안 참조)와 `data:image/…`가 아닌 것(`http:`/`https:`/`file:`/상대 경로)은 지운다. `flutter_svg`도 `<image>`는 `data:`만 처리해 외부 URL을 읽지 않지만 두 겹으로 막는다. SVG의 `<script>`·이벤트 속성·`foreignObject`는 `flutter_svg`가 실행하거나 그리지 않아 스크립트 실행 경로가 없다.
 - **언어 (앱, 2026-11-30)**. 사용자 요청: "영어 ui 도 넣어줘"(GitHub에 공개해 다른 개발자도 설치해 쓴다). 화면 문구는 한국어와 영어 두 벌이다.
   - **사전**: `app/lib/i18n/strings.dart`의 추상 클래스 `Strings`를 `KoStrings`(`ko.dart`)와 `EnStrings`(`en.dart`)가 구현한다. 키를 더하면 두 사전 모두 구현해야 컴파일된다(빠진 키는 컴파일 오류). 개수·이름·상태처럼 인자가 있는 문구는 메서드이고 영어는 단수·복수를 나눈다. 화면은 전역 `L.키`로 지금 언어의 사전을 읽는다. 한글은 `ko.dart`에만 둔다(`lib/` 아래 주석이 아닌 문자열 리터럴에 한글이 없는지 테스트가 검사한다). `flutter_localizations`·`intl`은 쓰지 않는다.
@@ -748,36 +908,41 @@ pitwall은 프로세스를 실행하고 권한 요청에 답할 수 있다. 다�
     - 같은 런너 클래스의 두 번째 채널 `pitwall/window`(앱 쪽 메서드 핸들러는 채널마다 하나라 알림 클릭 핸들러가 있는 `pitwall/desktop`과 나눈다): 앱 → 런너 `drag`(`ReleaseCapture` + `WM_NCLBUTTONDOWN`/`HTCAPTION`), `resizeTop`(`HTTOP`, 최대화 중이면 무시), `minimize`, `toggleMaximize`, `close`(`WM_CLOSE`를 보낸다 → 시스템 X와 같은 종료 확인 흐름 `ExitGuard`/`AppLifecycleListener`를 탄다), `isMaximized` → bool. 런너 → 앱 `maximizedChanged {maximized}`(`WM_SIZE`에서 바뀔 때만). 앱 쪽은 `WindowChrome`(`app/lib/notify/desktop_shell.dart`) 하나이고 채널이 없으면(테스트) 조용히 아무것도 하지 않는다. `PitwallApp`에 `WindowChrome`이 없으면(테스트 셸) 창 버튼과 끌기가 없다.
     - 상단 바의 빈 곳(로고, 탭·버튼 사이 여백)을 끌면 창이 움직이고, 두 번 누르면 최대화/복원. 창 버튼 3개(최소화, 최대화/복원 — 최대화 상태면 복원 아이콘, 닫기)는 46×44, 닫기 hover는 `#E81123` 바탕 흰 아이콘.
     - Windows 11 스냅 레이아웃(최대화 버튼 hover 메뉴)은 이번에 넣지 않는다: Flutter 화면이 자식 HWND로 클라이언트 영역 전체를 덮어 최상위 창의 `WM_NCHITTEST`가 그 자리에서 불리지 않는다. 자식 창 서브클래싱(`HTTRANSPARENT`)과 비클라이언트 마우스 메시지 처리, hover 상태를 앱에 되돌려 주는 일이 필요하고 실제 창에서만 확인된다. `Win+Z`와 화면 가장자리로 끌기 스냅은 그대로 된다(11장).
-  - **상단 바 구성** (왼쪽부터): 로고(사이드바 폭 248px 칸 안에 20px 마크 — 둥근 `fg` 사각 안 막대 3줄, 마지막 줄 `hot`, 임시 — 와 `pitwall`), 보드/대시보드 보기 전환, 찾기 자리(`Ctrl K` 표시, 누르면 아무 일도 없고 툴팁 "곧 지원". 단축키를 묶지 않는다, M6.4 뒤), 대기 인박스 버튼, 설정(⚙), 창 버튼. 상단 바에는 [+ 새 세션] 버튼을 두지 않는다(13장 결정 기록, 2026-12-01).
-    - **배치** (VS Code 명령 센터 방식, 세 묶음): **왼쪽** = 로고 칸 바로 뒤에 [보드] [대시보드] **세그먼트 컨트롤 하나**(목업 `.seg`, 공통 `Segmented`: 둘레 1px `line`, 고른 칸만 `surface` 바탕. 아이콘 + 글자, 연결된 동안만. 크게 보기도 [보드]가 켜진 것으로 본다. 기존 `BoardController.setView`). 따로 떠 있는 탭 버튼 두 개가 아니다. **가운데** = 찾기 자리. 창 전체 폭의 가운데에 두고, 그 자리가 왼쪽·오른쪽 묶음과 겹치면(간격 8px) 두 묶음 사이 남는 공간의 가운데에 둔다. **오른쪽** = 인박스, 설정, 창 버튼. 어떤 폭(최대화한 4K 포함)에서도 닫기 버튼의 오른쪽 끝이 창 오른쪽 끝이다.
-    - **찾기 자리 반응형**: 폭은 남는 공간에 맞춰 최대 360px에서 최소 180px까지 줄어든다(안의 문구는 말줄임, `Ctrl K` 칩은 끝까지 보인다). 180px도 안 남으면 같은 동작의 돋보기 아이콘 버튼(툴팁 "찾기 (Ctrl K)")으로 접힌다. 돋보기 자리도 안 남으면 세그먼트가 아이콘만이 된다(이름은 툴팁). 접힘은 창 폭 고정 값이 아니라 두 묶음의 글자 폭을 재서 정한다(`TopBarFit`, 언어마다 글자 길이가 다르다). 어느 폭에서도 넘치지 않는다.
-    - 새 세션 단축키 `N`(두벌식 `ㅜ`도 — 수식키 없이, 포커스가 입력칸·터미널에 있거나 대화상자가 떠 있으면 양보. 포커스를 가져가지 않게 `HardwareKeyboard` 처리기로 듣는다): 새 세션 창(8.1 M5.3)을 연다. 창 제목은 버튼과 구별되게 "새 세션 만들기"로 바꾼다. 등록된 프로젝트가 하나도 없으면 대신 프로젝트 추가 창을 연다. 연결되지 않았으면 막힌다.
+  - **상단 바 구성** (왼쪽부터): 로고(글자 폭만 차지하는 칸, 왼쪽 여백 14px·오른쪽 10px — 20px 마크: 둥근 `fg` 사각 안 막대 3줄, 마지막 줄 `hot`, 임시 — 와 `pitwall`), 사이드바 접기/펴기 버튼(아래 "사이드바 접기"), 보드/대시보드 보기 전환, 여백(창 끌기), 대기 인박스 버튼, 설정(⚙), 창 버튼. 상단 바에는 [+ 새 세션] 버튼을 두지 않는다(13장 결정 기록, 2026-12-01). 찾기 자리(`Ctrl K`)는 없앴다(13장 2026-12-01 "상단 바 찾기 자리 없앰").
+    - **배치** (두 묶음): **왼쪽** = 로고 칸 바로 뒤에 사이드바 접기 버튼, 그 뒤에 **[대시보드] 버튼 하나**(아이콘 + 글자, 연결된 동안만, 2026-12-01 [보드] 칸을 없앰). 대시보드를 보는 동안은 눌린 모양이고, 다시 누르면 보드로 돌아간다. 보드로는 사이드바 "전체 세션"·프로젝트로도 돌아간다(`setFilter`가 보드로 돌린다). 기존 `BoardController.setView`. 로고 칸이 사이드바 폭(248px)이 아니라 글자 폭이라 버튼이 로고 바로 옆에 붙는다. **오른쪽** = 세션 수 칩 세 개(아래), 업데이트 알약, 설정, 창 버튼. 사이는 빈 곳(창 끌기). 어떤 폭(최대화한 4K 포함)에서도 닫기 버튼의 오른쪽 끝이 창 오른쪽 끝이다.
+    - **세션 수 칩** (2026-12-01, M6.9에서 대시보드 타일을 옮김): `● 대기 N` `● 작업 N` `● 완료 N`. 셈은 M5.4 `countByGroup`(대기 = 인박스와 같은 `needs_permission`+`needs_input`, 작업 = `working`+`starting`, 완료 = `idle`+`ended`). 연결된 동안 늘 보인다(0이어도). 대기 칩만 누를 수 있고 N>0이면 `hot` 색과 새로 생길 때 한 번 커지는 강조, 누르면 인박스 맨 위 세션 크게 보기(기존 인박스 알약과 같다, 키 `topbar-inbox`). 작업·완료 칩은 표시만.
+    - **좁은 창 반응형**: 두 묶음을 글자가 다 보이는 폭으로 재서(`TopBarFit`, 언어마다 글자 길이가 다르다) 간격 8px까지 다 안 들어가면 [대시보드] 버튼은 아이콘만(이름은 툴팁), 세션 수 칩은 점과 숫자만이 된다. 어느 폭에서도 넘치지 않는다.
+    - 새 세션 창(8.1 M5.3)은 사이드바·프로젝트 화면·빈 보드의 버튼으로 연다. 단축키 `N`은 2026-12-01에 없앴다(8.1 "크게 보기 이동"의 "앱 단축키 없앰"). 창 제목은 버튼과 구별되게 "새 세션 만들기"로 바꾼다. 빈 보드 버튼은 등록된 프로젝트가 하나도 없으면 대신 프로젝트 추가 창을 연다.
     - 대기 인박스 버튼: 기다리는 세션(`needs_permission`/`needs_input`)이 **0개면 그리지 않는다**(아이콘만 있는 비활성 버튼과 "기다리는 세션 없음" 툴팁은 없앤다). 1개 이상이면 글자가 있는 주황 알약 — 점 + "대기 N" / "N waiting"(`hot` 글자, `hotBg` 바탕, `hotLine` 테두리, 높이 26px). 누르면 **인박스 맨 위 세션(아래 정렬)의 크게 보기**를 연다(`openSession`). 툴팁은 설명형 "권한·입력을 기다리는 세션 N개 — 눌러서 열기". 새로 생길 때(0 → 1 이상) 한 번만 짧게 커졌다 돌아온다(0.5초, 수만 바뀔 때는 아님. "애니메이션 줄이기"면 생략). 상단 바가 아이콘만 모드로 접히면 "N"만 있는 알약. 사이드바 인박스로 스크롤하는 방식은 고르지 않았다(사이드바가 이미 늘 보인다).
-    - 좁은 창: 800px 미만이면 로고 칸을 마크만(56px)으로 줄인다. 찾기 자리·세그먼트는 위 "찾기 자리 반응형" 순서로 접힌다. 640px에서도 넘치지 않는다.
-  - **설정 창** (상단 바 ⚙, 대화상자 720×500, 창이 작으면 창 안으로 줄인다): 왼쪽 목록(160px, `panel`) [일반] [펫] [알림] [서버] [연결된 계정], 오른쪽 내용(스크롤). Esc·바깥 클릭·[닫기]로 닫는다. 바꾸면 바로 적용·저장된다(따로 [저장] 없음).
+    - 좁은 창: 800px 미만이면 로고 칸을 마크만으로 줄인다. 세그먼트는 위 "좁은 창 반응형" 규칙으로 접힌다. 640px에서도 넘치지 않는다.
+  - **설정 창** (상단 바 ⚙, 대화상자 720×500, 창이 작으면 창 안으로 줄인다): 왼쪽 목록(160px, `panel`) [일반] [알림] [서버] [연결된 계정](2026-12-01 #30: [펫] 칸은 없앴다), 오른쪽 내용(스크롤). Esc·바깥 클릭·[닫기]로 닫는다. 바꾸면 바로 적용·저장된다(따로 [저장] 없음).
     - 일반: 테마 [시스템] [라이트] [다크], 언어 [시스템] [한국어] [English](언어 이름 규칙은 위 "언어"와 같다). 테마·언어 저장 규칙은 그대로다. 목업의 "창을 닫을 때 확인" 토글은 넣지 않는다: 지금 종료 확인은 "앱이 띄운 서버에 살아 있는 owned 세션이 있을 때"만 묻는 동작이라 끌 수 있는 설정이 없고, 새 동작은 이 단계 범위가 아니다.
-    - 펫: 예전 상단 바 펫 버튼과 "펫" 창은 없애고 그 내용을 그대로 이 칸으로 옮긴다(`PetSettingsPane`, 같은 위젯 하나). 펫 컨트롤러가 없으면(테스트) "펫을 쓸 수 없습니다" 한 줄.
-    - 알림: `config.toml`의 `[notifications]` 세 값(권한 요청/입력 대기/완료)을 켬·끔으로 **읽기만** 한다(앱에는 쓰기가 없다). 아래에 "`config.toml`에서 바꿉니다. 다음 알림부터 적용됩니다"와 파일 경로(mono, 말줄임, 툴팁).
-    - 서버: 주소(`127.0.0.1:<port>`, 연결 안 됐으면 "연결 안 됨"), 버전(`GET /api/health`의 `version`, 이 칸을 열 때 한 번 부른다. 실패·빈 값이면 "—"), "이 앱이 띄운 서버"(예/아니요 — `ServerSupervisor.ownsServer`).
-    - 연결된 계정: GitHub 카드(아이콘, 설명) + 비활성 [연결] "곧 지원"(M6.5).
+    - ~~펫: 예전 상단 바 펫 버튼과 "펫" 창은 없애고 그 내용을 그대로 이 칸으로 옮긴다~~ → 2026-12-01 #30: 이 칸을 없애고 같은 위젯(`PetSettingsPane`)을 사이드바 아래쪽 줄의 펫 빠른 패널(8.1 "펫 (앱)" 빠른 패널)로 옮겼다. 설정 창에는 펫 항목이 없다.
+    - 알림: 세 값(권한 요청/입력 대기/완료)마다 [켬] [끔]. 누르면 바로 앱 설정에 저장되고 다음 알림부터 적용된다(위 "알림 (앱)"의 2026-12-01 항목). 처음 값은 `config.toml`, 없으면 켬. 아래에 "기본은 모두 켬입니다" 안내.
+    - 서버: 주소(`127.0.0.1:<port>`, 연결 안 됐으면 "연결 안 됨"), 버전(`GET /api/health`의 `version`, 이 칸을 열 때 한 번 부른다. 실패·빈 값이면 "—"), "앱을 닫으면"(`ServerSupervisor.ownsServer`가 참이면 "서버도 같이 꺼짐" + 안내 "실행 중인 세션이 있으면 먼저 물어봅니다", 아니면 "서버는 계속 실행됨" + 안내 "앱을 다시 켜면 이 서버에 그대로 붙습니다". 2026-12-01 사용자 요청: "이 앱이 띄운 서버 · 아니요"가 무슨 뜻인지 모르겠다 → 누가 켰는지 대신 닫을 때 일어나는 일을 보인다).
+    - 연결된 계정 (M6.5-1, 7.3, spec `docs/superpowers/specs/2026-12-01-m6-5-connected-accounts-design.md` 6장): GitHub 카드(`gh` 상태, [다시 확인]), GitLab·Jira 카드(목록, [추가]·다시 확인·[토큰 바꾸기]·[연결 해제]). 서버에 연결되지 않았으면 안내 한 줄. 화면 상태는 이 칸이 열려 있을 때만 든다(`AccountsController`).
+    - **설정 창 개편 (2026-12-01, 사용자 요청: "설정창 너무 별로")**: 대화상자 760×540. 왼쪽 목록 맨 위에 로고 마크 + "설정", 고른 칸은 `brand` 세로 막대·`brand` 아이콘·`fillHover` 바탕. 오른쪽은 칸 제목(18px) 아래 한 줄 설명을 두고, 줄들을 제목 있는 묶음 카드(`surface2` 바탕, `line` 테두리, 반경 10, 카드 안 줄 사이 선)로 나눈다. 일반 = [화면](테마·언어) [Claude Code] [업데이트], 알림 = [알림 받을 상황] + 설정 파일 안내, 서버 = [로컬 서버]. 줄 이름 왼쪽에 작은 아이콘을 둔다. 동작·저장 규칙과 키는 그대로다.
+    - **설정 창 칸 나누기 (2026-12-01, 사용자 요청: "업데이트랑 버전 진짜 중요한데 너무 숨겨져 있다", "일반에 다 들어있어?")**: 왼쪽 목록은 [일반] [Claude Code] [알림] [서버] [연결된 계정] [업데이트]. 일반은 테마·언어만, Claude Code 칸은 hook 연결 묶음(상태·다시 연결·해제). 업데이트 칸 맨 위 카드에 현재 버전(mono 22px)과 [지금 확인]/[업데이트], 그 아래 상태 한 줄(점 색: 새 버전 `brand`, 최신 `ok`, 실패 `bad`), 아래 묶음에 자동 확인·zip 설치. 새 버전을 찾으면 목록의 "업데이트" 옆에 `hot` 점. 목록 맨 아래에는 어느 칸에서나 `pitwall vX.Y.Z`(mono, `faint`). 업데이트 컨트롤러가 없으면(테스트) 업데이트 칸이 없다. 상단 바 업데이트 알약은 그대로 설치 확인창을 연다.
     - 상단 바(가운데 영역 머리줄)의 테마·언어 전환 위젯과 펫 버튼, 보드/대시보드 세그먼트는 없앤다.
   - **사이드바** (폭 248, `panel`): 위에서부터
     - **"나를 기다리는 세션" 인박스** (M5.3 잔여): `needs_permission`/`needs_input` 세션 전체(거른 범위와 상관없이). 정렬: `needs_permission` 먼저(시간이 지나면 터미널로 넘어가 더 급하다), 그다음 `needs_input`. 같은 종류면 오래 기다린 것(`updated_at`이 이른 것, 없으면 뒤로), 그래도 같으면 보드 순서. 줄: 종류 아이콘(권한 = 방패, 입력 = 말풍선, `hot`), 제목(세션 이름, `sessionName`), 둘째 줄 "종류 · 프로젝트"(권한 요청/입력 대기, 미분류면 "미분류"), 오른쪽에 경과 시간(`updated_at`부터, "12초"/"3분"/"2시간"/"3일", 1초마다 갱신, `updated_at`이 없으면 비움). 누르면 그 세션 크게 보기(`openSession`). 섹션 제목 옆에 개수(`hot`). 대기가 없으면 섹션째 숨긴다. 권한 요약·메시지는 넣지 않는다.
     - **"프로젝트" 섹션**: 제목 오른쪽에 [+](프로젝트 추가, 툴팁 "프로젝트 추가"). "전체 세션" 줄(그리드 아이콘, 살아 있는 수는 0보다 클 때만 흐린 숫자), 프로젝트 줄, "미분류"(있을 때만, "전체 세션"과 같은 모양).
     - **프로젝트 줄**: 꺾쇠(트리, 기존 규칙), 이름, 오른쪽에 상태 점만(종류별 하나, 개수 숫자 없음. 대기 점은 옅은 `hotBg` 고리. 개수는 줄 툴팁과 접근성 라벨에 남는다). 살아 있는 수 배지·대기 배지는 없앤다. 마우스를 올리거나 줄 안에 포커스가 있으면 점 자리에 [▶] [⋯](기존 동작 그대로). 높이 30px, 반경 7px.
     - **트리 세션 줄**: 기존 규칙 그대로(들여쓰기 30px, 높이 28px). 세션이 없는 프로젝트를 펼쳤을 때의 "세션 없음 · ▶ 시작" 줄은 없앤다(줄의 [▶]로 시작한다).
-    - **아래쪽**: 위 `line` 선 아래 한 줄 — 연결 상태 점(실시간이면 `ok`) + "실시간 · 127.0.0.1:<port>"(포트를 모르면 "실시간"만). 펫은 이 줄 위에 배경 카드 없이 얹힌다(펫 위치 규칙 그대로).
+    - **아래쪽**: 위 `line` 선 아래 한 줄 — 연결 상태 점(실시간이면 `ok`) + "실시간 · 127.0.0.1:<port>"(포트를 모르면 "실시간"만) + 오른쪽 끝에 펫 버튼(누르면 펫 빠른 패널, 8.1 "펫 (앱)" 빠른 패널. 펫 컨트롤러가 없으면 없음). 줄 높이는 버튼이 들어와도 예전과 같게 위아래 여백을 줄인다. → 2026-12-01: 연결됐는데 hook 상태가 `missing`/`outdated`면 그 아래에 작은 한 줄 "hook 미연결 · 연결하기"(낡았으면 "hook 경로 낡음 · 연결하기", 플러그 아이콘, `hot` 글자 + accent 링크, 툴팁은 연결 카드 설명)을 더한다(그때만 줄이 그만큼 높아지고 펫 버튼은 세로 가운데). 누르면(키보드 Enter/Space도) 보드 연결 카드와 같은 미리 보기 대화상자(`showHooksConnectDialog`)라 [추가]를 눌러야만 쓴다. 보드 카드가 없는 크게 보기·대시보드에서도 보인다. hook 상태가 바뀌면 사이드바(shell)도 다시 그린다(드물게 바뀐다). 펫은 이 줄 위에 배경 카드 없이 얹힌다(펫 위치 규칙 그대로).
     - 사이드바 맨 위 워드마크 칸은 없앤다(로고는 상단 바로).
+    - **사이드바 접기** (2026-12-01, 13장): 상단 바 로고 바로 뒤 아이콘 버튼(펼침 = `menu_open` "사이드바 접기", 접힘 = `menu` "사이드바 펴기")으로 사이드바 전체를 숨기고 다시 보인다. 접으면 사이드바 자리(248px)가 사라지고 가운데 영역(보드·크게 보기·대시보드)이 그만큼 넓어진다. 접힘 여부는 앱 설정 파일 `sidebar_collapsed`(bool, `true`일 때만 접힘, 기본 펼침)에 저장해 다시 켜도 남는다(`SidebarTree`가 트리 펼침과 같이 맡는다). 단축키는 두지 않는다(`Ctrl+B`는 Claude Code가 쓴다). 대기 세션은 접혀 있어도 상단 바 인박스 알약으로 보인다. 펫 위치 규칙은 그대로다.
   - **보드** (가운데, 크게 보기가 아닐 때):
     - 머리줄(보드 안, 위에 붙음): 제목(범위 이름 — "모든 프로젝트" / 프로젝트 이름 / "미분류", 17px 600), 보조 글자 "세션 N개 · 대기 M"(대기 0이면 뒤 조각 없음), 오른쪽에 상태 필터 세그먼트 [전체 n] [대기 n] [작업 중 n] [완료 n]과 [카드] [목록] 전환 세그먼트(아이콘, 툴팁). 둘 다 `BoardController`에 두어 크게 보기를 다녀와도 남는다(저장하지 않는다). 좁으면 세그먼트 줄이 제목 아래로 내려간다.
     - **묶음**: 지금 범위(사이드바 "전체 세션"/"미분류"/프로젝트 빈 화면이 아닌 거르기)의 세션을 상태 묶음 세 개로 나눈다 — "나를 기다림"(`needs_permission`/`needs_input`), "작업 중"(`working`/`starting`), "완료"(`idle`/`ended`와 `failed`/`stopped`/모르는 상태. 상태 글자로 구분된다). 묶음 머리줄: 상태 점, 이름, 개수(흐리게), 오른쪽 끝까지 가는 구분선. 빈 묶음은 머리줄째 숨긴다. 묶음 안 순서는 보드 순서 그대로. 필터 세그먼트로 한 묶음만 고르면 그 묶음만. 예전 "전체 세션 = 프로젝트별 묶음"은 이것으로 바뀐다.
-    - **카드 보기**: "나를 기다림"과 "작업 중"은 카드 그리드(최소 폭 330px, 간격 12px), "완료"는 목록 줄. **목록 보기**: 세 묶음 모두 목록 줄.
-    - **대기 카드**: `hotLine` 1px 테두리 + 4px `hotBg` 고리. 윗줄 제목 + pill("권한 요청" 방패 / "입력 대기" 말풍선, `hot`). 메타 줄(폴더 아이콘 + 프로젝트, 가지 아이콘 + 브랜치 — 있는 것만. 모델은 서버가 주지 않아 없다). 권한 요청이면 `surface2` 상자 안에 명령 코드 블록(요약, mono, `termBg`, 한 줄 말줄임)과 [허용] [거부…](기존 `PermissionActions`, 누르기 전 요청 0건 규칙 그대로) 또는 답할 수 없으면 기존 안내. **남은 시간 막대는 넣지 않는다**: 서버가 요청 시각·마감을 주지 않는다(`updated_at`은 다른 hook에도 바뀐다). 입력 대기면 Claude 메시지(따옴표, 3줄 말줄임)와 기존 안내. 아래 줄: 경과("3분 전", `updated_at`).
+      - **2026-12-01 보드 프로젝트별 묶기**: 화면의 묶음 머리줄은 상태 대신 **프로젝트**다(`groupByProject`). 머리줄: 그 프로젝트에서 가장 급한 상태의 점(대기 > 작업 중 > 완료), 프로젝트 이름(미분류는 "미분류"), 세션 수, 구분선. 순서: 대기 세션이 있는 프로젝트 먼저, 그다음 등록 순서, 미분류는 맨 끝. 묶음 안은 대기 → 작업 중 → 완료(같은 상태 안은 보드 순서). 상태 필터는 먼저 적용하고, 남은 세션이 없는 프로젝트는 묶음째 숨긴다. 상태 분류(위 세 묶음)는 필터 세그먼트와 개수, 카드/줄 나누기에 그대로 쓴다.
+    - **카드 보기**: 프로젝트마다 "나를 기다림"과 "작업 중"은 카드 그리드(최소 폭 330px, 간격 12px), 그 아래 "완료"는 목록 줄. **목록 보기**: 모두 목록 줄.
+    - **대기 카드**: `hotLine` 1px 테두리 + 4px `hotBg` 고리. 윗줄 제목 + pill("권한 요청" 방패 / "입력 대기" 말풍선, `hot`). 메타 줄(폴더 아이콘 + 프로젝트, 가지 아이콘 + 브랜치 — 있는 것만. 모델은 서버가 주지 않아 없다). 권한 요청이면 `surface2` 상자 안에 명령 코드 블록(요약, mono, `termBg`, 한 줄 말줄임. 넘치면 [전체 보기], 아래 "권한 요약 전체 보기")과 [허용] [거부…](기존 `PermissionActions`, 누르기 전 요청 0건 규칙 그대로) 또는 답할 수 없으면 기존 안내. **남은 시간 막대는 넣지 않는다**: 서버가 요청 시각·마감을 주지 않는다(`updated_at`은 다른 hook에도 바뀐다). 입력 대기면 Claude 메시지(따옴표, 3줄 말줄임)와 기존 안내. 아래 줄: 경과("3분 전", `updated_at`).
     - **작업 중 카드**: 제목 + pill("작업 중"/"시작 중", 오른쪽 1/4이 빈 고리 `RunSpinner`가 한 바퀴 1.6초로 천천히 돈다. 매 vsync가 아니라 12단계로 끊어(133ms마다 한 칸, `Timer`) 돌아 그 사이에는 프레임을 요청하지 않는다(13장 2026-12-01). 화면의 모든 고리가 시계(`Timer`) 하나를 같이 쓰고, 보이는 고리가 없으면 시계도 멈춘다(고리마다 따로 돌면 위상이 어긋나 고리 수만큼 창을 더 자주 다시 그린다). 접근성 "애니메이션 줄이기"(`MediaQuery.disableAnimations`)면 멈춘 고리, `TickerMode`가 꺼진 곳에서는 프레임을 요청하지 않는다. 테스트 공통 설정(`test/flutter_test_config.dart`)은 애니메이션 줄이기를 켜서 `pumpAndSettle`이 끝나게 하고, 도는 동작은 따로 켜고 확인한다), 메타 줄, 현재 활동(`current_activity`가 `도구: 대상` 모양이면 도구는 mono 흐리게 + 대상, 아니면 그대로), 아래 줄: "12분째"(`started_at`부터, 없으면 비움). `stale`이면 메타 줄에 "30분 넘게 소식 없음".
-    - **목록 줄** (높이 40px, 한 상자 안에 줄마다 위 `line`): 상태 아이콘(완료 = 체크 `ok`, 실패 = `bad`, 그 밖은 상태 점), 제목, "프로젝트 · 브랜치"(흐리게), 상태 글자, 경과. 끝난 세션(`ended`/`failed`/`stopped`)이면 오른쪽 끝 [×](보드에서 지우기, 기존). 목업의 "모두 지우기"와 "커밋 N개"·토큰은 새 동작·새 데이터라 넣지 않는다.
+    - **목록 줄** (높이 40px, 한 상자 안에 줄마다 위 `line`): 상태 아이콘(완료 = 체크 `ok`, 실패 = `bad`, 그 밖은 상태 점), 제목, "프로젝트 · 브랜치"(흐리게), 상태 글자, 경과. 끝난 세션(`ended`/`failed`/`stopped`)이면 오른쪽 끝 [×](보드에서 지우기, 기존). 목업의 "모두 지우기"와 "커밋 N개"·토큰은 새 동작·새 데이터라 넣지 않는다. (→ 2026-12-01: 보드 머리줄에 [끝난 세션 지우기], 아래 "끝난 세션 정리")
     - 카드·줄을 누르면 크게 보기(기존). 카드 안 버튼은 카드를 열지 않는다(기존).
-  - **2026-12-01 앱 크게 보기 머리줄·프로젝트 라벨 없앰, 탭 [+]** (13장): 크게 보기에서는 가운데 위 머리줄([← 전체 보기]·이름·배지)을 두지 않고 탭 줄부터 시작한다(터미널을 그만큼 크게). 이름·상태는 탭과 아래 정보 줄에 있고, 보드로 돌아가기는 사이드바 "전체 세션"(늘 보인다). 탭 줄 맨 앞의 프로젝트 이름 라벨과 구분선도 없앤다(사이드바에서 고른 프로젝트와 겹친다). 탭들 바로 뒤에 [+] 아이콘: 지금 세션 프로젝트의 메인 폴더로 바로 시작(`quickStart`, 첫 지시 없음, 사이드바 [▶]와 같은 결, 보내는 중엔 비활성, 실패는 사이드바 오류 줄). 미분류 세션이면 [+]가 없다. 새 worktree로 시작은 오른쪽 패널 [새 worktree…]. 대시보드·프로젝트 빈 화면의 머리줄은 그대로. 아래 줄의 머리줄 이야기는 이 결정 전 모습이다.
-  - **크게 보기**: 머리줄([← 전체 보기]·이름·배지)과 탭 줄은 그대로. 머리줄의 [세션 중지] 버튼은 없애고 탭 닫기로 합친다(아래 "탭 닫기"). 칸 아래에 **아래 정보 줄**(높이 28px, `panel`, 위 `line`)을 창 폭 전체로 하나 둔다(2026-12-01 사용자 요청으로 오른쪽 검사 패널을 대체, 13장).
+  - **2026-12-01 앱 크게 보기 머리줄·프로젝트 라벨 없앰, 탭 [+]** (13장): 크게 보기에서는 가운데 위 머리줄([← 전체 보기]·이름·배지)을 두지 않고 탭 줄부터 시작한다(터미널을 그만큼 크게). 이름·상태는 탭과 아래 정보 줄에 있고, 보드로 돌아가기는 사이드바 "전체 세션"(늘 보인다). 탭 줄 맨 앞의 프로젝트 이름 라벨과 구분선도 없앤다(사이드바에서 고른 프로젝트와 겹친다). 탭들 바로 뒤에 [+] 아이콘: 지금 세션 프로젝트의 메인 폴더로 바로 시작(`quickStart`, 첫 지시 없음, 사이드바 [▶]와 같은 결, 보내는 중엔 비활성, 실패는 사이드바 오류 줄). (→ 2026-12-01: 새 worktree로 바로 시작, 아래 "한 번 누르기 시작 = 새 worktree") 미분류 세션이면 [+]가 없다. 새 worktree로 시작은 오른쪽 패널 [새 worktree…]. 대시보드·프로젝트 빈 화면의 머리줄은 그대로. 아래 줄의 머리줄 이야기는 이 결정 전 모습이다.
+  - **크게 보기**: 탭 줄은 그대로. 가운데 위 머리줄([← 전체 보기]·이름·배지)은 2026-12-01에 없앴다(위 "앱 크게 보기 머리줄·프로젝트 라벨 없앰"). 머리줄에 있던 [세션 중지] 버튼은 탭 닫기로 합친다(아래 "탭 닫기"). 칸 아래에 **아래 정보 줄**(높이 28px, `panel`, 위 `line`)을 창 폭 전체로 하나 둔다(2026-12-01 사용자 요청으로 오른쪽 검사 패널을 대체, 13장).
     - 보이는 것은 시작(현지 `HH:mm`, `started_at`이 없으면 그 칸째 뺌), 작업 위치(작업 폴더 mono), 브랜치(없으면 "브랜치 없음")뿐이다. 라벨은 11px 흐리게, 값은 한 줄 말줄임에 전체는 툴팁. 분할 중이면 활성 칸 세션.
     - 권한 요청은 창 폭과 관계없이 늘 터미널 위 상자(분할 중이면 칸 안) 한 벌이다.
     - 변경 파일·[리뷰하고 피드백]·[main에 합치기]는 M6.1/M6.2에서 API와 함께 자리를 정한다(기존 git API는 세션 worktree의 파일 목록을 주지 않는다).
@@ -792,6 +957,7 @@ pitwall은 프로세스를 실행하고 권한 요청에 답할 수 있다. 다�
   - **빈 상태** (`EmptyState` 하나를 모든 패널이 쓴다): 가운데 정렬, 최대 폭 420px. 44px 둥근 상자(`surface`, `line` 테두리) 안 22px 아이콘, 제목(15px 600), 설명(`muted`), 선택인 명령 칩(`termBg`, mono, 흐린 `$` + 명령 + [복사] 아이콘 버튼 → 클립보드), 선택인 행동 버튼. 보드가 비었으면(범위 전체) 아이콘 터미널, "아직 세션이 없습니다", 설명, [+ 새 세션](상단 바와 같은 동작). `pitwall init` 명령 칩은 없앴다(→ 아래 "Claude Code 연결 카드", #40). 필터로 비었으면 칩·버튼 없이 제목과 설명만. 서버 없음·프로젝트 빈 화면·대시보드·메모리 패널의 빈 상태도 같은 위젯이다.
   - **Claude Code 연결 카드** (#40, 4.1 "앱에서 연결하기"): 연결되면(서버 `open`) `GET /api/hooks/status`를 한 번 부르고(`/ws`가 다시 열릴 때마다 다시), 결과가 `missing`/`outdated`면 보드 머리줄 위(빈 상태 화면 포함, 크게 보기·대시보드에는 없음)에 카드 하나: 플러그 아이콘, 제목 "Claude Code 연결하기"(outdated면 "Claude Code 연결 다시 하기"), 설명 한 줄 "세션 상태와 권한 요청을 받으려면 Claude Code 설정에 pitwall hook을 한 번 추가해야 합니다. 기존 설정은 백업하고 다른 항목은 바꾸지 않습니다."(outdated면 "pitwall 실행 파일 위치가 바뀌어 hook 경로를 고쳐야 합니다." 한 줄을 앞에), 오른쪽 [연결하기]. 상태 요청이 실패하면(422 깨진 설정, 503 등) 카드를 그리지 않는다(앱이 고칠 수 없다, CLI 오류 문구로 안내되는 경로가 남는다).
     - [연결하기] → **미리 보기 대화상자**: 설정 파일 경로(mono, 말줄임, 툴팁), 추가·변경될 hook 목록(이벤트 이름 + "추가"/"경로 변경", 명령 mono 한 줄 말줄임), 백업 안내("기존 파일은 `settings.json.pitwall-backup-<시각>`으로 백업합니다", 파일이 없으면 "새 파일을 만듭니다"). [취소] [추가]. **[추가]를 눌러야만** `POST /api/hooks/install`을 보낸다(미리 보기를 여는 것만으로는 쓰지 않는다). 성공하면 대화상자 안에 "연결했습니다. 이미 열려 있는 claude 세션은 다시 시작해야 반영됩니다."와 백업 경로, [닫기]. 실패하면 대화상자 안 한 줄 오류(서버 문구).
+    - **처음 켤 때 바로 열기 (2026-12-01)**: 앱을 켠 뒤 처음 상태가 `missing`/`outdated`로 읽히면, 카드를 누르지 않아도 위 미리 보기 대화상자를 **한 번** 바로 연다(크게 보기·대시보드에 있어도). 쓰기는 여전히 [추가]를 눌러야만 한다. [취소]로 닫으면 이번 실행 동안은 다시 열지 않고 카드·사이드바 연결 줄이 남는다. `installed`이거나 상태를 모르면 열지 않는다(`BoardController.takeHooksPrompt`, 화면은 `HooksAutoPrompt`).
     - 설정 창 일반 칸 아래에 "Claude Code" 묶음: 상태 한 줄(연결됨 / 연결 안 됨 / 다시 연결 필요 / 확인할 수 없음 + 설정 파일 경로), [다시 연결](미리 보기 대화상자와 같은 흐름), [연결 해제](확인 창 → `POST /api/hooks/uninstall`, pitwall 항목만 지운다). 상태가 바뀌면 보드 카드도 바로 따라간다(`BoardController.hooks`).
   - **대시보드** (목업 `#dash`, `.tile`/`.panel`/`.chart`/`.hb`. 데이터·계산 규칙은 위 "M5.4 대시보드" 그대로, 새 API 없음): 가운데 영역 여백 좌우 28 · 위 18 · 아래 28(보드와 같다).
     - **머리줄**: 제목("사용량·비용", 17px 600) + 부제 "전체 기간 · 프로젝트 N개"(12.5px `muted`) + 오른쪽 [새로고침]. 목업의 "최근 7일" 부제와 [오늘] [7일] [30일] 세그먼트는 넣지 않는다: `GET /api/projects/:id/usage`가 기간 쿼리를 받지 않고 기록 전체를 합친다(`api::get_usage` → `usage::project_usage`). 기간 필터는 서버 API가 생기면 이 자리에 붙인다.
@@ -801,6 +967,25 @@ pitwall은 프로세스를 실행하고 권한 요청에 답할 수 있다. 다�
     - **프로젝트 상세** 패널은 차트 줄 아래 전체 폭(펼침·모델 표 그대로).
   - **앱 아이콘** (`app/windows/runner/resources/app_icon.ico`, Flutter 기본 로고를 바꾼다): 상단 바 로고(`BrandMark`)와 같은 20단위 도형 — 둥근 사각형(반경 5) 안에 막대 3줄(`4.5,5,11` / `4.5,8.9,7.5` / `4.5,12.8,4.5`, 높이 2.2), 마지막 막대만 주황 `#FB923C`. 어두운 작업 표시줄에서도 보이게 바탕은 밝은 `#F0F1F2`, 막대는 짙은 `#0B0C0D`다(앱 안 로고는 테마 색을 그대로 쓴다). 크기 16/24/32/48/64는 32비트 BMP(+AND 마스크), 256은 PNG. 48 미만은 막대를 픽셀 격자에 맞춘다. 새 패키지 없이 `app/tool/app_icon.dart`(dart:io만, PNG 압축은 `ZLibCodec`)가 만들고(`cd app && flutter pub run tool/app_icon.dart`), `test/tool/app_icon_test.dart`가 구조·색과 커밋된 파일이 스크립트 결과와 같은지 확인한다. 창·작업 표시줄 아이콘(`win32_window.cpp`)과 트레이 아이콘(`desktop_channel.cpp` `AppIcon`, `SM_CXSMICON` 크기)이 모두 이 리소스(`IDI_APP_ICON`)를 쓴다.
   - **화면 시간 문구**: 이 단계부터 앱에 상대 시간 문구가 있다(인박스 경과, 카드 "3분 전"/"12분째"). 두 언어 사전의 메서드(`L.agoShort`, `L.ago`, `L.elapsedFor`)로 만들고 단위는 초·분·시간·일, 버림.
+  - **한 번 누르기 시작 = 새 worktree (2026-12-01, 사용자 결정 "새 worktree로 시작")**: 창 없이 바로 시작하는 버튼 넷 — 사이드바 프로젝트 줄 [▶], 크게 보기 탭 끝 [+], 프로젝트 빈 화면 [바로 시작], 분할 새 칸 [바로 시작 (새 worktree)] — 은 모두 같은 요청(`BoardController.quickRequest`)을 보낸다: `{ project_id, location: "new_worktree", branch }`, 첫 지시 없음. `branch`는 새 세션 창과 같은 자동 이름(`defaultBranch`, `session-YYYYMMDD-HHMMSS`, 현지 시각)이고, 이 앱이 같은 프로젝트에 같은 이름을 이미 만들었으면(같은 초에 또 누름) `-2`, `-3`…을 붙인다. 새 API는 없다(4.6 `POST /api/sessions` 그대로, 서버가 `git worktree add`를 한다).
+    - "메인 폴더에서 시작"(예전 [▶])은 사이드바 [⋯] 메뉴 항목으로 옮긴다(`quickStartMain`, 메인 폴더 + 첫 지시 없음, 보내는 중엔 그 프로젝트의 [▶]와 함께 막힘). 오른쪽 패널 "메인 폴더" 카드의 [여기서 세션 시작]은 위치를 고른 동작이라 그대로 메인 폴더다.
+    - 툴팁·라벨도 바꾼다: [▶] "〈프로젝트〉: 새 worktree에서 Claude 바로 시작", [+] "새 세션 (새 worktree로 바로 시작)", 칸 [바로 시작 (새 worktree)].
+    - 이 결정은 2026-11-14 "[▶]는 메인 폴더"(새 worktree는 부수 효과가 있어 한 번 클릭으로 하지 않는다)와 2026-12-01 "탭 [+] 메인 폴더 바로 시작"을 다듬는다. 세션마다 브랜치·폴더가 따로 생겨 같은 폴더 세션끼리 섞이지 않고(M6.1 "작업 = worktree"), 끝나면 오른쪽 패널 [main에 합치기]·[정리]로 마무리한다.
+  - **세션 구별 (2026-12-01)**: 이름("폴더 · id 앞 8자")만으로는 같은 폴더 세션이 무엇을 하는지 알 수 없어 마지막 지시(`last_prompt`)의 앞부분(`promptSnippet`: 공백을 한 칸으로, 80자 넘으면 말줄임)을 쓴다. **툴팁에만** 넣는다(2026-12-01 사용자 요청으로 바뀜: "실시간으로 굳이 저렇게 안 보여 줘도"): 대기·작업 중 카드는 이름 툴팁, 목록 줄은 이름 툴팁, 크게 보기 탭은 툴팁 첫 줄들(이름, 지시 앞부분). 카드 부제와 탭 이름 뒤 글자는 없앴다.
+    - 크게 보기 탭의 상태 자리: 작업 중(`working`)이면 보드 카드 상태 pill과 같은 도는 고리(`RunSpinner`, 공유 시계라 탭이 많아도 가볍다), 그 밖은 지금처럼 상태 글리프. 지시가 없으면 아무것도 붙이지 않는다. 화면에만 보이고 로그·알림에는 넣지 않는다(7장 5항, 알림 규칙 그대로). 사이드바 트리 줄은 셸 알림(M6.7 "셸 다시 빌드 줄이기")이 지시 갱신에 울리지 않아 낡은 글자가 남을 수 있어 넣지 않는다.
+  - **완료 표시 (2026-12-01)**: 끝난 것이 눈에 띄게 두 가지를 더한다.
+    - **확인하지 않은 완료 점**: 세션이 작업 중·시작 중·대기에서 `idle`/`ended`/`failed`로 바뀌었는데(`/ws`의 `session.upserted`로 본 변화) 그때 그 세션을 크게 보기(분할이면 어느 칸이든, 대시보드는 안 보이는 것으로 본다)로 보고 있지 않았으면 "확인하지 않은 완료"로 기억한다. 그 세션을 열면(`openSession`·`openInPane`) 지우고, 다시 작업 중·대기가 되면 지운다. 처음 받은 목록에서 이미 끝나 있던 세션과 `stopped`(사용자가 멈춤)는 표시하지 않는다. `BoardController` 앱 메모리에만 두고 저장하지 않는다. 보이는 곳: 크게 보기 탭(이름 뒤), 사이드바 트리 세션 줄(상태 글자 앞), 보드 목록 줄(이름 뒤). accent 7px 점, 툴팁·접근성 라벨 "새로 끝남 (아직 열어 보지 않음)".
+    - **탭 상태 기호**: 탭 앞 6px 색 점 대신 목록 줄과 같은 `StatusGlyph` — 완료(`idle`/`ended`) 체크 `ok`, 실패 오류 아이콘 `bad`, 중지 정지 아이콘 `muted`, 그 밖은 상태 색 점. 색만으로 구분하지 않는다(UI 원칙).
+  - **끝난 세션 정리 (2026-12-01)**: 끝난 세션이 쌓여 보드·사이드바가 길어지는 것을 줄인다. 서버 쪽 상한(끝난 observed 세션 30개)은 다른 작업에서 한다.
+    - 보드 머리줄(제목·상태 필터·카드/목록 전환 뒤)에 [끝난 세션 지우기](지금 보드 범위 — "전체 세션"/"미분류"/프로젝트 — 에 끝난 세션 `ended`/`failed`/`stopped`가 하나라도 있을 때만, 상태 필터와는 상관없이 범위 전체). 보드가 프로젝트별 묶음이라(2026-12-01 "보드 프로젝트별 묶기") "완료" 묶음 머리줄이 따로 없다. 확인 창("끝난 세션 N개(종료됨·실패·중지됨)를 보드에서 지웁니다…", [끝난 세션 지우기] danger)에서 눌러야만 그 범위의 끝난 세션을 하나씩 기존 `DELETE /api/sessions/:id`로 지운다(`dismissFinished`, 새 API 없음, 하나가 실패해도 나머지는 계속, 오류는 배너). `idle`(응답 완료)과 살아 있는 세션은 건드리지 않는다.
+    - 사이드바 트리: 펼친 프로젝트의 끝난 세션 줄은 목록 끝 "끝난 N개" 줄 하나로 접는다(꺾쇠, 누르면 펴고 접기, 프로젝트마다, 저장하지 않음, 기본 접힘). 지금 크게 보는 세션이나 분할 칸에 열린 끝난 세션은 접혀 있어도 그 줄을 보인다.
+  - **빠른 이동 (`Ctrl+K`, 2026-12-01)**: 같은 날 만들었다가 앱 단축키를 모두 없애며 같이 없앴다(13장). 키로만 열던 창이라 단축키 없이는 열 길이 없다. `Ctrl+K`는 터미널로 간다(Claude Code의 "줄 끝까지 지우기").
+  - **답한 뒤 칩 (2026-12-01)**: 크게 보기 권한 상자에서 [허용]/[거부]를 누르면(`noteAnswered`) 탭 줄 오른쪽 끝에 돌아가기 칩(`ResumeChip`과 같은 모양, 최대 260px)이 뜬다. 다른 대기 세션이 있으면 "다음 대기: 〈이름〉"(→, 대기 세션 순서에서 그다음), 없으면 바로 전에 크게 보던 세션 "이전 세션: 〈이름〉"(←). 누르면 `openSession`. 다른 세션으로 옮기거나 크게 보기를 닫으면 사라진다. "바로 전 세션"과 "답한 세션"은 `BoardController`의 앱 메모리에만 두고(저장하지 않는다), 보드에서 바로 연 세션은 이전 세션이 없다. 권한 응답 자체는 바꾸지 않는다.
+  - **권한 요약 전체 보기 (2026-12-01)**: 카드의 명령 코드 블록(한 줄)과 크게 보기 권한 상자의 요약(세 줄)은 넘치면 말줄임 아래에 [전체 보기]를 보인다(`ExpandableCode`). 누르면 전체 요약을 고를 수 있는 글자(`SelectableText`, mono)로 최대 높이 240px 안에서 스크롤해 보이고 [접기]로 돌아간다. 다 들어가면 버튼이 없다. 카드 안에서 눌러도 카드를 열지 않는다. 요청이 바뀌면 접힌 상태로 돌아간다. 권한 응답과는 상관없다(읽고 나서 사용자가 [허용]/[거부]를 누른다).
+  - **키보드 접근성 (2026-12-01)**: 누를 수 있는 것은 모두 Tab으로 포커스를 받고 Enter/Space로 눌린다. 공통 `HoverSurface`(그래서 `PwButton`·`PwIconButton`), 크게 보기 탭과 탭 ×, 보드 카드·목록 줄, 인박스 줄, 세그먼트(보드/대시보드, 보드 필터·보기 전환)가 대상이다(`PwFocusable`, `FocusableActionDetector`). 포커스는 키보드로 옮겼을 때만 `ring` 2px 테두리로 위에 덧그린다(레이아웃이 흔들리지 않게, 웹 `:focus-visible`). 마우스로 눌러도 포커스를 가져가지 않아 터미널 포커스는 그대로다. 비활성 버튼은 포커스를 받지 않는다.
+    - 권한 [허용]도 키보드로 누를 수 있지만 사용자가 Tab으로 옮겨 Enter/Space를 눌렀을 때만 보낸다. 자동 포커스는 두지 않는다(13장 2026-11-14 "Enter는 쓰지 않음"의 이유: 포커스가 우연히 [허용]에 있는 일을 만들지 않는다). 요청이 바뀌면 버튼이 새로 만들어져 포커스가 이어지지 않는다(테스트로 고정).
+    - 사이드바는 Tab 순서를 위젯 순서(위에서 아래)로 한다(`WidgetOrderTraversalPolicy`). 읽기 순서 정책은 꺾쇠·[▶]·[⋯]가 겹친 프로젝트 줄에서 같은 줄을 오가며 빠져나오지 못했다.
+    - 탭 ×의 누르는 자리는 22px(아이콘 14px + 여백)로 키운다(예전 16px은 작아서 놓쳤다).
 
 UI 원칙:
 - 상태는 색만으로 구분하지 않는다. 라벨 텍스트와 아이콘을 같이 쓴다.
@@ -847,7 +1032,7 @@ UI 원칙:
 - **M5.1 앱 뼈대 + 서버 연결 + 읽기 전용 세션 보드**
   - `flutter create --platforms=windows --org dev.pitwall --project-name pitwall_app app`. Windows만.
   - 연결: `runtime.json` 읽기 → `GET /api/projects`, `GET /api/sessions` → `/ws` 연결, `session.upserted`/`session.removed`로 실시간 갱신. `request.*`, `memory.changed`, `pty.output`과 모르는 `type`은 이번 단계에서 무시한다(세션 카드는 `session.upserted`로 이미 갱신된다).
-  - 재연결: 끊기면 백오프(0.5초부터 두 배씩, 최대 10초. 웹 `defaultBackoff`와 같다)로 다시 붙는다. 다시 붙을 때마다 `runtime.json`을 다시 읽고(포트·토큰이 바뀌었을 수 있다), `/ws`가 열리면 REST로 프로젝트와 세션 목록을 다시 받아 통째로 바꾼다(끊긴 사이의 `session.removed`를 놓쳤을 수 있다). 그 뒤 오는 이벤트를 위에 적용한다. 모르는 `project_id`의 세션이 오면 프로젝트 목록을 다시 받는다(프로젝트 이벤트는 없다).
+  - 재연결: 끊기면 백오프(0.5초부터 두 배씩, 최대 10초. 웹 `defaultBackoff`와 같다)로 다시 붙는다. 앱은 `/ws`에 15초마다 ping을 보내고(`WebSocket.pingInterval`) 그 안에 pong이 없으면 끊긴 것으로 보아 다시 붙는다(소켓은 열려 있는데 서버가 멈춘 경우, 13장 2026-12-01). 다시 붙을 때마다 `runtime.json`을 다시 읽고(포트·토큰이 바뀌었을 수 있다), `/ws`가 열리면 REST로 프로젝트와 세션 목록을 다시 받아 통째로 바꾼다(끊긴 사이의 `session.removed`를 놓쳤을 수 있다). 그 뒤 오는 이벤트를 위에 적용한다. 모르는 `project_id`의 세션이 오면 프로젝트 목록을 다시 받는다(프로젝트 이벤트는 없다).
   - 서버가 없으면 "서버가 실행 중이 아닙니다" 화면과 [다시 시도]. 서버 자동 실행은 ~~M5.5~~ → M5.1+로 앞당겼다(아래).
   - 타입은 `app/lib/api/` 한 곳(`web/src/api/types.ts`와 같은 모양). 파싱은 모르는 필드·모르는 상태값·모르는 `origin`/`pending` 종류가 와도 크래시하지 않는다(모르는 상태는 `unknown`, 필드 누락은 기본값, 아예 못 읽는 항목은 그 항목만 건너뛴다).
   - 상태는 `ChangeNotifier` 하나(`BoardController`).
@@ -907,34 +1092,52 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 하지 않는 것: 화면을 읽어 상태를 판정하기(hook이 더 정확하다), Codex 등 다른 에이전트 지원, 모바일 앱, 원격 서버. 권한 요청에 사용자 응답 없이 `allow`를 보내는 경로는 M6의 어떤 기능(CLI 포함)에도 만들지 않는다.
 
 - **M6.0 UI 개편과 M5 잔여 (#30, #31)**
-  - 목업대로: 제목 표시줄을 앱 상단 바와 합친다(Windows 러너에서 기본 제목 표시줄을 숨기고 창 끌기·스냅·최대화·창 버튼을 앱이 그린다). 상단 바: 로고, 보드/대시보드 탭, `Ctrl+K` 찾기 자리(동작은 M6.4 뒤), [+ 새 세션](`N`), 대기 인박스 버튼(개수 배지), 설정(⚙).
-  - 설정 창(대화상자, 왼쪽 목록): 일반(테마·언어·닫을 때 확인), 펫, 알림, 서버, 연결된 계정(M6.5 자리). 테마·언어 전환은 상단 바에서 설정 창으로 옮긴다.
-  - 사이드바: 맨 위 "나를 기다리는 세션" 인박스(권한/입력 대기, 경과 시간, 누르면 크게 보기) — M5.3 잔여. 프로젝트 줄은 상태 점만, ▶·⋯는 hover에서만, 0 배지·"세션 없음" 줄 제거, "프로젝트 추가"는 섹션 제목 옆 `+`. worktree는 프로젝트 아래 하위 줄(M6.1이 채운다). 아래쪽: 연결 상태 한 줄과 배경 없는 펫.
-  - 보드: 대기/작업 중/완료 묶음, 대기 카드는 주황 테두리와 명령·[허용][거부]·남은 시간 막대, 완료는 목록 줄로 접기, 상단 필터 세그먼트와 카드/목록 전환.
-  - 크게 보기: 터미널과 아래 정보 줄(시작·작업 위치·브랜치). 오른쪽 검사 패널은 2026-12-01에 없앴다(13장). 변경 파일과 리뷰·합치기 버튼은 M6.1/M6.2에서 자리를 정한다.
+  - 목업대로: 제목 표시줄을 앱 상단 바와 합친다(Windows 러너에서 기본 제목 표시줄을 숨기고 창 끌기·스냅·최대화·창 버튼을 앱이 그린다). 상단 바: 로고, 보드/대시보드 탭, 대기 인박스 버튼(개수 배지), 설정(⚙). 새 세션은 사이드바·프로젝트 화면·빈 보드의 버튼(상단 바 [+ 새 세션] 버튼과 단축키 `N`은 2026-12-01에 없앴다, 결정 기록). `Ctrl+K` 찾기 자리와 빠른 이동도 2026-12-01에 없앴다(결정 기록).
+  - 설정 창(대화상자, 왼쪽 목록): 일반(테마·언어·닫을 때 확인), 알림, 서버, 연결된 계정(M6.5-1, 7.3). 펫 설정은 사이드바 아래쪽 줄의 펫 빠른 패널(2026-12-01, #30). 테마·언어 전환은 상단 바에서 설정 창으로 옮긴다.
+  - 사이드바: 맨 위 "나를 기다리는 세션" 인박스(권한/입력 대기, 경과 시간, 누르면 크게 보기) — M5.3 잔여. 프로젝트 줄은 상태 점만, ▶·⋯는 hover에서만, 0 배지·"세션 없음" 줄 제거, "프로젝트 추가"는 섹션 제목 옆 `+`. worktree는 프로젝트 아래 하위 줄(M6.1이 채운다). 아래쪽: 연결 상태 한 줄(오른쪽 끝 펫 빠른 패널 버튼)과 배경 없는 펫.
+  - 보드: 대기/작업 중/완료 묶음, 대기 카드는 주황 테두리와 명령·[허용][거부](목업의 남은 시간 막대는 넣지 않는다: 서버가 요청 마감을 주지 않는다, 결정 기록 2026-11-30), 완료는 목록 줄로 접기, 상단 필터 세그먼트와 카드/목록 전환.
+  - 크게 보기: 터미널과 아래 정보 줄(컨텍스트 게이지·하는 일·작업 위치·브랜치. 시작 시각은 2026-12-02에 뺐다, 결정 기록). 오른쪽 검사 패널은 2026-12-01에 없앴다(13장). 변경 파일과 리뷰·합치기 버튼은 M6.1/M6.2에서 자리를 정한다.
   - 글꼴: Pretendard(본문, 한·영)와 JetBrains Mono(터미널·명령)를 앱에 넣는다(둘 다 SIL OFL, `app/assets/fonts/`, 라이선스 파일 함께). 빈 상태는 아이콘·제목·설명·명령 칩(복사)·행동 버튼.
   - 펫 SVG 크기: 사용자가 고르는 상한(512KB~20MB)을 없애고 20MB 고정 하나만 둔다. 넘으면 가져오지 않고 상한을 알려 준다. 예전 설정 값은 무시하고 다른 필드는 보존한다 (#31).
-  - 완료 기준: 목업의 보드·크게 보기·대시보드·설정·빈 상태가 앱에서 같은 구조로 보인다(라이트/다크, 한/영, 좁은 창 넘침 없음). 상단 바 [+ 새 세션]과 사이드바 인박스가 동작해 M5.3 완료 기준을 채운다.
+  - 완료 기준: 목업의 보드·크게 보기·대시보드·설정·빈 상태가 앱에서 같은 구조로 보인다(라이트/다크, 한/영, 좁은 창 넘침 없음). 새 세션(빈 보드·사이드바·프로젝트 화면의 버튼. 상단 바 버튼과 단축키 `N`은 2026-12-01에 없앴다)과 사이드바 인박스가 동작해 M5.3 완료 기준을 채운다.
 - **M6.1 작업 = worktree (#32)** (트레이·단축키 #33은 뺐다, 결정 기록 2026-12-01)
-  - 새 세션의 기본 위치를 "새 worktree"로 하고(브랜치 이름 자동 제안 유지), 사이드바에 프로젝트별 worktree 하위 줄(브랜치, 상태 점, main 대비 앞섬/뒤처짐)을 보인다.
-  - worktree 동작: [main에 합치기](로컬 `git merge --no-ff`, 충돌이면 중단하고 그대로 보여 준다, 자동 해결 없음), [정리](worktree 제거 + 합쳐진 브랜치 삭제; 살아 있는 세션이 있거나 커밋 안 된 변경이 있으면 막는다, 확인 대화상자). 새 서버 API는 이 단계 시작 때 6.1에 적는다.
+  - 새 세션의 기본 위치를 "새 worktree"로 한다(브랜치 이름 자동 제안 유지). ~~사이드바 worktree 하위 줄(앞섬/뒤처짐)~~은 하지 않는다(결정 기록 2026-12-01).
+  - worktree 동작 (2026-12-01 세부 규칙, 2026-12-02 합치기 없앰): 오른쪽 worktree 패널(8.1) 카드에 [정리]를 둔다. 메인 폴더 카드와 detached·bare worktree에는 없다. 확인 대화상자를 거쳐 사용자가 누를 때만 git을 한 번 실행한다(주기 실행 없음). 끝나면 패널이 git 요약을 다시 읽는다. [main에 합치기](`git merge --no-ff`)는 없앴다(결정 기록 2026-12-02): 합치기는 사용자가 git·PR로 직접 한다.
+    - **정리** `POST /api/projects/:id/worktrees/remove { path }`: 막는 경우(409): 그 경로 안에서 끝나지 않은 세션이 있음(세션 `workspace`가 경로 안), 커밋 안 된 변경(추적 안 된 파일 포함). 통과하면 `git worktree remove <path>`(`--force` 없음). 브랜치는 메인 폴더 HEAD에 이미 합쳐졌을 때만(`merge-base --is-ancestor`) `git branch -d`로 지운다. 안 합쳐졌으면 브랜치는 남긴다(커밋을 잃지 않게). 합쳐졌는데 `branch -d`가 실패하면 "안 합쳐서 남김"과 섞지 않고 409로 알린다(worktree는 이미 지워짐). `{ branch, branch_deleted }`.
+    - **정리 규칙은 한 곳**: 판단·실행은 `pitwall-core/src/git.rs`의 `remove_worktree` 하나다. M6.9 대시보드 worktree 정리도 이 함수를 쓰고 같은 규칙(합쳐진 브랜치만 자동 삭제, "브랜치도 지우기" 선택 없음)을 따른다(결정 기록 2026-12-01).
+    - 공통: `path`는 그 프로젝트 `git worktree list`에 있는 경로여야 하고(경로 비교 키), 메인 폴더·bare·detached면 400. 없는 프로젝트 404. 그 밖의 git 실패는 422(git 메시지 그대로). git 실행은 `spawn_blocking`.
+    - 앱: 카드 [여기서 세션 시작] 옆에 정리 아이콘 버튼(`delete_outline`, 툴팁). 확인 창에 경로와 "합쳐진 브랜치면 브랜치도 지우고, 아니면 남깁니다". 결과·막힘은 패널 안 한 줄. 진행 중에는 그 카드 버튼을 끈다.
   - ~~트레이 아이콘(대기 수 배지, 메뉴: 열기/대기 세션/종료)과 전역 단축키(앱 앞으로 + 첫 대기 세션).~~ 하지 않는다(#33 닫음).
-  - 완료 기준: 앱에서 새 worktree 세션을 만들고, 끝나면 main에 합치고 정리까지 앱 안에서 끝난다. 창이 닫혀 있어도 트레이에서 대기 수를 보고 단축키로 바로 연다.
+  - 완료 기준: 앱에서 새 worktree 세션을 만들고, 끝나면 main에 합치고 정리까지 앱 안에서 끝난다. (트레이·전역 단축키 항목은 #33을 닫으며 뺐다, 결정 기록 2026-12-01)
 - **M6.2 diff 리뷰 루프 (#34) — 하지 않는다** (결정 기록 2026-12-01). 아래는 기록으로만 남긴다.
   - 세션(또는 worktree)의 변경을 기준 브랜치 대비 파일별 diff로 보여 준다. 변경 줄에 메모를 달고 [에이전트에게 보내기]를 누르면 메모를 파일·줄 정보와 함께 한 덩어리 지시문으로 만들어 그 owned 세션 터미널에 입력한다(사용자가 누를 때만). observed 세션은 클립보드 복사만.
   - 완료 기준: 크게 보기에서 diff를 보고 줄 메모 몇 개를 에이전트에게 보내면 에이전트가 그 지시로 이어서 작업한다.
 - **M6.3 세션 복원 (#35)**
-  - owned 세션의 기록(프로젝트, 위치/worktree, 브랜치, tag, Claude `session_id`, 시작 시각, 제목)을 `~/.pitwall/sessions.json`에 남긴다(프롬프트·출력은 남기지 않는다). 서버가 다시 시작되면 "이어서 할 수 있는 세션" 목록으로 보이고 [이어서 하기]는 같은 위치에서 `claude --resume <session_id>`를 owned로 띄운다. Claude Code 내부 파일 형식에는 기대지 않는다(`session_id`는 hook 공식 필드).
+  - owned 세션의 기록(프로젝트, 위치/worktree, 브랜치, tag, Claude `session_id`, 시작·마지막 시각, 마지막 상태. 제목은 hook 공식 필드에 없어 남기지 않는다, 5장)을 `~/.pitwall/sessions.json`에 남긴다(프롬프트·출력은 남기지 않는다). 서버가 다시 시작되면 "이어서 할 수 있는 세션" 목록으로 보이고 [이어서 하기]는 같은 위치에서 `claude --resume <session_id>`를 owned로 띄운다. Claude Code 내부 파일 형식에는 기대지 않는다(`session_id`는 hook 공식 필드).
   - 완료 기준: 작업 중 서버(또는 PC)를 재시작해도 앱에서 그 세션을 같은 대화로 이어서 연다.
+  - **앱 화면: 사이드바 "이어서 하기"** (목업 `docs/mockups/session-restore.html`의 A, 13장 2026-12-01 결정):
+    - **자리**: 펼친 프로젝트의 세션 줄들 바로 아래에 "이어서 하기 N" 머리줄 하나(되감기 아이콘, 개수 칩, 접힘 꺾쇠). 그 프로젝트에 이어서 할 세션이 없으면 줄이 없다. 프로젝트가 접혀 있으면 보이지 않는다. 미분류·전체 줄에는 붙이지 않는다(`project_id`가 있는 기록만 목록에 나온다).
+    - **펼침**: 머리줄을 누르면 아래 세션 줄을 펴고 접는다(기본 접힘). 앱이 서버에 붙은 뒤 처음 받은 목록에 항목이 있으면 그 프로젝트들을 한 번 펼치고 "이어서 하기"도 펴 둔다(재시작 직후 눈에 띄게). 그 뒤로는 사용자가 정한 대로 둔다. 펼침 상태는 저장하지 않는다.
+    - **세션 줄**: 브랜치(mono, 없으면 작업 폴더 이름) + 마지막 활동 시각(`last_at`, 사이드바 인박스와 같은 상대 시각 표기). 마우스를 올리거나 키보드 포커스가 오면 시각 대신 [이어서](주 버튼, 작게) [×](목록에서 지우기, 툴팁 "목록에서 지우기 — git·폴더는 그대로") 버튼. 줄 툴팁: 작업 폴더 전체 경로와 마지막 상태.
+    - **[이어서]**: `POST /api/sessions/resumable/:session_id/resume`. 누르는 동안 그 줄은 진행 표시로 막는다(두 번 누르기 방지). 성공하면 받은 세션을 보드에 넣고 그 세션 크게 보기를 연다(새 세션 만들기와 같은 `openSession` 경로). 실패하면 사이드바 오류 줄(`sidebarError`)에 서버 `error`를 보이고 목록을 다시 받는다. 확인 대화상자는 없다(되돌리기 쉬운 동작: 세션을 끄면 된다).
+    - **[×]**: `DELETE /api/sessions/resumable/:session_id`. 확인 대화상자 없이 지운다(목록 기록만 지우고 git·폴더·대화 기록은 그대로라, 바깥에서 `claude --resume`으로는 여전히 열 수 있다). 404면 이미 없는 것으로 보고 조용히 목록에서 뺀다.
+    - **데이터**: `BoardController`가 서버에 붙을 때(첫 연결·다시 연결) 한 번 `GET /api/sessions/resumable`을 받는다. [이어서]·[×] 뒤와 프로젝트 등록 해제 뒤에 다시 받는다. owned 세션이 끝남 상태로 바뀌거나 보드에서 지워지면 0.6초 뒤 한 번 다시 받는다(서버가 기록을 쓸 틈). 주기적으로 묻지 않는다. 실패하면 빈 목록으로 두고 사이드바에 오류를 띄우지 않는다(복원은 부가 기능).
+    - 타입·REST 호출은 `app/lib/api/`에 둔다(`Resumable`: `session_id`, `project_id`, `workspace`, `location`, `branch`, `started_at`, `last_at`, `last_status`). 웹 화면은 이번 범위 밖이다.
+    - 문구(한/영): "이어서 하기"/"Resume", "이어서"/"Resume", "목록에서 지우기"/"Remove from list".
+  - 테스트: 서버 쪽은 이미 있는 restore 테스트(core·server). 앱: 목록 파싱, 연결 때 한 번 받기, 프로젝트 아래 머리줄·개수·펼침, 처음 받은 목록이면 자동 펼침, hover 버튼, [이어서] 성공 → 크게 보기·실패 → 오류 줄, [×] 성공·404, 라이트/다크·한/영 넘침 없음.
 - **M6.4 pitwall CLI (#36)**
   - 에이전트·스크립트가 pitwall을 통해 작업자를 다룬다: `pitwall sessions [--json]`, `pitwall spawn --project <p> [--worktree <branch>] [--prompt <text>]`, `pitwall wait <id> --until waiting|done|any [--timeout]`, `pitwall send <id> <text>`, `pitwall stop <id>`, `pitwall tail <id>`. `runtime.json` 토큰으로 기존 REST/WS를 쓴다. 권한 응답 명령은 만들지 않는다(사람만 답한다).
   - 세부 규칙(인자, 출력 형식, 종료 코드, id 따라가기, `send`의 권한 대기 보호)은 4.7. 서버 API 변경 없음. 테스트: 인자 파싱·시간 표기·표/JSON 출력 단위 테스트, 임시 `PITWALL_HOME`과 실제 서버(무작위 포트, claude 대신 셸)로 sessions/spawn/wait(태그→id 바뀜)/send/stop/tail 통합 테스트, 서버 없음·토큰 틀림 종료 코드.
   - 완료 기준: 한 에이전트가 CLI로 작업자 두 개를 띄우고 "대기/완료"를 기다린 뒤 결과를 읽을 수 있고, 그 과정이 앱 보드에 그대로 보인다.
-- **M6.5 GitHub 연동 (선택, #37, #38, #39)**
-  - 연결은 설정 창 "연결된 계정"에서 사용자가 원할 때만 한다. 연결하지 않으면 GitHub 기능은 "GitHub 연결 필요"로 비활성. 토큰은 평문 파일에 두지 않고 Windows 자격 증명 관리자에 저장하고, 로그·화면에 내지 않으며 [연결 해제]가 있다. 연결 방식(OAuth device flow / fine-grained PAT / 로그인된 `gh` 사용)은 이 단계 시작 때 정한다 [확인 필요: device flow는 OAuth 앱 등록이 필요].
-  - 이슈에서 시작: 프로젝트 저장소의 열린 이슈 목록 → [worktree에서 시작](브랜치 `issue-<n>-<slug>`, 첫 지시에 이슈 제목·본문).
-  - PR 초안과 CI: worktree의 커밋으로 PR 초안 만들기(제목·본문 미리보기 후 사용자가 보냄), 실패한 CI job 로그 끝부분을 에이전트에게 보내기(사용자가 누를 때만).
-  - 완료 기준: GitHub를 연결한 사용자가 이슈 → worktree 세션 → PR 초안까지 앱 안에서 끝낸다. 연결하지 않은 사용자에게는 다른 기능이 그대로 동작한다.
+- **M6.5 외부 작업 도구 연동 (선택, #37, #38, #39)**
+  - **M6.5-1 연결된 계정 (#37)**: 설정 → 연결된 계정에서 GitHub·GitLab·Jira를 연결·확인·해제한다. GitHub은 이미 로그인된 `gh`를 쓰고(GitHub Enterprise 포함, `gh`에 로그인된 호스트마다 한 줄), GitLab·Jira(Cloud/Server·DC)는 주소와 토큰을 받아 토큰은 Windows 자격 증명 관리자에 둔다. Jira Server는 PAT만 받는다. 만료된 토큰은 [토큰 바꾸기](같은 사용자만). 외부 접속·보안 규칙은 7.3, API는 6.1, 화면은 spec 6장.
+    - 성능: 연결이 없으면 외부 요청 0번. 서버 시작 때 `accounts.json`만 읽는다. 타이머·폴링 없음. 앱 상태는 설정 창이 열려 있을 때만 둔다(`BoardController`에 넣지 않는다).
+    - 완료 기준: 연결·확인·해제가 앱에서 끝나고, 연결이 없을 때 서버 시작 시 외부 요청·`gh` 실행이 0번(테스트), `pitwall hook` 실행 시간 증가 5ms 이하(측정, 13장).
+  - **M6.5-2 이슈에서 시작 (#38)**: 프로젝트 저장소의 열린 이슈(GitHub `gh issue list`, GitLab `/projects/:id/issues`, Jira JQL) → [worktree에서 시작](브랜치 `issue-<key>-<slug>`, 첫 지시에 이슈 제목·본문). 프로젝트 ↔ 계정은 `origin` 호스트로 자동 연결, Jira는 프로젝트 키를 고른다. 화면을 열 때만 한 페이지(최대 50개).
+  - **M6.5-J1 Jira 알림** (spec `docs/superpowers/specs/2026-12-02-jira-workspace-design.md` 4장): 나에게 새로 할당된 이슈(담당자가 나로 바뀜 또는 나에게 할당된 채 만들어짐)와 댓글 멘션을 Windows 알림으로 알리고, 상단 바 [◆ Jira] 버튼·Jira 화면(알림 목록)·크게 보기 오른쪽 [Jira] 탭에 안 읽은 수를 단다. 내가 한 행동, 설명의 멘션은 알리지 않는다. 처음 연결할 때는 예전 일을 알리지 않는다. 한 번 확인에서 2개 이상이면 토스트 하나로 묶는다. 알림을 누르면 Jira 화면이 열린다. 목록이 실제로 보일 때 모두 읽음. 2단계(M6.5-J2 큰 화면)는 같은 화면을 키운다.
+    - 완료 기준: 가짜 Jira로 할당·멘션 끝-끝, 앱이 꺼져 있으면 확인 0번, 다시 켜도 중복 없음(테스트). 사용자 Jira에서 할당·멘션을 한 번씩 해 보고 간격 안에 알림이 오는지(수동).
+  - **M6.5-3 PR/MR 초안과 CI (#39)**: worktree의 커밋으로 PR(GitHub)·MR(GitLab) 초안(제목·본문 미리보기 후 사용자가 보냄), 실패한 CI job 로그 끝부분을 에이전트에게 보내기(사용자가 누를 때만). Jira는 해당 없음.
+  - 완료 기준(전체): 연결한 사용자가 이슈 → worktree 세션 → PR/MR 초안까지 앱 안에서 끝낸다. 연결하지 않은 사용자에게는 다른 기능이 그대로 동작한다.
 
 - **M6.6 앱 안 업데이트와 이미지 붙여넣기 (사용자 요청, 2026-12-01)**
   - **이미지 붙여넣기** (앱 터미널, `TerminalPane`): Windows용 Claude Code의 "클립보드 이미지 붙여넣기" 키는 `Alt+V`다(공식 문서 interactive-mode "General controls": "`Alt+V` (Windows and WSL) — Paste image from clipboard"). Claude Code가 OS 클립보드에서 이미지를 직접 읽으므로 앱은 키만 넘긴다.
@@ -943,6 +1146,7 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
     - `Ctrl+Shift+V`: 텍스트 붙여넣기만(텍스트가 없으면 아무것도 하지 않는다).
     - 끝난 세션·끊김(`readOnly`)이면 아무것도 보내지 않는다. 키 안내 문구에 "이미지 Alt+V"를 더한다.
     - [확인 필요 → 수동 시나리오] ConPTY를 거친 `\x1bv`를 Claude Code가 Alt+V로 받는지는 문서에 바이트 수준 설명이 없다. 설치본에서 이미지를 복사한 뒤 Ctrl+V·Alt+V로 `[Image #1]`이 생기는지 본다. 안 되면 이 항목을 고친다.
+  - **줄바꿈 `Shift+Enter` (2026-12-01)**: 앱 터미널에서 `Shift+Enter`가 줄바꿈이 아니라 제출이 됐다(사용자 보고). xterm 패키지는 `Shift+Enter`를 `\x1b[13;2u`로 보낸다. Claude Code 공식 문서(code.claude.com/docs/en/interactive-mode "Multiline input", terminal-config)는 "Enter는 제출, 제출하지 않고 줄을 바꾸려면 `Ctrl+J`를 누르거나 `\` 뒤에 Enter. 둘 다 설정 없이 모든 터미널에서 된다"고 한다. 그래서 `TerminalPane`이 `Shift+Enter`(Shift만, 숫자패드 Enter 포함, 키 반복도)를 먼저 받아 PTY에 `Ctrl+J`와 같은 LF(`\n`, 0x0A)를 보내고 키를 삼킨다. 그냥 `Enter`는 그대로(CR). 끝난 세션·끊김(`readOnly`)이면 아무것도 보내지 않는다. 키 안내 문구는 "줄바꿈 Shift+Enter · 복사 Ctrl+Shift+C · 붙여넣기 Ctrl+V · 이미지 Alt+V · Ctrl+C는 claude 중단 키"로 바꾼다("Ctrl+C는 claude로 보냅니다"가 Ctrl+C로 제출한다는 뜻으로 읽혔다).
   - **앱 안 업데이트**: 새 릴리스가 있으면 앱이 알려 주고, 사용자가 누르면 설치 스크립트로 새 버전을 설치한 뒤 앱을 다시 켠다. 자동 설치는 하지 않는다(누를 때만).
     - **앱 버전**: `app/lib/update/version.dart`의 상수 `appVersion`. `app/pubspec.yaml`의 `version`(`+빌드 번호` 앞)과 `Cargo.toml` `[workspace.package] version`과 같아야 하고 테스트가 셋을 맞춘다. 릴리스 때 세 곳을 함께 올린다.
     - **확인**: `GET https://api.github.com/repos/lima1016/pitwall/releases/latest`(초안·사전 릴리스 제외). 그래서 릴리스 워크플로는 사전 릴리스로 올리지 않는다(v0.2.1부터 정식 릴리스), 헤더 `User-Agent: pitwall-app`, `Accept: application/vnd.github+json`, 시간 제한 10초. 토큰·사용자 정보·설치 정보는 보내지 않는다. 응답의 `tag_name`이 정확히 `v<정수>.<정수>.<정수>`이고 자산 `pitwall-windows-x64.zip`이 있고 `appVersion`보다 높을 때만 "새 버전 있음". 그 밖(형식 다름, 자산 없음, 네트워크 오류, 200 아님, JSON 깨짐)은 "확인 실패" 또는 "최신"으로 조용히 끝난다. 응답 본문은 화면·로그에 내지 않는다.
@@ -961,14 +1165,47 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
   - **2. 서버 PTY 정리**: 끝난 PTY는 마지막 화면용 링버퍼만 남는데 지금은 서버가 꺼질 때까지 모두 남는다. (a) 보드에서 세션을 지우면(`DELETE /api/sessions/:id`) 그 세션의 PTY도 지운다. (b) 끝난 PTY는 끝난 순서로 최근 16개까지만 두고 오래된 것부터 지운다. 지운 PTY에 대한 `pty.attach`·`pitwall tail`은 지금의 "PTY 없음"과 같이 다룬다. 살아 있는 PTY는 개수 제한이 없다.
   - **3. `pty.detach`**: 클라이언트 → 서버 `pty.detach { session_id }`는 그 연결에서 그 터미널의 출력 전달을 멈춘다. 모르는 id·attach하지 않은 터미널이면 아무 일도 없다. 다시 `pty.attach`하면 링버퍼부터 다시 온다. 서버는 attach할 때 끝난 전달 작업을 연결의 목록에서 치운다.
     - 앱 `PtyHub`: 터미널 화면이 하나도 남지 않은 지 5초가 지난 tag는 `pty.detach`를 보내고 보관한 출력을 버린다. 5초 안에 다시 붙으면 그대로 쓴다(분할·탭 전환으로 위젯이 떨어졌다 다시 붙는 경우). 타이머는 쓰지 않고, 출력이 올 때(1초에 한 번까지)와 화면이 붙을 때 한꺼번에 훑는다: 출력이 오지 않는 터미널은 비용이 없고, 위젯이 사라진 뒤 남는 타이머도 없다. detach한 tag로 늦게 온 출력은 잡아 두지 않고 버린다. 다시 볼 때는 새로 attach해서 서버 링버퍼로 복원한다. 그래서 안 보는 세션의 출력은 앱으로 오지 않는다.
+    - 앱 `PtyHub`는 화면 하나에 한 번에 16KB까지만 넘긴다. 그보다 큰 출력(다시 붙을 때 오는 링버퍼 최대 256KB, 화면을 다시 열 때 보관 출력)은 16KB 조각으로 잘라 이벤트 루프를 한 번씩 돌려 가며(`Timer.run`) 넘기고, 그동안 온 출력은 그 뒤에 붙여 순서를 지킨다. 작은 조각은 앞 조각에 합쳐 한 차례에 16KB까지. 다시 연결되면(화면을 지울 때) 남은 조각은 버리고, 화면을 떼면 그 화면 몫도 버린다. 한 번에 넘기면 터미널 해석(UTF-8·이스케이프·줄 배치)이 UI 스레드의 한 프레임을 수십 ms 막는다. base64·JSON 풀기는 수 ms라 UI 스레드에 둔다(isolate로 옮기면 복사 비용이 비슷하다, 13장 2026-12-01).
     - 웹(`web/src/api/pty.ts`)은 이번에 바꾸지 않는다. 서버는 detach를 보내지 않는 클라이언트도 지금처럼 다룬다.
+    - 앱이 세션마다 기억하는 작은 모음도 그 세션이 지워지면 버린다: `PtyHub`의 id → tag(`session.removed`, `/ws`가 다시 열려 목록을 통째로 받을 때 목록에 없는 id), 크게 보기의 닫은 탭(observed), 크게 보기 화면의 칸 GlobalKey와 칸 세션의 마지막 모습(칸이 어느 쪽에서 닫혀도, 칸에 없는 세션). 숫자는 작지만 하루 종일 켜 두면 연 세션 수만큼 쌓였다(13장 2026-12-01).
   - **4. 터미널 스크롤백**: 칸마다 5000줄 → 3000줄. 다시 붙으면 어차피 서버 링버퍼(256KB) 만큼만 복원되고, 넓은 창에서 칸당 메모리가 약 40% 준다.
-  - **5. 셸 다시 빌드 줄이기**: `BoardController`에 알림 `shell`을 따로 둔다. 세션 upsert 중 활동 글자(`current_activity`, `last_prompt`, `updated_at`)만 바뀐 것은 `shell`을 울리지 않는다. 상태·이름·브랜치·작업 위치·프로젝트·권한 요청·stale이 바뀌거나, 그 세션이 대기(`needs_permission`/`needs_input`) 상태면(인박스가 `updated_at`을 보인다) 울린다. 세션 이외의 상태(연결, 거르기, 크게 보기, 분할 등)는 지금처럼 둘 다 울린다. 사이드바와 상단 바는 `shell`만 듣고, 가운데 영역(카드의 활동 줄)은 전체 알림을 듣는다. hook은 도구를 쓸 때마다 오므로 작업 중에는 대부분이 활동만 바뀐 upsert다. `BoardState.byKey`는 key 색인으로 찾는다(목록이 바뀌면 다시 만든다).
+  - **5. 셸 다시 빌드 줄이기**: `BoardController`에 알림 `shell`을 따로 둔다. 세션 upsert 중 활동 글자(`current_activity`, `last_prompt`, `updated_at`)만 바뀐 것은 `shell`을 울리지 않는다. 상태·이름·브랜치·작업 위치·프로젝트·권한 요청·stale이 바뀌거나, 그 세션이 대기(`needs_permission`/`needs_input`) 상태면(인박스가 `updated_at`을 보인다) 울린다. 세션 이외의 상태(연결, 거르기, 크게 보기, 분할 등)는 지금처럼 둘 다 울린다. 사이드바와 상단 바는 `shell`만 듣는다. 가운데 영역(보드·크게 보기·대시보드)과 크게 보기의 오른쪽 패널·칸 동기화는 `content`(활동 글자만 바뀐 upsert에는 울리지 않고, hook 상태처럼 `shell`이 울리지 않는 화면 변화에는 울린다)를 듣는다. 활동 글자를 보이는 작은 위젯(카드의 활동 줄·시간 줄, 목록 줄의 시간, observed 크게 보기의 현재 활동·마지막 지시)만 `LiveSession`으로 감싸 `activity` 알림(활동만 바뀐 upsert에만 울린다)을 듣고 자기 세션 객체가 바뀌었을 때만 다시 그린다. 그래서 작업 중 hook마다 보드 전체·칸마다 터미널이 다시 빌드되지 않는다(2026-12-01 이전에는 가운데 영역이 전체 알림을 들었다). 오른쪽 패널은 `content`가 울려도 그 프로젝트 세션 줄의 재료(세션 key·작업 위치·상태·중지 가능·중지 중, 지금 세션, 프로젝트 목록)가 같으면 다시 그리지 않는다. 터미널의 레이아웃 뒤 크기 알림 콜백은 한 프레임에 하나만 건다. 보드는 지금처럼 한 번에 다 그린다(세션 수십 개 규모라 나눠 그리기(lazy)는 카드 높이가 제각각인 Wrap 배치를 바꿔야 해서 하지 않았다). hook은 도구를 쓸 때마다 오므로 작업 중에는 대부분이 활동만 바뀐 upsert다. `BoardState.byKey`는 key 색인으로 찾는다(목록이 바뀌면 다시 만든다).
   - **6. 사이드바 시간**: 사이드바 전체를 1초마다 다시 빌드하던 타이머를 없앤다. 인박스의 시간 글자 하나(`AgoText`)가 자기 표시 단위의 다음 경계(1분 미만은 1초, 1시간 미만은 다음 분, 그 밖은 다음 시)에 맞춰 자기만 다시 그린다. 화면에서 빠지면 타이머도 멈춘다.
-  - **7. 앱 오류 기록**: `FlutterError.onError`와 `PlatformDispatcher.instance.onError`로 잡은 오류를 `%APPDATA%\pitwall\logs\app.log`에 한 줄 머리(시각·종류·메시지 앞 500자)와 스택으로 남긴다. 1MB를 넘으면 `app.log.1` 하나로 돌린다. 프롬프트·터미널 내용은 일부러 넣지 않는다. 쓰기에 실패해도 앱은 계속 돈다. 기존 처리(디버그 콘솔 출력)는 그대로 부른다.
+  - **7. 앱 오류 기록**: `FlutterError.onError`와 `PlatformDispatcher.instance.onError`로 잡은 오류를 `%APPDATA%\pitwall\logs\app.log`에 한 줄 머리(시각·종류·메시지 앞 500자)와 스택으로 남긴다. 1MB를 넘으면 `app.log.1` 하나로 돌린다. 프롬프트·터미널 내용은 일부러 넣지 않는다. 쓰기에 실패해도 앱은 계속 돈다. 기존 처리(디버그 콘솔 출력)는 그대로 부른다. 같은 오류(종류·메시지·스택이 같음)가 1분 안에 다시 나면 쓰지 않고 세었다가 다음 다른 오류 앞(또는 종료 전 flush)에 "repeated N more time(s)" 한 줄로 남기고, 1분마다 30줄까지만 쓴다(넘친 개수는 다음 1분 첫 줄 `[dropped]`). 파일 쓰기는 UI 스레드를 막지 않게 모아서 비동기로 하고(파일마다 flush 하지 않는다), 기록 함수는 어떤 경우에도 던지지 않는다(13장 2026-12-01).
   - **8. 서버 로그 파일**: `pitwall serve`는 stderr와 함께 `<pitwall_home>/logs/server.log`(기본 `~/.pitwall/logs/server.log`)에 쓴다. 새 의존성 없이 `tracing_subscriber` writer로 붙이고, 5MB를 넘으면 `server.log.1` 하나로 돌린다. 패닉 훅이 패닉 메시지와 위치를 같은 로그에 `error`로 남긴다. 로그 수준 기본 `info`, `RUST_LOG`로 바꾼다. 프롬프트·도구 입력은 지금처럼 남기지 않는다. 로그 파일을 열 수 없으면 stderr만 쓴다.
   - **9. 오래 켜 두기 테스트**: Rust: 끝난 PTY가 상한(테스트는 작은 값)을 넘지 않고 오래된 것부터 빠짐, 세션을 지우면 PTY도 없음, `pty.detach` 뒤에는 출력이 오지 않고 다시 attach하면 링버퍼가 옴(서버 끝-끝), 로그 회전. Dart: 터미널을 붙였다 떼기를 반복해도 `PtyHub` 항목·보관 바이트가 0으로 돌아오고 attach마다 detach가 한 번씩 나감, 5초 안에 다시 붙으면 detach 없음(가짜 시계), 활동만 바뀐 upsert에 `shell`이 울리지 않음, `AgoText`는 경계마다 한 번 다시 그리고 dispose 뒤 타이머가 없음, 오류 로그 회전.
   - 완료 기준: 위 테스트와 게이트 통과. profile 빌드로 "세션 20개 열고 닫기 + 1시간 켜 두기" 전후 숫자를 13장에 남긴다(측정은 설치본에서 사람이 한다).
+- **M6.9 대시보드 개편: 토큰·비용을 빼고 디스크 정리, worktree 정리, pitwall 상태 (사용자 요청, 2026-12-01)**
+  - 대시보드 구성이 바뀐다 (앱만): 토큰·비용 표시(총 토큰·총 비용 타일, 모델별 사용량, 프로젝트별 토큰, 프로젝트 상세)를 모두 뺀다. 남는 것은 위에서부터 **큰 숫자 타일 4개**(지울 수 있음 = 체크한 항목의 지울 수 있는 크기와 파일 수, 디스크 사용 = 다섯 항목 전체 크기, 메모리 = 앱+서버 합과 각각, 터미널 = 살아 있는 PTY 수와 끝난 수·켜진 시간) → **[디스크] 패널**이다(2026-12-01 사용자 피드백 개편, 결정 기록). 세션 수(입력 대기 · 작업 중 · 완료)는 대시보드가 아니라 상단 바 숫자 칩으로 옮긴다(8.1 상단 바, `feat/ui-layout-tidy` 뒤에 넣는다). worktree 목록은 대시보드가 아니라 "전체 세션" 보드의 오른쪽 worktree 패널(M6.1)에서 본다(같은 순서로 넣는다). 앱은 대시보드에서 `GET /api/projects/:id/usage`를 더는 부르지 않는다. 서버의 `usage.rs`와 사용량 API, 웹 대시보드는 그대로 둔다(웹을 어떻게 할지는 M7 메모). 이 항목이 M5.4·M6.0의 앱 대시보드 배치 규칙을 대신한다.
+  - 왜: Claude Code를 오래 쓰면 `~/.claude`와 `%TEMP%`에 기록·임시 파일이 쌓여 디스크를 먹고 PC가 느려진다(사용자 보고). 대시보드에서 크기를 보고 지우게 한다. 같은 패널에 다 쓴 worktree 정리와 pitwall 자신의 무게(오래 켜 두기 목표, M6.7)를 보여 준다.
+  - 하지 않는 것: 폴더 자체를 지우지 않는다(폴더 안 파일만). 사용자가 경로를 입력해 지우게 하지 않는다. 자동·주기 정리를 하지 않는다(누를 때만). `memory/`, `settings.json`, `plugins/`, 로그인 정보, `history.jsonl`은 건드리지 않는다. 휴지통으로 옮기지 않고 바로 지운다(용량 확보가 목적, 확인 창에서 알린다). 웹(`web/`)은 이번 범위 밖이다(앱만).
+  - 가벼움: 계속 도는 타이머·감시가 없다. 크기 재기는 대시보드를 열거나 [새로고침]를 누를 때만 서버의 blocking 작업으로 한다. 한 번에 하나의 재기/정리만 돈다(겹치면 409).
+  - **디스크 항목** (서버가 위치를 정한다. `~/.claude`는 `CLAUDE_CONFIG_DIR`가 있으면 그 폴더, `%TEMP%`는 서버의 `std::env::temp_dir()`):
+    | id | 위치 | 지우는 것 | 보호 |
+    |---|---|---|---|
+    | `claude_cache` | `~/.claude/{paste-cache, shell-snapshots, debug, image-cache, todos, statsig, logs}` | 안의 파일 | 기간 |
+    | `claude_checkpoints` | `~/.claude/file-history/<session_id>/` | 세션 폴더 안의 파일 | 기간 + 세션 보호 |
+    | `claude_transcripts` | `~/.claude/projects/<프로젝트>/<session_id>.jsonl`, 같은 이름의 `<session_id>/` 폴더 안 파일(subagents, tool-results) | 파일 | 기간 + 세션 보호. `memory/`는 목록에도 넣지 않는다 |
+    | `temp` | `%TEMP%` 아래 전체 | 파일, 그 뒤 비게 된 하위 폴더 | 기간 |
+    | `pitwall_backups` | `settings.json.pitwall-backup-*` (`pitwall init`이 만든 것) | 가장 최근 3개를 뺀 나머지 | 개수 |
+    - 폴더 목록은 공식 문서(code.claude.com/docs/en/claude-directory, "Cleaned up automatically")가 Claude Code가 스스로 지우는 것으로 적은 경로만 고른다. 파일 이름과 수정 시각만 보고 내용은 읽지 않는다. `plans/`, `tasks/`, `uploads/`, `backups/`, `cache/`, `telemetry/`, `plugins/`는 넣지 않는다.
+    - `claude_cache`는 기간만 본다(세션 id로 거르지 않는다). N일 넘게 살아 있는 세션의 셸 스냅샷이 지워질 수 있지만, Claude Code가 정상 종료 때 스스로 지우는 파일이라 다시 만들어진다(빌더 판단, 2026-12-01).
+    - 기간: 수정 시각이 N일보다 오래된 파일만 지운다. N은 1(기본)/3/5 중 고른다(2026-12-01 사용자 결정, 처음 7/14/30에서 바꿈). 기간은 재기 요청마다 넘기고 저장하지 않는다.
+    - 세션 보호: 세션 id(`<session_id>.jsonl`의 파일 이름, `file-history/<session_id>`의 폴더 이름)가 다음 중 하나면 기간과 상관없이 남긴다. ① 보드에 끝나지 않은 세션으로 있다 ② M6.3 `sessions.json` 기록에 `session_id`로 있다(`Restore::known_session_ids`, 서버 시작 때 목록이 아니라 파일 전체. 이번 실행에서 끝난 owned 세션도 포함. 복원 기능이 꺼져 있으면 빈 목록) ③ 수정 시각이 기간 안이다.
+    - 사용 중: 지우다가 실패하면(Windows에서 다른 프로세스가 연 파일, 권한 없음) 그 파일은 건너뛰고 셈만 한다. 다시 시도하지 않는다.
+    - `%TEMP%` 확인: 서버가 받은 `temp_dir()`이 드라이브 루트, 홈과 같거나 홈의 상위, 마지막 이름에 `temp`·`tmp`가 없는 폴더면 `temp` 줄은 `root: null`·0으로 두고 지우지 않는다(환경 변수가 잘못돼 넓은 폴더를 가리킬 때를 막는다, 리뷰 2026-12-01).
+    - 안전: 심볼릭 링크·정션·재분석 지점은 따라가지도 지우지도 않는다(링크 자체도 남긴다). 지우기 직전에 대상의 정규화된 경로가 그 항목의 루트 아래인지 다시 확인한다. 각 항목 루트 폴더 자체는 지우지 않는다.
+  - **worktree 정리**: 대시보드에 두지 않는다(2026-12-01 사용자 피드백, 결정 기록). "전체 세션"·프로젝트 보드의 오른쪽 worktree 패널(크게 보기의 M6.1 패널을 세션 없이, [worktree]만, 머리에 프로젝트 고르기)에서 보고 M6.1 [main에 합치기]·[정리]로 지운다. 따로 목록 API를 두지 않는다(M6.1 git 요약을 쓴다).
+  - **pitwall 상태**: 서버 가동 시간, PID, 세션 수(살아 있음/끝남), PTY 수(살아 있음/끝남)와 링버퍼 합계 바이트, 앱 메모리(`ProcessInfo.currentRss`)와 서버 메모리. 서버 메모리는 새 Rust 의존성 없이 앱 runner 채널(`pitwall/desktop`)에 `processMemory {pid}` 메서드를 더해 얻는다(`OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `GetProcessMemoryInfo`의 `WorkingSetSize`, `processImageName`과 같은 방식). 앱은 콘솔 프로그램(`tasklist`)을 부르지 않는다(7.2 "자식 프로세스 창"). PID는 `runtime.json`의 값이고, 대시보드를 열 때와 [새로고침] 때만 부른다. 실패하면 "알 수 없음".
+  - API (모두 토큰·Origin 검사 안, 6.1):
+    - `GET /api/maintenance/disk?days=1` → `{ days, items: [{ id, root, total_bytes, total_files, removable_bytes, removable_files, protected_files }] }`. 루트가 없으면 0으로 채운 줄.
+    - `POST /api/maintenance/disk/clean` `{ ids: [...], days }` → `{ removed_files, removed_bytes, skipped_in_use, skipped_protected }`. 지우는 대상은 서버가 그 자리에서 다시 고른다(재기 결과를 믿지 않는다).
+    - worktree 지우기는 새 API를 두지 않고 M6.1의 `POST /api/projects/:id/worktrees/remove`를 쓴다.
+    - `GET /api/status` → `{ pid, uptime_secs, sessions_live, sessions_ended, ptys_live, ptys_exited, ring_bytes }`.
+  - 앱 화면: 머리줄(제목, [새로고침]) → 타일 4개 → 디스크 패널. 디스크 패널 제목 줄 오른쪽에 기간 고르기([1일 넘음] [3일 넘음] [5일 넘음], "그보다 오래된 파일"로 읽히게), 본문은 항목마다 한 줄(체크박스, 이름, 가로 막대 = 전체 크기 대비 지울 수 있는 크기, 오른쪽에 "지울 수 있는 크기 / 전체 크기", 체크포인트·대화 기록은 보호된 수도), 맨 아래 오른쪽에 [선택 항목 정리 · 크기]. 기본 체크는 `claude_cache`·`temp`·`pitwall_backups`이고, 체크포인트와 대화 기록은 사용자가 직접 체크한다. 확인 창에 지울 크기·파일 수와 "바로 삭제되어 되돌릴 수 없고, 지운 세션은 이어서 하기(resume)·되돌리기(rewind)를 할 수 없다"를 적는다. 대화 기록을 지우면 서버 사용량 API(웹)의 합계도 줄어든다는 점은 앱에서 비용을 보여 주지 않으므로 따로 알리지 않는다. 끝나면 "T개 중 N개 지움(크기). M개는 사용 중이라 지우지 못했습니다."(사용 중이 없으면 "N개 지움(크기).")를 보이고 다시 잰다. 사용 중이거나 권한이 없어 지우기를 거절당한 파일은 건너뛰고 다시 시도하지 않는다. pitwall 상태(메모리·터미널·켜진 시간)는 따로 패널을 두지 않고 타일 두 개에 담는다.
+  - 코드 위치: 디스크 재기·지우기는 `pitwall-core/src/maintenance.rs`(경로는 `paths` 유틸, Windows 우선), worktree는 `git.rs`에 함수 추가, 라우트는 `pitwall-cli/src/server/`, 앱은 `app/lib/api/`(타입·REST)와 `app/lib/ui/dashboard_maintenance.dart`.
+  - 이 마일스톤은 Claude Code 내부 폴더의 파일을 지운다. 내부 파일 *형식*은 읽지 않지만, CLAUDE.md의 "내부 파일 형식 의존 금지" 예외 목록에 `maintenance.rs`를 더한다(usage.rs와 같은 조건: 폴더가 없거나 구조가 바뀌면 조용히 0, 다른 기능을 깨지 않는다).
+  - 완료 기준: ① 대시보드를 열면 다섯 항목의 크기가 보인다 ② 7일 기준 정리 뒤 기간 안 파일, 살아 있는 세션·이어서 하기 목록의 세션 파일, `memory/`가 그대로다 ③ 열려 있는 파일은 건너뛰고 셈에 나온다 ④ 정션이 있어도 그 밖의 파일은 지워지지 않는다(테스트) ⑤ 변경 있는 worktree는 지울 수 없고 합쳐진 worktree는 브랜치와 함께 지워진다(M6.1 `remove_worktree`) ⑥ 대시보드 타일에 앱·서버 메모리와 PTY 수가 보인다 ⑦ 대시보드를 열지 않으면 아무것도 돌지 않는다 ⑧ 앱 대시보드에 토큰·비용이 없고 사용량 API를 부르지 않는다.
 
 - **M6.8 회사 PC에서도 끝나는 업데이트 (사용자 보고, 2026-12-01)**
   - 배경: 회사 PC에서 v0.2.1 → v0.2.2 앱 업데이트가 중간에 끊겼다. 파일은 다 바뀌었지만 `uninstall.ps1`을 쓴 직후에 멈췄다. 그래서 제거 등록 버전은 0.2.1로 남았고 앱도 다시 켜지지 않았다. Defender 기록은 없어 회사 보안 제품(EDR)이 PowerShell을 끊은 것으로 본다. `irm … | iex`, `-ExecutionPolicy Bypass`, 앱 → cmd → powershell 연쇄는 모두 "PowerShell 다운로드 크래들"(MITRE ATT&CK T1059.001) 탐지 대상이다. 게다가 install.ps1은 `data\`를 지운 뒤 덮어쓰므로, 복사 도중 끊겼다면 앱이 켜지지 않았다.
@@ -998,6 +1235,7 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 - **코드 서명 (사용자 요청, 2026-12-01)**
   - 목표: 릴리스의 `pitwall.exe`·`pitwall_app.exe`에 Authenticode 서명을 붙인다. 그러면 SmartScreen 평판이 버전이 아니라 게시자에 쌓이고, 회사 보안 제품의 "평판 낮은 무서명 실행 파일" 규칙을 덜 탄다. IT가 "이 게시자 허용" 규칙(AppLocker·WDAC)을 만들 수도 있다 (M6.8 배경).
   - 방식: SignPath Foundation의 무료 OSS 서명. 인증서는 SignPath Foundation 명의라 게시자도 "SignPath Foundation"으로 보인다. 조건: OSI 라이선스(MIT), 독점 구성요소 없음(업스트림 OSS의 서명 안 된 DLL은 같이 넣어도 된다), 팀원 전원 MFA, 릴리스마다 사람이 서명을 승인, 홈페이지(README)에 "Code signing policy"(역할·개인정보 문구·"Free code signing provided by SignPath.io, certificate by SignPath Foundation")를 둔다. 신청: https://signpath.org/apply.
+  - 상태 (2026-12-01): SignPath Foundation 신청이 거절됐다(별, 외부 언급, 기여자 같은 공개 지표 부족). 당분간 서명 없이 릴리스한다. 워크플로의 서명 단계와 `.signpath/` 설정은 그대로 둔다. 변수가 없으면 꺼져 있고, 프로젝트가 알려진 뒤 다시 신청할 때 쓴다.
   - [확인 필요] 메인테이너가 한 명이라 Author·Reviewer·Approver를 겸한다. 허용되는지는 문서에 없어 신청할 때 묻는다. 승인 기간도 문서에 없다.
   - 서명 대상: 이 저장소에서 빌드한 `pitwall.exe`, `pitwall_app.exe`만. `flutter_windows.dll`·VC++ 런타임 DLL은 그대로 넣는다. 설정은 `.signpath/artifact-configuration.xml`(SignPath 프로젝트에 같은 내용을 올린다).
   - 릴리스 워크플로: 저장소 변수 `SIGNPATH_ORGANIZATION_ID`가 있고 `v*` 태그일 때만 켠다.
@@ -1011,6 +1249,12 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 - 배포: `npx pitwall-cli`, scoop, winget, Homebrew
 - Flutter 앱이 웹 기능을 다 따라오면 `web/`을 어떻게 할지(유지/정리) 결정
 - 선택 기능: 세션 기록 검색 (공식 데이터만 사용), macOS/Linux 앱
+
+### 미뤄 둔 작은 일 (2026-12-02, 나중에 할 수 있게 적어 둠)
+UI 정리(#80·#86·#89) 때 일부러 범위에서 뺀 것. 급하지 않고, 하게 되면 이 목록에서 지우고 결정 기록에 한 줄 남긴다.
+- **"준비됨"(`starting`) 세션 집계**: 첫 지시를 기다리는 상태인데 `app/lib/state/status_groups.dart`의 `statusGroupOf`가 `working`과 함께 "작업 중" 묶음으로 센다. 그래서 대시보드 "작업 중 n"(`dashboard_data.dart`), 보드 상태 묶음, 상단 바 집계에 일하는 중처럼 들어간다. 후보: (a) 따로 "준비됨" 묶음을 둔다, (b) "완료" 쪽(쉬는 중)에 넣는다, (c) 지금대로 둔다. 펫은 이미 준비됨을 쉬는 중으로 본다(결정 기록 2026-12-01). 상태 색·pill은 #80에서 이미 `ready`(청록 점)로 나뉘었다.
+- **상단 바 업데이트 알약**: 누르면 설치 확인 창이 바로 열린다(`top_bar.dart`의 `_UpdatePill` → `confirmUpdate`). 설정 창에 "업데이트" 칸이 따로 생겼으므로(#86) 알약을 누르면 그 칸을 열게 바꿀 수 있다. 바로 설치하는 지금 동작이 더 빠르다는 장점도 있어 사용자와 정한다.
+- **웹(`web/`) 다크 테마**: Dracula 색은 앱 `Palette.dark`(`app/lib/theme/tokens.dart`)에만 넣었다(#80). 웹은 `web/src/index.css`의 예전 Linear 다크 그대로다. 웹을 계속 둘지(위 "Flutter 앱이 웹 기능을 다 따라오면" 항목)와 같이 정한다. 옮긴다면 8.1 "다크 = Dracula"의 값을 `:root` 변수로 그대로 쓴다.
 
 ---
 
@@ -1197,7 +1441,11 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-11-30 | M6.4 CLI 종료 코드: 0 성공, 1 기타, 2 인자, 3 서버 없음, 4 인증, 5 없음, 6 거절, 7 시간 초과 | 스크립트가 "다시 시도할 일(3)", "고칠 일(2, 4, 5, 6)", "더 기다릴 일(7)"을 메시지 파싱 없이 나눠야 한다. 2는 clap의 인자 오류 코드와 맞췄다 |
 | 2026-11-30 | M6.4 `spawn`은 위치(`--worktree`/`--main`/`--existing`)를 반드시 하나 받는다 | 앱의 기본값(새 worktree)은 브랜치 이름 제안과 함께라 CLI에서 그대로 쓸 수 없고, 메인 폴더를 기본으로 하면 여러 작업자가 같은 폴더에서 파일 충돌을 낸다 |
 | 2026-12-01 | M6.6: 앱 안 업데이트를 넣는다. 알림 + 사용자가 누르는 [업데이트]만(자동 설치 없음), 자동 확인은 설정으로 끌 수 있다(기본 켬). 설치는 새 코드 대신 그 태그의 install.ps1을 쓴다 | 사용자 요청("매번 새로 받는 게 아니라 앱 자체에서 업데이트"). 업데이트는 서버를 재시작해 세션이 끊기므로 사용자가 고른 때에만 한다. 다운로드·체크섬·프로세스 정리·바로가기·제거 등록이 install.ps1에 이미 있어 두 벌을 만들지 않는다. 외부 접속이 처음 생기므로 끌 수 있게 하고 토큰·사용자 정보는 보내지 않는다 |
+| 2026-12-01 | M6.5를 GitHub 하나에서 GitHub·GitLab·Jira로 넓힌다. GitHub은 `gh` 로그인을 쓰고, GitLab·Jira는 주소+토큰(Windows 자격 증명 관리자)으로 서버가 직접 확인한다(접근 A). 외부 접속은 서버만, 등록된 주소로만, 사용자가 화면을 열거나 누를 때만 한다(7.3) | 사용자 요청: "37번 github 연결하는김에 jira랑 gitlab도 지원하게 해주자", Orca가 사내망 Jira까지 붙는 것을 참고. B(셋 다 토큰)는 GitHub 토큰까지 보관하고, C(셋 다 CLI)는 Jira 공식 CLI가 없고 사내 PC에 `glab` 설치가 어렵다. 사용자 조건 "성능에 문제없게 하고 pitwall이 버벅거리지않게 메모리나 cpu도 항상 염두"에 따라 주기 작업 없이 화면에 비례해서만 접속한다 |
+| 2026-12-02 | Jira 알림은 서버가 `/ws` 클라이언트가 있을 때만 주기적으로(기본 5분) 상대 시간 JQL로 묻고, 앱이 배지·Windows 알림을 띄운다. Jira 화면은 상단 바 [대시보드] 옆 [◆ Jira] 토글로 연다 | 사용자: "jira를 진짜 많이 봐 내가 담당자 된거, 다 멘션한거, 이런거 진짜 알람오면 좋을꺼같은데", 기록 목록 대신 "알람 온 count같은거 jira 쪽에 띄워주는건 어때", 큰 화면은 목업 A안과 가운데 큰 화면을 골랐다. webhook은 사용자 PC로 닿지 않고, `comment ~ currentUser()`는 놓치거나 잘못 잡아 후보 찾기에만 쓰고 댓글로 확인한다. "화면을 열 때만 접속"(7.3)의 예외라 조건을 좁힌다 |
+| 2026-12-01 | M6.5-1 측정: TLS(native-tls)가 들어가며 `pitwall.exe`가 6.57MB → 7.05MB, `crypt32.dll`·`secur32.dll`을 새로 가져온다. 이 둘을 지연 로드(`/DELAYLOAD`, `crates/pitwall-cli/build.rs`)로 바꿔 `pitwall hook`(서버 없음, 50회 평균 6번의 중앙값)이 9.87ms → 9.98ms(+0.1ms). 지연 로드 없이는 10.66ms(+0.8ms). 웹(`web/src/api/types.ts`)에는 계정 타입을 넣지 않는다(웹은 이 API를 쓰지 않는다, hook API와 같은 관례) | 완료 기준 "hook 실행 시간 증가 5ms 이하". 지연 로드한 실행 파일로 gitlab.com에 틀린 토큰을 보내 `unauthorized`(HTTPS 정상)를 확인했다 |
 | 2026-12-01 | M6.6: 앱 터미널의 이미지 붙여넣기는 `Alt+V` → `\x1bv`, `Ctrl+V`는 클립보드에 텍스트가 없을 때 같은 키를 넘긴다 | 사용자 보고("pitwall로 켠 claude code는 이미지 붙여넣기가 안 된다"). 앱이 Ctrl+V를 텍스트 붙여넣기로 가로채 이미지만 있을 때 아무 일도 없었다. Windows Claude Code의 이미지 키는 공식 문서상 `Alt+V`이고 클립보드는 Claude Code가 직접 읽는다 |
+| 2026-12-01 | 앱 터미널의 `Shift+Enter`는 PTY에 LF(`\n`, `Ctrl+J`와 같다)를 보내 줄을 바꾼다. 그냥 `Enter`는 그대로 제출. 키 안내 문구에 "줄바꿈 Shift+Enter"를 더하고 `Ctrl+C`는 "claude 중단 키"로 적는다 | 사용자 보고: `Shift+Enter`가 제출됐다(xterm 패키지가 `\x1b[13;2u`를 보낸다). Claude Code 공식 문서(interactive-mode "Multiline input", terminal-config): 줄바꿈은 설정 없이 모든 터미널에서 `Ctrl+J` 또는 `\` + Enter. "Ctrl+C는 claude로 보냅니다"는 Ctrl+C가 제출 키처럼 읽혔다 |
 | 2026-12-01 | 펫 층은 불러올 때 한 번 비트맵으로 굽고 프레임마다 비트맵만 옮긴다. 작업 중 고리는 12단계 `Timer`로 끊어 돈다 | 사용자 보고("exe 자체가 계속 버벅"). 설치본 실측(세션 2개 작업 중): 1MB 펫 SVG(32층, 바깥 `<g>`에 `feGaussianBlur` 45 마스크와 그림자 필터)로 CPU 코어 1.27개·메모리 1.58GB, 같은 SVG에서 `<style>`만 뺀 정지 그림 0.42개·0.36GB, 펫 끔 0.43개·0.26GB, 펫 끄고 창 최소화 0.002개. Impeller는 래스터 캐시가 없어 층마다 마스크·블러를 프레임마다 다시 그렸고, 펫이 없어도 작업 중 고리 하나가 창 전체를 초당 60번 다시 그리게 했다. 구운 비트맵을 옮기는 것은 지금 층 변환과 같은 모양이고(마스크는 원래도 층 안에서 걸렸다), 9px 고리는 133ms 단계로 돌아도 눈에 띄게 다르지 않다 |
 | 2026-12-01 | 크게 보기 오른쪽 검사 패널(340px)을 없애고 칸 아래 한 줄(시작·작업 위치·브랜치)로 옮긴다. 권한 요청은 늘 터미널 위 상자 | 사용자 요청("옆에 세션 보여주는거 밑으로 내릴 수 있나? 시작, 작업위치, 브랜치만"). 프로젝트·상태·출처는 탭 줄·탭·머리줄에 이미 있어 겹쳤고, 340px가 터미널 폭을 줄였다. 패널이 없으니 권한 버튼은 원래 자리 하나로 돌아간다 |
 | 2026-12-01 | 앱 성능 2차: 작업 중 고리는 시계 하나를 같이 쓴다. 펫·터미널·사이드바·상단 바·가운데 영역은 `RepaintBoundary`로 나눠 한쪽이 움직여도 다른 쪽을 다시 칠하지 않는다. 움직이지 않는 펫 그림(내장·가져온 정지 SVG)도 한 번 비트맵으로 굽는다. 펫을 끄면 펫 그림을 메모리에 들고 있지 않는다 | 사용자 보고("메모리랑 cpu 사용 진짜 개선", "pet도 버벅", 1차 수정 뒤). 설치본 0.2.1을 펫을 끈 채 재면 CPU 0.39코어·메모리 약 700MB였다. 고리마다 133ms `Timer`가 따로 돌아 고리 6개면 위상이 어긋난 채 초당 최대 45번 창 전체를 그렸다. 셸에 `RepaintBoundary`가 하나도 없어 펫이 움직이는 매 프레임마다 터미널 글자까지 UI 스레드에서 다시 칠했다. 정지 그림은 층이 없어 구운 비트맵을 쓰지 않았고 Impeller는 벡터 그림을 매 프레임 다시 그렸다. 펫을 30fps `Timer`로 끊는 방안은 버렸다: 이 PC에서 33ms Dart `Timer`가 46~113ms로 튀어 펫이 더 버벅인다. 로컬에 Visual Studio가 없어 Windows 빌드 실측은 설치본으로 한다 |
@@ -1207,14 +1455,85 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-12-01 | 한국어 상태 이름을 한 벌로 맞춘다: 시작 중 / 작업 중 / 승인 대기 / 입력 대기 / 응답 완료(`idle`) / 종료됨 / 실패 / 중지됨. 사이드바 줄과 카드·웹이 같은 이름을 쓴다. `needs_permission`+`needs_input` 묶음 개수의 이름은 "입력 대기" 대신 "대기" | 사용자 요청("유휴, 시작중 이런거 정리"). `idle`이 사이드바에선 "유휴", 카드·웹에선 "대기"여서 나를 기다리는 세션의 "대기"와 겹쳤다. "유휴"는 낯선 말이고 `idle`은 Stop hook = 응답을 끝낸 상태라 "응답 완료"로 쓴다. `ended`는 "완료"/"종료"가 섞여 있어 "종료됨"(중지됨과 같은 꼴). "권한 요청"/"승인 대기"도 섞여 있어 상태 이름은 "입력 대기"와 짝인 "승인 대기", 요청 자체(상자 제목·알림 설정)는 "권한 요청"으로 둔다. 묶음 개수는 권한 요청도 포함하므로 "입력 대기"가 틀린 이름이었다 |
 | 2026-12-01 | 화면 문구 정리: 전체 보드 제목은 사이드바 줄과 같은 "전체 세션"(돌아가기 버튼은 동작이라 "전체 보기" 그대로), 사이드바 인박스 제목은 보드 묶음과 같은 "나를 기다림"(짧은 칸·필터는 "대기"), 프로젝트 추가 창의 검색 결과 없음 안내는 숨은 직접 입력칸 대신 [폴더 선택…]을 가리킨다. 말투는 합니다체, 단축키는 Ctrl+K 꼴, 경로 예시는 Windows 구분자 | 사용자 요청(한국어 개선). 같은 화면·묶음을 세 가지 이름으로 불렀고, 직접 입력칸을 폴더 선택 창 뒤로 숨긴 뒤에도 안내가 그 칸을 가리켰다 |
 | 2026-12-01 | 앱 크게 보기의 나누기 아이콘 두 개를 탭 줄에서 빼고, 탭 오른쪽 클릭 메뉴와 단축키(Ctrl+\ / Ctrl+Shift+\)로 옮긴다 | 사용자 요청("아이콘들이 여기 저기 있어서 split 저렇게 아이콘 말고 탭 오른쪽 버튼 눌러서 split"). 오른쪽에 파일·worktree 패널이 들어오면 탭 줄 아이콘이 더 늘어난다. 메뉴만 두면 기능을 찾기 어려워 메뉴 항목에 단축키를 같이 적는다. 목업 docs/mockups/worktree-tab.html |
+| 2026-12-01 | 크게 보기 탭을 끌어 칸 가장자리에 놓으면 그 방향으로 나누고, 가운데면 그 칸의 세션을 바꾼다. 다른 칸에 있던 세션은 옮긴다 | 사용자 요청("orca 보면 탭 끌어다 당겨서 split 가능하게 하자나"). 우클릭 메뉴·단축키만으로는 찾기 어렵다. 복제 대신 옮기기는 같은 PTY를 두 칸에서 그리지 않으려는 것. 사용자가 제안 동작을 승인("응 해보자") |
 | 2026-12-01 | 앱 크게 보기 오른쪽에 접는 worktree 패널을 둔다. 접고 펴는 키는 Ctrl+Shift+E (목업의 Ctrl+B 아님) | 사용자 요청("왼쪽은 프로젝트 리스트로 오른쪽에 file worktree"). Ctrl+B는 Claude Code가 실행 중 명령을 백그라운드로 보내는 키라 가로채면 안 된다. 서버 API는 이미 있는 git 요약만 쓴다. 파일 탭은 새 API와 보안 범위를 정한 뒤 따로 넣는다 |
 | 2026-12-01 | 릴리스 워크플로에서 `--prerelease`를 뺀다. v0.2.1은 정식(latest) 릴리스로 바꿨다 | v0.1.0~v0.2.1이 모두 사전 릴리스라 `releases/latest`가 404였다. 앱 업데이트 확인(M6.6)이 다음 버전을 찾지 못한다. install.ps1은 `releases?per_page=1`이라 영향이 없었다 |
 | 2026-12-01 | 상단 바(설정 옆)의 [+ 새 세션] 버튼을 없앤다. 단축키 `N`, 사이드바·프로젝트 화면·빈 보드의 새 세션 버튼은 그대로 둔다 | 사용자 요청: "설정 옆에 새 세션 버튼 없애줘". 새 세션은 프로젝트를 고르고 시작하는 일이라 사이드바·프로젝트 화면에서 이미 할 수 있고, 상단 바 주 버튼이 겹쳤다 |
 | 2026-12-01 | M6.7 오래 켜 두기: 끝난 PTY는 최근 16개만, 세션을 지우면 PTY도 지운다. `pty.detach`를 더하고 앱은 화면이 없는 터미널을 5초 뒤 detach한다. 스크롤백 3000줄. 활동 글자만 바뀐 upsert는 사이드바·상단 바를 다시 빌드하지 않는다. 사이드바 1초 타이머 대신 시간 글자만 경계마다. 앱 오류는 `app.log`, 서버는 `server.log`(각 1개 회전) | 사용자 요청("계속 켜 놓으면 메모리 먹는 것, 성능, 안정성"). 코드 읽기로 찾은 원인: 서버 PTY 맵이 끝난 세션을 지우지 않고(세션당 256KB 링버퍼), 서버에 detach가 없어 한 번 연 세션의 출력을 앱이 끝까지 받아 JSON·base64를 풀고 256KB씩 보관했고, hook마다 셸 전체를 다시 빌드했다. 웹은 detach를 몰라도 되게 서버는 옛 동작을 유지한다. 로그는 새 의존성 없이(이 PC에 Rust가 없어 Cargo.lock을 갱신할 수 없다) 직접 회전한다 |
 | 2026-12-01 | 오른쪽 worktree 패널의 세션 줄에 [⏹ 중지]를 둔다(owned 살아 있음만, 기존 중지 확인창). 서버 API는 그대로 | 사용자 요청("worktree 여기서 세션 시작은 있는데 세션 종료는 없다"). 시작한 자리에서 끌 수 없어 탭을 찾아가야 했다. 우클릭 메뉴는 찾기 어렵고, 카드 단위 "전부 종료"는 한 번에 여러 세션을 끄는 위험이 있어 줄마다 하나로 둔다 |
+| 2026-12-01 | owned 세션은 `claude --settings <pitwall 홈>/session-hooks.json`으로 그 세션에만 hook을 넣는다. 전역 hook이 같은 owned 세션 이벤트를 보내면(헤더 `X-Pitwall-Hook-Source: session` 없음) 서버가 버린다 (4.5 "세션 hook") | 사용자 보고: Claude 연결 전에 pitwall에서 연 세션이 일을 시켜도 계속 "준비됨". 사용자 의견("수동이 아니라 자동으로 연결해 줘야 하는 거 아니야"). pitwall이 띄우는 세션은 pitwall이 명령줄을 정하므로 전역 설정을 바꾸지 않고도 늘 연결할 수 있다. `--settings` hook과 전역 hook이 둘 다 도는 것을 실제로 확인해서, 권한 요청이 두 번 뜨지 않게 서버에서 한쪽을 버린다. 바깥 세션의 전역 연결은 그대로 사용자 확인을 거친다 |
+| 2026-12-02 | owned 세션의 컨텍스트 사용률을 statusLine(`--settings`)으로 받아 카드·탭·사이드바에 보이고 70%/90%에서 색을 바꾼다. 사용자가 쓰던 statusLine은 pitwall이 같은 입력으로 이어 실행한다 | 사용자 요청: "해당 세션이 대화 얼만큼했는지 orca처럼 보여줄수있나? 대화 많이 한 흔적이 있으면 그 세션 종료하거나". hook에는 사용률이 없고 `.jsonl`을 읽으면 내부 형식에 기대게 된다(CLAUDE.md). statusLine은 공식 입력이지만 설정당 하나라 그대로 바꾸면 사용자 상태 줄(이 PC는 Orca)이 사라지므로 이어 실행한다. 표시는 컨텍스트 %·카드·탭·사이드바·색 경고를 사용자가 골랐다 |
+| 2026-12-02 | 컨텍스트 표시를 작은 회색 `NN%` 칩에서 막대 게이지 + 숫자로 바꾸고, 오른쪽 worktree 패널 세션 줄과 크게 보기 아래 정보 줄에도 둔다. 아래 정보 줄은 시작 시각을 빼고 컨텍스트·하는 일(owned만; observed는 본문에 이미 현재 활동 줄이 있다)·작업 위치·브랜치로 한다 | 사용자 피드백(띄워 보고): "worktree에는 안보여", "왜 마우스를 올려야 볼수있어 orca처럼 바로 눈에 보이게", "footer에 시작시간 있는데 … 저런 정보는 필요없을꺼같은데". 회색 작은 글자는 눈에 띄지 않았다. 하는 일은 서버가 이미 주는 `current_activity`라 새 API가 없다 |
+| 2026-12-01 | hook 명령은 pitwall 홈의 사본 `bin/pitwall-hook.exe`를 실행한다. 서버가 켜질 때 자기 exe와 다르면 이름 바꾸기로 교체한다 (4.1 "hook 실행 파일") | 사용자 요청("access is denied 되는 거 개선할 수 있어?"). 전역 hook이 개발 빌드 `target\debug\pitwall.exe`를 가리켜, 세션이 많을 때 `cargo build`가 실행 중인 exe와 자주 부딪혔다. 설치본도 업데이트로 exe를 바꿀 때 같은 위험이 있다. 실행 중인 exe라도 이름 바꾸기는 되므로 사본을 바꿀 수 있다. 사용자는 한 번 다시 연결해야 한다 |
+| 2026-12-01 | Claude 연결이 없거나 낡았으면 앱을 켤 때 연결 미리 보기 창을 한 번 바로 연다. 자동으로 쓰지는 않는다(8.1 "처음 켤 때 바로 열기") | 사용자 요청("자동으로 아예"를 검토하다 사용자가 고른 안: "처음 열었을 때 사용자에게 바로 claude 연결할 수 있게 설정 파일이든 뭐든 보여 줘서 사용자가 클릭할 수 있게"). 사용자 전역 설정은 확인 없이 쓰지 않는다는 원칙과 CLAUDE.md(개발 중 실제 settings.json 수정 금지)를 지키면서, 카드를 찾아 누르는 단계를 없앤다 |
 | 2026-11-30 | 서버가 hook 설치 상태·미리 보기·설치·제거 API(`/api/hooks/*`)를 두고, 앱은 hook이 없거나 경로가 낡았으면 보드 위에 "Claude Code 연결하기" 카드 → 미리 보기 → [추가]로 쓴다. 병합·백업 규칙은 `init.rs` 한 곳을 CLI와 같이 쓴다. 빈 상태의 `pitwall init` 칩은 없앤다 | 사용자 피드백(#40): "pitwall init은 왜해야해? 이거 수동으로 사용자가 입력해야해?". 앱으로 설치한 사용자는 터미널에서 exe 경로를 찾아 명령을 칠 이유가 없다. 사용자 설정 파일을 쓰는 일이라 미리 보기와 명시적 [추가] 없이 쓰지 않는다. 앱을 다른 폴더로 옮기면 hook 경로가 끊기므로 `outdated`를 따로 알린다. 테스트 빌드의 기본 경로를 없애 실제 `~/.claude/settings.json`을 건드릴 수 없게 한다 |
 | 2026-12-01 | #33(트레이 아이콘·전역 단축키)과 #34(M6.2 diff 리뷰 루프)를 하지 않는다. M6.0의 남은 일(#30 펫 빠른 패널, #40 hook 연결)을 먼저 한다 | 사용자 결정: "pitwall은 안정성과 성능 경량화가 목표. 버벅거리거나 느려지면 안 된다". 트레이는 창을 닫아도 앱을 상주시키고 전역 단축키는 늘 켜진 OS 연동을 더한다. diff 리뷰는 `git diff` 실행과 큰 diff 그리기 비용을 앱에 더한다. 둘 다 "지금 보는 것에 비례"(M6.7)와 맞지 않는다 |
+| 2026-12-01 | M6.3 [이어서 하기]는 `claude --resume <session_id>`(`--fork-session` 없이)로 같은 session_id를 이어 쓴다. 기록에 제목은 남기지 않는다 | 공식 CLI reference·Sessions 문서로 `--resume`이 ID를 받고 기본은 같은 ID를 이어 쓴다는 것을 확인했다. 제목은 hook 공식 필드가 아니고, 지시문으로 만들면 프롬프트를 저장하게 된다 |
+| 2026-12-01 | M6.3 이어서 할 세션 목록은 사이드바의 프로젝트 아래 "이어서 하기" 묶음에 둔다(보드 맨 위 묶음이 아니라) | 사용자 결정(목업 A/B 비교 후 "사이드바로 하자"). 어느 프로젝트 작업인지 위치로 보이고, 보드·크게 보기·대시보드 어디서나 보인다 |
+| 2026-12-01 | M6.3 [이어서 하기]가 hook 없이 실패로 끝나면 원래 기록까지 지운다. `sessions.json`은 `sync_all` 뒤 `rename` | 리뷰(tubeworm-e4): Claude가 대화 기록을 지운 항목이 목록에 계속 남는다. 기록이 있는지 미리 보려면 `~/.claude/projects`를 읽어야 해서 금지 규칙에 걸리므로, 실제로 열어 보고 실패하면 지운다. 한 번이라도 묶였던 세션의 실패는 그대로 둔다 |
+| 2026-12-02 | M6.3 [이어서 하기] 목록에 이번 실행에서 끝난 세션을 더하고, 지시를 한 번도 받지 않은 세션(`prompted` 거짓)은 뺀다 | 사용자 테스트: 지시 없이 띄운 세션만 목록에 남아 [이어서]가 "세션 끝남"으로 끝났고, 닫기 버튼(서버는 계속 실행)만으로는 목록이 바뀌지 않았다. 사용자 결정 "1,2 해보자". 열자마자 대화 없이 끝난 세션을 목록에서 지우는 안(3)은 하지 않는다 |
+| 2026-12-02 | M6.3 [이어서 하기]는 목록에 넣기 전에 `projects/*/<session_id>.jsonl`이 있는지만 본다(내용은 읽지 않음). CLAUDE.md "내부 파일 형식에 의존하지 않는다"에 예외 2로 적는다 | 사용자 결정("읽는거로 바꿔 orca처럼"). 설치된 Orca가 다시 열기 전에 대화 기록을 찾는 것을 확인했다. 파일 이름만 보므로 형식이 바뀌어도 내용 해석이 깨질 일은 없고, 폴더를 못 찾으면 예전처럼 보여 준다 |
+| 2026-12-01 | M6.9 관리 패널: 디스크 정리(공식 문서가 Claude Code 자동 정리 대상으로 적은 폴더·대화 기록·체크포인트·%TEMP%·init 백업의 파일만, 기간 N일, 살아 있는 세션·이어서 하기 세션 보호, 사용 중이면 건너뜀), worktree 정리(`git worktree remove`, force 없음), pitwall 상태(앱 RSS + runner 채널 `processMemory`) | 사용자 요청("쓰레기 값·임시값·cache가 쌓기만 하고 삭제는 안 하니 pitwall에서 관리", 디스크 용량, "사용 중이면 건너뛰면 된다", "폴더가 아니라 하위 파일만"). `claude purge`는 공식이지만 그 프로젝트의 `memory/`까지 지우고 세션을 골라 남길 수 없어 쓰지 않는다. `cleanupPeriodDays`만 줄이는 방법은 바로 지워지지 않고 사용자 `settings.json`을 고쳐야 한다. 서버 메모리는 새 Rust 의존성 없이(이 PC에서 Cargo.lock을 갱신할 수 없다, M6.7) 앱 runner 채널로 잰다. `tasklist`는 콘솔 창이 번쩍이고 출력이 언어마다 달라 쓰지 않는다(2026-11-30 결정과 같은 이유) |
+| 2026-12-01 | 앱 대시보드에서 토큰·비용 표시를 모두 뺀다. 세션 수 타일만 남기고 디스크·worktree·pitwall 패널을 둔다(M6.9). 서버 사용량 API와 웹은 그대로 | 사용자 요청("토큰, 비용 기록 왜해? 대시보드 지금 저거 다 뺄껀데? 파일 정리랑 메모리 등 이런 거 다 추가하기로 했잖아"). 앱이 대시보드를 열 때 프로젝트마다 사용량 API를 부르던 비용도 없어진다 |
 | 2026-12-01 | M6.8: 앱 업데이트는 PowerShell 대신 앱이 직접 내려받고 sha256을 검증해 `<dest>.update\new`에 푼다. 교체는 설치된 `pitwall.exe` 사본(`update-apply`)이 폴더 이름 바꾸기 두 번으로 하고 실패하면 되돌린다. zip 파일로 설치, 다음 실행 때 결과 알림, 제거 등록 버전 맞추기를 더한다. install.ps1도 `<dest>.new`/`<dest>.old` 교체로 바꾼다 | 사용자 보고: 회사 PC에서 업데이트가 중간에 막혔다(파일은 바뀌었는데 등록 버전 0.2.1, 앱이 다시 켜지지 않음). `irm … iex`·`-ExecutionPolicy Bypass`·앱→cmd→powershell은 EDR이 다운로드 크래들로 잡는 모양이고, `data\`를 지우고 덮어쓰는 방식은 복사 도중 끊기면 앱을 못 켜게 만든다. Velopack은 설치 위치·패키징을 통째로 바꿔야 해서 이번에는 쓰지 않는다. 무서명 exe라 평판 기반 차단은 남는다. 코드 서명(SignPath Foundation, OSS 무료)은 따로 다룬다 |
+| 2026-12-01 | M6.1(#32)은 worktree [main에 합치기]·[정리]만 오른쪽 worktree 패널에 넣고, 사이드바 worktree 하위 줄(앞섬/뒤처짐)은 하지 않는다. 합치기 충돌은 `merge --abort`로 되돌리고 파일 목록만 보여 준다 | 사용자 결정("3, 4번만 하고 사이드바 줄은 빼자"), 목표는 안정성·경량화. 앞섬/뒤처짐은 git을 돌려야 알 수 있어 사이드바가 자주 다시 그려지는 곳에 비용을 더한다. 합치기·정리는 누를 때 한 번만 git을 부른다. 충돌 상태로 두면 메인 폴더에서 도는 다른 세션과 사용자 작업이 반쯤 합쳐진 파일 위에서 돌게 되므로, 되돌리고 사용자(또는 에이전트)가 직접 풀게 한다 |
+| 2026-12-02 | 오른쪽 worktree 패널의 [main에 합치기]와 서버 `POST /api/projects/:id/worktrees/merge`, `git::merge_worktree`를 없앤다. [정리]는 그대로 | 사용자 결정: "오른쪽 worktree에 main에 합치기 이거 없애도 될꺼같고". 합치기는 PR(develop → main 흐름)과 git으로 하고 있어 앱 버튼을 쓰지 않는다. 버튼만 숨기면 쓰지 않는 API와 충돌 처리 코드가 남으므로 함께 지운다. 정리의 "합쳐진 브랜치만 지움" 판단(`merge-base --is-ancestor`)은 그대로다 |
+| 2026-12-01 | worktree 정리 로직은 `git::remove_worktree` 하나로 두고 #32(오른쪽 패널)와 M6.9(대시보드)가 같이 쓴다. 브랜치는 메인 폴더 HEAD에 합쳐졌을 때만 자동으로 `branch -d`하고, 체크박스는 두지 않는다 | 사용자 결정(추천안). 같은 일을 두 곳에서 다른 규칙으로 하면 한쪽은 브랜치를 남기고 한쪽은 지우는 식으로 헷갈린다. 합쳐진 브랜치는 지워도 커밋을 잃지 않고, 안 합쳐진 브랜치는 `-d`가 거절하므로 선택지가 필요 없다 |
 | 2026-12-01 | `Stop`에 `background_tasks`가 비어 있지 않으면 `idle`이 아니라 `working`(현재 작업 `background: N task(s)`)으로 둔다. API·웹·앱 타입은 바꾸지 않는다 | 사용자 보고("응답 완료라고 되어 있는데 들어와 보면 아직 진행 중"). 이 세션으로 재현: 백그라운드 `sleep 45`를 걸고 차례를 끝내자 보드가 37초 동안 `idle`(응답 완료)이었고, 작업이 끝나 Claude가 다시 일하자 1.5초 안에 `working`으로 돌아왔다. 공식 hooks 문서는 `Stop` 입력의 `background_tasks`·`session_crons`가 "끝남"과 "백그라운드 작업이 깨울 때까지 쉼"을 가르게 한다고 적는다. 예약(`session_crons`)만 있는 경우는 지금 아무것도 돌지 않으므로 `idle`로 둔다. 하위 에이전트의 도구 hook은 부모 `session_id`로 와서(`agent_id`로 구분) 지금도 `working`으로 바꾼다. Esc로 끊으면 `Stop`이 오지 않아 `working`에 남는 반대 문제는 hook이 없어 이번 범위 밖이다 |
 | 2026-12-01 | 코드 서명은 SignPath Foundation(무료 OSS)으로 한다. 릴리스 워크플로는 저장소 변수가 있을 때만 서명 단계를 켜고, 서명은 `pitwall.exe`·`pitwall_app.exe`만 한다 | 사용자 결정("추천하는 거, 무료로"). Azure Artifact Signing은 개인 자격이 미국·캐나다 거주자뿐이고 유료다. 일반 인증서는 하드웨어 토큰이 필요해 CI에 붙이기 어렵다. 승인 전에도 릴리스가 지금처럼 나가야 해서 변수로 켠다. 서드파티 DLL은 SignPath 규칙상 그 메인테이너가 서명할 몫이다 |
 | 2026-12-01 | 앱 크게 보기의 가운데 위 머리줄([← 전체 보기]·이름·상태)과 탭 줄 앞 프로젝트 라벨을 없애고, 탭 끝에 [+](메인 폴더 바로 시작)를 둔다 | 사용자 요청("전체보기랑 세션 이름 상태 헤더 없애도 될 것 같다, 화면을 크게", "탭 옆 프로젝트 이름도 없애도", "orca처럼 탭 쪽 + 버튼으로 세션 추가"). 이름·상태는 탭에, 돌아가기는 늘 보이는 사이드바 "전체 세션"에, 프로젝트는 사이드바에 이미 있다. [+]는 사용자가 "바로 시작"(새 세션 창 대신)을 골랐다 |
+| 2026-12-01 | 앱 오른쪽 패널에 [파일] 탭을 더한다: 지금 세션 worktree의 폴더 트리, 파일을 누르면 오른쪽 시트로 읽기 전용 내용, [@ 세션에 넣기](Enter 없이 `@경로 `)와 [경로 복사]. 서버는 읽기 전용 `GET /api/projects/:id/files`·`/files/content`를 더한다 | 사용자 요청("폴더 구조 보고 파일 눌러서 내용 읽고 싶어", "파일 경로를 claude 세션에 넘길 수도"). 내용 자리는 사용자가 시트(B)를 골랐다: 가운데 탭은 탭·분할이 세션만 다루는 구조를 넓혀야 하고, 패널 안 미리보기는 코드 읽기에 좁다. 목록은 `git ls-files`(무시 파일 제외)라 `node_modules`·`.env`가 저절로 빠지고, 내용도 `check-ignore`로 같은 범위만 내준다. 경로 검사·링크 풀기·텍스트 읽기는 메모리 API 코드를 공용으로 쓴다. `@` 참조는 공식 문서로 확인했고 공백 경로는 문서에 없어 막는다. 사용자 확인 없이 세션에 보내는 길이 없도록 Enter는 보내지 않는다 |
+| 2026-12-01 | owned 세션은 `CLAUDE_CODE_NO_FLICKER=1`로 fullscreen 렌더러를 켜고 띄운다. 이미 그 변수가 있으면 따른다(끄는 방법) | 사용자 요청("처음 켜질 때 tui fullscreen 켜진 상태로"). 공식 문서(code.claude.com/docs/en/fullscreen)에 있는 실행별 방법이라 사용자 `settings.json`을 고치지 않는다. `--settings '{"tui":"fullscreen"}'`는 `tui`를 받는지 문서로 확인하지 못했고, `claude.cmd`면 `"`·`{`를 cmd.exe가 다시 해석한다. 남은 일: 링버퍼에서 대체 화면 진입 시퀀스가 밀려나면 다시 붙을 때 화면이 깨질 수 있고, ConPTY 잔상(`CLAUDE_CODE_ALT_SCREEN_FULL_REPAINT`)과 앱 `xterm2`의 마우스 전달은 따로 확인한다 |
+| 2026-12-01 | 코드 서명 없이 릴리스한다. SignPath 서명 단계는 지우지 않고 꺼 둔다(저장소 변수 없음) | SignPath Foundation이 공개 지표(별·외부 언급·기여자) 부족으로 거절했다. 사용자 결정("서명없이 가야할꺼같네"). 유료 구독은 쓰지 않는다. 업데이트가 중간에 멈추는 문제는 M6.8에서 서명과 상관없이 고쳤고, 서명이 줄여 주는 건 평판 기반 차단뿐이다. 알려지면 다시 신청한다 |
+| 2026-12-01 | 지운 owned 세션의 tag를 서버가 켜져 있는 동안 기억해(최근 64개) 그 tag의 늦은 hook을 버린다. 프로세스 트리 종료 코드는 더하지 않는다 | #72 사용자 보고: 세션을 닫자 "pitwall 밖에서 시작한 세션" 탭이 떴다. 중지는 상태를 먼저 `stopped`로 바꾸고 앱이 바로 지우므로, 그 뒤에 오는 같은 tag의 hook이 모르는 `session_id`로 observed 세션을 새로 만들었다. 모르는 tag 전체를 버리면 서버 재시작 뒤 owned 세션을 다시 잡는 길이 막혀서 지운 tag만 고른다. 이슈에 적힌 "`cmd.exe`만 죽고 `node`가 남는다"는 가설은 테스트(cmd.exe 아래 ping)로 재현되지 않았다. ConPTY를 닫으면 손자 프로세스도 끝나므로 `taskkill`·Job Object는 더하지 않고 회귀 테스트만 둔다 |
+| 2026-12-01 | 마지막 지시(`last_prompt`)는 앞 300자까지만 저장한다(글자 단위, 넘으면 `…`) | 리뷰 지적: 프롬프트 전체를 저장하고 세션 upsert마다 모든 클라이언트로 보냈다. 붙여 넣은 긴 로그·파일 내용이면 도구를 쓸 때마다 큰 메시지가 나간다. 카드는 한두 줄만 보이므로 앞부분이면 충분하다. 자르는 곳은 `hooks`의 이벤트 변환이고, 도구 요약(120자)과 같은 방식이다 |
+| 2026-12-01 | 끝난 observed 세션은 서버가 최근 30개만 남기고, 넘으면 오래된 것부터 빼며 `session.removed`를 보낸다. owned 세션은 이 상한에 들지 않는다 | 리뷰 지적: 끝난 observed 세션은 사용자가 지우기 전에는 없어지지 않아, 오래 켜 두면 서버 메모리와 첫 목록(`GET /api/sessions`)이 끝없이 커진다. 사용자 결정: "최근 N개만 보존". 끝난 PTY 상한(16개, M6.7)과 같은 방식이다. owned 세션은 PTY와 함께 앱이 지우므로 따로 세지 않는다 |
+| 2026-12-01 | `source`가 `clear`인 `SessionStart`는 같은 tag의 묶인 세션이 살아 있어도 다시 묶고, 옮긴 뒤 옛 `session_id`의 늦은 hook은 버린다 | 리뷰 지적(추정): hook은 이벤트마다 따로 보내 순서가 보장되지 않는다. `/clear`의 새 `SessionStart`가 앞 세션의 `SessionEnd`보다 먼저 오면 묶인 세션이 아직 살아 있어 새 세션이 observed로 생기고, owned 카드는 끝나 PTY를 잃었다. `source = clear`는 세션 안에서 새로 띄운 하위 claude(`startup`)와 구별되므로 "살아 있으면 observed" 규칙(2026-11-14)은 그대로 둔다. 하위 claude 안에서 `/clear`하면 owned 카드를 가져가는 경우가 남지만 드물다. `resume`은 하위 `claude --resume`과 구별되지 않아 넣지 않는다 |
+| 2026-12-01 | 펫 설정을 사이드바 footer의 빠른 패널로 옮기고 설정 창 펫 칸을 없앤다 | 사용자 요청("orca 처럼 밑에 footer 쪽에 pet 설정 바로 할수있게 하고싶은데"). 펫 그림은 클릭 통과 유지 |
+| 2026-12-01 | 앱 다크 테마를 Dracula 색으로 바꾼다(웹은 그대로). 상태 `starting`의 이름을 "준비됨"으로 바꾸고 cyan `ready` 색을 따로 준다 | 사용자 요청: 다크가 너무 어둡고, 시작 중과 작업 중이 둘 다 보라라 구별이 안 된다. `starting`은 첫 지시를 기다리는 상태라 일하는 중처럼 보이면 안 된다 |
+| 2026-12-01 | 설정 창을 묶음 카드·칸 설명·강조된 선택 표시로 개편하고 760×540으로 키운다 | 사용자 요청: 설정 창이 밋밋하고 일반 칸에 줄이 구분 없이 이어진다 |
+| 2026-12-01 | 앱 "완료" 알림(`[notifications] done`)을 기본으로 켠다(서버 `Notifications::default`와 앱 `NotifyPrefs.defaults`). `config.toml`에 값이 적혀 있으면 그 값을 따른다 | 사용자 요청("작업 완료되면 알림 오게, 기본으로 켜 놓는 걸로"). 여러 세션을 띄워 두고 다른 일을 하다 끝난 걸 놓치는 게 더 큰 불편이다. 창이 앞에 있고 그 세션이 보이면 여전히 알리지 않으므로 소음은 크지 않다 |
+| 2026-12-01 | 파일 탭에 파일 이름 검색칸을 더하고(앱에서 거르기만, 서버 변경 없음), worktree 카드의 [여기서 세션 시작]은 그 worktree에 끝나지 않은 세션이 없을 때만 보인다. 파일 내용 검색(grep)은 하지 않는다 | 사용자 요청("파일 검색 정도는 제공해도", "지금 pitwall에서 연 세션인데 여기서 세션 시작 버튼은 왜 있어"). 이름 검색은 받아 둔 목록만 쓰므로 가볍다. 내용 검색은 새 서버 API와 큰 저장소 비용이 들어 경량화 목표와 맞지 않는다. 한 worktree에서 세션 두 개를 같이 돌리는 일은 드물고, 필요하면 [새 worktree…]나 사이드바로 띄울 수 있다 |
+| 2026-12-02 | 파일 탭 트리 만들기를 가볍게 한다: 정렬 키 한 번, 직전 부모 기억, 경로 집합 대신 정렬 뒤 이웃 중복 제거. isolate는 쓰지 않는다 | 사용자 목표 "어떤 환경에서도 메모리·CPU를 최소로, 빠르게"(tubeworm-94에서 넘겨받음). 임시 벤치(커밋 안 함, 디버그) 2만 개: 깊은 구조 3.8 → 2.9ms, 한 폴더에 몰린 구조 9 → 4ms, 2만 개짜리 `Set` 메모리가 없어진다. 94가 잰 28ms는 첫 호출(JIT 예열 포함)이었고 같은 조건의 첫 호출은 15 → 13ms다 |
+| 2026-12-01 | 앱 상단 바의 찾기 자리(`Ctrl K`, 동작 없음)를 없애고, 로고 칸을 사이드바 폭(248px)이 아니라 글자 폭으로 줄여 [보드] [대시보드]를 로고 바로 옆에 둔다. 로고 뒤에 사이드바 접기 버튼을 두고 접힘을 `sidebar_collapsed`에 저장한다 | 사용자 요청("맨 위 검색하는 거 필요 없을 것 같고 보드랑 대시보드 버튼은 왼쪽으로", "화면을 좀 더 넓게", "왼쪽 프로젝트 리스트 접고 열 수 있도록"). 찾기는 M6.4 뒤로 미룬 빈 자리라 지금 쓸모가 없다. 사이드바 접기 단축키는 `Ctrl+B`를 Claude Code가 쓰므로 두지 않는다 |
+| 2026-12-01 | worktree 패널 세션 줄에 오른쪽 클릭 메뉴([열기] [경로 복사] [세션 삭제])를 둔다. [세션 삭제]는 owned 살아 있음 = 중지 확인창, 끝남 = 보드에서 지우기, observed 살아 있음 = 꺼 둠 | 사용자 요청("worktree에서 세션 오른쪽 클릭해서 삭제할 수 있게"). 살아 있는 세션을 확인 없이 끄는 길을 새로 만들지 않으려고 기존 [중지] 확인창과 지우기를 그대로 쓴다 |
+| 2026-12-01 | 펫 빠른 패널을 버튼 위가 아니라 사이드바 오른쪽 바깥에 띄운다 | 사용자 보고("펫 설정이 너무 pet이랑 겹쳐서 아예 안보이는데"). 패널이 사이드바 아래의 펫 자리를 덮어, 바로 반영되는 값을 펫에서 볼 수 없었다. 사용자가 "사이드바 옆" 안을 골랐다 |
+| 2026-12-01 | 설정 창을 칸별로 나눠 업데이트·Claude Code를 따로 된 칸으로 빼고, 목록 맨 아래에 버전을 늘 보인다. 알림 켬·끔을 설정 창에서 바꾸고 앱 설정에 저장한다(`config.toml`은 계속 읽기만) | 사용자 요청: 버전·업데이트가 일반 칸 아래에 숨어 있고, 알림을 끌 수 없다. 앱이 `config.toml`을 쓰면 서버가 프로젝트 저장 때 덮어써 값이 사라지므로 앱 설정에 두고 앞세운다. 서버 설정 API는 이번 범위 밖이다 |
+| 2026-12-01 | 설정 서버 칸의 "이 앱이 띄운 서버 예/아니요"를 "앱을 닫으면: 서버도 같이 꺼짐 / 서버는 계속 실행됨"으로 바꾼다. 펫 삭제 확인 문구는 "\"이름\" 펫을 지울까요?" 한 줄로 줄인다(파일 이야기를 빼서 원본까지 지운다는 오해를 없앤다) | 사용자 요청: 누가 켰는지는 와닿지 않고, "가져온 SVG 파일도 함께 지워집니다"는 내 컴퓨터의 원본도 지운다는 느낌이다. 가져오기는 검사한 내용을 앱 폴더로 복사하고 원본 경로를 기억하지 않으므로 지우는 것은 복사본뿐이다. 원본이 남는다는 설명도 길다는 사용자 의견("그냥 펫 이름 + 펫을 지울까요?")에 따라 문구에서 뺐다 |
+| 2026-12-01 | 펫을 마우스로 끌어 창 안 아무 데나 놓을 수 있게 한다(위치 `free`, 자리는 비율로 저장). 펫 그림의 클릭 통과를 없애고 오른쪽 클릭으로 빠른 패널을 연다. 사이드바를 접으면 [사이드바 아래] 펫은 왼쪽 아래 구석으로 간다 | 사용자 요청("사이드바 접으면 펫도 어정쩡하게 남아 있네, 펫 위치 자유자재로 변경하게, 고정시키지 말고"). 끌려면 펫이 마우스를 받아야 해서 클릭 통과는 같이 둘 수 없다. 가리면 펫을 옮기면 된다. 픽셀이 아니라 비율로 저장해 창 크기가 바뀌어도 창 안에 있다. 사이드바를 접으면 펫 버튼도 숨으므로 펫 자체에서 설정을 열 길이 필요하다 |
+| 2026-12-01 | 펫은 `starting`(준비됨) 세션을 작업 중으로 세지 않는다(쉬는 중) | 사용자 질문("펫에서 준비됨은 없고 쉬는 중은 있는데 무슨 차이야") 뒤 결정. `starting`을 "준비됨"으로 바꾼 뒤(#80) 펫만 예전 뜻(시작 중 = 일하는 중)을 따라, 아무 일도 하지 않는 세션에도 펫이 일하는 모습이었다 |
+| 2026-12-01 | 메모리 경로 규칙에서 `.claude/worktrees/` 아래와 목록 한도보다 깊은 경로를 뺀다. 메모리 감시는 루트를 등록 때 한 번만 정규화하고, 이벤트가 이어져도 1초 안에는 `memory.changed`를 보낸다 | 리뷰 지적. `.claude/worktrees/<이름>/target`·`node_modules` 변경이 감시기로 쏟아져 이벤트마다 잠금 안에서 경로를 여러 번 정규화했고, 끊이지 않는 이벤트 때문에 200ms 모으기가 끝나지 않아 `memory.changed`가 아예 안 나갔다. worktree 체크아웃은 메모리 파일이 아니고 목록에도 쓸모없는 소스 파일이 섞였다 |
+| 2026-12-01 | PTY 입력은 PTY마다 쓰기 스레드 하나가 크기 256의 큐로 받는다. 큐가 차면 입력을 버린다 | 리뷰 지적. 쓰기가 입력 잠금을 잡은 채 막히면(프로세스가 입력을 안 읽음) 같은 잠금을 쓰던 중지·resize·종료 스레드와, 쓰기를 기다리던 WebSocket 연결 전체가 멈췄다. 큐가 찬 상태는 이미 입력이 전달되지 않는 상태라, 연결을 멈추는 것보다 넘친 입력을 버리는 편이 낫다 |
+| 2026-12-01 | `pty.output`에 `reset`(선택)을 더한다. 출력 전달이 밀려 중간 출력을 놓치면 서버가 링버퍼 전체를 `reset: true`로 다시 보낸다. 보드 이벤트는 서버에서 한 번만 JSON으로 만들어 모든 연결이 나눠 쓰고, 출력의 현재 id는 연결마다 보드 이벤트로 갱신해 둔다 | 리뷰 지적. 놓친 출력을 버리면 xterm 상태(대체 화면, 커서, 색)가 어긋난 채 남는다. attach처럼 링버퍼를 다시 보내되, 클라이언트가 이어 붙이면 화면이 겹치므로 지우라는 표시가 필요하다. 출력 조각마다 보드 전체 잠금과 선형 탐색을 하던 것, 연결마다 같은 이벤트를 다시 직렬화하던 것도 함께 줄인다 |
+| 2026-12-01 | 펫 움직임은 `inactive`가 10초 이어지면 멈추고, `resumed`나 펫 상태가 바뀌면 바로 다시 움직인다 (2026-11-30 "inactive에서도 계속"을 바꾼다) | 사용자 결정. 하루 켜 둔 앱의 CPU를 읽어 보니 펫 idle 숨쉬기(`repeat`)가 창이 다른 창 뒤에 있어도 프레임마다 그렸다. Windows는 가려진 창을 `hidden`으로 알리지 않는다. 옆 창을 잠깐 보는 동안은 계속 움직여 2026-11-30의 불만("멈춰 보인다")은 다시 생기지 않는다 |
+| 2026-12-01 | 펫 구운 비트맵을 그림·크기·dpr마다 최근 6벌까지 두고, 새로 굽는 동안은 바로 전 비트맵을 그린다 | 코드 읽기: 상태별 그림이 있는 펫은 상태가 바뀔 때마다 구운 비트맵을 버리고 다시 굽는 동안 비싼 `SvgPicture` 경로로 그렸다. 펫 상태는 hook마다 오갈 수 있다. 상한은 기본 펫(64px)이면 수백 KB, 큰 층 펫이면 수십 MB라 벌 수와 픽셀 합 둘 다로 묶는다 |
+| 2026-12-01 | 가운데 영역은 전체 알림 대신 `content`를 듣고, 활동 글자는 `LiveSession` 작은 위젯만 다시 그린다. 오른쪽 패널은 자기 프로젝트 세션 줄 재료가 바뀔 때만 다시 그린다 | 코드 읽기: M6.7 뒤에도 가운데 영역이 모든 알림을 들어, 활동 글자만 바뀐 hook마다 크게 보기·칸마다 터미널·오른쪽 패널·보드 전체(나눠 그리기 없음)를 다시 빌드했고 칸마다 레이아웃 뒤 콜백을 하나씩 더 걸었다. 테스트는 위젯 객체가 그대로인지로 다시 빌드하지 않았음을 확인한다 |
+| 2026-12-01 | 앱 오류 기록은 같은 오류를 묶어 세고 1분에 30줄까지만, 파일 쓰기는 비동기로 모아서 한다 | 코드 읽기: 오류마다 UI 스레드에서 동기 쓰기와 flush를 했다. 빌드 중 나는 오류(레이아웃 넘침 등)는 프레임마다 반복되어 UI를 더 느리게 하고 로그를 1MB씩 돌렸다. 앱이 바로 죽는 경우 마지막 몇 줄을 잃을 수 있지만, Flutter 오류는 대부분 앱을 끝내지 않는다 |
+| 2026-12-01 | 터미널 큰 출력(링버퍼 복원 등)은 16KB씩 이벤트 루프를 돌려 가며 화면에 넘기고 순서를 지킨다. base64 풀기는 isolate로 옮기지 않는다 | 코드 읽기: 다시 붙을 때 오는 256KB가 한 번에 터미널 해석으로 가서 한 프레임을 길게 막았다. 막는 쪽은 터미널 해석이라(터미널 객체는 UI isolate에 있다) `compute`로 base64만 옮겨서는 줄지 않는다 |
+| 2026-12-01 | 앱 대시보드는 `/ws`가 다시 열리면 프로젝트 목록이 같아도 사용량을 다시 부른다 | 코드 읽기: 같은 id 목록이면 다시 부르지 않아, 끊긴 동안 실패한 프로젝트가 다시 연결된 뒤에도 오류로 남았다 |
+| 2026-12-01 | 앱 `/ws`는 15초마다 ping을 보내 pong이 없으면 끊고 다시 연결한다 | 코드 읽기: 소켓이 닫히지 않은 채 서버가 멈추면(디버거, 멈춘 프로세스) 앱은 끝없이 "연결됨"으로 남았다. 서버(axum/tungstenite)는 소켓을 계속 읽으므로 ping에 pong을 자동으로 답한다. CLI 클라이언트도 이미 ping을 쓴다 |
+| 2026-12-01 | 앱의 세션별 작은 기억(id → tag, 닫은 탭, 칸 GlobalKey·마지막 모습)은 세션·칸이 사라지면 버린다 | 코드 읽기: 지우는 곳이 한쪽 길(화면의 칸 [닫기], 같은 세션 다시 열기)뿐이라 컨트롤러 쪽에서 닫힌 칸·지워진 세션의 항목이 앱을 켜 둔 동안 남았다 |
+| 2026-12-01 | 앱의 누를 수 있는 표면(공통 버튼, 탭, 카드, 목록 줄, 인박스 줄, 세그먼트)을 키보드로 포커스·실행할 수 있게 하고 포커스 테두리를 보인다. 탭 × 누르는 자리를 22px로 키운다 | UX 점검: `HoverSurface`가 `GestureDetector`만 써서 [허용]/[거부]를 포함한 대부분의 버튼을 키보드로 누를 수 없었다. 자동 포커스는 두지 않아 의도치 않은 허용 위험(2026-11-14)은 그대로 막는다 |
+| 2026-12-01 | 카드·크게 보기의 권한 요약이 넘치면 [전체 보기]로 전체 명령을 펼친다(고를 수 있는 글자, 높이 한도 안 스크롤) | UX 점검: 카드는 한 줄, 크게 보기는 세 줄에서 잘려 긴 Bash 명령을 다 읽지 않고 허용할 수 있었다 |
+| 2026-12-01 | 크게 보기·프로젝트 빈 화면에서 상단 바 [보드]를 다시 누르면 보드로 돌아간다 | UX 점검: 크게 보기도 [보드]가 켜진 것으로 보여 `setView`가 같은 값이라 아무 일도 하지 않았다. 머리줄의 [← 전체 보기]를 없앤 뒤(2026-12-01) 보드로 가는 길이 사이드바 "전체 세션"뿐이었다 |
+| 2026-12-01 | 크게 보기에 다음·이전 대기 세션 단축키 `Ctrl+Alt+J`/`Ctrl+Alt+K`를 둔다. 터미널보다 먼저 받고 분할 중에도 동작한다. 탭 툴팁 안내를 실제 동작에 맞춘다 | UX 점검: 안내한 `Alt+←/→`·`j`/`k`는 터미널 포커스에서 양보하고 분할 중엔 꺼져 크게 보기에서 거의 동작하지 않았다. Claude Code 공식 키 문서에 `Ctrl+Alt` 조합이 없어 겹치지 않는다 |
+| 2026-12-01 | 크게 보기에서 권한에 답하면 "다음 대기: X" 또는 "이전 세션: X" 칩을 탭 줄 끝에 보인다(앱 메모리만) | UX 점검: 인박스·알림으로 대기 세션에 들어가 답하고 나면 원래 보던 세션이나 다음 대기로 가는 길이 없었다(`openSession`이 이전 세션을 기억하지 않음) |
+| 2026-12-01 | 좁은 창에서 겹쳐 뜨는 오른쪽 패널의 그림자를 없애고 왼쪽 `lineStrong` 선으로 바꾼다 | 8.1 테마 토큰 규칙("그림자는 쓰지 않는다")과 어긋났다 |
+| 2026-12-01 | hook이 없거나 낡았으면 사이드바 연결 줄 아래에 "hook 미연결 · 연결하기"를 보이고 같은 미리 보기 흐름을 연다 | UX 점검: 연결 카드는 보드에만 있어 크게 보기·대시보드에서 지내는 동안 상태 판정이 안 되는 이유를 알 수 없었다 |
+| 2026-12-01 | 한 번 누르기 시작([▶], 탭 [+], 빈 화면·칸 [바로 시작])을 새 worktree + 자동 브랜치 이름으로 바꾸고, "메인 폴더에서 시작"은 사이드바 [⋯] 메뉴로 옮긴다 | 사용자 결정("새 worktree로 시작"). 2026-11-14 "[▶] 메인 폴더"와 2026-12-01 "[+] 바로 시작(메인 폴더)"을 다듬는다: 같은 폴더에서 여러 세션이 섞이는 문제를 피하고 M6.1 "작업 = worktree" 흐름(합치기·정리)과 맞춘다. 브랜치 이름은 새 세션 창의 자동 제안과 같은 규칙이라 입력 없이 보낼 수 있다 |
+| 2026-12-01 | 카드 부제·목록 줄 툴팁·크게 보기 탭(툴팁, 같은 폴더 탭이면 이름 뒤)에 마지막 지시 앞부분을 보인다 | UX 점검: 같은 폴더 세션이 "폴더 · id 8자"로만 보여 구별할 수 없었다. 서버가 이미 주는 `last_prompt`라 새 API가 없다 |
+| 2026-12-01 | 위 결정을 바꾼다: 마지막 지시는 카드·탭 글자로 보이지 않고 툴팁에만 둔다. 크게 보기 탭의 작업 중 세션은 도는 고리를 보인다 | 사용자 요청("전체 세션에 내가 prompt 보낸 것까지 실시간으로 보이는데 굳이 안 보여 줘도", "작업 중일 때 로딩바, 세션 tab에도"). 성능 차이는 거의 없다(서버가 300자로 자르고, 앱은 지시만 바뀐 갱신에 활동 줄만 다시 그린다). 같은 폴더 세션 구별은 툴팁으로 남는다 |
+| 2026-12-01 | 확인하지 않은 완료(작업 중·대기 → 완료·실패, 그 뒤 열지 않음)를 탭·사이드바 트리·목록 줄에 점으로 보이고, 탭 상태 점을 체크·오류 모양으로 바꾼다(앱 메모리만) | UX 점검: 끝난 세션은 탭·트리에서 색 점 하나뿐이라 어느 일이 끝났는지 놓쳤다. 서버 상태를 바꾸지 않는 화면 표시라 새 API가 없다 |
+| 2026-12-01 | 보드 머리줄에 [끝난 세션 지우기](지금 범위의 끝난 세션을 확인 후 기존 DELETE로 하나씩. 보드가 프로젝트별 묶음이 되어 "완료" 묶음 머리줄 대신 여기에 둔다)를 두고, 사이드바 트리의 끝난 세션은 "끝난 N개" 줄로 접는다 | UX 점검: 끝난 세션이 하나씩 [×]로만 지워져 쌓였다. 새 API 없이 기존 지우기를 반복하고, 실수로 지우지 않게 확인 창을 거친다 |
+| 2026-12-01 | `Ctrl+K` 단축키로 빠른 이동 창(세션·프로젝트·브랜치 흐린 찾기, 새 API 없음)을 연다. 상단 바에는 자리를 두지 않는다(같은 날 사용자 요청으로 찾기 자리를 없앴다). 터미널·입력칸에 포커스가 있으면 `Ctrl+K`를 가로채지 않는다 | UX 점검: 세션이 많을 때 이동이 느렸다. M6.4(CLI) 뒤로 미뤘던 것을 앱 안 이동만으로 줄여 먼저 넣는다. 터미널의 `Ctrl+K`는 Claude Code "줄 끝까지 지우기"라 양보한다 |
+| 2026-12-01 | 앱 자체 단축키를 모두 없앤다: 새 세션 `N`, `Ctrl+K` 빠른 이동(창도 같이 없앰), 크게 보기 `Alt+←/→`·`j`/`k`·`Ctrl+Alt+J/K`, 나누기 `Ctrl+\`/`Ctrl+Shift+\`, 오른쪽 패널 `Ctrl+Shift+E`. 버튼·메뉴·답한 뒤 칩은 그대로 두고 툴팁·메뉴의 키 표기를 뺀다. 터미널 입력을 돕는 키(복사·붙여넣기·이미지 `Alt+V`), 메모리 편집기 `Ctrl+S`, 입력칸 `Esc`, 키보드 접근성(Tab/Enter/Space)은 남긴다. 웹 보드 단축키(M3 `j`/`k`/`a`/`d`)는 바꾸지 않는다 | 사용자 요청("단축키 너무 불편한데 걍 없애자 claude code 단축키만 냅둬"). 앱 단축키가 터미널보다 먼저 키를 받아 Claude Code 키와 겹치거나 헷갈렸다. 키는 모두 Claude Code로 보낸다 |
+| 2026-12-01 | DESIGN.md 안의 어긋난 문장을 결정 기록에 맞춘다: 크게 보기 머리줄(없앰), M6.0 상단 바 [+ 새 세션](없앰, `N`만), M6.0 대기 카드 남은 시간 막대(넣지 않음), M6.0·M6.1 완료 기준(상단 바 버튼, 트레이·단축키 제외) | 문서 점검: 같은 화면을 두 곳에서 다르게 적어 구현 기준이 흔들렸다. 결정 기록(2026-11-30, 2026-12-01)이 맞고 본문을 고친다 |
+| 2026-12-01 | 보드 "전체 세션"을 다시 프로젝트별로 묶는다(프로젝트 → 상태). 대기가 있는 프로젝트 먼저, 미분류는 끝. 상태 필터·카드/목록 전환은 그대로 | 사용자 요청("전체 세션에서 지금 각각 보여주는데 프로젝트별로 좀 묶어서"). 세 가지 안(프로젝트→상태 / 상태·프로젝트 전환 / 상태→프로젝트) 중 사용자가 프로젝트→상태를 골랐다. 대기가 있는 프로젝트를 위로 올려 급한 것이 먼저 보이는 장점은 남긴다 |
+| 2026-12-01 | 펫 위치 선택([사이드바 아래]·[오른쪽 아래]·[직접 놓기])을 없애고 끌어서 놓기 하나로 한다. 가장자리 여백을 0으로, 기본 자리는 오른쪽 아래 구석. 펫 위 커서는 앱이 그리는 손바닥, 빠른 패널을 연 채로도 펫을 끈다. 펫 그림 흐리게(0~80%)를 더한다 | 사용자 요청("사이드바 아래, 오른쪽 아래 이거 없애도 될 것 같아 그냥 직접 놓으면 되잖아", "왼쪽 화면 끝까지 못 놔", "펫 설정 열면 펫은 못 움직이네", "마우스를 손바닥으로", "svg 흐림도 설정"). Windows에는 손바닥 시스템 커서가 없어 직접 그린다. 패널은 대화상자 막이 펫을 덮으므로 펫 자리에 손잡이를 두어 끌기를 넘긴다(비모달 오버레이로 바꾸면 이름 바꾸기·삭제 확인 창과 Esc 처리를 다시 만들어야 한다). 기본 자리는 왼쪽 아래가 사이드바 아래쪽 줄을 가려서 오른쪽 아래로 |
+| 2026-12-02 | 펫 흐리게는 0이어도 `Opacity`를 늘 둔다 | 사용자 보고("흐리게 옵션 하면 svg가 이동해, 위치가 바껴"). 0일 때만 `Opacity`를 빼서 흐리게를 켜고 끌 때마다 `PetFigure` 상태가 새로 만들어졌다(테스트로 재현). 움직임 시계·구운 비트맵이 처음으로 돌아가 층 그림이 시작 자세로 튀었다. 불투명도 1이면 따로 합성하지 않아 비용이 없다 |
+| 2026-12-01 | 펫 위 커서는 앱이 그리던 손바닥 대신 Windows 기본 손(`click`). 펫 빠른 패널을 작게: 폭 300px, 켜기·말풍선 설명과 [SVG 가져오기…] 안내·상태별 그림 파일 이름은 툴팁, 썸네일 28px, 슬라이더·스위치 줄 높이와 간격을 줄인다 | 사용자 요청("마우스 모양이랑 색깔 왜 저래, 그냥 window에서 기본으로 하는 손으로", "펫 설정 화면 너무 크다, 좀 줄일 수 있을까"). 직접 그린 손바닥은 시스템 커서와 모양·색이 달라 어색했다. 설명 문구는 처음 한 번 읽으면 되는 것이라 툴팁으로 충분하다 |
+| 2026-12-01 | M6.9 worktree 정리는 새 지우기 API·함수를 두지 않고 M6.1의 `git::remove_worktree`와 `POST /api/projects/:id/worktrees/remove`를 쓴다. "합쳐짐" 기준을 `origin/HEAD`의 `branch --merged`에서 메인 폴더 HEAD(`merge-base --is-ancestor`)로 바꾸고 "브랜치도 지우기" 체크박스를 뺀다 | M6.1(#71)에서 사용자가 "정리 로직은 하나로, 합쳐진 브랜치만 자동 삭제, 체크박스 없음"을 골랐다. M6.9 설계는 그 전에 써서 규칙이 달랐다. 표시 기준과 실제 삭제 기준이 같아야 "합쳐짐인데 브랜치가 남았다" 같은 혼란이 없다 |
+| 2026-12-01 | M6.9 대시보드를 다시 짠다: 세션 수 타일과 worktree 패널을 빼고, 큰 숫자 타일 4개(지울 수 있음·디스크 사용·메모리·터미널) + 항목별 막대가 있는 디스크 패널로 둔다. 세션 수는 상단 바 숫자 칩(대기·작업·완료, 대기 칩은 받은편지함을 연다)으로, worktree는 "전체 세션" 보드의 오른쪽 worktree 패널로 옮긴다. 상단 바·오른쪽 패널 변경은 `feat/ui-layout-tidy`가 develop에 들어간 뒤 넣는다 | 사용자 피드백(앱을 띄워 보고): "나를 기다림 작업중 완료 이거 안볼꺼같아 … 맨위 header 쪽에 바로 보이게", "dashboard 느낌이 좀 없다", "worktree는 dashboard에서 있는게 아니라 전체 세션 누르면 보여야". 화면 목업 세 쌍 중 모두 A안을 골랐다. 상단 바와 오른쪽 패널은 다른 브랜치가 고치는 중이라 겹치지 않게 순서를 둔다 |
+| 2026-12-02 | 좁은 창에서 오른쪽 패널을 겹쳐 펴면 머리줄 [접기 ›]를 숨기고 오른쪽 줄 화살표를 ›(접기)로 바꾼다 | 사용자 요청: 머리줄 [새로고침] [›] 바로 옆에 줄의 [‹]가 붙어 겹쳐 보였다. 둘 다 같은 접기/펴기이고 펴진 상태의 ‹는 방향도 반대였다. 줄을 빼면 칸·터미널 폭이 28px 바뀌어 다시 그려지므로 줄을 남기고 버튼을 하나로 만든다. 넓은 창은 그대로(머리줄 › 하나) |
+| 2026-12-01 | M6.9 디스크 정리 기간을 7/14/30일에서 1/3/5일로 바꾸고 기본을 1일로 한다 | 사용자 결정(앱으로 확인하고): "30일 14일 7일 너무 길어 1일 3일 5일로 해줘". 이 PC의 `%TEMP%`는 모두 최근 이틀 안 파일이라 7일 기준으로는 지울 것이 0이었다. Claude Code는 스스로 30일(`cleanupPeriodDays` 기본)이 지나면 지우므로 그보다 짧게 비우는 것이 이 기능의 쓸모다. 열려 있는 파일은 건너뛰고, 실행 중 세션의 기록·되돌리기 백업은 기간과 상관없이 남긴다 |
+| 2026-12-01 | 상단 바의 [보드] [대시보드] 전환을 없애고 [대시보드] 버튼 하나만 둔다. 보드로는 사이드바 "전체 세션"이나 프로젝트를 눌러 돌아간다. PR #78(상단 바 정리)이 develop에 들어간 뒤 그 위에서 상단 바 숫자 칩·전체 세션 worktree 패널과 함께 넣는다 | 사용자 결정: "전체 세션 = 보드면 꼭 두개 다 둬야하나? 대시보드 하나만 있어도될꺼같은데", "대시보드 하나만 두자". 사이드바 "전체 세션"이 이미 보드를 연다. 상단 바 위치는 header에 두는 것을 유지한다. #78과 같은 파일이라 #78을 먼저 merge하고 이어서 한다 |

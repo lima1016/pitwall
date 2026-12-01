@@ -6,6 +6,8 @@
 
 import 'dart:convert';
 
+import 'jira_types.dart';
+
 T? _as<T>(Object? v) => v is T ? v : null;
 
 enum Status {
@@ -113,6 +115,7 @@ class Session {
     required this.stale,
     required this.startedAt,
     required this.updatedAt,
+    this.contextPercent,
   });
 
   final String id;
@@ -129,6 +132,9 @@ class Session {
   final bool stale;
   final DateTime? startedAt;
   final DateTime? updatedAt;
+
+  /// 컨텍스트 창 사용률 0~100 (DESIGN.md 4.5 "세션 컨텍스트"). owned 세션의 statusLine에서만 온다. 모르면 null.
+  final int? contextPercent;
 
   /// id가 없으면 null (이 항목만 건너뛴다).
   static Session? fromJson(Object? json) {
@@ -148,6 +154,7 @@ class Session {
       stale: _as<bool>(m['stale']) ?? false,
       startedAt: _date(m['started_at']),
       updatedAt: _date(m['updated_at']),
+      contextPercent: _as<int>(m['context_percent']),
     );
   }
 
@@ -167,6 +174,9 @@ class Session {
 
   /// 중지 버튼: pitwall이 띄웠고 아직 끝나지 않은 세션만 (web `canStop`).
   bool get canStop => isOwned && !status.isFinished;
+
+  /// 끝난 owned 세션 (이어서 하기 목록에 들어갈 수 있다, M6.3).
+  bool get isFinishedOwned => isOwned && status.isFinished;
 
   /// web `sessionName`: workspace 마지막 조각 · id 앞 8자.
   String get name {
@@ -242,21 +252,46 @@ sealed class BoardEvent {
       case 'pty.output':
         final id = _as<String>(m['session_id']);
         final data = _as<String>(m['data']);
-        return id == null || data == null ? null : PtyOutputEvent(id, data);
+        final reset = _as<bool>(m['reset']) ?? false;
+        return id == null || data == null ? null : PtyOutputEvent(id, data, reset: reset);
       case 'memory.changed':
         final project = _as<String>(m['project_id']);
-        return project == null ? null : MemoryChanged(project, _as<String>(m['path']) ?? '');
+        return project == null ? null : MemoryChanged(project, _as<String>(m['path']) ?? '');      case 'jira.notice':
+        final n = JiraNotice.parse(m['notice']);
+        return n == null ? null : JiraNoticeEvent(n);
+      case 'jira.unread':
+        final c = _as<int>(m['count']);
+        return c == null
+            ? null
+            : JiraUnreadEvent(c, seq: _as<int>(m['seq']) ?? 0, sites: JiraSiteStatus.parseList(m['sites']));
     }
     // request.*, 모르는 type: 카드는 session.upserted로 갱신되므로 쓰지 않는다.
     return IgnoredEvent(type);
   }
 }
 
+/// Jira 알림 하나 (DESIGN.md M6.5-J1).
+class JiraNoticeEvent extends BoardEvent {
+  const JiraNoticeEvent(this.notice);
+  final JiraNotice notice;
+}
+
+/// 안 읽은 Jira 알림 수와 사이트 상태. 서버가 확인할 때마다·읽음 처리 때 보낸다.
+class JiraUnreadEvent extends BoardEvent {
+  const JiraUnreadEvent(this.count, {this.seq = 0, this.sites = const []});
+  final int count;
+  final int seq;
+  final List<JiraSiteStatus> sites;
+}
+
 /// 서버 → 클라이언트 터미널 출력. `sessionId`는 보낼 때의 현재 id, `data`는 base64.
 class PtyOutputEvent extends BoardEvent {
-  const PtyOutputEvent(this.sessionId, this.data);
+  const PtyOutputEvent(this.sessionId, this.data, {this.reset = false});
   final String sessionId;
   final String data;
+
+  /// true면 그 터미널을 지우고 [data](서버 링버퍼 전체)부터 다시 그린다. 서버가 출력을 놓쳤을 때 온다.
+  final bool reset;
 }
 
 /// 권한 요청 응답 (`POST /api/sessions/:id/permission`의 `decision`).

@@ -22,6 +22,50 @@ HookPreview _preview({bool update = false}) => HookPreview(
 );
 
 void main() {
+  group('처음 켤 때 연결 창 자동 열기', () {
+    testWidgets('missing이면 연결 창이 바로 한 번 열린다. 여는 것만으로는 쓰지 않는다', (tester) async {
+      final c = await pumpApp(tester);
+      c.hooksPromptEnabled = true;
+      c.hookPreview = _preview();
+      c.debugSetHooks(const HookStatus(state: HookState.missing, settingsPath: _path));
+      await tester.pumpAndSettle();
+      expect(find.text(ko.hooksPreviewTitle), findsOneWidget);
+      expect(find.byKey(const ValueKey('hooks-change-SessionStart')), findsOneWidget);
+      expect(c.hookWrites, isEmpty);
+
+      // 닫으면 이번 실행 동안은 다시 열지 않는다. 카드는 남는다.
+      await tester.tap(find.text(ko.permCancel));
+      await tester.pumpAndSettle();
+      c.debugSetHooks(const HookStatus(state: HookState.outdated, settingsPath: _path));
+      await tester.pumpAndSettle();
+      expect(find.text(ko.hooksPreviewTitle), findsNothing);
+      expect(find.byKey(_card), findsOneWidget);
+      expect(c.hookWrites, isEmpty);
+    });
+
+    testWidgets('창에서 [추가]를 누르면 설치 1건', (tester) async {
+      final c = await pumpApp(tester);
+      c.hooksPromptEnabled = true;
+      c.hookPreview = _preview();
+      c.debugSetHooks(const HookStatus(state: HookState.outdated, settingsPath: _path));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('hooks-add')));
+      await tester.pumpAndSettle();
+      expect(c.hookWrites, ['install']);
+    });
+
+    testWidgets('installed나 상태 모름이면 열지 않는다', (tester) async {
+      final c = await pumpApp(tester);
+      c.hooksPromptEnabled = true;
+      c.debugSetHooks(const HookStatus(state: HookState.installed, settingsPath: _path));
+      await tester.pumpAndSettle();
+      expect(find.text(ko.hooksPreviewTitle), findsNothing);
+      c.debugSetHooks(null);
+      await tester.pumpAndSettle();
+      expect(find.text(ko.hooksPreviewTitle), findsNothing);
+    });
+  });
+
   testWidgets('상태를 모르거나 installed면 카드가 없다', (tester) async {
     final c = await pumpApp(tester);
     expect(find.byKey(_card), findsNothing);
@@ -90,7 +134,9 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
-    await tester.ensureVisible(find.byKey(const ValueKey('settings-claude')));
+    await tester.tap(find.byKey(const ValueKey('settings-nav-claude')));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('settings-claude')), findsOneWidget);
     expect(find.text(ko.hooksStateInstalled), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('hooks-disconnect')));

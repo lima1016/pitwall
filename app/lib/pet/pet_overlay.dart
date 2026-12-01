@@ -1,6 +1,8 @@
-// 펫 오버레이 (DESIGN.md 8.1 "펫 (앱)" 위치·클릭 통과·말풍선).
-// 앱 셸의 Stack에 [PetLayer] 하나만 얹는다. 펫 그림은 IgnorePointer라 그 자리 클릭도 아래로 가고,
-// 클릭을 받는 것은 말풍선뿐이다. 오버레이의 나머지 영역은 hit test 대상이 아니다.
+// 펫 오버레이 (DESIGN.md 8.1 "펫 (앱)" 위치·끌어 옮기기·커서·흐리게·말풍선).
+// 앱 셸의 Stack에 [PetLayer] 하나만 얹는다. 펫은 끌어서 창 안 아무 데나 옮기고(놓은 자리를 저장),
+// 오른쪽 클릭이면 펫 빠른 패널을 연다. 펫 위 커서는 Windows 기본 손 모양(`click`).
+// 빠른 패널처럼 펫 위를 덮는 화면은 [PetGripArea]로 같은 끌기를 넘겨준다.
+// 클릭을 받는 것은 펫 그림과 말풍선뿐이고 오버레이의 나머지 영역은 hit test 대상이 아니다.
 
 import 'dart:math' as math;
 
@@ -11,10 +13,12 @@ import '../theme/tokens.dart';
 import '../ui/dialog_kit.dart';
 import 'pet_controller.dart';
 import 'pet_figure.dart';
+import 'pet_grip.dart';
 import 'pet_mood.dart';
+import 'pet_quick.dart' show showPetQuickPanel;
 import 'pet_settings.dart';
 
-/// 상단 바 펫 버튼이 컨트롤러를 찾는 곳. 없으면(테스트) 버튼이 숨는다.
+/// 사이드바 아래쪽 펫 버튼(빠른 패널)이 컨트롤러를 찾는 곳. 없으면(테스트) 버튼이 숨는다.
 class PetScope extends InheritedNotifier<PetController> {
   const PetScope({super.key, required PetController controller, required super.child}) : super(notifier: controller);
 
@@ -22,18 +26,12 @@ class PetScope extends InheritedNotifier<PetController> {
       context.dependOnInheritedWidgetOfExactType<PetScope>()?.notifier;
 }
 
-/// 사이드바 위치에서 창 아래로부터의 거리: 사이드바 연결 상태 줄(약 49px) 위.
-const petSidebarBottom = 56.0;
-const petEdge = S.s3;
+/// 펫과 창 가장자리 사이 최소 여백. 0이라 창 끝까지 붙여 놓을 수 있다(2026-12-01 사용자 요청).
+const petEdge = 0.0;
 
-/// 실제로 그리는 펫 크기. 설정 값([size], 48~320)을 위치·창 크기에 맞춰 줄인다:
-/// 사이드바 위치는 사이드바 폭 안(양쪽 [petEdge]), 어느 위치든 창 짧은 변의 절반까지. 최소 48.
-double petDisplaySize(int size, PetPosition position, {required double sidebarWidth, required Size window}) {
-  var d = size.toDouble();
-  if (position == PetPosition.sidebar) d = math.min(d, sidebarWidth - petEdge * 2);
-  d = math.min(d, window.shortestSide / 2);
-  return math.max(d, minPetSize.toDouble());
-}
+/// 실제로 그리는 펫 크기. 설정 값([size], 48~320)을 창 짧은 변의 절반까지 줄인다. 최소 48.
+double petDisplaySize(int size, {required Size window}) =>
+    math.max(math.min(size.toDouble(), window.shortestSide / 2), minPetSize.toDouble());
 
 String petMoodLabel(PetMood m) => switch (m) {
   PetMood.idle => L.petMoodIdle,
@@ -42,71 +40,230 @@ String petMoodLabel(PetMood m) => switch (m) {
   PetMood.done => L.petMoodDone,
 };
 
-/// 셸 Stack의 자식으로 넣는다. [sidebarWidth]는 사이드바 위젯의 폭 상수.
-class PetLayer extends StatelessWidget {
-  const PetLayer({super.key, required this.pet, required this.sidebarWidth});
-  final PetController pet;
-  final double sidebarWidth;
+/// 펫 위 마우스 영역: Windows 기본 손 커서를 보이고 끌기·오른쪽 클릭을 [grip]에 넘긴다.
+/// 펫 층 안의 펫 그림과, 펫 위를 덮는 화면(빠른 패널)의 투명한 손잡이가 같이 쓴다.
+class PetGripArea extends StatelessWidget {
+  const PetGripArea({super.key, required this.grip, this.onSecondaryTap, this.child});
+  final PetGrip grip;
+  final VoidCallback? onSecondaryTap;
+  final Widget? child;
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: pet,
-    builder: (context, _) {
-      final s = pet.settings;
-      if (!s.enabled) return const Positioned(left: 0, top: 0, child: SizedBox.shrink());
-      final sidebar = s.position == PetPosition.sidebar;
-      final size = petDisplaySize(s.size, s.position, sidebarWidth: sidebarWidth, window: MediaQuery.sizeOf(context));
-      final bubble = pet.bubble;
-      final figure = IgnorePointer(
-        child: Semantics(
-          label: petMoodLabel(pet.mood),
-          child: PetFigure(
-            key: const ValueKey('pet-figure'),
-            mood: pet.mood,
-            art: pet.artFor(pet.mood),
-            size: size,
-          ),
-        ),
-      );
-      final column = Column(
-        key: const ValueKey('pet-layer'),
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: sidebar ? CrossAxisAlignment.start : CrossAxisAlignment.end,
-        children: [
-          AnimatedSwitcher(
-            duration: const Duration(milliseconds: 160),
-            transitionBuilder: (child, a) => FadeTransition(
-              opacity: a,
-              child: SlideTransition(
-                position: Tween(begin: const Offset(0, 0.15), end: Offset.zero).animate(a),
-                child: child,
-              ),
-            ),
-            child: bubble == null
-                ? const SizedBox.shrink(key: ValueKey('pet-no-bubble'))
-                : Padding(
-                    key: const ValueKey('pet-bubble'),
-                    // 대기 중에 펫이 뛰어올라도 말풍선을 덮지 않게 그 높이만큼 띄운다.
-                    padding: EdgeInsets.only(bottom: S.s1 + 2 + petPeakRise(PetMood.waiting, size)),
-                    child: PetBubbleView(
-                      bubble: bubble,
-                      tailLeft: sidebar,
-                      tailInset: size / 2,
-                      maxWidth: sidebar ? sidebarWidth - petEdge * 2 : 280,
-                      onTap: pet.openFirstWaiting,
-                    ),
-                  ),
-          ),
-          figure,
-        ],
-      );
-      // 펫은 매 프레임 움직이므로 자기 칠하기 범위에 둔다. 없으면 펫 한 프레임마다 셸 전체를 다시 칠한다.
-      final layer = RepaintBoundary(child: column);
-      return sidebar
-          ? Positioned(left: petEdge, bottom: petSidebarBottom, child: layer)
-          : Positioned(right: petEdge, bottom: petEdge, child: layer);
-    },
+  Widget build(BuildContext context) => MouseRegion(
+    key: const ValueKey('pet-grip'),
+    // Windows에는 손바닥(grab) 커서가 없어 Flutter `grab`은 화살표로 나온다. 링크 위와 같은 기본 손을 쓴다.
+    cursor: SystemMouseCursors.click,
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onPanDown: (d) => grip.handler?.down(d.globalPosition),
+      onPanStart: (_) => grip.handler?.start(),
+      onPanUpdate: (d) => grip.handler?.update(d.globalPosition),
+      onPanEnd: (_) => grip.handler?.end(),
+      onPanCancel: () => grip.handler?.cancel(),
+      onSecondaryTapUp: onSecondaryTap == null ? null : (_) => onSecondaryTap!(),
+      child: child ?? const SizedBox.expand(),
+    ),
   );
+}
+
+/// 셸 Stack의 자식으로 넣는다.
+class PetLayer extends StatefulWidget {
+  const PetLayer({super.key, required this.pet});
+  final PetController pet;
+
+  @override
+  State<PetLayer> createState() => _PetLayerState();
+}
+
+class _PetLayerState extends State<PetLayer> implements PetPointerHandler {
+  final _area = GlobalKey();
+  final _figure = GlobalKey();
+
+  /// 끄는 중인 펫 그림의 왼쪽·아래 (오버레이 좌표, y는 아래에서 잰다). 놓으면 저장하고 null.
+  Offset? _drag;
+
+  /// 누른 곳(화면 좌표)과 그때 펫 자리. 끌기 문턱만큼 펫이 커서보다 늦게 따라오지 않게 누른 곳 기준으로 옮긴다.
+  Offset? _grab;
+  Offset? _grabAt;
+
+  /// 마지막으로 그린 오버레이 크기·펫 크기·펫 자리.
+  Size _size = Size.zero;
+  double _petSize = 0;
+  Offset _at = Offset.zero;
+
+  PetController get pet => widget.pet;
+  PetGrip get grip => pet.grip;
+
+  @override
+  void initState() {
+    super.initState();
+    grip.handler = this;
+  }
+
+  @override
+  void didUpdateWidget(PetLayer old) {
+    super.didUpdateWidget(old);
+    if (old.pet != widget.pet) {
+      if (old.pet.grip.handler == this) old.pet.grip.handler = null;
+      grip.handler = this;
+    }
+  }
+
+  @override
+  void dispose() {
+    if (grip.handler == this) grip.handler = null;
+    grip.setRect(null);
+    super.dispose();
+  }
+
+  static double _range(double side, double size) => math.max(0.0, side - size - petEdge * 2);
+
+  Offset _rest(PetSettings s, Size area, double size) =>
+      Offset(petEdge + s.x * _range(area.width, size), petEdge + s.y * _range(area.height, size));
+
+  Offset _clamp(Offset o, Size area, double size) => Offset(
+    o.dx.clamp(petEdge, petEdge + _range(area.width, size)).toDouble(),
+    o.dy.clamp(petEdge, petEdge + _range(area.height, size)).toDouble(),
+  );
+
+  // ---- PetPointerHandler: 펫 그림과 빠른 패널 손잡이가 같이 부른다 ----
+
+  @override
+  void down(Offset global) {
+    _grab = global;
+    _grabAt = _at;
+  }
+
+  @override
+  void start() => setState(() => _drag = _at);
+
+  @override
+  void update(Offset global) {
+    final from = _grab ?? global, base = _grabAt ?? _at;
+    final moved = global - from;
+    setState(() => _drag = _clamp(base + Offset(moved.dx, -moved.dy), _size, _petSize));
+  }
+
+  /// 놓은 자리를 비율로 저장한다. 움직이지 않았으면 저장하지 않는다.
+  @override
+  void end() {
+    final d = _drag;
+    if (d == null) return;
+    setState(() => _drag = null);
+    final before = _clamp(_rest(pet.settings, _size, _petSize), _size, _petSize);
+    if ((d - before).distance < 1) return;
+    double frac(double v, double side) {
+      final r = _range(side, _petSize);
+      return r <= 0 ? 0 : (v - petEdge) / r;
+    }
+
+    pet.setPlace(frac(d.dx, _size.width), frac(d.dy, _size.height));
+  }
+
+  /// 취소(다른 제스처가 가져감 등)면 저장하지 않고 원래 자리로.
+  @override
+  void cancel() => setState(() => _drag = null);
+
+  void _openPanel() {
+    final box = _figure.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return;
+    showPetQuickPanel(context, pet: pet, anchor: box.localToGlobal(Offset.zero) & box.size);
+  }
+
+  /// 그린 뒤 펫 그림의 화면 좌표를 [grip]에 알린다(빠른 패널 손잡이가 그 자리를 덮는다).
+  void _publishRect() {
+    if (!mounted) return;
+    final box = _figure.currentContext?.findRenderObject();
+    grip.setRect(box is RenderBox && box.hasSize && box.attached ? box.localToGlobal(Offset.zero) & box.size : null);
+  }
+
+  @override
+  Widget build(BuildContext context) => Positioned.fill(
+    child: ListenableBuilder(
+      listenable: pet,
+      builder: (context, _) => LayoutBuilder(builder: (context, box) => _build(context, box.biggest)),
+    ),
+  );
+
+  Widget _build(BuildContext context, Size area) {
+    final s = pet.settings;
+    // 빈 Stack은 hit test 대상이 아니다: 펫을 끄면 오버레이 전체가 아래로 통과한다.
+    if (!s.enabled) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => grip.setRect(null));
+      return const Stack();
+    }
+    final size = petDisplaySize(s.size, window: MediaQuery.sizeOf(context));
+    final at = _clamp(_drag ?? _rest(s, area, size), area, size);
+    _size = area;
+    _petSize = size;
+    _at = at;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _publishRect());
+    // 말풍선은 펫이 화면 왼쪽 절반이면 왼쪽 정렬(꼬리 왼쪽), 오른쪽 절반이면 오른쪽 정렬.
+    final leftSide = at.dx + size / 2 <= area.width / 2;
+    final bubble = pet.bubble;
+    // 흐리게: 펫 그림만. 말풍선은 그대로 읽힌다. 0이어도 Opacity를 늘 둔다: 0일 때만 빼면 흐리게를 켜고 끌 때
+    // 위젯 구조가 바뀌어 PetFigure가 새로 만들어지고, 움직임 시계와 구운 그림이 처음으로 돌아가 펫이 튄다.
+    // (불투명도 1이면 Opacity는 따로 합성하지 않고 그대로 그린다.)
+    final Widget art = Opacity(
+      key: const ValueKey('pet-fade-art'),
+      opacity: 1 - s.fade,
+      child: PetFigure(key: const ValueKey('pet-figure'), mood: pet.mood, art: pet.artFor(pet.mood), size: size),
+    );
+    final figure = Tooltip(
+      message: L.petDragHint,
+      waitDuration: const Duration(milliseconds: 900),
+      child: PetGripArea(
+        key: _figure,
+        grip: grip,
+        onSecondaryTap: _openPanel,
+        child: Semantics(label: petMoodLabel(pet.mood), child: art),
+      ),
+    );
+    final column = Column(
+      key: const ValueKey('pet-layer'),
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: leftSide ? CrossAxisAlignment.start : CrossAxisAlignment.end,
+      children: [
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 160),
+          transitionBuilder: (child, a) => FadeTransition(
+            opacity: a,
+            child: SlideTransition(
+              position: Tween(begin: const Offset(0, 0.15), end: Offset.zero).animate(a),
+              child: child,
+            ),
+          ),
+          child: bubble == null
+              ? const SizedBox.shrink(key: ValueKey('pet-no-bubble'))
+              : Padding(
+                  key: const ValueKey('pet-bubble'),
+                  // 대기 중에 펫이 뛰어올라도 말풍선을 덮지 않게 그 높이만큼 띄운다.
+                  padding: EdgeInsets.only(bottom: S.s1 + 2 + petPeakRise(PetMood.waiting, size)),
+                  child: PetBubbleView(
+                    bubble: bubble,
+                    tailLeft: leftSide,
+                    tailInset: size / 2,
+                    maxWidth: 280,
+                    onTap: pet.openFirstWaiting,
+                  ),
+                ),
+        ),
+        figure,
+      ],
+    );
+    // 펫은 매 프레임 움직이므로 자기 칠하기 범위에 둔다. 없으면 펫 한 프레임마다 셸 전체를 다시 칠한다.
+    final layer = RepaintBoundary(child: column);
+    return Stack(
+      key: _area,
+      clipBehavior: Clip.none,
+      children: [
+        // 펫 그림의 한쪽 끝을 고정한다: 말풍선이 펫보다 넓어도 펫이 밀리지 않는다.
+        leftSide
+            ? Positioned(left: at.dx, bottom: at.dy, child: layer)
+            : Positioned(right: area.width - at.dx - size, bottom: at.dy, child: layer),
+      ],
+    );
+  }
 }
 
 /// 말풍선: 개수 + 첫 대기 세션 이름. 꼬리가 펫 쪽을 가리킨다. 누르면 그 세션 크게 보기.
