@@ -11,6 +11,7 @@ import '../theme/tokens.dart';
 import 'common.dart';
 import 'dashboard.dart';
 import 'focus_screen.dart';
+import 'hooks_connect.dart';
 import 'permission_actions.dart';
 import 'project_home.dart';
 import 'session_card.dart';
@@ -35,7 +36,8 @@ class MainArea extends StatelessWidget {
   Widget build(BuildContext context) {
     final focused = controller.focused;
     final live = controller.status == ConnectionStatus.open || controller.status == ConnectionStatus.reconnecting;
-    final Widget leading;
+    // 크게 보기는 머리줄 없이 탭 줄부터 (DESIGN.md 8.1, 13장 2026-12-01). 돌아가기는 사이드바 "전체 세션".
+    final Widget? leading;
     final Widget body;
     if (!live) {
       leading = const SizedBox.shrink();
@@ -47,7 +49,7 @@ class MainArea extends StatelessWidget {
       leading = DashboardLeading(controller: controller);
       body = Dashboard(key: const ValueKey('dashboard'), controller: controller);
     } else if (focused != null) {
-      leading = _FocusHeader(controller: controller, session: focused);
+      leading = null;
       body = FocusScreen(controller: controller, session: focused);
     } else if (_homeProject() case final pr?) {
       // 살아 있는 세션이 없는 프로젝트: 터미널 자리에 빈 화면 (DESIGN.md 8.1 "사이드바 트리와 프로젝트 = 터미널").
@@ -55,14 +57,21 @@ class MainArea extends StatelessWidget {
       body = ProjectHome(key: ValueKey('home-${pr.id}'), controller: controller, project: pr);
     } else {
       leading = _BoardHeader(controller: controller);
-      body = BoardGrid(controller: controller);
+      // hook이 없거나 경로가 낡았으면 보드(빈 상태 포함) 위에 연결 카드 (DESIGN.md 8.1 "Claude Code 연결 카드").
+      body = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          HooksConnectCard(controller: controller),
+          Expanded(child: BoardGrid(controller: controller)),
+        ],
+      );
     }
     final error = controller.actionError;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         // 테마·언어 전환과 펫 버튼은 설정 창으로 옮겼다 (DESIGN.md 8.1 "M6.0 UI 개편").
-        TopBar(leading: leading),
+        if (leading != null) TopBar(leading: leading),
         if (error != null) ErrorBanner(message: error, onClose: controller.clearActionError),
         Expanded(child: body),
       ],
@@ -193,13 +202,13 @@ class BoardGrid extends StatelessWidget {
     final filter = controller.filter;
     final list = board.filtered(filter);
     if (list.isEmpty) {
-      // 범위 전체가 비었으면 hook 설치 명령과 [+ 새 세션], 필터로 비었으면 제목·설명만 (8.1 "M6.0 UI 개편" 빈 상태).
+      // 범위 전체가 비었으면 [+ 새 세션], 필터로 비었으면 제목·설명만 (8.1 "M6.0 UI 개편" 빈 상태).
+      // hook 설치는 명령 칩 대신 위 연결 카드가 맡는다(#40).
       final all = filter is AllFilter;
       return EmptyState(
         icon: all ? Icons.terminal : Icons.filter_alt_outlined,
         title: all ? L.boardEmptyTitle : L.boardEmptyFilteredTitle,
         lines: [all ? L.boardEmpty : L.boardEmptyFiltered],
-        command: all ? 'pitwall init' : null,
         action: all
             ? PwButton(
                 key: const ValueKey('empty-new-session'),
@@ -406,85 +415,6 @@ class _GroupHeader extends StatelessWidget {
         const SizedBox(width: 6),
         Expanded(child: Container(height: 1, color: p.line)),
       ],
-    );
-  }
-}
-
-class _FocusHeader extends StatelessWidget {
-  const _FocusHeader({required this.controller, required this.session});
-  final BoardController controller;
-  final Session session;
-
-  static const _narrowBelow = 420.0;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.pal;
-    final s = session;
-    return LayoutBuilder(
-      builder: (context, box) {
-        // 아주 좁으면 상태 배지를 빼고 돌아가기는 아이콘만. 세션 중지는 탭 ×가 맡는다 (DESIGN.md 8.1 "탭 닫기").
-        final narrow = box.maxWidth < _narrowBelow;
-        return Row(
-          children: [
-            // 돌아가기 라벨과 세션 이름은 자리가 모자라면 함께 말줄임한다 (영어 라벨이 더 길 수 있다).
-            Expanded(
-              child: Row(
-                children: [
-                  if (narrow)
-                    Tooltip(
-                      message: L.detailBack,
-                      child: HoverSurface(
-                        onTap: controller.closeSession,
-                        radius: R.sm,
-                        padding: const EdgeInsets.all(S.s1 + 2),
-                        child: Icon(Icons.arrow_back, size: 14, color: p.fg2),
-                      ),
-                    )
-                  else
-                    Flexible(
-                      child: HoverSurface(
-                        onTap: controller.closeSession,
-                        radius: R.sm,
-                        padding: const EdgeInsets.symmetric(horizontal: S.s2, vertical: S.s1 + 2),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.arrow_back, size: 14, color: p.fg2),
-                            const SizedBox(width: S.s1 + 2),
-                            Flexible(
-                              child: Text(
-                                L.detailBack,
-                                maxLines: 1,
-                                softWrap: false,
-                                overflow: TextOverflow.ellipsis,
-                                style: F.text(size: 13, color: p.fg2),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  const SizedBox(width: S.s3),
-                  Flexible(
-                    flex: 2,
-                    child: Text(
-                      s.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: F.text(weight: 590, color: p.fg),
-                    ),
-                  ),
-                  if (!narrow) ...[
-                    const SizedBox(width: S.s2),
-                    Flexible(child: StatusBadge(s.status, shrink: true)),
-                  ],
-                ],
-              ),
-            ),
-          ],
-        );
-      },
     );
   }
 }

@@ -184,6 +184,12 @@ pitwall/
 - 각 hook의 명령: `"<pitwall 실행 파일 절대 경로>" hook <EventName>`. PATH에 의존하지 않는다 (개발 빌드, Windows PATH 문제).
 - `--uninstall` 식별 규칙: 명령 문자열에 pitwall 실행 파일 이름(`pitwall` 또는 `pitwall.exe`)과 ` hook `이 함께 들어간 항목만 제거한다.
 - matcher는 쓰지 않는다 (모든 도구, 모든 notification_type).
+- **앱에서 연결하기 (#40, 2026-11-30)**: 사용자가 `pitwall init`을 손으로 치지 않아도 되게 서버가 같은 일을 API로 한다(`GET /api/hooks/status`·`GET /api/hooks/preview`·`POST /api/hooks/install`·`POST /api/hooks/uninstall`, 6.1). CLI `pitwall init`은 그대로 둔다.
+  - 병합·백업·임시 파일 후 바꿔 넣기·`--uninstall` 식별 규칙은 `pitwall-cli/src/init.rs` **한 곳**의 함수를 CLI와 API가 같이 쓴다(`init::status`, `init::preview`, `init::apply`). 규칙은 위와 같다. 확인(y/N)은 CLI에서는 터미널, 앱에서는 미리 보기 대화상자의 [추가] 버튼이다.
+  - 대상 파일은 서버의 `AppState.claude_settings`(기본 `~/.claude/settings.json`), 명령에 넣는 실행 파일은 `AppState.hook_exe`(기본 지금 서버 실행 파일 `current_exe`, 정규화). 둘 다 주입할 수 있고, 테스트 빌드의 기본값은 없음(None → 503)이라 테스트가 실제 사용자 설정을 건드릴 수 없다.
+  - 상태: `installed` = 등록할 8개 이벤트 모두에 지금 실행 파일 경로의 pitwall 명령이 있다. `missing` = pitwall 명령이 하나도 없다(파일이 없어도). `outdated` = pitwall 명령은 있지만 일부 이벤트가 빠졌거나 실행 파일 경로가 지금 서버와 다르다(예: 앱을 옮겨 설치함). 비교는 `hook_command`로 만든 문자열 그대로.
+  - 파일이 JSON으로 읽히지 않거나 모양이 다르면 쓰지 않고 422 `{ error }`(CLI와 같은 문구).
+  - 다른 `/api/*`처럼 토큰·Origin·Host 검사 범위 안이다. 요청 본문은 받지 않는다(경로·명령은 서버가 정한다). 파일 I/O는 `spawn_blocking`.
 
 ### 4.2 `pitwall hook <event>` 서브커맨드
 curl 대신 자체 서브커맨드를 쓴다. Windows와 macOS에서 똑같이 동작하고, 토큰 처리와 실패 처리를 한 곳에서 할 수 있다.
@@ -204,7 +210,7 @@ curl 대신 자체 서브커맨드를 쓴다. Windows와 macOS에서 똑같이 �
 | `PostToolUse` | `session_id`, `tool_name` | "현재 작업" 표시를 지운다 (도구 실행이 끝났다는 뜻). 별도 활동 로그는 M1에 두지 않는다 (13장 결정 기록) |
 | `Notification` | `session_id`, `message`, `title`(선택), `notification_type` | `notification_type`으로 판별 (2.1). 알림 발송 |
 | `PermissionRequest` | `session_id`, `tool_name`, `tool_input` | `needs_permission`, 대기 요청 생성 (4.4) |
-| `Stop` | `session_id`, `last_assistant_message` | 상태 `idle` |
+| `Stop` | `session_id`, `last_assistant_message`, `background_tasks` | 상태 `idle`. 단 `background_tasks`가 비어 있지 않으면(백그라운드 셸·하위 에이전트·모니터 등이 아직 돌고 있어 Claude가 끝나면 스스로 다시 일한다) `working`으로 두고 "현재 작업"을 `background: N task(s)`로 둔다. 배열 항목의 내용(`status` 값 등)은 문서에 정해져 있지 않으므로 개수만 쓴다. 필드가 없으면(옛 Claude Code) 비어 있는 것으로 본다. 다시 일하기 시작하면 hook(`UserPromptSubmit` 등)이 와서 그대로 `working`이다 |
 | `SessionEnd` | `session_id`, `reason`(`clear`/`resume`/`logout`/`prompt_input_exit`/`other`) | 상태 `ended`. SessionEnd hook 전체 예산이 1.5초이므로 전송 타임아웃 1초를 넘기지 않는다 |
 
 - `cwd` 매칭 규칙: 등록된 프로젝트 경로 또는 그 프로젝트의 worktree 경로(`git worktree list --porcelain`으로 구함) 아래면 그 프로젝트 소속이다. 어디에도 안 맞으면 "미분류" 프로젝트로 보여 주고, UI에서 등록을 제안한다.
@@ -255,7 +261,7 @@ Claude Code ─▶ pitwall hook PermissionRequest ─▶ POST /hooks/PermissionR
   - 다시 묶기: 묶인 세션이 끝난 상태(`/clear` 뒤의 `SessionEnd` 등)에서 같은 tag로 새 `session_id`가 오면 그 id로 다시 묶는다. 묶인 세션이 살아 있는데 다른 `session_id`가 같은 tag로 오면(세션 안에서 띄운 하위 claude가 env를 물려받은 경우) 그 hook은 observed로 처리한다.
   - `pty.*` 메시지의 `session_id`는 현재 id와 tag 문자열 둘 다 받는다 (id가 바뀌는 사이의 경합 방지). `pty.output`은 보낼 때의 현재 id를 쓴다.
 - Windows ConPTY 시작 질의: ConPTY는 시작할 때 커서 위치 질의(`ESC[6n`)를 보내고 답이 올 때까지 프로세스를 멈춘다. 브라우저가 붙지 않아도 claude가 시작되도록, 첫 출력이 이 질의로 시작하면 서버가 떼어 내고 `ESC[1;1R`로 답한다. 이것 말고는 출력을 해석하지 않는다.
-- 프로세스 종료: exit code 0이면 `ended`, 아니면 `failed`. 중지 API는 먼저 `stopped`로 바꾼 뒤 프로세스를 죽인다. 종료 후에도 링버퍼는 남겨 마지막 화면을 볼 수 있다.
+- 프로세스 종료: exit code 0이면 `ended`, 아니면 `failed`. 중지 API는 먼저 `stopped`로 바꾼 뒤 프로세스를 죽인다. 종료 후에도 링버퍼는 남겨 마지막 화면을 볼 수 있다. 끝난 PTY는 최근 16개까지만 남기고, 보드에서 세션을 지우면 그 PTY도 지운다(M6.7).
 - 실행 파일: `PATH`에서 `claude`를 찾는다 (Windows는 `PATHEXT`). Windows에서 찾은 파일이 `.cmd`/`.bat`(npm 설치)이면 인자가 `cmd.exe` 규칙으로 다시 해석되므로, 첫 지시에 `cmd.exe` 특수 문자(`" % ^ & | < > ! ( )`, 줄바꿈)가 있으면 실행하지 않고 오류를 낸다.
 
 ### 4.6 새 세션 만들기
@@ -418,6 +424,10 @@ enum PendingRequest {
 | GET | `/api/projects/:id/usage` | 프로젝트(루트 + 모든 worktree)의 토큰 사용량과 비용. 없는 프로젝트 404 |
 | GET | `/api/health` | 살아 있는 서버인지 확인 (7.2). 토큰 필요. `{ pid, version }`. 다른 상태를 건드리지 않는 가벼운 응답 |
 | POST | `/hooks/:event` | `pitwall hook` 전용 |
+| GET | `/api/hooks/status` | Claude Code hook 설치 상태 (4.1). `{ state: "installed" \| "missing" \| "outdated", settings_path }`. 읽기만 한다 |
+| GET | `/api/hooks/preview` | 설치하면 바뀔 내용. `{ settings_path, changes: [{ event, command, action: "add" \| "update" }], diff, backup }`(`backup` = 지금 파일이 있어 백업이 생긴다). 쓰지 않는다 |
+| POST | `/api/hooks/install` | 백업 후 병합해서 쓴다. `{ state, settings_path, changed, backup_path }`(`backup_path`는 백업이 없으면 null) |
+| POST | `/api/hooks/uninstall` | pitwall 항목만 지운다. 응답 모양은 install과 같다 |
 | GET | `/api/sessions/resumable` | 이어서 할 수 있는 세션 목록 (M6.3, 아래 세부) |
 | POST | `/api/sessions/resumable/:session_id/resume` | 같은 위치에서 `claude --resume <session_id>`를 owned로 띄운다. 201 + 세션 |
 | DELETE | `/api/sessions/resumable/:session_id` | 목록과 `sessions.json`에서만 지운다(git·폴더는 건드리지 않음). 204 |
@@ -490,6 +500,7 @@ enum PendingRequest {
 - `pty.input` `{ session_id, data }`
 - `pty.resize` `{ session_id, cols, rows }`
 - `pty.attach` `{ session_id }` (링버퍼 내용 먼저 받기)
+- `pty.detach` `{ session_id }` (그 연결의 출력 전달 멈추기, M6.7. 다시 attach하면 링버퍼부터)
 
 ---
 
@@ -509,7 +520,7 @@ pitwall은 프로세스를 실행하고 권한 요청에 답할 수 있다. 다�
 4. 메모리 편집 API는 등록된 프로젝트 경로 아래의 허용된 파일(`CLAUDE.md`, `CLAUDE.local.md`, `.claude/**`의 텍스트 파일)만 다룬다. `..` 같은 경로 탈출을 막는다.
 5. 서버 로그에 프롬프트 내용과 도구 입력을 기본으로 남기지 않는다.
 6. 텔레메트리 없음.
-7. 외부 접속은 앱의 업데이트 확인(M6.6, `api.github.com` 최신 릴리스 읽기) 하나뿐이다. 토큰·사용자 정보를 보내지 않고, 설정 `update_check`를 끄면 사용자가 [지금 확인]을 누르기 전에는 접속하지 않는다. 내려받기와 sha256 검증은 install.ps1이 한다.
+7. 외부 접속은 앱의 업데이트뿐이다: 확인(M6.6, `api.github.com` 최신 릴리스 읽기)과, 사용자가 [업데이트]를 눌렀을 때 그 릴리스의 zip·`.sha256` 자산 내려받기(M6.8, `github.com/lima1016/pitwall/releases/download/…`와 그 리디렉션). 토큰·사용자 정보를 보내지 않고, 설정 `update_check`를 끄면 사용자가 [지금 확인]을 누르기 전에는 접속하지 않는다. sha256 검증은 앱이 한다.
 
 ### 7.1 Flutter 데스크톱 클라이언트 인증 (M5)
 
@@ -700,7 +711,7 @@ pitwall은 프로세스를 실행하고 권한 요청에 답할 수 있다. 다�
     - **2026-12-01 오른쪽 패널 (worktree)** (목업 `docs/mockups/worktree-tab.html`, 13장): 크게 보기 오른쪽에 접었다 펼 수 있는 패널을 둔다. 왼쪽 사이드바(프로젝트 목록)는 그대로다. 패널은 지금 세션(활성 칸)의 프로젝트를 보여 준다.
       - 머리줄: 패널 이름 [worktree] / [새로고침] / [접기 ›]. 접으면 오른쪽 끝에 얇은 줄(28px)이 남고 그 줄을 누르면 다시 편다. 키 `Ctrl+Shift+E`로도 접고 편다(분할 키와 같은 방법으로 터미널보다 먼저 받고, 대화상자가 떠 있으면 양보한다). 목업의 `Ctrl+B`는 Claude Code가 "실행 중 명령을 백그라운드로" 쓰는 키라 쓰지 않는다. 탭 줄에는 패널 버튼을 두지 않는다.
       - 열림/닫힘은 사용자가 바꾸기 전까지 "자동"이다: 크게 보기 너비가 980px 이상이면 열림, 좁으면 닫힘. 사용자가 바꾸면 그 값을 컨트롤러에 둔다(크게 보기를 다녀와도 남고, 저장하지 않는다). 좁은 창에서 열면 패널이 터미널 위에 겹쳐 뜬다(칸 크기를 줄이지 않는다).
-      - 내용: `GET /api/projects/:id/git`의 `worktrees`(bare 제외). 메인 폴더(프로젝트 경로)를 맨 위에 "메인 폴더"로, 나머지는 브랜치 이름 순. 카드마다 브랜치(detached면 "detached HEAD"), 경로(말줄임, 전체는 툴팁), 그 경로에서 도는 세션들(세션 `workspace`와 경로 비교 키가 같은 것, 상태 점·이름·상태. 누르면 그 세션 크게 보기). 카드 [여기서 세션 시작]은 메인 폴더면 `main_folder`, 아니면 `existing_worktree`(그 경로)로 `createSession`을 바로 보낸다(첫 지시 없음, 사이드바 [▶]와 같은 결). 맨 위 [새 worktree…]는 그 프로젝트를 고른 새 세션 창을 연다.
+      - 내용: `GET /api/projects/:id/git`의 `worktrees`(bare 제외). 메인 폴더(프로젝트 경로)를 맨 위에 "메인 폴더"로, 나머지는 브랜치 이름 순. 카드마다 브랜치(detached면 "detached HEAD"), 경로(말줄임, 전체는 툴팁), 그 경로에서 도는 세션들(세션 `workspace`와 경로 비교 키가 같은 것, 상태 점·이름·상태. 누르면 그 세션 크게 보기. pitwall이 띄운 살아 있는 세션(`canStop`)은 줄 끝에 [⏹ 중지]: 분할 칸 머리줄과 같은 중지 확인창을 거쳐야만 stop, 중지 중엔 비활성. observed·끝난 세션에는 두지 않는다). 카드 [여기서 세션 시작]은 메인 폴더면 `main_folder`, 아니면 `existing_worktree`(그 경로)로 `createSession`을 바로 보낸다(첫 지시 없음, 사이드바 [▶]와 같은 결). 맨 위 [새 worktree…]는 그 프로젝트를 고른 새 세션 창을 연다.
       - 프로젝트가 바뀌거나 그 프로젝트 세션들의 작업 폴더 모음이 바뀌면(새 worktree 세션이 생김) 다시 읽는다. 미분류 세션이면 "등록된 프로젝트의 세션만 worktree를 볼 수 있습니다" 한 줄. 연결이 없거나 git 실패는 패널 안 오류 한 줄과 [새로고침].
       - 바뀐 파일 수, 파일 트리, [파일 보기]는 다음 단계(파일 탭, 새 서버 API)에서 넣는다.
     - 배치는 이진 트리다. 나누면 활성 칸 자리가 [기존 칸 | 새 칸](또는 위/아래)으로 바뀌고 비율은 반반. 같은 칸 위젯은 `GlobalKey`로 옮겨 붙여 터미널 상태(스크롤, 포커스, 구독)가 그대로다.
@@ -800,6 +811,7 @@ pitwall은 프로세스를 실행하고 권한 요청에 답할 수 있다. 다�
     - **작업 중 카드**: 제목 + pill("작업 중"/"시작 중", 오른쪽 1/4이 빈 고리 `RunSpinner`가 한 바퀴 1.6초로 천천히 돈다. 매 vsync가 아니라 12단계로 끊어(133ms마다 한 칸, `Timer`) 돌아 그 사이에는 프레임을 요청하지 않는다(13장 2026-12-01). 화면의 모든 고리가 시계(`Timer`) 하나를 같이 쓰고, 보이는 고리가 없으면 시계도 멈춘다(고리마다 따로 돌면 위상이 어긋나 고리 수만큼 창을 더 자주 다시 그린다). 접근성 "애니메이션 줄이기"(`MediaQuery.disableAnimations`)면 멈춘 고리, `TickerMode`가 꺼진 곳에서는 프레임을 요청하지 않는다. 테스트 공통 설정(`test/flutter_test_config.dart`)은 애니메이션 줄이기를 켜서 `pumpAndSettle`이 끝나게 하고, 도는 동작은 따로 켜고 확인한다), 메타 줄, 현재 활동(`current_activity`가 `도구: 대상` 모양이면 도구는 mono 흐리게 + 대상, 아니면 그대로), 아래 줄: "12분째"(`started_at`부터, 없으면 비움). `stale`이면 메타 줄에 "30분 넘게 소식 없음".
     - **목록 줄** (높이 40px, 한 상자 안에 줄마다 위 `line`): 상태 아이콘(완료 = 체크 `ok`, 실패 = `bad`, 그 밖은 상태 점), 제목, "프로젝트 · 브랜치"(흐리게), 상태 글자, 경과. 끝난 세션(`ended`/`failed`/`stopped`)이면 오른쪽 끝 [×](보드에서 지우기, 기존). 목업의 "모두 지우기"와 "커밋 N개"·토큰은 새 동작·새 데이터라 넣지 않는다.
     - 카드·줄을 누르면 크게 보기(기존). 카드 안 버튼은 카드를 열지 않는다(기존).
+  - **2026-12-01 앱 크게 보기 머리줄·프로젝트 라벨 없앰, 탭 [+]** (13장): 크게 보기에서는 가운데 위 머리줄([← 전체 보기]·이름·배지)을 두지 않고 탭 줄부터 시작한다(터미널을 그만큼 크게). 이름·상태는 탭과 아래 정보 줄에 있고, 보드로 돌아가기는 사이드바 "전체 세션"(늘 보인다). 탭 줄 맨 앞의 프로젝트 이름 라벨과 구분선도 없앤다(사이드바에서 고른 프로젝트와 겹친다). 탭들 바로 뒤에 [+] 아이콘: 지금 세션 프로젝트의 메인 폴더로 바로 시작(`quickStart`, 첫 지시 없음, 사이드바 [▶]와 같은 결, 보내는 중엔 비활성, 실패는 사이드바 오류 줄). 미분류 세션이면 [+]가 없다. 새 worktree로 시작은 오른쪽 패널 [새 worktree…]. 대시보드·프로젝트 빈 화면의 머리줄은 그대로. 아래 줄의 머리줄 이야기는 이 결정 전 모습이다.
   - **크게 보기**: 머리줄([← 전체 보기]·이름·배지)과 탭 줄은 그대로. 머리줄의 [세션 중지] 버튼은 없애고 탭 닫기로 합친다(아래 "탭 닫기"). 칸 아래에 **아래 정보 줄**(높이 28px, `panel`, 위 `line`)을 창 폭 전체로 하나 둔다(2026-12-01 사용자 요청으로 오른쪽 검사 패널을 대체, 13장).
     - 보이는 것은 시작(현지 `HH:mm`, `started_at`이 없으면 그 칸째 뺌), 작업 위치(작업 폴더 mono), 브랜치(없으면 "브랜치 없음")뿐이다. 라벨은 11px 흐리게, 값은 한 줄 말줄임에 전체는 툴팁. 분할 중이면 활성 칸 세션.
     - 권한 요청은 창 폭과 관계없이 늘 터미널 위 상자(분할 중이면 칸 안) 한 벌이다.
@@ -812,7 +824,10 @@ pitwall은 프로세스를 실행하고 권한 요청에 답할 수 있다. 다�
       - 권한 응답은 보내지 않는다. 확인창 없이 owned 세션을 중지하는 경로는 없다(둘 다 테스트로 고정).
       - **분할 칸 머리줄은 바꾸지 않는다**: 칸 [닫기]는 지금처럼 레이아웃만 합치고(세션 중지 없음), owned 세션의 칸 [세션 중지] 아이콘도 그대로 둔다. 칸 닫기에 중지를 섞으면 "칸 닫기 = 화면만"이라는 규칙과 헷갈려서, 이번에는 탭만 바꾼다.
       - 보드 카드의 중지 버튼과 [×]는 그대로다.
-  - **빈 상태** (`EmptyState` 하나를 모든 패널이 쓴다): 가운데 정렬, 최대 폭 420px. 44px 둥근 상자(`surface`, `line` 테두리) 안 22px 아이콘, 제목(15px 600), 설명(`muted`), 선택인 명령 칩(`termBg`, mono, 흐린 `$` + 명령 + [복사] 아이콘 버튼 → 클립보드), 선택인 행동 버튼. 보드가 비었으면(범위 전체) 아이콘 터미널, "아직 세션이 없습니다", 설명, `pitwall init` 칩, [+ 새 세션](상단 바와 같은 동작). 필터로 비었으면 칩·버튼 없이 제목과 설명만. 서버 없음·프로젝트 빈 화면·대시보드·메모리 패널의 빈 상태도 같은 위젯이다.
+  - **빈 상태** (`EmptyState` 하나를 모든 패널이 쓴다): 가운데 정렬, 최대 폭 420px. 44px 둥근 상자(`surface`, `line` 테두리) 안 22px 아이콘, 제목(15px 600), 설명(`muted`), 선택인 명령 칩(`termBg`, mono, 흐린 `$` + 명령 + [복사] 아이콘 버튼 → 클립보드), 선택인 행동 버튼. 보드가 비었으면(범위 전체) 아이콘 터미널, "아직 세션이 없습니다", 설명, [+ 새 세션](상단 바와 같은 동작). `pitwall init` 명령 칩은 없앴다(→ 아래 "Claude Code 연결 카드", #40). 필터로 비었으면 칩·버튼 없이 제목과 설명만. 서버 없음·프로젝트 빈 화면·대시보드·메모리 패널의 빈 상태도 같은 위젯이다.
+  - **Claude Code 연결 카드** (#40, 4.1 "앱에서 연결하기"): 연결되면(서버 `open`) `GET /api/hooks/status`를 한 번 부르고(`/ws`가 다시 열릴 때마다 다시), 결과가 `missing`/`outdated`면 보드 머리줄 위(빈 상태 화면 포함, 크게 보기·대시보드에는 없음)에 카드 하나: 플러그 아이콘, 제목 "Claude Code 연결하기"(outdated면 "Claude Code 연결 다시 하기"), 설명 한 줄 "세션 상태와 권한 요청을 받으려면 Claude Code 설정에 pitwall hook을 한 번 추가해야 합니다. 기존 설정은 백업하고 다른 항목은 바꾸지 않습니다."(outdated면 "pitwall 실행 파일 위치가 바뀌어 hook 경로를 고쳐야 합니다." 한 줄을 앞에), 오른쪽 [연결하기]. 상태 요청이 실패하면(422 깨진 설정, 503 등) 카드를 그리지 않는다(앱이 고칠 수 없다, CLI 오류 문구로 안내되는 경로가 남는다).
+    - [연결하기] → **미리 보기 대화상자**: 설정 파일 경로(mono, 말줄임, 툴팁), 추가·변경될 hook 목록(이벤트 이름 + "추가"/"경로 변경", 명령 mono 한 줄 말줄임), 백업 안내("기존 파일은 `settings.json.pitwall-backup-<시각>`으로 백업합니다", 파일이 없으면 "새 파일을 만듭니다"). [취소] [추가]. **[추가]를 눌러야만** `POST /api/hooks/install`을 보낸다(미리 보기를 여는 것만으로는 쓰지 않는다). 성공하면 대화상자 안에 "연결했습니다. 이미 열려 있는 claude 세션은 다시 시작해야 반영됩니다."와 백업 경로, [닫기]. 실패하면 대화상자 안 한 줄 오류(서버 문구).
+    - 설정 창 일반 칸 아래에 "Claude Code" 묶음: 상태 한 줄(연결됨 / 연결 안 됨 / 다시 연결 필요 / 확인할 수 없음 + 설정 파일 경로), [다시 연결](미리 보기 대화상자와 같은 흐름), [연결 해제](확인 창 → `POST /api/hooks/uninstall`, pitwall 항목만 지운다). 상태가 바뀌면 보드 카드도 바로 따라간다(`BoardController.hooks`).
   - **대시보드** (목업 `#dash`, `.tile`/`.panel`/`.chart`/`.hb`. 데이터·계산 규칙은 위 "M5.4 대시보드" 그대로, 새 API 없음): 가운데 영역 여백 좌우 28 · 위 18 · 아래 28(보드와 같다).
     - **머리줄**: 제목("사용량·비용", 17px 600) + 부제 "전체 기간 · 프로젝트 N개"(12.5px `muted`) + 오른쪽 [새로고침]. 목업의 "최근 7일" 부제와 [오늘] [7일] [30일] 세그먼트는 넣지 않는다: `GET /api/projects/:id/usage`가 기간 쿼리를 받지 않고 기록 전체를 합친다(`api::get_usage` → `usage::project_usage`). 기간 필터는 서버 API가 생기면 이 자리에 붙인다.
     - **스탯 타일 4개** (`.tiles`, 최소 폭 170, 간격 16, 한 줄 높이 맞춤): 라벨 12px `muted` → 값 30px(650, 고정폭 숫자) → 부제 11.5px `faint`. 패딩 16 18 18, 반경 10, `line` 테두리. ① "세션" = 보드 세션 수 전체, 부제 "작업 중 n · 완료 n"(`countByGroup`). ② "토큰" = 총 토큰 축약(정확한 값 툴팁), 부제 "입력 X · 출력 Y"(축약). ③ "나를 기다림" = 대기 수(0보다 크면 `hot` 글자·`hotBg` 바탕·`hotLine` 테두리), 부제 "권한 요청 a · 입력 대기 b". 목업의 "권한 요청 117 · 평균 응답 9초"(기간 누적 요청 수·응답 시간)는 서버에 없는 데이터라 지금 대기 수로 바꾼다. ④ "API 환산 비용" = 합계 비용, 부제 "구독 요금과 무관한 참고값" + 정보 아이콘(툴팁 `costNoteTip`).
@@ -935,12 +950,12 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
   - 글꼴: Pretendard(본문, 한·영)와 JetBrains Mono(터미널·명령)를 앱에 넣는다(둘 다 SIL OFL, `app/assets/fonts/`, 라이선스 파일 함께). 빈 상태는 아이콘·제목·설명·명령 칩(복사)·행동 버튼.
   - 펫 SVG 크기: 사용자가 고르는 상한(512KB~20MB)을 없애고 20MB 고정 하나만 둔다. 넘으면 가져오지 않고 상한을 알려 준다. 예전 설정 값은 무시하고 다른 필드는 보존한다 (#31).
   - 완료 기준: 목업의 보드·크게 보기·대시보드·설정·빈 상태가 앱에서 같은 구조로 보인다(라이트/다크, 한/영, 좁은 창 넘침 없음). 상단 바 [+ 새 세션]과 사이드바 인박스가 동작해 M5.3 완료 기준을 채운다.
-- **M6.1 작업 = worktree, 트레이·단축키 (#32, #33)**
+- **M6.1 작업 = worktree (#32)** (트레이·단축키 #33은 뺐다, 결정 기록 2026-12-01)
   - 새 세션의 기본 위치를 "새 worktree"로 하고(브랜치 이름 자동 제안 유지), 사이드바에 프로젝트별 worktree 하위 줄(브랜치, 상태 점, main 대비 앞섬/뒤처짐)을 보인다.
   - worktree 동작: [main에 합치기](로컬 `git merge --no-ff`, 충돌이면 중단하고 그대로 보여 준다, 자동 해결 없음), [정리](worktree 제거 + 합쳐진 브랜치 삭제; 살아 있는 세션이 있거나 커밋 안 된 변경이 있으면 막는다, 확인 대화상자). 새 서버 API는 이 단계 시작 때 6.1에 적는다.
-  - 트레이 아이콘(대기 수 배지, 메뉴: 열기/대기 세션/종료)과 전역 단축키(앱 앞으로 + 첫 대기 세션). 패키지 추가 여부는 이 단계 시작 때 결정 기록에 남긴다.
+  - ~~트레이 아이콘(대기 수 배지, 메뉴: 열기/대기 세션/종료)과 전역 단축키(앱 앞으로 + 첫 대기 세션).~~ 하지 않는다(#33 닫음).
   - 완료 기준: 앱에서 새 worktree 세션을 만들고, 끝나면 main에 합치고 정리까지 앱 안에서 끝난다. 창이 닫혀 있어도 트레이에서 대기 수를 보고 단축키로 바로 연다.
-- **M6.2 diff 리뷰 루프 (#34)**
+- **M6.2 diff 리뷰 루프 (#34) — 하지 않는다** (결정 기록 2026-12-01). 아래는 기록으로만 남긴다.
   - 세션(또는 worktree)의 변경을 기준 브랜치 대비 파일별 diff로 보여 준다. 변경 줄에 메모를 달고 [에이전트에게 보내기]를 누르면 메모를 파일·줄 정보와 함께 한 덩어리 지시문으로 만들어 그 owned 세션 터미널에 입력한다(사용자가 누를 때만). observed 세션은 클립보드 복사만.
   - 완료 기준: 크게 보기에서 diff를 보고 줄 메모 몇 개를 에이전트에게 보내면 에이전트가 그 지시로 이어서 작업한다.
 - **M6.3 세션 복원 (#35)**
@@ -985,6 +1000,58 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
   - 테스트: 버전 비교·태그 형식, 세 버전 일치, 확인 응답 해석(가짜 HTTP), 자동 확인 끔이면 접속 없음, 설치 가능 판정(임시 폴더), 실행 인자·환경 변수, 설정 창·상단 바 알약 위젯, 터미널 `Alt+V`/`Ctrl+V`(텍스트 있음·없음)/`Ctrl+Shift+V`.
   - 완료 기준: 설치본(v0.2.1+)에서 다음 릴리스가 나오면 앱이 알려 주고, [업데이트] 한 번으로 새 버전이 깔려 다시 켜진다. 앱 터미널에서 이미지를 Claude Code에 붙여넣을 수 있다.
 
+- **M6.7 오래 켜 두기: 메모리·성능·안정성 (사용자 요청, 2026-12-01)**
+  - 목표: 하루 종일 켜 두어도 서버·앱 메모리가 "지금까지 연 세션 수"가 아니라 "지금 보는 것"에 비례하고, 앱이나 서버에 오류가 나면 원인이 파일에 남는다. 사용자 보고(13장 "앱 성능 2차"): 0.2.1 설치본이 하루 켜 둔 뒤 CPU 1.71코어·working set 1.3GB.
+  - **1. 측정**: `release.yml`의 수동 실행(`workflow_dispatch`)에 입력 `mode`(`release` 기본 / `profile`)를 둔다. `profile`은 `flutter build windows --profile`로 묶어 artifact `pitwall-windows-x64-profile`로만 올리고 릴리스에는 올리지 않는다(이 PC에는 Windows 빌드 도구가 없다). `scripts/measure.ps1`은 `pitwall`·`pitwall_app` 프로세스의 CPU(코어 수로 환산), working set, private bytes를 정한 간격마다 CSV로 남긴다. 전후 숫자는 13장에 적는다.
+  - **2. 서버 PTY 정리**: 끝난 PTY는 마지막 화면용 링버퍼만 남는데 지금은 서버가 꺼질 때까지 모두 남는다. (a) 보드에서 세션을 지우면(`DELETE /api/sessions/:id`) 그 세션의 PTY도 지운다. (b) 끝난 PTY는 끝난 순서로 최근 16개까지만 두고 오래된 것부터 지운다. 지운 PTY에 대한 `pty.attach`·`pitwall tail`은 지금의 "PTY 없음"과 같이 다룬다. 살아 있는 PTY는 개수 제한이 없다.
+  - **3. `pty.detach`**: 클라이언트 → 서버 `pty.detach { session_id }`는 그 연결에서 그 터미널의 출력 전달을 멈춘다. 모르는 id·attach하지 않은 터미널이면 아무 일도 없다. 다시 `pty.attach`하면 링버퍼부터 다시 온다. 서버는 attach할 때 끝난 전달 작업을 연결의 목록에서 치운다.
+    - 앱 `PtyHub`: 터미널 화면이 하나도 남지 않은 지 5초가 지난 tag는 `pty.detach`를 보내고 보관한 출력을 버린다. 5초 안에 다시 붙으면 그대로 쓴다(분할·탭 전환으로 위젯이 떨어졌다 다시 붙는 경우). 타이머는 쓰지 않고, 출력이 올 때(1초에 한 번까지)와 화면이 붙을 때 한꺼번에 훑는다: 출력이 오지 않는 터미널은 비용이 없고, 위젯이 사라진 뒤 남는 타이머도 없다. detach한 tag로 늦게 온 출력은 잡아 두지 않고 버린다. 다시 볼 때는 새로 attach해서 서버 링버퍼로 복원한다. 그래서 안 보는 세션의 출력은 앱으로 오지 않는다.
+    - 웹(`web/src/api/pty.ts`)은 이번에 바꾸지 않는다. 서버는 detach를 보내지 않는 클라이언트도 지금처럼 다룬다.
+  - **4. 터미널 스크롤백**: 칸마다 5000줄 → 3000줄. 다시 붙으면 어차피 서버 링버퍼(256KB) 만큼만 복원되고, 넓은 창에서 칸당 메모리가 약 40% 준다.
+  - **5. 셸 다시 빌드 줄이기**: `BoardController`에 알림 `shell`을 따로 둔다. 세션 upsert 중 활동 글자(`current_activity`, `last_prompt`, `updated_at`)만 바뀐 것은 `shell`을 울리지 않는다. 상태·이름·브랜치·작업 위치·프로젝트·권한 요청·stale이 바뀌거나, 그 세션이 대기(`needs_permission`/`needs_input`) 상태면(인박스가 `updated_at`을 보인다) 울린다. 세션 이외의 상태(연결, 거르기, 크게 보기, 분할 등)는 지금처럼 둘 다 울린다. 사이드바와 상단 바는 `shell`만 듣고, 가운데 영역(카드의 활동 줄)은 전체 알림을 듣는다. hook은 도구를 쓸 때마다 오므로 작업 중에는 대부분이 활동만 바뀐 upsert다. `BoardState.byKey`는 key 색인으로 찾는다(목록이 바뀌면 다시 만든다).
+  - **6. 사이드바 시간**: 사이드바 전체를 1초마다 다시 빌드하던 타이머를 없앤다. 인박스의 시간 글자 하나(`AgoText`)가 자기 표시 단위의 다음 경계(1분 미만은 1초, 1시간 미만은 다음 분, 그 밖은 다음 시)에 맞춰 자기만 다시 그린다. 화면에서 빠지면 타이머도 멈춘다.
+  - **7. 앱 오류 기록**: `FlutterError.onError`와 `PlatformDispatcher.instance.onError`로 잡은 오류를 `%APPDATA%\pitwall\logs\app.log`에 한 줄 머리(시각·종류·메시지 앞 500자)와 스택으로 남긴다. 1MB를 넘으면 `app.log.1` 하나로 돌린다. 프롬프트·터미널 내용은 일부러 넣지 않는다. 쓰기에 실패해도 앱은 계속 돈다. 기존 처리(디버그 콘솔 출력)는 그대로 부른다.
+  - **8. 서버 로그 파일**: `pitwall serve`는 stderr와 함께 `<pitwall_home>/logs/server.log`(기본 `~/.pitwall/logs/server.log`)에 쓴다. 새 의존성 없이 `tracing_subscriber` writer로 붙이고, 5MB를 넘으면 `server.log.1` 하나로 돌린다. 패닉 훅이 패닉 메시지와 위치를 같은 로그에 `error`로 남긴다. 로그 수준 기본 `info`, `RUST_LOG`로 바꾼다. 프롬프트·도구 입력은 지금처럼 남기지 않는다. 로그 파일을 열 수 없으면 stderr만 쓴다.
+  - **9. 오래 켜 두기 테스트**: Rust: 끝난 PTY가 상한(테스트는 작은 값)을 넘지 않고 오래된 것부터 빠짐, 세션을 지우면 PTY도 없음, `pty.detach` 뒤에는 출력이 오지 않고 다시 attach하면 링버퍼가 옴(서버 끝-끝), 로그 회전. Dart: 터미널을 붙였다 떼기를 반복해도 `PtyHub` 항목·보관 바이트가 0으로 돌아오고 attach마다 detach가 한 번씩 나감, 5초 안에 다시 붙으면 detach 없음(가짜 시계), 활동만 바뀐 upsert에 `shell`이 울리지 않음, `AgoText`는 경계마다 한 번 다시 그리고 dispose 뒤 타이머가 없음, 오류 로그 회전.
+  - 완료 기준: 위 테스트와 게이트 통과. profile 빌드로 "세션 20개 열고 닫기 + 1시간 켜 두기" 전후 숫자를 13장에 남긴다(측정은 설치본에서 사람이 한다).
+
+- **M6.8 회사 PC에서도 끝나는 업데이트 (사용자 보고, 2026-12-01)**
+  - 배경: 회사 PC에서 v0.2.1 → v0.2.2 앱 업데이트가 중간에 끊겼다. 파일은 다 바뀌었지만 `uninstall.ps1`을 쓴 직후에 멈췄다. 그래서 제거 등록 버전은 0.2.1로 남았고 앱도 다시 켜지지 않았다. Defender 기록은 없어 회사 보안 제품(EDR)이 PowerShell을 끊은 것으로 본다. `irm … | iex`, `-ExecutionPolicy Bypass`, 앱 → cmd → powershell 연쇄는 모두 "PowerShell 다운로드 크래들"(MITRE ATT&CK T1059.001) 탐지 대상이다. 게다가 install.ps1은 `data\`를 지운 뒤 덮어쓰므로, 복사 도중 끊겼다면 앱이 켜지지 않았다.
+  - 목표: (1) 어디서 끊겨도 "옛 버전 그대로" 또는 "새 버전 완성" 둘 중 하나로 남는다. (2) 앱 업데이트는 PowerShell을 쓰지 않는다. (3) 네트워크가 막혀도 브라우저로 받은 zip으로 앱에서 설치할 수 있다. (4) 끝나지 않은 업데이트를 다음 실행 때 알린다.
+  - **작업 폴더**: 설치 폴더 `<dest>`(예: `%LOCALAPPDATA%\Programs\pitwall`) 옆의 `<dest>.update\`. 같은 부모라 같은 드라이브이고, 그래서 폴더 이름 바꾸기 한 번이 원자적이다. 안에 `new\`(풀어 둔 새 버전), `apply.exe`(교체 도우미), `pending.json`, `result.json`, `old\`(교체 직후 옛 버전)가 생긴다.
+  - **앱 업데이트 흐름** (`app/lib/update/installer.dart`):
+    1. 확인 응답에서 자산 `pitwall-windows-x64.zip`과 `pitwall-windows-x64.zip.sha256`의 `browser_download_url`을 함께 읽는다. 둘 다 `https://github.com/lima1016/pitwall/releases/download/<tag>/<자산 이름>`과 정확히 같아야 하고, `.sha256`이 없으면 앱에서 설치하지 않는다(최신으로 본다). 
+    2. [업데이트]를 누르면 앱이 켜진 채로 zip(상한 300MB)과 `.sha256`(상한 4KB)을 내려받는다. sha256이 맞으면 `<dest>.update\new\`에 푼다. 풀 때 `..`·절대 경로·드라이브 문자가 든 항목이 하나라도 있으면 전체를 거부한다. 루트에 `pitwall_app.exe`와 `pitwall.exe`가 있어야 한다. 그다음 `<dest>\uninstall.ps1`을 `new\`에 복사하고, 지금 설치된 `<dest>\pitwall.exe`를 `apply.exe`로 복사하고, `pending.json`(`{"version":"X.Y.Z"}`)을 쓴다. 상태 줄과 알약은 "내려받는 중… N%" / "준비 중…"을 보인다. 여기까지는 `<dest>`를 건드리지 않으므로, 실패하면 `<dest>.update`를 지우고 "업데이트를 준비하지 못했습니다(이유)"로 끝난다. 앱은 그대로 쓴다.
+    3. 앱이 띄운 서버가 있으면 끈다(7.2와 같은 확인). `apply.exe update-apply --target <dest> --version X.Y.Z`를 콘솔 없이(detached) 띄우고 앱은 끝난다.
+  - **`pitwall update-apply`** (숨은 명령, `crates/pitwall-cli/src/update.rs`, 표준 라이브러리만): `--target`, 선택 `--version`. 작업 폴더는 늘 `<target>.update`로 정해지고 다른 경로는 받지 않는다. `new\pitwall_app.exe`가 없으면 아무것도 하지 않는다.
+    1. `<target>` → `<target>.update\old`. 실패하면 0.5초마다 30초까지 다시 한다(설치 폴더 exe를 쥔 프로세스, 예를 들어 끝나 가는 앱이나 hook이 놓을 때까지). 끝내 못 하면 `result.json`에 `failed`/`in_use`를 쓴다.
+    2. `new\` → `<target>`. 실패하면 `old\`를 `<target>`으로 되돌리고 `failed`/`swap`을 쓴다.
+    3. 성공하면 `ok`를 쓰고 `old\`를 지운다(실패해도 괜찮다).
+    4. 어느 경우든 마지막에 `<target>\pitwall_app.exe`를 띄운다. 실패면 옛 버전이 다시 켜져 결과를 알린다.
+    - 1과 2 사이의 수 밀리초에 강제로 끊기면 `<target>`이 비어 바로가기가 듣지 않는다. 이때는 `<target>.update\old`를 `<target>`으로 되돌리거나 install.ps1로 다시 깐다(11장).
+  - **다음 실행 때** (`UpdateController.recover`, 앱 시작 때 한 번): `<installDir>.update`가 있으면 읽고 지운다.
+    - `result.json`이 `ok`이고 지금 버전이 `pending.json` 버전과 같으면 "vX.Y.Z로 업데이트했습니다" 알림을 한 번 띄운다.
+    - `failed`이거나, `result.json` 없이 `pending.json`만 있고 지금 버전이 그 버전이 아니면 "업데이트를 마치지 못했습니다" 알림을 띄우고 설정 창 상태 줄에도 남긴다. [업데이트]로 다시 할 수 있다.
+    - 지울 수 없으면(`apply.exe`가 아직 끝나는 중) 그대로 두고, 다음 업데이트를 시작할 때 다시 지운다.
+    - 설치 스크립트로 깐 경우(`canInstall`), 제거 등록(`HKCU\…\Uninstall\pitwall`)의 `DisplayVersion`이 지금 버전과 다르면 고쳐 쓴다(advapi32를 dart:ffi로 부른다). install.ps1이 끝을 맺지 못한 경우도 이렇게 맞춰진다.
+  - **zip 파일로 설치**: 설정 창 "업데이트" 아래 "zip 파일로 설치" 줄의 [zip 고르기…](`canInstall`일 때만). 안내 문구는 "github.com/lima1016/pitwall/releases에서 pitwall-windows-x64.zip을 받아 고릅니다"이다. 고른 zip 옆에 `<zip 이름>.sha256`이 있으면 검증하고, 맞지 않으면 거부한다. 없으면 검증 없이 진행하되 확인창에 그 사실을 적는다. 그다음은 위 2~3과 같다(버전을 모르므로 `--version`을 빼고, 다음 실행 때 "업데이트했습니다(vX.Y.Z)"에는 새 앱의 버전을 쓴다). 내려받기가 실패한 상태 줄에는 이 방법을 안내한다.
+  - **install.ps1** (처음 설치, v0.2.2 이하 앱의 업데이트, 손으로 깔 때): 같은 원칙으로 바꾼다. 내려받고 검증하고 `$tmp`에 푼 뒤 `<dest>.new`로 옮긴다. 그다음 실행 중인 pitwall을 끄고 `<dest>` → `<dest>.old`(30초 재시도) → `<dest>.new` → `<dest>` 순서로 바꾼다. 실패하면 되돌리고, 성공하면 `<dest>.old`를 지운다. 제거 등록 버전은 새 exe를 실행해서 얻지 않고 릴리스 태그에서 얻는다(`PITWALL_ZIP`일 때만 `--version`). 
+  - 외부 접속(7장 7): 확인(`api.github.com`)에 더해 사용자가 [업데이트]를 눌렀을 때 위 두 자산 주소(`github.com`, GitHub이 돌려주는 자산 저장소로의 리디렉션 포함)만 받는다. 토큰·사용자 정보는 보내지 않는다.
+  - 테스트: Dart — 자산 주소 검사(다른 저장소·태그·호스트·http 거부, `.sha256` 없음), sha256 파일 해석, zip 풀기(정상, `..`·절대 경로 거부, 필수 파일 없음), 준비 단계(가짜 내려받기: 체크섬 불일치·크기 초과면 `<dest>`가 그대로이고 작업 폴더가 지워짐, 성공이면 `new\`·`apply.exe`·`pending.json`·`uninstall.ps1`), 실행 인자, `recover`(ok·failed·pending만·지금 버전이 같으면 ok), 설정 창 줄과 zip 확인창. Rust — 임시 폴더로 바꾸기 성공, 첫 이름 바꾸기가 계속 실패하면 `in_use`이고 `<target>` 그대로, 두 번째가 실패하면 되돌림, 작업 폴더에 `new`가 없으면 아무것도 안 함.
+  - 완료 기준: 위 테스트와 게이트 통과. 설치본에서 (a) 다음 릴리스를 앱 [업데이트]로 깔고 다시 켜진다, (b) 브라우저로 받은 zip으로 깔린다, (c) 업데이트 중 `pitwall.exe`를 다른 프로세스가 쥐고 있으면 옛 버전이 다시 켜지고 실패를 알린다. 이 셋은 사람이 확인한다.
+
+- **코드 서명 (사용자 요청, 2026-12-01)**
+  - 목표: 릴리스의 `pitwall.exe`·`pitwall_app.exe`에 Authenticode 서명을 붙인다. 그러면 SmartScreen 평판이 버전이 아니라 게시자에 쌓이고, 회사 보안 제품의 "평판 낮은 무서명 실행 파일" 규칙을 덜 탄다. IT가 "이 게시자 허용" 규칙(AppLocker·WDAC)을 만들 수도 있다 (M6.8 배경).
+  - 방식: SignPath Foundation의 무료 OSS 서명. 인증서는 SignPath Foundation 명의라 게시자도 "SignPath Foundation"으로 보인다. 조건: OSI 라이선스(MIT), 독점 구성요소 없음(업스트림 OSS의 서명 안 된 DLL은 같이 넣어도 된다), 팀원 전원 MFA, 릴리스마다 사람이 서명을 승인, 홈페이지(README)에 "Code signing policy"(역할·개인정보 문구·"Free code signing provided by SignPath.io, certificate by SignPath Foundation")를 둔다. 신청: https://signpath.org/apply.
+  - [확인 필요] 메인테이너가 한 명이라 Author·Reviewer·Approver를 겸한다. 허용되는지는 문서에 없어 신청할 때 묻는다. 승인 기간도 문서에 없다.
+  - 서명 대상: 이 저장소에서 빌드한 `pitwall.exe`, `pitwall_app.exe`만. `flutter_windows.dll`·VC++ 런타임 DLL은 그대로 넣는다. 설정은 `.signpath/artifact-configuration.xml`(SignPath 프로젝트에 같은 내용을 올린다).
+  - 릴리스 워크플로: 저장소 변수 `SIGNPATH_ORGANIZATION_ID`가 있고 `v*` 태그일 때만 켠다.
+    1. 풀어 둔 `dist/pitwall`을 `actions/upload-artifact`로 올린다.
+    2. `signpath/github-action-submit-signing-request@v3`(비밀 `SIGNPATH_API_TOKEN`, 변수 `SIGNPATH_PROJECT_SLUG`(기본 `pitwall`)·`SIGNPATH_SIGNING_POLICY_SLUG`(기본 `release-signing`)·`SIGNPATH_ARTIFACT_CONFIGURATION_SLUG`(비우면 기본 구성))로 요청하고, 사람이 승인할 때까지 최대 1시간 기다린다.
+    3. 받은 두 exe의 서명이 `Valid`인지 확인하고 바꿔 넣은 뒤 지금처럼 zip·sha256을 만든다.
+    - 변수가 없으면 지금처럼 서명 없이 올린다. 서명 단계가 실패하면 릴리스를 올리지 않는다(서명 안 된 것을 서명된 척 올리지 않는다).
+  - 이후 (서명이 실제로 붙은 다음): 앱 업데이트(M6.8)가 새 `pitwall.exe`·`pitwall_app.exe`의 서명이 유효하고 게시자가 같은지 확인한 뒤에만 교체하게 한다. 첫 서명 릴리스 전에는 확인할 대상이 없어 넣지 않는다.
+
 ### M7 이후 (범위 밖, 메모만)
 - 배포: `npx pitwall-cli`, scoop, winget, Homebrew
 - Flutter 앱이 웹 기능을 다 따라오면 `web/`을 어떻게 할지(유지/정리) 결정
@@ -1022,6 +1089,8 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 콘솔 없는 서버·GUI 앱이 실행한 `git`/`cmd`/`tasklist`가 콘솔 창을 잠깐 띄움 | 서버·CLI의 자식 프로세스는 `pitwall_core::process::command` 한 곳에서 만들고 Windows에서 `CREATE_NO_WINDOW`를 건다. 헬퍼가 플래그를 거는지 테스트한다. 앱은 콘솔 프로그램 대신 Win32 호출(런너 채널)을 쓴다 (7.2 "자식 프로세스 창") |
 | 사용자가 가져온 펫 SVG가 악성·거대함 (8.1 "펫 (앱)") | 크기 상한(가져오기·불러오기 모두 20MB 고정, #31), DOCTYPE/ENTITY 거절, 미리 파싱(별도 isolate), 외부 `href` 제거, 실패하면 내장 펫. `flutter_svg`는 스크립트를 실행하지 않고 외부 URL을 읽지 않는다. 수 MB의 아주 복잡한 경로는 그리기가 느리고 메모리를 더 쓸 수 있다(20MB까지 받으므로 생길 수 있다. `flutter_svg` 컴파일은 릴리스에서 별도 isolate지만 래스터화는 UI 쪽이다). 수동 시나리오로 확인한다 |
 | 움직이는 펫 SVG의 층이 많음 (8.1 "펫 (앱)" 움직이는 SVG) | 층마다 그 요소만 남긴 SVG 문자열을 따로 들고(큰 `data:` 이미지를 담은 요소면 층 하나가 수백 KB), 층마다 그림을 그려 `Stack`으로 겹치므로 메모리와 합성 비용이 층 수에 비례한다. 층은 32개 상한, 층 만들기·미리 파싱은 불러올 때 한 번(별도 isolate), 프레임마다 바뀌는 것은 층의 `Transform`/`Opacity`뿐이고 층마다 `RepaintBoundary`. 창이 숨겨지거나 최소화되면 멈추고, 애니메이션 줄이기면 층 없이 한 장. 사용자 실제 SVG(약 1MB, 층 32개)로 수동 확인한다. 느리면 상한을 낮추거나 펫을 끈다. → 2026-12-01 실측: 층마다 블러 마스크가 들어 있는 그 SVG로 앱이 CPU 코어 1.3개·메모리 1.5GB를 썼다(펫 끔 0.4개·0.26GB). 층을 한 번 비트맵으로 굽는 것으로 바꿨다(13장) |
+
+| 회사 보안 제품(EDR·AppLocker)이 업데이트를 끊음 (M6.8) | 앱 업데이트에서 PowerShell·원격 스크립트 실행을 뺐다. 교체는 이름 바꾸기 두 번이고 실패하면 되돌린다. 1과 2 사이에 강제로 끊기면 `<dest>`가 비므로 `<dest>.update\old`를 되돌리거나 install.ps1로 다시 깐다. exe가 무서명이라 평판·경로 기반 차단(AppLocker 기본 규칙은 `%LOCALAPPDATA%`를 허용하지 않는다)은 막지 못한다. 그때는 zip 파일로 설치하거나 IT에 예외를 요청한다. 코드 서명은 따로 다룬다 |
 
 ---
 
@@ -1186,5 +1255,13 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-12-01 | 앱 크게 보기 오른쪽에 접는 worktree 패널을 둔다. 접고 펴는 키는 Ctrl+Shift+E (목업의 Ctrl+B 아님) | 사용자 요청("왼쪽은 프로젝트 리스트로 오른쪽에 file worktree"). Ctrl+B는 Claude Code가 실행 중 명령을 백그라운드로 보내는 키라 가로채면 안 된다. 서버 API는 이미 있는 git 요약만 쓴다. 파일 탭은 새 API와 보안 범위를 정한 뒤 따로 넣는다 |
 | 2026-12-01 | 릴리스 워크플로에서 `--prerelease`를 뺀다. v0.2.1은 정식(latest) 릴리스로 바꿨다 | v0.1.0~v0.2.1이 모두 사전 릴리스라 `releases/latest`가 404였다. 앱 업데이트 확인(M6.6)이 다음 버전을 찾지 못한다. install.ps1은 `releases?per_page=1`이라 영향이 없었다 |
 | 2026-12-01 | 상단 바(설정 옆)의 [+ 새 세션] 버튼을 없앤다. 단축키 `N`, 사이드바·프로젝트 화면·빈 보드의 새 세션 버튼은 그대로 둔다 | 사용자 요청: "설정 옆에 새 세션 버튼 없애줘". 새 세션은 프로젝트를 고르고 시작하는 일이라 사이드바·프로젝트 화면에서 이미 할 수 있고, 상단 바 주 버튼이 겹쳤다 |
+| 2026-12-01 | M6.7 오래 켜 두기: 끝난 PTY는 최근 16개만, 세션을 지우면 PTY도 지운다. `pty.detach`를 더하고 앱은 화면이 없는 터미널을 5초 뒤 detach한다. 스크롤백 3000줄. 활동 글자만 바뀐 upsert는 사이드바·상단 바를 다시 빌드하지 않는다. 사이드바 1초 타이머 대신 시간 글자만 경계마다. 앱 오류는 `app.log`, 서버는 `server.log`(각 1개 회전) | 사용자 요청("계속 켜 놓으면 메모리 먹는 것, 성능, 안정성"). 코드 읽기로 찾은 원인: 서버 PTY 맵이 끝난 세션을 지우지 않고(세션당 256KB 링버퍼), 서버에 detach가 없어 한 번 연 세션의 출력을 앱이 끝까지 받아 JSON·base64를 풀고 256KB씩 보관했고, hook마다 셸 전체를 다시 빌드했다. 웹은 detach를 몰라도 되게 서버는 옛 동작을 유지한다. 로그는 새 의존성 없이(이 PC에 Rust가 없어 Cargo.lock을 갱신할 수 없다) 직접 회전한다 |
+| 2026-12-01 | 오른쪽 worktree 패널의 세션 줄에 [⏹ 중지]를 둔다(owned 살아 있음만, 기존 중지 확인창). 서버 API는 그대로 | 사용자 요청("worktree 여기서 세션 시작은 있는데 세션 종료는 없다"). 시작한 자리에서 끌 수 없어 탭을 찾아가야 했다. 우클릭 메뉴는 찾기 어렵고, 카드 단위 "전부 종료"는 한 번에 여러 세션을 끄는 위험이 있어 줄마다 하나로 둔다 |
+| 2026-11-30 | 서버가 hook 설치 상태·미리 보기·설치·제거 API(`/api/hooks/*`)를 두고, 앱은 hook이 없거나 경로가 낡았으면 보드 위에 "Claude Code 연결하기" 카드 → 미리 보기 → [추가]로 쓴다. 병합·백업 규칙은 `init.rs` 한 곳을 CLI와 같이 쓴다. 빈 상태의 `pitwall init` 칩은 없앤다 | 사용자 피드백(#40): "pitwall init은 왜해야해? 이거 수동으로 사용자가 입력해야해?". 앱으로 설치한 사용자는 터미널에서 exe 경로를 찾아 명령을 칠 이유가 없다. 사용자 설정 파일을 쓰는 일이라 미리 보기와 명시적 [추가] 없이 쓰지 않는다. 앱을 다른 폴더로 옮기면 hook 경로가 끊기므로 `outdated`를 따로 알린다. 테스트 빌드의 기본 경로를 없애 실제 `~/.claude/settings.json`을 건드릴 수 없게 한다 |
+| 2026-12-01 | #33(트레이 아이콘·전역 단축키)과 #34(M6.2 diff 리뷰 루프)를 하지 않는다. M6.0의 남은 일(#30 펫 빠른 패널, #40 hook 연결)을 먼저 한다 | 사용자 결정: "pitwall은 안정성과 성능 경량화가 목표. 버벅거리거나 느려지면 안 된다". 트레이는 창을 닫아도 앱을 상주시키고 전역 단축키는 늘 켜진 OS 연동을 더한다. diff 리뷰는 `git diff` 실행과 큰 diff 그리기 비용을 앱에 더한다. 둘 다 "지금 보는 것에 비례"(M6.7)와 맞지 않는다 |
+| 2026-12-01 | M6.8: 앱 업데이트는 PowerShell 대신 앱이 직접 내려받고 sha256을 검증해 `<dest>.update\new`에 푼다. 교체는 설치된 `pitwall.exe` 사본(`update-apply`)이 폴더 이름 바꾸기 두 번으로 하고 실패하면 되돌린다. zip 파일로 설치, 다음 실행 때 결과 알림, 제거 등록 버전 맞추기를 더한다. install.ps1도 `<dest>.new`/`<dest>.old` 교체로 바꾼다 | 사용자 보고: 회사 PC에서 업데이트가 중간에 막혔다(파일은 바뀌었는데 등록 버전 0.2.1, 앱이 다시 켜지지 않음). `irm … iex`·`-ExecutionPolicy Bypass`·앱→cmd→powershell은 EDR이 다운로드 크래들로 잡는 모양이고, `data\`를 지우고 덮어쓰는 방식은 복사 도중 끊기면 앱을 못 켜게 만든다. Velopack은 설치 위치·패키징을 통째로 바꿔야 해서 이번에는 쓰지 않는다. 무서명 exe라 평판 기반 차단은 남는다. 코드 서명(SignPath Foundation, OSS 무료)은 따로 다룬다 |
+| 2026-12-01 | `Stop`에 `background_tasks`가 비어 있지 않으면 `idle`이 아니라 `working`(현재 작업 `background: N task(s)`)으로 둔다. API·웹·앱 타입은 바꾸지 않는다 | 사용자 보고("응답 완료라고 되어 있는데 들어와 보면 아직 진행 중"). 이 세션으로 재현: 백그라운드 `sleep 45`를 걸고 차례를 끝내자 보드가 37초 동안 `idle`(응답 완료)이었고, 작업이 끝나 Claude가 다시 일하자 1.5초 안에 `working`으로 돌아왔다. 공식 hooks 문서는 `Stop` 입력의 `background_tasks`·`session_crons`가 "끝남"과 "백그라운드 작업이 깨울 때까지 쉼"을 가르게 한다고 적는다. 예약(`session_crons`)만 있는 경우는 지금 아무것도 돌지 않으므로 `idle`로 둔다. 하위 에이전트의 도구 hook은 부모 `session_id`로 와서(`agent_id`로 구분) 지금도 `working`으로 바꾼다. Esc로 끊으면 `Stop`이 오지 않아 `working`에 남는 반대 문제는 hook이 없어 이번 범위 밖이다 |
+| 2026-12-01 | 코드 서명은 SignPath Foundation(무료 OSS)으로 한다. 릴리스 워크플로는 저장소 변수가 있을 때만 서명 단계를 켜고, 서명은 `pitwall.exe`·`pitwall_app.exe`만 한다 | 사용자 결정("추천하는 거, 무료로"). Azure Artifact Signing은 개인 자격이 미국·캐나다 거주자뿐이고 유료다. 일반 인증서는 하드웨어 토큰이 필요해 CI에 붙이기 어렵다. 승인 전에도 릴리스가 지금처럼 나가야 해서 변수로 켠다. 서드파티 DLL은 SignPath 규칙상 그 메인테이너가 서명할 몫이다 |
+| 2026-12-01 | 앱 크게 보기의 가운데 위 머리줄([← 전체 보기]·이름·상태)과 탭 줄 앞 프로젝트 라벨을 없애고, 탭 끝에 [+](메인 폴더 바로 시작)를 둔다 | 사용자 요청("전체보기랑 세션 이름 상태 헤더 없애도 될 것 같다, 화면을 크게", "탭 옆 프로젝트 이름도 없애도", "orca처럼 탭 쪽 + 버튼으로 세션 추가"). 이름·상태는 탭에, 돌아가기는 늘 보이는 사이드바 "전체 세션"에, 프로젝트는 사이드바에 이미 있다. [+]는 사용자가 "바로 시작"(새 세션 창 대신)을 골랐다 |
 | 2026-12-01 | M6.3 [이어서 하기]는 `claude --resume <session_id>`(`--fork-session` 없이)로 같은 session_id를 이어 쓴다. 기록에 제목은 남기지 않는다 | 공식 CLI reference·Sessions 문서로 `--resume`이 ID를 받고 기본은 같은 ID를 이어 쓴다는 것을 확인했다. 제목은 hook 공식 필드가 아니고, 지시문으로 만들면 프롬프트를 저장하게 된다 |
 | 2026-12-01 | M6.3 이어서 할 세션 목록은 사이드바의 프로젝트 아래 "이어서 하기" 묶음에 둔다(보드 맨 위 묶음이 아니라) | 사용자 결정(목업 A/B 비교 후 "사이드바로 하자"). 어느 프로젝트 작업인지 위치로 보이고, 보드·크게 보기·대시보드 어디서나 보인다 |

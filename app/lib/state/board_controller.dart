@@ -13,6 +13,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 
 import '../api/client.dart';
+import '../api/hooks_types.dart';
 import '../api/launch_types.dart';
 import '../api/project_types.dart' show GitSummary;
 import '../api/pty.dart';
@@ -455,14 +456,70 @@ class BoardController extends ChangeNotifier {
     _maybeRefreshProjects();
     unawaited(_loadResumable());
     _checkAutoDismiss();
+    unawaited(refreshHooks());
   }
 
+  // ---- Claude Code hook 연결 (DESIGN.md 4.1 "앱에서 연결하기", 8.1 "Claude Code 연결 카드", #40) ----
+  // 읽기(상태·미리 보기)는 자동으로 해도 되지만, 쓰기(설치·해제)는 사용자가 누른 버튼에서만 부른다.
+
+  HookStatus? _hooks;
+
+  /// 마지막으로 읽은 hook 상태. 아직 모르거나 읽지 못했으면(깨진 설정, 경로 모름, 끊김) null.
+  HookStatus? get hooks => _hooks;
+
+  /// 상태를 다시 읽는다. 실패하면 null로 둔다(카드를 그리지 않는다).
+  Future<void> refreshHooks() async {
+    final api = this.api;
+    if (api == null) return;
+    HookStatus? next;
+    try {
+      next = await api.hooksStatus();
+    } on Object {
+      next = null;
+    }
+    _setHooks(next);
+  }
+
+  /// 바뀌었을 때만 알린다. 연결 카드와 설정 창만 보므로 사이드바·상단 바(shell)는 다시 빌드하지 않는다.
+  void _setHooks(HookStatus? s) {
+    if (_disposed || s == _hooks) return;
+    _hooks = s;
+    _notify(shell: false);
+  }
+
+  /// 설치하면 바뀔 내용. 실패면 던진다(대화상자가 문구를 보인다).
+  Future<HookPreview> previewHooks() async {
+    final api = this.api;
+    if (api == null) throw const NotConnectedException();
+    return api.hooksPreview();
+  }
+
+  /// 미리 보기의 [추가]에서만 부른다. 성공하면 상태를 바꾼다. 실패면 던진다.
+  Future<HookApplied> installHooks() => _applyHooks((api) => api.hooksInstall());
+
+  /// 확인한 [연결 해제]에서만 부른다.
+  Future<HookApplied> uninstallHooks() => _applyHooks((api) => api.hooksUninstall());
+
+  Future<HookApplied> _applyHooks(Future<HookApplied> Function(PitwallApi api) call) async {
+    final api = this.api;
+    if (api == null) throw const NotConnectedException();
+    final done = await call(api);
+    _setHooks(done.status);
+    return done;
+  }
+
+  /// 위젯 테스트용: hook 상태를 넣는다.
+  @visibleForTesting
+  void debugSetHooks(HookStatus? s) => _setHooks(s);
+
   void _applyLive(BoardEvent e) {
+    final before = e is SessionUpserted ? board.byId(e.session.id) : null;
+    final activityOnly = e is SessionUpserted && before != null && onlyActivityChanged(before, e.session);
     final changed = board.apply(e);
     _maybeRefreshProjects();
     if (changed) {
       _checkAutoDismiss();
-      _notify();
+      _notify(shell: !activityOnly);
     }
   }
 
@@ -644,9 +701,19 @@ class BoardController extends ChangeNotifier {
     _notify();
   }
 
-  void _notify() {
-    if (!_disposed) notifyListeners();
+  /// [shell]이 false면 사이드바·상단 바는 다시 빌드하지 않는다 (활동 글자만 바뀐 세션 갱신).
+  void _notify({bool shell = true}) {
+    if (_disposed) return;
+    if (shell) _shell.ping();
+    notifyListeners();
   }
+
+  final _shell = _Signal();
+
+  /// 사이드바·상단 바처럼 세션의 활동 글자를 보이지 않는 곳이 듣는 알림 (DESIGN.md M6.7).
+  /// 세션 갱신 중 활동 글자(`current_activity`, `last_prompt`, `updated_at`)만 바뀐 것에는
+  /// 울리지 않는다. 그 밖의 모든 변화에는 이 컨트롤러와 함께 울린다.
+  Listenable get shell => _shell;
 
   // ---- 사이드바·새 세션·프로젝트 관리 (DESIGN.md 8.1 M5.3). 모두 사용자가 누른 버튼에서만 부른다. ----
 
@@ -848,6 +915,11 @@ class BoardController extends ChangeNotifier {
     _timer?.cancel();
     _teardown();
     memory.dispose();
+    _shell.dispose();
     super.dispose();
   }
+}
+
+class _Signal extends ChangeNotifier {
+  void ping() => notifyListeners();
 }

@@ -1,0 +1,248 @@
+// 업데이트 준비와 결과 읽기 (DESIGN.md M6.8 "앱 업데이트 흐름", "다음 실행 때", "zip 파일로 설치").
+// 앱이 켜진 채로 zip을 내려받고(또는 사용자가 고른 zip을 읽고) sha256을 확인해 `<installDir>.update\new`에 푼다.
+// 여기까지는 설치 폴더를 건드리지 않는다. 교체는 `pitwall update-apply`(Rust)가 한다.
+// 내려받기는 사용자가 [업데이트]를 눌렀을 때만, 확인 응답이 준 이 저장소의 자산 주소로만 한다(7장 7).
+
+import 'dart:convert';
+import 'dart:io';
+import 'dart:isolate';
+import 'dart:typed_data';
+
+import 'package:archive/archive.dart';
+import 'package:crypto/crypto.dart';
+
+import 'release.dart';
+
+const maxZipBytes = 300 * 1024 * 1024;
+const maxSumBytes = 4 * 1024;
+const maxUnpackedBytes = 1024 * 1024 * 1024;
+
+/// 새 버전 폴더 루트에 반드시 있어야 하는 파일.
+const requiredFiles = ['pitwall_app.exe', 'pitwall.exe'];
+
+/// 준비가 실패한 이유. 화면 문구를 고른다.
+enum UpdateFailReason {
+  /// 내려받지 못했다(네트워크, 200 아님, 크기 초과).
+  download,
+
+  /// sha256이 맞지 않거나 `.sha256` 내용이 이상하다.
+  checksum,
+
+  /// zip이 깨졌거나 위험한 경로가 있거나 필요한 파일이 없다.
+  archive,
+
+  /// 작업 폴더를 만들거나 쓰지 못했다.
+  files,
+
+  /// 교체 도우미를 띄우지 못했다.
+  launch,
+}
+
+class UpdateFailure implements Exception {
+  const UpdateFailure(this.reason);
+  final UpdateFailReason reason;
+
+  @override
+  String toString() => 'UpdateFailure(${reason.name})';
+}
+
+/// 내려받은 바이트 수와 전체(모르면 null).
+typedef DownloadProgress = void Function(int received, int? total);
+
+/// [uri]를 [maxBytes]까지 받는다. 넘거나 실패하면 [UpdateFailure] (download).
+typedef Downloader = Future<Uint8List> Function(Uri uri, int maxBytes, DownloadProgress onProgress);
+
+/// 실제 HTTPS 내려받기. GitHub 자산 주소는 자산 저장소로 리디렉션되며, https 리디렉션만 따라간다.
+Future<Uint8List> httpDownload(Uri uri, int maxBytes, DownloadProgress onProgress) async {
+  if (uri.scheme != 'https') throw const UpdateFailure(UpdateFailReason.download);
+  final client = HttpClient()
+    ..connectionTimeout = releaseTimeout
+    ..idleTimeout = const Duration(seconds: 30);
+  try {
+    var target = uri;
+    HttpClientResponse? res;
+    for (var hop = 0; hop < 5; hop++) {
+      final req = await client.getUrl(target).timeout(releaseTimeout);
+      req.followRedirects = false;
+      req.headers.set('User-Agent', releaseHeaders['User-Agent']!);
+      req.headers.set('Accept', 'application/octet-stream');
+      final r = await req.close().timeout(releaseTimeout);
+      if (r.isRedirect) {
+        final loc = r.headers.value(HttpHeaders.locationHeader);
+        await r.drain<void>();
+        final next = loc == null ? null : target.resolve(loc);
+        if (next == null || next.scheme != 'https') throw const UpdateFailure(UpdateFailReason.download);
+        target = next;
+        continue;
+      }
+      res = r;
+      break;
+    }
+    if (res == null || res.statusCode != 200) throw const UpdateFailure(UpdateFailReason.download);
+    final total = res.contentLength >= 0 ? res.contentLength : null;
+    if (total != null && total > maxBytes) throw const UpdateFailure(UpdateFailReason.download);
+    final out = BytesBuilder(copy: false);
+    await for (final chunk in res.timeout(const Duration(seconds: 30))) {
+      out.add(chunk);
+      if (out.length > maxBytes) throw const UpdateFailure(UpdateFailReason.download);
+      onProgress(out.length, total);
+    }
+    return out.takeBytes();
+  } on UpdateFailure {
+    rethrow;
+  } catch (_) {
+    throw const UpdateFailure(UpdateFailReason.download);
+  } finally {
+    client.close(force: true);
+  }
+}
+
+/// `.sha256` 파일 내용(`<64자 hex>  <이름>` 또는 hex만)에서 해시를 꺼낸다. 형식이 다르면 null.
+String? parseSha256(String text) {
+  final first = text.trim().split(RegExp(r'\s+')).first.toLowerCase();
+  return RegExp(r'^[0-9a-f]{64}$').hasMatch(first) ? first : null;
+}
+
+String sha256Hex(List<int> bytes) => sha256.convert(bytes).toString();
+
+/// zip 항목 이름을 안전한 상대 경로 조각들로 바꾼다. 위험하면 null.
+/// `..`, 빈 이름, 절대 경로(`/`, `\`), 드라이브 문자·스트림(`:`)이 든 이름은 받지 않는다.
+List<String>? safeEntryPath(String name) {
+  final n = name.replaceAll(r'\', '/');
+  if (n.isEmpty || n.startsWith('/') || n.contains(':')) return null;
+  final parts = n.split('/').where((p) => p.isNotEmpty).toList();
+  if (parts.isEmpty || parts.any((p) => p == '.' || p == '..')) return null;
+  return parts;
+}
+
+/// zip을 [dest]에 푼다. 위험한 항목이 하나라도 있거나 [requiredFiles]가 루트에 없으면 아무것도 쓰기 전에 거부한다.
+void unpackZip(Uint8List bytes, String dest) {
+  final Archive archive;
+  try {
+    archive = ZipDecoder().decodeBytes(bytes, verify: true);
+  } catch (_) {
+    throw const UpdateFailure(UpdateFailReason.archive);
+  }
+  final entries = <(List<String>, ArchiveFile)>[];
+  var total = 0;
+  for (final f in archive) {
+    final parts = safeEntryPath(f.name);
+    if (parts == null || f.isSymbolicLink) throw const UpdateFailure(UpdateFailReason.archive);
+    total += f.size;
+    if (total > maxUnpackedBytes) throw const UpdateFailure(UpdateFailReason.archive);
+    entries.add((parts, f));
+  }
+  final roots = {
+    for (final (parts, f) in entries)
+      if (f.isFile && parts.length == 1) parts.single.toLowerCase(),
+  };
+  if (!requiredFiles.every(roots.contains)) throw const UpdateFailure(UpdateFailReason.archive);
+
+  final sep = Platform.pathSeparator;
+  try {
+    Directory(dest).createSync(recursive: true);
+    for (final (parts, f) in entries) {
+      final path = '$dest$sep${parts.join(sep)}';
+      if (!f.isFile) {
+        Directory(path).createSync(recursive: true);
+        continue;
+      }
+      final data = f.readBytes();
+      if (data == null) throw const UpdateFailure(UpdateFailReason.archive);
+      File(path)
+        ..parent.createSync(recursive: true)
+        ..writeAsBytesSync(data, flush: true);
+    }
+  } on UpdateFailure {
+    rethrow;
+  } catch (_) {
+    throw const UpdateFailure(UpdateFailReason.files);
+  }
+}
+
+/// 작업 폴더를 지운다. 못 지우면 false(아직 끝나는 중인 `apply.exe`가 쥐고 있을 수 있다).
+bool clearWorkDir(String installDir) {
+  final d = Directory(updateWorkDir(installDir));
+  try {
+    if (d.existsSync()) d.deleteSync(recursive: true);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// [zip]을 `<installDir>.update\new`에 풀고 `uninstall.ps1`, `apply.exe`(지금 설치된 `pitwall.exe`), `pending.json`을 둔다.
+/// 실패하면 작업 폴더를 지우고 [UpdateFailure]를 던진다. 설치 폴더는 건드리지 않는다.
+Future<void> stageUpdate({required String installDir, required Uint8List zip, ReleaseVersion? version}) async {
+  final sep = Platform.pathSeparator;
+  final work = updateWorkDir(installDir);
+  if (!clearWorkDir(installDir)) throw const UpdateFailure(UpdateFailReason.files);
+  try {
+    final newDir = '$work${sep}new';
+    // 수십 MB를 풀고 쓰므로 UI 스레드를 막지 않게 따로 돈다.
+    await Isolate.run(() => unpackZip(zip, newDir));
+    try {
+      final uninstall = File('$installDir${sep}uninstall.ps1');
+      if (uninstall.existsSync()) uninstall.copySync('$newDir${sep}uninstall.ps1');
+      File('$installDir${sep}pitwall.exe').copySync('$work${sep}apply.exe');
+      File('$work${sep}pending.json').writeAsStringSync(jsonEncode({'version': version?.toString()}), flush: true);
+    } catch (_) {
+      throw const UpdateFailure(UpdateFailReason.files);
+    }
+  } catch (e) {
+    clearWorkDir(installDir);
+    if (e is UpdateFailure) rethrow;
+    throw const UpdateFailure(UpdateFailReason.files);
+  }
+}
+
+/// 지난 업데이트의 결과 (`UpdateController.recover`).
+sealed class UpdateOutcome {
+  const UpdateOutcome();
+}
+
+/// [version]으로 바뀌었다.
+class UpdateSucceeded extends UpdateOutcome {
+  const UpdateSucceeded(this.version);
+  final ReleaseVersion version;
+}
+
+/// 마치지 못했다. [reason]은 `in_use`/`swap`/`interrupted` 등.
+class UpdateNotFinished extends UpdateOutcome {
+  const UpdateNotFinished(this.reason);
+  final String reason;
+}
+
+/// 작업 폴더의 `pending.json`·`result.json`을 읽는다. 작업 폴더가 없으면 null.
+/// 지금 버전이 `pending.json`의 버전과 같으면, 결과 파일이 없어도 성공으로 본다(교체는 끝났다).
+UpdateOutcome? readUpdateOutcome(String installDir, ReleaseVersion current) {
+  final sep = Platform.pathSeparator;
+  final work = Directory(updateWorkDir(installDir));
+  if (!work.existsSync()) return null;
+  Map<String, Object?> read(String name) {
+    try {
+      final j = jsonDecode(File('${work.path}$sep$name').readAsStringSync());
+      return j is Map<String, Object?> ? j : const {};
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  final pending = read('pending.json');
+  final result = read('result.json');
+  if (pending.isEmpty && result.isEmpty) return null;
+  final wanted = switch (pending['version']) {
+    final String s => ReleaseVersion.parse(s),
+    _ => null,
+  };
+  final status = result['status'];
+  if (status == 'ok' || (wanted != null && wanted == current)) {
+    if (wanted != null && wanted != current) return const UpdateNotFinished('version');
+    return UpdateSucceeded(current);
+  }
+  if (status == 'failed') {
+    final r = result['reason'];
+    return UpdateNotFinished(r is String && RegExp(r'^[a-z_]{1,20}$').hasMatch(r) ? r : 'failed');
+  }
+  return const UpdateNotFinished('interrupted');
+}

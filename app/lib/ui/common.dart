@@ -594,3 +594,53 @@ class ErrorBanner extends StatelessWidget {
     );
   }
 }
+
+/// "12초", "3분" 같은 짧은 경과 시간 (DESIGN.md M6.7 "사이드바 시간").
+/// 표시 단위의 다음 경계(1분 미만은 다음 초, 1시간 미만은 다음 분, …)에 자기만 다시 그린다.
+/// 화면에서 빠지면 타이머도 멈춘다.
+class AgoText extends StatefulWidget {
+  const AgoText({super.key, required this.at, this.clock, this.style});
+  final DateTime at;
+
+  /// 지금 시각. 테스트에서 바꿔 끼운다.
+  final DateTime Function()? clock;
+  final TextStyle? style;
+
+  @override
+  State<AgoText> createState() => _AgoTextState();
+}
+
+class _AgoTextState extends State<AgoText> {
+  Timer? _timer;
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final elapsed = (widget.clock ?? DateTime.now)().difference(widget.at);
+    _timer?.cancel();
+    _timer = Timer(untilNextAgoUnit(elapsed), () {
+      if (mounted) setState(() {});
+    });
+    return Text(L.agoShort(elapsed), style: widget.style);
+  }
+}
+
+/// [elapsed]의 짧은 표시("58초", "3분", "2시간", "1일")가 다음으로 바뀔 때까지 남은 시간.
+Duration untilNextAgoUnit(Duration elapsed) {
+  if (elapsed.isNegative) return const Duration(seconds: 1);
+  final ms = elapsed.inMilliseconds;
+  const second = 1000, minute = 60 * second, hour = 60 * minute, day = 24 * hour;
+  final step = ms < minute
+      ? second
+      : ms < hour
+      ? minute
+      : ms < day
+      ? hour
+      : day;
+  return Duration(milliseconds: step - ms % step);
+}

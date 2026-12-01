@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pitwall_app/api/hooks_types.dart';
 import 'package:pitwall_app/api/launch_types.dart';
 import 'package:pitwall_app/api/project_types.dart' show GitSummary;
 import 'package:pitwall_app/api/runtime.dart';
@@ -69,6 +70,26 @@ class FakeController extends BoardController {
     board.apply(SessionUpserted(s));
     intoPane == null ? openSession(s) : openInPane(intoPane, s);
     return s;
+  }
+
+  /// hook 연결(#40): 미리 보기는 이 값을 주고, 설치·해제는 기록만 하고 상태를 바꾼다.
+  HookPreview? hookPreview;
+  final hookWrites = <String>[];
+
+  @override
+  Future<HookPreview> previewHooks() async => hookPreview ?? (throw const NotConnectedException());
+
+  @override
+  Future<HookApplied> installHooks() => _fakeHooks('install', HookState.installed);
+
+  @override
+  Future<HookApplied> uninstallHooks() => _fakeHooks('uninstall', HookState.missing);
+
+  Future<HookApplied> _fakeHooks(String what, HookState next) async {
+    hookWrites.add(what);
+    final status = HookStatus(state: next, settingsPath: hooks?.settingsPath ?? 'settings.json');
+    debugSetHooks(status);
+    return HookApplied(status: status, changed: true, backupPath: 'settings.json.pitwall-backup-1');
   }
 }
 
@@ -194,7 +215,7 @@ void main() {
     await tester.tap(find.text(ko.permAllow));
     await tester.pump();
     expect(c.answers, [('abcdef1234', Decision.allow, null)]);
-    expect(find.text(ko.detailBack), findsNothing, reason: '카드 안 버튼은 크게 보기를 열지 않는다');
+    expect(c.focused, isNull, reason: '카드 안 버튼은 크게 보기를 열지 않는다');
   });
 
   testWidgets('답할 수 없는 권한 요청: 버튼 없이 안내 (observed는 IDE, owned는 터미널)', (tester) async {
@@ -253,7 +274,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('project-p2')));
     await tester.pump();
     expect(c.focused?.key, 'bbbb2222');
-    expect(find.text(ko.detailBack), findsOneWidget);
+    expect(find.byKey(const ValueKey('focus-tab-bbbb2222')), findsOneWidget);
     expect(find.text('app · aaaa1111'), findsNothing);
     await tester.tap(find.byKey(const ValueKey('project-all')));
     await tester.pump();
@@ -289,7 +310,7 @@ void main() {
   });
 
   group('크게 보기', () {
-    testWidgets('owned 세션: 터미널. id가 바뀌어도 유지, [전체 보기]로 돌아온다', (tester) async {
+    testWidgets('owned 세션: 터미널. id가 바뀌어도 유지, 사이드바 "전체 세션"으로 돌아온다', (tester) async {
       final c = await pumpApp(tester, sessions: [session('tag-1', tag: 'tag-1')]);
       await tester.tap(find.text('app · tag-1'));
       await tester.pump();
@@ -303,9 +324,9 @@ void main() {
       c.board.apply(SessionUpserted(session('claude-12345', tag: 'tag-1', status: Status.idle)));
       c.debugSet();
       await tester.pump();
-      expect(find.text('app · claude-1'), findsNWidgets(2), reason: '머리줄과 같은 프로젝트 탭');
+      expect(find.text('app · claude-1'), findsOneWidget, reason: '같은 프로젝트 탭 (위 머리줄은 없다)');
 
-      await tester.tap(find.text(ko.detailBack));
+      await tester.tap(find.byKey(const ValueKey('project-all')));
       await tester.pump();
       expect(find.byType(TerminalView), findsNothing);
     });

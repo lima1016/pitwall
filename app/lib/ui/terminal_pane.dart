@@ -41,6 +41,10 @@ bool isPanelKey(KeyEvent e) {
   return key && kb.isControlPressed && kb.isShiftPressed && !kb.isAltPressed && !kb.isMetaPressed;
 }
 
+/// 칸마다 보관하는 스크롤백 줄 수 (DESIGN.md M6.7). 다시 붙으면 어차피 서버 링버퍼(256KB)만큼만
+/// 복원되므로 5000줄에서 줄였다. 넓은 창에서 칸당 메모리가 약 40% 준다.
+const terminalScrollback = 3000;
+
 /// Windows용 Claude Code의 "클립보드 이미지 붙여넣기" 키 Alt+V의 VT 표기 (DESIGN.md M6.6).
 /// xterm 패키지는 Alt+글자를 ESC + 대문자로 보내므로(= Alt+Shift+V) 직접 보낸다.
 const imagePasteKey = '\x1bv';
@@ -114,7 +118,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   /// 새 터미널과 UTF-8 스트리밍 디코더. 조각 경계에서 잘린 멀티바이트 문자(한글)를 이어 붙인다.
   void _newTerminal() {
     // 서버 PTY는 Windows에서 ConPTY다. 줄 끝을 공백으로 채우고 다음 줄로 가므로 그 줄바꿈을 진짜 줄바꿈으로 본다.
-    final terminal = Terminal(maxLines: 5000, windowsPtyMode: Platform.isWindows);
+    final terminal = Terminal(maxLines: terminalScrollback, windowsPtyMode: Platform.isWindows);
     terminal.onOutput = (data) {
       if (!widget.readOnly) widget.hub.input(widget.tag, data);
     };

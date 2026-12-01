@@ -6,6 +6,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'hooks_types.dart';
 import 'launch_types.dart';
 import 'project_types.dart';
 import 'restore_types.dart';
@@ -209,6 +210,24 @@ class PitwallApi {
   /// git 요약. git 실패는 422 (오류 문구는 git stderr).
   Future<GitSummary> git(String projectId) async =>
       GitSummary.parse(await _json('GET', '/api/projects/${_seg(projectId)}/git'));
+
+  // ---- Claude Code hook 설치 (DESIGN.md 4.1 "앱에서 연결하기", #40) ----
+
+  /// 설치 상태. 깨진 설정이면 422, 경로를 모르면 503 [ApiException].
+  Future<HookStatus> hooksStatus() async =>
+      HookStatus.parse(await _json('GET', '/api/hooks/status')) ?? (throw const FormatException('hooks status'));
+
+  /// 설치하면 바뀔 내용. 쓰지 않는다.
+  Future<HookPreview> hooksPreview() async =>
+      HookPreview.parse(await _json('GET', '/api/hooks/preview')) ?? (throw const FormatException('hooks preview'));
+
+  /// 백업 후 병합해서 쓴다. 사용자가 미리 보기의 [추가]를 눌렀을 때만 부른다.
+  Future<HookApplied> hooksInstall() async =>
+      HookApplied.parse(await _json('POST', '/api/hooks/install')) ?? (throw const FormatException('hooks install'));
+
+  /// pitwall 항목만 지운다. 사용자가 확인한 [연결 해제]에서만 부른다.
+  Future<HookApplied> hooksUninstall() async =>
+      HookApplied.parse(await _json('POST', '/api/hooks/uninstall')) ?? (throw const FormatException('hooks uninstall'));
 
   @override
   String toString() => 'PitwallApi(port: ${_runtime.port})';

@@ -35,6 +35,13 @@ class Wire {
   List<Map<String, Object?>> ofType(String type) => sent.where((m) => m['type'] == type).toList();
 }
 
+/// 손으로 돌리는 시계. PtyHub의 detach 대기(5초)를 시험한다.
+class FakeClock {
+  DateTime now = DateTime(2026, 12, 1);
+  DateTime call() => now;
+  void advance(Duration d) => now = now.add(d);
+}
+
 String b64(String s) => base64Encode(utf8.encode(s));
 
 Session owned(String id, String tag) => Session(
@@ -190,5 +197,146 @@ void main() {
     final w = Wire();
     hub.connected(w.send);
     expect(w.ofType('pty.attach').length, 1);
+  });
+
+  group('detach (DESIGN.md M6.7 오래 켜 두기)', () {
+    const wait = Duration(seconds: 5);
+
+    test('화면이 모두 떨어진 지 5초가 지난 tag는 다음 출력 때 pty.detach를 보내고 보관 출력을 버린다', () {
+      final clock = FakeClock();
+      final hub = PtyHub(clock: clock.call);
+      final wire = Wire();
+      hub.connected(wire.send);
+      final unsub = hub.subscribe('t1', FakeView());
+      hub.handleOutput('t1', b64('hello'));
+      unsub();
+      clock.advance(const Duration(seconds: 4));
+      hub.handleOutput('t1', b64(' still'));
+      expect(wire.ofType('pty.detach'), isEmpty, reason: '5초 전에는 떼지 않는다');
+      expect(hub.bufferedBytes('t1'), 11);
+
+      clock.advance(const Duration(seconds: 1));
+      hub.handleOutput('t1', b64(' late'));
+      expect(wire.ofType('pty.detach'), [
+        {'type': 'pty.detach', 'session_id': 't1'},
+      ]);
+      expect(hub.bufferedBytes('t1'), 0, reason: '늦게 온 출력도 버린다');
+      expect(hub.entryCount, 0);
+      // 잡아 두지도 않는다: id를 배워도 흘려보낼 것이 없다.
+      final v = FakeView();
+      hub.subscribe('t1', v);
+      hub.noteSession(owned('claude-1', 't1'));
+      expect(v.text, '');
+    });
+
+    test('5초 안에 다시 붙으면 detach하지 않고 보관 출력을 그대로 다시 그린다', () {
+      final clock = FakeClock();
+      final hub = PtyHub(clock: clock.call);
+      final wire = Wire();
+      hub.connected(wire.send);
+      final unsub = hub.subscribe('t1', FakeView());
+      hub.handleOutput('t1', b64('kept'));
+      unsub();
+      clock.advance(const Duration(seconds: 3));
+      final v = FakeView();
+      hub.subscribe('t1', v);
+      clock.advance(const Duration(minutes: 1));
+      hub.handleOutput('t1', b64('!'));
+      expect(wire.ofType('pty.detach'), isEmpty);
+      expect(wire.ofType('pty.attach').length, 1);
+      expect(v.text, 'kept!');
+    });
+
+    test('화면이 하나라도 남아 있으면 detach하지 않는다', () {
+      final clock = FakeClock();
+      final hub = PtyHub(clock: clock.call);
+      final wire = Wire();
+      hub.connected(wire.send);
+      final unsub = hub.subscribe('t1', FakeView());
+      hub.subscribe('t1', FakeView());
+      unsub();
+      clock.advance(const Duration(minutes: 1));
+      hub.handleOutput('t1', b64('x'));
+      expect(wire.ofType('pty.detach'), isEmpty);
+    });
+
+    test('다른 터미널을 열 때도 오래 쉰 터미널을 정리한다 (출력이 없어도)', () {
+      final clock = FakeClock();
+      final hub = PtyHub(clock: clock.call);
+      final wire = Wire();
+      hub.connected(wire.send);
+      hub.subscribe('quiet', FakeView())();
+      clock.advance(wait);
+      hub.subscribe('other', FakeView());
+      expect(wire.ofType('pty.detach'), [
+        {'type': 'pty.detach', 'session_id': 'quiet'},
+      ]);
+      expect(hub.entryCount, 1);
+    });
+
+    test('detach 뒤 다시 보면 새로 attach하고 서버 링버퍼로 복원한다', () {
+      final clock = FakeClock();
+      final hub = PtyHub(clock: clock.call);
+      final wire = Wire();
+      hub.connected(wire.send);
+      hub.noteSession(owned('claude-1', 't1'));
+      hub.subscribe('t1', FakeView())();
+      clock.advance(wait);
+      hub.handleOutput('claude-1', b64('late'));
+      expect(hub.entryCount, 0);
+
+      final v = FakeView();
+      hub.subscribe('t1', v);
+      expect(wire.ofType('pty.attach').length, 2);
+      expect(v.text, '', reason: '늦게 온 출력은 그리지 않는다');
+      hub.handleOutput('claude-1', b64('ring buffer'));
+      expect(v.text, 'ring buffer');
+    });
+
+    test('연결이 바뀌면 화면 없는 터미널은 detach 없이 버린다 (새 연결에서는 attach한 적이 없다)', () {
+      final clock = FakeClock();
+      final hub = PtyHub(clock: clock.call);
+      final w1 = Wire();
+      hub.connected(w1.send);
+      hub.subscribe('t1', FakeView())();
+      final w2 = Wire();
+      hub.connected(w2.send);
+      clock.advance(wait);
+      hub.handleOutput('t1', b64('x'));
+      expect(w1.ofType('pty.detach'), isEmpty);
+      expect(w2.sent, isEmpty);
+      expect(hub.entryCount, 0);
+    });
+
+    test('연결이 끊긴 동안 시간이 다 되면 보내지 않고 항목만 버린다', () {
+      final clock = FakeClock();
+      final hub = PtyHub(clock: clock.call);
+      final wire = Wire();
+      hub.connected(wire.send);
+      hub.subscribe('t1', FakeView())();
+      hub.disconnected();
+      clock.advance(wait);
+      hub.subscribe('t2', FakeView());
+      expect(wire.ofType('pty.detach'), isEmpty);
+      expect(hub.entryCount, 1);
+    });
+
+    test('터미널을 붙였다 떼기를 오래 반복해도 항목·보관 바이트가 남지 않고 attach마다 detach가 한 번', () {
+      final clock = FakeClock();
+      final hub = PtyHub(clock: clock.call);
+      final wire = Wire();
+      hub.connected(wire.send);
+      for (var i = 0; i < 200; i++) {
+        final tag = 'tag-${i % 20}';
+        final unsub = hub.subscribe(tag, FakeView());
+        hub.handleOutput(tag, b64('x' * 1000));
+        unsub();
+        clock.advance(Duration(seconds: i % 3 == 0 ? 6 : 1));
+      }
+      clock.advance(wait);
+      hub.handleOutput('nobody', b64('tick'));
+      expect(hub.entryCount, 0);
+      expect(wire.ofType('pty.detach').length, wire.ofType('pty.attach').length);
+    });
   });
 }

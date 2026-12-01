@@ -2,6 +2,7 @@
 // M5.1+: 서버가 없으면 띄우고, 창을 닫을 때 정리한다. M5.2: 터미널, 권한 버튼, 라이트 테마.
 
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -13,6 +14,7 @@ import 'pet/pet_overlay.dart';
 import 'pet/pet_settings.dart';
 import 'server/supervisor.dart';
 import 'settings/app_settings.dart';
+import 'settings/error_log.dart';
 import 'state/board_controller.dart';
 import 'state/sidebar_tree.dart';
 import 'theme/tokens.dart';
@@ -23,10 +25,13 @@ import 'ui/server_launch.dart';
 import 'ui/sidebar.dart';
 import 'ui/settings_dialog.dart';
 import 'ui/top_bar.dart';
+import 'ui/update_dialog.dart';
 import 'update/update_controller.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  // 잡은 오류를 %APPDATA%\pitwall\logs\app.log에 남긴다 (DESIGN.md M6.7). 기존 처리도 그대로 한다.
+  ErrorLog(errorLogFile(Platform.environment)).install();
   final settings = SettingsStore.forEnvironment();
   // 화면 언어를 가장 먼저 정한다 (DESIGN.md 8.1 "언어"). 아래 컨트롤러들이 만드는 문구도 이 언어를 쓴다.
   final language = LanguageController(settings);
@@ -39,8 +44,11 @@ void main() {
   final pet = PetController(board: controller, store: PetSettingsStore(settings.file));
   // 커스텀 제목 표시줄의 창 명령 (DESIGN.md 8.1 "M6.0 UI 개편" 창 = 상단 바).
   final chrome = WindowChrome();
-  // 앱 안 업데이트 (DESIGN.md M6.6). 자동 확인이 켜져 있으면 시작 5초 뒤 한 번 GitHub에 묻는다.
-  final update = UpdateController(store: settings)..scheduleAutoCheck();
+  // 앱 안 업데이트 (DESIGN.md M6.6, M6.8). 지난 업데이트 결과를 읽고 작업 폴더를 치운 뒤,
+  // 자동 확인이 켜져 있으면 시작 5초 뒤 한 번 GitHub에 묻는다. 설치 직전에는 쓰던 서버를 끈다.
+  final update = UpdateController(store: settings, stopServer: () => supervisor.stopForUpdate())
+    ..recover()
+    ..scheduleAutoCheck();
   runApp(
     PitwallApp(
       controller: controller,
@@ -137,13 +145,19 @@ class PitwallApp extends StatelessWidget {
     final app = ListenableBuilder(
       listenable: theme,
       builder: (context, _) {
+        // 뼈대(사이드바)는 `controller.shell`만 듣는다: 세션의 활동 글자만 바뀐 갱신(작업 중 hook 대부분)에는
+        // 다시 빌드하지 않는다. 가운데 영역은 카드에 활동 줄이 있어 모든 변화를 듣는다 (DESIGN.md M6.7).
         Widget body = ListenableBuilder(
-          listenable: controller,
+          listenable: controller.shell,
           builder: (context, _) {
-            // 이 builder 안에서 새로 만들어야 controller가 바뀔 때 MainArea도 다시 그려진다.
             // 사이드바·가운데·상단 바·펫은 각자 RepaintBoundary 안에 둔다: 한쪽이 움직여도(펫 프레임,
-            // 사이드바 1초 시계) 다른 쪽 글자를 다시 칠하지 않는다 (DESIGN.md 13장 2026-12-01 "앱 성능 2차").
-            final main = RepaintBoundary(child: MainArea(controller: controller));
+            // 인박스 시간 글자) 다른 쪽 글자를 다시 칠하지 않는다 (DESIGN.md 13장 2026-12-01 "앱 성능 2차").
+            final main = RepaintBoundary(
+              child: ListenableBuilder(
+                listenable: controller,
+                builder: (context, _) => MainArea(controller: controller),
+              ),
+            );
             return Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -168,7 +182,10 @@ class PitwallApp extends StatelessWidget {
             controller: pet,
             child: Stack(
               fit: StackFit.expand,
-              children: [body, PetLayer(pet: pet, sidebarWidth: Sidebar.width)],
+              children: [
+                body,
+                PetLayer(pet: pet, sidebarWidth: Sidebar.width),
+              ],
             ),
           );
         }
@@ -179,7 +196,7 @@ class PitwallApp extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               ListenableBuilder(
-                listenable: Listenable.merge([controller, ?update]),
+                listenable: Listenable.merge([controller.shell, ?update]),
                 builder: (context, _) => RepaintBoundary(
                   child: AppTopBar(
                     controller: controller,
@@ -210,7 +227,9 @@ class PitwallApp extends StatelessWidget {
           themeMode: theme.choice.mode,
           // 테마 전환은 즉시 바꾼다 (보간된 중간 색은 의미가 없다).
           themeAnimationDuration: Duration.zero,
-          home: Scaffold(body: body),
+          home: Scaffold(
+            body: update == null ? body : RecoveredUpdateNotice(update: update!, child: body),
+          ),
         );
       },
     );

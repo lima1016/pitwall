@@ -15,6 +15,8 @@ use uuid::Uuid;
 pub const SESSION_TAG_ENV: &str = "PITWALL_SESSION_TAG";
 /// 세션마다 보관하는 최근 출력 크기.
 pub const RING_CAPACITY: usize = 256 * 1024;
+/// 끝난 PTY(마지막 화면용 링버퍼)를 몇 개까지 남길지 (DESIGN.md M6.7). 오래된 것부터 지운다.
+pub const KEEP_EXITED: usize = 16;
 /// 실시간 출력 채널 크기 (조각 수). 이보다 밀린 구독자는 중간 출력을 놓친다.
 const LIVE_CAPACITY: usize = 1024;
 const READ_CHUNK: usize = 8 * 1024;
@@ -107,12 +109,55 @@ struct Pty {
 }
 
 /// tag별 PTY 목록. 끝난 프로세스도 링버퍼는 남겨 둔다 (마지막 화면 복원용).
-#[derive(Default)]
+/// 끝난 것은 최근 `keep_exited`개까지만 두고, 세션을 지우면 같이 지운다 (DESIGN.md M6.7).
 pub struct PtyManager {
+    shared: Arc<Shared>,
+}
+
+struct Shared {
     ptys: Mutex<HashMap<Uuid, Arc<Pty>>>,
+    /// 끝난 PTY의 tag. 끝난 순서.
+    exited: Mutex<VecDeque<Uuid>>,
+    keep_exited: usize,
+}
+
+impl Shared {
+    /// 프로세스가 끝났다. 상한을 넘으면 가장 먼저 끝난 PTY부터 지운다.
+    fn note_exited(&self, tag: Uuid) {
+        let dropped: Vec<Uuid> = {
+            let mut exited = lock(&self.exited);
+            exited.push_back(tag);
+            let over = exited.len().saturating_sub(self.keep_exited);
+            exited.drain(..over).collect()
+        };
+        if dropped.is_empty() {
+            return;
+        }
+        let mut ptys = lock(&self.ptys);
+        for old in dropped {
+            ptys.remove(&old);
+        }
+    }
+}
+
+impl Default for PtyManager {
+    fn default() -> Self {
+        PtyManager::with_exited_limit(KEEP_EXITED)
+    }
 }
 
 impl PtyManager {
+    /// 끝난 PTY를 `keep`개까지만 남기는 관리자. 기본은 [`KEEP_EXITED`].
+    pub fn with_exited_limit(keep: usize) -> Self {
+        PtyManager {
+            shared: Arc::new(Shared {
+                ptys: Mutex::new(HashMap::new()),
+                exited: Mutex::new(VecDeque::new()),
+                keep_exited: keep,
+            }),
+        }
+    }
+
     /// 프로세스를 띄운다. `SESSION_TAG_ENV=<tag>`를 넣는다.
     pub fn spawn(&self, tag: Uuid, spec: SpawnSpec, on_exit: ExitCallback) -> Result<(), PtyError> {
         let spawn_err = |e: &dyn std::fmt::Display| PtyError::Spawn(e.to_string());
@@ -160,28 +205,53 @@ impl PtyManager {
             })),
             killer: Mutex::new(child.clone_killer()),
         });
-        lock(&self.ptys).insert(tag, pty.clone());
+        lock(&self.shared.ptys).insert(tag, pty.clone());
 
         let out = pty.clone();
+        let shared = self.shared.clone();
         std::thread::spawn(move || pump_output(reader, &out));
         std::thread::spawn(move || {
             let success = child.wait().map(|s| s.success()).unwrap_or(false);
             // 입력 쪽을 닫는다. Windows ConPTY는 이걸 닫아야 reader가 끝난다.
             lock(&pty.io).take();
+            drop(pty);
+            shared.note_exited(tag);
             on_exit(success);
         });
         Ok(())
     }
 
     fn get(&self, tag: Uuid) -> Result<Arc<Pty>, PtyError> {
-        lock(&self.ptys)
+        lock(&self.shared.ptys)
             .get(&tag)
             .cloned()
             .ok_or(PtyError::NotFound)
     }
 
     pub fn contains(&self, tag: Uuid) -> bool {
-        lock(&self.ptys).contains_key(&tag)
+        lock(&self.shared.ptys).contains_key(&tag)
+    }
+
+    /// 보관 중인 PTY 수 (살아 있는 것 + 끝난 것).
+    pub fn terminal_count(&self) -> usize {
+        lock(&self.shared.ptys).len()
+    }
+
+    /// 끝난 PTY를 지운다(세션을 보드에서 지울 때). 살아 있으면 지우지 않고 false.
+    /// 그런 PTY는 끝날 때 끝난 목록에 들어가 상한에 따라 지워진다.
+    pub fn remove(&self, tag: Uuid) -> bool {
+        let removed = {
+            let mut ptys = lock(&self.shared.ptys);
+            let exited = ptys.get(&tag).is_some_and(|pty| lock(&pty.io).is_none());
+            if exited {
+                ptys.remove(&tag);
+            }
+            exited
+        };
+        if removed {
+            lock(&self.shared.exited).retain(|t| *t != tag);
+        }
+        removed
     }
 
     pub fn attach(&self, tag: Uuid) -> Result<Attachment, PtyError> {
@@ -446,6 +516,50 @@ mod tests {
 
         m.kill(tag).unwrap();
         assert!(!exited.recv_timeout(WAIT).unwrap(), "죽인 프로세스는 실패");
+    }
+
+    /// 오래 켜 두기 (DESIGN.md M6.7): 끝난 PTY는 상한까지만 남고 먼저 끝난 것부터 빠진다.
+    #[test]
+    fn exited_ptys_are_capped_oldest_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let m = PtyManager::with_exited_limit(2);
+        let mut tags = Vec::new();
+        for _ in 0..4 {
+            let (program, args) = shell("exit 0");
+            let (tag, exited) = spawn(&m, spec(program, args, dir.path()));
+            // 끝난 순서를 정하려고 하나씩 끝나기를 기다린다. 목록 정리는 종료 콜백보다 먼저다.
+            assert!(exited.recv_timeout(WAIT).unwrap());
+            tags.push(tag);
+        }
+        assert!(!m.contains(tags[0]));
+        assert!(!m.contains(tags[1]));
+        assert!(m.contains(tags[2]));
+        assert!(m.contains(tags[3]));
+        assert_eq!(m.terminal_count(), 2);
+        // 남은 것은 마지막 화면을 그대로 볼 수 있다.
+        assert!(m.attach(tags[3]).is_ok());
+    }
+
+    #[test]
+    fn remove_drops_only_exited_ptys() {
+        let dir = tempfile::tempdir().unwrap();
+        let m = PtyManager::default();
+        let (live, live_exit) = spawn(&m, spec(interactive_shell(), vec![], dir.path()));
+        assert!(!m.remove(live), "살아 있는 PTY는 지우지 않는다");
+        assert!(m.contains(live));
+
+        let (program, args) = shell("exit 0");
+        let (done, done_exit) = spawn(&m, spec(program, args, dir.path()));
+        assert!(done_exit.recv_timeout(WAIT).unwrap());
+        assert!(m.remove(done));
+        assert!(!m.contains(done));
+        assert!(!m.remove(done), "두 번째는 없다");
+        assert!(matches!(m.attach(done), Err(PtyError::NotFound)));
+
+        m.kill(live).unwrap();
+        assert!(!live_exit.recv_timeout(WAIT).unwrap());
+        assert!(m.remove(live), "끝난 뒤에는 지울 수 있다");
+        assert_eq!(m.terminal_count(), 0);
     }
 
     #[test]

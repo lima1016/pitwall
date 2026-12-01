@@ -24,6 +24,11 @@ $asset = 'pitwall-windows-x64.zip'
 $dest  = if ($env:PITWALL_INSTALL_DIR) { $env:PITWALL_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\pitwall' }
 $update = $env:PITWALL_UPDATE -eq '1'
 $tmp   = Join-Path ([IO.Path]::GetTempPath()) ("pitwall-install-" + [Guid]::NewGuid().ToString('N'))
+# The new version is staged next to the install folder (same drive), then swapped in with two renames,
+# so an interrupted install leaves either the old version or the new one, never a mix.
+$staged = "$dest.new"
+$old    = "$dest.old"
+$tagName = $null
 New-Item -ItemType Directory -Force $tmp | Out-Null
 
 try {
@@ -40,6 +45,7 @@ try {
         if (-not $rel) { throw "no release found for $repo" }
         $a = $rel.assets | Where-Object name -eq $asset | Select-Object -First 1
         if (-not $a) { throw "release $($rel.tag_name) has no $asset" }
+        $tagName = $rel.tag_name
         Write-Host "pitwall: downloading $($rel.tag_name)..."
         Invoke-WebRequest -Uri $a.browser_download_url -OutFile $zip -UseBasicParsing
 
@@ -54,7 +60,15 @@ try {
         }
     }
 
-    # Close a running pitwall from this install folder so files can be replaced.
+    $unz = Join-Path $tmp 'unz'
+    Expand-Archive -Path $zip -DestinationPath $unz -Force
+    if (-not (Test-Path (Join-Path $unz 'pitwall_app.exe'))) { throw "zip does not contain pitwall_app.exe" }
+    foreach ($d in $staged, $old) { if (Test-Path $d) { Remove-Item -Recurse -Force $d } }
+    $parent = Split-Path -Parent $dest
+    if ($parent) { New-Item -ItemType Directory -Force $parent | Out-Null }
+    Copy-Item -Recurse $unz $staged
+
+    # Close a running pitwall from this install folder so the folder can be moved.
     $running = Get-Process pitwall_app, pitwall -ErrorAction SilentlyContinue |
         Where-Object { $_.Path -and $_.Path.StartsWith($dest, [StringComparison]::OrdinalIgnoreCase) }
     if ($running) {
@@ -63,13 +77,23 @@ try {
         Start-Sleep -Milliseconds 800
     }
 
-    $unz = Join-Path $tmp 'unz'
-    Expand-Archive -Path $zip -DestinationPath $unz -Force
-    if (-not (Test-Path (Join-Path $unz 'pitwall_app.exe'))) { throw "zip does not contain pitwall_app.exe" }
-    New-Item -ItemType Directory -Force $dest | Out-Null
-    $data = Join-Path $dest 'data'
-    if (Test-Path $data) { Remove-Item -Recurse -Force $data }   # drop stale Flutter assets
-    Copy-Item -Recurse -Force (Join-Path $unz '*') $dest
+    # Swap: <dest> -> <dest>.old (retry while a process still holds a file), <dest>.new -> <dest>.
+    $hadOld = Test-Path $dest
+    if ($hadOld) {
+        $moved = $false
+        for ($i = 0; $i -lt 60 -and -not $moved; $i++) {
+            try { Rename-Item -LiteralPath $dest -NewName (Split-Path -Leaf $old) -ErrorAction Stop; $moved = $true }
+            catch { Start-Sleep -Milliseconds 500 }
+        }
+        if (-not $moved) { throw "a program is still using $dest; nothing was changed" }
+    }
+    try {
+        Rename-Item -LiteralPath $staged -NewName (Split-Path -Leaf $dest) -ErrorAction Stop
+    } catch {
+        if ($hadOld) { Rename-Item -LiteralPath $old -NewName (Split-Path -Leaf $dest) -ErrorAction SilentlyContinue }
+        throw "could not move the new version into place; the previous version was kept"
+    }
+    if ($hadOld) { Remove-Item -Recurse -Force $old -ErrorAction SilentlyContinue }
 
     $app = Join-Path $dest 'pitwall_app.exe'
     $exe = Join-Path $dest 'pitwall.exe'
@@ -123,7 +147,8 @@ Write-Host "pitwall: removed. Your settings are kept in $env:USERPROFILE\.pitwal
 '@ | Set-Content -Encoding UTF8 $uninstall
 
     # Register under Settings > Apps (per-user)
-    $ver = ((& $exe --version) -replace '^pitwall\s+', '').Trim()
+    # Version from the release tag; run the new exe only for a local zip.
+    $ver = if ($tagName) { $tagName -replace '^v', '' } else { ((& $exe --version) -replace '^pitwall\s+', '').Trim() }
     $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\pitwall'
     New-Item -Path $key -Force | Out-Null
     $size = [int]((Get-ChildItem -Recurse -File $dest | Measure-Object Length -Sum).Sum / 1KB)
@@ -138,7 +163,7 @@ Write-Host "pitwall: removed. Your settings are kept in $env:USERPROFILE\.pitwal
     foreach ($k in 'NoModify', 'NoRepair') { New-ItemProperty -Path $key -Name $k -Value 1 -PropertyType DWord -Force | Out-Null }
     New-ItemProperty -Path $key -Name EstimatedSize -Value $size -PropertyType DWord -Force | Out-Null
 
-    Write-Host "pitwall: installed to $dest ($(& $exe --version))"
+    Write-Host "pitwall: installed $ver to $dest"
 
     if ($update) {
         Write-Host "pitwall: starting the app"
@@ -166,4 +191,5 @@ catch {
 }
 finally {
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+    if (Test-Path $staged) { Remove-Item -Recurse -Force $staged -ErrorAction SilentlyContinue }
 }

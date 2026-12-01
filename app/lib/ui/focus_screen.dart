@@ -309,7 +309,6 @@ class _FocusScreenState extends State<FocusScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _FocusTabs(
-            projectName: c.board.projectName(current.projectId) ?? L.projectsUnclassified,
             sessions: c.focusTabs(current),
             current: current.key,
             open: open,
@@ -317,6 +316,11 @@ class _FocusScreenState extends State<FocusScreen> {
             onSelect: _select,
             onClose: (s) => closeFocusTab(context, c, s),
             onSplit: _split,
+            onNew: switch (_projectOf(current)) {
+              final pr? => () => c.quickStart(pr),
+              null => null,
+            },
+            starting: current.projectId != null && c.isQuickStarting(current.projectId!),
           ),
           Expanded(
             child: Padding(
@@ -380,6 +384,15 @@ class _FocusScreenState extends State<FocusScreen> {
     );
   }
 
+  ProjectSummary? _projectOf(Session s) {
+    final id = s.projectId;
+    if (id == null) return null;
+    for (final pr in c.board.projects) {
+      if (pr.id == id) return pr;
+    }
+    return null;
+  }
+
   /// 사용자가 바꾸기 전에는 자동: 넓으면 열림.
   bool _panelOpen(bool wide) => c.rightPanel ?? wide;
 
@@ -437,11 +450,10 @@ class _FocusScreenState extends State<FocusScreen> {
   }
 }
 
-/// 크게 보기 탭 줄: 프로젝트 라벨, 같은 프로젝트 세션 탭. 아이콘 버튼은 두지 않는다.
+/// 크게 보기 탭 줄: 같은 프로젝트 세션 탭과 끝의 [+]. 프로젝트 라벨은 두지 않는다(사이드바와 겹친다).
 /// 나누기는 탭 오른쪽 클릭 메뉴와 단축키에 있다 (DESIGN.md 8.1, 13장 2026-12-01).
 class _FocusTabs extends StatelessWidget {
   const _FocusTabs({
-    required this.projectName,
     required this.sessions,
     required this.current,
     required this.open,
@@ -449,8 +461,9 @@ class _FocusTabs extends StatelessWidget {
     required this.onSelect,
     required this.onClose,
     required this.onSplit,
+    required this.onNew,
+    required this.starting,
   });
-  final String projectName;
   final List<Session> sessions;
   final String current;
   final Set<String> open;
@@ -458,6 +471,12 @@ class _FocusTabs extends StatelessWidget {
   final ValueChanged<Session> onSelect;
   final ValueChanged<Session> onClose;
   final ValueChanged<Axis> onSplit;
+
+  /// 탭 끝 [+]. 시작할 프로젝트가 없으면(미분류) null.
+  final VoidCallback? onNew;
+
+  /// 그 프로젝트를 보내는 중이면 [+]를 잠깐 끈다.
+  final bool starting;
 
   @override
   Widget build(BuildContext context) {
@@ -471,31 +490,6 @@ class _FocusTabs extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Semantics(
-            label: L.focusTabs,
-            child: ConstrainedBox(
-              key: const ValueKey('focus-project-label'),
-              constraints: const BoxConstraints(maxWidth: 180),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.folder_outlined, size: 14, color: p.muted),
-                  const SizedBox(width: S.s1 + 2),
-                  Flexible(
-                    child: Text(
-                      projectName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: F.text(size: 12, weight: 590, color: p.fg2),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(width: S.s3),
-          Container(width: 1, height: 16, color: p.line),
-          const SizedBox(width: S.s2),
           Expanded(
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
@@ -513,6 +507,14 @@ class _FocusTabs extends StatelessWidget {
                         onClose: () => onClose(s),
                         onSplit: onSplit,
                       ),
+                    ),
+                  // [+]: 지금 프로젝트 메인 폴더로 바로 시작 (사이드바 [▶]와 같은 결). 미분류면 없다.
+                  if (onNew case final start?)
+                    PwIconButton(
+                      key: const ValueKey('focus-tab-new'),
+                      icon: Icons.add,
+                      tooltip: L.focusNewTab,
+                      onPressed: starting ? null : start,
                     ),
                 ],
               ),

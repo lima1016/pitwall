@@ -13,7 +13,7 @@ use crate::paths;
 use crate::project::Project;
 use crate::pty::{self, Attachment, PtyError, PtyManager, SpawnSpec};
 use crate::session::Session;
-use crate::session::registry::{Board, StopError};
+use crate::session::registry::{Board, DismissError, StopError};
 
 /// 처음 띄울 때 터미널 크기. 브라우저가 붙으면 resize로 맞춘다.
 const INITIAL_COLS: u16 = 120;
@@ -158,6 +158,16 @@ impl Launcher {
         let tag = self.board.stop(id, Utc::now())?;
         // PTY가 없거나 이미 끝났으면 죽일 것이 없다. 종료 결과는 종료 콜백이 반영한다.
         let _ = self.ptys.kill(tag);
+        Ok(())
+    }
+
+    /// 끝난 세션을 보드에서 지운다. owned면 마지막 화면용 PTY도 같이 지운다 (DESIGN.md M6.7).
+    pub fn dismiss(&self, id: &str) -> Result<(), DismissError> {
+        let tag = self.board.owned_tag(id);
+        self.board.dismiss(id)?;
+        if let Some(tag) = tag {
+            self.ptys.remove(tag);
+        }
         Ok(())
     }
 
@@ -416,6 +426,27 @@ mod tests {
         wait_status(&f, tag, Status::Stopped);
         // 끝난 세션도 화면 복원은 된다.
         assert!(f.launcher.attach(&s.id).is_ok());
+
+        // 보드에서 지우면 PTY도 없어진다 (DESIGN.md M6.7).
+        // stopped는 프로세스가 끝나기 전에 오므로 끝나길 기다린다.
+        let start = Instant::now();
+        while !matches!(
+            f.launcher.input(&s.id, b""),
+            Err(PtyAccessError::Pty(PtyError::Exited))
+        ) {
+            assert!(
+                start.elapsed() < Duration::from_secs(15),
+                "프로세스가 끝나야 한다"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        f.launcher.dismiss(&s.id).unwrap();
+        assert!(!f.launcher.ptys.contains(tag));
+        assert!(matches!(
+            f.launcher.attach(&s.id),
+            Err(PtyAccessError::NotOwned)
+        ));
+        assert_eq!(f.launcher.dismiss(&s.id), Err(DismissError::NotFound));
     }
 
     #[test]

@@ -44,6 +44,11 @@ pub struct AppState {
     pub home_dir: Option<PathBuf>,
     /// 세션 복원 (M6.3, DESIGN.md 5장 `sessions.json`). None이면 꺼짐: 목록은 비고 기록하지 않는다.
     pub restore: Option<Arc<Restore>>,
+    /// hook을 설치할 Claude Code 사용자 설정 파일 (DESIGN.md 4.1 "앱에서 연결하기").
+    /// 테스트 빌드의 기본값은 None이라 실제 `~/.claude/settings.json`을 건드릴 수 없다. 테스트는 임시 경로를 넣는다.
+    pub claude_settings: Option<PathBuf>,
+    /// hook 명령에 넣는 pitwall 실행 파일. 기본은 지금 서버 실행 파일. 테스트 빌드 기본값은 None.
+    pub hook_exe: Option<PathBuf>,
 }
 
 impl AppState {
@@ -58,6 +63,18 @@ impl AppState {
             claude_projects_dir: pitwall_core::usage::claude_projects_dir(),
             home_dir: pitwall_core::paths::home_dir(),
             restore: None,
+            claude_settings: if cfg!(test) {
+                None
+            } else {
+                pitwall_core::paths::claude_user_settings()
+            },
+            hook_exe: if cfg!(test) {
+                None
+            } else {
+                std::env::current_exe()
+                    .ok()
+                    .map(|p| pitwall_core::paths::normalize(&p))
+            },
         }
     }
 
@@ -138,6 +155,10 @@ pub fn router(state: AppState) -> Router {
             "/api/sessions/resumable/{session_id}/resume",
             post(restore::resume),
         )
+        .route("/api/hooks/status", get(api::hooks_status))
+        .route("/api/hooks/preview", get(api::hooks_preview))
+        .route("/api/hooks/install", post(api::hooks_install))
+        .route("/api/hooks/uninstall", post(api::hooks_uninstall))
         .route("/hooks/{event}", post(api::receive_hook))
         .route("/ws", get(ws::handler))
         .fallback(embed::static_handler)
@@ -923,6 +944,84 @@ mod tests {
         st.launcher.stop("claude-1").unwrap();
     }
 
+    /// 오래 켜 두기 (DESIGN.md M6.7): detach 뒤에는 그 터미널 출력이 오지 않고,
+    /// 다시 attach하면 그 사이 출력까지 링버퍼로 온다.
+    #[tokio::test]
+    async fn websocket_pty_detach_stops_output_until_attach() {
+        use futures_util::StreamExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (st, port) = serve_on_random_port(dir.path()).await;
+        let (_, project_id) = repo_project(&st, dir.path());
+        let launcher = st.launcher.clone();
+        let session = tokio::task::spawn_blocking(move || {
+            launcher.launch(&pitwall_core::launch::LaunchRequest {
+                project_id,
+                location: pitwall_core::launch::Location::MainFolder,
+                branch: None,
+                worktree: None,
+                prompt: None,
+            })
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        let id = session.id.clone();
+
+        let mut ws = connect_ws(port).await;
+        ws_send(&mut ws, json!({"type": "pty.attach", "session_id": id})).await;
+        let line = if cfg!(windows) {
+            "set /a 6000+1234\r\n"
+        } else {
+            "echo $((6000+1234))\n"
+        };
+        ws_send(
+            &mut ws,
+            json!({"type": "pty.input", "session_id": id, "data": line}),
+        )
+        .await;
+        read_output_until(&mut ws, &id, "7234").await;
+
+        ws_send(&mut ws, json!({"type": "pty.detach", "session_id": id})).await;
+        let line = if cfg!(windows) {
+            "set /a 1000+2345\r\n"
+        } else {
+            "echo $((1000+2345))\n"
+        };
+        ws_send(
+            &mut ws,
+            json!({"type": "pty.input", "session_id": id, "data": line}),
+        )
+        .await;
+        // 다른 연결로 보면 출력은 나왔다.
+        let mut watcher = connect_ws(port).await;
+        ws_send(
+            &mut watcher,
+            json!({"type": "pty.attach", "session_id": id}),
+        )
+        .await;
+        read_output_until(&mut watcher, &id, "3345").await;
+
+        // detach한 연결에는 그 터미널 출력이 더 오지 않는다.
+        let quiet_until = tokio::time::Instant::now() + Duration::from_millis(1500);
+        while let Ok(Some(Ok(msg))) = tokio::time::timeout_at(quiet_until, ws.next()).await {
+            let Ok(text) = msg.to_text() else { continue };
+            let v: serde_json::Value = serde_json::from_str(text).unwrap();
+            assert_ne!(v["type"], "pty.output", "detach 뒤 출력: {v}");
+        }
+
+        // 다시 attach하면 링버퍼부터 온다.
+        ws_send(&mut ws, json!({"type": "pty.attach", "session_id": id})).await;
+        read_output_until(&mut ws, &id, "3345").await;
+
+        // 모르는 id의 detach는 무시하고 연결은 살아 있다.
+        ws_send(&mut ws, json!({"type": "pty.detach", "session_id": "nope"})).await;
+        ws_send(&mut ws, json!({"type": "pty.detach", "session_id": id})).await;
+        ws_send(&mut ws, json!({"type": "pty.attach", "session_id": id})).await;
+        read_output_until(&mut ws, &id, "3345").await;
+
+        st.launcher.stop(&id).unwrap();
+    }
+
     /// 잘못된 메시지나 observed 세션 attach는 연결을 끊지 않고 무시한다.
     #[tokio::test]
     async fn websocket_ignores_bad_pty_messages() {
@@ -1292,6 +1391,145 @@ mod tests {
         let app = router(st);
         tokio::spawn(async move { axum::serve(listener, app).await });
         assert_eq!(hook_stdout(port, "s1", dir.path()).await, "");
+    }
+
+    // ---- Claude Code hook 설치 (DESIGN.md 4.1 "앱에서 연결하기", #40) ----
+
+    /// 임시 설정 파일과 가짜 실행 파일 경로를 넣은 상태. 실제 `~/.claude/settings.json`은 쓰지 않는다.
+    fn hooks_state(dir: &std::path::Path) -> (AppState, std::path::PathBuf) {
+        let mut st = state(dir);
+        let settings = dir.join(".claude").join("settings.json");
+        st.claude_settings = Some(settings.clone());
+        st.hook_exe = Some(std::path::PathBuf::from(r"C:\tools\pitwall.exe"));
+        (st, settings)
+    }
+
+    fn post(path: &str) -> Request<Body> {
+        authed("POST", path).body(Body::empty()).unwrap()
+    }
+
+    #[test]
+    fn test_state_has_no_default_settings_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        assert!(st.claude_settings.is_none());
+        assert!(st.hook_exe.is_none());
+    }
+
+    #[tokio::test]
+    async fn hooks_routes_require_token_and_origin_and_known_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let (st, settings) = hooks_state(dir.path());
+        for (method, path) in [
+            ("GET", "/api/hooks/status"),
+            ("GET", "/api/hooks/preview"),
+            ("POST", "/api/hooks/install"),
+            ("POST", "/api/hooks/uninstall"),
+        ] {
+            let r = req(method, path).body(Body::empty()).unwrap();
+            assert_eq!(send(&st, r).await.0, StatusCode::UNAUTHORIZED, "{path}");
+            let r = authed(method, path)
+                .header(header::ORIGIN, "http://evil.example")
+                .body(Body::empty())
+                .unwrap();
+            assert_eq!(send(&st, r).await.0, StatusCode::FORBIDDEN, "{path}");
+            // 경로를 모르면 503 (테스트 빌드 기본 상태).
+            let bare = state(dir.path());
+            let r = authed(method, path).body(Body::empty()).unwrap();
+            assert_eq!(
+                send(&bare, r).await.0,
+                StatusCode::SERVICE_UNAVAILABLE,
+                "{path}"
+            );
+        }
+        assert!(!settings.exists(), "거절된 요청은 아무것도 쓰지 않는다");
+    }
+
+    #[tokio::test]
+    async fn hooks_status_preview_install_uninstall_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, settings) = hooks_state(dir.path());
+        std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        let original = json!({
+            "model": "opus",
+            "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "notify.sh" }] }] }
+        });
+        std::fs::write(&settings, original.to_string()).unwrap();
+
+        let (s, _, body) = send(&st, get("/api/hooks/status")).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(parse(&body)["state"], "missing");
+        assert_eq!(
+            parse(&body)["settings_path"],
+            settings.to_string_lossy().as_ref()
+        );
+
+        let (s, _, body) = send(&st, get("/api/hooks/preview")).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        let p = parse(&body);
+        assert_eq!(p["changes"].as_array().unwrap().len(), 8);
+        assert_eq!(p["changes"][0]["action"], "add");
+        assert!(
+            p["changes"][0]["command"]
+                .as_str()
+                .unwrap()
+                .contains("C:/tools/pitwall.exe")
+        );
+        assert_eq!(p["backup"], true);
+        assert!(p["diff"].as_str().unwrap().contains('+'));
+        assert_eq!(
+            parse(&std::fs::read_to_string(&settings).unwrap()),
+            original,
+            "미리 보기는 쓰지 않는다"
+        );
+
+        let (s, _, body) = send(&st, post("/api/hooks/install")).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        let v = parse(&body);
+        assert_eq!(v["state"], "installed");
+        assert_eq!(v["changed"], true);
+        let backup = std::path::PathBuf::from(v["backup_path"].as_str().unwrap());
+        assert_eq!(parse(&std::fs::read_to_string(&backup).unwrap()), original);
+        let written = parse(&std::fs::read_to_string(&settings).unwrap());
+        assert_eq!(written["model"], "opus");
+        assert_eq!(
+            written["hooks"]["Stop"][0]["hooks"][0]["command"],
+            "notify.sh"
+        );
+
+        // 실행 파일을 옮기면 outdated, 미리 보기는 경로 변경.
+        st.hook_exe = Some(std::path::PathBuf::from("/moved/pitwall"));
+        let (_, _, body) = send(&st, get("/api/hooks/status")).await;
+        assert_eq!(parse(&body)["state"], "outdated");
+        let (_, _, body) = send(&st, get("/api/hooks/preview")).await;
+        assert_eq!(parse(&body)["changes"][0]["action"], "update");
+
+        let (s, _, body) = send(&st, post("/api/hooks/uninstall")).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(parse(&body)["state"], "missing");
+        assert_eq!(
+            parse(&std::fs::read_to_string(&settings).unwrap()),
+            original
+        );
+    }
+
+    #[tokio::test]
+    async fn hooks_install_on_missing_file_and_broken_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let (st, settings) = hooks_state(dir.path());
+        let (s, _, body) = send(&st, post("/api/hooks/install")).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(parse(&body)["backup_path"], serde_json::Value::Null);
+        assert_eq!(parse(&body)["state"], "installed");
+        assert!(settings.exists());
+
+        std::fs::write(&settings, "{ broken").unwrap();
+        for r in [get("/api/hooks/status"), post("/api/hooks/install")] {
+            let (s, _, body) = send(&st, r).await;
+            assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+            assert!(parse(&body)["error"].is_string());
+        }
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), "{ broken");
     }
 
     // ---- 메모리와 git 패널 (DESIGN.md 6.1, M4) ----

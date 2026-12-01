@@ -48,8 +48,8 @@ class _SidebarState extends State<Sidebar> {
   SidebarTree? _own;
   SidebarTree get _tree => widget.tree ?? (_own ??= SidebarTree(SettingsStore(null)));
 
-  /// 인박스 경과 시간을 1초마다 다시 그린다. 인박스가 비면 멈춘다.
-  Timer? _tick;
+  // 인박스 경과 시간은 줄마다 `AgoText`가 자기 경계에 맞춰 스스로 다시 그린다.
+  // 사이드바 전체를 1초마다 다시 빌드하지 않는다 (DESIGN.md M6.7).
 
   /// "이어서 하기"를 편 프로젝트 (M6.3). 저장하지 않는다.
   final _resumeOpen = <String>{};
@@ -69,20 +69,8 @@ class _SidebarState extends State<Sidebar> {
 
   DateTime _now() => (widget.now ?? DateTime.now)();
 
-  void _syncTick(bool needed) {
-    if (needed && _tick == null) {
-      _tick = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (mounted) setState(() {});
-      });
-    } else if (!needed && _tick != null) {
-      _tick!.cancel();
-      _tick = null;
-    }
-  }
-
   @override
   void dispose() {
-    _tick?.cancel();
     _own?.dispose();
     super.dispose();
   }
@@ -116,7 +104,6 @@ class _SidebarState extends State<Sidebar> {
     final layout = controller.split;
     final openKeys = layout == null ? const <String>{} : {...layout.paneIds.map(layout.keyOf).nonNulls};
     final inbox = inboxSessions(board.sessions);
-    _syncTick(inbox.isNotEmpty);
     final now = _now();
     _consumeResumeAutoExpand(tree);
 
@@ -249,7 +236,7 @@ class _SidebarState extends State<Sidebar> {
                       key: ValueKey('inbox-${s.key}'),
                       session: s,
                       projectName: board.projectName(s.projectId) ?? L.projectsUnclassified,
-                      now: now,
+                      clock: _now,
                       onTap: () => controller.openSession(s),
                     ),
                 ],
@@ -331,12 +318,14 @@ class InboxItem extends StatefulWidget {
     super.key,
     required this.session,
     required this.projectName,
-    required this.now,
+    required this.clock,
     required this.onTap,
   });
   final Session session;
   final String projectName;
-  final DateTime now;
+
+  /// 경과 시간의 기준 시각. 테스트에서 바꿔 끼운다.
+  final DateTime Function() clock;
   final VoidCallback onTap;
 
   @override
@@ -403,8 +392,9 @@ class _InboxItemState extends State<InboxItem> {
                   const SizedBox(width: S.s2),
                   Padding(
                     padding: const EdgeInsets.only(top: 1),
-                    child: Text(
-                      L.agoShort(widget.now.difference(at)),
+                    child: AgoText(
+                      at: at,
+                      clock: widget.clock,
                       style: F.text(size: 11, color: p.faint).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
                     ),
                   ),
