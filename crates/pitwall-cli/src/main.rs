@@ -4,14 +4,17 @@ mod client;
 mod embed;
 mod hook;
 mod init;
+mod logfile;
 mod runtime;
 mod server;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Mutex;
 
 use clap::{Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
+use tracing_subscriber::prelude::*;
 
 #[derive(Parser)]
 #[command(name = "pitwall", version = pitwall_core::VERSION, about)]
@@ -76,9 +79,7 @@ fn main() -> ExitCode {
 }
 
 fn run_serve(port: Option<u16>, open_browser: bool) -> ExitCode {
-    tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
-        .init();
+    init_server_logging();
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(rt) => rt,
         Err(e) => {
@@ -94,10 +95,39 @@ fn run_serve(port: Option<u16>, open_browser: bool) -> ExitCode {
     match runtime.block_on(server::serve(opts)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
+            tracing::error!("server stopped: {e:#}");
             eprintln!("pitwall: {e:#}");
             ExitCode::FAILURE
         }
     }
+}
+
+/// stderr와 로그 파일(DESIGN.md M6.7)에 쓴다. 파일을 열 수 없으면 stderr만.
+/// 패닉도 같은 로그에 남긴다. 프롬프트·도구 입력은 로그에 넣지 않는다.
+fn init_server_logging() {
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
+    let path = logfile::default_path();
+    let file = logfile::RotatingFile::open(path.clone(), logfile::MAX_BYTES);
+    let file_layer = file.ok().map(|f| {
+        tracing_subscriber::fmt::layer()
+            .with_ansi(false)
+            .with_writer(Mutex::new(f))
+    });
+    let opened = file_layer.is_some();
+    tracing_subscriber::registry()
+        .with(filter)
+        .with(tracing_subscriber::fmt::layer())
+        .with(file_layer)
+        .init();
+    if !opened {
+        tracing::warn!(
+            path = %path.display(),
+            "could not open the log file; logging to stderr only"
+        );
+    }
+    std::panic::set_hook(Box::new(|info| {
+        tracing::error!("panic: {info}");
+    }));
 }
 
 fn run_init(yes: bool, uninstall: bool, settings: Option<PathBuf>) -> ExitCode {
