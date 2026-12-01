@@ -11,7 +11,7 @@ One screen for every Claude Code session across your projects: see who is workin
 - **Every session on one board**, grouped into *needs you* / *working* / *done*, updated live.
 - **"Needs you" inbox**: sessions waiting on a permission prompt or your answer, plus a Windows notification.
 - **Approve in place**: Allow / Deny from the app. pitwall never approves on its own.
-- **Start sessions from the app** in a project folder or a new git worktree, with tabs and up to 4 terminals side by side.
+- **Start sessions from the app** in a project folder or a new git worktree, with tabs and up to 4 terminals side by side. Paste images into Claude Code with `Alt+V` (or `Ctrl+V`).
 - **Usage dashboard**: tokens per project and model.
 - **Project memory**: view and edit `CLAUDE.md` and `.claude/` rules.
 - A small desk pet that reacts to your sessions (bring your own SVG).
@@ -24,7 +24,9 @@ Requires [Claude Code](https://docs.anthropic.com/en/docs/claude-code). In Power
 irm https://raw.githubusercontent.com/lima1016/pitwall/main/install.ps1 | iex
 ```
 
-Then start **pitwall** from the desktop or Start menu. Run the same command again to update.
+Then start **pitwall** from the desktop or Start menu.
+
+**Update:** when a new release is out, pitwall shows an **Update** button (top bar, or Settings → General). One click installs it and restarts the app. Running the install command again also works.
 
 The installer connects pitwall to Claude Code by adding hooks to `~/.claude/settings.json`. It shows you the change and asks first, keeps a backup, and leaves your other settings alone.
 
@@ -33,6 +35,7 @@ The installer connects pitwall to Claude Code by adding hooks to `~/.claude/sett
 ## Privacy & safety
 
 - Runs only on your machine (`127.0.0.1`), protected by a random token. No telemetry.
+- The only outside connection is the update check: once at startup, the app asks GitHub for the latest release (no token or personal data). Turn it off in Settings → General.
 - Permission requests are answered only when you click.
 
 ## More
