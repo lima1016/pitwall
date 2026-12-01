@@ -340,6 +340,7 @@ MVP에는 DB를 두지 않는다.
 | 파일 | 내용 |
 |---|---|
 | `~/.pitwall/config.toml` | 등록한 프로젝트 목록, 포트, 알림 설정 |
+| `~/.pitwall/accounts.json` | 연결된 계정(M6.5, 7.3) 목록: provider, 주소, 표시 이름 등 비밀이 아닌 것만. 토큰은 Windows 자격 증명 관리자(`pitwall:account:<id>`). 연결이 없으면 파일도 없다 |
 | `~/.pitwall/runtime.json` | 실행 중인 서버의 포트, 토큰, PID. 서버 정상 종료 시 삭제(아래 추가 규칙). Unix는 권한 0600. Windows는 사용자 프로필 폴더의 기본 ACL에 맡긴다 (결정 기록) |
 | 메모리 상태 | 세션 목록과 상태, 대기 요청, 활동 로그. 서버를 재시작하면 사라진다 |
 
@@ -415,6 +416,12 @@ enum PendingRequest {
 | GET | `/api/projects/:id/usage` | 프로젝트(루트 + 모든 worktree)의 토큰 사용량과 비용. 없는 프로젝트 404 |
 | GET | `/api/health` | 살아 있는 서버인지 확인 (7.2). 토큰 필요. `{ pid, version }`. 다른 상태를 건드리지 않는 가벼운 응답 |
 | POST | `/hooks/:event` | `pitwall hook` 전용 |
+| GET | `/api/accounts` | 연결된 계정(M6.5, 7.3). `{ github: null \| { state: "not_installed" \| "logged_out" \| "hosts", hosts: [{host, login, ok}] }, accounts: [{ id, provider, kind?, base_url, email?, label?, allow_insecure, login?, verified_at?, status?, checked_at? }] }`. 외부 요청 없음(캐시만). 토큰은 어떤 응답에도 없다 |
+| POST | `/api/accounts/github/check` | `gh auth status --json hosts --active`를 지금 실행(5초 제한)하고 결과를 캐시 |
+| POST | `/api/accounts` | `{ provider: "gitlab" \| "jira", kind?: "cloud" \| "server", base_url, email?, token, label?, allow_insecure? }` → 사용자 조회로 확인 후 저장, 201. 확인 실패 422 `{ error: <code> }`(아무것도 저장 안 함), 주소 오류 400 `{ error: "invalid_url" \| "http_insecure" }` |
+| POST | `/api/accounts/:id/check` | 저장된 토큰으로 다시 확인. `?if_stale=1`이면 10분 안의 결과는 그대로 |
+| PUT | `/api/accounts/:id/token` | `{ token }` 같은 사용자 토큰일 때만 바꾼다. 다르면 422 `login_mismatch` |
+| DELETE | `/api/accounts/:id` | 목록과 자격 증명에서 지운다. 204 |
 | GET | `/api/hooks/status` | Claude Code hook 설치 상태 (4.1). `{ state: "installed" \| "missing" \| "outdated", settings_path }`. 읽기만 한다 |
 | GET | `/api/hooks/preview` | 설치하면 바뀔 내용. `{ settings_path, changes: [{ event, command, action: "add" \| "update" }], diff, backup }`(`backup` = 지금 파일이 있어 백업이 생긴다). 쓰지 않는다 |
 | POST | `/api/hooks/install` | 백업 후 병합해서 쓴다. `{ state, settings_path, changed, backup_path }`(`backup_path`는 백업이 없으면 null) |
@@ -509,6 +516,7 @@ pitwall은 프로세스를 실행하고 권한 요청에 답할 수 있다. 다�
 5. 서버 로그에 프롬프트 내용과 도구 입력을 기본으로 남기지 않는다.
 6. 텔레메트리 없음.
 7. 외부 접속은 앱의 업데이트뿐이다: 확인(M6.6, `api.github.com` 최신 릴리스 읽기)과, 사용자가 [업데이트]를 눌렀을 때 그 릴리스의 zip·`.sha256` 자산 내려받기(M6.8, `github.com/lima1016/pitwall/releases/download/…`와 그 리디렉션). 토큰·사용자 정보를 보내지 않고, 설정 `update_check`를 끄면 사용자가 [지금 확인]을 누르기 전에는 접속하지 않는다. sha256 검증은 앱이 한다.
+8. 연결된 계정(M6.5)의 외부 접속은 **서버**가 사용자가 등록한 주소로만 한다. 규칙은 7.3. 앱은 여전히 `127.0.0.1`(과 7항의 업데이트)에만 접속한다.
 
 ### 7.1 Flutter 데스크톱 클라이언트 인증 (M5)
 
@@ -522,6 +530,28 @@ pitwall은 프로세스를 실행하고 권한 요청에 답할 수 있다. 다�
 - **토큰 전달**: REST와 `/ws` 모두 `Authorization: Bearer <token>` 헤더다. `has_token`은 경로와 상관없이 Bearer를 먼저 보므로 `/ws`도 이 헤더로 통과한다. 브라우저와 달리 `dart:io` `WebSocket.connect(url, headers: …)`는 헤더를 붙일 수 있어 `Sec-WebSocket-Protocol`에 토큰을 싣지 않는다 (업그레이드 응답에 프로토콜이 되돌아오지 않게, 하위 프로토콜은 요청하지 않는다. 서버의 `ws.protocols(["pitwall"])`는 클라이언트가 요청하지 않으면 아무것도 고르지 않고 업그레이드한다).
 - **검증**: M5.1 테스트에서 가짜 `HttpServer`로 앱이 실제로 보내는 헤더를 받아 `Host == 127.0.0.1:<port>`, `Origin` 없음, `Authorization == Bearer <token>`, `/ws`에 토큰이 든 `Sec-WebSocket-Protocol` 없음을 고정한다. 실제 서버(`PITWALL_HOME`을 임시 폴더로 둔 `pitwall serve`)에 붙는지는 수동 시나리오로 한 번 더 본다.
 - 401(토큰 틀림: 서버가 다시 떠서 토큰이 바뀐 경우 등)이나 403을 받으면 `runtime.json`을 다시 읽어 재시도한다. 응답 본문은 화면에 그대로 보여 주지 않는다 (토큰이 들어갈 일은 없지만 원칙상 상태 코드만 보인다).
+
+### 7.3 연결된 계정의 외부 접속 (M6.5, #37)
+
+설계 원문: `docs/superpowers/specs/2026-12-01-m6-5-connected-accounts-design.md`.
+
+- **누가**: 서버(`pitwall-core::accounts`)만. GitHub은 `gh` CLI가 접속하고 pitwall은 GitHub 토큰을 갖지 않는다. GitLab·Jira는 서버가 ureq로 접속한다.
+- **어디로**: 등록된 `base_url`의 호스트·포트뿐. 리디렉트를 따라가지 않는다(3xx → `redirect`, 토큰이 다른 호스트로 가지 않게). `base_url`은 경로를 포함할 수 있고 끝 `/`를 지운다. 쿼리·프래그먼트가 있으면 거절.
+- **언제**: 사용자가 연결된 계정 화면을 열 때(마지막 확인이 10분보다 오래된 계정만), [다시 확인]·[추가]·[토큰 바꾸기]를 누를 때만. 서버 시작·타이머·백그라운드에서는 접속하지 않는다.
+- **http**: 기본 거절(`http_insecure`). 사용자가 추가 대화상자에서 "암호화 안 된 연결 허용(사내망 전용)"을 체크했을 때만 저장하고 목록에 경고를 표시한다.
+- **인증서·프록시**: TLS는 native-tls(Windows는 SChannel)라 Windows 인증서 저장소의 회사 루트 인증서를 그대로 믿는다. 프록시는 `HTTPS_PROXY`/`HTTP_PROXY`/`NO_PROXY` 환경 변수(ureq `Proxy::try_from_env`). Windows 시스템 프록시 설정은 읽지 않는다.
+- **제한**: 연결 5초, 전체 10초, 응답 본문 256 KiB, 동시 확인 4개, 같은 계정 확인이 돌고 있으면 그 결과를 기다린다.
+- **확인 요청**:
+
+| provider | 요청 | 인증 | 표시 이름 |
+|---|---|---|---|
+| GitLab | `GET <base>/api/v4/user` | `PRIVATE-TOKEN: <token>` | `username` |
+| Jira Cloud | `GET <base>/rest/api/3/myself` | Basic `email:API 토큰` | `displayName`(없으면 `accountId`) |
+| Jira Server/DC | `GET <base>/rest/api/2/myself` | `Bearer <PAT>` (Jira 8.14+) | `name` |
+| GitHub | `gh auth status --json hosts --active` (절대 `--show-token` 없이) | `gh` 로그인 | 호스트별 `login` |
+
+- **오류 코드**: `unauthorized`(401/403), `unreachable`(DNS·접속 거부·시간 초과), `tls`, `not_found`(404), `redirect`, `http_insecure`, `unsupported_os`, `login_mismatch`, `other`(그 밖, 본문 초과 포함).
+- **토큰**: 요청 본문으로 한 번 받아 확인 → 자격 증명 관리자에 쓰고 버린다. 확인할 때마다 자격 증명 관리자에서 읽어 요청 하나에만 쓴다. 로그·tracing·응답·오류 문자열에 넣지 않는다(`Secret` 타입의 `Debug`는 `***`). Windows가 아니면 `unsupported_os`.
 
 ### 7.2 앱이 서버를 띄우고 끌 때 (M5.1+, 9장)
 
@@ -970,11 +1000,13 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
   - 에이전트·스크립트가 pitwall을 통해 작업자를 다룬다: `pitwall sessions [--json]`, `pitwall spawn --project <p> [--worktree <branch>] [--prompt <text>]`, `pitwall wait <id> --until waiting|done|any [--timeout]`, `pitwall send <id> <text>`, `pitwall stop <id>`, `pitwall tail <id>`. `runtime.json` 토큰으로 기존 REST/WS를 쓴다. 권한 응답 명령은 만들지 않는다(사람만 답한다).
   - 세부 규칙(인자, 출력 형식, 종료 코드, id 따라가기, `send`의 권한 대기 보호)은 4.7. 서버 API 변경 없음. 테스트: 인자 파싱·시간 표기·표/JSON 출력 단위 테스트, 임시 `PITWALL_HOME`과 실제 서버(무작위 포트, claude 대신 셸)로 sessions/spawn/wait(태그→id 바뀜)/send/stop/tail 통합 테스트, 서버 없음·토큰 틀림 종료 코드.
   - 완료 기준: 한 에이전트가 CLI로 작업자 두 개를 띄우고 "대기/완료"를 기다린 뒤 결과를 읽을 수 있고, 그 과정이 앱 보드에 그대로 보인다.
-- **M6.5 GitHub 연동 (선택, #37, #38, #39)**
-  - 연결은 설정 창 "연결된 계정"에서 사용자가 원할 때만 한다. 연결하지 않으면 GitHub 기능은 "GitHub 연결 필요"로 비활성. 토큰은 평문 파일에 두지 않고 Windows 자격 증명 관리자에 저장하고, 로그·화면에 내지 않으며 [연결 해제]가 있다. 연결 방식(OAuth device flow / fine-grained PAT / 로그인된 `gh` 사용)은 이 단계 시작 때 정한다 [확인 필요: device flow는 OAuth 앱 등록이 필요].
-  - 이슈에서 시작: 프로젝트 저장소의 열린 이슈 목록 → [worktree에서 시작](브랜치 `issue-<n>-<slug>`, 첫 지시에 이슈 제목·본문).
-  - PR 초안과 CI: worktree의 커밋으로 PR 초안 만들기(제목·본문 미리보기 후 사용자가 보냄), 실패한 CI job 로그 끝부분을 에이전트에게 보내기(사용자가 누를 때만).
-  - 완료 기준: GitHub를 연결한 사용자가 이슈 → worktree 세션 → PR 초안까지 앱 안에서 끝낸다. 연결하지 않은 사용자에게는 다른 기능이 그대로 동작한다.
+- **M6.5 외부 작업 도구 연동 (선택, #37, #38, #39)**
+  - **M6.5-1 연결된 계정 (#37)**: 설정 → 연결된 계정에서 GitHub·GitLab·Jira를 연결·확인·해제한다. GitHub은 이미 로그인된 `gh`를 쓰고(GitHub Enterprise 포함, `gh`에 로그인된 호스트마다 한 줄), GitLab·Jira(Cloud/Server·DC)는 주소와 토큰을 받아 토큰은 Windows 자격 증명 관리자에 둔다. Jira Server는 PAT만 받는다. 만료된 토큰은 [토큰 바꾸기](같은 사용자만). 외부 접속·보안 규칙은 7.3, API는 6.1, 화면은 spec 6장.
+    - 성능: 연결이 없으면 외부 요청 0번. 서버 시작 때 `accounts.json`만 읽는다. 타이머·폴링 없음. 앱 상태는 설정 창이 열려 있을 때만 둔다(`BoardController`에 넣지 않는다).
+    - 완료 기준: 연결·확인·해제가 앱에서 끝나고, 연결이 없을 때 서버 시작 시 외부 요청·`gh` 실행이 0번(테스트), `pitwall hook` 실행 시간 증가 5ms 이하(측정, 13장).
+  - **M6.5-2 이슈에서 시작 (#38)**: 프로젝트 저장소의 열린 이슈(GitHub `gh issue list`, GitLab `/projects/:id/issues`, Jira JQL) → [worktree에서 시작](브랜치 `issue-<key>-<slug>`, 첫 지시에 이슈 제목·본문). 프로젝트 ↔ 계정은 `origin` 호스트로 자동 연결, Jira는 프로젝트 키를 고른다. 화면을 열 때만 한 페이지(최대 50개).
+  - **M6.5-3 PR/MR 초안과 CI (#39)**: worktree의 커밋으로 PR(GitHub)·MR(GitLab) 초안(제목·본문 미리보기 후 사용자가 보냄), 실패한 CI job 로그 끝부분을 에이전트에게 보내기(사용자가 누를 때만). Jira는 해당 없음.
+  - 완료 기준(전체): 연결한 사용자가 이슈 → worktree 세션 → PR/MR 초안까지 앱 안에서 끝낸다. 연결하지 않은 사용자에게는 다른 기능이 그대로 동작한다.
 
 - **M6.6 앱 안 업데이트와 이미지 붙여넣기 (사용자 요청, 2026-12-01)**
   - **이미지 붙여넣기** (앱 터미널, `TerminalPane`): Windows용 Claude Code의 "클립보드 이미지 붙여넣기" 키는 `Alt+V`다(공식 문서 interactive-mode "General controls": "`Alt+V` (Windows and WSL) — Paste image from clipboard"). Claude Code가 OS 클립보드에서 이미지를 직접 읽으므로 앱은 키만 넘긴다.
@@ -1264,3 +1296,4 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-12-01 | 앱 오른쪽 패널에 [파일] 탭을 더한다: 지금 세션 worktree의 폴더 트리, 파일을 누르면 오른쪽 시트로 읽기 전용 내용, [@ 세션에 넣기](Enter 없이 `@경로 `)와 [경로 복사]. 서버는 읽기 전용 `GET /api/projects/:id/files`·`/files/content`를 더한다 | 사용자 요청("폴더 구조 보고 파일 눌러서 내용 읽고 싶어", "파일 경로를 claude 세션에 넘길 수도"). 내용 자리는 사용자가 시트(B)를 골랐다: 가운데 탭은 탭·분할이 세션만 다루는 구조를 넓혀야 하고, 패널 안 미리보기는 코드 읽기에 좁다. 목록은 `git ls-files`(무시 파일 제외)라 `node_modules`·`.env`가 저절로 빠지고, 내용도 `check-ignore`로 같은 범위만 내준다. 경로 검사·링크 풀기·텍스트 읽기는 메모리 API 코드를 공용으로 쓴다. `@` 참조는 공식 문서로 확인했고 공백 경로는 문서에 없어 막는다. 사용자 확인 없이 세션에 보내는 길이 없도록 Enter는 보내지 않는다 |
 | 2026-12-01 | owned 세션은 `CLAUDE_CODE_NO_FLICKER=1`로 fullscreen 렌더러를 켜고 띄운다. 이미 그 변수가 있으면 따른다(끄는 방법) | 사용자 요청("처음 켜질 때 tui fullscreen 켜진 상태로"). 공식 문서(code.claude.com/docs/en/fullscreen)에 있는 실행별 방법이라 사용자 `settings.json`을 고치지 않는다. `--settings '{"tui":"fullscreen"}'`는 `tui`를 받는지 문서로 확인하지 못했고, `claude.cmd`면 `"`·`{`를 cmd.exe가 다시 해석한다. 남은 일: 링버퍼에서 대체 화면 진입 시퀀스가 밀려나면 다시 붙을 때 화면이 깨질 수 있고, ConPTY 잔상(`CLAUDE_CODE_ALT_SCREEN_FULL_REPAINT`)과 앱 `xterm2`의 마우스 전달은 따로 확인한다 |
 | 2026-12-01 | 코드 서명 없이 릴리스한다. SignPath 서명 단계는 지우지 않고 꺼 둔다(저장소 변수 없음) | SignPath Foundation이 공개 지표(별·외부 언급·기여자) 부족으로 거절했다. 사용자 결정("서명없이 가야할꺼같네"). 유료 구독은 쓰지 않는다. 업데이트가 중간에 멈추는 문제는 M6.8에서 서명과 상관없이 고쳤고, 서명이 줄여 주는 건 평판 기반 차단뿐이다. 알려지면 다시 신청한다 |
+| 2026-12-01 | M6.5를 GitHub 하나에서 GitHub·GitLab·Jira로 넓힌다. GitHub은 `gh` 로그인을 쓰고, GitLab·Jira는 주소+토큰(Windows 자격 증명 관리자)으로 서버가 직접 확인한다(접근 A). 외부 접속은 서버만, 등록된 주소로만, 사용자가 화면을 열거나 누를 때만 한다(7.3) | 사용자 요청: "37번 github 연결하는김에 jira랑 gitlab도 지원하게 해주자", Orca가 사내망 Jira까지 붙는 것을 참고. B(셋 다 토큰)는 GitHub 토큰까지 보관하고, C(셋 다 CLI)는 Jira 공식 CLI가 없고 사내 PC에 `glab` 설치가 어렵다. 사용자 조건 "성능에 문제없게 하고 pitwall이 버벅거리지않게 메모리나 cpu도 항상 염두"에 따라 주기 작업 없이 화면에 비례해서만 접속한다 |
