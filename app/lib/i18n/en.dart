@@ -193,6 +193,12 @@ class EnStrings extends Strings {
   @override
   final filesEmpty = 'No files.';
   @override
+  final filesSearchHint = 'Search file names';
+  @override
+  final filesSearchClear = 'Clear search (Esc)';
+  @override
+  final filesNoMatch = 'No matching files.';
+  @override
   final fileMention = '@ Insert into session';
   @override
   final fileMentionWaiting = 'Not inserted while the session is waiting for an answer';

@@ -533,17 +533,20 @@ class _RightPanelState extends State<RightPanel> {
                 ],
               ),
             ),
-          const SizedBox(height: S.s1 + 2),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: PwButton(
-              key: ValueKey('wt-start-$k'),
-              label: L.rpStartHere,
-              icon: Icons.play_arrow_rounded,
-              kind: ButtonKind.secondary,
-              onPressed: _starting.contains(k) ? null : () => _start(pr, w, main),
+          // [여기서 세션 시작]은 그 worktree에 끝나지 않은 세션이 없을 때만 (이미 도는 세션이 있으면 헷갈린다).
+          if (!sessions.any((s) => !s.status.isFinished)) ...[
+            const SizedBox(height: S.s1 + 2),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: PwButton(
+                key: ValueKey('wt-start-$k'),
+                label: L.rpStartHere,
+                icon: Icons.play_arrow_rounded,
+                kind: ButtonKind.secondary,
+                onPressed: _starting.contains(k) ? null : () => _start(pr, w, main),
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );
