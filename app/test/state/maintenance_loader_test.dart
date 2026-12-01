@@ -3,7 +3,6 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:pitwall_app/api/client.dart';
 import 'package:pitwall_app/api/maintenance.dart';
 import 'package:pitwall_app/state/maintenance_loader.dart';
 
@@ -20,10 +19,8 @@ DiskItem item(DiskItemId id, {int removableFiles = 1, int removableBytes = 100})
 class FakeBackend implements MaintenanceBackend {
   final scans = <int>[];
   final cleaned = <(Set<DiskItemId>, int)>[];
-  final removed = <(String, String)>[];
   final memoryPids = <int>[];
   Completer<DiskScan>? hold;
-  Object? removeError;
   int? serverMem = 2048;
 
   @override
@@ -41,13 +38,6 @@ class FakeBackend implements MaintenanceBackend {
   }
 
   @override
-  Future<List<ProjectWorktrees>> worktrees() async => const [
-    ProjectWorktrees(projectId: 'p1', worktrees: [
-      WorktreeInfo(path: r'C:\git\app-feat', branch: 'feat', merged: true, dirty: false, liveSession: false),
-    ]),
-  ];
-
-  @override
   Future<ServerStatus> status() async => const ServerStatus(
     pid: 77,
     uptimeSecs: 10,
@@ -57,13 +47,6 @@ class FakeBackend implements MaintenanceBackend {
     ptysExited: 2,
     ringBytes: 5,
   );
-
-  @override
-  Future<void> removeWorktree(String projectId, String path) async {
-    removed.add((projectId, path));
-    final e = removeError;
-    if (e != null) throw e;
-  }
 
   @override
   Future<int?> serverMemory(int pid) async {
@@ -76,13 +59,12 @@ class FakeBackend implements MaintenanceBackend {
 }
 
 void main() {
-  test('refresh는 세 패널을 한 번에 재고 서버 메모리는 상태의 pid로 잰다', () async {
+  test('refresh는 디스크와 상태를 재고 서버 메모리는 상태의 pid로 잰다', () async {
     final b = FakeBackend();
     final l = MaintenanceLoader(b);
     await l.refresh();
     expect(b.scans, [7]);
     expect(l.disk, isA<Loaded<DiskScan>>());
-    expect((l.worktrees as Loaded<List<ProjectWorktrees>>).value.single.projectId, 'p1');
     expect(b.memoryPids, [77]);
     expect(l.serverMemory, 2048);
     expect(l.appMemory, 4096);
@@ -129,18 +111,6 @@ void main() {
     await l.refresh();
     expect(l.selectedFiles, 3);
     expect(l.selectedBytes, 300);
-  });
-
-  test('worktree 정리 실패는 그 줄 오류로 남기고, 성공하면 목록을 다시 읽는다', () async {
-    final b = FakeBackend()..removeError = const ApiException(409, 'has uncommitted changes');
-    final l = MaintenanceLoader(b);
-    await l.refresh();
-    await l.removeWorktree('p1', r'C:\git\app-feat');
-    expect(l.worktreeError(r'C:\git\app-feat'), contains('uncommitted'));
-    b.removeError = null;
-    await l.removeWorktree('p1', r'C:\git\app-feat');
-    expect(l.worktreeError(r'C:\git\app-feat'), isNull);
-    expect(b.removed.length, 2);
   });
 
   test('서버 메모리를 못 재면 null', () async {

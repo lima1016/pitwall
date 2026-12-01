@@ -276,19 +276,23 @@ abstract class Strings {
   String get viewBoard;
   String get viewDashboard;
   String resume(String name);
-  String get countWorking;
-  String get countDone;
   String get dashLoading;
-  String dashFailed(String m);
   // M6.9 관리 패널 (DESIGN.md 9장 M6.9)
   String get dashManageTitle;
   String get dashRemeasure;
+  String get tileRemovable;
+  String tileRemovableSub(int files);
+  String get tileDisk;
+  String get tileDiskSub;
+  String get tileMemory;
+  String tileMemorySub(String app, String server);
+  String get tileTerminals;
+  String tileTerminalsSub(int exited, String uptime);
+  String diskCleanSized(String size);
   String get diskPanel;
   String get diskOlderThan;
   String diskDays(int days);
   String diskItem(DiskItemId id);
-  String diskTotal(String size);
-  String diskRemovable(String size, int files);
   String diskProtected(int files);
   String get diskNoFolder;
   String get diskClean;
@@ -296,23 +300,8 @@ abstract class Strings {
   String get diskConfirmOk;
   String diskResult(int removed, int skipped);
   String diskFailed(String m);
-  String get wtPanel;
-  String get wtNone;
-  String get wtMerged;
-  String get wtDirty;
-  String get wtLive;
-  String get wtNoBranch;
-  String get pwPanel;
-  String get pwAppMemory;
-  String get pwServerMemory;
   String get pwUnknown;
-  String get pwTerminals;
-  String pwTerminalsValue(int live, int exited);
-  String get pwRing;
-  String get pwUptime;
   String pwUptimeValue(int secs);
-  String get pwSessions;
-  String pwSessionsValue(int live, int ended);
 
   // 메모리/Git 패널
   String panelTitle(String name);

@@ -226,7 +226,7 @@ void main() {
           expect(find.text(en.diskPanel), findsOneWidget);
           expect(find.text(en.diskItem(DiskItemId.temp)), findsOneWidget);
           expectClean(tester);
-          await tester.ensureVisible(find.byKey(const ValueKey('pitwall-panel')));
+          await tester.ensureVisible(find.byKey(const ValueKey('disk-clean')));
           await tester.pumpAndSettle();
           expectClean(tester);
           expect(hangulTexts(tester), isEmpty);

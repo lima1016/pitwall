@@ -1,10 +1,9 @@
-// M6.9 대시보드 관리 패널 (DESIGN.md 9장 M6.9 "앱 화면"): 디스크, worktree, pitwall.
+// M6.9 대시보드 본문 (DESIGN.md 9장 M6.9 "앱 화면"): 큰 숫자 타일 4개와 디스크 패널.
 // 상태는 MaintenanceLoader 하나가 갖고, 여기는 그리기와 확인 창만 한다.
 
 import 'package:material_ui/material_ui.dart';
 
 import '../api/maintenance.dart';
-import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../state/maintenance_loader.dart';
 import '../theme/tokens.dart';
@@ -25,6 +24,67 @@ class _Note extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.pal;
     return Text(text, style: F.text(size: 12.5, color: bad ? p.bad : p.muted));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 타일
+// ---------------------------------------------------------------------------
+
+/// 지울 수 있음 · 디스크 사용 · 메모리 · 터미널. 아직 못 쟀으면 "–".
+class MaintenanceTiles extends StatelessWidget {
+  const MaintenanceTiles({super.key, required this.loader});
+  final MaintenanceLoader loader;
+
+  static const _dash = '–';
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final disk = loader.disk;
+    final st = loader.status;
+    final items = disk is Loaded<DiskScan> ? disk.value.items : const <DiskItem>[];
+    final scanned = disk is Loaded<DiskScan>;
+    final total = items.fold(0, (s, i) => s + i.totalBytes);
+    final server = loader.serverMemory;
+    final status = st is Loaded<ServerStatus> ? st.value : null;
+    Widget sub(String text) => Text(
+      text,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: tabular(F.text(size: 11.5, color: p.faint)),
+    );
+    return DashGrid(
+      minWidth: 170,
+      equalHeight: true,
+      children: [
+        StatTile(
+          valueKey: 'tile-removable',
+          label: L.tileRemovable,
+          value: scanned ? formatBytes(loader.selectedBytes) : _dash,
+          good: scanned && loader.selectedBytes > 0,
+          sub: sub(L.tileRemovableSub(loader.selectedFiles)),
+        ),
+        StatTile(
+          valueKey: 'tile-disk',
+          label: L.tileDisk,
+          value: scanned ? formatBytes(total) : _dash,
+          sub: sub(L.tileDiskSub),
+        ),
+        StatTile(
+          valueKey: 'tile-memory',
+          label: L.tileMemory,
+          value: formatBytes(loader.appMemory + (server ?? 0)),
+          sub: sub(L.tileMemorySub(formatBytes(loader.appMemory), server == null ? L.pwUnknown : formatBytes(server))),
+        ),
+        StatTile(
+          valueKey: 'tile-terminals',
+          label: L.tileTerminals,
+          value: status == null ? _dash : '${status.ptysLive}',
+          sub: sub(status == null ? '' : L.tileTerminalsSub(status.ptysExited, L.pwUptimeValue(status.uptimeSecs))),
+        ),
+      ],
+    );
   }
 }
 
@@ -55,24 +115,16 @@ class DiskPanel extends StatelessWidget {
     final result = loader.lastClean;
     return DashPanel(
       title: L.diskPanel,
+      trailing: Segmented<int>(
+        value: loader.days,
+        keyPrefix: 'disk-days',
+        semanticPrefix: L.diskOlderThan,
+        options: [for (final d in _days) SegmentOption(d, L.diskDays(d), id: '$d')],
+        onChanged: loader.setDays,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Wrap(
-            spacing: S.s3,
-            runSpacing: S.s2,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text(L.diskOlderThan, style: F.text(size: 12.5, color: p.muted)),
-              Segmented<int>(
-                value: loader.days,
-                keyPrefix: 'disk-days',
-                options: [for (final d in _days) SegmentOption(d, L.diskDays(d), id: '$d')],
-                onChanged: loader.setDays,
-              ),
-            ],
-          ),
-          const SizedBox(height: S.s3),
           switch (disk) {
             Loading() => _Note(L.dashLoading),
             Failed(:final message) => _Note(L.diskFailed(message), bad: true),
@@ -88,21 +140,18 @@ class DiskPanel extends StatelessWidget {
             spacing: S.s3,
             runSpacing: S.s2,
             children: [
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 520),
-                child: switch ((result, loader.cleanError)) {
-                  (_, final String e) => _Note(L.rpOpFailed(e), bad: true),
-                  (final CleanReport r, _) => Text(
-                    L.diskResult(r.removedFiles, r.skippedInUse),
-                    key: const ValueKey('disk-result'),
-                    style: F.text(size: 12.5, color: p.fg2),
-                  ),
-                  _ => const SizedBox.shrink(),
-                },
-              ),
+              switch ((result, loader.cleanError)) {
+                (_, final String e) => _Note(L.rpOpFailed(e), bad: true),
+                (final CleanReport r, _) => Text(
+                  L.diskResult(r.removedFiles, r.skippedInUse),
+                  key: const ValueKey('disk-result'),
+                  style: F.text(size: 12.5, color: p.fg2),
+                ),
+                _ => const SizedBox.shrink(),
+              },
               PwButton(
                 key: const ValueKey('disk-clean'),
-                label: L.diskClean,
+                label: canClean ? L.diskCleanSized(formatBytes(loader.selectedBytes)) : L.diskClean,
                 icon: Icons.delete_outline,
                 kind: ButtonKind.danger,
                 onPressed: canClean ? () => _confirmClean(context) : null,
@@ -115,6 +164,7 @@ class DiskPanel extends StatelessWidget {
   }
 }
 
+/// 체크박스 · 이름 · 막대(전체 대비 지울 수 있는 양) · "지울 수 있음 / 전체".
 class _DiskRow extends StatelessWidget {
   const _DiskRow({required this.item, required this.loader});
   final DiskItem item;
@@ -126,200 +176,81 @@ class _DiskRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.pal;
     final on = loader.checked.contains(item.id);
-    final details = item.root == null
+    final share = item.totalBytes == 0 ? 0.0 : (item.removableBytes / item.totalBytes).clamp(0.0, 1.0);
+    final numbers = item.root == null
         ? L.diskNoFolder
         : [
-            L.diskTotal(formatBytes(item.totalBytes)),
-            L.diskRemovable(formatBytes(item.removableBytes), item.removableFiles),
+            '${formatBytes(item.removableBytes)} / ${formatBytes(item.totalBytes)}',
             if (_showProtected && item.protectedFiles > 0) L.diskProtected(item.protectedFiles),
           ].join(' · ');
+    final name = Text(
+      L.diskItem(item.id),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: F.text(size: 13, weight: 510, color: p.fg),
+    );
+    final bar = ClipRRect(
+      borderRadius: BorderRadius.circular(4),
+      child: SizedBox(
+        height: 8,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            ColoredBox(color: p.fill),
+            FractionallySizedBox(
+              key: ValueKey('disk-bar-${item.id.wire}'),
+              alignment: Alignment.centerLeft,
+              widthFactor: share,
+              child: ColoredBox(color: on ? p.accent : p.muted.withValues(alpha: 0.5)),
+            ),
+          ],
+        ),
+      ),
+    );
+    final value = Text(
+      numbers,
+      key: ValueKey('disk-value-${item.id.wire}'),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: tabular(F.code(size: 11.5, color: p.muted)),
+    );
     return Padding(
       key: ValueKey('disk-row-${item.id.wire}'),
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Row(
-        children: [
-          Checkbox(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final check = Checkbox(
             key: ValueKey('disk-check-${item.id.wire}'),
             value: on,
             onChanged: loader.cleaning ? null : (v) => loader.toggle(item.id, v ?? false),
-          ),
-          const SizedBox(width: S.s2),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+          );
+          // 넓으면 한 줄(이름 · 막대 · 숫자), 좁으면 이름 줄 아래에 막대와 숫자.
+          if (box.maxWidth >= 560) {
+            return Row(
               children: [
-                Text(L.diskItem(item.id), style: F.text(size: 13, weight: 510, color: p.fg)),
-                Text(details, style: tabular(F.text(size: 11.5, color: p.muted))),
+                check,
+                const SizedBox(width: S.s2),
+                SizedBox(width: 168, child: name),
+                const SizedBox(width: S.s3),
+                Expanded(child: bar),
+                const SizedBox(width: S.s3),
+                SizedBox(width: 190, child: Align(alignment: Alignment.centerRight, child: value)),
               ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// worktree
-// ---------------------------------------------------------------------------
-
-class WorktreePanel extends StatelessWidget {
-  const WorktreePanel({super.key = const ValueKey('worktree-panel'), required this.loader, required this.projects});
-  final MaintenanceLoader loader;
-  final List<ProjectSummary> projects;
-
-  @override
-  Widget build(BuildContext context) {
-    final names = {for (final pr in projects) pr.id: pr.name};
-    final wt = loader.worktrees;
-    return DashPanel(
-      title: L.wtPanel,
-      child: switch (wt) {
-        Loading() => _Note(L.dashLoading),
-        Failed(:final message) => _Note(L.rpLoadFailed(message), bad: true),
-        Loaded(:final value) when value.every((p) => p.worktrees.isEmpty) => _Note(L.wtNone),
-        Loaded(:final value) => Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            for (final pr in value)
-              for (final w in pr.worktrees)
-                _WorktreeRow(projectId: pr.projectId, project: names[pr.projectId] ?? pr.projectId, info: w, loader: loader),
-          ],
-        ),
-      },
-    );
-  }
-}
-
-class _WorktreeRow extends StatelessWidget {
-  const _WorktreeRow({required this.projectId, required this.project, required this.info, required this.loader});
-  final String projectId;
-  final String project;
-  final WorktreeInfo info;
-  final MaintenanceLoader loader;
-
-  /// 정리를 막는 이유. 없으면 null (M6.1 `remove_worktree`와 같은 규칙).
-  String? get _blocked => info.branch == null
-      ? L.wtNoBranch
-      : info.liveSession
-      ? L.wtLive
-      : info.dirty
-      ? L.wtDirty
-      : null;
-
-  Future<void> _confirm(BuildContext context) async {
-    final ok = await showConfirm(
-      context,
-      title: L.rpCleanup,
-      body: L.rpCleanupConfirm(info.path),
-      confirmLabel: L.rpCleanup,
-      danger: true,
-    );
-    if (ok) await loader.removeWorktree(projectId, info.path);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.pal;
-    final blocked = _blocked;
-    final error = loader.worktreeError(info.path);
-    final busy = loader.isRemoving(info.path);
-    Widget tag(String text, Color color) => Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(R.pill),
-        border: Border.all(color: color.withValues(alpha: 0.4)),
-      ),
-      child: Text(text, style: F.text(size: 11, weight: 510, color: color)),
-    );
-    return Padding(
-      key: ValueKey('wt-row-${info.path}'),
-      padding: const EdgeInsets.symmetric(vertical: S.s1 + 2),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Wrap(
-                  spacing: S.s2,
-                  runSpacing: 2,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text(
-                      '$project · ${info.branch ?? L.wtNoBranch}',
-                      style: F.text(size: 13, weight: 510, color: p.fg),
-                    ),
-                    if (info.merged) tag(L.wtMerged, p.accent),
-                    if (blocked != null && info.branch != null) tag(blocked, p.muted),
-                  ],
+            );
+          }
+          return Row(
+            children: [
+              check,
+              const SizedBox(width: S.s2),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [name, const SizedBox(height: 4), bar, const SizedBox(height: 2), value],
                 ),
-                Text(
-                  info.path,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: F.code(size: 11.5, color: p.muted),
-                ),
-                if (error != null) _Note(L.rpOpFailed(error), bad: true),
-              ],
-            ),
-          ),
-          const SizedBox(width: S.s2),
-          PwIconButton(
-            key: ValueKey('wt-remove-${info.path}'),
-            icon: Icons.delete_outline,
-            tooltip: blocked ?? L.rpCleanup,
-            onPressed: blocked != null || busy ? null : () => _confirm(context),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// pitwall
-// ---------------------------------------------------------------------------
-
-class PitwallPanel extends StatelessWidget {
-  const PitwallPanel({super.key = const ValueKey('pitwall-panel'), required this.loader});
-  final MaintenanceLoader loader;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.pal;
-    final st = loader.status;
-    final server = loader.serverMemory;
-    Widget row(String label, String value, String key) => Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
-      child: Row(
-        children: [
-          Expanded(child: Text(label, style: F.text(size: 12.5, color: p.muted))),
-          Text(value, key: ValueKey(key), style: tabular(F.text(size: 12.5, weight: 510, color: p.fg))),
-        ],
-      ),
-    );
-    return DashPanel(
-      title: L.pwPanel,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          row(L.pwAppMemory, formatBytes(loader.appMemory), 'pw-app-memory'),
-          switch (st) {
-            Loading() => _Note(L.dashLoading),
-            Failed(:final message) => _Note(L.dashFailed(message), bad: true),
-            Loaded(:final value) => Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                row(L.pwServerMemory, server == null ? L.pwUnknown : formatBytes(server), 'pw-server-memory'),
-                row(L.pwTerminals, L.pwTerminalsValue(value.ptysLive, value.ptysExited), 'pw-terminals'),
-                row(L.pwRing, formatBytes(value.ringBytes), 'pw-ring'),
-                row(L.pwSessions, L.pwSessionsValue(value.sessionsLive, value.sessionsEnded), 'pw-sessions'),
-                row(L.pwUptime, L.pwUptimeValue(value.uptimeSecs), 'pw-uptime'),
-              ],
-            ),
-          },
-        ],
+              ),
+            ],
+          );
+        },
       ),
     );
   }

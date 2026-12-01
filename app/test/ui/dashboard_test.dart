@@ -1,5 +1,5 @@
 // 앱 대시보드 위젯: 보드/대시보드 전환, 돌아가기 칩, 다크·라이트·좁은 창에서 넘침 없음 (DESIGN.md 8.1 "M5.4 대시보드"),
-// M6.9 개편: 세션 수 타일, 디스크·worktree·pitwall 패널, 토큰·비용 없음 (9장 M6.9 "앱 화면").
+// M6.9 개편: 큰 숫자 타일 4개와 디스크 패널, 토큰·비용·세션 수·worktree 없음 (9장 M6.9 "앱 화면").
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -13,7 +13,7 @@ import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/state/board_state.dart';
 import 'package:pitwall_app/state/maintenance_loader.dart';
-import 'package:pitwall_app/ui/common.dart' show PwButton, PwIconButton;
+import 'package:pitwall_app/ui/common.dart' show PwButton;
 
 
 DiskItem disk(DiskItemId id, {int files = 2, int bytes = 2048, int protectedFiles = 0}) => DiskItem(
@@ -30,14 +30,7 @@ DiskItem disk(DiskItemId id, {int files = 2, int bytes = 2048, int protectedFile
 class FakeMaintenance implements MaintenanceBackend {
   final calls = <String>[];
   final cleaned = <Set<DiskItemId>>[];
-  final removed = <String>[];
   int? serverMem = 50 * 1024 * 1024;
-  List<ProjectWorktrees> trees = const [
-    ProjectWorktrees(projectId: 'p1', worktrees: [
-      WorktreeInfo(path: r'C:\git\app-done', branch: 'done', merged: true, dirty: false, liveSession: false),
-      WorktreeInfo(path: r'C:\git\app-dirty', branch: 'dirty', merged: false, dirty: true, liveSession: false),
-    ]),
-  ];
 
   @override
   Future<DiskScan> diskScan(int days) async {
@@ -55,12 +48,6 @@ class FakeMaintenance implements MaintenanceBackend {
   }
 
   @override
-  Future<List<ProjectWorktrees>> worktrees() async {
-    calls.add('worktrees');
-    return trees;
-  }
-
-  @override
   Future<ServerStatus> status() async {
     calls.add('status');
     return const ServerStatus(
@@ -72,11 +59,6 @@ class FakeMaintenance implements MaintenanceBackend {
       ptysExited: 3,
       ringBytes: 4096,
     );
-  }
-
-  @override
-  Future<void> removeWorktree(String projectId, String path) async {
-    removed.add(path);
   }
 
   @override
@@ -171,9 +153,9 @@ void main() {
     await openDashboard(tester);
     expect(c.view, AppView.dashboard);
     expect(head, findsOneWidget);
-    expect(c.fake.calls, unorderedEquals(['disk:7', 'worktrees', 'status']));
+    expect(c.fake.calls, unorderedEquals(['disk:7', 'status']));
     await tester.pump(const Duration(minutes: 5));
-    expect(c.fake.calls.length, 3, reason: '저절로 다시 재지 않는다');
+    expect(c.fake.calls.length, 2, reason: '저절로 다시 재지 않는다');
 
     await tester.tap(find.byKey(const ValueKey('view-board')));
     await tester.pumpAndSettle();
@@ -186,15 +168,39 @@ void main() {
     expect(find.byKey(const ValueKey('view-dashboard')), findsNothing);
   });
 
-  testWidgets('토큰·비용 문구가 없고 세션 수 타일 셋이 있다', (tester) async {
+  testWidgets('토큰·비용·세션 수·worktree가 없고 큰 숫자 타일 넷이 있다', (tester) async {
     await pump(tester, sessions: liveSessions);
     await openDashboard(tester);
-    for (final word in ['토큰', '비용', 'token', 'Token', 'cost', 'Cost', r'$']) {
+    for (final word in ['토큰', '비용', 'token', 'Token', 'cost', 'Cost', r'$', 'worktree']) {
       expect(find.textContaining(word), findsNothing, reason: word);
     }
-    expect(textOf(tester, 'summary-waiting'), '1');
-    expect(textOf(tester, 'summary-working'), '2');
-    expect(textOf(tester, 'summary-done'), '1');
+    // 기본 체크 세 항목 × 2 KB = 6 KB, 다섯 항목 전체 × 4 KB = 20 KB.
+    expect(textOf(tester, 'tile-removable'), '6.0 KB');
+    expect(find.text(ko.tileRemovableSub(6)), findsOneWidget);
+    expect(textOf(tester, 'tile-disk'), '20.0 KB');
+    expect(textOf(tester, 'tile-memory'), '150.0 MB');
+    expect(find.text(ko.tileMemorySub('100.0 MB', '50.0 MB')), findsOneWidget);
+    expect(textOf(tester, 'tile-terminals'), '1');
+    expect(find.text(ko.tileTerminalsSub(3, ko.pwUptimeValue(7260))), findsOneWidget);
+  });
+
+  testWidgets('체크를 바꾸면 지울 수 있음 타일과 정리 버튼 크기가 따라 바뀐다', (tester) async {
+    await pump(tester);
+    await openDashboard(tester);
+    expect(find.text(ko.diskCleanSized('6.0 KB')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('disk-check-claude_transcripts')));
+    await tester.pumpAndSettle();
+    expect(textOf(tester, 'tile-removable'), '8.0 KB');
+    expect(find.text(ko.diskCleanSized('8.0 KB')), findsOneWidget);
+  });
+
+  testWidgets('디스크 막대는 전체 대비 지울 수 있는 몫이고 옆에 "지울 수 있음 / 전체"', (tester) async {
+    await pump(tester);
+    await openDashboard(tester);
+    final bar = tester.widget<FractionallySizedBox>(find.byKey(const ValueKey('disk-bar-temp')));
+    expect(bar.widthFactor, 0.5);
+    expect(textOf(tester, 'disk-value-temp'), '2.0 KB / 4.0 KB');
+    expect(textOf(tester, 'disk-value-claude_transcripts'), '2.0 KB / 4.0 KB · ${ko.diskProtected(4)}');
   });
 
   testWidgets('디스크: 다섯 줄과 기본 체크(캐시·임시·백업), 보호 수는 체크포인트·대화 기록만', (tester) async {
@@ -208,7 +214,6 @@ void main() {
     expect(checked(tester, DiskItemId.pitwallBackups), isTrue);
     expect(checked(tester, DiskItemId.claudeCheckpoints), isFalse);
     expect(checked(tester, DiskItemId.claudeTranscripts), isFalse);
-    expect(find.textContaining(ko.diskProtected(4)), findsOneWidget);
   });
 
   testWidgets('기간을 바꾸면 그 기간으로 다시 잰다', (tester) async {
@@ -251,51 +256,19 @@ void main() {
     expect(tester.widget<PwButton>(find.byKey(const ValueKey('disk-clean'))).onPressed, isNull);
   });
 
-  testWidgets('worktree: 합쳐짐 표시, 변경 있음이면 [정리]가 꺼지고 아니면 확인 뒤 지운다', (tester) async {
-    final c = await pump(tester);
-    await openDashboard(tester);
-    expect(find.text(ko.wtMerged), findsOneWidget);
-    expect(find.text(ko.wtDirty), findsOneWidget);
-    final dirty = find.byKey(const ValueKey(r'wt-remove-C:\git\app-dirty'));
-    expect(tester.widget<PwIconButton>(dirty).onPressed, isNull);
-
-    final done = find.byKey(const ValueKey(r'wt-remove-C:\git\app-done'));
-    await tester.ensureVisible(done);
-    await tester.tap(done);
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('confirm-ok')));
-    await tester.pumpAndSettle();
-    expect(c.fake.removed, [r'C:\git\app-done']);
-  });
-
-  testWidgets('worktree가 없으면 안내 한 줄', (tester) async {
-    await pump(tester, setup: (c) => c.fake.trees = const []);
-    await openDashboard(tester);
-    expect(find.text(ko.wtNone), findsOneWidget);
-  });
-
-  testWidgets('pitwall: 앱·서버 메모리, 터미널 수, 켜진 시간. 서버 메모리를 못 재면 "알 수 없음"', (tester) async {
-    await pump(tester);
-    await openDashboard(tester);
-    expect(textOf(tester, 'pw-app-memory'), '100.0 MB');
-    expect(textOf(tester, 'pw-server-memory'), '50.0 MB');
-    expect(textOf(tester, 'pw-terminals'), ko.pwTerminalsValue(1, 3));
-    expect(textOf(tester, 'pw-uptime'), ko.pwUptimeValue(7260));
-  });
-
   testWidgets('서버 메모리를 못 재면 "알 수 없음"', (tester) async {
     await pump(tester, setup: (c) => c.fake.serverMem = null);
     await openDashboard(tester);
-    expect(textOf(tester, 'pw-server-memory'), ko.pwUnknown);
+    expect(find.text(ko.tileMemorySub('100.0 MB', ko.pwUnknown)), findsOneWidget);
   });
 
-  testWidgets('[다시 재기]는 세 패널을 다시 잰다', (tester) async {
+  testWidgets('[다시 재기]는 디스크와 상태를 다시 잰다', (tester) async {
     final c = await pump(tester);
     await openDashboard(tester);
     c.fake.calls.clear();
     await tester.tap(find.byKey(const ValueKey('dash-remeasure')));
     await tester.pumpAndSettle();
-    expect(c.fake.calls, unorderedEquals(['disk:7', 'worktrees', 'status']));
+    expect(c.fake.calls, unorderedEquals(['disk:7', 'status']));
   });
 
   testWidgets('돌아가기 칩: 크게 보기 중 대시보드에 오면 보이고, 누르면 그 세션 크게 보기', (tester) async {
@@ -344,7 +317,7 @@ void main() {
         await pump(tester, sessions: liveSessions, theme: theme, size: size);
         await openDashboard(tester);
         expect(find.byKey(const ValueKey('disk-panel')), findsOneWidget);
-        await tester.ensureVisible(find.byKey(const ValueKey('pitwall-panel')));
+        await tester.ensureVisible(find.byKey(const ValueKey('disk-clean')));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
       });

@@ -1,4 +1,4 @@
-// M6.9 대시보드 관리 패널 상태 (DESIGN.md 9장 M6.9): 디스크, worktree, pitwall 상태.
+// M6.9 대시보드 상태 (DESIGN.md 9장 M6.9): 디스크와 pitwall 상태(메모리·터미널).
 // 타이머가 없다. 대시보드를 열 때와 [다시 재기]·기간 바꾸기·정리 뒤에만 잰다. 늦게 온 옛 응답은 버린다.
 
 import 'dart:io';
@@ -34,11 +34,7 @@ class Failed<T> extends Load<T> {
 abstract class MaintenanceBackend {
   Future<DiskScan> diskScan(int days);
   Future<CleanReport> cleanDisk(Set<DiskItemId> ids, int days);
-  Future<List<ProjectWorktrees>> worktrees();
   Future<ServerStatus> status();
-
-  /// M6.1 `POST /api/projects/:id/worktrees/remove`. 거절은 [ApiException].
-  Future<void> removeWorktree(String projectId, String path);
 
   /// 서버 프로세스 메모리(바이트). 못 재면 null.
   Future<int?> serverMemory(int pid);
@@ -62,15 +58,7 @@ class ControllerMaintenance implements MaintenanceBackend {
   Future<CleanReport> cleanDisk(Set<DiskItemId> ids, int days) async => _api.cleanDisk(ids, days);
 
   @override
-  Future<List<ProjectWorktrees>> worktrees() async => _api.maintenanceWorktrees();
-
-  @override
   Future<ServerStatus> status() async => _api.serverStatus();
-
-  @override
-  Future<void> removeWorktree(String projectId, String path) async {
-    await _controller.removeWorktree(projectId, path);
-  }
 
   @override
   Future<int?> serverMemory(int pid) => _ops.processMemory(pid);
@@ -92,7 +80,6 @@ class MaintenanceLoader extends ChangeNotifier {
 
   int days = 7;
   Load<DiskScan> disk = const Loading();
-  Load<List<ProjectWorktrees>> worktrees = const Loading();
   Load<ServerStatus> status = const Loading();
   int? serverMemory;
   int appMemory = 0;
@@ -104,13 +91,7 @@ class MaintenanceLoader extends ChangeNotifier {
   CleanReport? lastClean;
   String? cleanError;
 
-  final _removing = <String>{};
-  final _worktreeErrors = <String, String>{};
-
-  bool isRemoving(String path) => _removing.contains(path);
-  String? worktreeError(String path) => _worktreeErrors[path];
-
-  /// 세 패널을 다시 잰다 ([다시 재기], 대시보드 열 때).
+  /// 디스크와 상태를 다시 잰다 ([다시 재기], 대시보드 열 때).
   Future<void> refresh() => Future.wait([_scan(), _loadRest()]);
 
   /// 기간을 바꾸고 디스크만 다시 잰다.
@@ -151,21 +132,6 @@ class MaintenanceLoader extends ChangeNotifier {
     await _scan();
   }
 
-  /// worktree 정리 (M6.1 규칙). 실패하면 그 줄에 이유를 남긴다. 성공하면 목록을 다시 읽는다.
-  Future<void> removeWorktree(String projectId, String path) async {
-    if (!_removing.add(path)) return;
-    _worktreeErrors.remove(path);
-    _notify();
-    try {
-      await _backend.removeWorktree(projectId, path);
-    } catch (e) {
-      _worktreeErrors[path] = describe(e);
-    }
-    _removing.remove(path);
-    _notify();
-    if (!_worktreeErrors.containsKey(path)) await _loadRest();
-  }
-
   Future<void> _scan() async {
     final gen = ++_diskGen;
     disk = const Loading();
@@ -183,18 +149,11 @@ class MaintenanceLoader extends ChangeNotifier {
 
   Future<void> _loadRest() async {
     final gen = ++_restGen;
-    worktrees = const Loading();
     status = const Loading();
     appMemory = _backend.appMemory();
     _notify();
-    Load<List<ProjectWorktrees>> wt;
     Load<ServerStatus> st;
     int? mem;
-    try {
-      wt = Loaded(await _backend.worktrees());
-    } catch (e) {
-      wt = Failed(describe(e));
-    }
     try {
       final s = await _backend.status();
       st = Loaded(s);
@@ -203,7 +162,6 @@ class MaintenanceLoader extends ChangeNotifier {
       st = Failed(describe(e));
     }
     if (gen != _restGen || _disposed) return;
-    worktrees = wt;
     status = st;
     serverMemory = mem;
     _notify();

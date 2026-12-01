@@ -438,13 +438,7 @@ class KoStrings extends Strings {
   @override
   String resume(String name) => '$name(으)로 돌아가기';
   @override
-  final countWorking = '작업 중';
-  @override
-  final countDone = '완료';
-  @override
   final dashLoading = '불러오는 중…';
-  @override
-  String dashFailed(String m) => '불러오지 못했습니다: $m';
 
   // M6.9 관리 패널 (DESIGN.md 9장 M6.9)
   @override
@@ -452,9 +446,27 @@ class KoStrings extends Strings {
   @override
   final dashRemeasure = '다시 재기';
   @override
+  final tileRemovable = '지울 수 있음';
+  @override
+  String tileRemovableSub(int files) => '체크한 항목 · 파일 $files개';
+  @override
+  final tileDisk = '디스크 사용';
+  @override
+  final tileDiskSub = 'Claude Code 폴더 + 임시 폴더';
+  @override
+  final tileMemory = '메모리';
+  @override
+  String tileMemorySub(String app, String server) => '앱 $app · 서버 $server';
+  @override
+  final tileTerminals = '터미널';
+  @override
+  String tileTerminalsSub(int exited, String uptime) => '끝난 것 $exited개 · 켜진 지 $uptime';
+  @override
+  String diskCleanSized(String size) => '선택 항목 정리 · $size';
+  @override
   final diskPanel = '디스크';
   @override
-  final diskOlderThan = '지울 대상: 수정한 지 이보다 오래된 파일';
+  final diskOlderThan = '수정한 지 이보다 오래된 파일';
   @override
   String diskDays(int days) => '$days일';
   @override
@@ -465,10 +477,6 @@ class KoStrings extends Strings {
     DiskItemId.temp => '임시 폴더(%TEMP%)',
     DiskItemId.pitwallBackups => 'pitwall 설정 백업',
   };
-  @override
-  String diskTotal(String size) => '전체 $size';
-  @override
-  String diskRemovable(String size, int files) => '지울 수 있음 $size · 파일 $files개';
   @override
   String diskProtected(int files) => '보호 $files개';
   @override
@@ -485,43 +493,13 @@ class KoStrings extends Strings {
   @override
   String diskFailed(String m) => '디스크를 재지 못했습니다: $m';
   @override
-  final wtPanel = 'worktree';
-  @override
-  final wtNone = '메인 폴더 말고 worktree가 없습니다.';
-  @override
-  final wtMerged = '합쳐짐';
-  @override
-  final wtDirty = '변경 있음';
-  @override
-  final wtLive = '세션 실행 중';
-  @override
-  final wtNoBranch = '브랜치 없음';
-  @override
-  final pwPanel = 'pitwall';
-  @override
-  final pwAppMemory = '앱 메모리';
-  @override
-  final pwServerMemory = '서버 메모리';
-  @override
   final pwUnknown = '알 수 없음';
-  @override
-  final pwTerminals = '터미널';
-  @override
-  String pwTerminalsValue(int live, int exited) => '$live개 (끝난 것 $exited개)';
-  @override
-  final pwRing = '터미널 출력 보관';
-  @override
-  final pwUptime = '켜진 시간';
   @override
   String pwUptimeValue(int secs) {
     final h = secs ~/ 3600, m = secs % 3600 ~/ 60;
     return h > 0 ? '$h시간 $m분' : '$m분';
   }
 
-  @override
-  final pwSessions = '세션';
-  @override
-  String pwSessionsValue(int live, int ended) => '살아 있음 $live · 끝남 $ended';
 
   // 메모리/Git 패널 (M5.5, 웹 panel.* / memory.* / git.*)
   @override

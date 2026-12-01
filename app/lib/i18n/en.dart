@@ -449,13 +449,7 @@ class EnStrings extends Strings {
   @override
   String resume(String name) => 'Back to $name';
   @override
-  final countWorking = 'Working';
-  @override
-  final countDone = 'Done';
-  @override
   final dashLoading = 'Loading…';
-  @override
-  String dashFailed(String m) => 'Could not load: $m';
 
   // M6.9 management panels (DESIGN.md 9 M6.9)
   @override
@@ -463,11 +457,29 @@ class EnStrings extends Strings {
   @override
   final dashRemeasure = 'Measure again';
   @override
+  final tileRemovable = 'Can free up';
+  @override
+  String tileRemovableSub(int files) => 'Checked items · ${_plural(files, '1 file', '$files files')}';
+  @override
+  final tileDisk = 'Disk used';
+  @override
+  final tileDiskSub = 'Claude Code folders + temp folder';
+  @override
+  final tileMemory = 'Memory';
+  @override
+  String tileMemorySub(String app, String server) => 'App $app · server $server';
+  @override
+  final tileTerminals = 'Terminals';
+  @override
+  String tileTerminalsSub(int exited, String uptime) => '$exited exited · up $uptime';
+  @override
+  String diskCleanSized(String size) => 'Free up $size';
+  @override
   final diskPanel = 'Disk';
   @override
-  final diskOlderThan = 'Delete files not modified for (days)';
+  final diskOlderThan = 'Files not modified for';
   @override
-  String diskDays(int days) => '$days';
+  String diskDays(int days) => '${days}d';
   @override
   String diskItem(DiskItemId id) => switch (id) {
     DiskItemId.claudeCache => 'Claude Code cache',
@@ -476,10 +488,6 @@ class EnStrings extends Strings {
     DiskItemId.temp => 'Temp folder (%TEMP%)',
     DiskItemId.pitwallBackups => 'pitwall settings backups',
   };
-  @override
-  String diskTotal(String size) => '$size total';
-  @override
-  String diskRemovable(String size, int files) => '$size removable · ${_plural(files, '1 file', '$files files')}';
   @override
   String diskProtected(int files) => '$files protected';
   @override
@@ -496,43 +504,13 @@ class EnStrings extends Strings {
   @override
   String diskFailed(String m) => 'Could not measure the disk: $m';
   @override
-  final wtPanel = 'Worktrees';
-  @override
-  final wtNone = 'No worktrees besides the main folders.';
-  @override
-  final wtMerged = 'Merged';
-  @override
-  final wtDirty = 'Has changes';
-  @override
-  final wtLive = 'Session running';
-  @override
-  final wtNoBranch = 'No branch';
-  @override
-  final pwPanel = 'pitwall';
-  @override
-  final pwAppMemory = 'App memory';
-  @override
-  final pwServerMemory = 'Server memory';
-  @override
   final pwUnknown = 'Unknown';
-  @override
-  final pwTerminals = 'Terminals';
-  @override
-  String pwTerminalsValue(int live, int exited) => '$live ($exited exited)';
-  @override
-  final pwRing = 'Kept terminal output';
-  @override
-  final pwUptime = 'Uptime';
   @override
   String pwUptimeValue(int secs) {
     final h = secs ~/ 3600, m = secs % 3600 ~/ 60;
     return h > 0 ? '${h}h ${m}m' : '${m}m';
   }
 
-  @override
-  final pwSessions = 'Sessions';
-  @override
-  String pwSessionsValue(int live, int ended) => '$live live · $ended ended';
 
   // 메모리/Git 패널 (웹 panel.* / memory.* / git.*)
   @override

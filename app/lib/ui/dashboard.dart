@@ -1,13 +1,12 @@
 // 앱 대시보드 (DESIGN.md 9장 M6.9 "대시보드 개편"). 상단 바의 돌아가기 칩도 여기 둔다.
-// 머리줄([다시 재기]) → 세션 수 타일(입력 대기 · 작업 중 · 완료) → [디스크] → [worktree] → [pitwall] 패널.
+// 머리줄([다시 재기]) → 큰 숫자 타일 4개(지울 수 있음·디스크·메모리·터미널) → [디스크] 패널.
+// 세션 수는 상단 바, worktree는 "전체 세션" 보드의 오른쪽 패널에서 본다.
 // 토큰·비용은 앱에서 보여 주지 않고 사용량 API도 부르지 않는다 (서버 API와 웹은 그대로).
 
 import 'package:material_ui/material_ui.dart';
 
-import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
-import '../state/dashboard_data.dart';
 import '../state/maintenance_loader.dart';
 import '../theme/tokens.dart';
 import 'charts.dart';
@@ -170,13 +169,6 @@ class _DashboardState extends State<Dashboard> {
   Widget build(BuildContext context) => ListenableBuilder(listenable: _loader, builder: (context, _) => _body(context));
 
   Widget _body(BuildContext context) {
-    final p = context.pal;
-    final board = widget.controller.board;
-    final sessions = board.sessions;
-    final all = countByGroup(sessions);
-    final permission = sessions.where((s) => s.status == Status.needsPermission).length;
-    final input = sessions.where((s) => s.status == Status.needsInput).length;
-
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(_padX, 18, _padX, 28),
       child: Column(
@@ -184,43 +176,13 @@ class _DashboardState extends State<Dashboard> {
         children: [
           _DashHead(onRefresh: _loader.refresh),
           const SizedBox(height: 14),
-          // 세션 수 타일 (M5.4 `countByGroup` 규칙). 토큰·비용은 없다 (M6.9).
-          _Grid(
-            minWidth: 170,
-            equalHeight: true,
-            children: [
-              StatTile(
-                valueKey: 'summary-waiting',
-                label: L.groupWaiting,
-                value: '${all.waiting}',
-                hot: all.waiting > 0,
-                sub: _sub(
-                  p,
-                  '${L.status(Status.needsPermission)} $permission · ${L.status(Status.needsInput)} $input',
-                ),
-              ),
-              StatTile(valueKey: 'summary-working', label: L.countWorking, value: '${all.working}'),
-              StatTile(valueKey: 'summary-done', label: L.countDone, value: '${all.done}'),
-            ],
-          ),
+          MaintenanceTiles(loader: _loader),
           const SizedBox(height: _gap),
           DiskPanel(loader: _loader),
-          const SizedBox(height: _gap),
-          WorktreePanel(loader: _loader, projects: board.projects),
-          const SizedBox(height: _gap),
-          PitwallPanel(loader: _loader),
         ],
       ),
     );
   }
-
-  /// 타일 부제 (목업 `.tile .d`).
-  static Widget _sub(Palette p, String text) => Text(
-    text,
-    maxLines: 2,
-    overflow: TextOverflow.ellipsis,
-    style: tabular(F.text(size: 11.5, color: p.faint)),
-  );
 }
 
 /// 대시보드 머리줄: 제목 + [다시 재기].
@@ -260,8 +222,8 @@ class _DashHead extends StatelessWidget {
 // ---------------------------------------------------------------------------
 
 /// 창 폭에 맞춰 열 수를 정하는 같은 폭 격자. 높이는 칸마다 다를 수 있고 위로 맞춘다.
-class _Grid extends StatelessWidget {
-  const _Grid({required this.children, required this.minWidth, this.equalHeight = false});
+class DashGrid extends StatelessWidget {
+  const DashGrid({super.key, required this.children, required this.minWidth, this.equalHeight = false});
   final List<Widget> children;
   final double minWidth;
   static const gap = _gap;
@@ -322,19 +284,20 @@ class DashPanel extends StatelessWidget {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line))),
-              // 안내는 오른쪽 끝 (목업 `.ph` space-between). 둘 다 길면 반씩 나눠 말줄임·줄바꿈.
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              // 오른쪽 끝에 기간 고르기 같은 조작 (목업 `.ph` space-between). 좁아서 안 들어가면 다음 줄로.
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: S.s2,
+                runSpacing: S.s2,
                 children: [
-                  Flexible(
-                    child: Text(
-                      title!,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: F.text(size: 12.5, weight: 590, color: p.fg2),
-                    ),
+                  Text(
+                    title!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: F.text(size: 12.5, weight: 590, color: p.fg2),
                   ),
-                  if (trailing != null) ...[const SizedBox(width: S.s2), Flexible(child: trailing!)],
+                  ?trailing,
                 ],
               ),
             ),
@@ -355,6 +318,7 @@ class StatTile extends StatelessWidget {
     required this.valueKey,
     this.sub,
     this.hot = false,
+    this.good = false,
     this.tooltip,
   });
   final String value;
@@ -362,6 +326,9 @@ class StatTile extends StatelessWidget {
   final String valueKey;
   final Widget? sub;
   final bool hot;
+
+  /// 좋은 소식(지울 수 있는 용량 등)이면 숫자를 ok 색으로.
+  final bool good;
   final String? tooltip;
 
   static const valueSize = 30.0;
@@ -375,7 +342,7 @@ class StatTile extends StatelessWidget {
         value,
         maxLines: 1,
         style: tabular(
-          F.text(size: valueSize, weight: 650, color: hot ? p.hot : p.fg, height: 1.2),
+          F.text(size: valueSize, weight: 650, color: hot ? p.hot : (good ? p.ok : p.fg), height: 1.2),
         ).copyWith(letterSpacing: -0.6),
       ),
     );
