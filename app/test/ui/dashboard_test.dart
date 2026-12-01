@@ -369,11 +369,11 @@ void main() {
     await tester.pumpAndSettle();
     c.openSession(s);
     await tester.pumpAndSettle();
-    expect(find.text(ko.detailBack), findsOneWidget);
+    expect(find.byKey(ValueKey('focus-tab-${s.key}')), findsOneWidget);
 
     await openDashboard(tester);
     expect(find.text(ko.dashTitle), findsOneWidget);
-    expect(find.text(ko.detailBack), findsNothing);
+    expect(find.byKey(ValueKey('focus-tab-${s.key}')), findsNothing);
     final chip = find.byKey(const ValueKey('resume-chip'));
     expect(chip, findsOneWidget);
     expect(find.descendant(of: chip, matching: find.text(ko.resume(s.name))), findsOneWidget);
@@ -381,7 +381,7 @@ void main() {
     await tester.tap(chip);
     await tester.pumpAndSettle();
     expect(c.view, AppView.board);
-    expect(find.text(ko.detailBack), findsOneWidget);
+    expect(find.byKey(ValueKey('focus-tab-${s.key}')), findsOneWidget);
     expect(find.byKey(const ValueKey('resume-chip')), findsNothing);
   });
 
@@ -398,7 +398,7 @@ void main() {
     c.openSession(s);
     await tester.pumpAndSettle();
     expect(c.view, AppView.board);
-    expect(find.text(ko.detailBack), findsOneWidget);
+    expect(find.byKey(ValueKey('focus-tab-${s.key}')), findsOneWidget);
   });
 
   for (final theme in [ThemeChoice.dark, ThemeChoice.light]) {

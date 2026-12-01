@@ -68,7 +68,7 @@ abstract class Strings {
   String get cardNoBranch;
   String get originObserved;
 
-  String get detailBack;
+  String get focusNewTab;
   String get detailWorkspace;
   String get detailBranch;
   String get detailProject;

@@ -66,7 +66,7 @@ class KoStrings extends Strings {
   final originObserved = 'pitwall 밖에서 시작';
 
   @override
-  final detailBack = '전체 보기';
+  final focusNewTab = '새 세션 (메인 폴더에서 바로 시작)';
   @override
   final detailWorkspace = '작업 위치';
   @override
