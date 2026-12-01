@@ -479,9 +479,11 @@ abstract class Strings {
   String get settingsNotifyHint;
   String get settingsServerAddress;
   String get settingsServerVersion;
-  String get settingsServerOwned;
-  String get settingsYes;
-  String get settingsNo;
+  String get settingsServerOnClose;
+  String get settingsServerStops;
+  String get settingsServerStopsHint;
+  String get settingsServerKeeps;
+  String get settingsServerKeepsHint;
   String get settingsNotConnected;
   final settingsGithub = 'GitHub';
   String get settingsConnect;
