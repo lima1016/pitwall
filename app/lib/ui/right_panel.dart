@@ -29,19 +29,22 @@ const rightRailWidth = 28.0;
 /// 이 너비(크게 보기 전체) 이상이면 "자동"일 때 패널을 연다. 좁으면 펴도 칸 위에 겹친다.
 const rightPanelAutoMin = 980.0;
 
-/// 접힌 오른쪽 줄. 누르면 편다.
+/// 오른쪽 줄. 접혀 있으면 누를 때 편다([<]). 좁은 창에서 패널이 칸 위에 겹쳐 펴져 있으면([opened])
+/// 화살표가 [>]로 바뀌고 누르면 접는다. 그때 패널 머리줄의 [>]는 숨겨 접기 버튼이 하나만 보인다.
 class RightPanelRail extends StatelessWidget {
-  const RightPanelRail({super.key, required this.onExpand});
+  const RightPanelRail({super.key, required this.onExpand, this.opened = false});
   final VoidCallback onExpand;
+  final bool opened;
 
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
+    final label = opened ? L.rpCollapse : L.rpExpand;
     return Tooltip(
-      message: L.rpExpand,
+      message: label,
       child: Semantics(
         button: true,
-        label: L.rpExpand,
+        label: label,
         child: HoverSurface(
           key: const ValueKey('right-panel-rail'),
           onTap: onExpand,
@@ -55,7 +58,7 @@ class RightPanelRail extends StatelessWidget {
             alignment: Alignment.topCenter,
             child: Column(
               children: [
-                Icon(Icons.chevron_left, size: 16, color: p.muted),
+                Icon(opened ? Icons.chevron_right : Icons.chevron_left, size: 16, color: p.muted),
                 const SizedBox(height: S.s2),
                 Icon(Icons.account_tree_outlined, size: 15, color: p.muted),
               ],
@@ -76,6 +79,7 @@ class RightPanel extends StatefulWidget {
     required this.session,
     required this.onCollapse,
     this.header,
+    this.showCollapse = true,
   });
   final BoardController controller;
   final String? projectId;
@@ -86,6 +90,9 @@ class RightPanel extends StatefulWidget {
 
   /// 탭 자리에 둘 위젯(보드의 프로젝트 고르기). 없으면 [파일]·[worktree] 탭.
   final Widget? header;
+
+  /// 머리줄의 [>](접기). 좁은 창에서 겹쳐 펼 때는 오른쪽 줄이 접기를 맡으므로 false.
+  final bool showCollapse;
 
   @override
   State<RightPanel> createState() => _RightPanelState();
@@ -347,12 +354,13 @@ class _RightPanelState extends State<RightPanel> {
                     tooltip: L.gitRefresh,
                     onPressed: _onWorktrees ? _load : () => setState(() => _filesReload++),
                   ),
-                PwIconButton(
-                  key: const ValueKey('right-panel-close'),
-                  icon: Icons.chevron_right,
-                  tooltip: L.rpCollapse,
-                  onPressed: widget.onCollapse,
-                ),
+                if (widget.showCollapse)
+                  PwIconButton(
+                    key: const ValueKey('right-panel-close'),
+                    icon: Icons.chevron_right,
+                    tooltip: L.rpCollapse,
+                    onPressed: widget.onCollapse,
+                  ),
               ],
             ),
           ),
