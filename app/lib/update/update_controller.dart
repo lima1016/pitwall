@@ -1,5 +1,5 @@
 // 앱 안 업데이트 상태 (DESIGN.md M6.6). 설정 창 "업데이트" 줄과 상단 바 알약이 같이 본다.
-// 자동 확인(`update_check`, 기본 켬)은 시작 5초 뒤 한 번. 끄면 [지금 확인]을 누르기 전에는 접속하지 않는다.
+// 자동 확인(`update_check`, 기본 켬)은 시작 5초 뒤 한 번, 그 뒤 6시간마다. 끄면 [지금 확인]을 누르기 전에는 접속하지 않는다.
 // 설치는 사용자가 확인창에서 [업데이트]를 눌렀을 때만 한다.
 
 import 'dart:async';
@@ -30,6 +30,7 @@ class UpdateController extends ChangeNotifier {
        _autoCheck = store.loadUpdateCheck();
 
   static const autoCheckDelay = Duration(seconds: 5);
+  static const autoCheckEvery = Duration(hours: 6);
 
   final SettingsStore _store;
   final ReleaseVersion current;
@@ -70,11 +71,18 @@ class UpdateController extends ChangeNotifier {
     await _store.saveUpdateCheck(on);
   }
 
-  /// 앱 시작 때 한 번 부른다. 자동 확인이 꺼져 있으면 아무것도 하지 않는다(타이머가 울릴 때 다시 본다).
-  void scheduleAutoCheck() {
+  /// 앱 시작 때 한 번 부른다. 5초 뒤 한 번, 그 뒤 [autoCheckEvery]마다 확인한다.
+  /// 타이머는 늘 하나뿐이라 그 사이에는 하는 일이 없다. 자동 확인이 꺼져 있거나, 확인 중이거나,
+  /// 새 버전을 이미 찾았으면 그 차례는 건너뛴다(타이머가 울릴 때마다 다시 본다).
+  void scheduleAutoCheck() => _arm(autoCheckDelay);
+
+  void _arm(Duration after) {
     _timer?.cancel();
-    _timer = Timer(autoCheckDelay, () {
-      if (_autoCheck && _phase == UpdatePhase.idle) checkNow();
+    if (_disposed) return;
+    _timer = Timer(after, () {
+      if (_disposed) return;
+      if (_autoCheck && _phase != UpdatePhase.checking && _phase != UpdatePhase.available) checkNow();
+      _arm(autoCheckEvery);
     });
   }
 

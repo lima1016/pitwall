@@ -35,7 +35,7 @@ The installer connects pitwall to Claude Code by adding hooks to `~/.claude/sett
 ## Privacy & safety
 
 - Runs only on your machine (`127.0.0.1`), protected by a random token. No telemetry.
-- The only outside connection is the update check: once at startup, the app asks GitHub for the latest release (no token or personal data). Turn it off in Settings → General.
+- The only outside connection is the update check: at startup and then every 6 hours, the app asks GitHub for the latest release (no token or personal data). Turn it off in Settings → General.
 - Permission requests are answered only when you click.
 
 ## More

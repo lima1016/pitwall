@@ -710,7 +710,7 @@ class KoStrings extends Strings {
   @override
   final updateAuto = '업데이트 자동 확인';
   @override
-  final updateAutoHint = '앱을 켤 때 GitHub에서 새 릴리스를 한 번 확인합니다.';
+  final updateAutoHint = '앱을 켤 때와 그 뒤 6시간마다 GitHub에서 새 릴리스를 확인합니다.';
   @override
   final updateNotChecked = '아직 확인하지 않았습니다';
   @override

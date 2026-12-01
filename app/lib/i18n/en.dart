@@ -727,7 +727,7 @@ class EnStrings extends Strings {
   @override
   final updateAuto = 'Check for updates';
   @override
-  final updateAutoHint = 'Checks GitHub for a new release once when the app starts.';
+  final updateAutoHint = 'Checks GitHub for a new release at startup and every 6 hours.';
   @override
   final updateNotChecked = 'Not checked yet';
   @override

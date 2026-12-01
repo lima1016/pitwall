@@ -73,6 +73,50 @@ void main() {
     c.dispose();
   });
 
+  testWidgets('최신이면 그 뒤 6시간마다 다시 확인한다', (tester) async {
+    tag = 'v0.2.1';
+    final c = make();
+    c.scheduleAutoCheck();
+    await tester.pump(const Duration(seconds: 6));
+    expect(fetches, 1);
+    await tester.pump(const Duration(hours: 5, minutes: 59));
+    expect(fetches, 1);
+    await tester.pump(const Duration(minutes: 2));
+    expect(fetches, 2);
+    tag = 'v0.3.0';
+    await tester.pump(const Duration(hours: 6));
+    expect(fetches, 3);
+    expect(c.phase, UpdatePhase.available);
+    // 새 버전을 찾았으면 더 묻지 않는다.
+    await tester.pump(const Duration(hours: 24));
+    expect(fetches, 3);
+    c.dispose();
+  });
+
+  testWidgets('켜 둔 동안 자동 확인을 끄면 다음 주기에 묻지 않고, 다시 켜면 다음 주기부터 묻는다', (tester) async {
+    tag = 'v0.2.1';
+    final c = make();
+    c.scheduleAutoCheck();
+    await tester.pump(const Duration(seconds: 6));
+    expect(fetches, 1);
+    await tester.runAsync(() => c.setAutoCheck(false));
+    await tester.pump(const Duration(hours: 6));
+    expect(fetches, 1);
+    await tester.runAsync(() => c.setAutoCheck(true));
+    await tester.pump(const Duration(hours: 6));
+    expect(fetches, 2);
+    c.dispose();
+  });
+
+  testWidgets('dispose 뒤에는 묻지 않는다', (tester) async {
+    tag = 'v0.2.1';
+    final c = make();
+    c.scheduleAutoCheck();
+    c.dispose();
+    await tester.pump(const Duration(hours: 12));
+    expect(fetches, 0);
+  });
+
   testWidgets('자동 확인을 끄면 스스로 접속하지 않는다', (tester) async {
     file.writeAsStringSync(jsonEncode({'update_check': false}));
     final c = make();
