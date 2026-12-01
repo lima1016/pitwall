@@ -954,7 +954,11 @@ mod tests {
         .await;
         // 다른 연결로 보면 출력은 나왔다.
         let mut watcher = connect_ws(port).await;
-        ws_send(&mut watcher, json!({"type": "pty.attach", "session_id": id})).await;
+        ws_send(
+            &mut watcher,
+            json!({"type": "pty.attach", "session_id": id}),
+        )
+        .await;
         read_output_until(&mut watcher, &id, "3345").await;
 
         // detach한 연결에는 그 터미널 출력이 더 오지 않는다.

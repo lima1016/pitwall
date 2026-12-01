@@ -403,7 +403,10 @@ mod tests {
             f.launcher.input(&s.id, b""),
             Err(PtyAccessError::Pty(PtyError::Exited))
         ) {
-            assert!(start.elapsed() < Duration::from_secs(15), "프로세스가 끝나야 한다");
+            assert!(
+                start.elapsed() < Duration::from_secs(15),
+                "프로세스가 끝나야 한다"
+            );
             std::thread::sleep(Duration::from_millis(20));
         }
         f.launcher.dismiss(&s.id).unwrap();
