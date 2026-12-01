@@ -158,6 +158,10 @@ class PetController extends ChangeNotifier {
   }
 
   void setPosition(PetPosition v) => _update(_settings.copyWith(position: v));
+
+  /// 끌어다 놓은 자리 (DESIGN.md 8.1 "펫 (앱)" 자유 위치). 끄는 동안이 아니라 놓을 때 한 번만 부른다(저장 한 번).
+  void setFreePosition(double x, double y) =>
+      _update(_settings.copyWith(position: PetPosition.free, freeX: x, freeY: y));
   void setSize(int v) {
     final s = clampPetSize(v);
     if (s != _settings.size) _update(_settings.copyWith(size: s));

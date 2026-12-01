@@ -398,6 +398,8 @@ abstract class Strings {
   String get petPosition;
   String get petPosSidebar;
   String get petPosCorner;
+  String get petPosFree;
+  String get petDragHint;
   String get petSize;
   String petSizeValue(int px) => '${px}px';
 
