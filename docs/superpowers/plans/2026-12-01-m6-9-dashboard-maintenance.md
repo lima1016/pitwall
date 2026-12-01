@@ -79,21 +79,20 @@
 - [ ] **Step 3: Update `CLAUDE.md`** with the exception line.
 - [ ] **Step 4: Commit** `feat(core): 디스크 항목을 재고 기간이 지난 파일만 지우는 maintenance 모듈을 더한다`. Push, then check that CI `cargo fmt --check`, `clippy -D warnings` and `test` pass on Windows and Linux.
 
-### Task 2: worktree report and removal in `git.rs`
+### Task 2: worktree report in `git.rs` (removal comes from M6.1)
+
+> Changed 2026-12-01 (DESIGN 결정 기록): removal is M6.1's `git::remove_worktree` and `POST /api/projects/:id/worktrees/remove` (PR #71). This task adds only the read-only report. It depends on #71 being on main, because it reuses #71's private helpers.
 
 **Files:**
-- Modify: `crates/pitwall-core/src/git.rs` (functions and tests next to the existing `worktree_paths` tests, using `tests::init_repo`)
+- Modify: `crates/pitwall-core/src/git.rs`
 
 **Interfaces:**
 - Produces:
   - `#[derive(Serialize, Debug, Clone, PartialEq)] pub struct WorktreeInfo { pub path: PathBuf, pub branch: Option<String>, pub merged: bool, pub dirty: bool, pub live_session: bool }`
-  - `pub fn worktree_report(repo: &Path, live_workspaces: &[PathBuf]) -> Vec<WorktreeInfo>`: non-main, non-bare worktrees only. `live_session` is true when `paths::compare_key` matches any live workspace. `dirty` comes from `git status --porcelain` being non-empty. `merged` checks whether the branch is in `git branch --merged <base> --format=%(refname:short)`. `base` is the target of `refs/remotes/origin/HEAD` (from `git symbolic-ref --short`), else `origin/main` if it resolves, else the main worktree's current branch. No fetch.
-  - `#[derive(Debug, thiserror::Error)] pub enum WorktreeRemoveError { #[error("not a removable worktree")] NotFound, #[error("worktree has uncommitted changes")] Dirty, #[error("{0}")] Git(String) }`
-  - `pub struct RemoveOutcome { pub branch_deleted: bool, pub branch_error: Option<String> }`
-  - `pub fn remove_worktree(repo: &Path, path: &Path, delete_branch: bool) -> Result<RemoveOutcome, WorktreeRemoveError>`. `path` must match (by `compare_key`) a non-main entry of `git worktree list`, otherwise `NotFound` and no git write. If dirty, return `Dirty`. Then run `git -C <repo> worktree remove <path>` with no `--force`. If `delete_branch` is set and the branch is known, run `git -C <repo> branch -d <branch>` (lowercase). A refusal fills `branch_error` but the result is still `Ok`.
-- [ ] **Step 1: Failing tests**: `report_lists_non_main_with_flags` (one clean merged worktree, one with an untracked file → dirty), `report_marks_live_session`, `remove_rejects_main_and_unknown`, `remove_refuses_dirty`, `remove_clean_and_delete_merged_branch` (the worktree directory is gone and `git branch --list` no longer shows the branch), `branch_delete_refusal_is_reported` (unmerged branch with `delete_branch: true` → worktree removed, `branch_error` is Some).
-- [ ] **Step 2: Implement.** Write commands use the existing `git_checked`. Reads use `git_readonly`.
-- [ ] **Step 3: Commit** `feat(core): worktree 정리용 목록과 force 없는 지우기를 더한다`.
+  - `pub fn worktree_report(repo: &Path, live_workspaces: &[PathBuf]) -> Vec<WorktreeInfo>`: non-main worktrees (bare and detached included with `branch: None`). `live_session` is true when any live workspace is within the worktree path (`paths::is_within`). `dirty` uses #71's `has_changes(path, true)`. `merged` uses #71's `is_ancestor(main, refs/heads/<branch>, HEAD)`, the same rule `remove_worktree` uses to delete the branch. No fetch. A git failure for one worktree leaves its flags false instead of failing the whole report.
+- [ ] **Step 1: Failing tests**: `report_lists_non_main_with_flags` (one merged clean worktree, one with an untracked file → dirty, one with an extra commit → not merged), `report_marks_live_session`, `report_empty_for_non_repo`.
+- [ ] **Step 2: Implement.** Reads use `git_readonly`.
+- [ ] **Step 3: Commit** `feat(core): 대시보드용 worktree 목록(합쳐짐·변경·세션)을 더한다`.
 
 ### Task 3: PTY stats
 
@@ -119,12 +118,12 @@
   - `GET /api/maintenance/disk?days=` → `{ days, items: [DiskItem] }`. `days` is optional and defaults to 7.
   - `POST /api/maintenance/disk/clean` with body `{ ids: [DiskItemId], days }` → `CleanReport`.
   - `GET /api/maintenance/worktrees` → `{ projects: [{ project_id, worktrees: [WorktreeInfo] }] }`, for every registered project, in board order.
-  - `POST /api/maintenance/worktrees/remove` with body `{ project_id, path, delete_branch }` → 200 `{ branch_deleted, branch_error }`, 400 for `NotFound`, 409 `{error}` for `Dirty` or a live session at that path, 404 for an unknown project.
+  - No maintenance remove route. The app uses M6.1's `POST /api/projects/:id/worktrees/remove`.
   - `GET /api/status` → `{ pid: std::process::id(), uptime_secs, sessions_live, sessions_ended, ptys_live, ptys_exited, ring_bytes }`.
 - The protected set is the ids of `board.sessions(None)` whose `!status.is_terminal()`. Leave a `// M6.3: 이어서 하기 목록도 여기에 더한다` comment at that spot. M6.3 is not on main yet; when it lands, its session ids join the set.
 - Disk scan and clean go through the existing `blocking(...)`. Guard them with `maintenance_busy.compare_exchange(false, true)`: on failure return 409, and always reset when done.
 - Days not in `ALLOWED_DAYS` → 400.
-- [ ] **Step 1: Failing tests** (the existing router test style with a token): `disk_scan_returns_five_rows`, `disk_bad_days_is_400`, `disk_clean_removes_and_reports` (temp root pointed at a tempdir), `disk_busy_is_409` (set the flag beforehand), `worktree_remove_main_is_400`, `status_reports_pid_and_counts`, `maintenance_requires_token` (401 without a token).
+- [ ] **Step 1: Failing tests** (the existing router test style with a token): `disk_scan_returns_five_rows`, `disk_bad_days_is_400`, `disk_clean_removes_and_reports` (temp root pointed at a tempdir), `disk_busy_is_409` (set the flag beforehand), `status_reports_pid_and_counts`, `maintenance_requires_token` (401 without a token).
 - [ ] **Step 2: Implement.** **Step 3: Update DESIGN 6.1.** **Step 4: Commit** `feat(cli): 디스크·worktree·상태 관리 API를 더한다`.
 
 ### Task 5: runner `processMemory`
@@ -147,7 +146,7 @@
 - Test: `app/test/api/maintenance_test.dart`
 
 **Interfaces:**
-- Produces: `enum DiskItemId { claudeCache, claudeCheckpoints, claudeTranscripts, temp, pitwallBackups }` with wire names `claude_cache`, `claude_checkpoints`, `claude_transcripts`, `temp`, `pitwall_backups`. Classes `DiskItem`, `DiskScan {days, items}`, `CleanReport`, `WorktreeInfo`, `ProjectWorktrees`, `ServerStatus`, and `RemoveWorktreeResult {branchDeleted, branchError}`. Client methods: `Future<DiskScan> diskScan(int days)`, `Future<CleanReport> cleanDisk(Set<DiskItemId> ids, int days)`, `Future<List<ProjectWorktrees>> worktrees()`, `Future<RemoveWorktreeResult> removeWorktree(String projectId, String path, {required bool deleteBranch})`, `Future<ServerStatus> status()`. Errors use the existing client error type.
+- Produces: `enum DiskItemId { claudeCache, claudeCheckpoints, claudeTranscripts, temp, pitwallBackups }` with wire names `claude_cache`, `claude_checkpoints`, `claude_transcripts`, `temp`, `pitwall_backups`. Classes `DiskItem`, `DiskScan {days, items}`, `CleanReport`, `WorktreeInfo`, `ProjectWorktrees`, `ServerStatus`, Client methods: `Future<DiskScan> diskScan(int days)`, `Future<CleanReport> cleanDisk(Set<DiskItemId> ids, int days)`, `Future<List<ProjectWorktrees>> worktrees()`, `Future<ServerStatus> status()`. Errors use the existing client error type.
 - [ ] **Step 1: Failing parser tests** on fixed JSON samples matching Task 4. Unknown ids are dropped. Missing numbers become 0.
 - [ ] **Step 2: Implement.** **Step 3:** analyze and test. **Step 4: Commit** `feat(app): 관리 API 타입과 클라이언트를 더한다`.
 
@@ -165,7 +164,7 @@
 - Disk panel: a days dropdown (7/14/30). One row per item with its name, total size, removable size and file count, the protected count (checkpoints and transcripts only), and a checkbox. Default checks: cache, temp, backups. [선택 항목 정리] is disabled when nothing is checked or nothing is removable.
 - Confirm dialog (`dialog_kit`): ko `"{size}, 파일 {n}개를 바로 삭제합니다. 되돌릴 수 없고, 지운 세션은 이어서 하기(resume)·되돌리기(rewind)를 할 수 없습니다."`, en `"Permanently delete {n} files ({size}). This cannot be undone, and deleted sessions can no longer be resumed or rewound."`
 - Result line: ko `"{n}개 지움, {m}개는 사용 중이라 건너뜀"`, en `"Deleted {n}, skipped {m} in use"`. Re-scan after cleaning.
-- Worktree panel: rows with path, branch, a 합쳐짐 badge, and either a 변경 있음 or 세션 실행 중 reason that disables [지우기]. A "브랜치도 지우기" checkbox is shown only when merged and is off by default. Show `branchError` inline if present.
+- Worktree panel: rows with path, branch, a 합쳐짐 badge, and either a 변경 있음 or 세션 실행 중 reason that disables [지우기]. [정리] calls M6.1's existing client method for `POST /api/projects/:id/worktrees/remove` (added by PR #71). No "브랜치도 지우기" checkbox. Show the server error inline on 409/422.
 - Pitwall panel: app memory (`ProcessInfo.currentRss`), server memory (`processMemory(runtime.pid)`, or "알 수 없음" when null), terminal count `ptys_live` with `ptys_exited` beside it, uptime, and session counts. A [다시 재기] button in the dashboard head reloads all three panels.
 - Byte formatting: use an existing helper if one exists, otherwise add `formatBytes(int) -> String` (KB/MB/GB, one decimal) in `common.dart`.
 - [ ] **Step 1: Failing widget tests**: `no_token_or_cost_text` (no "토큰", "비용" or "token"/"cost" strings, and the usage endpoint is never called), `disk_rows_and_default_checks`, `clean_shows_confirm_then_result`, `worktree_dirty_disables_remove`, `pitwall_panel_unknown_server_memory`, and `maintenance_loader_drops_late_response`.

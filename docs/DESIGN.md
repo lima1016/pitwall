@@ -988,22 +988,22 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
     - 세션 보호: 세션 id(`<session_id>.jsonl`의 파일 이름, `file-history/<session_id>`의 폴더 이름)가 다음 중 하나면 기간과 상관없이 남긴다. ① 보드에 끝나지 않은 세션으로 있다 ② M6.3 "이어서 할 수 있는 세션" 목록에 있다(M6.3이 들어오기 전이면 이 규칙은 빈 목록) ③ 수정 시각이 기간 안이다.
     - 사용 중: 지우다가 실패하면(Windows에서 다른 프로세스가 연 파일, 권한 없음) 그 파일은 건너뛰고 셈만 한다. 다시 시도하지 않는다.
     - 안전: 심볼릭 링크·정션·재분석 지점은 따라가지도 지우지도 않는다(링크 자체도 남긴다). 지우기 직전에 대상의 정규화된 경로가 그 항목의 루트 아래인지 다시 확인한다. 각 항목 루트 폴더 자체는 지우지 않는다.
-  - **worktree 정리**: 등록된 프로젝트마다 `git worktree list --porcelain`의 메인이 아닌 worktree를 보여 준다. 줄마다 경로, 브랜치, 기준 브랜치에 합쳐졌는지(`git branch --merged`), 저장하지 않은 변경 여부(`git status --porcelain`), 그 경로에서 끝나지 않은 세션이 있는지.
-    - [지우기]는 `git worktree remove <경로>`(`--force` 없음)다. 변경이 있거나 세션이 살아 있으면 버튼을 끄고 이유를 보인다. git이 거절하면 그 메시지를 보이고 건너뛴다.
-    - "합쳐짐" 표시는 참고용이다. 기준은 `refs/remotes/origin/HEAD`가 가리키는 브랜치(없으면 `origin/main`, 그것도 없으면 메인 worktree의 현재 브랜치)이고 `git branch --merged <기준>`으로 본다. fetch는 하지 않는다(네트워크 없음). GitHub squash 병합은 여기서 "합쳐짐"으로 안 보일 수 있다.
-    - worktree 지우기는 "합쳐짐"과 상관없이 변경 없음 + 살아 있는 세션 없음이면 된다. "브랜치도 지우기"(기본 끔)는 `git branch -d`(대문자 `-D` 없음)를 메인 worktree에서 실행하고, git이 거절하면 worktree만 지운 채 그 메시지를 보인다.
+  - **worktree 정리**: 등록된 프로젝트마다 `git worktree list --porcelain`의 메인이 아닌 worktree를 보여 준다. 줄마다 경로, 브랜치, 메인 폴더 HEAD에 합쳐졌는지(`merge-base --is-ancestor`), 저장하지 않은 변경 여부(`git status --porcelain`, 추적 안 된 파일 포함), 그 경로 안에서 끝나지 않은 세션이 있는지.
+    - [정리]는 M6.1의 `POST /api/projects/:id/worktrees/remove { path }`를 그대로 부른다. 판단·실행은 `git::remove_worktree` 하나이고 규칙도 M6.1과 같다(`--force` 없음, 합쳐진 브랜치만 `branch -d`, "브랜치도 지우기" 체크박스 없음, 결정 기록 2026-12-01). 변경이 있거나 세션이 살아 있으면 버튼을 끄고 이유를 보인다. 서버가 409·422로 거절하면 그 메시지를 줄에 보인다.
+    - "합쳐짐" 표시는 정리할 때 브랜치가 같이 지워지는지와 같은 기준(메인 폴더 HEAD)이다. fetch는 하지 않는다. GitHub squash 병합은 "합쳐짐"으로 안 보일 수 있다.
+    - detached·bare worktree는 목록에 보이되 [정리]를 끈다(M6.1과 같이 400 대상).
     - pitwall이 만든 worktree만이 아니라 메인이 아닌 worktree 전부를 보여 준다. 크기는 재지 않는다(빌드 산출물로 커서 오래 걸린다).
   - **pitwall 상태**: 서버 가동 시간, PID, 세션 수(살아 있음/끝남), PTY 수(살아 있음/끝남)와 링버퍼 합계 바이트, 앱 메모리(`ProcessInfo.currentRss`)와 서버 메모리. 서버 메모리는 새 Rust 의존성 없이 앱 runner 채널(`pitwall/desktop`)에 `processMemory {pid}` 메서드를 더해 얻는다(`OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `GetProcessMemoryInfo`의 `WorkingSetSize`, `processImageName`과 같은 방식). 앱은 콘솔 프로그램(`tasklist`)을 부르지 않는다(7.2 "자식 프로세스 창"). PID는 `runtime.json`의 값이고, 대시보드를 열 때와 [다시 재기] 때만 부른다. 실패하면 "알 수 없음".
   - API (모두 토큰·Origin 검사 안, 6.1):
     - `GET /api/maintenance/disk?days=7` → `{ days, items: [{ id, root, total_bytes, total_files, removable_bytes, removable_files, protected_files }] }`. 루트가 없으면 0으로 채운 줄.
     - `POST /api/maintenance/disk/clean` `{ ids: [...], days }` → `{ removed_files, removed_bytes, skipped_in_use, skipped_protected }`. 지우는 대상은 서버가 그 자리에서 다시 고른다(재기 결과를 믿지 않는다).
-    - `GET /api/maintenance/worktrees` → `{ projects: [{ project_id, worktrees: [{ path, branch, merged, dirty, live_session }] }] }`.
-    - `POST /api/maintenance/worktrees/remove` `{ project_id, path, delete_branch }` → 204 또는 409 `{ error }`. `path`는 그 프로젝트의 `git worktree list`에 있고 메인이 아닐 때만 받는다.
+    - `GET /api/maintenance/worktrees` → `{ projects: [{ project_id, worktrees: [{ path, branch, merged, dirty, live_session }] }] }`. `branch`는 detached·bare면 null.
+    - worktree 지우기는 새 API를 두지 않고 M6.1의 `POST /api/projects/:id/worktrees/remove`를 쓴다.
     - `GET /api/status` → `{ pid, uptime_secs, sessions_live, sessions_ended, ptys_live, ptys_exited, ring_bytes }`.
   - 앱 화면: 탭 없이 패널을 위아래로 둔다(위 구성). 디스크 패널은 기간 고르기, 항목별 줄(이름, 전체 크기, 지울 수 있는 크기와 파일 수, 보호된 수, 체크박스), [선택 항목 정리]. 기본 체크는 `claude_cache`·`temp`·`pitwall_backups`이고, 체크포인트와 대화 기록은 사용자가 직접 체크한다. 확인 창에 지울 크기·파일 수와 "바로 삭제되어 되돌릴 수 없고, 지운 세션은 이어서 하기(resume)·되돌리기(rewind)를 할 수 없다"를 적는다. 대화 기록을 지우면 서버 사용량 API(웹)의 합계도 줄어든다는 점은 앱에서 비용을 보여 주지 않으므로 따로 알리지 않는다. 끝나면 "N개 지움, M개 사용 중이라 건너뜀"을 보이고 다시 잰다.
   - 코드 위치: 디스크 재기·지우기는 `pitwall-core/src/maintenance.rs`(경로는 `paths` 유틸, Windows 우선), worktree는 `git.rs`에 함수 추가, 라우트는 `pitwall-cli/src/server/`, 앱은 `app/lib/api/`(타입·REST)와 `app/lib/ui/dashboard_maintenance.dart`.
   - 이 마일스톤은 Claude Code 내부 폴더의 파일을 지운다. 내부 파일 *형식*은 읽지 않지만, CLAUDE.md의 "내부 파일 형식 의존 금지" 예외 목록에 `maintenance.rs`를 더한다(usage.rs와 같은 조건: 폴더가 없거나 구조가 바뀌면 조용히 0, 다른 기능을 깨지 않는다).
-  - 완료 기준: ① 대시보드를 열면 다섯 항목의 크기가 보인다 ② 7일 기준 정리 뒤 기간 안 파일, 살아 있는 세션·이어서 하기 목록의 세션 파일, `memory/`가 그대로다 ③ 열려 있는 파일은 건너뛰고 셈에 나온다 ④ 정션이 있어도 그 밖의 파일은 지워지지 않는다(테스트) ⑤ 변경 있는 worktree는 지울 수 없고 합쳐진 worktree는 지워진다 ⑥ pitwall 패널에 앱·서버 메모리와 PTY 수가 보인다 ⑦ 대시보드를 열지 않으면 아무것도 돌지 않는다 ⑧ 앱 대시보드에 토큰·비용이 없고 사용량 API를 부르지 않는다.
+  - 완료 기준: ① 대시보드를 열면 다섯 항목의 크기가 보인다 ② 7일 기준 정리 뒤 기간 안 파일, 살아 있는 세션·이어서 하기 목록의 세션 파일, `memory/`가 그대로다 ③ 열려 있는 파일은 건너뛰고 셈에 나온다 ④ 정션이 있어도 그 밖의 파일은 지워지지 않는다(테스트) ⑤ 변경 있는 worktree는 지울 수 없고 합쳐진 worktree는 브랜치와 함께 지워진다(M6.1 `remove_worktree`) ⑥ pitwall 패널에 앱·서버 메모리와 PTY 수가 보인다 ⑦ 대시보드를 열지 않으면 아무것도 돌지 않는다 ⑧ 앱 대시보드에 토큰·비용이 없고 사용량 API를 부르지 않는다.
 
 - **M6.8 회사 PC에서도 끝나는 업데이트 (사용자 보고, 2026-12-01)**
   - 배경: 회사 PC에서 v0.2.1 → v0.2.2 앱 업데이트가 중간에 끊겼다. 파일은 다 바뀌었지만 `uninstall.ps1`을 쓴 직후에 멈췄다. 그래서 제거 등록 버전은 0.2.1로 남았고 앱도 다시 켜지지 않았다. Defender 기록은 없어 회사 보안 제품(EDR)이 PowerShell을 끊은 것으로 본다. `irm … | iex`, `-ExecutionPolicy Bypass`, 앱 → cmd → powershell 연쇄는 모두 "PowerShell 다운로드 크래들"(MITRE ATT&CK T1059.001) 탐지 대상이다. 게다가 install.ps1은 `data\`를 지운 뒤 덮어쓰므로, 복사 도중 끊겼다면 앱이 켜지지 않았다.
@@ -1255,3 +1255,4 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-12-01 | `Stop`에 `background_tasks`가 비어 있지 않으면 `idle`이 아니라 `working`(현재 작업 `background: N task(s)`)으로 둔다. API·웹·앱 타입은 바꾸지 않는다 | 사용자 보고("응답 완료라고 되어 있는데 들어와 보면 아직 진행 중"). 이 세션으로 재현: 백그라운드 `sleep 45`를 걸고 차례를 끝내자 보드가 37초 동안 `idle`(응답 완료)이었고, 작업이 끝나 Claude가 다시 일하자 1.5초 안에 `working`으로 돌아왔다. 공식 hooks 문서는 `Stop` 입력의 `background_tasks`·`session_crons`가 "끝남"과 "백그라운드 작업이 깨울 때까지 쉼"을 가르게 한다고 적는다. 예약(`session_crons`)만 있는 경우는 지금 아무것도 돌지 않으므로 `idle`로 둔다. 하위 에이전트의 도구 hook은 부모 `session_id`로 와서(`agent_id`로 구분) 지금도 `working`으로 바꾼다. Esc로 끊으면 `Stop`이 오지 않아 `working`에 남는 반대 문제는 hook이 없어 이번 범위 밖이다 |
 | 2026-12-01 | 코드 서명은 SignPath Foundation(무료 OSS)으로 한다. 릴리스 워크플로는 저장소 변수가 있을 때만 서명 단계를 켜고, 서명은 `pitwall.exe`·`pitwall_app.exe`만 한다 | 사용자 결정("추천하는 거, 무료로"). Azure Artifact Signing은 개인 자격이 미국·캐나다 거주자뿐이고 유료다. 일반 인증서는 하드웨어 토큰이 필요해 CI에 붙이기 어렵다. 승인 전에도 릴리스가 지금처럼 나가야 해서 변수로 켠다. 서드파티 DLL은 SignPath 규칙상 그 메인테이너가 서명할 몫이다 |
 | 2026-12-01 | 앱 크게 보기의 가운데 위 머리줄([← 전체 보기]·이름·상태)과 탭 줄 앞 프로젝트 라벨을 없애고, 탭 끝에 [+](메인 폴더 바로 시작)를 둔다 | 사용자 요청("전체보기랑 세션 이름 상태 헤더 없애도 될 것 같다, 화면을 크게", "탭 옆 프로젝트 이름도 없애도", "orca처럼 탭 쪽 + 버튼으로 세션 추가"). 이름·상태는 탭에, 돌아가기는 늘 보이는 사이드바 "전체 세션"에, 프로젝트는 사이드바에 이미 있다. [+]는 사용자가 "바로 시작"(새 세션 창 대신)을 골랐다 |
+| 2026-12-01 | M6.9 worktree 정리는 새 지우기 API·함수를 두지 않고 M6.1의 `git::remove_worktree`와 `POST /api/projects/:id/worktrees/remove`를 쓴다. "합쳐짐" 기준을 `origin/HEAD`의 `branch --merged`에서 메인 폴더 HEAD(`merge-base --is-ancestor`)로 바꾸고 "브랜치도 지우기" 체크박스를 뺀다 | M6.1(#71)에서 사용자가 "정리 로직은 하나로, 합쳐진 브랜치만 자동 삭제, 체크박스 없음"을 골랐다. M6.9 설계는 그 전에 써서 규칙이 달랐다. 표시 기준과 실제 삭제 기준이 같아야 "합쳐짐인데 브랜치가 남았다" 같은 혼란이 없다 |
