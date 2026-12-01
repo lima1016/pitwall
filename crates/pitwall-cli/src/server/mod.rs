@@ -2543,6 +2543,33 @@ mod tests {
             .unwrap();
     }
 
+    /// 디스크 정리(M6.9)는 [이어서 하기](M6.3) 기록에 있는 대화를 지우지 않는다.
+    #[test]
+    fn disk_cleanup_protects_resumable_sessions() {
+        use pitwall_core::restore::{LocationKind, SessionRecord, SessionStore};
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("sessions.json");
+        let mut store = SessionStore::load(file.clone()).0;
+        let now = chrono::Utc::now();
+        store.upsert(SessionRecord {
+            tag: uuid::Uuid::new_v4(),
+            session_id: Some("keep-me".into()),
+            project_id: None,
+            workspace: dir.path().to_owned(),
+            location: LocationKind::MainFolder,
+            branch: None,
+            started_at: now,
+            last_at: now,
+            last_status: "ended".into(),
+            resumed_from: None,
+        });
+        store.save().unwrap();
+        let mut st = state(dir.path());
+        assert!(!api::protected_sessions(&st).contains("keep-me"));
+        st.restore = Some(Arc::new(Restore::open(file).0));
+        assert!(api::protected_sessions(&st).contains("keep-me"));
+    }
+
     #[test]
     fn test_state_has_no_real_disk_roots() {
         let dir = tempfile::tempdir().unwrap();
