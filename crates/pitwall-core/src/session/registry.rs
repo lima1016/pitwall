@@ -15,9 +15,7 @@ use crate::events::{BoardEvent, EventBus};
 use crate::git;
 use crate::hooks::{HookKind, HookPayload};
 use crate::permission::{Decision, PermissionWait, Resolution};
-use crate::project::{
-    AddProjectError, Config, ConfigError, Project, ProjectId, ProjectRoots, match_project,
-};
+use crate::project::{AddProjectError, Config, ConfigError, Project, ProjectRoots, match_project};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProjectSummary {
@@ -76,27 +74,55 @@ const RETIRED_TAGS: usize = 64;
 
 pub struct Board {
     config_path: PathBuf,
+    /// 보드 전체 잠금. git 하위 프로세스는 이 잠금을 잡은 채로 부르지 않는다
+    /// (Windows에서 한 번에 50~150ms라 그동안 hook 수신이 멈춘다).
     inner: Mutex<Inner>,
     bus: EventBus,
+    git: Git,
 }
 
-fn roots_for(projects: Vec<Project>) -> Vec<ProjectRoots> {
-    projects
-        .into_iter()
-        .map(|project| {
-            let mut roots = git::worktree_paths(&project.path);
-            roots.push(project.path.clone());
-            ProjectRoots { project, roots }
-        })
-        .collect()
+type BranchFn = dyn Fn(&Path) -> Option<String> + Send + Sync;
+type WorktreesFn = dyn Fn(&Path) -> Vec<PathBuf> + Send + Sync;
+
+/// 보드가 쓰는 git 질의. 테스트에서 바꿔 끼워 잠금 밖에서 도는지 확인한다.
+struct Git {
+    current_branch: Box<BranchFn>,
+    worktree_paths: Box<WorktreesFn>,
+}
+
+impl Default for Git {
+    fn default() -> Self {
+        Git {
+            current_branch: Box::new(git::current_branch),
+            worktree_paths: Box::new(git::worktree_paths),
+        }
+    }
+}
+
+impl Git {
+    fn roots_for(&self, projects: Vec<Project>) -> Vec<ProjectRoots> {
+        projects
+            .into_iter()
+            .map(|project| {
+                let mut roots = (self.worktree_paths)(&project.path);
+                roots.push(project.path.clone());
+                ProjectRoots { project, roots }
+            })
+            .collect()
+    }
 }
 
 impl Board {
     pub fn load(config_path: PathBuf) -> Result<Board, ConfigError> {
+        Self::load_with(config_path, Git::default())
+    }
+
+    fn load_with(config_path: PathBuf, git: Git) -> Result<Board, ConfigError> {
         let config = Config::load(&config_path)?;
-        let roots = roots_for(config.projects());
+        let roots = git.roots_for(config.projects());
         Ok(Board {
             config_path,
+            git,
             inner: Mutex::new(Inner {
                 config,
                 roots,
@@ -288,15 +314,32 @@ impl Board {
             return None;
         }
         let id = payload.session_id.clone();
+        let workspace = payload.cwd.clone().unwrap_or_else(|| PathBuf::from("."));
         let mut events = Vec::new();
-        let mut inner = self.lock();
 
-        // 지운 owned 세션의 늦은 hook (#72). 받으면 observed 세션이 새로 생긴다.
-        if let Some(tag) = tag
-            && inner.retired.contains(&tag)
-        {
-            return None;
-        }
+        // 새 세션을 만들어야 하면 git(브랜치, worktree 목록)은 잠금을 놓고 부른 뒤 다시 잡는다.
+        // 그 사이에 바뀌었을 수 있으므로 판단은 다시 잡은 잠금 아래에서 한 번 더 한다.
+        let mut branch: Option<Option<String>> = None;
+        let mut inner = loop {
+            let inner = self.lock();
+            // 지운 owned 세션의 늦은 hook (#72). 받으면 observed 세션이 새로 생긴다.
+            if let Some(tag) = tag
+                && inner.retired.contains(&tag)
+            {
+                return None;
+            }
+            let creates = !inner.sessions.contains_key(&id)
+                && tag.is_none_or(|tag| Self::rebind_source(&inner, tag).is_none());
+            if !creates || branch.is_some() {
+                break inner;
+            }
+            let refresh = Self::needs_refresh(&inner, &workspace);
+            drop(inner);
+            branch = Some((self.git.current_branch)(&workspace));
+            if refresh {
+                drop(self.refresh_roots());
+            }
+        };
 
         let rebound = match tag {
             Some(tag) if !inner.sessions.contains_key(&id) => Self::rebind(&mut inner, tag, &id),
@@ -305,10 +348,9 @@ impl Board {
 
         if !inner.sessions.contains_key(&id) {
             // 서버가 세션 도중에 켜진 경우에도 어떤 hook이든 세션을 만든다.
-            let workspace = payload.cwd.clone().unwrap_or_else(|| PathBuf::from("."));
             let mut session = Session::new(id.clone(), workspace.clone(), now);
-            session.branch = git::current_branch(&workspace);
-            session.project_id = Self::match_or_refresh(&mut inner, &workspace);
+            session.branch = branch.flatten();
+            session.project_id = match_project(&workspace, &inner.roots).map(|p| p.id.clone());
             if kind != HookKind::SessionStart {
                 // SessionStart를 못 본 세션은 일단 작업 중으로 본다. 아래 이벤트가 덮어쓴다.
                 session.status = state::Status::Working;
@@ -375,15 +417,20 @@ impl Board {
         Some(id)
     }
 
-    /// tag의 owned 세션을 `new_id`로 옮긴다. 옮겼으면 옛 id.
-    fn rebind(inner: &mut Inner, tag: Uuid, new_id: &str) -> Option<SessionId> {
+    /// tag의 owned 세션 중 새 `session_id`로 옮길 수 있는 것의 id.
+    fn rebind_source(inner: &Inner, tag: Uuid) -> Option<SessionId> {
         let unbound = tag.to_string();
-        let old = inner
+        inner
             .sessions
             .values()
             .find(|s| s.origin.tag() == Some(tag))
             .filter(|s| s.id == unbound || s.status.is_terminal())
-            .map(|s| s.id.clone())?;
+            .map(|s| s.id.clone())
+    }
+
+    /// tag의 owned 세션을 `new_id`로 옮긴다. 옮겼으면 옛 id.
+    fn rebind(inner: &mut Inner, tag: Uuid, new_id: &str) -> Option<SessionId> {
+        let old = Self::rebind_source(inner, tag)?;
         let mut session = inner.sessions.remove(&old)?;
         session.id = new_id.to_owned();
         inner.dirty.remove(&old);
@@ -400,11 +447,15 @@ impl Board {
         now: DateTime<Utc>,
     ) -> Session {
         let mut inner = self.lock();
+        if Self::needs_refresh(&inner, &workspace) {
+            drop(inner);
+            inner = self.refresh_roots();
+        }
         let id = tag.to_string();
         let mut session = Session::new(id.clone(), workspace.clone(), now);
         session.origin = Origin::Owned { tag };
         session.branch = branch;
-        session.project_id = Self::match_or_refresh(&mut inner, &workspace);
+        session.project_id = match_project(&workspace, &inner.roots).map(|p| p.id.clone());
         inner.sessions.insert(id.clone(), session.clone());
         inner.dirty.insert(id);
         session
@@ -524,16 +575,24 @@ impl Board {
             .find(|p| p.id == id)
     }
 
-    fn match_or_refresh(inner: &mut Inner, cwd: &Path) -> Option<ProjectId> {
-        if let Some(p) = match_project(cwd, &inner.roots) {
-            return Some(p.id.clone());
+    /// `cwd`가 어느 프로젝트에도 안 맞으면 새로 만든 worktree일 수 있어 worktree 목록을 다시 읽어야 한다.
+    /// 등록된 프로젝트가 없으면 다시 읽을 것도 없다.
+    fn needs_refresh(inner: &Inner, cwd: &Path) -> bool {
+        !inner.roots.is_empty() && match_project(cwd, &inner.roots).is_none()
+    }
+
+    /// 프로젝트 worktree 목록을 다시 읽어 넣고 잡은 잠금을 돌려준다. git은 잠금 밖에서 부른다.
+    /// 읽는 사이 프로젝트 목록이 바뀌었으면 바뀐 목록으로 다시 읽는다.
+    fn refresh_roots(&self) -> MutexGuard<'_, Inner> {
+        loop {
+            let projects = self.lock().config.projects();
+            let roots = self.git.roots_for(projects.clone());
+            let mut inner = self.lock();
+            if inner.config.projects() == projects {
+                inner.roots = roots;
+                return inner;
+            }
         }
-        // 새로 만든 worktree일 수 있으니 한 번 다시 읽는다.
-        if inner.roots.is_empty() {
-            return None;
-        }
-        inner.roots = roots_for(inner.config.projects());
-        match_project(cwd, &inner.roots).map(|p| p.id.clone())
     }
 
     /// 모아 둔 변경을 이벤트로 보낸다. 보낸 개수를 돌려준다.
@@ -604,12 +663,15 @@ impl Board {
     }
 
     pub fn add_project(&self, path: &Path) -> Result<Project, BoardError> {
-        let mut inner = self.lock();
-        let mut config = inner.config.clone();
-        let project = config.add_project(path)?;
-        config.save(&self.config_path)?;
-        inner.config = config;
-        inner.roots = roots_for(inner.config.projects());
+        let project = {
+            let mut inner = self.lock();
+            let mut config = inner.config.clone();
+            let project = config.add_project(path)?;
+            config.save(&self.config_path)?;
+            inner.config = config;
+            project
+        };
+        let mut inner = self.refresh_roots();
         // 미분류 세션 중 새 프로젝트에 속하는 것을 옮긴다.
         let Inner {
             sessions,
@@ -1300,6 +1362,180 @@ mod tests {
             b.request_permission(&HookPayload::default(), None, Utc::now())
                 .is_none()
         );
+    }
+
+    // ---- git은 보드 잠금 밖에서 (Windows에서 git 한 번이 50~150ms, hook 전송 타임아웃 1초) ----
+
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc;
+
+    /// 켜져 있으면 git 질의가 불릴 때 이름을 알리고, 풀어 줄 때까지 멈춘다.
+    struct Gate {
+        armed: AtomicBool,
+        entered: Mutex<mpsc::Sender<&'static str>>,
+        release: Mutex<mpsc::Receiver<()>>,
+        worktrees: Mutex<Vec<PathBuf>>,
+    }
+
+    impl Gate {
+        fn pass(&self, name: &'static str) {
+            if self.armed.load(Ordering::SeqCst) {
+                self.entered.lock().unwrap().send(name).unwrap();
+                self.release.lock().unwrap().recv().unwrap();
+            }
+        }
+    }
+
+    struct Gated {
+        board: Arc<Board>,
+        gate: Arc<Gate>,
+        entered: mpsc::Receiver<&'static str>,
+        release: mpsc::Sender<()>,
+    }
+
+    fn gated_board(dir: &Path) -> Gated {
+        let (entered_tx, entered) = mpsc::channel();
+        let (release, release_rx) = mpsc::channel();
+        let gate = Arc::new(Gate {
+            armed: AtomicBool::new(false),
+            entered: Mutex::new(entered_tx),
+            release: Mutex::new(release_rx),
+            worktrees: Mutex::new(Vec::new()),
+        });
+        let (g1, g2) = (gate.clone(), gate.clone());
+        let git = Git {
+            current_branch: Box::new(move |_| {
+                g1.pass("branch");
+                Some("feat".into())
+            }),
+            worktree_paths: Box::new(move |_| {
+                g2.pass("worktrees");
+                g2.worktrees.lock().unwrap().clone()
+            }),
+        };
+        let board = Arc::new(Board::load_with(dir.join("config.toml"), git).unwrap());
+        Gated {
+            board,
+            gate,
+            entered,
+            release,
+        }
+    }
+
+    impl Gated {
+        /// `op`을 돌리면서 git 질의가 멈춰 있는 동안 보드 잠금이 비어 있는지 본다. 불린 git 질의 이름을 돌려준다.
+        fn run(&self, op: impl FnOnce(&Board) + Send + 'static) -> Vec<&'static str> {
+            self.gate.armed.store(true, Ordering::SeqCst);
+            let board = self.board.clone();
+            let done = self.gate.entered.lock().unwrap().clone();
+            let worker = std::thread::spawn(move || {
+                op(&board);
+                done.send("done").unwrap();
+            });
+            let mut called = Vec::new();
+            let mut held = Vec::new();
+            loop {
+                let name = self.entered.recv_timeout(LONG).expect("op이 끝나야 한다");
+                if name == "done" {
+                    break;
+                }
+                called.push(name);
+                // 다른 스레드가 보드를 읽을 수 있어야 한다 (잠금을 쥔 채 git을 돌면 여기서 막힌다).
+                let (tx, rx) = mpsc::channel();
+                let board = self.board.clone();
+                std::thread::spawn(move || {
+                    board.sessions(None);
+                    let _ = tx.send(());
+                });
+                if rx.recv_timeout(Duration::from_secs(2)).is_err() {
+                    held.push(name);
+                }
+                self.release.send(()).unwrap();
+            }
+            worker.join().unwrap();
+            self.gate.armed.store(false, Ordering::SeqCst);
+            assert!(held.is_empty(), "잠금을 쥔 채 git을 불렀다: {held:?}");
+            called
+        }
+    }
+
+    #[test]
+    fn new_session_reads_branch_outside_the_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let g = gated_board(dir.path());
+        let cwd = dir.path().to_owned();
+        let called = g.run(move |b| {
+            b.handle_hook(HookKind::SessionStart, &payload("s1", &cwd), Utc::now());
+        });
+        assert_eq!(called, vec!["branch"]);
+        assert_eq!(session(&g.board, "s1").branch.as_deref(), Some("feat"));
+
+        // 이미 있는 세션의 hook은 git을 부르지 않는다.
+        let cwd = dir.path().to_owned();
+        let called = g.run(move |b| {
+            b.handle_hook(HookKind::UserPromptSubmit, &payload("s1", &cwd), Utc::now());
+        });
+        assert!(called.is_empty());
+    }
+
+    /// 어느 프로젝트에도 안 맞는 cwd는 worktree 목록을 다시 읽어 새 worktree를 찾는다 (동작은 그대로).
+    #[test]
+    fn unmatched_cwd_refreshes_worktrees_outside_the_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let proj = dir.path().join("app");
+        let wt = dir.path().join("app-feat");
+        std::fs::create_dir_all(&proj).unwrap();
+        std::fs::create_dir_all(&wt).unwrap();
+        let g = gated_board(dir.path());
+        let p = g.board.add_project(&proj).unwrap();
+        // 프로젝트 등록 뒤에 worktree를 만들었다.
+        g.gate.worktrees.lock().unwrap().push(wt.clone());
+
+        let cwd = wt.clone();
+        let called = g.run(move |b| {
+            b.handle_hook(HookKind::SessionStart, &payload("s1", &cwd), Utc::now());
+        });
+        assert_eq!(called, vec!["branch", "worktrees"]);
+        assert_eq!(
+            session(&g.board, "s1").project_id.as_deref(),
+            Some(p.id.as_str())
+        );
+
+        // 프로젝트가 없으면 다시 읽지 않는다 (예전과 같다).
+        let other = tempfile::tempdir().unwrap();
+        let g = gated_board(other.path());
+        let cwd = other.path().to_owned();
+        let called = g.run(move |b| {
+            b.handle_hook(HookKind::SessionStart, &payload("s1", &cwd), Utc::now());
+        });
+        assert_eq!(called, vec!["branch"]);
+    }
+
+    #[test]
+    fn register_owned_and_add_project_refresh_outside_the_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let proj = dir.path().join("app");
+        let wt = dir.path().join("app-feat");
+        std::fs::create_dir_all(&proj).unwrap();
+        std::fs::create_dir_all(&wt).unwrap();
+        let g = gated_board(dir.path());
+
+        let path = proj.clone();
+        let called = g.run(move |b| {
+            b.add_project(&path).unwrap();
+        });
+        assert_eq!(called, vec!["worktrees"]);
+
+        g.gate.worktrees.lock().unwrap().push(wt.clone());
+        let tag = Uuid::new_v4();
+        let workspace = wt.clone();
+        let called = g.run(move |b| {
+            b.register_owned(tag, workspace, None, Utc::now());
+        });
+        assert_eq!(called, vec!["worktrees"]);
+        let s = g.board.sessions(None).pop().unwrap();
+        assert_eq!(s.origin, Origin::Owned { tag });
+        assert!(s.project_id.is_some());
     }
 
     #[test]
