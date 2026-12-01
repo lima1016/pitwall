@@ -1,0 +1,381 @@
+// Claude Code hook 연결 (DESIGN.md 4.1 "앱에서 연결하기", 8.1 "Claude Code 연결 카드", #40).
+// 보드 위 카드 → 미리 보기 대화상자 → [추가]를 눌러야만 쓴다. 설정 창 일반 칸의 "Claude Code" 묶음도 여기 있다.
+
+import 'package:material_ui/material_ui.dart';
+
+import '../api/hooks_types.dart';
+import '../i18n/strings.dart';
+import '../state/board_controller.dart';
+import '../theme/tokens.dart';
+import 'common.dart';
+import 'dialog_kit.dart' show InlineError;
+
+/// hook이 없거나 경로가 낡았을 때 보드 위에 보이는 카드. 상태를 모르면 그리지 않는다.
+class HooksConnectCard extends StatelessWidget {
+  const HooksConnectCard({super.key, required this.controller});
+  final BoardController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final state = controller.hooks?.state;
+    if (state == null || !state.needsConnect) return const SizedBox.shrink();
+    final p = context.pal;
+    final outdated = state == HookState.outdated;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(28, 16, 28, 0),
+      child: Container(
+        key: const ValueKey('hooks-connect-card'),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: p.surface,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: p.lineStrong),
+        ),
+        child: LayoutBuilder(
+          builder: (context, box) {
+            final text = Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  outdated ? L.hooksCardTitleOutdated : L.hooksCardTitle,
+                  style: F.text(size: 13.5, weight: 590, color: p.fg),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  outdated ? '${L.hooksCardOutdated} ${L.hooksCardBody}' : L.hooksCardBody,
+                  style: F.text(size: 12, color: p.muted, height: 1.45),
+                ),
+              ],
+            );
+            final button = PwButton(
+              key: const ValueKey('hooks-connect'),
+              label: L.hooksConnect,
+              icon: Icons.power_outlined,
+              onPressed: () => showHooksConnectDialog(context, controller),
+            );
+            final icon = Container(
+              width: 32,
+              height: 32,
+              decoration: BoxDecoration(
+                color: p.surface2,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: p.line),
+              ),
+              child: Icon(Icons.power_outlined, size: 17, color: p.fg2),
+            );
+            // 좁으면 버튼이 설명 아래로 내려간다.
+            if (box.maxWidth < 520) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [icon, const SizedBox(width: 12), Expanded(child: text)],
+                  ),
+                  const SizedBox(height: 10),
+                  button,
+                ],
+              );
+            }
+            return Row(
+              children: [
+                icon,
+                const SizedBox(width: 12),
+                Expanded(child: text),
+                const SizedBox(width: 16),
+                button,
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+/// 미리 보기 대화상자. 여는 것만으로는 쓰지 않는다. [추가]를 눌러야 설치 요청 1건.
+Future<void> showHooksConnectDialog(BuildContext context, BoardController controller) =>
+    showDialog<void>(context: context, builder: (_) => HooksPreviewDialog(controller: controller));
+
+class HooksPreviewDialog extends StatefulWidget {
+  const HooksPreviewDialog({super.key, required this.controller});
+  final BoardController controller;
+
+  @override
+  State<HooksPreviewDialog> createState() => _HooksPreviewDialogState();
+}
+
+class _HooksPreviewDialogState extends State<HooksPreviewDialog> {
+  late final Future<HookPreview> _preview = widget.controller.previewHooks();
+  bool _busy = false;
+  String? _error;
+  HookApplied? _done;
+
+  Future<void> _install() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final done = await widget.controller.installHooks();
+      if (mounted) setState(() => _done = done);
+    } on Object catch (e) {
+      if (mounted) setState(() => _error = L.hooksFailed(widget.controller.errorText(e)));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final screen = MediaQuery.sizeOf(context);
+    return AlertDialog(
+      backgroundColor: p.surface,
+      surfaceTintColor: const Color(0x00000000),
+      insetPadding: const EdgeInsets.all(16),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(R.lg), side: BorderSide(color: p.line)),
+      title: Text(L.hooksPreviewTitle, style: F.text(size: 15, weight: 590, color: p.fg)),
+      content: SizedBox(
+        width: (screen.width - 120).clamp(240.0, 520.0),
+        child: FutureBuilder<HookPreview>(
+          future: _preview,
+          builder: (context, snap) {
+            if (snap.hasError) {
+              return InlineError(L.hooksFailed(widget.controller.errorText(snap.error!)));
+            }
+            final pv = snap.data;
+            if (pv == null) {
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: S.s3),
+                child: Text(L.dashLoading, style: F.text(size: 13, color: p.muted)),
+              );
+            }
+            return SingleChildScrollView(child: _body(context, pv));
+          },
+        ),
+      ),
+      actions: _actions(),
+    );
+  }
+
+  List<Widget> _actions() {
+    if (_done != null) {
+      return [PwButton(key: const ValueKey('hooks-close'), label: L.windowClose, onPressed: () => Navigator.of(context).pop())];
+    }
+    return [
+      PwButton(label: L.permCancel, kind: ButtonKind.secondary, onPressed: () => Navigator.of(context).pop()),
+      FutureBuilder<HookPreview>(
+        future: _preview,
+        builder: (context, snap) {
+          final ready = snap.data != null && snap.data!.changes.isNotEmpty && !_busy;
+          return PwButton(key: const ValueKey('hooks-add'), label: L.hooksAdd, onPressed: ready ? _install : null);
+        },
+      ),
+    ];
+  }
+
+  Widget _body(BuildContext context, HookPreview pv) {
+    final p = context.pal;
+    final done = _done;
+    Widget mono(String s, {Color? color}) => Tooltip(
+      message: s,
+      child: Text(s, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.code(size: 11.5, color: color ?? p.fg2)),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(L.hooksPreviewFile, style: F.text(size: 12, weight: 590, color: p.fg2)),
+        const SizedBox(height: 4),
+        mono(pv.settingsPath),
+        const SizedBox(height: S.s3),
+        if (done != null) ...[
+          Text(L.hooksDone, key: const ValueKey('hooks-done'), style: F.text(size: 13, color: p.fg, height: 1.5)),
+          if (done.backupPath case final b?) ...[const SizedBox(height: S.s2), mono(L.hooksBackupAt(b), color: p.muted)],
+        ] else if (pv.changes.isEmpty)
+          Text(L.hooksNoChanges, style: F.text(size: 13, color: p.fg2))
+        else ...[
+          Text(L.hooksPreviewChanges, style: F.text(size: 12, weight: 590, color: p.fg2)),
+          const SizedBox(height: 6),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: p.surface2,
+              borderRadius: BorderRadius.circular(R.sm),
+              border: Border.all(color: p.line),
+            ),
+            child: Column(
+              children: [
+                for (final c in pv.changes)
+                  Padding(
+                    key: ValueKey('hooks-change-${c.event}'),
+                    padding: const EdgeInsets.symmetric(vertical: 3),
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: 130,
+                          child: Text(
+                            c.event,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: F.code(size: 11.5, color: p.fg),
+                          ),
+                        ),
+                        Text(
+                          c.update ? L.hooksUpdatePath : L.hooksAdd,
+                          style: F.text(size: 11, weight: 590, color: c.update ? p.hot : p.ok),
+                        ),
+                        const SizedBox(width: S.s2),
+                        Expanded(child: mono(c.command, color: p.muted)),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: S.s3),
+          Text(pv.backup ? L.hooksBackupNote : L.hooksNewFile, style: F.text(size: 12, color: p.muted, height: 1.45)),
+        ],
+        if (_error case final err?) ...[const SizedBox(height: S.s2), InlineError(err)],
+      ],
+    );
+  }
+}
+
+/// 설정 창 일반 칸 아래 "Claude Code" 묶음: 상태 + [다시 연결] [연결 해제].
+class HooksSettingsSection extends StatefulWidget {
+  const HooksSettingsSection({super.key, required this.controller});
+  final BoardController controller;
+
+  @override
+  State<HooksSettingsSection> createState() => _HooksSettingsSectionState();
+}
+
+class _HooksSettingsSectionState extends State<HooksSettingsSection> {
+  bool _busy = false;
+  String? _message;
+  String? _error;
+
+  BoardController get c => widget.controller;
+
+  Future<void> _disconnect() async {
+    final p = context.pal;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: p.surface,
+        surfaceTintColor: const Color(0x00000000),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(R.lg), side: BorderSide(color: p.line)),
+        title: Text(L.hooksDisconnect, style: F.text(size: 15, weight: 590, color: p.fg)),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Text(L.hooksDisconnectConfirm, style: F.text(size: 13, color: p.fg2, height: 1.5)),
+        ),
+        actions: [
+          PwButton(label: L.permCancel, kind: ButtonKind.secondary, onPressed: () => Navigator.of(ctx).pop(false)),
+          PwButton(
+            key: const ValueKey('hooks-disconnect-confirm'),
+            label: L.hooksDisconnect,
+            kind: ButtonKind.danger,
+            onPressed: () => Navigator.of(ctx).pop(true),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+      _message = null;
+    });
+    try {
+      await c.uninstallHooks();
+      if (mounted) setState(() => _message = L.hooksDisconnected);
+    } on Object catch (e) {
+      if (mounted) setState(() => _error = L.hooksFailed(c.errorText(e)));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: c,
+      builder: (context, _) {
+        final p = context.pal;
+        final h = c.hooks;
+        final connected = c.status == ConnectionStatus.open;
+        final (label, color) = switch (h?.state) {
+          HookState.installed => (L.hooksStateInstalled, p.ok),
+          HookState.missing => (L.hooksStateMissing, p.muted),
+          HookState.outdated => (L.hooksStateOutdated, p.hot),
+          null => (L.hooksStateUnknown, p.muted),
+        };
+        return Container(
+          key: const ValueKey('settings-claude'),
+          padding: const EdgeInsets.symmetric(vertical: 14),
+          decoration: BoxDecoration(border: Border(top: BorderSide(color: p.line))),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(L.settingsClaude, style: F.text(size: 13, weight: 550, color: p.fg)),
+              const SizedBox(height: 2),
+              Text(L.hooksSettingsHint, style: F.text(size: 12, color: p.muted)),
+              const SizedBox(height: S.s2),
+              Row(
+                children: [
+                  Container(width: 6, height: 6, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+                  const SizedBox(width: 6),
+                  Text(label, key: const ValueKey('hooks-state'), style: F.text(size: 12.5, weight: 510, color: color)),
+                  if (h != null) ...[
+                    const SizedBox(width: S.s2),
+                    Expanded(
+                      child: Tooltip(
+                        message: h.settingsPath,
+                        child: Text(
+                          h.settingsPath,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: F.code(size: 11.5, color: p.muted),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: S.s2),
+              Wrap(
+                spacing: S.s2,
+                runSpacing: S.s2,
+                children: [
+                  PwButton(
+                    key: const ValueKey('hooks-reconnect'),
+                    label: L.hooksReconnect,
+                    icon: Icons.power_outlined,
+                    kind: ButtonKind.secondary,
+                    onPressed: connected && !_busy ? () => showHooksConnectDialog(context, c) : null,
+                  ),
+                  PwButton(
+                    key: const ValueKey('hooks-disconnect'),
+                    label: L.hooksDisconnect,
+                    kind: ButtonKind.secondary,
+                    onPressed: connected && !_busy && h != null && h.state != HookState.missing ? _disconnect : null,
+                  ),
+                ],
+              ),
+              if (_message case final m?) ...[
+                const SizedBox(height: S.s2),
+                Text(m, style: F.text(size: 12, color: p.muted, height: 1.45)),
+              ],
+              if (_error case final err?) ...[const SizedBox(height: S.s2), InlineError(err)],
+            ],
+          ),
+        );
+      },
+    );
+  }
+}

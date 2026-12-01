@@ -46,7 +46,7 @@ class KoStrings extends Strings {
   @override
   final boardEmptyTitle = '아직 세션이 없습니다';
   @override
-  final boardEmpty = 'pitwall에서 새 세션을 시작하세요. 아무 터미널에서 띄운 Claude Code도 여기에 나타나게 하려면 hook을 한 번 설치합니다.';
+  final boardEmpty = 'pitwall에서 새 세션을 시작하세요. Claude Code를 연결해 두면 아무 터미널에서 띄운 세션도 여기에 나타납니다.';
   @override
   final boardEmptyFilteredTitle = '이 프로젝트에는 아직 없습니다';
   @override
@@ -173,6 +173,58 @@ class KoStrings extends Strings {
   final rpUnclassified = '등록된 프로젝트의 세션만 worktree를 볼 수 있습니다.';
   @override
   String rpLoadFailed(String m) => 'worktree 목록을 읽지 못했습니다: $m';
+  @override
+  final hooksCardTitle = 'Claude Code 연결하기';
+  @override
+  final hooksCardTitleOutdated = 'Claude Code 연결 다시 하기';
+  @override
+  final hooksCardBody = '세션 상태와 권한 요청을 받으려면 Claude Code 설정에 pitwall hook을 한 번 추가해야 합니다. 기존 설정은 백업하고 다른 항목은 바꾸지 않습니다.';
+  @override
+  final hooksCardOutdated = 'pitwall 실행 파일 위치가 바뀌어 hook 경로를 고쳐야 합니다.';
+  @override
+  final hooksConnect = '연결하기';
+  @override
+  final hooksPreviewTitle = 'Claude Code 설정에 hook 추가';
+  @override
+  final hooksPreviewFile = '설정 파일';
+  @override
+  final hooksPreviewChanges = '추가·변경될 hook';
+  @override
+  final hooksAdd = '추가';
+  @override
+  final hooksUpdatePath = '경로 변경';
+  @override
+  final hooksBackupNote = '기존 파일은 settings.json.pitwall-backup-<시각>으로 백업합니다.';
+  @override
+  final hooksNewFile = '설정 파일이 없어 새로 만듭니다.';
+  @override
+  final hooksNoChanges = '바꿀 것이 없습니다. 이미 연결되어 있습니다.';
+  @override
+  final hooksDone = '연결했습니다. 이미 열려 있는 claude 세션은 다시 시작해야 반영됩니다.';
+  @override
+  String hooksBackupAt(String path) => '백업: $path';
+  @override
+  String hooksFailed(String m) => 'Claude Code 설정을 바꾸지 못했습니다: $m';
+  @override
+  final settingsClaude = 'Claude Code';
+  @override
+  final hooksSettingsHint = '세션 상태와 권한 요청을 받는 hook';
+  @override
+  final hooksStateInstalled = '연결됨';
+  @override
+  final hooksStateMissing = '연결 안 됨';
+  @override
+  final hooksStateOutdated = '다시 연결 필요';
+  @override
+  final hooksStateUnknown = '확인할 수 없음';
+  @override
+  final hooksReconnect = '다시 연결';
+  @override
+  final hooksDisconnect = '연결 해제';
+  @override
+  final hooksDisconnectConfirm = 'Claude Code 설정에서 pitwall hook만 지웁니다. 다른 hook과 설정은 그대로입니다. 지울까요?';
+  @override
+  final hooksDisconnected = '연결을 해제했습니다. 이미 열려 있는 claude 세션은 다시 시작해야 반영됩니다.';
   @override
   String dismissFailed(String m) => '세션을 지우지 못했습니다: $m';
   @override

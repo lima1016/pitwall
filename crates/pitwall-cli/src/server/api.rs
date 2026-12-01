@@ -21,6 +21,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::{AppState, TAG_HEADER};
+use crate::init::{self, InitError};
 
 fn error(status: StatusCode, message: impl ToString) -> Response {
     (status, Json(json!({ "error": message.to_string() }))).into_response()
@@ -42,6 +43,84 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 
 fn internal() -> Response {
     error(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
+}
+
+// ---- Claude Code hook 설치 (DESIGN.md 4.1 "앱에서 연결하기", 6.1) ----
+// 병합·백업 규칙은 `crate::init` 한 곳을 CLI와 같이 쓴다. 요청 본문은 받지 않는다(경로·명령은 서버가 정한다).
+
+/// 대상 설정 파일과 hook 명령에 넣을 실행 파일. 모르면 None(→ [`unknown_paths`] 503).
+fn hooks_target(st: &AppState) -> Option<(PathBuf, PathBuf)> {
+    Some((st.claude_settings.clone()?, st.hook_exe.clone()?))
+}
+
+fn unknown_paths() -> Response {
+    error(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "the Claude Code settings path or the pitwall executable path is unknown",
+    )
+}
+
+fn init_error(e: InitError) -> Response {
+    let status = match &e {
+        InitError::Io { .. } => StatusCode::INTERNAL_SERVER_ERROR,
+        InitError::BadJson { .. } | InitError::BadShape(_) => StatusCode::UNPROCESSABLE_ENTITY,
+    };
+    error(status, e)
+}
+
+pub async fn hooks_status(State(st): State<AppState>) -> Response {
+    let Some((settings, exe)) = hooks_target(&st) else {
+        return unknown_paths();
+    };
+    let path = settings.clone();
+    match blocking(move || init::status(&settings, &exe)).await {
+        Some(Ok(state)) => Json(json!({ "state": state, "settings_path": path })).into_response(),
+        Some(Err(e)) => init_error(e),
+        None => internal(),
+    }
+}
+
+pub async fn hooks_preview(State(st): State<AppState>) -> Response {
+    let Some((settings, exe)) = hooks_target(&st) else {
+        return unknown_paths();
+    };
+    match blocking(move || init::preview(&settings, &exe)).await {
+        Some(Ok(p)) => Json(p).into_response(),
+        Some(Err(e)) => init_error(e),
+        None => internal(),
+    }
+}
+
+async fn hooks_apply(st: AppState, remove: bool) -> Response {
+    let Some((settings, exe)) = hooks_target(&st) else {
+        return unknown_paths();
+    };
+    let path = settings.clone();
+    let done = blocking(move || {
+        let applied = init::apply(&settings, &exe, remove)?;
+        Ok::<_, InitError>((applied, init::status(&settings, &exe)?))
+    })
+    .await;
+    match done {
+        Some(Ok((applied, state))) => Json(json!({
+            "state": state,
+            "settings_path": path,
+            "changed": applied.changed,
+            "backup_path": applied.backup,
+        }))
+        .into_response(),
+        Some(Err(e)) => init_error(e),
+        None => internal(),
+    }
+}
+
+/// 사용자가 앱 미리 보기에서 [추가]를 눌렀을 때만 부른다.
+pub async fn hooks_install(State(st): State<AppState>) -> Response {
+    hooks_apply(st, false).await
+}
+
+pub async fn hooks_uninstall(State(st): State<AppState>) -> Response {
+    hooks_apply(st, true).await
 }
 
 /// 살아 있는 서버인지 확인 (DESIGN.md 6.1, 7.2). 토큰 검사는 `auth::guard`가 한다.
