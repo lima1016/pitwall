@@ -619,6 +619,34 @@ pub async fn disk_clean(State(st): State<AppState>, Json(body): Json<DiskClean>)
     }
 }
 
+/// 등록된 프로젝트마다 메인이 아닌 worktree (보드 순서). 지우기는 M6.1의 `worktrees/remove`.
+pub async fn maintenance_worktrees(State(st): State<AppState>) -> Response {
+    let live: Vec<PathBuf> = st
+        .board
+        .sessions(None)
+        .into_iter()
+        .filter(|s| !s.status.is_terminal())
+        .map(|s| s.workspace)
+        .collect();
+    let projects: Vec<_> = st.board.projects().into_iter().map(|p| p.project).collect();
+    let out = blocking(move || {
+        projects
+            .into_iter()
+            .map(|p| {
+                json!({
+                    "project_id": p.id,
+                    "worktrees": git::worktree_report(&p.path, &live),
+                })
+            })
+            .collect::<Vec<_>>()
+    })
+    .await;
+    match out {
+        Some(projects) => Json(json!({ "projects": projects })).into_response(),
+        None => internal(),
+    }
+}
+
 /// pitwall 자신의 상태. 서버 메모리는 앱이 runner 채널로 잰다(이 API에는 없다).
 pub async fn server_status(State(st): State<AppState>) -> Response {
     let sessions = st.board.sessions(None);
