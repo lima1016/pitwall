@@ -168,6 +168,9 @@ class Session {
   /// 중지 버튼: pitwall이 띄웠고 아직 끝나지 않은 세션만 (web `canStop`).
   bool get canStop => isOwned && !status.isFinished;
 
+  /// 끝난 owned 세션 (이어서 하기 목록에 들어갈 수 있다, M6.3).
+  bool get isFinishedOwned => isOwned && status.isFinished;
+
   /// web `sessionName`: workspace 마지막 조각 · id 앞 8자.
   String get name {
     final parts = workspace.split(RegExp(r'[\\/]')).where((p) => p.isNotEmpty);
