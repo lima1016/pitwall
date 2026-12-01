@@ -109,7 +109,8 @@ class _FocusScreenState extends State<FocusScreen> {
     }
     _bind();
     _lastActive = _activeNow();
-    c.addListener(_sync);
+    // 활동 글자만 바뀐 갱신은 세션을 지우거나 칸을 바꾸지 않는다: content만 듣는다 (DESIGN.md M6.7).
+    c.content.addListener(_sync);
     HardwareKeyboard.instance.addHandler(_onSplitKey);
   }
 
@@ -138,8 +139,8 @@ class _FocusScreenState extends State<FocusScreen> {
   void didUpdateWidget(FocusScreen old) {
     super.didUpdateWidget(old);
     if (old.controller != widget.controller) {
-      old.controller.removeListener(_sync);
-      widget.controller.addListener(_sync);
+      old.controller.content.removeListener(_sync);
+      widget.controller.content.addListener(_sync);
       _bind();
     }
   }
@@ -147,7 +148,7 @@ class _FocusScreenState extends State<FocusScreen> {
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_onSplitKey);
-    c.removeListener(_sync);
+    c.content.removeListener(_sync);
     _bound?.removeListener(_relayout);
     for (final t in _graceTimers.values) {
       t.cancel();

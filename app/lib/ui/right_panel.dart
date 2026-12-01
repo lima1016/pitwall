@@ -3,6 +3,7 @@
 // 지금 세션 프로젝트의 worktree를 카드로 보여 준다. 서버는 이미 있는 git 요약(`GET /api/projects/:id/git`)만 쓴다.
 // 파일 탭은 다음 단계에서 넣는다.
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
 
 import '../api/client.dart' show ApiException;
@@ -100,10 +101,21 @@ class _RightPanelState extends State<RightPanel> {
       if (s.projectId == widget.projectId) pathKey(s.workspace),
   };
 
+  /// 마지막으로 그린 세션 줄의 재료. 같으면 다시 그리지 않는다(다른 프로젝트·활동 글자만의 변화).
+  List<Object?>? _drawn;
+
+  List<Object?> _signature() => [
+    c.board.projects,
+    c.focused?.key,
+    for (final s in c.board.sessions)
+      if (s.projectId == widget.projectId) (s.key, s.workspace, s.status, s.canStop, c.isStopping(s)),
+  ];
+
   @override
   void initState() {
     super.initState();
-    c.addListener(_onBoard);
+    // 활동 글자만 바뀐 갱신은 이 패널에 보이지 않는다: content만 듣는다 (DESIGN.md M6.7).
+    c.content.addListener(_onBoard);
     _load();
   }
 
@@ -111,8 +123,8 @@ class _RightPanelState extends State<RightPanel> {
   void didUpdateWidget(RightPanel old) {
     super.didUpdateWidget(old);
     if (old.controller != widget.controller) {
-      old.controller.removeListener(_onBoard);
-      widget.controller.addListener(_onBoard);
+      old.controller.content.removeListener(_onBoard);
+      widget.controller.content.addListener(_onBoard);
     }
     if (old.projectId != widget.projectId) {
       _git = null;
@@ -125,7 +137,7 @@ class _RightPanelState extends State<RightPanel> {
 
   @override
   void dispose() {
-    c.removeListener(_onBoard);
+    c.content.removeListener(_onBoard);
     super.dispose();
   }
 
@@ -135,8 +147,8 @@ class _RightPanelState extends State<RightPanel> {
     final before = _readFor;
     if (before != null && (now.length != before.length || !now.containsAll(before))) {
       _load();
-    } else {
-      setState(() {}); // 세션 상태가 바뀌었다: 카드의 세션 줄만 다시 그린다.
+    } else if (!listEquals(_signature(), _drawn)) {
+      setState(() {}); // 이 프로젝트 세션의 상태가 바뀌었다: 카드의 세션 줄만 다시 그린다.
     }
   }
 
@@ -259,6 +271,7 @@ class _RightPanelState extends State<RightPanel> {
 
   @override
   Widget build(BuildContext context) {
+    _drawn = _signature();
     final p = context.pal;
     final pr = _project;
     return Container(

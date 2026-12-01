@@ -12,6 +12,7 @@ import 'common.dart';
 import 'dashboard.dart';
 import 'focus_screen.dart';
 import 'hooks_connect.dart';
+import 'live_session.dart';
 import 'permission_actions.dart';
 import 'project_home.dart';
 import 'session_card.dart';
@@ -234,6 +235,7 @@ class BoardGrid extends StatelessWidget {
       dismissing: controller.isDismissing(s),
       onDismiss: () => controller.dismissSession(s),
       now: now,
+      live: controller,
     );
 
     Widget rows(List<Session> sessions) => Container(
@@ -255,6 +257,7 @@ class BoardGrid extends StatelessWidget {
               dismissing: controller.isDismissing(sessions[i]),
               onDismiss: () => controller.dismissSession(sessions[i]),
               now: now,
+              live: controller,
             ),
         ],
       ),
@@ -559,8 +562,18 @@ class FocusView extends StatelessWidget {
             ),
           ),
           const SizedBox(height: S.s4),
-          if (s.currentActivity != null) row(L.cardActivity, s.currentActivity!, mono: true),
-          if (s.lastPrompt != null) row(L.cardLastPrompt, s.lastPrompt!),
+          // 활동 글자만 바뀐 갱신은 이 두 줄만 다시 그린다 (DESIGN.md M6.7).
+          LiveSession(
+            session: s,
+            controller: controller,
+            builder: (context, s) => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (s.currentActivity != null) row(L.cardActivity, s.currentActivity!, mono: true),
+                if (s.lastPrompt != null) row(L.cardLastPrompt, s.lastPrompt!),
+              ],
+            ),
+          ),
           row(L.detailProject, controller.board.projectName(s.projectId) ?? L.projectsUnclassified),
           row(L.detailWorkspace, s.workspace, mono: true),
           row(L.detailBranch, s.branch ?? L.cardNoBranch, mono: s.branch != null),

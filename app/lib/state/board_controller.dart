@@ -531,9 +531,18 @@ class BoardController extends ChangeNotifier {
     _maybeRefreshProjects();
     if (changed) {
       _checkAutoDismiss();
-      _notify(shell: !activityOnly);
+      if (activityOnly) {
+        _activity.ping();
+        _notify(shell: false, content: false);
+      } else {
+        _notify();
+      }
     }
   }
+
+  /// 위젯 테스트용: `/ws`로 온 것처럼 이벤트를 적용한다.
+  @visibleForTesting
+  void debugApplyLive(BoardEvent e) => _applyLive(e);
 
   bool _sendWs(Map<String, Object?> msg) {
     final ws = _socket;
@@ -713,14 +722,26 @@ class BoardController extends ChangeNotifier {
     _notify();
   }
 
-  /// [shell]이 false면 사이드바·상단 바는 다시 빌드하지 않는다 (활동 글자만 바뀐 세션 갱신).
-  void _notify({bool shell = true}) {
+  /// [shell]이 false면 사이드바·상단 바는, [content]도 false면 가운데 영역도 다시 빌드하지 않는다
+  /// (활동 글자만 바뀐 세션 갱신, hook 상태).
+  void _notify({bool shell = true, bool content = true}) {
     if (_disposed) return;
     if (shell) _shell.ping();
+    if (content) _content.ping();
     notifyListeners();
   }
 
   final _shell = _Signal();
+  final _content = _Signal();
+  final _activity = _Signal();
+
+  /// 가운데 영역(보드·크게 보기·대시보드)과 오른쪽 패널이 듣는 알림 (DESIGN.md M6.7).
+  /// 활동 글자만 바뀐 세션 갱신에는 울리지 않는다. hook 상태처럼 [shell]이 울리지 않는 변화에도 울린다.
+  Listenable get content => _content;
+
+  /// 활동 글자만 바뀐 세션 갱신에만 울린다. 그 글자를 보이는 작은 위젯(카드 활동 줄 등)이
+  /// `board.byKey`로 자기 세션을 다시 읽는다 (`LiveSession`).
+  Listenable get activity => _activity;
 
   /// 사이드바·상단 바처럼 세션의 활동 글자를 보이지 않는 곳이 듣는 알림 (DESIGN.md M6.7).
   /// 세션 갱신 중 활동 글자(`current_activity`, `last_prompt`, `updated_at`)만 바뀐 것에는
@@ -834,6 +855,8 @@ class BoardController extends ChangeNotifier {
     _teardown();
     memory.dispose();
     _shell.dispose();
+    _content.dispose();
+    _activity.dispose();
     super.dispose();
   }
 }
