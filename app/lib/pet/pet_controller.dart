@@ -37,11 +37,15 @@ class PetController extends ChangeNotifier {
        _settings = store.load() {
     board.addListener(_onBoard);
     _recompute();
-    ready = _loadSvgs();
+    ready = _loaded = _loadSvgs();
   }
 
-  /// 처음 고른 펫 파일을 다 읽으면 끝난다 (그 전에는 내장 펫을 그린다).
+  /// 처음 고른 펫 파일을 다 읽으면 끝난다 (그 전에는 내장 펫을 그린다). 펫이 꺼져 있으면 읽지 않는다.
   late final Future<void> ready;
+
+  /// 마지막으로 시작한 그림 불러오기(켜기·고르기·가져오기)가 끝나면 끝난다.
+  Future<void> get loaded => _loaded;
+  late Future<void> _loaded;
 
   final BoardController board;
   final PetSettingsStore _store;
@@ -149,6 +153,8 @@ class PetController extends ChangeNotifier {
       _recompute();
     }
     _update(_settings.copyWith(enabled: v));
+    // 꺼져 있는 동안은 그림(층마다 SVG 글자, 큰 펫이면 수십 MB)을 들고 있지 않는다. 켜면 다시 읽는다.
+    _loaded = _loadSvgs();
   }
 
   void setPosition(PetPosition v) => _update(_settings.copyWith(position: v));
@@ -163,12 +169,12 @@ class PetController extends ChangeNotifier {
   Future<void> select(String? id) async {
     if (id != null && !_settings.pets.any((p) => p.id == id)) return;
     _update(_settings.copyWith(selected: () => id));
-    await _loadSvgs();
+    await (_loaded = _loadSvgs());
   }
 
   Future<void> _loadSvgs() async {
     final gen = ++_loadGen;
-    final entry = _settings.selectedEntry;
+    final entry = _settings.enabled ? _settings.selectedEntry : null;
     final lib = library;
     final next = <PetSlot, PetArt>{};
     if (entry != null && lib != null) {
@@ -226,7 +232,7 @@ class PetController extends ChangeNotifier {
     final entry = await _run(() => lib.importNew(file));
     if (entry == null) return;
     _update(_settings.copyWith(pets: [..._settings.pets, entry], selected: () => entry.id));
-    await _loadSvgs();
+    await (_loaded = _loadSvgs());
   }
 
   /// 상태별 칸 [가져오기…].
@@ -241,7 +247,7 @@ class PetController extends ChangeNotifier {
     });
     if (ok != true) return;
     _replaceEntry(id, (e) => e.copyWith(slots: {...e.slots, slot}));
-    if (_settings.selected == id) await _loadSvgs();
+    if (_settings.selected == id) await (_loaded = _loadSvgs());
   }
 
   /// 상태별 칸 [지우기]. 기본 칸은 지우지 않는다.
@@ -254,7 +260,7 @@ class PetController extends ChangeNotifier {
     });
     if (ok != true) return;
     _replaceEntry(id, (e) => e.copyWith(slots: {...e.slots}..remove(slot)));
-    if (_settings.selected == id) await _loadSvgs();
+    if (_settings.selected == id) await (_loaded = _loadSvgs());
   }
 
   /// 빈 이름이면 false(바꾸지 않는다).
@@ -280,7 +286,7 @@ class PetController extends ChangeNotifier {
         selected: wasSelected ? () => null : null,
       ),
     );
-    if (wasSelected) await _loadSvgs();
+    if (wasSelected) await (_loaded = _loadSvgs());
   }
 
   void _replaceEntry(String id, PetEntry Function(PetEntry) f) {

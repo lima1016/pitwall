@@ -162,6 +162,24 @@ void main() {
       expect(jsonDecode(settingsFile.readAsStringSync())['theme'], 'dark');
     });
 
+    test('펫을 꺼 두면 그림을 메모리에 들고 있지 않고, 켜면 다시 불러온다', () async {
+      picked = write('Cat.svg', svg(4)).path;
+      await pet.importNew();
+      expect(pet.svgFor(PetMood.idle), svg(4));
+      pet.setEnabled(false);
+      expect(pet.artFor(PetMood.idle), isNull);
+      await pet.saved;
+
+      final again = make();
+      addTearDown(again.dispose);
+      await again.ready;
+      expect(again.settings.enabled, isFalse);
+      expect(again.artFor(PetMood.idle), isNull, reason: '꺼진 채 시작하면 파일을 읽지 않는다');
+      again.setEnabled(true);
+      await again.loaded;
+      expect(again.svgFor(PetMood.idle), svg(4));
+    });
+
     test('CSS 애니메이션이 있는 SVG는 불러올 때 한 번 층으로 나눠 둔다, 없으면 층 없음', () async {
       picked = write('Garden.svg', animatedPetSvg).path;
       await pet.importNew();
