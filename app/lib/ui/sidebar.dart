@@ -8,6 +8,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../api/hooks_types.dart';
 import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../settings/app_settings.dart';
@@ -21,6 +22,7 @@ import '../theme/tokens.dart';
 import 'add_project_dialog.dart';
 import 'common.dart';
 import 'dialog_kit.dart';
+import 'hooks_connect.dart' show showHooksConnectDialog;
 import 'new_session_dialog.dart';
 import 'sidebar_tree.dart';
 
@@ -236,7 +238,12 @@ class _SidebarState extends State<Sidebar> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             decoration: BoxDecoration(border: Border(top: BorderSide(color: p.line))),
-            child: ConnectionIndicator(status: controller.status, port: controller.api?.port),
+            child: ConnectionIndicator(
+              status: controller.status,
+              port: controller.api?.port,
+              hooks: controller.hooks?.state,
+              onConnectHooks: () => showHooksConnectDialog(context, controller),
+            ),
           ),
         ],
       ),
@@ -675,11 +682,14 @@ class _Dots extends StatelessWidget {
 }
 
 /// 연결 상태 점 + 라벨 한 줄. 실시간이고 포트를 알면 "실시간 · `127.0.0.1:포트`".
-/// 색만으로 구분하지 않도록 라벨을 같이 쓴다.
+/// 색만으로 구분하지 않도록 라벨을 같이 쓴다. 연결됐는데 hook이 없거나 낡았으면([hooks]) 아래에
+/// "hook 미연결 · 연결하기" 한 줄(누르면 [onConnectHooks], 보드 연결 카드와 같은 미리 보기 흐름).
 class ConnectionIndicator extends StatelessWidget {
-  const ConnectionIndicator({super.key, required this.status, this.port});
+  const ConnectionIndicator({super.key, required this.status, this.port, this.hooks, this.onConnectHooks});
   final ConnectionStatus status;
   final int? port;
+  final HookState? hooks;
+  final VoidCallback? onConnectHooks;
 
   @override
   Widget build(BuildContext context) {
@@ -690,7 +700,7 @@ class ConnectionIndicator extends StatelessWidget {
       ConnectionStatus.reconnecting => (p.hot, L.connReconnecting),
       ConnectionStatus.serverDown => (p.bad, L.connDown),
     };
-    return Row(
+    final line = Row(
       children: [
         Container(
           width: 7,
@@ -704,6 +714,62 @@ class ConnectionIndicator extends StatelessWidget {
         const SizedBox(width: 7),
         Expanded(
           child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 11.5, color: p.muted)),
+        ),
+      ],
+    );
+    final h = hooks;
+    final connect = onConnectHooks;
+    if (status != ConnectionStatus.open || h == null || !h.needsConnect || connect == null) return line;
+    final text = h == HookState.outdated ? L.hooksSidebarOutdated : L.hooksSidebarMissing;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        line,
+        const SizedBox(height: 4),
+        Tooltip(
+          message: L.hooksCardBody,
+          waitDuration: const Duration(milliseconds: 600),
+          child: Semantics(
+            button: true,
+            label: '$text · ${L.hooksConnect}',
+            excludeSemantics: true,
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: PwFocusable(
+                onActivate: connect,
+                builder: (context, focused) => GestureDetector(
+                  key: const ValueKey('sidebar-hooks-connect'),
+                  behavior: HitTestBehavior.opaque,
+                  onTap: connect,
+                  child: Container(
+                    foregroundDecoration: focused ? focusRing(context, R.xs) : null,
+                    child: Row(
+                      children: [
+                        Icon(Icons.power_off_outlined, size: 12, color: p.hot),
+                        const SizedBox(width: 5),
+                        Flexible(
+                          child: Text.rich(
+                            TextSpan(
+                              children: [
+                                TextSpan(text: '$text · ', style: F.text(size: 11.5, color: p.hot)),
+                                TextSpan(
+                                  text: L.hooksConnect,
+                                  style: F.text(size: 11.5, weight: 590, color: p.accent),
+                                ),
+                              ],
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
         ),
       ],
     );

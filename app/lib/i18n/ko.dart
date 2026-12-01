@@ -914,6 +914,10 @@ class KoStrings extends Strings {
   String afterAnswerNext(String name) => '다음 대기: $name';
   @override
   String afterAnswerBack(String name) => '이전 세션: $name';
+  @override
+  final hooksSidebarMissing = 'hook 미연결';
+  @override
+  final hooksSidebarOutdated = 'hook 경로 낡음';
 
   @override
   String status(Status s) => switch (s) {

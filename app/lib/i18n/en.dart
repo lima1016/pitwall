@@ -940,6 +940,10 @@ class EnStrings extends Strings {
   String afterAnswerNext(String name) => 'Next waiting: $name';
   @override
   String afterAnswerBack(String name) => 'Back to $name';
+  @override
+  final hooksSidebarMissing = 'Hooks not connected';
+  @override
+  final hooksSidebarOutdated = 'Hook path outdated';
 
   @override
   String status(Status s) => switch (s) {

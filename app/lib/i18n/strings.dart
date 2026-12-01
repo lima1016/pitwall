@@ -534,6 +534,8 @@ abstract class Strings {
   String get codeCollapse;
   String afterAnswerNext(String name);
   String afterAnswerBack(String name);
+  String get hooksSidebarMissing;
+  String get hooksSidebarOutdated;
 
   /// 상태 배지 라벨.
   String status(Status s);

@@ -530,11 +530,11 @@ class BoardController extends ChangeNotifier {
     _setHooks(next);
   }
 
-  /// 바뀌었을 때만 알린다. 연결 카드와 설정 창만 보므로 사이드바·상단 바(shell)는 다시 빌드하지 않는다.
+  /// 바뀌었을 때만 알린다. 사이드바 연결 줄의 "hook 미연결"도 보므로 사이드바(shell)도 다시 그린다(드물게 바뀐다).
   void _setHooks(HookStatus? s) {
     if (_disposed || s == _hooks) return;
     _hooks = s;
-    _notify(shell: false);
+    _notify();
   }
 
   /// 설치하면 바뀔 내용. 실패면 던진다(대화상자가 문구를 보인다).
