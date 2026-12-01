@@ -14,6 +14,7 @@ import '../state/memory_editor.dart' show describeApiError;
 import '../theme/tokens.dart';
 import 'common.dart';
 import 'new_session_dialog.dart';
+import 'stop_confirm.dart';
 
 /// 펼친 패널 폭과 접힌 줄 폭.
 const rightPanelWidth = 300.0;
@@ -371,6 +372,14 @@ class _RightPanelState extends State<RightPanel> {
                       style: F.text(size: 11, color: s.status.isWaiting ? p.hot : p.muted),
                     ),
                   ),
+                  // [중지]: 분할 칸 머리줄과 같은 확인창을 거친다. 확인 없이 끄는 길은 없다.
+                  if (s.canStop)
+                    PwIconButton(
+                      key: ValueKey('wt-stop-${s.key}'),
+                      icon: Icons.stop_circle_outlined,
+                      tooltip: c.isStopping(s) ? L.sessionStopping : L.sessionStop,
+                      onPressed: c.isStopping(s) ? null : () => confirmStopSession(context, c, s),
+                    ),
                 ],
               ),
             ),
