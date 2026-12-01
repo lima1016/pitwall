@@ -10,6 +10,7 @@ import '../state/board_controller.dart';
 import '../state/status_groups.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
+import 'context_chip.dart';
 import 'live_session.dart';
 import 'permission_actions.dart';
 
@@ -91,6 +92,8 @@ class SessionCard extends StatelessWidget {
             ),
           ),
           const SizedBox(width: S.s2),
+          ContextChip(session: s, controller: live),
+          const SizedBox(width: S.s1 + 2),
           Flexible(child: StatusPill(s.status)),
           if (s.status.isFinished) ...[
             const SizedBox(width: S.s1),

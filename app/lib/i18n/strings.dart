@@ -459,6 +459,7 @@ abstract class Strings {
   String get inboxTitle;
   String inboxWaiting(int n);
   String chipWorking(int n);
+  String contextTip(int percent);
   String chipDone(int n);
   String inboxOpenTip(int n);
   // 설정 창
