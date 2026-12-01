@@ -255,6 +255,7 @@ Claude Code ─▶ pitwall hook PermissionRequest ─▶ POST /hooks/PermissionR
 - 서버는 세션마다 최근 출력 일부(예: 256KB 링버퍼)를 보관해서, 브라우저를 새로 열어도 화면을 복원한다.
 - 터미널 크기 변경(resize)을 지원한다.
 - owned 세션도 hook을 통해 상태를 받는다. 즉 상태 판단 경로는 하나뿐이다. PTY는 입출력 전달만 한다.
+- fullscreen 화면: spawn할 때 `CLAUDE_CODE_NO_FLICKER=1`을 넣어 Claude Code를 fullscreen 렌더러(대체 화면, 보이는 부분만 그림, 마우스 처리)로 띄운다. 사용자 `settings.json`은 건드리지 않는다. pitwall을 띄운 환경에 `CLAUDE_CODE_NO_FLICKER`가 이미 있으면(예: `0`으로 끄기) 그 값을 그대로 물려주고 덮어쓰지 않는다 (13장 결정 기록, 2026-12-01).
 - owned 세션과 hook 이벤트 연결: spawn할 때 환경 변수 `PITWALL_SESSION_TAG=<uuid>`를 넣고, `pitwall hook`이 이 값을 함께 보낸다. 서버는 첫 hook에서 `session_id`와 tag를 묶는다.
   - 전달: `pitwall hook`은 hook JSON 본문을 건드리지 않고 HTTP 헤더 `X-Pitwall-Session-Tag: <uuid>`로 보낸다. 서버는 uuid로 읽히지 않거나 모르는 tag는 무시한다 (observed로 처리).
   - 묶기 전 id: spawn 직후에는 Claude `session_id`를 아직 모르므로 세션 id를 tag 문자열로 둔다. 첫 hook에서 id를 `session_id`로 바꾸고 `session.removed`(옛 id)와 `session.upserted`(새 id)를 보낸다. 클라이언트는 `origin.tag`로 같은 세션임을 안다.
@@ -407,6 +408,8 @@ enum PendingRequest {
 | GET | `/api/projects/:id/memory` | `CLAUDE.md`, `CLAUDE.local.md`, `.claude/` 아래 텍스트 파일 목록과 내용 |
 | PUT | `/api/projects/:id/memory` | `{ path, content, base_hash }`. 충돌 시 409 |
 | GET | `/api/projects/:id/git` | 현재 브랜치, worktree 목록, 변경 파일 수, 최근 커밋 10개 |
+| POST | `/api/projects/:id/worktrees/merge` | `{ path }` worktree 브랜치를 메인 폴더 브랜치에 `--no-ff`로 합친다 (M6.1). `{ result: "merged" \| "up_to_date", branch, into }`. 막힘·충돌 409(충돌이면 `conflicts`, 합치기는 되돌린다), 메인 폴더·detached·목록에 없는 경로 400 |
+| POST | `/api/projects/:id/worktrees/remove` | `{ path }` worktree를 지우고 합쳐진 브랜치면 브랜치도 지운다 (M6.1). `{ branch, branch_deleted }`. 살아 있는 세션·커밋 안 된 변경 409 |
 | GET | `/api/projects/:id/usage` | 프로젝트(루트 + 모든 worktree)의 토큰 사용량과 비용. 없는 프로젝트 404 |
 | GET | `/api/health` | 살아 있는 서버인지 확인 (7.2). 토큰 필요. `{ pid, version }`. 다른 상태를 건드리지 않는 가벼운 응답 |
 | POST | `/hooks/:event` | `pitwall hook` 전용 |
@@ -682,6 +685,7 @@ pitwall은 프로세스를 실행하고 권한 요청에 답할 수 있다. 다�
       - 열림/닫힘은 사용자가 바꾸기 전까지 "자동"이다: 크게 보기 너비가 980px 이상이면 열림, 좁으면 닫힘. 사용자가 바꾸면 그 값을 컨트롤러에 둔다(크게 보기를 다녀와도 남고, 저장하지 않는다). 좁은 창에서 열면 패널이 터미널 위에 겹쳐 뜬다(칸 크기를 줄이지 않는다).
       - 내용: `GET /api/projects/:id/git`의 `worktrees`(bare 제외). 메인 폴더(프로젝트 경로)를 맨 위에 "메인 폴더"로, 나머지는 브랜치 이름 순. 카드마다 브랜치(detached면 "detached HEAD"), 경로(말줄임, 전체는 툴팁), 그 경로에서 도는 세션들(세션 `workspace`와 경로 비교 키가 같은 것, 상태 점·이름·상태. 누르면 그 세션 크게 보기. pitwall이 띄운 살아 있는 세션(`canStop`)은 줄 끝에 [⏹ 중지]: 분할 칸 머리줄과 같은 중지 확인창을 거쳐야만 stop, 중지 중엔 비활성. observed·끝난 세션에는 두지 않는다). 카드 [여기서 세션 시작]은 메인 폴더면 `main_folder`, 아니면 `existing_worktree`(그 경로)로 `createSession`을 바로 보낸다(첫 지시 없음, 사이드바 [▶]와 같은 결). 맨 위 [새 worktree…]는 그 프로젝트를 고른 새 세션 창을 연다.
       - 프로젝트가 바뀌거나 그 프로젝트 세션들의 작업 폴더 모음이 바뀌면(새 worktree 세션이 생김) 다시 읽는다. 미분류 세션이면 "등록된 프로젝트의 세션만 worktree를 볼 수 있습니다" 한 줄. 연결이 없거나 git 실패는 패널 안 오류 한 줄과 [새로고침].
+      - 메인 폴더가 아닌 브랜치 카드에는 [main에 합치기]·[정리] 아이콘 버튼 (M6.1 "worktree 동작").
       - 바뀐 파일 수, 파일 트리, [파일 보기]는 다음 단계(파일 탭, 새 서버 API)에서 넣는다.
     - 배치는 이진 트리다. 나누면 활성 칸 자리가 [기존 칸 | 새 칸](또는 위/아래)으로 바뀌고 비율은 반반. 같은 칸 위젯은 `GlobalKey`로 옮겨 붙여 터미널 상태(스크롤, 포커스, 구독)가 그대로다.
     - **상태는 하나**: 배치(`SplitLayout`)는 화면 위젯이 아니라 `BoardController.split`에 두고, 화면 이동 상태(`view`·`focusKey`, 13장 2026-11-30 "화면 이동 상태" 결정)와 같은 곳에서 바꾼다. 크게 보기를 열면(`openSession`) 한 칸 배치가 생기고, 크게 보기를 닫으면(`closeSession`, [← 전체 보기], 사이드바 범위 고르기) 버린다. 대시보드로 가도 버리지 않으므로 돌아가기 칩을 누르면 나눠 둔 칸 그대로 돌아온다(웹 `pinnedKeys`가 대시보드를 오가도 남는 것과 같다).
@@ -920,8 +924,13 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
   - 펫 SVG 크기: 사용자가 고르는 상한(512KB~20MB)을 없애고 20MB 고정 하나만 둔다. 넘으면 가져오지 않고 상한을 알려 준다. 예전 설정 값은 무시하고 다른 필드는 보존한다 (#31).
   - 완료 기준: 목업의 보드·크게 보기·대시보드·설정·빈 상태가 앱에서 같은 구조로 보인다(라이트/다크, 한/영, 좁은 창 넘침 없음). 상단 바 [+ 새 세션]과 사이드바 인박스가 동작해 M5.3 완료 기준을 채운다.
 - **M6.1 작업 = worktree (#32)** (트레이·단축키 #33은 뺐다, 결정 기록 2026-12-01)
-  - 새 세션의 기본 위치를 "새 worktree"로 하고(브랜치 이름 자동 제안 유지), 사이드바에 프로젝트별 worktree 하위 줄(브랜치, 상태 점, main 대비 앞섬/뒤처짐)을 보인다.
-  - worktree 동작: [main에 합치기](로컬 `git merge --no-ff`, 충돌이면 중단하고 그대로 보여 준다, 자동 해결 없음), [정리](worktree 제거 + 합쳐진 브랜치 삭제; 살아 있는 세션이 있거나 커밋 안 된 변경이 있으면 막는다, 확인 대화상자). 새 서버 API는 이 단계 시작 때 6.1에 적는다.
+  - 새 세션의 기본 위치를 "새 worktree"로 한다(브랜치 이름 자동 제안 유지). ~~사이드바 worktree 하위 줄(앞섬/뒤처짐)~~은 하지 않는다(결정 기록 2026-12-01).
+  - worktree 동작 (2026-12-01 세부 규칙): 크게 보기 오른쪽 worktree 패널(8.1) 카드에 [main에 합치기]와 [정리]를 둔다. 메인 폴더 카드와 detached·bare worktree에는 없다. 둘 다 확인 대화상자를 거쳐 사용자가 누를 때만 git을 한 번 실행한다(주기 실행 없음). 끝나면 패널이 git 요약을 다시 읽는다.
+    - **합치기** `POST /api/projects/:id/worktrees/merge { path }`: 메인 폴더(프로젝트 경로)에서 `git merge --no-ff --no-edit <worktree 브랜치>`. 대상은 메인 폴더의 지금 브랜치다(보통 main). 막는 경우(409, 아무것도 바꾸지 않는다): 메인 폴더가 detached, 대상 브랜치와 worktree 브랜치가 같음, 메인 폴더에 커밋 안 된 추적 파일 변경, worktree에 커밋 안 된 변경(추적 안 된 파일 포함, 합쳐지지 않는 변경을 합쳤다고 오해하지 않게). 충돌이면 충돌 파일 목록을 읽은 뒤 `git merge --abort`로 되돌리고 409 `{ error, conflicts: [파일] }`. 메인 폴더를 충돌 상태로 남기지 않는다(그 폴더에서 다른 세션이 돌 수 있다). `merge --abort`까지 실패하면 409로 충돌 파일과 abort 오류를 함께 알린다(메인 폴더에서 직접 마무리). 자동 해결은 없다. 성공 `{ result: "merged" | "up_to_date", branch, into }`.
+    - **정리** `POST /api/projects/:id/worktrees/remove { path }`: 막는 경우(409): 그 경로 안에서 끝나지 않은 세션이 있음(세션 `workspace`가 경로 안), 커밋 안 된 변경(추적 안 된 파일 포함). 통과하면 `git worktree remove <path>`(`--force` 없음). 브랜치는 메인 폴더 HEAD에 이미 합쳐졌을 때만(`merge-base --is-ancestor`) `git branch -d`로 지운다. 안 합쳐졌으면 브랜치는 남긴다(커밋을 잃지 않게). 합쳐졌는데 `branch -d`가 실패하면 "안 합쳐서 남김"과 섞지 않고 409로 알린다(worktree는 이미 지워짐). `{ branch, branch_deleted }`.
+    - **정리 규칙은 한 곳**: 판단·실행은 `pitwall-core/src/git.rs`의 `remove_worktree` 하나다. M6.9 대시보드 worktree 정리도 이 함수를 쓰고 같은 규칙(합쳐진 브랜치만 자동 삭제, "브랜치도 지우기" 선택 없음)을 따른다(결정 기록 2026-12-01).
+    - 공통: `path`는 그 프로젝트 `git worktree list`에 있는 경로여야 하고(경로 비교 키), 메인 폴더·bare·detached면 400. 없는 프로젝트 404. 그 밖의 git 실패는 422(git 메시지 그대로). git 실행은 `spawn_blocking`.
+    - 앱: 카드 [여기서 세션 시작] 옆에 아이콘 버튼 두 개(합치기 `merge`, 정리 `delete_outline`, 툴팁). 확인 창에 브랜치 → 대상 브랜치(합치기), 경로와 "합쳐진 브랜치면 브랜치도 지우고, 아니면 남깁니다"(정리). 결과·막힘·충돌은 패널 안 한 줄(충돌이면 파일 목록 몇 개). 진행 중에는 그 카드 버튼을 끈다.
   - ~~트레이 아이콘(대기 수 배지, 메뉴: 열기/대기 세션/종료)과 전역 단축키(앱 앞으로 + 첫 대기 세션).~~ 하지 않는다(#33 닫음).
   - 완료 기준: 앱에서 새 worktree 세션을 만들고, 끝나면 main에 합치고 정리까지 앱 안에서 끝난다. 창이 닫혀 있어도 트레이에서 대기 수를 보고 단축키로 바로 연다.
 - **M6.2 diff 리뷰 루프 (#34) — 하지 않는다** (결정 기록 2026-12-01). 아래는 기록으로만 남긴다.
@@ -1256,7 +1265,10 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-12-01 | M6.9 관리 패널: 디스크 정리(공식 문서가 Claude Code 자동 정리 대상으로 적은 폴더·대화 기록·체크포인트·%TEMP%·init 백업의 파일만, 기간 N일, 살아 있는 세션·이어서 하기 세션 보호, 사용 중이면 건너뜀), worktree 정리(`git worktree remove`, force 없음), pitwall 상태(앱 RSS + runner 채널 `processMemory`) | 사용자 요청("쓰레기 값·임시값·cache가 쌓기만 하고 삭제는 안 하니 pitwall에서 관리", 디스크 용량, "사용 중이면 건너뛰면 된다", "폴더가 아니라 하위 파일만"). `claude purge`는 공식이지만 그 프로젝트의 `memory/`까지 지우고 세션을 골라 남길 수 없어 쓰지 않는다. `cleanupPeriodDays`만 줄이는 방법은 바로 지워지지 않고 사용자 `settings.json`을 고쳐야 한다. 서버 메모리는 새 Rust 의존성 없이(이 PC에서 Cargo.lock을 갱신할 수 없다, M6.7) 앱 runner 채널로 잰다. `tasklist`는 콘솔 창이 번쩍이고 출력이 언어마다 달라 쓰지 않는다(2026-11-30 결정과 같은 이유) |
 | 2026-12-01 | 앱 대시보드에서 토큰·비용 표시를 모두 뺀다. 세션 수 타일만 남기고 디스크·worktree·pitwall 패널을 둔다(M6.9). 서버 사용량 API와 웹은 그대로 | 사용자 요청("토큰, 비용 기록 왜해? 대시보드 지금 저거 다 뺄껀데? 파일 정리랑 메모리 등 이런 거 다 추가하기로 했잖아"). 앱이 대시보드를 열 때 프로젝트마다 사용량 API를 부르던 비용도 없어진다 |
 | 2026-12-01 | M6.8: 앱 업데이트는 PowerShell 대신 앱이 직접 내려받고 sha256을 검증해 `<dest>.update\new`에 푼다. 교체는 설치된 `pitwall.exe` 사본(`update-apply`)이 폴더 이름 바꾸기 두 번으로 하고 실패하면 되돌린다. zip 파일로 설치, 다음 실행 때 결과 알림, 제거 등록 버전 맞추기를 더한다. install.ps1도 `<dest>.new`/`<dest>.old` 교체로 바꾼다 | 사용자 보고: 회사 PC에서 업데이트가 중간에 막혔다(파일은 바뀌었는데 등록 버전 0.2.1, 앱이 다시 켜지지 않음). `irm … iex`·`-ExecutionPolicy Bypass`·앱→cmd→powershell은 EDR이 다운로드 크래들로 잡는 모양이고, `data\`를 지우고 덮어쓰는 방식은 복사 도중 끊기면 앱을 못 켜게 만든다. Velopack은 설치 위치·패키징을 통째로 바꿔야 해서 이번에는 쓰지 않는다. 무서명 exe라 평판 기반 차단은 남는다. 코드 서명(SignPath Foundation, OSS 무료)은 따로 다룬다 |
+| 2026-12-01 | M6.1(#32)은 worktree [main에 합치기]·[정리]만 오른쪽 worktree 패널에 넣고, 사이드바 worktree 하위 줄(앞섬/뒤처짐)은 하지 않는다. 합치기 충돌은 `merge --abort`로 되돌리고 파일 목록만 보여 준다 | 사용자 결정("3, 4번만 하고 사이드바 줄은 빼자"), 목표는 안정성·경량화. 앞섬/뒤처짐은 git을 돌려야 알 수 있어 사이드바가 자주 다시 그려지는 곳에 비용을 더한다. 합치기·정리는 누를 때 한 번만 git을 부른다. 충돌 상태로 두면 메인 폴더에서 도는 다른 세션과 사용자 작업이 반쯤 합쳐진 파일 위에서 돌게 되므로, 되돌리고 사용자(또는 에이전트)가 직접 풀게 한다 |
+| 2026-12-01 | worktree 정리 로직은 `git::remove_worktree` 하나로 두고 #32(오른쪽 패널)와 M6.9(대시보드)가 같이 쓴다. 브랜치는 메인 폴더 HEAD에 합쳐졌을 때만 자동으로 `branch -d`하고, 체크박스는 두지 않는다 | 사용자 결정(추천안). 같은 일을 두 곳에서 다른 규칙으로 하면 한쪽은 브랜치를 남기고 한쪽은 지우는 식으로 헷갈린다. 합쳐진 브랜치는 지워도 커밋을 잃지 않고, 안 합쳐진 브랜치는 `-d`가 거절하므로 선택지가 필요 없다 |
 | 2026-12-01 | `Stop`에 `background_tasks`가 비어 있지 않으면 `idle`이 아니라 `working`(현재 작업 `background: N task(s)`)으로 둔다. API·웹·앱 타입은 바꾸지 않는다 | 사용자 보고("응답 완료라고 되어 있는데 들어와 보면 아직 진행 중"). 이 세션으로 재현: 백그라운드 `sleep 45`를 걸고 차례를 끝내자 보드가 37초 동안 `idle`(응답 완료)이었고, 작업이 끝나 Claude가 다시 일하자 1.5초 안에 `working`으로 돌아왔다. 공식 hooks 문서는 `Stop` 입력의 `background_tasks`·`session_crons`가 "끝남"과 "백그라운드 작업이 깨울 때까지 쉼"을 가르게 한다고 적는다. 예약(`session_crons`)만 있는 경우는 지금 아무것도 돌지 않으므로 `idle`로 둔다. 하위 에이전트의 도구 hook은 부모 `session_id`로 와서(`agent_id`로 구분) 지금도 `working`으로 바꾼다. Esc로 끊으면 `Stop`이 오지 않아 `working`에 남는 반대 문제는 hook이 없어 이번 범위 밖이다 |
 | 2026-12-01 | 코드 서명은 SignPath Foundation(무료 OSS)으로 한다. 릴리스 워크플로는 저장소 변수가 있을 때만 서명 단계를 켜고, 서명은 `pitwall.exe`·`pitwall_app.exe`만 한다 | 사용자 결정("추천하는 거, 무료로"). Azure Artifact Signing은 개인 자격이 미국·캐나다 거주자뿐이고 유료다. 일반 인증서는 하드웨어 토큰이 필요해 CI에 붙이기 어렵다. 승인 전에도 릴리스가 지금처럼 나가야 해서 변수로 켠다. 서드파티 DLL은 SignPath 규칙상 그 메인테이너가 서명할 몫이다 |
 | 2026-12-01 | 앱 크게 보기의 가운데 위 머리줄([← 전체 보기]·이름·상태)과 탭 줄 앞 프로젝트 라벨을 없애고, 탭 끝에 [+](메인 폴더 바로 시작)를 둔다 | 사용자 요청("전체보기랑 세션 이름 상태 헤더 없애도 될 것 같다, 화면을 크게", "탭 옆 프로젝트 이름도 없애도", "orca처럼 탭 쪽 + 버튼으로 세션 추가"). 이름·상태는 탭에, 돌아가기는 늘 보이는 사이드바 "전체 세션"에, 프로젝트는 사이드바에 이미 있다. [+]는 사용자가 "바로 시작"(새 세션 창 대신)을 골랐다 |
 | 2026-12-01 | M6.9 worktree 정리는 새 지우기 API·함수를 두지 않고 M6.1의 `git::remove_worktree`와 `POST /api/projects/:id/worktrees/remove`를 쓴다. "합쳐짐" 기준을 `origin/HEAD`의 `branch --merged`에서 메인 폴더 HEAD(`merge-base --is-ancestor`)로 바꾸고 "브랜치도 지우기" 체크박스를 뺀다 | M6.1(#71)에서 사용자가 "정리 로직은 하나로, 합쳐진 브랜치만 자동 삭제, 체크박스 없음"을 골랐다. M6.9 설계는 그 전에 써서 규칙이 달랐다. 표시 기준과 실제 삭제 기준이 같아야 "합쳐짐인데 브랜치가 남았다" 같은 혼란이 없다 |
+| 2026-12-01 | owned 세션은 `CLAUDE_CODE_NO_FLICKER=1`로 fullscreen 렌더러를 켜고 띄운다. 이미 그 변수가 있으면 따른다(끄는 방법) | 사용자 요청("처음 켜질 때 tui fullscreen 켜진 상태로"). 공식 문서(code.claude.com/docs/en/fullscreen)에 있는 실행별 방법이라 사용자 `settings.json`을 고치지 않는다. `--settings '{"tui":"fullscreen"}'`는 `tui`를 받는지 문서로 확인하지 못했고, `claude.cmd`면 `"`·`{`를 cmd.exe가 다시 해석한다. 남은 일: 링버퍼에서 대체 화면 진입 시퀀스가 밀려나면 다시 붙을 때 화면이 깨질 수 있고, ConPTY 잔상(`CLAUDE_CODE_ALT_SCREEN_FULL_REPAINT`)과 앱 `xterm2`의 마우스 전달은 따로 확인한다 |
