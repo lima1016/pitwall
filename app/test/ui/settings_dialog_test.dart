@@ -62,6 +62,35 @@ void main() {
     expect(find.byType(SettingsDialog), findsNothing);
   });
 
+  testWidgets('칸마다 제목 아래 설명, 줄은 제목 있는 묶음 카드로 나뉜다', (tester) async {
+    await pumpApp(tester);
+    await openSettings(tester);
+    expect(find.text(ko.settingsGeneralDesc), findsOneWidget);
+    // 테스트 셸에는 업데이트 컨트롤러가 없어 업데이트 묶음은 없다.
+    for (final g in ['appearance', 'claude']) {
+      expect(find.byKey(ValueKey('settings-group-$g')), findsOneWidget, reason: g);
+    }
+    Finder inGroup(String g, Finder f) => find.descendant(of: find.byKey(ValueKey('settings-group-$g')), matching: f);
+    expect(inGroup('appearance', find.text(ko.themeLabel)), findsOneWidget);
+    expect(inGroup('claude', find.byKey(const ValueKey('settings-claude'))), findsOneWidget);
+    await section(tester, SettingsSection.notify);
+    expect(find.text(ko.settingsNotifyDesc), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings-group-notify')), findsOneWidget);
+    await section(tester, SettingsSection.server);
+    expect(find.text(ko.settingsServerDesc), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings-group-server')), findsOneWidget);
+  });
+
+  testWidgets('고른 칸은 brand 막대로 표시된다', (tester) async {
+    await pumpApp(tester);
+    await openSettings(tester);
+    expect(find.byKey(const ValueKey('settings-nav-mark-general')), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings-nav-mark-server')), findsNothing);
+    await section(tester, SettingsSection.server);
+    expect(find.byKey(const ValueKey('settings-nav-mark-general')), findsNothing);
+    expect(find.byKey(const ValueKey('settings-nav-mark-server')), findsOneWidget);
+  });
+
   testWidgets('상단 바에는 테마·언어 전환과 펫 버튼이 없다', (tester) async {
     await pumpApp(tester);
     expect(find.text(ko.themeLight), findsNothing);
