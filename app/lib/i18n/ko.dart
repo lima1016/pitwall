@@ -1,6 +1,7 @@
 // 한국어 화면 문구 (DESIGN.md 8.1 "언어"). 웹 web/src/i18n/ko.ts와 같은 말을 쓴다.
 // 모양은 strings.dart의 `Strings`이고, 영어는 같은 키로 en.dart에 있다.
 
+import '../api/maintenance.dart';
 import '../api/types.dart';
 import 'strings.dart';
 
@@ -91,8 +92,6 @@ class KoStrings extends Strings {
   final terminalKeysHint = '복사 Ctrl+Shift+C · 붙여넣기 Ctrl+V · 이미지 Alt+V · Ctrl+C는 claude로 보냅니다';
 
   // 크게 보기 이동과 제자리 분할 (DESIGN.md 8.1)
-  @override
-  final focusTabs = '같은 프로젝트 세션';
   @override
   final focusTabHint = 'Alt+← / Alt+→ 이전·다음 세션 · j / k 대기 세션';
   @override
@@ -439,75 +438,90 @@ class KoStrings extends Strings {
   @override
   String resume(String name) => '$name(으)로 돌아가기';
   @override
-  final countWaiting = '대기';
-  @override
   final countWorking = '작업 중';
   @override
   final countDone = '완료';
   @override
-  final dashTitle = '사용량·비용';
-  @override
-  final dashRefresh = '새로고침';
-  @override
-  final costNote = '(API 환산, 참고용)';
-  @override
-  final costNoteTip = 'Claude Code가 API로 썼다면 이만큼이라고 계산해 로그에 남긴 환산값입니다. 정액제에서 실제로 청구되는 금액이 아닙니다.';
-  @override
-  final tokenInput = '입력';
-  @override
-  final tokenOutput = '출력';
-  @override
-  final tokenCacheRead = '캐시 읽기';
-  @override
-  final tokenCacheWrite = '캐시 쓰기';
-  @override
-  final dashPartial = '일부 프로젝트는 불러오지 못해 합계에서 빠졌습니다.';
-  @override
-  final dashModelUsage = '모델별 사용량';
-  @override
-  final dashModelCol = '모델';
-  @override
-  final dashCostCol = '비용';
-  @override
   final dashLoading = '불러오는 중…';
   @override
-  String dashFailed(String m) => '사용량을 불러오지 못했습니다: $m';
+  String dashFailed(String m) => '불러오지 못했습니다: $m';
+
+  // M6.9 관리 패널 (DESIGN.md 9장 M6.9)
   @override
-  final dashEmptyTitle = '첫 프로젝트를 추가하세요';
+  final dashManageTitle = '대시보드';
   @override
-  final dashEmpty = '아직 프로젝트가 없습니다. 왼쪽에서 폴더를 추가하세요.';
-  // 대시보드 가독성 개편 + 프로젝트별 토큰 (DESIGN.md 8.1)
+  final dashRemeasure = '다시 재기';
   @override
-  final dashTotalTokenTile = '총 토큰';
+  final diskPanel = '디스크';
   @override
-  final dashProjectTokens = '프로젝트별 토큰';
+  final diskOlderThan = '지울 대상: 수정한 지 이보다 오래된 파일';
   @override
-  final dashProjectDetails = '프로젝트 상세';
+  String diskDays(int days) => '$days일';
   @override
-  final dashNoData = '데이터 없음';
+  String diskItem(DiskItemId id) => switch (id) {
+    DiskItemId.claudeCache => 'Claude Code 캐시',
+    DiskItemId.claudeCheckpoints => '체크포인트(되돌리기)',
+    DiskItemId.claudeTranscripts => '지난 대화 기록',
+    DiskItemId.temp => '임시 폴더(%TEMP%)',
+    DiskItemId.pitwallBackups => 'pitwall 설정 백업',
+  };
   @override
-  final tokenTotal = '합계';
+  String diskTotal(String size) => '전체 $size';
   @override
-  final dashCostShort = '비용';
+  String diskRemovable(String size, int files) => '지울 수 있음 $size · 파일 $files개';
   @override
-  final dashShortWaiting = '대기';
+  String diskProtected(int files) => '보호 $files개';
   @override
-  final dashShortWorking = '작업 중';
+  final diskNoFolder = '폴더 없음';
   @override
-  final dashShortDone = '완료';
+  final diskClean = '선택 항목 정리';
   @override
-  String dashExactTokens(String n) => '$n 토큰';
-  // M6.0 대시보드 (DESIGN.md 8.1 "M6.0 UI 개편" 대시보드). 서버가 기간을 거르지 않아 전체 기간이다.
+  String diskConfirm(String size, int files) =>
+      '$size, 파일 $files개를 바로 삭제합니다. 되돌릴 수 없고, 지운 세션은 이어서 하기(resume)·되돌리기(rewind)를 할 수 없습니다.';
   @override
-  String dashRange(int projects) => '전체 기간 · 프로젝트 $projects개';
+  final diskConfirmOk = '삭제';
   @override
-  final dashSessionsTile = '세션';
+  String diskResult(int removed, int skipped) => '$removed개 지움, $skipped개는 사용 중이라 건너뜀';
   @override
-  final dashTokensTile = '토큰';
+  String diskFailed(String m) => '디스크를 재지 못했습니다: $m';
   @override
-  final dashApiCost = 'API 환산 비용';
+  final wtPanel = 'worktree';
   @override
-  final dashCostSub = '구독 요금과 무관한 참고값';
+  final wtNone = '메인 폴더 말고 worktree가 없습니다.';
+  @override
+  final wtMerged = '합쳐짐';
+  @override
+  final wtDirty = '변경 있음';
+  @override
+  final wtLive = '세션 실행 중';
+  @override
+  final wtNoBranch = '브랜치 없음';
+  @override
+  final pwPanel = 'pitwall';
+  @override
+  final pwAppMemory = '앱 메모리';
+  @override
+  final pwServerMemory = '서버 메모리';
+  @override
+  final pwUnknown = '알 수 없음';
+  @override
+  final pwTerminals = '터미널';
+  @override
+  String pwTerminalsValue(int live, int exited) => '$live개 (끝난 것 $exited개)';
+  @override
+  final pwRing = '터미널 출력 보관';
+  @override
+  final pwUptime = '켜진 시간';
+  @override
+  String pwUptimeValue(int secs) {
+    final h = secs ~/ 3600, m = secs % 3600 ~/ 60;
+    return h > 0 ? '$h시간 $m분' : '$m분';
+  }
+
+  @override
+  final pwSessions = '세션';
+  @override
+  String pwSessionsValue(int live, int ended) => '살아 있음 $live · 끝남 $ended';
 
   // 메모리/Git 패널 (M5.5, 웹 panel.* / memory.* / git.*)
   @override

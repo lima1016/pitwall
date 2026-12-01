@@ -12,7 +12,6 @@ import 'maintenance.dart';
 import 'project_types.dart';
 import 'runtime.dart';
 import 'types.dart';
-import 'usage.dart';
 
 const loopbackHost = '127.0.0.1';
 
@@ -61,10 +60,6 @@ class PitwallApi {
   Future<List<ProjectSummary>> projects() async => parseProjects(await _getJson('/api/projects'));
 
   Future<List<Session>> sessions() async => parseSessions(await _getJson('/api/sessions'));
-
-  /// 프로젝트(루트 + worktree)의 토큰 사용량과 비용 (DESIGN.md 6.1). 없는 프로젝트 404.
-  Future<ProjectUsage> usage(String projectId) async =>
-      ProjectUsage.fromJson(await _getJson('/api/projects/${_seg(projectId)}/usage'));
 
   /// 본문 없는 성공(204 등)을 기대하는 쓰기 요청. 실패면 [ApiException].
   Future<void> _write(String method, String path, [Map<String, Object?>? body]) => _send(method, path, body);

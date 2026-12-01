@@ -8,6 +8,7 @@ import 'dart:ui' show Tristate;
 import 'package:flutter/rendering.dart' show RenderFlex;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pitwall_app/api/maintenance.dart';
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/i18n/en.dart';
 import 'package:pitwall_app/i18n/ko.dart';
@@ -218,17 +219,14 @@ void main() {
             sessions: dash.liveSessions,
             theme: light ? ThemeChoice.light : ThemeChoice.dark,
             size: size,
-            setup: dash.standard,
           );
           await dash.openDashboard(tester);
-          // 패널 제목은 목업 `.ph`처럼 대문자로 바꾸지 않는다. 머리줄 부제와 타일도 영어.
-          expect(find.text(en.dashProjectTokens), findsOneWidget);
-          expect(find.text(en.dashRange(2)), findsOneWidget);
-          expect(find.text(en.dashCostSub), findsOneWidget);
+          // 관리 패널 제목과 디스크 줄도 영어 (M6.9).
+          expect(find.text(en.dashManageTitle), findsWidgets);
+          expect(find.text(en.diskPanel), findsOneWidget);
+          expect(find.text(en.diskItem(DiskItemId.temp)), findsOneWidget);
           expectClean(tester);
-          // 프로젝트 상세를 펼쳐 모델 표까지.
-          await tester.ensureVisible(find.byKey(const ValueKey('project-toggle-p1')));
-          await tester.tap(find.byKey(const ValueKey('project-toggle-p1')));
+          await tester.ensureVisible(find.byKey(const ValueKey('pitwall-panel')));
           await tester.pumpAndSettle();
           expectClean(tester);
           expect(hangulTexts(tester), isEmpty);

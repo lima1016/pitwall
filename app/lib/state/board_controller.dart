@@ -19,10 +19,10 @@ import '../api/project_types.dart' show GitSummary, WorktreeMerged, WorktreeRemo
 import '../api/pty.dart';
 import '../api/runtime.dart';
 import '../api/types.dart';
-import '../api/usage.dart';
 import '../i18n/strings.dart';
 import 'board_state.dart';
 import 'focus_nav.dart';
+import 'maintenance_loader.dart';
 import 'memory_revisions.dart';
 import 'project_nav.dart';
 import 'split_layout.dart';
@@ -305,18 +305,14 @@ class BoardController extends ChangeNotifier {
     return api.mergeWorktree(projectId, path);
   }
 
+  /// 대시보드 관리 패널이 쓰는 호출 (M6.9). 테스트는 바꿔 끼운다.
+  MaintenanceBackend maintenanceBackend() => ControllerMaintenance(this);
+
   /// worktree 정리 (DESIGN.md M6.1). 패널 확인 창에서만 부른다. 연결이 없으면 [StateError].
   Future<WorktreeRemoved> removeWorktree(String projectId, String path) {
     final api = _api;
     if (api == null) return Future.error(StateError('not connected'));
     return api.removeWorktree(projectId, path);
-  }
-
-  /// `GET /api/projects/:id/usage`. 연결이 없으면 [StateError].
-  Future<ProjectUsage> fetchUsage(String projectId) {
-    final api = _api;
-    if (api == null) return Future.error(StateError('not connected'));
-    return api.usage(projectId);
   }
 
   /// 크게 보기를 닫고 보드로 ([← 전체 보기]). 분할 배치도 버린다.

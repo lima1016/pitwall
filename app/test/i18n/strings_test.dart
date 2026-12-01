@@ -42,7 +42,6 @@ void main() {
     expect(ko.status(Status.needsPermission), '승인 대기');
     expect(ko.status(Status.idle), '응답 완료');
     expect(ko.status(Status.ended), '종료됨');
-    expect(ko.countWaiting, '대기', reason: '권한 요청도 포함하는 묶음이라 "입력 대기"가 아니다');
   });
 
   test('개수 문구: 영어는 단수·복수를 가른다, 한국어는 그대로', () {
@@ -69,7 +68,7 @@ void main() {
     expect(en.stopConfirm('app'), startsWith('Stop "app"?'));
     expect(en.resume('app · 1234'), 'Back to app · 1234');
     expect(en.quickStartFailed('app', 'boom'), 'Could not start Claude in app: boom');
-    expect(en.dashExactTokens('1,234'), '1,234 tokens');
+    expect(en.diskResult(3, 1), 'Deleted 3, skipped 1 in use');
     expect(en.panelTitle('web'), 'web project panel');
     expect(en.petErrTooLarge('20MB'), 'The SVG is too large (max 20MB).');
     expect(en.petSizeSidebarCap(216), 'Below the sidebar, shown at 216px to fit its width.');

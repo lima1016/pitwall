@@ -1,6 +1,7 @@
 // 영어 화면 문구 (DESIGN.md 8.1 "언어"). 키는 ko.dart와 같다(`Strings`를 구현).
 // 웹 web/src/i18n/en.ts에 같은 뜻의 키가 있으면 그 말을 그대로 쓴다.
 
+import '../api/maintenance.dart';
 import '../api/types.dart';
 import 'ko.dart';
 import 'strings.dart';
@@ -96,8 +97,6 @@ class EnStrings extends Strings {
   final terminalKeysHint = 'Copy Ctrl+Shift+C · Paste Ctrl+V · Image Alt+V · Ctrl+C goes to claude';
 
   // 크게 보기 이동과 제자리 분할
-  @override
-  final focusTabs = 'Sessions in this project';
   @override
   final focusTabHint = 'Alt+← / Alt+→ previous / next session · j / k waiting sessions';
   @override
@@ -450,75 +449,90 @@ class EnStrings extends Strings {
   @override
   String resume(String name) => 'Back to $name';
   @override
-  final countWaiting = 'Needs you';
-  @override
   final countWorking = 'Working';
   @override
   final countDone = 'Done';
   @override
-  final dashTitle = 'Usage & cost';
-  @override
-  final dashRefresh = 'Refresh';
-  @override
-  final costNote = '(API equivalent, for reference)';
-  @override
-  final costNoteTip =
-      'An estimate of what this usage would cost through the API, as recorded by Claude Code. '
-      'It is not your actual bill on a flat-rate plan.';
-  @override
-  final tokenInput = 'Input';
-  @override
-  final tokenOutput = 'Output';
-  @override
-  final tokenCacheRead = 'Cache read';
-  @override
-  final tokenCacheWrite = 'Cache write';
-  @override
-  final dashPartial = 'Some projects could not be loaded and are left out of the total.';
-  @override
-  final dashModelUsage = 'Usage by model';
-  @override
-  final dashModelCol = 'Model';
-  @override
-  final dashCostCol = 'Cost';
-  @override
   final dashLoading = 'Loading…';
   @override
-  String dashFailed(String m) => 'Could not load usage: $m';
+  String dashFailed(String m) => 'Could not load: $m';
+
+  // M6.9 management panels (DESIGN.md 9 M6.9)
   @override
-  final dashEmptyTitle = 'Add your first project';
+  final dashManageTitle = 'Dashboard';
   @override
-  final dashEmpty = 'No projects yet. Add a folder in the sidebar.';
+  final dashRemeasure = 'Measure again';
   @override
-  final dashTotalTokenTile = 'Total tokens';
+  final diskPanel = 'Disk';
   @override
-  final dashProjectTokens = 'Tokens by project';
+  final diskOlderThan = 'Delete files not modified for (days)';
   @override
-  final dashProjectDetails = 'Project details';
+  String diskDays(int days) => '$days';
   @override
-  final dashNoData = 'No data';
+  String diskItem(DiskItemId id) => switch (id) {
+    DiskItemId.claudeCache => 'Claude Code cache',
+    DiskItemId.claudeCheckpoints => 'Checkpoints (rewind)',
+    DiskItemId.claudeTranscripts => 'Past conversations',
+    DiskItemId.temp => 'Temp folder (%TEMP%)',
+    DiskItemId.pitwallBackups => 'pitwall settings backups',
+  };
   @override
-  final tokenTotal = 'Total';
+  String diskTotal(String size) => '$size total';
   @override
-  final dashCostShort = 'Cost';
+  String diskRemovable(String size, int files) => '$size removable · ${_plural(files, '1 file', '$files files')}';
   @override
-  final dashShortWaiting = 'Waiting';
+  String diskProtected(int files) => '$files protected';
   @override
-  final dashShortWorking = 'Working';
+  final diskNoFolder = 'No folder';
   @override
-  final dashShortDone = 'Done';
+  final diskClean = 'Clean selected';
   @override
-  String dashExactTokens(String n) => '$n tokens';
+  String diskConfirm(String size, int files) =>
+      'Permanently delete $files files ($size). This cannot be undone, and deleted sessions can no longer be resumed or rewound.';
   @override
-  String dashRange(int projects) => 'All time · ${_plural(projects, '1 project', '$projects projects')}';
+  final diskConfirmOk = 'Delete';
   @override
-  final dashSessionsTile = 'Sessions';
+  String diskResult(int removed, int skipped) => 'Deleted $removed, skipped $skipped in use';
   @override
-  final dashTokensTile = 'Tokens';
+  String diskFailed(String m) => 'Could not measure the disk: $m';
   @override
-  final dashApiCost = 'API-equivalent cost';
+  final wtPanel = 'Worktrees';
   @override
-  final dashCostSub = 'For reference, not your subscription bill';
+  final wtNone = 'No worktrees besides the main folders.';
+  @override
+  final wtMerged = 'Merged';
+  @override
+  final wtDirty = 'Has changes';
+  @override
+  final wtLive = 'Session running';
+  @override
+  final wtNoBranch = 'No branch';
+  @override
+  final pwPanel = 'pitwall';
+  @override
+  final pwAppMemory = 'App memory';
+  @override
+  final pwServerMemory = 'Server memory';
+  @override
+  final pwUnknown = 'Unknown';
+  @override
+  final pwTerminals = 'Terminals';
+  @override
+  String pwTerminalsValue(int live, int exited) => '$live ($exited exited)';
+  @override
+  final pwRing = 'Kept terminal output';
+  @override
+  final pwUptime = 'Uptime';
+  @override
+  String pwUptimeValue(int secs) {
+    final h = secs ~/ 3600, m = secs % 3600 ~/ 60;
+    return h > 0 ? '${h}h ${m}m' : '${m}m';
+  }
+
+  @override
+  final pwSessions = 'Sessions';
+  @override
+  String pwSessionsValue(int live, int ended) => '$live live · $ended ended';
 
   // 메모리/Git 패널 (웹 panel.* / memory.* / git.*)
   @override
