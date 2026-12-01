@@ -100,9 +100,11 @@ class PetLayer extends StatelessWidget {
           figure,
         ],
       );
+      // 펫은 매 프레임 움직이므로 자기 칠하기 범위에 둔다. 없으면 펫 한 프레임마다 셸 전체를 다시 칠한다.
+      final layer = RepaintBoundary(child: column);
       return sidebar
-          ? Positioned(left: petEdge, bottom: petSidebarBottom, child: column)
-          : Positioned(right: petEdge, bottom: petEdge, child: column);
+          ? Positioned(left: petEdge, bottom: petSidebarBottom, child: layer)
+          : Positioned(right: petEdge, bottom: petEdge, child: layer);
     },
   );
 }

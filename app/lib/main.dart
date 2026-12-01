@@ -141,14 +141,18 @@ class PitwallApp extends StatelessWidget {
           listenable: controller,
           builder: (context, _) {
             // 이 builder 안에서 새로 만들어야 controller가 바뀔 때 MainArea도 다시 그려진다.
-            final main = MainArea(controller: controller);
+            // 사이드바·가운데·상단 바·펫은 각자 RepaintBoundary 안에 둔다: 한쪽이 움직여도(펫 프레임,
+            // 사이드바 1초 시계) 다른 쪽 글자를 다시 칠하지 않는다 (DESIGN.md 13장 2026-12-01 "앱 성능 2차").
+            final main = RepaintBoundary(child: MainArea(controller: controller));
             return Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Sidebar(
-                  controller: controller,
-                  tree: tree,
-                  onOpenPanels: (id) => openProjectPanels(context, controller, id),
+                RepaintBoundary(
+                  child: Sidebar(
+                    controller: controller,
+                    tree: tree,
+                    onOpenPanels: (id) => openProjectPanels(context, controller, id),
+                  ),
                 ),
                 Expanded(
                   child: sup == null ? main : LaunchGate(supervisor: sup, onRetry: controller.retry, child: main),
@@ -176,18 +180,20 @@ class PitwallApp extends StatelessWidget {
             children: [
               ListenableBuilder(
                 listenable: Listenable.merge([controller, ?update]),
-                builder: (context, _) => AppTopBar(
-                  controller: controller,
-                  chrome: chrome,
-                  update: update,
-                  onOpenSettings: () => showSettingsDialog(
-                    context,
+                builder: (context, _) => RepaintBoundary(
+                  child: AppTopBar(
                     controller: controller,
-                    theme: theme,
-                    language: language,
-                    pet: this.pet,
-                    supervisor: supervisor,
+                    chrome: chrome,
                     update: update,
+                    onOpenSettings: () => showSettingsDialog(
+                      context,
+                      controller: controller,
+                      theme: theme,
+                      language: language,
+                      pet: this.pet,
+                      supervisor: supervisor,
+                      update: update,
+                    ),
                   ),
                 ),
               ),

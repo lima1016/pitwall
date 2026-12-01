@@ -38,11 +38,14 @@ class RunSpinner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final still = (MediaQuery.maybeDisableAnimationsOf(context) ?? false) || !TickerMode.valuesOf(context).enabled;
-    return RotationTransition(
-      turns: still ? kAlwaysDismissedAnimation : _clock,
-      child: CustomPaint(
-        size: Size.square(size),
-        painter: _ArcPainter(color: color, stroke: stroke),
+    // 단계마다 고리만 다시 칠한다(옆 글자·카드는 그대로).
+    return RepaintBoundary(
+      child: RotationTransition(
+        turns: still ? kAlwaysDismissedAnimation : _clock,
+        child: CustomPaint(
+          size: Size.square(size),
+          painter: _ArcPainter(color: color, stroke: stroke),
+        ),
       ),
     );
   }
