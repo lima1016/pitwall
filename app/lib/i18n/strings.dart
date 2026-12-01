@@ -370,6 +370,7 @@ abstract class Strings {
   String petBubbleMixed(int n);
   String get petBubbleOpenHint;
   String get petTitle;
+  String get petQuickOpen;
   String get petEnabled;
   String get petEnabledHint;
   String get petPosition;

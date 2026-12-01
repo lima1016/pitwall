@@ -649,6 +649,8 @@ class EnStrings extends Strings {
   @override
   final petTitle = 'Pet';
   @override
+  final petQuickOpen = 'Pet settings';
+  @override
   final petEnabled = 'Show pet';
   @override
   final petEnabledHint = 'A small pet that reacts to session states. Clicks pass through it to the screen below.';

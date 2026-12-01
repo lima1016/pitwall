@@ -631,6 +631,8 @@ class KoStrings extends Strings {
   @override
   final petTitle = '펫';
   @override
+  final petQuickOpen = '펫 설정';
+  @override
   final petEnabled = '펫 보이기';
   @override
   final petEnabledHint = '세션 상태에 따라 움직이는 작은 펫. 펫 자리를 눌러도 아래 화면이 그대로 반응합니다.';
