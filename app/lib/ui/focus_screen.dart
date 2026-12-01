@@ -300,8 +300,9 @@ class _FocusScreenState extends State<FocusScreen> {
             projectId: current.projectId,
             session: current,
             onCollapse: () => _setPanel(false),
+            showCollapse: wide,
           );
-          final rail = RightPanelRail(onExpand: () => _setPanel(!opened));
+          final rail = RightPanelRail(opened: opened, onExpand: () => _setPanel(!opened));
           if (opened && wide) {
             return Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
