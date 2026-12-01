@@ -11,7 +11,6 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:xterm2/xterm.dart' show TerminalView;
 
-import '../api/launch_types.dart';
 import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
@@ -538,7 +537,7 @@ class _FocusTabs extends StatelessWidget {
                         onSplit: onSplit,
                       ),
                     ),
-                  // [+]: 지금 프로젝트 메인 폴더로 바로 시작 (사이드바 [▶]와 같은 결). 미분류면 없다.
+                  // [+]: 지금 프로젝트에서 새 worktree로 바로 시작 (사이드바 [▶]와 같은 결). 미분류면 없다.
                   if (onNew case final start?)
                     PwIconButton(
                       key: const ValueKey('focus-tab-new'),
@@ -939,7 +938,7 @@ class _PanePickerState extends State<_PanePicker> {
     return null;
   }
 
-  /// [바로 시작]: 사이드바 [▶]와 같은 요청(메인 폴더, 첫 지시 없음). 누를 때만 보낸다.
+  /// [바로 시작]: 사이드바 [▶]와 같은 요청(새 worktree, 자동 브랜치, 첫 지시 없음). 누를 때만 보낸다.
   Future<void> _quickStart(ProjectSummary pr) async {
     if (_starting) return;
     setState(() {
@@ -947,10 +946,7 @@ class _PanePickerState extends State<_PanePicker> {
       _error = null;
     });
     try {
-      await widget.controller.createSession(
-        CreateSessionRequest(projectId: pr.id, location: LaunchLocation.mainFolder),
-        intoPane: widget.paneId,
-      );
+      await widget.controller.createSession(widget.controller.quickRequest(pr.id), intoPane: widget.paneId);
     } on Object catch (e) {
       if (mounted) setState(() => _error = L.newFailed(widget.controller.errorText(e)));
     } finally {

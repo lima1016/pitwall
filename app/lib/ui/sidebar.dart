@@ -145,6 +145,8 @@ class _SidebarState extends State<Sidebar> {
             Icons.call_split,
             () => showNewSessionDialog(context, controller, projectId: pr.id, now: widget.now),
           ),
+          // 한 번 누르기 시작은 새 worktree다. 메인 폴더에서 바로 시작은 여기로 옮겼다 (2026-12-01).
+          _MenuEntry(L.projectsMainFolderMenu, Icons.folder_outlined, () => controller.quickStartMain(pr)),
           _MenuEntry(L.projectsRemove, Icons.link_off, () => _confirmRemove(context, pr), danger: true),
         ],
       );

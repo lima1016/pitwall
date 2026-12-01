@@ -138,9 +138,10 @@ void main() {
       expect(find.byKey(const ValueKey('focus-tab-new')), findsNothing);
     });
 
-    testWidgets('탭 끝 [+]: 지금 프로젝트 메인 폴더로 바로 시작(첫 지시 없음, 사이드바 [▶]와 같은 결)', (tester) async {
+    testWidgets('탭 끝 [+]: 지금 프로젝트에서 새 worktree로 바로 시작(자동 브랜치, 첫 지시 없음, 사이드바 [▶]와 같은 결)', (tester) async {
       final c = await pumpApp(tester, sessions: [session('obsa1111'), session('webc3333', project: 'p2', workspace: r'C:\git\web')]);
       c.onCreate = (req) => session('newx0000');
+      c.clock = () => DateTime(2026, 12, 1, 9, 5, 7);
       await open(tester, 'obsa1111');
       final plus = find.byKey(const ValueKey('focus-tab-new'));
       expect(plus, findsOneWidget);
@@ -148,7 +149,9 @@ void main() {
       await tester.tap(plus);
       await tester.pump();
       await tester.pump();
-      expect(c.creates, [(const CreateSessionRequest(projectId: 'p1', location: LaunchLocation.mainFolder), null)]);
+      expect(c.creates, [
+        (const CreateSessionRequest(projectId: 'p1', location: LaunchLocation.newWorktree, branch: 'session-20261201-090507'), null),
+      ]);
     });
   });
 
@@ -606,7 +609,7 @@ void main() {
     });
 
     group('새 칸에서 새 세션', () {
-      testWidgets('[바로 시작]: 메인 폴더 요청, 만든 세션이 그 칸에 열리고 키는 그 칸 터미널로만', (tester) async {
+      testWidgets('[바로 시작]: 새 worktree 요청, 만든 세션이 그 칸에 열리고 키는 그 칸 터미널로만', (tester) async {
         windows();
         final c = await pumpApp(tester, sessions: [owned('taga1111')]);
         final sent = connectFakeSocket(c);
@@ -620,7 +623,8 @@ void main() {
         await tester.pump();
         await tester.pump();
         final (req, pane) = c.creates.single;
-        expect((req.projectId, req.location, req.prompt), ('p1', LaunchLocation.mainFolder, null));
+        expect((req.projectId, req.location, req.prompt), ('p1', LaunchLocation.newWorktree, null));
+        expect(req.branch, startsWith('session-'));
         expect(pane, picker);
         expect(paneWidgets(tester).map((p) => p.sessionKey), ['taga1111', 'tagn9999']);
         expect(paneWidgets(tester)[1].active, isTrue);

@@ -71,7 +71,7 @@ class EnStrings extends Strings {
   final originObserved = 'Started outside pitwall';
 
   @override
-  final focusNewTab = 'New session (start in the main folder)';
+  final focusNewTab = 'New session (start now in a new worktree)';
   @override
   final detailWorkspace = 'Workspace';
   @override
@@ -119,9 +119,9 @@ class EnStrings extends Strings {
   @override
   final paneStartTitle = 'Start a new session';
   @override
-  final paneQuickStart = 'Start now (main folder)';
+  final paneQuickStart = 'Start now (new worktree)';
   @override
-  final paneQuickStartTip = 'Start Claude in the main folder with no prompt and open it in this pane';
+  final paneQuickStartTip = 'Start Claude in a new worktree (auto branch name) with no prompt and open it in this pane';
   @override
   final paneNewWorktree = 'New worktree…';
   @override
@@ -348,7 +348,7 @@ class EnStrings extends Strings {
   @override
   String projectsRemoveFailed(String m) => 'Could not remove the project: $m';
   @override
-  String projectsQuickStart(String name) => 'Start Claude in $name now';
+  String projectsQuickStart(String name) => '$name: start Claude now in a new worktree';
   @override
   String projectsMore(String name) => 'More actions for $name';
   @override
@@ -633,7 +633,7 @@ class EnStrings extends Strings {
   @override
   final projectHomeQuickStart = 'Start now';
   @override
-  final projectHomeQuickStartTip = 'Start Claude in the main folder with no prompt';
+  final projectHomeQuickStartTip = 'Start Claude in a new worktree (auto branch name) with no prompt';
   @override
   final projectHomeNewWorktreeTip = 'Open the new session dialog to choose the branch, location and first prompt';
 
@@ -944,6 +944,8 @@ class EnStrings extends Strings {
   final hooksSidebarMissing = 'Hooks not connected';
   @override
   final hooksSidebarOutdated = 'Hook path outdated';
+  @override
+  final projectsMainFolderMenu = 'Start in the main folder';
 
   @override
   String status(Status s) => switch (s) {

@@ -66,7 +66,7 @@ class KoStrings extends Strings {
   final originObserved = 'pitwall 밖에서 시작';
 
   @override
-  final focusNewTab = '새 세션 (메인 폴더에서 바로 시작)';
+  final focusNewTab = '새 세션 (새 worktree로 바로 시작)';
   @override
   final detailWorkspace = '작업 위치';
   @override
@@ -114,9 +114,9 @@ class KoStrings extends Strings {
   @override
   final paneStartTitle = '새 세션 시작';
   @override
-  final paneQuickStart = '바로 시작 (메인 폴더)';
+  final paneQuickStart = '바로 시작 (새 worktree)';
   @override
-  final paneQuickStartTip = '메인 폴더에서 첫 지시 없이 Claude를 시작해 이 칸에 엽니다';
+  final paneQuickStartTip = '새 worktree(브랜치 이름 자동)에서 첫 지시 없이 Claude를 시작해 이 칸에 엽니다';
   @override
   final paneNewWorktree = '새 worktree로…';
   @override
@@ -337,7 +337,7 @@ class KoStrings extends Strings {
   @override
   String projectsRemoveFailed(String m) => '프로젝트를 등록 해제하지 못했습니다: $m';
   @override
-  String projectsQuickStart(String name) => '$name에서 Claude 바로 시작';
+  String projectsQuickStart(String name) => '$name: 새 worktree에서 Claude 바로 시작';
   @override
   String projectsMore(String name) => '$name 더보기';
   @override
@@ -615,7 +615,7 @@ class KoStrings extends Strings {
   @override
   final projectHomeQuickStart = '바로 시작';
   @override
-  final projectHomeQuickStartTip = '메인 폴더에서 첫 지시 없이 Claude를 시작합니다';
+  final projectHomeQuickStartTip = '새 worktree(브랜치 이름 자동)에서 첫 지시 없이 Claude를 시작합니다';
   @override
   final projectHomeNewWorktreeTip = '새 세션 창을 열어 브랜치·작업 위치·첫 지시를 정합니다';
 
@@ -918,6 +918,8 @@ class KoStrings extends Strings {
   final hooksSidebarMissing = 'hook 미연결';
   @override
   final hooksSidebarOutdated = 'hook 경로 낡음';
+  @override
+  final projectsMainFolderMenu = '메인 폴더에서 시작';
 
   @override
   String status(Status s) => switch (s) {

@@ -536,6 +536,7 @@ abstract class Strings {
   String afterAnswerBack(String name);
   String get hooksSidebarMissing;
   String get hooksSidebarOutdated;
+  String get projectsMainFolderMenu;
 
   /// 상태 배지 라벨.
   String status(Status s);
