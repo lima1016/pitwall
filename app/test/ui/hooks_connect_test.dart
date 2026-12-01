@@ -90,7 +90,9 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
-    await tester.ensureVisible(find.byKey(const ValueKey('settings-claude')));
+    await tester.tap(find.byKey(const ValueKey('settings-nav-claude')));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('settings-claude')), findsOneWidget);
     expect(find.text(ko.hooksStateInstalled), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('hooks-disconnect')));
