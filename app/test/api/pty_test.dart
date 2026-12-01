@@ -339,4 +339,80 @@ void main() {
       expect(wire.ofType('pty.detach').length, wire.ofType('pty.attach').length);
     });
   });
+
+  group('큰 출력은 잘라서 이벤트 루프를 돌려 가며 넘긴다 (다시 붙을 때 링버퍼 256KB)', () {
+    /// 손으로 돌리는 "다음 차례".
+    final turns = <void Function()>[];
+    void runTurn() => turns.removeAt(0)();
+    void runAll() {
+      while (turns.isNotEmpty) {
+        runTurn();
+      }
+    }
+
+    setUp(turns.clear);
+
+    PtyHub make() => PtyHub(sliceBytes: 4, defer: turns.add);
+
+    test('작은 출력은 바로 넘긴다', () {
+      final hub = make()..connected(Wire().send);
+      final view = FakeView();
+      hub.subscribe('t1', view);
+      hub.handleOutput('t1', b64('abc'));
+      expect(view.text, 'abc');
+      expect(turns, isEmpty);
+    });
+
+    test('큰 출력은 한 차례에 한 조각씩, 그 사이 온 출력은 뒤에 붙는다(순서 유지)', () {
+      final hub = make()..connected(Wire().send);
+      final view = FakeView();
+      hub.subscribe('t1', view);
+      hub.handleOutput('t1', b64('0123456789'));
+      expect(view.text, '', reason: '한 번에 그리지 않는다');
+      hub.handleOutput('t1', b64('ab'));
+      expect(view.text, '', reason: '앞 조각보다 먼저 그리지 않는다');
+      runTurn();
+      expect(view.text, '0123');
+      runAll();
+      expect(view.text, '0123456789ab');
+      expect(hub.queuedChunks('t1'), 0);
+      hub.handleOutput('t1', b64('z'));
+      expect(view.text, '0123456789abz', reason: '줄이 비면 다시 바로 넘긴다');
+    });
+
+    test('화면을 다시 열 때 보관 출력도 잘라서 넘긴다', () {
+      final hub = make()..connected(Wire().send);
+      final unsub = hub.subscribe('t1', FakeView());
+      hub.handleOutput('t1', b64('0123'));
+      hub.handleOutput('t1', b64('4567'));
+      runAll();
+      unsub();
+      final again = FakeView();
+      hub.subscribe('t1', again);
+      expect(again.text, '', reason: '보관 출력 합이 한 조각보다 크면 한 번에 그리지 않는다');
+      runTurn();
+      expect(again.text, '0123');
+      runAll();
+      expect(again.text, '01234567');
+    });
+
+    test('다시 연결되면 남은 조각을 버리고 화면을 지운다. 떼면 남은 조각을 그리지 않는다', () {
+      final hub = make();
+      final wire = Wire();
+      hub.connected(wire.send);
+      final view = FakeView();
+      final unsub = hub.subscribe('t1', view);
+      hub.handleOutput('t1', b64('old-old-old'));
+      runTurn();
+      hub.connected(wire.send);
+      expect(view.resets, 1);
+      runAll();
+      expect(view.text, '', reason: '지우기 전 연결의 조각을 새 화면에 그리지 않는다');
+
+      hub.handleOutput('t1', b64('new-new-new'));
+      unsub();
+      runAll();
+      expect(view.text, '');
+    });
+  });
 }
