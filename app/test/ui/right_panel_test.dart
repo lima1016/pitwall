@@ -1,0 +1,248 @@
+// 크게 보기 오른쪽 worktree 패널 (DESIGN.md 8.1 "분할 화면" 2026-12-01 오른쪽 패널, 목업 docs/mockups/worktree-tab.html).
+
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:pitwall_app/api/client.dart' show ApiException;
+import 'package:pitwall_app/api/launch_types.dart';
+import 'package:pitwall_app/api/project_types.dart';
+import 'package:pitwall_app/api/types.dart';
+import 'package:pitwall_app/i18n/en.dart';
+import 'package:pitwall_app/i18n/ko.dart';
+import 'package:pitwall_app/i18n/strings.dart';
+import 'package:pitwall_app/settings/app_settings.dart';
+import 'package:pitwall_app/ui/focus_screen.dart' show SplitPaneView;
+
+import '../widget_test.dart' show FakeController, pumpApp, session;
+import 'focus_split_test.dart' show connectFakeSocket, inputs, open, owned, windows;
+import 'language_test.dart' show expectClean;
+
+/// git은 `/`로, 세션 workspace는 `\`로 준다. 경로 비교 키로 맞아야 한다.
+GitSummary summary({List<Worktree>? trees}) => GitSummary(
+  branch: 'main',
+  worktrees:
+      trees ??
+      const [
+        Worktree(path: 'C:/git/app-login', branch: 'feat/login'),
+        Worktree(path: 'C:/git/app', branch: 'main'),
+        Worktree(path: 'C:/git/bare.git', bare: true),
+        Worktree(path: 'C:/git/app-api', branch: 'feat/api'),
+        Worktree(path: 'C:/git/app-x', head: 'abc1234def0', detached: true),
+      ],
+  changedFiles: 0,
+  recentCommits: const [],
+);
+
+Finder get panel => find.byKey(const ValueKey('right-panel'));
+Finder get rail => find.byKey(const ValueKey('right-panel-rail'));
+Finder card(String path) => find.byKey(ValueKey('wt-${pathKey(path)}'));
+Finder startIn(String path) => find.byKey(ValueKey('wt-start-${pathKey(path)}'));
+
+Future<void> settle(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump();
+}
+
+/// Ctrl+Shift+E: 패널 접고 펴기.
+Future<void> panelKey(WidgetTester tester) async {
+  await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+  await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+  await tester.sendKeyEvent(LogicalKeyboardKey.keyE, platform: 'windows');
+  await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+  await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+  await settle(tester);
+}
+
+Future<FakeController> pumpWithGit(
+  WidgetTester tester, {
+  required List<Session> sessions,
+  GitSummary? git,
+  Size size = const Size(1400, 900),
+  ThemeController? theme,
+}) async {
+  final c = await pumpApp(tester, sessions: sessions, size: size, theme: theme);
+  c.onGit = (_) async => git ?? summary();
+  return c;
+}
+
+void main() {
+  group('worktree 패널', () {
+    testWidgets('넓은 창: 크게 보기를 열면 패널이 열려 있다. 메인 폴더 먼저, 나머지는 브랜치 순, bare 빼고. 세션은 그 경로 카드에', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [
+        session('obsa1111'),
+        session('obsb2222', workspace: r'C:\git\app-login\'),
+        session('webc3333', project: 'p2', workspace: r'C:\git\web'),
+      ]);
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      expect(panel, findsOneWidget);
+      expect(rail, findsNothing);
+      expect(c.gitCalls, ['p1']);
+
+      final ys = [for (final p in [r'C:\git\app', 'C:/git/app-api', 'C:/git/app-login', 'C:/git/app-x']) tester.getTopLeft(card(p)).dy];
+      expect(ys, orderedEquals([...ys]..sort()), reason: '메인 → feat/api → feat/login → detached');
+      expect(card('C:/git/bare.git'), findsNothing);
+      expect(find.descendant(of: card(r'C:\git\app'), matching: find.text(ko.newLocMain)), findsOneWidget);
+      expect(find.descendant(of: card('C:/git/app-x'), matching: find.textContaining(ko.gitDetached)), findsOneWidget);
+
+      expect(find.descendant(of: card(r'C:\git\app'), matching: find.byKey(const ValueKey('wt-session-obsa1111'))), findsOneWidget);
+      expect(find.descendant(of: card('C:/git/app-login'), matching: find.byKey(const ValueKey('wt-session-obsb2222'))), findsOneWidget);
+      expect(find.byKey(const ValueKey('wt-session-webc3333')), findsNothing, reason: '다른 프로젝트');
+    });
+
+    testWidgets('카드의 세션을 누르면 그 세션 크게 보기', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111'), session('obsb2222', workspace: r'C:\git\app-login')]);
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      await tester.tap(find.byKey(const ValueKey('wt-session-obsb2222')));
+      await settle(tester);
+      expect(c.focused?.key, 'obsb2222');
+    });
+
+    testWidgets('[여기서 세션 시작]: 메인 폴더는 main_folder, worktree는 existing_worktree(그 경로). 첫 지시 없음', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+      var n = 0;
+      c.onCreate = (req) => session('new${n++}0000', workspace: req.worktree ?? r'C:\git\app');
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      await tester.tap(startIn('C:/git/app-login'));
+      await settle(tester);
+      await tester.tap(startIn(r'C:\git\app'));
+      await settle(tester);
+      expect(c.creates.map((e) => e.$1), [
+        const CreateSessionRequest(projectId: 'p1', location: LaunchLocation.existingWorktree, worktree: 'C:/git/app-login'),
+        const CreateSessionRequest(projectId: 'p1', location: LaunchLocation.mainFolder),
+      ]);
+    });
+
+    testWidgets('[새 worktree…]는 그 프로젝트를 고른 새 세션 창을 연다', (tester) async {
+      await pumpWithGit(tester, sessions: [session('obsa1111')]);
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      await tester.tap(find.byKey(const ValueKey('right-panel-new-worktree')));
+      await settle(tester);
+      expect(find.text(ko.newTitle), findsOneWidget);
+    });
+
+    testWidgets('[접기]면 얇은 줄만 남고, 줄을 누르면 다시 편다. 칸이 그만큼 넓어진다', (tester) async {
+      await pumpWithGit(tester, sessions: [session('obsa1111')]);
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      final narrow = tester.getSize(find.byType(SplitPaneView)).width;
+      await tester.tap(find.byKey(const ValueKey('right-panel-close')));
+      await settle(tester);
+      expect(panel, findsNothing);
+      expect(rail, findsOneWidget);
+      expect(tester.getSize(find.byType(SplitPaneView)).width, greaterThan(narrow));
+      await tester.tap(rail);
+      await settle(tester);
+      expect(panel, findsOneWidget);
+    });
+
+    testWidgets('Ctrl+Shift+E로 접고 편다. 터미널에 포커스가 있어도, 터미널로는 아무것도 보내지 않는다', (tester) async {
+      windows();
+      final c = await pumpWithGit(tester, sessions: [owned('taga1111')]);
+      final sent = connectFakeSocket(c);
+      await open(tester, 'taga1111');
+      await settle(tester);
+      expect(tester.testTextInput.hasAnyClients, isTrue);
+      await panelKey(tester);
+      expect(panel, findsNothing);
+      expect(c.rightPanel, isFalse);
+      await panelKey(tester);
+      expect(panel, findsOneWidget);
+      expect(inputs(sent, 'taga1111'), isEmpty);
+    });
+
+    testWidgets('접은 상태는 크게 보기를 다녀와도 남는다', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      await tester.tap(find.byKey(const ValueKey('right-panel-close')));
+      await settle(tester);
+      c.closeSession();
+      await settle(tester);
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      expect(rail, findsOneWidget);
+    });
+
+    testWidgets('좁은 창: 처음엔 접혀 있고, 펴면 칸 위에 겹쳐 뜬다(칸 크기 그대로)', (tester) async {
+      await pumpWithGit(tester, sessions: [session('obsa1111')], size: const Size(1000, 700));
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      expect(rail, findsOneWidget);
+      expect(panel, findsNothing);
+      final w = tester.getSize(find.byType(SplitPaneView)).width;
+      await tester.tap(rail);
+      await settle(tester);
+      expect(panel, findsOneWidget);
+      expect(tester.getSize(find.byType(SplitPaneView)).width, w);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('미분류 세션은 안내 한 줄. git을 부르지 않는다', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111', project: null)]);
+      await tester.tap(find.textContaining('obsa1111').first);
+      await settle(tester);
+      expect(find.text(ko.rpUnclassified), findsOneWidget);
+      expect(c.gitCalls, isEmpty);
+    });
+
+    testWidgets('읽기 실패는 오류 한 줄, [새로고침]으로 다시 읽는다', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+      var fail = true;
+      c.onGit = (_) async => fail ? throw const ApiException(422, 'not a git repository') : summary();
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      expect(find.text(ko.rpLoadFailed('not a git repository')), findsOneWidget);
+      fail = false;
+      await tester.tap(find.byKey(const ValueKey('right-panel-refresh')));
+      await settle(tester);
+      expect(card(r'C:\git\app'), findsOneWidget);
+      expect(c.gitCalls, ['p1', 'p1']);
+    });
+
+    testWidgets('그 프로젝트 세션들의 작업 폴더 모음이 바뀌면 다시 읽는다. 상태만 바뀌면 다시 읽지 않는다', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      expect(c.gitCalls, hasLength(1));
+      c.board.apply(SessionUpserted(session('obsa1111', status: Status.needsInput, pending: const InputPending('?'))));
+      c.debugSet();
+      await settle(tester);
+      expect(c.gitCalls, hasLength(1));
+      c.board.apply(SessionUpserted(session('obsn9999', workspace: r'C:\git\app-new')));
+      c.debugSet();
+      await settle(tester);
+      expect(c.gitCalls, hasLength(2));
+    });
+
+    for (final lang in AppLanguage.values) {
+      for (final light in [false, true]) {
+        testWidgets('넘치지 않는다 ${lang.name} ${light ? 'light' : 'dark'}', (tester) async {
+          setLanguage(lang);
+          addTearDown(() => setLanguage(AppLanguage.ko));
+          final t = ThemeController(SettingsStore(null));
+          await t.setChoice(light ? ThemeChoice.light : ThemeChoice.dark);
+          final long = 'feat/${'very-long-branch-name-' * 6}';
+          await pumpWithGit(
+            tester,
+            theme: t,
+            sessions: [session('obsa1111'), session('obsb2222', workspace: 'C:/git/${'deep/' * 20}wt')],
+            git: summary(trees: [
+              const Worktree(path: 'C:/git/app', branch: 'main'),
+              Worktree(path: 'C:/git/${'deep/' * 20}wt', branch: long),
+              const Worktree(path: 'C:/git/app-x', head: 'abc1234def0', detached: true),
+            ]),
+          );
+          await open(tester, 'obsa1111');
+          await settle(tester);
+          expect(panel, findsOneWidget);
+          expect(find.text((lang == AppLanguage.en ? en : ko).rpStartHere), findsNWidgets(3));
+          expectClean(tester);
+        });
+      }
+    }
+  });
+}

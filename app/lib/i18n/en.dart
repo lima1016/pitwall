@@ -170,6 +170,18 @@ class EnStrings extends Strings {
   @override
   final tabCopyPath = 'Copy working folder path';
   @override
+  final rpNewWorktree = 'New worktree…';
+  @override
+  final rpStartHere = 'Start here';
+  @override
+  final rpCollapse = 'Collapse panel (Ctrl+Shift+E)';
+  @override
+  final rpExpand = 'Expand panel (Ctrl+Shift+E)';
+  @override
+  final rpUnclassified = 'Worktrees are shown only for sessions in a registered project.';
+  @override
+  String rpLoadFailed(String m) => 'Could not read worktrees: $m';
+  @override
   String dismissFailed(String m) => 'Could not remove the session: $m';
   @override
   final notConnected = 'Not connected to pitwall.';

@@ -1,0 +1,392 @@
+// 크게 보기 오른쪽 worktree 패널 (DESIGN.md 8.1 "분할 화면" 2026-12-01 오른쪽 패널, 목업 docs/mockups/worktree-tab.html).
+//
+// 지금 세션 프로젝트의 worktree를 카드로 보여 준다. 서버는 이미 있는 git 요약(`GET /api/projects/:id/git`)만 쓴다.
+// 파일 탭은 다음 단계에서 넣는다.
+
+import 'package:material_ui/material_ui.dart';
+
+import '../api/launch_types.dart';
+import '../api/project_types.dart';
+import '../api/types.dart';
+import '../i18n/strings.dart';
+import '../state/board_controller.dart';
+import '../state/memory_editor.dart' show describeApiError;
+import '../theme/tokens.dart';
+import 'common.dart';
+import 'new_session_dialog.dart';
+
+/// 펼친 패널 폭과 접힌 줄 폭.
+const rightPanelWidth = 300.0;
+const rightRailWidth = 28.0;
+
+/// 이 너비(크게 보기 전체) 이상이면 "자동"일 때 패널을 연다. 좁으면 펴도 칸 위에 겹친다.
+const rightPanelAutoMin = 980.0;
+
+/// 접힌 오른쪽 줄. 누르면 편다.
+class RightPanelRail extends StatelessWidget {
+  const RightPanelRail({super.key, required this.onExpand});
+  final VoidCallback onExpand;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Tooltip(
+      message: L.rpExpand,
+      child: Semantics(
+        button: true,
+        label: L.rpExpand,
+        child: HoverSurface(
+          key: const ValueKey('right-panel-rail'),
+          onTap: onExpand,
+          color: p.panel,
+          noBorder: true,
+          radius: 0,
+          child: Container(
+            width: rightRailWidth,
+            decoration: BoxDecoration(border: Border(left: BorderSide(color: p.line))),
+            padding: const EdgeInsets.only(top: S.s2),
+            alignment: Alignment.topCenter,
+            child: Column(
+              children: [
+                Icon(Icons.chevron_left, size: 16, color: p.muted),
+                const SizedBox(height: S.s2),
+                Icon(Icons.account_tree_outlined, size: 15, color: p.muted),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 펼친 패널. [projectId]가 null이면(미분류 세션) 안내 한 줄.
+class RightPanel extends StatefulWidget {
+  const RightPanel({super.key, required this.controller, required this.projectId, required this.onCollapse});
+  final BoardController controller;
+  final String? projectId;
+  final VoidCallback onCollapse;
+
+  @override
+  State<RightPanel> createState() => _RightPanelState();
+}
+
+class _RightPanelState extends State<RightPanel> {
+  GitSummary? _git;
+  String? _error;
+  bool _loading = false;
+  int _gen = 0;
+
+  /// 마지막으로 읽었을 때의 그 프로젝트 세션 작업 폴더 모음. 바뀌면 다시 읽는다.
+  Set<String>? _readFor;
+  String? _readProject;
+  String? _startError;
+  final _starting = <String>{};
+
+  BoardController get c => widget.controller;
+
+  Set<String> _workspaces() => {
+    for (final s in c.board.sessions)
+      if (s.projectId == widget.projectId) pathKey(s.workspace),
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    c.addListener(_onBoard);
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(RightPanel old) {
+    super.didUpdateWidget(old);
+    if (old.controller != widget.controller) {
+      old.controller.removeListener(_onBoard);
+      widget.controller.addListener(_onBoard);
+    }
+    if (old.projectId != widget.projectId) {
+      _git = null;
+      _error = null;
+      _startError = null;
+      _load();
+    }
+  }
+
+  @override
+  void dispose() {
+    c.removeListener(_onBoard);
+    super.dispose();
+  }
+
+  void _onBoard() {
+    if (!mounted || widget.projectId == null || _readProject != widget.projectId) return;
+    final now = _workspaces();
+    final before = _readFor;
+    if (before != null && (now.length != before.length || !now.containsAll(before))) {
+      _load();
+    } else {
+      setState(() {}); // 세션 상태가 바뀌었다: 카드의 세션 줄만 다시 그린다.
+    }
+  }
+
+  Future<void> _load() async {
+    final id = widget.projectId;
+    _readProject = id;
+    if (id == null) return;
+    _readFor = _workspaces();
+    final gen = ++_gen;
+    setState(() => _loading = true);
+    try {
+      final g = await c.fetchGit(id);
+      if (!mounted || gen != _gen) return;
+      setState(() {
+        _git = g;
+        _error = null;
+        _loading = false;
+      });
+    } on Object catch (e) {
+      if (!mounted || gen != _gen) return;
+      setState(() {
+        _error = L.rpLoadFailed(describeApiError(e));
+        _loading = false;
+      });
+    }
+  }
+
+  ProjectSummary? get _project {
+    for (final p in c.board.projects) {
+      if (p.id == widget.projectId) return p;
+    }
+    return null;
+  }
+
+  Future<void> _start(ProjectSummary pr, Worktree w, bool main) async {
+    final k = pathKey(w.path);
+    if (_starting.contains(k)) return;
+    setState(() {
+      _starting.add(k);
+      _startError = null;
+    });
+    try {
+      await c.createSession(
+        main
+            ? CreateSessionRequest(projectId: pr.id, location: LaunchLocation.mainFolder)
+            : CreateSessionRequest(projectId: pr.id, location: LaunchLocation.existingWorktree, worktree: w.path),
+      );
+    } on Object catch (e) {
+      if (mounted) setState(() => _startError = L.newFailed(c.errorText(e)));
+    } finally {
+      if (mounted) setState(() => _starting.remove(k));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final pr = _project;
+    return Container(
+      key: const ValueKey('right-panel'),
+      width: rightPanelWidth,
+      decoration: BoxDecoration(
+        color: p.panel,
+        border: Border(left: BorderSide(color: p.line)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            height: 38,
+            padding: const EdgeInsets.only(left: S.s3, right: S.s1),
+            decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line))),
+            child: Row(
+              children: [
+                Icon(Icons.account_tree_outlined, size: 14, color: p.muted),
+                const SizedBox(width: S.s1 + 2),
+                Expanded(
+                  child: Text(
+                    L.gitWorktrees,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: F.text(size: 12.5, weight: 590, color: p.fg),
+                  ),
+                ),
+                if (_loading)
+                  Padding(padding: const EdgeInsets.only(right: S.s1), child: RunSpinner(color: p.muted)),
+                if (widget.projectId != null)
+                  PwIconButton(
+                    key: const ValueKey('right-panel-refresh'),
+                    icon: Icons.refresh,
+                    tooltip: L.gitRefresh,
+                    onPressed: _loading ? null : _load,
+                  ),
+                PwIconButton(
+                  key: const ValueKey('right-panel-close'),
+                  icon: Icons.chevron_right,
+                  tooltip: L.rpCollapse,
+                  onPressed: widget.onCollapse,
+                ),
+              ],
+            ),
+          ),
+          Expanded(child: _body(context, pr)),
+        ],
+      ),
+    );
+  }
+
+  Widget _body(BuildContext context, ProjectSummary? pr) {
+    final p = context.pal;
+    if (widget.projectId == null || pr == null) {
+      return Padding(
+        padding: const EdgeInsets.all(S.s3),
+        child: Text(L.rpUnclassified, style: F.text(size: 12.5, color: p.muted)),
+      );
+    }
+    final git = _git;
+    final mainKey = pathKey(pr.path);
+    final trees = [...?git?.worktrees.where((w) => !w.bare)]
+      ..sort((a, b) {
+        final am = pathKey(a.path) == mainKey, bm = pathKey(b.path) == mainKey;
+        if (am != bm) return am ? -1 : 1;
+        // detached는 이름이 없어 뒤로.
+        return (a.branch ?? '\u{FFFF}').compareTo(b.branch ?? '\u{FFFF}');
+      });
+    return ListView(
+      padding: const EdgeInsets.all(S.s2),
+      children: [
+        Align(
+          alignment: Alignment.centerLeft,
+          child: PwButton(
+            key: const ValueKey('right-panel-new-worktree'),
+            label: L.rpNewWorktree,
+            icon: Icons.call_split,
+            kind: ButtonKind.secondary,
+            onPressed: () => showNewSessionDialog(context, c, projectId: pr.id),
+          ),
+        ),
+        const SizedBox(height: S.s2),
+        if (_error case final e?) _line(context, e, p.bad),
+        if (_startError case final e?) _line(context, e, p.bad),
+        for (final w in trees) ...[
+          _card(context, pr, w, pathKey(w.path) == mainKey),
+          const SizedBox(height: S.s2),
+        ],
+      ],
+    );
+  }
+
+  Widget _line(BuildContext context, String text, Color color) => Padding(
+    padding: const EdgeInsets.only(bottom: S.s2),
+    child: Text(text, style: F.text(size: 12, color: color)),
+  );
+
+  Widget _card(BuildContext context, ProjectSummary pr, Worktree w, bool main) {
+    final p = context.pal;
+    final k = pathKey(w.path);
+    final sessions = [
+      for (final s in c.board.sessions)
+        if (s.projectId == pr.id && pathKey(s.workspace) == k) s,
+    ];
+    final focused = c.focused?.key;
+    final head = w.head;
+    final title = w.branch ?? (head == null ? L.gitDetached : '${L.gitDetached} · ${head.length > 7 ? head.substring(0, 7) : head}');
+    return Container(
+      key: ValueKey('wt-$k'),
+      padding: const EdgeInsets.all(S.s2 + 2),
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(R.md),
+        border: Border.all(color: p.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(w.detached ? Icons.commit : Icons.call_split, size: 14, color: p.muted),
+              const SizedBox(width: S.s1 + 2),
+              Flexible(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: F.text(size: 12.5, weight: 590, color: p.fg),
+                ),
+              ),
+              if (main) ...[
+                const SizedBox(width: S.s1 + 2),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(R.pill),
+                    border: Border.all(color: p.line),
+                  ),
+                  child: Text(L.newLocMain, maxLines: 1, style: F.text(size: 10.5, color: p.muted)),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 2),
+          Tooltip(
+            message: w.path,
+            waitDuration: const Duration(milliseconds: 600),
+            child: Text(
+              w.path,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: F.text(size: 11.5, color: p.muted),
+            ),
+          ),
+          if (sessions.isNotEmpty) const SizedBox(height: S.s1 + 2),
+          for (final s in sessions)
+            HoverSurface(
+              key: ValueKey('wt-session-${s.key}'),
+              onTap: () => c.openSession(s),
+              color: s.key == focused ? p.fill : const Color(0x00000000),
+              noBorder: true,
+              radius: R.sm,
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              child: Row(
+                children: [
+                  Container(
+                    width: 6,
+                    height: 6,
+                    decoration: BoxDecoration(color: p.status(s.status), shape: BoxShape.circle),
+                  ),
+                  const SizedBox(width: S.s1 + 2),
+                  Expanded(
+                    child: Text(
+                      s.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: F.text(size: 12, weight: s.key == focused ? 590 : 510, color: p.fg2),
+                    ),
+                  ),
+                  const SizedBox(width: S.s1),
+                  Flexible(
+                    child: Text(
+                      L.status(s.status),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: F.text(size: 11, color: s.status.isWaiting ? p.hot : p.muted),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          const SizedBox(height: S.s1 + 2),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: PwButton(
+              key: ValueKey('wt-start-$k'),
+              label: L.rpStartHere,
+              icon: Icons.play_arrow_rounded,
+              kind: ButtonKind.secondary,
+              onPressed: _starting.contains(k) ? null : () => _start(pr, w, main),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

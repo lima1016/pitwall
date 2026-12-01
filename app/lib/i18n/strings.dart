@@ -125,6 +125,14 @@ abstract class Strings {
 
   /// 탭 오른쪽 클릭 메뉴: 그 세션의 작업 폴더 경로를 클립보드로.
   String get tabCopyPath;
+
+  /// 크게 보기 오른쪽 worktree 패널 (DESIGN.md 8.1 "분할 화면" 2026-12-01 오른쪽 패널).
+  String get rpNewWorktree;
+  String get rpStartHere;
+  String get rpCollapse;
+  String get rpExpand;
+  String get rpUnclassified;
+  String rpLoadFailed(String m);
   String get notConnected;
   String get errorClose;
 

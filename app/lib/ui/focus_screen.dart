@@ -23,8 +23,9 @@ import 'common.dart';
 import 'dialog_kit.dart' show InlineError;
 import 'focus_footer.dart';
 import 'new_session_dialog.dart';
+import 'right_panel.dart';
 import 'stop_confirm.dart';
-import 'terminal_pane.dart' show isSplitKey;
+import 'terminal_pane.dart' show isPanelKey, isSplitKey;
 
 /// owned 세션은 첫 hook에서 `session.removed`와 `session.upserted`가 따로 온다 (DESIGN.md 4.5).
 /// 이만큼 기다려도 같은 tag가 다시 오지 않으면 지워진 것으로 본다.
@@ -115,7 +116,9 @@ class _FocusScreenState extends State<FocusScreen> {
   /// Ctrl+\ / Ctrl+Shift+\ 나누기 (DESIGN.md 8.1 "분할 화면" 2026-12-01). 포커스 체계보다 먼저 받아서
   /// 터미널에 포커스가 있어도 동작하고, 0x1C를 claude로 보내지 않는다. 대화상자·입력칸이 떠 있으면 양보한다.
   bool _onSplitKey(KeyEvent e) {
-    if (e is! KeyDownEvent || !mounted || !isSplitKey(e)) return false;
+    if (e is! KeyDownEvent || !mounted) return false;
+    final panel = isPanelKey(e);
+    if (!panel && !isSplitKey(e)) return false;
     if (!(ModalRoute.of(context)?.isCurrent ?? true)) return false;
     final focus = FocusManager.instance.primaryFocus?.context;
     if (focus != null && (focus.widget is EditableText || focus.findAncestorWidgetOfExactType<EditableText>() != null)) {
@@ -123,7 +126,11 @@ class _FocusScreenState extends State<FocusScreen> {
     }
     // 4칸이면 아무 일도 없다. 터미널은 이 키를 따로 막는다(TerminalPane, isSplitKey):
     // HardwareKeyboard 처리기는 true를 돌려줘도 포커스 쪽 처리를 멈추지 않는다.
-    _split(HardwareKeyboard.instance.isShiftPressed ? Axis.vertical : Axis.horizontal);
+    if (panel) {
+      _setPanel(!_panelOpen(_lastWide));
+    } else {
+      _split(HardwareKeyboard.instance.isShiftPressed ? Axis.vertical : Axis.horizontal);
+    }
     return true;
   }
 
@@ -298,11 +305,7 @@ class _FocusScreenState extends State<FocusScreen> {
     final open = {
       for (final id in _layout.paneIds) ?_layout.keyOf(id),
     };
-    return Focus(
-      focusNode: _keys,
-      autofocus: true,
-      onKeyEvent: _onKey,
-      child: Column(
+    final main = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _FocusTabs(
@@ -324,8 +327,67 @@ class _FocusScreenState extends State<FocusScreen> {
           // 아래 세션 정보 줄 (DESIGN.md 8.1 "M6.0 UI 개편" 크게 보기). 분할 중이면 활성 칸 세션.
           FocusFooter(session: current),
         ],
+      );
+    return Focus(
+      focusNode: _keys,
+      autofocus: true,
+      onKeyEvent: _onKey,
+      // 오른쪽 worktree 패널 (DESIGN.md 8.1 "분할 화면" 2026-12-01 오른쪽 패널).
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final wide = _lastWide = box.maxWidth >= rightPanelAutoMin;
+          final opened = _panelOpen(wide);
+          final panel = RightPanel(
+            controller: c,
+            projectId: current.projectId,
+            onCollapse: () => _setPanel(false),
+          );
+          final rail = RightPanelRail(onExpand: () => _setPanel(!opened));
+          if (opened && wide) {
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [Expanded(child: main), panel],
+            );
+          }
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: Stack(
+                  children: [
+                    Positioned.fill(child: main),
+                    // 좁은 창에서 펴면 칸 위에 겹친다 (칸 크기를 줄이지 않는다).
+                    if (opened)
+                      Positioned(
+                        top: 0,
+                        bottom: 0,
+                        right: 0,
+                        child: DecoratedBox(
+                          decoration: const BoxDecoration(
+                            boxShadow: [BoxShadow(color: Color(0x40000000), blurRadius: 16)],
+                          ),
+                          child: panel,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              rail,
+            ],
+          );
+        },
       ),
     );
+  }
+
+  /// 사용자가 바꾸기 전에는 자동: 넓으면 열림.
+  bool _panelOpen(bool wide) => c.rightPanel ?? wide;
+
+  bool _lastWide = true;
+
+  void _setPanel(bool open) {
+    c.setRightPanel(open);
+    setState(() {});
   }
 
   Widget _node(SplitNode n, Set<String> open) => switch (n) {

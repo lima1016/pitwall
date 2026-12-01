@@ -33,6 +33,14 @@ bool isSplitKey(KeyEvent e) {
   return backslash && kb.isControlPressed && !kb.isAltPressed && !kb.isMetaPressed;
 }
 
+/// 크게 보기 오른쪽 패널 접고 펴기 Ctrl+Shift+E (DESIGN.md 8.1 "분할 화면" 2026-12-01 오른쪽 패널).
+/// Ctrl+B는 Claude Code가 쓰므로 쓰지 않는다. Shift 없는 Ctrl+E(줄 끝)는 그대로 터미널로 간다.
+bool isPanelKey(KeyEvent e) {
+  final kb = HardwareKeyboard.instance;
+  final key = e.logicalKey == LogicalKeyboardKey.keyE || e.physicalKey == PhysicalKeyboardKey.keyE;
+  return key && kb.isControlPressed && kb.isShiftPressed && !kb.isAltPressed && !kb.isMetaPressed;
+}
+
 /// Windows용 Claude Code의 "클립보드 이미지 붙여넣기" 키 Alt+V의 VT 표기 (DESIGN.md M6.6).
 /// xterm 패키지는 Alt+글자를 ESC + 대문자로 보내므로(= Alt+Shift+V) 직접 보낸다.
 const imagePasteKey = '\x1bv';
@@ -262,7 +270,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
     if (_composing != null) return KeyEventResult.skipRemainingHandlers;
     // Ctrl+\ / Ctrl+Shift+\는 크게 보기 나누기 단축키다(FocusScreen이 받는다). 0x1C를 claude로 보내지 않는다.
-    if (isSplitKey(event)) return KeyEventResult.skipRemainingHandlers;
+    if (isSplitKey(event) || isPanelKey(event)) return KeyEventResult.skipRemainingHandlers;
     if (event is KeyUpEvent) return KeyEventResult.ignored;
     final kb = HardwareKeyboard.instance;
     if (_isTextKey(event, kb) && (_connection?.attached ?? false)) return KeyEventResult.skipRemainingHandlers;

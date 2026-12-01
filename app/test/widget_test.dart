@@ -6,6 +6,7 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/launch_types.dart';
+import 'package:pitwall_app/api/project_types.dart' show GitSummary;
 import 'package:pitwall_app/api/runtime.dart';
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/i18n/ko.dart';
@@ -41,6 +42,17 @@ class FakeController extends BoardController {
 
   @override
   Future<void> dismissSession(Session s) async => dismissals.add(s.key);
+
+  /// 있으면 git 요약을 서버 대신 준다. 없으면 실제 컨트롤러처럼 (연결 없음) 실패한다.
+  Future<GitSummary> Function(String projectId)? onGit;
+  final gitCalls = <String>[];
+
+  @override
+  Future<GitSummary> fetchGit(String projectId) {
+    gitCalls.add(projectId);
+    final f = onGit;
+    return f == null ? super.fetchGit(projectId) : f(projectId);
+  }
 
   /// 있으면 새 세션 요청을 서버 대신 받는다: 요청과 칸을 기록하고, 돌려준 세션을 실제 컨트롤러처럼 연다.
   /// null을 돌려주면(또는 던지면) 실패.

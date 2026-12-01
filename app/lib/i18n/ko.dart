@@ -162,6 +162,18 @@ class KoStrings extends Strings {
   @override
   final tabCopyPath = '작업 위치 경로 복사';
   @override
+  final rpNewWorktree = '새 worktree…';
+  @override
+  final rpStartHere = '여기서 세션 시작';
+  @override
+  final rpCollapse = '패널 접기 (Ctrl+Shift+E)';
+  @override
+  final rpExpand = '패널 펴기 (Ctrl+Shift+E)';
+  @override
+  final rpUnclassified = '등록된 프로젝트의 세션만 worktree를 볼 수 있습니다.';
+  @override
+  String rpLoadFailed(String m) => 'worktree 목록을 읽지 못했습니다: $m';
+  @override
   String dismissFailed(String m) => '세션을 지우지 못했습니다: $m';
   @override
   final notConnected = 'pitwall에 연결되어 있지 않습니다.';

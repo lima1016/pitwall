@@ -14,6 +14,7 @@ import 'package:flutter/foundation.dart';
 
 import '../api/client.dart';
 import '../api/launch_types.dart';
+import '../api/project_types.dart' show GitSummary;
 import '../api/pty.dart';
 import '../api/runtime.dart';
 import '../api/types.dart';
@@ -274,6 +275,26 @@ class BoardController extends ChangeNotifier {
     if (v == _boardList) return;
     _boardList = v;
     _notify();
+  }
+
+  // ---- 크게 보기 오른쪽 패널 (DESIGN.md 8.1 "분할 화면" 2026-12-01 오른쪽 패널). 저장하지 않는다. ----
+
+  bool? _rightPanel;
+
+  /// null이면 자동(크게 보기가 넓으면 열림). 사용자가 접거나 펴면 그 값.
+  bool? get rightPanel => _rightPanel;
+
+  void setRightPanel(bool open) {
+    if (open == _rightPanel) return;
+    _rightPanel = open;
+    _notify();
+  }
+
+  /// `GET /api/projects/:id/git`. 연결이 없으면 [StateError].
+  Future<GitSummary> fetchGit(String projectId) {
+    final api = _api;
+    if (api == null) return Future.error(StateError('not connected'));
+    return api.git(projectId);
   }
 
   /// `GET /api/projects/:id/usage`. 연결이 없으면 [StateError].
