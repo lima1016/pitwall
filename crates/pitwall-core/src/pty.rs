@@ -642,7 +642,11 @@ mod tests {
             .recv_timeout(WAIT)
             .expect("write·resize·kill이 막힌 쓰기를 기다렸다");
         assert!(busy, "큐가 넘치면 InputBusy");
-        assert!(!exited.recv_timeout(WAIT).unwrap(), "죽인 프로세스는 실패");
+        // 종료 처리도 막힌 쓰기를 기다리지 않는다. 성공·실패는 보지 않는다: Unix에서는 원래
+        // writer를 바꿔 끼울 때 portable-pty가 EOF를 보내 셸이 kill 전에 정상 종료할 수 있다.
+        exited
+            .recv_timeout(WAIT)
+            .expect("종료 처리가 막힌 쓰기를 기다렸다");
         assert!(matches!(m.write(tag, b"x"), Err(PtyError::Exited)));
         drop(release);
     }
