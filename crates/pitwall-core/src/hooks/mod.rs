@@ -195,14 +195,20 @@ mod tests {
 
     #[test]
     fn stop_with_background_tasks_keeps_working() {
-        assert_eq!(fixture("Stop").to_event(HookKind::Stop), Some(SessionEvent::Stopped));
+        assert_eq!(
+            fixture("Stop").to_event(HookKind::Stop),
+            Some(SessionEvent::Stopped)
+        );
         let p = HookPayload::parse(br#"{"session_id":"x"}"#).unwrap();
         assert_eq!(p.to_event(HookKind::Stop), Some(SessionEvent::Stopped));
         let p = HookPayload::parse(
             br#"{"session_id":"x","background_tasks":[{"id":"b1","type":"shell"},{"id":"a2","type":"subagent"}],"session_crons":[]}"#,
         )
         .unwrap();
-        assert_eq!(p.to_event(HookKind::Stop), Some(SessionEvent::WaitingOnBackground { tasks: 2 }));
+        assert_eq!(
+            p.to_event(HookKind::Stop),
+            Some(SessionEvent::WaitingOnBackground { tasks: 2 })
+        );
         // 예약만 있으면 지금 도는 것이 없다.
         let p = HookPayload::parse(
             br#"{"session_id":"x","background_tasks":[],"session_crons":[{"id":"c"}]}"#,
