@@ -6,6 +6,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'file_types.dart';
 import 'hooks_types.dart';
 import 'launch_types.dart';
 import 'project_types.dart';
@@ -43,7 +44,8 @@ class PitwallApi {
 
   String get _bearer => 'Bearer ${_runtime.token}';
 
-  Uri _uri(String path) => Uri(scheme: 'http', host: loopbackHost, port: _runtime.port, path: path);
+  Uri _uri(String path, [Map<String, String>? query]) =>
+      Uri(scheme: 'http', host: loopbackHost, port: _runtime.port, path: path, queryParameters: query);
 
   Future<Object?> _getJson(String path) async {
     final req = await _http.getUrl(_uri(path));
@@ -167,8 +169,8 @@ class PitwallApi {
   // ---- 메모리/Git 패널 (M5.5, DESIGN.md 6.1) ----
 
   /// JSON 본문을 주고받는 요청. 2xx가 아니면 서버 `{ error }` 문구를 담은 [ApiException].
-  Future<Object?> _json(String method, String path, [Map<String, Object?>? body]) async {
-    final req = await _http.openUrl(method, _uri(path));
+  Future<Object?> _json(String method, String path, [Map<String, Object?>? body, Map<String, String>? query]) async {
+    final req = await _http.openUrl(method, _uri(path, query));
     req.headers.set(HttpHeaders.authorizationHeader, _bearer);
     req.headers.set(HttpHeaders.acceptHeader, 'application/json');
     if (body != null) {
@@ -202,6 +204,17 @@ class PitwallApi {
   /// git 요약. git 실패는 422 (오류 문구는 git stderr).
   Future<GitSummary> git(String projectId) async =>
       GitSummary.parse(await _json('GET', '/api/projects/${_seg(projectId)}/git'));
+
+  // ---- 읽기 전용 파일 (DESIGN.md 6.1 "파일 API 세부") ----
+
+  /// worktree `root`의 파일 목록. 그 프로젝트 worktree가 아니면 400, git 실패 422 [ApiException].
+  Future<FileListing> files(String projectId, String root) async =>
+      FileListing.parse(await _json('GET', '/api/projects/${_seg(projectId)}/files', null, {'root': root}));
+
+  /// 파일 하나의 내용. 바이너리·1 MiB 초과는 `skipped`.
+  Future<FileContent> fileContent(String projectId, String root, String path) async => FileContent.parse(
+    await _json('GET', '/api/projects/${_seg(projectId)}/files/content', null, {'root': root, 'path': path}),
+  );
 
   /// worktree 브랜치를 메인 폴더 브랜치에 합친다 (DESIGN.md M6.1). 막힘·충돌은 409 [ApiException],
   /// 충돌이면 [WorktreeConflict.from]이 파일 목록을 꺼낸다.

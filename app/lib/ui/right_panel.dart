@@ -1,9 +1,10 @@
 // 크게 보기 오른쪽 worktree 패널 (DESIGN.md 8.1 "분할 화면" 2026-12-01 오른쪽 패널, 목업 docs/mockups/worktree-tab.html).
 //
-// 지금 세션 프로젝트의 worktree를 카드로 보여 준다. 서버는 이미 있는 git 요약(`GET /api/projects/:id/git`)만 쓴다.
-// 파일 탭은 다음 단계에서 넣는다.
+// 탭 두 개: [파일](지금 세션 worktree의 폴더 트리, files_tab.dart)과 [worktree](그 프로젝트의 worktree 카드).
+// worktree 탭은 이미 있는 git 요약(`GET /api/projects/:id/git`)만 쓴다. 탭은 고른 것만 읽는다.
 
 import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
 import '../api/client.dart' show ApiException;
@@ -15,6 +16,7 @@ import '../state/board_controller.dart';
 import '../state/memory_editor.dart' show describeApiError;
 import '../theme/tokens.dart';
 import 'common.dart';
+import 'files_tab.dart';
 import 'dialog_kit.dart' show showConfirm;
 import 'new_session_dialog.dart';
 import 'stop_confirm.dart';
@@ -66,9 +68,18 @@ class RightPanelRail extends StatelessWidget {
 
 /// 펼친 패널. [projectId]가 null이면(미분류 세션) 안내 한 줄.
 class RightPanel extends StatefulWidget {
-  const RightPanel({super.key, required this.controller, required this.projectId, required this.onCollapse});
+  const RightPanel({
+    super.key,
+    required this.controller,
+    required this.projectId,
+    required this.session,
+    required this.onCollapse,
+  });
   final BoardController controller;
   final String? projectId;
+
+  /// 활성 칸 세션. [파일] 탭의 root는 이 세션의 작업 위치다.
+  final Session session;
   final VoidCallback onCollapse;
 
   @override
@@ -87,6 +98,13 @@ class _RightPanelState extends State<RightPanel> {
   String? _startError;
   final _starting = <String>{};
 
+  /// [파일] 탭 [새로고침] 횟수.
+  int _filesReload = 0;
+
+  /// [파일] 탭을 한 번이라도 그렸다.
+  bool _filesOpened = false;
+
+  bool get _onWorktrees => c.rightPanelTab == RightPanelTab.worktrees;
   /// 합치기·정리 결과 한 줄 (DESIGN.md M6.1). [_opFailed]면 오류 색.
   String? _opMessage;
   bool _opFailed = false;
@@ -105,6 +123,7 @@ class _RightPanelState extends State<RightPanel> {
   List<Object?>? _drawn;
 
   List<Object?> _signature() => [
+    c.rightPanelTab,
     c.board.projects,
     c.focused?.key,
     for (final s in c.board.sessions)
@@ -116,7 +135,7 @@ class _RightPanelState extends State<RightPanel> {
     super.initState();
     // 활동 글자만 바뀐 갱신은 이 패널에 보이지 않는다: content만 듣는다 (DESIGN.md M6.7).
     c.content.addListener(_onBoard);
-    _load();
+    if (_onWorktrees) _load();
   }
 
   @override
@@ -130,8 +149,9 @@ class _RightPanelState extends State<RightPanel> {
       _git = null;
       _error = null;
       _startError = null;
+      _readProject = null;
       _opMessage = null;
-      _load();
+      if (_onWorktrees) _load();
     }
   }
 
@@ -142,7 +162,15 @@ class _RightPanelState extends State<RightPanel> {
   }
 
   void _onBoard() {
-    if (!mounted || widget.projectId == null || _readProject != widget.projectId) return;
+    if (!mounted) return;
+    if (_onWorktrees && widget.projectId != null && _readProject != widget.projectId) {
+      _load(); // [worktree] 탭으로 처음 왔거나 프로젝트가 바뀐 뒤 처음 본다.
+      return;
+    }
+    if (widget.projectId == null || _readProject != widget.projectId) {
+      setState(() {}); // 탭이 바뀌었거나 세션 상태가 바뀌었다.
+      return;
+    }
     final now = _workspaces();
     final before = _readFor;
     if (before != null && (now.length != before.length || !now.containsAll(before))) {
@@ -290,24 +318,26 @@ class _RightPanelState extends State<RightPanel> {
             decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line))),
             child: Row(
               children: [
-                Icon(Icons.account_tree_outlined, size: 14, color: p.muted),
-                const SizedBox(width: S.s1 + 2),
-                Expanded(
-                  child: Text(
-                    L.gitWorktrees,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: F.text(size: 12.5, weight: 590, color: p.fg),
-                  ),
+                Segmented<RightPanelTab>(
+                  keyPrefix: 'right-panel-tab',
+                  value: c.rightPanelTab,
+                  onChanged: c.setRightPanelTab,
+                  // 300px 폭에 [새로고침]·[접기]와 함께 들어가도록 아이콘 없이 글자만.
+                  options: [
+                    SegmentOption(RightPanelTab.files, L.rpTabFiles, id: 'files'),
+                    SegmentOption(RightPanelTab.worktrees, L.gitWorktrees, id: 'worktrees'),
+                  ],
                 ),
-                if (_loading)
-                  Padding(padding: const EdgeInsets.only(right: S.s1), child: RunSpinner(color: p.muted)),
-                if (widget.projectId != null)
+                const Spacer(),
+                // 읽는 동안은 [새로고침] 자리에 도는 표시 (자리를 더 쓰지 않는다).
+                if (_loading && _onWorktrees)
+                  SizedBox(width: 23, child: Center(child: RunSpinner(color: p.muted)))
+                else if (widget.projectId != null)
                   PwIconButton(
                     key: const ValueKey('right-panel-refresh'),
                     icon: Icons.refresh,
                     tooltip: L.gitRefresh,
-                    onPressed: _loading ? null : _load,
+                    onPressed: _onWorktrees ? _load : () => setState(() => _filesReload++),
                   ),
                 PwIconButton(
                   key: const ValueKey('right-panel-close'),
@@ -318,7 +348,17 @@ class _RightPanelState extends State<RightPanel> {
               ],
             ),
           ),
-          Expanded(child: _body(context, pr)),
+          // [파일] 탭은 한 번 열면 살려 둔다: [worktree]를 다녀와도 목록·편 폴더를 다시 읽지 않는다.
+          Expanded(
+            child: IndexedStack(
+              index: _onWorktrees ? 1 : 0,
+              sizing: StackFit.expand,
+              children: [
+                _filesOpened || !_onWorktrees ? _files(context, pr) : const SizedBox.shrink(),
+                _onWorktrees ? _body(context, pr) : const SizedBox.shrink(),
+              ],
+            ),
+          ),
         ],
       ),
     );
@@ -367,6 +407,18 @@ class _RightPanelState extends State<RightPanel> {
     );
   }
 
+  Widget _files(BuildContext context, ProjectSummary? pr) {
+    _filesOpened = true;
+    final id = widget.projectId;
+    if (id == null || pr == null) {
+      return Padding(
+        padding: const EdgeInsets.all(S.s3),
+        child: Text(L.rpUnclassified, style: F.text(size: 12.5, color: context.pal.muted)),
+      );
+    }
+    return FilesTab(controller: c, projectId: id, session: widget.session, reload: _filesReload);
+  }
+
   Widget _line(BuildContext context, String text, Color color) => Padding(
     padding: const EdgeInsets.only(bottom: S.s2),
     child: Text(text, style: F.text(size: 12, color: color)),
@@ -402,28 +454,35 @@ class _RightPanelState extends State<RightPanel> {
             children: [
               Icon(w.detached ? Icons.commit : Icons.call_split, size: 14, color: p.muted),
               const SizedBox(width: S.s1 + 2),
-              Flexible(
-                child: Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: F.text(size: 12.5, weight: 590, color: p.fg),
+              // 이름(+ 메인 배지)이 남는 폭을 다 맡는다: 오른쪽 아이콘은 이름 길이와 상관없이 늘 카드 오른쪽 끝.
+              // (`Flexible` + `Spacer`는 남는 폭을 반씩 나눠, 이름이 짧으면 아이콘이 가운데 쪽으로 밀렸다.)
+              Expanded(
+                child: Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: F.text(size: 12.5, weight: 590, color: p.fg),
+                      ),
+                    ),
+                    if (main) ...[
+                      const SizedBox(width: S.s1 + 2),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(R.pill),
+                          border: Border.all(color: p.line),
+                        ),
+                        child: Text(L.newLocMain, maxLines: 1, style: F.text(size: 10.5, color: p.muted)),
+                      ),
+                    ],
+                  ],
                 ),
               ),
-              if (main) ...[
-                const SizedBox(width: S.s1 + 2),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(R.pill),
-                    border: Border.all(color: p.line),
-                  ),
-                  child: Text(L.newLocMain, maxLines: 1, style: F.text(size: 10.5, color: p.muted)),
-                ),
-              ],
               // 합치기·정리는 머리줄 오른쪽 끝 아이콘. 브랜치 이름이 줄어들고 버튼은 늘 보인다.
               if (ops) ...[
-                const Spacer(),
                 if (busy) Padding(padding: const EdgeInsets.only(right: S.s1), child: RunSpinner(color: p.muted)),
                 PwIconButton(
                   key: ValueKey('wt-merge-$k'),
@@ -453,61 +512,150 @@ class _RightPanelState extends State<RightPanel> {
           ),
           if (sessions.isNotEmpty) const SizedBox(height: S.s1 + 2),
           for (final s in sessions)
-            HoverSurface(
-              key: ValueKey('wt-session-${s.key}'),
-              onTap: () => c.openSession(s),
-              color: s.key == focused ? p.fill : const Color(0x00000000),
-              noBorder: true,
-              radius: R.sm,
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-              child: Row(
-                children: [
-                  Container(
-                    width: 6,
-                    height: 6,
-                    decoration: BoxDecoration(color: p.status(s.status), shape: BoxShape.circle),
-                  ),
-                  const SizedBox(width: S.s1 + 2),
-                  Expanded(
-                    child: Text(
-                      s.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: F.text(size: 12, weight: s.key == focused ? 590 : 510, color: p.fg2),
-                    ),
-                  ),
-                  const SizedBox(width: S.s1),
-                  Flexible(
-                    child: Text(
-                      L.status(s.status),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: F.text(size: 11, color: s.status.isWaiting ? p.hot : p.muted),
-                    ),
-                  ),
-                  // [중지]: 분할 칸 머리줄과 같은 확인창을 거친다. 확인 없이 끄는 길은 없다.
-                  if (s.canStop)
-                    PwIconButton(
-                      key: ValueKey('wt-stop-${s.key}'),
-                      icon: Icons.stop_circle_outlined,
-                      tooltip: c.isStopping(s) ? L.sessionStopping : L.sessionStop,
-                      onPressed: c.isStopping(s) ? null : () => confirmStopSession(context, c, s),
-                    ),
-                ],
+            _SessionRow(key: ValueKey('wt-session-${s.key}'), controller: c, session: s, focused: s.key == focused),
+          // [여기서 세션 시작]은 그 worktree에 끝나지 않은 세션이 없을 때만 (이미 도는 세션이 있으면 헷갈린다).
+          if (!sessions.any((s) => !s.status.isFinished)) ...[
+            const SizedBox(height: S.s1 + 2),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: PwButton(
+                key: ValueKey('wt-start-$k'),
+                label: L.rpStartHere,
+                icon: Icons.play_arrow_rounded,
+                kind: ButtonKind.secondary,
+                onPressed: _starting.contains(k) ? null : () => _start(pr, w, main),
               ),
             ),
-          const SizedBox(height: S.s1 + 2),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: PwButton(
-              key: ValueKey('wt-start-$k'),
-              label: L.rpStartHere,
-              icon: Icons.play_arrow_rounded,
-              kind: ButtonKind.secondary,
-              onPressed: _starting.contains(k) ? null : () => _start(pr, w, main),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// worktree 카드의 세션 줄 하나. 누르면 크게 보기, 오른쪽 클릭이면 메뉴([열기] [경로 복사] [세션 삭제]).
+/// [중지] 아이콘이 없는 줄도 그 자리를 비워 두어 상태 글자가 줄마다 같은 곳에 선다.
+class _SessionRow extends StatefulWidget {
+  const _SessionRow({super.key, required this.controller, required this.session, required this.focused});
+  final BoardController controller;
+  final Session session;
+  final bool focused;
+
+  @override
+  State<_SessionRow> createState() => _SessionRowState();
+}
+
+class _SessionRowState extends State<_SessionRow> {
+  final _menu = MenuController();
+
+  /// [PwIconButton] 한 변(아이콘 15 + 안쪽 여백 4×2).
+  static const _iconSlot = 23.0;
+
+  BoardController get c => widget.controller;
+
+  /// [세션 삭제] (DESIGN.md 8.1 오른쪽 패널 "세션 줄 메뉴"). owned 살아 있음 = 중지 확인창을 거쳐야만 중지하고
+  /// 끝나면 보드에서도 지운다(`stopSession`이 거는 자동 지우기, 여기서 따로 부르지 않는다). 끝난 세션 = 보드에서 지우기. 터미널에서 띄운 살아 있는 세션은 pitwall이 끌 수 없어 꺼 둔다.
+  Future<void> _delete() async {
+    final s = widget.session;
+    if (s.canStop) {
+      if (!c.isStopping(s)) await confirmStopSession(context, c, s);
+      return;
+    }
+    if (s.status.isFinished) await c.dismissSession(s);
+  }
+
+  List<Widget> _menuItems(BuildContext context) {
+    final p = context.pal;
+    final s = widget.session;
+    final canDelete = s.canStop ? !c.isStopping(s) : s.status.isFinished;
+    return [
+      MenuItemButton(
+        style: pwMenuItemStyle(context),
+        leadingIcon: const Icon(Icons.open_in_full, size: 15),
+        onPressed: () => c.openSession(s),
+        child: Text(L.rpSessionOpen),
+      ),
+      MenuItemButton(
+        style: pwMenuItemStyle(context),
+        leadingIcon: const Icon(Icons.copy_outlined, size: 15),
+        onPressed: () => Clipboard.setData(ClipboardData(text: s.workspace)),
+        child: Text(L.tabCopyPath),
+      ),
+      const Divider(height: 9),
+      MenuItemButton(
+        style: pwMenuItemStyle(context, danger: true),
+        leadingIcon: const Icon(Icons.delete_outline, size: 15),
+        onPressed: canDelete ? _delete : null,
+        child: Text(L.rpSessionDelete),
+      ),
+      if (!s.canStop && !s.status.isFinished)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 240),
+            child: Text(L.rpSessionDeleteObserved, style: F.text(size: 11.5, color: p.muted)),
+          ),
+        ),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final s = widget.session;
+    final focused = widget.focused;
+    final row = HoverSurface(
+      onTap: () => c.openSession(s),
+      color: focused ? p.fill : const Color(0x00000000),
+      noBorder: true,
+      radius: R.sm,
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      child: Row(
+        children: [
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(color: p.status(s.status), shape: BoxShape.circle),
+          ),
+          const SizedBox(width: S.s1 + 2),
+          Expanded(
+            child: Text(
+              s.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: F.text(size: 12, weight: focused ? 590 : 510, color: p.fg2),
             ),
           ),
+          const SizedBox(width: S.s1),
+          Flexible(
+            child: Text(
+              L.status(s.status),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: F.text(size: 11, color: s.status.isWaiting ? p.hot : p.muted),
+            ),
+          ),
+          // [중지]: 분할 칸 머리줄과 같은 확인창을 거친다. 확인 없이 끄는 길은 없다.
+          if (s.canStop)
+            PwIconButton(
+              key: ValueKey('wt-stop-${s.key}'),
+              icon: Icons.stop_circle_outlined,
+              tooltip: c.isStopping(s) ? L.sessionStopping : L.sessionStop,
+              onPressed: c.isStopping(s) ? null : () => confirmStopSession(context, c, s),
+            )
+          else
+            const SizedBox(width: _iconSlot, height: _iconSlot),
         ],
+      ),
+    );
+    // 오른쪽 버튼 = 메뉴. 왼쪽 버튼 누르기는 그대로 그 세션 보기.
+    return MenuAnchor(
+      controller: _menu,
+      style: pwMenuStyle(context),
+      menuChildren: _menuItems(context),
+      child: GestureDetector(
+        onSecondaryTapUp: (d) => _menu.open(position: d.localPosition),
+        child: row,
       ),
     );
   }

@@ -182,7 +182,8 @@ class _CardSurfaceState extends State<_CardSurface> {
   }
 }
 
-/// 상태 pill (목업 `.pill`): 대기는 hot(방패/말풍선), 작업 중은 run(도는 고리 `RunSpinner`), 그 밖은 상태 색 점.
+/// 상태 pill (목업 `.pill`): 대기는 hot(방패/말풍선), 작업 중은 run(도는 고리 `RunSpinner`),
+/// 준비됨(`starting`)은 ready 점, 그 밖은 상태 색 점.
 class StatusPill extends StatelessWidget {
   const StatusPill(this.status, {super.key});
   final Status status;
@@ -192,6 +193,7 @@ class StatusPill extends StatelessWidget {
     final p = context.pal;
     final group = statusGroupOf(status);
     final (fg, bg) = switch (group) {
+      _ when status == Status.starting => (p.ready, p.readyBg),
       StatusGroup.waiting => (p.hot, p.hotBg),
       StatusGroup.working => (p.run, p.runBg),
       StatusGroup.done => (p.status(status), p.fillHover),
@@ -200,7 +202,7 @@ class StatusPill extends StatelessWidget {
       Status.needsPermission => Icon(Icons.shield_outlined, size: 11, color: fg),
       Status.needsInput => Icon(Icons.chat_bubble_outline, size: 11, color: fg),
       // 천천히 도는 고리. 애니메이션 줄이기면 멈춘다.
-      Status.working || Status.starting => RunSpinner(color: fg),
+      Status.working => RunSpinner(color: fg),
       _ => Container(width: 6, height: 6, decoration: BoxDecoration(color: fg, shape: BoxShape.circle)),
     };
     return Container(

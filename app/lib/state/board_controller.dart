@@ -13,6 +13,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 
 import '../api/client.dart';
+import '../api/file_types.dart';
 import '../api/hooks_types.dart';
 import '../api/launch_types.dart';
 import '../api/project_types.dart' show GitSummary, WorktreeMerged, WorktreeRemoved;
@@ -22,6 +23,7 @@ import '../api/types.dart';
 import '../api/usage.dart';
 import '../i18n/strings.dart';
 import 'board_state.dart';
+import 'file_tree.dart' show mentionText;
 import 'focus_nav.dart';
 import 'memory_revisions.dart';
 import 'project_nav.dart';
@@ -41,6 +43,9 @@ class NotConnectedException implements Exception {
 
 /// 가운데 영역: 세션 보드(크게 보기 포함) 또는 사용량 대시보드 (DESIGN.md 8.1 "M5.4 대시보드").
 enum AppView { board, dashboard }
+
+/// 크게 보기 오른쪽 패널 탭.
+enum RightPanelTab { files, worktrees }
 
 typedef RuntimeLoader = RuntimeResult Function();
 
@@ -296,6 +301,44 @@ class BoardController extends ChangeNotifier {
     if (open == _rightPanel) return;
     _rightPanel = open;
     _notify();
+  }
+
+  /// 오른쪽 패널 탭. 처음엔 [파일] (DESIGN.md 8.1 "2026-12-01 오른쪽 패널 파일 탭"). 저장하지 않는다.
+  RightPanelTab _rightPanelTab = RightPanelTab.files;
+  RightPanelTab get rightPanelTab => _rightPanelTab;
+
+  void setRightPanelTab(RightPanelTab t) {
+    if (t == _rightPanelTab) return;
+    _rightPanelTab = t;
+    _notify();
+  }
+
+  /// 파일 탭에서 편 폴더 모음. root(경로 비교 키)마다 둔다. 앱을 끄면 사라진다.
+  final _expandedDirs = <String, Set<String>>{};
+
+  Set<String> expandedDirs(String root) => _expandedDirs.putIfAbsent(pathKey(root), () => <String>{});
+
+  /// `GET /api/projects/:id/files?root=`. 연결이 없으면 [StateError].
+  Future<FileListing> fetchFiles(String projectId, String root) {
+    final api = _api;
+    if (api == null) return Future.error(StateError('not connected'));
+    return api.files(projectId, root);
+  }
+
+  /// `GET /api/projects/:id/files/content`. 연결이 없으면 [StateError].
+  Future<FileContent> fetchFileContent(String projectId, String root, String path) {
+    final api = _api;
+    if (api == null) return Future.error(StateError('not connected'));
+    return api.fileContent(projectId, root, path);
+  }
+
+  /// [@ 세션에 넣기]: `@경로 `를 그 세션 터미널 입력으로 보내고 포커스를 옮긴다. Enter는 보내지 않는다.
+  /// 누를 수 있는 상태인지([mentionState])는 부르는 쪽이 먼저 본다. 보냈으면 true.
+  bool insertMention(Session s, String rel) {
+    if (!s.isOwned) return false;
+    final sent = pty.input(s.key, mentionText(rel));
+    if (sent) pty.focus(s.key);
+    return sent;
   }
 
   /// `GET /api/projects/:id/git`. 연결이 없으면 [StateError].

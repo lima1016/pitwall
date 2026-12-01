@@ -197,6 +197,11 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     });
   }
 
+  @override
+  void focus() {
+    if (mounted && !widget.readOnly) _takeFocus();
+  }
+
   /// 포커스를 잡고 텍스트 입력을 붙인다. 이미 포커스가 있어도 입력 연결이 끊겼으면 다시 붙인다.
   void _takeFocus() {
     _focus.requestFocus();

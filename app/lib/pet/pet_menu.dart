@@ -1,5 +1,6 @@
-// 펫 관리 (DESIGN.md 8.1 "펫 (앱)" 관리). M6.0부터 설정 창 "펫" 칸에만 있다(예전 상단 바 버튼·펫 창은 없앴다).
-// 켜기/끄기, 위치, 크기, 말풍선, 펫 목록(고르기·이름 바꾸기·삭제), 상태별 그림, 최대 파일 크기, [SVG 가져오기…].
+// 펫 관리 (DESIGN.md 8.1 "펫 (앱)" 관리). 사이드바 아래쪽 펫 빠른 패널(pet_quick.dart, #30)에만 있다
+// (예전 상단 바 버튼·펫 창, M6.0 설정 창 "펫" 칸은 없앴다).
+// 켜기/끄기, 위치, 크기, 말풍선, 펫 목록(고르기·이름 바꾸기·삭제), 상태별 그림, [SVG 가져오기…].
 
 import 'package:material_ui/material_ui.dart';
 
@@ -25,7 +26,7 @@ String petSlotLabel(PetSlot s) => switch (s) {
   PetSlot.done => L.petSlotDone,
 };
 
-/// 설정 창 "펫" 칸의 내용. 스크롤은 감싸는 쪽(설정 창)이 한다.
+/// 펫 빠른 패널의 내용. 스크롤은 감싸는 쪽(빠른 패널)이 한다.
 class PetSettingsPane extends StatefulWidget {
   const PetSettingsPane({super.key, required this.pet});
   final PetController pet;

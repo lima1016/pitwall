@@ -358,6 +358,7 @@ class _FocusScreenState extends State<FocusScreen> {
           final panel = RightPanel(
             controller: c,
             projectId: current.projectId,
+            session: current,
             onCollapse: () => _setPanel(false),
           );
           final rail = RightPanelRail(onExpand: () => _setPanel(!opened));

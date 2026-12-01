@@ -1,0 +1,471 @@
+// 크게 보기 오른쪽 패널의 [파일] 탭 (DESIGN.md 8.1 "2026-12-01 오른쪽 패널 파일 탭", 목업 docs/mockups/worktree-tab.html ①).
+//
+// 지금 세션 worktree의 폴더 트리. 파일을 누르면 파일 시트(읽기 전용)를 연다.
+// 줄에 마우스를 올리면 [@ 세션에 넣기](Enter 없이 `@경로 `)와 [경로 복사].
+// 서버는 읽기 전용 `GET /api/projects/:id/files`만 쓴다. 파일 감시는 없다([새로고침]이나 root가 바뀔 때 다시 읽는다).
+
+import 'dart:async';
+
+import 'package:flutter/services.dart' show Clipboard, ClipboardData, LogicalKeyboardKey;
+import 'package:material_ui/material_ui.dart';
+
+import '../api/client.dart' show ApiException;
+import '../api/file_types.dart';
+import '../api/launch_types.dart' show lastSegment, pathKey;
+import '../api/types.dart';
+import '../i18n/strings.dart';
+import '../state/board_controller.dart';
+import '../state/file_tree.dart';
+import '../state/memory_editor.dart' show describeApiError;
+import '../theme/tokens.dart';
+import 'common.dart';
+import 'file_sheet.dart';
+
+/// 줄 높이. 많은 줄은 보이는 것만 그린다.
+const _rowHeight = 24.0;
+
+class FilesTab extends StatefulWidget {
+  const FilesTab({
+    super.key,
+    required this.controller,
+    required this.projectId,
+    required this.session,
+    required this.reload,
+  });
+  final BoardController controller;
+  final String projectId;
+
+  /// 활성 칸 세션. root는 이 세션의 `workspace`다.
+  final Session session;
+
+  /// 패널 [새로고침]을 누를 때마다 바뀐다.
+  final int reload;
+
+  @override
+  State<FilesTab> createState() => _FilesTabState();
+}
+
+class _FilesTabState extends State<FilesTab> {
+  FileListing? _listing;
+  FileTree? _tree;
+  String? _error;
+  bool _notWorktree = false;
+  bool _loading = false;
+  int _gen = 0;
+
+  /// 마지막으로 읽은 요청 root(세션 workspace)의 비교 키. 같으면 다시 읽지 않는다.
+  String? _readFor;
+
+  /// 파일 이름 검색어. 비어 있으면 트리를 보여 준다.
+  final _search = TextEditingController();
+  String _query = '';
+
+  /// 검색 색인. 처음 검색할 때 만들고 목록을 다시 받으면 버린다(검색을 안 쓰면 메모리를 쓰지 않는다).
+  FileIndex? _index;
+
+  /// 마지막 검색 결과와 그 검색어. 세션 상태가 바뀌어 다시 그릴 때 검색을 다시 하지 않는다.
+  String? _hitsFor;
+  List<String> _hits = const [];
+
+  /// 지금 보이는 트리 줄. 목록을 받거나 폴더를 펴고 접을 때만 다시 만든다.
+  List<FileRow>? _rows;
+
+  List<String> _searchHits(FileListing listing) {
+    if (_hitsFor != _query) {
+      _hits = (_index ??= FileIndex(listing.files)).search(_query);
+      _hitsFor = _query;
+    }
+    return _hits;
+  }
+
+  /// 목록이 바뀌면 그 목록에서 만든 것(색인, 검색 결과, 보이는 줄)을 버린다.
+  void _dropDerived() {
+    _index = null;
+    _hitsFor = null;
+    _hits = const [];
+    _rows = null;
+  }
+
+  BoardController get c => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _setQuery(String q) => setState(() => _query = q);
+
+  void _clearQuery() {
+    _search.clear();
+    _setQuery('');
+  }
+
+  @override
+  void didUpdateWidget(FilesTab old) {
+    super.didUpdateWidget(old);
+    if (old.reload != widget.reload ||
+        old.projectId != widget.projectId ||
+        pathKey(widget.session.workspace) != _readFor) {
+      _load();
+    }
+  }
+
+  Future<void> _load() async {
+    final requested = widget.session.workspace;
+    final key = pathKey(requested);
+    if (_readFor != key) {
+      _listing = null;
+      _tree = null;
+      _dropDerived();
+      // 다른 worktree로 바뀌면 검색어도 지운다.
+      _search.clear();
+      _query = '';
+    }
+    _readFor = key;
+    final gen = ++_gen;
+    setState(() => _loading = true);
+    try {
+      final l = await c.fetchFiles(widget.projectId, requested);
+      if (!mounted || gen != _gen) return;
+      setState(() {
+        _listing = l;
+        _tree = FileTree.build(l.files);
+        _dropDerived();
+        _error = null;
+        _notWorktree = false;
+        _loading = false;
+      });
+    } on Object catch (e) {
+      if (!mounted || gen != _gen) return;
+      setState(() {
+        _notWorktree = e is ApiException && e.statusCode == 400;
+        _error = L.filesLoadFailed(describeApiError(e));
+        _loading = false;
+      });
+    }
+  }
+
+  void _toggle(String root, String dir) {
+    final open = c.expandedDirs(root);
+    setState(() {
+      open.contains(dir) ? open.remove(dir) : open.add(dir);
+      _rows = null;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final listing = _listing;
+    final tree = _tree;
+    final s = widget.session;
+    final head = Padding(
+      padding: const EdgeInsets.fromLTRB(S.s3, S.s2, S.s2, S.s1),
+      child: Row(
+        children: [
+          Icon(Icons.call_split, size: 13, color: p.muted),
+          const SizedBox(width: S.s1 + 2),
+          Expanded(
+            child: Tooltip(
+              message: listing?.root ?? s.workspace,
+              waitDuration: const Duration(milliseconds: 600),
+              child: Text(
+                L.filesCurrent(s.branch ?? lastSegment(listing?.root ?? s.workspace)),
+                key: const ValueKey('files-current'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: F.text(size: 12, color: p.muted),
+              ),
+            ),
+          ),
+          if (_loading) RunSpinner(color: p.muted),
+        ],
+      ),
+    );
+    Widget body;
+    if (_notWorktree) {
+      body = _line(context, L.filesNotWorktree, p.muted);
+    } else if (_error case final e? when listing == null) {
+      body = _line(context, e, p.bad);
+    } else if (listing == null || tree == null) {
+      body = const SizedBox.shrink();
+    } else if (listing.files.isEmpty) {
+      body = _line(context, L.filesEmpty, p.muted);
+    } else if (_query.trim().isNotEmpty) {
+      final root = listing.root;
+      final hits = _searchHits(listing);
+      body = hits.isEmpty
+          ? _line(context, L.filesNoMatch, p.muted)
+          : ListView.builder(
+              key: const ValueKey('files-search-results'),
+              padding: const EdgeInsets.only(bottom: S.s2),
+              itemExtent: _rowHeight,
+              itemCount: hits.length,
+              itemBuilder: (context, i) {
+                final path = hits[i];
+                final cut = path.lastIndexOf('/');
+                return _FileRowTile(
+                  key: ValueKey('file-$path'),
+                  name: path.substring(cut + 1),
+                  path: path,
+                  isDir: false,
+                  depth: 0,
+                  expanded: false,
+                  detail: cut < 0 ? null : path.substring(0, cut),
+                  mention: mentionState(s, root, path),
+                  onTap: () => unawaited(
+                    showFileSheet(context, controller: c, projectId: widget.projectId, root: root, path: path),
+                  ),
+                  onMention: () => c.insertMention(s, path),
+                );
+              },
+            );
+    } else {
+      final root = listing.root;
+      final rows = _rows ??= tree.visible(c.expandedDirs(root));
+      body = ListView.builder(
+        key: const ValueKey('files-list'),
+        padding: const EdgeInsets.only(bottom: S.s2),
+        itemExtent: _rowHeight,
+        itemCount: rows.length + (listing.truncated ? 1 : 0),
+        itemBuilder: (context, i) {
+          if (i == rows.length) {
+            return Padding(
+              padding: const EdgeInsets.symmetric(horizontal: S.s3),
+              child: Text(
+                L.filesTruncated,
+                key: const ValueKey('files-truncated'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: F.text(size: 11.5, color: p.muted),
+              ),
+            );
+          }
+          final r = rows[i];
+          return _FileRowTile(
+            key: ValueKey('file-${r.node.path}'),
+            name: r.node.name,
+            path: r.node.path,
+            isDir: r.node.isDir,
+            depth: r.depth,
+            expanded: r.node.isDir && c.expandedDirs(root).contains(r.node.path),
+            mention: mentionState(s, root, r.node.path),
+            onTap: r.node.isDir
+                ? () => _toggle(root, r.node.path)
+                : () => unawaited(
+                    showFileSheet(context, controller: c, projectId: widget.projectId, root: root, path: r.node.path),
+                  ),
+            onMention: () => c.insertMention(s, r.node.path),
+          );
+        },
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        head,
+        if (listing != null && listing.files.isNotEmpty && !_notWorktree) _searchField(context),
+        // 목록이 있는데 다시 읽기가 실패하면 목록은 두고 오류 한 줄만 더한다.
+        if (_error case final e? when listing != null && !_notWorktree) _line(context, e, p.bad),
+        Expanded(child: body),
+      ],
+    );
+  }
+
+  Widget _line(BuildContext context, String text, Color color) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: S.s3, vertical: S.s1),
+    child: Text(text, style: F.text(size: 12, color: color)),
+  );
+
+  /// 파일 이름 검색칸. 이미 받은 목록을 앱에서 거른다(서버를 부르지 않는다). Esc로 지운다.
+  Widget _searchField(BuildContext context) {
+    final p = context.pal;
+    OutlineInputBorder border(Color c) =>
+        OutlineInputBorder(borderRadius: BorderRadius.circular(R.sm), borderSide: BorderSide(color: c));
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(S.s2, 0, S.s2, S.s1 + 2),
+      child: CallbackShortcuts(
+        bindings: {const SingleActivator(LogicalKeyboardKey.escape): _clearQuery},
+        child: TextField(
+          key: const ValueKey('files-search'),
+          controller: _search,
+          onChanged: _setQuery,
+          style: F.text(size: 12.5, color: p.fg),
+          cursorColor: p.accent,
+          autocorrect: false,
+          enableSuggestions: false,
+          decoration: InputDecoration(
+            isDense: true,
+            hintText: L.filesSearchHint,
+            hintStyle: F.text(size: 12.5, color: p.faint),
+            filled: true,
+            fillColor: p.bg,
+            prefixIcon: Icon(Icons.search, size: 15, color: p.muted),
+            prefixIconConstraints: const BoxConstraints(minWidth: 30, minHeight: 0),
+            suffixIcon: _query.isEmpty
+                ? null
+                : PwIconButton(
+                    key: const ValueKey('files-search-clear'),
+                    icon: Icons.close,
+                    tooltip: L.filesSearchClear,
+                    onPressed: _clearQuery,
+                  ),
+            suffixIconConstraints: const BoxConstraints(minWidth: 0, minHeight: 0),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+            enabledBorder: border(p.line),
+            focusedBorder: border(p.accent),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// [@ 세션에 넣기] 버튼. 상태가 [MentionState.hidden]이면 그리지 않는다.
+class MentionButton extends StatelessWidget {
+  const MentionButton({super.key, required this.state, required this.onPressed});
+  final MentionState state;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final (tip, enabled) = switch (state) {
+      MentionState.ready => (L.fileMention, true),
+      MentionState.waiting => (L.fileMentionWaiting, false),
+      MentionState.starting => (L.fileMentionStarting, false),
+      MentionState.space => (L.fileMentionSpace, false),
+      MentionState.hidden => ('', false),
+    };
+    if (state == MentionState.hidden) return const SizedBox.shrink();
+    return PwIconButton(icon: Icons.alternate_email, tooltip: tip, onPressed: enabled ? onPressed : null);
+  }
+}
+
+/// [경로 복사]. 누르면 잠깐 체크 표시.
+class CopyPathButton extends StatefulWidget {
+  const CopyPathButton({super.key, required this.path});
+  final String path;
+
+  @override
+  State<CopyPathButton> createState() => _CopyPathButtonState();
+}
+
+class _CopyPathButtonState extends State<CopyPathButton> {
+  bool _copied = false;
+  Timer? _timer;
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _copy() async {
+    await Clipboard.setData(ClipboardData(text: widget.path));
+    if (!mounted) return;
+    setState(() => _copied = true);
+    _timer?.cancel();
+    _timer = Timer(const Duration(milliseconds: 1500), () {
+      if (mounted) setState(() => _copied = false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => PwIconButton(
+    icon: _copied ? Icons.check : Icons.copy_rounded,
+    tooltip: _copied ? L.copied : L.fileCopyPath,
+    onPressed: _copy,
+  );
+}
+
+class _FileRowTile extends StatefulWidget {
+  const _FileRowTile({
+    super.key,
+    required this.name,
+    required this.path,
+    required this.isDir,
+    required this.depth,
+    required this.expanded,
+    required this.mention,
+    required this.onTap,
+    required this.onMention,
+    this.detail,
+  });
+  final String name;
+
+  /// root 기준 상대 경로(`/`).
+  final String path;
+  final bool isDir;
+  final int depth;
+  final bool expanded;
+
+  /// 이름 뒤에 흐리게 붙는 글자 (검색 결과의 폴더 경로).
+  final String? detail;
+  final MentionState mention;
+  final VoidCallback onTap;
+  final VoidCallback onMention;
+
+  @override
+  State<_FileRowTile> createState() => _FileRowTileState();
+}
+
+class _FileRowTileState extends State<_FileRowTile> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final w = widget;
+    final detail = w.detail;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: HoverSurface(
+        onTap: widget.onTap,
+        color: const Color(0x00000000),
+        noBorder: true,
+        radius: 0,
+        padding: EdgeInsets.only(left: S.s2 + w.depth * 12.0, right: S.s1),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 14,
+              child: w.isDir ? Icon(w.expanded ? Icons.expand_more : Icons.chevron_right, size: 14, color: p.muted) : null,
+            ),
+            const SizedBox(width: 2),
+            Icon(
+              w.isDir ? (w.expanded ? Icons.folder_open_outlined : Icons.folder_outlined) : Icons.description_outlined,
+              size: 14,
+              color: w.isDir ? p.accent : p.muted,
+            ),
+            const SizedBox(width: S.s1 + 2),
+            Expanded(
+              child: Text.rich(
+                TextSpan(
+                  text: w.name,
+                  children: [
+                    if (detail != null) TextSpan(text: '  $detail', style: F.text(size: 11.5, color: p.faint)),
+                  ],
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: F.text(size: 12.5, color: p.fg2),
+              ),
+            ),
+            if (_hover) ...[
+              MentionButton(state: w.mention, onPressed: w.onMention),
+              CopyPathButton(path: w.path),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}

@@ -6,7 +6,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/types.dart';
+import 'package:pitwall_app/state/board_controller.dart' show RightPanelTab;
 import 'package:pitwall_app/ui/board_view.dart' show BoardGrid, FocusView, MainArea;
+import 'package:pitwall_app/ui/files_tab.dart' show FilesTab;
 import 'package:pitwall_app/ui/focus_screen.dart' show FocusScreen;
 import 'package:pitwall_app/ui/right_panel.dart' show RightPanel;
 import 'package:pitwall_app/ui/session_card.dart' show SessionCard;
@@ -104,5 +106,37 @@ void main() {
     await live(tester, c, session('oooo1111', activity: 'Bash: after'));
     expect(find.text('Bash: after'), findsOneWidget);
     expect(identical(tester.widget(find.byType(FocusView)), view), isTrue);
+  });
+
+  testWidgets('오른쪽 패널 [파일]/[worktree] 탭: 탭 전환은 바로 보이고, 활동만 바뀌면 어느 탭도 다시 빌드하지 않는다', (tester) async {
+    final c = await pumpApp(tester, sessions: [owned('tttt1111', activity: 'Bash: a'), owned('uuuu2222')]);
+    c.openSession(c.board.byKey('tttt1111')!);
+    await tester.pump();
+    await tester.pump();
+    expect(c.rightPanelTab, RightPanelTab.files);
+    final files = tester.widget(find.byType(FilesTab));
+    for (var i = 0; i < 3; i++) {
+      await live(tester, c, owned('tttt1111', activity: 'Bash: files $i'));
+    }
+    expect(identical(tester.widget(find.byType(FilesTab)), files), isTrue, reason: '[파일] 탭은 그대로');
+
+    c.setRightPanelTab(RightPanelTab.worktrees);
+    await tester.pump();
+    await tester.pump();
+    expect(c.gitCalls, contains('p1'), reason: '[worktree] 탭으로 오면 바로 읽는다');
+    Widget panelChild() => tester.widget(find.descendant(of: find.byType(RightPanel), matching: find.byType(Container)).first);
+    final panel = panelChild();
+    final calls = c.gitCalls.length;
+    for (var i = 0; i < 3; i++) {
+      await live(tester, c, owned('uuuu2222', activity: 'Read: wt $i'));
+    }
+    expect(identical(panelChild(), panel), isTrue);
+    expect(c.gitCalls, hasLength(calls), reason: '활동만 바뀌면 git 요약을 다시 읽지 않는다');
+
+    c.setRightPanelTab(RightPanelTab.files);
+    await tester.pump();
+    await tester.pump();
+    expect(c.rightPanelTab, RightPanelTab.files);
+    expect(identical(panelChild(), panel), isFalse, reason: '탭 전환은 다시 그린다');
   });
 }
