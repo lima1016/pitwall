@@ -585,7 +585,13 @@ class _ProjectRowState extends State<_ProjectRow> {
       padding: const EdgeInsets.only(bottom: 2),
       child: MouseRegion(
         onEnter: (_) => setState(() => _hover = true),
-        onExit: (_) => setState(() => _hover = false),
+        // 마우스가 떠나면 포커스로 켜 둔 것도 끈다. 메뉴가 닫히며 [⋯]로 돌아온 포커스가
+        // 줄을 계속 켜 두면 다른 줄에 올렸을 때 두 줄이 같이 켜져 보인다 (웹 :focus-visible과 같은 뜻).
+        // 키보드로 옮긴 포커스는 다음 포커스 변화 때 다시 켜진다.
+        onExit: (_) => setState(() {
+          _hover = false;
+          _focusWithin = false;
+        }),
         child: Focus(
           canRequestFocus: false,
           skipTraversal: true,
