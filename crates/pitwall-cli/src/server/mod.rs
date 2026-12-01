@@ -1,5 +1,6 @@
 //! HTTP 서버. 항상 127.0.0.1에만 바인딩한다.
 
+mod accounts;
 mod api;
 pub mod auth;
 mod ws;
@@ -11,7 +12,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::middleware;
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use pitwall_core::launch::Launcher;
 use pitwall_core::memory::watch::MemoryWatcher;
 use pitwall_core::session::registry::Board;
@@ -73,6 +74,8 @@ pub struct AppState {
     pub claude_settings: Option<PathBuf>,
     /// hook 명령에 넣는 pitwall 실행 파일. 기본은 지금 서버 실행 파일. 테스트 빌드 기본값은 None.
     pub hook_exe: Option<PathBuf>,
+    /// 연결된 계정 (DESIGN.md M6.5, 7.3). 테스트 빌드 기본값은 임시 파일·메모리 저장·외부 요청 없음.
+    pub accounts: Arc<accounts::Accounts>,
 }
 
 impl AppState {
@@ -98,6 +101,11 @@ impl AppState {
                     .ok()
                     .map(|p| pitwall_core::paths::normalize(&p))
             },
+            accounts: Arc::new(if cfg!(test) {
+                accounts::Accounts::for_tests()
+            } else {
+                accounts::Accounts::system()
+            }),
         }
     }
 
@@ -182,6 +190,11 @@ pub fn router(state: AppState) -> Router {
             "/api/sessions/{id}/permission",
             post(api::answer_permission),
         )
+        .route("/api/accounts", get(accounts::list).post(accounts::add))
+        .route("/api/accounts/github/check", post(accounts::check_github))
+        .route("/api/accounts/{id}", delete(accounts::remove))
+        .route("/api/accounts/{id}/check", post(accounts::check))
+        .route("/api/accounts/{id}/token", put(accounts::replace_token))
         .route("/api/hooks/status", get(api::hooks_status))
         .route("/api/hooks/preview", get(api::hooks_preview))
         .route("/api/hooks/install", post(api::hooks_install))
