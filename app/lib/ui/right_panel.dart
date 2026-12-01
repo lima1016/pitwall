@@ -5,6 +5,7 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import '../api/client.dart' show ApiException;
 import '../api/launch_types.dart';
 import '../api/project_types.dart';
 import '../api/types.dart';
@@ -14,6 +15,7 @@ import '../state/memory_editor.dart' show describeApiError;
 import '../theme/tokens.dart';
 import 'common.dart';
 import 'files_tab.dart';
+import 'dialog_kit.dart' show showConfirm;
 import 'new_session_dialog.dart';
 import 'stop_confirm.dart';
 
@@ -101,6 +103,12 @@ class _RightPanelState extends State<RightPanel> {
   bool _filesOpened = false;
 
   bool get _onWorktrees => c.rightPanelTab == RightPanelTab.worktrees;
+  /// 합치기·정리 결과 한 줄 (DESIGN.md M6.1). [_opFailed]면 오류 색.
+  String? _opMessage;
+  bool _opFailed = false;
+
+  /// 합치기·정리 중인 worktree 경로 키. 그 카드 버튼을 끈다.
+  final _working = <String>{};
 
   BoardController get c => widget.controller;
 
@@ -128,6 +136,7 @@ class _RightPanelState extends State<RightPanel> {
       _error = null;
       _startError = null;
       _readProject = null;
+      _opMessage = null;
       if (_onWorktrees) _load();
     }
   }
@@ -207,6 +216,72 @@ class _RightPanelState extends State<RightPanel> {
       if (mounted) setState(() => _starting.remove(k));
     }
   }
+
+  /// [main에 합치기]·[정리] 공통: 확인 창 → 요청 1건 → 결과 한 줄 → git 요약 다시 읽기.
+  /// 확인 창에서 누르지 않으면 아무것도 보내지 않는다 (DESIGN.md M6.1 "worktree 동작").
+  Future<void> _op(
+    Worktree w, {
+    required String title,
+    required String body,
+    required String confirmLabel,
+    required bool danger,
+    required Future<String> Function() run,
+  }) async {
+    final k = pathKey(w.path);
+    if (_working.contains(k)) return;
+    final ok = await showConfirm(context, title: title, body: body, confirmLabel: confirmLabel, danger: danger);
+    if (!ok || !mounted) return;
+    setState(() {
+      _working.add(k);
+      _opMessage = null;
+    });
+    String message;
+    var failed = false;
+    try {
+      message = await run();
+    } on Object catch (e) {
+      failed = true;
+      final conflicts = e is ApiException ? WorktreeConflict.from(e.body) : null;
+      message = conflicts != null && conflicts.isNotEmpty
+          ? L.rpConflict(_fileList(conflicts))
+          : L.rpOpFailed(c.errorText(e));
+    }
+    if (!mounted) return;
+    setState(() {
+      _working.remove(k);
+      _opMessage = message;
+      _opFailed = failed;
+    });
+    await _load();
+  }
+
+  /// 충돌 파일은 다섯 개까지만 적고 나머지는 수로.
+  static String _fileList(List<String> files) =>
+      files.length <= 5 ? files.join(', ') : '${files.take(5).join(', ')} +${files.length - 5}';
+
+  Future<void> _merge(ProjectSummary pr, Worktree w, String branch, String into) => _op(
+    w,
+    title: L.rpMergeTitle,
+    body: L.rpMergeConfirm(branch, into),
+    confirmLabel: L.rpMerge(into),
+    danger: false,
+    run: () async {
+      final m = await c.mergeWorktree(pr.id, w.path);
+      return m.upToDate ? L.rpUpToDate(m.branch, m.into) : L.rpMerged(m.branch, m.into);
+    },
+  );
+
+  Future<void> _cleanup(ProjectSummary pr, Worktree w) => _op(
+    w,
+    title: L.rpCleanup,
+    body: L.rpCleanupConfirm(w.path),
+    confirmLabel: L.rpCleanup,
+    danger: true,
+    run: () async {
+      final r = await c.removeWorktree(pr.id, w.path);
+      return r.branchDeleted ? L.rpCleaned(r.branch) : L.rpCleanedKeptBranch(r.branch);
+    },
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -307,8 +382,10 @@ class _RightPanelState extends State<RightPanel> {
         const SizedBox(height: S.s2),
         if (_error case final e?) _line(context, e, p.bad),
         if (_startError case final e?) _line(context, e, p.bad),
+        if (_opMessage case final m?)
+          KeyedSubtree(key: const ValueKey('wt-op-message'), child: _line(context, m, _opFailed ? p.bad : p.fg2)),
         for (final w in trees) ...[
-          _card(context, pr, w, pathKey(w.path) == mainKey),
+          _card(context, pr, w, pathKey(w.path) == mainKey, git?.branch),
           const SizedBox(height: S.s2),
         ],
       ],
@@ -332,9 +409,14 @@ class _RightPanelState extends State<RightPanel> {
     child: Text(text, style: F.text(size: 12, color: color)),
   );
 
-  Widget _card(BuildContext context, ProjectSummary pr, Worktree w, bool main) {
+  /// [into]는 메인 폴더의 지금 브랜치(합치기 대상). detached면 null이라 [합치기]를 끈다.
+  Widget _card(BuildContext context, ProjectSummary pr, Worktree w, bool main, String? into) {
     final p = context.pal;
     final k = pathKey(w.path);
+    final branch = w.branch;
+    // 메인 폴더·detached·bare에는 합치기·정리가 없다 (DESIGN.md M6.1).
+    final ops = !main && !w.detached && !w.bare && branch != null;
+    final busy = _working.contains(k);
     final sessions = [
       for (final s in c.board.sessions)
         if (s.projectId == pr.id && pathKey(s.workspace) == k) s,
@@ -374,6 +456,23 @@ class _RightPanelState extends State<RightPanel> {
                     border: Border.all(color: p.line),
                   ),
                   child: Text(L.newLocMain, maxLines: 1, style: F.text(size: 10.5, color: p.muted)),
+                ),
+              ],
+              // 합치기·정리는 머리줄 오른쪽 끝 아이콘. 브랜치 이름이 줄어들고 버튼은 늘 보인다.
+              if (ops) ...[
+                const Spacer(),
+                if (busy) Padding(padding: const EdgeInsets.only(right: S.s1), child: RunSpinner(color: p.muted)),
+                PwIconButton(
+                  key: ValueKey('wt-merge-$k'),
+                  icon: Icons.merge,
+                  tooltip: L.rpMerge(into ?? 'main'),
+                  onPressed: busy || into == null || into == branch ? null : () => _merge(pr, w, branch, into),
+                ),
+                PwIconButton(
+                  key: ValueKey('wt-cleanup-$k'),
+                  icon: Icons.delete_outline,
+                  tooltip: L.rpCleanup,
+                  onPressed: busy ? null : () => _cleanup(pr, w),
                 ),
               ],
             ],

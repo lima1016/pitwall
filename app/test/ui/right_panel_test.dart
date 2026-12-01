@@ -175,6 +175,105 @@ void main() {
       expect(c.answers, isEmpty);
     });
 
+    group('합치기·정리 (M6.1)', () {
+      Finder mergeOf(String path) => find.byKey(ValueKey('wt-merge-${pathKey(path)}'));
+      Finder cleanupOf(String path) => find.byKey(ValueKey('wt-cleanup-${pathKey(path)}'));
+      final message = find.byKey(const ValueKey('wt-op-message'));
+
+      testWidgets('브랜치 worktree 카드에만 있다. 메인 폴더·detached에는 없다', (tester) async {
+        await pumpWithGit(tester, sessions: [session('obsa1111')]);
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        expect(mergeOf('C:/git/app-login'), findsOneWidget);
+        expect(cleanupOf('C:/git/app-login'), findsOneWidget);
+        expect(mergeOf(r'C:\gitpp'), findsNothing);
+        expect(cleanupOf(r'C:\gitpp'), findsNothing);
+        expect(mergeOf('C:/git/app-x'), findsNothing);
+        expect(cleanupOf('C:/git/app-x'), findsNothing);
+      });
+
+      testWidgets('[합치기]: 확인 창 [취소]면 0건, [합치기]면 1건. 결과 한 줄과 git 다시 읽기', (tester) async {
+        final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+        c.onMerge = (path) async => const WorktreeMerged(upToDate: false, branch: 'feat/login', into: 'main');
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        final reads = c.gitCalls.length;
+
+        await tester.tap(mergeOf('C:/git/app-login'));
+        await tester.pumpAndSettle();
+        expect(find.text(ko.rpMergeConfirm('feat/login', 'main')), findsOneWidget);
+        await tester.tap(find.text(ko.permCancel));
+        await tester.pumpAndSettle();
+        expect(c.worktreeOps, isEmpty);
+
+        await tester.tap(mergeOf('C:/git/app-login'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pumpAndSettle();
+        expect(c.worktreeOps, [('merge', 'C:/git/app-login')]);
+        expect(find.text(ko.rpMerged('feat/login', 'main')), findsOneWidget);
+        expect(c.gitCalls.length, reads + 1);
+      });
+
+      testWidgets('충돌이면 파일 목록을 보여 준다', (tester) async {
+        final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+        c.onMerge = (path) => Future.error(
+          const ApiException(409, 'merge conflict in 1 file(s); the merge was undone', {
+            'error': 'merge conflict',
+            'conflicts': ['src/a.rs'],
+          }),
+        );
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await tester.tap(mergeOf('C:/git/app-login'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pumpAndSettle();
+        expect(find.text(ko.rpConflict('src/a.rs')), findsOneWidget);
+      });
+
+      testWidgets('메인 폴더가 detached면 [합치기]가 꺼져 있다', (tester) async {
+        final c = await pumpWithGit(
+          tester,
+          sessions: [session('obsa1111')],
+          git: GitSummary(
+            branch: null,
+            worktrees: summary().worktrees,
+            changedFiles: 0,
+            recentCommits: const [],
+          ),
+        );
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await tester.tap(mergeOf('C:/git/app-login'), warnIfMissed: false);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('confirm-ok')), findsNothing);
+        expect(c.worktreeOps, isEmpty);
+      });
+
+      testWidgets('[정리]: 확인 창에서 눌러야 1건. 안 합쳐진 브랜치는 남겼다고 알린다. 막히면 서버 문구', (tester) async {
+        final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+        c.onRemove = (path) async => const WorktreeRemoved(branch: 'feat/api', branchDeleted: false);
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await tester.tap(cleanupOf('C:/git/app-api'));
+        await tester.pumpAndSettle();
+        expect(find.text(ko.rpCleanupConfirm('C:/git/app-api')), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pumpAndSettle();
+        expect(c.worktreeOps, [('remove', 'C:/git/app-api')]);
+        expect(find.text(ko.rpCleanedKeptBranch('feat/api')), findsOneWidget);
+
+        c.onRemove = (path) => Future.error(const ApiException(409, 'a session is still running'));
+        await tester.tap(cleanupOf('C:/git/app-login'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pumpAndSettle();
+        expect(message, findsOneWidget);
+        expect(find.textContaining('a session is still running'), findsOneWidget);
+      });
+    });
+
     testWidgets('[새 worktree…]는 그 프로젝트를 고른 새 세션 창을 연다', (tester) async {
       await pumpWithGit(tester, sessions: [session('obsa1111')]);
       await open(tester, 'obsa1111');

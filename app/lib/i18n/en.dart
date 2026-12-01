@@ -209,6 +209,30 @@ class EnStrings extends Strings {
   @override
   String fileLoadFailed(String m) => 'Could not read the file: $m';
   @override
+  String rpMerge(String into) => 'Merge into $into';
+  @override
+  final rpMergeTitle = 'Merge branch';
+  @override
+  String rpMergeConfirm(String branch, String into) =>
+      'Merge $branch into $into in the main folder (git merge --no-ff). On a conflict the merge is undone and only the conflicting files are listed.';
+  @override
+  String rpMerged(String branch, String into) => 'Merged $branch into $into.';
+  @override
+  String rpUpToDate(String branch, String into) => '$branch is already merged into $into.';
+  @override
+  String rpConflict(String files) => 'Conflict, so the merge was undone. Conflicting files: $files';
+  @override
+  final rpCleanup = 'Clean up worktree';
+  @override
+  String rpCleanupConfirm(String path) =>
+      'Delete the folder $path (git worktree remove). A merged branch is deleted too; an unmerged branch is kept.';
+  @override
+  String rpCleaned(String branch) => 'Removed the worktree and the $branch branch.';
+  @override
+  String rpCleanedKeptBranch(String branch) => 'Removed the worktree. $branch is not merged yet, so the branch was kept.';
+  @override
+  String rpOpFailed(String m) => 'Could not do that: $m';
+  @override
   final hooksCardTitle = 'Connect Claude Code';
   @override
   final hooksCardTitleOutdated = 'Reconnect Claude Code';

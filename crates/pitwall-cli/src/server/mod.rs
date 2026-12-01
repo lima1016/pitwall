@@ -130,6 +130,14 @@ pub fn router(state: AppState) -> Router {
             get(api::get_memory).put(api::put_memory),
         )
         .route("/api/projects/{id}/git", get(api::get_git))
+        .route(
+            "/api/projects/{id}/worktrees/merge",
+            post(api::merge_worktree),
+        )
+        .route(
+            "/api/projects/{id}/worktrees/remove",
+            post(api::remove_worktree),
+        )
         .route("/api/projects/{id}/files", get(api::get_files))
         .route(
             "/api/projects/{id}/files/content",
@@ -987,13 +995,28 @@ mod tests {
         .await;
         read_output_until(&mut watcher, &id, "3345").await;
 
-        // detach한 연결에는 그 터미널 출력이 더 오지 않는다.
+        // detach한 연결에는 detach 뒤에 친 명령의 출력이 오지 않는다.
+        // detach 전에 이미 큐에 들어간 출력(예: 7234 뒤 셸 프롬프트 "$ ")은 올 수 있으니
+        // 메시지 종류가 아니라 내용으로 본다.
+        use base64::Engine;
+        let mut after_detach = Vec::new();
         let quiet_until = tokio::time::Instant::now() + Duration::from_millis(1500);
         while let Ok(Some(Ok(msg))) = tokio::time::timeout_at(quiet_until, ws.next()).await {
             let Ok(text) = msg.to_text() else { continue };
             let v: serde_json::Value = serde_json::from_str(text).unwrap();
-            assert_ne!(v["type"], "pty.output", "detach 뒤 출력: {v}");
+            if v["type"] == "pty.output" {
+                after_detach.extend(
+                    base64::engine::general_purpose::STANDARD
+                        .decode(v["data"].as_str().unwrap())
+                        .unwrap(),
+                );
+            }
         }
+        let after_detach = String::from_utf8_lossy(&after_detach);
+        assert!(
+            !after_detach.contains("2345") && !after_detach.contains("3345"),
+            "detach 뒤 출력: {after_detach:?}"
+        );
 
         // 다시 attach하면 링버퍼부터 온다.
         ws_send(&mut ws, json!({"type": "pty.attach", "session_id": id})).await;
@@ -1738,6 +1761,108 @@ mod tests {
         let (s, _, body) = send(&st, get(&format!("/api/projects/{other}/git"))).await;
         assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
         assert!(parse(&body)["error"].is_string());
+    }
+
+    // ---- worktree 합치기·정리 (DESIGN.md M6.1 "worktree 동작") ----
+
+    fn git_ok(dir: &std::path::Path, args: &[&str]) {
+        let ok = pitwall_core::process::command("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "git {args:?}");
+    }
+
+    /// 프로젝트 저장소에 `branch` worktree를 만들고 `file`을 커밋한다.
+    fn worktree_with_commit(
+        repo: &std::path::Path,
+        branch: &str,
+        file: &str,
+        content: &str,
+    ) -> std::path::PathBuf {
+        let wt = repo.with_file_name(format!("app-{branch}"));
+        git_ok(
+            repo,
+            &["worktree", "add", "-q", "-b", branch, wt.to_str().unwrap()],
+        );
+        std::fs::write(wt.join(file), content).unwrap();
+        git_ok(&wt, &["add", file]);
+        git_ok(&wt, &["commit", "-q", "-m", file]);
+        wt
+    }
+
+    fn worktree_req(id: &str, action: &str, path: &std::path::Path) -> Request<Body> {
+        authed("POST", &format!("/api/projects/{id}/worktrees/{action}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(json_body(json!({ "path": path })))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn worktree_merge_and_remove_routes() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (repo, id) = repo_project(&st, dir.path());
+        git_ok(&repo, &["config", "user.name", "t"]);
+        git_ok(&repo, &["config", "user.email", "t@example.com"]);
+        git_ok(&repo, &["config", "commit.gpgsign", "false"]);
+        let done = worktree_with_commit(&repo, "done", "d.txt", "d");
+
+        // 토큰 없음 401, 없는 프로젝트 404, 메인 폴더 400.
+        let r = req("POST", &format!("/api/projects/{id}/worktrees/merge"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(json_body(json!({ "path": done })))
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            send(&st, worktree_req("nope", "merge", &done)).await.0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            send(&st, worktree_req(&id, "remove", &repo)).await.0,
+            StatusCode::BAD_REQUEST
+        );
+
+        let (s, _, body) = send(&st, worktree_req(&id, "merge", &done)).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(parse(&body)["result"], "merged");
+        assert_eq!(parse(&body)["branch"], "done");
+        assert!(repo.join("d.txt").exists());
+
+        // 그 worktree에서 끝나지 않은 세션이 있으면 정리 409.
+        let tag = uuid::Uuid::new_v4();
+        st.board
+            .register_owned(tag, done.clone(), None, chrono::Utc::now());
+        let (s, _, body) = send(&st, worktree_req(&id, "remove", &done)).await;
+        assert_eq!(s, StatusCode::CONFLICT, "{body}");
+        assert!(done.is_dir());
+
+        // 세션 없는 worktree: 지우고, 합쳐졌으니 브랜치도 지운다.
+        let other = worktree_with_commit(&repo, "other", "o.txt", "o");
+        git_ok(&repo, &["merge", "-q", "--no-edit", "other"]);
+        let (s, _, body) = send(&st, worktree_req(&id, "remove", &other)).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(parse(&body)["branch_deleted"], true);
+        assert!(!other.exists());
+
+        // 충돌: 409 + 파일 목록, 메인 폴더는 그대로.
+        let clash = worktree_with_commit(&repo, "clash", "c.txt", "feat\n");
+        std::fs::write(repo.join("c.txt"), "main\n").unwrap();
+        git_ok(&repo, &["add", "c.txt"]);
+        git_ok(&repo, &["commit", "-q", "-m", "c"]);
+        let (s, _, body) = send(&st, worktree_req(&id, "merge", &clash)).await;
+        assert_eq!(s, StatusCode::CONFLICT, "{body}");
+        assert_eq!(parse(&body)["conflicts"], json!(["c.txt"]));
+        // merge --abort가 core.autocrlf에 따라 CRLF로 다시 쓸 수 있으니 줄끝은 보지 않는다.
+        assert_eq!(
+            std::fs::read_to_string(repo.join("c.txt"))
+                .unwrap()
+                .replace("\r\n", "\n"),
+            "main\n"
+        );
     }
 
     // ---- 읽기 전용 파일 API (DESIGN.md 6.1 "파일 API 세부") ----

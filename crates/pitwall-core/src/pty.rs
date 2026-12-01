@@ -13,6 +13,8 @@ use uuid::Uuid;
 
 /// spawn한 프로세스에 심는 환경 변수. `pitwall hook`이 읽어서 서버로 보낸다.
 pub const SESSION_TAG_ENV: &str = "PITWALL_SESSION_TAG";
+/// Claude Code를 fullscreen 렌더러로 띄우는 환경 변수 (DESIGN.md 4.5).
+pub const FULLSCREEN_ENV: &str = "CLAUDE_CODE_NO_FLICKER";
 /// 세션마다 보관하는 최근 출력 크기.
 pub const RING_CAPACITY: usize = 256 * 1024;
 /// 끝난 PTY(마지막 화면용 링버퍼)를 몇 개까지 남길지 (DESIGN.md M6.7). 오래된 것부터 지운다.
@@ -20,6 +22,11 @@ pub const KEEP_EXITED: usize = 16;
 /// 실시간 출력 채널 크기 (조각 수). 이보다 밀린 구독자는 중간 출력을 놓친다.
 const LIVE_CAPACITY: usize = 1024;
 const READ_CHUNK: usize = 8 * 1024;
+
+/// 자식에게 넣을 [`FULLSCREEN_ENV`] 값. 사용자가 이미 정했으면(끄기 포함) 물려받은 값을 따른다.
+fn fullscreen_env(already_set: bool) -> Option<&'static str> {
+    (!already_set).then_some("1")
+}
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -158,7 +165,7 @@ impl PtyManager {
         }
     }
 
-    /// 프로세스를 띄운다. `SESSION_TAG_ENV=<tag>`를 넣는다.
+    /// 프로세스를 띄운다. `SESSION_TAG_ENV=<tag>`와 fullscreen 변수([`fullscreen_env`])를 넣는다.
     pub fn spawn(&self, tag: Uuid, spec: SpawnSpec, on_exit: ExitCallback) -> Result<(), PtyError> {
         let spawn_err = |e: &dyn std::fmt::Display| PtyError::Spawn(e.to_string());
         let pair = native_pty_system()
@@ -174,6 +181,9 @@ impl PtyManager {
         cmd.args(&spec.args);
         cmd.cwd(spec.cwd.as_os_str());
         cmd.env(SESSION_TAG_ENV, tag.to_string());
+        if let Some(value) = fullscreen_env(std::env::var_os(FULLSCREEN_ENV).is_some()) {
+            cmd.env(FULLSCREEN_ENV, value);
+        }
         // 브라우저 쪽은 xterm.js다.
         cmd.env("TERM", "xterm-256color");
 
@@ -455,6 +465,33 @@ mod tests {
                 Err(_) => std::thread::sleep(Duration::from_millis(20)),
             }
         }
+    }
+
+    #[test]
+    fn fullscreen_is_on_unless_the_user_already_chose() {
+        assert_eq!(fullscreen_env(false), Some("1"));
+        assert_eq!(fullscreen_env(true), None);
+    }
+
+    #[test]
+    fn fullscreen_env_reaches_the_terminal() {
+        // 테스트를 돌리는 환경에 이미 값이 있으면 물려받은 값을 따르므로 확인할 게 없다.
+        if std::env::var_os(FULLSCREEN_ENV).is_some() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let m = PtyManager::default();
+        let script = if cfg!(windows) {
+            "echo fullscreen=%CLAUDE_CODE_NO_FLICKER%."
+        } else {
+            "printf 'fullscreen=%s.\\n' \"$CLAUDE_CODE_NO_FLICKER\""
+        };
+        let (program, args) = shell(script);
+        let (tag, exited) = spawn(&m, spec(program, args, dir.path()));
+        let mut att = m.attach(tag).unwrap();
+        let text = wait_for_output(&mut att, "fullscreen=1.");
+        assert!(text.contains("fullscreen=1."), "{text:?}");
+        assert!(exited.recv_timeout(WAIT).unwrap());
     }
 
     #[test]
