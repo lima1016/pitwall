@@ -27,6 +27,34 @@ const STALE_CHECK_EVERY: Duration = Duration::from_secs(60);
 /// `pitwall hook`이 owned 세션 tag를 실어 보내는 헤더 (DESIGN.md 4.5).
 pub const TAG_HEADER: &str = "x-pitwall-session-tag";
 
+/// 세션 hook(`claude --settings`)에서 온 이벤트 표시 (DESIGN.md 4.5 "세션 hook").
+pub const SOURCE_HEADER: &str = "x-pitwall-hook-source";
+pub const SOURCE_SESSION: &str = "session";
+
+/// 세션 hook 설정 파일 이름. `runtime.json`과 같은 폴더에 둔다.
+const SESSION_HOOKS_FILE: &str = "session-hooks.json";
+
+/// 세션 hook을 켠 Launcher. 파일을 못 쓰거나 exe를 모르면 끈 채로 돌려준다(전역 hook에만 기댄다).
+fn session_hooked(
+    launcher: Launcher,
+    dir: Option<&std::path::Path>,
+    exe: Option<&std::path::Path>,
+) -> Launcher {
+    let (Some(dir), Some(exe)) = (dir, exe) else {
+        return launcher;
+    };
+    let path = dir.join(SESSION_HOOKS_FILE);
+    if let Err(e) = crate::init::write_session_settings(&path, exe) {
+        tracing::warn!("session hooks are disabled: {e}");
+        return launcher;
+    }
+    let launcher = launcher.with_session_settings(path);
+    if !launcher.uses_session_hooks() {
+        tracing::warn!("session hooks are disabled: the settings path has cmd special characters");
+    }
+    launcher
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub board: Arc<Board>,
@@ -221,7 +249,14 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
         println!("Could not open a browser. Open the URL above manually.");
     }
 
-    let launcher = Launcher::new(board.clone());
+    let exe = std::env::current_exe()
+        .ok()
+        .map(|p| pitwall_core::paths::normalize(&p));
+    let launcher = session_hooked(
+        Launcher::new(board.clone()),
+        runtime_path.parent(),
+        exe.as_deref(),
+    );
     let mut state = AppState::new(board.clone(), launcher, token, port);
     // 감시를 못 붙여도 서버는 뜬다. 패널은 새로 고침으로 볼 수 있다.
     match MemoryWatcher::new(board.events()) {
@@ -399,6 +434,100 @@ mod tests {
         assert_eq!(v[0]["id"], "s1");
         assert_eq!(v[0]["status"], "working");
         assert_eq!(v[0]["last_prompt"], "hi");
+    }
+
+    /// 세션 hook을 켜면 owned 세션 이벤트는 세션 hook(헤더 있음)으로만 받고, 전역 hook에서 온 같은 이벤트는 버린다.
+    /// tag 없는 바깥 세션 이벤트는 그대로 받는다 (DESIGN.md 4.5 "세션 hook").
+    #[tokio::test]
+    async fn session_hooks_drop_duplicate_global_events_for_owned_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        let board = Arc::new(Board::load(dir.path().join("config.toml")).unwrap());
+        let launcher = session_hooked(
+            Launcher::with_program(board.clone(), TEST_PROGRAM),
+            Some(dir.path()),
+            Some(std::path::Path::new(r"C:\tools\pitwall.exe")),
+        );
+        assert!(launcher.uses_session_hooks());
+        let written = std::fs::read_to_string(dir.path().join(SESSION_HOOKS_FILE)).unwrap();
+        assert!(written.contains("hook Stop --session"), "{written}");
+        let st = AppState::new(board, launcher, TOKEN.into(), 7311);
+        let tag = uuid::Uuid::new_v4();
+        st.board
+            .register_owned(tag, dir.path().to_owned(), None, chrono::Utc::now());
+
+        let prompt = |session: Option<&str>, tag: Option<String>| {
+            let mut r = authed("POST", "/hooks/UserPromptSubmit");
+            if let Some(t) = tag {
+                r = r.header(TAG_HEADER, t);
+            }
+            if let Some(src) = session {
+                r = r.header(SOURCE_HEADER, src);
+            }
+            r.body(json_body(
+                json!({"session_id": "c1", "cwd": dir.path(), "prompt": "hi"}),
+            ))
+            .unwrap()
+        };
+        let status_of = |st: AppState| async move {
+            let (_, _, body) = send(
+                &st,
+                authed("GET", "/api/sessions").body(Body::empty()).unwrap(),
+            )
+            .await;
+            serde_json::from_str::<serde_json::Value>(&body).unwrap()
+        };
+
+        // 전역 hook(헤더 없음): 버린다. 세션은 여전히 starting.
+        assert_eq!(
+            send(&st, prompt(None, Some(tag.to_string()))).await.0,
+            StatusCode::NO_CONTENT
+        );
+        let v = status_of(st.clone()).await;
+        assert_eq!(v.as_array().unwrap().len(), 1);
+        assert_eq!(v[0]["status"], "starting");
+
+        // 세션 hook(헤더 있음): 받는다.
+        send(&st, prompt(Some(SOURCE_SESSION), Some(tag.to_string()))).await;
+        let v = status_of(st.clone()).await;
+        assert_eq!(v[0]["id"], "c1");
+        assert_eq!(v[0]["status"], "working");
+
+        // 바깥 세션(tag 없음)은 헤더가 없어도 받는다.
+        let other = authed("POST", "/hooks/UserPromptSubmit")
+            .body(json_body(
+                json!({"session_id": "outside", "cwd": dir.path(), "prompt": "x"}),
+            ))
+            .unwrap();
+        send(&st, other).await;
+        let v = status_of(st).await;
+        assert_eq!(v.as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn session_hooks_stay_off_without_exe_or_writable_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let board = Arc::new(Board::load(dir.path().join("config.toml")).unwrap());
+        let off = session_hooked(
+            Launcher::with_program(board.clone(), TEST_PROGRAM),
+            Some(dir.path()),
+            None,
+        );
+        assert!(!off.uses_session_hooks());
+        let off = session_hooked(
+            Launcher::with_program(board.clone(), TEST_PROGRAM),
+            None,
+            Some(dir.path()),
+        );
+        assert!(!off.uses_session_hooks());
+        // 폴더 자리에 파일이 있으면 쓸 수 없다.
+        let blocker = dir.path().join("blocker");
+        std::fs::write(&blocker, "x").unwrap();
+        let off = session_hooked(
+            Launcher::with_program(board, TEST_PROGRAM),
+            Some(&blocker),
+            Some(std::path::Path::new("pitwall.exe")),
+        );
+        assert!(!off.uses_session_hooks());
     }
 
     /// owned 세션: tag 헤더가 있는 첫 hook이 Claude session_id와 묶는다.
