@@ -617,7 +617,7 @@ fn days_ok(days: u32) -> bool {
 }
 
 fn bad_days() -> Response {
-    error(StatusCode::BAD_REQUEST, "days must be 7, 14 or 30")
+    error(StatusCode::BAD_REQUEST, "days must be 1, 3 or 5")
 }
 
 fn disk_roots(st: &AppState) -> maintenance::DiskRoots {
@@ -644,7 +644,7 @@ pub struct DiskQuery {
 }
 
 pub async fn disk_scan(State(st): State<AppState>, Query(q): Query<DiskQuery>) -> Response {
-    let days = q.days.unwrap_or(7);
+    let days = q.days.unwrap_or(1);
     if !days_ok(days) {
         return bad_days();
     }

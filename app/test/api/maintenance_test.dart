@@ -96,8 +96,8 @@ void main() {
     tearDown(() => server.close(force: true));
 
     test('재기·정리·상태 경로와 본문', () async {
-      reply = {'days': 30, 'items': <Object?>[]};
-      expect((await api.diskScan(30)).days, 30);
+      reply = {'days': 5, 'items': <Object?>[]};
+      expect((await api.diskScan(5)).days, 5);
       reply = {'removed_files': 2};
       final r = await api.cleanDisk({DiskItemId.temp, DiskItemId.claudeCache}, 7);
       expect(r.removedFiles, 2);
@@ -105,7 +105,7 @@ void main() {
       expect((await api.serverStatus()).pid, 9);
 
       expect(seen[0].$1, 'GET');
-      expect(seen[0].$2, '/api/maintenance/disk?days=30');
+      expect(seen[0].$2, '/api/maintenance/disk?days=5');
       expect(seen[1].$1, 'POST');
       expect(seen[1].$2, '/api/maintenance/disk/clean');
       final body = seen[1].$3 as Map;

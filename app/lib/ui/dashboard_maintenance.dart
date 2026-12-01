@@ -12,7 +12,7 @@ import 'common.dart';
 import 'dashboard.dart';
 import 'dialog_kit.dart';
 
-const _days = [7, 14, 30];
+const _days = [1, 3, 5];
 
 /// 패널 안 한 줄 문구 (불러오는 중·실패).
 class _Note extends StatelessWidget {

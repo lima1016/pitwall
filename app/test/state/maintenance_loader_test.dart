@@ -67,7 +67,7 @@ void main() {
     final b = FakeBackend();
     final l = MaintenanceLoader(b);
     await l.refresh();
-    expect(b.scans, [7]);
+    expect(b.scans, [1]);
     expect(l.disk, isA<Loaded<DiskScan>>());
     expect(b.memoryPids, [77]);
     expect(l.serverMemory, 2048);
@@ -79,9 +79,9 @@ void main() {
     final b = FakeBackend();
     final l = MaintenanceLoader(b);
     await l.refresh();
-    await l.setDays(30);
-    expect(l.days, 30);
-    expect(b.scans, [7, 30]);
+    await l.setDays(5);
+    expect(l.days, 5);
+    expect(b.scans, [1, 5]);
   });
 
   test('늦게 온 옛 재기 응답은 버린다', () async {
@@ -91,10 +91,10 @@ void main() {
     b.hold = old;
     final first = l.refresh();
     b.hold = null;
-    await l.setDays(14);
-    old.complete(const DiskScan(days: 7, items: []));
+    await l.setDays(3);
+    old.complete(const DiskScan(days: 1, items: []));
     await first;
-    expect((l.disk as Loaded<DiskScan>).value.days, 14);
+    expect((l.disk as Loaded<DiskScan>).value.days, 3);
   });
 
   test('정리는 고른 항목과 기간으로 보내고 결과를 남긴 뒤 다시 잰다', () async {
@@ -105,7 +105,7 @@ void main() {
     l.toggle(DiskItemId.claudeTranscripts, true);
     await l.clean();
     expect(b.cleaned.single.$1, {DiskItemId.claudeCache, DiskItemId.claudeTranscripts, DiskItemId.pitwallBackups});
-    expect(b.cleaned.single.$2, 7);
+    expect(b.cleaned.single.$2, 1);
     expect(l.lastClean?.removedFiles, 3);
     expect(b.scans.length, 2);
   });

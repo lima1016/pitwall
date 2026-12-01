@@ -72,10 +72,10 @@ class DiskScan {
   final List<DiskItem> items;
 
   static DiskScan parse(Object? json) {
-    if (json is! Map) return const DiskScan(days: 7, items: []);
+    if (json is! Map) return const DiskScan(days: 1, items: []);
     final items = json['items'];
     return DiskScan(
-      days: json['days'] is int ? json['days'] as int : 7,
+      days: json['days'] is int ? json['days'] as int : 1,
       items: items is List ? items.map(DiskItem.parse).whereType<DiskItem>().toList() : const [],
     );
   }

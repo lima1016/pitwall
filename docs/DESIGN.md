@@ -420,7 +420,7 @@ enum PendingRequest {
 | GET | `/api/hooks/preview` | 설치하면 바뀔 내용. `{ settings_path, changes: [{ event, command, action: "add" \| "update" }], diff, backup }`(`backup` = 지금 파일이 있어 백업이 생긴다). 쓰지 않는다 |
 | POST | `/api/hooks/install` | 백업 후 병합해서 쓴다. `{ state, settings_path, changed, backup_path }`(`backup_path`는 백업이 없으면 null) |
 | POST | `/api/hooks/uninstall` | pitwall 항목만 지운다. 응답 모양은 install과 같다 |
-| GET | `/api/maintenance/disk?days=7` | 디스크 항목 다섯 개의 크기와 지울 수 있는 양 (M6.9). `days`는 7(기본)/14/30, 그 밖은 400. 재기·정리가 도는 중이면 409 |
+| GET | `/api/maintenance/disk?days=1` | 디스크 항목 다섯 개의 크기와 지울 수 있는 양 (M6.9). `days`는 1(기본)/3/5, 그 밖은 400. 재기·정리가 도는 중이면 409 |
 | POST | `/api/maintenance/disk/clean` | `{ ids, days }` 기간이 지난 파일만 지운다 (M6.9). `{ removed_files, removed_bytes, skipped_in_use, skipped_protected }`. 대상은 서버가 다시 고른다. 400·409는 위와 같다 |
 | GET | `/api/status` | pitwall 상태 (M6.9). `{ pid, uptime_secs, sessions_live, sessions_ended, ptys_live, ptys_exited, ring_bytes }` |
 
@@ -1041,7 +1041,7 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
     | `pitwall_backups` | `settings.json.pitwall-backup-*` (`pitwall init`이 만든 것) | 가장 최근 3개를 뺀 나머지 | 개수 |
     - 폴더 목록은 공식 문서(code.claude.com/docs/en/claude-directory, "Cleaned up automatically")가 Claude Code가 스스로 지우는 것으로 적은 경로만 고른다. 파일 이름과 수정 시각만 보고 내용은 읽지 않는다. `plans/`, `tasks/`, `uploads/`, `backups/`, `cache/`, `telemetry/`, `plugins/`는 넣지 않는다.
     - `claude_cache`는 기간만 본다(세션 id로 거르지 않는다). N일 넘게 살아 있는 세션의 셸 스냅샷이 지워질 수 있지만, Claude Code가 정상 종료 때 스스로 지우는 파일이라 다시 만들어진다(빌더 판단, 2026-12-01).
-    - 기간: 수정 시각이 N일보다 오래된 파일만 지운다. N은 7(기본)/14/30 중 고른다. 기간은 재기 요청마다 넘기고 저장하지 않는다.
+    - 기간: 수정 시각이 N일보다 오래된 파일만 지운다. N은 1(기본)/3/5 중 고른다(2026-12-01 사용자 결정, 처음 7/14/30에서 바꿈). 기간은 재기 요청마다 넘기고 저장하지 않는다.
     - 세션 보호: 세션 id(`<session_id>.jsonl`의 파일 이름, `file-history/<session_id>`의 폴더 이름)가 다음 중 하나면 기간과 상관없이 남긴다. ① 보드에 끝나지 않은 세션으로 있다 ② M6.3 "이어서 할 수 있는 세션" 목록에 있다(M6.3이 들어오기 전이면 이 규칙은 빈 목록) ③ 수정 시각이 기간 안이다.
     - 사용 중: 지우다가 실패하면(Windows에서 다른 프로세스가 연 파일, 권한 없음) 그 파일은 건너뛰고 셈만 한다. 다시 시도하지 않는다.
     - `%TEMP%` 확인: 서버가 받은 `temp_dir()`이 드라이브 루트, 홈과 같거나 홈의 상위, 마지막 이름에 `temp`·`tmp`가 없는 폴더면 `temp` 줄은 `root: null`·0으로 두고 지우지 않는다(환경 변수가 잘못돼 넓은 폴더를 가리킬 때를 막는다, 리뷰 2026-12-01).
@@ -1049,11 +1049,11 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
   - **worktree 정리**: 대시보드에 두지 않는다(2026-12-01 사용자 피드백, 결정 기록). "전체 세션"·프로젝트 보드의 오른쪽 worktree 패널(크게 보기의 M6.1 패널을 세션 없이, [worktree]만, 머리에 프로젝트 고르기)에서 보고 M6.1 [main에 합치기]·[정리]로 지운다. 따로 목록 API를 두지 않는다(M6.1 git 요약을 쓴다).
   - **pitwall 상태**: 서버 가동 시간, PID, 세션 수(살아 있음/끝남), PTY 수(살아 있음/끝남)와 링버퍼 합계 바이트, 앱 메모리(`ProcessInfo.currentRss`)와 서버 메모리. 서버 메모리는 새 Rust 의존성 없이 앱 runner 채널(`pitwall/desktop`)에 `processMemory {pid}` 메서드를 더해 얻는다(`OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `GetProcessMemoryInfo`의 `WorkingSetSize`, `processImageName`과 같은 방식). 앱은 콘솔 프로그램(`tasklist`)을 부르지 않는다(7.2 "자식 프로세스 창"). PID는 `runtime.json`의 값이고, 대시보드를 열 때와 [새로고침] 때만 부른다. 실패하면 "알 수 없음".
   - API (모두 토큰·Origin 검사 안, 6.1):
-    - `GET /api/maintenance/disk?days=7` → `{ days, items: [{ id, root, total_bytes, total_files, removable_bytes, removable_files, protected_files }] }`. 루트가 없으면 0으로 채운 줄.
+    - `GET /api/maintenance/disk?days=1` → `{ days, items: [{ id, root, total_bytes, total_files, removable_bytes, removable_files, protected_files }] }`. 루트가 없으면 0으로 채운 줄.
     - `POST /api/maintenance/disk/clean` `{ ids: [...], days }` → `{ removed_files, removed_bytes, skipped_in_use, skipped_protected }`. 지우는 대상은 서버가 그 자리에서 다시 고른다(재기 결과를 믿지 않는다).
     - worktree 지우기는 새 API를 두지 않고 M6.1의 `POST /api/projects/:id/worktrees/remove`를 쓴다.
     - `GET /api/status` → `{ pid, uptime_secs, sessions_live, sessions_ended, ptys_live, ptys_exited, ring_bytes }`.
-  - 앱 화면: 머리줄(제목, [새로고침]) → 타일 4개 → 디스크 패널. 디스크 패널 제목 줄 오른쪽에 기간 고르기(7일/14일/30일), 본문은 항목마다 한 줄(체크박스, 이름, 가로 막대 = 전체 크기 대비 지울 수 있는 크기, 오른쪽에 "지울 수 있는 크기 / 전체 크기", 체크포인트·대화 기록은 보호된 수도), 맨 아래 오른쪽에 [선택 항목 정리 · 크기]. 기본 체크는 `claude_cache`·`temp`·`pitwall_backups`이고, 체크포인트와 대화 기록은 사용자가 직접 체크한다. 확인 창에 지울 크기·파일 수와 "바로 삭제되어 되돌릴 수 없고, 지운 세션은 이어서 하기(resume)·되돌리기(rewind)를 할 수 없다"를 적는다. 대화 기록을 지우면 서버 사용량 API(웹)의 합계도 줄어든다는 점은 앱에서 비용을 보여 주지 않으므로 따로 알리지 않는다. 끝나면 "N개 지움, M개 사용 중이라 건너뜀"을 보이고 다시 잰다. pitwall 상태(메모리·터미널·켜진 시간)는 따로 패널을 두지 않고 타일 두 개에 담는다.
+  - 앱 화면: 머리줄(제목, [새로고침]) → 타일 4개 → 디스크 패널. 디스크 패널 제목 줄 오른쪽에 기간 고르기(1일/3일/5일), 본문은 항목마다 한 줄(체크박스, 이름, 가로 막대 = 전체 크기 대비 지울 수 있는 크기, 오른쪽에 "지울 수 있는 크기 / 전체 크기", 체크포인트·대화 기록은 보호된 수도), 맨 아래 오른쪽에 [선택 항목 정리 · 크기]. 기본 체크는 `claude_cache`·`temp`·`pitwall_backups`이고, 체크포인트와 대화 기록은 사용자가 직접 체크한다. 확인 창에 지울 크기·파일 수와 "바로 삭제되어 되돌릴 수 없고, 지운 세션은 이어서 하기(resume)·되돌리기(rewind)를 할 수 없다"를 적는다. 대화 기록을 지우면 서버 사용량 API(웹)의 합계도 줄어든다는 점은 앱에서 비용을 보여 주지 않으므로 따로 알리지 않는다. 끝나면 "N개 지움, M개 사용 중이라 건너뜀"을 보이고 다시 잰다. pitwall 상태(메모리·터미널·켜진 시간)는 따로 패널을 두지 않고 타일 두 개에 담는다.
   - 코드 위치: 디스크 재기·지우기는 `pitwall-core/src/maintenance.rs`(경로는 `paths` 유틸, Windows 우선), worktree는 `git.rs`에 함수 추가, 라우트는 `pitwall-cli/src/server/`, 앱은 `app/lib/api/`(타입·REST)와 `app/lib/ui/dashboard_maintenance.dart`.
   - 이 마일스톤은 Claude Code 내부 폴더의 파일을 지운다. 내부 파일 *형식*은 읽지 않지만, CLAUDE.md의 "내부 파일 형식 의존 금지" 예외 목록에 `maintenance.rs`를 더한다(usage.rs와 같은 조건: 폴더가 없거나 구조가 바뀌면 조용히 0, 다른 기능을 깨지 않는다).
   - 완료 기준: ① 대시보드를 열면 다섯 항목의 크기가 보인다 ② 7일 기준 정리 뒤 기간 안 파일, 살아 있는 세션·이어서 하기 목록의 세션 파일, `memory/`가 그대로다 ③ 열려 있는 파일은 건너뛰고 셈에 나온다 ④ 정션이 있어도 그 밖의 파일은 지워지지 않는다(테스트) ⑤ 변경 있는 worktree는 지울 수 없고 합쳐진 worktree는 브랜치와 함께 지워진다(M6.1 `remove_worktree`) ⑥ 대시보드 타일에 앱·서버 메모리와 PTY 수가 보인다 ⑦ 대시보드를 열지 않으면 아무것도 돌지 않는다 ⑧ 앱 대시보드에 토큰·비용이 없고 사용량 API를 부르지 않는다.
@@ -1328,4 +1328,5 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-12-01 | 펫은 `starting`(준비됨) 세션을 작업 중으로 세지 않는다(쉬는 중) | 사용자 질문("펫에서 준비됨은 없고 쉬는 중은 있는데 무슨 차이야") 뒤 결정. `starting`을 "준비됨"으로 바꾼 뒤(#80) 펫만 예전 뜻(시작 중 = 일하는 중)을 따라, 아무 일도 하지 않는 세션에도 펫이 일하는 모습이었다 |
 | 2026-12-01 | M6.9 worktree 정리는 새 지우기 API·함수를 두지 않고 M6.1의 `git::remove_worktree`와 `POST /api/projects/:id/worktrees/remove`를 쓴다. "합쳐짐" 기준을 `origin/HEAD`의 `branch --merged`에서 메인 폴더 HEAD(`merge-base --is-ancestor`)로 바꾸고 "브랜치도 지우기" 체크박스를 뺀다 | M6.1(#71)에서 사용자가 "정리 로직은 하나로, 합쳐진 브랜치만 자동 삭제, 체크박스 없음"을 골랐다. M6.9 설계는 그 전에 써서 규칙이 달랐다. 표시 기준과 실제 삭제 기준이 같아야 "합쳐짐인데 브랜치가 남았다" 같은 혼란이 없다 |
 | 2026-12-01 | M6.9 대시보드를 다시 짠다: 세션 수 타일과 worktree 패널을 빼고, 큰 숫자 타일 4개(지울 수 있음·디스크 사용·메모리·터미널) + 항목별 막대가 있는 디스크 패널로 둔다. 세션 수는 상단 바 숫자 칩(대기·작업·완료, 대기 칩은 받은편지함을 연다)으로, worktree는 "전체 세션" 보드의 오른쪽 worktree 패널로 옮긴다. 상단 바·오른쪽 패널 변경은 `feat/ui-layout-tidy`가 develop에 들어간 뒤 넣는다 | 사용자 피드백(앱을 띄워 보고): "나를 기다림 작업중 완료 이거 안볼꺼같아 … 맨위 header 쪽에 바로 보이게", "dashboard 느낌이 좀 없다", "worktree는 dashboard에서 있는게 아니라 전체 세션 누르면 보여야". 화면 목업 세 쌍 중 모두 A안을 골랐다. 상단 바와 오른쪽 패널은 다른 브랜치가 고치는 중이라 겹치지 않게 순서를 둔다 |
+| 2026-12-01 | M6.9 디스크 정리 기간을 7/14/30일에서 1/3/5일로 바꾸고 기본을 1일로 한다 | 사용자 결정(앱으로 확인하고): "30일 14일 7일 너무 길어 1일 3일 5일로 해줘". 이 PC의 `%TEMP%`는 모두 최근 이틀 안 파일이라 7일 기준으로는 지울 것이 0이었다. Claude Code는 스스로 30일(`cleanupPeriodDays` 기본)이 지나면 지우므로 그보다 짧게 비우는 것이 이 기능의 쓸모다. 열려 있는 파일은 건너뛰고, 실행 중 세션의 기록·되돌리기 백업은 기간과 상관없이 남긴다 |
 | 2026-12-01 | 상단 바의 [보드] [대시보드] 전환을 없애고 [대시보드] 버튼 하나만 둔다. 보드로는 사이드바 "전체 세션"이나 프로젝트를 눌러 돌아간다. PR #78(상단 바 정리)이 develop에 들어간 뒤 그 위에서 상단 바 숫자 칩·전체 세션 worktree 패널과 함께 넣는다 | 사용자 결정: "전체 세션 = 보드면 꼭 두개 다 둬야하나? 대시보드 하나만 있어도될꺼같은데", "대시보드 하나만 두자". 사이드바 "전체 세션"이 이미 보드를 연다. 상단 바 위치는 header에 두는 것을 유지한다. #78과 같은 파일이라 #78을 먼저 merge하고 이어서 한다 |

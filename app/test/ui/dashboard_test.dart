@@ -155,7 +155,7 @@ void main() {
     await openDashboard(tester);
     expect(c.view, AppView.dashboard);
     expect(head, findsOneWidget);
-    expect(c.fake.calls, unorderedEquals(['disk:7', 'status']));
+    expect(c.fake.calls, unorderedEquals(['disk:1', 'status']));
     await tester.pump(const Duration(minutes: 5));
     expect(c.fake.calls.length, 2, reason: '저절로 다시 재지 않는다');
 
@@ -237,9 +237,9 @@ void main() {
   testWidgets('기간을 바꾸면 그 기간으로 다시 잰다', (tester) async {
     final c = await pump(tester);
     await openDashboard(tester);
-    await tester.tap(find.byKey(const ValueKey('disk-days-30-option')));
+    await tester.tap(find.byKey(const ValueKey('disk-days-5-option')));
     await tester.pumpAndSettle();
-    expect(c.fake.calls, contains('disk:30'));
+    expect(c.fake.calls, contains('disk:5'));
   });
 
   testWidgets('정리: 확인 창(크기·파일 수·되돌릴 수 없음) → 결과 줄 → 다시 잰다. 취소하면 아무것도 안 지운다', (tester) async {
@@ -279,9 +279,9 @@ void main() {
     await pump(tester, setup: (c) => c.fake.removable = 0);
     await openDashboard(tester);
     expect(tester.widget<PwButton>(find.byKey(const ValueKey('disk-clean'))).onPressed, isNull);
-    expect(find.text(ko.diskNothingOld(7)), findsOneWidget);
+    expect(find.text(ko.diskNothingOld(1)), findsOneWidget);
     // 줄에는 "0 B / …" 대신 왜 0인지.
-    expect(textOf(tester, 'disk-value-temp'), ko.diskNoneOld(7, '4.0 KB'));
+    expect(textOf(tester, 'disk-value-temp'), ko.diskNoneOld(1, '4.0 KB'));
   });
 
   testWidgets('서버 메모리를 못 재면 "알 수 없음"', (tester) async {
@@ -296,7 +296,7 @@ void main() {
     c.fake.calls.clear();
     await tester.tap(find.byKey(const ValueKey('dash-remeasure')));
     await tester.pumpAndSettle();
-    expect(c.fake.calls, unorderedEquals(['disk:7', 'status']));
+    expect(c.fake.calls, unorderedEquals(['disk:1', 'status']));
   });
 
   testWidgets('돌아가기 칩: 크게 보기 중 대시보드에 오면 보이고, 누르면 그 세션 크게 보기', (tester) async {

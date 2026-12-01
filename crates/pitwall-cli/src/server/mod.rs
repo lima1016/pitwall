@@ -2376,7 +2376,7 @@ mod tests {
         let (status, _, body) = send(&st, r).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         let v: serde_json::Value = serde_json::from_str(&body).unwrap();
-        assert_eq!(v["days"], 7);
+        assert_eq!(v["days"], 1);
         let items = v["items"].as_array().unwrap();
         assert_eq!(items.len(), 5);
         let t = items.iter().find(|i| i["id"] == "temp").unwrap();
@@ -2387,7 +2387,7 @@ mod tests {
     async fn disk_bad_days_is_400() {
         let dir = tempfile::tempdir().unwrap();
         let (st, _, _) = maint_state(dir.path());
-        let r = authed("GET", "/api/maintenance/disk?days=3")
+        let r = authed("GET", "/api/maintenance/disk?days=7")
             .body(Body::empty())
             .unwrap();
         assert_eq!(send(&st, r).await.0, StatusCode::BAD_REQUEST);
@@ -2412,7 +2412,7 @@ mod tests {
         let r = authed("POST", "/api/maintenance/disk/clean")
             .header(header::CONTENT_TYPE, "application/json")
             .body(json_body(
-                json!({ "ids": ["temp", "claude_transcripts"], "days": 7 }),
+                json!({ "ids": ["temp", "claude_transcripts"], "days": 1 }),
             ))
             .unwrap();
         let (status, _, body) = send(&st, r).await;

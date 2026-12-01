@@ -36,7 +36,7 @@ impl DiskItemId {
 }
 
 /// 고를 수 있는 기간(일). 이 밖의 값은 서버가 거절한다.
-pub const ALLOWED_DAYS: [u32; 3] = [7, 14, 30];
+pub const ALLOWED_DAYS: [u32; 3] = [1, 3, 5];
 
 /// `pitwall_backups`에서 남기는 최근 백업 수.
 pub const KEEP_BACKUPS: usize = 3;

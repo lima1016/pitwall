@@ -227,7 +227,7 @@ class PitwallApi {
   // 대시보드를 열 때와 [새로고침]을 누를 때만 부른다. 재기·정리가 겹치면 409.
   // %TEMP%에 파일이 많으면 처음 재는 데 15초를 넘길 수 있어(디스크 캐시가 비어 있을 때) 디스크만 2분까지 기다린다.
 
-  /// 디스크 항목 다섯 개. `days`는 7/14/30.
+  /// 디스크 항목 다섯 개. `days`는 1/3/5.
   Future<DiskScan> diskScan(int days) async => DiskScan.parse(await _json('GET', '/api/maintenance/disk', null, {'days': '$days'}, _diskTimeout));
 
   static const _diskTimeout = Duration(minutes: 2);

@@ -79,7 +79,7 @@ class MaintenanceLoader extends ChangeNotifier {
   int _diskGen = 0;
   int _restGen = 0;
 
-  int days = 7;
+  int days = 1;
   Load<DiskScan> disk = const Loading();
   Load<ServerStatus> status = const Loading();
   int? serverMemory;
