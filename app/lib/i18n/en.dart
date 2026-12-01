@@ -181,6 +181,34 @@ class EnStrings extends Strings {
   @override
   String rpLoadFailed(String m) => 'Could not read worktrees: $m';
   @override
+  final rpTabFiles = 'Files';
+  @override
+  String filesCurrent(String name) => '$name · worktree of this tab';
+  @override
+  final filesNotWorktree = "This session's working folder is not a worktree of this project.";
+  @override
+  String filesLoadFailed(String m) => 'Could not read the file list: $m';
+  @override
+  final filesTruncated = 'Too many files: only the first 20,000 are shown.';
+  @override
+  final filesEmpty = 'No files.';
+  @override
+  final fileMention = '@ Insert into session';
+  @override
+  final fileMentionWaiting = 'Not inserted while the session is waiting for an answer';
+  @override
+  final fileMentionStarting = 'Not inserted while the session is starting';
+  @override
+  final fileMentionSpace = 'Paths with spaces are not inserted: the official docs do not describe an @ form for them. Use [Copy path]';
+  @override
+  final fileCopyPath = 'Copy path';
+  @override
+  final fileSkippedBinary = 'Binary file: not shown.';
+  @override
+  final fileSkippedTooLarge = 'Larger than 1 MiB: not shown.';
+  @override
+  String fileLoadFailed(String m) => 'Could not read the file: $m';
+  @override
   String rpMerge(String into) => 'Merge into $into';
   @override
   final rpMergeTitle = 'Merge branch';

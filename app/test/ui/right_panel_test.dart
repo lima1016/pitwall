@@ -1,9 +1,11 @@
 // 크게 보기 오른쪽 worktree 패널 (DESIGN.md 8.1 "분할 화면" 2026-12-01 오른쪽 패널, 목업 docs/mockups/worktree-tab.html).
 
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/client.dart' show ApiException;
+import 'package:pitwall_app/api/file_types.dart';
 import 'package:pitwall_app/api/launch_types.dart';
 import 'package:pitwall_app/api/project_types.dart';
 import 'package:pitwall_app/api/types.dart';
@@ -11,6 +13,7 @@ import 'package:pitwall_app/i18n/en.dart';
 import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/i18n/strings.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
+import 'package:pitwall_app/state/board_controller.dart' show RightPanelTab;
 import 'package:pitwall_app/ui/focus_screen.dart' show SplitPaneView;
 
 import '../widget_test.dart' show FakeController, pumpApp, session;
@@ -59,11 +62,37 @@ Future<FakeController> pumpWithGit(
   GitSummary? git,
   Size size = const Size(1400, 900),
   ThemeController? theme,
+  RightPanelTab tab = RightPanelTab.worktrees,
+  List<String> files = const ['README.md', 'src/main.rs', 'src/ui/view.dart', 'docs/my notes.md'],
+  bool truncated = false,
 }) async {
   final c = await pumpApp(tester, sessions: sessions, size: size, theme: theme);
   c.onGit = (_) async => git ?? summary();
+  c.onFiles = (_, root) async => FileListing(root: root, files: files, truncated: truncated);
+  c.setRightPanelTab(tab);
   return c;
 }
+
+Finder row(String path) => find.byKey(ValueKey('file-$path'));
+
+TestGesture? _mouse;
+
+/// 마우스를 그 줄 위에 올린다 (줄 끝 아이콘은 올렸을 때만 보인다). 테스트 하나에 마우스 하나를 쓴다.
+Future<void> hover(WidgetTester tester, Finder f) async {
+  var g = _mouse;
+  if (g == null) {
+    g = _mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await g.addPointer(location: Offset.zero);
+    addTearDown(() async {
+      await _mouse?.removePointer();
+      _mouse = null;
+    });
+  }
+  await g.moveTo(tester.getCenter(f));
+  await tester.pump();
+}
+
+Finder mentionIn(Finder f) => find.descendant(of: f, matching: find.byIcon(Icons.alternate_email));
 
 void main() {
   group('worktree 패널', () {
@@ -373,6 +402,159 @@ void main() {
           expectClean(tester);
         });
       }
+    }
+  });
+
+  group('파일 탭', () {
+    testWidgets('[파일] 탭: 지금 세션 workspace로 목록을 읽고 git은 부르지 않는다. 폴더 먼저, 처음엔 접힘', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111')], tab: RightPanelTab.files);
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      expect(c.fileCalls, [('p1', r'C:\git\app')]);
+      expect(c.gitCalls, isEmpty);
+      final ys = [for (final p in ['docs', 'src', 'README.md']) tester.getTopLeft(row(p)).dy];
+      expect(ys, orderedEquals([...ys]..sort()));
+      expect(row('src/main.rs'), findsNothing);
+      await tester.tap(row('src'));
+      await settle(tester);
+      expect(row('src/main.rs'), findsOneWidget);
+      expect(row('src/ui'), findsOneWidget);
+      expect(row('src/ui/view.dart'), findsNothing);
+      await tester.tap(row('src'));
+      await settle(tester);
+      expect(row('src/main.rs'), findsNothing);
+    });
+
+    testWidgets('처음 탭은 [파일]이다', (tester) async {
+      final c = await pumpApp(tester, sessions: [session('obsa1111')]);
+      expect(c.rightPanelTab, RightPanelTab.files);
+    });
+
+    testWidgets('탭을 바꾸면 그 탭만 읽고, 고른 탭은 컨트롤러에 남는다. [새로고침]은 지금 탭을 다시 읽는다', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111')], tab: RightPanelTab.files);
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      await tester.tap(find.byKey(const ValueKey('right-panel-tab-worktrees')));
+      await settle(tester);
+      expect(c.rightPanelTab, RightPanelTab.worktrees);
+      expect(c.gitCalls, ['p1']);
+      expect(card(r'C:\git\app'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('right-panel-tab-files')));
+      await settle(tester);
+      expect(c.fileCalls, hasLength(1), reason: '같은 root는 다시 읽지 않는다');
+      await tester.tap(find.byKey(const ValueKey('right-panel-refresh')));
+      await settle(tester);
+      expect(c.fileCalls, hasLength(2));
+      expect(c.gitCalls, ['p1']);
+    });
+
+    testWidgets('[@ 세션에 넣기]: owned working 세션 터미널에 `@경로 `만 보낸다(Enter 없음)', (tester) async {
+      windows();
+      final c = await pumpWithGit(tester, sessions: [owned('taga1111')], tab: RightPanelTab.files);
+      final sent = connectFakeSocket(c);
+      await open(tester, 'taga1111');
+      await settle(tester);
+      await hover(tester, row('README.md'));
+      await tester.tap(mentionIn(row('README.md')));
+      await settle(tester);
+      expect(inputs(sent, 'taga1111'), ['@README.md ']);
+    });
+
+    testWidgets('응답을 기다리는 중·공백 경로는 비활성이라 눌러도 보내지 않는다. observed에는 버튼이 없다', (tester) async {
+      windows();
+      final c = await pumpWithGit(
+        tester,
+        sessions: [owned('taga1111', status: Status.needsPermission), session('obsb2222')],
+        tab: RightPanelTab.files,
+      );
+      final sent = connectFakeSocket(c);
+      await open(tester, 'taga1111');
+      await settle(tester);
+      await hover(tester, row('README.md'));
+      expect(mentionIn(row('README.md')), findsOneWidget);
+      await tester.tap(mentionIn(row('README.md')), warnIfMissed: false);
+      await settle(tester);
+      expect(inputs(sent, 'taga1111'), isEmpty);
+
+      c.board.apply(SessionUpserted(owned('taga1111', status: Status.idle)));
+      c.debugSet();
+      await settle(tester);
+      await tester.tap(row('docs'));
+      await settle(tester);
+      await hover(tester, row('docs/my notes.md'));
+      await tester.tap(mentionIn(row('docs/my notes.md')), warnIfMissed: false);
+      await settle(tester);
+      expect(inputs(sent, 'taga1111'), isEmpty);
+
+      c.openSession(c.board.byKey('obsb2222')!);
+      await settle(tester);
+      await hover(tester, row('README.md'));
+      expect(mentionIn(row('README.md')), findsNothing);
+      expect(find.descendant(of: row('README.md'), matching: find.byIcon(Icons.copy_rounded)), findsOneWidget);
+    });
+
+    testWidgets('파일을 누르면 시트에 줄 번호와 내용. 바이너리는 안내, 오류는 [다시 시도]', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111')], tab: RightPanelTab.files);
+      var fail = true;
+      c.onFileContent = (_, path) async => switch (path) {
+        'README.md' => const FileContent(path: 'README.md', content: '# hello\nline two\n'),
+        'src/main.rs' when fail => throw const ApiException(400, 'file is ignored by git'),
+        _ => const FileContent(path: 'x', skipped: 'binary'),
+      };
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      await tester.tap(row('README.md'));
+      await tester.pumpAndSettle();
+      final sheet = find.byKey(const ValueKey('file-sheet'));
+      expect(sheet, findsOneWidget);
+      expect(find.descendant(of: sheet, matching: find.text('# hello')), findsOneWidget);
+      expect(find.descendant(of: sheet, matching: find.text('line two')), findsOneWidget);
+      expect(find.descendant(of: sheet, matching: find.text('2')), findsOneWidget);
+      expect(find.descendant(of: sheet, matching: find.text('3')), findsNothing, reason: '끝 빈 줄은 줄로 치지 않는다');
+      await tester.tap(find.byKey(const ValueKey('file-sheet-close')));
+      await tester.pumpAndSettle();
+      expect(sheet, findsNothing);
+
+      await tester.tap(row('src'));
+      await settle(tester);
+      await tester.tap(row('src/main.rs'));
+      await tester.pumpAndSettle();
+      expect(find.text(ko.fileLoadFailed('file is ignored by git')), findsOneWidget);
+      fail = false;
+      await tester.tap(find.byKey(const ValueKey('file-sheet-retry')));
+      await tester.pumpAndSettle();
+      expect(find.text(ko.fileSkippedBinary), findsOneWidget);
+      expect(c.contentCalls, ['README.md', 'src/main.rs', 'src/main.rs']);
+    });
+
+    testWidgets('목록이 많으면 잘림 안내. root가 이 프로젝트 worktree가 아니면(400) 안내 한 줄', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111')], tab: RightPanelTab.files, truncated: true);
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      expect(find.byKey(const ValueKey('files-truncated')), findsOneWidget);
+      c.onFiles = (_, _) async => throw const ApiException(400, 'root is not a worktree of this project');
+      await tester.tap(find.byKey(const ValueKey('right-panel-refresh')));
+      await settle(tester);
+      expect(find.text(ko.filesNotWorktree), findsOneWidget);
+    });
+
+    for (final lang in AppLanguage.values) {
+      testWidgets('넘치지 않는다 ${lang.name}', (tester) async {
+        setLanguage(lang);
+        addTearDown(() => setLanguage(AppLanguage.ko));
+        final long = '${'very-long-folder-name-' * 4}/${'deep/' * 12}file-with-a-very-long-name.dart';
+        await pumpWithGit(
+          tester,
+          sessions: [session('obsa1111', branch: 'feat/${'very-long-branch-' * 6}')],
+          tab: RightPanelTab.files,
+          files: [long, 'a-file-with-a-rather-long-name-${'x' * 40}.txt'],
+          truncated: true,
+        );
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await hover(tester, find.byKey(ValueKey('file-a-file-with-a-rather-long-name-${'x' * 40}.txt')));
+        expectClean(tester);
+      });
     }
   });
 }
