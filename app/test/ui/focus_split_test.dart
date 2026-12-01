@@ -416,6 +416,33 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('경계선에 마우스를 올리면 오류 없이 칸 길이만큼 강조된다', (tester) async {
+      await pumpApp(tester, sessions: [session('obsa1111'), session('obsb2222')]);
+      await open(tester, 'obsa1111');
+      await splitRight(tester);
+      final divider = find.byType(SplitDivider);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(tester.getCenter(divider));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 30));
+      }
+      expect(tester.takeException(), isNull);
+      final bar = tester.getSize(find.descendant(of: divider, matching: find.byType(AnimatedContainer)));
+      // 앱에서는 28 → 무한대 크기 애니메이션이 "Cannot interpolate between finite constraints and unbounded
+      // constraints"로 빨간 오류 화면을 띄웠다. 목표 크기는 늘 유한해야 한다.
+      final target = tester.widget<AnimatedContainer>(find.descendant(of: divider, matching: find.byType(AnimatedContainer)));
+      expect(target.constraints!.maxHeight.isFinite, isTrue);
+      expect(target.constraints!.maxWidth.isFinite, isTrue);
+      expect(bar.height, closeTo(tester.getSize(divider).height, 1), reason: '강조되면 칸 높이 전체');
+      await mouse.moveTo(Offset.zero);
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 30));
+      }
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('칸 안 권한 요청 [허용]: 누르기 전 0건, 누르면 그 세션으로 1건', (tester) async {
       final c = await pumpApp(tester, sessions: [
         session('obsa1111'),
