@@ -1,5 +1,6 @@
 //! WebSocket `/ws` (DESIGN.md 6.2).
-//! 서버 → 브라우저: 보드 이벤트, `pty.output`. 브라우저 → 서버: `pty.attach`, `pty.input`, `pty.resize`.
+//! 서버 → 브라우저: 보드 이벤트, `pty.output`.
+//! 브라우저 → 서버: `pty.attach`, `pty.detach`, `pty.input`, `pty.resize`.
 
 use std::collections::HashMap;
 
@@ -26,6 +27,9 @@ const OUTPUT_QUEUE: usize = 256;
 enum ClientMessage {
     #[serde(rename = "pty.attach")]
     Attach { session_id: String },
+    /// 그 터미널 출력 전달을 멈춘다 (DESIGN.md M6.7). 다시 attach하면 링버퍼부터 온다.
+    #[serde(rename = "pty.detach")]
+    Detach { session_id: String },
     #[serde(rename = "pty.input")]
     Input { session_id: String, data: String },
     #[serde(rename = "pty.resize")]
@@ -161,6 +165,8 @@ async fn handle_client(
             if let Some(old) = attached.tasks.remove(&tag) {
                 old.abort();
             }
+            // 끝난 PTY의 전달 작업은 스스로 끝난다. 목록에서도 치운다.
+            attached.tasks.retain(|_, task| !task.is_finished());
             // 링버퍼 먼저. 그 뒤 실시간 출력 (attach가 둘 사이를 빈틈없이 잇는다).
             let id = st.board.session_id_for_tag(tag).unwrap_or(session_id);
             if !attachment.backlog.is_empty()
@@ -195,6 +201,16 @@ async fn handle_client(
                 }
             });
             attached.tasks.insert(tag, task);
+        }
+        ClientMessage::Detach { session_id } => {
+            // 보드에서 이미 지운 세션이면 tag 문자열로 온 것만 찾는다.
+            let tag = st
+                .board
+                .owned_tag(&session_id)
+                .or_else(|| session_id.parse::<Uuid>().ok());
+            if let Some(task) = tag.and_then(|tag| attached.tasks.remove(&tag)) {
+                task.abort();
+            }
         }
         ClientMessage::Input { session_id, data } => {
             let launcher = st.launcher.clone();
@@ -245,6 +261,9 @@ mod tests {
         let m: ClientMessage =
             serde_json::from_str(r#"{"type":"pty.attach","session_id":"s"}"#).unwrap();
         assert!(matches!(m, ClientMessage::Attach { .. }));
+        let m: ClientMessage =
+            serde_json::from_str(r#"{"type":"pty.detach","session_id":"s"}"#).unwrap();
+        assert!(matches!(m, ClientMessage::Detach { ref session_id } if session_id == "s"));
         assert!(serde_json::from_str::<ClientMessage>(r#"{"type":"pty.nope"}"#).is_err());
     }
 

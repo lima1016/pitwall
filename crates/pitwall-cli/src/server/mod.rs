@@ -904,6 +904,80 @@ mod tests {
         st.launcher.stop("claude-1").unwrap();
     }
 
+    /// 오래 켜 두기 (DESIGN.md M6.7): detach 뒤에는 그 터미널 출력이 오지 않고,
+    /// 다시 attach하면 그 사이 출력까지 링버퍼로 온다.
+    #[tokio::test]
+    async fn websocket_pty_detach_stops_output_until_attach() {
+        use futures_util::StreamExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (st, port) = serve_on_random_port(dir.path()).await;
+        let (_, project_id) = repo_project(&st, dir.path());
+        let launcher = st.launcher.clone();
+        let session = tokio::task::spawn_blocking(move || {
+            launcher.launch(&pitwall_core::launch::LaunchRequest {
+                project_id,
+                location: pitwall_core::launch::Location::MainFolder,
+                branch: None,
+                worktree: None,
+                prompt: None,
+            })
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        let id = session.id.clone();
+
+        let mut ws = connect_ws(port).await;
+        ws_send(&mut ws, json!({"type": "pty.attach", "session_id": id})).await;
+        let line = if cfg!(windows) {
+            "set /a 6000+1234\r\n"
+        } else {
+            "echo $((6000+1234))\n"
+        };
+        ws_send(
+            &mut ws,
+            json!({"type": "pty.input", "session_id": id, "data": line}),
+        )
+        .await;
+        read_output_until(&mut ws, &id, "7234").await;
+
+        ws_send(&mut ws, json!({"type": "pty.detach", "session_id": id})).await;
+        let line = if cfg!(windows) {
+            "set /a 1000+2345\r\n"
+        } else {
+            "echo $((1000+2345))\n"
+        };
+        ws_send(
+            &mut ws,
+            json!({"type": "pty.input", "session_id": id, "data": line}),
+        )
+        .await;
+        // 다른 연결로 보면 출력은 나왔다.
+        let mut watcher = connect_ws(port).await;
+        ws_send(&mut watcher, json!({"type": "pty.attach", "session_id": id})).await;
+        read_output_until(&mut watcher, &id, "3345").await;
+
+        // detach한 연결에는 그 터미널 출력이 더 오지 않는다.
+        let quiet_until = tokio::time::Instant::now() + Duration::from_millis(1500);
+        while let Ok(Some(Ok(msg))) = tokio::time::timeout_at(quiet_until, ws.next()).await {
+            let Ok(text) = msg.to_text() else { continue };
+            let v: serde_json::Value = serde_json::from_str(text).unwrap();
+            assert_ne!(v["type"], "pty.output", "detach 뒤 출력: {v}");
+        }
+
+        // 다시 attach하면 링버퍼부터 온다.
+        ws_send(&mut ws, json!({"type": "pty.attach", "session_id": id})).await;
+        read_output_until(&mut ws, &id, "3345").await;
+
+        // 모르는 id의 detach는 무시하고 연결은 살아 있다.
+        ws_send(&mut ws, json!({"type": "pty.detach", "session_id": "nope"})).await;
+        ws_send(&mut ws, json!({"type": "pty.detach", "session_id": id})).await;
+        ws_send(&mut ws, json!({"type": "pty.attach", "session_id": id})).await;
+        read_output_until(&mut ws, &id, "3345").await;
+
+        st.launcher.stop(&id).unwrap();
+    }
+
     /// 잘못된 메시지나 observed 세션 attach는 연결을 끊지 않고 무시한다.
     #[tokio::test]
     async fn websocket_ignores_bad_pty_messages() {
