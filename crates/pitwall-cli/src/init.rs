@@ -34,7 +34,14 @@ pub fn hook_command(exe: &Path, kind: HookKind) -> String {
 /// 세션 hook으로 실행될 때 `pitwall hook <event>` 뒤에 붙는 표시 (DESIGN.md 4.5 "세션 hook").
 pub const SESSION_FLAG: &str = "--session";
 
-/// owned 세션에 `claude --settings`로 넘기는 설정. 모든 hook을 `--session` 표시와 함께 넣는다.
+/// owned 세션의 statusLine 명령 (DESIGN.md 4.5 "세션 컨텍스트"). hook 명령처럼 `/` 경로를 따옴표로 감싼다.
+pub fn statusline_command(exe: &Path) -> String {
+    let exe = exe.to_string_lossy().replace('\\', "/");
+    format!("\"{exe}\" statusline")
+}
+
+/// owned 세션에 `claude --settings`로 넘기는 설정. 모든 hook을 `--session` 표시와 함께 넣고,
+/// 상태 줄은 `pitwall statusline`(컨텍스트 사용률을 보내고 사용자 상태 줄을 이어 실행)으로 둔다.
 /// 사용자 `settings.json`에는 쓰지 않는다.
 pub fn session_settings(exe: &Path) -> Value {
     let hooks: Map<String, Value> = HookKind::ALL
@@ -47,7 +54,10 @@ pub fn session_settings(exe: &Path) -> Value {
             )
         })
         .collect();
-    json!({ "hooks": hooks })
+    json!({
+        "hooks": hooks,
+        "statusLine": { "type": "command", "command": statusline_command(exe), "padding": 0 },
+    })
 }
 
 /// [`session_settings`]를 파일로 쓴다(폴더가 없으면 만든다). 같은 내용이면 다시 써도 된다.
@@ -496,6 +506,21 @@ mod tests {
             );
             assert_eq!(hooks[kind.as_str()][0]["hooks"][0]["type"], "command");
         }
+    }
+
+    /// owned 세션의 상태 줄은 `pitwall statusline` (DESIGN.md 4.5 "세션 컨텍스트").
+    #[test]
+    fn session_settings_set_the_statusline_command() {
+        let v = session_settings(&exe());
+        assert_eq!(v["statusLine"]["type"], "command");
+        assert_eq!(v["statusLine"]["command"], statusline_command(&exe()));
+        assert_eq!(v["statusLine"]["padding"], 0);
+        let cmd = statusline_command(&exe());
+        assert!(
+            cmd.starts_with('"') && cmd.ends_with("\" statusline"),
+            "{cmd}"
+        );
+        assert!(!cmd.contains('\\'), "Git Bash에서 깨지지 않게 /로: {cmd}");
     }
 
     #[test]

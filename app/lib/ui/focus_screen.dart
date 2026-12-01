@@ -19,6 +19,7 @@ import '../state/split_layout.dart';
 import '../theme/tokens.dart';
 import 'board_view.dart' show FocusView;
 import 'common.dart';
+import 'context_chip.dart';
 import 'dashboard.dart' show ResumeChip;
 import 'dialog_kit.dart' show InlineError;
 import 'focus_footer.dart';
@@ -252,6 +253,7 @@ class _FocusScreenState extends State<FocusScreen> {
         children: [
           _FocusTabs(
             sessions: c.focusTabs(current),
+            controller: c,
             current: current.key,
             open: open,
             canSplit: _layout.canSplit,
@@ -419,6 +421,7 @@ class _FocusScreenState extends State<FocusScreen> {
 class _FocusTabs extends StatelessWidget {
   const _FocusTabs({
     required this.sessions,
+    this.controller,
     required this.current,
     required this.open,
     required this.canSplit,
@@ -431,6 +434,7 @@ class _FocusTabs extends StatelessWidget {
     this.unseen = _never,
   });
   final List<Session> sessions;
+  final BoardController? controller;
 
   /// 끝났는데 아직 열어 보지 않은 세션 (탭 이름 뒤 점).
   final bool Function(Session s) unseen;
@@ -485,6 +489,7 @@ class _FocusTabs extends StatelessWidget {
                         s,
                         _Tab(
                           session: s,
+                          controller: controller,
                           unseen: unseen(s),
                           current: s.key == current,
                           open: open.contains(s.key),
@@ -707,6 +712,7 @@ String _closeTip(Session s) => s.canStop ? L.sessionStop : (s.status.isFinished 
 class _Tab extends StatefulWidget {
   const _Tab({
     required this.session,
+    this.controller,
     this.unseen = false,
     required this.current,
     required this.open,
@@ -716,6 +722,9 @@ class _Tab extends StatefulWidget {
     required this.onSplit,
   });
   final Session session;
+
+  /// 있으면 컨텍스트 칩이 사용률만 바뀐 갱신에도 다시 그린다.
+  final BoardController? controller;
   final bool current;
 
   /// 끝났는데 아직 열어 보지 않았다.
@@ -852,6 +861,10 @@ class _TabState extends State<_Tab> {
               if (widget.unseen) ...[
                 const SizedBox(width: S.s1 + 1),
                 UnseenDot(key: ValueKey('unseen-tab-${s.key}')),
+              ],
+              if (s.contextPercent != null) ...[
+                const SizedBox(width: S.s1 + 1),
+                ContextChip(session: s, controller: widget.controller),
               ],
               // 대기 상태는 색만으로 구분하지 않게 라벨도 붙인다.
               if (waiting) ...[
