@@ -53,27 +53,6 @@ void main() {
       expect(CleanReport.parse(null).removedFiles, 0);
     });
 
-    test('worktree 목록', () {
-      final list = parseProjectWorktrees({
-        'projects': [
-          {
-            'project_id': 'p1',
-            'worktrees': [
-              {'path': r'C:\git\app-feat', 'branch': 'feat', 'merged': true, 'dirty': false, 'live_session': true},
-              {'path': r'C:\git\app-det', 'branch': null},
-              {'branch': 'no-path'},
-            ],
-          },
-          {'worktrees': []},
-        ],
-      });
-      expect(list.length, 1);
-      expect(list.single.projectId, 'p1');
-      final w = list.single.worktrees;
-      expect(w.length, 2);
-      expect((w[0].branch, w[0].merged, w[0].dirty, w[0].liveSession), ('feat', true, false, true));
-      expect((w[1].branch, w[1].merged), (null, false));
-    });
 
     test('서버 상태', () {
       final s = ServerStatus.parse({
@@ -116,14 +95,12 @@ void main() {
 
     tearDown(() => server.close(force: true));
 
-    test('재기·정리·worktree·상태 경로와 본문', () async {
+    test('재기·정리·상태 경로와 본문', () async {
       reply = {'days': 30, 'items': <Object?>[]};
       expect((await api.diskScan(30)).days, 30);
       reply = {'removed_files': 2};
       final r = await api.cleanDisk({DiskItemId.temp, DiskItemId.claudeCache}, 7);
       expect(r.removedFiles, 2);
-      reply = {'projects': <Object?>[]};
-      expect(await api.maintenanceWorktrees(), isEmpty);
       reply = {'pid': 9};
       expect((await api.serverStatus()).pid, 9);
 
@@ -134,8 +111,7 @@ void main() {
       final body = seen[1].$3 as Map;
       expect(body['days'], 7);
       expect((body['ids'] as List).toSet(), {'claude_cache', 'temp'});
-      expect(seen[2].$2, '/api/maintenance/worktrees');
-      expect(seen[3].$2, '/api/status');
+      expect(seen[2].$2, '/api/status');
     });
 
     test('409면 서버 문구를 담은 ApiException', () async {

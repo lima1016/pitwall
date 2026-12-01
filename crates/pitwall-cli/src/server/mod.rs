@@ -176,10 +176,6 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/maintenance/disk", get(api::disk_scan))
         .route("/api/maintenance/disk/clean", post(api::disk_clean))
-        .route(
-            "/api/maintenance/worktrees",
-            get(api::maintenance_worktrees),
-        )
         .route("/api/status", get(api::server_status))
         .route("/api/hooks/status", get(api::hooks_status))
         .route("/api/hooks/preview", get(api::hooks_preview))
@@ -2362,7 +2358,6 @@ mod tests {
         for (method, path) in [
             ("GET", "/api/maintenance/disk"),
             ("POST", "/api/maintenance/disk/clean"),
-            ("GET", "/api/maintenance/worktrees"),
             ("GET", "/api/status"),
         ] {
             let r = req(method, path).body(Body::empty()).unwrap();
@@ -2472,30 +2467,6 @@ mod tests {
         assert_eq!(v["ptys_exited"], 0);
         assert!(v["uptime_secs"].is_u64());
         assert!(v["ring_bytes"].is_u64());
-    }
-
-    #[tokio::test]
-    async fn maintenance_worktrees_lists_each_project() {
-        let dir = tempfile::tempdir().unwrap();
-        let (st, _, _) = maint_state(dir.path());
-        let (repo, id) = repo_project(&st, dir.path());
-        let wt = repo.with_file_name("app-feat");
-        pitwall_core::git::add_worktree(&repo, &wt, "feat").unwrap();
-        let r = authed("GET", "/api/maintenance/worktrees")
-            .body(Body::empty())
-            .unwrap();
-        let (status, _, body) = send(&st, r).await;
-        assert_eq!(status, StatusCode::OK, "{body}");
-        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
-        let projects = v["projects"].as_array().unwrap();
-        assert_eq!(projects.len(), 1);
-        assert_eq!(projects[0]["project_id"], id);
-        let wts = projects[0]["worktrees"].as_array().unwrap();
-        assert_eq!(wts.len(), 1, "{body}");
-        assert_eq!(wts[0]["branch"], "feat");
-        assert_eq!(wts[0]["merged"], true);
-        assert_eq!(wts[0]["dirty"], false);
-        assert_eq!(wts[0]["live_session"], false);
     }
 
     use serde_json::json;

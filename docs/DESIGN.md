@@ -422,7 +422,6 @@ enum PendingRequest {
 | POST | `/api/hooks/uninstall` | pitwall 항목만 지운다. 응답 모양은 install과 같다 |
 | GET | `/api/maintenance/disk?days=7` | 디스크 항목 다섯 개의 크기와 지울 수 있는 양 (M6.9). `days`는 7(기본)/14/30, 그 밖은 400. 재기·정리가 도는 중이면 409 |
 | POST | `/api/maintenance/disk/clean` | `{ ids, days }` 기간이 지난 파일만 지운다 (M6.9). `{ removed_files, removed_bytes, skipped_in_use, skipped_protected }`. 대상은 서버가 다시 고른다. 400·409는 위와 같다 |
-| GET | `/api/maintenance/worktrees` | 프로젝트마다 메인이 아닌 worktree와 합쳐짐·변경·세션 표시 (M6.9). 지우기는 M6.1의 `worktrees/remove` |
 | GET | `/api/status` | pitwall 상태 (M6.9). `{ pid, uptime_secs, sessions_live, sessions_ended, ptys_live, ptys_exited, ring_bytes }` |
 
 #### 프로젝트 탐색 API 세부 (13장 결정 기록)
@@ -1047,16 +1046,11 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
     - 사용 중: 지우다가 실패하면(Windows에서 다른 프로세스가 연 파일, 권한 없음) 그 파일은 건너뛰고 셈만 한다. 다시 시도하지 않는다.
     - `%TEMP%` 확인: 서버가 받은 `temp_dir()`이 드라이브 루트, 홈과 같거나 홈의 상위, 마지막 이름에 `temp`·`tmp`가 없는 폴더면 `temp` 줄은 `root: null`·0으로 두고 지우지 않는다(환경 변수가 잘못돼 넓은 폴더를 가리킬 때를 막는다, 리뷰 2026-12-01).
     - 안전: 심볼릭 링크·정션·재분석 지점은 따라가지도 지우지도 않는다(링크 자체도 남긴다). 지우기 직전에 대상의 정규화된 경로가 그 항목의 루트 아래인지 다시 확인한다. 각 항목 루트 폴더 자체는 지우지 않는다.
-  - **worktree 정리**: 등록된 프로젝트마다 `git worktree list --porcelain`의 메인이 아닌 worktree를 보여 준다. 줄마다 경로, 브랜치, 메인 폴더 HEAD에 합쳐졌는지(`merge-base --is-ancestor`), 저장하지 않은 변경 여부(`git status --porcelain`, 추적 안 된 파일 포함), 그 경로 안에서 끝나지 않은 세션이 있는지.
-    - [정리]는 M6.1의 `POST /api/projects/:id/worktrees/remove { path }`를 그대로 부른다. 판단·실행은 `git::remove_worktree` 하나이고 규칙도 M6.1과 같다(`--force` 없음, 합쳐진 브랜치만 `branch -d`, "브랜치도 지우기" 체크박스 없음, 결정 기록 2026-12-01). 변경이 있거나 세션이 살아 있으면 버튼을 끄고 이유를 보인다. 서버가 409·422로 거절하면 그 메시지를 줄에 보인다.
-    - "합쳐짐" 표시는 정리할 때 브랜치가 같이 지워지는지와 같은 기준(메인 폴더 HEAD)이다. fetch는 하지 않는다. GitHub squash 병합은 "합쳐짐"으로 안 보일 수 있다.
-    - detached·bare worktree는 목록에 보이되 [정리]를 끈다(M6.1과 같이 400 대상).
-    - pitwall이 만든 worktree만이 아니라 메인이 아닌 worktree 전부를 보여 준다. 크기는 재지 않는다(빌드 산출물로 커서 오래 걸린다).
+  - **worktree 정리**: 대시보드에 두지 않는다(2026-12-01 사용자 피드백, 결정 기록). "전체 세션"·프로젝트 보드의 오른쪽 worktree 패널(크게 보기의 M6.1 패널을 세션 없이, [worktree]만, 머리에 프로젝트 고르기)에서 보고 M6.1 [main에 합치기]·[정리]로 지운다. 따로 목록 API를 두지 않는다(M6.1 git 요약을 쓴다).
   - **pitwall 상태**: 서버 가동 시간, PID, 세션 수(살아 있음/끝남), PTY 수(살아 있음/끝남)와 링버퍼 합계 바이트, 앱 메모리(`ProcessInfo.currentRss`)와 서버 메모리. 서버 메모리는 새 Rust 의존성 없이 앱 runner 채널(`pitwall/desktop`)에 `processMemory {pid}` 메서드를 더해 얻는다(`OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `GetProcessMemoryInfo`의 `WorkingSetSize`, `processImageName`과 같은 방식). 앱은 콘솔 프로그램(`tasklist`)을 부르지 않는다(7.2 "자식 프로세스 창"). PID는 `runtime.json`의 값이고, 대시보드를 열 때와 [다시 재기] 때만 부른다. 실패하면 "알 수 없음".
   - API (모두 토큰·Origin 검사 안, 6.1):
     - `GET /api/maintenance/disk?days=7` → `{ days, items: [{ id, root, total_bytes, total_files, removable_bytes, removable_files, protected_files }] }`. 루트가 없으면 0으로 채운 줄.
     - `POST /api/maintenance/disk/clean` `{ ids: [...], days }` → `{ removed_files, removed_bytes, skipped_in_use, skipped_protected }`. 지우는 대상은 서버가 그 자리에서 다시 고른다(재기 결과를 믿지 않는다).
-    - `GET /api/maintenance/worktrees` → `{ projects: [{ project_id, worktrees: [{ path, branch, merged, dirty, live_session }] }] }`. `branch`는 detached·bare면 null.
     - worktree 지우기는 새 API를 두지 않고 M6.1의 `POST /api/projects/:id/worktrees/remove`를 쓴다.
     - `GET /api/status` → `{ pid, uptime_secs, sessions_live, sessions_ended, ptys_live, ptys_exited, ring_bytes }`.
   - 앱 화면: 머리줄(제목, [다시 재기]) → 타일 4개 → 디스크 패널. 디스크 패널 제목 줄 오른쪽에 기간 고르기(7일/14일/30일), 본문은 항목마다 한 줄(체크박스, 이름, 가로 막대 = 전체 크기 대비 지울 수 있는 크기, 오른쪽에 "지울 수 있는 크기 / 전체 크기", 체크포인트·대화 기록은 보호된 수도), 맨 아래 오른쪽에 [선택 항목 정리 · 크기]. 기본 체크는 `claude_cache`·`temp`·`pitwall_backups`이고, 체크포인트와 대화 기록은 사용자가 직접 체크한다. 확인 창에 지울 크기·파일 수와 "바로 삭제되어 되돌릴 수 없고, 지운 세션은 이어서 하기(resume)·되돌리기(rewind)를 할 수 없다"를 적는다. 대화 기록을 지우면 서버 사용량 API(웹)의 합계도 줄어든다는 점은 앱에서 비용을 보여 주지 않으므로 따로 알리지 않는다. 끝나면 "N개 지움, M개 사용 중이라 건너뜀"을 보이고 다시 잰다. pitwall 상태(메모리·터미널·켜진 시간)는 따로 패널을 두지 않고 타일 두 개에 담는다.

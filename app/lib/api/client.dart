@@ -227,10 +227,6 @@ class PitwallApi {
   Future<CleanReport> cleanDisk(Set<DiskItemId> ids, int days) async => CleanReport.parse(
       await _json('POST', '/api/maintenance/disk/clean', {'ids': [for (final id in ids) id.wire], 'days': days}));
 
-  /// 프로젝트마다 메인이 아닌 worktree. 지우기는 [removeWorktree].
-  Future<List<ProjectWorktrees>> maintenanceWorktrees() async =>
-      parseProjectWorktrees(await _json('GET', '/api/maintenance/worktrees'));
-
   /// 서버 pid·가동 시간·세션·PTY 수.
   Future<ServerStatus> serverStatus() async => ServerStatus.parse(await _json('GET', '/api/status'));
 

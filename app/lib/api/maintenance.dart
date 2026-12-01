@@ -1,5 +1,5 @@
 // M6.9 관리 패널 API 타입 (DESIGN.md 9장 M6.9 "API", 6.1).
-// 디스크 재기·정리, worktree 목록, pitwall 상태. 파싱은 관대하게: 모르는 항목은 버리고 빠진 숫자는 0.
+// 디스크 재기·정리, pitwall 상태. 파싱은 관대하게: 모르는 항목은 버리고 빠진 숫자는 0.
 
 enum DiskItemId {
   claudeCache('claude_cache'),
@@ -106,66 +106,6 @@ class CleanReport {
       skippedProtected: _int(m['skipped_protected']),
     );
   }
-}
-
-/// 대시보드 worktree 한 줄. 지우기는 M6.1 `removeWorktree`.
-class WorktreeInfo {
-  const WorktreeInfo({
-    required this.path,
-    required this.branch,
-    required this.merged,
-    required this.dirty,
-    required this.liveSession,
-  });
-
-  final String path;
-
-  /// detached·bare면 null (정리할 수 없다).
-  final String? branch;
-
-  /// 메인 폴더 HEAD에 합쳐짐. 정리하면 브랜치도 지워진다.
-  final bool merged;
-  final bool dirty;
-  final bool liveSession;
-
-  static WorktreeInfo? parse(Object? json) {
-    if (json is! Map) return null;
-    final path = json['path'];
-    if (path is! String || path.isEmpty) return null;
-    final branch = json['branch'];
-    return WorktreeInfo(
-      path: path,
-      branch: branch is String ? branch : null,
-      merged: json['merged'] == true,
-      dirty: json['dirty'] == true,
-      liveSession: json['live_session'] == true,
-    );
-  }
-}
-
-/// 프로젝트 하나의 worktree들.
-class ProjectWorktrees {
-  const ProjectWorktrees({required this.projectId, required this.worktrees});
-  final String projectId;
-  final List<WorktreeInfo> worktrees;
-}
-
-/// `GET /api/maintenance/worktrees`. id가 없는 프로젝트는 버린다.
-List<ProjectWorktrees> parseProjectWorktrees(Object? json) {
-  final projects = json is Map ? json['projects'] : null;
-  if (projects is! List) return const [];
-  final out = <ProjectWorktrees>[];
-  for (final p in projects) {
-    if (p is! Map) continue;
-    final id = p['project_id'];
-    if (id is! String) continue;
-    final list = p['worktrees'];
-    out.add(ProjectWorktrees(
-      projectId: id,
-      worktrees: list is List ? list.map(WorktreeInfo.parse).whereType<WorktreeInfo>().toList() : const [],
-    ));
-  }
-  return out;
 }
 
 /// `GET /api/status`. 서버 메모리는 여기에 없다(앱이 runner 채널로 잰다).
