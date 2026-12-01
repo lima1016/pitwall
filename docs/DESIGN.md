@@ -249,6 +249,7 @@ Claude Code ─▶ pitwall hook PermissionRequest ─▶ POST /hooks/PermissionR
 - 서버는 세션마다 최근 출력 일부(예: 256KB 링버퍼)를 보관해서, 브라우저를 새로 열어도 화면을 복원한다.
 - 터미널 크기 변경(resize)을 지원한다.
 - owned 세션도 hook을 통해 상태를 받는다. 즉 상태 판단 경로는 하나뿐이다. PTY는 입출력 전달만 한다.
+- fullscreen 화면: spawn할 때 `CLAUDE_CODE_NO_FLICKER=1`을 넣어 Claude Code를 fullscreen 렌더러(대체 화면, 보이는 부분만 그림, 마우스 처리)로 띄운다. 사용자 `settings.json`은 건드리지 않는다. pitwall을 띄운 환경에 `CLAUDE_CODE_NO_FLICKER`가 이미 있으면(예: `0`으로 끄기) 그 값을 그대로 물려주고 덮어쓰지 않는다 (13장 결정 기록, 2026-12-01).
 - owned 세션과 hook 이벤트 연결: spawn할 때 환경 변수 `PITWALL_SESSION_TAG=<uuid>`를 넣고, `pitwall hook`이 이 값을 함께 보낸다. 서버는 첫 hook에서 `session_id`와 tag를 묶는다.
   - 전달: `pitwall hook`은 hook JSON 본문을 건드리지 않고 HTTP 헤더 `X-Pitwall-Session-Tag: <uuid>`로 보낸다. 서버는 uuid로 읽히지 않거나 모르는 tag는 무시한다 (observed로 처리).
   - 묶기 전 id: spawn 직후에는 Claude `session_id`를 아직 모르므로 세션 id를 tag 문자열로 둔다. 첫 hook에서 id를 `session_id`로 바꾸고 `session.removed`(옛 id)와 `session.upserted`(새 id)를 보낸다. 클라이언트는 `origin.tag`로 같은 세션임을 안다.
@@ -1158,3 +1159,4 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-12-01 | 릴리스 워크플로에서 `--prerelease`를 뺀다. v0.2.1은 정식(latest) 릴리스로 바꿨다 | v0.1.0~v0.2.1이 모두 사전 릴리스라 `releases/latest`가 404였다. 앱 업데이트 확인(M6.6)이 다음 버전을 찾지 못한다. install.ps1은 `releases?per_page=1`이라 영향이 없었다 |
 | 2026-12-01 | 상단 바(설정 옆)의 [+ 새 세션] 버튼을 없앤다. 단축키 `N`, 사이드바·프로젝트 화면·빈 보드의 새 세션 버튼은 그대로 둔다 | 사용자 요청: "설정 옆에 새 세션 버튼 없애줘". 새 세션은 프로젝트를 고르고 시작하는 일이라 사이드바·프로젝트 화면에서 이미 할 수 있고, 상단 바 주 버튼이 겹쳤다 |
 | 2026-12-01 | M6.7 오래 켜 두기: 끝난 PTY는 최근 16개만, 세션을 지우면 PTY도 지운다. `pty.detach`를 더하고 앱은 화면이 없는 터미널을 5초 뒤 detach한다. 스크롤백 3000줄. 활동 글자만 바뀐 upsert는 사이드바·상단 바를 다시 빌드하지 않는다. 사이드바 1초 타이머 대신 시간 글자만 경계마다. 앱 오류는 `app.log`, 서버는 `server.log`(각 1개 회전) | 사용자 요청("계속 켜 놓으면 메모리 먹는 것, 성능, 안정성"). 코드 읽기로 찾은 원인: 서버 PTY 맵이 끝난 세션을 지우지 않고(세션당 256KB 링버퍼), 서버에 detach가 없어 한 번 연 세션의 출력을 앱이 끝까지 받아 JSON·base64를 풀고 256KB씩 보관했고, hook마다 셸 전체를 다시 빌드했다. 웹은 detach를 몰라도 되게 서버는 옛 동작을 유지한다. 로그는 새 의존성 없이(이 PC에 Rust가 없어 Cargo.lock을 갱신할 수 없다) 직접 회전한다 |
+| 2026-12-01 | owned 세션은 `CLAUDE_CODE_NO_FLICKER=1`로 fullscreen 렌더러를 켜고 띄운다. 이미 그 변수가 있으면 따른다(끄는 방법) | 사용자 요청("처음 켜질 때 tui fullscreen 켜진 상태로"). 공식 문서(code.claude.com/docs/en/fullscreen)에 있는 실행별 방법이라 사용자 `settings.json`을 고치지 않는다. `--settings '{"tui":"fullscreen"}'`는 `tui`를 받는지 문서로 확인하지 못했고, `claude.cmd`면 `"`·`{`를 cmd.exe가 다시 해석한다. 남은 일: 링버퍼에서 대체 화면 진입 시퀀스가 밀려나면 다시 붙을 때 화면이 깨질 수 있고, ConPTY 잔상(`CLAUDE_CODE_ALT_SCREEN_FULL_REPAINT`)과 앱 `xterm2`의 마우스 전달은 따로 확인한다 |
