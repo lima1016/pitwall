@@ -63,8 +63,6 @@ class KoStrings extends Strings {
   @override
   final cardNoBranch = '브랜치 없음';
   @override
-  final originOwned = 'pitwall에서 시작';
-  @override
   final originObserved = 'pitwall 밖에서 시작';
 
   @override
@@ -77,8 +75,6 @@ class KoStrings extends Strings {
   final detailProject = '프로젝트';
   @override
   final detailOrigin = '시작한 곳';
-  @override
-  final detailStatus = '상태';
 
   // 크게 보기 (웹 focus.*)
   @override
@@ -767,8 +763,6 @@ class KoStrings extends Strings {
   final copyCommand = '복사';
   @override
   final copied = '복사했습니다';
-  @override
-  final inspectorSession = '세션';
   @override
   final detailStarted = '시작';
 
