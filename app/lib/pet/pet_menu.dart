@@ -103,6 +103,7 @@ class _PetSettingsPaneState extends State<PetSettingsPane> {
                                 options: [
                                   (PetPosition.sidebar, L.petPosSidebar, Icons.view_sidebar_outlined),
                                   (PetPosition.corner, L.petPosCorner, Icons.south_east),
+                                  (PetPosition.free, L.petPosFree, Icons.open_with),
                                 ],
                                 onChanged: pet.setPosition,
                               ),

@@ -10,7 +10,10 @@ import '../i18n/strings.dart';
 
 enum PetPosition {
   sidebar('sidebar'),
-  corner('corner');
+  corner('corner'),
+
+  /// 사용자가 끌어다 놓은 자리 ([PetSettings.freeX]·[PetSettings.freeY]).
+  free('free');
 
   const PetPosition(this.wire);
   final String wire;
@@ -104,10 +107,17 @@ class PetSettings {
     this.bubble = true,
     this.selected,
     this.pets = const [],
+    this.freeX = 0,
+    this.freeY = 0,
   });
 
   final bool enabled;
   final PetPosition position;
+
+  /// [PetPosition.free]일 때 펫 자리. 펫이 움직일 수 있는 범위(펫 크기와 가장자리 여백을 뺀 폭·높이)에서의
+  /// 비율 0~1. x는 왼쪽에서, y는 아래에서 잰다. 비율이라 창 크기가 바뀌어도 창 밖으로 나가지 않는다.
+  final double freeX;
+  final double freeY;
   final int size;
   final bool bubble;
 
@@ -129,6 +139,8 @@ class PetSettings {
     bool? bubble,
     String? Function()? selected,
     List<PetEntry>? pets,
+    double? freeX,
+    double? freeY,
   }) => PetSettings(
     enabled: enabled ?? this.enabled,
     position: position ?? this.position,
@@ -136,11 +148,14 @@ class PetSettings {
     bubble: bubble ?? this.bubble,
     selected: selected == null ? this.selected : selected(),
     pets: pets ?? this.pets,
+    freeX: freeX == null ? this.freeX : clampPetFraction(freeX),
+    freeY: freeY == null ? this.freeY : clampPetFraction(freeY),
   );
 
   Map<String, Object?> toJson() => {
     'enabled': enabled,
     'position': position.wire,
+    'free': {'x': freeX, 'y': freeY},
     'size': size,
     'bubble': bubble,
     'selected': selected,
@@ -167,6 +182,10 @@ class PetSettings {
     for (final p in PetPosition.values) {
       if (p.wire == v['position']) position = p;
     }
+    final free = v['free'];
+    double fraction(Object? n) => n is num && n.isFinite ? clampPetFraction(n.toDouble()) : 0;
+    final freeX = free is Map ? fraction(free['x']) : 0.0;
+    final freeY = free is Map ? fraction(free['y']) : 0.0;
     return PetSettings(
       enabled: enabled is bool ? enabled : true,
       position: position,
@@ -174,9 +193,14 @@ class PetSettings {
       bubble: bubble is bool ? bubble : true,
       selected: sel is String && seen.contains(sel) ? sel : null,
       pets: List.unmodifiable(pets),
+      freeX: freeX,
+      freeY: freeY,
     );
   }
 }
+
+/// 자유 위치 비율은 0~1.
+double clampPetFraction(double v) => v.isNaN ? 0 : v.clamp(0.0, 1.0).toDouble();
 
 /// `app_settings.json` 안의 `pet`만 읽고 쓴다. 파일 위치는 `SettingsStore`와 같다.
 class PetSettingsStore {

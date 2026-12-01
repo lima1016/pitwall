@@ -1,8 +1,10 @@
-// 펫 위젯 (DESIGN.md 8.1 "펫 (앱)"): 말풍선 표시/숨김, 클릭 통과, 위치 두 가지, 라이트/다크, 내장 펫 폴백, 펫 창.
+// 펫 위젯 (DESIGN.md 8.1 "펫 (앱)"): 말풍선 표시/숨김, 끌어 옮기기·오른쪽 클릭, 위치(사이드바·구석·직접 놓기),
+// 사이드바 접힘, 라이트/다크, 내장 펫 폴백, 펫 창.
 // 펫은 계속 움직이므로 오버레이가 있는 테스트는 pumpAndSettle 대신 pump를 쓴다.
 
 import 'dart:io';
 
+import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/types.dart';
@@ -50,6 +52,7 @@ Future<Harness> pumpLayer(
   PetSettings settings = const PetSettings(),
   Palette palette = Palette.dark,
   PetController Function(FakeBoard board, MemoryStore store)? make,
+  double sidebarWidth = sidebarW,
 }) async {
   tester.view.physicalSize = screen;
   tester.view.devicePixelRatio = 1;
@@ -78,7 +81,7 @@ Future<Harness> pumpLayer(
                 onTapDown: (d) => taps.add(d.globalPosition),
                 child: const SizedBox.expand(),
               ),
-              PetLayer(pet: pet, sidebarWidth: sidebarW),
+              PetLayer(pet: pet, sidebarWidth: sidebarWidth),
             ],
           ),
         ),
@@ -137,12 +140,14 @@ void main() {
     });
   });
 
-  group('클릭 통과', () {
-    testWidgets('펫 그림 자리를 눌러도 아래 화면이 받는다', (tester) async {
+  group('클릭', () {
+    testWidgets('펫 그림은 마우스를 받는다(끌어 옮기기). 그냥 눌렀다 떼면 아무것도 저장하지 않는다', (tester) async {
       final h = await pumpLayer(tester, sessions: [session('a', Status.working)]);
       final center = tester.getCenter(figure);
       await tester.tapAt(center);
-      expect(h.taps, [center]);
+      await tester.pump();
+      expect(h.taps, isEmpty, reason: '펫 자리는 펫이 받는다. 펫은 끌어서 치울 수 있다');
+      expect(h.store.saves, isEmpty);
     });
 
     testWidgets('펫 바깥(오버레이 나머지 영역)도 그대로 아래로 간다', (tester) async {
@@ -196,6 +201,103 @@ void main() {
       expect(r.right, screen.width - petEdge);
       expect(r.width, 128);
       expect(h.store.saves.last.position, PetPosition.corner);
+    });
+  });
+
+  group('끌어 옮기기 (자유 위치)', () {
+    testWidgets('끌면 따라오고, 놓으면 그 자리를 비율로 한 번만 저장한다', (tester) async {
+      final h = await pumpLayer(tester);
+      final start = tester.getRect(figure);
+      final g = await tester.startGesture(tester.getCenter(figure));
+      await g.moveBy(const Offset(20, 0));
+      await g.moveBy(const Offset(380, -300));
+      await tester.pump();
+      final moved = tester.getRect(figure);
+      expect(moved.left, closeTo(start.left + 400, 1));
+      expect(moved.top, closeTo(start.top - 300, 1));
+      expect(h.store.saves, isEmpty, reason: '끄는 동안은 저장하지 않는다');
+      await g.up();
+      await tester.pump();
+      expect(h.store.saves.length, 1);
+      final s = h.store.saves.last;
+      expect(s.position, PetPosition.free);
+      final size = moved.width;
+      expect(s.freeX, closeTo((moved.left - petEdge) / (screen.width - size - petEdge * 2), 0.01));
+      expect(s.freeY, closeTo((screen.height - moved.bottom - petEdge) / (screen.height - size - petEdge * 2), 0.01));
+      // 놓은 뒤에도 그 자리에 있다.
+      expect(tester.getRect(figure).left, closeTo(moved.left, 1));
+      expect(tester.getRect(figure).bottom, closeTo(moved.bottom, 1));
+    });
+
+    testWidgets('창 밖으로는 끌어낼 수 없다', (tester) async {
+      final h = await pumpLayer(tester);
+      final g = await tester.startGesture(tester.getCenter(figure));
+      await g.moveBy(const Offset(20, 0));
+      await g.moveBy(const Offset(-5000, 5000));
+      await tester.pump();
+      final r = tester.getRect(figure);
+      expect(r.left, petEdge);
+      expect(r.bottom, screen.height - petEdge);
+      await g.up();
+      await tester.pump();
+      expect(h.store.saves.last.freeX, 0);
+      expect(h.store.saves.last.freeY, 0);
+    });
+
+    testWidgets('저장된 자유 위치에 그린다. 오른쪽 절반이면 말풍선은 오른쪽 정렬', (tester) async {
+      await pumpLayer(
+        tester,
+        sessions: [session('a', Status.needsPermission)],
+        settings: const PetSettings(position: PetPosition.free, size: 64, freeX: 1, freeY: 0.5),
+      );
+      final r = tester.getRect(figure);
+      expect(r.right, screen.width - petEdge);
+      final range = screen.height - 64 - petEdge * 2;
+      expect(screen.height - r.bottom, closeTo(petEdge + range * 0.5, 1));
+      expect(tester.getRect(bubble).right, r.right);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('창이 작아져도 자유 위치 펫은 창 안에 있다', (tester) async {
+      await pumpLayer(tester, settings: const PetSettings(position: PetPosition.free, size: 96, freeX: 1, freeY: 1));
+      tester.view.physicalSize = const Size(700, 500);
+      await tester.pump();
+      final r = tester.getRect(figure);
+      expect(r.right, lessThanOrEqualTo(700 - petEdge + 0.5));
+      expect(r.top, greaterThanOrEqualTo(petEdge - 0.5));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('펫을 오른쪽 클릭하면 펫 빠른 패널이 뜬다', (tester) async {
+      await pumpLayer(tester);
+      await tester.tap(figure, buttons: kSecondaryButton);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.byType(PetSettingsPane), findsOneWidget);
+    });
+
+    testWidgets('설정의 [직접 놓기]를 고르면 저장된 자유 위치로 간다', (tester) async {
+      final h = await pumpLayer(tester, settings: const PetSettings(freeX: 1, freeY: 0));
+      h.pet.setPosition(PetPosition.free);
+      await tester.pump();
+      expect(tester.getRect(figure).right, screen.width - petEdge);
+      expect(tester.getRect(figure).bottom, screen.height - petEdge);
+    });
+  });
+
+  group('사이드바를 접으면', () {
+    testWidgets('"사이드바 아래" 펫은 창 왼쪽 아래 구석으로 가고 사이드바 폭에 맞춰 줄이지 않는다', (tester) async {
+      await pumpLayer(
+        tester,
+        sessions: [session('a', Status.needsPermission)],
+        settings: const PetSettings(size: 320),
+        sidebarWidth: 0,
+      );
+      final r = tester.getRect(figure);
+      expect(r.left, petEdge);
+      expect(r.bottom, screen.height - petEdge);
+      expect(r.width, 320);
+      expect(tester.takeException(), isNull);
     });
   });
 

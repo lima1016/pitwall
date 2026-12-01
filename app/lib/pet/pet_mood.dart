@@ -13,7 +13,8 @@ PetMood petMoodOf(Iterable<Session> sessions) {
   for (final s in sessions) {
     any = true;
     if (s.status.isWaiting) return PetMood.waiting;
-    if (s.status == Status.working || s.status == Status.starting) working = true;
+    // 준비됨(`starting`)은 첫 지시를 기다리는 중이라 작업 중으로 세지 않는다 (DESIGN.md 8.1 "상태 매핑").
+    if (s.status == Status.working) working = true;
   }
   if (working) return PetMood.working;
   return any ? PetMood.done : PetMood.idle;
