@@ -788,6 +788,10 @@ class KoStrings extends Strings {
   @override
   String contextTip(int percent) => '컨텍스트 $percent% 사용';
   @override
+  final detailContext = '컨텍스트';
+  @override
+  final detailActivity = '하는 일';
+  @override
   String chipWorking(int n) => '작업 $n';
   @override
   String chipDone(int n) => '완료 $n';
@@ -1034,8 +1038,6 @@ class KoStrings extends Strings {
   final copyCommand = '복사';
   @override
   final copied = '복사했습니다';
-  @override
-  final detailStarted = '시작';
 
   String _unit(Duration d) {
     final (n, u) = timeUnitOf(d);

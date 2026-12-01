@@ -1,5 +1,6 @@
 // 크게 보기 아래 세션 정보 줄 (DESIGN.md 8.1 "M6.0 UI 개편" 크게 보기 "아래 정보 줄").
-// 오른쪽 검사 패널은 없다. 시작·작업 위치·브랜치만 아래 한 줄에, 권한 요청은 터미널 위 상자 한 벌.
+// 오른쪽 검사 패널은 없다. 컨텍스트·지금 하는 일·작업 위치·브랜치를 아래 한 줄에(시작 시각은 2026-12-02에 뺌),
+// 권한 요청은 터미널 위 상자 한 벌.
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -23,6 +24,8 @@ Session s(
   String? branch = 'feat/app-english',
   DateTime? started,
   bool noStart = false,
+  String? activity,
+  int? context,
 }) => Session(
   id: id,
   projectId: 'p1',
@@ -30,42 +33,58 @@ Session s(
   branch: branch,
   origin: tag == null ? const ObservedOrigin() : OwnedOrigin(tag),
   status: status,
-  currentActivity: null,
+  currentActivity: activity,
   lastPrompt: null,
   pending: pending,
   stale: false,
   startedAt: noStart ? null : (started ?? _started),
   updatedAt: null,
+  contextPercent: context,
 );
 
 Finder get footer => find.byKey(const ValueKey('focus-footer'));
 String? item(WidgetTester tester, String id) => tester.widget<Text>(find.byKey(ValueKey('footer-$id'))).data;
-String hm(DateTime t) => '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 
 void main() {
-  testWidgets('아래 정보 줄: 시작·작업 위치·브랜치만. 오른쪽 패널은 없다', (tester) async {
-    final c = await pumpApp(tester, sessions: [s('tag-1', tag: 'tag-1')]);
+  testWidgets('아래 정보 줄: 컨텍스트 게이지·지금 하는 일·작업 위치·브랜치. 시작 시각은 없다', (tester) async {
+    final c = await pumpApp(
+      tester,
+      sessions: [s('tag-1', tag: 'tag-1', activity: 'Bash: cargo test', context: 42)],
+    );
     c.openSession(c.board.sessions.single);
     await tester.pump();
     expect(footer, findsOneWidget);
     expect(find.byKey(const ValueKey('focus-inspector')), findsNothing);
-    expect(item(tester, 'started'), hm(_started));
+    expect(find.descendant(of: footer, matching: find.text('시작')), findsNothing);
+    expect(find.descendant(of: footer, matching: find.text(ko.detailContext)), findsOneWidget);
+    expect(find.descendant(of: footer, matching: find.byKey(const ValueKey('context-tag-1'))), findsOneWidget);
+    expect(find.descendant(of: footer, matching: find.text('42%')), findsOneWidget);
+    expect(find.descendant(of: footer, matching: find.text(ko.detailActivity)), findsOneWidget);
+    expect(item(tester, 'activity'), 'Bash: cargo test');
     expect(item(tester, 'workspace'), r'C:\git\pitwall-wt-en');
     expect(item(tester, 'branch'), 'feat/app-english');
-    expect(find.descendant(of: footer, matching: find.text(ko.detailStarted)), findsOneWidget);
-    expect(find.descendant(of: footer, matching: find.text(ko.detailWorkspace)), findsOneWidget);
-    expect(find.descendant(of: footer, matching: find.text(ko.detailBranch)), findsOneWidget);
     // 줄은 창 아래쪽, 터미널보다 아래.
     final term = find.byKey(const ValueKey('terminal-tag-1'));
     expect(tester.getTopLeft(footer).dy, greaterThanOrEqualTo(tester.getBottomLeft(term).dy));
   });
 
-  testWidgets('시작 시각이 없으면 그 칸을 빼고, 브랜치가 없으면 "브랜치 없음"', (tester) async {
-    final c = await pumpApp(tester, sessions: [s('tag-2', tag: 'tag-2', branch: null, noStart: true)]);
+  testWidgets('사용률·하는 일을 모르면 그 칸을 빼고, 브랜치가 없으면 "브랜치 없음"', (tester) async {
+    final c = await pumpApp(tester, sessions: [s('tag-2', tag: 'tag-2', branch: null)]);
     c.openSession(c.board.sessions.single);
     await tester.pump();
-    expect(find.byKey(const ValueKey('footer-started')), findsNothing);
+    expect(find.descendant(of: footer, matching: find.text(ko.detailContext)), findsNothing);
+    expect(find.byKey(const ValueKey('footer-activity')), findsNothing);
     expect(item(tester, 'branch'), ko.cardNoBranch);
+  });
+
+  testWidgets('하는 일·사용률만 바뀐 갱신에도 아래 줄이 바뀐다(가벼운 다시 그리기)', (tester) async {
+    final c = await pumpApp(tester, sessions: [s('tag-6', tag: 'tag-6', activity: 'Read: a.rs', context: 10)]);
+    c.openSession(c.board.sessions.single);
+    await tester.pump();
+    c.debugApplyLive(SessionUpserted(s('tag-6', tag: 'tag-6', activity: 'Edit: b.rs', context: 75)));
+    await tester.pump();
+    expect(item(tester, 'activity'), 'Edit: b.rs');
+    expect(find.descendant(of: footer, matching: find.text('75%')), findsOneWidget);
   });
 
   testWidgets('넓은 창에서도 권한 요청은 터미널 위 상자 한 벌. 누르기 전 0건, 누르면 1건', (tester) async {

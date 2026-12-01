@@ -807,6 +807,10 @@ class EnStrings extends Strings {
   @override
   String contextTip(int percent) => 'Context $percent% used';
   @override
+  final detailContext = 'Context';
+  @override
+  final detailActivity = 'Doing';
+  @override
   String chipWorking(int n) => '$n working';
   @override
   String chipDone(int n) => '$n done';
@@ -1060,8 +1064,6 @@ class EnStrings extends Strings {
   final copyCommand = 'Copy';
   @override
   final copied = 'Copied';
-  @override
-  final detailStarted = 'Started';
 
   String _unit(Duration d) {
     final (n, u) = timeUnitOf(d);

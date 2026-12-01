@@ -460,6 +460,8 @@ abstract class Strings {
   String inboxWaiting(int n);
   String chipWorking(int n);
   String contextTip(int percent);
+  String get detailContext;
+  String get detailActivity;
   String chipDone(int n);
   String inboxOpenTip(int n);
   // 설정 창
@@ -585,7 +587,6 @@ abstract class Strings {
   String get copyCommand;
   String get copied;
   // 크게 보기 아래 정보 줄
-  String get detailStarted;
   // 시간 (초·분·시간·일, 버림)
   /// 인박스 경과: "12초", "3분".
   String agoShort(Duration d);

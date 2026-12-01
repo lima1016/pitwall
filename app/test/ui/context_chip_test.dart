@@ -9,6 +9,8 @@ import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/context_chip.dart';
 
 import '../widget_test.dart' show pumpApp, session;
+import 'focus_split_test.dart' show open;
+import 'right_panel_test.dart' show pumpWithGit, settle;
 
 Finder chip(String key) => find.byKey(ValueKey('context-$key'));
 
@@ -20,7 +22,7 @@ void main() {
     expect(find.byTooltip(ko.contextTip(42)), findsWidgets);
   });
 
-  testWidgets('70% 이상 주황, 90% 이상 빨강, 그 아래는 흐린 글자', (tester) async {
+  testWidgets('막대 게이지 + 숫자: 70% 이상 주황, 90% 이상 빨강, 그 아래는 또렷한 글자', (tester) async {
     await pumpApp(
       tester,
       sessions: [
@@ -32,7 +34,10 @@ void main() {
     final pal = tester.element(chip('t-a1').first).pal;
     Color colorOf(String key, String text) =>
         tester.widget<Text>(find.descendant(of: chip(key).first, matching: find.text(text))).style!.color!;
-    expect(colorOf('t-a1', '69%'), pal.muted);
+    expect(colorOf('t-a1', '69%'), pal.fg2);
+    // 막대는 사용률만큼 찬다.
+    final bar = tester.widget<FractionallySizedBox>(find.byKey(const ValueKey('context-bar-t-a1')).first);
+    expect(bar.widthFactor, closeTo(0.69, 0.001));
     expect(colorOf('t-b1', '70%'), pal.hot);
     expect(colorOf('t-c1', '90%'), pal.bad);
     expect(find.byTooltip(ko.contextTip(90)), findsWidgets);
@@ -50,6 +55,14 @@ void main() {
     c.openSession(s);
     await tester.pumpAndSettle();
     expect(find.descendant(of: find.byKey(const ValueKey('focus-tab-t-a1')), matching: chip('t-a1')), findsOneWidget);
+  });
+
+  testWidgets('오른쪽 worktree 패널 세션 줄과 크게 보기 아래 정보 줄에도 보인다', (tester) async {
+    await pumpWithGit(tester, sessions: [session('aaaa1111', tag: 'tttt1111', context: 77)]);
+    await open(tester, 'aaaa1111');
+    await settle(tester);
+    expect(find.descendant(of: find.byKey(const ValueKey('right-panel')), matching: chip('tttt1111')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('focus-footer')), matching: chip('tttt1111')), findsOneWidget);
   });
 
   testWidgets('사용률만 바뀐 갱신에도 칩이 바뀐다(가벼운 다시 그리기)', (tester) async {
