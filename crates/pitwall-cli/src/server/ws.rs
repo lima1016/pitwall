@@ -213,12 +213,9 @@ async fn handle_client(
             }
         }
         ClientMessage::Input { session_id, data } => {
-            let launcher = st.launcher.clone();
-            // 쓰기는 블로킹이다. 순서를 지키려고 끝날 때까지 기다린다.
-            let result =
-                tokio::task::spawn_blocking(move || launcher.input(&session_id, data.as_bytes()))
-                    .await;
-            if let Ok(Err(e)) = result {
+            // PTY마다 있는 쓰기 스레드의 큐에 넣기만 한다 (순서는 큐가 지킨다).
+            // 프로세스가 입력을 안 읽어 쓰기가 막혀도 이 연결은 멈추지 않는다.
+            if let Err(e) = st.launcher.input(&session_id, data.as_bytes()) {
                 tracing::debug!("pty.input failed: {e}");
             }
         }
@@ -230,7 +227,11 @@ async fn handle_client(
             if cols == 0 || rows == 0 {
                 return true;
             }
-            if let Err(e) = st.launcher.resize(&session_id, cols, rows) {
+            // 시스템 호출이라 비동기 작업 스레드를 붙잡지 않게 따로 돌린다. 순서를 지키려고 기다린다.
+            let launcher = st.launcher.clone();
+            let result =
+                tokio::task::spawn_blocking(move || launcher.resize(&session_id, cols, rows)).await;
+            if let Ok(Err(e)) = result {
                 tracing::debug!("pty.resize failed: {e}");
             }
         }

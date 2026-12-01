@@ -5,6 +5,7 @@ use std::collections::{HashMap, VecDeque};
 use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
@@ -22,6 +23,8 @@ pub const KEEP_EXITED: usize = 16;
 /// 실시간 출력 채널 크기 (조각 수). 이보다 밀린 구독자는 중간 출력을 놓친다.
 const LIVE_CAPACITY: usize = 1024;
 const READ_CHUNK: usize = 8 * 1024;
+/// 쓰기 스레드로 넘어가기 전에 쌓아 두는 입력 조각 수. 넘치면 [`PtyError::InputBusy`].
+const INPUT_QUEUE: usize = 256;
 
 /// 자식에게 넣을 [`FULLSCREEN_ENV`] 값. 사용자가 이미 정했으면(끄기 포함) 물려받은 값을 따른다.
 fn fullscreen_env(already_set: bool) -> Option<&'static str> {
@@ -87,6 +90,9 @@ pub enum PtyError {
     Exited,
     #[error("terminal I/O failed: {0}")]
     Io(String),
+    /// 프로세스가 입력을 읽지 않아 입력 큐가 찼다.
+    #[error("terminal input is not being read")]
+    InputBusy,
 }
 
 /// 프로세스가 끝나면 한 번 불린다. 인자는 exit code 0 여부.
@@ -103,16 +109,20 @@ struct Output {
     tx: broadcast::Sender<Arc<[u8]>>,
 }
 
-/// 살아 있는 동안만 있는 입력 쪽 핸들.
-struct Io {
-    writer: Box<dyn Write + Send>,
-    master: Box<dyn MasterPty + Send>,
-}
-
+/// 잠금을 따로 둔다: 프로세스가 입력을 읽지 않아 쓰기가 막혀도 resize·kill·종료 처리는 기다리지 않는다.
 struct Pty {
     output: Mutex<Output>,
-    io: Mutex<Option<Io>>,
+    /// 살아 있는 동안만 있다. resize에 쓰고, None이면 끝난 PTY다.
+    master: Mutex<Option<Box<dyn MasterPty + Send>>>,
+    /// 쓰기 스레드([`start_writer`])로 가는 입력 큐. 살아 있는 동안만 있다.
+    input: Mutex<Option<SyncSender<Vec<u8>>>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
+}
+
+impl Pty {
+    fn exited(&self) -> bool {
+        lock(&self.master).is_none()
+    }
 }
 
 /// tag별 PTY 목록. 끝난 프로세스도 링버퍼는 남겨 둔다 (마지막 화면 복원용).
@@ -209,10 +219,8 @@ impl PtyManager {
                 ring: RingBuffer::new(RING_CAPACITY),
                 tx,
             }),
-            io: Mutex::new(Some(Io {
-                writer,
-                master: pair.master,
-            })),
+            master: Mutex::new(Some(pair.master)),
+            input: Mutex::new(Some(start_writer(writer))),
             killer: Mutex::new(child.clone_killer()),
         });
         lock(&self.shared.ptys).insert(tag, pty.clone());
@@ -222,8 +230,10 @@ impl PtyManager {
         std::thread::spawn(move || pump_output(reader, &out));
         std::thread::spawn(move || {
             let success = child.wait().map(|s| s.success()).unwrap_or(false);
-            // 입력 쪽을 닫는다. Windows ConPTY는 이걸 닫아야 reader가 끝난다.
-            lock(&pty.io).take();
+            // 의사 콘솔을 닫는다. Windows ConPTY는 이걸 닫아야 reader가 끝난다.
+            // 입력 큐를 닫으면 쓰기 스레드는 하던 쓰기가 끝나는 대로(콘솔이 닫혀 실패해도) 끝난다.
+            lock(&pty.master).take();
+            lock(&pty.input).take();
             drop(pty);
             shared.note_exited(tag);
             on_exit(success);
@@ -252,7 +262,7 @@ impl PtyManager {
     pub fn remove(&self, tag: Uuid) -> bool {
         let removed = {
             let mut ptys = lock(&self.shared.ptys);
-            let exited = ptys.get(&tag).is_some_and(|pty| lock(&pty.io).is_none());
+            let exited = ptys.get(&tag).is_some_and(|pty| pty.exited());
             if exited {
                 ptys.remove(&tag);
             }
@@ -273,22 +283,24 @@ impl PtyManager {
         })
     }
 
-    /// 입력을 그대로 쓴다. 블로킹이므로 비동기 코드에서는 blocking 스레드에서 부른다.
+    /// 입력을 PTY의 쓰기 스레드 큐에 넣는다. 기다리지 않는다 (순서는 지킨다).
+    /// 프로세스가 입력을 읽지 않아 큐가 찼으면 [`PtyError::InputBusy`].
     pub fn write(&self, tag: Uuid, data: &[u8]) -> Result<(), PtyError> {
         let pty = self.get(tag)?;
-        let mut io = lock(&pty.io);
-        let io = io.as_mut().ok_or(PtyError::Exited)?;
-        io.writer
-            .write_all(data)
-            .and_then(|()| io.writer.flush())
-            .map_err(|e| PtyError::Io(e.to_string()))
+        let input = lock(&pty.input).clone().ok_or(PtyError::Exited)?;
+        input.try_send(data.to_vec()).map_err(|e| match e {
+            TrySendError::Full(_) => PtyError::InputBusy,
+            TrySendError::Disconnected(_) => PtyError::Exited,
+        })
     }
 
+    /// 터미널 크기를 바꾼다. 쓰기와 잠금을 나눠 막힌 입력을 기다리지 않는다.
     pub fn resize(&self, tag: Uuid, cols: u16, rows: u16) -> Result<(), PtyError> {
         let pty = self.get(tag)?;
-        let io = lock(&pty.io);
-        let io = io.as_ref().ok_or(PtyError::Exited)?;
-        io.master
+        let master = lock(&pty.master);
+        master
+            .as_ref()
+            .ok_or(PtyError::Exited)?
             .resize(PtySize {
                 rows,
                 cols,
@@ -301,7 +313,7 @@ impl PtyManager {
     /// 프로세스를 죽인다. 이미 끝났으면 아무 일도 하지 않는다.
     pub fn kill(&self, tag: Uuid) -> Result<(), PtyError> {
         let pty = self.get(tag)?;
-        if lock(&pty.io).is_none() {
+        if pty.exited() {
             return Ok(());
         }
         // 이미 끝나는 중이면 실패할 수 있다. 결과는 종료 콜백이 알려 준다.
@@ -332,11 +344,8 @@ fn pump_output(mut reader: Box<dyn Read + Send>, pty: &Pty) {
             && let Some(rest) = strip_startup_dsr(chunk)
         {
             // 브라우저가 붙기 전에도 프로세스가 시작되도록 서버가 답한다 (DESIGN.md 4.5).
-            if let Some(io) = lock(&pty.io).as_mut() {
-                let _ = io
-                    .writer
-                    .write_all(CONPTY_DSR_REPLY)
-                    .and_then(|()| io.writer.flush());
+            if let Some(input) = lock(&pty.input).as_ref() {
+                let _ = input.try_send(CONPTY_DSR_REPLY.to_vec());
             }
             chunk = rest;
         }
@@ -348,6 +357,24 @@ fn pump_output(mut reader: Box<dyn Read + Send>, pty: &Pty) {
         // 구독자가 없어도 오류가 아니다.
         let _ = out.tx.send(Arc::from(chunk));
     }
+}
+
+/// PTY 입력을 쓰는 스레드를 띄우고 그 큐를 돌려준다. 큐가 닫히거나 쓰기가 실패하면 끝난다.
+/// 쓰기를 이 스레드 하나로 모아서, 막힌 쓰기가 부르는 쪽(WebSocket 연결)이나 다른 잠금을 붙잡지 않는다.
+fn start_writer(mut writer: Box<dyn Write + Send>) -> SyncSender<Vec<u8>> {
+    let (tx, rx) = sync_channel::<Vec<u8>>(INPUT_QUEUE);
+    std::thread::spawn(move || {
+        for data in rx {
+            if writer
+                .write_all(&data)
+                .and_then(|()| writer.flush())
+                .is_err()
+            {
+                return;
+            }
+        }
+    });
+    tx
 }
 
 /// `PATH`에서 실행 파일을 찾는다. Windows는 `PATHEXT` 확장자를 붙여 본다.
@@ -553,6 +580,63 @@ mod tests {
 
         m.kill(tag).unwrap();
         assert!(!exited.recv_timeout(WAIT).unwrap(), "죽인 프로세스는 실패");
+    }
+
+    /// 쓰기가 끝나지 않는 writer. `release`가 닫힐 때까지 막힌다.
+    struct StuckWriter {
+        entered: mpsc::Sender<()>,
+        release: mpsc::Receiver<()>,
+    }
+
+    impl Write for StuckWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            let _ = self.entered.send(());
+            let _ = self.release.recv();
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// 막힌 쓰기(프로세스가 입력을 안 읽음)가 write 호출·resize·kill·종료 처리를 붙잡지 않는다.
+    #[test]
+    fn stuck_write_does_not_block_resize_kill_or_exit() {
+        let dir = tempfile::tempdir().unwrap();
+        let m = Arc::new(PtyManager::default());
+        let (tag, exited) = spawn(&m, spec(interactive_shell(), vec![], dir.path()));
+        let (entered_tx, entered) = mpsc::channel();
+        let (release, release_rx) = mpsc::channel::<()>();
+        let pty = m.get(tag).unwrap();
+        *lock(&pty.input) = Some(start_writer(Box::new(StuckWriter {
+            entered: entered_tx,
+            release: release_rx,
+        })));
+        drop(pty);
+
+        // 막히면 테스트가 끝나지 않는 대신 시간 초과로 실패하도록 따로 돌린다.
+        let (done_tx, done) = mpsc::channel();
+        let worker = m.clone();
+        std::thread::spawn(move || {
+            let m = worker;
+            m.write(tag, b"first").unwrap();
+            entered
+                .recv_timeout(WAIT)
+                .expect("쓰기 스레드가 쓰기를 시작해야 한다");
+            // 쓰기가 막힌 동안에도 다음 입력은 큐에 들어가고, 넘치면 바로 InputBusy다.
+            let busy = (0..INPUT_QUEUE + 2)
+                .any(|_| matches!(m.write(tag, b"x"), Err(PtyError::InputBusy)));
+            m.resize(tag, 90, 20).unwrap();
+            m.kill(tag).unwrap();
+            let _ = done_tx.send(busy);
+        });
+        let busy = done
+            .recv_timeout(WAIT)
+            .expect("write·resize·kill이 막힌 쓰기를 기다렸다");
+        assert!(busy, "큐가 넘치면 InputBusy");
+        assert!(!exited.recv_timeout(WAIT).unwrap(), "죽인 프로세스는 실패");
+        assert!(matches!(m.write(tag, b"x"), Err(PtyError::Exited)));
+        drop(release);
     }
 
     /// 오래 켜 두기 (DESIGN.md M6.7): 끝난 PTY는 상한까지만 남고 먼저 끝난 것부터 빠진다.

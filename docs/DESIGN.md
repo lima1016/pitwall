@@ -255,6 +255,7 @@ Claude Code ─▶ pitwall hook PermissionRequest ─▶ POST /hooks/PermissionR
 - 출력은 바이트 스트림 그대로 WebSocket으로 보내고, 브라우저의 xterm.js가 그린다. 서버는 출력을 해석하지 않는다.
 - 서버는 세션마다 최근 출력 일부(예: 256KB 링버퍼)를 보관해서, 브라우저를 새로 열어도 화면을 복원한다.
 - 터미널 크기 변경(resize)을 지원한다.
+- 입력은 PTY마다 하나인 쓰기 스레드가 큐(256조각)로 받아 순서대로 쓴다. 보내는 쪽(WebSocket)은 쓰기를 기다리지 않는다. 프로세스가 입력을 읽지 않아 큐가 차면 그 입력은 버린다(디버그 로그). 쓰기와 resize·중지는 잠금을 나눠, 막힌 쓰기가 중지 버튼·resize·종료 처리·WebSocket 연결을 붙잡지 않는다.
 - owned 세션도 hook을 통해 상태를 받는다. 즉 상태 판단 경로는 하나뿐이다. PTY는 입출력 전달만 한다.
 - fullscreen 화면: spawn할 때 `CLAUDE_CODE_NO_FLICKER=1`을 넣어 Claude Code를 fullscreen 렌더러(대체 화면, 보이는 부분만 그림, 마우스 처리)로 띄운다. 사용자 `settings.json`은 건드리지 않는다. pitwall을 띄운 환경에 `CLAUDE_CODE_NO_FLICKER`가 이미 있으면(예: `0`으로 끄기) 그 값을 그대로 물려주고 덮어쓰지 않는다 (13장 결정 기록, 2026-12-01).
 - owned 세션과 hook 이벤트 연결: spawn할 때 환경 변수 `PITWALL_SESSION_TAG=<uuid>`를 넣고, `pitwall hook`이 이 값을 함께 보낸다. 서버는 첫 hook에서 `session_id`와 tag를 묶는다.
@@ -1234,3 +1235,4 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-12-01 | 앱 크게 보기의 가운데 위 머리줄([← 전체 보기]·이름·상태)과 탭 줄 앞 프로젝트 라벨을 없애고, 탭 끝에 [+](메인 폴더 바로 시작)를 둔다 | 사용자 요청("전체보기랑 세션 이름 상태 헤더 없애도 될 것 같다, 화면을 크게", "탭 옆 프로젝트 이름도 없애도", "orca처럼 탭 쪽 + 버튼으로 세션 추가"). 이름·상태는 탭에, 돌아가기는 늘 보이는 사이드바 "전체 세션"에, 프로젝트는 사이드바에 이미 있다. [+]는 사용자가 "바로 시작"(새 세션 창 대신)을 골랐다 |
 | 2026-12-01 | owned 세션은 `CLAUDE_CODE_NO_FLICKER=1`로 fullscreen 렌더러를 켜고 띄운다. 이미 그 변수가 있으면 따른다(끄는 방법) | 사용자 요청("처음 켜질 때 tui fullscreen 켜진 상태로"). 공식 문서(code.claude.com/docs/en/fullscreen)에 있는 실행별 방법이라 사용자 `settings.json`을 고치지 않는다. `--settings '{"tui":"fullscreen"}'`는 `tui`를 받는지 문서로 확인하지 못했고, `claude.cmd`면 `"`·`{`를 cmd.exe가 다시 해석한다. 남은 일: 링버퍼에서 대체 화면 진입 시퀀스가 밀려나면 다시 붙을 때 화면이 깨질 수 있고, ConPTY 잔상(`CLAUDE_CODE_ALT_SCREEN_FULL_REPAINT`)과 앱 `xterm2`의 마우스 전달은 따로 확인한다 |
 | 2026-12-01 | 메모리 경로 규칙에서 `.claude/worktrees/` 아래와 목록 한도보다 깊은 경로를 뺀다. 메모리 감시는 루트를 등록 때 한 번만 정규화하고, 이벤트가 이어져도 1초 안에는 `memory.changed`를 보낸다 | 리뷰 지적. `.claude/worktrees/<이름>/target`·`node_modules` 변경이 감시기로 쏟아져 이벤트마다 잠금 안에서 경로를 여러 번 정규화했고, 끊이지 않는 이벤트 때문에 200ms 모으기가 끝나지 않아 `memory.changed`가 아예 안 나갔다. worktree 체크아웃은 메모리 파일이 아니고 목록에도 쓸모없는 소스 파일이 섞였다 |
+| 2026-12-01 | PTY 입력은 PTY마다 쓰기 스레드 하나가 크기 256의 큐로 받는다. 큐가 차면 입력을 버린다 | 리뷰 지적. 쓰기가 입력 잠금을 잡은 채 막히면(프로세스가 입력을 안 읽음) 같은 잠금을 쓰던 중지·resize·종료 스레드와, 쓰기를 기다리던 WebSocket 연결 전체가 멈췄다. 큐가 찬 상태는 이미 입력이 전달되지 않는 상태라, 연결을 멈추는 것보다 넘친 입력을 버리는 편이 낫다 |
