@@ -266,9 +266,9 @@ pub async fn stop_session(State(st): State<AppState>, Path(id): Path<String>) ->
     }
 }
 
-/// 끝난 세션을 보드에서 지운다. 살아 있는 세션 400, 없는 세션 404.
+/// 끝난 세션을 보드에서 지운다(owned면 PTY도). 살아 있는 세션 400, 없는 세션 404.
 pub async fn dismiss_session(State(st): State<AppState>, Path(id): Path<String>) -> Response {
-    match st.board.dismiss(&id) {
+    match st.launcher.dismiss(&id) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e @ DismissError::NotFound) => error(StatusCode::NOT_FOUND, e),
         Err(e @ DismissError::NotTerminal) => error(StatusCode::BAD_REQUEST, e),
