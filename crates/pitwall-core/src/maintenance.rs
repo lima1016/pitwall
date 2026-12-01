@@ -52,8 +52,9 @@ const CACHE_DIRS: [&str; 7] = [
     "logs",
 ];
 
-/// `pitwall init`이 만든 설정 백업 이름에 들어 있는 표시.
-const BACKUP_MARK: &str = ".pitwall-backup-";
+/// `pitwall init`이 만든 설정 백업 이름의 앞부분. 다른 파일의 백업이 최근 3개 자리를 차지하지 않게
+/// 접두사로 맞춘다.
+const BACKUP_PREFIX: &str = "settings.json.pitwall-backup-";
 
 /// 대화 기록 폴더에서 세지도 들어가지도 않는 폴더.
 const MEMORY_DIR: &str = "memory";
@@ -299,6 +300,9 @@ fn checkpoints(home: Option<&Path>, cutoff: Cutoff, keep: &HashSet<String>) -> S
         return Selection::empty(None);
     };
     let mut sel = Selection::empty(Some(root.clone()));
+    if !is_plain_dir(&root) {
+        return sel;
+    }
     for (sid, dir) in sub_dirs(&root) {
         let kept = keep.contains(&sid);
         for f in files_under(&dir) {
@@ -316,6 +320,9 @@ fn transcripts(home: Option<&Path>, cutoff: Cutoff, keep: &HashSet<String>) -> S
         return Selection::empty(None);
     };
     let mut sel = Selection::empty(Some(root.clone()));
+    if !is_plain_dir(&root) {
+        return sel;
+    }
     for (_, project) in sub_dirs(&root) {
         for (sid, files) in sessions(&project) {
             let kept = keep.contains(&sid);
@@ -389,7 +396,7 @@ fn temp(root: &Path, cutoff: Cutoff) -> Selection {
     sel
 }
 
-/// `pitwall_backups`: `claude_home` 바로 아래에서 이름에 `.pitwall-backup-`이 든 파일.
+/// `pitwall_backups`: `claude_home` 바로 아래에서 이름이 `settings.json.pitwall-backup-`로 시작하는 파일.
 /// 이름 내림차순(최근 것부터)으로 앞의 `KEEP_BACKUPS`개를 남긴다. 기간은 보지 않는다.
 fn backups(home: Option<&Path>) -> Selection {
     let Some(home) = home else {
@@ -402,7 +409,7 @@ fn backups(home: Option<&Path>) -> Selection {
     let mut found = Vec::new();
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if !name.contains(BACKUP_MARK) {
+        if !name.starts_with(BACKUP_PREFIX) {
             continue;
         }
         let path = entry.path();
@@ -520,15 +527,19 @@ fn remove_counted(c: &Candidate, report: &mut CleanReport) {
     }
 }
 
-/// 파일 하나를 지운다. 직전에 링크가 아닌 보통 파일인지, 정규화한 부모 폴더가 `root` 아래인지 다시 본다.
+/// 파일 하나를 지운다. 직전에 정규화한 부모 폴더가 `root` 아래인지, 그 아래의 대상이 링크가 아닌
+/// 보통 파일인지 다시 보고, 확인한 그 경로로 지운다.
 fn remove_file_checked(path: &Path, root: &Path) -> Removal {
-    let Ok(md) = fs::symlink_metadata(path) else {
+    let Some(real) = real_within(path, root) else {
         return Removal::Skipped;
     };
-    if is_link(&md) || !md.is_file() || !parent_within(path, root) {
+    let Ok(md) = fs::symlink_metadata(&real) else {
+        return Removal::Skipped;
+    };
+    if is_link(&md) || !md.is_file() {
         return Removal::Skipped;
     }
-    match fs::remove_file(path) {
+    match fs::remove_file(&real) {
         Ok(()) => Removal::Removed(md.len()),
         Err(e) if e.kind() == ErrorKind::NotFound => Removal::Skipped,
         Err(_) => Removal::Failed,
@@ -538,16 +549,18 @@ fn remove_file_checked(path: &Path, root: &Path) -> Removal {
 /// `temp`의 비게 된 하위 폴더를 지운다. 루트 자체, 링크, 루트 밖, 비지 않은 폴더는 남긴다.
 /// `remove_dir`는 빈 폴더만 지우므로 그 사이에 파일이 생겨도 그 파일은 지워지지 않는다.
 fn remove_empty_dir(dir: &Path, root: &Path) {
-    let Ok(md) = fs::symlink_metadata(dir) else {
+    let Some(real) = real_within(dir, root) else {
         return;
     };
-    if is_link(&md) || !md.is_dir() || paths::compare_key(dir) == paths::compare_key(root) {
+    let Ok(md) = fs::symlink_metadata(&real) else {
+        return;
+    };
+    if is_link(&md) || !md.is_dir() || paths::compare_key(&real) == paths::compare_key(root) {
         return;
     }
-    if !parent_within(dir, root) || !is_empty_dir(dir) {
-        return;
+    if is_empty_dir(&real) {
+        let _ = fs::remove_dir(&real);
     }
-    let _ = fs::remove_dir(dir);
 }
 
 fn is_empty_dir(dir: &Path) -> bool {
@@ -557,15 +570,13 @@ fn is_empty_dir(dir: &Path) -> bool {
     entries.next().is_none()
 }
 
-/// 정규화한 부모 폴더가 `root`와 같거나 그 아래면 true. 정규화할 수 없으면 false.
-fn parent_within(path: &Path, root: &Path) -> bool {
-    let Some(parent) = path.parent() else {
-        return false;
-    };
-    let Ok(real) = dunce::canonicalize(parent) else {
-        return false;
-    };
-    paths::is_within(&real, root)
+/// 부모 폴더를 정규화해 `root`와 같거나 그 아래면 "정규화한 부모 + 이름"을 돌려준다. 밖이거나
+/// 정규화할 수 없으면 None. 지우기는 이 경로로 해서 확인한 경로와 지우는 경로를 맞춘다.
+fn real_within(path: &Path, root: &Path) -> Option<PathBuf> {
+    let parent = path.parent()?;
+    let name = path.file_name()?;
+    let real = dunce::canonicalize(parent).ok()?;
+    paths::is_within(&real, root).then(|| real.join(name))
 }
 
 #[cfg(test)]
@@ -730,6 +741,8 @@ mod tests {
         for i in 1..=5 {
             put(&fx.home.join(name(i)), SystemTime::now());
         }
+        let other = fx.home.join("settings.local.json.pitwall-backup-20261201000009");
+        put(&other, old());
         let items = scan_now(&fx, &none());
         let item = row(&items, DiskItemId::PitwallBackups);
         assert_eq!(item.total_files, 5);
@@ -739,6 +752,7 @@ mod tests {
         for i in 1..=5 {
             assert_eq!(fx.home.join(name(i)).exists(), i >= 3, "backup {i}");
         }
+        assert!(other.exists());
     }
 
     #[test]
@@ -841,6 +855,27 @@ mod tests {
         assert_eq!(report.removed_files, 0);
         assert!(kept.exists());
         assert!(fs::symlink_metadata(&link).is_ok());
+    }
+
+    /// `projects/`나 `file-history/` 자체가 링크(Windows는 정션)면 그 안을 세지도 지우지도 않는다.
+    #[test]
+    fn linked_claude_subfolders_are_not_followed() {
+        let fx = Fixture::new();
+        let projects = fx.base.path().join("outside-projects");
+        let history = fx.base.path().join("outside-history");
+        let transcript = projects.join("p").join("s.jsonl");
+        let checkpoint = history.join("s").join("f");
+        put(&transcript, old());
+        put(&checkpoint, old());
+        make_link(&projects, &fx.home.join("projects"));
+        make_link(&history, &fx.home.join("file-history"));
+        let items = scan_now(&fx, &none());
+        assert_eq!(row(&items, DiskItemId::ClaudeTranscripts).total_files, 0);
+        assert_eq!(row(&items, DiskItemId::ClaudeCheckpoints).total_files, 0);
+        let report = clean_now(&fx, &DiskItemId::ALL, &none());
+        assert_eq!(report.removed_files, 0);
+        assert!(transcript.exists());
+        assert!(checkpoint.exists());
     }
 
     #[cfg(windows)]
