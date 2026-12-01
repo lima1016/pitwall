@@ -3,8 +3,11 @@
 // 창이 숨겨지거나 최소화(hidden/paused/detached)면 둘 다 멈춘다. 포커스만 잃은 inactive에서는 계속 움직인다
 // (Windows는 옆 창을 보기만 해도 inactive다). 시스템이 애니메이션 줄이기를 켰으면 원래 그림 한 장으로 정지.
 // done은 한 번 뛰고 멈춘다.
+// 층 그림은 처음 한 번 비트맵으로 굽는다(Impeller는 RepaintBoundary를 캐시하지 않아, 층 안의 마스크·블러를
+// 프레임마다 다시 그렸다. DESIGN.md 13장 2026-12-01). 굽는 동안은 그 층의 SvgPicture.
 
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -70,6 +73,43 @@ double petPeakRise(PetMood mood, double size) {
 
 Matrix4 _matrix4(PetAffine m) => Matrix4(m.a, m.b, 0, 0, m.c, m.d, 0, 0, 0, 0, 1, 0, m.e, m.f, 0, 1);
 
+/// 층 SVG를 [size]×[size] 칸(`BoxFit.contain`, 가운데, viewport로 자름 — `SvgPicture`와 같은 배치)에
+/// `size × dpr` 픽셀 비트맵으로 굽는다. 하나라도 실패하면 만든 것을 버리고 오류를 낸다.
+Future<List<ui.Image>> bakePetLayers(List<PetArtLayer> layers, double size, double dpr) async {
+  final px = math.max(1, (size * dpr).round());
+  final out = <ui.Image>[];
+  try {
+    for (final l in layers) {
+      final info = await vg.loadPicture(SvgStringLoader(l.svg), null);
+      try {
+        final w = info.size.width, h = info.size.height;
+        if (!(w > 0 && h > 0)) throw StateError('empty pet layer');
+        final s = math.min(px / w, px / h);
+        final rec = ui.PictureRecorder();
+        Canvas(rec)
+          ..translate((px - w * s) / 2, (px - h * s) / 2)
+          ..scale(s)
+          ..clipRect(Offset.zero & info.size)
+          ..drawPicture(info.picture);
+        final pic = rec.endRecording();
+        try {
+          out.add(await pic.toImage(px, px));
+        } finally {
+          pic.dispose();
+        }
+      } finally {
+        info.picture.dispose();
+      }
+    }
+  } catch (_) {
+    for (final i in out) {
+      i.dispose();
+    }
+    rethrow;
+  }
+  return out;
+}
+
 class PetFigure extends StatefulWidget {
   const PetFigure({super.key, required this.mood, required this.art, required this.size});
   final PetMood mood;
@@ -97,6 +137,43 @@ class _PetFigureState extends State<PetFigure> with TickerProviderStateMixin {
 
   bool _active = true;
   bool _reduce = false;
+
+  /// 구운 층 비트맵과 그 기준(그림, 크기, dpr). 기준이 바뀌면 다시 굽는다.
+  (PetArt, double, double)? _bakeKey;
+  List<ui.Image>? _baked;
+  int _bakeGen = 0;
+
+  void _dropBaked() {
+    _bakeGen++;
+    _bakeKey = null;
+    final old = _baked;
+    _baked = null;
+    if (old != null) {
+      for (final i in old) {
+        i.dispose();
+      }
+    }
+  }
+
+  void _ensureBaked(PetArt art, double size, double dpr) {
+    final key = (art, size, dpr);
+    if (_bakeKey == key) return;
+    _dropBaked();
+    _bakeKey = key;
+    final gen = _bakeGen;
+    bakePetLayers(art.layers, size, dpr).then(
+      (images) {
+        if (!mounted || gen != _bakeGen) {
+          for (final i in images) {
+            i.dispose();
+          }
+          return;
+        }
+        setState(() => _baked = images);
+      },
+      onError: (Object _) {}, // 굽지 못하면 층 SvgPicture를 그대로 쓴다.
+    );
+  }
 
   bool get _layered => (widget.art?.animated ?? false) && !_reduce;
 
@@ -169,6 +246,7 @@ class _PetFigureState extends State<PetFigure> with TickerProviderStateMixin {
 
   @override
   void dispose() {
+    _dropBaked();
     _life.dispose();
     _ticker.dispose();
     _clock.dispose();
@@ -192,18 +270,27 @@ class _PetFigureState extends State<PetFigure> with TickerProviderStateMixin {
     final layered = _layered;
     final layers = layered ? art!.layers : const <PetArtLayer>[];
     final viewToBox = layered ? art!.viewToBox(size) : PetAffine.identity;
+    if (layered) {
+      _ensureBaked(art!, size, MediaQuery.devicePixelRatioOf(context));
+    } else if (_bakeKey != null) {
+      _dropBaked();
+    }
+    final baked = _baked;
     // 층 그림은 빌드 때 한 번 만든다. 프레임마다 바뀌는 것은 바깥 Transform/Opacity뿐이다.
     final pictures = [
-      for (final l in layers)
-        RepaintBoundary(
-          child: SvgPicture.string(
-            l.svg,
-            width: size,
-            height: size,
-            fit: BoxFit.contain,
-            errorBuilder: (_, _, _) => SizedBox.square(dimension: size),
+      for (var i = 0; i < layers.length; i++)
+        if (baked != null && i < baked.length)
+          RawImage(image: baked[i], width: size, height: size, fit: BoxFit.fill, filterQuality: FilterQuality.medium)
+        else
+          RepaintBoundary(
+            child: SvgPicture.string(
+              layers[i].svg,
+              width: size,
+              height: size,
+              fit: BoxFit.contain,
+              errorBuilder: (_, _, _) => SizedBox.square(dimension: size),
+            ),
           ),
-        ),
     ];
     final still = layered ? null : petPicture(art?.svg, size);
     final waiting = widget.mood == PetMood.waiting;

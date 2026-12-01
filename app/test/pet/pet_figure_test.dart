@@ -4,6 +4,7 @@
 // 애니메이션 줄이기면 정지.
 
 import 'package:flutter/scheduler.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/main.dart' show themeFor;
@@ -103,6 +104,27 @@ void main() {
       expect(layerMatrix(tester, 2), isNot(kid0));
       // 정적 층은 그대로(단위 행렬)
       expect(layerMatrix(tester, 0), Matrix4.identity());
+    });
+
+    testWidgets('층 그림은 한 번 비트맵으로 구워 그린다 (Impeller는 층의 마스크·블러를 프레임마다 다시 그린다)', (tester) async {
+      await pumpFigure(tester, art: art);
+      final first = find.descendant(of: find.byKey(const ValueKey('pet-layer-0')), matching: find.byType(RawImage));
+      for (var n = 0; n < 100 && first.evaluate().isEmpty; n++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await tester.pump();
+      }
+      for (var i = 0; i < art.layers.length; i++) {
+        final layer = find.byKey(ValueKey('pet-layer-$i'));
+        expect(find.descendant(of: layer, matching: find.byType(RawImage)), findsOneWidget, reason: 'layer $i');
+        expect(find.descendant(of: layer, matching: find.byType(SvgPicture)), findsNothing, reason: 'layer $i');
+      }
+      final raw = tester.widget<RawImage>(first);
+      expect(raw.width, 96);
+      expect(raw.image!.width, (96 * MediaQuery.devicePixelRatioOf(tester.element(first))).round());
+      // 구운 뒤에도 층 변환은 시간에 따라 바뀐다.
+      final m = layerMatrix(tester, 1).clone();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(layerMatrix(tester, 1), isNot(m));
     });
 
     testWidgets('층 변환은 viewBox 기준점을 위젯 좌표로 옮긴 회전이다 (flower: 50,50 → 위젯 가운데)', (tester) async {
