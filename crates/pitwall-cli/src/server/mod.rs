@@ -1636,6 +1636,44 @@ mod tests {
         assert_eq!(v[0]["name"], "beta");
     }
 
+    /// 이름 목록에 없는 폴더라도 보드에 있는 세션의 작업 폴더 옆 저장소는 후보다.
+    #[tokio::test]
+    async fn discover_follows_session_workspaces() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = pitwall_core::paths::normalize(dir.path()).join("home");
+        let work = home.join("my-work");
+        for name in ["seen", "sibling"] {
+            std::fs::create_dir_all(work.join(name).join(".git")).unwrap();
+        }
+        let mut st = state(dir.path());
+        st.home_dir = Some(home.clone());
+        let names_under_work = |body: &str| -> Vec<String> {
+            parse(body)
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|c| std::path::Path::new(c["path"].as_str().unwrap()).starts_with(&work))
+                .map(|c| c["name"].as_str().unwrap().to_owned())
+                .collect()
+        };
+
+        let (_, _, body) = send(&st, get("/api/discover")).await;
+        assert!(names_under_work(&body).is_empty(), "{body}");
+
+        st.board.handle_hook(
+            pitwall_core::hooks::HookKind::SessionStart,
+            &pitwall_core::hooks::HookPayload {
+                session_id: "s1".into(),
+                cwd: Some(work.join("seen")),
+                ..Default::default()
+            },
+            chrono::Utc::now(),
+        );
+        let (s, _, body) = send(&st, get("/api/discover")).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(names_under_work(&body), ["seen", "sibling"]);
+    }
+
     /// 홈을 못 찾으면 오류가 아니라 빈 목록이다.
     #[tokio::test]
     async fn discover_without_home_is_empty() {

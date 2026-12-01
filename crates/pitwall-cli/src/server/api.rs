@@ -76,7 +76,8 @@ pub async fn add_project(State(st): State<AppState>, Json(body): Json<AddProject
 }
 
 /// 프로젝트 추가 후보 (DESIGN.md 6.1). 파일 시스템을 훑으므로 블로킹 스레드에서 돌린다.
-/// 홈을 못 찾으면 빈 목록이다.
+/// 홈을 못 찾으면 빈 목록이다. 등록된 프로젝트와 지금 보드에 있는 세션의 작업 폴더를 힌트로 넘겨
+/// 사용자가 실제로 쓰는 폴더 구조에서도 찾게 한다.
 pub async fn discover_projects(State(st): State<AppState>) -> Response {
     let Some(home) = st.home_dir.clone() else {
         return Json(Vec::<discover::Candidate>::new()).into_response();
@@ -87,7 +88,13 @@ pub async fn discover_projects(State(st): State<AppState>) -> Response {
         .into_iter()
         .map(|s| s.project.path)
         .collect();
-    match blocking(move || discover::discover(&home, &registered)).await {
+    let workspaces: Vec<PathBuf> = st
+        .board
+        .sessions(None)
+        .into_iter()
+        .map(|s| s.workspace)
+        .collect();
+    match blocking(move || discover::discover(&home, &registered, &workspaces)).await {
         Some(found) => Json(found).into_response(),
         None => internal(),
     }
