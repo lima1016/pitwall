@@ -1,5 +1,6 @@
 // 프로젝트 추가 창 (DESIGN.md 8장 "프로젝트 추가 창", 8.1 M5.3. 웹 AddProjectDialog와 같은 동작).
-// 열 때 GET /api/discover 후보를 받아 검색해서 고르면 바로 등록한다. 경로 직접 입력은 아래에 접어 둔다.
+// 열 때 GET /api/discover 후보를 받아 검색해서 고르면 바로 등록한다. 목록에 없는 폴더는 아래 [폴더 선택…]이
+// Windows 폴더 선택 창을 연다(2026-12-01). 그 창을 열 수 없을 때만 경로 직접 입력칸을 펼친다.
 
 import 'package:material_ui/material_ui.dart';
 
@@ -9,6 +10,7 @@ import '../state/board_controller.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
 import 'dialog_kit.dart';
+import 'folder_picker.dart';
 
 Future<void> showAddProjectDialog(BuildContext context, BoardController controller) =>
     showDialog<void>(context: context, builder: (_) => AddProjectDialog(controller: controller));
@@ -16,6 +18,10 @@ Future<void> showAddProjectDialog(BuildContext context, BoardController controll
 class AddProjectDialog extends StatefulWidget {
   const AddProjectDialog({super.key, required this.controller});
   final BoardController controller;
+
+  /// 폴더 선택 창. 테스트는 가짜로 바꿔 끼운다(실제 창을 띄우지 않게).
+  @visibleForTesting
+  static PickFolder pickFolder = pickFolderWin32;
 
   @override
   State<AddProjectDialog> createState() => _AddProjectDialogState();
@@ -28,7 +34,25 @@ class _AddProjectDialogState extends State<AddProjectDialog> {
   String? _discoverError;
   String? _error;
   bool _adding = false;
+  bool _picking = false;
+
+  /// 폴더 선택 창을 열 수 없었다: 직접 입력칸을 보인다.
   bool _manualOpen = false;
+
+  Future<void> _pickFolder() async {
+    if (_adding || _picking) return;
+    setState(() => _picking = true);
+    String? path;
+    try {
+      path = await AddProjectDialog.pickFolder();
+    } on Object {
+      if (mounted) setState(() => _manualOpen = true);
+      return;
+    } finally {
+      if (mounted) setState(() => _picking = false);
+    }
+    if (path != null && path.trim().isNotEmpty) await _add(path.trim());
+  }
 
   @override
   void initState() {
@@ -144,22 +168,19 @@ class _AddProjectDialogState extends State<AddProjectDialog> {
           const SizedBox(height: S.s2),
           Divider(height: 1, color: p.lineSoft),
           const SizedBox(height: S.s2),
-          PwPressable(
-            onPressed: () => setState(() => _manualOpen = !_manualOpen),
-            padding: const EdgeInsets.symmetric(horizontal: S.s1, vertical: S.s1 + 2),
-            child: Row(
-              children: [
-                AnimatedRotation(
-                  turns: _manualOpen ? 0.25 : 0,
-                  duration: const Duration(milliseconds: 120),
-                  child: Icon(Icons.chevron_right, size: 16, color: p.muted),
-                ),
-                const SizedBox(width: S.s1),
-                Text(L.addManual, style: F.text(size: 13, weight: 510, color: p.fg2)),
-              ],
+          Align(
+            alignment: Alignment.centerLeft,
+            child: PwButton(
+              key: const ValueKey('add-pick-folder'),
+              label: L.addPickFolder,
+              icon: Icons.folder_open_outlined,
+              kind: ButtonKind.secondary,
+              onPressed: _adding || _picking ? null : _pickFolder,
             ),
           ),
           if (_manualOpen) ...[
+            const SizedBox(height: S.s2),
+            Text(L.addPickerUnavailable, style: F.text(size: 12, color: p.muted)),
             const SizedBox(height: S.s2),
             Row(
               children: [
