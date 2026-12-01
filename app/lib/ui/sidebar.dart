@@ -238,7 +238,8 @@ class _SidebarState extends State<Sidebar> {
               child: Row(
                 children: [
                   Expanded(child: ConnectionIndicator(status: controller.status, port: controller.api?.port)),
-                  const PetQuickButton(),
+                  // 패널은 사이드바 오른쪽 바깥에 띄운다. 사이드바 아래의 펫을 가리지 않게.
+                  const PetQuickButton(besideX: Sidebar.width),
                 ],
               ),
             ),
