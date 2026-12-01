@@ -718,7 +718,7 @@ class KoStrings extends Strings {
   @override
   final petDelete = '삭제';
   @override
-  String petDeleteConfirm(String name) => '"$name" 펫을 지울까요? pitwall에 복사해 둔 SVG만 지워지고, 처음 가져온 원본 파일은 그대로 남습니다.';
+  String petDeleteConfirm(String name) => '"$name" 펫을 지울까요?';
   @override
   final petSlots = '상태별 그림';
   @override
