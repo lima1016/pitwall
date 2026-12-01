@@ -413,6 +413,21 @@ class HoverSurface extends StatefulWidget {
 class _HoverSurfaceState extends State<HoverSurface> {
   bool _hover = false;
 
+  /// 이번 빌드에서 바탕색이 위젯 값으로 바뀌었다(호버가 아니라 선택 표시 등). 그러면 페이드하지 않는다.
+  bool _instant = false;
+
+  @override
+  void didUpdateWidget(HoverSurface old) {
+    super.didUpdateWidget(old);
+    _instant = old.color != widget.color;
+  }
+
+  @override
+  void setState(VoidCallback fn) {
+    _instant = false;
+    super.setState(fn);
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
@@ -429,7 +444,8 @@ class _HoverSurfaceState extends State<HoverSurface> {
           behavior: HitTestBehavior.opaque,
           onTap: widget.onTap,
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 120),
+            // 바탕색(선택 표시)이 바뀐 빌드는 바로, 호버만 페이드 (2026-12-02: 탭을 오가면 줄이 깜빡였다).
+            duration: _instant ? Duration.zero : const Duration(milliseconds: 120),
             padding: widget.padding,
             decoration: BoxDecoration(
               // 호버색이 반투명이면 바탕 위에 겹쳐 칠한다 (라이트의 흰 카드 위 4% 검정).
