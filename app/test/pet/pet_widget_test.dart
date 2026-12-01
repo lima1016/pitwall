@@ -266,13 +266,25 @@ void main() {
   group('흐리게', () {
     testWidgets('펫 그림만 흐리게, 말풍선은 그대로', (tester) async {
       final h = await pumpLayer(tester, sessions: [session('a', Status.needsPermission)]);
-      expect(find.byKey(const ValueKey('pet-fade')), findsNothing, reason: '0이면 Opacity를 두지 않는다');
+      expect(tester.widget<Opacity>(find.byKey(const ValueKey('pet-fade-art'))).opacity, 1, reason: '0이면 불투명도 1');
       h.pet.setFade(0.4);
       await tester.pump();
-      final fade = tester.widget<Opacity>(find.byKey(const ValueKey('pet-fade')));
+      final fade = tester.widget<Opacity>(find.byKey(const ValueKey('pet-fade-art')));
       expect(fade.opacity, closeTo(0.6, 1e-9));
-      expect(find.descendant(of: find.byKey(const ValueKey('pet-fade')), matching: figure), findsOneWidget);
-      expect(find.ancestor(of: bubble, matching: find.byKey(const ValueKey('pet-fade'))), findsNothing);
+      expect(find.descendant(of: find.byKey(const ValueKey('pet-fade-art')), matching: figure), findsOneWidget);
+      expect(find.ancestor(of: bubble, matching: find.byKey(const ValueKey('pet-fade-art'))), findsNothing);
+    });
+
+    testWidgets('흐리게를 켜고 끄고 바꿔도 펫 그림은 다시 만들어지지 않고 자리도 그대로 (움직임이 처음으로 튀지 않게)', (tester) async {
+      final h = await pumpLayer(tester, sessions: [session('a', Status.working)]);
+      final before = tester.state(find.byType(PetFigure));
+      final rect = tester.getRect(figure);
+      for (final f in [0.4, 0.0, 0.2, 0.6, 0.0]) {
+        h.pet.setFade(f);
+        await tester.pump();
+        expect(tester.state(find.byType(PetFigure)), same(before), reason: 'fade $f');
+        expect(tester.getRect(figure), rect, reason: 'fade $f');
+      }
     });
   });
 
