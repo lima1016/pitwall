@@ -1,0 +1,867 @@
+//! 디스크 정리 (M6.9). Claude Code가 스스로 지우는 폴더와 `%TEMP%`에서 기간이 지난 파일을 재고
+//! 지운다. 파일 이름·크기·수정 시각만 보고 내용은 읽지 않는다 (CLAUDE.md 예외 목록).
+//! 폴더가 없거나 구조가 바뀌면 조용히 0이다. 링크·정션·재분석 지점은 따라가지도, 세지도, 지우지도 않는다.
+//! 폴더는 지우지 않는다. 예외는 `temp` 아래에서 비게 된 오래된 하위 폴더뿐이고 루트는 남긴다.
+
+use std::collections::HashSet;
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use serde::{Deserialize, Serialize};
+
+use crate::paths;
+
+/// 디스크 항목 (DESIGN.md M6.9 표).
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum DiskItemId {
+    ClaudeCache,
+    ClaudeCheckpoints,
+    ClaudeTranscripts,
+    Temp,
+    PitwallBackups,
+}
+
+impl DiskItemId {
+    /// 응답·화면 순서.
+    pub const ALL: [DiskItemId; 5] = [
+        DiskItemId::ClaudeCache,
+        DiskItemId::ClaudeCheckpoints,
+        DiskItemId::ClaudeTranscripts,
+        DiskItemId::Temp,
+        DiskItemId::PitwallBackups,
+    ];
+}
+
+/// 고를 수 있는 기간(일). 이 밖의 값은 서버가 거절한다.
+pub const ALLOWED_DAYS: [u32; 3] = [7, 14, 30];
+
+/// `pitwall_backups`에서 남기는 최근 백업 수.
+pub const KEEP_BACKUPS: usize = 3;
+
+/// 공식 문서(claude-directory, "Cleaned up automatically")가 적은 `~/.claude` 아래 캐시 폴더.
+const CACHE_DIRS: [&str; 7] = [
+    "paste-cache",
+    "shell-snapshots",
+    "debug",
+    "image-cache",
+    "todos",
+    "statsig",
+    "logs",
+];
+
+/// `pitwall init`이 만든 설정 백업 이름에 들어 있는 표시.
+const BACKUP_MARK: &str = ".pitwall-backup-";
+
+/// 대화 기록 폴더에서 세지도 들어가지도 않는 폴더.
+const MEMORY_DIR: &str = "memory";
+
+const DAY_SECS: u64 = 24 * 60 * 60;
+
+/// 항목 위치를 정하는 두 루트. 서버가 `paths::claude_home()`과 `std::env::temp_dir()`로 채운다.
+/// 이 두 루트 자체는 링크여도 따라간다. 그 아래는 따라가지 않는다.
+#[derive(Debug, Clone)]
+pub struct DiskRoots {
+    pub claude_home: Option<PathBuf>,
+    pub temp: PathBuf,
+}
+
+/// 항목 하나를 잰 결과 (`GET /api/maintenance/disk`의 `items` 한 줄).
+#[derive(Serialize, Debug)]
+pub struct DiskItem {
+    pub id: DiskItemId,
+    pub root: Option<PathBuf>,
+    pub total_bytes: u64,
+    pub total_files: u64,
+    pub removable_bytes: u64,
+    pub removable_files: u64,
+    pub protected_files: u64,
+}
+
+/// 정리 결과 (`POST /api/maintenance/disk/clean`의 응답).
+#[derive(Serialize, Default, Debug)]
+pub struct CleanReport {
+    pub removed_files: u64,
+    pub removed_bytes: u64,
+    pub skipped_in_use: u64,
+    pub skipped_protected: u64,
+}
+
+/// 다섯 항목을 잰다. `DiskItemId::ALL` 순서로 한 줄씩 돌려준다. 루트가 없으면 0으로 채운 줄이다.
+/// 수정 시각이 `days`일보다 오래된 파일이 지울 수 있는 것이고, `protected`의 세션 id는
+/// 기간과 상관없이 남긴다(체크포인트·대화 기록).
+pub fn scan(
+    roots: &DiskRoots,
+    days: u32,
+    protected: &HashSet<String>,
+    now: SystemTime,
+) -> Vec<DiskItem> {
+    let mut items = Vec::with_capacity(DiskItemId::ALL.len());
+    for id in DiskItemId::ALL {
+        let sel = candidates(roots, id, days, protected, now);
+        items.push(measure(id, sel));
+    }
+    items
+}
+
+/// 한 항목의 후보를 크기와 수로 줄인다.
+fn measure(id: DiskItemId, sel: Selection) -> DiskItem {
+    let mut item = DiskItem {
+        id,
+        root: sel.root,
+        total_bytes: 0,
+        total_files: 0,
+        removable_bytes: 0,
+        removable_files: 0,
+        protected_files: 0,
+    };
+    for c in &sel.files {
+        item.total_bytes += c.bytes;
+        item.total_files += 1;
+        match c.class {
+            Class::Removable => {
+                item.removable_bytes += c.bytes;
+                item.removable_files += 1;
+            }
+            Class::Protected => item.protected_files += 1,
+            Class::Kept => {}
+        }
+    }
+    item
+}
+
+/// 고른 항목에서 지울 수 있는 파일을 지운다. 대상은 여기서 다시 고른다(이전 재기 결과를 믿지 않는다).
+/// 지우다 실패한 파일(다른 프로세스가 열었거나 권한 없음)은 건너뛰고 셈만 한다. 다시 시도하지 않는다.
+pub fn clean(
+    roots: &DiskRoots,
+    ids: &[DiskItemId],
+    days: u32,
+    protected: &HashSet<String>,
+    now: SystemTime,
+) -> CleanReport {
+    let mut report = CleanReport::default();
+    for id in DiskItemId::ALL {
+        if !ids.contains(&id) {
+            continue;
+        }
+        let sel = candidates(roots, id, days, protected, now);
+        for c in &sel.files {
+            match c.class {
+                Class::Removable => remove_counted(c, &mut report),
+                Class::Protected => report.skipped_protected += 1,
+                Class::Kept => {}
+            }
+        }
+        for dir in &sel.old_dirs {
+            remove_empty_dir(dir, &roots.temp);
+        }
+    }
+    report
+}
+
+/// 후보 파일의 분류.
+#[derive(Clone, Copy)]
+enum Class {
+    /// 지울 수 있다.
+    Removable,
+    /// 세션 보호나 기간 때문에 남긴다 (체크포인트·대화 기록만).
+    Protected,
+    /// 그냥 남긴다 (기간 안의 캐시·임시 파일, 최근 백업).
+    Kept,
+}
+
+struct Candidate {
+    path: PathBuf,
+    /// 지우기 직전에 정규화한 부모 폴더가 이 폴더 아래인지 다시 본다.
+    root: PathBuf,
+    bytes: u64,
+    class: Class,
+}
+
+/// 한 항목의 대상. `scan`과 `clean`이 같은 규칙을 쓰도록 `candidates` 한 곳에서 만든다.
+struct Selection {
+    root: Option<PathBuf>,
+    files: Vec<Candidate>,
+    /// `temp`만: 수정 시각이 기간보다 오래된 하위 폴더. 깊은 것이 먼저 온다.
+    old_dirs: Vec<PathBuf>,
+}
+
+impl Selection {
+    fn empty(root: Option<PathBuf>) -> Self {
+        Selection {
+            root,
+            files: Vec::new(),
+            old_dirs: Vec::new(),
+        }
+    }
+
+    fn push(&mut self, f: Found, root: &Path, class: Class) {
+        self.files.push(Candidate {
+            path: f.path,
+            root: root.to_path_buf(),
+            bytes: f.bytes,
+            class,
+        });
+    }
+}
+
+/// 폴더를 돌며 찾은 파일이나 폴더.
+struct Found {
+    path: PathBuf,
+    bytes: u64,
+    modified: Option<SystemTime>,
+}
+
+impl Found {
+    fn new(path: PathBuf, md: &fs::Metadata) -> Self {
+        Found {
+            path,
+            bytes: md.len(),
+            modified: md.modified().ok(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Walk {
+    files: Vec<Found>,
+    /// 자식 폴더가 부모 폴더보다 먼저 온다.
+    dirs: Vec<Found>,
+}
+
+/// 수정 시각이 이 시각보다 이르면 기간이 지난 것이다. 계산할 수 없으면(시계 이상) 아무것도 지나지 않았다.
+#[derive(Clone, Copy)]
+struct Cutoff(Option<SystemTime>);
+
+impl Cutoff {
+    fn new(now: SystemTime, days: u32) -> Self {
+        let window = Duration::from_secs(u64::from(days) * DAY_SECS);
+        Cutoff(now.checked_sub(window))
+    }
+
+    fn is_old(self, modified: Option<SystemTime>) -> bool {
+        matches!((modified, self.0), (Some(m), Some(c)) if m < c)
+    }
+
+    /// 기간이 지났으면 `Removable`, 아니면 `young`.
+    fn class(self, modified: Option<SystemTime>, young: Class) -> Class {
+        if self.is_old(modified) {
+            Class::Removable
+        } else {
+            young
+        }
+    }
+}
+
+/// 한 항목의 대상 파일을 고른다. `scan`과 `clean`이 함께 쓴다.
+fn candidates(
+    roots: &DiskRoots,
+    id: DiskItemId,
+    days: u32,
+    protected: &HashSet<String>,
+    now: SystemTime,
+) -> Selection {
+    let cutoff = Cutoff::new(now, days);
+    let home = roots.claude_home.as_deref();
+    match id {
+        DiskItemId::ClaudeCache => cache(home, cutoff),
+        DiskItemId::ClaudeCheckpoints => checkpoints(home, cutoff, protected),
+        DiskItemId::ClaudeTranscripts => transcripts(home, cutoff, protected),
+        DiskItemId::Temp => temp(&roots.temp, cutoff),
+        DiskItemId::PitwallBackups => backups(home),
+    }
+}
+
+/// `claude_cache`: 캐시 폴더 안의 모든 파일. 기간만 본다(세션 id로 거르지 않는다).
+fn cache(home: Option<&Path>, cutoff: Cutoff) -> Selection {
+    let Some(home) = home else {
+        return Selection::empty(None);
+    };
+    let mut sel = Selection::empty(Some(home.to_path_buf()));
+    for name in CACHE_DIRS {
+        let root = home.join(name);
+        if !is_plain_dir(&root) {
+            continue;
+        }
+        for f in files_under(&root) {
+            let class = cutoff.class(f.modified, Class::Kept);
+            sel.push(f, &root, class);
+        }
+    }
+    sel
+}
+
+/// `claude_checkpoints`: `file-history/<세션 id>/` 안의 파일. 세션 id는 폴더 이름이다.
+fn checkpoints(home: Option<&Path>, cutoff: Cutoff, keep: &HashSet<String>) -> Selection {
+    let Some(root) = home.map(|h| h.join("file-history")) else {
+        return Selection::empty(None);
+    };
+    let mut sel = Selection::empty(Some(root.clone()));
+    for (sid, dir) in sub_dirs(&root) {
+        let kept = keep.contains(&sid);
+        for f in files_under(&dir) {
+            let class = session_class(cutoff, kept, f.modified);
+            sel.push(f, &root, class);
+        }
+    }
+    sel
+}
+
+/// `claude_transcripts`: `projects/<프로젝트>/` 바로 아래의 `<세션 id>.jsonl`과 `<세션 id>/` 폴더 안
+/// 파일. `memory/`는 세지도 들어가지도 않는다. 그 밖의 맨 위 파일은 건드리지 않는다.
+fn transcripts(home: Option<&Path>, cutoff: Cutoff, keep: &HashSet<String>) -> Selection {
+    let Some(root) = home.map(|h| h.join("projects")) else {
+        return Selection::empty(None);
+    };
+    let mut sel = Selection::empty(Some(root.clone()));
+    for (_, project) in sub_dirs(&root) {
+        for (sid, files) in sessions(&project) {
+            let kept = keep.contains(&sid);
+            for f in files {
+                let class = session_class(cutoff, kept, f.modified);
+                sel.push(f, &root, class);
+            }
+        }
+    }
+    sel
+}
+
+/// 프로젝트 폴더 안의 세션별 파일. `<id>.jsonl`은 그 파일 하나, `<id>/`는 그 안의 모든 파일.
+fn sessions(project: &Path) -> Vec<(String, Vec<Found>)> {
+    let mut out = Vec::new();
+    let Ok(entries) = fs::read_dir(project) else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(md) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if is_link(&md) {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if md.is_dir() {
+            if name.eq_ignore_ascii_case(MEMORY_DIR) {
+                continue;
+            }
+            let files = files_under(&path);
+            out.push((name, files));
+            continue;
+        }
+        let Some(sid) = name.strip_suffix(".jsonl") else {
+            continue;
+        };
+        if md.is_file() {
+            let found = Found::new(path, &md);
+            out.push((sid.to_string(), vec![found]));
+        }
+    }
+    out
+}
+
+/// 체크포인트·대화 기록: 보호된 세션이거나 기간 안이면 `Protected`.
+fn session_class(cutoff: Cutoff, kept: bool, modified: Option<SystemTime>) -> Class {
+    if kept {
+        Class::Protected
+    } else {
+        cutoff.class(modified, Class::Protected)
+    }
+}
+
+/// `temp`: 아래의 모든 파일. 기간만 본다. 파일을 지운 뒤 비게 될 수 있는 오래된 하위 폴더도 고른다.
+/// 폴더 수정 시각은 파일을 지우기 전에 잰 값이다(지우면 부모 폴더 시각이 바뀐다).
+fn temp(root: &Path, cutoff: Cutoff) -> Selection {
+    let mut walk = Walk::default();
+    walk_dir(root, &mut walk);
+    let mut sel = Selection::empty(Some(root.to_path_buf()));
+    for f in walk.files {
+        let class = cutoff.class(f.modified, Class::Kept);
+        sel.push(f, root, class);
+    }
+    for d in walk.dirs {
+        if cutoff.is_old(d.modified) {
+            sel.old_dirs.push(d.path);
+        }
+    }
+    sel
+}
+
+/// `pitwall_backups`: `claude_home` 바로 아래에서 이름에 `.pitwall-backup-`이 든 파일.
+/// 이름 내림차순(최근 것부터)으로 앞의 `KEEP_BACKUPS`개를 남긴다. 기간은 보지 않는다.
+fn backups(home: Option<&Path>) -> Selection {
+    let Some(home) = home else {
+        return Selection::empty(None);
+    };
+    let mut sel = Selection::empty(Some(home.to_path_buf()));
+    let Ok(entries) = fs::read_dir(home) else {
+        return sel;
+    };
+    let mut found = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.contains(BACKUP_MARK) {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(md) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if md.is_file() && !is_link(&md) {
+            found.push((name, path, md.len()));
+        }
+    }
+    found.sort();
+    found.reverse();
+    for (i, (_, path, bytes)) in found.into_iter().enumerate() {
+        let class = if i < KEEP_BACKUPS {
+            Class::Kept
+        } else {
+            Class::Removable
+        };
+        sel.files.push(Candidate {
+            path,
+            root: home.to_path_buf(),
+            bytes,
+            class,
+        });
+    }
+    sel
+}
+
+/// `dir` 바로 아래의 실제 폴더(링크 아님)와 그 이름.
+fn sub_dirs(dir: &Path) -> Vec<(String, PathBuf)> {
+    let mut out = Vec::new();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if is_plain_dir(&path) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            out.push((name, path));
+        }
+    }
+    out
+}
+
+/// `dir` 아래의 모든 파일.
+fn files_under(dir: &Path) -> Vec<Found> {
+    let mut walk = Walk::default();
+    walk_dir(dir, &mut walk);
+    walk.files
+}
+
+/// `dir` 아래를 모두 돈다. 링크·재분석 지점은 세지도 들어가지도 않는다. 읽을 수 없는 것은 건너뛴다.
+fn walk_dir(dir: &Path, out: &mut Walk) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(md) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if is_link(&md) {
+            continue;
+        }
+        if md.is_dir() {
+            walk_dir(&path, out);
+            out.dirs.push(Found::new(path, &md));
+        } else if md.is_file() {
+            out.files.push(Found::new(path, &md));
+        }
+    }
+}
+
+/// 링크가 아닌 실제 폴더면 true.
+fn is_plain_dir(path: &Path) -> bool {
+    let Ok(md) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    md.is_dir() && !is_link(&md)
+}
+
+/// 심볼릭 링크이거나 (Windows) 재분석 지점(정션 포함)이면 true.
+fn is_link(md: &fs::Metadata) -> bool {
+    md.file_type().is_symlink() || is_reparse_point(md)
+}
+
+#[cfg(windows)]
+fn is_reparse_point(md: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    md.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
+#[cfg(not(windows))]
+fn is_reparse_point(_md: &fs::Metadata) -> bool {
+    false
+}
+
+enum Removal {
+    Removed(u64),
+    /// 지우기가 실패했다 (다른 프로세스가 열었거나 권한 없음).
+    Failed,
+    /// 이미 없거나, 링크로 바뀌었거나, 루트 밖이다.
+    Skipped,
+}
+
+fn remove_counted(c: &Candidate, report: &mut CleanReport) {
+    match remove_file_checked(&c.path, &c.root) {
+        Removal::Removed(bytes) => {
+            report.removed_files += 1;
+            report.removed_bytes += bytes;
+        }
+        Removal::Failed => report.skipped_in_use += 1,
+        Removal::Skipped => {}
+    }
+}
+
+/// 파일 하나를 지운다. 직전에 링크가 아닌 보통 파일인지, 정규화한 부모 폴더가 `root` 아래인지 다시 본다.
+fn remove_file_checked(path: &Path, root: &Path) -> Removal {
+    let Ok(md) = fs::symlink_metadata(path) else {
+        return Removal::Skipped;
+    };
+    if is_link(&md) || !md.is_file() || !parent_within(path, root) {
+        return Removal::Skipped;
+    }
+    match fs::remove_file(path) {
+        Ok(()) => Removal::Removed(md.len()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Removal::Skipped,
+        Err(_) => Removal::Failed,
+    }
+}
+
+/// `temp`의 비게 된 하위 폴더를 지운다. 루트 자체, 링크, 루트 밖, 비지 않은 폴더는 남긴다.
+/// `remove_dir`는 빈 폴더만 지우므로 그 사이에 파일이 생겨도 그 파일은 지워지지 않는다.
+fn remove_empty_dir(dir: &Path, root: &Path) {
+    let Ok(md) = fs::symlink_metadata(dir) else {
+        return;
+    };
+    if is_link(&md) || !md.is_dir() || paths::compare_key(dir) == paths::compare_key(root) {
+        return;
+    }
+    if !parent_within(dir, root) || !is_empty_dir(dir) {
+        return;
+    }
+    let _ = fs::remove_dir(dir);
+}
+
+fn is_empty_dir(dir: &Path) -> bool {
+    let Ok(mut entries) = fs::read_dir(dir) else {
+        return false;
+    };
+    entries.next().is_none()
+}
+
+/// 정규화한 부모 폴더가 `root`와 같거나 그 아래면 true. 정규화할 수 없으면 false.
+fn parent_within(path: &Path, root: &Path) -> bool {
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    let Ok(real) = dunce::canonicalize(parent) else {
+        return false;
+    };
+    paths::is_within(&real, root)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 테스트는 모두 `tempfile::tempdir()` 안에서만 만들고 지운다.
+    struct Fixture {
+        base: tempfile::TempDir,
+        home: PathBuf,
+        temp: PathBuf,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let base = tempfile::tempdir().unwrap();
+            let home = base.path().join("claude");
+            let temp = base.path().join("tmp");
+            fs::create_dir_all(&home).unwrap();
+            fs::create_dir_all(&temp).unwrap();
+            Fixture { base, home, temp }
+        }
+
+        fn roots(&self) -> DiskRoots {
+            DiskRoots {
+                claude_home: Some(self.home.clone()),
+                temp: self.temp.clone(),
+            }
+        }
+    }
+
+    fn old() -> SystemTime {
+        SystemTime::now() - Duration::from_secs(30 * DAY_SECS)
+    }
+
+    fn none() -> HashSet<String> {
+        HashSet::new()
+    }
+
+    /// 10바이트 파일을 만들고 수정 시각을 `mtime`으로 맞춘다.
+    fn put(path: &Path, mtime: SystemTime) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, b"0123456789").unwrap();
+        let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_modified(mtime).unwrap();
+    }
+
+    /// 폴더의 수정 시각을 `mtime`으로 맞춘다.
+    fn set_dir_mtime(dir: &Path, mtime: SystemTime) {
+        open_dir(dir).set_modified(mtime).unwrap();
+    }
+
+    #[cfg(windows)]
+    fn open_dir(dir: &Path) -> fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        fs::OpenOptions::new()
+            .access_mode(FILE_WRITE_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(dir)
+            .unwrap()
+    }
+
+    #[cfg(not(windows))]
+    fn open_dir(dir: &Path) -> fs::File {
+        fs::File::open(dir).unwrap()
+    }
+
+    fn scan_now(fx: &Fixture, keep: &HashSet<String>) -> Vec<DiskItem> {
+        scan(&fx.roots(), 7, keep, SystemTime::now())
+    }
+
+    fn clean_now(fx: &Fixture, ids: &[DiskItemId], keep: &HashSet<String>) -> CleanReport {
+        clean(&fx.roots(), ids, 7, keep, SystemTime::now())
+    }
+
+    fn row(items: &[DiskItem], id: DiskItemId) -> &DiskItem {
+        items.iter().find(|i| i.id == id).unwrap()
+    }
+
+    #[test]
+    fn ids_serialize_as_snake_case() {
+        let id = DiskItemId::ClaudeCheckpoints;
+        let json = serde_json::to_string(&id).unwrap();
+        assert_eq!(json, "\"claude_checkpoints\"");
+        let back: DiskItemId = serde_json::from_str("\"pitwall_backups\"").unwrap();
+        assert_eq!(back, DiskItemId::PitwallBackups);
+    }
+
+    #[test]
+    fn scan_counts_each_item() {
+        let fx = Fixture::new();
+        let cache = fx.home.join("paste-cache");
+        put(&cache.join("a.txt"), old());
+        put(&cache.join("sub").join("b.txt"), old());
+        put(&cache.join("c.txt"), SystemTime::now());
+        let items = scan_now(&fx, &none());
+        assert_eq!(items.len(), DiskItemId::ALL.len());
+        let item = row(&items, DiskItemId::ClaudeCache);
+        assert_eq!(item.total_files, 3);
+        assert_eq!(item.total_bytes, 30);
+        assert_eq!(item.removable_files, 2);
+        assert_eq!(item.removable_bytes, 20);
+        assert_eq!(item.protected_files, 0);
+    }
+
+    #[test]
+    fn transcripts_skip_memory() {
+        let fx = Fixture::new();
+        let project = fx.home.join("projects").join("p");
+        let memory = project.join("memory").join("MEMORY.md");
+        let other = project.join("notes.txt");
+        put(&memory, old());
+        put(&other, old());
+        put(&project.join("a.jsonl"), old());
+        let items = scan_now(&fx, &none());
+        let item = row(&items, DiskItemId::ClaudeTranscripts);
+        assert_eq!(item.total_files, 1);
+        assert_eq!(item.removable_files, 1);
+        let report = clean_now(&fx, &[DiskItemId::ClaudeTranscripts], &none());
+        assert_eq!(report.removed_files, 1);
+        assert!(memory.exists());
+        assert!(other.exists());
+        assert!(!project.join("a.jsonl").exists());
+    }
+
+    #[test]
+    fn protected_session_survives() {
+        let fx = Fixture::new();
+        let project = fx.home.join("projects").join("p");
+        let files = [
+            project.join("s1.jsonl"),
+            project.join("s1").join("tool-results").join("x"),
+            fx.home.join("file-history").join("s1").join("f"),
+        ];
+        for f in &files {
+            put(f, old());
+        }
+        let unprotected = project.join("s2.jsonl");
+        put(&unprotected, old());
+        let keep = HashSet::from(["s1".to_string()]);
+        let items = scan_now(&fx, &keep);
+        let transcripts = row(&items, DiskItemId::ClaudeTranscripts);
+        assert_eq!(transcripts.protected_files, 2);
+        assert_eq!(transcripts.removable_files, 1);
+        let checkpoints = row(&items, DiskItemId::ClaudeCheckpoints);
+        assert_eq!(checkpoints.protected_files, 1);
+        let report = clean_now(&fx, &DiskItemId::ALL, &keep);
+        assert_eq!(report.removed_files, 1);
+        assert_eq!(report.skipped_protected, 3);
+        for f in &files {
+            assert!(f.exists(), "{}", f.display());
+        }
+        assert!(!unprotected.exists());
+    }
+
+    #[test]
+    fn backups_keep_newest_three() {
+        let fx = Fixture::new();
+        let name = |i: u32| format!("settings.json.pitwall-backup-2026120100000{i}");
+        for i in 1..=5 {
+            put(&fx.home.join(name(i)), SystemTime::now());
+        }
+        let items = scan_now(&fx, &none());
+        let item = row(&items, DiskItemId::PitwallBackups);
+        assert_eq!(item.total_files, 5);
+        assert_eq!(item.removable_files, 2);
+        let report = clean_now(&fx, &[DiskItemId::PitwallBackups], &none());
+        assert_eq!(report.removed_files, 2);
+        for i in 1..=5 {
+            assert_eq!(fx.home.join(name(i)).exists(), i >= 3, "backup {i}");
+        }
+    }
+
+    #[test]
+    fn temp_removes_old_files_and_empty_old_dirs() {
+        let fx = Fixture::new();
+        let dir = fx.temp.join("a");
+        put(&dir.join("old.tmp"), old());
+        set_dir_mtime(&dir, old());
+        let young = fx.temp.join("young");
+        fs::create_dir(&young).unwrap();
+        let report = clean_now(&fx, &[DiskItemId::Temp], &none());
+        assert_eq!(report.removed_files, 1);
+        assert_eq!(report.removed_bytes, 10);
+        assert!(!dir.exists());
+        assert!(young.is_dir());
+        assert!(fx.temp.is_dir());
+    }
+
+    #[test]
+    fn roots_are_never_removed() {
+        let fx = Fixture::new();
+        let roots = [
+            fx.home.clone(),
+            fx.home.join("paste-cache"),
+            fx.home.join("file-history"),
+            fx.home.join("projects"),
+            fx.temp.clone(),
+        ];
+        put(&roots[1].join("a"), old());
+        put(&roots[2].join("s").join("f"), old());
+        put(&roots[3].join("p").join("s.jsonl"), old());
+        put(&roots[4].join("t.tmp"), old());
+        for r in &roots {
+            set_dir_mtime(r, old());
+        }
+        let report = clean_now(&fx, &DiskItemId::ALL, &none());
+        assert_eq!(report.removed_files, 4);
+        for r in &roots {
+            assert!(r.is_dir(), "{}", r.display());
+        }
+    }
+
+    #[test]
+    fn missing_roots_are_zero() {
+        let base = tempfile::tempdir().unwrap();
+        let roots = DiskRoots {
+            claude_home: None,
+            temp: base.path().join("missing"),
+        };
+        let items = scan(&roots, 7, &none(), SystemTime::now());
+        let ids: Vec<DiskItemId> = items.iter().map(|i| i.id).collect();
+        assert_eq!(ids, DiskItemId::ALL);
+        for item in &items {
+            let sizes = [
+                item.total_bytes,
+                item.total_files,
+                item.removable_bytes,
+                item.removable_files,
+                item.protected_files,
+            ];
+            assert_eq!(sizes, [0; 5], "{:?}", item.id);
+            if item.id != DiskItemId::Temp {
+                assert!(item.root.is_none());
+            }
+        }
+        let report = clean(&roots, &DiskItemId::ALL, 7, &none(), SystemTime::now());
+        assert_eq!(report.removed_files, 0);
+    }
+
+    #[cfg(unix)]
+    fn make_link(target: &Path, link: &Path) {
+        std::os::unix::fs::symlink(target, link).unwrap();
+    }
+
+    #[cfg(windows)]
+    fn make_link(target: &Path, link: &Path) {
+        let out = std::process::Command::new("cmd")
+            .arg("/C")
+            .arg("mklink")
+            .arg("/J")
+            .arg(link)
+            .arg(target)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "mklink /J failed");
+    }
+
+    #[test]
+    fn clean_never_follows_links() {
+        let fx = Fixture::new();
+        let outside = fx.base.path().join("outside");
+        let kept = outside.join("keep.txt");
+        put(&kept, old());
+        set_dir_mtime(&outside, old());
+        let link = fx.temp.join("link");
+        make_link(&outside, &link);
+        let items = scan_now(&fx, &none());
+        assert_eq!(row(&items, DiskItemId::Temp).total_files, 0);
+        let report = clean_now(&fx, &[DiskItemId::Temp], &none());
+        assert_eq!(report.removed_files, 0);
+        assert!(kept.exists());
+        assert!(fs::symlink_metadata(&link).is_ok());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn clean_skips_locked_file() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let fx = Fixture::new();
+        let locked = fx.temp.join("locked.tmp");
+        let free = fx.temp.join("free.tmp");
+        put(&locked, old());
+        put(&free, old());
+        let hold = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&locked)
+            .unwrap();
+        let report = clean_now(&fx, &[DiskItemId::Temp], &none());
+        drop(hold);
+        assert_eq!(report.skipped_in_use, 1);
+        assert_eq!(report.removed_files, 1);
+        assert!(locked.exists());
+        assert!(!free.exists());
+    }
+}
