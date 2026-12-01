@@ -8,6 +8,7 @@ import 'dart:io';
 
 import 'hooks_types.dart';
 import 'launch_types.dart';
+import 'maintenance.dart';
 import 'project_types.dart';
 import 'runtime.dart';
 import 'types.dart';
@@ -40,7 +41,8 @@ class PitwallApi {
 
   String get _bearer => 'Bearer ${_runtime.token}';
 
-  Uri _uri(String path) => Uri(scheme: 'http', host: loopbackHost, port: _runtime.port, path: path);
+  Uri _uri(String path, [Map<String, String>? query]) =>
+      Uri(scheme: 'http', host: loopbackHost, port: _runtime.port, path: path, queryParameters: query);
 
   Future<Object?> _getJson(String path) async {
     final req = await _http.getUrl(_uri(path));
@@ -163,8 +165,8 @@ class PitwallApi {
   // ---- 메모리/Git 패널 (M5.5, DESIGN.md 6.1) ----
 
   /// JSON 본문을 주고받는 요청. 2xx가 아니면 서버 `{ error }` 문구를 담은 [ApiException].
-  Future<Object?> _json(String method, String path, [Map<String, Object?>? body]) async {
-    final req = await _http.openUrl(method, _uri(path));
+  Future<Object?> _json(String method, String path, [Map<String, Object?>? body, Map<String, String>? query]) async {
+    final req = await _http.openUrl(method, _uri(path, query));
     req.headers.set(HttpHeaders.authorizationHeader, _bearer);
     req.headers.set(HttpHeaders.acceptHeader, 'application/json');
     if (body != null) {
@@ -207,6 +209,23 @@ class PitwallApi {
   /// worktree를 지우고, 합쳐진 브랜치면 브랜치도 지운다 (DESIGN.md M6.1). 살아 있는 세션·변경이 있으면 409.
   Future<WorktreeRemoved> removeWorktree(String projectId, String path) async =>
       WorktreeRemoved.parse(await _json('POST', '/api/projects/${_seg(projectId)}/worktrees/remove', {'path': path}));
+
+  // ---- M6.9 관리 패널 (DESIGN.md 9장 M6.9) ----
+  // 대시보드를 열 때와 [다시 재기]를 누를 때만 부른다. 재기·정리가 겹치면 409.
+
+  /// 디스크 항목 다섯 개. `days`는 7/14/30.
+  Future<DiskScan> diskScan(int days) async => DiskScan.parse(await _json('GET', '/api/maintenance/disk', null, {'days': '$days'}));
+
+  /// 고른 항목에서 기간이 지난 파일만 지운다.
+  Future<CleanReport> cleanDisk(Set<DiskItemId> ids, int days) async => CleanReport.parse(
+      await _json('POST', '/api/maintenance/disk/clean', {'ids': [for (final id in ids) id.wire], 'days': days}));
+
+  /// 프로젝트마다 메인이 아닌 worktree. 지우기는 [removeWorktree].
+  Future<List<ProjectWorktrees>> maintenanceWorktrees() async =>
+      parseProjectWorktrees(await _json('GET', '/api/maintenance/worktrees'));
+
+  /// 서버 pid·가동 시간·세션·PTY 수.
+  Future<ServerStatus> serverStatus() async => ServerStatus.parse(await _json('GET', '/api/status'));
 
   // ---- Claude Code hook 설치 (DESIGN.md 4.1 "앱에서 연결하기", #40) ----
 
