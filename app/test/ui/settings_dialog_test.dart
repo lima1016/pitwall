@@ -191,7 +191,10 @@ void main() {
       await tester.pump();
       await tester.tap(find.byKey(const ValueKey('notify-needs_permission-on')));
       await tester.pump();
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      // 저장은 실제 파일 쓰기라 끝날 때까지 기다린다 (전체 실행처럼 느릴 때도).
+      for (var i = 0; i < 200 && store.loadNotifyOverrides().length < 2; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
     });
     await tester.pump();
     expect(seg('done').value, isFalse);
