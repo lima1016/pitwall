@@ -37,7 +37,8 @@ class PetQuickButton extends StatelessWidget {
       icon: pet.settings.enabled ? Icons.pets : Icons.pets_outlined,
       tooltip: L.petQuickOpen,
       onPressed: () {
-        final box = context.findRenderObject()! as RenderBox;
+        final box = context.findRenderObject();
+        if (box is! RenderBox || !box.hasSize) return;
         showPetQuickPanel(context, pet: pet, anchor: box.localToGlobal(Offset.zero) & box.size);
       },
     );
