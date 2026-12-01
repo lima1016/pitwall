@@ -12,6 +12,7 @@ import 'hooks_types.dart';
 import 'launch_types.dart';
 import 'maintenance.dart';
 import 'project_types.dart';
+import 'restore_types.dart';
 import 'runtime.dart';
 import 'types.dart';
 
@@ -140,6 +141,20 @@ class PitwallApi implements AccountsApi {
     final json = await _send('POST', '/api/sessions', req.toJson(), const Duration(seconds: 60));
     return Session.fromJson(json) ?? (throw const FormatException('session'));
   }
+
+  // ---- M6.3 세션 복원 (DESIGN.md 6.1). 목록은 연결할 때, 나머지는 사용자가 누른 버튼에서만 부른다. ----
+
+  /// 이어서 할 수 있는 세션 목록.
+  Future<List<Resumable>> resumable() async => parseResumable(await _getJson('/api/sessions/resumable'));
+
+  /// 같은 폴더에서 `claude --resume <id>`를 owned로 띄운다. 응답은 201 + Session. 못 읽으면 [FormatException].
+  Future<Session> resumeSession(String sessionId) async {
+    final json = await _send('POST', '/api/sessions/resumable/${_seg(sessionId)}/resume', null, const Duration(seconds: 60));
+    return Session.fromJson(json) ?? (throw const FormatException('session'));
+  }
+
+  /// 목록과 `sessions.json`에서만 지운다. git·폴더는 그대로. 없으면 404.
+  Future<void> forgetResumable(String sessionId) => _write('DELETE', '/api/sessions/resumable/${_seg(sessionId)}');
 
   /// `GET /api/projects/:id/git` 본문 그대로 (git 실패는 422 [ApiException]).
   Future<Object?> gitSummary(String projectId) => _getJson('/api/projects/${_seg(projectId)}/git');

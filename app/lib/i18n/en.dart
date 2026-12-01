@@ -398,6 +398,16 @@ class EnStrings extends Strings {
   @override
   String quickStartFailed(String name, String m) => 'Could not start Claude in $name: $m';
 
+  // Session restore (M6.3)
+  @override
+  String resumeFailed(String error) => "Couldn't resume: $error";
+  @override
+  final resumeGroup = 'Resume';
+  @override
+  final resumeAction = 'Resume';
+  @override
+  final resumeForgetTip = 'Remove from list — git and folders stay';
+
   @override
   final addTitle = 'Add project';
   @override

@@ -14,6 +14,7 @@ pub mod permission;
 pub mod process;
 pub mod project;
 pub mod pty;
+pub mod restore;
 pub mod session;
 pub mod usage;
 

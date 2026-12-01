@@ -3,6 +3,7 @@
 mod accounts;
 mod api;
 pub mod auth;
+mod restore;
 mod ws;
 
 use std::net::{Ipv4Addr, SocketAddr};
@@ -16,6 +17,7 @@ use axum::middleware;
 use axum::routing::{delete, get, post, put};
 use pitwall_core::launch::Launcher;
 use pitwall_core::memory::watch::MemoryWatcher;
+use pitwall_core::restore::Restore;
 use pitwall_core::session::registry::Board;
 
 use crate::embed;
@@ -70,6 +72,8 @@ pub struct AppState {
     pub claude_projects_dir: Option<PathBuf>,
     /// 프로젝트 자동 탐색의 기준이 되는 사용자 홈 (DESIGN.md 6.1). 못 찾으면 None이고 후보는 빈 목록이다.
     pub home_dir: Option<PathBuf>,
+    /// 세션 복원 (M6.3, DESIGN.md 5장 `sessions.json`). None이면 꺼짐: 목록은 비고 기록하지 않는다.
+    pub restore: Option<Arc<Restore>>,
     /// hook을 설치할 Claude Code 사용자 설정 파일 (DESIGN.md 4.1 "앱에서 연결하기").
     /// 테스트 빌드의 기본값은 None이라 실제 `~/.claude/settings.json`을 건드릴 수 없다. 테스트는 임시 경로를 넣는다.
     pub claude_settings: Option<PathBuf>,
@@ -100,6 +104,7 @@ impl AppState {
             memory_watch: None,
             claude_projects_dir: pitwall_core::usage::claude_projects_dir(),
             home_dir: pitwall_core::paths::home_dir(),
+            restore: None,
             claude_settings: if cfg!(test) {
                 None
             } else {
@@ -214,6 +219,15 @@ pub fn router(state: AppState) -> Router {
             "/api/sessions/{id}/permission",
             post(api::answer_permission),
         )
+        .route("/api/sessions/resumable", get(restore::list))
+        .route(
+            "/api/sessions/resumable/{session_id}",
+            delete(restore::forget),
+        )
+        .route(
+            "/api/sessions/resumable/{session_id}/resume",
+            post(restore::resume),
+        )
         .route("/api/maintenance/disk", get(api::disk_scan))
         .route("/api/maintenance/disk/clean", post(api::disk_clean))
         .route("/api/status", get(api::server_status))
@@ -309,6 +323,11 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
         }
         Err(e) => tracing::warn!("memory file watching is disabled: {e}"),
     }
+    // 세션 복원 (M6.3): 켜질 때 sessions.json을 읽고, 보드 이벤트를 따라 기록한다.
+    let path = pitwall_core::restore::default_path();
+    let restore = Arc::new(tokio::task::spawn_blocking(move || restore::open(path)).await?);
+    restore::spawn_recorder(board.clone(), restore.clone());
+    state.restore = Some(restore);
     let result = axum::serve(listener, router(state))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
@@ -2522,6 +2541,33 @@ mod tests {
         let f = std::fs::OpenOptions::new().write(true).open(path).unwrap();
         f.set_modified(std::time::SystemTime::now() - Duration::from_secs(40 * 86_400))
             .unwrap();
+    }
+
+    /// 디스크 정리(M6.9)는 [이어서 하기](M6.3) 기록에 있는 대화를 지우지 않는다.
+    #[test]
+    fn disk_cleanup_protects_resumable_sessions() {
+        use pitwall_core::restore::{LocationKind, SessionRecord, SessionStore};
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("sessions.json");
+        let mut store = SessionStore::load(file.clone()).0;
+        let now = chrono::Utc::now();
+        store.upsert(SessionRecord {
+            tag: uuid::Uuid::new_v4(),
+            session_id: Some("keep-me".into()),
+            project_id: None,
+            workspace: dir.path().to_owned(),
+            location: LocationKind::MainFolder,
+            branch: None,
+            started_at: now,
+            last_at: now,
+            last_status: "ended".into(),
+            resumed_from: None,
+        });
+        store.save().unwrap();
+        let mut st = state(dir.path());
+        assert!(!api::protected_sessions(&st).contains("keep-me"));
+        st.restore = Some(Arc::new(Restore::open(file).0));
+        assert!(api::protected_sessions(&st).contains("keep-me"));
     }
 
     #[test]

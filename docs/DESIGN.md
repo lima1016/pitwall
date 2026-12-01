@@ -358,11 +358,26 @@ MVP에는 DB를 두지 않는다.
 | `~/.pitwall/accounts.json` | 연결된 계정(M6.5, 7.3) 목록: provider, 주소, 표시 이름 등 비밀이 아닌 것만. 토큰은 Windows 자격 증명 관리자(`pitwall:account:<id>`). 연결이 없으면 파일도 없다 |
 | `~/.pitwall/runtime.json` | 실행 중인 서버의 포트, 토큰, PID. 서버 정상 종료 시 삭제(아래 추가 규칙). Unix는 권한 0600. Windows는 사용자 프로필 폴더의 기본 ACL에 맡긴다 (결정 기록) |
 | 메모리 상태 | 세션 목록과 상태, 대기 요청, 활동 로그. 서버를 재시작하면 사라진다 |
+| `~/.pitwall/sessions.json` | owned 세션 기록(M6.3 세션 복원). 프롬프트·출력·도구 입력은 남기지 않는다. 아래 규칙 |
 
 `runtime.json` 추가 규칙 (13장 결정 기록, 2026-11-30):
 - `port`는 실제로 바인딩한 포트다. 설정 포트를 못 써서 OS가 정한 포트로 바꿨으면(7장 1항 아래) 그 포트를 쓴다.
 - 서버가 비정상 종료되면(강제 종료, 크래시) 파일이 남는다. 읽는 쪽(`pitwall hook`, 앱)은 남은 파일을 지우지 않는다. hook은 접속 실패로 조용히 끝나고, 앱은 `GET /api/health`로 살아 있는지 본다 (7.2).
 - 서버는 시작할 때 이 파일을 통째로 덮어쓴다. 다만 그 전에 파일이 가리키는 서버가 그 토큰으로 `GET /api/health`에 200을 주면 "이미 실행 중"으로 보고 시작하지 않는다(exit 1). 포트 폴백이 생겨 두 번째 서버가 조용히 다른 포트에 떠 hook을 가로채는 일을 막는다.
+
+`sessions.json` 규칙 (M6.3, 13장 결정 기록, 코드: `pitwall-core::restore`):
+- 위치: `pitwall_home()/sessions.json` (`PITWALL_HOME`을 따른다). 서버만 읽고 쓴다.
+- 형식: `{ "version": 1, "sessions": [기록…] }`. 기록 = `{ tag, session_id, project_id, workspace, location, branch, started_at, last_at, last_status, resumed_from }`.
+  - `tag`: owned 세션 tag(uuid, 기록의 키). `session_id`: hook이 준 Claude `session_id`(공식 필드), 아직 묶이지 않았으면 `null`. `/clear` 등으로 다시 묶이면 새 id로 바뀐다.
+  - `location`: `main_folder`(작업 폴더가 프로젝트 루트) 또는 `worktree`. `workspace`는 작업 폴더 절대 경로.
+  - `last_status`: 마지막으로 쓸 때의 세션 상태(2.1의 이름). `started_at`/`last_at`: RFC 3339.
+  - `resumed_from`: 이 세션이 [이어서 하기]로 띄운 것이면 이어 받은 `session_id`.
+  - 제목·첫 지시·마지막 프롬프트·현재 활동·대기 요청·터미널 출력은 **남기지 않는다**. 제목은 hook 공식 필드에 없고, 지시로 만들면 프롬프트를 남기게 된다. 화면은 브랜치·폴더 이름·시각으로 구분한다.
+- 언제 쓰나: owned 세션이 생길 때, hook으로 `session_id`가 묶이거나 바뀔 때, 상태가 끝남(`ended`/`failed`/`stopped`)으로 바뀌거나 끝남에서 살아날 때, 브랜치·프로젝트가 바뀔 때. 다른 상태 변화(작업 중 ↔ 쉼 등)로는 쓰지 않는다. 서버는 보드 이벤트(`session.upserted`)를 구독해 기록하므로 보드 코드에 손대지 않는다. 이벤트를 놓치면(버스 지연) 보드 전체를 다시 훑는다.
+- 쓰기: 같은 폴더의 `sessions.json.tmp`에 쓰고 디스크에 내린 뒤(`sync_all`) `rename`으로 바꾼다(원자적). 쓰기 실패는 경고 로그만 남기고 서버는 계속 동작한다.
+- 상한: 50개. 넘으면 `last_at`이 오래된 것부터 버린다. 같은 `session_id`를 가진 기록은 가장 최근 것 하나만 남기고, `resumed_from`이 있는 기록이 `session_id`를 얻으면 이어 받은 원래 기록(`session_id == resumed_from`)을 지운다(이어서 하기를 여러 번 해도 한 줄).
+- 이어 열 수 없게 된 대화: `resumed_from`이 있는 기록이 `session_id`를 한 번도 얻지 못하고 `failed`로 끝나면(hook 하나 없이 `claude --resume`이 끝남. Claude가 오래된 대화 기록을 지웠거나 id를 거절한 경우) 그 기록과 원래 기록(`session_id == resumed_from`)을 함께 지운다. 대화 기록이 남아 있는지는 Claude 내부 파일이라 미리 보지 않는다("절대 하지 말 것").
+- 읽기: 파일이 없으면 빈 목록. JSON이 깨졌거나 `version`이 1이 아니면 덮어쓰지 않고 `sessions.broken-<UTC 시각>.json`으로 이름을 바꿔 두고 빈 목록으로 시작한다(경고 로그). 기록 하나가 깨졌으면 그 기록만 건너뛴다. 모르는 필드는 무시한다.
 
 `config.toml` 예시:
 ```toml
@@ -441,6 +456,9 @@ enum PendingRequest {
 | GET | `/api/hooks/preview` | 설치하면 바뀔 내용. `{ settings_path, changes: [{ event, command, action: "add" \| "update" }], diff, backup }`(`backup` = 지금 파일이 있어 백업이 생긴다). 쓰지 않는다 |
 | POST | `/api/hooks/install` | 백업 후 병합해서 쓴다. `{ state, settings_path, changed, backup_path }`(`backup_path`는 백업이 없으면 null) |
 | POST | `/api/hooks/uninstall` | pitwall 항목만 지운다. 응답 모양은 install과 같다 |
+| GET | `/api/sessions/resumable` | 이어서 할 수 있는 세션 목록 (M6.3, 아래 세부) |
+| POST | `/api/sessions/resumable/:session_id/resume` | 같은 위치에서 `claude --resume <session_id>`를 owned로 띄운다. 201 + 세션 |
+| DELETE | `/api/sessions/resumable/:session_id` | 목록과 `sessions.json`에서만 지운다(git·폴더는 건드리지 않음). 204 |
 | GET | `/api/maintenance/disk?days=1` | 디스크 항목 다섯 개의 크기와 지울 수 있는 양 (M6.9). `days`는 1(기본)/3/5, 그 밖은 400. 재기·정리가 도는 중이면 409 |
 | POST | `/api/maintenance/disk/clean` | `{ ids, days }` 기간이 지난 파일만 지운다 (M6.9). `{ removed_files, removed_bytes, skipped_in_use, skipped_protected }`. 대상은 서버가 다시 고른다. 400·409는 위와 같다 |
 | GET | `/api/status` | pitwall 상태 (M6.9). `{ pid, uptime_secs, sessions_live, sessions_ended, ptys_live, ptys_exited, ring_bytes }` |
@@ -500,6 +518,23 @@ enum PendingRequest {
   - 경로 검사·링크 풀기·텍스트 읽기는 `pitwall-core`에서 메모리 API와 같은 코드를 쓴다(복사하지 않고 공용 함수로 뺀다).
 - 둘 다 `spawn_blocking`. 다른 `/api/*`처럼 토큰·Origin 검사 안. 서버 로그에 파일 경로와 내용을 남기지 않는다(오류도 종류만).
 - 파일 감시는 하지 않는다. 앱이 [새로고침]이나 root가 바뀔 때 다시 읽는다.
+#### 세션 복원 API 세부 (M6.3, 5장 `sessions.json`)
+- "이어서 할 수 있는 세션"은 **서버가 켜질 때** 읽은 `sessions.json` 기록에서만 고른다(이번 실행에서 끝난 세션은 보드에 그대로 있다). 조건:
+  1. owned 기록이고 `session_id`가 있으며 그 형식이 안전하다(아래).
+  2. 지금 보드에 같은 id의 **살아 있는** 세션이 없다(사용자가 바깥에서 이미 이어서 연 경우 등).
+  3. `project_id`가 아직 등록된 프로젝트이고, `workspace` 폴더가 아직 있다.
+  - 같은 `session_id`는 한 줄만(가장 최근). `last_at` 최근 순.
+- `GET /api/sessions/resumable` → `[{ session_id, project_id, workspace, location, branch, started_at, last_at, last_status }]`. 조건은 요청할 때마다 다시 본다(폴더 삭제, 프로젝트 해제가 바로 반영). 복원 기능이 꺼져 있으면(테스트 등) 빈 목록.
+- `session_id` 형식: 1~128자, ASCII 영문·숫자·`-`·`_`만, 첫 글자는 영문·숫자(`-`로 시작해 플래그로 읽히지 않게). 실제 값은 uuid다. 이 검사로 4.5의 Windows `.cmd` 규칙(`cmd.exe` 특수 문자)도 자연히 지켜지고, 실행 인자 전체를 같은 특수 문자 검사에 한 번 더 통과시킨다.
+- `POST /api/sessions/resumable/:session_id/resume`: 
+  - 형식이 틀리면 400, 목록에 없으면(조건을 못 채움 포함) 404, 같은 id의 살아 있는 세션이 보드에 있으면 409.
+  - 작업 폴더가 프로젝트 루트이거나 그 프로젝트의 `git worktree list`에 있어야 한다(4.6의 "임의 폴더 실행 방지"와 같은 규칙). 아니면 400.
+  - 보드에 같은 id의 **끝난** 세션이 있으면 먼저 보드에서 지운다(`session.removed`). 그래야 새 tag의 첫 hook이 그 id로 묶인다(4.5 묶기 규칙은 이미 있는 id면 묶지 않는다).
+  - 실행은 새 세션 만들기(4.5)와 같은 경로다: `PATH`의 `claude`, 새 tag, 같은 PTY·hook 묶기 규칙. 인자는 `["--resume", <session_id>]`이고, 세션 hook이 켜져 있으면 새 세션과 같이 맨 앞에 `--settings <파일>`이 붙는다(4.5 "세션 hook". 빠지면 서버가 그 세션의 hook을 버린다). 브랜치는 그 폴더의 지금 브랜치. 실행 실패 500(세션을 남기지 않는다). 성공하면 201 + 세션이고 그 항목은 목록에서 빠진다. 새 기록에는 `resumed_from`이 붙는다.
+  - `claude --resume <session_id>`의 공식 동작 (CLI reference·Sessions 문서, 2026-12-01 확인): ID·이름·트랜스크립트 경로를 받는다. `--fork-session` 없이는 **같은 session_id를 이어 쓴다**(그래서 위의 "끝난 세션을 먼저 지운다"가 필요하다). ID는 지금 폴더와 그 worktree에서 먼저 찾고 다른 프로젝트까지 찾으므로 폴더가 달라도 열리지만, pitwall은 원래 폴더에서만 띄운다. 같은 세션을 두 곳에서 동시에 이어 열면 한 트랜스크립트에 같이 쓴다: pitwall 안에서는 409로 막지만 바깥 터미널에서 따로 연 것은 막지 못한다(알려진 한계).
+  - 같은 항목에 대한 동시 요청은 하나만 실행된다(목록에서 먼저 빼고, 실패하면 되돌린다).
+- `DELETE /api/sessions/resumable/:session_id`: 형식이 틀리면 400, 목록과 파일 어디에도 없으면 404, 성공 204. 그 `session_id`의 기록을 파일에서 모두 지운다.
+- 이 API들은 WebSocket 이벤트를 따로 보내지 않는다. 앱은 연결할 때와 [이어서 하기]/[지우기] 뒤에 목록을 다시 받는다.
 
 ### 6.2 WebSocket `/ws`
 서버 → 클라이언트:
@@ -1061,8 +1096,18 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
   - 세션(또는 worktree)의 변경을 기준 브랜치 대비 파일별 diff로 보여 준다. 변경 줄에 메모를 달고 [에이전트에게 보내기]를 누르면 메모를 파일·줄 정보와 함께 한 덩어리 지시문으로 만들어 그 owned 세션 터미널에 입력한다(사용자가 누를 때만). observed 세션은 클립보드 복사만.
   - 완료 기준: 크게 보기에서 diff를 보고 줄 메모 몇 개를 에이전트에게 보내면 에이전트가 그 지시로 이어서 작업한다.
 - **M6.3 세션 복원 (#35)**
-  - owned 세션의 기록(프로젝트, 위치/worktree, 브랜치, tag, Claude `session_id`, 시작 시각, 제목)을 `~/.pitwall/sessions.json`에 남긴다(프롬프트·출력은 남기지 않는다). 서버가 다시 시작되면 "이어서 할 수 있는 세션" 목록으로 보이고 [이어서 하기]는 같은 위치에서 `claude --resume <session_id>`를 owned로 띄운다. Claude Code 내부 파일 형식에는 기대지 않는다(`session_id`는 hook 공식 필드).
+  - owned 세션의 기록(프로젝트, 위치/worktree, 브랜치, tag, Claude `session_id`, 시작·마지막 시각, 마지막 상태. 제목은 hook 공식 필드에 없어 남기지 않는다, 5장)을 `~/.pitwall/sessions.json`에 남긴다(프롬프트·출력은 남기지 않는다). 서버가 다시 시작되면 "이어서 할 수 있는 세션" 목록으로 보이고 [이어서 하기]는 같은 위치에서 `claude --resume <session_id>`를 owned로 띄운다. Claude Code 내부 파일 형식에는 기대지 않는다(`session_id`는 hook 공식 필드).
   - 완료 기준: 작업 중 서버(또는 PC)를 재시작해도 앱에서 그 세션을 같은 대화로 이어서 연다.
+  - **앱 화면: 사이드바 "이어서 하기"** (목업 `docs/mockups/session-restore.html`의 A, 13장 2026-12-01 결정):
+    - **자리**: 펼친 프로젝트의 세션 줄들 바로 아래에 "이어서 하기 N" 머리줄 하나(되감기 아이콘, 개수 칩, 접힘 꺾쇠). 그 프로젝트에 이어서 할 세션이 없으면 줄이 없다. 프로젝트가 접혀 있으면 보이지 않는다. 미분류·전체 줄에는 붙이지 않는다(`project_id`가 있는 기록만 목록에 나온다).
+    - **펼침**: 머리줄을 누르면 아래 세션 줄을 펴고 접는다(기본 접힘). 앱이 서버에 붙은 뒤 처음 받은 목록에 항목이 있으면 그 프로젝트들을 한 번 펼치고 "이어서 하기"도 펴 둔다(재시작 직후 눈에 띄게). 그 뒤로는 사용자가 정한 대로 둔다. 펼침 상태는 저장하지 않는다.
+    - **세션 줄**: 브랜치(mono, 없으면 작업 폴더 이름) + 마지막 활동 시각(`last_at`, 사이드바 인박스와 같은 상대 시각 표기). 마우스를 올리거나 키보드 포커스가 오면 시각 대신 [이어서](주 버튼, 작게) [×](목록에서 지우기, 툴팁 "목록에서 지우기 — git·폴더는 그대로") 버튼. 줄 툴팁: 작업 폴더 전체 경로와 마지막 상태.
+    - **[이어서]**: `POST /api/sessions/resumable/:session_id/resume`. 누르는 동안 그 줄은 진행 표시로 막는다(두 번 누르기 방지). 성공하면 받은 세션을 보드에 넣고 그 세션 크게 보기를 연다(새 세션 만들기와 같은 `openSession` 경로). 실패하면 사이드바 오류 줄(`sidebarError`)에 서버 `error`를 보이고 목록을 다시 받는다. 확인 대화상자는 없다(되돌리기 쉬운 동작: 세션을 끄면 된다).
+    - **[×]**: `DELETE /api/sessions/resumable/:session_id`. 확인 대화상자 없이 지운다(목록 기록만 지우고 git·폴더·대화 기록은 그대로라, 바깥에서 `claude --resume`으로는 여전히 열 수 있다). 404면 이미 없는 것으로 보고 조용히 목록에서 뺀다.
+    - **데이터**: `BoardController`가 서버에 붙을 때(첫 연결·다시 연결) 한 번 `GET /api/sessions/resumable`을 받는다. [이어서]·[×] 뒤와 프로젝트 등록 해제 뒤에 다시 받는다. 주기적으로 묻지 않는다(목록은 서버가 켜질 때 정해지고 이 앱의 동작으로만 바뀐다). 실패하면 빈 목록으로 두고 사이드바에 오류를 띄우지 않는다(복원은 부가 기능).
+    - 타입·REST 호출은 `app/lib/api/`에 둔다(`Resumable`: `session_id`, `project_id`, `workspace`, `location`, `branch`, `started_at`, `last_at`, `last_status`). 웹 화면은 이번 범위 밖이다.
+    - 문구(한/영): "이어서 하기"/"Resume", "이어서"/"Resume", "목록에서 지우기"/"Remove from list".
+  - 테스트: 서버 쪽은 이미 있는 restore 테스트(core·server). 앱: 목록 파싱, 연결 때 한 번 받기, 프로젝트 아래 머리줄·개수·펼침, 처음 받은 목록이면 자동 펼침, hover 버튼, [이어서] 성공 → 크게 보기·실패 → 오류 줄, [×] 성공·404, 라이트/다크·한/영 넘침 없음.
 - **M6.4 pitwall CLI (#36)**
   - 에이전트·스크립트가 pitwall을 통해 작업자를 다룬다: `pitwall sessions [--json]`, `pitwall spawn --project <p> [--worktree <branch>] [--prompt <text>]`, `pitwall wait <id> --until waiting|done|any [--timeout]`, `pitwall send <id> <text>`, `pitwall stop <id>`, `pitwall tail <id>`. `runtime.json` 토큰으로 기존 REST/WS를 쓴다. 권한 응답 명령은 만들지 않는다(사람만 답한다).
   - 세부 규칙(인자, 출력 형식, 종료 코드, id 따라가기, `send`의 권한 대기 보호)은 4.7. 서버 API 변경 없음. 테스트: 인자 파싱·시간 표기·표/JSON 출력 단위 테스트, 임시 `PITWALL_HOME`과 실제 서버(무작위 포트, claude 대신 셸)로 sessions/spawn/wait(태그→id 바뀜)/send/stop/tail 통합 테스트, 서버 없음·토큰 틀림 종료 코드.
@@ -1127,7 +1172,7 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
     - 폴더 목록은 공식 문서(code.claude.com/docs/en/claude-directory, "Cleaned up automatically")가 Claude Code가 스스로 지우는 것으로 적은 경로만 고른다. 파일 이름과 수정 시각만 보고 내용은 읽지 않는다. `plans/`, `tasks/`, `uploads/`, `backups/`, `cache/`, `telemetry/`, `plugins/`는 넣지 않는다.
     - `claude_cache`는 기간만 본다(세션 id로 거르지 않는다). N일 넘게 살아 있는 세션의 셸 스냅샷이 지워질 수 있지만, Claude Code가 정상 종료 때 스스로 지우는 파일이라 다시 만들어진다(빌더 판단, 2026-12-01).
     - 기간: 수정 시각이 N일보다 오래된 파일만 지운다. N은 1(기본)/3/5 중 고른다(2026-12-01 사용자 결정, 처음 7/14/30에서 바꿈). 기간은 재기 요청마다 넘기고 저장하지 않는다.
-    - 세션 보호: 세션 id(`<session_id>.jsonl`의 파일 이름, `file-history/<session_id>`의 폴더 이름)가 다음 중 하나면 기간과 상관없이 남긴다. ① 보드에 끝나지 않은 세션으로 있다 ② M6.3 "이어서 할 수 있는 세션" 목록에 있다(M6.3이 들어오기 전이면 이 규칙은 빈 목록) ③ 수정 시각이 기간 안이다.
+    - 세션 보호: 세션 id(`<session_id>.jsonl`의 파일 이름, `file-history/<session_id>`의 폴더 이름)가 다음 중 하나면 기간과 상관없이 남긴다. ① 보드에 끝나지 않은 세션으로 있다 ② M6.3 `sessions.json` 기록에 `session_id`로 있다(`Restore::known_session_ids`, 서버 시작 때 목록이 아니라 파일 전체. 이번 실행에서 끝난 owned 세션도 포함. 복원 기능이 꺼져 있으면 빈 목록) ③ 수정 시각이 기간 안이다.
     - 사용 중: 지우다가 실패하면(Windows에서 다른 프로세스가 연 파일, 권한 없음) 그 파일은 건너뛰고 셈만 한다. 다시 시도하지 않는다.
     - `%TEMP%` 확인: 서버가 받은 `temp_dir()`이 드라이브 루트, 홈과 같거나 홈의 상위, 마지막 이름에 `temp`·`tmp`가 없는 폴더면 `temp` 줄은 `root: null`·0으로 두고 지우지 않는다(환경 변수가 잘못돼 넓은 폴더를 가리킬 때를 막는다, 리뷰 2026-12-01).
     - 안전: 심볼릭 링크·정션·재분석 지점은 따라가지도 지우지도 않는다(링크 자체도 남긴다). 지우기 직전에 대상의 정규화된 경로가 그 항목의 루트 아래인지 다시 확인한다. 각 항목 루트 폴더 자체는 지우지 않는다.
@@ -1395,6 +1440,9 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-12-01 | Claude 연결이 없거나 낡았으면 앱을 켤 때 연결 미리 보기 창을 한 번 바로 연다. 자동으로 쓰지는 않는다(8.1 "처음 켤 때 바로 열기") | 사용자 요청("자동으로 아예"를 검토하다 사용자가 고른 안: "처음 열었을 때 사용자에게 바로 claude 연결할 수 있게 설정 파일이든 뭐든 보여 줘서 사용자가 클릭할 수 있게"). 사용자 전역 설정은 확인 없이 쓰지 않는다는 원칙과 CLAUDE.md(개발 중 실제 settings.json 수정 금지)를 지키면서, 카드를 찾아 누르는 단계를 없앤다 |
 | 2026-11-30 | 서버가 hook 설치 상태·미리 보기·설치·제거 API(`/api/hooks/*`)를 두고, 앱은 hook이 없거나 경로가 낡았으면 보드 위에 "Claude Code 연결하기" 카드 → 미리 보기 → [추가]로 쓴다. 병합·백업 규칙은 `init.rs` 한 곳을 CLI와 같이 쓴다. 빈 상태의 `pitwall init` 칩은 없앤다 | 사용자 피드백(#40): "pitwall init은 왜해야해? 이거 수동으로 사용자가 입력해야해?". 앱으로 설치한 사용자는 터미널에서 exe 경로를 찾아 명령을 칠 이유가 없다. 사용자 설정 파일을 쓰는 일이라 미리 보기와 명시적 [추가] 없이 쓰지 않는다. 앱을 다른 폴더로 옮기면 hook 경로가 끊기므로 `outdated`를 따로 알린다. 테스트 빌드의 기본 경로를 없애 실제 `~/.claude/settings.json`을 건드릴 수 없게 한다 |
 | 2026-12-01 | #33(트레이 아이콘·전역 단축키)과 #34(M6.2 diff 리뷰 루프)를 하지 않는다. M6.0의 남은 일(#30 펫 빠른 패널, #40 hook 연결)을 먼저 한다 | 사용자 결정: "pitwall은 안정성과 성능 경량화가 목표. 버벅거리거나 느려지면 안 된다". 트레이는 창을 닫아도 앱을 상주시키고 전역 단축키는 늘 켜진 OS 연동을 더한다. diff 리뷰는 `git diff` 실행과 큰 diff 그리기 비용을 앱에 더한다. 둘 다 "지금 보는 것에 비례"(M6.7)와 맞지 않는다 |
+| 2026-12-01 | M6.3 [이어서 하기]는 `claude --resume <session_id>`(`--fork-session` 없이)로 같은 session_id를 이어 쓴다. 기록에 제목은 남기지 않는다 | 공식 CLI reference·Sessions 문서로 `--resume`이 ID를 받고 기본은 같은 ID를 이어 쓴다는 것을 확인했다. 제목은 hook 공식 필드가 아니고, 지시문으로 만들면 프롬프트를 저장하게 된다 |
+| 2026-12-01 | M6.3 이어서 할 세션 목록은 사이드바의 프로젝트 아래 "이어서 하기" 묶음에 둔다(보드 맨 위 묶음이 아니라) | 사용자 결정(목업 A/B 비교 후 "사이드바로 하자"). 어느 프로젝트 작업인지 위치로 보이고, 보드·크게 보기·대시보드 어디서나 보인다 |
+| 2026-12-01 | M6.3 [이어서 하기]가 hook 없이 실패로 끝나면 원래 기록까지 지운다. `sessions.json`은 `sync_all` 뒤 `rename` | 리뷰(tubeworm-e4): Claude가 대화 기록을 지운 항목이 목록에 계속 남는다. 기록이 있는지 미리 보려면 `~/.claude/projects`를 읽어야 해서 금지 규칙에 걸리므로, 실제로 열어 보고 실패하면 지운다. 한 번이라도 묶였던 세션의 실패는 그대로 둔다 |
 | 2026-12-01 | M6.9 관리 패널: 디스크 정리(공식 문서가 Claude Code 자동 정리 대상으로 적은 폴더·대화 기록·체크포인트·%TEMP%·init 백업의 파일만, 기간 N일, 살아 있는 세션·이어서 하기 세션 보호, 사용 중이면 건너뜀), worktree 정리(`git worktree remove`, force 없음), pitwall 상태(앱 RSS + runner 채널 `processMemory`) | 사용자 요청("쓰레기 값·임시값·cache가 쌓기만 하고 삭제는 안 하니 pitwall에서 관리", 디스크 용량, "사용 중이면 건너뛰면 된다", "폴더가 아니라 하위 파일만"). `claude purge`는 공식이지만 그 프로젝트의 `memory/`까지 지우고 세션을 골라 남길 수 없어 쓰지 않는다. `cleanupPeriodDays`만 줄이는 방법은 바로 지워지지 않고 사용자 `settings.json`을 고쳐야 한다. 서버 메모리는 새 Rust 의존성 없이(이 PC에서 Cargo.lock을 갱신할 수 없다, M6.7) 앱 runner 채널로 잰다. `tasklist`는 콘솔 창이 번쩍이고 출력이 언어마다 달라 쓰지 않는다(2026-11-30 결정과 같은 이유) |
 | 2026-12-01 | 앱 대시보드에서 토큰·비용 표시를 모두 뺀다. 세션 수 타일만 남기고 디스크·worktree·pitwall 패널을 둔다(M6.9). 서버 사용량 API와 웹은 그대로 | 사용자 요청("토큰, 비용 기록 왜해? 대시보드 지금 저거 다 뺄껀데? 파일 정리랑 메모리 등 이런 거 다 추가하기로 했잖아"). 앱이 대시보드를 열 때 프로젝트마다 사용량 API를 부르던 비용도 없어진다 |
 | 2026-12-01 | M6.8: 앱 업데이트는 PowerShell 대신 앱이 직접 내려받고 sha256을 검증해 `<dest>.update\new`에 푼다. 교체는 설치된 `pitwall.exe` 사본(`update-apply`)이 폴더 이름 바꾸기 두 번으로 하고 실패하면 되돌린다. zip 파일로 설치, 다음 실행 때 결과 알림, 제거 등록 버전 맞추기를 더한다. install.ps1도 `<dest>.new`/`<dest>.old` 교체로 바꾼다 | 사용자 보고: 회사 PC에서 업데이트가 중간에 막혔다(파일은 바뀌었는데 등록 버전 0.2.1, 앱이 다시 켜지지 않음). `irm … iex`·`-ExecutionPolicy Bypass`·앱→cmd→powershell은 EDR이 다운로드 크래들로 잡는 모양이고, `data\`를 지우고 덮어쓰는 방식은 복사 도중 끊기면 앱을 못 켜게 만든다. Velopack은 설치 위치·패키징을 통째로 바꿔야 해서 이번에는 쓰지 않는다. 무서명 exe라 평판 기반 차단은 남는다. 코드 서명(SignPath Foundation, OSS 무료)은 따로 다룬다 |

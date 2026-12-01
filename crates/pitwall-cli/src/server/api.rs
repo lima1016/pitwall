@@ -637,14 +637,19 @@ fn disk_roots(st: &AppState) -> maintenance::DiskRoots {
 }
 
 /// 기간과 상관없이 남길 세션 id: 보드에서 끝나지 않은 세션.
-fn protected_sessions(st: &AppState) -> HashSet<String> {
-    // M6.3: 이어서 하기 목록도 여기에 더한다.
-    st.board
+pub(crate) fn protected_sessions(st: &AppState) -> HashSet<String> {
+    let mut keep: HashSet<String> = st
+        .board
         .sessions(None)
         .into_iter()
         .filter(|s| !s.status.is_terminal())
         .map(|s| s.id)
-        .collect()
+        .collect();
+    // M6.3: [이어서 하기] 기록에 있는 대화는 지우지 않는다(지우면 `claude --resume`이 깨진다).
+    if let Some(restore) = &st.restore {
+        keep.extend(restore.known_session_ids());
+    }
+    keep
 }
 
 #[derive(Deserialize)]
