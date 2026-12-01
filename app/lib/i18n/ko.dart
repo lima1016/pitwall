@@ -174,6 +174,30 @@ class KoStrings extends Strings {
   @override
   String rpLoadFailed(String m) => 'worktree 목록을 읽지 못했습니다: $m';
   @override
+  String rpMerge(String into) => '$into에 합치기';
+  @override
+  final rpMergeTitle = '브랜치 합치기';
+  @override
+  String rpMergeConfirm(String branch, String into) =>
+      '$branch 브랜치를 메인 폴더의 $into에 합칩니다(git merge --no-ff). 충돌이 나면 되돌리고 충돌 파일만 알려 드립니다.';
+  @override
+  String rpMerged(String branch, String into) => '$branch를 $into에 합쳤습니다.';
+  @override
+  String rpUpToDate(String branch, String into) => '$branch는 이미 $into에 합쳐져 있습니다.';
+  @override
+  String rpConflict(String files) => '충돌이 나서 합치기를 되돌렸습니다. 충돌 파일: $files';
+  @override
+  final rpCleanup = 'worktree 정리';
+  @override
+  String rpCleanupConfirm(String path) =>
+      '$path 폴더를 지웁니다(git worktree remove). 합쳐진 브랜치면 브랜치도 지우고, 아니면 브랜치는 남깁니다.';
+  @override
+  String rpCleaned(String branch) => 'worktree와 $branch 브랜치를 지웠습니다.';
+  @override
+  String rpCleanedKeptBranch(String branch) => 'worktree를 지웠습니다. $branch는 아직 합쳐지지 않아 브랜치를 남겼습니다.';
+  @override
+  String rpOpFailed(String m) => '할 수 없습니다: $m';
+  @override
   final hooksCardTitle = 'Claude Code 연결하기';
   @override
   final hooksCardTitleOutdated = 'Claude Code 연결 다시 하기';

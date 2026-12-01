@@ -159,5 +159,49 @@ class GitSummary {
   }
 }
 
+// ---- worktree 합치기·정리 (DESIGN.md M6.1 "worktree 동작") ----
+
+/// `POST /api/projects/:id/worktrees/merge` 성공.
+class WorktreeMerged {
+  const WorktreeMerged({required this.upToDate, required this.branch, required this.into});
+
+  /// 이미 합쳐져 있어 아무것도 하지 않았다.
+  final bool upToDate;
+  final String branch;
+  final String into;
+
+  static WorktreeMerged parse(Object? json) {
+    final m = _as<Map>(json);
+    return WorktreeMerged(
+      upToDate: m?['result'] == 'up_to_date',
+      branch: _as<String>(m?['branch']) ?? '',
+      into: _as<String>(m?['into']) ?? '',
+    );
+  }
+}
+
+/// `POST /api/projects/:id/worktrees/remove` 성공.
+class WorktreeRemoved {
+  const WorktreeRemoved({required this.branch, required this.branchDeleted});
+  final String branch;
+
+  /// 합쳐진 브랜치라 지웠다. false면 브랜치는 남아 있다.
+  final bool branchDeleted;
+
+  static WorktreeRemoved parse(Object? json) {
+    final m = _as<Map>(json);
+    return WorktreeRemoved(branch: _as<String>(m?['branch']) ?? '', branchDeleted: m?['branch_deleted'] == true);
+  }
+}
+
+/// 합치기 충돌 409 본문의 `conflicts`. 충돌이 아니면 null.
+abstract final class WorktreeConflict {
+  static List<String>? from(Object? errorBody) {
+    final list = _as<Map>(errorBody)?['conflicts'];
+    if (list is! List) return null;
+    return [for (final f in list) if (f is String) f];
+  }
+}
+
 /// `2026-11-14T09:00:00+09:00` → `2026-11-14 09:00` (웹 `shortDate`, 작성자 시각 그대로).
 String shortCommitDate(String iso) => iso.length < 16 ? iso : iso.substring(0, 16).replaceFirst('T', ' ');

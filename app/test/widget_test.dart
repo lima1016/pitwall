@@ -7,7 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/hooks_types.dart';
 import 'package:pitwall_app/api/launch_types.dart';
-import 'package:pitwall_app/api/project_types.dart' show GitSummary;
+import 'package:pitwall_app/api/project_types.dart' show GitSummary, WorktreeMerged, WorktreeRemoved;
 import 'package:pitwall_app/api/runtime.dart';
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/i18n/ko.dart';
@@ -53,6 +53,25 @@ class FakeController extends BoardController {
     gitCalls.add(projectId);
     final f = onGit;
     return f == null ? super.fetchGit(projectId) : f(projectId);
+  }
+
+  /// worktree 합치기·정리(M6.1): 요청을 기록하고, 있으면 이 함수의 결과(던지면 실패)를 준다.
+  final worktreeOps = <(String, String)>[];
+  Future<WorktreeMerged> Function(String path)? onMerge;
+  Future<WorktreeRemoved> Function(String path)? onRemove;
+
+  @override
+  Future<WorktreeMerged> mergeWorktree(String projectId, String path) {
+    worktreeOps.add(('merge', path));
+    final f = onMerge;
+    return f == null ? super.mergeWorktree(projectId, path) : f(path);
+  }
+
+  @override
+  Future<WorktreeRemoved> removeWorktree(String projectId, String path) {
+    worktreeOps.add(('remove', path));
+    final f = onRemove;
+    return f == null ? super.removeWorktree(projectId, path) : f(path);
   }
 
   /// 있으면 새 세션 요청을 서버 대신 받는다: 요청과 칸을 기록하고, 돌려준 세션을 실제 컨트롤러처럼 연다.
