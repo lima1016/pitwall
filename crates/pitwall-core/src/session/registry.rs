@@ -67,10 +67,16 @@ struct Inner {
     waiters: HashMap<Uuid, oneshot::Sender<Decision>>,
     /// 보드에서 지운 owned 세션의 tag (#72). 이 tag의 늦은 hook은 버린다. 최근 [`RETIRED_TAGS`]개.
     retired: VecDeque<Uuid>,
+    /// owned 세션이 다른 id로 옮겨 가며 놓은 옛 Claude `session_id`. 이 id의 늦은 hook은 버린다.
+    /// 최근 [`RELEASED_IDS`]개.
+    released: VecDeque<SessionId>,
 }
 
 /// 기억하는 지운 tag 개수 (DESIGN.md 4.5 "지운 owned 세션의 tag").
 const RETIRED_TAGS: usize = 64;
+
+/// 기억하는 옛 owned 세션 id 개수 (DESIGN.md 4.5 "`/clear` 순서 뒤바뀜").
+const RELEASED_IDS: usize = 64;
 
 /// 서버가 남기는 끝난 observed 세션 개수 (DESIGN.md 2.1). 넘으면 오래된 것부터 뺀다.
 /// owned 세션은 세지 않는다 (PTY와 함께 앱이 지운다).
@@ -134,6 +140,7 @@ impl Board {
                 dirty: HashSet::new(),
                 waiters: HashMap::new(),
                 retired: VecDeque::new(),
+                released: VecDeque::new(),
             }),
             bus: EventBus::default(),
         })
@@ -320,6 +327,8 @@ impl Board {
         let id = payload.session_id.clone();
         let workspace = payload.cwd.clone().unwrap_or_else(|| PathBuf::from("."));
         let mut events = Vec::new();
+        // `/clear`의 새 SessionStart는 앞 세션의 SessionEnd보다 먼저 올 수 있다 (DESIGN.md 4.5).
+        let clearing = kind == HookKind::SessionStart && payload.source.as_deref() == Some("clear");
 
         // 새 세션을 만들어야 하면 git(브랜치, worktree 목록)은 잠금을 놓고 부른 뒤 다시 잡는다.
         // 그 사이에 바뀌었을 수 있으므로 판단은 다시 잡은 잠금 아래에서 한 번 더 한다.
@@ -332,8 +341,13 @@ impl Board {
             {
                 return None;
             }
+            // owned 세션이 다른 id로 옮겨 간 뒤 옛 id로 늦게 온 hook (`/clear` 앞 세션의 SessionEnd 등).
+            // SessionStart는 `/resume`으로 돌아온 것일 수 있어 받는다.
+            if tag.is_some() && kind != HookKind::SessionStart && inner.released.contains(&id) {
+                return None;
+            }
             let creates = !inner.sessions.contains_key(&id)
-                && tag.is_none_or(|tag| Self::rebind_source(&inner, tag).is_none());
+                && tag.is_none_or(|tag| Self::rebind_source(&inner, tag, clearing).is_none());
             if !creates || branch.is_some() {
                 break inner;
             }
@@ -346,7 +360,9 @@ impl Board {
         };
 
         let rebound = match tag {
-            Some(tag) if !inner.sessions.contains_key(&id) => Self::rebind(&mut inner, tag, &id),
+            Some(tag) if !inner.sessions.contains_key(&id) => {
+                Self::rebind(&mut inner, tag, &id, clearing)
+            }
             _ => None,
         };
 
@@ -453,23 +469,32 @@ impl Board {
     }
 
     /// tag의 owned 세션 중 새 `session_id`로 옮길 수 있는 것의 id.
-    fn rebind_source(inner: &Inner, tag: Uuid) -> Option<SessionId> {
+    /// 아직 안 묶였거나 끝났으면 옮긴다. `clearing`(`/clear`의 SessionStart)이면 살아 있어도 옮긴다.
+    fn rebind_source(inner: &Inner, tag: Uuid, clearing: bool) -> Option<SessionId> {
         let unbound = tag.to_string();
         inner
             .sessions
             .values()
             .find(|s| s.origin.tag() == Some(tag))
-            .filter(|s| s.id == unbound || s.status.is_terminal())
+            .filter(|s| clearing || s.id == unbound || s.status.is_terminal())
             .map(|s| s.id.clone())
     }
 
     /// tag의 owned 세션을 `new_id`로 옮긴다. 옮겼으면 옛 id.
-    fn rebind(inner: &mut Inner, tag: Uuid, new_id: &str) -> Option<SessionId> {
-        let old = Self::rebind_source(inner, tag)?;
+    fn rebind(inner: &mut Inner, tag: Uuid, new_id: &str, clearing: bool) -> Option<SessionId> {
+        let old = Self::rebind_source(inner, tag, clearing)?;
         let mut session = inner.sessions.remove(&old)?;
         session.id = new_id.to_owned();
         inner.dirty.remove(&old);
         inner.sessions.insert(new_id.to_owned(), session);
+        // 옛 Claude session_id의 늦은 hook은 버린다. 돌아온 id는 다시 받는다.
+        inner.released.retain(|id| id != new_id);
+        if old != tag.to_string() {
+            if inner.released.len() >= RELEASED_IDS {
+                inner.released.pop_front();
+            }
+            inner.released.push_back(old.clone());
+        }
         Some(old)
     }
 
@@ -971,6 +996,84 @@ mod tests {
         assert_eq!(list[0].id, "second");
         assert_eq!(list[0].status, Status::Starting);
         assert_eq!(list[0].origin, Origin::Owned { tag });
+    }
+
+    fn tagged_start(b: &Board, session: &str, cwd: &Path, tag: Uuid, source: &str) {
+        let mut p = payload(session, cwd);
+        p.source = Some(source.into());
+        b.handle_hook_tagged(HookKind::SessionStart, &p, Some(tag), Utc::now());
+    }
+
+    /// `/clear`의 새 SessionStart가 앞 세션의 SessionEnd보다 먼저 와도 owned 카드가 따라간다 (DESIGN.md 4.5).
+    #[test]
+    fn clear_start_before_old_end_still_rebinds() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let tag = Uuid::new_v4();
+        b.register_owned(tag, dir.path().to_owned(), None, Utc::now());
+        tagged_start(&b, "first", dir.path(), tag, "startup");
+        tagged(&b, HookKind::UserPromptSubmit, "first", dir.path(), tag);
+        tagged(&b, HookKind::Stop, "first", dir.path(), tag);
+
+        tagged_start(&b, "second", dir.path(), tag, "clear");
+        tagged(&b, HookKind::SessionEnd, "first", dir.path(), tag);
+
+        let list = b.sessions(None);
+        assert_eq!(list.len(), 1, "{list:?}");
+        assert_eq!(list[0].id, "second");
+        assert_eq!(list[0].status, Status::Starting);
+        assert_eq!(list[0].origin, Origin::Owned { tag });
+        assert_eq!(b.session_id_for_tag(tag).as_deref(), Some("second"));
+    }
+
+    /// 순서대로 온 `/clear` 뒤에 옛 id의 hook이 늦게 와도 observed 카드가 생기지 않는다.
+    #[test]
+    fn late_hook_for_old_id_after_rebind_is_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let tag = Uuid::new_v4();
+        b.register_owned(tag, dir.path().to_owned(), None, Utc::now());
+        tagged_start(&b, "first", dir.path(), tag, "startup");
+        tagged(&b, HookKind::SessionEnd, "first", dir.path(), tag);
+        tagged_start(&b, "second", dir.path(), tag, "clear");
+        tagged(&b, HookKind::Stop, "first", dir.path(), tag);
+        let list = b.sessions(None);
+        assert_eq!(list.len(), 1, "{list:?}");
+        assert_eq!(list[0].id, "second");
+    }
+
+    /// `/resume`으로 옛 id에 돌아오면(SessionStart) 버리지 않고 다시 묶는다.
+    #[test]
+    fn resume_back_to_old_id_rebinds() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let tag = Uuid::new_v4();
+        b.register_owned(tag, dir.path().to_owned(), None, Utc::now());
+        tagged_start(&b, "first", dir.path(), tag, "startup");
+        tagged(&b, HookKind::SessionEnd, "first", dir.path(), tag);
+        tagged_start(&b, "second", dir.path(), tag, "clear");
+        tagged(&b, HookKind::SessionEnd, "second", dir.path(), tag);
+        tagged_start(&b, "first", dir.path(), tag, "resume");
+        let list = b.sessions(None);
+        assert_eq!(list.len(), 1, "{list:?}");
+        assert_eq!(list[0].id, "first");
+        assert_eq!(list[0].status, Status::Starting);
+        assert_eq!(list[0].origin, Origin::Owned { tag });
+    }
+
+    /// 하위 claude가 물려받은 tag로 `startup`·`resume`하면 살아 있는 owned 세션을 가져가지 않는다.
+    #[test]
+    fn nested_start_without_clear_stays_observed() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let tag = Uuid::new_v4();
+        b.register_owned(tag, dir.path().to_owned(), None, Utc::now());
+        tagged_start(&b, "outer", dir.path(), tag, "startup");
+        tagged_start(&b, "inner", dir.path(), tag, "startup");
+        tagged_start(&b, "inner2", dir.path(), tag, "resume");
+        assert_eq!(b.session_id_for_tag(tag).as_deref(), Some("outer"));
+        assert_eq!(session(&b, "inner").origin, Origin::Observed);
+        assert_eq!(session(&b, "inner2").origin, Origin::Observed);
     }
 
     #[test]
