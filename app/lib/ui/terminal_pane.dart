@@ -6,11 +6,12 @@
 // xterm 4.0.0은 TextInputConfiguration에 viewId를 넣지 않아 Windows 엔진이 setClient를 거절한다.
 
 import 'dart:convert';
+import 'dart:io' show Platform;
 
 import 'package:flutter/gestures.dart' show kPrimaryButton;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:xterm/xterm.dart';
+import 'package:xterm2/xterm.dart';
 
 import '../api/pty.dart';
 import '../theme/tokens.dart';
@@ -96,7 +97,8 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
 
   /// 새 터미널과 UTF-8 스트리밍 디코더. 조각 경계에서 잘린 멀티바이트 문자(한글)를 이어 붙인다.
   void _newTerminal() {
-    final terminal = Terminal(maxLines: 5000);
+    // 서버 PTY는 Windows에서 ConPTY다. 줄 끝을 공백으로 채우고 다음 줄로 가므로 그 줄바꿈을 진짜 줄바꿈으로 본다.
+    final terminal = Terminal(maxLines: 5000, windowsPtyMode: Platform.isWindows);
     terminal.onOutput = (data) {
       if (!widget.readOnly) widget.hub.input(widget.tag, data);
     };
@@ -394,6 +396,8 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
             onKeyEvent: _onKeyEvent,
             keyboardAppearance: p.brightness,
             cursorType: TerminalCursorType.block,
+            // 프로그램이 깜박임을 요청해도 깜박이지 않는다. 깜박일 때마다 터미널을 다시 그린다.
+            cursorBlink: false,
             shortcuts: terminalShortcuts,
           ),
         );

@@ -3,7 +3,7 @@
 // 위젯은 상수 대신 `context.pal`로 지금 테마의 값을 읽는다. 그림자는 쓰지 않는다.
 
 import 'package:material_ui/material_ui.dart';
-import 'package:xterm/xterm.dart' show TerminalTheme;
+import 'package:xterm2/xterm.dart' show TerminalTheme;
 
 import '../api/types.dart';
 

@@ -1,6 +1,7 @@
 // 터미널은 스트림이 닫히지 않아도(close 없이) 받은 출력을 바로 그려야 한다 (DESIGN.md 10장).
 
 import 'dart:convert';
+import 'dart:io' show Platform;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,7 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/pty.dart';
 import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/terminal_pane.dart';
-import 'package:xterm/xterm.dart';
+import 'package:xterm2/xterm.dart';
 
 import 'terminal_typing.dart';
 
@@ -45,6 +46,30 @@ void main() {
     final text = screen(tester);
     expect(text, contains('abc 한글 끝'));
     expect(text, isNot(contains('�')));
+  });
+
+  testWidgets('xterm2 설정: 커서는 깜박이지 않고, Windows에서는 ConPTY 줄바꿈 모드 (DESIGN.md 13장 2026-12-01)', (tester) async {
+    await pump(tester);
+    final view = tester.widget<TerminalView>(find.byType(TerminalView));
+    expect(view.cursorBlink, isFalse, reason: '깜박일 때마다 다시 그린다');
+    expect(view.terminal.windowsPtyMode, Platform.isWindows);
+  });
+
+  testWidgets('동기화 출력(mode 2026) 중에는 터미널이 갱신을 알리지 않고, 끝나면 한 번에 보인다', (tester) async {
+    final hub = await pump(tester);
+    final terminal = tester.widget<TerminalView>(find.byType(TerminalView)).terminal;
+    var changes = 0;
+    terminal.addListener(() => changes++);
+    hub.handleOutput('t1', base64Encode(utf8.encode('\x1b[?2026h')));
+    hub.handleOutput('t1', base64Encode(utf8.encode('half ')));
+    hub.handleOutput('t1', base64Encode(utf8.encode('frame')));
+    expect(terminal.synchronizedUpdateMode, isTrue);
+    final during = changes;
+    hub.handleOutput('t1', base64Encode(utf8.encode('\x1b[?2026l')));
+    await tester.pump();
+    expect(terminal.synchronizedUpdateMode, isFalse);
+    expect(changes, greaterThan(during));
+    expect(screen(tester), contains('half frame'));
   });
 
   group('이미지 붙여넣기 (DESIGN.md M6.6)', () {

@@ -18,7 +18,7 @@ import 'package:pitwall_app/state/board_state.dart';
 import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/project_panels.dart';
 import 'package:pitwall_app/ui/sidebar.dart';
-import 'package:xterm/xterm.dart' show TerminalView;
+import 'package:xterm2/xterm.dart' show TerminalView;
 import 'ui/terminal_typing.dart';
 
 /// 네트워크 없이 상태만 바꿔 끼우는 컨트롤러. 쓰기 동작은 세기만 한다.

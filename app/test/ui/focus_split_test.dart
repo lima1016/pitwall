@@ -14,7 +14,7 @@ import 'package:pitwall_app/state/board_state.dart';
 import 'package:pitwall_app/ui/focus_screen.dart';
 import 'package:pitwall_app/ui/new_session_dialog.dart';
 import 'package:pitwall_app/ui/terminal_pane.dart';
-import 'package:xterm/xterm.dart' show TerminalView;
+import 'package:xterm2/xterm.dart' show TerminalView;
 
 import '../widget_test.dart' show FakeController, answerable, pumpApp, session;
 import 'terminal_typing.dart';

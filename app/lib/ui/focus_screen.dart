@@ -9,7 +9,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:xterm/xterm.dart' show TerminalView;
+import 'package:xterm2/xterm.dart' show TerminalView;
 
 import '../api/launch_types.dart';
 import '../api/types.dart';
