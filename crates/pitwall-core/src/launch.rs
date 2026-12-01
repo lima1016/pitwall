@@ -127,15 +127,46 @@ impl Launcher {
             check_prompt(&program, p)?;
         }
         let (workspace, branch) = resolve_workspace(&project, req)?;
+        self.spawn_owned(
+            program,
+            workspace,
+            branch,
+            prompt.map(str::to_owned).into_iter().collect(),
+        )
+    }
 
+    /// 이미 정해진 작업 폴더에서 주어진 인자로 claude를 owned로 띄운다 (M6.3 세션 복원).
+    /// 폴더 검사와 인자 검사는 호출한 쪽이 한다. 브랜치는 그 폴더의 지금 브랜치. 블로킹.
+    pub fn launch_in(&self, workspace: PathBuf, args: Vec<String>) -> Result<Session, LaunchError> {
+        let program = pty::find_program(&self.program)
+            .ok_or_else(|| LaunchError::ProgramNotFound(self.program.clone()))?;
+        let branch = git::current_branch(&workspace);
+        self.spawn_owned(program, workspace, branch, args)
+    }
+
+    /// 보드에 등록하고 PTY로 띄운다. 실패하면 세션을 남기지 않는다.
+    fn spawn_owned(
+        &self,
+        program: PathBuf,
+        workspace: PathBuf,
+        branch: Option<String>,
+        args: Vec<String>,
+    ) -> Result<Session, LaunchError> {
         let tag = Uuid::new_v4();
         let session = self
             .board
             .register_owned(tag, workspace.clone(), branch, Utc::now());
         let board = self.board.clone();
+        let spec = SpawnSpec {
+            program,
+            args: with_settings(self.session_settings.as_deref(), args),
+            cwd: workspace,
+            cols: INITIAL_COLS,
+            rows: INITIAL_ROWS,
+        };
         let spawned = self.ptys.spawn(
             tag,
-            spawn_spec(program, workspace, self.session_settings.as_deref(), prompt),
+            spec,
             Box::new(move |success| board.process_exited(tag, success, Utc::now())),
         );
         if let Err(e) = spawned {
@@ -193,23 +224,29 @@ impl Launcher {
     }
 }
 
+/// 세션 hook: `--settings <파일>`을 다른 인자(첫 지시, `--resume <id>`)보다 앞에 둔다 (DESIGN.md 4.5 "세션 hook").
+/// 새 세션과 [이어서 하기](M6.3) 둘 다 이 길로 띄운다. 빠지면 서버가 그 세션의 hook을 버린다.
+fn with_settings(settings: Option<&Path>, rest: Vec<String>) -> Vec<String> {
+    let mut args = Vec::new();
+    if let Some(s) = settings {
+        args.push("--settings".to_owned());
+        args.push(s.to_string_lossy().into_owned());
+    }
+    args.extend(rest);
+    args
+}
+
+#[cfg(test)]
 fn spawn_spec(
     program: PathBuf,
     cwd: PathBuf,
     settings: Option<&Path>,
     prompt: Option<&str>,
 ) -> SpawnSpec {
-    let mut args = Vec::new();
-    // 세션 hook: `--settings <파일>`을 첫 지시보다 앞에 둔다 (DESIGN.md 4.5 "세션 hook").
-    if let Some(s) = settings {
-        args.push("--settings".to_owned());
-        args.push(s.to_string_lossy().into_owned());
-    }
     // 첫 지시는 `claude "<prompt>"` 실행 인자로 넘긴다 (13장).
-    args.extend(prompt.map(str::to_owned));
     SpawnSpec {
         program,
-        args,
+        args: with_settings(settings, prompt.map(str::to_owned).into_iter().collect()),
         cwd,
         cols: INITIAL_COLS,
         rows: INITIAL_ROWS,
@@ -232,7 +269,7 @@ fn is_batch(program: &Path) -> bool {
             .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"))
 }
 
-fn is_cmd_special(c: char) -> bool {
+pub(crate) fn is_cmd_special(c: char) -> bool {
     matches!(
         c,
         '"' | '%' | '^' | '&' | '|' | '<' | '>' | '!' | '(' | ')' | '\r' | '\n'

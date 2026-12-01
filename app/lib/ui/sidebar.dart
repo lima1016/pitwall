@@ -25,6 +25,7 @@ import 'common.dart';
 import 'dialog_kit.dart';
 import 'hooks_connect.dart' show showHooksConnectDialog;
 import 'new_session_dialog.dart';
+import 'sidebar_resume.dart';
 import 'sidebar_tree.dart';
 
 class Sidebar extends StatefulWidget {
@@ -55,6 +56,23 @@ class _SidebarState extends State<Sidebar> {
 
   // 인박스 경과 시간은 줄마다 `AgoText`가 자기 경계에 맞춰 스스로 다시 그린다.
   // 사이드바 전체를 1초마다 다시 빌드하지 않는다 (DESIGN.md M6.7).
+
+  /// "이어서 하기"를 편 프로젝트 (M6.3). 저장하지 않는다.
+  final _resumeOpen = <String>{};
+
+  /// 처음 받은 이어서 할 세션 목록이면 그 프로젝트와 "이어서 하기"를 한 번 펼친다. 빌드 뒤에 바꾼다.
+  void _consumeResumeAutoExpand(SidebarTree tree) {
+    final ids = controller.takeResumeAutoExpand();
+    if (ids.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      setState(() => _resumeOpen.addAll(ids));
+      for (final id in ids) {
+        tree.expand(id);
+      }
+    });
+  }
+
   DateTime _now() => (widget.now ?? DateTime.now)();
 
   @override
@@ -97,6 +115,8 @@ class _SidebarState extends State<Sidebar> {
     final layout = controller.split;
     final openKeys = layout == null ? const <String>{} : {...layout.paneIds.map(layout.keyOf).nonNulls};
     final inbox = inboxSessions(board.sessions);
+    final now = _now();
+    _consumeResumeAutoExpand(tree);
 
     Widget item(String key, String name, BoardFilter f, {IconData? icon}) {
       final counts = board.counts(f);
@@ -156,8 +176,30 @@ class _SidebarState extends State<Sidebar> {
       );
       if (!expanded) return row;
       final list = projectSessions(board.sessions, pr.id);
+      // 이어서 할 세션 (M6.3): 세션 줄들 아래 "이어서 하기 N", 펴면 그 줄들.
+      final resumable = controller.resumableFor(pr.id);
+      final resumeOpen = _resumeOpen.contains(pr.id);
+      final resume = [
+        if (resumable.isNotEmpty)
+          ResumeGroupHeader(
+            key: ValueKey('resume-head-${pr.id}'),
+            count: resumable.length,
+            open: resumeOpen,
+            onToggle: () => setState(() => resumeOpen ? _resumeOpen.remove(pr.id) : _resumeOpen.add(pr.id)),
+          ),
+        if (resumeOpen)
+          for (final r in resumable)
+            ResumeRow(
+              key: ValueKey('resume-${r.sessionId}'),
+              item: r,
+              now: now,
+              busy: controller.isResuming(r.sessionId),
+              onResume: () => controller.resumeSession(r),
+              onForget: () => controller.forgetResumable(r),
+            ),
+      ];
       // 세션이 없으면 줄만 (M6.0: "세션 없음 · ▶ 시작" 줄은 없앴다. 줄의 [▶]로 시작한다).
-      if (list.isEmpty) return KeyedSubtree(key: ValueKey('tree-${pr.id}'), child: row);
+      if (list.isEmpty && resume.isEmpty) return KeyedSubtree(key: ValueKey('tree-${pr.id}'), child: row);
       // 끝난 세션은 "끝난 N개" 줄 하나로 접는다(펼치면 보인다). 지금 보거나 칸에 열린 끝난 세션은 접혀도 보인다.
       final finished = [for (final s in list) if (s.status.isFinished) s];
       final showFinished = _endedOpen.contains(pr.id);
@@ -183,6 +225,7 @@ class _SidebarState extends State<Sidebar> {
               expanded: showFinished,
               onPressed: () => setState(() => showFinished ? _endedOpen.remove(pr.id) : _endedOpen.add(pr.id)),
             ),
+          ...resume,
           const SizedBox(height: S.s1),
         ],
       );

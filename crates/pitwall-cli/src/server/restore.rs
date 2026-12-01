@@ -1,0 +1,133 @@
+//! 세션 복원 API와 기록 작업 (DESIGN.md 6.1 "세션 복원 API 세부", 5장 `sessions.json`, M6.3).
+
+use std::sync::Arc;
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use pitwall_core::events::BoardEvent;
+use pitwall_core::launch::LaunchError;
+use pitwall_core::restore::{ForgetError, LoadOutcome, Restore, ResumeError};
+use pitwall_core::session::registry::Board;
+use serde_json::json;
+use tokio::sync::broadcast::error::RecvError;
+
+use super::AppState;
+
+fn error(status: StatusCode, message: impl ToString) -> Response {
+    (status, Json(json!({ "error": message.to_string() }))).into_response()
+}
+
+fn internal() -> Response {
+    error(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
+}
+
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    tokio::task::spawn_blocking(f).await.ok()
+}
+
+/// 서버가 켜질 때 `sessions.json`을 읽는다. 블로킹. 깨진 파일은 백업하고 경고만 남긴다.
+pub fn open(path: std::path::PathBuf) -> Restore {
+    let (restore, outcome) = Restore::open(path);
+    match outcome {
+        LoadOutcome::Missing | LoadOutcome::Loaded => {}
+        LoadOutcome::Broken {
+            backup: Some(backup),
+        } => tracing::warn!(
+            "sessions.json was unreadable; moved it to {} and started empty",
+            backup.display()
+        ),
+        LoadOutcome::Broken { backup: None } => tracing::warn!(
+            "sessions.json was unreadable and could not be moved; session restore will not save"
+        ),
+    }
+    restore
+}
+
+/// 보드 이벤트를 따라 owned 세션을 기록한다. 보드 코드는 건드리지 않는다.
+/// 이벤트를 놓치면(버스 지연) 보드 전체를 다시 훑는다.
+pub fn spawn_recorder(board: Arc<Board>, restore: Arc<Restore>) {
+    let mut rx = board.subscribe();
+    tokio::spawn(async move {
+        loop {
+            let sessions = match rx.recv().await {
+                Ok(BoardEvent::SessionUpserted { session }) if session.origin.tag().is_some() => {
+                    vec![*session]
+                }
+                Ok(_) => continue,
+                Err(RecvError::Lagged(_)) => board.sessions(None),
+                Err(RecvError::Closed) => return,
+            };
+            let (b, r) = (board.clone(), restore.clone());
+            let saved = blocking(move || {
+                sessions
+                    .iter()
+                    .map(|s| r.observe(s, &b))
+                    .find(Result::is_err)
+                    .unwrap_or(Ok(false))
+            })
+            .await;
+            if let Some(Err(e)) = saved {
+                tracing::warn!("cannot write sessions.json: {e}");
+            }
+        }
+    });
+}
+
+/// `GET /api/sessions/resumable`. 복원이 꺼져 있으면 빈 목록.
+pub async fn list(State(st): State<AppState>) -> Response {
+    let Some(restore) = st.restore.clone() else {
+        return Json(json!([])).into_response();
+    };
+    let board = st.board.clone();
+    match blocking(move || restore.list(&board)).await {
+        Some(list) => Json(list).into_response(),
+        None => internal(),
+    }
+}
+
+/// `POST /api/sessions/resumable/:session_id/resume`.
+pub async fn resume(State(st): State<AppState>, Path(session_id): Path<String>) -> Response {
+    let Some(restore) = st.restore.clone() else {
+        return error(StatusCode::NOT_FOUND, ResumeError::NotFound);
+    };
+    let launcher = st.launcher.clone();
+    match blocking(move || restore.resume(&launcher, &session_id)).await {
+        Some(Ok(session)) => {
+            tracing::info!(session = %session.id, "owned session resumed");
+            (StatusCode::CREATED, Json(session)).into_response()
+        }
+        Some(Err(e)) => {
+            let status = match &e {
+                ResumeError::InvalidId | ResumeError::UnknownWorktree(_) => StatusCode::BAD_REQUEST,
+                ResumeError::NotFound => StatusCode::NOT_FOUND,
+                ResumeError::Running => StatusCode::CONFLICT,
+                ResumeError::Launch(LaunchError::ProjectNotFound) => StatusCode::NOT_FOUND,
+                ResumeError::Launch(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            };
+            error(status, e)
+        }
+        None => internal(),
+    }
+}
+
+/// `DELETE /api/sessions/resumable/:session_id`. 파일만 고친다(git·폴더는 그대로).
+pub async fn forget(State(st): State<AppState>, Path(session_id): Path<String>) -> Response {
+    let Some(restore) = st.restore.clone() else {
+        return error(StatusCode::NOT_FOUND, ForgetError::NotFound);
+    };
+    match blocking(move || restore.forget(&session_id)).await {
+        Some(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Some(Err(e @ ForgetError::InvalidId)) => error(StatusCode::BAD_REQUEST, e),
+        Some(Err(e @ ForgetError::NotFound)) => error(StatusCode::NOT_FOUND, e),
+        Some(Err(e @ ForgetError::Io(_))) => {
+            tracing::warn!("{e}");
+            internal()
+        }
+        None => internal(),
+    }
+}
+
+#[cfg(test)]
+mod tests;

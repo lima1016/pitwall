@@ -387,6 +387,16 @@ class KoStrings extends Strings {
   @override
   String quickStartFailed(String name, String m) => '$name에서 Claude를 시작하지 못했습니다: $m';
 
+  // 세션 복원 (M6.3)
+  @override
+  String resumeFailed(String error) => '이어서 열지 못했습니다: $error';
+  @override
+  final resumeGroup = '이어서 하기';
+  @override
+  final resumeAction = '이어서';
+  @override
+  final resumeForgetTip = '목록에서 지우기 — git·폴더는 그대로';
+
   @override
   final addTitle = '프로젝트 추가';
   @override
