@@ -300,7 +300,49 @@ class _CommandChipState extends State<CommandChip> {
   }
 }
 
+/// 키보드로 닿고(Tab) Enter/Space로 누를 수 있게 감싼다 (DESIGN.md 8.1 "키보드 접근성", 2026-12-01).
+/// [builder]는 키보드 포커스 표시를 그릴지(`focused`)를 받는다. 마우스 누르기와 호버는 부르는 쪽이 맡는다.
+/// [onActivate]가 null이면 포커스를 받지 않는다. 마우스로 눌러도 포커스를 가져가지 않는다(터미널 포커스 유지).
+class PwFocusable extends StatefulWidget {
+  const PwFocusable({super.key, required this.onActivate, required this.builder, this.focusNode});
+  final VoidCallback? onActivate;
+  final Widget Function(BuildContext context, bool focused) builder;
+  final FocusNode? focusNode;
+
+  @override
+  State<PwFocusable> createState() => _PwFocusableState();
+}
+
+class _PwFocusableState extends State<PwFocusable> {
+  bool _focus = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = widget.onActivate != null;
+    return FocusableActionDetector(
+      focusNode: widget.focusNode,
+      enabled: enabled,
+      // 커서와 호버는 부르는 쪽 MouseRegion이 정한다.
+      mouseCursor: MouseCursor.defer,
+      onShowFocusHighlight: (v) {
+        if (v != _focus) setState(() => _focus = v);
+      },
+      actions: {
+        ActivateIntent: CallbackAction<ActivateIntent>(onInvoke: (_) => widget.onActivate?.call()),
+      },
+      child: widget.builder(context, _focus && enabled),
+    );
+  }
+}
+
+/// 키보드 포커스 표시 (웹 `:focus-visible` outline). 레이아웃을 흔들지 않게 위에 덧그린다.
+BoxDecoration focusRing(BuildContext context, double radius) => BoxDecoration(
+  borderRadius: BorderRadius.circular(radius),
+  border: Border.all(color: context.pal.ring, width: 2),
+);
+
 /// 마우스를 올리면 배경이 한 단계 바뀌는 누를 수 있는 표면. 색을 주지 않으면 팔레트의 fill/fillHover/line.
+/// 누를 수 있으면 키보드로도 닿고(Tab) Enter/Space로 누른다. 포커스면 ring 테두리.
 class HoverSurface extends StatefulWidget {
   const HoverSurface({
     super.key,
@@ -339,19 +381,23 @@ class _HoverSurfaceState extends State<HoverSurface> {
       cursor: tappable ? SystemMouseCursors.click : MouseCursor.defer,
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
-          padding: widget.padding,
-          decoration: BoxDecoration(
-            // 호버색이 반투명이면 바탕 위에 겹쳐 칠한다 (라이트의 흰 카드 위 4% 검정).
-            color: _hover && tappable ? Color.alphaBlend(hover, base) : base,
-            borderRadius: BorderRadius.circular(widget.radius),
-            border: widget.noBorder ? null : Border.all(color: widget.borderColor ?? p.line),
+      child: PwFocusable(
+        onActivate: widget.onTap,
+        builder: (context, focused) => GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            padding: widget.padding,
+            decoration: BoxDecoration(
+              // 호버색이 반투명이면 바탕 위에 겹쳐 칠한다 (라이트의 흰 카드 위 4% 검정).
+              color: _hover && tappable ? Color.alphaBlend(hover, base) : base,
+              borderRadius: BorderRadius.circular(widget.radius),
+              border: widget.noBorder ? null : Border.all(color: widget.borderColor ?? p.line),
+            ),
+            foregroundDecoration: focused ? focusRing(context, widget.radius) : null,
+            child: widget.child,
           ),
-          child: widget.child,
         ),
       ),
     );
@@ -530,11 +576,16 @@ class Segmented<T> extends StatelessWidget {
         excludeSemantics: true,
         child: MouseRegion(
           cursor: SystemMouseCursors.click,
-          child: GestureDetector(
-            key: ValueKey('$keyPrefix-${o.id}'),
-            behavior: HitTestBehavior.opaque,
-            onTap: () => onChanged(o.value),
-            child: pill,
+          child: PwFocusable(
+            onActivate: () => onChanged(o.value),
+            builder: (context, focused) => GestureDetector(
+              key: ValueKey('$keyPrefix-${o.id}'),
+              behavior: HitTestBehavior.opaque,
+              onTap: () => onChanged(o.value),
+              child: focused
+                  ? DecoratedBox(position: DecorationPosition.foreground, decoration: focusRing(context, R.sm), child: pill)
+                  : pill,
+            ),
           ),
         ),
       );

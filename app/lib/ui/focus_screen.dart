@@ -627,7 +627,8 @@ class _TabState extends State<_Tab> {
     ];
   }
 
-  static const _closeSize = 16.0;
+  /// × 누르는 자리. 아이콘(14)보다 넉넉하게 잡아 작은 표적을 놓치지 않게 한다 (2026-12-01).
+  static const closeSize = 22.0;
 
   @override
   Widget build(BuildContext context) {
@@ -647,11 +648,11 @@ class _TabState extends State<_Tab> {
               color: const Color(0x00000000),
               noBorder: true,
               radius: R.sm,
-              padding: const EdgeInsets.all(2),
-              child: Icon(Icons.close, size: _closeSize - 4, color: p.muted),
+              padding: const EdgeInsets.all(4),
+              child: Icon(Icons.close, size: closeSize - 8, color: p.muted),
             ),
           )
-        : const SizedBox(width: _closeSize, height: _closeSize);
+        : const SizedBox(width: closeSize, height: closeSize);
     final tab = Tooltip(
       message: '${L.status(s.status)} · ${L.focusTabHint}',
       waitDuration: const Duration(milliseconds: 600),
@@ -665,7 +666,7 @@ class _TabState extends State<_Tab> {
           radius: R.sm,
           color: current ? p.surface : const Color(0x00000000),
           borderColor: current ? p.line : const Color(0x00000000),
-          padding: const EdgeInsets.only(left: 10, right: 4, top: 5, bottom: 5),
+          padding: const EdgeInsets.only(left: 10, right: 3, top: 3, bottom: 3),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [

@@ -127,19 +127,24 @@ class _CardSurfaceState extends State<_CardSurface> {
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: Container(
-          margin: widget.hot ? const EdgeInsets.all(4) : EdgeInsets.zero,
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: p.surface,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: border),
-            boxShadow: widget.hot ? [BoxShadow(color: p.hotBg, spreadRadius: 4)] : null,
+      // 키보드로도 연다 (Tab, Enter/Space). 안쪽 버튼은 따로 포커스를 받는다.
+      child: PwFocusable(
+        onActivate: widget.onTap,
+        builder: (context, focused) => GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: Container(
+            margin: widget.hot ? const EdgeInsets.all(4) : EdgeInsets.zero,
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: p.surface,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: border),
+              boxShadow: widget.hot ? [BoxShadow(color: p.hotBg, spreadRadius: 4)] : null,
+            ),
+            foregroundDecoration: focused ? focusRing(context, 10) : null,
+            child: widget.child,
           ),
-          child: widget.child,
         ),
       ),
     );
@@ -368,64 +373,68 @@ class _SessionRowState extends State<SessionRow> {
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onOpen,
-        child: Container(
-          height: 40,
-          padding: const EdgeInsets.symmetric(horizontal: 14),
-          decoration: BoxDecoration(
-            color: _hover ? p.fillHover : const Color(0x00000000),
-            border: widget.first ? null : Border(top: BorderSide(color: p.line)),
-          ),
-          child: LayoutBuilder(
-            builder: (context, box) {
-              final wide = box.maxWidth >= 520;
-              return Row(
-                children: [
-                  SizedBox(width: 18, child: icon),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    flex: 3,
-                    child: Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 13, color: p.fg2)),
-                  ),
-                  if (wide) ...[
+      child: PwFocusable(
+        onActivate: widget.onOpen,
+        builder: (context, focused) => GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onOpen,
+          child: Container(
+            height: 40,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            decoration: BoxDecoration(
+              color: _hover ? p.fillHover : const Color(0x00000000),
+              border: widget.first ? null : Border(top: BorderSide(color: p.line)),
+            ),
+            foregroundDecoration: focused ? focusRing(context, R.xs) : null,
+            child: LayoutBuilder(
+              builder: (context, box) {
+                final wide = box.maxWidth >= 520;
+                return Row(
+                  children: [
+                    SizedBox(width: 18, child: icon),
                     const SizedBox(width: 12),
                     Expanded(
-                      flex: 2,
-                      child: Text(meta, maxLines: 1, overflow: TextOverflow.ellipsis, style: muted),
+                      flex: 3,
+                      child: Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 13, color: p.fg2)),
                     ),
-                  ],
-                  const SizedBox(width: 12),
-                  Flexible(
-                    flex: 1,
-                    child: Text(
-                      L.status(s.status),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: muted,
-                    ),
-                  ),
-                  if (wide && at != null) ...[
+                    if (wide) ...[
+                      const SizedBox(width: 12),
+                      Expanded(
+                        flex: 2,
+                        child: Text(meta, maxLines: 1, overflow: TextOverflow.ellipsis, style: muted),
+                      ),
+                    ],
                     const SizedBox(width: 12),
-                    SizedBox(
-                      width: 72,
+                    Flexible(
+                      flex: 1,
                       child: Text(
-                        L.ago(now.difference(at)),
+                        L.status(s.status),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.right,
                         style: muted,
                       ),
                     ),
+                    if (wide && at != null) ...[
+                      const SizedBox(width: 12),
+                      SizedBox(
+                        width: 72,
+                        child: Text(
+                          L.ago(now.difference(at)),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.right,
+                          style: muted,
+                        ),
+                      ),
+                    ],
+                    if (s.status.isFinished) ...[
+                      const SizedBox(width: 6),
+                      PwIconButton(icon: Icons.close, tooltip: L.sessionDismiss, onPressed: widget.dismissing ? null : widget.onDismiss),
+                    ],
                   ],
-                  if (s.status.isFinished) ...[
-                    const SizedBox(width: 6),
-                    PwIconButton(icon: Icons.close, tooltip: L.sessionDismiss, onPressed: widget.dismissing ? null : widget.onDismiss),
-                  ],
-                ],
-              );
-            },
+                );
+              },
+            ),
           ),
         ),
       ),

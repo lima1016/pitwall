@@ -57,8 +57,13 @@ class _SidebarState extends State<Sidebar> {
     super.dispose();
   }
 
+  // Tab 순서는 위젯 순서(위에서 아래)로 한다. 읽기 순서 정책은 줄 안에 꺾쇠·[▶]·[⋯]가 겹친 프로젝트 줄에서
+  // 같은 줄을 오가며 빠져나오지 못했다 (DESIGN.md 8.1 "키보드 접근성").
   @override
-  Widget build(BuildContext context) => ListenableBuilder(listenable: _tree, builder: (context, _) => _build(context));
+  Widget build(BuildContext context) => FocusTraversalGroup(
+    policy: WidgetOrderTraversalPolicy(),
+    child: ListenableBuilder(listenable: _tree, builder: (context, _) => _build(context)),
+  );
 
   BoardController get controller => widget.controller;
 
@@ -307,56 +312,60 @@ class _InboxItemState extends State<InboxItem> {
         cursor: SystemMouseCursors.click,
         onEnter: (_) => setState(() => _hover = true),
         onExit: (_) => setState(() => _hover = false),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.onTap,
-          child: Container(
-            margin: const EdgeInsets.only(bottom: 1),
-            padding: const EdgeInsets.symmetric(horizontal: S.s2, vertical: 7),
-            decoration: BoxDecoration(
-              color: _hover ? p.fillHover : const Color(0x00000000),
-              borderRadius: BorderRadius.circular(7),
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(top: 2),
-                  child: Icon(permission ? Icons.shield_outlined : Icons.chat_bubble_outline, size: 14, color: p.hot),
-                ),
-                const SizedBox(width: S.s2),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        s.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: F.text(size: 12.5, weight: 550, color: p.fg),
-                      ),
-                      Text(
-                        sub,
-                        key: ValueKey('inbox-sub-${s.key}'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: F.text(size: 11.5, color: p.muted),
-                      ),
-                    ],
-                  ),
-                ),
-                if (at != null) ...[
-                  const SizedBox(width: S.s2),
+        child: PwFocusable(
+          onActivate: widget.onTap,
+          builder: (context, focused) => GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onTap,
+            child: Container(
+              margin: const EdgeInsets.only(bottom: 1),
+              padding: const EdgeInsets.symmetric(horizontal: S.s2, vertical: 7),
+              decoration: BoxDecoration(
+                color: _hover ? p.fillHover : const Color(0x00000000),
+                borderRadius: BorderRadius.circular(7),
+              ),
+              foregroundDecoration: focused ? focusRing(context, 7) : null,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                   Padding(
-                    padding: const EdgeInsets.only(top: 1),
-                    child: AgoText(
-                      at: at,
-                      clock: widget.clock,
-                      style: F.text(size: 11, color: p.faint).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Icon(permission ? Icons.shield_outlined : Icons.chat_bubble_outline, size: 14, color: p.hot),
+                  ),
+                  const SizedBox(width: S.s2),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          s.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: F.text(size: 12.5, weight: 550, color: p.fg),
+                        ),
+                        Text(
+                          sub,
+                          key: ValueKey('inbox-sub-${s.key}'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: F.text(size: 11.5, color: p.muted),
+                        ),
+                      ],
                     ),
                   ),
+                  if (at != null) ...[
+                    const SizedBox(width: S.s2),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 1),
+                      child: AgoText(
+                        at: at,
+                        clock: widget.clock,
+                        style: F.text(size: 11, color: p.faint).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+                      ),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),
