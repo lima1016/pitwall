@@ -1300,16 +1300,24 @@ class _SplitDividerState extends State<SplitDivider> {
         child: SizedBox(
           width: horizontal ? _dividerSize : null,
           height: horizontal ? null : _dividerSize,
-          child: Center(
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 120),
-              width: horizontal ? (hot ? 2 : 3) : (hot ? double.infinity : 28),
-              height: horizontal ? (hot ? double.infinity : 28) : (hot ? 2 : 3),
-              decoration: BoxDecoration(
-                color: hot ? p.accent : p.line,
-                borderRadius: BorderRadius.circular(R.pill),
-              ),
-            ),
+          // 강조되면 경계선 전체 길이. 무한대로 애니메이션하면 "Cannot interpolate between finite constraints and
+          // unbounded constraints"로 오류가 나서, 실제 길이(LayoutBuilder)를 쓴다.
+          child: LayoutBuilder(
+            builder: (context, box) {
+              final full = horizontal ? box.maxHeight : box.maxWidth;
+              final long = hot && full.isFinite ? full : 28.0;
+              return Center(
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 120),
+                  width: horizontal ? (hot ? 2 : 3) : long,
+                  height: horizontal ? long : (hot ? 2 : 3),
+                  decoration: BoxDecoration(
+                    color: hot ? p.accent : p.line,
+                    borderRadius: BorderRadius.circular(R.pill),
+                  ),
+                ),
+              );
+            },
           ),
         ),
       ),
