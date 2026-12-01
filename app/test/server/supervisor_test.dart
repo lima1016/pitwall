@@ -75,6 +75,9 @@ class FakeOps implements ProcessOps {
   Future<String?> imageName(int pid) async => images[pid];
 
   @override
+  Future<int?> processMemory(int pid) async => null;
+
+  @override
   bool kill(int pid) {
     killed.add(pid);
     images.remove(pid);

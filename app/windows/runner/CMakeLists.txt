@@ -40,6 +40,8 @@ target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib")
 target_compile_options(${BINARY_NAME} PRIVATE "/utf-8")
 # Shell_NotifyIconW (Windows notifications, desktop_channel.cpp)
 target_link_libraries(${BINARY_NAME} PRIVATE "shell32.lib")
+# GetProcessMemoryInfo (server memory on the dashboard, desktop_channel.cpp)
+target_link_libraries(${BINARY_NAME} PRIVATE "psapi.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.
