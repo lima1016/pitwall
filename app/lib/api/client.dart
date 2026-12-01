@@ -166,7 +166,13 @@ class PitwallApi implements AccountsApi {
   // ---- 메모리/Git 패널 (M5.5, DESIGN.md 6.1) ----
 
   /// JSON 본문을 주고받는 요청. 2xx가 아니면 서버 `{ error }` 문구를 담은 [ApiException].
-  Future<Object?> _json(String method, String path, [Map<String, Object?>? body, Map<String, String>? query]) async {
+  Future<Object?> _json(
+    String method,
+    String path, [
+    Map<String, Object?>? body,
+    Map<String, String>? query,
+    Duration timeout = const Duration(seconds: 15),
+  ]) async {
     final req = await _http.openUrl(method, _uri(path, query));
     req.headers.set(HttpHeaders.authorizationHeader, _bearer);
     req.headers.set(HttpHeaders.acceptHeader, 'application/json');
@@ -174,7 +180,7 @@ class PitwallApi implements AccountsApi {
       req.headers.contentType = ContentType.json;
       req.add(utf8.encode(jsonEncode(body)));
     }
-    final res = await req.close().timeout(const Duration(seconds: 15));
+    final res = await req.close().timeout(timeout);
     final text = await res.transform(utf8.decoder).join();
     Object? json;
     try {
@@ -241,6 +247,8 @@ class PitwallApi implements AccountsApi {
       HookApplied.parse(await _json('POST', '/api/hooks/uninstall')) ?? (throw const FormatException('hooks uninstall'));
 
   // ---- 연결된 계정 (DESIGN.md M6.5, 7.3) ----
+  // 서버는 외부 확인을 10초에 끊지만 동시 4개 제한으로 줄을 설 수 있어 넉넉히 기다린다.
+  static const _slow = Duration(seconds: 45);
 
   @override
   Future<AccountsOverview> accounts() async =>
@@ -248,7 +256,7 @@ class PitwallApi implements AccountsApi {
 
   @override
   Future<GithubStatus> checkGithub() async =>
-      GithubStatus.parse(await _json('POST', '/api/accounts/github/check')) ?? (throw const FormatException('github'));
+      GithubStatus.parse(await _json('POST', '/api/accounts/github/check', null, null, _slow)) ?? (throw const FormatException('github'));
 
   @override
   Future<ConnectedAccount> addAccount({
@@ -269,20 +277,20 @@ class PitwallApi implements AccountsApi {
           'token': token,
           'label': label,
           'allow_insecure': allowInsecure,
-        }),
+        }, null, _slow),
       ) ??
       (throw const FormatException('account'));
 
   @override
   Future<ConnectedAccount> checkAccount(String id, {bool ifStale = false}) async =>
       ConnectedAccount.parse(
-        await _json('POST', '/api/accounts/${_seg(id)}/check', null, ifStale ? {'if_stale': '1'} : null),
+        await _json('POST', '/api/accounts/${_seg(id)}/check', null, ifStale ? {'if_stale': '1'} : null, _slow),
       ) ??
       (throw const FormatException('account'));
 
   @override
   Future<ConnectedAccount> replaceToken(String id, String token) async =>
-      ConnectedAccount.parse(await _json('PUT', '/api/accounts/${_seg(id)}/token', {'token': token})) ??
+      ConnectedAccount.parse(await _json('PUT', '/api/accounts/${_seg(id)}/token', {'token': token}, null, _slow)) ??
       (throw const FormatException('account'));
 
   @override

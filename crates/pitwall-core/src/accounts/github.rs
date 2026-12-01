@@ -56,6 +56,15 @@ impl GhRunner for SystemGh {
         let Ok(mut child) = child else {
             return GhRun::Failed;
         };
+        // 출력은 따로 읽는다: 파이프가 차서 gh가 막히지 않게, 그리고 읽기도 제한 시간 안에 끝나게.
+        let (tx, rx) = std::sync::mpsc::channel();
+        if let Some(stdout) = child.stdout.take() {
+            std::thread::spawn(move || {
+                let mut out = String::new();
+                let ok = stdout.take(256 * 1024).read_to_string(&mut out).is_ok();
+                let _ = tx.send(ok.then_some(out));
+            });
+        }
         let started = Instant::now();
         loop {
             match child.try_wait() {
@@ -70,15 +79,12 @@ impl GhRunner for SystemGh {
                 }
             }
         }
-        let mut out = String::new();
-        let read = child
-            .stdout
-            .take()
-            .map(|s| s.take(256 * 1024).read_to_string(&mut out).is_ok());
-        if read == Some(true) {
-            GhRun::Output(out)
-        } else {
-            GhRun::Failed
+        let left = GH_TIMEOUT
+            .saturating_sub(started.elapsed())
+            .max(Duration::from_millis(200));
+        match rx.recv_timeout(left) {
+            Ok(Some(out)) => GhRun::Output(out),
+            _ => GhRun::Failed,
         }
     }
 }

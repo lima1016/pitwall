@@ -1,8 +1,11 @@
 //! 연결된 계정 API (DESIGN.md M6.5, 6.1 `/api/accounts*`, 7.3).
 //!
 //! - 서버 시작 때는 `accounts.json`만 읽는다. 외부 요청·`gh` 실행·자격 증명 읽기는 API를 부를 때만.
-//! - 확인은 `spawn_blocking`에서 하고, 동시에 [`MAX_CONCURRENT`]개까지, 같은 계정은 한 번만 돈다.
-//! - 토큰은 요청 본문에서 받아 저장하고 버린다. 응답·로그에 넣지 않는다.
+//! - 확인은 `spawn_blocking`에서 하고, 동시에 [`MAX_CONCURRENT`]개까지(블로킹 작업이 permit을 쥔다),
+//!   같은 계정은 한 번만 돈다.
+//! - 토큰은 요청 본문에서 받아 자격 증명 관리자에 먼저 쓰고, 그다음 목록에 넣는다. 응답·로그에 넣지 않는다.
+//! - `accounts.json`은 [`Accounts::persist`] 하나로만 쓴다. 저장 락 안에서 그때의 목록을 쓰므로
+//!   동시 저장이 섞이거나 오래된 목록으로 덮이지 않는다.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -14,10 +17,10 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Utc};
 use pitwall_core::accounts::github::{GhRun, GhRunner, GhStatus, github_status};
-use pitwall_core::accounts::probe::CheckError;
+use pitwall_core::accounts::probe::{CheckError, Identity};
 use pitwall_core::accounts::{
     Account, AccountStore, JiraKind, Provider, Secret, SecretError, SecretStore, UrlError,
-    normalize_base_url, upsert,
+    existing_id, normalize_base_url, upsert,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -31,12 +34,12 @@ pub const MAX_CONCURRENT: usize = 4;
 /// `if_stale`일 때 이보다 새 결과는 다시 확인하지 않는다.
 pub const FRESH_FOR: Duration = Duration::from_secs(10 * 60);
 
-pub type VerifyFn = Arc<dyn Fn(&Account, &Secret) -> Result<String, CheckError> + Send + Sync>;
-type Outcome = Result<String, CheckError>;
+pub type VerifyFn = Arc<dyn Fn(&Account, &Secret) -> Result<Identity, CheckError> + Send + Sync>;
+type Outcome = Result<Identity, CheckError>;
 
 #[derive(Clone)]
 struct Checked {
-    result: Outcome,
+    result: Result<(), CheckError>,
     at: Instant,
     at_utc: DateTime<Utc>,
 }
@@ -48,9 +51,12 @@ pub struct Accounts {
     verify: VerifyFn,
     list: Mutex<Vec<Account>>,
     status: Mutex<HashMap<Uuid, Checked>>,
+    /// 토큰을 바꿀 때마다 올린다. 옛 토큰으로 시작한 확인 결과가 새 결과를 덮지 않게 한다.
+    generation: Mutex<HashMap<Uuid, u64>>,
     github: Mutex<Option<GhStatus>>,
-    gate: Semaphore,
+    gate: Arc<Semaphore>,
     inflight: Mutex<HashMap<Uuid, Arc<OnceCell<Outcome>>>>,
+    save_lock: Mutex<()>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -81,9 +87,11 @@ impl Accounts {
             verify,
             list: Mutex::new(list),
             status: Mutex::new(HashMap::new()),
+            generation: Mutex::new(HashMap::new()),
             github: Mutex::new(None),
-            gate: Semaphore::new(MAX_CONCURRENT),
+            gate: Arc::new(Semaphore::new(MAX_CONCURRENT)),
             inflight: Mutex::new(HashMap::new()),
+            save_lock: Mutex::new(()),
         }
     }
 
@@ -109,8 +117,11 @@ impl Accounts {
         )
     }
 
-    fn save(&self, list: &[Account]) -> bool {
-        match self.store.save(list) {
+    /// 지금 목록을 `accounts.json`에 쓴다. 저장은 한 번에 하나씩, 늘 최신 목록으로.
+    fn persist(&self) -> bool {
+        let _guard = lock(&self.save_lock);
+        let snapshot = lock(&self.list).clone();
+        match self.store.save(&snapshot) {
             Ok(()) => true,
             Err(e) => {
                 tracing::warn!("could not save accounts.json: {e}");
@@ -119,28 +130,50 @@ impl Accounts {
         }
     }
 
-    async fn run_verify(&self, account: Account, secret: Secret) -> Outcome {
-        let _permit = self.gate.acquire().await;
-        let verify = self.verify.clone();
-        tokio::task::spawn_blocking(move || verify(&account, &secret))
-            .await
-            .unwrap_or(Err(CheckError::Other(0)))
+    fn generation(&self, id: Uuid) -> u64 {
+        lock(&self.generation).get(&id).copied().unwrap_or(0)
     }
 
-    async fn secret(&self, id: Uuid) -> Result<Option<Secret>, SecretError> {
+    fn bump(&self, id: Uuid) {
+        *lock(&self.generation).entry(id).or_default() += 1;
+    }
+
+    fn contains(&self, id: Uuid) -> bool {
+        lock(&self.list).iter().any(|a| a.id == id)
+    }
+
+    /// 블로킹 확인. permit은 블로킹 작업이 끝날 때까지 쥔다(요청이 취소돼도 4개를 넘지 않는다).
+    async fn run_verify(&self, account: Account, secret: Secret) -> Outcome {
+        let Ok(permit) = self.gate.clone().acquire_owned().await else {
+            return Err(CheckError::Other(0));
+        };
+        let verify = self.verify.clone();
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            verify(&account, &secret)
+        })
+        .await
+        .unwrap_or(Err(CheckError::Other(0)))
+    }
+
+    async fn blocking_secrets<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&dyn SecretStore) -> Result<T, SecretError> + Send + 'static,
+    ) -> Result<T, SecretError> {
         let secrets = self.secrets.clone();
-        tokio::task::spawn_blocking(move || secrets.get(id))
+        tokio::task::spawn_blocking(move || f(secrets.as_ref()))
             .await
             .unwrap_or(Err(SecretError::Store))
     }
 
     /// 저장된 토큰으로 확인한다. 같은 계정 확인이 돌고 있으면 그 결과를 기다린다.
-    async fn check(&self, id: Uuid) -> Option<Outcome> {
+    async fn check(&self, id: Uuid) -> Option<Result<(), CheckError>> {
         let account = lock(&self.list).iter().find(|a| a.id == id).cloned()?;
+        let started = self.generation(id);
         let cell = lock(&self.inflight).entry(id).or_default().clone();
         let outcome = cell
             .get_or_init(|| async {
-                match self.secret(id).await {
+                match self.blocking_secrets(move |s| s.get(id)).await {
                     Ok(Some(secret)) => self.run_verify(account, secret).await,
                     Ok(None) => Err(CheckError::Unauthorized),
                     Err(SecretError::Unsupported) => Err(CheckError::Unsupported),
@@ -155,27 +188,39 @@ impl Accounts {
                 inflight.remove(&id);
             }
         }
-        self.record(id, outcome.clone());
-        Some(outcome)
+        // 그 사이 토큰이 바뀌었으면 옛 토큰의 결과는 버린다.
+        if self.generation(id) == started {
+            self.record(id, &outcome);
+        }
+        Some(outcome.map(|_| ()))
     }
 
-    /// 결과를 캐시하고, 성공이면 확인된 사용자 이름·시각을 목록에 적는다.
-    fn record(&self, id: Uuid, outcome: Outcome) {
+    /// 결과를 캐시하고, 성공이면 표시 이름·확인 시각을 목록에 적는다.
+    fn record(&self, id: Uuid, outcome: &Outcome) {
         let now = Utc::now();
-        if let Ok(login) = &outcome {
-            let mut list = lock(&self.list);
-            if let Some(a) = list.iter_mut().find(|a| a.id == id) {
-                a.login = Some(login.clone());
-                a.verified_at = Some(now);
-                let snapshot = list.clone();
-                drop(list);
-                self.save(&snapshot);
+        if let Ok(identity) = outcome {
+            let changed = {
+                let mut list = lock(&self.list);
+                match list.iter_mut().find(|a| a.id == id) {
+                    Some(a) => {
+                        if a.login.is_none() {
+                            a.login = Some(identity.login.clone());
+                        }
+                        a.display_name = Some(identity.display.clone());
+                        a.verified_at = Some(now);
+                        true
+                    }
+                    None => false,
+                }
+            };
+            if changed {
+                self.persist();
             }
         }
         lock(&self.status).insert(
             id,
             Checked {
-                result: outcome,
+                result: outcome.as_ref().map(|_| ()).map_err(|e| *e),
                 at: Instant::now(),
                 at_utc: now,
             },
@@ -206,11 +251,16 @@ impl Accounts {
     }
 
     async fn check_github(&self) -> GhStatus {
-        let _permit = self.gate.acquire().await;
         let gh = self.gh.clone();
-        let status = tokio::task::spawn_blocking(move || github_status(gh.as_ref()))
+        let status = match self.gate.clone().acquire_owned().await {
+            Ok(permit) => tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                github_status(gh.as_ref())
+            })
             .await
-            .unwrap_or(GhStatus::LoggedOut);
+            .unwrap_or(GhStatus::LoggedOut),
+            Err(_) => GhStatus::LoggedOut,
+        };
         *lock(&self.github) = Some(status.clone());
         status
     }
@@ -222,7 +272,7 @@ fn with_status(account: &Account, checked: Option<&Checked>) -> Value {
         let (status, at) = match checked {
             Some(c) => (
                 Value::from(match &c.result {
-                    Ok(_) => "ok",
+                    Ok(()) => "ok",
                     Err(e) => e.code(),
                 }),
                 Value::from(c.at_utc.to_rfc3339()),
@@ -256,6 +306,10 @@ fn secret_error(e: SecretError) -> Response {
         SecretError::Unsupported => check_error(CheckError::Unsupported),
         SecretError::Store => code_error(StatusCode::INTERNAL_SERVER_ERROR, "credential_store"),
     }
+}
+
+fn not_found() -> Response {
+    code_error(StatusCode::NOT_FOUND, "not_found")
 }
 
 fn parse_id(raw: &str) -> Option<Uuid> {
@@ -320,40 +374,36 @@ pub async fn add(State(st): State<AppState>, Json(body): Json<NewAccount>) -> Re
         label: blank_to_none(body.label),
         allow_insecure: body.allow_insecure,
         login: None,
+        display_name: None,
         verified_at: None,
     };
-    let login = match accounts
+    let identity = match accounts
         .run_verify(account.clone(), body.token.clone())
         .await
     {
-        Ok(l) => l,
+        Ok(i) => i,
         Err(e) => {
             tracing::info!(provider = ?account.provider, error = e.code(), "account check failed");
             return check_error(e);
         }
     };
-    account.login = Some(login.clone());
+    account.login = Some(identity.login.clone());
+    account.display_name = Some(identity.display.clone());
     account.verified_at = Some(Utc::now());
-    let fresh_id = account.id;
-    let (id, snapshot) = {
-        let mut list = lock(&accounts.list);
-        let id = upsert(&mut list, account);
-        (id, list.clone())
-    };
-    let secrets = accounts.secrets.clone();
+    // 같은 계정이면 그 id에 토큰을 덮어쓴다. 토큰을 먼저 쓰고, 성공해야 목록에 넣는다.
+    let found = existing_id(&lock(&accounts.list), &account);
+    if let Some(id) = found {
+        account.id = id;
+    }
+    let id = account.id;
     let token = body.token;
-    let stored = tokio::task::spawn_blocking(move || secrets.set(id, &token))
-        .await
-        .unwrap_or(Err(SecretError::Store));
-    if let Err(e) = stored {
-        // 새 항목이면 목록에서도 뺀다. 같은 계정 덮어쓰기면 원래 토큰이 남아 있어 그대로 둔다.
-        if id == fresh_id {
-            lock(&accounts.list).retain(|a| a.id != id);
-        }
+    if let Err(e) = accounts.blocking_secrets(move |s| s.set(id, &token)).await {
         return secret_error(e);
     }
-    accounts.save(&snapshot);
-    accounts.record(id, Ok(login));
+    accounts.bump(id);
+    upsert(&mut lock(&accounts.list), account);
+    accounts.persist();
+    accounts.record(id, &Ok(identity));
     tracing::info!(provider = ?body.provider, "account connected");
     (
         StatusCode::CREATED,
@@ -374,15 +424,15 @@ pub async fn check(
     Query(q): Query<CheckQuery>,
 ) -> Response {
     let Some(id) = parse_id(&id) else {
-        return code_error(StatusCode::NOT_FOUND, "not_found");
+        return not_found();
     };
     let accounts = &st.accounts;
     if !(q.if_stale == Some(1) && accounts.fresh(id)) && accounts.check(id).await.is_none() {
-        return code_error(StatusCode::NOT_FOUND, "not_found");
+        return not_found();
     }
     match accounts.account_json(id) {
         Some(v) => Json(v).into_response(),
-        None => code_error(StatusCode::NOT_FOUND, "not_found"),
+        None => not_found(),
     }
 }
 
@@ -397,60 +447,62 @@ pub async fn replace_token(
     Json(body): Json<NewToken>,
 ) -> Response {
     let Some(id) = parse_id(&id) else {
-        return code_error(StatusCode::NOT_FOUND, "not_found");
+        return not_found();
     };
     let accounts = &st.accounts;
     let Some(account) = lock(&accounts.list).iter().find(|a| a.id == id).cloned() else {
-        return code_error(StatusCode::NOT_FOUND, "not_found");
+        return not_found();
     };
     if body.token.is_empty() {
         return code_error(StatusCode::BAD_REQUEST, "invalid_input");
     }
-    let login = match accounts
+    let identity = match accounts
         .run_verify(account.clone(), body.token.clone())
         .await
     {
-        Ok(l) => l,
+        Ok(i) => i,
         Err(e) => return check_error(e),
     };
-    if account.login.as_ref().is_some_and(|old| old != &login) {
+    if account
+        .login
+        .as_ref()
+        .is_some_and(|old| old != &identity.login)
+    {
         return check_error(CheckError::LoginMismatch);
     }
-    let secrets = accounts.secrets.clone();
     let token = body.token;
-    if let Err(e) = tokio::task::spawn_blocking(move || secrets.set(id, &token))
-        .await
-        .unwrap_or(Err(SecretError::Store))
-    {
+    if let Err(e) = accounts.blocking_secrets(move |s| s.set(id, &token)).await {
         return secret_error(e);
     }
-    accounts.record(id, Ok(login));
-    Json(accounts.account_json(id).unwrap_or(Value::Null)).into_response()
+    // 확인하는 동안 연결 해제됐으면 방금 쓴 토큰을 지우고 없다고 답한다.
+    if !accounts.contains(id) {
+        let _ = accounts.blocking_secrets(move |s| s.delete(id)).await;
+        return not_found();
+    }
+    accounts.bump(id);
+    accounts.record(id, &Ok(identity));
+    match accounts.account_json(id) {
+        Some(v) => Json(v).into_response(),
+        None => not_found(),
+    }
 }
 
 pub async fn remove(State(st): State<AppState>, Path(id): Path<String>) -> Response {
     let Some(id) = parse_id(&id) else {
-        return code_error(StatusCode::NOT_FOUND, "not_found");
+        return not_found();
     };
     let accounts = &st.accounts;
-    if !lock(&accounts.list).iter().any(|a| a.id == id) {
-        return code_error(StatusCode::NOT_FOUND, "not_found");
+    if !accounts.contains(id) {
+        return not_found();
     }
-    let secrets = accounts.secrets.clone();
-    match tokio::task::spawn_blocking(move || secrets.delete(id))
-        .await
-        .unwrap_or(Err(SecretError::Store))
-    {
+    match accounts.blocking_secrets(move |s| s.delete(id)).await {
         Ok(()) | Err(SecretError::Unsupported) => {}
         Err(e) => return secret_error(e),
     }
-    let snapshot = {
-        let mut list = lock(&accounts.list);
-        list.retain(|a| a.id != id);
-        list.clone()
-    };
+    lock(&accounts.list).retain(|a| a.id != id);
     lock(&accounts.status).remove(&id);
-    accounts.save(&snapshot);
+    accounts.bump(id);
+    accounts.persist();
     StatusCode::NO_CONTENT.into_response()
 }
 
@@ -493,7 +545,10 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(50));
                 s.expose()
                     .strip_prefix("good-")
-                    .map(str::to_owned)
+                    .map(|l| Identity {
+                        login: l.to_owned(),
+                        display: l.to_uppercase(),
+                    })
                     .ok_or(CheckError::Unauthorized)
             }),
         );
@@ -573,6 +628,7 @@ mod tests {
         let (s, v) = call(&st, "POST", "/api/accounts", Some(gitlab("good-kim"))).await;
         assert_eq!(s, StatusCode::CREATED, "{v}");
         assert_eq!(v["login"], "kim");
+        assert_eq!(v["display_name"], "KIM");
         assert_eq!(v["status"], "ok");
         assert_eq!(v["base_url"], "https://gitlab.corp");
         assert!(v.get("token").is_none());
@@ -691,8 +747,8 @@ mod tests {
         let a = f.accounts.clone();
         let b = f.accounts.clone();
         let (x, y) = tokio::join!(a.check(id), b.check(id));
-        assert_eq!(x, Some(Ok("kim".into())));
-        assert_eq!(y, Some(Ok("kim".into())));
+        assert_eq!(x, Some(Ok(())));
+        assert_eq!(y, Some(Ok(())));
         assert_eq!(f.calls.load(Ordering::SeqCst), before + 1);
     }
 
@@ -725,5 +781,74 @@ mod tests {
             .unwrap();
         let res = super::super::router(st).oneshot(r).await.unwrap();
         assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    /// 화면을 열면 확인이 동시에 여러 개 끝나며 저장한다. 파일이 섞이거나 계정이 빠지면 안 된다.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_adds_keep_every_account_on_disk() {
+        let f = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let st = app(&f, dir.path());
+        let mut jobs = Vec::new();
+        for n in 0..6 {
+            let st = st.clone();
+            jobs.push(tokio::spawn(async move {
+                let body = json!({
+                    "provider": "gitlab",
+                    "base_url": format!("https://g{n}.corp"),
+                    "token": format!("good-u{n}"),
+                });
+                call(&st, "POST", "/api/accounts", Some(body)).await.0
+            }));
+        }
+        for j in jobs {
+            assert_eq!(j.await.unwrap(), StatusCode::CREATED);
+        }
+        let saved = AccountStore::new(f.accounts.store.path().to_owned()).load();
+        assert_eq!(saved.len(), 6);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn old_token_check_does_not_overwrite_new_token_result() {
+        let f = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let st = app(&f, dir.path());
+        let (_, v) = call(&st, "POST", "/api/accounts", Some(gitlab("good-kim"))).await;
+        let id = Uuid::parse_str(v["id"].as_str().unwrap()).unwrap();
+        // 틀린 토큰이 저장된 상태로 확인을 시작하고(50ms 걸린다), 그 사이 올바른 토큰으로 바꾼다.
+        f.secrets.set(id, &Secret::new("bad".into())).unwrap();
+        let a = f.accounts.clone();
+        let old = tokio::spawn(async move { a.check(id).await });
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        let path = format!("/api/accounts/{id}/token");
+        let (s, _) = call(&st, "PUT", &path, Some(json!({ "token": "good-kim" }))).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(old.await.unwrap(), Some(Err(CheckError::Unauthorized)));
+        let (_, all) = call(&st, "GET", "/api/accounts", None).await;
+        assert_eq!(all["accounts"][0]["status"], "ok");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn token_replaced_during_remove_is_not_left_behind() {
+        let f = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let st = app(&f, dir.path());
+        let (_, v) = call(&st, "POST", "/api/accounts", Some(gitlab("good-kim"))).await;
+        let id = v["id"].as_str().unwrap().to_owned();
+        let uid = Uuid::parse_str(&id).unwrap();
+        let st2 = st.clone();
+        let path = format!("/api/accounts/{id}/token");
+        // PUT은 확인에 50ms 걸린다. 그 사이 연결을 해제한다.
+        let put = tokio::spawn(async move {
+            call(&st2, "PUT", &path, Some(json!({ "token": "good-kim" })))
+                .await
+                .0
+        });
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        let (s, _) = call(&st, "DELETE", &format!("/api/accounts/{id}"), None).await;
+        assert_eq!(s, StatusCode::NO_CONTENT);
+        assert_eq!(put.await.unwrap(), StatusCode::NOT_FOUND);
+        assert!(f.secrets.get(uid).unwrap().is_none());
+        assert!(!f.accounts.contains(uid));
     }
 }

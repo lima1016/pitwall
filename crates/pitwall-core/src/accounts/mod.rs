@@ -49,9 +49,12 @@ pub struct Account {
     /// 사용자가 `http://`를 허용했다 (사내망 전용).
     #[serde(default)]
     pub allow_insecure: bool,
-    /// 마지막으로 확인된 사용자 이름.
+    /// 마지막으로 확인된 사용자 식별자(바뀌지 않는 값, [`probe::Identity::login`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub login: Option<String>,
+    /// 화면에 보일 이름 ([`probe::Identity::display`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verified_at: Option<DateTime<Utc>>,
 }
@@ -115,6 +118,18 @@ pub fn normalize_base_url(raw: &str, allow_insecure: bool) -> Result<String, Url
     Ok(format!("{scheme}://{rest}"))
 }
 
+/// `new`와 같은 계정(provider·주소·사용자)이 이미 있으면 그 id.
+pub fn existing_id(list: &[Account], new: &Account) -> Option<Uuid> {
+    list.iter()
+        .find(|a| {
+            a.provider == new.provider
+                && a.base_url == new.base_url
+                && a.login.is_some()
+                && a.login == new.login
+        })
+        .map(|a| a.id)
+}
+
 /// 같은 provider·주소·사용자 항목이 있으면 그 id를 쓰고 정보만 바꾼다. 없으면 `new`를 더한다.
 /// 돌려주는 id로 토큰을 저장한다.
 pub fn upsert(list: &mut Vec<Account>, new: Account) -> Uuid {
@@ -147,6 +162,7 @@ pub(crate) mod tests {
             label: None,
             allow_insecure: false,
             login: login.map(str::to_owned),
+            display_name: None,
             verified_at: None,
         }
     }

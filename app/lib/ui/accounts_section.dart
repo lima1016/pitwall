@@ -27,8 +27,22 @@ class _AccountsSectionState extends State<AccountsSection> {
   @override
   void initState() {
     super.initState();
+    _start();
+  }
+
+  void _start() {
     final api = widget.api;
-    if (api != null) _c = AccountsController(api)..load();
+    _c = api == null ? null : (AccountsController(api)..load());
+  }
+
+  /// 서버에 다시 붙어 클라이언트가 바뀌면 새로 읽는다.
+  @override
+  void didUpdateWidget(AccountsSection old) {
+    super.didUpdateWidget(old);
+    if (!identical(old.api, widget.api)) {
+      _c?.dispose();
+      _start();
+    }
   }
 
   @override
@@ -236,7 +250,7 @@ class _ProviderCard extends StatelessWidget {
             warn: a.allowInsecure,
             title: [
               a.title,
-              if (a.login != null) a.login!,
+              if (a.who != null) a.who!,
               if (a.kind == JiraKind.server) 'Server',
               if (a.kind == JiraKind.cloud) 'Cloud',
             ].join('  ·  '),

@@ -541,14 +541,15 @@ pitwall은 프로세스를 실행하고 권한 요청에 답할 수 있다. 다�
 - **언제**: 사용자가 연결된 계정 화면을 열 때(마지막 확인이 10분보다 오래된 계정만), [다시 확인]·[추가]·[토큰 바꾸기]를 누를 때만. 서버 시작·타이머·백그라운드에서는 접속하지 않는다.
 - **http**: 기본 거절(`http_insecure`). 사용자가 추가 대화상자에서 "암호화 안 된 연결 허용(사내망 전용)"을 체크했을 때만 저장하고 목록에 경고를 표시한다.
 - **인증서·프록시**: TLS는 native-tls(Windows는 SChannel)라 Windows 인증서 저장소의 회사 루트 인증서를 그대로 믿는다. 프록시는 `HTTPS_PROXY`/`HTTP_PROXY`/`NO_PROXY` 환경 변수(ureq `Proxy::try_from_env`). Windows 시스템 프록시 설정은 읽지 않는다.
-- **제한**: 연결 5초, 전체 10초, 응답 본문 256 KiB, 동시 확인 4개, 같은 계정 확인이 돌고 있으면 그 결과를 기다린다.
+- **제한**: 연결 5초, 전체 10초, 응답 본문 256 KiB, 동시 확인 4개(블로킹 작업이 permit을 쥐어 요청이 취소돼도 넘지 않는다), 같은 계정 확인이 돌고 있으면 그 결과를 기다린다. 토큰을 바꾸면 그 전에 시작한 확인 결과는 버린다. 앱은 이 요청들을 45초까지 기다린다.
+- **저장 순서**: 토큰을 자격 증명 관리자에 먼저 쓰고 성공하면 목록에 넣는다. `accounts.json`은 저장 락 안에서 그때의 목록을 쓴다(동시 저장이 섞이거나 오래된 목록으로 덮이지 않는다). 토큰을 바꾸는 동안 연결 해제됐으면 방금 쓴 토큰을 지운다. 같은 계정 판단은 `login`(바뀌지 않는 식별자)으로 한다.
 - **확인 요청**:
 
-| provider | 요청 | 인증 | 표시 이름 |
+| provider | 요청 | 인증 | 사용자 식별자(`login`) / 표시 이름 |
 |---|---|---|---|
-| GitLab | `GET <base>/api/v4/user` | `PRIVATE-TOKEN: <token>` | `username` |
-| Jira Cloud | `GET <base>/rest/api/3/myself` | Basic `email:API 토큰` | `displayName`(없으면 `accountId`) |
-| Jira Server/DC | `GET <base>/rest/api/2/myself` | `Bearer <PAT>` (Jira 8.14+) | `name` |
+| GitLab | `GET <base>/api/v4/user` | `PRIVATE-TOKEN: <token>` | `username` / 같음 |
+| Jira Cloud | `GET <base>/rest/api/3/myself` | Basic `email:API 토큰` | `accountId` / `displayName` |
+| Jira Server/DC | `GET <base>/rest/api/2/myself` | `Bearer <PAT>` (Jira 8.14+) | `name` / `displayName` |
 | GitHub | `gh auth status --json hosts --active` (절대 `--show-token` 없이) | `gh` 로그인 | 호스트별 `login` |
 
 - **오류 코드**: `unauthorized`(401/403), `unreachable`(DNS·접속 거부·시간 초과), `tls`, `not_found`(404), `redirect`, `http_insecure`, `unsupported_os`, `login_mismatch`, `other`(그 밖, 본문 초과 포함).

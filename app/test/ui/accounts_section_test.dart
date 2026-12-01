@@ -18,11 +18,15 @@ class FakeAccountsApi implements AccountsApi {
   final List<ConnectedAccount> list;
   String? addError;
   int githubChecks = 0;
+  int loads = 0;
   final List<String> removed = [];
   String? lastToken;
 
   @override
-  Future<AccountsOverview> accounts() async => AccountsOverview(github: github, accounts: [...list]);
+  Future<AccountsOverview> accounts() async {
+    loads++;
+    return AccountsOverview(github: github, accounts: [...list]);
+  }
 
   @override
   Future<GithubStatus> checkGithub() async {
@@ -196,5 +200,33 @@ void main() {
     await pumpSection(tester, api);
     expect(find.byTooltip(ko.accReplaceToken), findsOneWidget);
     expect(find.text(ko.accCheckMessage(AccountCheck.unauthorized)), findsOneWidget);
+  });
+
+  testWidgets('서버에 다시 붙어 API가 바뀌면 새 API로 다시 읽는다', (tester) async {
+    final a = FakeAccountsApi(github: const GithubStatus(GithubState.loggedOut));
+    final b = FakeAccountsApi(github: const GithubStatus(GithubState.loggedOut));
+    await pumpSection(tester, a);
+    await pumpSection(tester, b);
+    expect(a.loads, 1);
+    expect(b.loads, 1);
+  });
+
+  testWidgets('Jira Cloud는 표시 이름을 보인다', (tester) async {
+    final api = FakeAccountsApi(
+      github: const GithubStatus(GithubState.loggedOut),
+      accounts: [
+        const ConnectedAccount(
+          id: 'j1',
+          provider: AccountProvider.jira,
+          kind: JiraKind.cloud,
+          baseUrl: 'https://x.atlassian.net',
+          login: '557058:abc',
+          displayName: 'Kim',
+          status: AccountCheck.ok,
+        ),
+      ],
+    );
+    await pumpSection(tester, api);
+    expect(find.textContaining('x.atlassian.net  ·  Kim  ·  Cloud'), findsOneWidget);
   });
 }

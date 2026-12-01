@@ -84,8 +84,17 @@ fn transport(e: ureq::Error) -> CheckError {
     }
 }
 
-/// 토큰으로 "나"를 조회해 사용자 이름을 돌려준다.
-pub fn verify(account: &Account, secret: &Secret) -> Result<String, CheckError> {
+/// 확인된 사용자.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Identity {
+    /// 같은 사용자인지 가르는 값. 바뀌지 않는다: GitLab `username`, Jira Cloud `accountId`, Jira Server `name`.
+    pub login: String,
+    /// 화면에 보일 이름: Jira는 `displayName`(없으면 `login`), GitLab은 `username`.
+    pub display: String,
+}
+
+/// 토큰으로 "나"를 조회한다.
+pub fn verify(account: &Account, secret: &Secret) -> Result<Identity, CheckError> {
     if account.base_url.starts_with("http://") && !account.allow_insecure {
         return Err(CheckError::Insecure);
     }
@@ -143,14 +152,18 @@ pub fn verify(account: &Account, secret: &Secret) -> Result<String, CheckError> 
     let field = |k: &str| json.get(k).and_then(Value::as_str).map(str::to_owned);
     let login = match (account.provider, account.kind) {
         (Provider::Gitlab, _) => field("username"),
-        (Provider::Jira, Some(JiraKind::Cloud)) => {
-            field("displayName").or_else(|| field("accountId"))
-        }
-        (Provider::Jira, _) => field("name").or_else(|| field("displayName")),
-    };
-    login
-        .filter(|l| !l.is_empty())
-        .ok_or(CheckError::Other(status))
+        (Provider::Jira, Some(JiraKind::Cloud)) => field("accountId"),
+        (Provider::Jira, _) => field("name"),
+    }
+    .filter(|l| !l.is_empty())
+    .ok_or(CheckError::Other(status))?;
+    let display = match account.provider {
+        Provider::Gitlab => None,
+        Provider::Jira => field("displayName"),
+    }
+    .filter(|d| !d.is_empty())
+    .unwrap_or_else(|| login.clone());
+    Ok(Identity { login, display })
 }
 
 #[cfg(test)]
@@ -213,7 +226,7 @@ mod tests {
     fn gitlab_ok_returns_username() {
         let (base, rx) = fake(reply("200 OK", r#"{"username":"kim","id":1}"#));
         let a = insecure(account(Provider::Gitlab, &base, None));
-        assert_eq!(verify(&a, &token()).unwrap(), "kim");
+        assert_eq!(verify(&a, &token()).unwrap().login, "kim");
         let req = rx.recv().unwrap();
         assert!(req.starts_with("GET /api/v4/user "), "{req}");
         assert!(
@@ -228,7 +241,8 @@ mod tests {
         let mut a = insecure(account(Provider::Jira, &format!("{base}/jira"), None));
         a.kind = Some(JiraKind::Cloud);
         a.email = Some("me@x".into());
-        assert_eq!(verify(&a, &token()).unwrap(), "Kim");
+        let id = verify(&a, &token()).unwrap();
+        assert_eq!((id.login.as_str(), id.display.as_str()), ("a1", "Kim"));
         let req = rx.recv().unwrap();
         assert!(req.starts_with("GET /jira/rest/api/3/myself "), "{req}");
         let expect = base64::engine::general_purpose::STANDARD.encode("me@x:tok-SECRET-123");
@@ -239,7 +253,8 @@ mod tests {
     fn jira_server_uses_bearer() {
         let (base, rx) = fake(reply("200 OK", r#"{"name":"kim","displayName":"Kim"}"#));
         let a = insecure(account(Provider::Jira, &base, None));
-        assert_eq!(verify(&a, &token()).unwrap(), "kim");
+        let id = verify(&a, &token()).unwrap();
+        assert_eq!((id.login.as_str(), id.display.as_str()), ("kim", "Kim"));
         let req = rx.recv().unwrap();
         assert!(req.starts_with("GET /rest/api/2/myself "), "{req}");
         assert!(req.contains("Bearer tok-SECRET-123"));

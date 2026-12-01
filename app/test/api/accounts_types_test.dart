@@ -23,6 +23,8 @@ void main() {
           'kind': 'cloud',
           'base_url': 'https://x.atlassian.net',
           'email': 'me@x',
+          'login': '557058:abc',
+          'display_name': 'Kim',
           'allow_insecure': false,
           'status': null,
         },
@@ -35,6 +37,8 @@ void main() {
     expect(o.accounts[0].title, 'gitlab.corp');
     expect(o.accounts[1].kind, JiraKind.cloud);
     expect(o.accounts[1].status, isNull);
+    expect(o.accounts[1].who, 'Kim');
+    expect(o.accounts[0].who, 'kim');
   });
 
   test('GitHub 상태: hosts·not_installed·logged_out, 모르는 값은 null', () {

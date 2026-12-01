@@ -70,6 +70,7 @@ class ConnectedAccount {
     this.label,
     this.allowInsecure = false,
     this.login,
+    this.displayName,
     this.status,
   });
 
@@ -80,7 +81,13 @@ class ConnectedAccount {
   final String? email;
   final String? label;
   final bool allowInsecure;
+  /// 바뀌지 않는 사용자 식별자 (Jira Cloud는 accountId).
   final String? login;
+
+  /// 화면에 보일 사용자 이름.
+  final String? displayName;
+
+  String? get who => displayName ?? login;
 
   /// 이번 서버 실행에서 확인한 결과. 아직 안 했으면 null.
   final AccountCheck? status;
@@ -105,6 +112,7 @@ class ConnectedAccount {
       label: str('label'),
       allowInsecure: json['allow_insecure'] == true,
       login: str('login'),
+      displayName: str('display_name'),
       status: status == null ? null : AccountCheck.parse(status),
     );
   }
@@ -120,10 +128,11 @@ class ConnectedAccount {
       other.label == label &&
       other.allowInsecure == allowInsecure &&
       other.login == login &&
+      other.displayName == displayName &&
       other.status == status;
 
   @override
-  int get hashCode => Object.hash(id, provider, kind, baseUrl, email, label, allowInsecure, login, status);
+  int get hashCode => Object.hash(id, provider, kind, baseUrl, email, label, allowInsecure, login, displayName, status);
 }
 
 class GhHost {
