@@ -723,6 +723,41 @@ class EnStrings extends Strings {
   @override
   final settingsConnect = 'Connect';
   @override
+  final updateCurrent = 'Current version';
+  @override
+  final updateAuto = 'Check for updates';
+  @override
+  final updateAutoHint = 'Checks GitHub for a new release once when the app starts.';
+  @override
+  final updateNotChecked = 'Not checked yet';
+  @override
+  final updateChecking = 'Checking…';
+  @override
+  final updateLatest = 'You are up to date';
+  @override
+  String updateAvailable(String tag) => '$tag is available';
+  @override
+  final updateFailed = 'Could not check';
+  @override
+  final updateCheckNow = 'Check now';
+  @override
+  final updateInstall = 'Update';
+  @override
+  final updateNotInstallable = 'In-app updates work only when pitwall was installed with the install script';
+  @override
+  String updatePill(String tag) => 'Update to $tag';
+  @override
+  final updatePillTip = 'Install the new version';
+  @override
+  final updateConfirmTitle = 'Update';
+  @override
+  String updateConfirmBody(String tag) =>
+      'pitwall will close and install $tag. An installer window opens, and pitwall starts again when it finishes.';
+  @override
+  String updateSessionsEnd(int n) => _plural(n, '1 running session will end', '$n running sessions will end');
+  @override
+  final updateLaunchFailed = 'Could not open the installer';
+  @override
   String connLive(String address) => 'Live · $address';
   @override
   final boardAllTitle = 'All projects';

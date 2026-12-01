@@ -706,6 +706,40 @@ class KoStrings extends Strings {
   @override
   final settingsConnect = '연결';
   @override
+  final updateCurrent = '현재 버전';
+  @override
+  final updateAuto = '업데이트 자동 확인';
+  @override
+  final updateAutoHint = '앱을 켤 때 GitHub에서 새 릴리스를 한 번 확인합니다.';
+  @override
+  final updateNotChecked = '아직 확인하지 않았습니다';
+  @override
+  final updateChecking = '확인 중…';
+  @override
+  final updateLatest = '최신 버전입니다';
+  @override
+  String updateAvailable(String tag) => '$tag 버전을 설치할 수 있습니다';
+  @override
+  final updateFailed = '확인하지 못했습니다';
+  @override
+  final updateCheckNow = '지금 확인';
+  @override
+  final updateInstall = '업데이트';
+  @override
+  final updateNotInstallable = '설치 스크립트로 설치한 경우에만 앱에서 업데이트할 수 있습니다';
+  @override
+  String updatePill(String tag) => '$tag 업데이트';
+  @override
+  final updatePillTip = '새 버전 설치';
+  @override
+  final updateConfirmTitle = '업데이트';
+  @override
+  String updateConfirmBody(String tag) => 'pitwall을 닫고 $tag 버전을 설치합니다. 설치 창이 열리고 끝나면 pitwall이 다시 켜집니다.';
+  @override
+  String updateSessionsEnd(int n) => '실행 중인 세션 $n개가 끝납니다';
+  @override
+  final updateLaunchFailed = '설치 창을 열지 못했습니다';
+  @override
   String connLive(String address) => '실시간 · $address';
   @override
   final boardAllTitle = '모든 프로젝트';
