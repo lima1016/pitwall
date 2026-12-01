@@ -8,6 +8,7 @@ import '../state/board_controller.dart';
 import '../state/board_state.dart';
 import '../state/status_groups.dart';
 import '../theme/tokens.dart';
+import 'board_worktrees.dart';
 import 'common.dart';
 import 'dashboard.dart';
 import 'focus_screen.dart';
@@ -58,12 +59,16 @@ class MainArea extends StatelessWidget {
     } else {
       leading = _BoardHeader(controller: controller);
       // hook이 없거나 경로가 낡았으면 보드(빈 상태 포함) 위에 연결 카드 (DESIGN.md 8.1 "Claude Code 연결 카드").
-      body = Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          HooksConnectCard(controller: controller),
-          Expanded(child: BoardGrid(controller: controller)),
-        ],
+      // 오른쪽에 worktree 패널 (13장 2026-12-01: worktree는 대시보드가 아니라 "전체 세션" 보드에서 본다).
+      body = BoardWithWorktrees(
+        controller: controller,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            HooksConnectCard(controller: controller),
+            Expanded(child: BoardGrid(controller: controller)),
+          ],
+        ),
       );
     }
     final error = controller.actionError;

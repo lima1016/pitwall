@@ -208,6 +208,9 @@ void main() {
   testWidgets('대기 칩은 0에서 생길 때 한 번만 짧게 강조한다. 애니메이션 줄이기면 생략', (tester) async {
     // 공통 설정(애니메이션 줄이기 켬): 움직임이 없다.
     final c = await pumpApp(tester, sessions: [waiting('input111', Status.needsInput, const Duration(seconds: 3))]);
+    // 보드의 worktree 패널이 처음 읽는 동안 도는 표시가 끝나기를 기다린다.
+    await tester.pump();
+    await tester.pump();
     expect(tester.hasRunningAnimations, isFalse);
 
     // 줄이기를 끄고 다시 생기게 하면 한 번 움직이고 끝난다(끝없이 돌지 않아 pumpAndSettle이 끝난다).

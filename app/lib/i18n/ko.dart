@@ -222,6 +222,8 @@ class KoStrings extends Strings {
   @override
   final rpCleanup = 'worktree 정리';
   @override
+  final rpPickProject = 'worktree를 볼 프로젝트 고르기';
+  @override
   final rpSessionOpen = '열기';
   @override
   final rpSessionDelete = '세션 삭제';

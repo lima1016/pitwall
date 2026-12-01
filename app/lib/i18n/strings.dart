@@ -161,6 +161,7 @@ abstract class Strings {
   String rpUpToDate(String branch, String into);
   String rpConflict(String files);
   String get rpCleanup;
+  String get rpPickProject;
   String get rpSessionOpen;
   String get rpSessionDelete;
   String get rpSessionDeleteObserved;

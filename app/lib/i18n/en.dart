@@ -229,6 +229,8 @@ class EnStrings extends Strings {
   @override
   final rpCleanup = 'Clean up worktree';
   @override
+  final rpPickProject = 'Choose a project to see its worktrees';
+  @override
   final rpSessionOpen = 'Open';
   @override
   final rpSessionDelete = 'Delete session';
