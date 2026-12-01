@@ -213,6 +213,21 @@ class _PwPressableState extends State<PwPressable> {
   bool _hover = false;
   bool _focus = false;
 
+  /// 이번 빌드에서 바탕색이 위젯 값으로 바뀌었다(선택 표시 등). 그러면 페이드하지 않는다.
+  bool _instant = false;
+
+  @override
+  void didUpdateWidget(PwPressable old) {
+    super.didUpdateWidget(old);
+    _instant = old.color != widget.color;
+  }
+
+  @override
+  void setState(VoidCallback fn) {
+    _instant = false;
+    super.setState(fn);
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
@@ -239,7 +254,8 @@ class _PwPressableState extends State<PwPressable> {
           // 비활성이어도 탭을 삼켜 아래(프로젝트 줄 거르기 등)로 새지 않게 한다.
           onTap: widget.onPressed ?? () {},
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 120),
+            // 바탕색(선택 표시)이 바뀐 빌드는 바로, 호버만 페이드 (2026-12-02: 탭을 오가면 줄이 깜빡였다).
+            duration: _instant ? Duration.zero : const Duration(milliseconds: 120),
             padding: widget.padding,
             decoration: BoxDecoration(
               color: bg,
