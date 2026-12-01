@@ -206,19 +206,6 @@ class KoStrings extends Strings {
   @override
   String fileLoadFailed(String m) => '파일을 읽지 못했습니다: $m';
   @override
-  String rpMerge(String into) => '$into에 합치기';
-  @override
-  final rpMergeTitle = '브랜치 합치기';
-  @override
-  String rpMergeConfirm(String branch, String into) =>
-      '$branch 브랜치를 메인 폴더의 $into에 합칩니다(git merge --no-ff). 충돌이 나면 되돌리고 충돌 파일만 알려 드립니다.';
-  @override
-  String rpMerged(String branch, String into) => '$branch를 $into에 합쳤습니다.';
-  @override
-  String rpUpToDate(String branch, String into) => '$branch는 이미 $into에 합쳐져 있습니다.';
-  @override
-  String rpConflict(String files) => '충돌이 나서 합치기를 되돌렸습니다. 충돌 파일: $files';
-  @override
   final rpCleanup = 'worktree 정리';
   @override
   final rpPickProject = 'worktree를 볼 프로젝트 고르기';

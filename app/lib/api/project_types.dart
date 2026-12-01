@@ -159,26 +159,7 @@ class GitSummary {
   }
 }
 
-// ---- worktree 합치기·정리 (DESIGN.md M6.1 "worktree 동작") ----
-
-/// `POST /api/projects/:id/worktrees/merge` 성공.
-class WorktreeMerged {
-  const WorktreeMerged({required this.upToDate, required this.branch, required this.into});
-
-  /// 이미 합쳐져 있어 아무것도 하지 않았다.
-  final bool upToDate;
-  final String branch;
-  final String into;
-
-  static WorktreeMerged parse(Object? json) {
-    final m = _as<Map>(json);
-    return WorktreeMerged(
-      upToDate: m?['result'] == 'up_to_date',
-      branch: _as<String>(m?['branch']) ?? '',
-      into: _as<String>(m?['into']) ?? '',
-    );
-  }
-}
+// ---- worktree 정리 (DESIGN.md M6.1 "worktree 동작") ----
 
 /// `POST /api/projects/:id/worktrees/remove` 성공.
 class WorktreeRemoved {
@@ -191,15 +172,6 @@ class WorktreeRemoved {
   static WorktreeRemoved parse(Object? json) {
     final m = _as<Map>(json);
     return WorktreeRemoved(branch: _as<String>(m?['branch']) ?? '', branchDeleted: m?['branch_deleted'] == true);
-  }
-}
-
-/// 합치기 충돌 409 본문의 `conflicts`. 충돌이 아니면 null.
-abstract final class WorktreeConflict {
-  static List<String>? from(Object? errorBody) {
-    final list = _as<Map>(errorBody)?['conflicts'];
-    if (list is! List) return null;
-    return [for (final f in list) if (f is String) f];
   }
 }
 

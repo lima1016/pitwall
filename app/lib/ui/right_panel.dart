@@ -8,7 +8,6 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
-import '../api/client.dart' show ApiException;
 import '../api/launch_types.dart';
 import '../api/project_types.dart';
 import '../api/types.dart';
@@ -236,7 +235,7 @@ class _RightPanelState extends State<RightPanel> {
     }
   }
 
-  /// [main에 합치기]·[정리] 공통: 확인 창 → 요청 1건 → 결과 한 줄 → git 요약 다시 읽기.
+  /// [정리]: 확인 창 → 요청 1건 → 결과 한 줄 → git 요약 다시 읽기.
   /// 확인 창에서 누르지 않으면 아무것도 보내지 않는다 (DESIGN.md M6.1 "worktree 동작").
   Future<void> _op(
     Worktree w, {
@@ -260,10 +259,7 @@ class _RightPanelState extends State<RightPanel> {
       message = await run();
     } on Object catch (e) {
       failed = true;
-      final conflicts = e is ApiException ? WorktreeConflict.from(e.body) : null;
-      message = conflicts != null && conflicts.isNotEmpty
-          ? L.rpConflict(_fileList(conflicts))
-          : L.rpOpFailed(c.errorText(e));
+      message = L.rpOpFailed(c.errorText(e));
     }
     if (!mounted) return;
     setState(() {
@@ -273,22 +269,6 @@ class _RightPanelState extends State<RightPanel> {
     });
     await _load();
   }
-
-  /// 충돌 파일은 다섯 개까지만 적고 나머지는 수로.
-  static String _fileList(List<String> files) =>
-      files.length <= 5 ? files.join(', ') : '${files.take(5).join(', ')} +${files.length - 5}';
-
-  Future<void> _merge(ProjectSummary pr, Worktree w, String branch, String into) => _op(
-    w,
-    title: L.rpMergeTitle,
-    body: L.rpMergeConfirm(branch, into),
-    confirmLabel: L.rpMerge(into),
-    danger: false,
-    run: () async {
-      final m = await c.mergeWorktree(pr.id, w.path);
-      return m.upToDate ? L.rpUpToDate(m.branch, m.into) : L.rpMerged(m.branch, m.into);
-    },
-  );
 
   Future<void> _cleanup(ProjectSummary pr, Worktree w) => _op(
     w,
@@ -491,15 +471,9 @@ class _RightPanelState extends State<RightPanel> {
                   ],
                 ),
               ),
-              // 합치기·정리는 머리줄 오른쪽 끝 아이콘. 브랜치 이름이 줄어들고 버튼은 늘 보인다.
+              // 정리는 머리줄 오른쪽 끝 아이콘. 브랜치 이름이 줄어들고 버튼은 늘 보인다. (합치기는 2026-12-02에 없앰)
               if (ops) ...[
                 if (busy) Padding(padding: const EdgeInsets.only(right: S.s1), child: RunSpinner(color: p.muted)),
-                PwIconButton(
-                  key: ValueKey('wt-merge-$k'),
-                  icon: Icons.merge,
-                  tooltip: L.rpMerge(into ?? 'main'),
-                  onPressed: busy || into == null || into == branch ? null : () => _merge(pr, w, branch, into),
-                ),
                 PwIconButton(
                   key: ValueKey('wt-cleanup-$k'),
                   icon: Icons.delete_outline,

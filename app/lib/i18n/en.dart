@@ -213,19 +213,6 @@ class EnStrings extends Strings {
   @override
   String fileLoadFailed(String m) => 'Could not read the file: $m';
   @override
-  String rpMerge(String into) => 'Merge into $into';
-  @override
-  final rpMergeTitle = 'Merge branch';
-  @override
-  String rpMergeConfirm(String branch, String into) =>
-      'Merge $branch into $into in the main folder (git merge --no-ff). On a conflict the merge is undone and only the conflicting files are listed.';
-  @override
-  String rpMerged(String branch, String into) => 'Merged $branch into $into.';
-  @override
-  String rpUpToDate(String branch, String into) => '$branch is already merged into $into.';
-  @override
-  String rpConflict(String files) => 'Conflict, so the merge was undone. Conflicting files: $files';
-  @override
   final rpCleanup = 'Clean up worktree';
   @override
   final rpPickProject = 'Choose a project to see its worktrees';

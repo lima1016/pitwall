@@ -188,7 +188,7 @@ void main() {
       expect(c.answers, isEmpty);
     });
 
-    testWidgets('정렬: 합치기·정리 아이콘은 브랜치 이름 길이와 상관없이 카드 오른쪽 끝. 세션 상태 글자는 [중지] 유무와 상관없이 같은 자리', (tester) async {
+    testWidgets('정렬: 정리 아이콘은 브랜치 이름 길이와 상관없이 카드 오른쪽 끝. 세션 상태 글자는 [중지] 유무와 상관없이 같은 자리', (tester) async {
       final c = await pumpWithGit(
         tester,
         sessions: [
@@ -207,7 +207,6 @@ void main() {
       double right(String key) => tester.getRect(find.byKey(ValueKey(key))).right;
       final short = pathKey('C:/git/app-a'), long = pathKey('C:/git/app-long');
       expect(right('wt-cleanup-$short'), right('wt-cleanup-$long'));
-      expect(right('wt-merge-$short'), right('wt-merge-$long'));
       final cardRight = tester.getRect(card('C:/git/app-a')).right;
       expect(cardRight - right('wt-cleanup-$short'), lessThan(16), reason: '카드 오른쪽 끝에 붙는다');
 
@@ -294,80 +293,21 @@ void main() {
       });
     });
 
-    group('합치기·정리 (M6.1)', () {
+    group('정리 (M6.1, 합치기는 2026-12-02에 없앰)', () {
       Finder mergeOf(String path) => find.byKey(ValueKey('wt-merge-${pathKey(path)}'));
       Finder cleanupOf(String path) => find.byKey(ValueKey('wt-cleanup-${pathKey(path)}'));
       final message = find.byKey(const ValueKey('wt-op-message'));
 
-      testWidgets('브랜치 worktree 카드에만 있다. 메인 폴더·detached에는 없다', (tester) async {
+      testWidgets('[정리]는 브랜치 worktree 카드에만 있다. [합치기]는 어디에도 없다', (tester) async {
         await pumpWithGit(tester, sessions: [session('obsa1111')]);
         await open(tester, 'obsa1111');
         await settle(tester);
-        expect(mergeOf('C:/git/app-login'), findsOneWidget);
+        expect(mergeOf('C:/git/app-login'), findsNothing);
         expect(cleanupOf('C:/git/app-login'), findsOneWidget);
         expect(mergeOf(r'C:\gitpp'), findsNothing);
         expect(cleanupOf(r'C:\gitpp'), findsNothing);
         expect(mergeOf('C:/git/app-x'), findsNothing);
         expect(cleanupOf('C:/git/app-x'), findsNothing);
-      });
-
-      testWidgets('[합치기]: 확인 창 [취소]면 0건, [합치기]면 1건. 결과 한 줄과 git 다시 읽기', (tester) async {
-        final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
-        c.onMerge = (path) async => const WorktreeMerged(upToDate: false, branch: 'feat/login', into: 'main');
-        await open(tester, 'obsa1111');
-        await settle(tester);
-        final reads = c.gitCalls.length;
-
-        await tester.tap(mergeOf('C:/git/app-login'));
-        await tester.pumpAndSettle();
-        expect(find.text(ko.rpMergeConfirm('feat/login', 'main')), findsOneWidget);
-        await tester.tap(find.text(ko.permCancel));
-        await tester.pumpAndSettle();
-        expect(c.worktreeOps, isEmpty);
-
-        await tester.tap(mergeOf('C:/git/app-login'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
-        await tester.pumpAndSettle();
-        expect(c.worktreeOps, [('merge', 'C:/git/app-login')]);
-        expect(find.text(ko.rpMerged('feat/login', 'main')), findsOneWidget);
-        expect(c.gitCalls.length, reads + 1);
-      });
-
-      testWidgets('충돌이면 파일 목록을 보여 준다', (tester) async {
-        final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
-        c.onMerge = (path) => Future.error(
-          const ApiException(409, 'merge conflict in 1 file(s); the merge was undone', {
-            'error': 'merge conflict',
-            'conflicts': ['src/a.rs'],
-          }),
-        );
-        await open(tester, 'obsa1111');
-        await settle(tester);
-        await tester.tap(mergeOf('C:/git/app-login'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
-        await tester.pumpAndSettle();
-        expect(find.text(ko.rpConflict('src/a.rs')), findsOneWidget);
-      });
-
-      testWidgets('메인 폴더가 detached면 [합치기]가 꺼져 있다', (tester) async {
-        final c = await pumpWithGit(
-          tester,
-          sessions: [session('obsa1111')],
-          git: GitSummary(
-            branch: null,
-            worktrees: summary().worktrees,
-            changedFiles: 0,
-            recentCommits: const [],
-          ),
-        );
-        await open(tester, 'obsa1111');
-        await settle(tester);
-        await tester.tap(mergeOf('C:/git/app-login'), warnIfMissed: false);
-        await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey('confirm-ok')), findsNothing);
-        expect(c.worktreeOps, isEmpty);
       });
 
       testWidgets('[정리]: 확인 창에서 눌러야 1건. 안 합쳐진 브랜치는 남겼다고 알린다. 막히면 서버 문구', (tester) async {

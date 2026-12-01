@@ -8,7 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/file_types.dart';
 import 'package:pitwall_app/api/hooks_types.dart';
 import 'package:pitwall_app/api/launch_types.dart';
-import 'package:pitwall_app/api/project_types.dart' show GitSummary, WorktreeMerged, WorktreeRemoved;
+import 'package:pitwall_app/api/project_types.dart' show GitSummary, WorktreeRemoved;
 import 'package:pitwall_app/api/runtime.dart';
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/i18n/ko.dart';
@@ -82,17 +82,9 @@ class FakeController extends BoardController {
     return f == null ? super.fetchFileContent(projectId, root, path) : f(root, path);
   }
 
-  /// worktree 합치기·정리(M6.1): 요청을 기록하고, 있으면 이 함수의 결과(던지면 실패)를 준다.
+  /// worktree 정리(M6.1): 요청을 기록하고, 있으면 이 함수의 결과(던지면 실패)를 준다.
   final worktreeOps = <(String, String)>[];
-  Future<WorktreeMerged> Function(String path)? onMerge;
   Future<WorktreeRemoved> Function(String path)? onRemove;
-
-  @override
-  Future<WorktreeMerged> mergeWorktree(String projectId, String path) {
-    worktreeOps.add(('merge', path));
-    final f = onMerge;
-    return f == null ? super.mergeWorktree(projectId, path) : f(path);
-  }
 
   @override
   Future<WorktreeRemoved> removeWorktree(String projectId, String path) {
