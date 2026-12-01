@@ -97,11 +97,11 @@ void main() {
   });
 
   group('NotifyPrefs', () {
-    test('기본값은 서버 config.toml 기본과 같다: 권한 O, 입력 O, 완료 X', () {
+    test('기본값은 서버 config.toml 기본과 같다: 권한 O, 입력 O, 완료 O', () {
       const p = NotifyPrefs.defaults;
       expect(p.allows(NotifyKind.permission), isTrue);
       expect(p.allows(NotifyKind.input), isTrue);
-      expect(p.allows(NotifyKind.done), isFalse);
+      expect(p.allows(NotifyKind.done), isTrue);
     });
   });
 
@@ -179,10 +179,10 @@ void main() {
 
       final done = planNotifications(
         [entry(s('x', status: Status.idle), NotifyKind.done)],
-        NotifyPrefs.defaults,
+        off,
         const ScreenView(foreground: false),
       );
-      expect(done.toast, isNull, reason: 'done 기본값은 꺼짐');
+      expect(done.toast, isNull, reason: '끈 종류(여기서는 done도 끔)');
 
       final doneOn = planNotifications(
         [entry(s('x', status: Status.idle), NotifyKind.done)],
