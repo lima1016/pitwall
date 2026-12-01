@@ -696,19 +696,11 @@ class EnStrings extends Strings {
   @override
   final petEnabledHint = 'A small pet that reacts to session states. Clicks pass through it to the screen below.';
   @override
-  final petPosition = 'Position';
-  @override
-  final petPosSidebar = 'Below sidebar';
-  @override
-  final petPosCorner = 'Bottom right';
-  @override
-  final petPosFree = 'Where I put it';
-  @override
   final petDragHint = 'Drag to move · Right-click: pet settings';
   @override
   final petSize = 'Size';
   @override
-  String petSizeSidebarCap(int px) => 'Below the sidebar, shown at ${px}px to fit its width.';
+  final petFade = 'Fade';
   @override
   final petBubble = 'Waiting bubble';
   @override
