@@ -1007,6 +1007,7 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 - **코드 서명 (사용자 요청, 2026-12-01)**
   - 목표: 릴리스의 `pitwall.exe`·`pitwall_app.exe`에 Authenticode 서명을 붙인다. 그러면 SmartScreen 평판이 버전이 아니라 게시자에 쌓이고, 회사 보안 제품의 "평판 낮은 무서명 실행 파일" 규칙을 덜 탄다. IT가 "이 게시자 허용" 규칙(AppLocker·WDAC)을 만들 수도 있다 (M6.8 배경).
   - 방식: SignPath Foundation의 무료 OSS 서명. 인증서는 SignPath Foundation 명의라 게시자도 "SignPath Foundation"으로 보인다. 조건: OSI 라이선스(MIT), 독점 구성요소 없음(업스트림 OSS의 서명 안 된 DLL은 같이 넣어도 된다), 팀원 전원 MFA, 릴리스마다 사람이 서명을 승인, 홈페이지(README)에 "Code signing policy"(역할·개인정보 문구·"Free code signing provided by SignPath.io, certificate by SignPath Foundation")를 둔다. 신청: https://signpath.org/apply.
+  - 상태 (2026-12-01): SignPath Foundation 신청이 거절됐다(별, 외부 언급, 기여자 같은 공개 지표 부족). 당분간 서명 없이 릴리스한다. 워크플로의 서명 단계와 `.signpath/` 설정은 그대로 둔다. 변수가 없으면 꺼져 있고, 프로젝트가 알려진 뒤 다시 신청할 때 쓴다.
   - [확인 필요] 메인테이너가 한 명이라 Author·Reviewer·Approver를 겸한다. 허용되는지는 문서에 없어 신청할 때 묻는다. 승인 기간도 문서에 없다.
   - 서명 대상: 이 저장소에서 빌드한 `pitwall.exe`, `pitwall_app.exe`만. `flutter_windows.dll`·VC++ 런타임 DLL은 그대로 넣는다. 설정은 `.signpath/artifact-configuration.xml`(SignPath 프로젝트에 같은 내용을 올린다).
   - 릴리스 워크플로: 저장소 변수 `SIGNPATH_ORGANIZATION_ID`가 있고 `v*` 태그일 때만 켠다.
@@ -1230,3 +1231,4 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-12-01 | 코드 서명은 SignPath Foundation(무료 OSS)으로 한다. 릴리스 워크플로는 저장소 변수가 있을 때만 서명 단계를 켜고, 서명은 `pitwall.exe`·`pitwall_app.exe`만 한다 | 사용자 결정("추천하는 거, 무료로"). Azure Artifact Signing은 개인 자격이 미국·캐나다 거주자뿐이고 유료다. 일반 인증서는 하드웨어 토큰이 필요해 CI에 붙이기 어렵다. 승인 전에도 릴리스가 지금처럼 나가야 해서 변수로 켠다. 서드파티 DLL은 SignPath 규칙상 그 메인테이너가 서명할 몫이다 |
 | 2026-12-01 | 앱 크게 보기의 가운데 위 머리줄([← 전체 보기]·이름·상태)과 탭 줄 앞 프로젝트 라벨을 없애고, 탭 끝에 [+](메인 폴더 바로 시작)를 둔다 | 사용자 요청("전체보기랑 세션 이름 상태 헤더 없애도 될 것 같다, 화면을 크게", "탭 옆 프로젝트 이름도 없애도", "orca처럼 탭 쪽 + 버튼으로 세션 추가"). 이름·상태는 탭에, 돌아가기는 늘 보이는 사이드바 "전체 세션"에, 프로젝트는 사이드바에 이미 있다. [+]는 사용자가 "바로 시작"(새 세션 창 대신)을 골랐다 |
 | 2026-12-01 | owned 세션은 `CLAUDE_CODE_NO_FLICKER=1`로 fullscreen 렌더러를 켜고 띄운다. 이미 그 변수가 있으면 따른다(끄는 방법) | 사용자 요청("처음 켜질 때 tui fullscreen 켜진 상태로"). 공식 문서(code.claude.com/docs/en/fullscreen)에 있는 실행별 방법이라 사용자 `settings.json`을 고치지 않는다. `--settings '{"tui":"fullscreen"}'`는 `tui`를 받는지 문서로 확인하지 못했고, `claude.cmd`면 `"`·`{`를 cmd.exe가 다시 해석한다. 남은 일: 링버퍼에서 대체 화면 진입 시퀀스가 밀려나면 다시 붙을 때 화면이 깨질 수 있고, ConPTY 잔상(`CLAUDE_CODE_ALT_SCREEN_FULL_REPAINT`)과 앱 `xterm2`의 마우스 전달은 따로 확인한다 |
+| 2026-12-01 | 코드 서명 없이 릴리스한다. SignPath 서명 단계는 지우지 않고 꺼 둔다(저장소 변수 없음) | SignPath Foundation이 공개 지표(별·외부 언급·기여자) 부족으로 거절했다. 사용자 결정("서명없이 가야할꺼같네"). 유료 구독은 쓰지 않는다. 업데이트가 중간에 멈추는 문제는 M6.8에서 서명과 상관없이 고쳤고, 서명이 줄여 주는 건 평판 기반 차단뿐이다. 알려지면 다시 신청한다 |
