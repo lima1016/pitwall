@@ -19,6 +19,7 @@ import '../theme/tokens.dart';
 import '../update/update_controller.dart';
 import '../update/version.dart';
 import 'common.dart';
+import 'hooks_connect.dart';
 import 'update_dialog.dart';
 
 enum SettingsSection { general, pet, notify, server, accounts }
@@ -226,6 +227,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                 ],
               ),
             ),
+          HooksSettingsSection(controller: widget.controller),
           if (update != null) ..._update(update),
         ],
       ),

@@ -127,6 +127,230 @@ pub fn uninstall(root: &mut Value) -> Result<(), InitError> {
     Ok(())
 }
 
+/// 파일 내용을 JSON으로 읽는다. 없거나 비었으면 빈 객체.
+fn parse(original: Option<&str>, path: &Path) -> Result<Value, InitError> {
+    match original {
+        Some(text) if !text.trim().is_empty() => {
+            serde_json::from_str(text).map_err(|source| InitError::BadJson {
+                path: path.to_owned(),
+                source,
+            })
+        }
+        _ => Ok(json!({})),
+    }
+}
+
+/// 설정 파일을 읽는다. 없으면 None.
+fn read_settings(path: &Path) -> Result<Option<String>, InitError> {
+    match std::fs::read_to_string(path) {
+        Ok(t) => Ok(Some(t)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(source) => Err(InitError::Io {
+            path: path.to_owned(),
+            source,
+        }),
+    }
+}
+
+/// hook 설치 상태 (DESIGN.md 4.1 "앱에서 연결하기").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HookState {
+    /// 모든 이벤트에 지금 실행 파일 경로의 pitwall 명령이 있다.
+    Installed,
+    /// pitwall 명령이 하나도 없다.
+    Missing,
+    /// pitwall 명령은 있지만 빠진 이벤트가 있거나 실행 파일 경로가 다르다.
+    Outdated,
+}
+
+/// 모든 hook 명령 문자열. 모양이 다른 곳은 건너뛴다(읽기 전용).
+fn all_commands(root: &Value) -> impl Iterator<Item = (&str, &str)> {
+    root.get("hooks")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(event, groups)| groups.as_array().map(|g| (event.as_str(), g)))
+        .flat_map(|(event, groups)| {
+            groups
+                .iter()
+                .filter_map(|g| g.get("hooks").and_then(Value::as_array))
+                .flatten()
+                .filter_map(move |h| h.get("command").and_then(Value::as_str).map(|c| (event, c)))
+        })
+}
+
+/// 그 이벤트 자리에 있는 pitwall 명령들.
+fn ours_for(root: &Value, kind: HookKind) -> Vec<&str> {
+    let suffix = format!(" hook {}", kind.as_str());
+    all_commands(root)
+        .filter(|(event, c)| {
+            *event == kind.as_str() && is_pitwall_command(c) && c.ends_with(&suffix)
+        })
+        .map(|(_, c)| c)
+        .collect()
+}
+
+pub fn state_of(root: &Value, exe: &Path) -> HookState {
+    if !all_commands(root).any(|(_, c)| is_pitwall_command(c)) {
+        return HookState::Missing;
+    }
+    let exact = HookKind::ALL
+        .into_iter()
+        .all(|k| ours_for(root, k).contains(&hook_command(exe, k).as_str()));
+    if exact {
+        HookState::Installed
+    } else {
+        HookState::Outdated
+    }
+}
+
+/// 설정 파일의 hook 상태. 파일이 없으면 `Missing`, JSON이 아니면 오류.
+pub fn status(settings: &Path, exe: &Path) -> Result<HookState, InitError> {
+    let original = read_settings(settings)?;
+    Ok(state_of(&parse(original.as_deref(), settings)?, exe))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChangeAction {
+    /// 그 이벤트에 pitwall 명령이 없어 새로 넣는다.
+    Add,
+    /// pitwall 명령은 있지만 실행 파일 경로가 달라 명령만 고친다.
+    Update,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct Change {
+    pub event: &'static str,
+    pub command: String,
+    pub action: ChangeAction,
+}
+
+/// 설치하면 바뀔 내용. 쓰지 않는다.
+#[derive(Debug, serde::Serialize)]
+pub struct Preview {
+    pub settings_path: PathBuf,
+    pub changes: Vec<Change>,
+    /// 지금 파일 → 설치 뒤 unified diff. 바뀔 것이 없으면 빈 문자열.
+    pub diff: String,
+    /// 지금 파일이 있어 설치할 때 백업이 생긴다.
+    pub backup: bool,
+}
+
+fn unified_diff(path: &Path, old: &str, new: &str) -> String {
+    similar::TextDiff::from_lines(old, new)
+        .unified_diff()
+        .context_radius(3)
+        .header(
+            &format!("{} (current)", path.display()),
+            "(after pitwall init)",
+        )
+        .to_string()
+}
+
+pub fn preview(settings: &Path, exe: &Path) -> Result<Preview, InitError> {
+    let original = read_settings(settings)?;
+    let root = parse(original.as_deref(), settings)?;
+    let mut changes = Vec::new();
+    for kind in HookKind::ALL {
+        let wanted = hook_command(exe, kind);
+        let ours = ours_for(&root, kind);
+        let action = if ours.is_empty() {
+            ChangeAction::Add
+        } else if ours.iter().all(|c| *c == wanted) {
+            continue;
+        } else {
+            ChangeAction::Update
+        };
+        changes.push(Change {
+            event: kind.as_str(),
+            command: wanted,
+            action,
+        });
+    }
+    let diff = match plan(original.as_deref(), settings, exe, false)? {
+        Some(updated) => unified_diff(settings, original.as_deref().unwrap_or_default(), &updated),
+        None => String::new(),
+    };
+    Ok(Preview {
+        settings_path: settings.to_owned(),
+        changes,
+        diff,
+        backup: original.is_some(),
+    })
+}
+
+/// [`apply`] 결과.
+#[derive(Debug)]
+pub struct Applied {
+    pub changed: bool,
+    pub backup: Option<PathBuf>,
+}
+
+/// 확인 없이 설치(또는 제거)한다. 확인은 부르는 쪽이 받는다(CLI 프롬프트, 앱 미리 보기의 [추가]).
+pub fn apply(settings: &Path, exe: &Path, remove: bool) -> Result<Applied, InitError> {
+    let original = read_settings(settings)?;
+    let Some(updated) = plan(original.as_deref(), settings, exe, remove)? else {
+        return Ok(Applied {
+            changed: false,
+            backup: None,
+        });
+    };
+    let backup = write_with_backup(settings, original.is_some(), &updated)?;
+    Ok(Applied {
+        changed: true,
+        backup,
+    })
+}
+
+/// 원본이 있으면 백업하고, 임시 파일에 쓴 뒤 바꿔 넣는다. 만든 백업 경로를 돌려준다.
+fn write_with_backup(
+    settings: &Path,
+    had_original: bool,
+    updated: &str,
+) -> Result<Option<PathBuf>, InitError> {
+    let io = |source| InitError::Io {
+        path: settings.to_owned(),
+        source,
+    };
+    if let Some(dir) = settings.parent() {
+        std::fs::create_dir_all(dir).map_err(io)?;
+    }
+    let backup = if had_original {
+        let stamp = chrono::Local::now().format("%Y%m%d%H%M%S");
+        // 같은 초에 두 번 쓰면(설치 직후 제거) 앞 백업을 덮지 않게 번호를 붙인다.
+        // 번호는 1000개까지만 찾는다. 다 차 있으면 멈추거나 panic하지 않고 쓰지 않은 채 오류.
+        let backup = (0..1000)
+            .map(|n| {
+                let mut b = settings.to_owned().into_os_string();
+                b.push(format!(".pitwall-backup-{stamp}"));
+                if n > 0 {
+                    b.push(format!("-{n}"));
+                }
+                PathBuf::from(b)
+            })
+            .find(|b| !b.exists())
+            .ok_or_else(|| {
+                io(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    "no unused backup name",
+                ))
+            })?;
+        std::fs::copy(settings, &backup).map_err(io)?;
+        Some(backup)
+    } else {
+        None
+    };
+    // 임시 파일에 쓰고 바꿔치기해서 중간에 끊겨도 원본이 깨지지 않게 한다.
+    let mut tmp = settings.to_owned().into_os_string();
+    tmp.push(".pitwall-tmp");
+    let tmp = PathBuf::from(tmp);
+    std::fs::write(&tmp, updated).map_err(io)?;
+    std::fs::rename(&tmp, settings).map_err(io)?;
+    Ok(backup)
+}
+
 /// 바꾼 뒤의 파일 내용. 변경이 없으면 None.
 pub fn plan(
     original: Option<&str>,
@@ -134,15 +358,7 @@ pub fn plan(
     exe: &Path,
     remove: bool,
 ) -> Result<Option<String>, InitError> {
-    let mut root = match original {
-        Some(text) if !text.trim().is_empty() => {
-            serde_json::from_str(text).map_err(|source| InitError::BadJson {
-                path: path.to_owned(),
-                source,
-            })?
-        }
-        _ => json!({}),
-    };
+    let mut root = parse(original, path)?;
     let before = root.clone();
     if remove {
         uninstall(&mut root)?;
@@ -170,15 +386,7 @@ pub fn run(
     out: &mut impl Write,
     confirm: &mut impl BufRead,
 ) -> Result<(), InitError> {
-    let io = |source| InitError::Io {
-        path: opts.settings.clone(),
-        source,
-    };
-    let original = match std::fs::read_to_string(&opts.settings) {
-        Ok(t) => Some(t),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(io(e)),
-    };
+    let original = read_settings(&opts.settings)?;
     let Some(updated) = plan(
         original.as_deref(),
         &opts.settings,
@@ -190,14 +398,13 @@ pub fn run(
         return Ok(());
     };
 
-    let old = original.clone().unwrap_or_default();
-    let diff = similar::TextDiff::from_lines(&old, &updated);
     let _ = writeln!(
         out,
         "{}",
-        diff.unified_diff().context_radius(3).header(
-            &format!("{} (current)", opts.settings.display()),
-            "(after pitwall init)"
+        unified_diff(
+            &opts.settings,
+            original.as_deref().unwrap_or_default(),
+            &updated
         )
     );
 
@@ -212,23 +419,9 @@ pub fn run(
         }
     }
 
-    if let Some(dir) = opts.settings.parent() {
-        std::fs::create_dir_all(dir).map_err(io)?;
-    }
-    if original.is_some() {
-        let stamp = chrono::Local::now().format("%Y%m%d%H%M%S");
-        let mut backup = opts.settings.clone().into_os_string();
-        backup.push(format!(".pitwall-backup-{stamp}"));
-        let backup = PathBuf::from(backup);
-        std::fs::copy(&opts.settings, &backup).map_err(io)?;
+    if let Some(backup) = write_with_backup(&opts.settings, original.is_some(), &updated)? {
         let _ = writeln!(out, "Backup: {}", backup.display());
     }
-    // 임시 파일에 쓰고 바꿔치기해서 중간에 끊겨도 원본이 깨지지 않게 한다.
-    let mut tmp = opts.settings.clone().into_os_string();
-    tmp.push(".pitwall-tmp");
-    let tmp = PathBuf::from(tmp);
-    std::fs::write(&tmp, &updated).map_err(io)?;
-    std::fs::rename(&tmp, &opts.settings).map_err(io)?;
     let _ = writeln!(
         out,
         "{} {}",
@@ -424,6 +617,97 @@ mod tests {
         let (r, out) = run_with(&opts(path.clone(), true, false), "");
         r.unwrap();
         assert!(out.contains("No changes needed"));
+    }
+
+    #[test]
+    fn state_missing_installed_outdated() {
+        let mut v = json!({ "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "notify.sh" }] }] } });
+        assert_eq!(state_of(&v, &exe()), HookState::Missing);
+        assert_eq!(state_of(&json!({}), &exe()), HookState::Missing);
+        install(&mut v, &exe()).unwrap();
+        assert_eq!(state_of(&v, &exe()), HookState::Installed);
+        assert_eq!(
+            state_of(&v, Path::new("/moved/pitwall")),
+            HookState::Outdated,
+            "실행 파일 경로가 다르면 outdated"
+        );
+        // 한 이벤트가 빠져도 outdated.
+        v["hooks"].as_object_mut().unwrap().remove("Stop");
+        assert_eq!(state_of(&v, &exe()), HookState::Outdated);
+    }
+
+    #[test]
+    fn status_reads_file_and_rejects_broken_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        assert_eq!(
+            status(&path, &exe()).unwrap(),
+            HookState::Missing,
+            "파일 없음"
+        );
+        std::fs::write(&path, "{ broken").unwrap();
+        assert!(matches!(
+            status(&path, &exe()),
+            Err(InitError::BadJson { .. })
+        ));
+    }
+
+    #[test]
+    fn preview_lists_changes_without_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let p = preview(&path, &exe()).unwrap();
+        assert_eq!(p.changes.len(), HookKind::ALL.len());
+        assert!(p.changes.iter().all(|c| c.action == ChangeAction::Add));
+        assert!(!p.backup, "파일이 없으면 백업도 없다");
+        assert!(p.diff.contains("pitwall.exe"));
+        assert!(!path.exists(), "미리 보기는 쓰지 않는다");
+
+        apply(&path, &exe(), false).unwrap();
+        let p = preview(&path, &exe()).unwrap();
+        assert!(p.changes.is_empty());
+        assert!(p.diff.is_empty());
+        assert!(p.backup);
+
+        let p = preview(&path, Path::new("/moved/pitwall")).unwrap();
+        assert_eq!(p.changes.len(), HookKind::ALL.len());
+        assert!(p.changes.iter().all(|c| c.action == ChangeAction::Update));
+        assert_eq!(
+            p.changes[0].command,
+            hook_command(Path::new("/moved/pitwall"), HookKind::ALL[0])
+        );
+    }
+
+    #[test]
+    fn apply_backs_up_and_round_trips_without_losing_backups() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let original = "{\n  \"model\": \"opus\"\n}\n";
+        std::fs::write(&path, original).unwrap();
+
+        let a = apply(&path, &exe(), false).unwrap();
+        assert!(a.changed);
+        let first = a.backup.unwrap();
+        assert_eq!(std::fs::read_to_string(&first).unwrap(), original);
+        assert_eq!(status(&path, &exe()).unwrap(), HookState::Installed);
+
+        let again = apply(&path, &exe(), false).unwrap();
+        assert!(!again.changed);
+        assert!(
+            again.backup.is_none(),
+            "바뀔 것이 없으면 쓰지도 백업하지도 않는다"
+        );
+
+        let r = apply(&path, &exe(), true).unwrap();
+        assert!(r.changed);
+        assert_ne!(
+            r.backup.unwrap(),
+            first,
+            "같은 초여도 앞 백업을 덮지 않는다"
+        );
+        assert_eq!(std::fs::read_to_string(&first).unwrap(), original);
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(v, json!({ "model": "opus" }));
     }
 
     #[test]

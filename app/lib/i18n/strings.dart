@@ -133,6 +133,34 @@ abstract class Strings {
   String get rpExpand;
   String get rpUnclassified;
   String rpLoadFailed(String m);
+
+  // Claude Code hook 연결 (DESIGN.md 8.1 "Claude Code 연결 카드", #40)
+  String get hooksCardTitle;
+  String get hooksCardTitleOutdated;
+  String get hooksCardBody;
+  String get hooksCardOutdated;
+  String get hooksConnect;
+  String get hooksPreviewTitle;
+  String get hooksPreviewFile;
+  String get hooksPreviewChanges;
+  String get hooksAdd;
+  String get hooksUpdatePath;
+  String get hooksBackupNote;
+  String get hooksNewFile;
+  String get hooksNoChanges;
+  String get hooksDone;
+  String hooksBackupAt(String path);
+  String hooksFailed(String m);
+  String get settingsClaude;
+  String get hooksSettingsHint;
+  String get hooksStateInstalled;
+  String get hooksStateMissing;
+  String get hooksStateOutdated;
+  String get hooksStateUnknown;
+  String get hooksReconnect;
+  String get hooksDisconnect;
+  String get hooksDisconnectConfirm;
+  String get hooksDisconnected;
   String get notConnected;
   String get errorClose;
 
