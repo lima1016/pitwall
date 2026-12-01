@@ -6,6 +6,7 @@ import 'package:pitwall_app/api/runtime.dart';
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/state/board_state.dart';
+import 'package:pitwall_app/state/split_layout.dart' show DropEdge;
 
 Session s(String id, {String? project = 'p1'}) => Session(
   id: id,
@@ -120,5 +121,35 @@ void main() {
 
     c.openInPane(999, c.board.byKey('b')!);
     expect(c.split!.keyOf(picker), 'b', reason: '없는 칸이면 활성 칸을 바꾼다');
+  });
+
+  test('dropTab: 가장자리에 놓으면 나눠 새 칸에 그 세션, 지금 세션이 된다', () {
+    final c = controller([s('a'), s('b')]);
+    c.openSession(c.board.byKey('a')!);
+    final first = c.split!.activeId;
+    c.dropTab(first, c.board.byKey('b')!, DropEdge.right);
+    expect(c.split!.paneIds, hasLength(2));
+    expect(c.split!.keyOf(c.split!.activeId), 'b');
+    expect(c.focusKey, 'b');
+  });
+
+  test('dropTab: 4칸이면 가장자리는 무시하고 지금 세션도 그대로', () {
+    final c = controller([s('a'), s('b'), s('z')]);
+    c.openSession(c.board.byKey('a')!);
+    for (var i = 0; i < 3; i++) {
+      c.split!.split(Axis.horizontal);
+    }
+    final target = c.split!.paneIds.first;
+    final before = c.focusKey;
+    c.dropTab(target, c.board.byKey('z')!, DropEdge.right);
+    expect(c.split!.paneIds, hasLength(4));
+    expect(c.focusKey, before);
+  });
+
+  test('dropTab: 크게 보기가 아니면 아무 일도 없다', () {
+    final c = controller([s('a')]);
+    c.dropTab(1, c.board.byKey('a')!, DropEdge.center);
+    expect(c.split, isNull);
+    expect(c.focusKey, isNull);
   });
 }
