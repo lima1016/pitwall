@@ -1,5 +1,7 @@
 //! 프로젝트 자동 탐색 (DESIGN.md 6.1). 홈(Windows는 홈의 드라이브 루트 포함) 아래 흔한 개발
-//! 폴더에서 git 저장소를 찾는다. 읽기 전용이고, 경로는 홈에서만 만든다 (요청이 통제하는 값 없음).
+//! 폴더와, 사용자가 실제로 쓰는 폴더(등록된 프로젝트·pitwall이 본 세션의 작업 폴더가 있는 곳)에서
+//! git 저장소를 찾는다. 읽기 전용이고, 경로는 홈과 서버가 이미 아는 경로에서만 만든다
+//! (요청이 통제하는 값 없음).
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -13,6 +15,9 @@ pub const MAX_RESULTS: usize = 100;
 
 /// 루트 폴더의 깊이를 0으로 볼 때 후보를 찾는 최대 깊이 (자식 = 1, 손자 = 2).
 const MAX_DEPTH: usize = 2;
+
+/// 등록된 프로젝트·세션 작업 폴더에서 온 추가 루트의 최대 개수.
+const MAX_HINT_ROOTS: usize = 20;
 
 /// 홈 아래에서 찾아볼 개발 폴더. 있는 것만 쓴다.
 const ROOTS: &[&[&str]] = &[
@@ -36,8 +41,10 @@ pub struct Candidate {
 /// 홈 아래 개발 폴더를 훑어 git 저장소 후보를 만든다. `registered`에 있는 경로는 뺀다.
 ///
 /// Windows에서는 홈이 속한 드라이브 루트(`C:\git` 등)도 같은 이름 목록으로 훑는다.
-pub fn discover(home: &Path, registered: &[PathBuf]) -> Vec<Candidate> {
-    discover_with(home, drive_root_of(home).as_deref(), registered)
+/// 폴더 이름에 기대지 않도록 `registered`와 `workspaces`(pitwall이 본 세션의 작업 폴더)가 속한
+/// 저장소의 상위 폴더도 훑는다 ([`hint_roots`]).
+pub fn discover(home: &Path, registered: &[PathBuf], workspaces: &[PathBuf]) -> Vec<Candidate> {
+    discover_with(home, drive_root_of(home).as_deref(), registered, workspaces)
 }
 
 /// 홈이 속한 드라이브의 루트. 드라이브 개념이 없는 OS나 드라이브 문자가 없는 경로는 `None`.
@@ -58,7 +65,12 @@ fn drive_root_of(home: &Path) -> Option<PathBuf> {
 }
 
 /// `discover`의 본체. `drive_root`를 인자로 받아 테스트에서 임시 폴더로 바꿀 수 있다.
-fn discover_with(home: &Path, drive_root: Option<&Path>, registered: &[PathBuf]) -> Vec<Candidate> {
+fn discover_with(
+    home: &Path,
+    drive_root: Option<&Path>,
+    registered: &[PathBuf],
+    workspaces: &[PathBuf],
+) -> Vec<Candidate> {
     // 등록된 경로와 이미 낸 경로는 같은 키 집합으로 거른다.
     let mut seen: HashSet<String> = registered.iter().map(|p| paths::compare_key(p)).collect();
     let mut found = Vec::new();
@@ -72,6 +84,19 @@ fn discover_with(home: &Path, drive_root: Option<&Path>, registered: &[PathBuf])
             scan(&drive.join(root[0]), 1, &mut seen, &mut found);
         }
     }
+    let hints: Vec<PathBuf> = registered.iter().chain(workspaces).cloned().collect();
+    let home_key = paths::compare_key(home);
+    let drive_key = drive_root.map(paths::compare_key);
+    for root in hint_roots(home, &hints) {
+        // 홈과 드라이브 루트는 넓으므로 자식만 본다(손자까지 내려가지 않는다).
+        let key = paths::compare_key(&root);
+        let start = if key == home_key || drive_key.as_deref() == Some(key.as_str()) {
+            MAX_DEPTH
+        } else {
+            1
+        };
+        scan(&root, start, &mut seen, &mut found);
+    }
     found.sort_by(|a, b| {
         a.name
             .to_lowercase()
@@ -81,6 +106,44 @@ fn discover_with(home: &Path, drive_root: Option<&Path>, registered: &[PathBuf])
     });
     found.truncate(MAX_RESULTS);
     found
+}
+
+/// `path`가 속한 저장소의 최상위 폴더: `.git`(디렉터리 또는 worktree의 파일)이 있는 가장 가까운
+/// 조상(자신 포함). 없으면 None.
+fn repo_root(path: &Path) -> Option<&Path> {
+    path.ancestors().find(|a| a.join(".git").exists())
+}
+
+/// 힌트 경로(등록된 프로젝트, 세션 작업 폴더)에서 더 훑을 루트: 힌트가 속한 저장소 최상위 폴더의
+/// 부모. 저장소가 아니거나 저장소가 홈 자신 또는 그 위(예: 홈 전체가 dotfiles 저장소)면 힌트 자신의
+/// 부모. 홈보다 위인 폴더(예: `C:\Users`)는 루트로 쓰지 않는다. 처음 나온 순서로 중복 없이
+/// [`MAX_HINT_ROOTS`]개까지.
+fn hint_roots(home: &Path, hints: &[PathBuf]) -> Vec<PathBuf> {
+    let home_key = paths::compare_key(home);
+    let mut keys = HashSet::new();
+    let mut roots = Vec::new();
+    for hint in hints {
+        let base = match repo_root(hint) {
+            Some(r) if !paths::is_within(home, r) => r,
+            _ => hint.as_path(),
+        };
+        let Some(parent) = base.parent() else {
+            continue;
+        };
+        if parent.as_os_str().is_empty() {
+            continue;
+        }
+        let key = paths::compare_key(parent);
+        let above_home = key != home_key && paths::is_within(home, parent);
+        if above_home || !keys.insert(key) {
+            continue;
+        }
+        roots.push(parent.to_path_buf());
+        if roots.len() == MAX_HINT_ROOTS {
+            break;
+        }
+    }
+    roots
 }
 
 /// `dir`의 자식 폴더를 본다. `depth`는 자식의 깊이(루트의 자식 = 1).
@@ -116,7 +179,75 @@ mod tests {
 
     /// 기존 테스트는 실제 드라이브 루트(예: C:\git)에 영향받지 않도록 홈만 훑는다.
     fn discover(home: &Path, registered: &[PathBuf]) -> Vec<Candidate> {
-        discover_with(home, None, registered)
+        discover_with(home, None, registered, &[])
+    }
+
+    #[test]
+    fn finds_siblings_of_registered_project_in_any_folder_name() {
+        // 이름 목록에 없는 폴더(work/clients)라도 등록된 프로젝트 옆 저장소는 후보다.
+        let home = tempfile::tempdir().unwrap();
+        let a = repo(home.path(), "work/clients/a");
+        repo(home.path(), "work/clients/b");
+        repo(home.path(), "work/clients/group/c");
+        let found = discover_with(home.path(), None, std::slice::from_ref(&a), &[]);
+        assert_eq!(names(&found), ["b", "c"]);
+    }
+
+    #[test]
+    fn session_workspace_inside_a_repo_points_to_the_repo_parent() {
+        // 세션 작업 폴더가 저장소의 하위 폴더여도 저장소 최상위의 부모를 훑는다.
+        let home = tempfile::tempdir().unwrap();
+        let x = repo(home.path(), "stuff/x");
+        repo(home.path(), "stuff/y");
+        let sub = x.join("app").join("lib");
+        fs::create_dir_all(&sub).unwrap();
+        let found = discover_with(home.path(), None, &[], &[sub]);
+        assert_eq!(names(&found), ["x", "y"]);
+    }
+
+    #[test]
+    fn hint_root_equal_to_home_scans_only_its_children() {
+        // 홈에 바로 놓인 저장소가 힌트면 홈의 자식만 본다(손자는 보지 않는다).
+        let home = tempfile::tempdir().unwrap();
+        let r1 = repo(home.path(), "r1");
+        repo(home.path(), "r2");
+        repo(home.path(), "other/r3");
+        let found = discover_with(home.path(), None, &[r1], &[]);
+        assert_eq!(names(&found), ["r2"]);
+    }
+
+    #[test]
+    fn hint_root_equal_to_drive_root_scans_only_its_children() {
+        let home = tempfile::tempdir().unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        let w = repo(drive.path(), "w1");
+        repo(drive.path(), "w2");
+        repo(drive.path(), "misc/w3");
+        let found = discover_with(home.path(), Some(drive.path()), &[], &[w]);
+        assert_eq!(names(&found), ["w1", "w2"]);
+    }
+
+    #[test]
+    fn missing_hint_paths_are_ignored() {
+        let home = tempfile::tempdir().unwrap();
+        let gone = home.path().join("gone").join("away");
+        assert!(discover_with(home.path(), None, &[], &[gone]).is_empty());
+    }
+
+    #[test]
+    fn hint_roots_are_deduplicated_and_capped() {
+        let base = tempfile::tempdir().unwrap();
+        let mut hints = Vec::new();
+        for i in 0..(MAX_HINT_ROOTS + 5) {
+            let dir = base.path().join(format!("p{i:02}"));
+            hints.push(dir.join("a"));
+            hints.push(dir.join("b"));
+        }
+        let home = tempfile::tempdir().unwrap();
+        let roots = hint_roots(home.path(), &hints);
+        assert_eq!(roots.len(), MAX_HINT_ROOTS);
+        assert_eq!(roots[0], base.path().join("p00"));
+        assert_eq!(roots[1], base.path().join("p01"));
     }
 
     /// `<home>/<rel>/.git` 디렉터리를 만든다.
@@ -255,7 +386,7 @@ mod tests {
         repo(drive.path(), "Documents/GitHub/ignored");
         // 이름 목록에 없는 폴더도 보지 않는다.
         repo(drive.path(), "Windows/ignored2");
-        let found = discover_with(home.path(), Some(drive.path()), &[]);
+        let found = discover_with(home.path(), Some(drive.path()), &[], &[]);
         assert_eq!(names(&found), ["deep", "from-home", "on-drive"]);
     }
 
@@ -263,7 +394,7 @@ mod tests {
     fn drive_root_equal_to_home_is_listed_once() {
         let home = tempfile::tempdir().unwrap();
         repo(home.path(), "git/once");
-        let found = discover_with(home.path(), Some(home.path()), &[]);
+        let found = discover_with(home.path(), Some(home.path()), &[], &[]);
         assert_eq!(names(&found), ["once"]);
     }
 
@@ -273,7 +404,7 @@ mod tests {
         let drive = tempfile::tempdir().unwrap();
         let a = repo(drive.path(), "git/a");
         repo(drive.path(), "git/b");
-        let found = discover_with(home.path(), Some(drive.path()), &[a]);
+        let found = discover_with(home.path(), Some(drive.path()), &[a], &[]);
         assert_eq!(names(&found), ["b"]);
     }
 
