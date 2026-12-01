@@ -457,7 +457,10 @@ pub fn remove_worktree(
     let merged = is_ancestor(&t.main, &source, "HEAD");
     // 합쳐진 브랜치를 못 지웠으면 "안 합쳐서 남김"과 섞지 않고 오류로 알린다. worktree는 이미 지워졌다.
     if merged {
-        let deleted = git_checked(&t.main, &["branch".as_ref(), "-d".as_ref(), t.branch.as_ref()]);
+        let deleted = git_checked(
+            &t.main,
+            &["branch".as_ref(), "-d".as_ref(), t.branch.as_ref()],
+        );
         if let Err(GitError(why)) = deleted {
             return Err(WorktreeOpError::Blocked(format!(
                 "the worktree was removed, but deleting the merged branch '{}' failed: {}",
