@@ -178,6 +178,15 @@ class BoardController extends ChangeNotifier {
     _focus(s);
   }
 
+  /// 크게 보기 탭을 끌어 [paneId] 칸의 [edge]에 놓았다 (DESIGN.md 8.1 "탭 끌어다 나누기").
+  /// 나누기·옮기기·바꾸기는 [SplitLayout.dropAt]이 하고, 바뀌었으면 그 세션이 지금 세션이 된다.
+  void dropTab(int paneId, Session s, DropEdge edge) {
+    final layout = split;
+    if (layout == null || layout.dropAt(paneId, s.key, edge) == null) return;
+    _closedTabs.remove(s.key);
+    _focus(s);
+  }
+
   /// 분할 칸을 닫는다(세션은 그대로). 활성 칸 세션이 빠지면 활성 칸, 아니면 다른 칸의 세션이 지금 세션이 되고,
   /// 세션이 있는 칸이 없으면 보드로 돌아간다. 한 칸뿐이면 크게 보기를 닫는다.
   /// [sessionOf]는 화면이 owned 세션의 id 교체 틈에 마지막 모습을 이어 줄 때 넘긴다.

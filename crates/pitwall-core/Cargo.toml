@@ -10,6 +10,7 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+base64 = "0.23.1"
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "serde", "std"] }
 dunce = "1.0.5"
 memchr = "2.8.3"
@@ -21,7 +22,11 @@ sha2 = "0.11.1"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["sync", "time"] }
 toml = "1.2.1"
+ureq = { version = "3.5.1", default-features = false, features = ["native-tls-no-default"] }
 uuid = { version = "1.29.2", features = ["v4", "serde"] }
+
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3.6.3", default-features = false, features = ["windows-native"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"

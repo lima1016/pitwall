@@ -2,6 +2,7 @@
 // 키를 하나 더하면 두 사전 모두 구현해야 컴파일된다 (빠진 키는 컴파일 오류).
 // 화면은 `L.키`로 지금 언어의 사전을 읽는다. 언어를 바꾸는 것은 `setLanguage` 하나뿐이다.
 
+import '../api/accounts_types.dart';
 import '../api/types.dart';
 import 'en.dart';
 import 'ko.dart';
@@ -394,16 +395,13 @@ abstract class Strings {
   String get petQuickOpen;
   String get petEnabled;
   String get petEnabledHint;
-  String get petPosition;
-  String get petPosSidebar;
-  String get petPosCorner;
-  String get petPosFree;
   String get petDragHint;
   String get petSize;
+  String get petFade;
+  String petFadeValue(int percent) => '$percent%';
   String petSizeValue(int px) => '${px}px';
 
   /// 사이드바 아래 위치에서 고른 크기가 사이드바 폭보다 클 때의 안내.
-  String petSizeSidebarCap(int px);
   String get petBubble;
   String get petBubbleHint;
   String get petList;
@@ -460,7 +458,6 @@ abstract class Strings {
   // 상단 바
   String get sidebarCollapse;
   String get sidebarExpand;
-  String get soon;
   String get newSession;
   String get inboxTitle;
   String inboxWaiting(int n);
@@ -481,13 +478,51 @@ abstract class Strings {
   String get settingsNotifyHint;
   String get settingsServerAddress;
   String get settingsServerVersion;
-  String get settingsServerOwned;
-  String get settingsYes;
-  String get settingsNo;
+  String get settingsServerOnClose;
+  String get settingsServerStops;
+  String get settingsServerStopsHint;
+  String get settingsServerKeeps;
+  String get settingsServerKeepsHint;
   String get settingsNotConnected;
   final settingsGithub = 'GitHub';
-  String get settingsGithubHint;
   String get settingsConnect;
+  // 연결된 계정 (DESIGN.md M6.5)
+  final accGitlab = 'GitLab';
+  final accJira = 'Jira';
+  String get accGithubHint;
+  String get accGhMissing;
+  String get accGhLoggedOut;
+  String get accGhEnterprise;
+  String get accGhHostError;
+  String get accGitlabHint;
+  String get accJiraHint;
+  String get accAdd;
+  String get accRecheck;
+  String get accDisconnect;
+  String get accReplaceToken;
+  String get accNone;
+  String get accChecking;
+  String get accNotChecked;
+  String get accInsecure;
+  String get accNoServer;
+  String get accLoadFailed;
+  String accDisconnectTitle(String name);
+  String get accDisconnectBody;
+  String get accAddGitlab;
+  String get accAddJira;
+  String accReplaceTitle(String name);
+  String get accUrl;
+  String get accEmail;
+  String get accToken;
+  String get accLabel;
+  String get accJiraCloud;
+  String get accJiraServer;
+  String get accAllowInsecure;
+  String get accTokenWhere;
+  String get accGitlabScope;
+  String get accJiraServerPat;
+  String get accTokenStored;
+  String accCheckMessage(AccountCheck c);
   String get settingsGeneralDesc;
   String get settingsNotifyDesc;
   String get settingsServerDesc;

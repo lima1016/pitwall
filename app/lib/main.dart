@@ -193,12 +193,7 @@ class PitwallApp extends StatelessWidget {
               fit: StackFit.expand,
               children: [
                 body,
-                // 사이드바를 접으면 펫의 "사이드바 아래" 자리는 창 왼쪽 아래 구석이 된다.
-                ListenableBuilder(
-                  listenable: Listenable.merge([?tree]),
-                  builder: (context, _) =>
-                      PetLayer(pet: pet, sidebarWidth: (tree?.collapsed ?? false) ? 0 : Sidebar.width),
-                ),
+                PetLayer(pet: pet),
               ],
             ),
           );

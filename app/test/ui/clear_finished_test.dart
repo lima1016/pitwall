@@ -36,6 +36,24 @@ void main() {
     expect(c.dismissals, ['endd2222', 'fail3333', 'stop4444']);
   });
 
+  testWidgets('버튼은 보드 머리줄에 하나: 프로젝트 묶음 머리줄 안이 아니라 제목과 같은 머리줄', (tester) async {
+    await pumpApp(
+      tester,
+      sessions: [
+        session('endd2222', status: Status.ended),
+        session('webe3333', project: 'p2', workspace: r'C:\work\web', status: Status.failed),
+      ],
+    );
+    expect(find.byKey(_clear), findsOneWidget);
+    for (final id in ['p1', 'p2']) {
+      expect(find.descendant(of: find.byKey(ValueKey('board-project-$id')), matching: find.byKey(_clear)), findsNothing);
+    }
+    final title = tester.getRect(find.byKey(const ValueKey('board-title')));
+    final first = tester.getRect(find.byKey(const ValueKey('board-project-p1')));
+    expect(tester.getRect(find.byKey(_clear)).top, lessThan(first.top), reason: '프로젝트 묶음보다 위(보드 머리줄)');
+    expect(tester.getRect(find.byKey(_clear)).bottom, greaterThan(title.top - 40));
+  });
+
   testWidgets('끝난 세션이 없으면(응답 완료만) 버튼이 없다', (tester) async {
     await pumpApp(tester, sessions: [session('idle1111', status: Status.idle)]);
     expect(find.byKey(_clear), findsNothing);
