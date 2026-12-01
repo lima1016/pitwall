@@ -23,6 +23,9 @@ abstract interface class PtyView {
 
   /// 화면을 지운다. 다시 연결해서 서버 링버퍼부터 다시 받을 때 부른다.
   void reset();
+
+  /// 키 입력 포커스를 잡는다 (파일 탭 [@ 세션에 넣기] 뒤, DESIGN.md 8.1 "오른쪽 패널 파일 탭").
+  void focus();
 }
 
 /// 열린 소켓으로 메시지 하나를 보낸다. 보냈으면 true.
@@ -168,6 +171,13 @@ class PtyHub {
   /// 키 입력. 연결이 없으면 보내지 못하고 false.
   bool input(String tag, String data) =>
       _send?.call({'type': 'pty.input', 'session_id': tag, 'data': data}) ?? false;
+
+  /// 그 터미널 화면에 포커스를 옮긴다. 화면이 없으면 아무것도 하지 않는다.
+  void focus(String tag) {
+    for (final v in [...?_entries[tag]?.views]) {
+      v.focus();
+    }
+  }
 
   bool resize(String tag, int cols, int rows) {
     _entries[tag]?.lastSize = (cols, rows);

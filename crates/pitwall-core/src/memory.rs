@@ -4,7 +4,7 @@
 //! - 요청 경로: 프로젝트 루트 기준 상대 경로, `/` 구분. [`check_rel_path`]
 //! - 실제 경로: 링크를 푼 경로도 프로젝트 안의 허용된 경로여야 한다. [`resolve`]
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -118,6 +118,27 @@ fn is_device_name(segment: &str) -> bool {
 
 /// 요청 경로 검사. 파일 시스템을 보지 않는다 (지워진 파일의 감시 이벤트에도 쓴다).
 pub fn check_rel_path(rel: &str) -> Result<(), PathError> {
+    let segments = check_rel_segments(rel)?;
+    let allowed = match segments.as_slice() {
+        [name] => ROOT_FILES.iter().any(|f| eq_name(f, name)),
+        // `.claude` + 폴더 (MAX_DEPTH - 1)단계 + 파일: 목록([`walk`])이 읽는 깊이와 같다.
+        [dir, first, ..] => {
+            eq_name(dir, CLAUDE_DIR)
+                && !eq_name(first, WORKTREES_DIR)
+                && segments.len() <= MAX_DEPTH + 1
+        }
+        [] => false,
+    };
+    if allowed {
+        Ok(())
+    } else {
+        Err(PathError::NotAllowed)
+    }
+}
+
+/// 허용 목록과 상관없는 상대 경로 모양 검사. 통과하면 `/`로 나눈 조각들.
+/// 메모리 API와 파일 API(`crate::files`)가 같이 쓴다.
+pub fn check_rel_segments(rel: &str) -> Result<Vec<&str>, PathError> {
     if rel.is_empty() {
         return Err(PathError::Empty);
     }
@@ -141,21 +162,7 @@ pub fn check_rel_path(rel: &str) -> Result<(), PathError> {
             return Err(PathError::Invalid);
         }
     }
-    let allowed = match segments.as_slice() {
-        [name] => ROOT_FILES.iter().any(|f| eq_name(f, name)),
-        // `.claude` + 폴더 (MAX_DEPTH - 1)단계 + 파일: 목록([`walk`])이 읽는 깊이와 같다.
-        [dir, first, ..] => {
-            eq_name(dir, CLAUDE_DIR)
-                && !eq_name(first, WORKTREES_DIR)
-                && segments.len() <= MAX_DEPTH + 1
-        }
-        [] => false,
-    };
-    if allowed {
-        Ok(())
-    } else {
-        Err(PathError::NotAllowed)
-    }
+    Ok(segments)
 }
 
 /// 감시 이벤트용: 절대 경로를 허용된 상대 경로로 바꾼다. 허용되지 않으면 None.
@@ -205,12 +212,16 @@ fn resolve(root: &Path, rel: &str) -> Result<Target, MemoryError> {
     Ok(target)
 }
 
-/// 텍스트면 내용. 아니면 이유.
-fn read_text(path: &Path) -> Result<Result<String, SkipReason>, MemoryError> {
+/// 텍스트면 내용. 아니면 이유. 파일 API도 같이 쓴다.
+pub(crate) fn read_text(path: &Path) -> Result<Result<String, SkipReason>, MemoryError> {
     if std::fs::metadata(path)?.len() > MAX_FILE_BYTES {
         return Ok(Err(SkipReason::TooLarge));
     }
-    let bytes = std::fs::read(path)?;
+    // 크기를 본 뒤 파일이 커져도 한도 + 1바이트까지만 읽는다.
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(MAX_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_FILE_BYTES {
         return Ok(Err(SkipReason::TooLarge));
     }
@@ -347,7 +358,7 @@ pub fn write(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::fs;
 
@@ -680,7 +691,7 @@ mod tests {
     // ---- 링크로 탈출하기 ----
 
     /// 파일 심볼릭 링크. Windows에서 권한(개발자 모드)이 없으면 None.
-    fn file_link(target: &Path, link: &Path) -> Option<()> {
+    pub(crate) fn file_link(target: &Path, link: &Path) -> Option<()> {
         #[cfg(unix)]
         let r = std::os::unix::fs::symlink(target, link);
         #[cfg(windows)]
@@ -695,7 +706,7 @@ mod tests {
     }
 
     /// 디렉터리 링크. Windows는 관리자 권한이 필요 없는 junction을 쓴다.
-    fn dir_link(target: &Path, link: &Path) {
+    pub(crate) fn dir_link(target: &Path, link: &Path) {
         #[cfg(unix)]
         std::os::unix::fs::symlink(target, link).unwrap();
         #[cfg(windows)]

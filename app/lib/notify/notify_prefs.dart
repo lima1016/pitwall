@@ -1,5 +1,7 @@
 // 알림 설정 읽기 (DESIGN.md 5장 `config.toml`, 8.1 "알림 (앱)" 설정).
-// 서버에 설정 API가 없어 앱이 runtime.json과 같은 폴더의 config.toml을 읽기만 한다. 절대 쓰지 않는다.
+// 사용자가 설정 창에서 바꾼 값은 앱 설정(`app_settings.json` `notifications`)에 있고 그것이 앞선다.
+// 바꾼 적 없는 값은 runtime.json과 같은 폴더의 config.toml을 읽는다. config.toml은 절대 쓰지 않는다
+// (서버가 프로젝트를 저장할 때 통째로 다시 쓰므로 앱이 쓴 값이 사라질 수 있다).
 // TOML 전체가 아니라 `[notifications]` 표의 `키 = true|false`와 최상위 `notifications.키 = …`만 읽는다.
 // 못 읽는 것은 모두 기본값으로 떨어지고 예외를 밖으로 내지 않는다.
 
@@ -7,6 +9,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../api/runtime.dart';
+import '../settings/app_settings.dart';
 import 'notify_rules.dart';
 
 /// runtime.json과 같은 폴더의 config.toml (`PITWALL_HOME`, 아니면 `~/.pitwall`). 위치를 모르면 null.
@@ -17,8 +20,20 @@ File? configFile(Map<String, String> env) {
   return File('${runtime.parent.path}${sep}config.toml');
 }
 
-/// 이 프로세스 환경 기준으로 읽는다.
-NotifyPrefs readNotifyPrefsFromEnvironment() => readNotifyPrefs(configFile(Platform.environment));
+/// 이 프로세스 환경 기준으로 읽는다 (앱 설정 + config.toml).
+NotifyPrefs readNotifyPrefsFromEnvironment() =>
+    effectiveNotifyPrefs(SettingsStore.forEnvironment(), configFile(Platform.environment));
+
+/// 실제로 쓰는 값: 앱 설정 > config.toml > 기본(켬). 알릴 때마다 다시 읽어 바꾼 값이 바로 적용된다.
+NotifyPrefs effectiveNotifyPrefs(SettingsStore store, File? config) {
+  final base = readNotifyPrefs(config);
+  final o = store.loadNotifyOverrides();
+  return NotifyPrefs(
+    needsPermission: o['needs_permission'] ?? base.needsPermission,
+    needsInput: o['needs_input'] ?? base.needsInput,
+    done: o['done'] ?? base.done,
+  );
+}
 
 NotifyPrefs readNotifyPrefs(File? file) {
   if (file == null) return NotifyPrefs.defaults;
