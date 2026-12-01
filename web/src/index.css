@@ -293,7 +293,7 @@ code,
   transition: background-color 0.12s ease;
 }
 .nav li:hover,
-.nav li:focus-within,
+.nav li:has(:focus-visible),
 .nav li.menu-open {
   background: var(--fill-hover);
 }
@@ -421,7 +421,7 @@ code,
   transition: opacity 0.12s ease;
 }
 .nav li:hover .nav-actions,
-.nav li:focus-within .nav-actions,
+.nav li:has(:focus-visible) .nav-actions,
 .nav li.menu-open .nav-actions {
   opacity: 1;
   pointer-events: auto;
@@ -429,9 +429,9 @@ code,
 .nav li:hover .nav-count,
 .nav li:hover .nav-waiting,
 .nav li:hover .nav-dots,
-.nav li:focus-within .nav-count,
-.nav li:focus-within .nav-waiting,
-.nav li:focus-within .nav-dots,
+.nav li:has(:focus-visible) .nav-count,
+.nav li:has(:focus-visible) .nav-waiting,
+.nav li:has(:focus-visible) .nav-dots,
 .nav li.menu-open .nav-count,
 .nav li.menu-open .nav-waiting,
 .nav li.menu-open .nav-dots {

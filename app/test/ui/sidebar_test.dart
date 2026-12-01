@@ -234,6 +234,19 @@ void main() {
       expect(opacityOf(tester, 'p1'), 1);
     });
 
+    // 메뉴가 닫히면 포커스가 [⋯]로 돌아온다. 마우스로 쓴 포커스는 줄을 켜 두지 않는다.
+    testWidgets('마우스로 [⋯] 메뉴를 열고 닫은 뒤 다른 줄에 올리면 앞 줄은 꺼진다', (tester) async {
+      await pumpSidebar(tester);
+      await openMenu(tester, 'p1');
+      await hover(tester, find.text(ko.projectsNewSessionMenu)); // 메뉴 위로 옮겨도 메뉴가 열려 있으면 켜져 있다
+      expect(opacityOf(tester, 'p1'), 1);
+      await tester.tapAt(tester.getTopLeft(find.byType(Sidebar)) + const Offset(100, 600)); // 바깥을 눌러 닫는다
+      await tester.pumpAndSettle();
+      await hover(tester, row('p2'));
+      expect(opacityOf(tester, 'p1'), 0);
+      expect(opacityOf(tester, 'p2'), 1);
+    });
+
     testWidgets('보내는 중인 프로젝트의 [▶]는 막힌다', (tester) async {
       final gate = Completer<void>();
       final slow = await pumpSidebar(tester, make: () => _SlowQuick(gate)) as _SlowQuick;
