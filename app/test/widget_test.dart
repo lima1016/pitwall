@@ -142,6 +142,7 @@ Session session(
   String? tag,
   bool stale = false,
   String workspace = r'C:\git\app',
+  int? context,
 }) => Session(
   id: id,
   projectId: project,
@@ -155,6 +156,7 @@ Session session(
   stale: stale,
   startedAt: null,
   updatedAt: null,
+  contextPercent: context,
 );
 
 const projects = [

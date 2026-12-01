@@ -1,0 +1,320 @@
+//! `pitwall statusline`: owned 세션의 statusLine 명령 (DESIGN.md 4.5 "세션 컨텍스트").
+//!
+//! Claude Code가 상태 줄을 그릴 때 이 명령을 실행하고 stdin으로 JSON을 준다.
+//! 1. 그중 `session_id`와 `context_window.used_percentage`만 서버에 보낸다(짧은 타임아웃, 실패는 무시).
+//! 2. 사용자가 원래 쓰던 statusLine 명령이 있으면 같은 stdin으로 실행하고 그 출력을 그대로 내보낸다.
+//!    `--settings`의 statusLine이 사용자 설정을 덮으므로, 이어 실행하지 않으면 사용자 상태 줄이 사라진다.
+//!
+//! 어떤 경우에도 Claude Code를 막지 않는다: 오류는 삼키고, 출력이 없으면 상태 줄이 빌 뿐이다.
+
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+use crate::runtime::{self, Runtime};
+use crate::server::TAG_HEADER;
+
+/// stdin 최대 크기. statusLine 입력은 작다.
+const MAX_INPUT: u64 = 1024 * 1024;
+/// 서버 전송 타임아웃. 상태 줄을 늦추지 않게 짧게.
+const SEND_TIMEOUT: Duration = Duration::from_millis(300);
+/// 사용자 statusLine 실행 한도. 넘으면 끊고 아무것도 내보내지 않는다.
+pub const CHAIN_TIMEOUT: Duration = Duration::from_secs(5);
+/// 사용자 statusLine 출력 최대 크기.
+const MAX_OUTPUT: usize = 64 * 1024;
+
+/// statusLine 입력에서 쓰는 것만.
+#[derive(Debug, PartialEq)]
+pub struct Input {
+    pub session_id: String,
+    /// 0~100. 아직 모르면 None (문서: 세션 초기에는 `null`일 수 있다).
+    pub used_percentage: Option<f64>,
+    /// 사용자 statusLine을 찾을 프로젝트 폴더: `workspace.project_dir`, 없으면 `cwd`.
+    pub project_dir: Option<PathBuf>,
+}
+
+pub fn parse(body: &[u8]) -> Option<Input> {
+    let v: Value = serde_json::from_slice(body).ok()?;
+    let session_id = v.get("session_id")?.as_str()?.to_owned();
+    if session_id.is_empty() {
+        return None;
+    }
+    let used_percentage = v
+        .get("context_window")
+        .and_then(|c| c.get("used_percentage"))
+        .and_then(Value::as_f64);
+    let project_dir = v
+        .get("workspace")
+        .and_then(|w| w.get("project_dir"))
+        .or_else(|| v.get("cwd"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    Some(Input {
+        session_id,
+        used_percentage,
+        project_dir,
+    })
+}
+
+/// pitwall 자신의 statusline 명령인지 (재귀 방지).
+fn is_self(cmd: &str) -> bool {
+    let lower = cmd.to_ascii_lowercase();
+    lower.contains("pitwall") && lower.trim_end().ends_with(" statusline")
+}
+
+/// 설정 파일 하나에서 statusLine 명령. `type`이 `command`이고 비어 있지 않고 pitwall 자신이 아닐 때만.
+fn command_in(file: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(file).ok()?;
+    let v: Value = serde_json::from_str(&text).ok()?;
+    let sl = v.get("statusLine")?;
+    if sl.get("type").and_then(Value::as_str) != Some("command") {
+        return None;
+    }
+    let cmd = sl.get("command")?.as_str()?.trim();
+    (!cmd.is_empty() && !is_self(cmd)).then(|| cmd.to_owned())
+}
+
+/// 사용자가 원래 쓰던 statusLine 명령. Claude Code 우선순위대로
+/// `<project>/.claude/settings.local.json` → `<project>/.claude/settings.json` → 사용자 설정.
+pub fn user_command(project_dir: Option<&Path>, claude_home: Option<&Path>) -> Option<String> {
+    let mut files = Vec::new();
+    if let Some(p) = project_dir {
+        files.push(p.join(".claude").join("settings.local.json"));
+        files.push(p.join(".claude").join("settings.json"));
+    }
+    if let Some(h) = claude_home {
+        files.push(h.join("settings.json"));
+    }
+    files.iter().find_map(|f| command_in(f))
+}
+
+/// Claude Code와 같은 셸: Windows는 Git Bash(없으면 PowerShell), 그 밖은 `sh`.
+fn shell(cmd: &str) -> std::process::Command {
+    if cfg!(windows) {
+        match git_bash() {
+            Some(bash) => {
+                let mut c = pitwall_core::process::command(bash);
+                c.arg("-c").arg(cmd);
+                c
+            }
+            None => {
+                let mut c = pitwall_core::process::command("powershell");
+                c.args(["-NoProfile", "-NonInteractive", "-Command", cmd]);
+                c
+            }
+        }
+    } else {
+        let mut c = pitwall_core::process::command("sh");
+        c.arg("-c").arg(cmd);
+        c
+    }
+}
+
+/// `CLAUDE_CODE_GIT_BASH_PATH`, 없으면 PATH의 `bash`. `System32\bash.exe`(WSL)는 Git Bash가 아니라 뺀다.
+fn git_bash() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("CLAUDE_CODE_GIT_BASH_PATH").map(PathBuf::from)
+        && p.is_file()
+    {
+        return Some(p);
+    }
+    let found = pitwall_core::pty::find_program("bash")?;
+    let lower = found.to_string_lossy().to_ascii_lowercase();
+    (!lower.contains("\\system32\\") && !lower.contains("/system32/")).then_some(found)
+}
+
+/// `cmd`를 셸로 실행하고 `input`을 stdin으로 준다. 정상 종료면 stdout, 아니면(실패·시간 초과) None.
+pub fn run_chain(cmd: &str, input: &[u8], timeout: Duration) -> Option<Vec<u8>> {
+    let mut child = shell(cmd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut stdin = child.stdin.take()?;
+    let data = input.to_vec();
+    // 명령이 stdin을 다 읽지 않아도 막히지 않게 따로 쓴다.
+    let writer = std::thread::spawn(move || {
+        let _ = stdin.write_all(&data);
+    });
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let _ = (&mut stdout).take(MAX_OUTPUT as u64).read_to_end(&mut out);
+        out
+    });
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break Some(s),
+            Ok(None) if start.elapsed() < timeout => std::thread::sleep(Duration::from_millis(10)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    // 실패·시간 초과면 출력을 기다리지 않는다: 셸을 끊어도 그 자식(예: sleep)이 출력 통로를 쥐고 있을 수 있다.
+    // 남은 스레드는 프로세스가 끝날 때 함께 끝난다(`pitwall statusline`은 곧 끝나는 짧은 프로세스다).
+    if !status.is_some_and(|s| s.success()) {
+        return None;
+    }
+    let _ = writer.join();
+    reader.join().ok()
+}
+
+/// 서버에 사용률을 알린다. 실패는 무시한다.
+fn report(rt: &Runtime, input: &Input, tag: Option<&str>) {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(SEND_TIMEOUT))
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let body = serde_json::json!({
+        "session_id": input.session_id,
+        "used_percentage": input.used_percentage,
+    });
+    let mut req = agent
+        .post(format!("http://127.0.0.1:{}/statusline", rt.port))
+        .header("Authorization", format!("Bearer {}", rt.token))
+        .content_type("application/json");
+    if let Some(tag) = tag {
+        req = req.header(TAG_HEADER, tag);
+    }
+    let _ = req.send(body.to_string());
+}
+
+pub fn run() {
+    let mut body = Vec::new();
+    if std::io::stdin()
+        .take(MAX_INPUT + 1)
+        .read_to_end(&mut body)
+        .is_err()
+        || body.len() as u64 > MAX_INPUT
+    {
+        return;
+    }
+    let input = parse(&body);
+    if let (Some(input), Some(rt)) = (&input, Runtime::read(&runtime::path())) {
+        let tag = std::env::var(pitwall_core::pty::SESSION_TAG_ENV).ok();
+        report(
+            &rt,
+            input,
+            tag.as_deref().map(str::trim).filter(|t| !t.is_empty()),
+        );
+    }
+    let project = input.as_ref().and_then(|i| i.project_dir.clone());
+    let home = pitwall_core::paths::claude_home();
+    if let Some(cmd) = user_command(project.as_deref(), home.as_deref())
+        && let Some(out) = run_chain(&cmd, &body, CHAIN_TIMEOUT)
+    {
+        let mut stdout = std::io::stdout().lock();
+        let _ = stdout.write_all(&out);
+        let _ = stdout.flush();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_reads_session_percent_and_project() {
+        let i = parse(
+            br#"{"session_id":"abc","cwd":"/w/sub","workspace":{"project_dir":"/w"},
+                 "context_window":{"used_percentage":71.5,"context_window_size":200000}}"#,
+        )
+        .unwrap();
+        assert_eq!(i.session_id, "abc");
+        assert_eq!(i.used_percentage, Some(71.5));
+        assert_eq!(i.project_dir, Some(PathBuf::from("/w")));
+
+        // 사용률이 아직 null이거나 없으면 None, project_dir이 없으면 cwd.
+        let i =
+            parse(br#"{"session_id":"abc","cwd":"/w","context_window":{"used_percentage":null}}"#)
+                .unwrap();
+        assert_eq!(i.used_percentage, None);
+        assert_eq!(i.project_dir, Some(PathBuf::from("/w")));
+
+        assert_eq!(parse(b"not json"), None);
+        assert_eq!(
+            parse(br#"{"cwd":"/w"}"#),
+            None,
+            "session_id가 없으면 보내지 않는다"
+        );
+    }
+
+    fn write(path: &Path, json: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, json).unwrap();
+    }
+
+    #[test]
+    fn user_command_follows_claude_precedence_and_skips_self() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("app");
+        let home = dir.path().join("claude");
+        let cmd = |c: &str| format!(r#"{{"statusLine":{{"type":"command","command":"{c}"}}}}"#);
+
+        assert_eq!(user_command(Some(&project), Some(&home)), None);
+        write(&home.join("settings.json"), &cmd("user-line"));
+        assert_eq!(
+            user_command(Some(&project), Some(&home)).as_deref(),
+            Some("user-line")
+        );
+        write(&project.join(".claude/settings.json"), &cmd("project-line"));
+        assert_eq!(
+            user_command(Some(&project), Some(&home)).as_deref(),
+            Some("project-line")
+        );
+        write(
+            &project.join(".claude/settings.local.json"),
+            &cmd("local-line"),
+        );
+        assert_eq!(
+            user_command(Some(&project), Some(&home)).as_deref(),
+            Some("local-line")
+        );
+
+        // pitwall 자신과 command가 아닌 것은 건너뛰고 다음 순서로.
+        write(
+            &project.join(".claude/settings.local.json"),
+            &cmd("\\\"C:/Users/u/.pitwall/pitwall-hook.exe\\\" statusline"),
+        );
+        write(
+            &project.join(".claude/settings.json"),
+            r#"{"statusLine":{"type":"static","command":"x"}}"#,
+        );
+        assert_eq!(
+            user_command(Some(&project), Some(&home)).as_deref(),
+            Some("user-line")
+        );
+        // 깨진 파일은 없는 것으로.
+        write(&home.join("settings.json"), "{ broken");
+        assert_eq!(user_command(Some(&project), Some(&home)), None);
+    }
+
+    #[test]
+    fn chain_passes_stdin_and_returns_stdout() {
+        let out = run_chain("cat", br#"{"session_id":"abc"}"#, Duration::from_secs(10)).unwrap();
+        assert_eq!(String::from_utf8_lossy(&out), r#"{"session_id":"abc"}"#);
+        let out = run_chain("echo hello", b"", Duration::from_secs(10)).unwrap();
+        assert_eq!(String::from_utf8_lossy(&out).trim(), "hello");
+    }
+
+    #[test]
+    fn chain_failure_or_timeout_gives_nothing() {
+        assert_eq!(run_chain("exit 3", b"", Duration::from_secs(10)), None);
+        let start = Instant::now();
+        assert_eq!(run_chain("sleep 10", b"", Duration::from_millis(300)), None);
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            start.elapsed()
+        );
+    }
+}
