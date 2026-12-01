@@ -7,6 +7,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pitwall_app/api/hooks_types.dart';
 import 'package:pitwall_app/api/pty.dart';
 import 'package:pitwall_app/api/runtime.dart';
 import 'package:pitwall_app/api/types.dart';
@@ -26,6 +27,12 @@ class FakeServer {
   /// GET이 아닌 요청 (권한 응답, 중지, 지우기).
   final writes = <({String method, String path, Object? body})>[];
   int writeStatus = HttpStatus.noContent;
+
+  /// 있으면 성공한 쓰기 응답 본문 (hook 설치 응답).
+  Object? writeBody;
+
+  /// `GET /api/hooks/status` 본문. null이면 404.
+  Object? hooksStatus = {'state': 'missing', 'settings_path': r'C:\Users\u\.claude\settings.json'};
 
   /// 있으면 쓰기 응답을 이 신호까지 미룬다 (보내는 중 상태 확인용).
   Completer<void>? holdWrites;
@@ -78,6 +85,9 @@ class FakeServer {
       if (writeStatus >= 400) {
         r.response.headers.contentType = ContentType.json;
         r.response.write(jsonEncode({'error': 'server says no'}));
+      } else if (writeBody case final b?) {
+        r.response.headers.contentType = ContentType.json;
+        r.response.write(jsonEncode(b));
       }
       await r.response.close();
       return;
@@ -85,6 +95,7 @@ class FakeServer {
     final body = switch (r.uri.path) {
       '/api/projects' => projects,
       '/api/sessions' => sessions,
+      '/api/hooks/status' => hooksStatus,
       _ => null,
     };
     if (body == null) {
@@ -201,7 +212,8 @@ void main() {
   test('활동만 바뀐 upsert는 전체 알림만 울리고 shell(사이드바·상단 바)은 울리지 않는다 (DESIGN.md M6.7)', () async {
     writeRuntime(server.port);
     final c = make()..start();
-    await until(() => c.status == ConnectionStatus.open && c.board.sessions.isNotEmpty);
+    // 연결 직후 hook 상태 읽기(#40)가 끝난 뒤부터 센다.
+    await until(() => c.status == ConnectionStatus.open && c.board.sessions.isNotEmpty && c.hooks != null);
     var all = 0, shell = 0;
     c.addListener(() => all++);
     c.shell.addListener(() => shell++);
@@ -230,6 +242,18 @@ void main() {
     server.push({'type': 'session.removed', 'session_id': 's2'});
     await until(() => all == 5, what: 'remove');
     expect(shell, 4);
+  });
+
+  test('연결되면 hook 상태를 읽는다(#40). 서버가 모르면(404) null이라 카드를 그리지 않는다', () async {
+    writeRuntime(server.port);
+    final c = make()..start();
+    await until(() => c.hooks != null, what: 'hooks');
+    expect(c.hooks!.state, HookState.missing);
+    expect(server.writes, isEmpty, reason: '상태 읽기는 쓰지 않는다');
+
+    server.hooksStatus = null;
+    await c.refreshHooks();
+    expect(c.hooks, isNull);
   });
 
   test('모르는 project_id의 세션이 오면 프로젝트 목록을 다시 받는다', () async {

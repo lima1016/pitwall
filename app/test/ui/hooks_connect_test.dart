@@ -1,0 +1,114 @@
+// Claude Code hook 연결 (DESIGN.md 4.1 "앱에서 연결하기", 8.1 "Claude Code 연결 카드", #40).
+// 카드는 missing/outdated일 때만, 미리 보기를 여는 것만으로는 쓰지 않고 [추가]를 눌러야 설치 1건.
+// 설정 창 [연결 해제]는 확인 창에서 눌러야 1건.
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:pitwall_app/api/hooks_types.dart';
+import 'package:pitwall_app/i18n/ko.dart';
+
+import '../widget_test.dart' show pumpApp;
+
+const _path = r'C:\Users\u\.claude\settings.json';
+const _card = ValueKey('hooks-connect-card');
+
+HookPreview _preview({bool update = false}) => HookPreview(
+  settingsPath: _path,
+  backup: true,
+  changes: [
+    HookChange(event: 'SessionStart', command: '"C:/pitwall/pitwall.exe" hook SessionStart', update: update),
+    HookChange(event: 'Stop', command: '"C:/pitwall/pitwall.exe" hook Stop', update: update),
+  ],
+);
+
+void main() {
+  testWidgets('상태를 모르거나 installed면 카드가 없다', (tester) async {
+    final c = await pumpApp(tester);
+    expect(find.byKey(_card), findsNothing);
+    c.debugSetHooks(const HookStatus(state: HookState.installed, settingsPath: _path));
+    await tester.pump();
+    expect(find.byKey(_card), findsNothing);
+  });
+
+  testWidgets('missing이면 연결 카드, outdated면 다시 연결 제목', (tester) async {
+    final c = await pumpApp(tester);
+    c.debugSetHooks(const HookStatus(state: HookState.missing, settingsPath: _path));
+    await tester.pump();
+    expect(find.byKey(_card), findsOneWidget);
+    expect(find.text(ko.hooksCardTitle), findsOneWidget);
+    c.debugSetHooks(const HookStatus(state: HookState.outdated, settingsPath: _path));
+    await tester.pump();
+    expect(find.text(ko.hooksCardTitleOutdated), findsOneWidget);
+  });
+
+  testWidgets('[연결하기] → 미리 보기만으로는 쓰지 않는다. [취소]면 0건, [추가]면 1건 후 카드가 사라진다', (tester) async {
+    final c = await pumpApp(tester);
+    c.hookPreview = _preview();
+    c.debugSetHooks(const HookStatus(state: HookState.missing, settingsPath: _path));
+    await tester.pump();
+
+    await tester.tap(find.byKey(const ValueKey('hooks-connect')));
+    await tester.pumpAndSettle();
+    expect(find.text(ko.hooksPreviewTitle), findsOneWidget);
+    expect(find.byKey(const ValueKey('hooks-change-SessionStart')), findsOneWidget);
+    expect(find.text(ko.hooksBackupNote), findsOneWidget);
+    expect(c.hookWrites, isEmpty);
+
+    await tester.tap(find.text(ko.permCancel));
+    await tester.pumpAndSettle();
+    expect(c.hookWrites, isEmpty);
+
+    await tester.tap(find.byKey(const ValueKey('hooks-connect')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('hooks-add')));
+    await tester.pumpAndSettle();
+    expect(c.hookWrites, ['install']);
+    expect(find.byKey(const ValueKey('hooks-done')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('hooks-close')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(_card), findsNothing);
+  });
+
+  testWidgets('바뀔 것이 없으면 [추가]가 꺼져 있다', (tester) async {
+    final c = await pumpApp(tester);
+    c.hookPreview = const HookPreview(settingsPath: _path, changes: [], backup: true);
+    c.debugSetHooks(const HookStatus(state: HookState.outdated, settingsPath: _path));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('hooks-connect')));
+    await tester.pumpAndSettle();
+    expect(find.text(ko.hooksNoChanges), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('hooks-add')), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(c.hookWrites, isEmpty);
+  });
+
+  testWidgets('설정 창: 상태 줄, [연결 해제]는 확인 창에서 눌러야 1건', (tester) async {
+    final c = await pumpApp(tester);
+    c.debugSetHooks(const HookStatus(state: HookState.installed, settingsPath: _path));
+    await tester.tap(find.byKey(const ValueKey('topbar-settings')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    await tester.ensureVisible(find.byKey(const ValueKey('settings-claude')));
+    expect(find.text(ko.hooksStateInstalled), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('hooks-disconnect')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text(ko.hooksDisconnectConfirm), findsOneWidget);
+    await tester.tap(find.text(ko.permCancel).last);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(c.hookWrites, isEmpty);
+
+    await tester.tap(find.byKey(const ValueKey('hooks-disconnect')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.byKey(const ValueKey('hooks-disconnect-confirm')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(c.hookWrites, ['uninstall']);
+    expect(find.text(ko.hooksStateMissing), findsOneWidget);
+  });
+}

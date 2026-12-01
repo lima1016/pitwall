@@ -11,6 +11,7 @@ import '../theme/tokens.dart';
 import 'common.dart';
 import 'dashboard.dart';
 import 'focus_screen.dart';
+import 'hooks_connect.dart';
 import 'permission_actions.dart';
 import 'project_home.dart';
 import 'session_card.dart';
@@ -56,7 +57,14 @@ class MainArea extends StatelessWidget {
       body = ProjectHome(key: ValueKey('home-${pr.id}'), controller: controller, project: pr);
     } else {
       leading = _BoardHeader(controller: controller);
-      body = BoardGrid(controller: controller);
+      // hook이 없거나 경로가 낡았으면 보드(빈 상태 포함) 위에 연결 카드 (DESIGN.md 8.1 "Claude Code 연결 카드").
+      body = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          HooksConnectCard(controller: controller),
+          Expanded(child: BoardGrid(controller: controller)),
+        ],
+      );
     }
     final error = controller.actionError;
     return Column(
@@ -194,13 +202,13 @@ class BoardGrid extends StatelessWidget {
     final filter = controller.filter;
     final list = board.filtered(filter);
     if (list.isEmpty) {
-      // 범위 전체가 비었으면 hook 설치 명령과 [+ 새 세션], 필터로 비었으면 제목·설명만 (8.1 "M6.0 UI 개편" 빈 상태).
+      // 범위 전체가 비었으면 [+ 새 세션], 필터로 비었으면 제목·설명만 (8.1 "M6.0 UI 개편" 빈 상태).
+      // hook 설치는 명령 칩 대신 위 연결 카드가 맡는다(#40).
       final all = filter is AllFilter;
       return EmptyState(
         icon: all ? Icons.terminal : Icons.filter_alt_outlined,
         title: all ? L.boardEmptyTitle : L.boardEmptyFilteredTitle,
         lines: [all ? L.boardEmpty : L.boardEmptyFiltered],
-        command: all ? 'pitwall init' : null,
         action: all
             ? PwButton(
                 key: const ValueKey('empty-new-session'),
