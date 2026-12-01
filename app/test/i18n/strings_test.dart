@@ -38,7 +38,8 @@ void main() {
     expect([for (final s in Status.values) ko.status(s)], [
       for (final s in Status.values) ko.navStatus(s),
     ]);
-    expect(ko.status(Status.starting), '시작 중');
+    expect(ko.status(Status.starting), '준비됨');
+    expect(en.status(Status.starting), 'Ready');
     expect(ko.status(Status.needsPermission), '승인 대기');
     expect(ko.status(Status.idle), '응답 완료');
     expect(ko.status(Status.ended), '종료됨');

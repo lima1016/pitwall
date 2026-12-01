@@ -644,7 +644,7 @@ class EnStrings extends Strings {
   String navCollapse(String name) => 'Collapse $name';
   @override
   String navStatus(Status s) => switch (s) {
-    Status.starting => 'Starting',
+    Status.starting => 'Ready',
     Status.working => 'Working',
     Status.needsPermission => 'Needs approval',
     Status.needsInput => 'Needs input',
@@ -845,6 +845,22 @@ class EnStrings extends Strings {
   @override
   final settingsConnect = 'Connect';
   @override
+  final settingsGeneralDesc = 'Appearance, language, Claude Code and updates';
+  @override
+  final settingsNotifyDesc = 'When to show a Windows notification';
+  @override
+  final settingsServerDesc = 'The local pitwall server this app is connected to';
+  @override
+  final settingsAccountsDesc = 'Connect outside services (optional)';
+  @override
+  final settingsGroupAppearance = 'Appearance';
+  @override
+  final settingsGroupUpdate = 'Updates';
+  @override
+  final settingsGroupNotify = 'Notify me when';
+  @override
+  final settingsGroupServer = 'Local server';
+  @override
   final updateCurrent = 'Current version';
   @override
   final updateAuto = 'Check for updates';
@@ -965,7 +981,7 @@ class EnStrings extends Strings {
 
   @override
   String status(Status s) => switch (s) {
-    Status.starting => 'Starting',
+    Status.starting => 'Ready',
     Status.working => 'Working',
     Status.needsPermission => 'Needs permission',
     Status.needsInput => 'Needs input',
