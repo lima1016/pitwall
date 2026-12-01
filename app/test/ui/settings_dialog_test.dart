@@ -1,5 +1,5 @@
-// 설정 창 (DESIGN.md 8.1 "M6.0 UI 개편" 설정 창): 일반(테마·언어), 펫, 알림(읽기 전용), 서버, 연결된 계정(자리만).
-// 상단 바의 테마·언어 전환과 펫 버튼은 없어지고 여기로 옮겨 온다.
+// 설정 창 (DESIGN.md 8.1 "M6.0 UI 개편" 설정 창): 일반(테마·언어), 알림(읽기 전용), 서버, 연결된 계정(자리만).
+// 상단 바의 테마·언어 전환은 여기로 옮겨 왔다. 펫 설정은 사이드바 아래쪽 빠른 패널에 있다(#30, test/pet/pet_quick_test.dart).
 
 import 'dart:io';
 
@@ -48,12 +48,12 @@ void main() {
     await settle(tester);
   }
 
-  testWidgets('⚙를 누르면 설정 창: 왼쪽 목록 5개, 처음은 일반. Esc로 닫힌다', (tester) async {
+  testWidgets('⚙를 누르면 설정 창: 왼쪽 목록 4개, 처음은 일반. Esc로 닫힌다', (tester) async {
     await pumpApp(tester);
     expect(find.byType(SettingsDialog), findsNothing);
     await openSettings(tester);
     expect(find.byType(SettingsDialog), findsOneWidget);
-    for (final label in [ko.settingsGeneral, ko.settingsPet, ko.settingsNotify, ko.settingsServer, ko.settingsAccounts]) {
+    for (final label in [ko.settingsGeneral, ko.settingsNotify, ko.settingsServer, ko.settingsAccounts]) {
       expect(find.descendant(of: find.byKey(const ValueKey('settings-nav')), matching: find.text(label)), findsOneWidget);
     }
     expect(find.text(ko.themeLabel), findsOneWidget);
@@ -108,15 +108,7 @@ void main() {
     expect(find.text(ko.languageLabel), findsNothing);
   });
 
-  testWidgets('펫: 예전 펫 창의 내용이 이 칸에 있다(하나뿐). 펫이 없으면 안내', (tester) async {
-    await pumpApp(tester);
-    await openSettings(tester);
-    await section(tester, SettingsSection.pet);
-    expect(find.text(ko.settingsPetUnavailable), findsOneWidget);
-    expect(find.byType(PetSettingsPane), findsNothing);
-  });
-
-  testWidgets('펫: 펫 컨트롤러가 있으면 켜기·크기·목록', (tester) async {
+  testWidgets('펫 칸이 없다: 펫 컨트롤러가 있어도 설정 창에 펫 항목·설정 UI가 없다 (#30)', (tester) async {
     tester.view.physicalSize = const Size(1400, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -132,12 +124,12 @@ void main() {
     });
     await tester.pumpWidget(PitwallApp(controller: c, theme: ThemeController(SettingsStore(null)), pet: pet));
     await openSettings(tester);
-    await section(tester, SettingsSection.pet);
-    expect(find.byType(PetSettingsPane), findsOneWidget);
-    expect(find.text(ko.petEnabled), findsOneWidget);
-    await tester.tap(find.descendant(of: find.byKey(const ValueKey('pet-enabled')), matching: find.byType(Switch)));
-    await tester.pump();
-    expect(pet.settings.enabled, isFalse);
+    expect(find.byKey(const ValueKey('settings-nav-pet')), findsNothing);
+    expect(SettingsSection.values.map((s) => s.name), isNot(contains('pet')));
+    for (final s in SettingsSection.values) {
+      await section(tester, s);
+      expect(find.descendant(of: find.byType(SettingsDialog), matching: find.byType(PetSettingsPane)), findsNothing);
+    }
   });
 
   testWidgets('알림: config.toml 값을 켬·끔으로 보여 주기만 한다(바꾸는 버튼 없음)', (tester) async {
