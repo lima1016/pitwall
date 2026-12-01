@@ -34,6 +34,24 @@ void main() {
     test('빈 목록', () => expect(FileTree.build(const []).visible({}), isEmpty));
   });
 
+  group('파일 이름 검색', () {
+    const files = ['src/main.rs', 'src/ui/Main_View.dart', 'docs/main-notes.md', 'README.md', 'main/x.txt'];
+
+    test('대소문자 무시, 파일 이름에 맞은 것 먼저, 그다음 경로 순', () {
+      expect(searchFiles(files, 'MAIN'), ['docs/main-notes.md', 'src/main.rs', 'src/ui/Main_View.dart', 'main/x.txt']);
+    });
+
+    test('낱말이 여럿이면 모두 들어 있어야 한다', () {
+      expect(searchFiles(files, 'ui main'), ['src/ui/Main_View.dart']);
+      expect(searchFiles(files, 'main md'), ['docs/main-notes.md']);
+    });
+
+    test('빈 검색어나 맞는 것이 없으면 빈 목록', () {
+      expect(searchFiles(files, '  '), isEmpty);
+      expect(searchFiles(files, 'zzz'), isEmpty);
+    });
+  });
+
   group('[@ 세션에 넣기]', () {
     const root = r'C:\git\app';
     Session owned(Status status, {String workspace = r'C:\git\app'}) =>

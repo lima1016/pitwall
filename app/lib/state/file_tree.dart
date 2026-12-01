@@ -74,6 +74,25 @@ class FileTree {
   }
 }
 
+/// 파일 이름 검색: 공백으로 나눈 낱말이 모두 경로에 들어 있는 파일(대소문자 무시).
+/// 파일 이름에 맞은 것을 먼저, 그다음 경로 순. 빈 검색어면 빈 목록.
+List<String> searchFiles(List<String> files, String query) {
+  final terms = query.toLowerCase().split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
+  if (terms.isEmpty) return const [];
+  final hits = <(bool, String)>[];
+  for (final f in files) {
+    final lower = f.toLowerCase();
+    if (!terms.every(lower.contains)) continue;
+    final name = lower.substring(lower.lastIndexOf('/') + 1);
+    hits.add((terms.every(name.contains), f));
+  }
+  hits.sort((a, b) {
+    if (a.$1 != b.$1) return a.$1 ? -1 : 1;
+    return a.$2.toLowerCase().compareTo(b.$2.toLowerCase());
+  });
+  return [for (final h in hits) h.$2];
+}
+
 /// [@ 세션에 넣기] 버튼 상태.
 enum MentionState {
   /// 보이지 않는다: owned가 아니거나, 작업 위치가 그 worktree 루트가 아니거나, 끝난 세션.
