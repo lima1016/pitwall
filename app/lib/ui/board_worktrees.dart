@@ -63,6 +63,7 @@ class _BoardWithWorktreesState extends State<BoardWithWorktrees> {
           projectId: pr.id,
           session: null,
           onCollapse: () => _setPanel(false),
+          showCollapse: wide,
           header: _ProjectPicker(
             projects: c.board.projects,
             current: pr,
@@ -98,7 +99,7 @@ class _BoardWithWorktreesState extends State<BoardWithWorktrees> {
                 ],
               ),
             ),
-            RightPanelRail(onExpand: () => _setPanel(!opened)),
+            RightPanelRail(opened: opened, onExpand: () => _setPanel(!opened)),
           ],
         );
       },
