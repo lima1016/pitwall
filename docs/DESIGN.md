@@ -210,7 +210,7 @@ curl 대신 자체 서브커맨드를 쓴다. Windows와 macOS에서 똑같이 �
 | `PostToolUse` | `session_id`, `tool_name` | "현재 작업" 표시를 지운다 (도구 실행이 끝났다는 뜻). 별도 활동 로그는 M1에 두지 않는다 (13장 결정 기록) |
 | `Notification` | `session_id`, `message`, `title`(선택), `notification_type` | `notification_type`으로 판별 (2.1). 알림 발송 |
 | `PermissionRequest` | `session_id`, `tool_name`, `tool_input` | `needs_permission`, 대기 요청 생성 (4.4) |
-| `Stop` | `session_id`, `last_assistant_message` | 상태 `idle` |
+| `Stop` | `session_id`, `last_assistant_message`, `background_tasks` | 상태 `idle`. 단 `background_tasks`가 비어 있지 않으면(백그라운드 셸·하위 에이전트·모니터 등이 아직 돌고 있어 Claude가 끝나면 스스로 다시 일한다) `working`으로 두고 "현재 작업"을 `background: N task(s)`로 둔다. 배열 항목의 내용(`status` 값 등)은 문서에 정해져 있지 않으므로 개수만 쓴다. 필드가 없으면(옛 Claude Code) 비어 있는 것으로 본다. 다시 일하기 시작하면 hook(`UserPromptSubmit` 등)이 와서 그대로 `working`이다 |
 | `SessionEnd` | `session_id`, `reason`(`clear`/`resume`/`logout`/`prompt_input_exit`/`other`) | 상태 `ended`. SessionEnd hook 전체 예산이 1.5초이므로 전송 타임아웃 1초를 넘기지 않는다 |
 
 - `cwd` 매칭 규칙: 등록된 프로젝트 경로 또는 그 프로젝트의 worktree 경로(`git worktree list --porcelain`으로 구함) 아래면 그 프로젝트 소속이다. 어디에도 안 맞으면 "미분류" 프로젝트로 보여 주고, UI에서 등록을 제안한다.
@@ -1174,3 +1174,4 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-12-01 | 오른쪽 worktree 패널의 세션 줄에 [⏹ 중지]를 둔다(owned 살아 있음만, 기존 중지 확인창). 서버 API는 그대로 | 사용자 요청("worktree 여기서 세션 시작은 있는데 세션 종료는 없다"). 시작한 자리에서 끌 수 없어 탭을 찾아가야 했다. 우클릭 메뉴는 찾기 어렵고, 카드 단위 "전부 종료"는 한 번에 여러 세션을 끄는 위험이 있어 줄마다 하나로 둔다 |
 | 2026-11-30 | 서버가 hook 설치 상태·미리 보기·설치·제거 API(`/api/hooks/*`)를 두고, 앱은 hook이 없거나 경로가 낡았으면 보드 위에 "Claude Code 연결하기" 카드 → 미리 보기 → [추가]로 쓴다. 병합·백업 규칙은 `init.rs` 한 곳을 CLI와 같이 쓴다. 빈 상태의 `pitwall init` 칩은 없앤다 | 사용자 피드백(#40): "pitwall init은 왜해야해? 이거 수동으로 사용자가 입력해야해?". 앱으로 설치한 사용자는 터미널에서 exe 경로를 찾아 명령을 칠 이유가 없다. 사용자 설정 파일을 쓰는 일이라 미리 보기와 명시적 [추가] 없이 쓰지 않는다. 앱을 다른 폴더로 옮기면 hook 경로가 끊기므로 `outdated`를 따로 알린다. 테스트 빌드의 기본 경로를 없애 실제 `~/.claude/settings.json`을 건드릴 수 없게 한다 |
 | 2026-12-01 | #33(트레이 아이콘·전역 단축키)과 #34(M6.2 diff 리뷰 루프)를 하지 않는다. M6.0의 남은 일(#30 펫 빠른 패널, #40 hook 연결)을 먼저 한다 | 사용자 결정: "pitwall은 안정성과 성능 경량화가 목표. 버벅거리거나 느려지면 안 된다". 트레이는 창을 닫아도 앱을 상주시키고 전역 단축키는 늘 켜진 OS 연동을 더한다. diff 리뷰는 `git diff` 실행과 큰 diff 그리기 비용을 앱에 더한다. 둘 다 "지금 보는 것에 비례"(M6.7)와 맞지 않는다 |
+| 2026-12-01 | `Stop`에 `background_tasks`가 비어 있지 않으면 `idle`이 아니라 `working`(현재 작업 `background: N task(s)`)으로 둔다. API·웹·앱 타입은 바꾸지 않는다 | 사용자 보고("응답 완료라고 되어 있는데 들어와 보면 아직 진행 중"). 이 세션으로 재현: 백그라운드 `sleep 45`를 걸고 차례를 끝내자 보드가 37초 동안 `idle`(응답 완료)이었고, 작업이 끝나 Claude가 다시 일하자 1.5초 안에 `working`으로 돌아왔다. 공식 hooks 문서는 `Stop` 입력의 `background_tasks`·`session_crons`가 "끝남"과 "백그라운드 작업이 깨울 때까지 쉼"을 가르게 한다고 적는다. 예약(`session_crons`)만 있는 경우는 지금 아무것도 돌지 않으므로 `idle`로 둔다. 하위 에이전트의 도구 hook은 부모 `session_id`로 와서(`agent_id`로 구분) 지금도 `working`으로 바꾼다. Esc로 끊으면 `Stop`이 오지 않아 `working`에 남는 반대 문제는 hook이 없어 이번 범위 밖이다 |
