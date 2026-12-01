@@ -456,11 +456,13 @@ class BoardController extends ChangeNotifier {
   }
 
   void _applyLive(BoardEvent e) {
+    final before = e is SessionUpserted ? board.byId(e.session.id) : null;
+    final activityOnly = e is SessionUpserted && before != null && onlyActivityChanged(before, e.session);
     final changed = board.apply(e);
     _maybeRefreshProjects();
     if (changed) {
       _checkAutoDismiss();
-      _notify();
+      _notify(shell: !activityOnly);
     }
   }
 
@@ -642,9 +644,19 @@ class BoardController extends ChangeNotifier {
     _notify();
   }
 
-  void _notify() {
-    if (!_disposed) notifyListeners();
+  /// [shell]이 false면 사이드바·상단 바는 다시 빌드하지 않는다 (활동 글자만 바뀐 세션 갱신).
+  void _notify({bool shell = true}) {
+    if (_disposed) return;
+    if (shell) _shell.ping();
+    notifyListeners();
   }
+
+  final _shell = _Signal();
+
+  /// 사이드바·상단 바처럼 세션의 활동 글자를 보이지 않는 곳이 듣는 알림 (DESIGN.md M6.7).
+  /// 세션 갱신 중 활동 글자(`current_activity`, `last_prompt`, `updated_at`)만 바뀐 것에는
+  /// 울리지 않는다. 그 밖의 모든 변화에는 이 컨트롤러와 함께 울린다.
+  Listenable get shell => _shell;
 
   // ---- 사이드바·새 세션·프로젝트 관리 (DESIGN.md 8.1 M5.3). 모두 사용자가 누른 버튼에서만 부른다. ----
 
@@ -752,6 +764,11 @@ class BoardController extends ChangeNotifier {
     _timer?.cancel();
     _teardown();
     memory.dispose();
+    _shell.dispose();
     super.dispose();
   }
+}
+
+class _Signal extends ChangeNotifier {
+  void ping() => notifyListeners();
 }

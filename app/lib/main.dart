@@ -137,13 +137,19 @@ class PitwallApp extends StatelessWidget {
     final app = ListenableBuilder(
       listenable: theme,
       builder: (context, _) {
+        // 뼈대(사이드바)는 `controller.shell`만 듣는다: 세션의 활동 글자만 바뀐 갱신(작업 중 hook 대부분)에는
+        // 다시 빌드하지 않는다. 가운데 영역은 카드에 활동 줄이 있어 모든 변화를 듣는다 (DESIGN.md M6.7).
         Widget body = ListenableBuilder(
-          listenable: controller,
+          listenable: controller.shell,
           builder: (context, _) {
-            // 이 builder 안에서 새로 만들어야 controller가 바뀔 때 MainArea도 다시 그려진다.
             // 사이드바·가운데·상단 바·펫은 각자 RepaintBoundary 안에 둔다: 한쪽이 움직여도(펫 프레임,
-            // 사이드바 1초 시계) 다른 쪽 글자를 다시 칠하지 않는다 (DESIGN.md 13장 2026-12-01 "앱 성능 2차").
-            final main = RepaintBoundary(child: MainArea(controller: controller));
+            // 인박스 시간 글자) 다른 쪽 글자를 다시 칠하지 않는다 (DESIGN.md 13장 2026-12-01 "앱 성능 2차").
+            final main = RepaintBoundary(
+              child: ListenableBuilder(
+                listenable: controller,
+                builder: (context, _) => MainArea(controller: controller),
+              ),
+            );
             return Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -179,7 +185,7 @@ class PitwallApp extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               ListenableBuilder(
-                listenable: Listenable.merge([controller, ?update]),
+                listenable: Listenable.merge([controller.shell, ?update]),
                 builder: (context, _) => RepaintBoundary(
                   child: AppTopBar(
                     controller: controller,

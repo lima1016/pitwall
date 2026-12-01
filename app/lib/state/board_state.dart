@@ -48,10 +48,35 @@ class Counts {
   final int finished;
 }
 
+/// 화면 뼈대(사이드바·상단 바)에 보이는 것은 그대로이고 활동 글자(`current_activity`,
+/// `last_prompt`, `updated_at`)만 바뀐 갱신인지 (DESIGN.md M6.7 "셸 다시 빌드 줄이기").
+/// hook은 도구를 쓸 때마다 오므로 작업 중 갱신은 대부분 이것이다. 대기 중인 세션은
+/// 인박스가 `updated_at`을 보이므로 가리지 않는다.
+bool onlyActivityChanged(Session before, Session after) =>
+    before.id == after.id &&
+    before.key == after.key &&
+    before.origin.runtimeType == after.origin.runtimeType &&
+    before.projectId == after.projectId &&
+    before.workspace == after.workspace &&
+    before.branch == after.branch &&
+    before.status == after.status &&
+    !before.status.isWaiting &&
+    before.stale == after.stale &&
+    before.startedAt == after.startedAt &&
+    before.pending.runtimeType == after.pending.runtimeType;
+
 class BoardState {
   List<ProjectSummary> _projects = const [];
   final Map<String, Session> _byId = {};
   List<Session>? _sorted;
+
+  /// key(owned는 tag, observed는 id) → 세션. 목록이 바뀌면 버리고 다시 만든다.
+  Map<String, Session>? _byKey;
+
+  void _changed() {
+    _sorted = null;
+    _byKey = null;
+  }
 
   List<ProjectSummary> get projects => _projects;
 
@@ -78,7 +103,7 @@ class BoardState {
     for (final s in sessions) {
       _upsert(s);
     }
-    _sorted = null;
+    _changed();
   }
 
   void setProjects(List<ProjectSummary> projects) => _projects = List.unmodifiable(projects);
@@ -88,11 +113,11 @@ class BoardState {
     switch (e) {
       case SessionUpserted(:final session):
         _upsert(session);
-        _sorted = null;
+        _changed();
         return true;
       case SessionRemoved(:final sessionId):
         final removed = _byId.remove(sessionId) != null;
-        if (removed) _sorted = null;
+        if (removed) _changed();
         return removed;
       case IgnoredEvent() || PtyOutputEvent() || MemoryChanged():
         return false;
@@ -109,11 +134,17 @@ class BoardState {
 
   Session? byKey(String? key) {
     if (key == null) return null;
-    for (final s in _byId.values) {
-      if (s.key == key) return s;
-    }
-    return null;
+    final index = _byKey ??= () {
+      final m = <String, Session>{};
+      for (final s in _byId.values) {
+        m.putIfAbsent(s.key, () => s);
+      }
+      return m;
+    }();
+    return index[key];
   }
+
+  Session? byId(String id) => _byId[id];
 
   /// 프로젝트 목록에 없는 project_id. 프로젝트 이벤트가 없어서 목록을 다시 받아야 한다.
   Set<String> get unknownProjectIds {

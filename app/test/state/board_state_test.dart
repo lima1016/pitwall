@@ -104,4 +104,54 @@ void main() {
     expect(b.counts(const AllFilter()).live, 3);
     expect(b.hasUnclassified, isTrue);
   });
+
+  group('오래 켜 두기 (DESIGN.md M6.7)', () {
+    Session changed(Session x, {String? activity, String? prompt, DateTime? updated, Status? status, String? branch, bool? stale}) =>
+        Session(
+          id: x.id,
+          projectId: x.projectId,
+          workspace: x.workspace,
+          branch: branch ?? x.branch,
+          origin: x.origin,
+          status: status ?? x.status,
+          currentActivity: activity ?? x.currentActivity,
+          lastPrompt: prompt ?? x.lastPrompt,
+          pending: x.pending,
+          stale: stale ?? x.stale,
+          startedAt: x.startedAt,
+          updatedAt: updated ?? x.updatedAt,
+        );
+
+    test('활동 글자(current_activity, last_prompt, updated_at)만 바뀐 갱신을 가린다', () {
+      final a = s('a');
+      expect(onlyActivityChanged(a, changed(a, activity: 'Bash: ls', prompt: 'fix', updated: DateTime(2026))), isTrue);
+      expect(onlyActivityChanged(a, changed(a, status: Status.idle)), isFalse);
+      expect(onlyActivityChanged(a, changed(a, branch: 'feat')), isFalse);
+      expect(onlyActivityChanged(a, changed(a, stale: true)), isFalse);
+      expect(onlyActivityChanged(a, s('a', project: 'p2')), isFalse);
+      expect(onlyActivityChanged(a, s('a', tag: 'tag-1')), isFalse, reason: 'observed → owned');
+    });
+
+    test('대기 중인 세션은 인박스가 시간을 보이므로 활동만 바뀌어도 가리지 않는다', () {
+      final w = s('w', status: Status.needsInput);
+      expect(onlyActivityChanged(w, changed(w, updated: DateTime(2026))), isFalse);
+      final p = s('p', status: Status.needsPermission);
+      expect(onlyActivityChanged(p, changed(p, activity: 'x')), isFalse);
+    });
+
+    test('byKey와 byId는 목록이 바뀌면 새 내용을 찾는다', () {
+      final b = BoardState()..replace([p1], [s('a'), s('tag-1', tag: 'tag-1')]);
+      expect(b.byKey('a')!.id, 'a');
+      expect(b.byKey('tag-1')!.id, 'tag-1');
+      b.apply(SessionUpserted(s('claude-1', tag: 'tag-1')));
+      expect(b.byKey('tag-1')!.id, 'claude-1');
+      expect(b.byId('tag-1'), isNull);
+      b.apply(const SessionRemoved('a'));
+      expect(b.byKey('a'), isNull);
+      expect(b.byKey(null), isNull);
+      b.replace([p1], [s('z')]);
+      expect(b.byKey('z')!.id, 'z');
+      expect(b.byKey('claude-1'), isNull);
+    });
+  });
 }

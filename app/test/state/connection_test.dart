@@ -198,6 +198,40 @@ void main() {
     expect(c.status, ConnectionStatus.open);
   });
 
+  test('활동만 바뀐 upsert는 전체 알림만 울리고 shell(사이드바·상단 바)은 울리지 않는다 (DESIGN.md M6.7)', () async {
+    writeRuntime(server.port);
+    final c = make()..start();
+    await until(() => c.status == ConnectionStatus.open && c.board.sessions.isNotEmpty);
+    var all = 0, shell = 0;
+    c.addListener(() => all++);
+    c.shell.addListener(() => shell++);
+
+    Map<String, Object?> s2({String status = 'working', String? activity}) => {
+      'type': 'session.upserted',
+      'session': {'id': 's2', 'project_id': 'p1', 'status': status, 'current_activity': ?activity},
+    };
+    server.push(s2());
+    await until(() => all == 1, what: 'new session');
+    expect(shell, 1, reason: '새 세션은 사이드바에 보인다');
+
+    server.push(s2(activity: 'Bash: ls'));
+    await until(() => all == 2, what: 'activity');
+    expect(shell, 1, reason: '활동만 바뀌었다');
+    expect(c.board.byId('s2')!.currentActivity, 'Bash: ls');
+
+    server.push(s2(status: 'needs_input', activity: 'Bash: ls'));
+    await until(() => all == 3, what: 'status');
+    expect(shell, 2);
+
+    server.push(s2(status: 'needs_input', activity: 'waiting'));
+    await until(() => all == 4, what: 'waiting activity');
+    expect(shell, 3, reason: '대기 세션은 인박스가 시간을 보인다');
+
+    server.push({'type': 'session.removed', 'session_id': 's2'});
+    await until(() => all == 5, what: 'remove');
+    expect(shell, 4);
+  });
+
   test('모르는 project_id의 세션이 오면 프로젝트 목록을 다시 받는다', () async {
     writeRuntime(server.port);
     final c = make()..start();
