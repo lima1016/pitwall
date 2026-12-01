@@ -249,8 +249,12 @@ class BoardController extends ChangeNotifier {
   /// 대시보드가 크게 보기보다 우선한다. 대시보드에 가도 크게 보던 세션(`focused`)은 남는다(돌아가기 칩).
   AppView get view => _view;
 
+  /// 이미 보드 쪽인데 [보드]를 다시 누르면(크게 보기·프로젝트 빈 화면) 보드로 돌아간다 ([← 전체 보기]와 같다).
   void setView(AppView v) {
-    if (v == _view) return;
+    if (v == _view) {
+      if (v == AppView.board && (_focusKey != null || _projectHome != null)) closeSession();
+      return;
+    }
     _view = v;
     _notify();
   }
