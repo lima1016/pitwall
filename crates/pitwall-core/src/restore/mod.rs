@@ -92,6 +92,9 @@ pub struct SessionRecord {
     /// [이어서 하기]로 띄운 세션이면 이어 받은 `session_id`.
     #[serde(default)]
     pub resumed_from: Option<String>,
+    /// 지시를 한 번이라도 받았는가. 아니면 대화 기록이 없어 이어 열 수 없다 (DESIGN.md 5장).
+    #[serde(default)]
+    pub prompted: bool,
 }
 
 impl SessionRecord {
@@ -106,6 +109,7 @@ impl SessionRecord {
             || self.location != other.location
             || self.branch != other.branch
             || self.resumed_from != other.resumed_from
+            || self.prompted != other.prompted
             || terminal_changed
     }
 }
@@ -355,7 +359,7 @@ impl Restore {
         let candidates = store
             .records()
             .iter()
-            .filter(|r| r.session_id.is_some())
+            .filter(|r| r.session_id.is_some() && r.prompted)
             .cloned()
             .collect();
         let restore = Restore {
@@ -379,11 +383,10 @@ impl Restore {
         };
         let location = location_of(session.project_id.as_deref(), &session.workspace, board);
         let mut inner = self.lock();
-        let resumed_from = inner
-            .store
-            .find_tag(tag)
-            .and_then(|r| r.resumed_from.clone());
-        let record = record_of(session, tag, location, resumed_from);
+        let old = inner.store.find_tag(tag);
+        let resumed_from = old.and_then(|r| r.resumed_from.clone());
+        let prompted = old.is_some_and(|r| r.prompted) || session.last_prompt.is_some();
+        let record = record_of(session, tag, location, resumed_from, prompted);
         // [이어서 하기]로 띄웠는데 hook 하나 없이 실패로 끝났으면 그 대화는 이어 열 수 없다
         // (Claude가 대화 기록을 지웠거나 `--resume`이 거절). 원래 기록과 이 기록을 함께 지운다.
         if let (Some(origin), None, Status::Failed) =
@@ -398,6 +401,16 @@ impl Restore {
                 inner.store.save()?;
             }
             return Ok(removed);
+        }
+        // 이번 실행에서 끝난 세션도 바로 목록에 넣는다 (2026-12-02, DESIGN.md 5장).
+        if session.status.is_terminal()
+            && record.prompted
+            && let Some(sid) = record.session_id.clone()
+        {
+            inner
+                .candidates
+                .retain(|r| r.session_id.as_deref() != Some(sid.as_str()));
+            inner.candidates.insert(0, record.clone());
         }
         if inner.store.upsert(record) {
             inner.store.save()?;
@@ -490,7 +503,13 @@ impl Restore {
             .retain(|r| r.session_id.as_deref() != Some(session_id));
         if let Some(tag) = session.origin.tag() {
             let location = location_of(session.project_id.as_deref(), &session.workspace, &board);
-            let record = record_of(&session, tag, location, Some(session_id.to_owned()));
+            let record = record_of(
+                &session,
+                tag,
+                location,
+                Some(session_id.to_owned()),
+                record.prompted,
+            );
             inner.store.upsert(record);
             // 기록을 못 써도 세션은 이미 떴다. 다음 변화 때 다시 쓴다.
             let _ = inner.store.save();
@@ -577,6 +596,7 @@ fn record_of(
     tag: Uuid,
     location: LocationKind,
     resumed_from: Option<String>,
+    prompted: bool,
 ) -> SessionRecord {
     // 첫 hook 전까지 owned 세션 id는 tag 문자열이다.
     let session_id = (session.id != tag.to_string()).then(|| session.id.clone());
@@ -591,6 +611,7 @@ fn record_of(
         last_at: session.updated_at,
         last_status: status_name(session.status).to_owned(),
         resumed_from,
+        prompted,
     }
 }
 

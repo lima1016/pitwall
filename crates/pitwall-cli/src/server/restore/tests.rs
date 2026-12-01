@@ -95,6 +95,7 @@ fn fixture(seed: &[&str]) -> Fixture {
             "started_at": Utc::now().to_rfc3339(),
             "last_at": (Utc::now() + chrono::Duration::seconds(i as i64)).to_rfc3339(),
             "last_status": "ended",
+            "prompted": true,
         });
         store.upsert(serde_json::from_value(rec).unwrap());
     }

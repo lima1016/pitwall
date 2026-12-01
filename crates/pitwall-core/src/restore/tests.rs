@@ -28,6 +28,7 @@ fn record(tag: Uuid, session_id: Option<&str>, last: i64) -> SessionRecord {
         last_at: at(last),
         last_status: "working".into(),
         resumed_from: None,
+        prompted: true,
     }
 }
 
@@ -473,19 +474,72 @@ fn resumable_conditions() {
     assert_eq!(ids(&r.list(&f.board)), vec!["live", "ok-new", "ok-old"]);
 }
 
+fn prompt(f: &Fixture, sid: &str, tag: Uuid) {
+    hook(
+        &f.board,
+        HookKind::UserPromptSubmit,
+        serde_json::json!({"session_id": sid, "cwd": f.repo, "prompt": "hi"}),
+        Some(tag),
+    );
+}
+
+/// 2026-12-02: 이번 실행에서 끝난 세션도 서버를 다시 켜지 않고 바로 목록에 나온다.
 #[test]
-fn only_records_from_startup_are_resumable() {
+fn sessions_ended_this_run_become_resumable() {
     let f = fixture();
     let (r, outcome) = Restore::open(f.root.join(FILE_NAME));
     assert_eq!(outcome, LoadOutcome::Missing);
     let (tag, _) = owned(&f, "this-run");
+    prompt(&f, "this-run", tag);
     observe_all(&r, &f.board);
+    assert!(r.list(&f.board).is_empty(), "살아 있는 동안은 목록에 없다");
+    f.board.process_exited(tag, true, Utc::now());
+    observe_all(&r, &f.board);
+    assert_eq!(ids(&r.list(&f.board)), vec!["this-run"]);
+    // 다시 켜도 그대로 하나.
+    let (r2, _) = Restore::open(f.root.join(FILE_NAME));
+    assert_eq!(ids(&r2.list(&f.board)), vec!["this-run"]);
+}
+
+/// 2026-12-02: 지시를 한 번도 받지 않은 세션은 대화 기록이 없어 `--resume`이 실패한다. 목록에 넣지 않는다.
+#[test]
+fn never_prompted_sessions_are_not_resumable() {
+    let f = fixture();
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let (tag, _) = owned(&f, "no-prompt");
     f.board.process_exited(tag, true, Utc::now());
     observe_all(&r, &f.board);
     assert!(r.list(&f.board).is_empty());
-    // 다시 켜면 보인다.
     let (r2, _) = Restore::open(f.root.join(FILE_NAME));
-    assert_eq!(ids(&r2.list(&f.board)), vec!["this-run"]);
+    assert!(r2.list(&f.board).is_empty(), "다시 켜도 없다");
+    // `prompted`가 없는 예전 파일의 기록도 넣지 않는다.
+    let mut old = rec_for(&f, Some("legacy"), 1);
+    old.prompted = false;
+    seed(&f, &[old]);
+    let (r3, _) = Restore::open(f.root.join(FILE_NAME));
+    assert!(r3.list(&f.board).is_empty());
+}
+
+/// [이어서 하기]로 띄운 세션은 새 지시 없이 끝나도 이어 받은 대화가 있으니 다시 목록에 나온다.
+#[test]
+fn resumed_session_keeps_prompted_and_returns_to_list() {
+    let f = fixture();
+    seed(&f, &[rec_for(&f, Some(SID), 1)]);
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let launcher = Launcher::with_program(f.board.clone(), fake_claude(&f.root).to_string_lossy());
+    let s = r.resume(&launcher, SID).unwrap();
+    let tag = s.origin.tag().unwrap();
+    hook(
+        &f.board,
+        HookKind::SessionStart,
+        serde_json::json!({"session_id": SID, "cwd": f.repo, "source": "resume"}),
+        Some(tag),
+    );
+    observe_all(&r, &f.board);
+    assert!(r.list(&f.board).is_empty());
+    f.board.process_exited(tag, true, Utc::now());
+    observe_all(&r, &f.board);
+    assert_eq!(ids(&r.list(&f.board)), vec![SID]);
 }
 
 #[test]

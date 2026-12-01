@@ -2541,6 +2541,7 @@ mod tests {
             last_at: now,
             last_status: "ended".into(),
             resumed_from: None,
+            prompted: true,
         });
         store.save().unwrap();
         let mut st = state(dir.path());
