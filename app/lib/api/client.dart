@@ -18,9 +18,12 @@ const loopbackHost = '127.0.0.1';
 
 /// HTTP 오류. 서버 오류 본문 `{ error }`의 문구만 담는다 (예: git 오류). 토큰은 담기지 않는다.
 class ApiException implements Exception {
-  const ApiException(this.statusCode, [this.serverMessage]);
+  const ApiException(this.statusCode, [this.serverMessage, this.body]);
   final int statusCode;
   final String? serverMessage;
+
+  /// 오류 응답 JSON 전체 (예: 합치기 충돌의 `conflicts`). 없으면 null.
+  final Object? body;
 
   bool get isAuth => statusCode == HttpStatus.unauthorized || statusCode == HttpStatus.forbidden;
 
@@ -192,7 +195,7 @@ class PitwallApi {
       json = null;
     }
     if (res.statusCode >= 200 && res.statusCode < 300) return json;
-    throw ApiException(res.statusCode, json is Map && json['error'] is String ? json['error'] as String : null);
+    throw ApiException(res.statusCode, json is Map && json['error'] is String ? json['error'] as String : null, json);
   }
 
   /// 메모리 파일 목록과 내용.
@@ -210,6 +213,15 @@ class PitwallApi {
   /// git 요약. git 실패는 422 (오류 문구는 git stderr).
   Future<GitSummary> git(String projectId) async =>
       GitSummary.parse(await _json('GET', '/api/projects/${_seg(projectId)}/git'));
+
+  /// worktree 브랜치를 메인 폴더 브랜치에 합친다 (DESIGN.md M6.1). 막힘·충돌은 409 [ApiException],
+  /// 충돌이면 [WorktreeConflict.from]이 파일 목록을 꺼낸다.
+  Future<WorktreeMerged> mergeWorktree(String projectId, String path) async =>
+      WorktreeMerged.parse(await _json('POST', '/api/projects/${_seg(projectId)}/worktrees/merge', {'path': path}));
+
+  /// worktree를 지우고, 합쳐진 브랜치면 브랜치도 지운다 (DESIGN.md M6.1). 살아 있는 세션·변경이 있으면 409.
+  Future<WorktreeRemoved> removeWorktree(String projectId, String path) async =>
+      WorktreeRemoved.parse(await _json('POST', '/api/projects/${_seg(projectId)}/worktrees/remove', {'path': path}));
 
   // ---- Claude Code hook 설치 (DESIGN.md 4.1 "앱에서 연결하기", #40) ----
 

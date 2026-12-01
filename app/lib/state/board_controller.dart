@@ -15,7 +15,7 @@ import 'package:flutter/foundation.dart';
 import '../api/client.dart';
 import '../api/hooks_types.dart';
 import '../api/launch_types.dart';
-import '../api/project_types.dart' show GitSummary;
+import '../api/project_types.dart' show GitSummary, WorktreeMerged, WorktreeRemoved;
 import '../api/pty.dart';
 import '../api/restore_types.dart';
 import '../api/runtime.dart';
@@ -297,6 +297,20 @@ class BoardController extends ChangeNotifier {
     final api = _api;
     if (api == null) return Future.error(StateError('not connected'));
     return api.git(projectId);
+  }
+
+  /// worktree 합치기 (DESIGN.md M6.1). 패널 확인 창에서만 부른다. 연결이 없으면 [StateError].
+  Future<WorktreeMerged> mergeWorktree(String projectId, String path) {
+    final api = _api;
+    if (api == null) return Future.error(StateError('not connected'));
+    return api.mergeWorktree(projectId, path);
+  }
+
+  /// worktree 정리 (DESIGN.md M6.1). 패널 확인 창에서만 부른다. 연결이 없으면 [StateError].
+  Future<WorktreeRemoved> removeWorktree(String projectId, String path) {
+    final api = _api;
+    if (api == null) return Future.error(StateError('not connected'));
+    return api.removeWorktree(projectId, path);
   }
 
   /// `GET /api/projects/:id/usage`. 연결이 없으면 [StateError].

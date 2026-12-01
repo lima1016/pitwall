@@ -12,6 +12,7 @@ pitwall: Claude Code 세션 여러 개를 한 화면에서 관리하는 로컬 �
 - 기능마다: 테스트 먼저 → 구현 → `cargo fmt`, `cargo clippy -- -D warnings`, `cargo test` 통과 → 커밋.
   - `app/`을 고쳤으면 `app/`에서 `flutter analyze`(경고 0)와 `flutter test`도 통과해야 한다.
 - 커밋은 작게, Conventional Commits 형식(`feat(core): …`, `fix(cli): …`).
+- 브랜치 흐름: 기능 브랜치는 `develop`에서 따고, PR은 `develop`으로 보낸다. 로컬에서 `develop`을 띄워 확인한 뒤 `develop` → `main` PR로 올린다. `main`에 직접 PR을 보내지 않는다 (릴리스 태그는 `main`에서만). GitHub `main` 보호가 PR·CI 통과·`main-source` 체크(develop에서 온 PR만)를 요구하고 직접 push를 막는다.
 - 마일스톤이 끝나면 완료 기준을 하나씩 확인한 결과를 요약해서 보고한다.
 
 ## 구조 규칙
