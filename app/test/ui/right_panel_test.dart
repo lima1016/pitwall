@@ -1,5 +1,6 @@
 // 크게 보기 오른쪽 worktree 패널 (DESIGN.md 8.1 "분할 화면" 2026-12-01 오른쪽 패널, 목업 docs/mockups/worktree-tab.html).
 
+import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -144,6 +145,112 @@ void main() {
       await tester.pumpAndSettle();
       expect(c.stops, ['tagb2222']);
       expect(c.answers, isEmpty);
+    });
+
+    testWidgets('정렬: 합치기·정리 아이콘은 브랜치 이름 길이와 상관없이 카드 오른쪽 끝. 세션 상태 글자는 [중지] 유무와 상관없이 같은 자리', (tester) async {
+      final c = await pumpWithGit(
+        tester,
+        sessions: [
+          session('obsa1111'),
+          owned('tagb2222'),
+        ],
+        git: summary(trees: const [
+          Worktree(path: 'C:/git/app', branch: 'main'),
+          Worktree(path: 'C:/git/app-a', branch: 'a'),
+          Worktree(path: 'C:/git/app-long', branch: 'feat/a-much-longer-branch-name'),
+        ]),
+      );
+      connectFakeSocket(c);
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      double right(String key) => tester.getRect(find.byKey(ValueKey(key))).right;
+      final short = pathKey('C:/git/app-a'), long = pathKey('C:/git/app-long');
+      expect(right('wt-cleanup-$short'), right('wt-cleanup-$long'));
+      expect(right('wt-merge-$short'), right('wt-merge-$long'));
+      final cardRight = tester.getRect(card('C:/git/app-a')).right;
+      expect(cardRight - right('wt-cleanup-$short'), lessThan(16), reason: '카드 오른쪽 끝에 붙는다');
+
+      // 같은 카드(메인 폴더)의 observed 줄(중지 없음)과 owned 줄(중지 있음)의 상태 글자 오른쪽 끝이 같다.
+      double statusRight(String id) => tester
+          .getRect(find.descendant(of: find.byKey(ValueKey('wt-session-$id')), matching: find.text(ko.status(Status.working))))
+          .right;
+      expect(find.byKey(const ValueKey('wt-stop-tagb2222')), findsOneWidget);
+      expect(statusRight('obsa1111'), statusRight('tagb2222'));
+    });
+
+    group('세션 줄 오른쪽 클릭 메뉴', () {
+      Finder row(String id) => find.byKey(ValueKey('wt-session-$id'));
+      Future<void> rightClick(WidgetTester tester, String id) async {
+        await tester.tap(row(id), buttons: kSecondaryButton);
+        await tester.pumpAndSettle();
+      }
+
+      Finder item(String text) => find.widgetWithText(MenuItemButton, text);
+
+      testWidgets('열기·경로 복사·세션 삭제가 있다. [열기]는 크게 보기', (tester) async {
+        final c = await pumpWithGit(tester, sessions: [session('obsa1111'), owned('tagb2222')]);
+        connectFakeSocket(c);
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await rightClick(tester, 'tagb2222');
+        expect(item(ko.rpSessionOpen), findsOneWidget);
+        expect(item(ko.tabCopyPath), findsOneWidget);
+        expect(item(ko.rpSessionDelete), findsOneWidget);
+        expect(c.focused?.key, 'obsa1111', reason: '오른쪽 클릭만으로는 열지 않는다');
+        await tester.tap(item(ko.rpSessionOpen));
+        await tester.pumpAndSettle();
+        expect(c.focused?.key, 'tagb2222');
+      });
+
+      testWidgets('[세션 삭제] owned 살아 있음: 중지 확인창을 거친다. 취소면 0건, 확인이면 stop 1건', (tester) async {
+        windows();
+        final c = await pumpWithGit(tester, sessions: [session('obsa1111'), owned('tagb2222')]);
+        connectFakeSocket(c);
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await rightClick(tester, 'tagb2222');
+        await tester.tap(item(ko.rpSessionDelete));
+        await tester.pumpAndSettle();
+        expect(find.text(ko.stopConfirm('app · tagb2222')), findsOneWidget);
+        await tester.tap(find.text(ko.permCancel));
+        await tester.pumpAndSettle();
+        expect(c.stops, isEmpty);
+
+        await rightClick(tester, 'tagb2222');
+        await tester.tap(item(ko.rpSessionDelete));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(ko.stopConfirmButton));
+        await tester.pumpAndSettle();
+        expect(c.stops, ['tagb2222']);
+        expect(c.answers, isEmpty);
+      });
+
+      testWidgets('[세션 삭제] 끝난 세션: 바로 보드에서 지운다', (tester) async {
+        final c = await pumpWithGit(tester, sessions: [
+          session('obsa1111'),
+          session('obsc3333', tag: 'obsc3333', status: Status.ended),
+        ]);
+        connectFakeSocket(c);
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await rightClick(tester, 'obsc3333');
+        await tester.tap(item(ko.rpSessionDelete));
+        await tester.pumpAndSettle();
+        expect(c.dismissals, ['obsc3333']);
+        expect(c.stops, isEmpty);
+      });
+
+      testWidgets('[세션 삭제] 터미널에서 띄운 살아 있는 세션: 꺼져 있고 이유를 적는다', (tester) async {
+        final c = await pumpWithGit(tester, sessions: [session('obsa1111'), session('obsb2222')]);
+        connectFakeSocket(c);
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await rightClick(tester, 'obsb2222');
+        expect(tester.widget<MenuItemButton>(item(ko.rpSessionDelete)).onPressed, isNull);
+        expect(find.text(ko.rpSessionDeleteObserved), findsOneWidget);
+        expect(c.stops, isEmpty);
+        expect(c.dismissals, isEmpty);
+      });
     });
 
     group('합치기·정리 (M6.1)', () {
