@@ -1290,6 +1290,7 @@ dependencies = [
  "chrono",
  "dunce",
  "keyring",
+ "memchr",
  "notify",
  "portable-pty",
  "serde",

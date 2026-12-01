@@ -1,9 +1,9 @@
 // 상단 바 구성 (DESIGN.md 8.1 "M6.0 UI 개편" 상단 바 구성).
 // 로고 · 사이드바 접기 · [보드] [대시보드] 탭 · 여백 · 대기 인박스 · 업데이트 알약(M6.6) · 설정 · 창 버튼.
-// 빈 곳은 창 끌기 영역이다(TitleBar). 상단 바에 [+ 새 세션] 버튼은 없다(단축키 N만, 13장 2026-12-01).
-// 새 세션 단축키·인박스는 사용자가 누를 때만 동작하고, 권한 응답은 하지 않는다.
+// 찾기 자리는 없다(13장). 앱 자체 단축키는 두지 않는다(13장 2026-12-01, 키는 모두 Claude Code로).
+// 빈 곳은 창 끌기 영역이다(TitleBar). 상단 바에 [+ 새 세션] 버튼은 없다(사이드바·빈 보드 버튼, 13장 2026-12-01).
+// 인박스는 사용자가 누를 때만 동작하고, 권한 응답은 하지 않는다.
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../i18n/strings.dart';
@@ -14,12 +14,11 @@ import '../theme/tokens.dart';
 import '../update/update_controller.dart';
 import 'add_project_dialog.dart';
 import 'common.dart' show SegmentOption, Segmented;
-import 'focus_screen.dart' show isTypingFocus;
 import 'new_session_dialog.dart';
 import 'title_bar.dart';
 import 'update_dialog.dart';
 
-/// `N`과 빈 보드의 [+ 새 세션]이 같이 쓴다. 프로젝트가 하나도 없으면 프로젝트 추가 창.
+/// 빈 보드의 [+ 새 세션]이 쓴다. 프로젝트가 하나도 없으면 프로젝트 추가 창.
 Future<void> openNewSession(BuildContext context, BoardController controller) =>
     controller.board.projects.isEmpty ? showAddProjectDialog(context, controller) : showNewSessionDialog(context, controller);
 
@@ -176,52 +175,6 @@ class TopBarFit {
   /// [left]·[right]는 글자가 다 보일 때 두 묶음의 폭.
   factory TopBarFit.of({required double width, required double left, required double right}) =>
       TopBarFit(compact: width < left + right + AppTopBar.gap);
-}
-
-/// `N`(수식키 없이)으로 새 세션 창. 포커스가 입력칸·터미널에 있거나, 대화상자가 떠 있거나(지금 경로가 아님),
-/// 연결되지 않았으면 양보한다. 포커스를 가져가지 않도록(크게 보기 단축키의 autofocus를 막지 않게)
-/// 포커스 트리 대신 `HardwareKeyboard` 처리기로 듣는다.
-class NewSessionShortcut extends StatefulWidget {
-  const NewSessionShortcut({super.key, required this.controller, required this.child});
-  final BoardController controller;
-  final Widget child;
-
-  static bool isNewSessionKey(KeyEvent e, HardwareKeyboard kb) {
-    if (e is! KeyDownEvent) return false;
-    if (kb.isAltPressed || kb.isControlPressed || kb.isShiftPressed || kb.isMetaPressed) return false;
-    final ch = e.character;
-    // 두벌식에서 n 자리 글자 ㅜ(U+315C). 키 비교값이라 사전에 두지 않는다.
-    final code = ch != null && ch.length == 1 ? ch.codeUnitAt(0) : null;
-    return ch == 'n' || code == 0x315C || e.logicalKey == LogicalKeyboardKey.keyN;
-  }
-
-  @override
-  State<NewSessionShortcut> createState() => _NewSessionShortcutState();
-}
-
-class _NewSessionShortcutState extends State<NewSessionShortcut> {
-  @override
-  void initState() {
-    super.initState();
-    HardwareKeyboard.instance.addHandler(_onKey);
-  }
-
-  @override
-  void dispose() {
-    HardwareKeyboard.instance.removeHandler(_onKey);
-    super.dispose();
-  }
-
-  bool _onKey(KeyEvent e) {
-    if (!mounted || !NewSessionShortcut.isNewSessionKey(e, HardwareKeyboard.instance)) return false;
-    if (isTypingFocus(FocusManager.instance.primaryFocus) || !_live(widget.controller)) return false;
-    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return false;
-    openNewSession(context, widget.controller);
-    return true;
-  }
-
-  @override
-  Widget build(BuildContext context) => widget.child;
 }
 
 /// [보드] [대시보드] 세그먼트 하나 (목업 `.seg`). 크게 보기도 [보드]가 켜진 것으로 본다.

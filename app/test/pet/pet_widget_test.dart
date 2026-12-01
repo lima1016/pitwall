@@ -417,6 +417,11 @@ void main() {
 
     await tester.runAsync(() => pet.select(pet.settings.pets.first.id));
     await tester.pump();
+    // 새 그림을 굽는 동안은 바로 전에 구운 그림(내장 펫)을 그대로 그린다 (DESIGN.md 8.1 "펫" CPU).
+    for (var n = 0; n < 100 && find.byKey(const ValueKey('pet-custom')).evaluate().isEmpty; n++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump();
+    }
     expect(find.byKey(const ValueKey('pet-custom')), findsOneWidget);
   });
 

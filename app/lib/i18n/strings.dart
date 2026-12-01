@@ -85,7 +85,6 @@ abstract class Strings {
 
   // 크게 보기 이동과 제자리 분할
   String get focusTabs;
-  String get focusTabHint;
   String get splitRight;
   String get splitDown;
   String get splitMax;
@@ -597,6 +596,20 @@ abstract class Strings {
 
   /// 작업 중 카드: "12분째".
   String elapsedFor(Duration d);
+
+  // 2026-12-01 UX 다듬기 (DESIGN.md 8.1)
+  String get codeExpand;
+  String get codeCollapse;
+  String afterAnswerNext(String name);
+  String afterAnswerBack(String name);
+  String get hooksSidebarMissing;
+  String get hooksSidebarOutdated;
+  String get projectsMainFolderMenu;
+  String get unseenDone;
+  String get clearFinished;
+  String get clearFinishedTitle;
+  String clearFinishedBody(int n);
+  String treeEnded(int n);
 
   /// 상태 배지 라벨.
   String status(Status s);

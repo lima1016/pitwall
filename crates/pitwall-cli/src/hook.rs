@@ -21,7 +21,8 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(1);
 const PERMISSION_SEND_TIMEOUT: Duration = WAIT_TIMEOUT.saturating_add(Duration::from_secs(5));
 const PERMISSION_EVENT: &str = "PermissionRequest";
 /// stdin 최대 크기. 이보다 큰 입력은 잘라내지 않고 보내지 않는다.
-const MAX_INPUT: u64 = 4 * 1024 * 1024;
+/// 서버의 `/hooks/{event}` 본문 한도도 이 값을 쓴다 (둘이 어긋나면 큰 요청이 413으로 사라진다).
+pub const MAX_HOOK_BODY: u64 = 4 * 1024 * 1024;
 /// 서버 응답 본문 최대 크기. 결정 JSON은 작다.
 const MAX_OUTPUT: u64 = 64 * 1024;
 
@@ -29,10 +30,10 @@ const MAX_OUTPUT: u64 = 64 * 1024;
 pub fn run(event: &str, session: bool) {
     let mut body = Vec::new();
     if std::io::stdin()
-        .take(MAX_INPUT + 1)
+        .take(MAX_HOOK_BODY + 1)
         .read_to_end(&mut body)
         .is_err()
-        || body.len() as u64 > MAX_INPUT
+        || body.len() as u64 > MAX_HOOK_BODY
     {
         return;
     }

@@ -42,6 +42,20 @@ void main() {
     expect(calls, ['a', 'a', 'b']);
   });
 
+  test('id 목록이 같아도 연결 번호(epoch)가 바뀌면 다시 부른다 (다시 연결)', () {
+    final calls = <String>[];
+    final l = UsageLoader((id) {
+      calls.add(id);
+      return Completer<ProjectUsage>().future;
+    });
+    addTearDown(l.dispose);
+    l.load(['a'], epoch: 1);
+    l.load(['a'], epoch: 1);
+    expect(calls, ['a']);
+    l.load(['a'], epoch: 2);
+    expect(calls, ['a', 'a']);
+  });
+
   test('reload 뒤에 늦게 온 옛 응답은 버린다', () async {
     final all = <Completer<ProjectUsage>>[];
     final l = UsageLoader((id) {

@@ -9,9 +9,11 @@ import '../state/board_state.dart';
 import '../state/status_groups.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
+import 'dialog_kit.dart' show showConfirm;
 import 'dashboard.dart';
 import 'focus_screen.dart';
 import 'hooks_connect.dart';
+import 'live_session.dart';
 import 'permission_actions.dart';
 import 'project_home.dart';
 import 'session_card.dart';
@@ -228,6 +230,7 @@ class BoardGrid extends StatelessWidget {
       dismissing: controller.isDismissing(s),
       onDismiss: () => controller.dismissSession(s),
       now: now,
+      live: controller,
     );
 
     Widget rows(List<Session> sessions) => Container(
@@ -249,6 +252,8 @@ class BoardGrid extends StatelessWidget {
               dismissing: controller.isDismissing(sessions[i]),
               onDismiss: () => controller.dismissSession(sessions[i]),
               now: now,
+              live: controller,
+              unseen: controller.isUnseenDone(sessions[i]),
             ),
         ],
       ),
@@ -273,6 +278,8 @@ class BoardGrid extends StatelessWidget {
                 counts: {for (final g in StatusGroup.values) g: groups[g]!.length},
                 total: list.length,
                 maxWidth: width,
+                // 지금 범위에 끝난 세션이 있으면 [끝난 세션 지우기] (확인 후 하나씩 기존 DELETE).
+                action: _clearFinished(context, list),
               ),
               const SizedBox(height: 14),
               for (final pg in projects) ...() {
@@ -311,6 +318,37 @@ class BoardGrid extends StatelessWidget {
       },
     );
   }
+
+  Widget? _clearFinished(BuildContext context, List<Session> scope) {
+    final finished = [for (final s in scope) if (s.status.isFinished) s];
+    if (finished.isEmpty) return null;
+    final p = context.pal;
+    return HoverSurface(
+      key: const ValueKey('clear-finished'),
+      color: const Color(0x00000000),
+      noBorder: true,
+      radius: R.sm,
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      onTap: () async {
+        final ok = await showConfirm(
+          context,
+          title: L.clearFinishedTitle,
+          body: L.clearFinishedBody(finished.length),
+          confirmLabel: L.clearFinished,
+          danger: true,
+        );
+        if (ok) await controller.dismissFinished(finished);
+      },
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.delete_sweep_outlined, size: 14, color: p.muted),
+          const SizedBox(width: 4),
+          Text(L.clearFinished, style: F.text(size: 12, color: p.muted)),
+        ],
+      ),
+    );
+  }
 }
 
 /// 보드 머리줄: 제목(범위 이름), 요약, 상태 필터와 카드/목록 전환. 좁으면 세그먼트가 아래 줄로 내려간다.
@@ -322,6 +360,7 @@ class _BoardHead extends StatelessWidget {
     required this.counts,
     required this.total,
     required this.maxWidth,
+    this.action,
   });
   final BoardController controller;
   final String title;
@@ -329,6 +368,9 @@ class _BoardHead extends StatelessWidget {
   final Map<StatusGroup, int> counts;
   final int total;
   final double maxWidth;
+
+  /// 세그먼트 뒤 동작 ([끝난 세션 지우기]). 없으면 그리지 않는다.
+  final Widget? action;
 
   @override
   Widget build(BuildContext context) {
@@ -379,6 +421,7 @@ class _BoardHead extends StatelessWidget {
           ),
         ),
         fit(Row(mainAxisSize: MainAxisSize.min, children: [filter, const SizedBox(width: 8), view])),
+        ?action,
       ],
     );
   }
@@ -474,7 +517,11 @@ class FocusView extends StatelessWidget {
             child: PermissionBlock(
               session: s,
               busy: controller.isAnswering(s),
-              onAnswer: (d, m) => controller.answerPermission(s, d, message: m),
+              onAnswer: (d, m) {
+                // 답한 뒤 "다음 대기 / 이전 세션" 칩 (DESIGN.md 8.1, 2026-12-01).
+                controller.noteAnswered(s);
+                controller.answerPermission(s, d, message: m);
+              },
             ),
           )
         : null;
@@ -566,8 +613,18 @@ class FocusView extends StatelessWidget {
             ),
           ),
           const SizedBox(height: S.s4),
-          if (s.currentActivity != null) row(L.cardActivity, s.currentActivity!, mono: true),
-          if (s.lastPrompt != null) row(L.cardLastPrompt, s.lastPrompt!),
+          // 활동 글자만 바뀐 갱신은 이 두 줄만 다시 그린다 (DESIGN.md M6.7).
+          LiveSession(
+            session: s,
+            controller: controller,
+            builder: (context, s) => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (s.currentActivity != null) row(L.cardActivity, s.currentActivity!, mono: true),
+                if (s.lastPrompt != null) row(L.cardLastPrompt, s.lastPrompt!),
+              ],
+            ),
+          ),
           row(L.detailProject, controller.board.projectName(s.projectId) ?? L.projectsUnclassified),
           row(L.detailWorkspace, s.workspace, mono: true),
           row(L.detailBranch, s.branch ?? L.cardNoBranch, mono: s.branch != null),

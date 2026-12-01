@@ -72,10 +72,19 @@ class DashboardLeading extends StatelessWidget {
 }
 
 /// "← 〈세션 이름〉(으)로 돌아가기". accent 반투명 pill, 이름이 길면 말줄임.
+/// [label]·[icon]을 주면 같은 모양으로 다른 문구 (크게 보기의 답한 뒤 칩).
 class ResumeChip extends StatefulWidget {
-  const ResumeChip({super.key = const ValueKey('resume-chip'), required this.name, required this.onTap});
+  const ResumeChip({
+    super.key = const ValueKey('resume-chip'),
+    required this.name,
+    required this.onTap,
+    this.label,
+    this.icon = Icons.arrow_back,
+  });
   final String name;
   final VoidCallback onTap;
+  final String? label;
+  final IconData icon;
 
   @override
   State<ResumeChip> createState() => _ResumeChipState();
@@ -87,7 +96,7 @@ class _ResumeChipState extends State<ResumeChip> {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    final label = L.resume(widget.name);
+    final label = widget.label ?? L.resume(widget.name);
     final fg = _hover ? p.accentHover : p.accent;
     return Semantics(
       button: true,
@@ -97,46 +106,52 @@ class _ResumeChipState extends State<ResumeChip> {
         cursor: SystemMouseCursors.click,
         onEnter: (_) => setState(() => _hover = true),
         onExit: (_) => setState(() => _hover = false),
-        child: GestureDetector(
-          onTap: widget.onTap,
-          child: LayoutBuilder(
-            builder: (context, box) {
-              // 아주 좁으면 아이콘만 보이고 문구는 툴팁으로.
-              final iconOnly = box.maxWidth < 96;
-              final chip = AnimatedContainer(
-                duration: const Duration(milliseconds: 120),
-                constraints: const BoxConstraints(maxWidth: 320),
-                padding: EdgeInsets.symmetric(horizontal: iconOnly ? 8 : 12, vertical: 4),
-                decoration: BoxDecoration(
-                  color: p.accent.withValues(alpha: _hover ? 0.2 : 0.12),
-                  borderRadius: BorderRadius.circular(R.pill),
-                  border: Border.all(color: p.accent.withValues(alpha: 0.35)),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.arrow_back, size: 13, color: fg),
-                    if (!iconOnly) ...[
-                      const SizedBox(width: S.s1 + 2),
-                      Flexible(
-                        child: Text(
-                          label,
-                          maxLines: 1,
-                          softWrap: false,
-                          overflow: TextOverflow.ellipsis,
-                          style: F.text(size: 12, weight: 510, color: fg),
+        child: PwFocusable(
+          onActivate: widget.onTap,
+          builder: (context, focused) => GestureDetector(
+            onTap: widget.onTap,
+            child: LayoutBuilder(
+              builder: (context, box) {
+                // 아주 좁으면 아이콘만 보이고 문구는 툴팁으로.
+                final iconOnly = box.maxWidth < 96;
+                final chip = AnimatedContainer(
+                  duration: const Duration(milliseconds: 120),
+                  constraints: const BoxConstraints(maxWidth: 320),
+                  padding: EdgeInsets.symmetric(horizontal: iconOnly ? 8 : 12, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: p.accent.withValues(alpha: _hover ? 0.2 : 0.12),
+                    borderRadius: BorderRadius.circular(R.pill),
+                    border: Border.all(color: p.accent.withValues(alpha: 0.35)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(widget.icon, size: 13, color: fg),
+                      if (!iconOnly) ...[
+                        const SizedBox(width: S.s1 + 2),
+                        Flexible(
+                          child: Text(
+                            label,
+                            maxLines: 1,
+                            softWrap: false,
+                            overflow: TextOverflow.ellipsis,
+                            style: F.text(size: 12, weight: 510, color: fg),
+                          ),
                         ),
-                      ),
+                      ],
                     ],
-                  ],
-                ),
-              );
-              return Align(
-                alignment: Alignment.centerLeft,
-                widthFactor: 1,
-                child: iconOnly ? Tooltip(message: label, child: chip) : chip,
-              );
-            },
+                  ),
+                );
+                final ringed = focused
+                    ? DecoratedBox(position: DecorationPosition.foreground, decoration: focusRing(context, R.pill), child: chip)
+                    : chip;
+                return Align(
+                  alignment: Alignment.centerLeft,
+                  widthFactor: 1,
+                  child: iconOnly ? Tooltip(message: label, child: ringed) : ringed,
+                );
+              },
+            ),
           ),
         ),
       ),
@@ -164,16 +179,20 @@ class _DashboardState extends State<Dashboard> {
   @override
   void initState() {
     super.initState();
-    _loader.load(_ids);
+    _loader.load(_ids, epoch: widget.controller.connectionEpoch);
   }
 
   @override
   void didUpdateWidget(Dashboard old) {
     super.didUpdateWidget(old);
-    // 프로젝트 목록이 바뀌었으면 다음 프레임에 다시 부른다 (빌드 중에 알리지 않는다).
+    // 프로젝트 목록이 바뀌었거나 다시 연결됐으면 다음 프레임에 다시 부른다 (빌드 중에 알리지 않는다).
+    // 끊긴 동안(reconnecting)은 부르지 않는다: 다시 열리면 번호가 바뀌어 그때 부른다.
+    final c = widget.controller;
+    if (c.status != ConnectionStatus.open) return;
     final ids = _ids;
+    final epoch = c.connectionEpoch;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _loader.load(ids);
+      if (mounted) _loader.load(ids, epoch: epoch);
     });
   }
 

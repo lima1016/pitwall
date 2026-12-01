@@ -32,6 +32,9 @@ class ApiException implements Exception {
   String toString() => serverMessage ?? 'HTTP $statusCode';
 }
 
+/// `/ws` ping 간격 (DESIGN.md 8.1). 서버(tungstenite)는 ping에 pong을 자동으로 답한다.
+const wsPingInterval = Duration(seconds: 15);
+
 class PitwallApi implements AccountsApi {
   PitwallApi(this._runtime) : _http = HttpClient()..connectionTimeout = const Duration(seconds: 3);
 
@@ -146,11 +149,12 @@ class PitwallApi implements AccountsApi {
   Future<Object?> gitSummary(String projectId) => _getJson('/api/projects/${_seg(projectId)}/git');
 
   /// `/ws` 연결. 거절(401/403)이면 [WebSocketException], 서버가 없으면 [SocketException].
+  /// [wsPingInterval]마다 ping을 보내 그 안에 pong이 없으면 끊는다(멈춘 서버를 알아채고 다시 연결한다).
   Future<WebSocket> openSocket() => WebSocket.connect(
     Uri(scheme: 'ws', host: loopbackHost, port: _runtime.port, path: '/ws').toString(),
     headers: {HttpHeaders.authorizationHeader: _bearer},
     customClient: _http,
-  ).timeout(const Duration(seconds: 10));
+  ).timeout(const Duration(seconds: 10)).then((ws) => ws..pingInterval = wsPingInterval);
 
   void close() => _http.close(force: true);
 

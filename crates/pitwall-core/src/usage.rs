@@ -3,9 +3,13 @@
 //! Claude Code 트랜스크립트(`<홈>/<인코딩된 cwd>/<session_id>.jsonl`)의 `cost-state` 줄을 읽는다.
 //! 읽기 전용이고, 못 읽는 것은 오류가 아니라 빈 결과로 본다.
 
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
+use std::time::SystemTime;
 
+use memchr::memmem;
 use serde::Serialize;
 
 /// 모델 하나의 사용량 합계.
@@ -76,9 +80,60 @@ pub fn claude_projects_dir() -> Option<PathBuf> {
 
 /// 줄에 `cost-state`가 들어 있는지. 큰 줄을 JSON으로 파싱하기 전에 거르는 용도.
 fn mentions_cost_state(line: &[u8]) -> bool {
-    const NEEDLE: &[u8] = b"cost-state";
-    line.windows(NEEDLE.len()).any(|w| w == NEEDLE)
+    static FINDER: LazyLock<memmem::Finder<'static>> =
+        LazyLock::new(|| memmem::Finder::new(b"cost-state"));
+    FINDER.find(line).is_some()
 }
+
+/// 캐시에 두는 파일 수 상한. 넘으면 비우고 다시 채운다 (지워진 트랜스크립트가 쌓이지 않게).
+const CACHE_MAX_FILES: usize = 4096;
+
+struct Cached {
+    len: u64,
+    modified: Option<SystemTime>,
+    usage: Option<SessionUsage>,
+}
+
+/// 파일별 읽은 결과. (경로, 크기, 수정 시각)이 같으면 다시 읽지 않는다.
+/// 요청마다 모든 트랜스크립트를 다시 읽지 않으려고 둔다. 읽는 동안에는 잠그지 않는다.
+#[derive(Default)]
+struct FileCache {
+    files: Mutex<HashMap<PathBuf, Cached>>,
+}
+
+impl FileCache {
+    fn get(
+        &self,
+        path: &Path,
+        len: u64,
+        modified: Option<SystemTime>,
+        read: impl FnOnce() -> Option<SessionUsage>,
+    ) -> Option<SessionUsage> {
+        let lock = || self.files.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(c) = lock().get(path)
+            && c.len == len
+            && c.modified == modified
+        {
+            return c.usage.clone();
+        }
+        let usage = read();
+        let mut files = lock();
+        if files.len() >= CACHE_MAX_FILES {
+            files.clear();
+        }
+        files.insert(
+            path.to_owned(),
+            Cached {
+                len,
+                modified,
+                usage: usage.clone(),
+            },
+        );
+        usage
+    }
+}
+
+static FILE_CACHE: LazyLock<FileCache> = LazyLock::new(FileCache::default);
 
 fn tokens(v: Option<&serde_json::Value>) -> u64 {
     v.and_then(serde_json::Value::as_u64).unwrap_or(0)
@@ -181,7 +236,16 @@ pub fn sessions_for_cwd(projects_dir: &Path, cwd: &Path) -> Vec<SessionUsage> {
                 .extension()
                 .is_some_and(|x| x.eq_ignore_ascii_case("jsonl"))
         })
-        .filter_map(|e| read_session_file(&e.path()))
+        .filter_map(|e| {
+            let path = e.path();
+            // 크기·시각을 못 읽으면 캐시 없이 읽는다.
+            let Ok(meta) = e.metadata() else {
+                return read_session_file(&path);
+            };
+            FILE_CACHE.get(&path, meta.len(), meta.modified().ok(), || {
+                read_session_file(&path)
+            })
+        })
         .collect()
 }
 
