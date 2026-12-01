@@ -88,4 +88,36 @@ void main() {
     await tree.saved;
     expect(json().keys.toSet(), {'sidebar_expanded'});
   });
+
+  test('사이드바 접기: 기본은 펼침. 바꾸면 알리고 sidebar_collapsed에 저장, 다시 켜면 불러온다. 펼침 목록은 그대로', () async {
+    file.parent.createSync(recursive: true);
+    file.writeAsStringSync('{"sidebar_expanded": ["p1"], "theme": "dark"}');
+    final tree = SidebarTree(SettingsStore(file));
+    addTearDown(tree.dispose);
+    expect(tree.collapsed, isFalse);
+    var n = 0;
+    tree.addListener(() => n++);
+    tree.toggleCollapsed();
+    expect(tree.collapsed, isTrue);
+    expect(n, 1);
+    await tree.saved;
+    expect(json(), {'sidebar_expanded': ['p1'], 'theme': 'dark', 'sidebar_collapsed': true});
+    final again = SidebarTree(SettingsStore(file));
+    addTearDown(again.dispose);
+    expect(again.collapsed, isTrue);
+    expect(again.isExpanded('p1'), isTrue);
+    again.toggleCollapsed();
+    await again.saved;
+    expect(json()['sidebar_collapsed'], false);
+  });
+
+  test('sidebar_collapsed가 없거나 true가 아니면 펼침', () {
+    file.parent.createSync(recursive: true);
+    for (final body in ['', '{}', '{"sidebar_collapsed": "yes"}', '{"sidebar_collapsed": 1}', '{"sidebar_collapsed": false}']) {
+      file.writeAsStringSync(body);
+      expect(SettingsStore(file).loadSidebarCollapsed(), isFalse, reason: body);
+    }
+    file.writeAsStringSync('{"sidebar_collapsed": true}');
+    expect(SettingsStore(file).loadSidebarCollapsed(), isTrue);
+  });
 }

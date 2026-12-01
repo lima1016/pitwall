@@ -1,6 +1,7 @@
 // 영어 화면 문구 (DESIGN.md 8.1 "언어"). 키는 ko.dart와 같다(`Strings`를 구현).
 // 웹 web/src/i18n/en.ts에 같은 뜻의 키가 있으면 그 말을 그대로 쓴다.
 
+import '../api/accounts_types.dart';
 import '../api/types.dart';
 import 'ko.dart';
 import 'strings.dart';
@@ -181,6 +182,40 @@ class EnStrings extends Strings {
   @override
   String rpLoadFailed(String m) => 'Could not read worktrees: $m';
   @override
+  final rpTabFiles = 'Files';
+  @override
+  String filesCurrent(String name) => '$name · worktree of this tab';
+  @override
+  final filesNotWorktree = "This session's working folder is not a worktree of this project.";
+  @override
+  String filesLoadFailed(String m) => 'Could not read the file list: $m';
+  @override
+  final filesTruncated = 'Too many files: only the first 20,000 are shown.';
+  @override
+  final filesEmpty = 'No files.';
+  @override
+  final filesSearchHint = 'Search file names';
+  @override
+  final filesSearchClear = 'Clear search (Esc)';
+  @override
+  final filesNoMatch = 'No matching files.';
+  @override
+  final fileMention = '@ Insert into session';
+  @override
+  final fileMentionWaiting = 'Not inserted while the session is waiting for an answer';
+  @override
+  final fileMentionStarting = 'Not inserted while the session is starting';
+  @override
+  final fileMentionSpace = 'Paths with spaces are not inserted: the official docs do not describe an @ form for them. Use [Copy path]';
+  @override
+  final fileCopyPath = 'Copy path';
+  @override
+  final fileSkippedBinary = 'Binary file: not shown.';
+  @override
+  final fileSkippedTooLarge = 'Larger than 1 MiB: not shown.';
+  @override
+  String fileLoadFailed(String m) => 'Could not read the file: $m';
+  @override
   String rpMerge(String into) => 'Merge into $into';
   @override
   final rpMergeTitle = 'Merge branch';
@@ -195,6 +230,12 @@ class EnStrings extends Strings {
   String rpConflict(String files) => 'Conflict, so the merge was undone. Conflicting files: $files';
   @override
   final rpCleanup = 'Clean up worktree';
+  @override
+  final rpSessionOpen = 'Open';
+  @override
+  final rpSessionDelete = 'Delete session';
+  @override
+  final rpSessionDeleteObserved = 'Sessions started from your own terminal can be deleted once they end';
   @override
   String rpCleanupConfirm(String path) =>
       'Delete the folder $path (git worktree remove). A merged branch is deleted too; an unmerged branch is kept.';
@@ -620,7 +661,7 @@ class EnStrings extends Strings {
   String navCollapse(String name) => 'Collapse $name';
   @override
   String navStatus(Status s) => switch (s) {
-    Status.starting => 'Starting',
+    Status.starting => 'Ready',
     Status.working => 'Working',
     Status.needsPermission => 'Needs approval',
     Status.needsInput => 'Needs input',
@@ -659,6 +700,8 @@ class EnStrings extends Strings {
   @override
   final petTitle = 'Pet';
   @override
+  final petQuickOpen = 'Pet settings';
+  @override
   final petEnabled = 'Show pet';
   @override
   final petEnabledHint = 'A small pet that reacts to session states. Clicks pass through it to the screen below.';
@@ -668,6 +711,10 @@ class EnStrings extends Strings {
   final petPosSidebar = 'Below sidebar';
   @override
   final petPosCorner = 'Bottom right';
+  @override
+  final petPosFree = 'Where I put it';
+  @override
+  final petDragHint = 'Drag to move · Right-click: pet settings';
   @override
   final petSize = 'Size';
   @override
@@ -700,7 +747,7 @@ class EnStrings extends Strings {
   @override
   final petDelete = 'Delete';
   @override
-  String petDeleteConfirm(String name) => 'Delete the pet "$name"? Its imported SVG files are deleted too.';
+  String petDeleteConfirm(String name) => 'Delete the pet "$name"? Only the copies pitwall keeps are deleted. Your original SVG files stay where they are.';
   @override
   final petSlots = 'Per-state images';
   @override
@@ -758,11 +805,9 @@ class EnStrings extends Strings {
   @override
   final windowClose = 'Close';
   @override
-  final searchPlaceholder = 'Find sessions and projects, run commands';
+  final sidebarCollapse = 'Hide sidebar';
   @override
-  final searchIconTip = 'Search (Ctrl+K)';
-  @override
-  final soon = 'Coming soon';
+  final sidebarExpand = 'Show sidebar';
   @override
   final newSession = 'New session';
   @override
@@ -779,8 +824,6 @@ class EnStrings extends Strings {
   @override
   final settingsGeneral = 'General';
   @override
-  final settingsPet = 'Pet';
-  @override
   final settingsNotify = 'Notifications';
   @override
   final settingsServer = 'Server';
@@ -790,8 +833,6 @@ class EnStrings extends Strings {
   final settingsThemeHint = 'Follow Windows or pick one';
   @override
   final settingsLanguageHint = 'Applies right away';
-  @override
-  final settingsPetUnavailable = 'The pet is not available';
   @override
   final settingsNotifyPermission = 'Permission requests';
   @override
@@ -803,25 +844,130 @@ class EnStrings extends Strings {
   @override
   final settingsOff = 'Off';
   @override
-  final settingsNotifyHint = 'Change these in config.toml. They apply from the next notification.';
-  @override
-  final settingsNotifyFile = 'Config file';
+  final settingsNotifyHint = 'All on by default. Changes apply from the next notification.';
   @override
   final settingsServerAddress = 'Address';
   @override
   final settingsServerVersion = 'Version';
   @override
-  final settingsServerOwned = 'Started by this app';
+  final settingsServerOnClose = 'When you close the app';
   @override
-  final settingsYes = 'Yes';
+  final settingsServerStops = 'Server stops too';
   @override
-  final settingsNo = 'No';
+  final settingsServerStopsHint = "If sessions are running, you'll be asked first";
+  @override
+  final settingsServerKeeps = 'Server keeps running';
+  @override
+  final settingsServerKeepsHint = 'Reopening the app connects to it again';
   @override
   final settingsNotConnected = 'Not connected';
   @override
-  final settingsGithubHint = 'Connect to start work from issues, draft PRs, and send CI failures back. Optional.';
-  @override
   final settingsConnect = 'Connect';
+  @override
+  final accGithubHint = 'Uses your GitHub CLI (gh) login. pitwall does not keep a GitHub token.';
+  @override
+  final accGhMissing = 'GitHub CLI (gh) is not installed. Install it, then sign in with the command below.';
+  @override
+  final accGhLoggedOut = 'gh is not signed in. Run the command below, then press Check again.';
+  @override
+  final accGhEnterprise = 'Add GitHub Enterprise with gh auth login --hostname <host>.';
+  @override
+  final accGhHostError = 'Sign-in expired';
+  @override
+  final accGitlabHint = 'Self-hosted GitLab works too. Connect with the address and a personal access token.';
+  @override
+  final accJiraHint = 'Connect Jira Cloud or your company Jira (Server/Data Center).';
+  @override
+  final accAdd = 'Add';
+  @override
+  final accRecheck = 'Check again';
+  @override
+  final accDisconnect = 'Disconnect';
+  @override
+  final accReplaceToken = 'Replace token';
+  @override
+  final accNone = 'No accounts connected';
+  @override
+  final accChecking = 'Checking…';
+  @override
+  final accNotChecked = 'Not checked yet';
+  @override
+  final accInsecure = 'Not encrypted';
+  @override
+  final accNoServer = 'Connect to the server to manage accounts.';
+  @override
+  final accLoadFailed = 'Could not load accounts.';
+  @override
+  String accDisconnectTitle(String name) => "Disconnect '$name'";
+  @override
+  final accDisconnectBody = 'The saved token is also removed from Credential Manager on this PC.';
+  @override
+  final accAddGitlab = 'Connect GitLab';
+  @override
+  final accAddJira = 'Connect Jira';
+  @override
+  String accReplaceTitle(String name) => "Replace token for '$name'";
+  @override
+  final accUrl = 'Address';
+  @override
+  final accEmail = 'Atlassian email';
+  @override
+  final accToken = 'Token';
+  @override
+  final accLabel = 'Name (optional)';
+  @override
+  final accJiraCloud = 'Cloud';
+  @override
+  final accJiraServer = 'Server / Data Center';
+  @override
+  final accAllowInsecure = 'Allow an unencrypted connection (internal network only)';
+  @override
+  final accTokenWhere = 'Create a token at';
+  @override
+  final accGitlabScope = 'The read_api scope is enough.';
+  @override
+  final accJiraServerPat = 'Uses a personal access token (Jira 8.14 or later).';
+  @override
+  final accTokenStored = 'The token is stored only in Windows Credential Manager on this PC.';
+  @override
+  String accCheckMessage(AccountCheck c) => switch (c) {
+    AccountCheck.ok => 'Connected',
+    AccountCheck.unauthorized => 'The token is wrong or expired',
+    AccountCheck.unreachable => 'Cannot reach the server. Check your internal network or VPN',
+    AccountCheck.tls => 'The certificate is not trusted. Check that your company certificate is installed on this PC',
+    AccountCheck.notFound => 'No API at this address. Check the path',
+    AccountCheck.redirect => 'The server redirects elsewhere. Try the final address',
+    AccountCheck.httpInsecure => 'This address is not encrypted. On an internal network, tick Allow below',
+    AccountCheck.invalidUrl => 'Enter an address like https://host',
+    AccountCheck.invalidInput => 'Fill in the empty fields',
+    AccountCheck.unsupportedOs => 'Tokens cannot be stored securely on this OS',
+    AccountCheck.loginMismatch => "This token belongs to another user. Disconnect, then add it again",
+    AccountCheck.other => 'Could not connect',
+  };
+  @override
+  final settingsGeneralDesc = 'Theme and language';
+  @override
+  final settingsNotifyDesc = 'When to show a Windows notification';
+  @override
+  final settingsServerDesc = 'The local pitwall server this app is connected to';
+  @override
+  final settingsAccountsDesc = 'Connect outside services (optional)';
+  @override
+  final settingsGroupAppearance = 'Appearance';
+  @override
+  final settingsUpdate = 'Updates';
+  @override
+  final settingsUpdateDesc = 'Your pitwall version and new releases';
+  @override
+  final settingsClaudeDesc = 'The hooks Claude Code uses to report session status to pitwall';
+  @override
+  final settingsGroupHooks = 'Hook connection';
+  @override
+  String settingsVersionFooter(String version) => 'pitwall v$version';
+  @override
+  final settingsGroupNotify = 'Notify me when';
+  @override
+  final settingsGroupServer = 'Local server';
   @override
   final updateCurrent = 'Current version';
   @override
@@ -943,7 +1089,7 @@ class EnStrings extends Strings {
 
   @override
   String status(Status s) => switch (s) {
-    Status.starting => 'Starting',
+    Status.starting => 'Ready',
     Status.working => 'Working',
     Status.needsPermission => 'Needs permission',
     Status.needsInput => 'Needs input',

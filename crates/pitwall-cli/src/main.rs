@@ -52,6 +52,9 @@ enum Command {
     Hook {
         /// Hook event name (e.g. Stop)
         event: String,
+        /// Set by the per-session hooks pitwall passes with `claude --settings` (DESIGN.md 4.5)
+        #[arg(long)]
+        session: bool,
     },
     /// Swap in an update the app has staged. Run by the app (DESIGN.md M6.8)
     #[command(hide = true, name = "update-apply")]
@@ -75,8 +78,8 @@ fn main() -> ExitCode {
         no_open: false,
     }) {
         // hook은 stdout을 Claude Code가 읽으므로 로그를 켜지 않고 항상 exit 0.
-        Command::Hook { event } => {
-            hook::run(&event);
+        Command::Hook { event, session } => {
+            hook::run(&event, session);
             ExitCode::SUCCESS
         }
         Command::Init {

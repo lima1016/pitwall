@@ -2,6 +2,7 @@
 // 키를 하나 더하면 두 사전 모두 구현해야 컴파일된다 (빠진 키는 컴파일 오류).
 // 화면은 `L.키`로 지금 언어의 사전을 읽는다. 언어를 바꾸는 것은 `setLanguage` 하나뿐이다.
 
+import '../api/accounts_types.dart';
 import '../api/types.dart';
 import 'en.dart';
 import 'ko.dart';
@@ -134,6 +135,25 @@ abstract class Strings {
   String get rpUnclassified;
   String rpLoadFailed(String m);
 
+  /// 오른쪽 패널 파일 탭과 파일 시트 (DESIGN.md 8.1 "2026-12-01 오른쪽 패널 파일 탭").
+  String get rpTabFiles;
+  String filesCurrent(String name);
+  String get filesNotWorktree;
+  String filesLoadFailed(String m);
+  String get filesTruncated;
+  String get filesEmpty;
+  String get filesSearchHint;
+  String get filesSearchClear;
+  String get filesNoMatch;
+  String get fileMention;
+  String get fileMentionWaiting;
+  String get fileMentionStarting;
+  String get fileMentionSpace;
+  String get fileCopyPath;
+  String get fileSkippedBinary;
+  String get fileSkippedTooLarge;
+  String fileLoadFailed(String m);
+
   /// 오른쪽 worktree 패널의 합치기·정리 (DESIGN.md M6.1 "worktree 동작").
   String rpMerge(String into);
   String get rpMergeTitle;
@@ -142,6 +162,9 @@ abstract class Strings {
   String rpUpToDate(String branch, String into);
   String rpConflict(String files);
   String get rpCleanup;
+  String get rpSessionOpen;
+  String get rpSessionDelete;
+  String get rpSessionDeleteObserved;
   String rpCleanupConfirm(String path);
   String rpCleaned(String branch);
   String rpCleanedKeptBranch(String branch);
@@ -376,11 +399,14 @@ abstract class Strings {
   String petBubbleMixed(int n);
   String get petBubbleOpenHint;
   String get petTitle;
+  String get petQuickOpen;
   String get petEnabled;
   String get petEnabledHint;
   String get petPosition;
   String get petPosSidebar;
   String get petPosCorner;
+  String get petPosFree;
+  String get petDragHint;
   String get petSize;
   String petSizeValue(int px) => '${px}px';
 
@@ -440,9 +466,8 @@ abstract class Strings {
   String get windowRestore;
   String get windowClose;
   // 상단 바
-  String get searchPlaceholder;
-  String get searchIconTip;
-  String get soon;
+  String get sidebarCollapse;
+  String get sidebarExpand;
   String get newSession;
   String get inboxTitle;
   String inboxWaiting(int n);
@@ -450,29 +475,76 @@ abstract class Strings {
   // 설정 창
   String get settingsTitle;
   String get settingsGeneral;
-  String get settingsPet;
   String get settingsNotify;
   String get settingsServer;
   String get settingsAccounts;
   String get settingsThemeHint;
   String get settingsLanguageHint;
-  String get settingsPetUnavailable;
   String get settingsNotifyPermission;
   String get settingsNotifyInput;
   String get settingsNotifyDone;
   String get settingsOn;
   String get settingsOff;
   String get settingsNotifyHint;
-  String get settingsNotifyFile;
   String get settingsServerAddress;
   String get settingsServerVersion;
-  String get settingsServerOwned;
-  String get settingsYes;
-  String get settingsNo;
+  String get settingsServerOnClose;
+  String get settingsServerStops;
+  String get settingsServerStopsHint;
+  String get settingsServerKeeps;
+  String get settingsServerKeepsHint;
   String get settingsNotConnected;
   final settingsGithub = 'GitHub';
-  String get settingsGithubHint;
   String get settingsConnect;
+  // 연결된 계정 (DESIGN.md M6.5)
+  final accGitlab = 'GitLab';
+  final accJira = 'Jira';
+  String get accGithubHint;
+  String get accGhMissing;
+  String get accGhLoggedOut;
+  String get accGhEnterprise;
+  String get accGhHostError;
+  String get accGitlabHint;
+  String get accJiraHint;
+  String get accAdd;
+  String get accRecheck;
+  String get accDisconnect;
+  String get accReplaceToken;
+  String get accNone;
+  String get accChecking;
+  String get accNotChecked;
+  String get accInsecure;
+  String get accNoServer;
+  String get accLoadFailed;
+  String accDisconnectTitle(String name);
+  String get accDisconnectBody;
+  String get accAddGitlab;
+  String get accAddJira;
+  String accReplaceTitle(String name);
+  String get accUrl;
+  String get accEmail;
+  String get accToken;
+  String get accLabel;
+  String get accJiraCloud;
+  String get accJiraServer;
+  String get accAllowInsecure;
+  String get accTokenWhere;
+  String get accGitlabScope;
+  String get accJiraServerPat;
+  String get accTokenStored;
+  String accCheckMessage(AccountCheck c);
+  String get settingsGeneralDesc;
+  String get settingsNotifyDesc;
+  String get settingsServerDesc;
+  String get settingsAccountsDesc;
+  String get settingsGroupAppearance;
+  String get settingsUpdate;
+  String get settingsUpdateDesc;
+  String get settingsClaudeDesc;
+  String get settingsGroupHooks;
+  String settingsVersionFooter(String version);
+  String get settingsGroupNotify;
+  String get settingsGroupServer;
   // 앱 안 업데이트 (DESIGN.md M6.6)
   String get updateCurrent;
   String get updateAuto;

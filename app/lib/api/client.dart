@@ -6,6 +6,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'accounts_types.dart';
+import 'file_types.dart';
 import 'hooks_types.dart';
 import 'launch_types.dart';
 import 'project_types.dart';
@@ -31,7 +33,7 @@ class ApiException implements Exception {
   String toString() => serverMessage ?? 'HTTP $statusCode';
 }
 
-class PitwallApi {
+class PitwallApi implements AccountsApi {
   PitwallApi(this._runtime) : _http = HttpClient()..connectionTimeout = const Duration(seconds: 3);
 
   final RuntimeInfo _runtime;
@@ -41,7 +43,8 @@ class PitwallApi {
 
   String get _bearer => 'Bearer ${_runtime.token}';
 
-  Uri _uri(String path) => Uri(scheme: 'http', host: loopbackHost, port: _runtime.port, path: path);
+  Uri _uri(String path, [Map<String, String>? query]) =>
+      Uri(scheme: 'http', host: loopbackHost, port: _runtime.port, path: path, queryParameters: query);
 
   Future<Object?> _getJson(String path) async {
     final req = await _http.getUrl(_uri(path));
@@ -178,15 +181,21 @@ class PitwallApi {
   // ---- 메모리/Git 패널 (M5.5, DESIGN.md 6.1) ----
 
   /// JSON 본문을 주고받는 요청. 2xx가 아니면 서버 `{ error }` 문구를 담은 [ApiException].
-  Future<Object?> _json(String method, String path, [Map<String, Object?>? body]) async {
-    final req = await _http.openUrl(method, _uri(path));
+  Future<Object?> _json(
+    String method,
+    String path, [
+    Map<String, Object?>? body,
+    Map<String, String>? query,
+    Duration timeout = const Duration(seconds: 15),
+  ]) async {
+    final req = await _http.openUrl(method, _uri(path, query));
     req.headers.set(HttpHeaders.authorizationHeader, _bearer);
     req.headers.set(HttpHeaders.acceptHeader, 'application/json');
     if (body != null) {
       req.headers.contentType = ContentType.json;
       req.add(utf8.encode(jsonEncode(body)));
     }
-    final res = await req.close().timeout(const Duration(seconds: 15));
+    final res = await req.close().timeout(timeout);
     final text = await res.transform(utf8.decoder).join();
     Object? json;
     try {
@@ -214,6 +223,17 @@ class PitwallApi {
   Future<GitSummary> git(String projectId) async =>
       GitSummary.parse(await _json('GET', '/api/projects/${_seg(projectId)}/git'));
 
+  // ---- 읽기 전용 파일 (DESIGN.md 6.1 "파일 API 세부") ----
+
+  /// worktree `root`의 파일 목록. 그 프로젝트 worktree가 아니면 400, git 실패 422 [ApiException].
+  Future<FileListing> files(String projectId, String root) async =>
+      FileListing.parse(await _json('GET', '/api/projects/${_seg(projectId)}/files', null, {'root': root}));
+
+  /// 파일 하나의 내용. 바이너리·1 MiB 초과는 `skipped`.
+  Future<FileContent> fileContent(String projectId, String root, String path) async => FileContent.parse(
+    await _json('GET', '/api/projects/${_seg(projectId)}/files/content', null, {'root': root, 'path': path}),
+  );
+
   /// worktree 브랜치를 메인 폴더 브랜치에 합친다 (DESIGN.md M6.1). 막힘·충돌은 409 [ApiException],
   /// 충돌이면 [WorktreeConflict.from]이 파일 목록을 꺼낸다.
   Future<WorktreeMerged> mergeWorktree(String projectId, String path) async =>
@@ -240,6 +260,56 @@ class PitwallApi {
   /// pitwall 항목만 지운다. 사용자가 확인한 [연결 해제]에서만 부른다.
   Future<HookApplied> hooksUninstall() async =>
       HookApplied.parse(await _json('POST', '/api/hooks/uninstall')) ?? (throw const FormatException('hooks uninstall'));
+
+  // ---- 연결된 계정 (DESIGN.md M6.5, 7.3) ----
+  // 서버는 외부 확인을 10초에 끊지만 동시 4개 제한으로 줄을 설 수 있어 넉넉히 기다린다.
+  static const _slow = Duration(seconds: 45);
+
+  @override
+  Future<AccountsOverview> accounts() async =>
+      AccountsOverview.parse(await _json('GET', '/api/accounts')) ?? (throw const FormatException('accounts'));
+
+  @override
+  Future<GithubStatus> checkGithub() async =>
+      GithubStatus.parse(await _json('POST', '/api/accounts/github/check', null, null, _slow)) ?? (throw const FormatException('github'));
+
+  @override
+  Future<ConnectedAccount> addAccount({
+    required AccountProvider provider,
+    JiraKind? kind,
+    required String baseUrl,
+    String? email,
+    required String token,
+    String? label,
+    bool allowInsecure = false,
+  }) async =>
+      ConnectedAccount.parse(
+        await _json('POST', '/api/accounts', {
+          'provider': provider.wire,
+          'kind': kind?.wire,
+          'base_url': baseUrl,
+          'email': email,
+          'token': token,
+          'label': label,
+          'allow_insecure': allowInsecure,
+        }, null, _slow),
+      ) ??
+      (throw const FormatException('account'));
+
+  @override
+  Future<ConnectedAccount> checkAccount(String id, {bool ifStale = false}) async =>
+      ConnectedAccount.parse(
+        await _json('POST', '/api/accounts/${_seg(id)}/check', null, ifStale ? {'if_stale': '1'} : null, _slow),
+      ) ??
+      (throw const FormatException('account'));
+
+  @override
+  Future<ConnectedAccount> replaceToken(String id, String token) async =>
+      ConnectedAccount.parse(await _json('PUT', '/api/accounts/${_seg(id)}/token', {'token': token}, null, _slow)) ??
+      (throw const FormatException('account'));
+
+  @override
+  Future<void> removeAccount(String id) async => _json('DELETE', '/api/accounts/${_seg(id)}');
 
   @override
   String toString() => 'PitwallApi(port: ${_runtime.port})';

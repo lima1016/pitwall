@@ -75,7 +75,7 @@ impl Default for Notifications {
         Notifications {
             needs_permission: true,
             needs_input: true,
-            done: false,
+            done: true,
         }
     }
 }

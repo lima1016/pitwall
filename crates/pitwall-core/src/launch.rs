@@ -76,6 +76,8 @@ pub struct Launcher {
     ptys: PtyManager,
     /// 실행할 프로그램 이름이나 경로. 기본 `claude`. 테스트에서 셸로 바꾼다.
     program: String,
+    /// 세션 hook 설정 파일 (DESIGN.md 4.5 "세션 hook"). 있으면 `claude --settings <이 파일>`로 띄운다.
+    session_settings: Option<PathBuf>,
 }
 
 impl Launcher {
@@ -88,7 +90,23 @@ impl Launcher {
             board,
             ptys: PtyManager::default(),
             program: program.into(),
+            session_settings: None,
         }
+    }
+
+    /// 세션 hook을 켠다. 경로에 cmd가 다시 해석하는 문자가 있으면 켜지 않는다
+    /// (`claude.cmd`로 띄우면 인자가 cmd를 거친다. 4.5 첫 지시 규칙과 같다).
+    /// 켜졌는지는 [`Launcher::uses_session_hooks`]로 본다(로그는 부르는 쪽이 남긴다).
+    pub fn with_session_settings(mut self, path: PathBuf) -> Self {
+        if !path.to_string_lossy().chars().any(is_cmd_special) {
+            self.session_settings = Some(path);
+        }
+        self
+    }
+
+    /// owned 세션을 세션 hook으로 띄우는지. 켜져 있으면 서버는 owned 세션의 전역 hook 이벤트를 버린다.
+    pub fn uses_session_hooks(&self) -> bool {
+        self.session_settings.is_some()
     }
 
     /// 세션을 만든다. 실패하면 세션을 남기지 않는다. 블로킹(git, 프로세스 실행).
@@ -109,7 +127,12 @@ impl Launcher {
             check_prompt(&program, p)?;
         }
         let (workspace, branch) = resolve_workspace(&project, req)?;
-        self.spawn_owned(program, workspace, branch, spawn_spec_args(prompt))
+        self.spawn_owned(
+            program,
+            workspace,
+            branch,
+            prompt.map(str::to_owned).into_iter().collect(),
+        )
     }
 
     /// 이미 정해진 작업 폴더에서 주어진 인자로 claude를 owned로 띄운다 (M6.3 세션 복원).
@@ -136,7 +159,7 @@ impl Launcher {
         let board = self.board.clone();
         let spec = SpawnSpec {
             program,
-            args,
+            args: with_settings(self.session_settings.as_deref(), args),
             cwd: workspace,
             cols: INITIAL_COLS,
             rows: INITIAL_ROWS,
@@ -196,16 +219,29 @@ impl Launcher {
     }
 }
 
-/// 첫 지시는 `claude "<prompt>"` 실행 인자로 넘긴다 (13장).
-fn spawn_spec_args(prompt: Option<&str>) -> Vec<String> {
-    prompt.map(|p| vec![p.to_owned()]).unwrap_or_default()
+/// 세션 hook: `--settings <파일>`을 다른 인자(첫 지시, `--resume <id>`)보다 앞에 둔다 (DESIGN.md 4.5 "세션 hook").
+/// 새 세션과 [이어서 하기](M6.3) 둘 다 이 길로 띄운다. 빠지면 서버가 그 세션의 hook을 버린다.
+fn with_settings(settings: Option<&Path>, rest: Vec<String>) -> Vec<String> {
+    let mut args = Vec::new();
+    if let Some(s) = settings {
+        args.push("--settings".to_owned());
+        args.push(s.to_string_lossy().into_owned());
+    }
+    args.extend(rest);
+    args
 }
 
 #[cfg(test)]
-fn spawn_spec(program: PathBuf, cwd: PathBuf, prompt: Option<&str>) -> SpawnSpec {
+fn spawn_spec(
+    program: PathBuf,
+    cwd: PathBuf,
+    settings: Option<&Path>,
+    prompt: Option<&str>,
+) -> SpawnSpec {
+    // 첫 지시는 `claude "<prompt>"` 실행 인자로 넘긴다 (13장).
     SpawnSpec {
         program,
-        args: spawn_spec_args(prompt),
+        args: with_settings(settings, prompt.map(str::to_owned).into_iter().collect()),
         cwd,
         cols: INITIAL_COLS,
         rows: INITIAL_ROWS,
@@ -507,13 +543,48 @@ mod tests {
 
     #[test]
     fn prompt_is_passed_as_single_argument() {
-        let spec = spawn_spec("claude".into(), "/w".into(), Some("fix the \"bug\" now"));
+        let spec = spawn_spec(
+            "claude".into(),
+            "/w".into(),
+            None,
+            Some("fix the \"bug\" now"),
+        );
         assert_eq!(spec.args, vec!["fix the \"bug\" now".to_owned()]);
         assert!(
-            spawn_spec("claude".into(), "/w".into(), None)
+            spawn_spec("claude".into(), "/w".into(), None, None)
                 .args
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn session_settings_come_before_the_prompt() {
+        let settings = Path::new("/home/me/.pitwall/session-hooks.json");
+        let spec = spawn_spec("claude".into(), "/w".into(), Some(settings), Some("go"));
+        assert_eq!(
+            spec.args,
+            vec![
+                "--settings".to_owned(),
+                settings.to_string_lossy().into_owned(),
+                "go".to_owned()
+            ]
+        );
+        let spec = spawn_spec("claude".into(), "/w".into(), Some(settings), None);
+        assert_eq!(spec.args.len(), 2);
+    }
+
+    #[test]
+    fn session_settings_are_off_by_default_and_turn_on_with_a_safe_path() {
+        let f = fixture(shell());
+        assert!(!f.launcher.uses_session_hooks());
+        let board = f.launcher.board().clone();
+        let on = Launcher::with_program(board.clone(), shell())
+            .with_session_settings(f.root.join("session-hooks.json"));
+        assert!(on.uses_session_hooks());
+        // cmd가 다시 해석하는 문자가 든 경로는 켜지 않는다 (배치 파일로 띄울 수 있으므로).
+        let bad = Launcher::with_program(board, shell())
+            .with_session_settings(f.root.join("a&b").join("session-hooks.json"));
+        assert!(!bad.uses_session_hooks());
     }
 
     #[test]

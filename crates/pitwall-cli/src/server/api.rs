@@ -8,6 +8,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use pitwall_core::discover;
+use pitwall_core::files::{self, FilesError};
 use pitwall_core::git;
 use pitwall_core::hooks::{HookKind, HookPayload};
 use pitwall_core::launch::{LaunchError, LaunchRequest};
@@ -21,7 +22,7 @@ use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
 
-use super::{AppState, TAG_HEADER};
+use super::{AppState, SOURCE_HEADER, SOURCE_SESSION, TAG_HEADER};
 use crate::init::{self, InitError};
 
 fn error(status: StatusCode, message: impl ToString) -> Response {
@@ -335,6 +336,77 @@ pub async fn remove_worktree(
     }
 }
 
+// ---- 읽기 전용 파일 API (DESIGN.md 6.1 "파일 API 세부") ----
+// 파일 경로와 내용은 로그에 남기지 않는다(오류도 종류만).
+
+fn files_error(e: FilesError) -> Response {
+    let status = match &e {
+        FilesError::NotFound => StatusCode::NOT_FOUND,
+        FilesError::Git(_) => StatusCode::UNPROCESSABLE_ENTITY,
+        FilesError::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        FilesError::Path(_)
+        | FilesError::GitDir
+        | FilesError::NotWorktree
+        | FilesError::Escapes
+        | FilesError::NotAFile
+        | FilesError::Ignored => StatusCode::BAD_REQUEST,
+    };
+    error(status, e)
+}
+
+#[derive(Deserialize)]
+pub struct FilesQuery {
+    root: PathBuf,
+}
+
+#[derive(Deserialize)]
+pub struct FileContentQuery {
+    root: PathBuf,
+    path: String,
+}
+
+/// worktree 하나의 파일 목록. root가 그 프로젝트 worktree가 아니면 400, git 실패 422.
+pub async fn get_files(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<FilesQuery>,
+) -> Response {
+    let Some(project) = st.board.project(&id) else {
+        return project_not_found();
+    };
+    let result = blocking(move || {
+        let root = files::find_worktree(&project.path, &q.root)?;
+        files::list(&root)
+    })
+    .await;
+    match result {
+        Some(Ok(listing)) => Json(listing).into_response(),
+        Some(Err(e)) => files_error(e),
+        None => internal(),
+    }
+}
+
+/// worktree 안 텍스트 파일 하나. 바이너리·1 MiB 초과는 200 + `skipped`.
+pub async fn get_file_content(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<FileContentQuery>,
+) -> Response {
+    let Some(project) = st.board.project(&id) else {
+        return project_not_found();
+    };
+    let result = blocking(move || {
+        let root = files::find_worktree(&project.path, &q.root)?;
+        files::read(&root, &q.path)
+    })
+    .await;
+    match result {
+        Some(Ok(file)) => Json(file).into_response(),
+        Some(Err(e)) => files_error(e),
+        None => internal(),
+    }
+}
+
 /// 프로젝트(루트 + 모든 worktree)의 토큰 사용량과 비용 (DESIGN.md 3.3).
 /// 트랜스크립트가 없거나 못 읽으면 오류가 아니라 빈 결과다. 없는 프로젝트만 404.
 pub async fn get_usage(State(st): State<AppState>, Path(id): Path<String>) -> Response {
@@ -435,6 +507,15 @@ pub async fn receive_hook(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| Uuid::parse_str(v.trim()).ok());
     tracing::debug!(event = kind.as_str(), session = %payload.session_id, owned = tag.is_some(), "hook");
+    // 세션 hook을 켰으면 owned 세션 이벤트는 세션 hook으로만 받는다. 전역 hook에서 온 같은 이벤트는
+    // 버린다(두 번 처리하지 않게, PermissionRequest면 결정 없음). DESIGN.md 4.5 "세션 hook".
+    let from_session = headers
+        .get(SOURCE_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim() == SOURCE_SESSION);
+    if tag.is_some() && !from_session && st.launcher.uses_session_hooks() {
+        return StatusCode::NO_CONTENT.into_response();
+    }
     if kind == HookKind::PermissionRequest {
         return wait_for_permission(st, payload, tag).await;
     }

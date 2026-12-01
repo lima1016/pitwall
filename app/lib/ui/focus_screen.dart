@@ -8,6 +8,7 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/gestures.dart' show GestureDisposition, GestureMultiDragStartCallback, MultiDragGestureRecognizer, MultiDragPointerState;
 import 'package:material_ui/material_ui.dart';
 import 'package:xterm2/xterm.dart' show TerminalView;
 
@@ -344,6 +345,7 @@ class _FocusScreenState extends State<FocusScreen> {
           final panel = RightPanel(
             controller: c,
             projectId: current.projectId,
+            session: current,
             onCollapse: () => _setPanel(false),
           );
           final rail = RightPanelRail(onExpand: () => _setPanel(!opened));
@@ -432,6 +434,16 @@ class _FocusScreenState extends State<FocusScreen> {
   Widget _pane(int id, Set<String> open) {
     final key = _layout.keyOf(id);
     final projectId = _layout.projectOf(id);
+    return _PaneDropTarget(
+      paneId: id,
+      canSplit: _layout.canSplit,
+      sessionKey: key,
+      onDrop: (s, edge) => c.dropTab(id, s, edge),
+      child: _paneView(id, key, projectId, open),
+    );
+  }
+
+  Widget _paneView(int id, String? key, String? projectId, Set<String> open) {
     return SplitPaneView(
       key: _paneKeys.putIfAbsent(id, GlobalKey.new),
       controller: c,
@@ -478,6 +490,16 @@ class _FocusTabs extends StatelessWidget {
   /// 그 프로젝트를 보내는 중이면 [+]를 잠깐 끈다.
   final bool starting;
 
+  /// 탭을 끌어 칸에 놓으면 나누기·바꾸기 (DESIGN.md 8.1 "탭 끌어다 나누기"). 탭 위젯은 그대로 감싸기만 한다.
+  /// 피드백 왼쪽 위가 포인터라서, 놓는 칸이 `details.offset`을 포인터 위치로 쓴다.
+  Widget _draggable(Session s, Widget tab) => _SlopDraggable<Session>(
+    data: s,
+    dragAnchorStrategy: pointerDragAnchorStrategy,
+    feedback: _DragChip(name: s.name),
+    childWhenDragging: Opacity(opacity: 0.4, child: tab),
+    child: tab,
+  );
+
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
@@ -498,14 +520,17 @@ class _FocusTabs extends StatelessWidget {
                   for (final s in sessions)
                     Padding(
                       padding: const EdgeInsets.only(right: S.s1),
-                      child: _Tab(
-                        session: s,
-                        current: s.key == current,
-                        open: open.contains(s.key),
-                        canSplit: canSplit,
-                        onTap: () => onSelect(s),
-                        onClose: () => onClose(s),
-                        onSplit: onSplit,
+                      child: _draggable(
+                        s,
+                        _Tab(
+                          session: s,
+                          current: s.key == current,
+                          open: open.contains(s.key),
+                          canSplit: canSplit,
+                          onTap: () => onSelect(s),
+                          onClose: () => onClose(s),
+                          onSplit: onSplit,
+                        ),
                       ),
                     ),
                   // [+]: 지금 프로젝트 메인 폴더로 바로 시작 (사이드바 [▶]와 같은 결). 미분류면 없다.
@@ -522,6 +547,171 @@ class _FocusTabs extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// 이만큼 움직여야 탭 끌기가 시작된다. `Draggable` 기본(마우스 1px)이면 살짝 흔들린 클릭이 끌기로 바뀌어
+/// 탭 전환·×가 먹지 않는다. 탭 인식(`kTouchSlop` 18px)보다 작아 끌기를 먼저 알아챈다.
+const _tabDragSlop = 6.0;
+
+/// [_tabDragSlop]만큼 움직여야 시작하는 [Draggable].
+class _SlopDraggable<T extends Object> extends Draggable<T> {
+  const _SlopDraggable({
+    required super.child,
+    required super.feedback,
+    super.data,
+    super.childWhenDragging,
+    super.dragAnchorStrategy,
+  });
+
+  @override
+  MultiDragGestureRecognizer createRecognizer(GestureMultiDragStartCallback onStart) =>
+      _SlopDragRecognizer(allowedButtonsFilter: allowedButtonsFilter)..onStart = onStart;
+}
+
+class _SlopDragRecognizer extends MultiDragGestureRecognizer {
+  _SlopDragRecognizer({super.allowedButtonsFilter}) : super(debugOwner: null);
+
+  @override
+  MultiDragPointerState createNewPointerState(PointerDownEvent event) =>
+      _SlopPointerState(event.position, event.kind, gestureSettings);
+
+  @override
+  String get debugDescription => 'tab drag';
+}
+
+class _SlopPointerState extends MultiDragPointerState {
+  _SlopPointerState(super.initialPosition, super.kind, super.gestureSettings);
+
+  @override
+  void checkForResolutionAfterMove() {
+    if (pendingDelta!.distance > _tabDragSlop) resolve(GestureDisposition.accepted);
+  }
+
+  @override
+  void accepted(GestureMultiDragStartCallback starter) => starter(initialPosition);
+}
+
+/// 끄는 탭을 따라다니는 작은 이름표.
+class _DragChip extends StatelessWidget {
+  const _DragChip({required this.name});
+  final String name;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Material(
+      color: p.surface,
+      elevation: 6,
+      shadowColor: const Color(0x40000000),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(R.sm), side: BorderSide(color: p.line)),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        child: Text(name, maxLines: 1, style: F.text(size: 12.5, weight: 590, color: p.fg)),
+      ),
+    );
+  }
+}
+
+/// 놓을 자리: 칸 폭·높이의 이만큼이 가장자리다.
+const _dropEdgeFraction = 0.25;
+
+/// 칸 안 위치 → 놓을 자리. 나눌 수 없으면 늘 가운데.
+DropEdge dropEdgeAt(Offset local, Size size, {required bool canSplit}) {
+  if (!canSplit || size.isEmpty) return DropEdge.center;
+  final fx = local.dx / size.width, fy = local.dy / size.height;
+  final near = <DropEdge, double>{
+    if (fx < _dropEdgeFraction) DropEdge.left: fx,
+    if (fx > 1 - _dropEdgeFraction) DropEdge.right: 1 - fx,
+    if (fy < _dropEdgeFraction) DropEdge.top: fy,
+    if (fy > 1 - _dropEdgeFraction) DropEdge.bottom: 1 - fy,
+  };
+  if (near.isEmpty) return DropEdge.center;
+  return near.entries.reduce((a, b) => a.value <= b.value ? a : b).key;
+}
+
+/// 칸 하나를 탭 놓기 대상으로 만든다. 끄는 동안만 놓일 자리를 반투명하게 보인다.
+class _PaneDropTarget extends StatefulWidget {
+  const _PaneDropTarget({
+    required this.paneId,
+    required this.canSplit,
+    required this.sessionKey,
+    required this.onDrop,
+    required this.child,
+  });
+  final int paneId;
+  final bool canSplit;
+
+  /// 이 칸의 세션. 그 세션을 이 칸에 놓으면 아무 일도 없으므로 받지 않는다(자리 표시도 없다).
+  final String? sessionKey;
+  final void Function(Session s, DropEdge edge) onDrop;
+  final Widget child;
+
+  @override
+  State<_PaneDropTarget> createState() => _PaneDropTargetState();
+}
+
+class _PaneDropTargetState extends State<_PaneDropTarget> {
+  DropEdge? _hover;
+
+  DropEdge? _edgeOf(Offset global) {
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return null;
+    return dropEdgeAt(box.globalToLocal(global), box.size, canSplit: widget.canSplit);
+  }
+
+  void _set(DropEdge? e) {
+    if (_hover != e) setState(() => _hover = e);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return DragTarget<Session>(
+      key: ValueKey('pane-drop-${widget.paneId}'),
+      onWillAcceptWithDetails: (d) => d.data.key != widget.sessionKey,
+      // onMove는 받지 않는 끌기에도 불린다.
+      onMove: (d) => _set(d.data.key == widget.sessionKey ? null : _edgeOf(d.offset)),
+      onLeave: (_) => _set(null),
+      onAcceptWithDetails: (d) {
+        final edge = _edgeOf(d.offset);
+        _set(null);
+        if (edge != null) widget.onDrop(d.data, edge);
+      },
+      builder: (context, _, _) {
+        final hover = _hover;
+        // 표시가 있든 없든 같은 Stack이라 칸(터미널)이 트리에서 옮겨지지 않는다.
+        return Stack(
+          fit: StackFit.passthrough,
+          children: [
+            widget.child,
+            if (hover != null)
+              Positioned.fill(
+              child: IgnorePointer(
+                child: FractionallySizedBox(
+                  alignment: switch (hover) {
+                    DropEdge.left => Alignment.centerLeft,
+                    DropEdge.right => Alignment.centerRight,
+                    DropEdge.top => Alignment.topCenter,
+                    DropEdge.bottom => Alignment.bottomCenter,
+                    DropEdge.center => Alignment.center,
+                  },
+                  widthFactor: hover == DropEdge.left || hover == DropEdge.right ? 0.5 : 1,
+                  heightFactor: hover == DropEdge.top || hover == DropEdge.bottom ? 0.5 : 1,
+                  child: DecoratedBox(
+                    key: const ValueKey('pane-drop-hint'),
+                    decoration: BoxDecoration(
+                      color: p.accent.withValues(alpha: 0.18),
+                      border: Border.all(color: p.accent),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }
@@ -1110,16 +1300,24 @@ class _SplitDividerState extends State<SplitDivider> {
         child: SizedBox(
           width: horizontal ? _dividerSize : null,
           height: horizontal ? null : _dividerSize,
-          child: Center(
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 120),
-              width: horizontal ? (hot ? 2 : 3) : (hot ? double.infinity : 28),
-              height: horizontal ? (hot ? double.infinity : 28) : (hot ? 2 : 3),
-              decoration: BoxDecoration(
-                color: hot ? p.accent : p.line,
-                borderRadius: BorderRadius.circular(R.pill),
-              ),
-            ),
+          // 강조되면 경계선 전체 길이. 무한대로 애니메이션하면 "Cannot interpolate between finite constraints and
+          // unbounded constraints"로 오류가 나서, 실제 길이(LayoutBuilder)를 쓴다.
+          child: LayoutBuilder(
+            builder: (context, box) {
+              final full = horizontal ? box.maxHeight : box.maxWidth;
+              final long = hot && full.isFinite ? full : 28.0;
+              return Center(
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 120),
+                  width: horizontal ? (hot ? 2 : 3) : long,
+                  height: horizontal ? long : (hot ? 2 : 3),
+                  decoration: BoxDecoration(
+                    color: hot ? p.accent : p.line,
+                    borderRadius: BorderRadius.circular(R.pill),
+                  ),
+                ),
+              );
+            },
           ),
         ),
       ),

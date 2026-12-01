@@ -12,7 +12,7 @@ use std::time::Duration;
 use pitwall_core::permission::WAIT_TIMEOUT;
 
 use crate::runtime::{self, Runtime};
-use crate::server::TAG_HEADER;
+use crate::server::{SOURCE_HEADER, SOURCE_SESSION, TAG_HEADER};
 
 /// 일반 이벤트 전송 타임아웃. SessionEnd hook 전체 예산(1.5초)보다 짧다.
 const SEND_TIMEOUT: Duration = Duration::from_secs(1);
@@ -25,7 +25,8 @@ const MAX_INPUT: u64 = 4 * 1024 * 1024;
 /// 서버 응답 본문 최대 크기. 결정 JSON은 작다.
 const MAX_OUTPUT: u64 = 64 * 1024;
 
-pub fn run(event: &str) {
+/// `session`: 세션 hook(`claude --settings`, `--session`)으로 실행됐다 (DESIGN.md 4.5 "세션 hook").
+pub fn run(event: &str, session: bool) {
     let mut body = Vec::new();
     if std::io::stdin()
         .take(MAX_INPUT + 1)
@@ -41,11 +42,12 @@ pub fn run(event: &str) {
     // pitwall이 띄운 claude면 spawn 때 심은 tag를 물려받는다 (DESIGN.md 4.5).
     let tag = tag_from(std::env::var(pitwall_core::pty::SESSION_TAG_ENV).ok());
     let mut stdout = std::io::stdout().lock();
-    let _ = deliver(
+    let _ = deliver_with(
         &rt,
         event,
         &body,
         tag.as_deref(),
+        session,
         timeout_for(event),
         &mut stdout,
     );
@@ -67,6 +69,7 @@ fn tag_from(value: Option<String>) -> Option<String> {
 }
 
 /// 이벤트를 보내고, `PermissionRequest`면 서버가 돌려준 결정을 `out`에 쓴다.
+#[cfg(test)]
 pub(crate) fn deliver(
     rt: &Runtime,
     event: &str,
@@ -75,7 +78,20 @@ pub(crate) fn deliver(
     timeout: Duration,
     out: &mut impl Write,
 ) -> Result<(), ureq::Error> {
-    let mut resp = send(rt, event, body, tag, timeout)?;
+    deliver_with(rt, event, body, tag, false, timeout, out)
+}
+
+/// [`deliver`]와 같다. `session`이면 세션 hook에서 왔다는 헤더를 붙인다.
+pub(crate) fn deliver_with(
+    rt: &Runtime,
+    event: &str,
+    body: &[u8],
+    tag: Option<&str>,
+    session: bool,
+    timeout: Duration,
+    out: &mut impl Write,
+) -> Result<(), ureq::Error> {
+    let mut resp = send_with(rt, event, body, tag, session, timeout)?;
     if event != PERMISSION_EVENT {
         return Ok(());
     }
@@ -105,11 +121,23 @@ fn decision_output(status: u16, body: &str) -> Option<&str> {
     ok.then_some(body)
 }
 
+#[cfg(test)]
 fn send(
     rt: &Runtime,
     event: &str,
     body: &[u8],
     tag: Option<&str>,
+    timeout: Duration,
+) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+    send_with(rt, event, body, tag, false, timeout)
+}
+
+fn send_with(
+    rt: &Runtime,
+    event: &str,
+    body: &[u8],
+    tag: Option<&str>,
+    session: bool,
     timeout: Duration,
 ) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -123,6 +151,9 @@ fn send(
         .content_type("application/json");
     if let Some(tag) = tag {
         req = req.header(TAG_HEADER, tag);
+    }
+    if session {
+        req = req.header(SOURCE_HEADER, SOURCE_SESSION);
     }
     req.send(body)
 }
@@ -200,6 +231,19 @@ mod tests {
         assert!(req.starts_with("post /hooks/sessionstart "), "{req}");
         assert!(req.contains("x-pitwall-session-tag: abc-123\r\n"), "{req}");
         assert!(req.contains("authorization: bearer t\r\n"), "{req}");
+    }
+
+    #[test]
+    fn session_hooks_send_the_source_header() {
+        let (port, server) = serve_one(no_content());
+        send_with(&rt(port), "Stop", b"{}", Some("abc"), true, SEND_TIMEOUT).unwrap();
+        let req = server.join().unwrap().to_ascii_lowercase();
+        assert!(req.contains("x-pitwall-hook-source: session\r\n"), "{req}");
+
+        let (port, server) = serve_one(no_content());
+        send(&rt(port), "Stop", b"{}", Some("abc"), SEND_TIMEOUT).unwrap();
+        let req = server.join().unwrap().to_ascii_lowercase();
+        assert!(!req.contains("x-pitwall-hook-source"), "{req}");
     }
 
     #[test]

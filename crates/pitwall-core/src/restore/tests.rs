@@ -712,3 +712,22 @@ fn known_session_ids_lists_every_recorded_id() {
     ids.sort();
     assert_eq!(ids, ["a", "b"]);
 }
+
+/// 세션 hook(#93): [이어서 하기]도 `--settings <파일>`을 `--resume`보다 앞에 넣어 띄운다.
+/// 빠지면 서버가 그 owned 세션의 hook을 버려 상태가 바뀌지 않는다.
+#[test]
+fn resume_passes_session_settings_first() {
+    let f = fixture();
+    seed(&f, &[rec_for(&f, Some(SID), 1)]);
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let settings = f.root.join("session-hooks.json");
+    let launcher = Launcher::with_program(f.board.clone(), fake_claude(&f.root).to_string_lossy())
+        .with_session_settings(settings.clone());
+    assert!(launcher.uses_session_hooks());
+    let s = r.resume(&launcher, SID).unwrap();
+    wait_output(
+        &launcher,
+        &s.id,
+        &format!("ARGS=--settings {} --resume {SID}", settings.display()),
+    );
+}

@@ -416,6 +416,33 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('경계선에 마우스를 올리면 오류 없이 칸 길이만큼 강조된다', (tester) async {
+      await pumpApp(tester, sessions: [session('obsa1111'), session('obsb2222')]);
+      await open(tester, 'obsa1111');
+      await splitRight(tester);
+      final divider = find.byType(SplitDivider);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(tester.getCenter(divider));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 30));
+      }
+      expect(tester.takeException(), isNull);
+      final bar = tester.getSize(find.descendant(of: divider, matching: find.byType(AnimatedContainer)));
+      // 앱에서는 28 → 무한대 크기 애니메이션이 "Cannot interpolate between finite constraints and unbounded
+      // constraints"로 빨간 오류 화면을 띄웠다. 목표 크기는 늘 유한해야 한다.
+      final target = tester.widget<AnimatedContainer>(find.descendant(of: divider, matching: find.byType(AnimatedContainer)));
+      expect(target.constraints!.maxHeight.isFinite, isTrue);
+      expect(target.constraints!.maxWidth.isFinite, isTrue);
+      expect(bar.height, closeTo(tester.getSize(divider).height, 1), reason: '강조되면 칸 높이 전체');
+      await mouse.moveTo(Offset.zero);
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 30));
+      }
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('칸 안 권한 요청 [허용]: 누르기 전 0건, 누르면 그 세션으로 1건', (tester) async {
       final c = await pumpApp(tester, sessions: [
         session('obsa1111'),
@@ -840,6 +867,90 @@ void main() {
       expect(c.focused?.key, 'obsa1111');
       expect(c.stops, isEmpty);
       expect(c.dismissals, isEmpty);
+    });
+  });
+
+  group('탭 끌어다 나누기 (2026-12-01)', () {
+    const tabB = ValueKey('focus-tab-obsb2222');
+
+    /// b 탭을 칸 안의 (fx, fy) 비율 지점까지 끌고 놓는다. 놓기 전 자리 표시가 보였는지 돌려준다.
+    Future<bool> dragTabTo(WidgetTester tester, double fx, double fy) async {
+      final pane = tester.getRect(panes.first);
+      final g = await tester.startGesture(tester.getCenter(find.byKey(tabB)), kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      final to = Offset(pane.left + pane.width * fx, pane.top + pane.height * fy);
+      for (var i = 1; i <= 5; i++) {
+        await g.moveTo(Offset.lerp(tester.getCenter(find.byKey(tabB)), to, i / 5)!);
+        await tester.pump();
+      }
+      final hinted = find.byKey(const ValueKey('pane-drop-hint')).evaluate().isNotEmpty;
+      await g.up();
+      await tester.pump();
+      await tester.pump();
+      return hinted;
+    }
+
+    testWidgets('칸 오른쪽 가장자리에 놓으면 오른쪽으로 나뉘고 그 세션이 새 칸', (tester) async {
+      final c = await pumpApp(tester, sessions: [session('obsa1111'), session('obsb2222')]);
+      await open(tester, 'obsa1111');
+      expect(await dragTabTo(tester, 0.95, 0.5), isTrue, reason: '끄는 동안 놓일 자리를 보인다');
+      final ws = paneWidgets(tester);
+      expect(ws, hasLength(2));
+      expect(ws.map((w) => w.sessionKey), ['obsa1111', 'obsb2222']);
+      expect(c.focused?.key, 'obsb2222');
+      expect(find.byKey(const ValueKey('pane-drop-hint')), findsNothing, reason: '놓으면 표시가 사라진다');
+    });
+
+    testWidgets('가운데에 놓으면 나누지 않고 그 칸을 바꾼다', (tester) async {
+      await pumpApp(tester, sessions: [session('obsa1111'), session('obsb2222')]);
+      await open(tester, 'obsa1111');
+      await dragTabTo(tester, 0.5, 0.5);
+      final ws = paneWidgets(tester);
+      expect(ws, hasLength(1));
+      expect(ws.single.sessionKey, 'obsb2222');
+    });
+
+    testWidgets('조금 흔들린 클릭(3px)은 끌기가 아니라 탭 전환', (tester) async {
+      final c = await pumpApp(tester, sessions: [session('obsa1111'), session('obsb2222')]);
+      await open(tester, 'obsa1111');
+      final g = await tester.startGesture(tester.getCenter(find.byKey(tabB)), kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      await g.moveBy(const Offset(3, 1));
+      await tester.pump();
+      await g.up();
+      await tester.pump();
+      await tester.pump();
+      expect(c.focused?.key, 'obsb2222');
+    });
+
+    testWidgets('그 칸에 이미 있는 세션을 그 칸 위로 끌면 놓일 자리를 보이지 않는다', (tester) async {
+      await pumpApp(tester, sessions: [session('obsa1111'), session('obsb2222')]);
+      await open(tester, 'obsa1111');
+      final pane = tester.getRect(panes.first);
+      const tabA = ValueKey('focus-tab-obsa1111');
+      final g = await tester.startGesture(tester.getCenter(find.byKey(tabA)), kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      for (var i = 1; i <= 5; i++) {
+        await g.moveTo(Offset.lerp(tester.getCenter(find.byKey(tabA)), Offset(pane.right - 10, pane.center.dy), i / 5)!);
+        await tester.pump();
+      }
+      expect(find.byKey(const ValueKey('pane-drop-hint')), findsNothing);
+      await g.up();
+      await tester.pump();
+      expect(paneWidgets(tester), hasLength(1));
+    });
+
+    testWidgets('칸 밖(탭 줄)에 놓으면 그대로', (tester) async {
+      final c = await pumpApp(tester, sessions: [session('obsa1111'), session('obsb2222')]);
+      await open(tester, 'obsa1111');
+      final g = await tester.startGesture(tester.getCenter(find.byKey(tabB)), kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      await g.moveBy(const Offset(60, 0));
+      await tester.pump();
+      await g.up();
+      await tester.pump();
+      expect(paneWidgets(tester).single.sessionKey, 'obsa1111');
+      expect(c.focused?.key, 'obsa1111');
     });
   });
 }
