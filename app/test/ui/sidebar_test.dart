@@ -16,6 +16,8 @@ import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/state/board_state.dart';
 import 'package:pitwall_app/state/project_dots.dart';
 import 'package:pitwall_app/theme/tokens.dart';
+import 'package:pitwall_app/ui/add_project_dialog.dart';
+import 'package:pitwall_app/ui/folder_picker.dart';
 import 'package:pitwall_app/ui/sidebar.dart';
 
 /// 네트워크 없이 쓰기 동작을 기록하는 컨트롤러.
@@ -328,26 +330,85 @@ void main() {
       expect(find.text(ko.addEmptyTitle), findsOneWidget);
     });
 
-    testWidgets('탐색 실패는 오류, 직접 입력은 계속 쓸 수 있다. 추가 실패는 창 안에 서버 오류', (tester) async {
+    // 폴더 선택 창 (DESIGN.md 8.1 M5.3 → 2026-12-01). 실제 Win32 창 대신 가짜를 끼운다.
+    late List<String?> picks;
+    late int pickCalls;
+    Object? pickError;
+    setUp(() {
+      picks = [];
+      pickCalls = 0;
+      pickError = null;
+      AddProjectDialog.pickFolder = () async {
+        pickCalls++;
+        if (pickError != null) throw pickError!;
+        return picks.isEmpty ? null : picks.removeAt(0);
+      };
+    });
+    tearDown(() => AddProjectDialog.pickFolder = pickFolderWin32);
+
+    testWidgets('직접 입력칸은 없고 [폴더 선택…]이 있다', (tester) async {
+      await pumpSidebar(tester);
+      await tester.tap(find.byTooltip(ko.projectsAdd));
+      await tester.pumpAndSettle();
+      expect(find.text(ko.addPickFolder), findsOneWidget);
+      expect(find.byKey(const ValueKey('add-manual')), findsNothing);
+    });
+
+    testWidgets('[폴더 선택…]: 고른 폴더를 바로 등록하고 닫힌다', (tester) async {
+      final c = await pumpSidebar(tester);
+      picks = [r'D:\work\clients\y'];
+      await tester.tap(find.byTooltip(ko.projectsAdd));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(ko.addPickFolder));
+      await tester.pumpAndSettle();
+      expect(pickCalls, 1);
+      expect(c.added, [r'D:\work\clients\y']);
+      expect(find.byKey(const ValueKey('add-search')), findsNothing, reason: '추가하면 닫힌다');
+    });
+
+    testWidgets('[폴더 선택…]을 취소하면 아무것도 하지 않고 창이 남는다', (tester) async {
+      final c = await pumpSidebar(tester);
+      await tester.tap(find.byTooltip(ko.projectsAdd));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(ko.addPickFolder));
+      await tester.pumpAndSettle();
+      expect(pickCalls, 1);
+      expect(c.added, isEmpty);
+      expect(find.byKey(const ValueKey('add-search')), findsOneWidget);
+    });
+
+    testWidgets('탐색 실패는 오류, 폴더 선택은 계속 쓸 수 있다. 추가 실패는 창 안에 서버 오류', (tester) async {
       final c = await pumpSidebar(tester);
       c.discoverError = const ApiException(500, 'scan failed');
       c.addError = const ApiException(409, 'already registered');
+      picks = [r'D:\work\x', r'D:\work\x'];
       await tester.tap(find.byTooltip(ko.projectsAdd));
       await tester.pumpAndSettle();
       expect(find.text(ko.addDiscoverFailed('scan failed')), findsOneWidget);
 
-      await tester.tap(find.text(ko.addManual));
-      await tester.pumpAndSettle();
-      await tester.enterText(find.byKey(const ValueKey('add-manual')), r'  D:\work\x  ');
-      await tester.tap(find.text(ko.projectsAddSubmit));
+      await tester.tap(find.text(ko.addPickFolder));
       await tester.pumpAndSettle();
       expect(find.text(ko.addFailed('already registered')), findsOneWidget);
       expect(find.byKey(const ValueKey('add-search')), findsOneWidget, reason: '실패하면 창이 남는다');
 
       c.addError = null;
-      await tester.tap(find.text(ko.projectsAddSubmit));
+      await tester.tap(find.text(ko.addPickFolder));
       await tester.pumpAndSettle();
       expect(c.added, [r'D:\work\x']);
+    });
+
+    testWidgets('폴더 선택 창을 열 수 없으면 안내와 함께 직접 입력칸을 펼친다', (tester) async {
+      final c = await pumpSidebar(tester);
+      pickError = StateError('no dialog');
+      await tester.tap(find.byTooltip(ko.projectsAdd));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(ko.addPickFolder));
+      await tester.pumpAndSettle();
+      expect(find.text(ko.addPickerUnavailable), findsOneWidget);
+      await tester.enterText(find.byKey(const ValueKey('add-manual')), r'  D:\work\z  ');
+      await tester.tap(find.text(ko.projectsAddSubmit));
+      await tester.pumpAndSettle();
+      expect(c.added, [r'D:\work\z']);
     });
 
     testWidgets('Esc로 닫힌다', (tester) async {

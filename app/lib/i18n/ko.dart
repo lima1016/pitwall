@@ -268,7 +268,7 @@ class KoStrings extends Strings {
   @override
   final addEmptyTitle = '찾은 저장소가 없어요';
   @override
-  final addEmpty = '자주 쓰는 개발 폴더 아래에 git 저장소가 없습니다. 아래 "경로 직접 입력"을 쓰세요.';
+  final addEmpty = '찾은 git 저장소가 없습니다. 아래 [폴더 선택…]으로 고르세요.';
   @override
   final addNoMatchTitle = '일치하는 항목 없음';
   @override
@@ -278,7 +278,11 @@ class KoStrings extends Strings {
   @override
   String addFailed(String m) => '프로젝트를 추가하지 못했습니다: $m';
   @override
-  final addManual = '경로 직접 입력';
+  final addPickFolder = '폴더 선택…';
+  @override
+  final addPickerTitle = '프로젝트 폴더 선택';
+  @override
+  final addPickerUnavailable = '폴더 선택 창을 열 수 없습니다. 경로를 직접 입력하세요.';
 
   @override
   final newTitle = '새 세션 만들기';

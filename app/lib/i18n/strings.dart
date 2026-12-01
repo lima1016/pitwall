@@ -187,7 +187,9 @@ abstract class Strings {
   String get addNoMatch;
   String addDiscoverFailed(String m);
   String addFailed(String m);
-  String get addManual;
+  String get addPickFolder;
+  String get addPickerTitle;
+  String get addPickerUnavailable;
 
   String get newTitle;
   String get newNoProjects;

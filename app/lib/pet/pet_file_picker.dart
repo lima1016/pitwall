@@ -16,7 +16,7 @@ typedef PickSvgFile = Future<String?> Function();
 /// Windows가 아니면 아무것도 열지 않는다(null).
 Future<String?> pickSvgFileWin32() async {
   if (!Platform.isWindows) return null;
-  final owner = _ownWindow();
+  final owner = appOwnerWindow();
   final filter = '${L.petPickerFilter}\u0000*.svg\u0000\u0000';
   return Isolate.run(() => _pick(owner, filter));
 }
@@ -94,8 +94,8 @@ typedef _GetWindowPidDart = int Function(int, Pointer<Uint32>);
 typedef _GetCurrentPidC = Uint32 Function();
 typedef _GetCurrentPidDart = int Function();
 
-class _Heap {
-  _Heap() {
+class Win32Heap {
+  Win32Heap() {
     final k32 = DynamicLibrary.open('kernel32.dll');
     _heap = k32.lookupFunction<_GetProcessHeapC, _GetProcessHeapDart>('GetProcessHeap')();
     _alloc = k32.lookupFunction<_HeapAllocC, _HeapAllocDart>('HeapAlloc');
@@ -131,14 +131,14 @@ class _Heap {
 }
 
 /// 이 프로세스의 앞 창(방금 버튼을 누른 앱 창). 다른 프로세스 창이면 0(소유자 없음).
-int _ownWindow() {
+int appOwnerWindow() {
   if (!Platform.isWindows) return 0;
   try {
     final u32 = DynamicLibrary.open('user32.dll');
     final k32 = DynamicLibrary.open('kernel32.dll');
     final hwnd = u32.lookupFunction<_GetForegroundWindowC, _GetForegroundWindowDart>('GetForegroundWindow')();
     if (hwnd == 0) return 0;
-    final heap = _Heap();
+    final heap = Win32Heap();
     try {
       final pid = heap.zeroed<Uint32>(4);
       u32.lookupFunction<_GetWindowPidC, _GetWindowPidDart>('GetWindowThreadProcessId')(hwnd, pid);
@@ -162,7 +162,7 @@ String? _pick(int owner, String filter) {
 
   // 탐색기 스타일 대화상자는 셸(COM)을 쓴다. 이 스레드를 STA로 초기화한다(S_OK/S_FALSE만 짝을 맞춰 해제).
   final hr = coInit(nullptr, _coinitApartmentThreaded);
-  final heap = _Heap();
+  final heap = Win32Heap();
   try {
     final ofn = heap.zeroed<_OpenFileName>(sizeOf<_OpenFileName>());
     final file = heap.zeroed<Uint16>(_maxPath * 2);

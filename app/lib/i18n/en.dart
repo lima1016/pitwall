@@ -278,7 +278,7 @@ class EnStrings extends Strings {
   @override
   final addEmptyTitle = 'No repositories found';
   @override
-  final addEmpty = 'Nothing under your usual dev folders. Use "Enter a path instead" below.';
+  final addEmpty = 'No git repositories found. Use "Choose a folder…" below.';
   @override
   final addNoMatchTitle = 'No matches';
   @override
@@ -288,7 +288,11 @@ class EnStrings extends Strings {
   @override
   String addFailed(String m) => 'Could not add the project: $m';
   @override
-  final addManual = 'Enter a path instead';
+  final addPickFolder = 'Choose a folder…';
+  @override
+  final addPickerTitle = 'Choose a project folder';
+  @override
+  final addPickerUnavailable = 'Could not open the folder picker. Enter the path instead.';
 
   @override
   final newTitle = 'Create session';
