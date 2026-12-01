@@ -6,7 +6,8 @@
 // done은 한 번 뛰고 멈춘다.
 // 층 그림과 정지 그림(내장 펫, 층 없는 SVG, 애니메이션 줄이기의 한 장)은 처음 한 번 비트맵으로 굽는다
 // (Impeller는 RepaintBoundary를 캐시하지 않아, 그림 안의 마스크·블러를 창이 다시 그려질 때마다 다시 그렸다.
-// DESIGN.md 13장 2026-12-01). 굽는 동안은 SvgPicture.
+// DESIGN.md 13장 2026-12-01). 구운 비트맵은 (층인지, 그림, 크기, dpr)마다 최근 몇 벌을 두고, 새로 굽는 동안은
+// 바로 전 비트맵을 그린다(상태별 그림이 바뀔 때마다 SvgPicture로 떨어지지 않게). 구운 것이 하나도 없을 때만 SvgPicture.
 
 import 'dart:async';
 import 'dart:math' as math;
@@ -130,6 +131,13 @@ Future<List<ui.Image>> bakePetSvgs(List<SvgLoader<Object?>> loaders, double size
   return out;
 }
 
+/// 펫 위젯 하나가 들고 있는 구운 비트맵 벌 수 상한과 픽셀 합 상한.
+const petBakeCacheEntries = 6;
+const petBakeCacheBudgetPixels = 2 * petBakeBudgetPixels;
+
+/// 구운 비트맵의 기준: 층인지, 그림(null = 내장), 크기, dpr.
+typedef _BakeKey = (bool, PetArt?, double, double);
+
 class PetFigure extends StatefulWidget {
   const PetFigure({super.key, required this.mood, required this.art, required this.size});
   final PetMood mood;
@@ -163,45 +171,69 @@ class _PetFigureState extends State<PetFigure> with TickerProviderStateMixin {
   AppLifecycleState? _life0;
   Timer? _inactiveTimer;
 
-  /// 구운 비트맵과 그 기준(층인지, 그림(null = 내장), 크기, dpr). 기준이 바뀌면 다시 굽는다.
-  /// 층이면 층마다 하나, 정지 그림이면 한 장.
-  (bool, PetArt?, double, double)? _bakeKey;
-  List<ui.Image>? _baked;
-  int _bakeGen = 0;
+  /// 구운 비트맵. 층이면 층마다 하나, 정지 그림이면 한 장. 삽입 순서 = 오래 안 쓴 순서(LRU).
+  final _cache = <_BakeKey, List<ui.Image>>{};
 
-  void _dropBaked() {
-    _bakeGen++;
-    _bakeKey = null;
-    final old = _baked;
-    _baked = null;
-    if (old != null) {
-      for (final i in old) {
-        i.dispose();
-      }
+  /// 굽는 중인 기준들. 같은 기준을 두 번 굽지 않는다.
+  final _baking = <_BakeKey>{};
+
+  /// 굽지 못한 기준. 빌드마다 다시 굽지 않는다(몇 개만 기억한다).
+  final _failed = <_BakeKey>{};
+
+  /// 지금 그려야 할 기준과, 실제로 그리고 있는 구운 기준(새 것을 굽는 동안은 바로 전 것).
+  _BakeKey? _want;
+  _BakeKey? _shown;
+  bool _disposed = false;
+
+  void _ensureBaked(_BakeKey key) {
+    _want = key;
+    final hit = _cache.remove(key);
+    if (hit != null) {
+      _cache[key] = hit; // 최근에 씀
+      _shown = key;
+      return;
     }
-  }
-
-  void _ensureBaked(bool layered, PetArt? art, double size, double dpr) {
-    final key = (layered, art, size, dpr);
-    if (_bakeKey == key) return;
-    _dropBaked();
-    _bakeKey = key;
-    final gen = _bakeGen;
+    if (_failed.contains(key) || !_baking.add(key)) return;
+    final (layered, art, size, dpr) = key;
     final List<SvgLoader<Object?>> loaders = layered
         ? [for (final l in art!.layers) SvgStringLoader(l.svg)]
         : [art == null ? const SvgAssetLoader(builtinPetAsset) : SvgStringLoader(art.svg)];
     bakePetSvgs(loaders, size, dpr).then(
       (images) {
-        if (!mounted || gen != _bakeGen) {
-          for (final i in images) {
-            i.dispose();
-          }
+        _baking.remove(key);
+        if (_disposed) {
+          _disposeAll(images);
           return;
         }
-        setState(() => _baked = images);
+        _cache[key] = images;
+        _evict();
+        if (_want == key && mounted) setState(() => _shown = key);
       },
-      onError: (Object _) {}, // 굽지 못하면 SvgPicture를 그대로 쓴다(가져온 그림이 깨졌으면 내장 펫).
+      onError: (Object _) {
+        // 굽지 못하면 SvgPicture를 그대로 쓴다(가져온 그림이 깨졌으면 내장 펫). 전 그림을 계속 보이지 않는다.
+        _baking.remove(key);
+        if (_disposed) return;
+        if (_failed.length >= 8) _failed.clear();
+        _failed.add(key);
+        if (_want == key && mounted) setState(() => _shown = null);
+      },
     );
+  }
+
+  static void _disposeAll(List<ui.Image> images) {
+    for (final i in images) {
+      i.dispose();
+    }
+  }
+
+  /// 벌 수·픽셀 합 상한을 넘으면 오래 안 쓴 것부터 버린다. 그려야 할 것과 그리고 있는 것은 남긴다.
+  void _evict() {
+    int pixels() => _cache.values.fold(0, (sum, l) => sum + l.fold(0, (s, i) => s + i.width * i.height));
+    for (final key in _cache.keys.toList()) {
+      if (_cache.length <= petBakeCacheEntries && pixels() <= petBakeCacheBudgetPixels) break;
+      if (key == _want || key == _shown) continue;
+      _disposeAll(_cache.remove(key)!);
+    }
   }
 
   bool get _layered => (widget.art?.animated ?? false) && !_reduce;
@@ -304,7 +336,11 @@ class _PetFigureState extends State<PetFigure> with TickerProviderStateMixin {
 
   @override
   void dispose() {
-    _dropBaked();
+    _disposed = true;
+    for (final l in _cache.values) {
+      _disposeAll(l);
+    }
+    _cache.clear();
     _inactiveTimer?.cancel();
     _life.dispose();
     _ticker.dispose();
@@ -325,12 +361,14 @@ class _PetFigureState extends State<PetFigure> with TickerProviderStateMixin {
   Widget build(BuildContext context) {
     final p = context.pal;
     final size = widget.size;
-    final art = widget.art;
-    final layered = _layered;
+    _ensureBaked((_layered, widget.art, size, MediaQuery.devicePixelRatioOf(context)));
+    // 굽는 동안은 바로 전에 구운 그림을 그대로 그린다(그 그림의 층 구성으로). 구운 것이 없으면 지금 그림을 SvgPicture로.
+    final shown = _shown;
+    final baked = shown == null ? null : _cache[shown];
+    final art = baked != null ? shown!.$2 : widget.art;
+    final layered = baked != null ? shown!.$1 : _layered;
     final layers = layered ? art!.layers : const <PetArtLayer>[];
     final viewToBox = layered ? art!.viewToBox(size) : PetAffine.identity;
-    _ensureBaked(layered, art, size, MediaQuery.devicePixelRatioOf(context));
-    final baked = _baked;
     // 층 그림은 빌드 때 한 번 만든다. 프레임마다 바뀌는 것은 바깥 Transform/Opacity뿐이다.
     final pictures = [
       for (var i = 0; i < layers.length; i++)

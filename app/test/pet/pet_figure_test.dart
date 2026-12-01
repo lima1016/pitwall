@@ -3,6 +3,8 @@
 // 층 그리기와 시간에 따른 변환, 창 포커스를 잃어도(inactive) 10초까지 움직이고 그 뒤·숨김/최소화에서 멈춤,
 // 애니메이션 줄이기면 정지.
 
+import 'dart:ui' as ui;
+
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -203,6 +205,33 @@ void main() {
       final builtin = find.byKey(const ValueKey('pet-builtin'));
       await waitBaked(tester, builtin);
       expectBaked(tester, builtin);
+    });
+
+    testWidgets('상태별 그림이 바뀌면 굽는 동안 전 비트맵을 그리고, 이미 구운 그림으로 돌아가면 다시 굽지 않는다', (tester) async {
+      final a = buildPetArt('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><rect width="4" height="4"/></svg>');
+      final b = buildPetArt('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><circle cx="2" cy="2" r="2"/></svg>');
+      final figure = find.byType(PetFigure);
+      ui.Image shown() => tester.widget<RawImage>(find.descendant(of: figure, matching: find.byType(RawImage))).image!;
+
+      await pumpFigure(tester, art: a, mood: PetMood.working);
+      await waitBaked(tester, figure);
+      final imgA = shown();
+
+      // b로 바뀐 직후: 아직 굽는 중이라도 SvgPicture로 떨어지지 않고 a 비트맵을 그대로 그린다.
+      await pumpFigure(tester, art: b, mood: PetMood.waiting);
+      expect(find.descendant(of: figure, matching: find.byType(SvgPicture)), findsNothing);
+      expect(identical(shown(), imgA), isTrue);
+      for (var n = 0; n < 100 && identical(shown(), imgA); n++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await tester.pump();
+      }
+      final imgB = shown();
+      expect(identical(imgB, imgA), isFalse);
+
+      // a로 돌아오면 첫 프레임부터 구워 둔 a 비트맵(다시 굽지 않는다).
+      await pumpFigure(tester, art: a, mood: PetMood.working);
+      expect(identical(shown(), imgA), isTrue);
+      expect(find.descendant(of: figure, matching: find.byType(SvgPicture)), findsNothing);
     });
 
     testWidgets('애니메이션 줄이기의 한 장 그림도', (tester) async {
