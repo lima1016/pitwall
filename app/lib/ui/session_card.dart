@@ -18,6 +18,17 @@ import 'permission_actions.dart';
   return (activity.substring(0, i), activity.substring(i + 2));
 }
 
+/// 마지막 지시(`last_prompt`)의 앞부분 한 줄 (DESIGN.md 8.1 "세션 구별", 2026-12-01). 같은 폴더 세션은 이름
+/// ("폴더 · id 8자")만으로 구별하기 어려워 카드 부제·탭에 쓴다. 공백을 한 칸으로 줄이고 [max]자를 넘으면 말줄임.
+/// 비었으면 null.
+String? promptSnippet(String? prompt, {int max = 80}) {
+  if (prompt == null) return null;
+  final one = prompt.replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (one.isEmpty) return null;
+  final chars = one.characters;
+  return chars.length <= max ? one : '${chars.take(max).toString()}…';
+}
+
 /// 대기·작업 중 카드. 완료 묶음은 [SessionRow].
 class SessionCard extends StatelessWidget {
   const SessionCard({
@@ -60,7 +71,21 @@ class SessionCard extends StatelessWidget {
       Row(
         children: [
           Expanded(
-            child: Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 13.5, weight: 590, color: p.fg)),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 13.5, weight: 590, color: p.fg)),
+                // 부제: 마지막 지시 앞부분 (같은 폴더 세션 구별).
+                if (promptSnippet(s.lastPrompt) case final hint?)
+                  Text(
+                    hint,
+                    key: ValueKey('card-prompt-${s.key}'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: F.text(size: 12, color: p.muted),
+                  ),
+              ],
+            ),
           ),
           const SizedBox(width: S.s2),
           Flexible(child: StatusPill(s.status)),
@@ -390,7 +415,10 @@ class _SessionRowState extends State<SessionRow> {
                     const SizedBox(width: 12),
                     Expanded(
                       flex: 3,
-                      child: Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 13, color: p.fg2)),
+                      child: _withPromptTip(
+                        s,
+                        Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 13, color: p.fg2)),
+                      ),
                     ),
                     if (wide) ...[
                       const SizedBox(width: 12),
@@ -436,3 +464,9 @@ class _SessionRowState extends State<SessionRow> {
     );
   }
 }
+
+/// 이름 위에 마우스를 올리면 마지막 지시 앞부분을 툴팁으로 (없으면 그대로).
+Widget _withPromptTip(Session s, Widget child) => switch (promptSnippet(s.lastPrompt, max: 200)) {
+  final hint? => Tooltip(message: hint, waitDuration: const Duration(milliseconds: 500), child: child),
+  null => child,
+};
