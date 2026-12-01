@@ -517,7 +517,7 @@ class EnStrings extends Strings {
   @override
   final diskOlderThan = 'Files not modified for';
   @override
-  String diskDays(int days) => '${days}d';
+  String diskDays(int days) => '${days}d+';
   @override
   String diskItem(DiskItemId id) => switch (id) {
     DiskItemId.claudeCache => 'Claude Code cache',
@@ -546,7 +546,9 @@ class EnStrings extends Strings {
   @override
   final diskConfirmOk = 'Delete';
   @override
-  String diskResult(int removed, int skipped) => 'Deleted $removed, skipped $skipped in use';
+  String diskResult(int total, int removed, String size, int inUse) => inUse == 0
+      ? 'Deleted ${_plural(removed, '1 file', '$removed files')} ($size).'
+      : 'Deleted $removed of $total files ($size). $inUse were in use and were not deleted.';
   @override
   String diskFailed(String m) => 'Could not check disk usage: $m';
   @override

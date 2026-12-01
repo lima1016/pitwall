@@ -506,7 +506,7 @@ class KoStrings extends Strings {
   @override
   final diskOlderThan = '수정한 지 이보다 오래된 파일';
   @override
-  String diskDays(int days) => '$days일';
+  String diskDays(int days) => '$days일 넘음';
   @override
   String diskItem(DiskItemId id) => switch (id) {
     DiskItemId.claudeCache => 'Claude Code 캐시',
@@ -535,7 +535,9 @@ class KoStrings extends Strings {
   @override
   final diskConfirmOk = '삭제';
   @override
-  String diskResult(int removed, int skipped) => '$removed개 지움, $skipped개는 사용 중이라 건너뜀';
+  String diskResult(int total, int removed, String size, int inUse) => inUse == 0
+      ? '$removed개 지움($size).'
+      : '$total개 중 $removed개 지움($size). $inUse개는 사용 중이라 지우지 못했습니다.';
   @override
   String diskFailed(String m) => '디스크 사용량을 확인하지 못했습니다: $m';
   @override

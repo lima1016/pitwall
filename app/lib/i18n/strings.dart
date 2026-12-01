@@ -320,7 +320,7 @@ abstract class Strings {
   String get diskClean;
   String diskConfirm(String size, int files);
   String get diskConfirmOk;
-  String diskResult(int removed, int skipped);
+  String diskResult(int total, int removed, String size, int inUse);
   String diskFailed(String m);
   String get diskLoading;
   String get diskTimedOut;

@@ -152,7 +152,12 @@ class DiskPanel extends StatelessWidget {
               switch ((result, loader.cleanError)) {
                 (_, final String e) => _Note(L.rpOpFailed(e), bad: true),
                 (final CleanReport r, _) => Text(
-                  L.diskResult(r.removedFiles, r.skippedInUse),
+                  L.diskResult(
+                    r.removedFiles + r.skippedInUse,
+                    r.removedFiles,
+                    formatBytes(r.removedBytes),
+                    r.skippedInUse,
+                  ),
                   key: const ValueKey('disk-result'),
                   style: F.text(size: 12.5, color: p.fg2),
                 ),

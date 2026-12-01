@@ -69,7 +69,14 @@ void main() {
     expect(en.stopConfirm('app'), startsWith('Stop "app"?'));
     expect(en.resume('app · 1234'), 'Back to app · 1234');
     expect(en.quickStartFailed('app', 'boom'), 'Could not start Claude in app: boom');
-    expect(en.diskResult(3, 1), 'Deleted 3, skipped 1 in use');
+    // 정리 결과: 전체 대비 지운 수, 사용 중이라 못 지운 수 (없으면 그 문장은 뺀다).
+    expect(ko.diskResult(7, 5, '3.7 MB', 2), '7개 중 5개 지움(3.7 MB). 2개는 사용 중이라 지우지 못했습니다.');
+    expect(ko.diskResult(5, 5, '3.7 MB', 0), '5개 지움(3.7 MB).');
+    expect(en.diskResult(7, 5, '3.7 MB', 2), 'Deleted 5 of 7 files (3.7 MB). 2 were in use and were not deleted.');
+    expect(en.diskResult(5, 5, '3.7 MB', 0), 'Deleted 5 files (3.7 MB).');
+    // 기간은 "그보다 오래된" 뜻이 보이게.
+    expect(ko.diskDays(3), '3일 넘음');
+    expect(en.diskDays(3), '3d+');
     expect(en.panelTitle('web'), 'web project panel');
     expect(en.petErrTooLarge('20MB'), 'The SVG is too large (max 20MB).');
     expect(en.petSizeSidebarCap(216), 'Below the sidebar, shown at 216px to fit its width.');

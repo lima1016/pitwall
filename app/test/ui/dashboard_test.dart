@@ -260,7 +260,8 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('confirm-ok')));
     await tester.pumpAndSettle();
     expect(c.fake.cleaned.single, {DiskItemId.claudeCache, DiskItemId.temp, DiskItemId.pitwallBackups});
-    expect(find.text(ko.diskResult(5, 2)), findsOneWidget);
+    // 가짜는 5개 지움(5000 B), 2개 사용 중 → 7개 중.
+    expect(find.text(ko.diskResult(7, 5, '4.9 KB', 2)), findsOneWidget);
     expect(c.fake.calls.where((x) => x.startsWith('disk:')).length, 2);
   });
 
