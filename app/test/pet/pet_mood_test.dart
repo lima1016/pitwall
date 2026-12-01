@@ -30,9 +30,14 @@ void main() {
       expect(petMoodOf([s('a', Status.ended), s('b', Status.needsInput)]), PetMood.waiting);
     });
 
-    test('대기가 없고 작업·시작 중이 있으면 working', () {
+    test('대기가 없고 작업 중이 있으면 working', () {
       expect(petMoodOf([s('a', Status.working), s('b', Status.ended)]), PetMood.working);
-      expect(petMoodOf([s('a', Status.starting)]), PetMood.working);
+      expect(petMoodOf([s('a', Status.working), s('b', Status.starting)]), PetMood.working);
+    });
+
+    test('준비됨(starting)은 첫 지시를 기다리는 것이라 작업 중이 아니다: 처음 보면 쉬는 중', () {
+      expect(petMoodOf([s('a', Status.starting)]), PetMood.done);
+      expect(PetMoodTracker().observe(petMoodOf([s('a', Status.starting)]), DateTime(2026)), PetMood.idle);
     });
 
     test('모두 끝났거나 완료(idle)면 done, 모르는 상태도 살아 있는 것으로 세지 않는다', () {
