@@ -173,8 +173,12 @@ class SplitLayout extends ChangeNotifier {
       );
     }
     _active = shown;
-    if (source != null) close(source);
-    notifyListeners();
+    // 옮기기면 close가 알린다. 한 번만 알린다.
+    if (source != null) {
+      close(source);
+    } else {
+      notifyListeners();
+    }
     return shown;
   }
 

@@ -169,6 +169,18 @@ void main() {
       expect(l.keyOf(picker), 'c');
     });
 
+    test('옮기기는 한 번만 알린다', () {
+      final l = two();
+      var calls = 0;
+      l.addListener(() => calls++);
+      l.dropAt(1, 'b', DropEdge.right);
+      expect(calls, 1);
+      calls = 0;
+      final l2 = two()..addListener(() => calls++);
+      l2.dropAt(1, 'b', DropEdge.center);
+      expect(calls, 1);
+    });
+
     test('자기 칸에 놓으면 아무 일도 없다', () {
       final l = SplitLayout('a');
       var calls = 0;
