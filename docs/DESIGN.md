@@ -472,6 +472,7 @@ enum PendingRequest {
   - 작업 폴더가 프로젝트 루트이거나 그 프로젝트의 `git worktree list`에 있어야 한다(4.6의 "임의 폴더 실행 방지"와 같은 규칙). 아니면 400.
   - 보드에 같은 id의 **끝난** 세션이 있으면 먼저 보드에서 지운다(`session.removed`). 그래야 새 tag의 첫 hook이 그 id로 묶인다(4.5 묶기 규칙은 이미 있는 id면 묶지 않는다).
   - 실행은 새 세션 만들기(4.5)와 같은 경로다: `PATH`의 `claude`, 새 tag, 같은 PTY·hook 묶기 규칙. 인자는 `["--resume", <session_id>]`. 브랜치는 그 폴더의 지금 브랜치. 실행 실패 500(세션을 남기지 않는다). 성공하면 201 + 세션이고 그 항목은 목록에서 빠진다. 새 기록에는 `resumed_from`이 붙는다.
+  - `claude --resume <session_id>`의 공식 동작 (CLI reference·Sessions 문서, 2026-12-01 확인): ID·이름·트랜스크립트 경로를 받는다. `--fork-session` 없이는 **같은 session_id를 이어 쓴다**(그래서 위의 "끝난 세션을 먼저 지운다"가 필요하다). ID는 지금 폴더와 그 worktree에서 먼저 찾고 다른 프로젝트까지 찾으므로 폴더가 달라도 열리지만, pitwall은 원래 폴더에서만 띄운다. 같은 세션을 두 곳에서 동시에 이어 열면 한 트랜스크립트에 같이 쓴다: pitwall 안에서는 409로 막지만 바깥 터미널에서 따로 연 것은 막지 못한다(알려진 한계).
   - 같은 항목에 대한 동시 요청은 하나만 실행된다(목록에서 먼저 빼고, 실패하면 되돌린다).
 - `DELETE /api/sessions/resumable/:session_id`: 형식이 틀리면 400, 목록과 파일 어디에도 없으면 404, 성공 204. 그 `session_id`의 기록을 파일에서 모두 지운다.
 - 이 API들은 WebSocket 이벤트를 따로 보내지 않는다. 앱은 연결할 때와 [이어서 하기]/[지우기] 뒤에 목록을 다시 받는다.
@@ -943,7 +944,7 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
   - 세션(또는 worktree)의 변경을 기준 브랜치 대비 파일별 diff로 보여 준다. 변경 줄에 메모를 달고 [에이전트에게 보내기]를 누르면 메모를 파일·줄 정보와 함께 한 덩어리 지시문으로 만들어 그 owned 세션 터미널에 입력한다(사용자가 누를 때만). observed 세션은 클립보드 복사만.
   - 완료 기준: 크게 보기에서 diff를 보고 줄 메모 몇 개를 에이전트에게 보내면 에이전트가 그 지시로 이어서 작업한다.
 - **M6.3 세션 복원 (#35)**
-  - owned 세션의 기록(프로젝트, 위치/worktree, 브랜치, tag, Claude `session_id`, 시작 시각, 제목)을 `~/.pitwall/sessions.json`에 남긴다(프롬프트·출력은 남기지 않는다). 서버가 다시 시작되면 "이어서 할 수 있는 세션" 목록으로 보이고 [이어서 하기]는 같은 위치에서 `claude --resume <session_id>`를 owned로 띄운다. Claude Code 내부 파일 형식에는 기대지 않는다(`session_id`는 hook 공식 필드).
+  - owned 세션의 기록(프로젝트, 위치/worktree, 브랜치, tag, Claude `session_id`, 시작·마지막 시각, 마지막 상태. 제목은 hook 공식 필드에 없어 남기지 않는다, 5장)을 `~/.pitwall/sessions.json`에 남긴다(프롬프트·출력은 남기지 않는다). 서버가 다시 시작되면 "이어서 할 수 있는 세션" 목록으로 보이고 [이어서 하기]는 같은 위치에서 `claude --resume <session_id>`를 owned로 띄운다. Claude Code 내부 파일 형식에는 기대지 않는다(`session_id`는 hook 공식 필드).
   - 완료 기준: 작업 중 서버(또는 PC)를 재시작해도 앱에서 그 세션을 같은 대화로 이어서 연다.
 - **M6.4 pitwall CLI (#36)**
   - 에이전트·스크립트가 pitwall을 통해 작업자를 다룬다: `pitwall sessions [--json]`, `pitwall spawn --project <p> [--worktree <branch>] [--prompt <text>]`, `pitwall wait <id> --until waiting|done|any [--timeout]`, `pitwall send <id> <text>`, `pitwall stop <id>`, `pitwall tail <id>`. `runtime.json` 토큰으로 기존 REST/WS를 쓴다. 권한 응답 명령은 만들지 않는다(사람만 답한다).
@@ -1175,3 +1176,4 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-12-01 | 앱 크게 보기 오른쪽에 접는 worktree 패널을 둔다. 접고 펴는 키는 Ctrl+Shift+E (목업의 Ctrl+B 아님) | 사용자 요청("왼쪽은 프로젝트 리스트로 오른쪽에 file worktree"). Ctrl+B는 Claude Code가 실행 중 명령을 백그라운드로 보내는 키라 가로채면 안 된다. 서버 API는 이미 있는 git 요약만 쓴다. 파일 탭은 새 API와 보안 범위를 정한 뒤 따로 넣는다 |
 | 2026-12-01 | 릴리스 워크플로에서 `--prerelease`를 뺀다. v0.2.1은 정식(latest) 릴리스로 바꿨다 | v0.1.0~v0.2.1이 모두 사전 릴리스라 `releases/latest`가 404였다. 앱 업데이트 확인(M6.6)이 다음 버전을 찾지 못한다. install.ps1은 `releases?per_page=1`이라 영향이 없었다 |
 | 2026-12-01 | 상단 바(설정 옆)의 [+ 새 세션] 버튼을 없앤다. 단축키 `N`, 사이드바·프로젝트 화면·빈 보드의 새 세션 버튼은 그대로 둔다 | 사용자 요청: "설정 옆에 새 세션 버튼 없애줘". 새 세션은 프로젝트를 고르고 시작하는 일이라 사이드바·프로젝트 화면에서 이미 할 수 있고, 상단 바 주 버튼이 겹쳤다 |
+| 2026-12-01 | M6.3 [이어서 하기]는 `claude --resume <session_id>`(`--fork-session` 없이)로 같은 session_id를 이어 쓴다. 기록에 제목은 남기지 않는다 | 공식 CLI reference·Sessions 문서로 `--resume`이 ID를 받고 기본은 같은 ID를 이어 쓴다는 것을 확인했다. 제목은 hook 공식 필드가 아니고, 지시문으로 만들면 프롬프트를 저장하게 된다 |
