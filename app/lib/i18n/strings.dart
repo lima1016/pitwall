@@ -323,6 +323,9 @@ abstract class Strings {
   String diskFailed(String m);
   String get diskLoading;
   String get diskTimedOut;
+  String get diskCleaning;
+  String get diskNothingChecked;
+  String diskNothingOld(int days);
   String get pwUnknown;
   String pwUptimeValue(int secs);
 

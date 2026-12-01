@@ -31,12 +31,14 @@ class FakeMaintenance implements MaintenanceBackend {
   final calls = <String>[];
   final cleaned = <Set<DiskItemId>>[];
   int? serverMem = 50 * 1024 * 1024;
+  int removable = 2;
 
   @override
   Future<DiskScan> diskScan(int days) async {
     calls.add('disk:$days');
     return DiskScan(days: days, items: [
-      for (final id in DiskItemId.values) disk(id, protectedFiles: id == DiskItemId.claudeTranscripts ? 4 : 0),
+      for (final id in DiskItemId.values)
+        disk(id, files: removable, protectedFiles: id == DiskItemId.claudeTranscripts ? 4 : 0),
     ]);
   }
 
@@ -254,6 +256,14 @@ void main() {
     }
     await tester.pumpAndSettle();
     expect(tester.widget<PwButton>(find.byKey(const ValueKey('disk-clean'))).onPressed, isNull);
+    expect(find.text(ko.diskNothingChecked), findsOneWidget, reason: '꺼진 이유를 보인다');
+  });
+
+  testWidgets('체크한 항목에 지울 파일이 없으면 버튼이 꺼지고 그 이유를 보인다', (tester) async {
+    await pump(tester, setup: (c) => c.fake.removable = 0);
+    await openDashboard(tester);
+    expect(tester.widget<PwButton>(find.byKey(const ValueKey('disk-clean'))).onPressed, isNull);
+    expect(find.text(ko.diskNothingOld(7)), findsOneWidget);
   });
 
   testWidgets('서버 메모리를 못 재면 "알 수 없음"', (tester) async {

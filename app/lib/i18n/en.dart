@@ -546,6 +546,12 @@ class EnStrings extends Strings {
   @override
   final diskTimedOut = 'It took too long and stopped. Press Refresh to try again.';
   @override
+  final diskCleaning = 'Cleaning…';
+  @override
+  final diskNothingChecked = 'Check the items to clean.';
+  @override
+  String diskNothingOld(int days) => 'The checked items have no files older than $days days. Check other items or pick a shorter period.';
+  @override
   final pwUnknown = 'Unknown';
   @override
   String pwUptimeValue(int secs) {

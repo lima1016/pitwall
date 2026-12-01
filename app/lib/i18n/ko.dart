@@ -535,6 +535,12 @@ class KoStrings extends Strings {
   @override
   final diskTimedOut = '응답이 늦어 멈췄습니다. 새로고침을 눌러 다시 시도하세요.';
   @override
+  final diskCleaning = '정리하는 중…';
+  @override
+  final diskNothingChecked = '지울 항목을 체크하세요.';
+  @override
+  String diskNothingOld(int days) => '체크한 항목에 $days일 지난 파일이 없습니다. 다른 항목을 체크하거나 기간을 줄여 보세요.';
+  @override
   final pwUnknown = '알 수 없음';
   @override
   String pwUptimeValue(int secs) {

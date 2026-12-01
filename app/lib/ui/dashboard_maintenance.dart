@@ -107,11 +107,20 @@ class DiskPanel extends StatelessWidget {
     if (ok) await loader.clean();
   }
 
+  /// [선택 항목 정리]가 꺼진 이유. 누를 수 있으면 null.
+  String? _disabledReason(Load<DiskScan> disk) {
+    if (loader.cleaning) return L.diskCleaning;
+    if (disk is! Loaded<DiskScan>) return null; // 재는 중·실패는 위 줄이 이미 말한다.
+    if (loader.checked.isEmpty) return L.diskNothingChecked;
+    if (loader.selectedFiles == 0) return L.diskNothingOld(loader.days);
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
     final disk = loader.disk;
-    final canClean = !loader.cleaning && disk is Loaded<DiskScan> && loader.selectedFiles > 0;
+    final canClean =!loader.cleaning && disk is Loaded<DiskScan> && loader.selectedFiles > 0;
     final result = loader.lastClean;
     return DashPanel(
       title: L.diskPanel,
@@ -147,7 +156,11 @@ class DiskPanel extends StatelessWidget {
                   key: const ValueKey('disk-result'),
                   style: F.text(size: 12.5, color: p.fg2),
                 ),
-                _ => const SizedBox.shrink(),
+                // 버튼이 꺼져 있으면 왜인지 한 줄 (고장처럼 보이지 않게).
+                _ => switch (_disabledReason(disk)) {
+                  final String why => KeyedSubtree(key: const ValueKey('disk-clean-why'), child: _Note(why)),
+                  null => const SizedBox.shrink(),
+                },
               },
               PwButton(
                 key: const ValueKey('disk-clean'),
