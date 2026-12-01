@@ -154,8 +154,8 @@ class PetSettings {
   };
 
   /// 깨진 값은 그 값만 기본값. 형식이 아닌 id·중복 id·base 없는 펫은 버린다.
-  /// 자리: `place`가 있으면 그 값. 없으면 예전 `position`을 옮겨 읽는다(`corner` = 오른쪽 아래,
-  /// `sidebar`·없음 = 기본 자리). 다음 저장 때 `position`은 빠진다.
+  /// 자리: `place`가 있으면 그 값, 없고 #87 버전의 `free`가 있으면 그 값. 둘 다 없으면 예전 `position`을
+  /// 옮겨 읽는다(`corner` = 오른쪽 아래, `sidebar`·없음 = 기본 자리). 다음 저장 때 `position`·`free`는 빠진다.
   static PetSettings fromJson(Object? v) {
     if (v is! Map) return const PetSettings();
     final pets = <PetEntry>[];
@@ -172,7 +172,8 @@ class PetSettings {
     final size = v['size'];
     final sel = v['selected'];
     final fade = v['fade'];
-    final place = v['place'];
+    // #87 버전은 끌어 놓은 자리를 `free`에 저장했다. `place`가 없으면 그 값을 쓴다.
+    final place = v['place'] is Map ? v['place'] : (v['free'] is Map ? v['free'] : null);
     double fraction(Object? n, double fallback) => n is num && n.isFinite ? clampPetFraction(n.toDouble()) : fallback;
     final x = place is Map ? fraction(place['x'], defaultPetX) : (v['position'] == 'corner' ? 1.0 : defaultPetX);
     final y = place is Map ? fraction(place['y'], defaultPetY) : defaultPetY;

@@ -40,6 +40,13 @@ void main() {
       expect(PetSettings.fromJson({'position': 'corner'}).x, 1);
       expect(PetSettings.fromJson({'position': 'corner'}).y, 0);
       expect(PetSettings.fromJson({'position': 'sidebar'}).x, defaultPetX);
+      // #87 버전이 저장한 끌어 놓은 자리(position free + free.x·y)는 그대로 이어받는다.
+      final old = PetSettings.fromJson({
+        'position': 'free',
+        'free': {'x': 0.3, 'y': 0.7},
+      });
+      expect((old.x, old.y), (0.3, 0.7));
+      expect(old.toJson().containsKey('free'), isFalse);
       expect(
         PetSettings.fromJson({
           'position': 'corner',
