@@ -1,4 +1,4 @@
-// 디자인 토큰 (DESIGN.md 8.1). 다크 값은 web/src/index.css의 :root를 그대로 옮겼고,
+// 디자인 토큰 (DESIGN.md 8.1). 다크는 Dracula 색이고(8.1 "다크 = Dracula", 웹과 다르다),
 // 라이트는 같은 이름의 두 번째 세트다(Linear 라이트 톤, 글자 대비 4.5:1 이상).
 // 위젯은 상수 대신 `context.pal`로 지금 테마의 값을 읽는다. 그림자는 쓰지 않는다.
 
@@ -46,6 +46,8 @@ class Palette extends ThemeExtension<Palette> {
     required this.runBg,
     required this.termBg,
     required this.kbd,
+    required this.ready,
+    required this.readyBg,
   });
 
   final Brightness brightness;
@@ -67,44 +69,49 @@ class Palette extends ThemeExtension<Palette> {
   // 완료·작업 중 pill 바탕, 명령 코드 블록 바탕, 단축키 칩 바탕.
   final Color surface2, lineStrong, hotLine, okBg, run, runBg, termBg, kbd;
 
-  /// web/src/index.css :root 그대로. 반투명 흰색은 같은 알파 값(0.08 → 0x14 등).
+  // 준비됨(`starting`, 첫 지시를 기다림). 작업 중(`run`)과 구별되는 색과 pill 바탕.
+  final Color ready, readyBg;
+
+  /// Dracula (https://draculatheme.com/contribute 색표). 반투명 흰색 선·바탕은 알파 값으로 쓴다.
   static const dark = Palette(
     brightness: Brightness.dark,
-    bg: Color(0xFF0B0C0D),
-    panel: Color(0xFF0F1011),
-    surface: Color(0xFF17181A),
-    surfaceHover: Color(0xFF1D1F22),
-    fg: Color(0xFFF0F1F2),
-    fg2: Color(0xFFC7CCD6),
-    muted: Color(0xFF8A8F98),
-    faint: Color(0xFF62666D),
-    brand: Color(0xFF6E76E8),
-    onBrand: Color(0xFFFFFFFF),
-    accent: Color(0xFF7F8AFF),
-    accentHover: Color(0xFF929DFF),
-    ring: Color(0x806E76E8),
-    line: Color(0x14FFFFFF), // 0.08
-    lineSoft: Color(0x0DFFFFFF), // 0.05
-    fill: Color(0x05FFFFFF), // 0.02
-    fillHover: Color(0x0DFFFFFF), // 0.05
-    hot: Color(0xFFFB923C),
-    hotBg: Color(0x1AFB923C), // 0.1
-    ok: Color(0xFF10B981),
-    bad: Color(0xFFF87171),
-    badBg: Color(0x1AF87171),
-    series1: Color(0xFF7F8AFF),
-    series2: Color(0xFF2DD4BF),
-    series3: Color(0xFFF0ABFC),
-    series4: Color(0xFF64748B),
+    bg: Color(0xFF282A36),
+    panel: Color(0xFF21222C),
+    surface: Color(0xFF343746),
+    surfaceHover: Color(0xFF3C3F52),
+    fg: Color(0xFFF8F8F2),
+    fg2: Color(0xFFD6D7E0),
+    muted: Color(0xFFA3ABD0),
+    faint: Color(0xFF6272A4),
+    brand: Color(0xFFBD93F9),
+    onBrand: Color(0xFF282A36), // 밝은 보라 위에는 흰 글자보다 어두운 글자가 읽힌다
+    accent: Color(0xFFBD93F9),
+    accentHover: Color(0xFFCDACFB),
+    ring: Color(0x80BD93F9),
+    line: Color(0x1AFFFFFF), // 0.10
+    lineSoft: Color(0x0FFFFFFF), // 0.06
+    fill: Color(0x08FFFFFF), // 0.03
+    fillHover: Color(0x12FFFFFF), // 0.07
+    hot: Color(0xFFFFB86C),
+    hotBg: Color(0x1FFFB86C), // 0.12
+    ok: Color(0xFF50FA7B),
+    bad: Color(0xFFFF5555),
+    badBg: Color(0x1FFF5555),
+    series1: Color(0xFFBD93F9),
+    series2: Color(0xFF8BE9FD),
+    series3: Color(0xFFFF79C6),
+    series4: Color(0xFF6272A4),
     terminal: _darkTerminal,
-    surface2: Color(0xFF1B1C1F),
-    lineStrong: Color(0x1CFFFFFF), // 0.11
-    hotLine: Color(0x47FB923C), // 0.28
-    okBg: Color(0x1A10B981),
-    run: Color(0xFF7F8AFF),
-    runBg: Color(0x1A7F8AFF),
-    termBg: Color(0xFF08090A),
-    kbd: Color(0x0FFFFFFF), // 0.06
+    surface2: Color(0xFF2E303E),
+    lineStrong: Color(0x24FFFFFF), // 0.14
+    hotLine: Color(0x52FFB86C), // 0.32
+    okBg: Color(0x1F50FA7B),
+    run: Color(0xFFBD93F9),
+    runBg: Color(0x24BD93F9),
+    termBg: Color(0xFF21222C),
+    kbd: Color(0x14FFFFFF), // 0.08
+    ready: Color(0xFF8BE9FD),
+    readyBg: Color(0x218BE9FD),
   );
 
   /// 라이트. 대비(흰 배경 기준): accent 5.0, hot 5.2, ok 5.4, bad 6.4, muted 6.3, fg 17:1.
@@ -145,11 +152,14 @@ class Palette extends ThemeExtension<Palette> {
     runBg: Color(0x145E6AD2),
     termBg: Color(0xFFFFFFFF),
     kbd: Color(0x0D000000), // 0.05
+    ready: Color(0xFF0E7490), // 흰 배경 대비 약 5.4:1
+    readyBg: Color(0x140E7490),
   );
 
   /// 웹 `.badge-*`와 같은 상태 색. 모르는 상태는 muted.
   Color status(Status s) => switch (s) {
-    Status.working || Status.starting => accent,
+    Status.working => run,
+    Status.starting => ready,
     Status.needsPermission || Status.needsInput => hot,
     Status.idle || Status.ended => ok,
     Status.failed => bad,
@@ -164,31 +174,31 @@ class Palette extends ThemeExtension<Palette> {
   Palette lerp(covariant Palette? other, double t) => other == null || t < 0.5 ? this : other;
 }
 
-/// 어두운 배경용 ANSI 16색 (xterm.js 기본과 비슷한 톤).
+/// Dracula ANSI 16색.
 const _darkTerminal = TerminalTheme(
-  cursor: Color(0xFFC7CCD6),
-  selection: Color(0x666E76E8),
-  foreground: Color(0xFFF0F1F2),
-  background: Color(0xFF0B0C0D),
-  black: Color(0xFF1D1F22),
-  red: Color(0xFFF87171),
-  green: Color(0xFF34D399),
-  yellow: Color(0xFFFBBF24),
-  blue: Color(0xFF7F8AFF),
-  magenta: Color(0xFFF0ABFC),
-  cyan: Color(0xFF2DD4BF),
-  white: Color(0xFFC7CCD6),
-  brightBlack: Color(0xFF62666D),
-  brightRed: Color(0xFFFCA5A5),
-  brightGreen: Color(0xFF6EE7B7),
-  brightYellow: Color(0xFFFDE68A),
-  brightBlue: Color(0xFFA5B4FC),
-  brightMagenta: Color(0xFFF5D0FE),
-  brightCyan: Color(0xFF99F6E4),
+  cursor: Color(0xFFF8F8F2),
+  selection: Color(0x8044475A),
+  foreground: Color(0xFFF8F8F2),
+  background: Color(0xFF282A36),
+  black: Color(0xFF21222C),
+  red: Color(0xFFFF5555),
+  green: Color(0xFF50FA7B),
+  yellow: Color(0xFFF1FA8C),
+  blue: Color(0xFFBD93F9),
+  magenta: Color(0xFFFF79C6),
+  cyan: Color(0xFF8BE9FD),
+  white: Color(0xFFF8F8F2),
+  brightBlack: Color(0xFF6272A4),
+  brightRed: Color(0xFFFF6E6E),
+  brightGreen: Color(0xFF69FF94),
+  brightYellow: Color(0xFFFFFFA5),
+  brightBlue: Color(0xFFD6ACFF),
+  brightMagenta: Color(0xFFFF92DF),
+  brightCyan: Color(0xFFA4FFFF),
   brightWhite: Color(0xFFFFFFFF),
-  searchHitBackground: Color(0xFF854D0E),
-  searchHitBackgroundCurrent: Color(0xFF6E76E8),
-  searchHitForeground: Color(0xFFFFFFFF),
+  searchHitBackground: Color(0xFFFFB86C),
+  searchHitBackgroundCurrent: Color(0xFFBD93F9),
+  searchHitForeground: Color(0xFF282A36),
 );
 
 /// 흰 배경용 ANSI 16색 (VS Code 라이트 계열). 노랑·흰색 계열도 흰 배경에서 읽히게 어둡게.

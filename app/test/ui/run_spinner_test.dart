@@ -26,12 +26,10 @@ double turns(WidgetTester tester) =>
     tester.widget<RotationTransition>(find.descendant(of: find.byType(RunSpinner), matching: find.byType(RotationTransition))).turns.value;
 
 void main() {
-  testWidgets('작업 중·시작 중 pill에는 고리, 다른 상태에는 없다', (tester) async {
-    for (final s in [Status.working, Status.starting]) {
-      await pumpPill(tester, s);
-      expect(find.byType(RunSpinner), findsOneWidget, reason: s.name);
-    }
-    for (final s in [Status.idle, Status.needsInput, Status.ended]) {
+  testWidgets('작업 중 pill에만 고리, 준비됨(starting)·다른 상태에는 없다', (tester) async {
+    await pumpPill(tester, Status.working);
+    expect(find.byType(RunSpinner), findsOneWidget);
+    for (final s in [Status.starting, Status.idle, Status.needsInput, Status.ended]) {
       await pumpPill(tester, s);
       expect(find.byType(RunSpinner), findsNothing, reason: s.name);
     }
@@ -98,7 +96,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: themeFor(Palette.dark),
-        home: const Column(children: [StatusPill(Status.working), StatusPill(Status.starting), StatusPill(Status.working)]),
+        home: const Column(children: [StatusPill(Status.working), StatusPill(Status.working), StatusPill(Status.working)]),
       ),
     );
     expect(RunSpinner.debugClockRunning, isTrue);

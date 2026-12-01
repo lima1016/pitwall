@@ -23,7 +23,7 @@ NotifyKind? notifyKindOf(Status s) => switch (s) {
 class NotifyPrefs {
   const NotifyPrefs({required this.needsPermission, required this.needsInput, required this.done});
 
-  static const defaults = NotifyPrefs(needsPermission: true, needsInput: true, done: false);
+  static const defaults = NotifyPrefs(needsPermission: true, needsInput: true, done: true);
 
   final bool needsPermission;
   final bool needsInput;

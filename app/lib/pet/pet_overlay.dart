@@ -14,7 +14,7 @@ import 'pet_figure.dart';
 import 'pet_mood.dart';
 import 'pet_settings.dart';
 
-/// 상단 바 펫 버튼이 컨트롤러를 찾는 곳. 없으면(테스트) 버튼이 숨는다.
+/// 사이드바 아래쪽 펫 버튼(빠른 패널)이 컨트롤러를 찾는 곳. 없으면(테스트) 버튼이 숨는다.
 class PetScope extends InheritedNotifier<PetController> {
   const PetScope({super.key, required PetController controller, required super.child}) : super(notifier: controller);
 

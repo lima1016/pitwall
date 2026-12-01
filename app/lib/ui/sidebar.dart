@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api/hooks_types.dart';
 import '../api/types.dart';
 import '../i18n/strings.dart';
+import '../pet/pet_quick.dart';
 import '../settings/app_settings.dart';
 import '../state/board_controller.dart';
 import '../state/board_state.dart';
@@ -251,15 +252,28 @@ class _SidebarState extends State<Sidebar> {
               ],
             ),
           ),
-          // 아래쪽: 연결 상태 한 줄. 펫은 이 줄 위에 배경 없이 얹힌다(펫 오버레이).
+          // 아래쪽: 연결 상태 한 줄 + 오른쪽 끝 펫 버튼(빠른 패널, #30). 펫은 이 줄 위에 배경 없이 얹힌다(펫 오버레이).
+          // 버튼(23px)이 들어와도 줄 높이가 예전과 같게 위아래 여백을 줄였다.
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
             decoration: BoxDecoration(border: Border(top: BorderSide(color: p.line))),
-            child: ConnectionIndicator(
-              status: controller.status,
-              port: controller.api?.port,
-              hooks: controller.hooks?.state,
-              onConnectHooks: () => showHooksConnectDialog(context, controller),
+            // hook 미연결 줄(2026-12-01)이 붙으면 그만큼만 높아진다. 평소에는 예전과 같은 23px.
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 23),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: ConnectionIndicator(
+                      status: controller.status,
+                      port: controller.api?.port,
+                      hooks: controller.hooks?.state,
+                      onConnectHooks: () => showHooksConnectDialog(context, controller),
+                    ),
+                  ),
+                  // 패널은 사이드바 오른쪽 바깥에 띄운다. 사이드바 아래의 펫을 가리지 않게.
+                  const PetQuickButton(besideX: Sidebar.width),
+                ],
+              ),
             ),
           ),
         ],

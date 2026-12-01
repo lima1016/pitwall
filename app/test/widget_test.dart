@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pitwall_app/api/file_types.dart';
 import 'package:pitwall_app/api/hooks_types.dart';
 import 'package:pitwall_app/api/launch_types.dart';
 import 'package:pitwall_app/api/project_types.dart' show GitSummary, WorktreeMerged, WorktreeRemoved;
@@ -17,6 +18,7 @@ import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/update/update_controller.dart';
 import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/state/board_state.dart';
+import 'package:pitwall_app/state/sidebar_tree.dart';
 import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/project_panels.dart';
 import 'package:pitwall_app/ui/sidebar.dart';
@@ -53,6 +55,26 @@ class FakeController extends BoardController {
     gitCalls.add(projectId);
     final f = onGit;
     return f == null ? super.fetchGit(projectId) : f(projectId);
+  }
+
+  /// 있으면 파일 목록·내용을 서버 대신 준다 (오른쪽 패널 파일 탭). 없으면 연결 없음으로 실패한다.
+  Future<FileListing> Function(String projectId, String root)? onFiles;
+  Future<FileContent> Function(String root, String path)? onFileContent;
+  final fileCalls = <(String, String)>[];
+  final contentCalls = <String>[];
+
+  @override
+  Future<FileListing> fetchFiles(String projectId, String root) {
+    fileCalls.add((projectId, root));
+    final f = onFiles;
+    return f == null ? super.fetchFiles(projectId, root) : f(projectId, root);
+  }
+
+  @override
+  Future<FileContent> fetchFileContent(String projectId, String root, String path) {
+    contentCalls.add(path);
+    final f = onFileContent;
+    return f == null ? super.fetchFileContent(projectId, root, path) : f(root, path);
   }
 
   /// worktree 합치기·정리(M6.1): 요청을 기록하고, 있으면 이 함수의 결과(던지면 실패)를 준다.
@@ -154,6 +176,7 @@ Future<FakeController> pumpApp(
   ServerSupervisor? supervisor,
   LanguageController? language,
   UpdateController? update,
+  SidebarTree? tree,
   Size size = const Size(1400, 900),
 }) async {
   tester.view.physicalSize = size;
@@ -170,6 +193,7 @@ Future<FakeController> pumpApp(
       supervisor: supervisor,
       language: language,
       update: update,
+      tree: tree,
     ),
   );
   return c;
