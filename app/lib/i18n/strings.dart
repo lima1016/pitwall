@@ -134,6 +134,22 @@ abstract class Strings {
   String get rpUnclassified;
   String rpLoadFailed(String m);
 
+  /// 오른쪽 패널 파일 탭과 파일 시트 (DESIGN.md 8.1 "2026-12-01 오른쪽 패널 파일 탭").
+  String get rpTabFiles;
+  String filesCurrent(String name);
+  String get filesNotWorktree;
+  String filesLoadFailed(String m);
+  String get filesTruncated;
+  String get filesEmpty;
+  String get fileMention;
+  String get fileMentionWaiting;
+  String get fileMentionStarting;
+  String get fileMentionSpace;
+  String get fileCopyPath;
+  String get fileSkippedBinary;
+  String get fileSkippedTooLarge;
+  String fileLoadFailed(String m);
+
   /// 오른쪽 worktree 패널의 합치기·정리 (DESIGN.md M6.1 "worktree 동작").
   String rpMerge(String into);
   String get rpMergeTitle;
