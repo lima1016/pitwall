@@ -161,7 +161,13 @@ class PitwallApi {
   // ---- 메모리/Git 패널 (M5.5, DESIGN.md 6.1) ----
 
   /// JSON 본문을 주고받는 요청. 2xx가 아니면 서버 `{ error }` 문구를 담은 [ApiException].
-  Future<Object?> _json(String method, String path, [Map<String, Object?>? body, Map<String, String>? query]) async {
+  Future<Object?> _json(
+    String method,
+    String path, [
+    Map<String, Object?>? body,
+    Map<String, String>? query,
+    Duration timeout = const Duration(seconds: 15),
+  ]) async {
     final req = await _http.openUrl(method, _uri(path, query));
     req.headers.set(HttpHeaders.authorizationHeader, _bearer);
     req.headers.set(HttpHeaders.acceptHeader, 'application/json');
@@ -169,7 +175,7 @@ class PitwallApi {
       req.headers.contentType = ContentType.json;
       req.add(utf8.encode(jsonEncode(body)));
     }
-    final res = await req.close().timeout(const Duration(seconds: 15));
+    final res = await req.close().timeout(timeout);
     final text = await res.transform(utf8.decoder).join();
     Object? json;
     try {
@@ -218,14 +224,17 @@ class PitwallApi {
       WorktreeRemoved.parse(await _json('POST', '/api/projects/${_seg(projectId)}/worktrees/remove', {'path': path}));
 
   // ---- M6.9 관리 패널 (DESIGN.md 9장 M6.9) ----
-  // 대시보드를 열 때와 [다시 재기]를 누를 때만 부른다. 재기·정리가 겹치면 409.
+  // 대시보드를 열 때와 [새로고침]을 누를 때만 부른다. 재기·정리가 겹치면 409.
+  // %TEMP%에 파일이 많으면 처음 재는 데 15초를 넘길 수 있어(디스크 캐시가 비어 있을 때) 디스크만 2분까지 기다린다.
 
   /// 디스크 항목 다섯 개. `days`는 7/14/30.
-  Future<DiskScan> diskScan(int days) async => DiskScan.parse(await _json('GET', '/api/maintenance/disk', null, {'days': '$days'}));
+  Future<DiskScan> diskScan(int days) async => DiskScan.parse(await _json('GET', '/api/maintenance/disk', null, {'days': '$days'}, _diskTimeout));
+
+  static const _diskTimeout = Duration(minutes: 2);
 
   /// 고른 항목에서 기간이 지난 파일만 지운다.
   Future<CleanReport> cleanDisk(Set<DiskItemId> ids, int days) async => CleanReport.parse(
-      await _json('POST', '/api/maintenance/disk/clean', {'ids': [for (final id in ids) id.wire], 'days': days}));
+      await _json('POST', '/api/maintenance/disk/clean', {'ids': [for (final id in ids) id.wire], 'days': days}, null, _diskTimeout));
 
   /// 서버 pid·가동 시간·세션·PTY 수.
   Future<ServerStatus> serverStatus() async => ServerStatus.parse(await _json('GET', '/api/status'));

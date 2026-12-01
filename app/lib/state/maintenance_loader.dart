@@ -1,6 +1,7 @@
 // M6.9 대시보드 상태 (DESIGN.md 9장 M6.9): 디스크와 pitwall 상태(메모리·터미널).
-// 타이머가 없다. 대시보드를 열 때와 [다시 재기]·기간 바꾸기·정리 뒤에만 잰다. 늦게 온 옛 응답은 버린다.
+// 타이머가 없다. 대시보드를 열 때와 [새로고침]·기간 바꾸기·정리 뒤에만 잰다. 늦게 온 옛 응답은 버린다.
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -91,7 +92,7 @@ class MaintenanceLoader extends ChangeNotifier {
   CleanReport? lastClean;
   String? cleanError;
 
-  /// 디스크와 상태를 다시 잰다 ([다시 재기], 대시보드 열 때).
+  /// 디스크와 상태를 다시 잰다 ([새로고침], 대시보드 열 때).
   Future<void> refresh() => Future.wait([_scan(), _loadRest()]);
 
   /// 기간을 바꾸고 디스크만 다시 잰다.
@@ -170,6 +171,7 @@ class MaintenanceLoader extends ChangeNotifier {
   /// 화면에 보일 실패 이유. 예외 문자열은 쓰지 않는다.
   static String describe(Object e) => switch (e) {
     ApiException() => e.toString(),
+    TimeoutException() => L.diskTimedOut,
     StateError() => L.notConnected,
     _ => L.reasonUnreachable,
   };

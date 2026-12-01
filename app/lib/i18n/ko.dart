@@ -482,7 +482,7 @@ class KoStrings extends Strings {
   @override
   final dashManageTitle = '대시보드';
   @override
-  final dashRemeasure = '다시 재기';
+  final dashRemeasure = '새로고침';
   @override
   final tileRemovable = '지울 수 있음';
   @override
@@ -529,7 +529,11 @@ class KoStrings extends Strings {
   @override
   String diskResult(int removed, int skipped) => '$removed개 지움, $skipped개는 사용 중이라 건너뜀';
   @override
-  String diskFailed(String m) => '디스크를 재지 못했습니다: $m';
+  String diskFailed(String m) => '디스크 사용량을 확인하지 못했습니다: $m';
+  @override
+  final diskLoading = '디스크 사용량을 확인하는 중… 파일이 많으면 잠시 걸립니다.';
+  @override
+  final diskTimedOut = '응답이 늦어 멈췄습니다. 새로고침을 눌러 다시 시도하세요.';
   @override
   final pwUnknown = '알 수 없음';
   @override

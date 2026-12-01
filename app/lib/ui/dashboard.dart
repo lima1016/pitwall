@@ -1,5 +1,5 @@
 // 앱 대시보드 (DESIGN.md 9장 M6.9 "대시보드 개편"). 상단 바의 돌아가기 칩도 여기 둔다.
-// 머리줄([다시 재기]) → 큰 숫자 타일 4개(지울 수 있음·디스크·메모리·터미널) → [디스크] 패널.
+// 머리줄([새로고침]) → 큰 숫자 타일 4개(지울 수 있음·디스크·메모리·터미널) → [디스크] 패널.
 // 세션 수는 상단 바, worktree는 "전체 세션" 보드의 오른쪽 패널에서 본다.
 // 토큰·비용은 앱에서 보여 주지 않고 사용량 API도 부르지 않는다 (서버 API와 웹은 그대로).
 
@@ -155,7 +155,7 @@ class _DashboardState extends State<Dashboard> {
   @override
   void initState() {
     super.initState();
-    // 타이머 없음: 열 때 한 번, 그 뒤는 [다시 재기]·기간 바꾸기·정리 뒤에만 잰다 (M6.9).
+    // 타이머 없음: 열 때 한 번, 그 뒤는 [새로고침]·기간 바꾸기·정리 뒤에만 잰다 (M6.9).
     _loader.refresh();
   }
 
@@ -185,7 +185,7 @@ class _DashboardState extends State<Dashboard> {
   }
 }
 
-/// 대시보드 머리줄: 제목 + [다시 재기].
+/// 대시보드 머리줄: 제목 + [새로고침].
 class _DashHead extends StatelessWidget {
   const _DashHead({required this.onRefresh});
   final VoidCallback onRefresh;

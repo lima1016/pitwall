@@ -126,7 +126,7 @@ class DiskPanel extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           switch (disk) {
-            Loading() => _Note(L.dashLoading),
+            Loading() => _Note(L.diskLoading),
             Failed(:final message) => _Note(L.diskFailed(message), bad: true),
             Loaded(:final value) => Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,

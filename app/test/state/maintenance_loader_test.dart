@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/api/maintenance.dart';
+import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/state/maintenance_loader.dart';
 
 DiskItem item(DiskItemId id, {int removableFiles = 1, int removableBytes = 100}) => DiskItem(
@@ -21,11 +22,14 @@ class FakeBackend implements MaintenanceBackend {
   final cleaned = <(Set<DiskItemId>, int)>[];
   final memoryPids = <int>[];
   Completer<DiskScan>? hold;
+  Object? scanError;
   int? serverMem = 2048;
 
   @override
   Future<DiskScan> diskScan(int days) {
     scans.add(days);
+    final e = scanError;
+    if (e != null) return Future.error(e);
     final h = hold;
     if (h != null) return h.future;
     return Future.value(DiskScan(days: days, items: [for (final id in DiskItemId.values) item(id)]));
@@ -118,5 +122,13 @@ void main() {
     final l = MaintenanceLoader(b);
     await l.refresh();
     expect(l.serverMemory, isNull);
+  });
+
+  test('재기가 제한 시간을 넘기면 "서버에 연결할 수 없음"이 아니라 늦어서 멈췄다고 알린다', () async {
+    final b = FakeBackend()..scanError = TimeoutException('slow');
+    final l = MaintenanceLoader(b);
+    await l.refresh();
+    expect(l.disk, isA<Failed<DiskScan>>());
+    expect((l.disk as Failed<DiskScan>).message, ko.diskTimedOut);
   });
 }

@@ -493,7 +493,7 @@ class EnStrings extends Strings {
   @override
   final dashManageTitle = 'Dashboard';
   @override
-  final dashRemeasure = 'Measure again';
+  final dashRemeasure = 'Refresh';
   @override
   final tileRemovable = 'Can free up';
   @override
@@ -540,7 +540,11 @@ class EnStrings extends Strings {
   @override
   String diskResult(int removed, int skipped) => 'Deleted $removed, skipped $skipped in use';
   @override
-  String diskFailed(String m) => 'Could not measure the disk: $m';
+  String diskFailed(String m) => 'Could not check disk usage: $m';
+  @override
+  final diskLoading = 'Checking disk usage… this can take a moment with many files.';
+  @override
+  final diskTimedOut = 'It took too long and stopped. Press Refresh to try again.';
   @override
   final pwUnknown = 'Unknown';
   @override
