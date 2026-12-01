@@ -408,6 +408,8 @@ enum PendingRequest {
 | GET | `/api/projects/:id/memory` | `CLAUDE.md`, `CLAUDE.local.md`, `.claude/` 아래 텍스트 파일 목록과 내용 |
 | PUT | `/api/projects/:id/memory` | `{ path, content, base_hash }`. 충돌 시 409 |
 | GET | `/api/projects/:id/git` | 현재 브랜치, worktree 목록, 변경 파일 수, 최근 커밋 10개 |
+| GET | `/api/projects/:id/files?root=` | 그 프로젝트 worktree(`root`) 하나의 파일 목록(`git ls-files`, 무시 파일 제외). 읽기 전용 (아래 "파일 API 세부") |
+| GET | `/api/projects/:id/files/content?root=&path=` | 그 worktree 안 텍스트 파일 하나의 내용. 읽기 전용 |
 | POST | `/api/projects/:id/worktrees/merge` | `{ path }` worktree 브랜치를 메인 폴더 브랜치에 `--no-ff`로 합친다 (M6.1). `{ result: "merged" \| "up_to_date", branch, into }`. 막힘·충돌 409(충돌이면 `conflicts`, 합치기는 되돌린다), 메인 폴더·detached·목록에 없는 경로 400 |
 | POST | `/api/projects/:id/worktrees/remove` | `{ path }` worktree를 지우고 합쳐진 브랜치면 브랜치도 지운다 (M6.1). `{ branch, branch_deleted }`. 살아 있는 세션·커밋 안 된 변경 409 |
 | GET | `/api/projects/:id/usage` | 프로젝트(루트 + 모든 worktree)의 토큰 사용량과 비용. 없는 프로젝트 404 |
@@ -455,6 +457,23 @@ enum PendingRequest {
   - 상태 조회 명령은 `git --no-optional-locks`로 실행한다. 다른 세션의 git 작업과 index 잠금으로 부딪히지 않게 한다.
   - git 저장소가 아니거나 git 실행이 실패하면 422 (`error`에 git stderr). 없는 프로젝트 404.
 
+#### 파일 API 세부 (2026-12-01, 앱 오른쪽 패널 파일 탭, 13장)
+- 목적: 크게 보기 오른쪽 패널에서 지금 세션 worktree의 폴더 구조를 보고 파일 내용을 읽는다. **읽기 전용**이다. 쓰기·지우기·이름 바꾸기 API는 만들지 않는다.
+- `root`(쿼리): 절대 경로. 그 프로젝트의 `git worktree list` 경로(bare 제외, 메인 폴더 포함) 중 하나이거나 그 **안**이어야 한다(`paths::is_within`, 여럿이면 가장 깊은 worktree). 세션 작업 위치가 worktree 하위 폴더일 수 있어서다(observed 세션, `project::match_project`와 같은 규칙). 아니면 400. 서버는 요청 문자열이 아니라 **그 목록에서 찾은 worktree 경로**를 root로 쓰고, 목록·내용의 경로는 모두 그 worktree 기준이다. 목록 응답에 그 경로를 `root`로 돌려준다. 없는 프로젝트 404.
+- `GET /api/projects/:id/files?root=` → `{ root, files: ["src/main.rs", …], truncated }`(`root`는 서버가 고른 worktree 경로).
+  - `git --no-optional-locks -C <root> ls-files -z --cached --others --exclude-standard`. 추적 파일과 무시되지 않은 새 파일(untracked)만 나온다. `.gitignore`된 것(`node_modules`, `target`, `.env` 등)은 나오지 않는다.
+  - 경로는 root 기준 상대 경로, 구분자 `/`. 중복을 빼고 정렬한다. `.git` 조각이 든 경로는 뺀다.
+  - 최대 20,000개. 넘으면 앞 20,000개와 `truncated: true`.
+  - git 실패(저장소 아님 등)는 422 (`error`에 git stderr).
+- `GET /api/projects/:id/files/content?root=&path=` → 200 `{ path, content }` 또는 200 `{ path, skipped: "binary" | "too_large" }`(내용 없음).
+  - `path` 검사는 메모리 API와 같은 `check_rel_path`(빈 경로·절대 경로·`..`·`\`·`:`·NUL·`.`/공백으로 끝나는 조각·장치 이름 거부)에 더해, 어느 조각이든 `.git`(대소문자 무시)이면 400.
+  - 실제 파일은 심볼릭 링크·junction을 풀어서 다시 검사한다. 풀린 경로도 정규화한 root 안이어야 한다. 밖이면 400. 디렉터리 등 파일이 아니면 400, 없으면 404.
+  - `git check-ignore -q`로 무시 대상이면 400. 목록에 안 나오는 파일(`.env` 등)을 경로를 알아도 내용으로 꺼내지 못하게 한다.
+  - 텍스트만: UTF-8, NUL 없음, 1 MiB 이하(메모리 API와 같은 `read_text`). 아니면 `skipped`.
+  - 경로 검사·링크 풀기·텍스트 읽기는 `pitwall-core`에서 메모리 API와 같은 코드를 쓴다(복사하지 않고 공용 함수로 뺀다).
+- 둘 다 `spawn_blocking`. 다른 `/api/*`처럼 토큰·Origin 검사 안. 서버 로그에 파일 경로와 내용을 남기지 않는다(오류도 종류만).
+- 파일 감시는 하지 않는다. 앱이 [새로고침]이나 root가 바뀔 때 다시 읽는다.
+
 ### 6.2 WebSocket `/ws`
 서버 → 클라이언트:
 - `session.upserted` (세션 전체 스냅샷)
@@ -486,6 +505,7 @@ pitwall은 프로세스를 실행하고 권한 요청에 답할 수 있다. 다�
    - `Origin`이 없는 요청(`pitwall hook` 같은 비브라우저 클라이언트)은 허용하되 토큰은 반드시 검사한다.
    - 개발 중 Vite 프록시는 `Origin`과 `Host`를 백엔드 주소로 바꿔서 전달한다.
 4. 메모리 편집 API는 등록된 프로젝트 경로 아래의 허용된 파일(`CLAUDE.md`, `CLAUDE.local.md`, `.claude/**`의 텍스트 파일)만 다룬다. `..` 같은 경로 탈출을 막는다.
+   - 파일 API(6.1 "파일 API 세부")는 읽기만 한다. 등록된 프로젝트의 worktree 안, `.git` 밖, git이 무시하지 않는 텍스트 파일만 내준다. 링크로 worktree 밖에 닿는 것도 막는다.
 5. 서버 로그에 프롬프트 내용과 도구 입력을 기본으로 남기지 않는다.
 6. 텔레메트리 없음.
 7. 외부 접속은 앱의 업데이트뿐이다: 확인(M6.6, `api.github.com` 최신 릴리스 읽기)과, 사용자가 [업데이트]를 눌렀을 때 그 릴리스의 zip·`.sha256` 자산 내려받기(M6.8, `github.com/lima1016/pitwall/releases/download/…`와 그 리디렉션). 토큰·사용자 정보를 보내지 않고, 설정 `update_check`를 끄면 사용자가 [지금 확인]을 누르기 전에는 접속하지 않는다. sha256 검증은 앱이 한다.
@@ -682,7 +702,18 @@ pitwall은 프로세스를 실행하고 권한 요청에 답할 수 있다. 다�
       - 내용: `GET /api/projects/:id/git`의 `worktrees`(bare 제외). 메인 폴더(프로젝트 경로)를 맨 위에 "메인 폴더"로, 나머지는 브랜치 이름 순. 카드마다 브랜치(detached면 "detached HEAD"), 경로(말줄임, 전체는 툴팁), 그 경로에서 도는 세션들(세션 `workspace`와 경로 비교 키가 같은 것, 상태 점·이름·상태. 누르면 그 세션 크게 보기. pitwall이 띄운 살아 있는 세션(`canStop`)은 줄 끝에 [⏹ 중지]: 분할 칸 머리줄과 같은 중지 확인창을 거쳐야만 stop, 중지 중엔 비활성. observed·끝난 세션에는 두지 않는다). 카드 [여기서 세션 시작]은 메인 폴더면 `main_folder`, 아니면 `existing_worktree`(그 경로)로 `createSession`을 바로 보낸다(첫 지시 없음, 사이드바 [▶]와 같은 결). 맨 위 [새 worktree…]는 그 프로젝트를 고른 새 세션 창을 연다.
       - 프로젝트가 바뀌거나 그 프로젝트 세션들의 작업 폴더 모음이 바뀌면(새 worktree 세션이 생김) 다시 읽는다. 미분류 세션이면 "등록된 프로젝트의 세션만 worktree를 볼 수 있습니다" 한 줄. 연결이 없거나 git 실패는 패널 안 오류 한 줄과 [새로고침].
       - 메인 폴더가 아닌 브랜치 카드에는 [main에 합치기]·[정리] 아이콘 버튼 (M6.1 "worktree 동작").
-      - 바뀐 파일 수, 파일 트리, [파일 보기]는 다음 단계(파일 탭, 새 서버 API)에서 넣는다.
+      - 바뀐 파일 수, 파일 트리, [파일 보기]는 다음 단계(파일 탭, 새 서버 API)에서 넣는다. → 파일 트리는 아래 "파일 탭"(2026-12-01). 바뀐 파일 수·M/A 표시는 아직 아니다.
+    - **2026-12-01 오른쪽 패널 파일 탭** (목업 `docs/mockups/worktree-tab.html` ①, 13장): 지금 세션 worktree의 폴더 구조를 보고 파일을 눌러 읽는다. 경로를 세션 입력창에 넣을 수 있다.
+      - 패널 머리줄의 이름 자리를 탭 두 개 [파일] [worktree]로 바꾼다. [새로고침]·[접기 ›]는 그대로(지금 탭을 다시 읽는다). 처음엔 [파일]. 고른 탭은 컨트롤러에 둔다(크게 보기를 다녀와도 남고, 저장하지 않는다). 300px 폭에 들어가도록 탭은 아이콘 없이 글자만 쓰고, worktree를 읽는 동안은 [새로고침] 자리에 도는 표시를 둔다. [파일] 탭은 한 번 열면 [worktree]를 다녀와도 다시 읽지 않는다.
+      - root = 활성 칸 세션의 `workspace`. 위에 한 줄로 그 worktree의 브랜치(없으면 폴더 이름)와 "지금 탭의 worktree". 미분류 세션이면 worktree 탭과 같은 안내 한 줄. 서버가 400(등록된 worktree가 아님, 예: 지워진 worktree)이면 "이 세션의 작업 위치는 이 프로젝트의 worktree가 아닙니다" 한 줄.
+      - 목록: `GET /files`의 평평한 목록으로 앱이 트리를 만든다. 폴더 먼저, 그다음 파일, 각각 이름순(대소문자 무시). 처음엔 모두 접힘. 폴더를 누르면 펴고 접는다. 편 폴더 모음은 root마다 컨트롤러에 둔다(앱을 끄면 사라진다). 많은 줄은 보이는 것만 그린다(`ListView.builder`). `truncated`면 맨 아래 "파일이 많아 20,000개까지만 보입니다" 한 줄.
+      - root가 바뀌면(활성 칸 세션이 다른 worktree) 다시 읽는다. 같은 root면 다시 읽지 않는다. 파일 감시는 없다(새 파일은 [새로고침]).
+      - 파일 줄을 누르면 **파일 시트**를 연다(아래). 줄에 마우스를 올리면 끝에 아이콘 두 개: [@ 세션에 넣기] [경로 복사]. 폴더 줄도 같다.
+      - **[@ 세션에 넣기]**: 활성 칸 세션의 터미널 입력으로 `@<상대 경로> `(끝에 공백 하나, 구분자 `/`, 폴더도 끝 `/` 없이)를 `pty.input`으로 보낸다. **Enter는 보내지 않는다**(사용자가 이어서 쓰고 직접 보낸다). 보낸 뒤 포커스를 그 터미널로 옮긴다. pitwall이 띄운 세션(`isOwned`)이고 작업 위치가 그 worktree 루트일 때만 보인다(하위 폴더면 `@` 상대 경로가 어긋나므로 두지 않는다. pitwall이 띄운 세션은 늘 루트에서 시작한다). **상태가 `working`이나 `idle`일 때만 누를 수 있다**: `needs_permission`·`needs_input`이면 터미널에 Claude Code 선택 메뉴가 떠 있어 경로의 글자(예 숫자)가 메뉴를 고를 수 있고, 그러면 사용자 응답 없이 권한을 허용하는 셈이 된다(CLAUDE.md 금지). 그때는 비활성이고 툴팁에 "응답을 기다리는 중에는 넣지 않습니다". `starting`도 비활성. 경로에 공백이 있으면 막고 툴팁에 이유("공백이 든 경로는 @ 참조 형식이 공식 문서에 없어 넣지 않습니다. [경로 복사]를 쓰세요"). `@` 참조 동작은 공식 문서(code.claude.com common-workflows "Reference files and directories": 파일은 내용, 폴더는 목록, 상대/절대 경로)로 확인했다. 공백·`\` 경로는 문서에 없다.
+      - **[경로 복사]**: root 기준 상대 경로(`/`)를 클립보드에. 잠깐 체크 표시.
+      - **파일 시트**: 메모리 시트(`ProjectPanelSheet`)와 같은 모양으로 창 오른쪽에서 밀려 나온다(폭 `min(640, 창 폭의 55%)`, 최소 420, 창 높이 전체). 머리줄: 파일 이름, 상대 경로(말줄임), [@ 세션에 넣기](위와 같은 조건. 누르면 시트를 닫고 넣는다: 시트가 떠 있으면 터미널이 키 입력을 받지 못한다), [경로 복사], [닫기]. 본문: mono 글꼴, 왼쪽 줄 번호, 줄바꿈 없이 가로 스크롤, 글자 선택·복사 가능, 줄 단위로 보이는 것만 그린다. `skipped`면 "바이너리 파일이라 보여 주지 않습니다" / "1 MiB가 넘어 보여 주지 않습니다". 오류는 시트 안 한 줄과 [다시 시도]. 바깥(흐린 배경)·Esc·[닫기]로 닫는다. 한 번에 한 파일. 열 때마다 서버에서 다시 읽는다(캐시 없음).
+      - 이번에 하지 않는 것: 수정, 검색, 문법 강조, git 변경 표시(M/A), 이미지 미리보기, 웹 UI, 파일 감시, 가운데 파일 탭(목업의 "가운데 읽기 전용 탭"은 시트로 대신한다. 나란히 보기가 필요해지면 다시 정한다).
+      - API 타입·호출은 `app/lib/api/`(파일 타입은 `file_types.dart`)에 둔다.
     - 배치는 이진 트리다. 나누면 활성 칸 자리가 [기존 칸 | 새 칸](또는 위/아래)으로 바뀌고 비율은 반반. 같은 칸 위젯은 `GlobalKey`로 옮겨 붙여 터미널 상태(스크롤, 포커스, 구독)가 그대로다.
     - **상태는 하나**: 배치(`SplitLayout`)는 화면 위젯이 아니라 `BoardController.split`에 두고, 화면 이동 상태(`view`·`focusKey`, 13장 2026-11-30 "화면 이동 상태" 결정)와 같은 곳에서 바꾼다. 크게 보기를 열면(`openSession`) 한 칸 배치가 생기고, 크게 보기를 닫으면(`closeSession`, [← 전체 보기], 사이드바 범위 고르기) 버린다. 대시보드로 가도 버리지 않으므로 돌아가기 칩을 누르면 나눠 둔 칸 그대로 돌아온다(웹 `pinnedKeys`가 대시보드를 오가도 남는 것과 같다).
     - **바깥에서 세션 열기**: 카드·사이드바·알림 클릭·새 세션이 모두 부르는 `openSession`은 분할 중이면 탭과 같은 규칙을 쓴다(그 세션이 이미 칸에 있으면 그 칸을 활성, 없으면 활성 칸을 그 세션으로 바꾼다). 분할은 유지되고 칸 수는 늘지 않는다.
@@ -1007,6 +1038,7 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 - **코드 서명 (사용자 요청, 2026-12-01)**
   - 목표: 릴리스의 `pitwall.exe`·`pitwall_app.exe`에 Authenticode 서명을 붙인다. 그러면 SmartScreen 평판이 버전이 아니라 게시자에 쌓이고, 회사 보안 제품의 "평판 낮은 무서명 실행 파일" 규칙을 덜 탄다. IT가 "이 게시자 허용" 규칙(AppLocker·WDAC)을 만들 수도 있다 (M6.8 배경).
   - 방식: SignPath Foundation의 무료 OSS 서명. 인증서는 SignPath Foundation 명의라 게시자도 "SignPath Foundation"으로 보인다. 조건: OSI 라이선스(MIT), 독점 구성요소 없음(업스트림 OSS의 서명 안 된 DLL은 같이 넣어도 된다), 팀원 전원 MFA, 릴리스마다 사람이 서명을 승인, 홈페이지(README)에 "Code signing policy"(역할·개인정보 문구·"Free code signing provided by SignPath.io, certificate by SignPath Foundation")를 둔다. 신청: https://signpath.org/apply.
+  - 상태 (2026-12-01): SignPath Foundation 신청이 거절됐다(별, 외부 언급, 기여자 같은 공개 지표 부족). 당분간 서명 없이 릴리스한다. 워크플로의 서명 단계와 `.signpath/` 설정은 그대로 둔다. 변수가 없으면 꺼져 있고, 프로젝트가 알려진 뒤 다시 신청할 때 쓴다.
   - [확인 필요] 메인테이너가 한 명이라 Author·Reviewer·Approver를 겸한다. 허용되는지는 문서에 없어 신청할 때 묻는다. 승인 기간도 문서에 없다.
   - 서명 대상: 이 저장소에서 빌드한 `pitwall.exe`, `pitwall_app.exe`만. `flutter_windows.dll`·VC++ 런타임 DLL은 그대로 넣는다. 설정은 `.signpath/artifact-configuration.xml`(SignPath 프로젝트에 같은 내용을 올린다).
   - 릴리스 워크플로: 저장소 변수 `SIGNPATH_ORGANIZATION_ID`가 있고 `v*` 태그일 때만 켠다.
@@ -1229,4 +1261,6 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-12-01 | `Stop`에 `background_tasks`가 비어 있지 않으면 `idle`이 아니라 `working`(현재 작업 `background: N task(s)`)으로 둔다. API·웹·앱 타입은 바꾸지 않는다 | 사용자 보고("응답 완료라고 되어 있는데 들어와 보면 아직 진행 중"). 이 세션으로 재현: 백그라운드 `sleep 45`를 걸고 차례를 끝내자 보드가 37초 동안 `idle`(응답 완료)이었고, 작업이 끝나 Claude가 다시 일하자 1.5초 안에 `working`으로 돌아왔다. 공식 hooks 문서는 `Stop` 입력의 `background_tasks`·`session_crons`가 "끝남"과 "백그라운드 작업이 깨울 때까지 쉼"을 가르게 한다고 적는다. 예약(`session_crons`)만 있는 경우는 지금 아무것도 돌지 않으므로 `idle`로 둔다. 하위 에이전트의 도구 hook은 부모 `session_id`로 와서(`agent_id`로 구분) 지금도 `working`으로 바꾼다. Esc로 끊으면 `Stop`이 오지 않아 `working`에 남는 반대 문제는 hook이 없어 이번 범위 밖이다 |
 | 2026-12-01 | 코드 서명은 SignPath Foundation(무료 OSS)으로 한다. 릴리스 워크플로는 저장소 변수가 있을 때만 서명 단계를 켜고, 서명은 `pitwall.exe`·`pitwall_app.exe`만 한다 | 사용자 결정("추천하는 거, 무료로"). Azure Artifact Signing은 개인 자격이 미국·캐나다 거주자뿐이고 유료다. 일반 인증서는 하드웨어 토큰이 필요해 CI에 붙이기 어렵다. 승인 전에도 릴리스가 지금처럼 나가야 해서 변수로 켠다. 서드파티 DLL은 SignPath 규칙상 그 메인테이너가 서명할 몫이다 |
 | 2026-12-01 | 앱 크게 보기의 가운데 위 머리줄([← 전체 보기]·이름·상태)과 탭 줄 앞 프로젝트 라벨을 없애고, 탭 끝에 [+](메인 폴더 바로 시작)를 둔다 | 사용자 요청("전체보기랑 세션 이름 상태 헤더 없애도 될 것 같다, 화면을 크게", "탭 옆 프로젝트 이름도 없애도", "orca처럼 탭 쪽 + 버튼으로 세션 추가"). 이름·상태는 탭에, 돌아가기는 늘 보이는 사이드바 "전체 세션"에, 프로젝트는 사이드바에 이미 있다. [+]는 사용자가 "바로 시작"(새 세션 창 대신)을 골랐다 |
+| 2026-12-01 | 앱 오른쪽 패널에 [파일] 탭을 더한다: 지금 세션 worktree의 폴더 트리, 파일을 누르면 오른쪽 시트로 읽기 전용 내용, [@ 세션에 넣기](Enter 없이 `@경로 `)와 [경로 복사]. 서버는 읽기 전용 `GET /api/projects/:id/files`·`/files/content`를 더한다 | 사용자 요청("폴더 구조 보고 파일 눌러서 내용 읽고 싶어", "파일 경로를 claude 세션에 넘길 수도"). 내용 자리는 사용자가 시트(B)를 골랐다: 가운데 탭은 탭·분할이 세션만 다루는 구조를 넓혀야 하고, 패널 안 미리보기는 코드 읽기에 좁다. 목록은 `git ls-files`(무시 파일 제외)라 `node_modules`·`.env`가 저절로 빠지고, 내용도 `check-ignore`로 같은 범위만 내준다. 경로 검사·링크 풀기·텍스트 읽기는 메모리 API 코드를 공용으로 쓴다. `@` 참조는 공식 문서로 확인했고 공백 경로는 문서에 없어 막는다. 사용자 확인 없이 세션에 보내는 길이 없도록 Enter는 보내지 않는다 |
 | 2026-12-01 | owned 세션은 `CLAUDE_CODE_NO_FLICKER=1`로 fullscreen 렌더러를 켜고 띄운다. 이미 그 변수가 있으면 따른다(끄는 방법) | 사용자 요청("처음 켜질 때 tui fullscreen 켜진 상태로"). 공식 문서(code.claude.com/docs/en/fullscreen)에 있는 실행별 방법이라 사용자 `settings.json`을 고치지 않는다. `--settings '{"tui":"fullscreen"}'`는 `tui`를 받는지 문서로 확인하지 못했고, `claude.cmd`면 `"`·`{`를 cmd.exe가 다시 해석한다. 남은 일: 링버퍼에서 대체 화면 진입 시퀀스가 밀려나면 다시 붙을 때 화면이 깨질 수 있고, ConPTY 잔상(`CLAUDE_CODE_ALT_SCREEN_FULL_REPAINT`)과 앱 `xterm2`의 마우스 전달은 따로 확인한다 |
+| 2026-12-01 | 코드 서명 없이 릴리스한다. SignPath 서명 단계는 지우지 않고 꺼 둔다(저장소 변수 없음) | SignPath Foundation이 공개 지표(별·외부 언급·기여자) 부족으로 거절했다. 사용자 결정("서명없이 가야할꺼같네"). 유료 구독은 쓰지 않는다. 업데이트가 중간에 멈추는 문제는 M6.8에서 서명과 상관없이 고쳤고, 서명이 줄여 주는 건 평판 기반 차단뿐이다. 알려지면 다시 신청한다 |

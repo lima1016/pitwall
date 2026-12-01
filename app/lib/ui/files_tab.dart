@@ -1,0 +1,328 @@
+// 크게 보기 오른쪽 패널의 [파일] 탭 (DESIGN.md 8.1 "2026-12-01 오른쪽 패널 파일 탭", 목업 docs/mockups/worktree-tab.html ①).
+//
+// 지금 세션 worktree의 폴더 트리. 파일을 누르면 파일 시트(읽기 전용)를 연다.
+// 줄에 마우스를 올리면 [@ 세션에 넣기](Enter 없이 `@경로 `)와 [경로 복사].
+// 서버는 읽기 전용 `GET /api/projects/:id/files`만 쓴다. 파일 감시는 없다([새로고침]이나 root가 바뀔 때 다시 읽는다).
+
+import 'dart:async';
+
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:material_ui/material_ui.dart';
+
+import '../api/client.dart' show ApiException;
+import '../api/file_types.dart';
+import '../api/launch_types.dart' show lastSegment, pathKey;
+import '../api/types.dart';
+import '../i18n/strings.dart';
+import '../state/board_controller.dart';
+import '../state/file_tree.dart';
+import '../state/memory_editor.dart' show describeApiError;
+import '../theme/tokens.dart';
+import 'common.dart';
+import 'file_sheet.dart';
+
+/// 줄 높이. 많은 줄은 보이는 것만 그린다.
+const _rowHeight = 24.0;
+
+class FilesTab extends StatefulWidget {
+  const FilesTab({
+    super.key,
+    required this.controller,
+    required this.projectId,
+    required this.session,
+    required this.reload,
+  });
+  final BoardController controller;
+  final String projectId;
+
+  /// 활성 칸 세션. root는 이 세션의 `workspace`다.
+  final Session session;
+
+  /// 패널 [새로고침]을 누를 때마다 바뀐다.
+  final int reload;
+
+  @override
+  State<FilesTab> createState() => _FilesTabState();
+}
+
+class _FilesTabState extends State<FilesTab> {
+  FileListing? _listing;
+  FileTree? _tree;
+  String? _error;
+  bool _notWorktree = false;
+  bool _loading = false;
+  int _gen = 0;
+
+  /// 마지막으로 읽은 요청 root(세션 workspace)의 비교 키. 같으면 다시 읽지 않는다.
+  String? _readFor;
+
+  BoardController get c => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(FilesTab old) {
+    super.didUpdateWidget(old);
+    if (old.reload != widget.reload ||
+        old.projectId != widget.projectId ||
+        pathKey(widget.session.workspace) != _readFor) {
+      _load();
+    }
+  }
+
+  Future<void> _load() async {
+    final requested = widget.session.workspace;
+    final key = pathKey(requested);
+    if (_readFor != key) {
+      _listing = null;
+      _tree = null;
+    }
+    _readFor = key;
+    final gen = ++_gen;
+    setState(() => _loading = true);
+    try {
+      final l = await c.fetchFiles(widget.projectId, requested);
+      if (!mounted || gen != _gen) return;
+      setState(() {
+        _listing = l;
+        _tree = FileTree.build(l.files);
+        _error = null;
+        _notWorktree = false;
+        _loading = false;
+      });
+    } on Object catch (e) {
+      if (!mounted || gen != _gen) return;
+      setState(() {
+        _notWorktree = e is ApiException && e.statusCode == 400;
+        _error = L.filesLoadFailed(describeApiError(e));
+        _loading = false;
+      });
+    }
+  }
+
+  void _toggle(String root, String dir) {
+    final open = c.expandedDirs(root);
+    setState(() => open.contains(dir) ? open.remove(dir) : open.add(dir));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final listing = _listing;
+    final tree = _tree;
+    final s = widget.session;
+    final head = Padding(
+      padding: const EdgeInsets.fromLTRB(S.s3, S.s2, S.s2, S.s1),
+      child: Row(
+        children: [
+          Icon(Icons.call_split, size: 13, color: p.muted),
+          const SizedBox(width: S.s1 + 2),
+          Expanded(
+            child: Tooltip(
+              message: listing?.root ?? s.workspace,
+              waitDuration: const Duration(milliseconds: 600),
+              child: Text(
+                L.filesCurrent(s.branch ?? lastSegment(listing?.root ?? s.workspace)),
+                key: const ValueKey('files-current'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: F.text(size: 12, color: p.muted),
+              ),
+            ),
+          ),
+          if (_loading) RunSpinner(color: p.muted),
+        ],
+      ),
+    );
+    Widget body;
+    if (_notWorktree) {
+      body = _line(context, L.filesNotWorktree, p.muted);
+    } else if (_error case final e? when listing == null) {
+      body = _line(context, e, p.bad);
+    } else if (listing == null || tree == null) {
+      body = const SizedBox.shrink();
+    } else if (listing.files.isEmpty) {
+      body = _line(context, L.filesEmpty, p.muted);
+    } else {
+      final root = listing.root;
+      final rows = tree.visible(c.expandedDirs(root));
+      body = ListView.builder(
+        key: const ValueKey('files-list'),
+        padding: const EdgeInsets.only(bottom: S.s2),
+        itemExtent: _rowHeight,
+        itemCount: rows.length + (listing.truncated ? 1 : 0),
+        itemBuilder: (context, i) {
+          if (i == rows.length) {
+            return Padding(
+              padding: const EdgeInsets.symmetric(horizontal: S.s3),
+              child: Text(
+                L.filesTruncated,
+                key: const ValueKey('files-truncated'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: F.text(size: 11.5, color: p.muted),
+              ),
+            );
+          }
+          final r = rows[i];
+          return _FileRowTile(
+            key: ValueKey('file-${r.node.path}'),
+            row: r,
+            expanded: r.node.isDir && c.expandedDirs(root).contains(r.node.path),
+            mention: mentionState(s, root, r.node.path),
+            onTap: r.node.isDir
+                ? () => _toggle(root, r.node.path)
+                : () => unawaited(
+                    showFileSheet(context, controller: c, projectId: widget.projectId, root: root, path: r.node.path),
+                  ),
+            onMention: () => c.insertMention(s, r.node.path),
+          );
+        },
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        head,
+        // 목록이 있는데 다시 읽기가 실패하면 목록은 두고 오류 한 줄만 더한다.
+        if (_error case final e? when listing != null && !_notWorktree) _line(context, e, p.bad),
+        Expanded(child: body),
+      ],
+    );
+  }
+
+  Widget _line(BuildContext context, String text, Color color) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: S.s3, vertical: S.s1),
+    child: Text(text, style: F.text(size: 12, color: color)),
+  );
+}
+
+/// [@ 세션에 넣기] 버튼. 상태가 [MentionState.hidden]이면 그리지 않는다.
+class MentionButton extends StatelessWidget {
+  const MentionButton({super.key, required this.state, required this.onPressed});
+  final MentionState state;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final (tip, enabled) = switch (state) {
+      MentionState.ready => (L.fileMention, true),
+      MentionState.waiting => (L.fileMentionWaiting, false),
+      MentionState.starting => (L.fileMentionStarting, false),
+      MentionState.space => (L.fileMentionSpace, false),
+      MentionState.hidden => ('', false),
+    };
+    if (state == MentionState.hidden) return const SizedBox.shrink();
+    return PwIconButton(icon: Icons.alternate_email, tooltip: tip, onPressed: enabled ? onPressed : null);
+  }
+}
+
+/// [경로 복사]. 누르면 잠깐 체크 표시.
+class CopyPathButton extends StatefulWidget {
+  const CopyPathButton({super.key, required this.path});
+  final String path;
+
+  @override
+  State<CopyPathButton> createState() => _CopyPathButtonState();
+}
+
+class _CopyPathButtonState extends State<CopyPathButton> {
+  bool _copied = false;
+  Timer? _timer;
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _copy() async {
+    await Clipboard.setData(ClipboardData(text: widget.path));
+    if (!mounted) return;
+    setState(() => _copied = true);
+    _timer?.cancel();
+    _timer = Timer(const Duration(milliseconds: 1500), () {
+      if (mounted) setState(() => _copied = false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => PwIconButton(
+    icon: _copied ? Icons.check : Icons.copy_rounded,
+    tooltip: _copied ? L.copied : L.fileCopyPath,
+    onPressed: _copy,
+  );
+}
+
+class _FileRowTile extends StatefulWidget {
+  const _FileRowTile({
+    super.key,
+    required this.row,
+    required this.expanded,
+    required this.mention,
+    required this.onTap,
+    required this.onMention,
+  });
+  final FileRow row;
+  final bool expanded;
+  final MentionState mention;
+  final VoidCallback onTap;
+  final VoidCallback onMention;
+
+  @override
+  State<_FileRowTile> createState() => _FileRowTileState();
+}
+
+class _FileRowTileState extends State<_FileRowTile> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final n = widget.row.node;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: HoverSurface(
+        onTap: widget.onTap,
+        color: const Color(0x00000000),
+        noBorder: true,
+        radius: 0,
+        padding: EdgeInsets.only(left: S.s2 + widget.row.depth * 12.0, right: S.s1),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 14,
+              child: n.isDir
+                  ? Icon(widget.expanded ? Icons.expand_more : Icons.chevron_right, size: 14, color: p.muted)
+                  : null,
+            ),
+            const SizedBox(width: 2),
+            Icon(
+              n.isDir ? (widget.expanded ? Icons.folder_open_outlined : Icons.folder_outlined) : Icons.description_outlined,
+              size: 14,
+              color: n.isDir ? p.accent : p.muted,
+            ),
+            const SizedBox(width: S.s1 + 2),
+            Expanded(
+              child: Text(
+                n.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: F.text(size: 12.5, color: p.fg2),
+              ),
+            ),
+            if (_hover) ...[
+              MentionButton(state: widget.mention, onPressed: widget.onMention),
+              CopyPathButton(path: n.path),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
