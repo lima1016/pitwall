@@ -21,7 +21,7 @@ import '../theme/tokens.dart';
 import 'board_view.dart' show FocusView;
 import 'common.dart';
 import 'dialog_kit.dart' show InlineError;
-import 'focus_inspector.dart';
+import 'focus_footer.dart';
 import 'new_session_dialog.dart';
 import 'stop_confirm.dart';
 
@@ -297,34 +297,18 @@ class _FocusScreenState extends State<FocusScreen> {
             onClose: (s) => closeFocusTab(context, c, s),
             onSplit: _split,
           ),
-          // 넓으면 오른쪽에 검사 패널 (DESIGN.md 8.1 "M6.0 UI 개편" 크게 보기). 칸 자리는 늘 같은 Row 첫 칸이라
-          // 패널이 나타나고 사라져도 터미널(GlobalKey 칸)이 다시 만들어지지 않는다.
           Expanded(
-            child: LayoutBuilder(
-              builder: (context, box) {
-                _inspector = box.maxWidth >= FocusInspector.showAbove;
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(
-                      child: Padding(
-                        padding: EdgeInsets.all(split ? S.s2 : 0),
-                        child: _node(_layout.root, open),
-                      ),
-                    ),
-                    if (_inspector) FocusInspector(controller: c, session: current, showPermission: !split),
-                  ],
-                );
-              },
+            child: Padding(
+              padding: EdgeInsets.all(split ? S.s2 : 0),
+              child: _node(_layout.root, open),
             ),
           ),
+          // 아래 세션 정보 줄 (DESIGN.md 8.1 "M6.0 UI 개편" 크게 보기). 분할 중이면 활성 칸 세션.
+          FocusFooter(session: current),
         ],
       ),
     );
   }
-
-  /// 이번 그리기에서 검사 패널이 보이는지. 보이고 분할이 아니면 칸 안 권한 상자를 뺀다.
-  bool _inspector = false;
 
   Widget _node(SplitNode n, Set<String> open) => switch (n) {
     SplitLeaf(:final id) => _pane(id, open),
@@ -369,7 +353,6 @@ class _FocusScreenState extends State<FocusScreen> {
       onActivate: () => _activate(id),
       onClose: () => _closePane(id),
       onPick: (s) => _pick(id, s),
-      showPermission: !_inspector || _layout.isSplit,
     );
   }
 }
@@ -606,14 +589,10 @@ class SplitPaneView extends StatelessWidget {
     required this.onActivate,
     required this.onClose,
     required this.onPick,
-    this.showPermission = true,
   });
 
   final BoardController controller;
   final int paneId;
-
-  /// false면 권한 상자를 칸 안에 그리지 않는다(검사 패널이 대신 보인다).
-  final bool showPermission;
 
   /// null이면 고르기 칸.
   final String? sessionKey;
@@ -644,7 +623,6 @@ class SplitPaneView extends StatelessWidget {
         session: s,
         autofocus: active,
         compact: split,
-        showPermission: showPermission,
       );
     } else if (sessionKey == null) {
       body = _PanePicker(

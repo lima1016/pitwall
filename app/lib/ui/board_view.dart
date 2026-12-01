@@ -497,16 +497,12 @@ class FocusView extends StatelessWidget {
     required this.session,
     this.autofocus = true,
     this.compact = false,
-    this.showPermission = true,
   });
   final BoardController controller;
   final Session session;
 
   /// 터미널이 스스로 포커스를 잡는다. 분할 화면에서는 활성 칸만 true.
   final bool autofocus;
-
-  /// false면 권한 상자를 그리지 않는다(검사 패널이 보일 때, 버튼이 두 벌이 되지 않게).
-  final bool showPermission;
 
   /// 분할 칸 안: 여백을 줄이고 터미널 키 안내를 뺀다.
   final bool compact;
@@ -529,7 +525,7 @@ class FocusView extends StatelessWidget {
       ),
     );
 
-    final permission = showPermission && s.pending is PermissionPending
+    final permission = s.pending is PermissionPending
         ? Container(
             margin: const EdgeInsets.only(bottom: S.s3),
             padding: const EdgeInsets.all(S.s3),

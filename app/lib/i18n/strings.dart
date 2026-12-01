@@ -66,7 +66,6 @@ abstract class Strings {
   String get cardActivity;
   String get cardPermission;
   String get cardNoBranch;
-  String get originOwned;
   String get originObserved;
 
   String get detailBack;
@@ -74,7 +73,6 @@ abstract class Strings {
   String get detailBranch;
   String get detailProject;
   String get detailOrigin;
-  String get detailStatus;
 
   // 크게 보기
   String get focusObserved;
@@ -447,8 +445,7 @@ abstract class Strings {
   String get viewList;
   String get copyCommand;
   String get copied;
-  // 검사 패널
-  String get inspectorSession;
+  // 크게 보기 아래 정보 줄
   String get detailStarted;
   // 시간 (초·분·시간·일, 버림)
   /// 인박스 경과: "12초", "3분".

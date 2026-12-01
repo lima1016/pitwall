@@ -68,8 +68,6 @@ class EnStrings extends Strings {
   @override
   final cardNoBranch = 'no branch';
   @override
-  final originOwned = 'Started by pitwall';
-  @override
   final originObserved = 'Started outside pitwall';
 
   @override
@@ -82,8 +80,6 @@ class EnStrings extends Strings {
   final detailProject = 'Project';
   @override
   final detailOrigin = 'Started from';
-  @override
-  final detailStatus = 'Status';
 
   // 크게 보기
   @override
@@ -785,8 +781,6 @@ class EnStrings extends Strings {
   final copyCommand = 'Copy';
   @override
   final copied = 'Copied';
-  @override
-  final inspectorSession = 'Session';
   @override
   final detailStarted = 'Started';
 
