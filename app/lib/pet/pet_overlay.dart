@@ -130,7 +130,8 @@ class _PetLayerState extends State<PetLayer> {
               setState(() => _drag = _clamp(base + Offset(moved.dx, -moved.dy), area, size));
             },
             onPanEnd: (_) => _drop(area, size),
-            onPanCancel: () => _drop(area, size),
+            // 취소(다른 제스처가 가져감 등)면 저장하지 않고 원래 자리로.
+            onPanCancel: () => setState(() => _drag = null),
             onSecondaryTapUp: (_) => _openPanel(figureContext),
             child: Semantics(
               label: petMoodLabel(pet.mood),
