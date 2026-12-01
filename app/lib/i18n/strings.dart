@@ -482,6 +482,14 @@ abstract class Strings {
   final settingsGithub = 'GitHub';
   String get settingsGithubHint;
   String get settingsConnect;
+  String get settingsGeneralDesc;
+  String get settingsNotifyDesc;
+  String get settingsServerDesc;
+  String get settingsAccountsDesc;
+  String get settingsGroupAppearance;
+  String get settingsGroupUpdate;
+  String get settingsGroupNotify;
+  String get settingsGroupServer;
   // 앱 안 업데이트 (DESIGN.md M6.6)
   String get updateCurrent;
   String get updateAuto;
