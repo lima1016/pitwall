@@ -94,6 +94,11 @@ void main() {
     expect(panel.left, greaterThanOrEqualTo(Sidebar.width));
     expect(panel.left, greaterThan(button.right));
     expect(panel.bottom, closeTo(button.bottom, 4), reason: '버튼과 아래를 맞춘다(버튼 안쪽 여백만큼 차이)');
+    // 작게(2026-12-01 사용자 요청): 폭 300 이하, 켜기·말풍선 설명은 줄이 아니라 툴팁.
+    expect(panel.width, lessThanOrEqualTo(300));
+    expect(find.text(ko.petEnabledHint), findsNothing);
+    expect(find.byTooltip(ko.petEnabledHint), findsOneWidget);
+    expect(find.byTooltip(ko.petBubbleHint), findsOneWidget);
   });
 
   testWidgets('패널에서 바꾼 값은 바로 펫 컨트롤러에 들어가고 패널은 열린 채', (tester) async {

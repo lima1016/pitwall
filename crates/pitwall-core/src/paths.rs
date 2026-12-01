@@ -58,6 +58,12 @@ pub fn relative_to(child: &Path, parent: &Path) -> Option<String> {
     relative_with(&normalize(child), &normalize(parent), cfg!(windows))
 }
 
+/// [`relative_to`]와 같지만 디스크를 보지 않는다 (정규화하지 않는다). 이미 정규화한 `parent`와
+/// 그 아래에서 온 경로(파일 감시 이벤트 등)를 많이 비교할 때 쓴다.
+pub fn relative_to_lexical(child: &Path, parent: &Path) -> Option<String> {
+    relative_with(child, parent, cfg!(windows))
+}
+
 fn relative_with(child: &Path, parent: &Path, case_insensitive: bool) -> Option<String> {
     let same = |a: &std::ffi::OsStr, b: &std::ffi::OsStr| {
         let (a, b) = (a.to_string_lossy(), b.to_string_lossy());
@@ -93,6 +99,14 @@ pub fn pitwall_home() -> PathBuf {
         _ => home_dir()
             .unwrap_or_else(|| PathBuf::from("."))
             .join(".pitwall"),
+    }
+}
+
+/// Claude Code 사용자 폴더. `CLAUDE_CONFIG_DIR`가 있고 비어 있지 않으면 그 폴더, 아니면 `~/.claude`.
+pub fn claude_home() -> Option<PathBuf> {
+    match std::env::var_os("CLAUDE_CONFIG_DIR") {
+        Some(dir) if !dir.is_empty() => Some(PathBuf::from(dir)),
+        _ => home_dir().map(|h| h.join(".claude")),
     }
 }
 

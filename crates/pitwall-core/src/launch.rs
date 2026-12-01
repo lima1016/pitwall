@@ -203,7 +203,7 @@ impl Launcher {
         Ok((tag, self.ptys.attach(tag)?))
     }
 
-    /// 입력을 그대로 쓴다. 블로킹.
+    /// 입력을 그대로 PTY 입력 큐에 넣는다. 기다리지 않는다 ([`PtyManager::write`]).
     pub fn input(&self, id: &str, data: &[u8]) -> Result<(), PtyAccessError> {
         let tag = self.tag(id)?;
         Ok(self.ptys.write(tag, data)?)
@@ -212,6 +212,11 @@ impl Launcher {
     pub fn resize(&self, id: &str, cols: u16, rows: u16) -> Result<(), PtyAccessError> {
         let tag = self.tag(id)?;
         Ok(self.ptys.resize(tag, cols, rows)?)
+    }
+
+    /// PTY 수와 링버퍼 합계 (M6.9 pitwall 상태).
+    pub fn pty_stats(&self) -> crate::pty::PtyStats {
+        self.ptys.stats()
     }
 
     pub fn board(&self) -> &Arc<Board> {

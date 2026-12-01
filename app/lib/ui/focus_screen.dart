@@ -1,32 +1,31 @@
-// 크게 보기 본문: 같은 프로젝트 탭 줄, Alt+←/→·j/k 이동, 제자리 분할 (DESIGN.md 8.1 "크게 보기 이동", "분할 화면").
+// 크게 보기 본문: 같은 프로젝트 탭 줄, 제자리 분할 (DESIGN.md 8.1 "크게 보기 이동", "분할 화면").
 //
 // 한 칸일 때는 보통 크게 보기와 같고, [Split]을 누르면 그 자리에서 칸이 나뉜다(화면 전환 없음).
 // 칸 위젯은 GlobalKey로 옮겨 붙여 터미널이 끊기지 않는다. 활성 칸 세션이 컨트롤러의 "지금 세션"이다.
 // 칸 배치(SplitLayout)는 BoardController.split에 있다. 대시보드로 가서 이 화면이 사라져도 배치는 남는다.
 // 칸 [닫기]는 칸만 닫고 세션은 건드리지 않는다. 권한 응답은 칸 안 버튼을 눌렀을 때만 보낸다.
+// 앱 자체 단축키는 두지 않는다. 키는 모두 Claude Code(터미널)로 간다 (13장 2026-12-01).
 
 import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter/gestures.dart' show GestureDisposition, GestureMultiDragStartCallback, MultiDragGestureRecognizer, MultiDragPointerState;
 import 'package:material_ui/material_ui.dart';
-import 'package:xterm2/xterm.dart' show TerminalView;
 
-import '../api/launch_types.dart';
 import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
-import '../state/focus_nav.dart';
 import '../state/split_layout.dart';
 import '../theme/tokens.dart';
 import 'board_view.dart' show FocusView;
 import 'common.dart';
+import 'dashboard.dart' show ResumeChip;
 import 'dialog_kit.dart' show InlineError;
 import 'focus_footer.dart';
 import 'new_session_dialog.dart';
 import 'right_panel.dart';
+import 'session_card.dart' show promptSnippet;
 import 'stop_confirm.dart';
-import 'terminal_pane.dart' show isPanelKey, isSplitKey;
 
 /// owned 세션은 첫 hook에서 `session.removed`와 `session.upserted`가 따로 온다 (DESIGN.md 4.5).
 /// 이만큼 기다려도 같은 tag가 다시 오지 않으면 지워진 것으로 본다.
@@ -37,36 +36,6 @@ const paneMinWidth = 240.0;
 const paneMinHeight = 140.0;
 
 const _dividerSize = 8.0;
-
-enum FocusShortcut { tabNext, tabPrev, next, prev }
-
-/// 웹 `shortcutFor`와 같은 키 규칙. Alt+→/←는 Ctrl/Shift/Meta 없이, j/k(두벌식 ㅓ/ㅏ)는 수식키 없이.
-/// 키 반복(KeyRepeatEvent)과 키 뗌은 무시한다.
-FocusShortcut? focusShortcutFor(KeyEvent e, HardwareKeyboard kb) {
-  if (e is! KeyDownEvent) return null;
-  final alt = kb.isAltPressed, ctrl = kb.isControlPressed, shift = kb.isShiftPressed, meta = kb.isMetaPressed;
-  if (alt && !ctrl && !shift && !meta) {
-    if (e.logicalKey == LogicalKeyboardKey.arrowRight) return FocusShortcut.tabNext;
-    if (e.logicalKey == LogicalKeyboardKey.arrowLeft) return FocusShortcut.tabPrev;
-    return null;
-  }
-  if (alt || ctrl || shift || meta) return null;
-  final ch = e.character;
-  // 두벌식에서 j/k 자리 글자 ㅓ(U+3153)/ㅏ(U+314F). 화면 문구가 아니라 키 비교값이라 사전에 두지 않고 코드로 쓴다.
-  final code = ch != null && ch.length == 1 ? ch.codeUnitAt(0) : null;
-  if (ch == 'j' || code == 0x3153 || e.logicalKey == LogicalKeyboardKey.keyJ) return FocusShortcut.next;
-  if (ch == 'k' || code == 0x314F || e.logicalKey == LogicalKeyboardKey.keyK) return FocusShortcut.prev;
-  return null;
-}
-
-/// 포커스가 텍스트 입력칸이나 터미널에 있으면 단축키를 양보한다 (웹 `isTypingTarget`, xterm textarea 포함).
-bool isTypingFocus(FocusNode? node) {
-  final ctx = node?.context;
-  if (ctx == null) return false;
-  return ctx.widget is EditableText ||
-      ctx.findAncestorWidgetOfExactType<EditableText>() != null ||
-      ctx.findAncestorWidgetOfExactType<TerminalView>() != null;
-}
 
 class FocusScreen extends StatefulWidget {
   const FocusScreen({super.key, required this.controller, required this.session});
@@ -110,45 +79,23 @@ class _FocusScreenState extends State<FocusScreen> {
     }
     _bind();
     _lastActive = _activeNow();
-    c.addListener(_sync);
-    HardwareKeyboard.instance.addHandler(_onSplitKey);
-  }
-
-  /// Ctrl+\ / Ctrl+Shift+\ 나누기 (DESIGN.md 8.1 "분할 화면" 2026-12-01). 포커스 체계보다 먼저 받아서
-  /// 터미널에 포커스가 있어도 동작하고, 0x1C를 claude로 보내지 않는다. 대화상자·입력칸이 떠 있으면 양보한다.
-  bool _onSplitKey(KeyEvent e) {
-    if (e is! KeyDownEvent || !mounted) return false;
-    final panel = isPanelKey(e);
-    if (!panel && !isSplitKey(e)) return false;
-    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return false;
-    final focus = FocusManager.instance.primaryFocus?.context;
-    if (focus != null && (focus.widget is EditableText || focus.findAncestorWidgetOfExactType<EditableText>() != null)) {
-      return false;
-    }
-    // 4칸이면 아무 일도 없다. 터미널은 이 키를 따로 막는다(TerminalPane, isSplitKey):
-    // HardwareKeyboard 처리기는 true를 돌려줘도 포커스 쪽 처리를 멈추지 않는다.
-    if (panel) {
-      _setPanel(!_panelOpen(_lastWide));
-    } else {
-      _split(HardwareKeyboard.instance.isShiftPressed ? Axis.vertical : Axis.horizontal);
-    }
-    return true;
+    // 활동 글자만 바뀐 갱신은 세션을 지우거나 칸을 바꾸지 않는다: content만 듣는다 (DESIGN.md M6.7).
+    c.content.addListener(_sync);
   }
 
   @override
   void didUpdateWidget(FocusScreen old) {
     super.didUpdateWidget(old);
     if (old.controller != widget.controller) {
-      old.controller.removeListener(_sync);
-      widget.controller.addListener(_sync);
+      old.controller.content.removeListener(_sync);
+      widget.controller.content.addListener(_sync);
       _bind();
     }
   }
 
   @override
   void dispose() {
-    HardwareKeyboard.instance.removeHandler(_onSplitKey);
-    c.removeListener(_sync);
+    c.content.removeListener(_sync);
     _bound?.removeListener(_relayout);
     for (final t in _graceTimers.values) {
       t.cancel();
@@ -168,6 +115,7 @@ class _FocusScreenState extends State<FocusScreen> {
 
   void _relayout() {
     if (!mounted) return;
+    _prune();
     setState(() {});
     // 활성 칸이 바뀌었으면(누름, 고름, 탭, 알림, 칸 닫기) 키를 그 칸에 맞춘다.
     final now = _activeNow();
@@ -190,9 +138,21 @@ class _FocusScreenState extends State<FocusScreen> {
     }
   }
 
+  /// 닫힌 칸의 GlobalKey와 칸에 없는 세션의 마지막 모습을 버린다. 칸은 컨트롤러 쪽(지우기·탭 닫기)에서도
+  /// 닫히므로 이 화면의 [_closePane]만으로는 다 지워지지 않는다 (오래 켜 두어도 쌓이지 않게, DESIGN.md M6.7).
+  void _prune() {
+    final layout = c.split;
+    if (layout == null) return;
+    final ids = layout.paneIds.toSet();
+    _paneKeys.removeWhere((id, _) => !ids.contains(id));
+    final keys = {for (final id in ids) ?layout.keyOf(id)};
+    _lastSeen.removeWhere((key, _) => !keys.contains(key));
+  }
+
   void _syncNow() {
     final layout = c.split;
     if (layout == null) return; // 크게 보기를 닫았다. 이 화면이 곧 사라진다.
+    _prune();
     final board = c.board;
     if (c.focused == null) {
       // 지금 세션(observed)이 목록에서 사라졌다. 분할 중이면 그 칸만 닫고 남은 칸으로, 한 칸이면 보드로.
@@ -257,7 +217,7 @@ class _FocusScreenState extends State<FocusScreen> {
 
   // ---- 사용자 동작 ----
 
-  /// 탭, 단축키: 그 세션을 보여 준다 (카드·알림과 같은 `openSession` 규칙).
+  /// 탭, 답한 뒤 칩: 그 세션을 보여 준다 (카드·알림과 같은 `openSession` 규칙).
   void _select(Session s) => c.openSession(s);
 
   void _activate(int id) {
@@ -277,25 +237,6 @@ class _FocusScreenState extends State<FocusScreen> {
   }
 
   void _split(Axis axis) => _layout.split(axis);
-
-  KeyEventResult _onKey(FocusNode node, KeyEvent e) {
-    // 분할 중에는 끈다: 대상이 어느 칸인지 헷갈려 실수로 옮기는 일을 막는다 (웹과 같다).
-    if (_layout.isSplit) return KeyEventResult.ignored;
-    final sc = focusShortcutFor(e, HardwareKeyboard.instance);
-    if (sc == null || isTypingFocus(FocusManager.instance.primaryFocus)) return KeyEventResult.ignored;
-    final cur = c.focused;
-    if (cur == null) return KeyEventResult.ignored;
-    final list = c.board.sessions;
-    final (keys, dir) = switch (sc) {
-      FocusShortcut.tabNext => ([for (final s in sameProject(list, cur)) s.key], 1),
-      FocusShortcut.tabPrev => ([for (final s in sameProject(list, cur)) s.key], -1),
-      FocusShortcut.next => (waitingKeys(list), 1),
-      FocusShortcut.prev => (waitingKeys(list), -1),
-    };
-    final next = c.board.byKey(nextKey(keys, cur.key, dir));
-    if (next != null && next.key != cur.key) _select(next);
-    return KeyEventResult.handled;
-  }
 
   // ---- 화면 ----
 
@@ -322,6 +263,17 @@ class _FocusScreenState extends State<FocusScreen> {
               null => null,
             },
             starting: current.projectId != null && c.isQuickStarting(current.projectId!),
+            unseen: c.isUnseenDone,
+            afterAnswer: switch (c.afterAnswer) {
+              (:final session, :final next) => ResumeChip(
+                key: const ValueKey('after-answer-chip'),
+                name: session.name,
+                label: next ? L.afterAnswerNext(session.name) : L.afterAnswerBack(session.name),
+                icon: next ? Icons.arrow_forward : Icons.arrow_back,
+                onTap: () => _select(session),
+              ),
+              null => null,
+            },
           ),
           Expanded(
             child: Padding(
@@ -336,11 +288,10 @@ class _FocusScreenState extends State<FocusScreen> {
     return Focus(
       focusNode: _keys,
       autofocus: true,
-      onKeyEvent: _onKey,
       // 오른쪽 worktree 패널 (DESIGN.md 8.1 "분할 화면" 2026-12-01 오른쪽 패널).
       child: LayoutBuilder(
         builder: (context, box) {
-          final wide = _lastWide = box.maxWidth >= rightPanelAutoMin;
+          final wide = box.maxWidth >= rightPanelAutoMin;
           final opened = _panelOpen(wide);
           final panel = RightPanel(
             controller: c,
@@ -363,14 +314,17 @@ class _FocusScreenState extends State<FocusScreen> {
                   children: [
                     Positioned.fill(child: main),
                     // 좁은 창에서 펴면 칸 위에 겹친다 (칸 크기를 줄이지 않는다).
+                    // 그림자는 쓰지 않는다(8.1 테마 토큰). 겹친 층은 왼쪽 lineStrong 선으로 나눈다.
                     if (opened)
                       Positioned(
                         top: 0,
                         bottom: 0,
                         right: 0,
                         child: DecoratedBox(
-                          decoration: const BoxDecoration(
-                            boxShadow: [BoxShadow(color: Color(0x40000000), blurRadius: 16)],
+                          key: const ValueKey('right-panel-overlay'),
+                          position: DecorationPosition.foreground,
+                          decoration: BoxDecoration(
+                            border: Border(left: BorderSide(color: context.pal.lineStrong)),
                           ),
                           child: panel,
                         ),
@@ -397,8 +351,6 @@ class _FocusScreenState extends State<FocusScreen> {
 
   /// 사용자가 바꾸기 전에는 자동: 넓으면 열림.
   bool _panelOpen(bool wide) => c.rightPanel ?? wide;
-
-  bool _lastWide = true;
 
   void _setPanel(bool open) {
     c.setRightPanel(open);
@@ -463,7 +415,7 @@ class _FocusScreenState extends State<FocusScreen> {
 }
 
 /// 크게 보기 탭 줄: 같은 프로젝트 세션 탭과 끝의 [+]. 프로젝트 라벨은 두지 않는다(사이드바와 겹친다).
-/// 나누기는 탭 오른쪽 클릭 메뉴와 단축키에 있다 (DESIGN.md 8.1, 13장 2026-12-01).
+/// 나누기는 탭 오른쪽 클릭 메뉴에 있다 (DESIGN.md 8.1, 13장 2026-12-01).
 class _FocusTabs extends StatelessWidget {
   const _FocusTabs({
     required this.sessions,
@@ -475,8 +427,14 @@ class _FocusTabs extends StatelessWidget {
     required this.onSplit,
     required this.onNew,
     required this.starting,
+    this.afterAnswer,
+    this.unseen = _never,
   });
   final List<Session> sessions;
+
+  /// 끝났는데 아직 열어 보지 않은 세션 (탭 이름 뒤 점).
+  final bool Function(Session s) unseen;
+  static bool _never(Session _) => false;
   final String current;
   final Set<String> open;
   final bool canSplit;
@@ -489,6 +447,9 @@ class _FocusTabs extends StatelessWidget {
 
   /// 그 프로젝트를 보내는 중이면 [+]를 잠깐 끈다.
   final bool starting;
+
+  /// 권한에 답한 뒤 "다음 대기 / 이전 세션" 칩. 탭 줄 오른쪽 끝.
+  final Widget? afterAnswer;
 
   /// 탭을 끌어 칸에 놓으면 나누기·바꾸기 (DESIGN.md 8.1 "탭 끌어다 나누기"). 탭 위젯은 그대로 감싸기만 한다.
   /// 피드백 왼쪽 위가 포인터라서, 놓는 칸이 `details.offset`을 포인터 위치로 쓴다.
@@ -503,6 +464,11 @@ class _FocusTabs extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
+    // 작업 폴더가 같은 탭끼리는 이름("폴더 · id 8자")만으로 구별이 어려워 마지막 지시 앞부분을 이름 뒤에 흐리게 붙인다.
+    final seen = <String>{}, dup = <String>{};
+    for (final s in sessions) {
+      if (!seen.add(s.workspace)) dup.add(s.workspace);
+    }
     return Container(
       height: 41,
       padding: const EdgeInsets.symmetric(horizontal: S.s3),
@@ -524,6 +490,8 @@ class _FocusTabs extends StatelessWidget {
                         s,
                         _Tab(
                           session: s,
+                          unseen: unseen(s),
+                          showHint: dup.contains(s.workspace),
                           current: s.key == current,
                           open: open.contains(s.key),
                           canSplit: canSplit,
@@ -533,7 +501,7 @@ class _FocusTabs extends StatelessWidget {
                         ),
                       ),
                     ),
-                  // [+]: 지금 프로젝트 메인 폴더로 바로 시작 (사이드바 [▶]와 같은 결). 미분류면 없다.
+                  // [+]: 지금 프로젝트에서 새 worktree로 바로 시작 (사이드바 [▶]와 같은 결). 미분류면 없다.
                   if (onNew case final start?)
                     PwIconButton(
                       key: const ValueKey('focus-tab-new'),
@@ -545,6 +513,10 @@ class _FocusTabs extends StatelessWidget {
               ),
             ),
           ),
+          if (afterAnswer case final chip?) ...[
+            const SizedBox(width: S.s2),
+            Flexible(flex: 0, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 260), child: chip)),
+          ],
         ],
       ),
     );
@@ -738,13 +710,11 @@ Future<void> closeFocusTab(BuildContext context, BoardController c, Session s) a
 /// 탭 × 툴팁: 닫으면 무슨 일이 생기는지 말한다.
 String _closeTip(Session s) => s.canStop ? L.sessionStop : (s.status.isFinished ? L.tabCloseDismiss : L.tabClose);
 
-/// 나누기 단축키. 탭 메뉴에 같이 적는다.
-const splitRightKey = SingleActivator(LogicalKeyboardKey.backslash, control: true);
-const splitDownKey = SingleActivator(LogicalKeyboardKey.backslash, control: true, shift: true);
-
 class _Tab extends StatefulWidget {
   const _Tab({
     required this.session,
+    this.showHint = false,
+    this.unseen = false,
     required this.current,
     required this.open,
     required this.canSplit,
@@ -754,6 +724,12 @@ class _Tab extends StatefulWidget {
   });
   final Session session;
   final bool current;
+
+  /// 이름 뒤에 마지막 지시 앞부분을 붙인다 (작업 폴더가 같은 탭이 있을 때).
+  final bool showHint;
+
+  /// 끝났는데 아직 열어 보지 않았다.
+  final bool unseen;
 
   /// 분할 칸 어딘가에 열려 있다.
   final bool open;
@@ -772,7 +748,7 @@ class _TabState extends State<_Tab> {
   bool _hover = false;
   final _menu = MenuController();
 
-  /// 오른쪽 클릭 메뉴: 나누기 둘(단축키 표기) / 경로 복사 / 그 탭 닫기.
+  /// 오른쪽 클릭 메뉴: 나누기 둘 / 경로 복사 / 그 탭 닫기.
   List<Widget> _menuItems(BuildContext context) {
     final p = context.pal;
     final s = widget.session;
@@ -781,14 +757,12 @@ class _TabState extends State<_Tab> {
       MenuItemButton(
         style: pwMenuItemStyle(context),
         leadingIcon: const Icon(Icons.vertical_split_outlined, size: 15),
-        shortcut: splitRightKey,
         onPressed: can ? () => widget.onSplit(Axis.horizontal) : null,
         child: Text(L.splitRight),
       ),
       MenuItemButton(
         style: pwMenuItemStyle(context),
         leadingIcon: const Icon(Icons.horizontal_split_outlined, size: 15),
-        shortcut: splitDownKey,
         onPressed: can ? () => widget.onSplit(Axis.vertical) : null,
         child: Text(L.splitDown),
       ),
@@ -817,7 +791,8 @@ class _TabState extends State<_Tab> {
     ];
   }
 
-  static const _closeSize = 16.0;
+  /// × 누르는 자리. 아이콘(14)보다 넉넉하게 잡아 작은 표적을 놓치지 않게 한다 (2026-12-01).
+  static const closeSize = 22.0;
 
   @override
   Widget build(BuildContext context) {
@@ -825,7 +800,6 @@ class _TabState extends State<_Tab> {
     final s = widget.session;
     final current = widget.current;
     final open = widget.open;
-    final color = p.status(s.status);
     final waiting = s.status.isWaiting;
     // 다른 탭의 ×는 자리만 차지한다(올렸을 때 탭 폭이 흔들리지 않게).
     final close = current || _hover
@@ -837,13 +811,15 @@ class _TabState extends State<_Tab> {
               color: const Color(0x00000000),
               noBorder: true,
               radius: R.sm,
-              padding: const EdgeInsets.all(2),
-              child: Icon(Icons.close, size: _closeSize - 4, color: p.muted),
+              padding: const EdgeInsets.all(4),
+              child: Icon(Icons.close, size: closeSize - 8, color: p.muted),
             ),
           )
-        : const SizedBox(width: _closeSize, height: _closeSize);
+        : const SizedBox(width: closeSize, height: closeSize);
+    final prompt = promptSnippet(s.lastPrompt);
+    final short = widget.showHint ? promptSnippet(s.lastPrompt, max: 24) : null;
     final tab = Tooltip(
-      message: '${L.status(s.status)} · ${L.focusTabHint}',
+      message: [s.name, ?prompt, L.status(s.status)].join('\n'),
       waitDuration: const Duration(milliseconds: 600),
       child: Semantics(
         button: true,
@@ -855,11 +831,12 @@ class _TabState extends State<_Tab> {
           radius: R.sm,
           color: current ? p.surface : const Color(0x00000000),
           borderColor: current ? p.line : const Color(0x00000000),
-          padding: const EdgeInsets.only(left: 10, right: 4, top: 5, bottom: 5),
+          padding: const EdgeInsets.only(left: 10, right: 3, top: 3, bottom: 3),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Container(width: 6, height: 6, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+              // 끝난 상태는 체크·오류·정지 모양으로 (색만으로 구분하지 않는다).
+              StatusGlyph(s.status, size: 12),
               const SizedBox(width: S.s1 + 2),
               ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 220),
@@ -874,6 +851,23 @@ class _TabState extends State<_Tab> {
                   ),
                 ),
               ),
+              if (widget.unseen) ...[
+                const SizedBox(width: S.s1 + 1),
+                UnseenDot(key: ValueKey('unseen-tab-${s.key}')),
+              ],
+              if (short != null) ...[
+                const SizedBox(width: S.s1 + 2),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 160),
+                  child: Text(
+                    short,
+                    key: ValueKey('focus-tab-prompt-${s.key}'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: F.text(size: 11.5, color: p.faint),
+                  ),
+                ),
+              ],
               // 대기 상태는 색만으로 구분하지 않게 라벨도 붙인다.
               if (waiting) ...[
                 const SizedBox(width: S.s1 + 2),
@@ -1094,7 +1088,7 @@ class _PanePickerState extends State<_PanePicker> {
     return null;
   }
 
-  /// [바로 시작]: 사이드바 [▶]와 같은 요청(메인 폴더, 첫 지시 없음). 누를 때만 보낸다.
+  /// [바로 시작]: 사이드바 [▶]와 같은 요청(새 worktree, 자동 브랜치, 첫 지시 없음). 누를 때만 보낸다.
   Future<void> _quickStart(ProjectSummary pr) async {
     if (_starting) return;
     setState(() {
@@ -1102,10 +1096,7 @@ class _PanePickerState extends State<_PanePicker> {
       _error = null;
     });
     try {
-      await widget.controller.createSession(
-        CreateSessionRequest(projectId: pr.id, location: LaunchLocation.mainFolder),
-        intoPane: widget.paneId,
-      );
+      await widget.controller.createSession(widget.controller.quickRequest(pr.id), intoPane: widget.paneId);
     } on Object catch (e) {
       if (mounted) setState(() => _error = L.newFailed(widget.controller.errorText(e)));
     } finally {
@@ -1324,3 +1315,8 @@ class _SplitDividerState extends State<SplitDivider> {
     );
   }
 }
+
+/// 테스트용: 크게 보기 화면이 들고 있는 칸 GlobalKey 수와 세션 마지막 모습 수.
+@visibleForTesting
+({int paneKeys, int lastSeen}) debugFocusScreenCaches(State<FocusScreen> s) =>
+    s is _FocusScreenState ? (paneKeys: s._paneKeys.length, lastSeen: s._lastSeen.length) : (paneKeys: 0, lastSeen: 0);

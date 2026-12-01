@@ -27,7 +27,10 @@ import 'ui/terminal_typing.dart';
 
 /// 네트워크 없이 상태만 바꿔 끼우는 컨트롤러. 쓰기 동작은 세기만 한다.
 class FakeController extends BoardController {
-  FakeController() : super(loadRuntime: () => const RuntimeMissing());
+  // 연결 창 자동 열기는 끈다(대부분의 테스트는 카드를 직접 누른다). 그 동작은 hooks_connect_test가 켜서 본다.
+  FakeController() : super(loadRuntime: () => const RuntimeMissing()) {
+    hooksPromptEnabled = false;
+  }
   int retries = 0;
   final answers = <(String, Decision, String?)>[];
   final stops = <String>[];
@@ -46,7 +49,7 @@ class FakeController extends BoardController {
   @override
   Future<void> dismissSession(Session s) async => dismissals.add(s.key);
 
-  /// 있으면 git 요약을 서버 대신 준다. 없으면 실제 컨트롤러처럼 (연결 없음) 실패한다.
+  /// 있으면 git 요약을 서버 대신 준다. 없으면 빈 요약(보드의 worktree 패널이 화면을 띄우자마자 읽는다).
   Future<GitSummary> Function(String projectId)? onGit;
   final gitCalls = <String>[];
 
@@ -54,7 +57,9 @@ class FakeController extends BoardController {
   Future<GitSummary> fetchGit(String projectId) {
     gitCalls.add(projectId);
     final f = onGit;
-    return f == null ? super.fetchGit(projectId) : f(projectId);
+    return f == null
+        ? Future.value(const GitSummary(branch: null, worktrees: [], changedFiles: 0, recentCommits: []))
+        : f(projectId);
   }
 
   /// 있으면 파일 목록·내용을 서버 대신 준다 (오른쪽 패널 파일 탭). 없으면 연결 없음으로 실패한다.
@@ -178,6 +183,7 @@ Future<FakeController> pumpApp(
   UpdateController? update,
   SidebarTree? tree,
   Size size = const Size(1400, 900),
+  void Function(FakeController c)? setup,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -186,6 +192,7 @@ Future<FakeController> pumpApp(
   addTearDown(c.dispose);
   c.board.replace(projects, sessions);
   c.debugSet(status: status, reason: reason);
+  setup?.call(c);
   await tester.pumpWidget(
     PitwallApp(
       controller: c,
@@ -247,7 +254,8 @@ void main() {
     expect(find.descendant(of: card, matching: find.text(ko.status(Status.working))), findsOneWidget);
     expect(find.descendant(of: card, matching: find.text('Bash')), findsOneWidget);
     expect(find.descendant(of: card, matching: find.text('cargo test')), findsOneWidget);
-    expect(find.text('테스트 돌려줘'), findsNothing);
+    // 2026-12-01: 마지막 지시 앞부분은 제목 아래 부제로 보인다 (같은 폴더 세션 구별).
+    expect(find.descendant(of: card, matching: find.text('테스트 돌려줘')), findsOneWidget);
   });
 
   testWidgets('답할 수 있는 권한 요청: 카드에 [허용] [거부]. 누르기 전엔 0건, 누르면 정확히 1건', (tester) async {

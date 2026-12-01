@@ -145,10 +145,11 @@ class PermissionBlock extends StatelessWidget {
           width: double.infinity,
           padding: const EdgeInsets.symmetric(horizontal: S.s2, vertical: S.s1 + 2),
           decoration: BoxDecoration(color: p.hotBg, borderRadius: BorderRadius.circular(R.sm)),
-          child: Text(
-            pending.summary.isEmpty ? pending.toolName : pending.summary,
-            maxLines: 3,
-            overflow: TextOverflow.ellipsis,
+          // 길면 [전체 보기]로 펼쳐 전체 명령을 읽고 고를 수 있다(읽지 않고 허용하지 않게).
+          child: ExpandableCode(
+            key: const ValueKey('perm-summary'),
+            text: pending.summary.isEmpty ? pending.toolName : pending.summary,
+            collapsedLines: 3,
             style: F.code(color: p.fg),
           ),
         ),
@@ -181,4 +182,120 @@ class AnswerHint extends StatelessWidget {
       ],
     );
   }
+}
+
+/// 권한 요약 같은 명령 글자 (DESIGN.md 8.1 "권한 요약 전체 보기", 2026-12-01).
+/// [collapsedLines]줄에 다 들어가면 그대로. 넘치면 말줄임과 함께 [전체 보기]를 보이고, 누르면 전체 글자를
+/// 고를 수 있는 글자(`SelectableText`)로 높이 [expandedMaxHeight] 안에서 스크롤해 보인다. [접기]로 돌아간다.
+/// 요청이 바뀌면(부르는 쪽 key) 접힌 상태로 다시 시작한다. 권한 응답과는 상관이 없다.
+class ExpandableCode extends StatefulWidget {
+  const ExpandableCode({
+    super.key,
+    required this.text,
+    required this.style,
+    this.collapsedLines = 1,
+    this.expandedMaxHeight = 240,
+  });
+  final String text;
+  final TextStyle style;
+  final int collapsedLines;
+  final double expandedMaxHeight;
+
+  @override
+  State<ExpandableCode> createState() => _ExpandableCodeState();
+}
+
+class _ExpandableCodeState extends State<ExpandableCode> {
+  bool _open = false;
+  final _scroll = ScrollController();
+
+  @override
+  void didUpdateWidget(ExpandableCode old) {
+    super.didUpdateWidget(old);
+    if (old.text != widget.text) _open = false;
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  bool _overflows(double width) {
+    final tp = TextPainter(
+      text: TextSpan(text: widget.text, style: widget.style),
+      textDirection: TextDirection.ltr,
+      maxLines: widget.collapsedLines,
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout(maxWidth: width);
+    final over = tp.didExceedMaxLines;
+    tp.dispose();
+    return over;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return LayoutBuilder(
+      builder: (context, box) {
+        final over = _open || _overflows(box.maxWidth);
+        final Widget body = _open
+            ? ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: widget.expandedMaxHeight),
+                child: Scrollbar(
+                  controller: _scroll,
+                  thumbVisibility: true,
+                  child: SingleChildScrollView(
+                    controller: _scroll,
+                    child: SelectableText(widget.text, key: const ValueKey('code-full'), style: widget.style),
+                  ),
+                ),
+              )
+            : Text(
+                widget.text,
+                maxLines: widget.collapsedLines,
+                softWrap: widget.collapsedLines > 1,
+                overflow: TextOverflow.ellipsis,
+                style: widget.style,
+              );
+        if (!over) return body;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            body,
+            const SizedBox(height: 4),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: PwFocusable(
+                onActivate: _toggle,
+                builder: (context, focused) => MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    key: const ValueKey('code-toggle'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _toggle,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
+                      foregroundDecoration: focused ? focusRing(context, R.xs) : null,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(_open ? Icons.unfold_less : Icons.unfold_more, size: 13, color: p.accent),
+                          const SizedBox(width: 3),
+                          Text(_open ? L.codeCollapse : L.codeExpand, style: F.text(size: 11.5, weight: 510, color: p.accent)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  void _toggle() => setState(() => _open = !_open);
 }

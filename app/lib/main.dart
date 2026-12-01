@@ -151,7 +151,8 @@ class PitwallApp extends StatelessWidget {
       listenable: theme,
       builder: (context, _) {
         // 뼈대(사이드바)는 `controller.shell`만 듣는다: 세션의 활동 글자만 바뀐 갱신(작업 중 hook 대부분)에는
-        // 다시 빌드하지 않는다. 가운데 영역은 카드에 활동 줄이 있어 모든 변화를 듣는다 (DESIGN.md M6.7).
+        // 다시 빌드하지 않는다. 가운데 영역도 `controller.content`만 듣고, 활동 줄·시간 글자는 그 작은 위젯
+        // (`LiveSession`)만 다시 그린다. 터미널·보드 전체가 hook마다 다시 빌드되지 않는다 (DESIGN.md M6.7).
         // 사이드바 접기(8.1 "사이드바 접기")는 `tree`가 기억한다. 없으면(테스트) 늘 펼침, 상단 바 버튼도 없다.
         final tree = this.tree;
         Widget body = ListenableBuilder(
@@ -161,7 +162,7 @@ class PitwallApp extends StatelessWidget {
             // 인박스 시간 글자) 다른 쪽 글자를 다시 칠하지 않는다 (DESIGN.md 13장 2026-12-01 "앱 성능 2차").
             final main = RepaintBoundary(
               child: ListenableBuilder(
-                listenable: controller,
+                listenable: controller.content,
                 builder: (context, _) => MainArea(controller: controller),
               ),
             );
@@ -198,35 +199,32 @@ class PitwallApp extends StatelessWidget {
           );
         }
         // 상단 바가 창 맨 위 전체 폭을 맡고, 사이드바·가운데·펫은 그 아래다 (8.1 "M6.0 UI 개편").
-        body = NewSessionShortcut(
-          controller: controller,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              ListenableBuilder(
-                listenable: Listenable.merge([controller.shell, ?update, ?tree]),
-                builder: (context, _) => RepaintBoundary(
-                  child: AppTopBar(
+        body = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ListenableBuilder(
+              listenable: Listenable.merge([controller.shell, ?update, ?tree]),
+              builder: (context, _) => RepaintBoundary(
+                child: AppTopBar(
+                  controller: controller,
+                  chrome: chrome,
+                  update: update,
+                  sidebarCollapsed: tree?.collapsed ?? false,
+                  onToggleSidebar: tree?.toggleCollapsed,
+                  onOpenSettings: () => showSettingsDialog(
+                    context,
                     controller: controller,
-                    chrome: chrome,
+                    theme: theme,
+                    language: language,
+                    supervisor: supervisor,
                     update: update,
-                    sidebarCollapsed: tree?.collapsed ?? false,
-                    onToggleSidebar: tree?.toggleCollapsed,
-                    onOpenSettings: () => showSettingsDialog(
-                      context,
-                      controller: controller,
-                      theme: theme,
-                      language: language,
-                      supervisor: supervisor,
-                      update: update,
-                      settings: settings,
-                    ),
+                    settings: settings,
                   ),
                 ),
               ),
-              Expanded(child: body),
-            ],
-          ),
+            ),
+            Expanded(child: body),
+          ],
         );
         if (sup != null) body = ExitGuard(supervisor: sup, child: body);
         return MaterialApp(

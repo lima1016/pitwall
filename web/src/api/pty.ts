@@ -45,6 +45,8 @@ export class PtyHub {
   private entries = new Map<string, Entry>()
   private idToTag = new Map<string, string>()
   private pending = new Map<string, Uint8Array[]>()
+  /** 잡아 둔 출력이 `reset`으로 시작하는 id. 흘려보낼 때 그 터미널을 먼저 지운다 */
+  private pendingReset = new Set<string>()
   private pendingCount = 0
   private send: Send | null = null
   private readonly maxBuffer: number
@@ -59,6 +61,7 @@ export class PtyHub {
   connected(send: Send): void {
     this.send = send
     this.pending.clear()
+    this.pendingReset.clear()
     this.pendingCount = 0
     for (const [tag, entry] of this.entries) {
       entry.chunks = []
@@ -87,6 +90,7 @@ export class PtyHub {
     if (!held) return
     this.pending.delete(session.id)
     this.pendingCount -= held.length
+    if (this.pendingReset.delete(session.id)) this.clear(tag)
     for (const chunk of held) this.append(tag, chunk)
   }
 
@@ -99,8 +103,13 @@ export class PtyHub {
     }
     const tag = this.entries.has(msg.session_id) ? msg.session_id : this.idToTag.get(msg.session_id)
     if (tag !== undefined) {
+      if (msg.reset) this.clear(tag)
       this.append(tag, bytes)
       return
+    }
+    if (msg.reset) {
+      this.dropPending(msg.session_id)
+      this.pendingReset.add(msg.session_id)
     }
     if (this.pendingCount >= this.maxPending) return
     const held = this.pending.get(msg.session_id) ?? []
@@ -143,6 +152,22 @@ export class PtyHub {
       const { cols, rows } = entry.lastSize
       this.send({ type: 'pty.resize', session_id: tag, cols, rows })
     }
+  }
+
+  /** 서버가 링버퍼부터 다시 보낸다 (`reset`). 보관 출력과 화면을 지운다 */
+  private clear(tag: string): void {
+    const entry = this.entries.get(tag)
+    if (!entry) return
+    entry.chunks = []
+    entry.size = 0
+    entry.views.forEach((v) => v.reset())
+  }
+
+  private dropPending(sessionId: string): void {
+    const held = this.pending.get(sessionId)
+    if (!held) return
+    this.pending.delete(sessionId)
+    this.pendingCount -= held.length
   }
 
   private append(tag: string, bytes: Uint8Array): void {

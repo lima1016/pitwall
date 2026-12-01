@@ -181,7 +181,7 @@ class _FileSheetState extends State<FileSheet> {
           ),
           // 활성 칸 세션 상태가 바뀌면 버튼 상태도 바뀐다.
           ListenableBuilder(
-            listenable: c,
+            listenable: c.content,
             builder: (context, _) => MentionButton(
               key: const ValueKey('file-sheet-mention'),
               state: mentionState(c.focused, widget.root, widget.path),

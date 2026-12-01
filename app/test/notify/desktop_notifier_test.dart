@@ -33,6 +33,20 @@ class FakeShell implements DesktopShell {
   void setClickHandler(void Function(String? key) handler) => onClick = handler;
 }
 
+/// 플랫폼 호출이 모두 실패하는 창 (창이 닫히는 중, 플러그인 오류).
+class FailingShell extends FakeShell {
+  @override
+  Future<bool> isForeground() async => throw StateError('platform');
+  @override
+  Future<void> setTitle(String title) async => throw StateError('platform');
+  @override
+  Future<void> flash() async => throw StateError('platform');
+  @override
+  Future<void> bringToFront() async => throw StateError('platform');
+  @override
+  Future<void> notify(ToastSpec toast) async => throw StateError('platform');
+}
+
 /// 쓰기 동작이 불리면 센다. 알림 경로에서는 0이어야 한다.
 class CountingController extends BoardController {
   CountingController() : super(loadRuntime: () => const RuntimeMissing());
@@ -260,5 +274,19 @@ void main() {
     await upsert(s('a1', status: Status.needsPermission));
     expect(shell.toasts, isEmpty);
     expect(shell.titles, ['pitwall']);
+  });
+
+  test('플랫폼 호출이 실패해도 잡지 않은 오류로 새지 않고, 다음 변화도 처리한다', () async {
+    final failing = FailingShell();
+    final n = DesktopNotifier(controller: c, shell: failing, loadPrefs: () => prefs);
+    addTearDown(n.dispose);
+    c.board.replace(projects, [s('a1')]);
+    n.start();
+    await settle();
+    await upsert(s('a1', status: Status.needsPermission));
+    failing.onClick!('a1');
+    await settle();
+    expect(c.focused?.key, 'a1', reason: '창을 앞으로 못 가져와도 크게 보기는 연다');
+    expect(c.writes, 0);
   });
 }

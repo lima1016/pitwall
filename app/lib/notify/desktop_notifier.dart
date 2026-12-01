@@ -37,7 +37,7 @@ class DesktopNotifier {
     final waiting = sessions.where((s) => s.status.isWaiting).length;
     if (waiting != _lastWaiting) {
       _lastWaiting = waiting;
-      unawaited(shell.setTitle(windowTitle(waiting)));
+      unawaited(_quiet(shell.setTitle(windowTitle(waiting))));
     }
     final entered = _tracker.track(sessions);
     if (entered.isEmpty) return;
@@ -50,8 +50,12 @@ class DesktopNotifier {
       filter: controller.filter,
       dashboard: controller.view == AppView.dashboard,
     );
-    unawaited(_deliver(entered, screen));
+    unawaited(_quiet(_deliver(entered, screen)));
   }
+
+  /// 플랫폼 호출(창 제목·알림·깜빡임)은 창이 닫히는 중이거나 플러그인이 실패하면 던질 수 있다.
+  /// 알림 때문에 잡지 않은 오류가 나지 않게 삼킨다. 다음 보드 변화는 그대로 처리한다.
+  static Future<void> _quiet(Future<void> f) => f.catchError((Object _) {});
 
   Future<void> _deliver(
     List<NotifyEntry> entered,
@@ -84,7 +88,7 @@ class DesktopNotifier {
 
   void _onClick(String? key) {
     if (_disposed) return;
-    unawaited(shell.bringToFront());
+    unawaited(_quiet(shell.bringToFront()));
     final s = controller.board.byKey(key);
     // 사이드바·카드와 같은 `openSession`: 대시보드면 보드로 돌아가고, 대시보드의 돌아가기 칩도 이 세션을 가리킨다.
     if (s != null) controller.openSession(s);

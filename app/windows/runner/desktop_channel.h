@@ -55,6 +55,8 @@ class DesktopChannel {
   void SendClicked();
   // 살아 있는 pid의 실행 파일 이름(예: pitwall.exe, UTF-8). 없거나 끝났으면 nullopt.
   static std::optional<std::string> ProcessImageName(int64_t pid);
+  // pid의 working set 바이트. 못 열거나 못 읽으면 nullopt.
+  static std::optional<int64_t> ProcessMemory(int64_t pid);
 
   void HandleWindowCall(
       const flutter::MethodCall<flutter::EncodableValue>& call,

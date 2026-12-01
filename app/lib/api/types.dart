@@ -242,7 +242,8 @@ sealed class BoardEvent {
       case 'pty.output':
         final id = _as<String>(m['session_id']);
         final data = _as<String>(m['data']);
-        return id == null || data == null ? null : PtyOutputEvent(id, data);
+        final reset = _as<bool>(m['reset']) ?? false;
+        return id == null || data == null ? null : PtyOutputEvent(id, data, reset: reset);
       case 'memory.changed':
         final project = _as<String>(m['project_id']);
         return project == null ? null : MemoryChanged(project, _as<String>(m['path']) ?? '');
@@ -254,9 +255,12 @@ sealed class BoardEvent {
 
 /// 서버 → 클라이언트 터미널 출력. `sessionId`는 보낼 때의 현재 id, `data`는 base64.
 class PtyOutputEvent extends BoardEvent {
-  const PtyOutputEvent(this.sessionId, this.data);
+  const PtyOutputEvent(this.sessionId, this.data, {this.reset = false});
   final String sessionId;
   final String data;
+
+  /// true면 그 터미널을 지우고 [data](서버 링버퍼 전체)부터 다시 그린다. 서버가 출력을 놓쳤을 때 온다.
+  final bool reset;
 }
 
 /// 권한 요청 응답 (`POST /api/sessions/:id/permission`의 `decision`).

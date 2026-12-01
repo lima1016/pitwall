@@ -249,29 +249,17 @@ void main() {
   });
 
   group('커서', () {
-    testWidgets('펫 위에서는 시스템 커서를 숨기고 손바닥을 그린다. 끄는 동안은 채운 손바닥', (tester) async {
+    testWidgets('펫 위 커서는 Windows 기본 손(click). 앱이 따로 그리는 커서는 없다', (tester) async {
       await pumpLayer(tester);
       final region = tester.widget<MouseRegion>(find.byKey(const ValueKey('pet-grip')));
-      expect(region.cursor, SystemMouseCursors.none);
-      expect(find.byKey(const ValueKey('pet-palm')), findsNothing);
+      expect(region.cursor, SystemMouseCursors.click);
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       addTearDown(mouse.removePointer);
       await mouse.addPointer(location: const Offset(10, 10));
       await mouse.moveTo(tester.getCenter(figure));
       await tester.pump();
-      final palm = find.byKey(const ValueKey('pet-palm'));
-      expect(palm, findsOneWidget);
-      expect(tester.widget<Icon>(palm).icon, Icons.pan_tool_outlined);
-      expect((tester.getCenter(palm) - tester.getCenter(figure)).distance, lessThan(1), reason: '커서 자리에 그린다');
-      await mouse.down(tester.getCenter(figure));
-      await mouse.moveBy(const Offset(-30, 0));
-      await mouse.moveBy(const Offset(-30, 0));
-      await tester.pump();
-      expect(tester.widget<Icon>(palm).icon, Icons.pan_tool);
-      await mouse.up();
-      await mouse.moveTo(const Offset(10, 10));
-      await tester.pump();
-      expect(find.byKey(const ValueKey('pet-palm')), findsNothing, reason: '펫을 벗어나면 손바닥을 지운다');
+      expect(find.byIcon(Icons.pan_tool_outlined), findsNothing);
+      expect(find.byIcon(Icons.pan_tool), findsNothing);
     });
   });
 
@@ -429,6 +417,11 @@ void main() {
 
     await tester.runAsync(() => pet.select(pet.settings.pets.first.id));
     await tester.pump();
+    // 새 그림을 굽는 동안은 바로 전에 구운 그림(내장 펫)을 그대로 그린다 (DESIGN.md 8.1 "펫" CPU).
+    for (var n = 0; n < 100 && find.byKey(const ValueKey('pet-custom')).evaluate().isEmpty; n++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump();
+    }
     expect(find.byKey(const ValueKey('pet-custom')), findsOneWidget);
   });
 
@@ -500,7 +493,9 @@ void main() {
       await pumpMenu(tester);
       expect(find.byKey(const ValueKey('pet-max-svg')), findsNothing);
       expect(find.byKey(const ValueKey('pet-seg-512')), findsNothing);
-      expect(find.text(ko.petImportHint('20MB')), findsOneWidget);
+      // 안내(상한 포함)는 [SVG 가져오기…] 툴팁으로 (패널을 작게).
+      expect(find.byTooltip(ko.petImportHint('20MB')), findsOneWidget);
+      expect(find.text(ko.petImportHint('20MB')), findsNothing);
     });
 
     testWidgets('가져온 펫: 이름 바꾸기(빈 이름 거절)와 상태별 칸 목록, 라이트 테마', (tester) async {
@@ -515,7 +510,7 @@ void main() {
       for (final slot in ['idle', 'working', 'waiting', 'done']) {
         expect(find.byKey(ValueKey('pet-slot-$slot')), findsOneWidget);
       }
-      expect(find.text('waiting.svg'), findsOneWidget);
+      expect(find.byTooltip('waiting.svg'), findsOneWidget, reason: '파일 이름은 표시 아이콘 툴팁');
 
       await tester.tap(find.byTooltip(ko.petRename));
       await tester.pumpAndSettle();

@@ -15,7 +15,7 @@ import 'pet_menu.dart';
 import 'pet_overlay.dart';
 
 /// 팝오버 최대 폭. 창이 좁으면 창 폭 - 양쪽 [_margin].
-const _maxWidth = 360.0;
+const _maxWidth = 300.0;
 
 /// 팝오버와 창 가장자리 사이 최소 거리.
 const _margin = 8.0;
@@ -149,7 +149,7 @@ class PetQuickPanel extends StatelessWidget {
                   Divider(height: 1, color: p.lineSoft),
                   Flexible(
                     child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(S.s3),
+                      padding: const EdgeInsets.fromLTRB(S.s3, S.s2 + 2, S.s3, S.s3),
                       child: PetSettingsPane(pet: pet),
                     ),
                   ),

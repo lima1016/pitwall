@@ -85,4 +85,57 @@ void main() {
     await tester.pump();
     expect(calls, isEmpty);
   });
+
+  group('권한 요약 전체 보기 (2026-12-01)', () {
+    final long = 'Bash: ${List.generate(40, (i) => 'step$i').join(' && ')} && rm -rf ./build';
+
+    Future<void> pumpBlock(WidgetTester tester, String summary) => tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(extensions: const [Palette.dark]),
+        home: Scaffold(
+          body: SizedBox(
+            width: 360,
+            child: PermissionBlock(
+              session: Session(
+                id: 's1',
+                projectId: null,
+                workspace: 'C:/work/app',
+                branch: null,
+                origin: const ObservedOrigin(),
+                status: Status.needsPermission,
+                currentActivity: null,
+                lastPrompt: null,
+                pending: PermissionPending(requestId: 'r1', toolName: 'Bash', summary: summary),
+                stale: false,
+                startedAt: null,
+                updatedAt: null,
+              ),
+              busy: false,
+              onAnswer: (_, _) {},
+            ),
+          ),
+        ),
+      ),
+    );
+
+    testWidgets('짧으면 [전체 보기]가 없다', (tester) async {
+      await pumpBlock(tester, 'Bash: ls');
+      expect(find.text(ko.codeExpand), findsNothing);
+    });
+
+    testWidgets('길면 [전체 보기] → 전체 명령을 고를 수 있는 글자로, [접기]로 돌아간다', (tester) async {
+      await pumpBlock(tester, long);
+      expect(find.byType(SelectableText), findsNothing);
+      await tester.tap(find.text(ko.codeExpand));
+      await tester.pump();
+      final full = tester.widget<SelectableText>(find.byKey(const ValueKey('code-full')));
+      expect(full.data, long);
+      expect(find.text(ko.codeCollapse), findsOneWidget);
+      // 높이는 한도 안 (스크롤).
+      expect(tester.getSize(find.byKey(const ValueKey('perm-summary'))).height, lessThan(300));
+      await tester.tap(find.text(ko.codeCollapse));
+      await tester.pump();
+      expect(find.byType(SelectableText), findsNothing);
+    });
+  });
 }

@@ -2,6 +2,7 @@
 // 웹 web/src/i18n/en.ts에 같은 뜻의 키가 있으면 그 말을 그대로 쓴다.
 
 import '../api/accounts_types.dart';
+import '../api/maintenance.dart';
 import '../api/types.dart';
 import 'ko.dart';
 import 'strings.dart';
@@ -72,7 +73,7 @@ class EnStrings extends Strings {
   final originObserved = 'Started outside pitwall';
 
   @override
-  final focusNewTab = 'New session (start in the main folder)';
+  final focusNewTab = 'New session (start now in a new worktree)';
   @override
   final detailWorkspace = 'Workspace';
   @override
@@ -94,13 +95,9 @@ class EnStrings extends Strings {
   @override
   final answerInTerminal = 'Open the session and answer in its terminal.';
   @override
-  final terminalKeysHint = 'Copy Ctrl+Shift+C · Paste Ctrl+V · Image Alt+V · Ctrl+C goes to claude';
+  final terminalKeysHint = 'New line Shift+Enter · Copy Ctrl+Shift+C · Paste Ctrl+V · Image Alt+V · Ctrl+C interrupts claude';
 
   // 크게 보기 이동과 제자리 분할
-  @override
-  final focusTabs = 'Sessions in this project';
-  @override
-  final focusTabHint = 'Alt+← / Alt+→ previous / next session · j / k waiting sessions';
   @override
   final splitRight = 'Split right';
   @override
@@ -120,9 +117,9 @@ class EnStrings extends Strings {
   @override
   final paneStartTitle = 'Start a new session';
   @override
-  final paneQuickStart = 'Start now (main folder)';
+  final paneQuickStart = 'Start now (new worktree)';
   @override
-  final paneQuickStartTip = 'Start Claude in the main folder with no prompt and open it in this pane';
+  final paneQuickStartTip = 'Start Claude in a new worktree (auto branch name) with no prompt and open it in this pane';
   @override
   final paneNewWorktree = 'New worktree…';
   @override
@@ -174,9 +171,9 @@ class EnStrings extends Strings {
   @override
   final rpStartHere = 'Start here';
   @override
-  final rpCollapse = 'Collapse panel (Ctrl+Shift+E)';
+  final rpCollapse = 'Collapse panel';
   @override
-  final rpExpand = 'Expand panel (Ctrl+Shift+E)';
+  final rpExpand = 'Expand panel';
   @override
   final rpUnclassified = 'Worktrees are shown only for sessions in a registered project.';
   @override
@@ -230,6 +227,8 @@ class EnStrings extends Strings {
   String rpConflict(String files) => 'Conflict, so the merge was undone. Conflicting files: $files';
   @override
   final rpCleanup = 'Clean up worktree';
+  @override
+  final rpPickProject = 'Choose a project to see its worktrees';
   @override
   final rpSessionOpen = 'Open';
   @override
@@ -389,7 +388,7 @@ class EnStrings extends Strings {
   @override
   String projectsRemoveFailed(String m) => 'Could not remove the project: $m';
   @override
-  String projectsQuickStart(String name) => 'Start Claude in $name now';
+  String projectsQuickStart(String name) => '$name: start Claude now in a new worktree';
   @override
   String projectsMore(String name) => 'More actions for $name';
   @override
@@ -493,83 +492,94 @@ class EnStrings extends Strings {
 
   // 보드/대시보드 전환과 대시보드 (웹 top.*, dashboard.*)
   @override
-  final viewLabel = 'View';
-  @override
-  final viewBoard = 'Board';
-  @override
   final viewDashboard = 'Dashboard';
   @override
   String resume(String name) => 'Back to $name';
   @override
-  final countWaiting = 'Needs you';
-  @override
-  final countWorking = 'Working';
-  @override
-  final countDone = 'Done';
-  @override
-  final dashTitle = 'Usage & cost';
-  @override
-  final dashRefresh = 'Refresh';
-  @override
-  final costNote = '(API equivalent, for reference)';
-  @override
-  final costNoteTip =
-      'An estimate of what this usage would cost through the API, as recorded by Claude Code. '
-      'It is not your actual bill on a flat-rate plan.';
-  @override
-  final tokenInput = 'Input';
-  @override
-  final tokenOutput = 'Output';
-  @override
-  final tokenCacheRead = 'Cache read';
-  @override
-  final tokenCacheWrite = 'Cache write';
-  @override
-  final dashPartial = 'Some projects could not be loaded and are left out of the total.';
-  @override
-  final dashModelUsage = 'Usage by model';
-  @override
-  final dashModelCol = 'Model';
-  @override
-  final dashCostCol = 'Cost';
-  @override
   final dashLoading = 'Loading…';
+
+  // M6.9 management panels (DESIGN.md 9 M6.9)
   @override
-  String dashFailed(String m) => 'Could not load usage: $m';
+  final dashManageTitle = 'Dashboard';
   @override
-  final dashEmptyTitle = 'Add your first project';
+  final dashRemeasure = 'Refresh';
   @override
-  final dashEmpty = 'No projects yet. Add a folder in the sidebar.';
+  final tileRemovable = 'Can free up';
   @override
-  final dashTotalTokenTile = 'Total tokens';
+  String tileRemovableSub(int files) => 'Checked items · ${_plural(files, '1 file', '$files files')}';
   @override
-  final dashProjectTokens = 'Tokens by project';
+  final tileDisk = 'Disk used';
   @override
-  final dashProjectDetails = 'Project details';
+  final tileDiskSub = 'Claude Code folders + temp folder';
   @override
-  final dashNoData = 'No data';
+  final tileMemory = 'Memory';
   @override
-  final tokenTotal = 'Total';
+  String tileMemorySub(String app, String server) => 'App $app · server $server';
   @override
-  final dashCostShort = 'Cost';
+  final tileTerminals = 'Terminals';
   @override
-  final dashShortWaiting = 'Waiting';
+  String tileTerminalsSub(int exited, String uptime) => '$exited exited · up $uptime';
   @override
-  final dashShortWorking = 'Working';
+  String diskCleanSized(String size) => 'Free up $size';
   @override
-  final dashShortDone = 'Done';
+  final diskPanel = 'Disk';
   @override
-  String dashExactTokens(String n) => '$n tokens';
+  final diskOlderThan = 'Files not modified for';
   @override
-  String dashRange(int projects) => 'All time · ${_plural(projects, '1 project', '$projects projects')}';
+  String diskDays(int days) => '${days}d+';
   @override
-  final dashSessionsTile = 'Sessions';
+  String diskItem(DiskItemId id) => switch (id) {
+    DiskItemId.claudeCache => 'Claude Code cache',
+    DiskItemId.claudeCheckpoints => 'File backups for rewind',
+    DiskItemId.claudeTranscripts => 'Past conversations',
+    DiskItemId.temp => 'Windows temp folder',
+    DiskItemId.pitwallBackups => 'Claude Code settings backups',
+  };
   @override
-  final dashTokensTile = 'Tokens';
+  String diskItemHint(DiskItemId id) => switch (id) {
+    DiskItemId.claudeCache => 'Short-lived Claude Code files: pastes, shell snapshots, debug logs',
+    DiskItemId.claudeCheckpoints => 'Originals saved before Claude edits a file. Deleting them ends /rewind for that session',
+    DiskItemId.claudeTranscripts => 'Deleting them means that conversation can no longer be resumed',
+    DiskItemId.temp => '%TEMP%, shared by every app, not just Claude Code',
+    DiskItemId.pitwallBackups => 'settings.json backups pitwall made when connecting hooks. The newest 3 are kept',
+  };
   @override
-  final dashApiCost = 'API-equivalent cost';
+  String diskProtected(int files) => '$files kept (recent or running)';
   @override
-  final dashCostSub = 'For reference, not your subscription bill';
+  final diskNoFolder = 'No folder';
+  @override
+  final diskClean = 'Clean selected';
+  @override
+  String diskConfirm(String size, int files) =>
+      'Permanently delete $files files ($size). This cannot be undone, and deleted sessions can no longer be resumed or rewound.';
+  @override
+  final diskConfirmOk = 'Delete';
+  @override
+  String diskResult(int total, int removed, String size, int inUse) => inUse == 0
+      ? 'Deleted ${_plural(removed, '1 file', '$removed files')} ($size).'
+      : 'Deleted $removed of $total files ($size). $inUse were in use and were not deleted.';
+  @override
+  String diskFailed(String m) => 'Could not check disk usage: $m';
+  @override
+  final diskLoading = 'Checking disk usage… this can take a moment with many files.';
+  @override
+  final diskTimedOut = 'It took too long and stopped. Press Refresh to try again.';
+  @override
+  final diskCleaning = 'Cleaning…';
+  @override
+  final diskNothingChecked = 'Check the items to clean.';
+  @override
+  String diskNoneOld(int days, String total) => 'Nothing older than $days days · $total total';
+  @override
+  String diskNothingOld(int days) => 'The checked items have no files older than $days days. Check other items or pick a shorter period.';
+  @override
+  final pwUnknown = 'Unknown';
+  @override
+  String pwUptimeValue(int secs) {
+    final h = secs ~/ 3600, m = secs % 3600 ~/ 60;
+    return h > 0 ? '${h}h ${m}m' : '${m}m';
+  }
+
 
   // 메모리/Git 패널 (웹 panel.* / memory.* / git.*)
   @override
@@ -684,7 +694,7 @@ class EnStrings extends Strings {
   @override
   final projectHomeQuickStart = 'Start now';
   @override
-  final projectHomeQuickStartTip = 'Start Claude in the main folder with no prompt';
+  final projectHomeQuickStartTip = 'Start Claude in a new worktree (auto branch name) with no prompt';
   @override
   final projectHomeNewWorktreeTip = 'Open the new session dialog to choose the branch, location and first prompt';
 
@@ -739,7 +749,7 @@ class EnStrings extends Strings {
   @override
   final petDelete = 'Delete';
   @override
-  String petDeleteConfirm(String name) => 'Delete the pet "$name"? Only the copies pitwall keeps are deleted. Your original SVG files stay where they are.';
+  String petDeleteConfirm(String name) => 'Delete the pet "$name"?';
   @override
   final petSlots = 'Per-state images';
   @override
@@ -807,6 +817,10 @@ class EnStrings extends Strings {
   final inboxTitle = 'Waiting for you';
   @override
   String inboxWaiting(int n) => '$n waiting';
+  @override
+  String chipWorking(int n) => '$n working';
+  @override
+  String chipDone(int n) => '$n done';
   @override
   String inboxOpenTip(int n) => n == 1
       ? '1 session is waiting for a permission or your input — click to open'
@@ -1042,8 +1056,6 @@ class EnStrings extends Strings {
   }
 
   @override
-  final groupWaiting = 'Needs you';
-  @override
   final groupWorking = 'Working';
   @override
   final groupDone = 'Done';
@@ -1078,6 +1090,33 @@ class EnStrings extends Strings {
   String ago(Duration d) => '${_unit(d)} ago';
   @override
   String elapsedFor(Duration d) => 'for ${_unit(d)}';
+
+  // 2026-12-01 UX polish (DESIGN.md 8.1)
+  @override
+  final codeExpand = 'Show all';
+  @override
+  final codeCollapse = 'Collapse';
+  @override
+  String afterAnswerNext(String name) => 'Next waiting: $name';
+  @override
+  String afterAnswerBack(String name) => 'Back to $name';
+  @override
+  final hooksSidebarMissing = 'Hooks not connected';
+  @override
+  final hooksSidebarOutdated = 'Hook path outdated';
+  @override
+  final projectsMainFolderMenu = 'Start in the main folder';
+  @override
+  final unseenDone = 'Newly finished (not opened yet)';
+  @override
+  final clearFinished = 'Clear finished';
+  @override
+  final clearFinishedTitle = 'Clear finished sessions?';
+  @override
+  String clearFinishedBody(int n) =>
+      'Remove $n finished session${n == 1 ? '' : 's'} (ended, failed, stopped) from the board. Idle and running sessions stay.';
+  @override
+  String treeEnded(int n) => '$n finished';
 
   @override
   String status(Status s) => switch (s) {

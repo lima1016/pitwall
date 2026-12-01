@@ -7,8 +7,6 @@ import 'package:flutter/painting.dart' show Offset, Rect;
 
 /// 펫 층이 구현한다. 좌표는 모두 화면(전역) 좌표.
 abstract interface class PetPointerHandler {
-  void hover(Offset global);
-  void exit();
   void down(Offset global);
   void start();
   void update(Offset global);
