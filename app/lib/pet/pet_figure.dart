@@ -74,14 +74,27 @@ double petPeakRise(PetMood mood, double size) {
 
 Matrix4 _matrix4(PetAffine m) => Matrix4(m.a, m.b, 0, 0, m.c, m.d, 0, 0, 0, 0, 1, 0, m.e, m.f, 0, 1);
 
+/// 구운 비트맵 전체(층 모두)의 픽셀 예산. RGBA라 약 48MB.
+const petBakeBudgetPixels = 12 * 1024 * 1024;
+
+/// 굽는 비트맵 한 변의 픽셀 수. 화면 픽셀(`size × dpr`)의 2배로 굽는다:
+/// 상태 움직임(대기 1.08배, 위로 뜰 때 소수 픽셀 이동)과 층 애니메이션(확대·회전)이 비트맵을 늘리거나
+/// 다시 보간하므로, 화면 크기 그대로 구우면 흐리고 계단이 진다. 줄여 그리는 쪽은 밉맵(medium)이라 선명하다.
+/// [count]장 합이 [petBakeBudgetPixels]를 넘으면 줄이되 화면 픽셀 밑으로는 내리지 않는다.
+int petBakePixels(double size, double dpr, int count) {
+  final screen = math.max(1, (size * dpr).round());
+  final budget = math.sqrt(petBakeBudgetPixels / math.max(1, count)).floor();
+  return math.max(screen, math.min(screen * 2, budget));
+}
+
 /// 층 SVG를 [size]×[size] 칸에 굽는다 ([bakePetSvgs]).
 Future<List<ui.Image>> bakePetLayers(List<PetArtLayer> layers, double size, double dpr) =>
     bakePetSvgs([for (final l in layers) SvgStringLoader(l.svg)], size, dpr);
 
 /// SVG들을 [size]×[size] 칸(`BoxFit.contain`, 가운데, viewport로 자름 — `SvgPicture`와 같은 배치)에
-/// `size × dpr` 픽셀 비트맵으로 굽는다. 하나라도 실패하면 만든 것을 버리고 오류를 낸다.
+/// [petBakePixels] 픽셀 비트맵으로 굽는다. 하나라도 실패하면 만든 것을 버리고 오류를 낸다.
 Future<List<ui.Image>> bakePetSvgs(List<SvgLoader<Object?>> loaders, double size, double dpr) async {
-  final px = math.max(1, (size * dpr).round());
+  final px = petBakePixels(size, dpr, loaders.length);
   final out = <ui.Image>[];
   try {
     for (final loader in loaders) {

@@ -120,7 +120,8 @@ void main() {
       }
       final raw = tester.widget<RawImage>(first);
       expect(raw.width, 96);
-      expect(raw.image!.width, (96 * MediaQuery.devicePixelRatioOf(tester.element(first))).round());
+      // 움직임(확대·회전·소수 픽셀 이동)에 늘어나 흐려지지 않게 화면 픽셀의 2배로 굽는다.
+      expect(raw.image!.width, (96 * MediaQuery.devicePixelRatioOf(tester.element(first)) * 2).round());
       // 구운 뒤에도 층 변환은 시간에 따라 바뀐다.
       final m = layerMatrix(tester, 1).clone();
       await tester.pump(const Duration(milliseconds: 400));
@@ -184,7 +185,7 @@ void main() {
       expect(find.descendant(of: within, matching: find.byType(SvgPicture)), findsNothing);
       final raw = tester.widget<RawImage>(find.descendant(of: within, matching: find.byType(RawImage)));
       expect(raw.width, 96);
-      expect(raw.image!.width, (96 * MediaQuery.devicePixelRatioOf(tester.element(within))).round());
+      expect(raw.image!.width, (96 * MediaQuery.devicePixelRatioOf(tester.element(within)) * 2).round());
     }
 
     testWidgets('층이 없는 가져온 SVG', (tester) async {
@@ -259,6 +260,21 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       await tester.pump();
       expect(SchedulerBinding.instance.transientCallbackCount, 0);
+    });
+  });
+
+  group('굽는 해상도 (흐림 방지)', () {
+    test('화면 픽셀의 2배. 층이 많아 예산을 넘으면 줄이되 화면 픽셀 밑으로는 내리지 않는다', () {
+      expect(petBakePixels(96, 1.25, 1), 240);
+      expect(petBakePixels(96, 1, 4), 192);
+      // 320px · 1.5배 · 32층: 2배(960)면 예산을 넘는다 → 줄인다
+      final big = petBakePixels(320, 1.5, 32);
+      expect(big, lessThan(960));
+      expect(big, greaterThanOrEqualTo(480));
+      expect(big * big * 32, lessThanOrEqualTo(petBakeBudgetPixels));
+      // 예산이 화면 픽셀에도 못 미치면 화면 픽셀 그대로 (흐리게 굽지 않는다)
+      expect(petBakePixels(320, 3, 64), 960);
+      expect(petBakePixels(0.1, 1, 1), 2, reason: '최소 1픽셀의 2배');
     });
   });
 }
