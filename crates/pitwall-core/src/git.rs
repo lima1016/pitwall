@@ -472,6 +472,51 @@ pub fn remove_worktree(
     })
 }
 
+/// 대시보드 worktree 정리 줄 하나 (M6.9).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WorktreeInfo {
+    pub path: PathBuf,
+    /// detached·bare면 없음.
+    pub branch: Option<String>,
+    /// 브랜치가 메인 폴더 HEAD에 합쳐졌는지. [`remove_worktree`]가 브랜치를 지우는 기준과 같다.
+    pub merged: bool,
+    /// 커밋 안 된 변경(추적 안 된 파일 포함).
+    pub dirty: bool,
+    /// 이 경로 안에서 끝나지 않은 세션이 있는지.
+    pub live_session: bool,
+}
+
+/// 메인이 아닌 worktree 목록과 정리 판단에 쓰는 표시. 읽기만 하고 fetch하지 않는다.
+/// git 저장소가 아니면 빈 목록. worktree 하나의 git이 실패하면 그 줄의 표시만 false로 둔다.
+/// `live_workspaces`는 끝나지 않은 세션의 작업 폴더들.
+pub fn worktree_report(repo: &Path, live_workspaces: &[PathBuf]) -> Vec<WorktreeInfo> {
+    let Ok(out) = git_readonly(repo, &["worktree", "list", "--porcelain"]) else {
+        return Vec::new();
+    };
+    let mut list = parse_worktrees(&out).into_iter();
+    // git은 메인 worktree를 맨 앞에 준다.
+    let Some(main) = list.next() else {
+        return Vec::new();
+    };
+    list.map(|w| {
+        let merged = w.branch.as_ref().is_some_and(|b| {
+            !w.bare && is_ancestor(&main.path, &format!("refs/heads/{b}"), "HEAD")
+        });
+        let dirty = !w.bare && has_changes(&w.path, true).unwrap_or(false);
+        let live_session = live_workspaces
+            .iter()
+            .any(|ws| crate::paths::is_within(ws, &w.path));
+        WorktreeInfo {
+            branch: if w.bare { None } else { w.branch },
+            path: w.path,
+            merged,
+            dirty,
+            live_session,
+        }
+    })
+    .collect()
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -922,6 +967,70 @@ pub(crate) mod tests {
         assert!(!r.branch_deleted, "unmerged branch is kept");
         assert!(!wip.exists());
         assert!(branch_exists(&repo, "wip"));
+    }
+
+    fn info<'a>(report: &'a [WorktreeInfo], path: &Path) -> &'a WorktreeInfo {
+        let key = crate::paths::compare_key(path);
+        report
+            .iter()
+            .find(|w| crate::paths::compare_key(&w.path) == key)
+            .unwrap_or_else(|| panic!("{} not in {report:?}", path.display()))
+    }
+
+    #[test]
+    fn report_lists_non_main_with_flags() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repo_with_identity(dir.path());
+        let done = dir.path().join("app-done");
+        add_worktree(&repo, &done, "done").unwrap();
+        let dirty = dir.path().join("app-dirty");
+        add_worktree(&repo, &dirty, "dirty").unwrap();
+        std::fs::write(dirty.join("new.txt"), "n").unwrap();
+        let ahead = dir.path().join("app-ahead");
+        add_worktree(&repo, &ahead, "ahead").unwrap();
+        commit_file(&ahead, "a.txt", "a");
+        let detached = dir.path().join("app-detached");
+        run(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "--detach",
+                detached.to_str().unwrap(),
+            ],
+        );
+
+        let report = worktree_report(&repo, &[]);
+        assert_eq!(report.len(), 4, "main is not listed: {report:?}");
+        let d = info(&report, &done);
+        assert_eq!(d.branch.as_deref(), Some("done"));
+        assert!(d.merged && !d.dirty && !d.live_session, "{d:?}");
+        let x = info(&report, &dirty);
+        assert!(x.merged && x.dirty, "{x:?}");
+        let a = info(&report, &ahead);
+        assert!(!a.merged && !a.dirty, "{a:?}");
+        let h = info(&report, &detached);
+        assert!(h.branch.is_none() && !h.merged, "{h:?}");
+    }
+
+    #[test]
+    fn report_marks_live_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repo_with_identity(dir.path());
+        let wt = dir.path().join("app-feat");
+        add_worktree(&repo, &wt, "feat").unwrap();
+        let other = dir.path().join("app-other");
+        add_worktree(&repo, &other, "other").unwrap();
+        let report = worktree_report(&repo, &[wt.join("sub"), repo.clone()]);
+        assert!(info(&report, &wt).live_session);
+        assert!(!info(&report, &other).live_session);
+    }
+
+    #[test]
+    fn report_empty_for_non_repo() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(worktree_report(dir.path(), &[]).is_empty());
     }
 
     #[test]
