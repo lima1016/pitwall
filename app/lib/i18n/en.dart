@@ -729,7 +729,7 @@ class EnStrings extends Strings {
   @override
   final petDelete = 'Delete';
   @override
-  String petDeleteConfirm(String name) => 'Delete the pet "$name"? Only the copies pitwall keeps are deleted. Your original SVG files stay where they are.';
+  String petDeleteConfirm(String name) => 'Delete the pet "$name"?';
   @override
   final petSlots = 'Per-state images';
   @override

@@ -166,8 +166,9 @@ void main() {
 
   testWidgets('알림: 켬·끔을 바꿀 수 있고 앱 설정에 저장된다. 처음 값은 config.toml, 없으면 켬', (tester) async {
     config.writeAsStringSync('[notifications]\nneeds_permission = false\ndone = true\n');
-    final settingsJson = File('${dir.path}${Platform.pathSeparator}app_settings.json');
-    final store = SettingsStore(settingsJson);
+    // 파일 쓰기는 app_settings_test가 본다. 여기서는 저장 호출만 기록한다 (실제 파일을 읽고 쓰면
+    // Windows에서 바꿔치기와 읽기가 겹쳐 전체 실행 중 가끔 실패한다).
+    final store = _MemoryStore();
     await pumpApp(tester);
     final context = tester.element(find.byKey(const ValueKey('topbar-settings')));
     showSettingsDialog(
@@ -186,16 +187,9 @@ void main() {
     expect(seg('done').value, isTrue);
     expect(find.text(ko.settingsNotifyHint), findsOneWidget);
 
-    await tester.runAsync(() async {
-      await tester.tap(find.byKey(const ValueKey('notify-done-off')));
-      await tester.pump();
-      await tester.tap(find.byKey(const ValueKey('notify-needs_permission-on')));
-      await tester.pump();
-      // 저장은 실제 파일 쓰기라 끝날 때까지 기다린다 (전체 실행처럼 느릴 때도).
-      for (var i = 0; i < 200 && store.loadNotifyOverrides().length < 2; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
-    });
+    await tester.tap(find.byKey(const ValueKey('notify-done-off')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('notify-needs_permission-on')));
     await tester.pump();
     expect(seg('done').value, isFalse);
     expect(seg('needs_permission').value, isTrue);
@@ -283,4 +277,16 @@ void main() {
 class _OwnedSupervisor extends FakeSupervisor {
   @override
   bool get ownsServer => true;
+}
+
+/// 알림 켬/끔을 메모리에만 두는 앱 설정.
+class _MemoryStore extends SettingsStore {
+  _MemoryStore() : super(null);
+  final _notify = <String, bool>{};
+
+  @override
+  Map<String, bool> loadNotifyOverrides() => {..._notify};
+
+  @override
+  Future<void> saveNotifyOverride(String key, bool on) async => _notify[key] = on;
 }
