@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SignPath artifact configuration for the Windows release (DESIGN.md "코드 서명").
+  The release workflow uploads the unpacked dist/pitwall folder with actions/upload-artifact,
+  which wraps it in a zip. Only pitwall's own binaries are signed. Third-party files
+  (flutter_windows.dll, VC++ runtime DLLs) are shipped as they are.
+  Keep this file in sync with the artifact configuration in the SignPath project.
+-->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <zip-file>
+    <pe-file-set>
+      <include path="pitwall.exe" />
+      <include path="pitwall_app.exe" />
+      <for-each>
+        <authenticode-sign />
+      </for-each>
+    </pe-file-set>
+  </zip-file>
+</artifact-configuration>
