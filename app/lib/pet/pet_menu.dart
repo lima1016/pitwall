@@ -1,6 +1,6 @@
 // 펫 관리 (DESIGN.md 8.1 "펫 (앱)" 관리). 사이드바 아래쪽 펫 빠른 패널(pet_quick.dart, #30)에만 있다
 // (예전 상단 바 버튼·펫 창, M6.0 설정 창 "펫" 칸은 없앴다).
-// 켜기/끄기, 위치, 크기, 말풍선, 펫 목록(고르기·이름 바꾸기·삭제), 상태별 그림, [SVG 가져오기…].
+// 켜기/끄기, 크기, 흐리게, 말풍선, 펫 목록(고르기·이름 바꾸기·삭제), 상태별 그림, [SVG 가져오기…].
 
 import 'package:material_ui/material_ui.dart';
 
@@ -8,15 +8,10 @@ import '../i18n/strings.dart';
 import '../theme/tokens.dart';
 import '../ui/common.dart';
 import '../ui/dialog_kit.dart';
-import '../ui/sidebar.dart' show Sidebar;
 import 'pet_controller.dart';
 import 'pet_figure.dart';
-import 'pet_overlay.dart';
 import 'pet_settings.dart';
 import 'pet_svg.dart' show petSvgHardLimitBytes;
-
-/// 사이드바 위치에서 펫이 보이는 최대 크기(사이드바 폭 - 양쪽 여백).
-final int _sidebarCap = (Sidebar.width - petEdge * 2).toInt();
 
 String petSlotLabel(PetSlot s) => switch (s) {
   PetSlot.base => L.petSlotBase,
@@ -90,72 +85,28 @@ class _PetSettingsPaneState extends State<PetSettingsPane> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Row(
-                        children: [
-                          SizedBox(width: 88, child: FieldLabel(L.petPosition)),
-                          // 설정 창 본문이 좁으면(영어, 작은 창) 줄여 그린다.
-                          Flexible(
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              alignment: Alignment.centerLeft,
-                              child: _Segment<PetPosition>(
-                                value: s.position,
-                                options: [
-                                  (PetPosition.sidebar, L.petPosSidebar, Icons.view_sidebar_outlined),
-                                  (PetPosition.corner, L.petPosCorner, Icons.south_east),
-                                  (PetPosition.free, L.petPosFree, Icons.open_with),
-                                ],
-                                onChanged: pet.setPosition,
-                              ),
-                            ),
-                          ),
-                        ],
+                      _SliderRow(
+                        sliderKey: const ValueKey('pet-size'),
+                        label: L.petSize,
+                        min: minPetSize.toDouble(),
+                        max: maxPetSize.toDouble(),
+                        divisions: (maxPetSize - minPetSize) ~/ 8,
+                        value: s.size.toDouble(),
+                        text: L.petSizeValue(s.size),
+                        onChanged: (v) => pet.setSize(v.round()),
                       ),
-                      const SizedBox(height: S.s2),
-                      Row(
-                        children: [
-                          SizedBox(width: 88, child: FieldLabel(L.petSize)),
-                          Expanded(
-                            child: SliderTheme(
-                              data: SliderThemeData(
-                                activeTrackColor: p.accent,
-                                inactiveTrackColor: p.line,
-                                thumbColor: p.accent,
-                                overlayColor: p.ring.withValues(alpha: 0.2),
-                                trackHeight: 3,
-                                activeTickMarkColor: const Color(0x00000000),
-                                inactiveTickMarkColor: const Color(0x00000000),
-                              ),
-                              child: Slider(
-                                key: const ValueKey('pet-size'),
-                                min: minPetSize.toDouble(),
-                                max: maxPetSize.toDouble(),
-                                divisions: (maxPetSize - minPetSize) ~/ 8,
-                                value: s.size.toDouble(),
-                                label: L.petSizeValue(s.size),
-                                onChanged: (v) => pet.setSize(v.round()),
-                              ),
-                            ),
-                          ),
-                          SizedBox(
-                            width: 48,
-                            child: Text(
-                              L.petSizeValue(s.size),
-                              textAlign: TextAlign.right,
-                              style: F.code(size: 12, color: p.fg2),
-                            ),
-                          ),
-                        ],
+                      const SizedBox(height: S.s1),
+                      // 펫 그림만 흐리게 (말풍선은 그대로). 0%면 원래대로.
+                      _SliderRow(
+                        sliderKey: const ValueKey('pet-fade'),
+                        label: L.petFade,
+                        min: 0,
+                        max: maxPetFade,
+                        divisions: (maxPetFade * 20).round(),
+                        value: s.fade,
+                        text: L.petFadeValue((s.fade * 100).round()),
+                        onChanged: pet.setFade,
                       ),
-                      if (s.position == PetPosition.sidebar && s.size > _sidebarCap)
-                        Padding(
-                          key: const ValueKey('pet-size-cap'),
-                          padding: const EdgeInsets.only(left: 88, top: S.s1),
-                          child: Text(
-                            L.petSizeSidebarCap(_sidebarCap),
-                            style: F.text(size: 11, color: p.muted),
-                          ),
-                        ),
                       const SizedBox(height: S.s2),
                       _ToggleRow(
                         key: const ValueKey('pet-bubble-toggle'),
@@ -263,56 +214,6 @@ class _ToggleRow extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-/// 테마 전환과 같은 모양의 작은 세그먼트 컨트롤.
-class _Segment<T> extends StatelessWidget {
-  const _Segment({required this.value, required this.options, required this.onChanged});
-  final T value;
-  final List<(T, String, IconData?)> options;
-  final ValueChanged<T> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.pal;
-    return Container(
-      padding: const EdgeInsets.all(2),
-      decoration: BoxDecoration(
-        color: p.fillHover,
-        borderRadius: BorderRadius.circular(R.pill),
-        border: Border.all(color: p.line),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final (v, label, icon) in options)
-            PwPressable(
-              key: ValueKey('pet-seg-$v'),
-              onPressed: () => onChanged(v),
-              selected: v == value,
-              semanticLabel: label,
-              color: v == value ? p.surface : const Color(0x00000000),
-              borderColor: v == value ? p.line : null,
-              radius: R.pill,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (icon != null) ...[
-                    Icon(icon, size: 13, color: v == value ? p.accent : p.muted),
-                    const SizedBox(width: S.s1),
-                  ],
-                  Text(
-                    label,
-                    style: F.text(size: 12, weight: v == value ? 590 : 400, color: v == value ? p.fg : p.muted),
-                  ),
-                ],
-              ),
-            ),
-        ],
-      ),
     );
   }
 }
@@ -519,4 +420,62 @@ class _RenameDialogState extends State<_RenameDialog> {
       ],
     ),
   );
+}
+
+/// 이름 칸(88px) + 슬라이더 + 값 글자 한 줄. [sliderKey]는 슬라이더에 붙는다.
+class _SliderRow extends StatelessWidget {
+  const _SliderRow({
+    required this.sliderKey,
+    required this.label,
+    required this.min,
+    required this.max,
+    required this.divisions,
+    required this.value,
+    required this.text,
+    required this.onChanged,
+  });
+  final Key sliderKey;
+  final String label;
+  final double min;
+  final double max;
+  final int divisions;
+  final double value;
+  final String text;
+  final ValueChanged<double> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Row(
+      children: [
+        SizedBox(width: 88, child: FieldLabel(label)),
+        Expanded(
+          child: SliderTheme(
+            data: SliderThemeData(
+              activeTrackColor: p.accent,
+              inactiveTrackColor: p.line,
+              thumbColor: p.accent,
+              overlayColor: p.ring.withValues(alpha: 0.2),
+              trackHeight: 3,
+              activeTickMarkColor: const Color(0x00000000),
+              inactiveTickMarkColor: const Color(0x00000000),
+            ),
+            child: Slider(
+              key: sliderKey,
+              min: min,
+              max: max,
+              divisions: divisions,
+              value: value.clamp(min, max).toDouble(),
+              label: text,
+              onChanged: onChanged,
+            ),
+          ),
+        ),
+        SizedBox(
+          width: 48,
+          child: Text(text, textAlign: TextAlign.right, style: F.code(size: 12, color: p.fg2)),
+        ),
+      ],
+    );
+  }
 }

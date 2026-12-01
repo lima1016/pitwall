@@ -310,17 +310,18 @@ void main() {
       expect(json['future'], {'x': 1});
     });
 
-    test('크기·위치·켜기 설정은 저장된다', () async {
+    test('크기·자리·흐리게·켜기 설정은 저장된다', () async {
       pet.setSize(999);
       expect(pet.settings.size, 320);
       pet.setSize(200);
-      pet.setPosition(PetPosition.corner);
+      pet.setPlace(0.2, 0.7);
+      pet.setFade(0.5);
       pet.setEnabled(false);
       expect(pet.settings.size, 200);
       await pet.saved;
       final back = store.load();
       expect(back.size, 200);
-      expect(back.position, PetPosition.corner);
+      expect((back.x, back.y, back.fade), (0.2, 0.7, 0.5));
       expect(back.enabled, isFalse);
     });
   });

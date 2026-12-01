@@ -677,19 +677,11 @@ class KoStrings extends Strings {
   @override
   final petEnabledHint = '세션 상태에 따라 움직이는 작은 펫. 펫 자리를 눌러도 아래 화면이 그대로 반응합니다.';
   @override
-  final petPosition = '위치';
-  @override
-  final petPosSidebar = '사이드바 아래';
-  @override
-  final petPosCorner = '오른쪽 아래';
-  @override
-  final petPosFree = '직접 놓기';
-  @override
   final petDragHint = '끌어서 옮기기 · 오른쪽 클릭: 펫 설정';
   @override
   final petSize = '크기';
   @override
-  String petSizeSidebarCap(int px) => '사이드바 아래에서는 사이드바 폭에 맞춰 ${px}px로 보입니다.';
+  final petFade = '흐리게';
   @override
   final petBubble = '대기 말풍선';
   @override

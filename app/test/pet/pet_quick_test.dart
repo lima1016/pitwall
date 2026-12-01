@@ -99,9 +99,10 @@ void main() {
   testWidgets('패널에서 바꾼 값은 바로 펫 컨트롤러에 들어가고 패널은 열린 채', (tester) async {
     final pet = await pumpWithPet(tester);
     await openPanel(tester);
-    await tester.tap(find.byKey(const ValueKey('pet-seg-PetPosition.corner')));
+    expect(find.byKey(const ValueKey('pet-seg-PetPosition.corner')), findsNothing, reason: '위치 선택은 없다(끌어서 놓는다)');
+    await tester.drag(find.byKey(const ValueKey('pet-fade')), const Offset(60, 0));
     await settle(tester);
-    expect(pet.settings.position, PetPosition.corner);
+    expect(pet.settings.fade, greaterThan(0));
     await tester.tap(find.descendant(of: find.byKey(const ValueKey('pet-bubble-toggle')), matching: find.byType(Switch)));
     await settle(tester);
     expect(pet.settings.bubble, isFalse);
