@@ -71,7 +71,7 @@ class EnStrings extends Strings {
   final originObserved = 'Started outside pitwall';
 
   @override
-  final focusNewTab = 'New session (start in the main folder)';
+  final focusNewTab = 'New session (start now in a new worktree)';
   @override
   final detailWorkspace = 'Workspace';
   @override
@@ -99,7 +99,7 @@ class EnStrings extends Strings {
   @override
   final focusTabs = 'Sessions in this project';
   @override
-  final focusTabHint = 'Alt+← / Alt+→ previous / next session · j / k waiting sessions';
+  final focusTabHint = 'Ctrl+Alt+J / K next / previous waiting session · outside the terminal, Alt+← / → previous / next tab';
   @override
   final splitRight = 'Split right';
   @override
@@ -119,9 +119,9 @@ class EnStrings extends Strings {
   @override
   final paneStartTitle = 'Start a new session';
   @override
-  final paneQuickStart = 'Start now (main folder)';
+  final paneQuickStart = 'Start now (new worktree)';
   @override
-  final paneQuickStartTip = 'Start Claude in the main folder with no prompt and open it in this pane';
+  final paneQuickStartTip = 'Start Claude in a new worktree (auto branch name) with no prompt and open it in this pane';
   @override
   final paneNewWorktree = 'New worktree…';
   @override
@@ -388,7 +388,7 @@ class EnStrings extends Strings {
   @override
   String projectsRemoveFailed(String m) => 'Could not remove the project: $m';
   @override
-  String projectsQuickStart(String name) => 'Start Claude in $name now';
+  String projectsQuickStart(String name) => '$name: start Claude now in a new worktree';
   @override
   String projectsMore(String name) => 'More actions for $name';
   @override
@@ -673,7 +673,7 @@ class EnStrings extends Strings {
   @override
   final projectHomeQuickStart = 'Start now';
   @override
-  final projectHomeQuickStartTip = 'Start Claude in the main folder with no prompt';
+  final projectHomeQuickStartTip = 'Start Claude in a new worktree (auto branch name) with no prompt';
   @override
   final projectHomeNewWorktreeTip = 'Open the new session dialog to choose the branch, location and first prompt';
 
@@ -994,6 +994,43 @@ class EnStrings extends Strings {
   String ago(Duration d) => '${_unit(d)} ago';
   @override
   String elapsedFor(Duration d) => 'for ${_unit(d)}';
+
+  // 2026-12-01 UX polish (DESIGN.md 8.1)
+  @override
+  final codeExpand = 'Show all';
+  @override
+  final codeCollapse = 'Collapse';
+  @override
+  String afterAnswerNext(String name) => 'Next waiting: $name';
+  @override
+  String afterAnswerBack(String name) => 'Back to $name';
+  @override
+  final hooksSidebarMissing = 'Hooks not connected';
+  @override
+  final hooksSidebarOutdated = 'Hook path outdated';
+  @override
+  final projectsMainFolderMenu = 'Start in the main folder';
+  @override
+  final unseenDone = 'Newly finished (not opened yet)';
+  @override
+  final clearFinished = 'Clear finished';
+  @override
+  final clearFinishedTitle = 'Clear finished sessions?';
+  @override
+  String clearFinishedBody(int n) =>
+      'Remove $n finished session${n == 1 ? '' : 's'} (ended, failed, stopped) from the board. Idle and running sessions stay.';
+  @override
+  String treeEnded(int n) => '$n finished';
+  @override
+  final quickPlaceholder = 'Find a session, project or branch';
+  @override
+  final quickEmpty = 'No matches.';
+  @override
+  final quickKindSession = 'Session';
+  @override
+  final quickKindProject = 'Project';
+  @override
+  final quickKindBranch = 'Branch';
 
   @override
   String status(Status s) => switch (s) {

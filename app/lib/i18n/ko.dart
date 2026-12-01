@@ -66,7 +66,7 @@ class KoStrings extends Strings {
   final originObserved = 'pitwall 밖에서 시작';
 
   @override
-  final focusNewTab = '새 세션 (메인 폴더에서 바로 시작)';
+  final focusNewTab = '새 세션 (새 worktree로 바로 시작)';
   @override
   final detailWorkspace = '작업 위치';
   @override
@@ -94,7 +94,7 @@ class KoStrings extends Strings {
   @override
   final focusTabs = '같은 프로젝트 세션';
   @override
-  final focusTabHint = 'Alt+← / Alt+→ 이전·다음 세션 · j / k 대기 세션';
+  final focusTabHint = 'Ctrl+Alt+J / K 다음·이전 대기 세션 · 터미널 밖에서 Alt+← / → 이전·다음 탭';
   @override
   final splitRight = '오른쪽으로 나누기';
   @override
@@ -114,9 +114,9 @@ class KoStrings extends Strings {
   @override
   final paneStartTitle = '새 세션 시작';
   @override
-  final paneQuickStart = '바로 시작 (메인 폴더)';
+  final paneQuickStart = '바로 시작 (새 worktree)';
   @override
-  final paneQuickStartTip = '메인 폴더에서 첫 지시 없이 Claude를 시작해 이 칸에 엽니다';
+  final paneQuickStartTip = '새 worktree(브랜치 이름 자동)에서 첫 지시 없이 Claude를 시작해 이 칸에 엽니다';
   @override
   final paneNewWorktree = '새 worktree로…';
   @override
@@ -377,7 +377,7 @@ class KoStrings extends Strings {
   @override
   String projectsRemoveFailed(String m) => '프로젝트를 등록 해제하지 못했습니다: $m';
   @override
-  String projectsQuickStart(String name) => '$name에서 Claude 바로 시작';
+  String projectsQuickStart(String name) => '$name: 새 worktree에서 Claude 바로 시작';
   @override
   String projectsMore(String name) => '$name 더보기';
   @override
@@ -655,7 +655,7 @@ class KoStrings extends Strings {
   @override
   final projectHomeQuickStart = '바로 시작';
   @override
-  final projectHomeQuickStartTip = '메인 폴더에서 첫 지시 없이 Claude를 시작합니다';
+  final projectHomeQuickStartTip = '새 worktree(브랜치 이름 자동)에서 첫 지시 없이 Claude를 시작합니다';
   @override
   final projectHomeNewWorktreeTip = '새 세션 창을 열어 브랜치·작업 위치·첫 지시를 정합니다';
 
@@ -968,6 +968,42 @@ class KoStrings extends Strings {
   String ago(Duration d) => '${_unit(d)} 전';
   @override
   String elapsedFor(Duration d) => '${_unit(d)}째';
+
+  // 2026-12-01 UX 다듬기 (DESIGN.md 8.1)
+  @override
+  final codeExpand = '전체 보기';
+  @override
+  final codeCollapse = '접기';
+  @override
+  String afterAnswerNext(String name) => '다음 대기: $name';
+  @override
+  String afterAnswerBack(String name) => '이전 세션: $name';
+  @override
+  final hooksSidebarMissing = 'hook 미연결';
+  @override
+  final hooksSidebarOutdated = 'hook 경로 낡음';
+  @override
+  final projectsMainFolderMenu = '메인 폴더에서 시작';
+  @override
+  final unseenDone = '새로 끝남 (아직 열어 보지 않음)';
+  @override
+  final clearFinished = '끝난 세션 지우기';
+  @override
+  final clearFinishedTitle = '끝난 세션을 지울까요?';
+  @override
+  String clearFinishedBody(int n) => '끝난 세션 $n개(종료됨·실패·중지됨)를 보드에서 지웁니다. 응답 완료 세션과 실행 중인 세션은 그대로 둡니다.';
+  @override
+  String treeEnded(int n) => '끝난 $n개';
+  @override
+  final quickPlaceholder = '세션·프로젝트·브랜치 찾기';
+  @override
+  final quickEmpty = '맞는 항목이 없습니다.';
+  @override
+  final quickKindSession = '세션';
+  @override
+  final quickKindProject = '프로젝트';
+  @override
+  final quickKindBranch = '브랜치';
 
   @override
   String status(Status s) => switch (s) {

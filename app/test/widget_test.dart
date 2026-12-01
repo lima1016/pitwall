@@ -247,7 +247,8 @@ void main() {
     expect(find.descendant(of: card, matching: find.text(ko.status(Status.working))), findsOneWidget);
     expect(find.descendant(of: card, matching: find.text('Bash')), findsOneWidget);
     expect(find.descendant(of: card, matching: find.text('cargo test')), findsOneWidget);
-    expect(find.text('테스트 돌려줘'), findsNothing);
+    // 2026-12-01: 마지막 지시 앞부분은 제목 아래 부제로 보인다 (같은 폴더 세션 구별).
+    expect(find.descendant(of: card, matching: find.text('테스트 돌려줘')), findsOneWidget);
   });
 
   testWidgets('답할 수 있는 권한 요청: 카드에 [허용] [거부]. 누르기 전엔 0건, 누르면 정확히 1건', (tester) async {

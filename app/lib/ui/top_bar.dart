@@ -1,5 +1,6 @@
 // 상단 바 구성 (DESIGN.md 8.1 "M6.0 UI 개편" 상단 바 구성).
 // 로고 · 사이드바 접기 · [보드] [대시보드] 탭 · 여백 · 대기 인박스 · 업데이트 알약(M6.6) · 설정 · 창 버튼.
+// 찾기 자리는 없다(13장). Ctrl+K 빠른 이동은 단축키로만 연다(NewSessionShortcut, 8.1 "빠른 이동").
 // 빈 곳은 창 끌기 영역이다(TitleBar). 상단 바에 [+ 새 세션] 버튼은 없다(단축키 N만, 13장 2026-12-01).
 // 새 세션 단축키·인박스는 사용자가 누를 때만 동작하고, 권한 응답은 하지 않는다.
 
@@ -16,6 +17,7 @@ import 'add_project_dialog.dart';
 import 'common.dart' show SegmentOption, Segmented;
 import 'focus_screen.dart' show isTypingFocus;
 import 'new_session_dialog.dart';
+import 'quick_switcher.dart';
 import 'title_bar.dart';
 import 'update_dialog.dart';
 
@@ -212,11 +214,16 @@ class _NewSessionShortcutState extends State<NewSessionShortcut> {
     super.dispose();
   }
 
+  /// `N` 새 세션, `Ctrl+K` 빠른 이동 (DESIGN.md 8.1 "빠른 이동"). 둘 다 포커스가 터미널·입력칸이면 양보한다:
+  /// 터미널의 `Ctrl+K`는 Claude Code의 "줄 끝까지 지우기"라 가로채지 않는다.
   bool _onKey(KeyEvent e) {
-    if (!mounted || !NewSessionShortcut.isNewSessionKey(e, HardwareKeyboard.instance)) return false;
+    if (!mounted) return false;
+    final kb = HardwareKeyboard.instance;
+    final quick = isQuickSwitchKey(e, kb);
+    if (!quick && !NewSessionShortcut.isNewSessionKey(e, kb)) return false;
     if (isTypingFocus(FocusManager.instance.primaryFocus) || !_live(widget.controller)) return false;
     if (!(ModalRoute.of(context)?.isCurrent ?? true)) return false;
-    openNewSession(context, widget.controller);
+    quick ? showQuickSwitcher(context, widget.controller) : openNewSession(context, widget.controller);
     return true;
   }
 

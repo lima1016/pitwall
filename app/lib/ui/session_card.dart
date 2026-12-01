@@ -20,6 +20,17 @@ import 'permission_actions.dart';
   return (activity.substring(0, i), activity.substring(i + 2));
 }
 
+/// 마지막 지시(`last_prompt`)의 앞부분 한 줄 (DESIGN.md 8.1 "세션 구별", 2026-12-01). 같은 폴더 세션은 이름
+/// ("폴더 · id 8자")만으로 구별하기 어려워 카드 부제·탭에 쓴다. 공백을 한 칸으로 줄이고 [max]자를 넘으면 말줄임.
+/// 비었으면 null.
+String? promptSnippet(String? prompt, {int max = 80}) {
+  if (prompt == null) return null;
+  final one = prompt.replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (one.isEmpty) return null;
+  final chars = one.characters;
+  return chars.length <= max ? one : '${chars.take(max).toString()}…';
+}
+
 /// 대기·작업 중 카드. 완료 묶음은 [SessionRow].
 class SessionCard extends StatelessWidget {
   const SessionCard({
@@ -62,7 +73,21 @@ class SessionCard extends StatelessWidget {
       Row(
         children: [
           Expanded(
-            child: Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 13.5, weight: 590, color: p.fg)),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 13.5, weight: 590, color: p.fg)),
+                // 부제: 마지막 지시 앞부분 (같은 폴더 세션 구별).
+                if (promptSnippet(s.lastPrompt) case final hint?)
+                  Text(
+                    hint,
+                    key: ValueKey('card-prompt-${s.key}'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: F.text(size: 12, color: p.muted),
+                  ),
+              ],
+            ),
           ),
           const SizedBox(width: S.s2),
           Flexible(child: StatusPill(s.status)),
@@ -163,19 +188,24 @@ class _CardSurfaceState extends State<_CardSurface> {
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: Container(
-          margin: widget.hot ? const EdgeInsets.all(4) : EdgeInsets.zero,
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: p.surface,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: border),
-            boxShadow: widget.hot ? [BoxShadow(color: p.hotBg, spreadRadius: 4)] : null,
+      // 키보드로도 연다 (Tab, Enter/Space). 안쪽 버튼은 따로 포커스를 받는다.
+      child: PwFocusable(
+        onActivate: widget.onTap,
+        builder: (context, focused) => GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: Container(
+            margin: widget.hot ? const EdgeInsets.all(4) : EdgeInsets.zero,
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: p.surface,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: border),
+              boxShadow: widget.hot ? [BoxShadow(color: p.hotBg, spreadRadius: 4)] : null,
+            ),
+            foregroundDecoration: focused ? focusRing(context, 10) : null,
+            child: widget.child,
           ),
-          child: widget.child,
         ),
       ),
     );
@@ -332,7 +362,7 @@ class _AskBox extends StatelessWidget {
   }
 }
 
-/// 명령 코드 블록 (`termBg`, mono). 카드에서는 한 줄 말줄임, 검사 패널에서는 줄바꿈.
+/// 명령 코드 블록 (`termBg`, mono). 카드에서는 한 줄 말줄임 + 넘치면 [전체 보기], 검사 패널에서는 줄바꿈.
 class CommandBlock extends StatelessWidget {
   const CommandBlock(this.text, {super.key, this.wrap = false});
   final String text;
@@ -341,6 +371,7 @@ class CommandBlock extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
+    final style = F.code(size: 12, color: p.fg);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
       decoration: BoxDecoration(
@@ -348,13 +379,7 @@ class CommandBlock extends StatelessWidget {
         borderRadius: BorderRadius.circular(R.sm),
         border: Border.all(color: p.line),
       ),
-      child: Text(
-        text,
-        maxLines: wrap ? null : 1,
-        softWrap: wrap,
-        overflow: wrap ? null : TextOverflow.ellipsis,
-        style: F.code(size: 12, color: p.fg),
-      ),
+      child: wrap ? Text(text, style: style) : ExpandableCode(text: text, style: style),
     );
   }
 }
@@ -371,6 +396,7 @@ class SessionRow extends StatefulWidget {
     this.first = false,
     this.now,
     this.live,
+    this.unseen = false,
   });
   final Session session;
   final String? projectName;
@@ -378,6 +404,9 @@ class SessionRow extends StatefulWidget {
   final bool dismissing;
   final VoidCallback onDismiss;
   final bool first;
+
+  /// 끝났는데 아직 열어 보지 않았다: 이름 뒤에 점.
+  final bool unseen;
   final DateTime? now;
 
   /// 있으면 시간 글자는 활동 글자만 바뀐 갱신에 줄 전체 없이 다시 그린다 (DESIGN.md M6.7).
@@ -394,90 +423,106 @@ class _SessionRowState extends State<SessionRow> {
   Widget build(BuildContext context) {
     final p = context.pal;
     final s = widget.session;
-    final Widget icon = switch (s.status) {
-      Status.idle || Status.ended => Icon(Icons.check, size: 14, color: p.ok),
-      Status.failed => Icon(Icons.error_outline, size: 14, color: p.bad),
-      Status.stopped => Icon(Icons.stop_circle_outlined, size: 14, color: p.muted),
-      final st => Center(
-        child: Container(width: 6, height: 6, decoration: BoxDecoration(color: p.status(st), shape: BoxShape.circle)),
-      ),
-    };
+    final Widget icon = StatusGlyph(s.status);
     final meta = [widget.projectName ?? L.projectsUnclassified, ?s.branch, if (s.stale) L.cardStale].join(' · ');
     final muted = F.text(size: 12, color: p.muted);
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onOpen,
-        child: Container(
-          height: 40,
-          padding: const EdgeInsets.symmetric(horizontal: 14),
-          decoration: BoxDecoration(
-            color: _hover ? p.fillHover : const Color(0x00000000),
-            border: widget.first ? null : Border(top: BorderSide(color: p.line)),
-          ),
-          child: LayoutBuilder(
-            builder: (context, box) {
-              final wide = box.maxWidth >= 520;
-              return Row(
-                children: [
-                  SizedBox(width: 18, child: icon),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    flex: 3,
-                    child: Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 13, color: p.fg2)),
-                  ),
-                  if (wide) ...[
+      child: PwFocusable(
+        onActivate: widget.onOpen,
+        builder: (context, focused) => GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onOpen,
+          child: Container(
+            height: 40,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            decoration: BoxDecoration(
+              color: _hover ? p.fillHover : const Color(0x00000000),
+              border: widget.first ? null : Border(top: BorderSide(color: p.line)),
+            ),
+            foregroundDecoration: focused ? focusRing(context, R.xs) : null,
+            child: LayoutBuilder(
+              builder: (context, box) {
+                final wide = box.maxWidth >= 520;
+                return Row(
+                  children: [
+                    SizedBox(width: 18, child: icon),
                     const SizedBox(width: 12),
                     Expanded(
-                      flex: 2,
-                      child: Text(meta, maxLines: 1, overflow: TextOverflow.ellipsis, style: muted),
-                    ),
-                  ],
-                  const SizedBox(width: 12),
-                  Flexible(
-                    flex: 1,
-                    child: Text(
-                      L.status(s.status),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: muted,
-                    ),
-                  ),
-                  if (wide)
-                    LiveSession(
-                      session: s,
-                      controller: widget.live,
-                      builder: (context, s) {
-                        final at = s.updatedAt;
-                        if (at == null) return const SizedBox.shrink();
-                        return Padding(
-                          padding: const EdgeInsets.only(left: 12),
-                          child: SizedBox(
-                            width: 72,
-                            child: Text(
-                              L.ago((widget.now ?? DateTime.now()).difference(at)),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.right,
-                              style: muted,
+                      flex: 3,
+                      child: Row(
+                        children: [
+                          Flexible(
+                            child: _withPromptTip(
+                              s,
+                              Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 13, color: p.fg2)),
                             ),
                           ),
-                        );
-                      },
+                          if (widget.unseen) ...[
+                            const SizedBox(width: 6),
+                            UnseenDot(key: ValueKey('unseen-${s.key}')),
+                          ],
+                        ],
+                      ),
                     ),
-                  if (s.status.isFinished) ...[
-                    const SizedBox(width: 6),
-                    PwIconButton(icon: Icons.close, tooltip: L.sessionDismiss, onPressed: widget.dismissing ? null : widget.onDismiss),
+                    if (wide) ...[
+                      const SizedBox(width: 12),
+                      Expanded(
+                        flex: 2,
+                        child: Text(meta, maxLines: 1, overflow: TextOverflow.ellipsis, style: muted),
+                      ),
+                    ],
+                    const SizedBox(width: 12),
+                    Flexible(
+                      flex: 1,
+                      child: Text(
+                        L.status(s.status),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: muted,
+                      ),
+                    ),
+                    if (wide)
+                      LiveSession(
+                        session: s,
+                        controller: widget.live,
+                        builder: (context, s) {
+                          final at = s.updatedAt;
+                          if (at == null) return const SizedBox.shrink();
+                          return Padding(
+                            padding: const EdgeInsets.only(left: 12),
+                            child: SizedBox(
+                              width: 72,
+                              child: Text(
+                                L.ago((widget.now ?? DateTime.now()).difference(at)),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.right,
+                                style: muted,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    if (s.status.isFinished) ...[
+                      const SizedBox(width: 6),
+                      PwIconButton(icon: Icons.close, tooltip: L.sessionDismiss, onPressed: widget.dismissing ? null : widget.onDismiss),
+                    ],
                   ],
-                ],
-              );
-            },
+                );
+              },
+            ),
           ),
         ),
       ),
     );
   }
 }
+
+/// 이름 위에 마우스를 올리면 마지막 지시 앞부분을 툴팁으로 (없으면 그대로).
+Widget _withPromptTip(Session s, Widget child) => switch (promptSnippet(s.lastPrompt, max: 200)) {
+  final hint? => Tooltip(message: hint, waitDuration: const Duration(milliseconds: 500), child: child),
+  null => child,
+};

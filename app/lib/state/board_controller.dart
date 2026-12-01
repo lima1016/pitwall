@@ -25,6 +25,7 @@ import '../i18n/strings.dart';
 import 'board_state.dart';
 import 'file_tree.dart' show mentionText;
 import 'focus_nav.dart';
+import 'launch_form.dart' show defaultBranch;
 import 'memory_revisions.dart';
 import 'project_nav.dart';
 import 'split_layout.dart';
@@ -244,7 +245,40 @@ class BoardController extends ChangeNotifier {
     next == null ? closeSession() : openSession(next);
   }
 
+  // ---- 권한에 답한 뒤 갈 곳 (DESIGN.md 8.1 "답한 뒤 칩", 2026-12-01). 앱 메모리에만 둔다. ----
+
+  /// 지금 세션 바로 전에 크게 보던 세션 key. 보드에서 열었으면 null.
+  String? _previousKey;
+
+  /// 크게 보기에서 권한에 답한 세션 key. 다른 세션으로 옮기면 지운다.
+  String? _answeredKey;
+
+  /// 크게 보기 권한 상자에서 [허용]/[거부]를 누른 직후 화면이 부른다. 지금 세션일 때만 기억한다.
+  void noteAnswered(Session s) {
+    if (s.key != _focusKey || _answeredKey == s.key) return;
+    _answeredKey = s.key;
+    _notify(shell: false);
+  }
+
+  /// 답한 뒤 칩이 가리킬 세션: 다른 대기 세션이 있으면 그다음 대기 세션(`next` true),
+  /// 없으면 바로 전에 보던 세션(`next` false). 답하지 않았거나 갈 곳이 없으면 null.
+  ({Session session, bool next})? get afterAnswer {
+    final key = _answeredKey;
+    if (key == null || key != _focusKey) return null;
+    final k = nextKey(waitingKeys(board.sessions), key, 1);
+    final wait = k == null || k == key ? null : board.byKey(k);
+    if (wait != null) return (session: wait, next: true);
+    final prev = _previousKey;
+    final back = prev == null || prev == key ? null : board.byKey(prev);
+    return back == null ? null : (session: back, next: false);
+  }
+
   void _focus(Session s) {
+    _unseenDone.remove(s.key);
+    if (_focusKey != s.key) {
+      if (_focusKey != null) _previousKey = _focusKey;
+      _answeredKey = null;
+    }
     if (_projectHome != null) {
       // 빈 화면에서 시작한 세션: [← 전체 보기]가 그 프로젝트가 아니라 전체로 가게 한다.
       _projectHome = null;
@@ -261,8 +295,12 @@ class BoardController extends ChangeNotifier {
   /// 대시보드가 크게 보기보다 우선한다. 대시보드에 가도 크게 보던 세션(`focused`)은 남는다(돌아가기 칩).
   AppView get view => _view;
 
+  /// 이미 보드 쪽인데 [보드]를 다시 누르면(크게 보기·프로젝트 빈 화면) 보드로 돌아간다 ([← 전체 보기]와 같다).
   void setView(AppView v) {
-    if (v == _view) return;
+    if (v == _view) {
+      if (v == AppView.board && (_focusKey != null || _projectHome != null)) closeSession();
+      return;
+    }
     _view = v;
     _notify();
   }
@@ -372,6 +410,8 @@ class BoardController extends ChangeNotifier {
   /// 크게 보기를 닫고 보드로 ([← 전체 보기]). 분할 배치도 버린다.
   void closeSession() {
     _focusKey = null;
+    _previousKey = null;
+    _answeredKey = null;
     _lastFocused = null;
     _split = null;
     _projectHome = null;
@@ -548,11 +588,11 @@ class BoardController extends ChangeNotifier {
     _setHooks(next);
   }
 
-  /// 바뀌었을 때만 알린다. 연결 카드와 설정 창만 보므로 사이드바·상단 바(shell)는 다시 빌드하지 않는다.
+  /// 바뀌었을 때만 알린다. 사이드바 연결 줄의 "hook 미연결"도 보므로 사이드바(shell)도 다시 그린다(드물게 바뀐다).
   void _setHooks(HookStatus? s) {
     if (_disposed || s == _hooks) return;
     _hooks = s;
-    _notify(shell: false);
+    _notify();
   }
 
   /// 설치하면 바뀔 내용. 실패면 던진다(대화상자가 문구를 보인다).
@@ -580,12 +620,44 @@ class BoardController extends ChangeNotifier {
   @visibleForTesting
   void debugSetHooks(HookStatus? s) => _setHooks(s);
 
+  // ---- 확인하지 않은 완료 (DESIGN.md 8.1 "완료 표시", 2026-12-01). 앱 메모리에만 둔다. ----
+
+  final _unseenDone = <String>{};
+
+  /// 작업 중·대기에서 완료(`idle`/`ended`)나 실패로 바뀌었는데 그 뒤로 열어 보지 않은 세션.
+  bool isUnseenDone(Session s) => _unseenDone.contains(s.key);
+
+  /// 지금 크게 보기(분할이면 어느 칸이든)로 보고 있는 세션.
+  bool _visibleNow(String key) {
+    if (_focusKey == null || _view != AppView.board) return false;
+    final layout = _split;
+    return key == _focusKey || (layout != null && layout.paneOf(key) != null);
+  }
+
+  void _trackDone(Status? before, Session after) {
+    if (before == null) return;
+    final wasBusy = before == Status.working || before == Status.starting || before.isWaiting;
+    final done = after.status == Status.idle || after.status == Status.ended || after.status == Status.failed;
+    if (wasBusy && done && !_visibleNow(after.key)) {
+      _unseenDone.removeWhere((k) => board.byKey(k) == null);
+      _unseenDone.add(after.key);
+    } else if (!done) {
+      _unseenDone.remove(after.key);
+    }
+  }
+
+  /// 위젯 테스트용: `/ws`로 온 것처럼 이벤트를 적용한다.
+  @visibleForTesting
+  void debugApplyLive(BoardEvent e) => _applyLive(e);
+
   void _applyLive(BoardEvent e) {
     final before = e is SessionUpserted ? board.byId(e.session.id) : null;
+    final prevStatus = e is SessionUpserted ? board.byKey(e.session.key)?.status : null;
     final activityOnly = e is SessionUpserted && before != null && onlyActivityChanged(before, e.session);
     // 지워진 observed 세션의 닫은 탭 기억도 버린다 (owned는 탭을 닫지 않으므로 id 교체와 상관없다).
     if (e case SessionRemoved(:final sessionId)) _closedTabs.remove(board.byId(sessionId)?.key);
     final changed = board.apply(e);
+    if (e is SessionUpserted) _trackDone(prevStatus, e.session);
     _maybeRefreshProjects();
     if (changed) {
       _checkAutoDismiss();
@@ -707,6 +779,15 @@ class BoardController extends ChangeNotifier {
     } finally {
       _dismissing.remove(key);
       _notify();
+    }
+  }
+
+  /// 보드 "완료" 묶음의 [끝난 세션 지우기] (DESIGN.md 8.1, 2026-12-01). 확인 창은 화면이 띄운다.
+  /// 끝난 세션(`ended`/`failed`/`stopped`)만 하나씩 기존 `DELETE /api/sessions/:id`로 지운다(새 API 없음).
+  /// 하나가 실패해도 나머지는 계속한다(오류 배너는 마지막 실패).
+  Future<void> dismissFinished(Iterable<Session> list) async {
+    for (final s in [...list.where((s) => s.status.isFinished)]) {
+      await dismissSession(s);
     }
   }
 
@@ -862,14 +943,39 @@ class BoardController extends ChangeNotifier {
     return s;
   }
 
-  /// [▶] 바로 시작: 메인 폴더, 첫 지시 없음. 프로젝트마다 보내는 중에는 다시 보내지 않는다. 실패는 [sidebarError].
-  Future<void> quickStart(ProjectSummary p) async {
+  /// 자동 브랜치 이름의 시각. 테스트에서 바꿔 끼운다.
+  DateTime Function() clock = DateTime.now;
+
+  /// 이 앱이 한 번 누르기 시작으로 만든 브랜치(`프로젝트 id` + 이름). 같은 초에 또 눌러도 겹치지 않게 한다.
+  final _autoBranches = <String>{};
+
+  /// 한 번 누르기 시작(사이드바 [▶], 탭 [+], 프로젝트 빈 화면·분할 칸 [바로 시작])의 요청 (DESIGN.md 8.1, 2026-12-01):
+  /// 새 worktree + 새 세션 창과 같은 자동 브랜치 이름(`session-YYYYMMDD-HHMMSS`, 현지 시각), 첫 지시 없음.
+  /// 같은 프로젝트에서 같은 이름을 이미 만들었으면 `-2`, `-3`…을 붙인다.
+  CreateSessionRequest quickRequest(String projectId) {
+    final base = defaultBranch(clock());
+    var name = base;
+    for (var n = 2; !_autoBranches.add('$projectId\n$name'); n++) {
+      name = '$base-$n';
+    }
+    return CreateSessionRequest(projectId: projectId, location: LaunchLocation.newWorktree, branch: name);
+  }
+
+  /// [▶] 바로 시작: 새 worktree(자동 브랜치), 첫 지시 없음. 프로젝트마다 보내는 중에는 다시 보내지 않는다.
+  /// 실패는 [sidebarError].
+  Future<void> quickStart(ProjectSummary p) => _quickStart(p, () => quickRequest(p.id));
+
+  /// [⋯] "메인 폴더에서 시작": 메인 폴더, 첫 지시 없음 (예전 [▶]).
+  Future<void> quickStartMain(ProjectSummary p) =>
+      _quickStart(p, () => CreateSessionRequest(projectId: p.id, location: LaunchLocation.mainFolder));
+
+  Future<void> _quickStart(ProjectSummary p, CreateSessionRequest Function() request) async {
     if (_quickStarting.contains(p.id)) return;
     _quickStarting.add(p.id);
     sidebarError = null;
     _notify();
     try {
-      await createSession(CreateSessionRequest(projectId: p.id, location: LaunchLocation.mainFolder));
+      await createSession(request());
     } on Object catch (e) {
       sidebarError = L.quickStartFailed(p.name, _failure(e));
     } finally {

@@ -112,6 +112,10 @@ void main() {
       expect(find.descendant(of: sessionRow('aaaa1111'), matching: find.text(ko.navStatus(Status.working))), findsOneWidget);
       expect(find.descendant(of: sessionRow('bbbb2222'), matching: find.text('app · bbbb2222')), findsOneWidget);
       expect(find.descendant(of: sessionRow('bbbb2222'), matching: find.text(ko.navStatus(Status.needsPermission))), findsOneWidget);
+      // 2026-12-01: 끝난 세션은 "끝난 N개" 줄로 접혀 있다. 누르면 펴진다.
+      expect(sessionRow('cccc3333'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('tree-ended-p1')));
+      await tester.pumpAndSettle();
       expect(find.descendant(of: sessionRow('cccc3333'), matching: find.text(ko.navStatus(Status.ended))), findsOneWidget);
       // 보드 순서 그대로
       expect(tester.getTopLeft(sessionRow('aaaa1111')).dy, lessThan(tester.getTopLeft(sessionRow('bbbb2222')).dy));
@@ -205,8 +209,9 @@ void main() {
       expect(c.focused?.key, 'cccc3333');
     });
 
-    testWidgets('살아 있는 세션이 없으면 빈 화면, [바로 시작]은 메인 폴더 요청 1건 후 터미널이 열린다', (tester) async {
+    testWidgets('살아 있는 세션이 없으면 빈 화면, [바로 시작]은 새 worktree 요청 1건 후 터미널이 열린다', (tester) async {
       final c = await pumpApp(tester, sessions: [session('dddd1111', project: 'p3', status: Status.ended)]);
+      c.clock = () => DateTime(2026, 12, 1, 9, 5, 7);
       await tapProject(tester, 'p3');
       expect(c.focused, isNull);
       expect(find.byKey(const ValueKey('project-home')), findsOneWidget);
@@ -214,7 +219,9 @@ void main() {
       expect(c.creates, isEmpty, reason: '누르기 전에는 아무 요청도 없다');
       await tester.tap(find.byKey(const ValueKey('home-quick-start')));
       await tester.pumpAndSettle();
-      expect(c.creates, [const CreateSessionRequest(projectId: 'p3', location: LaunchLocation.mainFolder)]);
+      expect(c.creates, [
+        const CreateSessionRequest(projectId: 'p3', location: LaunchLocation.newWorktree, branch: 'session-20261201-090507'),
+      ]);
       expect(c.focused?.key, 'new11111');
       expect(find.byKey(const ValueKey('project-home')), findsNothing);
     });
