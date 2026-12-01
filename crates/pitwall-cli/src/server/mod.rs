@@ -982,13 +982,28 @@ mod tests {
         .await;
         read_output_until(&mut watcher, &id, "3345").await;
 
-        // detach한 연결에는 그 터미널 출력이 더 오지 않는다.
+        // detach한 연결에는 detach 뒤에 친 명령의 출력이 오지 않는다.
+        // detach 전에 이미 큐에 들어간 출력(예: 7234 뒤 셸 프롬프트 "$ ")은 올 수 있으니
+        // 메시지 종류가 아니라 내용으로 본다.
+        use base64::Engine;
+        let mut after_detach = Vec::new();
         let quiet_until = tokio::time::Instant::now() + Duration::from_millis(1500);
         while let Ok(Some(Ok(msg))) = tokio::time::timeout_at(quiet_until, ws.next()).await {
             let Ok(text) = msg.to_text() else { continue };
             let v: serde_json::Value = serde_json::from_str(text).unwrap();
-            assert_ne!(v["type"], "pty.output", "detach 뒤 출력: {v}");
+            if v["type"] == "pty.output" {
+                after_detach.extend(
+                    base64::engine::general_purpose::STANDARD
+                        .decode(v["data"].as_str().unwrap())
+                        .unwrap(),
+                );
+            }
         }
+        let after_detach = String::from_utf8_lossy(&after_detach);
+        assert!(
+            !after_detach.contains("2345") && !after_detach.contains("3345"),
+            "detach 뒤 출력: {after_detach:?}"
+        );
 
         // 다시 attach하면 링버퍼부터 온다.
         ws_send(&mut ws, json!({"type": "pty.attach", "session_id": id})).await;
