@@ -74,6 +74,7 @@ starting ──▶ working ◀──▶ needs_permission
 - 사용자가 Esc로 중단하면 `Stop` hook이 오지 않는다(공식 문서). 그 세션은 다음 hook이 올 때까지 `working`으로 남고, 오래되면 `stale`로 보인다.
 - `Notification`의 `idle_prompt`는 상태를 바꾸지 않는다 (이미 `idle`).
 - 끝난 상태(`ended`/`failed`/`stopped`)의 세션은 사용자가 보드에서 지울 때까지 남는다 (`DELETE /api/sessions/:id`). 지워도 상태 전환이 아니라 보드 목록에서 빼는 것이다. 같은 `session_id`로 hook이 다시 오면 새 세션으로 등록된다.
+- 단 끝난 observed 세션은 서버가 최근 30개까지만 남긴다. 넘으면 가장 오래전에 갱신된 것부터 목록에서 빼고 `session.removed`를 보낸다(사용자가 지운 것과 같다). owned 세션은 세지 않는다(끝난 PTY는 따로 최근 16개, 4.5). 오래 켜 두면 IDE에서 띄웠다 끝낸 세션이 끝없이 쌓이기 때문이다 (13장 결정 기록).
 - 상태 전환은 `pitwall-core`의 한 곳(상태 머신 모듈)에서만 일어난다. 테스트로 전환표를 고정한다.
 
 ---
@@ -459,7 +460,7 @@ enum PendingRequest {
 ### 6.2 WebSocket `/ws`
 서버 → 클라이언트:
 - `session.upserted` (세션 전체 스냅샷)
-- `session.removed` `{ session_id }` (owned 세션 id 바뀜, spawn 실패, 끝난 세션 지우기)
+- `session.removed` `{ session_id }` (owned 세션 id 바뀜, spawn 실패, 끝난 세션 지우기, 끝난 observed 세션이 30개를 넘어 오래된 것 빼기)
 - `request.created` `{ session_id, request_id, tool_name, summary }` (보드에서 답할 수 있는 권한 요청만)
 - `request.resolved` `{ session_id, request_id, resolution }`. `resolution`: `allow`, `deny`, `cleared`(터미널 응답·중지·종료·새 요청으로 정리), `timed_out`(타임아웃 또는 hook 연결 끊김. 터미널로 넘어감)
 - `memory.changed` `{ project_id, path }`
@@ -1233,3 +1234,4 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-12-01 | owned 세션은 `CLAUDE_CODE_NO_FLICKER=1`로 fullscreen 렌더러를 켜고 띄운다. 이미 그 변수가 있으면 따른다(끄는 방법) | 사용자 요청("처음 켜질 때 tui fullscreen 켜진 상태로"). 공식 문서(code.claude.com/docs/en/fullscreen)에 있는 실행별 방법이라 사용자 `settings.json`을 고치지 않는다. `--settings '{"tui":"fullscreen"}'`는 `tui`를 받는지 문서로 확인하지 못했고, `claude.cmd`면 `"`·`{`를 cmd.exe가 다시 해석한다. 남은 일: 링버퍼에서 대체 화면 진입 시퀀스가 밀려나면 다시 붙을 때 화면이 깨질 수 있고, ConPTY 잔상(`CLAUDE_CODE_ALT_SCREEN_FULL_REPAINT`)과 앱 `xterm2`의 마우스 전달은 따로 확인한다 |
 | 2026-12-01 | 지운 owned 세션의 tag를 서버가 켜져 있는 동안 기억해(최근 64개) 그 tag의 늦은 hook을 버린다. 프로세스 트리 종료 코드는 더하지 않는다 | #72 사용자 보고: 세션을 닫자 "pitwall 밖에서 시작한 세션" 탭이 떴다. 중지는 상태를 먼저 `stopped`로 바꾸고 앱이 바로 지우므로, 그 뒤에 오는 같은 tag의 hook이 모르는 `session_id`로 observed 세션을 새로 만들었다. 모르는 tag 전체를 버리면 서버 재시작 뒤 owned 세션을 다시 잡는 길이 막혀서 지운 tag만 고른다. 이슈에 적힌 "`cmd.exe`만 죽고 `node`가 남는다"는 가설은 테스트(cmd.exe 아래 ping)로 재현되지 않았다. ConPTY를 닫으면 손자 프로세스도 끝나므로 `taskkill`·Job Object는 더하지 않고 회귀 테스트만 둔다 |
 | 2026-12-01 | 마지막 지시(`last_prompt`)는 앞 300자까지만 저장한다(글자 단위, 넘으면 `…`) | 리뷰 지적: 프롬프트 전체를 저장하고 세션 upsert마다 모든 클라이언트로 보냈다. 붙여 넣은 긴 로그·파일 내용이면 도구를 쓸 때마다 큰 메시지가 나간다. 카드는 한두 줄만 보이므로 앞부분이면 충분하다. 자르는 곳은 `hooks`의 이벤트 변환이고, 도구 요약(120자)과 같은 방식이다 |
+| 2026-12-01 | 끝난 observed 세션은 서버가 최근 30개만 남기고, 넘으면 오래된 것부터 빼며 `session.removed`를 보낸다. owned 세션은 이 상한에 들지 않는다 | 리뷰 지적: 끝난 observed 세션은 사용자가 지우기 전에는 없어지지 않아, 오래 켜 두면 서버 메모리와 첫 목록(`GET /api/sessions`)이 끝없이 커진다. 사용자 결정: "최근 N개만 보존". 끝난 PTY 상한(16개, M6.7)과 같은 방식이다. owned 세션은 PTY와 함께 앱이 지우므로 따로 세지 않는다 |

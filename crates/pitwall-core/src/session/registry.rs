@@ -72,6 +72,10 @@ struct Inner {
 /// 기억하는 지운 tag 개수 (DESIGN.md 4.5 "지운 owned 세션의 tag").
 const RETIRED_TAGS: usize = 64;
 
+/// 서버가 남기는 끝난 observed 세션 개수 (DESIGN.md 2.1). 넘으면 오래된 것부터 뺀다.
+/// owned 세션은 세지 않는다 (PTY와 함께 앱이 지운다).
+const KEEP_ENDED_OBSERVED: usize = 30;
+
 pub struct Board {
     config_path: PathBuf,
     /// 보드 전체 잠금. git 하위 프로세스는 이 잠금을 잡은 채로 부르지 않는다
@@ -394,6 +398,13 @@ impl Board {
             inner.waiters.insert(request_id, tx);
         }
 
+        let session = inner.sessions.get(&id)?;
+        if session.origin == Origin::Observed && session.status.is_terminal() {
+            for session_id in Self::evict_ended_observed(&mut inner) {
+                events.push(BoardEvent::SessionRemoved { session_id });
+            }
+        }
+
         match rebound {
             // id가 바뀌었으면 기다리지 않고 바로 알린다. 그래야 카드가 잠깐 사라지지 않는다.
             Some(old) => {
@@ -415,6 +426,30 @@ impl Board {
             self.bus.publish(event);
         }
         Some(id)
+    }
+
+    /// 끝난 observed 세션이 [`KEEP_ENDED_OBSERVED`]개를 넘으면 오래전에 갱신된 것부터 뺀다.
+    /// 상태 전환이 아니라 지우기(dismiss)와 같은 목록에서 빼기다. 뺀 id를 돌려준다.
+    fn evict_ended_observed(inner: &mut Inner) -> Vec<SessionId> {
+        let mut ended: Vec<(DateTime<Utc>, SessionId)> = inner
+            .sessions
+            .values()
+            .filter(|s| s.origin == Origin::Observed && s.status.is_terminal())
+            .map(|s| (s.updated_at, s.id.clone()))
+            .collect();
+        let Some(over) = ended.len().checked_sub(KEEP_ENDED_OBSERVED) else {
+            return Vec::new();
+        };
+        ended.sort();
+        ended
+            .into_iter()
+            .take(over)
+            .map(|(_, id)| {
+                inner.sessions.remove(&id);
+                inner.dirty.remove(&id);
+                id
+            })
+            .collect()
     }
 
     /// tag의 owned 세션 중 새 `session_id`로 옮길 수 있는 것의 id.
@@ -1093,6 +1128,66 @@ mod tests {
         // /clear처럼 새 session_id로 와도 지운 tag면 버린다.
         tagged(&b, HookKind::SessionStart, "c2", dir.path(), tag);
         assert!(b.sessions(None).is_empty(), "{:?}", b.sessions(None));
+    }
+
+    /// 끝난 observed 세션은 최근 [`KEEP_ENDED_OBSERVED`]개만 남긴다 (DESIGN.md 2.1).
+    #[test]
+    fn only_recent_ended_observed_sessions_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let t0 = Utc::now();
+        let at = |s: i64| t0 + chrono::Duration::seconds(s);
+        // 끝난 owned 세션과 살아 있는 observed 세션은 세지 않는다.
+        let owned = Uuid::new_v4();
+        b.register_owned(owned, dir.path().to_owned(), None, t0);
+        b.process_exited(owned, true, t0);
+        b.handle_hook(HookKind::SessionStart, &payload("live", dir.path()), t0);
+        for i in 0..KEEP_ENDED_OBSERVED {
+            let id = format!("e{i}");
+            b.handle_hook(
+                HookKind::SessionEnd,
+                &payload(&id, dir.path()),
+                at(i as i64),
+            );
+        }
+        assert_eq!(b.sessions(None).len(), KEEP_ENDED_OBSERVED + 2);
+        b.flush();
+        let mut rx = b.subscribe();
+
+        // 하나 더 끝나면 가장 오래된 것이 빠지고 removed가 나간다.
+        b.handle_hook(HookKind::SessionEnd, &payload("new", dir.path()), at(100));
+        assert_eq!(
+            drain(&mut rx),
+            vec![BoardEvent::SessionRemoved {
+                session_id: "e0".into()
+            }]
+        );
+        // 살아 있던 세션이 끝나도 같다.
+        b.handle_hook(HookKind::SessionEnd, &payload("live", dir.path()), at(101));
+        assert_eq!(
+            drain(&mut rx),
+            vec![BoardEvent::SessionRemoved {
+                session_id: "e1".into()
+            }]
+        );
+
+        let list = b.sessions(None);
+        let ids: Vec<&str> = list.iter().map(|s| s.id.as_str()).collect();
+        assert!(!ids.contains(&"e0") && !ids.contains(&"e1"), "{ids:?}");
+        assert!(ids.contains(&"new") && ids.contains(&"live"), "{ids:?}");
+        assert!(list.iter().any(|s| s.origin.tag() == Some(owned)));
+        let ended_observed = list
+            .iter()
+            .filter(|s| s.origin == Origin::Observed && s.status.is_terminal())
+            .count();
+        assert_eq!(ended_observed, KEEP_ENDED_OBSERVED);
+        // 뺀 세션의 upsert는 나가지 않는다.
+        assert_eq!(b.flush(), 2);
+        assert!(
+            drain(&mut rx)
+                .iter()
+                .all(|e| matches!(e, BoardEvent::SessionUpserted { session } if session.id == "new" || session.id == "live"))
+        );
     }
 
     /// 지우지 않은 owned 세션과 모르는 tag는 그대로 다룬다 (서버 재시작 뒤에도 잡히게).
