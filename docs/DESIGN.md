@@ -205,7 +205,7 @@ curl 대신 자체 서브커맨드를 쓴다. Windows와 macOS에서 똑같이 �
 | hook | 사용하는 필드 | 처리 |
 |---|---|---|
 | `SessionStart` | `session_id`, `cwd`, `source`(`startup`/`resume`/`clear`/`compact`/`fork`), `model`(없을 수 있음) | 세션 등록. `cwd`로 프로젝트와 workspace 매칭. 상태 `starting` |
-| `UserPromptSubmit` | `session_id`, `prompt` | 상태 `working`, 마지막 지시 저장 |
+| `UserPromptSubmit` | `session_id`, `prompt` | 상태 `working`, 마지막 지시 저장. 앞 300자까지만 남긴다(넘으면 끝에 `…`, 13장 결정 기록) |
 | `PreToolUse` | `session_id`, `tool_name`, `tool_input` | 상태 `working`, "현재 작업" 표시 (예: `Bash: ./gradlew test`). 서버에서 디바운스 |
 | `PostToolUse` | `session_id`, `tool_name` | "현재 작업" 표시를 지운다 (도구 실행이 끝났다는 뜻). 별도 활동 로그는 M1에 두지 않는다 (13장 결정 기록) |
 | `Notification` | `session_id`, `message`, `title`(선택), `notification_type` | `notification_type`으로 판별 (2.1). 알림 발송 |
@@ -1232,3 +1232,4 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-12-01 | 앱 크게 보기의 가운데 위 머리줄([← 전체 보기]·이름·상태)과 탭 줄 앞 프로젝트 라벨을 없애고, 탭 끝에 [+](메인 폴더 바로 시작)를 둔다 | 사용자 요청("전체보기랑 세션 이름 상태 헤더 없애도 될 것 같다, 화면을 크게", "탭 옆 프로젝트 이름도 없애도", "orca처럼 탭 쪽 + 버튼으로 세션 추가"). 이름·상태는 탭에, 돌아가기는 늘 보이는 사이드바 "전체 세션"에, 프로젝트는 사이드바에 이미 있다. [+]는 사용자가 "바로 시작"(새 세션 창 대신)을 골랐다 |
 | 2026-12-01 | owned 세션은 `CLAUDE_CODE_NO_FLICKER=1`로 fullscreen 렌더러를 켜고 띄운다. 이미 그 변수가 있으면 따른다(끄는 방법) | 사용자 요청("처음 켜질 때 tui fullscreen 켜진 상태로"). 공식 문서(code.claude.com/docs/en/fullscreen)에 있는 실행별 방법이라 사용자 `settings.json`을 고치지 않는다. `--settings '{"tui":"fullscreen"}'`는 `tui`를 받는지 문서로 확인하지 못했고, `claude.cmd`면 `"`·`{`를 cmd.exe가 다시 해석한다. 남은 일: 링버퍼에서 대체 화면 진입 시퀀스가 밀려나면 다시 붙을 때 화면이 깨질 수 있고, ConPTY 잔상(`CLAUDE_CODE_ALT_SCREEN_FULL_REPAINT`)과 앱 `xterm2`의 마우스 전달은 따로 확인한다 |
 | 2026-12-01 | 지운 owned 세션의 tag를 서버가 켜져 있는 동안 기억해(최근 64개) 그 tag의 늦은 hook을 버린다. 프로세스 트리 종료 코드는 더하지 않는다 | #72 사용자 보고: 세션을 닫자 "pitwall 밖에서 시작한 세션" 탭이 떴다. 중지는 상태를 먼저 `stopped`로 바꾸고 앱이 바로 지우므로, 그 뒤에 오는 같은 tag의 hook이 모르는 `session_id`로 observed 세션을 새로 만들었다. 모르는 tag 전체를 버리면 서버 재시작 뒤 owned 세션을 다시 잡는 길이 막혀서 지운 tag만 고른다. 이슈에 적힌 "`cmd.exe`만 죽고 `node`가 남는다"는 가설은 테스트(cmd.exe 아래 ping)로 재현되지 않았다. ConPTY를 닫으면 손자 프로세스도 끝나므로 `taskkill`·Job Object는 더하지 않고 회귀 테스트만 둔다 |
+| 2026-12-01 | 마지막 지시(`last_prompt`)는 앞 300자까지만 저장한다(글자 단위, 넘으면 `…`) | 리뷰 지적: 프롬프트 전체를 저장하고 세션 upsert마다 모든 클라이언트로 보냈다. 붙여 넣은 긴 로그·파일 내용이면 도구를 쓸 때마다 큰 메시지가 나간다. 카드는 한두 줄만 보이므로 앞부분이면 충분하다. 자르는 곳은 `hooks`의 이벤트 변환이고, 도구 요약(120자)과 같은 방식이다 |
