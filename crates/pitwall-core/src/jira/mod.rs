@@ -315,9 +315,10 @@ pub fn check_once(
             .flatten()
         {
             let created = c.get("created").and_then(Value::as_str).unwrap_or("");
+            // Jira 형식(`2026-12-02T01:00:00.000+0900`), 안 되면 RFC 3339. 시각을 못 읽으면 예전 댓글로 보고 건너뛴다.
             let recent = chrono::DateTime::parse_from_str(created, "%Y-%m-%dT%H:%M:%S%.f%z")
-                .map(|t| t.with_timezone(&chrono::Utc) >= since)
-                .unwrap_or(true);
+                .or_else(|_| chrono::DateTime::parse_from_rfc3339(created))
+                .is_ok_and(|t| t.with_timezone(&chrono::Utc) >= since);
             let body = c.get("body").and_then(Value::as_str).unwrap_or("");
             let author = c.get("author").cloned().unwrap_or(Value::Null);
             if !recent || is_me(&author, &ids) || !ids.iter().any(|id| mentions_me(body, id, cloud))
@@ -613,5 +614,24 @@ pub(crate) mod tests {
         let r = check_once(&Flaky, &jira(JiraKind::Server, "me"), &secret(), 6).unwrap();
         assert_eq!(r.notices.len(), 1);
         assert!(!r.complete);
+    }
+
+    #[test]
+    fn unreadable_comment_time_is_skipped() {
+        let f = FakeJira {
+            routes: vec![
+                (
+                    "comment%20~",
+                    json!({ "issues": [ { "key": "PW-12", "fields": { "summary": "s" } } ] }),
+                ),
+                (
+                    "/comment?",
+                    json!({ "comments": [ { "id": "1", "created": "어제", "author": { "name": "lee" }, "body": "[~me]" } ] }),
+                ),
+            ],
+            calls: Mutex::default(),
+        };
+        let r = check_once(&f, &jira(JiraKind::Server, "me"), &secret(), 6).unwrap();
+        assert!(r.notices.is_empty());
     }
 }
