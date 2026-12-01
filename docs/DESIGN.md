@@ -927,7 +927,7 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
     - **설치할 수 있는 경우**: 앱 exe 폴더에 `pitwall.exe`와 `uninstall.ps1`(install.ps1이 만든다)이 함께 있을 때만. 아니면(개발 빌드, zip을 손으로 푼 경우) [업데이트]는 비활성이고 "설치 스크립트로 설치한 경우에만 앱에서 업데이트할 수 있습니다".
     - **확인창**: "pitwall을 닫고 vX.Y.Z를 설치합니다. 설치 창이 열리고 끝나면 pitwall이 다시 켜집니다." 서버의 살아 있는 owned 세션(7.2 "세션 보호"와 같은 기준, 보드 상태로 센다)이 N개면 "실행 중인 세션 N개가 끝납니다"를 `bad` 색으로 더한다. [업데이트] [취소].
     - **실행**: `cmd.exe /c start "pitwall update" powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/lima1016/pitwall/<tag>/install.ps1 | iex"`(셸 인자는 고정 문자열 + 위 형식 검사를 통과한 태그뿐). 설치 스크립트는 그 태그의 것을 쓴다(main이 아니다). 환경 변수: `PITWALL_VERSION=<tag>`, `PITWALL_INSTALL_DIR=<앱 exe 폴더>`, `PITWALL_UPDATE=1`. 띄운 뒤 앱은 종료 확인(ExitGuard) 없이 바로 끝난다(사용자가 이미 확인했다). 서버는 install.ps1이 설치 폴더의 프로세스를 끄면서 함께 꺼진다.
-    - **install.ps1** `PITWALL_UPDATE=1`(앱 업데이트): `pitwall init`을 건너뛰고(hook 명령은 같은 경로라 다시 쓸 일이 없다), 바탕화면 바로가기는 이미 있을 때만 새로 쓰고(사용자가 지운 것을 되살리지 않는다), 설치가 끝나면 `pitwall_app.exe`를 띄운다. 실패하면 오류를 보이고 Enter를 기다린다(창이 바로 닫혀 이유를 못 보는 일이 없게). 체크섬 검증은 그대로다.
+    - **install.ps1** `PITWALL_UPDATE=1`(앱 업데이트): `pitwall init`을 건너뛰고(hook 명령은 같은 경로라 다시 쓸 일이 없다), 바탕화면 바로가기는 이미 있을 때만 새로 쓰고(사용자가 지운 것을 되살리지 않는다), 설치가 끝나면 `pitwall_app.exe`를 띄운다. 바로가기를 만든 뒤에는 (업데이트든 새 설치든) `ie4uinit.exe -show`로 Windows 아이콘 캐시를 새로 고친다(같은 exe 경로의 예전 아이콘이 남아 있는 일을 막는다). 실패하면 오류를 보이고 Enter를 기다린다(창이 바로 닫혀 이유를 못 보는 일이 없게). 체크섬 검증은 그대로다.
   - 테스트: 버전 비교·태그 형식, 세 버전 일치, 확인 응답 해석(가짜 HTTP), 자동 확인 끔이면 접속 없음, 설치 가능 판정(임시 폴더), 실행 인자·환경 변수, 설정 창·상단 바 알약 위젯, 터미널 `Alt+V`/`Ctrl+V`(텍스트 있음·없음)/`Ctrl+Shift+V`.
   - 완료 기준: 설치본(v0.2.1+)에서 다음 릴리스가 나오면 앱이 알려 주고, [업데이트] 한 번으로 새 버전이 깔려 다시 켜진다. 앱 터미널에서 이미지를 Claude Code에 붙여넣을 수 있다.
 

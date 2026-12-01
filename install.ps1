@@ -90,6 +90,10 @@ try {
         if (Test-Path $desk) { New-PitwallShortcut $desk }   # do not bring back a deleted shortcut
     } elseif ($env:PITWALL_NO_DESKTOP -ne '1') { New-PitwallShortcut $desk }
 
+    # Windows keeps showing the old icon for the same exe path until its icon cache is refreshed.
+    $ie4 = Join-Path $env:WINDIR 'System32\ie4uinit.exe'
+    if (Test-Path $ie4) { try { & $ie4 -show } catch { } }
+
     # Uninstaller next to the app. Settings > Apps > pitwall > Uninstall runs it.
     $uninstall = Join-Path $dest 'uninstall.ps1'
     @'
