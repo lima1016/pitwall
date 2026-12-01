@@ -694,3 +694,21 @@ fn failed_session_with_binding_is_kept() {
     assert_eq!(store.records()[0].session_id.as_deref(), Some("sid-1"));
     assert_eq!(store.records()[0].last_status, "failed");
 }
+
+/// 디스크 정리(M6.9)가 지우지 말아야 할 대화: 파일에 있는 모든 `session_id`.
+#[test]
+fn known_session_ids_lists_every_recorded_id() {
+    let f = fixture();
+    seed(
+        &f,
+        &[
+            rec_for(&f, Some("a"), 0),
+            rec_for(&f, Some("b"), 1),
+            rec_for(&f, None, 2),
+        ],
+    );
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let mut ids: Vec<String> = r.known_session_ids().into_iter().collect();
+    ids.sort();
+    assert_eq!(ids, ["a", "b"]);
+}

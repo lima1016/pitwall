@@ -429,6 +429,16 @@ impl Restore {
             .collect()
     }
 
+    /// 기록에 있는 모든 `session_id`. 디스크 정리(M6.9)가 이 대화를 지우지 않게 쓴다.
+    pub fn known_session_ids(&self) -> HashSet<String> {
+        self.lock()
+            .store
+            .records()
+            .iter()
+            .filter_map(|r| r.session_id.clone())
+            .collect()
+    }
+
     /// 목록과 파일에서 그 id를 지운다. git과 폴더는 건드리지 않는다. 블로킹.
     pub fn forget(&self, session_id: &str) -> Result<(), ForgetError> {
         if !is_safe_session_id(session_id) {
