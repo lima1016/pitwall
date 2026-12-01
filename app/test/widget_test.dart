@@ -27,7 +27,10 @@ import 'ui/terminal_typing.dart';
 
 /// 네트워크 없이 상태만 바꿔 끼우는 컨트롤러. 쓰기 동작은 세기만 한다.
 class FakeController extends BoardController {
-  FakeController() : super(loadRuntime: () => const RuntimeMissing());
+  // 연결 창 자동 열기는 끈다(대부분의 테스트는 카드를 직접 누른다). 그 동작은 hooks_connect_test가 켜서 본다.
+  FakeController() : super(loadRuntime: () => const RuntimeMissing()) {
+    hooksPromptEnabled = false;
+  }
   int retries = 0;
   final answers = <(String, Decision, String?)>[];
   final stops = <String>[];

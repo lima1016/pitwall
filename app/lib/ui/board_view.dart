@@ -69,14 +69,18 @@ class MainArea extends StatelessWidget {
       );
     }
     final error = controller.actionError;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        // 테마·언어 전환과 펫 버튼은 설정 창으로 옮겼다 (DESIGN.md 8.1 "M6.0 UI 개편").
-        if (leading != null) TopBar(leading: leading),
-        if (error != null) ErrorBanner(message: error, onClose: controller.clearActionError),
-        Expanded(child: body),
-      ],
+    // hook이 없으면 처음 한 번 연결 창을 바로 연다 (DESIGN.md 8.1 "Claude Code 연결 카드" 2026-12-01).
+    return HooksAutoPrompt(
+      controller: controller,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // 테마·언어 전환과 펫 버튼은 설정 창으로 옮겼다 (DESIGN.md 8.1 "M6.0 UI 개편").
+          if (leading != null) TopBar(leading: leading),
+          if (error != null) ErrorBanner(message: error, onClose: controller.clearActionError),
+          Expanded(child: body),
+        ],
+      ),
     );
   }
 }
