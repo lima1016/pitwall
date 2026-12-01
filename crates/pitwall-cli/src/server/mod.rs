@@ -130,6 +130,11 @@ pub fn router(state: AppState) -> Router {
             get(api::get_memory).put(api::put_memory),
         )
         .route("/api/projects/{id}/git", get(api::get_git))
+        .route("/api/projects/{id}/files", get(api::get_files))
+        .route(
+            "/api/projects/{id}/files/content",
+            get(api::get_file_content),
+        )
         .route("/api/projects/{id}/usage", get(api::get_usage))
         .route(
             "/api/sessions",
@@ -1733,6 +1738,123 @@ mod tests {
         let (s, _, body) = send(&st, get(&format!("/api/projects/{other}/git"))).await;
         assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
         assert!(parse(&body)["error"].is_string());
+    }
+
+    // ---- 읽기 전용 파일 API (DESIGN.md 6.1 "파일 API 세부") ----
+
+    /// 쿼리 값 퍼센트 인코딩 (영숫자와 `-_.~`만 그대로).
+    fn enc(s: &str) -> String {
+        s.bytes()
+            .map(|b| match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                    (b as char).to_string()
+                }
+                _ => format!("%{b:02X}"),
+            })
+            .collect()
+    }
+
+    fn files_url(id: &str, root: &std::path::Path) -> String {
+        format!(
+            "/api/projects/{id}/files?root={}",
+            enc(&root.to_string_lossy())
+        )
+    }
+
+    fn content_url(id: &str, root: &std::path::Path, path: &str) -> String {
+        format!(
+            "/api/projects/{id}/files/content?root={}&path={}",
+            enc(&root.to_string_lossy()),
+            enc(path)
+        )
+    }
+
+    #[tokio::test]
+    async fn file_routes_require_token_and_origin() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (repo, id) = repo_project(&st, dir.path());
+        for path in [files_url(&id, &repo), content_url(&id, &repo, "a.txt")] {
+            let (s, _, _) = send(&st, req("GET", &path).body(Body::empty()).unwrap()).await;
+            assert_eq!(s, StatusCode::UNAUTHORIZED, "{path}");
+            let r = authed("GET", &path)
+                .header(header::ORIGIN, "http://evil.example")
+                .body(Body::empty())
+                .unwrap();
+            assert_eq!(send(&st, r).await.0, StatusCode::FORBIDDEN, "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn file_list_and_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (repo, id) = repo_project(&st, dir.path());
+        std::fs::create_dir_all(repo.join("src")).unwrap();
+        std::fs::write(
+            repo.join(".gitignore"),
+            ".env
+",
+        )
+        .unwrap();
+        std::fs::write(repo.join("src").join("main.rs"), "fn main() {}").unwrap();
+        std::fs::write(repo.join(".env"), "SECRET=1").unwrap();
+        std::fs::write(repo.join("img.bin"), [0u8, 1, 2]).unwrap();
+
+        // 하위 폴더를 root로 줘도 worktree 루트 기준이다.
+        let (s, _, body) = send(&st, get(&files_url(&id, &repo.join("src")))).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        let v = parse(&body);
+        assert_eq!(v["files"], json!([".gitignore", "img.bin", "src/main.rs"]));
+        assert_eq!(v["truncated"], false);
+        let root = std::path::PathBuf::from(v["root"].as_str().unwrap());
+        assert_eq!(
+            pitwall_core::paths::compare_key(&root),
+            pitwall_core::paths::compare_key(&repo)
+        );
+
+        let (s, _, body) = send(&st, get(&content_url(&id, &repo, "src/main.rs"))).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(
+            parse(&body),
+            json!({"path": "src/main.rs", "content": "fn main() {}"})
+        );
+
+        let (s, _, body) = send(&st, get(&content_url(&id, &repo, "img.bin"))).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(
+            parse(&body),
+            json!({"path": "img.bin", "skipped": "binary"})
+        );
+
+        for path in [".env", "../x", ".git/config", "src"] {
+            let (s, _, body) = send(&st, get(&content_url(&id, &repo, path))).await;
+            assert_eq!(s, StatusCode::BAD_REQUEST, "{path}: {body}");
+            assert!(parse(&body)["error"].is_string());
+        }
+        let (s, _, _) = send(&st, get(&content_url(&id, &repo, "nope.txt"))).await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn file_routes_reject_foreign_root_and_unknown_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (_, id) = repo_project(&st, dir.path());
+        let outside = pitwall_core::paths::normalize(dir.path()).join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        let (s, _, body) = send(&st, get(&files_url(&id, &outside))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
+        let (s, _, _) = send(&st, get(&content_url(&id, &outside, "a.txt"))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        let (s, _, _) = send(&st, get(&files_url("nope", &outside))).await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+
+        // git 저장소가 아닌 프로젝트는 422
+        let plain = tempfile::tempdir().unwrap();
+        let other = st.board.add_project(plain.path()).unwrap().id;
+        let (s, _, body) = send(&st, get(&files_url(&other, plain.path()))).await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     }
 
     // ---- 사용량 (DESIGN.md 3.3, 6.1) ----
