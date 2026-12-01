@@ -65,6 +65,9 @@ pub struct Session {
     pub pending: Option<PendingRequest>,
     /// observed 세션에서 hook이 오래 오지 않음. 상태는 바꾸지 않는 표시용 플래그.
     pub stale: bool,
+    /// 컨텍스트 창 사용률(0~100, 정수). owned 세션의 statusLine에서만 온다(DESIGN.md 4.5 "세션 컨텍스트").
+    /// 아직 모르면 None. 상태가 아니라 표시용 값이다.
+    pub context_percent: Option<u8>,
     pub started_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -82,6 +85,7 @@ impl Session {
             last_prompt: None,
             pending: None,
             stale: false,
+            context_percent: None,
             started_at: now,
             updated_at: now,
         }

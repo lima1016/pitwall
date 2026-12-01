@@ -521,6 +521,43 @@ impl Board {
         session
     }
 
+    /// owned 세션의 컨텍스트 사용률을 넣는다 (DESIGN.md 4.5 "세션 컨텍스트", statusLine에서 온다).
+    /// `session_id`로 찾고, 없으면 `tag`로 찾는다(첫 hook 전이면 id가 아직 tag다). owned가 아니면 버린다.
+    /// 0~100으로 자른 정수 %. 바뀌었을 때만 변경 목록에 넣고 true. `updated_at`은 건드리지 않는다
+    /// (목록 순서가 사용률 때문에 흔들리지 않게).
+    pub fn set_context(&self, session_id: &str, tag: Option<Uuid>, percent: Option<f64>) -> bool {
+        let mut inner = self.lock();
+        let key = if inner.sessions.contains_key(session_id) {
+            Some(session_id.to_owned())
+        } else {
+            tag.and_then(|t| {
+                inner
+                    .sessions
+                    .values()
+                    .find(|s| s.origin.tag() == Some(t))
+                    .map(|s| s.id.clone())
+            })
+        };
+        let Some(key) = key else {
+            return false;
+        };
+        let Some(session) = inner.sessions.get_mut(&key) else {
+            return false;
+        };
+        if session.origin.tag().is_none() {
+            return false;
+        }
+        let value = percent
+            .filter(|p| p.is_finite())
+            .map(|p| p.round().clamp(0.0, 100.0) as u8);
+        if session.context_percent == value {
+            return false;
+        }
+        session.context_percent = value;
+        inner.dirty.insert(key);
+        true
+    }
+
     /// 현재 id 또는 tag 문자열로 세션 키를 찾는다 (id가 바뀌는 사이의 경합 대비).
     fn find_key(inner: &Inner, id_or_tag: &str) -> Option<SessionId> {
         if inner.sessions.contains_key(id_or_tag) {
@@ -919,6 +956,43 @@ mod tests {
         assert_eq!(b.flush(), 1);
         assert_eq!(b.owned_tag(&s.id), Some(tag));
         assert_eq!(b.session_id_for_tag(tag), Some(s.id));
+    }
+
+    /// 컨텍스트 사용률(statusLine, 4.5 "세션 컨텍스트"): owned 세션만, 정수 %로, 바뀔 때만 알린다.
+    #[test]
+    fn context_usage_is_rounded_owned_only_and_notifies_on_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let tag = Uuid::new_v4();
+        b.register_owned(tag, dir.path().to_owned(), None, Utc::now());
+        tagged(&b, HookKind::SessionStart, "claude-1", dir.path(), tag);
+        b.flush();
+        let before = b.sessions(None)[0].updated_at;
+
+        // tag로도 session_id로도 찾는다.
+        assert!(b.set_context("claude-1", Some(tag), Some(41.6)));
+        assert_eq!(b.sessions(None)[0].context_percent, Some(42));
+        assert_eq!(b.flush(), 1);
+        assert!(b.set_context("nope", Some(tag), Some(55.0)));
+        assert_eq!(b.sessions(None)[0].context_percent, Some(55));
+        b.flush();
+
+        // 같은 정수면 바뀐 것이 아니다.
+        assert!(!b.set_context("claude-1", Some(tag), Some(55.2)));
+        assert_eq!(b.flush(), 0);
+        // 범위를 넘으면 자른다. 목록 순서(updated_at)는 바꾸지 않는다.
+        b.set_context("claude-1", Some(tag), Some(140.0));
+        assert_eq!(b.sessions(None)[0].context_percent, Some(100));
+        assert_eq!(b.sessions(None)[0].updated_at, before);
+        // null(아직 모름)이면 None으로.
+        b.set_context("claude-1", Some(tag), None);
+        assert_eq!(b.sessions(None)[0].context_percent, None);
+
+        // observed 세션(tag 없음)은 받지 않는다.
+        b.handle_hook(HookKind::SessionStart, &payload("outside", dir.path()), Utc::now());
+        assert!(!b.set_context("outside", None, Some(10.0)));
+        let outside = b.sessions(None).into_iter().find(|s| s.id == "outside").unwrap();
+        assert_eq!(outside.context_percent, None);
     }
 
     #[test]
