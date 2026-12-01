@@ -78,6 +78,13 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   /// IME 조합 중인 글자. PTY로 보내지 않고 커서 자리에 그리기만 한다.
   String? _composing;
 
+  /// 엔진 입력 버퍼에서 조합 부분을 뺀(확정된) 텍스트 중 이미 PTY로 보낸 것.
+  /// 확정마다 버퍼를 비우면 비우기가 엔진에 닿기 전에 온 값에 보낸 글자가 다시 들어 있어 두 번 쳐진다.
+  String _sent = '';
+
+  /// 버퍼 비우기를 요청했을 때의 버퍼. 이걸로 시작하지 않는 값이 오면 엔진이 비운 것이다.
+  String? _resetFrom;
+
   @override
   void initState() {
     super.initState();
@@ -187,6 +194,8 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       return;
     }
     _value = TextEditingValue.empty;
+    _sent = '';
+    _resetFrom = null;
     final connection = TextInput.attach(
       this,
       TextInputConfiguration(
@@ -238,10 +247,14 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
 
   /// 조합 중에는 키를 터미널로 보내지 않는다 (IME가 처리한다). xterm 내장 입력과 같은 규칙.
   /// Alt+V·Ctrl+V는 xterm 단축키보다 먼저 여기서 받는다 (M6.6 이미지 붙여넣기).
+  /// 글자는 텍스트 입력 한 통로로만 받는다: 텍스트 입력이 붙어 있으면 글자 키는 처리하지 않은 것으로
+  /// 돌려 엔진이 텍스트 입력으로 넘기게 한다(TextField와 같은 경로). 둘 다 보내면 두 번 쳐진다.
   KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
     if (_composing != null) return KeyEventResult.skipRemainingHandlers;
-    if (event is KeyUpEvent || event.logicalKey != LogicalKeyboardKey.keyV) return KeyEventResult.ignored;
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
     final kb = HardwareKeyboard.instance;
+    if (_isTextKey(event, kb) && (_connection?.attached ?? false)) return KeyEventResult.skipRemainingHandlers;
+    if (event.logicalKey != LogicalKeyboardKey.keyV) return KeyEventResult.ignored;
     if (kb.isShiftPressed || kb.isMetaPressed || kb.isAltPressed == kb.isControlPressed) return KeyEventResult.ignored;
     if (widget.readOnly) return KeyEventResult.handled;
     if (kb.isAltPressed) {
@@ -250,6 +263,17 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       _pasteOrImage();
     }
     return KeyEventResult.handled;
+  }
+
+  /// 인쇄 가능한 글자를 내는 키. Ctrl·Alt·Win이 없거나 AltGr(Ctrl+Alt)일 때만.
+  /// Ctrl+C, Alt+B 같은 조합과 Enter·Tab·Backspace(제어 문자)는 xterm이 키 이벤트로 보낸다.
+  static bool _isTextKey(KeyEvent event, HardwareKeyboard kb) {
+    final ch = event.character;
+    if (ch == null || ch.isEmpty) return false;
+    final code = ch.codeUnitAt(0);
+    if (code < 0x20 || code == 0x7f) return false;
+    if (kb.isMetaPressed) return false;
+    return kb.isControlPressed == kb.isAltPressed;
   }
 
   void _sendImageKey() {
@@ -274,21 +298,48 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   @override
   AutofillScope? get currentAutofillScope => null;
 
+  /// 엔진 입력 버퍼가 이만큼 차면(조합 중이 아닐 때) 비운다. 값마다 버퍼 전체가 오므로 너무 길게 두지 않는다.
+  static const _resetAfter = 64;
+
   @override
   void updateEditingValue(TextEditingValue value) {
     _value = value;
+    final text = value.text;
     final composing = value.composing;
-    if (composing.isValid && !composing.isCollapsed) {
-      _setComposing(composing.textInside(value.text));
+    final isComposing = composing.isValid && !composing.isCollapsed && composing.end <= text.length;
+    // 조합이 끝난 글자만 보낸다. 조합 중인 부분은 커서 자리에 그리기만 한다.
+    final committed = isComposing ? text.replaceRange(composing.start, composing.end, '') : text;
+    final from = _resetFrom;
+    if (from != null && !committed.startsWith(from)) {
+      // 엔진이 비우기를 적용했다. 이 값은 빈 버퍼부터 다시 쌓인 것이다.
+      _resetFrom = null;
+      _sent = '';
+    }
+    // 지난번 보낸 것과 같은 앞부분 뒤만 새 글자다. 엔진이 지운 것(짧아짐)은 보낼 게 없다.
+    final same = _commonPrefix(_sent, committed);
+    final fresh = committed.substring(same);
+    _sent = committed;
+    if (fresh.isNotEmpty) _terminal.textInput(fresh);
+
+    if (isComposing) {
+      _setComposing(composing.textInside(text));
       _updateImeRect();
       return;
     }
     _setComposing(null);
-    if (value.text.isEmpty) return;
-    // 조합이 끝난 글자만 보낸다. 보낸 뒤 입력 상태를 비워 다음 입력을 새로 받는다.
-    _terminal.textInput(value.text);
-    _value = TextEditingValue.empty;
-    _connection?.setEditingState(_value);
+    if (_resetFrom == null && committed.length >= _resetAfter) {
+      _resetFrom = committed;
+      _connection?.setEditingState(TextEditingValue.empty);
+    }
+  }
+
+  static int _commonPrefix(String a, String b) {
+    final n = a.length < b.length ? a.length : b.length;
+    var i = 0;
+    while (i < n && a.codeUnitAt(i) == b.codeUnitAt(i)) {
+      i++;
+    }
+    return i;
   }
 
   /// Enter는 키 이벤트로 이미 보낸다. 여기서 또 보내면 두 번 들어간다.

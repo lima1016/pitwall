@@ -17,6 +17,7 @@ import 'package:pitwall_app/ui/terminal_pane.dart';
 import 'package:xterm/xterm.dart' show TerminalView;
 
 import '../widget_test.dart' show FakeController, answerable, pumpApp, session;
+import 'terminal_typing.dart';
 
 Session owned(String id, {String? project = 'p1', Status status = Status.working}) =>
     session(id, tag: id, project: project, status: status);
@@ -150,7 +151,7 @@ void main() {
       expect(tester.testTextInput.hasAnyClients, isTrue, reason: '터미널이 포커스를 잡는다');
       await altArrow(tester, LogicalKeyboardKey.arrowRight);
       expect(c.focused?.key, 'taga1111');
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyJ, platform: 'windows');
+      await typeKey(tester, LogicalKeyboardKey.keyJ, 'j');
       await tester.pump();
       expect(c.focused?.key, 'taga1111');
       expect(inputs(sent, 'taga1111'), contains('j'), reason: 'j는 터미널 입력');
@@ -212,7 +213,7 @@ void main() {
       await splitRight(tester);
       await pick(tester, 'tagc3333');
 
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyH, platform: 'windows');
+      await typeKey(tester, LogicalKeyboardKey.keyH, 'h');
       await tester.pump();
       expect(inputs(sent, 'tagc3333'), ['h']);
       expect(inputs(sent, 'taga1111'), isEmpty);
@@ -221,7 +222,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       expect(paneWidgets(tester)[0].active, isTrue);
       expect(c.focused?.key, 'taga1111');
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyI, platform: 'windows');
+      await typeKey(tester, LogicalKeyboardKey.keyI, 'i');
       await tester.pump();
       expect(inputs(sent, 'taga1111'), ['i']);
       expect(inputs(sent, 'tagc3333'), ['h']);
@@ -238,7 +239,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(paneWidgets(tester)[0].active, isTrue);
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyX, platform: 'windows');
+      await typeKey(tester, LogicalKeyboardKey.keyX, 'x');
       await tester.pump();
       expect(inputs(sent, 'taga1111'), ['x']);
       expect(inputs(sent, 'tagc3333'), isEmpty);
@@ -442,7 +443,7 @@ void main() {
       expect(paneWidgets(tester).map((p) => p.sessionKey), ['taga1111', 'obsb2222']);
       expect(paneWidgets(tester)[0].active, isTrue);
       expect(c.focused?.key, 'taga1111');
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyQ, platform: 'windows');
+      await typeKey(tester, LogicalKeyboardKey.keyQ, 'q');
       await tester.pump();
       expect(inputs(sent, 'taga1111'), ['q'], reason: '돌아오면 활성 칸 터미널이 다시 키를 받는다');
     });
@@ -507,7 +508,7 @@ void main() {
         expect(c.focused?.key, 'tagn9999');
         expect(find.byType(TerminalView), findsNWidgets(2));
 
-        await tester.sendKeyEvent(LogicalKeyboardKey.keyZ, platform: 'windows');
+        await typeKey(tester, LogicalKeyboardKey.keyZ, 'z');
         await tester.pump();
         expect(inputs(sent, 'tagn9999'), ['z']);
         expect(inputs(sent, 'taga1111'), isEmpty);

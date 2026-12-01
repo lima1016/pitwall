@@ -19,6 +19,7 @@ import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/project_panels.dart';
 import 'package:pitwall_app/ui/sidebar.dart';
 import 'package:xterm/xterm.dart' show TerminalView;
+import 'ui/terminal_typing.dart';
 
 /// 네트워크 없이 상태만 바꿔 끼우는 컨트롤러. 쓰기 동작은 세기만 한다.
 class FakeController extends BoardController {
@@ -410,9 +411,8 @@ void main() {
     testWidgets('Windows에서 글자 키(h, i)를 치면 pty.input으로 나간다', (tester) async {
       final sent = await openOwned(tester);
       await tapTerminal(tester);
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyH, platform: 'windows');
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyI, platform: 'windows');
-      await tester.pump();
+      await typeKey(tester, LogicalKeyboardKey.keyH, 'h');
+      await typeKey(tester, LogicalKeyboardKey.keyI, 'i');
       expect(inputs(sent, 'tag-in'), ['h', 'i']);
     });
 

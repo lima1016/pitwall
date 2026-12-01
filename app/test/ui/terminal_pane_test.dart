@@ -10,6 +10,8 @@ import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/terminal_pane.dart';
 import 'package:xterm/xterm.dart';
 
+import 'terminal_typing.dart';
+
 Future<PtyHub> pump(WidgetTester tester) async {
   final hub = PtyHub();
   await tester.pumpWidget(
@@ -129,6 +131,115 @@ void main() {
       await press(tester, LogicalKeyboardKey.altLeft);
       await press(tester, LogicalKeyboardKey.controlLeft);
       expect(sent, isEmpty);
+    });
+  });
+
+  group('글자는 한 번만 들어간다 (DESIGN.md 11장 "한글 IME")', () {
+    late List<String> sent;
+
+    Future<void> pumpLive(WidgetTester tester) async {
+      sent = [];
+      final hub = PtyHub()
+        ..connected((msg) {
+          if (msg['type'] == 'pty.input') sent.add(msg['data'] as String);
+          return true;
+        });
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(extensions: const [Palette.dark]),
+          home: Scaffold(body: TerminalPane(hub: hub, tag: 't1')),
+        ),
+      );
+      await tester.pump();
+      expect(tester.testTextInput.hasAnyClients, isTrue);
+    }
+
+    /// 엔진이 보내는 입력 버퍼 값. [composing]은 끝의 조합 중 글자 수.
+    Future<void> engine(WidgetTester tester, String text, {int composing = 0}) async {
+      tester.testTextInput.updateEditingValue(
+        TextEditingValue(
+          text: text,
+          selection: TextSelection.collapsed(offset: text.length),
+          composing: composing == 0
+              ? TextRange.empty
+              : TextRange(start: text.length - composing, end: text.length),
+        ),
+      );
+      await tester.pump();
+    }
+
+    int resets(WidgetTester tester) =>
+        tester.testTextInput.log.where((c) => c.method == 'TextInput.setEditingState').length;
+
+    testWidgets('빨리 치면 엔진 버퍼에 앞 글자가 남아 있어도 새로 늘어난 글자만 보낸다', (tester) async {
+      await pumpLive(tester);
+      await engine(tester, '안');
+      // 예전에는 여기서 버퍼를 비웠는데, 비우기가 닿기 전에 다음 확정 값이 오면 '안'을 또 보냈다.
+      await engine(tester, '안녕');
+      await engine(tester, '안녕하');
+      expect(sent.join(), '안녕하');
+    });
+
+    testWidgets('조합 중 글자는 보내지 않고, 확정되면 그 글자만 보낸다', (tester) async {
+      await pumpLive(tester);
+      await engine(tester, 'ㅇ', composing: 1);
+      await engine(tester, '아', composing: 1);
+      await engine(tester, '안', composing: 1);
+      expect(sent, isEmpty);
+      await engine(tester, '안ㄴ', composing: 1);
+      expect(sent.join(), '안');
+      await engine(tester, '안녀', composing: 1);
+      await engine(tester, '안녕');
+      expect(sent.join(), '안녕');
+    });
+
+    testWidgets('같은 글자를 이어 쳐도 빠뜨리지 않는다', (tester) async {
+      await pumpLive(tester);
+      await engine(tester, 'ㅋ');
+      await engine(tester, 'ㅋㅋ');
+      await engine(tester, 'ㅋㅋㅋ');
+      expect(sent.join(), 'ㅋㅋㅋ');
+    });
+
+    testWidgets('버퍼는 64자를 넘을 때만 비우고, 엔진이 비우기 전·후 값을 모두 맞게 받는다', (tester) async {
+      await pumpLive(tester);
+      final before = resets(tester);
+      final long = 'a' * 64;
+      await engine(tester, 'a' * 10);
+      expect(resets(tester), before, reason: '짧으면 비우지 않는다');
+      await engine(tester, long);
+      expect(resets(tester), before + 1, reason: '64자면 비운다');
+      expect(sent.join(), long);
+      // 비우기가 아직 엔진에 닿지 않았다: 옛 버퍼에 덧붙은 값.
+      await engine(tester, '${long}b');
+      expect(sent.join(), '${long}b');
+      // 엔진이 비웠다: 빈 버퍼부터 다시.
+      await engine(tester, 'c');
+      await engine(tester, 'ca');
+      expect(sent.join(), '${long}bca');
+    });
+
+    testWidgets('글자 키는 텍스트 입력으로만 들어간다 (키 이벤트와 두 번 가지 않는다)', (tester) async {
+      await pumpLive(tester);
+      // 키 이벤트로는 보내지 않고 처리하지 않은 것으로 돌려 엔진이 텍스트 입력으로 넘기게 한다.
+      expect(await tester.sendKeyEvent(LogicalKeyboardKey.keyH, platform: 'windows'), isFalse);
+      expect(await tester.sendKeyEvent(LogicalKeyboardKey.space, platform: 'windows'), isFalse);
+      await tester.pump();
+      expect(sent, isEmpty);
+      await typeKey(tester, LogicalKeyboardKey.keyH, 'h');
+      await typeKey(tester, LogicalKeyboardKey.keyI, 'i');
+      expect(sent, ['h', 'i']);
+    });
+
+    testWidgets('Enter·화살표·Ctrl+C는 키 이벤트로 간다', (tester) async {
+      await pumpLive(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter, platform: 'windows');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp, platform: 'windows');
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft, platform: 'windows');
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyC, platform: 'windows');
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft, platform: 'windows');
+      await tester.pump();
+      expect(sent, ['\r', '\x1b[A', '\x03']);
     });
   });
 }
