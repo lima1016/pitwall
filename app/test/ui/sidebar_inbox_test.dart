@@ -189,7 +189,8 @@ void main() {
             await tester.pump();
             expectClean(tester);
             final s = lang == AppLanguage.en ? en : ko;
-            expect(find.text(s.inboxTitle), findsOneWidget);
+            // 보드의 "나를 기다림" 묶음 제목과 같은 말이라 사이드바 안에서만 찾는다.
+            expect(find.descendant(of: find.byType(Sidebar), matching: find.text(s.inboxTitle)), findsOneWidget);
             // 좁은 창에서는 인박스가 길어 프로젝트 줄이 아래에 있다(사이드바가 스크롤된다).
             await tester.dragUntilVisible(
               find.byKey(const ValueKey('tree-chevron-p1')),

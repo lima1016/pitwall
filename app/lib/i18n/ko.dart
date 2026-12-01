@@ -132,7 +132,7 @@ class KoStrings extends Strings {
   @override
   final permDenyPlaceholder = '예: 대신 npm ci를 쓰세요';
   @override
-  final permDenySubmit = '거부 보내기';
+  final permDenySubmit = '거부하기';
   @override
   final permCancel = '취소';
   @override
@@ -237,7 +237,7 @@ class KoStrings extends Strings {
   @override
   final projectsAdd = '프로젝트 추가';
   @override
-  final projectsAddPlaceholder = '폴더 경로 (예: C:/work/my-app)';
+  final projectsAddPlaceholder = r'폴더 경로 (예: C:\work\my-app)';
   @override
   final projectsAddSubmit = '추가';
   @override
@@ -266,13 +266,13 @@ class KoStrings extends Strings {
   @override
   final addSearching = '찾는 중…';
   @override
-  final addEmptyTitle = '찾은 저장소가 없어요';
+  final addEmptyTitle = '찾은 저장소가 없습니다';
   @override
   final addEmpty = '찾은 git 저장소가 없습니다. 아래 [폴더 선택…]으로 고르세요.';
   @override
   final addNoMatchTitle = '일치하는 항목 없음';
   @override
-  final addNoMatch = '다른 이름으로 검색하거나 아래에서 경로를 직접 입력하세요.';
+  final addNoMatch = '다른 이름으로 검색하거나 아래 [폴더 선택…]으로 고르세요.';
   @override
   String addDiscoverFailed(String m) => '저장소를 찾지 못했습니다: $m';
   @override
@@ -309,7 +309,7 @@ class KoStrings extends Strings {
   @override
   final newWorktree = 'worktree';
   @override
-  final newWorktreePlaceholder = '예: C:/work/my-app-login';
+  final newWorktreePlaceholder = r'예: C:\work\my-app-login';
   @override
   final newWorktreeHint = '이 프로젝트의 worktree여야 합니다 (git worktree list에 나오는 경로).';
   @override
@@ -349,7 +349,7 @@ class KoStrings extends Strings {
   @override
   String resume(String name) => '$name(으)로 돌아가기';
   @override
-  final countWaiting = '입력 대기';
+  final countWaiting = '대기';
   @override
   final countWorking = '작업 중';
   @override
@@ -403,7 +403,7 @@ class KoStrings extends Strings {
   @override
   final dashShortWaiting = '대기';
   @override
-  final dashShortWorking = '작업';
+  final dashShortWorking = '작업 중';
   @override
   final dashShortDone = '완료';
   @override
@@ -512,8 +512,8 @@ class KoStrings extends Strings {
     Status.working => '작업 중',
     Status.needsPermission => '승인 대기',
     Status.needsInput => '입력 대기',
-    Status.idle => '유휴',
-    Status.ended => '완료',
+    Status.idle => '응답 완료',
+    Status.ended => '종료됨',
     Status.failed => '실패',
     Status.stopped => '중지됨',
     Status.unknown => '알 수 없음',
@@ -557,7 +557,7 @@ class KoStrings extends Strings {
   @override
   String petSizeSidebarCap(int px) => '사이드바 아래에서는 사이드바 폭에 맞춰 ${px}px로 보입니다.';
   @override
-  final petBubble ='대기 말풍선';
+  final petBubble = '대기 말풍선';
   @override
   final petBubbleHint = '승인·입력을 기다리는 세션이 있으면 개수와 첫 세션 이름을 보여 줍니다.';
   @override
@@ -572,7 +572,6 @@ class KoStrings extends Strings {
   final petImport = 'SVG 가져오기…';
   @override
   String petImportHint(String limit) => 'SVG $limit 이하. 상태별 그림이 없으면 기본 그림에 움직임으로 상태를 보여 줍니다.';
-  @override
   @override
   final petImporting = '가져오는 중…';
   @override
@@ -644,7 +643,7 @@ class KoStrings extends Strings {
   @override
   final searchPlaceholder = '세션·프로젝트 찾기, 명령 실행';
   @override
-  final searchIconTip = '찾기 (Ctrl K)';
+  final searchIconTip = '찾기 (Ctrl+K)';
   @override
   final soon = '곧 지원';
   @override
@@ -652,7 +651,7 @@ class KoStrings extends Strings {
   @override
   final newSessionTip = '새 세션 (N)';
   @override
-  final inboxTitle = '나를 기다리는 세션';
+  final inboxTitle = '나를 기다림';
   @override
   String inboxWaiting(int n) => '대기 $n';
   @override
@@ -742,7 +741,7 @@ class KoStrings extends Strings {
   @override
   String connLive(String address) => '실시간 · $address';
   @override
-  final boardAllTitle = '모든 프로젝트';
+  final boardAllTitle = '전체 세션';
   @override
   String boardSummary(int sessions, int waiting) => waiting > 0 ? '세션 $sessions개 · 대기 $waiting' : '세션 $sessions개';
   @override
@@ -785,12 +784,12 @@ class KoStrings extends Strings {
 
   @override
   String status(Status s) => switch (s) {
-    Status.starting => '시작',
+    Status.starting => '시작 중',
     Status.working => '작업 중',
-    Status.needsPermission => '권한 요청',
+    Status.needsPermission => '승인 대기',
     Status.needsInput => '입력 대기',
-    Status.idle => '대기',
-    Status.ended => '종료',
+    Status.idle => '응답 완료',
+    Status.ended => '종료됨',
     Status.failed => '실패',
     Status.stopped => '중지됨',
     Status.unknown => '알 수 없음',

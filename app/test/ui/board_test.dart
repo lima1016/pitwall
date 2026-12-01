@@ -54,9 +54,9 @@ final mixed = [
 Finder groupHeader(StatusGroup g) => find.byKey(ValueKey('board-group-${g.name}'));
 
 void main() {
-  testWidgets('머리줄: "모든 프로젝트", "세션 N개 · 대기 M", 필터 세그먼트 개수', (tester) async {
+  testWidgets('머리줄: "전체 세션", "세션 N개 · 대기 M", 필터 세그먼트 개수', (tester) async {
     await pumpApp(tester, sessions: mixed);
-    expect(find.text(ko.boardAllTitle), findsOneWidget);
+    expect(tester.widget<Text>(find.byKey(const ValueKey('board-title'))).data, ko.boardAllTitle);
     expect(find.text(ko.boardSummary(5, 2)), findsOneWidget);
     String seg(String id) => tester
         .widgetList<Text>(find.descendant(of: find.byKey(ValueKey('board-filter-$id')), matching: find.byType(Text)))
@@ -158,7 +158,6 @@ void main() {
     final c = await pumpApp(tester, sessions: mixed);
     c.setFilter(const ProjectFilter('p1'));
     await tester.pump();
-    expect(find.text(ko.boardAllTitle), findsNothing);
     expect(tester.widget<Text>(find.byKey(const ValueKey('board-title'))).data, 'app');
   });
 
@@ -189,7 +188,7 @@ void main() {
             final c = await pumpApp(tester, sessions: many(), theme: t, size: size);
             expectClean(tester, reason: 'cards');
             final str = lang == AppLanguage.en ? en : ko;
-            expect(find.text(str.boardAllTitle), findsOneWidget);
+            expect(tester.widget<Text>(find.byKey(const ValueKey('board-title'))).data, str.boardAllTitle);
             c.setBoardList(true);
             await tester.pump();
             expectClean(tester, reason: 'list');

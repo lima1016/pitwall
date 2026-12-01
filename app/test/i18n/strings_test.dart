@@ -34,8 +34,15 @@ void main() {
     expect(en.status(Status.needsPermission), 'Needs permission');
     expect(en.navStatus(Status.needsPermission), 'Needs approval');
     expect(en.status(Status.unknown), 'Unknown');
-    expect(ko.status(Status.needsPermission), '권한 요청');
-    expect(ko.navStatus(Status.idle), '유휴');
+    // 한국어 상태 이름은 사이드바 줄·카드·웹이 같은 한 벌 (DESIGN.md 13장 2026-12-01).
+    expect([for (final s in Status.values) ko.status(s)], [
+      for (final s in Status.values) ko.navStatus(s),
+    ]);
+    expect(ko.status(Status.starting), '시작 중');
+    expect(ko.status(Status.needsPermission), '승인 대기');
+    expect(ko.status(Status.idle), '응답 완료');
+    expect(ko.status(Status.ended), '종료됨');
+    expect(ko.countWaiting, '대기', reason: '권한 요청도 포함하는 묶음이라 "입력 대기"가 아니다');
   });
 
   test('개수 문구: 영어는 단수·복수를 가른다, 한국어는 그대로', () {

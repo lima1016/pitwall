@@ -481,7 +481,7 @@ class BoardController extends ChangeNotifier {
 
   String _failure(Object e) => e is ApiException ? e.toString() : L.notConnected;
 
-  /// [허용] / [거부 보내기]. 요청 id마다 보내는 중에는 다시 보내지 않는다.
+  /// [허용] / [거부하기]. 요청 id마다 보내는 중에는 다시 보내지 않는다.
   /// 답할 수 없는 요청(request_id 없음)은 보내지 않는다. 자동으로 부르는 곳은 없다.
   Future<void> answerPermission(Session s, Decision decision, {String? message}) async {
     final requestId = s.answerableRequestId;

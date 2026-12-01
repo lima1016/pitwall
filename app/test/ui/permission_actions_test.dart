@@ -44,7 +44,7 @@ void main() {
     expect(calls.single.message, isNull);
   });
 
-  testWidgets('[거부]는 사유 입력을 먼저 열고, [거부 보내기]에서 deny 1건 + 사유', (tester) async {
+  testWidgets('[거부]는 사유 입력을 먼저 열고, [거부하기]에서 deny 1건 + 사유', (tester) async {
     final calls = await pump(tester);
     await tester.tap(find.text(ko.permDeny));
     await tester.pump();

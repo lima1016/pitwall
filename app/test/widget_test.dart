@@ -236,7 +236,8 @@ void main() {
       sessions: [session('aaaa1111'), session('bbbb2222', project: 'p2', workspace: r'C:\git\web')],
     );
     expect(find.text(ko.connOpen), findsOneWidget);
-    expect(find.text(ko.projectsAll), findsOneWidget);
+    // 보드 제목도 "전체 세션"이라 사이드바 줄 안에서 찾는다.
+    expect(find.descendant(of: find.byKey(const ValueKey('project-all')), matching: find.text(ko.projectsAll)), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('project-p2')));
     await tester.pump();
     expect(c.focused?.key, 'bbbb2222');

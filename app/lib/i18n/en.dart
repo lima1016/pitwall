@@ -247,7 +247,7 @@ class EnStrings extends Strings {
   @override
   final projectsAdd = 'Add project';
   @override
-  final projectsAddPlaceholder = 'Folder path, e.g. C:/work/my-app';
+  final projectsAddPlaceholder = r'Folder path, e.g. C:\work\my-app';
   @override
   final projectsAddSubmit = 'Add';
   @override
@@ -319,7 +319,7 @@ class EnStrings extends Strings {
   @override
   final newWorktree = 'Worktree';
   @override
-  final newWorktreePlaceholder = 'e.g. C:/work/my-app-login';
+  final newWorktreePlaceholder = r'e.g. C:\work\my-app-login';
   @override
   final newWorktreeHint = 'Must be a worktree of this project (as listed by git worktree list).';
   @override
@@ -659,7 +659,7 @@ class EnStrings extends Strings {
   @override
   final searchPlaceholder = 'Find sessions and projects, run commands';
   @override
-  final searchIconTip = 'Search (Ctrl K)';
+  final searchIconTip = 'Search (Ctrl+K)';
   @override
   final soon = 'Coming soon';
   @override
