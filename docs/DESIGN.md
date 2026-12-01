@@ -362,6 +362,8 @@ MVP에는 DB를 두지 않는다.
 |---|---|
 | `~/.pitwall/config.toml` | 등록한 프로젝트 목록, 포트, 알림 설정 |
 | `~/.pitwall/accounts.json` | 연결된 계정(M6.5, 7.3) 목록: provider, 주소, 표시 이름 등 비밀이 아닌 것만. 토큰은 Windows 자격 증명 관리자(`pitwall:account:<id>`). 연결이 없으면 파일도 없다 |
+| `~/.pitwall/jira_seen.json` | Jira 알림(M6.5-J1)에서 사이트마다 마지막 확인 시각과 이미 알린 키 최근 500개. 다시 켜도 같은 일을 다시 알리지 않게 한다 |
+| `~/.pitwall/jira_notify.json` | Jira 알림 설정 `{ enabled, interval_minutes }`(기본 켬, 5분). 앱 설정 화면이 API로 읽고 쓴다 |
 | `~/.pitwall/runtime.json` | 실행 중인 서버의 포트, 토큰, PID. 서버 정상 종료 시 삭제(아래 추가 규칙). Unix는 권한 0600. Windows는 사용자 프로필 폴더의 기본 ACL에 맡긴다 (결정 기록) |
 | 메모리 상태 | 세션 목록과 상태, 대기 요청, 활동 로그. 서버를 재시작하면 사라진다 |
 | `~/.pitwall/sessions.json` | owned 세션 기록(M6.3 세션 복원). 프롬프트·출력·도구 입력은 남기지 않는다. 아래 규칙 |
@@ -459,6 +461,9 @@ enum PendingRequest {
 | POST | `/api/accounts/:id/check` | 저장된 토큰으로 다시 확인. `?if_stale=1`이면 10분 안의 결과는 그대로 |
 | PUT | `/api/accounts/:id/token` | `{ token }` 같은 사용자 토큰일 때만 바꾼다. 다르면 422 `login_mismatch` |
 | DELETE | `/api/accounts/:id` | 목록과 자격 증명에서 지운다. 204 |
+| GET | `/api/jira/notices` | Jira 알림(M6.5-J1): 이번 서버 실행에서 받은 최근 알림 50개, `unread`, 사이트별 상태 `{ site_id, state: "ok"\|"failing"\|"waiting", error?, next_check_at? }`. 외부 요청 없음 |
+| POST | `/api/jira/notices/read` | 모두 읽음. 204 |
+| GET/PUT | `/api/jira/notify-settings` | `{ enabled, interval_minutes: 1\|5\|15 }`. 그 밖의 값은 400 |
 | GET | `/api/hooks/status` | Claude Code hook 설치 상태 (4.1). `{ state: "installed" \| "missing" \| "outdated", settings_path }`. 읽기만 한다 |
 | GET | `/api/hooks/preview` | 설치하면 바뀔 내용. `{ settings_path, changes: [{ event, command, action: "add" \| "update" }], diff, backup }`(`backup` = 지금 파일이 있어 백업이 생긴다). 쓰지 않는다 |
 | POST | `/api/hooks/install` | 백업 후 병합해서 쓴다. `{ state, settings_path, changed, backup_path }`(`backup_path`는 백업이 없으면 null) |
@@ -551,6 +556,8 @@ enum PendingRequest {
 - `request.created` `{ session_id, request_id, tool_name, summary }` (보드에서 답할 수 있는 권한 요청만)
 - `request.resolved` `{ session_id, request_id, resolution }`. `resolution`: `allow`, `deny`, `cleared`(터미널 응답·중지·종료·새 요청으로 정리), `timed_out`(타임아웃 또는 hook 연결 끊김. 터미널로 넘어감)
 - `memory.changed` `{ project_id, path }`
+- `jira.notice` `{ notice: { site_id, kind: "assigned"|"mentioned", issue_key, summary, actor, excerpt?, url, key } }` (M6.5-J1). `excerpt`는 멘션 댓글 앞 80자이고 로그에 남기지 않는다
+- `jira.unread` `{ count }`
 - `pty.output` `{ session_id, data(base64), reset? }`. `reset: true`면 클라이언트는 그 터미널 화면과 보관 출력을 지우고 `data`(서버 링버퍼 전체)부터 다시 그린다. 서버는 출력 전달이 밀려 중간 출력을 놓쳤을 때(실시간 채널 `Lagged`) 이렇게 다시 맞춘다. 보통 출력과 attach 직후 링버퍼에는 `reset`이 없다.
 
 클라이언트 → 서버:
@@ -616,6 +623,7 @@ pitwall은 프로세스를 실행하고 권한 요청에 답할 수 있다. 다�
 
 - **오류 코드**: `unauthorized`(401/403), `unreachable`(DNS·접속 거부·시간 초과), `tls`, `not_found`(404), `redirect`, `http_insecure`, `unsupported_os`, `login_mismatch`, `other`(그 밖, 본문 초과 포함).
 - **토큰**: 요청 본문으로 한 번 받아 확인 → 자격 증명 관리자에 쓰고 버린다. 확인할 때마다 자격 증명 관리자에서 읽어 요청 하나에만 쓴다. 로그·tracing·응답·오류 문자열에 넣지 않는다(`Secret` 타입의 `Debug`는 `***`). Windows가 아니면 `unsupported_os`.
+- **주기 확인 예외 (Jira 알림, M6.5-J1)**: 연결된 계정 중 Jira만, 다음이 모두 맞을 때 서버가 주기적으로 묻는다: Jira 계정 1개 이상, 알림 켬(`jira_notify.json`), `/ws` 클라이언트 1개 이상(앱이 꺼져 있으면 묻지 않는다). 간격 1·5·15분(기본 5). 한 번에 사이트마다 할당 검색 1번(최대 50, `expand=changelog`), 멘션 후보 검색 1번(최대 20), 후보가 있을 때만 이슈마다 댓글 1번(최대 10). 시간 조건은 서버 시간대 문제를 피하려고 상대 시간 `-<분>m`(지난 확인 이후 + 1분 겹침)만 쓴다. 429면 그 사이트는 두 주기 건너뛰고, 실패해도 재시도 루프 없이 다음 주기를 기다린다. API: Cloud `/rest/api/2/search/jql`(예전 `/search`는 제거 중, CHANGE-2046), Server/DC `/rest/api/2/search`, 댓글 `/rest/api/2/issue/{key}/comment?orderBy=-created`. Cloud도 v2를 써서 멘션이 wiki 표기(`[~accountid:<id>]`, Server는 `[~<name>]`)로 온다. 출처: Jira Cloud OpenAPI `swagger.v3.json`, Jira Server REST 9.12
 
 ### 7.2 앱이 서버를 띄우고 끌 때 (M5.1+, 9장)
 
@@ -1126,6 +1134,8 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
     - 성능: 연결이 없으면 외부 요청 0번. 서버 시작 때 `accounts.json`만 읽는다. 타이머·폴링 없음. 앱 상태는 설정 창이 열려 있을 때만 둔다(`BoardController`에 넣지 않는다).
     - 완료 기준: 연결·확인·해제가 앱에서 끝나고, 연결이 없을 때 서버 시작 시 외부 요청·`gh` 실행이 0번(테스트), `pitwall hook` 실행 시간 증가 5ms 이하(측정, 13장).
   - **M6.5-2 이슈에서 시작 (#38)**: 프로젝트 저장소의 열린 이슈(GitHub `gh issue list`, GitLab `/projects/:id/issues`, Jira JQL) → [worktree에서 시작](브랜치 `issue-<key>-<slug>`, 첫 지시에 이슈 제목·본문). 프로젝트 ↔ 계정은 `origin` 호스트로 자동 연결, Jira는 프로젝트 키를 고른다. 화면을 열 때만 한 페이지(최대 50개).
+  - **M6.5-J1 Jira 알림** (spec `docs/superpowers/specs/2026-12-02-jira-workspace-design.md` 4장): 나에게 새로 할당된 이슈(담당자가 나로 바뀜 또는 나에게 할당된 채 만들어짐)와 댓글 멘션을 Windows 알림으로 알리고, 상단 바 [◆ Jira] 버튼·Jira 화면(알림 목록)·크게 보기 오른쪽 [Jira] 탭에 안 읽은 수를 단다. 내가 한 행동, 설명의 멘션은 알리지 않는다. 처음 연결할 때는 예전 일을 알리지 않는다. 한 번 확인에서 2개 이상이면 토스트 하나로 묶는다. 알림을 누르면 Jira 화면이 열린다. 목록이 실제로 보일 때 모두 읽음. 2단계(M6.5-J2 큰 화면)는 같은 화면을 키운다.
+    - 완료 기준: 가짜 Jira로 할당·멘션 끝-끝, 앱이 꺼져 있으면 확인 0번, 다시 켜도 중복 없음(테스트). 사용자 Jira에서 할당·멘션을 한 번씩 해 보고 간격 안에 알림이 오는지(수동).
   - **M6.5-3 PR/MR 초안과 CI (#39)**: worktree의 커밋으로 PR(GitHub)·MR(GitLab) 초안(제목·본문 미리보기 후 사용자가 보냄), 실패한 CI job 로그 끝부분을 에이전트에게 보내기(사용자가 누를 때만). Jira는 해당 없음.
   - 완료 기준(전체): 연결한 사용자가 이슈 → worktree 세션 → PR/MR 초안까지 앱 안에서 끝낸다. 연결하지 않은 사용자에게는 다른 기능이 그대로 동작한다.
 
@@ -1432,6 +1442,7 @@ UI 정리(#80·#86·#89) 때 일부러 범위에서 뺀 것. 급하지 않고, �
 | 2026-11-30 | M6.4 `spawn`은 위치(`--worktree`/`--main`/`--existing`)를 반드시 하나 받는다 | 앱의 기본값(새 worktree)은 브랜치 이름 제안과 함께라 CLI에서 그대로 쓸 수 없고, 메인 폴더를 기본으로 하면 여러 작업자가 같은 폴더에서 파일 충돌을 낸다 |
 | 2026-12-01 | M6.6: 앱 안 업데이트를 넣는다. 알림 + 사용자가 누르는 [업데이트]만(자동 설치 없음), 자동 확인은 설정으로 끌 수 있다(기본 켬). 설치는 새 코드 대신 그 태그의 install.ps1을 쓴다 | 사용자 요청("매번 새로 받는 게 아니라 앱 자체에서 업데이트"). 업데이트는 서버를 재시작해 세션이 끊기므로 사용자가 고른 때에만 한다. 다운로드·체크섬·프로세스 정리·바로가기·제거 등록이 install.ps1에 이미 있어 두 벌을 만들지 않는다. 외부 접속이 처음 생기므로 끌 수 있게 하고 토큰·사용자 정보는 보내지 않는다 |
 | 2026-12-01 | M6.5를 GitHub 하나에서 GitHub·GitLab·Jira로 넓힌다. GitHub은 `gh` 로그인을 쓰고, GitLab·Jira는 주소+토큰(Windows 자격 증명 관리자)으로 서버가 직접 확인한다(접근 A). 외부 접속은 서버만, 등록된 주소로만, 사용자가 화면을 열거나 누를 때만 한다(7.3) | 사용자 요청: "37번 github 연결하는김에 jira랑 gitlab도 지원하게 해주자", Orca가 사내망 Jira까지 붙는 것을 참고. B(셋 다 토큰)는 GitHub 토큰까지 보관하고, C(셋 다 CLI)는 Jira 공식 CLI가 없고 사내 PC에 `glab` 설치가 어렵다. 사용자 조건 "성능에 문제없게 하고 pitwall이 버벅거리지않게 메모리나 cpu도 항상 염두"에 따라 주기 작업 없이 화면에 비례해서만 접속한다 |
+| 2026-12-02 | Jira 알림은 서버가 `/ws` 클라이언트가 있을 때만 주기적으로(기본 5분) 상대 시간 JQL로 묻고, 앱이 배지·Windows 알림을 띄운다. Jira 화면은 상단 바 [대시보드] 옆 [◆ Jira] 토글로 연다 | 사용자: "jira를 진짜 많이 봐 내가 담당자 된거, 다 멘션한거, 이런거 진짜 알람오면 좋을꺼같은데", 기록 목록 대신 "알람 온 count같은거 jira 쪽에 띄워주는건 어때", 큰 화면은 목업 A안과 가운데 큰 화면을 골랐다. webhook은 사용자 PC로 닿지 않고, `comment ~ currentUser()`는 놓치거나 잘못 잡아 후보 찾기에만 쓰고 댓글로 확인한다. "화면을 열 때만 접속"(7.3)의 예외라 조건을 좁힌다 |
 | 2026-12-01 | M6.5-1 측정: TLS(native-tls)가 들어가며 `pitwall.exe`가 6.57MB → 7.05MB, `crypt32.dll`·`secur32.dll`을 새로 가져온다. 이 둘을 지연 로드(`/DELAYLOAD`, `crates/pitwall-cli/build.rs`)로 바꿔 `pitwall hook`(서버 없음, 50회 평균 6번의 중앙값)이 9.87ms → 9.98ms(+0.1ms). 지연 로드 없이는 10.66ms(+0.8ms). 웹(`web/src/api/types.ts`)에는 계정 타입을 넣지 않는다(웹은 이 API를 쓰지 않는다, hook API와 같은 관례) | 완료 기준 "hook 실행 시간 증가 5ms 이하". 지연 로드한 실행 파일로 gitlab.com에 틀린 토큰을 보내 `unauthorized`(HTTPS 정상)를 확인했다 |
 | 2026-12-01 | M6.6: 앱 터미널의 이미지 붙여넣기는 `Alt+V` → `\x1bv`, `Ctrl+V`는 클립보드에 텍스트가 없을 때 같은 키를 넘긴다 | 사용자 보고("pitwall로 켠 claude code는 이미지 붙여넣기가 안 된다"). 앱이 Ctrl+V를 텍스트 붙여넣기로 가로채 이미지만 있을 때 아무 일도 없었다. Windows Claude Code의 이미지 키는 공식 문서상 `Alt+V`이고 클립보드는 Claude Code가 직접 읽는다 |
 | 2026-12-01 | 앱 터미널의 `Shift+Enter`는 PTY에 LF(`\n`, `Ctrl+J`와 같다)를 보내 줄을 바꾼다. 그냥 `Enter`는 그대로 제출. 키 안내 문구에 "줄바꿈 Shift+Enter"를 더하고 `Ctrl+C`는 "claude 중단 키"로 적는다 | 사용자 보고: `Shift+Enter`가 제출됐다(xterm 패키지가 `\x1b[13;2u`를 보낸다). Claude Code 공식 문서(interactive-mode "Multiline input", terminal-config): 줄바꿈은 설정 없이 모든 터미널에서 `Ctrl+J` 또는 `\` + Enter. "Ctrl+C는 claude로 보냅니다"는 Ctrl+C가 제출 키처럼 읽혔다 |

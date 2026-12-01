@@ -199,7 +199,24 @@ fn set_id(tx: &watch::Sender<String>, id: &str) {
     });
 }
 
+/// `/ws` 연결 수를 센다(Jira 알림 폴러가 본다). 연결이 끝나면 줄인다.
+struct ClientCount(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+impl ClientCount {
+    fn new(c: &std::sync::Arc<std::sync::atomic::AtomicUsize>) -> Self {
+        c.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        ClientCount(c.clone())
+    }
+}
+
+impl Drop for ClientCount {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 async fn run(mut socket: WebSocket, st: AppState) {
+    let _count = ClientCount::new(&st.ws_clients);
     // 구독을 먼저 해야 스냅샷과 그 사이의 변경을 놓치지 않는다.
     let mut rx = st.ws_feed.subscribe(&st.board);
     if !send_snapshot(&mut socket, &st).await {

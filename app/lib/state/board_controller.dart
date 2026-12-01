@@ -23,6 +23,7 @@ import '../api/runtime.dart';
 import '../api/types.dart';
 import '../i18n/strings.dart';
 import 'board_state.dart';
+import 'jira_notices.dart';
 import 'file_tree.dart' show mentionText;
 import 'focus_nav.dart';
 import 'launch_form.dart' show defaultBranch;
@@ -44,10 +45,10 @@ class NotConnectedException implements Exception {
 }
 
 /// 가운데 영역: 세션 보드(크게 보기 포함) 또는 사용량 대시보드 (DESIGN.md 8.1 "M5.4 대시보드").
-enum AppView { board, dashboard }
+enum AppView { board, dashboard, jira }
 
 /// 크게 보기 오른쪽 패널 탭.
-enum RightPanelTab { files, worktrees }
+enum RightPanelTab { files, worktrees, jira }
 
 typedef RuntimeLoader = RuntimeResult Function();
 
@@ -74,6 +75,18 @@ class BoardController extends ChangeNotifier {
 
   /// 프로젝트별 `memory.changed` 번호. 메모리/Git 패널(M5.5)이 듣는다.
   final memory = MemoryRevisions();
+
+  /// Jira 알림 (DESIGN.md M6.5-J1). Jira 계정이 없으면 [JiraNotices.hasJira]가 false다.
+  late final jira = JiraNotices()..addListener(_onJira);
+
+  bool _hadJira = false;
+
+  /// Jira 계정이 생기거나 없어질 때만 셸(상단 바 버튼·오른쪽 탭)을 다시 그린다. 알림 수는 각 위젯이 직접 듣는다.
+  void _onJira() {
+    if (jira.hasJira == _hadJira) return;
+    _hadJira = jira.hasJira;
+    _notify();
+  }
 
   /// 메모리/Git 패널이 REST를 부를 때 쓴다. 연결되어 있지 않으면 null.
   PitwallApi? get api => _status == ConnectionStatus.open ? _api : null;
@@ -512,6 +525,12 @@ class BoardController extends ChangeNotifier {
           case MemoryChanged(:final projectId):
             memory.bump(projectId);
             return;
+          case JiraNoticeEvent(:final notice):
+            jira.onNotice(notice);
+            return;
+          case JiraUnreadEvent(:final count, :final seq, :final sites):
+            jira.onUnread(count, seq: seq, sites: sites);
+            return;
           case SessionUpserted(:final session):
             pty.noteSession(session);
           case SessionRemoved(:final sessionId):
@@ -565,6 +584,7 @@ class BoardController extends ChangeNotifier {
     unawaited(_loadResumable());
     _checkAutoDismiss();
     unawaited(refreshHooks());
+    unawaited(jira.reload(api));
   }
 
   // ---- Claude Code hook 연결 (DESIGN.md 4.1 "앱에서 연결하기", 8.1 "Claude Code 연결 카드", #40) ----
@@ -1140,6 +1160,7 @@ class BoardController extends ChangeNotifier {
     _timer?.cancel();
     _teardown();
     memory.dispose();
+    jira.dispose();
     _shell.dispose();
     _content.dispose();
     _activity.dispose();

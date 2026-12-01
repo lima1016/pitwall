@@ -138,6 +138,35 @@ impl Accounts {
         *lock(&self.generation).entry(id).or_default() += 1;
     }
 
+    /// 확인된 Jira 계정과 토큰 (Jira 알림 폴러용). 토큰을 못 읽는 계정은 뺀다.
+    pub(crate) async fn jira_sites(&self) -> Vec<(Account, Secret)> {
+        let list: Vec<Account> = lock(&self.list)
+            .iter()
+            .filter(|a| a.provider == Provider::Jira && a.login.is_some())
+            .cloned()
+            .collect();
+        let mut out = Vec::new();
+        for a in list {
+            let id = a.id;
+            if let Ok(Some(secret)) = self.blocking_secrets(move |s| s.get(id)).await {
+                out.push((a, secret));
+            }
+        }
+        out
+    }
+
+    /// 외부 요청 동시 제한(연결된 계정 확인과 Jira 알림이 같이 쓴다).
+    pub(crate) fn gate(&self) -> Arc<Semaphore> {
+        self.gate.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn insert_for_tests(&self, account: Account, secret: Secret) {
+        let id = account.id;
+        self.secrets.set(id, &secret).unwrap();
+        lock(&self.list).push(account);
+    }
+
     fn contains(&self, id: Uuid) -> bool {
         lock(&self.list).iter().any(|a| a.id == id)
     }

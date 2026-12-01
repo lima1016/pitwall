@@ -923,6 +923,36 @@ class KoStrings extends Strings {
     AccountCheck.other => '연결하지 못했습니다',
   };
   @override
+  final viewJira = 'Jira';
+  @override
+  final jiraNotices = 'Jira 알림';
+  @override
+  final jiraNoNotices = '새 알림이 없습니다';
+  @override
+  String jiraNextCheck(String time) => "다음 확인 $time";
+  @override
+  String jiraFailing(String error) => "확인 실패: $error";
+  @override
+  String jiraAssignedBy(String who) => "$who → 나에게 할당";
+  @override
+  String jiraMentionedBy(String who) => "$who 님이 댓글에서 나를 멘션";
+  @override
+  String jiraToastAssigned(String key) => "Jira · $key 나에게 할당됨";
+  @override
+  String jiraToastMentioned(String key) => "Jira · $key 댓글에서 나를 멘션";
+  @override
+  String jiraToastMany(int n) => "Jira · 새 알림 $n건";
+  @override
+  final settingsJiraGroup = 'Jira 알림';
+  @override
+  final settingsJiraNotify = '할당·멘션 알림';
+  @override
+  final settingsJiraInterval = '확인 간격';
+  @override
+  String settingsJiraMinutes(int n) => "$n분";
+  @override
+  final settingsJiraHint = 'pitwall이 켜져 있을 때만 Jira에 묻습니다.';
+  @override
   final settingsGeneralDesc = '화면 테마와 언어';
   @override
   final settingsNotifyDesc = '어떤 상황에서 Windows 알림을 띄울지';

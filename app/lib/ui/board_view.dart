@@ -12,6 +12,7 @@ import 'board_worktrees.dart';
 import 'common.dart';
 import 'dialog_kit.dart' show showConfirm;
 import 'dashboard.dart';
+import 'jira_view.dart';
 import 'focus_screen.dart';
 import 'hooks_connect.dart';
 import 'live_session.dart';
@@ -47,6 +48,10 @@ class MainArea extends StatelessWidget {
       body = controller.status == ConnectionStatus.serverDown
           ? ServerDownView(reason: controller.downReason, onRetry: controller.retry)
           : const Center(child: _Spinner());
+    } else if (controller.view == AppView.jira && controller.jira.hasJira) {
+      // Jira 화면 (DESIGN.md M6.5-J1): 1단계는 알림 목록. 대시보드와 같이 크게 보기보다 우선한다.
+      leading = const SizedBox.shrink();
+      body = JiraView(key: const ValueKey('jira-view'), jira: controller.jira);
     } else if (controller.view == AppView.dashboard) {
       // 대시보드가 크게 보기보다 우선한다 (DESIGN.md 8.1 "M5.4 대시보드").
       leading = DashboardLeading(controller: controller);

@@ -4,6 +4,8 @@
 
 import 'dart:async';
 
+import '../api/jira_types.dart';
+import '../i18n/strings.dart';
 import '../state/board_controller.dart';
 import '../state/board_state.dart';
 import 'desktop_shell.dart';
@@ -28,6 +30,7 @@ class DesktopNotifier {
     _started = true;
     shell.setClickHandler(_onClick);
     controller.addListener(_onChange);
+    controller.jira.onNew = (batch) => unawaited(_quiet(_deliverJira(batch)));
     _onChange();
   }
 
@@ -86,9 +89,51 @@ class DesktopNotifier {
     if (toast != null) await shell.notify(toast);
   }
 
+  /// Jira 알림 키. 누르면 Jira 화면을 연다.
+  static const jiraKey = 'jira';
+
+  /// Jira 알림 (DESIGN.md M6.5-J1). 한 번 확인에서 온 묶음이 2개 이상이면 하나로 묶는다.
+  /// Jira 화면을 앞에서 보고 있으면 띄우지 않는다.
+  Future<void> _deliverJira(List<JiraNotice> batch) async {
+    if (_disposed || batch.isEmpty) return;
+    // Jira 화면이나 크게 보기 오른쪽 [Jira] 탭을 보고 있으면 목록이 바로 보인다.
+    final watching =
+        controller.view == AppView.jira ||
+        (controller.view == AppView.board &&
+            controller.focused != null &&
+            controller.rightPanelTab == RightPanelTab.jira);
+    if (watching && await shell.isForeground()) return;
+    if (_disposed) return;
+    final ToastSpec toast;
+    if (batch.length == 1) {
+      final n = batch.first;
+      final title = switch (n.kind) {
+        JiraNoticeKind.assigned => L.jiraToastAssigned(n.issueKey),
+        JiraNoticeKind.mentioned => L.jiraToastMentioned(n.issueKey),
+      };
+      toast = ToastSpec(
+        key: jiraKey,
+        // 사이트가 여럿이면 어느 Jira인지 앞에 붙인다.
+        title: n.site == null ? title : '[${n.site}] $title',
+        body: '${n.summary} — ${n.actor}',
+      );
+    } else {
+      toast = ToastSpec(
+        key: jiraKey,
+        title: L.jiraToastMany(batch.length),
+        body: batch.take(3).map((n) => '${n.issueKey} ${n.summary}').join(' · '),
+      );
+    }
+    await shell.notify(toast);
+  }
+
   void _onClick(String? key) {
     if (_disposed) return;
     unawaited(_quiet(shell.bringToFront()));
+    if (key == jiraKey) {
+      controller.setView(AppView.jira);
+      return;
+    }
     final s = controller.board.byKey(key);
     // 사이드바·카드와 같은 `openSession`: 대시보드면 보드로 돌아가고, 대시보드의 돌아가기 칩도 이 세션을 가리킨다.
     if (s != null) controller.openSession(s);
@@ -97,6 +142,9 @@ class DesktopNotifier {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
-    if (_started) controller.removeListener(_onChange);
+    if (_started) {
+      controller.removeListener(_onChange);
+      controller.jira.onNew = null;
+    }
   }
 }

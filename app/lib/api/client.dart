@@ -9,6 +9,7 @@ import 'dart:io';
 import 'accounts_types.dart';
 import 'file_types.dart';
 import 'hooks_types.dart';
+import 'jira_types.dart';
 import 'launch_types.dart';
 import 'maintenance.dart';
 import 'project_types.dart';
@@ -36,7 +37,7 @@ class ApiException implements Exception {
 /// `/ws` ping 간격 (DESIGN.md 8.1). 서버(tungstenite)는 ping에 pong을 자동으로 답한다.
 const wsPingInterval = Duration(seconds: 15);
 
-class PitwallApi implements AccountsApi {
+class PitwallApi implements AccountsApi, JiraApi {
   PitwallApi(this._runtime) : _http = HttpClient()..connectionTimeout = const Duration(seconds: 3);
 
   final RuntimeInfo _runtime;
@@ -321,6 +322,29 @@ class PitwallApi implements AccountsApi {
 
   @override
   Future<void> removeAccount(String id) async => _json('DELETE', '/api/accounts/${_seg(id)}');
+
+  // ---- Jira 알림 (DESIGN.md M6.5-J1) ----
+
+  @override
+  Future<JiraOverview> jiraNotices() async =>
+      JiraOverview.parse(await _json('GET', '/api/jira/notices')) ?? (throw const FormatException('jira notices'));
+
+  @override
+  Future<void> jiraMarkRead(int seq) async => _json('POST', '/api/jira/notices/read', {'seq': seq});
+
+  @override
+  Future<JiraNotifySettings> jiraSettings() async =>
+      JiraNotifySettings.parse(await _json('GET', '/api/jira/notify-settings')) ??
+      (throw const FormatException('jira settings'));
+
+  @override
+  Future<JiraNotifySettings> putJiraSettings(JiraNotifySettings s) async =>
+      JiraNotifySettings.parse(await _json('PUT', '/api/jira/notify-settings', s.toJson())) ??
+      (throw const FormatException('jira settings'));
+
+  @override
+  Future<bool> hasJiraAccount() async =>
+      (await accounts()).accounts.any((a) => a.provider == AccountProvider.jira);
 
   @override
   String toString() => 'PitwallApi(port: ${_runtime.port})';

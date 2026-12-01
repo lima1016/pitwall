@@ -3,6 +3,7 @@
 mod accounts;
 mod api;
 pub mod auth;
+mod jira;
 mod restore;
 mod ws;
 
@@ -91,6 +92,10 @@ pub struct AppState {
     pub(crate) ws_feed: Arc<ws::Feed>,
     /// 연결된 계정 (DESIGN.md M6.5, 7.3). 테스트 빌드 기본값은 임시 파일·메모리 저장·외부 요청 없음.
     pub accounts: Arc<accounts::Accounts>,
+    /// Jira 알림 폴러 (DESIGN.md M6.5-J1). 테스트 빌드 기본값은 임시 파일·외부 요청 없음.
+    pub jira: Arc<jira::JiraNotify>,
+    /// 지금 붙어 있는 `/ws` 연결 수. Jira 알림은 0이면 묻지 않는다.
+    pub ws_clients: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl AppState {
@@ -135,6 +140,12 @@ impl AppState {
             } else {
                 accounts::Accounts::system()
             }),
+            jira: Arc::new(if cfg!(test) {
+                jira::JiraNotify::for_tests()
+            } else {
+                jira::JiraNotify::system()
+            }),
+            ws_clients: Arc::default(),
         }
     }
 
@@ -232,6 +243,12 @@ pub fn router(state: AppState) -> Router {
         .route("/api/accounts/{id}", delete(accounts::remove))
         .route("/api/accounts/{id}/check", post(accounts::check))
         .route("/api/accounts/{id}/token", put(accounts::replace_token))
+        .route("/api/jira/notices", get(jira::notices))
+        .route("/api/jira/notices/read", post(jira::read))
+        .route(
+            "/api/jira/notify-settings",
+            get(jira::get_settings).put(jira::put_settings),
+        )
         .route("/api/hooks/status", get(api::hooks_status))
         .route("/api/hooks/preview", get(api::hooks_preview))
         .route("/api/hooks/install", post(api::hooks_install))
@@ -327,6 +344,7 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
         Arc::new(tokio::task::spawn_blocking(move || restore::open(path, projects)).await?);
     restore::spawn_recorder(board.clone(), restore.clone());
     state.restore = Some(restore);
+    state.jira.clone().spawn(state.clone());
     let result = axum::serve(listener, router(state))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
