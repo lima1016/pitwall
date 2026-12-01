@@ -88,11 +88,14 @@ void main() {
     await openSettings(tester);
     expect(find.text(appVersion), findsOneWidget);
     expect(find.text(ko.updateAuto), findsOneWidget);
+    // 업데이트 묶음은 일반 칸 아래쪽이라 스크롤해서 누른다.
+    await tester.ensureVisible(find.byKey(const ValueKey('update-auto-off')));
     await tester.tap(find.byKey(const ValueKey('update-auto-off')));
     await tester.pumpAndSettle();
     // 저장은 update_controller_test가 본다 (실제 파일 쓰기는 가짜 시계 밖에서 끝난다).
     expect(u.autoCheck, isFalse);
 
+    await tester.ensureVisible(find.byKey(const ValueKey('update-check-now')));
     await tester.tap(find.byKey(const ValueKey('update-check-now')));
     await tester.pumpAndSettle();
     expect(find.text(ko.updateLatest), findsOneWidget);
@@ -201,6 +204,7 @@ void main() {
     await pumpApp(tester, update: u);
     await openSettings(tester);
     expect(find.text(ko.updateZipHint), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const ValueKey('update-zip-pick')));
     await tester.tap(find.byKey(const ValueKey('update-zip-pick')));
     await tester.pumpAndSettle();
     expect(find.text(ko.updateZipConfirmBody('pitwall-windows-x64.zip', verified: false)), findsOneWidget);
@@ -215,6 +219,7 @@ void main() {
     final u = make();
     await pumpApp(tester, update: u);
     await openSettings(tester);
+    await tester.ensureVisible(find.byKey(const ValueKey('update-zip-pick')));
     await tester.tap(find.byKey(const ValueKey('update-zip-pick')));
     await tester.pumpAndSettle();
     expect(find.byType(UpdateConfirmDialog), findsNothing);
