@@ -10,12 +10,14 @@ import 'package:pitwall_app/i18n/en.dart';
 import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/i18n/strings.dart';
 import 'package:pitwall_app/main.dart';
+import 'package:pitwall_app/notify/notify_prefs.dart' show effectiveNotifyPrefs;
 import 'package:pitwall_app/pet/pet_controller.dart';
 import 'package:pitwall_app/pet/pet_menu.dart';
 import 'package:pitwall_app/pet/pet_settings.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/theme/tokens.dart';
+import 'package:pitwall_app/ui/common.dart' show Segmented;
 import 'package:pitwall_app/ui/settings_dialog.dart';
 
 import '../pet/fakes.dart' show FakeBoard;
@@ -48,12 +50,13 @@ void main() {
     await settle(tester);
   }
 
-  testWidgets('⚙를 누르면 설정 창: 왼쪽 목록 4개, 처음은 일반. Esc로 닫힌다', (tester) async {
+  testWidgets('⚙를 누르면 설정 창: 왼쪽 목록(업데이트 컨트롤러가 없으면 업데이트 칸 없음), 처음은 일반. Esc로 닫힌다', (tester) async {
     await pumpApp(tester);
     expect(find.byType(SettingsDialog), findsNothing);
     await openSettings(tester);
     expect(find.byType(SettingsDialog), findsOneWidget);
-    for (final label in [ko.settingsGeneral, ko.settingsNotify, ko.settingsServer, ko.settingsAccounts]) {
+    expect(find.byKey(const ValueKey('settings-nav-update')), findsNothing);
+    for (final label in [ko.settingsGeneral, ko.settingsClaude, ko.settingsNotify, ko.settingsServer, ko.settingsAccounts]) {
       expect(find.descendant(of: find.byKey(const ValueKey('settings-nav')), matching: find.text(label)), findsOneWidget);
     }
     expect(find.text(ko.themeLabel), findsOneWidget);
@@ -66,12 +69,12 @@ void main() {
     await pumpApp(tester);
     await openSettings(tester);
     expect(find.text(ko.settingsGeneralDesc), findsOneWidget);
-    // 테스트 셸에는 업데이트 컨트롤러가 없어 업데이트 묶음은 없다.
-    for (final g in ['appearance', 'claude']) {
-      expect(find.byKey(ValueKey('settings-group-$g')), findsOneWidget, reason: g);
-    }
     Finder inGroup(String g, Finder f) => find.descendant(of: find.byKey(ValueKey('settings-group-$g')), matching: f);
     expect(inGroup('appearance', find.text(ko.themeLabel)), findsOneWidget);
+    // 일반에는 화면 설정만 있다. Claude Code 연결은 따로 된 칸이다.
+    expect(find.byKey(const ValueKey('settings-claude')), findsNothing);
+    await section(tester, SettingsSection.claude);
+    expect(find.text(ko.settingsClaudeDesc), findsOneWidget);
     expect(inGroup('claude', find.byKey(const ValueKey('settings-claude'))), findsOneWidget);
     await section(tester, SettingsSection.notify);
     expect(find.text(ko.settingsNotifyDesc), findsOneWidget);
@@ -155,27 +158,49 @@ void main() {
     await openSettings(tester);
     expect(find.byKey(const ValueKey('settings-nav-pet')), findsNothing);
     expect(SettingsSection.values.map((s) => s.name), isNot(contains('pet')));
-    for (final s in SettingsSection.values) {
+    for (final s in SettingsSection.values.where((s) => s != SettingsSection.update)) {
       await section(tester, s);
       expect(find.descendant(of: find.byType(SettingsDialog), matching: find.byType(PetSettingsPane)), findsNothing);
     }
   });
 
-  testWidgets('알림: config.toml 값을 켬·끔으로 보여 주기만 한다(바꾸는 버튼 없음)', (tester) async {
+  testWidgets('알림: 켬·끔을 바꿀 수 있고 앱 설정에 저장된다. 처음 값은 config.toml, 없으면 켬', (tester) async {
     config.writeAsStringSync('[notifications]\nneeds_permission = false\ndone = true\n');
+    final settingsJson = File('${dir.path}${Platform.pathSeparator}app_settings.json');
+    final store = SettingsStore(settingsJson);
     await pumpApp(tester);
     final context = tester.element(find.byKey(const ValueKey('topbar-settings')));
-    showSettingsDialog(context, controller: FakeController(), theme: ThemeController(SettingsStore(null)), notifyFile: config);
+    showSettingsDialog(
+      context,
+      controller: FakeController(),
+      theme: ThemeController(SettingsStore(null)),
+      notifyFile: config,
+      settings: store,
+    );
     await tester.pumpAndSettle();
     await section(tester, SettingsSection.notify);
-    String valueOf(String key) =>
-        tester.widget<Text>(find.descendant(of: find.byKey(ValueKey('notify-$key')), matching: find.byType(Text)).last).data!;
-    expect(valueOf('needs_permission'), ko.settingsOff);
-    expect(valueOf('needs_input'), ko.settingsOn, reason: '없으면 기본값');
-    expect(valueOf('done'), ko.settingsOn);
+    Segmented<bool> seg(String key) =>
+        tester.widget<Segmented<bool>>(find.descendant(of: find.byKey(ValueKey('notify-$key')), matching: find.byType(Segmented<bool>)));
+    expect(seg('needs_permission').value, isFalse);
+    expect(seg('needs_input').value, isTrue, reason: '없으면 기본값(켬)');
+    expect(seg('done').value, isTrue);
     expect(find.text(ko.settingsNotifyHint), findsOneWidget);
-    expect(find.text(config.path), findsOneWidget);
-    expect(find.byType(Switch), findsNothing);
+
+    await tester.runAsync(() async {
+      await tester.tap(find.byKey(const ValueKey('notify-done-off')));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('notify-needs_permission-on')));
+      await tester.pump();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pump();
+    expect(seg('done').value, isFalse);
+    expect(seg('needs_permission').value, isTrue);
+    // 앱 설정이 config.toml보다 앞선다. config.toml은 고치지 않는다.
+    expect(store.loadNotifyOverrides(), {'done': false, 'needs_permission': true});
+    expect(config.readAsStringSync(), contains('needs_permission = false'));
+    expect(effectiveNotifyPrefs(store, config).done, isFalse);
+    expect(effectiveNotifyPrefs(store, config).needsPermission, isTrue);
   });
 
   testWidgets('서버: 연결 안 됨이면 주소·버전 대신 안내, 앱이 띄운 서버인지', (tester) async {
@@ -229,7 +254,8 @@ void main() {
             c.debugSet(status: ConnectionStatus.open);
             await tester.pumpWidget(PitwallApp(controller: c, theme: t, language: lc, pet: pet));
             await openSettings(tester);
-            for (final s in SettingsSection.values) {
+            // 업데이트 칸은 업데이트 컨트롤러가 있어야 보인다 (넘침은 update_ui_test가 본다).
+            for (final s in SettingsSection.values.where((s) => s != SettingsSection.update)) {
               await section(tester, s);
               expectClean(tester, reason: s.name);
             }
