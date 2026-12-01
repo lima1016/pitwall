@@ -41,6 +41,16 @@ bool isPanelKey(KeyEvent e) {
   return key && kb.isControlPressed && kb.isShiftPressed && !kb.isAltPressed && !kb.isMetaPressed;
 }
 
+/// 다음·이전 대기 세션 Ctrl+Alt+J / Ctrl+Alt+K (DESIGN.md 8.1 "크게 보기 이동", 2026-12-01). 다음이면 1, 이전이면 -1.
+/// Claude Code 기본 키에 Ctrl+Alt 조합은 없다(공식 문서 keybindings·interactive-mode). 물리 키로도 맞춰 두벌식에서도 된다.
+int? waitingNavDir(KeyEvent e) {
+  final kb = HardwareKeyboard.instance;
+  if (!kb.isControlPressed || !kb.isAltPressed || kb.isShiftPressed || kb.isMetaPressed) return null;
+  if (e.logicalKey == LogicalKeyboardKey.keyJ || e.physicalKey == PhysicalKeyboardKey.keyJ) return 1;
+  if (e.logicalKey == LogicalKeyboardKey.keyK || e.physicalKey == PhysicalKeyboardKey.keyK) return -1;
+  return null;
+}
+
 /// 칸마다 보관하는 스크롤백 줄 수 (DESIGN.md M6.7). 다시 붙으면 어차피 서버 링버퍼(256KB)만큼만
 /// 복원되므로 5000줄에서 줄였다. 넓은 창에서 칸당 메모리가 약 40% 준다.
 const terminalScrollback = 3000;
@@ -274,7 +284,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
     if (_composing != null) return KeyEventResult.skipRemainingHandlers;
     // Ctrl+\ / Ctrl+Shift+\는 크게 보기 나누기 단축키다(FocusScreen이 받는다). 0x1C를 claude로 보내지 않는다.
-    if (isSplitKey(event) || isPanelKey(event)) return KeyEventResult.skipRemainingHandlers;
+    if (isSplitKey(event) || isPanelKey(event) || waitingNavDir(event) != null) return KeyEventResult.skipRemainingHandlers;
     if (event is KeyUpEvent) return KeyEventResult.ignored;
     final kb = HardwareKeyboard.instance;
     if (_isTextKey(event, kb) && (_connection?.attached ?? false)) return KeyEventResult.skipRemainingHandlers;

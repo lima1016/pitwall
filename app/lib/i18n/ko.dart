@@ -94,7 +94,7 @@ class KoStrings extends Strings {
   @override
   final focusTabs = '같은 프로젝트 세션';
   @override
-  final focusTabHint = 'Alt+← / Alt+→ 이전·다음 세션 · j / k 대기 세션';
+  final focusTabHint = 'Ctrl+Alt+J / K 다음·이전 대기 세션 · 터미널 밖에서 Alt+← / → 이전·다음 탭';
   @override
   final splitRight = '오른쪽으로 나누기';
   @override

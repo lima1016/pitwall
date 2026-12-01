@@ -25,7 +25,7 @@ import 'focus_footer.dart';
 import 'new_session_dialog.dart';
 import 'right_panel.dart';
 import 'stop_confirm.dart';
-import 'terminal_pane.dart' show isPanelKey, isSplitKey;
+import 'terminal_pane.dart' show isPanelKey, isSplitKey, waitingNavDir;
 
 /// owned 세션은 첫 hook에서 `session.removed`와 `session.upserted`가 따로 온다 (DESIGN.md 4.5).
 /// 이만큼 기다려도 같은 tag가 다시 오지 않으면 지워진 것으로 본다.
@@ -115,10 +115,12 @@ class _FocusScreenState extends State<FocusScreen> {
 
   /// Ctrl+\ / Ctrl+Shift+\ 나누기 (DESIGN.md 8.1 "분할 화면" 2026-12-01). 포커스 체계보다 먼저 받아서
   /// 터미널에 포커스가 있어도 동작하고, 0x1C를 claude로 보내지 않는다. 대화상자·입력칸이 떠 있으면 양보한다.
+  /// Ctrl+Alt+J/K 다음·이전 대기 세션도 여기서 받는다(터미널·분할과 상관없이, 2026-12-01).
   bool _onSplitKey(KeyEvent e) {
     if (e is! KeyDownEvent || !mounted) return false;
     final panel = isPanelKey(e);
-    if (!panel && !isSplitKey(e)) return false;
+    final wait = waitingNavDir(e);
+    if (!panel && wait == null && !isSplitKey(e)) return false;
     if (!(ModalRoute.of(context)?.isCurrent ?? true)) return false;
     final focus = FocusManager.instance.primaryFocus?.context;
     if (focus != null && (focus.widget is EditableText || focus.findAncestorWidgetOfExactType<EditableText>() != null)) {
@@ -126,7 +128,9 @@ class _FocusScreenState extends State<FocusScreen> {
     }
     // 4칸이면 아무 일도 없다. 터미널은 이 키를 따로 막는다(TerminalPane, isSplitKey):
     // HardwareKeyboard 처리기는 true를 돌려줘도 포커스 쪽 처리를 멈추지 않는다.
-    if (panel) {
+    if (wait != null) {
+      _nextWaiting(wait);
+    } else if (panel) {
       _setPanel(!_panelOpen(_lastWide));
     } else {
       _split(HardwareKeyboard.instance.isShiftPressed ? Axis.vertical : Axis.horizontal);
@@ -276,6 +280,14 @@ class _FocusScreenState extends State<FocusScreen> {
   }
 
   void _split(Axis axis) => _layout.split(axis);
+
+  /// 모든 세션 중 대기 세션의 다음(1)/이전(-1). 지금 세션이 대기가 아니면 처음/끝부터, 끝에서 돌아간다.
+  void _nextWaiting(int dir) {
+    final cur = c.focused;
+    if (cur == null) return;
+    final next = c.board.byKey(nextKey(waitingKeys(c.board.sessions), cur.key, dir));
+    if (next != null && next.key != cur.key) _select(next);
+  }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent e) {
     // 분할 중에는 끈다: 대상이 어느 칸인지 헷갈려 실수로 옮기는 일을 막는다 (웹과 같다).

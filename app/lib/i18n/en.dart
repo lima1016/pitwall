@@ -99,7 +99,7 @@ class EnStrings extends Strings {
   @override
   final focusTabs = 'Sessions in this project';
   @override
-  final focusTabHint = 'Alt+← / Alt+→ previous / next session · j / k waiting sessions';
+  final focusTabHint = 'Ctrl+Alt+J / K next / previous waiting session · outside the terminal, Alt+← / → previous / next tab';
   @override
   final splitRight = 'Split right';
   @override
