@@ -76,16 +76,17 @@ class SessionCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 13.5, weight: 590, color: p.fg)),
-                // 부제: 마지막 지시 앞부분 (같은 폴더 세션 구별).
-                if (promptSnippet(s.lastPrompt) case final hint?)
+                // 마지막 지시는 카드에 늘 보이지 않고 툴팁에만 둔다 (2026-12-01 사용자 요청, DESIGN.md 8.1 "세션 구별").
+                _withPromptTip(
+                  s,
                   Text(
-                    hint,
-                    key: ValueKey('card-prompt-${s.key}'),
+                    s.name,
+                    key: ValueKey('card-name-${s.key}'),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: F.text(size: 12, color: p.muted),
+                    style: F.text(size: 13.5, weight: 590, color: p.fg),
                   ),
+                ),
               ],
             ),
           ),
