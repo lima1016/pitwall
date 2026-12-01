@@ -6,7 +6,7 @@
 
 import 'dart:async';
 
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:flutter/services.dart' show Clipboard, ClipboardData, LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
 import '../api/client.dart' show ApiException;
@@ -56,12 +56,55 @@ class _FilesTabState extends State<FilesTab> {
   /// 마지막으로 읽은 요청 root(세션 workspace)의 비교 키. 같으면 다시 읽지 않는다.
   String? _readFor;
 
+  /// 파일 이름 검색어. 비어 있으면 트리를 보여 준다.
+  final _search = TextEditingController();
+  String _query = '';
+
+  /// 검색 색인. 처음 검색할 때 만들고 목록을 다시 받으면 버린다(검색을 안 쓰면 메모리를 쓰지 않는다).
+  FileIndex? _index;
+
+  /// 마지막 검색 결과와 그 검색어. 세션 상태가 바뀌어 다시 그릴 때 검색을 다시 하지 않는다.
+  String? _hitsFor;
+  List<String> _hits = const [];
+
+  /// 지금 보이는 트리 줄. 목록을 받거나 폴더를 펴고 접을 때만 다시 만든다.
+  List<FileRow>? _rows;
+
+  List<String> _searchHits(FileListing listing) {
+    if (_hitsFor != _query) {
+      _hits = (_index ??= FileIndex(listing.files)).search(_query);
+      _hitsFor = _query;
+    }
+    return _hits;
+  }
+
+  /// 목록이 바뀌면 그 목록에서 만든 것(색인, 검색 결과, 보이는 줄)을 버린다.
+  void _dropDerived() {
+    _index = null;
+    _hitsFor = null;
+    _hits = const [];
+    _rows = null;
+  }
+
   BoardController get c => widget.controller;
 
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _setQuery(String q) => setState(() => _query = q);
+
+  void _clearQuery() {
+    _search.clear();
+    _setQuery('');
   }
 
   @override
@@ -80,6 +123,10 @@ class _FilesTabState extends State<FilesTab> {
     if (_readFor != key) {
       _listing = null;
       _tree = null;
+      _dropDerived();
+      // 다른 worktree로 바뀌면 검색어도 지운다.
+      _search.clear();
+      _query = '';
     }
     _readFor = key;
     final gen = ++_gen;
@@ -90,6 +137,7 @@ class _FilesTabState extends State<FilesTab> {
       setState(() {
         _listing = l;
         _tree = FileTree.build(l.files);
+        _dropDerived();
         _error = null;
         _notWorktree = false;
         _loading = false;
@@ -106,7 +154,10 @@ class _FilesTabState extends State<FilesTab> {
 
   void _toggle(String root, String dir) {
     final open = c.expandedDirs(root);
-    setState(() => open.contains(dir) ? open.remove(dir) : open.add(dir));
+    setState(() {
+      open.contains(dir) ? open.remove(dir) : open.add(dir);
+      _rows = null;
+    });
   }
 
   @override
@@ -147,9 +198,38 @@ class _FilesTabState extends State<FilesTab> {
       body = const SizedBox.shrink();
     } else if (listing.files.isEmpty) {
       body = _line(context, L.filesEmpty, p.muted);
+    } else if (_query.trim().isNotEmpty) {
+      final root = listing.root;
+      final hits = _searchHits(listing);
+      body = hits.isEmpty
+          ? _line(context, L.filesNoMatch, p.muted)
+          : ListView.builder(
+              key: const ValueKey('files-search-results'),
+              padding: const EdgeInsets.only(bottom: S.s2),
+              itemExtent: _rowHeight,
+              itemCount: hits.length,
+              itemBuilder: (context, i) {
+                final path = hits[i];
+                final cut = path.lastIndexOf('/');
+                return _FileRowTile(
+                  key: ValueKey('file-$path'),
+                  name: path.substring(cut + 1),
+                  path: path,
+                  isDir: false,
+                  depth: 0,
+                  expanded: false,
+                  detail: cut < 0 ? null : path.substring(0, cut),
+                  mention: mentionState(s, root, path),
+                  onTap: () => unawaited(
+                    showFileSheet(context, controller: c, projectId: widget.projectId, root: root, path: path),
+                  ),
+                  onMention: () => c.insertMention(s, path),
+                );
+              },
+            );
     } else {
       final root = listing.root;
-      final rows = tree.visible(c.expandedDirs(root));
+      final rows = _rows ??= tree.visible(c.expandedDirs(root));
       body = ListView.builder(
         key: const ValueKey('files-list'),
         padding: const EdgeInsets.only(bottom: S.s2),
@@ -171,7 +251,10 @@ class _FilesTabState extends State<FilesTab> {
           final r = rows[i];
           return _FileRowTile(
             key: ValueKey('file-${r.node.path}'),
-            row: r,
+            name: r.node.name,
+            path: r.node.path,
+            isDir: r.node.isDir,
+            depth: r.depth,
             expanded: r.node.isDir && c.expandedDirs(root).contains(r.node.path),
             mention: mentionState(s, root, r.node.path),
             onTap: r.node.isDir
@@ -188,6 +271,7 @@ class _FilesTabState extends State<FilesTab> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         head,
+        if (listing != null && listing.files.isNotEmpty && !_notWorktree) _searchField(context),
         // 목록이 있는데 다시 읽기가 실패하면 목록은 두고 오류 한 줄만 더한다.
         if (_error case final e? when listing != null && !_notWorktree) _line(context, e, p.bad),
         Expanded(child: body),
@@ -199,6 +283,49 @@ class _FilesTabState extends State<FilesTab> {
     padding: const EdgeInsets.symmetric(horizontal: S.s3, vertical: S.s1),
     child: Text(text, style: F.text(size: 12, color: color)),
   );
+
+  /// 파일 이름 검색칸. 이미 받은 목록을 앱에서 거른다(서버를 부르지 않는다). Esc로 지운다.
+  Widget _searchField(BuildContext context) {
+    final p = context.pal;
+    OutlineInputBorder border(Color c) =>
+        OutlineInputBorder(borderRadius: BorderRadius.circular(R.sm), borderSide: BorderSide(color: c));
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(S.s2, 0, S.s2, S.s1 + 2),
+      child: CallbackShortcuts(
+        bindings: {const SingleActivator(LogicalKeyboardKey.escape): _clearQuery},
+        child: TextField(
+          key: const ValueKey('files-search'),
+          controller: _search,
+          onChanged: _setQuery,
+          style: F.text(size: 12.5, color: p.fg),
+          cursorColor: p.accent,
+          autocorrect: false,
+          enableSuggestions: false,
+          decoration: InputDecoration(
+            isDense: true,
+            hintText: L.filesSearchHint,
+            hintStyle: F.text(size: 12.5, color: p.faint),
+            filled: true,
+            fillColor: p.bg,
+            prefixIcon: Icon(Icons.search, size: 15, color: p.muted),
+            prefixIconConstraints: const BoxConstraints(minWidth: 30, minHeight: 0),
+            suffixIcon: _query.isEmpty
+                ? null
+                : PwIconButton(
+                    key: const ValueKey('files-search-clear'),
+                    icon: Icons.close,
+                    tooltip: L.filesSearchClear,
+                    onPressed: _clearQuery,
+                  ),
+            suffixIconConstraints: const BoxConstraints(minWidth: 0, minHeight: 0),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+            enabledBorder: border(p.line),
+            focusedBorder: border(p.accent),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// [@ 세션에 넣기] 버튼. 상태가 [MentionState.hidden]이면 그리지 않는다.
@@ -261,14 +388,26 @@ class _CopyPathButtonState extends State<CopyPathButton> {
 class _FileRowTile extends StatefulWidget {
   const _FileRowTile({
     super.key,
-    required this.row,
+    required this.name,
+    required this.path,
+    required this.isDir,
+    required this.depth,
     required this.expanded,
     required this.mention,
     required this.onTap,
     required this.onMention,
+    this.detail,
   });
-  final FileRow row;
+  final String name;
+
+  /// root 기준 상대 경로(`/`).
+  final String path;
+  final bool isDir;
+  final int depth;
   final bool expanded;
+
+  /// 이름 뒤에 흐리게 붙는 글자 (검색 결과의 폴더 경로).
+  final String? detail;
   final MentionState mention;
   final VoidCallback onTap;
   final VoidCallback onMention;
@@ -283,7 +422,8 @@ class _FileRowTileState extends State<_FileRowTile> {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    final n = widget.row.node;
+    final w = widget;
+    final detail = w.detail;
     return MouseRegion(
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
@@ -292,33 +432,36 @@ class _FileRowTileState extends State<_FileRowTile> {
         color: const Color(0x00000000),
         noBorder: true,
         radius: 0,
-        padding: EdgeInsets.only(left: S.s2 + widget.row.depth * 12.0, right: S.s1),
+        padding: EdgeInsets.only(left: S.s2 + w.depth * 12.0, right: S.s1),
         child: Row(
           children: [
             SizedBox(
               width: 14,
-              child: n.isDir
-                  ? Icon(widget.expanded ? Icons.expand_more : Icons.chevron_right, size: 14, color: p.muted)
-                  : null,
+              child: w.isDir ? Icon(w.expanded ? Icons.expand_more : Icons.chevron_right, size: 14, color: p.muted) : null,
             ),
             const SizedBox(width: 2),
             Icon(
-              n.isDir ? (widget.expanded ? Icons.folder_open_outlined : Icons.folder_outlined) : Icons.description_outlined,
+              w.isDir ? (w.expanded ? Icons.folder_open_outlined : Icons.folder_outlined) : Icons.description_outlined,
               size: 14,
-              color: n.isDir ? p.accent : p.muted,
+              color: w.isDir ? p.accent : p.muted,
             ),
             const SizedBox(width: S.s1 + 2),
             Expanded(
-              child: Text(
-                n.name,
+              child: Text.rich(
+                TextSpan(
+                  text: w.name,
+                  children: [
+                    if (detail != null) TextSpan(text: '  $detail', style: F.text(size: 11.5, color: p.faint)),
+                  ],
+                ),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: F.text(size: 12.5, color: p.fg2),
               ),
             ),
             if (_hover) ...[
-              MentionButton(state: widget.mention, onPressed: widget.onMention),
-              CopyPathButton(path: n.path),
+              MentionButton(state: w.mention, onPressed: w.onMention),
+              CopyPathButton(path: w.path),
             ],
           ],
         ),

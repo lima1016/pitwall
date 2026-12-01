@@ -141,6 +141,9 @@ abstract class Strings {
   String filesLoadFailed(String m);
   String get filesTruncated;
   String get filesEmpty;
+  String get filesSearchHint;
+  String get filesSearchClear;
+  String get filesNoMatch;
   String get fileMention;
   String get fileMentionWaiting;
   String get fileMentionStarting;
@@ -158,6 +161,9 @@ abstract class Strings {
   String rpUpToDate(String branch, String into);
   String rpConflict(String files);
   String get rpCleanup;
+  String get rpSessionOpen;
+  String get rpSessionDelete;
+  String get rpSessionDeleteObserved;
   String rpCleanupConfirm(String path);
   String rpCleaned(String branch);
   String rpCleanedKeptBranch(String branch);
@@ -386,6 +392,7 @@ abstract class Strings {
   String petBubbleMixed(int n);
   String get petBubbleOpenHint;
   String get petTitle;
+  String get petQuickOpen;
   String get petEnabled;
   String get petEnabledHint;
   String get petPosition;
@@ -450,8 +457,8 @@ abstract class Strings {
   String get windowRestore;
   String get windowClose;
   // 상단 바
-  String get searchPlaceholder;
-  String get searchIconTip;
+  String get sidebarCollapse;
+  String get sidebarExpand;
   String get soon;
   String get newSession;
   String get inboxTitle;
@@ -460,13 +467,11 @@ abstract class Strings {
   // 설정 창
   String get settingsTitle;
   String get settingsGeneral;
-  String get settingsPet;
   String get settingsNotify;
   String get settingsServer;
   String get settingsAccounts;
   String get settingsThemeHint;
   String get settingsLanguageHint;
-  String get settingsPetUnavailable;
   String get settingsNotifyPermission;
   String get settingsNotifyInput;
   String get settingsNotifyDone;
@@ -483,6 +488,14 @@ abstract class Strings {
   final settingsGithub = 'GitHub';
   String get settingsGithubHint;
   String get settingsConnect;
+  String get settingsGeneralDesc;
+  String get settingsNotifyDesc;
+  String get settingsServerDesc;
+  String get settingsAccountsDesc;
+  String get settingsGroupAppearance;
+  String get settingsGroupUpdate;
+  String get settingsGroupNotify;
+  String get settingsGroupServer;
   // 앱 안 업데이트 (DESIGN.md M6.6)
   String get updateCurrent;
   String get updateAuto;

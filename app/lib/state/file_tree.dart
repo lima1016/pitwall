@@ -74,6 +74,47 @@ class FileTree {
   }
 }
 
+/// 파일 이름 검색 색인. 목록을 받을 때 한 번 만들고, 글자를 칠 때마다 목록을 한 번만 훑는다.
+/// - 소문자 경로를 미리 만들어 둔다. 대문자가 없는 경로는 `toLowerCase`가 같은 문자열을 돌려주므로 메모리가 늘지 않는다.
+/// - 다시 정렬하지 않는다: 서버가 정렬해서 주므로, 파일 이름에 맞은 것 / 경로에만 맞은 것으로 나누기만 한다(O(n)).
+class FileIndex {
+  FileIndex(this.files) : _lower = List.generate(files.length, (i) => files[i].toLowerCase(), growable: false);
+  final List<String> files;
+  final List<String> _lower;
+
+  static final _space = RegExp(r'\s+');
+
+  /// 공백으로 나눈 낱말이 모두 경로에 들어 있는 파일(대소문자 무시). 파일 이름에 맞은 것 먼저,
+  /// 각 묶음 안은 받은 순서 그대로. 빈 검색어면 빈 목록.
+  List<String> search(String query) {
+    final terms = query.toLowerCase().split(_space).where((t) => t.isNotEmpty).toList(growable: false);
+    if (terms.isEmpty) return const [];
+    final byName = <String>[];
+    final byPath = <String>[];
+    for (var i = 0; i < _lower.length; i++) {
+      final l = _lower[i];
+      var all = true;
+      for (final t in terms) {
+        if (!l.contains(t)) {
+          all = false;
+          break;
+        }
+      }
+      if (!all) continue;
+      final nameStart = l.lastIndexOf('/') + 1;
+      var inName = true;
+      for (final t in terms) {
+        if (l.indexOf(t, nameStart) < 0) {
+          inName = false;
+          break;
+        }
+      }
+      (inName ? byName : byPath).add(files[i]);
+    }
+    return byName..addAll(byPath);
+  }
+}
+
 /// [@ 세션에 넣기] 버튼 상태.
 enum MentionState {
   /// 보이지 않는다: owned가 아니거나, 작업 위치가 그 worktree 루트가 아니거나, 끝난 세션.

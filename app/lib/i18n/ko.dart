@@ -186,6 +186,12 @@ class KoStrings extends Strings {
   @override
   final filesEmpty = '파일이 없습니다.';
   @override
+  final filesSearchHint = '파일 이름 검색';
+  @override
+  final filesSearchClear = '검색 지우기 (Esc)';
+  @override
+  final filesNoMatch = '맞는 파일이 없습니다.';
+  @override
   final fileMention = '@ 세션에 넣기';
   @override
   final fileMentionWaiting = '응답을 기다리는 중에는 넣지 않습니다';
@@ -216,6 +222,12 @@ class KoStrings extends Strings {
   String rpConflict(String files) => '충돌이 나서 합치기를 되돌렸습니다. 충돌 파일: $files';
   @override
   final rpCleanup = 'worktree 정리';
+  @override
+  final rpSessionOpen = '열기';
+  @override
+  final rpSessionDelete = '세션 삭제';
+  @override
+  final rpSessionDeleteObserved = '터미널에서 직접 띄운 세션은 끝난 뒤에 지울 수 있습니다';
   @override
   String rpCleanupConfirm(String path) =>
       '$path 폴더를 지웁니다(git worktree remove). 합쳐진 브랜치면 브랜치도 지우고, 아니면 브랜치는 남깁니다.';
@@ -624,7 +636,7 @@ class KoStrings extends Strings {
   String navCollapse(String name) => '$name 접기';
   @override
   String navStatus(Status s) => switch (s) {
-    Status.starting => '시작 중',
+    Status.starting => '준비됨',
     Status.working => '작업 중',
     Status.needsPermission => '승인 대기',
     Status.needsInput => '입력 대기',
@@ -658,6 +670,8 @@ class KoStrings extends Strings {
   final petBubbleOpenHint = '눌러서 첫 대기 세션 열기';
   @override
   final petTitle = '펫';
+  @override
+  final petQuickOpen = '펫 설정';
   @override
   final petEnabled = '펫 보이기';
   @override
@@ -757,9 +771,9 @@ class KoStrings extends Strings {
   @override
   final windowClose = '닫기';
   @override
-  final searchPlaceholder = '세션·프로젝트 찾기, 명령 실행';
+  final sidebarCollapse = '사이드바 접기';
   @override
-  final searchIconTip = '찾기 (Ctrl+K)';
+  final sidebarExpand = '사이드바 펴기';
   @override
   final soon = '곧 지원';
   @override
@@ -776,8 +790,6 @@ class KoStrings extends Strings {
   @override
   final settingsGeneral = '일반';
   @override
-  final settingsPet = '펫';
-  @override
   final settingsNotify = '알림';
   @override
   final settingsServer = '서버';
@@ -787,8 +799,6 @@ class KoStrings extends Strings {
   final settingsThemeHint = 'Windows 설정을 따르거나 직접 고릅니다';
   @override
   final settingsLanguageHint = '바꾸면 바로 적용됩니다';
-  @override
-  final settingsPetUnavailable = '펫을 쓸 수 없습니다';
   @override
   final settingsNotifyPermission = '권한 요청';
   @override
@@ -819,6 +829,22 @@ class KoStrings extends Strings {
   final settingsGithubHint = '연결하면 이슈에서 작업 시작, PR 초안, CI 실패 되돌리기를 쓸 수 있습니다. 선택 사항입니다.';
   @override
   final settingsConnect = '연결';
+  @override
+  final settingsGeneralDesc = '화면, 언어, Claude Code 연결과 업데이트';
+  @override
+  final settingsNotifyDesc = '어떤 상황에서 Windows 알림을 띄울지';
+  @override
+  final settingsServerDesc = '이 앱이 연결한 로컬 pitwall 서버';
+  @override
+  final settingsAccountsDesc = '외부 서비스 연결 (선택)';
+  @override
+  final settingsGroupAppearance = '화면';
+  @override
+  final settingsGroupUpdate = '업데이트';
+  @override
+  final settingsGroupNotify = '알림 받을 상황';
+  @override
+  final settingsGroupServer = '로컬 서버';
   @override
   final updateCurrent = '현재 버전';
   @override
@@ -935,7 +961,7 @@ class KoStrings extends Strings {
 
   @override
   String status(Status s) => switch (s) {
-    Status.starting => '시작 중',
+    Status.starting => '준비됨',
     Status.working => '작업 중',
     Status.needsPermission => '승인 대기',
     Status.needsInput => '입력 대기',

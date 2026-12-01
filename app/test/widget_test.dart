@@ -18,6 +18,7 @@ import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/update/update_controller.dart';
 import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/state/board_state.dart';
+import 'package:pitwall_app/state/sidebar_tree.dart';
 import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/project_panels.dart';
 import 'package:pitwall_app/ui/sidebar.dart';
@@ -175,6 +176,7 @@ Future<FakeController> pumpApp(
   ServerSupervisor? supervisor,
   LanguageController? language,
   UpdateController? update,
+  SidebarTree? tree,
   Size size = const Size(1400, 900),
 }) async {
   tester.view.physicalSize = size;
@@ -191,6 +193,7 @@ Future<FakeController> pumpApp(
       supervisor: supervisor,
       language: language,
       update: update,
+      tree: tree,
     ),
   );
   return c;

@@ -193,6 +193,12 @@ class EnStrings extends Strings {
   @override
   final filesEmpty = 'No files.';
   @override
+  final filesSearchHint = 'Search file names';
+  @override
+  final filesSearchClear = 'Clear search (Esc)';
+  @override
+  final filesNoMatch = 'No matching files.';
+  @override
   final fileMention = '@ Insert into session';
   @override
   final fileMentionWaiting = 'Not inserted while the session is waiting for an answer';
@@ -223,6 +229,12 @@ class EnStrings extends Strings {
   String rpConflict(String files) => 'Conflict, so the merge was undone. Conflicting files: $files';
   @override
   final rpCleanup = 'Clean up worktree';
+  @override
+  final rpSessionOpen = 'Open';
+  @override
+  final rpSessionDelete = 'Delete session';
+  @override
+  final rpSessionDeleteObserved = 'Sessions started from your own terminal can be deleted once they end';
   @override
   String rpCleanupConfirm(String path) =>
       'Delete the folder $path (git worktree remove). A merged branch is deleted too; an unmerged branch is kept.';
@@ -638,7 +650,7 @@ class EnStrings extends Strings {
   String navCollapse(String name) => 'Collapse $name';
   @override
   String navStatus(Status s) => switch (s) {
-    Status.starting => 'Starting',
+    Status.starting => 'Ready',
     Status.working => 'Working',
     Status.needsPermission => 'Needs approval',
     Status.needsInput => 'Needs input',
@@ -676,6 +688,8 @@ class EnStrings extends Strings {
   final petBubbleOpenHint = 'Click to open the first waiting session';
   @override
   final petTitle = 'Pet';
+  @override
+  final petQuickOpen = 'Pet settings';
   @override
   final petEnabled = 'Show pet';
   @override
@@ -776,9 +790,9 @@ class EnStrings extends Strings {
   @override
   final windowClose = 'Close';
   @override
-  final searchPlaceholder = 'Find sessions and projects, run commands';
+  final sidebarCollapse = 'Hide sidebar';
   @override
-  final searchIconTip = 'Search (Ctrl+K)';
+  final sidebarExpand = 'Show sidebar';
   @override
   final soon = 'Coming soon';
   @override
@@ -797,8 +811,6 @@ class EnStrings extends Strings {
   @override
   final settingsGeneral = 'General';
   @override
-  final settingsPet = 'Pet';
-  @override
   final settingsNotify = 'Notifications';
   @override
   final settingsServer = 'Server';
@@ -808,8 +820,6 @@ class EnStrings extends Strings {
   final settingsThemeHint = 'Follow Windows or pick one';
   @override
   final settingsLanguageHint = 'Applies right away';
-  @override
-  final settingsPetUnavailable = 'The pet is not available';
   @override
   final settingsNotifyPermission = 'Permission requests';
   @override
@@ -840,6 +850,22 @@ class EnStrings extends Strings {
   final settingsGithubHint = 'Connect to start work from issues, draft PRs, and send CI failures back. Optional.';
   @override
   final settingsConnect = 'Connect';
+  @override
+  final settingsGeneralDesc = 'Appearance, language, Claude Code and updates';
+  @override
+  final settingsNotifyDesc = 'When to show a Windows notification';
+  @override
+  final settingsServerDesc = 'The local pitwall server this app is connected to';
+  @override
+  final settingsAccountsDesc = 'Connect outside services (optional)';
+  @override
+  final settingsGroupAppearance = 'Appearance';
+  @override
+  final settingsGroupUpdate = 'Updates';
+  @override
+  final settingsGroupNotify = 'Notify me when';
+  @override
+  final settingsGroupServer = 'Local server';
   @override
   final updateCurrent = 'Current version';
   @override
@@ -961,7 +987,7 @@ class EnStrings extends Strings {
 
   @override
   String status(Status s) => switch (s) {
-    Status.starting => 'Starting',
+    Status.starting => 'Ready',
     Status.working => 'Working',
     Status.needsPermission => 'Needs permission',
     Status.needsInput => 'Needs input',

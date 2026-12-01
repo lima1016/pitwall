@@ -31,9 +31,9 @@ done = true
     });
 
     test('빠진 키는 기본값, 표가 없으면 모두 기본값', () {
-      expectPrefs(parseNotifyPrefs('[notifications]\ndone = true\n'), perm: true, input: true, done: true);
-      expectPrefs(parseNotifyPrefs('port = 7311\n'), perm: true, input: true, done: false);
-      expectPrefs(parseNotifyPrefs(''), perm: true, input: true, done: false);
+      expectPrefs(parseNotifyPrefs('[notifications]\ndone = false\n'), perm: true, input: true, done: false);
+      expectPrefs(parseNotifyPrefs('port = 7311\n'), perm: true, input: true, done: true);
+      expectPrefs(parseNotifyPrefs(''), perm: true, input: true, done: true);
     });
 
     test('주석, 공백, 따옴표 키, CRLF, BOM', () {
@@ -47,17 +47,17 @@ done = true
     });
 
     test('최상위 점 표기 notifications.키', () {
-      expectPrefs(parseNotifyPrefs('notifications.needs_permission = false\n'), perm: false, input: true, done: false);
+      expectPrefs(parseNotifyPrefs('notifications.needs_permission = false\n'), perm: false, input: true, done: true);
     });
 
     test('true/false가 아닌 값은 무시하고 기본값', () {
       const text = '[notifications]\nneeds_permission = "no"\nneeds_input = 0\ndone = yes\n';
-      expectPrefs(parseNotifyPrefs(text), perm: true, input: true, done: false);
+      expectPrefs(parseNotifyPrefs(text), perm: true, input: true, done: true);
     });
 
     test('깨진 줄이 있어도 나머지는 읽는다', () {
       const text = '[notifications\n=== \n[notifications]\nneeds_input = false\n';
-      expectPrefs(parseNotifyPrefs(text), perm: true, input: false, done: false);
+      expectPrefs(parseNotifyPrefs(text), perm: true, input: false, done: true);
     });
   });
 
@@ -67,18 +67,18 @@ done = true
     tearDown(() => dir.deleteSync(recursive: true));
 
     test('파일이 없거나 위치를 모르면 기본값', () {
-      expectPrefs(readNotifyPrefs(File('${dir.path}/config.toml')), perm: true, input: true, done: false);
-      expectPrefs(readNotifyPrefs(null), perm: true, input: true, done: false);
+      expectPrefs(readNotifyPrefs(File('${dir.path}/config.toml')), perm: true, input: true, done: true);
+      expectPrefs(readNotifyPrefs(null), perm: true, input: true, done: true);
     });
 
     test('파일을 읽는다', () {
-      final f = File('${dir.path}/config.toml')..writeAsStringSync('[notifications]\ndone = true\n');
-      expectPrefs(readNotifyPrefs(f), perm: true, input: true, done: true);
+      final f = File('${dir.path}/config.toml')..writeAsStringSync('[notifications]\ndone = false\n');
+      expectPrefs(readNotifyPrefs(f), perm: true, input: true, done: false);
     });
 
     test('UTF-8이 아니어도 기본값으로 떨어진다', () {
       final f = File('${dir.path}/config.toml')..writeAsBytesSync([0xff, 0xfe, 0x00, 0xd8, 0x41]);
-      expectPrefs(readNotifyPrefs(f), perm: true, input: true, done: false);
+      expectPrefs(readNotifyPrefs(f), perm: true, input: true, done: true);
     });
 
     test('위치: runtime.json과 같은 폴더 (PITWALL_HOME, 아니면 ~/.pitwall)', () {

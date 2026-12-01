@@ -8,7 +8,6 @@ import 'package:material_ui/material_ui.dart';
 import '../i18n/strings.dart';
 import '../notify/desktop_shell.dart';
 import '../theme/tokens.dart';
-import 'sidebar.dart' show Sidebar;
 
 class TitleBar extends StatelessWidget {
   const TitleBar({super.key, this.chrome, this.compactBrand = false, this.children = const []});
@@ -24,8 +23,6 @@ class TitleBar extends StatelessWidget {
 
   static const height = 44.0;
 
-  /// 좁은 창의 로고 칸(마크만) 폭.
-  static const compactBrandWidth = 56.0;
   static const _resizeBand = 4.0;
 
   @override
@@ -34,26 +31,24 @@ class TitleBar extends StatelessWidget {
     final chrome = this.chrome;
     final bar = Row(
       children: [
+        // 로고 칸은 글자 폭만 차지한다: 바로 뒤에 사이드바 버튼·보기 세그먼트가 온다 (8.1 상단 바 배치).
         SizedBox(
           key: const ValueKey('titlebar-brand'),
-          width: compactBrand ? compactBrandWidth : Sidebar.width,
           height: height,
           // 로고는 누를 수 없다: 끌기·두 번 누르기가 아래 층으로 간다.
           child: IgnorePointer(
             child: Padding(
-              padding: const EdgeInsets.only(left: 14),
+              padding: const EdgeInsets.only(left: 14, right: 10),
               child: Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   const BrandMark(size: 20),
                   if (!compactBrand) ...[
                     const SizedBox(width: 9),
-                    Flexible(
-                      child: Text(
-                        L.appName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: F.text(size: 13.5, weight: 590, color: p.fg).copyWith(letterSpacing: -0.13),
-                      ),
+                    Text(
+                      L.appName,
+                      maxLines: 1,
+                      style: F.text(size: 13.5, weight: 590, color: p.fg).copyWith(letterSpacing: -0.13),
                     ),
                   ],
                 ],
