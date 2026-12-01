@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pitwall_app/api/hooks_types.dart';
 import 'package:pitwall_app/api/launch_types.dart';
 import 'package:pitwall_app/api/project_types.dart' show GitSummary;
 import 'package:pitwall_app/api/runtime.dart';
@@ -69,6 +70,26 @@ class FakeController extends BoardController {
     board.apply(SessionUpserted(s));
     intoPane == null ? openSession(s) : openInPane(intoPane, s);
     return s;
+  }
+
+  /// hook 연결(#40): 미리 보기는 이 값을 주고, 설치·해제는 기록만 하고 상태를 바꾼다.
+  HookPreview? hookPreview;
+  final hookWrites = <String>[];
+
+  @override
+  Future<HookPreview> previewHooks() async => hookPreview ?? (throw const NotConnectedException());
+
+  @override
+  Future<HookApplied> installHooks() => _fakeHooks('install', HookState.installed);
+
+  @override
+  Future<HookApplied> uninstallHooks() => _fakeHooks('uninstall', HookState.missing);
+
+  Future<HookApplied> _fakeHooks(String what, HookState next) async {
+    hookWrites.add(what);
+    final status = HookStatus(state: next, settingsPath: hooks?.settingsPath ?? 'settings.json');
+    debugSetHooks(status);
+    return HookApplied(status: status, changed: true, backupPath: 'settings.json.pitwall-backup-1');
   }
 }
 

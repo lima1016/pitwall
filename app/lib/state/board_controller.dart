@@ -13,6 +13,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 
 import '../api/client.dart';
+import '../api/hooks_types.dart';
 import '../api/launch_types.dart';
 import '../api/project_types.dart' show GitSummary;
 import '../api/pty.dart';
@@ -453,7 +454,61 @@ class BoardController extends ChangeNotifier {
     memory.bumpAll();
     _maybeRefreshProjects();
     _checkAutoDismiss();
+    unawaited(refreshHooks());
   }
+
+  // ---- Claude Code hook 연결 (DESIGN.md 4.1 "앱에서 연결하기", 8.1 "Claude Code 연결 카드", #40) ----
+  // 읽기(상태·미리 보기)는 자동으로 해도 되지만, 쓰기(설치·해제)는 사용자가 누른 버튼에서만 부른다.
+
+  HookStatus? _hooks;
+
+  /// 마지막으로 읽은 hook 상태. 아직 모르거나 읽지 못했으면(깨진 설정, 경로 모름, 끊김) null.
+  HookStatus? get hooks => _hooks;
+
+  /// 상태를 다시 읽는다. 실패하면 null로 둔다(카드를 그리지 않는다).
+  Future<void> refreshHooks() async {
+    final api = this.api;
+    if (api == null) return;
+    HookStatus? next;
+    try {
+      next = await api.hooksStatus();
+    } on Object {
+      next = null;
+    }
+    _setHooks(next);
+  }
+
+  /// 바뀌었을 때만 알린다. 연결 카드와 설정 창만 보므로 사이드바·상단 바(shell)는 다시 빌드하지 않는다.
+  void _setHooks(HookStatus? s) {
+    if (_disposed || s == _hooks) return;
+    _hooks = s;
+    _notify(shell: false);
+  }
+
+  /// 설치하면 바뀔 내용. 실패면 던진다(대화상자가 문구를 보인다).
+  Future<HookPreview> previewHooks() async {
+    final api = this.api;
+    if (api == null) throw const NotConnectedException();
+    return api.hooksPreview();
+  }
+
+  /// 미리 보기의 [추가]에서만 부른다. 성공하면 상태를 바꾼다. 실패면 던진다.
+  Future<HookApplied> installHooks() => _applyHooks((api) => api.hooksInstall());
+
+  /// 확인한 [연결 해제]에서만 부른다.
+  Future<HookApplied> uninstallHooks() => _applyHooks((api) => api.hooksUninstall());
+
+  Future<HookApplied> _applyHooks(Future<HookApplied> Function(PitwallApi api) call) async {
+    final api = this.api;
+    if (api == null) throw const NotConnectedException();
+    final done = await call(api);
+    _setHooks(done.status);
+    return done;
+  }
+
+  /// 위젯 테스트용: hook 상태를 넣는다.
+  @visibleForTesting
+  void debugSetHooks(HookStatus? s) => _setHooks(s);
 
   void _applyLive(BoardEvent e) {
     final before = e is SessionUpserted ? board.byId(e.session.id) : null;

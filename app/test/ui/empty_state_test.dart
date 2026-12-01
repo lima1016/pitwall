@@ -1,5 +1,5 @@
-// M6.0 빈 상태 (DESIGN.md 8.1 "M6.0 UI 개편" 빈 상태): 아이콘 상자, 제목, 설명, `pitwall init` 명령 칩(복사), [+ 새 세션].
-// 필터로 비었으면 칩·버튼 없이. 다른 패널도 같은 위젯.
+// M6.0 빈 상태 (DESIGN.md 8.1 "M6.0 UI 개편" 빈 상태): 아이콘 상자, 제목, 설명, 선택인 명령 칩(복사), [+ 새 세션].
+// 보드 빈 상태에는 `pitwall init` 칩이 없다(hook 연결은 보드 위 연결 카드, #40). 필터로 비었으면 버튼 없이.
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,11 +15,11 @@ import '../widget_test.dart' show pumpApp;
 import 'language_test.dart' show expectClean;
 
 void main() {
-  testWidgets('빈 보드: 제목·설명, pitwall init 칩, [+ 새 세션]은 새 세션 창', (tester) async {
+  testWidgets('빈 보드: 제목·설명, [+ 새 세션]은 새 세션 창. pitwall init 칩은 없다', (tester) async {
     await pumpApp(tester);
     expect(find.text(ko.boardEmptyTitle), findsOneWidget);
     expect(find.text(ko.boardEmpty), findsOneWidget);
-    expect(find.text('pitwall init'), findsOneWidget);
+    expect(find.text('pitwall init'), findsNothing);
     await tester.tap(find.byKey(const ValueKey('empty-new-session')));
     await tester.pumpAndSettle();
     expect(find.text(ko.newTitle), findsOneWidget);
@@ -32,7 +32,13 @@ void main() {
       return null;
     });
     addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
-    await pumpApp(tester);
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: EmptyState(icon: Icons.terminal, title: 't', lines: ['l'], command: 'pitwall init'),
+        ),
+      ),
+    );
     await tester.tap(find.byTooltip(ko.copyCommand));
     await tester.pump();
     expect(copied, ['pitwall init']);
@@ -63,7 +69,7 @@ void main() {
             final t = ThemeController(SettingsStore(null));
             await t.setChoice(light ? ThemeChoice.light : ThemeChoice.dark);
             await pumpApp(tester, theme: t, size: size);
-            expect(find.text('pitwall init'), findsOneWidget);
+            expect(find.byKey(const ValueKey('empty-new-session')), findsOneWidget);
             expectClean(tester);
           });
         }
