@@ -73,8 +73,8 @@ void main() {
     expect(en.dashExactTokens('1,234'), '1,234 tokens');
     expect(en.panelTitle('web'), 'web project panel');
     expect(en.petErrTooLarge('20MB'), 'The SVG is too large (max 20MB).');
-    expect(en.petSizeSidebarCap(216), 'Below the sidebar, shown at 216px to fit its width.');
-    expect(ko.petSizeSidebarCap(216), '사이드바 아래에서는 사이드바 폭에 맞춰 216px로 보입니다.');
+    expect(en.petFadeValue(35), '35%');
+    expect(ko.petFade, '흐리게');
     expect(ko.resume('app'), 'app(으)로 돌아가기');
     expect(ko.petErrTooLarge('20MB'), 'SVG가 너무 큽니다 (최대 20MB).');
   });
