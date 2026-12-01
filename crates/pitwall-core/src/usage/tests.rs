@@ -327,3 +327,52 @@ fn json_shape_matches_the_api() {
     assert_eq!(v["sessions"][0]["session_id"], "s");
     assert!(v["sessions"][0].get("models").is_none());
 }
+
+#[test]
+fn cost_state_filter_finds_the_needle_anywhere() {
+    assert!(mentions_cost_state(br#"{"type":"cost-state"}"#));
+    assert!(mentions_cost_state(b"cost-state"));
+    assert!(!mentions_cost_state(b"cost_state cost-stat"));
+    assert!(!mentions_cost_state(b""));
+}
+
+#[test]
+fn cache_reads_a_file_once_until_its_size_or_time_changes() {
+    let cache = FileCache::default();
+    let path = Path::new("/t/a.jsonl");
+    let t0 = std::time::SystemTime::UNIX_EPOCH;
+    let t1 = t0 + std::time::Duration::from_secs(1);
+    let reads = std::cell::Cell::new(0);
+    let get = |len: u64, time, cost: f64| {
+        cache
+            .get(path, len, Some(time), || {
+                reads.set(reads.get() + 1);
+                Some(SessionUsage {
+                    session_id: "s".into(),
+                    cost_usd: cost,
+                    ..Default::default()
+                })
+            })
+            .map(|u| u.cost_usd)
+    };
+    assert_eq!(get(10, t0, 1.0), Some(1.0));
+    assert_eq!(get(10, t0, 9.0), Some(1.0), "그대로면 다시 읽지 않는다");
+    assert_eq!(reads.get(), 1);
+    assert_eq!(get(20, t0, 2.0), Some(2.0), "크기가 바뀌면 다시 읽는다");
+    assert_eq!(get(20, t1, 3.0), Some(3.0), "시각이 바뀌면 다시 읽는다");
+    assert_eq!(reads.get(), 3);
+}
+
+#[test]
+fn cached_listing_picks_up_appended_cost_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let projects = dir.path().join("projects");
+    let cwd = dir.path().join("app");
+    let first = cost_state("s1", 1.0, json!({"m": model(1, 1, 1.0)}));
+    write_session(&projects, &cwd, "s1", std::slice::from_ref(&first));
+    assert_eq!(sessions_for_cwd(&projects, &cwd)[0].cost_usd, 1.0);
+    assert_eq!(sessions_for_cwd(&projects, &cwd)[0].cost_usd, 1.0);
+    let second = cost_state("s1", 2.5, json!({"m": model(2, 2, 2.5)}));
+    write_session(&projects, &cwd, "s1", &[first, second]);
+    assert_eq!(sessions_for_cwd(&projects, &cwd)[0].cost_usd, 2.5);
+}

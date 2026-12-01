@@ -94,14 +94,20 @@ void main() {
     expect(panel.left, greaterThanOrEqualTo(Sidebar.width));
     expect(panel.left, greaterThan(button.right));
     expect(panel.bottom, closeTo(button.bottom, 4), reason: '버튼과 아래를 맞춘다(버튼 안쪽 여백만큼 차이)');
+    // 작게(2026-12-01 사용자 요청): 폭 300 이하, 켜기·말풍선 설명은 줄이 아니라 툴팁.
+    expect(panel.width, lessThanOrEqualTo(300));
+    expect(find.text(ko.petEnabledHint), findsNothing);
+    expect(find.byTooltip(ko.petEnabledHint), findsOneWidget);
+    expect(find.byTooltip(ko.petBubbleHint), findsOneWidget);
   });
 
   testWidgets('패널에서 바꾼 값은 바로 펫 컨트롤러에 들어가고 패널은 열린 채', (tester) async {
     final pet = await pumpWithPet(tester);
     await openPanel(tester);
-    await tester.tap(find.byKey(const ValueKey('pet-seg-PetPosition.corner')));
+    expect(find.byKey(const ValueKey('pet-seg-PetPosition.corner')), findsNothing, reason: '위치 선택은 없다(끌어서 놓는다)');
+    await tester.drag(find.byKey(const ValueKey('pet-fade')), const Offset(60, 0));
     await settle(tester);
-    expect(pet.settings.position, PetPosition.corner);
+    expect(pet.settings.fade, greaterThan(0));
     await tester.tap(find.descendant(of: find.byKey(const ValueKey('pet-bubble-toggle')), matching: find.byType(Switch)));
     await settle(tester);
     expect(pet.settings.bubble, isFalse);

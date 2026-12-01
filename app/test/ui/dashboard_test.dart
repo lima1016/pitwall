@@ -212,6 +212,21 @@ void main() {
     }
   });
 
+  testWidgets('다시 연결되면(끊긴 동안 실패했을 수 있다) 다시 잰다. 끊긴 동안과 다른 변화에는 재지 않는다', (tester) async {
+    final c = await pump(tester);
+    await openDashboard(tester);
+    expect(c.fake.calls, hasLength(2));
+    c.debugSet(status: ConnectionStatus.reconnecting);
+    await tester.pumpAndSettle();
+    expect(c.fake.calls, hasLength(2), reason: '끊긴 동안은 부르지 않는다');
+    c.debugSet(status: ConnectionStatus.open);
+    await tester.pumpAndSettle();
+    expect(c.fake.calls, hasLength(4));
+    c.setBoardList(true);
+    await tester.pumpAndSettle();
+    expect(c.fake.calls, hasLength(4));
+  });
+
   testWidgets('디스크 막대는 전체 대비 지울 수 있는 몫이고 옆에 "지울 수 있음 / 전체"', (tester) async {
     await pump(tester);
     await openDashboard(tester);

@@ -1,6 +1,7 @@
 // 영어 화면 문구 (DESIGN.md 8.1 "언어"). 키는 ko.dart와 같다(`Strings`를 구현).
 // 웹 web/src/i18n/en.ts에 같은 뜻의 키가 있으면 그 말을 그대로 쓴다.
 
+import '../api/accounts_types.dart';
 import '../api/maintenance.dart';
 import '../api/types.dart';
 import 'ko.dart';
@@ -72,7 +73,7 @@ class EnStrings extends Strings {
   final originObserved = 'Started outside pitwall';
 
   @override
-  final focusNewTab = 'New session (start in the main folder)';
+  final focusNewTab = 'New session (start now in a new worktree)';
   @override
   final detailWorkspace = 'Workspace';
   @override
@@ -94,11 +95,9 @@ class EnStrings extends Strings {
   @override
   final answerInTerminal = 'Open the session and answer in its terminal.';
   @override
-  final terminalKeysHint = 'Copy Ctrl+Shift+C · Paste Ctrl+V · Image Alt+V · Ctrl+C goes to claude';
+  final terminalKeysHint = 'New line Shift+Enter · Copy Ctrl+Shift+C · Paste Ctrl+V · Image Alt+V · Ctrl+C interrupts claude';
 
   // 크게 보기 이동과 제자리 분할
-  @override
-  final focusTabHint = 'Alt+← / Alt+→ previous / next session · j / k waiting sessions';
   @override
   final splitRight = 'Split right';
   @override
@@ -118,9 +117,9 @@ class EnStrings extends Strings {
   @override
   final paneStartTitle = 'Start a new session';
   @override
-  final paneQuickStart = 'Start now (main folder)';
+  final paneQuickStart = 'Start now (new worktree)';
   @override
-  final paneQuickStartTip = 'Start Claude in the main folder with no prompt and open it in this pane';
+  final paneQuickStartTip = 'Start Claude in a new worktree (auto branch name) with no prompt and open it in this pane';
   @override
   final paneNewWorktree = 'New worktree…';
   @override
@@ -172,9 +171,9 @@ class EnStrings extends Strings {
   @override
   final rpStartHere = 'Start here';
   @override
-  final rpCollapse = 'Collapse panel (Ctrl+Shift+E)';
+  final rpCollapse = 'Collapse panel';
   @override
-  final rpExpand = 'Expand panel (Ctrl+Shift+E)';
+  final rpExpand = 'Expand panel';
   @override
   final rpUnclassified = 'Worktrees are shown only for sessions in a registered project.';
   @override
@@ -389,7 +388,7 @@ class EnStrings extends Strings {
   @override
   String projectsRemoveFailed(String m) => 'Could not remove the project: $m';
   @override
-  String projectsQuickStart(String name) => 'Start Claude in $name now';
+  String projectsQuickStart(String name) => '$name: start Claude now in a new worktree';
   @override
   String projectsMore(String name) => 'More actions for $name';
   @override
@@ -685,7 +684,7 @@ class EnStrings extends Strings {
   @override
   final projectHomeQuickStart = 'Start now';
   @override
-  final projectHomeQuickStartTip = 'Start Claude in the main folder with no prompt';
+  final projectHomeQuickStartTip = 'Start Claude in a new worktree (auto branch name) with no prompt';
   @override
   final projectHomeNewWorktreeTip = 'Open the new session dialog to choose the branch, location and first prompt';
 
@@ -707,19 +706,11 @@ class EnStrings extends Strings {
   @override
   final petEnabledHint = 'A small pet that reacts to session states. Clicks pass through it to the screen below.';
   @override
-  final petPosition = 'Position';
-  @override
-  final petPosSidebar = 'Below sidebar';
-  @override
-  final petPosCorner = 'Bottom right';
-  @override
-  final petPosFree = 'Where I put it';
-  @override
   final petDragHint = 'Drag to move · Right-click: pet settings';
   @override
   final petSize = 'Size';
   @override
-  String petSizeSidebarCap(int px) => 'Below the sidebar, shown at ${px}px to fit its width.';
+  final petFade = 'Fade';
   @override
   final petBubble = 'Waiting bubble';
   @override
@@ -748,7 +739,7 @@ class EnStrings extends Strings {
   @override
   final petDelete = 'Delete';
   @override
-  String petDeleteConfirm(String name) => 'Delete the pet "$name"? Its imported SVG files are deleted too.';
+  String petDeleteConfirm(String name) => 'Delete the pet "$name"?';
   @override
   final petSlots = 'Per-state images';
   @override
@@ -810,8 +801,6 @@ class EnStrings extends Strings {
   @override
   final sidebarExpand = 'Show sidebar';
   @override
-  final soon = 'Coming soon';
-  @override
   final newSession = 'New session';
   @override
   @override
@@ -857,17 +846,100 @@ class EnStrings extends Strings {
   @override
   final settingsServerVersion = 'Version';
   @override
-  final settingsServerOwned = 'Started by this app';
+  final settingsServerOnClose = 'When you close the app';
   @override
-  final settingsYes = 'Yes';
+  final settingsServerStops = 'Server stops too';
   @override
-  final settingsNo = 'No';
+  final settingsServerStopsHint = "If sessions are running, you'll be asked first";
+  @override
+  final settingsServerKeeps = 'Server keeps running';
+  @override
+  final settingsServerKeepsHint = 'Reopening the app connects to it again';
   @override
   final settingsNotConnected = 'Not connected';
   @override
-  final settingsGithubHint = 'Connect to start work from issues, draft PRs, and send CI failures back. Optional.';
-  @override
   final settingsConnect = 'Connect';
+  @override
+  final accGithubHint = 'Uses your GitHub CLI (gh) login. pitwall does not keep a GitHub token.';
+  @override
+  final accGhMissing = 'GitHub CLI (gh) is not installed. Install it, then sign in with the command below.';
+  @override
+  final accGhLoggedOut = 'gh is not signed in. Run the command below, then press Check again.';
+  @override
+  final accGhEnterprise = 'Add GitHub Enterprise with gh auth login --hostname <host>.';
+  @override
+  final accGhHostError = 'Sign-in expired';
+  @override
+  final accGitlabHint = 'Self-hosted GitLab works too. Connect with the address and a personal access token.';
+  @override
+  final accJiraHint = 'Connect Jira Cloud or your company Jira (Server/Data Center).';
+  @override
+  final accAdd = 'Add';
+  @override
+  final accRecheck = 'Check again';
+  @override
+  final accDisconnect = 'Disconnect';
+  @override
+  final accReplaceToken = 'Replace token';
+  @override
+  final accNone = 'No accounts connected';
+  @override
+  final accChecking = 'Checking…';
+  @override
+  final accNotChecked = 'Not checked yet';
+  @override
+  final accInsecure = 'Not encrypted';
+  @override
+  final accNoServer = 'Connect to the server to manage accounts.';
+  @override
+  final accLoadFailed = 'Could not load accounts.';
+  @override
+  String accDisconnectTitle(String name) => "Disconnect '$name'";
+  @override
+  final accDisconnectBody = 'The saved token is also removed from Credential Manager on this PC.';
+  @override
+  final accAddGitlab = 'Connect GitLab';
+  @override
+  final accAddJira = 'Connect Jira';
+  @override
+  String accReplaceTitle(String name) => "Replace token for '$name'";
+  @override
+  final accUrl = 'Address';
+  @override
+  final accEmail = 'Atlassian email';
+  @override
+  final accToken = 'Token';
+  @override
+  final accLabel = 'Name (optional)';
+  @override
+  final accJiraCloud = 'Cloud';
+  @override
+  final accJiraServer = 'Server / Data Center';
+  @override
+  final accAllowInsecure = 'Allow an unencrypted connection (internal network only)';
+  @override
+  final accTokenWhere = 'Create a token at';
+  @override
+  final accGitlabScope = 'The read_api scope is enough.';
+  @override
+  final accJiraServerPat = 'Uses a personal access token (Jira 8.14 or later).';
+  @override
+  final accTokenStored = 'The token is stored only in Windows Credential Manager on this PC.';
+  @override
+  String accCheckMessage(AccountCheck c) => switch (c) {
+    AccountCheck.ok => 'Connected',
+    AccountCheck.unauthorized => 'The token is wrong or expired',
+    AccountCheck.unreachable => 'Cannot reach the server. Check your internal network or VPN',
+    AccountCheck.tls => 'The certificate is not trusted. Check that your company certificate is installed on this PC',
+    AccountCheck.notFound => 'No API at this address. Check the path',
+    AccountCheck.redirect => 'The server redirects elsewhere. Try the final address',
+    AccountCheck.httpInsecure => 'This address is not encrypted. On an internal network, tick Allow below',
+    AccountCheck.invalidUrl => 'Enter an address like https://host',
+    AccountCheck.invalidInput => 'Fill in the empty fields',
+    AccountCheck.unsupportedOs => 'Tokens cannot be stored securely on this OS',
+    AccountCheck.loginMismatch => "This token belongs to another user. Disconnect, then add it again",
+    AccountCheck.other => 'Could not connect',
+  };
   @override
   final settingsGeneralDesc = 'Theme and language';
   @override
@@ -974,8 +1046,6 @@ class EnStrings extends Strings {
   }
 
   @override
-  final groupWaiting = 'Needs you';
-  @override
   final groupWorking = 'Working';
   @override
   final groupDone = 'Done';
@@ -1010,6 +1080,33 @@ class EnStrings extends Strings {
   String ago(Duration d) => '${_unit(d)} ago';
   @override
   String elapsedFor(Duration d) => 'for ${_unit(d)}';
+
+  // 2026-12-01 UX polish (DESIGN.md 8.1)
+  @override
+  final codeExpand = 'Show all';
+  @override
+  final codeCollapse = 'Collapse';
+  @override
+  String afterAnswerNext(String name) => 'Next waiting: $name';
+  @override
+  String afterAnswerBack(String name) => 'Back to $name';
+  @override
+  final hooksSidebarMissing = 'Hooks not connected';
+  @override
+  final hooksSidebarOutdated = 'Hook path outdated';
+  @override
+  final projectsMainFolderMenu = 'Start in the main folder';
+  @override
+  final unseenDone = 'Newly finished (not opened yet)';
+  @override
+  final clearFinished = 'Clear finished';
+  @override
+  final clearFinishedTitle = 'Clear finished sessions?';
+  @override
+  String clearFinishedBody(int n) =>
+      'Remove $n finished session${n == 1 ? '' : 's'} (ended, failed, stopped) from the board. Idle and running sessions stay.';
+  @override
+  String treeEnded(int n) => '$n finished';
 
   @override
   String status(Status s) => switch (s) {

@@ -113,4 +113,95 @@ void main() {
     test('너무 크면 1 - 최소', () => expect(clampRatio(0.95, 1000, 240), closeTo(0.76, 1e-9)));
     test('공간이 두 최소보다 작으면 반반', () => expect(clampRatio(0.2, 400, 240), 0.5));
   });
+
+  group('dropAt: 탭을 끌어 칸에 놓기 (2026-12-01)', () {
+    SplitLayout two() {
+      final l = SplitLayout('a', projectId: 'p1');
+      l.split(Axis.horizontal);
+      l.assign(2, 'b');
+      return l;
+    }
+
+    test('오른쪽 가장자리: 대상 칸 오른쪽에 새 칸이 생기고 그 세션, 새 칸이 활성', () {
+      final l = SplitLayout('a', projectId: 'p1');
+      final added = l.dropAt(1, 'b', DropEdge.right);
+      expect(added, isNotNull);
+      expect(l.paneIds, [1, added]);
+      expect(l.keyOf(added!), 'b');
+      expect(l.projectOf(added), 'p1');
+      expect(l.activeId, added);
+      expect((l.root as SplitBranch).axis, Axis.horizontal);
+    });
+
+    test('왼쪽·위: 새 칸이 앞에 온다', () {
+      final l = SplitLayout('a');
+      final left = l.dropAt(1, 'b', DropEdge.left)!;
+      expect(l.paneIds, [left, 1]);
+      expect((l.root as SplitBranch).axis, Axis.horizontal);
+      final top = l.dropAt(1, 'c', DropEdge.top)!;
+      expect(l.paneIds, [left, top, 1]);
+      final inner = (l.root as SplitBranch).second as SplitBranch;
+      expect(inner.axis, Axis.vertical);
+    });
+
+    test('다른 칸 세션을 가장자리에 놓으면 옮긴다: 원래 칸은 닫힌다', () {
+      final l = two();
+      final moved = l.dropAt(1, 'b', DropEdge.bottom)!;
+      expect(l.paneIds, [1, moved]);
+      expect(l.paneIds, isNot(contains(2)));
+      expect(l.paneOf('b'), moved);
+      expect((l.root as SplitBranch).axis, Axis.vertical);
+      expect(l.activeId, moved);
+    });
+
+    test('가운데: 나누지 않고 바꾼다. 다른 칸에 있던 세션이면 원래 칸을 닫는다', () {
+      final l = two();
+      expect(l.dropAt(1, 'b', DropEdge.center), 1);
+      expect(l.paneIds, [1]);
+      expect(l.keyOf(1), 'b');
+      expect(l.activeId, 1);
+    });
+
+    test('고르기 칸 가운데에 놓으면 그 칸이 그 세션', () {
+      final l = SplitLayout('a');
+      final picker = l.split(Axis.horizontal)!;
+      expect(l.dropAt(picker, 'c', DropEdge.center), picker);
+      expect(l.keyOf(picker), 'c');
+    });
+
+    test('옮기기는 한 번만 알린다', () {
+      final l = two();
+      var calls = 0;
+      l.addListener(() => calls++);
+      l.dropAt(1, 'b', DropEdge.right);
+      expect(calls, 1);
+      calls = 0;
+      final l2 = two()..addListener(() => calls++);
+      l2.dropAt(1, 'b', DropEdge.center);
+      expect(calls, 1);
+    });
+
+    test('자기 칸에 놓으면 아무 일도 없다', () {
+      final l = SplitLayout('a');
+      var calls = 0;
+      l.addListener(() => calls++);
+      expect(l.dropAt(1, 'a', DropEdge.right), isNull);
+      expect(l.dropAt(1, 'a', DropEdge.center), isNull);
+      expect(l.paneIds, [1]);
+      expect(calls, 0);
+    });
+
+    test('4칸이면 가장자리는 받지 않고 가운데는 동작', () {
+      final l = SplitLayout('a');
+      for (var i = 0; i < 3; i++) {
+        l.split(Axis.horizontal);
+      }
+      expect(l.canSplit, isFalse);
+      final target = l.paneIds.first;
+      expect(l.dropAt(target, 'z', DropEdge.right), isNull);
+      expect(l.paneIds, hasLength(4));
+      expect(l.dropAt(target, 'z', DropEdge.center), target);
+      expect(l.keyOf(target), 'z');
+    });
+  });
 }

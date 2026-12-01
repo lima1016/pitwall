@@ -24,6 +24,7 @@ import '../i18n/strings.dart';
 import 'board_state.dart';
 import 'file_tree.dart' show mentionText;
 import 'focus_nav.dart';
+import 'launch_form.dart' show defaultBranch;
 import 'maintenance_loader.dart';
 import 'memory_revisions.dart';
 import 'project_nav.dart';
@@ -78,6 +79,10 @@ class BoardController extends ChangeNotifier {
 
   ConnectionStatus _status = ConnectionStatus.connecting;
   ConnectionStatus get status => _status;
+
+  /// `/ws`가 열린 횟수. 다시 연결되면 바뀐다: 끊긴 동안 놓친 것을 다시 읽어야 하는 화면(대시보드)이 본다.
+  int _connectionEpoch = 0;
+  int get connectionEpoch => _connectionEpoch;
 
   DownReason? _downReason;
 
@@ -173,6 +178,15 @@ class BoardController extends ChangeNotifier {
     _focus(s);
   }
 
+  /// 크게 보기 탭을 끌어 [paneId] 칸의 [edge]에 놓았다 (DESIGN.md 8.1 "탭 끌어다 나누기").
+  /// 나누기·옮기기·바꾸기는 [SplitLayout.dropAt]이 하고, 바뀌었으면 그 세션이 지금 세션이 된다.
+  void dropTab(int paneId, Session s, DropEdge edge) {
+    final layout = split;
+    if (layout == null || layout.dropAt(paneId, s.key, edge) == null) return;
+    _closedTabs.remove(s.key);
+    _focus(s);
+  }
+
   /// 분할 칸을 닫는다(세션은 그대로). 활성 칸 세션이 빠지면 활성 칸, 아니면 다른 칸의 세션이 지금 세션이 되고,
   /// 세션이 있는 칸이 없으면 보드로 돌아간다. 한 칸뿐이면 크게 보기를 닫는다.
   /// [sessionOf]는 화면이 owned 세션의 id 교체 틈에 마지막 모습을 이어 줄 때 넘긴다.
@@ -209,6 +223,9 @@ class BoardController extends ChangeNotifier {
       if (s.key == current.key || !_closedTabs.contains(s.key)) s,
   ];
 
+  @visibleForTesting
+  int get closedTabCount => _closedTabs.length;
+
   /// observed 세션 탭만 닫는다(세션은 그대로, 보드 카드도 그대로).
   void hideTab(String key) {
     _closedTabs.add(key);
@@ -237,7 +254,40 @@ class BoardController extends ChangeNotifier {
     next == null ? closeSession() : openSession(next);
   }
 
+  // ---- 권한에 답한 뒤 갈 곳 (DESIGN.md 8.1 "답한 뒤 칩", 2026-12-01). 앱 메모리에만 둔다. ----
+
+  /// 지금 세션 바로 전에 크게 보던 세션 key. 보드에서 열었으면 null.
+  String? _previousKey;
+
+  /// 크게 보기에서 권한에 답한 세션 key. 다른 세션으로 옮기면 지운다.
+  String? _answeredKey;
+
+  /// 크게 보기 권한 상자에서 [허용]/[거부]를 누른 직후 화면이 부른다. 지금 세션일 때만 기억한다.
+  void noteAnswered(Session s) {
+    if (s.key != _focusKey || _answeredKey == s.key) return;
+    _answeredKey = s.key;
+    _notify(shell: false);
+  }
+
+  /// 답한 뒤 칩이 가리킬 세션: 다른 대기 세션이 있으면 그다음 대기 세션(`next` true),
+  /// 없으면 바로 전에 보던 세션(`next` false). 답하지 않았거나 갈 곳이 없으면 null.
+  ({Session session, bool next})? get afterAnswer {
+    final key = _answeredKey;
+    if (key == null || key != _focusKey) return null;
+    final k = nextKey(waitingKeys(board.sessions), key, 1);
+    final wait = k == null || k == key ? null : board.byKey(k);
+    if (wait != null) return (session: wait, next: true);
+    final prev = _previousKey;
+    final back = prev == null || prev == key ? null : board.byKey(prev);
+    return back == null ? null : (session: back, next: false);
+  }
+
   void _focus(Session s) {
+    _unseenDone.remove(s.key);
+    if (_focusKey != s.key) {
+      if (_focusKey != null) _previousKey = _focusKey;
+      _answeredKey = null;
+    }
     if (_projectHome != null) {
       // 빈 화면에서 시작한 세션: [← 전체 보기]가 그 프로젝트가 아니라 전체로 가게 한다.
       _projectHome = null;
@@ -254,8 +304,12 @@ class BoardController extends ChangeNotifier {
   /// 대시보드가 크게 보기보다 우선한다. 대시보드에 가도 크게 보던 세션(`focused`)은 남는다(돌아가기 칩).
   AppView get view => _view;
 
+  /// 이미 보드 쪽인데 [보드]를 다시 누르면(크게 보기·프로젝트 빈 화면) 보드로 돌아간다 ([← 전체 보기]와 같다).
   void setView(AppView v) {
-    if (v == _view) return;
+    if (v == _view) {
+      if (v == AppView.board && (_focusKey != null || _projectHome != null)) closeSession();
+      return;
+    }
     _view = v;
     _notify();
   }
@@ -361,6 +415,8 @@ class BoardController extends ChangeNotifier {
   /// 크게 보기를 닫고 보드로 ([← 전체 보기]). 분할 배치도 버린다.
   void closeSession() {
     _focusKey = null;
+    _previousKey = null;
+    _answeredKey = null;
     _lastFocused = null;
     _split = null;
     _projectHome = null;
@@ -456,14 +512,16 @@ class BoardController extends ChangeNotifier {
         if (e == null) return;
         // 터미널 출력과 id → tag 학습은 목록 동기화를 기다리지 않는다.
         switch (e) {
-          case PtyOutputEvent(:final sessionId, data: final out):
-            pty.handleOutput(sessionId, out);
+          case PtyOutputEvent(:final sessionId, data: final out, :final reset):
+            pty.handleOutput(sessionId, out, reset: reset);
             return;
           case MemoryChanged(:final projectId):
             memory.bump(projectId);
             return;
           case SessionUpserted(:final session):
             pty.noteSession(session);
+          case SessionRemoved(:final sessionId):
+            pty.forgetSession(sessionId);
           default:
         }
         if (synced) {
@@ -496,12 +554,16 @@ class BoardController extends ChangeNotifier {
     for (final e in early) {
       board.apply(e);
     }
+    // 끊긴 사이 지워진 세션의 기억은 버린다 (오래 켜 두어도 쌓이지 않게).
+    pty.retainSessions({for (final s in board.sessions) s.id});
+    _closedTabs.removeWhere((key) => board.byKey(key) == null);
     synced = true;
     _everOpen = true;
     _attempt = 0;
     _downReason = null;
     lastError = null;
     _status = ConnectionStatus.open;
+    _connectionEpoch++;
     _notify();
     // 끊긴 사이 memory.changed를 놓쳤을 수 있다. 열린 메모리 패널이 다시 읽는다.
     memory.bumpAll();
@@ -531,11 +593,11 @@ class BoardController extends ChangeNotifier {
     _setHooks(next);
   }
 
-  /// 바뀌었을 때만 알린다. 연결 카드와 설정 창만 보므로 사이드바·상단 바(shell)는 다시 빌드하지 않는다.
+  /// 바뀌었을 때만 알린다. 사이드바 연결 줄의 "hook 미연결"도 보므로 사이드바(shell)도 다시 그린다(드물게 바뀐다).
   void _setHooks(HookStatus? s) {
     if (_disposed || s == _hooks) return;
     _hooks = s;
-    _notify(shell: false);
+    _notify();
   }
 
   /// 설치하면 바뀔 내용. 실패면 던진다(대화상자가 문구를 보인다).
@@ -563,14 +625,53 @@ class BoardController extends ChangeNotifier {
   @visibleForTesting
   void debugSetHooks(HookStatus? s) => _setHooks(s);
 
+  // ---- 확인하지 않은 완료 (DESIGN.md 8.1 "완료 표시", 2026-12-01). 앱 메모리에만 둔다. ----
+
+  final _unseenDone = <String>{};
+
+  /// 작업 중·대기에서 완료(`idle`/`ended`)나 실패로 바뀌었는데 그 뒤로 열어 보지 않은 세션.
+  bool isUnseenDone(Session s) => _unseenDone.contains(s.key);
+
+  /// 지금 크게 보기(분할이면 어느 칸이든)로 보고 있는 세션.
+  bool _visibleNow(String key) {
+    if (_focusKey == null || _view != AppView.board) return false;
+    final layout = _split;
+    return key == _focusKey || (layout != null && layout.paneOf(key) != null);
+  }
+
+  void _trackDone(Status? before, Session after) {
+    if (before == null) return;
+    final wasBusy = before == Status.working || before == Status.starting || before.isWaiting;
+    final done = after.status == Status.idle || after.status == Status.ended || after.status == Status.failed;
+    if (wasBusy && done && !_visibleNow(after.key)) {
+      _unseenDone.removeWhere((k) => board.byKey(k) == null);
+      _unseenDone.add(after.key);
+    } else if (!done) {
+      _unseenDone.remove(after.key);
+    }
+  }
+
+  /// 위젯 테스트용: `/ws`로 온 것처럼 이벤트를 적용한다.
+  @visibleForTesting
+  void debugApplyLive(BoardEvent e) => _applyLive(e);
+
   void _applyLive(BoardEvent e) {
     final before = e is SessionUpserted ? board.byId(e.session.id) : null;
+    final prevStatus = e is SessionUpserted ? board.byKey(e.session.key)?.status : null;
     final activityOnly = e is SessionUpserted && before != null && onlyActivityChanged(before, e.session);
+    // 지워진 observed 세션의 닫은 탭 기억도 버린다 (owned는 탭을 닫지 않으므로 id 교체와 상관없다).
+    if (e case SessionRemoved(:final sessionId)) _closedTabs.remove(board.byId(sessionId)?.key);
     final changed = board.apply(e);
+    if (e is SessionUpserted) _trackDone(prevStatus, e.session);
     _maybeRefreshProjects();
     if (changed) {
       _checkAutoDismiss();
-      _notify(shell: !activityOnly);
+      if (activityOnly) {
+        _activity.ping();
+        _notify(shell: false, content: false);
+      } else {
+        _notify();
+      }
     }
   }
 
@@ -682,6 +783,15 @@ class BoardController extends ChangeNotifier {
     }
   }
 
+  /// 보드 "완료" 묶음의 [끝난 세션 지우기] (DESIGN.md 8.1, 2026-12-01). 확인 창은 화면이 띄운다.
+  /// 끝난 세션(`ended`/`failed`/`stopped`)만 하나씩 기존 `DELETE /api/sessions/:id`로 지운다(새 API 없음).
+  /// 하나가 실패해도 나머지는 계속한다(오류 배너는 마지막 실패).
+  Future<void> dismissFinished(Iterable<Session> list) async {
+    for (final s in [...list.where((s) => s.status.isFinished)]) {
+      await dismissSession(s);
+    }
+  }
+
   void _checkAutoDismiss() {
     for (final key in _autoDismiss.toList()) {
       final s = board.byKey(key);
@@ -752,14 +862,26 @@ class BoardController extends ChangeNotifier {
     _notify();
   }
 
-  /// [shell]이 false면 사이드바·상단 바는 다시 빌드하지 않는다 (활동 글자만 바뀐 세션 갱신).
-  void _notify({bool shell = true}) {
+  /// [shell]이 false면 사이드바·상단 바는, [content]도 false면 가운데 영역도 다시 빌드하지 않는다
+  /// (활동 글자만 바뀐 세션 갱신, hook 상태).
+  void _notify({bool shell = true, bool content = true}) {
     if (_disposed) return;
     if (shell) _shell.ping();
+    if (content) _content.ping();
     notifyListeners();
   }
 
   final _shell = _Signal();
+  final _content = _Signal();
+  final _activity = _Signal();
+
+  /// 가운데 영역(보드·크게 보기·대시보드)과 오른쪽 패널이 듣는 알림 (DESIGN.md M6.7).
+  /// 활동 글자만 바뀐 세션 갱신에는 울리지 않는다. hook 상태처럼 [shell]이 울리지 않는 변화에도 울린다.
+  Listenable get content => _content;
+
+  /// 활동 글자만 바뀐 세션 갱신에만 울린다. 그 글자를 보이는 작은 위젯(카드 활동 줄 등)이
+  /// `board.byKey`로 자기 세션을 다시 읽는다 (`LiveSession`).
+  Listenable get activity => _activity;
 
   /// 사이드바·상단 바처럼 세션의 활동 글자를 보이지 않는 곳이 듣는 알림 (DESIGN.md M6.7).
   /// 세션 갱신 중 활동 글자(`current_activity`, `last_prompt`, `updated_at`)만 바뀐 것에는
@@ -822,14 +944,39 @@ class BoardController extends ChangeNotifier {
     return s;
   }
 
-  /// [▶] 바로 시작: 메인 폴더, 첫 지시 없음. 프로젝트마다 보내는 중에는 다시 보내지 않는다. 실패는 [sidebarError].
-  Future<void> quickStart(ProjectSummary p) async {
+  /// 자동 브랜치 이름의 시각. 테스트에서 바꿔 끼운다.
+  DateTime Function() clock = DateTime.now;
+
+  /// 이 앱이 한 번 누르기 시작으로 만든 브랜치(`프로젝트 id` + 이름). 같은 초에 또 눌러도 겹치지 않게 한다.
+  final _autoBranches = <String>{};
+
+  /// 한 번 누르기 시작(사이드바 [▶], 탭 [+], 프로젝트 빈 화면·분할 칸 [바로 시작])의 요청 (DESIGN.md 8.1, 2026-12-01):
+  /// 새 worktree + 새 세션 창과 같은 자동 브랜치 이름(`session-YYYYMMDD-HHMMSS`, 현지 시각), 첫 지시 없음.
+  /// 같은 프로젝트에서 같은 이름을 이미 만들었으면 `-2`, `-3`…을 붙인다.
+  CreateSessionRequest quickRequest(String projectId) {
+    final base = defaultBranch(clock());
+    var name = base;
+    for (var n = 2; !_autoBranches.add('$projectId\n$name'); n++) {
+      name = '$base-$n';
+    }
+    return CreateSessionRequest(projectId: projectId, location: LaunchLocation.newWorktree, branch: name);
+  }
+
+  /// [▶] 바로 시작: 새 worktree(자동 브랜치), 첫 지시 없음. 프로젝트마다 보내는 중에는 다시 보내지 않는다.
+  /// 실패는 [sidebarError].
+  Future<void> quickStart(ProjectSummary p) => _quickStart(p, () => quickRequest(p.id));
+
+  /// [⋯] "메인 폴더에서 시작": 메인 폴더, 첫 지시 없음 (예전 [▶]).
+  Future<void> quickStartMain(ProjectSummary p) =>
+      _quickStart(p, () => CreateSessionRequest(projectId: p.id, location: LaunchLocation.mainFolder));
+
+  Future<void> _quickStart(ProjectSummary p, CreateSessionRequest Function() request) async {
     if (_quickStarting.contains(p.id)) return;
     _quickStarting.add(p.id);
     sidebarError = null;
     _notify();
     try {
-      await createSession(CreateSessionRequest(projectId: p.id, location: LaunchLocation.mainFolder));
+      await createSession(request());
     } on Object catch (e) {
       sidebarError = L.quickStartFailed(p.name, _failure(e));
     } finally {
@@ -860,6 +1007,7 @@ class BoardController extends ChangeNotifier {
   /// 위젯 테스트용: 네트워크 없이 상태를 바꾸고 화면을 갱신한다.
   @visibleForTesting
   void debugSet({ConnectionStatus? status, DownReason? reason}) {
+    if (status == ConnectionStatus.open && _status != ConnectionStatus.open) _connectionEpoch++;
     if (status != null) _status = status;
     if (reason != null) _downReason = reason;
     _notify();
@@ -873,6 +1021,8 @@ class BoardController extends ChangeNotifier {
     _teardown();
     memory.dispose();
     _shell.dispose();
+    _content.dispose();
+    _activity.dispose();
     super.dispose();
   }
 }

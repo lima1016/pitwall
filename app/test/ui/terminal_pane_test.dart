@@ -157,6 +157,41 @@ void main() {
       await press(tester, LogicalKeyboardKey.controlLeft);
       expect(sent, isEmpty);
     });
+
+    // Claude Code 공식 문서(interactive-mode "Multiline input", terminal-config): 줄바꿈은 Ctrl+J(LF).
+    // 테스트 키 표에 Windows 숫자패드 Enter가 없어 숫자패드는 기본 플랫폼으로 보낸다.
+    Future<void> shiftEnter(
+      WidgetTester tester, {
+      LogicalKeyboardKey key = LogicalKeyboardKey.enter,
+      bool repeat = false,
+      String platform = 'windows',
+    }) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft, platform: platform);
+      await tester.sendKeyDownEvent(key, platform: platform);
+      if (repeat) await tester.sendKeyRepeatEvent(key, platform: platform);
+      await tester.sendKeyUpEvent(key, platform: platform);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft, platform: platform);
+      await tester.pump();
+    }
+
+    testWidgets('Shift+Enter는 줄바꿈(LF)을 보낸다. 키 반복·숫자패드 Enter도. 그냥 Enter는 그대로 CR', (tester) async {
+      await pumpLive(tester);
+      await shiftEnter(tester);
+      expect(sent, ['\n']);
+      await shiftEnter(tester, repeat: true);
+      expect(sent, ['\n', '\n', '\n']);
+      await shiftEnter(tester, key: LogicalKeyboardKey.numpadEnter, platform: 'android');
+      expect(sent, ['\n', '\n', '\n', '\n']);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter, platform: 'windows');
+      await tester.pump();
+      expect(sent.last, '\r', reason: 'Enter는 제출');
+    });
+
+    testWidgets('끝난 세션(readOnly)에서는 Shift+Enter도 아무것도 보내지 않는다', (tester) async {
+      await pumpLive(tester, readOnly: true);
+      await shiftEnter(tester);
+      expect(sent, isEmpty);
+    });
   });
 
   group('글자는 한 번만 들어간다 (DESIGN.md 11장 "한글 IME")', () {

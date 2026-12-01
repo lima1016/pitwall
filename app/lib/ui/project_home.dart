@@ -4,7 +4,6 @@
 
 import 'package:material_ui/material_ui.dart';
 
-import '../api/launch_types.dart';
 import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
@@ -62,7 +61,7 @@ class _ProjectHomeState extends State<ProjectHome> {
     if (old.project.id != widget.project.id) _error = null;
   }
 
-  /// [바로 시작]: 사이드바 [▶]와 같은 요청(메인 폴더, 첫 지시 없음). 누를 때만 보낸다.
+  /// [바로 시작]: 사이드바 [▶]와 같은 요청(새 worktree, 자동 브랜치, 첫 지시 없음). 누를 때만 보낸다.
   Future<void> _quickStart() async {
     if (_starting) return;
     setState(() {
@@ -70,9 +69,7 @@ class _ProjectHomeState extends State<ProjectHome> {
       _error = null;
     });
     try {
-      await widget.controller.createSession(
-        CreateSessionRequest(projectId: widget.project.id, location: LaunchLocation.mainFolder),
-      );
+      await widget.controller.createSession(widget.controller.quickRequest(widget.project.id));
     } on Object catch (e) {
       if (mounted) setState(() => _error = L.newFailed(widget.controller.errorText(e)));
     } finally {

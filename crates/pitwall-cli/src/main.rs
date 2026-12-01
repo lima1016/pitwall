@@ -3,6 +3,7 @@
 mod client;
 mod embed;
 mod hook;
+mod hook_exe;
 mod init;
 mod logfile;
 mod runtime;
@@ -52,6 +53,9 @@ enum Command {
     Hook {
         /// Hook event name (e.g. Stop)
         event: String,
+        /// Set by the per-session hooks pitwall passes with `claude --settings` (DESIGN.md 4.5)
+        #[arg(long)]
+        session: bool,
     },
     /// Swap in an update the app has staged. Run by the app (DESIGN.md M6.8)
     #[command(hide = true, name = "update-apply")]
@@ -75,8 +79,8 @@ fn main() -> ExitCode {
         no_open: false,
     }) {
         // hook은 stdout을 Claude Code가 읽으므로 로그를 켜지 않고 항상 exit 0.
-        Command::Hook { event } => {
-            hook::run(&event);
+        Command::Hook { event, session } => {
+            hook::run(&event, session);
             ExitCode::SUCCESS
         }
         Command::Init {
@@ -148,7 +152,11 @@ fn run_init(yes: bool, uninstall: bool, settings: Option<PathBuf>) -> ExitCode {
         return ExitCode::FAILURE;
     };
     let exe = match std::env::current_exe() {
-        Ok(p) => pitwall_core::paths::normalize(&p),
+        // 서버와 같은 hook 사본을 쓴다 (DESIGN.md 4.1 "hook 실행 파일").
+        Ok(p) => hook_exe::for_hooks(
+            pitwall_core::paths::normalize(&p),
+            &pitwall_core::paths::pitwall_home(),
+        ),
         Err(e) => {
             eprintln!("pitwall: could not find the pitwall executable path: {e}");
             return ExitCode::FAILURE;

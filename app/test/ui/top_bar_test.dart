@@ -1,5 +1,5 @@
 // 상단 바 구성 (DESIGN.md 8.1 "M6.0 UI 개편" 상단 바 구성): 사이드바 접기, [대시보드] 버튼(로고 바로 뒤),
-// 새 세션 단축키 N(상단 바 버튼은 없다), 세션 수 칩(대기·작업·완료). 찾기 자리는 없다. 라이트·다크, 한·영, 좁은 창에서 넘치지 않는다.
+// 상단 바 새 세션 버튼·단축키 없음, 세션 수 칩(대기·작업·완료). 찾기 자리는 없다. 라이트·다크, 한·영, 좁은 창에서 넘치지 않는다.
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -112,45 +112,19 @@ void main() {
     expect(find.descendant(of: find.byType(AppTopBar), matching: find.byIcon(Icons.add)), findsNothing);
   });
 
-  testWidgets('프로젝트가 없으면 N 키는 프로젝트 추가 창을 연다', (tester) async {
-    final c = await pumpApp(tester);
-    c.board.replace(const [], const []);
-    c.debugSet(status: ConnectionStatus.open);
-    await tester.pump();
-    await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
-    await tester.pumpAndSettle();
-    expect(find.descendant(of: find.byType(Dialog), matching: find.text(ko.addTitle)), findsOneWidget);
-    expect(find.text(ko.newTitle), findsNothing);
-  });
-
-  testWidgets('N 키: 새 세션 창. 입력칸에 포커스가 있으면 양보한다', (tester) async {
+  // 2026-12-01 (DESIGN.md 13장): 앱 자체 단축키는 없다. 키는 모두 Claude Code로 간다.
+  testWidgets('N 키를 눌러도 새 세션 창이 뜨지 않는다 (앱 단축키 없음)', (tester) async {
     await pumpApp(tester);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
-    await tester.pumpAndSettle();
-    expect(find.text(ko.newTitle), findsOneWidget);
-    // 창 안(입력칸)에서 n을 쳐도 창이 하나 더 뜨지 않는다.
-    await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
-    await tester.pumpAndSettle();
-    expect(find.text(ko.newTitle), findsOneWidget);
-  });
-
-  testWidgets('수식키와 함께 누른 N은 무시한다', (tester) async {
-    await pumpApp(tester);
-    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-    await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
-    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await tester.pumpAndSettle();
     expect(find.text(ko.newTitle), findsNothing);
   });
 
-  testWidgets('연결되지 않았으면 [대시보드]·세션 수 칩이 없고 N 키도 막힌다', (tester) async {
+  testWidgets('연결되지 않았으면 [대시보드]·세션 수 칩이 없다', (tester) async {
     await pumpApp(tester, status: ConnectionStatus.serverDown);
     expect(find.byKey(const ValueKey('view-dashboard')), findsNothing);
     expect(find.byKey(const ValueKey('topbar-inbox')), findsNothing);
     expect(find.byKey(const ValueKey('topbar-working')), findsNothing);
-    await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
-    await tester.pumpAndSettle();
-    expect(find.text(ko.newTitle), findsNothing);
   });
 
   testWidgets('세션 수 칩: 대기(주황, 누르면 인박스 맨 위 세션) · 작업 · 완료', (tester) async {

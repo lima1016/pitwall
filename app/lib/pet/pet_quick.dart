@@ -15,7 +15,7 @@ import 'pet_menu.dart';
 import 'pet_overlay.dart';
 
 /// 팝오버 최대 폭. 창이 좁으면 창 폭 - 양쪽 [_margin].
-const _maxWidth = 360.0;
+const _maxWidth = 300.0;
 
 /// 팝오버와 창 가장자리 사이 최소 거리.
 const _margin = 8.0;
@@ -89,6 +89,20 @@ class PetQuickPanel extends StatelessWidget {
     final maxHeight = math.max(0.0, screen.height - bottom - _margin);
     return Stack(
       children: [
+        // 대화상자의 투명한 막이 펫을 덮어도 펫을 끌 수 있게, 펫 자리에 같은 손잡이를 둔다(pet_grip.dart).
+        // 패널보다 아래에 두어 패널과 겹치는 곳은 패널이 받는다. 펫을 끄는 것은 바깥 누르기가 아니라 패널은 열린 채.
+        ListenableBuilder(
+          listenable: pet.grip,
+          builder: (context, _) {
+            final r = pet.grip.rect;
+            return r == null
+                ? const SizedBox.shrink()
+                : Positioned.fromRect(
+                    rect: r,
+                    child: PetGripArea(key: const ValueKey('pet-quick-grip'), grip: pet.grip),
+                  );
+          },
+        ),
         Positioned(
           left: left,
           bottom: bottom,
@@ -135,7 +149,7 @@ class PetQuickPanel extends StatelessWidget {
                   Divider(height: 1, color: p.lineSoft),
                   Flexible(
                     child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(S.s3),
+                      padding: const EdgeInsets.fromLTRB(S.s3, S.s2 + 2, S.s3, S.s3),
                       child: PetSettingsPane(pet: pet),
                     ),
                   ),

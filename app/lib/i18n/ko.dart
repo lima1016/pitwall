@@ -1,6 +1,7 @@
 // 한국어 화면 문구 (DESIGN.md 8.1 "언어"). 웹 web/src/i18n/ko.ts와 같은 말을 쓴다.
 // 모양은 strings.dart의 `Strings`이고, 영어는 같은 키로 en.dart에 있다.
 
+import '../api/accounts_types.dart';
 import '../api/maintenance.dart';
 import '../api/types.dart';
 import 'strings.dart';
@@ -67,7 +68,7 @@ class KoStrings extends Strings {
   final originObserved = 'pitwall 밖에서 시작';
 
   @override
-  final focusNewTab = '새 세션 (메인 폴더에서 바로 시작)';
+  final focusNewTab = '새 세션 (새 worktree로 바로 시작)';
   @override
   final detailWorkspace = '작업 위치';
   @override
@@ -89,11 +90,9 @@ class KoStrings extends Strings {
   @override
   final answerInTerminal = '세션을 열어 터미널에서 답하세요.';
   @override
-  final terminalKeysHint = '복사 Ctrl+Shift+C · 붙여넣기 Ctrl+V · 이미지 Alt+V · Ctrl+C는 claude로 보냅니다';
+  final terminalKeysHint = '줄바꿈 Shift+Enter · 복사 Ctrl+Shift+C · 붙여넣기 Ctrl+V · 이미지 Alt+V · Ctrl+C는 claude 중단 키';
 
   // 크게 보기 이동과 제자리 분할 (DESIGN.md 8.1)
-  @override
-  final focusTabHint = 'Alt+← / Alt+→ 이전·다음 세션 · j / k 대기 세션';
   @override
   final splitRight = '오른쪽으로 나누기';
   @override
@@ -113,9 +112,9 @@ class KoStrings extends Strings {
   @override
   final paneStartTitle = '새 세션 시작';
   @override
-  final paneQuickStart = '바로 시작 (메인 폴더)';
+  final paneQuickStart = '바로 시작 (새 worktree)';
   @override
-  final paneQuickStartTip = '메인 폴더에서 첫 지시 없이 Claude를 시작해 이 칸에 엽니다';
+  final paneQuickStartTip = '새 worktree(브랜치 이름 자동)에서 첫 지시 없이 Claude를 시작해 이 칸에 엽니다';
   @override
   final paneNewWorktree = '새 worktree로…';
   @override
@@ -165,9 +164,9 @@ class KoStrings extends Strings {
   @override
   final rpStartHere = '여기서 세션 시작';
   @override
-  final rpCollapse = '패널 접기 (Ctrl+Shift+E)';
+  final rpCollapse = '패널 접기';
   @override
-  final rpExpand = '패널 펴기 (Ctrl+Shift+E)';
+  final rpExpand = '패널 펴기';
   @override
   final rpUnclassified = '등록된 프로젝트의 세션만 worktree를 볼 수 있습니다.';
   @override
@@ -378,7 +377,7 @@ class KoStrings extends Strings {
   @override
   String projectsRemoveFailed(String m) => '프로젝트를 등록 해제하지 못했습니다: $m';
   @override
-  String projectsQuickStart(String name) => '$name에서 Claude 바로 시작';
+  String projectsQuickStart(String name) => '$name: 새 worktree에서 Claude 바로 시작';
   @override
   String projectsMore(String name) => '$name 더보기';
   @override
@@ -667,7 +666,7 @@ class KoStrings extends Strings {
   @override
   final projectHomeQuickStart = '바로 시작';
   @override
-  final projectHomeQuickStartTip = '메인 폴더에서 첫 지시 없이 Claude를 시작합니다';
+  final projectHomeQuickStartTip = '새 worktree(브랜치 이름 자동)에서 첫 지시 없이 Claude를 시작합니다';
   @override
   final projectHomeNewWorktreeTip = '새 세션 창을 열어 브랜치·작업 위치·첫 지시를 정합니다';
 
@@ -689,19 +688,11 @@ class KoStrings extends Strings {
   @override
   final petEnabledHint = '세션 상태에 따라 움직이는 작은 펫. 펫 자리를 눌러도 아래 화면이 그대로 반응합니다.';
   @override
-  final petPosition = '위치';
-  @override
-  final petPosSidebar = '사이드바 아래';
-  @override
-  final petPosCorner = '오른쪽 아래';
-  @override
-  final petPosFree = '직접 놓기';
-  @override
   final petDragHint = '끌어서 옮기기 · 오른쪽 클릭: 펫 설정';
   @override
   final petSize = '크기';
   @override
-  String petSizeSidebarCap(int px) => '사이드바 아래에서는 사이드바 폭에 맞춰 ${px}px로 보입니다.';
+  final petFade = '흐리게';
   @override
   final petBubble = '대기 말풍선';
   @override
@@ -729,7 +720,7 @@ class KoStrings extends Strings {
   @override
   final petDelete = '삭제';
   @override
-  String petDeleteConfirm(String name) => '"$name" 펫을 지울까요? 가져온 SVG 파일도 함께 지워집니다.';
+  String petDeleteConfirm(String name) => '"$name" 펫을 지울까요?';
   @override
   final petSlots = '상태별 그림';
   @override
@@ -791,8 +782,6 @@ class KoStrings extends Strings {
   @override
   final sidebarExpand = '사이드바 펴기';
   @override
-  final soon = '곧 지원';
-  @override
   final newSession = '새 세션';
   @override
   @override
@@ -836,17 +825,100 @@ class KoStrings extends Strings {
   @override
   final settingsServerVersion = '버전';
   @override
-  final settingsServerOwned = '이 앱이 띄운 서버';
+  final settingsServerOnClose = '앱을 닫으면';
   @override
-  final settingsYes = '예';
+  final settingsServerStops = '서버도 같이 꺼짐';
   @override
-  final settingsNo = '아니요';
+  final settingsServerStopsHint = '실행 중인 세션이 있으면 먼저 물어봅니다';
+  @override
+  final settingsServerKeeps = '서버는 계속 실행됨';
+  @override
+  final settingsServerKeepsHint = '앱을 다시 켜면 이 서버에 그대로 붙습니다';
   @override
   final settingsNotConnected = '연결 안 됨';
   @override
-  final settingsGithubHint = '연결하면 이슈에서 작업 시작, PR 초안, CI 실패 되돌리기를 쓸 수 있습니다. 선택 사항입니다.';
-  @override
   final settingsConnect = '연결';
+  @override
+  final accGithubHint = 'GitHub CLI(gh) 로그인을 그대로 씁니다. pitwall은 GitHub 토큰을 보관하지 않습니다.';
+  @override
+  final accGhMissing = 'GitHub CLI(gh)가 없습니다. 설치한 뒤 아래 명령으로 로그인하세요.';
+  @override
+  final accGhLoggedOut = 'gh에 로그인되어 있지 않습니다. 아래 명령을 실행한 뒤 [다시 확인]을 누르세요.';
+  @override
+  final accGhEnterprise = '회사 GitHub Enterprise는 gh auth login --hostname <호스트>로 추가합니다.';
+  @override
+  final accGhHostError = '로그인이 만료됐습니다';
+  @override
+  final accGitlabHint = '회사 GitLab도 됩니다. 주소와 개인 액세스 토큰으로 연결합니다.';
+  @override
+  final accJiraHint = 'Jira Cloud와 회사 Jira(Server/Data Center)를 연결합니다.';
+  @override
+  final accAdd = '추가';
+  @override
+  final accRecheck = '다시 확인';
+  @override
+  final accDisconnect = '연결 해제';
+  @override
+  final accReplaceToken = '토큰 바꾸기';
+  @override
+  final accNone = '연결된 계정이 없습니다';
+  @override
+  final accChecking = '확인 중…';
+  @override
+  final accNotChecked = '아직 확인하지 않았습니다';
+  @override
+  final accInsecure = '암호화 안 됨';
+  @override
+  final accNoServer = '서버에 연결되면 계정을 관리할 수 있습니다.';
+  @override
+  final accLoadFailed = '계정 목록을 읽지 못했습니다.';
+  @override
+  String accDisconnectTitle(String name) => "'$name' 연결 해제";
+  @override
+  final accDisconnectBody = '저장된 토큰도 이 PC의 자격 증명 관리자에서 지웁니다.';
+  @override
+  final accAddGitlab = 'GitLab 연결';
+  @override
+  final accAddJira = 'Jira 연결';
+  @override
+  String accReplaceTitle(String name) => "'$name' 토큰 바꾸기";
+  @override
+  final accUrl = '주소';
+  @override
+  final accEmail = 'Atlassian 이메일';
+  @override
+  final accToken = '토큰';
+  @override
+  final accLabel = '이름 (선택)';
+  @override
+  final accJiraCloud = 'Cloud';
+  @override
+  final accJiraServer = 'Server / Data Center';
+  @override
+  final accAllowInsecure = '암호화 안 된 연결 허용 (사내망 전용)';
+  @override
+  final accTokenWhere = '토큰 만드는 곳';
+  @override
+  final accGitlabScope = '권한은 read_api면 됩니다.';
+  @override
+  final accJiraServerPat = 'Jira 8.14 이상의 개인 액세스 토큰(PAT)을 씁니다.';
+  @override
+  final accTokenStored = '토큰은 이 PC의 Windows 자격 증명 관리자에만 저장됩니다.';
+  @override
+  String accCheckMessage(AccountCheck c) => switch (c) {
+    AccountCheck.ok => '연결됨',
+    AccountCheck.unauthorized => '토큰이 틀렸거나 만료됐습니다',
+    AccountCheck.unreachable => '서버에 닿지 않습니다. 사내망·VPN 연결을 확인하세요',
+    AccountCheck.tls => '인증서를 믿을 수 없습니다. 회사 인증서가 이 PC에 설치돼 있는지 확인하세요',
+    AccountCheck.notFound => '주소에서 API를 찾지 못했습니다. 주소 경로를 확인하세요',
+    AccountCheck.redirect => '다른 주소로 넘어갑니다. 최종 주소를 넣어 보세요',
+    AccountCheck.httpInsecure => '암호화되지 않은 주소입니다. 사내망이면 아래 허용을 체크하세요',
+    AccountCheck.invalidUrl => 'https://host 형식의 주소를 넣으세요',
+    AccountCheck.invalidInput => '빈 칸을 채우세요',
+    AccountCheck.unsupportedOs => '이 OS에서는 토큰을 안전하게 저장할 수 없습니다',
+    AccountCheck.loginMismatch => '다른 사용자의 토큰입니다. 연결을 해제한 뒤 새로 추가하세요',
+    AccountCheck.other => '연결하지 못했습니다',
+  };
   @override
   final settingsGeneralDesc = '화면 테마와 언어';
   @override
@@ -948,8 +1020,6 @@ class KoStrings extends Strings {
   @override
   String boardSummary(int sessions, int waiting) => waiting > 0 ? '세션 $sessions개 · 대기 $waiting' : '세션 $sessions개';
   @override
-  final groupWaiting = '나를 기다림';
-  @override
   final groupWorking = '작업 중';
   @override
   final groupDone = '완료';
@@ -984,6 +1054,32 @@ class KoStrings extends Strings {
   String ago(Duration d) => '${_unit(d)} 전';
   @override
   String elapsedFor(Duration d) => '${_unit(d)}째';
+
+  // 2026-12-01 UX 다듬기 (DESIGN.md 8.1)
+  @override
+  final codeExpand = '전체 보기';
+  @override
+  final codeCollapse = '접기';
+  @override
+  String afterAnswerNext(String name) => '다음 대기: $name';
+  @override
+  String afterAnswerBack(String name) => '이전 세션: $name';
+  @override
+  final hooksSidebarMissing = 'hook 미연결';
+  @override
+  final hooksSidebarOutdated = 'hook 경로 낡음';
+  @override
+  final projectsMainFolderMenu = '메인 폴더에서 시작';
+  @override
+  final unseenDone = '새로 끝남 (아직 열어 보지 않음)';
+  @override
+  final clearFinished = '끝난 세션 지우기';
+  @override
+  final clearFinishedTitle = '끝난 세션을 지울까요?';
+  @override
+  String clearFinishedBody(int n) => '끝난 세션 $n개(종료됨·실패·중지됨)를 보드에서 지웁니다. 응답 완료 세션과 실행 중인 세션은 그대로 둡니다.';
+  @override
+  String treeEnded(int n) => '끝난 $n개';
 
   @override
   String status(Status s) => switch (s) {

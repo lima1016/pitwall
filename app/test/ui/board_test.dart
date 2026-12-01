@@ -51,7 +51,8 @@ final mixed = [
   s('inpt1111', status: Status.needsInput, pending: const InputPending('Partial refunds too?')),
 ];
 
-Finder groupHeader(StatusGroup g) => find.byKey(ValueKey('board-group-${g.name}'));
+/// 프로젝트 묶음 머리줄. 미분류는 '-'.
+Finder projectHeader(String id) => find.byKey(ValueKey('board-project-$id'));
 
 void main() {
   testWidgets('머리줄: "전체 세션", "세션 N개 · 대기 M", 필터 세그먼트 개수', (tester) async {
@@ -68,16 +69,36 @@ void main() {
     expect(seg('done'), '${ko.groupDone} 2');
   });
 
-  testWidgets('묶음: 나를 기다림 → 작업 중 → 완료. 빈 묶음은 숨긴다', (tester) async {
-    await pumpApp(tester, sessions: mixed);
-    final ys = [for (final g in StatusGroup.values) tester.getTopLeft(groupHeader(g)).dy];
-    expect(ys, orderedEquals([...ys]..sort()));
-    expect(find.descendant(of: groupHeader(StatusGroup.waiting), matching: find.text(ko.groupWaiting)), findsOneWidget);
+  testWidgets('프로젝트별 묶음: 대기가 있는 프로젝트 먼저, 미분류는 끝. 안은 대기 → 작업 중 카드, 완료는 아래 줄 목록', (tester) async {
+    await pumpApp(tester, sessions: [
+      s('apwk1111', project: 'p1'),
+      s('apdn1111', project: 'p1', status: Status.idle),
+      s('webw1111', project: 'p2', status: Status.needsInput, pending: const InputPending('?')),
+      s('unc11111', project: null, status: Status.needsPermission, pending: answerable),
+    ]);
+    final ys = [for (final id in ['p2', 'p1', '-']) tester.getTopLeft(projectHeader(id)).dy];
+    expect(ys, orderedEquals([...ys]..sort()), reason: 'web(대기) → app → 미분류');
+    expect(find.descendant(of: projectHeader('p1'), matching: find.text('app')), findsOneWidget);
+    expect(find.descendant(of: projectHeader('-'), matching: find.text(ko.projectsUnclassified)), findsOneWidget);
+    expect(find.byKey(const ValueKey('card-apwk1111')), findsOneWidget);
+    expect(find.byKey(const ValueKey('row-apdn1111')), findsOneWidget, reason: '완료는 줄');
+    expect(
+      tester.getTopLeft(find.byKey(const ValueKey('card-apwk1111'))).dy,
+      lessThan(tester.getTopLeft(find.byKey(const ValueKey('row-apdn1111'))).dy),
+    );
+    final appY = tester.getTopLeft(projectHeader('p1')).dy;
+    expect(tester.getTopLeft(find.byKey(const ValueKey('card-apwk1111'))).dy, greaterThan(appY));
+  });
 
-    await pumpApp(tester, sessions: [s('work1111')]);
-    expect(groupHeader(StatusGroup.waiting), findsNothing);
-    expect(groupHeader(StatusGroup.done), findsNothing);
-    expect(groupHeader(StatusGroup.working), findsOneWidget);
+  testWidgets('상태 필터를 고르면 그 상태 세션만 남고, 그 세션이 없는 프로젝트는 묶음째 숨긴다', (tester) async {
+    await pumpApp(tester, sessions: [
+      s('apwk1111', project: 'p1'),
+      s('webd1111', project: 'p2', status: Status.idle),
+    ]);
+    await tester.tap(find.byKey(const ValueKey('board-filter-working')));
+    await tester.pump();
+    expect(projectHeader('p1'), findsOneWidget);
+    expect(projectHeader('p2'), findsNothing);
   });
 
   testWidgets('대기 카드: 권한 요청 pill, 명령 코드, [허용] [거부…]. 남은 시간 막대는 없다. 누르기 전 0건, 누르면 1건', (tester) async {
@@ -133,14 +154,14 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('board-filter-working')));
     await tester.pump();
     expect(c.boardGroup, StatusGroup.working);
-    expect(groupHeader(StatusGroup.waiting), findsNothing);
-    expect(groupHeader(StatusGroup.done), findsNothing);
+    expect(find.byKey(const ValueKey('card-perm1111')), findsNothing);
+    expect(find.byKey(const ValueKey('row-done1111')), findsNothing);
     expect(find.byKey(const ValueKey('card-work1111')), findsOneWidget);
     c.openSession(c.board.sessions.first);
     await tester.pump();
     c.closeSession();
     await tester.pump();
-    expect(groupHeader(StatusGroup.waiting), findsNothing);
+    expect(find.byKey(const ValueKey('card-perm1111')), findsNothing);
   });
 
   testWidgets('목록 보기: 대기·작업 중도 목록 줄. 목록 줄에는 권한 버튼이 없다', (tester) async {

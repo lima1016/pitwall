@@ -97,6 +97,32 @@ describe('PtyHub', () => {
     expect(v.out).toBe('early')
   })
 
+  it('reset output clears the terminal and replays from the new data', () => {
+    hub.connected(send)
+    const v = new View()
+    hub.subscribe('t1', v)
+    hub.noteSession(owned('real-id', 't1'))
+    hub.handleOutput({ type: 'pty.output', session_id: 'real-id', data: b64('old') })
+    hub.handleOutput({ type: 'pty.output', session_id: 'real-id', data: b64('SNAP'), reset: true })
+    expect(v.resets).toBe(1)
+    expect(v.out).toBe('SNAP')
+    const late = new View()
+    hub.subscribe('t1', late)
+    expect(late.out).toBe('SNAP')
+  })
+
+  it('reset output for an unknown id drops what was held and clears on arrival', () => {
+    hub.connected(send)
+    const v = new View()
+    hub.subscribe('t1', v)
+    hub.handleOutput({ type: 'pty.output', session_id: 't1', data: b64('before ') })
+    hub.handleOutput({ type: 'pty.output', session_id: 'real-id', data: b64('early') })
+    hub.handleOutput({ type: 'pty.output', session_id: 'real-id', data: b64('SNAP'), reset: true })
+    hub.noteSession(owned('real-id', 't1'))
+    expect(v.resets).toBe(1)
+    expect(v.out).toBe('SNAP')
+  })
+
   it('keeps at most maxBuffer bytes for replay, dropping old chunks', () => {
     hub.connected(send)
     hub.subscribe('t1', new View())

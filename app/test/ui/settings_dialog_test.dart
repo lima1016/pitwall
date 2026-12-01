@@ -1,4 +1,4 @@
-// 설정 창 (DESIGN.md 8.1 "M6.0 UI 개편" 설정 창): 일반(테마·언어), 알림(읽기 전용), 서버, 연결된 계정(자리만).
+// 설정 창 (DESIGN.md 8.1 "M6.0 UI 개편" 설정 창): 일반(테마·언어), 알림(읽기 전용), 서버, 연결된 계정.
 // 상단 바의 테마·언어 전환은 여기로 옮겨 왔다. 펫 설정은 사이드바 아래쪽 빠른 패널에 있다(#30, test/pet/pet_quick_test.dart).
 
 import 'dart:io';
@@ -166,8 +166,9 @@ void main() {
 
   testWidgets('알림: 켬·끔을 바꿀 수 있고 앱 설정에 저장된다. 처음 값은 config.toml, 없으면 켬', (tester) async {
     config.writeAsStringSync('[notifications]\nneeds_permission = false\ndone = true\n');
-    final settingsJson = File('${dir.path}${Platform.pathSeparator}app_settings.json');
-    final store = SettingsStore(settingsJson);
+    // 파일 쓰기는 app_settings_test가 본다. 여기서는 저장 호출만 기록한다 (실제 파일을 읽고 쓰면
+    // Windows에서 바꿔치기와 읽기가 겹쳐 전체 실행 중 가끔 실패한다).
+    final store = _MemoryStore();
     await pumpApp(tester);
     final context = tester.element(find.byKey(const ValueKey('topbar-settings')));
     showSettingsDialog(
@@ -186,16 +187,9 @@ void main() {
     expect(seg('done').value, isTrue);
     expect(find.text(ko.settingsNotifyHint), findsOneWidget);
 
-    await tester.runAsync(() async {
-      await tester.tap(find.byKey(const ValueKey('notify-done-off')));
-      await tester.pump();
-      await tester.tap(find.byKey(const ValueKey('notify-needs_permission-on')));
-      await tester.pump();
-      // 저장은 실제 파일 쓰기라 끝날 때까지 기다린다 (전체 실행처럼 느릴 때도).
-      for (var i = 0; i < 200 && store.loadNotifyOverrides().length < 2; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
-    });
+    await tester.tap(find.byKey(const ValueKey('notify-done-off')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('notify-needs_permission-on')));
     await tester.pump();
     expect(seg('done').value, isFalse);
     expect(seg('needs_permission').value, isTrue);
@@ -206,7 +200,7 @@ void main() {
     expect(effectiveNotifyPrefs(store, config).needsPermission, isTrue);
   });
 
-  testWidgets('서버: 연결 안 됨이면 주소·버전 대신 안내, 앱이 띄운 서버인지', (tester) async {
+  testWidgets('서버: 연결 안 됨이면 주소·버전 대신 안내, 앱을 닫으면 서버가 어떻게 되는지', (tester) async {
     final sup = FakeSupervisor();
     addTearDown(sup.dispose);
     await pumpApp(tester);
@@ -216,20 +210,29 @@ void main() {
     await section(tester, SettingsSection.server);
     expect(find.text(ko.settingsServerAddress), findsOneWidget);
     expect(find.text(ko.settingsNotConnected), findsOneWidget);
-    expect(find.text(ko.settingsServerOwned), findsOneWidget);
-    expect(find.text(ko.settingsNo), findsOneWidget);
+    expect(find.text(ko.settingsServerOnClose), findsOneWidget);
+    expect(find.text(ko.settingsServerKeeps), findsOneWidget);
+    expect(find.text(ko.settingsServerKeepsHint), findsOneWidget);
   });
 
-  testWidgets('연결된 계정: GitHub 자리만, [연결]은 막혀 있고 "곧 지원"', (tester) async {
+  testWidgets('서버: 앱이 켠 서버면 "서버도 같이 꺼짐"과 세션이 있으면 묻는다는 안내', (tester) async {
+    final sup = _OwnedSupervisor();
+    addTearDown(sup.dispose);
+    await pumpApp(tester);
+    final context = tester.element(find.byKey(const ValueKey('topbar-settings')));
+    showSettingsDialog(context, controller: FakeController(), theme: ThemeController(SettingsStore(null)), supervisor: sup);
+    await tester.pumpAndSettle();
+    await section(tester, SettingsSection.server);
+    expect(find.text(ko.settingsServerStops), findsOneWidget);
+    expect(find.text(ko.settingsServerStopsHint), findsOneWidget);
+    expect(find.text(ko.settingsServerKeeps), findsNothing);
+  });
+
+  testWidgets('연결된 계정: 서버에 연결되지 않으면 안내만 (화면은 accounts_section_test)', (tester) async {
     await pumpApp(tester);
     await openSettings(tester);
     await section(tester, SettingsSection.accounts);
-    expect(find.text(ko.settingsGithub), findsOneWidget);
-    expect(find.text(ko.settingsGithubHint), findsOneWidget);
-    expect(find.byTooltip(ko.soon), findsWidgets);
-    await tester.tap(find.text(ko.settingsConnect), warnIfMissed: false);
-    await tester.pumpAndSettle();
-    expect(find.byType(SettingsDialog), findsOneWidget, reason: '아무 일도 없다');
+    expect(find.text(ko.accNoServer), findsOneWidget);
   });
 
   group('넘치지 않는다', () {
@@ -268,4 +271,22 @@ void main() {
       }
     }
   });
+}
+
+/// 이번 실행에서 앱이 서버를 켠 경우.
+class _OwnedSupervisor extends FakeSupervisor {
+  @override
+  bool get ownsServer => true;
+}
+
+/// 알림 켬/끔을 메모리에만 두는 앱 설정.
+class _MemoryStore extends SettingsStore {
+  _MemoryStore() : super(null);
+  final _notify = <String, bool>{};
+
+  @override
+  Map<String, bool> loadNotifyOverrides() => {..._notify};
+
+  @override
+  Future<void> saveNotifyOverride(String key, bool on) async => _notify[key] = on;
 }

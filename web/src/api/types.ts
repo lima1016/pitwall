@@ -205,6 +205,8 @@ export interface PtyOutput {
   type: 'pty.output'
   session_id: string
   data: string
+  /** true면 그 터미널을 지우고 `data`(서버 링버퍼 전체)부터 다시 그린다. 서버가 출력을 놓쳤을 때 온다 */
+  reset?: boolean
 }
 
 export type ServerMessage = BoardEvent | PtyOutput

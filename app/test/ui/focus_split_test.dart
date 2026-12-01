@@ -1,4 +1,4 @@
-// 크게 보기 이동(같은 프로젝트 탭, Alt+←/→, j/k)과 제자리 분할 (DESIGN.md 8.1).
+// 크게 보기 같은 프로젝트 탭과 제자리 분할 (DESIGN.md 8.1). 앱 자체 단축키는 없다(13장 2026-12-01).
 
 import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
 import 'package:flutter/gestures.dart' show PointerDeviceKind, kMiddleMouseButton, kSecondaryButton;
@@ -27,14 +27,6 @@ Session owned(String id, {String? project = 'p1', Status status = Status.working
 /// 보드에서 카드를 눌러 크게 보기를 연다.
 Future<void> open(WidgetTester tester, String id) async {
   await tester.tap(find.text('app · ${id.substring(0, 8)}').first);
-  await tester.pump();
-  await tester.pump();
-}
-
-Future<void> altArrow(WidgetTester tester, LogicalKeyboardKey arrow) async {
-  await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
-  await tester.sendKeyEvent(arrow);
-  await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
   await tester.pump();
   await tester.pump();
 }
@@ -71,17 +63,6 @@ Future<void> splitRight(WidgetTester tester) async {
 Future<void> splitDown(WidgetTester tester) async {
   await tabMenu(tester);
   await menuTap(tester, ko.splitDown);
-}
-
-/// 크게 보기 단축키: Ctrl(+Shift)+\.
-Future<void> splitKey(WidgetTester tester, {bool down = false}) async {
-  await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-  if (down) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
-  await tester.sendKeyEvent(LogicalKeyboardKey.backslash, platform: 'windows');
-  if (down) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
-  await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-  await tester.pump();
-  await tester.pump();
 }
 
 /// 고르기 칸에서 세션을 고른다.
@@ -138,9 +119,10 @@ void main() {
       expect(find.byKey(const ValueKey('focus-tab-new')), findsNothing);
     });
 
-    testWidgets('탭 끝 [+]: 지금 프로젝트 메인 폴더로 바로 시작(첫 지시 없음, 사이드바 [▶]와 같은 결)', (tester) async {
+    testWidgets('탭 끝 [+]: 지금 프로젝트에서 새 worktree로 바로 시작(자동 브랜치, 첫 지시 없음, 사이드바 [▶]와 같은 결)', (tester) async {
       final c = await pumpApp(tester, sessions: [session('obsa1111'), session('webc3333', project: 'p2', workspace: r'C:\git\web')]);
       c.onCreate = (req) => session('newx0000');
+      c.clock = () => DateTime(2026, 12, 1, 9, 5, 7);
       await open(tester, 'obsa1111');
       final plus = find.byKey(const ValueKey('focus-tab-new'));
       expect(plus, findsOneWidget);
@@ -148,71 +130,48 @@ void main() {
       await tester.tap(plus);
       await tester.pump();
       await tester.pump();
-      expect(c.creates, [(const CreateSessionRequest(projectId: 'p1', location: LaunchLocation.mainFolder), null)]);
+      expect(c.creates, [
+        (const CreateSessionRequest(projectId: 'p1', location: LaunchLocation.newWorktree, branch: 'session-20261201-090507'), null),
+      ]);
     });
   });
 
-  group('단축키', () {
-    testWidgets('Alt+→ / Alt+←: 같은 프로젝트 다음/이전 (끝에서 돌아감)', (tester) async {
-      final c = await pumpApp(tester, sessions: [
-        session('obsa1111'),
-        session('webx9999', project: 'p2', workspace: r'C:\git\web'),
-        session('obsb2222'),
-      ]);
-      await open(tester, 'obsa1111');
-      await altArrow(tester, LogicalKeyboardKey.arrowRight);
-      expect(c.focused?.key, 'obsb2222', reason: '다른 프로젝트(webx)는 건너뛴다');
-      await altArrow(tester, LogicalKeyboardKey.arrowRight);
-      expect(c.focused?.key, 'obsa1111');
-      await altArrow(tester, LogicalKeyboardKey.arrowLeft);
-      expect(c.focused?.key, 'obsb2222');
-    });
-
-    testWidgets('j / k: 대기 세션 사이 이동 (다른 프로젝트 포함). 두벌식 ㅓ도 같다', (tester) async {
-      final c = await pumpApp(tester, sessions: [
-        session('obsa1111'),
-        session('obsb2222', status: Status.needsInput, pending: const InputPending('?')),
-        session('webc3333', project: 'p2', workspace: r'C:\git\web', status: Status.needsPermission, pending: answerable),
-      ]);
-      await open(tester, 'obsa1111');
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyJ);
-      await tester.pump();
-      expect(c.focused?.key, 'obsb2222');
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyJ);
-      await tester.pump();
-      expect(c.focused?.key, 'webc3333');
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
-      await tester.pump();
-      expect(c.focused?.key, 'obsb2222');
-      expect(c.answers, isEmpty, reason: '이동만 한다. 권한 응답은 보내지 않는다');
-    });
-
-    testWidgets('터미널에 포커스가 있으면 Alt+→와 j는 터미널로 간다 (세션이 바뀌지 않는다)', (tester) async {
+  // 2026-12-01 (DESIGN.md 13장): 앱 자체 단축키는 없다. 키는 모두 Claude Code(터미널)로 간다.
+  group('앱 단축키 없음', () {
+    testWidgets('Alt+→, j, Ctrl+\\, Ctrl+Shift+E, Ctrl+Alt+J는 화면을 바꾸지 않고 터미널로 간다', (tester) async {
       windows();
-      final c = await pumpApp(tester, sessions: [owned('taga1111'), session('obsb2222')]);
+      final c = await pumpApp(tester, sessions: [
+        owned('taga1111'),
+        session('obsb2222', status: Status.needsInput, pending: const InputPending('?')),
+      ]);
       final sent = connectFakeSocket(c);
       await open(tester, 'taga1111');
       expect(tester.testTextInput.hasAnyClients, isTrue, reason: '터미널이 포커스를 잡는다');
-      await altArrow(tester, LogicalKeyboardKey.arrowRight);
-      expect(c.focused?.key, 'taga1111');
-      await typeKey(tester, LogicalKeyboardKey.keyJ, 'j');
-      await tester.pump();
-      expect(c.focused?.key, 'taga1111');
-      expect(inputs(sent, 'taga1111'), contains('j'), reason: 'j는 터미널 입력');
-    });
+      final panel = c.rightPanel;
+      Future<void> chord(List<LogicalKeyboardKey> mods, LogicalKeyboardKey key) async {
+        for (final m in mods) {
+          await tester.sendKeyDownEvent(m, platform: 'windows');
+        }
+        await tester.sendKeyEvent(key, platform: 'windows');
+        for (final m in mods.reversed) {
+          await tester.sendKeyUpEvent(m, platform: 'windows');
+        }
+        await tester.pump();
+        await tester.pump();
+      }
 
-    testWidgets('입력칸(거부 사유)에 포커스가 있으면 j를 가로채지 않는다', (tester) async {
-      final c = await pumpApp(tester, sessions: [
-        session('obsa1111', status: Status.needsPermission, pending: answerable),
-        session('obsb2222', status: Status.needsInput, pending: const InputPending('?')),
-      ]);
-      await open(tester, 'obsa1111');
-      await tester.tap(find.text(ko.permDeny));
-      await tester.pump();
-      await tester.showKeyboard(find.byType(TextField));
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyJ);
-      await tester.pump();
-      expect(c.focused?.key, 'obsa1111');
+      await chord([LogicalKeyboardKey.altLeft], LogicalKeyboardKey.arrowRight);
+      await typeKey(tester, LogicalKeyboardKey.keyJ, 'j');
+      await chord([LogicalKeyboardKey.controlLeft], LogicalKeyboardKey.backslash);
+      await chord([LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.shiftLeft], LogicalKeyboardKey.backslash);
+      await chord([LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.shiftLeft], LogicalKeyboardKey.keyE);
+      await chord([LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.altLeft], LogicalKeyboardKey.keyJ);
+      expect(c.focused?.key, 'taga1111');
+      expect(panes, findsOneWidget);
+      expect(c.rightPanel, panel);
+      final typed = inputs(sent, 'taga1111').join();
+      expect(typed, contains('j'), reason: 'j는 터미널 입력');
+      expect(typed, contains('\x1c'), reason: 'Ctrl+\\ (0x1C)도 claude로 간다');
     });
   });
 
@@ -289,7 +248,7 @@ void main() {
       expect(inputs(sent, 'tagc3333'), isEmpty);
     });
 
-    testWidgets('최대 4칸: 다 차면 메뉴의 나누기 두 항목이 막히고 이유를 한 줄로. 단축키도 아무 일 없다', (tester) async {
+    testWidgets('최대 4칸: 다 차면 메뉴의 나누기 두 항목이 막히고 이유를 한 줄로', (tester) async {
       await pumpApp(tester, sessions: [session('obsa1111')]);
       await open(tester, 'obsa1111');
       await splitRight(tester);
@@ -305,15 +264,11 @@ void main() {
       }
       await menuTap(tester, ko.splitRight);
       expect(panes, findsNWidgets(4));
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pump();
-      await splitKey(tester);
-      expect(panes, findsNWidgets(4));
       expect(tester.takeException(), isNull);
     });
 
-    // 2026-12-01 (DESIGN.md 13장): 탭 줄에는 아이콘을 두지 않고 나누기는 탭 오른쪽 클릭 메뉴와 단축키로.
-    testWidgets('탭 줄에는 나누기 아이콘이 없다. 탭 오른쪽 클릭 메뉴: 나누기 둘(단축키 표기), 경로 복사, 그 탭 닫기', (tester) async {
+    // 2026-12-01 (DESIGN.md 13장): 탭 줄에는 아이콘을 두지 않고 나누기는 탭 오른쪽 클릭 메뉴로. 단축키 표기는 없다.
+    testWidgets('탭 줄에는 나누기 아이콘이 없다. 탭 오른쪽 클릭 메뉴: 나누기 둘(단축키 표기 없음), 경로 복사, 그 탭 닫기', (tester) async {
       windows();
       final c = await pumpApp(tester, sessions: [owned('taga1111')]);
       connectFakeSocket(c);
@@ -328,9 +283,9 @@ void main() {
       expect(find.text(ko.tabCopyPath), findsOneWidget);
       expect(find.text(ko.sessionStop), findsOneWidget, reason: '살아 있는 owned 탭의 닫기는 × 툴팁과 같은 "세션 중지"');
       final right = tester.widget<MenuItemButton>(find.ancestor(of: find.text(ko.splitRight), matching: find.byType(MenuItemButton)));
-      expect(right.shortcut, const SingleActivator(LogicalKeyboardKey.backslash, control: true));
+      expect(right.shortcut, isNull);
       final down = tester.widget<MenuItemButton>(find.ancestor(of: find.text(ko.splitDown), matching: find.byType(MenuItemButton)));
-      expect(down.shortcut, const SingleActivator(LogicalKeyboardKey.backslash, control: true, shift: true));
+      expect(down.shortcut, isNull);
 
       await menuTap(tester, ko.splitDown);
       expect(panes, findsNWidgets(2));
@@ -349,35 +304,6 @@ void main() {
       await tabMenu(tester);
       await menuTap(tester, ko.tabCopyPath);
       expect(copied, [c.board.byKey('obsa1111')!.workspace]);
-    });
-
-    testWidgets('Ctrl+\\ / Ctrl+Shift+\\: 터미널에 포커스가 있어도 나눈다. 터미널로는 아무것도 보내지 않는다', (tester) async {
-      windows();
-      final c = await pumpApp(tester, sessions: [owned('taga1111')]);
-      final sent = connectFakeSocket(c);
-      await open(tester, 'taga1111');
-      expect(tester.testTextInput.hasAnyClients, isTrue, reason: '터미널이 포커스를 잡고 있다');
-
-      await splitKey(tester);
-      expect(panes, findsNWidgets(2));
-      expect((c.split!.root as SplitBranch).axis, Axis.horizontal);
-      expect(inputs(sent, 'taga1111'), isEmpty, reason: 'Ctrl+\\ (0x1C)를 claude로 보내지 않는다');
-
-      await splitKey(tester, down: true);
-      expect(panes, findsNWidgets(3));
-      expect(tester.takeException(), isNull);
-    });
-
-    testWidgets('새 세션 창이 떠 있으면 Ctrl+\\를 양보한다 (창 안 입력칸으로 간다)', (tester) async {
-      await pumpApp(tester, sessions: [session('obsa1111')]);
-      await open(tester, 'obsa1111');
-      await splitRight(tester);
-      await tester.tap(find.byKey(const ValueKey('pane-new-worktree')).first);
-      await tester.pump();
-      await tester.pump();
-      expect(find.text(ko.newTitle), findsOneWidget);
-      await splitKey(tester);
-      expect(panes, findsNWidgets(2));
     });
 
     testWidgets('[칸 닫기]: 바로 합쳐지고 한 칸이면 머리줄이 사라진다. 세션은 건드리지 않는다', (tester) async {
@@ -413,6 +339,33 @@ void main() {
       await tester.drag(find.byType(SplitDivider), const Offset(-3000, 0));
       await tester.pump();
       expect(tester.getSize(panes.first).width, closeTo(240, 2));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('경계선에 마우스를 올리면 오류 없이 칸 길이만큼 강조된다', (tester) async {
+      await pumpApp(tester, sessions: [session('obsa1111'), session('obsb2222')]);
+      await open(tester, 'obsa1111');
+      await splitRight(tester);
+      final divider = find.byType(SplitDivider);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(tester.getCenter(divider));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 30));
+      }
+      expect(tester.takeException(), isNull);
+      final bar = tester.getSize(find.descendant(of: divider, matching: find.byType(AnimatedContainer)));
+      // 앱에서는 28 → 무한대 크기 애니메이션이 "Cannot interpolate between finite constraints and unbounded
+      // constraints"로 빨간 오류 화면을 띄웠다. 목표 크기는 늘 유한해야 한다.
+      final target = tester.widget<AnimatedContainer>(find.descendant(of: divider, matching: find.byType(AnimatedContainer)));
+      expect(target.constraints!.maxHeight.isFinite, isTrue);
+      expect(target.constraints!.maxWidth.isFinite, isTrue);
+      expect(bar.height, closeTo(tester.getSize(divider).height, 1), reason: '강조되면 칸 높이 전체');
+      await mouse.moveTo(Offset.zero);
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 30));
+      }
       expect(tester.takeException(), isNull);
     });
 
@@ -459,23 +412,6 @@ void main() {
       await tester.pump();
       expect(paneWidgets(tester)[0].active, isTrue);
       expect(paneWidgets(tester)[1].sessionKey, 'obsc3333', reason: '다른 칸은 그대로');
-    });
-
-    testWidgets('분할 중에는 Alt+→와 j를 쓰지 않는다', (tester) async {
-      final c = await pumpApp(tester, sessions: [
-        session('obsa1111'),
-        session('obsb2222', status: Status.needsInput, pending: const InputPending('?')),
-      ]);
-      await open(tester, 'obsa1111');
-      await splitRight(tester);
-      await pick(tester, 'obsb2222');
-      await tester.tap(find.byKey(const ValueKey('pane-title-obsa1111')));
-      await tester.pump();
-      await altArrow(tester, LogicalKeyboardKey.arrowRight);
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyJ);
-      await tester.pump();
-      expect(c.focused?.key, 'obsa1111');
-      expect(paneWidgets(tester).map((p) => p.sessionKey), ['obsa1111', 'obsb2222']);
     });
 
     testWidgets('세션이 지워지면 그 칸만 닫힌다 (observed는 바로)', (tester) async {
@@ -606,7 +542,7 @@ void main() {
     });
 
     group('새 칸에서 새 세션', () {
-      testWidgets('[바로 시작]: 메인 폴더 요청, 만든 세션이 그 칸에 열리고 키는 그 칸 터미널로만', (tester) async {
+      testWidgets('[바로 시작]: 새 worktree 요청, 만든 세션이 그 칸에 열리고 키는 그 칸 터미널로만', (tester) async {
         windows();
         final c = await pumpApp(tester, sessions: [owned('taga1111')]);
         final sent = connectFakeSocket(c);
@@ -620,7 +556,8 @@ void main() {
         await tester.pump();
         await tester.pump();
         final (req, pane) = c.creates.single;
-        expect((req.projectId, req.location, req.prompt), ('p1', LaunchLocation.mainFolder, null));
+        expect((req.projectId, req.location, req.prompt), ('p1', LaunchLocation.newWorktree, null));
+        expect(req.branch, startsWith('session-'));
         expect(pane, picker);
         expect(paneWidgets(tester).map((p) => p.sessionKey), ['taga1111', 'tagn9999']);
         expect(paneWidgets(tester)[1].active, isTrue);
@@ -840,6 +777,90 @@ void main() {
       expect(c.focused?.key, 'obsa1111');
       expect(c.stops, isEmpty);
       expect(c.dismissals, isEmpty);
+    });
+  });
+
+  group('탭 끌어다 나누기 (2026-12-01)', () {
+    const tabB = ValueKey('focus-tab-obsb2222');
+
+    /// b 탭을 칸 안의 (fx, fy) 비율 지점까지 끌고 놓는다. 놓기 전 자리 표시가 보였는지 돌려준다.
+    Future<bool> dragTabTo(WidgetTester tester, double fx, double fy) async {
+      final pane = tester.getRect(panes.first);
+      final g = await tester.startGesture(tester.getCenter(find.byKey(tabB)), kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      final to = Offset(pane.left + pane.width * fx, pane.top + pane.height * fy);
+      for (var i = 1; i <= 5; i++) {
+        await g.moveTo(Offset.lerp(tester.getCenter(find.byKey(tabB)), to, i / 5)!);
+        await tester.pump();
+      }
+      final hinted = find.byKey(const ValueKey('pane-drop-hint')).evaluate().isNotEmpty;
+      await g.up();
+      await tester.pump();
+      await tester.pump();
+      return hinted;
+    }
+
+    testWidgets('칸 오른쪽 가장자리에 놓으면 오른쪽으로 나뉘고 그 세션이 새 칸', (tester) async {
+      final c = await pumpApp(tester, sessions: [session('obsa1111'), session('obsb2222')]);
+      await open(tester, 'obsa1111');
+      expect(await dragTabTo(tester, 0.95, 0.5), isTrue, reason: '끄는 동안 놓일 자리를 보인다');
+      final ws = paneWidgets(tester);
+      expect(ws, hasLength(2));
+      expect(ws.map((w) => w.sessionKey), ['obsa1111', 'obsb2222']);
+      expect(c.focused?.key, 'obsb2222');
+      expect(find.byKey(const ValueKey('pane-drop-hint')), findsNothing, reason: '놓으면 표시가 사라진다');
+    });
+
+    testWidgets('가운데에 놓으면 나누지 않고 그 칸을 바꾼다', (tester) async {
+      await pumpApp(tester, sessions: [session('obsa1111'), session('obsb2222')]);
+      await open(tester, 'obsa1111');
+      await dragTabTo(tester, 0.5, 0.5);
+      final ws = paneWidgets(tester);
+      expect(ws, hasLength(1));
+      expect(ws.single.sessionKey, 'obsb2222');
+    });
+
+    testWidgets('조금 흔들린 클릭(3px)은 끌기가 아니라 탭 전환', (tester) async {
+      final c = await pumpApp(tester, sessions: [session('obsa1111'), session('obsb2222')]);
+      await open(tester, 'obsa1111');
+      final g = await tester.startGesture(tester.getCenter(find.byKey(tabB)), kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      await g.moveBy(const Offset(3, 1));
+      await tester.pump();
+      await g.up();
+      await tester.pump();
+      await tester.pump();
+      expect(c.focused?.key, 'obsb2222');
+    });
+
+    testWidgets('그 칸에 이미 있는 세션을 그 칸 위로 끌면 놓일 자리를 보이지 않는다', (tester) async {
+      await pumpApp(tester, sessions: [session('obsa1111'), session('obsb2222')]);
+      await open(tester, 'obsa1111');
+      final pane = tester.getRect(panes.first);
+      const tabA = ValueKey('focus-tab-obsa1111');
+      final g = await tester.startGesture(tester.getCenter(find.byKey(tabA)), kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      for (var i = 1; i <= 5; i++) {
+        await g.moveTo(Offset.lerp(tester.getCenter(find.byKey(tabA)), Offset(pane.right - 10, pane.center.dy), i / 5)!);
+        await tester.pump();
+      }
+      expect(find.byKey(const ValueKey('pane-drop-hint')), findsNothing);
+      await g.up();
+      await tester.pump();
+      expect(paneWidgets(tester), hasLength(1));
+    });
+
+    testWidgets('칸 밖(탭 줄)에 놓으면 그대로', (tester) async {
+      final c = await pumpApp(tester, sessions: [session('obsa1111'), session('obsb2222')]);
+      await open(tester, 'obsa1111');
+      final g = await tester.startGesture(tester.getCenter(find.byKey(tabB)), kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      await g.moveBy(const Offset(60, 0));
+      await tester.pump();
+      await g.up();
+      await tester.pump();
+      expect(paneWidgets(tester).single.sessionKey, 'obsa1111');
+      expect(c.focused?.key, 'obsa1111');
     });
   });
 }

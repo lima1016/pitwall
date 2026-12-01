@@ -19,7 +19,7 @@ pitwall: Claude Code 세션 여러 개를 한 화면에서 관리하는 로컬 �
 - `crates/pitwall-core`: 도메인 로직. axum, HTTP 타입에 의존하지 않는다.
 - `crates/pitwall-cli`: 실행 파일, 서버, CLI 명령.
 - `web/`: React + TypeScript + Vite. 서버 API 타입은 한 파일(`web/src/api/types.ts`)에 모은다.
-- `app/`: Flutter 데스크톱 앱(Windows, M5). 서버 API의 클라이언트일 뿐이고 Rust 코어를 직접 쓰지 않는다. API 타입·REST·WebSocket·`runtime.json` 읽기는 `app/lib/api/` 한 곳에 모은다(`web/src/api/types.ts`와 같은 모양). 토큰은 메모리에만 두고 로그·화면에 출력하지 않으며, `127.0.0.1`에만 접속한다 (`docs/DESIGN.md` 7.1). 예외는 앱 업데이트(`app/lib/update/`: `api.github.com` 확인, 사용자가 누를 때 릴리스 자산 내려받기) 하나뿐이다 (7장 7, M6.6, M6.8).
+- `app/`: Flutter 데스크톱 앱(Windows, M5). 서버 API의 클라이언트일 뿐이고 Rust 코어를 직접 쓰지 않는다. API 타입·REST·WebSocket·`runtime.json` 읽기는 `app/lib/api/` 한 곳에 모은다(`web/src/api/types.ts`와 같은 모양). 토큰은 메모리에만 두고 로그·화면에 출력하지 않으며, `127.0.0.1`에만 접속한다 (`docs/DESIGN.md` 7.1). 예외는 앱 업데이트(`app/lib/update/`: `api.github.com` 확인, 사용자가 누를 때 릴리스 자산 내려받기) 하나뿐이다 (7장 7, M6.6, M6.8). 연결된 계정(GitHub·GitLab·Jira, M6.5)의 외부 접속은 앱이 아니라 서버가 등록된 주소로만 한다 (`docs/DESIGN.md` 7.3). 토큰은 Windows 자격 증명 관리자에만 둔다.
 - 세션 상태 전환은 `pitwall-core/src/session/state.rs` 한 곳에서만 한다.
 - 경로 처리는 `pitwall-core`의 경로 유틸을 거친다. Windows를 항상 고려한다.
 
