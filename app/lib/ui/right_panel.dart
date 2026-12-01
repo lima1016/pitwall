@@ -537,7 +537,7 @@ class _SessionRowState extends State<_SessionRow> {
   BoardController get c => widget.controller;
 
   /// [세션 삭제] (DESIGN.md 8.1 오른쪽 패널 "세션 줄 메뉴"). owned 살아 있음 = 중지 확인창을 거쳐야만 중지하고
-  /// 끝나면 보드에서도 지운다. 끝난 세션 = 보드에서 지우기. 터미널에서 띄운 살아 있는 세션은 pitwall이 끌 수 없어 꺼 둔다.
+  /// 끝나면 보드에서도 지운다(`stopSession`이 거는 자동 지우기, 여기서 따로 부르지 않는다). 끝난 세션 = 보드에서 지우기. 터미널에서 띄운 살아 있는 세션은 pitwall이 끌 수 없어 꺼 둔다.
   Future<void> _delete() async {
     final s = widget.session;
     if (s.canStop) {
