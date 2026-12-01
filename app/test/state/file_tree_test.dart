@@ -35,20 +35,30 @@ void main() {
   });
 
   group('파일 이름 검색', () {
-    const files = ['src/main.rs', 'src/ui/Main_View.dart', 'docs/main-notes.md', 'README.md', 'main/x.txt'];
+    // 서버가 정렬해서 준 순서.
+    final index = FileIndex(const ['README.md', 'docs/main-notes.md', 'main/x.txt', 'src/main.rs', 'src/ui/Main_View.dart']);
 
-    test('대소문자 무시, 파일 이름에 맞은 것 먼저, 그다음 경로 순', () {
-      expect(searchFiles(files, 'MAIN'), ['docs/main-notes.md', 'src/main.rs', 'src/ui/Main_View.dart', 'main/x.txt']);
+    test('대소문자 무시, 파일 이름에 맞은 것 먼저, 각 묶음은 받은 순서', () {
+      expect(index.search('MAIN'), ['docs/main-notes.md', 'src/main.rs', 'src/ui/Main_View.dart', 'main/x.txt']);
     });
 
-    test('낱말이 여럿이면 모두 들어 있어야 한다', () {
-      expect(searchFiles(files, 'ui main'), ['src/ui/Main_View.dart']);
-      expect(searchFiles(files, 'main md'), ['docs/main-notes.md']);
+    test('낱말이 여럿이면 모두 들어 있어야 한다. 이름에 다 맞아야 이름 묶음', () {
+      expect(index.search('ui main'), ['src/ui/Main_View.dart']);
+      expect(index.search('main md'), ['docs/main-notes.md']);
+      expect(index.search('src main'), ['src/main.rs', 'src/ui/Main_View.dart'], reason: 'src는 경로에만 있다');
     });
 
     test('빈 검색어나 맞는 것이 없으면 빈 목록', () {
-      expect(searchFiles(files, '  '), isEmpty);
-      expect(searchFiles(files, 'zzz'), isEmpty);
+      expect(index.search('  '), isEmpty);
+      expect(index.search('zzz'), isEmpty);
+    });
+
+    test('2만 개에서 결과가 전부 맞아도 정렬 없이 한 번 훑는다 (원래 순서 유지)', () {
+      final files = [for (var i = 0; i < 20000; i++) 'src/m$i/file_$i.dart'];
+      final hits = FileIndex(files).search('file');
+      expect(hits.length, 20000);
+      expect(hits.first, files.first);
+      expect(hits.last, files.last);
     });
   });
 

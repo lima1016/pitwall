@@ -88,8 +88,12 @@ void main() {
     expect(find.byKey(_panel), findsOneWidget);
     expect(find.descendant(of: find.byKey(_panel), matching: find.byType(PetSettingsPane)), findsOneWidget);
     expect(find.text(ko.petEnabled), findsOneWidget);
-    // 패널은 버튼 위에 뜬다.
-    expect(tester.getRect(find.byKey(_panel)).bottom, lessThanOrEqualTo(tester.getRect(find.byKey(_button)).top));
+    // 패널은 사이드바 오른쪽 바깥, 버튼과 아래를 맞춰 뜬다. 사이드바 아래 펫을 가리지 않는다.
+    final panel = tester.getRect(find.byKey(_panel));
+    final button = tester.getRect(find.byKey(_button));
+    expect(panel.left, greaterThanOrEqualTo(Sidebar.width));
+    expect(panel.left, greaterThan(button.right));
+    expect(panel.bottom, closeTo(button.bottom, 4), reason: '버튼과 아래를 맞춘다(버튼 안쪽 여백만큼 차이)');
   });
 
   testWidgets('패널에서 바꾼 값은 바로 펫 컨트롤러에 들어가고 패널은 열린 채', (tester) async {

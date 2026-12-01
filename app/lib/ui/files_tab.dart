@@ -60,6 +60,32 @@ class _FilesTabState extends State<FilesTab> {
   final _search = TextEditingController();
   String _query = '';
 
+  /// 검색 색인. 처음 검색할 때 만들고 목록을 다시 받으면 버린다(검색을 안 쓰면 메모리를 쓰지 않는다).
+  FileIndex? _index;
+
+  /// 마지막 검색 결과와 그 검색어. 세션 상태가 바뀌어 다시 그릴 때 검색을 다시 하지 않는다.
+  String? _hitsFor;
+  List<String> _hits = const [];
+
+  /// 지금 보이는 트리 줄. 목록을 받거나 폴더를 펴고 접을 때만 다시 만든다.
+  List<FileRow>? _rows;
+
+  List<String> _searchHits(FileListing listing) {
+    if (_hitsFor != _query) {
+      _hits = (_index ??= FileIndex(listing.files)).search(_query);
+      _hitsFor = _query;
+    }
+    return _hits;
+  }
+
+  /// 목록이 바뀌면 그 목록에서 만든 것(색인, 검색 결과, 보이는 줄)을 버린다.
+  void _dropDerived() {
+    _index = null;
+    _hitsFor = null;
+    _hits = const [];
+    _rows = null;
+  }
+
   BoardController get c => widget.controller;
 
   @override
@@ -97,6 +123,7 @@ class _FilesTabState extends State<FilesTab> {
     if (_readFor != key) {
       _listing = null;
       _tree = null;
+      _dropDerived();
       // 다른 worktree로 바뀌면 검색어도 지운다.
       _search.clear();
       _query = '';
@@ -110,6 +137,7 @@ class _FilesTabState extends State<FilesTab> {
       setState(() {
         _listing = l;
         _tree = FileTree.build(l.files);
+        _dropDerived();
         _error = null;
         _notWorktree = false;
         _loading = false;
@@ -126,7 +154,10 @@ class _FilesTabState extends State<FilesTab> {
 
   void _toggle(String root, String dir) {
     final open = c.expandedDirs(root);
-    setState(() => open.contains(dir) ? open.remove(dir) : open.add(dir));
+    setState(() {
+      open.contains(dir) ? open.remove(dir) : open.add(dir);
+      _rows = null;
+    });
   }
 
   @override
@@ -169,7 +200,7 @@ class _FilesTabState extends State<FilesTab> {
       body = _line(context, L.filesEmpty, p.muted);
     } else if (_query.trim().isNotEmpty) {
       final root = listing.root;
-      final hits = searchFiles(listing.files, _query);
+      final hits = _searchHits(listing);
       body = hits.isEmpty
           ? _line(context, L.filesNoMatch, p.muted)
           : ListView.builder(
@@ -198,7 +229,7 @@ class _FilesTabState extends State<FilesTab> {
             );
     } else {
       final root = listing.root;
-      final rows = tree.visible(c.expandedDirs(root));
+      final rows = _rows ??= tree.visible(c.expandedDirs(root));
       body = ListView.builder(
         key: const ValueKey('files-list'),
         padding: const EdgeInsets.only(bottom: S.s2),
