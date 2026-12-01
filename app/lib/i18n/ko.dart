@@ -683,6 +683,10 @@ class KoStrings extends Strings {
   @override
   final petPosCorner = '오른쪽 아래';
   @override
+  final petPosFree = '직접 놓기';
+  @override
+  final petDragHint = '끌어서 옮기기 · 오른쪽 클릭: 펫 설정';
+  @override
   final petSize = '크기';
   @override
   String petSizeSidebarCap(int px) => '사이드바 아래에서는 사이드바 폭에 맞춰 ${px}px로 보입니다.';

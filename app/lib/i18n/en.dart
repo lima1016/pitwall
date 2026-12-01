@@ -701,6 +701,10 @@ class EnStrings extends Strings {
   @override
   final petPosCorner = 'Bottom right';
   @override
+  final petPosFree = 'Where I put it';
+  @override
+  final petDragHint = 'Drag to move · Right-click: pet settings';
+  @override
   final petSize = 'Size';
   @override
   String petSizeSidebarCap(int px) => 'Below the sidebar, shown at ${px}px to fit its width.';
