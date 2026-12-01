@@ -204,6 +204,19 @@ class ServerSupervisor extends ChangeNotifier {
     }
   }
 
+  /// 업데이트 직전 (DESIGN.md M6.8). 설치 폴더의 exe를 놓도록 지금 쓰는 서버를 끈다.
+  /// 앱이 띄운 서버면 그것을, 아니면 runtime.json의 서버를 health pid와 이미지 이름(pitwall.exe)이 맞을 때만 끈다.
+  /// 사용자는 확인창에서 세션이 끝난다는 것을 이미 보았다.
+  Future<bool> stopForUpdate() async {
+    if (_ownedPid != null) return _stopOwnedServer();
+    final rt = _loadRuntime();
+    if (rt is! RuntimeOk) return false;
+    final h = await _probe(rt.info);
+    if (h == null || h.pid != rt.info.pid) return false;
+    if (!_isServerImage(await _ops.imageName(h.pid))) return false;
+    return _ops.kill(h.pid);
+  }
+
   /// 띄운 서버가 맞는지 두 가지로 확인한 뒤에만 끈다. 끄면 true.
   Future<bool> _stopOwnedServer() async {
     final pid = _ownedPid;

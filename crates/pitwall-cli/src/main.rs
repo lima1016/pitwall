@@ -7,6 +7,7 @@ mod init;
 mod logfile;
 mod runtime;
 mod server;
+mod update;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -52,6 +53,16 @@ enum Command {
         /// Hook event name (e.g. Stop)
         event: String,
     },
+    /// Swap in an update the app has staged. Run by the app (DESIGN.md M6.8)
+    #[command(hide = true, name = "update-apply")]
+    UpdateApply {
+        /// Install folder to replace with `<target>.update/new`
+        #[arg(long, value_name = "DIR")]
+        target: PathBuf,
+        /// Version being installed (written to the result file)
+        #[arg(long)]
+        version: Option<String>,
+    },
     // 실행 중인 서버에 붙는 명령 (sessions, spawn, wait, send, stop, tail). DESIGN.md 4.7
     #[command(flatten)]
     Client(client::Command),
@@ -74,6 +85,7 @@ fn main() -> ExitCode {
             settings,
         } => run_init(yes, uninstall, settings),
         Command::Serve { port, no_open } => run_serve(port, !no_open),
+        Command::UpdateApply { target, version } => update::run(&target, version.as_deref()),
         Command::Client(command) => client::run(command),
     }
 }

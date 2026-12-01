@@ -1,17 +1,49 @@
-// 앱 안 업데이트 상태 (DESIGN.md M6.6). 설정 창 "업데이트" 줄과 상단 바 알약이 같이 본다.
+// 앱 안 업데이트 상태 (DESIGN.md M6.6, M6.8). 설정 창 "업데이트" 줄과 상단 바 알약이 같이 본다.
 // 자동 확인(`update_check`, 기본 켬)은 시작 5초 뒤 한 번, 그 뒤 6시간마다. 끄면 [지금 확인]을 누르기 전에는 접속하지 않는다.
-// 설치는 사용자가 확인창에서 [업데이트]를 눌렀을 때만 한다.
+// 설치는 사용자가 확인창에서 [업데이트]를 눌렀을 때만 한다. 앱이 켜진 채로 내려받고 검증해 옆 폴더에 푼 뒤,
+// 서버를 끄고 `apply.exe update-apply`를 띄우고 끝난다. 준비가 실패하면 설치 폴더는 그대로이고 앱도 그대로 쓴다.
 
 import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../i18n/strings.dart';
+import '../pet/pet_file_picker.dart' show pickFileWin32;
 import '../settings/app_settings.dart';
+import 'installer.dart';
+import 'registry.dart';
 import 'release.dart';
 import 'version.dart';
 
-enum UpdatePhase { idle, checking, upToDate, available, failed }
+enum UpdatePhase { idle, checking, upToDate, available, preparing, failed }
+
+/// 작업 폴더 준비([stageUpdate]). 화면 테스트는 파일을 쓰지 않는 가짜를 쓴다.
+typedef StageFn = Future<void> Function({required String installDir, required Uint8List zip, ReleaseVersion? version});
+
+/// 고른 zip을 읽는다. 테스트는 가짜를 쓴다.
+typedef ZipReader = Future<Uint8List> Function(String path);
+
+/// 고른 zip 옆의 `<이름>.sha256` 내용. 없으면 null.
+typedef SumReader = Future<String?> Function(String zipPath);
+
+Future<String?> pickUpdateZip() => pickFileWin32(L.updateZipFilter, '*.zip');
+
+Future<Uint8List> readZipFile(String path) async {
+  final f = File(path);
+  if (await f.length() > maxZipBytes) throw const UpdateFailure(UpdateFailReason.download);
+  return f.readAsBytes();
+}
+
+Future<String?> readSumBeside(String zipPath) async {
+  final f = File('$zipPath.sha256');
+  try {
+    if (!await f.exists() || await f.length() > maxSumBytes) return null;
+    return await f.readAsString();
+  } catch (_) {
+    return null;
+  }
+}
 
 class UpdateController extends ChangeNotifier {
   UpdateController({
@@ -20,12 +52,21 @@ class UpdateController extends ChangeNotifier {
     String? installDir,
     bool? installable,
     this._fetch = httpFetch,
+    this._download = httpDownload,
+    this._readZip = readZipFile,
+    this._readSum = readSumBeside,
     this._launch = systemLaunch,
+    this._stage = stageUpdate,
+    this._pickZip = pickUpdateZip,
+    Future<void> Function()? stopServer,
+    DisplayVersionStore? registry,
     VoidCallback? quit,
   }) : _store = store,
        current = current ?? ReleaseVersion.parse(appVersion)!,
        installDir = installDir ?? File(Platform.resolvedExecutable).parent.path,
        canInstall = installable ?? canSelfUpdate(Platform.resolvedExecutable),
+       _stopServer = stopServer ?? (() async {}),
+       _registry = registry ?? const Win32DisplayVersionStore(),
        _quit = quit ?? (() => exit(0)),
        _autoCheck = store.loadUpdateCheck();
 
@@ -38,11 +79,21 @@ class UpdateController extends ChangeNotifier {
   /// 앱 exe 폴더 = 설치 폴더.
   final String installDir;
 
-  /// 설치 스크립트로 깔았을 때만 true. 아니면 [업데이트]가 비활성이다.
+  /// 설치 스크립트로 깔았을 때만 true. 아니면 [업데이트]와 zip 설치가 비활성이다.
   final bool canInstall;
 
   final ReleaseFetcher _fetch;
+  final Downloader _download;
+  final ZipReader _readZip;
+  final SumReader _readSum;
   final UpdateLauncher _launch;
+  final StageFn _stage;
+  final Future<String?> Function() _pickZip;
+
+  /// zip 고르기 대화상자. 취소하면 null.
+  Future<String?> pickZip() => _pickZip();
+  final Future<void> Function() _stopServer;
+  final DisplayVersionStore _registry;
   final VoidCallback _quit;
 
   bool _autoCheck;
@@ -51,15 +102,36 @@ class UpdateController extends ChangeNotifier {
   UpdatePhase _phase = UpdatePhase.idle;
   UpdatePhase get phase => _phase;
 
-  ReleaseVersion? _available;
+  UpdateAvailable? _found;
 
   /// 설치할 수 있는 새 버전. [phase]가 available일 때만 있다.
-  ReleaseVersion? get available => _phase == UpdatePhase.available ? _available : null;
+  ReleaseVersion? get available => _phase == UpdatePhase.available ? _found?.version : null;
 
-  bool _launchFailed = false;
+  /// 준비 중 내려받은 비율(0~1). 모르거나 내려받는 중이 아니면 null.
+  double? _progress;
+  double? get progress => _phase == UpdatePhase.preparing ? _progress : null;
 
-  /// 마지막 설치 실행이 실패했다.
-  bool get launchFailed => _launchFailed;
+  UpdateFailReason? _installError;
+
+  /// 마지막 설치 준비·실행이 실패한 이유. 다시 시도하거나 확인하면 지워진다.
+  UpdateFailReason? get installError => _installError;
+
+  /// 예전 이름. 설치 실행이 실패했다.
+  bool get launchFailed => _installError != null;
+
+  UpdateOutcome? _recovered;
+
+  /// 지난 업데이트 결과([recover]). 실패면 설정 창에도 남는다.
+  UpdateOutcome? get recovered => _recovered;
+
+  bool _recoveredShown = false;
+
+  /// 알림으로 한 번만 보여 준다. 처음 부를 때만 결과를 돌려준다.
+  UpdateOutcome? takeRecoveredNotice() {
+    if (_recoveredShown) return null;
+    _recoveredShown = true;
+    return _recovered;
+  }
 
   Timer? _timer;
   bool _disposed = false;
@@ -71,8 +143,16 @@ class UpdateController extends ChangeNotifier {
     await _store.saveUpdateCheck(on);
   }
 
+  /// 앱 시작 때 한 번. 지난 업데이트 결과를 읽고 작업 폴더를 치운다. 제거 등록 버전도 맞춘다.
+  void recover() {
+    if (!canInstall) return;
+    _recovered = readUpdateOutcome(installDir, current);
+    clearWorkDir(installDir);
+    syncDisplayVersion(_registry, current.toString());
+  }
+
   /// 앱 시작 때 한 번 부른다. 5초 뒤 한 번, 그 뒤 [autoCheckEvery]마다 확인한다.
-  /// 타이머는 늘 하나뿐이라 그 사이에는 하는 일이 없다. 자동 확인이 꺼져 있거나, 확인 중이거나,
+  /// 타이머는 늘 하나뿐이라 그 사이에는 하는 일이 없다. 자동 확인이 꺼져 있거나, 확인·준비 중이거나,
   /// 새 버전을 이미 찾았으면 그 차례는 건너뛴다(타이머가 울릴 때마다 다시 본다).
   void scheduleAutoCheck() => _arm(autoCheckDelay);
 
@@ -81,21 +161,22 @@ class UpdateController extends ChangeNotifier {
     if (_disposed) return;
     _timer = Timer(after, () {
       if (_disposed) return;
-      if (_autoCheck && _phase != UpdatePhase.checking && _phase != UpdatePhase.available) checkNow();
+      final busy = _phase == UpdatePhase.checking || _phase == UpdatePhase.available || _phase == UpdatePhase.preparing;
+      if (_autoCheck && !busy) checkNow();
       _arm(autoCheckEvery);
     });
   }
 
-  /// 설정과 상관없이 한 번 확인한다. 확인 중이면 무시한다.
+  /// 설정과 상관없이 한 번 확인한다. 확인·준비 중이면 무시한다.
   Future<void> checkNow() async {
-    if (_phase == UpdatePhase.checking) return;
+    if (_phase == UpdatePhase.checking || _phase == UpdatePhase.preparing) return;
     _phase = UpdatePhase.checking;
     _notify();
     final r = await checkForUpdate(current: current, fetch: _fetch);
     if (_disposed) return;
     switch (r) {
-      case UpdateAvailable(:final version):
-        _available = version;
+      case UpdateAvailable():
+        _found = r;
         _phase = UpdatePhase.available;
       case UpToDate():
         _phase = UpdatePhase.upToDate;
@@ -105,15 +186,84 @@ class UpdateController extends ChangeNotifier {
     _notify();
   }
 
-  /// 설치 창을 띄우고 앱을 끝낸다. 띄우지 못하면 앱은 그대로 둔다.
+  /// 찾은 새 버전을 내려받아 준비하고 교체를 맡긴 뒤 앱을 끝낸다. 실패하면 앱은 그대로다.
   Future<void> install() async {
-    final v = available;
-    if (v == null || !canInstall) return;
-    _launchFailed = false;
+    final found = _found;
+    if (found == null || _phase != UpdatePhase.available || !canInstall) return;
+    await _prepareAndLaunch(found.version, () async {
+      final sumText = await _download(found.sumUrl, maxSumBytes, (_, _) {});
+      final want = parseSha256(String.fromCharCodes(sumText));
+      if (want == null) throw const UpdateFailure(UpdateFailReason.checksum);
+      final zip = await _download(found.zipUrl, maxZipBytes, (got, total) {
+        if (total == null || total <= 0) return;
+        final p = got / total;
+        if (_progress == null || p - _progress! >= 0.01 || p >= 1) {
+          _progress = p.clamp(0, 1).toDouble();
+          _notify();
+        }
+      });
+      if (sha256Hex(zip) != want) throw const UpdateFailure(UpdateFailReason.checksum);
+      return zip;
+    });
+  }
+
+  /// 고른 zip 옆에 `.sha256`이 있는지(확인창 문구).
+  Future<bool> zipHasSum(String path) async => await _readSum(path) != null;
+
+  /// 사용자가 고른 zip으로 설치한다. 옆에 `.sha256`이 있으면 검증하고 맞지 않으면 거부한다.
+  Future<void> installZip(String path) async {
+    if (!canInstall || _phase == UpdatePhase.preparing) return;
+    await _prepareAndLaunch(null, () async {
+      final Uint8List zip;
+      try {
+        zip = await _readZip(path);
+      } on UpdateFailure {
+        rethrow;
+      } catch (_) {
+        throw const UpdateFailure(UpdateFailReason.files);
+      }
+      final sumText = await _readSum(path);
+      if (sumText != null) {
+        final want = parseSha256(sumText);
+        if (want == null || sha256Hex(zip) != want) throw const UpdateFailure(UpdateFailReason.checksum);
+      }
+      return zip;
+    });
+  }
+
+  Future<void> _prepareAndLaunch(ReleaseVersion? version, Future<Uint8List> Function() obtain) async {
+    final before = _phase;
+    _phase = UpdatePhase.preparing;
+    _progress = null;
+    _installError = null;
+    _notify();
     try {
-      await _launch(updateLaunch(v, installDir));
+      final zip = await obtain();
+      if (_disposed) return;
+      _progress = null;
+      _notify();
+      await _stage(installDir: installDir, zip: zip, version: version);
+      // 앱이 띄운 서버를 끈다. 끄지 못해도 도우미가 30초까지 기다리고, 그래도 안 되면 되돌린다.
+      try {
+        await _stopServer();
+      } catch (_) {}
+      try {
+        await _launch(updateLaunch(installDir, version));
+      } catch (_) {
+        clearWorkDir(installDir);
+        throw const UpdateFailure(UpdateFailReason.launch);
+      }
+    } on UpdateFailure catch (e) {
+      if (_disposed) return;
+      _installError = e.reason;
+      _phase = before == UpdatePhase.preparing ? UpdatePhase.idle : before;
+      _progress = null;
+      _notify();
+      return;
     } catch (_) {
-      _launchFailed = true;
+      if (_disposed) return;
+      _installError = UpdateFailReason.files;
+      _phase = before;
       _notify();
       return;
     }
