@@ -358,8 +358,9 @@ MVP에는 DB를 두지 않는다.
   - `resumed_from`: 이 세션이 [이어서 하기]로 띄운 것이면 이어 받은 `session_id`.
   - 제목·첫 지시·마지막 프롬프트·현재 활동·대기 요청·터미널 출력은 **남기지 않는다**. 제목은 hook 공식 필드에 없고, 지시로 만들면 프롬프트를 남기게 된다. 화면은 브랜치·폴더 이름·시각으로 구분한다.
 - 언제 쓰나: owned 세션이 생길 때, hook으로 `session_id`가 묶이거나 바뀔 때, 상태가 끝남(`ended`/`failed`/`stopped`)으로 바뀌거나 끝남에서 살아날 때, 브랜치·프로젝트가 바뀔 때. 다른 상태 변화(작업 중 ↔ 쉼 등)로는 쓰지 않는다. 서버는 보드 이벤트(`session.upserted`)를 구독해 기록하므로 보드 코드에 손대지 않는다. 이벤트를 놓치면(버스 지연) 보드 전체를 다시 훑는다.
-- 쓰기: 같은 폴더의 `sessions.json.tmp`에 쓰고 `rename`으로 바꾼다(원자적). 쓰기 실패는 경고 로그만 남기고 서버는 계속 동작한다.
+- 쓰기: 같은 폴더의 `sessions.json.tmp`에 쓰고 디스크에 내린 뒤(`sync_all`) `rename`으로 바꾼다(원자적). 쓰기 실패는 경고 로그만 남기고 서버는 계속 동작한다.
 - 상한: 50개. 넘으면 `last_at`이 오래된 것부터 버린다. 같은 `session_id`를 가진 기록은 가장 최근 것 하나만 남기고, `resumed_from`이 있는 기록이 `session_id`를 얻으면 이어 받은 원래 기록(`session_id == resumed_from`)을 지운다(이어서 하기를 여러 번 해도 한 줄).
+- 이어 열 수 없게 된 대화: `resumed_from`이 있는 기록이 `session_id`를 한 번도 얻지 못하고 `failed`로 끝나면(hook 하나 없이 `claude --resume`이 끝남. Claude가 오래된 대화 기록을 지웠거나 id를 거절한 경우) 그 기록과 원래 기록(`session_id == resumed_from`)을 함께 지운다. 대화 기록이 남아 있는지는 Claude 내부 파일이라 미리 보지 않는다("절대 하지 말 것").
 - 읽기: 파일이 없으면 빈 목록. JSON이 깨졌거나 `version`이 1이 아니면 덮어쓰지 않고 `sessions.broken-<UTC 시각>.json`으로 이름을 바꿔 두고 빈 목록으로 시작한다(경고 로그). 기록 하나가 깨졌으면 그 기록만 건너뛴다. 모르는 필드는 무시한다.
 
 `config.toml` 예시:
@@ -1277,3 +1278,4 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-12-01 | owned 세션은 `CLAUDE_CODE_NO_FLICKER=1`로 fullscreen 렌더러를 켜고 띄운다. 이미 그 변수가 있으면 따른다(끄는 방법) | 사용자 요청("처음 켜질 때 tui fullscreen 켜진 상태로"). 공식 문서(code.claude.com/docs/en/fullscreen)에 있는 실행별 방법이라 사용자 `settings.json`을 고치지 않는다. `--settings '{"tui":"fullscreen"}'`는 `tui`를 받는지 문서로 확인하지 못했고, `claude.cmd`면 `"`·`{`를 cmd.exe가 다시 해석한다. 남은 일: 링버퍼에서 대체 화면 진입 시퀀스가 밀려나면 다시 붙을 때 화면이 깨질 수 있고, ConPTY 잔상(`CLAUDE_CODE_ALT_SCREEN_FULL_REPAINT`)과 앱 `xterm2`의 마우스 전달은 따로 확인한다 |
 | 2026-12-01 | M6.3 [이어서 하기]는 `claude --resume <session_id>`(`--fork-session` 없이)로 같은 session_id를 이어 쓴다. 기록에 제목은 남기지 않는다 | 공식 CLI reference·Sessions 문서로 `--resume`이 ID를 받고 기본은 같은 ID를 이어 쓴다는 것을 확인했다. 제목은 hook 공식 필드가 아니고, 지시문으로 만들면 프롬프트를 저장하게 된다 |
 | 2026-12-01 | M6.3 이어서 할 세션 목록은 사이드바의 프로젝트 아래 "이어서 하기" 묶음에 둔다(보드 맨 위 묶음이 아니라) | 사용자 결정(목업 A/B 비교 후 "사이드바로 하자"). 어느 프로젝트 작업인지 위치로 보이고, 보드·크게 보기·대시보드 어디서나 보인다 |
+| 2026-12-01 | M6.3 [이어서 하기]가 hook 없이 실패로 끝나면 원래 기록까지 지운다. `sessions.json`은 `sync_all` 뒤 `rename` | 리뷰(tubeworm-e4): Claude가 대화 기록을 지운 항목이 목록에 계속 남는다. 기록이 있는지 미리 보려면 `~/.claude/projects`를 읽어야 해서 금지 규칙에 걸리므로, 실제로 열어 보고 실패하면 지운다. 한 번이라도 묶였던 세션의 실패는 그대로 둔다 |

@@ -647,3 +647,50 @@ fn status_names_match_api() {
     assert_eq!(status_name(Status::NeedsPermission), "needs_permission");
     assert_eq!(status_name(Status::Ended), "ended");
 }
+
+/// 이어서 띄운 세션이 hook 하나 없이 실패로 끝나면(대화 기록이 지워짐 등) 원래 기록도 지운다.
+#[test]
+fn failed_resume_without_binding_drops_origin() {
+    let f = fixture();
+    let tag = Uuid::new_v4();
+    seed(
+        &f,
+        &[
+            rec_for(&f, Some("gone"), 0),
+            SessionRecord {
+                resumed_from: Some("gone".into()),
+                ..rec_for(&f, None, 1)
+            },
+        ],
+    );
+    let mut store = SessionStore::load(f.root.join(FILE_NAME)).0;
+    let mut resumed = store.records()[0].clone();
+    if resumed.resumed_from.is_none() {
+        resumed = store.records()[1].clone();
+    }
+    store.remove_tag(resumed.tag);
+    store.upsert(SessionRecord { tag, ..resumed });
+    store.save().unwrap();
+
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    f.board
+        .register_owned(tag, f.repo.clone(), Some("main".into()), Utc::now());
+    f.board.process_exited(tag, false, Utc::now());
+    observe_all(&r, &f.board);
+
+    let (store, _) = SessionStore::load(f.root.join(FILE_NAME));
+    assert!(store.records().is_empty(), "{:?}", store.records());
+}
+
+/// 한 번이라도 묶였던 세션이 실패로 끝난 것은 그대로 이어서 할 수 있다.
+#[test]
+fn failed_session_with_binding_is_kept() {
+    let f = fixture();
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let (tag, _) = owned(&f, "sid-1");
+    f.board.process_exited(tag, false, Utc::now());
+    observe_all(&r, &f.board);
+    let (store, _) = SessionStore::load(f.root.join(FILE_NAME));
+    assert_eq!(store.records()[0].session_id.as_deref(), Some("sid-1"));
+    assert_eq!(store.records()[0].last_status, "failed");
+}

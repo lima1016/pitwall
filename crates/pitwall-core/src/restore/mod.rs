@@ -227,6 +227,13 @@ impl SessionStore {
         changed
     }
 
+    /// 그 tag의 기록을 지운다. 지운 것이 있으면 true.
+    pub fn remove_tag(&mut self, tag: Uuid) -> bool {
+        let before = self.records.len();
+        self.records.retain(|r| r.tag != tag);
+        self.records.len() != before
+    }
+
     /// 그 `session_id`의 기록을 모두 지운다. 지운 것이 있으면 true.
     pub fn remove_session_id(&mut self, session_id: &str) -> bool {
         let before = self.records.len();
@@ -266,7 +273,12 @@ impl SessionStore {
             sessions: &self.records,
         })
         .map_err(io::Error::other)?;
-        std::fs::write(&tmp, body)?;
+        {
+            // 이름을 바꾸기 전에 디스크에 내려 둔다. 전원이 나가도 반쯤 쓴 파일로 바뀌지 않게.
+            let mut file = std::fs::File::create(&tmp)?;
+            io::Write::write_all(&mut file, &body)?;
+            file.sync_all()?;
+        }
         std::fs::rename(&tmp, &self.path).inspect_err(|_| {
             let _ = std::fs::remove_file(&tmp);
         })
@@ -372,6 +384,21 @@ impl Restore {
             .find_tag(tag)
             .and_then(|r| r.resumed_from.clone());
         let record = record_of(session, tag, location, resumed_from);
+        // [이어서 하기]로 띄웠는데 hook 하나 없이 실패로 끝났으면 그 대화는 이어 열 수 없다
+        // (Claude가 대화 기록을 지웠거나 `--resume`이 거절). 원래 기록과 이 기록을 함께 지운다.
+        if let (Some(origin), None, Status::Failed) =
+            (&record.resumed_from, &record.session_id, session.status)
+        {
+            let origin = origin.clone();
+            inner
+                .candidates
+                .retain(|r| r.session_id.as_deref() != Some(origin.as_str()));
+            let removed = inner.store.remove_session_id(&origin) | inner.store.remove_tag(tag);
+            if removed {
+                inner.store.save()?;
+            }
+            return Ok(removed);
+        }
         if inner.store.upsert(record) {
             inner.store.save()?;
             return Ok(true);
@@ -442,9 +469,11 @@ impl Restore {
             inner.in_flight.insert(session_id.to_owned());
             record
         };
+        // resume_record가 패닉해도 진행 중 표시는 풀린다.
+        let guard = InFlight(self, session_id);
         let result = self.resume_record(launcher, &board, &record, session_id);
+        drop(guard);
         let mut inner = self.lock();
-        inner.in_flight.remove(session_id);
         let session = result?;
         inner
             .candidates
@@ -502,6 +531,15 @@ impl Restore {
             let _ = board.dismiss(session_id);
         }
         Ok(launcher.launch_in(workspace, args)?)
+    }
+}
+
+/// 놓을 때 `in_flight`에서 그 id를 뺀다.
+struct InFlight<'a>(&'a Restore, &'a str);
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        self.0.lock().in_flight.remove(self.1);
     }
 }
 
