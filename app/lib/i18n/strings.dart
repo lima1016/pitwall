@@ -538,6 +538,10 @@ abstract class Strings {
   String get hooksSidebarOutdated;
   String get projectsMainFolderMenu;
   String get unseenDone;
+  String get clearFinished;
+  String get clearFinishedTitle;
+  String clearFinishedBody(int n);
+  String treeEnded(int n);
 
   /// 상태 배지 라벨.
   String status(Status s);

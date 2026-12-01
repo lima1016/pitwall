@@ -9,6 +9,7 @@ import '../state/board_state.dart';
 import '../state/status_groups.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
+import 'dialog_kit.dart' show showConfirm;
 import 'dashboard.dart';
 import 'focus_screen.dart';
 import 'hooks_connect.dart';
@@ -285,7 +286,14 @@ class BoardGrid extends StatelessWidget {
               ),
               const SizedBox(height: 14),
               for (final g in shown) ...[
-                _GroupHeader(key: ValueKey('board-group-${g.name}'), group: g, name: _groupName(g), count: groups[g]!.length),
+                _GroupHeader(
+                  key: ValueKey('board-group-${g.name}'),
+                  group: g,
+                  name: _groupName(g),
+                  count: groups[g]!.length,
+                  // "완료" 묶음: 끝난 세션이 있으면 [끝난 세션 지우기] (확인 후 하나씩 기존 DELETE).
+                  action: g == StatusGroup.done ? _clearFinished(context, groups[g]!) : null,
+                ),
                 const SizedBox(height: 10),
                 if (listMode || g == StatusGroup.done)
                   rows(groups[g]!)
@@ -305,6 +313,37 @@ class BoardGrid extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+
+  Widget? _clearFinished(BuildContext context, List<Session> done) {
+    final finished = [for (final s in done) if (s.status.isFinished) s];
+    if (finished.isEmpty) return null;
+    final p = context.pal;
+    return HoverSurface(
+      key: const ValueKey('clear-finished'),
+      color: const Color(0x00000000),
+      noBorder: true,
+      radius: R.sm,
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      onTap: () async {
+        final ok = await showConfirm(
+          context,
+          title: L.clearFinishedTitle,
+          body: L.clearFinishedBody(finished.length),
+          confirmLabel: L.clearFinished,
+          danger: true,
+        );
+        if (ok) await controller.dismissFinished(finished);
+      },
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.delete_sweep_outlined, size: 14, color: p.muted),
+          const SizedBox(width: 4),
+          Text(L.clearFinished, style: F.text(size: 12, color: p.muted)),
+        ],
+      ),
     );
   }
 }
@@ -382,10 +421,13 @@ class _BoardHead extends StatelessWidget {
 
 /// 묶음 머리줄 (목업 `.ghead`): 상태 점, 이름, 개수, 오른쪽 끝까지 구분선.
 class _GroupHeader extends StatelessWidget {
-  const _GroupHeader({super.key, required this.group, required this.name, required this.count});
+  const _GroupHeader({super.key, required this.group, required this.name, required this.count, this.action});
   final StatusGroup group;
   final String name;
   final int count;
+
+  /// 줄 오른쪽 끝 동작 ("완료"의 [끝난 세션 지우기]).
+  final Widget? action;
 
   @override
   Widget build(BuildContext context) {
@@ -415,6 +457,7 @@ class _GroupHeader extends StatelessWidget {
         Text('$count', style: F.text(size: 12.5, weight: 500, color: p.faint)),
         const SizedBox(width: 6),
         Expanded(child: Container(height: 1, color: p.line)),
+        if (action case final a?) ...[const SizedBox(width: 6), a],
       ],
     );
   }

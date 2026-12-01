@@ -112,6 +112,10 @@ void main() {
       expect(find.descendant(of: sessionRow('aaaa1111'), matching: find.text(ko.navStatus(Status.working))), findsOneWidget);
       expect(find.descendant(of: sessionRow('bbbb2222'), matching: find.text('app · bbbb2222')), findsOneWidget);
       expect(find.descendant(of: sessionRow('bbbb2222'), matching: find.text(ko.navStatus(Status.needsPermission))), findsOneWidget);
+      // 2026-12-01: 끝난 세션은 "끝난 N개" 줄로 접혀 있다. 누르면 펴진다.
+      expect(sessionRow('cccc3333'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('tree-ended-p1')));
+      await tester.pumpAndSettle();
       expect(find.descendant(of: sessionRow('cccc3333'), matching: find.text(ko.navStatus(Status.ended))), findsOneWidget);
       // 보드 순서 그대로
       expect(tester.getTopLeft(sessionRow('aaaa1111')).dy, lessThan(tester.getTopLeft(sessionRow('bbbb2222')).dy));

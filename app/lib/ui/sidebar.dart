@@ -47,6 +47,9 @@ class Sidebar extends StatefulWidget {
 
 class _SidebarState extends State<Sidebar> {
   SidebarTree? _own;
+
+  /// "끝난 N개"를 펼친 프로젝트 id. 저장하지 않는다(기본은 접힘).
+  final _endedOpen = <String>{};
   SidebarTree get _tree => widget.tree ?? (_own ??= SidebarTree(SettingsStore(null)));
 
   // 인박스 경과 시간은 줄마다 `AgoText`가 자기 경계에 맞춰 스스로 다시 그린다.
@@ -154,19 +157,30 @@ class _SidebarState extends State<Sidebar> {
       final list = projectSessions(board.sessions, pr.id);
       // 세션이 없으면 줄만 (M6.0: "세션 없음 · ▶ 시작" 줄은 없앴다. 줄의 [▶]로 시작한다).
       if (list.isEmpty) return KeyedSubtree(key: ValueKey('tree-${pr.id}'), child: row);
+      // 끝난 세션은 "끝난 N개" 줄 하나로 접는다(펼치면 보인다). 지금 보거나 칸에 열린 끝난 세션은 접혀도 보인다.
+      final finished = [for (final s in list) if (s.status.isFinished) s];
+      final showFinished = _endedOpen.contains(pr.id);
+      Widget sessionRow(Session s) => SidebarSessionRow(
+        key: ValueKey('tree-session-${s.key}'),
+        session: s,
+        selected: s.key == focusKey,
+        open: openKeys.contains(s.key),
+        unseen: controller.isUnseenDone(s),
+        onTap: () => controller.openSession(s),
+      );
       return Column(
         key: ValueKey('tree-${pr.id}'),
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           row,
           for (final s in list)
-            SidebarSessionRow(
-              key: ValueKey('tree-session-${s.key}'),
-              session: s,
-              selected: s.key == focusKey,
-              open: openKeys.contains(s.key),
-              unseen: controller.isUnseenDone(s),
-              onTap: () => controller.openSession(s),
+            if (!s.status.isFinished || showFinished || s.key == focusKey || openKeys.contains(s.key)) sessionRow(s),
+          if (finished.isNotEmpty)
+            SidebarEndedToggle(
+              key: ValueKey('tree-ended-${pr.id}'),
+              count: finished.length,
+              expanded: showFinished,
+              onPressed: () => setState(() => showFinished ? _endedOpen.remove(pr.id) : _endedOpen.add(pr.id)),
             ),
           const SizedBox(height: S.s1),
         ],

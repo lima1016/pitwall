@@ -922,6 +922,14 @@ class KoStrings extends Strings {
   final projectsMainFolderMenu = '메인 폴더에서 시작';
   @override
   final unseenDone = '새로 끝남 (아직 열어 보지 않음)';
+  @override
+  final clearFinished = '끝난 세션 지우기';
+  @override
+  final clearFinishedTitle = '끝난 세션을 지울까요?';
+  @override
+  String clearFinishedBody(int n) => '끝난 세션 $n개(종료됨·실패·중지됨)를 보드에서 지웁니다. 응답 완료 세션과 실행 중인 세션은 그대로 둡니다.';
+  @override
+  String treeEnded(int n) => '끝난 $n개';
 
   @override
   String status(Status s) => switch (s) {

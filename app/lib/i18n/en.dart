@@ -948,6 +948,15 @@ class EnStrings extends Strings {
   final projectsMainFolderMenu = 'Start in the main folder';
   @override
   final unseenDone = 'Newly finished (not opened yet)';
+  @override
+  final clearFinished = 'Clear finished';
+  @override
+  final clearFinishedTitle = 'Clear finished sessions?';
+  @override
+  String clearFinishedBody(int n) =>
+      'Remove $n finished session${n == 1 ? '' : 's'} (ended, failed, stopped) from the board. Idle and running sessions stay.';
+  @override
+  String treeEnded(int n) => '$n finished';
 
   @override
   String status(Status s) => switch (s) {

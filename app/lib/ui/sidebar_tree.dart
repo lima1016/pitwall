@@ -69,6 +69,50 @@ class _Guide extends StatelessWidget {
   }
 }
 
+/// 프로젝트 트리 끝의 "끝난 N개" 줄 (DESIGN.md 8.1 "끝난 세션 정리", 2026-12-01). 누르면 끝난 세션 줄을 펴고 접는다.
+class SidebarEndedToggle extends StatelessWidget {
+  const SidebarEndedToggle({super.key, required this.count, required this.expanded, required this.onPressed});
+  final int count;
+  final bool expanded;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 1),
+      child: _Guide(
+        child: PwPressable(
+          onPressed: onPressed,
+          semanticLabel: L.treeEnded(count),
+          padding: const EdgeInsets.fromLTRB(S.s2, 4, 6, 4),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 12,
+                child: AnimatedRotation(
+                  turns: expanded ? 0.25 : 0,
+                  duration: const Duration(milliseconds: 140),
+                  child: Icon(Icons.chevron_right_rounded, size: 12, color: p.faint),
+                ),
+              ),
+              const SizedBox(width: S.s2 - 1),
+              Expanded(
+                child: Text(
+                  L.treeEnded(count),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: F.text(size: 11.5, color: p.muted),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// 펼친 프로젝트 아래 세션 한 줄: 상태 점, 이름(브랜치가 있으면 브랜치), 짧은 상태 글자.
 /// 대기 세션은 점에 hot 고리, 상태 글자는 hot pill로 눈에 띄게. 색만으로 구분하지 않게 글자를 같이 쓴다.
 class SidebarSessionRow extends StatelessWidget {

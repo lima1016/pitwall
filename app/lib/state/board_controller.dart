@@ -715,6 +715,15 @@ class BoardController extends ChangeNotifier {
     }
   }
 
+  /// 보드 "완료" 묶음의 [끝난 세션 지우기] (DESIGN.md 8.1, 2026-12-01). 확인 창은 화면이 띄운다.
+  /// 끝난 세션(`ended`/`failed`/`stopped`)만 하나씩 기존 `DELETE /api/sessions/:id`로 지운다(새 API 없음).
+  /// 하나가 실패해도 나머지는 계속한다(오류 배너는 마지막 실패).
+  Future<void> dismissFinished(Iterable<Session> list) async {
+    for (final s in [...list.where((s) => s.status.isFinished)]) {
+      await dismissSession(s);
+    }
+  }
+
   void _checkAutoDismiss() {
     for (final key in _autoDismiss.toList()) {
       final s = board.byKey(key);
