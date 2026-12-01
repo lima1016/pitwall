@@ -842,4 +842,58 @@ void main() {
       expect(c.dismissals, isEmpty);
     });
   });
+
+  group('탭 끌어다 나누기 (2026-12-01)', () {
+    const tabB = ValueKey('focus-tab-obsb2222');
+
+    /// b 탭을 칸 안의 (fx, fy) 비율 지점까지 끌고 놓는다. 놓기 전 자리 표시가 보였는지 돌려준다.
+    Future<bool> dragTabTo(WidgetTester tester, double fx, double fy) async {
+      final pane = tester.getRect(panes.first);
+      final g = await tester.startGesture(tester.getCenter(find.byKey(tabB)), kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      final to = Offset(pane.left + pane.width * fx, pane.top + pane.height * fy);
+      for (var i = 1; i <= 5; i++) {
+        await g.moveTo(Offset.lerp(tester.getCenter(find.byKey(tabB)), to, i / 5)!);
+        await tester.pump();
+      }
+      final hinted = find.byKey(const ValueKey('pane-drop-hint')).evaluate().isNotEmpty;
+      await g.up();
+      await tester.pump();
+      await tester.pump();
+      return hinted;
+    }
+
+    testWidgets('칸 오른쪽 가장자리에 놓으면 오른쪽으로 나뉘고 그 세션이 새 칸', (tester) async {
+      final c = await pumpApp(tester, sessions: [session('obsa1111'), session('obsb2222')]);
+      await open(tester, 'obsa1111');
+      expect(await dragTabTo(tester, 0.95, 0.5), isTrue, reason: '끄는 동안 놓일 자리를 보인다');
+      final ws = paneWidgets(tester);
+      expect(ws, hasLength(2));
+      expect(ws.map((w) => w.sessionKey), ['obsa1111', 'obsb2222']);
+      expect(c.focused?.key, 'obsb2222');
+      expect(find.byKey(const ValueKey('pane-drop-hint')), findsNothing, reason: '놓으면 표시가 사라진다');
+    });
+
+    testWidgets('가운데에 놓으면 나누지 않고 그 칸을 바꾼다', (tester) async {
+      await pumpApp(tester, sessions: [session('obsa1111'), session('obsb2222')]);
+      await open(tester, 'obsa1111');
+      await dragTabTo(tester, 0.5, 0.5);
+      final ws = paneWidgets(tester);
+      expect(ws, hasLength(1));
+      expect(ws.single.sessionKey, 'obsb2222');
+    });
+
+    testWidgets('칸 밖(탭 줄)에 놓으면 그대로', (tester) async {
+      final c = await pumpApp(tester, sessions: [session('obsa1111'), session('obsb2222')]);
+      await open(tester, 'obsa1111');
+      final g = await tester.startGesture(tester.getCenter(find.byKey(tabB)), kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      await g.moveBy(const Offset(60, 0));
+      await tester.pump();
+      await g.up();
+      await tester.pump();
+      expect(paneWidgets(tester).single.sessionKey, 'obsa1111');
+      expect(c.focused?.key, 'obsa1111');
+    });
+  });
 }
