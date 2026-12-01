@@ -511,6 +511,30 @@ pub async fn receive_hook(
     }
 }
 
+#[derive(Deserialize)]
+pub struct StatusLineReport {
+    session_id: String,
+    used_percentage: Option<f64>,
+}
+
+/// `pitwall statusline` 전용 (DESIGN.md 4.5 "세션 컨텍스트"). owned 세션의 컨텍스트 사용률만 넣는다.
+/// tag가 없으면(바깥 세션) 아무것도 하지 않는다. 늘 204: 상태 줄을 늦추지 않는다.
+pub async fn receive_statusline(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<StatusLineReport>,
+) -> Response {
+    let tag = headers
+        .get(TAG_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| Uuid::parse_str(v.trim()).ok());
+    if tag.is_some() {
+        st.board
+            .set_context(&body.session_id, tag, body.used_percentage);
+    }
+    StatusCode::NO_CONTENT.into_response()
+}
+
 /// `PermissionRequest`: 사용자가 보드에서 답할 때까지 기다린다 (DESIGN.md 4.4).
 /// - 결정이 오면 200 + hook 출력 JSON. `pitwall hook`이 그대로 stdout에 쓴다.
 /// - 타임아웃, 정리됨, 끝난 세션이면 204 빈 본문 → Claude Code가 터미널에서 묻는다.

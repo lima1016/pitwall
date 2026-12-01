@@ -989,9 +989,17 @@ mod tests {
         assert_eq!(b.sessions(None)[0].context_percent, None);
 
         // observed 세션(tag 없음)은 받지 않는다.
-        b.handle_hook(HookKind::SessionStart, &payload("outside", dir.path()), Utc::now());
+        b.handle_hook(
+            HookKind::SessionStart,
+            &payload("outside", dir.path()),
+            Utc::now(),
+        );
         assert!(!b.set_context("outside", None, Some(10.0)));
-        let outside = b.sessions(None).into_iter().find(|s| s.id == "outside").unwrap();
+        let outside = b
+            .sessions(None)
+            .into_iter()
+            .find(|s| s.id == "outside")
+            .unwrap();
         assert_eq!(outside.context_percent, None);
     }
 
