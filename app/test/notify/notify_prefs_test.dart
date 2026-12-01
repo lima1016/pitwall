@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/notify/notify_prefs.dart';
 import 'package:pitwall_app/notify/notify_rules.dart';
+import 'package:pitwall_app/settings/app_settings.dart';
 
 void expectPrefs(NotifyPrefs p, {required bool perm, required bool input, required bool done}) {
   expect(p.needsPermission, perm, reason: 'needs_permission');
@@ -87,5 +88,19 @@ done = true
       expect(configFile({'USERPROFILE': r'C:\Users\me'})!.path, 'C:\\Users\\me$sep.pitwall${sep}config.toml');
       expect(configFile({}), isNull);
     });
+  });
+
+  test('effectiveNotifyPrefs: 앱 설정 > config.toml > 기본(켬)', () {
+    final dir = Directory.systemTemp.createTempSync('pitwall_notify_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final config = File('${dir.path}${Platform.pathSeparator}config.toml')
+      ..writeAsStringSync('[notifications]\nneeds_permission = false\nneeds_input = false\n');
+    final json = File('${dir.path}${Platform.pathSeparator}app_settings.json')
+      ..writeAsStringSync('{"notifications": {"needs_input": true, "done": false}}');
+    final p = effectiveNotifyPrefs(SettingsStore(json), config);
+    expect(p.needsPermission, isFalse, reason: '앱 설정에 없으면 config.toml');
+    expect(p.needsInput, isTrue, reason: '앱 설정이 앞선다');
+    expect(p.done, isFalse);
+    expectPrefs(effectiveNotifyPrefs(SettingsStore(null), null), perm: true, input: true, done: true);
   });
 }
