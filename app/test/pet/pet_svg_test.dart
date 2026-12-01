@@ -71,8 +71,10 @@ void main() {
     sw.stop();
     timer.cancel();
     final ms = sw.elapsedMilliseconds;
+    // 막혔으면 거의 0번이다. Windows 타이머는 15.6ms 단위이고 전체 테스트가 함께 돌면 더 늦으므로
+    // 50ms에 한 번 이상이면 돈 것으로 본다 (5ms의 1/4로 잡으면 부하에 따라 실패했다).
     if (ms >= 100) {
-      expect(ticks, greaterThanOrEqualTo(ms ~/ 5 ~/ 4), reason: '$ms ms 동안 $ticks번');
+      expect(ticks, greaterThanOrEqualTo(ms ~/ 50), reason: '$ms ms 동안 $ticks번');
     }
   });
 

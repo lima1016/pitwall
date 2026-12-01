@@ -178,6 +178,8 @@ void main() {
       again.setEnabled(true);
       await again.loaded;
       expect(again.svgFor(PetMood.idle), svg(4));
+      // 켜기도 설정 파일에 쓴다. 다 쓰기 전에 임시 폴더를 지우면 Windows가 거절한다.
+      await again.saved;
     });
 
     test('CSS 애니메이션이 있는 SVG는 불러올 때 한 번 층으로 나눠 둔다, 없으면 층 없음', () async {
