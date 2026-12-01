@@ -542,6 +542,11 @@ abstract class Strings {
   String get clearFinishedTitle;
   String clearFinishedBody(int n);
   String treeEnded(int n);
+  String get quickPlaceholder;
+  String get quickEmpty;
+  String get quickKindSession;
+  String get quickKindProject;
+  String get quickKindBranch;
 
   /// 상태 배지 라벨.
   String status(Status s);

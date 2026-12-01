@@ -748,7 +748,7 @@ class EnStrings extends Strings {
   @override
   final windowClose = 'Close';
   @override
-  final searchPlaceholder = 'Find sessions and projects, run commands';
+  final searchPlaceholder = 'Find sessions, projects and branches';
   @override
   final searchIconTip = 'Search (Ctrl+K)';
   @override
@@ -957,6 +957,16 @@ class EnStrings extends Strings {
       'Remove $n finished session${n == 1 ? '' : 's'} (ended, failed, stopped) from the board. Idle and running sessions stay.';
   @override
   String treeEnded(int n) => '$n finished';
+  @override
+  final quickPlaceholder = 'Find a session, project or branch';
+  @override
+  final quickEmpty = 'No matches.';
+  @override
+  final quickKindSession = 'Session';
+  @override
+  final quickKindProject = 'Project';
+  @override
+  final quickKindBranch = 'Branch';
 
   @override
   String status(Status s) => switch (s) {

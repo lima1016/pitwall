@@ -1,5 +1,5 @@
 // 상단 바 구성 (DESIGN.md 8.1 "M6.0 UI 개편" 상단 바 구성).
-// 로고 · [보드] [대시보드] 탭 · 찾기 자리(동작 없음, M6.4 뒤) · 여백 · 대기 인박스 · 업데이트 알약(M6.6) · 설정 · 창 버튼.
+// 로고 · [보드] [대시보드] 탭 · 찾기 자리(Ctrl+K 빠른 이동, 2026-12-01) · 여백 · 대기 인박스 · 업데이트 알약(M6.6) · 설정 · 창 버튼.
 // 빈 곳은 창 끌기 영역이다(TitleBar). 상단 바에 [+ 새 세션] 버튼은 없다(단축키 N만, 13장 2026-12-01).
 // 새 세션 단축키·인박스는 사용자가 누를 때만 동작하고, 권한 응답은 하지 않는다.
 
@@ -13,9 +13,10 @@ import '../state/inbox.dart';
 import '../theme/tokens.dart';
 import '../update/update_controller.dart';
 import 'add_project_dialog.dart';
-import 'common.dart' show SegmentOption, Segmented;
+import 'common.dart' show HoverSurface, SegmentOption, Segmented;
 import 'focus_screen.dart' show isTypingFocus;
 import 'new_session_dialog.dart';
+import 'quick_switcher.dart';
 import 'sidebar.dart' show Sidebar;
 import 'title_bar.dart';
 import 'update_dialog.dart';
@@ -122,10 +123,10 @@ class AppTopBar extends StatelessWidget {
                             key: const ValueKey('topbar-search-icon'),
                             icon: Icons.search,
                             tooltip: L.searchIconTip,
-                            // 찾기 자리와 같은 동작: 아직 없다(M6.4 뒤).
-                            onPressed: () {},
+                            // 찾기 자리와 같은 동작: 빠른 이동 창.
+                            onPressed: live ? () => showQuickSwitcher(context, controller) : null,
                           )
-                        : const _SearchSlot(),
+                        : _SearchSlot(onPressed: live ? () => showQuickSwitcher(context, controller) : null),
                   ),
                   LayoutId(id: _Slot.right, child: right),
                 ],
@@ -257,11 +258,16 @@ class _NewSessionShortcutState extends State<NewSessionShortcut> {
     super.dispose();
   }
 
+  /// `N` 새 세션, `Ctrl+K` 빠른 이동 (DESIGN.md 8.1 "빠른 이동"). 둘 다 포커스가 터미널·입력칸이면 양보한다:
+  /// 터미널의 `Ctrl+K`는 Claude Code의 "줄 끝까지 지우기"라 가로채지 않는다.
   bool _onKey(KeyEvent e) {
-    if (!mounted || !NewSessionShortcut.isNewSessionKey(e, HardwareKeyboard.instance)) return false;
+    if (!mounted) return false;
+    final kb = HardwareKeyboard.instance;
+    final quick = isQuickSwitchKey(e, kb);
+    if (!quick && !NewSessionShortcut.isNewSessionKey(e, kb)) return false;
     if (isTypingFocus(FocusManager.instance.primaryFocus) || !_live(widget.controller)) return false;
     if (!(ModalRoute.of(context)?.isCurrent ?? true)) return false;
-    openNewSession(context, widget.controller);
+    quick ? showQuickSwitcher(context, widget.controller) : openNewSession(context, widget.controller);
     return true;
   }
 
@@ -289,40 +295,50 @@ class _ViewSegment extends StatelessWidget {
   );
 }
 
-/// `Ctrl K` 찾기 자리. 동작은 M6.4 뒤라 누르면 아무 일도 없다(툴팁 "곧 지원"). 단축키도 묶지 않는다.
-/// 폭은 상단 바 배치가 정한다(180~360). 안의 문구는 말줄임, `Ctrl K` 칩은 끝까지 보인다.
+/// `Ctrl K` 찾기 자리. 누르면 빠른 이동 창(세션·프로젝트·브랜치 흐린 찾기, DESIGN.md 8.1 "빠른 이동").
+/// 폭은 상단 바 배치가 정한다(180~360). 안의 문구는 말줄임, `Ctrl K` 칩은 끝까지 보인다. 연결 전에는 막힌다.
 class _SearchSlot extends StatelessWidget {
-  const _SearchSlot();
+  const _SearchSlot({required this.onPressed});
+  final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
     return Tooltip(
-      message: L.soon,
-      child: Container(
-        key: const ValueKey('topbar-search'),
-        height: 28,
-        padding: const EdgeInsets.fromLTRB(10, 0, 8, 0),
-        decoration: BoxDecoration(
+      message: L.searchIconTip,
+      child: Semantics(
+        button: true,
+        label: L.searchIconTip,
+        excludeSemantics: true,
+        child: HoverSurface(
+          key: const ValueKey('topbar-search'),
+          onTap: onPressed,
           color: p.fillHover,
-          borderRadius: BorderRadius.circular(7),
-          border: Border.all(color: p.line),
-        ),
-        child: Row(
-          children: [
-            Icon(Icons.search, size: 14, color: p.faint),
-            const SizedBox(width: S.s2),
-            Expanded(
-              child: Text(
-                L.searchPlaceholder,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: F.text(size: 13, color: p.faint),
+          hoverColor: p.fillHover,
+          borderColor: p.line,
+          radius: 7,
+          child: SizedBox(
+            height: 26,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(10, 0, 8, 0),
+              child: Row(
+                children: [
+                  Icon(Icons.search, size: 14, color: p.faint),
+                  const SizedBox(width: S.s2),
+                  Expanded(
+                    child: Text(
+                      L.searchPlaceholder,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: F.text(size: 13, color: p.faint),
+                    ),
+                  ),
+                  const SizedBox(width: S.s2),
+                  const Kbd('Ctrl K'),
+                ],
               ),
             ),
-            const SizedBox(width: S.s2),
-            const Kbd('Ctrl K'),
-          ],
+          ),
         ),
       ),
     );

@@ -54,15 +54,15 @@ void main() {
     expect(c.view, AppView.board);
   });
 
-  testWidgets('찾기 자리: Ctrl K 표시, 눌러도 아무 일 없고 "곧 지원" 툴팁', (tester) async {
+  testWidgets('찾기 자리: Ctrl K 표시, 누르면 빠른 이동 창 (2026-12-01)', (tester) async {
     final c = await pumpApp(tester);
     expect(find.text(ko.searchPlaceholder), findsOneWidget);
     expect(find.text('Ctrl K'), findsOneWidget);
-    expect(find.byTooltip(ko.soon), findsWidgets);
+    expect(find.byTooltip(ko.searchIconTip), findsWidgets);
     await tester.tap(find.text(ko.searchPlaceholder));
     await tester.pumpAndSettle();
     expect(c.view, AppView.board);
-    expect(find.byType(Dialog), findsNothing);
+    expect(find.byKey(const ValueKey('quick-query')), findsOneWidget);
   });
 
   testWidgets('상단 바(설정 옆)에 [+ 새 세션] 버튼이 없다', (tester) async {
