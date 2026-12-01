@@ -74,6 +74,7 @@ starting ──▶ working ◀──▶ needs_permission
 - 사용자가 Esc로 중단하면 `Stop` hook이 오지 않는다(공식 문서). 그 세션은 다음 hook이 올 때까지 `working`으로 남고, 오래되면 `stale`로 보인다.
 - `Notification`의 `idle_prompt`는 상태를 바꾸지 않는다 (이미 `idle`).
 - 끝난 상태(`ended`/`failed`/`stopped`)의 세션은 사용자가 보드에서 지울 때까지 남는다 (`DELETE /api/sessions/:id`). 지워도 상태 전환이 아니라 보드 목록에서 빼는 것이다. 같은 `session_id`로 hook이 다시 오면 새 세션으로 등록된다.
+- 단 끝난 observed 세션은 서버가 최근 30개까지만 남긴다. 넘으면 가장 오래전에 갱신된 것부터 목록에서 빼고 `session.removed`를 보낸다(사용자가 지운 것과 같다). owned 세션은 세지 않는다(끝난 PTY는 따로 최근 16개, 4.5). 오래 켜 두면 IDE에서 띄웠다 끝낸 세션이 끝없이 쌓이기 때문이다 (13장 결정 기록).
 - 상태 전환은 `pitwall-core`의 한 곳(상태 머신 모듈)에서만 일어난다. 테스트로 전환표를 고정한다.
 
 ---
@@ -205,7 +206,7 @@ curl 대신 자체 서브커맨드를 쓴다. Windows와 macOS에서 똑같이 �
 | hook | 사용하는 필드 | 처리 |
 |---|---|---|
 | `SessionStart` | `session_id`, `cwd`, `source`(`startup`/`resume`/`clear`/`compact`/`fork`), `model`(없을 수 있음) | 세션 등록. `cwd`로 프로젝트와 workspace 매칭. 상태 `starting` |
-| `UserPromptSubmit` | `session_id`, `prompt` | 상태 `working`, 마지막 지시 저장 |
+| `UserPromptSubmit` | `session_id`, `prompt` | 상태 `working`, 마지막 지시 저장. 앞 300자까지만 남긴다(넘으면 끝에 `…`, 13장 결정 기록) |
 | `PreToolUse` | `session_id`, `tool_name`, `tool_input` | 상태 `working`, "현재 작업" 표시 (예: `Bash: ./gradlew test`). 서버에서 디바운스 |
 | `PostToolUse` | `session_id`, `tool_name` | "현재 작업" 표시를 지운다 (도구 실행이 끝났다는 뜻). 별도 활동 로그는 M1에 두지 않는다 (13장 결정 기록) |
 | `Notification` | `session_id`, `message`, `title`(선택), `notification_type` | `notification_type`으로 판별 (2.1). 알림 발송 |
@@ -260,6 +261,7 @@ Claude Code ─▶ pitwall hook PermissionRequest ─▶ POST /hooks/PermissionR
   - 전달: `pitwall hook`은 hook JSON 본문을 건드리지 않고 HTTP 헤더 `X-Pitwall-Session-Tag: <uuid>`로 보낸다. 서버는 uuid로 읽히지 않거나 모르는 tag는 무시한다 (observed로 처리).
   - 묶기 전 id: spawn 직후에는 Claude `session_id`를 아직 모르므로 세션 id를 tag 문자열로 둔다. 첫 hook에서 id를 `session_id`로 바꾸고 `session.removed`(옛 id)와 `session.upserted`(새 id)를 보낸다. 클라이언트는 `origin.tag`로 같은 세션임을 안다.
   - 다시 묶기: 묶인 세션이 끝난 상태(`/clear` 뒤의 `SessionEnd` 등)에서 같은 tag로 새 `session_id`가 오면 그 id로 다시 묶는다. 묶인 세션이 살아 있는데 다른 `session_id`가 같은 tag로 오면(세션 안에서 띄운 하위 claude가 env를 물려받은 경우) 그 hook은 observed로 처리한다.
+  - `/clear` 순서 뒤바뀜: `/clear`의 새 `SessionStart`(`source`가 `clear`)는 hook마다 따로 보내므로 앞 세션의 `SessionEnd`보다 먼저 도착할 수 있다. 그래서 `source`가 `clear`인 `SessionStart`는 묶인 세션이 살아 있어도 그 id로 다시 묶는다. 옮긴 뒤 같은 tag로 오는 옛 `session_id`의 hook(늦게 온 `SessionEnd` 등)은 버린다(서버가 켜져 있는 동안 최근 64개 기억). 결과는 순서대로 왔을 때와 같다. 옛 id의 `SessionStart`(`/resume`으로 돌아온 경우)는 버리지 않고 위 규칙대로 다시 묶는다.
   - 지운 owned 세션의 tag (#72): 보드에서 지운(dismiss) owned 세션의 tag는 서버가 켜져 있는 동안 기억한다(최근 64개). 그 tag를 단 hook이 오면 세션을 새로 만들지 않고 버린다. 중지 직후 앱이 바로 지운 뒤에도 늦게 도착한 `Stop`/`SessionEnd`(또는 살아남은 프로세스의 hook)가 observed 세션으로 다시 생겨 "pitwall 밖에서 시작한 세션" 탭이 뜨던 문제를 막는다. tag 없는 hook과 기억하지 않은 tag(서버 재시작 뒤 등)는 지금처럼 observed로 처리한다.
   - `pty.*` 메시지의 `session_id`는 현재 id와 tag 문자열 둘 다 받는다 (id가 바뀌는 사이의 경합 방지). `pty.output`은 보낼 때의 현재 id를 쓴다.
 - Windows ConPTY 시작 질의: ConPTY는 시작할 때 커서 위치 질의(`ESC[6n`)를 보내고 답이 올 때까지 프로세스를 멈춘다. 브라우저가 붙지 않아도 claude가 시작되도록, 첫 출력이 이 질의로 시작하면 서버가 떼어 내고 `ESC[1;1R`로 답한다. 이것 말고는 출력을 해석하지 않는다.
@@ -478,7 +480,7 @@ enum PendingRequest {
 ### 6.2 WebSocket `/ws`
 서버 → 클라이언트:
 - `session.upserted` (세션 전체 스냅샷)
-- `session.removed` `{ session_id }` (owned 세션 id 바뀜, spawn 실패, 끝난 세션 지우기)
+- `session.removed` `{ session_id }` (owned 세션 id 바뀜, spawn 실패, 끝난 세션 지우기, 끝난 observed 세션이 30개를 넘어 오래된 것 빼기)
 - `request.created` `{ session_id, request_id, tool_name, summary }` (보드에서 답할 수 있는 권한 요청만)
 - `request.resolved` `{ session_id, request_id, resolution }`. `resolution`: `allow`, `deny`, `cleared`(터미널 응답·중지·종료·새 요청으로 정리), `timed_out`(타임아웃 또는 hook 연결 끊김. 터미널로 넘어감)
 - `memory.changed` `{ project_id, path }`
@@ -1278,6 +1280,9 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-12-01 | owned 세션은 `CLAUDE_CODE_NO_FLICKER=1`로 fullscreen 렌더러를 켜고 띄운다. 이미 그 변수가 있으면 따른다(끄는 방법) | 사용자 요청("처음 켜질 때 tui fullscreen 켜진 상태로"). 공식 문서(code.claude.com/docs/en/fullscreen)에 있는 실행별 방법이라 사용자 `settings.json`을 고치지 않는다. `--settings '{"tui":"fullscreen"}'`는 `tui`를 받는지 문서로 확인하지 못했고, `claude.cmd`면 `"`·`{`를 cmd.exe가 다시 해석한다. 남은 일: 링버퍼에서 대체 화면 진입 시퀀스가 밀려나면 다시 붙을 때 화면이 깨질 수 있고, ConPTY 잔상(`CLAUDE_CODE_ALT_SCREEN_FULL_REPAINT`)과 앱 `xterm2`의 마우스 전달은 따로 확인한다 |
 | 2026-12-01 | 코드 서명 없이 릴리스한다. SignPath 서명 단계는 지우지 않고 꺼 둔다(저장소 변수 없음) | SignPath Foundation이 공개 지표(별·외부 언급·기여자) 부족으로 거절했다. 사용자 결정("서명없이 가야할꺼같네"). 유료 구독은 쓰지 않는다. 업데이트가 중간에 멈추는 문제는 M6.8에서 서명과 상관없이 고쳤고, 서명이 줄여 주는 건 평판 기반 차단뿐이다. 알려지면 다시 신청한다 |
 | 2026-12-01 | 지운 owned 세션의 tag를 서버가 켜져 있는 동안 기억해(최근 64개) 그 tag의 늦은 hook을 버린다. 프로세스 트리 종료 코드는 더하지 않는다 | #72 사용자 보고: 세션을 닫자 "pitwall 밖에서 시작한 세션" 탭이 떴다. 중지는 상태를 먼저 `stopped`로 바꾸고 앱이 바로 지우므로, 그 뒤에 오는 같은 tag의 hook이 모르는 `session_id`로 observed 세션을 새로 만들었다. 모르는 tag 전체를 버리면 서버 재시작 뒤 owned 세션을 다시 잡는 길이 막혀서 지운 tag만 고른다. 이슈에 적힌 "`cmd.exe`만 죽고 `node`가 남는다"는 가설은 테스트(cmd.exe 아래 ping)로 재현되지 않았다. ConPTY를 닫으면 손자 프로세스도 끝나므로 `taskkill`·Job Object는 더하지 않고 회귀 테스트만 둔다 |
+| 2026-12-01 | 마지막 지시(`last_prompt`)는 앞 300자까지만 저장한다(글자 단위, 넘으면 `…`) | 리뷰 지적: 프롬프트 전체를 저장하고 세션 upsert마다 모든 클라이언트로 보냈다. 붙여 넣은 긴 로그·파일 내용이면 도구를 쓸 때마다 큰 메시지가 나간다. 카드는 한두 줄만 보이므로 앞부분이면 충분하다. 자르는 곳은 `hooks`의 이벤트 변환이고, 도구 요약(120자)과 같은 방식이다 |
+| 2026-12-01 | 끝난 observed 세션은 서버가 최근 30개만 남기고, 넘으면 오래된 것부터 빼며 `session.removed`를 보낸다. owned 세션은 이 상한에 들지 않는다 | 리뷰 지적: 끝난 observed 세션은 사용자가 지우기 전에는 없어지지 않아, 오래 켜 두면 서버 메모리와 첫 목록(`GET /api/sessions`)이 끝없이 커진다. 사용자 결정: "최근 N개만 보존". 끝난 PTY 상한(16개, M6.7)과 같은 방식이다. owned 세션은 PTY와 함께 앱이 지우므로 따로 세지 않는다 |
+| 2026-12-01 | `source`가 `clear`인 `SessionStart`는 같은 tag의 묶인 세션이 살아 있어도 다시 묶고, 옮긴 뒤 옛 `session_id`의 늦은 hook은 버린다 | 리뷰 지적(추정): hook은 이벤트마다 따로 보내 순서가 보장되지 않는다. `/clear`의 새 `SessionStart`가 앞 세션의 `SessionEnd`보다 먼저 오면 묶인 세션이 아직 살아 있어 새 세션이 observed로 생기고, owned 카드는 끝나 PTY를 잃었다. `source = clear`는 세션 안에서 새로 띄운 하위 claude(`startup`)와 구별되므로 "살아 있으면 observed" 규칙(2026-11-14)은 그대로 둔다. 하위 claude 안에서 `/clear`하면 owned 카드를 가져가는 경우가 남지만 드물다. `resume`은 하위 `claude --resume`과 구별되지 않아 넣지 않는다 |
 | 2026-12-01 | 펫 설정을 사이드바 footer의 빠른 패널로 옮기고 설정 창 펫 칸을 없앤다 | 사용자 요청("orca 처럼 밑에 footer 쪽에 pet 설정 바로 할수있게 하고싶은데"). 펫 그림은 클릭 통과 유지 |
 | 2026-12-01 | 앱 다크 테마를 Dracula 색으로 바꾼다(웹은 그대로). 상태 `starting`의 이름을 "준비됨"으로 바꾸고 cyan `ready` 색을 따로 준다 | 사용자 요청: 다크가 너무 어둡고, 시작 중과 작업 중이 둘 다 보라라 구별이 안 된다. `starting`은 첫 지시를 기다리는 상태라 일하는 중처럼 보이면 안 된다 |
 | 2026-12-01 | 설정 창을 묶음 카드·칸 설명·강조된 선택 표시로 개편하고 760×540으로 키운다 | 사용자 요청: 설정 창이 밋밋하고 일반 칸에 줄이 구분 없이 이어진다 |
