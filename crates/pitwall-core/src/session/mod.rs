@@ -122,6 +122,11 @@ pub enum SessionEvent {
         message: String,
     },
     Stopped,
+    /// Stop인데 백그라운드 작업(셸·하위 에이전트 등)이 아직 돈다. 끝나면 Claude가 스스로 다시 일한다
+    /// (DESIGN.md 4.3). `tasks`는 그 개수.
+    WaitingOnBackground {
+        tasks: usize,
+    },
     Ended,
     /// owned 프로세스가 끝남. exit code 0이면 success.
     ProcessExited {

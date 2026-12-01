@@ -7,12 +7,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/update/release.dart';
 import 'package:pitwall_app/update/version.dart';
 
-String release(String tag, {List<String> assets = const [releaseAsset, '$releaseAsset.sha256']}) => jsonEncode({
-  'tag_name': tag,
-  'assets': [
-    for (final a in assets) {'name': a, 'browser_download_url': 'https://example.invalid/$a'},
-  ],
-});
+String release(String tag, {List<String> assets = const [releaseAsset, '$releaseAsset.sha256'], String? base}) =>
+    jsonEncode({
+      'tag_name': tag,
+      'assets': [
+        for (final a in assets)
+          {
+            'name': a,
+            'browser_download_url': '${base ?? 'https://github.com/lima1016/pitwall/releases/download/$tag'}/$a',
+          },
+      ],
+    });
 
 void main() {
   final current = ReleaseVersion.parse('0.2.1')!;
@@ -21,7 +26,17 @@ void main() {
     test('태그는 정확히 v<정수>.<정수>.<정수>만 받는다', () {
       expect(ReleaseVersion.parseTag('v1.2.3')?.tag, 'v1.2.3');
       expect(ReleaseVersion.parseTag('v10.0.12')?.tag, 'v10.0.12');
-      for (final bad in ['1.2.3', 'v1.2', 'v1.2.3-rc1', 'v1.2.3 ', ' v1.2.3', 'v1.2.3&calc', 'v01.2.3x', 'V1.2.3', '']) {
+      for (final bad in [
+        '1.2.3',
+        'v1.2',
+        'v1.2.3-rc1',
+        'v1.2.3 ',
+        ' v1.2.3',
+        'v1.2.3&calc',
+        'v01.2.3x',
+        'V1.2.3',
+        '',
+      ]) {
         expect(ReleaseVersion.parseTag(bad), isNull, reason: bad);
       }
     });
@@ -50,6 +65,26 @@ void main() {
       final r = interpretRelease(200, release('v0.3.0'), current);
       expect(r, isA<UpdateAvailable>());
       expect((r as UpdateAvailable).version.tag, 'v0.3.0');
+      expect(
+        r.zipUrl.toString(),
+        'https://github.com/lima1016/pitwall/releases/download/v0.3.0/pitwall-windows-x64.zip',
+      );
+      expect(r.sumUrl.toString(), '${r.zipUrl}.sha256');
+    });
+
+    test('.sha256 자산이 없으면 앱에서 설치하지 않는다(최신으로 본다)', () {
+      expect(interpretRelease(200, release('v0.3.0', assets: [releaseAsset]), current), isA<UpToDate>());
+    });
+
+    test('자산 주소가 이 저장소·이 태그·https가 아니면 받지 않는다', () {
+      for (final base in [
+        'https://github.com/someone/pitwall/releases/download/v0.3.0',
+        'https://github.com/lima1016/pitwall/releases/download/v0.2.9',
+        'http://github.com/lima1016/pitwall/releases/download/v0.3.0',
+        'https://evil.example/lima1016/pitwall/releases/download/v0.3.0',
+      ]) {
+        expect(interpretRelease(200, release('v0.3.0', base: base), current), isA<UpToDate>(), reason: base);
+      }
     });
 
     test('같거나 낮으면 최신', () {
@@ -110,24 +145,22 @@ void main() {
     });
   });
 
-  test('실행 인자와 환경 변수', () {
-    final l = updateLaunch(ReleaseVersion.parseTag('v0.3.0')!, r'C:\Users\me\AppData\Local\Programs\pitwall');
-    expect(l.exe, 'cmd.exe');
-    expect(l.args, [
-      '/c',
-      'start',
-      'pitwall update',
-      'powershell.exe',
-      '-NoProfile',
-      '-ExecutionPolicy',
-      'Bypass',
-      '-Command',
-      'irm https://raw.githubusercontent.com/lima1016/pitwall/v0.3.0/install.ps1 | iex',
-    ]);
-    expect(l.environment, {
-      'PITWALL_VERSION': 'v0.3.0',
-      'PITWALL_INSTALL_DIR': r'C:\Users\me\AppData\Local\Programs\pitwall',
-      'PITWALL_UPDATE': '1',
-    });
+  test('작업 폴더는 설치 폴더 옆 .update', () {
+    expect(updateWorkDir(r'C:\Programs\pitwall'), r'C:\Programs\pitwall.update');
+    expect(updateWorkDir(r'C:\Programs\pitwall\'), r'C:\Programs\pitwall.update');
+    expect(updateWorkDir('/opt/pitwall/'), '/opt/pitwall.update');
+  });
+
+  test('교체 도우미 실행: PowerShell·cmd 없이 apply.exe update-apply', () {
+    final sep = Platform.pathSeparator;
+    final l = updateLaunch(r'C:\Programs\pitwall', ReleaseVersion.parse('0.3.0'));
+    expect(
+      l.exe,
+      r'C:\Programs\pitwall.update'
+      '${sep}apply.exe',
+    );
+    expect(l.args, ['update-apply', '--target', r'C:\Programs\pitwall', '--version', '0.3.0']);
+    expect(l.workingDirectory, r'C:\Programs\pitwall.update');
+    expect(updateLaunch(r'C:\Programs\pitwall', null).args, ['update-apply', '--target', r'C:\Programs\pitwall']);
   });
 }

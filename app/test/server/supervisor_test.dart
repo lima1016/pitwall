@@ -106,15 +106,14 @@ void main() {
     return p;
   }
 
-  ServerSupervisor make({LocateResult? locate, Duration startTimeout = const Duration(seconds: 5)}) =>
-      ServerSupervisor(
-        loadRuntime: () => readRuntimeFile(rtFile),
-        locate: () => locate ?? const ExeFound(exe, ExeSource.besideApp),
-        ops: ops,
-        startTimeout: startTimeout,
-        pollEvery: const Duration(milliseconds: 20),
-        aliveCheckEvery: const Duration(milliseconds: 40),
-      );
+  ServerSupervisor make({LocateResult? locate, Duration startTimeout = const Duration(seconds: 5)}) => ServerSupervisor(
+    loadRuntime: () => readRuntimeFile(rtFile),
+    locate: () => locate ?? const ExeFound(exe, ExeSource.besideApp),
+    ops: ops,
+    startTimeout: startTimeout,
+    pollEvery: const Duration(milliseconds: 20),
+    aliveCheckEvery: const Duration(milliseconds: 40),
+  );
 
   /// 실행되면 잠시 뒤 가짜 서버 주소로 runtime.json을 쓴다.
   void serverWritesRuntimeOnStart({Duration after = const Duration(milliseconds: 60)}) {
@@ -361,6 +360,31 @@ void main() {
       final s = await owned();
       server.healthPid = 5555;
       expect(await s.handleExit(asker([], ExitChoice.cancel)), isTrue);
+      expect(ops.killed, isEmpty);
+    });
+  });
+
+  group('stopForUpdate', () {
+    test('앱이 띄우지 않은 서버도 health pid와 이미지가 맞으면 끈다', () async {
+      writeRuntime(port: server.port);
+      ops.images[4242] = 'pitwall.exe';
+      expect(await make().stopForUpdate(), isTrue);
+      expect(ops.killed, [4242]);
+    });
+
+    test('이미지가 pitwall.exe가 아니거나 pid가 다르면 끄지 않는다', () async {
+      writeRuntime(port: server.port);
+      ops.images[4242] = 'notepad.exe';
+      expect(await make().stopForUpdate(), isFalse);
+      ops.images[4242] = 'pitwall.exe';
+      server.healthPid = 5555;
+      expect(await make().stopForUpdate(), isFalse);
+      expect(ops.killed, isEmpty);
+    });
+
+    test('서버가 없으면 아무것도 하지 않는다', () async {
+      writeRuntime(port: await deadPort());
+      expect(await make().stopForUpdate(), isFalse);
       expect(ops.killed, isEmpty);
     });
   });

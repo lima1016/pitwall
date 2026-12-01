@@ -51,7 +51,7 @@ class EnStrings extends Strings {
   final boardEmptyTitle = 'No sessions yet';
   @override
   final boardEmpty =
-      'Start a new session from pitwall. To make Claude Code started in any terminal show up here too, install the hook once.';
+      'Start a new session from pitwall. Once Claude Code is connected, sessions started in any terminal show up here too.';
   @override
   final boardEmptyFilteredTitle = 'Nothing in this project yet';
   @override
@@ -71,7 +71,7 @@ class EnStrings extends Strings {
   final originObserved = 'Started outside pitwall';
 
   @override
-  final detailBack = 'All sessions';
+  final focusNewTab = 'New session (start in the main folder)';
   @override
   final detailWorkspace = 'Workspace';
   @override
@@ -144,8 +144,7 @@ class EnStrings extends Strings {
   @override
   final permSending = 'Sending…';
   @override
-  final permGone =
-      'This request was already answered or handed to the terminal. If it is still asking, answer there.';
+  final permGone = 'This request was already answered or handed to the terminal. If it is still asking, answer there.';
   @override
   String permFailed(String m) => 'Could not send the answer: $m';
 
@@ -181,6 +180,60 @@ class EnStrings extends Strings {
   final rpUnclassified = 'Worktrees are shown only for sessions in a registered project.';
   @override
   String rpLoadFailed(String m) => 'Could not read worktrees: $m';
+  @override
+  final hooksCardTitle = 'Connect Claude Code';
+  @override
+  final hooksCardTitleOutdated = 'Reconnect Claude Code';
+  @override
+  final hooksCardBody =
+      'To get session status and permission requests, add the pitwall hooks to your Claude Code settings once. Your settings are backed up and nothing else is changed.';
+  @override
+  final hooksCardOutdated = 'The pitwall executable moved, so the hook paths need updating.';
+  @override
+  final hooksConnect = 'Connect';
+  @override
+  final hooksPreviewTitle = 'Add hooks to Claude Code settings';
+  @override
+  final hooksPreviewFile = 'Settings file';
+  @override
+  final hooksPreviewChanges = 'Hooks to add or update';
+  @override
+  final hooksAdd = 'Add';
+  @override
+  final hooksUpdatePath = 'Update path';
+  @override
+  final hooksBackupNote = 'The current file is backed up as settings.json.pitwall-backup-<time>.';
+  @override
+  final hooksNewFile = 'The settings file does not exist yet and will be created.';
+  @override
+  final hooksNoChanges = 'Nothing to change. Already connected.';
+  @override
+  final hooksDone = 'Connected. Restart any claude sessions that are already open to pick this up.';
+  @override
+  String hooksBackupAt(String path) => 'Backup: $path';
+  @override
+  String hooksFailed(String m) => 'Could not change the Claude Code settings: $m';
+  @override
+  final settingsClaude = 'Claude Code';
+  @override
+  final hooksSettingsHint = 'Hooks that report session status and permission requests';
+  @override
+  final hooksStateInstalled = 'Connected';
+  @override
+  final hooksStateMissing = 'Not connected';
+  @override
+  final hooksStateOutdated = 'Needs reconnecting';
+  @override
+  final hooksStateUnknown = 'Unknown';
+  @override
+  final hooksReconnect = 'Reconnect';
+  @override
+  final hooksDisconnect = 'Disconnect';
+  @override
+  final hooksDisconnectConfirm =
+      'This removes only the pitwall hooks from your Claude Code settings. Other hooks and settings stay as they are. Remove them?';
+  @override
+  final hooksDisconnected = 'Disconnected. Restart any claude sessions that are already open to pick this up.';
   @override
   String dismissFailed(String m) => 'Could not remove the session: $m';
   @override
@@ -765,11 +818,47 @@ class EnStrings extends Strings {
   final updateConfirmTitle = 'Update';
   @override
   String updateConfirmBody(String tag) =>
-      'pitwall will close and install $tag. An installer window opens, and pitwall starts again when it finishes.';
+      'pitwall will download and verify $tag, then close and swap it in. pitwall starts again when it finishes.';
   @override
   String updateSessionsEnd(int n) => _plural(n, '1 running session will end', '$n running sessions will end');
   @override
-  final updateLaunchFailed = 'Could not open the installer';
+  String updateDownloading(int percent) => 'Downloading… $percent%';
+  @override
+  final updatePreparing = 'Preparing…';
+  @override
+  String updateInstallFailed(String reason) => 'Could not prepare the update: $reason';
+  @override
+  final updateFailDownload = 'download failed';
+  @override
+  final updateFailChecksum = 'the sha256 check did not match';
+  @override
+  final updateFailArchive = 'the zip file is not valid';
+  @override
+  final updateFailFiles = 'could not prepare the files';
+  @override
+  final updateFailLaunch = 'could not start the update helper';
+  @override
+  final updateFailZipHint = 'If your network blocks it, use "Install from zip" below';
+  @override
+  final updateZipTitle = 'Install from zip';
+  @override
+  final updateZipHint = 'Download pitwall-windows-x64.zip from github.com/lima1016/pitwall/releases and pick it';
+  @override
+  final updateZipPick = 'Choose zip…';
+  @override
+  final updateZipFilter = 'pitwall zip';
+  @override
+  String updateZipConfirmBody(String name, {required bool verified}) => verified
+      ? 'pitwall will install from $name, then close, swap it in and start again.'
+      : 'pitwall will install from $name, then close, swap it in and start again. There is no .sha256 file next to it, so its contents are not verified.';
+  @override
+  String updateDone(String tag) => 'Updated to $tag';
+  @override
+  final updateNotFinished = 'The last update did not finish';
+  @override
+  final updateNotFinishedInUse = 'Another program was using the install folder. The previous version is still in use';
+  @override
+  final updateNotFinishedOther = 'The previous version is still in use. Try again, or install from a zip file';
   @override
   String connLive(String address) => 'Live · $address';
   @override

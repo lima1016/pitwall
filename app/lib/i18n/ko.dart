@@ -46,7 +46,7 @@ class KoStrings extends Strings {
   @override
   final boardEmptyTitle = '아직 세션이 없습니다';
   @override
-  final boardEmpty = 'pitwall에서 새 세션을 시작하세요. 아무 터미널에서 띄운 Claude Code도 여기에 나타나게 하려면 hook을 한 번 설치합니다.';
+  final boardEmpty = 'pitwall에서 새 세션을 시작하세요. Claude Code를 연결해 두면 아무 터미널에서 띄운 세션도 여기에 나타납니다.';
   @override
   final boardEmptyFilteredTitle = '이 프로젝트에는 아직 없습니다';
   @override
@@ -66,7 +66,7 @@ class KoStrings extends Strings {
   final originObserved = 'pitwall 밖에서 시작';
 
   @override
-  final detailBack = '전체 보기';
+  final focusNewTab = '새 세션 (메인 폴더에서 바로 시작)';
   @override
   final detailWorkspace = '작업 위치';
   @override
@@ -173,6 +173,58 @@ class KoStrings extends Strings {
   final rpUnclassified = '등록된 프로젝트의 세션만 worktree를 볼 수 있습니다.';
   @override
   String rpLoadFailed(String m) => 'worktree 목록을 읽지 못했습니다: $m';
+  @override
+  final hooksCardTitle = 'Claude Code 연결하기';
+  @override
+  final hooksCardTitleOutdated = 'Claude Code 연결 다시 하기';
+  @override
+  final hooksCardBody = '세션 상태와 권한 요청을 받으려면 Claude Code 설정에 pitwall hook을 한 번 추가해야 합니다. 기존 설정은 백업하고 다른 항목은 바꾸지 않습니다.';
+  @override
+  final hooksCardOutdated = 'pitwall 실행 파일 위치가 바뀌어 hook 경로를 고쳐야 합니다.';
+  @override
+  final hooksConnect = '연결하기';
+  @override
+  final hooksPreviewTitle = 'Claude Code 설정에 hook 추가';
+  @override
+  final hooksPreviewFile = '설정 파일';
+  @override
+  final hooksPreviewChanges = '추가·변경될 hook';
+  @override
+  final hooksAdd = '추가';
+  @override
+  final hooksUpdatePath = '경로 변경';
+  @override
+  final hooksBackupNote = '기존 파일은 settings.json.pitwall-backup-<시각>으로 백업합니다.';
+  @override
+  final hooksNewFile = '설정 파일이 없어 새로 만듭니다.';
+  @override
+  final hooksNoChanges = '바꿀 것이 없습니다. 이미 연결되어 있습니다.';
+  @override
+  final hooksDone = '연결했습니다. 이미 열려 있는 claude 세션은 다시 시작해야 반영됩니다.';
+  @override
+  String hooksBackupAt(String path) => '백업: $path';
+  @override
+  String hooksFailed(String m) => 'Claude Code 설정을 바꾸지 못했습니다: $m';
+  @override
+  final settingsClaude = 'Claude Code';
+  @override
+  final hooksSettingsHint = '세션 상태와 권한 요청을 받는 hook';
+  @override
+  final hooksStateInstalled = '연결됨';
+  @override
+  final hooksStateMissing = '연결 안 됨';
+  @override
+  final hooksStateOutdated = '다시 연결 필요';
+  @override
+  final hooksStateUnknown = '확인할 수 없음';
+  @override
+  final hooksReconnect = '다시 연결';
+  @override
+  final hooksDisconnect = '연결 해제';
+  @override
+  final hooksDisconnectConfirm = 'Claude Code 설정에서 pitwall hook만 지웁니다. 다른 hook과 설정은 그대로입니다. 지울까요?';
+  @override
+  final hooksDisconnected = '연결을 해제했습니다. 이미 열려 있는 claude 세션은 다시 시작해야 반영됩니다.';
   @override
   String dismissFailed(String m) => '세션을 지우지 못했습니다: $m';
   @override
@@ -375,8 +427,7 @@ class KoStrings extends Strings {
   @override
   final costNote = '(API 환산, 참고용)';
   @override
-  final costNoteTip =
-      'Claude Code가 API로 썼다면 이만큼이라고 계산해 로그에 남긴 환산값입니다. 정액제에서 실제로 청구되는 금액이 아닙니다.';
+  final costNoteTip = 'Claude Code가 API로 썼다면 이만큼이라고 계산해 로그에 남긴 환산값입니다. 정액제에서 실제로 청구되는 금액이 아닙니다.';
   @override
   final tokenInput = '입력';
   @override
@@ -484,8 +535,7 @@ class KoStrings extends Strings {
   @override
   final memoryDiscard = '버리기';
   @override
-  final memoryConflict =
-      '편집을 시작한 뒤 다른 곳에서 이 파일이 바뀌었습니다. 내 수정은 편집 칸에 그대로 있습니다. 아래 최신 내용과 비교해서 고르세요.';
+  final memoryConflict = '편집을 시작한 뒤 다른 곳에서 이 파일이 바뀌었습니다. 내 수정은 편집 칸에 그대로 있습니다. 아래 최신 내용과 비교해서 고르세요.';
   @override
   final memoryConflictDeleted = '편집을 시작한 뒤 다른 곳에서 이 파일이 지워졌습니다. 내 수정은 편집 칸에 그대로 있습니다.';
   @override
@@ -746,11 +796,47 @@ class KoStrings extends Strings {
   @override
   final updateConfirmTitle = '업데이트';
   @override
-  String updateConfirmBody(String tag) => 'pitwall을 닫고 $tag 버전을 설치합니다. 설치 창이 열리고 끝나면 pitwall이 다시 켜집니다.';
+  String updateConfirmBody(String tag) => '$tag 버전을 내려받아 확인한 뒤 pitwall을 닫고 바꿉니다. 끝나면 pitwall이 다시 켜집니다.';
   @override
   String updateSessionsEnd(int n) => '실행 중인 세션 $n개가 끝납니다';
   @override
-  final updateLaunchFailed = '설치 창을 열지 못했습니다';
+  String updateDownloading(int percent) => '내려받는 중… $percent%';
+  @override
+  final updatePreparing = '준비 중…';
+  @override
+  String updateInstallFailed(String reason) => '업데이트를 준비하지 못했습니다: $reason';
+  @override
+  final updateFailDownload = '내려받지 못했습니다';
+  @override
+  final updateFailChecksum = '파일 확인(sha256)이 맞지 않습니다';
+  @override
+  final updateFailArchive = 'zip 파일이 올바르지 않습니다';
+  @override
+  final updateFailFiles = '설치 파일을 준비하지 못했습니다';
+  @override
+  final updateFailLaunch = '교체 도우미를 실행하지 못했습니다';
+  @override
+  final updateFailZipHint = '네트워크가 막혀 있으면 아래 "zip 파일로 설치"를 쓸 수 있습니다';
+  @override
+  final updateZipTitle = 'zip 파일로 설치';
+  @override
+  final updateZipHint = 'github.com/lima1016/pitwall/releases에서 pitwall-windows-x64.zip을 받아 고릅니다';
+  @override
+  final updateZipPick = 'zip 고르기…';
+  @override
+  final updateZipFilter = 'pitwall zip';
+  @override
+  String updateZipConfirmBody(String name, {required bool verified}) => verified
+      ? '$name 파일로 설치합니다. pitwall을 닫고 바꾼 뒤 다시 켭니다.'
+      : '$name 파일로 설치합니다. pitwall을 닫고 바꾼 뒤 다시 켭니다. 옆에 .sha256 파일이 없어 내용을 확인하지 않습니다.';
+  @override
+  String updateDone(String tag) => '$tag 버전으로 업데이트했습니다';
+  @override
+  final updateNotFinished = '지난 업데이트를 마치지 못했습니다';
+  @override
+  final updateNotFinishedInUse = '설치 폴더를 쓰는 프로그램이 있어 바꾸지 못했습니다. 이전 버전을 그대로 씁니다';
+  @override
+  final updateNotFinishedOther = '이전 버전을 그대로 씁니다. 다시 시도하거나 zip 파일로 설치할 수 있습니다';
   @override
   String connLive(String address) => '실시간 · $address';
   @override

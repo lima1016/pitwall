@@ -68,7 +68,7 @@ abstract class Strings {
   String get cardNoBranch;
   String get originObserved;
 
-  String get detailBack;
+  String get focusNewTab;
   String get detailWorkspace;
   String get detailBranch;
   String get detailProject;
@@ -133,6 +133,34 @@ abstract class Strings {
   String get rpExpand;
   String get rpUnclassified;
   String rpLoadFailed(String m);
+
+  // Claude Code hook 연결 (DESIGN.md 8.1 "Claude Code 연결 카드", #40)
+  String get hooksCardTitle;
+  String get hooksCardTitleOutdated;
+  String get hooksCardBody;
+  String get hooksCardOutdated;
+  String get hooksConnect;
+  String get hooksPreviewTitle;
+  String get hooksPreviewFile;
+  String get hooksPreviewChanges;
+  String get hooksAdd;
+  String get hooksUpdatePath;
+  String get hooksBackupNote;
+  String get hooksNewFile;
+  String get hooksNoChanges;
+  String get hooksDone;
+  String hooksBackupAt(String path);
+  String hooksFailed(String m);
+  String get settingsClaude;
+  String get hooksSettingsHint;
+  String get hooksStateInstalled;
+  String get hooksStateMissing;
+  String get hooksStateOutdated;
+  String get hooksStateUnknown;
+  String get hooksReconnect;
+  String get hooksDisconnect;
+  String get hooksDisconnectConfirm;
+  String get hooksDisconnected;
   String get notConnected;
   String get errorClose;
 
@@ -374,6 +402,7 @@ abstract class Strings {
   String get petMoodWorking;
   String get petMoodWaiting;
   String get petMoodDone;
+
   /// 상한(20MB 고정, #31)을 넘은 SVG.
   String petErrTooLarge(String limit);
   String get petErrNotUtf8;
@@ -442,7 +471,25 @@ abstract class Strings {
   String get updateConfirmTitle;
   String updateConfirmBody(String tag);
   String updateSessionsEnd(int n);
-  String get updateLaunchFailed;
+  // 업데이트 준비·zip 설치·지난 결과 (DESIGN.md M6.8)
+  String updateDownloading(int percent);
+  String get updatePreparing;
+  String updateInstallFailed(String reason);
+  String get updateFailDownload;
+  String get updateFailChecksum;
+  String get updateFailArchive;
+  String get updateFailFiles;
+  String get updateFailLaunch;
+  String get updateFailZipHint;
+  String get updateZipTitle;
+  String get updateZipHint;
+  String get updateZipPick;
+  String get updateZipFilter;
+  String updateZipConfirmBody(String name, {required bool verified});
+  String updateDone(String tag);
+  String get updateNotFinished;
+  String get updateNotFinishedInUse;
+  String get updateNotFinishedOther;
   // 사이드바
   String connLive(String address);
   // 보드
