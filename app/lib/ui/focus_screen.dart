@@ -464,11 +464,6 @@ class _FocusTabs extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    // 작업 폴더가 같은 탭끼리는 이름("폴더 · id 8자")만으로 구별이 어려워 마지막 지시 앞부분을 이름 뒤에 흐리게 붙인다.
-    final seen = <String>{}, dup = <String>{};
-    for (final s in sessions) {
-      if (!seen.add(s.workspace)) dup.add(s.workspace);
-    }
     return Container(
       height: 41,
       padding: const EdgeInsets.symmetric(horizontal: S.s3),
@@ -491,7 +486,6 @@ class _FocusTabs extends StatelessWidget {
                         _Tab(
                           session: s,
                           unseen: unseen(s),
-                          showHint: dup.contains(s.workspace),
                           current: s.key == current,
                           open: open.contains(s.key),
                           canSplit: canSplit,
@@ -713,7 +707,6 @@ String _closeTip(Session s) => s.canStop ? L.sessionStop : (s.status.isFinished 
 class _Tab extends StatefulWidget {
   const _Tab({
     required this.session,
-    this.showHint = false,
     this.unseen = false,
     required this.current,
     required this.open,
@@ -724,9 +717,6 @@ class _Tab extends StatefulWidget {
   });
   final Session session;
   final bool current;
-
-  /// 이름 뒤에 마지막 지시 앞부분을 붙인다 (작업 폴더가 같은 탭이 있을 때).
-  final bool showHint;
 
   /// 끝났는데 아직 열어 보지 않았다.
   final bool unseen;
@@ -816,8 +806,8 @@ class _TabState extends State<_Tab> {
             ),
           )
         : const SizedBox(width: closeSize, height: closeSize);
+    // 마지막 지시는 탭에 늘 보이지 않고 툴팁에만 둔다 (2026-12-01 사용자 요청, DESIGN.md 8.1 "세션 구별").
     final prompt = promptSnippet(s.lastPrompt);
-    final short = widget.showHint ? promptSnippet(s.lastPrompt, max: 24) : null;
     final tab = Tooltip(
       message: [s.name, ?prompt, L.status(s.status)].join('\n'),
       waitDuration: const Duration(milliseconds: 600),
@@ -835,8 +825,16 @@ class _TabState extends State<_Tab> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              // 끝난 상태는 체크·오류·정지 모양으로 (색만으로 구분하지 않는다).
-              StatusGlyph(s.status, size: 12),
+              // 작업 중이면 보드 카드처럼 도는 고리(공유 시계라 탭이 많아도 가볍다). 끝난 상태는 체크·오류·정지 모양
+              // (색만으로 구분하지 않는다).
+              if (s.status == Status.working)
+                SizedBox.square(
+                  key: ValueKey('focus-tab-spinner-${s.key}'),
+                  dimension: 12,
+                  child: Center(child: RunSpinner(color: p.run, size: 10)),
+                )
+              else
+                StatusGlyph(s.status, size: 12),
               const SizedBox(width: S.s1 + 2),
               ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 220),
@@ -854,19 +852,6 @@ class _TabState extends State<_Tab> {
               if (widget.unseen) ...[
                 const SizedBox(width: S.s1 + 1),
                 UnseenDot(key: ValueKey('unseen-tab-${s.key}')),
-              ],
-              if (short != null) ...[
-                const SizedBox(width: S.s1 + 2),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 160),
-                  child: Text(
-                    short,
-                    key: ValueKey('focus-tab-prompt-${s.key}'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: F.text(size: 11.5, color: p.faint),
-                  ),
-                ),
               ],
               // 대기 상태는 색만으로 구분하지 않게 라벨도 붙인다.
               if (waiting) ...[
