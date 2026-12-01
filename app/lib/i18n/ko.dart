@@ -186,6 +186,12 @@ class KoStrings extends Strings {
   @override
   final filesEmpty = '파일이 없습니다.';
   @override
+  final filesSearchHint = '파일 이름 검색';
+  @override
+  final filesSearchClear = '검색 지우기 (Esc)';
+  @override
+  final filesNoMatch = '맞는 파일이 없습니다.';
+  @override
   final fileMention = '@ 세션에 넣기';
   @override
   final fileMentionWaiting = '응답을 기다리는 중에는 넣지 않습니다';
@@ -624,7 +630,7 @@ class KoStrings extends Strings {
   String navCollapse(String name) => '$name 접기';
   @override
   String navStatus(Status s) => switch (s) {
-    Status.starting => '시작 중',
+    Status.starting => '준비됨',
     Status.working => '작업 중',
     Status.needsPermission => '승인 대기',
     Status.needsInput => '입력 대기',
@@ -818,6 +824,22 @@ class KoStrings extends Strings {
   @override
   final settingsConnect = '연결';
   @override
+  final settingsGeneralDesc = '화면, 언어, Claude Code 연결과 업데이트';
+  @override
+  final settingsNotifyDesc = '어떤 상황에서 Windows 알림을 띄울지';
+  @override
+  final settingsServerDesc = '이 앱이 연결한 로컬 pitwall 서버';
+  @override
+  final settingsAccountsDesc = '외부 서비스 연결 (선택)';
+  @override
+  final settingsGroupAppearance = '화면';
+  @override
+  final settingsGroupUpdate = '업데이트';
+  @override
+  final settingsGroupNotify = '알림 받을 상황';
+  @override
+  final settingsGroupServer = '로컬 서버';
+  @override
   final updateCurrent = '현재 버전';
   @override
   final updateAuto = '업데이트 자동 확인';
@@ -933,7 +955,7 @@ class KoStrings extends Strings {
 
   @override
   String status(Status s) => switch (s) {
-    Status.starting => '시작 중',
+    Status.starting => '준비됨',
     Status.working => '작업 중',
     Status.needsPermission => '승인 대기',
     Status.needsInput => '입력 대기',
