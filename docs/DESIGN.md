@@ -969,6 +969,18 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
   - **9. 오래 켜 두기 테스트**: Rust: 끝난 PTY가 상한(테스트는 작은 값)을 넘지 않고 오래된 것부터 빠짐, 세션을 지우면 PTY도 없음, `pty.detach` 뒤에는 출력이 오지 않고 다시 attach하면 링버퍼가 옴(서버 끝-끝), 로그 회전. Dart: 터미널을 붙였다 떼기를 반복해도 `PtyHub` 항목·보관 바이트가 0으로 돌아오고 attach마다 detach가 한 번씩 나감, 5초 안에 다시 붙으면 detach 없음(가짜 시계), 활동만 바뀐 upsert에 `shell`이 울리지 않음, `AgoText`는 경계마다 한 번 다시 그리고 dispose 뒤 타이머가 없음, 오류 로그 회전.
   - 완료 기준: 위 테스트와 게이트 통과. profile 빌드로 "세션 20개 열고 닫기 + 1시간 켜 두기" 전후 숫자를 13장에 남긴다(측정은 설치본에서 사람이 한다).
 
+- **코드 서명 (사용자 요청, 2026-12-01)**
+  - 목표: 릴리스의 `pitwall.exe`·`pitwall_app.exe`에 Authenticode 서명을 붙인다. 그러면 SmartScreen 평판이 버전이 아니라 게시자에 쌓이고, 회사 보안 제품의 "평판 낮은 무서명 실행 파일" 규칙을 덜 탄다. IT가 "이 게시자 허용" 규칙(AppLocker·WDAC)을 만들 수도 있다 (M6.8 배경).
+  - 방식: SignPath Foundation의 무료 OSS 서명. 인증서는 SignPath Foundation 명의라 게시자도 "SignPath Foundation"으로 보인다. 조건: OSI 라이선스(MIT), 독점 구성요소 없음(업스트림 OSS의 서명 안 된 DLL은 같이 넣어도 된다), 팀원 전원 MFA, 릴리스마다 사람이 서명을 승인, 홈페이지(README)에 "Code signing policy"(역할·개인정보 문구·"Free code signing provided by SignPath.io, certificate by SignPath Foundation")를 둔다. 신청: https://signpath.org/apply.
+  - [확인 필요] 메인테이너가 한 명이라 Author·Reviewer·Approver를 겸한다. 허용되는지는 문서에 없어 신청할 때 묻는다. 승인 기간도 문서에 없다.
+  - 서명 대상: 이 저장소에서 빌드한 `pitwall.exe`, `pitwall_app.exe`만. `flutter_windows.dll`·VC++ 런타임 DLL은 그대로 넣는다. 설정은 `.signpath/artifact-configuration.xml`(SignPath 프로젝트에 같은 내용을 올린다).
+  - 릴리스 워크플로: 저장소 변수 `SIGNPATH_ORGANIZATION_ID`가 있고 `v*` 태그일 때만 켠다.
+    1. 풀어 둔 `dist/pitwall`을 `actions/upload-artifact`로 올린다.
+    2. `signpath/github-action-submit-signing-request@v3`(비밀 `SIGNPATH_API_TOKEN`, 변수 `SIGNPATH_PROJECT_SLUG`(기본 `pitwall`)·`SIGNPATH_SIGNING_POLICY_SLUG`(기본 `release-signing`)·`SIGNPATH_ARTIFACT_CONFIGURATION_SLUG`(비우면 기본 구성))로 요청하고, 사람이 승인할 때까지 최대 1시간 기다린다.
+    3. 받은 두 exe의 서명이 `Valid`인지 확인하고 바꿔 넣은 뒤 지금처럼 zip·sha256을 만든다.
+    - 변수가 없으면 지금처럼 서명 없이 올린다. 서명 단계가 실패하면 릴리스를 올리지 않는다(서명 안 된 것을 서명된 척 올리지 않는다).
+  - 이후 (서명이 실제로 붙은 다음): 앱 업데이트(M6.8)가 새 `pitwall.exe`·`pitwall_app.exe`의 서명이 유효하고 게시자가 같은지 확인한 뒤에만 교체하게 한다. 첫 서명 릴리스 전에는 확인할 대상이 없어 넣지 않는다.
+
 ### M7 이후 (범위 밖, 메모만)
 - 배포: `npx pitwall-cli`, scoop, winget, Homebrew
 - Flutter 앱이 웹 기능을 다 따라오면 `web/`을 어떻게 할지(유지/정리) 결정
@@ -1174,3 +1186,4 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-12-01 | 오른쪽 worktree 패널의 세션 줄에 [⏹ 중지]를 둔다(owned 살아 있음만, 기존 중지 확인창). 서버 API는 그대로 | 사용자 요청("worktree 여기서 세션 시작은 있는데 세션 종료는 없다"). 시작한 자리에서 끌 수 없어 탭을 찾아가야 했다. 우클릭 메뉴는 찾기 어렵고, 카드 단위 "전부 종료"는 한 번에 여러 세션을 끄는 위험이 있어 줄마다 하나로 둔다 |
 | 2026-11-30 | 서버가 hook 설치 상태·미리 보기·설치·제거 API(`/api/hooks/*`)를 두고, 앱은 hook이 없거나 경로가 낡았으면 보드 위에 "Claude Code 연결하기" 카드 → 미리 보기 → [추가]로 쓴다. 병합·백업 규칙은 `init.rs` 한 곳을 CLI와 같이 쓴다. 빈 상태의 `pitwall init` 칩은 없앤다 | 사용자 피드백(#40): "pitwall init은 왜해야해? 이거 수동으로 사용자가 입력해야해?". 앱으로 설치한 사용자는 터미널에서 exe 경로를 찾아 명령을 칠 이유가 없다. 사용자 설정 파일을 쓰는 일이라 미리 보기와 명시적 [추가] 없이 쓰지 않는다. 앱을 다른 폴더로 옮기면 hook 경로가 끊기므로 `outdated`를 따로 알린다. 테스트 빌드의 기본 경로를 없애 실제 `~/.claude/settings.json`을 건드릴 수 없게 한다 |
 | 2026-12-01 | #33(트레이 아이콘·전역 단축키)과 #34(M6.2 diff 리뷰 루프)를 하지 않는다. M6.0의 남은 일(#30 펫 빠른 패널, #40 hook 연결)을 먼저 한다 | 사용자 결정: "pitwall은 안정성과 성능 경량화가 목표. 버벅거리거나 느려지면 안 된다". 트레이는 창을 닫아도 앱을 상주시키고 전역 단축키는 늘 켜진 OS 연동을 더한다. diff 리뷰는 `git diff` 실행과 큰 diff 그리기 비용을 앱에 더한다. 둘 다 "지금 보는 것에 비례"(M6.7)와 맞지 않는다 |
+| 2026-12-01 | 코드 서명은 SignPath Foundation(무료 OSS)으로 한다. 릴리스 워크플로는 저장소 변수가 있을 때만 서명 단계를 켜고, 서명은 `pitwall.exe`·`pitwall_app.exe`만 한다 | 사용자 결정("추천하는 거, 무료로"). Azure Artifact Signing은 개인 자격이 미국·캐나다 거주자뿐이고 유료다. 일반 인증서는 하드웨어 토큰이 필요해 CI에 붙이기 어렵다. 승인 전에도 릴리스가 지금처럼 나가야 해서 변수로 켠다. 서드파티 DLL은 SignPath 규칙상 그 메인테이너가 서명할 몫이다 |
