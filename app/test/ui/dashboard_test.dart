@@ -323,6 +323,22 @@ void main() {
     expect(c.fetched, hasLength(4));
   });
 
+  testWidgets('다시 연결되면(끊긴 동안 실패했을 수 있다) 프로젝트 목록이 같아도 다시 부른다', (tester) async {
+    final c = await pump(tester, setup: standard);
+    await openDashboard(tester);
+    expect(c.fetched, hasLength(2));
+    c.debugSet(status: ConnectionStatus.reconnecting);
+    await tester.pumpAndSettle();
+    expect(c.fetched, hasLength(2), reason: '끊긴 동안은 부르지 않는다');
+    c.debugSet(status: ConnectionStatus.open);
+    await tester.pumpAndSettle();
+    expect(c.fetched, hasLength(4));
+    // 연결 상태가 그대로인 다른 변화에는 다시 부르지 않는다.
+    c.setBoardList(true);
+    await tester.pumpAndSettle();
+    expect(c.fetched, hasLength(4));
+  });
+
   testWidgets('프로젝트 상세: 접혀 있으면 표가 없고, 펼치면 정확한 토큰과 모든 모델', (tester) async {
     await pump(tester, sessions: liveSessions, setup: standard);
     await openDashboard(tester);

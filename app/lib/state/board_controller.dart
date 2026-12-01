@@ -74,6 +74,10 @@ class BoardController extends ChangeNotifier {
   ConnectionStatus _status = ConnectionStatus.connecting;
   ConnectionStatus get status => _status;
 
+  /// `/ws`가 열린 횟수. 다시 연결되면 바뀐다: 끊긴 동안 놓친 것을 다시 읽어야 하는 화면(대시보드)이 본다.
+  int _connectionEpoch = 0;
+  int get connectionEpoch => _connectionEpoch;
+
   DownReason? _downReason;
 
   /// 마지막 연결 실패 이유 (serverDown이거나 다시 연결 중일 때).
@@ -463,6 +467,7 @@ class BoardController extends ChangeNotifier {
     _downReason = null;
     lastError = null;
     _status = ConnectionStatus.open;
+    _connectionEpoch++;
     _notify();
     // 끊긴 사이 memory.changed를 놓쳤을 수 있다. 열린 메모리 패널이 다시 읽는다.
     memory.bumpAll();
@@ -842,6 +847,7 @@ class BoardController extends ChangeNotifier {
   /// 위젯 테스트용: 네트워크 없이 상태를 바꾸고 화면을 갱신한다.
   @visibleForTesting
   void debugSet({ConnectionStatus? status, DownReason? reason}) {
+    if (status == ConnectionStatus.open && _status != ConnectionStatus.open) _connectionEpoch++;
     if (status != null) _status = status;
     if (reason != null) _downReason = reason;
     _notify();

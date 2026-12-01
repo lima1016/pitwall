@@ -164,16 +164,20 @@ class _DashboardState extends State<Dashboard> {
   @override
   void initState() {
     super.initState();
-    _loader.load(_ids);
+    _loader.load(_ids, epoch: widget.controller.connectionEpoch);
   }
 
   @override
   void didUpdateWidget(Dashboard old) {
     super.didUpdateWidget(old);
-    // 프로젝트 목록이 바뀌었으면 다음 프레임에 다시 부른다 (빌드 중에 알리지 않는다).
+    // 프로젝트 목록이 바뀌었거나 다시 연결됐으면 다음 프레임에 다시 부른다 (빌드 중에 알리지 않는다).
+    // 끊긴 동안(reconnecting)은 부르지 않는다: 다시 열리면 번호가 바뀌어 그때 부른다.
+    final c = widget.controller;
+    if (c.status != ConnectionStatus.open) return;
     final ids = _ids;
+    final epoch = c.connectionEpoch;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _loader.load(ids);
+      if (mounted) _loader.load(ids, epoch: epoch);
     });
   }
 
