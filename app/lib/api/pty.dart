@@ -198,6 +198,20 @@ class PtyHub {
     }
   }
 
+  /// `session.removed`: 그 id → tag를 잊는다 (오래 켜 두어도 지워진 세션 id가 쌓이지 않게).
+  /// owned 세션의 id 교체(옛 id 지움 → 새 id upsert)에서도 옛 id만 잊으므로 출력은 그대로 이어진다.
+  void forgetSession(String sessionId) {
+    _idToTag.remove(sessionId);
+    final held = _pending.remove(sessionId);
+    if (held != null) _pendingCount -= held.length;
+  }
+
+  /// REST로 목록을 통째로 다시 받았을 때: 목록에 없는 id(끊긴 사이 지워진 세션)를 잊는다.
+  void retainSessions(Set<String> ids) => _idToTag.removeWhere((id, _) => !ids.contains(id));
+
+  @visibleForTesting
+  int get knownIdCount => _idToTag.length;
+
   void handleOutput(String sessionId, String data) {
     final Uint8List bytes;
     try {

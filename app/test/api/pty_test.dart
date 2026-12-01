@@ -415,4 +415,26 @@ void main() {
       expect(view.text, '');
     });
   });
+
+  test('지워진 세션의 id → tag는 잊는다 (오래 켜 두어도 쌓이지 않는다)', () {
+    final hub = PtyHub()..connected(Wire().send);
+    for (var i = 0; i < 100; i++) {
+      hub.noteSession(owned('id-$i', 'tag-$i'));
+    }
+    expect(hub.knownIdCount, 100);
+    for (var i = 0; i < 100; i++) {
+      hub.forgetSession('id-$i');
+    }
+    expect(hub.knownIdCount, 0);
+
+    // 다시 받은 목록에 없는 id도 잊는다 (끊긴 사이 지워진 세션).
+    hub.noteSession(owned('keep', 't1'));
+    hub.noteSession(owned('gone', 't2'));
+    hub.retainSessions({'keep'});
+    expect(hub.knownIdCount, 1);
+    final view = FakeView();
+    hub.subscribe('t1', view);
+    hub.handleOutput('keep', b64('still mapped'));
+    expect(view.text, 'still mapped');
+  });
 }

@@ -208,6 +208,9 @@ class BoardController extends ChangeNotifier {
       if (s.key == current.key || !_closedTabs.contains(s.key)) s,
   ];
 
+  @visibleForTesting
+  int get closedTabCount => _closedTabs.length;
+
   /// observed 세션 탭만 닫는다(세션은 그대로, 보드 카드도 그대로).
   void hideTab(String key) {
     _closedTabs.add(key);
@@ -429,6 +432,8 @@ class BoardController extends ChangeNotifier {
             return;
           case SessionUpserted(:final session):
             pty.noteSession(session);
+          case SessionRemoved(:final sessionId):
+            pty.forgetSession(sessionId);
           default:
         }
         if (synced) {
@@ -461,6 +466,9 @@ class BoardController extends ChangeNotifier {
     for (final e in early) {
       board.apply(e);
     }
+    // 끊긴 사이 지워진 세션의 기억은 버린다 (오래 켜 두어도 쌓이지 않게).
+    pty.retainSessions({for (final s in board.sessions) s.id});
+    _closedTabs.removeWhere((key) => board.byKey(key) == null);
     synced = true;
     _everOpen = true;
     _attempt = 0;
@@ -532,6 +540,8 @@ class BoardController extends ChangeNotifier {
   void _applyLive(BoardEvent e) {
     final before = e is SessionUpserted ? board.byId(e.session.id) : null;
     final activityOnly = e is SessionUpserted && before != null && onlyActivityChanged(before, e.session);
+    // 지워진 observed 세션의 닫은 탭 기억도 버린다 (owned는 탭을 닫지 않으므로 id 교체와 상관없다).
+    if (e case SessionRemoved(:final sessionId)) _closedTabs.remove(board.byId(sessionId)?.key);
     final changed = board.apply(e);
     _maybeRefreshProjects();
     if (changed) {
