@@ -210,7 +210,7 @@ curl 대신 자체 서브커맨드를 쓴다. Windows와 macOS에서 똑같이 �
 | `PostToolUse` | `session_id`, `tool_name` | "현재 작업" 표시를 지운다 (도구 실행이 끝났다는 뜻). 별도 활동 로그는 M1에 두지 않는다 (13장 결정 기록) |
 | `Notification` | `session_id`, `message`, `title`(선택), `notification_type` | `notification_type`으로 판별 (2.1). 알림 발송 |
 | `PermissionRequest` | `session_id`, `tool_name`, `tool_input` | `needs_permission`, 대기 요청 생성 (4.4) |
-| `Stop` | `session_id`, `last_assistant_message` | 상태 `idle` |
+| `Stop` | `session_id`, `last_assistant_message`, `background_tasks` | 상태 `idle`. 단 `background_tasks`가 비어 있지 않으면(백그라운드 셸·하위 에이전트·모니터 등이 아직 돌고 있어 Claude가 끝나면 스스로 다시 일한다) `working`으로 두고 "현재 작업"을 `background: N task(s)`로 둔다. 배열 항목의 내용(`status` 값 등)은 문서에 정해져 있지 않으므로 개수만 쓴다. 필드가 없으면(옛 Claude Code) 비어 있는 것으로 본다. 다시 일하기 시작하면 hook(`UserPromptSubmit` 등)이 와서 그대로 `working`이다 |
 | `SessionEnd` | `session_id`, `reason`(`clear`/`resume`/`logout`/`prompt_input_exit`/`other`) | 상태 `ended`. SessionEnd hook 전체 예산이 1.5초이므로 전송 타임아웃 1초를 넘기지 않는다 |
 
 - `cwd` 매칭 규칙: 등록된 프로젝트 경로 또는 그 프로젝트의 worktree 경로(`git worktree list --porcelain`으로 구함) 아래면 그 프로젝트 소속이다. 어디에도 안 맞으면 "미분류" 프로젝트로 보여 주고, UI에서 등록을 제안한다.
@@ -920,8 +920,8 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 - **M6.1 작업 = worktree (#32)** (트레이·단축키 #33은 뺐다, 결정 기록 2026-12-01)
   - 새 세션의 기본 위치를 "새 worktree"로 한다(브랜치 이름 자동 제안 유지). ~~사이드바 worktree 하위 줄(앞섬/뒤처짐)~~은 하지 않는다(결정 기록 2026-12-01).
   - worktree 동작 (2026-12-01 세부 규칙): 크게 보기 오른쪽 worktree 패널(8.1) 카드에 [main에 합치기]와 [정리]를 둔다. 메인 폴더 카드와 detached·bare worktree에는 없다. 둘 다 확인 대화상자를 거쳐 사용자가 누를 때만 git을 한 번 실행한다(주기 실행 없음). 끝나면 패널이 git 요약을 다시 읽는다.
-    - **합치기** `POST /api/projects/:id/worktrees/merge { path }`: 메인 폴더(프로젝트 경로)에서 `git merge --no-ff --no-edit <worktree 브랜치>`. 대상은 메인 폴더의 지금 브랜치다(보통 main). 막는 경우(409, 아무것도 바꾸지 않는다): 메인 폴더가 detached, 대상 브랜치와 worktree 브랜치가 같음, 메인 폴더에 커밋 안 된 추적 파일 변경, worktree에 커밋 안 된 변경(추적 안 된 파일 포함, 합쳐지지 않는 변경을 합쳤다고 오해하지 않게). 충돌이면 충돌 파일 목록을 읽은 뒤 `git merge --abort`로 되돌리고 409 `{ error, conflicts: [파일] }`. 메인 폴더를 충돌 상태로 남기지 않는다(그 폴더에서 다른 세션이 돌 수 있다). 자동 해결은 없다. 성공 `{ result: "merged" | "up_to_date", branch, into }`.
-    - **정리** `POST /api/projects/:id/worktrees/remove { path }`: 막는 경우(409): 그 경로 안에서 끝나지 않은 세션이 있음(세션 `workspace`가 경로 안), 커밋 안 된 변경(추적 안 된 파일 포함). 통과하면 `git worktree remove <path>`(`--force` 없음). 브랜치는 메인 폴더 HEAD에 이미 합쳐졌을 때만(`merge-base --is-ancestor`) `git branch -d`로 지운다. 안 합쳐졌으면 브랜치는 남긴다(커밋을 잃지 않게). `{ branch, branch_deleted }`.
+    - **합치기** `POST /api/projects/:id/worktrees/merge { path }`: 메인 폴더(프로젝트 경로)에서 `git merge --no-ff --no-edit <worktree 브랜치>`. 대상은 메인 폴더의 지금 브랜치다(보통 main). 막는 경우(409, 아무것도 바꾸지 않는다): 메인 폴더가 detached, 대상 브랜치와 worktree 브랜치가 같음, 메인 폴더에 커밋 안 된 추적 파일 변경, worktree에 커밋 안 된 변경(추적 안 된 파일 포함, 합쳐지지 않는 변경을 합쳤다고 오해하지 않게). 충돌이면 충돌 파일 목록을 읽은 뒤 `git merge --abort`로 되돌리고 409 `{ error, conflicts: [파일] }`. 메인 폴더를 충돌 상태로 남기지 않는다(그 폴더에서 다른 세션이 돌 수 있다). `merge --abort`까지 실패하면 409로 충돌 파일과 abort 오류를 함께 알린다(메인 폴더에서 직접 마무리). 자동 해결은 없다. 성공 `{ result: "merged" | "up_to_date", branch, into }`.
+    - **정리** `POST /api/projects/:id/worktrees/remove { path }`: 막는 경우(409): 그 경로 안에서 끝나지 않은 세션이 있음(세션 `workspace`가 경로 안), 커밋 안 된 변경(추적 안 된 파일 포함). 통과하면 `git worktree remove <path>`(`--force` 없음). 브랜치는 메인 폴더 HEAD에 이미 합쳐졌을 때만(`merge-base --is-ancestor`) `git branch -d`로 지운다. 안 합쳐졌으면 브랜치는 남긴다(커밋을 잃지 않게). 합쳐졌는데 `branch -d`가 실패하면 "안 합쳐서 남김"과 섞지 않고 409로 알린다(worktree는 이미 지워짐). `{ branch, branch_deleted }`.
     - **정리 규칙은 한 곳**: 판단·실행은 `pitwall-core/src/git.rs`의 `remove_worktree` 하나다. M6.9 대시보드 worktree 정리도 이 함수를 쓰고 같은 규칙(합쳐진 브랜치만 자동 삭제, "브랜치도 지우기" 선택 없음)을 따른다(결정 기록 2026-12-01).
     - 공통: `path`는 그 프로젝트 `git worktree list`에 있는 경로여야 하고(경로 비교 키), 메인 폴더·bare·detached면 400. 없는 프로젝트 404. 그 밖의 git 실패는 422(git 메시지 그대로). git 실행은 `spawn_blocking`.
     - 앱: 카드 [여기서 세션 시작] 옆에 아이콘 버튼 두 개(합치기 `merge`, 정리 `delete_outline`, 툴팁). 확인 창에 브랜치 → 대상 브랜치(합치기), 경로와 "합쳐진 브랜치면 브랜치도 지우고, 아니면 남깁니다"(정리). 결과·막힘·충돌은 패널 안 한 줄(충돌이면 파일 목록 몇 개). 진행 중에는 그 카드 버튼을 끈다.
@@ -976,6 +976,18 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
   - **8. 서버 로그 파일**: `pitwall serve`는 stderr와 함께 `<pitwall_home>/logs/server.log`(기본 `~/.pitwall/logs/server.log`)에 쓴다. 새 의존성 없이 `tracing_subscriber` writer로 붙이고, 5MB를 넘으면 `server.log.1` 하나로 돌린다. 패닉 훅이 패닉 메시지와 위치를 같은 로그에 `error`로 남긴다. 로그 수준 기본 `info`, `RUST_LOG`로 바꾼다. 프롬프트·도구 입력은 지금처럼 남기지 않는다. 로그 파일을 열 수 없으면 stderr만 쓴다.
   - **9. 오래 켜 두기 테스트**: Rust: 끝난 PTY가 상한(테스트는 작은 값)을 넘지 않고 오래된 것부터 빠짐, 세션을 지우면 PTY도 없음, `pty.detach` 뒤에는 출력이 오지 않고 다시 attach하면 링버퍼가 옴(서버 끝-끝), 로그 회전. Dart: 터미널을 붙였다 떼기를 반복해도 `PtyHub` 항목·보관 바이트가 0으로 돌아오고 attach마다 detach가 한 번씩 나감, 5초 안에 다시 붙으면 detach 없음(가짜 시계), 활동만 바뀐 upsert에 `shell`이 울리지 않음, `AgoText`는 경계마다 한 번 다시 그리고 dispose 뒤 타이머가 없음, 오류 로그 회전.
   - 완료 기준: 위 테스트와 게이트 통과. profile 빌드로 "세션 20개 열고 닫기 + 1시간 켜 두기" 전후 숫자를 13장에 남긴다(측정은 설치본에서 사람이 한다).
+
+- **코드 서명 (사용자 요청, 2026-12-01)**
+  - 목표: 릴리스의 `pitwall.exe`·`pitwall_app.exe`에 Authenticode 서명을 붙인다. 그러면 SmartScreen 평판이 버전이 아니라 게시자에 쌓이고, 회사 보안 제품의 "평판 낮은 무서명 실행 파일" 규칙을 덜 탄다. IT가 "이 게시자 허용" 규칙(AppLocker·WDAC)을 만들 수도 있다 (M6.8 배경).
+  - 방식: SignPath Foundation의 무료 OSS 서명. 인증서는 SignPath Foundation 명의라 게시자도 "SignPath Foundation"으로 보인다. 조건: OSI 라이선스(MIT), 독점 구성요소 없음(업스트림 OSS의 서명 안 된 DLL은 같이 넣어도 된다), 팀원 전원 MFA, 릴리스마다 사람이 서명을 승인, 홈페이지(README)에 "Code signing policy"(역할·개인정보 문구·"Free code signing provided by SignPath.io, certificate by SignPath Foundation")를 둔다. 신청: https://signpath.org/apply.
+  - [확인 필요] 메인테이너가 한 명이라 Author·Reviewer·Approver를 겸한다. 허용되는지는 문서에 없어 신청할 때 묻는다. 승인 기간도 문서에 없다.
+  - 서명 대상: 이 저장소에서 빌드한 `pitwall.exe`, `pitwall_app.exe`만. `flutter_windows.dll`·VC++ 런타임 DLL은 그대로 넣는다. 설정은 `.signpath/artifact-configuration.xml`(SignPath 프로젝트에 같은 내용을 올린다).
+  - 릴리스 워크플로: 저장소 변수 `SIGNPATH_ORGANIZATION_ID`가 있고 `v*` 태그일 때만 켠다.
+    1. 풀어 둔 `dist/pitwall`을 `actions/upload-artifact`로 올린다.
+    2. `signpath/github-action-submit-signing-request@v3`(비밀 `SIGNPATH_API_TOKEN`, 변수 `SIGNPATH_PROJECT_SLUG`(기본 `pitwall`)·`SIGNPATH_SIGNING_POLICY_SLUG`(기본 `release-signing`)·`SIGNPATH_ARTIFACT_CONFIGURATION_SLUG`(비우면 기본 구성))로 요청하고, 사람이 승인할 때까지 최대 1시간 기다린다.
+    3. 받은 두 exe의 서명이 `Valid`인지 확인하고 바꿔 넣은 뒤 지금처럼 zip·sha256을 만든다.
+    - 변수가 없으면 지금처럼 서명 없이 올린다. 서명 단계가 실패하면 릴리스를 올리지 않는다(서명 안 된 것을 서명된 척 올리지 않는다).
+  - 이후 (서명이 실제로 붙은 다음): 앱 업데이트(M6.8)가 새 `pitwall.exe`·`pitwall_app.exe`의 서명이 유효하고 게시자가 같은지 확인한 뒤에만 교체하게 한다. 첫 서명 릴리스 전에는 확인할 대상이 없어 넣지 않는다.
 
 ### M7 이후 (범위 밖, 메모만)
 - 배포: `npx pitwall-cli`, scoop, winget, Homebrew
@@ -1184,3 +1196,5 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-12-01 | #33(트레이 아이콘·전역 단축키)과 #34(M6.2 diff 리뷰 루프)를 하지 않는다. M6.0의 남은 일(#30 펫 빠른 패널, #40 hook 연결)을 먼저 한다 | 사용자 결정: "pitwall은 안정성과 성능 경량화가 목표. 버벅거리거나 느려지면 안 된다". 트레이는 창을 닫아도 앱을 상주시키고 전역 단축키는 늘 켜진 OS 연동을 더한다. diff 리뷰는 `git diff` 실행과 큰 diff 그리기 비용을 앱에 더한다. 둘 다 "지금 보는 것에 비례"(M6.7)와 맞지 않는다 |
 | 2026-12-01 | M6.1(#32)은 worktree [main에 합치기]·[정리]만 오른쪽 worktree 패널에 넣고, 사이드바 worktree 하위 줄(앞섬/뒤처짐)은 하지 않는다. 합치기 충돌은 `merge --abort`로 되돌리고 파일 목록만 보여 준다 | 사용자 결정("3, 4번만 하고 사이드바 줄은 빼자"), 목표는 안정성·경량화. 앞섬/뒤처짐은 git을 돌려야 알 수 있어 사이드바가 자주 다시 그려지는 곳에 비용을 더한다. 합치기·정리는 누를 때 한 번만 git을 부른다. 충돌 상태로 두면 메인 폴더에서 도는 다른 세션과 사용자 작업이 반쯤 합쳐진 파일 위에서 돌게 되므로, 되돌리고 사용자(또는 에이전트)가 직접 풀게 한다 |
 | 2026-12-01 | worktree 정리 로직은 `git::remove_worktree` 하나로 두고 #32(오른쪽 패널)와 M6.9(대시보드)가 같이 쓴다. 브랜치는 메인 폴더 HEAD에 합쳐졌을 때만 자동으로 `branch -d`하고, 체크박스는 두지 않는다 | 사용자 결정(추천안). 같은 일을 두 곳에서 다른 규칙으로 하면 한쪽은 브랜치를 남기고 한쪽은 지우는 식으로 헷갈린다. 합쳐진 브랜치는 지워도 커밋을 잃지 않고, 안 합쳐진 브랜치는 `-d`가 거절하므로 선택지가 필요 없다 |
+| 2026-12-01 | `Stop`에 `background_tasks`가 비어 있지 않으면 `idle`이 아니라 `working`(현재 작업 `background: N task(s)`)으로 둔다. API·웹·앱 타입은 바꾸지 않는다 | 사용자 보고("응답 완료라고 되어 있는데 들어와 보면 아직 진행 중"). 이 세션으로 재현: 백그라운드 `sleep 45`를 걸고 차례를 끝내자 보드가 37초 동안 `idle`(응답 완료)이었고, 작업이 끝나 Claude가 다시 일하자 1.5초 안에 `working`으로 돌아왔다. 공식 hooks 문서는 `Stop` 입력의 `background_tasks`·`session_crons`가 "끝남"과 "백그라운드 작업이 깨울 때까지 쉼"을 가르게 한다고 적는다. 예약(`session_crons`)만 있는 경우는 지금 아무것도 돌지 않으므로 `idle`로 둔다. 하위 에이전트의 도구 hook은 부모 `session_id`로 와서(`agent_id`로 구분) 지금도 `working`으로 바꾼다. Esc로 끊으면 `Stop`이 오지 않아 `working`에 남는 반대 문제는 hook이 없어 이번 범위 밖이다 |
+| 2026-12-01 | 코드 서명은 SignPath Foundation(무료 OSS)으로 한다. 릴리스 워크플로는 저장소 변수가 있을 때만 서명 단계를 켜고, 서명은 `pitwall.exe`·`pitwall_app.exe`만 한다 | 사용자 결정("추천하는 거, 무료로"). Azure Artifact Signing은 개인 자격이 미국·캐나다 거주자뿐이고 유료다. 일반 인증서는 하드웨어 토큰이 필요해 CI에 붙이기 어렵다. 승인 전에도 릴리스가 지금처럼 나가야 해서 변수로 켠다. 서드파티 DLL은 SignPath 규칙상 그 메인테이너가 서명할 몫이다 |

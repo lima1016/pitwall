@@ -393,9 +393,21 @@ pub fn merge_worktree(project: &Path, path: &Path) -> Result<Merged, WorktreeOpE
                 .filter(|l| !l.is_empty())
                 .map(str::to_owned)
                 .collect();
-            // 합치는 중 상태가 남았으면 되돌린다.
+            // 합치는 중 상태가 남았으면 되돌린다. 되돌리기도 실패하면 충돌 목록과 함께 그대로 알린다.
             if git(&t.main, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_some() {
-                git_checked(&t.main, &["merge".as_ref(), "--abort".as_ref()])?;
+                if let Err(GitError(abort)) =
+                    git_checked(&t.main, &["merge".as_ref(), "--abort".as_ref()])
+                {
+                    return Err(WorktreeOpError::Blocked(format!(
+                        "the merge failed ({}) and `git merge --abort` also failed: {}.                          Finish or abort the merge in the main folder.",
+                        if conflicts.is_empty() {
+                            "no conflicting files listed".to_owned()
+                        } else {
+                            format!("conflicts: {}", conflicts.join(", "))
+                        },
+                        abort.trim()
+                    )));
+                }
             }
             if conflicts.is_empty() {
                 Err(e.into())
@@ -443,10 +455,20 @@ pub fn remove_worktree(
     )?;
     let source = format!("refs/heads/{}", t.branch);
     let merged = is_ancestor(&t.main, &source, "HEAD");
-    let branch_deleted = merged && git(&t.main, &["branch", "-d", &t.branch]).is_some();
+    // 합쳐진 브랜치를 못 지웠으면 "안 합쳐서 남김"과 섞지 않고 오류로 알린다. worktree는 이미 지워졌다.
+    if merged {
+        let deleted = git_checked(&t.main, &["branch".as_ref(), "-d".as_ref(), t.branch.as_ref()]);
+        if let Err(GitError(why)) = deleted {
+            return Err(WorktreeOpError::Blocked(format!(
+                "the worktree was removed, but deleting the merged branch '{}' failed: {}",
+                t.branch,
+                why.trim()
+            )));
+        }
+    }
     Ok(Removed {
         branch: t.branch,
-        branch_deleted,
+        branch_deleted: merged,
     })
 }
 
