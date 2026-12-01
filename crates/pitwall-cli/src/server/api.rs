@@ -22,7 +22,7 @@ use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
 
-use super::{AppState, TAG_HEADER};
+use super::{AppState, SOURCE_HEADER, SOURCE_SESSION, TAG_HEADER};
 use crate::init::{self, InitError};
 
 fn error(status: StatusCode, message: impl ToString) -> Response {
@@ -507,6 +507,15 @@ pub async fn receive_hook(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| Uuid::parse_str(v.trim()).ok());
     tracing::debug!(event = kind.as_str(), session = %payload.session_id, owned = tag.is_some(), "hook");
+    // 세션 hook을 켰으면 owned 세션 이벤트는 세션 hook으로만 받는다. 전역 hook에서 온 같은 이벤트는
+    // 버린다(두 번 처리하지 않게, PermissionRequest면 결정 없음). DESIGN.md 4.5 "세션 hook".
+    let from_session = headers
+        .get(SOURCE_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim() == SOURCE_SESSION);
+    if tag.is_some() && !from_session && st.launcher.uses_session_hooks() {
+        return StatusCode::NO_CONTENT.into_response();
+    }
     if kind == HookKind::PermissionRequest {
         return wait_for_permission(st, payload, tag).await;
     }
