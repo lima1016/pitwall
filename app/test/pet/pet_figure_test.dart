@@ -170,6 +170,48 @@ void main() {
     });
   });
 
+  group('정지 그림도 굽는다 (창이 다시 그려질 때마다 Impeller가 벡터·블러를 다시 그리지 않게)', () {
+    Future<void> waitBaked(WidgetTester tester, Finder within) async {
+      final img = find.descendant(of: within, matching: find.byType(RawImage));
+      for (var n = 0; n < 100 && img.evaluate().isEmpty; n++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await tester.pump();
+      }
+    }
+
+    void expectBaked(WidgetTester tester, Finder within) {
+      expect(find.descendant(of: within, matching: find.byType(RawImage)), findsOneWidget);
+      expect(find.descendant(of: within, matching: find.byType(SvgPicture)), findsNothing);
+      final raw = tester.widget<RawImage>(find.descendant(of: within, matching: find.byType(RawImage)));
+      expect(raw.width, 96);
+      expect(raw.image!.width, (96 * MediaQuery.devicePixelRatioOf(tester.element(within))).round());
+    }
+
+    testWidgets('층이 없는 가져온 SVG', (tester) async {
+      await pumpFigure(
+        tester,
+        art: buildPetArt('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><rect width="4" height="4"/></svg>'),
+      );
+      final custom = find.byKey(const ValueKey('pet-custom'));
+      await waitBaked(tester, custom);
+      expectBaked(tester, custom);
+    });
+
+    testWidgets('내장 펫', (tester) async {
+      await pumpFigure(tester);
+      final builtin = find.byKey(const ValueKey('pet-builtin'));
+      await waitBaked(tester, builtin);
+      expectBaked(tester, builtin);
+    });
+
+    testWidgets('애니메이션 줄이기의 한 장 그림도', (tester) async {
+      await pumpFigure(tester, art: buildPetArt(animatedPetSvg), reduce: true);
+      final custom = find.byKey(const ValueKey('pet-custom'));
+      await waitBaked(tester, custom);
+      expectBaked(tester, custom);
+    });
+  });
+
   group('창 상태', () {
     testWidgets('창이 포커스를 잃어도(inactive) 계속 움직이고, 숨김(hidden)이면 멈추고, 돌아오면 다시 움직인다', (tester) async {
       addTearDown(() => setLife(tester, AppLifecycleState.resumed));
