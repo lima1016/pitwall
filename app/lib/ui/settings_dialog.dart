@@ -16,6 +16,7 @@ import '../server/supervisor.dart';
 import '../settings/app_settings.dart';
 import '../state/board_controller.dart';
 import '../theme/tokens.dart';
+import '../update/installer.dart';
 import '../update/update_controller.dart';
 import '../update/version.dart';
 import 'common.dart';
@@ -115,7 +116,10 @@ class _SettingsDialogState extends State<SettingsDialog> {
     return Dialog(
       insetPadding: const EdgeInsets.all(16),
       backgroundColor: p.surface,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(R.lg), side: BorderSide(color: p.line)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(R.lg),
+        side: BorderSide(color: p.line),
+      ),
       clipBehavior: Clip.antiAlias,
       child: SizedBox(
         width: width,
@@ -234,22 +238,39 @@ class _SettingsDialogState extends State<SettingsDialog> {
     );
   }
 
-  /// "업데이트" 줄들 (DESIGN.md M6.6 "화면"): 현재 버전, 자동 확인 켬/끔, 상태 + [지금 확인]/[업데이트].
+  /// "업데이트" 줄들 (DESIGN.md M6.6 "화면", M6.8): 현재 버전, 자동 확인 켬/끔, 상태 + [지금 확인]/[업데이트],
+  /// zip 파일로 설치. 준비 중이면 진행률, 준비가 실패했거나 지난 업데이트가 끝나지 않았으면 그 이유를 보인다.
   List<Widget> _update(UpdateController u) {
     final available = u.available;
-    final status = switch (u.phase) {
-      UpdatePhase.idle => L.updateNotChecked,
-      UpdatePhase.checking => L.updateChecking,
-      UpdatePhase.upToDate => L.updateLatest,
-      UpdatePhase.available => L.updateAvailable(available!.tag),
-      UpdatePhase.failed => L.updateFailed,
-    };
+    final preparing = u.phase == UpdatePhase.preparing;
+    final error = u.installError;
+    final notFinished = u.recovered is UpdateNotFinished;
+    final progress = u.progress;
+    final status = error != null
+        ? L.updateInstallFailed(updateFailText(error))
+        : switch (u.phase) {
+            UpdatePhase.idle => notFinished ? L.updateNotFinished : L.updateNotChecked,
+            UpdatePhase.checking => L.updateChecking,
+            UpdatePhase.upToDate => L.updateLatest,
+            UpdatePhase.available => L.updateAvailable(available!.tag),
+            UpdatePhase.preparing =>
+              progress == null ? L.updatePreparing : L.updateDownloading((progress * 100).round()),
+            UpdatePhase.failed => L.updateFailed,
+          };
+    final String? hint;
+    if (available != null && !u.canInstall) {
+      hint = L.updateNotInstallable;
+    } else if (error == UpdateFailReason.download) {
+      hint = L.updateFailZipHint;
+    } else if (notFinished && u.phase == UpdatePhase.idle) {
+      final r = u.recovered;
+      hint = r is UpdateNotFinished && r.reason == 'in_use' ? L.updateNotFinishedInUse : L.updateNotFinishedOther;
+    } else {
+      hint = null;
+    }
     final checking = u.phase == UpdatePhase.checking;
     return [
-      _SettingRow(
-        title: L.updateCurrent,
-        control: _ReadOnlyValue(appVersion, mono: true),
-      ),
+      _SettingRow(title: L.updateCurrent, control: _ReadOnlyValue(appVersion, mono: true)),
       _SettingRow(
         title: L.updateAuto,
         hint: L.updateAutoHint,
@@ -267,12 +288,12 @@ class _SettingsDialogState extends State<SettingsDialog> {
       _SettingRow(
         key: const ValueKey('update-status'),
         title: status,
-        hint: available != null && !u.canInstall ? L.updateNotInstallable : null,
-        control: available != null
+        hint: hint,
+        control: available != null || preparing
             ? PwButton(
                 key: const ValueKey('update-install'),
                 label: L.updateInstall,
-                onPressed: u.canInstall ? () => confirmUpdate(context, u, widget.controller) : null,
+                onPressed: u.canInstall && !preparing ? () => confirmUpdate(context, u, widget.controller) : null,
               )
             : PwButton(
                 key: const ValueKey('update-check-now'),
@@ -281,6 +302,18 @@ class _SettingsDialogState extends State<SettingsDialog> {
                 onPressed: checking ? null : u.checkNow,
               ),
       ),
+      if (u.canInstall)
+        _SettingRow(
+          key: const ValueKey('update-zip'),
+          title: L.updateZipTitle,
+          hint: L.updateZipHint,
+          control: PwButton(
+            key: const ValueKey('update-zip-pick'),
+            label: L.updateZipPick,
+            kind: ButtonKind.secondary,
+            onPressed: preparing ? null : () => confirmZipUpdate(context, u, widget.controller),
+          ),
+        ),
     ];
   }
 
@@ -352,10 +385,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
             },
           ),
         ),
-        _SettingRow(
-          title: L.settingsServerOwned,
-          control: _ReadOnlyValue(owned ? L.settingsYes : L.settingsNo),
-        ),
+        _SettingRow(title: L.settingsServerOwned, control: _ReadOnlyValue(owned ? L.settingsYes : L.settingsNo)),
       ],
     );
   }
@@ -411,8 +441,7 @@ class _Muted extends StatelessWidget {
   final String text;
 
   @override
-  Widget build(BuildContext context) =>
-      Text(text, style: F.text(size: 12, color: context.pal.muted, height: 1.45));
+  Widget build(BuildContext context) => Text(text, style: F.text(size: 12, color: context.pal.muted, height: 1.45));
 }
 
 /// 설정 한 줄 (목업 `.set`): 왼쪽 이름·설명, 오른쪽 조절. 좁으면 조절이 아래로 내려간다.
@@ -431,15 +460,14 @@ class _SettingRow extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(title, style: F.text(size: 13, weight: 550, color: p.fg)),
-        if (hint != null) ...[
-          const SizedBox(height: 2),
-          Text(hint!, style: F.text(size: 12, color: p.muted)),
-        ],
+        if (hint != null) ...[const SizedBox(height: 2), Text(hint!, style: F.text(size: 12, color: p.muted))],
       ],
     );
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 14),
-      decoration: BoxDecoration(border: first ? null : Border(top: BorderSide(color: p.line))),
+      decoration: BoxDecoration(
+        border: first ? null : Border(top: BorderSide(color: p.line)),
+      ),
       child: LayoutBuilder(
         builder: (context, box) => box.maxWidth < 420
             ? Column(
@@ -477,10 +505,17 @@ class _ReadOnlyValue extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (on != null) ...[
-          Container(width: 6, height: 6, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          ),
           const SizedBox(width: 6),
         ],
-        Text(text, style: mono ? F.code(size: 12, color: color) : F.text(size: 12.5, weight: 510, color: color)),
+        Text(
+          text,
+          style: mono ? F.code(size: 12, color: color) : F.text(size: 12.5, weight: 510, color: color),
+        ),
       ],
     );
   }

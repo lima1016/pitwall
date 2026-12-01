@@ -1,5 +1,5 @@
-// 업데이트 확인창 (DESIGN.md M6.6 "확인창"). 상단 바 알약과 설정 창 [업데이트]가 같이 쓴다.
-// [업데이트]를 눌렀을 때만 설치 창을 띄우고 앱을 끝낸다. 업데이트는 서버를 다시 켜므로 owned 세션이 끝난다.
+// 업데이트 확인창 (DESIGN.md M6.6 "확인창", M6.8). 상단 바 알약, 설정 창 [업데이트]·[zip 고르기…]가 같이 쓴다.
+// [업데이트]를 눌렀을 때만 내려받고 준비해 교체를 맡기고 앱을 끝낸다. 업데이트는 서버를 다시 켜므로 owned 세션이 끝난다.
 
 import 'package:material_ui/material_ui.dart';
 
@@ -7,6 +7,7 @@ import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
 import '../theme/tokens.dart';
+import '../update/installer.dart';
 import '../update/update_controller.dart';
 import 'common.dart';
 
@@ -21,16 +22,65 @@ Future<void> confirmUpdate(BuildContext context, UpdateController update, BoardC
   final messenger = ScaffoldMessenger.maybeOf(context);
   final ok = await showDialog<bool>(
     context: context,
-    builder: (_) => UpdateConfirmDialog(tag: v.tag, liveSessions: liveOwnedSessions(board.board.sessions)),
+    builder: (_) =>
+        UpdateConfirmDialog(body: L.updateConfirmBody(v.tag), liveSessions: liveOwnedSessions(board.board.sessions)),
   );
   if (ok != true) return;
   await update.install();
-  if (update.launchFailed) messenger?.showSnackBar(SnackBar(content: Text(L.updateLaunchFailed)));
+  _reportFailure(messenger, update);
 }
 
+/// zip을 고르면 확인창을 띄우고 [업데이트]면 그 zip으로 설치한다 (DESIGN.md M6.8 "zip 파일로 설치").
+Future<void> confirmZipUpdate(BuildContext context, UpdateController update, BoardController board) async {
+  if (!update.canInstall || update.phase == UpdatePhase.preparing) return;
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final String? path;
+  try {
+    path = await update.pickZip();
+  } catch (_) {
+    return;
+  }
+  if (path == null || !context.mounted) return;
+  final name = path.split(RegExp(r'[\\/]')).last;
+  final verified = await update.zipHasSum(path);
+  if (!context.mounted) return;
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (_) => UpdateConfirmDialog(
+      body: L.updateZipConfirmBody(name, verified: verified),
+      liveSessions: liveOwnedSessions(board.board.sessions),
+    ),
+  );
+  if (ok != true) return;
+  await update.installZip(path);
+  _reportFailure(messenger, update);
+}
+
+void _reportFailure(ScaffoldMessengerState? messenger, UpdateController update) {
+  final e = update.installError;
+  if (e != null) messenger?.showSnackBar(SnackBar(content: Text(L.updateInstallFailed(updateFailText(e)))));
+}
+
+/// 준비 실패 이유 문구.
+String updateFailText(UpdateFailReason r) => switch (r) {
+  UpdateFailReason.download => L.updateFailDownload,
+  UpdateFailReason.checksum => L.updateFailChecksum,
+  UpdateFailReason.archive => L.updateFailArchive,
+  UpdateFailReason.files => L.updateFailFiles,
+  UpdateFailReason.launch => L.updateFailLaunch,
+};
+
+/// 지난 업데이트 결과 알림 문구. 알릴 것이 없으면 null.
+String? recoveredText(UpdateOutcome? o) => switch (o) {
+  UpdateSucceeded(:final version) => L.updateDone(version.tag),
+  UpdateNotFinished(:final reason) =>
+    '${L.updateNotFinished}. ${reason == 'in_use' ? L.updateNotFinishedInUse : L.updateNotFinishedOther}',
+  null => null,
+};
+
 class UpdateConfirmDialog extends StatelessWidget {
-  const UpdateConfirmDialog({super.key, required this.tag, required this.liveSessions});
-  final String tag;
+  const UpdateConfirmDialog({super.key, required this.body, required this.liveSessions});
+  final String body;
   final int liveSessions;
 
   static const installKey = ValueKey('update-confirm-install');
@@ -53,7 +103,7 @@ class UpdateConfirmDialog extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(L.updateConfirmBody(tag), style: F.text(size: 13, color: p.fg2, height: 1.5)),
+            Text(body, style: F.text(size: 13, color: p.fg2, height: 1.5)),
             if (liveSessions > 0) ...[
               const SizedBox(height: S.s2),
               Text(L.updateSessionsEnd(liveSessions), style: F.text(size: 13, weight: 550, color: p.bad, height: 1.5)),
@@ -72,4 +122,31 @@ class UpdateConfirmDialog extends StatelessWidget {
       ],
     );
   }
+}
+
+/// 지난 업데이트 결과를 앱이 뜬 뒤 한 번 알린다 (DESIGN.md M6.8 "다음 실행 때").
+class RecoveredUpdateNotice extends StatefulWidget {
+  const RecoveredUpdateNotice({super.key, required this.update, required this.child});
+  final UpdateController update;
+  final Widget child;
+
+  @override
+  State<RecoveredUpdateNotice> createState() => _RecoveredUpdateNoticeState();
+}
+
+class _RecoveredUpdateNoticeState extends State<RecoveredUpdateNotice> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final text = recoveredText(widget.update.takeRecoveredNotice());
+      if (text == null) return;
+      ScaffoldMessenger.maybeOf(context)
+          ?.showSnackBar(SnackBar(content: Text(text), duration: const Duration(seconds: 8)));
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
