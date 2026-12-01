@@ -8,6 +8,8 @@ environment:
   sdk: ^3.14.0
 
 dependencies:
+  archive: ^4.7.1
+  crypto: ^3.0.8
   flutter:
     sdk: flutter
   flutter_svg: ^2.5.1

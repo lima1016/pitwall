@@ -1,13 +1,16 @@
-// 앱 안 업데이트 화면 (DESIGN.md M6.6): 설정 창 "업데이트" 줄, 상단 바 알약, 확인창.
+// 앱 안 업데이트 화면 (DESIGN.md M6.6, M6.8): 설정 창 "업데이트" 줄, 상단 바 알약, 확인창, zip 설치, 지난 결과 알림.
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
+import 'package:pitwall_app/update/installer.dart';
+import 'package:pitwall_app/update/registry.dart';
 import 'package:pitwall_app/update/release.dart';
 import 'package:pitwall_app/update/update_controller.dart';
 import 'package:pitwall_app/update/version.dart';
@@ -22,6 +25,10 @@ void main() {
   late List<UpdateLaunch> launched;
   late int quits;
   late String tag;
+  late List<String> staged;
+  late bool failDownload;
+  late String? picked;
+  late String? sumBeside;
 
   setUp(() {
     dir = Directory.systemTemp.createTempSync('pitwall-update-ui-');
@@ -29,6 +36,10 @@ void main() {
     launched = [];
     quits = 0;
     tag = 'v0.3.0';
+    staged = [];
+    failDownload = false;
+    picked = null;
+    sumBeside = null;
   });
   tearDown(() => dir.deleteSync(recursive: true));
 
@@ -43,11 +54,22 @@ void main() {
         body: jsonEncode({
           'tag_name': tag,
           'assets': [
-            {'name': releaseAsset},
+            for (final a in [releaseAsset, releaseSumAsset])
+              {'name': a, 'browser_download_url': 'https://github.com/lima1016/pitwall/releases/download/$tag/$a'},
           ],
         }),
       ),
+      download: (uri, _, _) async {
+        if (failDownload) throw const UpdateFailure(UpdateFailReason.download);
+        final zip = Uint8List.fromList([1, 2, 3]);
+        return uri.path.endsWith('.sha256') ? Uint8List.fromList(utf8.encode(sha256Hex(zip))) : zip;
+      },
+      readZip: (_) async => Uint8List.fromList([1, 2, 3]),
+      readSum: (_) async => sumBeside,
+      stage: ({required installDir, required zip, version}) async => staged.add(version?.tag ?? 'zip'),
+      pickZip: () async => picked,
       launch: (l) async => launched.add(l),
+      registry: _NoRegistry(),
       quit: () => quits++,
     );
     addTearDown(c.dispose);
@@ -144,4 +166,79 @@ void main() {
     await openSettings(tester);
     expect(find.text(ko.updateAuto), findsNothing);
   });
+
+  testWidgets('[업데이트]: 준비해 교체를 맡기고 끝낸다', (tester) async {
+    final u = make();
+    await u.checkNow();
+    await pumpApp(tester, update: u);
+    await tester.tap(find.byKey(const ValueKey('topbar-update')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(UpdateConfirmDialog.installKey));
+    await tester.pumpAndSettle();
+    expect(staged, ['v0.3.0']);
+    expect(launched.single.args, contains('update-apply'));
+  });
+
+  testWidgets('내려받기 실패: 앱에 남아 이유와 zip 안내를 보인다', (tester) async {
+    failDownload = true;
+    final u = make();
+    await u.checkNow();
+    await pumpApp(tester, update: u);
+    await tester.tap(find.byKey(const ValueKey('topbar-update')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(UpdateConfirmDialog.installKey));
+    await tester.pumpAndSettle();
+    expect(quits, 0);
+    expect(find.text(ko.updateInstallFailed(ko.updateFailDownload)), findsOneWidget, reason: '스낵바');
+    await openSettings(tester);
+    expect(find.text(ko.updateInstallFailed(ko.updateFailDownload)), findsWidgets);
+    expect(find.text(ko.updateFailZipHint), findsOneWidget);
+  });
+
+  testWidgets('zip 파일로 설치: 고르고 확인하면 설치, .sha256이 없으면 그 사실을 알린다', (tester) async {
+    final u = make();
+    picked = r'C:\Downloads\pitwall-windows-x64.zip';
+    await pumpApp(tester, update: u);
+    await openSettings(tester);
+    expect(find.text(ko.updateZipHint), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('update-zip-pick')));
+    await tester.pumpAndSettle();
+    expect(find.text(ko.updateZipConfirmBody('pitwall-windows-x64.zip', verified: false)), findsOneWidget);
+    await tester.tap(find.byKey(UpdateConfirmDialog.installKey));
+    await tester.pumpAndSettle();
+    expect(staged, ['zip']);
+    expect(launched.single.args, ['update-apply', '--target', r'C:\pitwall']);
+    expect(quits, 1);
+  });
+
+  testWidgets('zip 고르기를 취소하면 아무것도 하지 않는다', (tester) async {
+    final u = make();
+    await pumpApp(tester, update: u);
+    await openSettings(tester);
+    await tester.tap(find.byKey(const ValueKey('update-zip-pick')));
+    await tester.pumpAndSettle();
+    expect(find.byType(UpdateConfirmDialog), findsNothing);
+    expect(staged, isEmpty);
+  });
+
+  testWidgets('설치 스크립트로 깔지 않았으면 zip 줄이 없다', (tester) async {
+    await pumpApp(tester, update: make(installable: false));
+    await openSettings(tester);
+    expect(find.byKey(const ValueKey('update-zip')), findsNothing);
+  });
+
+  testWidgets('지난 업데이트 결과는 앱이 뜬 뒤 한 번 알린다', (tester) async {
+    expect(recoveredText(const UpdateSucceeded(ReleaseVersion(0, 3, 0))), ko.updateDone('v0.3.0'));
+    expect(recoveredText(const UpdateNotFinished('in_use')), contains(ko.updateNotFinishedInUse));
+    expect(recoveredText(const UpdateNotFinished('interrupted')), contains(ko.updateNotFinishedOther));
+    expect(recoveredText(null), isNull);
+  });
+}
+
+class _NoRegistry implements DisplayVersionStore {
+  @override
+  String? read() => null;
+
+  @override
+  void write(String version) {}
 }

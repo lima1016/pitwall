@@ -25,6 +25,7 @@ import 'ui/server_launch.dart';
 import 'ui/sidebar.dart';
 import 'ui/settings_dialog.dart';
 import 'ui/top_bar.dart';
+import 'ui/update_dialog.dart';
 import 'update/update_controller.dart';
 
 void main() {
@@ -43,8 +44,11 @@ void main() {
   final pet = PetController(board: controller, store: PetSettingsStore(settings.file));
   // 커스텀 제목 표시줄의 창 명령 (DESIGN.md 8.1 "M6.0 UI 개편" 창 = 상단 바).
   final chrome = WindowChrome();
-  // 앱 안 업데이트 (DESIGN.md M6.6). 자동 확인이 켜져 있으면 시작 5초 뒤 한 번 GitHub에 묻는다.
-  final update = UpdateController(store: settings)..scheduleAutoCheck();
+  // 앱 안 업데이트 (DESIGN.md M6.6, M6.8). 지난 업데이트 결과를 읽고 작업 폴더를 치운 뒤,
+  // 자동 확인이 켜져 있으면 시작 5초 뒤 한 번 GitHub에 묻는다. 설치 직전에는 쓰던 서버를 끈다.
+  final update = UpdateController(store: settings, stopServer: () => supervisor.stopForUpdate())
+    ..recover()
+    ..scheduleAutoCheck();
   runApp(
     PitwallApp(
       controller: controller,
@@ -178,7 +182,10 @@ class PitwallApp extends StatelessWidget {
             controller: pet,
             child: Stack(
               fit: StackFit.expand,
-              children: [body, PetLayer(pet: pet, sidebarWidth: Sidebar.width)],
+              children: [
+                body,
+                PetLayer(pet: pet, sidebarWidth: Sidebar.width),
+              ],
             ),
           );
         }
@@ -220,7 +227,9 @@ class PitwallApp extends StatelessWidget {
           themeMode: theme.choice.mode,
           // 테마 전환은 즉시 바꾼다 (보간된 중간 색은 의미가 없다).
           themeAnimationDuration: Duration.zero,
-          home: Scaffold(body: body),
+          home: Scaffold(
+            body: update == null ? body : RecoveredUpdateNotice(update: update!, child: body),
+          ),
         );
       },
     );

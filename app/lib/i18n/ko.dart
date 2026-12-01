@@ -427,8 +427,7 @@ class KoStrings extends Strings {
   @override
   final costNote = '(API 환산, 참고용)';
   @override
-  final costNoteTip =
-      'Claude Code가 API로 썼다면 이만큼이라고 계산해 로그에 남긴 환산값입니다. 정액제에서 실제로 청구되는 금액이 아닙니다.';
+  final costNoteTip = 'Claude Code가 API로 썼다면 이만큼이라고 계산해 로그에 남긴 환산값입니다. 정액제에서 실제로 청구되는 금액이 아닙니다.';
   @override
   final tokenInput = '입력';
   @override
@@ -536,8 +535,7 @@ class KoStrings extends Strings {
   @override
   final memoryDiscard = '버리기';
   @override
-  final memoryConflict =
-      '편집을 시작한 뒤 다른 곳에서 이 파일이 바뀌었습니다. 내 수정은 편집 칸에 그대로 있습니다. 아래 최신 내용과 비교해서 고르세요.';
+  final memoryConflict = '편집을 시작한 뒤 다른 곳에서 이 파일이 바뀌었습니다. 내 수정은 편집 칸에 그대로 있습니다. 아래 최신 내용과 비교해서 고르세요.';
   @override
   final memoryConflictDeleted = '편집을 시작한 뒤 다른 곳에서 이 파일이 지워졌습니다. 내 수정은 편집 칸에 그대로 있습니다.';
   @override
@@ -798,11 +796,47 @@ class KoStrings extends Strings {
   @override
   final updateConfirmTitle = '업데이트';
   @override
-  String updateConfirmBody(String tag) => 'pitwall을 닫고 $tag 버전을 설치합니다. 설치 창이 열리고 끝나면 pitwall이 다시 켜집니다.';
+  String updateConfirmBody(String tag) => '$tag 버전을 내려받아 확인한 뒤 pitwall을 닫고 바꿉니다. 끝나면 pitwall이 다시 켜집니다.';
   @override
   String updateSessionsEnd(int n) => '실행 중인 세션 $n개가 끝납니다';
   @override
-  final updateLaunchFailed = '설치 창을 열지 못했습니다';
+  String updateDownloading(int percent) => '내려받는 중… $percent%';
+  @override
+  final updatePreparing = '준비 중…';
+  @override
+  String updateInstallFailed(String reason) => '업데이트를 준비하지 못했습니다: $reason';
+  @override
+  final updateFailDownload = '내려받지 못했습니다';
+  @override
+  final updateFailChecksum = '파일 확인(sha256)이 맞지 않습니다';
+  @override
+  final updateFailArchive = 'zip 파일이 올바르지 않습니다';
+  @override
+  final updateFailFiles = '설치 파일을 준비하지 못했습니다';
+  @override
+  final updateFailLaunch = '교체 도우미를 실행하지 못했습니다';
+  @override
+  final updateFailZipHint = '네트워크가 막혀 있으면 아래 "zip 파일로 설치"를 쓸 수 있습니다';
+  @override
+  final updateZipTitle = 'zip 파일로 설치';
+  @override
+  final updateZipHint = 'github.com/lima1016/pitwall/releases에서 pitwall-windows-x64.zip을 받아 고릅니다';
+  @override
+  final updateZipPick = 'zip 고르기…';
+  @override
+  final updateZipFilter = 'pitwall zip';
+  @override
+  String updateZipConfirmBody(String name, {required bool verified}) => verified
+      ? '$name 파일로 설치합니다. pitwall을 닫고 바꾼 뒤 다시 켭니다.'
+      : '$name 파일로 설치합니다. pitwall을 닫고 바꾼 뒤 다시 켭니다. 옆에 .sha256 파일이 없어 내용을 확인하지 않습니다.';
+  @override
+  String updateDone(String tag) => '$tag 버전으로 업데이트했습니다';
+  @override
+  final updateNotFinished = '지난 업데이트를 마치지 못했습니다';
+  @override
+  final updateNotFinishedInUse = '설치 폴더를 쓰는 프로그램이 있어 바꾸지 못했습니다. 이전 버전을 그대로 씁니다';
+  @override
+  final updateNotFinishedOther = '이전 버전을 그대로 씁니다. 다시 시도하거나 zip 파일로 설치할 수 있습니다';
   @override
   String connLive(String address) => '실시간 · $address';
   @override

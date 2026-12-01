@@ -144,8 +144,7 @@ class EnStrings extends Strings {
   @override
   final permSending = 'Sending…';
   @override
-  final permGone =
-      'This request was already answered or handed to the terminal. If it is still asking, answer there.';
+  final permGone = 'This request was already answered or handed to the terminal. If it is still asking, answer there.';
   @override
   String permFailed(String m) => 'Could not send the answer: $m';
 
@@ -819,11 +818,47 @@ class EnStrings extends Strings {
   final updateConfirmTitle = 'Update';
   @override
   String updateConfirmBody(String tag) =>
-      'pitwall will close and install $tag. An installer window opens, and pitwall starts again when it finishes.';
+      'pitwall will download and verify $tag, then close and swap it in. pitwall starts again when it finishes.';
   @override
   String updateSessionsEnd(int n) => _plural(n, '1 running session will end', '$n running sessions will end');
   @override
-  final updateLaunchFailed = 'Could not open the installer';
+  String updateDownloading(int percent) => 'Downloading… $percent%';
+  @override
+  final updatePreparing = 'Preparing…';
+  @override
+  String updateInstallFailed(String reason) => 'Could not prepare the update: $reason';
+  @override
+  final updateFailDownload = 'download failed';
+  @override
+  final updateFailChecksum = 'the sha256 check did not match';
+  @override
+  final updateFailArchive = 'the zip file is not valid';
+  @override
+  final updateFailFiles = 'could not prepare the files';
+  @override
+  final updateFailLaunch = 'could not start the update helper';
+  @override
+  final updateFailZipHint = 'If your network blocks it, use "Install from zip" below';
+  @override
+  final updateZipTitle = 'Install from zip';
+  @override
+  final updateZipHint = 'Download pitwall-windows-x64.zip from github.com/lima1016/pitwall/releases and pick it';
+  @override
+  final updateZipPick = 'Choose zip…';
+  @override
+  final updateZipFilter = 'pitwall zip';
+  @override
+  String updateZipConfirmBody(String name, {required bool verified}) => verified
+      ? 'pitwall will install from $name, then close, swap it in and start again.'
+      : 'pitwall will install from $name, then close, swap it in and start again. There is no .sha256 file next to it, so its contents are not verified.';
+  @override
+  String updateDone(String tag) => 'Updated to $tag';
+  @override
+  final updateNotFinished = 'The last update did not finish';
+  @override
+  final updateNotFinishedInUse = 'Another program was using the install folder. The previous version is still in use';
+  @override
+  final updateNotFinishedOther = 'The previous version is still in use. Try again, or install from a zip file';
   @override
   String connLive(String address) => 'Live · $address';
   @override

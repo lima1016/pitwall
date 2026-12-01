@@ -485,7 +485,7 @@ pitwall은 프로세스를 실행하고 권한 요청에 답할 수 있다. 다�
 4. 메모리 편집 API는 등록된 프로젝트 경로 아래의 허용된 파일(`CLAUDE.md`, `CLAUDE.local.md`, `.claude/**`의 텍스트 파일)만 다룬다. `..` 같은 경로 탈출을 막는다.
 5. 서버 로그에 프롬프트 내용과 도구 입력을 기본으로 남기지 않는다.
 6. 텔레메트리 없음.
-7. 외부 접속은 앱의 업데이트 확인(M6.6, `api.github.com` 최신 릴리스 읽기) 하나뿐이다. 토큰·사용자 정보를 보내지 않고, 설정 `update_check`를 끄면 사용자가 [지금 확인]을 누르기 전에는 접속하지 않는다. 내려받기와 sha256 검증은 install.ps1이 한다.
+7. 외부 접속은 앱의 업데이트뿐이다: 확인(M6.6, `api.github.com` 최신 릴리스 읽기)과, 사용자가 [업데이트]를 눌렀을 때 그 릴리스의 zip·`.sha256` 자산 내려받기(M6.8, `github.com/lima1016/pitwall/releases/download/…`와 그 리디렉션). 토큰·사용자 정보를 보내지 않고, 설정 `update_check`를 끄면 사용자가 [지금 확인]을 누르기 전에는 접속하지 않는다. sha256 검증은 앱이 한다.
 
 ### 7.1 Flutter 데스크톱 클라이언트 인증 (M5)
 
@@ -969,6 +969,31 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
   - **9. 오래 켜 두기 테스트**: Rust: 끝난 PTY가 상한(테스트는 작은 값)을 넘지 않고 오래된 것부터 빠짐, 세션을 지우면 PTY도 없음, `pty.detach` 뒤에는 출력이 오지 않고 다시 attach하면 링버퍼가 옴(서버 끝-끝), 로그 회전. Dart: 터미널을 붙였다 떼기를 반복해도 `PtyHub` 항목·보관 바이트가 0으로 돌아오고 attach마다 detach가 한 번씩 나감, 5초 안에 다시 붙으면 detach 없음(가짜 시계), 활동만 바뀐 upsert에 `shell`이 울리지 않음, `AgoText`는 경계마다 한 번 다시 그리고 dispose 뒤 타이머가 없음, 오류 로그 회전.
   - 완료 기준: 위 테스트와 게이트 통과. profile 빌드로 "세션 20개 열고 닫기 + 1시간 켜 두기" 전후 숫자를 13장에 남긴다(측정은 설치본에서 사람이 한다).
 
+- **M6.8 회사 PC에서도 끝나는 업데이트 (사용자 보고, 2026-12-01)**
+  - 배경: 회사 PC에서 v0.2.1 → v0.2.2 앱 업데이트가 중간에 끊겼다. 파일은 다 바뀌었지만 `uninstall.ps1`을 쓴 직후에 멈췄다. 그래서 제거 등록 버전은 0.2.1로 남았고 앱도 다시 켜지지 않았다. Defender 기록은 없어 회사 보안 제품(EDR)이 PowerShell을 끊은 것으로 본다. `irm … | iex`, `-ExecutionPolicy Bypass`, 앱 → cmd → powershell 연쇄는 모두 "PowerShell 다운로드 크래들"(MITRE ATT&CK T1059.001) 탐지 대상이다. 게다가 install.ps1은 `data\`를 지운 뒤 덮어쓰므로, 복사 도중 끊겼다면 앱이 켜지지 않았다.
+  - 목표: (1) 어디서 끊겨도 "옛 버전 그대로" 또는 "새 버전 완성" 둘 중 하나로 남는다. (2) 앱 업데이트는 PowerShell을 쓰지 않는다. (3) 네트워크가 막혀도 브라우저로 받은 zip으로 앱에서 설치할 수 있다. (4) 끝나지 않은 업데이트를 다음 실행 때 알린다.
+  - **작업 폴더**: 설치 폴더 `<dest>`(예: `%LOCALAPPDATA%\Programs\pitwall`) 옆의 `<dest>.update\`. 같은 부모라 같은 드라이브이고, 그래서 폴더 이름 바꾸기 한 번이 원자적이다. 안에 `new\`(풀어 둔 새 버전), `apply.exe`(교체 도우미), `pending.json`, `result.json`, `old\`(교체 직후 옛 버전)가 생긴다.
+  - **앱 업데이트 흐름** (`app/lib/update/installer.dart`):
+    1. 확인 응답에서 자산 `pitwall-windows-x64.zip`과 `pitwall-windows-x64.zip.sha256`의 `browser_download_url`을 함께 읽는다. 둘 다 `https://github.com/lima1016/pitwall/releases/download/<tag>/<자산 이름>`과 정확히 같아야 하고, `.sha256`이 없으면 앱에서 설치하지 않는다(최신으로 본다). 
+    2. [업데이트]를 누르면 앱이 켜진 채로 zip(상한 300MB)과 `.sha256`(상한 4KB)을 내려받는다. sha256이 맞으면 `<dest>.update\new\`에 푼다. 풀 때 `..`·절대 경로·드라이브 문자가 든 항목이 하나라도 있으면 전체를 거부한다. 루트에 `pitwall_app.exe`와 `pitwall.exe`가 있어야 한다. 그다음 `<dest>\uninstall.ps1`을 `new\`에 복사하고, 지금 설치된 `<dest>\pitwall.exe`를 `apply.exe`로 복사하고, `pending.json`(`{"version":"X.Y.Z"}`)을 쓴다. 상태 줄과 알약은 "내려받는 중… N%" / "준비 중…"을 보인다. 여기까지는 `<dest>`를 건드리지 않으므로, 실패하면 `<dest>.update`를 지우고 "업데이트를 준비하지 못했습니다(이유)"로 끝난다. 앱은 그대로 쓴다.
+    3. 앱이 띄운 서버가 있으면 끈다(7.2와 같은 확인). `apply.exe update-apply --target <dest> --version X.Y.Z`를 콘솔 없이(detached) 띄우고 앱은 끝난다.
+  - **`pitwall update-apply`** (숨은 명령, `crates/pitwall-cli/src/update.rs`, 표준 라이브러리만): `--target`, 선택 `--version`. 작업 폴더는 늘 `<target>.update`로 정해지고 다른 경로는 받지 않는다. `new\pitwall_app.exe`가 없으면 아무것도 하지 않는다.
+    1. `<target>` → `<target>.update\old`. 실패하면 0.5초마다 30초까지 다시 한다(설치 폴더 exe를 쥔 프로세스, 예를 들어 끝나 가는 앱이나 hook이 놓을 때까지). 끝내 못 하면 `result.json`에 `failed`/`in_use`를 쓴다.
+    2. `new\` → `<target>`. 실패하면 `old\`를 `<target>`으로 되돌리고 `failed`/`swap`을 쓴다.
+    3. 성공하면 `ok`를 쓰고 `old\`를 지운다(실패해도 괜찮다).
+    4. 어느 경우든 마지막에 `<target>\pitwall_app.exe`를 띄운다. 실패면 옛 버전이 다시 켜져 결과를 알린다.
+    - 1과 2 사이의 수 밀리초에 강제로 끊기면 `<target>`이 비어 바로가기가 듣지 않는다. 이때는 `<target>.update\old`를 `<target>`으로 되돌리거나 install.ps1로 다시 깐다(11장).
+  - **다음 실행 때** (`UpdateController.recover`, 앱 시작 때 한 번): `<installDir>.update`가 있으면 읽고 지운다.
+    - `result.json`이 `ok`이고 지금 버전이 `pending.json` 버전과 같으면 "vX.Y.Z로 업데이트했습니다" 알림을 한 번 띄운다.
+    - `failed`이거나, `result.json` 없이 `pending.json`만 있고 지금 버전이 그 버전이 아니면 "업데이트를 마치지 못했습니다" 알림을 띄우고 설정 창 상태 줄에도 남긴다. [업데이트]로 다시 할 수 있다.
+    - 지울 수 없으면(`apply.exe`가 아직 끝나는 중) 그대로 두고, 다음 업데이트를 시작할 때 다시 지운다.
+    - 설치 스크립트로 깐 경우(`canInstall`), 제거 등록(`HKCU\…\Uninstall\pitwall`)의 `DisplayVersion`이 지금 버전과 다르면 고쳐 쓴다(advapi32를 dart:ffi로 부른다). install.ps1이 끝을 맺지 못한 경우도 이렇게 맞춰진다.
+  - **zip 파일로 설치**: 설정 창 "업데이트" 아래 "zip 파일로 설치" 줄의 [zip 고르기…](`canInstall`일 때만). 안내 문구는 "github.com/lima1016/pitwall/releases에서 pitwall-windows-x64.zip을 받아 고릅니다"이다. 고른 zip 옆에 `<zip 이름>.sha256`이 있으면 검증하고, 맞지 않으면 거부한다. 없으면 검증 없이 진행하되 확인창에 그 사실을 적는다. 그다음은 위 2~3과 같다(버전을 모르므로 `--version`을 빼고, 다음 실행 때 "업데이트했습니다(vX.Y.Z)"에는 새 앱의 버전을 쓴다). 내려받기가 실패한 상태 줄에는 이 방법을 안내한다.
+  - **install.ps1** (처음 설치, v0.2.2 이하 앱의 업데이트, 손으로 깔 때): 같은 원칙으로 바꾼다. 내려받고 검증하고 `$tmp`에 푼 뒤 `<dest>.new`로 옮긴다. 그다음 실행 중인 pitwall을 끄고 `<dest>` → `<dest>.old`(30초 재시도) → `<dest>.new` → `<dest>` 순서로 바꾼다. 실패하면 되돌리고, 성공하면 `<dest>.old`를 지운다. 제거 등록 버전은 새 exe를 실행해서 얻지 않고 릴리스 태그에서 얻는다(`PITWALL_ZIP`일 때만 `--version`). 
+  - 외부 접속(7장 7): 확인(`api.github.com`)에 더해 사용자가 [업데이트]를 눌렀을 때 위 두 자산 주소(`github.com`, GitHub이 돌려주는 자산 저장소로의 리디렉션 포함)만 받는다. 토큰·사용자 정보는 보내지 않는다.
+  - 테스트: Dart — 자산 주소 검사(다른 저장소·태그·호스트·http 거부, `.sha256` 없음), sha256 파일 해석, zip 풀기(정상, `..`·절대 경로 거부, 필수 파일 없음), 준비 단계(가짜 내려받기: 체크섬 불일치·크기 초과면 `<dest>`가 그대로이고 작업 폴더가 지워짐, 성공이면 `new\`·`apply.exe`·`pending.json`·`uninstall.ps1`), 실행 인자, `recover`(ok·failed·pending만·지금 버전이 같으면 ok), 설정 창 줄과 zip 확인창. Rust — 임시 폴더로 바꾸기 성공, 첫 이름 바꾸기가 계속 실패하면 `in_use`이고 `<target>` 그대로, 두 번째가 실패하면 되돌림, 작업 폴더에 `new`가 없으면 아무것도 안 함.
+  - 완료 기준: 위 테스트와 게이트 통과. 설치본에서 (a) 다음 릴리스를 앱 [업데이트]로 깔고 다시 켜진다, (b) 브라우저로 받은 zip으로 깔린다, (c) 업데이트 중 `pitwall.exe`를 다른 프로세스가 쥐고 있으면 옛 버전이 다시 켜지고 실패를 알린다. 이 셋은 사람이 확인한다.
+
 - **코드 서명 (사용자 요청, 2026-12-01)**
   - 목표: 릴리스의 `pitwall.exe`·`pitwall_app.exe`에 Authenticode 서명을 붙인다. 그러면 SmartScreen 평판이 버전이 아니라 게시자에 쌓이고, 회사 보안 제품의 "평판 낮은 무서명 실행 파일" 규칙을 덜 탄다. IT가 "이 게시자 허용" 규칙(AppLocker·WDAC)을 만들 수도 있다 (M6.8 배경).
   - 방식: SignPath Foundation의 무료 OSS 서명. 인증서는 SignPath Foundation 명의라 게시자도 "SignPath Foundation"으로 보인다. 조건: OSI 라이선스(MIT), 독점 구성요소 없음(업스트림 OSS의 서명 안 된 DLL은 같이 넣어도 된다), 팀원 전원 MFA, 릴리스마다 사람이 서명을 승인, 홈페이지(README)에 "Code signing policy"(역할·개인정보 문구·"Free code signing provided by SignPath.io, certificate by SignPath Foundation")를 둔다. 신청: https://signpath.org/apply.
@@ -1018,6 +1043,8 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 콘솔 없는 서버·GUI 앱이 실행한 `git`/`cmd`/`tasklist`가 콘솔 창을 잠깐 띄움 | 서버·CLI의 자식 프로세스는 `pitwall_core::process::command` 한 곳에서 만들고 Windows에서 `CREATE_NO_WINDOW`를 건다. 헬퍼가 플래그를 거는지 테스트한다. 앱은 콘솔 프로그램 대신 Win32 호출(런너 채널)을 쓴다 (7.2 "자식 프로세스 창") |
 | 사용자가 가져온 펫 SVG가 악성·거대함 (8.1 "펫 (앱)") | 크기 상한(가져오기·불러오기 모두 20MB 고정, #31), DOCTYPE/ENTITY 거절, 미리 파싱(별도 isolate), 외부 `href` 제거, 실패하면 내장 펫. `flutter_svg`는 스크립트를 실행하지 않고 외부 URL을 읽지 않는다. 수 MB의 아주 복잡한 경로는 그리기가 느리고 메모리를 더 쓸 수 있다(20MB까지 받으므로 생길 수 있다. `flutter_svg` 컴파일은 릴리스에서 별도 isolate지만 래스터화는 UI 쪽이다). 수동 시나리오로 확인한다 |
 | 움직이는 펫 SVG의 층이 많음 (8.1 "펫 (앱)" 움직이는 SVG) | 층마다 그 요소만 남긴 SVG 문자열을 따로 들고(큰 `data:` 이미지를 담은 요소면 층 하나가 수백 KB), 층마다 그림을 그려 `Stack`으로 겹치므로 메모리와 합성 비용이 층 수에 비례한다. 층은 32개 상한, 층 만들기·미리 파싱은 불러올 때 한 번(별도 isolate), 프레임마다 바뀌는 것은 층의 `Transform`/`Opacity`뿐이고 층마다 `RepaintBoundary`. 창이 숨겨지거나 최소화되면 멈추고, 애니메이션 줄이기면 층 없이 한 장. 사용자 실제 SVG(약 1MB, 층 32개)로 수동 확인한다. 느리면 상한을 낮추거나 펫을 끈다. → 2026-12-01 실측: 층마다 블러 마스크가 들어 있는 그 SVG로 앱이 CPU 코어 1.3개·메모리 1.5GB를 썼다(펫 끔 0.4개·0.26GB). 층을 한 번 비트맵으로 굽는 것으로 바꿨다(13장) |
+
+| 회사 보안 제품(EDR·AppLocker)이 업데이트를 끊음 (M6.8) | 앱 업데이트에서 PowerShell·원격 스크립트 실행을 뺐다. 교체는 이름 바꾸기 두 번이고 실패하면 되돌린다. 1과 2 사이에 강제로 끊기면 `<dest>`가 비므로 `<dest>.update\old`를 되돌리거나 install.ps1로 다시 깐다. exe가 무서명이라 평판·경로 기반 차단(AppLocker 기본 규칙은 `%LOCALAPPDATA%`를 허용하지 않는다)은 막지 못한다. 그때는 zip 파일로 설치하거나 IT에 예외를 요청한다. 코드 서명은 따로 다룬다 |
 
 ---
 
@@ -1186,5 +1213,6 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-12-01 | 오른쪽 worktree 패널의 세션 줄에 [⏹ 중지]를 둔다(owned 살아 있음만, 기존 중지 확인창). 서버 API는 그대로 | 사용자 요청("worktree 여기서 세션 시작은 있는데 세션 종료는 없다"). 시작한 자리에서 끌 수 없어 탭을 찾아가야 했다. 우클릭 메뉴는 찾기 어렵고, 카드 단위 "전부 종료"는 한 번에 여러 세션을 끄는 위험이 있어 줄마다 하나로 둔다 |
 | 2026-11-30 | 서버가 hook 설치 상태·미리 보기·설치·제거 API(`/api/hooks/*`)를 두고, 앱은 hook이 없거나 경로가 낡았으면 보드 위에 "Claude Code 연결하기" 카드 → 미리 보기 → [추가]로 쓴다. 병합·백업 규칙은 `init.rs` 한 곳을 CLI와 같이 쓴다. 빈 상태의 `pitwall init` 칩은 없앤다 | 사용자 피드백(#40): "pitwall init은 왜해야해? 이거 수동으로 사용자가 입력해야해?". 앱으로 설치한 사용자는 터미널에서 exe 경로를 찾아 명령을 칠 이유가 없다. 사용자 설정 파일을 쓰는 일이라 미리 보기와 명시적 [추가] 없이 쓰지 않는다. 앱을 다른 폴더로 옮기면 hook 경로가 끊기므로 `outdated`를 따로 알린다. 테스트 빌드의 기본 경로를 없애 실제 `~/.claude/settings.json`을 건드릴 수 없게 한다 |
 | 2026-12-01 | #33(트레이 아이콘·전역 단축키)과 #34(M6.2 diff 리뷰 루프)를 하지 않는다. M6.0의 남은 일(#30 펫 빠른 패널, #40 hook 연결)을 먼저 한다 | 사용자 결정: "pitwall은 안정성과 성능 경량화가 목표. 버벅거리거나 느려지면 안 된다". 트레이는 창을 닫아도 앱을 상주시키고 전역 단축키는 늘 켜진 OS 연동을 더한다. diff 리뷰는 `git diff` 실행과 큰 diff 그리기 비용을 앱에 더한다. 둘 다 "지금 보는 것에 비례"(M6.7)와 맞지 않는다 |
+| 2026-12-01 | M6.8: 앱 업데이트는 PowerShell 대신 앱이 직접 내려받고 sha256을 검증해 `<dest>.update\new`에 푼다. 교체는 설치된 `pitwall.exe` 사본(`update-apply`)이 폴더 이름 바꾸기 두 번으로 하고 실패하면 되돌린다. zip 파일로 설치, 다음 실행 때 결과 알림, 제거 등록 버전 맞추기를 더한다. install.ps1도 `<dest>.new`/`<dest>.old` 교체로 바꾼다 | 사용자 보고: 회사 PC에서 업데이트가 중간에 막혔다(파일은 바뀌었는데 등록 버전 0.2.1, 앱이 다시 켜지지 않음). `irm … iex`·`-ExecutionPolicy Bypass`·앱→cmd→powershell은 EDR이 다운로드 크래들로 잡는 모양이고, `data\`를 지우고 덮어쓰는 방식은 복사 도중 끊기면 앱을 못 켜게 만든다. Velopack은 설치 위치·패키징을 통째로 바꿔야 해서 이번에는 쓰지 않는다. 무서명 exe라 평판 기반 차단은 남는다. 코드 서명(SignPath Foundation, OSS 무료)은 따로 다룬다 |
 | 2026-12-01 | `Stop`에 `background_tasks`가 비어 있지 않으면 `idle`이 아니라 `working`(현재 작업 `background: N task(s)`)으로 둔다. API·웹·앱 타입은 바꾸지 않는다 | 사용자 보고("응답 완료라고 되어 있는데 들어와 보면 아직 진행 중"). 이 세션으로 재현: 백그라운드 `sleep 45`를 걸고 차례를 끝내자 보드가 37초 동안 `idle`(응답 완료)이었고, 작업이 끝나 Claude가 다시 일하자 1.5초 안에 `working`으로 돌아왔다. 공식 hooks 문서는 `Stop` 입력의 `background_tasks`·`session_crons`가 "끝남"과 "백그라운드 작업이 깨울 때까지 쉼"을 가르게 한다고 적는다. 예약(`session_crons`)만 있는 경우는 지금 아무것도 돌지 않으므로 `idle`로 둔다. 하위 에이전트의 도구 hook은 부모 `session_id`로 와서(`agent_id`로 구분) 지금도 `working`으로 바꾼다. Esc로 끊으면 `Stop`이 오지 않아 `working`에 남는 반대 문제는 hook이 없어 이번 범위 밖이다 |
 | 2026-12-01 | 코드 서명은 SignPath Foundation(무료 OSS)으로 한다. 릴리스 워크플로는 저장소 변수가 있을 때만 서명 단계를 켜고, 서명은 `pitwall.exe`·`pitwall_app.exe`만 한다 | 사용자 결정("추천하는 거, 무료로"). Azure Artifact Signing은 개인 자격이 미국·캐나다 거주자뿐이고 유료다. 일반 인증서는 하드웨어 토큰이 필요해 CI에 붙이기 어렵다. 승인 전에도 릴리스가 지금처럼 나가야 해서 변수로 켠다. 서드파티 DLL은 SignPath 규칙상 그 메인테이너가 서명할 몫이다 |
