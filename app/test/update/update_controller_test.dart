@@ -1,49 +1,99 @@
-// 업데이트 상태: 자동 확인 설정, 지금 확인, 설치 실행 (DESIGN.md M6.6).
+// 업데이트 상태: 자동 확인 설정, 지금 확인, 준비·실행, zip 설치, 지난 결과 (DESIGN.md M6.6, M6.8).
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
+import 'package:pitwall_app/update/installer.dart';
+import 'package:pitwall_app/update/registry.dart';
 import 'package:pitwall_app/update/release.dart';
 import 'package:pitwall_app/update/update_controller.dart';
 
+Uint8List releaseZip() {
+  final a = Archive();
+  for (final (name, body) in [('pitwall_app.exe', 'new app'), ('pitwall.exe', 'new server')]) {
+    final data = utf8.encode(body);
+    a.add(ArchiveFile(name, data.length, data));
+  }
+  return Uint8List.fromList(ZipEncoder().encode(a));
+}
+
+class FakeRegistry implements DisplayVersionStore {
+  FakeRegistry(this.value);
+  String? value;
+
+  @override
+  String? read() => value;
+
+  @override
+  void write(String version) => value = version;
+}
+
 void main() {
+  final sep = Platform.pathSeparator;
   late Directory dir;
   late File file;
+  late String install;
   late int fetches;
   late String tag;
   late List<UpdateLaunch> launched;
+  late List<Uri> downloads;
   late int quits;
+  late int serverStops;
+  late Uint8List zip;
+  late String sum;
+  late FakeRegistry registry;
 
   setUp(() {
     dir = Directory.systemTemp.createTempSync('pitwall-upd-');
-    file = File('${dir.path}${Platform.pathSeparator}app_settings.json');
+    file = File('${dir.path}${sep}app_settings.json');
+    install = '${dir.path}${sep}pitwall';
+    Directory(install).createSync();
+    File('$install${sep}pitwall.exe').writeAsStringSync('old server');
+    File('$install${sep}uninstall.ps1').writeAsStringSync('u');
     fetches = 0;
     tag = 'v0.3.0';
     launched = [];
+    downloads = [];
     quits = 0;
+    serverStops = 0;
+    zip = releaseZip();
+    sum = '${sha256Hex(zip)}  $releaseAsset';
+    registry = FakeRegistry('0.2.0');
   });
   tearDown(() => dir.deleteSync(recursive: true));
 
-  UpdateController make({bool installable = true}) => UpdateController(
+  String releaseBody(String t) => jsonEncode({
+    'tag_name': t,
+    'assets': [
+      for (final a in [releaseAsset, releaseSumAsset])
+        {'name': a, 'browser_download_url': 'https://github.com/lima1016/pitwall/releases/download/$t/$a'},
+    ],
+  });
+
+  UpdateController make({bool installable = true, UpdateLauncher? launch}) => UpdateController(
     store: SettingsStore(file),
     current: ReleaseVersion.parse('0.2.1')!,
-    installDir: r'C:\pitwall',
+    installDir: install,
     installable: installable,
     fetch: (_, _) async {
       fetches++;
-      return (
-        status: 200,
-        body: jsonEncode({
-          'tag_name': tag,
-          'assets': [
-            {'name': releaseAsset},
-          ],
-        }),
-      );
+      return (status: 200, body: releaseBody(tag));
     },
-    launch: (l) async => launched.add(l),
+    download: (uri, max, onProgress) async {
+      downloads.add(uri);
+      final bytes = uri.path.endsWith('.sha256') ? Uint8List.fromList(utf8.encode(sum)) : zip;
+      if (bytes.length > max) throw const UpdateFailure(UpdateFailReason.download);
+      onProgress(bytes.length, bytes.length);
+      return bytes;
+    },
+    readZip: (path) async => File(path).readAsBytes(),
+    launch: launch ?? (l) async => launched.add(l),
+    stopServer: () async => serverStops++,
+    registry: registry,
     quit: () => quits++,
   );
 
@@ -136,14 +186,30 @@ void main() {
     expect(c.phase, UpdatePhase.upToDate);
   });
 
-  test('설치: 실행한 뒤 앱을 끝낸다', () async {
+  test('설치: 확인한 자산만 내려받아 검증·준비하고, 서버를 끄고, apply.exe를 띄운 뒤 앱을 끝낸다', () async {
     final c = make();
     await c.checkNow();
     await c.install();
+    expect(downloads.map((u) => u.pathSegments.last), [releaseSumAsset, releaseAsset]);
+    expect(File('$install.update${sep}new${sep}pitwall_app.exe').readAsStringSync(), 'new app');
+    expect(serverStops, 1);
     expect(launched, hasLength(1));
-    expect(launched.single.environment['PITWALL_VERSION'], 'v0.3.0');
-    expect(launched.single.environment['PITWALL_INSTALL_DIR'], r'C:\pitwall');
+    expect(launched.single.args, ['update-apply', '--target', install, '--version', '0.3.0']);
     expect(quits, 1);
+    expect(c.installError, isNull);
+  });
+
+  test('체크섬이 다르면 준비하지 않고 앱은 그대로다', () async {
+    sum = '${'0' * 64}  $releaseAsset';
+    final c = make();
+    await c.checkNow();
+    await c.install();
+    expect(c.installError, UpdateFailReason.checksum);
+    expect(c.phase, UpdatePhase.available, reason: '다시 시도할 수 있다');
+    expect(Directory('$install.update').existsSync(), isFalse);
+    expect(serverStops, 0);
+    expect(launched, isEmpty);
+    expect(quits, 0);
   });
 
   test('설치 스크립트로 설치하지 않았으면 설치하지 않는다', () async {
@@ -151,23 +217,84 @@ void main() {
     await c.checkNow();
     expect(c.canInstall, isFalse);
     await c.install();
+    await c.installZip('${dir.path}${sep}x.zip');
+    expect(downloads, isEmpty);
     expect(launched, isEmpty);
     expect(quits, 0);
   });
 
-  test('실행에 실패하면 앱을 끝내지 않는다', () async {
-    final c = UpdateController(
-      store: SettingsStore(file),
-      current: ReleaseVersion.parse('0.2.1')!,
-      installDir: r'C:\pitwall',
-      installable: true,
-      fetch: (_, _) async => (status: 200, body: jsonEncode({'tag_name': 'v0.3.0', 'assets': [{'name': releaseAsset}]})),
-      launch: (_) async => throw const ProcessException('cmd.exe', []),
-      quit: () => quits++,
-    );
+  test('실행에 실패하면 앱을 끝내지 않고 작업 폴더를 치운다', () async {
+    final c = make(launch: (_) async => throw const ProcessException('apply.exe', []));
     await c.checkNow();
     await c.install();
     expect(quits, 0);
+    expect(c.installError, UpdateFailReason.launch);
     expect(c.launchFailed, isTrue);
+    expect(Directory('$install.update').existsSync(), isFalse);
+  });
+
+  group('zip 파일로 설치', () {
+    late String zipPath;
+    setUp(() {
+      zipPath = '${dir.path}${sep}pitwall-windows-x64.zip';
+      File(zipPath).writeAsBytesSync(zip);
+    });
+
+    test('.sha256이 옆에 없으면 검증 없이 설치하고 버전 인자를 넣지 않는다', () async {
+      final c = make();
+      await c.installZip(zipPath);
+      expect(downloads, isEmpty, reason: '네트워크를 쓰지 않는다');
+      expect(launched.single.args, ['update-apply', '--target', install]);
+      expect(quits, 1);
+    });
+
+    test('.sha256이 맞으면 설치, 다르면 거부', () async {
+      File('$zipPath.sha256').writeAsStringSync(sum);
+      await make().installZip(zipPath);
+      expect(quits, 1);
+
+      File('$zipPath.sha256').writeAsStringSync('${'1' * 64}  x');
+      final c = make();
+      await c.installZip(zipPath);
+      expect(c.installError, UpdateFailReason.checksum);
+      expect(quits, 1);
+    });
+
+    test('필요한 파일이 없는 zip은 거부', () async {
+      final a = Archive()..add(ArchiveFile('readme.txt', 1, [65]));
+      File(zipPath).writeAsBytesSync(ZipEncoder().encode(a));
+      final c = make();
+      await c.installZip(zipPath);
+      expect(c.installError, UpdateFailReason.archive);
+      expect(launched, isEmpty);
+    });
+  });
+
+  group('recover', () {
+    test('지난 결과를 한 번 알리고 작업 폴더를 치우고 등록 버전을 맞춘다', () {
+      Directory('$install.update').createSync();
+      File('$install.update${sep}pending.json').writeAsStringSync(jsonEncode({'version': '0.2.1'}));
+      File('$install.update${sep}result.json').writeAsStringSync(jsonEncode({'status': 'ok'}));
+      final c = make()..recover();
+      expect(c.recovered, isA<UpdateSucceeded>());
+      expect(c.takeRecoveredNotice(), isA<UpdateSucceeded>());
+      expect(c.takeRecoveredNotice(), isNull, reason: '알림은 한 번');
+      expect(Directory('$install.update').existsSync(), isFalse);
+      expect(registry.value, '0.2.1');
+    });
+
+    test('실패 결과는 남는다', () {
+      Directory('$install.update').createSync();
+      File('$install.update${sep}pending.json').writeAsStringSync(jsonEncode({'version': '0.3.0'}));
+      File('$install.update${sep}result.json').writeAsStringSync(jsonEncode({'status': 'failed', 'reason': 'in_use'}));
+      final c = make()..recover();
+      expect((c.recovered as UpdateNotFinished).reason, 'in_use');
+    });
+
+    test('작업 폴더가 없으면 결과 없음', () {
+      final c = make()..recover();
+      expect(c.recovered, isNull);
+      expect(c.takeRecoveredNotice(), isNull);
+    });
   });
 }

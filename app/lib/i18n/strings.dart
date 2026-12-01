@@ -68,7 +68,7 @@ abstract class Strings {
   String get cardNoBranch;
   String get originObserved;
 
-  String get detailBack;
+  String get focusNewTab;
   String get detailWorkspace;
   String get detailBranch;
   String get detailProject;
@@ -415,6 +415,7 @@ abstract class Strings {
   String get petMoodWorking;
   String get petMoodWaiting;
   String get petMoodDone;
+
   /// 상한(20MB 고정, #31)을 넘은 SVG.
   String petErrTooLarge(String limit);
   String get petErrNotUtf8;
@@ -483,7 +484,25 @@ abstract class Strings {
   String get updateConfirmTitle;
   String updateConfirmBody(String tag);
   String updateSessionsEnd(int n);
-  String get updateLaunchFailed;
+  // 업데이트 준비·zip 설치·지난 결과 (DESIGN.md M6.8)
+  String updateDownloading(int percent);
+  String get updatePreparing;
+  String updateInstallFailed(String reason);
+  String get updateFailDownload;
+  String get updateFailChecksum;
+  String get updateFailArchive;
+  String get updateFailFiles;
+  String get updateFailLaunch;
+  String get updateFailZipHint;
+  String get updateZipTitle;
+  String get updateZipHint;
+  String get updateZipPick;
+  String get updateZipFilter;
+  String updateZipConfirmBody(String name, {required bool verified});
+  String updateDone(String tag);
+  String get updateNotFinished;
+  String get updateNotFinishedInUse;
+  String get updateNotFinishedOther;
   // 사이드바
   String connLive(String address);
   // 보드
