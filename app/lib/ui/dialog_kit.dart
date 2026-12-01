@@ -91,6 +91,7 @@ class PwTextField extends StatelessWidget {
     this.onChanged,
     this.onSubmitted,
     this.prefixIcon,
+    this.obscure = false,
   });
 
   final TextEditingController controller;
@@ -104,6 +105,9 @@ class PwTextField extends StatelessWidget {
   final ValueChanged<String>? onSubmitted;
   final IconData? prefixIcon;
 
+  /// 토큰 같은 비밀 입력. 가리고, 한 줄만.
+  final bool obscure;
+
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
@@ -114,8 +118,9 @@ class PwTextField extends StatelessWidget {
       controller: controller,
       autofocus: autofocus,
       enabled: enabled,
-      minLines: minLines,
-      maxLines: maxLines,
+      obscureText: obscure,
+      minLines: obscure ? 1 : minLines,
+      maxLines: obscure ? 1 : maxLines,
       onChanged: onChanged,
       onSubmitted: onSubmitted,
       style: style,
