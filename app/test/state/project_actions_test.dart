@@ -41,6 +41,10 @@ class FakeServer {
   ];
   Map<String, Reply> git = {};
 
+  /// `GET /api/sessions/resumable` (M6.3). 상태를 바꿔 실패를 흉내 낸다.
+  Object? resumable = [];
+  int resumableStatus = 200;
+
   Future<void> start() async {
     _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     _server.listen(_handle);
@@ -64,6 +68,7 @@ class FakeServer {
         '/api/projects' => (status: 200, body: projects),
         '/api/sessions' => (status: 200, body: sessions),
         '/api/discover' => (status: 200, body: discover),
+        '/api/sessions/resumable' => (status: resumableStatus, body: resumableStatus == 200 ? resumable : {'error': 'boom'}),
         _ => git[path] ?? (status: 404, body: {'error': 'not found'}),
       };
     } else {
@@ -146,6 +151,22 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 100));
     expect(server.writes, isEmpty);
     expect(server.gets, isNot(contains('/api/discover')));
+  });
+
+  test('resumeSession: POST /api/sessions/resumable/:id/resume, 응답 세션을 돌려준다', () async {
+    final c = await connected();
+    server.onWrite = (m, p, b) => (status: 201, body: owned('abc', 't-1'));
+    final s = await c.api!.resumeSession('abc');
+    final w = server.writes.single;
+    expect((w.method, w.path, w.body), ('POST', '/api/sessions/resumable/abc/resume', null));
+    expect(s.id, 'abc');
+  });
+
+  test('forgetResumable: DELETE /api/sessions/resumable/:id', () async {
+    final c = await connected();
+    await c.api!.forgetResumable('abc');
+    final w = server.writes.single;
+    expect((w.method, w.path), ('DELETE', '/api/sessions/resumable/abc'));
   });
 
   test('discover: GET /api/discover 후보', () async {
