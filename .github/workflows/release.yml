@@ -3,6 +3,9 @@ name: Release
 # v* 태그를 push하면 Windows 앱(Flutter) + 서버(pitwall.exe)를 zip으로 묶어 GitHub Release에 올린다.
 # 설치: install.ps1 (README "Quick install")
 # 수동 실행은 artifact로만 올린다. mode=profile이면 앱을 profile로 빌드한다(측정용, DESIGN.md M6.7).
+# 코드 서명(DESIGN.md "코드 서명"): 저장소 변수 SIGNPATH_ORGANIZATION_ID가 있고 태그 릴리스일 때만
+# pitwall.exe·pitwall_app.exe를 SignPath로 서명한다. 서명 요청은 SignPath에서 사람이 승인해야 끝난다.
+# 변수가 없으면 지금처럼 서명 없이 올린다.
 
 on:
   push:
@@ -49,7 +52,7 @@ jobs:
         working-directory: app
         run: flutter build windows --${{ inputs.mode == 'profile' && 'profile' || 'release' }}
 
-      - name: package zip
+      - name: stage files
         shell: pwsh
         run: |
           $out = "dist\pitwall"
@@ -62,6 +65,45 @@ jobs:
             Copy-Item -Force "$env:SystemRoot\System32\$dll" $out
           }
           Copy-Item LICENSE $out
+
+      - name: upload unsigned files for signing
+        id: unsigned
+        if: startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: pitwall-unsigned
+          path: dist/pitwall/
+          if-no-files-found: error
+
+      - name: sign (SignPath, waits for manual approval)
+        if: steps.unsigned.outcome == 'success'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'pitwall' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: dist/signed
+
+      - name: use signed files
+        if: steps.unsigned.outcome == 'success'
+        shell: pwsh
+        run: |
+          foreach ($exe in "pitwall.exe", "pitwall_app.exe") {
+            $sig = Get-AuthenticodeSignature "dist\signed\$exe"
+            if ($sig.Status -ne 'Valid') { throw "$exe is not validly signed: $($sig.Status)" }
+            Write-Host "$exe signed by $($sig.SignerCertificate.Subject)"
+            Copy-Item -Force "dist\signed\$exe" "dist\pitwall\$exe"
+          }
+
+      - name: package zip
+        shell: pwsh
+        run: |
+          $out = "dist\pitwall"
           Compress-Archive -Path "$out\*" -DestinationPath dist\pitwall-windows-x64.zip -Force
           Get-FileHash dist\pitwall-windows-x64.zip -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  pitwall-windows-x64.zip" } | Set-Content -Encoding ascii dist\pitwall-windows-x64.zip.sha256
           Get-ChildItem dist

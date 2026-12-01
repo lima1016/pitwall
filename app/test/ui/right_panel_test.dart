@@ -115,6 +115,37 @@ void main() {
       ]);
     });
 
+    testWidgets('세션 줄 [중지]: owned 살아 있음에만. 확인창 [중지]를 눌러야만 stop(취소면 0건)', (tester) async {
+      windows();
+      final c = await pumpWithGit(tester, sessions: [
+        session('obsa1111'),
+        owned('tagb2222'),
+        session('obsc3333', tag: 'obsc3333', status: Status.ended),
+      ]);
+      connectFakeSocket(c);
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      Finder stopOf(String id) => find.byKey(ValueKey('wt-stop-$id'));
+      expect(stopOf('obsa1111'), findsNothing, reason: 'observed는 pitwall이 끌 수 없다');
+      expect(stopOf('obsc3333'), findsNothing, reason: '이미 끝남');
+      expect(find.descendant(of: card(r'C:\git\app'), matching: stopOf('tagb2222')), findsOneWidget);
+
+      await tester.tap(stopOf('tagb2222'));
+      await tester.pumpAndSettle();
+      expect(find.text(ko.stopConfirm('app · tagb2222')), findsOneWidget);
+      await tester.tap(find.text(ko.permCancel));
+      await tester.pumpAndSettle();
+      expect(c.stops, isEmpty);
+      expect(c.focused?.key, 'obsa1111', reason: '[중지]는 세션 줄 누르기(크게 보기)와 따로');
+
+      await tester.tap(stopOf('tagb2222'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(ko.stopConfirmButton));
+      await tester.pumpAndSettle();
+      expect(c.stops, ['tagb2222']);
+      expect(c.answers, isEmpty);
+    });
+
     testWidgets('[새 worktree…]는 그 프로젝트를 고른 새 세션 창을 연다', (tester) async {
       await pumpWithGit(tester, sessions: [session('obsa1111')]);
       await open(tester, 'obsa1111');

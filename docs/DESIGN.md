@@ -210,7 +210,7 @@ curl 대신 자체 서브커맨드를 쓴다. Windows와 macOS에서 똑같이 �
 | `PostToolUse` | `session_id`, `tool_name` | "현재 작업" 표시를 지운다 (도구 실행이 끝났다는 뜻). 별도 활동 로그는 M1에 두지 않는다 (13장 결정 기록) |
 | `Notification` | `session_id`, `message`, `title`(선택), `notification_type` | `notification_type`으로 판별 (2.1). 알림 발송 |
 | `PermissionRequest` | `session_id`, `tool_name`, `tool_input` | `needs_permission`, 대기 요청 생성 (4.4) |
-| `Stop` | `session_id`, `last_assistant_message` | 상태 `idle` |
+| `Stop` | `session_id`, `last_assistant_message`, `background_tasks` | 상태 `idle`. 단 `background_tasks`가 비어 있지 않으면(백그라운드 셸·하위 에이전트·모니터 등이 아직 돌고 있어 Claude가 끝나면 스스로 다시 일한다) `working`으로 두고 "현재 작업"을 `background: N task(s)`로 둔다. 배열 항목의 내용(`status` 값 등)은 문서에 정해져 있지 않으므로 개수만 쓴다. 필드가 없으면(옛 Claude Code) 비어 있는 것으로 본다. 다시 일하기 시작하면 hook(`UserPromptSubmit` 등)이 와서 그대로 `working`이다 |
 | `SessionEnd` | `session_id`, `reason`(`clear`/`resume`/`logout`/`prompt_input_exit`/`other`) | 상태 `ended`. SessionEnd hook 전체 예산이 1.5초이므로 전송 타임아웃 1초를 넘기지 않는다 |
 
 - `cwd` 매칭 규칙: 등록된 프로젝트 경로 또는 그 프로젝트의 worktree 경로(`git worktree list --porcelain`으로 구함) 아래면 그 프로젝트 소속이다. 어디에도 안 맞으면 "미분류" 프로젝트로 보여 주고, UI에서 등록을 제안한다.
@@ -676,7 +676,7 @@ pitwall은 프로세스를 실행하고 권한 요청에 답할 수 있다. 다�
     - **2026-12-01 오른쪽 패널 (worktree)** (목업 `docs/mockups/worktree-tab.html`, 13장): 크게 보기 오른쪽에 접었다 펼 수 있는 패널을 둔다. 왼쪽 사이드바(프로젝트 목록)는 그대로다. 패널은 지금 세션(활성 칸)의 프로젝트를 보여 준다.
       - 머리줄: 패널 이름 [worktree] / [새로고침] / [접기 ›]. 접으면 오른쪽 끝에 얇은 줄(28px)이 남고 그 줄을 누르면 다시 편다. 키 `Ctrl+Shift+E`로도 접고 편다(분할 키와 같은 방법으로 터미널보다 먼저 받고, 대화상자가 떠 있으면 양보한다). 목업의 `Ctrl+B`는 Claude Code가 "실행 중 명령을 백그라운드로" 쓰는 키라 쓰지 않는다. 탭 줄에는 패널 버튼을 두지 않는다.
       - 열림/닫힘은 사용자가 바꾸기 전까지 "자동"이다: 크게 보기 너비가 980px 이상이면 열림, 좁으면 닫힘. 사용자가 바꾸면 그 값을 컨트롤러에 둔다(크게 보기를 다녀와도 남고, 저장하지 않는다). 좁은 창에서 열면 패널이 터미널 위에 겹쳐 뜬다(칸 크기를 줄이지 않는다).
-      - 내용: `GET /api/projects/:id/git`의 `worktrees`(bare 제외). 메인 폴더(프로젝트 경로)를 맨 위에 "메인 폴더"로, 나머지는 브랜치 이름 순. 카드마다 브랜치(detached면 "detached HEAD"), 경로(말줄임, 전체는 툴팁), 그 경로에서 도는 세션들(세션 `workspace`와 경로 비교 키가 같은 것, 상태 점·이름·상태. 누르면 그 세션 크게 보기). 카드 [여기서 세션 시작]은 메인 폴더면 `main_folder`, 아니면 `existing_worktree`(그 경로)로 `createSession`을 바로 보낸다(첫 지시 없음, 사이드바 [▶]와 같은 결). 맨 위 [새 worktree…]는 그 프로젝트를 고른 새 세션 창을 연다.
+      - 내용: `GET /api/projects/:id/git`의 `worktrees`(bare 제외). 메인 폴더(프로젝트 경로)를 맨 위에 "메인 폴더"로, 나머지는 브랜치 이름 순. 카드마다 브랜치(detached면 "detached HEAD"), 경로(말줄임, 전체는 툴팁), 그 경로에서 도는 세션들(세션 `workspace`와 경로 비교 키가 같은 것, 상태 점·이름·상태. 누르면 그 세션 크게 보기. pitwall이 띄운 살아 있는 세션(`canStop`)은 줄 끝에 [⏹ 중지]: 분할 칸 머리줄과 같은 중지 확인창을 거쳐야만 stop, 중지 중엔 비활성. observed·끝난 세션에는 두지 않는다). 카드 [여기서 세션 시작]은 메인 폴더면 `main_folder`, 아니면 `existing_worktree`(그 경로)로 `createSession`을 바로 보낸다(첫 지시 없음, 사이드바 [▶]와 같은 결). 맨 위 [새 worktree…]는 그 프로젝트를 고른 새 세션 창을 연다.
       - 프로젝트가 바뀌거나 그 프로젝트 세션들의 작업 폴더 모음이 바뀌면(새 worktree 세션이 생김) 다시 읽는다. 미분류 세션이면 "등록된 프로젝트의 세션만 worktree를 볼 수 있습니다" 한 줄. 연결이 없거나 git 실패는 패널 안 오류 한 줄과 [새로고침].
       - 바뀐 파일 수, 파일 트리, [파일 보기]는 다음 단계(파일 탭, 새 서버 API)에서 넣는다.
     - 배치는 이진 트리다. 나누면 활성 칸 자리가 [기존 칸 | 새 칸](또는 위/아래)으로 바뀌고 비율은 반반. 같은 칸 위젯은 `GlobalKey`로 옮겨 붙여 터미널 상태(스크롤, 포커스, 구독)가 그대로다.
@@ -994,6 +994,18 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
   - 테스트: Dart — 자산 주소 검사(다른 저장소·태그·호스트·http 거부, `.sha256` 없음), sha256 파일 해석, zip 풀기(정상, `..`·절대 경로 거부, 필수 파일 없음), 준비 단계(가짜 내려받기: 체크섬 불일치·크기 초과면 `<dest>`가 그대로이고 작업 폴더가 지워짐, 성공이면 `new\`·`apply.exe`·`pending.json`·`uninstall.ps1`), 실행 인자, `recover`(ok·failed·pending만·지금 버전이 같으면 ok), 설정 창 줄과 zip 확인창. Rust — 임시 폴더로 바꾸기 성공, 첫 이름 바꾸기가 계속 실패하면 `in_use`이고 `<target>` 그대로, 두 번째가 실패하면 되돌림, 작업 폴더에 `new`가 없으면 아무것도 안 함.
   - 완료 기준: 위 테스트와 게이트 통과. 설치본에서 (a) 다음 릴리스를 앱 [업데이트]로 깔고 다시 켜진다, (b) 브라우저로 받은 zip으로 깔린다, (c) 업데이트 중 `pitwall.exe`를 다른 프로세스가 쥐고 있으면 옛 버전이 다시 켜지고 실패를 알린다. 이 셋은 사람이 확인한다.
 
+- **코드 서명 (사용자 요청, 2026-12-01)**
+  - 목표: 릴리스의 `pitwall.exe`·`pitwall_app.exe`에 Authenticode 서명을 붙인다. 그러면 SmartScreen 평판이 버전이 아니라 게시자에 쌓이고, 회사 보안 제품의 "평판 낮은 무서명 실행 파일" 규칙을 덜 탄다. IT가 "이 게시자 허용" 규칙(AppLocker·WDAC)을 만들 수도 있다 (M6.8 배경).
+  - 방식: SignPath Foundation의 무료 OSS 서명. 인증서는 SignPath Foundation 명의라 게시자도 "SignPath Foundation"으로 보인다. 조건: OSI 라이선스(MIT), 독점 구성요소 없음(업스트림 OSS의 서명 안 된 DLL은 같이 넣어도 된다), 팀원 전원 MFA, 릴리스마다 사람이 서명을 승인, 홈페이지(README)에 "Code signing policy"(역할·개인정보 문구·"Free code signing provided by SignPath.io, certificate by SignPath Foundation")를 둔다. 신청: https://signpath.org/apply.
+  - [확인 필요] 메인테이너가 한 명이라 Author·Reviewer·Approver를 겸한다. 허용되는지는 문서에 없어 신청할 때 묻는다. 승인 기간도 문서에 없다.
+  - 서명 대상: 이 저장소에서 빌드한 `pitwall.exe`, `pitwall_app.exe`만. `flutter_windows.dll`·VC++ 런타임 DLL은 그대로 넣는다. 설정은 `.signpath/artifact-configuration.xml`(SignPath 프로젝트에 같은 내용을 올린다).
+  - 릴리스 워크플로: 저장소 변수 `SIGNPATH_ORGANIZATION_ID`가 있고 `v*` 태그일 때만 켠다.
+    1. 풀어 둔 `dist/pitwall`을 `actions/upload-artifact`로 올린다.
+    2. `signpath/github-action-submit-signing-request@v3`(비밀 `SIGNPATH_API_TOKEN`, 변수 `SIGNPATH_PROJECT_SLUG`(기본 `pitwall`)·`SIGNPATH_SIGNING_POLICY_SLUG`(기본 `release-signing`)·`SIGNPATH_ARTIFACT_CONFIGURATION_SLUG`(비우면 기본 구성))로 요청하고, 사람이 승인할 때까지 최대 1시간 기다린다.
+    3. 받은 두 exe의 서명이 `Valid`인지 확인하고 바꿔 넣은 뒤 지금처럼 zip·sha256을 만든다.
+    - 변수가 없으면 지금처럼 서명 없이 올린다. 서명 단계가 실패하면 릴리스를 올리지 않는다(서명 안 된 것을 서명된 척 올리지 않는다).
+  - 이후 (서명이 실제로 붙은 다음): 앱 업데이트(M6.8)가 새 `pitwall.exe`·`pitwall_app.exe`의 서명이 유효하고 게시자가 같은지 확인한 뒤에만 교체하게 한다. 첫 서명 릴리스 전에는 확인할 대상이 없어 넣지 않는다.
+
 ### M7 이후 (범위 밖, 메모만)
 - 배포: `npx pitwall-cli`, scoop, winget, Homebrew
 - Flutter 앱이 웹 기능을 다 따라오면 `web/`을 어떻게 할지(유지/정리) 결정
@@ -1198,6 +1210,9 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-12-01 | 릴리스 워크플로에서 `--prerelease`를 뺀다. v0.2.1은 정식(latest) 릴리스로 바꿨다 | v0.1.0~v0.2.1이 모두 사전 릴리스라 `releases/latest`가 404였다. 앱 업데이트 확인(M6.6)이 다음 버전을 찾지 못한다. install.ps1은 `releases?per_page=1`이라 영향이 없었다 |
 | 2026-12-01 | 상단 바(설정 옆)의 [+ 새 세션] 버튼을 없앤다. 단축키 `N`, 사이드바·프로젝트 화면·빈 보드의 새 세션 버튼은 그대로 둔다 | 사용자 요청: "설정 옆에 새 세션 버튼 없애줘". 새 세션은 프로젝트를 고르고 시작하는 일이라 사이드바·프로젝트 화면에서 이미 할 수 있고, 상단 바 주 버튼이 겹쳤다 |
 | 2026-12-01 | M6.7 오래 켜 두기: 끝난 PTY는 최근 16개만, 세션을 지우면 PTY도 지운다. `pty.detach`를 더하고 앱은 화면이 없는 터미널을 5초 뒤 detach한다. 스크롤백 3000줄. 활동 글자만 바뀐 upsert는 사이드바·상단 바를 다시 빌드하지 않는다. 사이드바 1초 타이머 대신 시간 글자만 경계마다. 앱 오류는 `app.log`, 서버는 `server.log`(각 1개 회전) | 사용자 요청("계속 켜 놓으면 메모리 먹는 것, 성능, 안정성"). 코드 읽기로 찾은 원인: 서버 PTY 맵이 끝난 세션을 지우지 않고(세션당 256KB 링버퍼), 서버에 detach가 없어 한 번 연 세션의 출력을 앱이 끝까지 받아 JSON·base64를 풀고 256KB씩 보관했고, hook마다 셸 전체를 다시 빌드했다. 웹은 detach를 몰라도 되게 서버는 옛 동작을 유지한다. 로그는 새 의존성 없이(이 PC에 Rust가 없어 Cargo.lock을 갱신할 수 없다) 직접 회전한다 |
+| 2026-12-01 | 오른쪽 worktree 패널의 세션 줄에 [⏹ 중지]를 둔다(owned 살아 있음만, 기존 중지 확인창). 서버 API는 그대로 | 사용자 요청("worktree 여기서 세션 시작은 있는데 세션 종료는 없다"). 시작한 자리에서 끌 수 없어 탭을 찾아가야 했다. 우클릭 메뉴는 찾기 어렵고, 카드 단위 "전부 종료"는 한 번에 여러 세션을 끄는 위험이 있어 줄마다 하나로 둔다 |
 | 2026-11-30 | 서버가 hook 설치 상태·미리 보기·설치·제거 API(`/api/hooks/*`)를 두고, 앱은 hook이 없거나 경로가 낡았으면 보드 위에 "Claude Code 연결하기" 카드 → 미리 보기 → [추가]로 쓴다. 병합·백업 규칙은 `init.rs` 한 곳을 CLI와 같이 쓴다. 빈 상태의 `pitwall init` 칩은 없앤다 | 사용자 피드백(#40): "pitwall init은 왜해야해? 이거 수동으로 사용자가 입력해야해?". 앱으로 설치한 사용자는 터미널에서 exe 경로를 찾아 명령을 칠 이유가 없다. 사용자 설정 파일을 쓰는 일이라 미리 보기와 명시적 [추가] 없이 쓰지 않는다. 앱을 다른 폴더로 옮기면 hook 경로가 끊기므로 `outdated`를 따로 알린다. 테스트 빌드의 기본 경로를 없애 실제 `~/.claude/settings.json`을 건드릴 수 없게 한다 |
 | 2026-12-01 | #33(트레이 아이콘·전역 단축키)과 #34(M6.2 diff 리뷰 루프)를 하지 않는다. M6.0의 남은 일(#30 펫 빠른 패널, #40 hook 연결)을 먼저 한다 | 사용자 결정: "pitwall은 안정성과 성능 경량화가 목표. 버벅거리거나 느려지면 안 된다". 트레이는 창을 닫아도 앱을 상주시키고 전역 단축키는 늘 켜진 OS 연동을 더한다. diff 리뷰는 `git diff` 실행과 큰 diff 그리기 비용을 앱에 더한다. 둘 다 "지금 보는 것에 비례"(M6.7)와 맞지 않는다 |
 | 2026-12-01 | M6.8: 앱 업데이트는 PowerShell 대신 앱이 직접 내려받고 sha256을 검증해 `<dest>.update\new`에 푼다. 교체는 설치된 `pitwall.exe` 사본(`update-apply`)이 폴더 이름 바꾸기 두 번으로 하고 실패하면 되돌린다. zip 파일로 설치, 다음 실행 때 결과 알림, 제거 등록 버전 맞추기를 더한다. install.ps1도 `<dest>.new`/`<dest>.old` 교체로 바꾼다 | 사용자 보고: 회사 PC에서 업데이트가 중간에 막혔다(파일은 바뀌었는데 등록 버전 0.2.1, 앱이 다시 켜지지 않음). `irm … iex`·`-ExecutionPolicy Bypass`·앱→cmd→powershell은 EDR이 다운로드 크래들로 잡는 모양이고, `data\`를 지우고 덮어쓰는 방식은 복사 도중 끊기면 앱을 못 켜게 만든다. Velopack은 설치 위치·패키징을 통째로 바꿔야 해서 이번에는 쓰지 않는다. 무서명 exe라 평판 기반 차단은 남는다. 코드 서명(SignPath Foundation, OSS 무료)은 따로 다룬다 |
+| 2026-12-01 | `Stop`에 `background_tasks`가 비어 있지 않으면 `idle`이 아니라 `working`(현재 작업 `background: N task(s)`)으로 둔다. API·웹·앱 타입은 바꾸지 않는다 | 사용자 보고("응답 완료라고 되어 있는데 들어와 보면 아직 진행 중"). 이 세션으로 재현: 백그라운드 `sleep 45`를 걸고 차례를 끝내자 보드가 37초 동안 `idle`(응답 완료)이었고, 작업이 끝나 Claude가 다시 일하자 1.5초 안에 `working`으로 돌아왔다. 공식 hooks 문서는 `Stop` 입력의 `background_tasks`·`session_crons`가 "끝남"과 "백그라운드 작업이 깨울 때까지 쉼"을 가르게 한다고 적는다. 예약(`session_crons`)만 있는 경우는 지금 아무것도 돌지 않으므로 `idle`로 둔다. 하위 에이전트의 도구 hook은 부모 `session_id`로 와서(`agent_id`로 구분) 지금도 `working`으로 바꾼다. Esc로 끊으면 `Stop`이 오지 않아 `working`에 남는 반대 문제는 hook이 없어 이번 범위 밖이다 |
+| 2026-12-01 | 코드 서명은 SignPath Foundation(무료 OSS)으로 한다. 릴리스 워크플로는 저장소 변수가 있을 때만 서명 단계를 켜고, 서명은 `pitwall.exe`·`pitwall_app.exe`만 한다 | 사용자 결정("추천하는 거, 무료로"). Azure Artifact Signing은 개인 자격이 미국·캐나다 거주자뿐이고 유료다. 일반 인증서는 하드웨어 토큰이 필요해 CI에 붙이기 어렵다. 승인 전에도 릴리스가 지금처럼 나가야 해서 변수로 켠다. 서드파티 DLL은 SignPath 규칙상 그 메인테이너가 서명할 몫이다 |

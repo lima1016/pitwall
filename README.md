@@ -38,6 +38,15 @@ The installer connects pitwall to Claude Code by adding hooks to `~/.claude/sett
 - The only outside connections are for updates: at startup and then every 6 hours, the app asks GitHub for the latest release (no token or personal data), and when you click **Update** it downloads that release's zip and `.sha256`. Turn the check off in Settings → General.
 - Permission requests are answered only when you click.
 
+## Code signing policy
+
+Windows release binaries (`pitwall.exe`, `pitwall_app.exe`) are being set up for signing through the SignPath Foundation: *Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org)*. Until that is approved, releases are unsigned. Each release's notes say whether it is signed.
+
+- Only binaries built by this repository's GitHub Actions release workflow from a `v*` tag are signed. Third-party files in the zip (Flutter engine, VC++ runtime) are shipped unchanged.
+- Committers and reviewers: [lima1016](https://github.com/lima1016). Changes from other contributors are reviewed before merge.
+- Approvers: [lima1016](https://github.com/lima1016). Every signing request is approved by hand.
+- Privacy: pitwall does not send your data anywhere. Its only network traffic outside your machine is the update check to `api.github.com` and, when you click **Update**, downloading that release from GitHub (see above).
+
 ## More
 
 - [Build from source](docs/building.md)
