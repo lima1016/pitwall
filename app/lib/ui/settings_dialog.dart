@@ -1,5 +1,6 @@
 // 설정 창 (DESIGN.md 8.1 "M6.0 UI 개편" 설정 창). 상단 바 ⚙에서 연다.
-// 왼쪽 목록 [일반] [펫] [알림] [서버] [연결된 계정], 오른쪽 내용. 바꾸면 바로 적용·저장된다.
+// 왼쪽 목록 [일반] [알림] [서버] [연결된 계정], 오른쪽 내용. 바꾸면 바로 적용·저장된다.
+// 펫 설정은 여기 없고 사이드바 아래쪽 줄의 펫 빠른 패널에 있다 (8.1 "펫 (앱)" 빠른 패널, #30).
 // 알림은 config.toml을 읽기만 한다(앱에는 쓰기가 없다). 연결된 계정은 M6.5 자리만.
 
 import 'dart:io';
@@ -10,8 +11,6 @@ import '../api/client.dart' show ServerHealth;
 import '../i18n/strings.dart';
 import '../notify/notify_prefs.dart';
 import '../notify/notify_rules.dart' show NotifyPrefs;
-import '../pet/pet_controller.dart';
-import '../pet/pet_menu.dart';
 import '../server/supervisor.dart';
 import '../settings/app_settings.dart';
 import '../state/board_controller.dart';
@@ -23,14 +22,13 @@ import 'common.dart';
 import 'hooks_connect.dart';
 import 'update_dialog.dart';
 
-enum SettingsSection { general, pet, notify, server, accounts }
+enum SettingsSection { general, notify, server, accounts }
 
 Future<void> showSettingsDialog(
   BuildContext context, {
   required BoardController controller,
   required ThemeController theme,
   LanguageController? language,
-  PetController? pet,
   ServerSupervisor? supervisor,
   UpdateController? update,
   File? notifyFile,
@@ -40,7 +38,6 @@ Future<void> showSettingsDialog(
     controller: controller,
     theme: theme,
     language: language,
-    pet: pet,
     supervisor: supervisor,
     update: update,
     notifyFile: notifyFile ?? configFile(Platform.environment),
@@ -53,7 +50,6 @@ class SettingsDialog extends StatefulWidget {
     required this.controller,
     required this.theme,
     this.language,
-    this.pet,
     this.supervisor,
     this.update,
     this.notifyFile,
@@ -63,9 +59,6 @@ class SettingsDialog extends StatefulWidget {
 
   /// 없으면(테스트 셸) 언어 줄이 없다.
   final LanguageController? language;
-
-  /// 없으면 펫 칸에 "펫을 쓸 수 없습니다".
-  final PetController? pet;
 
   /// 없으면 "이 앱이 띄운 서버"는 아니요.
   final ServerSupervisor? supervisor;
@@ -86,7 +79,6 @@ class _SettingsDialogState extends State<SettingsDialog> {
 
   String _label(SettingsSection s) => switch (s) {
     SettingsSection.general => L.settingsGeneral,
-    SettingsSection.pet => L.settingsPet,
     SettingsSection.notify => L.settingsNotify,
     SettingsSection.server => L.settingsServer,
     SettingsSection.accounts => L.settingsAccounts,
@@ -94,7 +86,6 @@ class _SettingsDialogState extends State<SettingsDialog> {
 
   IconData _icon(SettingsSection s) => switch (s) {
     SettingsSection.general => Icons.tune,
-    SettingsSection.pet => Icons.pets_outlined,
     SettingsSection.notify => Icons.notifications_none,
     SettingsSection.server => Icons.dns_outlined,
     SettingsSection.accounts => Icons.link,
@@ -183,7 +174,6 @@ class _SettingsDialogState extends State<SettingsDialog> {
     final title = _SectionTitle(_label(_section));
     final content = switch (_section) {
       SettingsSection.general => _general(),
-      SettingsSection.pet => _pet(),
       SettingsSection.notify => _notify(),
       SettingsSection.server => _server(),
       SettingsSection.accounts => _accounts(),
@@ -315,12 +305,6 @@ class _SettingsDialogState extends State<SettingsDialog> {
           ),
         ),
     ];
-  }
-
-  Widget _pet() {
-    final pet = widget.pet;
-    if (pet == null) return _Muted(L.settingsPetUnavailable);
-    return PetSettingsPane(pet: pet);
   }
 
   Widget _notify() {

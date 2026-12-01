@@ -683,6 +683,8 @@ class EnStrings extends Strings {
   @override
   final petTitle = 'Pet';
   @override
+  final petQuickOpen = 'Pet settings';
+  @override
   final petEnabled = 'Show pet';
   @override
   final petEnabledHint = 'A small pet that reacts to session states. Clicks pass through it to the screen below.';
@@ -803,8 +805,6 @@ class EnStrings extends Strings {
   @override
   final settingsGeneral = 'General';
   @override
-  final settingsPet = 'Pet';
-  @override
   final settingsNotify = 'Notifications';
   @override
   final settingsServer = 'Server';
@@ -814,8 +814,6 @@ class EnStrings extends Strings {
   final settingsThemeHint = 'Follow Windows or pick one';
   @override
   final settingsLanguageHint = 'Applies right away';
-  @override
-  final settingsPetUnavailable = 'The pet is not available';
   @override
   final settingsNotifyPermission = 'Permission requests';
   @override

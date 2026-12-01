@@ -665,6 +665,8 @@ class KoStrings extends Strings {
   @override
   final petTitle = '펫';
   @override
+  final petQuickOpen = '펫 설정';
+  @override
   final petEnabled = '펫 보이기';
   @override
   final petEnabledHint = '세션 상태에 따라 움직이는 작은 펫. 펫 자리를 눌러도 아래 화면이 그대로 반응합니다.';
@@ -782,8 +784,6 @@ class KoStrings extends Strings {
   @override
   final settingsGeneral = '일반';
   @override
-  final settingsPet = '펫';
-  @override
   final settingsNotify = '알림';
   @override
   final settingsServer = '서버';
@@ -793,8 +793,6 @@ class KoStrings extends Strings {
   final settingsThemeHint = 'Windows 설정을 따르거나 직접 고릅니다';
   @override
   final settingsLanguageHint = '바꾸면 바로 적용됩니다';
-  @override
-  final settingsPetUnavailable = '펫을 쓸 수 없습니다';
   @override
   final settingsNotifyPermission = '권한 요청';
   @override
