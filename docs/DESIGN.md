@@ -255,7 +255,7 @@ Claude Code ─▶ pitwall hook PermissionRequest ─▶ POST /hooks/PermissionR
   - 다시 묶기: 묶인 세션이 끝난 상태(`/clear` 뒤의 `SessionEnd` 등)에서 같은 tag로 새 `session_id`가 오면 그 id로 다시 묶는다. 묶인 세션이 살아 있는데 다른 `session_id`가 같은 tag로 오면(세션 안에서 띄운 하위 claude가 env를 물려받은 경우) 그 hook은 observed로 처리한다.
   - `pty.*` 메시지의 `session_id`는 현재 id와 tag 문자열 둘 다 받는다 (id가 바뀌는 사이의 경합 방지). `pty.output`은 보낼 때의 현재 id를 쓴다.
 - Windows ConPTY 시작 질의: ConPTY는 시작할 때 커서 위치 질의(`ESC[6n`)를 보내고 답이 올 때까지 프로세스를 멈춘다. 브라우저가 붙지 않아도 claude가 시작되도록, 첫 출력이 이 질의로 시작하면 서버가 떼어 내고 `ESC[1;1R`로 답한다. 이것 말고는 출력을 해석하지 않는다.
-- 프로세스 종료: exit code 0이면 `ended`, 아니면 `failed`. 중지 API는 먼저 `stopped`로 바꾼 뒤 프로세스를 죽인다. 종료 후에도 링버퍼는 남겨 마지막 화면을 볼 수 있다.
+- 프로세스 종료: exit code 0이면 `ended`, 아니면 `failed`. 중지 API는 먼저 `stopped`로 바꾼 뒤 프로세스를 죽인다. 종료 후에도 링버퍼는 남겨 마지막 화면을 볼 수 있다. 끝난 PTY는 최근 16개까지만 남기고, 보드에서 세션을 지우면 그 PTY도 지운다(M6.7).
 - 실행 파일: `PATH`에서 `claude`를 찾는다 (Windows는 `PATHEXT`). Windows에서 찾은 파일이 `.cmd`/`.bat`(npm 설치)이면 인자가 `cmd.exe` 규칙으로 다시 해석되므로, 첫 지시에 `cmd.exe` 특수 문자(`" % ^ & | < > ! ( )`, 줄바꿈)가 있으면 실행하지 않고 오류를 낸다.
 
 ### 4.6 새 세션 만들기
@@ -455,6 +455,7 @@ enum PendingRequest {
 - `pty.input` `{ session_id, data }`
 - `pty.resize` `{ session_id, cols, rows }`
 - `pty.attach` `{ session_id }` (링버퍼 내용 먼저 받기)
+- `pty.detach` `{ session_id }` (그 연결의 출력 전달 멈추기, M6.7. 다시 attach하면 링버퍼부터)
 
 ---
 
@@ -940,6 +941,21 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
   - 테스트: 버전 비교·태그 형식, 세 버전 일치, 확인 응답 해석(가짜 HTTP), 자동 확인 끔이면 접속 없음, 설치 가능 판정(임시 폴더), 실행 인자·환경 변수, 설정 창·상단 바 알약 위젯, 터미널 `Alt+V`/`Ctrl+V`(텍스트 있음·없음)/`Ctrl+Shift+V`.
   - 완료 기준: 설치본(v0.2.1+)에서 다음 릴리스가 나오면 앱이 알려 주고, [업데이트] 한 번으로 새 버전이 깔려 다시 켜진다. 앱 터미널에서 이미지를 Claude Code에 붙여넣을 수 있다.
 
+- **M6.7 오래 켜 두기: 메모리·성능·안정성 (사용자 요청, 2026-12-01)**
+  - 목표: 하루 종일 켜 두어도 서버·앱 메모리가 "지금까지 연 세션 수"가 아니라 "지금 보는 것"에 비례하고, 앱이나 서버에 오류가 나면 원인이 파일에 남는다. 사용자 보고(13장 "앱 성능 2차"): 0.2.1 설치본이 하루 켜 둔 뒤 CPU 1.71코어·working set 1.3GB.
+  - **1. 측정**: `release.yml`의 수동 실행(`workflow_dispatch`)에 입력 `mode`(`release` 기본 / `profile`)를 둔다. `profile`은 `flutter build windows --profile`로 묶어 artifact `pitwall-windows-x64-profile`로만 올리고 릴리스에는 올리지 않는다(이 PC에는 Windows 빌드 도구가 없다). `scripts/measure.ps1`은 `pitwall`·`pitwall_app` 프로세스의 CPU(코어 수로 환산), working set, private bytes를 정한 간격마다 CSV로 남긴다. 전후 숫자는 13장에 적는다.
+  - **2. 서버 PTY 정리**: 끝난 PTY는 마지막 화면용 링버퍼만 남는데 지금은 서버가 꺼질 때까지 모두 남는다. (a) 보드에서 세션을 지우면(`DELETE /api/sessions/:id`) 그 세션의 PTY도 지운다. (b) 끝난 PTY는 끝난 순서로 최근 16개까지만 두고 오래된 것부터 지운다. 지운 PTY에 대한 `pty.attach`·`pitwall tail`은 지금의 "PTY 없음"과 같이 다룬다. 살아 있는 PTY는 개수 제한이 없다.
+  - **3. `pty.detach`**: 클라이언트 → 서버 `pty.detach { session_id }`는 그 연결에서 그 터미널의 출력 전달을 멈춘다. 모르는 id·attach하지 않은 터미널이면 아무 일도 없다. 다시 `pty.attach`하면 링버퍼부터 다시 온다. 서버는 attach할 때 끝난 전달 작업을 연결의 목록에서 치운다.
+    - 앱 `PtyHub`: 터미널 화면이 하나도 남지 않은 tag는 5초 뒤 `pty.detach`를 보내고 보관한 출력을 버린다. 5초 안에 다시 붙으면 취소한다(분할·탭 전환으로 위젯이 떨어졌다 다시 붙는 경우). 다시 볼 때는 새로 attach해서 서버 링버퍼로 복원한다. 그래서 안 보는 세션의 출력은 앱으로 오지 않는다.
+    - 웹(`web/src/api/pty.ts`)은 이번에 바꾸지 않는다. 서버는 detach를 보내지 않는 클라이언트도 지금처럼 다룬다.
+  - **4. 터미널 스크롤백**: 칸마다 5000줄 → 3000줄. 다시 붙으면 어차피 서버 링버퍼(256KB) 만큼만 복원되고, 넓은 창에서 칸당 메모리가 약 40% 준다.
+  - **5. 셸 다시 빌드 줄이기**: `BoardController`에 알림 `shell`을 따로 둔다. 세션 upsert 중 활동 글자(`current_activity`, `last_prompt`, `updated_at`)만 바뀐 것은 `shell`을 울리지 않는다. 상태·이름·브랜치·작업 위치·프로젝트·권한 요청·stale이 바뀌거나, 그 세션이 대기(`needs_permission`/`needs_input`) 상태면(인박스가 `updated_at`을 보인다) 울린다. 세션 이외의 상태(연결, 거르기, 크게 보기, 분할 등)는 지금처럼 둘 다 울린다. 사이드바와 상단 바는 `shell`만 듣고, 가운데 영역(카드의 활동 줄)은 전체 알림을 듣는다. hook은 도구를 쓸 때마다 오므로 작업 중에는 대부분이 활동만 바뀐 upsert다. `BoardState.byKey`는 key 색인으로 찾는다(목록이 바뀌면 다시 만든다).
+  - **6. 사이드바 시간**: 사이드바 전체를 1초마다 다시 빌드하던 타이머를 없앤다. 인박스의 시간 글자 하나(`AgoText`)가 자기 표시 단위의 다음 경계(1분 미만은 1초, 1시간 미만은 다음 분, 그 밖은 다음 시)에 맞춰 자기만 다시 그린다. 화면에서 빠지면 타이머도 멈춘다.
+  - **7. 앱 오류 기록**: `FlutterError.onError`와 `PlatformDispatcher.instance.onError`로 잡은 오류를 `%APPDATA%\pitwall\logs\app.log`에 한 줄 머리(시각·종류·메시지 앞 500자)와 스택으로 남긴다. 1MB를 넘으면 `app.log.1` 하나로 돌린다. 프롬프트·터미널 내용은 일부러 넣지 않는다. 쓰기에 실패해도 앱은 계속 돈다. 기존 처리(디버그 콘솔 출력)는 그대로 부른다.
+  - **8. 서버 로그 파일**: `pitwall serve`는 stderr와 함께 `<pitwall_home>/logs/server.log`(기본 `~/.pitwall/logs/server.log`)에 쓴다. 새 의존성 없이 `tracing_subscriber` writer로 붙이고, 5MB를 넘으면 `server.log.1` 하나로 돌린다. 패닉 훅이 패닉 메시지와 위치를 같은 로그에 `error`로 남긴다. 로그 수준 기본 `info`, `RUST_LOG`로 바꾼다. 프롬프트·도구 입력은 지금처럼 남기지 않는다. 로그 파일을 열 수 없으면 stderr만 쓴다.
+  - **9. 오래 켜 두기 테스트**: Rust: 끝난 PTY가 상한(테스트는 작은 값)을 넘지 않고 오래된 것부터 빠짐, 세션을 지우면 PTY도 없음, `pty.detach` 뒤에는 출력이 오지 않고 다시 attach하면 링버퍼가 옴(서버 끝-끝), 로그 회전. Dart: 터미널을 붙였다 떼기를 반복해도 `PtyHub` 항목·보관 바이트가 0으로 돌아오고 detach가 한 번씩 나감, 5초 안에 다시 붙으면 detach 없음, 활동만 바뀐 upsert에 `shell`이 울리지 않음, `AgoText`는 경계마다 한 번 다시 그리고 dispose 뒤 타이머가 없음, 오류 로그 회전.
+  - 완료 기준: 위 테스트와 게이트 통과. profile 빌드로 "세션 20개 열고 닫기 + 1시간 켜 두기" 전후 숫자를 13장에 남긴다(측정은 설치본에서 사람이 한다).
+
 ### M7 이후 (범위 밖, 메모만)
 - 배포: `npx pitwall-cli`, scoop, winget, Homebrew
 - Flutter 앱이 웹 기능을 다 따라오면 `web/`을 어떻게 할지(유지/정리) 결정
@@ -1141,3 +1157,4 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-12-01 | 앱 크게 보기 오른쪽에 접는 worktree 패널을 둔다. 접고 펴는 키는 Ctrl+Shift+E (목업의 Ctrl+B 아님) | 사용자 요청("왼쪽은 프로젝트 리스트로 오른쪽에 file worktree"). Ctrl+B는 Claude Code가 실행 중 명령을 백그라운드로 보내는 키라 가로채면 안 된다. 서버 API는 이미 있는 git 요약만 쓴다. 파일 탭은 새 API와 보안 범위를 정한 뒤 따로 넣는다 |
 | 2026-12-01 | 릴리스 워크플로에서 `--prerelease`를 뺀다. v0.2.1은 정식(latest) 릴리스로 바꿨다 | v0.1.0~v0.2.1이 모두 사전 릴리스라 `releases/latest`가 404였다. 앱 업데이트 확인(M6.6)이 다음 버전을 찾지 못한다. install.ps1은 `releases?per_page=1`이라 영향이 없었다 |
 | 2026-12-01 | 상단 바(설정 옆)의 [+ 새 세션] 버튼을 없앤다. 단축키 `N`, 사이드바·프로젝트 화면·빈 보드의 새 세션 버튼은 그대로 둔다 | 사용자 요청: "설정 옆에 새 세션 버튼 없애줘". 새 세션은 프로젝트를 고르고 시작하는 일이라 사이드바·프로젝트 화면에서 이미 할 수 있고, 상단 바 주 버튼이 겹쳤다 |
+| 2026-12-01 | M6.7 오래 켜 두기: 끝난 PTY는 최근 16개만, 세션을 지우면 PTY도 지운다. `pty.detach`를 더하고 앱은 화면이 없는 터미널을 5초 뒤 detach한다. 스크롤백 3000줄. 활동 글자만 바뀐 upsert는 사이드바·상단 바를 다시 빌드하지 않는다. 사이드바 1초 타이머 대신 시간 글자만 경계마다. 앱 오류는 `app.log`, 서버는 `server.log`(각 1개 회전) | 사용자 요청("계속 켜 놓으면 메모리 먹는 것, 성능, 안정성"). 코드 읽기로 찾은 원인: 서버 PTY 맵이 끝난 세션을 지우지 않고(세션당 256KB 링버퍼), 서버에 detach가 없어 한 번 연 세션의 출력을 앱이 끝까지 받아 JSON·base64를 풀고 256KB씩 보관했고, hook마다 셸 전체를 다시 빌드했다. 웹은 detach를 몰라도 되게 서버는 옛 동작을 유지한다. 로그는 새 의존성 없이(이 PC에 Rust가 없어 Cargo.lock을 갱신할 수 없다) 직접 회전한다 |
