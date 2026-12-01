@@ -445,13 +445,11 @@ abstract class Strings {
   // 설정 창
   String get settingsTitle;
   String get settingsGeneral;
-  String get settingsPet;
   String get settingsNotify;
   String get settingsServer;
   String get settingsAccounts;
   String get settingsThemeHint;
   String get settingsLanguageHint;
-  String get settingsPetUnavailable;
   String get settingsNotifyPermission;
   String get settingsNotifyInput;
   String get settingsNotifyDone;

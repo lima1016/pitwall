@@ -750,8 +750,6 @@ class KoStrings extends Strings {
   @override
   final settingsGeneral = '일반';
   @override
-  final settingsPet = '펫';
-  @override
   final settingsNotify = '알림';
   @override
   final settingsServer = '서버';
@@ -761,8 +759,6 @@ class KoStrings extends Strings {
   final settingsThemeHint = 'Windows 설정을 따르거나 직접 고릅니다';
   @override
   final settingsLanguageHint = '바꾸면 바로 적용됩니다';
-  @override
-  final settingsPetUnavailable = '펫을 쓸 수 없습니다';
   @override
   final settingsNotifyPermission = '권한 요청';
   @override

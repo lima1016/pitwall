@@ -771,8 +771,6 @@ class EnStrings extends Strings {
   @override
   final settingsGeneral = 'General';
   @override
-  final settingsPet = 'Pet';
-  @override
   final settingsNotify = 'Notifications';
   @override
   final settingsServer = 'Server';
@@ -782,8 +780,6 @@ class EnStrings extends Strings {
   final settingsThemeHint = 'Follow Windows or pick one';
   @override
   final settingsLanguageHint = 'Applies right away';
-  @override
-  final settingsPetUnavailable = 'The pet is not available';
   @override
   final settingsNotifyPermission = 'Permission requests';
   @override
