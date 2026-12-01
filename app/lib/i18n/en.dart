@@ -737,7 +737,7 @@ class EnStrings extends Strings {
   @override
   final petDelete = 'Delete';
   @override
-  String petDeleteConfirm(String name) => 'Delete the pet "$name"? Its imported SVG files are deleted too.';
+  String petDeleteConfirm(String name) => 'Delete the pet "$name"? Only the copies pitwall keeps are deleted. Your original SVG files stay where they are.';
   @override
   final petSlots = 'Per-state images';
   @override
@@ -840,11 +840,15 @@ class EnStrings extends Strings {
   @override
   final settingsServerVersion = 'Version';
   @override
-  final settingsServerOwned = 'Started by this app';
+  final settingsServerOnClose = 'When you close the app';
   @override
-  final settingsYes = 'Yes';
+  final settingsServerStops = 'Server stops too';
   @override
-  final settingsNo = 'No';
+  final settingsServerStopsHint = "If sessions are running, you'll be asked first";
+  @override
+  final settingsServerKeeps = 'Server keeps running';
+  @override
+  final settingsServerKeepsHint = 'Reopening the app connects to it again';
   @override
   final settingsNotConnected = 'Not connected';
   @override

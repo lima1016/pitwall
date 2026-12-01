@@ -206,7 +206,7 @@ void main() {
     expect(effectiveNotifyPrefs(store, config).needsPermission, isTrue);
   });
 
-  testWidgets('서버: 연결 안 됨이면 주소·버전 대신 안내, 앱이 띄운 서버인지', (tester) async {
+  testWidgets('서버: 연결 안 됨이면 주소·버전 대신 안내, 앱을 닫으면 서버가 어떻게 되는지', (tester) async {
     final sup = FakeSupervisor();
     addTearDown(sup.dispose);
     await pumpApp(tester);
@@ -216,8 +216,22 @@ void main() {
     await section(tester, SettingsSection.server);
     expect(find.text(ko.settingsServerAddress), findsOneWidget);
     expect(find.text(ko.settingsNotConnected), findsOneWidget);
-    expect(find.text(ko.settingsServerOwned), findsOneWidget);
-    expect(find.text(ko.settingsNo), findsOneWidget);
+    expect(find.text(ko.settingsServerOnClose), findsOneWidget);
+    expect(find.text(ko.settingsServerKeeps), findsOneWidget);
+    expect(find.text(ko.settingsServerKeepsHint), findsOneWidget);
+  });
+
+  testWidgets('서버: 앱이 켠 서버면 "서버도 같이 꺼짐"과 세션이 있으면 묻는다는 안내', (tester) async {
+    final sup = _OwnedSupervisor();
+    addTearDown(sup.dispose);
+    await pumpApp(tester);
+    final context = tester.element(find.byKey(const ValueKey('topbar-settings')));
+    showSettingsDialog(context, controller: FakeController(), theme: ThemeController(SettingsStore(null)), supervisor: sup);
+    await tester.pumpAndSettle();
+    await section(tester, SettingsSection.server);
+    expect(find.text(ko.settingsServerStops), findsOneWidget);
+    expect(find.text(ko.settingsServerStopsHint), findsOneWidget);
+    expect(find.text(ko.settingsServerKeeps), findsNothing);
   });
 
   testWidgets('연결된 계정: 서버에 연결되지 않으면 안내만 (화면은 accounts_section_test)', (tester) async {
@@ -263,4 +277,10 @@ void main() {
       }
     }
   });
+}
+
+/// 이번 실행에서 앱이 서버를 켠 경우.
+class _OwnedSupervisor extends FakeSupervisor {
+  @override
+  bool get ownsServer => true;
 }

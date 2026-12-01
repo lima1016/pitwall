@@ -718,7 +718,7 @@ class KoStrings extends Strings {
   @override
   final petDelete = '삭제';
   @override
-  String petDeleteConfirm(String name) => '"$name" 펫을 지울까요? 가져온 SVG 파일도 함께 지워집니다.';
+  String petDeleteConfirm(String name) => '"$name" 펫을 지울까요? pitwall에 복사해 둔 SVG만 지워지고, 처음 가져온 원본 파일은 그대로 남습니다.';
   @override
   final petSlots = '상태별 그림';
   @override
@@ -819,11 +819,15 @@ class KoStrings extends Strings {
   @override
   final settingsServerVersion = '버전';
   @override
-  final settingsServerOwned = '이 앱이 띄운 서버';
+  final settingsServerOnClose = '앱을 닫으면';
   @override
-  final settingsYes = '예';
+  final settingsServerStops = '서버도 같이 꺼짐';
   @override
-  final settingsNo = '아니요';
+  final settingsServerStopsHint = '실행 중인 세션이 있으면 먼저 물어봅니다';
+  @override
+  final settingsServerKeeps = '서버는 계속 실행됨';
+  @override
+  final settingsServerKeepsHint = '앱을 다시 켜면 이 서버에 그대로 붙습니다';
   @override
   final settingsNotConnected = '연결 안 됨';
   @override

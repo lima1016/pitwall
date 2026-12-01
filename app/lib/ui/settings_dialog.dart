@@ -564,10 +564,13 @@ class _SettingsDialogState extends State<SettingsDialog> {
                 },
               ),
             ),
+            // 누가 켰는지 대신 앱을 닫을 때 서버가 어떻게 되는지를 보인다 (8.1 서버 칸, 2026-12-01).
             _SettingRow(
-              icon: Icons.rocket_launch_outlined,
-              title: L.settingsServerOwned,
-              control: _ReadOnlyValue(owned ? L.settingsYes : L.settingsNo),
+              key: const ValueKey('settings-server-on-close'),
+              icon: Icons.power_settings_new,
+              title: L.settingsServerOnClose,
+              hint: owned ? L.settingsServerStopsHint : L.settingsServerKeepsHint,
+              control: _ReadOnlyValue(owned ? L.settingsServerStops : L.settingsServerKeeps),
             ),
           ],
         ),
