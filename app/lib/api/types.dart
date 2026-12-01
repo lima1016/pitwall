@@ -115,6 +115,7 @@ class Session {
     required this.stale,
     required this.startedAt,
     required this.updatedAt,
+    this.contextPercent,
   });
 
   final String id;
@@ -131,6 +132,9 @@ class Session {
   final bool stale;
   final DateTime? startedAt;
   final DateTime? updatedAt;
+
+  /// 컨텍스트 창 사용률 0~100 (DESIGN.md 4.5 "세션 컨텍스트"). owned 세션의 statusLine에서만 온다. 모르면 null.
+  final int? contextPercent;
 
   /// id가 없으면 null (이 항목만 건너뛴다).
   static Session? fromJson(Object? json) {
@@ -150,6 +154,7 @@ class Session {
       stale: _as<bool>(m['stale']) ?? false,
       startedAt: _date(m['started_at']),
       updatedAt: _date(m['updated_at']),
+      contextPercent: _as<int>(m['context_percent']),
     );
   }
 

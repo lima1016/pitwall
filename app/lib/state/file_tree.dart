@@ -6,8 +6,12 @@ import '../api/types.dart';
 
 /// 트리의 폴더 하나. 자식은 폴더 먼저, 그다음 파일, 각각 이름순(대소문자 무시).
 class FileNode {
-  FileNode._(this.name, this.path, {required this.isDir});
+  FileNode._(this.name, this.path, {required this.isDir}) : _key = name.toLowerCase();
   final String name;
+
+  /// 정렬 키(소문자 이름). 비교할 때마다 만들지 않게 한 번만 만든다.
+  /// 대문자가 없는 이름은 `toLowerCase`가 같은 문자열을 돌려주므로 메모리가 늘지 않는다.
+  final String _key;
 
   /// root 기준 상대 경로(`/`). 맨 위(root)는 빈 문자열.
   final String path;
@@ -24,8 +28,22 @@ class FileRow {
 
 int _byName(FileNode a, FileNode b) {
   if (a.isDir != b.isDir) return a.isDir ? -1 : 1;
-  final c = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+  final c = a._key.compareTo(b._key);
   return c != 0 ? c : a.name.compareTo(b.name);
+}
+
+/// 정렬하고 같은 이름의 파일 중복을 뺀다. 중복은 정렬하면 바로 옆에 붙으므로 한 번 훑어서 뺀다
+/// (경로 전체를 담는 집합을 따로 두지 않는다. 입력 순서와 상관없이 맞다).
+void _sortUnique(List<FileNode> list) {
+  list.sort(_byName);
+  var w = 1;
+  for (var i = 1; i < list.length; i++) {
+    final n = list[i];
+    final prev = list[w - 1];
+    if (!n.isDir && !prev.isDir && n.name == prev.name) continue;
+    list[w++] = n;
+  }
+  if (w < list.length) list.length = w;
 }
 
 /// 서버의 평평한 목록으로 만든 트리.
@@ -46,15 +64,24 @@ class FileTree {
       return dirs[path] = node;
     }
 
-    final seen = <String>{};
+    // 서버는 경로를 정렬해서 주므로 같은 폴더의 파일이 이어서 온다. 직전 부모를 기억해 두면
+    // 부모 경로를 잘라 만들고 맵에서 찾는 일을 폴더가 바뀔 때만 한다.
+    var lastDir = root;
     for (final f in files) {
-      if (f.isEmpty || f.endsWith('/') || !seen.add(f)) continue;
+      if (f.isEmpty || f.endsWith('/')) continue;
       final cut = f.lastIndexOf('/');
-      final parent = dirOf(cut < 0 ? '' : f.substring(0, cut));
+      final FileNode parent;
+      if (cut < 0) {
+        parent = root;
+      } else if (lastDir.path.length == cut && f.startsWith(lastDir.path)) {
+        parent = lastDir;
+      } else {
+        parent = lastDir = dirOf(f.substring(0, cut));
+      }
       parent.children.add(FileNode._(f.substring(cut + 1), f, isDir: false));
     }
     for (final d in dirs.values) {
-      d.children.sort(_byName);
+      _sortUnique(d.children);
     }
     return FileTree._(root);
   }

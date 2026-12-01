@@ -6,8 +6,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/types.dart';
 import '../i18n/strings.dart';
+import '../state/board_controller.dart';
 import '../theme/tokens.dart';
 import 'common.dart' show UnseenDot;
+import 'context_chip.dart';
 import 'dialog_kit.dart' show PwPressable;
 
 /// 세션 줄의 들여쓰기 (꺾쇠 가운데에 안내선이 오게).
@@ -123,8 +125,12 @@ class SidebarSessionRow extends StatelessWidget {
     required this.onTap,
     this.open = false,
     this.unseen = false,
+    this.controller,
   });
   final Session session;
+
+  /// 있으면 컨텍스트 칩이 사용률만 바뀐 갱신에도 다시 그린다 (사이드바는 활동만 바뀐 갱신에 다시 빌드하지 않는다).
+  final BoardController? controller;
 
   /// 끝났는데 아직 열어 보지 않았다 (DESIGN.md 8.1 "완료 표시"): 상태 글자 앞에 점.
   final bool unseen;
@@ -195,6 +201,7 @@ class SidebarSessionRow extends StatelessWidget {
           ),
           const SizedBox(width: S.s1 + 2),
           if (unseen) ...[UnseenDot(key: ValueKey('unseen-tree-${s.key}')), const SizedBox(width: 5)],
+          if (s.contextPercent != null) ...[ContextChip(session: s, controller: controller), const SizedBox(width: 5)],
           status,
         ],
       ),

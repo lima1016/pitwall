@@ -8,6 +8,7 @@ mod init;
 mod logfile;
 mod runtime;
 mod server;
+mod statusline;
 mod update;
 
 use std::path::PathBuf;
@@ -57,6 +58,9 @@ enum Command {
         #[arg(long)]
         session: bool,
     },
+    /// Called by Claude Code as the status line of sessions pitwall starts. You don't need to run this yourself
+    #[command(hide = true)]
+    Statusline,
     /// Swap in an update the app has staged. Run by the app (DESIGN.md M6.8)
     #[command(hide = true, name = "update-apply")]
     UpdateApply {
@@ -79,6 +83,11 @@ fn main() -> ExitCode {
         no_open: false,
     }) {
         // hook은 stdout을 Claude Code가 읽으므로 로그를 켜지 않고 항상 exit 0.
+        // statusLine: hook처럼 로그 없이, 출력은 사용자 상태 줄의 것만, 항상 exit 0 (DESIGN.md 4.5).
+        Command::Statusline => {
+            statusline::run();
+            ExitCode::SUCCESS
+        }
         Command::Hook { event, session } => {
             hook::run(&event, session);
             ExitCode::SUCCESS

@@ -259,6 +259,7 @@ pub fn router(state: AppState) -> Router {
             post(api::receive_hook)
                 .layer(DefaultBodyLimit::max(crate::hook::MAX_HOOK_BODY as usize)),
         )
+        .route("/statusline", post(api::receive_statusline))
         .route("/ws", get(ws::handler))
         .fallback(embed::static_handler)
         .layer(middleware::from_fn_with_state(state.clone(), auth::guard))
@@ -2694,4 +2695,79 @@ mod tests {
     }
 
     use serde_json::json;
+
+    // ---- statusLine 컨텍스트 사용률 (DESIGN.md 4.5 "세션 컨텍스트") ----
+
+    fn statusline_req(tag: Option<&str>, body: serde_json::Value) -> Request<Body> {
+        let mut r = authed("POST", "/statusline").header(header::CONTENT_TYPE, "application/json");
+        if let Some(t) = tag {
+            r = r.header(TAG_HEADER, t);
+        }
+        r.body(json_body(body)).unwrap()
+    }
+
+    #[tokio::test]
+    async fn statusline_sets_context_for_owned_sessions_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let tag = uuid::Uuid::new_v4();
+        st.board
+            .register_owned(tag, dir.path().to_owned(), None, chrono::Utc::now());
+
+        // 첫 hook 전(id가 아직 tag)이어도 tag로 찾는다.
+        let r = statusline_req(
+            Some(&tag.to_string()),
+            json!({ "session_id": "claude-9", "used_percentage": 72.4 }),
+        );
+        assert_eq!(send(&st, r).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(st.board.sessions(None)[0].context_percent, Some(72));
+
+        // tag가 없으면(바깥 세션) 아무것도 바꾸지 않는다.
+        session_hook(&st, pitwall_core::hooks::HookKind::SessionStart, "outside");
+        let r = statusline_req(
+            None,
+            json!({ "session_id": "outside", "used_percentage": 50 }),
+        );
+        assert_eq!(send(&st, r).await.0, StatusCode::NO_CONTENT);
+        let outside = st
+            .board
+            .sessions(None)
+            .into_iter()
+            .find(|s| s.id == "outside")
+            .unwrap();
+        assert_eq!(outside.context_percent, None);
+
+        // 깨진 본문은 400, 토큰 없으면 401.
+        let r = authed("POST", "/statusline")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from("nope"))
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::BAD_REQUEST);
+        let r = req("POST", "/statusline")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(json_body(
+                json!({ "session_id": "x", "used_percentage": 1 }),
+            ))
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn context_percent_reaches_the_session_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let tag = uuid::Uuid::new_v4();
+        st.board
+            .register_owned(tag, dir.path().to_owned(), None, chrono::Utc::now());
+        st.board
+            .set_context(&tag.to_string(), Some(tag), Some(91.0));
+        let (s, _, body) = send(
+            &st,
+            authed("GET", "/api/sessions").body(Body::empty()).unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v[0]["context_percent"], 91);
+    }
 }

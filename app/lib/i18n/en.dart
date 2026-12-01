@@ -805,6 +805,8 @@ class EnStrings extends Strings {
   @override
   String inboxWaiting(int n) => '$n waiting';
   @override
+  String contextTip(int percent) => 'Context $percent% used';
+  @override
   String chipWorking(int n) => '$n working';
   @override
   String chipDone(int n) => '$n done';

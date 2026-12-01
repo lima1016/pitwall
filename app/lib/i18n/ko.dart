@@ -786,6 +786,8 @@ class KoStrings extends Strings {
   @override
   String inboxWaiting(int n) => '대기 $n';
   @override
+  String contextTip(int percent) => '컨텍스트 $percent% 사용';
+  @override
   String chipWorking(int n) => '작업 $n';
   @override
   String chipDone(int n) => '완료 $n';

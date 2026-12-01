@@ -54,6 +54,8 @@ export interface Session {
   last_prompt: string | null
   pending: PendingRequest | null
   stale: boolean
+  /** 컨텍스트 창 사용률 0~100. owned 세션의 statusLine에서만 온다 (DESIGN.md 4.5). 모르면 null. */
+  context_percent?: number | null
   started_at: string
   updated_at: string
 }
