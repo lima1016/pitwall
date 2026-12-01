@@ -6,6 +6,7 @@ pub mod events;
 pub mod files;
 pub mod git;
 pub mod hooks;
+pub mod jira;
 pub mod launch;
 pub mod maintenance;
 pub mod memory;

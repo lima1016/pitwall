@@ -54,7 +54,7 @@ impl CheckError {
     }
 }
 
-fn agent() -> ureq::Agent {
+pub(crate) fn agent() -> ureq::Agent {
     use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
     ureq::Agent::config_builder()
         .timeout_connect(Some(CONNECT_TIMEOUT))
@@ -72,7 +72,7 @@ fn agent() -> ureq::Agent {
         .into()
 }
 
-fn transport(e: ureq::Error) -> CheckError {
+pub(crate) fn transport(e: ureq::Error) -> CheckError {
     match e {
         ureq::Error::Timeout(_)
         | ureq::Error::Io(_)
