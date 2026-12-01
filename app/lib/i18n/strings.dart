@@ -537,6 +537,7 @@ abstract class Strings {
   String get hooksSidebarMissing;
   String get hooksSidebarOutdated;
   String get projectsMainFolderMenu;
+  String get unseenDone;
 
   /// 상태 배지 라벨.
   String status(Status s);

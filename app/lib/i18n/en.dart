@@ -946,6 +946,8 @@ class EnStrings extends Strings {
   final hooksSidebarOutdated = 'Hook path outdated';
   @override
   final projectsMainFolderMenu = 'Start in the main folder';
+  @override
+  final unseenDone = 'Newly finished (not opened yet)';
 
   @override
   String status(Status s) => switch (s) {

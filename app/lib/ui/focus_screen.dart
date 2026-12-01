@@ -334,6 +334,7 @@ class _FocusScreenState extends State<FocusScreen> {
               null => null,
             },
             starting: current.projectId != null && c.isQuickStarting(current.projectId!),
+            unseen: c.isUnseenDone,
             afterAnswer: switch (c.afterAnswer) {
               (:final session, :final next) => ResumeChip(
                 key: const ValueKey('after-answer-chip'),
@@ -490,8 +491,13 @@ class _FocusTabs extends StatelessWidget {
     required this.onNew,
     required this.starting,
     this.afterAnswer,
+    this.unseen = _never,
   });
   final List<Session> sessions;
+
+  /// 끝났는데 아직 열어 보지 않은 세션 (탭 이름 뒤 점).
+  final bool Function(Session s) unseen;
+  static bool _never(Session _) => false;
   final String current;
   final Set<String> open;
   final bool canSplit;
@@ -535,6 +541,7 @@ class _FocusTabs extends StatelessWidget {
                       padding: const EdgeInsets.only(right: S.s1),
                       child: _Tab(
                         session: s,
+                        unseen: unseen(s),
                         showHint: dup.contains(s.workspace),
                         current: s.key == current,
                         open: open.contains(s.key),
@@ -596,6 +603,7 @@ class _Tab extends StatefulWidget {
   const _Tab({
     required this.session,
     this.showHint = false,
+    this.unseen = false,
     required this.current,
     required this.open,
     required this.canSplit,
@@ -608,6 +616,9 @@ class _Tab extends StatefulWidget {
 
   /// 이름 뒤에 마지막 지시 앞부분을 붙인다 (작업 폴더가 같은 탭이 있을 때).
   final bool showHint;
+
+  /// 끝났는데 아직 열어 보지 않았다.
+  final bool unseen;
 
   /// 분할 칸 어딘가에 열려 있다.
   final bool open;
@@ -680,7 +691,6 @@ class _TabState extends State<_Tab> {
     final s = widget.session;
     final current = widget.current;
     final open = widget.open;
-    final color = p.status(s.status);
     final waiting = s.status.isWaiting;
     // 다른 탭의 ×는 자리만 차지한다(올렸을 때 탭 폭이 흔들리지 않게).
     final close = current || _hover
@@ -716,7 +726,8 @@ class _TabState extends State<_Tab> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Container(width: 6, height: 6, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+              // 끝난 상태는 체크·오류·정지 모양으로 (색만으로 구분하지 않는다).
+              StatusGlyph(s.status, size: 12),
               const SizedBox(width: S.s1 + 2),
               ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 220),
@@ -731,6 +742,10 @@ class _TabState extends State<_Tab> {
                   ),
                 ),
               ),
+              if (widget.unseen) ...[
+                const SizedBox(width: S.s1 + 1),
+                UnseenDot(key: ValueKey('unseen-tab-${s.key}')),
+              ],
               if (short != null) ...[
                 const SizedBox(width: S.s1 + 2),
                 ConstrainedBox(

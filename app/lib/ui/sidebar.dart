@@ -165,6 +165,7 @@ class _SidebarState extends State<Sidebar> {
               session: s,
               selected: s.key == focusKey,
               open: openKeys.contains(s.key),
+              unseen: controller.isUnseenDone(s),
               onTap: () => controller.openSession(s),
             ),
           const SizedBox(height: S.s1),

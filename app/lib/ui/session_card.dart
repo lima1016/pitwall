@@ -357,6 +357,7 @@ class SessionRow extends StatefulWidget {
     required this.onDismiss,
     this.first = false,
     this.now,
+    this.unseen = false,
   });
   final Session session;
   final String? projectName;
@@ -364,6 +365,9 @@ class SessionRow extends StatefulWidget {
   final bool dismissing;
   final VoidCallback onDismiss;
   final bool first;
+
+  /// 끝났는데 아직 열어 보지 않았다: 이름 뒤에 점.
+  final bool unseen;
   final DateTime? now;
 
   @override
@@ -379,14 +383,7 @@ class _SessionRowState extends State<SessionRow> {
     final s = widget.session;
     final now = widget.now ?? DateTime.now();
     final at = s.updatedAt;
-    final Widget icon = switch (s.status) {
-      Status.idle || Status.ended => Icon(Icons.check, size: 14, color: p.ok),
-      Status.failed => Icon(Icons.error_outline, size: 14, color: p.bad),
-      Status.stopped => Icon(Icons.stop_circle_outlined, size: 14, color: p.muted),
-      final st => Center(
-        child: Container(width: 6, height: 6, decoration: BoxDecoration(color: p.status(st), shape: BoxShape.circle)),
-      ),
-    };
+    final Widget icon = StatusGlyph(s.status);
     final meta = [widget.projectName ?? L.projectsUnclassified, ?s.branch, if (s.stale) L.cardStale].join(' · ');
     final muted = F.text(size: 12, color: p.muted);
     return MouseRegion(
@@ -415,9 +412,19 @@ class _SessionRowState extends State<SessionRow> {
                     const SizedBox(width: 12),
                     Expanded(
                       flex: 3,
-                      child: _withPromptTip(
-                        s,
-                        Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 13, color: p.fg2)),
+                      child: Row(
+                        children: [
+                          Flexible(
+                            child: _withPromptTip(
+                              s,
+                              Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 13, color: p.fg2)),
+                            ),
+                          ),
+                          if (widget.unseen) ...[
+                            const SizedBox(width: 6),
+                            UnseenDot(key: ValueKey('unseen-${s.key}')),
+                          ],
+                        ],
                       ),
                     ),
                     if (wide) ...[

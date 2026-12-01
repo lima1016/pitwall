@@ -255,6 +255,7 @@ class BoardGrid extends StatelessWidget {
               dismissing: controller.isDismissing(sessions[i]),
               onDismiss: () => controller.dismissSession(sessions[i]),
               now: now,
+              unseen: controller.isUnseenDone(sessions[i]),
             ),
         ],
       ),

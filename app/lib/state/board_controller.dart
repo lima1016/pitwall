@@ -262,6 +262,7 @@ class BoardController extends ChangeNotifier {
   }
 
   void _focus(Session s) {
+    _unseenDone.remove(s.key);
     if (_focusKey != s.key) {
       if (_focusKey != null) _previousKey = _focusKey;
       _answeredKey = null;
@@ -563,10 +564,42 @@ class BoardController extends ChangeNotifier {
   @visibleForTesting
   void debugSetHooks(HookStatus? s) => _setHooks(s);
 
+  // ---- 확인하지 않은 완료 (DESIGN.md 8.1 "완료 표시", 2026-12-01). 앱 메모리에만 둔다. ----
+
+  final _unseenDone = <String>{};
+
+  /// 작업 중·대기에서 완료(`idle`/`ended`)나 실패로 바뀌었는데 그 뒤로 열어 보지 않은 세션.
+  bool isUnseenDone(Session s) => _unseenDone.contains(s.key);
+
+  /// 지금 크게 보기(분할이면 어느 칸이든)로 보고 있는 세션.
+  bool _visibleNow(String key) {
+    if (_focusKey == null || _view != AppView.board) return false;
+    final layout = _split;
+    return key == _focusKey || (layout != null && layout.paneOf(key) != null);
+  }
+
+  void _trackDone(Status? before, Session after) {
+    if (before == null) return;
+    final wasBusy = before == Status.working || before == Status.starting || before.isWaiting;
+    final done = after.status == Status.idle || after.status == Status.ended || after.status == Status.failed;
+    if (wasBusy && done && !_visibleNow(after.key)) {
+      _unseenDone.removeWhere((k) => board.byKey(k) == null);
+      _unseenDone.add(after.key);
+    } else if (!done) {
+      _unseenDone.remove(after.key);
+    }
+  }
+
+  /// 위젯 테스트용: `/ws`로 온 것처럼 이벤트를 적용한다.
+  @visibleForTesting
+  void debugApplyLive(BoardEvent e) => _applyLive(e);
+
   void _applyLive(BoardEvent e) {
     final before = e is SessionUpserted ? board.byId(e.session.id) : null;
+    final prevStatus = e is SessionUpserted ? board.byKey(e.session.key)?.status : null;
     final activityOnly = e is SessionUpserted && before != null && onlyActivityChanged(before, e.session);
     final changed = board.apply(e);
+    if (e is SessionUpserted) _trackDone(prevStatus, e.session);
     _maybeRefreshProjects();
     if (changed) {
       _checkAutoDismiss();

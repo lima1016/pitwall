@@ -920,6 +920,8 @@ class KoStrings extends Strings {
   final hooksSidebarOutdated = 'hook 경로 낡음';
   @override
   final projectsMainFolderMenu = '메인 폴더에서 시작';
+  @override
+  final unseenDone = '새로 끝남 (아직 열어 보지 않음)';
 
   @override
   String status(Status s) => switch (s) {

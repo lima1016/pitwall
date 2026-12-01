@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../theme/tokens.dart';
+import 'common.dart' show UnseenDot;
 import 'dialog_kit.dart' show PwPressable;
 
 /// 세션 줄의 들여쓰기 (꺾쇠 가운데에 안내선이 오게).
@@ -77,8 +78,12 @@ class SidebarSessionRow extends StatelessWidget {
     required this.selected,
     required this.onTap,
     this.open = false,
+    this.unseen = false,
   });
   final Session session;
+
+  /// 끝났는데 아직 열어 보지 않았다 (DESIGN.md 8.1 "완료 표시"): 상태 글자 앞에 점.
+  final bool unseen;
 
   /// 지금 크게 보는 세션 (분할이면 활성 칸).
   final bool selected;
@@ -145,6 +150,7 @@ class SidebarSessionRow extends StatelessWidget {
             ),
           ),
           const SizedBox(width: S.s1 + 2),
+          if (unseen) ...[UnseenDot(key: ValueKey('unseen-tree-${s.key}')), const SizedBox(width: 5)],
           status,
         ],
       ),

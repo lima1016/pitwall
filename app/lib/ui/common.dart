@@ -143,6 +143,48 @@ class StatusBadge extends StatelessWidget {
   }
 }
 
+/// 상태 기호 (DESIGN.md 8.1 "완료 표시"): 완료(`idle`/`ended`) = 체크 `ok`, 실패 = 오류 `bad`, 중지 = 정지 `muted`,
+/// 그 밖은 상태 색 점. 색만으로 구분하지 않게 끝난 상태는 모양이 다르다. 목록 줄·탭이 같이 쓴다.
+class StatusGlyph extends StatelessWidget {
+  const StatusGlyph(this.status, {super.key, this.size = 14});
+  final Status status;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return switch (status) {
+      Status.idle || Status.ended => Icon(Icons.check, size: size, color: p.ok),
+      Status.failed => Icon(Icons.error_outline, size: size, color: p.bad),
+      Status.stopped => Icon(Icons.stop_circle_outlined, size: size, color: p.muted),
+      final st => SizedBox.square(
+        dimension: size,
+        child: Center(
+          child: Container(width: 6, height: 6, decoration: BoxDecoration(color: p.status(st), shape: BoxShape.circle)),
+        ),
+      ),
+    };
+  }
+}
+
+/// 확인하지 않은 완료 점 (accent 7px). 접근성 라벨·툴팁은 "새로 끝남".
+class UnseenDot extends StatelessWidget {
+  const UnseenDot({super.key});
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: L.unseenDone,
+    child: Semantics(
+      label: L.unseenDone,
+      child: Container(
+        width: 7,
+        height: 7,
+        decoration: BoxDecoration(color: context.pal.accent, shape: BoxShape.circle),
+      ),
+    ),
+  );
+}
+
 /// 빈 상태 하나 (DESIGN.md 8.1 "M6.0 UI 개편" 빈 상태, 목업 `.empty`): 44px 둥근 상자 안 아이콘, 제목, 설명,
 /// 선택인 명령 칩(복사), 선택인 행동 버튼. 보드·서버 없음·프로젝트 빈 화면·대시보드·패널이 모두 쓴다.
 class EmptyState extends StatelessWidget {
