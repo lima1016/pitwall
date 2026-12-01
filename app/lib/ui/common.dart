@@ -737,3 +737,16 @@ Duration untilNextAgoUnit(Duration elapsed) {
       : day;
   return Duration(milliseconds: step - ms % step);
 }
+
+/// 바이트 크기: 1024 단위, 소수 한 자리 (예: `512 B`, `1.5 KB`, `2.0 GB`).
+String formatBytes(int bytes) {
+  if (bytes < 1024) return '${bytes < 0 ? 0 : bytes} B';
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  var v = bytes / 1024;
+  var i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return '${v.toStringAsFixed(1)} ${units[i]}';
+}

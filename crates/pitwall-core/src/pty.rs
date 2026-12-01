@@ -127,6 +127,15 @@ impl Pty {
     }
 }
 
+/// [`PtyManager::stats`] 결과.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct PtyStats {
+    pub live: usize,
+    pub exited: usize,
+    /// 보관 중인 링버퍼 바이트 합계.
+    pub ring_bytes: usize,
+}
+
 /// tag별 PTY 목록. 끝난 프로세스도 링버퍼는 남겨 둔다 (마지막 화면 복원용).
 /// 끝난 것은 최근 `keep_exited`개까지만 두고, 세션을 지우면 같이 지운다 (DESIGN.md M6.7).
 pub struct PtyManager {
@@ -258,6 +267,22 @@ impl PtyManager {
     /// 보관 중인 PTY 수 (살아 있는 것 + 끝난 것).
     pub fn terminal_count(&self) -> usize {
         lock(&self.shared.ptys).len()
+    }
+
+    /// 살아 있는/끝난 PTY 수와 링버퍼 합계 (대시보드 pitwall 상태, M6.9).
+    /// 끝난 것은 `Pty::exited`(master가 닫힘)로 센다(`remove`와 같은 기준).
+    pub fn stats(&self) -> PtyStats {
+        let ptys = lock(&self.shared.ptys);
+        let mut s = PtyStats::default();
+        for pty in ptys.values() {
+            if pty.exited() {
+                s.exited += 1;
+            } else {
+                s.live += 1;
+            }
+            s.ring_bytes += lock(&pty.output).ring.len();
+        }
+        s
     }
 
     /// 끝난 PTY를 지운다(세션을 보드에서 지울 때). 살아 있으면 지우지 않고 false.
@@ -755,6 +780,28 @@ mod tests {
         assert!(!live_exit.recv_timeout(WAIT).unwrap());
         assert!(m.remove(live), "끝난 뒤에는 지울 수 있다");
         assert_eq!(m.terminal_count(), 0);
+    }
+
+    #[test]
+    fn stats_count_live_exited_and_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let m = PtyManager::default();
+        assert_eq!(m.stats(), PtyStats::default());
+
+        let (program, args) = shell("echo stats-7781");
+        let (done, done_exit) = spawn(&m, spec(program, args, dir.path()));
+        let mut att = m.attach(done).unwrap();
+        wait_for_output(&mut att, "stats-7781");
+        assert!(done_exit.recv_timeout(WAIT).unwrap());
+        let (live, live_exit) = spawn(&m, spec(interactive_shell(), vec![], dir.path()));
+
+        let s = m.stats();
+        assert_eq!((s.live, s.exited), (1, 1));
+        assert!(s.ring_bytes >= "stats-7781".len(), "{s:?}");
+
+        m.kill(live).unwrap();
+        assert!(!live_exit.recv_timeout(WAIT).unwrap());
+        assert_eq!((m.stats().live, m.stats().exited), (0, 2));
     }
 
     #[test]

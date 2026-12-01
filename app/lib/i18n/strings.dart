@@ -3,6 +3,7 @@
 // 화면은 `L.키`로 지금 언어의 사전을 읽는다. 언어를 바꾸는 것은 `setLanguage` 하나뿐이다.
 
 import '../api/accounts_types.dart';
+import '../api/maintenance.dart';
 import '../api/types.dart';
 import 'en.dart';
 import 'ko.dart';
@@ -84,7 +85,6 @@ abstract class Strings {
   String get terminalKeysHint;
 
   // 크게 보기 이동과 제자리 분할
-  String get focusTabs;
   String get splitRight;
   String get splitDown;
   String get splitMax;
@@ -161,6 +161,7 @@ abstract class Strings {
   String rpUpToDate(String branch, String into);
   String rpConflict(String files);
   String get rpCleanup;
+  String get rpPickProject;
   String get rpSessionOpen;
   String get rpSessionDelete;
   String get rpSessionDeleteObserved;
@@ -294,45 +295,41 @@ abstract class Strings {
   String newFailed(String m);
 
   // 보드/대시보드 전환과 대시보드
-  String get viewLabel;
-  String get viewBoard;
   String get viewDashboard;
   String resume(String name);
-  String get countWaiting;
-  String get countWorking;
-  String get countDone;
-  String get dashTitle;
-  String get dashRefresh;
-  String get costNote;
-  String get costNoteTip;
-  String get tokenInput;
-  String get tokenOutput;
-  String get tokenCacheRead;
-  String get tokenCacheWrite;
-  String get dashPartial;
-  String get dashModelUsage;
-  String get dashModelCol;
-  String get dashCostCol;
   String get dashLoading;
-  String dashFailed(String m);
-  String get dashEmptyTitle;
-  String get dashEmpty;
-  String get dashTotalTokenTile;
-  String get dashProjectTokens;
-  String get dashProjectDetails;
-  String get dashNoData;
-  String get tokenTotal;
-  String get dashCostShort;
-  String get dashShortWaiting;
-  String get dashShortWorking;
-  String get dashShortDone;
-  String dashExactTokens(String n);
-  // M6.0 대시보드 (목업 #dash): 머리줄 부제와 스탯 타일
-  String dashRange(int projects);
-  String get dashSessionsTile;
-  String get dashTokensTile;
-  String get dashApiCost;
-  String get dashCostSub;
+  // M6.9 관리 패널 (DESIGN.md 9장 M6.9)
+  String get dashManageTitle;
+  String get dashRemeasure;
+  String get tileRemovable;
+  String tileRemovableSub(int files);
+  String get tileDisk;
+  String get tileDiskSub;
+  String get tileMemory;
+  String tileMemorySub(String app, String server);
+  String get tileTerminals;
+  String tileTerminalsSub(int exited, String uptime);
+  String diskCleanSized(String size);
+  String get diskPanel;
+  String get diskOlderThan;
+  String diskDays(int days);
+  String diskItem(DiskItemId id);
+  String diskItemHint(DiskItemId id);
+  String diskProtected(int files);
+  String get diskNoFolder;
+  String get diskClean;
+  String diskConfirm(String size, int files);
+  String get diskConfirmOk;
+  String diskResult(int total, int removed, String size, int inUse);
+  String diskFailed(String m);
+  String get diskLoading;
+  String get diskTimedOut;
+  String get diskCleaning;
+  String get diskNothingChecked;
+  String diskNothingOld(int days);
+  String diskNoneOld(int days, String total);
+  String get pwUnknown;
+  String pwUptimeValue(int secs);
 
   // 메모리/Git 패널
   String panelTitle(String name);
@@ -461,6 +458,8 @@ abstract class Strings {
   String get newSession;
   String get inboxTitle;
   String inboxWaiting(int n);
+  String chipWorking(int n);
+  String chipDone(int n);
   String inboxOpenTip(int n);
   // 설정 창
   String get settingsTitle;
@@ -576,7 +575,6 @@ abstract class Strings {
   // 보드
   String get boardAllTitle;
   String boardSummary(int sessions, int waiting);
-  String get groupWaiting;
   String get groupWorking;
   String get groupDone;
   String get filterAll;

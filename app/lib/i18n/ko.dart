@@ -2,6 +2,7 @@
 // 모양은 strings.dart의 `Strings`이고, 영어는 같은 키로 en.dart에 있다.
 
 import '../api/accounts_types.dart';
+import '../api/maintenance.dart';
 import '../api/types.dart';
 import 'strings.dart';
 
@@ -92,8 +93,6 @@ class KoStrings extends Strings {
   final terminalKeysHint = '줄바꿈 Shift+Enter · 복사 Ctrl+Shift+C · 붙여넣기 Ctrl+V · 이미지 Alt+V · Ctrl+C는 claude 중단 키';
 
   // 크게 보기 이동과 제자리 분할 (DESIGN.md 8.1)
-  @override
-  final focusTabs = '같은 프로젝트 세션';
   @override
   final splitRight = '오른쪽으로 나누기';
   @override
@@ -221,6 +220,8 @@ class KoStrings extends Strings {
   String rpConflict(String files) => '충돌이 나서 합치기를 되돌렸습니다. 충돌 파일: $files';
   @override
   final rpCleanup = 'worktree 정리';
+  @override
+  final rpPickProject = 'worktree를 볼 프로젝트 고르기';
   @override
   final rpSessionOpen = '열기';
   @override
@@ -470,83 +471,94 @@ class KoStrings extends Strings {
 
   // 보드/대시보드 전환과 대시보드 (웹 top.*, dashboard.*, DESIGN.md 8.1 "M5.4 대시보드")
   @override
-  final viewLabel = '화면';
-  @override
-  final viewBoard = '보드';
-  @override
   final viewDashboard = '대시보드';
   @override
   String resume(String name) => '$name(으)로 돌아가기';
   @override
-  final countWaiting = '대기';
-  @override
-  final countWorking = '작업 중';
-  @override
-  final countDone = '완료';
-  @override
-  final dashTitle = '사용량·비용';
-  @override
-  final dashRefresh = '새로고침';
-  @override
-  final costNote = '(API 환산, 참고용)';
-  @override
-  final costNoteTip = 'Claude Code가 API로 썼다면 이만큼이라고 계산해 로그에 남긴 환산값입니다. 정액제에서 실제로 청구되는 금액이 아닙니다.';
-  @override
-  final tokenInput = '입력';
-  @override
-  final tokenOutput = '출력';
-  @override
-  final tokenCacheRead = '캐시 읽기';
-  @override
-  final tokenCacheWrite = '캐시 쓰기';
-  @override
-  final dashPartial = '일부 프로젝트는 불러오지 못해 합계에서 빠졌습니다.';
-  @override
-  final dashModelUsage = '모델별 사용량';
-  @override
-  final dashModelCol = '모델';
-  @override
-  final dashCostCol = '비용';
-  @override
   final dashLoading = '불러오는 중…';
+
+  // M6.9 관리 패널 (DESIGN.md 9장 M6.9)
   @override
-  String dashFailed(String m) => '사용량을 불러오지 못했습니다: $m';
+  final dashManageTitle = '대시보드';
   @override
-  final dashEmptyTitle = '첫 프로젝트를 추가하세요';
+  final dashRemeasure = '새로고침';
   @override
-  final dashEmpty = '아직 프로젝트가 없습니다. 왼쪽에서 폴더를 추가하세요.';
-  // 대시보드 가독성 개편 + 프로젝트별 토큰 (DESIGN.md 8.1)
+  final tileRemovable = '지울 수 있음';
   @override
-  final dashTotalTokenTile = '총 토큰';
+  String tileRemovableSub(int files) => '체크한 항목 · 파일 $files개';
   @override
-  final dashProjectTokens = '프로젝트별 토큰';
+  final tileDisk = '디스크 사용';
   @override
-  final dashProjectDetails = '프로젝트 상세';
+  final tileDiskSub = 'Claude Code 폴더 + 임시 폴더';
   @override
-  final dashNoData = '데이터 없음';
+  final tileMemory = '메모리';
   @override
-  final tokenTotal = '합계';
+  String tileMemorySub(String app, String server) => '앱 $app · 서버 $server';
   @override
-  final dashCostShort = '비용';
+  final tileTerminals = '터미널';
   @override
-  final dashShortWaiting = '대기';
+  String tileTerminalsSub(int exited, String uptime) => '끝난 것 $exited개 · 켜진 지 $uptime';
   @override
-  final dashShortWorking = '작업 중';
+  String diskCleanSized(String size) => '선택 항목 정리 · $size';
   @override
-  final dashShortDone = '완료';
+  final diskPanel = '디스크';
   @override
-  String dashExactTokens(String n) => '$n 토큰';
-  // M6.0 대시보드 (DESIGN.md 8.1 "M6.0 UI 개편" 대시보드). 서버가 기간을 거르지 않아 전체 기간이다.
+  final diskOlderThan = '수정한 지 이보다 오래된 파일';
   @override
-  String dashRange(int projects) => '전체 기간 · 프로젝트 $projects개';
+  String diskDays(int days) => '$days일 넘음';
   @override
-  final dashSessionsTile = '세션';
+  String diskItem(DiskItemId id) => switch (id) {
+    DiskItemId.claudeCache => 'Claude Code 캐시',
+    DiskItemId.claudeCheckpoints => '되돌리기용 파일 백업',
+    DiskItemId.claudeTranscripts => '지난 대화 기록',
+    DiskItemId.temp => 'Windows 임시 폴더',
+    DiskItemId.pitwallBackups => 'Claude Code 설정 백업',
+  };
   @override
-  final dashTokensTile = '토큰';
+  String diskItemHint(DiskItemId id) => switch (id) {
+    DiskItemId.claudeCache => '붙여넣기·셸 스냅샷·디버그 로그 등 Claude Code가 잠깐 쓰는 파일',
+    DiskItemId.claudeCheckpoints => 'Claude가 파일을 고치기 전 원본. 지우면 그 세션은 되돌리기(/rewind)를 못 함',
+    DiskItemId.claudeTranscripts => '지우면 그 대화를 이어서 하기(resume)를 못 함',
+    DiskItemId.temp => '%TEMP%. Claude Code만이 아니라 모든 프로그램이 같이 씀',
+    DiskItemId.pitwallBackups => 'pitwall이 hook을 연결할 때 만든 settings.json 백업. 최근 3개는 남김',
+  };
   @override
-  final dashApiCost = 'API 환산 비용';
+  String diskProtected(int files) => '최근·실행 중이라 남김 $files개';
   @override
-  final dashCostSub = '구독 요금과 무관한 참고값';
+  final diskNoFolder = '폴더 없음';
+  @override
+  final diskClean = '선택 항목 정리';
+  @override
+  String diskConfirm(String size, int files) =>
+      '$size, 파일 $files개를 바로 삭제합니다. 되돌릴 수 없고, 지운 세션은 이어서 하기(resume)·되돌리기(rewind)를 할 수 없습니다.';
+  @override
+  final diskConfirmOk = '삭제';
+  @override
+  String diskResult(int total, int removed, String size, int inUse) => inUse == 0
+      ? '$removed개 지움($size).'
+      : '$total개 중 $removed개 지움($size). $inUse개는 사용 중이라 지우지 못했습니다.';
+  @override
+  String diskFailed(String m) => '디스크 사용량을 확인하지 못했습니다: $m';
+  @override
+  final diskLoading = '디스크 사용량을 확인하는 중… 파일이 많으면 잠시 걸립니다.';
+  @override
+  final diskTimedOut = '응답이 늦어 멈췄습니다. 새로고침을 눌러 다시 시도하세요.';
+  @override
+  final diskCleaning = '정리하는 중…';
+  @override
+  final diskNothingChecked = '지울 항목을 체크하세요.';
+  @override
+  String diskNoneOld(int days, String total) => '$days일 지난 파일 없음 · 전체 $total';
+  @override
+  String diskNothingOld(int days) => '체크한 항목에 $days일 지난 파일이 없습니다. 다른 항목을 체크하거나 기간을 줄여 보세요.';
+  @override
+  final pwUnknown = '알 수 없음';
+  @override
+  String pwUptimeValue(int secs) {
+    final h = secs ~/ 3600, m = secs % 3600 ~/ 60;
+    return h > 0 ? '$h시간 $m분' : '$m분';
+  }
+
 
   // 메모리/Git 패널 (M5.5, 웹 panel.* / memory.* / git.*)
   @override
@@ -777,6 +789,10 @@ class KoStrings extends Strings {
   @override
   String inboxWaiting(int n) => '대기 $n';
   @override
+  String chipWorking(int n) => '작업 $n';
+  @override
+  String chipDone(int n) => '완료 $n';
+  @override
   String inboxOpenTip(int n) => '권한·입력을 기다리는 세션 $n개 — 눌러서 열기';
   @override
   final settingsTitle = '설정';
@@ -1003,8 +1019,6 @@ class KoStrings extends Strings {
   final boardAllTitle = '전체 세션';
   @override
   String boardSummary(int sessions, int waiting) => waiting > 0 ? '세션 $sessions개 · 대기 $waiting' : '세션 $sessions개';
-  @override
-  final groupWaiting = '나를 기다림';
   @override
   final groupWorking = '작업 중';
   @override

@@ -13,6 +13,7 @@ import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/i18n/strings.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_controller.dart' show RightPanelTab;
+import 'package:pitwall_app/state/board_state.dart' show ProjectFilter;
 import 'package:pitwall_app/ui/focus_screen.dart' show SplitPaneView;
 
 import '../widget_test.dart' show FakeController, pumpApp, session;
@@ -54,11 +55,22 @@ Future<FakeController> pumpWithGit(
   RightPanelTab tab = RightPanelTab.worktrees,
   List<String> files = const ['README.md', 'src/main.rs', 'src/ui/view.dart', 'docs/my notes.md'],
   bool truncated = false,
+  bool keepBoardGit = false,
 }) async {
-  final c = await pumpApp(tester, sessions: sessions, size: size, theme: theme);
-  c.onGit = (_) async => git ?? summary();
-  c.onFiles = (_, root) async => FileListing(root: root, files: files, truncated: truncated);
-  c.setRightPanelTab(tab);
+  final c = await pumpApp(
+    tester,
+    sessions: sessions,
+    size: size,
+    theme: theme,
+    setup: (c) {
+      c.onGit = (_) async => git ?? summary();
+      c.onFiles = (_, root) async => FileListing(root: root, files: files, truncated: truncated);
+      c.setRightPanelTab(tab);
+    },
+  );
+  // 보드의 worktree 패널이 띄우자마자 읽은 것은 지운다(크게 보기 패널만 세는 테스트). 보드 패널 테스트는 남긴다.
+  await settle(tester);
+  if (!keepBoardGit) c.gitCalls.clear();
   return c;
 }
 
@@ -674,5 +686,59 @@ void main() {
         expectClean(tester);
       });
     }
+  });
+
+
+  // M6.9 피드백 (DESIGN.md 13장 2026-12-01): worktree는 대시보드가 아니라 "전체 세션" 보드의 오른쪽 패널에서 본다.
+  group('보드의 worktree 패널', () {
+    testWidgets('넓은 창의 보드에는 [worktree]만 있는 패널이 열리고, 프로젝트를 골라 그 worktree를 본다', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('a1')], keepBoardGit: true);
+      expect(c.focused, isNull);
+      expect(panel, findsOneWidget);
+      expect(find.byKey(const ValueKey('right-panel-tab-files-option')), findsNothing, reason: '세션이 없어 [파일] 탭은 없다');
+      final picker = find.byKey(const ValueKey('right-panel-project'));
+      expect(find.descendant(of: picker, matching: find.text('app')), findsOneWidget);
+      expect(card('C:/git/app-login'), findsOneWidget);
+      expect(c.gitCalls, ['p1']);
+
+      await tester.tap(picker);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('web').last);
+      await tester.pumpAndSettle();
+      expect(c.gitCalls, ['p1', 'p2']);
+      expect(find.descendant(of: picker, matching: find.text('web')), findsOneWidget);
+    });
+
+    testWidgets('사이드바에서 프로젝트를 고르면 그 프로젝트가 먼저 보인다', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('a1'), session('b1', project: 'p2')], keepBoardGit: true);
+      c.setFilter(const ProjectFilter('p2'));
+      await settle(tester);
+      expect(find.descendant(of: find.byKey(const ValueKey('right-panel-project')), matching: find.text('web')),
+          findsOneWidget);
+      expect(c.gitCalls.last, 'p2');
+    });
+
+    testWidgets('접으면 줄만 남고, 줄을 누르면 다시 편다', (tester) async {
+      await pumpWithGit(tester, sessions: [session('a1')]);
+      await settle(tester);
+      await tester.tap(find.byKey(const ValueKey('right-panel-close')));
+      await settle(tester);
+      expect(panel, findsNothing);
+      expect(rail, findsOneWidget);
+      await tester.tap(rail);
+      await settle(tester);
+      expect(panel, findsOneWidget);
+    });
+
+    testWidgets('좁은 창(820)은 처음에 접혀 있고 넘치지 않는다', (tester) async {
+      await pumpWithGit(tester, sessions: [session('a1')], size: const Size(820, 640));
+      await settle(tester);
+      expect(panel, findsNothing);
+      expect(rail, findsOneWidget);
+      await tester.tap(rail);
+      await settle(tester);
+      expect(panel, findsOneWidget);
+      expectClean(tester);
+    });
   });
 }

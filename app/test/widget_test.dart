@@ -49,7 +49,7 @@ class FakeController extends BoardController {
   @override
   Future<void> dismissSession(Session s) async => dismissals.add(s.key);
 
-  /// 있으면 git 요약을 서버 대신 준다. 없으면 실제 컨트롤러처럼 (연결 없음) 실패한다.
+  /// 있으면 git 요약을 서버 대신 준다. 없으면 빈 요약(보드의 worktree 패널이 화면을 띄우자마자 읽는다).
   Future<GitSummary> Function(String projectId)? onGit;
   final gitCalls = <String>[];
 
@@ -57,7 +57,9 @@ class FakeController extends BoardController {
   Future<GitSummary> fetchGit(String projectId) {
     gitCalls.add(projectId);
     final f = onGit;
-    return f == null ? super.fetchGit(projectId) : f(projectId);
+    return f == null
+        ? Future.value(const GitSummary(branch: null, worktrees: [], changedFiles: 0, recentCommits: []))
+        : f(projectId);
   }
 
   /// 있으면 파일 목록·내용을 서버 대신 준다 (오른쪽 패널 파일 탭). 없으면 연결 없음으로 실패한다.
@@ -181,6 +183,7 @@ Future<FakeController> pumpApp(
   UpdateController? update,
   SidebarTree? tree,
   Size size = const Size(1400, 900),
+  void Function(FakeController c)? setup,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -189,6 +192,7 @@ Future<FakeController> pumpApp(
   addTearDown(c.dispose);
   c.board.replace(projects, sessions);
   c.debugSet(status: status, reason: reason);
+  setup?.call(c);
   await tester.pumpWidget(
     PitwallApp(
       controller: c,

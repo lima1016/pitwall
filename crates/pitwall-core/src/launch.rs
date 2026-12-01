@@ -183,6 +183,11 @@ impl Launcher {
         Ok(self.ptys.resize(tag, cols, rows)?)
     }
 
+    /// PTY 수와 링버퍼 합계 (M6.9 pitwall 상태).
+    pub fn pty_stats(&self) -> crate::pty::PtyStats {
+        self.ptys.stats()
+    }
+
     pub fn board(&self) -> &Arc<Board> {
         &self.board
     }

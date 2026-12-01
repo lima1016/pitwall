@@ -15,6 +15,9 @@ abstract class ProcessOps {
   /// 실행 중인 pid의 이미지 이름(예: `pitwall.exe`). 그 pid가 없으면 null.
   Future<String?> imageName(int pid);
 
+  /// 실행 중인 pid의 메모리(working set, 바이트). 못 재면 null (대시보드 pitwall 상태, M6.9).
+  Future<int?> processMemory(int pid);
+
   /// 강제 종료. 호출하기 전에 반드시 [imageName]과 health로 대상을 확인한다.
   bool kill(int pid);
 }
@@ -47,6 +50,18 @@ class SystemProcessOps implements ProcessOps {
       if (path == null || path.isEmpty) return null;
       final name = path.split(RegExp(r'[\\/]')).last;
       return name.isEmpty ? null : name;
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  @override
+  Future<int?> processMemory(int pid) async {
+    // 런너: OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION) + GetProcessMemoryInfo의 WorkingSetSize.
+    try {
+      return await _channel.invokeMethod<int>('processMemory', {'pid': pid});
     } on MissingPluginException {
       return null;
     } on PlatformException {

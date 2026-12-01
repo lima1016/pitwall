@@ -45,4 +45,20 @@ void main() {
     messenger.setMockMethodCallHandler(channel, (call) async => throw PlatformException(code: 'boom'));
     expect(await const SystemProcessOps().imageName(1), isNull);
   });
+
+  test('서버 메모리는 processMemory로 pid를 보내고 받은 바이트 수를 쓴다', () async {
+    final calls = mockRunner((_) => 12345);
+    expect(await const SystemProcessOps().processMemory(4242), 12345);
+    expect(calls.single.method, 'processMemory');
+    expect(calls.single.arguments, {'pid': 4242});
+  });
+
+  test('메모리를 못 재면(null·메서드 없음·오류) null', () async {
+    mockRunner((_) => null);
+    expect(await const SystemProcessOps().processMemory(1), isNull);
+    messenger.setMockMethodCallHandler(channel, null);
+    expect(await const SystemProcessOps().processMemory(1), isNull);
+    messenger.setMockMethodCallHandler(channel, (call) async => throw PlatformException(code: 'boom'));
+    expect(await const SystemProcessOps().processMemory(1), isNull);
+  });
 }

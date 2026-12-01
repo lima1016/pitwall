@@ -10,10 +10,10 @@ import 'accounts_types.dart';
 import 'file_types.dart';
 import 'hooks_types.dart';
 import 'launch_types.dart';
+import 'maintenance.dart';
 import 'project_types.dart';
 import 'runtime.dart';
 import 'types.dart';
-import 'usage.dart';
 
 const loopbackHost = '127.0.0.1';
 
@@ -65,10 +65,6 @@ class PitwallApi implements AccountsApi {
   Future<List<ProjectSummary>> projects() async => parseProjects(await _getJson('/api/projects'));
 
   Future<List<Session>> sessions() async => parseSessions(await _getJson('/api/sessions'));
-
-  /// 프로젝트(루트 + worktree)의 토큰 사용량과 비용 (DESIGN.md 6.1). 없는 프로젝트 404.
-  Future<ProjectUsage> usage(String projectId) async =>
-      ProjectUsage.fromJson(await _getJson('/api/projects/${_seg(projectId)}/usage'));
 
   /// 본문 없는 성공(204 등)을 기대하는 쓰기 요청. 실패면 [ApiException].
   Future<void> _write(String method, String path, [Map<String, Object?>? body]) => _send(method, path, body);
@@ -231,6 +227,22 @@ class PitwallApi implements AccountsApi {
   /// worktree를 지우고, 합쳐진 브랜치면 브랜치도 지운다 (DESIGN.md M6.1). 살아 있는 세션·변경이 있으면 409.
   Future<WorktreeRemoved> removeWorktree(String projectId, String path) async =>
       WorktreeRemoved.parse(await _json('POST', '/api/projects/${_seg(projectId)}/worktrees/remove', {'path': path}));
+
+  // ---- M6.9 관리 패널 (DESIGN.md 9장 M6.9) ----
+  // 대시보드를 열 때와 [새로고침]을 누를 때만 부른다. 재기·정리가 겹치면 409.
+  // %TEMP%에 파일이 많으면 처음 재는 데 15초를 넘길 수 있어(디스크 캐시가 비어 있을 때) 디스크만 2분까지 기다린다.
+
+  /// 디스크 항목 다섯 개. `days`는 1/3/5.
+  Future<DiskScan> diskScan(int days) async => DiskScan.parse(await _json('GET', '/api/maintenance/disk', null, {'days': '$days'}, _diskTimeout));
+
+  static const _diskTimeout = Duration(minutes: 2);
+
+  /// 고른 항목에서 기간이 지난 파일만 지운다.
+  Future<CleanReport> cleanDisk(Set<DiskItemId> ids, int days) async => CleanReport.parse(
+      await _json('POST', '/api/maintenance/disk/clean', {'ids': [for (final id in ids) id.wire], 'days': days}, null, _diskTimeout));
+
+  /// 서버 pid·가동 시간·세션·PTY 수.
+  Future<ServerStatus> serverStatus() async => ServerStatus.parse(await _json('GET', '/api/status'));
 
   // ---- Claude Code hook 설치 (DESIGN.md 4.1 "앱에서 연결하기", #40) ----
 

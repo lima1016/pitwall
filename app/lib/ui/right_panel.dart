@@ -1,6 +1,7 @@
 // 크게 보기 오른쪽 worktree 패널 (DESIGN.md 8.1 "분할 화면" 2026-12-01 오른쪽 패널, 목업 docs/mockups/worktree-tab.html).
 //
 // 탭 두 개: [파일](지금 세션 worktree의 폴더 트리, files_tab.dart)과 [worktree](그 프로젝트의 worktree 카드).
+// 보드("전체 세션")에서는 세션이 없어 [worktree]만 보이고, 탭 자리에 프로젝트 고르기가 온다 (M6.9 피드백, 13장).
 // worktree 탭은 이미 있는 git 요약(`GET /api/projects/:id/git`)만 쓴다. 탭은 고른 것만 읽는다.
 
 import 'package:flutter/foundation.dart' show listEquals;
@@ -74,13 +75,17 @@ class RightPanel extends StatefulWidget {
     required this.projectId,
     required this.session,
     required this.onCollapse,
+    this.header,
   });
   final BoardController controller;
   final String? projectId;
 
-  /// 활성 칸 세션. [파일] 탭의 root는 이 세션의 작업 위치다.
-  final Session session;
+  /// 활성 칸 세션. [파일] 탭의 root는 이 세션의 작업 위치다. null이면(보드) [worktree]만.
+  final Session? session;
   final VoidCallback onCollapse;
+
+  /// 탭 자리에 둘 위젯(보드의 프로젝트 고르기). 없으면 [파일]·[worktree] 탭.
+  final Widget? header;
 
   @override
   State<RightPanel> createState() => _RightPanelState();
@@ -104,7 +109,7 @@ class _RightPanelState extends State<RightPanel> {
   /// [파일] 탭을 한 번이라도 그렸다.
   bool _filesOpened = false;
 
-  bool get _onWorktrees => c.rightPanelTab == RightPanelTab.worktrees;
+  bool get _onWorktrees => widget.session == null || c.rightPanelTab == RightPanelTab.worktrees;
   /// 합치기·정리 결과 한 줄 (DESIGN.md M6.1). [_opFailed]면 오류 색.
   String? _opMessage;
   bool _opFailed = false;
@@ -318,17 +323,21 @@ class _RightPanelState extends State<RightPanel> {
             decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line))),
             child: Row(
               children: [
-                Segmented<RightPanelTab>(
-                  keyPrefix: 'right-panel-tab',
-                  value: c.rightPanelTab,
-                  onChanged: c.setRightPanelTab,
-                  // 300px 폭에 [새로고침]·[접기]와 함께 들어가도록 아이콘 없이 글자만.
-                  options: [
-                    SegmentOption(RightPanelTab.files, L.rpTabFiles, id: 'files'),
-                    SegmentOption(RightPanelTab.worktrees, L.gitWorktrees, id: 'worktrees'),
-                  ],
-                ),
-                const Spacer(),
+                if (widget.header case final h?)
+                  Expanded(child: h)
+                else ...[
+                  Segmented<RightPanelTab>(
+                    keyPrefix: 'right-panel-tab',
+                    value: c.rightPanelTab,
+                    onChanged: c.setRightPanelTab,
+                    // 300px 폭에 [새로고침]·[접기]와 함께 들어가도록 아이콘 없이 글자만.
+                    options: [
+                      SegmentOption(RightPanelTab.files, L.rpTabFiles, id: 'files'),
+                      SegmentOption(RightPanelTab.worktrees, L.gitWorktrees, id: 'worktrees'),
+                    ],
+                  ),
+                  const Spacer(),
+                ],
                 // 읽는 동안은 [새로고침] 자리에 도는 표시 (자리를 더 쓰지 않는다).
                 if (_loading && _onWorktrees)
                   SizedBox(width: 23, child: Center(child: RunSpinner(color: p.muted)))
@@ -410,13 +419,14 @@ class _RightPanelState extends State<RightPanel> {
   Widget _files(BuildContext context, ProjectSummary? pr) {
     _filesOpened = true;
     final id = widget.projectId;
-    if (id == null || pr == null) {
+    final session = widget.session;
+    if (id == null || pr == null || session == null) {
       return Padding(
         padding: const EdgeInsets.all(S.s3),
         child: Text(L.rpUnclassified, style: F.text(size: 12.5, color: context.pal.muted)),
       );
     }
-    return FilesTab(controller: c, projectId: id, session: widget.session, reload: _filesReload);
+    return FilesTab(controller: c, projectId: id, session: session, reload: _filesReload);
   }
 
   Widget _line(BuildContext context, String text, Color color) => Padding(

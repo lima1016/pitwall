@@ -102,6 +102,14 @@ pub fn pitwall_home() -> PathBuf {
     }
 }
 
+/// Claude Code 사용자 폴더. `CLAUDE_CONFIG_DIR`가 있고 비어 있지 않으면 그 폴더, 아니면 `~/.claude`.
+pub fn claude_home() -> Option<PathBuf> {
+    match std::env::var_os("CLAUDE_CONFIG_DIR") {
+        Some(dir) if !dir.is_empty() => Some(PathBuf::from(dir)),
+        _ => home_dir().map(|h| h.join(".claude")),
+    }
+}
+
 /// Claude Code 사용자 전역 설정 파일 위치.
 pub fn claude_user_settings() -> Option<PathBuf> {
     home_dir().map(|h| h.join(".claude").join("settings.json"))

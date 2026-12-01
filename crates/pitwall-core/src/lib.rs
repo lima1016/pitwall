@@ -7,6 +7,7 @@ pub mod files;
 pub mod git;
 pub mod hooks;
 pub mod launch;
+pub mod maintenance;
 pub mod memory;
 pub mod paths;
 pub mod permission;
