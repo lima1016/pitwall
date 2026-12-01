@@ -200,11 +200,11 @@ class _DiskRow extends StatelessWidget {
               '${formatBytes(item.removableBytes)} / ${formatBytes(item.totalBytes)}',
             if (_showProtected && item.protectedFiles > 0) L.diskProtected(item.protectedFiles),
           ].join(' · ');
-    final name = Text(
-      L.diskItem(item.id),
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: F.text(size: 13, weight: 510, color: p.fg),
+    final name = Text(L.diskItem(item.id), style: F.text(size: 13, weight: 510, color: p.fg));
+    final hint = Text(
+      L.diskItemHint(item.id),
+      key: ValueKey('disk-hint-${item.id.wire}'),
+      style: F.text(size: 11.5, color: p.faint),
     );
     final bar = ClipRRect(
       borderRadius: BorderRadius.circular(4),
@@ -227,47 +227,45 @@ class _DiskRow extends StatelessWidget {
     final value = Text(
       numbers,
       key: ValueKey('disk-value-${item.id.wire}'),
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: tabular(F.code(size: 11.5, color: p.muted)),
+      textAlign: TextAlign.right,
+      style: tabular(F.text(size: 12, color: p.muted)),
     );
+    // 칸 폭을 고정하지 않는다: 첫 줄 이름(왼쪽)·숫자(오른쪽), 둘째 줄 설명, 그 아래 막대.
+    // 자리가 모자라면 말줄임 없이 다음 줄로 넘긴다.
     return Padding(
       key: ValueKey('disk-row-${item.id.wire}'),
-      padding: const EdgeInsets.symmetric(vertical: 3),
-      child: LayoutBuilder(
-        builder: (context, box) {
-          final check = Checkbox(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Checkbox(
             key: ValueKey('disk-check-${item.id.wire}'),
             value: on,
             onChanged: loader.cleaning ? null : (v) => loader.toggle(item.id, v ?? false),
-          );
-          // 넓으면 한 줄(이름 · 막대 · 숫자), 좁으면 이름 줄 아래에 막대와 숫자.
-          if (box.maxWidth >= 560) {
-            return Row(
-              children: [
-                check,
-                const SizedBox(width: S.s2),
-                SizedBox(width: 168, child: name),
-                const SizedBox(width: S.s3),
-                Expanded(child: bar),
-                const SizedBox(width: S.s3),
-                SizedBox(width: 190, child: Align(alignment: Alignment.centerRight, child: value)),
-              ],
-            );
-          }
-          return Row(
-            children: [
-              check,
-              const SizedBox(width: S.s2),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [name, const SizedBox(height: 4), bar, const SizedBox(height: 2), value],
-                ),
+          ),
+          const SizedBox(width: S.s2),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: S.s3,
+                    runSpacing: 2,
+                    children: [name, value],
+                  ),
+                  const SizedBox(height: 2),
+                  hint,
+                  const SizedBox(height: 6),
+                  bar,
+                ],
               ),
-            ],
-          );
-        },
+            ),
+          ),
+        ],
       ),
     );
   }

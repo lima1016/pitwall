@@ -314,6 +314,7 @@ abstract class Strings {
   String get diskOlderThan;
   String diskDays(int days);
   String diskItem(DiskItemId id);
+  String diskItemHint(DiskItemId id);
   String diskProtected(int files);
   String get diskNoFolder;
   String get diskClean;

@@ -523,8 +523,16 @@ class EnStrings extends Strings {
     DiskItemId.claudeCache => 'Claude Code cache',
     DiskItemId.claudeCheckpoints => 'File backups for rewind',
     DiskItemId.claudeTranscripts => 'Past conversations',
-    DiskItemId.temp => 'Windows temp folder (shared by all apps)',
-    DiskItemId.pitwallBackups => 'Claude Code settings backups (made by pitwall)',
+    DiskItemId.temp => 'Windows temp folder',
+    DiskItemId.pitwallBackups => 'Claude Code settings backups',
+  };
+  @override
+  String diskItemHint(DiskItemId id) => switch (id) {
+    DiskItemId.claudeCache => 'Short-lived Claude Code files: pastes, shell snapshots, debug logs',
+    DiskItemId.claudeCheckpoints => 'Originals saved before Claude edits a file. Deleting them ends /rewind for that session',
+    DiskItemId.claudeTranscripts => 'Deleting them means that conversation can no longer be resumed',
+    DiskItemId.temp => '%TEMP%, shared by every app, not just Claude Code',
+    DiskItemId.pitwallBackups => 'settings.json backups pitwall made when connecting hooks. The newest 3 are kept',
   };
   @override
   String diskProtected(int files) => '$files kept (recent or running)';

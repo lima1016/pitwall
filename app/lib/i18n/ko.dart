@@ -512,8 +512,16 @@ class KoStrings extends Strings {
     DiskItemId.claudeCache => 'Claude Code 캐시',
     DiskItemId.claudeCheckpoints => '되돌리기용 파일 백업',
     DiskItemId.claudeTranscripts => '지난 대화 기록',
-    DiskItemId.temp => 'Windows 임시 폴더(모든 프로그램 공용)',
-    DiskItemId.pitwallBackups => 'Claude Code 설정 백업(pitwall이 만든 것)',
+    DiskItemId.temp => 'Windows 임시 폴더',
+    DiskItemId.pitwallBackups => 'Claude Code 설정 백업',
+  };
+  @override
+  String diskItemHint(DiskItemId id) => switch (id) {
+    DiskItemId.claudeCache => '붙여넣기·셸 스냅샷·디버그 로그 등 Claude Code가 잠깐 쓰는 파일',
+    DiskItemId.claudeCheckpoints => 'Claude가 파일을 고치기 전 원본. 지우면 그 세션은 되돌리기(/rewind)를 못 함',
+    DiskItemId.claudeTranscripts => '지우면 그 대화를 이어서 하기(resume)를 못 함',
+    DiskItemId.temp => '%TEMP%. Claude Code만이 아니라 모든 프로그램이 같이 씀',
+    DiskItemId.pitwallBackups => 'pitwall이 hook을 연결할 때 만든 settings.json 백업. 최근 3개는 남김',
   };
   @override
   String diskProtected(int files) => '최근·실행 중이라 남김 $files개';

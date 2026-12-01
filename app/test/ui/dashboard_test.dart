@@ -196,6 +196,22 @@ void main() {
     expect(find.text(ko.diskCleanSized('8.0 KB')), findsOneWidget);
   });
 
+  testWidgets('디스크 줄의 이름·숫자·설명은 잘리지 않는다(좁은 창에서는 줄을 바꾼다)', (tester) async {
+    for (final size in const [Size(1400, 1400), Size(820, 1400)]) {
+      await pump(tester, size: size);
+      await openDashboard(tester);
+      for (final id in DiskItemId.values) {
+        for (final key in ['disk-value-${id.wire}', 'disk-hint-${id.wire}']) {
+          final text = tester.widget<Text>(find.byKey(ValueKey(key)));
+          expect(text.overflow, isNot(TextOverflow.ellipsis), reason: key);
+          expect(text.maxLines, isNull, reason: key);
+        }
+      }
+      expect(find.text(ko.diskItemHint(DiskItemId.temp)), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   testWidgets('디스크 막대는 전체 대비 지울 수 있는 몫이고 옆에 "지울 수 있음 / 전체"', (tester) async {
     await pump(tester);
     await openDashboard(tester);
