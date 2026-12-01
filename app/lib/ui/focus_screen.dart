@@ -8,6 +8,7 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/gestures.dart' show GestureDisposition, GestureMultiDragStartCallback, MultiDragGestureRecognizer, MultiDragPointerState;
 import 'package:material_ui/material_ui.dart';
 import 'package:xterm2/xterm.dart' show TerminalView;
 
@@ -436,6 +437,7 @@ class _FocusScreenState extends State<FocusScreen> {
     return _PaneDropTarget(
       paneId: id,
       canSplit: _layout.canSplit,
+      sessionKey: key,
       onDrop: (s, edge) => c.dropTab(id, s, edge),
       child: _paneView(id, key, projectId, open),
     );
@@ -490,7 +492,7 @@ class _FocusTabs extends StatelessWidget {
 
   /// 탭을 끌어 칸에 놓으면 나누기·바꾸기 (DESIGN.md 8.1 "탭 끌어다 나누기"). 탭 위젯은 그대로 감싸기만 한다.
   /// 피드백 왼쪽 위가 포인터라서, 놓는 칸이 `details.offset`을 포인터 위치로 쓴다.
-  Widget _draggable(Session s, Widget tab) => Draggable<Session>(
+  Widget _draggable(Session s, Widget tab) => _SlopDraggable<Session>(
     data: s,
     dragAnchorStrategy: pointerDragAnchorStrategy,
     feedback: _DragChip(name: s.name),
@@ -549,6 +551,48 @@ class _FocusTabs extends StatelessWidget {
   }
 }
 
+/// 이만큼 움직여야 탭 끌기가 시작된다. `Draggable` 기본(마우스 1px)이면 살짝 흔들린 클릭이 끌기로 바뀌어
+/// 탭 전환·×가 먹지 않는다. 탭 인식(`kTouchSlop` 18px)보다 작아 끌기를 먼저 알아챈다.
+const _tabDragSlop = 6.0;
+
+/// [_tabDragSlop]만큼 움직여야 시작하는 [Draggable].
+class _SlopDraggable<T extends Object> extends Draggable<T> {
+  const _SlopDraggable({
+    required super.child,
+    required super.feedback,
+    super.data,
+    super.childWhenDragging,
+    super.dragAnchorStrategy,
+  });
+
+  @override
+  MultiDragGestureRecognizer createRecognizer(GestureMultiDragStartCallback onStart) =>
+      _SlopDragRecognizer(allowedButtonsFilter: allowedButtonsFilter)..onStart = onStart;
+}
+
+class _SlopDragRecognizer extends MultiDragGestureRecognizer {
+  _SlopDragRecognizer({super.allowedButtonsFilter}) : super(debugOwner: null);
+
+  @override
+  MultiDragPointerState createNewPointerState(PointerDownEvent event) =>
+      _SlopPointerState(event.position, event.kind, gestureSettings);
+
+  @override
+  String get debugDescription => 'tab drag';
+}
+
+class _SlopPointerState extends MultiDragPointerState {
+  _SlopPointerState(super.initialPosition, super.kind, super.gestureSettings);
+
+  @override
+  void checkForResolutionAfterMove() {
+    if (pendingDelta!.distance > _tabDragSlop) resolve(GestureDisposition.accepted);
+  }
+
+  @override
+  void accepted(GestureMultiDragStartCallback starter) => starter(initialPosition);
+}
+
 /// 끄는 탭을 따라다니는 작은 이름표.
 class _DragChip extends StatelessWidget {
   const _DragChip({required this.name});
@@ -589,9 +633,18 @@ DropEdge dropEdgeAt(Offset local, Size size, {required bool canSplit}) {
 
 /// 칸 하나를 탭 놓기 대상으로 만든다. 끄는 동안만 놓일 자리를 반투명하게 보인다.
 class _PaneDropTarget extends StatefulWidget {
-  const _PaneDropTarget({required this.paneId, required this.canSplit, required this.onDrop, required this.child});
+  const _PaneDropTarget({
+    required this.paneId,
+    required this.canSplit,
+    required this.sessionKey,
+    required this.onDrop,
+    required this.child,
+  });
   final int paneId;
   final bool canSplit;
+
+  /// 이 칸의 세션. 그 세션을 이 칸에 놓으면 아무 일도 없으므로 받지 않는다(자리 표시도 없다).
+  final String? sessionKey;
   final void Function(Session s, DropEdge edge) onDrop;
   final Widget child;
 
@@ -617,7 +670,9 @@ class _PaneDropTargetState extends State<_PaneDropTarget> {
     final p = context.pal;
     return DragTarget<Session>(
       key: ValueKey('pane-drop-${widget.paneId}'),
-      onMove: (d) => _set(_edgeOf(d.offset)),
+      onWillAcceptWithDetails: (d) => d.data.key != widget.sessionKey,
+      // onMove는 받지 않는 끌기에도 불린다.
+      onMove: (d) => _set(d.data.key == widget.sessionKey ? null : _edgeOf(d.offset)),
       onLeave: (_) => _set(null),
       onAcceptWithDetails: (d) {
         final edge = _edgeOf(d.offset);

@@ -883,6 +883,36 @@ void main() {
       expect(ws.single.sessionKey, 'obsb2222');
     });
 
+    testWidgets('조금 흔들린 클릭(3px)은 끌기가 아니라 탭 전환', (tester) async {
+      final c = await pumpApp(tester, sessions: [session('obsa1111'), session('obsb2222')]);
+      await open(tester, 'obsa1111');
+      final g = await tester.startGesture(tester.getCenter(find.byKey(tabB)), kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      await g.moveBy(const Offset(3, 1));
+      await tester.pump();
+      await g.up();
+      await tester.pump();
+      await tester.pump();
+      expect(c.focused?.key, 'obsb2222');
+    });
+
+    testWidgets('그 칸에 이미 있는 세션을 그 칸 위로 끌면 놓일 자리를 보이지 않는다', (tester) async {
+      await pumpApp(tester, sessions: [session('obsa1111'), session('obsb2222')]);
+      await open(tester, 'obsa1111');
+      final pane = tester.getRect(panes.first);
+      const tabA = ValueKey('focus-tab-obsa1111');
+      final g = await tester.startGesture(tester.getCenter(find.byKey(tabA)), kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      for (var i = 1; i <= 5; i++) {
+        await g.moveTo(Offset.lerp(tester.getCenter(find.byKey(tabA)), Offset(pane.right - 10, pane.center.dy), i / 5)!);
+        await tester.pump();
+      }
+      expect(find.byKey(const ValueKey('pane-drop-hint')), findsNothing);
+      await g.up();
+      await tester.pump();
+      expect(paneWidgets(tester), hasLength(1));
+    });
+
     testWidgets('칸 밖(탭 줄)에 놓으면 그대로', (tester) async {
       final c = await pumpApp(tester, sessions: [session('obsa1111'), session('obsb2222')]);
       await open(tester, 'obsa1111');
