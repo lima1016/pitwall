@@ -12,6 +12,7 @@ use pitwall_core::git;
 use pitwall_core::hooks::{HookKind, HookPayload};
 use pitwall_core::launch::{LaunchError, LaunchRequest};
 use pitwall_core::memory::{self, MemoryError};
+use pitwall_core::paths;
 use pitwall_core::permission::Decision;
 use pitwall_core::project::AddProjectError;
 use pitwall_core::session::registry::{BoardError, DismissError, RespondError, StopError};
@@ -271,6 +272,65 @@ pub async fn get_git(State(st): State<AppState>, Path(id): Path<String>) -> Resp
     match blocking(move || git::summary(&project.path)).await {
         Some(Ok(summary)) => Json(summary).into_response(),
         Some(Err(e)) => error(StatusCode::UNPROCESSABLE_ENTITY, e),
+        None => internal(),
+    }
+}
+
+// ---- worktree 합치기·정리 (DESIGN.md M6.1 "worktree 동작", 6.1) ----
+// 사용자가 앱 확인 창에서 누를 때만 온다. 경로 검증·막힘 판단은 `git::merge_worktree`·`git::remove_worktree`가 한다.
+
+#[derive(Deserialize)]
+pub struct WorktreeTarget {
+    path: PathBuf,
+}
+
+fn worktree_error(e: git::WorktreeOpError) -> Response {
+    use git::WorktreeOpError as E;
+    match e {
+        E::Conflict(files) => {
+            let message = E::Conflict(files.clone()).to_string();
+            let body = json!({ "error": message, "conflicts": files });
+            (StatusCode::CONFLICT, Json(body)).into_response()
+        }
+        e @ E::Blocked(_) => error(StatusCode::CONFLICT, e),
+        e @ (E::NotWorktree | E::MainFolder | E::NoBranch) => error(StatusCode::BAD_REQUEST, e),
+        e @ E::Git(_) => error(StatusCode::UNPROCESSABLE_ENTITY, e),
+    }
+}
+
+/// worktree 브랜치를 메인 폴더 브랜치에 `--no-ff`로 합친다. 충돌이면 되돌리고 409 `{ error, conflicts }`.
+pub async fn merge_worktree(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<WorktreeTarget>,
+) -> Response {
+    let Some(project) = st.board.project(&id) else {
+        return project_not_found();
+    };
+    match blocking(move || git::merge_worktree(&project.path, &body.path)).await {
+        Some(Ok(merged)) => Json(merged).into_response(),
+        Some(Err(e)) => worktree_error(e),
+        None => internal(),
+    }
+}
+
+/// worktree를 지우고, 합쳐진 브랜치면 브랜치도 지운다. 그 경로 안에 끝나지 않은 세션이 있으면 409.
+pub async fn remove_worktree(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<WorktreeTarget>,
+) -> Response {
+    let Some(project) = st.board.project(&id) else {
+        return project_not_found();
+    };
+    let live = st
+        .board
+        .sessions(None)
+        .iter()
+        .any(|s| !s.status.is_terminal() && paths::is_within(&s.workspace, &body.path));
+    match blocking(move || git::remove_worktree(&project.path, &body.path, live)).await {
+        Some(Ok(removed)) => Json(removed).into_response(),
+        Some(Err(e)) => worktree_error(e),
         None => internal(),
     }
 }

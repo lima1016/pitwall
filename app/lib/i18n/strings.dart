@@ -134,6 +134,19 @@ abstract class Strings {
   String get rpUnclassified;
   String rpLoadFailed(String m);
 
+  /// 오른쪽 worktree 패널의 합치기·정리 (DESIGN.md M6.1 "worktree 동작").
+  String rpMerge(String into);
+  String get rpMergeTitle;
+  String rpMergeConfirm(String branch, String into);
+  String rpMerged(String branch, String into);
+  String rpUpToDate(String branch, String into);
+  String rpConflict(String files);
+  String get rpCleanup;
+  String rpCleanupConfirm(String path);
+  String rpCleaned(String branch);
+  String rpCleanedKeptBranch(String branch);
+  String rpOpFailed(String m);
+
   // Claude Code hook 연결 (DESIGN.md 8.1 "Claude Code 연결 카드", #40)
   String get hooksCardTitle;
   String get hooksCardTitleOutdated;
