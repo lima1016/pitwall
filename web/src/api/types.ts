@@ -199,6 +199,9 @@ export type BoardEvent =
   /** 보드에서 답할 수 있는 권한 요청이 생겼다. 카드는 `session.upserted`로도 갱신된다 */
   | { type: 'request.created'; session_id: string; request_id: string; tool_name: string; summary: string }
   | { type: 'request.resolved'; session_id: string; request_id: string; resolution: Resolution }
+  /** Jira 알림 (DESIGN.md M6.5-J1). 웹은 쓰지 않는다(앱 전용) */
+  | { type: 'jira.notice'; notice: unknown }
+  | { type: 'jira.unread'; count: number }
 
 /** 서버 → 클라이언트 터미널 출력. `session_id`는 보낼 때의 현재 id, `data`는 base64 */
 export interface PtyOutput {

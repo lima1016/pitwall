@@ -17,6 +17,7 @@ import '../state/memory_editor.dart' show describeApiError;
 import '../theme/tokens.dart';
 import 'common.dart';
 import 'files_tab.dart';
+import 'jira_view.dart';
 import 'dialog_kit.dart' show showConfirm;
 import 'new_session_dialog.dart';
 import 'stop_confirm.dart';
@@ -108,7 +109,13 @@ class _RightPanelState extends State<RightPanel> {
   /// [파일] 탭을 한 번이라도 그렸다.
   bool _filesOpened = false;
 
-  bool get _onWorktrees => widget.session == null || c.rightPanelTab == RightPanelTab.worktrees;
+  bool get _onWorktrees =>
+      widget.session == null ||
+      c.rightPanelTab == RightPanelTab.worktrees ||
+      (c.rightPanelTab == RightPanelTab.jira && !c.jira.hasJira);
+
+  /// 크게 보기에서 [Jira] 탭 (DESIGN.md M6.5-J1). Jira 계정이 있을 때만.
+  bool get _onJira => widget.session != null && c.rightPanelTab == RightPanelTab.jira && c.jira.hasJira;
   /// 합치기·정리 결과 한 줄 (DESIGN.md M6.1). [_opFailed]면 오류 색.
   String? _opMessage;
   bool _opFailed = false;
@@ -306,20 +313,32 @@ class _RightPanelState extends State<RightPanel> {
                 if (widget.header case final h?)
                   Expanded(child: h)
                 else ...[
-                  Segmented<RightPanelTab>(
-                    keyPrefix: 'right-panel-tab',
-                    value: c.rightPanelTab,
-                    onChanged: c.setRightPanelTab,
-                    // 300px 폭에 [새로고침]·[접기]와 함께 들어가도록 아이콘 없이 글자만.
-                    options: [
-                      SegmentOption(RightPanelTab.files, L.rpTabFiles, id: 'files'),
-                      SegmentOption(RightPanelTab.worktrees, L.gitWorktrees, id: 'worktrees'),
-                    ],
+                  ListenableBuilder(
+                    listenable: c.jira,
+                    builder: (context, _) => Segmented<RightPanelTab>(
+                      keyPrefix: 'right-panel-tab',
+                      value: _onJira ? RightPanelTab.jira : (_onWorktrees ? RightPanelTab.worktrees : RightPanelTab.files),
+                      onChanged: c.setRightPanelTab,
+                      // 300px 폭에 [새로고침]·[접기]와 함께 들어가도록 아이콘 없이 글자만. Jira는 안 읽은 수.
+                      options: [
+                        SegmentOption(RightPanelTab.files, L.rpTabFiles, id: 'files'),
+                        SegmentOption(RightPanelTab.worktrees, L.gitWorktrees, id: 'worktrees'),
+                        if (c.jira.hasJira)
+                          SegmentOption(
+                            RightPanelTab.jira,
+                            L.viewJira,
+                            id: 'jira',
+                            count: c.jira.unread > 0 ? c.jira.unread : null,
+                          ),
+                      ],
+                    ),
                   ),
                   const Spacer(),
                 ],
                 // 읽는 동안은 [새로고침] 자리에 도는 표시 (자리를 더 쓰지 않는다).
-                if (_loading && _onWorktrees)
+                if (_onJira)
+                  const SizedBox.shrink()
+                else if (_loading && _onWorktrees)
                   SizedBox(width: 23, child: Center(child: RunSpinner(color: p.muted)))
                 else if (widget.projectId != null)
                   PwIconButton(
@@ -340,11 +359,18 @@ class _RightPanelState extends State<RightPanel> {
           // [파일] 탭은 한 번 열면 살려 둔다: [worktree]를 다녀와도 목록·편 폴더를 다시 읽지 않는다.
           Expanded(
             child: IndexedStack(
-              index: _onWorktrees ? 1 : 0,
+              index: _onJira ? 2 : (_onWorktrees ? 1 : 0),
               sizing: StackFit.expand,
               children: [
-                _filesOpened || !_onWorktrees ? _files(context, pr) : const SizedBox.shrink(),
+                _filesOpened || (!_onWorktrees && !_onJira) ? _files(context, pr) : const SizedBox.shrink(),
                 _onWorktrees ? _body(context, pr) : const SizedBox.shrink(),
+                // 보일 때만 만든다: 목록이 그려지면 모두 읽음 (패널이 접혀 있으면 이 위젯 자체가 없다).
+                _onJira
+                    ? Padding(
+                        padding: const EdgeInsets.all(S.s2),
+                        child: JiraNoticeList(jira: c.jira, dense: true),
+                      )
+                    : const SizedBox.shrink(),
               ],
             ),
           ),

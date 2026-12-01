@@ -9,6 +9,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/client.dart' show ServerHealth;
+import '../api/jira_types.dart';
 import '../i18n/strings.dart';
 import '../notify/notify_prefs.dart';
 import '../notify/notify_rules.dart' show NotifyPrefs;
@@ -533,6 +534,10 @@ class _SettingsDialogState extends State<SettingsDialog> {
           ],
         ),
         _Muted(L.settingsNotifyHint),
+        if (widget.controller.jira.hasJira && widget.controller.api != null) ...[
+          const SizedBox(height: S.s3),
+          _JiraNotifyGroup(api: widget.controller.api!),
+        ],
       ],
     );
   }
@@ -578,7 +583,11 @@ class _SettingsDialogState extends State<SettingsDialog> {
     );
   }
 
-  Widget _accounts() => AccountsSection(api: widget.controller.api);
+  Widget _accounts() => AccountsSection(
+    api: widget.controller.api,
+    // Jira 계정이 생기거나 없어지면 [◆ Jira] 버튼·탭을 맞춘다.
+    onChanged: () => widget.controller.jira.reload(widget.controller.api),
+  );
 }
 
 class _SectionTitle extends StatelessWidget {
@@ -646,6 +655,85 @@ class _Muted extends StatelessWidget {
 }
 
 /// 설정 한 줄 (목업 `.set`): 왼쪽 이름·설명, 오른쪽 조절. 좁으면 조절이 아래로 내려간다.
+/// 설정 → 알림의 Jira 묶음 (DESIGN.md M6.5-J1). 서버 설정(`/api/jira/notify-settings`)을 읽고 쓴다.
+class _JiraNotifyGroup extends StatefulWidget {
+  const _JiraNotifyGroup({required this.api});
+  final JiraApi api;
+
+  @override
+  State<_JiraNotifyGroup> createState() => _JiraNotifyGroupState();
+}
+
+class _JiraNotifyGroupState extends State<_JiraNotifyGroup> {
+  JiraNotifySettings? _s;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.api.jiraSettings().then((v) {
+      if (mounted) setState(() => _s = v);
+    }, onError: (Object _) {
+      if (mounted) setState(() => _s = JiraNotifySettings.defaults);
+    });
+  }
+
+  Future<void> _put(JiraNotifySettings next) async {
+    setState(() => _s = next);
+    try {
+      final saved = await widget.api.putJiraSettings(next);
+      if (mounted) setState(() => _s = saved);
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = _s;
+    if (s == null) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _SettingGroup(
+          key: const ValueKey('settings-group-jira'),
+          title: L.settingsJiraGroup,
+          children: [
+            _SettingRow(
+              key: const ValueKey('notify-jira'),
+              first: true,
+              icon: Icons.diamond_outlined,
+              title: L.settingsJiraNotify,
+              control: Segmented<bool>(
+                keyPrefix: 'notify-jira',
+                semanticPrefix: L.settingsJiraNotify,
+                value: s.enabled,
+                onChanged: (v) => _put(JiraNotifySettings(enabled: v, intervalMinutes: s.intervalMinutes)),
+                options: [
+                  SegmentOption(true, L.settingsOn, id: 'on'),
+                  SegmentOption(false, L.settingsOff, id: 'off'),
+                ],
+              ),
+            ),
+            _SettingRow(
+              key: const ValueKey('notify-jira-interval'),
+              icon: Icons.schedule,
+              title: L.settingsJiraInterval,
+              control: Segmented<int>(
+                keyPrefix: 'jira-interval',
+                semanticPrefix: L.settingsJiraInterval,
+                value: s.intervalMinutes,
+                onChanged: (v) => _put(JiraNotifySettings(enabled: s.enabled, intervalMinutes: v)),
+                options: [
+                  for (final m in JiraNotifySettings.intervals) SegmentOption(m, L.settingsJiraMinutes(m), id: '$m'),
+                ],
+              ),
+            ),
+          ],
+        ),
+        _Muted(L.settingsJiraHint),
+      ],
+    );
+  }
+}
+
 class _SettingRow extends StatelessWidget {
   const _SettingRow({
     super.key,

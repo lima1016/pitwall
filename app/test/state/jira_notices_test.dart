@@ -1,0 +1,176 @@
+// Jira 알림 (DESIGN.md M6.5-J1): 이벤트 파싱, 묶음, 읽음, Windows 알림, 배지·화면.
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:pitwall_app/api/jira_types.dart';
+import 'package:pitwall_app/api/runtime.dart';
+import 'package:pitwall_app/api/types.dart';
+import 'package:pitwall_app/i18n/ko.dart';
+import 'package:pitwall_app/notify/desktop_notifier.dart';
+import 'package:pitwall_app/state/board_controller.dart';
+import 'package:pitwall_app/state/jira_notices.dart';
+
+import '../notify/desktop_notifier_test.dart' show FakeShell;
+import '../widget_test.dart' show pumpApp;
+
+class FakeJiraApi implements JiraApi {
+  FakeJiraApi({this.has = true, this.overview});
+  bool has;
+  JiraOverview? overview;
+  int reads = 0;
+  JiraNotifySettings settings = JiraNotifySettings.defaults;
+
+  @override
+  Future<bool> hasJiraAccount() async => has;
+  @override
+  Future<JiraOverview> jiraNotices() async =>
+      overview ?? const JiraOverview(notices: [], unread: 0, sites: []);
+  @override
+  Future<void> jiraMarkRead() async => reads++;
+  @override
+  Future<JiraNotifySettings> jiraSettings() async => settings;
+  @override
+  Future<JiraNotifySettings> putJiraSettings(JiraNotifySettings s) async => settings = s;
+}
+
+JiraNotice notice(String key, {JiraNoticeKind kind = JiraNoticeKind.assigned}) => JiraNotice(
+  siteId: 's1',
+  kind: kind,
+  issueKey: key,
+  summary: '$key 제목',
+  actor: '김OO',
+  url: 'https://jira.corp/browse/$key',
+  key: 'k-$key',
+);
+
+void main() {
+  test('jira.notice·jira.unread 이벤트를 파싱하고 깨진 것은 버린다', () {
+    final e = BoardEvent.parse(
+      '{"type":"jira.notice","notice":{"site_id":"s1","kind":"mentioned","issue_key":"PW-1","summary":"s","actor":"Lee","excerpt":"hi","url":"https://j/browse/PW-1","key":"mentioned:9"}}',
+    );
+    expect(e, isA<JiraNoticeEvent>());
+    final n = (e as JiraNoticeEvent).notice;
+    expect((n.kind, n.issueKey, n.excerpt), (JiraNoticeKind.mentioned, 'PW-1', 'hi'));
+    expect(n.toString().contains('hi'), isFalse, reason: '댓글 내용은 문자열에 넣지 않는다');
+    expect((BoardEvent.parse('{"type":"jira.unread","count":3}') as JiraUnreadEvent).count, 3);
+    expect(BoardEvent.parse('{"type":"jira.notice","notice":{"kind":"x"}}'), isNull);
+  });
+
+  test('한 번 확인의 알림은 jira.unread가 올 때 한 묶음으로 넘긴다', () {
+    final j = JiraNotices();
+    final batches = <List<JiraNotice>>[];
+    j.onNew = batches.add;
+    j.onNotice(notice('PW-1'));
+    j.onNotice(notice('PW-2'));
+    expect(batches, isEmpty);
+    j.onUnread(2);
+    expect(batches.single.map((n) => n.issueKey), ['PW-1', 'PW-2']);
+    expect(j.unread, 2);
+    expect(j.notices.first.issueKey, 'PW-2', reason: '최신이 위');
+    j.onUnread(0);
+    expect(batches, hasLength(1), reason: '읽음 이벤트는 토스트가 아니다');
+  });
+
+  test('읽음은 안 읽은 게 있을 때만 서버에 보낸다', () async {
+    final api = FakeJiraApi();
+    final j = JiraNotices();
+    await j.reload(api);
+    j.markRead();
+    expect(api.reads, 0);
+    j.onNotice(notice('PW-1'));
+    j.onUnread(1);
+    j.markRead();
+    await Future<void>.delayed(Duration.zero);
+    expect((api.reads, j.unread), (1, 0));
+  });
+
+  group('Windows 알림', () {
+    late BoardController c;
+    late FakeShell shell;
+    late DesktopNotifier n;
+    setUp(() {
+      c = BoardController(loadRuntime: () => const RuntimeMissing());
+      shell = FakeShell();
+      n = DesktopNotifier(controller: c, shell: shell)..start();
+    });
+    tearDown(() {
+      n.dispose();
+      c.dispose();
+    });
+
+    test('하나면 이슈 키로, 여러 개면 한 토스트로 묶는다', () async {
+      c.jira.onNotice(notice('PW-45'));
+      c.jira.onUnread(1);
+      await Future<void>.delayed(Duration.zero);
+      expect(shell.toasts.single.title, ko.jiraToastAssigned('PW-45'));
+      expect(shell.toasts.single.key, DesktopNotifier.jiraKey);
+      for (final k in ['PW-1', 'PW-2', 'PW-3']) {
+        c.jira.onNotice(notice(k, kind: JiraNoticeKind.mentioned));
+      }
+      c.jira.onUnread(4);
+      await Future<void>.delayed(Duration.zero);
+      expect(shell.toasts, hasLength(2));
+      expect(shell.toasts.last.title, ko.jiraToastMany(3));
+    });
+
+    test('Jira 화면을 앞에서 보고 있으면 띄우지 않는다', () async {
+      c.jira.hasJira = true;
+      c.setView(AppView.jira);
+      shell.foreground = true;
+      c.jira.onNotice(notice('PW-1'));
+      c.jira.onUnread(1);
+      await Future<void>.delayed(Duration.zero);
+      expect(shell.toasts, isEmpty);
+    });
+
+    test('알림을 누르면 창을 앞으로 가져오고 Jira 화면을 연다', () {
+      shell.onClick!(DesktopNotifier.jiraKey);
+      expect(shell.fronts, 1);
+      expect(c.view, AppView.jira);
+    });
+  });
+
+  group('화면', () {
+    Future<(BoardController, FakeJiraApi)> pump(WidgetTester tester, {bool has = true, int unread = 2}) async {
+      final api = FakeJiraApi(
+        has: has,
+        overview: JiraOverview(notices: [notice('PW-1'), notice('PW-2')], unread: unread, sites: const []),
+      );
+      final c = await pumpApp(tester);
+      await c.jira.reload(api);
+      await tester.pump();
+      return (c as BoardController, api);
+    }
+
+    testWidgets('Jira 계정이 없으면 [◆ Jira] 버튼이 없다', (tester) async {
+      await pump(tester, has: false);
+      expect(find.byKey(const ValueKey('view-jira')), findsNothing);
+    });
+
+    testWidgets('버튼에 안 읽은 수, 누르면 목록이 보이고 모두 읽음', (tester) async {
+      final (c, api) = await pump(tester);
+      expect(
+        find.descendant(of: find.byKey(const ValueKey('view-jira')), matching: find.text('2')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('view-jira')));
+      await tester.pumpAndSettle();
+      expect(c.view, AppView.jira);
+      expect(find.byKey(const ValueKey('jira-view')), findsOneWidget);
+      expect(find.text('PW-1 제목'), findsOneWidget);
+      expect(api.reads, 1);
+      expect(c.jira.unread, 0);
+      expect(find.byKey(const ValueKey('jira-badge')), findsNothing, reason: '읽으면 배지가 사라진다');
+      await tester.tap(find.byKey(const ValueKey('view-jira')));
+      await tester.pumpAndSettle();
+      expect(c.view, AppView.board, reason: '다시 누르면 돌아간다');
+    });
+
+    testWidgets('목록이 보이지 않으면 읽음이 아니다', (tester) async {
+      final (c, api) = await pump(tester);
+      expect(c.view, AppView.board);
+      expect(api.reads, 0);
+      expect(c.jira.unread, 2);
+    });
+  });
+}

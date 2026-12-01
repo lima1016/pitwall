@@ -7,9 +7,12 @@ import '../api/accounts_types.dart';
 import '../api/client.dart' show ApiException;
 
 class AccountsController extends ChangeNotifier {
-  AccountsController(this._api);
+  AccountsController(this._api, {this.onChanged});
 
   final AccountsApi _api;
+
+  /// 계정을 더하거나 지웠을 때.
+  final VoidCallback? onChanged;
   bool _disposed = false;
 
   bool loading = true;
@@ -97,6 +100,7 @@ class AccountsController extends ChangeNotifier {
       );
       accounts = [...accounts.where((x) => x.id != a.id), a];
       _notify();
+      onChanged?.call();
       return null;
     } catch (e) {
       return _error(e);
@@ -121,6 +125,7 @@ class AccountsController extends ChangeNotifier {
     }
     accounts = accounts.where((a) => a.id != id).toList();
     _notify();
+    onChanged?.call();
     return true;
   }
 

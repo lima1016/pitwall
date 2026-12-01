@@ -14,6 +14,7 @@ import '../state/inbox.dart';
 import '../theme/tokens.dart';
 import '../update/update_controller.dart';
 import 'add_project_dialog.dart';
+import 'jira_view.dart';
 import 'new_session_dialog.dart';
 import 'title_bar.dart';
 import 'update_dialog.dart';
@@ -86,7 +87,7 @@ class AppTopBar extends StatelessWidget {
             builder: (context, box) {
               final compact = TopBarFit.of(
                 width: box.maxWidth,
-                left: live ? _dashboardWidth(context) : 0,
+                left: live ? _dashboardWidth(context) + (controller.jira.hasJira ? 6 + _jiraWidth(context) : 0) : 0,
                 right: _rightWidth(
                   context,
                   settings: settings != null,
@@ -97,6 +98,10 @@ class AppTopBar extends StatelessWidget {
               return Row(
                 children: [
                   if (live) _DashboardButton(controller: controller, compact: compact),
+                  if (live && controller.jira.hasJira) ...[
+                    const SizedBox(width: 6),
+                    _JiraButton(controller: controller, compact: compact),
+                  ],
                   // 빈 곳: hit test 대상이 아니라 아래 창 끌기 층으로 간다.
                   const Spacer(),
                   Row(
@@ -169,6 +174,10 @@ class AppTopBar extends StatelessWidget {
   /// 글자가 다 보이는 [대시보드] 버튼 폭(좌우 10 + 테두리 2 + 아이콘 14 + 6 + 글자). 조금 넉넉하게 잡는다.
   static double _dashboardWidth(BuildContext context) =>
       _DashboardButton.chrome + _text(context, L.viewDashboard, _DashboardButton.style) + 2;
+
+  /// 글자가 다 보이는 [◆ Jira] 버튼 폭(대시보드 버튼 + 배지 자리).
+  static double _jiraWidth(BuildContext context) =>
+      _DashboardButton.chrome + _text(context, L.viewJira, _DashboardButton.style) + 30;
 
   /// 글자가 다 보이는 오른쪽 묶음 폭: (칩 셋) (6 업데이트 알약) 4 [설정]. 간격은 넉넉하게 잡는다.
   static double _rightWidth(BuildContext context, {required bool settings, GroupCounts? counts, String? update}) {
@@ -256,6 +265,71 @@ class _DashboardButtonState extends State<_DashboardButton> {
             behavior: HitTestBehavior.opaque,
             onTap: () => c.setView(on ? AppView.board : AppView.dashboard),
             child: button,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// [◆ Jira] 버튼 (DESIGN.md M6.5-J1). [대시보드]와 같은 토글: 누르면 Jira 화면, 다시 누르면 보드.
+/// 안 읽은 알림 수를 빨간 배지로 단다. Jira 계정이 있을 때만 그린다. 키는 `view-jira`.
+class _JiraButton extends StatefulWidget {
+  const _JiraButton({required this.controller, required this.compact});
+  final BoardController controller;
+  final bool compact;
+
+  @override
+  State<_JiraButton> createState() => _JiraButtonState();
+}
+
+class _JiraButtonState extends State<_JiraButton> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final c = widget.controller;
+    final on = c.view == AppView.jira;
+    final fg = on || _hover ? p.fg : p.muted;
+    return ListenableBuilder(
+      listenable: c.jira,
+      builder: (context, _) => Tooltip(
+        message: L.viewJira,
+        child: Semantics(
+          button: true,
+          toggled: on,
+          label: L.viewJira,
+          excludeSemantics: true,
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            onEnter: (_) => setState(() => _hover = true),
+            onExit: (_) => setState(() => _hover = false),
+            child: GestureDetector(
+              key: const ValueKey('view-jira'),
+              behavior: HitTestBehavior.opaque,
+              onTap: () => c.setView(on ? AppView.board : AppView.jira),
+              child: Container(
+                height: 26,
+                padding: EdgeInsets.symmetric(horizontal: widget.compact ? 7 : 10),
+                decoration: BoxDecoration(
+                  color: on ? p.surface : (_hover ? p.fillHover : const Color(0x00000000)),
+                  borderRadius: BorderRadius.circular(7),
+                  border: Border.all(color: on ? p.line : const Color(0x00000000)),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.diamond, size: 14, color: jiraBlue),
+                    if (!widget.compact) ...[
+                      const SizedBox(width: 6),
+                      Text(L.viewJira, maxLines: 1, style: _DashboardButton.style.copyWith(color: fg)),
+                    ],
+                    if (c.jira.unread > 0) ...[const SizedBox(width: 6), UnreadBadge(count: c.jira.unread)],
+                  ],
+                ),
+              ),
+            ),
           ),
         ),
       ),

@@ -522,6 +522,22 @@ abstract class Strings {
   String get accJiraServerPat;
   String get accTokenStored;
   String accCheckMessage(AccountCheck c);
+  // Jira 알림 (DESIGN.md M6.5-J1)
+  String get viewJira;
+  String get jiraNotices;
+  String get jiraNoNotices;
+  String jiraNextCheck(String time);
+  String jiraFailing(String error);
+  String jiraAssignedBy(String who);
+  String jiraMentionedBy(String who);
+  String jiraToastAssigned(String key);
+  String jiraToastMentioned(String key);
+  String jiraToastMany(int n);
+  String get settingsJiraGroup;
+  String get settingsJiraNotify;
+  String get settingsJiraInterval;
+  String settingsJiraMinutes(int n);
+  String get settingsJiraHint;
   String get settingsGeneralDesc;
   String get settingsNotifyDesc;
   String get settingsServerDesc;

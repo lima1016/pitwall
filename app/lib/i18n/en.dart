@@ -938,6 +938,36 @@ class EnStrings extends Strings {
     AccountCheck.other => 'Could not connect',
   };
   @override
+  final viewJira = 'Jira';
+  @override
+  final jiraNotices = 'Jira notifications';
+  @override
+  final jiraNoNotices = 'No new notifications';
+  @override
+  String jiraNextCheck(String time) => "Next check $time";
+  @override
+  String jiraFailing(String error) => "Check failed: $error";
+  @override
+  String jiraAssignedBy(String who) => "$who assigned it to you";
+  @override
+  String jiraMentionedBy(String who) => "$who mentioned you in a comment";
+  @override
+  String jiraToastAssigned(String key) => "Jira · $key assigned to you";
+  @override
+  String jiraToastMentioned(String key) => "Jira · $key mentioned you";
+  @override
+  String jiraToastMany(int n) => "Jira · $n new notifications";
+  @override
+  final settingsJiraGroup = 'Jira notifications';
+  @override
+  final settingsJiraNotify = 'Assignments and mentions';
+  @override
+  final settingsJiraInterval = 'Check every';
+  @override
+  String settingsJiraMinutes(int n) => "$n min";
+  @override
+  final settingsJiraHint = 'pitwall asks Jira only while the app is open.';
+  @override
   final settingsGeneralDesc = 'Theme and language';
   @override
   final settingsNotifyDesc = 'When to show a Windows notification';

@@ -12,10 +12,13 @@ import 'common.dart';
 import 'dialog_kit.dart';
 
 class AccountsSection extends StatefulWidget {
-  const AccountsSection({super.key, required this.api});
+  const AccountsSection({super.key, required this.api, this.onChanged});
 
   /// 서버에 연결되지 않았으면 null.
   final AccountsApi? api;
+
+  /// 계정을 더하거나 지웠을 때 (Jira 버튼·탭을 맞춘다).
+  final VoidCallback? onChanged;
 
   @override
   State<AccountsSection> createState() => _AccountsSectionState();
@@ -32,7 +35,7 @@ class _AccountsSectionState extends State<AccountsSection> {
 
   void _start() {
     final api = widget.api;
-    _c = api == null ? null : (AccountsController(api)..load());
+    _c = api == null ? null : (AccountsController(api, onChanged: widget.onChanged)..load());
   }
 
   /// 서버에 다시 붙어 클라이언트가 바뀌면 새로 읽는다.
