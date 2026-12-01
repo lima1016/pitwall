@@ -16,6 +16,7 @@ import '../state/board_controller.dart';
 import '../state/memory_editor.dart' show describeApiError;
 import '../theme/tokens.dart';
 import 'common.dart';
+import 'context_chip.dart';
 import 'files_tab.dart';
 import 'dialog_kit.dart' show showConfirm;
 import 'new_session_dialog.dart';
@@ -611,6 +612,7 @@ class _SessionRowState extends State<_SessionRow> {
             ),
           ),
           const SizedBox(width: S.s1),
+          if (s.contextPercent != null) ...[ContextChip(session: s, controller: c), const SizedBox(width: S.s1 + 2)],
           Flexible(
             child: Text(
               L.status(s.status),

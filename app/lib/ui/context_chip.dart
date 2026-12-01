@@ -21,47 +21,69 @@ ContextLevel contextLevel(int? percent) => switch (percent) {
 };
 
 class ContextChip extends StatelessWidget {
-  const ContextChip({super.key, required this.session, this.controller});
+  const ContextChip({super.key, required this.session, this.controller, this.barWidth = 26});
   final Session session;
 
   /// 있으면 사용률만 바뀐 갱신에도 다시 그린다.
   final BoardController? controller;
 
+  /// 막대 길이. 아래 정보 줄은 길게.
+  final double barWidth;
+
   @override
   Widget build(BuildContext context) => LiveSession(
     session: session,
     controller: controller,
-    builder: (context, s) => _Chip(sessionKey: s.key, percent: s.contextPercent),
+    builder: (context, s) => _Meter(sessionKey: s.key, percent: s.contextPercent, barWidth: barWidth),
   );
 }
 
-class _Chip extends StatelessWidget {
-  const _Chip({required this.sessionKey, required this.percent});
+/// 막대 게이지 + 숫자. 마우스를 올리지 않아도 얼마나 찼는지 보인다 (2026-12-02 사용자 요청).
+class _Meter extends StatelessWidget {
+  const _Meter({required this.sessionKey, required this.percent, required this.barWidth});
   final String sessionKey;
   final int? percent;
+  final double barWidth;
 
   @override
   Widget build(BuildContext context) {
     final n = percent;
     if (n == null) return const SizedBox.shrink();
     final p = context.pal;
-    final (fg, bg, line) = switch (contextLevel(n)) {
-      ContextLevel.full => (p.bad, p.badBg, p.bad.withValues(alpha: 0.4)),
-      ContextLevel.high => (p.hot, p.hotBg, p.hotLine),
-      _ => (p.muted, const Color(0x00000000), p.line),
+    final (fill, text) = switch (contextLevel(n)) {
+      ContextLevel.full => (p.bad, p.bad),
+      ContextLevel.high => (p.hot, p.hot),
+      _ => (p.accent, p.fg2),
     };
     return Tooltip(
       message: L.contextTip(n),
       waitDuration: const Duration(milliseconds: 300),
-      child: Container(
+      child: Row(
         key: ValueKey('context-$sessionKey'),
-        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 0.5),
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(R.pill),
-          border: Border.all(color: line),
-        ),
-        child: Text('$n%', style: tabular(F.text(size: 10.5, weight: 590, color: fg))),
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(2),
+            child: SizedBox(
+              width: barWidth,
+              height: 5,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  ColoredBox(color: p.fill),
+                  FractionallySizedBox(
+                    key: ValueKey('context-bar-$sessionKey'),
+                    alignment: Alignment.centerLeft,
+                    widthFactor: (n / 100).clamp(0.0, 1.0),
+                    child: ColoredBox(color: fill),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 4),
+          Text('$n%', style: tabular(F.text(size: 11, weight: 590, color: text))),
+        ],
       ),
     );
   }

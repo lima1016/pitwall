@@ -284,7 +284,7 @@ class _FocusScreenState extends State<FocusScreen> {
             ),
           ),
           // 아래 세션 정보 줄 (DESIGN.md 8.1 "M6.0 UI 개편" 크게 보기). 분할 중이면 활성 칸 세션.
-          FocusFooter(session: current),
+          FocusFooter(session: current, controller: c),
         ],
       );
     return Focus(
