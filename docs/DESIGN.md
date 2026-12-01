@@ -367,7 +367,8 @@ MVP에는 DB를 두지 않는다.
 
 `sessions.json` 규칙 (M6.3, 13장 결정 기록, 코드: `pitwall-core::restore`):
 - 위치: `pitwall_home()/sessions.json` (`PITWALL_HOME`을 따른다). 서버만 읽고 쓴다.
-- 형식: `{ "version": 1, "sessions": [기록…] }`. 기록 = `{ tag, session_id, project_id, workspace, location, branch, started_at, last_at, last_status, resumed_from }`.
+- 형식: `{ "version": 1, "sessions": [기록…] }`. 기록 = `{ tag, session_id, project_id, workspace, location, branch, started_at, last_at, last_status, resumed_from, prompted }`.
+  - `prompted`: 이 대화가 지시를 한 번이라도 받았는가(`UserPromptSubmit` hook, 첫 지시 포함). [이어서 하기]로 띄운 세션은 이어 받은 기록의 값을 물려받는다. 없는 기록(예전 파일)은 false. 지시 없이 띄웠다 닫은 세션은 Claude Code가 대화 기록을 만들지 않아 `--resume`이 "대화 없음"으로 끝나므로 목록에 넣지 않는다(2026-12-02 사용자 보고).
   - `tag`: owned 세션 tag(uuid, 기록의 키). `session_id`: hook이 준 Claude `session_id`(공식 필드), 아직 묶이지 않았으면 `null`. `/clear` 등으로 다시 묶이면 새 id로 바뀐다.
   - `location`: `main_folder`(작업 폴더가 프로젝트 루트) 또는 `worktree`. `workspace`는 작업 폴더 절대 경로.
   - `last_status`: 마지막으로 쓸 때의 세션 상태(2.1의 이름). `started_at`/`last_at`: RFC 3339.
@@ -518,8 +519,8 @@ enum PendingRequest {
 - 둘 다 `spawn_blocking`. 다른 `/api/*`처럼 토큰·Origin 검사 안. 서버 로그에 파일 경로와 내용을 남기지 않는다(오류도 종류만).
 - 파일 감시는 하지 않는다. 앱이 [새로고침]이나 root가 바뀔 때 다시 읽는다.
 #### 세션 복원 API 세부 (M6.3, 5장 `sessions.json`)
-- "이어서 할 수 있는 세션"은 **서버가 켜질 때** 읽은 `sessions.json` 기록에서만 고른다(이번 실행에서 끝난 세션은 보드에 그대로 있다). 조건:
-  1. owned 기록이고 `session_id`가 있으며 그 형식이 안전하다(아래).
+- "이어서 할 수 있는 세션"은 서버가 켜질 때 읽은 `sessions.json` 기록에, **이번 실행에서 끝난 owned 세션**을 더한 것이다(2026-12-02 사용자 요청 "그냥 닫기 버튼 누르면 동작하게": 앱을 닫아도 서버는 계속 돌기 때문에, 서버를 다시 켜야만 목록에 나오면 중지한 세션을 다시 열 수 없다). 끝난 세션이 보드에 남아 있어도 목록에 보인다. 조건:
+  1. owned 기록이고 `session_id`가 있으며 그 형식이 안전하다(아래). `prompted`가 참이다.
   2. 지금 보드에 같은 id의 **살아 있는** 세션이 없다(사용자가 바깥에서 이미 이어서 연 경우 등).
   3. `project_id`가 아직 등록된 프로젝트이고, `workspace` 폴더가 아직 있다.
   - 같은 `session_id`는 한 줄만(가장 최근). `last_at` 최근 순.
@@ -1103,7 +1104,7 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
     - **세션 줄**: 브랜치(mono, 없으면 작업 폴더 이름) + 마지막 활동 시각(`last_at`, 사이드바 인박스와 같은 상대 시각 표기). 마우스를 올리거나 키보드 포커스가 오면 시각 대신 [이어서](주 버튼, 작게) [×](목록에서 지우기, 툴팁 "목록에서 지우기 — git·폴더는 그대로") 버튼. 줄 툴팁: 작업 폴더 전체 경로와 마지막 상태.
     - **[이어서]**: `POST /api/sessions/resumable/:session_id/resume`. 누르는 동안 그 줄은 진행 표시로 막는다(두 번 누르기 방지). 성공하면 받은 세션을 보드에 넣고 그 세션 크게 보기를 연다(새 세션 만들기와 같은 `openSession` 경로). 실패하면 사이드바 오류 줄(`sidebarError`)에 서버 `error`를 보이고 목록을 다시 받는다. 확인 대화상자는 없다(되돌리기 쉬운 동작: 세션을 끄면 된다).
     - **[×]**: `DELETE /api/sessions/resumable/:session_id`. 확인 대화상자 없이 지운다(목록 기록만 지우고 git·폴더·대화 기록은 그대로라, 바깥에서 `claude --resume`으로는 여전히 열 수 있다). 404면 이미 없는 것으로 보고 조용히 목록에서 뺀다.
-    - **데이터**: `BoardController`가 서버에 붙을 때(첫 연결·다시 연결) 한 번 `GET /api/sessions/resumable`을 받는다. [이어서]·[×] 뒤와 프로젝트 등록 해제 뒤에 다시 받는다. 주기적으로 묻지 않는다(목록은 서버가 켜질 때 정해지고 이 앱의 동작으로만 바뀐다). 실패하면 빈 목록으로 두고 사이드바에 오류를 띄우지 않는다(복원은 부가 기능).
+    - **데이터**: `BoardController`가 서버에 붙을 때(첫 연결·다시 연결) 한 번 `GET /api/sessions/resumable`을 받는다. [이어서]·[×] 뒤와 프로젝트 등록 해제 뒤에 다시 받는다. owned 세션이 끝남 상태로 바뀌거나 보드에서 지워지면 0.6초 뒤 한 번 다시 받는다(서버가 기록을 쓸 틈). 주기적으로 묻지 않는다. 실패하면 빈 목록으로 두고 사이드바에 오류를 띄우지 않는다(복원은 부가 기능).
     - 타입·REST 호출은 `app/lib/api/`에 둔다(`Resumable`: `session_id`, `project_id`, `workspace`, `location`, `branch`, `started_at`, `last_at`, `last_status`). 웹 화면은 이번 범위 밖이다.
     - 문구(한/영): "이어서 하기"/"Resume", "이어서"/"Resume", "목록에서 지우기"/"Remove from list".
   - 테스트: 서버 쪽은 이미 있는 restore 테스트(core·server). 앱: 목록 파싱, 연결 때 한 번 받기, 프로젝트 아래 머리줄·개수·펼침, 처음 받은 목록이면 자동 펼침, hover 버튼, [이어서] 성공 → 크게 보기·실패 → 오류 줄, [×] 성공·404, 라이트/다크·한/영 넘침 없음.
@@ -1442,6 +1443,7 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-12-01 | M6.3 [이어서 하기]는 `claude --resume <session_id>`(`--fork-session` 없이)로 같은 session_id를 이어 쓴다. 기록에 제목은 남기지 않는다 | 공식 CLI reference·Sessions 문서로 `--resume`이 ID를 받고 기본은 같은 ID를 이어 쓴다는 것을 확인했다. 제목은 hook 공식 필드가 아니고, 지시문으로 만들면 프롬프트를 저장하게 된다 |
 | 2026-12-01 | M6.3 이어서 할 세션 목록은 사이드바의 프로젝트 아래 "이어서 하기" 묶음에 둔다(보드 맨 위 묶음이 아니라) | 사용자 결정(목업 A/B 비교 후 "사이드바로 하자"). 어느 프로젝트 작업인지 위치로 보이고, 보드·크게 보기·대시보드 어디서나 보인다 |
 | 2026-12-01 | M6.3 [이어서 하기]가 hook 없이 실패로 끝나면 원래 기록까지 지운다. `sessions.json`은 `sync_all` 뒤 `rename` | 리뷰(tubeworm-e4): Claude가 대화 기록을 지운 항목이 목록에 계속 남는다. 기록이 있는지 미리 보려면 `~/.claude/projects`를 읽어야 해서 금지 규칙에 걸리므로, 실제로 열어 보고 실패하면 지운다. 한 번이라도 묶였던 세션의 실패는 그대로 둔다 |
+| 2026-12-02 | M6.3 [이어서 하기] 목록에 이번 실행에서 끝난 세션을 더하고, 지시를 한 번도 받지 않은 세션(`prompted` 거짓)은 뺀다 | 사용자 테스트: 지시 없이 띄운 세션만 목록에 남아 [이어서]가 "세션 끝남"으로 끝났고, 닫기 버튼(서버는 계속 실행)만으로는 목록이 바뀌지 않았다. 사용자 결정 "1,2 해보자". 열자마자 대화 없이 끝난 세션을 목록에서 지우는 안(3)은 하지 않는다 |
 | 2026-12-01 | M6.9 관리 패널: 디스크 정리(공식 문서가 Claude Code 자동 정리 대상으로 적은 폴더·대화 기록·체크포인트·%TEMP%·init 백업의 파일만, 기간 N일, 살아 있는 세션·이어서 하기 세션 보호, 사용 중이면 건너뜀), worktree 정리(`git worktree remove`, force 없음), pitwall 상태(앱 RSS + runner 채널 `processMemory`) | 사용자 요청("쓰레기 값·임시값·cache가 쌓기만 하고 삭제는 안 하니 pitwall에서 관리", 디스크 용량, "사용 중이면 건너뛰면 된다", "폴더가 아니라 하위 파일만"). `claude purge`는 공식이지만 그 프로젝트의 `memory/`까지 지우고 세션을 골라 남길 수 없어 쓰지 않는다. `cleanupPeriodDays`만 줄이는 방법은 바로 지워지지 않고 사용자 `settings.json`을 고쳐야 한다. 서버 메모리는 새 Rust 의존성 없이(이 PC에서 Cargo.lock을 갱신할 수 없다, M6.7) 앱 runner 채널로 잰다. `tasklist`는 콘솔 창이 번쩍이고 출력이 언어마다 달라 쓰지 않는다(2026-11-30 결정과 같은 이유) |
 | 2026-12-01 | 앱 대시보드에서 토큰·비용 표시를 모두 뺀다. 세션 수 타일만 남기고 디스크·worktree·pitwall 패널을 둔다(M6.9). 서버 사용량 API와 웹은 그대로 | 사용자 요청("토큰, 비용 기록 왜해? 대시보드 지금 저거 다 뺄껀데? 파일 정리랑 메모리 등 이런 거 다 추가하기로 했잖아"). 앱이 대시보드를 열 때 프로젝트마다 사용량 API를 부르던 비용도 없어진다 |
 | 2026-12-01 | M6.8: 앱 업데이트는 PowerShell 대신 앱이 직접 내려받고 sha256을 검증해 `<dest>.update\new`에 푼다. 교체는 설치된 `pitwall.exe` 사본(`update-apply`)이 폴더 이름 바꾸기 두 번으로 하고 실패하면 되돌린다. zip 파일로 설치, 다음 실행 때 결과 알림, 제거 등록 버전 맞추기를 더한다. install.ps1도 `<dest>.new`/`<dest>.old` 교체로 바꾼다 | 사용자 보고: 회사 PC에서 업데이트가 중간에 막혔다(파일은 바뀌었는데 등록 버전 0.2.1, 앱이 다시 켜지지 않음). `irm … iex`·`-ExecutionPolicy Bypass`·앱→cmd→powershell은 EDR이 다운로드 크래들로 잡는 모양이고, `data\`를 지우고 덮어쓰는 방식은 복사 도중 끊기면 앱을 못 켜게 만든다. Velopack은 설치 위치·패키징을 통째로 바꿔야 해서 이번에는 쓰지 않는다. 무서명 exe라 평판 기반 차단은 남는다. 코드 서명(SignPath Foundation, OSS 무료)은 따로 다룬다 |
