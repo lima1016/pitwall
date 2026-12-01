@@ -72,3 +72,77 @@ impl JiraHttp for UreqJira {
         serde_json::from_str(&text).map_err(|_| CheckError::Other(status))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    use super::*;
+    use crate::jira::check_once;
+    use crate::jira::tests::jira;
+
+    /// 요청을 순서대로 받아 기록하고, 경로에 맞는 JSON을 돌려주는 진짜 TCP 서버.
+    fn serve(
+        replies: Vec<(&'static str, &'static str)>,
+    ) -> (String, std::sync::mpsc::Receiver<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().take(3) {
+                let mut s = stream.unwrap();
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 2048];
+                while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let n = s.read(&mut chunk).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                }
+                let req = String::from_utf8_lossy(&buf).into_owned();
+                let body = replies
+                    .iter()
+                    .find(|(p, _)| req.contains(p))
+                    .map(|(_, b)| *b)
+                    .unwrap_or(r#"{"issues":[]}"#);
+                let _ = tx.send(req);
+                let _ = s.write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                );
+            }
+        });
+        (base, rx)
+    }
+
+    #[test]
+    fn real_http_server_check_sends_bearer_and_encoded_jql() {
+        let (base, rx) = serve(vec![
+            (
+                "comment%20~",
+                r#"{"issues":[{"key":"PW-7","fields":{"summary":"s"}}]}"#,
+            ),
+            ("/issue/PW-7/comment", r#"{"comments":[]}"#),
+        ]);
+        let mut a = jira(JiraKind::Server, "me");
+        a.base_url = base;
+        a.allow_insecure = true;
+        let n = check_once(&UreqJira, &a, &Secret::new("pat-1".into()), 6).unwrap();
+        assert!(n.is_empty());
+        let reqs: Vec<String> = rx.iter().take(3).collect();
+        assert!(reqs[0].starts_with("GET /rest/api/2/search?jql=%28assignee%20CHANGED%20TO%20currentUser%28%29%20AFTER%20-6m%29"), "{}", reqs[0]);
+        assert!(reqs[0].contains("expand=changelog"));
+        assert!(reqs.iter().all(|r| r.contains("Bearer pat-1")));
+        assert!(
+            reqs[2]
+                .starts_with("GET /rest/api/2/issue/PW-7/comment?orderBy=-created&maxResults=10 "),
+            "{}",
+            reqs[2]
+        );
+    }
+}
