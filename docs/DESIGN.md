@@ -438,6 +438,7 @@ enum PendingRequest {
 #### 메모리 API 세부 (M4, 13장 결정 기록)
 - 경로 규칙은 `pitwall-core`의 `memory` 모듈 한 곳에 둔다. REST와 파일 감시가 같은 검사를 쓴다.
   - 경로는 프로젝트 루트 기준 상대 경로, 구분자는 `/`. 허용: `CLAUDE.md`, `CLAUDE.local.md`, `.claude/` 아래 파일. Windows는 대소문자를 무시하고 비교한다.
+  - 단 `.claude/worktrees/` 아래는 허용하지 않는다 (Claude Code가 worktree 체크아웃을 두는 곳이라 메모리 파일이 아니고, `target/`·`node_modules/`처럼 파일이 많다). `.claude/` 아래 깊이도 목록 한도와 같게 둔다: 경로 조각 9개(`.claude` + 폴더 7단계 + 파일)까지. 목록·읽기·쓰기·감시가 이 규칙 하나를 쓴다.
   - 거부: 빈 경로, 절대 경로, 드라이브·루트 접두사, `.`/`..` 조각, 빈 조각, `\`, `:`(Windows 대체 데이터 스트림), NUL, `.`이나 공백으로 끝나는 조각(Windows가 지워서 해석함), Windows 장치 이름(`CON`, `NUL`, `COM1` 등).
   - 하드 링크는 경로로 구별할 수 없어 막지 못한다 (프로젝트 폴더에 쓸 수 있는 사람만 만들 수 있다).
   - 실제 파일은 심볼릭 링크와 junction을 풀어서 다시 검사한다. 풀린 경로도 프로젝트(정규화한 루트) 안의 허용된 경로여야 한다. 링크로 프로젝트 밖이나 허용되지 않은 파일(`src/` 등)로 나가면 거부한다.
@@ -448,7 +449,8 @@ enum PendingRequest {
   - `base_hash`가 현재 파일 해시와 다르면 409 `{ error, current_hash }` (파일이 없어졌으면 `current_hash: null`).
   - `base_hash: null`은 "새 파일 만들기"다. 파일이 이미 있으면 409. 부모 폴더는 이미 있어야 한다 (폴더를 만들지 않는다).
   - 허용되지 않은 경로, 텍스트가 아닌 대상, 1 MiB 초과 내용은 400. 없는 프로젝트 404. 성공 200 `{ path, hash }`.
-- 파일 감시: 등록된 프로젝트마다 루트(비재귀, `CLAUDE.md`, `CLAUDE.local.md`)와 `.claude/`(재귀)를 `notify`로 감시한다. `.claude/`가 나중에 생기면 그때 감시를 붙인다. 같은 파일의 연속 이벤트는 짧게(200ms) 모아서 `memory.changed`를 한 번 보낸다. pitwall이 저장한 변경도 알린다 (클라이언트가 해시로 구분).
+- 파일 감시: 등록된 프로젝트마다 루트(비재귀, `CLAUDE.md`, `CLAUDE.local.md`)와 `.claude/`(재귀)를 `notify`로 감시한다. `.claude/`가 나중에 생기면 그때 감시를 붙인다. 같은 파일의 연속 이벤트는 짧게(200ms) 모아서 `memory.changed`를 한 번 보낸다. 이벤트가 끊이지 않아도 모으기 시작한 뒤 1초 안에는 보낸다. 허용되지 않는 경로의 이벤트는 모으는 시간을 늘리지 않는다. pitwall이 저장한 변경도 알린다 (클라이언트가 해시로 구분).
+  - 감시 루트는 등록할 때 한 번만 정규화하고 그 경로로 감시를 건다. 이벤트 경로는 그 루트와 조각 단위 문자열 비교(Windows 대소문자 무시)와 경로 규칙 검사로 먼저 거르고, 디스크를 보는 일(폴더인지 확인)은 걸러진 이벤트에만, 감시 상태 잠금 밖에서 한다.
 
 #### git API 세부 (M4)
 - `GET /api/projects/:id/git` → `{ branch, worktrees: [{ path, head, branch, detached, bare }], changed_files, recent_commits: [{ hash, short_hash, author, date, subject }] }`.
@@ -1231,3 +1233,4 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-12-01 | 코드 서명은 SignPath Foundation(무료 OSS)으로 한다. 릴리스 워크플로는 저장소 변수가 있을 때만 서명 단계를 켜고, 서명은 `pitwall.exe`·`pitwall_app.exe`만 한다 | 사용자 결정("추천하는 거, 무료로"). Azure Artifact Signing은 개인 자격이 미국·캐나다 거주자뿐이고 유료다. 일반 인증서는 하드웨어 토큰이 필요해 CI에 붙이기 어렵다. 승인 전에도 릴리스가 지금처럼 나가야 해서 변수로 켠다. 서드파티 DLL은 SignPath 규칙상 그 메인테이너가 서명할 몫이다 |
 | 2026-12-01 | 앱 크게 보기의 가운데 위 머리줄([← 전체 보기]·이름·상태)과 탭 줄 앞 프로젝트 라벨을 없애고, 탭 끝에 [+](메인 폴더 바로 시작)를 둔다 | 사용자 요청("전체보기랑 세션 이름 상태 헤더 없애도 될 것 같다, 화면을 크게", "탭 옆 프로젝트 이름도 없애도", "orca처럼 탭 쪽 + 버튼으로 세션 추가"). 이름·상태는 탭에, 돌아가기는 늘 보이는 사이드바 "전체 세션"에, 프로젝트는 사이드바에 이미 있다. [+]는 사용자가 "바로 시작"(새 세션 창 대신)을 골랐다 |
 | 2026-12-01 | owned 세션은 `CLAUDE_CODE_NO_FLICKER=1`로 fullscreen 렌더러를 켜고 띄운다. 이미 그 변수가 있으면 따른다(끄는 방법) | 사용자 요청("처음 켜질 때 tui fullscreen 켜진 상태로"). 공식 문서(code.claude.com/docs/en/fullscreen)에 있는 실행별 방법이라 사용자 `settings.json`을 고치지 않는다. `--settings '{"tui":"fullscreen"}'`는 `tui`를 받는지 문서로 확인하지 못했고, `claude.cmd`면 `"`·`{`를 cmd.exe가 다시 해석한다. 남은 일: 링버퍼에서 대체 화면 진입 시퀀스가 밀려나면 다시 붙을 때 화면이 깨질 수 있고, ConPTY 잔상(`CLAUDE_CODE_ALT_SCREEN_FULL_REPAINT`)과 앱 `xterm2`의 마우스 전달은 따로 확인한다 |
+| 2026-12-01 | 메모리 경로 규칙에서 `.claude/worktrees/` 아래와 목록 한도보다 깊은 경로를 뺀다. 메모리 감시는 루트를 등록 때 한 번만 정규화하고, 이벤트가 이어져도 1초 안에는 `memory.changed`를 보낸다 | 리뷰 지적. `.claude/worktrees/<이름>/target`·`node_modules` 변경이 감시기로 쏟아져 이벤트마다 잠금 안에서 경로를 여러 번 정규화했고, 끊이지 않는 이벤트 때문에 200ms 모으기가 끝나지 않아 `memory.changed`가 아예 안 나갔다. worktree 체크아웃은 메모리 파일이 아니고 목록에도 쓸모없는 소스 파일이 섞였다 |
