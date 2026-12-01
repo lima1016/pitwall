@@ -1,0 +1,90 @@
+// 파일 탭 트리와 [@ 세션에 넣기] 규칙 (DESIGN.md 8.1 "2026-12-01 오른쪽 패널 파일 탭").
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pitwall_app/api/file_types.dart';
+import 'package:pitwall_app/api/types.dart';
+import 'package:pitwall_app/state/file_tree.dart';
+
+import '../widget_test.dart' show session;
+
+List<String> rows(FileTree t, Set<String> expanded) => [
+  for (final r in t.visible(expanded)) '${'  ' * r.depth}${r.node.name}${r.node.isDir ? '/' : ''}',
+];
+
+void main() {
+  group('트리', () {
+    final tree = FileTree.build(['b.txt', 'src/main.rs', 'A.md', 'src/ui/x.dart', 'docs/z.md', 'src/a.rs', 'b.txt']);
+
+    test('처음엔 모두 접힘: 폴더 먼저, 각각 이름순(대소문자 무시), 중복 없음', () {
+      expect(rows(tree, {}), ['docs/', 'src/', 'A.md', 'b.txt']);
+    });
+
+    test('편 폴더 안만 보인다. 접힌 부모 안의 편 폴더는 안 보인다', () {
+      expect(rows(tree, {'src'}), ['docs/', 'src/', '  ui/', '  a.rs', '  main.rs', 'A.md', 'b.txt']);
+      expect(rows(tree, {'src', 'src/ui'}), ['docs/', 'src/', '  ui/', '    x.dart', '  a.rs', '  main.rs', 'A.md', 'b.txt']);
+      expect(rows(tree, {'src/ui'}), ['docs/', 'src/', 'A.md', 'b.txt']);
+    });
+
+    test('줄의 경로는 root 기준 상대 경로', () {
+      final ui = tree.visible({'src', 'src/ui'}).firstWhere((r) => r.node.name == 'x.dart');
+      expect(ui.node.path, 'src/ui/x.dart');
+      expect(tree.visible({}).first.node.path, 'docs');
+    });
+
+    test('빈 목록', () => expect(FileTree.build(const []).visible({}), isEmpty));
+  });
+
+  group('[@ 세션에 넣기]', () {
+    const root = r'C:\git\app';
+    Session owned(Status status, {String workspace = r'C:\git\app'}) =>
+        session('taga1111', tag: 'taga1111', status: status, workspace: workspace);
+
+    test('owned이고 working/idle, 작업 위치가 그 worktree 루트일 때만 누를 수 있다', () {
+      expect(mentionState(owned(Status.working), root, 'src/main.rs'), MentionState.ready);
+      expect(mentionState(owned(Status.idle, workspace: 'c:/git/app/'), root, 'src'), MentionState.ready);
+    });
+
+    test('응답을 기다리는 중에는 넣지 않는다 (메뉴를 고를 수 있다)', () {
+      expect(mentionState(owned(Status.needsPermission), root, 'a'), MentionState.waiting);
+      expect(mentionState(owned(Status.needsInput), root, 'a'), MentionState.waiting);
+      expect(mentionState(owned(Status.starting), root, 'a'), MentionState.starting);
+    });
+
+    test('공백 경로는 막는다', () {
+      expect(mentionState(owned(Status.idle), root, 'my docs/a.md'), MentionState.space);
+    });
+
+    test('observed, 끝난 세션, 하위 폴더 작업 위치, 세션 없음은 보이지 않는다', () {
+      expect(mentionState(session('obsa1111', workspace: root), root, 'a'), MentionState.hidden);
+      expect(mentionState(owned(Status.stopped), root, 'a'), MentionState.hidden);
+      expect(mentionState(owned(Status.idle, workspace: r'C:\git\app\src'), root, 'a'), MentionState.hidden);
+      expect(mentionState(null, root, 'a'), MentionState.hidden);
+    });
+
+    test('넣는 글자는 @경로 + 공백 하나, Enter 없음', () {
+      expect(mentionText('src/main.rs'), '@src/main.rs ');
+      expect(mentionText('src'), '@src ');
+    });
+  });
+
+  group('API 타입', () {
+    test('목록: 모양이 틀린 항목은 건너뛴다', () {
+      final l = FileListing.parse({
+        'root': r'C:\git\app',
+        'files': ['a', 1, '', 'b/c'],
+        'truncated': true,
+      });
+      expect((l.root, l.truncated), (r'C:\git\app', true));
+      expect(l.files, ['a', 'b/c']);
+      expect(FileListing.parse(null).files, isEmpty);
+    });
+
+    test('내용: 텍스트 또는 skipped', () {
+      final t = FileContent.parse({'path': 'a', 'content': 'x'});
+      expect((t.content, t.skipped), ('x', null));
+      final b = FileContent.parse({'path': 'a', 'skipped': 'too_large'});
+      expect((b.content, b.skipped), (null, 'too_large'));
+      expect(FileContent.parse({'path': 'a'}).skipped, 'binary');
+    });
+  });
+}

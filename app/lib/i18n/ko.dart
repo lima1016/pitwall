@@ -174,6 +174,34 @@ class KoStrings extends Strings {
   @override
   String rpLoadFailed(String m) => 'worktree 목록을 읽지 못했습니다: $m';
   @override
+  final rpTabFiles = '파일';
+  @override
+  String filesCurrent(String name) => '$name · 지금 탭의 worktree';
+  @override
+  final filesNotWorktree = '이 세션의 작업 위치는 이 프로젝트의 worktree가 아닙니다.';
+  @override
+  String filesLoadFailed(String m) => '파일 목록을 읽지 못했습니다: $m';
+  @override
+  final filesTruncated = '파일이 많아 20,000개까지만 보입니다.';
+  @override
+  final filesEmpty = '파일이 없습니다.';
+  @override
+  final fileMention = '@ 세션에 넣기';
+  @override
+  final fileMentionWaiting = '응답을 기다리는 중에는 넣지 않습니다';
+  @override
+  final fileMentionStarting = '세션이 시작되는 중에는 넣지 않습니다';
+  @override
+  final fileMentionSpace = '공백이 든 경로는 @ 참조 형식이 공식 문서에 없어 넣지 않습니다. [경로 복사]를 쓰세요';
+  @override
+  final fileCopyPath = '경로 복사';
+  @override
+  final fileSkippedBinary = '바이너리 파일이라 보여 주지 않습니다.';
+  @override
+  final fileSkippedTooLarge = '1 MiB가 넘어 보여 주지 않습니다.';
+  @override
+  String fileLoadFailed(String m) => '파일을 읽지 못했습니다: $m';
+  @override
   final hooksCardTitle = 'Claude Code 연결하기';
   @override
   final hooksCardTitleOutdated = 'Claude Code 연결 다시 하기';

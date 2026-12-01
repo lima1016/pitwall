@@ -524,4 +524,7 @@ class _View implements PtyView {
     resets++;
     _bytes.clear();
   }
+
+  @override
+  void focus() {}
 }
