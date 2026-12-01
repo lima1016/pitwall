@@ -1,5 +1,5 @@
 // 상단 바 구성 (DESIGN.md 8.1 "M6.0 UI 개편" 상단 바 구성).
-// 로고 · [보드] [대시보드] 탭 · 찾기 자리(동작 없음, M6.4 뒤) · 여백 · 대기 인박스 · 업데이트 알약(M6.6) · 설정 · 창 버튼.
+// 로고 · 사이드바 접기 · [보드] [대시보드] 탭 · 여백 · 대기 인박스 · 업데이트 알약(M6.6) · 설정 · 창 버튼.
 // 빈 곳은 창 끌기 영역이다(TitleBar). 상단 바에 [+ 새 세션] 버튼은 없다(단축키 N만, 13장 2026-12-01).
 // 새 세션 단축키·인박스는 사용자가 누를 때만 동작하고, 권한 응답은 하지 않는다.
 
@@ -16,7 +16,6 @@ import 'add_project_dialog.dart';
 import 'common.dart' show SegmentOption, Segmented;
 import 'focus_screen.dart' show isTypingFocus;
 import 'new_session_dialog.dart';
-import 'sidebar.dart' show Sidebar;
 import 'title_bar.dart';
 import 'update_dialog.dart';
 
@@ -26,12 +25,19 @@ Future<void> openNewSession(BuildContext context, BoardController controller) =>
 
 bool _live(BoardController c) => c.status == ConnectionStatus.open || c.status == ConnectionStatus.reconnecting;
 
-/// 상단 바 배치 (DESIGN.md 8.1 "M6.0 UI 개편" 상단 바 배치). VS Code 명령 센터처럼
-/// 왼쪽 = 보기 세그먼트, 가운데 = 찾기 자리(창 전체 폭의 가운데), 오른쪽 = 인박스·설정(+ 창 버튼).
-/// 좁아지면 ① 찾기 자리가 360→180px로 줄고 ② 그래도 안 되면 돋보기로 접히고
-/// ③ 그래도 안 되면 세그먼트가 아이콘만이 된다. 어느 폭에서도 넘치지 않는다.
+/// 상단 바 배치 (DESIGN.md 8.1 "M6.0 UI 개편" 상단 바 배치, 2026-12-01 찾기 자리 없앰).
+/// 왼쪽 = 로고 바로 뒤 사이드바 접기 버튼 · 보기 세그먼트, 오른쪽 = 인박스·업데이트·설정(+ 창 버튼).
+/// 사이 빈 곳은 창 끌기 영역이다. 두 묶음이 다 안 들어가면 세그먼트·알약이 아이콘(수)만이 된다.
 class AppTopBar extends StatelessWidget {
-  const AppTopBar({super.key, required this.controller, this.chrome, this.onOpenSettings, this.update});
+  const AppTopBar({
+    super.key,
+    required this.controller,
+    this.chrome,
+    this.onOpenSettings,
+    this.update,
+    this.sidebarCollapsed = false,
+    this.onToggleSidebar,
+  });
   final BoardController controller;
   final WindowChrome? chrome;
 
@@ -41,33 +47,44 @@ class AppTopBar extends StatelessWidget {
   /// 설정(⚙). 없으면 버튼을 그리지 않는다.
   final VoidCallback? onOpenSettings;
 
+  /// 사이드바가 접혀 있다 (버튼 아이콘·툴팁).
+  final bool sidebarCollapsed;
+
+  /// 사이드바 접기/펴기. 없으면(테스트) 버튼을 그리지 않는다.
+  final VoidCallback? onToggleSidebar;
+
   /// 이보다 좁으면 로고 칸은 마크만.
   static const compactBelow = 800.0;
 
-  /// 찾기 자리 폭 범위. 최소 폭도 안 남으면 돋보기 버튼으로 접힌다.
-  static const searchMax = 360.0;
-  static const searchMin = 180.0;
-
-  /// 세 묶음 사이 최소 간격.
+  /// 두 묶음 사이 최소 간격.
   static const gap = 8.0;
 
   @override
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
-    final brandWidth = width < compactBelow ? TitleBar.compactBrandWidth : Sidebar.width;
     final live = _live(controller);
     final inbox = inboxSessions(controller.board.sessions);
     final settings = onOpenSettings;
+    final toggle = onToggleSidebar;
     final u = update;
     final newVersion = u != null && u.canInstall ? u.available : null;
     return TitleBar(
       chrome: chrome,
       compactBrand: width < compactBelow,
       children: [
+        if (toggle != null) ...[
+          TopBarIconButton(
+            key: const ValueKey('topbar-sidebar'),
+            icon: sidebarCollapsed ? Icons.menu : Icons.menu_open,
+            tooltip: sidebarCollapsed ? L.sidebarExpand : L.sidebarCollapse,
+            onPressed: toggle,
+          ),
+          const SizedBox(width: 4),
+        ],
         Expanded(
           child: LayoutBuilder(
             builder: (context, box) {
-              final fit = TopBarFit.of(
+              final compact = TopBarFit.of(
                 width: box.maxWidth,
                 left: live ? _segmentWidth(context) : 0,
                 right: _rightWidth(
@@ -76,58 +93,42 @@ class AppTopBar extends StatelessWidget {
                   waiting: inbox.length,
                   update: newVersion == null ? null : L.updatePill(newVersion.tag),
                 ),
-              );
-              final right = Row(
-                key: const ValueKey('topbar-right'),
-                mainAxisSize: MainAxisSize.min,
+              ).compact;
+              return Row(
                 children: [
-                  // 기다리는 세션이 없으면 그리지 않는다. 생길 때마다 새 State라 강조가 한 번 돈다.
-                  if (inbox.isNotEmpty) ...[
-                    _InboxPill(
-                      count: inbox.length,
-                      compact: fit.compact,
-                      onPressed: () => controller.openSession(inbox.first),
-                    ),
-                  ],
-                  if (newVersion != null) ...[
-                    if (inbox.isNotEmpty) const SizedBox(width: 6),
-                    _UpdatePill(
-                      label: L.updatePill(newVersion.tag),
-                      compact: fit.compact,
-                      onPressed: () => confirmUpdate(context, u!, controller),
-                    ),
-                  ],
-                  const SizedBox(width: 4),
-                  if (settings != null)
-                    TopBarIconButton(
-                      key: const ValueKey('topbar-settings'),
-                      icon: Icons.settings_outlined,
-                      tooltip: L.settingsTitle,
-                      onPressed: settings,
-                    ),
-                ],
-              );
-              return CustomMultiChildLayout(
-                delegate: _TopBarLayout(
-                  searchWidth: fit.searchWidth,
-                  // 창 전체 폭의 가운데를 이 영역의 좌표로 옮긴다(영역은 로고 칸 바로 뒤에서 시작한다).
-                  center: width / 2 - brandWidth,
-                ),
-                children: [
-                  if (live) LayoutId(id: _Slot.left, child: _ViewSegment(controller: controller, compact: fit.compact)),
-                  LayoutId(
-                    id: _Slot.search,
-                    child: fit.searchWidth == null
-                        ? TopBarIconButton(
-                            key: const ValueKey('topbar-search-icon'),
-                            icon: Icons.search,
-                            tooltip: L.searchIconTip,
-                            // 찾기 자리와 같은 동작: 아직 없다(M6.4 뒤).
-                            onPressed: () {},
-                          )
-                        : const _SearchSlot(),
+                  if (live) _ViewSegment(controller: controller, compact: compact),
+                  // 빈 곳: hit test 대상이 아니라 아래 창 끌기 층으로 간다.
+                  const Spacer(),
+                  Row(
+                    key: const ValueKey('topbar-right'),
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // 기다리는 세션이 없으면 그리지 않는다. 생길 때마다 새 State라 강조가 한 번 돈다.
+                      if (inbox.isNotEmpty) ...[
+                        _InboxPill(
+                          count: inbox.length,
+                          compact: compact,
+                          onPressed: () => controller.openSession(inbox.first),
+                        ),
+                      ],
+                      if (newVersion != null) ...[
+                        if (inbox.isNotEmpty) const SizedBox(width: 6),
+                        _UpdatePill(
+                          label: L.updatePill(newVersion.tag),
+                          compact: compact,
+                          onPressed: () => confirmUpdate(context, u!, controller),
+                        ),
+                      ],
+                      const SizedBox(width: 4),
+                      if (settings != null)
+                        TopBarIconButton(
+                          key: const ValueKey('topbar-settings'),
+                          icon: Icons.settings_outlined,
+                          tooltip: L.settingsTitle,
+                          onPressed: settings,
+                        ),
+                    ],
                   ),
-                  LayoutId(id: _Slot.right, child: right),
                 ],
               );
             },
@@ -165,62 +166,16 @@ class AppTopBar extends StatelessWidget {
   }
 }
 
-/// 상단 바에 무엇을 얼마나 그릴지 (순수 계산). [width]는 로고 칸과 창 버튼 사이 폭이다.
+/// 상단 바에 무엇을 얼마나 그릴지 (순수 계산). [width]는 사이드바 버튼 뒤부터 창 버튼 앞까지 폭이다.
 class TopBarFit {
-  const TopBarFit({required this.compact, required this.searchWidth});
+  const TopBarFit({required this.compact});
 
-  /// 세그먼트를 아이콘만.
+  /// 세그먼트·알약을 아이콘(수)만.
   final bool compact;
 
-  /// 찾기 자리 폭. null이면 돋보기 버튼으로 접힌다.
-  final double? searchWidth;
-
   /// [left]·[right]는 글자가 다 보일 때 두 묶음의 폭.
-  factory TopBarFit.of({required double width, required double left, required double right}) {
-    final free = width - left - right - 2 * AppTopBar.gap;
-    if (free >= AppTopBar.searchMin) {
-      return TopBarFit(compact: false, searchWidth: free < AppTopBar.searchMax ? free : AppTopBar.searchMax);
-    }
-    if (free >= TopBarIconButton.size) return const TopBarFit(compact: false, searchWidth: null);
-    return const TopBarFit(compact: true, searchWidth: null);
-  }
-}
-
-enum _Slot { left, search, right }
-
-/// 왼쪽 묶음은 왼쪽 끝, 오른쪽 묶음은 오른쪽 끝. 찾기 자리는 [center]에 두되 양쪽 묶음과 겹치면
-/// 그 사이 남는 공간의 가운데로. 빈 곳은 hit test 대상이 아니라 창 끌기로 간다.
-class _TopBarLayout extends MultiChildLayoutDelegate {
-  _TopBarLayout({required this.searchWidth, required this.center});
-  final double? searchWidth;
-  final double center;
-
-  @override
-  void performLayout(Size size) {
-    final loose = BoxConstraints.loose(size);
-    double middle(Size s) => (size.height - s.height) / 2;
-    var leftEnd = 0.0;
-    if (hasChild(_Slot.left)) {
-      final l = layoutChild(_Slot.left, loose);
-      positionChild(_Slot.left, Offset(0, middle(l)));
-      leftEnd = l.width;
-    }
-    final r = layoutChild(_Slot.right, loose);
-    positionChild(_Slot.right, Offset(size.width - r.width, middle(r)));
-    final a = leftEnd + AppTopBar.gap;
-    final b = size.width - r.width - AppTopBar.gap;
-    final free = b - a < 0 ? 0.0 : b - a;
-    final want = searchWidth;
-    final s = want == null
-        ? layoutChild(_Slot.search, loose)
-        : layoutChild(_Slot.search, BoxConstraints.tightFor(width: want < free ? want : free));
-    var x = center - s.width / 2;
-    if (x < a || x + s.width > b) x = a + (free - s.width) / 2;
-    positionChild(_Slot.search, Offset(x, middle(s)));
-  }
-
-  @override
-  bool shouldRelayout(_TopBarLayout old) => old.searchWidth != searchWidth || old.center != center;
+  factory TopBarFit.of({required double width, required double left, required double right}) =>
+      TopBarFit(compact: width < left + right + AppTopBar.gap);
 }
 
 /// `N`(수식키 없이)으로 새 세션 창. 포커스가 입력칸·터미널에 있거나, 대화상자가 떠 있거나(지금 경로가 아님),
@@ -287,66 +242,6 @@ class _ViewSegment extends StatelessWidget {
       SegmentOption(AppView.dashboard, L.viewDashboard, id: 'dashboard', icon: Icons.bar_chart_rounded, iconOnly: compact),
     ],
   );
-}
-
-/// `Ctrl K` 찾기 자리. 동작은 M6.4 뒤라 누르면 아무 일도 없다(툴팁 "곧 지원"). 단축키도 묶지 않는다.
-/// 폭은 상단 바 배치가 정한다(180~360). 안의 문구는 말줄임, `Ctrl K` 칩은 끝까지 보인다.
-class _SearchSlot extends StatelessWidget {
-  const _SearchSlot();
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.pal;
-    return Tooltip(
-      message: L.soon,
-      child: Container(
-        key: const ValueKey('topbar-search'),
-        height: 28,
-        padding: const EdgeInsets.fromLTRB(10, 0, 8, 0),
-        decoration: BoxDecoration(
-          color: p.fillHover,
-          borderRadius: BorderRadius.circular(7),
-          border: Border.all(color: p.line),
-        ),
-        child: Row(
-          children: [
-            Icon(Icons.search, size: 14, color: p.faint),
-            const SizedBox(width: S.s2),
-            Expanded(
-              child: Text(
-                L.searchPlaceholder,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: F.text(size: 13, color: p.faint),
-              ),
-            ),
-            const SizedBox(width: S.s2),
-            const Kbd('Ctrl K'),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// 단축키 칩 (목업 `.kbd`).
-class Kbd extends StatelessWidget {
-  const Kbd(this.text, {super.key});
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.pal;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-      decoration: BoxDecoration(
-        color: p.kbd,
-        borderRadius: BorderRadius.circular(R.xs),
-        border: Border.all(color: p.line),
-      ),
-      child: Text(text, style: F.code(size: 10.5, color: p.muted)),
-    );
-  }
 }
 
 /// 대기 인박스 알약: 점 + "대기 N" (좁으면 "N"만). 기다리는 세션이 있을 때만 그린다.
