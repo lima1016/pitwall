@@ -173,7 +173,7 @@ void main() {
       ]);
       await tapProject(tester, 'p1');
       expect(c.focused?.key, 'bbbb2222');
-      expect(find.text(ko.detailBack), findsOneWidget, reason: '크게 보기 머리줄');
+      expect(find.byKey(const ValueKey('focus-tab-bbbb2222')), findsOneWidget, reason: '크게 보기 탭 줄');
       expect(find.byKey(const ValueKey('card-aaaa1111')), findsNothing, reason: '카드 보드가 아니다');
       expect(rowSelected(tester, 'bbbb2222'), isTrue);
       expect(rowSelected(tester, 'aaaa1111'), isFalse);

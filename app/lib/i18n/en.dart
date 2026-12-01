@@ -71,7 +71,7 @@ class EnStrings extends Strings {
   final originObserved = 'Started outside pitwall';
 
   @override
-  final detailBack = 'All sessions';
+  final focusNewTab = 'New session (start in the main folder)';
   @override
   final detailWorkspace = 'Workspace';
   @override
