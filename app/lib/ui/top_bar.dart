@@ -1,6 +1,7 @@
 // 상단 바 구성 (DESIGN.md 8.1 "M6.0 UI 개편" 상단 바 구성).
-// 로고 · [보드] [대시보드] 탭 · 찾기 자리(동작 없음, M6.4 뒤) · 여백 · [+ 새 세션](N) · 대기 인박스 · 업데이트 알약(M6.6) · 설정 · 창 버튼.
-// 빈 곳은 창 끌기 영역이다(TitleBar). 새 세션·인박스는 사용자가 누를 때만 동작하고, 권한 응답은 하지 않는다.
+// 로고 · [보드] [대시보드] 탭 · 찾기 자리(동작 없음, M6.4 뒤) · 여백 · 대기 인박스 · 업데이트 알약(M6.6) · 설정 · 창 버튼.
+// 빈 곳은 창 끌기 영역이다(TitleBar). 상단 바에 [+ 새 세션] 버튼은 없다(단축키 N만, 13장 2026-12-01).
+// 새 세션 단축키·인박스는 사용자가 누를 때만 동작하고, 권한 응답은 하지 않는다.
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -19,16 +20,16 @@ import 'sidebar.dart' show Sidebar;
 import 'title_bar.dart';
 import 'update_dialog.dart';
 
-/// [+ 새 세션]과 `N`이 같이 쓴다. 프로젝트가 하나도 없으면 프로젝트 추가 창.
+/// `N`과 빈 보드의 [+ 새 세션]이 같이 쓴다. 프로젝트가 하나도 없으면 프로젝트 추가 창.
 Future<void> openNewSession(BuildContext context, BoardController controller) =>
     controller.board.projects.isEmpty ? showAddProjectDialog(context, controller) : showNewSessionDialog(context, controller);
 
 bool _live(BoardController c) => c.status == ConnectionStatus.open || c.status == ConnectionStatus.reconnecting;
 
 /// 상단 바 배치 (DESIGN.md 8.1 "M6.0 UI 개편" 상단 바 배치). VS Code 명령 센터처럼
-/// 왼쪽 = 보기 세그먼트, 가운데 = 찾기 자리(창 전체 폭의 가운데), 오른쪽 = [+ 새 세션]·인박스·설정(+ 창 버튼).
+/// 왼쪽 = 보기 세그먼트, 가운데 = 찾기 자리(창 전체 폭의 가운데), 오른쪽 = 인박스·설정(+ 창 버튼).
 /// 좁아지면 ① 찾기 자리가 360→180px로 줄고 ② 그래도 안 되면 돋보기로 접히고
-/// ③ 그래도 안 되면 세그먼트·[+ 새 세션]이 아이콘만이 된다. 어느 폭에서도 넘치지 않는다.
+/// ③ 그래도 안 되면 세그먼트가 아이콘만이 된다. 어느 폭에서도 넘치지 않는다.
 class AppTopBar extends StatelessWidget {
   const AppTopBar({super.key, required this.controller, this.chrome, this.onOpenSettings, this.update});
   final BoardController controller;
@@ -77,15 +78,11 @@ class AppTopBar extends StatelessWidget {
                 ),
               );
               final right = Row(
+                key: const ValueKey('topbar-right'),
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  _NewSessionButton(
-                    compact: fit.compact,
-                    onPressed: live ? () => openNewSession(context, controller) : null,
-                  ),
                   // 기다리는 세션이 없으면 그리지 않는다. 생길 때마다 새 State라 강조가 한 번 돈다.
                   if (inbox.isNotEmpty) ...[
-                    const SizedBox(width: 6),
                     _InboxPill(
                       count: inbox.length,
                       compact: fit.compact,
@@ -93,7 +90,7 @@ class AppTopBar extends StatelessWidget {
                     ),
                   ],
                   if (newVersion != null) ...[
-                    const SizedBox(width: 6),
+                    if (inbox.isNotEmpty) const SizedBox(width: 6),
                     _UpdatePill(
                       label: L.updatePill(newVersion.tag),
                       compact: fit.compact,
@@ -160,12 +157,11 @@ class AppTopBar extends StatelessWidget {
     return 6 + cell(L.viewBoard) + cell(L.viewDashboard) + 2;
   }
 
-  /// 글자가 다 보이는 오른쪽 묶음 폭: [+ 새 세션] (6 인박스 알약) (6 업데이트 알약) 4 [설정].
+  /// 글자가 다 보이는 오른쪽 묶음 폭: (인박스 알약) (6 업데이트 알약) 4 [설정]. 간격은 넉넉하게 잡는다.
   static double _rightWidth(BuildContext context, {required bool settings, required int waiting, String? update}) {
-    final newSession = 43 + _text(context, L.newSession, F.text(size: 13, weight: 590));
     final pill = waiting == 0 ? 0.0 : 6 + _InboxPill.chrome + _text(context, L.inboxWaiting(waiting), _InboxPill.style);
     final upd = update == null ? 0.0 : 6 + _UpdatePill.chrome + _text(context, update, _UpdatePill.style);
-    return newSession + pill + upd + 4 + (settings ? TopBarIconButton.size : 0) + 2;
+    return pill + upd + 4 + (settings ? TopBarIconButton.size : 0) + 2;
   }
 }
 
@@ -173,7 +169,7 @@ class AppTopBar extends StatelessWidget {
 class TopBarFit {
   const TopBarFit({required this.compact, required this.searchWidth});
 
-  /// 세그먼트·[+ 새 세션]을 아이콘만.
+  /// 세그먼트를 아이콘만.
   final bool compact;
 
   /// 찾기 자리 폭. null이면 돋보기 버튼으로 접힌다.
@@ -349,64 +345,6 @@ class Kbd extends StatelessWidget {
         border: Border.all(color: p.line),
       ),
       child: Text(text, style: F.code(size: 10.5, color: p.muted)),
-    );
-  }
-}
-
-class _NewSessionButton extends StatefulWidget {
-  const _NewSessionButton({required this.compact, required this.onPressed});
-  final bool compact;
-  final VoidCallback? onPressed;
-
-  @override
-  State<_NewSessionButton> createState() => _NewSessionButtonState();
-}
-
-class _NewSessionButtonState extends State<_NewSessionButton> {
-  bool _hover = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.pal;
-    final enabled = widget.onPressed != null;
-    final button = Container(
-      height: 28,
-      padding: EdgeInsets.symmetric(horizontal: widget.compact ? 7 : 11),
-      decoration: BoxDecoration(
-        color: _hover && enabled ? p.accentHover : p.brand,
-        borderRadius: BorderRadius.circular(7),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.add, size: 15, color: p.onBrand),
-          if (!widget.compact) ...[
-            const SizedBox(width: 6),
-            Text(L.newSession, style: F.text(size: 13, weight: 590, color: p.onBrand)),
-          ],
-        ],
-      ),
-    );
-    return Tooltip(
-      message: L.newSessionTip,
-      waitDuration: const Duration(milliseconds: 500),
-      child: Semantics(
-        button: true,
-        enabled: enabled,
-        label: L.newSession,
-        excludeSemantics: true,
-        child: MouseRegion(
-          cursor: enabled ? SystemMouseCursors.click : MouseCursor.defer,
-          onEnter: (_) => setState(() => _hover = true),
-          onExit: (_) => setState(() => _hover = false),
-          child: GestureDetector(
-            key: const ValueKey('topbar-new-session'),
-            behavior: HitTestBehavior.opaque,
-            onTap: widget.onPressed,
-            child: Opacity(opacity: enabled ? 1 : 0.5, child: button),
-          ),
-        ),
-      ),
     );
   }
 }

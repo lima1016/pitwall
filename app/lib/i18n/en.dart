@@ -679,7 +679,6 @@ class EnStrings extends Strings {
   @override
   final newSession = 'New session';
   @override
-  final newSessionTip = 'New session (N)';
   @override
   final inboxTitle = 'Waiting for you';
   @override

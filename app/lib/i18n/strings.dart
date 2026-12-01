@@ -396,7 +396,6 @@ abstract class Strings {
   String get searchIconTip;
   String get soon;
   String get newSession;
-  String get newSessionTip;
   String get inboxTitle;
   String inboxWaiting(int n);
   String inboxOpenTip(int n);

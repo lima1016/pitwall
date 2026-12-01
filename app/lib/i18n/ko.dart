@@ -663,7 +663,6 @@ class KoStrings extends Strings {
   @override
   final newSession = '새 세션';
   @override
-  final newSessionTip = '새 세션 (N)';
   @override
   final inboxTitle = '나를 기다림';
   @override

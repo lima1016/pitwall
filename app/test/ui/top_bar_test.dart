@@ -1,5 +1,5 @@
 // 상단 바 구성 (DESIGN.md 8.1 "M6.0 UI 개편" 상단 바 구성): 보드/대시보드 탭, 찾기 자리(동작 없음),
-// [+ 새 세션](N), 대기 인박스 버튼. 라이트·다크, 한·영, 좁은 창에서 넘치지 않는다.
+// 새 세션 단축키 N(상단 바 버튼은 없다), 대기 인박스 버튼. 라이트·다크, 한·영, 좁은 창에서 넘치지 않는다.
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -65,19 +65,19 @@ void main() {
     expect(find.byType(Dialog), findsNothing);
   });
 
-  testWidgets('[+ 새 세션]은 새 세션 창을 연다', (tester) async {
-    await pumpApp(tester);
-    await tester.tap(find.byKey(const ValueKey('topbar-new-session')));
-    await tester.pumpAndSettle();
-    expect(find.text(ko.newTitle), findsOneWidget);
+  testWidgets('상단 바(설정 옆)에 [+ 새 세션] 버튼이 없다', (tester) async {
+    await pumpApp(tester, sessions: [session('work1111')]);
+    expect(find.byKey(const ValueKey('topbar-new-session')), findsNothing);
+    expect(find.descendant(of: find.byType(AppTopBar), matching: find.text(ko.newSession)), findsNothing);
+    expect(find.descendant(of: find.byType(AppTopBar), matching: find.byIcon(Icons.add)), findsNothing);
   });
 
-  testWidgets('프로젝트가 없으면 [+ 새 세션]은 프로젝트 추가 창을 연다', (tester) async {
+  testWidgets('프로젝트가 없으면 N 키는 프로젝트 추가 창을 연다', (tester) async {
     final c = await pumpApp(tester);
     c.board.replace(const [], const []);
     c.debugSet(status: ConnectionStatus.open);
     await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('topbar-new-session')));
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
     await tester.pumpAndSettle();
     expect(find.descendant(of: find.byType(Dialog), matching: find.text(ko.addTitle)), findsOneWidget);
     expect(find.text(ko.newTitle), findsNothing);
@@ -103,10 +103,10 @@ void main() {
     expect(find.text(ko.newTitle), findsNothing);
   });
 
-  testWidgets('연결되지 않았으면 탭이 없고 [+ 새 세션]은 막힌다', (tester) async {
+  testWidgets('연결되지 않았으면 탭이 없고 N 키도 막힌다', (tester) async {
     await pumpApp(tester, status: ConnectionStatus.serverDown);
     expect(find.byKey(const ValueKey('view-board')), findsNothing);
-    await tester.tap(find.byKey(const ValueKey('topbar-new-session')), warnIfMissed: false);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
     await tester.pumpAndSettle();
     expect(find.text(ko.newTitle), findsNothing);
   });
@@ -244,7 +244,7 @@ void main() {
             final r = tester.getRect(bar);
             // 양쪽 묶음과 안 겹치면 창 전체 폭의 가운데, 겹치면 그 사이 남는 공간의 가운데.
             final a = tester.getRect(find.byType(Segmented<AppView>)).right + AppTopBar.gap;
-            final b = tester.getRect(find.byKey(const ValueKey('topbar-new-session'))).left - AppTopBar.gap;
+            final b = tester.getRect(find.byKey(const ValueKey('topbar-right'))).left - AppTopBar.gap;
             final fits = w / 2 - r.width / 2 >= a && w / 2 + r.width / 2 <= b;
             if (w >= 1920) expect(fits, isTrue, reason: '넓은 창에서는 겹칠 일이 없다');
             expect((r.center.dx - (fits ? w / 2 : (a + b) / 2)).abs(), lessThanOrEqualTo(1), reason: '가운데');
@@ -253,17 +253,13 @@ void main() {
       }
     }
 
-    testWidgets('en 640: 찾기는 돋보기로 접히고 세그먼트·[+ 새 세션]은 아이콘만', (tester) async {
+    testWidgets('en 640: 찾기는 돋보기로 접힌다', (tester) async {
       setLanguage(AppLanguage.en);
       addTearDown(() => setLanguage(AppLanguage.ko));
       await pumpChrome(tester, 640);
       expect(find.byKey(const ValueKey('topbar-search')), findsNothing);
       expect(find.byTooltip(en.searchIconTip), findsOneWidget);
-      // 빈 보드에도 [+ 새 세션]이 있으므로 상단 바 안만 본다.
-      expect(find.descendant(of: find.byType(AppTopBar), matching: find.text(en.newSession)), findsNothing);
-      expect(find.byTooltip(en.newSessionTip), findsOneWidget);
-      expect(find.text(en.viewBoard), findsNothing);
-      expect(find.byTooltip(en.viewBoard), findsOneWidget);
+      expectClean(tester);
     });
 
     testWidgets('en 640: 인박스 알약은 수만 보인다', (tester) async {
@@ -304,19 +300,20 @@ void expectTopBarInvariants(WidgetTester tester, Strings s, double w) {
   final bar = find.byKey(const ValueKey('topbar-search'));
   final icon = find.byKey(const ValueKey('topbar-search-icon'));
   expect(bar.evaluate().length + icon.evaluate().length, 1, reason: '찾기 자리나 돋보기 중 하나만');
-  final newBtn = tester.getRect(find.byKey(const ValueKey('topbar-new-session')));
+  final right = tester.getRect(find.byKey(const ValueKey('topbar-right')));
   final seg = find.byType(Segmented<AppView>);
   if (bar.evaluate().isNotEmpty) {
     final r = tester.getRect(bar);
     expect(r.width, inInclusiveRange(AppTopBar.searchMin, AppTopBar.searchMax));
-    expect(r.right, lessThanOrEqualTo(newBtn.left), reason: '오른쪽 묶음과 겹치지 않는다');
+    expect(r.right, lessThanOrEqualTo(right.left), reason: '오른쪽 묶음과 겹치지 않는다');
     if (seg.evaluate().isNotEmpty) expect(r.left, greaterThanOrEqualTo(tester.getRect(seg).right));
   } else {
     expect(find.byTooltip(s.searchIconTip), findsOneWidget);
   }
-  // 접히는 순서: 찾기 → 세그먼트·[+ 새 세션]. 버튼이 아이콘만이면 찾기도 접혀 있다.
-  if (find.descendant(of: find.byType(AppTopBar), matching: find.text(s.newSession)).evaluate().isEmpty) {
+  // 접히는 순서: 찾기 → 세그먼트. 세그먼트가 아이콘만이면 찾기도 접혀 있다.
+  if (seg.evaluate().isNotEmpty &&
+      find.descendant(of: find.byType(AppTopBar), matching: find.text(s.viewBoard)).evaluate().isEmpty) {
     expect(bar, findsNothing);
-    expect(find.byTooltip(s.newSessionTip), findsOneWidget);
+    expect(find.byTooltip(s.viewBoard), findsOneWidget);
   }
 }
