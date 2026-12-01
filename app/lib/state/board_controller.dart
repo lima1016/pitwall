@@ -667,9 +667,18 @@ class BoardController extends ChangeNotifier {
     final before = e is SessionUpserted ? board.byId(e.session.id) : null;
     final prevStatus = e is SessionUpserted ? board.byKey(e.session.key)?.status : null;
     final activityOnly = e is SessionUpserted && before != null && onlyActivityChanged(before, e.session);
+    // 이번 실행에서 끝난 owned 세션은 [이어서 하기] 목록에 들어간다 (DESIGN.md 9장 M6.3, 2026-12-02).
+    final ownedEnded = switch (e) {
+      SessionUpserted(:final session) =>
+        session.isOwned && session.status.isFinished && !(prevStatus?.isFinished ?? false),
+      // 보드에서 지우기(끝난 세션만 가능). id 교체 때 지워지는 묶이기 전 세션은 끝난 상태가 아니다.
+      SessionRemoved(:final sessionId) => board.byId(sessionId)?.isFinishedOwned ?? false,
+      _ => false,
+    };
     // 지워진 observed 세션의 닫은 탭 기억도 버린다 (owned는 탭을 닫지 않으므로 id 교체와 상관없다).
     if (e case SessionRemoved(:final sessionId)) _closedTabs.remove(board.byId(sessionId)?.key);
     final changed = board.apply(e);
+    if (ownedEnded) _scheduleResumableReload();
     if (e is SessionUpserted) _trackDone(prevStatus, e.session);
     _maybeRefreshProjects();
     if (changed) {
@@ -969,6 +978,14 @@ class BoardController extends ChangeNotifier {
     return ids;
   }
 
+  Timer? _resumableReload;
+
+  /// owned 세션이 끝나거나 지워지면 잠깐 뒤 한 번 다시 받는다. 서버가 기록을 쓸 틈을 두고, 몰리면 한 번으로 묶는다.
+  void _scheduleResumableReload() {
+    _resumableReload?.cancel();
+    _resumableReload = Timer(const Duration(milliseconds: 600), () => unawaited(_loadResumable()));
+  }
+
   /// 목록 받기. 실패해도 오류를 띄우지 않고 빈 목록으로 둔다(복원은 부가 기능).
   Future<void> _loadResumable() async {
     final api = _api;
@@ -1118,6 +1135,7 @@ class BoardController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _resumableReload?.cancel();
     _generation++;
     _timer?.cancel();
     _teardown();

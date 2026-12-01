@@ -146,6 +146,22 @@ void main() {
     expect(listGets(), 2);
   });
 
+  // 2026-12-02: 서버가 켜져 있는 동안 끝난 세션도 바로 목록에 들어간다(앱을 닫아도 서버는 계속 돈다).
+  test('owned 세션이 끝나면 목록을 다시 받는다. observed나 살아 있는 변화로는 받지 않는다', () async {
+    server.sessions = [owned('c1', 't1', status: 'working'), {'id': 'o1', 'project_id': 'p1', 'status': 'working'}];
+    final c = await connected();
+    final before = listGets();
+    server.push({'type': 'session.upserted', 'session': owned('c1', 't1', status: 'idle')});
+    server.push({'type': 'session.upserted', 'session': {'id': 'o1', 'project_id': 'p1', 'status': 'ended'}});
+    await Future<void>.delayed(const Duration(milliseconds: 900));
+    expect(listGets(), before, reason: '살아 있는 owned 변화와 observed 종료는 다시 받지 않는다');
+    server.push({'type': 'session.upserted', 'session': owned('c1', 't1', status: 'stopped')});
+    await until(() => listGets() == before + 1, what: 'refetch after end');
+    server.push({'type': 'session.removed', 'session_id': 'c1'});
+    await until(() => listGets() == before + 2, what: 'refetch after remove');
+    expect(c.board.sessions.where((s) => s.id == 'c1'), isEmpty);
+  });
+
   test('세션 타입: 이어서 연 세션은 보드에 owned로 들어간다', () async {
     final c = await connected();
     server.onWrite = (m, p, b) => (status: 201, body: owned('s1', 'tag-1'));

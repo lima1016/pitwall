@@ -322,7 +322,9 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
     }
     // 세션 복원 (M6.3): 켜질 때 sessions.json을 읽고, 보드 이벤트를 따라 기록한다.
     let path = pitwall_core::restore::default_path();
-    let restore = Arc::new(tokio::task::spawn_blocking(move || restore::open(path)).await?);
+    let projects = state.claude_projects_dir.clone();
+    let restore =
+        Arc::new(tokio::task::spawn_blocking(move || restore::open(path, projects)).await?);
     restore::spawn_recorder(board.clone(), restore.clone());
     state.restore = Some(restore);
     let result = axum::serve(listener, router(state))
@@ -2542,6 +2544,7 @@ mod tests {
             last_at: now,
             last_status: "ended".into(),
             resumed_from: None,
+            prompted: true,
         });
         store.save().unwrap();
         let mut st = state(dir.path());

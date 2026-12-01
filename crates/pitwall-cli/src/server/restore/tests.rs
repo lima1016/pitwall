@@ -95,6 +95,7 @@ fn fixture(seed: &[&str]) -> Fixture {
             "started_at": Utc::now().to_rfc3339(),
             "last_at": (Utc::now() + chrono::Duration::seconds(i as i64)).to_rfc3339(),
             "last_status": "ended",
+            "prompted": true,
         });
         store.upsert(serde_json::from_value(rec).unwrap());
     }
@@ -102,7 +103,7 @@ fn fixture(seed: &[&str]) -> Fixture {
 
     let launcher = Launcher::with_program(board.clone(), fake_claude(&root).to_string_lossy());
     let mut st = AppState::new(board, launcher, TOKEN.into(), 7311);
-    st.restore = Some(Arc::new(open(file)));
+    st.restore = Some(Arc::new(open(file, None)));
     Fixture {
         _dir: dir,
         root,
