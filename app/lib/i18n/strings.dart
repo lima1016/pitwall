@@ -460,7 +460,6 @@ abstract class Strings {
   // 상단 바
   String get sidebarCollapse;
   String get sidebarExpand;
-  String get soon;
   String get newSession;
   String get inboxTitle;
   String inboxWaiting(int n);

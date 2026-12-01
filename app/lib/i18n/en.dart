@@ -795,8 +795,6 @@ class EnStrings extends Strings {
   @override
   final sidebarExpand = 'Show sidebar';
   @override
-  final soon = 'Coming soon';
-  @override
   final newSession = 'New session';
   @override
   @override

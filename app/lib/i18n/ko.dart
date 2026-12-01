@@ -776,8 +776,6 @@ class KoStrings extends Strings {
   @override
   final sidebarExpand = '사이드바 펴기';
   @override
-  final soon = '곧 지원';
-  @override
   final newSession = '새 세션';
   @override
   @override
