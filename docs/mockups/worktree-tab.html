@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>pitwall — 오른쪽 파일·worktree 패널 목업</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<!-- 색·간격은 ui-refresh.html과 같은 토큰. 왼쪽 사이드바와 가운데 터미널은 지금 앱 모양 그대로이고,
+     새로 넣는 것은 크게 보기 오른쪽의 접었다 펴는 패널(파일 / worktree)이다. -->
+<style>
+:root, [data-theme="dark"] {
+  --bg:#0B0C0D; --panel:#0F1011; --surface:#151618; --surface-2:#1B1C1F; --hover:rgba(255,255,255,.04); --sel:rgba(127,138,255,.12);
+  --fg:#F0F1F2; --fg2:#C7CCD6; --muted:#8A8F98; --faint:#5C6068;
+  --line:rgba(255,255,255,.07); --line-strong:rgba(255,255,255,.11);
+  --brand:#7F8AFF; --brand-solid:#5E6AD2; --on-brand:#fff;
+  --hot:#FB923C; --hot-bg:rgba(251,146,60,.10); --hot-line:rgba(251,146,60,.28);
+  --ok:#34D399; --ok-bg:rgba(52,211,153,.10); --bad:#F87171; --warn:#FBBF24;
+  --run:#7F8AFF; --run-bg:rgba(127,138,255,.10); --term-bg:#08090A;
+  --shadow:0 0 0 1px rgba(255,255,255,.06),0 8px 24px rgba(0,0,0,.45); --kbd:rgba(255,255,255,.06);
+  --note:#FDE68A; --note-bg:rgba(253,230,138,.08);
+}
+[data-theme="light"] {
+  --bg:#FBFBFC; --panel:#F4F5F6; --surface:#FFFFFF; --surface-2:#F7F7F8; --hover:rgba(0,0,0,.035); --sel:rgba(94,106,210,.10);
+  --fg:#1A1B1E; --fg2:#3C4048; --muted:#6B7078; --faint:#9A9EA6;
+  --line:rgba(0,0,0,.07); --line-strong:rgba(0,0,0,.11);
+  --brand:#5E6AD2; --brand-solid:#5E6AD2; --on-brand:#fff;
+  --hot:#EA7317; --hot-bg:rgba(234,115,23,.08); --hot-line:rgba(234,115,23,.28);
+  --ok:#0F9F6E; --ok-bg:rgba(15,159,110,.08); --bad:#DC4B4B; --warn:#B7791F;
+  --run:#5E6AD2; --run-bg:rgba(94,106,210,.08); --term-bg:#FFFFFF;
+  --shadow:0 0 0 1px rgba(0,0,0,.06),0 8px 24px rgba(0,0,0,.08); --kbd:rgba(0,0,0,.05);
+  --note:#92400E; --note-bg:rgba(245,158,11,.10);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{font-family:"Pretendard Variable",Pretendard,-apple-system,"Segoe UI",sans-serif;font-size:13px;line-height:1.45;color:var(--fg);background:var(--bg);-webkit-font-smoothing:antialiased;font-feature-settings:"tnum" 1;overflow:hidden}
+.mono{font-family:"JetBrains Mono",ui-monospace,Consolas,monospace;font-size:12px}
+svg.i{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
+svg.i.sm{width:14px;height:14px}
+svg.i.xs{width:12px;height:12px}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+.app{display:grid;grid-template-rows:44px 1fr;height:100vh;min-width:1180px}
+.titlebar{display:flex;align-items:center;gap:8px;padding-left:14px;background:var(--panel);border-bottom:1px solid var(--line);user-select:none}
+.brand{display:flex;align-items:center;gap:9px;width:234px;font-weight:650;font-size:13.5px}
+.cmd{margin-left:14px;display:flex;align-items:center;gap:8px;height:28px;width:300px;padding:0 8px 0 10px;border-radius:7px;background:var(--hover);box-shadow:inset 0 0 0 1px var(--line);color:var(--faint)}
+.cmd span{flex:1}
+.kbd{font-family:"JetBrains Mono",monospace;font-size:10.5px;padding:1px 5px;border-radius:4px;background:var(--kbd);color:var(--muted);box-shadow:inset 0 0 0 1px var(--line)}
+.spacer{flex:1}
+.btn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 11px;border-radius:7px;font-weight:550;white-space:nowrap}
+.btn.primary{background:var(--brand-solid);color:var(--on-brand);box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 1px 2px rgba(0,0,0,.3)}
+.btn.ghost{color:var(--fg2);box-shadow:inset 0 0 0 1px var(--line-strong);background:var(--surface)}
+.btn.sm{height:26px;padding:0 9px;font-size:12px}
+.icon-btn{width:30px;height:30px;display:grid;place-items:center;border-radius:7px;color:var(--muted);position:relative}
+.icon-btn:hover{color:var(--fg);background:var(--hover)}
+.icon-btn.on{color:var(--fg);background:var(--hover);box-shadow:inset 0 0 0 1px var(--line-strong)}
+.icon-btn.xs{width:22px;height:22px;border-radius:5px}
+.winctl{display:flex;margin-left:6px;align-self:stretch}
+.winctl button{width:46px;display:grid;place-items:center;color:var(--muted)}
+.body{display:grid;grid-template-columns:248px 1fr;min-height:0}
+/* 왼쪽: 지금 사이드바 그대로 */
+.sidebar{background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.sb-scroll{flex:1;overflow:auto;padding:10px 8px}
+.sec{display:flex;align-items:center;justify-content:space-between;padding:14px 8px 6px;color:var(--faint);font-size:11px;font-weight:600;letter-spacing:.04em}
+.sec:first-child{padding-top:4px}
+.sec .n{color:var(--hot)}
+.inbox-item{display:grid;grid-template-columns:16px 1fr auto;gap:8px;align-items:start;padding:7px 8px;border-radius:7px}
+.inbox-item .t{font-weight:550;font-size:12.5px}
+.inbox-item .s{color:var(--muted);font-size:11.5px}
+.inbox-item .when{color:var(--faint);font-size:11px}
+.inbox-item svg{color:var(--hot);margin-top:2px}
+.nav{display:flex;align-items:center;gap:8px;height:30px;padding:0 8px;border-radius:7px;color:var(--fg2)}
+.nav.on{background:var(--hover);color:var(--fg);font-weight:590}
+.nav .name{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nav svg{color:var(--faint)}
+.child{display:flex;align-items:center;gap:7px;height:27px;margin-left:15px;padding:0 6px 0 8px;border-left:1px solid var(--line);font-size:12.5px;color:var(--fg2)}
+.child .name{flex:1;font-family:"JetBrains Mono",monospace;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.child.on{background:var(--hover);border-radius:0 6px 6px 0;color:var(--fg);box-shadow:inset 2px 0 0 var(--brand)}
+.child .st{font-size:11px;color:var(--muted)}
+.child .st.hot{color:var(--hot);background:var(--hot-bg);border:1px solid var(--hot-line);padding:0 6px;border-radius:9px;font-weight:600;font-size:10.5px}
+.dot{width:6px;height:6px;border-radius:50%;display:inline-block;flex:none}
+.dot.hot{background:var(--hot);box-shadow:0 0 0 3px var(--hot-bg)}
+.dot.run{background:var(--run)}
+.dot.ok{background:var(--ok)}
+.dot.off{background:transparent;box-shadow:inset 0 0 0 1px var(--faint)}
+.dots{display:flex;gap:4px}
+.sb-foot{border-top:1px solid var(--line);padding:10px 12px;color:var(--muted);font-size:11.5px;display:flex;align-items:center;gap:7px}
+.sb-foot i{width:7px;height:7px;border-radius:50%;background:var(--ok)}
+/* 가운데 + 오른쪽 */
+.main{min-width:0;min-height:0;display:grid;grid-template-columns:1fr auto;background:var(--bg)}
+.center{min-width:0;display:flex;flex-direction:column}
+.fx-tabs{display:flex;align-items:center;gap:4px;height:41px;padding:0 8px 0 12px;border-bottom:1px solid var(--line);background:var(--panel)}
+.fx-proj{display:flex;align-items:center;gap:6px;color:var(--fg2);font-weight:590;font-size:12px;padding-right:12px;margin-right:6px;border-right:1px solid var(--line);height:16px}
+.fx-proj svg{color:var(--muted)}
+.fx-tab{display:flex;align-items:center;gap:7px;height:28px;padding:0 6px 0 10px;border-radius:6px;color:var(--muted);font-size:12.5px;white-space:nowrap}
+.fx-tab.on{background:var(--surface);color:var(--fg);box-shadow:0 0 0 1px var(--line-strong)}
+.fx-tab .mono{font-size:11.5px}
+.fx-tab .x{width:18px;height:18px;border-radius:4px;display:grid;place-items:center;color:var(--faint)}
+.term{flex:1;background:var(--term-bg);padding:14px 18px;overflow:hidden;line-height:1.7;color:var(--fg2);white-space:pre;font-family:"JetBrains Mono",monospace;font-size:12px}
+.term .dim{color:var(--faint)}.term .g{color:var(--ok)}.term .b{color:var(--brand)}.term .w{color:var(--fg)}
+.foot{height:28px;display:flex;align-items:center;gap:18px;padding:0 14px;border-top:1px solid var(--line);background:var(--panel);color:var(--faint);font-size:11px}
+.foot b{color:var(--fg2);font-weight:500;font-family:"JetBrains Mono",monospace;font-size:11px;margin-left:6px}
+/* 오른쪽 패널 */
+.rp{width:300px;border-left:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column;min-height:0;transition:width .16s ease}
+.rp.closed{width:0;border-left:0;overflow:hidden}
+.rp-head{height:41px;display:flex;align-items:center;gap:6px;padding:0 8px 0 10px;border-bottom:1px solid var(--line)}
+.seg{display:flex;padding:2px;border-radius:8px;background:var(--hover);box-shadow:inset 0 0 0 1px var(--line)}
+.seg button{height:24px;padding:0 10px;border-radius:6px;color:var(--muted);font-size:12px;font-weight:550;display:flex;align-items:center;gap:6px}
+.seg button.on{background:var(--surface);color:var(--fg);box-shadow:0 0 0 1px var(--line-strong),0 1px 2px rgba(0,0,0,.2)}
+.seg .n{color:var(--faint);font-weight:500}
+.rp-scroll{flex:1;overflow:auto;padding:8px 6px 14px}
+.wt-pick{display:flex;align-items:center;gap:7px;margin:2px 4px 8px;padding:6px 8px;border-radius:7px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line);font-size:12px;color:var(--fg2)}
+.wt-pick .mono{font-size:11.5px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wt-pick small{color:var(--faint);font-size:11px}
+.subhead{display:flex;align-items:center;justify-content:space-between;padding:8px 8px 4px;color:var(--faint);font-size:11px;font-weight:600;letter-spacing:.04em}
+.f{display:flex;align-items:center;gap:6px;height:24px;padding-right:8px;border-radius:5px;color:var(--fg2);font-size:12.5px;cursor:pointer;white-space:nowrap}
+.f:hover{background:var(--hover)}
+.f.on{background:var(--sel);color:var(--fg)}
+.f .nm{flex:1;overflow:hidden;text-overflow:ellipsis}
+.f svg{color:var(--faint)}
+.f.dir svg.fold{color:var(--muted)}
+.f .chg{font-family:"JetBrains Mono",monospace;font-size:10.5px;font-weight:600;width:12px;text-align:center}
+.chg.M{color:var(--warn)}.chg.A{color:var(--ok)}.chg.D{color:var(--bad)}
+.f.mod .nm{color:var(--warn)}.f.add .nm{color:var(--ok)}
+.f .pip{width:5px;height:5px;border-radius:50%;background:var(--warn);opacity:.8}
+.wt{margin:0 4px 6px;padding:10px;border-radius:9px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line);display:flex;flex-direction:column;gap:6px}
+.wt.cur{box-shadow:inset 0 0 0 1px var(--line-strong),inset 2px 0 0 var(--brand)}
+.wt-top{display:flex;align-items:center;gap:7px}
+.wt-top .br{flex:1;font-family:"JetBrains Mono",monospace;font-size:12px;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tag{font-size:10.5px;font-weight:600;padding:0 6px;height:17px;display:inline-flex;align-items:center;border-radius:9px;background:var(--hover);color:var(--muted);box-shadow:inset 0 0 0 1px var(--line)}
+.wt-path{font-family:"JetBrains Mono",monospace;font-size:11px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wt-meta{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:11.5px}
+.wt-meta span{display:inline-flex;align-items:center;gap:5px}
+.wt-acts{display:flex;gap:4px;margin-top:2px}
+.rail{width:38px;border-left:1px solid var(--line);background:var(--panel);display:none;flex-direction:column;align-items:center;gap:4px;padding-top:6px}
+.rail.on{display:flex}
+/* 탭 오른쪽 클릭 메뉴 */
+.fx-tab{cursor:context-menu}
+.ctx{position:fixed;z-index:15;width:230px;padding:5px;border-radius:9px;background:var(--surface);box-shadow:var(--shadow);display:none}
+.ctx.on{display:block}
+.ctx button{width:100%;display:flex;align-items:center;gap:9px;height:30px;padding:0 9px;border-radius:6px;text-align:left;font-size:12.5px;color:var(--fg2)}
+.ctx button:hover{background:var(--surface-2);color:var(--fg)}
+.ctx button svg{color:var(--muted)}
+.ctx button .k{margin-left:auto}
+.ctx button.danger{color:var(--bad)}
+.ctx button.danger svg{color:var(--bad)}
+.ctx hr{border:0;border-top:1px solid var(--line);margin:4px 2px}
+.ctx .lbl{padding:4px 9px 4px;color:var(--faint);font-size:11px;font-weight:600;font-family:"JetBrains Mono",monospace}
+/* 분할 */
+.panes{flex:1;display:flex;min-height:0;gap:0}
+.panes.v{flex-direction:column}
+.panes .term{flex:1;min-width:0;min-height:0}
+.pane2{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--bg);border-left:1px solid var(--line)}
+.panes.v .pane2{border-left:0;border-top:1px solid var(--line)}
+.pane2 .ph{height:30px;display:flex;align-items:center;gap:8px;padding:0 6px 0 12px;border-bottom:1px solid var(--line);color:var(--muted);font-size:12px;background:var(--panel)}
+.pane2 .pick{padding:14px;display:flex;flex-direction:column;gap:4px}
+.pane2 .pick .h{color:var(--fg2);font-weight:600;margin-bottom:4px}
+.pane2 .row{display:flex;align-items:center;gap:8px;height:30px;padding:0 10px;border-radius:7px;color:var(--fg2)}
+.pane2 .row:hover{background:var(--hover)}
+.pane2 .row .mono{flex:1}
+.pane2 .row small{color:var(--muted);font-size:11px}
+/* 새 worktree 창 */
+.scrim{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;place-items:center;z-index:10}
+.scrim.on{display:grid}
+.modal{width:540px;background:var(--surface);border-radius:12px;box-shadow:var(--shadow),0 24px 64px rgba(0,0,0,.4);overflow:hidden}
+.m-head{display:flex;align-items:center;justify-content:space-between;padding:16px 20px 12px;font-size:15px;font-weight:650}
+.m-body{padding:4px 20px 16px;display:flex;flex-direction:column;gap:14px}
+.field label{display:block;color:var(--muted);font-size:12px;font-weight:550;margin-bottom:6px}
+.fixed{display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:7px;background:var(--surface-2);box-shadow:inset 0 0 0 1px var(--line);color:var(--fg2)}
+.fixed small{margin-left:auto;color:var(--faint);font-size:11px}
+.input{height:32px;width:100%;padding:0 10px;border-radius:7px;background:var(--bg);box-shadow:inset 0 0 0 1px var(--line-strong);color:var(--fg);display:flex;align-items:center}
+.input.area{height:60px;align-items:flex-start;padding-top:8px;color:var(--faint)}
+.hint{color:var(--faint);font-size:11.5px;margin-top:5px}
+.preview{border-radius:8px;background:var(--term-bg);box-shadow:inset 0 0 0 1px var(--line);padding:9px 11px;color:var(--fg2);white-space:pre;overflow:hidden;line-height:1.6}
+.preview .dim{color:var(--faint)}
+.m-foot{display:flex;justify-content:flex-end;gap:8px;padding:12px 20px;border-top:1px solid var(--line);background:var(--panel)}
+/* 목업 설명 */
+.note{position:fixed;z-index:6;max-width:250px;padding:8px 10px;border-radius:8px;background:var(--note-bg);box-shadow:inset 0 0 0 1px rgba(253,230,138,.35);color:var(--note);font-size:11.5px;line-height:1.45;pointer-events:none;backdrop-filter:blur(6px)}
+.note::before{content:attr(data-n);display:inline-grid;place-items:center;width:16px;height:16px;border-radius:50%;background:var(--note);color:#111;font-size:10px;font-weight:700;margin-right:6px;vertical-align:1px}
+.steps{position:fixed;left:50%;transform:translateX(-50%);bottom:14px;z-index:20;display:flex;gap:4px;padding:5px;border-radius:10px;background:var(--surface);box-shadow:var(--shadow);font-size:11.5px}
+.steps b{color:var(--faint);padding:0 6px;display:flex;align-items:center;font-weight:600}
+.steps button{height:24px;padding:0 9px;border-radius:6px;color:var(--muted)}
+.steps button:hover{background:var(--hover);color:var(--fg)}
+.steps button.on{background:var(--hover);color:var(--fg);box-shadow:inset 0 0 0 1px var(--line-strong)}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute"><defs>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+<symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+<symbol id="gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></symbol>
+<symbol id="play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z"/></symbol>
+<symbol id="branch" viewBox="0 0 24 24"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol>
+<symbol id="folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+<symbol id="file" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/></symbol>
+<symbol id="files" viewBox="0 0 24 24"><path d="M15 2H8a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7z"/><path d="M15 2v5h5M4 7v13a2 2 0 0 0 2 2h10"/></symbol>
+<symbol id="tree" viewBox="0 0 24 24"><path d="M6 3v18M6 8h8a4 4 0 0 1 4 4v1"/><circle cx="18" cy="16" r="3"/></symbol>
+<symbol id="x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+<symbol id="shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M12 8v4M12 16h.01"/></symbol>
+<symbol id="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+<symbol id="split" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18"/></symbol>
+<symbol id="splitd" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 12h18"/></symbol>
+<symbol id="panel" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></symbol>
+<symbol id="refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></symbol>
+<symbol id="copy2" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></symbol>
+<symbol id="term" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6M12 19h8"/></symbol>
+</defs></svg>
+
+<div class="app">
+  <header class="titlebar">
+    <div class="brand">
+      <svg width="20" height="20" viewBox="0 0 20 20"><rect width="20" height="20" rx="5" fill="var(--fg)"/><rect x="4.5" y="5" width="11" height="2.2" rx="1.1" fill="var(--panel)"/><rect x="4.5" y="8.9" width="7.5" height="2.2" rx="1.1" fill="var(--panel)"/><rect x="4.5" y="12.8" width="4.5" height="2.2" rx="1.1" fill="var(--hot)"/></svg>
+      pitwall
+    </div>
+    <div class="cmd"><svg class="i sm"><use href="#search"/></svg><span>세션·프로젝트 찾기, 명령 실행</span><em class="kbd">Ctrl K</em></div>
+    <div class="spacer"></div>
+    <button class="btn primary"><svg class="i sm"><use href="#plus"/></svg>새 세션</button>
+    <button class="icon-btn"><svg class="i"><use href="#gear"/></svg></button>
+    <div class="winctl"><button>—</button><button>▢</button><button>✕</button></div>
+  </header>
+
+  <div class="body">
+    <!-- 왼쪽: 프로젝트 목록 (지금 그대로) -->
+    <aside class="sidebar">
+      <div class="sb-scroll">
+        <div class="sec">나를 기다림 <span class="n">1</span></div>
+        <div class="inbox-item">
+          <svg class="i sm"><use href="#shield"/></svg>
+          <div><div class="t">feat/login</div><div class="s">승인 대기 · pitwall</div></div>
+          <div class="when">2분</div>
+        </div>
+        <div class="sec">프로젝트 <svg class="i sm"><use href="#plus"/></svg></div>
+        <div class="nav"><svg class="i sm"><use href="#folder"/></svg><span class="name">전체 세션</span></div>
+        <div class="nav on"><svg class="i sm" style="transform:rotate(90deg);color:var(--brand)"><use href="#chev"/></svg><span class="name">pitwall</span><span class="dots"><i class="dot run"></i><i class="dot hot"></i></span></div>
+        <div class="child on"><i class="dot run"></i><span class="name">main</span><span class="st">작업 중</span></div>
+        <div class="child"><i class="dot hot"></i><span class="name">feat/login</span><span class="st hot">승인 대기</span></div>
+        <div class="nav"><svg class="i sm"><use href="#chev"/></svg><span class="name">teams-smart-assistant</span><span class="dots"><i class="dot ok"></i></span></div>
+        <div class="nav"><svg class="i sm"><use href="#chev"/></svg><span class="name">notion-backend</span></div>
+      </div>
+      <div class="sb-foot"><i></i>실시간 · 127.0.0.1:7777</div>
+    </aside>
+
+    <main class="main">
+      <!-- 가운데: 크게 보기 (지금 그대로) -->
+      <section class="center">
+        <div class="fx-tabs">
+          <div class="fx-proj"><svg class="i sm"><use href="#folder"/></svg>pitwall</div>
+          <div class="fx-tab on"><i class="dot run"></i><span class="mono">main</span><span class="x"><svg class="i sm"><use href="#x"/></svg></span></div>
+          <div class="fx-tab"><i class="dot hot"></i><span class="mono">feat/login</span><span class="x"><svg class="i sm"><use href="#x"/></svg></span></div>
+          <div class="spacer"></div>
+          <!-- 나누기 아이콘 두 개는 없앤다. 탭 오른쪽 클릭 메뉴로 옮긴다. 남는 아이콘은 패널 열고 닫기 하나. -->
+          <button class="icon-btn on" id="toggle" title="파일·worktree 패널 (Ctrl+B)"><svg class="i"><use href="#panel"/></svg></button>
+        </div>
+        <div class="panes" id="panes"><div class="term"><span class="dim">╭─────────────────────────────────────────────╮</span>
+<span class="dim">│</span> <span class="b">✻</span> <span class="w">Welcome to Claude Code!</span>                    <span class="dim">│</span>
+<span class="dim">│</span>   cwd: <span class="w">C:\git\pitwall</span>                        <span class="dim">│</span>
+<span class="dim">╰─────────────────────────────────────────────╯</span>
+
+<span class="w">&gt; 사이드바 hover 버그 고쳐줘</span>
+
+<span class="g">●</span> Read(app/lib/ui/sidebar.dart)
+  <span class="dim">⎿  Read 640 lines</span>
+
+<span class="g">●</span> Update(app/lib/ui/sidebar.dart)
+  <span class="dim">⎿  Updated with 7 additions and 1 removal</span>
+
+<span class="b">✻</span> Thinking… <span class="dim">(12s · esc to interrupt)</span>
+</div></div>
+        <div class="foot">시작<b>14:02</b>작업 위치<b>C:\git\pitwall</b>브랜치<b>main</b></div>
+      </section>
+
+      <!-- 오른쪽: 새 패널 -->
+      <div style="display:flex">
+        <aside class="rp" id="rp">
+          <div class="rp-head">
+            <div class="seg">
+              <button id="tFiles" class="on" onclick="tab('files')"><svg class="i xs"><use href="#files"/></svg>파일</button>
+              <button id="tWt" onclick="tab('wt')"><svg class="i xs"><use href="#tree"/></svg>worktree <span class="n">3</span></button>
+            </div>
+            <div class="spacer"></div>
+            <button class="icon-btn xs" title="새로고침"><svg class="i sm"><use href="#refresh"/></svg></button>
+            <button class="icon-btn xs" title="패널 접기" onclick="panel(false)"><svg class="i sm"><use href="#x"/></svg></button>
+          </div>
+
+          <!-- 파일 -->
+          <div class="rp-scroll" id="pFiles">
+            <div class="wt-pick"><svg class="i sm" style="color:var(--muted)"><use href="#branch"/></svg><span class="mono">main</span><small>지금 탭의 worktree</small></div>
+            <div class="subhead">변경 <span style="color:var(--warn)">3</span></div>
+            <div class="f mod" style="padding-left:8px"><span class="chg M">M</span><svg class="i xs"><use href="#file"/></svg><span class="nm">sidebar.dart</span><small style="color:var(--faint);font-size:11px">app/lib/ui</small></div>
+            <div class="f mod" style="padding-left:8px"><span class="chg M">M</span><svg class="i xs"><use href="#file"/></svg><span class="nm">sidebar_test.dart</span><small style="color:var(--faint);font-size:11px">app/test/ui</small></div>
+            <div class="f add" style="padding-left:8px"><span class="chg A">A</span><svg class="i xs"><use href="#file"/></svg><span class="nm">worktree-tab.html</span><small style="color:var(--faint);font-size:11px">docs/mockups</small></div>
+            <div class="subhead">전체</div>
+            <div class="f dir" style="padding-left:8px"><svg class="i xs fold" style="transform:rotate(90deg)"><use href="#chev"/></svg><svg class="i xs"><use href="#folder"/></svg><span class="nm">app</span><i class="pip"></i></div>
+            <div class="f dir" style="padding-left:22px"><svg class="i xs fold" style="transform:rotate(90deg)"><use href="#chev"/></svg><svg class="i xs"><use href="#folder"/></svg><span class="nm">lib</span><i class="pip"></i></div>
+            <div class="f dir" style="padding-left:36px"><svg class="i xs fold"><use href="#chev"/></svg><svg class="i xs"><use href="#folder"/></svg><span class="nm">api</span></div>
+            <div class="f dir" style="padding-left:36px"><svg class="i xs fold"><use href="#chev"/></svg><svg class="i xs"><use href="#folder"/></svg><span class="nm">i18n</span></div>
+            <div class="f dir" style="padding-left:36px"><svg class="i xs fold" style="transform:rotate(90deg)"><use href="#chev"/></svg><svg class="i xs"><use href="#folder"/></svg><span class="nm">ui</span><i class="pip"></i></div>
+            <div class="f" style="padding-left:64px"><svg class="i xs"><use href="#file"/></svg><span class="nm">board_view.dart</span></div>
+            <div class="f" style="padding-left:64px"><svg class="i xs"><use href="#file"/></svg><span class="nm">focus_screen.dart</span></div>
+            <div class="f mod on" style="padding-left:64px"><svg class="i xs"><use href="#file"/></svg><span class="nm">sidebar.dart</span><span class="chg M">M</span></div>
+            <div class="f" style="padding-left:64px"><svg class="i xs"><use href="#file"/></svg><span class="nm">terminal_pane.dart</span></div>
+            <div class="f dir" style="padding-left:22px"><svg class="i xs fold"><use href="#chev"/></svg><svg class="i xs"><use href="#folder"/></svg><span class="nm">test</span><i class="pip"></i></div>
+            <div class="f dir" style="padding-left:8px"><svg class="i xs fold"><use href="#chev"/></svg><svg class="i xs"><use href="#folder"/></svg><span class="nm">crates</span></div>
+            <div class="f dir" style="padding-left:8px"><svg class="i xs fold"><use href="#chev"/></svg><svg class="i xs"><use href="#folder"/></svg><span class="nm">docs</span><i class="pip"></i></div>
+            <div class="f dir" style="padding-left:8px"><svg class="i xs fold"><use href="#chev"/></svg><svg class="i xs"><use href="#folder"/></svg><span class="nm">web</span></div>
+            <div class="f" style="padding-left:22px"><svg class="i xs"><use href="#file"/></svg><span class="nm">CLAUDE.md</span></div>
+            <div class="f" style="padding-left:22px"><svg class="i xs"><use href="#file"/></svg><span class="nm">Cargo.toml</span></div>
+          </div>
+
+          <!-- worktree -->
+          <div class="rp-scroll" id="pWt" style="display:none">
+            <div style="padding:2px 4px 8px"><button class="btn primary sm" style="width:100%;justify-content:center" onclick="dialog(true)"><svg class="i sm"><use href="#plus"/></svg>새 worktree</button></div>
+            <div class="wt cur">
+              <div class="wt-top"><svg class="i sm" style="color:var(--brand)"><use href="#branch"/></svg><span class="br">main</span><span class="tag">메인 폴더</span></div>
+              <div class="wt-path">C:\git\pitwall</div>
+              <div class="wt-meta"><span><i class="dot run"></i>작업 중 1</span><span style="color:var(--warn)">변경 3</span></div>
+            </div>
+            <div class="wt">
+              <div class="wt-top"><svg class="i sm" style="color:var(--muted)"><use href="#branch"/></svg><span class="br">feat/login</span></div>
+              <div class="wt-path">C:\git\pitwall-login</div>
+              <div class="wt-meta"><span><i class="dot hot"></i>승인 대기 1</span><span>변경 없음</span></div>
+            </div>
+            <div class="wt">
+              <div class="wt-top"><svg class="i sm" style="color:var(--muted)"><use href="#branch"/></svg><span class="br">feat/app-footer-perf</span></div>
+              <div class="wt-path">C:\git\pitwall-perf</div>
+              <div class="wt-meta"><span><i class="dot off"></i>세션 없음</span><span style="color:var(--warn)">변경 5</span></div>
+              <div class="wt-acts"><button class="btn ghost sm"><svg class="i sm"><use href="#play"/></svg>여기서 세션 시작</button><button class="btn ghost sm"><svg class="i sm"><use href="#files"/></svg>파일 보기</button></div>
+            </div>
+          </div>
+        </aside>
+        <!-- 접었을 때 남는 얇은 줄 -->
+        <div class="rail" id="rail">
+          <button class="icon-btn" title="파일" onclick="panel(true);tab('files')"><svg class="i"><use href="#files"/></svg></button>
+          <button class="icon-btn" title="worktree" onclick="panel(true);tab('wt')"><svg class="i"><use href="#tree"/></svg></button>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<!-- 새 worktree: 지금 앱의 새 세션 창을 그대로 쓴다 -->
+<div class="scrim" id="scrim">
+  <div class="modal">
+    <div class="m-head">새 worktree로 세션 시작 <button class="icon-btn" onclick="dialog(false)"><svg class="i"><use href="#x"/></svg></button></div>
+    <div class="m-body">
+      <div class="field"><label>프로젝트</label><div class="fixed"><svg class="i sm"><use href="#folder"/></svg>pitwall<small>패널의 프로젝트로 고정</small></div></div>
+      <div class="field"><label>브랜치</label><div class="input mono">session-20261201-153012</div><div class="hint">수정할 수 있습니다. worktree는 프로젝트 옆 폴더에 만들어집니다.</div></div>
+      <div class="field"><label>첫 지시 (선택)</label><div class="input area">Claude가 무엇부터 시작할까요?</div></div>
+      <div class="field"><label>실행될 명령</label><div class="preview mono"><span class="dim">git -C "C:\git\pitwall" worktree add</span> "C:\git\pitwall-session-20261201-153012" <span class="dim">-b</span> session-…
+cd "C:\git\pitwall-session-20261201-153012"
+claude</div></div>
+    </div>
+    <div class="m-foot"><button class="btn ghost" onclick="dialog(false)">취소</button><button class="btn primary" onclick="dialog(false)">세션 시작</button></div>
+  </div>
+</div>
+
+<div class="ctx" id="ctx">
+  <div class="lbl" id="ctxName">main</div>
+  <button onclick="split('h')"><svg class="i sm"><use href="#split"/></svg>오른쪽으로 나누기<span class="kbd k">Ctrl+\</span></button>
+  <button onclick="split('v')"><svg class="i sm"><use href="#splitd"/></svg>아래로 나누기<span class="kbd k">Ctrl+Shift+\</span></button>
+  <hr>
+  <button onclick="ctx(false);panel(true);tab('files')"><svg class="i sm"><use href="#files"/></svg>이 worktree 파일 보기</button>
+  <button onclick="ctx(false)"><svg class="i sm"><use href="#copy2"/></svg>작업 위치 경로 복사</button>
+  <hr>
+  <button class="danger" onclick="ctx(false)"><svg class="i sm"><use href="#x"/></svg>세션 중지하고 탭 닫기</button>
+</div>
+
+<div class="note" id="n5" data-n="5" style="top:96px;left:560px;display:none">탭을 오른쪽 클릭하면 나오는 메뉴. 나누기는 여기로 옮기고 단축키를 새로 둔다(아이콘 없이도 찾을 수 있게 메뉴에 단축키를 같이 적는다). 키보드로는 탭에 포커스를 두고 Shift+F10이나 메뉴 키로 같은 메뉴를 연다.</div>
+<div class="note" id="n6" data-n="6" style="top:96px;left:560px;display:none">나누면 지금처럼 새 칸에 "세션 고르기"가 뜬다. 분할 동작 자체는 그대로이고, 들어가는 입구만 바뀐다.</div>
+<div class="note" id="n1" data-n="1" style="top:96px;right:316px">새로 넣는 오른쪽 패널. 탭 줄 오른쪽 끝 버튼(Ctrl+B)으로 열고 닫는다. 왼쪽 프로젝트 목록과 가운데 터미널은 지금 그대로.</div>
+<div class="note" id="n2" data-n="2" style="top:150px;right:316px">파일: 지금 탭 세션의 worktree 파일 트리. 위에 git 변경 파일을 따로 모으고, 바뀐 파일이 든 폴더에 점. 누르면 가운데에 읽기 전용 파일 탭으로 연다.</div>
+<div class="note" id="n3" data-n="3" style="top:150px;right:316px;display:none">worktree: 이 프로젝트의 worktree 카드. 브랜치·경로·세션 상태·변경 수. 세션이 없는 worktree에는 [여기서 세션 시작]. 맨 위 [새 worktree]는 지금 있는 새 세션 창을 연다.</div>
+<div class="note" id="n4" data-n="4" style="top:96px;right:52px;display:none">접으면 아이콘 두 개만 남은 얇은 줄. 누르면 그 탭으로 다시 펼친다. 접힘 상태는 기억한다.</div>
+
+<div class="steps">
+  <b>보기</b>
+  <button data-s="files" class="on" onclick="go('files')">① 파일</button>
+  <button data-s="wt" onclick="go('wt')">② worktree</button>
+  <button data-s="closed" onclick="go('closed')">③ 접힘</button>
+  <button data-s="new" onclick="go('new')">④ 새 worktree 창</button>
+  <button data-s="ctx" onclick="go('ctx')">⑤ 탭 오른쪽 클릭</button>
+  <button data-s="split" onclick="go('split')">⑥ 나눈 뒤</button>
+  <b>테마</b>
+  <button onclick="document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'">전환</button>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+function mark(s) {
+  document.querySelectorAll('.steps button[data-s]').forEach((b) => b.classList.toggle('on', b.dataset.s === s));
+  $('n1').style.display = s === 'files' ? '' : 'none';
+  $('n2').style.display = s === 'files' ? '' : 'none';
+  $('n3').style.display = s === 'wt' ? '' : 'none';
+  $('n4').style.display = s === 'closed' ? '' : 'none';
+  $('n5').style.display = s === 'ctx' ? '' : 'none';
+  $('n6').style.display = s === 'split' ? '' : 'none';
+  if (s === 'files') { $('n2').style.top = '210px'; }
+}
+function tab(k) {
+  $('tFiles').classList.toggle('on', k === 'files');
+  $('tWt').classList.toggle('on', k === 'wt');
+  $('pFiles').style.display = k === 'files' ? '' : 'none';
+  $('pWt').style.display = k === 'wt' ? '' : 'none';
+  mark(k);
+}
+function panel(open) {
+  $('rp').classList.toggle('closed', !open);
+  $('rail').classList.toggle('on', !open);
+  $('toggle').classList.toggle('on', open);
+  if (!open) mark('closed');
+}
+function dialog(on) { $('scrim').classList.toggle('on', on); if (on) mark('new'); else mark('wt'); }
+function ctx(on, x, y, name) {
+  const m = $('ctx');
+  if (on) {
+    $('ctxName').textContent = name;
+    m.style.left = x + 'px';
+    m.style.top = y + 'px';
+    mark('ctx');
+  }
+  m.classList.toggle('on', on);
+}
+function unsplit() {
+  const p = $('panes');
+  p.classList.remove('v');
+  p.querySelector('.pane2')?.remove();
+}
+function split(axis) {
+  ctx(false);
+  unsplit();
+  const p = $('panes');
+  p.classList.toggle('v', axis === 'v');
+  p.insertAdjacentHTML('beforeend',
+    '<div class="pane2"><div class="ph">세션 고르기<span class="spacer"></span><button class="icon-btn xs" onclick="unsplit();mark(\'files\')"><svg class="i sm"><use href="#x"/></svg></button></div>' +
+    '<div class="pick"><div class="h">이 칸에 열 같은 프로젝트 세션을 고르세요.</div>' +
+    '<div class="row"><i class="dot hot"></i><span class="mono">feat/login</span><small>승인 대기</small></div>' +
+    '<div class="row"><i class="dot run"></i><span class="mono">main</span><small>열려 있음</small></div>' +
+    '<div style="height:8px"></div><button class="btn ghost sm" style="align-self:flex-start"><svg class="i sm"><use href="#play"/></svg>바로 시작 (메인 폴더)</button>' +
+    '<button class="btn ghost sm" style="align-self:flex-start;margin-top:4px"><svg class="i sm"><use href="#branch"/></svg>새 worktree로…</button></div></div>');
+  mark('split');
+}
+document.querySelectorAll('.fx-tab').forEach((t) => t.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  ctx(true, e.clientX, e.clientY, t.querySelector('.mono').textContent);
+}));
+document.addEventListener('click', (e) => { if (!e.target.closest('.ctx') && !e.target.closest('.steps')) ctx(false); });
+function go(s) {
+  dialog(false);
+  ctx(false);
+  if (s === 'ctx') {
+    const r = document.querySelector('.fx-tab.on').getBoundingClientRect();
+    ctx(true, r.left + 30, r.bottom + 4, 'main');
+    return;
+  }
+  if (s === 'split') { split('h'); return; }
+  unsplit();
+  if (s === 'closed') { panel(false); return; }
+  panel(true);
+  if (s === 'new') { tab('wt'); dialog(true); return; }
+  tab(s);
+}
+$('toggle').addEventListener('click', () => panel($('rp').classList.contains('closed')));
+go('files');
+</script>
+</body>
+</html>
