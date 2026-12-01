@@ -480,12 +480,12 @@ fn busy() -> Response {
     )
 }
 
-fn check_days(days: u32) -> Result<u32, Response> {
-    if maintenance::ALLOWED_DAYS.contains(&days) {
-        Ok(days)
-    } else {
-        Err(error(StatusCode::BAD_REQUEST, "days must be 7, 14 or 30"))
-    }
+fn days_ok(days: u32) -> bool {
+    maintenance::ALLOWED_DAYS.contains(&days)
+}
+
+fn bad_days() -> Response {
+    error(StatusCode::BAD_REQUEST, "days must be 7, 14 or 30")
 }
 
 fn disk_roots(st: &AppState) -> maintenance::DiskRoots {
@@ -512,10 +512,10 @@ pub struct DiskQuery {
 }
 
 pub async fn disk_scan(State(st): State<AppState>, Query(q): Query<DiskQuery>) -> Response {
-    let days = match check_days(q.days.unwrap_or(7)) {
-        Ok(d) => d,
-        Err(r) => return r,
-    };
+    let days = q.days.unwrap_or(7);
+    if !days_ok(days) {
+        return bad_days();
+    }
     let Some(guard) = BusyGuard::take(&st.maintenance_busy) else {
         return busy();
     };
@@ -539,10 +539,10 @@ pub struct DiskClean {
 }
 
 pub async fn disk_clean(State(st): State<AppState>, Json(body): Json<DiskClean>) -> Response {
-    let days = match check_days(body.days) {
-        Ok(d) => d,
-        Err(r) => return r,
-    };
+    let days = body.days;
+    if !days_ok(days) {
+        return bad_days();
+    }
     let Some(guard) = BusyGuard::take(&st.maintenance_busy) else {
         return busy();
     };
