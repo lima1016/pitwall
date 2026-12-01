@@ -142,6 +142,9 @@ abstract class Strings {
   String filesLoadFailed(String m);
   String get filesTruncated;
   String get filesEmpty;
+  String get filesSearchHint;
+  String get filesSearchClear;
+  String get filesNoMatch;
   String get fileMention;
   String get fileMentionWaiting;
   String get fileMentionStarting;
@@ -387,6 +390,7 @@ abstract class Strings {
   String petBubbleMixed(int n);
   String get petBubbleOpenHint;
   String get petTitle;
+  String get petQuickOpen;
   String get petEnabled;
   String get petEnabledHint;
   String get petPosition;
@@ -461,13 +465,11 @@ abstract class Strings {
   // 설정 창
   String get settingsTitle;
   String get settingsGeneral;
-  String get settingsPet;
   String get settingsNotify;
   String get settingsServer;
   String get settingsAccounts;
   String get settingsThemeHint;
   String get settingsLanguageHint;
-  String get settingsPetUnavailable;
   String get settingsNotifyPermission;
   String get settingsNotifyInput;
   String get settingsNotifyDone;
@@ -520,6 +522,14 @@ abstract class Strings {
   String get accJiraServerPat;
   String get accTokenStored;
   String accCheckMessage(AccountCheck c);
+  String get settingsGeneralDesc;
+  String get settingsNotifyDesc;
+  String get settingsServerDesc;
+  String get settingsAccountsDesc;
+  String get settingsGroupAppearance;
+  String get settingsGroupUpdate;
+  String get settingsGroupNotify;
+  String get settingsGroupServer;
   // 앱 안 업데이트 (DESIGN.md M6.6)
   String get updateCurrent;
   String get updateAuto;

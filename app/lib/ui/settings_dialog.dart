@@ -1,5 +1,7 @@
 // 설정 창 (DESIGN.md 8.1 "M6.0 UI 개편" 설정 창). 상단 바 ⚙에서 연다.
-// 왼쪽 목록 [일반] [펫] [알림] [서버] [연결된 계정], 오른쪽 내용. 바꾸면 바로 적용·저장된다.
+// 왼쪽 목록 [일반] [알림] [서버] [연결된 계정], 오른쪽 내용(칸 제목·설명 + 묶음 카드).
+// 바꾸면 바로 적용·저장된다. 모양은 8.1 "설정 창 개편".
+// 펫 설정은 여기 없고 사이드바 아래쪽 줄의 펫 빠른 패널에 있다 (8.1 "펫 (앱)" 빠른 패널, #30).
 // 알림은 config.toml을 읽기만 한다(앱에는 쓰기가 없다). 연결된 계정은 accounts_section.dart (M6.5).
 
 import 'dart:io';
@@ -10,8 +12,6 @@ import '../api/client.dart' show ServerHealth;
 import '../i18n/strings.dart';
 import '../notify/notify_prefs.dart';
 import '../notify/notify_rules.dart' show NotifyPrefs;
-import '../pet/pet_controller.dart';
-import '../pet/pet_menu.dart';
 import '../server/supervisor.dart';
 import '../settings/app_settings.dart';
 import '../state/board_controller.dart';
@@ -24,14 +24,13 @@ import 'common.dart';
 import 'hooks_connect.dart';
 import 'update_dialog.dart';
 
-enum SettingsSection { general, pet, notify, server, accounts }
+enum SettingsSection { general, notify, server, accounts }
 
 Future<void> showSettingsDialog(
   BuildContext context, {
   required BoardController controller,
   required ThemeController theme,
   LanguageController? language,
-  PetController? pet,
   ServerSupervisor? supervisor,
   UpdateController? update,
   File? notifyFile,
@@ -41,7 +40,6 @@ Future<void> showSettingsDialog(
     controller: controller,
     theme: theme,
     language: language,
-    pet: pet,
     supervisor: supervisor,
     update: update,
     notifyFile: notifyFile ?? configFile(Platform.environment),
@@ -54,7 +52,6 @@ class SettingsDialog extends StatefulWidget {
     required this.controller,
     required this.theme,
     this.language,
-    this.pet,
     this.supervisor,
     this.update,
     this.notifyFile,
@@ -64,9 +61,6 @@ class SettingsDialog extends StatefulWidget {
 
   /// 없으면(테스트 셸) 언어 줄이 없다.
   final LanguageController? language;
-
-  /// 없으면 펫 칸에 "펫을 쓸 수 없습니다".
-  final PetController? pet;
 
   /// 없으면 "이 앱이 띄운 서버"는 아니요.
   final ServerSupervisor? supervisor;
@@ -87,7 +81,6 @@ class _SettingsDialogState extends State<SettingsDialog> {
 
   String _label(SettingsSection s) => switch (s) {
     SettingsSection.general => L.settingsGeneral,
-    SettingsSection.pet => L.settingsPet,
     SettingsSection.notify => L.settingsNotify,
     SettingsSection.server => L.settingsServer,
     SettingsSection.accounts => L.settingsAccounts,
@@ -95,10 +88,16 @@ class _SettingsDialogState extends State<SettingsDialog> {
 
   IconData _icon(SettingsSection s) => switch (s) {
     SettingsSection.general => Icons.tune,
-    SettingsSection.pet => Icons.pets_outlined,
     SettingsSection.notify => Icons.notifications_none,
     SettingsSection.server => Icons.dns_outlined,
     SettingsSection.accounts => Icons.link,
+  };
+
+  String _desc(SettingsSection s) => switch (s) {
+    SettingsSection.general => L.settingsGeneralDesc,
+    SettingsSection.notify => L.settingsNotifyDesc,
+    SettingsSection.server => L.settingsServerDesc,
+    SettingsSection.accounts => L.settingsAccountsDesc,
   };
 
   void _select(SettingsSection s) => setState(() {
@@ -111,9 +110,9 @@ class _SettingsDialogState extends State<SettingsDialog> {
   Widget build(BuildContext context) {
     final p = context.pal;
     final screen = MediaQuery.sizeOf(context);
-    final width = (screen.width - 32).clamp(280.0, 720.0);
-    final height = (screen.height - 32).clamp(240.0, 500.0);
-    final navWidth = width < 560 ? 132.0 : 160.0;
+    final width = (screen.width - 32).clamp(280.0, 760.0);
+    final height = (screen.height - 32).clamp(240.0, 540.0);
+    final navWidth = width < 560 ? 136.0 : 176.0;
     return Dialog(
       insetPadding: const EdgeInsets.all(16),
       backgroundColor: p.surface,
@@ -131,7 +130,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
             Container(
               key: const ValueKey('settings-nav'),
               width: navWidth,
-              padding: const EdgeInsets.fromLTRB(8, 14, 8, 14),
+              padding: const EdgeInsets.fromLTRB(10, 16, 10, 14),
               decoration: BoxDecoration(
                 color: p.panel,
                 border: Border(right: BorderSide(color: p.line)),
@@ -139,12 +138,31 @@ class _SettingsDialogState extends State<SettingsDialog> {
               child: ListView(
                 children: [
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(8, 2, 8, 10),
-                    child: Text(L.settingsTitle, style: F.text(size: 13, weight: 590, color: p.fg)),
+                    padding: const EdgeInsets.fromLTRB(8, 0, 8, 14),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 22,
+                          height: 22,
+                          decoration: BoxDecoration(color: p.runBg, borderRadius: BorderRadius.circular(R.sm)),
+                          child: Icon(Icons.settings_outlined, size: 14, color: p.brand),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            L.settingsTitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: F.text(size: 14, weight: 590, color: p.fg),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                   for (final s in SettingsSection.values)
                     _NavItem(
                       key: ValueKey('settings-nav-${s.name}'),
+                      id: s.name,
                       label: _label(s),
                       icon: _icon(s),
                       selected: s == _section,
@@ -158,7 +176,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                 children: [
                   Positioned.fill(
                     child: SingleChildScrollView(
-                      padding: const EdgeInsets.fromLTRB(24, 22, 24, 22),
+                      padding: const EdgeInsets.fromLTRB(28, 24, 28, 28),
                       child: _body(context),
                     ),
                   ),
@@ -181,10 +199,9 @@ class _SettingsDialogState extends State<SettingsDialog> {
   }
 
   Widget _body(BuildContext context) {
-    final title = _SectionTitle(_label(_section));
+    final title = _SectionTitle(_label(_section), _desc(_section));
     final content = switch (_section) {
       SettingsSection.general => _general(),
-      SettingsSection.pet => _pet(),
       SettingsSection.notify => _notify(),
       SettingsSection.server => _server(),
       SettingsSection.accounts => _accounts(),
@@ -200,40 +217,57 @@ class _SettingsDialogState extends State<SettingsDialog> {
       builder: (context, _) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _SettingRow(
-            first: true,
-            title: L.themeLabel,
-            hint: L.settingsThemeHint,
-            control: Segmented<ThemeChoice>(
-              keyPrefix: 'theme',
-              semanticPrefix: L.themeLabel,
-              value: widget.theme.choice,
-              onChanged: widget.theme.setChoice,
-              options: [
-                SegmentOption(ThemeChoice.system, L.themeSystem, id: 'system'),
-                SegmentOption(ThemeChoice.light, L.themeLight, id: 'light'),
-                SegmentOption(ThemeChoice.dark, L.themeDark, id: 'dark'),
-              ],
-            ),
-          ),
-          if (lang != null)
-            _SettingRow(
-              title: L.languageLabel,
-              hint: L.settingsLanguageHint,
-              control: Segmented<LanguageChoice>(
-                keyPrefix: 'language',
-                semanticPrefix: L.languageLabel,
-                value: lang.choice,
-                onChanged: lang.setChoice,
-                options: [
-                  SegmentOption(LanguageChoice.system, L.languageSystem, id: LanguageChoice.system.wire),
-                  SegmentOption(LanguageChoice.ko, L.languageKo, id: LanguageChoice.ko.wire),
-                  SegmentOption(LanguageChoice.en, L.languageEn, id: LanguageChoice.en.wire),
-                ],
+          _SettingGroup(
+            key: const ValueKey('settings-group-appearance'),
+            title: L.settingsGroupAppearance,
+            children: [
+              _SettingRow(
+                first: true,
+                icon: Icons.contrast,
+                title: L.themeLabel,
+                hint: L.settingsThemeHint,
+                control: Segmented<ThemeChoice>(
+                  keyPrefix: 'theme',
+                  semanticPrefix: L.themeLabel,
+                  value: widget.theme.choice,
+                  onChanged: widget.theme.setChoice,
+                  options: [
+                    SegmentOption(ThemeChoice.system, L.themeSystem, id: 'system'),
+                    SegmentOption(ThemeChoice.light, L.themeLight, id: 'light'),
+                    SegmentOption(ThemeChoice.dark, L.themeDark, id: 'dark'),
+                  ],
+                ),
               ),
+              if (lang != null)
+                _SettingRow(
+                  icon: Icons.translate,
+                  title: L.languageLabel,
+                  hint: L.settingsLanguageHint,
+                  control: Segmented<LanguageChoice>(
+                    keyPrefix: 'language',
+                    semanticPrefix: L.languageLabel,
+                    value: lang.choice,
+                    onChanged: lang.setChoice,
+                    options: [
+                      SegmentOption(LanguageChoice.system, L.languageSystem, id: LanguageChoice.system.wire),
+                      SegmentOption(LanguageChoice.ko, L.languageKo, id: LanguageChoice.ko.wire),
+                      SegmentOption(LanguageChoice.en, L.languageEn, id: LanguageChoice.en.wire),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+          _SettingGroup(
+            key: const ValueKey('settings-group-claude'),
+            title: L.settingsClaude,
+            children: [HooksSettingsSection(controller: widget.controller)],
+          ),
+          if (update != null)
+            _SettingGroup(
+              key: const ValueKey('settings-group-update'),
+              title: L.settingsGroupUpdate,
+              children: _update(update),
             ),
-          HooksSettingsSection(controller: widget.controller),
-          if (update != null) ..._update(update),
         ],
       ),
     );
@@ -271,8 +305,14 @@ class _SettingsDialogState extends State<SettingsDialog> {
     }
     final checking = u.phase == UpdatePhase.checking;
     return [
-      _SettingRow(title: L.updateCurrent, control: _ReadOnlyValue(appVersion, mono: true)),
       _SettingRow(
+        first: true,
+        icon: Icons.info_outline,
+        title: L.updateCurrent,
+        control: _ReadOnlyValue(appVersion, mono: true),
+      ),
+      _SettingRow(
+        icon: Icons.autorenew,
         title: L.updateAuto,
         hint: L.updateAutoHint,
         control: Segmented<bool>(
@@ -288,6 +328,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
       ),
       _SettingRow(
         key: const ValueKey('update-status'),
+        icon: Icons.system_update_alt,
         title: status,
         hint: hint,
         control: available != null || preparing
@@ -306,6 +347,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
       if (u.canInstall)
         _SettingRow(
           key: const ValueKey('update-zip'),
+          icon: Icons.folder_zip_outlined,
           title: L.updateZipTitle,
           hint: L.updateZipHint,
           control: PwButton(
@@ -318,18 +360,13 @@ class _SettingsDialogState extends State<SettingsDialog> {
     ];
   }
 
-  Widget _pet() {
-    final pet = widget.pet;
-    if (pet == null) return _Muted(L.settingsPetUnavailable);
-    return PetSettingsPane(pet: pet);
-  }
-
   Widget _notify() {
     final file = widget.notifyFile;
     final NotifyPrefs prefs = readNotifyPrefs(file);
-    Widget row(String key, String title, bool on, {bool first = false}) => _SettingRow(
+    Widget row(String key, IconData icon, String title, bool on, {bool first = false}) => _SettingRow(
       key: ValueKey('notify-$key'),
       first: first,
+      icon: icon,
       title: title,
       control: _ReadOnlyValue(on ? L.settingsOn : L.settingsOff, on: on),
     );
@@ -337,10 +374,15 @@ class _SettingsDialogState extends State<SettingsDialog> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        row('needs_permission', L.settingsNotifyPermission, prefs.needsPermission, first: true),
-        row('needs_input', L.settingsNotifyInput, prefs.needsInput),
-        row('done', L.settingsNotifyDone, prefs.done),
-        const SizedBox(height: S.s3),
+        _SettingGroup(
+          key: const ValueKey('settings-group-notify'),
+          title: L.settingsGroupNotify,
+          children: [
+            row('needs_permission', Icons.shield_outlined, L.settingsNotifyPermission, prefs.needsPermission, first: true),
+            row('needs_input', Icons.chat_bubble_outline, L.settingsNotifyInput, prefs.needsInput),
+            row('done', Icons.check_circle_outline, L.settingsNotifyDone, prefs.done),
+          ],
+        ),
         _Muted(L.settingsNotifyHint),
         if (file != null) ...[
           const SizedBox(height: S.s2),
@@ -371,22 +413,34 @@ class _SettingsDialogState extends State<SettingsDialog> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _SettingRow(
-          first: true,
-          title: L.settingsServerAddress,
-          control: _ReadOnlyValue(api == null ? L.settingsNotConnected : '127.0.0.1:${api.port}', mono: api != null),
+        _SettingGroup(
+          key: const ValueKey('settings-group-server'),
+          title: L.settingsGroupServer,
+          children: [
+            _SettingRow(
+              first: true,
+              icon: Icons.lan_outlined,
+              title: L.settingsServerAddress,
+              control: _ReadOnlyValue(api == null ? L.settingsNotConnected : '127.0.0.1:${api.port}', mono: api != null),
+            ),
+            _SettingRow(
+              icon: Icons.sell_outlined,
+              title: L.settingsServerVersion,
+              control: FutureBuilder<ServerHealth>(
+                future: _health,
+                builder: (context, snap) {
+                  final v = snap.data?.version ?? '';
+                  return _ReadOnlyValue(v.isEmpty ? '—' : v, mono: v.isNotEmpty);
+                },
+              ),
+            ),
+            _SettingRow(
+              icon: Icons.rocket_launch_outlined,
+              title: L.settingsServerOwned,
+              control: _ReadOnlyValue(owned ? L.settingsYes : L.settingsNo),
+            ),
+          ],
         ),
-        _SettingRow(
-          title: L.settingsServerVersion,
-          control: FutureBuilder<ServerHealth>(
-            future: _health,
-            builder: (context, snap) {
-              final v = snap.data?.version ?? '';
-              return _ReadOnlyValue(v.isEmpty ? '—' : v, mono: v.isNotEmpty);
-            },
-          ),
-        ),
-        _SettingRow(title: L.settingsServerOwned, control: _ReadOnlyValue(owned ? L.settingsYes : L.settingsNo)),
       ],
     );
   }
@@ -395,15 +449,59 @@ class _SettingsDialogState extends State<SettingsDialog> {
 }
 
 class _SectionTitle extends StatelessWidget {
-  const _SectionTitle(this.text);
+  const _SectionTitle(this.text, this.desc);
   final String text;
+  final String desc;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    // 오른쪽 위 [닫기] 자리를 비워 둔다.
-    padding: const EdgeInsets.only(bottom: 6, right: 28),
-    child: Text(text, style: F.text(size: 15, weight: 590, color: context.pal.fg)),
-  );
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Padding(
+      // 오른쪽 위 [닫기] 자리를 비워 둔다.
+      padding: const EdgeInsets.only(bottom: 20, right: 28),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(text, style: F.text(size: 18, weight: 590, color: p.fg)),
+          const SizedBox(height: 4),
+          Text(desc, style: F.text(size: 12.5, color: p.muted, height: 1.4)),
+        ],
+      ),
+    );
+  }
+}
+
+/// 제목 있는 묶음 카드: 작은 제목 아래 `surface2` 카드, 카드 안 줄 사이는 선.
+class _SettingGroup extends StatelessWidget {
+  const _SettingGroup({super.key, required this.title, required this.children});
+  final String title;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(left: 2, bottom: 8),
+            child: Text(title, style: F.text(size: 12, weight: 590, color: p.fg2)),
+          ),
+          Container(
+            decoration: BoxDecoration(
+              color: p.surface2,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: p.line),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _Muted extends StatelessWidget {
@@ -416,8 +514,16 @@ class _Muted extends StatelessWidget {
 
 /// 설정 한 줄 (목업 `.set`): 왼쪽 이름·설명, 오른쪽 조절. 좁으면 조절이 아래로 내려간다.
 class _SettingRow extends StatelessWidget {
-  const _SettingRow({super.key, required this.title, required this.control, this.hint, this.first = false});
+  const _SettingRow({
+    super.key,
+    required this.title,
+    required this.control,
+    this.hint,
+    this.icon,
+    this.first = false,
+  });
   final String title;
+  final IconData? icon;
   final String? hint;
   final Widget control;
   final bool first;
@@ -425,7 +531,7 @@ class _SettingRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    final label = Column(
+    final text = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -433,8 +539,18 @@ class _SettingRow extends StatelessWidget {
         if (hint != null) ...[const SizedBox(height: 2), Text(hint!, style: F.text(size: 12, color: p.muted))],
       ],
     );
+    final label = icon == null
+        ? text
+        : Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(padding: const EdgeInsets.only(top: 1), child: Icon(icon, size: 16, color: p.muted)),
+              const SizedBox(width: 10),
+              Flexible(child: text),
+            ],
+          );
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 14),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
         border: first ? null : Border(top: BorderSide(color: p.line)),
       ),
@@ -492,7 +608,15 @@ class _ReadOnlyValue extends StatelessWidget {
 }
 
 class _NavItem extends StatelessWidget {
-  const _NavItem({super.key, required this.label, required this.icon, required this.selected, required this.onTap});
+  const _NavItem({
+    super.key,
+    required this.id,
+    required this.label,
+    required this.icon,
+    required this.selected,
+    required this.onTap,
+  });
+  final String id;
   final String label;
   final IconData icon;
   final bool selected;
@@ -509,14 +633,23 @@ class _NavItem extends StatelessWidget {
         child: HoverSurface(
           onTap: onTap,
           color: selected ? p.fillHover : const Color(0x00000000),
-          borderColor: selected ? p.line : null,
-          noBorder: !selected,
+          noBorder: true,
           radius: 7,
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          padding: const EdgeInsets.fromLTRB(0, 7, 8, 7),
           child: Row(
             children: [
-              Icon(icon, size: 14, color: selected ? p.fg : p.faint),
+              // 고른 칸 표시: 왼쪽 brand 막대.
+              selected
+                  ? Container(
+                      key: ValueKey('settings-nav-mark-$id'),
+                      width: 3,
+                      height: 16,
+                      decoration: BoxDecoration(color: p.brand, borderRadius: BorderRadius.circular(2)),
+                    )
+                  : const SizedBox(width: 3),
               const SizedBox(width: 8),
+              Icon(icon, size: 15, color: selected ? p.brand : p.muted),
+              const SizedBox(width: 9),
               Expanded(
                 child: Text(
                   label,
