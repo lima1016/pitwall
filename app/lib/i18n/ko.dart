@@ -905,6 +905,12 @@ class KoStrings extends Strings {
   @override
   String elapsedFor(Duration d) => '${_unit(d)}째';
 
+  // 2026-12-01 UX 다듬기 (DESIGN.md 8.1)
+  @override
+  final codeExpand = '전체 보기';
+  @override
+  final codeCollapse = '접기';
+
   @override
   String status(Status s) => switch (s) {
     Status.starting => '시작 중',

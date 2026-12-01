@@ -931,6 +931,12 @@ class EnStrings extends Strings {
   @override
   String elapsedFor(Duration d) => 'for ${_unit(d)}';
 
+  // 2026-12-01 UX polish (DESIGN.md 8.1)
+  @override
+  final codeExpand = 'Show all';
+  @override
+  final codeCollapse = 'Collapse';
+
   @override
   String status(Status s) => switch (s) {
     Status.starting => 'Starting',

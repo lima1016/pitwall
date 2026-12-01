@@ -145,5 +145,23 @@ void main() {
     await tester.pump();
     expect(c.focusKey, 'obsb2222');
   });
-}
 
+  testWidgets('대기 카드의 긴 명령: [전체 보기]는 카드를 열지 않고 전체 명령을 보인다', (tester) async {
+    final long = 'Bash: ${List.generate(30, (i) => 'step$i').join(' && ')} && git push --force';
+    final c = await pumpApp(
+      tester,
+      sessions: [
+        session(
+          'abcdef1234',
+          status: Status.needsPermission,
+          pending: PermissionPending(requestId: 'r1', toolName: 'Bash', summary: long),
+        ),
+      ],
+    );
+    await tester.tap(find.text(ko.codeExpand));
+    await tester.pump();
+    expect(c.focused, isNull);
+    expect(tester.widget<SelectableText>(find.byKey(const ValueKey('code-full'))).data, long);
+    expect(c.answers, isEmpty);
+  });
+}
