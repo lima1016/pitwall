@@ -384,14 +384,17 @@ class _FocusScreenState extends State<FocusScreen> {
                   children: [
                     Positioned.fill(child: main),
                     // 좁은 창에서 펴면 칸 위에 겹친다 (칸 크기를 줄이지 않는다).
+                    // 그림자는 쓰지 않는다(8.1 테마 토큰). 겹친 층은 왼쪽 lineStrong 선으로 나눈다.
                     if (opened)
                       Positioned(
                         top: 0,
                         bottom: 0,
                         right: 0,
                         child: DecoratedBox(
-                          decoration: const BoxDecoration(
-                            boxShadow: [BoxShadow(color: Color(0x40000000), blurRadius: 16)],
+                          key: const ValueKey('right-panel-overlay'),
+                          position: DecorationPosition.foreground,
+                          decoration: BoxDecoration(
+                            border: Border(left: BorderSide(color: context.pal.lineStrong)),
                           ),
                           child: panel,
                         ),
