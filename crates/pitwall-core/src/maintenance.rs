@@ -270,7 +270,10 @@ fn candidates(
         DiskItemId::ClaudeCache => cache(home, cutoff),
         DiskItemId::ClaudeCheckpoints => checkpoints(home, cutoff, protected),
         DiskItemId::ClaudeTranscripts => transcripts(home, cutoff, protected),
-        DiskItemId::Temp => temp(&roots.temp, cutoff),
+        DiskItemId::Temp if is_safe_temp_root(&roots.temp, paths::home_dir().as_deref()) => {
+            temp(&roots.temp, cutoff)
+        }
+        DiskItemId::Temp => Selection::empty(None),
         DiskItemId::PitwallBackups => backups(home),
     }
 }
@@ -376,6 +379,22 @@ fn session_class(cutoff: Cutoff, kept: bool, modified: Option<SystemTime>) -> Cl
     } else {
         cutoff.class(modified, Class::Protected)
     }
+}
+
+/// `%TEMP%`로 받은 폴더를 정리 대상으로 써도 되는지. 환경 변수가 잘못돼 드라이브 루트·홈·홈 상위나
+/// 보통 폴더를 가리키면 그 아래 오래된 파일을 통째로 지우게 되므로 막는다.
+/// 조건: 루트가 아니고, 홈과 같거나 홈의 상위가 아니고, 마지막 이름에 `temp`나 `tmp`가 든다(대소문자 무시).
+/// macOS의 `/var/folders/…/T`는 이 조건에 맞지 않아 0으로 보인다(앱은 Windows용, 7장).
+pub fn is_safe_temp_root(temp: &Path, home: Option<&Path>) -> bool {
+    let real = paths::normalize(temp);
+    let Some(name) = real.file_name() else {
+        return false;
+    };
+    let name = name.to_string_lossy().to_lowercase();
+    if !(name.contains("temp") || name.contains("tmp")) {
+        return false;
+    }
+    !home.is_some_and(|h| paths::is_within(h, &real))
 }
 
 /// `temp`: 아래의 모든 파일. 기간만 본다. 파일을 지운 뒤 비게 될 수 있는 오래된 하위 폴더도 고른다.
@@ -795,6 +814,54 @@ mod tests {
         for r in &roots {
             assert!(r.is_dir(), "{}", r.display());
         }
+    }
+
+    /// `%TEMP%`가 드라이브 루트·홈·홈 상위이거나 이름에 temp/tmp가 없으면 정리 대상으로 쓰지 않는다.
+    #[test]
+    fn temp_root_must_look_like_a_temp_folder() {
+        let home = Path::new(if cfg!(windows) {
+            r"C:\Users\kim"
+        } else {
+            "/home/kim"
+        });
+        let ok = |p: &str| is_safe_temp_root(Path::new(p), Some(home));
+        if cfg!(windows) {
+            assert!(ok(r"C:\Users\kim\AppData\Local\Temp"));
+            assert!(ok(r"D:\tmp"));
+            assert!(!ok(r"C:\"));
+            assert!(!ok(r"D:\"));
+            assert!(!ok(r"C:\Users"));
+            assert!(!ok(r"C:\Users\kim"));
+            assert!(!ok(r"C:\Users\kim\Documents"));
+            assert!(!ok(r"C:\Windows\System32"));
+        } else {
+            assert!(ok("/tmp"));
+            assert!(ok("/var/tmp"));
+            assert!(!ok("/"));
+            assert!(!ok("/home"));
+            assert!(!ok("/home/kim"));
+            assert!(!ok("/home/kim/Documents"));
+        }
+    }
+
+    #[test]
+    fn unsafe_temp_root_is_not_scanned_or_cleaned() {
+        let base = tempfile::tempdir().unwrap();
+        // 이름에 temp/tmp가 없는 폴더를 %TEMP%로 준다.
+        let docs = base.path().join("Documents");
+        let file = docs.join("report.docx");
+        put(&file, old());
+        let roots = DiskRoots {
+            claude_home: None,
+            temp: docs.clone(),
+        };
+        let items = scan(&roots, 7, &none(), SystemTime::now());
+        let t = row(&items, DiskItemId::Temp);
+        assert!(t.root.is_none());
+        assert_eq!(t.total_files, 0);
+        let report = clean(&roots, &[DiskItemId::Temp], 7, &none(), SystemTime::now());
+        assert_eq!(report.removed_files, 0);
+        assert!(file.exists());
     }
 
     #[test]
