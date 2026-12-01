@@ -830,9 +830,7 @@ class EnStrings extends Strings {
   @override
   final settingsOff = 'Off';
   @override
-  final settingsNotifyHint = 'Change these in config.toml. They apply from the next notification.';
-  @override
-  final settingsNotifyFile = 'Config file';
+  final settingsNotifyHint = 'All on by default. Changes apply from the next notification.';
   @override
   final settingsServerAddress = 'Address';
   @override
@@ -929,7 +927,7 @@ class EnStrings extends Strings {
     AccountCheck.other => 'Could not connect',
   };
   @override
-  final settingsGeneralDesc = 'Appearance, language, Claude Code and updates';
+  final settingsGeneralDesc = 'Theme and language';
   @override
   final settingsNotifyDesc = 'When to show a Windows notification';
   @override
@@ -939,7 +937,15 @@ class EnStrings extends Strings {
   @override
   final settingsGroupAppearance = 'Appearance';
   @override
-  final settingsGroupUpdate = 'Updates';
+  final settingsUpdate = 'Updates';
+  @override
+  final settingsUpdateDesc = 'Your pitwall version and new releases';
+  @override
+  final settingsClaudeDesc = 'The hooks Claude Code uses to report session status to pitwall';
+  @override
+  final settingsGroupHooks = 'Hook connection';
+  @override
+  String settingsVersionFooter(String version) => 'pitwall v$version';
   @override
   final settingsGroupNotify = 'Notify me when';
   @override

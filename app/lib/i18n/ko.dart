@@ -809,9 +809,7 @@ class KoStrings extends Strings {
   @override
   final settingsOff = '끔';
   @override
-  final settingsNotifyHint = 'config.toml에서 바꿉니다. 다음 알림부터 적용됩니다.';
-  @override
-  final settingsNotifyFile = '설정 파일';
+  final settingsNotifyHint = '기본은 모두 켬입니다. 바꾸면 다음 알림부터 적용됩니다.';
   @override
   final settingsServerAddress = '주소';
   @override
@@ -908,7 +906,7 @@ class KoStrings extends Strings {
     AccountCheck.other => '연결하지 못했습니다',
   };
   @override
-  final settingsGeneralDesc = '화면, 언어, Claude Code 연결과 업데이트';
+  final settingsGeneralDesc = '화면 테마와 언어';
   @override
   final settingsNotifyDesc = '어떤 상황에서 Windows 알림을 띄울지';
   @override
@@ -918,7 +916,15 @@ class KoStrings extends Strings {
   @override
   final settingsGroupAppearance = '화면';
   @override
-  final settingsGroupUpdate = '업데이트';
+  final settingsUpdate = '업데이트';
+  @override
+  final settingsUpdateDesc = 'pitwall 버전과 새 버전 확인';
+  @override
+  final settingsClaudeDesc = 'Claude Code가 세션 상태를 pitwall에 알려 주는 hook 연결';
+  @override
+  final settingsGroupHooks = 'hook 연결';
+  @override
+  String settingsVersionFooter(String version) => 'pitwall v$version';
   @override
   final settingsGroupNotify = '알림 받을 상황';
   @override

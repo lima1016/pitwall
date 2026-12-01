@@ -59,6 +59,7 @@ void main() {
       language: language,
       chrome: chrome,
       update: update,
+      settings: settings,
     ),
   );
   unawaited(chrome.init());
@@ -116,6 +117,7 @@ class PitwallApp extends StatelessWidget {
     this.language,
     this.chrome,
     this.update,
+    this.settings,
   });
   final BoardController controller;
 
@@ -137,6 +139,9 @@ class PitwallApp extends StatelessWidget {
 
   /// 앱 안 업데이트 (DESIGN.md M6.6). 없으면(테스트) 업데이트 줄과 알약이 없다.
   final UpdateController? update;
+
+  /// 앱 설정 파일 (설정 창의 알림 켬/끔 저장). 없으면(테스트) 저장하지 않는다.
+  final SettingsStore? settings;
 
   @override
   Widget build(BuildContext context) {
@@ -214,6 +219,7 @@ class PitwallApp extends StatelessWidget {
                       language: language,
                       supervisor: supervisor,
                       update: update,
+                      settings: settings,
                     ),
                   ),
                 ),

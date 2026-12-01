@@ -1,8 +1,8 @@
 // 설정 창 (DESIGN.md 8.1 "M6.0 UI 개편" 설정 창). 상단 바 ⚙에서 연다.
-// 왼쪽 목록 [일반] [알림] [서버] [연결된 계정], 오른쪽 내용(칸 제목·설명 + 묶음 카드).
-// 바꾸면 바로 적용·저장된다. 모양은 8.1 "설정 창 개편".
+// 왼쪽 목록 [일반] [Claude Code] [알림] [서버] [연결된 계정] [업데이트], 오른쪽 내용(칸 제목·설명 + 묶음 카드).
+// 목록 맨 아래에는 늘 앱 버전이 있다. 바꾸면 바로 적용·저장된다. 모양은 8.1 "설정 창 개편", "설정 창 칸 나누기".
 // 펫 설정은 여기 없고 사이드바 아래쪽 줄의 펫 빠른 패널에 있다 (8.1 "펫 (앱)" 빠른 패널, #30).
-// 알림은 config.toml을 읽기만 한다(앱에는 쓰기가 없다). 연결된 계정은 accounts_section.dart (M6.5).
+// 알림 켬/끔은 앱 설정(`app_settings.json`)에 저장한다. config.toml은 읽기만 한다. 연결된 계정은 accounts_section.dart (M6.5).
 
 import 'dart:io';
 
@@ -24,7 +24,7 @@ import 'common.dart';
 import 'hooks_connect.dart';
 import 'update_dialog.dart';
 
-enum SettingsSection { general, notify, server, accounts }
+enum SettingsSection { general, claude, notify, server, accounts, update }
 
 Future<void> showSettingsDialog(
   BuildContext context, {
@@ -34,6 +34,7 @@ Future<void> showSettingsDialog(
   ServerSupervisor? supervisor,
   UpdateController? update,
   File? notifyFile,
+  SettingsStore? settings,
 }) => showDialog<void>(
   context: context,
   builder: (_) => SettingsDialog(
@@ -43,6 +44,7 @@ Future<void> showSettingsDialog(
     supervisor: supervisor,
     update: update,
     notifyFile: notifyFile ?? configFile(Platform.environment),
+    settings: settings,
   ),
 );
 
@@ -55,6 +57,7 @@ class SettingsDialog extends StatefulWidget {
     this.supervisor,
     this.update,
     this.notifyFile,
+    this.settings,
   });
   final BoardController controller;
   final ThemeController theme;
@@ -68,8 +71,11 @@ class SettingsDialog extends StatefulWidget {
   /// 앱 안 업데이트 (DESIGN.md M6.6). 없으면(테스트 셸) 업데이트 줄이 없다.
   final UpdateController? update;
 
-  /// 알림 설정을 읽을 `config.toml`. 없으면 기본값.
+  /// 알림 기본값을 읽을 `config.toml`. 없으면 기본값(켬).
   final File? notifyFile;
+
+  /// 알림 켬/끔을 저장할 앱 설정. 없으면(테스트 셸) 화면에서만 바뀌고 저장하지 않는다.
+  final SettingsStore? settings;
 
   @override
   State<SettingsDialog> createState() => _SettingsDialogState();
@@ -78,26 +84,40 @@ class SettingsDialog extends StatefulWidget {
 class _SettingsDialogState extends State<SettingsDialog> {
   SettingsSection _section = SettingsSection.general;
   Future<ServerHealth>? _health;
+  late final SettingsStore _store = widget.settings ?? SettingsStore(null);
+  late NotifyPrefs _notifyPrefs = effectiveNotifyPrefs(_store, widget.notifyFile);
+
+  /// 업데이트 컨트롤러가 없으면(테스트 셸) 업데이트 칸은 없다.
+  List<SettingsSection> get _sections => [
+    for (final s in SettingsSection.values)
+      if (s != SettingsSection.update || widget.update != null) s,
+  ];
 
   String _label(SettingsSection s) => switch (s) {
     SettingsSection.general => L.settingsGeneral,
+    SettingsSection.claude => L.settingsClaude,
     SettingsSection.notify => L.settingsNotify,
     SettingsSection.server => L.settingsServer,
     SettingsSection.accounts => L.settingsAccounts,
+    SettingsSection.update => L.settingsUpdate,
   };
 
   IconData _icon(SettingsSection s) => switch (s) {
     SettingsSection.general => Icons.tune,
+    SettingsSection.claude => Icons.terminal,
     SettingsSection.notify => Icons.notifications_none,
     SettingsSection.server => Icons.dns_outlined,
     SettingsSection.accounts => Icons.link,
+    SettingsSection.update => Icons.system_update_alt,
   };
 
   String _desc(SettingsSection s) => switch (s) {
     SettingsSection.general => L.settingsGeneralDesc,
+    SettingsSection.claude => L.settingsClaudeDesc,
     SettingsSection.notify => L.settingsNotifyDesc,
     SettingsSection.server => L.settingsServerDesc,
     SettingsSection.accounts => L.settingsAccountsDesc,
+    SettingsSection.update => L.settingsUpdateDesc,
   };
 
   void _select(SettingsSection s) => setState(() {
@@ -135,39 +155,58 @@ class _SettingsDialogState extends State<SettingsDialog> {
                 color: p.panel,
                 border: Border(right: BorderSide(color: p.line)),
               ),
-              child: ListView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(8, 0, 8, 14),
-                    child: Row(
+                  Expanded(
+                    child: ListView(
                       children: [
-                        Container(
-                          width: 22,
-                          height: 22,
-                          decoration: BoxDecoration(color: p.runBg, borderRadius: BorderRadius.circular(R.sm)),
-                          child: Icon(Icons.settings_outlined, size: 14, color: p.brand),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            L.settingsTitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: F.text(size: 14, weight: 590, color: p.fg),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(8, 0, 8, 14),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 22,
+                                height: 22,
+                                decoration: BoxDecoration(color: p.runBg, borderRadius: BorderRadius.circular(R.sm)),
+                                child: Icon(Icons.settings_outlined, size: 14, color: p.brand),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  L.settingsTitle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: F.text(size: 14, weight: 590, color: p.fg),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
+                        for (final s in _sections)
+                          _NavItem(
+                            key: ValueKey('settings-nav-${s.name}'),
+                            id: s.name,
+                            label: _label(s),
+                            icon: _icon(s),
+                            selected: s == _section,
+                            onTap: () => _select(s),
+                            // 새 버전이 있으면 "업데이트" 옆에 점.
+                            dot: s == SettingsSection.update ? _updateDot() : null,
+                          ),
                       ],
                     ),
                   ),
-                  for (final s in SettingsSection.values)
-                    _NavItem(
-                      key: ValueKey('settings-nav-${s.name}'),
-                      id: s.name,
-                      label: _label(s),
-                      icon: _icon(s),
-                      selected: s == _section,
-                      onTap: () => _select(s),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+                    child: Text(
+                      L.settingsVersionFooter(appVersion),
+                      key: const ValueKey('settings-nav-version'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: F.code(size: 11, color: p.faint),
                     ),
+                  ),
                 ],
               ),
             ),
@@ -202,18 +241,19 @@ class _SettingsDialogState extends State<SettingsDialog> {
     final title = _SectionTitle(_label(_section), _desc(_section));
     final content = switch (_section) {
       SettingsSection.general => _general(),
+      SettingsSection.claude => _claude(),
       SettingsSection.notify => _notify(),
       SettingsSection.server => _server(),
       SettingsSection.accounts => _accounts(),
+      SettingsSection.update => _updateSection(widget.update!),
     };
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [title, content]);
   }
 
   Widget _general() {
     final lang = widget.language;
-    final update = widget.update;
     return ListenableBuilder(
-      listenable: Listenable.merge([widget.theme, ?lang, ?update]),
+      listenable: Listenable.merge([widget.theme, ?lang]),
       builder: (context, _) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -257,120 +297,229 @@ class _SettingsDialogState extends State<SettingsDialog> {
                 ),
             ],
           ),
-          _SettingGroup(
-            key: const ValueKey('settings-group-claude'),
-            title: L.settingsClaude,
-            children: [HooksSettingsSection(controller: widget.controller)],
-          ),
-          if (update != null)
-            _SettingGroup(
-              key: const ValueKey('settings-group-update'),
-              title: L.settingsGroupUpdate,
-              children: _update(update),
-            ),
         ],
       ),
     );
   }
 
-  /// "업데이트" 줄들 (DESIGN.md M6.6 "화면", M6.8): 현재 버전, 자동 확인 켬/끔, 상태 + [지금 확인]/[업데이트],
-  /// zip 파일로 설치. 준비 중이면 진행률, 준비가 실패했거나 지난 업데이트가 끝나지 않았으면 그 이유를 보인다.
-  List<Widget> _update(UpdateController u) {
-    final available = u.available;
-    final preparing = u.phase == UpdatePhase.preparing;
-    final error = u.installError;
-    final notFinished = u.recovered is UpdateNotFinished;
-    final progress = u.progress;
-    final status = error != null
-        ? L.updateInstallFailed(updateFailText(error))
-        : switch (u.phase) {
-            UpdatePhase.idle => notFinished ? L.updateNotFinished : L.updateNotChecked,
-            UpdatePhase.checking => L.updateChecking,
-            UpdatePhase.upToDate => L.updateLatest,
-            UpdatePhase.available => L.updateAvailable(available!.tag),
-            UpdatePhase.preparing =>
-              progress == null ? L.updatePreparing : L.updateDownloading((progress * 100).round()),
-            UpdatePhase.failed => L.updateFailed,
-          };
-    final String? hint;
-    if (available != null && !u.canInstall) {
-      hint = L.updateNotInstallable;
-    } else if (error == UpdateFailReason.download) {
-      hint = L.updateFailZipHint;
-    } else if (notFinished && u.phase == UpdatePhase.idle) {
-      final r = u.recovered;
-      hint = r is UpdateNotFinished && r.reason == 'in_use' ? L.updateNotFinishedInUse : L.updateNotFinishedOther;
-    } else {
-      hint = null;
-    }
-    final checking = u.phase == UpdatePhase.checking;
-    return [
-      _SettingRow(
-        first: true,
-        icon: Icons.info_outline,
-        title: L.updateCurrent,
-        control: _ReadOnlyValue(appVersion, mono: true),
-      ),
-      _SettingRow(
-        icon: Icons.autorenew,
-        title: L.updateAuto,
-        hint: L.updateAutoHint,
-        control: Segmented<bool>(
-          keyPrefix: 'update-auto',
-          semanticPrefix: L.updateAuto,
-          value: u.autoCheck,
-          onChanged: u.setAutoCheck,
-          options: [
-            SegmentOption(true, L.settingsOn, id: 'on'),
-            SegmentOption(false, L.settingsOff, id: 'off'),
-          ],
-        ),
-      ),
-      _SettingRow(
-        key: const ValueKey('update-status'),
-        icon: Icons.system_update_alt,
-        title: status,
-        hint: hint,
-        control: available != null || preparing
-            ? PwButton(
-                key: const ValueKey('update-install'),
-                label: L.updateInstall,
-                onPressed: u.canInstall && !preparing ? () => confirmUpdate(context, u, widget.controller) : null,
-              )
-            : PwButton(
-                key: const ValueKey('update-check-now'),
-                label: L.updateCheckNow,
-                kind: ButtonKind.secondary,
-                onPressed: checking ? null : u.checkNow,
-              ),
-      ),
-      if (u.canInstall)
-        _SettingRow(
-          key: const ValueKey('update-zip'),
-          icon: Icons.folder_zip_outlined,
-          title: L.updateZipTitle,
-          hint: L.updateZipHint,
-          control: PwButton(
-            key: const ValueKey('update-zip-pick'),
-            label: L.updateZipPick,
-            kind: ButtonKind.secondary,
-            onPressed: preparing ? null : () => confirmZipUpdate(context, u, widget.controller),
-          ),
-        ),
-    ];
+  Widget _claude() => _SettingGroup(
+    key: const ValueKey('settings-group-claude'),
+    title: L.settingsGroupHooks,
+    children: [HooksSettingsSection(controller: widget.controller)],
+  );
+
+  /// 목록의 "업데이트" 점. 새 버전을 찾았을 때만 (상단 바 알약과 달리 설치할 수 없어도 보인다).
+  Widget _updateDot() {
+    final u = widget.update!;
+    return ListenableBuilder(
+      listenable: u,
+      builder: (context, _) => u.available == null
+          ? const SizedBox.shrink()
+          : Container(
+              key: const ValueKey('settings-nav-update-dot'),
+              width: 7,
+              height: 7,
+              decoration: BoxDecoration(color: context.pal.hot, shape: BoxShape.circle),
+            ),
+    );
   }
 
+  /// "업데이트" 칸 (DESIGN.md M6.6 "화면", M6.8, 8.1 "설정 창 칸 나누기"): 맨 위 카드에 현재 버전(크게)과
+  /// [지금 확인]/[업데이트], 그 아래 상태 한 줄. 아래 묶음에 자동 확인 켬/끔과 zip 파일로 설치.
+  /// 준비 중이면 진행률, 준비가 실패했거나 지난 업데이트가 끝나지 않았으면 그 이유를 보인다.
+  Widget _updateSection(UpdateController u) => ListenableBuilder(
+    listenable: u,
+    builder: (context, _) {
+      final p = context.pal;
+      final available = u.available;
+      final preparing = u.phase == UpdatePhase.preparing;
+      final error = u.installError;
+      final notFinished = u.recovered is UpdateNotFinished;
+      final progress = u.progress;
+      final status = error != null
+          ? L.updateInstallFailed(updateFailText(error))
+          : switch (u.phase) {
+              UpdatePhase.idle => notFinished ? L.updateNotFinished : L.updateNotChecked,
+              UpdatePhase.checking => L.updateChecking,
+              UpdatePhase.upToDate => L.updateLatest,
+              UpdatePhase.available => L.updateAvailable(available!.tag),
+              UpdatePhase.preparing =>
+                progress == null ? L.updatePreparing : L.updateDownloading((progress * 100).round()),
+              UpdatePhase.failed => L.updateFailed,
+            };
+      final String? hint;
+      if (available != null && !u.canInstall) {
+        hint = L.updateNotInstallable;
+      } else if (error == UpdateFailReason.download) {
+        hint = L.updateFailZipHint;
+      } else if (notFinished && u.phase == UpdatePhase.idle) {
+        final r = u.recovered;
+        hint = r is UpdateNotFinished && r.reason == 'in_use' ? L.updateNotFinishedInUse : L.updateNotFinishedOther;
+      } else {
+        hint = null;
+      }
+      final checking = u.phase == UpdatePhase.checking;
+      // 상태 점: 새 버전 = brand, 최신 = ok, 실패 = bad, 그 밖 = muted.
+      final statusColor = error != null || u.phase == UpdatePhase.failed
+          ? p.bad
+          : available != null
+          ? p.brand
+          : u.phase == UpdatePhase.upToDate
+          ? p.ok
+          : p.muted;
+      final action = available != null || preparing
+          ? PwButton(
+              key: const ValueKey('update-install'),
+              label: L.updateInstall,
+              onPressed: u.canInstall && !preparing ? () => confirmUpdate(context, u, widget.controller) : null,
+            )
+          : PwButton(
+              key: const ValueKey('update-check-now'),
+              label: L.updateCheckNow,
+              kind: ButtonKind.secondary,
+              onPressed: checking ? null : u.checkNow,
+            );
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            key: const ValueKey('update-hero'),
+            margin: const EdgeInsets.only(bottom: 20),
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              color: p.surface2,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: available != null ? p.ring : p.line),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(color: p.runBg, borderRadius: BorderRadius.circular(10)),
+                      child: Icon(Icons.rocket_launch_outlined, size: 20, color: p.brand),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(L.updateCurrent, style: F.text(size: 12, color: p.muted)),
+                          const SizedBox(height: 2),
+                          Text(appVersion, style: F.code(size: 22, weight: 590, color: p.fg)),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    action,
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Container(height: 1, color: p.line),
+                const SizedBox(height: 12),
+                Row(
+                  key: const ValueKey('update-status'),
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(top: 5),
+                      child: Container(
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(color: statusColor, shape: BoxShape.circle),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(status, style: F.text(size: 13, weight: 550, color: p.fg)),
+                          if (hint != null) ...[
+                            const SizedBox(height: 2),
+                            Text(hint, style: F.text(size: 12, color: p.muted, height: 1.45)),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          _SettingGroup(
+            key: const ValueKey('settings-group-update'),
+            title: L.settingsUpdate,
+            children: [
+              _SettingRow(
+                first: true,
+                icon: Icons.autorenew,
+                title: L.updateAuto,
+                hint: L.updateAutoHint,
+                control: Segmented<bool>(
+                  keyPrefix: 'update-auto',
+                  semanticPrefix: L.updateAuto,
+                  value: u.autoCheck,
+                  onChanged: u.setAutoCheck,
+                  options: [
+                    SegmentOption(true, L.settingsOn, id: 'on'),
+                    SegmentOption(false, L.settingsOff, id: 'off'),
+                  ],
+                ),
+              ),
+              if (u.canInstall)
+                _SettingRow(
+                  key: const ValueKey('update-zip'),
+                  icon: Icons.folder_zip_outlined,
+                  title: L.updateZipTitle,
+                  hint: L.updateZipHint,
+                  control: PwButton(
+                    key: const ValueKey('update-zip-pick'),
+                    label: L.updateZipPick,
+                    kind: ButtonKind.secondary,
+                    onPressed: preparing ? null : () => confirmZipUpdate(context, u, widget.controller),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      );
+    },
+  );
+
+  /// 알림 켬/끔 (DESIGN.md 8.1 "알림 (앱)"). 바꾸면 바로 앱 설정에 저장되고 다음 알림부터 적용된다.
   Widget _notify() {
-    final file = widget.notifyFile;
-    final NotifyPrefs prefs = readNotifyPrefs(file);
+    final prefs = _notifyPrefs;
+    void set(String key, bool on) {
+      setState(
+        () => _notifyPrefs = NotifyPrefs(
+          needsPermission: key == 'needs_permission' ? on : prefs.needsPermission,
+          needsInput: key == 'needs_input' ? on : prefs.needsInput,
+          done: key == 'done' ? on : prefs.done,
+        ),
+      );
+      _store.saveNotifyOverride(key, on);
+    }
+
     Widget row(String key, IconData icon, String title, bool on, {bool first = false}) => _SettingRow(
       key: ValueKey('notify-$key'),
       first: first,
       icon: icon,
       title: title,
-      control: _ReadOnlyValue(on ? L.settingsOn : L.settingsOff, on: on),
+      control: Segmented<bool>(
+        keyPrefix: 'notify-$key',
+        semanticPrefix: title,
+        value: on,
+        onChanged: (v) => set(key, v),
+        options: [
+          SegmentOption(true, L.settingsOn, id: 'on'),
+          SegmentOption(false, L.settingsOff, id: 'off'),
+        ],
+      ),
     );
-    final p = context.pal;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -384,25 +533,6 @@ class _SettingsDialogState extends State<SettingsDialog> {
           ],
         ),
         _Muted(L.settingsNotifyHint),
-        if (file != null) ...[
-          const SizedBox(height: S.s2),
-          Row(
-            children: [
-              Text('${L.settingsNotifyFile}  ', style: F.text(size: 12, color: p.muted)),
-              Expanded(
-                child: Tooltip(
-                  message: file.path,
-                  child: Text(
-                    file.path,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: F.code(size: 11.5, color: p.fg2),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
       ],
     );
   }
@@ -578,31 +708,16 @@ class _SettingRow extends StatelessWidget {
 
 /// 읽기 전용 값 (누를 수 없다).
 class _ReadOnlyValue extends StatelessWidget {
-  const _ReadOnlyValue(this.text, {this.on, this.mono = false});
+  const _ReadOnlyValue(this.text, {this.mono = false});
   final String text;
-  final bool? on;
   final bool mono;
 
   @override
   Widget build(BuildContext context) {
-    final p = context.pal;
-    final color = on == null ? p.fg2 : (on! ? p.ok : p.muted);
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (on != null) ...[
-          Container(
-            width: 6,
-            height: 6,
-            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-          ),
-          const SizedBox(width: 6),
-        ],
-        Text(
-          text,
-          style: mono ? F.code(size: 12, color: color) : F.text(size: 12.5, weight: 510, color: color),
-        ),
-      ],
+    final color = context.pal.fg2;
+    return Text(
+      text,
+      style: mono ? F.code(size: 12, color: color) : F.text(size: 12.5, weight: 510, color: color),
     );
   }
 }
@@ -615,8 +730,12 @@ class _NavItem extends StatelessWidget {
     required this.icon,
     required this.selected,
     required this.onTap,
+    this.dot,
   });
   final String id;
+
+  /// 이름 오른쪽에 붙는 표시 (새 버전 점 등).
+  final Widget? dot;
   final String label;
   final IconData icon;
   final bool selected;
@@ -658,6 +777,7 @@ class _NavItem extends StatelessWidget {
                   style: F.text(size: 13, weight: selected ? 550 : 400, color: selected ? p.fg : p.fg2),
                 ),
               ),
+              ?dot,
             ],
           ),
         ),
