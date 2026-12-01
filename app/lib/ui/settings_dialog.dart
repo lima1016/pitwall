@@ -1,6 +1,6 @@
 // 설정 창 (DESIGN.md 8.1 "M6.0 UI 개편" 설정 창). 상단 바 ⚙에서 연다.
 // 왼쪽 목록 [일반] [펫] [알림] [서버] [연결된 계정], 오른쪽 내용. 바꾸면 바로 적용·저장된다.
-// 알림은 config.toml을 읽기만 한다(앱에는 쓰기가 없다). 연결된 계정은 M6.5 자리만.
+// 알림은 config.toml을 읽기만 한다(앱에는 쓰기가 없다). 연결된 계정은 accounts_section.dart (M6.5).
 
 import 'dart:io';
 
@@ -19,6 +19,7 @@ import '../theme/tokens.dart';
 import '../update/installer.dart';
 import '../update/update_controller.dart';
 import '../update/version.dart';
+import 'accounts_section.dart';
 import 'common.dart';
 import 'hooks_connect.dart';
 import 'update_dialog.dart';
@@ -390,38 +391,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
     );
   }
 
-  Widget _accounts() {
-    final p = context.pal;
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: p.surface2,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: p.line),
-      ),
-      child: Row(
-        children: [
-          Icon(Icons.hub_outlined, size: 22, color: p.fg2),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(L.settingsGithub, style: F.text(size: 13, weight: 590, color: p.fg)),
-                const SizedBox(height: 2),
-                Text(L.settingsGithubHint, style: F.text(size: 12, color: p.muted, height: 1.45)),
-              ],
-            ),
-          ),
-          const SizedBox(width: 12),
-          Tooltip(
-            message: L.soon,
-            child: PwButton(label: L.settingsConnect, kind: ButtonKind.secondary, onPressed: null),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget _accounts() => AccountsSection(api: widget.controller.api);
 }
 
 class _SectionTitle extends StatelessWidget {

@@ -1,6 +1,7 @@
 // 영어 화면 문구 (DESIGN.md 8.1 "언어"). 키는 ko.dart와 같다(`Strings`를 구현).
 // 웹 web/src/i18n/en.ts에 같은 뜻의 키가 있으면 그 말을 그대로 쓴다.
 
+import '../api/accounts_types.dart';
 import '../api/types.dart';
 import 'ko.dart';
 import 'strings.dart';
@@ -837,9 +838,88 @@ class EnStrings extends Strings {
   @override
   final settingsNotConnected = 'Not connected';
   @override
-  final settingsGithubHint = 'Connect to start work from issues, draft PRs, and send CI failures back. Optional.';
-  @override
   final settingsConnect = 'Connect';
+  @override
+  final accGithubHint = 'Uses your GitHub CLI (gh) login. pitwall does not keep a GitHub token.';
+  @override
+  final accGhMissing = 'GitHub CLI (gh) is not installed. Install it, then sign in with the command below.';
+  @override
+  final accGhLoggedOut = 'gh is not signed in. Run the command below, then press Check again.';
+  @override
+  final accGhEnterprise = 'Add GitHub Enterprise with gh auth login --hostname <host>.';
+  @override
+  final accGhHostError = 'Sign-in expired';
+  @override
+  final accGitlabHint = 'Self-hosted GitLab works too. Connect with the address and a personal access token.';
+  @override
+  final accJiraHint = 'Connect Jira Cloud or your company Jira (Server/Data Center).';
+  @override
+  final accAdd = 'Add';
+  @override
+  final accRecheck = 'Check again';
+  @override
+  final accDisconnect = 'Disconnect';
+  @override
+  final accReplaceToken = 'Replace token';
+  @override
+  final accNone = 'No accounts connected';
+  @override
+  final accChecking = 'Checking…';
+  @override
+  final accNotChecked = 'Not checked yet';
+  @override
+  final accInsecure = 'Not encrypted';
+  @override
+  final accNoServer = 'Connect to the server to manage accounts.';
+  @override
+  final accLoadFailed = 'Could not load accounts.';
+  @override
+  String accDisconnectTitle(String name) => "Disconnect '$name'";
+  @override
+  final accDisconnectBody = 'The saved token is also removed from Credential Manager on this PC.';
+  @override
+  final accAddGitlab = 'Connect GitLab';
+  @override
+  final accAddJira = 'Connect Jira';
+  @override
+  String accReplaceTitle(String name) => "Replace token for '$name'";
+  @override
+  final accUrl = 'Address';
+  @override
+  final accEmail = 'Atlassian email';
+  @override
+  final accToken = 'Token';
+  @override
+  final accLabel = 'Name (optional)';
+  @override
+  final accJiraCloud = 'Cloud';
+  @override
+  final accJiraServer = 'Server / Data Center';
+  @override
+  final accAllowInsecure = 'Allow an unencrypted connection (internal network only)';
+  @override
+  final accTokenWhere = 'Create a token at';
+  @override
+  final accGitlabScope = 'The read_api scope is enough.';
+  @override
+  final accJiraServerPat = 'Uses a personal access token (Jira 8.14 or later).';
+  @override
+  final accTokenStored = 'The token is stored only in Windows Credential Manager on this PC.';
+  @override
+  String accCheckMessage(AccountCheck c) => switch (c) {
+    AccountCheck.ok => 'Connected',
+    AccountCheck.unauthorized => 'The token is wrong or expired',
+    AccountCheck.unreachable => 'Cannot reach the server. Check your internal network or VPN',
+    AccountCheck.tls => 'The certificate is not trusted. Check that your company certificate is installed on this PC',
+    AccountCheck.notFound => 'No API at this address. Check the path',
+    AccountCheck.redirect => 'The server redirects elsewhere. Try the final address',
+    AccountCheck.httpInsecure => 'This address is not encrypted. On an internal network, tick Allow below',
+    AccountCheck.invalidUrl => 'Enter an address like https://host',
+    AccountCheck.invalidInput => 'Fill in the empty fields',
+    AccountCheck.unsupportedOs => 'Tokens cannot be stored securely on this OS',
+    AccountCheck.loginMismatch => "This token belongs to another user. Disconnect, then add it again",
+    AccountCheck.other => 'Could not connect',
+  };
   @override
   final updateCurrent = 'Current version';
   @override

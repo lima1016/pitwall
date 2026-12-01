@@ -1,4 +1,4 @@
-// 설정 창 (DESIGN.md 8.1 "M6.0 UI 개편" 설정 창): 일반(테마·언어), 펫, 알림(읽기 전용), 서버, 연결된 계정(자리만).
+// 설정 창 (DESIGN.md 8.1 "M6.0 UI 개편" 설정 창): 일반(테마·언어), 펫, 알림(읽기 전용), 서버, 연결된 계정.
 // 상단 바의 테마·언어 전환과 펫 버튼은 없어지고 여기로 옮겨 온다.
 
 import 'dart:io';
@@ -171,16 +171,11 @@ void main() {
     expect(find.text(ko.settingsNo), findsOneWidget);
   });
 
-  testWidgets('연결된 계정: GitHub 자리만, [연결]은 막혀 있고 "곧 지원"', (tester) async {
+  testWidgets('연결된 계정: 서버에 연결되지 않으면 안내만 (화면은 accounts_section_test)', (tester) async {
     await pumpApp(tester);
     await openSettings(tester);
     await section(tester, SettingsSection.accounts);
-    expect(find.text(ko.settingsGithub), findsOneWidget);
-    expect(find.text(ko.settingsGithubHint), findsOneWidget);
-    expect(find.byTooltip(ko.soon), findsWidgets);
-    await tester.tap(find.text(ko.settingsConnect), warnIfMissed: false);
-    await tester.pumpAndSettle();
-    expect(find.byType(SettingsDialog), findsOneWidget, reason: '아무 일도 없다');
+    expect(find.text(ko.accNoServer), findsOneWidget);
   });
 
   group('넘치지 않는다', () {

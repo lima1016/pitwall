@@ -1,6 +1,7 @@
 // 한국어 화면 문구 (DESIGN.md 8.1 "언어"). 웹 web/src/i18n/ko.ts와 같은 말을 쓴다.
 // 모양은 strings.dart의 `Strings`이고, 영어는 같은 키로 en.dart에 있다.
 
+import '../api/accounts_types.dart';
 import '../api/types.dart';
 import 'strings.dart';
 
@@ -816,9 +817,88 @@ class KoStrings extends Strings {
   @override
   final settingsNotConnected = '연결 안 됨';
   @override
-  final settingsGithubHint = '연결하면 이슈에서 작업 시작, PR 초안, CI 실패 되돌리기를 쓸 수 있습니다. 선택 사항입니다.';
-  @override
   final settingsConnect = '연결';
+  @override
+  final accGithubHint = 'GitHub CLI(gh) 로그인을 그대로 씁니다. pitwall은 GitHub 토큰을 보관하지 않습니다.';
+  @override
+  final accGhMissing = 'GitHub CLI(gh)가 없습니다. 설치한 뒤 아래 명령으로 로그인하세요.';
+  @override
+  final accGhLoggedOut = 'gh에 로그인되어 있지 않습니다. 아래 명령을 실행한 뒤 [다시 확인]을 누르세요.';
+  @override
+  final accGhEnterprise = '회사 GitHub Enterprise는 gh auth login --hostname <호스트>로 추가합니다.';
+  @override
+  final accGhHostError = '로그인이 만료됐습니다';
+  @override
+  final accGitlabHint = '회사 GitLab도 됩니다. 주소와 개인 액세스 토큰으로 연결합니다.';
+  @override
+  final accJiraHint = 'Jira Cloud와 회사 Jira(Server/Data Center)를 연결합니다.';
+  @override
+  final accAdd = '추가';
+  @override
+  final accRecheck = '다시 확인';
+  @override
+  final accDisconnect = '연결 해제';
+  @override
+  final accReplaceToken = '토큰 바꾸기';
+  @override
+  final accNone = '연결된 계정이 없습니다';
+  @override
+  final accChecking = '확인 중…';
+  @override
+  final accNotChecked = '아직 확인하지 않았습니다';
+  @override
+  final accInsecure = '암호화 안 됨';
+  @override
+  final accNoServer = '서버에 연결되면 계정을 관리할 수 있습니다.';
+  @override
+  final accLoadFailed = '계정 목록을 읽지 못했습니다.';
+  @override
+  String accDisconnectTitle(String name) => "'$name' 연결 해제";
+  @override
+  final accDisconnectBody = '저장된 토큰도 이 PC의 자격 증명 관리자에서 지웁니다.';
+  @override
+  final accAddGitlab = 'GitLab 연결';
+  @override
+  final accAddJira = 'Jira 연결';
+  @override
+  String accReplaceTitle(String name) => "'$name' 토큰 바꾸기";
+  @override
+  final accUrl = '주소';
+  @override
+  final accEmail = 'Atlassian 이메일';
+  @override
+  final accToken = '토큰';
+  @override
+  final accLabel = '이름 (선택)';
+  @override
+  final accJiraCloud = 'Cloud';
+  @override
+  final accJiraServer = 'Server / Data Center';
+  @override
+  final accAllowInsecure = '암호화 안 된 연결 허용 (사내망 전용)';
+  @override
+  final accTokenWhere = '토큰 만드는 곳';
+  @override
+  final accGitlabScope = '권한은 read_api면 됩니다.';
+  @override
+  final accJiraServerPat = 'Jira 8.14 이상의 개인 액세스 토큰(PAT)을 씁니다.';
+  @override
+  final accTokenStored = '토큰은 이 PC의 Windows 자격 증명 관리자에만 저장됩니다.';
+  @override
+  String accCheckMessage(AccountCheck c) => switch (c) {
+    AccountCheck.ok => '연결됨',
+    AccountCheck.unauthorized => '토큰이 틀렸거나 만료됐습니다',
+    AccountCheck.unreachable => '서버에 닿지 않습니다. 사내망·VPN 연결을 확인하세요',
+    AccountCheck.tls => '인증서를 믿을 수 없습니다. 회사 인증서가 이 PC에 설치돼 있는지 확인하세요',
+    AccountCheck.notFound => '주소에서 API를 찾지 못했습니다. 주소 경로를 확인하세요',
+    AccountCheck.redirect => '다른 주소로 넘어갑니다. 최종 주소를 넣어 보세요',
+    AccountCheck.httpInsecure => '암호화되지 않은 주소입니다. 사내망이면 아래 허용을 체크하세요',
+    AccountCheck.invalidUrl => 'https://host 형식의 주소를 넣으세요',
+    AccountCheck.invalidInput => '빈 칸을 채우세요',
+    AccountCheck.unsupportedOs => '이 OS에서는 토큰을 안전하게 저장할 수 없습니다',
+    AccountCheck.loginMismatch => '다른 사용자의 토큰입니다. 연결을 해제한 뒤 새로 추가하세요',
+    AccountCheck.other => '연결하지 못했습니다',
+  };
   @override
   final updateCurrent = '현재 버전';
   @override

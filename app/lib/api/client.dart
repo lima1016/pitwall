@@ -6,6 +6,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'accounts_types.dart';
 import 'file_types.dart';
 import 'hooks_types.dart';
 import 'launch_types.dart';
@@ -31,7 +32,7 @@ class ApiException implements Exception {
   String toString() => serverMessage ?? 'HTTP $statusCode';
 }
 
-class PitwallApi {
+class PitwallApi implements AccountsApi {
   PitwallApi(this._runtime) : _http = HttpClient()..connectionTimeout = const Duration(seconds: 3);
 
   final RuntimeInfo _runtime;
@@ -238,6 +239,54 @@ class PitwallApi {
   /// pitwall 항목만 지운다. 사용자가 확인한 [연결 해제]에서만 부른다.
   Future<HookApplied> hooksUninstall() async =>
       HookApplied.parse(await _json('POST', '/api/hooks/uninstall')) ?? (throw const FormatException('hooks uninstall'));
+
+  // ---- 연결된 계정 (DESIGN.md M6.5, 7.3) ----
+
+  @override
+  Future<AccountsOverview> accounts() async =>
+      AccountsOverview.parse(await _json('GET', '/api/accounts')) ?? (throw const FormatException('accounts'));
+
+  @override
+  Future<GithubStatus> checkGithub() async =>
+      GithubStatus.parse(await _json('POST', '/api/accounts/github/check')) ?? (throw const FormatException('github'));
+
+  @override
+  Future<ConnectedAccount> addAccount({
+    required AccountProvider provider,
+    JiraKind? kind,
+    required String baseUrl,
+    String? email,
+    required String token,
+    String? label,
+    bool allowInsecure = false,
+  }) async =>
+      ConnectedAccount.parse(
+        await _json('POST', '/api/accounts', {
+          'provider': provider.wire,
+          'kind': kind?.wire,
+          'base_url': baseUrl,
+          'email': email,
+          'token': token,
+          'label': label,
+          'allow_insecure': allowInsecure,
+        }),
+      ) ??
+      (throw const FormatException('account'));
+
+  @override
+  Future<ConnectedAccount> checkAccount(String id, {bool ifStale = false}) async =>
+      ConnectedAccount.parse(
+        await _json('POST', '/api/accounts/${_seg(id)}/check', null, ifStale ? {'if_stale': '1'} : null),
+      ) ??
+      (throw const FormatException('account'));
+
+  @override
+  Future<ConnectedAccount> replaceToken(String id, String token) async =>
+      ConnectedAccount.parse(await _json('PUT', '/api/accounts/${_seg(id)}/token', {'token': token})) ??
+      (throw const FormatException('account'));
+
+  @override
+  Future<void> removeAccount(String id) async => _json('DELETE', '/api/accounts/${_seg(id)}');
 
   @override
   String toString() => 'PitwallApi(port: ${_runtime.port})';
