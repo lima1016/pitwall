@@ -13,9 +13,11 @@ import '../theme/tokens.dart';
 /// 작업 중 고리 (목업 `.spin`): 오른쪽 1/4이 빈 고리가 천천히 돈다.
 /// 매 vsync가 아니라 [steps]단계로 끊어 돈다(`Timer`): 9px 고리 하나 때문에 창 전체를 초당 60번
 /// 다시 그리지 않게 한다(DESIGN.md 13장 2026-12-01). 단계 사이에는 프레임을 요청하지 않는다.
+/// 화면의 모든 고리가 시계 하나([_SpinClock])를 같이 쓴다: 고리마다 Timer를 돌리면 위상이 어긋나
+/// 고리 수만큼 창을 더 자주 다시 그린다. 보이는 고리가 없으면 시계도 멈춘다.
 /// 접근성 "애니메이션 줄이기"(`MediaQuery.disableAnimations`)면 같은 고리가 멈춰 있다.
 /// `TickerMode`가 꺼진 곳(가려진 경로 등)에서도 멈춘다.
-class RunSpinner extends StatefulWidget {
+class RunSpinner extends StatelessWidget {
   const RunSpinner({super.key, required this.color, this.size = 9, this.stroke = 1.5});
   final Color color;
   final double size;
@@ -27,48 +29,53 @@ class RunSpinner extends StatefulWidget {
   /// 한 바퀴를 나누는 단계 수.
   static const steps = 12;
 
+  static final _clock = _SpinClock();
+
+  /// 공유 시계가 도는 중인지(테스트용).
+  @visibleForTesting
+  static bool get debugClockRunning => _clock.running;
+
   @override
-  State<RunSpinner> createState() => _RunSpinnerState();
+  Widget build(BuildContext context) {
+    final still = (MediaQuery.maybeDisableAnimationsOf(context) ?? false) || !TickerMode.valuesOf(context).enabled;
+    return RotationTransition(
+      turns: still ? kAlwaysDismissedAnimation : _clock,
+      child: CustomPaint(
+        size: Size.square(size),
+        painter: _ArcPainter(color: color, stroke: stroke),
+      ),
+    );
+  }
 }
 
-class _RunSpinnerState extends State<RunSpinner> with SingleTickerProviderStateMixin {
-  // 값만 쓴다(Ticker로 돌리지 않는다). RotationTransition이 듣는다.
-  late final AnimationController _c = AnimationController(vsync: this);
+/// 모든 [RunSpinner]가 같이 듣는 단계 시계. 첫 고리가 들으면 0단계부터 돌고, 마지막 고리가 떠나면 멈춘다.
+class _SpinClock extends Animation<double>
+    with AnimationLazyListenerMixin, AnimationLocalListenersMixin, AnimationLocalStatusListenersMixin {
   Timer? _timer;
   int _step = 0;
 
+  bool get running => _timer != null;
+
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final still = (MediaQuery.maybeDisableAnimationsOf(context) ?? false) || !TickerMode.valuesOf(context).enabled;
-    if (still) {
-      _timer?.cancel();
-      _timer = null;
-      _step = 0;
-      _c.value = 0;
-    } else {
-      _timer ??= Timer.periodic(RunSpinner.period ~/ RunSpinner.steps, (_) {
-        _step = (_step + 1) % RunSpinner.steps;
-        _c.value = _step / RunSpinner.steps;
-      });
-    }
+  double get value => _step / RunSpinner.steps;
+
+  @override
+  AnimationStatus get status => AnimationStatus.forward;
+
+  @override
+  void didStartListening() {
+    _timer = Timer.periodic(RunSpinner.period ~/ RunSpinner.steps, (_) {
+      _step = (_step + 1) % RunSpinner.steps;
+      notifyListeners();
+    });
   }
 
   @override
-  void dispose() {
+  void didStopListening() {
     _timer?.cancel();
-    _c.dispose();
-    super.dispose();
+    _timer = null;
+    _step = 0;
   }
-
-  @override
-  Widget build(BuildContext context) => RotationTransition(
-    turns: _c,
-    child: CustomPaint(
-      size: Size.square(widget.size),
-      painter: _ArcPainter(color: widget.color, stroke: widget.stroke),
-    ),
-  );
 }
 
 class _ArcPainter extends CustomPainter {

@@ -92,4 +92,33 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(turns(tester), 0);
   });
+
+  testWidgets('고리가 여러 개여도 시계(Timer)는 하나: 같이 돌고, 단계마다 프레임 한 번', (tester) async {
+    allowAnimations(tester);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: themeFor(Palette.dark),
+        home: const Column(children: [StatusPill(Status.working), StatusPill(Status.starting), StatusPill(Status.working)]),
+      ),
+    );
+    expect(RunSpinner.debugClockRunning, isTrue);
+    List<double> all() => [
+      for (final r in tester.widgetList<RotationTransition>(
+        find.descendant(of: find.byType(RunSpinner), matching: find.byType(RotationTransition)),
+      ))
+        r.turns.value,
+    ];
+    await tester.pump(const Duration(milliseconds: 140));
+    expect(all(), [for (var i = 0; i < 3; i++) closeTo(1 / 12, 0.001)]);
+    // 고리마다 따로 돌면 위상이 어긋나 단계 사이에도 프레임이 생긴다. 하나면 단계 사이에는 없다.
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(tester.binding.hasScheduledFrame, isFalse);
+    await tester.pumpWidget(const SizedBox());
+    expect(RunSpinner.debugClockRunning, isFalse, reason: '고리가 다 사라지면 시계도 멈춘다');
+  });
+
+  testWidgets('멈춘 고리(애니메이션 줄이기)는 시계를 돌리지 않는다', (tester) async {
+    await pumpPill(tester, Status.working);
+    expect(RunSpinner.debugClockRunning, isFalse);
+  });
 }
