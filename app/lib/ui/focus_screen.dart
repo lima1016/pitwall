@@ -24,6 +24,7 @@ import 'dialog_kit.dart' show InlineError;
 import 'focus_footer.dart';
 import 'new_session_dialog.dart';
 import 'stop_confirm.dart';
+import 'terminal_pane.dart' show isSplitKey;
 
 /// owned 세션은 첫 hook에서 `session.removed`와 `session.upserted`가 따로 온다 (DESIGN.md 4.5).
 /// 이만큼 기다려도 같은 tag가 다시 오지 않으면 지워진 것으로 본다.
@@ -108,6 +109,22 @@ class _FocusScreenState extends State<FocusScreen> {
     _bind();
     _lastActive = _activeNow();
     c.addListener(_sync);
+    HardwareKeyboard.instance.addHandler(_onSplitKey);
+  }
+
+  /// Ctrl+\ / Ctrl+Shift+\ 나누기 (DESIGN.md 8.1 "분할 화면" 2026-12-01). 포커스 체계보다 먼저 받아서
+  /// 터미널에 포커스가 있어도 동작하고, 0x1C를 claude로 보내지 않는다. 대화상자·입력칸이 떠 있으면 양보한다.
+  bool _onSplitKey(KeyEvent e) {
+    if (e is! KeyDownEvent || !mounted || !isSplitKey(e)) return false;
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return false;
+    final focus = FocusManager.instance.primaryFocus?.context;
+    if (focus != null && (focus.widget is EditableText || focus.findAncestorWidgetOfExactType<EditableText>() != null)) {
+      return false;
+    }
+    // 4칸이면 아무 일도 없다. 터미널은 이 키를 따로 막는다(TerminalPane, isSplitKey):
+    // HardwareKeyboard 처리기는 true를 돌려줘도 포커스 쪽 처리를 멈추지 않는다.
+    _split(HardwareKeyboard.instance.isShiftPressed ? Axis.vertical : Axis.horizontal);
+    return true;
   }
 
   @override
@@ -122,6 +139,7 @@ class _FocusScreenState extends State<FocusScreen> {
 
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_onSplitKey);
     c.removeListener(_sync);
     _bound?.removeListener(_relayout);
     for (final t in _graceTimers.values) {
@@ -357,7 +375,8 @@ class _FocusScreenState extends State<FocusScreen> {
   }
 }
 
-/// 크게 보기 탭 줄: 프로젝트 라벨, 같은 프로젝트 세션 탭, 오른쪽 끝에 나누기 버튼.
+/// 크게 보기 탭 줄: 프로젝트 라벨, 같은 프로젝트 세션 탭. 아이콘 버튼은 두지 않는다.
+/// 나누기는 탭 오른쪽 클릭 메뉴와 단축키에 있다 (DESIGN.md 8.1, 13장 2026-12-01).
 class _FocusTabs extends StatelessWidget {
   const _FocusTabs({
     required this.projectName,
@@ -427,25 +446,15 @@ class _FocusTabs extends StatelessWidget {
                         session: s,
                         current: s.key == current,
                         open: open.contains(s.key),
+                        canSplit: canSplit,
                         onTap: () => onSelect(s),
                         onClose: () => onClose(s),
+                        onSplit: onSplit,
                       ),
                     ),
                 ],
               ),
             ),
-          ),
-          const SizedBox(width: S.s2),
-          PwIconButton(
-            icon: Icons.vertical_split_outlined,
-            tooltip: canSplit ? L.splitRight : L.splitMax,
-            onPressed: canSplit ? () => onSplit(Axis.horizontal) : null,
-          ),
-          const SizedBox(width: 2),
-          PwIconButton(
-            icon: Icons.horizontal_split_outlined,
-            tooltip: canSplit ? L.splitDown : L.splitMax,
-            onPressed: canSplit ? () => onSplit(Axis.vertical) : null,
           ),
         ],
       ),
@@ -475,17 +484,31 @@ Future<void> closeFocusTab(BuildContext context, BoardController c, Session s) a
 /// 탭 × 툴팁: 닫으면 무슨 일이 생기는지 말한다.
 String _closeTip(Session s) => s.canStop ? L.sessionStop : (s.status.isFinished ? L.tabCloseDismiss : L.tabClose);
 
+/// 나누기 단축키. 탭 메뉴에 같이 적는다.
+const splitRightKey = SingleActivator(LogicalKeyboardKey.backslash, control: true);
+const splitDownKey = SingleActivator(LogicalKeyboardKey.backslash, control: true, shift: true);
+
 class _Tab extends StatefulWidget {
-  const _Tab({required this.session, required this.current, required this.open, required this.onTap, required this.onClose});
+  const _Tab({
+    required this.session,
+    required this.current,
+    required this.open,
+    required this.canSplit,
+    required this.onTap,
+    required this.onClose,
+    required this.onSplit,
+  });
   final Session session;
   final bool current;
 
   /// 분할 칸 어딘가에 열려 있다.
   final bool open;
+  final bool canSplit;
   final VoidCallback onTap;
 
-  /// × 또는 가운데(휠) 버튼.
+  /// × 또는 가운데(휠) 버튼, 오른쪽 클릭 메뉴의 닫기.
   final VoidCallback onClose;
+  final ValueChanged<Axis> onSplit;
 
   @override
   State<_Tab> createState() => _TabState();
@@ -493,6 +516,52 @@ class _Tab extends StatefulWidget {
 
 class _TabState extends State<_Tab> {
   bool _hover = false;
+  final _menu = MenuController();
+
+  /// 오른쪽 클릭 메뉴: 나누기 둘(단축키 표기) / 경로 복사 / 그 탭 닫기.
+  List<Widget> _menuItems(BuildContext context) {
+    final p = context.pal;
+    final s = widget.session;
+    final can = widget.canSplit;
+    return [
+      MenuItemButton(
+        style: pwMenuItemStyle(context),
+        leadingIcon: const Icon(Icons.vertical_split_outlined, size: 15),
+        shortcut: splitRightKey,
+        onPressed: can ? () => widget.onSplit(Axis.horizontal) : null,
+        child: Text(L.splitRight),
+      ),
+      MenuItemButton(
+        style: pwMenuItemStyle(context),
+        leadingIcon: const Icon(Icons.horizontal_split_outlined, size: 15),
+        shortcut: splitDownKey,
+        onPressed: can ? () => widget.onSplit(Axis.vertical) : null,
+        child: Text(L.splitDown),
+      ),
+      if (!can)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 240),
+            child: Text(L.splitMax, style: F.text(size: 11.5, color: p.muted)),
+          ),
+        ),
+      const Divider(height: 9),
+      MenuItemButton(
+        style: pwMenuItemStyle(context),
+        leadingIcon: const Icon(Icons.copy_outlined, size: 15),
+        onPressed: () => Clipboard.setData(ClipboardData(text: s.workspace)),
+        child: Text(L.tabCopyPath),
+      ),
+      const Divider(height: 9),
+      MenuItemButton(
+        style: pwMenuItemStyle(context, danger: s.canStop),
+        leadingIcon: Icon(s.canStop ? Icons.stop_circle_outlined : Icons.close, size: 15),
+        onPressed: widget.onClose,
+        child: Text(_closeTip(s)),
+      ),
+    ];
+  }
 
   static const _closeSize = 16.0;
 
@@ -563,11 +632,20 @@ class _TabState extends State<_Tab> {
         ),
       ),
     );
-    // 가운데(휠) 버튼 = ×. 왼쪽 버튼 누르기는 그대로 그 세션 보기.
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(onTertiaryTapUp: (_) => widget.onClose(), child: tab),
+    // 가운데(휠) 버튼 = ×, 오른쪽 버튼 = 메뉴. 왼쪽 버튼 누르기는 그대로 그 세션 보기.
+    return MenuAnchor(
+      controller: _menu,
+      style: pwMenuStyle(context),
+      menuChildren: _menuItems(context),
+      child: MouseRegion(
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: GestureDetector(
+          onTertiaryTapUp: (_) => widget.onClose(),
+          onSecondaryTapUp: (d) => _menu.open(position: d.localPosition),
+          child: tab,
+        ),
+      ),
     );
   }
 }

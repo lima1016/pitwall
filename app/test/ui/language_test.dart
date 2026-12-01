@@ -29,6 +29,7 @@ import '../pet/fakes.dart' show FakeBoard;
 import '../pet/pet_widget_test.dart' show MemoryStore;
 import '../widget_test.dart' show FakeSupervisor, answerable, pumpApp, session;
 import 'dashboard_test.dart' as dash;
+import 'focus_split_test.dart' show menuTap, tabMenu;
 
 final _hangul = RegExp(r'[\uAC00-\uD7A3]');
 
@@ -203,8 +204,10 @@ void main() {
           await tester.pump();
           expect(find.text(en.focusObserved), findsOneWidget);
           expectClean(tester);
-          await tester.tap(find.byTooltip(en.splitRight));
-          await tester.pump();
+          await tabMenu(tester);
+          expect(find.text(en.tabCopyPath), findsOneWidget);
+          expectClean(tester);
+          await menuTap(tester, en.splitRight);
           expect(find.text(en.panePickTitle), findsWidgets);
           expectClean(tester);
         });

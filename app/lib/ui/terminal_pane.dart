@@ -25,6 +25,14 @@ final Map<ShortcutActivator, Intent> terminalShortcuts = {
       const PasteTextIntent(SelectionChangedCause.keyboard),
 };
 
+/// 크게 보기 나누기 단축키 Ctrl+\ / Ctrl+Shift+\ (DESIGN.md 8.1 "분할 화면" 2026-12-01).
+/// 한국어 키보드의 ₩ 키도 같은 물리 키라 물리 키로도 본다. 키 뗌·반복도 같이 막는다.
+bool isSplitKey(KeyEvent e) {
+  final kb = HardwareKeyboard.instance;
+  final backslash = e.logicalKey == LogicalKeyboardKey.backslash || e.physicalKey == PhysicalKeyboardKey.backslash;
+  return backslash && kb.isControlPressed && !kb.isAltPressed && !kb.isMetaPressed;
+}
+
 /// Windows용 Claude Code의 "클립보드 이미지 붙여넣기" 키 Alt+V의 VT 표기 (DESIGN.md M6.6).
 /// xterm 패키지는 Alt+글자를 ESC + 대문자로 보내므로(= Alt+Shift+V) 직접 보낸다.
 const imagePasteKey = '\x1bv';
@@ -253,6 +261,8 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   /// 돌려 엔진이 텍스트 입력으로 넘기게 한다(TextField와 같은 경로). 둘 다 보내면 두 번 쳐진다.
   KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
     if (_composing != null) return KeyEventResult.skipRemainingHandlers;
+    // Ctrl+\ / Ctrl+Shift+\는 크게 보기 나누기 단축키다(FocusScreen이 받는다). 0x1C를 claude로 보내지 않는다.
+    if (isSplitKey(event)) return KeyEventResult.skipRemainingHandlers;
     if (event is KeyUpEvent) return KeyEventResult.ignored;
     final kb = HardwareKeyboard.instance;
     if (_isTextKey(event, kb) && (_connection?.attached ?? false)) return KeyEventResult.skipRemainingHandlers;

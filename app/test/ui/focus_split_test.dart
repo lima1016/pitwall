@@ -1,8 +1,8 @@
 // 크게 보기 이동(같은 프로젝트 탭, Alt+←/→, j/k)과 제자리 분할 (DESIGN.md 8.1).
 
 import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
-import 'package:flutter/gestures.dart' show PointerDeviceKind, kMiddleMouseButton;
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter/gestures.dart' show PointerDeviceKind, kMiddleMouseButton, kSecondaryButton;
+import 'package:flutter/services.dart' show LogicalKeyboardKey, SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/launch_types.dart';
@@ -11,6 +11,7 @@ import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/state/board_state.dart';
+import 'package:pitwall_app/state/split_layout.dart' show SplitBranch;
 import 'package:pitwall_app/ui/focus_screen.dart';
 import 'package:pitwall_app/ui/new_session_dialog.dart';
 import 'package:pitwall_app/ui/terminal_pane.dart';
@@ -41,8 +42,43 @@ Finder get panes => find.byType(SplitPaneView);
 
 List<SplitPaneView> paneWidgets(WidgetTester tester) => tester.widgetList<SplitPaneView>(panes).toList();
 
+/// 크게 보기 탭 (× 버튼 말고 탭 자체).
+Finder get anyTab => find.byWidgetPredicate((w) {
+  final k = w.key;
+  return k is ValueKey<String> && k.value.startsWith('focus-tab-') && !k.value.startsWith('focus-tab-close-');
+});
+
+/// 탭을 오른쪽 클릭해 메뉴를 연다 (2026-12-01: 나누기는 탭 메뉴에 있다).
+Future<void> tabMenu(WidgetTester tester, [Finder? tab]) async {
+  await tester.tap(tab ?? anyTab.first, buttons: kSecondaryButton);
+  await tester.pump();
+  await tester.pump();
+}
+
+/// 메뉴 항목 동작은 메뉴가 닫힌 다음 프레임에 불린다.
+Future<void> menuTap(WidgetTester tester, String label) async {
+  await tester.tap(find.text(label));
+  await tester.pump();
+  await tester.pump();
+}
+
 Future<void> splitRight(WidgetTester tester) async {
-  await tester.tap(find.byTooltip(ko.splitRight));
+  await tabMenu(tester);
+  await menuTap(tester, ko.splitRight);
+}
+
+Future<void> splitDown(WidgetTester tester) async {
+  await tabMenu(tester);
+  await menuTap(tester, ko.splitDown);
+}
+
+/// 크게 보기 단축키: Ctrl(+Shift)+\.
+Future<void> splitKey(WidgetTester tester, {bool down = false}) async {
+  await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+  if (down) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+  await tester.sendKeyEvent(LogicalKeyboardKey.backslash, platform: 'windows');
+  if (down) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+  await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
   await tester.pump();
   await tester.pump();
 }
@@ -245,20 +281,95 @@ void main() {
       expect(inputs(sent, 'tagc3333'), isEmpty);
     });
 
-    testWidgets('최대 4칸: 다 차면 나누기 버튼이 막히고 이유를 툴팁으로', (tester) async {
+    testWidgets('최대 4칸: 다 차면 메뉴의 나누기 두 항목이 막히고 이유를 한 줄로. 단축키도 아무 일 없다', (tester) async {
       await pumpApp(tester, sessions: [session('obsa1111')]);
       await open(tester, 'obsa1111');
       await splitRight(tester);
       await splitRight(tester);
-      await tester.tap(find.byTooltip(ko.splitDown));
-      await tester.pump();
+      await splitDown(tester);
       expect(panes, findsNWidgets(4));
-      expect(find.byTooltip(ko.splitRight), findsNothing);
-      expect(find.byTooltip(ko.splitMax), findsNWidgets(2));
-      await tester.tap(find.byTooltip(ko.splitMax).first);
+
+      await tabMenu(tester);
+      expect(find.text(ko.splitMax), findsOneWidget);
+      for (final label in [ko.splitRight, ko.splitDown]) {
+        final item = tester.widget<MenuItemButton>(find.ancestor(of: find.text(label), matching: find.byType(MenuItemButton)));
+        expect(item.onPressed, isNull, reason: label);
+      }
+      await menuTap(tester, ko.splitRight);
+      expect(panes, findsNWidgets(4));
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump();
+      await splitKey(tester);
       expect(panes, findsNWidgets(4));
       expect(tester.takeException(), isNull);
+    });
+
+    // 2026-12-01 (DESIGN.md 13장): 탭 줄에는 아이콘을 두지 않고 나누기는 탭 오른쪽 클릭 메뉴와 단축키로.
+    testWidgets('탭 줄에는 나누기 아이콘이 없다. 탭 오른쪽 클릭 메뉴: 나누기 둘(단축키 표기), 경로 복사, 그 탭 닫기', (tester) async {
+      windows();
+      final c = await pumpApp(tester, sessions: [owned('taga1111')]);
+      connectFakeSocket(c);
+      await open(tester, 'taga1111');
+      expect(find.byIcon(Icons.vertical_split_outlined), findsNothing);
+      expect(find.byIcon(Icons.horizontal_split_outlined), findsNothing);
+      expect(find.byTooltip(ko.splitRight), findsNothing);
+
+      await tabMenu(tester, find.byKey(const ValueKey('focus-tab-taga1111')));
+      expect(find.text(ko.splitRight), findsOneWidget);
+      expect(find.text(ko.splitDown), findsOneWidget);
+      expect(find.text(ko.tabCopyPath), findsOneWidget);
+      expect(find.text(ko.sessionStop), findsOneWidget, reason: '살아 있는 owned 탭의 닫기는 × 툴팁과 같은 "세션 중지"');
+      final right = tester.widget<MenuItemButton>(find.ancestor(of: find.text(ko.splitRight), matching: find.byType(MenuItemButton)));
+      expect(right.shortcut, const SingleActivator(LogicalKeyboardKey.backslash, control: true));
+      final down = tester.widget<MenuItemButton>(find.ancestor(of: find.text(ko.splitDown), matching: find.byType(MenuItemButton)));
+      expect(down.shortcut, const SingleActivator(LogicalKeyboardKey.backslash, control: true, shift: true));
+
+      await menuTap(tester, ko.splitDown);
+      expect(panes, findsNWidgets(2));
+      expect((c.split!.root as SplitBranch).axis, Axis.vertical);
+    });
+
+    testWidgets('메뉴의 [작업 위치 경로 복사]: 그 탭 세션의 작업 폴더를 클립보드에', (tester) async {
+      final copied = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') copied.add((call.arguments as Map)['text'] as String);
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      final c = await pumpApp(tester, sessions: [session('obsa1111')]);
+      await open(tester, 'obsa1111');
+      await tabMenu(tester);
+      await menuTap(tester, ko.tabCopyPath);
+      expect(copied, [c.board.byKey('obsa1111')!.workspace]);
+    });
+
+    testWidgets('Ctrl+\\ / Ctrl+Shift+\\: 터미널에 포커스가 있어도 나눈다. 터미널로는 아무것도 보내지 않는다', (tester) async {
+      windows();
+      final c = await pumpApp(tester, sessions: [owned('taga1111')]);
+      final sent = connectFakeSocket(c);
+      await open(tester, 'taga1111');
+      expect(tester.testTextInput.hasAnyClients, isTrue, reason: '터미널이 포커스를 잡고 있다');
+
+      await splitKey(tester);
+      expect(panes, findsNWidgets(2));
+      expect((c.split!.root as SplitBranch).axis, Axis.horizontal);
+      expect(inputs(sent, 'taga1111'), isEmpty, reason: 'Ctrl+\\ (0x1C)를 claude로 보내지 않는다');
+
+      await splitKey(tester, down: true);
+      expect(panes, findsNWidgets(3));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('새 세션 창이 떠 있으면 Ctrl+\\를 양보한다 (창 안 입력칸으로 간다)', (tester) async {
+      await pumpApp(tester, sessions: [session('obsa1111')]);
+      await open(tester, 'obsa1111');
+      await splitRight(tester);
+      await tester.tap(find.byKey(const ValueKey('pane-new-worktree')).first);
+      await tester.pump();
+      await tester.pump();
+      expect(find.text(ko.newTitle), findsOneWidget);
+      await splitKey(tester);
+      expect(panes, findsNWidgets(2));
     });
 
     testWidgets('[칸 닫기]: 바로 합쳐지고 한 칸이면 머리줄이 사라진다. 세션은 건드리지 않는다', (tester) async {
@@ -575,11 +686,9 @@ void main() {
       await open(tester, 'taga1111');
       await splitRight(tester);
       await pick(tester, 'obsb2222');
-      await tester.tap(find.byTooltip(ko.splitDown));
-      await tester.pump();
+      await splitDown(tester);
       await pick(tester, 'tagc3333');
-      await tester.tap(find.byTooltip(ko.splitDown));
-      await tester.pump();
+      await splitDown(tester);
       await pick(tester, 'obsd4444');
       expect(panes, findsNWidgets(4));
       tester.view.physicalSize = const Size(900, 600);

@@ -122,6 +122,9 @@ abstract class Strings {
   /// 크게 보기 탭 × 툴팁: observed(탭만 닫기), 끝난 세션(닫고 보드에서 지우기). owned 살아 있음은 [sessionStop].
   String get tabClose;
   String get tabCloseDismiss;
+
+  /// 탭 오른쪽 클릭 메뉴: 그 세션의 작업 폴더 경로를 클립보드로.
+  String get tabCopyPath;
   String get notConnected;
   String get errorClose;
 

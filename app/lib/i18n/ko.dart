@@ -160,6 +160,8 @@ class KoStrings extends Strings {
   @override
   final tabCloseDismiss = '닫고 보드에서 지우기';
   @override
+  final tabCopyPath = '작업 위치 경로 복사';
+  @override
   String dismissFailed(String m) => '세션을 지우지 못했습니다: $m';
   @override
   final notConnected = 'pitwall에 연결되어 있지 않습니다.';

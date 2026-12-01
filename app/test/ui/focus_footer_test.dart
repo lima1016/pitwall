@@ -9,6 +9,7 @@ import 'package:pitwall_app/i18n/strings.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 
 import '../widget_test.dart' show answerable, pumpApp;
+import 'focus_split_test.dart' show splitKey;
 import 'language_test.dart' show expectClean;
 
 final _started = DateTime.now().subtract(const Duration(minutes: 14, seconds: 10));
@@ -93,8 +94,7 @@ void main() {
     );
     c.openSession(c.board.byKey('tag-4')!);
     await tester.pump();
-    await tester.tap(find.byTooltip(ko.splitRight));
-    await tester.pump();
+    await splitKey(tester);
     expect(footer, findsOneWidget);
     expect(item(tester, 'branch'), 'one');
     c.openSession(c.board.byKey('tag-5')!);
