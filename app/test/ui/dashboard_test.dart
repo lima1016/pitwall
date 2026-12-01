@@ -264,6 +264,8 @@ void main() {
     await openDashboard(tester);
     expect(tester.widget<PwButton>(find.byKey(const ValueKey('disk-clean'))).onPressed, isNull);
     expect(find.text(ko.diskNothingOld(7)), findsOneWidget);
+    // 줄에는 "0 B / …" 대신 왜 0인지.
+    expect(textOf(tester, 'disk-value-temp'), ko.diskNoneOld(7, '4.0 KB'));
   });
 
   testWidgets('서버 메모리를 못 재면 "알 수 없음"', (tester) async {

@@ -521,13 +521,13 @@ class EnStrings extends Strings {
   @override
   String diskItem(DiskItemId id) => switch (id) {
     DiskItemId.claudeCache => 'Claude Code cache',
-    DiskItemId.claudeCheckpoints => 'Checkpoints (rewind)',
+    DiskItemId.claudeCheckpoints => 'File backups for rewind',
     DiskItemId.claudeTranscripts => 'Past conversations',
-    DiskItemId.temp => 'Temp folder (%TEMP%)',
-    DiskItemId.pitwallBackups => 'pitwall settings backups',
+    DiskItemId.temp => 'Windows temp folder (shared by all apps)',
+    DiskItemId.pitwallBackups => 'Claude Code settings backups (made by pitwall)',
   };
   @override
-  String diskProtected(int files) => '$files protected';
+  String diskProtected(int files) => '$files kept (recent or running)';
   @override
   final diskNoFolder = 'No folder';
   @override
@@ -549,6 +549,8 @@ class EnStrings extends Strings {
   final diskCleaning = 'Cleaning…';
   @override
   final diskNothingChecked = 'Check the items to clean.';
+  @override
+  String diskNoneOld(int days, String total) => 'Nothing older than $days days · $total total';
   @override
   String diskNothingOld(int days) => 'The checked items have no files older than $days days. Check other items or pick a shorter period.';
   @override

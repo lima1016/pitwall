@@ -326,6 +326,7 @@ abstract class Strings {
   String get diskCleaning;
   String get diskNothingChecked;
   String diskNothingOld(int days);
+  String diskNoneOld(int days, String total);
   String get pwUnknown;
   String pwUptimeValue(int secs);
 

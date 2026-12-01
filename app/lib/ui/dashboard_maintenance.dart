@@ -193,7 +193,11 @@ class _DiskRow extends StatelessWidget {
     final numbers = item.root == null
         ? L.diskNoFolder
         : [
-            '${formatBytes(item.removableBytes)} / ${formatBytes(item.totalBytes)}',
+            // 지울 게 없으면 "0 B / 4.2 GB" 대신 왜 0인지 말한다.
+            if (item.removableFiles == 0)
+              L.diskNoneOld(loader.days, formatBytes(item.totalBytes))
+            else
+              '${formatBytes(item.removableBytes)} / ${formatBytes(item.totalBytes)}',
             if (_showProtected && item.protectedFiles > 0) L.diskProtected(item.protectedFiles),
           ].join(' · ');
     final name = Text(

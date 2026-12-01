@@ -510,13 +510,13 @@ class KoStrings extends Strings {
   @override
   String diskItem(DiskItemId id) => switch (id) {
     DiskItemId.claudeCache => 'Claude Code 캐시',
-    DiskItemId.claudeCheckpoints => '체크포인트(되돌리기)',
+    DiskItemId.claudeCheckpoints => '되돌리기용 파일 백업',
     DiskItemId.claudeTranscripts => '지난 대화 기록',
-    DiskItemId.temp => '임시 폴더(%TEMP%)',
-    DiskItemId.pitwallBackups => 'pitwall 설정 백업',
+    DiskItemId.temp => 'Windows 임시 폴더(모든 프로그램 공용)',
+    DiskItemId.pitwallBackups => 'Claude Code 설정 백업(pitwall이 만든 것)',
   };
   @override
-  String diskProtected(int files) => '보호 $files개';
+  String diskProtected(int files) => '최근·실행 중이라 남김 $files개';
   @override
   final diskNoFolder = '폴더 없음';
   @override
@@ -538,6 +538,8 @@ class KoStrings extends Strings {
   final diskCleaning = '정리하는 중…';
   @override
   final diskNothingChecked = '지울 항목을 체크하세요.';
+  @override
+  String diskNoneOld(int days, String total) => '$days일 지난 파일 없음 · 전체 $total';
   @override
   String diskNothingOld(int days) => '체크한 항목에 $days일 지난 파일이 없습니다. 다른 항목을 체크하거나 기간을 줄여 보세요.';
   @override
