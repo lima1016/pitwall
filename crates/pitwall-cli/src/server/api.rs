@@ -282,8 +282,8 @@ pub async fn get_git(State(st): State<AppState>, Path(id): Path<String>) -> Resp
     }
 }
 
-// ---- worktree 합치기·정리 (DESIGN.md M6.1 "worktree 동작", 6.1) ----
-// 사용자가 앱 확인 창에서 누를 때만 온다. 경로 검증·막힘 판단은 `git::merge_worktree`·`git::remove_worktree`가 한다.
+// ---- worktree 정리 (DESIGN.md M6.1 "worktree 동작", 6.1) ----
+// 사용자가 앱 확인 창에서 누를 때만 온다. 경로 검증·막힘 판단은 `git::remove_worktree`가 한다.
 
 #[derive(Deserialize)]
 pub struct WorktreeTarget {
@@ -293,30 +293,9 @@ pub struct WorktreeTarget {
 fn worktree_error(e: git::WorktreeOpError) -> Response {
     use git::WorktreeOpError as E;
     match e {
-        E::Conflict(files) => {
-            let message = E::Conflict(files.clone()).to_string();
-            let body = json!({ "error": message, "conflicts": files });
-            (StatusCode::CONFLICT, Json(body)).into_response()
-        }
         e @ E::Blocked(_) => error(StatusCode::CONFLICT, e),
         e @ (E::NotWorktree | E::MainFolder | E::NoBranch) => error(StatusCode::BAD_REQUEST, e),
         e @ E::Git(_) => error(StatusCode::UNPROCESSABLE_ENTITY, e),
-    }
-}
-
-/// worktree 브랜치를 메인 폴더 브랜치에 `--no-ff`로 합친다. 충돌이면 되돌리고 409 `{ error, conflicts }`.
-pub async fn merge_worktree(
-    State(st): State<AppState>,
-    Path(id): Path<String>,
-    Json(body): Json<WorktreeTarget>,
-) -> Response {
-    let Some(project) = st.board.project(&id) else {
-        return project_not_found();
-    };
-    match blocking(move || git::merge_worktree(&project.path, &body.path)).await {
-        Some(Ok(merged)) => Json(merged).into_response(),
-        Some(Err(e)) => worktree_error(e),
-        None => internal(),
     }
 }
 

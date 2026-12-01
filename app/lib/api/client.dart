@@ -234,11 +234,6 @@ class PitwallApi implements AccountsApi {
     await _json('GET', '/api/projects/${_seg(projectId)}/files/content', null, {'root': root, 'path': path}),
   );
 
-  /// worktree 브랜치를 메인 폴더 브랜치에 합친다 (DESIGN.md M6.1). 막힘·충돌은 409 [ApiException],
-  /// 충돌이면 [WorktreeConflict.from]이 파일 목록을 꺼낸다.
-  Future<WorktreeMerged> mergeWorktree(String projectId, String path) async =>
-      WorktreeMerged.parse(await _json('POST', '/api/projects/${_seg(projectId)}/worktrees/merge', {'path': path}));
-
   /// worktree를 지우고, 합쳐진 브랜치면 브랜치도 지운다 (DESIGN.md M6.1). 살아 있는 세션·변경이 있으면 409.
   Future<WorktreeRemoved> removeWorktree(String projectId, String path) async =>
       WorktreeRemoved.parse(await _json('POST', '/api/projects/${_seg(projectId)}/worktrees/remove', {'path': path}));

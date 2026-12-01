@@ -16,7 +16,7 @@ import '../api/client.dart';
 import '../api/file_types.dart';
 import '../api/hooks_types.dart';
 import '../api/launch_types.dart';
-import '../api/project_types.dart' show GitSummary, WorktreeMerged, WorktreeRemoved;
+import '../api/project_types.dart' show GitSummary, WorktreeRemoved;
 import '../api/pty.dart';
 import '../api/restore_types.dart';
 import '../api/runtime.dart';
@@ -394,13 +394,6 @@ class BoardController extends ChangeNotifier {
     final api = _api;
     if (api == null) return Future.error(StateError('not connected'));
     return api.git(projectId);
-  }
-
-  /// worktree 합치기 (DESIGN.md M6.1). 패널 확인 창에서만 부른다. 연결이 없으면 [StateError].
-  Future<WorktreeMerged> mergeWorktree(String projectId, String path) {
-    final api = _api;
-    if (api == null) return Future.error(StateError('not connected'));
-    return api.mergeWorktree(projectId, path);
   }
 
   /// 대시보드 관리 패널이 쓰는 호출 (M6.9). 테스트는 바꿔 끼운다.

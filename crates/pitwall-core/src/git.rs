@@ -289,14 +289,14 @@ pub fn current_branch(dir: &Path) -> Option<String> {
 // ---- worktree 합치기·정리 (DESIGN.md M6.1 "worktree 동작") ----
 // 사용자가 누를 때만 부른다. 막히는 조건이면 아무것도 바꾸지 않고 돌려준다.
 
-/// worktree 합치기·정리 실패.
+/// worktree 정리 실패.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum WorktreeOpError {
     /// 그 프로젝트의 `git worktree list`에 없는 경로.
     #[error("not a worktree of this project")]
     NotWorktree,
-    /// 메인 폴더(프로젝트 경로)는 합치거나 지울 수 없다.
-    #[error("the main folder cannot be merged or removed")]
+    /// 메인 폴더(프로젝트 경로)는 지울 수 없다.
+    #[error("the main folder cannot be removed")]
     MainFolder,
     /// detached HEAD나 bare worktree.
     #[error("this worktree has no branch")]
@@ -304,14 +304,11 @@ pub enum WorktreeOpError {
     /// 지금 상태로는 할 수 없다(커밋 안 된 변경, 살아 있는 세션 등). 아무것도 바꾸지 않았다.
     #[error("{0}")]
     Blocked(String),
-    /// 합치기 충돌. 충돌 파일 목록. 합치기는 `merge --abort`로 되돌렸다.
-    #[error("merge conflict in {} file(s); the merge was undone", .0.len())]
-    Conflict(Vec<String>),
     #[error(transparent)]
     Git(#[from] GitError),
 }
 
-/// 합치기·정리 대상: 메인 폴더, worktree 경로(git이 준 그대로), 브랜치.
+/// 정리 대상: 메인 폴더, worktree 경로(git이 준 그대로), 브랜치.
 struct Target {
     main: PathBuf,
     path: PathBuf,
@@ -362,103 +359,6 @@ fn has_changes(dir: &Path, untracked: bool) -> Result<bool, GitError> {
 /// `a`가 `b`의 조상(또는 같음)인지. 판단할 수 없으면 false.
 fn is_ancestor(dir: &Path, a: &str, b: &str) -> bool {
     git(dir, &["merge-base", "--is-ancestor", a, b]).is_some()
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum MergeResult {
-    /// merge commit을 만들었다.
-    Merged,
-    /// 이미 합쳐져 있어 아무것도 하지 않았다.
-    UpToDate,
-}
-
-/// [`merge_worktree`] 결과.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Merged {
-    pub result: MergeResult,
-    /// 합친 worktree 브랜치.
-    pub branch: String,
-    /// 합쳐 넣은 메인 폴더 브랜치.
-    pub into: String,
-}
-
-/// worktree 브랜치를 메인 폴더의 지금 브랜치에 `git merge --no-ff`로 합친다.
-/// 충돌이면 `merge --abort`로 되돌리고 충돌 파일 목록을 돌려준다(메인 폴더를 충돌 상태로 두지 않는다).
-pub fn merge_worktree(project: &Path, path: &Path) -> Result<Merged, WorktreeOpError> {
-    let t = target(project, path)?;
-    let into = git_readonly(&t.main, &["symbolic-ref", "-q", "--short", "HEAD"])
-        .ok()
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| WorktreeOpError::Blocked("the main folder is on a detached HEAD".into()))?;
-    if into == t.branch {
-        return Err(WorktreeOpError::Blocked(format!(
-            "the main folder is already on '{into}'"
-        )));
-    }
-    if has_changes(&t.main, false)? {
-        return Err(WorktreeOpError::Blocked(
-            "the main folder has uncommitted changes. Commit or stash them first.".into(),
-        ));
-    }
-    if has_changes(&t.path, true)? {
-        return Err(WorktreeOpError::Blocked(format!(
-            "'{}' has uncommitted changes. Commit them first.",
-            t.branch
-        )));
-    }
-    let source = format!("refs/heads/{}", t.branch);
-    let done = |result| Merged {
-        result,
-        branch: t.branch.clone(),
-        into: into.clone(),
-    };
-    if is_ancestor(&t.main, &source, "HEAD") {
-        return Ok(done(MergeResult::UpToDate));
-    }
-    match git_checked(
-        &t.main,
-        &[
-            "merge".as_ref(),
-            "--no-ff".as_ref(),
-            "--no-edit".as_ref(),
-            source.as_ref(),
-        ],
-    ) {
-        Ok(_) => Ok(done(MergeResult::Merged)),
-        Err(e) => {
-            let listed = git_readonly(&t.main, &["diff", "--name-only", "--diff-filter=U"]);
-            let conflicts: Vec<String> = listed
-                .unwrap_or_default()
-                .lines()
-                .map(str::trim)
-                .filter(|l| !l.is_empty())
-                .map(str::to_owned)
-                .collect();
-            // 합치는 중 상태가 남았으면 되돌린다. 되돌리기도 실패하면 충돌 목록과 함께 그대로 알린다.
-            if git(&t.main, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_some()
-                && let Err(GitError(abort)) =
-                    git_checked(&t.main, &["merge".as_ref(), "--abort".as_ref()])
-            {
-                return Err(WorktreeOpError::Blocked(format!(
-                    "the merge failed ({}) and `git merge --abort` also failed: {}. \
-                     Finish or abort the merge in the main folder.",
-                    if conflicts.is_empty() {
-                        "no conflicting files listed".to_owned()
-                    } else {
-                        format!("conflicts: {}", conflicts.join(", "))
-                    },
-                    abort.trim()
-                )));
-            }
-            if conflicts.is_empty() {
-                Err(e.into())
-            } else {
-                Err(WorktreeOpError::Conflict(conflicts))
-            }
-        }
-    }
 }
 
 /// [`remove_worktree`] 결과.
@@ -792,103 +692,14 @@ pub(crate) mod tests {
         run(dir, &["commit", "-q", "-m", name]);
     }
 
-    fn head(dir: &Path) -> String {
-        git(dir, &["rev-parse", "HEAD"]).unwrap().trim().to_owned()
-    }
-
     fn branch_exists(repo: &Path, b: &str) -> bool {
         git(repo, &["rev-parse", "--verify", &format!("refs/heads/{b}")]).is_some()
     }
 
     #[test]
-    fn merge_worktree_makes_a_merge_commit_then_is_up_to_date() {
+    fn remove_rejects_main_unknown_and_detached() {
         let dir = tempfile::tempdir().unwrap();
         let repo = repo_with_identity(dir.path());
-        let main = current_branch(&repo).unwrap();
-        let wt = dir.path().join("app-feat");
-        add_worktree(&repo, &wt, "feat").unwrap();
-        commit_file(&wt, "a.txt", "from feat");
-
-        let m = merge_worktree(&repo, &wt).unwrap();
-        assert_eq!(m.result, MergeResult::Merged);
-        assert_eq!(m.branch, "feat");
-        assert_eq!(m.into, main);
-        assert_eq!(
-            std::fs::read_to_string(repo.join("a.txt")).unwrap(),
-            "from feat"
-        );
-        // --no-ff: 부모가 둘인 merge commit.
-        let parents = git(&repo, &["rev-list", "--parents", "-n1", "HEAD"]).unwrap();
-        assert_eq!(parents.split_whitespace().count(), 3, "{parents}");
-
-        let before = head(&repo);
-        let again = merge_worktree(&repo, &wt).unwrap();
-        assert_eq!(again.result, MergeResult::UpToDate);
-        assert_eq!(head(&repo), before, "no new commit");
-    }
-
-    #[test]
-    fn merge_conflict_is_undone_and_lists_files() {
-        let dir = tempfile::tempdir().unwrap();
-        let repo = repo_with_identity(dir.path());
-        let wt = dir.path().join("app-feat");
-        add_worktree(&repo, &wt, "feat").unwrap();
-        commit_file(&wt, "a.txt", "feat side\n");
-        commit_file(&repo, "a.txt", "main side\n");
-        let before = head(&repo);
-
-        let err = merge_worktree(&repo, &wt).unwrap_err();
-        assert_eq!(err, WorktreeOpError::Conflict(vec!["a.txt".into()]));
-        assert_eq!(head(&repo), before);
-        assert!(
-            git(&repo, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_none(),
-            "합치는 중 상태를 남기지 않는다"
-        );
-        assert!(!has_changes(&repo, true).unwrap());
-        // merge --abort가 core.autocrlf에 따라 CRLF로 다시 쓸 수 있으니 줄끝은 보지 않는다.
-        assert_eq!(
-            std::fs::read_to_string(repo.join("a.txt"))
-                .unwrap()
-                .replace("\r\n", "\n"),
-            "main side\n"
-        );
-    }
-
-    #[test]
-    fn merge_is_blocked_by_uncommitted_changes_and_changes_nothing() {
-        let dir = tempfile::tempdir().unwrap();
-        let repo = repo_with_identity(dir.path());
-        commit_file(&repo, "tracked.txt", "1");
-        let wt = dir.path().join("app-feat");
-        add_worktree(&repo, &wt, "feat").unwrap();
-        commit_file(&wt, "a.txt", "x");
-        let before = head(&repo);
-
-        // worktree에 추적 안 된 파일.
-        std::fs::write(wt.join("new.txt"), "n").unwrap();
-        assert!(matches!(
-            merge_worktree(&repo, &wt),
-            Err(WorktreeOpError::Blocked(_))
-        ));
-        std::fs::remove_file(wt.join("new.txt")).unwrap();
-
-        // 메인 폴더의 추적 파일 변경.
-        std::fs::write(repo.join("tracked.txt"), "2").unwrap();
-        assert!(matches!(
-            merge_worktree(&repo, &wt),
-            Err(WorktreeOpError::Blocked(_))
-        ));
-        assert_eq!(head(&repo), before);
-    }
-
-    #[test]
-    fn merge_and_remove_reject_main_unknown_and_detached() {
-        let dir = tempfile::tempdir().unwrap();
-        let repo = repo_with_identity(dir.path());
-        assert_eq!(
-            merge_worktree(&repo, &repo).unwrap_err(),
-            WorktreeOpError::MainFolder
-        );
         assert_eq!(
             remove_worktree(&repo, &repo, false).unwrap_err(),
             WorktreeOpError::MainFolder
@@ -896,7 +707,7 @@ pub(crate) mod tests {
         let elsewhere = dir.path().join("not-a-worktree");
         std::fs::create_dir(&elsewhere).unwrap();
         assert_eq!(
-            merge_worktree(&repo, &elsewhere).unwrap_err(),
+            remove_worktree(&repo, &elsewhere, false).unwrap_err(),
             WorktreeOpError::NotWorktree
         );
         let detached = dir.path().join("app-detached");
@@ -945,7 +756,7 @@ pub(crate) mod tests {
         let done = dir.path().join("app-done");
         add_worktree(&repo, &done, "done").unwrap();
         commit_file(&done, "d.txt", "d");
-        merge_worktree(&repo, &done).unwrap();
+        run(&repo, &["merge", "-q", "--no-ff", "--no-edit", "done"]);
         let r = remove_worktree(&repo, &done, false).unwrap();
         assert_eq!(
             r,

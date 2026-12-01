@@ -196,10 +196,6 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/projects/{id}/git", get(api::get_git))
         .route(
-            "/api/projects/{id}/worktrees/merge",
-            post(api::merge_worktree),
-        )
-        .route(
             "/api/projects/{id}/worktrees/remove",
             post(api::remove_worktree),
         )
@@ -2025,7 +2021,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn worktree_merge_and_remove_routes() {
+    async fn worktree_remove_route() {
         let dir = tempfile::tempdir().unwrap();
         let st = state(dir.path());
         let (repo, id) = repo_project(&st, dir.path());
@@ -2034,26 +2030,25 @@ mod tests {
         git_ok(&repo, &["config", "commit.gpgsign", "false"]);
         let done = worktree_with_commit(&repo, "done", "d.txt", "d");
 
+        // 합치기 API는 없다 (2026-12-02): 보내도 메인 폴더에 아무것도 합쳐지지 않는다.
+        let (_, _, body) = send(&st, worktree_req(&id, "merge", &done)).await;
+        assert!(!body.contains("\"result\""), "{body}");
+        assert!(!repo.join("d.txt").exists());
+
         // 토큰 없음 401, 없는 프로젝트 404, 메인 폴더 400.
-        let r = req("POST", &format!("/api/projects/{id}/worktrees/merge"))
+        let r = req("POST", &format!("/api/projects/{id}/worktrees/remove"))
             .header(header::CONTENT_TYPE, "application/json")
             .body(json_body(json!({ "path": done })))
             .unwrap();
         assert_eq!(send(&st, r).await.0, StatusCode::UNAUTHORIZED);
         assert_eq!(
-            send(&st, worktree_req("nope", "merge", &done)).await.0,
+            send(&st, worktree_req("nope", "remove", &done)).await.0,
             StatusCode::NOT_FOUND
         );
         assert_eq!(
             send(&st, worktree_req(&id, "remove", &repo)).await.0,
             StatusCode::BAD_REQUEST
         );
-
-        let (s, _, body) = send(&st, worktree_req(&id, "merge", &done)).await;
-        assert_eq!(s, StatusCode::OK, "{body}");
-        assert_eq!(parse(&body)["result"], "merged");
-        assert_eq!(parse(&body)["branch"], "done");
-        assert!(repo.join("d.txt").exists());
 
         // 그 worktree에서 끝나지 않은 세션이 있으면 정리 409.
         let tag = uuid::Uuid::new_v4();
@@ -2070,22 +2065,6 @@ mod tests {
         assert_eq!(s, StatusCode::OK, "{body}");
         assert_eq!(parse(&body)["branch_deleted"], true);
         assert!(!other.exists());
-
-        // 충돌: 409 + 파일 목록, 메인 폴더는 그대로.
-        let clash = worktree_with_commit(&repo, "clash", "c.txt", "feat\n");
-        std::fs::write(repo.join("c.txt"), "main\n").unwrap();
-        git_ok(&repo, &["add", "c.txt"]);
-        git_ok(&repo, &["commit", "-q", "-m", "c"]);
-        let (s, _, body) = send(&st, worktree_req(&id, "merge", &clash)).await;
-        assert_eq!(s, StatusCode::CONFLICT, "{body}");
-        assert_eq!(parse(&body)["conflicts"], json!(["c.txt"]));
-        // merge --abort가 core.autocrlf에 따라 CRLF로 다시 쓸 수 있으니 줄끝은 보지 않는다.
-        assert_eq!(
-            std::fs::read_to_string(repo.join("c.txt"))
-                .unwrap()
-                .replace("\r\n", "\n"),
-            "main\n"
-        );
     }
 
     // ---- 읽기 전용 파일 API (DESIGN.md 6.1 "파일 API 세부") ----

@@ -154,12 +154,6 @@ abstract class Strings {
   String fileLoadFailed(String m);
 
   /// 오른쪽 worktree 패널의 합치기·정리 (DESIGN.md M6.1 "worktree 동작").
-  String rpMerge(String into);
-  String get rpMergeTitle;
-  String rpMergeConfirm(String branch, String into);
-  String rpMerged(String branch, String into);
-  String rpUpToDate(String branch, String into);
-  String rpConflict(String files);
   String get rpCleanup;
   String get rpPickProject;
   String get rpSessionOpen;
