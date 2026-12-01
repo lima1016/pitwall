@@ -142,6 +142,9 @@ abstract class Strings {
   String rpUpToDate(String branch, String into);
   String rpConflict(String files);
   String get rpCleanup;
+  String get rpSessionOpen;
+  String get rpSessionDelete;
+  String get rpSessionDeleteObserved;
   String rpCleanupConfirm(String path);
   String rpCleaned(String branch);
   String rpCleanedKeptBranch(String branch);
@@ -434,8 +437,8 @@ abstract class Strings {
   String get windowRestore;
   String get windowClose;
   // 상단 바
-  String get searchPlaceholder;
-  String get searchIconTip;
+  String get sidebarCollapse;
+  String get sidebarExpand;
   String get soon;
   String get newSession;
   String get inboxTitle;

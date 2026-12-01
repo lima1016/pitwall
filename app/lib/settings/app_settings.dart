@@ -119,6 +119,12 @@ class SettingsStore {
   /// `sidebar_expanded`만 바꾼다(정렬해서 저장). 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
   Future<void> saveExpandedProjects(Iterable<String> ids) => _save('sidebar_expanded', [...ids]..sort());
 
+  /// 사이드바를 접어 두었는지 (`sidebar_collapsed`, DESIGN.md 8.1 "사이드바 접기"). `true`일 때만 접힘.
+  bool loadSidebarCollapsed() => _read()?['sidebar_collapsed'] == true;
+
+  /// `sidebar_collapsed`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
+  Future<void> saveSidebarCollapsed(bool collapsed) => _save('sidebar_collapsed', collapsed);
+
   /// 업데이트 자동 확인 (`update_check`, DESIGN.md M6.6). `false`일 때만 끈다(없거나 깨졌으면 켬).
   bool loadUpdateCheck() => _read()?['update_check'] != false;
 

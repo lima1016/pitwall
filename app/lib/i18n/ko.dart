@@ -189,6 +189,12 @@ class KoStrings extends Strings {
   @override
   final rpCleanup = 'worktree 정리';
   @override
+  final rpSessionOpen = '열기';
+  @override
+  final rpSessionDelete = '세션 삭제';
+  @override
+  final rpSessionDeleteObserved = '터미널에서 직접 띄운 세션은 끝난 뒤에 지울 수 있습니다';
+  @override
   String rpCleanupConfirm(String path) =>
       '$path 폴더를 지웁니다(git worktree remove). 합쳐진 브랜치면 브랜치도 지우고, 아니면 브랜치는 남깁니다.';
   @override
@@ -729,9 +735,9 @@ class KoStrings extends Strings {
   @override
   final windowClose = '닫기';
   @override
-  final searchPlaceholder = '세션·프로젝트 찾기, 명령 실행';
+  final sidebarCollapse = '사이드바 접기';
   @override
-  final searchIconTip = '찾기 (Ctrl+K)';
+  final sidebarExpand = '사이드바 펴기';
   @override
   final soon = '곧 지원';
   @override
