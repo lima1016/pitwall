@@ -1,6 +1,6 @@
-// 앱 안 업데이트의 순수 부분 (DESIGN.md M6.6 "앱 안 업데이트").
-// 앱이 외부에 접속하는 곳은 여기 [checkForUpdate] 하나뿐이다(7장 7). 토큰·사용자 정보는 보내지 않고,
-// 응답 본문은 화면·로그에 내지 않는다. 내려받기와 sha256 검증은 install.ps1이 한다.
+// 앱 안 업데이트의 순수 부분 (DESIGN.md M6.6 "앱 안 업데이트", M6.8).
+// 앱이 외부에 접속하는 곳은 여기 [checkForUpdate]와 installer.dart의 자산 내려받기뿐이다(7장 7).
+// 토큰·사용자 정보는 보내지 않고, 응답 본문은 화면·로그에 내지 않는다.
 
 import 'dart:async';
 import 'dart:convert';
@@ -8,6 +8,7 @@ import 'dart:io';
 
 const releaseRepo = 'lima1016/pitwall';
 const releaseAsset = 'pitwall-windows-x64.zip';
+const releaseSumAsset = '$releaseAsset.sha256';
 final latestReleaseUri = Uri.parse('https://api.github.com/repos/$releaseRepo/releases/latest');
 const releaseHeaders = {'User-Agent': 'pitwall-app', 'Accept': 'application/vnd.github+json'};
 const releaseTimeout = Duration(seconds: 10);
@@ -60,16 +61,25 @@ class UpToDate extends UpdateCheck {
 }
 
 class UpdateAvailable extends UpdateCheck {
-  const UpdateAvailable(this.version);
+  const UpdateAvailable(this.version, {required this.zipUrl, required this.sumUrl});
   final ReleaseVersion version;
+
+  /// zip과 `.sha256` 자산 주소. [releaseAssetUrl]과 정확히 같은 것만 받는다.
+  final Uri zipUrl;
+  final Uri sumUrl;
 }
+
+/// 이 저장소, 이 태그의 자산 주소. 응답의 `browser_download_url`은 이것과 같아야 한다.
+Uri releaseAssetUrl(ReleaseVersion v, String name) =>
+    Uri.parse('https://github.com/$releaseRepo/releases/download/${v.tag}/$name');
 
 class CheckFailed extends UpdateCheck {
   const CheckFailed();
 }
 
-/// GitHub "latest release" 응답을 푼다. 새 버전은 태그 형식이 맞고, 자산이 있고, [current]보다 높을 때만.
-/// 자산이 아직 없는 릴리스는 최신으로 본다(올리는 중일 수 있다). 그 밖에 이상한 응답은 확인 실패.
+/// GitHub "latest release" 응답을 푼다. 새 버전은 태그 형식이 맞고, zip과 `.sha256` 자산이 정해진 주소로 있고,
+/// [current]보다 높을 때만. 자산이 아직 없거나 주소가 다르면 최신으로 본다(올리는 중일 수 있다).
+/// 그 밖에 이상한 응답은 확인 실패.
 UpdateCheck interpretRelease(int status, String body, ReleaseVersion current) {
   if (status != 200) return const CheckFailed();
   final Object? json;
@@ -84,8 +94,19 @@ UpdateCheck interpretRelease(int status, String body, ReleaseVersion current) {
   if (tag is! String || assets is! List) return const CheckFailed();
   final v = ReleaseVersion.parseTag(tag);
   if (v == null) return const CheckFailed();
-  final hasAsset = assets.any((a) => a is Map && a['name'] == releaseAsset);
-  return hasAsset && v > current ? UpdateAvailable(v) : const UpToDate();
+  if (!(v > current)) return const UpToDate();
+  Uri? url(String name) {
+    final want = releaseAssetUrl(v, name);
+    for (final a in assets) {
+      if (a is Map && a['name'] == name && a['browser_download_url'] == want.toString()) return want;
+    }
+    return null;
+  }
+
+  final zip = url(releaseAsset);
+  final sum = url(releaseSumAsset);
+  if (zip == null || sum == null) return const UpToDate();
+  return UpdateAvailable(v, zipUrl: zip, sumUrl: sum);
 }
 
 typedef ReleaseReply = ({int status, String body});
@@ -122,42 +143,48 @@ bool canSelfUpdate(String exePath) {
   return File('$dir${sep}pitwall.exe').existsSync() && File('$dir${sep}uninstall.ps1').existsSync();
 }
 
-/// 설치 창을 띄우는 명령. 셸 인자는 고정 문자열과 형식 검사를 통과한 태그뿐이다.
-class UpdateLaunch {
-  const UpdateLaunch({required this.exe, required this.args, required this.environment});
-  final String exe;
-  final List<String> args;
-  final Map<String, String> environment;
+/// 설치 폴더 옆 작업 폴더 `<installDir>.update` (DESIGN.md M6.8 "작업 폴더").
+String updateWorkDir(String installDir) {
+  var d = installDir;
+  while (d.length > 1 && (d.endsWith(r'\') || d.endsWith('/'))) {
+    d = d.substring(0, d.length - 1);
+  }
+  return '$d.update';
 }
 
-UpdateLaunch updateLaunch(ReleaseVersion version, String installDir) {
-  final tag = version.tag;
+/// 교체 도우미를 띄우는 명령. 인자는 설치 폴더와 형식 검사를 통과한 버전뿐이다.
+class UpdateLaunch {
+  const UpdateLaunch({required this.exe, required this.args, required this.workingDirectory});
+  final String exe;
+  final List<String> args;
+  final String workingDirectory;
+}
+
+/// `<installDir>.update\apply.exe update-apply --target <installDir> [--version X.Y.Z]`.
+UpdateLaunch updateLaunch(String installDir, ReleaseVersion? version) {
+  final work = updateWorkDir(installDir);
+  final sep = Platform.pathSeparator;
   return UpdateLaunch(
-    exe: 'cmd.exe',
+    exe: '$work${sep}apply.exe',
     args: [
-      '/c',
-      'start',
-      'pitwall update',
-      'powershell.exe',
-      '-NoProfile',
-      '-ExecutionPolicy',
-      'Bypass',
-      '-Command',
-      'irm https://raw.githubusercontent.com/$releaseRepo/$tag/install.ps1 | iex',
+      'update-apply',
+      '--target',
+      installDir,
+      if (version != null) ...['--version', version.toString()],
     ],
-    environment: {'PITWALL_VERSION': tag, 'PITWALL_INSTALL_DIR': installDir, 'PITWALL_UPDATE': '1'},
+    workingDirectory: work,
   );
 }
 
 typedef UpdateLauncher = Future<void> Function(UpdateLaunch launch);
 
-/// cmd.exe를 콘솔 없이 띄우고, `start`가 설치용 PowerShell 창을 새로 연다. 앱이 꺼져도 살아 있다.
+/// 콘솔 없이(DETACHED_PROCESS) 띄운다. 앱이 꺼져도 살아 있다. PowerShell·cmd를 거치지 않는다.
 Future<void> systemLaunch(UpdateLaunch l) async {
   await Process.start(
     l.exe,
     l.args,
     mode: ProcessStartMode.detached,
-    environment: l.environment,
+    workingDirectory: l.workingDirectory,
     runInShell: false,
   );
 }
