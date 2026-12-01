@@ -670,10 +670,6 @@ class BoardController extends ChangeNotifier {
     }
   }
 
-  /// 위젯 테스트용: `/ws`로 온 것처럼 이벤트를 적용한다.
-  @visibleForTesting
-  void debugApplyLive(BoardEvent e) => _applyLive(e);
-
   bool _sendWs(Map<String, Object?> msg) {
     final ws = _socket;
     if (ws == null || ws.readyState != WebSocket.open) return false;
