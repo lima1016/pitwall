@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/i18n/ko.dart';
+import 'package:pitwall_app/i18n/strings.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/update/installer.dart';
 import 'package:pitwall_app/update/registry.dart';
@@ -17,6 +18,7 @@ import 'package:pitwall_app/update/version.dart';
 import 'package:pitwall_app/ui/update_dialog.dart';
 
 import '../widget_test.dart' show pumpApp, session;
+import 'language_test.dart' show expectClean;
 
 void main() {
   const ko = KoStrings();
@@ -76,30 +78,72 @@ void main() {
     return c;
   }
 
+  // 업데이트는 설정 창의 따로 된 "업데이트" 칸에 있다 (8.1 "설정 창 칸 나누기").
   Future<void> openSettings(WidgetTester tester) async {
     await tester.tap(find.byKey(const ValueKey('topbar-settings')));
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('settings-nav-update')));
+    await tester.pumpAndSettle();
   }
 
-  testWidgets('설정 일반: 현재 버전, 자동 확인 켬/끔(저장), 지금 확인', (tester) async {
+  testWidgets('설정 업데이트 칸: 현재 버전, 자동 확인 켬/끔(저장), 지금 확인', (tester) async {
     final u = make();
     tag = 'v0.2.1';
     await pumpApp(tester, update: u);
     await openSettings(tester);
     expect(find.text(appVersion), findsOneWidget);
     expect(find.text(ko.updateAuto), findsOneWidget);
-    // 업데이트 묶음은 일반 칸 아래쪽이라 스크롤해서 누른다.
-    await tester.ensureVisible(find.byKey(const ValueKey('update-auto-off')));
     await tester.tap(find.byKey(const ValueKey('update-auto-off')));
     await tester.pumpAndSettle();
     // 저장은 update_controller_test가 본다 (실제 파일 쓰기는 가짜 시계 밖에서 끝난다).
     expect(u.autoCheck, isFalse);
 
-    await tester.ensureVisible(find.byKey(const ValueKey('update-check-now')));
     await tester.tap(find.byKey(const ValueKey('update-check-now')));
     await tester.pumpAndSettle();
     expect(find.text(ko.updateLatest), findsOneWidget);
     expect(find.byKey(const ValueKey('topbar-update')), findsNothing);
+  });
+
+  testWidgets('업데이트 칸 맨 위에 현재 버전이 크게, 목록 맨 아래에는 늘 버전', (tester) async {
+    final u = make();
+    await pumpApp(tester, update: u);
+    await tester.tap(find.byKey(const ValueKey('topbar-settings')));
+    await tester.pumpAndSettle();
+    // 어느 칸에 있든 목록 아래에 버전이 보인다.
+    expect(find.byKey(const ValueKey('settings-nav-version')), findsOneWidget);
+    expect(find.text('pitwall v$appVersion'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('settings-nav-update')));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: find.byKey(const ValueKey('update-hero')), matching: find.text(appVersion)), findsOneWidget);
+    expect(
+      find.descendant(of: find.byKey(const ValueKey('update-hero')), matching: find.byKey(const ValueKey('update-check-now'))),
+      findsOneWidget,
+    );
+  });
+
+  for (final lang in AppLanguage.values) {
+    for (final size in const [Size(1400, 900), Size(640, 480)]) {
+      testWidgets('업데이트 칸은 넘치지 않는다 ${lang.name} ${size.width.toInt()} (새 버전 있음)', (tester) async {
+        setLanguage(lang);
+        final u = make();
+        await u.checkNow();
+        await pumpApp(tester, update: u, size: size);
+        await openSettings(tester);
+        expect(find.byKey(const ValueKey('update-hero')), findsOneWidget);
+        expectClean(tester, reason: 'update');
+      });
+    }
+  }
+
+  testWidgets('새 버전이 있으면 목록의 "업데이트" 옆에 점', (tester) async {
+    final u = make();
+    await pumpApp(tester, update: u);
+    await tester.tap(find.byKey(const ValueKey('topbar-settings')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('settings-nav-update-dot')), findsNothing);
+    await u.checkNow();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('settings-nav-update-dot')), findsOneWidget);
   });
 
   testWidgets('새 버전: 설정에 [업데이트], 상단 바 알약', (tester) async {
@@ -166,7 +210,9 @@ void main() {
   testWidgets('업데이트 컨트롤러가 없으면(테스트 셸) 업데이트 줄과 알약이 없다', (tester) async {
     await pumpApp(tester);
     expect(find.byKey(const ValueKey('topbar-update')), findsNothing);
-    await openSettings(tester);
+    await tester.tap(find.byKey(const ValueKey('topbar-settings')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('settings-nav-update')), findsNothing);
     expect(find.text(ko.updateAuto), findsNothing);
   });
 

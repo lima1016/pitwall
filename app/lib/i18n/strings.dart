@@ -478,7 +478,6 @@ abstract class Strings {
   String get settingsOn;
   String get settingsOff;
   String get settingsNotifyHint;
-  String get settingsNotifyFile;
   String get settingsServerAddress;
   String get settingsServerVersion;
   String get settingsServerOwned;
@@ -493,7 +492,11 @@ abstract class Strings {
   String get settingsServerDesc;
   String get settingsAccountsDesc;
   String get settingsGroupAppearance;
-  String get settingsGroupUpdate;
+  String get settingsUpdate;
+  String get settingsUpdateDesc;
+  String get settingsClaudeDesc;
+  String get settingsGroupHooks;
+  String settingsVersionFooter(String version);
   String get settingsGroupNotify;
   String get settingsGroupServer;
   // 앱 안 업데이트 (DESIGN.md M6.6)
