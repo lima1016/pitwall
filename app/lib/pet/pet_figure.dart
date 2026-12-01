@@ -1,12 +1,14 @@
 // 펫 그림과 움직임 (DESIGN.md 8.1 "펫 (앱)" 그림·CPU·움직이는 SVG).
 // 상태 움직임은 AnimationController 하나, SVG 자체 애니메이션(CSS 부분 집합)은 시계 Ticker 하나.
-// 창이 숨겨지거나 최소화(hidden/paused/detached)면 둘 다 멈춘다. 포커스만 잃은 inactive에서는 계속 움직인다
-// (Windows는 옆 창을 보기만 해도 inactive다). 시스템이 애니메이션 줄이기를 켰으면 원래 그림 한 장으로 정지.
+// 창이 숨겨지거나 최소화(hidden/paused/detached)면 둘 다 멈춘다. 포커스만 잃은 inactive에서는 10초까지만
+// 움직인다(Windows는 옆 창을 보기만 해도 inactive이고, 다른 창에 가려져도 hidden을 알리지 않는다).
+// resumed나 펫 상태가 바뀌면 바로 다시 움직인다. 시스템이 애니메이션 줄이기를 켰으면 원래 그림 한 장으로 정지.
 // done은 한 번 뛰고 멈춘다.
 // 층 그림과 정지 그림(내장 펫, 층 없는 SVG, 애니메이션 줄이기의 한 장)은 처음 한 번 비트맵으로 굽는다
 // (Impeller는 RepaintBoundary를 캐시하지 않아, 그림 안의 마스크·블러를 창이 다시 그려질 때마다 다시 그렸다.
 // DESIGN.md 13장 2026-12-01). 굽는 동안은 SvgPicture.
 
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -144,6 +146,9 @@ class PetFigure extends StatefulWidget {
 bool _visible(AppLifecycleState? s) =>
     s == null || s == AppLifecycleState.resumed || s == AppLifecycleState.inactive;
 
+/// inactive(포커스만 잃음)가 이만큼 이어지면 멈춘다 (DESIGN.md 8.1 "펫" CPU).
+const petInactiveGrace = Duration(seconds: 10);
+
 class _PetFigureState extends State<PetFigure> with TickerProviderStateMixin {
   late final AnimationController _c = AnimationController(vsync: this, duration: petPeriod(widget.mood));
   late final AppLifecycleListener _life;
@@ -155,6 +160,8 @@ class _PetFigureState extends State<PetFigure> with TickerProviderStateMixin {
 
   bool _active = true;
   bool _reduce = false;
+  AppLifecycleState? _life0;
+  Timer? _inactiveTimer;
 
   /// 구운 비트맵과 그 기준(층인지, 그림(null = 내장), 크기, dpr). 기준이 바뀌면 다시 굽는다.
   /// 층이면 층마다 하나, 정지 그림이면 한 장.
@@ -202,13 +209,36 @@ class _PetFigureState extends State<PetFigure> with TickerProviderStateMixin {
   @override
   void initState() {
     super.initState();
-    _active = _visible(WidgetsBinding.instance.lifecycleState);
+    _setLife(WidgetsBinding.instance.lifecycleState);
     _life = AppLifecycleListener(
       onStateChange: (s) {
-        _active = _visible(s);
+        _setLife(s);
         _sync(restart: false);
       },
     );
+  }
+
+  void _setLife(AppLifecycleState? s) {
+    _life0 = s;
+    _active = _visible(s);
+    if (s == AppLifecycleState.inactive) {
+      _armInactive();
+    } else {
+      _inactiveTimer?.cancel();
+      _inactiveTimer = null;
+    }
+  }
+
+  /// inactive가 [petInactiveGrace] 이어지면 멈춘다. 이미 세고 있으면 그대로 둔다.
+  void _armInactive({bool restart = false}) {
+    if (_inactiveTimer != null && !restart) return;
+    _inactiveTimer?.cancel();
+    _inactiveTimer = Timer(petInactiveGrace, () {
+      _inactiveTimer = null;
+      if (!mounted || _life0 != AppLifecycleState.inactive) return;
+      _active = false;
+      _sync(restart: false);
+    });
   }
 
   @override
@@ -226,7 +256,13 @@ class _PetFigureState extends State<PetFigure> with TickerProviderStateMixin {
       _clockBase = 0;
       _clock.value = 0;
     }
-    _sync(restart: old.mood != widget.mood);
+    final moodChanged = old.mood != widget.mood;
+    if (moodChanged && _life0 == AppLifecycleState.inactive) {
+      // inactive로 멈춰 있어도 상태가 바뀌면 바로 움직이고, 다시 10초를 센다.
+      _active = true;
+      _armInactive(restart: true);
+    }
+    _sync(restart: moodChanged);
   }
 
   void _tick(Duration elapsed) => _clock.value = _clockBase + elapsed.inMicroseconds / 1e6;
@@ -269,6 +305,7 @@ class _PetFigureState extends State<PetFigure> with TickerProviderStateMixin {
   @override
   void dispose() {
     _dropBaked();
+    _inactiveTimer?.cancel();
     _life.dispose();
     _ticker.dispose();
     _clock.dispose();

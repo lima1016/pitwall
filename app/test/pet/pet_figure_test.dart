@@ -1,6 +1,6 @@
 // 펫 그림과 움직임 (DESIGN.md 8.1 "펫 (앱)" 그림·CPU·움직이는 SVG).
 // 상태 움직임 값(크기 비례, 눈에 보이는 idle), SVG 자체 애니메이션이 있으면 줄인 움직임,
-// 층 그리기와 시간에 따른 변환, 창 포커스를 잃어도(inactive) 움직이고 숨김/최소화에서 멈춤,
+// 층 그리기와 시간에 따른 변환, 창 포커스를 잃어도(inactive) 10초까지 움직이고 그 뒤·숨김/최소화에서 멈춤,
 // 애니메이션 줄이기면 정지.
 
 import 'package:flutter/scheduler.dart';
@@ -237,6 +237,48 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(layerMatrix(tester, 1), isNot(frozen));
+    });
+
+    testWidgets('inactive가 10초 이어지면 멈추고, resumed가 되면 바로 다시 움직인다', (tester) async {
+      addTearDown(() => setLife(tester, AppLifecycleState.resumed));
+      await pumpFigure(tester, art: buildPetArt(animatedPetSvg));
+      setLife(tester, AppLifecycleState.inactive);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 9));
+      expect(SchedulerBinding.instance.transientCallbackCount, greaterThan(0), reason: '10초 전에는 움직인다');
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      final frozen = layerMatrix(tester, 1).clone();
+      final pose = moodMatrix(tester).clone();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(layerMatrix(tester, 1), frozen);
+      expect(moodMatrix(tester), pose);
+      expect(SchedulerBinding.instance.transientCallbackCount, 0, reason: '뒤에 깔린 창이 프레임을 요청하지 않는다');
+
+      setLife(tester, AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(layerMatrix(tester, 1), isNot(frozen));
+      // resumed에서는 시간이 지나도 멈추지 않는다.
+      await tester.pump(const Duration(seconds: 15));
+      expect(SchedulerBinding.instance.transientCallbackCount, greaterThan(0));
+    });
+
+    testWidgets('inactive로 멈춘 뒤 펫 상태가 바뀌면 바로 움직이고, 다시 10초 뒤 멈춘다', (tester) async {
+      addTearDown(() => setLife(tester, AppLifecycleState.resumed));
+      await pumpFigure(tester, mood: PetMood.idle);
+      setLife(tester, AppLifecycleState.inactive);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 11));
+      expect(SchedulerBinding.instance.transientCallbackCount, 0);
+
+      await pumpFigure(tester, mood: PetMood.waiting);
+      final pose = moodMatrix(tester).clone();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(moodMatrix(tester), isNot(pose), reason: '상태가 바뀌면 바로 움직인다');
+      await tester.pump(const Duration(seconds: 11));
+      await tester.pump();
+      expect(SchedulerBinding.instance.transientCallbackCount, 0, reason: '다시 10초 뒤 멈춘다');
     });
 
     testWidgets('최소화(paused)여도 멈춘다 (내장 펫, 상태 움직임)', (tester) async {
