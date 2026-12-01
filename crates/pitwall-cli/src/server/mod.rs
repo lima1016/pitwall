@@ -1766,14 +1766,7 @@ mod tests {
         let wt = repo.with_file_name(format!("app-{branch}"));
         git_ok(
             repo,
-            &[
-                "worktree",
-                "add",
-                "-q",
-                "-b",
-                branch,
-                wt.to_str().unwrap(),
-            ],
+            &["worktree", "add", "-q", "-b", branch, wt.to_str().unwrap()],
         );
         std::fs::write(wt.join(file), content).unwrap();
         git_ok(&wt, &["add", file]);
@@ -1843,8 +1836,11 @@ mod tests {
         let (s, _, body) = send(&st, worktree_req(&id, "merge", &clash)).await;
         assert_eq!(s, StatusCode::CONFLICT, "{body}");
         assert_eq!(parse(&body)["conflicts"], json!(["c.txt"]));
+        // merge --abort가 core.autocrlf에 따라 CRLF로 다시 쓸 수 있으니 줄끝은 보지 않는다.
         assert_eq!(
-            std::fs::read_to_string(repo.join("c.txt")).unwrap(),
+            std::fs::read_to_string(repo.join("c.txt"))
+                .unwrap()
+                .replace("\r\n", "\n"),
             "main\n"
         );
     }

@@ -277,7 +277,10 @@ struct Target {
 }
 
 fn target(project: &Path, path: &Path) -> Result<Target, WorktreeOpError> {
-    let list = parse_worktrees(&git_readonly(project, &["worktree", "list", "--porcelain"])?);
+    let list = parse_worktrees(&git_readonly(
+        project,
+        &["worktree", "list", "--porcelain"],
+    )?);
     // git은 메인 worktree를 맨 앞에 준다.
     let main = list
         .iter()
@@ -346,9 +349,7 @@ pub fn merge_worktree(project: &Path, path: &Path) -> Result<Merged, WorktreeOpE
         .ok()
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| {
-            WorktreeOpError::Blocked("the main folder is on a detached HEAD".into())
-        })?;
+        .ok_or_else(|| WorktreeOpError::Blocked("the main folder is on a detached HEAD".into()))?;
     if into == t.branch {
         return Err(WorktreeOpError::Blocked(format!(
             "the main folder is already on '{into}'"
@@ -394,20 +395,20 @@ pub fn merge_worktree(project: &Path, path: &Path) -> Result<Merged, WorktreeOpE
                 .map(str::to_owned)
                 .collect();
             // 합치는 중 상태가 남았으면 되돌린다. 되돌리기도 실패하면 충돌 목록과 함께 그대로 알린다.
-            if git(&t.main, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_some() {
-                if let Err(GitError(abort)) =
+            if git(&t.main, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_some()
+                && let Err(GitError(abort)) =
                     git_checked(&t.main, &["merge".as_ref(), "--abort".as_ref()])
-                {
-                    return Err(WorktreeOpError::Blocked(format!(
-                        "the merge failed ({}) and `git merge --abort` also failed: {}.                          Finish or abort the merge in the main folder.",
-                        if conflicts.is_empty() {
-                            "no conflicting files listed".to_owned()
-                        } else {
-                            format!("conflicts: {}", conflicts.join(", "))
-                        },
-                        abort.trim()
-                    )));
-                }
+            {
+                return Err(WorktreeOpError::Blocked(format!(
+                    "the merge failed ({}) and `git merge --abort` also failed: {}. \
+                     Finish or abort the merge in the main folder.",
+                    if conflicts.is_empty() {
+                        "no conflicting files listed".to_owned()
+                    } else {
+                        format!("conflicts: {}", conflicts.join(", "))
+                    },
+                    abort.trim()
+                )));
             }
             if conflicts.is_empty() {
                 Err(e.into())
@@ -447,11 +448,7 @@ pub fn remove_worktree(
     }
     git_checked(
         &t.main,
-        &[
-            "worktree".as_ref(),
-            "remove".as_ref(),
-            t.path.as_os_str(),
-        ],
+        &["worktree".as_ref(), "remove".as_ref(), t.path.as_os_str()],
     )?;
     let source = format!("refs/heads/{}", t.branch);
     let merged = is_ancestor(&t.main, &source, "HEAD");
@@ -806,8 +803,11 @@ pub(crate) mod tests {
             "합치는 중 상태를 남기지 않는다"
         );
         assert!(!has_changes(&repo, true).unwrap());
+        // merge --abort가 core.autocrlf에 따라 CRLF로 다시 쓸 수 있으니 줄끝은 보지 않는다.
         assert_eq!(
-            std::fs::read_to_string(repo.join("a.txt")).unwrap(),
+            std::fs::read_to_string(repo.join("a.txt"))
+                .unwrap()
+                .replace("\r\n", "\n"),
             "main side\n"
         );
     }
