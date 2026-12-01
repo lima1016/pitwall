@@ -78,6 +78,8 @@ pub struct HookPayload {
     pub title: Option<String>,
     pub notification_type: Option<String>,
     pub last_assistant_message: Option<String>,
+    /// Stop: 아직 도는 백그라운드 작업. 항목 내용은 정해져 있지 않아 개수만 쓴다 (DESIGN.md 4.3).
+    pub background_tasks: Option<Vec<serde_json::Value>>,
 }
 
 impl HookPayload {
@@ -104,7 +106,10 @@ impl HookPayload {
                 tool_name: tool(),
                 summary: tool_summary(&tool(), self.tool_input.as_ref()),
             },
-            HookKind::Stop => SessionEvent::Stopped,
+            HookKind::Stop => match self.background_tasks.as_ref().map_or(0, Vec::len) {
+                0 => SessionEvent::Stopped,
+                tasks => SessionEvent::WaitingOnBackground { tasks },
+            },
             HookKind::Notification => {
                 let message = self.message.clone().unwrap_or_default();
                 match self.notification_type.as_deref() {
@@ -186,6 +191,24 @@ mod tests {
         assert!(p.cwd.is_none());
         let p = HookPayload::parse(b"{}").unwrap();
         assert_eq!(p.session_id, "");
+    }
+
+    #[test]
+    fn stop_with_background_tasks_keeps_working() {
+        assert_eq!(fixture("Stop").to_event(HookKind::Stop), Some(SessionEvent::Stopped));
+        let p = HookPayload::parse(br#"{"session_id":"x"}"#).unwrap();
+        assert_eq!(p.to_event(HookKind::Stop), Some(SessionEvent::Stopped));
+        let p = HookPayload::parse(
+            br#"{"session_id":"x","background_tasks":[{"id":"b1","type":"shell"},{"id":"a2","type":"subagent"}],"session_crons":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(p.to_event(HookKind::Stop), Some(SessionEvent::WaitingOnBackground { tasks: 2 }));
+        // 예약만 있으면 지금 도는 것이 없다.
+        let p = HookPayload::parse(
+            br#"{"session_id":"x","background_tasks":[],"session_crons":[{"id":"c"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(p.to_event(HookKind::Stop), Some(SessionEvent::Stopped));
     }
 
     #[test]
