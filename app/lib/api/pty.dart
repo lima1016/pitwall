@@ -1,8 +1,12 @@
 // owned 세션 터미널 입출력. web/src/api/pty.ts(PtyHub)를 그대로 옮긴다 (DESIGN.md 9장 M5.2).
 //
 // - 터미널은 owned `tag`로 구분하고, 서버에도 tag로 보낸다 (서버는 id와 tag 둘 다 받는다).
-// - 연결마다 tag당 `pty.attach`를 한 번만 보낸다. 서버에는 detach가 없어서
-//   다시 attach하면 링버퍼가 또 와서 화면에 두 번 그려진다 (DESIGN.md 8장, 13장).
+// - 연결마다 tag당 `pty.attach`를 한 번만 보낸다. 다시 attach하면 링버퍼가 또 와서
+//   화면에 두 번 그려지기 때문이다 (DESIGN.md 8장, 13장).
+// - 화면이 하나도 남지 않은 지 [detachAfter]가 지난 tag는 `pty.detach`를 보내고 보관 출력을 버린다.
+//   안 보는 세션의 출력이 계속 오지 않게 한다. 다시 보면 새로 attach해서 서버 링버퍼로 복원한다
+//   (DESIGN.md M6.7 오래 켜 두기). 타이머 없이 출력이 오거나 화면이 붙을 때 한꺼번에 정리한다:
+//   출력이 오지 않는 터미널은 비용도 없고, 위젯이 사라진 뒤 남는 타이머도 없다.
 // - `pty.output`의 `session_id`는 첫 hook 뒤에 tag에서 Claude session_id로 바뀐다.
 //   `session.upserted`로 id → tag를 배우고, 아직 모르는 id의 출력은 잠깐 잡아 둔다.
 // 입력 내용은 로그에 남기지 않는다.
@@ -32,10 +36,18 @@ class _Entry {
   int size = 0;
   bool attached = false;
   (int, int)? lastSize;
+
+  /// 화면이 모두 떨어진 때. 화면이 있으면 null.
+  DateTime? idleSince;
 }
 
 class PtyHub {
-  PtyHub({this.maxBuffer = 256 * 1024, this.maxPending = 256});
+  PtyHub({
+    this.maxBuffer = 256 * 1024,
+    this.maxPending = 256,
+    this.detachAfter = const Duration(seconds: 5),
+    DateTime Function()? clock,
+  }) : _clock = clock ?? DateTime.now;
 
   /// 터미널마다 보관하는 출력 바이트 수. 서버 링버퍼와 같은 256KB.
   final int maxBuffer;
@@ -43,9 +55,20 @@ class PtyHub {
   /// 아직 어느 터미널인지 모르는 id로 온 출력을 몇 개까지 잡아 둘지.
   final int maxPending;
 
+  /// 화면이 모두 떨어진 터미널을 detach하기까지 기다리는 시간. 분할·탭 전환으로
+  /// 위젯이 떨어졌다 바로 다시 붙는 경우에는 detach하지 않는다.
+  final Duration detachAfter;
+  final DateTime Function() _clock;
+
+  /// 마지막으로 정리한 때. 출력마다 훑지 않게 [detachAfter]의 1/5 간격으로만 훑는다.
+  DateTime? _lastSweep;
+
   final _entries = <String, _Entry>{};
   final _idToTag = <String, String>{};
   final _pending = <String, List<Uint8List>>{};
+
+  /// 이 연결에서 detach한 tag. 서버가 detach를 받기 전에 보낸 출력을 잡아 두지 않고 버린다.
+  final _detached = <String>{};
   int _pendingCount = 0;
   PtySend? _send;
 
@@ -55,6 +78,7 @@ class PtyHub {
   void connected(PtySend send) {
     _send = send;
     _pending.clear();
+    _detached.clear();
     _pendingCount = 0;
     for (final tag in _entries.keys.toList()) {
       final entry = _entries[tag]!;
@@ -62,6 +86,7 @@ class PtyHub {
       entry.size = 0;
       entry.attached = false;
       if (entry.views.isEmpty) {
+        // 새 연결에서는 attach한 적이 없으니 detach도 필요 없다.
         _entries.remove(tag);
         continue;
       }
@@ -99,11 +124,13 @@ class PtyHub {
     } on FormatException {
       return;
     }
+    _sweep();
     final tag = _entries.containsKey(sessionId) ? sessionId : _idToTag[sessionId];
     if (tag != null) {
       _append(tag, bytes);
       return;
     }
+    if (_detached.contains(sessionId)) return;
     if (_pendingCount >= maxPending) return;
     (_pending[sessionId] ??= []).add(bytes);
     _pendingCount++;
@@ -111,13 +138,19 @@ class PtyHub {
 
   /// 터미널 화면을 붙인다. 보관한 출력을 먼저 그려 준다. 반환값으로 뗀다.
   VoidCallback subscribe(String tag, PtyView view) {
+    _detached.remove(tag);
     final entry = _entries.putIfAbsent(tag, _Entry.new);
+    entry.idleSince = null;
     entry.views.add(view);
     for (final chunk in entry.chunks) {
       view.write(chunk);
     }
     if (!entry.attached) _attach(tag, entry);
-    return () => entry.views.remove(view);
+    _sweep(force: true);
+    return () {
+      entry.views.remove(view);
+      if (entry.views.isEmpty) entry.idleSince ??= _clock();
+    };
   }
 
   /// 키 입력. 연결이 없으면 보내지 못하고 false.
@@ -131,6 +164,30 @@ class PtyHub {
 
   @visibleForTesting
   int bufferedBytes(String tag) => _entries[tag]?.size ?? 0;
+
+  /// 보관 중인 터미널 수 (화면이 있거나 detach를 기다리는 것).
+  @visibleForTesting
+  int get entryCount => _entries.length;
+
+  /// 화면이 없는 채로 [detachAfter]가 지난 터미널을 detach하고 보관 출력을 버린다.
+  /// 연결이 없으면 보내지 않고 버리기만 한다(다음 연결에서는 attach한 적이 없다).
+  void _sweep({bool force = false}) {
+    final now = _clock();
+    final last = _lastSweep;
+    if (!force && last != null && now.difference(last) < detachAfter ~/ 5) return;
+    _lastSweep = now;
+    for (final tag in _entries.keys.toList()) {
+      final entry = _entries[tag]!;
+      final idle = entry.idleSince;
+      if (idle == null || now.difference(idle) < detachAfter) continue;
+      _entries.remove(tag);
+      if (entry.attached && (_send?.call({'type': 'pty.detach', 'session_id': tag}) ?? false)) {
+        _detached.add(tag);
+        // 다시 열지 않는 세션의 tag가 끝없이 쌓이지 않게 오래된 것부터 잊는다.
+        if (_detached.length > maxPending) _detached.remove(_detached.first);
+      }
+    }
+  }
 
   void _attach(String tag, _Entry entry) {
     final send = _send;
