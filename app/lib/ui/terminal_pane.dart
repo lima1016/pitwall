@@ -148,6 +148,9 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   /// 서버에 마지막으로 알린 크기. 같은 크기를 다시 보내지 않는다.
   (int, int)? _reported;
 
+  /// 레이아웃 뒤 크기 알림 콜백이 이미 걸려 있다.
+  bool _afterLayoutScheduled = false;
+
   void _sendSize(int cols, int rows) {
     if (cols <= 0 || rows <= 0 || _reported == (cols, rows)) return;
     if (widget.hub.resize(widget.tag, cols, rows)) _reported = (cols, rows);
@@ -396,10 +399,15 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     return LayoutBuilder(
       builder: (context, _) {
         // 레이아웃이 끝나면 크기를 서버 PTY에 맞춰 둔다 (fit이 크기를 바꾸지 않았어도).
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          _reportSize();
-          if (_composing != null) _applyComposing();
-        });
+        // 한 프레임에 여러 번 빌드돼도 콜백은 하나만 건다 (DESIGN.md M6.7).
+        if (!_afterLayoutScheduled) {
+          _afterLayoutScheduled = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            _afterLayoutScheduled = false;
+            _reportSize();
+            if (_composing != null) _applyComposing();
+          });
+        }
         return Listener(
           // 터미널을 누르면 확실히 포커스를 잡는다. 제스처 경쟁에 끼지 않아 선택·드래그는 그대로다.
           onPointerDown: (e) {

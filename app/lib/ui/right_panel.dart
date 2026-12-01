@@ -3,6 +3,7 @@
 // 탭 두 개: [파일](지금 세션 worktree의 폴더 트리, files_tab.dart)과 [worktree](그 프로젝트의 worktree 카드).
 // worktree 탭은 이미 있는 git 요약(`GET /api/projects/:id/git`)만 쓴다. 탭은 고른 것만 읽는다.
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
@@ -118,10 +119,22 @@ class _RightPanelState extends State<RightPanel> {
       if (s.projectId == widget.projectId) pathKey(s.workspace),
   };
 
+  /// 마지막으로 그린 세션 줄의 재료. 같으면 다시 그리지 않는다(다른 프로젝트·활동 글자만의 변화).
+  List<Object?>? _drawn;
+
+  List<Object?> _signature() => [
+    c.rightPanelTab,
+    c.board.projects,
+    c.focused?.key,
+    for (final s in c.board.sessions)
+      if (s.projectId == widget.projectId) (s.key, s.workspace, s.status, s.canStop, c.isStopping(s)),
+  ];
+
   @override
   void initState() {
     super.initState();
-    c.addListener(_onBoard);
+    // 활동 글자만 바뀐 갱신은 이 패널에 보이지 않는다: content만 듣는다 (DESIGN.md M6.7).
+    c.content.addListener(_onBoard);
     if (_onWorktrees) _load();
   }
 
@@ -129,8 +142,8 @@ class _RightPanelState extends State<RightPanel> {
   void didUpdateWidget(RightPanel old) {
     super.didUpdateWidget(old);
     if (old.controller != widget.controller) {
-      old.controller.removeListener(_onBoard);
-      widget.controller.addListener(_onBoard);
+      old.controller.content.removeListener(_onBoard);
+      widget.controller.content.addListener(_onBoard);
     }
     if (old.projectId != widget.projectId) {
       _git = null;
@@ -144,7 +157,7 @@ class _RightPanelState extends State<RightPanel> {
 
   @override
   void dispose() {
-    c.removeListener(_onBoard);
+    c.content.removeListener(_onBoard);
     super.dispose();
   }
 
@@ -162,8 +175,8 @@ class _RightPanelState extends State<RightPanel> {
     final before = _readFor;
     if (before != null && (now.length != before.length || !now.containsAll(before))) {
       _load();
-    } else {
-      setState(() {}); // 세션 상태가 바뀌었다: 카드의 세션 줄만 다시 그린다.
+    } else if (!listEquals(_signature(), _drawn)) {
+      setState(() {}); // 이 프로젝트 세션의 상태가 바뀌었다: 카드의 세션 줄만 다시 그린다.
     }
   }
 
@@ -286,6 +299,7 @@ class _RightPanelState extends State<RightPanel> {
 
   @override
   Widget build(BuildContext context) {
+    _drawn = _signature();
     final p = context.pal;
     final pr = _project;
     return Container(

@@ -109,7 +109,8 @@ class _FocusScreenState extends State<FocusScreen> {
     }
     _bind();
     _lastActive = _activeNow();
-    c.addListener(_sync);
+    // 활동 글자만 바뀐 갱신은 세션을 지우거나 칸을 바꾸지 않는다: content만 듣는다 (DESIGN.md M6.7).
+    c.content.addListener(_sync);
     HardwareKeyboard.instance.addHandler(_onSplitKey);
   }
 
@@ -138,8 +139,8 @@ class _FocusScreenState extends State<FocusScreen> {
   void didUpdateWidget(FocusScreen old) {
     super.didUpdateWidget(old);
     if (old.controller != widget.controller) {
-      old.controller.removeListener(_sync);
-      widget.controller.addListener(_sync);
+      old.controller.content.removeListener(_sync);
+      widget.controller.content.addListener(_sync);
       _bind();
     }
   }
@@ -147,7 +148,7 @@ class _FocusScreenState extends State<FocusScreen> {
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_onSplitKey);
-    c.removeListener(_sync);
+    c.content.removeListener(_sync);
     _bound?.removeListener(_relayout);
     for (final t in _graceTimers.values) {
       t.cancel();
@@ -167,6 +168,7 @@ class _FocusScreenState extends State<FocusScreen> {
 
   void _relayout() {
     if (!mounted) return;
+    _prune();
     setState(() {});
     // 활성 칸이 바뀌었으면(누름, 고름, 탭, 알림, 칸 닫기) 키를 그 칸에 맞춘다.
     final now = _activeNow();
@@ -189,9 +191,21 @@ class _FocusScreenState extends State<FocusScreen> {
     }
   }
 
+  /// 닫힌 칸의 GlobalKey와 칸에 없는 세션의 마지막 모습을 버린다. 칸은 컨트롤러 쪽(지우기·탭 닫기)에서도
+  /// 닫히므로 이 화면의 [_closePane]만으로는 다 지워지지 않는다 (오래 켜 두어도 쌓이지 않게, DESIGN.md M6.7).
+  void _prune() {
+    final layout = c.split;
+    if (layout == null) return;
+    final ids = layout.paneIds.toSet();
+    _paneKeys.removeWhere((id, _) => !ids.contains(id));
+    final keys = {for (final id in ids) ?layout.keyOf(id)};
+    _lastSeen.removeWhere((key, _) => !keys.contains(key));
+  }
+
   void _syncNow() {
     final layout = c.split;
     if (layout == null) return; // 크게 보기를 닫았다. 이 화면이 곧 사라진다.
+    _prune();
     final board = c.board;
     if (c.focused == null) {
       // 지금 세션(observed)이 목록에서 사라졌다. 분할 중이면 그 칸만 닫고 남은 칸으로, 한 칸이면 보드로.
@@ -1127,3 +1141,8 @@ class _SplitDividerState extends State<SplitDivider> {
     );
   }
 }
+
+/// 테스트용: 크게 보기 화면이 들고 있는 칸 GlobalKey 수와 세션 마지막 모습 수.
+@visibleForTesting
+({int paneKeys, int lastSeen}) debugFocusScreenCaches(State<FocusScreen> s) =>
+    s is _FocusScreenState ? (paneKeys: s._paneKeys.length, lastSeen: s._lastSeen.length) : (paneKeys: 0, lastSeen: 0);

@@ -34,6 +34,7 @@ class UsageLoader extends ChangeNotifier {
   final UsageFetcher _fetch;
   int _generation = 0;
   List<String> _ids = const [];
+  int _epoch = 0;
   Map<String, UsageLoad> _data = {};
   bool _disposed = false;
 
@@ -42,9 +43,11 @@ class UsageLoader extends ChangeNotifier {
 
   Map<String, UsageLoad> get all => Map.unmodifiable(_data);
 
-  /// 프로젝트 id 목록이 지난번과 같으면 아무것도 하지 않는다 (이름·세션 수만 바뀐 경우).
-  void load(List<String> ids) {
-    if (_generation > 0 && listEquals(ids, _ids)) return;
+  /// 프로젝트 id 목록과 연결 번호([epoch])가 지난번과 같으면 아무것도 하지 않는다 (이름·세션 수만 바뀐 경우).
+  /// 다시 연결되면 번호가 바뀌어 다시 부른다(끊긴 동안의 요청은 실패했을 수 있다).
+  void load(List<String> ids, {int epoch = 0}) {
+    if (_generation > 0 && epoch == _epoch && listEquals(ids, _ids)) return;
+    _epoch = epoch;
     _start(List.unmodifiable(ids));
   }
 

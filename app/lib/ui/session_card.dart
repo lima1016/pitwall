@@ -6,9 +6,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/types.dart';
 import '../i18n/strings.dart';
+import '../state/board_controller.dart';
 import '../state/status_groups.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
+import 'live_session.dart';
 import 'permission_actions.dart';
 
 /// `current_activity`를 도구와 대상으로 나눈다("Bash: cargo test" → ("Bash", "cargo test")). 아니면 (null, 전체).
@@ -30,6 +32,7 @@ class SessionCard extends StatelessWidget {
     required this.dismissing,
     required this.onDismiss,
     this.now,
+    this.live,
   });
   final Session session;
 
@@ -44,17 +47,16 @@ class SessionCard extends StatelessWidget {
   /// 경과 시간 기준 (테스트에서 바꿔 끼운다).
   final DateTime? now;
 
+  /// 있으면 활동 줄과 아래 시간 줄은 활동 글자만 바뀐 갱신에 카드 전체 없이 다시 그린다 (DESIGN.md M6.7).
+  final BoardController? live;
+
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
     final s = session;
     final waiting = s.status.isWaiting;
-    final now = this.now ?? DateTime.now();
     final pending = s.pending;
-    final updated = s.updatedAt, started = s.startedAt;
-    final foot = waiting
-        ? (updated == null ? null : L.ago(now.difference(updated)))
-        : (started == null || s.status.isFinished ? null : L.elapsedFor(now.difference(started)));
+    final showsActivity = !(pending is PermissionPending && s.status == Status.needsPermission) && pending is! InputPending;
 
     final children = <Widget>[
       Row(
@@ -82,14 +84,7 @@ class SessionCard extends StatelessWidget {
             style: F.text(size: 12.5, color: p.fg2, height: 1.45),
           ),
         AnswerHint(owned: s.isOwned),
-      ] else if (s.currentActivity case final activity?)
-        ActivityLine(activity),
-      if (foot != null)
-        Container(
-          padding: const EdgeInsets.only(top: 10),
-          decoration: BoxDecoration(border: Border(top: BorderSide(color: p.line))),
-          child: Text(foot, style: F.text(size: 11.5, color: p.faint)),
-        ),
+      ],
     ];
 
     return _CardSurface(
@@ -99,8 +94,49 @@ class SessionCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           for (var i = 0; i < children.length; i++) ...[if (i > 0) const SizedBox(height: 10), children[i]],
+          // 활동 줄·시간 줄은 자기 간격을 갖고 따로 다시 그린다.
+          LiveSession(
+            session: s,
+            controller: live,
+            builder: (context, s) => _CardTail(session: s, activity: showsActivity, now: now),
+          ),
         ],
       ),
+    );
+  }
+}
+
+/// 카드 아래쪽: 현재 활동(대기 요청이 없을 때)과 시간 줄. 각 줄 위에 카드 줄 간격(10)을 둔다.
+class _CardTail extends StatelessWidget {
+  const _CardTail({required this.session, required this.activity, required this.now});
+  final Session session;
+  final bool activity;
+  final DateTime? now;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final s = session;
+    final now = this.now ?? DateTime.now();
+    final updated = s.updatedAt, started = s.startedAt;
+    final foot = s.status.isWaiting
+        ? (updated == null ? null : L.ago(now.difference(updated)))
+        : (started == null || s.status.isFinished ? null : L.elapsedFor(now.difference(started)));
+    final line = activity ? s.currentActivity : null;
+    if (line == null && foot == null) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (line != null) ...[const SizedBox(height: 10), ActivityLine(line)],
+        if (foot != null) ...[
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.only(top: 10),
+            decoration: BoxDecoration(border: Border(top: BorderSide(color: p.line))),
+            child: Text(foot, style: F.text(size: 11.5, color: p.faint)),
+          ),
+        ],
+      ],
     );
   }
 }
@@ -334,6 +370,7 @@ class SessionRow extends StatefulWidget {
     required this.onDismiss,
     this.first = false,
     this.now,
+    this.live,
   });
   final Session session;
   final String? projectName;
@@ -342,6 +379,9 @@ class SessionRow extends StatefulWidget {
   final VoidCallback onDismiss;
   final bool first;
   final DateTime? now;
+
+  /// 있으면 시간 글자는 활동 글자만 바뀐 갱신에 줄 전체 없이 다시 그린다 (DESIGN.md M6.7).
+  final BoardController? live;
 
   @override
   State<SessionRow> createState() => _SessionRowState();
@@ -354,8 +394,6 @@ class _SessionRowState extends State<SessionRow> {
   Widget build(BuildContext context) {
     final p = context.pal;
     final s = widget.session;
-    final now = widget.now ?? DateTime.now();
-    final at = s.updatedAt;
     final Widget icon = switch (s.status) {
       Status.idle || Status.ended => Icon(Icons.check, size: 14, color: p.ok),
       Status.failed => Icon(Icons.error_outline, size: 14, color: p.bad),
@@ -408,19 +446,28 @@ class _SessionRowState extends State<SessionRow> {
                       style: muted,
                     ),
                   ),
-                  if (wide && at != null) ...[
-                    const SizedBox(width: 12),
-                    SizedBox(
-                      width: 72,
-                      child: Text(
-                        L.ago(now.difference(at)),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.right,
-                        style: muted,
-                      ),
+                  if (wide)
+                    LiveSession(
+                      session: s,
+                      controller: widget.live,
+                      builder: (context, s) {
+                        final at = s.updatedAt;
+                        if (at == null) return const SizedBox.shrink();
+                        return Padding(
+                          padding: const EdgeInsets.only(left: 12),
+                          child: SizedBox(
+                            width: 72,
+                            child: Text(
+                              L.ago((widget.now ?? DateTime.now()).difference(at)),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.right,
+                              style: muted,
+                            ),
+                          ),
+                        );
+                      },
                     ),
-                  ],
                   if (s.status.isFinished) ...[
                     const SizedBox(width: 6),
                     PwIconButton(icon: Icons.close, tooltip: L.sessionDismiss, onPressed: widget.dismissing ? null : widget.onDismiss),

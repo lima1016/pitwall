@@ -79,6 +79,10 @@ class BoardController extends ChangeNotifier {
   ConnectionStatus _status = ConnectionStatus.connecting;
   ConnectionStatus get status => _status;
 
+  /// `/ws`가 열린 횟수. 다시 연결되면 바뀐다: 끊긴 동안 놓친 것을 다시 읽어야 하는 화면(대시보드)이 본다.
+  int _connectionEpoch = 0;
+  int get connectionEpoch => _connectionEpoch;
+
   DownReason? _downReason;
 
   /// 마지막 연결 실패 이유 (serverDown이거나 다시 연결 중일 때).
@@ -208,6 +212,9 @@ class BoardController extends ChangeNotifier {
     for (final s in sameProject(board.sessions, current))
       if (s.key == current.key || !_closedTabs.contains(s.key)) s,
   ];
+
+  @visibleForTesting
+  int get closedTabCount => _closedTabs.length;
 
   /// observed 세션 탭만 닫는다(세션은 그대로, 보드 카드도 그대로).
   void hideTab(String key) {
@@ -468,6 +475,8 @@ class BoardController extends ChangeNotifier {
             return;
           case SessionUpserted(:final session):
             pty.noteSession(session);
+          case SessionRemoved(:final sessionId):
+            pty.forgetSession(sessionId);
           default:
         }
         if (synced) {
@@ -500,12 +509,16 @@ class BoardController extends ChangeNotifier {
     for (final e in early) {
       board.apply(e);
     }
+    // 끊긴 사이 지워진 세션의 기억은 버린다 (오래 켜 두어도 쌓이지 않게).
+    pty.retainSessions({for (final s in board.sessions) s.id});
+    _closedTabs.removeWhere((key) => board.byKey(key) == null);
     synced = true;
     _everOpen = true;
     _attempt = 0;
     _downReason = null;
     lastError = null;
     _status = ConnectionStatus.open;
+    _connectionEpoch++;
     _notify();
     // 끊긴 사이 memory.changed를 놓쳤을 수 있다. 열린 메모리 패널이 다시 읽는다.
     memory.bumpAll();
@@ -570,13 +583,24 @@ class BoardController extends ChangeNotifier {
   void _applyLive(BoardEvent e) {
     final before = e is SessionUpserted ? board.byId(e.session.id) : null;
     final activityOnly = e is SessionUpserted && before != null && onlyActivityChanged(before, e.session);
+    // 지워진 observed 세션의 닫은 탭 기억도 버린다 (owned는 탭을 닫지 않으므로 id 교체와 상관없다).
+    if (e case SessionRemoved(:final sessionId)) _closedTabs.remove(board.byId(sessionId)?.key);
     final changed = board.apply(e);
     _maybeRefreshProjects();
     if (changed) {
       _checkAutoDismiss();
-      _notify(shell: !activityOnly);
+      if (activityOnly) {
+        _activity.ping();
+        _notify(shell: false, content: false);
+      } else {
+        _notify();
+      }
     }
   }
+
+  /// 위젯 테스트용: `/ws`로 온 것처럼 이벤트를 적용한다.
+  @visibleForTesting
+  void debugApplyLive(BoardEvent e) => _applyLive(e);
 
   bool _sendWs(Map<String, Object?> msg) {
     final ws = _socket;
@@ -756,14 +780,26 @@ class BoardController extends ChangeNotifier {
     _notify();
   }
 
-  /// [shell]이 false면 사이드바·상단 바는 다시 빌드하지 않는다 (활동 글자만 바뀐 세션 갱신).
-  void _notify({bool shell = true}) {
+  /// [shell]이 false면 사이드바·상단 바는, [content]도 false면 가운데 영역도 다시 빌드하지 않는다
+  /// (활동 글자만 바뀐 세션 갱신, hook 상태).
+  void _notify({bool shell = true, bool content = true}) {
     if (_disposed) return;
     if (shell) _shell.ping();
+    if (content) _content.ping();
     notifyListeners();
   }
 
   final _shell = _Signal();
+  final _content = _Signal();
+  final _activity = _Signal();
+
+  /// 가운데 영역(보드·크게 보기·대시보드)과 오른쪽 패널이 듣는 알림 (DESIGN.md M6.7).
+  /// 활동 글자만 바뀐 세션 갱신에는 울리지 않는다. hook 상태처럼 [shell]이 울리지 않는 변화에도 울린다.
+  Listenable get content => _content;
+
+  /// 활동 글자만 바뀐 세션 갱신에만 울린다. 그 글자를 보이는 작은 위젯(카드 활동 줄 등)이
+  /// `board.byKey`로 자기 세션을 다시 읽는다 (`LiveSession`).
+  Listenable get activity => _activity;
 
   /// 사이드바·상단 바처럼 세션의 활동 글자를 보이지 않는 곳이 듣는 알림 (DESIGN.md M6.7).
   /// 세션 갱신 중 활동 글자(`current_activity`, `last_prompt`, `updated_at`)만 바뀐 것에는
@@ -864,6 +900,7 @@ class BoardController extends ChangeNotifier {
   /// 위젯 테스트용: 네트워크 없이 상태를 바꾸고 화면을 갱신한다.
   @visibleForTesting
   void debugSet({ConnectionStatus? status, DownReason? reason}) {
+    if (status == ConnectionStatus.open && _status != ConnectionStatus.open) _connectionEpoch++;
     if (status != null) _status = status;
     if (reason != null) _downReason = reason;
     _notify();
@@ -877,6 +914,8 @@ class BoardController extends ChangeNotifier {
     _teardown();
     memory.dispose();
     _shell.dispose();
+    _content.dispose();
+    _activity.dispose();
     super.dispose();
   }
 }
