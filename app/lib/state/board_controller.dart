@@ -597,6 +597,19 @@ class BoardController extends ChangeNotifier {
     _setHooks(next);
   }
 
+  /// 앱을 켜고 처음 hook이 없거나 낡았다고 알게 되면 연결 창을 한 번 바로 연다 (DESIGN.md 8.1
+  /// "Claude Code 연결 카드" 2026-12-01). 쓰기는 여전히 창의 [추가]를 눌러야 한다. 테스트는 끈다.
+  bool hooksPromptEnabled = true;
+  bool _hooksPrompted = false;
+
+  /// 지금 연결 창을 자동으로 열어야 하면 true를 한 번만 돌려준다(이번 실행 동안).
+  bool takeHooksPrompt() {
+    if (!hooksPromptEnabled || _hooksPrompted) return false;
+    if (!(_hooks?.state.needsConnect ?? false)) return false;
+    _hooksPrompted = true;
+    return true;
+  }
+
   /// 바뀌었을 때만 알린다. 사이드바 연결 줄의 "hook 미연결"도 보므로 사이드바(shell)도 다시 그린다(드물게 바뀐다).
   void _setHooks(HookStatus? s) {
     if (_disposed || s == _hooks) return;
