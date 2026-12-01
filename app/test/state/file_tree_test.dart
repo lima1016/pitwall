@@ -52,6 +52,8 @@ void main() {
 
     test('공백 경로는 막는다', () {
       expect(mentionState(owned(Status.idle), root, 'my docs/a.md'), MentionState.space);
+      expect(mentionState(owned(Status.idle), root, 'a\x1b[2J.md'), MentionState.space, reason: '제어 문자');
+      expect(mentionState(owned(Status.idle), root, 'a\u007f.md'), MentionState.space);
     });
 
     test('observed, 끝난 세션, 하위 폴더 작업 위치, 세션 없음은 보이지 않는다', () {

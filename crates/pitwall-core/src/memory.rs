@@ -4,7 +4,7 @@
 //! - 요청 경로: 프로젝트 루트 기준 상대 경로, `/` 구분. [`check_rel_path`]
 //! - 실제 경로: 링크를 푼 경로도 프로젝트 안의 허용된 경로여야 한다. [`resolve`]
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -210,7 +210,11 @@ pub(crate) fn read_text(path: &Path) -> Result<Result<String, SkipReason>, Memor
     if std::fs::metadata(path)?.len() > MAX_FILE_BYTES {
         return Ok(Err(SkipReason::TooLarge));
     }
-    let bytes = std::fs::read(path)?;
+    // 크기를 본 뒤 파일이 커져도 한도 + 1바이트까지만 읽는다.
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(MAX_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_FILE_BYTES {
         return Ok(Err(SkipReason::TooLarge));
     }
