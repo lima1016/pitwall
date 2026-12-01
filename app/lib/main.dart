@@ -204,35 +204,32 @@ class PitwallApp extends StatelessWidget {
           );
         }
         // 상단 바가 창 맨 위 전체 폭을 맡고, 사이드바·가운데·펫은 그 아래다 (8.1 "M6.0 UI 개편").
-        body = NewSessionShortcut(
-          controller: controller,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              ListenableBuilder(
-                listenable: Listenable.merge([controller.shell, ?update, ?tree]),
-                builder: (context, _) => RepaintBoundary(
-                  child: AppTopBar(
+        body = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ListenableBuilder(
+              listenable: Listenable.merge([controller.shell, ?update, ?tree]),
+              builder: (context, _) => RepaintBoundary(
+                child: AppTopBar(
+                  controller: controller,
+                  chrome: chrome,
+                  update: update,
+                  sidebarCollapsed: tree?.collapsed ?? false,
+                  onToggleSidebar: tree?.toggleCollapsed,
+                  onOpenSettings: () => showSettingsDialog(
+                    context,
                     controller: controller,
-                    chrome: chrome,
+                    theme: theme,
+                    language: language,
+                    supervisor: supervisor,
                     update: update,
-                    sidebarCollapsed: tree?.collapsed ?? false,
-                    onToggleSidebar: tree?.toggleCollapsed,
-                    onOpenSettings: () => showSettingsDialog(
-                      context,
-                      controller: controller,
-                      theme: theme,
-                      language: language,
-                      supervisor: supervisor,
-                      update: update,
-                      settings: settings,
-                    ),
+                    settings: settings,
                   ),
                 ),
               ),
-              Expanded(child: body),
-            ],
-          ),
+            ),
+            Expanded(child: body),
+          ],
         );
         if (sup != null) body = ExitGuard(supervisor: sup, child: body);
         return MaterialApp(

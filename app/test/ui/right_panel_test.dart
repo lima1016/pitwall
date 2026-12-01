@@ -1,7 +1,6 @@
 // 크게 보기 오른쪽 worktree 패널 (DESIGN.md 8.1 "분할 화면" 2026-12-01 오른쪽 패널, 목업 docs/mockups/worktree-tab.html).
 
 import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryButton;
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/client.dart' show ApiException;
@@ -44,16 +43,6 @@ Finder startIn(String path) => find.byKey(ValueKey('wt-start-${pathKey(path)}'))
 Future<void> settle(WidgetTester tester) async {
   await tester.pump();
   await tester.pump();
-}
-
-/// Ctrl+Shift+E: 패널 접고 펴기.
-Future<void> panelKey(WidgetTester tester) async {
-  await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-  await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
-  await tester.sendKeyEvent(LogicalKeyboardKey.keyE, platform: 'windows');
-  await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
-  await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-  await settle(tester);
 }
 
 Future<FakeController> pumpWithGit(
@@ -414,21 +403,6 @@ void main() {
       await tester.tap(rail);
       await settle(tester);
       expect(panel, findsOneWidget);
-    });
-
-    testWidgets('Ctrl+Shift+E로 접고 편다. 터미널에 포커스가 있어도, 터미널로는 아무것도 보내지 않는다', (tester) async {
-      windows();
-      final c = await pumpWithGit(tester, sessions: [owned('taga1111')]);
-      final sent = connectFakeSocket(c);
-      await open(tester, 'taga1111');
-      await settle(tester);
-      expect(tester.testTextInput.hasAnyClients, isTrue);
-      await panelKey(tester);
-      expect(panel, findsNothing);
-      expect(c.rightPanel, isFalse);
-      await panelKey(tester);
-      expect(panel, findsOneWidget);
-      expect(inputs(sent, 'taga1111'), isEmpty);
     });
 
     testWidgets('접은 상태는 크게 보기를 다녀와도 남는다', (tester) async {

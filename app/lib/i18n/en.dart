@@ -99,8 +99,6 @@ class EnStrings extends Strings {
   @override
   final focusTabs = 'Sessions in this project';
   @override
-  final focusTabHint = 'Ctrl+Alt+J / K next / previous waiting session · outside the terminal, Alt+← / → previous / next tab';
-  @override
   final splitRight = 'Split right';
   @override
   final splitDown = 'Split down';
@@ -173,9 +171,9 @@ class EnStrings extends Strings {
   @override
   final rpStartHere = 'Start here';
   @override
-  final rpCollapse = 'Collapse panel (Ctrl+Shift+E)';
+  final rpCollapse = 'Collapse panel';
   @override
-  final rpExpand = 'Expand panel (Ctrl+Shift+E)';
+  final rpExpand = 'Expand panel';
   @override
   final rpUnclassified = 'Worktrees are shown only for sessions in a registered project.';
   @override
@@ -1021,16 +1019,6 @@ class EnStrings extends Strings {
       'Remove $n finished session${n == 1 ? '' : 's'} (ended, failed, stopped) from the board. Idle and running sessions stay.';
   @override
   String treeEnded(int n) => '$n finished';
-  @override
-  final quickPlaceholder = 'Find a session, project or branch';
-  @override
-  final quickEmpty = 'No matches.';
-  @override
-  final quickKindSession = 'Session';
-  @override
-  final quickKindProject = 'Project';
-  @override
-  final quickKindBranch = 'Branch';
 
   @override
   String status(Status s) => switch (s) {

@@ -94,8 +94,6 @@ class KoStrings extends Strings {
   @override
   final focusTabs = '같은 프로젝트 세션';
   @override
-  final focusTabHint = 'Ctrl+Alt+J / K 다음·이전 대기 세션 · 터미널 밖에서 Alt+← / → 이전·다음 탭';
-  @override
   final splitRight = '오른쪽으로 나누기';
   @override
   final splitDown = '아래로 나누기';
@@ -166,9 +164,9 @@ class KoStrings extends Strings {
   @override
   final rpStartHere = '여기서 세션 시작';
   @override
-  final rpCollapse = '패널 접기 (Ctrl+Shift+E)';
+  final rpCollapse = '패널 접기';
   @override
-  final rpExpand = '패널 펴기 (Ctrl+Shift+E)';
+  final rpExpand = '패널 펴기';
   @override
   final rpUnclassified = '등록된 프로젝트의 세션만 worktree를 볼 수 있습니다.';
   @override
@@ -994,16 +992,6 @@ class KoStrings extends Strings {
   String clearFinishedBody(int n) => '끝난 세션 $n개(종료됨·실패·중지됨)를 보드에서 지웁니다. 응답 완료 세션과 실행 중인 세션은 그대로 둡니다.';
   @override
   String treeEnded(int n) => '끝난 $n개';
-  @override
-  final quickPlaceholder = '세션·프로젝트·브랜치 찾기';
-  @override
-  final quickEmpty = '맞는 항목이 없습니다.';
-  @override
-  final quickKindSession = '세션';
-  @override
-  final quickKindProject = '프로젝트';
-  @override
-  final quickKindBranch = '브랜치';
 
   @override
   String status(Status s) => switch (s) {

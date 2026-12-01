@@ -17,7 +17,7 @@ import 'package:pitwall_app/ui/dialog_kit.dart' show PwPressable;
 import 'package:pitwall_app/ui/focus_screen.dart' show SplitPaneView;
 import 'package:pitwall_app/ui/sidebar.dart' show Sidebar;
 
-import 'focus_split_test.dart' show splitKey;
+import 'focus_split_test.dart' show splitRight;
 
 class FakeController extends BoardController {
   FakeController() : super(loadRuntime: () => const RuntimeMissing());
@@ -200,7 +200,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(sessionRow('aaaa1111'));
       await tester.pumpAndSettle();
-      await splitKey(tester);
+      await splitRight(tester);
       await tester.pumpAndSettle();
       await tester.tap(sessionRow('cccc3333'));
       await tester.pumpAndSettle();
