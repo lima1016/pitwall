@@ -190,6 +190,9 @@ abstract class Strings {
 
   // 세션 복원 (M6.3)
   String resumeFailed(String error);
+  String get resumeGroup;
+  String get resumeAction;
+  String get resumeForgetTip;
 
   String get addTitle;
   String get addClose;
