@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
+use axum::extract::DefaultBodyLimit;
 use axum::middleware;
 use axum::routing::{delete, get, post};
 use pitwall_core::launch::Launcher;
@@ -45,6 +46,8 @@ pub struct AppState {
     pub claude_settings: Option<PathBuf>,
     /// hook 명령에 넣는 pitwall 실행 파일. 기본은 지금 서버 실행 파일. 테스트 빌드 기본값은 None.
     pub hook_exe: Option<PathBuf>,
+    /// 보드 이벤트를 한 번만 직렬화해서 WebSocket 연결들에 나눠 준다.
+    pub(crate) ws_feed: Arc<ws::Feed>,
 }
 
 impl AppState {
@@ -70,6 +73,7 @@ impl AppState {
                     .ok()
                     .map(|p| pitwall_core::paths::normalize(&p))
             },
+            ws_feed: Arc::default(),
         }
     }
 
@@ -158,7 +162,12 @@ pub fn router(state: AppState) -> Router {
         .route("/api/hooks/preview", get(api::hooks_preview))
         .route("/api/hooks/install", post(api::hooks_install))
         .route("/api/hooks/uninstall", post(api::hooks_uninstall))
-        .route("/hooks/{event}", post(api::receive_hook))
+        .route(
+            "/hooks/{event}",
+            // `pitwall hook`이 보내는 한도와 같게 둔다. axum 기본(2MB)이면 2~4MB 권한 요청이 413으로 사라진다.
+            post(api::receive_hook)
+                .layer(DefaultBodyLimit::max(crate::hook::MAX_HOOK_BODY as usize)),
+        )
         .route("/ws", get(ws::handler))
         .fallback(embed::static_handler)
         .layer(middleware::from_fn_with_state(state.clone(), auth::guard))
@@ -386,6 +395,26 @@ mod tests {
         assert_eq!(v[0]["id"], "s1");
         assert_eq!(v[0]["status"], "working");
         assert_eq!(v[0]["last_prompt"], "hi");
+    }
+
+    /// `pitwall hook`이 보내는 한도(`MAX_HOOK_BODY`)까지는 서버도 받는다.
+    /// axum 기본 한도(2MB)에 걸리면 큰 권한 요청이 413으로 사라진다.
+    #[tokio::test]
+    async fn hook_accepts_body_up_to_client_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let big = "x".repeat(3 * 1024 * 1024);
+        let hook = json!({"session_id": "s1", "cwd": dir.path(), "prompt": big});
+        let r = authed("POST", "/hooks/UserPromptSubmit")
+            .body(json_body(hook))
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::NO_CONTENT);
+
+        let too_big = vec![b' '; crate::hook::MAX_HOOK_BODY as usize + 1];
+        let r = authed("POST", "/hooks/UserPromptSubmit")
+            .body(Body::from(too_big))
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::PAYLOAD_TOO_LARGE);
     }
 
     /// owned 세션: tag 헤더가 있는 첫 hook이 Claude session_id와 묶는다.

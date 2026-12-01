@@ -1,33 +1,49 @@
 //! 메모리 파일 변경 감시 (DESIGN.md 6.1 메모리 API 세부, 6.2 `memory.changed`).
 //!
 //! 프로젝트마다 루트(비재귀)와 `.claude/`(재귀)를 감시한다. 이벤트 경로는
-//! [`super::rel_path_of`]로 걸러서 REST와 같은 경로 규칙을 쓴다.
+//! [`super::check_rel_path`]로 걸러서 REST와 같은 경로 규칙을 쓴다.
+//!
+//! `.claude/worktrees/` 아래처럼 이벤트가 쏟아지는 곳이 있어서, 이벤트 하나마다 하는 일을 줄인다:
+//! 루트는 등록할 때 한 번만 정규화하고, 이벤트 경로는 디스크를 보지 않고 조각 비교로 거른다.
+//! 감시 상태 잠금은 루트 목록(`Arc`)을 꺼낼 때만 잠깐 잡는다.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use notify::event::{CreateKind, RemoveKind};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
-use super::{CLAUDE_DIR, rel_path_of};
+use super::{CLAUDE_DIR, check_rel_path, eq_name};
 use crate::events::{BoardEvent, EventBus};
 use crate::project::{Project, ProjectId};
 
 /// 같은 파일의 연속 이벤트를 모으는 시간.
 const DEBOUNCE: Duration = Duration::from_millis(200);
+/// 이벤트가 끊이지 않아도 모으기 시작한 뒤 이 시간 안에는 보낸다.
+const MAX_DELAY: Duration = Duration::from_secs(1);
 
 struct Watched {
+    /// 등록할 때 한 번 정규화한 루트. 이 경로로 감시를 건다.
     root: PathBuf,
     /// `.claude/` 재귀 감시를 붙였는가.
     claude: bool,
 }
 
+/// 이벤트 분류에 쓰는 루트 목록 한 줄.
+#[derive(Debug, Clone)]
+struct Root {
+    id: ProjectId,
+    root: PathBuf,
+}
+
 struct State {
     watcher: RecommendedWatcher,
     projects: HashMap<ProjectId, Watched>,
+    /// `projects`의 루트 사본. 이벤트 스레드가 잠금을 오래 잡지 않게 `Arc`로 꺼내 쓴다.
+    roots: Arc<[Root]>,
 }
 
 impl State {
@@ -46,6 +62,17 @@ impl State {
         if is_real_dir && self.watcher.watch(&dir, RecursiveMode::Recursive).is_ok() {
             w.claude = true;
         }
+    }
+
+    fn refresh_roots(&mut self) {
+        self.roots = self
+            .projects
+            .iter()
+            .map(|(id, w)| Root {
+                id: id.clone(),
+                root: w.root.clone(),
+            })
+            .collect();
     }
 }
 
@@ -69,6 +96,7 @@ impl MemoryWatcher {
         let state = Arc::new(Mutex::new(State {
             watcher,
             projects: HashMap::new(),
+            roots: Arc::from([]),
         }));
         let weak = Arc::downgrade(&state);
         std::thread::Builder::new()
@@ -101,72 +129,132 @@ impl MemoryWatcher {
             if st.projects.contains_key(&p.id) {
                 continue;
             }
-            if let Err(e) = st.watcher.watch(&p.path, RecursiveMode::NonRecursive) {
+            // 한 번만 정규화한다. 이벤트 경로는 이 경로 아래로 오므로 조각 비교만 하면 된다.
+            let root = dunce::canonicalize(&p.path).unwrap_or_else(|_| p.path.clone());
+            if let Err(e) = st.watcher.watch(&root, RecursiveMode::NonRecursive) {
                 failed.push((p.id.clone(), e));
                 continue;
             }
             st.projects.insert(
                 p.id.clone(),
                 Watched {
-                    root: p.path.clone(),
+                    root,
                     claude: false,
                 },
             );
             st.watch_claude_dir(&p.id);
         }
+        st.refresh_roots();
         failed
     }
 }
 
-/// 이벤트를 모아 두었다가 조용해지면 보낸다. 감시기가 사라지면 끝난다.
-fn run(rx: mpsc::Receiver<notify::Event>, state: Weak<Mutex<State>>, bus: EventBus) {
-    let mut pending: BTreeSet<(ProjectId, String)> = BTreeSet::new();
-    loop {
-        match rx.recv_timeout(DEBOUNCE) {
-            Ok(event) => {
-                let Some(state) = state.upgrade() else { return };
-                collect(&state, &event, &mut pending);
-            }
-            Err(RecvTimeoutError::Timeout) => {
-                for (project_id, path) in std::mem::take(&mut pending) {
-                    bus.publish(BoardEvent::MemoryChanged { project_id, path });
-                }
-            }
-            Err(RecvTimeoutError::Disconnected) => return,
-        }
+/// 모으는 중인 이벤트의 보낼 시각. 마지막 이벤트 뒤 `DEBOUNCE`, 늦어도 첫 이벤트 뒤 `MAX_DELAY`.
+#[derive(Debug, Default)]
+struct Debounce {
+    first: Option<Instant>,
+    last: Option<Instant>,
+}
+
+impl Debounce {
+    fn touch(&mut self, now: Instant) {
+        self.first.get_or_insert(now);
+        self.last = Some(now);
+    }
+
+    fn deadline(&self) -> Option<Instant> {
+        Some((self.last? + DEBOUNCE).min(self.first? + MAX_DELAY))
+    }
+
+    fn reset(&mut self) {
+        *self = Debounce::default();
     }
 }
 
+/// 이벤트를 모아 두었다가 보낸다. 감시기가 사라지면 끝난다.
+/// 허용되지 않는 경로의 이벤트는 모으는 시간을 늘리지 않는다.
+fn run(rx: mpsc::Receiver<notify::Event>, state: Weak<Mutex<State>>, bus: EventBus) {
+    let mut pending: BTreeSet<(ProjectId, String)> = BTreeSet::new();
+    let mut debounce = Debounce::default();
+    loop {
+        let received = match debounce.deadline() {
+            Some(at) => rx.recv_timeout(at.saturating_duration_since(Instant::now())),
+            None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        };
+        match received {
+            Ok(event) => {
+                let Some(state) = state.upgrade() else { return };
+                if collect(&state, &event, &mut pending) {
+                    debounce.touch(Instant::now());
+                }
+                if debounce.deadline().is_none_or(|at| Instant::now() < at) {
+                    continue;
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+        for (project_id, path) in std::mem::take(&mut pending) {
+            bus.publish(BoardEvent::MemoryChanged { project_id, path });
+        }
+        debounce.reset();
+    }
+}
+
+/// 이벤트 경로 분류 결과.
+#[derive(Debug, PartialEq, Eq)]
+enum Hit {
+    /// 프로젝트의 `.claude` 폴더 자체.
+    ClaudeDir,
+    /// 경로 규칙을 통과한 상대 경로.
+    File(String),
+}
+
+/// 이벤트 경로가 어느 루트의 무엇인가. 디스크를 보지 않는다.
+fn classify(roots: &[Root], path: &Path) -> Option<(usize, Hit)> {
+    roots.iter().enumerate().find_map(|(i, r)| {
+        let rel = crate::paths::relative_to_lexical(path, &r.root)?;
+        if eq_name(&rel, CLAUDE_DIR) {
+            Some((i, Hit::ClaudeDir))
+        } else if check_rel_path(&rel).is_ok() {
+            Some((i, Hit::File(rel)))
+        } else {
+            None
+        }
+    })
+}
+
+/// 이벤트를 `pending`에 모은다. 메모리 파일 변경을 하나라도 넣었으면 true.
 fn collect(
     state: &Mutex<State>,
     event: &notify::Event,
     pending: &mut BTreeSet<(ProjectId, String)>,
-) {
+) -> bool {
     if matches!(event.kind, EventKind::Access(_)) {
-        return;
+        return false;
     }
-    let mut st = lock(state);
-    let roots: Vec<(ProjectId, PathBuf)> = st
-        .projects
-        .iter()
-        .map(|(id, w)| (id.clone(), w.root.clone()))
-        .collect();
+    let roots = lock(state).roots.clone();
+    let mut added = false;
     for path in &event.paths {
-        for (id, root) in &roots {
-            if is_claude_dir(root, path) {
+        match classify(&roots, path) {
+            Some((i, Hit::ClaudeDir)) => {
                 // `.claude`가 새로 생겼거나 다시 만들어졌다. 안의 파일이 바뀌어 폴더 자체의
                 // 수정 이벤트가 온 경우(Windows)는 감시가 살아 있으니 건드리지 않는다.
+                let id = &roots[i].id;
+                let mut st = lock(state);
                 let watching = st.projects.get(id).is_some_and(|w| w.claude);
                 if matches!(event.kind, EventKind::Create(_)) || !watching {
                     st.watch_claude_dir(id);
                 }
-            } else if let Some(rel) = rel_path_of(root, path)
-                && !is_folder(&event.kind, path)
-            {
-                pending.insert((id.clone(), rel));
             }
+            Some((i, Hit::File(rel))) if !is_folder(&event.kind, path) => {
+                pending.insert((roots[i].id.clone(), rel));
+                added = true;
+            }
+            _ => {}
         }
     }
+    added
 }
 
 /// 폴더 이벤트인가. `.claude/` 아래 폴더는 경로 규칙은 통과하지만 메모리 파일이 아니다.
@@ -177,16 +265,6 @@ fn is_folder(kind: &EventKind, path: &Path) -> bool {
         kind,
         EventKind::Create(CreateKind::Folder) | EventKind::Remove(RemoveKind::Folder)
     ) || std::fs::metadata(path).is_ok_and(|m| m.is_dir())
-}
-
-fn is_claude_dir(root: &Path, path: &Path) -> bool {
-    crate::paths::relative_to(path, root).is_some_and(|rel| {
-        if cfg!(windows) {
-            rel.eq_ignore_ascii_case(CLAUDE_DIR)
-        } else {
-            rel == CLAUDE_DIR
-        }
-    })
 }
 
 #[cfg(test)]
@@ -230,6 +308,110 @@ mod tests {
     /// 감시가 실제로 붙을 때까지 조금 기다린다 (macOS FSEvents는 시작이 늦다).
     fn settle() {
         std::thread::sleep(Duration::from_millis(300));
+    }
+
+    #[test]
+    fn debounce_waits_for_quiet_but_not_forever() {
+        let t0 = Instant::now();
+        let mut d = Debounce::default();
+        assert_eq!(d.deadline(), None);
+        d.touch(t0);
+        assert_eq!(d.deadline(), Some(t0 + DEBOUNCE));
+        // 이벤트가 끊이지 않아도 첫 이벤트 뒤 MAX_DELAY에는 보낸다.
+        let mut t = t0;
+        while t < t0 + MAX_DELAY * 3 {
+            t += Duration::from_millis(50);
+            d.touch(t);
+            assert!(d.deadline().unwrap() <= t0 + MAX_DELAY, "{t:?}");
+        }
+        d.reset();
+        assert_eq!(d.deadline(), None);
+    }
+
+    #[test]
+    fn classify_matches_roots_without_touching_disk() {
+        let root = if cfg!(windows) {
+            PathBuf::from(r"C:\Work\App")
+        } else {
+            PathBuf::from("/work/app")
+        };
+        let roots = vec![Root {
+            id: "p".into(),
+            root: root.clone(),
+        }];
+        let rel = |p: PathBuf| classify(&roots, &p).map(|(i, r)| (roots[i].id.clone(), r));
+        assert_eq!(
+            rel(root.join("CLAUDE.md")),
+            Some(("p".into(), Hit::File("CLAUDE.md".into())))
+        );
+        assert_eq!(
+            rel(root.join(".claude").join("agents").join("a.md")),
+            Some(("p".into(), Hit::File(".claude/agents/a.md".into())))
+        );
+        assert_eq!(
+            rel(root.join(".claude")),
+            Some(("p".into(), Hit::ClaudeDir))
+        );
+        for ignored in [
+            root.join("src").join("main.rs"),
+            root.join(".claude")
+                .join("worktrees")
+                .join("w")
+                .join("CLAUDE.md"),
+            root.join(".claude")
+                .join("worktrees")
+                .join("w")
+                .join("target")
+                .join("x.o"),
+            root.parent().unwrap().join("other").join("CLAUDE.md"),
+        ] {
+            assert_eq!(rel(ignored.clone()), None, "{ignored:?}");
+        }
+        if cfg!(windows) {
+            assert_eq!(
+                rel(PathBuf::from(r"c:\work\app\claude.md")),
+                Some(("p".into(), Hit::File("claude.md".into())))
+            );
+        }
+    }
+
+    /// worktree 체크아웃 안이 계속 바뀌어도 메모리 파일 변경은 늦지 않게 나간다.
+    #[test]
+    fn worktree_churn_is_ignored_and_does_not_starve_flush() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("app");
+        let target = root
+            .join(".claude")
+            .join("worktrees")
+            .join("feat")
+            .join("target");
+        fs::create_dir_all(&target).unwrap();
+        let p = project(&root);
+        let bus = EventBus::default();
+        let mut rx = bus.subscribe();
+        let w = MemoryWatcher::new(bus).unwrap();
+        w.sync(std::slice::from_ref(&p));
+        settle();
+
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let churn = {
+            let stop = stop.clone();
+            let target = target.clone();
+            std::thread::spawn(move || {
+                let mut i = 0u32;
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    let _ = fs::write(target.join(format!("o{}", i % 50)), i.to_string());
+                    i += 1;
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            })
+        };
+        std::thread::sleep(Duration::from_millis(100));
+        fs::write(root.join("CLAUDE.md"), "x").unwrap();
+        let seen = wait_for(&mut rx, &p.id, "CLAUDE.md");
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        churn.join().unwrap();
+        assert!(seen.iter().all(|s| s == "CLAUDE.md"), "{seen:?}");
     }
 
     #[test]

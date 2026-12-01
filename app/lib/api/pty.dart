@@ -70,6 +70,9 @@ class PtyHub {
   final _idToTag = <String, String>{};
   final _pending = <String, List<Uint8List>>{};
 
+  /// 잡아 둔 출력이 `reset`으로 시작하는 id. 흘려보낼 때 그 터미널을 먼저 지운다.
+  final _pendingReset = <String>{};
+
   /// 이 연결에서 detach한 tag. 서버가 detach를 받기 전에 보낸 출력을 잡아 두지 않고 버린다.
   final _detached = <String>{};
   int _pendingCount = 0;
@@ -81,6 +84,7 @@ class PtyHub {
   void connected(PtySend send) {
     _send = send;
     _pending.clear();
+    _pendingReset.clear();
     _detached.clear();
     _pendingCount = 0;
     for (final tag in _entries.keys.toList()) {
@@ -115,12 +119,14 @@ class PtyHub {
     final held = _pending.remove(s.id);
     if (held == null) return;
     _pendingCount -= held.length;
+    if (_pendingReset.remove(s.id)) _clear(origin.tag);
     for (final chunk in held) {
       _append(origin.tag, chunk);
     }
   }
 
-  void handleOutput(String sessionId, String data) {
+  /// [reset]이면 서버가 링버퍼부터 다시 보낸 것이다. 그 터미널의 화면과 보관 출력을 먼저 지운다.
+  void handleOutput(String sessionId, String data, {bool reset = false}) {
     final Uint8List bytes;
     try {
       bytes = base64Decode(data);
@@ -130,10 +136,16 @@ class PtyHub {
     _sweep();
     final tag = _entries.containsKey(sessionId) ? sessionId : _idToTag[sessionId];
     if (tag != null) {
+      if (reset) _clear(tag);
       _append(tag, bytes);
       return;
     }
     if (_detached.contains(sessionId)) return;
+    if (reset) {
+      final held = _pending.remove(sessionId);
+      if (held != null) _pendingCount -= held.length;
+      _pendingReset.add(sessionId);
+    }
     if (_pendingCount >= maxPending) return;
     (_pending[sessionId] ??= []).add(bytes);
     _pendingCount++;
@@ -206,6 +218,16 @@ class PtyHub {
     final size = entry.lastSize;
     if (entry.attached && size != null) {
       send({'type': 'pty.resize', 'session_id': tag, 'cols': size.$1, 'rows': size.$2});
+    }
+  }
+
+  void _clear(String tag) {
+    final entry = _entries[tag];
+    if (entry == null) return;
+    entry.chunks.clear();
+    entry.size = 0;
+    for (final v in entry.views.toList()) {
+      v.reset();
     }
   }
 

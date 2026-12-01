@@ -23,6 +23,8 @@ const MAX_FILES: usize = 500;
 
 const ROOT_FILES: [&str; 2] = ["CLAUDE.md", "CLAUDE.local.md"];
 const CLAUDE_DIR: &str = ".claude";
+/// Claude Code가 worktree 체크아웃을 두는 `.claude/` 아래 폴더. 메모리 파일이 아니다.
+const WORKTREES_DIR: &str = "worktrees";
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PathError {
@@ -119,7 +121,12 @@ pub fn check_rel_path(rel: &str) -> Result<(), PathError> {
     let segments = check_rel_segments(rel)?;
     let allowed = match segments.as_slice() {
         [name] => ROOT_FILES.iter().any(|f| eq_name(f, name)),
-        [dir, _, ..] => eq_name(dir, CLAUDE_DIR),
+        // `.claude` + 폴더 (MAX_DEPTH - 1)단계 + 파일: 목록([`walk`])이 읽는 깊이와 같다.
+        [dir, first, ..] => {
+            eq_name(dir, CLAUDE_DIR)
+                && !eq_name(first, WORKTREES_DIR)
+                && segments.len() <= MAX_DEPTH + 1
+        }
         [] => false,
     };
     if allowed {
@@ -291,6 +298,10 @@ fn walk(dir: &Path, rel: &str, depth: usize, out: &mut Vec<String>) {
         let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
             continue;
         };
+        // worktree 체크아웃(`.claude/worktrees/`)은 경로 규칙에서 빠지므로 내려가지도 않는다.
+        if depth == 0 && eq_name(&name, WORKTREES_DIR) {
+            continue;
+        }
         let child = format!("{rel}/{name}");
         let Ok(ft) = entry.file_type() else { continue };
         if ft.is_dir() {
@@ -416,6 +427,15 @@ pub(crate) mod tests {
             ("sub/CLAUDE.md", PathError::NotAllowed),
             ("sub/.claude/x.md", PathError::NotAllowed),
             ("CLAUDE.mdx", PathError::NotAllowed),
+            // Claude Code worktree 체크아웃은 메모리 파일이 아니다.
+            (".claude/worktrees", PathError::NotAllowed),
+            (".claude/worktrees/feat/CLAUDE.md", PathError::NotAllowed),
+            (
+                ".claude/worktrees/feat/target/debug/x.d",
+                PathError::NotAllowed,
+            ),
+            // 목록 한도(MAX_DEPTH)보다 깊은 경로
+            (".claude/1/2/3/4/5/6/7/8/x.md", PathError::NotAllowed),
         ];
         for (rel, want) in cases {
             assert_eq!(check_rel_path(rel).as_ref(), Err(want), "{rel:?}");
@@ -429,6 +449,21 @@ pub(crate) mod tests {
         // 장치 이름 비슷한 일반 이름은 괜찮다.
         assert_eq!(check_rel_path(".claude/console.md"), Ok(()));
         assert_eq!(check_rel_path(".claude/com10.md"), Ok(()));
+        // Windows는 대소문자를 무시해 worktree로 막고, 다른 OS는 `.Claude`라서 막는다.
+        assert!(check_rel_path(".Claude/WorkTrees/x/CLAUDE.md").is_err());
+        assert_eq!(
+            check_rel_path(".claude/WorkTrees/x/CLAUDE.md").is_ok(),
+            !cfg!(windows)
+        );
+    }
+
+    #[test]
+    fn depth_rule_matches_listing_limit() {
+        // `.claude` + 폴더 7단계 + 파일 = 조각 MAX_DEPTH + 1개까지.
+        assert_eq!(check_rel_path(".claude/1/2/3/4/5/6/7/x.md"), Ok(()));
+        // `.claude/worktrees` 바로 그 폴더만 막는다. 비슷한 이름이나 더 깊은 곳은 괜찮다.
+        assert_eq!(check_rel_path(".claude/worktrees.md"), Ok(()));
+        assert_eq!(check_rel_path(".claude/commands/worktrees/x.md"), Ok(()));
     }
 
     #[test]
@@ -530,6 +565,18 @@ pub(crate) mod tests {
                 .iter()
                 .any(|f| f.path.ends_with("too-deep.md"))
         );
+    }
+
+    #[test]
+    fn listing_skips_worktree_checkouts() {
+        let (_d, root, _) = setup();
+        let wt = root.join(".claude").join("worktrees").join("feat");
+        fs::create_dir_all(wt.join(".claude")).unwrap();
+        fs::write(wt.join("CLAUDE.md"), "x").unwrap();
+        fs::write(wt.join(".claude").join("settings.json"), "{}").unwrap();
+        let listing = list(&root).unwrap();
+        let paths: Vec<_> = listing.files.iter().map(|f| f.path.as_str()).collect();
+        assert!(!paths.iter().any(|p| p.contains("worktrees")), "{paths:?}");
     }
 
     #[test]
