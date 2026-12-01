@@ -113,6 +113,8 @@ struct Pty {
     output: Mutex<Output>,
     io: Mutex<Option<Io>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
+    /// 띄운 프로세스 id (진단·테스트용).
+    pid: Option<u32>,
 }
 
 /// [`PtyManager::stats`] 결과.
@@ -223,6 +225,7 @@ impl PtyManager {
                 master: pair.master,
             })),
             killer: Mutex::new(child.clone_killer()),
+            pid: child.process_id(),
         });
         lock(&self.shared.ptys).insert(tag, pty.clone());
 
@@ -321,6 +324,11 @@ impl PtyManager {
                 pixel_height: 0,
             })
             .map_err(|e| PtyError::Io(e.to_string()))
+    }
+
+    /// 띄운 프로세스 id.
+    pub fn pid(&self, tag: Uuid) -> Option<u32> {
+        self.get(tag).ok()?.pid
     }
 
     /// 프로세스를 죽인다. 이미 끝났으면 아무 일도 하지 않는다.
@@ -578,6 +586,68 @@ mod tests {
 
         m.kill(tag).unwrap();
         assert!(!exited.recv_timeout(WAIT).unwrap(), "죽인 프로세스는 실패");
+    }
+
+    /// `parent`의 자식 중 `name` 프로세스 id (PowerShell CIM 조회).
+    #[cfg(windows)]
+    fn child_pid(parent: u32, name: &str) -> Option<u32> {
+        let script = format!(
+            "(Get-CimInstance Win32_Process -Filter \"ParentProcessId={parent} and Name='{name}'\").ProcessId"
+        );
+        let out = crate::process::command("powershell")
+            .args(["-NoProfile", "-Command", &script])
+            .output()
+            .ok()?;
+        String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .lines()
+            .next()?
+            .trim()
+            .parse()
+            .ok()
+    }
+
+    #[cfg(windows)]
+    fn alive(pid: u32) -> bool {
+        let out = crate::process::command("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+            .output()
+            .unwrap();
+        // CSV 둘째 칸이 정확히 그 pid인 줄이 있어야 살아 있다 (숫자 일부 일치 방지).
+        let field = format!("\"{pid}\"");
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .any(|l| l.split(',').nth(1) == Some(field.as_str()))
+    }
+
+    /// #72: 중지는 자식(`cmd.exe`, npm의 `claude.cmd`)만이 아니라 그 아래 프로세스까지 죽인다.
+    #[cfg(windows)]
+    #[test]
+    fn kill_takes_down_the_whole_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let m = PtyManager::default();
+        let (tag, exited) = spawn(&m, spec(interactive_shell(), vec![], dir.path()));
+        let shell = m.pid(tag).expect("pid");
+        m.write(tag, b"ping -n 120 127.0.0.1 > nul\r\n").unwrap();
+        let start = Instant::now();
+        let grandchild = loop {
+            if let Some(pid) = child_pid(shell, "PING.EXE") {
+                break pid;
+            }
+            assert!(start.elapsed() < WAIT, "ping이 뜨지 않았다");
+            std::thread::sleep(Duration::from_millis(200));
+        };
+
+        m.kill(tag).unwrap();
+        exited.recv_timeout(WAIT).unwrap();
+        let start = Instant::now();
+        while alive(grandchild) {
+            assert!(
+                start.elapsed() < WAIT,
+                "손자 프로세스 {grandchild}가 살아 있다"
+            );
+            std::thread::sleep(Duration::from_millis(200));
+        }
     }
 
     /// 오래 켜 두기 (DESIGN.md M6.7): 끝난 PTY는 상한까지만 남고 먼저 끝난 것부터 빠진다.

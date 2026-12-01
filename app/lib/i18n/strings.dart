@@ -134,6 +134,25 @@ abstract class Strings {
   String get rpUnclassified;
   String rpLoadFailed(String m);
 
+  /// 오른쪽 패널 파일 탭과 파일 시트 (DESIGN.md 8.1 "2026-12-01 오른쪽 패널 파일 탭").
+  String get rpTabFiles;
+  String filesCurrent(String name);
+  String get filesNotWorktree;
+  String filesLoadFailed(String m);
+  String get filesTruncated;
+  String get filesEmpty;
+  String get filesSearchHint;
+  String get filesSearchClear;
+  String get filesNoMatch;
+  String get fileMention;
+  String get fileMentionWaiting;
+  String get fileMentionStarting;
+  String get fileMentionSpace;
+  String get fileCopyPath;
+  String get fileSkippedBinary;
+  String get fileSkippedTooLarge;
+  String fileLoadFailed(String m);
+
   /// 오른쪽 worktree 패널의 합치기·정리 (DESIGN.md M6.1 "worktree 동작").
   String rpMerge(String into);
   String get rpMergeTitle;
@@ -142,6 +161,9 @@ abstract class Strings {
   String rpUpToDate(String branch, String into);
   String rpConflict(String files);
   String get rpCleanup;
+  String get rpSessionOpen;
+  String get rpSessionDelete;
+  String get rpSessionDeleteObserved;
   String rpCleanupConfirm(String path);
   String rpCleaned(String branch);
   String rpCleanedKeptBranch(String branch);
@@ -361,11 +383,14 @@ abstract class Strings {
   String petBubbleMixed(int n);
   String get petBubbleOpenHint;
   String get petTitle;
+  String get petQuickOpen;
   String get petEnabled;
   String get petEnabledHint;
   String get petPosition;
   String get petPosSidebar;
   String get petPosCorner;
+  String get petPosFree;
+  String get petDragHint;
   String get petSize;
   String petSizeValue(int px) => '${px}px';
 
@@ -425,8 +450,8 @@ abstract class Strings {
   String get windowRestore;
   String get windowClose;
   // 상단 바
-  String get searchPlaceholder;
-  String get searchIconTip;
+  String get sidebarCollapse;
+  String get sidebarExpand;
   String get soon;
   String get newSession;
   String get inboxTitle;
@@ -435,20 +460,17 @@ abstract class Strings {
   // 설정 창
   String get settingsTitle;
   String get settingsGeneral;
-  String get settingsPet;
   String get settingsNotify;
   String get settingsServer;
   String get settingsAccounts;
   String get settingsThemeHint;
   String get settingsLanguageHint;
-  String get settingsPetUnavailable;
   String get settingsNotifyPermission;
   String get settingsNotifyInput;
   String get settingsNotifyDone;
   String get settingsOn;
   String get settingsOff;
   String get settingsNotifyHint;
-  String get settingsNotifyFile;
   String get settingsServerAddress;
   String get settingsServerVersion;
   String get settingsServerOwned;
@@ -458,6 +480,18 @@ abstract class Strings {
   final settingsGithub = 'GitHub';
   String get settingsGithubHint;
   String get settingsConnect;
+  String get settingsGeneralDesc;
+  String get settingsNotifyDesc;
+  String get settingsServerDesc;
+  String get settingsAccountsDesc;
+  String get settingsGroupAppearance;
+  String get settingsUpdate;
+  String get settingsUpdateDesc;
+  String get settingsClaudeDesc;
+  String get settingsGroupHooks;
+  String settingsVersionFooter(String version);
+  String get settingsGroupNotify;
+  String get settingsGroupServer;
   // 앱 안 업데이트 (DESIGN.md M6.6)
   String get updateCurrent;
   String get updateAuto;

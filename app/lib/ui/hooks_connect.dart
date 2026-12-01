@@ -317,13 +317,11 @@ class _HooksSettingsSectionState extends State<HooksSettingsSection> {
         };
         return Container(
           key: const ValueKey('settings-claude'),
-          padding: const EdgeInsets.symmetric(vertical: 14),
-          decoration: BoxDecoration(border: Border(top: BorderSide(color: p.line))),
+          // 설정 창의 "Claude Code" 묶음 카드 안에 들어간다. 제목은 카드가 단다.
+          padding: const EdgeInsets.all(14),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(L.settingsClaude, style: F.text(size: 13, weight: 550, color: p.fg)),
-              const SizedBox(height: 2),
               Text(L.hooksSettingsHint, style: F.text(size: 12, color: p.muted)),
               const SizedBox(height: S.s2),
               Row(

@@ -20,6 +20,11 @@ class FakeView implements PtyView {
     writes.clear();
   }
 
+  int focuses = 0;
+
+  @override
+  void focus() => focuses++;
+
   String get text => writes.join();
 }
 

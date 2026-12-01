@@ -2,6 +2,7 @@
 
 pub mod discover;
 pub mod events;
+pub mod files;
 pub mod git;
 pub mod hooks;
 pub mod launch;

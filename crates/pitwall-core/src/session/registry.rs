@@ -1,7 +1,7 @@
 //! 보드: 세션 레지스트리 + 등록 프로젝트 + 이벤트 버스.
 //! 상태 전환 자체는 `state` 모듈이 하고, 여기서는 세션을 찾고 만들고 알리기만 한다.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -67,7 +67,12 @@ struct Inner {
     /// 보드 응답을 기다리는 권한 요청. 키는 request_id.
     /// 항상 어떤 세션의 `pending` request_id와 짝이다. `pending`에서 빠지면 함께 버린다.
     waiters: HashMap<Uuid, oneshot::Sender<Decision>>,
+    /// 보드에서 지운 owned 세션의 tag (#72). 이 tag의 늦은 hook은 버린다. 최근 [`RETIRED_TAGS`]개.
+    retired: VecDeque<Uuid>,
 }
+
+/// 기억하는 지운 tag 개수 (DESIGN.md 4.5 "지운 owned 세션의 tag").
+const RETIRED_TAGS: usize = 64;
 
 pub struct Board {
     config_path: PathBuf,
@@ -98,6 +103,7 @@ impl Board {
                 sessions: HashMap::new(),
                 dirty: HashSet::new(),
                 waiters: HashMap::new(),
+                retired: VecDeque::new(),
             }),
             bus: EventBus::default(),
         })
@@ -285,6 +291,13 @@ impl Board {
         let mut events = Vec::new();
         let mut inner = self.lock();
 
+        // 지운 owned 세션의 늦은 hook (#72). 받으면 observed 세션이 새로 생긴다.
+        if let Some(tag) = tag
+            && inner.retired.contains(&tag)
+        {
+            return None;
+        }
+
         let rebound = match tag {
             Some(tag) if !inner.sessions.contains_key(&id) => Self::rebind(&mut inner, tag, &id),
             _ => None,
@@ -449,6 +462,12 @@ impl Board {
             let session = inner.sessions.get(&key).ok_or(DismissError::NotFound)?;
             if !session.status.is_terminal() {
                 return Err(DismissError::NotTerminal);
+            }
+            if let Some(tag) = session.origin.tag() {
+                if inner.retired.len() >= RETIRED_TAGS {
+                    inner.retired.pop_front();
+                }
+                inner.retired.push_back(tag);
             }
             inner.sessions.remove(&key);
             inner.dirty.remove(&key);
@@ -992,6 +1011,35 @@ mod tests {
         b.dismiss("s1").unwrap();
         b.handle_hook(HookKind::SessionStart, &payload("s1", dir.path()), now);
         assert_eq!(session(&b, "s1").status, Status::Starting);
+    }
+
+    /// #72: 중지하고 지운 owned 세션의 늦은 hook은 observed 세션을 새로 만들지 않는다.
+    #[test]
+    fn tagged_hook_after_owned_dismiss_is_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let now = Utc::now();
+        let tag = Uuid::new_v4();
+        b.register_owned(tag, dir.path().to_owned(), None, now);
+        tagged(&b, HookKind::SessionStart, "c1", dir.path(), tag);
+        b.stop("c1", now).unwrap();
+        b.dismiss("c1").unwrap();
+
+        for kind in [HookKind::Stop, HookKind::Notification, HookKind::SessionEnd] {
+            tagged(&b, kind, "c1", dir.path(), tag);
+        }
+        // /clear처럼 새 session_id로 와도 지운 tag면 버린다.
+        tagged(&b, HookKind::SessionStart, "c2", dir.path(), tag);
+        assert!(b.sessions(None).is_empty(), "{:?}", b.sessions(None));
+    }
+
+    /// 지우지 않은 owned 세션과 모르는 tag는 그대로 다룬다 (서버 재시작 뒤에도 잡히게).
+    #[test]
+    fn unknown_tag_still_registers_observed() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        tagged(&b, HookKind::SessionStart, "c1", dir.path(), Uuid::new_v4());
+        assert_eq!(session(&b, "c1").origin, Origin::Observed);
     }
 
     // ---- 권한 대기 (DESIGN.md 4.4, 10장: 응답, 타임아웃, 중복 응답, 터미널에서 먼저 답한 경우) ----

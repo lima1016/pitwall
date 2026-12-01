@@ -12,6 +12,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use pitwall_core::discover;
+use pitwall_core::files::{self, FilesError};
 use pitwall_core::git;
 use pitwall_core::hooks::{HookKind, HookPayload};
 use pitwall_core::launch::{LaunchError, LaunchRequest};
@@ -336,6 +337,77 @@ pub async fn remove_worktree(
     match blocking(move || git::remove_worktree(&project.path, &body.path, live)).await {
         Some(Ok(removed)) => Json(removed).into_response(),
         Some(Err(e)) => worktree_error(e),
+        None => internal(),
+    }
+}
+
+// ---- 읽기 전용 파일 API (DESIGN.md 6.1 "파일 API 세부") ----
+// 파일 경로와 내용은 로그에 남기지 않는다(오류도 종류만).
+
+fn files_error(e: FilesError) -> Response {
+    let status = match &e {
+        FilesError::NotFound => StatusCode::NOT_FOUND,
+        FilesError::Git(_) => StatusCode::UNPROCESSABLE_ENTITY,
+        FilesError::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        FilesError::Path(_)
+        | FilesError::GitDir
+        | FilesError::NotWorktree
+        | FilesError::Escapes
+        | FilesError::NotAFile
+        | FilesError::Ignored => StatusCode::BAD_REQUEST,
+    };
+    error(status, e)
+}
+
+#[derive(Deserialize)]
+pub struct FilesQuery {
+    root: PathBuf,
+}
+
+#[derive(Deserialize)]
+pub struct FileContentQuery {
+    root: PathBuf,
+    path: String,
+}
+
+/// worktree 하나의 파일 목록. root가 그 프로젝트 worktree가 아니면 400, git 실패 422.
+pub async fn get_files(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<FilesQuery>,
+) -> Response {
+    let Some(project) = st.board.project(&id) else {
+        return project_not_found();
+    };
+    let result = blocking(move || {
+        let root = files::find_worktree(&project.path, &q.root)?;
+        files::list(&root)
+    })
+    .await;
+    match result {
+        Some(Ok(listing)) => Json(listing).into_response(),
+        Some(Err(e)) => files_error(e),
+        None => internal(),
+    }
+}
+
+/// worktree 안 텍스트 파일 하나. 바이너리·1 MiB 초과는 200 + `skipped`.
+pub async fn get_file_content(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<FileContentQuery>,
+) -> Response {
+    let Some(project) = st.board.project(&id) else {
+        return project_not_found();
+    };
+    let result = blocking(move || {
+        let root = files::find_worktree(&project.path, &q.root)?;
+        files::read(&root, &q.path)
+    })
+    .await;
+    match result {
+        Some(Ok(file)) => Json(file).into_response(),
+        Some(Err(e)) => files_error(e),
         None => internal(),
     }
 }

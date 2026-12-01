@@ -139,6 +139,48 @@ pub fn summary(repo: &Path) -> Result<GitSummary, GitError> {
     })
 }
 
+/// `git worktree list --porcelain`. 저장소가 아니면 git 오류.
+pub fn worktrees(repo: &Path) -> Result<Vec<Worktree>, GitError> {
+    git_readonly(repo, &["worktree", "list", "--porcelain"]).map(|s| parse_worktrees(&s))
+}
+
+/// 추적 파일과 무시되지 않은 새 파일 (`ls-files -z`, NUL 구분 원문). 파일 API용 (DESIGN.md 6.1).
+pub fn ls_files(dir: &Path) -> Result<String, GitError> {
+    git_readonly(
+        dir,
+        &[
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+        ],
+    )
+}
+
+/// `rel`(`dir` 기준 상대 경로)이 git 무시 대상인지. 추적 중인 파일은 무시 대상이 아니다.
+pub fn is_ignored(dir: &Path, rel: &str) -> Result<bool, GitError> {
+    let out = command("git")
+        .arg("--no-optional-locks")
+        .arg("-C")
+        .arg(dir)
+        .args(["check-ignore", "-q", "--", rel])
+        .output()
+        .map_err(|e| GitError(format!("failed to run git: {e}")))?;
+    match out.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => {
+            let msg = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+            Err(GitError(if msg.is_empty() {
+                format!("git exited with {}", out.status)
+            } else {
+                msg
+            }))
+        }
+    }
+}
+
 /// git 명령 실패. 메시지는 git stderr 그대로 (DESIGN.md 4.6).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]

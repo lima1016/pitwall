@@ -16,6 +16,18 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # main 브랜치 보호의 필수 체크. main으로 가는 PR은 develop에서만 받는다 (CLAUDE.md 브랜치 흐름).
+  main-source:
+    name: main-source
+    runs-on: ubuntu-latest
+    steps:
+      - name: main은 develop에서만 받는다
+        if: github.event_name == 'pull_request' && github.base_ref == 'main' && github.head_ref != 'develop'
+        run: |
+          echo "::error::main으로 가는 PR은 develop에서만 보낸다. 이 PR의 base를 develop으로 바꿔 주세요."
+          exit 1
+      - run: echo ok
+
   build:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}

@@ -5,6 +5,7 @@ import 'dart:ui' show Color;
 
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/theme/tokens.dart';
 
 void main() {
@@ -40,7 +41,32 @@ void main() {
       expect(p.runBg.a, lessThan(0.2));
       expect(p.kbd.a, lessThan(0.1));
     }
-    expect(Palette.dark.termBg, const Color(0xFF08090A));
+    expect(Palette.dark.termBg, const Color(0xFF21222C));
     expect(Palette.light.termBg, const Color(0xFFFFFFFF));
+  });
+
+  test('다크는 Dracula 색이다 (DESIGN.md 8.1 "다크 = Dracula")', () {
+    const d = Palette.dark;
+    expect(d.bg, const Color(0xFF282A36));
+    expect(d.panel, const Color(0xFF21222C));
+    expect(d.fg, const Color(0xFFF8F8F2));
+    expect(d.brand, const Color(0xFFBD93F9));
+    expect(d.onBrand, const Color(0xFF282A36));
+    expect(d.hot, const Color(0xFFFFB86C));
+    expect(d.ok, const Color(0xFF50FA7B));
+    expect(d.bad, const Color(0xFFFF5555));
+    expect(d.ready, const Color(0xFF8BE9FD));
+    expect(d.terminal.background, const Color(0xFF282A36));
+    expect(d.terminal.magenta, const Color(0xFFFF79C6));
+  });
+
+  test('준비됨(starting)과 작업 중(working)은 다른 색이다', () {
+    for (final p in [Palette.dark, Palette.light]) {
+      expect(p.status(Status.working), p.run);
+      expect(p.status(Status.starting), p.ready);
+      expect(p.ready, isNot(p.run));
+      expect(p.ready, isNot(p.ok));
+      expect(p.readyBg.a, lessThan(0.2));
+    }
   });
 }

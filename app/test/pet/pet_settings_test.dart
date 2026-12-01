@@ -21,6 +21,24 @@ void main() {
   Map<String, Object?> readJson() => jsonDecode(file.readAsStringSync()) as Map<String, Object?>;
 
   group('PetSettings.fromJson', () {
+    test('자유 위치: position "free"와 free.x·y(0~1로 맞춤), 깨졌으면 0. 저장하고 다시 읽으면 같다', () {
+      final s = PetSettings.fromJson({
+        'position': 'free',
+        'free': {'x': 0.25, 'y': 3},
+      });
+      expect(s.position, PetPosition.free);
+      expect(s.freeX, 0.25);
+      expect(s.freeY, 1);
+      final broken = PetSettings.fromJson({
+        'position': 'free',
+        'free': {'x': 'a', 'y': double.nan},
+      });
+      expect((broken.freeX, broken.freeY), (0, 0));
+      expect(PetSettings.fromJson({'free': 3}).freeX, 0);
+      final back = PetSettings.fromJson(s.toJson());
+      expect((back.position, back.freeX, back.freeY), (PetPosition.free, 0.25, 1.0));
+    });
+
     test('없거나 객체가 아니면 기본값 (켜짐, 사이드바, 64, 말풍선 켬, 내장 펫)', () {
       for (final v in [null, 'x', 3, <Object?>[]]) {
         final s = PetSettings.fromJson(v);

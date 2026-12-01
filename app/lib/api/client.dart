@@ -6,6 +6,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'file_types.dart';
 import 'hooks_types.dart';
 import 'launch_types.dart';
 import 'maintenance.dart';
@@ -195,6 +196,17 @@ class PitwallApi {
   /// git 요약. git 실패는 422 (오류 문구는 git stderr).
   Future<GitSummary> git(String projectId) async =>
       GitSummary.parse(await _json('GET', '/api/projects/${_seg(projectId)}/git'));
+
+  // ---- 읽기 전용 파일 (DESIGN.md 6.1 "파일 API 세부") ----
+
+  /// worktree `root`의 파일 목록. 그 프로젝트 worktree가 아니면 400, git 실패 422 [ApiException].
+  Future<FileListing> files(String projectId, String root) async =>
+      FileListing.parse(await _json('GET', '/api/projects/${_seg(projectId)}/files', null, {'root': root}));
+
+  /// 파일 하나의 내용. 바이너리·1 MiB 초과는 `skipped`.
+  Future<FileContent> fileContent(String projectId, String root, String path) async => FileContent.parse(
+    await _json('GET', '/api/projects/${_seg(projectId)}/files/content', null, {'root': root, 'path': path}),
+  );
 
   /// worktree 브랜치를 메인 폴더 브랜치에 합친다 (DESIGN.md M6.1). 막힘·충돌은 409 [ApiException],
   /// 충돌이면 [WorktreeConflict.from]이 파일 목록을 꺼낸다.
