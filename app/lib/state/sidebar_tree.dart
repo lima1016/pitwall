@@ -22,9 +22,15 @@ class SidebarTree extends ChangeNotifier {
   /// 저장된 순서에 있는 것 먼저(그 순서), 없는 것은 들어온 순서대로 뒤에. 모르는 id는 무시한다.
   List<T> ordered<T>(List<T> items, String Function(T) idOf) {
     final rank = {for (var i = 0; i < _order.length; i++) _order[i]: i};
-    final known = [for (final it in items) if (rank.containsKey(idOf(it))) it]
-      ..sort((a, b) => rank[idOf(a)]!.compareTo(rank[idOf(b)]!));
-    return [...known, for (final it in items) if (!rank.containsKey(idOf(it))) it];
+    final known = [
+      for (final it in items)
+        if (rank.containsKey(idOf(it))) it,
+    ]..sort((a, b) => rank[idOf(a)]!.compareTo(rank[idOf(b)]!));
+    return [
+      ...known,
+      for (final it in items)
+        if (!rank.containsKey(idOf(it))) it,
+    ];
   }
 
   /// [visibleIds](지금 화면 순서)에서 [id]를 빼서 [newIndex](뺀 뒤 기준)에 넣고 그 순서를 저장한다.

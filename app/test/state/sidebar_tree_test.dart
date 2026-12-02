@@ -101,7 +101,11 @@ void main() {
     expect(tree.collapsed, isTrue);
     expect(n, 1);
     await tree.saved;
-    expect(json(), {'sidebar_expanded': ['p1'], 'theme': 'dark', 'sidebar_collapsed': true});
+    expect(json(), {
+      'sidebar_expanded': ['p1'],
+      'theme': 'dark',
+      'sidebar_collapsed': true,
+    });
     final again = SidebarTree(SettingsStore(file));
     addTearDown(again.dispose);
     expect(again.collapsed, isTrue);
@@ -113,7 +117,13 @@ void main() {
 
   test('sidebar_collapsed가 없거나 true가 아니면 펼침', () {
     file.parent.createSync(recursive: true);
-    for (final body in ['', '{}', '{"sidebar_collapsed": "yes"}', '{"sidebar_collapsed": 1}', '{"sidebar_collapsed": false}']) {
+    for (final body in [
+      '',
+      '{}',
+      '{"sidebar_collapsed": "yes"}',
+      '{"sidebar_collapsed": 1}',
+      '{"sidebar_collapsed": false}',
+    ]) {
       file.writeAsStringSync(body);
       expect(SettingsStore(file).loadSidebarCollapsed(), isFalse, reason: body);
     }
@@ -125,7 +135,12 @@ void main() {
   group('project_order', () {
     test('정렬하지 않고 그대로 저장하고, 다른 필드는 그대로', () async {
       file.parent.createSync(recursive: true);
-      file.writeAsStringSync(jsonEncode({'theme': 'dark', 'sidebar_expanded': ['p1']}));
+      file.writeAsStringSync(
+        jsonEncode({
+          'theme': 'dark',
+          'sidebar_expanded': ['p1'],
+        }),
+      );
       final store = SettingsStore(file);
       await store.saveProjectOrder(['b', 'a']);
       expect(store.loadProjectOrder(), ['b', 'a']);
@@ -144,7 +159,11 @@ void main() {
 
     test('저장된 순서가 먼저, 없는 것은 들어온 순서대로 뒤에. 모르는 id는 무시', () async {
       file.parent.createSync(recursive: true);
-      file.writeAsStringSync(jsonEncode({'project_order': ['c', 'z', 'a']}));
+      file.writeAsStringSync(
+        jsonEncode({
+          'project_order': ['c', 'z', 'a'],
+        }),
+      );
       final tree = SidebarTree(SettingsStore(file));
       addTearDown(tree.dispose);
       expect(tree.ordered(['a', 'b', 'c', 'd'], (s) => s), ['c', 'a', 'b', 'd']);

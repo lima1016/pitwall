@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
+import '../theme/project_color.dart';
 import '../theme/tokens.dart';
 import 'common.dart' show UnseenDot;
 import 'context_chip.dart';
@@ -17,7 +18,13 @@ const _indent = 15.0;
 
 /// 프로젝트 줄 맨 앞 꺾쇠. 누르면 이동 없이 펼침/접힘만 바꾼다. 펼치면 90° 돈다.
 class TreeChevron extends StatelessWidget {
-  const TreeChevron({super.key, required this.expanded, required this.label, required this.onPressed, this.active = false});
+  const TreeChevron({
+    super.key,
+    required this.expanded,
+    required this.label,
+    required this.onPressed,
+    this.active = false,
+  });
   final bool expanded;
   final String label;
   final VoidCallback onPressed;
@@ -51,10 +58,36 @@ class TreeChevron extends StatelessWidget {
   }
 }
 
-/// 세션 줄 왼쪽의 옅은 세로 안내선 + 들여쓰기.
+/// 프로젝트 색 둥근 사각 아이콘(이름 첫 글자, DESIGN.md 8.1 "사이드바 개편"). 바탕은 그 색 알파 0.16.
+class ProjectAvatar extends StatelessWidget {
+  const ProjectAvatar({super.key, required this.projectId, required this.name, this.size = 20});
+  final String projectId;
+  final String name;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = projectColor(context.pal, projectId);
+    return ExcludeSemantics(
+      child: Container(
+        width: size,
+        height: size,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(color: c.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(size * 0.3)),
+        child: Text(
+          projectInitial(name),
+          style: F.text(size: size * 0.55, weight: 650, color: c).copyWith(height: 1),
+        ),
+      ),
+    );
+  }
+}
+
+/// 세션 줄 왼쪽의 세로 안내선 + 들여쓰기. [color]가 있으면 1.5px 그 색(프로젝트 색), 없으면 옅은 1px `line`.
 class _Guide extends StatelessWidget {
-  const _Guide({required this.child});
+  const _Guide({required this.child, this.color});
   final Widget child;
+  final Color? color;
 
   @override
   Widget build(BuildContext context) {
@@ -63,7 +96,12 @@ class _Guide extends StatelessWidget {
       padding: const EdgeInsets.only(left: _indent),
       child: Stack(
         children: [
-          Positioned(left: 0, top: 0, bottom: 0, child: Container(width: 1, color: p.line)),
+          Positioned(
+            left: 0,
+            top: 0,
+            bottom: 0,
+            child: Container(width: color == null ? 1 : 1.5, color: color ?? p.line),
+          ),
           Padding(padding: const EdgeInsets.only(left: 6), child: child),
         ],
       ),
@@ -73,10 +111,19 @@ class _Guide extends StatelessWidget {
 
 /// 프로젝트 트리 끝의 "끝난 N개" 줄 (DESIGN.md 8.1 "끝난 세션 정리", 2026-12-01). 누르면 끝난 세션 줄을 펴고 접는다.
 class SidebarEndedToggle extends StatelessWidget {
-  const SidebarEndedToggle({super.key, required this.count, required this.expanded, required this.onPressed});
+  const SidebarEndedToggle({
+    super.key,
+    required this.count,
+    required this.expanded,
+    required this.onPressed,
+    this.guideColor,
+  });
   final int count;
   final bool expanded;
   final VoidCallback onPressed;
+
+  /// 안내선 색 (프로젝트 색). null이면 옅은 `line`.
+  final Color? guideColor;
 
   @override
   Widget build(BuildContext context) {
@@ -84,6 +131,7 @@ class SidebarEndedToggle extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 1),
       child: _Guide(
+        color: guideColor,
         child: PwPressable(
           onPressed: onPressed,
           semanticLabel: L.treeEnded(count),
@@ -126,8 +174,13 @@ class SidebarSessionRow extends StatelessWidget {
     this.open = false,
     this.unseen = false,
     this.controller,
+    this.tint,
   });
   final Session session;
+
+  /// 프로젝트 색 (DESIGN.md 8.1 "사이드바 개편"): 안내선(알파 0.45), 지금 세션의 강조선과 배경(알파 0.14).
+  /// null이면 예전처럼 옅은 `line` 안내선과 `accent` 강조선.
+  final Color? tint;
 
   /// 있으면 컨텍스트 칩이 사용률만 바뀐 갱신에도 다시 그린다 (사이드바는 활동만 바뀐 갱신에 다시 빌드하지 않는다).
   final BoardController? controller;
@@ -151,7 +204,10 @@ class SidebarSessionRow extends StatelessWidget {
     final finished = s.status.isFinished;
     final branch = s.branch;
     final label = branch ?? s.name;
-    final rowBg = Color.alphaBlend(p.fillHover, p.panel);
+    final tint = this.tint;
+    final rowBg = tint == null
+        ? Color.alphaBlend(p.fillHover, p.panel)
+        : Color.alphaBlend(tint.withValues(alpha: 0.14), p.panel);
     final nameColor = selected ? p.fg : (open ? p.fg2 : (finished ? p.muted : p.fg2));
     final nameWeight = selected ? 590.0 : 400.0;
 
@@ -186,7 +242,11 @@ class SidebarSessionRow extends StatelessWidget {
             decoration: waiting ? BoxDecoration(shape: BoxShape.circle, color: p.hot.withValues(alpha: 0.18)) : null,
             child: finished && s.status != Status.failed
                 ? Icon(Icons.check_rounded, size: 10, color: p.muted)
-                : Container(width: 6, height: 6, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+                : Container(
+                    width: 6,
+                    height: 6,
+                    decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+                  ),
           ),
           const SizedBox(width: S.s2 - 1),
           Expanded(
@@ -217,7 +277,7 @@ class SidebarSessionRow extends StatelessWidget {
             bottom: 5,
             child: Container(
               width: 2,
-              decoration: BoxDecoration(color: p.accent, borderRadius: BorderRadius.circular(1)),
+              decoration: BoxDecoration(color: tint ?? p.accent, borderRadius: BorderRadius.circular(1)),
             ),
           ),
       ],
@@ -225,6 +285,7 @@ class SidebarSessionRow extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 1),
       child: _Guide(
+        color: tint?.withValues(alpha: 0.45),
         child: Tooltip(
           message: '${s.name} · ${L.status(s.status)}',
           waitDuration: const Duration(milliseconds: 500),
@@ -234,4 +295,3 @@ class SidebarSessionRow extends StatelessWidget {
     );
   }
 }
-
