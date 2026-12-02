@@ -21,7 +21,8 @@ import 'pet_svg.dart';
 import 'pet_xml.dart';
 
 /// 펫 그림 하나의 최대 층 수(정적 층 포함). 넘는 움직이는 요소는 정적으로 그린다.
-const petMaxLayers = 32;
+/// 층마다 합성 한 장이라 합성 비용이 층 수에 비례한다 (docs/perf/2026-12-02, 32에서 낮춤).
+const petMaxLayers = 16;
 
 class PetAnimLink {
   const PetAnimLink({
