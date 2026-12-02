@@ -155,6 +155,25 @@ impl Accounts {
         out
     }
 
+    /// 확인된 Jira 계정 목록(토큰은 읽지 않는다). Jira 작업 공간 `/api/jira/sites`용.
+    pub(crate) fn jira_accounts(&self) -> Vec<Account> {
+        lock(&self.list)
+            .iter()
+            .filter(|a| a.provider == Provider::Jira && a.login.is_some())
+            .cloned()
+            .collect()
+    }
+
+    /// 확인된 Jira 계정 하나와 그 토큰. 계정이 없으면 `None`, 토큰은 요청마다 읽는다.
+    pub(crate) async fn jira_site(
+        &self,
+        id: Uuid,
+    ) -> Option<(Account, Result<Option<Secret>, SecretError>)> {
+        let account = self.jira_accounts().into_iter().find(|a| a.id == id)?;
+        let secret = self.blocking_secrets(move |s| s.get(id)).await;
+        Some((account, secret))
+    }
+
     /// 외부 요청 동시 제한(연결된 계정 확인과 Jira 알림이 같이 쓴다).
     pub(crate) fn gate(&self) -> Arc<Semaphore> {
         self.gate.clone()
