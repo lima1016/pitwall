@@ -14,6 +14,7 @@ import '../dialog_kit.dart';
 import '../jira_view.dart' show jiraBlue;
 import 'jira_common.dart';
 import 'jira_filters.dart';
+import 'jira_session_chip.dart';
 
 String jiraNavTitle(JiraNav nav) => switch (nav) {
   JiraNavNotices() => L.jiraNavNotices,
@@ -51,7 +52,12 @@ class JiraListPane extends StatelessWidget {
         if (ws.searchable)
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
-            child: ws.jqlMode ? _JqlBox(ws: ws) : JiraChipsBar(ws: ws),
+            child: ws.jqlMode
+                ? _JqlBox(ws: ws)
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [JiraQuickBar(ws: ws), const SizedBox(height: 6), JiraChipsBar(ws: ws)],
+                  ),
           ),
         Divider(height: 1, color: p.line),
         Expanded(child: _Body(ws: ws, onOpenAccounts: onOpenAccounts)),
@@ -88,6 +94,31 @@ class _Head extends StatelessWidget {
       if (count != null) L.jiraOpenCount(count),
       if (ws.refreshedAt != null && !ws.loading) L.jiraJustRefreshed,
     ].join(' · ');
+    return LayoutBuilder(builder: (context, box) => _row(context, p, sub, tight: box.maxWidth < 320));
+  }
+
+  /// [tight]: 아주 좁으면 [기본 | JQL]을 줄여 넣는다.
+  Widget _row(BuildContext context, Palette p, String sub, {required bool tight}) {
+    final mode = Segmented<bool>(
+      value: ws.jqlMode,
+      keyPrefix: 'jira-mode',
+      options: [
+        SegmentOption(false, L.jiraModeBasic, id: 'basic'),
+        SegmentOption(true, 'JQL', id: 'jql'),
+      ],
+      onChanged: (on) async {
+        if (!on && ws.jqlEdited) {
+          final ok = await showConfirm(
+            context,
+            title: L.jiraDropJqlTitle,
+            body: L.jiraDropJqlBody,
+            confirmLabel: L.jiraDropJqlOk,
+          );
+          if (!ok) return;
+        }
+        ws.setJqlMode(on);
+      },
+    );
     return Row(
       children: [
         if (onBack != null) ...[
@@ -113,26 +144,7 @@ class _Head extends StatelessWidget {
           ),
         ),
         if (ws.searchable) ...[
-          Segmented<bool>(
-            value: ws.jqlMode,
-            keyPrefix: 'jira-mode',
-            options: [
-              SegmentOption(false, L.jiraModeBasic, id: 'basic'),
-              SegmentOption(true, 'JQL', id: 'jql'),
-            ],
-            onChanged: (on) async {
-              if (!on && ws.jqlEdited) {
-                final ok = await showConfirm(
-                  context,
-                  title: L.jiraDropJqlTitle,
-                  body: L.jiraDropJqlBody,
-                  confirmLabel: L.jiraDropJqlOk,
-                );
-                if (!ok) return;
-              }
-              ws.setJqlMode(on);
-            },
-          ),
+          if (tight) Flexible(flex: 3, child: FittedBox(fit: BoxFit.scaleDown, child: mode)) else mode,
           const SizedBox(width: 6),
         ],
         PwIconButton(
@@ -294,7 +306,11 @@ class _BodyState extends State<_Body> {
     }
     return LayoutBuilder(
       builder: (context, box) {
-        final cols = _Cols.forWidth(box.maxWidth, peopleIsReporter: ws.base.peopleField == 'reporter');
+        final cols = _Cols.forWidth(
+          box.maxWidth,
+          peopleIsReporter: ws.base.peopleField == 'reporter',
+          sessions: JiraSessionScope.of(context) != null,
+        );
         final extra = ws.loadingMore || ws.capped ? 1 : 0;
         return Focus(
           focusNode: _focus,
@@ -338,17 +354,35 @@ class _BodyState extends State<_Body> {
   }
 }
 
-/// 폭에 맞춰 보일 칸. 좁으면 사람 → 우선 → 업데이트 순으로 뺀다.
+/// 폭에 맞춰 보일 칸. 좁으면 세션 → 사람 → 우선 → 업데이트 순으로 뺀다.
 class _Cols {
-  const _Cols({required this.person, required this.priority, required this.updated, required this.personLabel});
+  const _Cols({
+    required this.person,
+    required this.priority,
+    required this.updated,
+    required this.personLabel,
+    this.session = false,
+    this.compact = false,
+  });
   final bool person;
   final bool priority;
   final bool updated;
   final String personLabel;
 
-  static const key = 100.0, status = 90.0, pri = 40.0, personW = 116.0, upd = 80.0;
+  /// "pitwall 세션" 칸 (J3). 세션 목록이 있고 넓을 때만.
+  final bool session;
 
-  static _Cols forWidth(double w, {required bool peopleIsReporter}) => _Cols(
+  /// 아주 좁은 곳 (가운데가 300px 아래): 키·상태 칸을 줄인다.
+  final bool compact;
+
+  double get keyW => compact ? 78 : key;
+  double get statusW => compact ? 64 : status;
+
+  static const key = 100.0, status = 90.0, pri = 40.0, personW = 116.0, upd = 80.0, sessionW = 150.0;
+
+  static _Cols forWidth(double w, {required bool peopleIsReporter, bool sessions = false}) => _Cols(
+    compact: w < 300,
+    session: sessions && w >= 720,
     person: w >= 560,
     priority: w >= 440,
     updated: w >= 360,
@@ -373,11 +407,12 @@ class _HeaderRow extends StatelessWidget {
       decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line))),
       child: Row(
         children: [
-          h(L.jiraColKey, _Cols.key),
+          h(L.jiraColKey, cols.keyW),
           h(L.jiraColSummary),
-          h(L.jiraColStatus, _Cols.status),
+          h(L.jiraColStatus, cols.statusW),
           if (cols.priority) h(L.jiraColPriority, _Cols.pri),
           if (cols.person) h(cols.personLabel, _Cols.personW),
+          if (cols.session) h(L.jiraColSession, _Cols.sessionW),
           if (cols.updated) h(L.jiraColUpdated, _Cols.upd),
         ],
       ),
@@ -412,7 +447,7 @@ class _Row extends StatelessWidget {
         child: Row(
           children: [
             SizedBox(
-              width: _Cols.key,
+              width: cols.keyW,
               child: Row(
                 children: [
                   JiraTypeSquare(type: row.issueType),
@@ -430,11 +465,25 @@ class _Row extends StatelessWidget {
               ),
             ),
             SizedBox(
-              width: _Cols.status,
+              width: cols.statusW,
               child: Align(alignment: Alignment.centerLeft, child: JiraStatusPill(status: row.status)),
             ),
             if (cols.priority) SizedBox(width: _Cols.pri, child: JiraPriority(priority: row.priority)),
             if (cols.person) SizedBox(width: _Cols.personW, child: JiraPerson(user: person)),
+            if (cols.session)
+              SizedBox(
+                width: _Cols.sessionW,
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: JiraSessionChip(
+                      issueKey: row.key,
+                      none: Text('—', style: F.text(size: 12, color: p.faint)),
+                    ),
+                  ),
+                ),
+              ),
             if (cols.updated)
               SizedBox(
                 width: _Cols.upd,

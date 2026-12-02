@@ -676,6 +676,14 @@ abstract class Strings {
   String get jiraSessionStart;
   String get jiraSessionOpen;
   String get jiraSessionLabel;
+  String get jiraQuickOverdue;
+  String get jiraQuickStale;
+  String get jiraQuickSprint;
+  String get jiraQuickStalled;
+  String get jiraQuickUnassigned;
+  String get jiraQuickRecent;
+  String get jiraQuickStalledOff;
+  String get jiraColSession;
   String get settingsJiraGroup;
   String get settingsJiraNotify;
   String get settingsJiraInterval;

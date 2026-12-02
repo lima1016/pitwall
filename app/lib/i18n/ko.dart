@@ -1208,6 +1208,22 @@ class KoStrings extends Strings {
   @override
   final jiraSessionLabel = 'pitwall 세션';
   @override
+  final jiraQuickOverdue = '기한 지남';
+  @override
+  final jiraQuickStale = '오래 안 움직임';
+  @override
+  final jiraQuickSprint = '이번 스프린트';
+  @override
+  final jiraQuickStalled = '멈춘 이슈';
+  @override
+  final jiraQuickUnassigned = '담당자 없음';
+  @override
+  final jiraQuickRecent = '최근 본 것';
+  @override
+  final jiraQuickStalledOff = '설정에서 멈춤 상태를 고르세요';
+  @override
+  final jiraColSession = 'pitwall 세션';
+  @override
   final settingsJiraGroup = 'Jira 알림';
   @override
   final settingsJiraNotify = '할당·멘션 알림';

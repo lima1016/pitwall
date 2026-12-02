@@ -1237,6 +1237,22 @@ class EnStrings extends Strings {
   @override
   final jiraSessionLabel = 'pitwall session';
   @override
+  final jiraQuickOverdue = 'Overdue';
+  @override
+  final jiraQuickStale = 'Not moving';
+  @override
+  final jiraQuickSprint = 'This sprint';
+  @override
+  final jiraQuickStalled = 'Stalled';
+  @override
+  final jiraQuickUnassigned = 'Unassigned';
+  @override
+  final jiraQuickRecent = 'Recently viewed';
+  @override
+  final jiraQuickStalledOff = 'Pick stalled statuses in Settings';
+  @override
+  final jiraColSession = 'pitwall session';
+  @override
   final settingsJiraGroup = 'Jira notifications';
   @override
   final settingsJiraNotify = 'Assignments and mentions';

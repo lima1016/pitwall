@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:pitwall_app/api/client.dart';
 import 'package:pitwall_app/api/jira_types.dart';
+import 'package:pitwall_app/state/jira_team.dart' show JiraEasyStore;
 
 JiraIssueRow row(String key, {String summary = '', JiraStatusCategory cat = JiraStatusCategory.inProgress, String status = 'In Progress', DateTime? due}) =>
     JiraIssueRow(
@@ -187,3 +188,31 @@ class FakeWorkspaceApi implements JiraWorkspaceApi {
 
 const needsScreen = ApiException(422, 'needs_screen');
 const unknownResult = ApiException(504, 'unknown_result');
+
+/// 메모리 저장소 (팀 보드·멈춤 상태).
+class MemoryEasyStore implements JiraEasyStore {
+  MemoryEasyStore({Map<String, List<int>>? boards, Map<String, List<String>>? stalled})
+    : boards = boards ?? {},
+      stalled = stalled ?? {};
+  Map<String, List<int>> boards;
+  Map<String, List<String>> stalled;
+  int saves = 0;
+
+  @override
+  Map<String, List<int>> loadJiraTeamBoards() => boards;
+
+  @override
+  Future<void> saveJiraTeamBoards(Map<String, List<int>> v) async {
+    saves++;
+    boards = v;
+  }
+
+  @override
+  Map<String, List<String>> loadJiraStalledStatuses() => stalled;
+
+  @override
+  Future<void> saveJiraStalledStatuses(Map<String, List<String>> v) async {
+    saves++;
+    stalled = v;
+  }
+}

@@ -25,6 +25,73 @@ String updatedLabel(JiraUpdated u) => switch (u) {
   JiraUpdated.month => L.jiraUpdatedMonth,
 };
 
+String quickLabel(JiraQuick q) => switch (q) {
+  JiraQuick.overdue => L.jiraQuickOverdue,
+  JiraQuick.stale => L.jiraQuickStale,
+  JiraQuick.sprint => L.jiraQuickSprint,
+  JiraQuick.stalled => L.jiraQuickStalled,
+  JiraQuick.unassigned => L.jiraQuickUnassigned,
+  JiraQuick.recent => L.jiraQuickRecent,
+};
+
+/// 빠른 보기 칩 줄 (J3, spec 2026-12-02-jira-easy §4). 켜고 끄며, 켠 칩의 JQL이 목록 JQL에 AND로 붙는다.
+/// 개수는 보이지 않는다(칩마다 요청이 생긴다). 멈춤 조건이 없으면 [멈춘 이슈]는 흐리고 누를 수 없다.
+class JiraQuickBar extends StatelessWidget {
+  const JiraQuickBar({super.key, required this.ws});
+  final JiraWorkspaceController ws;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final stalled = ws.stalled;
+    Widget chip(JiraQuick q) {
+      final on = ws.quick.contains(q);
+      final enabled = q.clause(stalled: stalled) != null;
+      final box = Opacity(
+        opacity: enabled ? 1 : 0.45,
+        child: Container(
+          height: 26,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            color: on ? jiraBlue.withValues(alpha: 0.14) : p.surface2,
+            borderRadius: BorderRadius.circular(13),
+            border: Border.all(color: on ? jiraBlue : p.lineStrong),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (on) ...[const Icon(Icons.check, size: 12, color: jiraBlue), const SizedBox(width: 4)],
+              Flexible(
+                child: Text(
+                  quickLabel(q),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: F.text(size: 12, weight: on ? 590 : 400, color: on ? p.fg : p.fg2),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (!enabled) return Tooltip(key: ValueKey('jira-quick-${q.name}'), message: L.jiraQuickStalledOff, child: box);
+      return Semantics(
+        button: true,
+        toggled: on,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
+            key: ValueKey('jira-quick-${q.name}'),
+            onTap: () => ws.setQuick(on ? ({...ws.quick}..remove(q)) : {...ws.quick, q}),
+            child: box,
+          ),
+        ),
+      );
+    }
+
+    return Wrap(spacing: 6, runSpacing: 6, children: [for (final q in JiraQuick.values) chip(q)]);
+  }
+}
+
 /// 칩 줄. 칩이 감싸지면(Wrap) 좁은 화면에서도 넘치지 않는다.
 class JiraChipsBar extends StatefulWidget {
   const JiraChipsBar({super.key, required this.ws});
