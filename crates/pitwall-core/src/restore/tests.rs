@@ -483,9 +483,9 @@ fn prompt(f: &Fixture, sid: &str, tag: Uuid) {
     );
 }
 
-/// 2026-12-02: 이번 실행에서 끝난 세션도 서버를 다시 켜지 않고 바로 목록에 나온다.
+/// 2026-12-02: 이번 실행에서 크래시(`failed`)로 끝난 세션은 서버를 다시 켜지 않고 바로 목록에 나온다.
 #[test]
-fn sessions_ended_this_run_become_resumable() {
+fn sessions_failed_this_run_become_resumable() {
     let f = fixture();
     let (r, outcome) = Restore::open(f.root.join(FILE_NAME));
     assert_eq!(outcome, LoadOutcome::Missing);
@@ -493,12 +493,57 @@ fn sessions_ended_this_run_become_resumable() {
     prompt(&f, "this-run", tag);
     observe_all(&r, &f.board);
     assert!(r.list(&f.board).is_empty(), "살아 있는 동안은 목록에 없다");
-    f.board.process_exited(tag, true, Utc::now());
+    f.board.process_exited(tag, false, Utc::now());
     observe_all(&r, &f.board);
     assert_eq!(ids(&r.list(&f.board)), vec!["this-run"]);
     // 다시 켜도 그대로 하나.
     let (r2, _) = Restore::open(f.root.join(FILE_NAME));
     assert_eq!(ids(&r2.list(&f.board)), vec!["this-run"]);
+}
+
+/// 2026-12-02 사용자 결정: 사용자가 끝낸 세션([중지]·앱 종료 [모두 끄기] = `stopped`,
+/// `/exit` 등 정상 종료 = `ended`)은 끝난 작업이다. 이번 실행에서도, 다시 켜도 목록에 없다.
+#[test]
+fn sessions_the_user_ended_are_not_resumable() {
+    let f = fixture();
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let (stopped, _) = owned(&f, "stopped");
+    prompt(&f, "stopped", stopped);
+    let (exited, _) = owned(&f, "exited");
+    prompt(&f, "exited", exited);
+    observe_all(&r, &f.board);
+    f.board.stop(&stopped.to_string(), Utc::now()).unwrap();
+    f.board.process_exited(exited, true, Utc::now());
+    observe_all(&r, &f.board);
+    assert!(r.list(&f.board).is_empty(), "{:?}", ids(&r.list(&f.board)));
+    // 기록은 파일에 남는다(디스크 정리 보호). 목록에만 없다.
+    let (store, _) = SessionStore::load(f.root.join(FILE_NAME));
+    assert_eq!(store.records().len(), 2);
+    let (r2, _) = Restore::open(f.root.join(FILE_NAME));
+    assert!(r2.list(&f.board).is_empty());
+}
+
+/// 서버·PC가 꺼지며 끊긴 세션(마지막 상태가 끝남이 아님)과 크래시는 목록에 남고,
+/// 사용자가 끝낸 기록은 켤 때 거른다.
+#[test]
+fn load_keeps_interrupted_and_failed_only() {
+    let f = fixture();
+    let with = |sid: &str, last: i64, status: &str| SessionRecord {
+        last_status: status.into(),
+        ..rec_for(&f, Some(sid), last)
+    };
+    seed(
+        &f,
+        &[
+            with("working", 1, "working"),
+            with("idle", 2, "idle"),
+            with("failed", 3, "failed"),
+            with("stopped", 4, "stopped"),
+            with("ended", 5, "ended"),
+        ],
+    );
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    assert_eq!(ids(&r.list(&f.board)), vec!["failed", "idle", "working"]);
 }
 
 /// 2026-12-02: 지시를 한 번도 받지 않은 세션은 대화 기록이 없어 `--resume`이 실패한다. 목록에 넣지 않는다.
@@ -520,15 +565,25 @@ fn never_prompted_sessions_are_not_resumable() {
     assert!(r3.list(&f.board).is_empty());
 }
 
-/// [이어서 하기]로 띄운 세션은 새 지시 없이 끝나도 이어 받은 대화가 있으니 다시 목록에 나온다.
-#[test]
-fn resumed_session_keeps_prompted_and_returns_to_list() {
-    let f = fixture();
-    seed(&f, &[rec_for(&f, Some(SID), 1)]);
+/// [이어서 하기]로 띄운 뒤 첫 hook으로 `SID`에 묶인 세션. `resume()`이 남기는 기록
+/// (`resumed_from`, 이어 받은 `prompted`)을 직접 심는다. 가짜 claude는 바로 정상 종료해
+/// `ended`가 먼저 올 수 있어(launch.rs) 끝나는 방식을 테스트가 정하도록 launcher를 쓰지 않는다.
+fn resumed(f: &Fixture) -> (Restore, Uuid) {
+    let tag = Uuid::new_v4();
+    seed(
+        f,
+        &[
+            rec_for(f, Some(SID), 1),
+            SessionRecord {
+                tag,
+                resumed_from: Some(SID.into()),
+                ..rec_for(f, None, 2)
+            },
+        ],
+    );
     let (r, _) = Restore::open(f.root.join(FILE_NAME));
-    let launcher = Launcher::with_program(f.board.clone(), fake_claude(&f.root).to_string_lossy());
-    let s = r.resume(&launcher, SID).unwrap();
-    let tag = s.origin.tag().unwrap();
+    f.board
+        .register_owned(tag, f.repo.clone(), Some("main".into()), Utc::now());
     hook(
         &f.board,
         HookKind::SessionStart,
@@ -536,10 +591,32 @@ fn resumed_session_keeps_prompted_and_returns_to_list() {
         Some(tag),
     );
     observe_all(&r, &f.board);
-    assert!(r.list(&f.board).is_empty());
-    f.board.process_exited(tag, true, Utc::now());
+    assert!(r.list(&f.board).is_empty(), "살아 있는 동안은 목록에 없다");
+    (r, tag)
+}
+
+/// [이어서 하기]로 띄운 세션은 새 지시 없이 크래시로 끝나도 이어 받은 대화가 있으니 다시 목록에 나온다.
+#[test]
+fn resumed_session_keeps_prompted_and_returns_to_list() {
+    let f = fixture();
+    let (r, tag) = resumed(&f);
+    f.board.process_exited(tag, false, Utc::now());
     observe_all(&r, &f.board);
     assert_eq!(ids(&r.list(&f.board)), vec![SID]);
+    let (r2, _) = Restore::open(f.root.join(FILE_NAME));
+    assert_eq!(ids(&r2.list(&f.board)), vec![SID]);
+}
+
+/// 이어서 연 세션을 사용자가 [중지]로 끝내면 목록에서 사라지고, 다시 켜도 없다.
+#[test]
+fn resumed_session_stopped_by_user_leaves_the_list() {
+    let f = fixture();
+    let (r, tag) = resumed(&f);
+    f.board.stop(&tag.to_string(), Utc::now()).unwrap();
+    observe_all(&r, &f.board);
+    assert!(r.list(&f.board).is_empty(), "{:?}", ids(&r.list(&f.board)));
+    let (r2, _) = Restore::open(f.root.join(FILE_NAME));
+    assert!(r2.list(&f.board).is_empty());
 }
 
 #[test]
