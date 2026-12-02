@@ -93,11 +93,11 @@ starting ──▶ working ◀──▶ needs_permission
 │                                        └──────┬───────┘    │
 │                                   REST + WebSocket          │
 │                                               ▼            │
-│                       브라우저 (React UI) / Flutter 앱(M5)    │
+│                            Flutter 앱 (app/)               │
 └───────────────────────────────────────────────────────────┘
 ```
 
-Flutter 데스크톱 앱(`app/`, M5)은 브라우저 UI와 같은 REST/WebSocket API를 쓰는 또 하나의 클라이언트다. 서버와 API는 그대로이고, `web/`은 Flutter 앱이 기능을 다 따라올 때까지 그대로 유지한다.
+Flutter 데스크톱 앱(`app/`, M5)이 유일한 UI 클라이언트다. 서버는 REST/WebSocket API만 제공하고 정적 파일(웹 UI)은 제공하지 않는다. 브라우저 UI(`web/`, React)는 2026-12-02에 지웠다(13장). 이 문서의 M1~M4와 8장에 남은 "웹"·"브라우저" 설명은 앱이 따라 만든 동작의 기록으로 남겨 둔다.
 
 ### 3.1 저장소 구조
 
@@ -118,11 +118,9 @@ pitwall/
 │  │  └─ events.rs            # 내부 이벤트 버스 (tokio broadcast)
 │  └─ pitwall-cli/            # 실행 파일 `pitwall`
 │     ├─ main.rs              # clap: serve(기본), init, hook, doctor
-│     ├─ server/              # axum 라우터, REST, WebSocket, 토큰 미들웨어
-│     └─ embed.rs             # rust-embed로 web/dist 내장
-├─ web/                       # React + TypeScript + Vite + xterm.js
+│     └─ server/              # axum 라우터, REST, WebSocket, 토큰 미들웨어
 ├─ app/                       # (M5) Flutter 데스크톱 앱 (Windows). 서버 API의 클라이언트
-│  ├─ lib/api/                # API 타입·REST·WebSocket·runtime.json 읽기 (web/src/api/types.ts와 같은 모양)
+│  ├─ lib/api/                # API 타입·REST·WebSocket·runtime.json 읽기 (한 곳에 모은다)
 │  ├─ lib/                    # 상태(ChangeNotifier), 테마 토큰, 화면
 │  └─ test/
 ├─ npm/                       # (M6 이후) npx 설치 래퍼
@@ -142,11 +140,8 @@ pitwall/
 | 파일 감시 | notify | |
 | 직렬화 | serde, serde_json | |
 | CLI | clap | |
-| UI 내장 | rust-embed | 릴리스 빌드에서 `web/dist` 포함 |
 | 로깅 | tracing | |
 | git | `git` 명령 실행 | `git2`는 쓰지 않는다. worktree 지원과 사용자 git 설정을 그대로 따르기 위해 |
-| 프론트 | React, TypeScript, Vite | 상태 관리는 가볍게 (zustand 정도) |
-| 터미널 렌더링 | xterm.js + fit addon | |
 | 데스크톱 앱 (M5) | Flutter 3.50 (Dart 3.14), Windows만 | 가볍다: Chromium(웹뷰) 없이 Skia/Impeller로 직접 그린다. 빈 앱 release 빌드 약 25MB. 위젯을 직접 그리므로 꾸미기 자유도가 높다 |
 | 앱 상태 관리 | Flutter 기본 `ChangeNotifier` | 의존성 없음. 상태가 "연결 + 세션/프로젝트 목록" 하나라 riverpod의 provider 그래프가 필요 없다 (13장) |
 | 앱 HTTP/WebSocket | `dart:io` `HttpClient`, `WebSocket` | 헤더를 직접 정할 수 있어 서버 검사(7장)를 그대로 통과한다. 추가 패키지 없음 |
@@ -258,8 +253,8 @@ Claude Code ─▶ pitwall hook PermissionRequest ─▶ POST /hooks/PermissionR
 ### 4.5 owned 세션 (PTY)
 - spawn: `portable-pty`로 `claude`를 실행한다. `cwd`는 workspace 경로.
 - 첫 지시가 있으면 `claude "<prompt>"` 형태로 실행 인자에 넣어 바로 넘긴다 (12장, 13장 결정 기록). PTY 준비 타이밍에 의존하지 않는다.
-- 출력은 바이트 스트림 그대로 WebSocket으로 보내고, 브라우저의 xterm.js가 그린다. 서버는 출력을 해석하지 않는다.
-- 서버는 세션마다 최근 출력 일부(예: 256KB 링버퍼)를 보관해서, 브라우저를 새로 열어도 화면을 복원한다.
+- 출력은 바이트 스트림 그대로 WebSocket으로 보내고, 클라이언트(앱의 터미널 위젯)가 그린다. 서버는 출력을 해석하지 않는다.
+- 서버는 세션마다 최근 출력 일부(예: 256KB 링버퍼)를 보관해서, 클라이언트를 새로 열어도 화면을 복원한다.
 - 터미널 모드 복원 (2026-12-02): 대체 화면·마우스 보고·붙여넣기 같은 모드는 프로그램이 시작할 때 한 번만 켠다(`CSI ? Pn h`). 출력이 길어져 그 시퀀스가 링버퍼 밖으로 밀려나면, 다시 붙은 터미널은 일반 화면·마우스 꺼짐으로 시작해 휠이 Claude Code로 가지 않고 위 내용을 볼 수 없다. 그래서 서버는 링버퍼에서 밀려나는 바이트의 DEC 사설 모드 설정/해제(`CSI ? … h`/`l`, `ESC c`는 모두 지움)만 훑어 "링버퍼 맨 앞 시점의 모드"를 기억하고, attach할 때 그 모드를 되살리는 시퀀스를 링버퍼 앞에 붙여 보낸다(대체 화면 모드를 먼저, 나머지는 번호 순). 동기화 출력(`2026`)은 되살리지 않는다. 화면 내용·색·그 밖의 출력은 여전히 해석하지 않는다. `pitwall tail`도 같은 attach를 쓰므로 맨 앞에 이 시퀀스가 붙을 수 있다(원래 제어 문자를 그대로 쓰는 명령이다).
 - 터미널 크기 변경(resize)을 지원한다.
 - 입력은 PTY마다 하나인 쓰기 스레드가 큐(256조각)로 받아 순서대로 쓴다. 보내는 쪽(WebSocket)은 쓰기를 기다리지 않는다. 프로세스가 입력을 읽지 않아 큐가 차면 그 입력은 버린다(디버그 로그). 쓰기와 resize·중지는 잠금을 나눠, 막힌 쓰기가 중지 버튼·resize·종료 처리·WebSocket 연결을 붙잡지 않는다.
@@ -581,14 +576,13 @@ enum PendingRequest {
 pitwall은 프로세스를 실행하고 권한 요청에 답할 수 있다. 다음은 필수 사항이다.
 
 1. `127.0.0.1`에만 바인딩한다. `0.0.0.0` 옵션은 만들지 않는다.
-   - 포트 폴백 (2026-11-30): 설정 포트(`--port` 또는 `config.toml`, 기본 7311) bind가 `AddrInUse`(사용 중)나 `PermissionDenied`(Windows os error 10013: Hyper-V/WSL 등이 잡은 예약 포트 범위)로 실패하면 `127.0.0.1:0`(OS가 정하는 포트)으로 **한 번만** 다시 한다. 주소는 바꾸지 않는다. 그 밖의 오류는 그대로 실패. 바뀐 포트는 경고 로그로 알리고 `runtime.json`·시작 로그·시작 URL에 실제 포트를 쓴다. hook과 앱은 `runtime.json`의 포트만 쓰므로 고정 포트에 의존하지 않는다.
+   - 포트 폴백 (2026-11-30): 설정 포트(`--port` 또는 `config.toml`, 기본 7311) bind가 `AddrInUse`(사용 중)나 `PermissionDenied`(Windows os error 10013: Hyper-V/WSL 등이 잡은 예약 포트 범위)로 실패하면 `127.0.0.1:0`(OS가 정하는 포트)으로 **한 번만** 다시 한다. 주소는 바꾸지 않는다. 그 밖의 오류는 그대로 실패. 바뀐 포트는 경고 로그로 알리고 `runtime.json`·시작 로그에 실제 포트를 쓴다. hook과 앱은 `runtime.json`의 포트만 쓰므로 고정 포트에 의존하지 않는다.
 2. 서버 시작 시 256비트 랜덤 토큰을 만든다.
-   - 브라우저: 시작 URL `http://127.0.0.1:7311/#token=...`로 전달한다. 프론트는 이를 `sessionStorage`에 보관하고 `Authorization` 헤더(`Bearer` 방식)로 보낸다. 쿠키는 쓰지 않는다. `sessionStorage`는 탭을 닫으면 지워지고 다른 탭과 공유되지 않는다(13장 결정 기록, M2 "새로고침 후 복원" 완료 기준 때문에 메모리 전용에서 바꿈).
-   - hook: `~/.pitwall/runtime.json`에서 읽는다.
-   - WebSocket: 브라우저 WebSocket은 헤더를 못 붙이므로 `Sec-WebSocket-Protocol: pitwall, <token>`으로 보낸다. 서버는 `pitwall`을 선택해 응답한다. URL 쿼리는 로그에 남을 수 있어 쓰지 않는다.
+   - hook·앱·CLI: `~/.pitwall/runtime.json`에서 읽고 `Authorization: Bearer <token>` 헤더로 보낸다. 쿠키는 쓰지 않는다. 토큰은 시작 로그·콘솔에 출력하지 않는다(브라우저 UI를 지운 2026-12-02부터. 그 전에는 시작 URL `#token=…`으로 브라우저에 넘겼다).
+   - WebSocket: 헤더를 못 붙이는 클라이언트를 위해 `Sec-WebSocket-Protocol: pitwall, <token>`도 받는다(예전 브라우저 UI가 쓰던 방식, 서버 검사는 그대로 둔다). 서버는 `pitwall`을 선택해 응답한다. URL 쿼리는 로그에 남을 수 있어 쓰지 않는다.
 3. `Origin` 헤더 검사: REST와 WebSocket 모두 `http://127.0.0.1:<port>`만 허용한다. 다른 웹사이트가 localhost로 요청을 보내는 공격(DNS rebinding, CSRF)을 막는다. `Host` 헤더도 검사한다 (`127.0.0.1:<port>`만).
    - `Origin`이 없는 요청(`pitwall hook` 같은 비브라우저 클라이언트)은 허용하되 토큰은 반드시 검사한다.
-   - 개발 중 Vite 프록시는 `Origin`과 `Host`를 백엔드 주소로 바꿔서 전달한다.
+   - 서버는 정적 파일을 내주지 않는다(브라우저 UI 없음). API·hook·`/ws` 밖의 경로는 404다. 그래도 브라우저가 다른 사이트에서 localhost로 보내는 요청을 막도록 Origin·Host 검사는 그대로 둔다.
 4. 메모리 편집 API는 등록된 프로젝트 경로 아래의 허용된 파일(`CLAUDE.md`, `CLAUDE.local.md`, `.claude/**`의 텍스트 파일)만 다룬다. `..` 같은 경로 탈출을 막는다.
    - 파일 API(6.1 "파일 API 세부")는 읽기만 한다. 등록된 프로젝트의 worktree 안, `.git` 밖, git이 무시하지 않는 텍스트 파일만 내준다. 링크로 worktree 밖에 닿는 것도 막는다.
 5. 서버 로그에 프롬프트 내용과 도구 입력을 기본으로 남기지 않는다.
@@ -654,6 +648,8 @@ pitwall은 프로세스를 실행하고 권한 요청에 답할 수 있다. 다�
 ---
 
 ## 8. 화면 (UI)
+
+> 2026-12-02: 브라우저 UI(`web/`)를 지웠다(13장). 이 절(8.1 앞)은 웹 UI 때 정한 화면 규칙의 기록이고, 앱(8.1)이 "웹과 같다"고 가리키는 기준으로 남겨 둔다. 지금 화면은 8.1을 따른다.
 
 목업 기준: 3단 레이아웃.
 
@@ -911,7 +907,7 @@ pitwall은 프로세스를 실행하고 권한 요청에 답할 수 있다. 다�
   - **전환**: 상단 바 테마 전환 오른쪽의 세그먼트 컨트롤 [시스템] [한국어] [English](테마 전환과 같은 모양, 창 폭이 1100px보다 좁으면 아이콘·`KO`·`EN`과 툴팁). → M6.0: 설정 창 "일반"으로 옮긴다(좁은 모양은 없앤다). 언어 이름 "한국어"/"English"는 어느 언어에서나 그 언어로 쓴다. 바꾸면 재시작 없이 앱 전체(열린 대화상자, 펫 말풍선 포함)가 바로 다시 그려진다. Windows 알림은 그다음 알림부터 새 언어로 나온다(창 제목 `pitwall (N)`은 언어와 상관없다)(`LanguageScope`가 아래 요소를 모두 다시 그리게 표시한다. 위젯 상태는 남는다). `system`이면 Windows 표시 언어가 바뀐 것도 따라간다.
   - **형식**: 앱에는 상대 시간 문구가 없다(→ M6.0부터 있다. 아래 "화면 시간 문구"). 숫자는 두 언어 모두 `1,234`, `$12.50`, `1.2K`처럼 같은 형식이다.
   - **넘침**: 영어 문구가 더 길 수 있다. 상단 바 오른쪽 전환들은 왼쪽에 160px를 남기고 넘치면 줄여 그린다(→ M6.0: 전환들은 설정 창으로 갔고 상단 바는 "M6.0 UI 개편"의 좁은 창 규칙). 크게 보기 머리줄은 [← 돌아가기] 라벨과 세션 이름을 함께 말줄임하고, 아주 좁으면(420px 미만) 돌아가기·중지를 아이콘만 두고 상태 배지를 뺀다. 분할 칸 머리줄과 세션 고르기 줄의 상태 배지는 말줄임한다. 주요 화면은 영어로 라이트·다크 × 1400·1100·640 폭에서 넘치지 않는지 테스트한다.
-  - 서버 CLI(`pitwall --help`) 도움말은 영어다. 웹 UI는 기존대로 `web/src/i18n/{ko,en}.ts`.
+  - 서버 CLI(`pitwall --help`) 도움말은 영어다.
 - **M6.0 UI 개편 (앱, #30, #31)**. 화면 기준은 `docs/mockups/ui-refresh.html`(사용자 승인)이다. 색·간격·반경·문구는 목업 CSS 변수를 따르고, 목업에만 있던 단계는 `Palette`에 같은 이름으로 더한다(`surface2`, `lineStrong`, `hotLine`, `okBg`, `run`, `runBg`, `termBg`, `kbd`). 앱만 바꾼다(웹·서버·새 API 없음). 아래가 위 M5 규칙과 다르면 이 절이 이긴다.
   - **글꼴**: 본문은 Pretendard(400/500/600/700, `app/assets/fonts/Pretendard-*.otf`), 터미널·명령·경로·브랜치·숫자 코드는 JetBrains Mono(400/500, `JetBrainsMono-*.ttf`). 둘 다 SIL OFL이고 라이선스 파일(`*-OFL.txt`)을 같은 폴더에 둔다. `pubspec.yaml`에 등록하고 대체 글꼴 목록(`Segoe UI`, `Malgun Gothic` / `Cascadia Code`, `Consolas`)은 그대로 둔다. 굵기 510·590은 정적 글꼴이라 500·600으로 그린다. 기본 크기는 13px(목업 `body`). 위젯 테스트는 Flutter 테스트 글꼴로 그리므로 글꼴 파일이 넘침 테스트 결과를 바꾸지 않는다.
   - **창 = 상단 바 (커스텀 제목 표시줄)**: Windows 기본 제목 표시줄을 숨기고 앱 상단 바(높이 44px, `panel` 바탕, 아래 `line`)가 창 맨 위 전체 폭을 맡는다. 사이드바와 가운데 영역은 그 아래에 있다.
@@ -1000,7 +996,7 @@ pitwall은 프로세스를 실행하고 권한 요청에 답할 수 있다. 다�
 
 UI 원칙:
 - 상태는 색만으로 구분하지 않는다. 라벨 텍스트와 아이콘을 같이 쓴다.
-- 언어: 한국어와 영어. 기본값은 브라우저 언어(ko로 시작하면 한국어, 아니면 영어). 상단 바에서 바꿀 수 있고 선택은 브라우저 localStorage에 기억한다. 문구는 `web/src/i18n/{ko,en}.ts` 사전에만 둔다. 라이브러리는 쓰지 않는다.
+- 언어: 한국어와 영어. 규칙은 8.1 "언어 (앱)". 문구는 `app/lib/i18n/` 사전에만 둔다. 라이브러리는 쓰지 않는다.
 - CLI 출력(`pitwall init` 등)은 영어만 지원한다.
 - 키보드만으로 대기 세션 사이를 이동하고 승인할 수 있게 한다 (M3).
 
@@ -1038,7 +1034,7 @@ UI 원칙:
 - 완료 기준: 세션이 `CLAUDE.md`를 고치면 패널에 "방금 변경됨"이 뜬다. 보드에서 편집해 저장하면 파일에 반영된다
 
 ### M5. Flutter 데스크톱 앱 (Windows)
-기존 Rust 서버와 REST/WebSocket API는 그대로 두고, 같은 API를 쓰는 네이티브 클라이언트 `app/`을 만든다 (3.2, 7.1, 8.1). `web/`은 Flutter 앱이 기능을 다 따라올 때까지 그대로 둔다. 각 단계는 `flutter analyze` 경고 0, `flutter test` 통과, `flutter build windows --release` 성공이 공통 완료 기준이다.
+기존 Rust 서버와 REST/WebSocket API는 그대로 두고, 같은 API를 쓰는 네이티브 클라이언트 `app/`을 만든다 (3.2, 7.1, 8.1). `web/`은 Flutter 앱이 기능을 다 따라올 때까지 그대로 뒀다가 2026-12-02에 지웠다(13장). 각 단계는 `flutter analyze` 경고 0, `flutter test` 통과, `flutter build windows --release` 성공이 공통 완료 기준이다.
 
 - **M5.1 앱 뼈대 + 서버 연결 + 읽기 전용 세션 보드**
   - `flutter create --platforms=windows --org dev.pitwall --project-name pitwall_app app`. Windows만.
@@ -1266,14 +1262,12 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 
 ### M7 이후 (범위 밖, 메모만)
 - 배포: `npx pitwall-cli`, scoop, winget, Homebrew
-- Flutter 앱이 웹 기능을 다 따라오면 `web/`을 어떻게 할지(유지/정리) 결정
 - 선택 기능: 세션 기록 검색 (공식 데이터만 사용), macOS/Linux 앱
 
 ### 미뤄 둔 작은 일 (2026-12-02, 나중에 할 수 있게 적어 둠)
 UI 정리(#80·#86·#89) 때 일부러 범위에서 뺀 것. 급하지 않고, 하게 되면 이 목록에서 지우고 결정 기록에 한 줄 남긴다.
 - **"준비됨"(`starting`) 세션 집계**: 첫 지시를 기다리는 상태인데 `app/lib/state/status_groups.dart`의 `statusGroupOf`가 `working`과 함께 "작업 중" 묶음으로 센다. 그래서 대시보드 "작업 중 n"(`dashboard_data.dart`), 보드 상태 묶음, 상단 바 집계에 일하는 중처럼 들어간다. 후보: (a) 따로 "준비됨" 묶음을 둔다, (b) "완료" 쪽(쉬는 중)에 넣는다, (c) 지금대로 둔다. 펫은 이미 준비됨을 쉬는 중으로 본다(결정 기록 2026-12-01). 상태 색·pill은 #80에서 이미 `ready`(청록 점)로 나뉘었다.
 - **상단 바 업데이트 알약**: 누르면 설치 확인 창이 바로 열린다(`top_bar.dart`의 `_UpdatePill` → `confirmUpdate`). 설정 창에 "업데이트" 칸이 따로 생겼으므로(#86) 알약을 누르면 그 칸을 열게 바꿀 수 있다. 바로 설치하는 지금 동작이 더 빠르다는 장점도 있어 사용자와 정한다.
-- **웹(`web/`) 다크 테마**: Dracula 색은 앱 `Palette.dark`(`app/lib/theme/tokens.dart`)에만 넣었다(#80). 웹은 `web/src/index.css`의 예전 Linear 다크 그대로다. 웹을 계속 둘지(위 "Flutter 앱이 웹 기능을 다 따라오면" 항목)와 같이 정한다. 옮긴다면 8.1 "다크 = Dracula"의 값을 `:root` 변수로 그대로 쓴다.
 
 ---
 
@@ -1394,6 +1388,7 @@ UI 정리(#80·#86·#89) 때 일부러 범위에서 뺀 것. 급하지 않고, �
 | 2026-11-30 | 크게 보기 탭 줄은 같은 프로젝트 세션만 보이고 `Alt+→/←`로 이동한다. `Ctrl+Tab`은 쓰지 않는다. `Alt+←/→`는 입력칸·터미널 포커스일 때 무시한다 | 프로젝트가 많으면 전체 목록 탭이 섞여 찾기 어렵다. `Ctrl+Tab`은 브라우저가 가로챈다. 터미널에서 Alt+화살표는 단어 이동이라 `j`/`k`와 같은 규칙으로 무시한다. 브라우저 뒤로/앞으로와 겹치지만 크게 보기에서 `preventDefault`한다 |
 | 2026-11-30 | 사이드바 프로젝트 줄에 끝난 세션 점을 더한다: `done`(ended+stopped)과 `failed` 두 종류만, 살아 있는 점 뒤에 | Orca처럼 완료된 세션을 한눈에 보려는 요청. stopped와 ended는 둘 다 "끝남"이라 합쳐 한 줄에 들어가게 하고 실패만 빨강으로 구분한다 |
 | 2026-11-30 | Flutter 데스크톱 클라이언트(`app/`, M5) 도입. 서버·API는 그대로, `web/`은 Flutter가 기능을 다 따라올 때까지 유지. 이전 Tauri 계획(`desktop/`)은 이것으로 대체 | 사용자 결정: 더 가볍고 예쁜 네이티브 앱. Chromium 없이 Skia/Impeller로 그려 빈 앱 release 빌드가 약 25MB이고 위젯을 직접 그려 꾸미기 자유도가 높다. 기존 API의 클라이언트일 뿐이라 서버 위험이 없고, 웹을 유지해 기능 공백이 없다. 코어를 FFI로 링크하지 않아 앱과 서버를 따로 고칠 수 있다 |
+| 2026-12-02 | 브라우저 UI(`web/`, React+Vite)를 지우고 Flutter 앱만 클라이언트로 둔다. 서버는 정적 파일 내장(`rust-embed`, `embed.rs`, `build.rs`의 `web/dist`)과 브라우저 열기(`webbrowser`)를 빼고 API·hook·`/ws`만 둔다. 그 밖의 경로(`/` 포함)는 404. 시작 로그에 토큰이 든 URL을 찍지 않는다. `serve --no-open`은 앱이 넘기므로 받기만 하고(숨김, 하는 일 없음) 남긴다. Host·Origin·토큰 검사와 `Sec-WebSocket-Protocol` 토큰 경로는 그대로 | 사용자 결정("웹은 왜 유지해? 지금 app만 유지하면 되잖아. 웹 지워."). 앱이 웹 기능을 따라왔고 새 기능은 앱에만 들어가 웹이 뒤처졌다. 두 클라이언트를 맞추는 비용, CI의 npm 단계가 없어진다. 보안 검사는 약하게 하지 않는다: 브라우저 UI가 없어도 다른 사이트가 localhost로 보내는 요청은 막아야 한다 |
 | 2026-11-30 | Flutter 분할 화면은 제자리 분할(크게 보기에서 [Split] → 그 자리에서 둘로, 경계선 드래그, 닫으면 합쳐짐, 최대 4칸). 웹의 핀 고정 → 별도 분할 보기 방식은 앱에 쓰지 않는다 | 사용자 피드백: "split 누르면 해당 화면에서 좁아져야지 뭔가 창이 뜨는듯한 느낌이자나... 창이 바로 나뉘어야지". VS Code/tmux 방식이 보던 맥락을 잃지 않는다. 4칸 제한은 웹과 같은 이유 |
 | 2026-11-30 | Flutter 앱 상태 관리는 `ChangeNotifier`(Flutter 기본) | riverpod보다 단순한 쪽. 상태가 연결 하나와 세션·프로젝트 목록뿐이고, 의존성을 늘리지 않으며 테스트에서 컨트롤러를 바로 만들어 쓸 수 있다. 화면이 늘어 상태가 얽히면 그때 다시 본다 |
 | 2026-11-30 | Flutter 앱은 REST와 `/ws` 모두 `Authorization: Bearer` 헤더로 토큰을 보내고 `Origin`을 붙이지 않는다. 서버 변경 없음 | `dart:io`는 WebSocket에도 헤더를 붙일 수 있고, 서버 `has_token`은 `/ws`에서도 Bearer를 받는다. Origin 없는 비브라우저 클라이언트 규칙(`pitwall hook`과 같은 경로)이라 서버를 고칠 필요가 없다. 토큰을 하위 프로토콜에 싣지 않으면 업그레이드 응답·프록시 로그에 남을 여지도 줄어든다 |
