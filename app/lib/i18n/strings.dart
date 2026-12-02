@@ -85,19 +85,12 @@ abstract class Strings {
   String get terminalKeysHint;
 
   // 크게 보기 이동과 제자리 분할
+  String get moveToSplit;
   String get splitRight;
+  String get splitLeft;
   String get splitDown;
-  String get splitMax;
-  String get paneClose;
-  String get panePickTitle;
-  String get panePickHint;
-  String get panePickEmpty;
-  String get paneAlreadyOpen;
-  String get paneStartTitle;
-  String get paneQuickStart;
-  String get paneQuickStartTip;
+  String get splitUp;
   String get paneNewWorktree;
-  String get paneNewWorktreeTip;
 
   // 권한 응답
   String get permAllow;

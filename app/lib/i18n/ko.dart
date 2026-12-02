@@ -94,31 +94,17 @@ class KoStrings extends Strings {
 
   // 크게 보기 이동과 제자리 분할 (DESIGN.md 8.1)
   @override
-  final splitRight = '오른쪽으로 나누기';
+  final moveToSplit = '분할로 옮기기';
   @override
-  final splitDown = '아래로 나누기';
+  final splitRight = '오른쪽';
   @override
-  final splitMax = '분할은 최대 4칸입니다. 칸을 닫은 뒤 나누세요.';
+  final splitLeft = '왼쪽';
   @override
-  final paneClose = '칸 닫기';
+  final splitDown = '아래';
   @override
-  final panePickTitle = '세션 고르기';
-  @override
-  final panePickHint = '이 칸에 열 같은 프로젝트 세션을 고르세요.';
-  @override
-  final panePickEmpty = '이 프로젝트에는 고를 세션이 없습니다.';
-  @override
-  final paneAlreadyOpen = '열려 있음';
-  @override
-  final paneStartTitle = '새 세션 시작';
-  @override
-  final paneQuickStart = '바로 시작 (새 worktree)';
-  @override
-  final paneQuickStartTip = '새 worktree(브랜치 이름 자동)에서 첫 지시 없이 Claude를 시작해 이 칸에 엽니다';
+  final splitUp = '위';
   @override
   final paneNewWorktree = '새 worktree로…';
-  @override
-  final paneNewWorktreeTip = '새 세션 창을 열어 브랜치·작업 위치·첫 지시를 정합니다. 만든 세션은 이 칸에 열립니다';
 
   // 권한 응답 (웹 permission.*)
   @override

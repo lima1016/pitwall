@@ -1,7 +1,7 @@
 // 보드 변화 → 창 제목, 알림, 깜빡임, 알림 클릭 → 크게 보기 (DESIGN.md 8.1 "알림 (앱)").
 // 가짜 창(FakeShell)과 네트워크 없는 컨트롤러로 본다.
 
-import 'package:flutter/painting.dart' show Axis;
+import 'package:pitwall_app/state/split_layout.dart' show DropEdge;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/api/runtime.dart';
 import 'package:pitwall_app/api/types.dart';
@@ -181,7 +181,7 @@ void main() {
     shell.foreground = true;
     c.board.replace(projects, [s('mine1111'), s('side2222'), s('aaaa1111')]);
     c.openSession(c.board.byKey('mine1111')!);
-    c.openInPane(c.split!.split(Axis.horizontal)!, c.board.byKey('side2222')!);
+    c.dropTab(c.split!.activeId, c.board.byKey('side2222')!, DropEdge.right);
     c.openSession(c.board.byKey('mine1111')!); // 활성은 다시 mine 칸
     notifier.start();
     await upsert(s('side2222', status: Status.needsInput));

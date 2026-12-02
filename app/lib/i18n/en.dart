@@ -100,32 +100,17 @@ class EnStrings extends Strings {
 
   // 크게 보기 이동과 제자리 분할
   @override
-  final splitRight = 'Split right';
+  final moveToSplit = 'Move to split';
   @override
-  final splitDown = 'Split down';
+  final splitRight = 'Right';
   @override
-  final splitMax = 'Up to 4 panes. Close one to split again.';
+  final splitLeft = 'Left';
   @override
-  final paneClose = 'Close pane';
+  final splitDown = 'Down';
   @override
-  final panePickTitle = 'Pick a session';
-  @override
-  final panePickHint = 'Pick a session from this project to open in this pane.';
-  @override
-  final panePickEmpty = 'No sessions to pick in this project.';
-  @override
-  final paneAlreadyOpen = 'Already open';
-  @override
-  final paneStartTitle = 'Start a new session';
-  @override
-  final paneQuickStart = 'Start now (new worktree)';
-  @override
-  final paneQuickStartTip = 'Start Claude in a new worktree (auto branch name) with no prompt and open it in this pane';
+  final splitUp = 'Up';
   @override
   final paneNewWorktree = 'New worktree…';
-  @override
-  final paneNewWorktreeTip =
-      'Open the new session dialog to choose the branch, location and first prompt. The session opens in this pane';
 
   // 권한 응답 (웹 permission.*)
   @override

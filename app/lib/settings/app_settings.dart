@@ -9,7 +9,9 @@
 // `jira_views`(`[{ site_id, name, jql }]`, 최대 30, 앱이 읽고 쓴다, DESIGN.md M6.5-J2),
 // `jira_team_boards`(`{ site_id: [board id] }`, 사이트마다 최대 5, 앱이 읽고 쓴다, M6.5-J3),
 // `jira_stalled_statuses`(`{ site_id: [status id] }`, 앱이 읽고 쓴다, M6.5-J3),
-// `notifications`(`needs_permission`/`needs_input`/`done` → bool, 사용자가 설정 창에서 바꾼 값만, DESIGN.md 8.1 "알림 (앱)").
+// `notifications`(`needs_permission`/`needs_input`/`done` → bool, 사용자가 설정 창에서 바꾼 값만, DESIGN.md 8.1 "알림 (앱)"),
+// `split_layouts`(프로젝트 id(미분류 "_") → 크게 보기 분할 배치 `{tree, panes, active_pane}`, 세션 key와 칸 구조만,
+// 앱이 읽고 쓴다, DESIGN.md 8.1 "분할 화면").
 // 토큰·포트 같은 값은 절대 넣지 않는다 (runtime.json과 별개). 저장할 때 모르는 필드는 그대로 둔다.
 
 import 'dart:convert';
@@ -23,6 +25,7 @@ import '../i18n/strings.dart';
 import '../state/jira_query.dart';
 import '../state/jira_team.dart';
 import '../state/jira_workspace.dart';
+import '../state/split_layout.dart';
 
 enum ThemeChoice {
   light('light', ThemeMode.light),
@@ -73,7 +76,7 @@ File? settingsFile(Map<String, String> env) {
   return File('$appData${sep}pitwall${sep}app_settings.json');
 }
 
-class SettingsStore implements JiraViewsStore, JiraEasyStore {
+class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore {
   SettingsStore(this.file);
 
   /// 이 프로세스 환경의 기본 위치.
@@ -220,6 +223,18 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore {
     }
     return out;
   }
+
+  /// 크게 보기 분할 배치 (`split_layouts`, DESIGN.md 8.1 "분할 화면"). 없거나 깨졌거나 객체가 아니면 빈 값.
+  /// 각 값의 모양은 [SplitLayout.fromJson]이 본다.
+  @override
+  Map<String, Object?> loadSplitLayouts() {
+    final v = _read()?['split_layouts'];
+    return v is Map ? {for (final e in v.entries) '${e.key}': e.value} : {};
+  }
+
+  /// `split_layouts`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
+  @override
+  Future<void> saveSplitLayouts(Map<String, Object?> byProject) => _save('split_layouts', byProject);
 
   /// 저장은 한 번에 하나씩 차례로 한다 (같은 임시 파일을 두 저장이 동시에 쓰지 않게, 앞 저장의 값을 지우지 않게).
   Future<void> _queue = Future.value();
