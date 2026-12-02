@@ -290,6 +290,7 @@ class JiraIssueRow {
     this.reporter,
     this.updated,
     this.due,
+    this.parent,
   });
   final String key;
   final String summary;
@@ -302,6 +303,9 @@ class JiraIssueRow {
 
   /// 기한 (로컬 날짜).
   final DateTime? due;
+
+  /// 상위(에픽) 이슈 (J3 에픽별 묶기). Cloud만, Server/DC는 null.
+  final JiraParent? parent;
 
   /// 오늘보다 앞선 기한이면 지났다. 완료된 것은 지나지 않는다.
   bool overdue(DateTime now) {
@@ -329,6 +333,7 @@ class JiraIssueRow {
       reporter: JiraUser.parse(json['reporter']),
       updated: _time(json['updated']),
       due: _date(json['due']),
+      parent: JiraParent.parse(json['parent']),
     );
   }
 
@@ -383,6 +388,9 @@ class JiraParent {
   const JiraParent({required this.key, required this.summary});
   final String key;
   final String summary;
+
+  static JiraParent? parse(Object? json) =>
+      json is Map && json['key'] is String ? JiraParent(key: json['key'] as String, summary: _str(json, 'summary') ?? '') : null;
 }
 
 /// `GET /api/jira/:site/issues/:key`. 줄 필드가 평평하게 펼쳐져 온다.
@@ -405,11 +413,10 @@ class JiraIssueDetail {
   static JiraIssueDetail? parse(Object? json) {
     final row = JiraIssueRow.parse(json);
     if (row == null || json is! Map) return null;
-    final p = json['parent'];
     final comments = _list(json['comments'], JiraComment.parse);
     return JiraIssueDetail(
       row: row,
-      parent: p is Map && p['key'] is String ? JiraParent(key: p['key'] as String, summary: _str(p, 'summary') ?? '') : null,
+      parent: row.parent,
       description: _str(json, 'description') ?? '',
       comments: comments,
       commentTotal: json['comment_total'] is int ? json['comment_total'] as int : comments.length,
@@ -656,11 +663,14 @@ enum JiraTeamScopeKind { sprint, boardFilter }
 
 /// 팀 현황 범위: 스크럼은 진행 중 스프린트, 칸반은 보드 필터(열린 이슈 + 최근 2주 완료).
 class JiraTeamScope {
-  const JiraTeamScope({required this.kind, required this.name, this.start, this.end});
+  const JiraTeamScope({required this.kind, required this.name, this.start, this.end, this.jql = ''});
   final JiraTeamScopeKind kind;
   final String name;
   final DateTime? start;
   final DateTime? end;
+
+  /// 범위 JQL (숫자 칸·팀원에서 목록을 열 때 조건을 붙인다). 예전 서버면 빈 글자.
+  final String jql;
 
   static JiraTeamScope? parse(Object? json) {
     if (json is! Map) return null;
@@ -670,7 +680,13 @@ class JiraTeamScope {
       _ => null,
     };
     if (kind == null) return null;
-    return JiraTeamScope(kind: kind, name: _str(json, 'name') ?? '', start: _time(json['start']), end: _time(json['end']));
+    return JiraTeamScope(
+      kind: kind,
+      name: _str(json, 'name') ?? '',
+      start: _time(json['start']),
+      end: _time(json['end']),
+      jql: _str(json, 'jql') ?? '',
+    );
   }
 }
 

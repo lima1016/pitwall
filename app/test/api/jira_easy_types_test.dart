@@ -32,6 +32,30 @@ void main() {
       expect(JiraBoard.parseList(null), isEmpty);
     });
 
+    test('범위 JQL과 줄의 parent(에픽)', () {
+      final t = JiraTeam.parse({
+        'scope': {'kind': 'sprint', 'name': 'S', 'jql': 'sprint = 7'},
+        'counts': <String, Object?>{},
+      })!;
+      expect(t.scope.jql, 'sprint = 7');
+      expect(JiraTeam.parse({'scope': {'kind': 'sprint', 'name': 'S'}})!.scope.jql, '', reason: '예전 서버');
+      final r = JiraIssueRow.parse({
+        'key': 'PW-2',
+        'summary': 's',
+        'status': {'name': 'To Do', 'category': 'todo'},
+        'parent': {'key': 'PW-1', 'summary': '에픽'},
+      })!;
+      expect((r.parent?.key, r.parent?.summary), ('PW-1', '에픽'));
+      expect(JiraIssueRow.parse({'key': 'PW-3', 'parent': 'x'})!.parent, isNull);
+      final d = JiraIssueDetail.parse({
+        'key': 'PW-2',
+        'parent': {'key': 'PW-1', 'summary': '에픽'},
+        'comments': <Object>[],
+      })!;
+      expect(d.parent?.key, 'PW-1');
+      expect(d.row.parent?.key, 'PW-1');
+    });
+
     test('팀 현황: 범위·숫자·팀원·먼저 챙길 이슈', () {
       final t = JiraTeam.parse({
         'scope': {'kind': 'sprint', 'name': 'Sprint 12', 'start': '2026-11-25T00:00:00Z', 'end': '2026-12-09T00:00:00Z'},
