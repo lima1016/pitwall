@@ -12,7 +12,9 @@ import 'board_worktrees.dart';
 import 'common.dart';
 import 'dialog_kit.dart' show showConfirm;
 import 'dashboard.dart';
+import 'jira/jira_common.dart' show jiraBranchFor, jiraFirstPrompt;
 import 'jira_view.dart';
+import 'new_session_dialog.dart' show showNewSessionDialog;
 import 'focus_screen.dart';
 import 'hooks_connect.dart';
 import 'live_session.dart';
@@ -49,9 +51,20 @@ class MainArea extends StatelessWidget {
           ? ServerDownView(reason: controller.downReason, onRetry: controller.retry)
           : const Center(child: _Spinner());
     } else if (controller.view == AppView.jira && controller.jira.hasJira) {
-      // Jira 화면 (DESIGN.md M6.5-J1): 1단계는 알림 목록. 대시보드와 같이 크게 보기보다 우선한다.
+      // Jira 작업 공간 (DESIGN.md M6.5-J1·J2). 대시보드와 같이 크게 보기보다 우선한다.
       leading = const SizedBox.shrink();
-      body = JiraView(key: const ValueKey('jira-view'), jira: controller.jira);
+      body = JiraView(
+        key: const ValueKey('jira-view'),
+        jira: controller.jira,
+        api: controller.jiraWorkspaceApi,
+        store: controller.jiraViews,
+        onStartWorktree: (d) => showNewSessionDialog(
+          context,
+          controller,
+          initialBranch: jiraBranchFor(d.row.key, d.row.summary),
+          initialPrompt: jiraFirstPrompt(d),
+        ),
+      );
     } else if (controller.view == AppView.dashboard) {
       // 대시보드가 크게 보기보다 우선한다 (DESIGN.md 8.1 "M5.4 대시보드").
       leading = DashboardLeading(controller: controller);
@@ -297,7 +310,7 @@ class BoardGrid extends StatelessWidget {
               ),
               const SizedBox(height: 14),
               for (final pg in projects) ...() {
-                // 카드 보기: 대기·작업 중은 카드, 완료는 그 아래 줄 목록(지금까지의 완료 묶음과 같은 밀도).
+                // 카드 보기: 대기·작업 중·준비됨은 카드, 완료는 그 아래 줄 목록(지금까지의 완료 묶음과 같은 밀도).
                 final active = [for (final s in pg.sessions) if (statusGroupOf(s.status) != StatusGroup.done) s];
                 final done = [for (final s in pg.sessions) if (statusGroupOf(s.status) == StatusGroup.done) s];
                 return [
@@ -401,6 +414,7 @@ class _BoardHead extends StatelessWidget {
         SegmentOption(null, L.filterAll, id: 'all', count: total),
         SegmentOption(StatusGroup.waiting, L.filterWaiting, id: 'waiting', count: counts[StatusGroup.waiting]),
         SegmentOption(StatusGroup.working, L.groupWorking, id: 'working', count: counts[StatusGroup.working]),
+        SegmentOption(StatusGroup.ready, L.groupReady, id: 'ready', count: counts[StatusGroup.ready]),
         SegmentOption(StatusGroup.done, L.groupDone, id: 'done', count: counts[StatusGroup.done]),
       ],
     );
@@ -442,7 +456,7 @@ class _BoardHead extends StatelessWidget {
 }
 
 /// 프로젝트 머리줄 (목업 `.ghead` 모양): 상태 점, 프로젝트 이름, 세션 수, 오른쪽 끝까지 구분선.
-/// 점 색은 그 프로젝트에서 가장 급한 상태(대기 > 작업 중 > 완료).
+/// 점 색은 그 프로젝트에서 가장 급한 상태(대기 > 작업 중 > 준비됨 > 완료).
 class _ProjectHeader extends StatelessWidget {
   const _ProjectHeader({super.key, required this.name, required this.sessions});
   final String name;
@@ -456,6 +470,7 @@ class _ProjectHeader extends StatelessWidget {
     final color = switch (group) {
       StatusGroup.waiting => p.hot,
       StatusGroup.working => p.run,
+      StatusGroup.ready => p.ready,
       StatusGroup.done => p.ok,
     };
     return Row(

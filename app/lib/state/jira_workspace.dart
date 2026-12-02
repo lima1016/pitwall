@@ -1,0 +1,549 @@
+// Jira 작업 공간 상태 (DESIGN.md M6.5-J2, spec 2026-12-02 §5).
+// Jira 화면과 함께 만들고 버린다. BoardController에 넣지 않는다 (§5.9).
+// 요청은 화면이 열릴 때와 사용자가 고르거나 누를 때만. 타이머는 칩 입력 뒤 디바운스 하나뿐이다.
+// 쓰기(상태 바꾸기·댓글)는 누를 때 한 번만 보내고 다시 보내지 않는다.
+
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../api/jira_types.dart';
+import 'jira_query.dart';
+
+/// "내 이슈" 목록.
+enum JiraMine { assigned, reported, mentioned, watching }
+
+/// 왼쪽에서 고른 곳.
+sealed class JiraNav {
+  const JiraNav();
+}
+
+class JiraNavNotices extends JiraNav {
+  const JiraNavNotices();
+
+  @override
+  bool operator ==(Object other) => other is JiraNavNotices;
+
+  @override
+  int get hashCode => 1;
+}
+
+class JiraNavMine extends JiraNav {
+  const JiraNavMine(this.mine);
+  final JiraMine mine;
+
+  @override
+  bool operator ==(Object other) => other is JiraNavMine && other.mine == mine;
+
+  @override
+  int get hashCode => mine.hashCode;
+}
+
+class JiraNavFilter extends JiraNav {
+  const JiraNavFilter(this.filter);
+  final JiraFilter filter;
+
+  @override
+  bool operator ==(Object other) => other is JiraNavFilter && other.filter.id == filter.id;
+
+  @override
+  int get hashCode => filter.id.hashCode;
+}
+
+class JiraNavView extends JiraNav {
+  const JiraNavView(this.view);
+  final JiraSavedView view;
+
+  @override
+  bool operator ==(Object other) => other is JiraNavView && other.view == view;
+
+  @override
+  int get hashCode => view.hashCode;
+}
+
+/// 저장한 보기를 읽고 쓰는 곳 (`app_settings.json` `jira_views`).
+abstract interface class JiraViewsStore {
+  List<JiraSavedView> loadJiraViews();
+  Future<void> saveJiraViews(List<JiraSavedView> views);
+}
+
+enum JiraCommentState { idle, sending, unknownResult, error }
+
+class JiraWorkspaceController extends ChangeNotifier {
+  JiraWorkspaceController({required this.api, this.store, this.debounce = const Duration(milliseconds: 300)})
+    : views = store?.loadJiraViews() ?? const [];
+
+  final JiraWorkspaceApi api;
+  final JiraViewsStore? store;
+  final Duration debounce;
+
+  static const pageSize = 50;
+
+  /// 한 목록에서 이어 받는 최대 줄 수. 그 뒤로는 "필터를 좁혀 주세요".
+  static const maxRows = 500;
+
+  /// 댓글 길이 상한.
+  static const maxComment = 8000;
+
+  bool _disposed = false;
+  bool get disposed => _disposed;
+  Timer? _timer;
+
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  // ---- 사이트와 값 목록 ----
+
+  List<JiraSite> sites = const [];
+  JiraSite? site;
+  bool loadingSites = false;
+  JiraError? siteError;
+  JiraCounts counts = const JiraCounts();
+  List<JiraFilter> filters = const [];
+  JiraFields fields = JiraFields.empty;
+
+  // ---- 목록 ----
+
+  JiraNav nav = const JiraNavNotices();
+  JiraChips chips = JiraChips.none;
+  bool jqlMode = false;
+
+  /// JQL 모드에서 쓴 글.
+  String jqlText = '';
+  List<JiraIssueRow> rows = const [];
+  String? _nextToken;
+  int? total;
+  bool loading = false;
+  bool loadingMore = false;
+  JiraError? listError;
+  DateTime? refreshedAt;
+  int _listGen = 0;
+
+  // ---- 상세 ----
+
+  String? selectedKey;
+
+  /// 알림에서 온 멘션 댓글 id (강조).
+  String? highlightCommentId;
+  JiraIssueDetail? detail;
+  bool detailLoading = false;
+  JiraError? detailError;
+  int _detailGen = 0;
+  List<JiraTransition>? transitions;
+  bool transitionsLoading = false;
+  bool transitioning = false;
+  JiraError? transitionError;
+  JiraCommentState commentState = JiraCommentState.idle;
+  JiraError? commentError;
+
+  // ---- 저장한 보기 ----
+
+  List<JiraSavedView> views;
+
+  List<JiraSavedView> get siteViews => [
+    for (final v in views)
+      if (v.siteId == site?.siteId) v,
+  ];
+
+  /// 다음 페이지가 있고 상한 아래다.
+  bool get hasMore => _nextToken != null && rows.length < maxRows;
+
+  /// 상한에 닿아 더 받지 않는다.
+  bool get capped => _nextToken != null && rows.length >= maxRows;
+
+  /// 칩과 검색을 쓸 수 있는 목록 ("나를 멘션"·알림은 아니다).
+  bool get searchable => nav is! JiraNavNotices && nav != const JiraNavMine(JiraMine.mentioned);
+
+  JiraBase get base => switch (nav) {
+    JiraNavMine(mine: JiraMine.assigned) => JiraBase.assigned,
+    JiraNavMine(mine: JiraMine.reported) => JiraBase.reported,
+    JiraNavMine(mine: JiraMine.watching) => JiraBase.watching,
+    JiraNavFilter(:final filter) => JiraBase(filter.jql),
+    JiraNavView(:final view) => JiraBase(view.jql),
+    _ => const JiraBase(''),
+  };
+
+  /// 칩이 만든 JQL.
+  String get builtJql => buildJql(base, chips);
+
+  /// 지금 검색에 쓰는 JQL.
+  String get currentJql => jqlMode ? jqlText : builtJql;
+
+  /// JQL 모드에서 칩이 만든 것과 다르게 고쳤다 (기본으로 돌아갈 때 확인을 받는다).
+  bool get jqlEdited => jqlMode && jqlText.trim() != builtJql.trim();
+
+  /// 화면을 열 때. 사이트·값 목록·필터·개수를 한 번 받고 처음 목록을 연다.
+  /// [issueKey]가 있으면 그 이슈 상세를 연다 (Windows 알림·오른쪽 탭에서 들어올 때).
+  Future<void> open({String? siteId, JiraNav? nav, bool hasUnread = false, String? issueKey, String? commentId}) async {
+    loadingSites = true;
+    _notify();
+    try {
+      sites = await api.jiraSites();
+      siteError = null;
+    } catch (e) {
+      siteError = JiraError.of(e);
+    }
+    if (_disposed) return;
+    loadingSites = false;
+    site = sites.where((s) => s.siteId == siteId).firstOrNull ?? sites.firstOrNull;
+    if (site == null) {
+      _notify();
+      return;
+    }
+    unawaited(_loadSiteData());
+    selectNav(nav ?? (hasUnread ? const JiraNavNotices() : const JiraNavMine(JiraMine.assigned)));
+    if (issueKey != null) unawaited(select(issueKey, commentId: commentId));
+  }
+
+  /// 사이트를 바꾼다. 목록·상세는 버리고 그 사이트 값 목록을 받는다.
+  void setSite(String siteId) {
+    final next = sites.where((s) => s.siteId == siteId).firstOrNull;
+    if (next == null || next.siteId == site?.siteId) return;
+    site = next;
+    counts = const JiraCounts();
+    filters = const [];
+    fields = JiraFields.empty;
+    _clearDetail();
+    unawaited(_loadSiteData());
+    selectNav(nav is JiraNavNotices ? nav : const JiraNavMine(JiraMine.assigned));
+  }
+
+  Future<void> _loadSiteData() async {
+    final s = site;
+    if (s == null) return;
+    await Future.wait([
+      _guard(() => api.jiraFields(s.siteId), (v) => fields = v, s),
+      _guard(() => api.jiraFilters(s.siteId), (v) => filters = v, s),
+      _loadCounts(),
+    ]);
+  }
+
+  Future<void> _loadCounts() async {
+    final s = site;
+    if (s == null) return;
+    await _guard(() => api.jiraCounts(s.siteId), (v) => counts = v, s);
+  }
+
+  /// 실패하면 조용히 그대로 둔다. 사이트가 바뀌었거나 화면이 닫혔으면 버린다.
+  Future<void> _guard<T>(Future<T> Function() call, void Function(T) apply, JiraSite s) async {
+    try {
+      final v = await call();
+      if (_disposed || site?.siteId != s.siteId) return;
+      apply(v);
+      _notify();
+    } catch (_) {
+      // 값 목록·개수는 없어도 화면이 돈다.
+    }
+  }
+
+  /// 왼쪽에서 고른다. 칩·JQL을 비우고 바로 목록을 받는다(디바운스 없음).
+  void selectNav(JiraNav next) {
+    nav = next;
+    chips = JiraChips.none;
+    jqlMode = false;
+    jqlText = '';
+    _timer?.cancel();
+    _resetList();
+    if (next is JiraNavNotices) {
+      _listGen++;
+      _notify();
+      return;
+    }
+    unawaited(_search());
+  }
+
+  void _resetList() {
+    rows = const [];
+    _nextToken = null;
+    total = null;
+    listError = null;
+    loadingMore = false;
+  }
+
+  /// 칩·검색을 바꾼다. 300ms 뒤 한 번 검색한다.
+  void setChips(JiraChips next) {
+    chips = next;
+    _notify();
+    _schedule();
+  }
+
+  void _schedule() {
+    _timer?.cancel();
+    _timer = Timer(debounce, () {
+      _timer = null;
+      if (!_disposed) unawaited(_search());
+    });
+  }
+
+  /// [기본 | JQL] 전환. JQL로 가면 칩이 만든 JQL을 보인다. 확인은 화면이 받는다([jqlEdited]).
+  void setJqlMode(bool on) {
+    if (on == jqlMode) return;
+    jqlMode = on;
+    if (on) {
+      jqlText = builtJql;
+      _notify();
+    } else {
+      jqlText = '';
+      _timer?.cancel();
+      unawaited(_search());
+    }
+  }
+
+  /// JQL 모드에서 Enter.
+  void submitJql(String text) {
+    jqlText = text;
+    _timer?.cancel();
+    unawaited(_search());
+  }
+
+  /// [↻]: 개수와 지금 목록을 다시 받는다.
+  Future<void> refresh() async {
+    unawaited(_loadCounts());
+    if (nav is JiraNavNotices) return;
+    await _search();
+  }
+
+  Future<void> _search() async {
+    final s = site;
+    if (s == null) return;
+    final gen = ++_listGen;
+    _resetList();
+    loading = true;
+    _notify();
+    if (nav == const JiraNavMine(JiraMine.mentioned)) {
+      try {
+        final list = await api.jiraMentions(s.siteId);
+        if (_stale(gen)) return;
+        rows = list;
+        total = list.length;
+      } catch (e) {
+        if (_stale(gen)) return;
+        listError = JiraError.of(e);
+      }
+      _done();
+      return;
+    }
+    final jql = currentJql.trim();
+    if (jql.length > maxJql) {
+      listError = const JiraError(JiraErrorKind.jql);
+      _done();
+      return;
+    }
+    try {
+      final page = await api.jiraSearch(s.siteId, jql, max: pageSize);
+      if (_stale(gen)) return;
+      rows = page.issues;
+      _nextToken = page.nextPageToken;
+      total = page.total;
+    } catch (e) {
+      if (_stale(gen)) return;
+      listError = JiraError.of(e);
+    }
+    _done();
+  }
+
+  bool _stale(int gen) => _disposed || gen != _listGen;
+
+  void _done() {
+    loading = false;
+    refreshedAt = DateTime.now();
+    _notify();
+  }
+
+  /// 스크롤 끝에서 다음 페이지. 상한(500)에 닿으면 받지 않는다.
+  Future<void> loadMore() async {
+    final s = site, token = _nextToken;
+    if (s == null || token == null || loading || loadingMore || !hasMore) return;
+    final gen = _listGen;
+    loadingMore = true;
+    _notify();
+    try {
+      final page = await api.jiraSearch(s.siteId, currentJql.trim(), pageToken: token, max: pageSize);
+      if (_stale(gen)) return;
+      rows = [...rows, ...page.issues].take(maxRows).toList();
+      _nextToken = page.nextPageToken;
+      total = page.total ?? total;
+    } catch (e) {
+      if (_stale(gen)) return;
+      listError = JiraError.of(e);
+    }
+    loadingMore = false;
+    _notify();
+  }
+
+  // ---- 상세 ----
+
+  void _clearDetail() {
+    _detailGen++;
+    selectedKey = null;
+    highlightCommentId = null;
+    detail = null;
+    detailError = null;
+    detailLoading = false;
+    transitions = null;
+    transitionError = null;
+    commentState = JiraCommentState.idle;
+    commentError = null;
+  }
+
+  /// 줄·알림을 누르면 오른쪽 상세를 연다.
+  Future<void> select(String key, {String? commentId}) async {
+    if (!issueKeyPattern.hasMatch(key)) return;
+    _clearDetail();
+    selectedKey = key;
+    highlightCommentId = commentId;
+    await reloadDetail();
+  }
+
+  /// 상세를 다시 받는다. 목록의 그 줄도 새 값으로 바꾼다.
+  Future<void> reloadDetail() async {
+    final s = site, key = selectedKey;
+    if (s == null || key == null) return;
+    final gen = ++_detailGen;
+    detailLoading = true;
+    _notify();
+    try {
+      final d = await api.jiraIssue(s.siteId, key);
+      if (_disposed || gen != _detailGen) return;
+      detail = d;
+      detailError = null;
+      rows = [for (final r in rows) r.key == key ? d.row : r];
+    } catch (e) {
+      if (_disposed || gen != _detailGen) return;
+      detailError = JiraError.of(e);
+    }
+    detailLoading = false;
+    _notify();
+  }
+
+  /// 상태 알약을 누르면 가능한 전환을 받는다.
+  Future<void> loadTransitions() async {
+    final s = site, key = selectedKey;
+    if (s == null || key == null || transitionsLoading) return;
+    final gen = _detailGen;
+    transitionsLoading = true;
+    transitionError = null;
+    _notify();
+    try {
+      final list = await api.jiraTransitions(s.siteId, key);
+      if (_disposed || gen != _detailGen) return;
+      transitions = list;
+    } catch (e) {
+      if (_disposed || gen != _detailGen) return;
+      transitionError = JiraError.of(e);
+    }
+    transitionsLoading = false;
+    _notify();
+  }
+
+  /// 전환을 한 번 보낸다. 확인 대화상자 없음. 끝나면(결과를 몰라도) 상세를 다시 받는다.
+  Future<void> transition(JiraTransition t) async {
+    final s = site, key = selectedKey;
+    if (s == null || key == null || transitioning) return;
+    final gen = _detailGen;
+    transitioning = true;
+    transitionError = null;
+    transitions = null;
+    _notify();
+    try {
+      await api.jiraTransition(s.siteId, key, t.id);
+    } catch (e) {
+      if (_disposed || gen != _detailGen) return;
+      transitionError = JiraError.of(e);
+    }
+    if (_disposed || gen != _detailGen) return;
+    transitioning = false;
+    _notify();
+    if (transitionError?.kind != JiraErrorKind.needsScreen) await reloadDetail();
+  }
+
+  /// 댓글을 한 번 보낸다. 성공이면 true(입력칸을 비운다). 결과를 모르면 다시 보내지 않고 목록만 다시 받는다.
+  Future<bool> sendComment(List<JiraCommentPart> parts) async {
+    final s = site, key = selectedKey;
+    if (s == null || key == null || commentState == JiraCommentState.sending) return false;
+    final gen = _detailGen;
+    commentState = JiraCommentState.sending;
+    commentError = null;
+    _notify();
+    try {
+      await api.jiraComment(s.siteId, key, parts);
+    } catch (e) {
+      if (_disposed || gen != _detailGen) return false;
+      final err = JiraError.of(e);
+      commentError = err;
+      commentState = err.kind == JiraErrorKind.unknownResult ? JiraCommentState.unknownResult : JiraCommentState.error;
+      _notify();
+      if (err.kind == JiraErrorKind.unknownResult) await reloadDetail();
+      return false;
+    }
+    if (_disposed || gen != _detailGen) return true;
+    commentState = JiraCommentState.idle;
+    _notify();
+    await reloadDetail();
+    return true;
+  }
+
+  /// 사람 칩에서 고른 사람 이름 (id → 이름). 칩 글자에 쓴다.
+  final personNames = <String, String>{};
+
+  /// `@` 사람 고르기·사람 칩. 그 이슈를 볼 수 있는 사람을 찾는다(이슈가 없으면 목록 첫 줄).
+  /// 빈 글자면 요청하지 않는다. 실패하면 빈 목록.
+  Future<List<JiraUser>> searchUsers(String q) async {
+    final s = site, key = selectedKey ?? rows.firstOrNull?.key;
+    if (s == null || key == null || q.trim().isEmpty) return const [];
+    try {
+      final list = await api.jiraUsers(s.siteId, key, q.trim());
+      return _disposed ? const [] : list;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  // ---- 저장한 보기 ----
+
+  /// 지금 목록 조건을 저장한다. 30개가 찼거나 이름이 비었으면 false.
+  bool saveView(String name) {
+    final s = site;
+    final n = name.trim();
+    if (s == null || n.isEmpty || views.length >= JiraSavedView.max || currentJql.trim().isEmpty) return false;
+    final v = JiraSavedView(siteId: s.siteId, name: n, jql: currentJql.trim());
+    _setViews([...views, v]);
+    return true;
+  }
+
+  void renameView(JiraSavedView v, String name) {
+    final n = name.trim();
+    if (n.isEmpty) return;
+    final next = JiraSavedView(siteId: v.siteId, name: n, jql: v.jql);
+    if (nav == JiraNavView(v)) nav = JiraNavView(next);
+    _setViews([for (final x in views) x == v ? next : x]);
+  }
+
+  void deleteView(JiraSavedView v) {
+    _setViews([for (final x in views) if (x != v) x]);
+    if (nav == JiraNavView(v)) selectNav(const JiraNavMine(JiraMine.assigned));
+  }
+
+  void _setViews(List<JiraSavedView> next) {
+    views = next;
+    _notify();
+    final save = store?.saveJiraViews(next) ?? Future<void>.value();
+    _saved = save;
+    unawaited(save);
+  }
+
+  Future<void> _saved = Future<void>.value();
+
+  /// 마지막 저장이 끝날 때 (테스트용).
+  @visibleForTesting
+  Future<void> get saved => _saved;
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _timer?.cancel();
+    _timer = null;
+    super.dispose();
+  }
+}

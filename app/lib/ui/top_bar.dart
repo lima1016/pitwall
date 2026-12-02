@@ -109,6 +109,7 @@ class AppTopBar extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       // 세션 수 칩 (M6.9에서 대시보드 타일을 옮김). 연결된 동안 0이어도 보인다.
+                      // 준비 칩만 1 이상일 때 보인다(잠깐 머무는 상태라 칸을 늘 차지하지 않게, 2026-12-02).
                       if (live) ...[
                         _InboxPill(
                           count: inbox.length,
@@ -123,6 +124,16 @@ class AppTopBar extends StatelessWidget {
                           dot: context.pal.run,
                           compact: compact,
                         ),
+                        if (counts.ready > 0) ...[
+                          const SizedBox(width: 6),
+                          _CountChip(
+                            key: const ValueKey('topbar-ready'),
+                            label: L.chipReady(counts.ready),
+                            count: counts.ready,
+                            dot: context.pal.ready,
+                            compact: compact,
+                          ),
+                        ],
                         const SizedBox(width: 6),
                         _CountChip(
                           key: const ValueKey('topbar-done'),
@@ -175,7 +186,7 @@ class AppTopBar extends StatelessWidget {
   static double _jiraWidth(BuildContext context) =>
       _DashboardButton.chrome + _text(context, L.viewJira, _DashboardButton.style) + 30;
 
-  /// 글자가 다 보이는 오른쪽 묶음 폭: (칩 셋) (6 업데이트 알약) 4 [설정]. 간격은 넉넉하게 잡는다.
+  /// 글자가 다 보이는 오른쪽 묶음 폭: (칩 셋, 준비가 있으면 넷) (6 업데이트 알약) 4 [설정]. 간격은 넉넉하게 잡는다.
   static double _rightWidth(BuildContext context, {required bool settings, GroupCounts? counts, String? update}) {
     final chips = counts == null
         ? 0.0
@@ -183,7 +194,8 @@ class AppTopBar extends StatelessWidget {
               _InboxPill.chrome * 3 +
               _text(context, L.inboxWaiting(counts.waiting), _InboxPill.style) +
               _text(context, L.chipWorking(counts.working), _InboxPill.style) +
-              _text(context, L.chipDone(counts.done), _InboxPill.style);
+              _text(context, L.chipDone(counts.done), _InboxPill.style) +
+              (counts.ready > 0 ? 6 + _InboxPill.chrome + _text(context, L.chipReady(counts.ready), _InboxPill.style) : 0);
     final upd = update == null ? 0.0 : 6 + _UpdatePill.chrome + _text(context, update, _UpdatePill.style);
     return chips + upd + 4 + (settings ? TopBarIconButton.size : 0) + 2;
   }

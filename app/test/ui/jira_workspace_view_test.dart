@@ -1,0 +1,216 @@
+// Jira 작업 공간 화면 (DESIGN.md M6.5-J2, spec §6 app): 목록·칩·JQL·상세·상태 바꾸기·댓글·멘션·저장한 보기,
+// 화면을 닫으면 요청 0번, 라이트/다크·한/영·좁은 창에서 넘치지 않음.
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:pitwall_app/api/client.dart';
+import 'package:pitwall_app/api/jira_types.dart';
+import 'package:pitwall_app/i18n/ko.dart';
+import 'package:pitwall_app/i18n/strings.dart';
+import 'package:pitwall_app/main.dart' show themeFor;
+import 'package:pitwall_app/state/jira_notices.dart';
+import 'package:pitwall_app/theme/tokens.dart';
+import 'package:pitwall_app/ui/jira/jira_comment_box.dart';
+import 'package:pitwall_app/ui/jira/jira_common.dart';
+import 'package:pitwall_app/ui/jira_view.dart';
+
+import '../state/jira_fake.dart';
+import 'language_test.dart' show expectClean;
+
+Future<(FakeWorkspaceApi, JiraNotices)> pumpJira(
+  WidgetTester tester, {
+  FakeWorkspaceApi? api,
+  JiraNotices? notices,
+  Size size = const Size(1280, 800),
+  bool light = false,
+  void Function(JiraIssueDetail)? onStart,
+}) async {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  final a = api ?? FakeWorkspaceApi();
+  final j = notices ?? (JiraNotices()..hasJira = true);
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: themeFor(light ? Palette.light : Palette.dark),
+      home: Scaffold(
+        body: Row(
+          children: [
+            // 사이드바 자리.
+            const SizedBox(width: 240),
+            Expanded(
+              child: JiraView(jira: j, api: a, onStartWorktree: onStart, debounce: const Duration(milliseconds: 300)),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return (a, j);
+}
+
+void main() {
+  testWidgets('열면 내 담당 목록과 개수, 줄을 누르면 상세', (tester) async {
+    final (api, _) = await pumpJira(tester);
+    expect(find.byKey(const ValueKey('jira-nav-mine-assigned')), findsOneWidget);
+    expect(find.text('12'), findsOneWidget, reason: '내 담당 개수');
+    expect(find.byKey(const ValueKey('jira-row-PW-1')), findsOneWidget);
+    expect(find.text('리뷰 대기'), findsOneWidget, reason: '즐겨찾기 필터');
+    await tester.tap(find.byKey(const ValueKey('jira-row-PW-1')));
+    await tester.pumpAndSettle();
+    expect(find.text('PW-1 설명'), findsOneWidget);
+    expect(api.count('issue:PW-1'), 1);
+  });
+
+  testWidgets('키보드 ↓·Enter로 상세를 연다', (tester) async {
+    final (api, _) = await pumpJira(tester);
+    await tester.tap(find.byKey(const ValueKey('jira-row-PW-1')));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(api.count('issue:PW-2'), 1);
+  });
+
+  testWidgets('칩 드롭다운에서 고르면 300ms 뒤 한 번 검색한다', (tester) async {
+    final (api, _) = await pumpJira(tester);
+    final before = api.count('search');
+    await tester.tap(find.byKey(const ValueKey('jira-chip-project')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('jira-opt-PW')));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(api.count('search'), before);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(api.count('search'), before + 1);
+    expect(api.searches.last.$1, contains('project in ("PW")'));
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('jira-chip-project-clear')), findsOneWidget);
+  });
+
+  testWidgets('JQL 모드: 오류 문구를 입력칸 아래에 보인다', (tester) async {
+    final (api, _) = await pumpJira(tester);
+    await tester.tap(find.byKey(const ValueKey('jira-mode-jql')));
+    await tester.pumpAndSettle();
+    api.searchError = const ApiException(400, 'jql', {'error': 'jql', 'message': "Field 'foo' does not exist"});
+    await tester.enterText(find.byKey(const ValueKey('jira-jql')), 'foo = 1');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(find.text("Field 'foo' does not exist"), findsOneWidget);
+  });
+
+  testWidgets('상태 바꾸기: 메뉴 → 한 번 보내고 다시 받는다, needs_screen 문구', (tester) async {
+    final (api, _) = await pumpJira(tester);
+    await tester.tap(find.byKey(const ValueKey('jira-row-PW-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('jira-status-pill')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('jira-transition-31')));
+    await tester.pumpAndSettle();
+    expect(api.count('transition:PW-1:31'), 1);
+    expect(api.count('issue:PW-1'), 2);
+    api.transitionError = needsScreen;
+    await tester.tap(find.byKey(const ValueKey('jira-status-pill')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('jira-transition-31')));
+    await tester.pumpAndSettle();
+    expect(find.text(ko.jiraNeedsScreen), findsOneWidget);
+  });
+
+  testWidgets('댓글: @로 사람을 골라 조각으로 보내고, 결과를 모르면 글을 남긴다', (tester) async {
+    final (api, _) = await pumpJira(tester);
+    await tester.tap(find.byKey(const ValueKey('jira-row-PW-1')));
+    await tester.pumpAndSettle();
+    final box = find.byKey(const ValueKey('jira-comment'));
+    await tester.enterText(box, '확인 @ki');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expect(api.count('users:ki'), 1);
+    await tester.tap(find.byKey(const ValueKey('jira-mention-acc:1')));
+    await tester.pumpAndSettle();
+    final ctl = tester.widget<TextField>(box).controller! as MentionTextController;
+    expect(ctl.text, '확인 @Kim ');
+    api.commentError = unknownResult;
+    await tester.tap(find.byKey(const ValueKey('jira-comment-send')));
+    await tester.pumpAndSettle();
+    expect(api.count('comment:PW-1'), 1);
+    expect(api.commentBodies.single.map((p) => p.toJson()).toList(), [
+      {'text': '확인 '},
+      {
+        'mention': {'id': 'acc:1', 'name': 'Kim'},
+      },
+      {'text': ' '},
+    ]);
+    expect(find.byKey(const ValueKey('jira-comment-unknown')), findsOneWidget);
+    expect(ctl.text, '확인 @Kim ', reason: '결과를 모르면 글을 남긴다');
+    api.commentError = null;
+    await tester.tap(find.byKey(const ValueKey('jira-comment-send')));
+    await tester.pumpAndSettle();
+    expect(api.count('comment:PW-1'), 2);
+    expect(ctl.text, '', reason: '성공하면 비운다');
+  });
+
+  testWidgets('저장한 보기: 추가하고 메뉴에서 지운다', (tester) async {
+    await pumpJira(tester);
+    await tester.tap(find.byKey(const ValueKey('jira-nav-save-view')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('jira-view-name')), 'PW 진행 중');
+    await tester.tap(find.byKey(const ValueKey('jira-view-save')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('jira-nav-view-PW 진행 중')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('jira-view-menu-PW 진행 중')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('jira-view-delete')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('jira-nav-view-PW 진행 중')), findsNothing);
+  });
+
+  testWidgets('[worktree에서 시작]은 브랜치와 첫 지시를 넘긴다', (tester) async {
+    JiraIssueDetail? got;
+    await pumpJira(tester, onStart: (d) => got = d);
+    await tester.tap(find.byKey(const ValueKey('jira-row-PW-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('jira-start-worktree')));
+    expect(got?.row.key, 'PW-1');
+    expect(jiraBranchFor('PW-45', '로그인 Login bug: empty list!'), 'issue-PW-45-login-bug-empty-list');
+    expect(jiraBranchFor('PW-1', '한글만'), 'issue-PW-1');
+    expect(jiraFirstPrompt(detailOf('PW-1')), 'PW-1 PW-1 제목\n\nPW-1 설명');
+  });
+
+  testWidgets('화면을 닫으면 그 뒤 요청이 0번이다', (tester) async {
+    final (api, _) = await pumpJira(tester);
+    await tester.enterText(find.byKey(const ValueKey('jira-search')), 'abc');
+    final before = api.calls.length;
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
+    expect(api.calls.length, before);
+  });
+
+  for (final size in const [Size(1280, 800), Size(1024, 700)]) {
+    for (final light in [false, true]) {
+      for (final lang in AppLanguage.values) {
+        testWidgets('넘치지 않는다 ${size.width.toInt()} ${light ? 'light' : 'dark'} ${lang.name}', (tester) async {
+          setLanguage(lang);
+          final api = FakeWorkspaceApi()
+            ..rows = [
+              row('PW-1', summary: 'A very long issue summary that should be cut off with an ellipsis in the table row', due: DateTime(2020)),
+              row('OPS-212', cat: JiraStatusCategory.todo, status: 'Waiting for customer review'),
+            ];
+          await pumpJira(tester, api: api, size: size, light: light);
+          expectClean(tester, reason: 'list');
+          await tester.tap(find.byKey(const ValueKey('jira-row-PW-1')));
+          await tester.pumpAndSettle();
+          expectClean(tester, reason: 'detail');
+          await tester.tap(find.byKey(const ValueKey('jira-mode-jql')));
+          await tester.pumpAndSettle();
+          expectClean(tester, reason: 'jql');
+          await tester.tap(find.byKey(const ValueKey('jira-nav-notices')));
+          await tester.pumpAndSettle();
+          expectClean(tester, reason: 'notices');
+        });
+      }
+    }
+  }
+}

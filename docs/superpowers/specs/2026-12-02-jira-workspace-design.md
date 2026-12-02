@@ -99,6 +99,7 @@
   - `GET /api/jira/notices`: 이번 서버 실행에서 받은 최근 알림 50개와 안 읽은 수. 메모리에만 있고, Jira 탭 목록에 쓴다.
   - `POST /api/jira/notices/read`: 읽음. 본문 `{ keys: [...] }`이면 그 알림만, 없으면(또는 `seq`만) 지금처럼 모두(2단계 5.6).
   - `POST /api/jira/notices/hide` `{ keys: [...] }`: 목록에서 뺀다(메모리. 읽음도 같이). 2단계 5.6.
+  - 2단계부터 `GET /api/jira/notices`의 알림마다 `read: bool`을 붙인다(줄의 안 읽음 표시용). `jira.notice` 이벤트의 알림은 새 것이라 `read`가 없고 안 읽음으로 본다.
   - 2단계부터 알림에 `at`(서버가 그 일을 본 시각이 아니라 Jira의 할당·댓글 시각, RFC 3339)과 `status`(`{ name, category }`, 확인할 때의 이슈 상태. 검색 필드에 `status`를 더한다)를 붙인다.
   - 서버를 다시 켜면 안 읽은 수는 0부터 다시 센다. 그 사이 일은 다음 확인에서 새로 잡힌다.
 

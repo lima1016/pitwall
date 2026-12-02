@@ -102,6 +102,8 @@ mod tests {
             excerpt: None,
             url: String::new(),
             key: key.into(),
+            at: None,
+            status: None,
         }
     }
 

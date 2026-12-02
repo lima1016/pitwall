@@ -4,6 +4,7 @@ mod accounts;
 mod api;
 pub mod auth;
 mod jira;
+mod jira_workspace;
 mod restore;
 mod ws;
 
@@ -93,6 +94,8 @@ pub struct AppState {
     pub accounts: Arc<accounts::Accounts>,
     /// Jira 알림 폴러 (DESIGN.md M6.5-J1). 테스트 빌드 기본값은 임시 파일·외부 요청 없음.
     pub jira: Arc<jira::JiraNotify>,
+    /// Jira 작업 공간 API (DESIGN.md M6.5-J2). 테스트 빌드 기본값은 외부 요청 없음.
+    pub jira_ws: Arc<jira_workspace::JiraWorkspace>,
     /// 지금 붙어 있는 `/ws` 연결 수. Jira 알림은 0이면 묻지 않는다.
     pub ws_clients: Arc<std::sync::atomic::AtomicUsize>,
 }
@@ -144,6 +147,11 @@ impl AppState {
             } else {
                 jira::JiraNotify::system()
             }),
+            jira_ws: Arc::new(if cfg!(test) {
+                jira_workspace::JiraWorkspace::for_tests()
+            } else {
+                jira_workspace::JiraWorkspace::system()
+            }),
             ws_clients: Arc::default(),
         }
     }
@@ -189,6 +197,29 @@ pub async fn bind_loopback(port: u16) -> std::io::Result<tokio::net::TcpListener
         }
         Err(e) => Err(e),
     }
+}
+
+/// Jira 작업 공간 라우트 (M6.5-J2). 쓰기·검색(POST)은 본문 64 KiB 상한.
+fn jira_workspace_routes() -> Router<AppState> {
+    use jira_workspace as jw;
+    let limit = || DefaultBodyLimit::max(jw::MAX_WRITE_BODY);
+    Router::new()
+        .route("/api/jira/sites", get(jw::sites))
+        .route("/api/jira/{site}/fields", get(jw::fields))
+        .route("/api/jira/{site}/filters", get(jw::filters))
+        .route("/api/jira/{site}/counts", get(jw::counts))
+        .route("/api/jira/{site}/mentions", get(jw::mentions))
+        .route("/api/jira/{site}/users", get(jw::users))
+        .route("/api/jira/{site}/search", post(jw::search).layer(limit()))
+        .route("/api/jira/{site}/issues/{key}", get(jw::issue))
+        .route(
+            "/api/jira/{site}/issues/{key}/transitions",
+            get(jw::transitions).merge(post(jw::do_transition).layer(limit())),
+        )
+        .route(
+            "/api/jira/{site}/issues/{key}/comments",
+            post(jw::add_comment).layer(limit()),
+        )
 }
 
 pub fn router(state: AppState) -> Router {
@@ -244,6 +275,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/accounts/{id}/token", put(accounts::replace_token))
         .route("/api/jira/notices", get(jira::notices))
         .route("/api/jira/notices/read", post(jira::read))
+        .route("/api/jira/notices/hide", post(jira::hide))
+        .merge(jira_workspace_routes())
         .route(
             "/api/jira/notify-settings",
             get(jira::get_settings).put(jira::put_settings),
