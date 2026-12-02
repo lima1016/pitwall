@@ -1038,7 +1038,7 @@ class EnStrings extends Strings {
   @override
   final jiraMineReported = 'Reported';
   @override
-  final jiraMineMentioned = '@me';
+  final jiraMineMentioned = 'Mentions';
   @override
   final jiraMineWatching = 'Watching';
   @override

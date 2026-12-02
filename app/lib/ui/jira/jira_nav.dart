@@ -1,4 +1,4 @@
-// Jira 작업 공간 왼쪽 (spec §5.2, 목업 A): 사이트, 알림, 내 이슈(맡은 일·올린 일·@나·지켜보기), 즐겨찾기 필터, 저장한 필터.
+// Jira 작업 공간 왼쪽 (spec §5.2, 목업 A): 사이트, 알림, 내 이슈(맡은 일·올린 일·멘션·지켜보기), 즐겨찾기 필터, 저장한 필터.
 // J3부터 앱 사이드바 자리에 들어간다 (spec 2026-12-02-jira-easy §2.6, ui/jira_view.dart `JiraScreenNav`).
 
 import 'package:material_ui/material_ui.dart';
