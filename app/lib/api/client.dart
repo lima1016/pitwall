@@ -37,7 +37,7 @@ class ApiException implements Exception {
 /// `/ws` ping 간격 (DESIGN.md 8.1). 서버(tungstenite)는 ping에 pong을 자동으로 답한다.
 const wsPingInterval = Duration(seconds: 15);
 
-class PitwallApi implements AccountsApi, JiraApi {
+class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   PitwallApi(this._runtime) : _http = HttpClient()..connectionTimeout = const Duration(seconds: 3);
 
   final RuntimeInfo _runtime;
@@ -331,6 +331,70 @@ class PitwallApi implements AccountsApi, JiraApi {
 
   @override
   Future<void> jiraMarkRead(int seq) async => _json('POST', '/api/jira/notices/read', {'seq': seq});
+
+  @override
+  Future<void> jiraReadNotices(List<String> keys) async => _json('POST', '/api/jira/notices/read', {'keys': keys});
+
+  @override
+  Future<void> jiraHideNotices(List<String> keys) async => _json('POST', '/api/jira/notices/hide', {'keys': keys});
+
+  // ---- Jira 작업 공간 (DESIGN.md M6.5-J2). Jira 화면이 열려 있고 사용자가 고를 때만 부른다. ----
+  // 쓰기(전환·댓글)는 시간이 넘어도 다시 보내지 않는다. 부르는 쪽이 TimeoutException을 "결과 모름"으로 다룬다.
+
+  static String _site(String site) => '/api/jira/${_seg(site)}';
+
+  @override
+  Future<List<JiraSite>> jiraSites() async => JiraSite.parseList(await _json('GET', '/api/jira/sites'));
+
+  @override
+  Future<JiraFields> jiraFields(String site, {bool refresh = false}) async =>
+      JiraFields.parse(await _json('GET', '${_site(site)}/fields', null, refresh ? {'refresh': '1'} : null, _slow));
+
+  @override
+  Future<List<JiraFilter>> jiraFilters(String site) async =>
+      JiraFilter.parseList(await _json('GET', '${_site(site)}/filters', null, null, _slow));
+
+  @override
+  Future<JiraCounts> jiraCounts(String site) async =>
+      JiraCounts.parse(await _json('GET', '${_site(site)}/counts', null, null, _slow));
+
+  @override
+  Future<JiraSearchPage> jiraSearch(String site, String jql, {String? pageToken, int? max}) async => JiraSearchPage.parse(
+    await _json('POST', '${_site(site)}/search', {
+      'jql': jql,
+      'page_token': ?pageToken,
+      'max': ?max,
+    }, null, _slow),
+  );
+
+  @override
+  Future<List<JiraIssueRow>> jiraMentions(String site) async =>
+      JiraIssueRow.parseList(await _json('GET', '${_site(site)}/mentions', null, null, _slow));
+
+  @override
+  Future<JiraIssueDetail> jiraIssue(String site, String key) async =>
+      JiraIssueDetail.parse(await _json('GET', '${_site(site)}/issues/${_seg(key)}', null, null, _slow)) ??
+      (throw const FormatException('jira issue'));
+
+  @override
+  Future<List<JiraTransition>> jiraTransitions(String site, String key) async =>
+      JiraTransition.parseList(await _json('GET', '${_site(site)}/issues/${_seg(key)}/transitions', null, null, _slow));
+
+  @override
+  Future<void> jiraTransition(String site, String key, String transitionId) async =>
+      _json('POST', '${_site(site)}/issues/${_seg(key)}/transitions', {'id': transitionId}, null, _slow);
+
+  @override
+  Future<String> jiraComment(String site, String key, List<JiraCommentPart> parts) async {
+    final json = await _json('POST', '${_site(site)}/issues/${_seg(key)}/comments', {
+      'parts': [for (final p in parts) p.toJson()],
+    }, null, _slow);
+    return json is Map && json['id'] is String ? json['id'] as String : '';
+  }
+
+  @override
+  Future<List<JiraUser>> jiraUsers(String site, String issue, String q) async =>
+      JiraUser.parseList(await _json('GET', '${_site(site)}/users', null, {'issue': issue, 'q': q}, _slow));
 
   @override
   Future<JiraNotifySettings> jiraSettings() async =>

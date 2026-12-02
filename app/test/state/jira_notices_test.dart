@@ -31,6 +31,12 @@ class FakeJiraApi implements JiraApi {
     reads++;
     readSeqs.add(seq);
   }
+  final readKeys = <List<String>>[];
+  final hidden = <List<String>>[];
+  @override
+  Future<void> jiraReadNotices(List<String> keys) async => readKeys.add(keys);
+  @override
+  Future<void> jiraHideNotices(List<String> keys) async => hidden.add(keys);
   @override
   Future<JiraNotifySettings> jiraSettings() async => settings;
   @override
