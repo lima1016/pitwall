@@ -155,6 +155,10 @@ Future<List<ui.Image>> bakePetSvgs(
 const petBakeCacheEntries = 3;
 const petBakeCacheBudgetPixels = 2 * petBakeBudgetPixels;
 
+/// flutter_svg 전역 캐시(컴파일한 SVG 바이트) 상한. 기본 32MB는 층마다 넣은 바이트를 구운 뒤에도 들고 있다.
+/// 펫만 SVG를 쓰고 한 번 구우면 다시 읽지 않으므로 작게 둔다 (DESIGN.md 8.1 "펫" 메모리).
+const petSvgCacheBytes = 4 * 1024 * 1024;
+
 /// 구운 비트맵의 기준: 층인지, 그림(null = 내장), 크기, dpr.
 typedef _BakeKey = (bool, PetArt?, double, double);
 
@@ -277,6 +281,7 @@ class _PetFigureState extends State<PetFigure> {
   @override
   void initState() {
     super.initState();
+    if (svg.cache.maximumByteSize > petSvgCacheBytes) svg.cache.maximumByteSize = petSvgCacheBytes;
     _setLife(WidgetsBinding.instance.lifecycleState);
     _life = AppLifecycleListener(
       onStateChange: (s) {
