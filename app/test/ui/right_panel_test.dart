@@ -724,31 +724,87 @@ void main() {
 
   // M6.9 피드백 (DESIGN.md 13장 2026-12-01): worktree는 대시보드가 아니라 "전체 세션" 보드의 오른쪽 패널에서 본다.
   group('보드의 worktree 패널', () {
-    testWidgets('넓은 창의 보드에는 [worktree]만 있는 패널이 열리고, 프로젝트를 골라 그 worktree를 본다', (tester) async {
+    // 2026-12-02 (M6.1 "모든 프로젝트 보기"): 전체 세션이면 프로젝트 고르기 없이 모든 프로젝트를 묶어 보인다.
+    GitSummary trees(List<Worktree> ws) =>
+        GitSummary(branch: 'main', worktrees: ws, changedFiles: 0, recentCommits: const []);
+    final appTrees = trees(const [
+      Worktree(path: 'C:/git/app', branch: 'main'),
+      Worktree(path: 'C:/git/app-login', branch: 'feat/login'),
+    ]);
+    final webTrees = trees(const [
+      Worktree(path: 'C:/git/web', branch: 'main'),
+      Worktree(path: 'C:/git/web-x', branch: 'feat/x'),
+    ]);
+    Finder group(String id) => find.byKey(ValueKey('wt-group-$id'));
+
+    /// 프로젝트마다 다른 worktree를 주고 [새로고침]으로 다시 읽는다.
+    Future<void> perProject(WidgetTester tester, FakeController c, {GitSummary? web}) async {
+      c.onGit = (id) async => id == 'p1' ? appTrees : (web ?? webTrees);
+      await tester.tap(find.byKey(const ValueKey('right-panel-refresh')));
+      await settle(tester);
+    }
+
+    testWidgets('전체 세션: 프로젝트 고르기 없이 모든 프로젝트의 worktree를 프로젝트별로 보인다', (tester) async {
       final c = await pumpWithGit(tester, sessions: [session('a1')], keepBoardGit: true);
       expect(c.focused, isNull);
       expect(panel, findsOneWidget);
       expect(find.byKey(const ValueKey('right-panel-tab-files-option')), findsNothing, reason: '세션이 없어 [파일] 탭은 없다');
-      final picker = find.byKey(const ValueKey('right-panel-project'));
-      expect(find.descendant(of: picker, matching: find.text('app')), findsOneWidget);
+      expect(find.byKey(const ValueKey('right-panel-project')), findsNothing, reason: '프로젝트 고르기는 없다');
+      expect(c.gitCalls.toSet(), {'p1', 'p2'});
+      await perProject(tester, c);
+      expect(group('p1'), findsOneWidget);
+      expect(group('p2'), findsOneWidget);
       expect(card('C:/git/app-login'), findsOneWidget);
-      expect(c.gitCalls, ['p1']);
-
-      await tester.tap(picker);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('web').last);
-      await tester.pumpAndSettle();
-      expect(c.gitCalls, ['p1', 'p2']);
-      expect(find.descendant(of: picker, matching: find.text('web')), findsOneWidget);
+      expect(card('C:/git/web-x'), findsOneWidget);
+      expect(card('C:/git/web'), findsNothing, reason: '메인 폴더 카드는 없다');
     });
 
-    testWidgets('사이드바에서 프로젝트를 고르면 그 프로젝트가 먼저 보인다', (tester) async {
+    testWidgets('메인 폴더 말고 worktree가 없는 프로젝트는 묶음이 없다', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('a1')]);
+      await perProject(tester, c, web: trees(const [Worktree(path: 'C:/git/web', branch: 'main')]));
+      expect(group('p1'), findsOneWidget);
+      expect(group('p2'), findsNothing);
+      expect(find.byKey(const ValueKey('wt-empty')), findsNothing);
+    });
+
+    testWidgets('묶음 머리줄을 누르면 접고 다시 누르면 편다', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('a1')]);
+      await perProject(tester, c);
+      await tester.tap(group('p1'));
+      await settle(tester);
+      expect(card('C:/git/app-login'), findsNothing);
+      expect(card('C:/git/web-x'), findsOneWidget);
+      await tester.tap(group('p1'));
+      await settle(tester);
+      expect(card('C:/git/app-login'), findsOneWidget);
+    });
+
+    testWidgets('[모두 정리]는 모든 프로젝트 합계이고 프로젝트·경로마다 차례로 부른다', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('a1')]);
+      c.onCleanable = (id) async => id == 'p1' ? ['C:/git/app-login'] : ['C:/git/web-x'];
+      c.onRemove = (_) async => const WorktreeRemoved(branch: 'b', branchDeleted: true);
+      await perProject(tester, c);
+      expect(find.text(ko.rpCleanableCount(2)), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('wt-cleanup-all')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining(ko.rpCleanupAllConfirm(2)), findsOneWidget);
+      expect(find.textContaining('C:/git/web-x'), findsWidgets, reason: '확인 창에 경로');
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pumpAndSettle();
+      expect(c.worktreeOps, [('remove', 'C:/git/app-login'), ('remove', 'C:/git/web-x')]);
+      expect(c.removeProjects, ['p1', 'p2']);
+      expect(find.textContaining(ko.rpCleanedAll(2)), findsOneWidget);
+    });
+
+    testWidgets('사이드바에서 프로젝트를 고르면 그 프로젝트만 보인다', (tester) async {
       final c = await pumpWithGit(tester, sessions: [session('a1'), session('b1', project: 'p2')], keepBoardGit: true);
       c.setFilter(const ProjectFilter('p2'));
       await settle(tester);
-      expect(find.descendant(of: find.byKey(const ValueKey('right-panel-project')), matching: find.text('web')),
-          findsOneWidget);
+      await perProject(tester, c);
       expect(c.gitCalls.last, 'p2');
+      expect(card('C:/git/web-x'), findsOneWidget);
+      expect(card('C:/git/app-login'), findsNothing);
+      expect(group('p2'), findsNothing, reason: '프로젝트 하나면 묶음 머리줄 없이 예전 모양');
     });
 
     testWidgets('접으면 줄만 남고, 줄을 누르면 다시 편다', (tester) async {

@@ -155,7 +155,6 @@ abstract class Strings {
 
   /// 오른쪽 worktree 패널의 합치기·정리 (DESIGN.md M6.1 "worktree 동작").
   String get rpCleanup;
-  String get rpPickProject;
   String get rpSessionOpen;
   String get rpSessionDelete;
   String get rpSessionDeleteObserved;
