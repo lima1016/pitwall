@@ -1,5 +1,7 @@
 // 펫 그림과 움직임 (DESIGN.md 8.1 "펫 (앱)" 그림·CPU·움직이는 SVG).
-// 상태 움직임은 AnimationController 하나, SVG 자체 애니메이션(CSS 부분 집합)은 시계 Ticker 하나.
+// 상태 움직임과 SVG 자체 애니메이션(CSS 부분 집합)은 끊어 그리는 시계 하나를 같이 쓴다: vsync(60fps)가 아니라
+// Timer로 정해진 간격(초당 8장, 움직이는 SVG 없는 idle은 2장)에만 한 장을 그린다(Orca처럼. Windows Flutter는
+// 프레임마다 창 전체를 다시 그린다, DESIGN.md 8.1 "펫" 프레임). 위치는 프레임 시각(실제 경과 시간)으로 계산한다.
 // 창이 숨겨지거나 최소화(hidden/paused/detached)면 둘 다 멈춘다. 포커스만 잃은 inactive에서는 3초까지만
 // 움직인다(Windows는 옆 창을 보기만 해도 inactive이고, 다른 창에 가려져도 hidden을 알리지 않는다).
 // resumed나 펫 상태가 바뀌면 바로 다시 움직인다. 시스템이 애니메이션 줄이기를 켰으면 원래 그림 한 장으로 정지.
@@ -45,6 +47,15 @@ Widget petPicture(String? svg, double size) {
     errorBuilder: (_, _, _) => builtinPetPicture(size),
   );
 }
+
+/// 펫을 한 장씩 그리는 간격 (DESIGN.md 8.1 "펫" 프레임). 움직이는 SVG가 있거나 idle이 아니면 초당 8장
+/// (Orca 스프라이트 기본 fps), 움직이는 SVG 없는 idle은 초당 2장(Orca idle 프레임은 한 장에 0.66~1.9초).
+Duration petFrameInterval(PetMood mood, {required bool animatedSvg}) =>
+    animatedSvg || mood != PetMood.idle ? const Duration(milliseconds: 125) : const Duration(milliseconds: 500);
+
+/// 지금 돌고 있는 펫 시계 수. 테스트가 "멈췄다(프레임을 요청하지 않는다)"를 확인하는 데 쓴다.
+@visibleForTesting
+int debugPetClocksRunning = 0;
 
 Duration petPeriod(PetMood mood) => switch (mood) {
   PetMood.working => const Duration(milliseconds: 1200),
@@ -167,14 +178,23 @@ bool _visible(AppLifecycleState? s) =>
 /// 창 전체를 계속 다시 그리지 않게 짧게 둔다(docs/perf/2026-12-02).
 const petInactiveGrace = Duration(seconds: 3);
 
-class _PetFigureState extends State<PetFigure> with TickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(vsync: this, duration: petPeriod(widget.mood));
+class _PetFigureState extends State<PetFigure> {
   late final AppLifecycleListener _life;
 
-  /// SVG 자체 애니메이션 시계(초). 멈춘 동안은 흐르지 않는다.
-  late final Ticker _ticker = createTicker(_tick);
+  /// 펫 시계(초): 움직인 시간의 합. 멈춘 동안은 흐르지 않는다. 그린 장마다 한 번 바뀐다.
   final _clock = ValueNotifier<double>(0);
-  double _clockBase = 0;
+
+  /// 지금 상태 움직임이 시작된 시계 값, SVG 애니메이션 0초인 시계 값.
+  double _moodStart = 0;
+  double _svgStart = 0;
+
+  /// 도는 중이면 다음 장을 깨울 Timer와, 깨운 뒤 그 프레임 시각을 받을 콜백 id.
+  bool _running = false;
+  Timer? _timer;
+  int? _frameCallback;
+
+  /// 이번에 돌기 시작한 프레임 시각에서 그때의 시계 값을 뺀 것. 시계 = 프레임 시각 − 이 값.
+  Duration? _origin;
 
   bool _active = true;
   bool _reduce = false;
@@ -299,69 +319,124 @@ class _PetFigureState extends State<PetFigure> with TickerProviderStateMixin {
   @override
   void didUpdateWidget(PetFigure old) {
     super.didUpdateWidget(old);
-    if (old.art != widget.art) {
-      _stopClock();
-      _clockBase = 0;
-      _clock.value = 0;
-    }
+    if (old.art != widget.art) _svgStart = _clock.value; // 새 그림의 애니메이션은 0초부터
     final moodChanged = old.mood != widget.mood;
     if (moodChanged && _life0 == AppLifecycleState.inactive) {
-      // inactive로 멈춰 있어도 상태가 바뀌면 바로 움직이고, 다시 10초를 센다.
+      // inactive로 멈춰 있어도 상태가 바뀌면 바로 움직이고, 다시 3초를 센다.
       _active = true;
       _armInactive(restart: true);
     }
     _sync(restart: moodChanged);
   }
 
-  void _tick(Duration elapsed) => _clock.value = _clockBase + elapsed.inMicroseconds / 1e6;
+  /// 상태 움직임 진행도(0~1). done은 1에서 멈춘다. 애니메이션 줄이기면 0.
+  double get _poseT {
+    if (_reduce) return 0;
+    final p = petPeriod(widget.mood).inMicroseconds / 1e6;
+    final e = math.max(0.0, _clock.value - _moodStart) / p;
+    return widget.mood == PetMood.done ? math.min(1.0, e) : e - e.floorToDouble();
+  }
 
-  void _stopClock() {
-    if (!_ticker.isActive) return;
-    _ticker.stop();
-    _clockBase = _clock.value;
+  /// done 한 번 뛰기가 끝났는가.
+  bool get _doneFinished =>
+      widget.mood == PetMood.done && _clock.value - _moodStart >= petPeriod(widget.mood).inMicroseconds / 1e6;
+
+  /// 지금 움직여야 하는가: 보이고, 애니메이션 줄이기가 아니고, SVG가 움직이거나 상태 움직임이 끝나지 않았다.
+  bool get _shouldRun => _active && !_reduce && (_layered || !_doneFinished);
+
+  /// 지금 프레임을 그리는 중이면 그 프레임 시각. 아니면 null(생명 주기 알림 등 프레임 밖).
+  static Duration? get _frameStamp {
+    final b = SchedulerBinding.instance;
+    return b.schedulerPhase == SchedulerPhase.idle ? null : b.currentFrameTimeStamp;
+  }
+
+  /// 시계의 지금 값(초). 돌고 있고 프레임 안이면 그 프레임 시각까지, 아니면 마지막으로 그린 장의 값.
+  double get _clockNow {
+    final origin = _origin, stamp = _frameStamp;
+    if (!_running || origin == null || stamp == null) return _clock.value;
+    return (stamp - origin).inMicroseconds / 1e6;
   }
 
   void _sync({required bool restart}) {
-    if (_layered && _active) {
-      if (!_ticker.isActive) _ticker.start();
+    if (restart) _moodStart = _clockNow;
+    if (_shouldRun) {
+      _start();
     } else {
-      _stopClock();
+      _stop();
     }
+  }
 
-    _c.duration = petPeriod(widget.mood);
-    if (_reduce) {
-      _c.stop();
-      _c.value = 0;
+  void _start() {
+    if (_running) return;
+    _running = true;
+    debugPetClocksRunning++;
+    // 시계는 멈춘 동안 흐르지 않는다: 지금 시각을 지금 시계 값에 맞춘다. 프레임 안(위젯을 만들거나 상태가
+    // 바뀐 빌드)이면 그 프레임 시각, 프레임 밖(창이 다시 보임)이면 다음 프레임 시각에 맞춘다.
+    final stamp = _frameStamp;
+    if (stamp == null) {
+      _origin = null;
+      _requestFrame();
+    } else {
+      _origin = stamp - Duration(microseconds: (_clock.value * 1e6).round());
+      _scheduleNext();
+    }
+  }
+
+  void _stop() {
+    if (!_running) return;
+    _running = false;
+    debugPetClocksRunning--;
+    _timer?.cancel();
+    _timer = null;
+    final id = _frameCallback;
+    if (id != null) SchedulerBinding.instance.cancelFrameCallbackWithId(id);
+    _frameCallback = null;
+    _origin = null;
+  }
+
+  /// 다음 프레임 하나를 요청하고 그 프레임 시각으로 시계를 옮긴다.
+  void _requestFrame() {
+    if (!_running || _frameCallback != null) return;
+    _timer?.cancel();
+    _timer = null;
+    _frameCallback = SchedulerBinding.instance.scheduleFrameCallback(_onFrame);
+  }
+
+  void _onFrame(Duration stamp) {
+    _frameCallback = null;
+    if (!_running || _disposed) return;
+    final origin = _origin ??= stamp - Duration(microseconds: (_clock.value * 1e6).round());
+    _clock.value = (stamp - origin).inMicroseconds / 1e6;
+    if (!_shouldRun) {
+      _stop(); // done 한 번 뛰기가 끝났다
       return;
     }
-    if (!_active) {
-      _c.stop();
-      return;
-    }
-    if (widget.mood == PetMood.done) {
-      // 한 번 뛰고 멈춘다. 멈춘 사이 창이 다시 보여도 남은 만큼만.
-      if (restart) {
-        _c.forward(from: 0);
-      } else if (!_c.isAnimating && !_c.isCompleted) {
-        _c.forward();
-      }
-      return;
-    }
-    if (restart || !_c.isAnimating) _c.repeat();
+    _scheduleNext();
+  }
+
+  /// 다음 장은 시계가 간격의 배수가 되는 때. 늦게 깨어나도 늦음이 쌓이지 않는다.
+  void _scheduleNext() {
+    final step = petFrameInterval(widget.mood, animatedSvg: _layered).inMicroseconds;
+    final now = (_clockNow * 1e6).round();
+    _timer?.cancel();
+    final wait = step - now % step;
+    _timer = Timer(Duration(microseconds: math.max(1000, wait)), () {
+      _timer = null;
+      _requestFrame();
+    });
   }
 
   @override
   void dispose() {
     _disposed = true;
+    _stop();
     for (final l in _cache.values) {
       _disposeAll(l);
     }
     _cache.clear();
     _inactiveTimer?.cancel();
     _life.dispose();
-    _ticker.dispose();
     _clock.dispose();
-    _c.dispose();
     super.dispose();
   }
 
@@ -424,9 +499,9 @@ class _PetFigureState extends State<PetFigure> with TickerProviderStateMixin {
             ),
           Positioned.fill(
             child: AnimatedBuilder(
-              animation: Listenable.merge([_c, _clock]),
+              animation: _clock,
               builder: (context, _) {
-                final pose = petPose(widget.mood, _c.value, size: size, damped: layered);
+                final pose = petPose(widget.mood, _poseT, size: size, damped: layered);
                 final alpha = imaged ? pose.opacity : 1.0;
                 final Widget body;
                 if (!layered && imaged) {
@@ -437,7 +512,7 @@ class _PetFigureState extends State<PetFigure> with TickerProviderStateMixin {
                 } else if (still != null) {
                   body = still;
                 } else {
-                  final t = _clock.value;
+                  final t = _clock.value - _svgStart;
                   body = Stack(
                     children: [
                       for (var i = 0; i < layers.length; i++)
