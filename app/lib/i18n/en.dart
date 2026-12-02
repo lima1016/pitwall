@@ -1022,14 +1022,21 @@ class EnStrings extends Strings {
   @override
   String updatePill(String tag) => 'Update to $tag';
   @override
-  final updatePillTip = 'Install the new version';
+  final updatePillTip = 'Download the new version';
   @override
   final updateConfirmTitle = 'Update';
   @override
-  String updateConfirmBody(String tag) =>
-      'pitwall will download and verify $tag, then close and swap it in. pitwall starts again when it finishes.';
+  String updateConfirmBody(String tag) => 'pitwall will close and switch to $tag. pitwall starts again when it finishes.';
   @override
   String updateSessionsEnd(int n) => _plural(n, '1 running session will end', '$n running sessions will end');
+  @override
+  String updateReady(String tag) => '$tag is downloaded. Restart to apply it';
+  @override
+  final updateReadyZip = 'The zip is ready. Restart to apply it';
+  @override
+  final updateApply = 'Restart to update';
+  @override
+  final updateApplyTip = 'Restart pitwall to switch to the new version';
   @override
   String updateDownloading(int percent) => 'Downloading… $percent%';
   @override
@@ -1058,8 +1065,8 @@ class EnStrings extends Strings {
   final updateZipFilter = 'pitwall zip';
   @override
   String updateZipConfirmBody(String name, {required bool verified}) => verified
-      ? 'pitwall will install from $name, then close, swap it in and start again.'
-      : 'pitwall will install from $name, then close, swap it in and start again. There is no .sha256 file next to it, so its contents are not verified.';
+      ? 'pitwall will close, switch to the version in $name, and start again.'
+      : 'pitwall will close, switch to the version in $name, and start again. There is no .sha256 file next to it, so its contents were not verified.';
   @override
   String updateDone(String tag) => 'Updated to $tag';
   @override

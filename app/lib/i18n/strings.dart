@@ -570,6 +570,11 @@ abstract class Strings {
   String get updateConfirmTitle;
   String updateConfirmBody(String tag);
   String updateSessionsEnd(int n);
+  // 준비와 적용 나누기 (DESIGN.md M6.8)
+  String updateReady(String tag);
+  String get updateReadyZip;
+  String get updateApply;
+  String get updateApplyTip;
   // 업데이트 준비·zip 설치·지난 결과 (DESIGN.md M6.8)
   String updateDownloading(int percent);
   String get updatePreparing;

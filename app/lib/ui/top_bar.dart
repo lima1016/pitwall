@@ -68,7 +68,7 @@ class AppTopBar extends StatelessWidget {
     final settings = onOpenSettings;
     final toggle = onToggleSidebar;
     final u = update;
-    final newVersion = u != null && u.canInstall ? u.available : null;
+    final pill = u != null && u.canInstall ? _UpdatePillModel.of(context, u, controller) : null;
     return TitleBar(
       chrome: chrome,
       compactBrand: width < compactBelow,
@@ -92,7 +92,7 @@ class AppTopBar extends StatelessWidget {
                   context,
                   settings: settings != null,
                   counts: live ? counts : null,
-                  update: newVersion == null ? null : L.updatePill(newVersion.tag),
+                  update: pill?.label,
                 ),
               ).compact;
               return Row(
@@ -132,13 +132,9 @@ class AppTopBar extends StatelessWidget {
                           compact: compact,
                         ),
                       ],
-                      if (newVersion != null) ...[
+                      if (pill != null) ...[
                         if (live) const SizedBox(width: 6),
-                        _UpdatePill(
-                          label: L.updatePill(newVersion.tag),
-                          compact: compact,
-                          onPressed: () => confirmUpdate(context, u!, controller),
-                        ),
+                        _UpdatePill(label: pill.label, tooltip: pill.tooltip, compact: compact, onPressed: pill.onPressed),
                       ],
                       const SizedBox(width: 4),
                       if (settings != null)
@@ -536,11 +532,34 @@ class _TopBarIconButtonState extends State<TopBarIconButton> {
 }
 
 /// 새 버전 알림 알약 (DESIGN.md M6.6 "화면"): `brand` 바탕. 누르면 업데이트 확인창. 좁으면 아이콘만.
-class _UpdatePill extends StatefulWidget {
-  const _UpdatePill({required this.label, required this.compact, required this.onPressed});
+/// 업데이트 알약 내용 (DESIGN.md M6.8 "준비와 적용 나누기"): 새 버전 있음 = 내려받기, 준비 중 = 진행(눌러도 아무것도
+/// 안 함), 준비됨 = [다시 시작해서 업데이트](적용 확인창). 그 밖에는 알약이 없다.
+class _UpdatePillModel {
+  const _UpdatePillModel(this.label, this.tooltip, this.onPressed);
   final String label;
+  final String tooltip;
+  final VoidCallback? onPressed;
+
+  static _UpdatePillModel? of(BuildContext context, UpdateController u, BoardController controller) {
+    if (u.staged != null) return _UpdatePillModel(L.updateApply, L.updateApplyTip, () => confirmApply(context, u, controller));
+    if (u.phase == UpdatePhase.preparing) {
+      final p = u.progress;
+      return _UpdatePillModel(p == null ? L.updatePreparing : L.updateDownloading((p * 100).round()), L.updatePillTip, null);
+    }
+    final v = u.available;
+    if (v != null) return _UpdatePillModel(L.updatePill(v.tag), L.updatePillTip, () => startUpdate(context, u));
+    return null;
+  }
+}
+
+class _UpdatePill extends StatefulWidget {
+  const _UpdatePill({required this.label, required this.tooltip, required this.compact, required this.onPressed});
+  final String label;
+  final String tooltip;
   final bool compact;
-  final VoidCallback onPressed;
+
+  /// null이면 내려받는 중이라 눌러도 아무것도 하지 않는다.
+  final VoidCallback? onPressed;
 
   static final style = F.text(size: 12, weight: 590);
 
@@ -557,13 +576,15 @@ class _UpdatePillState extends State<_UpdatePill> {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
+    final enabled = widget.onPressed != null;
     return Tooltip(
-      message: L.updatePillTip,
+      message: widget.tooltip,
       child: Semantics(
         button: true,
+        enabled: enabled,
         label: widget.label,
         child: MouseRegion(
-          cursor: SystemMouseCursors.click,
+          cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
           onEnter: (_) => setState(() => _hover = true),
           onExit: (_) => setState(() => _hover = false),
           child: GestureDetector(
@@ -573,7 +594,7 @@ class _UpdatePillState extends State<_UpdatePill> {
               height: 26,
               padding: EdgeInsets.symmetric(horizontal: widget.compact ? 7 : 10),
               decoration: BoxDecoration(
-                color: _hover ? p.accentHover : p.brand,
+                color: _hover && enabled ? p.accentHover : p.brand,
                 borderRadius: BorderRadius.circular(R.pill),
               ),
               child: Row(
