@@ -147,6 +147,62 @@ String _status(JiraChips c) {
   return cats ?? names!;
 }
 
+// ---- 빠른 보기 칩·멈춤 조건 (M6.5-J3, spec 2026-12-02-jira-easy §4·§5) ----
+
+/// 빠른 보기 칩. 켠 칩의 JQL 조각이 목록 JQL에 AND로 붙는다. 순서는 화면 순서이자 JQL 순서.
+enum JiraQuick {
+  overdue('duedate < now() AND statusCategory != Done'),
+  stale('statusCategory = "In Progress" AND updated < -14d'),
+  sprint('sprint in openSprints()'),
+
+  /// 멈춤 조건은 사이트마다 다르다 ([stalledClause]).
+  stalled(null),
+  unassigned('assignee is EMPTY'),
+  recent('issuekey in issueHistory()');
+
+  const JiraQuick(this._clause);
+  final String? _clause;
+
+  /// 이 칩의 JQL 조각. 멈춘 이슈 칩은 [stalled]를 쓰고, 없으면 null(칩을 쓸 수 없다).
+  String? clause({String? stalled}) => this == JiraQuick.stalled ? stalled : _clause;
+}
+
+final _flagField = RegExp(r'^customfield_(\d+)$');
+final _numericId = RegExp(r'^\d+$');
+
+/// 멈춤 조건: 플래그 필드(`customfield_N` → `cf[N] is not EMPTY`) OR 고른 상태(`status in (id, …)`).
+/// 둘 다 없으면 null. 둘이면 다른 조건과 AND로 묶일 수 있게 괄호로 싼다. 숫자가 아닌 id는 버린다.
+String? stalledClause(String? flagFieldId, Iterable<String> statusIds) {
+  final flag = _flagField.firstMatch(flagFieldId ?? '')?.group(1);
+  final ids = [
+    for (final id in statusIds)
+      if (_numericId.hasMatch(id)) id,
+  ];
+  final parts = [
+    if (flag != null) 'cf[$flag] is not EMPTY',
+    if (ids.isNotEmpty) 'status in (${ids.join(', ')})',
+  ];
+  return switch (parts) {
+    [] => null,
+    [final one] => one,
+    _ => '(${parts.join(' OR ')})',
+  };
+}
+
+/// 켠 빠른 보기 칩을 [jql]에 AND로 붙인다. 정렬은 맨 뒤에 그대로 둔다.
+String withQuick(String jql, Set<JiraQuick> quick, {String? stalled}) {
+  final frags = [
+    for (final q in JiraQuick.values)
+      if (quick.contains(q)) ?q.clause(stalled: stalled),
+  ];
+  if (frags.isEmpty) return jql;
+  final m = RegExp(r'(^|\s+)ORDER\s+BY\s+.*$', caseSensitive: false, dotAll: true).firstMatch(jql);
+  final order = m?.group(0)?.trim();
+  final core = (m == null ? jql : jql.substring(0, m.start)).trim();
+  final parts = [if (core.isNotEmpty) _wrap(core), ...frags];
+  return [parts.join(' AND '), ?order].join(' ');
+}
+
 /// pitwall에 저장한 보기 (`app_settings.json` `jira_views`, 최대 30). Jira에는 쓰지 않는다.
 class JiraSavedView {
   const JiraSavedView({required this.siteId, required this.name, required this.jql});
