@@ -474,4 +474,15 @@ void main() {
       expect(petBakePixels(0.1, 1, 1), 1, reason: '최소 1픽셀');
     });
   });
+
+  testWidgets('펫 위젯이 생기면 flutter_svg 전역 캐시를 petSvgCacheBytes로 줄인다 (구운 뒤 컴파일 바이트를 오래 들고 있지 않게)', (
+    tester,
+  ) async {
+    final before = svg.cache.maximumByteSize;
+    addTearDown(() => svg.cache.maximumByteSize = before);
+    svg.cache.maximumByteSize = 32 * 1024 * 1024;
+    await pumpFigure(tester);
+    expect(svg.cache.maximumByteSize, petSvgCacheBytes);
+    expect(petSvgCacheBytes, lessThanOrEqualTo(4 * 1024 * 1024));
+  });
 }
