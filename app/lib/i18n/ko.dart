@@ -1282,6 +1282,10 @@ class KoStrings extends Strings {
   @override
   final updateNotFinishedOther = '이전 버전을 그대로 씁니다. 다시 시도하거나 zip 파일로 설치할 수 있습니다';
   @override
+  final updateNotFinishedSwap = '새 버전 파일을 다른 프로그램(보안 검사 등)이 쓰고 있어 바꾸지 못했습니다. 이전 버전을 그대로 씁니다. 다시 시도하거나 zip 파일로 설치하세요';
+  @override
+  String updateNotFinishedHolders(String names) => '아직 떠 있던 프로그램: $names';
+  @override
   String connLive(String address) => '실시간 · $address';
   @override
   final boardAllTitle = '전체 세션';

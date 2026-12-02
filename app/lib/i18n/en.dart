@@ -1312,6 +1312,11 @@ class EnStrings extends Strings {
   @override
   final updateNotFinishedOther = 'The previous version is still in use. Try again, or install from a zip file';
   @override
+  final updateNotFinishedSwap =
+      'Another program (such as a security scan) was using the new files. The previous version is still in use. Try again, or install from a zip file';
+  @override
+  String updateNotFinishedHolders(String names) => 'Still running: $names';
+  @override
   String connLive(String address) => 'Live · $address';
   @override
   final boardAllTitle = 'All projects';
