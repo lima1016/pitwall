@@ -26,6 +26,9 @@ flutter:
   uses-material-design: true
   assets:
     - assets/pets/default.svg
+    - assets/pets/default-working.svg
+    - assets/pets/default-waiting.svg
+    - assets/pets/default-done.svg
   # 글꼴 (SIL OFL, 라이선스는 같은 폴더의 *-OFL.txt). DESIGN.md 8.1 "M6.0 UI 개편".
   fonts:
     - family: Pretendard
