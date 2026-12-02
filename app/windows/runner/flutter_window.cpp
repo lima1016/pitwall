@@ -29,6 +29,8 @@ bool FlutterWindow::OnCreate() {
       flutter_controller_->engine()->messenger(), GetHandle());
   desktop_->ApplyFrame();
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
+  // 파일 끌어다 놓기는 마우스 아래 Flutter 화면 창이 받아야 한다 (DESIGN.md M6.6).
+  desktop_->AcceptDropsOn(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
