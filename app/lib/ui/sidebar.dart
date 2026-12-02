@@ -211,33 +211,23 @@ class _SidebarState extends State<Sidebar> {
         ids: ids,
         index: index,
       );
-      final group = Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (!first)
-            Container(
-              key: ValueKey('project-divider-${pr.id}'),
-              height: 1,
-              margin: const EdgeInsets.fromLTRB(S.s2, 4, S.s2, 4),
-              color: p.lineSoft,
-            ),
-          body,
-        ],
-      );
-      // 끄는 줄: 놓일 자리(to)에서 포인터를 따라 남은 만큼 옮겨 그리고, 바탕을 깔아 들려 있게 보인다.
-      // 위젯 구조는 끌기 전후로 같게 둔다(바뀌면 줄의 끌기 제스처가 끊긴다). 끄는 줄만 값이 바뀐다.
+      // 끄는 줄은 놓일 자리(to)에서 포인터를 따라 남은 만큼 옮겨 그린다. 구분선은 자리(slot)에 붙어 제자리에 있고,
+      // 바탕색도 바꾸지 않는다 (2026-12-02 사용자 피드백). 위젯 구조는 끌기 전후로 같게 둔다(바뀌면 끌기 제스처가 끊긴다).
       final dragging = drag != null && drag.id == pr.id;
       return KeyedSubtree(
         key: ValueKey('tree-${pr.id}'),
-        child: Transform.translate(
-          offset: Offset(0, dragging ? drag.residual : 0),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: dragging ? p.surface : const Color(0x00000000),
-              borderRadius: BorderRadius.circular(R.sm),
-            ),
-            child: group,
-          ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (!first)
+              Container(
+                key: ValueKey('project-divider-${pr.id}'),
+                height: 1,
+                margin: const EdgeInsets.fromLTRB(S.s2, 4, S.s2, 4),
+                color: p.lineSoft,
+              ),
+            Transform.translate(offset: Offset(0, dragging ? drag.residual : 0), child: body),
+          ],
         ),
       );
     }

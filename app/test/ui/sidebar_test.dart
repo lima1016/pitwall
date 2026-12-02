@@ -370,6 +370,29 @@ void main() {
       expect(tree.ordered(['p1', 'p2'], (s) => s), ['p2', 'p1']);
     });
 
+    // 2026-12-02 사용자 피드백 "왜 색깔이 바뀌고 왜 위에 구분선도 같이 움직여?": 줄만 따라오고 구분선은 제자리, 바탕색은 그대로.
+    testWidgets('끄는 동안 줄만 포인터를 따라오고 그 위 구분선은 제자리, 줄 바탕색도 바뀌지 않는다', (tester) async {
+      await pumpSidebar(tester);
+      final divider = find.byKey(const ValueKey('project-divider-p2'));
+      final dividerY = tester.getTopLeft(divider).dy;
+      final rowY = y(tester, 'p2');
+      final drag = await tester.startGesture(tester.getCenter(find.text('web')), kind: PointerDeviceKind.mouse);
+      await tester.pump(const Duration(milliseconds: 50));
+      for (var i = 0; i < 4; i++) {
+        await drag.moveBy(const Offset(0, -4));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(y(tester, 'p2'), lessThan(rowY - 4), reason: '줄은 따라온다');
+      expect(tester.getTopLeft(divider).dy, dividerY, reason: '구분선은 제자리');
+      final painted = tester
+          .widgetList<DecoratedBox>(find.ancestor(of: row('p2'), matching: find.byType(DecoratedBox)))
+          .map((d) => (d.decoration as BoxDecoration?)?.color)
+          .where((c) => c == Palette.dark.surface);
+      expect(painted, isEmpty, reason: '끄는 줄에 바탕색을 깔지 않는다');
+      await drag.up();
+      await tester.pumpAndSettle();
+    });
+
     testWidgets('조금만 끌다 놓으면 순서는 그대로, 펼침도 그대로', (tester) async {
       final tree = SidebarTree(SettingsStore(null));
       addTearDown(tree.dispose);
