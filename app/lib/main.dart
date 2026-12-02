@@ -36,7 +36,9 @@ void main() {
   // 화면 언어를 가장 먼저 정한다 (DESIGN.md 8.1 "언어"). 아래 컨트롤러들이 만드는 문구도 이 언어를 쓴다.
   final language = LanguageController(settings);
   final supervisor = ServerSupervisor(settings: settings);
-  final controller = BoardController(ensureServer: supervisor.ensure)..start();
+  final controller = BoardController(ensureServer: supervisor.ensure)
+    ..jiraViews = settings
+    ..start();
   final theme = ThemeController(settings);
   // 사이드바 트리 펼침 상태는 같은 설정 파일에 저장한다 (DESIGN.md 8.1 "사이드바 트리와 프로젝트 = 터미널").
   final tree = SidebarTree(settings);

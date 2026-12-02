@@ -18,7 +18,7 @@ import '../theme/tokens.dart';
 import 'common.dart';
 import 'context_chip.dart';
 import 'files_tab.dart';
-import 'jira_view.dart';
+import 'jira/jira_session_tab.dart';
 import 'dialog_kit.dart' show showConfirm;
 import 'new_session_dialog.dart';
 import 'stop_confirm.dart';
@@ -374,11 +374,16 @@ class _RightPanelState extends State<RightPanel> {
               children: tickOnlyVisible(tab, keyPrefix: 'rp-tab-ticker', [
                 _filesOpened || (!_onWorktrees && !_onJira) ? _files(context, pr) : const SizedBox.shrink(),
                 _onWorktrees ? _body(context, pr) : const SizedBox.shrink(),
-                // 보일 때만 만든다: 목록이 그려지면 모두 읽음 (패널이 접혀 있으면 이 위젯 자체가 없다).
+                // 보일 때만 만든다: 펼칠 때·세션을 바꿀 때 한 번 받는다 (패널이 접혀 있으면 이 위젯 자체가 없다, M6.5-J2).
                 _onJira
-                    ? Padding(
-                        padding: const EdgeInsets.all(S.s2),
-                        child: JiraNoticeList(jira: c.jira, dense: true),
+                    ? JiraSessionTab(
+                        api: c.jiraWorkspaceApi,
+                        jira: c.jira,
+                        branch: widget.session?.branch,
+                        onOpen: (req) {
+                          c.jira.requestOpen(req);
+                          c.setView(AppView.jira);
+                        },
                       )
                     : const SizedBox.shrink(),
               ]),

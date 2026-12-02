@@ -15,6 +15,7 @@ import 'package:flutter/foundation.dart';
 import '../api/client.dart';
 import '../api/file_types.dart';
 import '../api/hooks_types.dart';
+import '../api/jira_types.dart' show JiraWorkspaceApi;
 import '../api/launch_types.dart';
 import '../api/project_types.dart' show GitSummary, WorktreeRemoved;
 import '../api/pty.dart';
@@ -24,6 +25,7 @@ import '../api/types.dart';
 import '../i18n/strings.dart';
 import 'board_state.dart';
 import 'jira_notices.dart';
+import 'jira_workspace.dart' show JiraViewsStore;
 import 'file_tree.dart' show mentionText;
 import 'focus_nav.dart';
 import 'launch_form.dart' show defaultBranch;
@@ -80,6 +82,16 @@ class BoardController extends ChangeNotifier {
   late final jira = JiraNotices()..addListener(_onJira);
 
   bool _hadJira = false;
+
+  /// Jira 작업 공간의 저장한 보기 (`app_settings.json` `jira_views`). 없으면(테스트) 저장하지 않는다.
+  JiraViewsStore? jiraViews;
+
+  /// Jira 작업 공간 호출을 테스트에서 바꿔 끼운다.
+  @visibleForTesting
+  JiraWorkspaceApi? jiraWorkspaceApiOverride;
+
+  /// Jira 작업 공간 호출 (M6.5-J2). 연결되어 있지 않으면 null.
+  JiraWorkspaceApi? get jiraWorkspaceApi => jiraWorkspaceApiOverride ?? api;
 
   /// Jira 계정이 생기거나 없어질 때만 셸(상단 바 버튼·오른쪽 탭)을 다시 그린다. 알림 수는 각 위젯이 직접 듣는다.
   void _onJira() {

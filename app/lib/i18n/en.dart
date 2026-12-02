@@ -963,6 +963,213 @@ class EnStrings extends Strings {
   String jiraToastMentioned(String key) => "Jira · $key mentioned you";
   @override
   String jiraToastMany(int n) => "Jira · $n new notifications";
+  // Jira 작업 공간 (DESIGN.md M6.5-J2)
+  @override
+  final jiraThisIssue = "This session's issue";
+  @override
+  String jiraUnreadN(int n) => "Unread $n";
+  @override
+  final jiraMyInProgress = 'Assigned to me · In progress';
+  @override
+  final jiraSeeAll = 'Open the full view →';
+  @override
+  String jiraCommentsLine(int n, String who, String ago) => "$n comments · $who $ago";
+  // Jira 작업 공간 (DESIGN.md M6.5-J2)
+  @override
+  final jiraNoticeAll = 'All';
+  @override
+  final jiraNoticeAssigned = 'Assigned';
+  @override
+  final jiraNoticeMentioned = 'Mentions';
+  @override
+  final jiraReadAll = 'Mark all read';
+  @override
+  final jiraRead = 'Read';
+  @override
+  final jiraHide = 'Hide';
+  @override
+  final jiraToday = 'Today';
+  @override
+  final jiraYesterday = 'Yesterday';
+  @override
+  final jiraEarlier = 'Earlier';
+  // Jira 작업 공간 (DESIGN.md M6.5-J2)
+  @override
+  final jiraNavNotices = 'Notifications';
+  @override
+  final jiraMyIssues = 'My issues';
+  @override
+  final jiraMineAssigned = 'Assigned to me';
+  @override
+  final jiraMineReported = 'Reported by me';
+  @override
+  final jiraMineMentioned = 'Mentioning me';
+  @override
+  final jiraMineWatching = 'Watching';
+  @override
+  final jiraFavFilters = 'Saved filters (Jira favorites)';
+  @override
+  final jiraSavedViews = 'Views saved in pitwall';
+  @override
+  final jiraSaveView = '+ Save current view';
+  @override
+  final jiraSaveViewTitle = 'Save view';
+  @override
+  final jiraViewName = 'Name';
+  @override
+  final jiraViewMenu = 'View menu';
+  @override
+  final jiraSave = 'Save';
+  @override
+  final jiraRename = 'Rename';
+  @override
+  final jiraDelete = 'Delete';
+  @override
+  final jiraViewsFull = 'You can save up to 30 views';
+  @override
+  String jiraOpenCount(int n) => "$n issues";
+  @override
+  final jiraJustRefreshed = 'Just refreshed';
+  @override
+  final jiraNewChanges = 'New changes · ↻';
+  @override
+  final jiraModeBasic = 'Basic';
+  @override
+  final jiraRefresh = 'Refresh';
+  @override
+  final jiraChipProject = 'Project';
+  @override
+  final jiraChipStatus = 'Status';
+  @override
+  final jiraChipType = 'Type';
+  @override
+  final jiraChipPriority = 'Priority';
+  @override
+  final jiraChipReporter = 'Reporter';
+  @override
+  final jiraChipAssignee = 'Assignee';
+  @override
+  final jiraChipUpdated = 'Updated';
+  @override
+  final jiraSearchHint = 'Search title or key';
+  @override
+  final jiraFilterSearch = 'Search';
+  @override
+  final jiraClearChip = 'Clear';
+  @override
+  final jiraCategory = 'Category';
+  @override
+  final jiraStatuses = 'Statuses';
+  @override
+  final jiraCatTodo = 'To do';
+  @override
+  final jiraCatProgress = 'In progress';
+  @override
+  final jiraCatDone = 'Done';
+  @override
+  final jiraUpdatedAny = 'Any time';
+  @override
+  final jiraUpdatedToday = 'Today';
+  @override
+  final jiraUpdatedWeek = '7 days';
+  @override
+  final jiraUpdatedMonth = '30 days';
+  @override
+  final jiraMe = 'Me';
+  @override
+  final jiraTypeToSearch = 'Type a name';
+  @override
+  final jiraJqlHint = 'JQL (Enter to search)';
+  @override
+  final jiraJqlTooLong = 'JQL can be up to 4000 characters';
+  @override
+  final jiraJqlInvalid = 'Invalid JQL';
+  @override
+  final jiraDropJqlTitle = 'Back to basic mode';
+  @override
+  final jiraDropJqlBody = 'Conditions that chips cannot show will be dropped.';
+  @override
+  final jiraDropJqlOk = 'Go back';
+  @override
+  final jiraColKey = 'Key';
+  @override
+  final jiraColSummary = 'Summary';
+  @override
+  final jiraColStatus = 'Status';
+  @override
+  final jiraColPriority = 'Pri.';
+  @override
+  final jiraColUpdated = 'Updated';
+  @override
+  final jiraOverdue = 'Overdue';
+  @override
+  final jiraEmpty = 'No issues match';
+  @override
+  final jiraNarrow = 'Narrow the filter to see more';
+  @override
+  String jiraFooterTotal(int shown, int total) => "Showing $shown of $total";
+  @override
+  String jiraFooterMore(int shown) => "Showing $shown · more";
+  @override
+  String jiraFooterShown(int shown) => "Showing $shown";
+  @override
+  final jiraRetry = 'Retry';
+  @override
+  final jiraOpenAccounts = 'Open connected accounts';
+  @override
+  final jiraErrUnauthorized = 'Check your token (Settings → Connected accounts)';
+  @override
+  final jiraErrNotFound = 'Issue or site not found';
+  @override
+  final jiraErrBadRequest = 'Invalid request';
+  @override
+  String jiraErrOther(String code) => "Jira request failed: $code";
+  @override
+  final jiraNoSite = 'Could not load Jira sites';
+  @override
+  final jiraSelectIssue = 'Pick an issue to see its details here';
+  @override
+  final jiraStartWorktree = 'Start in worktree';
+  @override
+  final jiraOpenBrowser = 'Open in browser';
+  @override
+  final jiraPropStatus = 'Status';
+  @override
+  final jiraPropAssignee = 'Assignee';
+  @override
+  final jiraPropReporter = 'Reporter';
+  @override
+  final jiraPropPriority = 'Priority';
+  @override
+  final jiraPropEpic = 'Epic';
+  @override
+  final jiraPropDue = 'Due';
+  @override
+  String jiraDue(DateTime d, int daysLeft) => '${const ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.month - 1]} ${d.day} (${daysLeft >= 0 ? '$daysLeft days left' : '${-daysLeft} days overdue'})';
+  @override
+  final jiraUnassigned = 'Unassigned';
+  @override
+  final jiraMoreInBrowser = 'More in browser';
+  @override
+  String jiraComments(int n) => "Comments $n";
+  @override
+  String jiraOlderComments(int n) => "$n older comments in the browser";
+  @override
+  final jiraNoComments = 'No comments';
+  @override
+  final jiraNeedsScreen = 'Jira needs more input for this change';
+  @override
+  final jiraNoTransitions = 'No status changes available';
+  @override
+  final jiraCommentHint = 'Write a comment (@ to mention, Ctrl+Enter to send)';
+  @override
+  final jiraCommentSend = 'Comment';
+  @override
+  final jiraCommentUnknown = 'Could not confirm it was sent. Check the comment list.';
+  @override
+  String jiraCommentFailed(String why) => "Could not send the comment: $why";
+  @override
+  final jiraCommentTooLong = 'Up to 8000 characters';
   @override
   final settingsJiraGroup = 'Jira notifications';
   @override
