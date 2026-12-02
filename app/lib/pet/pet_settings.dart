@@ -30,7 +30,7 @@ enum PetSlot {
 }
 
 const minPetSize = 48;
-/// 설정 값의 상한. 보이는 크기는 위치·창 크기에 따라 더 작을 수 있다(`petDisplaySize`).
+/// 설정 값의 상한. 보이는 크기는 창 크기에 따라 더 작을 수 있다(`petDisplaySize`).
 const maxPetSize = 320;
 const defaultPetSize = 64;
 const maxPetNameLength = 40;

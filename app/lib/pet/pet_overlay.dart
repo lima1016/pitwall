@@ -280,7 +280,7 @@ class PetBubbleView extends StatelessWidget {
   final VoidCallback onTap;
   final double maxWidth;
 
-  /// 꼬리를 왼쪽(사이드바) 또는 오른쪽(구석)에 둔다. [tailInset]은 그쪽 끝에서 꼬리 가운데까지.
+  /// 꼬리를 왼쪽(펫이 화면 왼쪽 절반) 또는 오른쪽(오른쪽 절반)에 둔다. [tailInset]은 그쪽 끝에서 꼬리 가운데까지.
   final bool tailLeft;
   final double tailInset;
 

@@ -1,5 +1,5 @@
 // 펫 상태 (DESIGN.md 8.1 "펫 (앱)"). 세션 목록을 보고 보일 상태·말풍선을 정하고, 설정과 가져온 펫을 관리한다.
-// 쓰기 동작(가져오기·이름 바꾸기·삭제)은 모두 사용자가 펫 창에서 누른 버튼에서만 부른다.
+// 쓰기 동작(가져오기·이름 바꾸기·삭제)은 모두 사용자가 펫 빠른 패널에서 누른 버튼에서만 부른다.
 // 세션에 대해 하는 일은 말풍선을 눌렀을 때 크게 보기를 여는 것(openSession)뿐이다.
 
 import 'dart:async';
@@ -64,6 +64,7 @@ class PetController extends ChangeNotifier {
   late final Future<void> ready;
 
   /// 마지막으로 시작한 그림 불러오기(켜기·고르기·가져오기)가 끝나면 끝난다.
+  @visibleForTesting
   Future<void> get loaded => _loaded;
   late Future<void> _loaded;
 
@@ -103,9 +104,10 @@ class PetController extends ChangeNotifier {
   PetArt? artFor(PetMood mood) => _arts[slotFor(mood)] ?? _arts[PetSlot.base];
 
   /// [artFor]의 SVG 글자.
+  @visibleForTesting
   String? svgFor(PetMood mood) => artFor(mood)?.svg;
 
-  /// 펫 창 미리보기용: 그 펫의 칸 SVG.
+  /// 펫 빠른 패널 미리보기용: 그 펫의 칸 SVG.
   Future<String?> preview(String id, PetSlot slot) async => library?.load(id, slot);
 
   String? _error;
@@ -235,7 +237,7 @@ class PetController extends ChangeNotifier {
     _notify();
   }
 
-  // ---- 가져오기·관리 (펫 창의 버튼) ----
+  // ---- 가져오기·관리 (펫 빠른 패널의 버튼) ----
 
   Future<File?> _pickFile() async {
     try {
