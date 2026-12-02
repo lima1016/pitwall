@@ -1207,6 +1207,36 @@ class EnStrings extends Strings {
   @override
   final jiraCommentTooLong = 'Up to 8000 characters';
   @override
+  final jiraMwInProgress = 'In progress';
+  @override
+  final jiraMwWaiting = 'Waiting on me';
+  @override
+  final jiraMwNext = 'Up next';
+  @override
+  final jiraMwInProgressWhy = 'Assigned to me · in progress';
+  @override
+  final jiraMwWaitingWhy = 'Mentions · new assignments · my stalled issues';
+  @override
+  final jiraMwNextWhy = 'This sprint · assigned to me · by priority';
+  @override
+  final jiraMwNextNoSprint = 'Assigned to me · to do';
+  @override
+  final jiraMwDoneHidden = 'done hidden';
+  @override
+  final jiraMwEmpty = 'Nothing here';
+  @override
+  final jiraOpenAsTable = 'Open as table';
+  @override
+  final jiraLoadMore = 'Load more';
+  @override
+  final jiraBack = 'Back';
+  @override
+  final jiraSessionStart = 'Start';
+  @override
+  final jiraSessionOpen = 'Open session';
+  @override
+  final jiraSessionLabel = 'pitwall session';
+  @override
   final settingsJiraGroup = 'Jira notifications';
   @override
   final settingsJiraNotify = 'Assignments and mentions';

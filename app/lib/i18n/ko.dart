@@ -1178,6 +1178,36 @@ class KoStrings extends Strings {
   @override
   final jiraCommentTooLong = '8000자까지 쓸 수 있습니다';
   @override
+  final jiraMwInProgress = '지금 하는 중';
+  @override
+  final jiraMwWaiting = '나를 기다림';
+  @override
+  final jiraMwNext = '다음 할 일';
+  @override
+  final jiraMwInProgressWhy = '내 담당 · 진행 중';
+  @override
+  final jiraMwWaitingWhy = '멘션 · 새로 할당 · 멈춘 내 이슈';
+  @override
+  final jiraMwNextWhy = '이번 스프린트 · 내 담당 · 우선순위 순';
+  @override
+  final jiraMwNextNoSprint = '내 담당 · 할 일';
+  @override
+  final jiraMwDoneHidden = '완료는 숨김';
+  @override
+  final jiraMwEmpty = '없음';
+  @override
+  final jiraOpenAsTable = '표로 보기';
+  @override
+  final jiraLoadMore = '더 받기';
+  @override
+  final jiraBack = '돌아가기';
+  @override
+  final jiraSessionStart = '시작';
+  @override
+  final jiraSessionOpen = '세션 열기';
+  @override
+  final jiraSessionLabel = 'pitwall 세션';
+  @override
   final settingsJiraGroup = 'Jira 알림';
   @override
   final settingsJiraNotify = '할당·멘션 알림';

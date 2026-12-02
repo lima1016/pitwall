@@ -30,6 +30,13 @@ class JiraNavPane extends StatelessWidget {
         children: [
           _SitePicker(ws: ws),
           const SizedBox(height: 8),
+          _NavItem(
+            id: 'mywork',
+            icon: Icons.person_outline,
+            label: L.jiraNavMyWork,
+            on: ws.nav is JiraNavMyWork,
+            onTap: () => ws.selectNav(const JiraNavMyWork()),
+          ),
           ListenableBuilder(
             listenable: notices,
             builder: (context, _) => _NavItem(
@@ -193,7 +200,7 @@ class _SitePicker extends StatelessWidget {
       decoration: BoxDecoration(borderRadius: BorderRadius.circular(R.sm), border: Border.all(color: p.line)),
       child: Row(
         children: [
-          const Icon(Icons.diamond, size: 12, color: jiraBlue),
+          const JiraMark(size: 13),
           const SizedBox(width: 6),
           Expanded(
             child: Text(site?.title ?? '…', maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 12.5, color: p.fg)),

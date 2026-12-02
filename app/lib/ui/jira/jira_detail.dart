@@ -11,6 +11,7 @@ import '../common.dart';
 import '../jira_view.dart' show jiraBlue, openInBrowser;
 import 'jira_comment_box.dart';
 import 'jira_common.dart';
+import 'jira_session_chip.dart';
 
 class JiraDetailPane extends StatelessWidget {
   const JiraDetailPane({super.key, required this.ws, this.onStartWorktree});
@@ -75,6 +76,7 @@ class JiraDetailPane extends StatelessWidget {
                 const SizedBox(height: 4),
                 SelectableText(d.row.summary, style: F.text(size: 15, weight: 620, color: p.fg, height: 1.35)),
                 const SizedBox(height: 10),
+                JiraSessionBanner(issueKey: d.row.key),
                 Wrap(
                   spacing: 6,
                   runSpacing: 6,

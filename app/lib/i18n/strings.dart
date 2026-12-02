@@ -660,6 +660,22 @@ abstract class Strings {
   String get jiraCommentUnknown;
   String jiraCommentFailed(String why);
   String get jiraCommentTooLong;
+  // Jira 쉽게 쓰기 (M6.5-J3)
+  String get jiraMwInProgress;
+  String get jiraMwWaiting;
+  String get jiraMwNext;
+  String get jiraMwInProgressWhy;
+  String get jiraMwWaitingWhy;
+  String get jiraMwNextWhy;
+  String get jiraMwNextNoSprint;
+  String get jiraMwDoneHidden;
+  String get jiraMwEmpty;
+  String get jiraOpenAsTable;
+  String get jiraLoadMore;
+  String get jiraBack;
+  String get jiraSessionStart;
+  String get jiraSessionOpen;
+  String get jiraSessionLabel;
   String get settingsJiraGroup;
   String get settingsJiraNotify;
   String get settingsJiraInterval;

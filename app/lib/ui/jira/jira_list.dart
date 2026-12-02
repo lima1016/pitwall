@@ -28,8 +28,11 @@ String jiraNavTitle(JiraNav nav) => switch (nav) {
 };
 
 class JiraListPane extends StatelessWidget {
-  const JiraListPane({super.key, required this.ws, this.newChanges = false, this.onOpenAccounts});
+  const JiraListPane({super.key, required this.ws, this.newChanges = false, this.onOpenAccounts, this.onBack});
   final JiraWorkspaceController ws;
+
+  /// [표로 보기]로 열었으면 그 전 화면으로 돌아간다.
+  final VoidCallback? onBack;
 
   /// 목록을 연 뒤 새 알림이 왔다 (자동 새로고침 대신 표시만).
   final bool newChanges;
@@ -43,7 +46,7 @@ class JiraListPane extends StatelessWidget {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
-          child: _Head(ws: ws, newChanges: newChanges),
+          child: _Head(ws: ws, newChanges: newChanges, onBack: onBack),
         ),
         if (ws.searchable)
           Padding(
@@ -72,9 +75,10 @@ class JiraListPane extends StatelessWidget {
 }
 
 class _Head extends StatelessWidget {
-  const _Head({required this.ws, required this.newChanges});
+  const _Head({required this.ws, required this.newChanges, this.onBack});
   final JiraWorkspaceController ws;
   final bool newChanges;
+  final VoidCallback? onBack;
 
   @override
   Widget build(BuildContext context) {
@@ -86,6 +90,10 @@ class _Head extends StatelessWidget {
     ].join(' · ');
     return Row(
       children: [
+        if (onBack != null) ...[
+          PwIconButton(key: const ValueKey('jira-list-back'), icon: Icons.arrow_back, tooltip: L.jiraBack, onPressed: onBack),
+          const SizedBox(width: 4),
+        ],
         Flexible(
           child: Text(
             jiraNavTitle(ws.nav),

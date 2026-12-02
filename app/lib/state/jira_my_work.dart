@@ -102,8 +102,22 @@ class JiraMyWorkController extends ChangeNotifier {
           'ORDER BY priority DESC, updated DESC',
   };
 
+  /// 한 번이라도 [load]를 불렀다.
+  bool loaded = false;
+
   /// 세 칸을 처음부터 받는다.
-  Future<void> load() => Future.wait([for (final c in JiraMyWorkColumn.values) _load(c)]);
+  Future<void> load() {
+    loaded = true;
+    return Future.wait([for (final c in JiraMyWorkColumn.values) _load(c)]);
+  }
+
+  /// 멈춤 조건을 바꾼다 (플래그 필드가 늦게 오거나 설정을 바꿨을 때).
+  /// 이미 받은 적이 있으면 나를 기다림 칸만 다시 받는다. 같으면 아무것도 하지 않는다.
+  Future<void> setStalled(String? next) async {
+    if (next == stalled) return;
+    stalled = next;
+    if (loaded && !_disposed) await _load(JiraMyWorkColumn.waiting);
+  }
 
   /// [↻].
   Future<void> refresh() => load();

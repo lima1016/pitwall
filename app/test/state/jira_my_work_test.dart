@@ -195,4 +195,18 @@ void main() {
     expect(c.column(JiraMyWorkColumn.inProgress).rows, isEmpty);
     notices.onNotice(_notice('PW-1', JiraNoticeKind.assigned, t0));
   });
+
+  test('멈춤 조건을 바꾸면 받은 뒤에만 나를 기다림 칸 하나를 다시 받는다', () async {
+    await c.setStalled('status in (3)');
+    expect(api.count('search'), 0, reason: '아직 받지 않았다');
+    expect(c.loaded, isFalse);
+    await c.load();
+    expect(c.loaded, isTrue);
+    final before = api.count('search');
+    await c.setStalled('status in (3)');
+    expect(api.count('search'), before, reason: '같으면 묻지 않는다');
+    await c.setStalled('(cf[10021] is not EMPTY OR status in (3))');
+    expect(api.count('search'), before + 1);
+    expect(api.searches.last.$1, contains('cf[10021] is not EMPTY'));
+  });
 }

@@ -6,6 +6,7 @@ import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
 import '../state/board_state.dart';
+import '../state/jira_team.dart' show JiraEasyStore;
 import '../state/status_groups.dart';
 import '../theme/tokens.dart';
 import 'board_worktrees.dart';
@@ -13,6 +14,7 @@ import 'common.dart';
 import 'dialog_kit.dart' show showConfirm;
 import 'dashboard.dart';
 import 'jira/jira_common.dart' show jiraBranchFor, jiraFirstPrompt;
+import 'jira/jira_session_chip.dart' show JiraSessionSource;
 import 'jira_view.dart';
 import 'new_session_dialog.dart' show showNewSessionDialog;
 import 'focus_screen.dart';
@@ -58,6 +60,15 @@ class MainArea extends StatelessWidget {
         jira: controller.jira,
         api: controller.jiraWorkspaceApi,
         store: controller.jiraViews,
+        easyStore: switch (controller.jiraViews) {
+          final JiraEasyStore s => s,
+          _ => null,
+        },
+        sessions: JiraSessionSource(
+          changes: controller,
+          sessions: () => controller.board.sessions,
+          open: controller.openSession,
+        ),
         onStartWorktree: (d) => showNewSessionDialog(
           context,
           controller,

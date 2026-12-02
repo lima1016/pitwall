@@ -503,7 +503,9 @@ class PwButton extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (icon != null) ...[Icon(icon, size: 15, color: fg), const SizedBox(width: S.s1 + 2)],
-              Text(label, style: F.text(size: 13, weight: 510, color: fg)),
+              Flexible(
+                child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 13, weight: 510, color: fg)),
+              ),
             ],
           ),
         ),
