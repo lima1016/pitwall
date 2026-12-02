@@ -6,7 +6,6 @@
 
 import 'dart:async';
 
-import 'package:flutter/gestures.dart' show MultiDragGestureRecognizer, VerticalMultiDragGestureRecognizer;
 import 'package:material_ui/material_ui.dart';
 
 import '../api/hooks_types.dart';
@@ -50,6 +49,59 @@ class Sidebar extends StatefulWidget {
 }
 
 class _SidebarState extends State<Sidebar> {
+  // 프로젝트 끌기 (DESIGN.md 8.1 "사이드바 개편" 순서 바꾸기). 끄는 동안 모든 프로젝트를 접어 줄만 보이게 해서
+  // 세션이 많은 프로젝트도 한 줄 높이만큼만 움직이면 자리가 바뀐다. 놓으면 펼침은 그대로 돌아온다.
+  final _scroll = ScrollController();
+  final _listKey = GlobalKey();
+  _ProjectDrag? _drag;
+  Timer? _edgeTimer;
+
+  /// 가장자리 자동 스크롤: 목록 위·아래 이 거리 안이면 프레임마다 [_edgeStep]px씩 굴린다.
+  static const _edgeZone = 32.0;
+  static const _edgeStep = 8.0;
+
+  void _dragStart(List<String> ids, String id, double rowHeight) {
+    final from = ids.indexOf(id);
+    if (from < 0) return;
+    // 줄 사이 간격 = 줄 높이 + 구분선(1px + 위아래 4px).
+    setState(() => _drag = _ProjectDrag(ids: ids, id: id, from: from, extent: rowHeight + 9));
+  }
+
+  void _dragUpdate(DragUpdateDetails d) {
+    final drag = _drag;
+    if (drag == null) return;
+    drag.pointerY = d.globalPosition.dy;
+    setState(() => drag.moveBy(d.delta.dy));
+    _edgeTimer ??= Timer.periodic(const Duration(milliseconds: 16), (_) => _edgeScroll());
+  }
+
+  /// 포인터가 목록 위·아래 가장자리에 있으면 사이드바를 굴리고, 굴린 만큼 끄는 줄도 같이 옮긴다.
+  void _edgeScroll() {
+    final drag = _drag;
+    final box = _listKey.currentContext?.findRenderObject() as RenderBox?;
+    final y = drag?.pointerY;
+    if (drag == null || box == null || y == null || !_scroll.hasClients) return;
+    final top = box.localToGlobal(Offset.zero).dy;
+    final bottom = top + box.size.height;
+    final dir = y < top + _edgeZone ? -1.0 : (y > bottom - _edgeZone ? 1.0 : 0.0);
+    if (dir == 0) return;
+    final pos = _scroll.position;
+    final next = (pos.pixels + dir * _edgeStep).clamp(pos.minScrollExtent, pos.maxScrollExtent);
+    final moved = next - pos.pixels;
+    if (moved == 0) return;
+    _scroll.jumpTo(next);
+    setState(() => drag.moveBy(moved));
+  }
+
+  void _dragEnd(SidebarTree tree) {
+    final drag = _drag;
+    _edgeTimer?.cancel();
+    _edgeTimer = null;
+    if (drag == null) return;
+    setState(() => _drag = null);
+    if (drag.to != drag.from) tree.moveProject(drag.ids, drag.id, drag.to);
+  }
+
   SidebarTree? _own;
 
   /// "끝난 N개"를 펼친 프로젝트 id. 저장하지 않는다(기본은 접힘).
@@ -79,6 +131,8 @@ class _SidebarState extends State<Sidebar> {
 
   @override
   void dispose() {
+    _edgeTimer?.cancel();
+    _scroll.dispose();
     _own?.dispose();
     super.dispose();
   }
@@ -133,8 +187,15 @@ class _SidebarState extends State<Sidebar> {
       );
     }
 
-    final ordered = tree.ordered(board.projects, (pr) => pr.id);
-    final ids = [for (final pr in ordered) pr.id];
+    final saved = tree.ordered(board.projects, (pr) => pr.id);
+    final ids = [for (final pr in saved) pr.id];
+    // 끄는 중이면 끄는 프로젝트를 지금 자리(to)에 둔 순서로 그린다.
+    final drag = _drag;
+    final ordered = drag == null || !ids.contains(drag.id)
+        ? saved
+        : ([...saved]
+            ..remove(saved[ids.indexOf(drag.id)])
+            ..insert(drag.to, saved[ids.indexOf(drag.id)]));
 
     // 프로젝트 묶음 (DESIGN.md 8.1 "사이드바 개편"): 첫 묶음이 아니면 위에 구분선, 세션 안내선은 프로젝트 색.
     Widget project(ProjectSummary pr, {required int index}) {
@@ -150,20 +211,33 @@ class _SidebarState extends State<Sidebar> {
         ids: ids,
         index: index,
       );
+      final group = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (!first)
+            Container(
+              key: ValueKey('project-divider-${pr.id}'),
+              height: 1,
+              margin: const EdgeInsets.fromLTRB(S.s2, 4, S.s2, 4),
+              color: p.lineSoft,
+            ),
+          body,
+        ],
+      );
+      // 끄는 줄: 놓일 자리(to)에서 포인터를 따라 남은 만큼 옮겨 그리고, 바탕을 깔아 들려 있게 보인다.
+      // 위젯 구조는 끌기 전후로 같게 둔다(바뀌면 줄의 끌기 제스처가 끊긴다). 끄는 줄만 값이 바뀐다.
+      final dragging = drag != null && drag.id == pr.id;
       return KeyedSubtree(
         key: ValueKey('tree-${pr.id}'),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (!first)
-              Container(
-                key: ValueKey('project-divider-${pr.id}'),
-                height: 1,
-                margin: const EdgeInsets.fromLTRB(S.s2, 4, S.s2, 4),
-                color: p.lineSoft,
-              ),
-            body,
-          ],
+        child: Transform.translate(
+          offset: Offset(0, dragging ? drag.residual : 0),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: dragging ? p.surface : const Color(0x00000000),
+              borderRadius: BorderRadius.circular(R.sm),
+            ),
+            child: group,
+          ),
         ),
       );
     }
@@ -186,18 +260,8 @@ class _SidebarState extends State<Sidebar> {
           item('all', L.projectsAll, const AllFilter(), icon: Icons.space_dashboard_outlined),
         ],
       ),
-      // 끌어서 순서 바꾸기 (8.1 "사이드바 개편"). 묶음(줄 + 펼친 세션)째 옮긴다. 그림자는 쓰지 않는다.
-      // 바깥 스크롤 안의 sliver라 끌면서 가장자리에 닿으면 사이드바가 스스로 스크롤된다.
-      SliverReorderableList(
-        key: const ValueKey('project-list'),
-        itemCount: ordered.length,
-        itemBuilder: (context, i) => project(ordered[i], index: i),
-        proxyDecorator: (child, _, _) => Container(
-          decoration: BoxDecoration(color: p.surface, borderRadius: BorderRadius.circular(R.sm)),
-          child: child,
-        ),
-        onReorderItem: (from, to) => tree.moveProject(ids, ids[from], to),
-      ),
+      // 프로젝트들. 끌어서 순서 바꾸기는 각 줄의 세로 끌기(_dragStart/_dragUpdate/_dragEnd).
+      SliverList.list(children: [for (var i = 0; i < ordered.length; i++) project(ordered[i], index: i)]),
       SliverList.list(
         children: [
           if (board.hasUnclassified)
@@ -293,7 +357,9 @@ class _SidebarState extends State<Sidebar> {
         for (final d in dots)
           if (d.kind.status?.isWaiting ?? false) '${d.kind.label}: ${d.count}',
       ].join(', '),
-      dragIndex: index,
+      onDragStart: (h) => _dragStart(ids, pr.id, h),
+      onDragUpdate: _dragUpdate,
+      onDragEnd: () => _dragEnd(tree),
       tooltip: dotsTitle(dots),
       onTap: () {
         tree.expand(pr.id);
@@ -316,7 +382,8 @@ class _SidebarState extends State<Sidebar> {
         _MenuEntry(L.projectsRemove, Icons.link_off, () => _confirmRemove(context, pr), danger: true),
       ],
     );
-    if (!expanded) return row;
+    // 끄는 동안은 모든 프로젝트를 줄만 (세션 줄은 놓으면 그대로 돌아온다).
+    if (!expanded || _drag != null) return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [row]);
     final list = projectSessions(board.sessions, pr.id);
     // 이어서 할 세션 (M6.3): 세션 줄들 아래 "이어서 하기 N", 펴면 그 줄들.
     final resumable = controller.resumableFor(pr.id);
@@ -343,7 +410,9 @@ class _SidebarState extends State<Sidebar> {
           ),
     ];
     // 세션이 없으면 줄만 (M6.0: "세션 없음 · ▶ 시작" 줄은 없앴다. 줄의 [▶]로 시작한다).
-    if (list.isEmpty && resume.isEmpty) return row;
+    if (list.isEmpty && resume.isEmpty) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [row]);
+    }
     // 끝난 세션은 "끝난 N개" 줄 하나로 접는다(펼치면 보인다). 지금 보거나 칸에 열린 끝난 세션은 접혀도 보인다.
     final finished = [
       for (final s in list)
@@ -395,6 +464,8 @@ class _SidebarState extends State<Sidebar> {
           // 로고는 상단 바(제목 표시줄)로 옮겼다 (DESIGN.md 8.1 "M6.0 UI 개편").
           Expanded(
             child: CustomScrollView(
+              key: _listKey,
+              controller: _scroll,
               slivers: [
                 SliverPadding(
                   padding: const EdgeInsets.fromLTRB(S.s2, 10, S.s2, 10),
@@ -594,7 +665,9 @@ class _ProjectRow extends StatefulWidget {
     this.menu,
     this.waitingBadge = false,
     this.waitingLabel = '',
-    this.dragIndex,
+    this.onDragStart,
+    this.onDragUpdate,
+    this.onDragEnd,
   });
 
   final String id;
@@ -624,8 +697,10 @@ class _ProjectRow extends StatefulWidget {
   /// 대기 배지의 접근성 라벨 (종류별 "승인 대기: N, 입력 대기: N"). 숫자만 읽히지 않게.
   final String waitingLabel;
 
-  /// 있으면 줄 전체를 끌어 순서를 바꾼다 (이 줄의 `SliverReorderableList` 위치).
-  final int? dragIndex;
+  /// 있으면 줄 아무 데나 잡고 세로로 끌어 순서를 바꾼다. 인자는 이 줄의 높이.
+  final ValueChanged<double>? onDragStart;
+  final GestureDragUpdateCallback? onDragUpdate;
+  final VoidCallback? onDragEnd;
 
   @override
   State<_ProjectRow> createState() => _ProjectRowState();
@@ -818,18 +893,38 @@ class _ProjectRowState extends State<_ProjectRow> {
     );
     // 줄 아무 데나 잡고 위아래로 움직이면 끌기 (2026-12-02 "줄 전체는 안돼?"). 그냥 클릭은 지금처럼 연다:
     // 세로로 일정 거리(slop)를 움직여야 끌기가 이기고, 그 전에 떼면 클릭이 이긴다.
-    final i = widget.dragIndex;
-    return i == null ? row : _RowDragListener(index: i, child: row);
+    final start = widget.onDragStart;
+    if (start == null) return row;
+    return GestureDetector(
+      onVerticalDragStart: (_) => start(context.size?.height ?? 36),
+      onVerticalDragUpdate: widget.onDragUpdate,
+      onVerticalDragEnd: (_) => widget.onDragEnd?.call(),
+      onVerticalDragCancel: widget.onDragEnd,
+      child: row,
+    );
   }
 }
 
-/// 줄 전체 끌기. 기본 `ReorderableDragStartListener`는 누르자마자 끌기를 잡아 클릭을 막으므로,
-/// 세로로 움직였을 때만 끌기를 시작하는 인식기를 쓴다.
-class _RowDragListener extends ReorderableDragStartListener {
-  const _RowDragListener({required super.index, required super.child});
+/// 끄는 중인 프로젝트 하나. [dy]는 끌기 시작부터 움직인 거리(자동 스크롤 포함), [to]는 지금 놓일 자리.
+class _ProjectDrag {
+  _ProjectDrag({required this.ids, required this.id, required this.from, required this.extent}) : to = from;
+  final List<String> ids;
+  final String id;
+  final int from;
 
-  @override
-  MultiDragGestureRecognizer createRecognizer() => VerticalMultiDragGestureRecognizer(debugOwner: this);
+  /// 줄 하나가 차지하는 세로 간격 (접힌 상태).
+  final double extent;
+  int to;
+  double dy = 0;
+  double? pointerY;
+
+  void moveBy(double delta) {
+    dy += delta;
+    to = (from + (dy / extent).round()).clamp(0, ids.length - 1);
+  }
+
+  /// 놓일 자리에서 포인터까지 남은 거리. 끄는 줄을 이만큼 옮겨 그려 포인터를 따라오게 한다.
+  double get residual => dy - (to - from) * extent;
 }
 
 /// 줄 안의 24px 아이콘 버튼. 키보드로 닿고(Tab) Enter/Space로 누른다.
