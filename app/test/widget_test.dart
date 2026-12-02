@@ -93,11 +93,15 @@ class FakeController extends BoardController {
 
   /// worktree 정리(M6.1): 요청을 기록하고, 있으면 이 함수의 결과(던지면 실패)를 준다.
   final worktreeOps = <(String, String)>[];
+
+  /// 정리 요청을 보낸 프로젝트 (모든 프로젝트 보기의 [모두 정리]).
+  final removeProjects = <String>[];
   Future<WorktreeRemoved> Function(String path)? onRemove;
 
   @override
   Future<WorktreeRemoved> removeWorktree(String projectId, String path) {
     worktreeOps.add(('remove', path));
+    removeProjects.add(projectId);
     final f = onRemove;
     return f == null ? super.removeWorktree(projectId, path) : f(path);
   }
