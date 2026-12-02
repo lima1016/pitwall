@@ -1,5 +1,6 @@
-// 업데이트 확인창 (DESIGN.md M6.6 "확인창", M6.8). 상단 바 알약, 설정 창 [업데이트]·[zip 고르기…]가 같이 쓴다.
-// [업데이트]를 눌렀을 때만 내려받고 준비해 교체를 맡기고 앱을 끝낸다. 업데이트는 서버를 다시 켜므로 owned 세션이 끝난다.
+// 업데이트 준비와 적용 확인창 (DESIGN.md M6.6 "확인창", M6.8 "준비와 적용 나누기"). 상단 바 알약, 설정 창
+// [업데이트]·[다시 시작해서 업데이트]·[zip 고르기…]가 같이 쓴다. 준비는 확인창 없이 백그라운드로 하고,
+// 적용(서버를 다시 켜므로 owned 세션이 끝난다)은 확인창에서 [업데이트]를 눌렀을 때만 한다.
 
 import 'package:material_ui/material_ui.dart';
 
@@ -15,23 +16,16 @@ import 'common.dart';
 int liveOwnedSessions(Iterable<Session> sessions) =>
     sessions.where((s) => s.origin is! ObservedOrigin && !s.status.isFinished).length;
 
-/// 확인창을 띄우고 [업데이트]면 설치한다. 설치 창을 열지 못하면 앱에 남아 알린다.
-Future<void> confirmUpdate(BuildContext context, UpdateController update, BoardController board) async {
-  final v = update.available;
-  if (v == null || !update.canInstall) return;
+/// 찾은 새 버전을 백그라운드로 내려받아 준비한다. 세션은 건드리지 않으므로 확인창이 없다.
+Future<void> startUpdate(BuildContext context, UpdateController update) async {
+  if (update.available == null || !update.canInstall) return;
   final messenger = ScaffoldMessenger.maybeOf(context);
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (_) =>
-        UpdateConfirmDialog(body: L.updateConfirmBody(v.tag), liveSessions: liveOwnedSessions(board.board.sessions)),
-  );
-  if (ok != true) return;
-  await update.install();
+  await update.prepare();
   _reportFailure(messenger, update);
 }
 
-/// zip을 고르면 확인창을 띄우고 [업데이트]면 그 zip으로 설치한다 (DESIGN.md M6.8 "zip 파일로 설치").
-Future<void> confirmZipUpdate(BuildContext context, UpdateController update, BoardController board) async {
+/// zip을 고르면 검증·준비한다 (DESIGN.md M6.8 "zip 파일로 설치"). 적용은 [confirmApply].
+Future<void> pickZipUpdate(BuildContext context, UpdateController update) async {
   if (!update.canInstall || update.phase == UpdatePhase.preparing) return;
   final messenger = ScaffoldMessenger.maybeOf(context);
   final String? path;
@@ -40,19 +34,28 @@ Future<void> confirmZipUpdate(BuildContext context, UpdateController update, Boa
   } catch (_) {
     return;
   }
-  if (path == null || !context.mounted) return;
-  final name = path.split(RegExp(r'[\\/]')).last;
-  final verified = await update.zipHasSum(path);
-  if (!context.mounted) return;
+  if (path == null) return;
+  await update.prepareZip(path);
+  _reportFailure(messenger, update);
+}
+
+/// 준비된 업데이트의 확인창을 띄우고 [업데이트]면 적용한다. 도우미를 띄우지 못하면 앱에 남아 알린다.
+Future<void> confirmApply(BuildContext context, UpdateController update, BoardController board) async {
+  final staged = update.staged;
+  if (staged == null || !update.canInstall) return;
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final version = staged.version;
   final ok = await showDialog<bool>(
     context: context,
     builder: (_) => UpdateConfirmDialog(
-      body: L.updateZipConfirmBody(name, verified: verified),
+      body: version != null
+          ? L.updateConfirmBody(version.tag)
+          : L.updateZipConfirmBody(staged.zipName ?? '', verified: staged.verified),
       liveSessions: liveOwnedSessions(board.board.sessions),
     ),
   );
   if (ok != true) return;
-  await update.installZip(path);
+  await update.apply();
   _reportFailure(messenger, update);
 }
 

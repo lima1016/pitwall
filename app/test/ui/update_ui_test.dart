@@ -1,5 +1,6 @@
 // 앱 안 업데이트 화면 (DESIGN.md M6.6, M6.8): 설정 창 "업데이트" 줄, 상단 바 알약, 확인창, zip 설치, 지난 결과 알림.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -31,6 +32,7 @@ void main() {
   late bool failDownload;
   late String? picked;
   late String? sumBeside;
+  late Completer<void>? gate;
 
   setUp(() {
     dir = Directory.systemTemp.createTempSync('pitwall-update-ui-');
@@ -42,6 +44,7 @@ void main() {
     failDownload = false;
     picked = null;
     sumBeside = null;
+    gate = null;
   });
   tearDown(() => dir.deleteSync(recursive: true));
 
@@ -62,6 +65,7 @@ void main() {
         }),
       ),
       download: (uri, _, _) async {
+        await gate?.future;
         if (failDownload) throw const UpdateFailure(UpdateFailReason.download);
         final zip = Uint8List.fromList([1, 2, 3]);
         return uri.path.endsWith('.sha256') ? Uint8List.fromList(utf8.encode(sha256Hex(zip))) : zip;
@@ -123,15 +127,18 @@ void main() {
 
   for (final lang in AppLanguage.values) {
     for (final size in const [Size(1400, 900), Size(640, 480)]) {
-      testWidgets('업데이트 칸은 넘치지 않는다 ${lang.name} ${size.width.toInt()} (새 버전 있음)', (tester) async {
-        setLanguage(lang);
-        final u = make();
-        await u.checkNow();
-        await pumpApp(tester, update: u, size: size);
-        await openSettings(tester);
-        expect(find.byKey(const ValueKey('update-hero')), findsOneWidget);
-        expectClean(tester, reason: 'update');
-      });
+      for (final ready in const [false, true]) {
+        testWidgets('업데이트 칸은 넘치지 않는다 ${lang.name} ${size.width.toInt()} (${ready ? '준비됨' : '새 버전 있음'})', (tester) async {
+          setLanguage(lang);
+          final u = make();
+          await u.checkNow();
+          if (ready) await u.prepare();
+          await pumpApp(tester, update: u, size: size);
+          await openSettings(tester);
+          expect(find.byKey(const ValueKey('update-hero')), findsOneWidget);
+          expectClean(tester, reason: 'update');
+        });
+      }
     }
   }
 
@@ -165,12 +172,43 @@ void main() {
     expect(find.text(ko.updateNotInstallable), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('update-install')), warnIfMissed: false);
     await tester.pumpAndSettle();
+    expect(staged, isEmpty);
     expect(find.byType(UpdateConfirmDialog), findsNothing);
   });
 
-  testWidgets('알약 → 확인창: 실행 중인 owned 세션 수를 알리고 [업데이트]를 눌러야 설치한다', (tester) async {
+  testWidgets('알약: 확인창 없이 내려받아 준비만 하고, 알약이 [다시 시작해서 업데이트]로 바뀐다', (tester) async {
     final u = make();
     await u.checkNow();
+    await pumpApp(tester, update: u, sessions: [session('a', tag: 't1', status: Status.working)]);
+    await tester.tap(find.byKey(const ValueKey('topbar-update')));
+    await tester.pumpAndSettle();
+    expect(find.byType(UpdateConfirmDialog), findsNothing);
+    expect(staged, ['v0.3.0']);
+    expect(launched, isEmpty, reason: '세션을 끝내지 않는다');
+    expect(quits, 0);
+    expect(find.text(ko.updateApply), findsOneWidget);
+  });
+
+  testWidgets('내려받는 동안 알약은 진행을 보이고 눌러도 아무것도 하지 않는다', (tester) async {
+    gate = Completer<void>();
+    final u = make();
+    await u.checkNow();
+    await pumpApp(tester, update: u);
+    await tester.tap(find.byKey(const ValueKey('topbar-update')));
+    await tester.pump();
+    expect(find.text(ko.updatePreparing), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('topbar-update')));
+    await tester.pump();
+    expect(find.byType(UpdateConfirmDialog), findsNothing);
+    gate!.complete();
+    await tester.pumpAndSettle();
+    expect(staged, ['v0.3.0']);
+  });
+
+  testWidgets('준비됨 알약 → 확인창: 실행 중인 owned 세션 수를 알리고, 취소하면 준비된 채, [업데이트]면 적용', (tester) async {
+    final u = make();
+    await u.checkNow();
+    await u.prepare();
     await pumpApp(
       tester,
       update: u,
@@ -189,6 +227,7 @@ void main() {
     await tester.tap(find.byKey(UpdateConfirmDialog.cancelKey));
     await tester.pumpAndSettle();
     expect(launched, isEmpty);
+    expect(u.phase, UpdatePhase.ready);
 
     await tester.tap(find.byKey(const ValueKey('topbar-update')));
     await tester.pumpAndSettle();
@@ -196,14 +235,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(launched, hasLength(1));
     expect(quits, 1);
+    expect(staged, ['v0.3.0'], reason: '다시 내려받지 않는다');
   });
 
   testWidgets('세션이 없으면 경고 줄이 없다', (tester) async {
     final u = make();
     await u.checkNow();
+    await u.prepare();
     await pumpApp(tester, update: u);
     await tester.tap(find.byKey(const ValueKey('topbar-update')));
     await tester.pumpAndSettle();
+    expect(find.byType(UpdateConfirmDialog), findsOneWidget);
     expect(find.textContaining('끝납니다'), findsNothing);
   });
 
@@ -216,16 +258,22 @@ void main() {
     expect(find.text(ko.updateAuto), findsNothing);
   });
 
-  testWidgets('[업데이트]: 준비해 교체를 맡기고 끝낸다', (tester) async {
+  testWidgets('설정 [업데이트] → 준비됨 상태 줄과 [다시 시작해서 업데이트] → 확인창 → 적용', (tester) async {
     final u = make();
     await u.checkNow();
     await pumpApp(tester, update: u);
-    await tester.tap(find.byKey(const ValueKey('topbar-update')));
+    await openSettings(tester);
+    await tester.tap(find.byKey(const ValueKey('update-install')));
+    await tester.pumpAndSettle();
+    expect(find.byType(UpdateConfirmDialog), findsNothing);
+    expect(staged, ['v0.3.0']);
+    expect(find.text(ko.updateReady('v0.3.0')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('update-apply')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(UpdateConfirmDialog.installKey));
     await tester.pumpAndSettle();
-    expect(staged, ['v0.3.0']);
     expect(launched.single.args, contains('update-apply'));
+    expect(quits, 1);
   });
 
   testWidgets('내려받기 실패: 앱에 남아 이유와 zip 안내를 보인다', (tester) async {
@@ -235,8 +283,6 @@ void main() {
     await pumpApp(tester, update: u);
     await tester.tap(find.byKey(const ValueKey('topbar-update')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(UpdateConfirmDialog.installKey));
-    await tester.pumpAndSettle();
     expect(quits, 0);
     expect(find.text(ko.updateInstallFailed(ko.updateFailDownload)), findsOneWidget, reason: '스낵바');
     await openSettings(tester);
@@ -244,7 +290,7 @@ void main() {
     expect(find.text(ko.updateFailZipHint), findsOneWidget);
   });
 
-  testWidgets('zip 파일로 설치: 고르고 확인하면 설치, .sha256이 없으면 그 사실을 알린다', (tester) async {
+  testWidgets('zip 파일로 설치: 고르면 준비만 하고, 적용 확인창에 .sha256이 없다는 사실을 알린다', (tester) async {
     final u = make();
     picked = r'C:\Downloads\pitwall-windows-x64.zip';
     await pumpApp(tester, update: u);
@@ -253,10 +299,16 @@ void main() {
     await tester.ensureVisible(find.byKey(const ValueKey('update-zip-pick')));
     await tester.tap(find.byKey(const ValueKey('update-zip-pick')));
     await tester.pumpAndSettle();
+    expect(find.byType(UpdateConfirmDialog), findsNothing);
+    expect(staged, ['zip']);
+    expect(launched, isEmpty);
+    expect(find.text(ko.updateReadyZip), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const ValueKey('update-apply')));
+    await tester.tap(find.byKey(const ValueKey('update-apply')));
+    await tester.pumpAndSettle();
     expect(find.text(ko.updateZipConfirmBody('pitwall-windows-x64.zip', verified: false)), findsOneWidget);
     await tester.tap(find.byKey(UpdateConfirmDialog.installKey));
     await tester.pumpAndSettle();
-    expect(staged, ['zip']);
     expect(launched.single.args, ['update-apply', '--target', r'C:\pitwall']);
     expect(quits, 1);
   });

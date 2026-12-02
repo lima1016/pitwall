@@ -1001,13 +1001,21 @@ class KoStrings extends Strings {
   @override
   String updatePill(String tag) => '$tag 업데이트';
   @override
-  final updatePillTip = '새 버전 설치';
+  final updatePillTip = '새 버전 내려받기';
   @override
   final updateConfirmTitle = '업데이트';
   @override
-  String updateConfirmBody(String tag) => '$tag 버전을 내려받아 확인한 뒤 pitwall을 닫고 바꿉니다. 끝나면 pitwall이 다시 켜집니다.';
+  String updateConfirmBody(String tag) => 'pitwall을 닫고 $tag 버전으로 바꿉니다. 끝나면 pitwall이 다시 켜집니다.';
   @override
   String updateSessionsEnd(int n) => '실행 중인 세션 $n개가 끝납니다';
+  @override
+  String updateReady(String tag) => '$tag 버전을 받아 두었습니다. 다시 시작하면 바뀝니다';
+  @override
+  final updateReadyZip = 'zip 파일을 준비했습니다. 다시 시작하면 바뀝니다';
+  @override
+  final updateApply = '다시 시작해서 업데이트';
+  @override
+  final updateApplyTip = 'pitwall을 다시 시작해서 새 버전으로 바꿉니다';
   @override
   String updateDownloading(int percent) => '내려받는 중… $percent%';
   @override
@@ -1036,8 +1044,8 @@ class KoStrings extends Strings {
   final updateZipFilter = 'pitwall zip';
   @override
   String updateZipConfirmBody(String name, {required bool verified}) => verified
-      ? '$name 파일로 설치합니다. pitwall을 닫고 바꾼 뒤 다시 켭니다.'
-      : '$name 파일로 설치합니다. pitwall을 닫고 바꾼 뒤 다시 켭니다. 옆에 .sha256 파일이 없어 내용을 확인하지 않습니다.';
+      ? 'pitwall을 닫고 $name 파일의 버전으로 바꾼 뒤 다시 켭니다.'
+      : 'pitwall을 닫고 $name 파일의 버전으로 바꾼 뒤 다시 켭니다. 옆에 .sha256 파일이 없어 내용을 확인하지 않았습니다.';
   @override
   String updateDone(String tag) => '$tag 버전으로 업데이트했습니다';
   @override
