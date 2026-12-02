@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>pitwall — Jira 쉽게 쓰기 목업 (내 할 일 · 팀 현황 · 빠른 보기)</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<!-- 승인된 J2 목업(docs/mockups/jira-workspace.html: 알림·내 이슈·즐겨찾기 필터·칩·JQL·표·상세)은 그대로 두고 그 위에 얹는 안.
+     ① 개발자 첫 화면 [내 할 일]  ② 빠른 보기 칩  ③ pitwall 세션 연결  + PM·PL용 [팀 현황].
+     들어가는 곳은 사이드바 맨 위 메뉴 [세션 · 대시보드 · Jira](사용자가 B안 고름). 아이콘은 Jira 로고가 아닌 비슷한 모양(상표). -->
+<style>
+:root, [data-theme="dark"] {
+  --bg:#282A36; --panel:#21222C; --surface:#343746; --surface-2:#2E303E; --hover:rgba(255,255,255,.05); --sel:rgba(189,147,249,.14);
+  --fg:#F8F8F2; --fg2:#D6D7E0; --muted:#A3ABD0; --faint:#6272A4;
+  --line:rgba(255,255,255,.10); --line-strong:rgba(255,255,255,.14);
+  --brand:#BD93F9; --on-brand:#282A36;
+  --hot:#FFB86C; --hot-bg:rgba(255,184,108,.12); --hot-line:rgba(255,184,108,.32);
+  --ok:#50FA7B; --ok-bg:rgba(80,250,123,.12); --bad:#FF5555; --bad-bg:rgba(255,85,85,.12); --warn:#F1FA8C;
+  --run:#BD93F9; --ready:#8BE9FD; --todo-bg:rgba(163,171,208,.16); --prog-bg:rgba(139,233,253,.14); --rev-bg:rgba(255,121,198,.14); --rev:#FF79C6;
+  --jira:#4C9AFF; --jira-bg:rgba(76,154,255,.14);
+  --shadow:0 0 0 1px rgba(255,255,255,.08),0 8px 24px rgba(0,0,0,.45);
+  --note:#FDE68A; --note-bg:rgba(30,30,20,.9);
+}
+[data-theme="light"] {
+  --bg:#FBFBFC; --panel:#F4F5F6; --surface:#FFFFFF; --surface-2:#F7F7F8; --hover:rgba(0,0,0,.04); --sel:rgba(94,106,210,.10);
+  --fg:#1A1B1E; --fg2:#3C4048; --muted:#5C6068; --faint:#9A9EA6;
+  --line:rgba(0,0,0,.08); --line-strong:rgba(0,0,0,.13);
+  --brand:#5E6AD2; --on-brand:#fff;
+  --hot:#C2620F; --hot-bg:rgba(234,115,23,.10); --hot-line:rgba(234,115,23,.28);
+  --ok:#0F9F6E; --ok-bg:rgba(15,159,110,.10); --bad:#DC4B4B; --bad-bg:rgba(220,75,75,.08); --warn:#B7791F;
+  --run:#5E6AD2; --ready:#0E8FA8; --todo-bg:rgba(0,0,0,.06); --prog-bg:rgba(14,143,168,.10); --rev-bg:rgba(192,48,127,.08); --rev:#C0307F;
+  --jira:#0C66E4; --jira-bg:rgba(12,102,228,.08);
+  --shadow:0 0 0 1px rgba(0,0,0,.06),0 8px 24px rgba(0,0,0,.08);
+  --note:#92400E; --note-bg:rgba(255,248,225,.97);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{font-family:"Pretendard Variable",Pretendard,-apple-system,"Segoe UI",sans-serif;font-size:13px;line-height:1.45;color:var(--fg);background:var(--bg);-webkit-font-smoothing:antialiased;font-feature-settings:"tnum" 1;overflow:hidden}
+.mono{font-family:"JetBrains Mono",ui-monospace,Consolas,monospace;font-size:12px}
+svg.i{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
+svg.i.sm{width:14px;height:14px}
+svg.i.xs{width:12px;height:12px}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+.spacer{flex:1}
+.app{display:grid;grid-template-rows:44px 1fr;height:100vh;min-width:1280px}
+.titlebar{display:flex;align-items:center;gap:8px;padding-left:10px;background:var(--panel);border-bottom:1px solid var(--line);user-select:none}
+.icon-btn{width:30px;height:30px;display:grid;place-items:center;border-radius:7px;color:var(--muted)}
+.icon-btn:hover{color:var(--fg);background:var(--hover)}
+.icon-btn.xs{width:24px;height:24px}
+.brand{display:flex;align-items:center;gap:8px;font-weight:650;font-size:13.5px}
+.chipc{display:flex;align-items:center;gap:6px;height:26px;padding:0 9px;border-radius:13px;box-shadow:inset 0 0 0 1px var(--line);color:var(--fg2);font-size:12px}
+.dot{width:7px;height:7px;border-radius:50%;display:inline-block;flex:none}
+.dot.run{background:var(--run)}.dot.ok{background:var(--ok)}.dot.hot{background:var(--hot);box-shadow:0 0 0 3px var(--hot-bg)}.dot.ready{background:var(--ready)}.dot.off{box-shadow:inset 0 0 0 1px var(--faint)}
+.btn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 11px;border-radius:7px;font-weight:550;white-space:nowrap}
+.btn.primary{background:var(--brand);color:var(--on-brand)}
+.btn.ghost{color:var(--fg2);box-shadow:inset 0 0 0 1px var(--line-strong);background:var(--surface)}
+.btn.sm{height:26px;padding:0 9px;font-size:12px}
+.btn.xs{height:22px;padding:0 7px;font-size:11.5px;border-radius:6px}
+.winctl{display:flex;margin-left:6px;align-self:stretch}
+.winctl button{width:46px;display:grid;place-items:center;color:var(--muted)}
+.badge{min-width:17px;height:17px;padding:0 5px;border-radius:9px;background:var(--hot);color:#282A36;font-size:10.5px;font-weight:700;display:inline-grid;place-items:center}
+.jmark{width:16px;height:16px;flex:none}
+/* 본문 */
+.body{display:grid;grid-template-columns:248px 1fr;min-height:0}
+.sidebar{background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.sb-scroll{flex:1;overflow:auto;padding:10px 8px}
+.sec{display:flex;align-items:center;justify-content:space-between;padding:14px 8px 6px;color:var(--faint);font-size:11px;font-weight:600;letter-spacing:.04em}
+.nav{display:flex;align-items:center;gap:9px;height:30px;padding:0 8px;border-radius:7px;color:var(--fg2);cursor:pointer;font-size:12.5px}
+.nav:hover{background:var(--hover)}
+.nav.on{background:var(--sel);color:var(--fg);font-weight:600}
+.nav .name{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nav svg{color:var(--muted)}
+.nav .n{color:var(--faint);font-size:11.5px}
+.nav.top{height:32px;font-size:13px}
+.sb-sep{height:1px;background:var(--line);margin:8px 4px}
+.site{display:flex;align-items:center;gap:7px;margin:0 4px 4px;padding:6px 8px;border-radius:7px;box-shadow:inset 0 0 0 1px var(--line);font-size:12px;color:var(--fg2)}
+.site .mono{flex:1;font-size:11.5px}
+.sb-foot{border-top:1px solid var(--line);padding:10px 12px;color:var(--muted);font-size:11.5px;display:flex;align-items:center;gap:7px}
+.sb-foot i{width:7px;height:7px;border-radius:50%;background:var(--ok)}
+.main{min-width:0;min-height:0;display:grid;grid-template-columns:1fr 360px;background:var(--bg)}
+.center{min-width:0;min-height:0;display:flex;flex-direction:column}
+.c-head{display:flex;align-items:center;gap:12px;padding:14px 18px 0}
+.modes{display:none;padding:3px;border-radius:9px;background:var(--hover);box-shadow:inset 0 0 0 1px var(--line);gap:2px}
+.modes button{height:28px;padding:0 13px;border-radius:7px;color:var(--muted);font-size:12.5px;font-weight:580;display:flex;align-items:center;gap:6px}
+.modes button.on{background:var(--surface);color:var(--fg);box-shadow:0 0 0 1px var(--line-strong)}
+.c-sub{color:var(--faint);font-size:12px}
+.c-title{font-size:16px;font-weight:680}
+.c-scroll{flex:1;min-height:0;overflow:auto;padding:12px 18px 80px}
+/* 내 할 일 */
+.grp{margin-bottom:16px}
+.grp-h{display:flex;align-items:center;gap:8px;padding:4px 2px 8px;font-weight:650;font-size:13px}
+.grp-h .n{color:var(--faint);font-weight:500;font-size:12px}
+.grp-h .why{color:var(--faint);font-weight:450;font-size:11.5px;margin-left:4px}
+.it{display:grid;grid-template-columns:16px 70px 1fr auto auto;gap:10px;align-items:center;min-height:44px;padding:7px 12px;border-radius:9px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line);margin-bottom:6px;cursor:pointer}
+.it:hover{box-shadow:inset 0 0 0 1px var(--line-strong)}
+.it.on{box-shadow:inset 0 0 0 1px var(--brand),inset 3px 0 0 var(--brand)}
+.it .key{font-family:"JetBrains Mono",monospace;font-size:11.5px;color:var(--muted)}
+.it .t{min-width:0}
+.it .t b{display:block;font-weight:560;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.it .t small{display:block;color:var(--faint);font-size:11.5px;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.it .t small em{font-style:normal;color:var(--hot)}
+.it .t small .bad{color:var(--bad)}
+.typ{width:14px;height:14px;border-radius:3px;display:inline-grid;place-items:center;font-size:9px;font-weight:800;color:#fff}
+.typ.bug{background:#E5493A}.typ.task{background:#4BADE8}.typ.story{background:#63BA3C}
+.st{height:20px;padding:0 8px;border-radius:10px;font-size:11px;font-weight:600;display:inline-flex;align-items:center;white-space:nowrap}
+.st.todo{background:var(--todo-bg);color:var(--fg2)}.st.prog{background:var(--prog-bg);color:var(--ready)}.st.rev{background:var(--rev-bg);color:var(--rev)}.st.done{background:var(--ok-bg);color:var(--ok)}.st.block{background:var(--bad-bg);color:var(--bad)}
+.sess{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 9px;border-radius:12px;font-size:11.5px;color:var(--fg2);box-shadow:inset 0 0 0 1px var(--line);white-space:nowrap;font-family:"JetBrains Mono",monospace}
+.sess.hot{box-shadow:inset 0 0 0 1px var(--hot-line);background:var(--hot-bg);color:var(--fg)}
+.sess.none{font-family:inherit;color:var(--faint);box-shadow:none}
+.more{color:var(--faint);font-size:12px;padding:2px 4px}
+.kcols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;height:100%;min-height:0}
+.kcol{display:flex;flex-direction:column;min-height:0;border-radius:11px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line)}
+.kcol-h{display:flex;align-items:center;gap:8px;padding:10px 10px 0 12px;font-size:13px}
+.kcol-h .n{min-width:20px;height:18px;padding:0 6px;border-radius:9px;background:var(--hover);color:var(--fg2);font-size:11px;font-weight:650;display:inline-grid;place-items:center}
+.kcol-why{color:var(--faint);font-size:11.5px;padding:2px 12px 8px}
+.kcol-list{flex:1;min-height:0;overflow:auto;padding:0 8px 8px;display:flex;flex-direction:column;gap:6px}
+.kcol-foot{border-top:1px solid var(--line);padding:8px 12px;color:var(--faint);font-size:11.5px}
+.kc{padding:9px 10px;border-radius:9px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line);cursor:pointer;display:flex;flex-direction:column;gap:3px;flex:none}
+.kc:hover{box-shadow:inset 0 0 0 1px var(--line-strong)}
+.kc.on{box-shadow:inset 0 0 0 1px var(--brand),inset 3px 0 0 var(--brand)}
+.kc-top{display:flex;align-items:center;gap:7px}
+.kc .key{font-family:"JetBrains Mono",monospace;font-size:11px;color:var(--muted)}
+.kc b{font-weight:560;font-size:12.5px;line-height:1.4}
+.kc small{color:var(--faint);font-size:11.5px}
+.kc small em{font-style:normal;color:var(--hot)}
+.kc small .bad{color:var(--bad)}
+.kc-s{margin-top:4px}
+/* 빠른 보기 + 표 */
+.quick{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.q{height:28px;padding:0 11px;border-radius:14px;font-size:12px;color:var(--fg2);box-shadow:inset 0 0 0 1px var(--line-strong);display:inline-flex;align-items:center;gap:6px;background:var(--surface-2)}
+.q b{color:var(--faint);font-weight:600}
+.q.on{box-shadow:inset 0 0 0 1px var(--brand);background:var(--sel);color:var(--fg)}
+.q.warn b{color:var(--hot)}.q.bad b{color:var(--bad)}
+.fbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.fchip{height:26px;padding:0 9px;border-radius:7px;font-size:12px;color:var(--fg2);box-shadow:inset 0 0 0 1px var(--line);display:inline-flex;align-items:center;gap:5px}
+.fchip.on{box-shadow:inset 0 0 0 1px var(--line-strong);background:var(--surface-2)}
+.tbl{border-radius:10px;box-shadow:inset 0 0 0 1px var(--line);overflow:hidden}
+.tr{display:grid;grid-template-columns:16px 70px 1fr 82px 70px 150px 64px;gap:10px;align-items:center;height:38px;padding:0 12px;border-bottom:1px solid var(--line);font-size:12.5px}
+.tr:last-child{border-bottom:0}
+.tr.th{height:30px;color:var(--faint);font-size:11px;font-weight:600;background:var(--panel)}
+.tr.gh{height:30px;background:var(--surface-2);color:var(--fg2);font-weight:620;font-size:12px;grid-template-columns:1fr auto}
+.tr .key{font-family:"JetBrains Mono",monospace;font-size:11.5px;color:var(--muted)}
+.tr .ttl{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tr .who{color:var(--fg2);font-size:12px}
+.tr .when{color:var(--faint);font-size:11.5px;text-align:right}
+.tr .when.bad{color:var(--bad)}
+/* 팀 현황 */
+.scope{display:flex;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap}
+.sel{height:30px;padding:0 10px;border-radius:7px;box-shadow:inset 0 0 0 1px var(--line-strong);display:inline-flex;align-items:center;gap:7px;font-size:12.5px;color:var(--fg);background:var(--surface-2)}
+.sel small{color:var(--faint)}
+.kpis{display:grid;grid-template-columns:1.6fr repeat(5,1fr);gap:8px;margin-bottom:14px}
+.kpi{padding:11px 12px;border-radius:10px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line);cursor:pointer}
+.kpi:hover{box-shadow:inset 0 0 0 1px var(--line-strong)}
+.kpi .l{color:var(--faint);font-size:11.5px;font-weight:550}
+.kpi .v{font-size:21px;font-weight:700;margin-top:2px;letter-spacing:-.01em}
+.kpi .v small{font-size:12px;color:var(--faint);font-weight:500;margin-left:3px}
+.kpi.bad .v{color:var(--bad)}.kpi.warn .v{color:var(--hot)}
+.bar{height:7px;border-radius:4px;background:var(--hover);overflow:hidden;display:flex;margin-top:9px}
+.bar i{display:block;height:100%}
+.bar .d{background:var(--ok)}.bar .r{background:var(--rev)}.bar .p{background:var(--ready)}.bar .t{background:var(--todo-bg)}
+.legend{display:flex;gap:10px;color:var(--faint);font-size:11px;margin-top:6px}
+.legend i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+.two{display:grid;grid-template-columns:1.25fr 1fr;gap:12px}
+.box{border-radius:10px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line);overflow:hidden}
+.box-h{display:flex;align-items:center;gap:8px;padding:10px 12px;font-weight:650;font-size:12.5px;border-bottom:1px solid var(--line)}
+.box-h small{color:var(--faint);font-weight:500}
+.pr{display:grid;grid-template-columns:26px 74px 1fr 40px 40px;gap:8px;align-items:center;height:40px;padding:0 12px;border-bottom:1px solid var(--line);font-size:12.5px;cursor:pointer}
+.pr:hover{background:var(--hover)}
+.pr.on{background:var(--sel)}
+.pr:last-child{border-bottom:0}
+.av{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:10.5px;font-weight:700;color:#282A36}
+.pr .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pr .c{text-align:right;color:var(--fg2);font-size:12px}
+.pr .c.bad{color:var(--bad);font-weight:650}
+.pr .load .bar{margin-top:0;height:8px}
+.pr.th{height:28px;color:var(--faint);font-size:11px;font-weight:600;cursor:default}
+.pr.th:hover{background:none}
+.att{display:grid;grid-template-columns:auto 1fr auto;gap:9px;align-items:center;padding:9px 12px;border-bottom:1px solid var(--line);font-size:12.5px}
+.att:last-child{border-bottom:0}
+.att .tag{height:19px;padding:0 7px;border-radius:10px;font-size:10.5px;font-weight:650;display:inline-flex;align-items:center;white-space:nowrap}
+.tag.block{background:var(--bad-bg);color:var(--bad)}.tag.late{background:var(--hot-bg);color:var(--hot)}.tag.stale{background:var(--todo-bg);color:var(--fg2)}.tag.noown{background:var(--jira-bg);color:var(--jira)}
+.att .t{min-width:0}
+.att .t b{display:block;font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.att .t small{color:var(--faint);font-size:11.5px}
+/* 오른쪽 상세 */
+.right{border-left:1px solid var(--line);background:var(--panel);overflow:auto;padding:16px}
+.d-key{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12px}
+.d-title{font-size:15.5px;font-weight:680;line-height:1.4;margin:6px 0 10px}
+.d-acts{display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap}
+.tldr{padding:10px 12px;border-radius:9px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line);margin-bottom:12px;display:grid;grid-template-columns:62px 1fr;gap:6px 8px;font-size:12.5px}
+.tldr dt{color:var(--faint)}
+.tldr dd{color:var(--fg2)}
+.d-sess{display:flex;align-items:center;gap:8px;padding:9px 11px;border-radius:9px;background:var(--hot-bg);box-shadow:inset 0 0 0 1px var(--hot-line);margin-bottom:12px;font-size:12.5px}
+.d-sess .mono{font-size:11.5px}
+.props{display:grid;grid-template-columns:62px 1fr;gap:7px 10px;font-size:12.5px;margin-bottom:12px}
+.props dt{color:var(--faint)}
+.props dd{color:var(--fg2)}
+.d-sec{color:var(--faint);font-size:11px;font-weight:600;letter-spacing:.04em;margin:12px 0 6px;display:flex;align-items:center;justify-content:space-between}
+.d-body{color:var(--fg2);font-size:12.5px;line-height:1.6}
+.person{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.person .av{width:34px;height:34px;font-size:13px}
+.person b{font-size:15px}
+.person small{display:block;color:var(--faint);font-size:12px}
+.mini{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:12px}
+.mini div{padding:8px;border-radius:8px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line);text-align:center}
+.mini b{display:block;font-size:17px}
+.mini small{color:var(--faint);font-size:11px}
+.mini .bad b{color:var(--bad)}
+.li{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--line);font-size:12.5px}
+.li .key{font-family:"JetBrains Mono",monospace;font-size:11px;color:var(--muted);width:60px;flex:none}
+.li .t{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 목업 설명 */
+.note{position:fixed;z-index:30;max-width:300px;padding:8px 10px;border-radius:8px;background:var(--note-bg);box-shadow:inset 0 0 0 1px rgba(253,230,138,.45);color:var(--note);font-size:11.5px;line-height:1.5;pointer-events:none;display:none}
+.note::before{content:attr(data-n);display:inline-grid;place-items:center;width:16px;height:16px;border-radius:50%;background:var(--note);color:#111;font-size:10px;font-weight:700;margin-right:6px;vertical-align:1px}
+.perf{position:fixed;right:24px;top:64px;width:440px;z-index:25;background:var(--surface);border-radius:12px;box-shadow:var(--shadow),0 24px 64px rgba(0,0,0,.4);padding:16px 18px;display:none}
+.perf h3{font-size:14px;margin-bottom:10px}
+.perf ol{padding-left:18px;display:flex;flex-direction:column;gap:7px;font-size:12.5px;color:var(--fg2);line-height:1.55}
+.perf b{color:var(--fg)}
+.steps{position:fixed;left:50%;transform:translateX(-50%);bottom:14px;z-index:40;display:flex;gap:4px;padding:5px;border-radius:10px;background:var(--surface);box-shadow:var(--shadow);font-size:11.5px}
+.steps b{color:var(--faint);padding:0 6px;display:flex;align-items:center;font-weight:600;white-space:nowrap}
+.steps button{height:24px;padding:0 9px;border-radius:6px;color:var(--muted);white-space:nowrap}
+.steps button:hover{background:var(--hover);color:var(--fg)}
+.steps button.on{background:var(--hover);color:var(--fg);box-shadow:inset 0 0 0 1px var(--line-strong)}
+.steps .sep{width:1px;background:var(--line);margin:2px 3px}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute"><defs>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+<symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+<symbol id="gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></symbol>
+<symbol id="side" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></symbol>
+<symbol id="board" viewBox="0 0 24 24"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="11" rx="1.5"/><rect x="17" y="4" width="4" height="7" rx="1.5"/></symbol>
+<symbol id="dash" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></symbol>
+<symbol id="bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 20a2 2 0 0 0 4 0"/></symbol>
+<symbol id="user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
+<symbol id="users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2 20a7 7 0 0 1 14 0"/><circle cx="17" cy="9" r="2.5"/><path d="M17 14a5 5 0 0 1 5 5"/></symbol>
+<symbol id="list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol>
+<symbol id="star" viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/></symbol>
+<symbol id="folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+<symbol id="branch" viewBox="0 0 24 24"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol>
+<symbol id="ext" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></symbol>
+<symbol id="refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></symbol>
+<symbol id="chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+<symbol id="eye" viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+<symbol id="jmark" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3.5" transform="rotate(45 12 12)" fill="currentColor" stroke="none"/><rect x="9.2" y="9.2" width="5.6" height="5.6" rx="1.2" transform="rotate(45 12 12)" fill="var(--panel)" stroke="none"/></symbol>
+</defs></svg>
+
+<div class="app">
+  <header class="titlebar">
+    <button class="icon-btn"><svg class="i"><use href="#side"/></svg></button>
+    <div class="brand"><svg width="20" height="20" viewBox="0 0 20 20"><rect width="20" height="20" rx="5" fill="var(--fg)"/><rect x="4.5" y="5" width="11" height="2.2" rx="1.1" fill="var(--panel)"/><rect x="4.5" y="8.9" width="7.5" height="2.2" rx="1.1" fill="var(--panel)"/><rect x="4.5" y="12.8" width="4.5" height="2.2" rx="1.1" fill="var(--hot)"/></svg>pitwall</div>
+    <div class="spacer"></div>
+    <span class="chipc"><i class="dot run"></i>작업 중 2</span><span class="chipc"><i class="dot hot"></i>승인 대기 1</span>
+    <button class="icon-btn"><svg class="i"><use href="#gear"/></svg></button>
+    <div class="winctl"><button>—</button><button>▢</button><button>✕</button></div>
+  </header>
+  <div class="body">
+    <aside class="sidebar">
+      <div class="sb-scroll" id="sb"></div>
+      <div class="sb-foot"><i></i>실시간 · 127.0.0.1:18620</div>
+    </aside>
+    <main class="main">
+      <section class="center">
+        <div class="c-head">
+          <div class="modes" id="modes">
+            <button data-m="mine" onclick="go('mine')"><svg class="i sm"><use href="#user"/></svg>내 할 일</button>
+            <button data-m="team" onclick="go('team')"><svg class="i sm"><use href="#users"/></svg>팀 현황</button>
+            <button data-m="all" onclick="go('all')"><svg class="i sm"><use href="#list"/></svg>모든 이슈</button>
+          </div>
+          <span class="c-title" id="ctitle"></span><span class="c-sub" id="csub"></span>
+          <span class="spacer"></span>
+          <span class="c-sub" id="cwhen">2분 전에 받음</span>
+          <button class="icon-btn xs" title="새로고침"><svg class="i sm"><use href="#refresh"/></svg></button>
+        </div>
+        <div class="c-scroll" id="center"></div>
+      </section>
+      <aside class="right" id="right"></aside>
+    </main>
+  </div>
+</div>
+
+<div class="perf" id="perf">
+  <h3>팀 현황이 무거워지지 않게</h3>
+  <ol>
+    <li><b>범위는 하나만.</b> 팀 현황은 "보드의 지금 스프린트" 또는 "Jira 즐겨찾기 필터" 하나를 고른 범위만 센다. 프로젝트 전체(수만 개)는 고를 수 없다.</li>
+    <li><b>세는 건 서버가.</b> pitwall 서버(Rust)가 그 범위를 <span class="mono">fields=assignee,status,duedate,updated,priority,flagged</span>만으로 100개씩 받아 사람별 숫자와 "주의할 것" 상위 20개만 앱에 준다. 앱은 표 몇 줄만 그린다.</li>
+    <li><b>500개 상한.</b> 범위가 500개를 넘으면 세지 않고 "범위가 넓습니다 — 스프린트나 필터를 고르세요"만 보인다. Jira에 부담을 주지 않는다.</li>
+    <li><b>열 때 한 번.</b> 팀 현황을 열 때와 ↻를 누를 때만 다시 센다. 자동 새로고침·타이머 없음. 화면을 닫으면 결과를 버린다.</li>
+    <li><b>숫자를 누르면 목록.</b> 사람·숫자 칸을 누르면 그 조건의 JQL로 [모든 이슈]를 연다(이미 있는 50개씩 목록 재사용).</li>
+    <li><b>내 할 일도 가볍게.</b> 세 묶음 = JQL 세 번(각 최대 20개). 세션 연결 표시는 pitwall이 이미 가진 세션 목록의 브랜치 이름만 본다(Jira 요청 없음).</li>
+  </ol>
+</div>
+
+<div class="note" data-n="1" id="n1" style="top:58px;left:258px">사이드바 맨 위 메뉴(B안). Jira 줄은 계정을 연결했을 때만 보이고, 안 읽은 알림 수가 배지로 붙는다. 아이콘은 Jira 로고가 아니라 비슷한 파란 마름모(상표 지침 때문).</div>
+<div class="note" data-n="2" id="n2" style="top:150px;left:560px"><b>[내 할 일]</b>이 Jira 화면의 첫 화면. 세 묶음을 <b>나란히 세 칸</b>으로 두고 칸마다 따로 스크롤한다. "나를 기다림"이 40개여도 "다음 할 일"이 밀려 내려가지 않는다. 칸마다 20개씩 받고 끝까지 내리면 20개 더. 칸 머리 오른쪽 버튼은 그 묶음만 크게(표로) 본다. 창이 좁으면 세 칸 대신 위에 [지금 하는 중 3 · 나를 기다림 40 · 다음 할 일 6] 탭.</div>
+<div class="note" data-n="3" id="n3" style="top:330px;left:280px">③ 세션 연결: 이 이슈로 만든 worktree 세션이 있으면 상태가 바로 보인다(브랜치 이름 <span class="mono">issue-PW-45-…</span>로 찾음). 누르면 그 세션 크게 보기. 없으면 [시작].</div>
+<div class="note" data-n="4" id="n4" style="top:96px;left:600px"><b>[팀 현황]</b>(PM·PL): 범위는 보드의 지금 스프린트나 즐겨찾기 필터 하나. 위 숫자 칸·사람·주의할 것을 누르면 그 조건의 목록이 열린다. 쓰기(담당자 바꾸기 등)는 이번에 넣지 않는다.</div>
+<div class="note" data-n="5" id="n5" style="top:330px;left:600px">"먼저 챙길 이슈"는 PL이 아침에 볼 목록. 순서: <b>멈춘 이슈</b> → 기한 지남 → 담당자 없는 높은 우선순위 → 오래 안 움직임(진행 중인데 14일 넘게 갱신 없음).<br><b>멈춘 이슈를 아는 법</b>: ① Jira 보드에서 누가 <b>플래그</b>(깃발)를 건 이슈 ② 설정에서 고른 "멈춤으로 볼 상태"(예: 보류, Blocked)에 있는 이슈. pitwall이 짐작하지 않고 이 둘만 센다.</div>
+<div class="note" data-n="6" id="n6" style="top:96px;left:600px">② 빠른 보기: JQL을 몰라도 칩 하나로. 개수는 칩을 고를 때만 센다(처음엔 숫자 없이). [에픽별 묶기]는 받은 50개 안에서만 묶는다. 고급은 승인된 J2 그대로(칩·JQL·저장).</div>
+<div class="note" data-n="7" id="n7" style="top:96px;right:376px">사람을 누르면 오른쪽에 그 사람 요약: 상태별 개수와 기한 지남·막힘부터 정렬한 목록. 1:1 이나 스탠드업 때 그대로 본다.</div>
+<div class="note" data-n="8" id="n8" style="top:300px;right:376px">상세 맨 위 "한눈에": 지금 상태·마지막 움직임·내가 할 일을 세 줄로. 본문은 아래로 접는다(개선안 4는 다음 단계, 여기선 자리만 보임).</div>
+
+<div class="steps">
+  <b>개발자</b>
+  <button data-s="mine" onclick="go('mine')">① 내 할 일 + 세션 연결</button>
+  <button data-s="all" onclick="go('all')">② 빠른 보기</button>
+  <span class="sep"></span><b>PM · PL</b>
+  <button data-s="team" onclick="go('team')">③ 팀 현황</button>
+  <button data-s="person" onclick="go('person')">④ 사람 눌렀을 때</button>
+  <button data-s="perf" onclick="go('perf')">⑤ 성능</button>
+  <b>테마</b>
+  <button onclick="document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'">전환</button>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const I = (id, cls = 'sm') => `<svg class="i ${cls}"><use href="#${id}"/></svg>`;
+const J = (c = '') => `<svg class="jmark" style="color:var(--jira)${c}"><use href="#jmark"/></svg>`;
+const T = (k) => `<span class="typ ${k}">${k === 'bug' ? '!' : k === 'story' ? 'S' : '✓'}</span>`;
+
+function sidebar(mode) {
+  const team = mode === 'team' || mode === 'person';
+  return `<div class="nav top">${I('board')}<span class="name">세션</span></div>
+    <div class="nav top">${I('dash')}<span class="name">대시보드</span></div>
+    <div class="nav top on">${J()}<span class="name">Jira</span><span class="badge">3</span></div>
+    <div class="sb-sep"></div>
+    <div class="site">${J()}<span class="mono">acme.atlassian.net</span>${I('chev', 'xs')}</div>
+    <div class="nav">${I('bell')}<span class="name">알림</span><span class="badge">3</span></div>
+    <div class="sec">내 이슈</div>
+    <div class="nav ${mode === 'mine' ? 'on' : ''}" onclick="go('mine')">${I('user')}<span class="name">내 할 일</span><span class="n">9</span></div>
+    <div class="nav">${I('list')}<span class="name">내 담당 전체</span><span class="n">12</span></div>
+    <div class="nav">${I('eye')}<span class="name">지켜보는 중</span><span class="n">7</span></div>
+    <div class="sec">팀</div>
+    <div class="nav ${team ? 'on' : ''}" onclick="go('team')">${I('users')}<span class="name">PW 보드 · 스프린트 24</span></div>
+    <div class="nav">${I('users')}<span class="name">OPS 보드 · 스프린트 9</span></div>
+    <div class="sec">저장한 필터 ${I('plus')}</div>
+    <div class="nav">${I('star')}<span class="name">우리 파트 이번 스프린트</span></div>
+    <div class="nav ${mode === 'all' ? 'on' : ''}" onclick="go('all')">${I('star')}<span class="name">기한 지난 버그</span></div>`;
+}
+
+function it(type, key, title, sub, st, sl, sess, on) {
+  return `<div class="it${on ? ' on' : ''}">${T(type)}<span class="key">${key}</span><span class="t"><b>${title}</b><small>${sub}</small></span><span class="st ${st}">${sl}</span>${sess}</div>`;
+}
+const S = {
+  run: (b) => `<span class="sess">${'<i class="dot run"></i>'}${b} · 작업 중</span>`,
+  hot: (b) => `<span class="sess hot"><i class="dot hot"></i>${b} · 승인 대기</span>`,
+  ready: (b) => `<span class="sess"><i class="dot ready"></i>${b} · 준비됨</span>`,
+  none: () => `<button class="btn ghost xs">${I('branch', 'xs')}시작</button>`,
+};
+
+function card(type, key, title, sub, st, sl, sess, on) {
+  return `<div class="kc${on ? ' on' : ''}"><div class="kc-top">${T(type)}<span class="key">${key}</span><span class="spacer"></span><span class="st ${st}">${sl}</span></div><b>${title}</b><small>${sub}</small>${sess ? `<div class="kc-s">${sess}</div>` : ''}</div>`;
+}
+function mineView() {
+  const waits = [
+    ['bug', 'PW-51', '설정 창에서 Jira 연결 해제가 안 됨', '이OO이 10분 전 나를 멘션', 'todo', '할 일'],
+    ['task', 'OPS-212', '배포 스크립트가 Windows 경로에서 실패', '박OO이 어제 나에게 할당', 'todo', '할 일'],
+    ['bug', 'PW-41', '설정 저장이 재시작 뒤 사라짐', '<span class="bad">기한 1일 지남</span> · 플래그 걸림', 'block', '멈춤'],
+    ['task', 'PW-49', '대시보드 비용 단위 표기', '김OO이 2시간 전 나를 멘션', 'rev', '리뷰'],
+    ['story', 'OPS-215', '로그 보관 기간 설정 화면', '정OO이 오늘 나에게 할당', 'todo', '할 일'],
+    ['bug', 'PW-47', '알림 소리가 두 번 남', '최OO이 어제 나를 멘션', 'todo', '할 일'],
+    ['task', 'PW-44', '설치 스크립트 서명 확인', '이OO이 어제 나를 멘션', 'prog', '진행 중'],
+  ];
+  const col = (title, why, n, body, foot) => `<section class="kcol"><div class="kcol-h"><b>${title}</b><span class="n">${n}</span><span class="spacer"></span><button class="icon-btn xs" title="이 묶음만 크게">${I('list', 'xs')}</button></div><div class="kcol-why">${why}</div><div class="kcol-list">${body}</div>${foot ? `<div class="kcol-foot">${foot}</div>` : ''}</section>`;
+  return `<div class="kcols">
+    ${col('지금 하는 중', '내 담당 · 진행 중·리뷰', 3,
+      card('bug', 'PW-45', '로그인 후 세션 목록이 비어 보임', '높음 · 기한 <em>3일 남음</em>', 'prog', '진행 중', S.hot('issue-PW-45'), true) +
+      card('task', 'PW-38', 'worktree 정리 화면에 크기 표시', '리뷰 요청 2시간 전', 'rev', '리뷰', S.run('issue-PW-38')) +
+      card('story', 'OPS-198', '모니터링 대시보드에 대기 시간 추가', '5일째 진행 중', 'prog', '진행 중', S.none()), '')}
+    ${col('나를 기다림', '멘션 · 새로 할당 · 멈춘 내 이슈', 40,
+      waits.map((w) => card(w[0], w[1], w[2], w[3], w[4], w[5], '')).join(''),
+      '40개 중 20개 받음 · 끝까지 내리면 20개 더')}
+    ${col('다음 할 일', '이번 스프린트 · 내 담당 · 우선순위 순', 6,
+      card('task', 'PW-36', '알림 묶음 문구 영어 번역', '스프린트 24 · 낮음', 'todo', '할 일', '') +
+      card('story', 'PW-30', '펫 빠른 패널', '스프린트 24 · 낮음', 'todo', '할 일', '') +
+      card('task', 'PW-28', '설정 내보내기', '스프린트 24 · 보통', 'todo', '할 일', '') +
+      card('bug', 'PW-26', '라이트 테마 대비 부족', '스프린트 24 · 보통', 'todo', '할 일', ''), '')}
+  </div>`;
+}
+
+function allView() {
+  const r = (t, k, ttl, st, sl, who, when, late) => `<div class="tr">${T(t)}<span class="key">${k}</span><span class="ttl">${ttl}</span><span class="st ${st}">${sl}</span><span class="who">${who}</span><span>${late ? '' : ''}</span><span class="when ${late ? 'bad' : ''}">${when}</span></div>`;
+  return `<div class="quick">
+      <span class="q on">기한 지남 <b>7</b></span><span class="q">오래 안 움직임</span><span class="q">이번 스프린트</span><span class="q">멈춘 이슈</span><span class="q">담당자 없음</span><span class="q">최근 본 것</span><span class="q">${I('list', 'xs')}에픽별 묶기</span>
+    </div>
+    <div class="fbar"><span class="fchip on">프로젝트: PW, OPS ✕</span><span class="fchip on">상태: 완료 아님 ✕</span><span class="fchip">유형 ▾</span><span class="fchip">담당자 ▾</span><span class="fchip">에픽 ▾</span><span class="fchip">JQL</span></div>
+    <div class="tbl">
+      <div class="tr th"><span></span><span>키</span><span>제목</span><span>상태</span><span>담당자</span><span>pitwall 세션</span><span style="text-align:right">기한</span></div>
+      <div class="tr gh"><span>에픽 · 앱 안정화 (PW-10)</span><span class="c-sub">4개</span></div>
+      <div class="tr">${T('bug')}<span class="key">PW-41</span><span class="ttl">설정 저장이 재시작 뒤 사라짐</span><span class="st block">멈춤</span><span class="who">나</span>${S.ready('issue-PW-41')}<span class="when bad">1일 지남</span></div>
+      <div class="tr">${T('bug')}<span class="key">PW-33</span><span class="ttl">앱 시작 직후 CPU 급상승</span><span class="st prog">진행 중</span><span class="who">최OO</span><span class="sess none">—</span><span class="when bad">3일 지남</span></div>
+      <div class="tr">${T('task')}<span class="key">PW-29</span><span class="ttl">로그 파일 크기 제한</span><span class="st todo">할 일</span><span class="who" style="color:var(--jira)">담당자 없음</span><span class="sess none">—</span><span class="when bad">5일 지남</span></div>
+      <div class="tr">${T('bug')}<span class="key">PW-27</span><span class="ttl">다크 테마에서 링크 색이 안 보임</span><span class="st rev">리뷰</span><span class="who">김OO</span><span class="sess none">—</span><span class="when bad">6일 지남</span></div>
+      <div class="tr gh"><span>에픽 · 배포 자동화 (OPS-150)</span><span class="c-sub">3개</span></div>
+      <div class="tr">${T('task')}<span class="key">OPS-201</span><span class="ttl">스테이징 배포 승인 단계 추가</span><span class="st prog">진행 중</span><span class="who">박OO</span><span class="sess none">—</span><span class="when bad">2일 지남</span></div>
+      <div class="tr">${T('bug')}<span class="key">OPS-188</span><span class="ttl">롤백 스크립트가 권한 오류로 실패</span><span class="st todo">할 일</span><span class="who">정OO</span><span class="sess none">—</span><span class="when bad">4일 지남</span></div>
+      <div class="tr">${T('task')}<span class="key">OPS-180</span><span class="ttl">배포 알림을 Teams로</span><span class="st todo">할 일</span><span class="who">이OO</span><span class="sess none">—</span><span class="when bad">8일 지남</span></div>
+    </div>
+    <div class="more" style="margin-top:8px">7개 모두 표시 · 칩을 바꾸면 0.3초 뒤 한 번 검색</div>`;
+}
+
+const people = [
+  ['김', '김OO', '#FF79C6', 2, 3, 1, 0, [2, 1, 3, 4]],
+  ['이', '이OO', '#8BE9FD', 1, 5, 0, 0, [1, 0, 5, 3]],
+  ['박', '박OO', '#FFB86C', 3, 1, 1, 2, [3, 1, 1, 2]],
+  ['나', '나', '#BD93F9', 3, 3, 1, 1, [2, 1, 3, 2]],
+  ['최', '최OO', '#50FA7B', 1, 0, 0, 1, [1, 0, 0, 6]],
+  ['정', '정OO', '#F1FA8C', 0, 7, 0, 0, [0, 0, 7, 1]],
+];
+function teamView(sel) {
+  const rows = people.map((p, i) => {
+    const [a, n, c, prog, todo, block, late, seg] = p;
+    const tot = seg.reduce((x, y) => x + y, 0);
+    const w = (v) => (v / 12) * 100 + '%';
+    return `<div class="pr${sel === i ? ' on' : ''}" onclick="go('person')"><span class="av" style="background:${c}">${a}</span><span class="nm">${n}</span>
+      <span class="load"><span class="bar" style="width:${(tot / 12) * 100}%"><i class="p" style="width:${(seg[0] / tot) * 100}%"></i><i class="r" style="width:${(seg[1] / tot) * 100}%"></i><i class="t" style="width:${(seg[2] / tot) * 100}%"></i><i class="d" style="width:${(seg[3] / tot) * 100}%"></i></span></span>
+      <span class="c ${block ? 'bad' : ''}">${block || '·'}</span><span class="c ${late ? 'bad' : ''}">${late || '·'}</span></div>`;
+  }).join('');
+  return `<div class="scope"><span class="sel">${I('users')}PW 보드 · <b>스프린트 24</b> ${I('chev', 'xs')}</span><small class="c-sub">12월 2일 – 12월 13일 · <b style="color:var(--fg2)">9일 남음</b></small><span class="spacer"></span><span class="sel"><small>또는</small> 즐겨찾기 필터 ${I('chev', 'xs')}</span></div>
+    <div class="kpis">
+      <div class="kpi"><div class="l">스프린트 진행</div><div class="v">18<small>/ 46 완료</small></div>
+        <div class="bar"><i class="d" style="width:39%"></i><i class="r" style="width:9%"></i><i class="p" style="width:22%"></i><i class="t" style="width:30%"></i></div>
+        <div class="legend"><span><i style="background:var(--ok)"></i>완료 18</span><span><i style="background:var(--rev)"></i>리뷰 4</span><span><i style="background:var(--ready)"></i>진행 10</span><span><i style="background:var(--todo-bg)"></i>할 일 14</span></div></div>
+      <div class="kpi bad"><div class="l">멈춘 이슈</div><div class="v">3</div></div>
+      <div class="kpi warn"><div class="l">기한 지남</div><div class="v">4</div></div>
+      <div class="kpi"><div class="l">담당자 없음</div><div class="v">2</div></div>
+      <div class="kpi"><div class="l">오래 안 움직임</div><div class="v">5</div></div>
+      <div class="kpi"><div class="l">리뷰 대기</div><div class="v">4</div></div>
+    </div>
+    <div class="two">
+      <div class="box"><div class="box-h">팀원별 진행 <small>맡은 일 · 멈춤 · 기한 지남</small></div>
+        <div class="pr th"><span></span><span>이름</span><span>맡은 일</span><span class="c">멈춤</span><span class="c">기한 지남</span></div>${rows}</div>
+      <div class="box"><div class="box-h">먼저 챙길 이슈 <small>급한 것부터</small></div>
+        <div class="att"><span class="tag block">플래그</span><span class="t"><b>PW-41 설정 저장이 재시작 뒤 사라짐</b><small>나 · 2일 전 플래그 · "서버 팀 답 기다림"</small></span>${I('arrow', 'xs')}</div>
+        <div class="att"><span class="tag block">보류 상태</span><span class="t"><b>OPS-201 스테이징 배포 승인 단계</b><small>박OO · 인프라 권한 대기</small></span>${I('arrow', 'xs')}</div>
+        <div class="att"><span class="tag late">기한 3일 지남</span><span class="t"><b>PW-33 앱 시작 직후 CPU 급상승</b><small>최OO · 높음</small></span>${I('arrow', 'xs')}</div>
+        <div class="att"><span class="tag noown">담당자 없음</span><span class="t"><b>PW-29 로그 파일 크기 제한</b><small>높음 · 스프린트 24</small></span>${I('arrow', 'xs')}</div>
+        <div class="att"><span class="tag stale">16일째 안 움직임</span><span class="t"><b>PW-12 알림 설정 화면 개편</b><small>김OO · 진행 중</small></span>${I('arrow', 'xs')}</div>
+      </div>
+    </div>
+    <div class="more" style="margin-top:10px">스프린트 24 이슈 46개를 세었음 · 숫자·사람·줄을 누르면 [모든 이슈]가 그 조건으로 열림</div>`;
+}
+
+function detailIssue() {
+  return `<div class="d-key">${T('bug')}<span class="mono">PW-45</span>· 버그<span class="spacer"></span><button class="icon-btn xs">${I('ext')}</button></div>
+    <div class="d-title">로그인 후 세션 목록이 비어 보임</div>
+    <div class="d-sess"><i class="dot hot"></i><span>pitwall 세션 <span class="mono">issue-PW-45-login-empty</span> · <b>승인 대기</b></span><span class="spacer"></span><button class="btn ghost xs">세션 열기</button></div>
+    <dl class="tldr"><dt>한눈에</dt><dd>진행 중 · 기한 3일 남음</dd><dt>마지막</dt><dd>이OO 10분 전 "어제 배포본에서도 재현돼요"</dd><dt>내 차례</dt><dd>멘션에 답하기</dd></dl>
+    <div class="d-acts"><button class="btn ghost sm">상태: 진행 중 ▾</button><button class="btn ghost sm">댓글</button><button class="btn ghost sm">${I('ext')}브라우저</button></div>
+    <dl class="props"><dt>담당자</dt><dd>나</dd><dt>보고자</dt><dd>김OO</dd><dt>우선순위</dt><dd>↑↑ 높음</dd><dt>에픽</dt><dd>PW-10 앱 안정화</dd><dt>스프린트</dt><dd>24</dd></dl>
+    <div class="d-sec">설명 <span>펼치기 ▾</span></div>
+    <div class="d-body" style="color:var(--muted)">재현: 앱을 켜고 로그인하면 사이드바 세션 목록이 비어 있다가 30초 뒤 채워진다…</div>
+    <div class="d-sec">댓글 3</div>
+    <div class="d-body"><b>이OO</b> · 10분 전<br>@나 어제 배포본에서도 재현돼요. 로그 첨부했습니다.</div>`;
+}
+function detailPerson() {
+  const li = (k, t, st, sl, extra = '') => `<div class="li"><span class="key">${k}</span><span class="t">${t}</span>${extra}<span class="st ${st}">${sl}</span></div>`;
+  return `<div class="person"><span class="av" style="background:#FFB86C">박</span><div><b>박OO</b><small>스프린트 24 · 7개 담당</small></div></div>
+    <div class="mini"><div><b>3</b><small>진행 중</small></div><div><b>1</b><small>리뷰</small></div><div><b>1</b><small>할 일</small></div><div class="bad"><b>2</b><small>기한 지남</small></div></div>
+    <div class="d-sec">먼저 챙길 것</div>
+    ${li('OPS-201', '스테이징 배포 승인 단계 추가', 'block', '멈춤', '<span class="tag late" style="height:18px;padding:0 6px;border-radius:9px;font-size:10px;font-weight:650;display:inline-flex;align-items:center;background:var(--hot-bg);color:var(--hot)">2일 지남</span>')}
+    ${li('OPS-212', '배포 스크립트가 Windows 경로에서 실패', 'todo', '할 일', '<span style="color:var(--hot);font-size:11px">1일 지남</span>')}
+    <div class="d-sec">진행 중</div>
+    ${li('OPS-190', '빌드 캐시 정리 작업', 'prog', '진행 중')}
+    ${li('OPS-185', 'Teams 배포 알림 문구', 'prog', '진행 중')}
+    ${li('OPS-176', '헬스체크 엔드포인트', 'rev', '리뷰')}
+    <div class="d-sec">완료 2</div>
+    <div class="more">접혀 있음 · 펼치기</div>
+    <div style="margin-top:12px"><button class="btn ghost sm">${I('list')}박OO 이슈를 [모든 이슈]로</button></div>`;
+}
+
+const notes = { mine: ['n1', 'n2', 'n3', 'n8'], all: ['n6'], team: ['n4', 'n5'], person: ['n7'], perf: [] };
+function go(s) {
+  document.querySelectorAll('.note').forEach((n) => (n.style.display = 'none'));
+  (notes[s] || []).forEach((id) => ($(id).style.display = 'block'));
+  document.querySelectorAll('.steps button[data-s]').forEach((b) => b.classList.toggle('on', b.dataset.s === s));
+  $('perf').style.display = s === 'perf' ? 'block' : 'none';
+  const mode = s === 'person' || s === 'perf' ? 'team' : s;
+  document.querySelectorAll('#modes button').forEach((b) => b.classList.toggle('on', b.dataset.m === mode));
+  $('sb').innerHTML = sidebar(s);
+  $('ctitle').textContent = mode === 'mine' ? '내 할 일' : mode === 'team' ? '팀 현황' : '기한 지난 버그';
+  $('csub').innerHTML = mode === 'mine' ? '9개 · 완료는 숨김' : mode === 'team' ? 'PM·PL용 · 사이드바 "팀"에서 보드를 고름' : '저장한 필터';
+  $('center').style.overflow = mode === 'mine' ? 'hidden' : 'auto';
+  $('center').innerHTML = mode === 'mine' ? mineView() : mode === 'team' ? teamView(s === 'person' ? 2 : -1) : allView();
+  $('right').innerHTML = s === 'person' ? detailPerson() : detailIssue();
+}
+go(location.hash.slice(1) || 'mine');
+</script>
+</body>
+</html>
