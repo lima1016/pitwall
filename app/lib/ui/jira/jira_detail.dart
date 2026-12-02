@@ -73,6 +73,8 @@ class JiraDetailPane extends StatelessWidget {
                         style: F.code(size: 11.5, color: jiraBlue),
                       ),
                     ),
+                    // 오른쪽 위 닫기 버튼 자리.
+                    const SizedBox(width: 28),
                   ],
                 ),
                 const SizedBox(height: 4),
@@ -137,7 +139,21 @@ class JiraDetailPane extends StatelessWidget {
     }
     return Container(
       decoration: BoxDecoration(color: p.panel, border: Border(left: BorderSide(color: p.line))),
-      child: body,
+      child: Stack(
+        children: [
+          Positioned.fill(child: body),
+          Positioned(
+            top: 6,
+            right: 6,
+            child: PwIconButton(
+              key: const ValueKey('jira-detail-close'),
+              icon: Icons.close,
+              tooltip: L.addClose,
+              onPressed: ws.closeDetail,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
