@@ -386,8 +386,6 @@ class KoStrings extends Strings {
   @override
   String get projectsMoveDown => '아래로 이동';
   @override
-  String projectsDragHandle(String name) => '$name 끌어서 순서 바꾸기';
-  @override
   final projectsNewSessionMenu = '새 worktree로 세션 시작…';
   @override
   final projectsOpenPanelMenu = '메모리/Git 보기';

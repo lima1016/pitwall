@@ -6,6 +6,7 @@
 
 import 'dart:async';
 
+import 'package:flutter/gestures.dart' show MultiDragGestureRecognizer, VerticalMultiDragGestureRecognizer;
 import 'package:material_ui/material_ui.dart';
 
 import '../api/hooks_types.dart';
@@ -623,7 +624,7 @@ class _ProjectRow extends StatefulWidget {
   /// 대기 배지의 접근성 라벨 (종류별 "승인 대기: N, 입력 대기: N"). 숫자만 읽히지 않게.
   final String waitingLabel;
 
-  /// 있으면 [▶] 왼쪽에 끌기 손잡이 (이 줄의 `ReorderableListView` 위치).
+  /// 있으면 줄 전체를 끌어 순서를 바꾼다 (이 줄의 `SliverReorderableList` 위치).
   final int? dragIndex;
 
   @override
@@ -756,24 +757,6 @@ class _ProjectRowState extends State<_ProjectRow> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (widget.dragIndex case final i?) ...[
-                    ReorderableDragStartListener(
-                      index: i,
-                      child: Tooltip(
-                        message: L.projectsDragHandle(widget.name),
-                        child: MouseRegion(
-                          cursor: SystemMouseCursors.grab,
-                          child: SizedBox(
-                            key: ValueKey('drag-${widget.id}'),
-                            width: 18,
-                            height: 24,
-                            child: Icon(Icons.drag_indicator, size: 14, color: p.muted),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 2),
-                  ],
                   _RowIconButton(
                     key: ValueKey('quick-${widget.id}'),
                     icon: Icons.play_arrow_rounded,
@@ -814,7 +797,7 @@ class _ProjectRowState extends State<_ProjectRow> {
       ),
     );
 
-    return Padding(
+    final row = Padding(
       padding: const EdgeInsets.only(bottom: 2),
       child: MouseRegion(
         onEnter: (_) => setState(() => _hover = true),
@@ -833,7 +816,20 @@ class _ProjectRowState extends State<_ProjectRow> {
         ),
       ),
     );
+    // 줄 아무 데나 잡고 위아래로 움직이면 끌기 (2026-12-02 "줄 전체는 안돼?"). 그냥 클릭은 지금처럼 연다:
+    // 세로로 일정 거리(slop)를 움직여야 끌기가 이기고, 그 전에 떼면 클릭이 이긴다.
+    final i = widget.dragIndex;
+    return i == null ? row : _RowDragListener(index: i, child: row);
   }
+}
+
+/// 줄 전체 끌기. 기본 `ReorderableDragStartListener`는 누르자마자 끌기를 잡아 클릭을 막으므로,
+/// 세로로 움직였을 때만 끌기를 시작하는 인식기를 쓴다.
+class _RowDragListener extends ReorderableDragStartListener {
+  const _RowDragListener({required super.index, required super.child});
+
+  @override
+  MultiDragGestureRecognizer createRecognizer() => VerticalMultiDragGestureRecognizer(debugOwner: this);
 }
 
 /// 줄 안의 24px 아이콘 버튼. 키보드로 닿고(Tab) Enter/Space로 누른다.

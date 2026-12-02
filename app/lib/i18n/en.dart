@@ -402,8 +402,6 @@ class EnStrings extends Strings {
   @override
   String get projectsMoveDown => 'Move down';
   @override
-  String projectsDragHandle(String name) => 'Drag to reorder $name';
-  @override
   final projectsNewSessionMenu = 'Start in a new worktree…';
   @override
   final projectsOpenPanelMenu = 'View memory / Git';
