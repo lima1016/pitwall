@@ -253,7 +253,6 @@ abstract class Strings {
   String projectsMore(String name);
   String get projectsMoveUp;
   String get projectsMoveDown;
-  String projectsDragHandle(String name);
   String get projectsNewSessionMenu;
   String get projectsOpenPanelMenu;
   String quickStartFailed(String name, String m);

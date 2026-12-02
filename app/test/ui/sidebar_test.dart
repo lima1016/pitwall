@@ -274,12 +274,11 @@ void main() {
       await pumpSidebar(tester, tree: tree, projectList: many);
       tester.view.physicalSize = const Size(1200, 500);
       await tester.pumpAndSettle();
-      await hover(tester, row('q0'));
-      final handle = find.byKey(const ValueKey('drag-q0'));
-      final drag = await tester.startGesture(tester.getCenter(handle));
+      final start = tester.getCenter(find.text('proj0'));
+      final drag = await tester.startGesture(start);
       await tester.pump(const Duration(milliseconds: 50));
       final bottom = tester.getBottomLeft(find.byType(Sidebar)).dy - 40;
-      final dy = bottom - tester.getCenter(handle).dy;
+      final dy = bottom - start.dy;
       for (var i = 0; i < 10; i++) {
         await drag.moveBy(Offset(0, dy / 10));
         await tester.pump(const Duration(milliseconds: 16));
@@ -293,17 +292,13 @@ void main() {
       expect(order.indexOf('q0'), greaterThan(20));
     });
 
-    testWidgets('마우스를 올리면 끌기 손잡이가 보이고, 끌면 순서가 바뀌어 저장된다', (tester) async {
+    // 2026-12-02 사용자 요청 "줄 전체는 안돼?": 손잡이 없이 줄 아무 데나 잡고 끈다.
+    testWidgets('프로젝트 줄 아무 데나 잡고 위아래로 끌면 순서가 바뀌어 저장된다. 손잡이는 없다', (tester) async {
       final tree = SidebarTree(SettingsStore(null));
       addTearDown(tree.dispose);
-      await pumpSidebar(tester, tree: tree);
-      final handle = find.byKey(const ValueKey('drag-p1'));
-      expect(handle, findsOneWidget);
-      expect(opacityOf(tester, 'p1'), 0);
-      await hover(tester, row('p1'));
-      expect(opacityOf(tester, 'p1'), 1);
-      expect(find.byTooltip(ko.projectsDragHandle('app')), findsOneWidget);
-      final drag = await tester.startGesture(tester.getCenter(handle));
+      final c = await pumpSidebar(tester, tree: tree);
+      expect(find.byKey(const ValueKey('drag-p1')), findsNothing);
+      final drag = await tester.startGesture(tester.getCenter(find.text('app')));
       await tester.pump(const Duration(milliseconds: 50));
       for (var i = 0; i < 10; i++) {
         await drag.moveBy(const Offset(0, 10));
@@ -313,6 +308,18 @@ void main() {
       await tester.pumpAndSettle();
       expect(y(tester, 'p2'), lessThan(y(tester, 'p1')));
       expect(tree.ordered(['p1', 'p2'], (s) => s), ['p2', 'p1']);
+      // 끌기는 클릭이 아니다: 프로젝트를 열지 않는다.
+      expect(c.projectHome, isNull);
+    });
+
+    testWidgets('줄을 그냥 클릭하면 끌기 없이 프로젝트가 열린다', (tester) async {
+      final tree = SidebarTree(SettingsStore(null));
+      addTearDown(tree.dispose);
+      final c = await pumpSidebar(tester, tree: tree);
+      await tester.tap(find.text('web'));
+      await tester.pumpAndSettle();
+      expect(c.projectHome, 'p2');
+      expect(tree.ordered(['p1', 'p2'], (s) => s), ['p1', 'p2']);
     });
   });
 
