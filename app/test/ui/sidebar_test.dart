@@ -204,6 +204,20 @@ void main() {
       expect(find.byKey(const ValueKey('dot-p2-working')), findsOneWidget);
     });
 
+    testWidgets('대기 배지는 종류별 개수를 접근성 라벨로 읽힌다', (tester) async {
+      await pumpSidebar(
+        tester,
+        sessions: [
+          session('w1', status: Status.needsPermission),
+          session('w2', status: Status.needsInput),
+          session('w3', status: Status.needsInput),
+        ],
+      );
+      final label = tester.widget<Semantics>(find.byKey(const ValueKey('waiting-p1'))).properties.label!;
+      expect(label, contains('${ko.status(Status.needsPermission)}: 1'));
+      expect(label, contains('${ko.status(Status.needsInput)}: 2'));
+    });
+
     testWidgets('첫 프로젝트를 뺀 프로젝트 위에 구분선', (tester) async {
       await pumpSidebar(tester);
       expect(find.byKey(const ValueKey('project-divider-p1')), findsNothing);
@@ -248,6 +262,35 @@ void main() {
       await openMenu(tester, 'p1');
       expect(find.text(ko.projectsMoveUp), findsNothing);
       expect(find.text(ko.projectsMoveDown), findsNothing);
+    });
+
+    testWidgets('목록이 화면보다 길면 아래 가장자리로 끌 때 사이드바가 스크롤되어 끝까지 옮길 수 있다', (tester) async {
+      final many = [
+        for (var i = 0; i < 30; i++)
+          ProjectSummary(id: 'q$i', name: 'proj$i', path: 'C:/git/proj$i', sessionCount: 0, waitingCount: 0),
+      ];
+      final tree = SidebarTree(SettingsStore(null));
+      addTearDown(tree.dispose);
+      await pumpSidebar(tester, tree: tree, projectList: many);
+      tester.view.physicalSize = const Size(1200, 500);
+      await tester.pumpAndSettle();
+      await hover(tester, row('q0'));
+      final handle = find.byKey(const ValueKey('drag-q0'));
+      final drag = await tester.startGesture(tester.getCenter(handle));
+      await tester.pump(const Duration(milliseconds: 50));
+      final bottom = tester.getBottomLeft(find.byType(Sidebar)).dy - 40;
+      final dy = bottom - tester.getCenter(handle).dy;
+      for (var i = 0; i < 10; i++) {
+        await drag.moveBy(Offset(0, dy / 10));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      for (var i = 0; i < 120; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      await drag.up();
+      await tester.pumpAndSettle();
+      final order = tree.ordered([for (final p in many) p.id], (s) => s);
+      expect(order.indexOf('q0'), greaterThan(20));
     });
 
     testWidgets('마우스를 올리면 끌기 손잡이가 보이고, 끌면 순서가 바뀌어 저장된다', (tester) async {

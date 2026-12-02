@@ -58,7 +58,7 @@ class TreeChevron extends StatelessWidget {
   }
 }
 
-/// 프로젝트 색 둥근 사각 아이콘(이름 첫 글자, DESIGN.md 8.1 "사이드바 개편"). 바탕은 그 색 알파 0.16.
+/// 프로젝트 색 둥근 사각 아이콘(이름 첫 글자, DESIGN.md 8.1 "사이드바 개편"). 바탕은 그 색 알파 [projectTintAlpha].
 class ProjectAvatar extends StatelessWidget {
   const ProjectAvatar({super.key, required this.projectId, required this.name, this.size = 20});
   final String projectId;
@@ -73,7 +73,10 @@ class ProjectAvatar extends StatelessWidget {
         width: size,
         height: size,
         alignment: Alignment.center,
-        decoration: BoxDecoration(color: c.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(size * 0.3)),
+        decoration: BoxDecoration(
+          color: c.withValues(alpha: projectTintAlpha),
+          borderRadius: BorderRadius.circular(size * 0.3),
+        ),
         child: Text(
           projectInitial(name),
           style: F.text(size: size * 0.55, weight: 650, color: c).copyWith(height: 1),

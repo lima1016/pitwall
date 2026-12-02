@@ -168,64 +168,71 @@ class _SidebarState extends State<Sidebar> {
     }
 
     return _frame(context, [
-      _SectionHeader(
-        first: true,
-        title: L.projectsTitle,
-        trailing: _RowIconButton(
-          key: const ValueKey('add-project'),
-          icon: Icons.add,
-          tooltip: L.projectsAdd,
-          color: p.muted,
-          size: 22,
-          onPressed: () => showAddProjectDialog(context, controller),
-        ),
+      SliverList.list(
+        children: [
+          _SectionHeader(
+            first: true,
+            title: L.projectsTitle,
+            trailing: _RowIconButton(
+              key: const ValueKey('add-project'),
+              icon: Icons.add,
+              tooltip: L.projectsAdd,
+              color: p.muted,
+              size: 22,
+              onPressed: () => showAddProjectDialog(context, controller),
+            ),
+          ),
+          item('all', L.projectsAll, const AllFilter(), icon: Icons.space_dashboard_outlined),
+        ],
       ),
-      item('all', L.projectsAll, const AllFilter(), icon: Icons.space_dashboard_outlined),
       // 끌어서 순서 바꾸기 (8.1 "사이드바 개편"). 묶음(줄 + 펼친 세션)째 옮긴다. 그림자는 쓰지 않는다.
-      ReorderableListView(
+      // 바깥 스크롤 안의 sliver라 끌면서 가장자리에 닿으면 사이드바가 스스로 스크롤된다.
+      SliverReorderableList(
         key: const ValueKey('project-list'),
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        buildDefaultDragHandles: false,
+        itemCount: ordered.length,
+        itemBuilder: (context, i) => project(ordered[i], index: i),
         proxyDecorator: (child, _, _) => Container(
           decoration: BoxDecoration(color: p.surface, borderRadius: BorderRadius.circular(R.sm)),
           child: child,
         ),
         onReorderItem: (from, to) => tree.moveProject(ids, ids[from], to),
-        children: [for (var i = 0; i < ordered.length; i++) project(ordered[i], index: i)],
       ),
-      if (board.hasUnclassified)
-        item('unclassified', L.projectsUnclassified, const UnclassifiedFilter(), icon: Icons.inbox_outlined),
-      if (error != null)
-        Padding(
-          padding: const EdgeInsets.fromLTRB(S.s2, S.s2, 0, 0),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(child: InlineError(error)),
-              PwIconButton(icon: Icons.close, tooltip: L.errorClose, onPressed: controller.clearSidebarError),
-            ],
-          ),
-        ),
-      // "나를 기다리는 세션" 인박스: 2026-12-02부터 프로젝트 목록 아래 (8.1 "사이드바 개편"). 대기가 없으면 섹션째 없다.
-      if (inbox.isNotEmpty) ...[
-        _SectionHeader(
-          title: L.inboxTitle,
-          trailing: Text(
-            '${inbox.length}',
-            key: const ValueKey('inbox-count'),
-            style: F.text(size: 11, weight: 590, color: p.hot),
-          ),
-        ),
-        for (final s in inbox)
-          InboxItem(
-            key: ValueKey('inbox-${s.key}'),
-            session: s,
-            projectName: board.projectName(s.projectId) ?? L.projectsUnclassified,
-            clock: _now,
-            onTap: () => controller.openSession(s),
-          ),
-      ],
+      SliverList.list(
+        children: [
+          if (board.hasUnclassified)
+            item('unclassified', L.projectsUnclassified, const UnclassifiedFilter(), icon: Icons.inbox_outlined),
+          if (error != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(S.s2, S.s2, 0, 0),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: InlineError(error)),
+                  PwIconButton(icon: Icons.close, tooltip: L.errorClose, onPressed: controller.clearSidebarError),
+                ],
+              ),
+            ),
+          // "나를 기다리는 세션" 인박스: 2026-12-02부터 프로젝트 목록 아래 (8.1 "사이드바 개편"). 대기가 없으면 섹션째 없다.
+          if (inbox.isNotEmpty) ...[
+            _SectionHeader(
+              title: L.inboxTitle,
+              trailing: Text(
+                '${inbox.length}',
+                key: const ValueKey('inbox-count'),
+                style: F.text(size: 11, weight: 590, color: p.hot),
+              ),
+            ),
+            for (final s in inbox)
+              InboxItem(
+                key: ValueKey('inbox-${s.key}'),
+                session: s,
+                projectName: board.projectName(s.projectId) ?? L.projectsUnclassified,
+                clock: _now,
+                onTap: () => controller.openSession(s),
+              ),
+          ],
+        ],
+      ),
     ]);
   }
 
@@ -281,6 +288,10 @@ class _SidebarState extends State<Sidebar> {
           if (!(d.kind.status?.isWaiting ?? false)) d,
       ],
       waitingBadge: true,
+      waitingLabel: [
+        for (final d in dots)
+          if (d.kind.status?.isWaiting ?? false) '${d.kind.label}: ${d.count}',
+      ].join(', '),
       dragIndex: index,
       tooltip: dotsTitle(dots),
       onTap: () {
@@ -368,8 +379,8 @@ class _SidebarState extends State<Sidebar> {
     );
   }
 
-  /// 사이드바 틀: 스크롤되는 목록 + 아래쪽 연결 상태 줄.
-  Widget _frame(BuildContext context, List<Widget> children) {
+  /// 사이드바 틀: 스크롤되는 목록(sliver들) + 아래쪽 연결 상태 줄.
+  Widget _frame(BuildContext context, List<Widget> slivers) {
     final p = context.pal;
     return Container(
       width: Sidebar.width,
@@ -382,7 +393,14 @@ class _SidebarState extends State<Sidebar> {
         children: [
           // 로고는 상단 바(제목 표시줄)로 옮겼다 (DESIGN.md 8.1 "M6.0 UI 개편").
           Expanded(
-            child: ListView(padding: const EdgeInsets.fromLTRB(S.s2, 10, S.s2, 10), children: children),
+            child: CustomScrollView(
+              slivers: [
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(S.s2, 10, S.s2, 10),
+                  sliver: SliverMainAxisGroup(slivers: slivers),
+                ),
+              ],
+            ),
           ),
           // 아래쪽: 연결 상태 한 줄 + 오른쪽 끝 펫 버튼(빠른 패널, #30). 펫은 이 줄 위에 배경 없이 얹힌다(펫 오버레이).
           // 버튼(23px)이 들어와도 줄 높이가 예전과 같게 위아래 여백을 줄였다.
@@ -574,6 +592,7 @@ class _ProjectRow extends StatefulWidget {
     this.quickStarting = false,
     this.menu,
     this.waitingBadge = false,
+    this.waitingLabel = '',
     this.dragIndex,
   });
 
@@ -600,6 +619,9 @@ class _ProjectRow extends StatefulWidget {
 
   /// 대기 세션이 있으면 줄 오른쪽에 대기 수 배지 (개별 프로젝트 줄, DESIGN.md 8.1 "사이드바 개편").
   final bool waitingBadge;
+
+  /// 대기 배지의 접근성 라벨 (종류별 "승인 대기: N, 입력 대기: N"). 숫자만 읽히지 않게.
+  final String waitingLabel;
 
   /// 있으면 [▶] 왼쪽에 끌기 손잡이 (이 줄의 `ReorderableListView` 위치).
   final int? dragIndex;
@@ -663,7 +685,12 @@ class _ProjectRowState extends State<_ProjectRow> {
                         if (widget.dots.isNotEmpty) _Dots(projectId: widget.id, dots: widget.dots),
                         if (widget.waitingBadge && widget.waiting > 0) ...[
                           if (widget.dots.isNotEmpty) const SizedBox(width: 6),
-                          _WaitingBadge(key: ValueKey('waiting-${widget.id}'), count: widget.waiting),
+                          Semantics(
+                            key: ValueKey('waiting-${widget.id}'),
+                            label: widget.waitingLabel,
+                            excludeSemantics: true,
+                            child: _WaitingBadge(count: widget.waiting),
+                          ),
                         ],
                       ],
                     ),
@@ -854,7 +881,7 @@ class _RowIconButton extends StatelessWidget {
 
 /// 대기 수 배지: 옅은 `hotBg` 바탕에 `hot` 글자 (목업 A의 옅은 색).
 class _WaitingBadge extends StatelessWidget {
-  const _WaitingBadge({super.key, required this.count});
+  const _WaitingBadge({required this.count});
   final int count;
 
   @override
