@@ -58,10 +58,14 @@ void main() {
   });
 
   testWidgets('오른쪽 worktree 패널 세션 줄과 크게 보기 아래 정보 줄에도 보인다', (tester) async {
-    await pumpWithGit(tester, sessions: [session('aaaa1111', tag: 'tttt1111', context: 77)]);
+    // 메인 폴더 카드는 없으므로 패널 세션 줄은 worktree에서 도는 세션으로 본다.
+    await pumpWithGit(tester, sessions: [
+      session('aaaa1111', tag: 'tttt1111', context: 77),
+      session('bbbb2222', tag: 'tttt2222', context: 55, workspace: 'C:/git/app-api'),
+    ]);
     await open(tester, 'aaaa1111');
     await settle(tester);
-    expect(find.descendant(of: find.byKey(const ValueKey('right-panel')), matching: chip('tttt1111')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('right-panel')), matching: chip('tttt2222')), findsOneWidget);
     expect(find.descendant(of: find.byKey(const ValueKey('focus-footer')), matching: chip('tttt1111')), findsOneWidget);
   });
 

@@ -168,6 +168,9 @@ abstract class Strings {
   String get rpCleanable;
   String get rpCleanableTip;
   String get rpCleanupAll;
+
+  /// 메인 폴더 말고 worktree가 없을 때 (메인 폴더 카드는 두지 않는다, 2026-12-02).
+  String get rpNoWorktrees;
   String rpCleanableCount(int n);
   String rpCleanupAllConfirm(int n);
   String rpCleanedAll(int n);
