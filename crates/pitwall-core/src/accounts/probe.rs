@@ -14,8 +14,34 @@ const TOTAL_TIMEOUT: Duration = Duration::from_secs(10);
 /// 응답 본문 상한.
 pub const MAX_BODY: u64 = 256 * 1024;
 
-/// 확인 실패 종류. 앱이 문구를 고른다 ([`CheckError::code`]). 토큰·응답 본문은 담지 않는다.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+/// Jira가 400에 준 오류 문구 첫 줄(200자까지). JQL 조각이 들어 있을 수 있어 `Debug`에 내용을 보이지 않는다.
+#[derive(Clone, PartialEq, Eq, Default)]
+pub struct ErrorText(String);
+
+impl ErrorText {
+    /// 최대 글자 수.
+    pub const MAX_CHARS: usize = 200;
+
+    /// 첫 줄만, [`ErrorText::MAX_CHARS`]자까지 둔다.
+    pub fn new(text: &str) -> Self {
+        let line = text.lines().next().unwrap_or("").trim();
+        ErrorText(line.chars().take(Self::MAX_CHARS).collect())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for ErrorText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ErrorText(..)")
+    }
+}
+
+/// 확인 실패 종류. 앱이 문구를 고른다 ([`CheckError::code`]). 토큰·응답 본문은 담지 않는다
+/// (예외: [`CheckError::BadRequest`]는 Jira 오류 문구 첫 줄을 담고, 로그에는 `code()`만 쓴다).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CheckError {
     #[error("the token was rejected")]
     Unauthorized,
@@ -35,6 +61,12 @@ pub enum CheckError {
     LoginMismatch,
     #[error("unexpected answer from the server (status {0})")]
     Other(u16),
+    /// Jira가 400을 줬다(JQL 오류, 전환 화면 필요 등). 문구는 Jira `errorMessages` 첫 줄.
+    #[error("the server rejected the request (400)")]
+    BadRequest(ErrorText),
+    /// 쓰기 요청을 보낸 뒤 답을 못 받았다(시간 초과·연결 끊김). 썼는지 모른다. 다시 보내지 않는다.
+    #[error("no answer after the request was sent")]
+    UnknownResult,
 }
 
 impl CheckError {
@@ -50,6 +82,8 @@ impl CheckError {
             CheckError::Unsupported => "unsupported_os",
             CheckError::LoginMismatch => "login_mismatch",
             CheckError::Other(_) => "other",
+            CheckError::BadRequest(_) => "bad_request",
+            CheckError::UnknownResult => "unknown_result",
         }
     }
 }

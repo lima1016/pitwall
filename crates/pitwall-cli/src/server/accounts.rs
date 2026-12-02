@@ -249,7 +249,7 @@ impl Accounts {
         lock(&self.status).insert(
             id,
             Checked {
-                result: outcome.as_ref().map(|_| ()).map_err(|e| *e),
+                result: outcome.as_ref().map(|_| ()).map_err(Clone::clone),
                 at: Instant::now(),
                 at_utc: now,
             },
