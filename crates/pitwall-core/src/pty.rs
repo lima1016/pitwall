@@ -27,6 +27,28 @@ const READ_CHUNK: usize = 8 * 1024;
 /// 쓰기 스레드로 넘어가기 전에 쌓아 두는 입력 조각 수. 넘치면 [`PtyError::InputBusy`].
 const INPUT_QUEUE: usize = 256;
 
+/// Claude Code가 자기가 띄우는 자식 프로세스(Bash 도구, hook 등)에 넣는 세션 표시 (공식 문서
+/// code.claude.com/docs/en/env-vars). pitwall 서버나 앱이 Claude Code 세션 안에서 켜졌으면 이 값이
+/// 남아 있고, 그대로 넘기면 띄운 claude가 자기를 중첩 세션으로 보고 대화 기록을 저장하지 않는다
+/// (docs/en/errors "Transcript saving is off — inherited CLAUDE_CODE_CHILD_SESSION marker").
+/// 사용자가 정하는 변수는 넣지 않는다 (DESIGN.md 4.5).
+const PARENT_SESSION_ENV: [&str; 7] = [
+    "CLAUDECODE",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_PID",
+    "CLAUDE_EFFORT",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+];
+
+/// 부모 Claude Code 세션 표시를 뺀다. pitwall이 띄우는 claude는 늘 독립 세션이다.
+fn scrub_parent_session(cmd: &mut CommandBuilder) {
+    for name in PARENT_SESSION_ENV {
+        cmd.env_remove(name);
+    }
+}
+
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -201,7 +223,8 @@ impl PtyManager {
         }
     }
 
-    /// 프로세스를 띄운다. `SESSION_TAG_ENV=<tag>`를 넣는다. 그 밖의 환경은 서버 것을 물려준다.
+    /// 프로세스를 띄운다. `SESSION_TAG_ENV=<tag>`를 넣고 부모 Claude 세션 표시([`PARENT_SESSION_ENV`])는 뺀다.
+    /// 그 밖의 환경은 서버 것을 물려준다.
     pub fn spawn(&self, tag: Uuid, spec: SpawnSpec, on_exit: ExitCallback) -> Result<(), PtyError> {
         let spawn_err = |e: &dyn std::fmt::Display| PtyError::Spawn(e.to_string());
         let pair = native_pty_system()
@@ -216,6 +239,7 @@ impl PtyManager {
         let mut cmd = CommandBuilder::new(spec.program.as_os_str());
         cmd.args(&spec.args);
         cmd.cwd(spec.cwd.as_os_str());
+        scrub_parent_session(&mut cmd);
         cmd.env(SESSION_TAG_ENV, tag.to_string());
         // 브라우저 쪽은 xterm.js다.
         cmd.env("TERM", "xterm-256color");
@@ -455,6 +479,26 @@ mod tests {
 
     const WAIT: Duration = Duration::from_secs(15);
 
+    /// pitwall이 Claude Code 세션 안(Bash 도구 등)에서 켜졌어도 띄우는 claude는 독립 세션이다 (DESIGN.md 4.5).
+    /// 부모 세션 표시는 빼고, 사용자가 정하는 변수는 그대로 둔다.
+    #[test]
+    fn parent_claude_session_markers_are_removed() {
+        let mut cmd = CommandBuilder::new("claude");
+        for name in PARENT_SESSION_ENV {
+            cmd.env(name, "1");
+        }
+        cmd.env("CLAUDE_CODE_GIT_BASH_PATH", r"C:\Git\bin\bash.exe");
+        cmd.env("CLAUDE_CODE_PLUGIN_DIRS", r"C:\plugins");
+        scrub_parent_session(&mut cmd);
+        for name in PARENT_SESSION_ENV {
+            assert_eq!(cmd.get_env(name), None, "{name}");
+        }
+        assert!(cmd.get_env("CLAUDE_CODE_GIT_BASH_PATH").is_some());
+        assert!(cmd.get_env("CLAUDE_CODE_PLUGIN_DIRS").is_some());
+        assert!(PARENT_SESSION_ENV.contains(&"CLAUDE_CODE_CHILD_SESSION"));
+        assert!(PARENT_SESSION_ENV.contains(&"CLAUDECODE"));
+    }
+
     #[test]
     fn ring_keeps_only_latest_bytes() {
         let mut r = RingBuffer::new(5);
@@ -591,6 +635,31 @@ mod tests {
             (
                 "printf 'fullscreen=%s.\\n' \"$CLAUDE_CODE_NO_FLICKER\"",
                 "fullscreen=.",
+            )
+        };
+        let (program, args) = shell(script);
+        let (tag, exited) = spawn(&m, spec(program, args, dir.path()));
+        let mut att = m.attach(tag).unwrap();
+        let text = wait_for_output(&mut att, unset);
+        assert!(text.contains(unset), "{text:?}");
+        assert!(exited.recv_timeout(WAIT).unwrap());
+    }
+
+    /// 띄운 프로세스에는 부모 세션 표시가 없다. Claude Code 안에서 테스트를 돌리면 부모 환경에 실제로 있다.
+    #[test]
+    fn spawned_process_has_no_parent_session_marker() {
+        let dir = tempfile::tempdir().unwrap();
+        let m = PtyManager::default();
+        // cmd는 없는 변수를 `%NAME%` 그대로 출력한다.
+        let (script, unset) = if cfg!(windows) {
+            (
+                "echo child=%CLAUDE_CODE_CHILD_SESSION%.",
+                "child=%CLAUDE_CODE_CHILD_SESSION%.",
+            )
+        } else {
+            (
+                "printf 'child=%s.\\n' \"$CLAUDE_CODE_CHILD_SESSION\"",
+                "child=.",
             )
         };
         let (program, args) = shell(script);
