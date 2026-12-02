@@ -466,6 +466,13 @@ class JiraWorkspaceController extends ChangeNotifier {
     assignError = null;
   }
 
+  /// 상세 칸의 닫기. 고른 이슈를 비워 칸을 닫는다(진행 중인 응답은 버린다).
+  void closeDetail() {
+    if (selectedKey == null) return;
+    _clearDetail();
+    _notify();
+  }
+
   /// 줄·알림을 누르면 오른쪽 상세를 연다.
   Future<void> select(String key, {String? commentId}) async {
     if (!issueKeyPattern.hasMatch(key)) return;

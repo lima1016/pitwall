@@ -173,22 +173,24 @@ class JiraView extends StatelessWidget {
                       ),
                     },
                   ),
-                  SizedBox(
-                    width: narrow ? 290 : 340,
-                    child: switch ((person, team?.team)) {
-                      (final x?, final t?) when ws.nav is JiraNavTeam => JiraPersonPane(
-                        key: ValueKey('jira-person-${x.user.id}'),
-                        person: x,
-                        team: t,
-                        onIssue: screen.openIssue,
-                        onClose: () => screen.showPerson(null),
-                        onList: t.scope.jql.isEmpty || x.user.id.isEmpty
-                            ? null
-                            : () => screen.openList(x.user.name, andJql(t.scope.jql, teamPersonCondition(x.user.id))),
-                      ),
-                      _ => JiraDetailPane(ws: ws, onStartWorktree: onStartWorktree),
-                    },
-                  ),
+                  // 오른쪽 칸은 볼 것이 있을 때만: 고른 이슈(닫기로 닫힌다) 또는 팀 현황의 팀원 요약.
+                  if (ws.selectedKey != null || (person != null && team?.team != null && ws.nav is JiraNavTeam))
+                    SizedBox(
+                      width: narrow ? 290 : 340,
+                      child: switch ((person, team?.team)) {
+                        (final x?, final t?) when ws.nav is JiraNavTeam => JiraPersonPane(
+                          key: ValueKey('jira-person-${x.user.id}'),
+                          person: x,
+                          team: t,
+                          onIssue: screen.openIssue,
+                          onClose: () => screen.showPerson(null),
+                          onList: t.scope.jql.isEmpty || x.user.id.isEmpty
+                              ? null
+                              : () => screen.openList(x.user.name, andJql(t.scope.jql, teamPersonCondition(x.user.id))),
+                        ),
+                        _ => JiraDetailPane(ws: ws, onStartWorktree: onStartWorktree),
+                      },
+                    ),
                 ],
               ),
             );

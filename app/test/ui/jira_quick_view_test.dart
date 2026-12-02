@@ -93,7 +93,7 @@ void main() {
     expect(find.text('—'), findsOneWidget, reason: 'PW-2는 세션이 없다');
     await tester.tap(find.byKey(const ValueKey('jira-session-PW-1')));
     expect(sessions.opened.single.id, 'a');
-    await pumpJira(tester, size: const Size(1280, 800), sessions: sessions.source);
+    await pumpJira(tester, size: const Size(900, 800), sessions: sessions.source);
     expect(find.text(ko.jiraColSession), findsNothing);
   });
 

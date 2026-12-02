@@ -151,7 +151,7 @@ void main() {
 
   testWidgets('760px보다 좁으면 위에 탭 세 개', (tester) async {
     final api = myWorkApi();
-    await pumpJira(tester, api: api, mine: false);
+    await pumpJira(tester, api: api, mine: false, size: const Size(900, 800));
     expect(find.byKey(const ValueKey('jira-mywork-tab-inProgress')), findsOneWidget);
     expect(find.byKey(const ValueKey('jira-card-PW-1')), findsOneWidget);
     expect(find.byKey(const ValueKey('jira-card-PW-3')), findsNothing);
