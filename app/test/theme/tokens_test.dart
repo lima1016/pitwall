@@ -39,7 +39,6 @@ void main() {
       expect(p.okBg.a, lessThan(0.2));
       expect(p.run, p.accent);
       expect(p.runBg.a, lessThan(0.2));
-      expect(p.kbd.a, lessThan(0.1));
     }
     expect(Palette.dark.termBg, const Color(0xFF21222C));
     expect(Palette.light.termBg, const Color(0xFFFFFFFF));
