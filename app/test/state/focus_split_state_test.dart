@@ -198,6 +198,42 @@ void main() {
     expect(store.saves, 1);
   });
 
+  test('세션의 프로젝트가 바뀌면 예전 배치에서 빠지고, 지금 세션이면 새 프로젝트 배치로 따라간다', () {
+    final c = controller([s('a'), s('b')]);
+    c.openSession(at(c, 'a'));
+    c.debugApplyLive(SessionUpserted(s('a', project: null)));
+    expect(c.split!.projectId, isNull);
+    expect(c.split!.activeKey, 'a');
+    c.openSession(at(c, 'b'));
+    expect(c.split!.paneOf('a'), isNull, reason: 'p1 배치에 남지 않는다');
+  });
+
+  test('owned 탭을 닫은 뒤 id 교체(removed → upserted)가 와도 다시 붙지 않는다', () {
+    final c = controller([s('a'), s('o1', tag: 't')]);
+    c.openSession(at(c, 'a'));
+    c.hideTab('t');
+    c.debugApplyLive(const SessionRemoved('o1'));
+    c.debugApplyLive(SessionUpserted(s('o2', tag: 't')));
+    expect(c.split!.paneOf('t'), isNull);
+  });
+
+  test('여러 탭이 한꺼번에 사라져도 남은 탭이 있으면 그 탭으로 (보드로 나가지 않는다)', () {
+    final c = controller([s('a'), s('b'), s('c')]);
+    c.openSession(at(c, 'c'));
+    c.openSession(at(c, 'b'));
+    c.openSession(at(c, 'a'));
+    c.board.replace(projects, [s('c')]);
+    c.debugSet();
+    expect(c.focusKey, 'c');
+    expect(c.split!.tabsOf(c.split!.activeId), ['c']);
+  });
+
+  test('연결이 없으면 중지는 실패로 알리고 false', () async {
+    final c = controller([s('o1', tag: 't')]);
+    expect(await c.stopSession(at(c, 't')), isFalse);
+    expect(c.actionError, isNotNull);
+  });
+
   test('dismissSession은 분할이면 그 탭만 빼고 남은 칸으로', () async {
     final c = controller([s('a'), s('b')]);
     c.openSession(at(c, 'a'));

@@ -55,7 +55,10 @@ class CountingController extends BoardController {
   @override
   Future<void> answerPermission(Session s, Decision decision, {String? message}) async => writes++;
   @override
-  Future<void> stopSession(Session s) async => writes++;
+  Future<bool> stopSession(Session s) async {
+    writes++;
+    return true;
+  }
   @override
   Future<void> dismissSession(Session s) async => writes++;
 }

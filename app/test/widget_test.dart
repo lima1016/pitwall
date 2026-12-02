@@ -43,8 +43,15 @@ class FakeController extends BoardController {
   Future<void> answerPermission(Session s, Decision decision, {String? message}) async =>
       answers.add((s.key, decision, message));
 
+  /// false면 중지가 실패한 것처럼 오류를 남긴다.
+  bool stopOk = true;
+
   @override
-  Future<void> stopSession(Session s) async => stops.add(s.key);
+  Future<bool> stopSession(Session s) async {
+    stops.add(s.key);
+    if (!stopOk) actionError = 'stop failed';
+    return stopOk;
+  }
 
   @override
   Future<void> dismissSession(Session s) async => dismissals.add(s.key);

@@ -212,6 +212,26 @@ void main() {
     expect(c.sidebarError, isNull);
   });
 
+  test('크게 보는 프로젝트를 등록 해제해도 크게 보기의 배치는 남고, 세션이 미분류로 바뀌면 따라간다', () async {
+    final c = await connected();
+    server.push({'type': 'session.upserted', 'session': owned('tag-a', 'tag-a', status: 'working')});
+    await until(() => c.board.byKey('tag-a') != null);
+    c.openSession(c.board.byKey('tag-a')!);
+    server.onWrite = (m, p, b) {
+      server.projects = [server.projects[1]];
+      return (status: 204, body: null);
+    };
+    await c.removeProject(c.board.projects.first);
+    expect(c.focused, isNotNull);
+    expect(c.split, isNotNull, reason: '크게 보기 중이면 배치가 늘 있다 (화면이 split!을 쓴다)');
+    // 서버는 그 세션의 project_id를 비운다.
+    final moved = {...owned('tag-a', 'tag-a', status: 'working')}..['project_id'] = null;
+    server.push({'type': 'session.upserted', 'session': moved});
+    await until(() => c.board.byKey('tag-a')?.projectId == null);
+    expect(c.split!.projectId, isNull);
+    expect(c.split!.activeKey, 'tag-a');
+  });
+
   test('removeProject 실패는 사이드바 오류로 보인다', () async {
     final c = await connected();
     server.onWrite = (m, p, b) => (status: 500, body: {'error': 'boom'});

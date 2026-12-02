@@ -238,9 +238,13 @@ class BoardController extends ChangeNotifier {
   }
 
   /// 프로젝트를 지우면 그 배치도 잊는다.
+  /// 그 프로젝트를 크게 보는 중이면 지금 세션으로 새 배치를 연다(크게 보기 중에는 배치가 늘 있다).
+  /// 세션이 미분류로 바뀌면 [_syncLayouts]가 미분류 배치로 옮긴다.
   void _forgetLayout(String projectId) {
     _layouts.remove(projectId)?.removeListener(_scheduleSave);
     _forgottenLayouts.add(projectId);
+    final current = focused;
+    if (current != null && _layoutProject == projectId) openSession(current);
     _scheduleSave();
   }
 
@@ -249,6 +253,9 @@ class BoardController extends ChangeNotifier {
   @visibleForTesting
   Duration ownedSwapGraceOverride = ownedSwapGrace;
   final _swapTimers = <String, Timer>{};
+
+  /// 닫은 owned 탭의 id 교체 틈 타이머 (닫은 탭 기억을 교체 틈 뒤에 버린다).
+  final _closedSwapTimers = <String, Timer>{};
 
   /// 칸 탭 세션의 마지막 모습. owned 세션의 id 교체 틈에 대신 보여 준다.
   final _tabSeen = <String, Session>{};
@@ -264,13 +271,22 @@ class BoardController extends ChangeNotifier {
   }
 
   /// 세션 목록이 바뀐 뒤 배치를 맞춘다: 새 세션은 활성 칸에 붙이고, 사라진 세션 탭은 뺀다(owned는 교체 틈을 기다린다).
+  /// 다른 프로젝트로 옮겨 간 세션(등록 해제로 미분류가 됨 등)의 탭도 뺀다. 지금 세션이 옮겨 갔으면 크게 보기가 따라간다.
+  /// 빼는 탭은 배치마다 모아 한 번에 빼고 지금 세션은 그 뒤에 한 번만 맞춘다(여럿이 사라져도 남은 탭으로).
   void _syncLayouts() {
+    Session? movedFocus;
     for (final layout in [..._layouts.values]) {
       for (final s in board.sessions) {
         if (s.projectId == layout.projectId && !_closedTabs.contains(s.key)) layout.add(s.key);
       }
+      final gone = <String>[];
       for (final key in [...layout.allKeys]) {
         final s = board.byKey(key);
+        if (s != null && s.projectId != layout.projectId) {
+          gone.add(key);
+          if (key == _focusKey && identical(layout, split)) movedFocus = s;
+          continue;
+        }
         if (s != null) {
           _tabSeen[key] = s;
           _swapTimers.remove(key)?.cancel();
@@ -280,20 +296,31 @@ class BoardController extends ChangeNotifier {
         if (seen != null && seen.isOwned && !_dismissing.contains(key)) {
           _swapTimers[key] ??= Timer(ownedSwapGraceOverride, () {
             _swapTimers.remove(key);
-            if (board.byKey(key) == null) _dropTab(layout, key);
+            if (board.byKey(key) == null) _dropTabs(layout, [key]);
           });
         } else {
-          _dropTab(layout, key);
+          gone.add(key);
         }
+      }
+      if (gone.isNotEmpty && movedFocus == null) _dropTabs(layout, gone);
+      if (movedFocus != null && identical(layout, split)) {
+        for (final k in gone) {
+          layout.remove(k);
+        }
+      } else if (gone.isNotEmpty && movedFocus != null) {
+        _dropTabs(layout, gone);
       }
     }
     _tabSeen.removeWhere((k, _) => !_layouts.values.any((l) => l.paneOf(k) != null));
+    if (movedFocus != null) openSession(movedFocus);
   }
 
-  /// 탭을 빼고, 크게 보기 중인 배치면 지금 세션을 활성 탭으로 맞춘다.
-  void _dropTab(SplitLayout layout, String key) {
-    _tabSeen.remove(key);
-    layout.remove(key);
+  /// 탭들을 빼고, 크게 보기 중인 배치면 지금 세션을 활성 탭으로 한 번 맞춘다.
+  void _dropTabs(SplitLayout layout, List<String> keys) {
+    for (final key in keys) {
+      _tabSeen.remove(key);
+      layout.remove(key);
+    }
     if (identical(layout, split)) _followLayout(layout);
   }
 
@@ -375,7 +402,7 @@ class BoardController extends ChangeNotifier {
   void leaveTab(String key) {
     final layout = split;
     if (layout == null || layout.paneOf(key) == null) return;
-    _dropTab(layout, key);
+    _dropTabs(layout, [key]);
   }
 
   // ---- 권한에 답한 뒤 갈 곳 (DESIGN.md 8.1 "답한 뒤 칩", 2026-12-01). 앱 메모리에만 둔다. ----
@@ -814,8 +841,22 @@ class BoardController extends ChangeNotifier {
       SessionRemoved(:final sessionId) => board.byId(sessionId)?.isFinishedOwned ?? false,
       _ => false,
     };
-    // 지워진 observed 세션의 닫은 탭 기억도 버린다 (owned는 탭을 닫지 않으므로 id 교체와 상관없다).
-    if (e case SessionRemoved(:final sessionId)) _closedTabs.remove(board.byId(sessionId)?.key);
+    // 지워진 세션의 닫은 탭 기억도 버린다. owned는 id 교체(removed → upserted)일 수 있으므로 교체 틈이
+    // 지나도 돌아오지 않았을 때만 버린다(닫은 owned 탭이 새 id로 다시 붙지 않게).
+    if (e case SessionRemoved(:final sessionId)) {
+      if (board.byId(sessionId) case final gone? when _closedTabs.contains(gone.key)) {
+        final key = gone.key;
+        if (gone.isOwned && !_dismissing.contains(key)) {
+          _closedSwapTimers[key]?.cancel();
+          _closedSwapTimers[key] = Timer(ownedSwapGraceOverride, () {
+            _closedSwapTimers.remove(key);
+            if (board.byKey(key) == null) _closedTabs.remove(key);
+          });
+        } else {
+          _closedTabs.remove(key);
+        }
+      }
+    }
     // 칸 탭 세션의 마지막 모습: owned id 교체 틈에 탭을 남기고 대신 보여 준다.
     if (e case SessionRemoved(:final sessionId)) {
       if (board.byId(sessionId) case final gone? when _layouts.values.any((l) => l.paneOf(gone.key) != null)) {
@@ -900,18 +941,26 @@ class BoardController extends ChangeNotifier {
     }
   }
 
-  /// owned 세션 중지. 끝난 상태가 되면 카드도 지운다. 확인창은 화면이 띄운다.
-  Future<void> stopSession(Session s) async {
+  /// owned 세션 중지. 끝난 상태가 되면 카드도 지운다. 중지 요청이 받아들여졌으면 true.
+  /// 연결이 없거나 실패하면 [actionError]에 알리고 false. 이미 중지 중이면 false.
+  Future<bool> stopSession(Session s) async {
     final key = s.key;
     final api = _api;
-    if (api == null || _stopping.contains(key)) return;
+    if (_stopping.contains(key)) return false;
+    if (api == null) {
+      actionError = L.stopFailed(L.notConnected);
+      _notify();
+      return false;
+    }
     _stopping.add(key);
     _autoDismiss.add(key);
     actionError = null;
     _notify();
+    var ok = true;
     try {
       await api.stopSession(key);
     } on Object catch (e) {
+      ok = false;
       _autoDismiss.remove(key);
       actionError = L.stopFailed(_failure(e));
     } finally {
@@ -919,6 +968,7 @@ class BoardController extends ChangeNotifier {
       _notify();
     }
     _checkAutoDismiss();
+    return ok;
   }
 
   /// 끝난 세션을 보드에서 지운다. 카드는 서버의 `session.removed`로 사라진다.
@@ -1321,7 +1371,7 @@ class BoardController extends ChangeNotifier {
     _resumableReload?.cancel();
     if (_saveTimer?.isActive ?? false) _saveLayouts();
     _saveTimer?.cancel();
-    for (final t in _swapTimers.values) {
+    for (final t in [..._swapTimers.values, ..._closedSwapTimers.values]) {
       t.cancel();
     }
     _generation++;

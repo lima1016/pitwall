@@ -557,6 +557,18 @@ void main() {
       expect(c.answers, isEmpty);
     });
 
+    testWidgets('중지가 실패하면 탭은 남는다', (tester) async {
+      windows();
+      final c = await pumpApp(tester, sessions: [owned('taga1111'), session('obsb2222')]);
+      connectFakeSocket(c);
+      c.stopOk = false;
+      await open(tester, 'taga1111');
+      await tester.tap(closeOf('taga1111'));
+      await tester.pumpAndSettle();
+      expect(c.stops, ['taga1111']);
+      expect(tabOf('taga1111'), findsOneWidget);
+    });
+
     testWidgets('가운데 버튼 = ×: owned면 바로 중지', (tester) async {
       windows();
       final c = await pumpApp(tester, sessions: [session('obsa1111'), owned('tagb2222')]);

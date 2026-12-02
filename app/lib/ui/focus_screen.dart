@@ -638,9 +638,8 @@ class _PaneDropTargetState extends State<_PaneDropTarget> {
 Future<void> closeFocusTab(BuildContext context, BoardController c, Session s) async {
   if (s.canStop) {
     if (c.isStopping(s)) return;
-    await c.stopSession(s);
-    // stop이 실패했으면(오류 배너) 탭을 남겨 다시 시도할 수 있게 한다.
-    if (c.actionError == null) c.hideTab(s.key);
+    // stop이 실패했으면(오류 배너, 연결 없음 포함) 탭을 남겨 다시 시도할 수 있게 한다.
+    if (await c.stopSession(s)) c.hideTab(s.key);
     return;
   }
   if (s.status.isFinished) {
