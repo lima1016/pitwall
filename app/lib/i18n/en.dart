@@ -1025,6 +1025,10 @@ class EnStrings extends Strings {
   @override
   final jiraNavNotices = 'Notifications';
   @override
+  final jiraNavMyWork = 'My work';
+  @override
+  final jiraNavTeam = 'Team';
+  @override
   final jiraMyIssues = 'My issues';
   @override
   final jiraMineAssigned = 'Assigned to me';

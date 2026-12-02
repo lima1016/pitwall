@@ -17,6 +17,8 @@ import 'jira_filters.dart';
 
 String jiraNavTitle(JiraNav nav) => switch (nav) {
   JiraNavNotices() => L.jiraNavNotices,
+  JiraNavMyWork() => L.jiraNavMyWork,
+  JiraNavTeam() => L.jiraNavTeam,
   JiraNavMine(mine: JiraMine.assigned) => L.jiraMineAssigned,
   JiraNavMine(mine: JiraMine.reported) => L.jiraMineReported,
   JiraNavMine(mine: JiraMine.mentioned) => L.jiraMineMentioned,

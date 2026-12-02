@@ -996,6 +996,10 @@ class KoStrings extends Strings {
   @override
   final jiraNavNotices = '알림';
   @override
+  final jiraNavMyWork = '내 할 일';
+  @override
+  final jiraNavTeam = '팀';
+  @override
   final jiraMyIssues = '내 이슈';
   @override
   final jiraMineAssigned = '내 담당';

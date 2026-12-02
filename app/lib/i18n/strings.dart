@@ -569,6 +569,8 @@ abstract class Strings {
   String get jiraEarlier;
   // Jira 작업 공간 (DESIGN.md M6.5-J2)
   String get jiraNavNotices;
+  String get jiraNavMyWork;
+  String get jiraNavTeam;
   String get jiraMyIssues;
   String get jiraMineAssigned;
   String get jiraMineReported;
