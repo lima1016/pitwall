@@ -1,5 +1,6 @@
 // 상단 바 구성 (DESIGN.md 8.1 "M6.0 UI 개편" 상단 바 구성).
-// 로고 · 사이드바 접기 · [대시보드] 버튼 · 여백 · 세션 수 칩(대기·작업·완료) · 업데이트 알약(M6.6) · 설정 · 창 버튼.
+// 로고 · 사이드바 접기 · 여백 · 세션 수 칩(대기·작업·완료) · 업데이트 알약(M6.6) · 설정 · 창 버튼.
+// 화면 전환([대시보드]·[◆ Jira])은 사이드바 맨 위 메뉴로 옮겼다(M6.5-J3, 8.1 "사이드바" 화면 메뉴).
 // 찾기 자리는 없다(13장). 앱 자체 단축키는 두지 않는다(13장 2026-12-01, 키는 모두 Claude Code로).
 // 빈 곳은 창 끌기 영역이다(TitleBar). 상단 바에 [+ 새 세션] 버튼은 없다(사이드바·빈 보드 버튼, 13장 2026-12-01).
 // 세션 수 칩은 사용자가 누를 때만 동작하고, 권한 응답은 하지 않는다.
@@ -14,7 +15,6 @@ import '../state/inbox.dart';
 import '../theme/tokens.dart';
 import '../update/update_controller.dart';
 import 'add_project_dialog.dart';
-import 'jira_view.dart';
 import 'new_session_dialog.dart';
 import 'title_bar.dart';
 import 'update_dialog.dart';
@@ -26,8 +26,8 @@ Future<void> openNewSession(BuildContext context, BoardController controller) =>
 bool _live(BoardController c) => c.status == ConnectionStatus.open || c.status == ConnectionStatus.reconnecting;
 
 /// 상단 바 배치 (DESIGN.md 8.1 "M6.0 UI 개편" 상단 바 배치, 2026-12-01 찾기 자리 없앰).
-/// 왼쪽 = 로고 바로 뒤 사이드바 접기 버튼 · [대시보드] 버튼, 오른쪽 = 세션 수 칩·업데이트·설정(+ 창 버튼).
-/// 사이 빈 곳은 창 끌기 영역이다. 두 묶음이 다 안 들어가면 버튼은 아이콘만, 칩은 점과 수만이 된다.
+/// 왼쪽 = 로고 바로 뒤 사이드바 접기 버튼, 오른쪽 = 세션 수 칩·업데이트·설정(+ 창 버튼).
+/// 사이 빈 곳은 창 끌기 영역이다. 오른쪽 묶음이 다 안 들어가면 칩은 점과 수만이 된다.
 class AppTopBar extends StatelessWidget {
   const AppTopBar({
     super.key,
@@ -87,7 +87,7 @@ class AppTopBar extends StatelessWidget {
             builder: (context, box) {
               final compact = TopBarFit.of(
                 width: box.maxWidth,
-                left: live ? _dashboardWidth(context) + (controller.jira.hasJira ? 6 + _jiraWidth(context) : 0) : 0,
+                left: 0,
                 right: _rightWidth(
                   context,
                   settings: settings != null,
@@ -97,11 +97,6 @@ class AppTopBar extends StatelessWidget {
               ).compact;
               return Row(
                 children: [
-                  if (live) _DashboardButton(controller: controller, compact: compact),
-                  if (live && controller.jira.hasJira) ...[
-                    const SizedBox(width: 6),
-                    _JiraButton(controller: controller, compact: compact),
-                  ],
                   // 빈 곳: hit test 대상이 아니라 아래 창 끌기 층으로 간다.
                   const Spacer(),
                   Row(
@@ -178,14 +173,6 @@ class AppTopBar extends StatelessWidget {
     return w;
   }
 
-  /// 글자가 다 보이는 [대시보드] 버튼 폭(좌우 10 + 테두리 2 + 아이콘 14 + 6 + 글자). 조금 넉넉하게 잡는다.
-  static double _dashboardWidth(BuildContext context) =>
-      _DashboardButton.chrome + _text(context, L.viewDashboard, _DashboardButton.style) + 2;
-
-  /// 글자가 다 보이는 [◆ Jira] 버튼 폭(대시보드 버튼 + 배지 자리).
-  static double _jiraWidth(BuildContext context) =>
-      _DashboardButton.chrome + _text(context, L.viewJira, _DashboardButton.style) + 30;
-
   /// 글자가 다 보이는 오른쪽 묶음 폭: (칩 셋, 준비가 있으면 넷) (6 업데이트 알약) 4 [설정]. 간격은 넉넉하게 잡는다.
   static double _rightWidth(BuildContext context, {required bool settings, GroupCounts? counts, String? update}) {
     final chips = counts == null
@@ -211,138 +198,6 @@ class TopBarFit {
   /// [left]·[right]는 글자가 다 보일 때 두 묶음의 폭.
   factory TopBarFit.of({required double width, required double left, required double right}) =>
       TopBarFit(compact: width < left + right + AppTopBar.gap);
-}
-
-/// [대시보드] 버튼 하나 (2026-12-01 [보드] 칸을 없앰). 대시보드를 보는 동안 눌린 모양이고, 다시 누르면 보드.
-/// 보드로는 사이드바 "전체 세션"·프로젝트로도 돌아간다. 키는 `view-dashboard`.
-class _DashboardButton extends StatefulWidget {
-  const _DashboardButton({required this.controller, required this.compact});
-  final BoardController controller;
-  final bool compact;
-
-  static final style = F.text(size: 12, weight: 550);
-
-  /// 글자 말고 차지하는 폭: 좌우 여백 20 + 테두리 2 + 아이콘 14 + 간격 6.
-  static const chrome = 42.0;
-
-  @override
-  State<_DashboardButton> createState() => _DashboardButtonState();
-}
-
-class _DashboardButtonState extends State<_DashboardButton> {
-  bool _hover = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.pal;
-    final c = widget.controller;
-    final on = c.view == AppView.dashboard;
-    final fg = on || _hover ? p.fg : p.muted;
-    final button = Container(
-      height: 26,
-      padding: EdgeInsets.symmetric(horizontal: widget.compact ? 7 : 10),
-      decoration: BoxDecoration(
-        color: on ? p.surface : (_hover ? p.fillHover : const Color(0x00000000)),
-        borderRadius: BorderRadius.circular(7),
-        border: Border.all(color: on ? p.line : const Color(0x00000000)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.bar_chart_rounded, size: 14, color: fg),
-          if (!widget.compact) ...[
-            const SizedBox(width: 6),
-            Text(L.viewDashboard, maxLines: 1, style: _DashboardButton.style.copyWith(color: fg)),
-          ],
-        ],
-      ),
-    );
-    return Tooltip(
-      message: L.viewDashboard,
-      child: Semantics(
-        button: true,
-        toggled: on,
-        label: L.viewDashboard,
-        excludeSemantics: true,
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
-          onEnter: (_) => setState(() => _hover = true),
-          onExit: (_) => setState(() => _hover = false),
-          child: GestureDetector(
-            key: const ValueKey('view-dashboard'),
-            behavior: HitTestBehavior.opaque,
-            onTap: () => c.setView(on ? AppView.board : AppView.dashboard),
-            child: button,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// [◆ Jira] 버튼 (DESIGN.md M6.5-J1). [대시보드]와 같은 토글: 누르면 Jira 화면, 다시 누르면 보드.
-/// 안 읽은 알림 수를 빨간 배지로 단다. Jira 계정이 있을 때만 그린다. 키는 `view-jira`.
-class _JiraButton extends StatefulWidget {
-  const _JiraButton({required this.controller, required this.compact});
-  final BoardController controller;
-  final bool compact;
-
-  @override
-  State<_JiraButton> createState() => _JiraButtonState();
-}
-
-class _JiraButtonState extends State<_JiraButton> {
-  bool _hover = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.pal;
-    final c = widget.controller;
-    final on = c.view == AppView.jira;
-    final fg = on || _hover ? p.fg : p.muted;
-    return ListenableBuilder(
-      listenable: c.jira,
-      builder: (context, _) => Tooltip(
-        message: L.viewJira,
-        child: Semantics(
-          button: true,
-          toggled: on,
-          label: L.viewJira,
-          excludeSemantics: true,
-          child: MouseRegion(
-            cursor: SystemMouseCursors.click,
-            onEnter: (_) => setState(() => _hover = true),
-            onExit: (_) => setState(() => _hover = false),
-            child: GestureDetector(
-              key: const ValueKey('view-jira'),
-              behavior: HitTestBehavior.opaque,
-              onTap: () => c.setView(on ? AppView.board : AppView.jira),
-              child: Container(
-                height: 26,
-                padding: EdgeInsets.symmetric(horizontal: widget.compact ? 7 : 10),
-                decoration: BoxDecoration(
-                  color: on ? p.surface : (_hover ? p.fillHover : const Color(0x00000000)),
-                  borderRadius: BorderRadius.circular(7),
-                  border: Border.all(color: on ? p.line : const Color(0x00000000)),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.diamond, size: 14, color: jiraBlue),
-                    if (!widget.compact) ...[
-                      const SizedBox(width: 6),
-                      Text(L.viewJira, maxLines: 1, style: _DashboardButton.style.copyWith(color: fg)),
-                    ],
-                    if (c.jira.unread > 0) ...[const SizedBox(width: 6), UnreadBadge(count: c.jira.unread)],
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 /// 작업 중·완료 수 칩 (표시만). 좁으면 점과 수만.

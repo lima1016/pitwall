@@ -488,6 +488,8 @@ class KoStrings extends Strings {
 
   // 보드/대시보드 전환과 대시보드 (웹 top.*, dashboard.*, DESIGN.md 8.1 "M5.4 대시보드")
   @override
+  final viewSessions = '세션';
+  @override
   final viewDashboard = '대시보드';
   @override
   String resume(String name) => '$name(으)로 돌아가기';

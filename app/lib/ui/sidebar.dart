@@ -1,4 +1,5 @@
-// 왼쪽 사이드바 (DESIGN.md 8장, 8.1 M5.3): 워드마크, [프로젝트 추가], 전체 세션·프로젝트·미분류 줄, 연결 상태.
+// 왼쪽 사이드바 (DESIGN.md 8장, 8.1 M5.3): 맨 위 화면 메뉴 [세션 · 대시보드 · Jira](M6.5-J3), [프로젝트 추가],
+// 전체 세션·프로젝트·미분류 줄, 연결 상태. Jira 화면에서는 화면 메뉴 아래가 Jira 메뉴다(사이드바 하나).
 // 프로젝트 줄: 꺾쇠 + 이름 + 상태 점(종류별 하나) + 살아 있는 수·대기 배지. 호버/포커스 때 [▶] 바로 시작과 [⋯] 메뉴.
 // 트리 (8.1 "사이드바 트리와 프로젝트 = 터미널"): 프로젝트 줄을 누르면 펼쳐지고 그 프로젝트 터미널이 열린다
 // (`openProject`). 펼친 프로젝트 아래 세션 줄을 누르면 그 세션 터미널. "전체 세션"·"미분류"는 보드 거르기.
@@ -16,6 +17,7 @@ import '../settings/app_settings.dart';
 import '../state/board_controller.dart';
 import '../state/board_state.dart';
 import '../state/inbox.dart';
+import '../state/jira_screen.dart';
 import '../state/project_dots.dart';
 import '../state/project_nav.dart';
 import '../state/sidebar_tree.dart';
@@ -25,13 +27,19 @@ import 'add_project_dialog.dart';
 import 'common.dart';
 import 'dialog_kit.dart';
 import 'hooks_connect.dart' show showHooksConnectDialog;
+import 'jira/jira_common.dart' show JiraMark;
+import 'jira_view.dart' show JiraScreenNav, UnreadBadge;
 import 'new_session_dialog.dart';
 import 'sidebar_resume.dart';
 import 'sidebar_tree.dart';
 
 class Sidebar extends StatefulWidget {
-  const Sidebar({super.key, required this.controller, this.onOpenPanels, this.now, this.tree});
+  const Sidebar({super.key, required this.controller, this.onOpenPanels, this.now, this.tree, this.jira});
   final BoardController controller;
+
+  /// Jira 화면 상태. 있으면(Jira 화면) 프로젝트 목록 대신 화면 메뉴 아래 Jira 메뉴를 그린다
+  /// (DESIGN.md 8.1 "사이드바" 화면 메뉴, M6.5-J3 사이드바 하나).
+  final JiraScreen? jira;
 
   /// [⋯] 메뉴의 "메모리/Git 보기". null이면 항목을 숨긴다 (패널은 따로 만들어 병합 때 잇는다).
   final void Function(String projectId)? onOpenPanels;
@@ -160,6 +168,11 @@ class _SidebarState extends State<Sidebar> {
 
   Widget _build(BuildContext context) {
     final p = context.pal;
+    // Jira 화면: 화면 메뉴 아래 Jira 메뉴 (사이드바 옆에 칸이 하나 더 생기지 않는다).
+    final jira = widget.jira;
+    if (jira != null && jira.ws != null) {
+      return _frame(context, const [], body: JiraScreenNav(screen: jira, header: [_ViewMenu(controller: controller)]));
+    }
     final board = controller.board;
     final filter = controller.filter;
     final error = controller.sidebarError;
@@ -235,6 +248,7 @@ class _SidebarState extends State<Sidebar> {
     return _frame(context, [
       SliverList.list(
         children: [
+          _ViewMenu(controller: controller),
           _SectionHeader(
             first: true,
             title: L.projectsTitle,
@@ -438,8 +452,8 @@ class _SidebarState extends State<Sidebar> {
     );
   }
 
-  /// 사이드바 틀: 스크롤되는 목록(sliver들) + 아래쪽 연결 상태 줄.
-  Widget _frame(BuildContext context, List<Widget> slivers) {
+  /// 사이드바 틀: 스크롤되는 목록(sliver들, [body]가 있으면 그것) + 아래쪽 연결 상태 줄.
+  Widget _frame(BuildContext context, List<Widget> slivers, {Widget? body}) {
     final p = context.pal;
     return Container(
       width: Sidebar.width,
@@ -452,7 +466,7 @@ class _SidebarState extends State<Sidebar> {
         children: [
           // 로고는 상단 바(제목 표시줄)로 옮겼다 (DESIGN.md 8.1 "M6.0 UI 개편").
           Expanded(
-            child: CustomScrollView(
+            child: body ?? CustomScrollView(
               key: _listKey,
               controller: _scroll,
               slivers: [
@@ -518,6 +532,113 @@ class _SectionHeader extends StatelessWidget {
             ),
           ),
           ?trailing,
+        ],
+      ),
+    );
+  }
+}
+
+/// 사이드바 맨 위 화면 메뉴 (DESIGN.md 8.1 "사이드바" 화면 메뉴, spec 2026-12-02-jira-easy §2.6): [세션 · 대시보드 · Jira].
+/// 지금 화면을 강조하고 누르면 `setView`. 연결된 동안만 보이고, Jira 줄은 Jira 계정이 있을 때만(안 읽은 알림 수 배지).
+/// 아래에 구분선. 키는 `view-sessions`·`view-dashboard`·`view-jira`.
+class _ViewMenu extends StatelessWidget {
+  const _ViewMenu({required this.controller});
+  final BoardController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final live = c.status == ConnectionStatus.open || c.status == ConnectionStatus.reconnecting;
+    if (!live) return const SizedBox.shrink();
+    final p = context.pal;
+    Widget row(AppView v, String id, String label, Widget icon, {Widget? trailing}) => _ViewRow(
+      id: id,
+      label: label,
+      icon: icon,
+      selected: c.view == v,
+      onTap: () => c.setView(v),
+      trailing: trailing,
+    );
+    Widget glyph(IconData icon, AppView v) => Icon(icon, size: 15, color: c.view == v ? p.accent : p.faint);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        row(AppView.board, 'sessions', L.viewSessions, glyph(Icons.terminal_rounded, AppView.board)),
+        row(AppView.dashboard, 'dashboard', L.viewDashboard, glyph(Icons.bar_chart_rounded, AppView.dashboard)),
+        if (c.jira.hasJira)
+          ListenableBuilder(
+            listenable: c.jira,
+            builder: (context, _) => row(
+              AppView.jira,
+              'jira',
+              L.viewJira,
+              const JiraMark(size: 15),
+              trailing: UnreadBadge(count: c.jira.unread),
+            ),
+          ),
+        Container(height: 1, margin: const EdgeInsets.fromLTRB(S.s2, 6, S.s2, 4), color: p.lineSoft),
+      ],
+    );
+  }
+}
+
+/// 화면 메뉴 한 줄: 아이콘, 이름, (배지). 고른 줄은 프로젝트 줄과 같은 바탕·왼쪽 강조선.
+class _ViewRow extends StatelessWidget {
+  const _ViewRow({
+    required this.id,
+    required this.label,
+    required this.icon,
+    required this.selected,
+    required this.onTap,
+    this.trailing,
+  });
+  final String id;
+  final String label;
+  final Widget icon;
+  final bool selected;
+  final VoidCallback onTap;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: Stack(
+        children: [
+          PwPressable(
+            key: ValueKey('view-$id'),
+            onPressed: onTap,
+            selected: selected,
+            semanticLabel: label,
+            color: selected ? Color.alphaBlend(p.fillHover, p.panel) : const Color(0x00000000),
+            padding: const EdgeInsets.symmetric(horizontal: S.s2, vertical: S.s1 + 3),
+            child: Row(
+              children: [
+                icon,
+                const SizedBox(width: S.s2),
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: F.text(size: 13, weight: selected ? 590 : 400, color: selected ? p.fg : p.fg2),
+                  ),
+                ),
+                if (trailing case final t?) ...[const SizedBox(width: 6), t],
+              ],
+            ),
+          ),
+          if (selected)
+            Positioned(
+              left: 0,
+              top: 6,
+              bottom: 6,
+              child: Container(
+                width: 2,
+                decoration: BoxDecoration(color: p.accent, borderRadius: BorderRadius.circular(1)),
+              ),
+            ),
         ],
       ),
     );

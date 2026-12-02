@@ -1,4 +1,5 @@
 // Jira 작업 공간 왼쪽 (spec §5.2, 목업 A): 사이트, 알림, 내 이슈, 즐겨찾기 필터, 저장한 보기.
+// J3부터 앱 사이드바 자리에 들어간다 (spec 2026-12-02-jira-easy §2.6, ui/jira_view.dart `JiraScreenNav`).
 
 import 'package:material_ui/material_ui.dart';
 
@@ -14,10 +15,25 @@ import '../jira_view.dart' show jiraBlue;
 import 'jira_common.dart';
 import 'jira_team.dart' show teamBoardName;
 
+/// 사이드바 자리에 들어간다 (spec jira-easy §2.6 "사이드바 하나"). 맨 위에 [header](화면 메뉴)를 같이 스크롤한다.
 class JiraNavPane extends StatelessWidget {
-  const JiraNavPane({super.key, required this.ws, required this.notices, this.team, this.onTeam, this.onPickBoards});
+  const JiraNavPane({
+    super.key,
+    required this.ws,
+    required this.notices,
+    this.header = const [],
+    this.team,
+    this.onTeam,
+    this.onPickBoards,
+  });
   final JiraWorkspaceController ws;
   final JiraNotices notices;
+
+  /// 목록 맨 위 (사이드바 화면 메뉴).
+  final List<Widget> header;
+
+  /// 목록 여백 (사이드바 목록과 같다).
+  static const padding = EdgeInsets.fromLTRB(8, 10, 8, 10);
 
   /// 팀 현황 (J3). 없으면 "팀" 묶음이 없다.
   final JiraTeamController? team;
@@ -37,8 +53,9 @@ class JiraNavPane extends StatelessWidget {
     return Container(
       color: p.panel,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(8, 10, 8, 10),
+        padding: padding,
         children: [
+          ...header,
           _SitePicker(ws: ws),
           const SizedBox(height: 8),
           _NavItem(

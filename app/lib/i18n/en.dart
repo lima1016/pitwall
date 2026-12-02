@@ -504,6 +504,8 @@ class EnStrings extends Strings {
 
   // 보드/대시보드 전환과 대시보드 (웹 top.*, dashboard.*)
   @override
+  final viewSessions = 'Sessions';
+  @override
   final viewDashboard = 'Dashboard';
   @override
   String resume(String name) => 'Back to $name';

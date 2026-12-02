@@ -171,12 +171,12 @@ void main() {
       return (c as BoardController, api);
     }
 
-    testWidgets('Jira 계정이 없으면 [◆ Jira] 버튼이 없다', (tester) async {
+    testWidgets('Jira 계정이 없으면 사이드바 메뉴에 Jira 줄이 없다', (tester) async {
       await pump(tester, has: false);
       expect(find.byKey(const ValueKey('view-jira')), findsNothing);
     });
 
-    testWidgets('버튼에 안 읽은 수, 누르면 목록이 보이지만 보이기만 해서는 읽음이 아니다', (tester) async {
+    testWidgets('Jira 줄에 안 읽은 수, 누르면 목록이 보이지만 보이기만 해서는 읽음이 아니다', (tester) async {
       final (c, api) = await pump(tester);
       expect(
         find.descendant(of: find.byKey(const ValueKey('view-jira')), matching: find.text('2')),
@@ -189,9 +189,9 @@ void main() {
       expect(find.text('PW-1 제목'), findsOneWidget);
       expect(api.reads, 0, reason: 'M6.5-J2: 보이기만 해서는 읽음이 아니다');
       expect(c.jira.unread, 2);
-      await tester.tap(find.byKey(const ValueKey('view-jira')));
+      await tester.tap(find.byKey(const ValueKey('view-sessions')));
       await tester.pumpAndSettle();
-      expect(c.view, AppView.board, reason: '다시 누르면 돌아간다');
+      expect(c.view, AppView.board, reason: '[세션]을 누르면 돌아간다');
     });
 
     testWidgets('목록이 보이지 않으면 읽음이 아니다', (tester) async {

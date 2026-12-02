@@ -10,6 +10,7 @@ import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/i18n/strings.dart';
 import 'package:pitwall_app/main.dart' show themeFor;
 import 'package:pitwall_app/state/jira_notices.dart';
+import 'package:pitwall_app/state/jira_screen.dart';
 import 'package:pitwall_app/state/jira_team.dart' show JiraEasyStore;
 import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/jira/jira_comment_box.dart';
@@ -40,21 +41,18 @@ Future<(FakeWorkspaceApi, JiraNotices)> pumpJira(
     MaterialApp(
       theme: themeFor(light ? Palette.light : Palette.dark),
       home: Scaffold(
-        body: Row(
-          children: [
-            // 사이드바 자리.
-            const SizedBox(width: 240),
-            Expanded(
-              child: JiraView(
-                jira: j,
-                api: a,
-                onStartWorktree: onStart,
-                sessions: sessions,
-                easyStore: easyStore,
-                debounce: const Duration(milliseconds: 300),
+        // 앱 셸처럼: 사이드바 자리(240)에 Jira 메뉴, 옆에 가운데 | 상세. 같은 화면 상태를 같이 본다.
+        body: JiraScreenScope(
+          create: () => JiraScreen(jira: j, api: a, easyStore: easyStore, debounce: const Duration(milliseconds: 300)),
+          builder: (context, screen) => Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(width: 240, child: JiraScreenNav(screen: screen!)),
+              Expanded(
+                child: JiraView(screen: screen, onStartWorktree: onStart, sessions: sessions),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     ),

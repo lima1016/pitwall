@@ -1,4 +1,4 @@
-// 가운데 영역: 상단 바(테마 전환), 세션 카드 그리드, 크게 보기, 서버 없음 화면.
+// 가운데 영역: 화면마다 다른 머리줄, 세션 카드 그리드, 크게 보기, 대시보드, Jira 화면(가운데 | 상세), 서버 없음 화면.
 
 import 'package:material_ui/material_ui.dart';
 
@@ -6,6 +6,7 @@ import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
 import '../state/board_state.dart';
+import '../state/jira_screen.dart';
 import '../state/jira_team.dart' show JiraEasyStore;
 import '../state/status_groups.dart';
 import '../theme/tokens.dart';
@@ -26,9 +27,28 @@ import 'session_card.dart';
 import 'terminal_pane.dart';
 import 'top_bar.dart' show openNewSession;
 
+bool _live(BoardController c) => c.status == ConnectionStatus.open || c.status == ConnectionStatus.reconnecting;
+
+/// Jira 화면이 열려 있다: 연결됐고, 화면이 Jira이고, Jira 계정이 있다. 셸이 이때만 [JiraScreen]을 둔다.
+bool jiraOpen(BoardController c) => _live(c) && c.view == AppView.jira && c.jira.hasJira;
+
+/// Jira 화면을 열 때 셸이 만든다 ([JiraScreenScope]). 닫으면 버린다.
+JiraScreen newJiraScreen(BoardController c) => JiraScreen(
+  jira: c.jira,
+  api: c.jiraWorkspaceApi,
+  store: c.jiraViews,
+  easyStore: switch (c.jiraViews) {
+    final JiraEasyStore s => s,
+    _ => null,
+  },
+);
+
 class MainArea extends StatelessWidget {
-  const MainArea({super.key, required this.controller});
+  const MainArea({super.key, required this.controller, this.jira});
   final BoardController controller;
+
+  /// Jira 화면 상태. Jira 화면이 열려 있을 때만 있다 ([jiraOpen]). 왼쪽 메뉴는 사이드바가 같은 상태로 그린다.
+  final JiraScreen? jira;
 
   /// 프로젝트 빈 화면의 프로젝트. 그 사이 등록 해제됐으면 null (보드를 보인다).
   ProjectSummary? _homeProject() {
@@ -43,7 +63,8 @@ class MainArea extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final focused = controller.focused;
-    final live = controller.status == ConnectionStatus.open || controller.status == ConnectionStatus.reconnecting;
+    final live = _live(controller);
+    final jira = this.jira;
     // 크게 보기는 머리줄 없이 탭 줄부터 (DESIGN.md 8.1, 13장 2026-12-01). 돌아가기는 사이드바 "전체 세션".
     final Widget? leading;
     final Widget body;
@@ -52,18 +73,12 @@ class MainArea extends StatelessWidget {
       body = controller.status == ConnectionStatus.serverDown
           ? ServerDownView(reason: controller.downReason, onRetry: controller.retry)
           : const Center(child: _Spinner());
-    } else if (controller.view == AppView.jira && controller.jira.hasJira) {
-      // Jira 작업 공간 (DESIGN.md M6.5-J1·J2). 대시보드와 같이 크게 보기보다 우선한다.
+    } else if (jira != null && jiraOpen(controller)) {
+      // Jira 작업 공간 (DESIGN.md M6.5-J1·J2·J3). 대시보드와 같이 크게 보기보다 우선한다. 왼쪽 메뉴는 사이드바 자리.
       leading = const SizedBox.shrink();
       body = JiraView(
         key: const ValueKey('jira-view'),
-        jira: controller.jira,
-        api: controller.jiraWorkspaceApi,
-        store: controller.jiraViews,
-        easyStore: switch (controller.jiraViews) {
-          final JiraEasyStore s => s,
-          _ => null,
-        },
+        screen: jira,
         sessions: JiraSessionSource(
           changes: controller,
           sessions: () => controller.board.sessions,
@@ -109,7 +124,6 @@ class MainArea extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // 테마·언어 전환과 펫 버튼은 설정 창으로 옮겼다 (DESIGN.md 8.1 "M6.0 UI 개편").
           if (leading != null) TopBar(leading: leading),
           if (error != null) ErrorBanner(message: error, onClose: controller.clearActionError),
           Expanded(child: body),
@@ -187,7 +201,7 @@ class _BoardHeader extends StatelessWidget {
     return Row(
       children: [
         const SizedBox(width: S.s2),
-        // 좁은 창에서는 상단 바 오른쪽(보기·테마 전환)에 자리를 내주고 말줄임한다.
+        // 좁은 창에서는 말줄임한다.
         Flexible(
           child: Text(
             L.boardTitle,
@@ -616,7 +630,7 @@ class FocusView extends StatelessWidget {
       ),
     );
 
-    // observed: 터미널은 IDE에 있다. 웹과 같은 안내와 지금 상태.
+    // observed: 터미널은 IDE에 있다. IDE에서 답하라는 안내와 지금 상태.
     return SingleChildScrollView(
       padding: EdgeInsets.all(compact ? S.s3 : S.s4),
       child: Column(
