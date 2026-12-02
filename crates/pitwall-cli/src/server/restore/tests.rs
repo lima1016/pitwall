@@ -94,7 +94,8 @@ fn fixture(seed: &[&str]) -> Fixture {
             "branch": "main",
             "started_at": Utc::now().to_rfc3339(),
             "last_at": (Utc::now() + chrono::Duration::seconds(i as i64)).to_rfc3339(),
-            "last_status": "ended",
+            // 서버·PC가 꺼지며 끊긴 세션. 사용자가 끝낸 `stopped`·`ended`는 목록에 없다.
+            "last_status": "working",
             "prompted": true,
         });
         store.upsert(serde_json::from_value(rec).unwrap());
@@ -183,7 +184,7 @@ async fn list_shows_records_from_startup() {
     assert_eq!(item["project_id"], f.project_id);
     assert_eq!(item["location"], "main_folder");
     assert_eq!(item["branch"], "main");
-    assert_eq!(item["last_status"], "ended");
+    assert_eq!(item["last_status"], "working");
     assert!(item["workspace"].is_string());
     assert!(item["last_at"].is_string());
 }

@@ -129,7 +129,7 @@ class BoardController extends ChangeNotifier {
   void setFilter(BoardFilter f) {
     _filter = f;
     _focusKey = null;
-    _split = null;
+    _dropSplits();
     _projectHome = null;
     _view = AppView.board;
     _notify();
@@ -153,7 +153,7 @@ class BoardController extends ChangeNotifier {
     _filter = ProjectFilter(projectId);
     _focusKey = null;
     _lastFocused = null;
-    _split = null;
+    _dropSplits();
     _projectHome = projectId;
     _view = AppView.board;
     _notify();
@@ -164,27 +164,55 @@ class BoardController extends ChangeNotifier {
   SplitLayout? _split;
   SplitLayout? get split => _focusKey == null ? null : _split;
 
+  /// 다른 프로젝트로 옮기며 남겨 둔 분할 배치 (프로젝트 id → 배치, 미분류는 null 키). 칸이 둘 이상인 것만.
+  /// 화면에 붙지 않으므로 터미널·구독이 없다. 크게 보기를 닫을 때 함께 버린다.
+  final _parkedSplits = <String?, SplitLayout>{};
+
+  void _dropSplits() {
+    _split = null;
+    _parkedSplits.clear();
+  }
+
   /// 크게 보기의 지금 세션 key. 활성 칸이 고르기 칸이면 마지막으로 활성이던 세션이다.
   String? get focusKey => _focusKey;
 
   /// 세션 크게 보기를 연다 (카드, 사이드바, 알림 클릭, 새 세션, 탭, 단축키).
   /// 분할 중이면 탭과 같은 규칙: 그 세션이 이미 칸에 있으면 그 칸을 활성, 없으면 활성 칸을 그 세션으로.
+  /// 분할은 프로젝트마다다: 다른 프로젝트 세션이면 지금 배치를 남겨 두고 그 프로젝트 배치(없으면 한 칸)로 바꾼다.
   void openSession(Session s) {
     _closedTabs.remove(s.key);
-    final layout = _split;
-    if (layout == null || focused == null) {
+    var layout = focused == null ? null : _split;
+    if (layout != null && layout.projectId != s.projectId) {
+      if (layout.isSplit) _parkedSplits[layout.projectId] = layout;
+      layout = _unpark(s.projectId);
+    }
+    if (layout == null) {
       _split = SplitLayout(s.key, projectId: s.projectId);
     } else {
-      layout.show(s.key);
+      _split = layout..show(s.key);
     }
     _focus(s);
   }
 
+  /// 남겨 둔 배치를 꺼낸다. 그 사이 목록에서 사라진 세션의 칸은 닫는다(마지막 한 칸은 [SplitLayout.close]가 남긴다).
+  SplitLayout? _unpark(String? projectId) {
+    final layout = _parkedSplits.remove(projectId);
+    if (layout == null) return null;
+    for (final id in layout.paneIds) {
+      final key = layout.keyOf(id);
+      if (key != null && board.byKey(key) == null) layout.close(id);
+    }
+    return layout;
+  }
+
   /// 분할 칸에 세션을 넣고 그 칸을 활성으로 (고르기 칸에서 고름, 그 칸에서 만든 새 세션).
-  /// 그 칸이 이미 닫혔으면 [openSession]과 같다.
+  /// 그 칸이 이미 닫혔거나 지금 배치가 다른 프로젝트면 [openSession]과 같다. 칸 id는 배치마다 1부터라
+  /// 세션을 만드는 사이 다른 프로젝트로 옮겼으면 그 배치의 같은 번호 칸에 넣으면 안 된다 (분할은 프로젝트마다).
   void openInPane(int paneId, Session s) {
     final layout = split;
-    if (layout == null || !layout.paneIds.contains(paneId)) return openSession(s);
+    if (layout == null || layout.projectId != s.projectId || !layout.paneIds.contains(paneId)) {
+      return openSession(s);
+    }
     _closedTabs.remove(s.key);
     layout
       ..assign(paneId, s.key)
@@ -425,7 +453,7 @@ class BoardController extends ChangeNotifier {
     _previousKey = null;
     _answeredKey = null;
     _lastFocused = null;
-    _split = null;
+    _dropSplits();
     _projectHome = null;
     _notify();
   }

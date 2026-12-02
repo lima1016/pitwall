@@ -25,6 +25,7 @@ Session s(String id, {String? project = 'p1'}) => Session(
 
 const projects = [
   ProjectSummary(id: 'p1', name: 'app', path: r'C:\git\app', sessionCount: 0, waitingCount: 0),
+  ProjectSummary(id: 'p2', name: 'web', path: r'C:\git\web', sessionCount: 0, waitingCount: 0),
 ];
 
 BoardController controller(List<Session> sessions) {
@@ -151,5 +152,92 @@ void main() {
     c.dropTab(1, c.board.byKey('a')!, DropEdge.center);
     expect(c.split, isNull);
     expect(c.focusKey, isNull);
+  });
+
+  group('분할은 프로젝트마다 (2026-12-02)', () {
+    test('다른 프로젝트 세션을 열면 그 프로젝트 배치(한 칸)로, 앞 프로젝트 칸이 섞이지 않는다', () {
+      final c = controller([s('a'), s('b'), s('x', project: 'p2')]);
+      splitAB(c);
+      c.openSession(c.board.byKey('x')!);
+      expect(c.split!.paneIds.map(c.split!.keyOf), ['x'], reason: '"x | b"가 되면 안 된다');
+      expect(c.focused?.key, 'x');
+    });
+
+    test('원래 프로젝트로 돌아오면 나눠 둔 배치 그대로, 연 세션 칸이 활성', () {
+      final c = controller([s('a'), s('b'), s('x', project: 'p2')]);
+      final (first, second) = splitAB(c);
+      final layout = c.split;
+      c.openSession(c.board.byKey('x')!);
+
+      c.openSession(c.board.byKey('a')!);
+      expect(c.split, same(layout));
+      expect(c.split!.paneIds, [first, second]);
+      expect(c.split!.paneIds.map(c.split!.keyOf), ['a', 'b']);
+      expect(c.split!.activeId, first);
+      expect(c.focused?.key, 'a');
+    });
+
+    test('다른 프로젝트에서 나눈 배치도 따로 남는다', () {
+      final c = controller([s('a'), s('b'), s('x', project: 'p2'), s('y', project: 'p2')]);
+      splitAB(c);
+      c.openSession(c.board.byKey('x')!);
+      final picker = c.split!.split(Axis.horizontal)!;
+      c.openInPane(picker, c.board.byKey('y')!);
+
+      c.openSession(c.board.byKey('b')!);
+      expect(c.split!.paneIds.map(c.split!.keyOf), ['a', 'b']);
+      expect(c.focused?.key, 'b');
+      c.openSession(c.board.byKey('x')!);
+      expect(c.split!.paneIds.map(c.split!.keyOf), ['x', 'y']);
+      expect(c.focused?.key, 'x');
+    });
+
+    test('남겨 둔 동안 목록에서 사라진 세션의 칸은 돌아올 때 닫는다', () {
+      final c = controller([s('a'), s('b'), s('x', project: 'p2')]);
+      splitAB(c);
+      c.openSession(c.board.byKey('x')!);
+      c.board.apply(const SessionRemoved('b'));
+
+      c.openSession(c.board.byKey('a')!);
+      expect(c.split!.paneIds.map(c.split!.keyOf), ['a']);
+      expect(c.focused?.key, 'a');
+    });
+
+    test('미분류도 한 프로젝트처럼 따로 둔다', () {
+      final c = controller([s('a'), s('b'), s('u', project: null)]);
+      splitAB(c);
+      c.openSession(c.board.byKey('u')!);
+      expect(c.split!.paneIds.map(c.split!.keyOf), ['u']);
+      c.openSession(c.board.byKey('a')!);
+      expect(c.split!.paneIds.map(c.split!.keyOf), ['a', 'b']);
+    });
+
+    test('openInPane: 다른 프로젝트 배치의 같은 번호 칸에 넣지 않고 세션 프로젝트 배치로 간다', () {
+      // a 칸에서 [바로 시작]을 누르고, 만들어지기 전에 b 프로젝트로 가서 나눴다 (칸 id는 배치마다 1부터).
+      final c = controller([s('a'), s('x', project: 'p2'), s('y', project: 'p2')]);
+      c.openSession(c.board.byKey('a')!);
+      final picker = c.split!.split(Axis.horizontal)!;
+      c.openSession(c.board.byKey('x')!);
+      final other = c.split!.split(Axis.horizontal)!;
+      c.openInPane(other, c.board.byKey('y')!);
+      expect(other, picker, reason: '번호가 겹치는 상황');
+
+      c.board.apply(SessionUpserted(s('n')));
+      c.openInPane(picker, c.board.byKey('n')!);
+      expect(c.split!.projectId, 'p1');
+      expect(c.split!.paneIds.map(c.split!.keyOf), ['a', 'n'], reason: '나눠 둔 a 배치의 고르기 칸에');
+      expect(c.focused?.key, 'n');
+      c.openSession(c.board.byKey('x')!);
+      expect(c.split!.paneIds.map(c.split!.keyOf), ['x', 'y'], reason: 'p2 배치는 그대로');
+    });
+
+    test('크게 보기를 닫으면 남겨 둔 배치도 버린다', () {
+      final c = controller([s('a'), s('b'), s('x', project: 'p2')]);
+      splitAB(c);
+      c.openSession(c.board.byKey('x')!);
+      c.closeSession();
+      c.openSession(c.board.byKey('a')!);
+      expect(c.split!.paneIds.map(c.split!.keyOf), ['a'], reason: '다시 열면 한 칸부터');
+    });
   });
 }
