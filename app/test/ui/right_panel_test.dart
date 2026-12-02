@@ -346,6 +346,62 @@ void main() {
       });
     });
 
+    group('정리 가능 표시 (M6.1, 2026-12-02)', () {
+      Finder badgeOf(String path) => find.byKey(ValueKey('wt-cleanable-${pathKey(path)}'));
+      final all = find.byKey(const ValueKey('wt-cleanup-all'));
+      final message = find.byKey(const ValueKey('wt-op-message'));
+
+      testWidgets('정리 가능이 없으면 배지도 [모두 정리]도 없다', (tester) async {
+        await pumpWithGit(tester, sessions: [session('obsa1111')]);
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        expect(badgeOf('C:/git/app-login'), findsNothing);
+        expect(all, findsNothing);
+      });
+
+      testWidgets('서버가 준 경로의 카드에만 배지. 경로 표기가 달라도 맞춘다', (tester) async {
+        final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+        c.onCleanable = (_) async => [r'C:\git\app-api'];
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await tester.tap(find.byKey(const ValueKey('right-panel-refresh')));
+        await settle(tester);
+        expect(badgeOf('C:/git/app-api'), findsOneWidget);
+        expect(badgeOf('C:/git/app-login'), findsNothing);
+        expect(find.text(ko.rpCleanableCount(1)), findsOneWidget);
+        expect(all, findsOneWidget);
+      });
+
+      testWidgets('[모두 정리]: 확인 창에서 눌러야 경로마다 차례로 1건씩. 실패가 있으면 개수와 첫 오류', (tester) async {
+        final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+        c.onCleanable = (_) async => ['C:/git/app-api', 'C:/git/app-login'];
+        c.onRemove = (path) => path.endsWith('login')
+            ? Future.error(const ApiException(409, 'has uncommitted changes'))
+            : Future.value(const WorktreeRemoved(branch: 'feat/api', branchDeleted: true));
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await tester.tap(find.byKey(const ValueKey('right-panel-refresh')));
+        await settle(tester);
+
+        await tester.tap(all);
+        await tester.pumpAndSettle();
+        expect(find.textContaining(ko.rpCleanupAllConfirm(2)), findsOneWidget);
+        expect(find.textContaining('C:/git/app-login'), findsWidgets, reason: '확인 창에 경로');
+        await tester.tap(find.text(ko.permCancel));
+        await tester.pumpAndSettle();
+        expect(c.worktreeOps, isEmpty, reason: '취소하면 아무것도 보내지 않는다');
+
+        await tester.tap(all);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pumpAndSettle();
+        expect(c.worktreeOps, [('remove', 'C:/git/app-api'), ('remove', 'C:/git/app-login')]);
+        expect(message, findsOneWidget);
+        expect(find.textContaining(ko.rpCleanedSome(1, 1, '')), findsOneWidget);
+        expect(find.textContaining('has uncommitted changes'), findsOneWidget);
+      });
+    });
+
     testWidgets('[새 worktree…]는 그 프로젝트를 고른 새 세션 창을 연다', (tester) async {
       await pumpWithGit(tester, sessions: [session('obsa1111')]);
       await open(tester, 'obsa1111');

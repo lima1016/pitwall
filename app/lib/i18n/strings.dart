@@ -164,6 +164,15 @@ abstract class Strings {
   String rpCleanedKeptBranch(String branch);
   String rpOpFailed(String m);
 
+  /// 정리 가능 표시와 [모두 정리] (DESIGN.md M6.1 "정리 가능 표시").
+  String get rpCleanable;
+  String get rpCleanableTip;
+  String get rpCleanupAll;
+  String rpCleanableCount(int n);
+  String rpCleanupAllConfirm(int n);
+  String rpCleanedAll(int n);
+  String rpCleanedSome(int done, int failed, String firstError);
+
   // Claude Code hook 연결 (DESIGN.md 8.1 "Claude Code 연결 카드", #40)
   String get hooksCardTitle;
   String get hooksCardTitleOutdated;
