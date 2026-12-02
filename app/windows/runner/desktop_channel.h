@@ -5,6 +5,7 @@
 #include <flutter/encodable_value.h>
 #include <flutter/method_channel.h>
 #include <windows.h>
+#include <shellapi.h>
 
 #include <cstdint>
 #include <memory>
@@ -21,7 +22,8 @@
 //
 // 커스텀 제목 표시줄 (DESIGN.md 8.1 "M6.0 UI 개편" 창 = 상단 바). 같은 방식의 채널 "pitwall/window".
 // 앱 -> 런너: drag, resizeTop, minimize, toggleMaximize, close, isMaximized -> bool
-// 런너 -> 앱: maximizedChanged {maximized}
+// 런너 -> 앱: maximizedChanged {maximized},
+//             filesDropped {paths, x, y} (파일 끌어다 놓기, DESIGN.md M6.6. x·y는 클라이언트 물리 픽셀)
 // WM_NCCALCSIZE에서 위쪽 캡션만 없애고 왼·오른·아래 테두리는 기본 계산에 맡긴다
 // (크기 조절 테두리, 그림자, 스냅·최대화 애니메이션이 그대로 남는다).
 class DesktopChannel {
@@ -65,6 +67,8 @@ class DesktopChannel {
   void StartSystemDrag(WPARAM hit);
   // 최대화 상태가 바뀌었으면 앱에 알린다.
   void NotifyMaximized();
+  // WM_DROPFILES: 경로들과 놓은 자리를 앱에 넘기고 drop을 놓아 준다.
+  void SendDroppedFiles(HDROP drop);
   // 최대화 때 화면 밖으로 나가는 테두리 두께 (위쪽을 이만큼 띄운다).
   int MaximizedInset() const;
 
