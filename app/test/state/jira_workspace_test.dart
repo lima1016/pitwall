@@ -231,6 +231,8 @@ void main() {
       c.saveView('v$i');
     }
     expect(c.views, hasLength(JiraSavedView.max), reason: '최대 30');
+    // 남은 저장이 끝난 뒤 임시 폴더를 지운다(쓰는 중에 지우면 Windows에서 실패한다).
+    await c.saved;
     c.dispose();
   });
 }

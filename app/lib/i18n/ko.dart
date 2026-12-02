@@ -944,6 +944,17 @@ class KoStrings extends Strings {
   String jiraToastMany(int n) => "Jira · 새 알림 $n건";
   // Jira 작업 공간 (DESIGN.md M6.5-J2)
   @override
+  final jiraThisIssue = '이 세션의 이슈';
+  @override
+  String jiraUnreadN(int n) => "안 읽은 알림 $n";
+  @override
+  final jiraMyInProgress = '내 담당 · 진행 중';
+  @override
+  final jiraSeeAll = '큰 화면에서 모두 보기 →';
+  @override
+  String jiraCommentsLine(int n, String who, String ago) => "댓글 $n · $who $ago";
+  // Jira 작업 공간 (DESIGN.md M6.5-J2)
+  @override
   final jiraNoticeAll = '전체';
   @override
   final jiraNoticeAssigned = '할당';
