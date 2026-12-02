@@ -1,6 +1,6 @@
 // 펫 그림과 움직임 (DESIGN.md 8.1 "펫 (앱)" 그림·CPU·움직이는 SVG).
 // 상태 움직임은 AnimationController 하나, SVG 자체 애니메이션(CSS 부분 집합)은 시계 Ticker 하나.
-// 창이 숨겨지거나 최소화(hidden/paused/detached)면 둘 다 멈춘다. 포커스만 잃은 inactive에서는 10초까지만
+// 창이 숨겨지거나 최소화(hidden/paused/detached)면 둘 다 멈춘다. 포커스만 잃은 inactive에서는 3초까지만
 // 움직인다(Windows는 옆 창을 보기만 해도 inactive이고, 다른 창에 가려져도 hidden을 알리지 않는다).
 // resumed나 펫 상태가 바뀌면 바로 다시 움직인다. 시스템이 애니메이션 줄이기를 켰으면 원래 그림 한 장으로 정지.
 // done은 한 번 뛰고 멈춘다.
@@ -80,14 +80,15 @@ Matrix4 _matrix4(PetAffine m) => Matrix4(m.a, m.b, 0, 0, m.c, m.d, 0, 0, 0, 0, 1
 /// 구운 비트맵 전체(층 모두)의 픽셀 예산. RGBA라 약 48MB.
 const petBakeBudgetPixels = 12 * 1024 * 1024;
 
-/// 굽는 비트맵 한 변의 픽셀 수. 화면 픽셀(`size × dpr`)의 2배로 굽는다:
+/// 굽는 비트맵 한 변의 픽셀 수. 화면 픽셀(`size × dpr`)의 1.25배로 굽는다:
 /// 상태 움직임(대기 1.08배, 위로 뜰 때 소수 픽셀 이동)과 층 애니메이션(확대·회전)이 비트맵을 늘리거나
 /// 다시 보간하므로, 화면 크기 그대로 구우면 흐리고 계단이 진다. 줄여 그리는 쪽은 밉맵(medium)이라 선명하다.
+/// 2배였을 때는 층 32장 펫이 매 프레임 텍스처를 4배 읽었다(docs/perf/2026-12-02).
 /// [count]장 합이 [petBakeBudgetPixels]를 넘으면 줄이되 화면 픽셀 밑으로는 내리지 않는다.
 int petBakePixels(double size, double dpr, int count) {
   final screen = math.max(1, (size * dpr).round());
   final budget = math.sqrt(petBakeBudgetPixels / math.max(1, count)).floor();
-  return math.max(screen, math.min(screen * 2, budget));
+  return math.max(screen, math.min((screen * 1.25).round(), budget));
 }
 
 /// 층 SVG를 [size]×[size] 칸에 굽는다 ([bakePetSvgs]).
@@ -132,7 +133,8 @@ Future<List<ui.Image>> bakePetSvgs(List<SvgLoader<Object?>> loaders, double size
 }
 
 /// 펫 위젯 하나가 들고 있는 구운 비트맵 벌 수 상한과 픽셀 합 상한.
-const petBakeCacheEntries = 6;
+/// 상태 셋(working·waiting·done 등)을 오가도 다시 굽지 않을 만큼만 둔다.
+const petBakeCacheEntries = 3;
 const petBakeCacheBudgetPixels = 2 * petBakeBudgetPixels;
 
 /// 구운 비트맵의 기준: 층인지, 그림(null = 내장), 크기, dpr.
@@ -154,8 +156,9 @@ class PetFigure extends StatefulWidget {
 bool _visible(AppLifecycleState? s) =>
     s == null || s == AppLifecycleState.resumed || s == AppLifecycleState.inactive;
 
-/// inactive(포커스만 잃음)가 이만큼 이어지면 멈춘다 (DESIGN.md 8.1 "펫" CPU).
-const petInactiveGrace = Duration(seconds: 10);
+/// inactive(포커스만 잃음)가 이만큼 이어지면 멈춘다 (DESIGN.md 8.1 "펫" CPU). 뒤에 있는 창이 펫 때문에
+/// 창 전체를 계속 다시 그리지 않게 짧게 둔다(docs/perf/2026-12-02).
+const petInactiveGrace = Duration(seconds: 3);
 
 class _PetFigureState extends State<PetFigure> with TickerProviderStateMixin {
   late final AnimationController _c = AnimationController(vsync: this, duration: petPeriod(widget.mood));
@@ -369,12 +372,14 @@ class _PetFigureState extends State<PetFigure> with TickerProviderStateMixin {
     final layered = baked != null ? shown!.$1 : _layered;
     final layers = layered ? art!.layers : const <PetArtLayer>[];
     final viewToBox = layered ? art!.viewToBox(size) : PetAffine.identity;
-    // 층 그림은 빌드 때 한 번 만든다. 프레임마다 바뀌는 것은 바깥 Transform/Opacity뿐이다.
+    // 구운 비트맵이 모두 있으면 불투명도(층 애니메이션 × 상태 움직임)를 RawImage 그리기 알파로 준다:
+    // Opacity 위젯은 층마다 합성 레이어(OpacityLayer + 따로 녹화한 picture)를 만들어 32층이면 프레임마다
+    // 수십 개가 생겼다(docs/perf/2026-12-02). 굽기 전(SvgPicture)에만 Opacity를 쓴다.
+    final imaged = baked != null && baked.isNotEmpty && (!layered || baked.length >= layers.length);
+    // 아직 굽지 못한 층 그림은 빌드 때 한 번 만든다.
     final pictures = [
       for (var i = 0; i < layers.length; i++)
-        if (baked != null && i < baked.length)
-          RawImage(image: baked[i], width: size, height: size, fit: BoxFit.fill, filterQuality: FilterQuality.medium)
-        else
+        if (!imaged)
           RepaintBoundary(
             child: SvgPicture.string(
               layers[i].svg,
@@ -385,17 +390,8 @@ class _PetFigureState extends State<PetFigure> with TickerProviderStateMixin {
             ),
           ),
     ];
-    final Widget? still;
-    if (layered) {
-      still = null;
-    } else if (baked != null && baked.isNotEmpty) {
-      still = KeyedSubtree(
-        key: ValueKey(art == null ? 'pet-builtin' : 'pet-custom'),
-        child: RawImage(image: baked.first, width: size, height: size, fit: BoxFit.fill, filterQuality: FilterQuality.medium),
-      );
-    } else {
-      still = petPicture(art?.svg, size);
-    }
+    // 구운 정지 그림은 프레임마다 불투명도를 넣어 RawImage로 그린다(아래 builder).
+    final Widget? still = layered || imaged ? null : petPicture(art?.svg, size);
     final waiting = widget.mood == PetMood.waiting;
     return SizedBox.square(
       dimension: size,
@@ -418,15 +414,21 @@ class _PetFigureState extends State<PetFigure> with TickerProviderStateMixin {
               animation: Listenable.merge([_c, _clock]),
               builder: (context, _) {
                 final pose = petPose(widget.mood, _c.value, size: size, damped: layered);
+                final alpha = imaged ? pose.opacity : 1.0;
                 final Widget body;
-                if (still != null) {
+                if (!layered && imaged) {
+                  body = KeyedSubtree(
+                    key: ValueKey(art == null ? 'pet-builtin' : 'pet-custom'),
+                    child: _image(baked.first, size, alpha),
+                  );
+                } else if (still != null) {
                   body = still;
                 } else {
                   final t = _clock.value;
                   body = Stack(
                     children: [
                       for (var i = 0; i < layers.length; i++)
-                        _layer(i, layers[i], t, viewToBox, pictures[i]),
+                        _layer(i, layers[i], t, viewToBox, imaged ? baked[i] : null, imaged ? null : pictures[i], alpha),
                     ],
                   );
                 }
@@ -435,7 +437,7 @@ class _PetFigureState extends State<PetFigure> with TickerProviderStateMixin {
                   transform: _poseMatrix(pose.lift, pose.scale),
                   child: body,
                 );
-                if (pose.opacity < 1) w = Opacity(opacity: pose.opacity, child: w);
+                if (!imaged && pose.opacity < 1) w = Opacity(opacity: pose.opacity, child: w);
                 return w;
               },
             ),
@@ -445,16 +447,34 @@ class _PetFigureState extends State<PetFigure> with TickerProviderStateMixin {
     );
   }
 
-  Widget _layer(int i, PetArtLayer layer, double t, PetAffine viewToBox, Widget picture) {
-    if (layer.chain.isEmpty) {
-      return Transform(key: ValueKey('pet-layer-$i'), transform: Matrix4.identity(), child: picture);
+  static Widget _image(ui.Image image, double size, double opacity) => RawImage(
+    image: image,
+    width: size,
+    height: size,
+    fit: BoxFit.fill,
+    filterQuality: FilterQuality.medium,
+    opacity: AlwaysStoppedAnimation(opacity),
+  );
+
+  /// 층 하나. 구운 [image]가 있으면 불투명도를 그리기 알파로([alpha]는 상태 움직임 불투명도), 없으면 [picture]에 Opacity.
+  Widget _layer(int i, PetArtLayer layer, double t, PetAffine viewToBox, ui.Image? image, Widget? picture, double alpha) {
+    final s = layer.chain.isEmpty ? null : samplePetLayer(layer, t);
+    final Matrix4 transform;
+    if (s == null) {
+      transform = Matrix4.identity();
+    } else {
+      final m = viewToBox.conjugate(s.matrix);
+      transform = m.isFinite ? _matrix4(m) : Matrix4.identity();
     }
-    final s = samplePetLayer(layer, t);
-    final m = viewToBox.conjugate(s.matrix);
-    return Transform(
-      key: ValueKey('pet-layer-$i'),
-      transform: m.isFinite ? _matrix4(m) : Matrix4.identity(),
-      child: Opacity(opacity: s.opacity, child: picture),
-    );
+    final opacity = s?.opacity ?? 1.0;
+    final Widget child;
+    if (image != null) {
+      child = _image(image, widget.size, opacity * alpha);
+    } else if (s == null) {
+      child = picture!;
+    } else {
+      child = Opacity(opacity: opacity, child: picture);
+    }
+    return Transform(key: ValueKey('pet-layer-$i'), transform: transform, child: child);
   }
 }

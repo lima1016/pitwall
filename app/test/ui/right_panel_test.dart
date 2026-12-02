@@ -102,6 +102,14 @@ Finder mentionIn(Finder f) => find.descendant(of: f, matching: find.byIcon(Icons
 
 void main() {
   group('worktree 패널', () {
+    testWidgets('숨은 탭은 TickerMode가 꺼져 있다 (안 보이는 탭의 고리·타이머가 창을 다시 그리지 않게)', (tester) async {
+      await pumpWithGit(tester, sessions: [session('obsa1111')]);
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      bool ticking(int i) => tester.widget<TickerMode>(find.byKey(ValueKey('rp-tab-ticker-$i'), skipOffstage: false)).enabled;
+      expect([ticking(0), ticking(1), ticking(2)], [false, true, false], reason: '파일 · worktree(보임) · Jira');
+    });
+
     testWidgets('넓은 창: 크게 보기를 열면 패널이 열려 있다. 메인 폴더 먼저, 나머지는 브랜치 순, bare 빼고. 세션은 그 경로 카드에', (tester) async {
       final c = await pumpWithGit(tester, sessions: [
         session('obsa1111'),

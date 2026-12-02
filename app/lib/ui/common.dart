@@ -26,8 +26,9 @@ class RunSpinner extends StatelessWidget {
   /// 한 바퀴. 목업(0.9초)보다 느리게 돌려 보드에 여러 개가 있어도 산만하지 않게 한다.
   static const period = Duration(milliseconds: 1600);
 
-  /// 한 바퀴를 나누는 단계 수.
-  static const steps = 12;
+  /// 한 바퀴를 나누는 단계 수. 단계마다 창 전체가 다시 그려지므로(Windows) 6단계(초당 3.75번)로 둔다.
+  /// 세션이 많으면 고리가 거의 늘 돌아 12단계(7.5번)는 손대지 않아도 GPU를 계속 썼다(docs/perf/2026-12-02).
+  static const steps = 6;
 
   static final _clock = _SpinClock();
 
@@ -704,9 +705,17 @@ class ErrorBanner extends StatelessWidget {
   }
 }
 
+/// [IndexedStack] 자식들을 보이는 것([index])만 `TickerMode`를 켜서 감싼다. IndexedStack은 숨은 자식을
+/// 살려 두기만 하고 애니메이션을 멈추지 않아, 안 보이는 탭의 고리([RunSpinner])가 창을 다시 그렸다.
+/// 키는 `$keyPrefix-$i`.
+List<Widget> tickOnlyVisible(int index, List<Widget> children, {required String keyPrefix}) => [
+  for (var i = 0; i < children.length; i++)
+    TickerMode(key: ValueKey('$keyPrefix-$i'), enabled: i == index, child: children[i]),
+];
+
 /// "12초", "3분" 같은 짧은 경과 시간 (DESIGN.md M6.7 "사이드바 시간").
-/// 표시 단위의 다음 경계(1분 미만은 다음 초, 1시간 미만은 다음 분, …)에 자기만 다시 그린다.
-/// 화면에서 빠지면 타이머도 멈춘다.
+/// 1분 미만은 모든 줄이 같이 듣는 1초 시계 하나로, 그 위는 표시 단위의 다음 경계(다음 분, 다음 시간, …)에
+/// 자기만 다시 그린다. 화면에서 빠지면 타이머도 멈춘다.
 class AgoText extends StatefulWidget {
   const AgoText({super.key, required this.at, this.clock, this.style});
   final DateTime at;
@@ -715,16 +724,30 @@ class AgoText extends StatefulWidget {
   final DateTime Function()? clock;
   final TextStyle? style;
 
+  /// 1초 공유 시계를 듣는 줄 수(테스트용).
+  @visibleForTesting
+  static int get debugSecondListeners => _AgoSecondClock._listeners.length;
+
+  /// 1초 공유 시계가 도는 중인지(테스트용).
+  @visibleForTesting
+  static bool get debugSecondClockRunning => _AgoSecondClock._timer != null;
+
   @override
   State<AgoText> createState() => _AgoTextState();
 }
 
 class _AgoTextState extends State<AgoText> {
   Timer? _timer;
+  bool _onSecondClock = false;
+
+  void _tick() {
+    if (mounted) setState(() {});
+  }
 
   @override
   void dispose() {
     _timer?.cancel();
+    if (_onSecondClock) _AgoSecondClock.remove(_tick);
     super.dispose();
   }
 
@@ -732,10 +755,41 @@ class _AgoTextState extends State<AgoText> {
   Widget build(BuildContext context) {
     final elapsed = (widget.clock ?? DateTime.now)().difference(widget.at);
     _timer?.cancel();
-    _timer = Timer(untilNextAgoUnit(elapsed), () {
-      if (mounted) setState(() {});
-    });
+    _timer = null;
+    if (elapsed < const Duration(minutes: 1)) {
+      // 초 단위: 줄마다 타이머를 두면 위상이 어긋나 줄 수만큼 초당 다시 그린다. 시계 하나를 같이 듣는다
+      // (경계보다 최대 1초 늦게 바뀔 수 있다).
+      if (!_onSecondClock) _AgoSecondClock.add(_tick);
+      _onSecondClock = true;
+    } else {
+      if (_onSecondClock) _AgoSecondClock.remove(_tick);
+      _onSecondClock = false;
+      _timer = Timer(untilNextAgoUnit(elapsed), _tick);
+    }
     return Text(L.agoShort(elapsed), style: widget.style);
+  }
+}
+
+/// 1분 미만인 [AgoText]가 같이 듣는 1초 시계. 듣는 줄이 없으면 멈춘다.
+abstract final class _AgoSecondClock {
+  static final _listeners = <VoidCallback>{};
+  static Timer? _timer;
+
+  static void add(VoidCallback l) {
+    _listeners.add(l);
+    _timer ??= Timer.periodic(const Duration(seconds: 1), (_) {
+      for (final l in [..._listeners]) {
+        l();
+      }
+    });
+  }
+
+  static void remove(VoidCallback l) {
+    _listeners.remove(l);
+    if (_listeners.isEmpty) {
+      _timer?.cancel();
+      _timer = null;
+    }
   }
 }
 
