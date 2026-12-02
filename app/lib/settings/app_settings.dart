@@ -4,6 +4,7 @@
 // `sidebar_collapsed`(bool, 기본 false, 사이드바 전체 접기, 앱이 읽고 쓴다, DESIGN.md 8.1 "사이드바 접기"),
 // `language`("system" | "ko" | "en", 앱이 읽고 쓴다, DESIGN.md 8.1 "언어"),
 // `update_check`(bool, 기본 true, 앱이 읽고 쓴다, DESIGN.md M6.6),
+// `jira_views`(`[{ site_id, name, jql }]`, 최대 30, 앱이 읽고 쓴다, DESIGN.md M6.5-J2),
 // `notifications`(`needs_permission`/`needs_input`/`done` → bool, 사용자가 설정 창에서 바꾼 값만, DESIGN.md 8.1 "알림 (앱)").
 // 토큰·포트 같은 값은 절대 넣지 않는다 (runtime.json과 별개). 저장할 때 모르는 필드는 그대로 둔다.
 
@@ -15,6 +16,8 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart' show ThemeMode;
 
 import '../i18n/strings.dart';
+import '../state/jira_query.dart';
+import '../state/jira_workspace.dart';
 
 enum ThemeChoice {
   light('light', ThemeMode.light),
@@ -65,7 +68,7 @@ File? settingsFile(Map<String, String> env) {
   return File('$appData${sep}pitwall${sep}app_settings.json');
 }
 
-class SettingsStore {
+class SettingsStore implements JiraViewsStore {
   SettingsStore(this.file);
 
   /// 이 프로세스 환경의 기본 위치.
@@ -152,6 +155,15 @@ class SettingsStore {
   /// 알림 하나만 바꾼다. 다른 알림 값과 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
   Future<void> saveNotifyOverride(String key, bool on) =>
       _update('notifications', (json) => {..._notifyOverrides(json), key: on});
+
+  /// pitwall에 저장한 Jira 보기 (`jira_views`, DESIGN.md M6.5-J2). 깨진 항목은 버리고 30개까지.
+  @override
+  List<JiraSavedView> loadJiraViews() => JiraSavedView.parseList(_read()?['jira_views']);
+
+  /// `jira_views`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
+  @override
+  Future<void> saveJiraViews(List<JiraSavedView> views) =>
+      _save('jira_views', [for (final v in views.take(JiraSavedView.max)) v.toJson()]);
 
   /// 저장은 한 번에 하나씩 차례로 한다 (같은 임시 파일을 두 저장이 동시에 쓰지 않게, 앞 저장의 값을 지우지 않게).
   Future<void> _queue = Future.value();
