@@ -5,12 +5,9 @@
 **/mutants.out*/
 rustc-ice-*.txt
 
-# ── Frontend (web/) ─────────────────────────────────
+# ── 지운 web/ 의 빌드 찌꺼기 (예전 체크아웃에 남아 있을 수 있다) ──
 node_modules/
 web/dist/
-web/dist-ssr/
-*.tsbuildinfo
-.vite/
 coverage/
 *.local
 

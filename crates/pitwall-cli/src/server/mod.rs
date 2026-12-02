@@ -22,7 +22,6 @@ use pitwall_core::memory::watch::MemoryWatcher;
 use pitwall_core::restore::Restore;
 use pitwall_core::session::registry::Board;
 
-use crate::embed;
 use crate::runtime::{self, Runtime};
 
 /// 변경 사항을 모아 UI로 보내는 간격 (PreToolUse 디바운스).
@@ -294,7 +293,6 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/statusline", post(api::receive_statusline))
         .route("/ws", get(ws::handler))
-        .fallback(embed::static_handler)
         .layer(middleware::from_fn_with_state(state.clone(), auth::guard))
         .with_state(state)
 }
@@ -302,7 +300,6 @@ pub fn router(state: AppState) -> Router {
 pub struct ServeOptions {
     pub config_path: PathBuf,
     pub port: Option<u16>,
-    pub open_browser: bool,
 }
 
 /// 서버를 띄우고 Ctrl+C가 올 때까지 실행한다.
@@ -335,12 +332,9 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
 
     spawn_background(board.clone());
 
-    let url = format!("http://{addr}/#token={token}");
+    // 토큰은 찍지 않는다. 클라이언트(앱, hook, CLI)는 runtime.json에서 읽는다 (DESIGN.md 7장 2항).
     tracing::info!("pitwall listening on http://{addr}/");
-    println!("pitwall: {url}");
-    if opts.open_browser && webbrowser::open(&url).is_err() {
-        println!("Could not open a browser. Open the URL above manually.");
-    }
+    println!("pitwall: listening on http://{addr}/");
 
     // hook은 서버 exe가 아니라 pitwall 홈의 사본을 실행한다. 빌드·업데이트가 실행 중인 exe와 부딪히지 않게
     // (DESIGN.md 4.1 "hook 실행 파일"). 세션 hook과 전역 hook 설치 둘 다 이 경로를 쓴다.
@@ -459,29 +453,34 @@ mod tests {
         assert_eq!(addr.port(), 7311);
     }
 
+    /// 웹 UI를 내주지 않는다 (DESIGN.md 13장 2026-12-02). API 밖의 경로는 404.
     #[tokio::test]
-    async fn root_serves_html_without_token() {
+    async fn non_api_paths_are_404() {
         let dir = tempfile::tempdir().unwrap();
         let st = state(dir.path());
-        let (status, ct, body) = send(&st, req("GET", "/").body(Body::empty()).unwrap()).await;
-        assert_eq!(status, StatusCode::OK);
-        assert!(ct.starts_with("text/html"), "{ct}");
-        assert!(body.contains("pitwall"));
+        for path in ["/", "/index.html", "/projects/x", "/assets/app.js"] {
+            let (s, _, body) = send(&st, req("GET", path).body(Body::empty()).unwrap()).await;
+            assert_eq!(s, StatusCode::NOT_FOUND, "{path}");
+            assert!(!body.contains(TOKEN), "{path}");
+        }
     }
 
+    /// 404 경로도 Host·Origin 검사를 먼저 거친다.
     #[tokio::test]
-    async fn unknown_route_falls_back_and_missing_asset_404() {
+    async fn non_api_paths_still_check_host_and_origin() {
         let dir = tempfile::tempdir().unwrap();
         let st = state(dir.path());
-        let (s, ct, _) = send(&st, req("GET", "/projects/x").body(Body::empty()).unwrap()).await;
-        assert_eq!(s, StatusCode::OK);
-        assert!(ct.starts_with("text/html"));
-        let (s, _, _) = send(
-            &st,
-            req("GET", "/assets/nope.js").body(Body::empty()).unwrap(),
-        )
-        .await;
-        assert_eq!(s, StatusCode::NOT_FOUND);
+        let r = req("GET", "/")
+            .header(header::ORIGIN, "http://evil.example")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::FORBIDDEN);
+        let r = Request::builder()
+            .uri("/")
+            .header(header::HOST, "evil.example")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]

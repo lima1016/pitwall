@@ -1,7 +1,6 @@
 //! `pitwall` 실행 파일. 인자가 없으면 서버를 띄운다.
 
 mod client;
-mod embed;
 mod hook;
 mod hook_exe;
 mod init;
@@ -33,8 +32,8 @@ enum Command {
         /// Port to listen on (default: `port` in config.toml, otherwise 7311)
         #[arg(long)]
         port: Option<u16>,
-        /// Don't open the browser automatically
-        #[arg(long)]
+        /// Accepted for compatibility (the app passes it). The server no longer opens a browser
+        #[arg(long, hide = true)]
         no_open: bool,
     },
     /// Install pitwall hooks into your Claude Code user settings
@@ -97,13 +96,13 @@ fn main() -> ExitCode {
             uninstall,
             settings,
         } => run_init(yes, uninstall, settings),
-        Command::Serve { port, no_open } => run_serve(port, !no_open),
+        Command::Serve { port, no_open: _ } => run_serve(port),
         Command::UpdateApply { target, version } => update::run(&target, version.as_deref()),
         Command::Client(command) => client::run(command),
     }
 }
 
-fn run_serve(port: Option<u16>, open_browser: bool) -> ExitCode {
+fn run_serve(port: Option<u16>) -> ExitCode {
     init_server_logging();
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(rt) => rt,
@@ -115,7 +114,6 @@ fn run_serve(port: Option<u16>, open_browser: bool) -> ExitCode {
     let opts = server::ServeOptions {
         config_path: pitwall_core::project::Config::default_path(),
         port,
-        open_browser,
     };
     match runtime.block_on(server::serve(opts)) {
         Ok(()) => ExitCode::SUCCESS,
