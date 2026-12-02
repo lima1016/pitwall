@@ -18,10 +18,12 @@ import '../theme/tokens.dart';
 /// 접근성 "애니메이션 줄이기"(`MediaQuery.disableAnimations`)면 같은 고리가 멈춰 있다.
 /// `TickerMode`가 꺼진 곳(가려진 경로 등)에서도 멈춘다.
 class RunSpinner extends StatelessWidget {
-  const RunSpinner({super.key, required this.color, this.size = 9, this.stroke = 1.5});
+  const RunSpinner({super.key, required this.color, this.size = 9});
   final Color color;
   final double size;
-  final double stroke;
+
+  /// 고리 선 두께.
+  static const stroke = 1.5;
 
   /// 한 바퀴. 목업(0.9초)보다 느리게 돌려 보드에 여러 개가 있어도 산만하지 않게 한다.
   static const period = Duration(milliseconds: 1600);
@@ -187,7 +189,7 @@ class UnseenDot extends StatelessWidget {
 }
 
 /// 빈 상태 하나 (DESIGN.md 8.1 "M6.0 UI 개편" 빈 상태, 목업 `.empty`): 44px 둥근 상자 안 아이콘, 제목, 설명,
-/// 선택인 명령 칩(복사), 선택인 행동 버튼. 보드·서버 없음·프로젝트 빈 화면·대시보드·패널이 모두 쓴다.
+/// 선택인 행동 버튼. 보드·서버 없음·프로젝트 빈 화면·대시보드·패널이 모두 쓴다.
 class EmptyState extends StatelessWidget {
   const EmptyState({
     super.key,
@@ -195,7 +197,6 @@ class EmptyState extends StatelessWidget {
     this.title,
     this.caption,
     this.lines = const [],
-    this.command,
     this.action,
   });
   final IconData icon;
@@ -204,9 +205,6 @@ class EmptyState extends StatelessWidget {
   /// 제목 아래 mono 한 줄 (경로 등).
   final String? caption;
   final List<String> lines;
-
-  /// 있으면 `$ 명령` 칩과 [복사].
-  final String? command;
   final Widget? action;
 
   @override
@@ -221,7 +219,6 @@ class EmptyState extends StatelessWidget {
             title: title,
             caption: caption,
             lines: lines,
-            command: command,
             action: action,
           ),
         ),
@@ -238,14 +235,12 @@ class EmptyStateBody extends StatelessWidget {
     this.title,
     this.caption,
     this.lines = const [],
-    this.command,
     this.action,
   });
   final IconData icon;
   final String? title;
   final String? caption;
   final List<String> lines;
-  final String? command;
   final Widget? action;
 
   @override
@@ -289,8 +284,7 @@ class EmptyStateBody extends StatelessWidget {
           const SizedBox(height: 10),
           Text(l, textAlign: TextAlign.center, style: F.text(size: 13, color: p.muted, height: 1.5)),
         ],
-        if (command != null) ...[const SizedBox(height: 16), CommandChip(command!)],
-        if (action != null) ...[SizedBox(height: command == null ? S.s4 : 16), action!],
+        if (action != null) ...[const SizedBox(height: S.s4), action!],
       ],
     );
   }
@@ -347,10 +341,9 @@ class _CommandChipState extends State<CommandChip> {
 /// [builder]는 키보드 포커스 표시를 그릴지(`focused`)를 받는다. 마우스 누르기와 호버는 부르는 쪽이 맡는다.
 /// [onActivate]가 null이면 포커스를 받지 않는다. 마우스로 눌러도 포커스를 가져가지 않는다(터미널 포커스 유지).
 class PwFocusable extends StatefulWidget {
-  const PwFocusable({super.key, required this.onActivate, required this.builder, this.focusNode});
+  const PwFocusable({super.key, required this.onActivate, required this.builder});
   final VoidCallback? onActivate;
   final Widget Function(BuildContext context, bool focused) builder;
-  final FocusNode? focusNode;
 
   @override
   State<PwFocusable> createState() => _PwFocusableState();
@@ -363,7 +356,6 @@ class _PwFocusableState extends State<PwFocusable> {
   Widget build(BuildContext context) {
     final enabled = widget.onActivate != null;
     return FocusableActionDetector(
-      focusNode: widget.focusNode,
       enabled: enabled,
       // 커서와 호버는 부르는 쪽 MouseRegion이 정한다.
       mouseCursor: MouseCursor.defer,
@@ -820,3 +812,6 @@ String formatBytes(int bytes) {
   }
   return '${v.toStringAsFixed(1)} ${units[i]}';
 }
+
+/// 고정폭 숫자: 값이 바뀌어도 자리가 흔들리지 않는다.
+TextStyle tabular(TextStyle s) => s.copyWith(fontFeatures: const [FontFeature.tabularFigures()]);

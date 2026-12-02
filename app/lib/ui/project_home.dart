@@ -40,12 +40,9 @@ class ProjectHomeHeader extends StatelessWidget {
 }
 
 class ProjectHome extends StatefulWidget {
-  const ProjectHome({super.key, required this.controller, required this.project, this.now});
+  const ProjectHome({super.key, required this.controller, required this.project});
   final BoardController controller;
   final ProjectSummary project;
-
-  /// 새 worktree 브랜치 기본값의 시각 (새 세션 창). 테스트에서 바꿔 끼운다.
-  final DateTime Function()? now;
 
   @override
   State<ProjectHome> createState() => _ProjectHomeState();
@@ -79,7 +76,7 @@ class _ProjectHomeState extends State<ProjectHome> {
 
   void _newWorktree() {
     setState(() => _error = null);
-    showNewSessionDialog(context, widget.controller, projectId: widget.project.id, now: widget.now);
+    showNewSessionDialog(context, widget.controller, projectId: widget.project.id);
   }
 
   @override

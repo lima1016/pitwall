@@ -85,7 +85,6 @@ class PwTextField extends StatelessWidget {
     this.hint,
     this.autofocus = false,
     this.mono = false,
-    this.enabled = true,
     this.minLines = 1,
     this.maxLines = 1,
     this.onChanged,
@@ -98,7 +97,6 @@ class PwTextField extends StatelessWidget {
   final String? hint;
   final bool autofocus;
   final bool mono;
-  final bool enabled;
   final int minLines;
   final int maxLines;
   final ValueChanged<String>? onChanged;
@@ -117,7 +115,6 @@ class PwTextField extends StatelessWidget {
     return TextField(
       controller: controller,
       autofocus: autofocus,
-      enabled: enabled,
       obscureText: obscure,
       minLines: obscure ? 1 : minLines,
       maxLines: obscure ? 1 : maxLines,
@@ -191,7 +188,6 @@ class PwPressable extends StatefulWidget {
     this.padding = EdgeInsets.zero,
     this.semanticLabel,
     this.selected = false,
-    this.focusNode,
   });
 
   final Widget child;
@@ -203,7 +199,6 @@ class PwPressable extends StatefulWidget {
   final EdgeInsets padding;
   final String? semanticLabel;
   final bool selected;
-  final FocusNode? focusNode;
 
   @override
   State<PwPressable> createState() => _PwPressableState();
@@ -241,7 +236,6 @@ class _PwPressableState extends State<PwPressable> {
       selected: widget.selected,
       label: widget.semanticLabel,
       child: FocusableActionDetector(
-        focusNode: widget.focusNode,
         enabled: enabled,
         mouseCursor: enabled ? SystemMouseCursors.click : MouseCursor.defer,
         onShowHoverHighlight: (v) => setState(() => _hover = v),

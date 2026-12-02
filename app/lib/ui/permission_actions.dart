@@ -194,12 +194,13 @@ class ExpandableCode extends StatefulWidget {
     required this.text,
     required this.style,
     this.collapsedLines = 1,
-    this.expandedMaxHeight = 240,
   });
   final String text;
   final TextStyle style;
   final int collapsedLines;
-  final double expandedMaxHeight;
+
+  /// 펼쳤을 때 최대 높이. 넘치면 안에서 스크롤한다.
+  static const expandedMaxHeight = 240.0;
 
   @override
   State<ExpandableCode> createState() => _ExpandableCodeState();
@@ -241,7 +242,7 @@ class _ExpandableCodeState extends State<ExpandableCode> {
         final over = _open || _overflows(box.maxWidth);
         final Widget body = _open
             ? ConstrainedBox(
-                constraints: BoxConstraints(maxHeight: widget.expandedMaxHeight),
+                constraints: const BoxConstraints(maxHeight: ExpandableCode.expandedMaxHeight),
                 child: Scrollbar(
                   controller: _scroll,
                   thumbVisibility: true,
