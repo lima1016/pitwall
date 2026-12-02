@@ -10,8 +10,11 @@ import 'dialog_kit.dart' show PwPressable;
 
 /// 세션 줄(`SidebarSessionRow`)과 같은 들여쓰기와 옅은 세로 안내선.
 class _Guide extends StatelessWidget {
-  const _Guide({required this.child});
+  const _Guide({required this.child, this.color});
   final Widget child;
+
+  /// 프로젝트 색 안내선 (1.5px). null이면 옅은 1px `line`.
+  final Color? color;
 
   @override
   Widget build(BuildContext context) {
@@ -20,7 +23,12 @@ class _Guide extends StatelessWidget {
       padding: const EdgeInsets.only(left: 15),
       child: Stack(
         children: [
-          Positioned(left: 0, top: 0, bottom: 0, child: Container(width: 1, color: p.line)),
+          Positioned(
+            left: 0,
+            top: 0,
+            bottom: 0,
+            child: Container(width: color == null ? 1 : 1.5, color: color ?? p.line),
+          ),
           Padding(padding: const EdgeInsets.only(left: 6), child: child),
         ],
       ),
@@ -30,10 +38,19 @@ class _Guide extends StatelessWidget {
 
 /// "↻ 이어서 하기 N ›" 머리줄. 누르면 아래 줄들을 펴고 접는다.
 class ResumeGroupHeader extends StatelessWidget {
-  const ResumeGroupHeader({super.key, required this.count, required this.open, required this.onToggle});
+  const ResumeGroupHeader({
+    super.key,
+    required this.count,
+    required this.open,
+    required this.onToggle,
+    this.guideColor,
+  });
   final int count;
   final bool open;
   final VoidCallback onToggle;
+
+  /// 안내선 색 (프로젝트 색). null이면 옅은 `line`.
+  final Color? guideColor;
 
   @override
   Widget build(BuildContext context) {
@@ -41,6 +58,7 @@ class ResumeGroupHeader extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 1),
       child: _Guide(
+        color: guideColor,
         child: PwPressable(
           onPressed: onToggle,
           semanticLabel: '${L.resumeGroup} $count',
@@ -60,8 +78,15 @@ class ResumeGroupHeader extends StatelessWidget {
               Container(
                 constraints: const BoxConstraints(minWidth: 16),
                 padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                decoration: BoxDecoration(color: p.accent.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(R.pill)),
-                child: Text('$count', textAlign: TextAlign.center, style: F.text(size: 10.5, weight: 590, color: p.accent)),
+                decoration: BoxDecoration(
+                  color: p.accent.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(R.pill),
+                ),
+                child: Text(
+                  '$count',
+                  textAlign: TextAlign.center,
+                  style: F.text(size: 10.5, weight: 590, color: p.accent),
+                ),
               ),
               const SizedBox(width: 2),
               AnimatedRotation(
@@ -87,12 +112,16 @@ class ResumeRow extends StatefulWidget {
     required this.busy,
     required this.onResume,
     required this.onForget,
+    this.guideColor,
   });
   final Resumable item;
   final DateTime now;
   final bool busy;
   final VoidCallback onResume;
   final VoidCallback onForget;
+
+  /// 안내선 색 (프로젝트 색). null이면 옅은 `line`.
+  final Color? guideColor;
 
   @override
   State<ResumeRow> createState() => _ResumeRowState();
@@ -117,7 +146,11 @@ class _ResumeRowState extends State<ResumeRow> {
             width: 20,
             height: 20,
             child: Center(
-              child: SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.6, color: p.accent)),
+              child: SizedBox(
+                width: 12,
+                height: 12,
+                child: CircularProgressIndicator(strokeWidth: 1.6, color: p.accent),
+              ),
             ),
           )
         : PwPressable(
@@ -194,6 +227,7 @@ class _ResumeRowState extends State<ResumeRow> {
     return Padding(
       padding: const EdgeInsets.only(bottom: 1),
       child: _Guide(
+        color: widget.guideColor,
         child: Focus(
           canRequestFocus: false,
           skipTraversal: true,

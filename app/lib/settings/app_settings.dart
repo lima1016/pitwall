@@ -124,6 +124,22 @@ class SettingsStore implements JiraViewsStore {
   /// `sidebar_expanded`만 바꾼다(정렬해서 저장). 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
   Future<void> saveExpandedProjects(Iterable<String> ids) => _save('sidebar_expanded', [...ids]..sort());
 
+  /// 사이드바 프로젝트 순서 (`project_order`, DESIGN.md 8.1 "사이드바 개편"). 배열이 아니면 빈 순서.
+  /// 비어 있지 않은 문자열만, 중복은 첫 것만 읽는다.
+  List<String> loadProjectOrder() {
+    final v = _read()?['project_order'];
+    if (v is! List) return const [];
+    return [
+      ...{
+        for (final e in v)
+          if (e is String && e.isNotEmpty) e,
+      },
+    ];
+  }
+
+  /// `project_order`만 바꾼다(화면 순서 그대로, 정렬하지 않는다). 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
+  Future<void> saveProjectOrder(List<String> ids) => _save('project_order', [...ids]);
+
   /// 사이드바를 접어 두었는지 (`sidebar_collapsed`, DESIGN.md 8.1 "사이드바 접기"). `true`일 때만 접힘.
   bool loadSidebarCollapsed() => _read()?['sidebar_collapsed'] == true;
 

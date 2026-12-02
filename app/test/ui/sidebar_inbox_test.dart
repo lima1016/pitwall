@@ -51,7 +51,9 @@ void main() {
         ],
       );
       expect(find.text(ko.inboxTitle), findsOneWidget);
-      final ys = [for (final id in ['per11111', 'per22222', 'inp11111']) tester.getTopLeft(inboxItem(id)).dy];
+      final ys = [
+        for (final id in ['per11111', 'per22222', 'inp11111']) tester.getTopLeft(inboxItem(id)).dy,
+      ];
       expect(ys, orderedEquals([...ys]..sort()), reason: '권한(오래된 것 먼저) → 입력');
       expect(inboxItem('work1111'), findsNothing);
       String sub(String id) => '${tester.widget<Text>(find.byKey(ValueKey('inbox-sub-$id'))).data}';
@@ -66,7 +68,10 @@ void main() {
     });
 
     testWidgets('누르면 그 세션 크게 보기. 응답은 보내지 않는다', (tester) async {
-      final c = await pumpSidebar(tester, sessions: [waiting('inp11111', Status.needsInput, const Duration(minutes: 3))]);
+      final c = await pumpSidebar(
+        tester,
+        sessions: [waiting('inp11111', Status.needsInput, const Duration(minutes: 3))],
+      );
       await tester.tap(inboxItem('inp11111'));
       await tester.pump();
       expect(c.focused?.id, 'inp11111');
@@ -88,7 +93,9 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: Row(children: [Sidebar(controller: c, now: () => now)]),
+            body: Row(
+              children: [Sidebar(controller: c, now: () => now)],
+            ),
           ),
         ),
       );
@@ -108,16 +115,18 @@ void main() {
       expect(find.text(ko.addTitle), findsOneWidget);
     });
 
-    testWidgets('프로젝트 줄: 상태 점만(숫자·배지 없음). 개수는 툴팁·접근성 라벨에', (tester) async {
-      await pumpSidebar(
-        tester,
-        sessions: [working('a'), working('b'), waiting('c', Status.needsInput, Duration.zero)],
-      );
+    // 2026-12-02 B안: 대기는 점 대신 대기 수 배지 (8.1 "사이드바 개편"). 살아 있는 수 숫자는 여전히 없다.
+    testWidgets('프로젝트 줄: 상태 점 + 대기 수 배지. 살아 있는 수는 툴팁·접근성 라벨에', (tester) async {
+      await pumpSidebar(tester, sessions: [working('a'), working('b'), waiting('c', Status.needsInput, Duration.zero)]);
       expect(find.descendant(of: row('p1'), matching: find.text('2')), findsNothing);
       expect(find.descendant(of: row('p1'), matching: find.text('3')), findsNothing);
       expect(find.byKey(const ValueKey('dot-p1-working')), findsOneWidget);
-      expect(find.byKey(const ValueKey('dot-p1-needsInput')), findsOneWidget);
-      expect(tester.widget<Semantics>(find.byKey(const ValueKey('dot-p1-working'))).properties.label, '${ko.status(Status.working)}: 2');
+      expect(find.byKey(const ValueKey('dot-p1-needsInput')), findsNothing);
+      expect(find.descendant(of: find.byKey(const ValueKey('waiting-p1')), matching: find.text('1')), findsOneWidget);
+      expect(
+        tester.widget<Semantics>(find.byKey(const ValueKey('dot-p1-working'))).properties.label,
+        '${ko.status(Status.working)}: 2',
+      );
     });
 
     testWidgets('"전체 세션" 숫자는 0이면 그리지 않는다', (tester) async {
@@ -200,7 +209,10 @@ void main() {
             await tester.tap(find.byKey(const ValueKey('tree-chevron-p1')));
             await tester.pump();
             expectClean(tester);
-            expect(Theme.of(tester.element(find.byType(Sidebar))).extension<Palette>(), light ? Palette.light : Palette.dark);
+            expect(
+              Theme.of(tester.element(find.byType(Sidebar))).extension<Palette>(),
+              light ? Palette.light : Palette.dark,
+            );
           });
         }
       }

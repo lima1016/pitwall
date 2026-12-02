@@ -19,6 +19,7 @@ import '../state/inbox.dart';
 import '../state/project_dots.dart';
 import '../state/project_nav.dart';
 import '../state/sidebar_tree.dart';
+import '../theme/project_color.dart';
 import '../theme/tokens.dart';
 import 'add_project_dialog.dart';
 import 'common.dart';
@@ -111,7 +112,6 @@ class _SidebarState extends State<Sidebar> {
     // 크게 보기·빈 화면이 아닐 때만 범위 줄(전체·미분류·거른 프로젝트)을 강조한다.
     final focusKey = controller.focusKey;
     final scoped = focusKey == null;
-    final focusedProject = scoped ? null : controller.focused?.projectId;
     final layout = controller.split;
     final openKeys = layout == null ? const <String>{} : {...layout.paneIds.map(layout.keyOf).nonNulls};
     final inbox = inboxSessions(board.sessions);
@@ -132,106 +132,256 @@ class _SidebarState extends State<Sidebar> {
       );
     }
 
-    Widget project(ProjectSummary pr) {
-      final f = ProjectFilter(pr.id);
-      final counts = board.counts(f);
-      final dots = projectDots(board.sessions.where(f.matches));
-      final open = widget.onOpenPanels;
-      final expanded = tree.isExpanded(pr.id);
-      final selected = scoped && filter == f;
-      final row = _ProjectRow(
-        key: ValueKey('project-${pr.id}'),
-        id: pr.id,
-        name: pr.name,
-        live: counts.live,
-        waiting: counts.waiting,
-        selected: selected,
-        emphasized: focusedProject == pr.id,
-        leading: TreeChevron(
-          key: ValueKey('tree-chevron-${pr.id}'),
-          expanded: expanded,
-          active: selected || focusedProject == pr.id,
-          label: expanded ? L.navCollapse(pr.name) : L.navExpand(pr.name),
-          onPressed: () => tree.toggle(pr.id),
-        ),
-        dots: dots,
-        tooltip: dotsTitle(dots),
-        onTap: () {
-          tree.expand(pr.id);
-          controller.openProject(pr.id);
-        },
-        quickStarting: controller.isQuickStarting(pr.id),
-        onQuickStart: () => controller.quickStart(pr),
-        menu: [
-          if (open != null) _MenuEntry(L.projectsOpenPanelMenu, Icons.article_outlined, () => open(pr.id)),
-          _MenuEntry(
-            L.projectsNewSessionMenu,
-            Icons.call_split,
-            () => showNewSessionDialog(context, controller, projectId: pr.id, now: widget.now),
-          ),
-          // 한 번 누르기 시작은 새 worktree다. 메인 폴더에서 바로 시작은 여기로 옮겼다 (2026-12-01).
-          _MenuEntry(L.projectsMainFolderMenu, Icons.folder_outlined, () => controller.quickStartMain(pr)),
-          _MenuEntry(L.projectsRemove, Icons.link_off, () => _confirmRemove(context, pr), danger: true),
-        ],
+    final ordered = tree.ordered(board.projects, (pr) => pr.id);
+    final ids = [for (final pr in ordered) pr.id];
+
+    // 프로젝트 묶음 (DESIGN.md 8.1 "사이드바 개편"): 첫 묶음이 아니면 위에 구분선, 세션 안내선은 프로젝트 색.
+    Widget project(ProjectSummary pr, {required int index}) {
+      final first = index == 0;
+      final body = _projectBody(
+        context,
+        pr,
+        tree,
+        scoped: scoped,
+        focusKey: focusKey,
+        openKeys: openKeys,
+        now: now,
+        ids: ids,
+        index: index,
       );
-      if (!expanded) return row;
-      final list = projectSessions(board.sessions, pr.id);
-      // 이어서 할 세션 (M6.3): 세션 줄들 아래 "이어서 하기 N", 펴면 그 줄들.
-      final resumable = controller.resumableFor(pr.id);
-      final resumeOpen = _resumeOpen.contains(pr.id);
-      final resume = [
-        if (resumable.isNotEmpty)
-          ResumeGroupHeader(
-            key: ValueKey('resume-head-${pr.id}'),
-            count: resumable.length,
-            open: resumeOpen,
-            onToggle: () => setState(() => resumeOpen ? _resumeOpen.remove(pr.id) : _resumeOpen.add(pr.id)),
-          ),
-        if (resumeOpen)
-          for (final r in resumable)
-            ResumeRow(
-              key: ValueKey('resume-${r.sessionId}'),
-              item: r,
-              now: now,
-              busy: controller.isResuming(r.sessionId),
-              onResume: () => controller.resumeSession(r),
-              onForget: () => controller.forgetResumable(r),
-            ),
-      ];
-      // 세션이 없으면 줄만 (M6.0: "세션 없음 · ▶ 시작" 줄은 없앴다. 줄의 [▶]로 시작한다).
-      if (list.isEmpty && resume.isEmpty) return KeyedSubtree(key: ValueKey('tree-${pr.id}'), child: row);
-      // 끝난 세션은 "끝난 N개" 줄 하나로 접는다(펼치면 보인다). 지금 보거나 칸에 열린 끝난 세션은 접혀도 보인다.
-      final finished = [for (final s in list) if (s.status.isFinished) s];
-      final showFinished = _endedOpen.contains(pr.id);
-      Widget sessionRow(Session s) => SidebarSessionRow(
-        key: ValueKey('tree-session-${s.key}'),
-        session: s,
-        selected: s.key == focusKey,
-        open: openKeys.contains(s.key),
-        unseen: controller.isUnseenDone(s),
-        controller: controller,
-        onTap: () => controller.openSession(s),
-      );
-      return Column(
+      return KeyedSubtree(
         key: ValueKey('tree-${pr.id}'),
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          row,
-          for (final s in list)
-            if (!s.status.isFinished || showFinished || s.key == focusKey || openKeys.contains(s.key)) sessionRow(s),
-          if (finished.isNotEmpty)
-            SidebarEndedToggle(
-              key: ValueKey('tree-ended-${pr.id}'),
-              count: finished.length,
-              expanded: showFinished,
-              onPressed: () => setState(() => showFinished ? _endedOpen.remove(pr.id) : _endedOpen.add(pr.id)),
-            ),
-          ...resume,
-          const SizedBox(height: S.s1),
-        ],
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (!first)
+              Container(
+                key: ValueKey('project-divider-${pr.id}'),
+                height: 1,
+                margin: const EdgeInsets.fromLTRB(S.s2, 4, S.s2, 4),
+                color: p.lineSoft,
+              ),
+            body,
+          ],
+        ),
       );
     }
 
+    return _frame(context, [
+      SliverList.list(
+        children: [
+          _SectionHeader(
+            first: true,
+            title: L.projectsTitle,
+            trailing: _RowIconButton(
+              key: const ValueKey('add-project'),
+              icon: Icons.add,
+              tooltip: L.projectsAdd,
+              color: p.muted,
+              size: 22,
+              onPressed: () => showAddProjectDialog(context, controller),
+            ),
+          ),
+          item('all', L.projectsAll, const AllFilter(), icon: Icons.space_dashboard_outlined),
+        ],
+      ),
+      // 끌어서 순서 바꾸기 (8.1 "사이드바 개편"). 묶음(줄 + 펼친 세션)째 옮긴다. 그림자는 쓰지 않는다.
+      // 바깥 스크롤 안의 sliver라 끌면서 가장자리에 닿으면 사이드바가 스스로 스크롤된다.
+      SliverReorderableList(
+        key: const ValueKey('project-list'),
+        itemCount: ordered.length,
+        itemBuilder: (context, i) => project(ordered[i], index: i),
+        proxyDecorator: (child, _, _) => Container(
+          decoration: BoxDecoration(color: p.surface, borderRadius: BorderRadius.circular(R.sm)),
+          child: child,
+        ),
+        onReorderItem: (from, to) => tree.moveProject(ids, ids[from], to),
+      ),
+      SliverList.list(
+        children: [
+          if (board.hasUnclassified)
+            item('unclassified', L.projectsUnclassified, const UnclassifiedFilter(), icon: Icons.inbox_outlined),
+          if (error != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(S.s2, S.s2, 0, 0),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: InlineError(error)),
+                  PwIconButton(icon: Icons.close, tooltip: L.errorClose, onPressed: controller.clearSidebarError),
+                ],
+              ),
+            ),
+          // "나를 기다리는 세션" 인박스: 2026-12-02부터 프로젝트 목록 아래 (8.1 "사이드바 개편"). 대기가 없으면 섹션째 없다.
+          if (inbox.isNotEmpty) ...[
+            _SectionHeader(
+              title: L.inboxTitle,
+              trailing: Text(
+                '${inbox.length}',
+                key: const ValueKey('inbox-count'),
+                style: F.text(size: 11, weight: 590, color: p.hot),
+              ),
+            ),
+            for (final s in inbox)
+              InboxItem(
+                key: ValueKey('inbox-${s.key}'),
+                session: s,
+                projectName: board.projectName(s.projectId) ?? L.projectsUnclassified,
+                clock: _now,
+                onTap: () => controller.openSession(s),
+              ),
+          ],
+        ],
+      ),
+    ]);
+  }
+
+  /// 프로젝트 줄 + 펼쳤으면 그 세션 줄들.
+  Widget _projectBody(
+    BuildContext context,
+    ProjectSummary pr,
+    SidebarTree tree, {
+    required bool scoped,
+    required String? focusKey,
+    required Set<String> openKeys,
+    required DateTime now,
+    required List<String> ids,
+    required int index,
+  }) {
+    final p = context.pal;
+    final board = controller.board;
+    final filter = controller.filter;
+    final focusedProject = scoped ? null : controller.focused?.projectId;
+    final tint = projectColor(p, pr.id);
+    final guide = tint.withValues(alpha: 0.45);
+    final f = ProjectFilter(pr.id);
+    final counts = board.counts(f);
+    final dots = projectDots(board.sessions.where(f.matches));
+    final open = widget.onOpenPanels;
+    final expanded = tree.isExpanded(pr.id);
+    final selected = scoped && filter == f;
+    final row = _ProjectRow(
+      key: ValueKey('project-${pr.id}'),
+      id: pr.id,
+      name: pr.name,
+      live: counts.live,
+      waiting: counts.waiting,
+      selected: selected,
+      emphasized: focusedProject == pr.id,
+      leading: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TreeChevron(
+            key: ValueKey('tree-chevron-${pr.id}'),
+            expanded: expanded,
+            active: selected || focusedProject == pr.id,
+            label: expanded ? L.navCollapse(pr.name) : L.navExpand(pr.name),
+            onPressed: () => tree.toggle(pr.id),
+          ),
+          const SizedBox(width: 4),
+          ProjectAvatar(key: ValueKey('avatar-${pr.id}'), projectId: pr.id, name: pr.name),
+        ],
+      ),
+      // 대기는 점 대신 줄 오른쪽 배지로 (8.1 "사이드바 개편").
+      dots: [
+        for (final d in dots)
+          if (!(d.kind.status?.isWaiting ?? false)) d,
+      ],
+      waitingBadge: true,
+      waitingLabel: [
+        for (final d in dots)
+          if (d.kind.status?.isWaiting ?? false) '${d.kind.label}: ${d.count}',
+      ].join(', '),
+      dragIndex: index,
+      tooltip: dotsTitle(dots),
+      onTap: () {
+        tree.expand(pr.id);
+        controller.openProject(pr.id);
+      },
+      quickStarting: controller.isQuickStarting(pr.id),
+      onQuickStart: () => controller.quickStart(pr),
+      menu: [
+        if (open != null) _MenuEntry(L.projectsOpenPanelMenu, Icons.article_outlined, () => open(pr.id)),
+        _MenuEntry(
+          L.projectsNewSessionMenu,
+          Icons.call_split,
+          () => showNewSessionDialog(context, controller, projectId: pr.id, now: widget.now),
+        ),
+        // 한 번 누르기 시작은 새 worktree다. 메인 폴더에서 바로 시작은 여기로 옮겼다 (2026-12-01).
+        _MenuEntry(L.projectsMainFolderMenu, Icons.folder_outlined, () => controller.quickStartMain(pr)),
+        if (index > 0) _MenuEntry(L.projectsMoveUp, Icons.arrow_upward, () => tree.moveProject(ids, pr.id, index - 1)),
+        if (index < ids.length - 1)
+          _MenuEntry(L.projectsMoveDown, Icons.arrow_downward, () => tree.moveProject(ids, pr.id, index + 1)),
+        _MenuEntry(L.projectsRemove, Icons.link_off, () => _confirmRemove(context, pr), danger: true),
+      ],
+    );
+    if (!expanded) return row;
+    final list = projectSessions(board.sessions, pr.id);
+    // 이어서 할 세션 (M6.3): 세션 줄들 아래 "이어서 하기 N", 펴면 그 줄들.
+    final resumable = controller.resumableFor(pr.id);
+    final resumeOpen = _resumeOpen.contains(pr.id);
+    final resume = [
+      if (resumable.isNotEmpty)
+        ResumeGroupHeader(
+          key: ValueKey('resume-head-${pr.id}'),
+          count: resumable.length,
+          open: resumeOpen,
+          guideColor: guide,
+          onToggle: () => setState(() => resumeOpen ? _resumeOpen.remove(pr.id) : _resumeOpen.add(pr.id)),
+        ),
+      if (resumeOpen)
+        for (final r in resumable)
+          ResumeRow(
+            key: ValueKey('resume-${r.sessionId}'),
+            item: r,
+            now: now,
+            busy: controller.isResuming(r.sessionId),
+            onResume: () => controller.resumeSession(r),
+            onForget: () => controller.forgetResumable(r),
+            guideColor: guide,
+          ),
+    ];
+    // 세션이 없으면 줄만 (M6.0: "세션 없음 · ▶ 시작" 줄은 없앴다. 줄의 [▶]로 시작한다).
+    if (list.isEmpty && resume.isEmpty) return row;
+    // 끝난 세션은 "끝난 N개" 줄 하나로 접는다(펼치면 보인다). 지금 보거나 칸에 열린 끝난 세션은 접혀도 보인다.
+    final finished = [
+      for (final s in list)
+        if (s.status.isFinished) s,
+    ];
+    final showFinished = _endedOpen.contains(pr.id);
+    Widget sessionRow(Session s) => SidebarSessionRow(
+      key: ValueKey('tree-session-${s.key}'),
+      session: s,
+      selected: s.key == focusKey,
+      open: openKeys.contains(s.key),
+      unseen: controller.isUnseenDone(s),
+      controller: controller,
+      tint: tint,
+      onTap: () => controller.openSession(s),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        row,
+        for (final s in list)
+          if (!s.status.isFinished || showFinished || s.key == focusKey || openKeys.contains(s.key)) sessionRow(s),
+        if (finished.isNotEmpty)
+          SidebarEndedToggle(
+            key: ValueKey('tree-ended-${pr.id}'),
+            count: finished.length,
+            expanded: showFinished,
+            guideColor: guide,
+            onPressed: () => setState(() => showFinished ? _endedOpen.remove(pr.id) : _endedOpen.add(pr.id)),
+          ),
+        ...resume,
+        const SizedBox(height: S.s1),
+      ],
+    );
+  }
+
+  /// 사이드바 틀: 스크롤되는 목록(sliver들) + 아래쪽 연결 상태 줄.
+  Widget _frame(BuildContext context, List<Widget> slivers) {
+    final p = context.pal;
     return Container(
       width: Sidebar.width,
       decoration: BoxDecoration(
@@ -243,56 +393,12 @@ class _SidebarState extends State<Sidebar> {
         children: [
           // 로고는 상단 바(제목 표시줄)로 옮겼다 (DESIGN.md 8.1 "M6.0 UI 개편").
           Expanded(
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(S.s2, 10, S.s2, 10),
-              children: [
-                // "나를 기다리는 세션" 인박스 (DESIGN.md 8.1 "M6.0 UI 개편" 사이드바). 대기가 없으면 섹션째 없다.
-                if (inbox.isNotEmpty) ...[
-                  _SectionHeader(
-                    first: true,
-                    title: L.inboxTitle,
-                    trailing: Text(
-                      '${inbox.length}',
-                      key: const ValueKey('inbox-count'),
-                      style: F.text(size: 11, weight: 590, color: p.hot),
-                    ),
-                  ),
-                  for (final s in inbox)
-                    InboxItem(
-                      key: ValueKey('inbox-${s.key}'),
-                      session: s,
-                      projectName: board.projectName(s.projectId) ?? L.projectsUnclassified,
-                      clock: _now,
-                      onTap: () => controller.openSession(s),
-                    ),
-                ],
-                _SectionHeader(
-                  first: inbox.isEmpty,
-                  title: L.projectsTitle,
-                  trailing: _RowIconButton(
-                    key: const ValueKey('add-project'),
-                    icon: Icons.add,
-                    tooltip: L.projectsAdd,
-                    color: p.muted,
-                    size: 22,
-                    onPressed: () => showAddProjectDialog(context, controller),
-                  ),
+            child: CustomScrollView(
+              slivers: [
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(S.s2, 10, S.s2, 10),
+                  sliver: SliverMainAxisGroup(slivers: slivers),
                 ),
-                item('all', L.projectsAll, const AllFilter(), icon: Icons.space_dashboard_outlined),
-                for (final pr in board.projects) project(pr),
-                if (board.hasUnclassified)
-                  item('unclassified', L.projectsUnclassified, const UnclassifiedFilter(), icon: Icons.inbox_outlined),
-                if (error != null)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(S.s2, S.s2, 0, 0),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(child: InlineError(error)),
-                        PwIconButton(icon: Icons.close, tooltip: L.errorClose, onPressed: controller.clearSidebarError),
-                      ],
-                    ),
-                  ),
               ],
             ),
           ),
@@ -300,7 +406,9 @@ class _SidebarState extends State<Sidebar> {
           // 버튼(23px)이 들어와도 줄 높이가 예전과 같게 위아래 여백을 줄였다.
           Container(
             padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
-            decoration: BoxDecoration(border: Border(top: BorderSide(color: p.line))),
+            decoration: BoxDecoration(
+              border: Border(top: BorderSide(color: p.line)),
+            ),
             // hook 미연결 줄(2026-12-01)이 붙으면 그만큼만 높아진다. 평소에는 예전과 같은 23px.
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 23),
@@ -345,7 +453,7 @@ class _SectionHeader extends StatelessWidget {
               title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: F.text(size: 11, weight: 590, color: p.faint).copyWith(letterSpacing: 0.44),
+              style: F.text(size: 11, weight: 590, color: p.muted).copyWith(letterSpacing: 0.44),
             ),
           ),
           ?trailing,
@@ -442,7 +550,9 @@ class _InboxItemState extends State<InboxItem> {
                       child: AgoText(
                         at: at,
                         clock: widget.clock,
-                        style: F.text(size: 11, color: p.faint).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+                        style: F
+                            .text(size: 11, color: p.faint)
+                            .copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
                       ),
                     ),
                   ],
@@ -481,6 +591,9 @@ class _ProjectRow extends StatefulWidget {
     this.onQuickStart,
     this.quickStarting = false,
     this.menu,
+    this.waitingBadge = false,
+    this.waitingLabel = '',
+    this.dragIndex,
   });
 
   final String id;
@@ -503,6 +616,15 @@ class _ProjectRow extends StatefulWidget {
   final VoidCallback? onQuickStart;
   final bool quickStarting;
   final List<_MenuEntry>? menu;
+
+  /// 대기 세션이 있으면 줄 오른쪽에 대기 수 배지 (개별 프로젝트 줄, DESIGN.md 8.1 "사이드바 개편").
+  final bool waitingBadge;
+
+  /// 대기 배지의 접근성 라벨 (종류별 "승인 대기: N, 입력 대기: N"). 숫자만 읽히지 않게.
+  final String waitingLabel;
+
+  /// 있으면 [▶] 왼쪽에 끌기 손잡이 (이 줄의 `ReorderableListView` 위치).
+  final int? dragIndex;
 
   @override
   State<_ProjectRow> createState() => _ProjectRowState();
@@ -533,7 +655,8 @@ class _ProjectRowState extends State<_ProjectRow> {
       padding: const EdgeInsets.symmetric(horizontal: S.s2, vertical: S.s1 + 3),
       child: Row(
         children: [
-          widget.leading ?? Icon(widget.icon ?? Icons.folder_outlined, size: 15, color: widget.selected ? p.accent : p.faint),
+          widget.leading ??
+              Icon(widget.icon ?? Icons.folder_outlined, size: 15, color: widget.selected ? p.accent : p.faint),
           const SizedBox(width: S.s2),
           Expanded(
             child: Text(
@@ -541,7 +664,7 @@ class _ProjectRowState extends State<_ProjectRow> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: F.text(
-                size: 13,
+                size: widget.waitingBadge ? 13.5 : 13,
                 weight: widget.selected || widget.emphasized ? 590 : 400,
                 color: widget.selected || widget.emphasized ? p.fg : p.fg2,
               ),
@@ -553,15 +676,31 @@ class _ProjectRowState extends State<_ProjectRow> {
             key: ValueKey('dots-${widget.id}'),
             opacity: active ? 0 : 1,
             duration: const Duration(milliseconds: 120),
-            child: widget.dots.isNotEmpty
+            child: widget.dots.isNotEmpty || (widget.waitingBadge && widget.waiting > 0)
                 ? Padding(
                     padding: const EdgeInsets.only(right: 2),
-                    child: _Dots(projectId: widget.id, dots: widget.dots),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (widget.dots.isNotEmpty) _Dots(projectId: widget.id, dots: widget.dots),
+                        if (widget.waitingBadge && widget.waiting > 0) ...[
+                          if (widget.dots.isNotEmpty) const SizedBox(width: 6),
+                          Semantics(
+                            key: ValueKey('waiting-${widget.id}'),
+                            label: widget.waitingLabel,
+                            excludeSemantics: true,
+                            child: _WaitingBadge(count: widget.waiting),
+                          ),
+                        ],
+                      ],
+                    ),
                   )
                 : widget.menu == null && widget.live > 0
                 ? Text(
                     '${widget.live}',
-                    style: F.text(size: 11.5, color: p.faint).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+                    style: F
+                        .text(size: 11.5, color: p.faint)
+                        .copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
                   )
                 : const SizedBox.shrink(),
           ),
@@ -612,14 +751,29 @@ class _ProjectRowState extends State<_ProjectRow> {
             child: Container(
               padding: const EdgeInsets.only(left: S.s2),
               decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [rowBg.withValues(alpha: 0), rowBg, rowBg],
-                  stops: const [0, 0.25, 1],
-                ),
+                gradient: LinearGradient(colors: [rowBg.withValues(alpha: 0), rowBg, rowBg], stops: const [0, 0.25, 1]),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  if (widget.dragIndex case final i?) ...[
+                    ReorderableDragStartListener(
+                      index: i,
+                      child: Tooltip(
+                        message: L.projectsDragHandle(widget.name),
+                        child: MouseRegion(
+                          cursor: SystemMouseCursors.grab,
+                          child: SizedBox(
+                            key: ValueKey('drag-${widget.id}'),
+                            width: 18,
+                            height: 24,
+                            child: Icon(Icons.drag_indicator, size: 14, color: p.muted),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                  ],
                   _RowIconButton(
                     key: ValueKey('quick-${widget.id}'),
                     icon: Icons.play_arrow_rounded,
@@ -714,8 +868,36 @@ class _RowIconButton extends StatelessWidget {
           color: pressed ? hover : const Color(0x00000000),
           hoverColor: hover,
           radius: R.xs,
-          child: SizedBox(width: size, height: size, child: Icon(icon, size: size < 24 ? 14 : 16, color: color)),
+          child: SizedBox(
+            width: size,
+            height: size,
+            child: Icon(icon, size: size < 24 ? 14 : 16, color: color),
+          ),
         ),
+      ),
+    );
+  }
+}
+
+/// 대기 수 배지: 옅은 `hotBg` 바탕에 `hot` 글자 (목업 A의 옅은 색).
+class _WaitingBadge extends StatelessWidget {
+  const _WaitingBadge({required this.count});
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Container(
+      constraints: const BoxConstraints(minWidth: 18),
+      height: 18,
+      padding: const EdgeInsets.symmetric(horizontal: 5),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(color: p.hotBg, borderRadius: BorderRadius.circular(R.pill)),
+      child: Text(
+        '$count',
+        style: F
+            .text(size: 10.5, weight: 590, color: p.hot)
+            .copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
       ),
     );
   }
@@ -746,7 +928,9 @@ class _Dots extends StatelessWidget {
               decoration: BoxDecoration(
                 color: dots[i].kind == DotKind.done ? p.ok : p.status(dots[i].kind.status!),
                 shape: BoxShape.circle,
-                boxShadow: dots[i].kind.status?.isWaiting ?? false ? [BoxShadow(color: p.hotBg, spreadRadius: 3)] : null,
+                boxShadow: dots[i].kind.status?.isWaiting ?? false
+                    ? [BoxShadow(color: p.hotBg, spreadRadius: 3)]
+                    : null,
               ),
             ),
           ),
@@ -788,7 +972,12 @@ class ConnectionIndicator extends StatelessWidget {
         ),
         const SizedBox(width: 7),
         Expanded(
-          child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 11.5, color: p.muted)),
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: F.text(size: 11.5, color: p.muted),
+          ),
         ),
       ],
     );
@@ -827,7 +1016,10 @@ class ConnectionIndicator extends StatelessWidget {
                           child: Text.rich(
                             TextSpan(
                               children: [
-                                TextSpan(text: '$text · ', style: F.text(size: 11.5, color: p.hot)),
+                                TextSpan(
+                                  text: '$text · ',
+                                  style: F.text(size: 11.5, color: p.hot),
+                                ),
                                 TextSpan(
                                   text: L.hooksConnect,
                                   style: F.text(size: 11.5, weight: 590, color: p.accent),

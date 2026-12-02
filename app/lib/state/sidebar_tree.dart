@@ -7,11 +7,41 @@ import 'package:flutter/foundation.dart';
 import '../settings/app_settings.dart';
 
 class SidebarTree extends ChangeNotifier {
-  SidebarTree(this._store) : _expanded = _store.loadExpandedProjects(), _collapsed = _store.loadSidebarCollapsed();
+  SidebarTree(this._store)
+    : _expanded = _store.loadExpandedProjects(),
+      _collapsed = _store.loadSidebarCollapsed(),
+      _order = _store.loadProjectOrder();
 
   final SettingsStore _store;
   final Set<String> _expanded;
   bool _collapsed;
+
+  /// 저장된 프로젝트 순서 (`project_order`, DESIGN.md 8.1 "사이드바 개편").
+  List<String> _order;
+
+  /// 저장된 순서에 있는 것 먼저(그 순서), 없는 것은 들어온 순서대로 뒤에. 모르는 id는 무시한다.
+  List<T> ordered<T>(List<T> items, String Function(T) idOf) {
+    final rank = {for (var i = 0; i < _order.length; i++) _order[i]: i};
+    final known = [
+      for (final it in items)
+        if (rank.containsKey(idOf(it))) it,
+    ]..sort((a, b) => rank[idOf(a)]!.compareTo(rank[idOf(b)]!));
+    return [
+      ...known,
+      for (final it in items)
+        if (!rank.containsKey(idOf(it))) it,
+    ];
+  }
+
+  /// [visibleIds](지금 화면 순서)에서 [id]를 빼서 [newIndex](뺀 뒤 기준)에 넣고 그 순서를 저장한다.
+  void moveProject(List<String> visibleIds, String id, int newIndex) {
+    final next = [...visibleIds];
+    if (!next.remove(id)) return;
+    next.insert(newIndex.clamp(0, next.length), id);
+    _order = next;
+    notifyListeners();
+    saved = _store.saveProjectOrder(next);
+  }
 
   /// 사이드바 전체를 접어 두었다 (상단 바 버튼).
   bool get collapsed => _collapsed;

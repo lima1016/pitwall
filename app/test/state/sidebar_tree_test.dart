@@ -101,7 +101,11 @@ void main() {
     expect(tree.collapsed, isTrue);
     expect(n, 1);
     await tree.saved;
-    expect(json(), {'sidebar_expanded': ['p1'], 'theme': 'dark', 'sidebar_collapsed': true});
+    expect(json(), {
+      'sidebar_expanded': ['p1'],
+      'theme': 'dark',
+      'sidebar_collapsed': true,
+    });
     final again = SidebarTree(SettingsStore(file));
     addTearDown(again.dispose);
     expect(again.collapsed, isTrue);
@@ -113,11 +117,83 @@ void main() {
 
   test('sidebar_collapsed가 없거나 true가 아니면 펼침', () {
     file.parent.createSync(recursive: true);
-    for (final body in ['', '{}', '{"sidebar_collapsed": "yes"}', '{"sidebar_collapsed": 1}', '{"sidebar_collapsed": false}']) {
+    for (final body in [
+      '',
+      '{}',
+      '{"sidebar_collapsed": "yes"}',
+      '{"sidebar_collapsed": 1}',
+      '{"sidebar_collapsed": false}',
+    ]) {
       file.writeAsStringSync(body);
       expect(SettingsStore(file).loadSidebarCollapsed(), isFalse, reason: body);
     }
     file.writeAsStringSync('{"sidebar_collapsed": true}');
     expect(SettingsStore(file).loadSidebarCollapsed(), isTrue);
+  });
+
+  // 프로젝트 순서 (DESIGN.md 8.1 "사이드바 개편").
+  group('project_order', () {
+    test('정렬하지 않고 그대로 저장하고, 다른 필드는 그대로', () async {
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync(
+        jsonEncode({
+          'theme': 'dark',
+          'sidebar_expanded': ['p1'],
+        }),
+      );
+      final store = SettingsStore(file);
+      await store.saveProjectOrder(['b', 'a']);
+      expect(store.loadProjectOrder(), ['b', 'a']);
+      expect(json()['theme'], 'dark');
+      expect(json()['sidebar_expanded'], ['p1']);
+    });
+
+    test('깨진 값은 빈 순서. 문자열이 아닌 것·빈 문자열·중복은 버린다', () {
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync('{"project_order": 3}');
+      expect(SettingsStore(file).loadProjectOrder(), isEmpty);
+      file.writeAsStringSync('{"project_order": ["a", 1, "", "a", "b"]}');
+      expect(SettingsStore(file).loadProjectOrder(), ['a', 'b']);
+      expect(SettingsStore(null).loadProjectOrder(), isEmpty);
+    });
+
+    test('저장된 순서가 먼저, 없는 것은 들어온 순서대로 뒤에. 모르는 id는 무시', () async {
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync(
+        jsonEncode({
+          'project_order': ['c', 'z', 'a'],
+        }),
+      );
+      final tree = SidebarTree(SettingsStore(file));
+      addTearDown(tree.dispose);
+      expect(tree.ordered(['a', 'b', 'c', 'd'], (s) => s), ['c', 'a', 'b', 'd']);
+    });
+
+    test('moveProject는 화면 순서 전체를 저장하고 알린다. 다시 켜도 같다', () async {
+      final tree = SidebarTree(SettingsStore(file));
+      addTearDown(tree.dispose);
+      var n = 0;
+      tree.addListener(() => n++);
+      tree.moveProject(['a', 'b', 'c'], 'c', 0);
+      expect(n, 1);
+      expect(tree.ordered(['a', 'b', 'c'], (s) => s), ['c', 'a', 'b']);
+      tree.moveProject(['c', 'a', 'b'], 'c', 99);
+      expect(tree.ordered(['a', 'b', 'c'], (s) => s), ['a', 'b', 'c']);
+      await tree.saved;
+      expect(json()['project_order'], ['a', 'b', 'c']);
+      final again = SidebarTree(SettingsStore(file));
+      addTearDown(again.dispose);
+      expect(again.ordered(['c', 'b', 'a'], (s) => s), ['a', 'b', 'c']);
+    });
+
+    test('없는 id를 옮기면 아무것도 하지 않는다', () {
+      final tree = SidebarTree(SettingsStore(null));
+      addTearDown(tree.dispose);
+      var n = 0;
+      tree.addListener(() => n++);
+      tree.moveProject(['a', 'b'], 'x', 0);
+      expect(n, 0);
+      expect(tree.ordered(['a', 'b'], (s) => s), ['a', 'b']);
+    });
   });
 }

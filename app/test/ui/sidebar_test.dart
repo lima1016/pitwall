@@ -12,9 +12,12 @@ import 'package:pitwall_app/api/runtime.dart';
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/main.dart' show themeFor;
+import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/state/board_state.dart';
 import 'package:pitwall_app/state/project_dots.dart';
+import 'package:pitwall_app/state/sidebar_tree.dart';
+import 'package:pitwall_app/theme/project_color.dart';
 import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/add_project_dialog.dart';
 import 'package:pitwall_app/ui/folder_picker.dart';
@@ -102,13 +105,15 @@ Future<FakeController> pumpSidebar(
   void Function(String projectId)? onOpenPanels,
   Palette palette = Palette.dark,
   FakeController Function()? make,
+  SidebarTree? tree,
+  List<ProjectSummary> projectList = projects,
 }) async {
   tester.view.physicalSize = const Size(1200, 800);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final c = make?.call() ?? FakeController();
   addTearDown(c.dispose);
-  c.board.replace(projects, sessions);
+  c.board.replace(projectList, sessions);
   c.debugSet(status: ConnectionStatus.open);
   await tester.pumpWidget(
     MaterialApp(
@@ -119,7 +124,7 @@ Future<FakeController> pumpSidebar(
           builder: (context, _) => Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Sidebar(controller: c, onOpenPanels: onOpenPanels, now: () => fixedNow),
+              Sidebar(controller: c, onOpenPanels: onOpenPanels, now: () => fixedNow, tree: tree),
               const Expanded(child: SizedBox()),
             ],
           ),
@@ -160,6 +165,157 @@ Future<void> openMenu(WidgetTester tester, String id) async {
 }
 
 void main() {
+  // 2026-12-02 사이드바 개편 B안 (DESIGN.md 8.1 "사이드바 개편").
+  group('사이드바 B안', () {
+    testWidgets('인박스는 프로젝트 목록 아래', (tester) async {
+      await pumpSidebar(
+        tester,
+        sessions: [
+          session('w1', status: Status.needsPermission),
+          session('u1', project: null, status: Status.idle),
+        ],
+      );
+      final inbox = tester.getTopLeft(find.byKey(const ValueKey('inbox-count')));
+      expect(inbox.dy, greaterThan(tester.getTopLeft(row('p2')).dy));
+      expect(inbox.dy, greaterThan(tester.getTopLeft(row('unclassified')).dy));
+    });
+
+    testWidgets('프로젝트 줄마다 색 아이콘(첫 글자)', (tester) async {
+      await pumpSidebar(tester);
+      for (final pr in projects) {
+        final avatar = find.byKey(ValueKey('avatar-${pr.id}'));
+        expect(avatar, findsOneWidget);
+        expect(find.descendant(of: avatar, matching: find.text(projectInitial(pr.name))), findsOneWidget);
+      }
+    });
+
+    testWidgets('대기가 있으면 대기 수 배지, 없으면 배지 없음', (tester) async {
+      await pumpSidebar(
+        tester,
+        sessions: [
+          session('w1', status: Status.needsPermission),
+          session('w2', status: Status.needsInput),
+          session('x1', project: 'p2', status: Status.working),
+        ],
+      );
+      expect(find.descendant(of: find.byKey(const ValueKey('waiting-p1')), matching: find.text('2')), findsOneWidget);
+      expect(find.byKey(const ValueKey('dot-p1-needsInput')), findsNothing);
+      expect(find.byKey(const ValueKey('waiting-p2')), findsNothing);
+      expect(find.byKey(const ValueKey('dot-p2-working')), findsOneWidget);
+    });
+
+    testWidgets('대기 배지는 종류별 개수를 접근성 라벨로 읽힌다', (tester) async {
+      await pumpSidebar(
+        tester,
+        sessions: [
+          session('w1', status: Status.needsPermission),
+          session('w2', status: Status.needsInput),
+          session('w3', status: Status.needsInput),
+        ],
+      );
+      final label = tester.widget<Semantics>(find.byKey(const ValueKey('waiting-p1'))).properties.label!;
+      expect(label, contains('${ko.status(Status.needsPermission)}: 1'));
+      expect(label, contains('${ko.status(Status.needsInput)}: 2'));
+    });
+
+    testWidgets('첫 프로젝트를 뺀 프로젝트 위에 구분선', (tester) async {
+      await pumpSidebar(tester);
+      expect(find.byKey(const ValueKey('project-divider-p1')), findsNothing);
+      final divider = find.byKey(const ValueKey('project-divider-p2'));
+      expect(divider, findsOneWidget);
+      expect(tester.getTopLeft(divider).dy, lessThan(tester.getTopLeft(row('p2')).dy));
+    });
+
+    testWidgets('저장된 순서대로 그린다', (tester) async {
+      final tree = SidebarTree(SettingsStore(null));
+      addTearDown(tree.dispose);
+      tree.moveProject(['p1', 'p2'], 'p2', 0);
+      await pumpSidebar(tester, tree: tree);
+      expect(tester.getTopLeft(row('p2')).dy, lessThan(tester.getTopLeft(row('p1')).dy));
+      expect(find.byKey(const ValueKey('project-divider-p2')), findsNothing);
+      expect(find.byKey(const ValueKey('project-divider-p1')), findsOneWidget);
+    });
+
+    double y(WidgetTester tester, String id) => tester.getTopLeft(row(id)).dy;
+
+    testWidgets('[⋯] 위로/아래로 이동: 끝에서는 그 항목이 없고, 누르면 순서가 바뀌어 저장된다', (tester) async {
+      final tree = SidebarTree(SettingsStore(null));
+      addTearDown(tree.dispose);
+      await pumpSidebar(tester, tree: tree);
+      await openMenu(tester, 'p1');
+      expect(find.text(ko.projectsMoveUp), findsNothing);
+      expect(find.text(ko.projectsMoveDown), findsOneWidget);
+      await tester.tap(find.text(ko.projectsMoveDown));
+      await tester.pumpAndSettle();
+      expect(y(tester, 'p2'), lessThan(y(tester, 'p1')));
+      expect(tree.ordered(['p1', 'p2'], (s) => s), ['p2', 'p1']);
+
+      await openMenu(tester, 'p1');
+      expect(find.text(ko.projectsMoveDown), findsNothing);
+      await tester.tap(find.text(ko.projectsMoveUp));
+      await tester.pumpAndSettle();
+      expect(y(tester, 'p1'), lessThan(y(tester, 'p2')));
+    });
+
+    testWidgets('프로젝트가 하나면 이동 항목이 없다', (tester) async {
+      await pumpSidebar(tester, projectList: [projects.first]);
+      await openMenu(tester, 'p1');
+      expect(find.text(ko.projectsMoveUp), findsNothing);
+      expect(find.text(ko.projectsMoveDown), findsNothing);
+    });
+
+    testWidgets('목록이 화면보다 길면 아래 가장자리로 끌 때 사이드바가 스크롤되어 끝까지 옮길 수 있다', (tester) async {
+      final many = [
+        for (var i = 0; i < 30; i++)
+          ProjectSummary(id: 'q$i', name: 'proj$i', path: 'C:/git/proj$i', sessionCount: 0, waitingCount: 0),
+      ];
+      final tree = SidebarTree(SettingsStore(null));
+      addTearDown(tree.dispose);
+      await pumpSidebar(tester, tree: tree, projectList: many);
+      tester.view.physicalSize = const Size(1200, 500);
+      await tester.pumpAndSettle();
+      await hover(tester, row('q0'));
+      final handle = find.byKey(const ValueKey('drag-q0'));
+      final drag = await tester.startGesture(tester.getCenter(handle));
+      await tester.pump(const Duration(milliseconds: 50));
+      final bottom = tester.getBottomLeft(find.byType(Sidebar)).dy - 40;
+      final dy = bottom - tester.getCenter(handle).dy;
+      for (var i = 0; i < 10; i++) {
+        await drag.moveBy(Offset(0, dy / 10));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      for (var i = 0; i < 120; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      await drag.up();
+      await tester.pumpAndSettle();
+      final order = tree.ordered([for (final p in many) p.id], (s) => s);
+      expect(order.indexOf('q0'), greaterThan(20));
+    });
+
+    testWidgets('마우스를 올리면 끌기 손잡이가 보이고, 끌면 순서가 바뀌어 저장된다', (tester) async {
+      final tree = SidebarTree(SettingsStore(null));
+      addTearDown(tree.dispose);
+      await pumpSidebar(tester, tree: tree);
+      final handle = find.byKey(const ValueKey('drag-p1'));
+      expect(handle, findsOneWidget);
+      expect(opacityOf(tester, 'p1'), 0);
+      await hover(tester, row('p1'));
+      expect(opacityOf(tester, 'p1'), 1);
+      expect(find.byTooltip(ko.projectsDragHandle('app')), findsOneWidget);
+      final drag = await tester.startGesture(tester.getCenter(handle));
+      await tester.pump(const Duration(milliseconds: 50));
+      for (var i = 0; i < 10; i++) {
+        await drag.moveBy(const Offset(0, 10));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(y(tester, 'p2'), lessThan(y(tester, 'p1')));
+      expect(tree.ordered(['p1', 'p2'], (s) => s), ['p2', 'p1']);
+    });
+  });
+
   group('사이드바 목록', () {
     // M6.0: "프로젝트" 섹션 제목 옆 [+] 아이콘 (DESIGN.md 8.1 "M6.0 UI 개편").
     testWidgets('[프로젝트 추가]는 "전체 세션" 위', (tester) async {
@@ -182,7 +338,9 @@ void main() {
       ];
       await pumpSidebar(tester, sessions: list);
       expect(find.byKey(const ValueKey('dot-p1-working')), findsOneWidget);
-      expect(find.byKey(const ValueKey('dot-p1-needsPermission')), findsOneWidget);
+      // 2026-12-02 B안: 대기는 점 대신 대기 수 배지.
+      expect(find.byKey(const ValueKey('dot-p1-needsPermission')), findsNothing);
+      expect(find.descendant(of: find.byKey(const ValueKey('waiting-p1')), matching: find.text('1')), findsOneWidget);
       expect(find.byKey(const ValueKey('dot-p1-done')), findsOneWidget);
       expect(find.byKey(const ValueKey('dot-p1-failed')), findsOneWidget);
       expect(find.byKey(const ValueKey('dot-p1-idle')), findsNothing);
@@ -457,8 +615,9 @@ void main() {
       return c;
     }
 
-    EditableText field(WidgetTester tester, String key) =>
-        tester.widget<EditableText>(find.descendant(of: find.byKey(ValueKey(key)), matching: find.byType(EditableText)));
+    EditableText field(WidgetTester tester, String key) => tester.widget<EditableText>(
+      find.descendant(of: find.byKey(ValueKey(key)), matching: find.byType(EditableText)),
+    );
 
     testWidgets('그 프로젝트가 골라져 있고, 새 worktree 브랜치 기본값은 session-YYYYMMDD-HHMMSS(수정 가능)', (tester) async {
       final c = await openNew(tester);
@@ -471,7 +630,12 @@ void main() {
       await tester.tap(find.text(ko.newSubmit));
       await tester.pumpAndSettle();
       expect(c.created, [
-        const CreateSessionRequest(projectId: 'p2', location: LaunchLocation.newWorktree, branch: 'feat/login', prompt: '테스트 고쳐줘'),
+        const CreateSessionRequest(
+          projectId: 'p2',
+          location: LaunchLocation.newWorktree,
+          branch: 'feat/login',
+          prompt: '테스트 고쳐줘',
+        ),
       ]);
       expect(find.text(ko.newTitle), findsNothing, reason: '만들면 닫힌다');
     });
@@ -501,7 +665,11 @@ void main() {
       await tester.tap(find.text(ko.newSubmit));
       await tester.pumpAndSettle();
       expect(c.created, [
-        const CreateSessionRequest(projectId: 'p1', location: LaunchLocation.existingWorktree, worktree: 'C:/git/app-login'),
+        const CreateSessionRequest(
+          projectId: 'p1',
+          location: LaunchLocation.existingWorktree,
+          worktree: 'C:/git/app-login',
+        ),
       ]);
     });
 
