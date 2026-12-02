@@ -199,7 +199,7 @@ pub async fn bind_loopback(port: u16) -> std::io::Result<tokio::net::TcpListener
     }
 }
 
-/// Jira 작업 공간 라우트 (M6.5-J2). 쓰기·검색(POST)은 본문 64 KiB 상한.
+/// Jira 작업 공간 라우트 (M6.5-J2·J3). 쓰기·검색·팀 현황(POST·PUT)은 본문 64 KiB 상한.
 fn jira_workspace_routes() -> Router<AppState> {
     use jira_workspace as jw;
     let limit = || DefaultBodyLimit::max(jw::MAX_WRITE_BODY);
@@ -219,6 +219,17 @@ fn jira_workspace_routes() -> Router<AppState> {
         .route(
             "/api/jira/{site}/issues/{key}/comments",
             post(jw::add_comment).layer(limit()),
+        )
+        .route("/api/jira/{site}/boards", get(jw::boards))
+        .route("/api/jira/{site}/flagged-field", get(jw::flagged_field))
+        .route("/api/jira/{site}/team", post(jw::team).layer(limit()))
+        .route(
+            "/api/jira/{site}/issues/{key}/assignable",
+            get(jw::assignable),
+        )
+        .route(
+            "/api/jira/{site}/issues/{key}/assignee",
+            put(jw::assign).layer(limit()),
         )
 }
 
