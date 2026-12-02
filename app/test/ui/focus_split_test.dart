@@ -10,7 +10,7 @@ import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_controller.dart';
-import 'package:pitwall_app/state/split_layout.dart' show SplitBranch;
+import 'package:pitwall_app/state/split_layout.dart' show DropEdge, SplitBranch;
 import 'package:pitwall_app/ui/board_view.dart' show TopBar;
 import 'package:pitwall_app/ui/focus_screen.dart';
 import 'package:pitwall_app/ui/terminal_pane.dart';
@@ -301,14 +301,18 @@ void main() {
       expect(inputs(sent, 'tagc3333'), isEmpty);
     });
 
-    testWidgets('비활성 칸은 살짝 흐리다(0.95), 활성 칸은 그대로', (tester) async {
+    testWidgets('비활성 칸은 바탕색을 5% 덧칠해 살짝 흐리다(합성 레이어 없이), 활성 칸은 그대로', (tester) async {
       await pumpApp(tester, sessions: [session('obsa1111'), session('obsb2222')]);
       await open(tester, 'obsa1111');
       await moveToSplit(tester, 'obsb2222', ko.splitRight);
-      double opacityOf(int i) =>
-          tester.widget<Opacity>(find.descendant(of: panes.at(i), matching: find.byKey(const ValueKey('pane-dim')))).opacity;
-      expect(opacityOf(0), 0.95);
-      expect(opacityOf(1), 1.0);
+      Color? dimOf(int i) =>
+          (tester.widget<DecoratedBox>(find.descendant(of: panes.at(i), matching: find.byKey(const ValueKey('pane-dim')))).decoration
+                  as BoxDecoration)
+              .color;
+      expect(dimOf(0)!.a, closeTo(0.05, 0.001));
+      expect(dimOf(1), isNull);
+      final body = find.descendant(of: panes.first, matching: find.byKey(const ValueKey('pane-body')));
+      expect(find.ancestor(of: body, matching: find.byType(Opacity)), findsNothing);
     });
 
     testWidgets('메뉴의 [작업 위치 경로 복사]: 그 탭 세션의 작업 폴더를 클립보드에', (tester) async {
@@ -337,6 +341,36 @@ void main() {
       await tester.pump();
       expect(tester.getSize(panes.first).width, closeTo(240, 2));
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('위아래 경계선 드래그: 칸은 탭 줄 + 최소 높이 아래로 줄지 않는다', (tester) async {
+      await pumpApp(tester, sessions: [session('obsa1111'), session('obsb2222')]);
+      await open(tester, 'obsa1111');
+      await moveToSplit(tester, 'obsb2222', ko.splitDown);
+      await tester.drag(find.byType(SplitDivider), const Offset(0, -3000));
+      await tester.pump();
+      expect(tester.getSize(panes.first).height, closeTo(paneMinHeight + 41, 2));
+      await tester.drag(find.byType(SplitDivider), const Offset(0, 3000));
+      await tester.pump();
+      expect(tester.getSize(panes.last).height, closeTo(paneMinHeight + 41, 2));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('칸 많은 배치를 아주 작은 창에서 열어도 오류가 없다', (tester) async {
+      final keys = ['obsa1111', 'obsb2222', 'obsc3333', 'obsd4444', 'obse5555', 'obsf6666'];
+      final c = await pumpApp(tester, size: const Size(2600, 1600), sessions: [for (final k in keys) session(k)]);
+      await open(tester, 'obsa1111');
+      for (final (i, k) in keys.skip(1).indexed) {
+        c.dropTab(c.split!.activeId, c.board.byKey(k)!, i.isEven ? DropEdge.right : DropEdge.bottom);
+        await tester.pump();
+      }
+      expect(panes, findsNWidgets(6));
+      // 칸 6개 최소(가로 3칸 × 세로 3칸 정도)보다 작은 창. 앱 전체가 깨지지 않는 크기 안에서 본다.
+      for (final size in [const Size(900, 560), const Size(640, 400)]) {
+        tester.view.physicalSize = size;
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: '$size');
+      }
     });
 
     testWidgets('경계선에 마우스를 올려도 오류가 없다', (tester) async {
