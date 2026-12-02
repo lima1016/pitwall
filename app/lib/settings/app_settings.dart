@@ -2,9 +2,16 @@
 // 필드: `theme`(앱이 읽고 쓴다), `server_exe`(사용자가 직접 넣고 앱은 읽기만 한다),
 // `sidebar_expanded`(사이드바 트리에서 펼친 프로젝트 id 배열, 앱이 읽고 쓴다),
 // `sidebar_collapsed`(bool, 기본 false, 사이드바 전체 접기, 앱이 읽고 쓴다, DESIGN.md 8.1 "사이드바 접기"),
+// `project_order`(사이드바 프로젝트 순서, 앱이 읽고 쓴다, DESIGN.md 8.1 "사이드바 개편"),
+// `pet`(펫 설정 객체, pet_settings.dart가 읽고 쓴다, DESIGN.md 8.1 "펫 (앱)"),
 // `language`("system" | "ko" | "en", 앱이 읽고 쓴다, DESIGN.md 8.1 "언어"),
 // `update_check`(bool, 기본 true, 앱이 읽고 쓴다, DESIGN.md M6.6),
-// `notifications`(`needs_permission`/`needs_input`/`done` → bool, 사용자가 설정 창에서 바꾼 값만, DESIGN.md 8.1 "알림 (앱)").
+// `jira_views`(`[{ site_id, name, jql }]`, 최대 30, 앱이 읽고 쓴다, DESIGN.md M6.5-J2),
+// `jira_team_boards`(`{ site_id: [board id] }`, 사이트마다 최대 5, 앱이 읽고 쓴다, M6.5-J3),
+// `jira_stalled_statuses`(`{ site_id: [status id] }`, 앱이 읽고 쓴다, M6.5-J3),
+// `notifications`(`needs_permission`/`needs_input`/`done` → bool, 사용자가 설정 창에서 바꾼 값만, DESIGN.md 8.1 "알림 (앱)"),
+// `split_layouts`(프로젝트 id(미분류 "_") → 크게 보기 분할 배치 `{tree, panes, active_pane}`, 세션 key와 칸 구조만,
+// 앱이 읽고 쓴다, DESIGN.md 8.1 "분할 화면").
 // 토큰·포트 같은 값은 절대 넣지 않는다 (runtime.json과 별개). 저장할 때 모르는 필드는 그대로 둔다.
 
 import 'dart:convert';
@@ -15,6 +22,10 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart' show ThemeMode;
 
 import '../i18n/strings.dart';
+import '../state/jira_query.dart';
+import '../state/jira_team.dart';
+import '../state/jira_workspace.dart';
+import '../state/split_layout.dart';
 
 enum ThemeChoice {
   light('light', ThemeMode.light),
@@ -65,7 +76,7 @@ File? settingsFile(Map<String, String> env) {
   return File('$appData${sep}pitwall${sep}app_settings.json');
 }
 
-class SettingsStore {
+class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore {
   SettingsStore(this.file);
 
   /// 이 프로세스 환경의 기본 위치.
@@ -121,6 +132,22 @@ class SettingsStore {
   /// `sidebar_expanded`만 바꾼다(정렬해서 저장). 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
   Future<void> saveExpandedProjects(Iterable<String> ids) => _save('sidebar_expanded', [...ids]..sort());
 
+  /// 사이드바 프로젝트 순서 (`project_order`, DESIGN.md 8.1 "사이드바 개편"). 배열이 아니면 빈 순서.
+  /// 비어 있지 않은 문자열만, 중복은 첫 것만 읽는다.
+  List<String> loadProjectOrder() {
+    final v = _read()?['project_order'];
+    if (v is! List) return const [];
+    return [
+      ...{
+        for (final e in v)
+          if (e is String && e.isNotEmpty) e,
+      },
+    ];
+  }
+
+  /// `project_order`만 바꾼다(화면 순서 그대로, 정렬하지 않는다). 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
+  Future<void> saveProjectOrder(List<String> ids) => _save('project_order', [...ids]);
+
   /// 사이드바를 접어 두었는지 (`sidebar_collapsed`, DESIGN.md 8.1 "사이드바 접기"). `true`일 때만 접힘.
   bool loadSidebarCollapsed() => _read()?['sidebar_collapsed'] == true;
 
@@ -152,6 +179,62 @@ class SettingsStore {
   /// 알림 하나만 바꾼다. 다른 알림 값과 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
   Future<void> saveNotifyOverride(String key, bool on) =>
       _update('notifications', (json) => {..._notifyOverrides(json), key: on});
+
+  /// pitwall에 저장한 Jira 보기 (`jira_views`, DESIGN.md M6.5-J2). 깨진 항목은 버리고 30개까지.
+  @override
+  List<JiraSavedView> loadJiraViews() => JiraSavedView.parseList(_read()?['jira_views']);
+
+  /// `jira_views`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
+  @override
+  Future<void> saveJiraViews(List<JiraSavedView> views) =>
+      _save('jira_views', [for (final v in views.take(JiraSavedView.max)) v.toJson()]);
+
+  /// 팀 현황에 고른 보드 (`jira_team_boards`, M6.5-J3). 사이트마다 정수 id만, 중복 없이 5개까지.
+  @override
+  Map<String, List<int>> loadJiraTeamBoards() => _perSite<int>('jira_team_boards', maxTeamBoards);
+
+  /// `jira_team_boards`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
+  @override
+  Future<void> saveJiraTeamBoards(Map<String, List<int>> boards) => _save('jira_team_boards', {
+    for (final MapEntry(:key, :value) in boards.entries) key: value.take(maxTeamBoards).toList(),
+  });
+
+  /// "멈춤으로 볼 상태" (`jira_stalled_statuses`, M6.5-J3). 사이트마다 문자열 id만.
+  @override
+  Map<String, List<String>> loadJiraStalledStatuses() => _perSite<String>('jira_stalled_statuses', null);
+
+  /// `jira_stalled_statuses`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
+  @override
+  Future<void> saveJiraStalledStatuses(Map<String, List<String>> statuses) =>
+      _save('jira_stalled_statuses', {for (final MapEntry(:key, :value) in statuses.entries) key: value});
+
+  /// `{ site_id: [T] }`. 객체가 아니면 빈 값, 배열이 아닌 사이트와 [T]가 아닌 값은 버린다. 빈 사이트는 뺀다.
+  Map<String, List<T>> _perSite<T>(String key, int? max) {
+    final v = _read()?[key];
+    if (v is! Map) return {};
+    final out = <String, List<T>>{};
+    for (final MapEntry(key: site, value: list) in v.entries) {
+      if (site is! String || list is! List) continue;
+      final ids = <T>{
+        for (final e in list)
+          if (e is T) e,
+      }.take(max ?? list.length).toList();
+      if (ids.isNotEmpty) out[site] = ids;
+    }
+    return out;
+  }
+
+  /// 크게 보기 분할 배치 (`split_layouts`, DESIGN.md 8.1 "분할 화면"). 없거나 깨졌거나 객체가 아니면 빈 값.
+  /// 각 값의 모양은 [SplitLayout.fromJson]이 본다.
+  @override
+  Map<String, Object?> loadSplitLayouts() {
+    final v = _read()?['split_layouts'];
+    return v is Map ? {for (final e in v.entries) '${e.key}': e.value} : {};
+  }
+
+  /// `split_layouts`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
+  @override
+  Future<void> saveSplitLayouts(Map<String, Object?> byProject) => _save('split_layouts', byProject);
 
   /// 저장은 한 번에 하나씩 차례로 한다 (같은 임시 파일을 두 저장이 동시에 쓰지 않게, 앞 저장의 값을 지우지 않게).
   Future<void> _queue = Future.value();

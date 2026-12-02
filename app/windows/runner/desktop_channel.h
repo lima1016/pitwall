@@ -5,6 +5,8 @@
 #include <flutter/encodable_value.h>
 #include <flutter/method_channel.h>
 #include <windows.h>
+#include <shellapi.h>
+#include <commctrl.h>
 
 #include <cstdint>
 #include <memory>
@@ -14,14 +16,16 @@
 // 앱 창과 Windows 알림 (docs/DESIGN.md 8.1 "알림 (앱)"). 메서드 채널 "pitwall/desktop".
 // 앱 -> 런너: setTitle {title}, isForeground -> bool, flash, bringToFront,
 //             notify {key?, title, body} -> bool,
-//             processImageName {pid} -> string? (실행 파일 이름, DESIGN.md 7.2)
+//             processImageName {pid} -> string? (실행 파일 이름, DESIGN.md 7.2),
+//             processMemory {pid} -> int? (working set 바이트, DESIGN.md M6.9)
 // 런너 -> 앱: notificationClicked {key?}
 // 알림은 트레이 아이콘 풍선(Shell_NotifyIconW NIF_INFO)이다. Windows 10/11에서는 토스트로 보인다.
 // 알림 패키지(플러그인)를 쓰지 않는 이유는 DESIGN.md 13장.
 //
 // 커스텀 제목 표시줄 (DESIGN.md 8.1 "M6.0 UI 개편" 창 = 상단 바). 같은 방식의 채널 "pitwall/window".
 // 앱 -> 런너: drag, resizeTop, minimize, toggleMaximize, close, isMaximized -> bool
-// 런너 -> 앱: maximizedChanged {maximized}
+// 런너 -> 앱: maximizedChanged {maximized},
+//             filesDropped {paths, x, y} (파일 끌어다 놓기, DESIGN.md M6.6. x·y는 클라이언트 물리 픽셀)
 // WM_NCCALCSIZE에서 위쪽 캡션만 없애고 왼·오른·아래 테두리는 기본 계산에 맡긴다
 // (크기 조절 테두리, 그림자, 스냅·최대화 애니메이션이 그대로 남는다).
 class DesktopChannel {
@@ -35,6 +39,10 @@ class DesktopChannel {
   // 기본 제목 표시줄을 없애도록 창 테두리를 다시 계산시킨다.
   // FlutterWindow가 이 객체를 desktop_에 넣은 뒤에 불러야 한다.
   void ApplyFrame();
+
+  // 파일 끌어다 놓기를 Flutter 화면 자식 창에서도 받는다 (DESIGN.md M6.6). 마우스 아래 자식 창이
+  // 파일을 받지 않으면 Windows는 부모로 올려 보내지 않고 금지 커서를 보인다.
+  void AcceptDropsOn(HWND child);
 
   // 최상위 창 메시지를 먼저 본다. 처리했으면 true.
   bool HandleMessage(UINT message, WPARAM wparam, LPARAM lparam);
@@ -65,10 +73,18 @@ class DesktopChannel {
   void StartSystemDrag(WPARAM hit);
   // 최대화 상태가 바뀌었으면 앱에 알린다.
   void NotifyMaximized();
+  // WM_DROPFILES: 경로들과 놓은 자리를 앱에 넘기고 drop을 놓아 준다.
+  void SendDroppedFiles(HDROP drop);
+  // 자식 창 서브클래스: WM_DROPFILES만 받고 나머지는 엔진 창 프로시저로.
+  static LRESULT CALLBACK ChildDropProc(HWND hwnd, UINT message, WPARAM wparam,
+                                        LPARAM lparam, UINT_PTR id,
+                                        DWORD_PTR self);
   // 최대화 때 화면 밖으로 나가는 테두리 두께 (위쪽을 이만큼 띄운다).
   int MaximizedInset() const;
 
   HWND window_;
+  // 파일 놓기를 받는 Flutter 화면 자식 창 (서브클래스를 건 창). 없으면 nullptr.
+  HWND drop_child_ = nullptr;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> window_channel_;
   bool maximized_ = false;

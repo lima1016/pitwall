@@ -40,6 +40,36 @@ void main() {
       expect((backups.totalBytes, backups.removableFiles, backups.protectedFiles), (0, 0, 0));
     });
 
+    test('기간별 셈(by_days)을 읽고, 다른 기간으로 바꾼 결과를 서버 없이 만든다', () {
+      final scan = DiskScan.parse({
+        'days': 1,
+        'items': [
+          {
+            'id': 'temp',
+            'total_bytes': 900,
+            'total_files': 9,
+            'removable_bytes': 600,
+            'removable_files': 6,
+            'protected_files': 0,
+            'by_days': [
+              {'days': 1, 'removable_bytes': 600, 'removable_files': 6, 'protected_files': 0},
+              {'days': 3, 'removable_bytes': 300, 'removable_files': 3, 'protected_files': 1},
+              'garbage',
+            ],
+          },
+        ],
+      });
+      final t = scan.items.single;
+      expect(t.byDays.keys, [1, 3]);
+      final three = scan.forDays(3)!;
+      expect(three.days, 3);
+      final t3 = three.items.single;
+      expect((t3.removableBytes, t3.removableFiles, t3.protectedFiles), (300, 3, 1));
+      expect((t3.totalBytes, t3.totalFiles, t3.root), (900, 9, t.root));
+      // 그 기간 셈이 없는 항목이 있으면(옛 서버) 서버에 다시 물어야 한다.
+      expect(scan.forDays(5), isNull);
+    });
+
     test('id 이름은 서버 값과 오간다', () {
       for (final id in DiskItemId.values) {
         expect(DiskItemId.parse(id.wire), id);

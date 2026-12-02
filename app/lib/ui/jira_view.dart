@@ -1,5 +1,6 @@
-// Jira 화면 (DESIGN.md M6.5-J1). 상단 바 [◆ Jira]로 열고, 1단계는 알림 목록만.
-// 같은 목록을 크게 보기 오른쪽 패널 [Jira] 탭에도 좁게 쓴다. 목록이 보이면 모두 읽음.
+// Jira 화면 (DESIGN.md M6.5-J1·J2·J3). 사이드바 맨 위 화면 메뉴의 [Jira]로 연다. 왼쪽 메뉴(jira/jira_nav.dart)는
+// 앱 사이드바 자리에 들어가고(8.1 "사이드바" 화면 메뉴), 여기는 가운데(jira/jira_list.dart·jira_notices_pane.dart 등) |
+// 오른쪽(jira/jira_detail.dart) 두 칸이다. 상태는 state/jira_screen.dart.
 
 import 'dart:io';
 
@@ -8,7 +9,18 @@ import 'package:material_ui/material_ui.dart';
 import '../api/jira_types.dart';
 import '../i18n/strings.dart';
 import '../state/jira_notices.dart';
+import '../state/jira_query.dart' show andJql, teamPersonCondition;
+import '../state/jira_screen.dart';
+import '../state/jira_workspace.dart';
 import '../theme/tokens.dart';
+import 'jira/jira_common.dart';
+import 'jira/jira_detail.dart';
+import 'jira/jira_list.dart';
+import 'jira/jira_my_work.dart';
+import 'jira/jira_nav.dart';
+import 'jira/jira_notices_pane.dart';
+import 'jira/jira_session_chip.dart';
+import 'jira/jira_team.dart';
 
 /// Jira 브랜드 파랑 (아이콘·키 글자).
 const jiraBlue = Color(0xFF2684FF);
@@ -23,9 +35,177 @@ Future<void> _systemOpen(String url) async {
   await Process.start('rundll32', ['url.dll,FileProtocolHandler', u.toString()], mode: ProcessStartMode.detached);
 }
 
-/// 가운데 Jira 화면.
+/// Jira 화면 상태([JiraScreen])를 Jira 화면이 열려 있는 동안만 둔다 (spec §5.9: 열 때 만들고 닫을 때 버린다).
+/// [create]가 있으면 만들고(이미 있으면 그대로), null이 되면 버린다. 사이드바(Jira 메뉴)와 가운데([JiraView])가
+/// [builder]로 같은 상태를 받는다. 위젯 구조는 열고 닫아도 같아서 사이드바·가운데 상태는 남는다.
+class JiraScreenScope extends StatefulWidget {
+  const JiraScreenScope({super.key, required this.create, required this.builder});
+  final JiraScreen Function()? create;
+  final Widget Function(BuildContext context, JiraScreen? screen) builder;
+
+  @override
+  State<JiraScreenScope> createState() => _JiraScreenScopeState();
+}
+
+class _JiraScreenScopeState extends State<JiraScreenScope> {
+  JiraScreen? _screen;
+
+  @override
+  void initState() {
+    super.initState();
+    _screen = widget.create?.call();
+  }
+
+  @override
+  void didUpdateWidget(JiraScreenScope old) {
+    super.didUpdateWidget(old);
+    final create = widget.create;
+    if (create == null) {
+      final gone = _screen;
+      _screen = null;
+      // 이번 프레임에 Jira 화면 위젯들이 듣기를 멈춘 뒤 버린다.
+      if (gone != null) WidgetsBinding.instance.addPostFrameCallback((_) => gone.dispose());
+    } else {
+      _screen ??= create();
+    }
+  }
+
+  @override
+  void dispose() {
+    _screen?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _screen);
+}
+
+/// 사이드바 자리의 Jira 메뉴 (spec jira-easy §2.6 "사이드바 하나"). [header]는 맨 위 화면 메뉴.
+/// 사이트를 아직 모르면 [header]만.
+class JiraScreenNav extends StatelessWidget {
+  const JiraScreenNav({super.key, required this.screen, this.header = const []});
+  final JiraScreen screen;
+  final List<Widget> header;
+
+  @override
+  Widget build(BuildContext context) {
+    final ws = screen.ws;
+    if (ws == null) return ListView(padding: JiraNavPane.padding, children: header);
+    return ListenableBuilder(
+      listenable: Listenable.merge([screen, ws]),
+      builder: (context, _) {
+        if (ws.site == null) return ListView(padding: JiraNavPane.padding, children: header);
+        final team = screen.team;
+        return JiraNavPane(
+          ws: ws,
+          notices: screen.jira,
+          header: header,
+          team: team,
+          onTeam: screen.openTeam,
+          onPickBoards: team == null ? null : () => showTeamBoardPicker(context, team),
+        );
+      },
+    );
+  }
+}
+
+/// 가운데 Jira 화면 (M6.5-J2 작업 공간, J3 사이드바 하나): 가운데(목록·내 할 일·팀 현황·알림) | 오른쪽(상세).
+/// 왼쪽 메뉴는 사이드바 자리에 있다([JiraScreenNav]). 상태는 [screen]이 가진다. 서버에 붙어 있지 않으면 알림 목록만.
 class JiraView extends StatelessWidget {
-  const JiraView({super.key, required this.jira});
+  const JiraView({super.key, required this.screen, this.sessions, this.onStartWorktree, this.onOpenAccounts});
+  final JiraScreen screen;
+
+  /// pitwall 세션 목록 (세션 칩, J3). 없으면 칩을 그리지 않는다.
+  final JiraSessionSource? sessions;
+  final void Function(JiraIssueDetail detail)? onStartWorktree;
+  final VoidCallback? onOpenAccounts;
+
+  @override
+  Widget build(BuildContext context) {
+    final ws = screen.ws;
+    if (ws == null) return _NoticesOnly(jira: screen.jira);
+    final p = context.pal;
+    final onStart = onStartWorktree;
+    return ListenableBuilder(
+      listenable: Listenable.merge([screen, ws]),
+      builder: (context, _) {
+        if (ws.site == null) {
+          return Container(
+            color: p.bg,
+            alignment: Alignment.center,
+            child: ws.loadingSites
+                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                : Text(L.jiraNoSite, style: F.text(size: 13, color: p.muted)),
+          );
+        }
+        final myWork = screen.myWork, team = screen.team, person = screen.person;
+        final view = LayoutBuilder(
+          builder: (context, box) {
+            final narrow = box.maxWidth < 1000;
+            return Container(
+              color: p.bg,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    child: switch (ws.nav) {
+                      JiraNavNotices() => JiraNoticesPane(jira: screen.jira, ws: ws),
+                      JiraNavMyWork() when myWork != null => JiraMyWorkPane(
+                        ws: ws,
+                        mw: myWork,
+                        onRefresh: screen.refreshMyWork,
+                        onOpenTable: screen.openList,
+                        onStart: onStart == null ? null : (key) => screen.start(key, onStart),
+                      ),
+                      JiraNavTeam() when team != null => JiraTeamPane(
+                        team: team,
+                        selectedPerson: person?.user.id,
+                        onRefresh: screen.refreshTeam,
+                        onPerson: screen.showPerson,
+                        onIssue: screen.openIssue,
+                        onTile: team.team?.scope.jql.isNotEmpty ?? false ? screen.openTile : null,
+                      ),
+                      _ => JiraListPane(
+                        ws: ws,
+                        newChanges: screen.newChanges,
+                        onOpenAccounts: onOpenAccounts,
+                        onBack: screen.canGoBack ? screen.goBack : null,
+                      ),
+                    },
+                  ),
+                  // 오른쪽 칸은 볼 것이 있을 때만: 고른 이슈(닫기로 닫힌다) 또는 팀 현황의 팀원 요약.
+                  if (ws.selectedKey != null || (person != null && team?.team != null && ws.nav is JiraNavTeam))
+                    SizedBox(
+                      width: narrow ? 290 : 340,
+                      child: switch ((person, team?.team)) {
+                        (final x?, final t?) when ws.nav is JiraNavTeam => JiraPersonPane(
+                          key: ValueKey('jira-person-${x.user.id}'),
+                          person: x,
+                          team: t,
+                          onIssue: screen.openIssue,
+                          onClose: () => screen.showPerson(null),
+                          onList: t.scope.jql.isEmpty || x.user.id.isEmpty
+                              ? null
+                              : () => screen.openList(x.user.name, andJql(t.scope.jql, teamPersonCondition(x.user.id))),
+                        ),
+                        _ => JiraDetailPane(ws: ws, onStartWorktree: onStartWorktree),
+                      },
+                    ),
+                ],
+              ),
+            );
+          },
+        );
+        final src = sessions;
+        return src == null ? view : JiraSessionScope(source: src, child: view);
+      },
+    );
+  }
+}
+
+/// 서버에 붙어 있지 않을 때: 알림 목록만.
+class _NoticesOnly extends StatelessWidget {
+  const _NoticesOnly({required this.jira});
   final JiraNotices jira;
 
   @override
@@ -39,7 +219,7 @@ class JiraView extends StatelessWidget {
         children: [
           Row(
             children: [
-              const Icon(Icons.diamond, size: 16, color: jiraBlue),
+              const JiraMark(size: 16),
               const SizedBox(width: S.s2),
               Text(L.jiraNotices, style: F.text(size: 15, weight: 590, color: p.fg)),
               const Spacer(),
@@ -83,8 +263,9 @@ class _SiteStatus extends StatelessWidget {
   );
 }
 
-/// 알림 목록. 화면에 그려지면(안 읽은 게 있으면) 모두 읽음 처리한다.
-class JiraNoticeList extends StatefulWidget {
+/// 좁은 알림 목록 (서버에 붙지 않았을 때의 Jira 화면). 보이기만 해서는 읽음이 아니다 (M6.5-J2).
+/// 줄을 누르면 그 알림만 읽음으로 하고 브라우저로 연다.
+class JiraNoticeList extends StatelessWidget {
   const JiraNoticeList({super.key, required this.jira, this.dense = false});
   final JiraNotices jira;
 
@@ -92,62 +273,38 @@ class JiraNoticeList extends StatefulWidget {
   final bool dense;
 
   @override
-  State<JiraNoticeList> createState() => _JiraNoticeListState();
-}
-
-class _JiraNoticeListState extends State<JiraNoticeList> {
-  /// 이번에 보이기 시작할 때 안 읽음이던 키 (읽음 처리 뒤에도 파란 줄을 잠깐 남긴다).
-  Set<String> _fresh = {};
-
-  @override
-  void initState() {
-    super.initState();
-    widget.jira.addListener(_onChange);
-    _markSoon();
-  }
-
-  @override
-  void dispose() {
-    widget.jira.removeListener(_onChange);
-    super.dispose();
-  }
-
-  void _onChange() {
-    if (!mounted) return;
-    setState(() {});
-    _markSoon();
-  }
-
-  void _markSoon() {
-    final j = widget.jira;
-    if (j.unread == 0) return;
-    _fresh = {..._fresh, ...j.notices.take(j.unread).map((n) => n.key)};
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) widget.jira.markRead();
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.pal;
-    final list = widget.jira.notices;
-    if (list.isEmpty) {
-      return Center(
-        child: Text(L.jiraNoNotices, style: F.text(size: 13, color: p.muted)),
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: jira,
+    builder: (context, _) {
+      final p = context.pal;
+      final list = jira.notices;
+      if (list.isEmpty) {
+        return Center(
+          child: Text(L.jiraNoNotices, style: F.text(size: 13, color: p.muted)),
+        );
+      }
+      return ListView.builder(
+        itemCount: list.length,
+        itemBuilder: (context, i) => _NoticeRow(
+          notice: list[i],
+          fresh: jira.isUnread(list[i]),
+          dense: dense,
+          onTap: () {
+            jira.markOne(list[i].key);
+            openInBrowser(list[i].url);
+          },
+        ),
       );
-    }
-    return ListView.builder(
-      itemCount: list.length,
-      itemBuilder: (context, i) => _NoticeRow(notice: list[i], fresh: _fresh.contains(list[i].key), dense: widget.dense),
-    );
-  }
+    },
+  );
 }
 
 class _NoticeRow extends StatelessWidget {
-  const _NoticeRow({required this.notice, required this.fresh, required this.dense});
+  const _NoticeRow({required this.notice, required this.fresh, required this.dense, required this.onTap});
   final JiraNotice notice;
   final bool fresh;
   final bool dense;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -164,7 +321,7 @@ class _NoticeRow extends StatelessWidget {
         child: InkWell(
           key: ValueKey('jira-notice-${notice.key}'),
           borderRadius: BorderRadius.circular(8),
-          onTap: () => openInBrowser(notice.url),
+          onTap: onTap,
           child: Container(
             padding: EdgeInsets.all(dense ? 8 : 10),
             decoration: BoxDecoration(

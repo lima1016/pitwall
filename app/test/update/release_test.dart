@@ -153,14 +153,18 @@ void main() {
 
   test('교체 도우미 실행: PowerShell·cmd 없이 apply.exe update-apply', () {
     final sep = Platform.pathSeparator;
-    final l = updateLaunch(r'C:\Programs\pitwall', ReleaseVersion.parse('0.3.0'));
+    final l = updateLaunch(r'C:\Programs\pitwall', ReleaseVersion.parse('0.3.0'), lang: 'en');
     expect(
       l.exe,
       r'C:\Programs\pitwall.update'
       '${sep}apply.exe',
     );
-    expect(l.args, ['update-apply', '--target', r'C:\Programs\pitwall', '--version', '0.3.0']);
+    expect(l.args, ['update-apply', '--target', r'C:\Programs\pitwall', '--version', '0.3.0', '--lang', 'en']);
     expect(l.workingDirectory, r'C:\Programs\pitwall.update');
-    expect(updateLaunch(r'C:\Programs\pitwall', null).args, ['update-apply', '--target', r'C:\Programs\pitwall']);
+    // 진행 창 언어(M6.10). 기본은 한국어.
+    expect(
+      updateLaunch(r'C:\Programs\pitwall', null).args,
+      ['update-apply', '--target', r'C:\Programs\pitwall', '--lang', 'ko'],
+    );
   });
 }

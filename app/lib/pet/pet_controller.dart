@@ -1,11 +1,12 @@
 // 펫 상태 (DESIGN.md 8.1 "펫 (앱)"). 세션 목록을 보고 보일 상태·말풍선을 정하고, 설정과 가져온 펫을 관리한다.
-// 쓰기 동작(가져오기·이름 바꾸기·삭제)은 모두 사용자가 펫 창에서 누른 버튼에서만 부른다.
+// 쓰기 동작(가져오기·이름 바꾸기·삭제)은 모두 사용자가 펫 빠른 패널에서 누른 버튼에서만 부른다.
 // 세션에 대해 하는 일은 말풍선을 눌렀을 때 크게 보기를 여는 것(openSession)뿐이다.
 
 import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show rootBundle;
 
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
@@ -24,6 +25,23 @@ PetSlot slotFor(PetMood mood) => switch (mood) {
   PetMood.done => PetSlot.done,
 };
 
+/// 내장 펫 "피트"의 칸별 그림 (DESIGN.md 8.1 "펫" 그림). 쉼은 기본 그림을 쓴다.
+const builtinPetAssets = {
+  PetSlot.base: 'assets/pets/default.svg',
+  PetSlot.working: 'assets/pets/default-working.svg',
+  PetSlot.waiting: 'assets/pets/default-waiting.svg',
+  PetSlot.done: 'assets/pets/default-done.svg',
+};
+
+/// 내장 펫 칸 그림을 읽는다. 없으면 null.
+typedef BuiltinPetLoader = Future<String?> Function(PetSlot slot);
+
+/// 앱 번들에서 내장 펫 그림을 읽는다.
+Future<String?> loadBuiltinPetAsset(PetSlot slot) async {
+  final path = builtinPetAssets[slot];
+  return path == null ? null : rootBundle.loadString(path);
+}
+
 class PetController extends ChangeNotifier {
   PetController({
     required this.board,
@@ -31,6 +49,7 @@ class PetController extends ChangeNotifier {
     PetLibrary? library,
     PickSvgFile? pickFile,
     DateTime Function()? now,
+    this.builtin,
   }) : _store = store,
        library = library ?? (store.petsRoot == null ? null : PetLibrary(store.petsRoot!)),
        _pick = pickFile ?? pickSvgFileWin32,
@@ -45,6 +64,7 @@ class PetController extends ChangeNotifier {
   late final Future<void> ready;
 
   /// 마지막으로 시작한 그림 불러오기(켜기·고르기·가져오기)가 끝나면 끝난다.
+  @visibleForTesting
   Future<void> get loaded => _loaded;
   late Future<void> _loaded;
 
@@ -73,6 +93,9 @@ class PetController extends ChangeNotifier {
 
   Timer? _doneTimer;
 
+  /// 고른 가져온 펫이 없을 때 내장 펫 칸 그림을 읽는다. null이면 한 장짜리 내장 펫(`builtinPetPicture`).
+  final BuiltinPetLoader? builtin;
+
   /// 고른 펫의 칸별 그림(검사·정리된 SVG와, CSS 애니메이션이 있으면 미리 나눈 층). 비었으면 내장 펫.
   Map<PetSlot, PetArt> _arts = const {};
   int _loadGen = 0;
@@ -81,9 +104,10 @@ class PetController extends ChangeNotifier {
   PetArt? artFor(PetMood mood) => _arts[slotFor(mood)] ?? _arts[PetSlot.base];
 
   /// [artFor]의 SVG 글자.
+  @visibleForTesting
   String? svgFor(PetMood mood) => artFor(mood)?.svg;
 
-  /// 펫 창 미리보기용: 그 펫의 칸 SVG.
+  /// 펫 빠른 패널 미리보기용: 그 펫의 칸 SVG.
   Future<String?> preview(String id, PetSlot slot) async => library?.load(id, slot);
 
   String? _error;
@@ -195,13 +219,25 @@ class PetController extends ChangeNotifier {
         // 층 나누기·미리 파싱은 여기서 한 번만(별도 isolate). 그릴 때는 다시 파싱하지 않는다.
         if (text != null) next[slot] = await preparePetArt(text);
       }
+    } else if (_settings.enabled && entry == null && builtin != null) {
+      // 내장 펫 "피트"의 상태별 그림. 하나라도 못 읽으면 모두 버리고 한 장짜리 내장 펫으로 둔다.
+      try {
+        for (final slot in builtinPetAssets.keys) {
+          final text = await builtin!(slot);
+          if (gen != _loadGen || _disposed) return;
+          if (text == null) throw StateError('missing builtin pet $slot');
+          next[slot] = await preparePetArt(text);
+        }
+      } on Object {
+        next.clear();
+      }
     }
     if (gen != _loadGen || _disposed) return;
     _arts = next;
     _notify();
   }
 
-  // ---- 가져오기·관리 (펫 창의 버튼) ----
+  // ---- 가져오기·관리 (펫 빠른 패널의 버튼) ----
 
   Future<File?> _pickFile() async {
     try {

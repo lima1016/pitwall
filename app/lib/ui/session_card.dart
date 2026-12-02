@@ -14,13 +14,6 @@ import 'context_chip.dart';
 import 'live_session.dart';
 import 'permission_actions.dart';
 
-/// `current_activity`를 도구와 대상으로 나눈다("Bash: cargo test" → ("Bash", "cargo test")). 아니면 (null, 전체).
-(String?, String) splitActivity(String activity) {
-  final i = activity.indexOf(': ');
-  if (i <= 0 || i > 40) return (null, activity);
-  return (activity.substring(0, i), activity.substring(i + 2));
-}
-
 /// 마지막 지시(`last_prompt`)의 앞부분 한 줄 (DESIGN.md 8.1 "세션 구별", 2026-12-01). 같은 폴더 세션은 이름
 /// ("폴더 · id 8자")만으로 구별하기 어려워 카드 부제·탭에 쓴다. 공백을 한 칸으로 줄이고 [max]자를 넘으면 말줄임.
 /// 비었으면 null.
@@ -68,11 +61,12 @@ class SessionCard extends StatelessWidget {
     final s = session;
     final waiting = s.status.isWaiting;
     final pending = s.pending;
-    final showsActivity = !(pending is PermissionPending && s.status == Status.needsPermission) && pending is! InputPending;
 
     final children = <Widget>[
       Row(
         children: [
+          // 2026-12-02: 대기가 아니면 상태 글자 대신 제목 앞 상태 표시 (DESIGN.md 8.1 "카드는 상태 글자·활동 없이 컨텍스트만").
+          if (!waiting) ...[CardMark(s.status, key: ValueKey('card-mark-${s.key}')), const SizedBox(width: S.s2)],
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -92,9 +86,8 @@ class SessionCard extends StatelessWidget {
             ),
           ),
           const SizedBox(width: S.s2),
-          ContextChip(session: s, controller: live),
-          const SizedBox(width: S.s1 + 2),
-          Flexible(child: StatusPill(s.status)),
+          ContextChip(session: s, controller: live, barWidth: 48),
+          if (waiting) ...[const SizedBox(width: S.s1 + 2), Flexible(child: StatusPill(s.status))],
           if (s.status.isFinished) ...[
             const SizedBox(width: S.s1),
             PwIconButton(icon: Icons.close, tooltip: L.sessionDismiss, onPressed: dismissing ? null : onDismiss),
@@ -123,11 +116,11 @@ class SessionCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           for (var i = 0; i < children.length; i++) ...[if (i > 0) const SizedBox(height: 10), children[i]],
-          // 활동 줄·시간 줄은 자기 간격을 갖고 따로 다시 그린다.
+          // 시간 줄은 자기 간격을 갖고 따로 다시 그린다.
           LiveSession(
             session: s,
             controller: live,
-            builder: (context, s) => _CardTail(session: s, activity: showsActivity, now: now),
+            builder: (context, s) => _CardTail(session: s, now: now),
           ),
         ],
       ),
@@ -135,11 +128,10 @@ class SessionCard extends StatelessWidget {
   }
 }
 
-/// 카드 아래쪽: 현재 활동(대기 요청이 없을 때)과 시간 줄. 각 줄 위에 카드 줄 간격(10)을 둔다.
+/// 카드 아래쪽 시간 줄. 위에 카드 줄 간격(10)을 둔다.
 class _CardTail extends StatelessWidget {
-  const _CardTail({required this.session, required this.activity, required this.now});
+  const _CardTail({required this.session, required this.now});
   final Session session;
-  final bool activity;
   final DateTime? now;
 
   @override
@@ -151,21 +143,48 @@ class _CardTail extends StatelessWidget {
     final foot = s.status.isWaiting
         ? (updated == null ? null : L.ago(now.difference(updated)))
         : (started == null || s.status.isFinished ? null : L.elapsedFor(now.difference(started)));
-    final line = activity ? s.currentActivity : null;
-    if (line == null && foot == null) return const SizedBox.shrink();
+    if (foot == null) return const SizedBox.shrink();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (line != null) ...[const SizedBox(height: 10), ActivityLine(line)],
-        if (foot != null) ...[
-          const SizedBox(height: 10),
-          Container(
-            padding: const EdgeInsets.only(top: 10),
-            decoration: BoxDecoration(border: Border(top: BorderSide(color: p.line))),
-            child: Text(foot, style: F.text(size: 11.5, color: p.faint)),
-          ),
-        ],
+        const SizedBox(height: 10),
+        Container(
+          padding: const EdgeInsets.only(top: 10),
+          decoration: BoxDecoration(border: Border(top: BorderSide(color: p.line))),
+          child: Text(foot, style: F.text(size: 11.5, color: p.faint)),
+        ),
       ],
+    );
+  }
+}
+
+/// 제목 앞 상태 표시: 작업 중은 도는 고리, 완료는 체크, 그 밖은 상태 색 점. 이름은 툴팁과 접근성 이름으로.
+class CardMark extends StatelessWidget {
+  const CardMark(this.status, {super.key});
+  final Status status;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final Widget mark = switch (statusGroupOf(status)) {
+      StatusGroup.working => RunSpinner(color: p.run),
+      StatusGroup.done when status != Status.failed => Icon(Icons.check_rounded, size: 11, color: p.muted),
+      final g => Container(
+        width: 7,
+        height: 7,
+        decoration: BoxDecoration(
+          color: g == StatusGroup.ready ? p.ready : p.status(status),
+          shape: BoxShape.circle,
+        ),
+      ),
+    };
+    return Tooltip(
+      message: L.status(status),
+      waitDuration: const Duration(milliseconds: 500),
+      child: Semantics(
+        label: L.status(status),
+        child: SizedBox(width: 11, height: 11, child: Center(child: mark)),
+      ),
     );
   }
 }
@@ -227,9 +246,9 @@ class StatusPill extends StatelessWidget {
     final p = context.pal;
     final group = statusGroupOf(status);
     final (fg, bg) = switch (group) {
-      _ when status == Status.starting => (p.ready, p.readyBg),
       StatusGroup.waiting => (p.hot, p.hotBg),
       StatusGroup.working => (p.run, p.runBg),
+      StatusGroup.ready => (p.ready, p.readyBg),
       StatusGroup.done => (p.status(status), p.fillHover),
     };
     final Widget icon = switch (status) {
@@ -300,37 +319,6 @@ class SessionMeta extends StatelessWidget {
   }
 }
 
-/// 현재 활동: "도구: 대상"이면 도구는 흐린 mono, 대상은 보통 글자.
-class ActivityLine extends StatelessWidget {
-  const ActivityLine(this.activity, {super.key});
-  final String activity;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.pal;
-    final (tool, target) = splitActivity(activity);
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.baseline,
-      textBaseline: TextBaseline.alphabetic,
-      children: [
-        if (tool != null) ...[
-          Flexible(
-            flex: 0,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 120),
-              child: Text(tool, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.code(size: 12, color: p.faint)),
-            ),
-          ),
-          const SizedBox(width: 8),
-        ],
-        Expanded(
-          child: Text(target, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 12.5, color: p.fg2)),
-        ),
-      ],
-    );
-  }
-}
-
 /// 권한 요청 상자 (목업 `.ask`): 명령 코드 블록 + [허용] [거부…] 또는 어디서 답할지 안내.
 class _AskBox extends StatelessWidget {
   const _AskBox({required this.session, required this.pending, required this.answering, required this.onAnswer});
@@ -366,11 +354,10 @@ class _AskBox extends StatelessWidget {
   }
 }
 
-/// 명령 코드 블록 (`termBg`, mono). 카드에서는 한 줄 말줄임 + 넘치면 [전체 보기], 검사 패널에서는 줄바꿈.
+/// 명령 코드 블록 (`termBg`, mono). 한 줄 말줄임 + 넘치면 [전체 보기].
 class CommandBlock extends StatelessWidget {
-  const CommandBlock(this.text, {super.key, this.wrap = false});
+  const CommandBlock(this.text, {super.key});
   final String text;
-  final bool wrap;
 
   @override
   Widget build(BuildContext context) {
@@ -383,7 +370,7 @@ class CommandBlock extends StatelessWidget {
         borderRadius: BorderRadius.circular(R.sm),
         border: Border.all(color: p.line),
       ),
-      child: wrap ? Text(text, style: style) : ExpandableCode(text: text, style: style),
+      child: ExpandableCode(text: text, style: style),
     );
   }
 }
@@ -401,6 +388,8 @@ class SessionRow extends StatefulWidget {
     this.now,
     this.live,
     this.unseen = false,
+    this.onAdopt,
+    this.adopting = false,
   });
   final Session session;
   final String? projectName;
@@ -408,6 +397,10 @@ class SessionRow extends StatefulWidget {
   final bool dismissing;
   final VoidCallback onDismiss;
   final bool first;
+
+  /// 있으면 끝난 observed 세션 줄에 [pitwall로 가져오기] (DESIGN.md 6.1 adopt).
+  final VoidCallback? onAdopt;
+  final bool adopting;
 
   /// 끝났는데 아직 열어 보지 않았다: 이름 뒤에 점.
   final bool unseen;
@@ -510,6 +503,15 @@ class _SessionRowState extends State<SessionRow> {
                           );
                         },
                       ),
+                    if (widget.onAdopt case final adopt?) ...[
+                      const SizedBox(width: 6),
+                      PwIconButton(
+                        key: ValueKey('adopt-${s.key}'),
+                        icon: Icons.login_rounded,
+                        tooltip: L.adopt,
+                        onPressed: widget.adopting ? null : adopt,
+                      ),
+                    ],
                     if (s.status.isFinished) ...[
                       const SizedBox(width: 6),
                       PwIconButton(icon: Icons.close, tooltip: L.sessionDismiss, onPressed: widget.dismissing ? null : widget.onDismiss),

@@ -1,4 +1,4 @@
-// M6.0 빈 상태 (DESIGN.md 8.1 "M6.0 UI 개편" 빈 상태): 아이콘 상자, 제목, 설명, 선택인 명령 칩(복사), [+ 새 세션].
+// M6.0 빈 상태 (DESIGN.md 8.1 "M6.0 UI 개편" 빈 상태): 아이콘 상자, 제목, 설명, [+ 새 세션].
 // 보드 빈 상태에는 `pitwall init` 칩이 없다(hook 연결은 보드 위 연결 카드, #40). 필터로 비었으면 버튼 없이.
 
 import 'package:flutter/services.dart';
@@ -34,9 +34,7 @@ void main() {
     addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
     await tester.pumpWidget(
       const MaterialApp(
-        home: Scaffold(
-          body: EmptyState(icon: Icons.terminal, title: 't', lines: ['l'], command: 'pitwall init'),
-        ),
+        home: Scaffold(body: Center(child: CommandChip('pitwall init'))),
       ),
     );
     await tester.tap(find.byTooltip(ko.copyCommand));

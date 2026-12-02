@@ -16,6 +16,7 @@ import '../settings/app_settings.dart';
 import 'installer.dart';
 import 'registry.dart';
 import 'release.dart';
+import 'update_log.dart';
 import 'version.dart';
 
 enum UpdatePhase { idle, checking, upToDate, available, preparing, ready, failed }
@@ -78,7 +79,9 @@ class UpdateController extends ChangeNotifier {
     Future<void> Function()? stopServer,
     DisplayVersionStore? registry,
     VoidCallback? quit,
+    UpdateLog? log,
   }) : _store = store,
+       _log = log ?? UpdateLog(updateLogFile(Platform.environment)),
        current = current ?? ReleaseVersion.parse(appVersion)!,
        installDir = installDir ?? File(Platform.resolvedExecutable).parent.path,
        canInstall = installable ?? canSelfUpdate(Platform.resolvedExecutable),
@@ -112,6 +115,9 @@ class UpdateController extends ChangeNotifier {
   final Future<void> Function() _stopServer;
   final DisplayVersionStore _registry;
   final VoidCallback _quit;
+
+  /// `%APPDATA%\pitwall\logs\update.log` (M6.8 "다음 실행 때").
+  final UpdateLog _log;
 
   bool _autoCheck;
   bool get autoCheck => _autoCheck;
@@ -169,9 +175,46 @@ class UpdateController extends ChangeNotifier {
   void recover() {
     if (!canInstall) return;
     _recovered = readUpdateOutcome(installDir, current);
+    _keepApplyLog();
     clearWorkDir(installDir);
     syncDisplayVersion(_registry, current.toString());
+    syncUninstallCommand(_registry, installDir);
   }
+
+  /// 작업 폴더가 지워지기 전에 교체 도우미의 기록(`apply.log`)과 결과(`result.json`)를 update.log로 옮긴다.
+  void _keepApplyLog() {
+    final sep = Platform.pathSeparator;
+    final work = updateWorkDir(installDir);
+    if (!Directory(work).existsSync()) return;
+    String read(String name, int max) {
+      try {
+        final f = File('$work$sep$name');
+        if (!f.existsSync()) return '';
+        final text = f.readAsStringSync();
+        return text.length > max ? text.substring(text.length - max) : text;
+      } catch (_) {
+        return '';
+      }
+    }
+
+    final lines = <String>['recover current=$current outcome=${_outcomeText(_recovered)}'];
+    final result = read('result.json', 4 * 1024).trim();
+    // M6.10부터 교체 도우미가 update.log에 직접 남긴다(`logged`). 그때는 apply.log를 다시 옮기지 않는다.
+    final logged = RegExp(r'"logged"\s*:\s*true').hasMatch(result);
+    if (!logged) {
+      for (final l in read('apply.log', 32 * 1024).split('\n')) {
+        if (l.trim().isNotEmpty) lines.add('apply: ${l.trimRight()}');
+      }
+    }
+    if (result.isNotEmpty) lines.add('result: $result');
+    _log.append(lines);
+  }
+
+  static String _outcomeText(UpdateOutcome? o) => switch (o) {
+    UpdateSucceeded(:final version) => 'ok $version',
+    UpdateNotFinished(:final reason) => 'failed $reason',
+    null => 'none',
+  };
 
   /// 앱 시작 때 한 번 부른다. 5초 뒤 한 번, 그 뒤 [autoCheckEvery]마다 확인한다.
   /// 타이머는 늘 하나뿐이라 그 사이에는 하는 일이 없다. 자동 확인이 꺼져 있거나, 확인·준비 중이거나,
@@ -281,8 +324,10 @@ class UpdateController extends ChangeNotifier {
       _phase = UpdatePhase.ready;
       _notify();
     } on UpdateFailure catch (e) {
+      _logPrepareFailure(e.reason, e.detail);
       _fail(e.reason, before);
-    } catch (_) {
+    } catch (e) {
+      _logPrepareFailure(UpdateFailReason.files, e.runtimeType.toString());
       _fail(UpdateFailReason.files, before);
     }
   }
@@ -297,14 +342,19 @@ class UpdateController extends ChangeNotifier {
       await _stopServer();
     } catch (_) {}
     try {
-      await _launch(updateLaunch(installDir, staged.version));
-    } catch (_) {
+      await _launch(updateLaunch(installDir, staged.version, lang: currentLanguage.name));
+    } catch (e) {
+      _log.append(['apply launch failed ${e.runtimeType} current=$current']);
       clearWorkDir(installDir);
       _staged = null;
       _fail(UpdateFailReason.launch, _found != null ? UpdatePhase.available : UpdatePhase.idle);
       return;
     }
     _quit();
+  }
+
+  void _logPrepareFailure(UpdateFailReason reason, String? detail) {
+    _log.append(['prepare failed reason=${reason.name}${detail == null ? '' : ' detail=$detail'} current=$current']);
   }
 
   void _fail(UpdateFailReason reason, UpdatePhase back) {

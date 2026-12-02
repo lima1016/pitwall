@@ -7,7 +7,7 @@ import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
 import '../theme/tokens.dart';
-import 'charts.dart';
+import 'common.dart';
 import 'live_session.dart';
 
 enum ContextLevel { none, normal, high, full }

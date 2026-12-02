@@ -1,19 +1,17 @@
-// 크게 보기·분할 배치가 화면 이동 상태(view·focusKey)와 한 곳(BoardController)에 있는지 (DESIGN.md 8.1 "분할 화면" 구현 세부, 13장).
+// 크게 보기 분할 배치와 컨트롤러: 프로젝트마다 배치, 탭이 들어오고 나가는 규칙, 저장 (DESIGN.md 8.1 "분할 화면").
 
-import 'package:flutter/painting.dart' show Axis;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/api/runtime.dart';
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/state/board_controller.dart';
-import 'package:pitwall_app/state/board_state.dart';
-import 'package:pitwall_app/state/split_layout.dart' show DropEdge;
+import 'package:pitwall_app/state/split_layout.dart';
 
-Session s(String id, {String? project = 'p1'}) => Session(
+Session s(String id, {String? project = 'p1', String? tag}) => Session(
   id: id,
   projectId: project,
   workspace: r'C:\git\app',
   branch: null,
-  origin: const ObservedOrigin(),
+  origin: tag == null ? const ObservedOrigin() : OwnedOrigin(tag),
   status: Status.working,
   currentActivity: null,
   lastPrompt: null,
@@ -28,216 +26,256 @@ const projects = [
   ProjectSummary(id: 'p2', name: 'web', path: r'C:\git\web', sessionCount: 0, waitingCount: 0),
 ];
 
-BoardController controller(List<Session> sessions) {
-  final c = BoardController(loadRuntime: () => const RuntimeMissing());
+class MemStore implements SplitLayoutsStore {
+  Map<String, Object?> data = {};
+  int saves = 0;
+  int loads = 0;
+  @override
+  Map<String, Object?> loadSplitLayouts() {
+    loads++;
+    return {...data};
+  }
+  @override
+  Future<void> saveSplitLayouts(Map<String, Object?> byProject) async {
+    saves++;
+    data = {...byProject};
+  }
+}
+
+BoardController controller(List<Session> sessions, {SplitLayoutsStore? store}) {
+  final c = BoardController(loadRuntime: () => const RuntimeMissing())
+    ..splitStore = store
+    ..splitSaveDelay = Duration.zero;
   addTearDown(c.dispose);
   c.board.replace(projects, sessions);
   return c;
 }
 
-/// a를 열고 오른쪽으로 나눠 새 칸에 b를 넣는다. 칸 id를 돌려준다.
-(int, int) splitAB(BoardController c) {
-  final a = c.board.byKey('a')!, b = c.board.byKey('b')!;
-  c.openSession(a);
-  final layout = c.split!;
-  final first = layout.activeId;
-  final second = layout.split(Axis.horizontal)!;
-  c.openInPane(second, b);
-  return (first, second);
-}
+Session at(BoardController c, String key) => c.board.byKey(key)!;
 
 void main() {
-  test('크게 보기를 열면 한 칸 배치가 생기고, 닫으면 버린다', () {
-    final c = controller([s('a')]);
-    expect(c.split, isNull);
-    c.openSession(c.board.byKey('a')!);
-    expect(c.split!.paneIds.length, 1);
-    expect(c.split!.keyOf(c.split!.activeId), 'a');
-    c.closeSession();
-    expect(c.split, isNull);
-    expect(c.focusKey, isNull);
-  });
-
-  test('대시보드로 가도 분할은 남고, 돌아오면(view=board) 그대로', () {
-    final c = controller([s('a'), s('b')]);
-    final (_, second) = splitAB(c);
-    final layout = c.split;
-    c.setView(AppView.dashboard);
-    expect(c.split, same(layout));
-    c.setView(AppView.board);
-    expect(c.split, same(layout));
-    expect(c.split!.activeId, second);
-    expect(c.focused?.key, 'b');
-  });
-
-  test('분할 중 openSession(알림·카드·사이드바): 칸에 있으면 그 칸 활성, 없으면 활성 칸을 바꾼다. 분할은 유지', () {
-    final c = controller([s('a'), s('b'), s('c')]);
-    final (first, second) = splitAB(c);
-    c.setView(AppView.dashboard);
-
-    c.openSession(c.board.byKey('a')!);
-    expect(c.view, AppView.board);
-    expect(c.split!.activeId, first);
-    expect(c.focused?.key, 'a');
-
-    c.openSession(c.board.byKey('c')!);
-    expect(c.split!.paneIds.map(c.split!.keyOf), ['c', 'b'], reason: '활성 칸(a)이 c로 바뀐다');
-    expect(c.split!.paneIds, [first, second], reason: '칸 수는 늘지 않는다');
-    expect(c.focused?.key, 'c');
-  });
-
-  test('사이드바 범위 고르기는 크게 보기와 함께 분할을 버린다', () {
-    final c = controller([s('a'), s('b')]);
-    splitAB(c);
-    c.setFilter(const AllFilter());
-    expect(c.split, isNull);
-    c.openSession(c.board.byKey('a')!);
-    expect(c.split!.paneIds.length, 1, reason: '다시 열면 한 칸부터');
-  });
-
-  test('closePane: 활성 칸을 닫으면 남은 칸 세션이 지금 세션, 세션 칸이 없으면 보드로', () {
-    final c = controller([s('a'), s('b')]);
-    final (first, second) = splitAB(c);
-    c.closePane(second);
-    expect(c.split!.isSplit, isFalse);
-    expect(c.split!.activeId, first);
-    expect(c.focused?.key, 'a');
-
-    // 고르기 칸만 남으면 보드로 간다.
-    final picker = c.split!.split(Axis.horizontal)!;
-    c.closePane(first);
-    expect(c.split, isNull);
-    expect(c.focused, isNull);
-    expect(picker, isNot(first));
-  });
-
-  test('openInPane: 그 칸에 넣고 활성으로. 칸이 없어졌으면 openSession 규칙', () {
-    final c = controller([s('a'), s('b'), s('c')]);
-    c.openSession(c.board.byKey('a')!);
-    final picker = c.split!.split(Axis.vertical)!;
-    c.openInPane(picker, c.board.byKey('c')!);
-    expect(c.split!.keyOf(picker), 'c');
-    expect(c.split!.activeId, picker);
-    expect(c.focused?.key, 'c');
-
-    c.openInPane(999, c.board.byKey('b')!);
-    expect(c.split!.keyOf(picker), 'b', reason: '없는 칸이면 활성 칸을 바꾼다');
-  });
-
-  test('dropTab: 가장자리에 놓으면 나눠 새 칸에 그 세션, 지금 세션이 된다', () {
-    final c = controller([s('a'), s('b')]);
-    c.openSession(c.board.byKey('a')!);
-    final first = c.split!.activeId;
-    c.dropTab(first, c.board.byKey('b')!, DropEdge.right);
-    expect(c.split!.paneIds, hasLength(2));
-    expect(c.split!.keyOf(c.split!.activeId), 'b');
+  test('세션을 열면 그 프로젝트 세션 모두가 한 칸 탭, 연 세션이 활성', () {
+    final c = controller([s('a'), s('b'), s('x', project: 'p2'), s('c')]);
+    c.openSession(at(c, 'b'));
+    final l = c.split!;
+    expect(l.paneIds, hasLength(1));
+    expect(l.tabsOf(l.activeId), ['a', 'b', 'c']);
+    expect(l.activeKey, 'b');
     expect(c.focusKey, 'b');
   });
 
-  test('dropTab: 4칸이면 가장자리는 무시하고 지금 세션도 그대로', () {
-    final c = controller([s('a'), s('b'), s('z')]);
-    c.openSession(c.board.byKey('a')!);
-    for (var i = 0; i < 3; i++) {
-      c.split!.split(Axis.horizontal);
-    }
-    final target = c.split!.paneIds.first;
-    final before = c.focusKey;
-    c.dropTab(target, c.board.byKey('z')!, DropEdge.right);
-    expect(c.split!.paneIds, hasLength(4));
-    expect(c.focusKey, before);
+  test('프로젝트에 새로 생긴 세션은 활성 칸 끝에 붙고 지금 세션은 그대로', () {
+    final c = controller([s('a'), s('b')]);
+    c.openSession(at(c, 'a'));
+    c.dropTab(c.split!.activeId, at(c, 'b'), DropEdge.right);
+    c.openSession(at(c, 'a'));
+    c.debugApplyLive(SessionUpserted(s('n')));
+    final l = c.split!;
+    expect(l.tabsOf(l.activeId), ['a', 'n']);
+    expect(c.focusKey, 'a');
   });
 
-  test('dropTab: 크게 보기가 아니면 아무 일도 없다', () {
+  test('막 만든 세션도 탭이 둘이면 오른쪽으로 나눠진다', () {
     final c = controller([s('a')]);
-    c.dropTab(1, c.board.byKey('a')!, DropEdge.center);
+    c.openSession(at(c, 'a'));
+    c.debugApplyLive(SessionUpserted(s('n', tag: 'tn')));
+    c.dropTab(c.split!.activeId, at(c, 'tn'), DropEdge.right);
+    expect(c.split!.paneIds, hasLength(2));
+    expect(c.focusKey, 'tn');
+  });
+
+  test('칸 [+]: 다른 칸을 활성으로 바꿔도 만든 세션은 그 칸에 들어간다', () {
+    final c = controller([s('a'), s('b')]);
+    c.openSession(at(c, 'a'));
+    final left = c.split!.activeId;
+    c.dropTab(left, at(c, 'b'), DropEdge.right);
+    final right = c.split!.activeId;
+    c.activatePane(left);
+    // 응답보다 /ws upsert가 먼저 와서 활성 칸(왼쪽)에 붙었다가, 응답에서 [+] 칸으로 옮겨진다.
+    c.debugApplyLive(SessionUpserted(s('n')));
+    c.openInPane(right, at(c, 'n'));
+    expect(c.split!.paneOf('n'), right);
+    expect(c.split!.activeId, right);
+    expect(c.focusKey, 'n');
+  });
+
+  test('보드에서 사라진 세션의 탭은 빠지고 빈 칸은 닫힌다', () {
+    final c = controller([s('a'), s('b')]);
+    c.openSession(at(c, 'a'));
+    c.dropTab(c.split!.activeId, at(c, 'b'), DropEdge.right);
+    expect(c.focusKey, 'b');
+    c.debugApplyLive(const SessionRemoved('b'));
+    expect(c.split!.paneIds, hasLength(1));
+    expect(c.focusKey, 'a');
+  });
+
+  test('마지막 세션이 사라지면 크게 보기를 닫는다', () {
+    final c = controller([s('a')]);
+    c.openSession(at(c, 'a'));
+    c.debugApplyLive(const SessionRemoved('a'));
     expect(c.split, isNull);
     expect(c.focusKey, isNull);
   });
 
-  group('분할은 프로젝트마다 (2026-12-02)', () {
-    test('다른 프로젝트 세션을 열면 그 프로젝트 배치(한 칸)로, 앞 프로젝트 칸이 섞이지 않는다', () {
-      final c = controller([s('a'), s('b'), s('x', project: 'p2')]);
-      splitAB(c);
-      c.openSession(c.board.byKey('x')!);
-      expect(c.split!.paneIds.map(c.split!.keyOf), ['x'], reason: '"x | b"가 되면 안 된다');
-      expect(c.focused?.key, 'x');
-    });
+  test('owned id 교체 틈(removed → upserted)에는 탭과 칸이 그대로', () {
+    final c = controller([s('a'), s('o1', tag: 't')]);
+    c.openSession(at(c, 'a'));
+    c.dropTab(c.split!.activeId, at(c, 't'), DropEdge.right);
+    c.debugApplyLive(const SessionRemoved('o1'));
+    expect(c.split!.paneIds, hasLength(2));
+    expect(c.split!.paneOf('t'), isNotNull);
+    c.debugApplyLive(SessionUpserted(s('o2', tag: 't')));
+    expect(c.split!.paneIds, hasLength(2));
+    expect(c.focusKey, 't');
+  });
 
-    test('원래 프로젝트로 돌아오면 나눠 둔 배치 그대로, 연 세션 칸이 활성', () {
-      final c = controller([s('a'), s('b'), s('x', project: 'p2')]);
-      final (first, second) = splitAB(c);
-      final layout = c.split;
-      c.openSession(c.board.byKey('x')!);
+  test('owned가 교체 틈이 지나도 안 돌아오면 그 탭을 뺀다', () async {
+    final c = controller([s('a'), s('o1', tag: 't')])..ownedSwapGraceOverride = const Duration(milliseconds: 10);
+    c.openSession(at(c, 'a'));
+    c.dropTab(c.split!.activeId, at(c, 't'), DropEdge.right);
+    c.debugApplyLive(const SessionRemoved('o1'));
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(c.split!.paneIds, hasLength(1));
+    expect(c.focusKey, 'a');
+  });
 
-      c.openSession(c.board.byKey('a')!);
-      expect(c.split, same(layout));
-      expect(c.split!.paneIds, [first, second]);
-      expect(c.split!.paneIds.map(c.split!.keyOf), ['a', 'b']);
-      expect(c.split!.activeId, first);
-      expect(c.focused?.key, 'a');
-    });
+  test('닫은 observed 탭은 갱신으로 다시 붙지 않고, openSession으로 활성 칸에 돌아온다', () {
+    final c = controller([s('a'), s('b')]);
+    c.openSession(at(c, 'a'));
+    c.hideTab('b');
+    expect(c.split!.paneOf('b'), isNull);
+    c.debugApplyLive(SessionUpserted(s('b')));
+    expect(c.split!.paneOf('b'), isNull);
+    c.openSession(at(c, 'b'));
+    expect(c.split!.paneOf('b'), c.split!.activeId);
+    expect(c.focusKey, 'b');
+  });
 
-    test('다른 프로젝트에서 나눈 배치도 따로 남는다', () {
-      final c = controller([s('a'), s('b'), s('x', project: 'p2'), s('y', project: 'p2')]);
-      splitAB(c);
-      c.openSession(c.board.byKey('x')!);
-      final picker = c.split!.split(Axis.horizontal)!;
-      c.openInPane(picker, c.board.byKey('y')!);
+  test('보드로 나갔다 와도 배치가 남는다', () {
+    final c = controller([s('a'), s('b')]);
+    c.openSession(at(c, 'a'));
+    c.dropTab(c.split!.activeId, at(c, 'b'), DropEdge.right);
+    c.closeSession();
+    expect(c.split, isNull);
+    c.openSession(at(c, 'a'));
+    expect(c.split!.paneIds, hasLength(2));
+    expect(c.focusKey, 'a');
+  });
 
-      c.openSession(c.board.byKey('b')!);
-      expect(c.split!.paneIds.map(c.split!.keyOf), ['a', 'b']);
-      expect(c.focused?.key, 'b');
-      c.openSession(c.board.byKey('x')!);
-      expect(c.split!.paneIds.map(c.split!.keyOf), ['x', 'y']);
-      expect(c.focused?.key, 'x');
-    });
+  test('프로젝트를 오가도 각 프로젝트 배치가 남는다', () {
+    final c = controller([s('a'), s('b'), s('x', project: 'p2')]);
+    c.openSession(at(c, 'a'));
+    c.dropTab(c.split!.activeId, at(c, 'b'), DropEdge.right);
+    c.openSession(at(c, 'x'));
+    expect(c.split!.paneIds, hasLength(1));
+    expect(c.split!.projectId, 'p2');
+    c.openSession(at(c, 'b'));
+    expect(c.split!.paneIds, hasLength(2));
+  });
 
-    test('남겨 둔 동안 목록에서 사라진 세션의 칸은 돌아올 때 닫는다', () {
-      final c = controller([s('a'), s('b'), s('x', project: 'p2')]);
-      splitAB(c);
-      c.openSession(c.board.byKey('x')!);
-      c.board.apply(const SessionRemoved('b'));
+  test('배치는 저장되고 다음에 열 때 복원된다. 없는 세션은 빠진다', () async {
+    final store = MemStore();
+    final c1 = controller([s('a'), s('b'), s('c')], store: store);
+    c1.openSession(at(c1, 'a'));
+    c1.dropTab(c1.split!.activeId, at(c1, 'b'), DropEdge.right);
+    c1.dropTab(c1.split!.activeId, at(c1, 'c'), DropEdge.bottom);
+    await Future<void>.delayed(Duration.zero);
+    expect(store.data.keys, ['p1']);
 
-      c.openSession(c.board.byKey('a')!);
-      expect(c.split!.paneIds.map(c.split!.keyOf), ['a']);
-      expect(c.focused?.key, 'a');
-    });
+    final c2 = controller([s('a'), s('b')], store: store);
+    c2.openSession(at(c2, 'a'));
+    final l = c2.split!;
+    expect(l.paneIds.map(l.tabsOf).toList(), [
+      ['a'],
+      ['b'],
+    ]);
+    expect(c2.focusKey, 'a');
+  });
 
-    test('미분류도 한 프로젝트처럼 따로 둔다', () {
-      final c = controller([s('a'), s('b'), s('u', project: null)]);
-      splitAB(c);
-      c.openSession(c.board.byKey('u')!);
-      expect(c.split!.paneIds.map(c.split!.keyOf), ['u']);
-      c.openSession(c.board.byKey('a')!);
-      expect(c.split!.paneIds.map(c.split!.keyOf), ['a', 'b']);
-    });
+  test('저장은 짧은 시간에 여러 번 바뀌어도 한 번', () async {
+    final store = MemStore();
+    final c = controller([s('a'), s('b')], store: store)..splitSaveDelay = const Duration(milliseconds: 20);
+    c.openSession(at(c, 'a'));
+    c.dropTab(c.split!.activeId, at(c, 'b'), DropEdge.right);
+    c.activatePane(c.split!.paneIds.first);
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(store.saves, 1);
+  });
 
-    test('openInPane: 다른 프로젝트 배치의 같은 번호 칸에 넣지 않고 세션 프로젝트 배치로 간다', () {
-      // a 칸에서 [바로 시작]을 누르고, 만들어지기 전에 b 프로젝트로 가서 나눴다 (칸 id는 배치마다 1부터).
-      final c = controller([s('a'), s('x', project: 'p2'), s('y', project: 'p2')]);
-      c.openSession(c.board.byKey('a')!);
-      final picker = c.split!.split(Axis.horizontal)!;
-      c.openSession(c.board.byKey('x')!);
-      final other = c.split!.split(Axis.horizontal)!;
-      c.openInPane(other, c.board.byKey('y')!);
-      expect(other, picker, reason: '번호가 겹치는 상황');
+  test('저장할 때마다 파일을 다시 읽지 않는다 (처음 한 번만)', () async {
+    final store = MemStore()..data = {'p2': 'keep'};
+    final c = controller([s('a'), s('b'), s('x', project: 'p2')], store: store);
+    c.openSession(at(c, 'a'));
+    c.dropTab(c.split!.activeId, at(c, 'b'), DropEdge.right);
+    await Future<void>.delayed(Duration.zero);
+    c.activatePane(c.split!.paneIds.first);
+    await Future<void>.delayed(Duration.zero);
+    c.openSession(at(c, 'x'));
+    await Future<void>.delayed(Duration.zero);
+    expect(store.loads, 1);
+    expect(store.saves, greaterThanOrEqualTo(2));
+    expect(store.data.keys, containsAll(['p1', 'p2']));
+  });
 
-      c.board.apply(SessionUpserted(s('n')));
-      c.openInPane(picker, c.board.byKey('n')!);
-      expect(c.split!.projectId, 'p1');
-      expect(c.split!.paneIds.map(c.split!.keyOf), ['a', 'n'], reason: '나눠 둔 a 배치의 고르기 칸에');
-      expect(c.focused?.key, 'n');
-      c.openSession(c.board.byKey('x')!);
-      expect(c.split!.paneIds.map(c.split!.keyOf), ['x', 'y'], reason: 'p2 배치는 그대로');
-    });
+  test('dispose 뒤에는 배치가 바뀌어도 저장하지 않는다', () async {
+    final store = MemStore();
+    final c = BoardController(loadRuntime: () => const RuntimeMissing())
+      ..splitStore = store
+      ..splitSaveDelay = Duration.zero;
+    c.board.replace(projects, [s('a'), s('b')]);
+    c.openSession(at(c, 'a'));
+    c.dropTab(c.split!.activeId, at(c, 'b'), DropEdge.right);
+    final layout = c.split!;
+    await Future<void>.delayed(Duration.zero);
+    c.dispose();
+    final saves = store.saves;
+    layout.activate(layout.paneIds.first);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(store.saves, saves);
+  });
 
-    test('크게 보기를 닫으면 남겨 둔 배치도 버린다', () {
-      final c = controller([s('a'), s('b'), s('x', project: 'p2')]);
-      splitAB(c);
-      c.openSession(c.board.byKey('x')!);
-      c.closeSession();
-      c.openSession(c.board.byKey('a')!);
-      expect(c.split!.paneIds.map(c.split!.keyOf), ['a'], reason: '다시 열면 한 칸부터');
-    });
+  test('세션의 프로젝트가 바뀌면 예전 배치에서 빠지고, 지금 세션이면 새 프로젝트 배치로 따라간다', () {
+    final c = controller([s('a'), s('b')]);
+    c.openSession(at(c, 'a'));
+    c.debugApplyLive(SessionUpserted(s('a', project: null)));
+    expect(c.split!.projectId, isNull);
+    expect(c.split!.activeKey, 'a');
+    c.openSession(at(c, 'b'));
+    expect(c.split!.paneOf('a'), isNull, reason: 'p1 배치에 남지 않는다');
+  });
+
+  test('owned 탭을 닫은 뒤 id 교체(removed → upserted)가 와도 다시 붙지 않는다', () {
+    final c = controller([s('a'), s('o1', tag: 't')]);
+    c.openSession(at(c, 'a'));
+    c.hideTab('t');
+    c.debugApplyLive(const SessionRemoved('o1'));
+    c.debugApplyLive(SessionUpserted(s('o2', tag: 't')));
+    expect(c.split!.paneOf('t'), isNull);
+  });
+
+  test('여러 탭이 한꺼번에 사라져도 남은 탭이 있으면 그 탭으로 (보드로 나가지 않는다)', () {
+    final c = controller([s('a'), s('b'), s('c')]);
+    c.openSession(at(c, 'c'));
+    c.openSession(at(c, 'b'));
+    c.openSession(at(c, 'a'));
+    c.board.replace(projects, [s('c')]);
+    c.debugSet();
+    expect(c.focusKey, 'c');
+    expect(c.split!.tabsOf(c.split!.activeId), ['c']);
+  });
+
+  test('연결이 없으면 중지는 실패로 알리고 false', () async {
+    final c = controller([s('o1', tag: 't')]);
+    expect(await c.stopSession(at(c, 't')), isFalse);
+    expect(c.actionError, isNotNull);
+  });
+
+  test('dismissSession은 분할이면 그 탭만 빼고 남은 칸으로', () async {
+    final c = controller([s('a'), s('b')]);
+    c.openSession(at(c, 'a'));
+    c.dropTab(c.split!.activeId, at(c, 'b'), DropEdge.right);
+    c.leaveTab('b');
+    expect(c.split!.paneIds, hasLength(1));
+    expect(c.focusKey, 'a');
   });
 }

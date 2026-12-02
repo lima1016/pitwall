@@ -43,11 +43,24 @@ class FakeController extends BoardController {
   Future<void> answerPermission(Session s, Decision decision, {String? message}) async =>
       answers.add((s.key, decision, message));
 
+  /// false면 중지가 실패한 것처럼 오류를 남긴다.
+  bool stopOk = true;
+
   @override
-  Future<void> stopSession(Session s) async => stops.add(s.key);
+  Future<bool> stopSession(Session s) async {
+    stops.add(s.key);
+    if (!stopOk) actionError = 'stop failed';
+    return stopOk;
+  }
 
   @override
   Future<void> dismissSession(Session s) async => dismissals.add(s.key);
+
+  /// [pitwall로 가져오기]를 누른 세션 id (DESIGN.md 6.1 adopt).
+  final adopts = <String>[];
+
+  @override
+  Future<void> adoptSession(Session s) async => adopts.add(s.id);
 
   /// 있으면 git 요약을 서버 대신 준다. 없으면 빈 요약(보드의 worktree 패널이 화면을 띄우자마자 읽는다).
   Future<GitSummary> Function(String projectId)? onGit;
@@ -82,13 +95,26 @@ class FakeController extends BoardController {
     return f == null ? super.fetchFileContent(projectId, root, path) : f(root, path);
   }
 
+  /// 정리 가능 worktree 경로(M6.1 "정리 가능 표시"). 없으면 빈 목록.
+  Future<List<String>> Function(String projectId)? onCleanable;
+
+  @override
+  Future<List<String>> fetchCleanable(String projectId) {
+    final f = onCleanable;
+    return f == null ? Future.value(const []) : f(projectId);
+  }
+
   /// worktree 정리(M6.1): 요청을 기록하고, 있으면 이 함수의 결과(던지면 실패)를 준다.
   final worktreeOps = <(String, String)>[];
+
+  /// 정리 요청을 보낸 프로젝트 (모든 프로젝트 보기의 [모두 정리]).
+  final removeProjects = <String>[];
   Future<WorktreeRemoved> Function(String path)? onRemove;
 
   @override
   Future<WorktreeRemoved> removeWorktree(String projectId, String path) {
     worktreeOps.add(('remove', path));
+    removeProjects.add(projectId);
     final f = onRemove;
     return f == null ? super.removeWorktree(projectId, path) : f(path);
   }
@@ -234,7 +260,7 @@ void main() {
 
   // M6.0 카드 (DESIGN.md 8.1 "M6.0 UI 개편" 보드): 마지막 지시는 카드에서 빠지고(크게 보기에 있다)
   // 현재 활동은 "도구"와 "대상"으로 나눠 보인다. 완료 묶음은 목록 줄이다(board_test).
-  testWidgets('카드: 이름, 프로젝트, 브랜치, 상태, 현재 활동', (tester) async {
+  testWidgets('카드: 이름, 프로젝트, 브랜치. 상태 글자·현재 활동은 없다(2026-12-02)', (tester) async {
     await pumpApp(
       tester,
       sessions: [
@@ -245,9 +271,8 @@ void main() {
     expect(find.descendant(of: card, matching: find.text('app · abcdef12')), findsOneWidget);
     expect(find.descendant(of: card, matching: find.text('app')), findsOneWidget);
     expect(find.descendant(of: card, matching: find.text('feat/x')), findsOneWidget);
-    expect(find.descendant(of: card, matching: find.text(ko.status(Status.working))), findsOneWidget);
-    expect(find.descendant(of: card, matching: find.text('Bash')), findsOneWidget);
-    expect(find.descendant(of: card, matching: find.text('cargo test')), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.text(ko.status(Status.working))), findsNothing);
+    expect(find.descendant(of: card, matching: find.textContaining('cargo test')), findsNothing);
     // 2026-12-01: 마지막 지시는 카드에 글자로 보이지 않는다(툴팁에만, session_hint_test).
     expect(find.descendant(of: card, matching: find.text('테스트 돌려줘')), findsNothing);
   });
@@ -417,20 +442,13 @@ void main() {
       expect(c.answers, [('obs33333', Decision.deny, '안 돼요')]);
     });
 
-    testWidgets('탭 ×(세션 중지)는 확인창에서 [중지]를 눌러야 1건, [취소]면 0건', (tester) async {
+    testWidgets('탭 ×(세션 중지)는 확인창 없이 바로 1건 (orca처럼, 2026-12-03)', (tester) async {
       final c = await pumpApp(tester, sessions: [session('tag-3', tag: 'tag-3')]);
       await tester.tap(find.text('app · tag-3'));
       await tester.pump();
       await tester.tap(find.byTooltip(ko.sessionStop));
       await tester.pumpAndSettle();
-      expect(find.text(ko.stopConfirm('app · tag-3')), findsOneWidget);
-      await tester.tap(find.text(ko.permCancel));
-      await tester.pumpAndSettle();
-      expect(c.stops, isEmpty);
-      await tester.tap(find.byTooltip(ko.sessionStop));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(ko.stopConfirmButton));
-      await tester.pumpAndSettle();
+      expect(find.text(ko.stopConfirm('app · tag-3')), findsNothing);
       expect(c.stops, ['tag-3']);
     });
   });

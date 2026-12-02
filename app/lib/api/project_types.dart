@@ -1,4 +1,4 @@
-// 메모리/Git 패널(M5.5) API 타입. 모양은 web/src/api/types.ts의 Memory*, GitSummary와 같다.
+// 메모리/Git 패널(M5.5) API 타입 (Memory*, GitSummary).
 // DESIGN.md 6.1 "메모리 API 세부", "git API 세부".
 //
 // 파싱 원칙은 types.dart와 같다: 모양이 틀리면 빈 목록, 못 읽는 항목은 그 항목만 건너뛴다.
@@ -160,6 +160,12 @@ class GitSummary {
 }
 
 // ---- worktree 정리 (DESIGN.md M6.1 "worktree 동작") ----
+
+/// `GET /api/projects/:id/worktrees/cleanable`의 `paths` (M6.1 "정리 가능 표시"). 이상한 값은 건너뛴다.
+List<String> parseCleanable(Object? json) => [
+  for (final p in _as<List>(_as<Map>(json)?['paths']) ?? const [])
+    if (p is String && p.isNotEmpty) p,
+];
 
 /// `POST /api/projects/:id/worktrees/remove` 성공.
 class WorktreeRemoved {

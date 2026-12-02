@@ -17,7 +17,7 @@ import 'package:pitwall_app/ui/dialog_kit.dart' show PwPressable;
 import 'package:pitwall_app/ui/focus_screen.dart' show SplitPaneView;
 import 'package:pitwall_app/ui/sidebar.dart' show Sidebar;
 
-import 'focus_split_test.dart' show splitRight;
+import 'focus_split_test.dart' show moveToSplit;
 
 class FakeController extends BoardController {
   FakeController() : super(loadRuntime: () => const RuntimeMissing());
@@ -43,7 +43,8 @@ class FakeController extends BoardController {
   Future<List<WorktreeEntry>> worktrees(ProjectSummary p) async => const [];
 }
 
-Session session(String id, {String? project = 'p1', Status status = Status.working, String? branch}) => Session(
+Session session(String id, {String? project = 'p1', Status status = Status.working, String? branch, int? context}) =>
+    Session(
   id: id,
   projectId: project,
   workspace: r'C:\git\app',
@@ -56,6 +57,7 @@ Session session(String id, {String? project = 'p1', Status status = Status.worki
   stale: false,
   startedAt: null,
   updatedAt: null,
+  contextPercent: context,
 );
 
 const projects = [
@@ -109,31 +111,31 @@ void main() {
       expect(sessionRow('aaaa1111'), findsOneWidget);
       expect(sessionRow('wwww1111'), findsNothing, reason: '다른 프로젝트는 접힌 그대로');
       expect(find.descendant(of: sessionRow('aaaa1111'), matching: find.text('feat/login')), findsOneWidget);
-      expect(find.descendant(of: sessionRow('aaaa1111'), matching: find.text(ko.navStatus(Status.working))), findsOneWidget);
+      // 2026-12-02: 대기가 아니면 상태 글자 없이 점만.
+      expect(find.descendant(of: sessionRow('aaaa1111'), matching: find.text(ko.navStatus(Status.working))), findsNothing);
       expect(find.descendant(of: sessionRow('bbbb2222'), matching: find.text('app · bbbb2222')), findsOneWidget);
       expect(find.descendant(of: sessionRow('bbbb2222'), matching: find.text(ko.navStatus(Status.needsPermission))), findsOneWidget);
       // 2026-12-01: 끝난 세션은 "끝난 N개" 줄로 접혀 있다. 누르면 펴진다.
       expect(sessionRow('cccc3333'), findsNothing);
       await tester.tap(find.byKey(const ValueKey('tree-ended-p1')));
       await tester.pumpAndSettle();
-      expect(find.descendant(of: sessionRow('cccc3333'), matching: find.text(ko.navStatus(Status.ended))), findsOneWidget);
+      expect(sessionRow('cccc3333'), findsOneWidget);
+      expect(find.descendant(of: sessionRow('cccc3333'), matching: find.text(ko.navStatus(Status.ended))), findsNothing);
       // 보드 순서 그대로
       expect(tester.getTopLeft(sessionRow('aaaa1111')).dy, lessThan(tester.getTopLeft(sessionRow('bbbb2222')).dy));
       expect(tester.getTopLeft(sessionRow('bbbb2222')).dy, lessThan(tester.getTopLeft(sessionRow('cccc3333')).dy));
     });
 
-    testWidgets('대기 세션 줄은 상태 글자를 hot 색 굵게', (tester) async {
-      await pumpApp(tester, sessions: [session('bbbb2222', status: Status.needsInput), session('aaaa1111')]);
+    testWidgets('대기 세션 줄만 상태 글자(hot 색 pill). 컨텍스트 게이지는 두지 않는다', (tester) async {
+      await pumpApp(tester, sessions: [session('bbbb2222', status: Status.needsInput), session('aaaa1111', context: 42)]);
       await tapProject(tester, 'p1');
       final hot = tester.widget<Text>(
         find.descendant(of: sessionRow('bbbb2222'), matching: find.text(ko.navStatus(Status.needsInput))),
       );
-      final calm = tester.widget<Text>(
-        find.descendant(of: sessionRow('aaaa1111'), matching: find.text(ko.navStatus(Status.working))),
-      );
       expect(hot.style!.color, Palette.dark.hot);
-      expect(hot.style!.color, isNot(calm.style!.color));
-      expect(hot.style!.fontVariations, isNot(calm.style!.fontVariations));
+      expect(find.descendant(of: sessionRow('aaaa1111'), matching: find.text(ko.navStatus(Status.working))), findsNothing);
+      expect(find.descendant(of: sessionRow('aaaa1111'), matching: find.text('42%')), findsNothing);
+      expect(find.descendant(of: sessionRow('aaaa1111'), matching: find.byKey(const ValueKey('context-aaaa1111'))), findsNothing);
     });
 
     testWidgets('꺾쇠는 이동 없이 펼침/접힘만', (tester) async {
@@ -200,12 +202,12 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(sessionRow('aaaa1111'));
       await tester.pumpAndSettle();
-      await splitRight(tester);
+      await moveToSplit(tester, 'bbbb2222', ko.splitRight);
       await tester.pumpAndSettle();
       await tester.tap(sessionRow('cccc3333'));
       await tester.pumpAndSettle();
       final panes = tester.widgetList<SplitPaneView>(find.byType(SplitPaneView)).map((p) => p.sessionKey);
-      expect(panes, ['aaaa1111', 'cccc3333'], reason: '새(활성) 칸에 들어간다');
+      expect(panes, ['cccc3333', 'bbbb2222'], reason: '그 세션 탭이 있는 칸·탭을 활성으로');
       expect(c.focused?.key, 'cccc3333');
     });
 

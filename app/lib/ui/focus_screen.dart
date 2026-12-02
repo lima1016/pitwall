@@ -1,12 +1,13 @@
-// 크게 보기 본문: 같은 프로젝트 탭 줄, 제자리 분할 (DESIGN.md 8.1 "크게 보기 이동", "분할 화면").
+// 크게 보기 본문: 칸마다 탭 줄이 있는 제자리 분할 (DESIGN.md 8.1 "분할 화면", orca 방식).
 //
-// 한 칸일 때는 보통 크게 보기와 같고, [Split]을 누르면 그 자리에서 칸이 나뉜다(화면 전환 없음).
-// 칸 위젯은 GlobalKey로 옮겨 붙여 터미널이 끊기지 않는다. 활성 칸 세션이 컨트롤러의 "지금 세션"이다.
-// 칸 배치(SplitLayout)는 BoardController.split에 있다. 대시보드로 가서 이 화면이 사라져도 배치는 남는다.
-// 칸 [닫기]는 칸만 닫고 세션은 건드리지 않는다. 권한 응답은 칸 안 버튼을 눌렀을 때만 보낸다.
+// 화면 전체 탭 줄은 없다. 칸마다 탭 줄(그 칸 세션들 + [+])이 있고 본문은 그 칸 활성 탭의 터미널이다.
+// 탭을 칸 가장자리로 끌거나 탭 메뉴 "분할로 옮기기"로 나누고, 다른 칸 탭 줄·가운데로 끌면 옮긴다. 빈 칸은 닫힌다.
+// 칸 위젯은 GlobalKey로 옮겨 붙여 터미널이 끊기지 않는다. 활성 칸의 활성 탭이 컨트롤러의 "지금 세션"이다.
+// 칸 배치(SplitLayout)는 BoardController가 프로젝트마다 갖고 저장한다. 이 화면은 그리기만 한다.
+// 권한 응답은 칸 안 버튼을 눌렀을 때만 보낸다.
 // 앱 자체 단축키는 두지 않는다. 키는 모두 Claude Code(터미널)로 간다 (13장 2026-12-01).
 
-import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:flutter/gestures.dart' show GestureDisposition, GestureMultiDragStartCallback, MultiDragGestureRecognizer, MultiDragPointerState;
@@ -21,22 +22,22 @@ import 'board_view.dart' show FocusView;
 import 'common.dart';
 import 'context_chip.dart';
 import 'dashboard.dart' show ResumeChip;
-import 'dialog_kit.dart' show InlineError;
 import 'focus_footer.dart';
-import 'new_session_dialog.dart';
+import 'new_session_dialog.dart' show pwMenuItemStyle, pwMenuStyle;
 import 'right_panel.dart';
 import 'session_card.dart' show promptSnippet;
-import 'stop_confirm.dart';
 
-/// owned 세션은 첫 hook에서 `session.removed`와 `session.upserted`가 따로 온다 (DESIGN.md 4.5).
-/// 이만큼 기다려도 같은 tag가 다시 오지 않으면 지워진 것으로 본다.
-const ownedSwapGrace = Duration(milliseconds: 1500);
-
-/// 칸 최소 크기 (논리 픽셀). 터미널이 읽을 수 없을 만큼 작아지지 않게 한다.
+/// 칸 최소 크기 (논리 픽셀). 터미널이 읽을 수 없을 만큼 작아지지 않게 한다. 나눌 수 있는지도 이것으로 정한다.
 const paneMinWidth = 240.0;
 const paneMinHeight = 140.0;
 
 const _dividerSize = 8.0;
+
+/// 칸 탭 줄 높이.
+const _tabsHeight = 41.0;
+
+/// 비활성 칸에 덧칠하는 바탕색 알파 (orca `split-group-dim`의 불투명도 0.95와 같은 모양).
+const _inactiveDim = 0.05;
 
 class FocusScreen extends StatefulWidget {
   const FocusScreen({super.key, required this.controller, required this.session});
@@ -50,18 +51,13 @@ class FocusScreen extends StatefulWidget {
 }
 
 class _FocusScreenState extends State<FocusScreen> {
-  /// 칸 배치는 컨트롤러가 갖는다 (화면 이동 상태와 하나, DESIGN.md 8.1). 이 화면은 듣기만 한다.
+  /// 칸 배치는 컨트롤러가 갖는다. 이 화면은 듣기만 한다.
   SplitLayout? _bound;
   final _paneKeys = <int, GlobalKey>{};
-
-  /// 칸 세션의 마지막 모습. owned 세션의 id 교체 틈에 대신 보여 준다.
-  final _lastSeen = <String, Session>{};
-  final _graceTimers = <String, Timer>{};
-  final _keys = FocusNode(debugLabel: 'focus-shortcuts');
+  final _focusSink = FocusNode(debugLabel: 'focus-sink');
 
   /// 마지막으로 본 활성 칸과 그 세션. 바뀌면 키 포커스를 다시 맞춘다.
   (int, String?)? _lastActive;
-  bool _syncing = false;
 
   BoardController get c => widget.controller;
 
@@ -71,16 +67,9 @@ class _FocusScreenState extends State<FocusScreen> {
   @override
   void initState() {
     super.initState();
-    final s = widget.session;
-    _lastSeen[s.key] = s;
-    for (final id in _layout.paneIds) {
-      final key = _layout.keyOf(id);
-      final seen = key == null ? null : c.board.byKey(key);
-      if (seen != null) _lastSeen[key!] = seen;
-    }
     _bind();
     _lastActive = _activeNow();
-    // 활동 글자만 바뀐 갱신은 세션을 지우거나 칸을 바꾸지 않는다: content만 듣는다 (DESIGN.md M6.7).
+    // 활동 글자만 바뀐 갱신은 칸을 바꾸지 않는다: content만 듣는다 (DESIGN.md M6.7).
     c.content.addListener(_sync);
   }
 
@@ -90,18 +79,15 @@ class _FocusScreenState extends State<FocusScreen> {
     if (old.controller != widget.controller) {
       old.controller.content.removeListener(_sync);
       widget.controller.content.addListener(_sync);
-      _bind();
     }
+    _bind();
   }
 
   @override
   void dispose() {
     c.content.removeListener(_sync);
     _bound?.removeListener(_relayout);
-    for (final t in _graceTimers.values) {
-      t.cancel();
-    }
-    _keys.dispose();
+    _focusSink.dispose();
     super.dispose();
   }
 
@@ -114,185 +100,56 @@ class _FocusScreenState extends State<FocusScreen> {
     return true;
   }
 
-  (int, String?) _activeNow() => (_layout.activeId, _layout.keyOf(_layout.activeId));
+  (int, String?) _activeNow() => (_layout.activeId, _layout.activeKey);
+
+  void _sync() {
+    if (!mounted || c.split == null) return;
+    if (_bind()) _relayout();
+  }
 
   void _relayout() {
-    if (!mounted) return;
-    _prune();
+    if (!mounted || c.split == null) return;
+    // 닫힌 칸의 GlobalKey를 버린다 (오래 켜 두어도 쌓이지 않게, DESIGN.md M6.7).
+    final ids = _layout.paneIds.toSet();
+    _paneKeys.removeWhere((id, _) => !ids.contains(id));
     setState(() {});
-    // 활성 칸이 바뀌었으면(누름, 고름, 탭, 알림, 칸 닫기) 키를 그 칸에 맞춘다.
+    // 활성 칸이나 그 탭이 바뀌었으면 키를 그 칸에 맞춘다.
     final now = _activeNow();
     if (now != _lastActive) {
       _lastActive = now;
-      _keysFocusUnlessTerminal();
+      _sinkFocusUnlessTerminal();
     }
   }
 
-  // ---- 컨트롤러와 맞추기 ----
-
-  void _sync() {
-    if (_syncing || !mounted) return;
-    _syncing = true;
-    try {
-      final swapped = _bind();
-      _syncNow();
-      // 배치가 바뀌면 새 배치는 아직 알린 적이 없다: 칸 정리·키 포커스를 여기서 맞춘다 (분할은 프로젝트마다).
-      if (swapped && c.split != null) _relayout();
-    } finally {
-      _syncing = false;
-    }
-  }
-
-  /// 닫힌 칸의 GlobalKey와 칸에 없는 세션의 마지막 모습을 버린다. 칸은 컨트롤러 쪽(지우기·탭 닫기)에서도
-  /// 닫히므로 이 화면의 [_closePane]만으로는 다 지워지지 않는다 (오래 켜 두어도 쌓이지 않게, DESIGN.md M6.7).
-  void _prune() {
-    final layout = c.split;
-    if (layout == null) return;
-    final ids = layout.paneIds.toSet();
-    _paneKeys.removeWhere((id, _) => !ids.contains(id));
-    final keys = {for (final id in ids) ?layout.keyOf(id)};
-    _lastSeen.removeWhere((key, _) => !keys.contains(key));
-  }
-
-  void _syncNow() {
-    final layout = c.split;
-    if (layout == null) return; // 크게 보기를 닫았다. 이 화면이 곧 사라진다.
-    _prune();
-    final board = c.board;
-    if (c.focused == null) {
-      // 지금 세션(observed)이 목록에서 사라졌다. 분할 중이면 그 칸만 닫고 남은 칸으로, 한 칸이면 보드로.
-      final key = c.focusKey;
-      if (key != null && board.byKey(key) == null) _closeKey(key);
-      return;
-    }
-    for (final id in layout.paneIds) {
-      final key = _layout.keyOf(id);
-      if (key == null) continue;
-      final s = board.byKey(key);
-      if (s != null) {
-        _lastSeen[key] = s;
-        _graceTimers.remove(key)?.cancel();
-        continue;
-      }
-      final seen = _lastSeen[key];
-      if (seen != null && seen.isOwned && !c.isDismissing(seen)) {
-        _graceTimers[key] ??= Timer(ownedSwapGrace, () {
-          _graceTimers.remove(key);
-          if (mounted && c.board.byKey(key) == null) _closeKey(key);
-        });
-      } else {
-        _closeKey(key);
-      }
-    }
-  }
-
-  /// 칸에 보여 줄 세션. owned는 id 교체 틈에 마지막 모습을 쓴다.
-  Session? _sessionOf(String key) {
-    final f = c.focused;
-    if (f != null && f.key == key) return f;
-    final s = c.board.byKey(key);
-    if (s != null) return s;
-    final seen = _lastSeen[key];
-    return seen != null && seen.isOwned && _graceTimers.containsKey(key) ? seen : null;
-  }
-
-  /// 지워진 세션의 칸을 닫는다. 한 칸뿐이면 보드로 돌아간다.
-  void _closeKey(String key) {
-    _graceTimers.remove(key)?.cancel();
-    final id = _layout.paneOf(key);
-    if (id != null) _closePane(id);
-  }
-
-  /// 칸 [닫기], 지워진 세션. 남은 칸으로 지금 세션을 옮기는 규칙은 컨트롤러 한 곳에 있다.
-  void _closePane(int id) {
-    final key = _layout.keyOf(id);
-    _paneKeys.remove(id);
-    c.closePane(id, sessionOf: _sessionOf);
-    if (key != null) _lastSeen.remove(key);
-  }
-
-  /// 활성 칸에 입력을 받는 터미널이 없으면(고르기, observed, 끝남, 끊김) 포커스를 터미널 밖으로 옮긴다.
+  /// 활성 칸에 입력을 받는 터미널이 없으면(observed, 끝남, 끊김) 포커스를 터미널 밖으로 옮긴다.
   /// 그래야 키가 활성이 아닌 칸 터미널로 가지 않는다. 터미널이 있으면 그 칸 터미널이 스스로 잡는다.
-  void _keysFocusUnlessTerminal() {
-    final key = _layout.keyOf(_layout.activeId);
-    final s = key == null ? null : _sessionOf(key);
+  void _sinkFocusUnlessTerminal() {
+    final key = _layout.activeKey;
+    final s = key == null ? null : c.tabSession(key);
     final liveTerminal = s != null && s.isOwned && !s.status.isFinished && c.status == ConnectionStatus.open;
-    if (!liveTerminal) _keys.requestFocus();
+    if (!liveTerminal) _focusSink.requestFocus();
   }
-
-  // ---- 사용자 동작 ----
-
-  /// 탭, 답한 뒤 칩: 그 세션을 보여 준다 (카드·알림과 같은 `openSession` 규칙).
-  void _select(Session s) => c.openSession(s);
-
-  void _activate(int id) {
-    if (_layout.activeId == id) return;
-    final key = _layout.keyOf(id);
-    final s = key == null ? null : _sessionOf(key);
-    if (s != null) {
-      c.openInPane(id, s);
-    } else {
-      _layout.activate(id); // 고르기 칸: 지금 세션은 그대로.
-    }
-  }
-
-  void _pick(int id, Session s) {
-    _lastSeen[s.key] = s;
-    c.openInPane(id, s);
-  }
-
-  void _split(Axis axis) => _layout.split(axis);
 
   // ---- 화면 ----
 
   @override
   Widget build(BuildContext context) {
-    final split = _layout.isSplit;
     final current = widget.session;
-    final open = {
-      for (final id in _layout.paneIds) ?_layout.keyOf(id),
-    };
     final main = Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _FocusTabs(
-            sessions: c.focusTabs(current),
-            controller: c,
-            current: current.key,
-            open: open,
-            canSplit: _layout.canSplit,
-            onSelect: _select,
-            onClose: (s) => closeFocusTab(context, c, s),
-            onSplit: _split,
-            onNew: switch (_projectOf(current)) {
-              final pr? => () => c.quickStart(pr),
-              null => null,
-            },
-            starting: current.projectId != null && c.isQuickStarting(current.projectId!),
-            unseen: c.isUnseenDone,
-            afterAnswer: switch (c.afterAnswer) {
-              (:final session, :final next) => ResumeChip(
-                key: const ValueKey('after-answer-chip'),
-                name: session.name,
-                label: next ? L.afterAnswerNext(session.name) : L.afterAnswerBack(session.name),
-                icon: next ? Icons.arrow_forward : Icons.arrow_back,
-                onTap: () => _select(session),
-              ),
-              null => null,
-            },
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          child: Padding(
+            padding: EdgeInsets.all(_layout.isSplit ? S.s2 : 0),
+            child: _root(),
           ),
-          Expanded(
-            child: Padding(
-              padding: EdgeInsets.all(split ? S.s2 : 0),
-              child: _node(_layout.root, open),
-            ),
-          ),
-          // 아래 세션 정보 줄 (DESIGN.md 8.1 "M6.0 UI 개편" 크게 보기). 분할 중이면 활성 칸 세션.
-          FocusFooter(session: current, controller: c),
-        ],
-      );
+        ),
+        // 아래 세션 정보 줄 (DESIGN.md 8.1 "M6.0 UI 개편" 크게 보기). 활성 칸의 활성 탭 세션.
+        FocusFooter(session: current, controller: c),
+      ],
+    );
     return Focus(
-      focusNode: _keys,
+      focusNode: _focusSink,
       autofocus: true,
       // 오른쪽 worktree 패널 (DESIGN.md 8.1 "분할 화면" 2026-12-01 오른쪽 패널).
       child: LayoutBuilder(
@@ -347,8 +204,7 @@ class _FocusScreenState extends State<FocusScreen> {
     );
   }
 
-  ProjectSummary? _projectOf(Session s) {
-    final id = s.projectId;
+  ProjectSummary? _projectOf(String? id) {
     if (id == null) return null;
     for (final pr in c.board.projects) {
       if (pr.id == id) return pr;
@@ -364,103 +220,187 @@ class _FocusScreenState extends State<FocusScreen> {
     setState(() {});
   }
 
-  Widget _node(SplitNode n, Set<String> open) => switch (n) {
-    SplitLeaf(:final id) => _pane(id, open),
-    SplitBranch() => _branch(n, open),
+  /// 배치 전체. 창이 배치의 최소 크기보다 작으면(큰 화면에서 만든 배치를 작은 창에서 복원 등)
+  /// 최소 크기로 그리고 가로·세로 스크롤로 본다. 칸이 최소보다 작아지거나 음수 크기가 나오지 않는다.
+  Widget _root() => LayoutBuilder(
+    builder: (context, box) {
+      final tree = _node(_layout.root);
+      final need = _minOf(_layout.root);
+      if (box.maxWidth >= need.width && box.maxHeight >= need.height) return tree;
+      return SingleChildScrollView(
+        key: const ValueKey('split-overflow'),
+        scrollDirection: Axis.horizontal,
+        child: SingleChildScrollView(
+          child: SizedBox(
+            width: math.max(box.maxWidth, need.width),
+            height: math.max(box.maxHeight, need.height),
+            child: tree,
+          ),
+        ),
+      );
+    },
+  );
+
+  /// 노드의 최소 크기: 칸은 폭 [paneMinWidth], 높이 [paneMinHeight] + 탭 줄. 묶음은 그 방향으로 더하고 경계선을 넣는다.
+  static Size _minOf(SplitNode n) => switch (n) {
+    SplitLeaf() => const Size(paneMinWidth, paneMinHeight + _tabsHeight),
+    SplitBranch(:final axis, :final first, :final second) => _joinMin(axis, _minOf(first), _minOf(second)),
   };
 
-  Widget _branch(SplitBranch b, Set<String> open) => LayoutBuilder(
+  static Size _joinMin(Axis axis, Size a, Size b) => axis == Axis.horizontal
+      ? Size(a.width + b.width + _dividerSize, math.max(a.height, b.height))
+      : Size(math.max(a.width, b.width), a.height + b.height + _dividerSize);
+
+  Widget _node(SplitNode n) => switch (n) {
+    SplitLeaf(:final id) => _pane(id),
+    SplitBranch() => _branch(n),
+  };
+
+  Widget _branch(SplitBranch b) => LayoutBuilder(
     builder: (context, box) {
       final horizontal = b.axis == Axis.horizontal;
-      final total = (horizontal ? box.maxWidth : box.maxHeight) - _dividerSize;
-      final min = horizontal ? paneMinWidth : paneMinHeight;
-      final first = total * clampRatio(b.ratio, total, min);
+      final total = math.max(0.0, (horizontal ? box.maxWidth : box.maxHeight) - _dividerSize);
+      // 양쪽 최소는 그 안의 칸 수만큼(위아래 칸은 탭 줄 포함). 경계선을 끌어도 그 아래로 줄지 않는다.
+      final a = _minOf(b.first), z = _minOf(b.second);
+      final minFirst = horizontal ? a.width : a.height, minSecond = horizontal ? z.width : z.height;
+      double clamp(double r) => clampSplit(r, total, minFirst, minSecond);
+      final first = total * clamp(b.ratio);
       return Flex(
         direction: b.axis,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SizedBox(width: horizontal ? first : null, height: horizontal ? null : first, child: _node(b.first, open)),
+          SizedBox(width: horizontal ? first : null, height: horizontal ? null : first, child: _node(b.first)),
           SplitDivider(
             axis: b.axis,
-            onDrag: (delta) => _layout.setRatio(b, clampRatio(clampRatio(b.ratio, total, min) + delta / total, total, min)),
+            onDrag: (delta) => total <= 0 ? null : _layout.setRatio(b, clamp(clamp(b.ratio) + delta / total)),
           ),
-          Expanded(child: _node(b.second, open)),
+          Expanded(child: _node(b.second)),
         ],
       );
     },
   );
 
-  Widget _pane(int id, Set<String> open) {
-    final key = _layout.keyOf(id);
-    final projectId = _layout.projectOf(id);
-    return _PaneDropTarget(
-      paneId: id,
-      canSplit: _layout.canSplit,
-      sessionKey: key,
-      onDrop: (s, edge) => c.dropTab(id, s, edge),
-      child: _paneView(id, key, projectId, open),
-    );
-  }
-
-  Widget _paneView(int id, String? key, String? projectId, Set<String> open) {
+  Widget _pane(int id) {
+    final layout = _layout;
+    final key = layout.activeTabOf(id);
+    final project = _projectOf(layout.projectId);
+    final active = id == layout.activeId;
     return SplitPaneView(
       key: _paneKeys.putIfAbsent(id, GlobalKey.new),
       controller: c,
       paneId: id,
+      tabs: [
+        for (final k in layout.tabsOf(id)) ?c.tabSession(k),
+      ],
       sessionKey: key,
-      session: key == null ? null : _sessionOf(key),
-      active: id == _layout.activeId,
-      split: _layout.isSplit,
-      candidates: key == null ? [for (final s in c.board.sessions) if (s.projectId == projectId) s] : const [],
-      projectId: projectId,
-      open: open,
-      onActivate: () => _activate(id),
-      onClose: () => _closePane(id),
-      onPick: (s) => _pick(id, s),
+      session: key == null ? null : c.tabSession(key),
+      active: active,
+      split: layout.isSplit,
+      isNoOpDrop: (s, edge) => layout.isNoOpDrop(s.key, id, edge),
+      onActivate: () => c.activatePane(id),
+      onSelect: c.openSession,
+      onClose: (s) => closeFocusTab(context, c, s),
+      onSplit: (s, edge) => c.dropTab(id, s, edge),
+      onDropEdge: (s, edge) => c.dropTab(id, s, edge),
+      onDropTab: (s, index) => c.moveTab(s, id, index: index),
+      onNew: project == null ? null : () => c.quickStartInPane(project, id),
+      starting: project != null && c.isQuickStarting(project.id),
+      afterAnswer: active
+          ? switch (c.afterAnswer) {
+              (:final session, :final next) => ResumeChip(
+                key: const ValueKey('after-answer-chip'),
+                name: session.name,
+                label: next ? L.afterAnswerNext(session.name) : L.afterAnswerBack(session.name),
+                icon: next ? Icons.arrow_forward : Icons.arrow_back,
+                onTap: () => c.openSession(session),
+              ),
+              null => null,
+            }
+          : null,
     );
   }
 }
 
-/// 크게 보기 탭 줄: 같은 프로젝트 세션 탭과 끝의 [+]. 프로젝트 라벨은 두지 않는다(사이드바와 겹친다).
-/// 나누기는 탭 오른쪽 클릭 메뉴에 있다 (DESIGN.md 8.1, 13장 2026-12-01).
-class _FocusTabs extends StatelessWidget {
-  const _FocusTabs({
+/// 칸 탭 줄: 그 칸 세션 탭과 끝의 [+]. 탭을 끌어 다른 칸에 놓으면 옮기기·나누기, 이 줄에 놓으면 그 자리에 끼운다.
+class _PaneTabs extends StatefulWidget {
+  const _PaneTabs({
+    required this.paneId,
     required this.sessions,
-    this.controller,
+    required this.controller,
     required this.current,
-    required this.open,
-    required this.canSplit,
+    required this.paneActive,
+    required this.split,
+    required this.canSplitH,
+    required this.canSplitV,
     required this.onSelect,
     required this.onClose,
     required this.onSplit,
+    required this.onDropTab,
     required this.onNew,
     required this.starting,
     this.afterAnswer,
-    this.unseen = _never,
   });
+  final int paneId;
   final List<Session> sessions;
-  final BoardController? controller;
+  final BoardController controller;
 
-  /// 끝났는데 아직 열어 보지 않은 세션 (탭 이름 뒤 점).
-  final bool Function(Session s) unseen;
-  static bool _never(Session _) => false;
-  final String current;
-  final Set<String> open;
-  final bool canSplit;
+  /// 이 칸의 활성 탭 key.
+  final String? current;
+
+  /// 이 칸이 활성 칸이다 (활성 탭 밑줄을 강조색으로).
+  final bool paneActive;
+  final bool split;
+
+  /// 이 칸을 좌우·위아래로 나눌 공간이 있다 (메뉴 항목 켬).
+  final bool canSplitH;
+  final bool canSplitV;
   final ValueChanged<Session> onSelect;
   final ValueChanged<Session> onClose;
-  final ValueChanged<Axis> onSplit;
+  final void Function(Session s, DropEdge edge) onSplit;
 
-  /// 탭 끝 [+]. 시작할 프로젝트가 없으면(미분류) null.
+  /// 탭을 이 줄의 [index] 자리에 놓았다.
+  final void Function(Session s, int index) onDropTab;
+
+  /// [+]. 시작할 프로젝트가 없으면(미분류) null.
   final VoidCallback? onNew;
 
   /// 그 프로젝트를 보내는 중이면 [+]를 잠깐 끈다.
   final bool starting;
 
-  /// 권한에 답한 뒤 "다음 대기 / 이전 세션" 칩. 탭 줄 오른쪽 끝.
+  /// 권한에 답한 뒤 "다음 대기 / 이전 세션" 칩. 활성 칸 탭 줄 오른쪽 끝.
   final Widget? afterAnswer;
 
-  /// 탭을 끌어 칸에 놓으면 나누기·바꾸기 (DESIGN.md 8.1 "탭 끌어다 나누기"). 탭 위젯은 그대로 감싸기만 한다.
+  @override
+  State<_PaneTabs> createState() => _PaneTabsState();
+}
+
+class _PaneTabsState extends State<_PaneTabs> {
+  final _tabKeys = <String, GlobalKey>{};
+
+  /// 끄는 탭을 놓을 자리(탭 줄 안 x). 끄는 중이 아니면 null.
+  double? _insertX;
+
+  /// 포인터 위치(전역) → 끼울 자리 번호와 표시할 x. 탭 가운데보다 왼쪽이면 그 탭 앞이다.
+  (int, double) _slotAt(Offset global) {
+    final box = context.findRenderObject() as RenderBox;
+    final x = box.globalToLocal(global).dx;
+    var index = 0;
+    double mark = 0;
+    for (final s in widget.sessions) {
+      final tab = _tabKeys[s.key]?.currentContext?.findRenderObject();
+      if (tab is! RenderBox || !tab.hasSize) continue;
+      final left = box.globalToLocal(tab.localToGlobal(Offset.zero)).dx;
+      if (x < left + tab.size.width / 2) return (index, left);
+      index++;
+      mark = left + tab.size.width;
+    }
+    return (index, mark);
+  }
+
+  /// 이 칸의 유일한 탭을 이 줄에 놓는 것은 아무 일도 아니다.
+  bool _noOp(Session s) => widget.sessions.length == 1 && widget.sessions.single.key == s.key;
+
+  /// 탭을 끌어 칸에 놓으면 나누기·옮기기 (DESIGN.md 8.1 "탭 끌어다 나누기"). 탭 위젯은 그대로 감싸기만 한다.
   /// 피드백 왼쪽 위가 포인터라서, 놓는 칸이 `details.offset`을 포인터 위치로 쓴다.
   Widget _draggable(Session s, Widget tab) => _SlopDraggable<Session>(
     data: s,
@@ -473,55 +413,89 @@ class _FocusTabs extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    return Container(
-      height: 41,
-      padding: const EdgeInsets.symmetric(horizontal: S.s3),
-      decoration: BoxDecoration(
-        color: p.panel,
-        border: Border(bottom: BorderSide(color: p.line)),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  for (final s in sessions)
-                    Padding(
-                      padding: const EdgeInsets.only(right: S.s1),
-                      child: _draggable(
-                        s,
-                        _Tab(
-                          session: s,
-                          controller: controller,
-                          unseen: unseen(s),
-                          current: s.key == current,
-                          open: open.contains(s.key),
-                          canSplit: canSplit,
-                          onTap: () => onSelect(s),
-                          onClose: () => onClose(s),
-                          onSplit: onSplit,
-                        ),
-                      ),
+    final keys = {for (final s in widget.sessions) s.key};
+    _tabKeys.removeWhere((k, _) => !keys.contains(k));
+    final canMove = widget.sessions.length > 1;
+    return DragTarget<Session>(
+      onWillAcceptWithDetails: (d) => !_noOp(d.data),
+      onMove: (d) {
+        if (_noOp(d.data)) return;
+        final x = _slotAt(d.offset).$2;
+        if (x != _insertX) setState(() => _insertX = x);
+      },
+      onLeave: (_) => setState(() => _insertX = null),
+      onAcceptWithDetails: (d) {
+        final index = _slotAt(d.offset).$1;
+        setState(() => _insertX = null);
+        widget.onDropTab(d.data, index);
+      },
+      builder: (context, _, _) => Container(
+        key: ValueKey('pane-tabs-${widget.paneId}'),
+        height: _tabsHeight,
+        padding: const EdgeInsets.symmetric(horizontal: S.s3),
+        decoration: BoxDecoration(
+          color: p.panel,
+          border: Border(bottom: BorderSide(color: p.line)),
+        ),
+        child: Stack(
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (final s in widget.sessions)
+                          Padding(
+                            key: _tabKeys.putIfAbsent(s.key, GlobalKey.new),
+                            padding: const EdgeInsets.only(right: S.s1),
+                            child: _draggable(
+                              s,
+                              _Tab(
+                                session: s,
+                                controller: widget.controller,
+                                unseen: widget.controller.isUnseenDone(s),
+                                current: s.key == widget.current,
+                                accent: widget.split && widget.paneActive,
+                                canMove: canMove,
+                                canSplitH: widget.canSplitH,
+                                canSplitV: widget.canSplitV,
+                                onTap: () => widget.onSelect(s),
+                                onClose: () => widget.onClose(s),
+                                onSplit: (edge) => widget.onSplit(s, edge),
+                              ),
+                            ),
+                          ),
+                        // [+]: 이 프로젝트에서 새 worktree로 바로 시작하고 이 칸에 연다. 미분류면 없다.
+                        if (widget.onNew case final start?)
+                          PwIconButton(
+                            key: ValueKey('pane-new-${widget.paneId}'),
+                            icon: Icons.add,
+                            tooltip: L.focusNewTab,
+                            onPressed: widget.starting ? null : start,
+                          ),
+                      ],
                     ),
-                  // [+]: 지금 프로젝트에서 새 worktree로 바로 시작 (사이드바 [▶]와 같은 결). 미분류면 없다.
-                  if (onNew case final start?)
-                    PwIconButton(
-                      key: const ValueKey('focus-tab-new'),
-                      icon: Icons.add,
-                      tooltip: L.focusNewTab,
-                      onPressed: starting ? null : start,
-                    ),
+                  ),
+                ),
+                if (widget.afterAnswer case final chip?) ...[
+                  const SizedBox(width: S.s2),
+                  Flexible(flex: 0, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 260), child: chip)),
                 ],
-              ),
+              ],
             ),
-          ),
-          if (afterAnswer case final chip?) ...[
-            const SizedBox(width: S.s2),
-            Flexible(flex: 0, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 260), child: chip)),
+            // 놓을 자리: 2px 세로 막대 (orca `drop-indicator`).
+            if (_insertX case final x?)
+              Positioned(
+                key: const ValueKey('pane-tabs-insert'),
+                left: (x - S.s3 - 1).clamp(0, double.infinity),
+                top: 6,
+                bottom: 6,
+                child: IgnorePointer(child: Container(width: 2, color: p.accent)),
+              ),
           ],
-        ],
+        ),
       ),
     );
   }
@@ -590,37 +564,38 @@ class _DragChip extends StatelessWidget {
   }
 }
 
-/// 놓을 자리: 칸 폭·높이의 이만큼이 가장자리다.
+/// 놓을 자리: 칸 본문 폭·높이의 이만큼이 가장자리다.
 const _dropEdgeFraction = 0.25;
 
-/// 칸 안 위치 → 놓을 자리. 나눌 수 없으면 늘 가운데.
-DropEdge dropEdgeAt(Offset local, Size size, {required bool canSplit}) {
-  if (!canSplit || size.isEmpty) return DropEdge.center;
+/// 칸 본문 안 위치 → 놓을 자리. 좌우([allowH])·위아래([allowV])로 나눌 공간이 없으면 그쪽 가장자리는 없다.
+DropEdge dropEdgeAt(Offset local, Size size, {bool allowH = true, bool allowV = true}) {
+  if (size.isEmpty) return DropEdge.center;
   final fx = local.dx / size.width, fy = local.dy / size.height;
   final near = <DropEdge, double>{
-    if (fx < _dropEdgeFraction) DropEdge.left: fx,
-    if (fx > 1 - _dropEdgeFraction) DropEdge.right: 1 - fx,
-    if (fy < _dropEdgeFraction) DropEdge.top: fy,
-    if (fy > 1 - _dropEdgeFraction) DropEdge.bottom: 1 - fy,
+    if (allowH && fx < _dropEdgeFraction) DropEdge.left: fx,
+    if (allowH && fx > 1 - _dropEdgeFraction) DropEdge.right: 1 - fx,
+    if (allowV && fy < _dropEdgeFraction) DropEdge.top: fy,
+    if (allowV && fy > 1 - _dropEdgeFraction) DropEdge.bottom: 1 - fy,
   };
   if (near.isEmpty) return DropEdge.center;
   return near.entries.reduce((a, b) => a.value <= b.value ? a : b).key;
 }
 
-/// 칸 하나를 탭 놓기 대상으로 만든다. 끄는 동안만 놓일 자리를 반투명하게 보인다.
+/// 칸 본문을 탭 놓기 대상으로 만든다. 끄는 동안만 놓일 자리를 반투명하게 보인다.
+/// 가장자리면 그쪽으로 나누고, 가운데면 이 칸으로 옮긴다. 놓아도 그대로인 자리([isNoOpDrop])는 표시도 받기도 않는다.
 class _PaneDropTarget extends StatefulWidget {
   const _PaneDropTarget({
     required this.paneId,
-    required this.canSplit,
-    required this.sessionKey,
+    required this.allowH,
+    required this.allowV,
+    required this.isNoOpDrop,
     required this.onDrop,
     required this.child,
   });
   final int paneId;
-  final bool canSplit;
-
-  /// 이 칸의 세션. 그 세션을 이 칸에 놓으면 아무 일도 없으므로 받지 않는다(자리 표시도 없다).
-  final String? sessionKey;
+  final bool allowH;
+  final bool allowV;
+  final bool Function(Session s, DropEdge edge) isNoOpDrop;
   final void Function(Session s, DropEdge edge) onDrop;
   final Widget child;
 
@@ -631,10 +606,12 @@ class _PaneDropTarget extends StatefulWidget {
 class _PaneDropTargetState extends State<_PaneDropTarget> {
   DropEdge? _hover;
 
-  DropEdge? _edgeOf(Offset global) {
+  /// 포인터 위치 → 받을 자리. 받지 않으면 null.
+  DropEdge? _edgeOf(Session s, Offset global) {
     final box = context.findRenderObject();
     if (box is! RenderBox || !box.hasSize) return null;
-    return dropEdgeAt(box.globalToLocal(global), box.size, canSplit: widget.canSplit);
+    final edge = dropEdgeAt(box.globalToLocal(global), box.size, allowH: widget.allowH, allowV: widget.allowV);
+    return widget.isNoOpDrop(s, edge) ? null : edge;
   }
 
   void _set(DropEdge? e) {
@@ -646,12 +623,11 @@ class _PaneDropTargetState extends State<_PaneDropTarget> {
     final p = context.pal;
     return DragTarget<Session>(
       key: ValueKey('pane-drop-${widget.paneId}'),
-      onWillAcceptWithDetails: (d) => d.data.key != widget.sessionKey,
       // onMove는 받지 않는 끌기에도 불린다.
-      onMove: (d) => _set(d.data.key == widget.sessionKey ? null : _edgeOf(d.offset)),
+      onMove: (d) => _set(_edgeOf(d.data, d.offset)),
       onLeave: (_) => _set(null),
       onAcceptWithDetails: (d) {
-        final edge = _edgeOf(d.offset);
+        final edge = _edgeOf(d.data, d.offset);
         _set(null);
         if (edge != null) widget.onDrop(d.data, edge);
       },
@@ -664,27 +640,27 @@ class _PaneDropTargetState extends State<_PaneDropTarget> {
             widget.child,
             if (hover != null)
               Positioned.fill(
-              child: IgnorePointer(
-                child: FractionallySizedBox(
-                  alignment: switch (hover) {
-                    DropEdge.left => Alignment.centerLeft,
-                    DropEdge.right => Alignment.centerRight,
-                    DropEdge.top => Alignment.topCenter,
-                    DropEdge.bottom => Alignment.bottomCenter,
-                    DropEdge.center => Alignment.center,
-                  },
-                  widthFactor: hover == DropEdge.left || hover == DropEdge.right ? 0.5 : 1,
-                  heightFactor: hover == DropEdge.top || hover == DropEdge.bottom ? 0.5 : 1,
-                  child: DecoratedBox(
-                    key: const ValueKey('pane-drop-hint'),
-                    decoration: BoxDecoration(
-                      color: p.accent.withValues(alpha: 0.18),
-                      border: Border.all(color: p.accent),
+                child: IgnorePointer(
+                  child: FractionallySizedBox(
+                    alignment: switch (hover) {
+                      DropEdge.left => Alignment.centerLeft,
+                      DropEdge.right => Alignment.centerRight,
+                      DropEdge.top => Alignment.topCenter,
+                      DropEdge.bottom => Alignment.bottomCenter,
+                      DropEdge.center => Alignment.center,
+                    },
+                    widthFactor: hover == DropEdge.left || hover == DropEdge.right ? 0.5 : 1,
+                    heightFactor: hover == DropEdge.top || hover == DropEdge.bottom ? 0.5 : 1,
+                    child: DecoratedBox(
+                      key: const ValueKey('pane-drop-hint'),
+                      decoration: BoxDecoration(
+                        color: p.accent.withValues(alpha: 0.18),
+                        border: Border.all(color: p.accent),
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
           ],
         );
       },
@@ -692,19 +668,18 @@ class _PaneDropTargetState extends State<_PaneDropTarget> {
   }
 }
 
-/// 탭 닫기 (DESIGN.md 8.1 "M6.0 UI 개편" 크게 보기 "탭 닫기"). 탭 ×와 가운데 버튼이 부르는 한 곳.
-/// owned 살아 있음 = 기존 중지 확인창을 거쳐야만 중지(취소하면 탭도 그대로), 끝남 = 보드에서 지우기,
-/// observed = 탭만 닫기. 권한 응답은 보내지 않는다.
+/// 탭 닫기 (DESIGN.md 8.1 "분할 화면" 탭 ×). 탭 ×, 가운데 버튼, 메뉴의 닫기가 부르는 한 곳.
+/// owned 살아 있음 = 확인 없이 바로 중지(orca처럼, 2026-12-03), 끝남 = 보드에서 지우기, observed = 탭만 닫기.
+/// 닫은 탭은 다시 열 때([BoardController.openSession])까지 칸에 다시 붙지 않는다. 권한 응답은 보내지 않는다.
 Future<void> closeFocusTab(BuildContext context, BoardController c, Session s) async {
   if (s.canStop) {
     if (c.isStopping(s)) return;
-    if (!await confirmStopSession(context, c, s)) return;
-    // stop이 실패했으면(오류 배너) 탭을 남겨 다시 시도할 수 있게 한다.
-    if (c.actionError == null) c.leaveTab(s.key);
+    // stop이 실패했으면(오류 배너, 연결 없음 포함) 탭을 남겨 다시 시도할 수 있게 한다.
+    if (await c.stopSession(s)) c.hideTab(s.key);
     return;
   }
   if (s.status.isFinished) {
-    c.leaveTab(s.key);
+    c.hideTab(s.key);
     await c.dismissSession(s);
     return;
   }
@@ -720,8 +695,10 @@ class _Tab extends StatefulWidget {
     this.controller,
     this.unseen = false,
     required this.current,
-    required this.open,
-    required this.canSplit,
+    this.accent = false,
+    required this.canMove,
+    required this.canSplitH,
+    required this.canSplitV,
     required this.onTap,
     required this.onClose,
     required this.onSplit,
@@ -730,19 +707,27 @@ class _Tab extends StatefulWidget {
 
   /// 있으면 컨텍스트 칩이 사용률만 바뀐 갱신에도 다시 그린다.
   final BoardController? controller;
+
+  /// 이 칸의 활성 탭.
   final bool current;
+
+  /// 활성 탭 밑줄을 강조색으로 (분할 중 활성 칸, orca).
+  final bool accent;
 
   /// 끝났는데 아직 열어 보지 않았다.
   final bool unseen;
 
-  /// 분할 칸 어딘가에 열려 있다.
-  final bool open;
-  final bool canSplit;
+  /// 칸에 탭이 둘 이상이라 이 탭을 빼서 나눌 수 있다 (메뉴 "분할로 옮기기").
+  final bool canMove;
+
+  /// 칸을 좌우·위아래로 나눌 공간이 있다.
+  final bool canSplitH;
+  final bool canSplitV;
   final VoidCallback onTap;
 
   /// × 또는 가운데(휠) 버튼, 오른쪽 클릭 메뉴의 닫기.
   final VoidCallback onClose;
-  final ValueChanged<Axis> onSplit;
+  final ValueChanged<DropEdge> onSplit;
 
   @override
   State<_Tab> createState() => _TabState();
@@ -752,33 +737,31 @@ class _TabState extends State<_Tab> {
   bool _hover = false;
   final _menu = MenuController();
 
-  /// 오른쪽 클릭 메뉴: 나누기 둘 / 경로 복사 / 그 탭 닫기.
+  /// 오른쪽 클릭 메뉴: 분할로 옮기기(탭이 둘 이상일 때) / 경로 복사 / 그 탭 닫기. 단축키는 없다.
   List<Widget> _menuItems(BuildContext context) {
-    final p = context.pal;
     final s = widget.session;
-    final can = widget.canSplit;
+    Widget dir(DropEdge edge, String label, IconData icon, bool can) => MenuItemButton(
+      style: pwMenuItemStyle(context),
+      leadingIcon: Icon(icon, size: 15),
+      onPressed: can ? () => widget.onSplit(edge) : null,
+      child: Text(label),
+    );
     return [
-      MenuItemButton(
-        style: pwMenuItemStyle(context),
-        leadingIcon: const Icon(Icons.vertical_split_outlined, size: 15),
-        onPressed: can ? () => widget.onSplit(Axis.horizontal) : null,
-        child: Text(L.splitRight),
-      ),
-      MenuItemButton(
-        style: pwMenuItemStyle(context),
-        leadingIcon: const Icon(Icons.horizontal_split_outlined, size: 15),
-        onPressed: can ? () => widget.onSplit(Axis.vertical) : null,
-        child: Text(L.splitDown),
-      ),
-      if (!can)
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 240),
-            child: Text(L.splitMax, style: F.text(size: 11.5, color: p.muted)),
-          ),
+      if (widget.canMove) ...[
+        SubmenuButton(
+          style: pwMenuItemStyle(context),
+          menuStyle: pwMenuStyle(context),
+          leadingIcon: const Icon(Icons.vertical_split_outlined, size: 15),
+          menuChildren: [
+            dir(DropEdge.right, L.splitRight, Icons.arrow_forward, widget.canSplitH),
+            dir(DropEdge.left, L.splitLeft, Icons.arrow_back, widget.canSplitH),
+            dir(DropEdge.bottom, L.splitDown, Icons.arrow_downward, widget.canSplitV),
+            dir(DropEdge.top, L.splitUp, Icons.arrow_upward, widget.canSplitV),
+          ],
+          child: Text(L.moveToSplit),
         ),
-      const Divider(height: 9),
+        const Divider(height: 9),
+      ],
       MenuItemButton(
         style: pwMenuItemStyle(context),
         leadingIcon: const Icon(Icons.copy_outlined, size: 15),
@@ -803,7 +786,6 @@ class _TabState extends State<_Tab> {
     final p = context.pal;
     final s = widget.session;
     final current = widget.current;
-    final open = widget.open;
     final waiting = s.status.isWaiting;
     // 다른 탭의 ×는 자리만 차지한다(올렸을 때 탭 폭이 흔들리지 않게).
     final close = current || _hover
@@ -822,6 +804,8 @@ class _TabState extends State<_Tab> {
         : const SizedBox(width: closeSize, height: closeSize);
     // 마지막 지시는 탭에 늘 보이지 않고 툴팁에만 둔다 (2026-12-01 사용자 요청, DESIGN.md 8.1 "세션 구별").
     final prompt = promptSnippet(s.lastPrompt);
+    // 활성 칸의 활성 탭은 아래 2px 강조색 밑줄 (orca). 비활성 칸은 배경만.
+    final underline = current && widget.accent;
     final tab = Tooltip(
       message: [s.name, ?prompt, L.status(s.status)].join('\n'),
       waitDuration: const Duration(milliseconds: 600),
@@ -829,56 +813,62 @@ class _TabState extends State<_Tab> {
         button: true,
         selected: current,
         label: '${s.name}, ${L.status(s.status)}',
-        child: HoverSurface(
-          key: ValueKey('focus-tab-${s.key}'),
-          onTap: widget.onTap,
-          radius: R.sm,
-          color: current ? p.surface : const Color(0x00000000),
-          borderColor: current ? p.line : const Color(0x00000000),
-          padding: const EdgeInsets.only(left: 10, right: 3, top: 3, bottom: 3),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // 작업 중이면 보드 카드처럼 도는 고리(공유 시계라 탭이 많아도 가볍다). 끝난 상태는 체크·오류·정지 모양
-              // (색만으로 구분하지 않는다).
-              if (s.status == Status.working)
-                SizedBox.square(
-                  key: ValueKey('focus-tab-spinner-${s.key}'),
-                  dimension: 12,
-                  child: Center(child: RunSpinner(color: p.run, size: 10)),
-                )
-              else
-                StatusGlyph(s.status, size: 12),
-              const SizedBox(width: S.s1 + 2),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 220),
-                child: Text(
-                  s.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: F.text(
-                    size: 12.5,
-                    weight: current ? 590 : 510,
-                    color: current ? p.fg : (open ? p.fg2 : p.muted),
+        child: DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(
+            border: underline ? Border(bottom: BorderSide(color: p.accent, width: 2)) : null,
+          ),
+          child: HoverSurface(
+            key: ValueKey('focus-tab-${s.key}'),
+            onTap: widget.onTap,
+            radius: R.sm,
+            color: current ? p.surface : const Color(0x00000000),
+            borderColor: current ? p.line : const Color(0x00000000),
+            padding: const EdgeInsets.only(left: 10, right: 3, top: 3, bottom: 3),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // 작업 중이면 보드 카드처럼 도는 고리(공유 시계라 탭이 많아도 가볍다). 끝난 상태는 체크·오류·정지 모양
+                // (색만으로 구분하지 않는다).
+                if (s.status == Status.working)
+                  SizedBox.square(
+                    key: ValueKey('focus-tab-spinner-${s.key}'),
+                    dimension: 12,
+                    child: Center(child: RunSpinner(color: p.run, size: 10)),
+                  )
+                else
+                  StatusGlyph(s.status, size: 12),
+                const SizedBox(width: S.s1 + 2),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 220),
+                  child: Text(
+                    s.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: F.text(
+                      size: 12.5,
+                      weight: current ? 590 : 510,
+                      color: current ? p.fg : p.muted,
+                    ),
                   ),
                 ),
-              ),
-              if (widget.unseen) ...[
-                const SizedBox(width: S.s1 + 1),
-                UnseenDot(key: ValueKey('unseen-tab-${s.key}')),
+                if (widget.unseen) ...[
+                  const SizedBox(width: S.s1 + 1),
+                  UnseenDot(key: ValueKey('unseen-tab-${s.key}')),
+                ],
+                if (s.contextPercent != null) ...[
+                  const SizedBox(width: S.s1 + 1),
+                  ContextChip(session: s, controller: widget.controller),
+                ],
+                // 대기 상태는 색만으로 구분하지 않게 라벨도 붙인다.
+                if (waiting) ...[
+                  const SizedBox(width: S.s1 + 2),
+                  Text(L.status(s.status), style: F.text(size: 11, weight: 590, color: p.hot)),
+                ],
+                const SizedBox(width: S.s1),
+                close,
               ],
-              if (s.contextPercent != null) ...[
-                const SizedBox(width: S.s1 + 1),
-                ContextChip(session: s, controller: widget.controller),
-              ],
-              // 대기 상태는 색만으로 구분하지 않게 라벨도 붙인다.
-              if (waiting) ...[
-                const SizedBox(width: S.s1 + 2),
-                Text(L.status(s.status), style: F.text(size: 11, weight: 590, color: p.hot)),
-              ],
-              const SizedBox(width: S.s1),
-              close,
-            ],
+            ),
           ),
         ),
       ),
@@ -901,354 +891,123 @@ class _TabState extends State<_Tab> {
   }
 }
 
-/// 분할 칸 하나. 한 칸일 때는 테두리·머리줄 없이 보통 크게 보기와 같다.
+/// 분할 칸 하나: 위에 그 칸 탭 줄, 아래에 활성 탭 세션 본문. 한 칸일 때는 테두리 없이 보통 크게 보기와 같다.
 /// 칸 아무 곳이나 누르면 활성. 위젯 구조는 한 칸/여러 칸에서 같게 두어 터미널 상태가 이어진다.
 class SplitPaneView extends StatelessWidget {
   const SplitPaneView({
     super.key,
     required this.controller,
     required this.paneId,
+    required this.tabs,
     required this.sessionKey,
     required this.session,
     required this.active,
     required this.split,
-    required this.candidates,
-    this.projectId,
-    required this.open,
+    required this.isNoOpDrop,
     required this.onActivate,
+    required this.onSelect,
     required this.onClose,
-    required this.onPick,
+    required this.onSplit,
+    required this.onDropEdge,
+    required this.onDropTab,
+    required this.onNew,
+    this.starting = false,
+    this.afterAnswer,
   });
 
   final BoardController controller;
   final int paneId;
 
-  /// null이면 고르기 칸.
+  /// 이 칸의 탭 세션 (화면 순서).
+  final List<Session> tabs;
+
+  /// 이 칸의 활성 탭.
   final String? sessionKey;
   final Session? session;
+
+  /// 활성 칸.
   final bool active;
   final bool split;
-
-  /// 고르기 칸 목록 (같은 프로젝트 세션).
-  final List<Session> candidates;
-
-  /// 고르기 칸의 프로젝트 (새 세션을 시작할 곳). 미분류면 null.
-  final String? projectId;
-
-  /// 칸에 열린 세션 key.
-  final Set<String> open;
+  final bool Function(Session s, DropEdge edge) isNoOpDrop;
   final VoidCallback onActivate;
-  final VoidCallback onClose;
-  final ValueChanged<Session> onPick;
+  final ValueChanged<Session> onSelect;
+  final ValueChanged<Session> onClose;
+
+  /// 탭 메뉴 "분할로 옮기기".
+  final void Function(Session s, DropEdge edge) onSplit;
+
+  /// 탭을 이 칸 본문에 놓았다 (가장자리면 나누기, 가운데면 옮기기).
+  final void Function(Session s, DropEdge edge) onDropEdge;
+
+  /// 탭을 이 칸 탭 줄의 자리에 놓았다.
+  final void Function(Session s, int index) onDropTab;
+  final VoidCallback? onNew;
+  final bool starting;
+  final Widget? afterAnswer;
 
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
     final s = session;
-    final Widget body;
-    if (s != null) {
-      body = FocusView(
-        controller: controller,
-        session: s,
-        autofocus: active,
-        compact: split,
-      );
-    } else if (sessionKey == null) {
-      body = _PanePicker(
-        controller: controller,
-        paneId: paneId,
-        projectId: projectId,
-        candidates: candidates,
-        open: open,
-        onPick: onPick,
-      );
-    } else {
-      body = const SizedBox.shrink();
-    }
     final radius = BorderRadius.circular(split ? R.md : 0);
-    return Listener(
-      behavior: HitTestBehavior.translucent,
-      onPointerDown: (_) => onActivate(),
-      child: ClipRRect(
-        borderRadius: radius,
-        child: DecoratedBox(
-          position: DecorationPosition.foreground,
-          decoration: BoxDecoration(
+    return LayoutBuilder(
+      builder: (context, box) {
+        // 나누면 두 칸 모두 최소 크기 이상이어야 한다. 위아래는 새 칸에도 탭 줄이 붙는다.
+        final canH = box.maxWidth >= paneMinWidth * 2 + _dividerSize;
+        final canV = box.maxHeight >= (paneMinHeight + _tabsHeight) * 2 + _dividerSize;
+        return Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: (_) => onActivate(),
+          child: ClipRRect(
             borderRadius: radius,
-            border: split ? Border.all(color: active ? p.accent.withValues(alpha: 0.7) : p.line) : null,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (split) _PaneHeader(controller: controller, session: s, active: active, onClose: onClose),
-              Expanded(key: const ValueKey('pane-body'), child: body),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _PaneHeader extends StatelessWidget {
-  const _PaneHeader({required this.controller, required this.session, required this.active, required this.onClose});
-  final BoardController controller;
-  final Session? session;
-  final bool active;
-  final VoidCallback onClose;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.pal;
-    final s = session;
-    final stopping = s != null && controller.isStopping(s);
-    return Container(
-      height: 34,
-      padding: const EdgeInsets.only(left: S.s3, right: S.s1 + 2),
-      decoration: BoxDecoration(
-        color: active ? p.surface : p.panel,
-        border: Border(bottom: BorderSide(color: p.line)),
-      ),
-      child: Row(
-        children: [
-          if (s == null) ...[
-            Icon(Icons.list_alt_outlined, size: 14, color: active ? p.accent : p.muted),
-            const SizedBox(width: S.s2),
-            Expanded(
-              child: Text(
-                L.panePickTitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: F.text(size: 12.5, weight: 590, color: active ? p.fg : p.fg2),
+            child: DecoratedBox(
+              // 비활성 칸은 바탕색을 살짝 덧칠한다. Opacity와 달리 칸마다 합성 레이어를 만들지 않는다.
+              key: const ValueKey('pane-dim'),
+              position: DecorationPosition.foreground,
+              decoration: BoxDecoration(
+                borderRadius: radius,
+                color: split && !active ? p.bg.withValues(alpha: _inactiveDim) : null,
+                border: split ? Border.all(color: p.line) : null,
               ),
-            ),
-          ] else ...[
-            // 좁은 칸에서는 이름과 상태 이름을 함께 말줄임한다.
-            Expanded(
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Flexible(
-                    child: Text(
-                      s.name,
-                      key: ValueKey('pane-title-${s.key}'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: F.text(size: 12.5, weight: active ? 590 : 510, color: active ? p.fg : p.fg2),
+                  _PaneTabs(
+                    paneId: paneId,
+                    sessions: tabs,
+                    controller: controller,
+                    current: sessionKey,
+                    paneActive: active,
+                    split: split,
+                    canSplitH: canH,
+                    canSplitV: canV,
+                    onSelect: onSelect,
+                    onClose: onClose,
+                    onSplit: onSplit,
+                    onDropTab: onDropTab,
+                    onNew: onNew,
+                    starting: starting,
+                    afterAnswer: afterAnswer,
+                  ),
+                  Expanded(
+                    key: const ValueKey('pane-body'),
+                    child: _PaneDropTarget(
+                      paneId: paneId,
+                      allowH: canH,
+                      allowV: canV,
+                      isNoOpDrop: isNoOpDrop,
+                      onDrop: onDropEdge,
+                      child: s == null
+                          ? const SizedBox.expand()
+                          : FocusView(controller: controller, session: s, autofocus: active, compact: split),
                     ),
                   ),
-                  const SizedBox(width: S.s2),
-                  Flexible(child: StatusBadge(s.status, shrink: true)),
                 ],
               ),
             ),
-            if (s.canStop)
-              PwIconButton(
-                icon: Icons.stop_circle_outlined,
-                tooltip: stopping ? L.sessionStopping : L.sessionStop,
-                onPressed: stopping ? null : () => confirmStopSession(context, controller, s),
-              ),
-          ],
-          const SizedBox(width: 2),
-          PwIconButton(icon: Icons.close, tooltip: L.paneClose, onPressed: onClose),
-        ],
-      ),
-    );
-  }
-}
-
-/// 새 칸: 같은 프로젝트 세션 고르기(이미 다른 칸에 열린 세션은 막는다)와 새 세션 시작.
-/// 새 세션은 사이드바와 같은 컨트롤러 기능(`createSession`, 새 세션 창)을 쓰고, 만든 세션은 이 칸에 열린다.
-class _PanePicker extends StatefulWidget {
-  const _PanePicker({
-    required this.controller,
-    required this.paneId,
-    required this.projectId,
-    required this.candidates,
-    required this.open,
-    required this.onPick,
-  });
-  final BoardController controller;
-  final int paneId;
-
-  /// 나눈 칸 세션의 프로젝트. 미분류(null)거나 등록 해제됐으면 새 세션을 시작할 곳이 없다.
-  final String? projectId;
-  final List<Session> candidates;
-  final Set<String> open;
-  final ValueChanged<Session> onPick;
-
-  @override
-  State<_PanePicker> createState() => _PanePickerState();
-}
-
-class _PanePickerState extends State<_PanePicker> {
-  bool _starting = false;
-  String? _error;
-
-  ProjectSummary? get _project {
-    for (final pr in widget.controller.board.projects) {
-      if (pr.id == widget.projectId) return pr;
-    }
-    return null;
-  }
-
-  /// [바로 시작]: 사이드바 [▶]와 같은 요청(새 worktree, 자동 브랜치, 첫 지시 없음). 누를 때만 보낸다.
-  Future<void> _quickStart(ProjectSummary pr) async {
-    if (_starting) return;
-    setState(() {
-      _starting = true;
-      _error = null;
-    });
-    try {
-      await widget.controller.createSession(widget.controller.quickRequest(pr.id), intoPane: widget.paneId);
-    } on Object catch (e) {
-      if (mounted) setState(() => _error = L.newFailed(widget.controller.errorText(e)));
-    } finally {
-      if (mounted) setState(() => _starting = false);
-    }
-  }
-
-  void _newWorktree(ProjectSummary pr) {
-    setState(() => _error = null);
-    showNewSessionDialog(context, widget.controller, projectId: pr.id, intoPane: widget.paneId);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.pal;
-    final pr = _project;
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(S.s3),
-      child: Align(
-        alignment: Alignment.topCenter,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 520),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(L.panePickHint, style: F.text(size: 12, color: p.muted)),
-              const SizedBox(height: S.s2),
-              if (widget.candidates.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: S.s3),
-                  child: Text(L.panePickEmpty, style: F.text(size: 13, color: p.fg2)),
-                ),
-              for (final s in widget.candidates)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: S.s1 + 2),
-                  child: _PickRow(session: s, open: widget.open.contains(s.key), onPick: () => widget.onPick(s)),
-                ),
-              if (pr != null) ...[
-                const SizedBox(height: S.s3),
-                Container(height: 1, color: p.line),
-                const SizedBox(height: S.s3),
-                Text(L.paneStartTitle, style: F.text(size: 12, weight: 590, color: p.fg2)),
-                const SizedBox(height: S.s2),
-                // 칸이 버튼보다 좁으면 버튼을 줄여 그린다 (영어 라벨이 더 길 수 있다).
-                Wrap(
-                  spacing: S.s2,
-                  runSpacing: S.s2,
-                  children: [
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Tooltip(
-                        message: L.paneQuickStartTip,
-                        waitDuration: const Duration(milliseconds: 600),
-                        child: PwButton(
-                          key: const ValueKey('pane-quick-start'),
-                          label: _starting ? L.newSubmitting : L.paneQuickStart,
-                          icon: Icons.play_arrow_rounded,
-                          onPressed: _starting ? null : () => _quickStart(pr),
-                        ),
-                      ),
-                    ),
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Tooltip(
-                        message: L.paneNewWorktreeTip,
-                        waitDuration: const Duration(milliseconds: 600),
-                        child: PwButton(
-                          key: const ValueKey('pane-new-worktree'),
-                          label: L.paneNewWorktree,
-                          icon: Icons.call_split,
-                          kind: ButtonKind.secondary,
-                          onPressed: _starting ? null : () => _newWorktree(pr),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                if (_error case final err?) ...[const SizedBox(height: S.s2), InlineError(err)],
-              ],
-            ],
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _PickRow extends StatelessWidget {
-  const _PickRow({required this.session, required this.open, required this.onPick});
-  final Session session;
-  final bool open;
-  final VoidCallback onPick;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.pal;
-    final s = session;
-    return Semantics(
-      button: true,
-      enabled: !open,
-      label: s.name,
-      child: Opacity(
-        opacity: open ? 0.55 : 1,
-        child: HoverSurface(
-          key: ValueKey('pick-${s.key}'),
-          onTap: open ? null : onPick,
-          radius: R.sm,
-          padding: const EdgeInsets.symmetric(horizontal: S.s3 - 4, vertical: S.s2),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      s.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: F.text(size: 13, weight: 510, color: p.fg),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      s.branch ?? L.cardNoBranch,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: s.branch != null ? F.code(size: 11, color: p.muted) : F.text(size: 11, color: p.muted),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: S.s2),
-              Flexible(child: StatusBadge(s.status, shrink: true)),
-              const SizedBox(width: S.s2),
-              if (open)
-                Flexible(
-                  child: Text(
-                    L.paneAlreadyOpen,
-                    maxLines: 1,
-                    softWrap: false,
-                    overflow: TextOverflow.ellipsis,
-                    style: F.text(size: 11, color: p.muted),
-                  ),
-                )
-              else
-                Icon(Icons.arrow_forward, size: 14, color: p.muted),
-            ],
-          ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
@@ -1319,7 +1078,6 @@ class _SplitDividerState extends State<SplitDivider> {
   }
 }
 
-/// 테스트용: 크게 보기 화면이 들고 있는 칸 GlobalKey 수와 세션 마지막 모습 수.
+/// 테스트용: 크게 보기 화면이 들고 있는 칸 GlobalKey 수.
 @visibleForTesting
-({int paneKeys, int lastSeen}) debugFocusScreenCaches(State<FocusScreen> s) =>
-    s is _FocusScreenState ? (paneKeys: s._paneKeys.length, lastSeen: s._lastSeen.length) : (paneKeys: 0, lastSeen: 0);
+({int paneKeys}) debugFocusScreenCaches(State<FocusScreen> s) => (paneKeys: s is _FocusScreenState ? s._paneKeys.length : 0);

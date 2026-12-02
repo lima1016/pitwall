@@ -4,7 +4,7 @@
 //! - 처음 확인은 기준 시각만 적는다. 그 뒤로는 "지난 확인 이후 + 1분"을 묻고 본 것 기록으로 거른다.
 //! - 429면 그 사이트는 두 주기 건너뛴다. 실패는 재시도 루프 없이 다음 주기를 기다린다.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -63,20 +63,68 @@ struct SiteState {
     next_check_at: Option<DateTime<Utc>>,
 }
 
+/// 들고 있는 알림 하나와 그 일련번호.
+struct Stored {
+    seq: u64,
+    notice: Notice,
+}
+
 #[derive(Default)]
 struct Inner {
     seen: Option<SeenFile>,
-    notices: VecDeque<Notice>,
-    /// 이번 서버 실행에서 받은 알림 수(일련번호). 안 읽은 수 = `received - read_upto`.
+    /// 최신이 앞. 숨긴 알림은 빠진다.
+    notices: VecDeque<Stored>,
+    /// 이번 서버 실행에서 받은 알림 수(일련번호).
     received: u64,
     /// 앱이 "여기까지 봤다"고 알려 온 번호. 그 뒤에 온 알림은 읽음 요청이 지우지 않는다.
     read_upto: u64,
+    /// `read_upto`보다 뒤인데 하나씩 읽음(또는 숨기기)한 번호 (M6.5-J2).
+    /// 안 읽은 수 = `received - read_upto - read_one.len()`.
+    read_one: HashSet<u64>,
     sites: HashMap<Uuid, SiteState>,
 }
 
 impl Inner {
     fn unread(&self) -> u64 {
-        self.received - self.read_upto
+        self.received - self.read_upto - self.read_one.len() as u64
+    }
+
+    fn is_read(&self, seq: u64) -> bool {
+        seq <= self.read_upto || self.read_one.contains(&seq)
+    }
+
+    /// 앱에 보이는 목록: 알림마다 `read`를 붙인다.
+    fn notices_json(&self) -> Value {
+        Value::Array(
+            self.notices
+                .iter()
+                .map(|s| {
+                    let mut v = serde_json::to_value(&s.notice).unwrap_or(Value::Null);
+                    if let Some(o) = v.as_object_mut() {
+                        o.insert("read".into(), Value::Bool(self.is_read(s.seq)));
+                    }
+                    v
+                })
+                .collect(),
+        )
+    }
+
+    /// 키가 맞는 알림을 읽음으로. 바뀐 게 있으면 `true`.
+    fn read_keys(&mut self, keys: &HashSet<&str>) -> bool {
+        let seqs: Vec<u64> = self
+            .notices
+            .iter()
+            .filter(|s| keys.contains(s.notice.key.as_str()))
+            .map(|s| s.seq)
+            .collect();
+        let mut changed = false;
+        for seq in seqs {
+            if !self.is_read(seq) {
+                self.read_one.insert(seq);
+                changed = true;
+            }
+        }
+        changed
     }
 
     fn sites_json(&self) -> Value {
@@ -263,10 +311,14 @@ impl JiraNotify {
             inner.seen = Some(seen);
             inner.sites = states;
             for n in &fresh {
-                inner.notices.push_front(n.clone());
+                inner.received += 1;
+                let seq = inner.received;
+                inner.notices.push_front(Stored {
+                    seq,
+                    notice: n.clone(),
+                });
             }
             inner.notices.truncate(KEEP_NOTICES);
-            inner.received += fresh.len() as u64;
             (inner.unread(), inner.received, inner.sites_json())
         };
         let bus = st.board.events();
@@ -286,7 +338,7 @@ impl JiraNotify {
 
     fn overview(&self) -> Value {
         let inner = lock(&self.inner);
-        json!({ "notices": inner.notices, "unread": inner.unread(), "seq": inner.received, "sites": inner.sites_json() })
+        json!({ "notices": inner.notices_json(), "unread": inner.unread(), "seq": inner.received, "sites": inner.sites_json() })
     }
 
     /// `upto`번까지 읽음. 없으면 전부. 바뀌었으면 (안 읽은 수, 번호, 사이트 상태).
@@ -297,9 +349,35 @@ impl JiraNotify {
             return None;
         }
         inner.read_upto = upto;
+        inner.read_one.retain(|s| *s > upto);
         Some((inner.unread(), inner.received, inner.sites_json()))
     }
+
+    /// 그 키의 알림만 읽음. 바뀌었으면 (안 읽은 수, 번호, 사이트 상태).
+    fn mark_read_keys(&self, keys: &[String]) -> Option<(u64, u64, Value)> {
+        let keys: HashSet<&str> = keys.iter().map(String::as_str).collect();
+        let mut inner = lock(&self.inner);
+        inner
+            .read_keys(&keys)
+            .then(|| (inner.unread(), inner.received, inner.sites_json()))
+    }
+
+    /// 그 키의 알림을 이번 서버 실행 동안 목록에서 뺀다(읽음 포함). 본 것 기록은 그대로.
+    fn hide(&self, keys: &[String]) -> Option<(u64, u64, Value)> {
+        let keys: HashSet<&str> = keys.iter().map(String::as_str).collect();
+        let mut inner = lock(&self.inner);
+        let read = inner.read_keys(&keys);
+        let before = inner.notices.len();
+        inner
+            .notices
+            .retain(|s| !keys.contains(s.notice.key.as_str()));
+        (read || inner.notices.len() != before)
+            .then(|| (inner.unread(), inner.received, inner.sites_json()))
+    }
 }
+
+/// 읽음·숨기기 요청에 받는 키 수 상한.
+pub const MAX_KEYS: usize = 500;
 
 // ---- 핸들러 ----
 
@@ -312,17 +390,51 @@ pub struct ReadBody {
     /// 앱이 본 마지막 알림 번호(`jira.unread`의 `seq`). 그 뒤에 온 알림은 남는다.
     #[serde(default)]
     seq: Option<u64>,
+    /// 이 키(알림의 `key`)만 읽음 (M6.5-J2). 있으면 `seq`는 보지 않는다.
+    #[serde(default)]
+    keys: Option<Vec<String>>,
 }
 
-pub async fn read(State(st): State<AppState>, body: Option<Json<ReadBody>>) -> Response {
-    let seq = body.and_then(|Json(b)| b.seq);
-    if let Some((count, seq, sites)) = st.jira.mark_read(seq) {
+#[derive(Debug, Deserialize)]
+pub struct KeysBody {
+    keys: Vec<String>,
+}
+
+fn publish_unread(st: &AppState, changed: Option<(u64, u64, Value)>) {
+    if let Some((count, seq, sites)) = changed {
         st.board.events().publish(BoardEvent::JiraUnread {
             count: count as usize,
             seq,
             sites,
         });
     }
+}
+
+fn too_many_keys() -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(json!({ "error": "bad_request" })),
+    )
+        .into_response()
+}
+
+pub async fn read(State(st): State<AppState>, body: Option<Json<ReadBody>>) -> Response {
+    let body = body.map(|Json(b)| b).unwrap_or_default();
+    let changed = match &body.keys {
+        Some(keys) if keys.len() > MAX_KEYS => return too_many_keys(),
+        Some(keys) => st.jira.mark_read_keys(keys),
+        None => st.jira.mark_read(body.seq),
+    };
+    publish_unread(&st, changed);
+    StatusCode::NO_CONTENT.into_response()
+}
+
+pub async fn hide(State(st): State<AppState>, Json(body): Json<KeysBody>) -> Response {
+    if body.keys.len() > MAX_KEYS {
+        return too_many_keys();
+    }
+    let changed = st.jira.hide(&body.keys);
+    publish_unread(&st, changed);
     StatusCode::NO_CONTENT.into_response()
 }
 
@@ -595,6 +707,131 @@ mod tests {
         // 앱은 1번까지만 보고 읽음을 보냈다. 그 사이 온 2번은 남아야 한다.
         assert_eq!(f.st.jira.mark_read(Some(1)).map(|r| r.0), Some(1));
         assert_eq!(f.st.jira.overview()["unread"], 1);
+    }
+
+    /// 알림 두 개(PW-1, PW-2)를 받은 상태.
+    async fn two_notices() -> Fixture {
+        let f = fixture().await;
+        connect(&f);
+        f.st.jira.tick(&f.st).await;
+        *lock(&f.script.reply) = Ok(assigned("PW-1"));
+        f.st.jira.tick(&f.st).await;
+        *lock(&f.script.reply) = Ok(assigned("PW-2"));
+        f.st.jira.tick(&f.st).await;
+        f
+    }
+
+    fn key_of(f: &Fixture, issue: &str) -> String {
+        let o = f.st.jira.overview();
+        o["notices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["issue_key"] == issue)
+            .unwrap()["key"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    async fn post_json(f: &Fixture, uri: &str, body: Value) -> StatusCode {
+        use axum::body::Body;
+        use axum::http::{Request, header};
+        use tower::ServiceExt;
+        let req = Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header(header::HOST, "127.0.0.1:7311")
+            .header(header::AUTHORIZATION, "Bearer t")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        super::super::router(f.st.clone())
+            .oneshot(req)
+            .await
+            .unwrap()
+            .status()
+    }
+
+    #[tokio::test]
+    async fn read_by_keys_keeps_others_unread() {
+        let f = two_notices().await;
+        let k1 = key_of(&f, "PW-1");
+        let mut rx = f.st.board.subscribe();
+        assert_eq!(
+            post_json(&f, "/api/jira/notices/read", json!({ "keys": [k1] })).await,
+            StatusCode::NO_CONTENT
+        );
+        let o = f.st.jira.overview();
+        assert_eq!(o["unread"], 1);
+        let read: Vec<(Value, Value)> = o["notices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| (n["issue_key"].clone(), n["read"].clone()))
+            .collect();
+        assert_eq!(
+            read,
+            vec![(json!("PW-2"), json!(false)), (json!("PW-1"), json!(true))]
+        );
+        let e = serde_json::to_value(rx.try_recv().unwrap()).unwrap();
+        assert_eq!(
+            (e["type"].clone(), e["count"].clone()),
+            (json!("jira.unread"), json!(1))
+        );
+        // 같은 키를 또 읽어도 바뀌지 않는다(이벤트 없음). 모르는 키도.
+        post_json(
+            &f,
+            "/api/jira/notices/read",
+            json!({ "keys": [key_of(&f, "PW-1"), "x"] }),
+        )
+        .await;
+        assert!(rx.try_recv().is_err());
+        // 그 뒤 "모두"는 나머지를 읽는다. 하나씩 읽은 수와 겹쳐 세지 않는다.
+        post_json(&f, "/api/jira/notices/read", json!({})).await;
+        assert_eq!(f.st.jira.overview()["unread"], 0);
+    }
+
+    #[tokio::test]
+    async fn hide_removes_and_decrements_without_touching_seen_file() {
+        let f = two_notices().await;
+        let seen_path = f._dir.path().join("jira_seen.json");
+        let before = std::fs::read(&seen_path).unwrap();
+        let k2 = key_of(&f, "PW-2");
+        assert_eq!(
+            post_json(&f, "/api/jira/notices/hide", json!({ "keys": [k2] })).await,
+            StatusCode::NO_CONTENT
+        );
+        let o = f.st.jira.overview();
+        assert_eq!(o["unread"], 1);
+        assert_eq!(o["notices"].as_array().unwrap().len(), 1);
+        assert_eq!(o["notices"][0]["issue_key"], "PW-1");
+        assert_eq!(std::fs::read(&seen_path).unwrap(), before);
+        // 이미 읽은 것을 숨기면 수는 그대로.
+        let k1 = key_of(&f, "PW-1");
+        post_json(
+            &f,
+            "/api/jira/notices/read",
+            json!({ "keys": [k1.clone()] }),
+        )
+        .await;
+        post_json(&f, "/api/jira/notices/hide", json!({ "keys": [k1] })).await;
+        let o = f.st.jira.overview();
+        assert_eq!(
+            (o["unread"].clone(), o["notices"].as_array().unwrap().len()),
+            (json!(0), 0)
+        );
+        // 키 목록이 없으면 400대(본문 오류), 너무 많으면 400.
+        assert!(
+            post_json(&f, "/api/jira/notices/hide", json!({}))
+                .await
+                .is_client_error()
+        );
+        let many: Vec<String> = (0..=MAX_KEYS).map(|i| i.to_string()).collect();
+        assert_eq!(
+            post_json(&f, "/api/jira/notices/hide", json!({ "keys": many })).await,
+            StatusCode::BAD_REQUEST
+        );
     }
 
     #[tokio::test]

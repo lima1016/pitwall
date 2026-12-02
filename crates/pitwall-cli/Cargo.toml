@@ -20,9 +20,7 @@ base64 = "0.23.1"
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 clap = { version = "4.6.7", features = ["derive"] }
 getrandom = "0.4.3"
-mime_guess = "2.0.5"
 pitwall-core = { path = "../pitwall-core" }
-rust-embed = "8.13.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 similar = "3.2.1"
@@ -33,7 +31,10 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 tungstenite = { version = "0.29.0", default-features = false, features = ["handshake"] }
 ureq = { version = "3.5.1", default-features = false }
 uuid = "1.29.2"
-webbrowser = "1.2.6"
+
+[target.'cfg(windows)'.dependencies]
+# 업데이트·제거 진행 창 (DESIGN.md M6.10). unsafe를 감싼 안전한 Win32 래퍼라 이 크레이트에는 unsafe가 없다.
+winsafe = { version = "0.0.29", features = ["gui", "kernel", "advapi", "dwm", "uxtheme", "shell"] }
 
 [dev-dependencies]
 futures-util = "0.3.34"

@@ -1,7 +1,7 @@
 name: Release
 
 # v* 태그를 push하면 Windows 앱(Flutter) + 서버(pitwall.exe)를 zip으로 묶어 GitHub Release에 올린다.
-# 설치: install.ps1 (README "Quick install")
+# 설치: install.ps1 (README "Install")
 # 수동 실행은 artifact로만 올린다. mode=profile이면 앱을 profile로 빌드한다(측정용, DESIGN.md M6.7).
 # 코드 서명(DESIGN.md "코드 서명"): 저장소 변수 SIGNPATH_ORGANIZATION_ID가 있고 태그 릴리스일 때만
 # pitwall.exe·pitwall_app.exe를 SignPath로 서명한다. 서명 요청은 SignPath에서 사람이 승인해야 끝난다.
@@ -40,17 +40,6 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
-
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - name: web build (embedded into pitwall.exe)
-        working-directory: web
-        run: |
-          npm ci
-          npm run build
 
       - uses: dtolnay/rust-toolchain@stable
       # 캐시 저장은 main에서만. 태그·수동 실행은 main 캐시를 읽기만 한다(태그 캐시는 다음 태그가 못 읽는다).

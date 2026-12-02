@@ -8,6 +8,7 @@ import '../api/jira_types.dart';
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
 import '../state/board_state.dart';
+import '../state/jira_notices.dart' show JiraOpenRequest;
 import 'desktop_shell.dart';
 import 'notify_prefs.dart';
 import 'notify_rules.dart';
@@ -49,7 +50,7 @@ class DesktopNotifier {
     final layout = controller.split;
     final screen = (
       focusKey: focusKey,
-      paneKeys: focusKey == null || layout == null ? const <String>{} : {...layout.paneIds.map(layout.keyOf).nonNulls},
+      paneKeys: focusKey == null || layout == null ? const <String>{} : {...layout.visibleKeys},
       filter: controller.filter,
       dashboard: controller.view == AppView.dashboard,
     );
@@ -89,8 +90,11 @@ class DesktopNotifier {
     if (toast != null) await shell.notify(toast);
   }
 
-  /// Jira 알림 키. 누르면 Jira 화면을 연다.
+  /// Jira 묶음 알림 키. 누르면 Jira 알림 화면을 연다.
   static const jiraKey = 'jira';
+
+  /// 알림 하나의 키 `jira:<site>:<issue>` (spec §4.4). 누르면 알림 화면에서 그 이슈 상세를 연다.
+  static String jiraIssueKey(JiraNotice n) => 'jira:${n.siteId}:${n.issueKey}';
 
   /// Jira 알림 (DESIGN.md M6.5-J1). 한 번 확인에서 온 묶음이 2개 이상이면 하나로 묶는다.
   /// Jira 화면을 앞에서 보고 있으면 띄우지 않는다.
@@ -112,7 +116,7 @@ class DesktopNotifier {
         JiraNoticeKind.mentioned => L.jiraToastMentioned(n.issueKey),
       };
       toast = ToastSpec(
-        key: jiraKey,
+        key: jiraIssueKey(n),
         // 사이트가 여럿이면 어느 Jira인지 앞에 붙인다.
         title: n.site == null ? title : '[${n.site}] $title',
         body: '${n.summary} — ${n.actor}',
@@ -130,7 +134,12 @@ class DesktopNotifier {
   void _onClick(String? key) {
     if (_disposed) return;
     unawaited(_quiet(shell.bringToFront()));
-    if (key == jiraKey) {
+    if (key == jiraKey || (key != null && key.startsWith('$jiraKey:'))) {
+      final parts = key!.split(':');
+      final site = parts.length == 3 ? parts[1] : null, issue = parts.length == 3 ? parts[2] : null;
+      // 멘션이면 그 댓글을 강조한다(같은 이슈의 가장 최근 알림).
+      final n = controller.jira.notices.where((x) => x.siteId == site && x.issueKey == issue).firstOrNull;
+      controller.jira.requestOpen(JiraOpenRequest(siteId: site, issueKey: issue, commentId: n?.commentId, notices: true));
       controller.setView(AppView.jira);
       return;
     }

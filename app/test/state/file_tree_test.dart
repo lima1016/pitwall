@@ -83,7 +83,14 @@ void main() {
     test('응답을 기다리는 중에는 넣지 않는다 (메뉴를 고를 수 있다)', () {
       expect(mentionState(owned(Status.needsPermission), root, 'a'), MentionState.waiting);
       expect(mentionState(owned(Status.needsInput), root, 'a'), MentionState.waiting);
+    });
+
+    test('준비됨(starting): Claude가 첫 hook을 보낸 뒤(id가 tag에서 바뀜)면 넣을 수 있고, 그 전이면 막는다', () {
+      // 묶기 전: 서버가 세션 id를 tag 그대로 둔다(Claude가 뜨는 중, 신뢰 확인 메뉴가 있을 수 있다).
       expect(mentionState(owned(Status.starting), root, 'a'), MentionState.starting);
+      // 첫 hook(SessionStart) 뒤: id가 Claude session_id로 바뀐다 = 입력칸이 떠 있다.
+      final bound = session('0b8e-claude-id', tag: 'taga1111', status: Status.starting, workspace: root);
+      expect(mentionState(bound, root, 'src/main.rs'), MentionState.ready);
     });
 
     test('공백 경로는 막는다', () {

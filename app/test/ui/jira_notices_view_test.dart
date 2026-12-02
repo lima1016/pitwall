@@ -1,0 +1,148 @@
+// Jira 알림 화면 (DESIGN.md M6.5-J2, spec §5.6): 날짜 묶기, 거르기, 누른 것만 읽음, 숨기기, 배지 수.
+
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:pitwall_app/api/jira_types.dart';
+import 'package:pitwall_app/i18n/ko.dart';
+import 'package:pitwall_app/i18n/strings.dart';
+import 'package:pitwall_app/state/jira_notices.dart';
+import 'package:pitwall_app/ui/jira/jira_notices_pane.dart';
+
+import '../state/jira_notices_test.dart' show FakeJiraApi;
+import 'language_test.dart' show expectClean;
+import 'jira_workspace_view_test.dart' show pumpJira;
+
+JiraNotice n(String key, {JiraNoticeKind kind = JiraNoticeKind.assigned, DateTime? at, bool? read, String? excerpt}) => JiraNotice(
+  siteId: 's1',
+  kind: kind,
+  issueKey: key,
+  summary: '$key 제목',
+  actor: '김OO',
+  url: 'https://jira/browse/$key',
+  key: kind == JiraNoticeKind.mentioned ? 'mentioned:c-$key' : 'assigned:$key:t',
+  at: at,
+  read: read,
+  excerpt: excerpt,
+  status: const JiraStatus(name: 'In Progress', category: JiraStatusCategory.inProgress),
+);
+
+void main() {
+  final now = DateTime(2026, 12, 2, 15);
+
+  test('날짜 묶기: 오늘·어제·이전, 시각이 없으면 이전', () {
+    expect(jiraDayOf(DateTime(2026, 12, 2, 0, 1), now), JiraDay.today);
+    expect(jiraDayOf(DateTime(2026, 12, 1, 23, 59), now), JiraDay.yesterday);
+    expect(jiraDayOf(DateTime(2026, 11, 30), now), JiraDay.earlier);
+    expect(jiraDayOf(null, now), JiraDay.earlier);
+    final items = jiraNoticeItems([
+      n('PW-1', at: DateTime(2026, 12, 2, 10)),
+      n('PW-2', at: DateTime(2026, 12, 1, 10), kind: JiraNoticeKind.mentioned),
+      n('PW-3', at: DateTime(2026, 11, 1)),
+    ], JiraNoticeFilter.all, now);
+    expect(items.map((e) => e is JiraNotice ? e.issueKey : (e as JiraDay).name), ['today', 'PW-1', 'yesterday', 'PW-2', 'earlier', 'PW-3']);
+    final mentions = jiraNoticeItems([n('PW-1'), n('PW-2', kind: JiraNoticeKind.mentioned)], JiraNoticeFilter.mentioned, now);
+    expect(mentions.whereType<JiraNotice>().single.issueKey, 'PW-2');
+  });
+
+  test('읽음 상태: 서버 read가 있으면 그것, 없으면 앞쪽 unread개', () async {
+    final api = FakeJiraApi(
+      overview: JiraOverview(notices: [n('PW-1', read: false), n('PW-2', read: true), n('PW-3', read: false)], unread: 2, sites: const []),
+    );
+    final j = JiraNotices();
+    await j.reload(api);
+    expect(j.notices.map(j.isUnread), [true, false, true]);
+    j.markOne('assigned:PW-2:t');
+    expect(api.readKeys, isEmpty, reason: '이미 읽은 것은 보내지 않는다');
+    j.markOne('assigned:PW-3:t');
+    expect(api.readKeys.single, ['assigned:PW-3:t']);
+    expect(j.unread, 1);
+    j.hide('assigned:PW-1:t');
+    expect(api.hidden.single, ['assigned:PW-1:t']);
+    expect((j.unread, j.notices.length), (0, 2));
+    final legacy = JiraNotices()
+      ..onNotice(n('OLD-1'))
+      ..onNotice(n('OLD-2'))
+      ..onUnread(1);
+    expect(legacy.notices.map(legacy.isUnread), [true, true], reason: '새 이벤트는 안 읽음');
+  });
+
+  group('화면', () {
+    Future<(FakeJiraApi, JiraNotices)> pump(WidgetTester tester, {Size size = const Size(1280, 800), bool light = false}) async {
+      final today = DateTime.now();
+      final api = FakeJiraApi(
+        overview: JiraOverview(
+          notices: [
+            n('PW-45', kind: JiraNoticeKind.mentioned, at: today, read: false, excerpt: '재현돼요'),
+            n('OPS-212', at: today, read: false),
+            n('PW-38', at: today.subtract(const Duration(days: 3)), read: true),
+          ],
+          unread: 2,
+          sites: const [],
+        ),
+      );
+      final j = JiraNotices();
+      await j.reload(api);
+      await pumpJira(tester, notices: j, size: size, light: light);
+      return (api, j);
+    }
+
+    for (final size in const [Size(1280, 800), Size(1024, 700)]) {
+      for (final light in [false, true]) {
+        for (final lang in AppLanguage.values) {
+          testWidgets('넘치지 않는다 ${size.width.toInt()} ${light ? 'light' : 'dark'} ${lang.name}', (tester) async {
+            setLanguage(lang);
+            await pump(tester, size: size, light: light);
+            expectClean(tester);
+            await tester.tap(find.byKey(const ValueKey('jira-notice-mentioned:c-PW-45')));
+            await tester.pumpAndSettle();
+            expectClean(tester, reason: 'detail');
+          });
+        }
+      }
+    }
+
+    testWidgets('안 읽은 알림이 있으면 알림이 먼저 열리고, 보이기만 해서는 읽음이 아니다', (tester) async {
+      final (api, j) = await pump(tester);
+      expect(find.byKey(const ValueKey('jira-notice-feed')), findsOneWidget);
+      expect(find.byKey(const ValueKey('jira-day-today')), findsOneWidget);
+      expect(find.byKey(const ValueKey('jira-day-earlier')), findsOneWidget);
+      expect(find.text('재현돼요'), findsOneWidget);
+      expect((api.reads, api.readKeys.length, j.unread), (0, 0, 2));
+    });
+
+    testWidgets('줄을 누르면 그 알림만 읽음이 되고 상세가 열린다', (tester) async {
+      final (api, j) = await pump(tester);
+      await tester.tap(find.byKey(const ValueKey('jira-notice-mentioned:c-PW-45')));
+      await tester.pumpAndSettle();
+      expect(api.readKeys.single, ['mentioned:c-PW-45']);
+      expect(j.unread, 1);
+      expect(find.text('PW-45 설명'), findsOneWidget);
+    });
+
+    testWidgets('거르기와 [모두 읽음]', (tester) async {
+      final (api, j) = await pump(tester);
+      await tester.tap(find.byKey(const ValueKey('jira-notice-filter-mentioned')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('jira-notice-assigned:OPS-212:t')), findsNothing);
+      expect(find.byKey(const ValueKey('jira-notice-mentioned:c-PW-45')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('jira-read-all')));
+      await tester.pumpAndSettle();
+      expect((api.reads, j.unread), (1, 0));
+      expect(find.text(ko.jiraReadAll), findsOneWidget);
+    });
+
+    testWidgets('[숨기기]는 목록에서 뺀다', (tester) async {
+      final (api, j) = await pump(tester);
+      final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await gesture.addPointer(location: tester.getCenter(find.byKey(const ValueKey('jira-notice-assigned:OPS-212:t'))));
+      addTearDown(gesture.removePointer);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('jira-notice-hide-assigned:OPS-212:t')));
+      await tester.pumpAndSettle();
+      expect(api.hidden.single, ['assigned:OPS-212:t']);
+      expect(find.byKey(const ValueKey('jira-notice-assigned:OPS-212:t')), findsNothing);
+      expect(j.unread, 1);
+    });
+  });
+}

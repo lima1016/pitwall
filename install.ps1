@@ -152,7 +152,11 @@ Write-Host "pitwall: removed. Your settings are kept in $env:USERPROFILE\.pitwal
     $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\pitwall'
     New-Item -Path $key -Force | Out-Null
     $size = [int]((Get-ChildItem -Recurse -File $dest | Measure-Object Length -Sum).Sum / 1KB)
-    $cmd = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$uninstall`""
+    # pitwall.exe removes itself with a progress window, without PowerShell (DESIGN.md M6.10).
+    # Older releases (PITWALL_VERSION) don't have that command: keep the script for them.
+    & $exe uninstall-app --help *> $null
+    $cmd = if ($LASTEXITCODE -eq 0) { "`"$exe`" uninstall-app" }
+           else { "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$uninstall`"" }
     $props = @{
         DisplayName = 'pitwall'; DisplayVersion = $ver; Publisher = 'pitwall';
         DisplayIcon = "$app,0"; InstallLocation = $dest;

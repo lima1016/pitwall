@@ -85,19 +85,12 @@ abstract class Strings {
   String get terminalKeysHint;
 
   // 크게 보기 이동과 제자리 분할
+  String get moveToSplit;
   String get splitRight;
+  String get splitLeft;
   String get splitDown;
-  String get splitMax;
-  String get paneClose;
-  String get panePickTitle;
-  String get panePickHint;
-  String get panePickEmpty;
-  String get paneAlreadyOpen;
-  String get paneStartTitle;
-  String get paneQuickStart;
-  String get paneQuickStartTip;
+  String get splitUp;
   String get paneNewWorktree;
-  String get paneNewWorktreeTip;
 
   // 권한 응답
   String get permAllow;
@@ -155,7 +148,6 @@ abstract class Strings {
 
   /// 오른쪽 worktree 패널의 합치기·정리 (DESIGN.md M6.1 "worktree 동작").
   String get rpCleanup;
-  String get rpPickProject;
   String get rpSessionOpen;
   String get rpSessionDelete;
   String get rpSessionDeleteObserved;
@@ -163,6 +155,18 @@ abstract class Strings {
   String rpCleaned(String branch);
   String rpCleanedKeptBranch(String branch);
   String rpOpFailed(String m);
+
+  /// 정리 가능 표시와 [모두 정리] (DESIGN.md M6.1 "정리 가능 표시").
+  String get rpCleanable;
+  String get rpCleanableTip;
+  String get rpCleanupAll;
+
+  /// 메인 폴더 말고 worktree가 없을 때 (메인 폴더 카드는 두지 않는다, 2026-12-02).
+  String get rpNoWorktrees;
+  String rpCleanableCount(int n);
+  String rpCleanupAllConfirm(int n);
+  String rpCleanedAll(int n);
+  String rpCleanedSome(int done, int failed, String firstError);
 
   // Claude Code hook 연결 (DESIGN.md 8.1 "Claude Code 연결 카드", #40)
   String get hooksCardTitle;
@@ -242,12 +246,18 @@ abstract class Strings {
   String projectsRemoveFailed(String m);
   String projectsQuickStart(String name);
   String projectsMore(String name);
+  String get projectsMoveUp;
+  String get projectsMoveDown;
   String get projectsNewSessionMenu;
   String get projectsOpenPanelMenu;
   String quickStartFailed(String name, String m);
 
   // 세션 복원 (M6.3)
   String resumeFailed(String error);
+
+  /// 끝난 observed 세션을 pitwall 안에서 이어서 열기 (DESIGN.md 6.1 adopt).
+  String get adopt;
+  String adoptFailed(String error);
   String get resumeGroup;
   String get resumeAction;
   String get resumeForgetTip;
@@ -295,6 +305,7 @@ abstract class Strings {
   String newFailed(String m);
 
   // 보드/대시보드 전환과 대시보드
+  String get viewSessions;
   String get viewDashboard;
   String resume(String name);
   String get dashLoading;
@@ -398,7 +409,6 @@ abstract class Strings {
   String petFadeValue(int percent) => '$percent%';
   String petSizeValue(int px) => '${px}px';
 
-  /// 사이드바 아래 위치에서 고른 크기가 사이드바 폭보다 클 때의 안내.
   String get petBubble;
   String get petBubbleHint;
   String get petList;
@@ -459,9 +469,9 @@ abstract class Strings {
   String get inboxTitle;
   String inboxWaiting(int n);
   String chipWorking(int n);
+  String chipReady(int n);
   String contextTip(int percent);
   String get detailContext;
-  String get detailActivity;
   String chipDone(int n);
   String inboxOpenTip(int n);
   // 설정 창
@@ -536,6 +546,186 @@ abstract class Strings {
   String jiraToastAssigned(String key);
   String jiraToastMentioned(String key);
   String jiraToastMany(int n);
+  // Jira 작업 공간 (DESIGN.md M6.5-J2)
+  String get jiraThisIssue;
+  String jiraUnreadN(int n);
+  String get jiraMyInProgress;
+  String get jiraSeeAll;
+  String jiraCommentsLine(int n, String who, String ago);
+  // Jira 작업 공간 (DESIGN.md M6.5-J2)
+  String get jiraNoticeAll;
+  String get jiraNoticeAssigned;
+  String get jiraNoticeMentioned;
+  String get jiraReadAll;
+  String get jiraRead;
+  String get jiraHide;
+  String get jiraToday;
+  String get jiraYesterday;
+  String get jiraEarlier;
+  // Jira 작업 공간 (DESIGN.md M6.5-J2)
+  String get jiraNavNotices;
+  String get jiraNavMyWork;
+  String get jiraNavTeam;
+  String get jiraMyIssues;
+  String get jiraMineAssigned;
+  String get jiraMineReported;
+  String get jiraMineMentioned;
+  String get jiraMineWatching;
+  String get jiraFavFilters;
+  String get jiraSavedViews;
+  String get jiraSaveView;
+  String get jiraSaveViewTitle;
+  String get jiraViewName;
+  String get jiraViewMenu;
+  String get jiraSave;
+  String get jiraRename;
+  String get jiraDelete;
+  String get jiraViewsFull;
+  String jiraOpenCount(int n);
+  String get jiraJustRefreshed;
+  String get jiraNewChanges;
+  String get jiraJqlToggle;
+  String get jiraFilter;
+  String get jiraQuickViews;
+  String get jiraConditions;
+  String get jiraCondAny;
+  String get jiraClearAll;
+  String get jiraRefresh;
+  String get jiraChipProject;
+  String get jiraChipStatus;
+  String get jiraChipType;
+  String get jiraChipPriority;
+  String get jiraChipReporter;
+  String get jiraChipAssignee;
+  String get jiraChipUpdated;
+  String get jiraSearchHint;
+  String get jiraFilterSearch;
+  String get jiraClearChip;
+  String get jiraCategory;
+  String get jiraStatuses;
+  String get jiraCatTodo;
+  String get jiraCatProgress;
+  String get jiraCatDone;
+  String get jiraUpdatedAny;
+  String get jiraUpdatedToday;
+  String get jiraUpdatedWeek;
+  String get jiraUpdatedMonth;
+  String get jiraMe;
+  String get jiraTypeToSearch;
+  String get jiraJqlHint;
+  String get jiraJqlTooLong;
+  String get jiraJqlInvalid;
+  String get jiraDropJqlTitle;
+  String get jiraDropJqlBody;
+  String get jiraDropJqlOk;
+  String get jiraColKey;
+  String get jiraColSummary;
+  String get jiraColStatus;
+  String get jiraColPriority;
+  String get jiraColUpdated;
+  String get jiraOverdue;
+  String get jiraEmpty;
+  String get jiraNarrow;
+  String jiraFooterTotal(int shown, int total);
+  String jiraFooterMore(int shown);
+  String jiraFooterShown(int shown);
+  String get jiraRetry;
+  String get jiraOpenAccounts;
+  String get jiraErrUnauthorized;
+  String get jiraErrNotFound;
+  String get jiraErrBadRequest;
+  String get jiraErrTooMany;
+  String get jiraErrNoActiveSprint;
+  String jiraErrOther(String code);
+  String get jiraNoSite;
+  String get jiraSelectIssue;
+  String get jiraStartWorktree;
+  String get jiraOpenBrowser;
+  String get jiraPropStatus;
+  String get jiraPropAssignee;
+  String get jiraPropReporter;
+  String get jiraPropPriority;
+  String get jiraPropEpic;
+  String get jiraPropDue;
+  String jiraDue(DateTime d, int daysLeft);
+  String get jiraUnassigned;
+  String get jiraMoreInBrowser;
+  String jiraComments(int n);
+  String jiraOlderComments(int n);
+  String get jiraNoComments;
+  String get jiraNeedsScreen;
+  String get jiraNoTransitions;
+  String get jiraCommentHint;
+  String get jiraCommentSend;
+  String get jiraCommentUnknown;
+  String jiraCommentFailed(String why);
+  String get jiraCommentTooLong;
+  // Jira 쉽게 쓰기 (M6.5-J3)
+  String get jiraMwInProgress;
+  String get jiraMwWaiting;
+  String get jiraMwNext;
+  String get jiraMwInProgressWhy;
+  String get jiraMwWaitingWhy;
+  String get jiraMwNextWhy;
+  String get jiraMwNextNoSprint;
+  String get jiraMwDoneHidden;
+  String get jiraMwEmpty;
+  String get jiraOpenAsTable;
+  String get jiraLoadMore;
+  String get jiraBack;
+  String get jiraSessionStart;
+  String get jiraSessionOpen;
+  String get jiraSessionLabel;
+  String get jiraQuickOverdue;
+  String get jiraQuickStale;
+  String get jiraQuickSprint;
+  String get jiraQuickStalled;
+  String get jiraQuickUnassigned;
+  String get jiraQuickRecent;
+  String get jiraQuickStalledOff;
+  String get jiraColSession;
+  String get jiraTeamPick;
+  String get jiraTeamPickTitle;
+  String jiraTeamPickHint(int max);
+  String get jiraTeamNoBoards;
+  String get jiraTeamScrum;
+  String get jiraTeamKanban;
+  String get jiraTeamBoardFilter;
+  String jiraTeamDates(DateTime start, DateTime end);
+  String jiraTeamDaysLeft(int days);
+  String get jiraTeamProgress;
+  String jiraTeamDoneOf(int total);
+  String get jiraTeamPeople;
+  String get jiraTeamPeopleSub;
+  String get jiraTeamColName;
+  String get jiraTeamColLoad;
+  String get jiraTeamColStalled;
+  String get jiraTeamNoPeople;
+  String get jiraTeamAttention;
+  String get jiraTeamAttentionSub;
+  String get jiraTeamNoAttention;
+  String get jiraTagFlagged;
+  String get jiraTagStalledStatus;
+  String jiraTagOverdue(int days);
+  String jiraTagStale(int days);
+  String jiraTeamCounted(int n);
+  String get jiraTeamIdle;
+  String jiraPersonSub(String scope, int n);
+  String get jiraPersonFirst;
+  String jiraPersonDone(int n);
+  String get jiraShowMore;
+  String get jiraAssignChange;
+  String get jiraAssignSearch;
+  String get jiraAssignNone;
+  String get jiraAssignNoPerm;
+  String get jiraAssignUnknown;
+  String get jiraStalledTitle;
+  String get jiraStalledHint;
+  String jiraStalledCount(int n);
+  String get jiraStalledLoadFailed;
+  String get jiraEpicGroup;
+  String get jiraNoEpic;
+  String get jiraPersonAsList;
   String get settingsJiraGroup;
   String get settingsJiraNotify;
   String get settingsJiraInterval;
@@ -594,12 +784,15 @@ abstract class Strings {
   String get updateNotFinished;
   String get updateNotFinishedInUse;
   String get updateNotFinishedOther;
+  String get updateNotFinishedSwap;
+  String updateNotFinishedHolders(String names);
   // 사이드바
   String connLive(String address);
   // 보드
   String get boardAllTitle;
   String boardSummary(int sessions, int waiting);
   String get groupWorking;
+  String get groupReady;
   String get groupDone;
   String get filterAll;
   String get filterWaiting;

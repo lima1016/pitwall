@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/pty.dart';
+import 'package:pitwall_app/api/types.dart' show SizeMark;
 import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/terminal_pane.dart';
 import 'package:xterm2/xterm.dart';
@@ -46,6 +47,73 @@ void main() {
     final text = screen(tester);
     expect(text, contains('abc 한글 끝'));
     expect(text, isNot(contains('�')));
+  });
+
+  group('크기 기록 (DESIGN.md 4.5): 다시 그릴 때 그때 크기로 그린다', () {
+    // ConPTY처럼: 3줄 터미널에 a~e를 찍어 a·b가 스크롤백으로 넘어간 뒤, 6줄로 커지면 맨 위부터 다시 그린다.
+    final before = utf8.encode('a\r\nb\r\nc\r\nd\r\ne');
+    final repaint = utf8.encode('\x1b[Ha\r\nb\r\nc\r\nd\r\ne');
+    final data = base64Encode([...before, ...repaint]);
+    final sizes = [
+      const SizeMark(offset: 0, cols: 40, rows: 3),
+      SizeMark(offset: before.length, cols: 40, rows: 6),
+    ];
+
+    Future<(PtyHub, List<Map<String, Object?>>)> pumpSized(WidgetTester tester) async {
+      final sent = <Map<String, Object?>>[];
+      final hub = PtyHub()
+        ..connected((msg) {
+          sent.add(msg);
+          return true;
+        });
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(extensions: const [Palette.dark]),
+          home: Scaffold(body: TerminalPane(hub: hub, tag: 't1', readOnly: true)),
+        ),
+      );
+      await tester.pump();
+      return (hub, sent);
+    }
+
+    int countLines(WidgetTester tester, String text) {
+      final buffer = tester.widget<TerminalView>(find.byType(TerminalView)).terminal.buffer;
+      return [for (var i = 0; i < buffer.lines.length; i++) buffer.lines[i].toString().trim()]
+          .where((l) => l == text)
+          .length;
+    }
+
+    testWidgets('그때 크기로 그리면 다시 그린 화면이 스크롤백에 겹치지 않는다', (tester) async {
+      final (hub, _) = await pumpSized(tester);
+      hub.handleOutput('t1', data, sizes: sizes);
+      await tester.pump();
+      expect(countLines(tester, 'a'), 1);
+      expect(countLines(tester, 'b'), 1);
+    });
+
+    testWidgets('크기 표시가 없으면(지금 크기 하나로 그리면) 겹친다: 위 테스트가 무엇을 막는지', (tester) async {
+      final (hub, _) = await pumpSized(tester);
+      final terminal = tester.widget<TerminalView>(find.byType(TerminalView)).terminal;
+      terminal.resize(40, 3);
+      hub.handleOutput('t1', data);
+      await tester.pump();
+      expect(countLines(tester, 'a'), greaterThan(1));
+    });
+
+    testWidgets('다시 그린 뒤 화면 크기로 돌아오고, 지난 크기는 서버에 보내지 않는다', (tester) async {
+      final (hub, sent) = await pumpSized(tester);
+      final terminal = tester.widget<TerminalView>(find.byType(TerminalView)).terminal;
+      final view = (terminal.viewWidth, terminal.viewHeight);
+      expect(view.$2, greaterThan(6), reason: '테스트 화면은 기록된 크기보다 크다');
+      sent.clear();
+      hub.handleOutput('t1', data, sizes: sizes);
+      await tester.pump();
+      await tester.pump();
+      expect((terminal.viewWidth, terminal.viewHeight), view);
+      final resizes = sent.where((m) => m['type'] == 'pty.resize').map((m) => (m['cols'], m['rows'])).toList();
+      expect(resizes, isNot(contains((40, 3))));
+      expect(resizes, isNot(contains((40, 6))));
+    });
   });
 
   testWidgets('xterm2 설정: 커서는 깜박이지 않고, Windows에서는 ConPTY 줄바꿈 모드 (DESIGN.md 13장 2026-12-01)', (tester) async {
@@ -151,10 +219,41 @@ void main() {
       expect(sent.join(), contains('abc'));
     });
 
-    testWidgets('끝난 세션(readOnly)에서는 Alt+V·Ctrl+V가 아무것도 보내지 않는다', (tester) async {
+    Future<void> shiftInsert(WidgetTester tester) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft, platform: 'windows');
+      await tester.sendKeyEvent(LogicalKeyboardKey.insert, platform: 'windows');
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft, platform: 'windows');
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('Shift+Insert: Ctrl+V처럼 텍스트를 붙이고 Insert 키 코드는 보내지 않는다', (tester) async {
+      await pumpLive(tester);
+      clipboard = 'from shift insert';
+      await shiftInsert(tester);
+      expect(sent.join(), contains('from shift insert'));
+      expect(sent.join(), isNot(contains('\x1b[2')), reason: 'Insert 키 코드(ESC [2;2~)가 PTY로 가면 안 된다');
+    });
+
+    testWidgets('Shift+Insert: 텍스트가 없으면(이미지만) ESC v를 넘긴다', (tester) async {
+      await pumpLive(tester);
+      clipboard = null;
+      await shiftInsert(tester);
+      expect(sent, [imagePasteKey]);
+    });
+
+    test('Ctrl+Insert는 복사 (Windows 터미널 표준 키)', () {
+      expect(
+        terminalShortcuts[const SingleActivator(LogicalKeyboardKey.insert, control: true)],
+        CopySelectionTextIntent.copy,
+      );
+    });
+
+    testWidgets('끝난 세션(readOnly)에서는 Alt+V·Ctrl+V·Shift+Insert가 아무것도 보내지 않는다', (tester) async {
       await pumpLive(tester, readOnly: true);
       await press(tester, LogicalKeyboardKey.altLeft);
       await press(tester, LogicalKeyboardKey.controlLeft);
+      clipboard = 'x';
+      await shiftInsert(tester);
       expect(sent, isEmpty);
     });
 

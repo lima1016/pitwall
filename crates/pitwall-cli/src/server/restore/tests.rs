@@ -147,6 +147,7 @@ async fn routes_require_token() {
         ("GET", "/api/sessions/resumable".to_owned()),
         ("POST", format!("/api/sessions/resumable/{SID}/resume")),
         ("DELETE", format!("/api/sessions/resumable/{SID}")),
+        ("POST", format!("/api/sessions/{SID}/adopt")),
     ] {
         let r = Request::builder()
             .method(method)
@@ -318,4 +319,49 @@ async fn recorder_writes_owned_sessions_without_prompt() {
         assert!(start.elapsed() < Duration::from_secs(15), "{text}");
         tokio::time::sleep(Duration::from_millis(30)).await;
     }
+}
+
+fn observed_hook(f: &Fixture, kind: pitwall_core::hooks::HookKind, sid: &str) {
+    let payload = pitwall_core::hooks::HookPayload::parse(
+        serde_json::json!({"session_id": sid, "cwd": f.repo})
+            .to_string()
+            .as_bytes(),
+    )
+    .unwrap();
+    f.st.board.handle_hook(kind, &payload, Utc::now());
+}
+
+#[tokio::test]
+async fn adopt_takes_over_an_ended_observed_session() {
+    use pitwall_core::hooks::HookKind;
+    let f = fixture(&[]);
+    let adopt = |id: &str| authed("POST", &format!("/api/sessions/{id}/adopt"));
+
+    let (s, _) = send(&f.st, adopt("-x")).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = send(&f.st, adopt(SID)).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
+    // 돌고 있으면 409.
+    observed_hook(&f, HookKind::SessionStart, SID);
+    let (s, _) = send(&f.st, adopt(SID)).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+
+    // 끝나면 같은 폴더에서 `--resume <id>`로 owned를 띄운다.
+    observed_hook(&f, HookKind::SessionEnd, SID);
+    let (s, v) = send(&f.st, adopt(SID)).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert_eq!(v["origin"]["kind"], "owned");
+    let id = v["id"].as_str().unwrap().to_owned();
+    let start = Instant::now();
+    loop {
+        let (_, att) = f.st.launcher.attach(&id).unwrap();
+        let text = String::from_utf8_lossy(&att.backlog).into_owned();
+        if text.contains(&format!("ARGS=--resume {SID}")) {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(15), "{text:?}");
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    assert!(!f.st.board.sessions(None).iter().any(|x| x.id == SID));
 }

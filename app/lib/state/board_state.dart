@@ -155,8 +155,6 @@ class BoardState {
     };
   }
 
-  bool get hasUnknownProject => unknownProjectIds.isNotEmpty;
-
   bool get hasUnclassified => _byId.values.any((s) => s.projectId == null);
 
   String? projectName(String? id) {

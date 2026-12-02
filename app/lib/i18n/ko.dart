@@ -1,4 +1,4 @@
-// 한국어 화면 문구 (DESIGN.md 8.1 "언어"). 웹 web/src/i18n/ko.ts와 같은 말을 쓴다.
+// 한국어 화면 문구 (DESIGN.md 8.1 "언어"). 예전 웹 ko.ts와 같은 말을 썼다(웹은 2026-12-02 지움).
 // 모양은 strings.dart의 `Strings`이고, 영어는 같은 키로 en.dart에 있다.
 
 import '../api/accounts_types.dart';
@@ -94,31 +94,17 @@ class KoStrings extends Strings {
 
   // 크게 보기 이동과 제자리 분할 (DESIGN.md 8.1)
   @override
-  final splitRight = '오른쪽으로 나누기';
+  final moveToSplit = '분할로 옮기기';
   @override
-  final splitDown = '아래로 나누기';
+  final splitRight = '오른쪽';
   @override
-  final splitMax = '분할은 최대 4칸입니다. 칸을 닫은 뒤 나누세요.';
+  final splitLeft = '왼쪽';
   @override
-  final paneClose = '칸 닫기';
+  final splitDown = '아래';
   @override
-  final panePickTitle = '세션 고르기';
-  @override
-  final panePickHint = '이 칸에 열 같은 프로젝트 세션을 고르세요.';
-  @override
-  final panePickEmpty = '이 프로젝트에는 고를 세션이 없습니다.';
-  @override
-  final paneAlreadyOpen = '열려 있음';
-  @override
-  final paneStartTitle = '새 세션 시작';
-  @override
-  final paneQuickStart = '바로 시작 (새 worktree)';
-  @override
-  final paneQuickStartTip = '새 worktree(브랜치 이름 자동)에서 첫 지시 없이 Claude를 시작해 이 칸에 엽니다';
+  final splitUp = '위';
   @override
   final paneNewWorktree = '새 worktree로…';
-  @override
-  final paneNewWorktreeTip = '새 세션 창을 열어 브랜치·작업 위치·첫 지시를 정합니다. 만든 세션은 이 칸에 열립니다';
 
   // 권한 응답 (웹 permission.*)
   @override
@@ -194,7 +180,7 @@ class KoStrings extends Strings {
   @override
   final fileMentionWaiting = '응답을 기다리는 중에는 넣지 않습니다';
   @override
-  final fileMentionStarting = '세션이 시작되는 중에는 넣지 않습니다';
+  final fileMentionStarting = 'Claude가 켜지는 중에는 넣지 않습니다';
   @override
   final fileMentionSpace = '공백이 든 경로는 @ 참조 형식이 공식 문서에 없어 넣지 않습니다. [경로 복사]를 쓰세요';
   @override
@@ -208,22 +194,36 @@ class KoStrings extends Strings {
   @override
   final rpCleanup = 'worktree 정리';
   @override
-  final rpPickProject = 'worktree를 볼 프로젝트 고르기';
-  @override
   final rpSessionOpen = '열기';
   @override
   final rpSessionDelete = '세션 삭제';
   @override
   final rpSessionDeleteObserved = '터미널에서 직접 띄운 세션은 끝난 뒤에 지울 수 있습니다';
   @override
-  String rpCleanupConfirm(String path) =>
-      '$path 폴더를 지웁니다(git worktree remove). 합쳐진 브랜치면 브랜치도 지우고, 아니면 브랜치는 남깁니다.';
+  String rpCleanupConfirm(String path) => '$path 폴더를 지웁니다(git worktree remove). 합쳐진 브랜치면 브랜치도 지우고, 아니면 브랜치는 남깁니다.';
   @override
   String rpCleaned(String branch) => 'worktree와 $branch 브랜치를 지웠습니다.';
   @override
   String rpCleanedKeptBranch(String branch) => 'worktree를 지웠습니다. $branch는 아직 합쳐지지 않아 브랜치를 남겼습니다.';
   @override
   String rpOpFailed(String m) => '할 수 없습니다: $m';
+  @override
+  final rpCleanable = '정리 가능';
+  @override
+  final rpCleanableTip = '합쳐졌거나 새 커밋이 없고, 바뀐 파일과 도는 세션이 없습니다. 지워도 잃는 것이 없습니다.';
+  @override
+  final rpCleanupAll = '모두 정리';
+  @override
+  final rpNoWorktrees = '아직 worktree가 없습니다. [▶]나 [새 worktree…]로 만들 수 있습니다.';
+  @override
+  String rpCleanableCount(int n) => '정리 가능 $n개';
+  @override
+  String rpCleanupAllConfirm(int n) => '정리 가능한 worktree $n개의 폴더와 브랜치를 지웁니다. 모두 합쳐졌거나 새 커밋이 없어 잃는 것은 없습니다.';
+  @override
+  String rpCleanedAll(int n) => 'worktree $n개를 정리했습니다.';
+  @override
+  String rpCleanedSome(int done, int failed, String firstError) =>
+      'worktree $done개를 정리했고 $failed개는 못 했습니다: $firstError';
   @override
   final hooksCardTitle = 'Claude Code 연결하기';
   @override
@@ -368,6 +368,10 @@ class KoStrings extends Strings {
   @override
   String projectsMore(String name) => '$name 더보기';
   @override
+  String get projectsMoveUp => '위로 이동';
+  @override
+  String get projectsMoveDown => '아래로 이동';
+  @override
   final projectsNewSessionMenu = '새 worktree로 세션 시작…';
   @override
   final projectsOpenPanelMenu = '메모리/Git 보기';
@@ -377,6 +381,10 @@ class KoStrings extends Strings {
   // 세션 복원 (M6.3)
   @override
   String resumeFailed(String error) => '이어서 열지 못했습니다: $error';
+  @override
+  final adopt = 'pitwall로 가져오기';
+  @override
+  String adoptFailed(String error) => '가져오지 못했습니다: $error';
   @override
   final resumeGroup = '이어서 하기';
   @override
@@ -468,6 +476,8 @@ class KoStrings extends Strings {
 
   // 보드/대시보드 전환과 대시보드 (웹 top.*, dashboard.*, DESIGN.md 8.1 "M5.4 대시보드")
   @override
+  final viewSessions = '세션';
+  @override
   final viewDashboard = '대시보드';
   @override
   String resume(String name) => '$name(으)로 돌아가기';
@@ -531,9 +541,8 @@ class KoStrings extends Strings {
   @override
   final diskConfirmOk = '삭제';
   @override
-  String diskResult(int total, int removed, String size, int inUse) => inUse == 0
-      ? '$removed개 지움($size).'
-      : '$total개 중 $removed개 지움($size). $inUse개는 사용 중이라 지우지 못했습니다.';
+  String diskResult(int total, int removed, String size, int inUse) =>
+      inUse == 0 ? '$removed개 지움($size).' : '$total개 중 $removed개 지움($size). $inUse개는 사용 중이라 지우지 못했습니다.';
   @override
   String diskFailed(String m) => '디스크 사용량을 확인하지 못했습니다: $m';
   @override
@@ -555,7 +564,6 @@ class KoStrings extends Strings {
     final h = secs ~/ 3600, m = secs % 3600 ~/ 60;
     return h > 0 ? '$h시간 $m분' : '$m분';
   }
-
 
   // 메모리/Git 패널 (M5.5, 웹 panel.* / memory.* / git.*)
   @override
@@ -790,9 +798,10 @@ class KoStrings extends Strings {
   @override
   final detailContext = '컨텍스트';
   @override
-  final detailActivity = '하는 일';
   @override
   String chipWorking(int n) => '작업 $n';
+  @override
+  String chipReady(int n) => '준비 $n';
   @override
   String chipDone(int n) => '완료 $n';
   @override
@@ -942,6 +951,361 @@ class KoStrings extends Strings {
   String jiraToastMentioned(String key) => "Jira · $key 댓글에서 나를 멘션";
   @override
   String jiraToastMany(int n) => "Jira · 새 알림 $n건";
+  // Jira 작업 공간 (DESIGN.md M6.5-J2)
+  @override
+  final jiraThisIssue = '이 세션의 이슈';
+  @override
+  String jiraUnreadN(int n) => "안 읽은 알림 $n";
+  @override
+  final jiraMyInProgress = '내 담당 · 진행 중';
+  @override
+  final jiraSeeAll = '큰 화면에서 모두 보기 →';
+  @override
+  String jiraCommentsLine(int n, String who, String ago) => "댓글 $n · $who $ago";
+  // Jira 작업 공간 (DESIGN.md M6.5-J2)
+  @override
+  final jiraNoticeAll = '전체';
+  @override
+  final jiraNoticeAssigned = '할당';
+  @override
+  final jiraNoticeMentioned = '멘션';
+  @override
+  final jiraReadAll = '모두 읽음';
+  @override
+  final jiraRead = '읽음';
+  @override
+  final jiraHide = '숨기기';
+  @override
+  final jiraToday = '오늘';
+  @override
+  final jiraYesterday = '어제';
+  @override
+  final jiraEarlier = '이전';
+  // Jira 작업 공간 (DESIGN.md M6.5-J2)
+  @override
+  final jiraNavNotices = '알림';
+  @override
+  final jiraNavMyWork = '내 할 일';
+  @override
+  final jiraNavTeam = '팀';
+  @override
+  final jiraMyIssues = '내 이슈';
+  @override
+  final jiraMineAssigned = '맡은 일';
+  @override
+  final jiraMineReported = '올린 일';
+  @override
+  final jiraMineMentioned = '멘션';
+  @override
+  final jiraMineWatching = '지켜보기';
+  @override
+  final jiraFavFilters = 'Jira 즐겨찾기';
+  @override
+  final jiraSavedViews = '저장한 필터';
+  @override
+  final jiraSaveView = '＋ 필터 저장';
+  @override
+  final jiraSaveViewTitle = '필터 저장';
+  @override
+  final jiraViewName = '이름';
+  @override
+  final jiraViewMenu = '필터 메뉴';
+  @override
+  final jiraSave = '저장';
+  @override
+  final jiraRename = '이름 바꾸기';
+  @override
+  final jiraDelete = '지우기';
+  @override
+  final jiraViewsFull = '저장한 필터는 30개까지입니다';
+  @override
+  String jiraOpenCount(int n) => "이슈 $n개";
+  @override
+  final jiraJustRefreshed = '방금 새로고침';
+  @override
+  final jiraNewChanges = '새 변경 있음 · ↻';
+  @override
+  final jiraJqlToggle = 'JQL';
+  @override
+  final jiraFilter = '필터';
+  @override
+  final jiraQuickViews = '빠른 보기';
+  @override
+  final jiraConditions = '조건';
+  @override
+  final jiraCondAny = '전체';
+  @override
+  final jiraClearAll = '모두 지우기';
+  @override
+  final jiraRefresh = '새로고침';
+  @override
+  final jiraChipProject = '프로젝트';
+  @override
+  final jiraChipStatus = '상태';
+  @override
+  final jiraChipType = '유형';
+  @override
+  final jiraChipPriority = '우선순위';
+  @override
+  final jiraChipReporter = '보고자';
+  @override
+  final jiraChipAssignee = '담당자';
+  @override
+  final jiraChipUpdated = '업데이트';
+  @override
+  final jiraSearchHint = '제목·키 검색';
+  @override
+  final jiraFilterSearch = '검색';
+  @override
+  final jiraClearChip = '조건 지우기';
+  @override
+  final jiraCategory = '범주';
+  @override
+  final jiraStatuses = '상태';
+  @override
+  final jiraCatTodo = '할 일';
+  @override
+  final jiraCatProgress = '진행 중';
+  @override
+  final jiraCatDone = '완료';
+  @override
+  final jiraUpdatedAny = '전체';
+  @override
+  final jiraUpdatedToday = '오늘';
+  @override
+  final jiraUpdatedWeek = '7일';
+  @override
+  final jiraUpdatedMonth = '30일';
+  @override
+  final jiraMe = '나';
+  @override
+  final jiraTypeToSearch = '이름을 입력하세요';
+  @override
+  final jiraJqlHint = 'JQL (Enter로 검색)';
+  @override
+  final jiraJqlTooLong = 'JQL은 4000자까지입니다';
+  @override
+  final jiraJqlInvalid = 'JQL 오류';
+  @override
+  final jiraDropJqlTitle = '기본 모드로 돌아가기';
+  @override
+  final jiraDropJqlBody = '칩으로 나타낼 수 없는 조건은 버려집니다.';
+  @override
+  final jiraDropJqlOk = '돌아가기';
+  @override
+  final jiraColKey = '키';
+  @override
+  final jiraColSummary = '제목';
+  @override
+  final jiraColStatus = '상태';
+  @override
+  final jiraColPriority = '우선';
+  @override
+  final jiraColUpdated = '업데이트';
+  @override
+  final jiraOverdue = '기한 지남';
+  @override
+  final jiraEmpty = '조건에 맞는 이슈가 없습니다';
+  @override
+  final jiraNarrow = '필터를 좁혀 주세요';
+  @override
+  String jiraFooterTotal(int shown, int total) => "$total개 중 $shown개 표시";
+  @override
+  String jiraFooterMore(int shown) => "$shown개 표시 · 더 있음";
+  @override
+  String jiraFooterShown(int shown) => "$shown개 표시";
+  @override
+  final jiraRetry = '다시 시도';
+  @override
+  final jiraOpenAccounts = '연결된 계정 열기';
+  @override
+  final jiraErrUnauthorized = '토큰을 확인해 주세요 (설정 → 연결된 계정)';
+  @override
+  final jiraErrNotFound = '이슈나 사이트를 찾지 못했습니다';
+  @override
+  final jiraErrBadRequest = '요청이 올바르지 않습니다';
+  @override
+  final jiraErrTooMany = '범위가 넓습니다. 스프린트가 있는 보드를 고르거나 보드 필터를 좁혀 주세요';
+  @override
+  final jiraErrNoActiveSprint = '진행 중인 스프린트가 없습니다';
+  @override
+  String jiraErrOther(String code) => "Jira 요청 실패: $code";
+  @override
+  final jiraNoSite = 'Jira 사이트를 불러오지 못했습니다';
+  @override
+  final jiraSelectIssue = '이슈를 고르면 여기에 상세가 보입니다';
+  @override
+  final jiraStartWorktree = 'worktree에서 시작';
+  @override
+  final jiraOpenBrowser = '브라우저로 열기';
+  @override
+  final jiraPropStatus = '상태';
+  @override
+  final jiraPropAssignee = '담당자';
+  @override
+  final jiraPropReporter = '보고자';
+  @override
+  final jiraPropPriority = '우선순위';
+  @override
+  final jiraPropEpic = '에픽';
+  @override
+  final jiraPropDue = '기한';
+  @override
+  String jiraDue(DateTime d, int daysLeft) => '${d.month}월 ${d.day}일 (${daysLeft >= 0 ? '$daysLeft일 남음' : '${-daysLeft}일 지남'})';
+  @override
+  final jiraUnassigned = '없음';
+  @override
+  final jiraMoreInBrowser = '더 보기 (브라우저)';
+  @override
+  String jiraComments(int n) => "댓글 $n";
+  @override
+  String jiraOlderComments(int n) => "이전 댓글 $n개는 브라우저에서";
+  @override
+  final jiraNoComments = '댓글이 없습니다';
+  @override
+  final jiraNeedsScreen = 'Jira에서 추가 입력이 필요합니다';
+  @override
+  final jiraNoTransitions = '바꿀 수 있는 상태가 없습니다';
+  @override
+  final jiraCommentHint = '댓글 쓰기 (@로 멘션, Ctrl+Enter로 보내기)';
+  @override
+  final jiraCommentSend = '댓글 달기';
+  @override
+  final jiraCommentUnknown = '보냈는지 확인하지 못했습니다. 댓글 목록을 확인해 주세요.';
+  @override
+  String jiraCommentFailed(String why) => "댓글을 보내지 못했습니다: $why";
+  @override
+  final jiraCommentTooLong = '8000자까지 쓸 수 있습니다';
+  @override
+  final jiraMwInProgress = '지금 하는 중';
+  @override
+  final jiraMwWaiting = '나를 기다림';
+  @override
+  final jiraMwNext = '다음 할 일';
+  @override
+  final jiraMwInProgressWhy = '내 담당 · 진행 중';
+  @override
+  final jiraMwWaitingWhy = '멘션 · 새로 할당 · 멈춘 내 이슈';
+  @override
+  final jiraMwNextWhy = '이번 스프린트 · 내 담당 · 우선순위 순';
+  @override
+  final jiraMwNextNoSprint = '내 담당 · 할 일';
+  @override
+  final jiraMwDoneHidden = '완료는 숨김';
+  @override
+  final jiraMwEmpty = '없음';
+  @override
+  final jiraOpenAsTable = '표로 보기';
+  @override
+  final jiraLoadMore = '더 받기';
+  @override
+  final jiraBack = '돌아가기';
+  @override
+  final jiraSessionStart = '시작';
+  @override
+  final jiraSessionOpen = '세션 열기';
+  @override
+  final jiraSessionLabel = 'pitwall 세션';
+  @override
+  final jiraQuickOverdue = '기한 지남';
+  @override
+  final jiraQuickStale = '오래 안 움직임';
+  @override
+  final jiraQuickSprint = '이번 스프린트';
+  @override
+  final jiraQuickStalled = '멈춘 이슈';
+  @override
+  final jiraQuickUnassigned = '담당자 없음';
+  @override
+  final jiraQuickRecent = '최근 본 것';
+  @override
+  final jiraQuickStalledOff = '설정에서 멈춤 상태를 고르세요';
+  @override
+  final jiraColSession = 'pitwall 세션';
+  @override
+  final jiraTeamPick = '보드 고르기';
+  @override
+  final jiraTeamPickTitle = '팀 현황에 볼 보드';
+  @override
+  String jiraTeamPickHint(int max) => '왼쪽 메뉴에 $max개까지 둘 수 있습니다';
+  @override
+  final jiraTeamNoBoards = '보드가 없습니다';
+  @override
+  final jiraTeamScrum = '스크럼';
+  @override
+  final jiraTeamKanban = '칸반';
+  @override
+  final jiraTeamBoardFilter = '열린 이슈 + 최근 2주 완료';
+  @override
+  String jiraTeamDates(DateTime start, DateTime end) => '${start.month}월 ${start.day}일 – ${end.month}월 ${end.day}일';
+  @override
+  String jiraTeamDaysLeft(int days) => days >= 0 ? '$days일 남음' : '${-days}일 지남';
+  @override
+  final jiraTeamProgress = '진행';
+  @override
+  String jiraTeamDoneOf(int total) => '/ $total 완료';
+  @override
+  final jiraTeamPeople = '팀원별 진행';
+  @override
+  final jiraTeamPeopleSub = '맡은 일 · 멈춤 · 기한 지남';
+  @override
+  final jiraTeamColName = '이름';
+  @override
+  final jiraTeamColLoad = '맡은 일';
+  @override
+  final jiraTeamColStalled = '멈춤';
+  @override
+  final jiraTeamNoPeople = '담당자가 있는 이슈가 없습니다';
+  @override
+  final jiraTeamAttention = '먼저 챙길 이슈';
+  @override
+  final jiraTeamAttentionSub = '급한 것부터';
+  @override
+  final jiraTeamNoAttention = '챙길 이슈가 없습니다';
+  @override
+  final jiraTagFlagged = '플래그';
+  @override
+  final jiraTagStalledStatus = '멈춤 상태';
+  @override
+  String jiraTagOverdue(int days) => '기한 $days일 지남';
+  @override
+  String jiraTagStale(int days) => '$days일째 안 움직임';
+  @override
+  String jiraTeamCounted(int n) => '이슈 $n개를 세었음';
+  @override
+  final jiraTeamIdle = '보드를 고르면 팀 현황을 셉니다';
+  @override
+  String jiraPersonSub(String scope, int n) => '$scope · $n개 담당';
+  @override
+  final jiraPersonFirst = '먼저 챙길 것';
+  @override
+  String jiraPersonDone(int n) => '완료 $n';
+  @override
+  final jiraShowMore = '펼치기';
+  @override
+  final jiraAssignChange = '담당자 바꾸기';
+  @override
+  final jiraAssignSearch = '사람 찾기';
+  @override
+  final jiraAssignNone = '찾은 사람이 없습니다';
+  @override
+  final jiraAssignNoPerm = '이 이슈의 담당자를 바꿀 권한이 없습니다';
+  @override
+  final jiraAssignUnknown = '바뀌었는지 확인하지 못했습니다. 담당자를 확인해 주세요.';
+  @override
+  final jiraStalledTitle = '멈춤으로 볼 상태';
+  @override
+  final jiraStalledHint = '고른 상태의 이슈와 보드에서 플래그를 건 이슈를 멈춘 이슈로 셉니다. 사이트마다 따로 저장합니다.';
+  @override
+  String jiraStalledCount(int n) => '멈춤으로 볼 상태 $n개';
+  @override
+  final jiraStalledLoadFailed = '상태 목록을 받지 못했습니다';
+  @override
+  final jiraEpicGroup = '에픽별 묶기';
+  @override
+  final jiraNoEpic = '에픽 없음';
+  @override
+  final jiraPersonAsList = '목록으로 보기';
   @override
   final settingsJiraGroup = 'Jira 알림';
   @override
@@ -1055,6 +1419,10 @@ class KoStrings extends Strings {
   @override
   final updateNotFinishedOther = '이전 버전을 그대로 씁니다. 다시 시도하거나 zip 파일로 설치할 수 있습니다';
   @override
+  final updateNotFinishedSwap = '새 버전 파일을 다른 프로그램(보안 검사 등)이 쓰고 있어 바꾸지 못했습니다. 이전 버전을 그대로 씁니다. 다시 시도하거나 zip 파일로 설치하세요';
+  @override
+  String updateNotFinishedHolders(String names) => '아직 떠 있던 프로그램: $names';
+  @override
   String connLive(String address) => '실시간 · $address';
   @override
   final boardAllTitle = '전체 세션';
@@ -1062,6 +1430,8 @@ class KoStrings extends Strings {
   String boardSummary(int sessions, int waiting) => waiting > 0 ? '세션 $sessions개 · 대기 $waiting' : '세션 $sessions개';
   @override
   final groupWorking = '작업 중';
+  @override
+  final groupReady = '준비됨';
   @override
   final groupDone = '완료';
   @override

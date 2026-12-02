@@ -19,6 +19,8 @@ import 'state/board_controller.dart';
 import 'state/sidebar_tree.dart';
 import 'theme/tokens.dart';
 import 'ui/board_view.dart';
+import 'ui/file_drop.dart';
+import 'ui/jira_view.dart' show JiraScreenScope;
 import 'ui/language_switcher.dart';
 import 'ui/project_panels.dart';
 import 'ui/server_launch.dart';
@@ -36,14 +38,18 @@ void main() {
   // 화면 언어를 가장 먼저 정한다 (DESIGN.md 8.1 "언어"). 아래 컨트롤러들이 만드는 문구도 이 언어를 쓴다.
   final language = LanguageController(settings);
   final supervisor = ServerSupervisor(settings: settings);
-  final controller = BoardController(ensureServer: supervisor.ensure)..start();
+  final controller = BoardController(ensureServer: supervisor.ensure)
+    ..jiraViews = settings
+    ..splitStore = settings
+    ..start();
   final theme = ThemeController(settings);
   // 사이드바 트리 펼침 상태는 같은 설정 파일에 저장한다 (DESIGN.md 8.1 "사이드바 트리와 프로젝트 = 터미널").
   final tree = SidebarTree(settings);
   // 펫 (DESIGN.md 8.1 "펫 (앱)"). 설정은 같은 app_settings.json의 `pet`.
-  final pet = PetController(board: controller, store: PetSettingsStore(settings.file));
+  final pet = PetController(board: controller, store: PetSettingsStore(settings.file), builtin: loadBuiltinPetAsset);
   // 커스텀 제목 표시줄의 창 명령 (DESIGN.md 8.1 "M6.0 UI 개편" 창 = 상단 바).
-  final chrome = WindowChrome();
+  // 창에 파일을 끌어다 놓으면 놓은 자리의 터미널 칸에 경로를 넣는다 (DESIGN.md M6.6 "파일 끌어다 놓기").
+  final chrome = WindowChrome()..onFilesDropped = (paths, at) => terminalDropTargets.dropPhysical(paths, at);
   // 앱 안 업데이트 (DESIGN.md M6.6, M6.8). 지난 업데이트 결과를 읽고 작업 폴더를 치운 뒤,
   // 자동 확인이 켜져 있으면 시작 5초 뒤 한 번 GitHub에 묻는다. 설치 직전에는 쓰던 서버를 끈다.
   final update = UpdateController(store: settings, stopServer: () => supervisor.stopForUpdate())
@@ -160,27 +166,35 @@ class PitwallApp extends StatelessWidget {
           builder: (context, _) {
             // 사이드바·가운데·상단 바·펫은 각자 RepaintBoundary 안에 둔다: 한쪽이 움직여도(펫 프레임,
             // 인박스 시간 글자) 다른 쪽 글자를 다시 칠하지 않는다 (DESIGN.md 13장 2026-12-01 "앱 성능 2차").
-            final main = RepaintBoundary(
-              child: ListenableBuilder(
-                listenable: controller.content,
-                builder: (context, _) => MainArea(controller: controller),
-              ),
-            );
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (!(tree?.collapsed ?? false))
-                  RepaintBoundary(
-                    child: Sidebar(
-                      controller: controller,
-                      tree: tree,
-                      onOpenPanels: (id) => openProjectPanels(context, controller, id),
-                    ),
+            // Jira 화면이 열려 있는 동안만 Jira 화면 상태를 두고 사이드바(Jira 메뉴)와 가운데에 같이 준다
+            // (DESIGN.md 8.1 "사이드바" 화면 메뉴, M6.5-J3 사이드바 하나).
+            return JiraScreenScope(
+              create: jiraOpen(controller) ? () => newJiraScreen(controller) : null,
+              builder: (context, jira) {
+                final main = RepaintBoundary(
+                  child: ListenableBuilder(
+                    listenable: controller.content,
+                    builder: (context, _) => MainArea(controller: controller, jira: jira),
                   ),
-                Expanded(
-                  child: sup == null ? main : LaunchGate(supervisor: sup, onRetry: controller.retry, child: main),
-                ),
-              ],
+                );
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (!(tree?.collapsed ?? false))
+                      RepaintBoundary(
+                        child: Sidebar(
+                          controller: controller,
+                          tree: tree,
+                          jira: jira,
+                          onOpenPanels: (id) => openProjectPanels(context, controller, id),
+                        ),
+                      ),
+                    Expanded(
+                      child: sup == null ? main : LaunchGate(supervisor: sup, onRetry: controller.retry, child: main),
+                    ),
+                  ],
+                );
+              },
             );
           },
         );

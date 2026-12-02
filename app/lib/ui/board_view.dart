@@ -1,4 +1,4 @@
-// 가운데 영역: 상단 바(테마 전환), 세션 카드 그리드, 크게 보기, 서버 없음 화면.
+// 가운데 영역: 화면마다 다른 머리줄, 세션 카드 그리드, 크게 보기, 대시보드, Jira 화면(가운데 | 상세), 서버 없음 화면.
 
 import 'package:material_ui/material_ui.dart';
 
@@ -6,13 +6,18 @@ import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
 import '../state/board_state.dart';
+import '../state/jira_screen.dart';
+import '../state/jira_team.dart' show JiraEasyStore;
 import '../state/status_groups.dart';
 import '../theme/tokens.dart';
 import 'board_worktrees.dart';
 import 'common.dart';
 import 'dialog_kit.dart' show showConfirm;
 import 'dashboard.dart';
+import 'jira/jira_common.dart' show jiraBranchFor, jiraFirstPrompt;
+import 'jira/jira_session_chip.dart' show JiraSessionSource;
 import 'jira_view.dart';
+import 'new_session_dialog.dart' show showNewSessionDialog;
 import 'focus_screen.dart';
 import 'hooks_connect.dart';
 import 'live_session.dart';
@@ -22,9 +27,28 @@ import 'session_card.dart';
 import 'terminal_pane.dart';
 import 'top_bar.dart' show openNewSession;
 
+bool _live(BoardController c) => c.status == ConnectionStatus.open || c.status == ConnectionStatus.reconnecting;
+
+/// Jira 화면이 열려 있다: 연결됐고, 화면이 Jira이고, Jira 계정이 있다. 셸이 이때만 [JiraScreen]을 둔다.
+bool jiraOpen(BoardController c) => _live(c) && c.view == AppView.jira && c.jira.hasJira;
+
+/// Jira 화면을 열 때 셸이 만든다 ([JiraScreenScope]). 닫으면 버린다.
+JiraScreen newJiraScreen(BoardController c) => JiraScreen(
+  jira: c.jira,
+  api: c.jiraWorkspaceApi,
+  store: c.jiraViews,
+  easyStore: switch (c.jiraViews) {
+    final JiraEasyStore s => s,
+    _ => null,
+  },
+);
+
 class MainArea extends StatelessWidget {
-  const MainArea({super.key, required this.controller});
+  const MainArea({super.key, required this.controller, this.jira});
   final BoardController controller;
+
+  /// Jira 화면 상태. Jira 화면이 열려 있을 때만 있다 ([jiraOpen]). 왼쪽 메뉴는 사이드바가 같은 상태로 그린다.
+  final JiraScreen? jira;
 
   /// 프로젝트 빈 화면의 프로젝트. 그 사이 등록 해제됐으면 null (보드를 보인다).
   ProjectSummary? _homeProject() {
@@ -39,7 +63,8 @@ class MainArea extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final focused = controller.focused;
-    final live = controller.status == ConnectionStatus.open || controller.status == ConnectionStatus.reconnecting;
+    final live = _live(controller);
+    final jira = this.jira;
     // 크게 보기는 머리줄 없이 탭 줄부터 (DESIGN.md 8.1, 13장 2026-12-01). 돌아가기는 사이드바 "전체 세션".
     final Widget? leading;
     final Widget body;
@@ -48,10 +73,24 @@ class MainArea extends StatelessWidget {
       body = controller.status == ConnectionStatus.serverDown
           ? ServerDownView(reason: controller.downReason, onRetry: controller.retry)
           : const Center(child: _Spinner());
-    } else if (controller.view == AppView.jira && controller.jira.hasJira) {
-      // Jira 화면 (DESIGN.md M6.5-J1): 1단계는 알림 목록. 대시보드와 같이 크게 보기보다 우선한다.
+    } else if (jira != null && jiraOpen(controller)) {
+      // Jira 작업 공간 (DESIGN.md M6.5-J1·J2·J3). 대시보드와 같이 크게 보기보다 우선한다. 왼쪽 메뉴는 사이드바 자리.
       leading = const SizedBox.shrink();
-      body = JiraView(key: const ValueKey('jira-view'), jira: controller.jira);
+      body = JiraView(
+        key: const ValueKey('jira-view'),
+        screen: jira,
+        sessions: JiraSessionSource(
+          changes: controller,
+          sessions: () => controller.board.sessions,
+          open: controller.openSession,
+        ),
+        onStartWorktree: (d) => showNewSessionDialog(
+          context,
+          controller,
+          initialBranch: jiraBranchFor(d.row.key, d.row.summary),
+          initialPrompt: jiraFirstPrompt(d),
+        ),
+      );
     } else if (controller.view == AppView.dashboard) {
       // 대시보드가 크게 보기보다 우선한다 (DESIGN.md 8.1 "M5.4 대시보드").
       leading = DashboardLeading(controller: controller);
@@ -85,7 +124,6 @@ class MainArea extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // 테마·언어 전환과 펫 버튼은 설정 창으로 옮겼다 (DESIGN.md 8.1 "M6.0 UI 개편").
           if (leading != null) TopBar(leading: leading),
           if (error != null) ErrorBanner(message: error, onClose: controller.clearActionError),
           Expanded(child: body),
@@ -163,7 +201,7 @@ class _BoardHeader extends StatelessWidget {
     return Row(
       children: [
         const SizedBox(width: S.s2),
-        // 좁은 창에서는 상단 바 오른쪽(보기·테마 전환)에 자리를 내주고 말줄임한다.
+        // 좁은 창에서는 말줄임한다.
         Flexible(
           child: Text(
             L.boardTitle,
@@ -268,6 +306,8 @@ class BoardGrid extends StatelessWidget {
               now: now,
               live: controller,
               unseen: controller.isUnseenDone(sessions[i]),
+              onAdopt: controller.canAdopt(sessions[i]) ? () => controller.adoptSession(sessions[i]) : null,
+              adopting: controller.isAdopting(sessions[i].id),
             ),
         ],
       ),
@@ -297,7 +337,7 @@ class BoardGrid extends StatelessWidget {
               ),
               const SizedBox(height: 14),
               for (final pg in projects) ...() {
-                // 카드 보기: 대기·작업 중은 카드, 완료는 그 아래 줄 목록(지금까지의 완료 묶음과 같은 밀도).
+                // 카드 보기: 대기·작업 중·준비됨은 카드, 완료는 그 아래 줄 목록(지금까지의 완료 묶음과 같은 밀도).
                 final active = [for (final s in pg.sessions) if (statusGroupOf(s.status) != StatusGroup.done) s];
                 final done = [for (final s in pg.sessions) if (statusGroupOf(s.status) == StatusGroup.done) s];
                 return [
@@ -401,6 +441,7 @@ class _BoardHead extends StatelessWidget {
         SegmentOption(null, L.filterAll, id: 'all', count: total),
         SegmentOption(StatusGroup.waiting, L.filterWaiting, id: 'waiting', count: counts[StatusGroup.waiting]),
         SegmentOption(StatusGroup.working, L.groupWorking, id: 'working', count: counts[StatusGroup.working]),
+        SegmentOption(StatusGroup.ready, L.groupReady, id: 'ready', count: counts[StatusGroup.ready]),
         SegmentOption(StatusGroup.done, L.groupDone, id: 'done', count: counts[StatusGroup.done]),
       ],
     );
@@ -442,7 +483,7 @@ class _BoardHead extends StatelessWidget {
 }
 
 /// 프로젝트 머리줄 (목업 `.ghead` 모양): 상태 점, 프로젝트 이름, 세션 수, 오른쪽 끝까지 구분선.
-/// 점 색은 그 프로젝트에서 가장 급한 상태(대기 > 작업 중 > 완료).
+/// 점 색은 그 프로젝트에서 가장 급한 상태(대기 > 작업 중 > 준비됨 > 완료).
 class _ProjectHeader extends StatelessWidget {
   const _ProjectHeader({super.key, required this.name, required this.sessions});
   final String name;
@@ -456,6 +497,7 @@ class _ProjectHeader extends StatelessWidget {
     final color = switch (group) {
       StatusGroup.waiting => p.hot,
       StatusGroup.working => p.run,
+      StatusGroup.ready => p.ready,
       StatusGroup.done => p.ok,
     };
     return Row(
@@ -590,7 +632,7 @@ class FocusView extends StatelessWidget {
       ),
     );
 
-    // observed: 터미널은 IDE에 있다. 웹과 같은 안내와 지금 상태.
+    // observed: 터미널은 IDE에 있다. IDE에서 답하라는 안내와 지금 상태.
     return SingleChildScrollView(
       padding: EdgeInsets.all(compact ? S.s3 : S.s4),
       child: Column(
@@ -626,6 +668,23 @@ class FocusView extends StatelessWidget {
               ],
             ),
           ),
+          // 끝난 observed 세션은 pitwall 안에서 이어서 연다 (DESIGN.md 6.1 adopt).
+          if (controller.canAdopt(s)) ...[
+            const SizedBox(height: S.s3),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: PwButton(
+                key: ValueKey('focus-adopt-${s.key}'),
+                label: L.adopt,
+                icon: Icons.login_rounded,
+                onPressed: controller.isAdopting(s.id) ? null : () => controller.adoptSession(s),
+              ),
+            ),
+            if (controller.adoptError(s.id) case final err?) ...[
+              const SizedBox(height: S.s2),
+              Text(err, style: F.text(size: 12, color: p.bad)),
+            ],
+          ],
           const SizedBox(height: S.s4),
           // 활동 글자만 바뀐 갱신은 이 두 줄만 다시 그린다 (DESIGN.md M6.7).
           LiveSession(

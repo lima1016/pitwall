@@ -309,7 +309,7 @@ void main() {
     expect(find.text(ko.updateZipConfirmBody('pitwall-windows-x64.zip', verified: false)), findsOneWidget);
     await tester.tap(find.byKey(UpdateConfirmDialog.installKey));
     await tester.pumpAndSettle();
-    expect(launched.single.args, ['update-apply', '--target', r'C:\pitwall']);
+    expect(launched.single.args, ['update-apply', '--target', r'C:\pitwall', '--lang', 'ko']);
     expect(quits, 1);
   });
 
@@ -335,6 +335,12 @@ void main() {
     expect(recoveredText(const UpdateNotFinished('in_use')), contains(ko.updateNotFinishedInUse));
     expect(recoveredText(const UpdateNotFinished('interrupted')), contains(ko.updateNotFinishedOther));
     expect(recoveredText(null), isNull);
+    // 새 버전 넣기 실패(swap)는 따로 안내한다. OS 오류 번호로는 문구를 고르지 않는다.
+    expect(recoveredText(const UpdateNotFinished('swap', osError: 5)), contains(ko.updateNotFinishedSwap));
+    expect(recoveredText(const UpdateNotFinished('in_use', osError: 5)), contains(ko.updateNotFinishedInUse));
+    final held = recoveredText(const UpdateNotFinished('in_use', osError: 32, holders: ['pitwall_app.exe', 'pitwall.exe']))!;
+    expect(held, contains(ko.updateNotFinishedInUse));
+    expect(held, contains(ko.updateNotFinishedHolders('pitwall_app.exe, pitwall.exe')));
   });
 }
 
@@ -344,4 +350,10 @@ class _NoRegistry implements DisplayVersionStore {
 
   @override
   void write(String version) {}
+
+  @override
+  String? readUninstall() => null;
+
+  @override
+  void writeUninstall(String command) {}
 }

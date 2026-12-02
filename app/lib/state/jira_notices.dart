@@ -7,6 +7,19 @@ import 'package:flutter/foundation.dart';
 
 import '../api/jira_types.dart';
 
+/// 큰 화면에서 열 이슈 (Windows 알림 클릭·오른쪽 [Jira] 탭, spec §5.1). Jira 화면이 읽고 비운다.
+class JiraOpenRequest {
+  const JiraOpenRequest({this.siteId, this.issueKey, this.commentId, this.notices = false});
+  final String? siteId;
+  final String? issueKey;
+
+  /// 멘션 알림이면 강조할 댓글.
+  final String? commentId;
+
+  /// 알림 화면으로 연다(아니면 "내 담당").
+  final bool notices;
+}
+
 class JiraNotices extends ChangeNotifier {
   JiraApi? _api;
   bool _disposed = false;
@@ -22,6 +35,22 @@ class JiraNotices extends ChangeNotifier {
 
   /// 한 번의 확인에서 새로 온 알림 묶음 (`jira.unread`가 오면 비운다). 토스트에 쓴다.
   final List<JiraNotice> _batch = [];
+
+  /// 아직 Jira 화면이 받지 않은 열기 요청.
+  JiraOpenRequest? openRequest;
+
+  /// 큰 화면에서 그 이슈를 열어 달라고 한다. 화면을 바꾸는 것은 부르는 쪽(`setView`)이다.
+  void requestOpen(JiraOpenRequest r) {
+    openRequest = r;
+    _notify();
+  }
+
+  /// Jira 화면이 요청을 가져간다.
+  JiraOpenRequest? takeOpenRequest() {
+    final r = openRequest;
+    openRequest = null;
+    return r;
+  }
 
   /// 새 알림 묶음을 받는 쪽 (DesktopNotifier).
   void Function(List<JiraNotice> batch)? onNew;
@@ -57,9 +86,46 @@ class JiraNotices extends ChangeNotifier {
     _notify();
   }
 
+  /// 안 읽은 알림인지. 서버가 `read`를 주면 그것을, 옛 서버면 앞쪽 [unread]개를 안 읽음으로 본다.
+  bool isUnread(JiraNotice n) {
+    final r = n.read;
+    if (r != null) return !r;
+    final i = notices.indexWhere((x) => x.key == n.key);
+    return i >= 0 && i < unread;
+  }
+
+  /// 그 알림만 읽음 (M6.5-J2: 누른 알림, 줄의 [읽음]). 안 읽은 것일 때만 서버에 보낸다.
+  void markOne(String key) {
+    final api = _api;
+    final n = notices.where((x) => x.key == key).firstOrNull;
+    if (n == null || !isUnread(n)) return;
+    notices = [for (final x in notices) x.key == key ? x.copyWith(read: true) : _fix(x)];
+    if (unread > 0) unread--;
+    _notify();
+    if (api != null) unawaited(api.jiraReadNotices([key]).catchError((Object _) {}));
+  }
+
+  /// 이번 서버 실행 동안 목록에서 뺀다. 읽음도 같이 (본 것 기록은 그대로라 다시 알리지 않는다).
+  void hide(String key) {
+    final api = _api;
+    final n = notices.where((x) => x.key == key).firstOrNull;
+    if (n == null) return;
+    final was = isUnread(n);
+    notices = [
+      for (final x in notices)
+        if (x.key != key) _fix(x),
+    ];
+    if (was && unread > 0) unread--;
+    _notify();
+    if (api != null) unawaited(api.jiraHideNotices([key]).catchError((Object _) {}));
+  }
+
+  /// 옛 서버(`read` 없음)의 알림에 지금 읽음 상태를 적어 둔다. 목록 순서가 바뀌어도 맞게.
+  JiraNotice _fix(JiraNotice x) => x.read != null ? x : x.copyWith(read: !isUnread(x));
+
   void onNotice(JiraNotice n) {
     hasJira = true;
-    notices = [n, ...notices.where((x) => x.key != n.key)].take(50).toList();
+    notices = [n.read == null ? n.copyWith(read: false) : n, ...notices.where((x) => x.key != n.key).map(_fix)].take(50).toList();
     _batch.add(n);
     _notify();
   }
@@ -76,11 +142,12 @@ class JiraNotices extends ChangeNotifier {
     _notify();
   }
 
-  /// 알림 목록이 실제로 보였을 때. 안 읽은 게 없으면 요청하지 않는다.
+  /// [모두 읽음]. 안 읽은 게 없으면 요청하지 않는다.
   void markRead() {
     final api = _api;
     if (unread == 0 || api == null) return;
     unread = 0;
+    notices = [for (final x in notices) x.read == false ? x.copyWith(read: true) : x];
     _notify();
     unawaited(api.jiraMarkRead(seq).catchError((Object _) {}));
   }

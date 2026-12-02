@@ -10,7 +10,7 @@ import 'package:pitwall_app/i18n/strings.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 
 import '../widget_test.dart' show answerable, pumpApp;
-import 'focus_split_test.dart' show splitRight;
+import 'focus_split_test.dart' show moveToSplit;
 import 'language_test.dart' show expectClean;
 
 final _started = DateTime.now().subtract(const Duration(minutes: 14, seconds: 10));
@@ -46,7 +46,7 @@ Finder get footer => find.byKey(const ValueKey('focus-footer'));
 String? item(WidgetTester tester, String id) => tester.widget<Text>(find.byKey(ValueKey('footer-$id'))).data;
 
 void main() {
-  testWidgets('아래 정보 줄: 컨텍스트 게이지·지금 하는 일·작업 위치·브랜치. 시작 시각은 없다', (tester) async {
+  testWidgets('아래 정보 줄: 컨텍스트 게이지·작업 위치·브랜치. 시작 시각·하는 일은 없다', (tester) async {
     final c = await pumpApp(
       tester,
       sessions: [s('tag-1', tag: 'tag-1', activity: 'Bash: cargo test', context: 42)],
@@ -59,8 +59,7 @@ void main() {
     expect(find.descendant(of: footer, matching: find.text(ko.detailContext)), findsOneWidget);
     expect(find.descendant(of: footer, matching: find.byKey(const ValueKey('context-tag-1'))), findsOneWidget);
     expect(find.descendant(of: footer, matching: find.text('42%')), findsOneWidget);
-    expect(find.descendant(of: footer, matching: find.text(ko.detailActivity)), findsOneWidget);
-    expect(item(tester, 'activity'), 'Bash: cargo test');
+    expect(find.byKey(const ValueKey('footer-activity')), findsNothing);
     expect(item(tester, 'workspace'), r'C:\git\pitwall-wt-en');
     expect(item(tester, 'branch'), 'feat/app-english');
     // 줄은 창 아래쪽, 터미널보다 아래.
@@ -68,22 +67,20 @@ void main() {
     expect(tester.getTopLeft(footer).dy, greaterThanOrEqualTo(tester.getBottomLeft(term).dy));
   });
 
-  testWidgets('사용률·하는 일을 모르면 그 칸을 빼고, 브랜치가 없으면 "브랜치 없음"', (tester) async {
+  testWidgets('사용률을 모르면 그 칸을 빼고, 브랜치가 없으면 "브랜치 없음"', (tester) async {
     final c = await pumpApp(tester, sessions: [s('tag-2', tag: 'tag-2', branch: null)]);
     c.openSession(c.board.sessions.single);
     await tester.pump();
     expect(find.descendant(of: footer, matching: find.text(ko.detailContext)), findsNothing);
-    expect(find.byKey(const ValueKey('footer-activity')), findsNothing);
     expect(item(tester, 'branch'), ko.cardNoBranch);
   });
 
-  testWidgets('하는 일·사용률만 바뀐 갱신에도 아래 줄이 바뀐다(가벼운 다시 그리기)', (tester) async {
+  testWidgets('사용률만 바뀐 갱신에도 아래 줄이 바뀐다(가벼운 다시 그리기)', (tester) async {
     final c = await pumpApp(tester, sessions: [s('tag-6', tag: 'tag-6', activity: 'Read: a.rs', context: 10)]);
     c.openSession(c.board.sessions.single);
     await tester.pump();
     c.debugApplyLive(SessionUpserted(s('tag-6', tag: 'tag-6', activity: 'Edit: b.rs', context: 75)));
     await tester.pump();
-    expect(item(tester, 'activity'), 'Edit: b.rs');
     expect(find.descendant(of: footer, matching: find.text('75%')), findsOneWidget);
   });
 
@@ -113,13 +110,13 @@ void main() {
     );
     c.openSession(c.board.byKey('tag-4')!);
     await tester.pump();
-    await splitRight(tester);
+    await moveToSplit(tester, 'tag-5', ko.splitRight);
     expect(footer, findsOneWidget);
-    expect(item(tester, 'branch'), 'one');
-    c.openSession(c.board.byKey('tag-5')!);
-    await tester.pump();
-    expect(item(tester, 'branch'), 'two');
+    expect(item(tester, 'branch'), 'two', reason: '옮긴 탭의 새 칸이 활성');
     expect(item(tester, 'workspace'), r'C:\b');
+    c.openSession(c.board.byKey('tag-4')!);
+    await tester.pump();
+    expect(item(tester, 'branch'), 'one');
   });
 
   group('넘치지 않는다', () {

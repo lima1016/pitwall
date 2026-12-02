@@ -19,7 +19,10 @@ class FakeBoard extends BoardController {
       writes.add('answer:${decision.wire}');
 
   @override
-  Future<void> stopSession(Session s) async => writes.add('stop');
+  Future<bool> stopSession(Session s) async {
+    writes.add('stop');
+    return true;
+  }
 
   @override
   Future<void> dismissSession(Session s) async => writes.add('dismiss');

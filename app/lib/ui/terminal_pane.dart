@@ -15,12 +15,15 @@ import 'package:xterm2/xterm.dart';
 
 import '../api/pty.dart';
 import '../theme/tokens.dart';
+import 'file_drop.dart';
 
 /// 터미널 키 (DESIGN.md 8.1 "M5.2 터미널 키", 13장).
 /// Ctrl+C는 넣지 않아 항상 PTY로 간다. 기본 단축키의 Ctrl+A(전체 선택)는 셸의 줄 처음 이동과 겹쳐 뺀다.
-/// Ctrl+V와 Alt+V는 여기 두지 않고 [TerminalPane]이 먼저 받는다 (M6.6 이미지 붙여넣기).
+/// Ctrl+V·Alt+V·Shift+Insert는 여기 두지 않고 [TerminalPane]이 먼저 받는다 (M6.6 이미지 붙여넣기).
+/// Ctrl+Insert(복사)·Shift+Insert(붙여넣기)는 Windows 터미널의 표준 키다(13장 2026-12-02).
 final Map<ShortcutActivator, Intent> terminalShortcuts = {
   const SingleActivator(LogicalKeyboardKey.keyC, control: true, shift: true): CopySelectionTextIntent.copy,
+  const SingleActivator(LogicalKeyboardKey.insert, control: true): CopySelectionTextIntent.copy,
   const SingleActivator(LogicalKeyboardKey.keyV, control: true, shift: true):
       const PasteTextIntent(SelectionChangedCause.keyboard),
 };
@@ -73,7 +76,7 @@ class TerminalPane extends StatefulWidget {
   State<TerminalPane> createState() => _TerminalPaneState();
 }
 
-class _TerminalPaneState extends State<TerminalPane> with TextInputClient implements PtyView {
+class _TerminalPaneState extends State<TerminalPane> with TextInputClient implements PtyView, TerminalDropTarget {
   late Terminal _terminal;
   late ByteConversionSink _decoder;
   late GlobalKey<TerminalViewState> _viewKey;
@@ -102,6 +105,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     _unsubscribe = widget.hub.subscribe(widget.tag, this);
     _focus.addListener(_syncInput);
     _focusSoon();
+    terminalDropTargets.add(this);
   }
 
   /// 새 터미널과 UTF-8 스트리밍 디코더. 조각 경계에서 잘린 멀티바이트 문자(한글)를 이어 붙인다.
@@ -111,10 +115,16 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     terminal.onOutput = (data) {
       if (!widget.readOnly) widget.hub.input(widget.tag, data);
     };
-    terminal.onResize = (cols, rows, _, _) => _sendSize(cols, rows);
+    terminal.onResize = (cols, rows, _, _) {
+      if (_ownResize) return; // 다시 그리기용 크기 변경은 화면 크기가 아니다.
+      _viewSize = (cols, rows);
+      if (!_replaying) _sendSize(cols, rows);
+    };
     _terminal = terminal;
     _viewKey = GlobalKey<TerminalViewState>();
     _reported = null;
+    _replaying = false;
+    _viewSize = null;
     // withCallback은 close 때 한 번만 내보내므로 쓰면 안 된다. 터미널 스트림은 닫히지 않는다.
     _decoder = const Utf8Decoder(
       allowMalformed: true,
@@ -123,6 +133,45 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
 
   @override
   void write(Uint8List data) => _decoder.add(data);
+
+  /// 지난 출력을 그때 크기로 다시 그리는 중 (DESIGN.md 4.5 "크기 기록"). 이동안 크기를 서버에 보내지 않는다.
+  bool _replaying = false;
+
+  /// 화면(레이아웃)이 정한 마지막 크기. 다시 그리기가 끝나면 이 크기로 돌아온다. 아직 레이아웃 전이면 null.
+  (int, int)? _viewSize;
+
+  /// 다시 그리기 때문에 터미널 크기를 바꾸는 중. 그때 오는 크기 알림은 화면 크기가 아니다.
+  bool _ownResize = false;
+
+  void _resizeQuietly(int cols, int rows) {
+    _ownResize = true;
+    try {
+      _terminal.resize(cols, rows);
+    } finally {
+      _ownResize = false;
+    }
+  }
+
+  /// 이어지는 출력은 [cols]×[rows] 터미널에 그렸던 것이다. 그 크기로 그려야 ConPTY가 크기를 바꿀 때마다
+  /// 맨 위부터 다시 그린 화면이 스크롤백에 겹쳐 쌓이지 않는다.
+  @override
+  void replaySize(int cols, int rows) {
+    if (!mounted || cols <= 0 || rows <= 0) return;
+    _replaying = true;
+    _resizeQuietly(cols, rows);
+  }
+
+  /// 다시 그리기 끝: 화면 크기로 돌아가고, 서버에도 화면 크기를 알린다(이미 같으면 보내지 않는다).
+  /// 아직 레이아웃 전이면 첫 레이아웃이 화면 크기로 맞춘다.
+  @override
+  void replayDone() {
+    if (!_replaying) return;
+    _replaying = false;
+    final view = _viewSize;
+    if (view == null || !mounted) return;
+    _resizeQuietly(view.$1, view.$2);
+    _sendSize(view.$1, view.$2);
+  }
 
   /// 다시 연결: 화면을 지운다. xterm 4.0.0에는 reset API가 없어 새 객체로 바꾼다 (13장).
   @override
@@ -146,7 +195,8 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   }
 
   void _reportSize() {
-    if (!mounted) return;
+    // 다시 그리는 중의 터미널 크기는 지난 크기다. 끝나면 [replayDone]이 화면 크기를 알린다.
+    if (!mounted || _replaying) return;
     _sendSize(_terminal.viewWidth, _terminal.viewHeight);
   }
 
@@ -168,6 +218,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
 
   @override
   void dispose() {
+    terminalDropTargets.remove(this);
     _unsubscribe?.call();
     _focus.removeListener(_syncInput);
     _closeInput();
@@ -265,7 +316,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   }
 
   /// 조합 중에는 키를 터미널로 보내지 않는다 (IME가 처리한다). xterm 내장 입력과 같은 규칙.
-  /// Alt+V·Ctrl+V는 xterm 단축키보다 먼저 여기서 받는다 (M6.6 이미지 붙여넣기). Shift+Enter는 LF로 바꿔 보낸다.
+  /// Alt+V·Ctrl+V·Shift+Insert는 xterm 단축키보다 먼저 여기서 받는다 (M6.6 이미지 붙여넣기). Shift+Enter는 LF로 바꿔 보낸다.
   /// 글자는 텍스트 입력 한 통로로만 받는다: 텍스트 입력이 붙어 있으면 글자 키는 처리하지 않은 것으로
   /// 돌려 엔진이 텍스트 입력으로 넘기게 한다(TextField와 같은 경로). 둘 다 보내면 두 번 쳐진다.
   KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
@@ -277,6 +328,10 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       return KeyEventResult.handled;
     }
     if (_isTextKey(event, kb) && (_connection?.attached ?? false)) return KeyEventResult.skipRemainingHandlers;
+    if (_isShiftInsert(event, kb)) {
+      if (!widget.readOnly) _pasteOrImage(); // Ctrl+V와 같다 (Windows Terminal의 Shift+Insert)
+      return KeyEventResult.handled;
+    }
     if (event.logicalKey != LogicalKeyboardKey.keyV) return KeyEventResult.ignored;
     if (kb.isShiftPressed || kb.isMetaPressed || kb.isAltPressed == kb.isControlPressed) return KeyEventResult.ignored;
     if (widget.readOnly) return KeyEventResult.handled;
@@ -287,6 +342,14 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     }
     return KeyEventResult.handled;
   }
+
+  /// Shift만 누른 Insert. 없으면 xterm이 Insert 키 코드(`ESC [2;2~`)를 PTY로 보내 아무 일도 없었다.
+  static bool _isShiftInsert(KeyEvent event, HardwareKeyboard kb) =>
+      event.logicalKey == LogicalKeyboardKey.insert &&
+      kb.isShiftPressed &&
+      !kb.isControlPressed &&
+      !kb.isAltPressed &&
+      !kb.isMetaPressed;
 
   /// Shift만 누른 Enter(숫자패드 Enter 포함). 키 반복도 같다.
   static bool _isShiftEnter(KeyEvent event, HardwareKeyboard kb) {
@@ -319,6 +382,20 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     }
     _terminal.paste(text);
     _controller.clearSelection();
+  }
+
+  // 파일 끌어다 놓기 (DESIGN.md M6.6): 놓은 자리가 이 칸이면 경로를 붙여넣고 포커스를 잡는다.
+  @override
+  RenderObject? get dropRenderObject => mounted ? context.findRenderObject() : null;
+
+  @override
+  bool get acceptsDrop => !widget.readOnly;
+
+  @override
+  void receiveDrop(String text) {
+    if (!mounted || widget.readOnly) return;
+    _terminal.paste(text);
+    _takeFocus();
   }
 
   @override

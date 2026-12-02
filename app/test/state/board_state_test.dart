@@ -68,12 +68,12 @@ void main() {
   test('모르는 project_id의 세션이 오면 needsProjects', () {
     final b = BoardState()..replace([p1], []);
     b.apply(SessionUpserted(s('a')));
-    expect(b.hasUnknownProject, isFalse);
+    expect(b.unknownProjectIds.isNotEmpty, isFalse);
     b.apply(SessionUpserted(s('b', project: 'p9')));
-    expect(b.hasUnknownProject, isTrue);
+    expect(b.unknownProjectIds.isNotEmpty, isTrue);
     b.apply(SessionUpserted(s('c', project: null)));
     b.replace([p1], [s('c', project: null)]);
-    expect(b.hasUnknownProject, isFalse, reason: '미분류(null)는 모르는 프로젝트가 아니다');
+    expect(b.unknownProjectIds.isNotEmpty, isFalse, reason: '미분류(null)는 모르는 프로젝트가 아니다');
   });
 
   test('정렬: 시작 시각 순, 같으면 id 순, 시각 없는 것은 뒤', () {

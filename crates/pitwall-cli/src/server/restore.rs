@@ -103,17 +103,34 @@ pub async fn resume(State(st): State<AppState>, Path(session_id): Path<String>) 
             tracing::info!(session = %session.id, "owned session resumed");
             (StatusCode::CREATED, Json(session)).into_response()
         }
-        Some(Err(e)) => {
-            let status = match &e {
-                ResumeError::InvalidId | ResumeError::UnknownWorktree(_) => StatusCode::BAD_REQUEST,
-                ResumeError::NotFound => StatusCode::NOT_FOUND,
-                ResumeError::Running => StatusCode::CONFLICT,
-                ResumeError::Launch(LaunchError::ProjectNotFound) => StatusCode::NOT_FOUND,
-                ResumeError::Launch(_) => StatusCode::INTERNAL_SERVER_ERROR,
-            };
-            error(status, e)
-        }
+        Some(Err(e)) => error(resume_status(&e), e),
         None => internal(),
+    }
+}
+
+/// `POST /api/sessions/:id/adopt`: 끝난 observed 세션을 pitwall 안에서 이어서 연다 (DESIGN.md 6.1).
+pub async fn adopt(State(st): State<AppState>, Path(session_id): Path<String>) -> Response {
+    let Some(restore) = st.restore.clone() else {
+        return error(StatusCode::NOT_FOUND, ResumeError::NotFound);
+    };
+    let launcher = st.launcher.clone();
+    match blocking(move || restore.adopt(&launcher, &session_id)).await {
+        Some(Ok(session)) => {
+            tracing::info!(session = %session.id, "observed session adopted");
+            (StatusCode::CREATED, Json(session)).into_response()
+        }
+        Some(Err(e)) => error(resume_status(&e), e),
+        None => internal(),
+    }
+}
+
+fn resume_status(e: &ResumeError) -> StatusCode {
+    match e {
+        ResumeError::InvalidId | ResumeError::UnknownWorktree(_) => StatusCode::BAD_REQUEST,
+        ResumeError::NotFound => StatusCode::NOT_FOUND,
+        ResumeError::Running => StatusCode::CONFLICT,
+        ResumeError::Launch(LaunchError::ProjectNotFound) => StatusCode::NOT_FOUND,
+        ResumeError::Launch(_) => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }
 

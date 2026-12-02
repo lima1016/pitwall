@@ -3,6 +3,7 @@
 // 여기까지는 설치 폴더를 건드리지 않는다. 교체는 `pitwall update-apply`(Rust)가 한다.
 // 내려받기는 사용자가 [업데이트]를 눌렀을 때만, 확인 응답이 준 이 저장소의 자산 주소로만 한다(7장 7).
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -39,11 +40,26 @@ enum UpdateFailReason {
 }
 
 class UpdateFailure implements Exception {
-  const UpdateFailure(this.reason);
+  const UpdateFailure(this.reason, [this.detail]);
   final UpdateFailReason reason;
+
+  /// update.log에 남길 짧은 설명(HTTP 상태, 예외 종류, 호스트). 경로·쿼리·예외 메시지는 넣지 않는다.
+  final String? detail;
 
   @override
   String toString() => 'UpdateFailure(${reason.name})';
+}
+
+/// 내려받기 예외를 update.log용 짧은 설명으로 바꾼다. 호스트만 쓰고 쿼리(서명된 자산 주소)는 쓰지 않는다.
+String downloadFailureDetail(Object error, Uri uri) {
+  final host = 'host=${uri.host}';
+  return switch (error) {
+    SocketException(:final osError) => 'socket errno=${osError?.errorCode ?? '-'} $host',
+    HandshakeException() || TlsException() => 'tls $host',
+    HttpException() => 'http_error $host',
+    TimeoutException() => 'timeout $host',
+    _ => 'other ${error.runtimeType} $host',
+  };
 }
 
 /// 내려받은 바이트 수와 전체(모르면 null).
@@ -54,12 +70,12 @@ typedef Downloader = Future<Uint8List> Function(Uri uri, int maxBytes, DownloadP
 
 /// 실제 HTTPS 내려받기. GitHub 자산 주소는 자산 저장소로 리디렉션되며, https 리디렉션만 따라간다.
 Future<Uint8List> httpDownload(Uri uri, int maxBytes, DownloadProgress onProgress) async {
-  if (uri.scheme != 'https') throw const UpdateFailure(UpdateFailReason.download);
+  if (uri.scheme != 'https') throw UpdateFailure(UpdateFailReason.download, 'not_https host=${uri.host}');
   final client = HttpClient()
     ..connectionTimeout = releaseTimeout
     ..idleTimeout = const Duration(seconds: 30);
+  var target = uri;
   try {
-    var target = uri;
     HttpClientResponse? res;
     for (var hop = 0; hop < 5; hop++) {
       final req = await client.getUrl(target).timeout(releaseTimeout);
@@ -71,27 +87,32 @@ Future<Uint8List> httpDownload(Uri uri, int maxBytes, DownloadProgress onProgres
         final loc = r.headers.value(HttpHeaders.locationHeader);
         await r.drain<void>();
         final next = loc == null ? null : target.resolve(loc);
-        if (next == null || next.scheme != 'https') throw const UpdateFailure(UpdateFailReason.download);
+        if (next == null || next.scheme != 'https') {
+          throw UpdateFailure(UpdateFailReason.download, 'bad_redirect host=${target.host}');
+        }
         target = next;
         continue;
       }
       res = r;
       break;
     }
-    if (res == null || res.statusCode != 200) throw const UpdateFailure(UpdateFailReason.download);
+    if (res == null) throw UpdateFailure(UpdateFailReason.download, 'too_many_redirects host=${target.host}');
+    if (res.statusCode != 200) {
+      throw UpdateFailure(UpdateFailReason.download, 'http ${res.statusCode} host=${target.host}');
+    }
     final total = res.contentLength >= 0 ? res.contentLength : null;
-    if (total != null && total > maxBytes) throw const UpdateFailure(UpdateFailReason.download);
+    if (total != null && total > maxBytes) throw UpdateFailure(UpdateFailReason.download, 'too_large host=${target.host}');
     final out = BytesBuilder(copy: false);
     await for (final chunk in res.timeout(const Duration(seconds: 30))) {
       out.add(chunk);
-      if (out.length > maxBytes) throw const UpdateFailure(UpdateFailReason.download);
+      if (out.length > maxBytes) throw UpdateFailure(UpdateFailReason.download, 'too_large host=${target.host}');
       onProgress(out.length, total);
     }
     return out.takeBytes();
   } on UpdateFailure {
     rethrow;
-  } catch (_) {
-    throw const UpdateFailure(UpdateFailReason.download);
+  } catch (e) {
+    throw UpdateFailure(UpdateFailReason.download, downloadFailureDetail(e, target));
   } finally {
     client.close(force: true);
   }
@@ -209,9 +230,20 @@ class UpdateSucceeded extends UpdateOutcome {
 
 /// 마치지 못했다. [reason]은 `in_use`/`swap`/`interrupted` 등.
 class UpdateNotFinished extends UpdateOutcome {
-  const UpdateNotFinished(this.reason);
+  const UpdateNotFinished(this.reason, {this.osError, this.holders = const []});
   final String reason;
+
+  /// 교체 도우미가 마지막으로 받은 Windows 오류 번호(5 접근 거부, 32 사용 중). 모르면 null.
+  final int? osError;
+
+  /// 실패 때 아직 떠 있던 pitwall 프로그램 이름(최대 5개).
+  final List<String> holders;
 }
+
+/// 결과 파일의 프로그램 이름 목록에서 형식이 맞는 것만 5개까지.
+List<String> _holderNames(Object? v) => v is List
+    ? v.whereType<String>().where((n) => RegExp(r'^[A-Za-z0-9._ -]{1,64}$').hasMatch(n)).take(5).toList()
+    : const [];
 
 /// 작업 폴더의 `pending.json`·`result.json`을 읽는다. 작업 폴더가 없으면 null.
 /// 지금 버전이 `pending.json`의 버전과 같으면, 결과 파일이 없어도 성공으로 본다(교체는 끝났다).
@@ -242,7 +274,12 @@ UpdateOutcome? readUpdateOutcome(String installDir, ReleaseVersion current) {
   }
   if (status == 'failed') {
     final r = result['reason'];
-    return UpdateNotFinished(r is String && RegExp(r'^[a-z_]{1,20}$').hasMatch(r) ? r : 'failed');
+    final code = result['os_error'];
+    return UpdateNotFinished(
+      r is String && RegExp(r'^[a-z_]{1,20}$').hasMatch(r) ? r : 'failed',
+      osError: code is int ? code : null,
+      holders: _holderNames(result['holders']),
+    );
   }
   return const UpdateNotFinished('interrupted');
 }

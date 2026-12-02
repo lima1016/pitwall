@@ -10,6 +10,7 @@ import 'package:pitwall_app/i18n/strings.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_state.dart';
 import 'package:pitwall_app/state/status_groups.dart';
+import 'package:pitwall_app/theme/tokens.dart';
 
 import '../widget_test.dart' show answerable, pumpApp;
 import 'language_test.dart' show expectClean;
@@ -25,6 +26,7 @@ Session s(
   Duration? updatedAgo,
   bool stale = false,
   String? tag,
+  int? context,
 }) {
   final now = DateTime.now();
   return Session(
@@ -40,6 +42,7 @@ Session s(
     stale: stale,
     startedAt: startedAgo == null ? null : now.subtract(startedAgo),
     updatedAt: updatedAgo == null ? null : now.subtract(updatedAgo),
+    contextPercent: context,
   );
 }
 
@@ -66,7 +69,39 @@ void main() {
     expect(seg('all'), '${ko.filterAll} 5');
     expect(seg('waiting'), '${ko.filterWaiting} 2');
     expect(seg('working'), '${ko.groupWorking} 1');
+    expect(seg('ready'), '${ko.groupReady} 0');
     expect(seg('done'), '${ko.groupDone} 2');
+  });
+
+  testWidgets('준비됨(starting): 작업 중과 따로 센다. 작업 중 뒤·완료 앞의 카드, [준비됨] 필터, 머리줄 점은 ready', (tester) async {
+    final c = await pumpApp(tester, sessions: [
+      s('done1111', status: Status.idle),
+      s('redy1111', status: Status.starting),
+      s('work1111'),
+    ]);
+    String seg(String id) => tester
+        .widgetList<Text>(find.descendant(of: find.byKey(ValueKey('board-filter-$id')), matching: find.byType(Text)))
+        .map((t) => t.data)
+        .join(' ');
+    expect(seg('working'), '${ko.groupWorking} 1');
+    expect(seg('ready'), '${ko.groupReady} 1');
+    expect(ko.groupReady, '준비됨');
+    expect(en.groupReady, 'Ready');
+    final ready = find.byKey(const ValueKey('card-redy1111'));
+    expect(ready, findsOneWidget, reason: '준비됨은 카드');
+    final work = tester.getTopLeft(find.byKey(const ValueKey('card-work1111')));
+    final rdy = tester.getTopLeft(ready);
+    expect(rdy.dy > work.dy || (rdy.dy == work.dy && rdy.dx > work.dx), isTrue, reason: '작업 중 다음');
+    await tester.tap(find.byKey(const ValueKey('board-filter-ready')));
+    await tester.pump();
+    expect(c.boardGroup, StatusGroup.ready);
+    expect(find.byKey(const ValueKey('card-work1111')), findsNothing);
+    expect(find.byKey(const ValueKey('row-done1111')), findsNothing);
+    expect(ready, findsOneWidget);
+    // 준비됨만 남은 프로젝트 머리줄의 점은 ready 색.
+    final pal = tester.element(projectHeader('p1')).pal;
+    final dot = tester.widget<Container>(find.descendant(of: projectHeader('p1'), matching: find.byType(Container)).first);
+    expect((dot.decoration! as BoxDecoration).color, pal.ready);
   });
 
   testWidgets('프로젝트별 묶음: 대기가 있는 프로젝트 먼저, 미분류는 끝. 안은 대기 → 작업 중 카드, 완료는 아래 줄 목록', (tester) async {
@@ -124,14 +159,37 @@ void main() {
     expect(find.descendant(of: card, matching: find.text(ko.answerInIde)), findsOneWidget);
   });
 
-  testWidgets('작업 중 카드: 도구(흐린 mono)와 대상, 메타(프로젝트·브랜치), 경과 "N분째"', (tester) async {
-    await pumpApp(tester, sessions: mixed);
+  testWidgets('작업 중 카드: 상태 글자·현재 활동 없이 상태 표시·컨텍스트 게이지, 메타, 경과 "N분째"', (tester) async {
+    await pumpApp(
+      tester,
+      sessions: [
+        s(
+          'work1111',
+          tag: 'work1111',
+          activity: 'Edit: app/lib/ui/sidebar.dart',
+          context: 42,
+          startedAgo: const Duration(minutes: 12, seconds: 30),
+        ),
+      ],
+    );
     final card = find.byKey(const ValueKey('card-work1111'));
-    expect(find.descendant(of: card, matching: find.text('Edit')), findsOneWidget);
-    expect(find.descendant(of: card, matching: find.text('app/lib/ui/sidebar.dart')), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.text('Edit')), findsNothing);
+    expect(find.descendant(of: card, matching: find.text('app/lib/ui/sidebar.dart')), findsNothing);
+    expect(find.descendant(of: card, matching: find.text(ko.status(Status.working))), findsNothing);
+    expect(find.descendant(of: card, matching: find.byKey(const ValueKey('card-mark-work1111'))), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.byKey(const ValueKey('context-work1111'))), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.text('42%')), findsOneWidget);
     expect(find.descendant(of: card, matching: find.text('app')), findsOneWidget);
     expect(find.descendant(of: card, matching: find.text('feat/x')), findsOneWidget);
     expect(find.descendant(of: card, matching: find.text(ko.elapsedFor(const Duration(minutes: 12)))), findsOneWidget);
+  });
+
+  testWidgets('준비됨 카드도 상태 글자가 없다. observed는 게이지 없이 점과 이름만', (tester) async {
+    await pumpApp(tester, sessions: [s('redy1111', status: Status.starting)]);
+    final card = find.byKey(const ValueKey('card-redy1111'));
+    expect(find.descendant(of: card, matching: find.text(ko.status(Status.starting))), findsNothing);
+    expect(find.descendant(of: card, matching: find.byKey(const ValueKey('card-mark-redy1111'))), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.textContaining('%')), findsNothing);
   });
 
   testWidgets('완료는 목록 줄(카드 아님). 끝난 세션 줄에만 [×] → 지우기 1건. 줄을 누르면 크게 보기', (tester) async {
@@ -220,5 +278,37 @@ void main() {
         }
       }
     }
+  });
+
+  testWidgets('끝난 observed 세션 줄에만 [pitwall로 가져오기]. 누르면 가져오기 1건, 크게 보기는 열지 않는다', (tester) async {
+    final c = await pumpApp(
+      tester,
+      sessions: [
+        s('done1111', status: Status.ended),
+        s('work1111'),
+        s('ownd1111', status: Status.ended, tag: 'ownd1111'),
+        s('lose1111', status: Status.ended, project: null),
+      ],
+    );
+    expect(find.byKey(const ValueKey('adopt-done1111')), findsOneWidget);
+    expect(find.byKey(const ValueKey('adopt-ownd1111')), findsNothing, reason: 'owned');
+    expect(find.byKey(const ValueKey('adopt-lose1111')), findsNothing, reason: '미분류');
+    expect(find.byKey(const ValueKey('adopt-work1111')), findsNothing, reason: '돌고 있음');
+    await tester.tap(find.byKey(const ValueKey('adopt-done1111')));
+    await tester.pump();
+    expect(c.adopts, ['done1111']);
+    expect(c.focused, isNull);
+  });
+
+  testWidgets('끝난 observed 세션 크게 보기에 [pitwall로 가져오기], 돌고 있으면 없다', (tester) async {
+    final c = await pumpApp(tester, sessions: [s('done1111', status: Status.ended), s('work1111')]);
+    c.openSession(c.board.sessions.firstWhere((x) => x.id == 'work1111'));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('focus-adopt-work1111')), findsNothing);
+    c.openSession(c.board.sessions.firstWhere((x) => x.id == 'done1111'));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('focus-adopt-done1111')));
+    await tester.pump();
+    expect(c.adopts, ['done1111']);
   });
 }

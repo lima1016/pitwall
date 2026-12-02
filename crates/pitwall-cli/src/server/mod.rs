@@ -4,6 +4,7 @@ mod accounts;
 mod api;
 pub mod auth;
 mod jira;
+mod jira_workspace;
 mod restore;
 mod ws;
 
@@ -21,7 +22,6 @@ use pitwall_core::memory::watch::MemoryWatcher;
 use pitwall_core::restore::Restore;
 use pitwall_core::session::registry::Board;
 
-use crate::embed;
 use crate::runtime::{self, Runtime};
 
 /// 변경 사항을 모아 UI로 보내는 간격 (PreToolUse 디바운스).
@@ -94,6 +94,8 @@ pub struct AppState {
     pub accounts: Arc<accounts::Accounts>,
     /// Jira 알림 폴러 (DESIGN.md M6.5-J1). 테스트 빌드 기본값은 임시 파일·외부 요청 없음.
     pub jira: Arc<jira::JiraNotify>,
+    /// Jira 작업 공간 API (DESIGN.md M6.5-J2). 테스트 빌드 기본값은 외부 요청 없음.
+    pub jira_ws: Arc<jira_workspace::JiraWorkspace>,
     /// 지금 붙어 있는 `/ws` 연결 수. Jira 알림은 0이면 묻지 않는다.
     pub ws_clients: Arc<std::sync::atomic::AtomicUsize>,
 }
@@ -107,7 +109,7 @@ impl AppState {
             port,
             permission_timeout: pitwall_core::permission::WAIT_TIMEOUT,
             memory_watch: None,
-            claude_projects_dir: pitwall_core::usage::claude_projects_dir(),
+            claude_projects_dir: pitwall_core::paths::claude_projects_dir(),
             home_dir: pitwall_core::paths::home_dir(),
             restore: None,
             claude_settings: if cfg!(test) {
@@ -144,6 +146,11 @@ impl AppState {
                 jira::JiraNotify::for_tests()
             } else {
                 jira::JiraNotify::system()
+            }),
+            jira_ws: Arc::new(if cfg!(test) {
+                jira_workspace::JiraWorkspace::for_tests()
+            } else {
+                jira_workspace::JiraWorkspace::system()
             }),
             ws_clients: Arc::default(),
         }
@@ -192,6 +199,40 @@ pub async fn bind_loopback(port: u16) -> std::io::Result<tokio::net::TcpListener
     }
 }
 
+/// Jira 작업 공간 라우트 (M6.5-J2·J3). 쓰기·검색·팀 현황(POST·PUT)은 본문 64 KiB 상한.
+fn jira_workspace_routes() -> Router<AppState> {
+    use jira_workspace as jw;
+    let limit = || DefaultBodyLimit::max(jw::MAX_WRITE_BODY);
+    Router::new()
+        .route("/api/jira/sites", get(jw::sites))
+        .route("/api/jira/{site}/fields", get(jw::fields))
+        .route("/api/jira/{site}/filters", get(jw::filters))
+        .route("/api/jira/{site}/counts", get(jw::counts))
+        .route("/api/jira/{site}/mentions", get(jw::mentions))
+        .route("/api/jira/{site}/users", get(jw::users))
+        .route("/api/jira/{site}/search", post(jw::search).layer(limit()))
+        .route("/api/jira/{site}/issues/{key}", get(jw::issue))
+        .route(
+            "/api/jira/{site}/issues/{key}/transitions",
+            get(jw::transitions).merge(post(jw::do_transition).layer(limit())),
+        )
+        .route(
+            "/api/jira/{site}/issues/{key}/comments",
+            post(jw::add_comment).layer(limit()),
+        )
+        .route("/api/jira/{site}/boards", get(jw::boards))
+        .route("/api/jira/{site}/flagged-field", get(jw::flagged_field))
+        .route("/api/jira/{site}/team", post(jw::team).layer(limit()))
+        .route(
+            "/api/jira/{site}/issues/{key}/assignable",
+            get(jw::assignable),
+        )
+        .route(
+            "/api/jira/{site}/issues/{key}/assignee",
+            put(jw::assign).layer(limit()),
+        )
+}
+
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/api/health", get(api::health))
@@ -210,12 +251,15 @@ pub fn router(state: AppState) -> Router {
             "/api/projects/{id}/worktrees/remove",
             post(api::remove_worktree),
         )
+        .route(
+            "/api/projects/{id}/worktrees/cleanable",
+            get(api::cleanable_worktrees),
+        )
         .route("/api/projects/{id}/files", get(api::get_files))
         .route(
             "/api/projects/{id}/files/content",
             get(api::get_file_content),
         )
-        .route("/api/projects/{id}/usage", get(api::get_usage))
         .route(
             "/api/sessions",
             get(api::list_sessions).post(api::create_session),
@@ -235,6 +279,7 @@ pub fn router(state: AppState) -> Router {
             "/api/sessions/resumable/{session_id}/resume",
             post(restore::resume),
         )
+        .route("/api/sessions/{id}/adopt", post(restore::adopt))
         .route("/api/maintenance/disk", get(api::disk_scan))
         .route("/api/maintenance/disk/clean", post(api::disk_clean))
         .route("/api/status", get(api::server_status))
@@ -245,6 +290,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/accounts/{id}/token", put(accounts::replace_token))
         .route("/api/jira/notices", get(jira::notices))
         .route("/api/jira/notices/read", post(jira::read))
+        .route("/api/jira/notices/hide", post(jira::hide))
+        .merge(jira_workspace_routes())
         .route(
             "/api/jira/notify-settings",
             get(jira::get_settings).put(jira::put_settings),
@@ -261,7 +308,6 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/statusline", post(api::receive_statusline))
         .route("/ws", get(ws::handler))
-        .fallback(embed::static_handler)
         .layer(middleware::from_fn_with_state(state.clone(), auth::guard))
         .with_state(state)
 }
@@ -269,7 +315,6 @@ pub fn router(state: AppState) -> Router {
 pub struct ServeOptions {
     pub config_path: PathBuf,
     pub port: Option<u16>,
-    pub open_browser: bool,
 }
 
 /// 서버를 띄우고 Ctrl+C가 올 때까지 실행한다.
@@ -302,12 +347,9 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
 
     spawn_background(board.clone());
 
-    let url = format!("http://{addr}/#token={token}");
+    // 토큰은 찍지 않는다. 클라이언트(앱, hook, CLI)는 runtime.json에서 읽는다 (DESIGN.md 7장 2항).
     tracing::info!("pitwall listening on http://{addr}/");
-    println!("pitwall: {url}");
-    if opts.open_browser && webbrowser::open(&url).is_err() {
-        println!("Could not open a browser. Open the URL above manually.");
-    }
+    println!("pitwall: listening on http://{addr}/");
 
     // hook은 서버 exe가 아니라 pitwall 홈의 사본을 실행한다. 빌드·업데이트가 실행 중인 exe와 부딪히지 않게
     // (DESIGN.md 4.1 "hook 실행 파일"). 세션 hook과 전역 hook 설치 둘 다 이 경로를 쓴다.
@@ -426,29 +468,34 @@ mod tests {
         assert_eq!(addr.port(), 7311);
     }
 
+    /// 웹 UI를 내주지 않는다 (DESIGN.md 13장 2026-12-02). API 밖의 경로는 404.
     #[tokio::test]
-    async fn root_serves_html_without_token() {
+    async fn non_api_paths_are_404() {
         let dir = tempfile::tempdir().unwrap();
         let st = state(dir.path());
-        let (status, ct, body) = send(&st, req("GET", "/").body(Body::empty()).unwrap()).await;
-        assert_eq!(status, StatusCode::OK);
-        assert!(ct.starts_with("text/html"), "{ct}");
-        assert!(body.contains("pitwall"));
+        for path in ["/", "/index.html", "/projects/x", "/assets/app.js"] {
+            let (s, _, body) = send(&st, req("GET", path).body(Body::empty()).unwrap()).await;
+            assert_eq!(s, StatusCode::NOT_FOUND, "{path}");
+            assert!(!body.contains(TOKEN), "{path}");
+        }
     }
 
+    /// 404 경로도 Host·Origin 검사를 먼저 거친다.
     #[tokio::test]
-    async fn unknown_route_falls_back_and_missing_asset_404() {
+    async fn non_api_paths_still_check_host_and_origin() {
         let dir = tempfile::tempdir().unwrap();
         let st = state(dir.path());
-        let (s, ct, _) = send(&st, req("GET", "/projects/x").body(Body::empty()).unwrap()).await;
-        assert_eq!(s, StatusCode::OK);
-        assert!(ct.starts_with("text/html"));
-        let (s, _, _) = send(
-            &st,
-            req("GET", "/assets/nope.js").body(Body::empty()).unwrap(),
-        )
-        .await;
-        assert_eq!(s, StatusCode::NOT_FOUND);
+        let r = req("GET", "/")
+            .header(header::ORIGIN, "http://evil.example")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::FORBIDDEN);
+        let r = Request::builder()
+            .uri("/")
+            .header(header::HOST, "evil.example")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]
@@ -1105,7 +1152,7 @@ mod tests {
         }
     }
 
-    /// 브라우저 터미널: attach → 입력 → 출력, 새로 연결하면 링버퍼로 화면 복원.
+    /// WebSocket 터미널: attach → 입력 → 출력, 새로 연결하면 링버퍼로 화면 복원.
     #[tokio::test]
     async fn websocket_pty_attach_input_and_restore() {
         let dir = tempfile::tempdir().unwrap();
@@ -1813,6 +1860,7 @@ mod tests {
             ("GET", format!("/api/projects/{id}/memory")),
             ("PUT", format!("/api/projects/{id}/memory")),
             ("GET", format!("/api/projects/{id}/git")),
+            ("GET", format!("/api/projects/{id}/worktrees/cleanable")),
         ] {
             let r = req(method, &path)
                 .header(header::CONTENT_TYPE, "application/json")
@@ -2088,6 +2136,53 @@ mod tests {
         assert!(!other.exists());
     }
 
+    /// 정리 가능 목록 (DESIGN.md M6.1 "정리 가능 표시"): 끝나지 않은 세션이 있는 worktree는 빠진다.
+    #[tokio::test]
+    async fn worktree_cleanable_route() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (repo, id) = repo_project(&st, dir.path());
+        git_ok(&repo, &["config", "user.name", "t"]);
+        git_ok(&repo, &["config", "user.email", "t@example.com"]);
+        git_ok(&repo, &["config", "commit.gpgsign", "false"]);
+        let merged = worktree_with_commit(&repo, "merged", "m.txt", "m");
+        git_ok(&repo, &["merge", "-q", "--no-edit", "merged"]);
+        let busy = worktree_with_commit(&repo, "busy", "b.txt", "b");
+        git_ok(&repo, &["merge", "-q", "--no-edit", "busy"]);
+        let wip = worktree_with_commit(&repo, "wip", "w.txt", "w");
+        st.board
+            .register_owned(uuid::Uuid::new_v4(), busy.clone(), None, chrono::Utc::now());
+
+        let url = format!("/api/projects/{id}/worktrees/cleanable");
+        let (s, _, body) = send(&st, get(&url)).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        let keys: Vec<String> = parse(&body)["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| pitwall_core::paths::compare_key(std::path::Path::new(p.as_str().unwrap())))
+            .collect();
+        assert_eq!(keys, vec![pitwall_core::paths::compare_key(&merged)]);
+        assert!(busy.is_dir() && wip.is_dir(), "읽기만 한다");
+
+        assert_eq!(
+            send(&st, get("/api/projects/nope/worktrees/cleanable"))
+                .await
+                .0,
+            StatusCode::NOT_FOUND
+        );
+        let (_, plain) = plain_project(&st, &dir.path().join("plain"));
+        assert_eq!(
+            send(
+                &st,
+                get(&format!("/api/projects/{plain}/worktrees/cleanable"))
+            )
+            .await
+            .0,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
+
     // ---- 읽기 전용 파일 API (DESIGN.md 6.1 "파일 API 세부") ----
 
     /// 쿼리 값 퍼센트 인코딩 (영숫자와 `-_.~`만 그대로).
@@ -2203,87 +2298,6 @@ mod tests {
         let other = st.board.add_project(plain.path()).unwrap().id;
         let (s, _, body) = send(&st, get(&files_url(&other, plain.path()))).await;
         assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    }
-
-    // ---- 사용량 (DESIGN.md 3.3, 6.1) ----
-
-    /// 가짜 트랜스크립트 홈에 `cwd`의 세션 파일 하나를 쓴다. 줄 사이에 깨진 줄을 섞는다.
-    fn write_transcript(home: &std::path::Path, cwd: &std::path::Path, id: &str, cost: f64) {
-        let dir = home.join(pitwall_core::usage::encode_cwd(cwd).unwrap());
-        std::fs::create_dir_all(&dir).unwrap();
-        let state = json!({"type": "cost-state", "sessionId": id, "totalCostUSD": cost,
-            "modelUsage": {"opus": {"inputTokens": 10, "outputTokens": 2, "thinkingTokens": 0,
-                "cacheReadInputTokens": 5, "cacheCreationInputTokens": 7, "costUSD": cost}}});
-        let text = format!("{{\"type\":\"user\"}}\nnot json\n{state}\n");
-        std::fs::write(dir.join(format!("{id}.jsonl")), text).unwrap();
-    }
-
-    #[tokio::test]
-    async fn usage_route_requires_token_and_origin() {
-        let dir = tempfile::tempdir().unwrap();
-        let st = state(dir.path());
-        let (_, id) = plain_project(&st, dir.path());
-        let path = format!("/api/projects/{id}/usage");
-        let (s, _, _) = send(&st, req("GET", &path).body(Body::empty()).unwrap()).await;
-        assert_eq!(s, StatusCode::UNAUTHORIZED);
-        let r = authed("GET", &path)
-            .header(header::ORIGIN, "http://evil.example")
-            .body(Body::empty())
-            .unwrap();
-        assert_eq!(send(&st, r).await.0, StatusCode::FORBIDDEN);
-    }
-
-    #[tokio::test]
-    async fn usage_unknown_project_is_404() {
-        let dir = tempfile::tempdir().unwrap();
-        let st = state(dir.path());
-        let (s, _, body) = send(&st, get("/api/projects/nope/usage")).await;
-        assert_eq!(s, StatusCode::NOT_FOUND, "{body}");
-        assert!(parse(&body)["error"].is_string());
-    }
-
-    #[tokio::test]
-    async fn usage_sums_root_and_worktrees() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut st = state(dir.path());
-        let (repo, id) = repo_project(&st, dir.path());
-        let wt = pitwall_core::paths::normalize(dir.path()).join("app-feat");
-        pitwall_core::git::add_worktree(&repo, &wt, "feat").unwrap();
-        let home = dir.path().join("claude-projects");
-        write_transcript(&home, &repo, "root-session", 1.5);
-        write_transcript(&home, &wt, "wt-session", 2.5);
-        write_transcript(&home, &dir.path().join("other"), "stranger", 99.0);
-        st.claude_projects_dir = Some(home);
-
-        let (s, _, body) = send(&st, get(&format!("/api/projects/{id}/usage"))).await;
-        assert_eq!(s, StatusCode::OK, "{body}");
-        let v = parse(&body);
-        assert_eq!(v["total_cost_usd"], 4.0);
-        assert_eq!(v["sessions"].as_array().unwrap().len(), 2);
-        assert_eq!(v["sessions"][0]["session_id"], "wt-session");
-        assert_eq!(v["sessions"][0]["cache_creation_tokens"], 7);
-        assert_eq!(v["by_model"][0]["model"], "opus");
-        assert_eq!(v["by_model"][0]["input_tokens"], 20);
-        assert_eq!(v["by_model"][0]["cost_usd"], 4.0);
-    }
-
-    /// 트랜스크립트가 없는 프로젝트, 홈을 못 찾은 경우는 오류가 아니라 빈 결과다.
-    #[tokio::test]
-    async fn usage_without_transcripts_is_empty_not_an_error() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut st = state(dir.path());
-        let (_, id) = plain_project(&st, dir.path());
-        let empty = json!({"total_cost_usd": 0.0, "by_model": [], "sessions": []});
-
-        st.claude_projects_dir = Some(dir.path().join("no-such-home"));
-        let (s, _, body) = send(&st, get(&format!("/api/projects/{id}/usage"))).await;
-        assert_eq!(s, StatusCode::OK, "{body}");
-        assert_eq!(parse(&body), empty);
-
-        st.claude_projects_dir = None;
-        let (s, _, body) = send(&st, get(&format!("/api/projects/{id}/usage"))).await;
-        assert_eq!(s, StatusCode::OK, "{body}");
-        assert_eq!(parse(&body), empty);
     }
 
     // ---- 프로젝트 탐색 (DESIGN.md 6.1) ----
@@ -2609,6 +2623,15 @@ mod tests {
         assert_eq!(items.len(), 5);
         let t = items.iter().find(|i| i["id"] == "temp").unwrap();
         assert_eq!(t["removable_files"], 1);
+        // 한 번 재서 1/3/5일을 모두 담는다. 앱은 기간을 바꿀 때 다시 부르지 않는다.
+        let days: Vec<u64> = t["by_days"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["days"].as_u64().unwrap())
+            .collect();
+        assert_eq!(days, [1, 3, 5]);
+        assert_eq!(t["by_days"][0]["removable_files"], 1);
     }
 
     #[tokio::test]

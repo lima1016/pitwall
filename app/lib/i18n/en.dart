@@ -1,5 +1,5 @@
 // 영어 화면 문구 (DESIGN.md 8.1 "언어"). 키는 ko.dart와 같다(`Strings`를 구현).
-// 웹 web/src/i18n/en.ts에 같은 뜻의 키가 있으면 그 말을 그대로 쓴다.
+// 예전 웹 en.ts에 같은 뜻의 키가 있던 것은 그 말을 그대로 쓴다(웹은 2026-12-02 지움).
 
 import '../api/accounts_types.dart';
 import '../api/maintenance.dart';
@@ -95,36 +95,22 @@ class EnStrings extends Strings {
   @override
   final answerInTerminal = 'Open the session and answer in its terminal.';
   @override
-  final terminalKeysHint = 'New line Shift+Enter · Copy Ctrl+Shift+C · Paste Ctrl+V · Image Alt+V · Ctrl+C interrupts claude';
+  final terminalKeysHint =
+      'New line Shift+Enter · Copy Ctrl+Shift+C · Paste Ctrl+V · Image Alt+V · Ctrl+C interrupts claude';
 
   // 크게 보기 이동과 제자리 분할
   @override
-  final splitRight = 'Split right';
+  final moveToSplit = 'Move to split';
   @override
-  final splitDown = 'Split down';
+  final splitRight = 'Right';
   @override
-  final splitMax = 'Up to 4 panes. Close one to split again.';
+  final splitLeft = 'Left';
   @override
-  final paneClose = 'Close pane';
+  final splitDown = 'Down';
   @override
-  final panePickTitle = 'Pick a session';
-  @override
-  final panePickHint = 'Pick a session from this project to open in this pane.';
-  @override
-  final panePickEmpty = 'No sessions to pick in this project.';
-  @override
-  final paneAlreadyOpen = 'Already open';
-  @override
-  final paneStartTitle = 'Start a new session';
-  @override
-  final paneQuickStart = 'Start now (new worktree)';
-  @override
-  final paneQuickStartTip = 'Start Claude in a new worktree (auto branch name) with no prompt and open it in this pane';
+  final splitUp = 'Up';
   @override
   final paneNewWorktree = 'New worktree…';
-  @override
-  final paneNewWorktreeTip =
-      'Open the new session dialog to choose the branch, location and first prompt. The session opens in this pane';
 
   // 권한 응답 (웹 permission.*)
   @override
@@ -201,9 +187,10 @@ class EnStrings extends Strings {
   @override
   final fileMentionWaiting = 'Not inserted while the session is waiting for an answer';
   @override
-  final fileMentionStarting = 'Not inserted while the session is starting';
+  final fileMentionStarting = 'Not inserted while Claude is starting up';
   @override
-  final fileMentionSpace = 'Paths with spaces are not inserted: the official docs do not describe an @ form for them. Use [Copy path]';
+  final fileMentionSpace =
+      'Paths with spaces are not inserted: the official docs do not describe an @ form for them. Use [Copy path]';
   @override
   final fileCopyPath = 'Copy path';
   @override
@@ -214,8 +201,6 @@ class EnStrings extends Strings {
   String fileLoadFailed(String m) => 'Could not read the file: $m';
   @override
   final rpCleanup = 'Clean up worktree';
-  @override
-  final rpPickProject = 'Choose a project to see its worktrees';
   @override
   final rpSessionOpen = 'Open';
   @override
@@ -228,9 +213,28 @@ class EnStrings extends Strings {
   @override
   String rpCleaned(String branch) => 'Removed the worktree and the $branch branch.';
   @override
-  String rpCleanedKeptBranch(String branch) => 'Removed the worktree. $branch is not merged yet, so the branch was kept.';
+  String rpCleanedKeptBranch(String branch) =>
+      'Removed the worktree. $branch is not merged yet, so the branch was kept.';
   @override
   String rpOpFailed(String m) => 'Could not do that: $m';
+  @override
+  final rpCleanable = 'Safe to clean';
+  @override
+  final rpCleanableTip = 'Merged or no new commits, no changed files, and no running session. Nothing is lost.';
+  @override
+  final rpCleanupAll = 'Clean up all';
+  @override
+  final rpNoWorktrees = 'No worktrees yet. Create one with [▶] or [New worktree…].';
+  @override
+  String rpCleanableCount(int n) => n == 1 ? '1 worktree safe to clean' : '$n worktrees safe to clean';
+  @override
+  String rpCleanupAllConfirm(int n) =>
+      'Delete the folders and branches of $n worktree${n == 1 ? '' : 's'}. All are merged or have no new commits, so nothing is lost.';
+  @override
+  String rpCleanedAll(int n) => 'Cleaned up $n worktree${n == 1 ? '' : 's'}.';
+  @override
+  String rpCleanedSome(int done, int failed, String firstError) =>
+      'Cleaned up $done; could not clean up $failed: $firstError';
   @override
   final hooksCardTitle = 'Connect Claude Code';
   @override
@@ -379,6 +383,10 @@ class EnStrings extends Strings {
   @override
   String projectsMore(String name) => 'More actions for $name';
   @override
+  String get projectsMoveUp => 'Move up';
+  @override
+  String get projectsMoveDown => 'Move down';
+  @override
   final projectsNewSessionMenu = 'Start in a new worktree…';
   @override
   final projectsOpenPanelMenu = 'View memory / Git';
@@ -388,6 +396,10 @@ class EnStrings extends Strings {
   // Session restore (M6.3)
   @override
   String resumeFailed(String error) => "Couldn't resume: $error";
+  @override
+  final adopt = 'Open in pitwall';
+  @override
+  String adoptFailed(String error) => "Couldn't open in pitwall: $error";
   @override
   final resumeGroup = 'Resume';
   @override
@@ -479,6 +491,8 @@ class EnStrings extends Strings {
 
   // 보드/대시보드 전환과 대시보드 (웹 top.*, dashboard.*)
   @override
+  final viewSessions = 'Sessions';
+  @override
   final viewDashboard = 'Dashboard';
   @override
   String resume(String name) => 'Back to $name';
@@ -525,7 +539,8 @@ class EnStrings extends Strings {
   @override
   String diskItemHint(DiskItemId id) => switch (id) {
     DiskItemId.claudeCache => 'Short-lived Claude Code files: pastes, shell snapshots, debug logs',
-    DiskItemId.claudeCheckpoints => 'Originals saved before Claude edits a file. Deleting them ends /rewind for that session',
+    DiskItemId.claudeCheckpoints =>
+      'Originals saved before Claude edits a file. Deleting them ends /rewind for that session',
     DiskItemId.claudeTranscripts => 'Deleting them means that conversation can no longer be resumed',
     DiskItemId.temp => '%TEMP%, shared by every app, not just Claude Code',
     DiskItemId.pitwallBackups => 'settings.json backups pitwall made when connecting hooks. The newest 3 are kept',
@@ -558,7 +573,8 @@ class EnStrings extends Strings {
   @override
   String diskNoneOld(int days, String total) => 'Nothing older than $days days · $total total';
   @override
-  String diskNothingOld(int days) => 'The checked items have no files older than $days days. Check other items or pick a shorter period.';
+  String diskNothingOld(int days) =>
+      'The checked items have no files older than $days days. Check other items or pick a shorter period.';
   @override
   final pwUnknown = 'Unknown';
   @override
@@ -566,7 +582,6 @@ class EnStrings extends Strings {
     final h = secs ~/ 3600, m = secs % 3600 ~/ 60;
     return h > 0 ? '${h}h ${m}m' : '${m}m';
   }
-
 
   // 메모리/Git 패널 (웹 panel.* / memory.* / git.*)
   @override
@@ -809,9 +824,10 @@ class EnStrings extends Strings {
   @override
   final detailContext = 'Context';
   @override
-  final detailActivity = 'Doing';
   @override
   String chipWorking(int n) => '$n working';
+  @override
+  String chipReady(int n) => '$n ready';
   @override
   String chipDone(int n) => '$n done';
   @override
@@ -963,6 +979,364 @@ class EnStrings extends Strings {
   String jiraToastMentioned(String key) => "Jira · $key mentioned you";
   @override
   String jiraToastMany(int n) => "Jira · $n new notifications";
+  // Jira 작업 공간 (DESIGN.md M6.5-J2)
+  @override
+  final jiraThisIssue = "This session's issue";
+  @override
+  String jiraUnreadN(int n) => "Unread $n";
+  @override
+  final jiraMyInProgress = 'Assigned to me · In progress';
+  @override
+  final jiraSeeAll = 'Open the full view →';
+  @override
+  String jiraCommentsLine(int n, String who, String ago) => "$n comments · $who $ago";
+  // Jira 작업 공간 (DESIGN.md M6.5-J2)
+  @override
+  final jiraNoticeAll = 'All';
+  @override
+  final jiraNoticeAssigned = 'Assigned';
+  @override
+  final jiraNoticeMentioned = 'Mentions';
+  @override
+  final jiraReadAll = 'Mark all read';
+  @override
+  final jiraRead = 'Read';
+  @override
+  final jiraHide = 'Hide';
+  @override
+  final jiraToday = 'Today';
+  @override
+  final jiraYesterday = 'Yesterday';
+  @override
+  final jiraEarlier = 'Earlier';
+  // Jira 작업 공간 (DESIGN.md M6.5-J2)
+  @override
+  final jiraNavNotices = 'Notifications';
+  @override
+  final jiraNavMyWork = 'My work';
+  @override
+  final jiraNavTeam = 'Team';
+  @override
+  final jiraMyIssues = 'My issues';
+  @override
+  final jiraMineAssigned = 'Assigned';
+  @override
+  final jiraMineReported = 'Reported';
+  @override
+  final jiraMineMentioned = 'Mentions';
+  @override
+  final jiraMineWatching = 'Watching';
+  @override
+  final jiraFavFilters = 'Jira favorites';
+  @override
+  final jiraSavedViews = 'Saved filters';
+  @override
+  final jiraSaveView = '+ Save filter';
+  @override
+  final jiraSaveViewTitle = 'Save filter';
+  @override
+  final jiraViewName = 'Name';
+  @override
+  final jiraViewMenu = 'Filter menu';
+  @override
+  final jiraSave = 'Save';
+  @override
+  final jiraRename = 'Rename';
+  @override
+  final jiraDelete = 'Delete';
+  @override
+  final jiraViewsFull = 'You can save up to 30 filters';
+  @override
+  String jiraOpenCount(int n) => "$n issues";
+  @override
+  final jiraJustRefreshed = 'Just refreshed';
+  @override
+  final jiraNewChanges = 'New changes · ↻';
+  @override
+  final jiraJqlToggle = 'JQL';
+  @override
+  final jiraFilter = 'Filter';
+  @override
+  final jiraQuickViews = 'Quick views';
+  @override
+  final jiraConditions = 'Conditions';
+  @override
+  final jiraCondAny = 'Any';
+  @override
+  final jiraClearAll = 'Clear all';
+  @override
+  final jiraRefresh = 'Refresh';
+  @override
+  final jiraChipProject = 'Project';
+  @override
+  final jiraChipStatus = 'Status';
+  @override
+  final jiraChipType = 'Type';
+  @override
+  final jiraChipPriority = 'Priority';
+  @override
+  final jiraChipReporter = 'Reporter';
+  @override
+  final jiraChipAssignee = 'Assignee';
+  @override
+  final jiraChipUpdated = 'Updated';
+  @override
+  final jiraSearchHint = 'Search title or key';
+  @override
+  final jiraFilterSearch = 'Search';
+  @override
+  final jiraClearChip = 'Clear';
+  @override
+  final jiraCategory = 'Category';
+  @override
+  final jiraStatuses = 'Statuses';
+  @override
+  final jiraCatTodo = 'To do';
+  @override
+  final jiraCatProgress = 'In progress';
+  @override
+  final jiraCatDone = 'Done';
+  @override
+  final jiraUpdatedAny = 'Any time';
+  @override
+  final jiraUpdatedToday = 'Today';
+  @override
+  final jiraUpdatedWeek = '7 days';
+  @override
+  final jiraUpdatedMonth = '30 days';
+  @override
+  final jiraMe = 'Me';
+  @override
+  final jiraTypeToSearch = 'Type a name';
+  @override
+  final jiraJqlHint = 'JQL (Enter to search)';
+  @override
+  final jiraJqlTooLong = 'JQL can be up to 4000 characters';
+  @override
+  final jiraJqlInvalid = 'Invalid JQL';
+  @override
+  final jiraDropJqlTitle = 'Back to basic mode';
+  @override
+  final jiraDropJqlBody = 'Conditions that chips cannot show will be dropped.';
+  @override
+  final jiraDropJqlOk = 'Go back';
+  @override
+  final jiraColKey = 'Key';
+  @override
+  final jiraColSummary = 'Summary';
+  @override
+  final jiraColStatus = 'Status';
+  @override
+  final jiraColPriority = 'Pri.';
+  @override
+  final jiraColUpdated = 'Updated';
+  @override
+  final jiraOverdue = 'Overdue';
+  @override
+  final jiraEmpty = 'No issues match';
+  @override
+  final jiraNarrow = 'Narrow the filter to see more';
+  @override
+  String jiraFooterTotal(int shown, int total) => "Showing $shown of $total";
+  @override
+  String jiraFooterMore(int shown) => "Showing $shown · more";
+  @override
+  String jiraFooterShown(int shown) => "Showing $shown";
+  @override
+  final jiraRetry = 'Retry';
+  @override
+  final jiraOpenAccounts = 'Open connected accounts';
+  @override
+  final jiraErrUnauthorized = 'Check your token (Settings → Connected accounts)';
+  @override
+  final jiraErrNotFound = 'Issue or site not found';
+  @override
+  final jiraErrBadRequest = 'Invalid request';
+  @override
+  final jiraErrTooMany = 'Too many issues. Pick a board with a sprint or narrow the board filter';
+  @override
+  final jiraErrNoActiveSprint = 'No active sprint';
+  @override
+  String jiraErrOther(String code) => "Jira request failed: $code";
+  @override
+  final jiraNoSite = 'Could not load Jira sites';
+  @override
+  final jiraSelectIssue = 'Pick an issue to see its details here';
+  @override
+  final jiraStartWorktree = 'Start in worktree';
+  @override
+  final jiraOpenBrowser = 'Open in browser';
+  @override
+  final jiraPropStatus = 'Status';
+  @override
+  final jiraPropAssignee = 'Assignee';
+  @override
+  final jiraPropReporter = 'Reporter';
+  @override
+  final jiraPropPriority = 'Priority';
+  @override
+  final jiraPropEpic = 'Epic';
+  @override
+  final jiraPropDue = 'Due';
+  @override
+  String jiraDue(DateTime d, int daysLeft) => '${const ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.month - 1]} ${d.day} (${daysLeft >= 0 ? '$daysLeft days left' : '${-daysLeft} days overdue'})';
+  @override
+  final jiraUnassigned = 'Unassigned';
+  @override
+  final jiraMoreInBrowser = 'More in browser';
+  @override
+  String jiraComments(int n) => "Comments $n";
+  @override
+  String jiraOlderComments(int n) => "$n older comments in the browser";
+  @override
+  final jiraNoComments = 'No comments';
+  @override
+  final jiraNeedsScreen = 'Jira needs more input for this change';
+  @override
+  final jiraNoTransitions = 'No status changes available';
+  @override
+  final jiraCommentHint = 'Write a comment (@ to mention, Ctrl+Enter to send)';
+  @override
+  final jiraCommentSend = 'Comment';
+  @override
+  final jiraCommentUnknown = 'Could not confirm it was sent. Check the comment list.';
+  @override
+  String jiraCommentFailed(String why) => "Could not send the comment: $why";
+  @override
+  final jiraCommentTooLong = 'Up to 8000 characters';
+  @override
+  final jiraMwInProgress = 'In progress';
+  @override
+  final jiraMwWaiting = 'Waiting on me';
+  @override
+  final jiraMwNext = 'Up next';
+  @override
+  final jiraMwInProgressWhy = 'Assigned to me · in progress';
+  @override
+  final jiraMwWaitingWhy = 'Mentions · new assignments · my stalled issues';
+  @override
+  final jiraMwNextWhy = 'This sprint · assigned to me · by priority';
+  @override
+  final jiraMwNextNoSprint = 'Assigned to me · to do';
+  @override
+  final jiraMwDoneHidden = 'done hidden';
+  @override
+  final jiraMwEmpty = 'Nothing here';
+  @override
+  final jiraOpenAsTable = 'Open as table';
+  @override
+  final jiraLoadMore = 'Load more';
+  @override
+  final jiraBack = 'Back';
+  @override
+  final jiraSessionStart = 'Start';
+  @override
+  final jiraSessionOpen = 'Open session';
+  @override
+  final jiraSessionLabel = 'pitwall session';
+  @override
+  final jiraQuickOverdue = 'Overdue';
+  @override
+  final jiraQuickStale = 'Not moving';
+  @override
+  final jiraQuickSprint = 'This sprint';
+  @override
+  final jiraQuickStalled = 'Stalled';
+  @override
+  final jiraQuickUnassigned = 'Unassigned';
+  @override
+  final jiraQuickRecent = 'Recently viewed';
+  @override
+  final jiraQuickStalledOff = 'Pick stalled statuses in Settings';
+  @override
+  final jiraColSession = 'pitwall session';
+  @override
+  final jiraTeamPick = 'Choose boards';
+  @override
+  final jiraTeamPickTitle = 'Boards for the team overview';
+  @override
+  String jiraTeamPickHint(int max) => 'Up to $max boards in the menu';
+  @override
+  final jiraTeamNoBoards = 'No boards';
+  @override
+  final jiraTeamScrum = 'Scrum';
+  @override
+  final jiraTeamKanban = 'Kanban';
+  @override
+  final jiraTeamBoardFilter = 'Open issues + done in the last 2 weeks';
+  @override
+  String jiraTeamDates(DateTime start, DateTime end) => '${_month(start)} ${start.day} – ${_month(end)} ${end.day}';
+  @override
+  String jiraTeamDaysLeft(int days) => days >= 0 ? '$days days left' : 'ended ${-days} days ago';
+  @override
+  final jiraTeamProgress = 'Progress';
+  @override
+  String jiraTeamDoneOf(int total) => '/ $total done';
+  @override
+  final jiraTeamPeople = 'By person';
+  @override
+  final jiraTeamPeopleSub = 'Workload · stalled · overdue';
+  @override
+  final jiraTeamColName = 'Name';
+  @override
+  final jiraTeamColLoad = 'Workload';
+  @override
+  final jiraTeamColStalled = 'Stalled';
+  @override
+  final jiraTeamNoPeople = 'No assigned issues';
+  @override
+  final jiraTeamAttention = 'Needs attention';
+  @override
+  final jiraTeamAttentionSub = 'Most urgent first';
+  @override
+  final jiraTeamNoAttention = 'Nothing needs attention';
+  @override
+  final jiraTagFlagged = 'Flagged';
+  @override
+  final jiraTagStalledStatus = 'Stalled status';
+  @override
+  String jiraTagOverdue(int days) => '$days days overdue';
+  @override
+  String jiraTagStale(int days) => 'Idle for $days days';
+  @override
+  String jiraTeamCounted(int n) => 'Counted $n issues';
+  @override
+  final jiraTeamIdle = 'Choose a board to see the team overview';
+  @override
+  String jiraPersonSub(String scope, int n) => '$scope · $n issues';
+  @override
+  final jiraPersonFirst = 'First';
+  @override
+  String jiraPersonDone(int n) => 'Done $n';
+  @override
+  final jiraShowMore = 'Show';
+  @override
+  final jiraAssignChange = 'Change assignee';
+  @override
+  final jiraAssignSearch = 'Find a person';
+  @override
+  final jiraAssignNone = 'No one found';
+  @override
+  final jiraAssignNoPerm = "You don't have permission to change this issue's assignee";
+  @override
+  final jiraAssignUnknown = 'Could not confirm the change. Check the assignee.';
+  @override
+  final jiraStalledTitle = 'Statuses that count as stalled';
+  @override
+  final jiraStalledHint = 'Issues in these statuses, and issues flagged on a board, count as stalled. Saved per site.';
+  @override
+  String jiraStalledCount(int n) => '$n stalled statuses';
+  @override
+  final jiraStalledLoadFailed = "Couldn't load the status list";
+  @override
+  final jiraEpicGroup = 'Group by epic';
+  @override
+  final jiraNoEpic = 'No epic';
+  @override
+  final jiraPersonAsList = 'View as list';
+
+  static String _month(DateTime d) =>
+      const ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.month - 1];
   @override
   final settingsJiraGroup = 'Jira notifications';
   @override
@@ -1026,7 +1400,8 @@ class EnStrings extends Strings {
   @override
   final updateConfirmTitle = 'Update';
   @override
-  String updateConfirmBody(String tag) => 'pitwall will close and switch to $tag. pitwall starts again when it finishes.';
+  String updateConfirmBody(String tag) =>
+      'pitwall will close and switch to $tag. pitwall starts again when it finishes.';
   @override
   String updateSessionsEnd(int n) => _plural(n, '1 running session will end', '$n running sessions will end');
   @override
@@ -1076,6 +1451,11 @@ class EnStrings extends Strings {
   @override
   final updateNotFinishedOther = 'The previous version is still in use. Try again, or install from a zip file';
   @override
+  final updateNotFinishedSwap =
+      'Another program (such as a security scan) was using the new files. The previous version is still in use. Try again, or install from a zip file';
+  @override
+  String updateNotFinishedHolders(String names) => 'Still running: $names';
+  @override
   String connLive(String address) => 'Live · $address';
   @override
   final boardAllTitle = 'All projects';
@@ -1087,6 +1467,8 @@ class EnStrings extends Strings {
 
   @override
   final groupWorking = 'Working';
+  @override
+  final groupReady = 'Ready';
   @override
   final groupDone = 'Done';
   @override

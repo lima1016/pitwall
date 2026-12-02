@@ -37,7 +37,7 @@ class ApiException implements Exception {
 /// `/ws` ping 간격 (DESIGN.md 8.1). 서버(tungstenite)는 ping에 pong을 자동으로 답한다.
 const wsPingInterval = Duration(seconds: 15);
 
-class PitwallApi implements AccountsApi, JiraApi {
+class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   PitwallApi(this._runtime) : _http = HttpClient()..connectionTimeout = const Duration(seconds: 3);
 
   final RuntimeInfo _runtime;
@@ -154,6 +154,12 @@ class PitwallApi implements AccountsApi, JiraApi {
     return Session.fromJson(json) ?? (throw const FormatException('session'));
   }
 
+  /// pitwall로 가져오기: 끝난 observed 세션을 같은 폴더에서 `claude --resume <id>`로 owned로 띄운다. 201 + Session.
+  Future<Session> adoptSession(String sessionId) async {
+    final json = await _send('POST', '/api/sessions/${_seg(sessionId)}/adopt', null, const Duration(seconds: 60));
+    return Session.fromJson(json) ?? (throw const FormatException('session'));
+  }
+
   /// 목록과 `sessions.json`에서만 지운다. git·폴더는 그대로. 없으면 404.
   Future<void> forgetResumable(String sessionId) => _write('DELETE', '/api/sessions/resumable/${_seg(sessionId)}');
 
@@ -236,6 +242,10 @@ class PitwallApi implements AccountsApi, JiraApi {
   );
 
   /// worktree를 지우고, 합쳐진 브랜치면 브랜치도 지운다 (DESIGN.md M6.1). 살아 있는 세션·변경이 있으면 409.
+  /// 지워도 잃을 게 없는 worktree 경로 (M6.1 "정리 가능 표시"). 읽기만 한다.
+  Future<List<String>> cleanableWorktrees(String projectId) async =>
+      parseCleanable(await _json('GET', '/api/projects/${_seg(projectId)}/worktrees/cleanable'));
+
   Future<WorktreeRemoved> removeWorktree(String projectId, String path) async =>
       WorktreeRemoved.parse(await _json('POST', '/api/projects/${_seg(projectId)}/worktrees/remove', {'path': path}));
 
@@ -331,6 +341,96 @@ class PitwallApi implements AccountsApi, JiraApi {
 
   @override
   Future<void> jiraMarkRead(int seq) async => _json('POST', '/api/jira/notices/read', {'seq': seq});
+
+  @override
+  Future<void> jiraReadNotices(List<String> keys) async => _json('POST', '/api/jira/notices/read', {'keys': keys});
+
+  @override
+  Future<void> jiraHideNotices(List<String> keys) async => _json('POST', '/api/jira/notices/hide', {'keys': keys});
+
+  // ---- Jira 작업 공간 (DESIGN.md M6.5-J2). Jira 화면이 열려 있고 사용자가 고를 때만 부른다. ----
+  // 쓰기(전환·댓글)는 시간이 넘어도 다시 보내지 않는다. 부르는 쪽이 TimeoutException을 "결과 모름"으로 다룬다.
+
+  static String _site(String site) => '/api/jira/${_seg(site)}';
+
+  @override
+  Future<List<JiraSite>> jiraSites() async => JiraSite.parseList(await _json('GET', '/api/jira/sites'));
+
+  @override
+  Future<JiraFields> jiraFields(String site, {bool refresh = false}) async =>
+      JiraFields.parse(await _json('GET', '${_site(site)}/fields', null, refresh ? {'refresh': '1'} : null, _slow));
+
+  @override
+  Future<List<JiraFilter>> jiraFilters(String site) async =>
+      JiraFilter.parseList(await _json('GET', '${_site(site)}/filters', null, null, _slow));
+
+  @override
+  Future<JiraCounts> jiraCounts(String site) async =>
+      JiraCounts.parse(await _json('GET', '${_site(site)}/counts', null, null, _slow));
+
+  @override
+  Future<JiraSearchPage> jiraSearch(String site, String jql, {String? pageToken, int? max}) async => JiraSearchPage.parse(
+    await _json('POST', '${_site(site)}/search', {
+      'jql': jql,
+      'page_token': ?pageToken,
+      'max': ?max,
+    }, null, _slow),
+  );
+
+  @override
+  Future<List<JiraIssueRow>> jiraMentions(String site) async =>
+      JiraIssueRow.parseList(await _json('GET', '${_site(site)}/mentions', null, null, _slow));
+
+  @override
+  Future<JiraIssueDetail> jiraIssue(String site, String key) async =>
+      JiraIssueDetail.parse(await _json('GET', '${_site(site)}/issues/${_seg(key)}', null, null, _slow)) ??
+      (throw const FormatException('jira issue'));
+
+  @override
+  Future<List<JiraTransition>> jiraTransitions(String site, String key) async =>
+      JiraTransition.parseList(await _json('GET', '${_site(site)}/issues/${_seg(key)}/transitions', null, null, _slow));
+
+  @override
+  Future<void> jiraTransition(String site, String key, String transitionId) async =>
+      _json('POST', '${_site(site)}/issues/${_seg(key)}/transitions', {'id': transitionId}, null, _slow);
+
+  @override
+  Future<String> jiraComment(String site, String key, List<JiraCommentPart> parts) async {
+    final json = await _json('POST', '${_site(site)}/issues/${_seg(key)}/comments', {
+      'parts': [for (final p in parts) p.toJson()],
+    }, null, _slow);
+    return json is Map && json['id'] is String ? json['id'] as String : '';
+  }
+
+  @override
+  Future<List<JiraUser>> jiraUsers(String site, String issue, String q) async =>
+      JiraUser.parseList(await _json('GET', '${_site(site)}/users', null, {'issue': issue, 'q': q}, _slow));
+
+  @override
+  Future<List<JiraBoard>> jiraBoards(String site) async =>
+      JiraBoard.parseList(await _json('GET', '${_site(site)}/boards', null, null, _slow));
+
+  @override
+  Future<String?> jiraFlaggedField(String site) async {
+    final json = await _json('GET', '${_site(site)}/flagged-field', null, null, _slow);
+    return json is Map && json['id'] is String ? json['id'] as String : null;
+  }
+
+  @override
+  Future<JiraTeam> jiraTeam(String site, int boardId, {List<String> stalledStatuses = const []}) async =>
+      JiraTeam.parse(
+        await _json('POST', '${_site(site)}/team', {'board_id': boardId, 'stalled_statuses': stalledStatuses}, null, _slow),
+      ) ??
+      (throw const FormatException('jira team'));
+
+  @override
+  Future<List<JiraUser>> jiraAssignable(String site, String key, String q) async =>
+      JiraUser.parseList(await _json('GET', '${_site(site)}/issues/${_seg(key)}/assignable', null, {'q': q}, _slow));
+
+  /// 쓰기: 한 번만 보낸다. 시간 초과면 서버가 `unknown_result`(504)를 준다.
+  @override
+  Future<void> jiraAssign(String site, String key, String userId) async =>
+      _json('PUT', '${_site(site)}/issues/${_seg(key)}/assignee', {'id': userId}, null, _slow);
 
   @override
   Future<JiraNotifySettings> jiraSettings() async =>

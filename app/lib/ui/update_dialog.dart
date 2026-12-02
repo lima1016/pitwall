@@ -76,10 +76,21 @@ String updateFailText(UpdateFailReason r) => switch (r) {
 /// 지난 업데이트 결과 알림 문구. 알릴 것이 없으면 null.
 String? recoveredText(UpdateOutcome? o) => switch (o) {
   UpdateSucceeded(:final version) => L.updateDone(version.tag),
-  UpdateNotFinished(:final reason) =>
-    '${L.updateNotFinished}. ${reason == 'in_use' ? L.updateNotFinishedInUse : L.updateNotFinishedOther}',
+  final UpdateNotFinished r => '${L.updateNotFinished}. ${notFinishedHint(r)}',
   null => null,
 };
+
+/// 마치지 못한 이유 안내. 이유(`in_use`·`swap`)로 고르고, OS 오류 번호는 쓰지 않는다
+/// (파일을 쥔 프로세스가 있어도 폴더 이름 바꾸기는 5를 돌려준다). 실패 때 아직 떠 있던 pitwall 프로그램이
+/// 있으면 이름을 덧붙인다 (M6.8 "기록").
+String notFinishedHint(UpdateNotFinished r) {
+  final base = switch (r.reason) {
+    'in_use' => L.updateNotFinishedInUse,
+    'swap' => L.updateNotFinishedSwap,
+    _ => L.updateNotFinishedOther,
+  };
+  return r.holders.isEmpty ? base : '$base (${L.updateNotFinishedHolders(r.holders.join(', '))})';
+}
 
 class UpdateConfirmDialog extends StatelessWidget {
   const UpdateConfirmDialog({super.key, required this.body, required this.liveSessions});

@@ -1,0 +1,655 @@
+//! `pitwall uninstall-app` (DESIGN.md M6.10 "`pitwall uninstall-app`"). PowerShell 없이 제거한다.
+//!
+//! 설정 > 앱 > pitwall > 제거가 `"<dest>\pitwall.exe" uninstall-app`을 부른다. 설치 폴더 안의 exe로는
+//! 그 폴더를 지울 수 없으므로, 처음 실행은 자신을 `%TEMP%`로 복사해 `--target <dest>`로 띄우고 끝난다.
+//! 사본이 진행 창을 띄우고 4단계를 한다. 설정과 기록(`~/.pitwall`, `%APPDATA%\pitwall`)은 지우지 않는다.
+
+use crate::procs::{self, Holder};
+use crate::progress::model::{Action, Event, FAIL_ACTIONS, LaneState, Report, Status};
+use crate::progress::text::{Job, Lang};
+use crate::progress::{self, Control};
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// 못 지운 파일을 다시 지워 보는 간격과 횟수(10초).
+pub const RETRY_EVERY: Duration = Duration::from_millis(500);
+pub const RETRIES: u32 = 20;
+
+/// 앱이 있어야 하는 파일. 둘 다 없으면 pitwall 설치 폴더가 아니라고 보고 지우지 않는다.
+pub const REQUIRED: [&str; 2] = ["pitwall.exe", "pitwall_app.exe"];
+
+/// 제거 등록 키 (`HKCU\` 아래).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\pitwall";
+
+/// uninstall.log 상한. 넘으면 `.1` 하나로 돌린다.
+const LOG_MAX: u64 = 256 * 1024;
+
+const STEP_CLOSE: usize = 0;
+const STEP_HOOKS: usize = 1;
+const STEP_LINKS: usize = 2;
+const STEP_FILES: usize = 3;
+
+/// 제거가 하는 바깥일. 테스트는 임시 폴더와 가짜를 쓴다.
+pub trait Ops {
+    /// 실행 파일이 `root` 아래인 프로세스.
+    fn running(&mut self, root: &Path) -> Vec<Holder>;
+    fn kill(&mut self, pid: u32);
+    /// Claude Code 설정에서 pitwall 항목만 지운다. 바꿨으면 Ok(true).
+    fn remove_hooks(&mut self, exe: &Path) -> Result<bool, String>;
+    /// 지울 바로가기 후보(있으면 지운다).
+    fn shortcuts(&self) -> Vec<PathBuf>;
+    /// 설정 > 앱 등록을 지운다. 지웠거나 원래 없으면 true.
+    fn remove_registration(&mut self) -> bool;
+    fn remove_file(&mut self, path: &Path) -> io::Result<()>;
+    fn sleep(&mut self, d: Duration);
+    /// uninstall.log를 둘 폴더. 모르면 None.
+    fn log_dir(&self) -> Option<PathBuf>;
+}
+
+struct SystemOps;
+
+impl Ops for SystemOps {
+    fn running(&mut self, root: &Path) -> Vec<Holder> {
+        procs::running_under(&[root.to_path_buf()])
+    }
+    fn kill(&mut self, pid: u32) {
+        procs::kill(pid);
+    }
+    fn remove_hooks(&mut self, exe: &Path) -> Result<bool, String> {
+        let Some(settings) = pitwall_core::paths::claude_user_settings() else {
+            return Ok(false);
+        };
+        if !settings.exists() {
+            return Ok(false);
+        }
+        crate::init::apply(&settings, exe, true)
+            .map(|a| a.changed)
+            .map_err(|e| e.to_string())
+    }
+    fn shortcuts(&self) -> Vec<PathBuf> {
+        sys::shortcut_dirs()
+            .into_iter()
+            .map(|d| d.join("pitwall.lnk"))
+            .collect()
+    }
+    fn remove_registration(&mut self) -> bool {
+        sys::remove_registration()
+    }
+    fn remove_file(&mut self, path: &Path) -> io::Result<()> {
+        fs::remove_file(path)
+    }
+    fn sleep(&mut self, d: Duration) {
+        std::thread::sleep(d);
+    }
+    fn log_dir(&self) -> Option<PathBuf> {
+        progress::logs_dir()
+    }
+}
+
+#[cfg(windows)]
+mod sys {
+    use std::path::PathBuf;
+    use winsafe::{self as w, co};
+
+    /// 시작 메뉴 Programs와 바탕화면(OneDrive로 옮겨진 경우도 Windows가 알려 준 곳).
+    pub fn shortcut_dirs() -> Vec<PathBuf> {
+        [&co::KNOWNFOLDERID::Programs, &co::KNOWNFOLDERID::Desktop]
+            .into_iter()
+            .filter_map(|id| w::SHGetKnownFolderPath(id, co::KF::DEFAULT, None).ok())
+            .map(PathBuf::from)
+            .collect()
+    }
+
+    pub fn remove_registration() -> bool {
+        match w::HKEY::CURRENT_USER.RegDeleteTree(Some(super::UNINSTALL_KEY)) {
+            Ok(()) => true,
+            Err(e) => e == co::ERROR::FILE_NOT_FOUND,
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod sys {
+    use std::path::PathBuf;
+    pub fn shortcut_dirs() -> Vec<PathBuf> {
+        Vec::new()
+    }
+    pub fn remove_registration() -> bool {
+        true
+    }
+}
+
+/// 명령 진입점. `--target`이 없으면 사본을 만들어 띄우고 끝난다.
+pub fn run(target: Option<&Path>) -> std::process::ExitCode {
+    let ok = match target {
+        None => relaunch_from_temp(),
+        Some(t) => run_copy(t),
+    };
+    if ok {
+        std::process::ExitCode::SUCCESS
+    } else {
+        std::process::ExitCode::FAILURE
+    }
+}
+
+/// 설치 폴더 안 exe → `%TEMP%\pitwall-uninstall-<pid>.exe`로 복사해 `--target <dest>`로 띄운다.
+fn relaunch_from_temp() -> bool {
+    let Ok(me) = std::env::current_exe() else {
+        return false;
+    };
+    let Some(dest) = me.parent() else {
+        return false;
+    };
+    let copy = std::env::temp_dir().join(format!("pitwall-uninstall-{}.exe", std::process::id()));
+    if fs::copy(&me, &copy).is_err() {
+        return false;
+    }
+    let mut cmd = std::process::Command::new(&copy);
+    cmd.arg("uninstall-app").arg("--target").arg(dest);
+    cmd.current_dir(std::env::temp_dir());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // DETACHED_PROCESS: 사본에 콘솔 창을 붙이지 않는다.
+        cmd.creation_flags(0x0000_0008);
+    }
+    cmd.spawn().is_ok()
+}
+
+/// 사본만 받는 `--target` 검사: 이 exe가 `%TEMP%` 안에서 돌고, 대상에 pitwall 실행 파일 둘이 다 있어야 한다.
+pub fn target_is_safe(me: &Path, temp: &Path, target: &Path) -> bool {
+    procs::is_under(&me.to_string_lossy(), temp)
+        && !procs::is_under(&target.to_string_lossy(), temp)
+        && REQUIRED.iter().all(|f| target.join(f).is_file())
+}
+
+fn run_copy(target: &Path) -> bool {
+    let Ok(me) = std::env::current_exe() else {
+        return false;
+    };
+    if !target_is_safe(&me, &std::env::temp_dir(), target) {
+        return false;
+    }
+    let lang = progress::app_settings_file()
+        .map(|p| Lang::from_app_settings(&p, progress::system_is_korean()))
+        .unwrap_or(Lang::En);
+    let job = Job::Uninstall {
+        folder: target.to_string_lossy().into_owned(),
+    };
+    let target = target.to_path_buf();
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let done2 = done.clone();
+    progress::run(&job, lang, move |ctl| {
+        let ok = drive(&target, &mut SystemOps, ctl);
+        done2.store(ok, std::sync::atomic::Ordering::SeqCst);
+    });
+    done.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// 제거하고, 끝나면 [닫기]를 기다린다. 실패면 [다시 시도]도 받는다. 다 지웠으면 true.
+pub fn drive(target: &Path, ops: &mut impl Ops, ctl: &dyn Control) -> bool {
+    loop {
+        let left = uninstall(target, ops, ctl);
+        if left == 0 {
+            ctl.send(Event::Status(Some(Status::Removed)));
+            ctl.send(Event::Finish {
+                actions: vec![Action::Close],
+                close_after: None,
+            });
+            ctl.wait_action();
+            ctl.close();
+            return true;
+        }
+        ctl.send(Event::Status(Some(Status::FilesLeft { count: left })));
+        ctl.send(Event::Finish {
+            actions: FAIL_ACTIONS.to_vec(),
+            close_after: None,
+        });
+        match ctl.wait_action() {
+            Action::Retry => ctl.send(Event::Reset),
+            _ => {
+                ctl.close();
+                return false;
+            }
+        }
+    }
+}
+
+fn lane(report: &dyn Report, index: usize, state: LaneState, meta: impl Into<String>) {
+    report.send(Event::Lane {
+        index,
+        state,
+        meta: meta.into(),
+    });
+}
+
+/// 기록: 진행 창([기록 복사])과 uninstall.log.
+struct Log<'a> {
+    lines: Vec<String>,
+    report: &'a dyn Report,
+}
+
+impl Log<'_> {
+    fn line(&mut self, text: &str) {
+        let at = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ");
+        let line = format!("{at} {text}");
+        self.report.log(&line);
+        self.lines.push(line);
+    }
+
+    fn keep(&self, dir: Option<PathBuf>) {
+        let Some(dir) = dir else { return };
+        if fs::create_dir_all(&dir).is_err() {
+            return;
+        }
+        let path = dir.join("uninstall.log");
+        if fs::metadata(&path).is_ok_and(|m| m.len() > LOG_MAX) {
+            let _ = fs::rename(&path, dir.join("uninstall.log.1"));
+        }
+        if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(&path) {
+            for l in &self.lines {
+                let _ = writeln!(f, "{l}");
+            }
+        }
+    }
+}
+
+/// 4단계를 한다. 남은 파일 수를 돌려준다(0이면 다 지웠다).
+pub fn uninstall(target: &Path, ops: &mut impl Ops, report: &dyn Report) -> u32 {
+    let mut log = Log {
+        lines: Vec::new(),
+        report,
+    };
+    log.line("uninstall start");
+
+    // 1. pitwall 끄기.
+    lane(report, STEP_CLOSE, LaneState::Run, "");
+    let running = ops.running(target);
+    for p in &running {
+        ops.kill(p.pid);
+    }
+    log.line(&format!("stop processes count={}", running.len()));
+    lane(report, STEP_CLOSE, LaneState::Done, "");
+
+    // 2. Claude Code 연결 해제(백업 먼저). 실패해도 나머지는 한다.
+    lane(report, STEP_HOOKS, LaneState::Run, "");
+    match ops.remove_hooks(&target.join("pitwall.exe")) {
+        Ok(changed) => log.line(&format!("hooks changed={changed}")),
+        Err(e) => log.line(&format!(
+            "hooks failed {}",
+            e.chars().take(120).collect::<String>()
+        )),
+    }
+    lane(report, STEP_HOOKS, LaneState::Done, "");
+
+    // 3. 바로가기·앱 등록.
+    lane(report, STEP_LINKS, LaneState::Run, "");
+    let mut links = 0;
+    for l in ops.shortcuts() {
+        if l.is_file() && ops.remove_file(&l).is_ok() {
+            links += 1;
+        }
+    }
+    let reg = ops.remove_registration();
+    log.line(&format!("shortcuts removed={links} registration={reg}"));
+    lane(report, STEP_LINKS, LaneState::Done, "");
+
+    // 4. 설치 폴더: 파일을 하나씩 지우며 막대를 채운다. 남은 파일은 다시 해 본다.
+    let files = list_files(target);
+    let total = files.len() as u32;
+    let mut left: Vec<PathBuf> = Vec::new();
+    for (i, f) in files.iter().enumerate() {
+        if ops.remove_file(f).is_err() {
+            left.push(f.clone());
+        }
+        report.send(Event::Count {
+            index: STEP_FILES,
+            done: (i + 1) as u32 - left.len() as u32,
+            total,
+        });
+    }
+    let mut tries = 0;
+    while !left.is_empty() && tries < RETRIES {
+        tries += 1;
+        // 업데이트 창처럼 오른쪽에는 다시 시도 횟수만 쓴다(좁은 칸에 들어가게).
+        lane(
+            report,
+            STEP_FILES,
+            LaneState::Wait,
+            format!("{tries}/{RETRIES}"),
+        );
+        if tries == 1 {
+            report.send(Event::Status(Some(Status::Waiting)));
+        }
+        ops.sleep(RETRY_EVERY);
+        left.retain(|f| ops.remove_file(f).is_err());
+    }
+    remove_empty_dirs(target);
+    let remaining = left.len() as u32;
+    if remaining == 0 {
+        if tries > 0 {
+            report.send(Event::Status(None));
+        }
+        log.line(&format!("files removed={total}"));
+        lane(
+            report,
+            STEP_FILES,
+            LaneState::Done,
+            format!("{total}/{total}"),
+        );
+    } else {
+        log.line(&format!(
+            "files left={remaining} of {total} retries={tries}"
+        ));
+        lane(
+            report,
+            STEP_FILES,
+            LaneState::Fail,
+            format!("{}/{}", total - remaining, total),
+        );
+    }
+    log.line(if remaining == 0 {
+        "uninstall ok"
+    } else {
+        "uninstall failed"
+    });
+    log.keep(ops.log_dir());
+    remaining
+}
+
+/// `dir` 아래 파일 전부(깊은 것부터 순서는 상관없다). 링크는 따라가지 않고 링크 자체를 지운다.
+fn list_files(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&d) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            match e.file_type() {
+                Ok(t) if t.is_dir() => stack.push(e.path()),
+                Ok(_) => out.push(e.path()),
+                Err(_) => {}
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// 빈 폴더를 아래부터 지운다(파일이 남은 폴더는 그대로 둔다).
+fn remove_empty_dirs(dir: &Path) {
+    if let Ok(entries) = fs::read_dir(dir) {
+        for e in entries.flatten() {
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                remove_empty_dirs(&e.path());
+            }
+        }
+    }
+    let _ = fs::remove_dir(dir);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    struct FakeOps {
+        running: Vec<Holder>,
+        killed: Vec<u32>,
+        hooks: Result<bool, String>,
+        links: Vec<PathBuf>,
+        registration: bool,
+        /// 파일 이름 → 이만큼 지우기를 실패시킨다.
+        stuck: HashMap<String, u32>,
+        sleeps: u32,
+        log_dir: Option<PathBuf>,
+    }
+
+    impl FakeOps {
+        fn new() -> Self {
+            FakeOps {
+                running: Vec::new(),
+                killed: Vec::new(),
+                hooks: Ok(true),
+                links: Vec::new(),
+                registration: false,
+                stuck: HashMap::new(),
+                sleeps: 0,
+                log_dir: None,
+            }
+        }
+    }
+
+    impl Ops for FakeOps {
+        fn running(&mut self, _root: &Path) -> Vec<Holder> {
+            self.running.clone()
+        }
+        fn kill(&mut self, pid: u32) {
+            self.killed.push(pid);
+        }
+        fn remove_hooks(&mut self, _exe: &Path) -> Result<bool, String> {
+            self.hooks.clone()
+        }
+        fn shortcuts(&self) -> Vec<PathBuf> {
+            self.links.clone()
+        }
+        fn remove_registration(&mut self) -> bool {
+            self.registration = true;
+            true
+        }
+        fn remove_file(&mut self, path: &Path) -> io::Result<()> {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if let Some(n) = self.stuck.get_mut(&name)
+                && *n > 0
+            {
+                *n -= 1;
+                return Err(io::Error::from_raw_os_error(32));
+            }
+            fs::remove_file(path)
+        }
+        fn sleep(&mut self, _d: Duration) {
+            self.sleeps += 1;
+        }
+        fn log_dir(&self) -> Option<PathBuf> {
+            self.log_dir.clone()
+        }
+    }
+
+    #[derive(Default)]
+    struct Rec {
+        events: Mutex<Vec<Event>>,
+        answers: Mutex<Vec<Action>>,
+        closed: Mutex<u32>,
+    }
+
+    impl Report for Rec {
+        fn send(&self, event: Event) {
+            self.events.lock().unwrap().push(event);
+        }
+    }
+
+    impl Control for Rec {
+        fn wait_action(&self) -> Action {
+            let mut a = self.answers.lock().unwrap();
+            if a.is_empty() {
+                Action::Close
+            } else {
+                a.remove(0)
+            }
+        }
+        fn close(&self) {
+            *self.closed.lock().unwrap() += 1;
+        }
+    }
+
+    impl Rec {
+        fn events(&self) -> Vec<Event> {
+            self.events.lock().unwrap().clone()
+        }
+    }
+
+    /// 설치 폴더 흉내: exe 둘, data 폴더 파일 셋.
+    fn install() -> (tempfile::TempDir, PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path().join("Programs").join("pitwall");
+        fs::create_dir_all(dest.join("data").join("flutter_assets")).unwrap();
+        for f in REQUIRED {
+            fs::write(dest.join(f), "x").unwrap();
+        }
+        fs::write(dest.join("data").join("app.so"), "x").unwrap();
+        fs::write(dest.join("data").join("icudtl.dat"), "x").unwrap();
+        fs::write(dest.join("data").join("flutter_assets").join("a.json"), "x").unwrap();
+        (tmp, dest)
+    }
+
+    #[test]
+    fn removes_everything_and_reports_count() {
+        let (tmp, dest) = install();
+        let link = tmp.path().join("pitwall.lnk");
+        fs::write(&link, "lnk").unwrap();
+        let mut ops = FakeOps::new();
+        ops.running = vec![Holder {
+            name: "pitwall_app.exe".into(),
+            pid: 41,
+        }];
+        ops.links = vec![link.clone(), tmp.path().join("missing.lnk")];
+        let rec = Rec::default();
+        assert_eq!(uninstall(&dest, &mut ops, &rec), 0);
+        assert!(!dest.exists(), "설치 폴더가 통째로 사라진다");
+        assert!(!link.exists());
+        assert_eq!(ops.killed, vec![41]);
+        assert!(ops.registration);
+        let counts: Vec<(u32, u32)> = rec
+            .events()
+            .into_iter()
+            .filter_map(|e| match e {
+                Event::Count { done, total, .. } => Some((done, total)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            counts,
+            vec![(1, 5), (2, 5), (3, 5), (4, 5), (5, 5)],
+            "지운 파일 수만큼 찬다"
+        );
+        assert!(rec.events().contains(&Event::Lane {
+            index: STEP_FILES,
+            state: LaneState::Done,
+            meta: "5/5".into()
+        }));
+    }
+
+    #[test]
+    fn retries_stuck_files_then_succeeds() {
+        let (_tmp, dest) = install();
+        let mut ops = FakeOps::new();
+        ops.stuck.insert("app.so".into(), 3);
+        let rec = Rec::default();
+        assert_eq!(uninstall(&dest, &mut ops, &rec), 0);
+        assert_eq!(ops.sleeps, 3);
+        assert!(!dest.exists());
+        assert!(rec.events().contains(&Event::Status(Some(Status::Waiting))));
+        assert!(
+            rec.events().contains(&Event::Status(None)),
+            "되면 기다리는 중을 지운다"
+        );
+    }
+
+    #[test]
+    fn reports_files_left_and_keeps_them() {
+        let (_tmp, dest) = install();
+        let mut ops = FakeOps::new();
+        ops.stuck.insert("app.so".into(), u32::MAX);
+        ops.stuck.insert("icudtl.dat".into(), u32::MAX);
+        let rec = Rec::default();
+        assert_eq!(uninstall(&dest, &mut ops, &rec), 2);
+        assert_eq!(ops.sleeps, RETRIES);
+        assert!(
+            dest.join("data").join("app.so").is_file(),
+            "못 지운 파일은 남는다"
+        );
+        assert!(!dest.join("pitwall.exe").exists(), "나머지는 지운다");
+        assert!(
+            !dest.join("data").join("flutter_assets").exists(),
+            "빈 폴더도 지운다"
+        );
+        assert!(rec.events().contains(&Event::Lane {
+            index: STEP_FILES,
+            state: LaneState::Fail,
+            meta: "3/5".into()
+        }));
+    }
+
+    #[test]
+    fn hook_failure_does_not_stop_the_rest() {
+        let (_tmp, dest) = install();
+        let mut ops = FakeOps::new();
+        ops.hooks = Err("settings.json is not valid JSON".into());
+        assert_eq!(uninstall(&dest, &mut ops, &Rec::default()), 0);
+        assert!(!dest.exists());
+    }
+
+    #[test]
+    fn writes_uninstall_log() {
+        let (tmp, dest) = install();
+        let logs = tmp.path().join("logs");
+        let mut ops = FakeOps::new();
+        ops.log_dir = Some(logs.clone());
+        uninstall(&dest, &mut ops, &Rec::default());
+        let text = fs::read_to_string(logs.join("uninstall.log")).unwrap();
+        assert!(text.contains("uninstall start"), "{text}");
+        assert!(text.contains("hooks changed=true"), "{text}");
+        assert!(text.contains("files removed=5"), "{text}");
+        assert!(text.contains("uninstall ok"), "{text}");
+        assert!(
+            !text.contains(&*dest.to_string_lossy()),
+            "경로는 쓰지 않는다"
+        );
+    }
+
+    #[test]
+    fn drive_retries_then_closes() {
+        let (_tmp, dest) = install();
+        let mut ops = FakeOps::new();
+        ops.stuck.insert("app.so".into(), RETRIES + 1);
+        let rec = Rec::default();
+        rec.answers.lock().unwrap().push(Action::Retry);
+        assert!(drive(&dest, &mut ops, &rec), "두 번째에 다 지운다");
+        let ev = rec.events();
+        assert!(ev.contains(&Event::Status(Some(Status::FilesLeft { count: 1 }))));
+        assert!(ev.contains(&Event::Reset));
+        assert_eq!(
+            ev.last(),
+            Some(&Event::Finish {
+                actions: vec![Action::Close],
+                close_after: None
+            })
+        );
+        assert_eq!(*rec.closed.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn target_must_be_a_pitwall_install_and_copy_must_run_from_temp() {
+        let (tmp, dest) = install();
+        let temp = tmp.path().join("Temp");
+        fs::create_dir_all(&temp).unwrap();
+        let copy = temp.join("pitwall-uninstall-1.exe");
+        assert!(target_is_safe(&copy, &temp, &dest));
+        assert!(
+            !target_is_safe(&dest.join("pitwall.exe"), &temp, &dest),
+            "설치 폴더 안에서 돌면 거부"
+        );
+        let other = tmp.path().join("Documents");
+        fs::create_dir_all(&other).unwrap();
+        assert!(
+            !target_is_safe(&copy, &temp, &other),
+            "pitwall 실행 파일이 없는 폴더는 거부"
+        );
+        assert!(!target_is_safe(&copy, &temp, &temp), "TEMP 자체는 거부");
+    }
+}

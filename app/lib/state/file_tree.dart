@@ -150,7 +150,7 @@ enum MentionState {
   /// 누를 수 있다.
   ready,
 
-  /// 시작 중.
+  /// Claude가 아직 뜨는 중(첫 hook 전). 폴더 신뢰 확인 같은 메뉴가 떠 있을 수 있다.
   starting,
 
   /// 권한·입력 응답을 기다리는 중. 터미널에 선택 메뉴가 떠 있어 글자가 메뉴를 고를 수 있다.
@@ -165,7 +165,9 @@ MentionState mentionState(Session? s, String root, String rel) {
   if (s == null || !s.isOwned || s.status.isFinished || root.isEmpty) return MentionState.hidden;
   if (pathKey(s.workspace) != pathKey(root)) return MentionState.hidden;
   if (s.status.isWaiting) return MentionState.waiting;
-  if (s.status != Status.working && s.status != Status.idle) return MentionState.starting;
+  // 준비됨(starting)은 첫 hook 뒤(서버가 id를 tag에서 Claude session_id로 바꿈)면 입력칸이 떠 있다 (DESIGN.md 8.1).
+  final ready = s.status == Status.working || s.status == Status.idle || (s.status == Status.starting && s.id != s.key);
+  if (!ready) return MentionState.starting;
   // 공백과 제어 문자(ESC 등)는 터미널 입력으로 보내지 않는다.
   if (rel.contains(RegExp(r'[\s\x00-\x1f\x7f]'))) return MentionState.space;
   return MentionState.ready;

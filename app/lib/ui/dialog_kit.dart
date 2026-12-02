@@ -1,4 +1,4 @@
-// 사이드바 대화상자들이 같이 쓰는 조각: 창 껍데기, 입력칸, 필드 라벨, 확인 창, 포커스 가능한 작은 버튼.
+// 여러 화면이 같이 쓰는 대화상자 조각: 창 껍데기, 입력칸, 필드 라벨, 확인 창, 포커스 가능한 작은 버튼.
 // 색은 모두 context.pal에서 읽어 다크/라이트 두 테마를 따른다. 그림자는 쓰지 않는다.
 
 import 'package:material_ui/material_ui.dart';
@@ -85,7 +85,6 @@ class PwTextField extends StatelessWidget {
     this.hint,
     this.autofocus = false,
     this.mono = false,
-    this.enabled = true,
     this.minLines = 1,
     this.maxLines = 1,
     this.onChanged,
@@ -98,7 +97,6 @@ class PwTextField extends StatelessWidget {
   final String? hint;
   final bool autofocus;
   final bool mono;
-  final bool enabled;
   final int minLines;
   final int maxLines;
   final ValueChanged<String>? onChanged;
@@ -117,7 +115,6 @@ class PwTextField extends StatelessWidget {
     return TextField(
       controller: controller,
       autofocus: autofocus,
-      enabled: enabled,
       obscureText: obscure,
       minLines: obscure ? 1 : minLines,
       maxLines: obscure ? 1 : maxLines,
@@ -191,7 +188,6 @@ class PwPressable extends StatefulWidget {
     this.padding = EdgeInsets.zero,
     this.semanticLabel,
     this.selected = false,
-    this.focusNode,
   });
 
   final Widget child;
@@ -203,7 +199,6 @@ class PwPressable extends StatefulWidget {
   final EdgeInsets padding;
   final String? semanticLabel;
   final bool selected;
-  final FocusNode? focusNode;
 
   @override
   State<PwPressable> createState() => _PwPressableState();
@@ -241,7 +236,6 @@ class _PwPressableState extends State<PwPressable> {
       selected: widget.selected,
       label: widget.semanticLabel,
       child: FocusableActionDetector(
-        focusNode: widget.focusNode,
         enabled: enabled,
         mouseCursor: enabled ? SystemMouseCursors.click : MouseCursor.defer,
         onShowHoverHighlight: (v) => setState(() => _hover = v),
@@ -262,7 +256,7 @@ class _PwPressableState extends State<PwPressable> {
               borderRadius: BorderRadius.circular(widget.radius),
               border: border == null ? null : Border.all(color: border),
             ),
-            // 키보드 포커스 표시는 레이아웃을 흔들지 않게 위에 덧그린다 (웹 :focus-visible outline).
+            // 키보드 포커스 표시는 레이아웃을 흔들지 않게 위에 덧그린다.
             foregroundDecoration: _focus
                 ? BoxDecoration(
                     borderRadius: BorderRadius.circular(widget.radius),

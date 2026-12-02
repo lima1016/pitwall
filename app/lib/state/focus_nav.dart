@@ -1,5 +1,5 @@
 // 크게 보기 이동 규칙 (DESIGN.md 8장 "같은 프로젝트 탭", 8.1 "크게 보기 이동").
-// 웹 web/src/shortcuts.ts `nextKey`, web/src/session.ts `sameProject`와 같다.
+// 예전 웹의 `nextKey`, `sameProject`와 같은 규칙이다(웹은 2026-12-02 지움).
 
 import '../api/types.dart';
 
@@ -7,7 +7,7 @@ import '../api/types.dart';
 List<Session> sameProject(List<Session> list, Session current) =>
     list.where((s) => s.projectId == current.projectId).toList();
 
-/// 대기 세션(`needs_permission`/`needs_input`)의 key. `j`/`k`가 쓴다.
+/// 대기 세션(`needs_permission`/`needs_input`)의 key. 답한 뒤 "다음 대기" 칩(`afterAnswer`)이 쓴다.
 List<String> waitingKeys(List<Session> list) => [
   for (final s in list)
     if (s.status.isWaiting) s.key,

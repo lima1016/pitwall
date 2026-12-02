@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>사이드바 개편 B안 (2026-12-02)</title>
+<!-- DESIGN.md 8.1 "사이드바 개편". 다크(Dracula). 세션 이름·숫자는 예시. -->
+</head>
+<body>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=Noto+Sans+KR:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#BD93F9}a:hover{color:#CDACFB}
+</style>
+<div style="width: 248px; height: 720px; box-sizing: border-box; background: #21222C; border-right: 1px solid rgba(255,255,255,0.10); display: flex; flex-direction: column; font-family: Inter, 'Noto Sans KR', sans-serif; color: #F8F8F2;">
+  <div style="flex-grow: 1; padding: 12px 8px; display: flex; flex-direction: column;">
+    <div style="display: flex; align-items: center; padding: 0 4px 8px 8px;">
+      <span style="flex-grow: 1; font-size: 11px; font-weight: 600; color: #A3ABD0; letter-spacing: 0.6px;">프로젝트</span>
+      <button aria-label="프로젝트 추가" style="width: 22px; height: 22px; border: 0; border-radius: 6px; background: transparent; color: #A3ABD0; font-size: 15px; line-height: 1;">+</button>
+    </div>
+    <div style="display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 7px; font-size: 13px; color: #D6D7E0;">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#A3ABD0" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1"></rect><rect x="14" y="3" width="7" height="5" rx="1"></rect><rect x="14" y="12" width="7" height="9" rx="1"></rect><rect x="3" y="16" width="7" height="5" rx="1"></rect></svg>
+      <span style="flex-grow: 1;">전체 세션</span><span style="font-size: 11.5px; color: #A3ABD0;">4</span>
+    </div>
+    <div style="height: 1px; background: rgba(255,255,255,0.06); margin: 8px 8px;"></div>
+
+    <div style="display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 7px; background: rgba(255,255,255,0.05);">
+      <span style="width: 20px; height: 20px; border-radius: 6px; background: rgba(189,147,249,0.18); color: #BD93F9; font-size: 11px; font-weight: 600; display: flex; align-items: center; justify-content: center;">P</span>
+      <span style="flex-grow: 1; font-size: 13.5px; font-weight: 600;">pitwall</span><span style="font-size: 14px; color: #A3ABD0; cursor: grab;" title="끌어서 순서 바꾸기">⋮⋮</span>
+      <span style="min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; background: rgba(255,184,108,0.16); color: #FFB86C; font-size: 10.5px; font-weight: 600; display: flex; align-items: center; justify-content: center;">1</span>
+    </div>
+    <div style="margin-left: 17px; padding-left: 12px; border-left: 1.5px solid rgba(189,147,249,0.45); display: flex; flex-direction: column; gap: 1px; margin-top: 2px; margin-bottom: 4px;">
+      <div style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; background: rgba(189,147,249,0.14); font-size: 12.5px;"><span style="width: 6px; height: 6px; border-radius: 3px; background: #BD93F9;"></span><span style="flex-grow: 1;">feat/sidebar-ui</span><span style="font-size: 11px; color: #A3ABD0;">42%</span></div>
+      <div style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; font-size: 12.5px; color: #D6D7E0;"><span style="width: 6px; height: 6px; border-radius: 3px; background: #FFB86C;"></span><span style="flex-grow: 1;">fix/svg-perf</span><span style="font-size: 11px; color: #FFB86C;">권한</span></div>
+      <div style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; font-size: 12.5px; color: #D6D7E0;"><span style="width: 6px; height: 6px; border-radius: 3px; background: #8BE9FD;"></span><span style="flex-grow: 1;">develop</span><span style="font-size: 11px; color: #A3ABD0;">8%</span></div>
+      <div style="padding: 4px 8px; font-size: 11.5px; color: #A3ABD0;">끝난 세션 2개</div>
+    </div>
+    <div style="height: 1px; background: rgba(255,255,255,0.06); margin: 6px 8px;"></div>
+
+    <div style="display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 7px;">
+      <span style="width: 20px; height: 20px; border-radius: 6px; background: rgba(139,233,253,0.16); color: #8BE9FD; font-size: 11px; font-weight: 600; display: flex; align-items: center; justify-content: center;">O</span>
+      <span style="flex-grow: 1; font-size: 13.5px; font-weight: 500; color: #D6D7E0;">orca-notes</span>
+      <span style="width: 6px; height: 6px; border-radius: 3px; background: #50FA7B;"></span>
+    </div>
+    <div style="height: 1px; background: rgba(255,255,255,0.06); margin: 6px 8px;"></div>
+    <div style="display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 7px;">
+      <span style="width: 20px; height: 20px; border-radius: 6px; background: rgba(255,121,198,0.16); color: #FF79C6; font-size: 11px; font-weight: 600; display: flex; align-items: center; justify-content: center;">J</span>
+      <span style="flex-grow: 1; font-size: 13.5px; font-weight: 500; color: #D6D7E0;">jira-bridge</span>
+    </div>
+    <div style="height: 1px; background: rgba(255,255,255,0.06); margin: 6px 8px;"></div>
+    <div style="display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 7px;">
+      <span style="width: 20px; height: 20px; border-radius: 6px; background: rgba(80,250,123,0.14); color: #50FA7B; font-size: 11px; font-weight: 600; display: flex; align-items: center; justify-content: center;">L</span>
+      <span style="flex-grow: 1; font-size: 13.5px; font-weight: 500; color: #D6D7E0;">landing-site</span>
+    </div>
+    <div style="height: 1px; background: rgba(255,255,255,0.06); margin: 6px 8px;"></div>
+    <div style="display: flex; align-items: center; gap: 10px; padding: 7px 8px; font-size: 13px; color: #A3ABD0;">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#A3ABD0" stroke-width="2" aria-hidden="true"><path d="M3 13h5l2 3h4l2-3h5"></path><path d="M5 5h14l2 8v6H3v-6z"></path></svg>
+      <span>미분류</span>
+    </div>
+
+    <div style="display: flex; align-items: center; padding: 18px 4px 8px 8px;">
+      <span style="flex-grow: 1; font-size: 11px; font-weight: 600; color: #A3ABD0; letter-spacing: 0.6px;">기다리는 세션</span><span style="font-size: 11px; font-weight: 600; color: #FFB86C;">1</span>
+    </div>
+    <div style="display: flex; gap: 10px; padding: 7px 8px; border-radius: 7px;">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#FFB86C" stroke-width="2" aria-hidden="true" style="margin-top: 2px;"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"></path></svg>
+      <div style="flex-grow: 1; min-width: 0;"><div style="font-size: 12.5px; font-weight: 500;">fix/svg-perf</div><div style="font-size: 11.5px; color: #A3ABD0;">권한 요청 · pitwall</div></div>
+      <span style="font-size: 11px; color: #A3ABD0;">3분</span>
+    </div>
+  </div>
+  <div style="display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-top: 1px solid rgba(255,255,255,0.10); font-size: 11.5px; color: #A3ABD0;"><span style="width: 7px; height: 7px; border-radius: 4px; background: #50FA7B;"></span><span style="flex-grow: 1;">실시간 · :18620</span></div>
+</div>
+</body>
+</html>

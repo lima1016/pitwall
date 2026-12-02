@@ -11,6 +11,7 @@ import 'package:pitwall_app/update/installer.dart';
 import 'package:pitwall_app/update/registry.dart';
 import 'package:pitwall_app/update/release.dart';
 import 'package:pitwall_app/update/update_controller.dart';
+import 'package:pitwall_app/update/update_log.dart';
 
 Uint8List releaseZip() {
   final a = Archive();
@@ -30,6 +31,14 @@ class FakeRegistry implements DisplayVersionStore {
 
   @override
   void write(String version) => value = version;
+
+  String? uninstall;
+
+  @override
+  String? readUninstall() => uninstall;
+
+  @override
+  void writeUninstall(String command) => uninstall = command;
 }
 
 void main() {
@@ -46,9 +55,11 @@ void main() {
   late Uint8List zip;
   late String sum;
   late FakeRegistry registry;
+  late File logFile;
 
   setUp(() {
     dir = Directory.systemTemp.createTempSync('pitwall-upd-');
+    logFile = File('${dir.path}${sep}logs${sep}update.log');
     file = File('${dir.path}${sep}app_settings.json');
     install = '${dir.path}${sep}pitwall';
     Directory(install).createSync();
@@ -62,7 +73,7 @@ void main() {
     serverStops = 0;
     zip = releaseZip();
     sum = '${sha256Hex(zip)}  $releaseAsset';
-    registry = FakeRegistry('0.2.0');
+    registry = FakeRegistry('0.2.0')..uninstall = 'powershell.exe -NoProfile -File "uninstall.ps1"';
   });
   tearDown(() => dir.deleteSync(recursive: true));
 
@@ -74,7 +85,7 @@ void main() {
     ],
   });
 
-  UpdateController make({bool installable = true, UpdateLauncher? launch}) => UpdateController(
+  UpdateController make({bool installable = true, UpdateLauncher? launch, Downloader? download}) => UpdateController(
     store: SettingsStore(file),
     current: ReleaseVersion.parse('0.2.1')!,
     installDir: install,
@@ -83,7 +94,8 @@ void main() {
       fetches++;
       return (status: 200, body: releaseBody(tag));
     },
-    download: (uri, max, onProgress) async {
+    log: UpdateLog(logFile),
+    download: download ?? (uri, max, onProgress) async {
       downloads.add(uri);
       final bytes = uri.path.endsWith('.sha256') ? Uint8List.fromList(utf8.encode(sum)) : zip;
       if (bytes.length > max) throw const UpdateFailure(UpdateFailReason.download);
@@ -209,7 +221,7 @@ void main() {
     await c.prepare();
     await c.apply();
     expect(serverStops, 1);
-    expect(launched.single.args, ['update-apply', '--target', install, '--version', '0.3.0']);
+    expect(launched.single.args, ['update-apply', '--target', install, '--version', '0.3.0', '--lang', 'ko']);
     expect(quits, 1);
   });
 
@@ -235,6 +247,18 @@ void main() {
     expect(serverStops, 0);
     expect(launched, isEmpty);
     expect(quits, 0);
+    expect(logFile.readAsStringSync(), contains('prepare failed reason=checksum'));
+  });
+
+  test('내려받기 실패는 설명과 함께 update.log에 남는다', () async {
+    final c = make(
+      download: (uri, max, onProgress) async =>
+          throw const UpdateFailure(UpdateFailReason.download, 'http 403 host=github.com'),
+    );
+    await c.checkNow();
+    await c.prepare();
+    expect(c.installError, UpdateFailReason.download);
+    expect(logFile.readAsStringSync(), contains('prepare failed reason=download detail=http 403 host=github.com'));
   });
 
   test('설치 스크립트로 설치하지 않았으면 준비·적용하지 않는다', () async {
@@ -279,7 +303,7 @@ void main() {
       expect(c.staged?.verified, isFalse);
       expect(quits, 0);
       await c.apply();
-      expect(launched.single.args, ['update-apply', '--target', install]);
+      expect(launched.single.args, ['update-apply', '--target', install, '--lang', 'ko']);
       expect(quits, 1);
     });
 
@@ -319,6 +343,20 @@ void main() {
       expect(c.takeRecoveredNotice(), isNull, reason: '알림은 한 번');
       expect(Directory('$install.update').existsSync(), isFalse);
       expect(registry.value, '0.2.1');
+      expect(registry.uninstall, '"$install\\pitwall.exe" uninstall-app', reason: 'M6.10 제거 명령도 맞춘다');
+    });
+
+    test('교체 도우미가 이미 update.log에 남겼으면(logged) apply.log를 다시 옮기지 않는다', () {
+      Directory('$install.update').createSync();
+      File('$install.update${sep}pending.json').writeAsStringSync(jsonEncode({'version': '0.3.0'}));
+      File('$install.update${sep}apply.log').writeAsStringSync('t1 start version=0.3.0\n');
+      File('$install.update${sep}result.json')
+          .writeAsStringSync(jsonEncode({'status': 'failed', 'reason': 'swap', 'logged': true}));
+      make().recover();
+      final text = logFile.readAsStringSync();
+      expect(text, contains('recover current=0.2.1 outcome=failed swap'));
+      expect(text, isNot(contains('apply: ')));
+      expect(text, contains('result: '));
     });
 
     test('실패 결과는 남는다', () {
@@ -327,6 +365,20 @@ void main() {
       File('$install.update${sep}result.json').writeAsStringSync(jsonEncode({'status': 'failed', 'reason': 'in_use'}));
       final c = make()..recover();
       expect((c.recovered as UpdateNotFinished).reason, 'in_use');
+    });
+
+    test('지우기 전에 apply.log와 결과를 update.log에 옮겨 남긴다', () {
+      Directory('$install.update').createSync();
+      File('$install.update${sep}pending.json').writeAsStringSync(jsonEncode({'version': '0.3.0'}));
+      File('$install.update${sep}apply.log').writeAsStringSync('t1 start version=0.3.0\nt2 move-new gave up os_error=5 tries=61\n');
+      File('$install.update${sep}result.json').writeAsStringSync(jsonEncode({'status': 'failed', 'reason': 'swap', 'os_error': 5}));
+      final c = make()..recover();
+      expect(Directory('$install.update').existsSync(), isFalse);
+      final text = logFile.readAsStringSync();
+      expect(text, contains('recover current=0.2.1'));
+      expect(text, contains('apply: t2 move-new gave up os_error=5 tries=61'));
+      expect(text, contains('result: {"status":"failed","reason":"swap","os_error":5}'));
+      expect((c.recovered as UpdateNotFinished).osError, 5);
     });
 
     test('작업 폴더가 없으면 결과 없음', () {

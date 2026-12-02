@@ -361,6 +361,40 @@ fn is_ancestor(dir: &Path, a: &str, b: &str) -> bool {
     git(dir, &["merge-base", "--is-ancestor", a, b]).is_some()
 }
 
+/// 지워도 잃을 게 없는 worktree 경로 (DESIGN.md M6.1 "정리 가능 표시"). 읽기만 한다.
+/// 메인 폴더·bare·detached가 아니고, `live`가 false고, 브랜치가 메인 폴더 HEAD의 조상이고
+/// (합쳐졌거나 새 커밋 없음), 커밋 안 된 변경(추적 안 된 파일 포함)이 없을 때.
+/// [`remove_worktree`]와 같은 판단 함수를 쓴다. 판단할 수 없는 worktree(폴더 없음 등)는 빼고,
+/// `status`는 합쳐진 것에만 부른다.
+pub fn cleanable_worktrees(
+    project: &Path,
+    live: impl Fn(&Path) -> bool,
+) -> Result<Vec<PathBuf>, GitError> {
+    let list = parse_worktrees(&git_readonly(
+        project,
+        &["worktree", "list", "--porcelain"],
+    )?);
+    let Some(main) = list.iter().find(|w| !w.bare).map(|w| w.path.clone()) else {
+        return Ok(Vec::new());
+    };
+    let main_keys = [
+        crate::paths::compare_key(&main),
+        crate::paths::compare_key(project),
+    ];
+    Ok(list
+        .into_iter()
+        .filter(|w| !w.bare && !main_keys.contains(&crate::paths::compare_key(&w.path)))
+        .filter_map(|w| Some((w.branch?, w.path)))
+        .filter(|(branch, path)| {
+            !live(path)
+                && path.is_dir()
+                && is_ancestor(&main, &format!("refs/heads/{branch}"), "HEAD")
+                && has_changes(path, true) == Ok(false)
+        })
+        .map(|(_, path)| path)
+        .collect())
+}
+
 /// [`remove_worktree`] 결과.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Removed {
@@ -775,6 +809,68 @@ pub(crate) mod tests {
         assert!(!r.branch_deleted, "unmerged branch is kept");
         assert!(!wip.exists());
         assert!(branch_exists(&repo, "wip"));
+    }
+
+    /// 정리 가능 (DESIGN.md M6.1 "정리 가능 표시"): 지워도 잃을 게 없는 worktree만.
+    #[test]
+    fn cleanable_lists_only_worktrees_that_lose_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repo_with_identity(dir.path());
+        let key = |p: &Path| crate::paths::compare_key(p);
+
+        // 새 커밋 없음 → 가능.
+        let empty = dir.path().join("app-empty");
+        add_worktree(&repo, &empty, "empty").unwrap();
+        // 커밋했고 합쳐짐 → 가능.
+        let merged = dir.path().join("app-merged");
+        add_worktree(&repo, &merged, "merged").unwrap();
+        commit_file(&merged, "m.txt", "m");
+        run(&repo, &["merge", "-q", "--no-ff", "--no-edit", "merged"]);
+        // 합쳐지지 않은 커밋 → 불가.
+        let wip = dir.path().join("app-wip");
+        add_worktree(&repo, &wip, "wip").unwrap();
+        commit_file(&wip, "w.txt", "w");
+        // 새 커밋은 없지만 추적 안 된 파일 → 불가.
+        let dirty = dir.path().join("app-dirty");
+        add_worktree(&repo, &dirty, "dirty").unwrap();
+        std::fs::write(dirty.join("scratch.txt"), "s").unwrap();
+        // 끝나지 않은 세션 → 불가.
+        let live = dir.path().join("app-live");
+        add_worktree(&repo, &live, "live").unwrap();
+        // detached → 불가.
+        let detached = dir.path().join("app-detached");
+        run(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "--detach",
+                detached.to_str().unwrap(),
+            ],
+        );
+        // 폴더가 사라짐 → 판단할 수 없어 불가.
+        let gone = dir.path().join("app-gone");
+        add_worktree(&repo, &gone, "gone").unwrap();
+        std::fs::remove_dir_all(&gone).unwrap();
+
+        let live_key = key(&live);
+        let got: Vec<String> = cleanable_worktrees(&repo, |p| key(p) == live_key)
+            .unwrap()
+            .iter()
+            .map(|p| key(p))
+            .collect();
+        let mut want = vec![key(&empty), key(&merged)];
+        want.sort();
+        let mut got = got;
+        got.sort();
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn cleanable_of_non_repo_is_git_error() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(cleanable_worktrees(dir.path(), |_| false).is_err());
     }
 
     #[test]

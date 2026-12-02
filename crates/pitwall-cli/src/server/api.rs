@@ -22,8 +22,7 @@ use pitwall_core::paths;
 use pitwall_core::permission::Decision;
 use pitwall_core::project::AddProjectError;
 use pitwall_core::session::registry::{BoardError, DismissError, RespondError, StopError};
-use pitwall_core::usage;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -308,14 +307,46 @@ pub async fn remove_worktree(
     let Some(project) = st.board.project(&id) else {
         return project_not_found();
     };
-    let live = st
-        .board
-        .sessions(None)
+    let live = live_workspaces(&st)
         .iter()
-        .any(|s| !s.status.is_terminal() && paths::is_within(&s.workspace, &body.path));
+        .any(|w| paths::is_within(w, &body.path));
     match blocking(move || git::remove_worktree(&project.path, &body.path, live)).await {
         Some(Ok(removed)) => Json(removed).into_response(),
         Some(Err(e)) => worktree_error(e),
+        None => internal(),
+    }
+}
+
+/// 끝나지 않은 세션의 작업 폴더. 정리와 정리 가능 판단이 같은 기준을 쓴다.
+fn live_workspaces(st: &AppState) -> Vec<PathBuf> {
+    st.board
+        .sessions(None)
+        .into_iter()
+        .filter(|s| !s.status.is_terminal())
+        .map(|s| s.workspace)
+        .collect()
+}
+
+#[derive(Serialize)]
+struct Cleanable {
+    paths: Vec<PathBuf>,
+}
+
+/// 지워도 잃을 게 없는 worktree 경로 (DESIGN.md M6.1 "정리 가능 표시"). 읽기만 한다.
+pub async fn cleanable_worktrees(State(st): State<AppState>, Path(id): Path<String>) -> Response {
+    let Some(project) = st.board.project(&id) else {
+        return project_not_found();
+    };
+    let live = live_workspaces(&st);
+    let found = blocking(move || {
+        git::cleanable_worktrees(&project.path, |wt| {
+            live.iter().any(|w| paths::is_within(w, wt))
+        })
+    })
+    .await;
+    match found {
+        Some(Ok(paths)) => Json(Cleanable { paths }).into_response(),
+        Some(Err(e)) => error(StatusCode::UNPROCESSABLE_ENTITY, e),
         None => internal(),
     }
 }
@@ -387,24 +418,6 @@ pub async fn get_file_content(
     match result {
         Some(Ok(file)) => Json(file).into_response(),
         Some(Err(e)) => files_error(e),
-        None => internal(),
-    }
-}
-
-/// 프로젝트(루트 + 모든 worktree)의 토큰 사용량과 비용 (DESIGN.md 3.3).
-/// 트랜스크립트가 없거나 못 읽으면 오류가 아니라 빈 결과다. 없는 프로젝트만 404.
-pub async fn get_usage(State(st): State<AppState>, Path(id): Path<String>) -> Response {
-    let Some(project) = st.board.project(&id) else {
-        return project_not_found();
-    };
-    let home = st.claude_projects_dir.clone();
-    let usage = blocking(move || match home {
-        Some(home) => usage::project_usage(&home, &project.path),
-        None => usage::ProjectUsage::default(),
-    })
-    .await;
-    match usage {
-        Some(usage) => Json(usage).into_response(),
         None => internal(),
     }
 }

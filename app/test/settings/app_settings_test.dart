@@ -260,4 +260,32 @@ void main() {
       expect(json['notifications'], {'needs_input': false, 'done': false, 'needs_permission': true});
     });
   });
+
+  group('분할 배치 (`split_layouts`, DESIGN.md 8.1 "분할 화면")', () {
+    test('저장하고 다시 읽는다. 다른 필드는 그대로', () async {
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync('{"theme": "dark"}');
+      final store = SettingsStore(file);
+      final layouts = {
+        'p1': {
+          'tree': {'pane': 0},
+          'panes': [
+            {'tabs': ['a', 'b'], 'active': 'b'},
+          ],
+          'active_pane': 0,
+        },
+      };
+      await store.saveSplitLayouts(layouts);
+      expect(SettingsStore(file).loadSplitLayouts(), layouts);
+      expect((jsonDecode(file.readAsStringSync()) as Map)['theme'], 'dark');
+    });
+
+    test('없거나 깨졌거나 객체가 아니면 빈 값', () {
+      expect(SettingsStore(file).loadSplitLayouts(), isEmpty);
+      expect(SettingsStore(null).loadSplitLayouts(), isEmpty);
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync('{"split_layouts": [1]}');
+      expect(SettingsStore(file).loadSplitLayouts(), isEmpty);
+    });
+  });
 }

@@ -7,7 +7,6 @@
 |---|---|---|
 | [Claude Code](https://docs.anthropic.com/en/docs/claude-code) | latest | `claude` must be on `PATH` |
 | [Rust](https://rustup.rs) | stable | edition 2024 |
-| [Node.js](https://nodejs.org) | 24+ | builds the web UI embedded in the server |
 | [Flutter](https://docs.flutter.dev/get-started/install/windows/desktop) | 3.50+ (stable) | Windows desktop target |
 | Visual Studio 2022 | — | workload **Desktop development with C++** (needed by Flutter Windows builds) |
 
@@ -20,9 +19,6 @@ In PowerShell:
 ```powershell
 git clone https://github.com/lima1016/pitwall.git
 cd pitwall
-
-# web UI (embedded into the server binary)
-cd web; npm ci; npm run build; cd ..
 
 # server / CLI  ->  target\release\pitwall.exe
 cargo build --release -p pitwall-cli
@@ -54,8 +50,6 @@ This adds pitwall hooks to `~/.claude/settings.json`. It backs up the file, show
 
 Start `pitwall_app.exe` from that folder (pin it to the taskbar if you like). Sessions you start from the app, and any `claude` you run in your own terminals after step 4, show up on the board.
 
-Prefer the browser? Run `pitwall.exe` alone — it serves the same board on `http://127.0.0.1` and opens your browser.
-
 ## Uninstall
 
 Installed with the one-line installer: **Settings → Apps → pitwall → Uninstall**. For a folder you built yourself:
@@ -76,7 +70,7 @@ Local data lives in `~/.pitwall` (server) and `%APPDATA%\pitwall` (app settings,
 ## How it works
 
 ```
-Claude Code sessions ──(official hooks)──▶ pitwall server (127.0.0.1) ──▶ desktop app / web UI
+Claude Code sessions ──(official hooks)──▶ pitwall server (127.0.0.1) ──▶ desktop app
                     ◀──(PTY, for sessions pitwall launched)──┘
 ```
 
@@ -89,4 +83,3 @@ See [DESIGN.md](DESIGN.md) for the full design (Korean).
 
 - **Server & CLI:** Rust (tokio, axum, portable-pty)
 - **Desktop app:** Flutter (Windows)
-- **Web UI:** TypeScript, React, Vite, xterm.js

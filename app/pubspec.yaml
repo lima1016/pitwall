@@ -2,7 +2,7 @@ name: pitwall_app
 description: "pitwall 데스크톱 앱 (Windows). pitwall 서버 REST/WebSocket API의 클라이언트."
 publish_to: 'none'
 
-version: 0.3.2+7
+version: 0.4.0+8
 
 environment:
   sdk: ^3.14.0
@@ -26,6 +26,9 @@ flutter:
   uses-material-design: true
   assets:
     - assets/pets/default.svg
+    - assets/pets/default-working.svg
+    - assets/pets/default-waiting.svg
+    - assets/pets/default-done.svg
   # 글꼴 (SIL OFL, 라이선스는 같은 폴더의 *-OFL.txt). DESIGN.md 8.1 "M6.0 UI 개편".
   fonts:
     - family: Pretendard
@@ -36,8 +39,6 @@ flutter:
           weight: 500
         - asset: assets/fonts/Pretendard-SemiBold.otf
           weight: 600
-        - asset: assets/fonts/Pretendard-Bold.otf
-          weight: 700
     - family: JetBrains Mono
       fonts:
         - asset: assets/fonts/JetBrainsMono-Regular.ttf

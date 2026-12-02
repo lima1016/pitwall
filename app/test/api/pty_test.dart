@@ -11,14 +11,28 @@ class FakeView implements PtyView {
   final writes = <String>[];
   int resets = 0;
 
+  /// 쓰기와 다시 그리기 크기 변경을 차례대로 (`w:글자`, `size:열x행`, `done`).
+  final log = <String>[];
+
   @override
-  void write(Uint8List data) => writes.add(utf8.decode(data, allowMalformed: true));
+  void write(Uint8List data) {
+    final s = utf8.decode(data, allowMalformed: true);
+    writes.add(s);
+    log.add('w:$s');
+  }
 
   @override
   void reset() {
     resets++;
     writes.clear();
+    log.clear();
   }
+
+  @override
+  void replaySize(int cols, int rows) => log.add('size:${cols}x$rows');
+
+  @override
+  void replayDone() => log.add('done');
 
   int focuses = 0;
 
@@ -101,6 +115,101 @@ void main() {
     expect(v2.text, 'hello world');
   });
 
+  group('크기 기록 (DESIGN.md 4.5): 다시 그릴 때 그때 크기로 그린다', () {
+    const sizes = [SizeMark(offset: 0, cols: 120, rows: 30), SizeMark(offset: 4, cols: 120, rows: 41)];
+
+    test('sizes가 붙은 출력(링버퍼)은 구간마다 그 크기로 그리고 끝을 알린다', () {
+      final hub = PtyHub();
+      hub.connected(Wire().send);
+      final v = FakeView();
+      hub.subscribe('t1', v);
+      hub.handleOutput('t1', b64('aaaabb'), sizes: sizes);
+      expect(v.log, ['size:120x30', 'w:aaaa', 'size:120x41', 'w:bb', 'done']);
+    });
+
+    test('실시간 출력은 크기를 바꾸지 않고 쓰기만 한다', () {
+      final hub = PtyHub();
+      hub.connected(Wire().send);
+      final v = FakeView();
+      hub.subscribe('t1', v);
+      hub.handleOutput('t1', b64('live'));
+      expect(v.log, ['w:live']);
+    });
+
+    test('화면을 다시 열면 링버퍼 크기와 그 뒤 자기가 보낸 resize 지점을 따라 다시 그린다', () {
+      final hub = PtyHub();
+      final wire = Wire();
+      hub.connected(wire.send);
+      final v1 = FakeView();
+      final unsub = hub.subscribe('t1', v1);
+      hub.handleOutput('t1', b64('aaaabb'), sizes: sizes);
+      hub.handleOutput('t1', b64('cc'));
+      hub.resize('t1', 100, 50);
+      hub.handleOutput('t1', b64('dd'));
+      expect(v1.log.last, 'w:dd', reason: '보고 있는 화면에는 자기 resize를 다시 적용하지 않는다');
+      expect(v1.log.where((e) => e == 'size:100x50'), isEmpty);
+      unsub();
+
+      final v2 = FakeView();
+      hub.subscribe('t1', v2);
+      expect(v2.log, ['size:120x30', 'w:aaaa', 'size:120x41', 'w:bbcc', 'size:100x50', 'w:dd', 'done']);
+      expect(wire.ofType('pty.resize').length, 1, reason: '다시 그리기는 서버에 크기를 보내지 않는다');
+    });
+
+    test('보관 출력이 넘쳐 앞이 잘려도 맨 앞 시점의 크기로 시작한다', () {
+      final hub = PtyHub(maxBuffer: 4);
+      hub.connected(Wire().send);
+      final unsub = hub.subscribe('t1', FakeView());
+      hub.handleOutput('t1', b64('aaaabb'), sizes: sizes);
+      hub.resize('t1', 90, 20);
+      hub.handleOutput('t1', b64('cccc'));
+      unsub();
+      final v = FakeView();
+      hub.subscribe('t1', v);
+      expect(v.log, ['size:90x20', 'w:cccc', 'done']);
+    });
+
+    test('크기 표시가 없는 서버(예전 버전)면 예전처럼 쓰기만 한다', () {
+      final hub = PtyHub();
+      hub.connected(Wire().send);
+      final v1 = FakeView();
+      final unsub = hub.subscribe('t1', v1);
+      hub.handleOutput('t1', b64('old'));
+      unsub();
+      final v2 = FakeView();
+      hub.subscribe('t1', v2);
+      expect(v2.log, ['w:old']);
+    });
+
+    test('모르는 id로 온 링버퍼도 크기 표시를 잃지 않는다', () {
+      final hub = PtyHub();
+      hub.connected(Wire().send);
+      final v = FakeView();
+      hub.subscribe('t1', v);
+      hub.handleOutput('s1', b64('aaaabb'), sizes: sizes);
+      hub.noteSession(owned('s1', 't1'));
+      expect(v.log, ['size:120x30', 'w:aaaa', 'size:120x41', 'w:bb', 'done']);
+    });
+
+    test('pty.output의 sizes를 읽는다. 이상한 값은 건너뛴다', () {
+      final e = BoardEvent.parse(
+        jsonEncode({
+          'type': 'pty.output',
+          'session_id': 's1',
+          'data': b64('x'),
+          'sizes': [
+            {'offset': 0, 'cols': 80, 'rows': 24},
+            {'offset': 'x'},
+            {'offset': 1, 'cols': 0, 'rows': 5},
+          ],
+        }),
+      );
+      expect((e! as PtyOutputEvent).sizes, [const SizeMark(offset: 0, cols: 80, rows: 24)]);
+      final live = BoardEvent.parse(jsonEncode({'type': 'pty.output', 'session_id': 's1', 'data': b64('x')}));
+      expect((live! as PtyOutputEvent).sizes, isEmpty);
+    });
+  });
+
   test('깨진 base64는 무시한다', () {
     final hub = PtyHub();
     hub.connected(Wire().send);
@@ -161,6 +270,30 @@ void main() {
     }
     hub.noteSession(owned('claude-1', 'tag-1'));
     expect(v.text, 'ab');
+  });
+
+  test('잡아 두는 출력은 maxPendingBytes 바이트까지 (개수 상한 안이어도)', () {
+    final hub = PtyHub(maxPendingBytes: 5);
+    hub.connected(Wire().send);
+    final v = FakeView();
+    hub.subscribe('tag-1', v);
+    for (final s in ['abc', 'de', 'fgh']) {
+      hub.handleOutput('claude-1', b64(s));
+    }
+    hub.noteSession(owned('claude-1', 'tag-1'));
+    expect(v.text, 'abcde');
+  });
+
+  test('흘려보내거나 잊은 출력은 바이트 상한에서 빠진다', () {
+    final hub = PtyHub(maxPendingBytes: 4);
+    hub.connected(Wire().send);
+    final v = FakeView();
+    hub.subscribe('tag-1', v);
+    hub.handleOutput('claude-1', b64('abcd'));
+    hub.forgetSession('claude-1');
+    hub.handleOutput('claude-2', b64('wxyz'));
+    hub.noteSession(owned('claude-2', 'tag-1'));
+    expect(v.text, 'wxyz');
   });
 
   test('보관 출력은 maxBuffer 바이트를 넘으면 오래된 조각부터 버린다 (마지막 조각은 남는다)', () {

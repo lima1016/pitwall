@@ -17,8 +17,6 @@ use crate::term_modes::ModeTracker;
 
 /// spawn한 프로세스에 심는 환경 변수. `pitwall hook`이 읽어서 서버로 보낸다.
 pub const SESSION_TAG_ENV: &str = "PITWALL_SESSION_TAG";
-/// Claude Code를 fullscreen 렌더러로 띄우는 환경 변수 (DESIGN.md 4.5).
-pub const FULLSCREEN_ENV: &str = "CLAUDE_CODE_NO_FLICKER";
 /// 세션마다 보관하는 최근 출력 크기.
 pub const RING_CAPACITY: usize = 256 * 1024;
 /// 끝난 PTY(마지막 화면용 링버퍼)를 몇 개까지 남길지 (DESIGN.md M6.7). 오래된 것부터 지운다.
@@ -29,13 +27,39 @@ const READ_CHUNK: usize = 8 * 1024;
 /// 쓰기 스레드로 넘어가기 전에 쌓아 두는 입력 조각 수. 넘치면 [`PtyError::InputBusy`].
 const INPUT_QUEUE: usize = 256;
 
-/// 자식에게 넣을 [`FULLSCREEN_ENV`] 값. 사용자가 이미 정했으면(끄기 포함) 물려받은 값을 따른다.
-fn fullscreen_env(already_set: bool) -> Option<&'static str> {
-    (!already_set).then_some("1")
+/// Claude Code가 자기가 띄우는 자식 프로세스(Bash 도구, hook 등)에 넣는 세션 표시 (공식 문서
+/// code.claude.com/docs/en/env-vars). pitwall 서버나 앱이 Claude Code 세션 안에서 켜졌으면 이 값이
+/// 남아 있고, 그대로 넘기면 띄운 claude가 자기를 중첩 세션으로 보고 대화 기록을 저장하지 않는다
+/// (docs/en/errors "Transcript saving is off — inherited CLAUDE_CODE_CHILD_SESSION marker").
+/// 사용자가 정하는 변수는 넣지 않는다 (DESIGN.md 4.5).
+const PARENT_SESSION_ENV: [&str; 7] = [
+    "CLAUDECODE",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_PID",
+    "CLAUDE_EFFORT",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+];
+
+/// 부모 Claude Code 세션 표시를 뺀다. pitwall이 띄우는 claude는 늘 독립 세션이다.
+fn scrub_parent_session(cmd: &mut CommandBuilder) {
+    for name in PARENT_SESSION_ENV {
+        cmd.env_remove(name);
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// 다시 그릴 출력 안에서 터미널 크기가 바뀐 곳 (DESIGN.md 4.5 "크기 기록").
+/// `offset` 바이트부터는 `cols`×`rows` 터미널에 그린 출력이다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct SizeMark {
+    pub offset: usize,
+    pub cols: u16,
+    pub rows: u16,
 }
 
 /// 최근 `cap` 바이트만 남기는 버퍼.
@@ -45,6 +69,10 @@ pub struct RingBuffer {
     cap: usize,
     /// 밀려난 출력으로 본 "버퍼 맨 앞 시점"의 터미널 모드 (DESIGN.md 4.5 "터미널 모드 복원").
     start_modes: ModeTracker,
+    /// 지금까지 넣은 바이트 수. 버퍼 맨 앞의 절대 위치는 `end - buf.len()`.
+    end: u64,
+    /// 크기가 바뀐 절대 위치와 크기. 버퍼 맨 앞보다 앞선 것은 맨 마지막 하나만 남긴다.
+    sizes: VecDeque<(u64, u16, u16)>,
 }
 
 impl RingBuffer {
@@ -53,10 +81,46 @@ impl RingBuffer {
             buf: VecDeque::with_capacity(cap.min(64 * 1024)),
             cap,
             start_modes: ModeTracker::default(),
+            end: 0,
+            sizes: VecDeque::new(),
+        }
+    }
+
+    /// 여기부터의 출력은 `cols`×`rows`로 그린 것이다. 마지막 크기와 같으면 남기지 않는다.
+    pub fn mark_size(&mut self, cols: u16, rows: u16) {
+        if self
+            .sizes
+            .back()
+            .is_some_and(|&(_, c, r)| (c, r) == (cols, rows))
+        {
+            return;
+        }
+        // 같은 위치에서 또 바뀌었으면 앞의 것은 그린 출력이 없다.
+        if self.sizes.back().is_some_and(|&(at, _, _)| at == self.end) {
+            self.sizes.pop_back();
+        }
+        self.sizes.push_back((self.end, cols, rows));
+    }
+
+    fn start(&self) -> u64 {
+        self.end - self.buf.len() as u64
+    }
+
+    /// 버퍼 맨 앞보다 앞선 크기는 맨 마지막 하나만 남긴다 (그게 맨 앞 시점의 크기다).
+    fn prune_sizes(&mut self) {
+        let start = self.start();
+        while self.sizes.len() > 1 && self.sizes[1].0 <= start {
+            self.sizes.pop_front();
         }
     }
 
     pub fn push(&mut self, data: &[u8]) {
+        self.end += data.len() as u64;
+        self.push_bytes(data);
+        self.prune_sizes();
+    }
+
+    fn push_bytes(&mut self, data: &[u8]) {
         let (dropped_new, data) = data.split_at(data.len().saturating_sub(self.cap));
         let overflow = (self.buf.len() + data.len()).saturating_sub(self.cap);
         if overflow > 0 {
@@ -78,9 +142,30 @@ impl RingBuffer {
     /// 다시 붙는 터미널에 보낼 내용: 버퍼 맨 앞 시점의 모드를 되살리는 시퀀스 + [`snapshot`](Self::snapshot).
     /// 대체 화면·마우스 보고를 켠 시퀀스가 밀려나도 다시 붙은 터미널이 같은 모드로 그린다.
     pub fn replay(&self) -> Vec<u8> {
+        self.replay_with_sizes().0
+    }
+
+    /// [`replay`](Self::replay)와 그 안에서 크기가 바뀐 곳. 첫 표시는 맨 앞(0) 시점의 크기다.
+    /// 다시 붙는 터미널이 지난 출력을 그때 크기로 그리게 한다. 지금 크기로만 그리면 크기가 바뀔 때마다
+    /// 다시 그린 화면이 스크롤백에 겹쳐 쌓인다 (DESIGN.md 4.5 "크기 기록").
+    pub fn replay_with_sizes(&self) -> (Vec<u8>, Vec<SizeMark>) {
         let mut out = self.start_modes.restore_sequence();
+        let prefix = out.len();
         out.extend(self.buf.iter().copied());
-        out
+        let start = self.start();
+        let sizes = self
+            .sizes
+            .iter()
+            .map(|&(at, cols, rows)| {
+                let offset = if at <= start {
+                    0
+                } else {
+                    prefix + (at - start) as usize
+                };
+                SizeMark { offset, cols, rows }
+            })
+            .collect();
+        (out, sizes)
     }
 
     pub fn len(&self) -> usize {
@@ -123,6 +208,8 @@ pub type ExitCallback = Box<dyn FnOnce(bool) + Send>;
 /// attach 결과: 지금까지의 출력과, 그 뒤 출력을 받을 구독. 둘 사이에 빠지거나 겹치는 바이트가 없다.
 pub struct Attachment {
     pub backlog: Vec<u8>,
+    /// `backlog` 안에서 터미널 크기가 바뀐 곳 (DESIGN.md 4.5 "크기 기록").
+    pub sizes: Vec<SizeMark>,
     pub live: broadcast::Receiver<Arc<[u8]>>,
 }
 
@@ -208,7 +295,8 @@ impl PtyManager {
         }
     }
 
-    /// 프로세스를 띄운다. `SESSION_TAG_ENV=<tag>`와 fullscreen 변수([`fullscreen_env`])를 넣는다.
+    /// 프로세스를 띄운다. `SESSION_TAG_ENV=<tag>`를 넣고 부모 Claude 세션 표시([`PARENT_SESSION_ENV`])는 뺀다.
+    /// 그 밖의 환경은 서버 것을 물려준다.
     pub fn spawn(&self, tag: Uuid, spec: SpawnSpec, on_exit: ExitCallback) -> Result<(), PtyError> {
         let spawn_err = |e: &dyn std::fmt::Display| PtyError::Spawn(e.to_string());
         let pair = native_pty_system()
@@ -223,11 +311,9 @@ impl PtyManager {
         let mut cmd = CommandBuilder::new(spec.program.as_os_str());
         cmd.args(&spec.args);
         cmd.cwd(spec.cwd.as_os_str());
+        scrub_parent_session(&mut cmd);
         cmd.env(SESSION_TAG_ENV, tag.to_string());
-        if let Some(value) = fullscreen_env(std::env::var_os(FULLSCREEN_ENV).is_some()) {
-            cmd.env(FULLSCREEN_ENV, value);
-        }
-        // 브라우저 쪽은 xterm.js다.
+        // 클라이언트(앱) 터미널은 xterm2다.
         cmd.env("TERM", "xterm-256color");
 
         let mut child = pair.slave.spawn_command(cmd).map_err(|e| spawn_err(&e))?;
@@ -247,11 +333,10 @@ impl PtyManager {
             }
         };
         let (tx, _) = broadcast::channel(LIVE_CAPACITY);
+        let mut ring = RingBuffer::new(RING_CAPACITY);
+        ring.mark_size(spec.cols, spec.rows);
         let pty = Arc::new(Pty {
-            output: Mutex::new(Output {
-                ring: RingBuffer::new(RING_CAPACITY),
-                tx,
-            }),
+            output: Mutex::new(Output { ring, tx }),
             master: Mutex::new(Some(pair.master)),
             input: Mutex::new(Some(start_writer(writer))),
             killer: Mutex::new(child.clone_killer()),
@@ -282,12 +367,15 @@ impl PtyManager {
             .ok_or(PtyError::NotFound)
     }
 
-    pub fn contains(&self, tag: Uuid) -> bool {
+    /// 테스트용: 그 tag의 PTY를 보관 중인지.
+    #[cfg(test)]
+    pub(crate) fn contains(&self, tag: Uuid) -> bool {
         lock(&self.shared.ptys).contains_key(&tag)
     }
 
-    /// 보관 중인 PTY 수 (살아 있는 것 + 끝난 것).
-    pub fn terminal_count(&self) -> usize {
+    /// 테스트용: 보관 중인 PTY 수 (살아 있는 것 + 끝난 것).
+    #[cfg(test)]
+    pub(crate) fn terminal_count(&self) -> usize {
         lock(&self.shared.ptys).len()
     }
 
@@ -327,8 +415,10 @@ impl PtyManager {
     pub fn attach(&self, tag: Uuid) -> Result<Attachment, PtyError> {
         let pty = self.get(tag)?;
         let out = lock(&pty.output);
+        let (backlog, sizes) = out.ring.replay_with_sizes();
         Ok(Attachment {
-            backlog: out.ring.replay(),
+            backlog,
+            sizes,
             live: out.tx.subscribe(),
         })
     }
@@ -345,19 +435,25 @@ impl PtyManager {
     }
 
     /// 터미널 크기를 바꾼다. 쓰기와 잠금을 나눠 막힌 입력을 기다리지 않는다.
+    /// 바꾼 크기는 링버퍼에 표시해 다시 붙는 터미널이 그 뒤 출력을 이 크기로 그리게 한다 (DESIGN.md 4.5 "크기 기록").
     pub fn resize(&self, tag: Uuid, cols: u16, rows: u16) -> Result<(), PtyError> {
         let pty = self.get(tag)?;
-        let master = lock(&pty.master);
-        master
-            .as_ref()
-            .ok_or(PtyError::Exited)?
-            .resize(PtySize {
-                rows,
-                cols,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .map_err(|e| PtyError::Io(e.to_string()))
+        {
+            let master = lock(&pty.master);
+            master
+                .as_ref()
+                .ok_or(PtyError::Exited)?
+                .resize(PtySize {
+                    rows,
+                    cols,
+                    pixel_width: 0,
+                    pixel_height: 0,
+                })
+                .map_err(|e| PtyError::Io(e.to_string()))?;
+        }
+        // master 잠금을 놓은 뒤 출력 잠금을 잡는다 (두 잠금을 겹쳐 잡지 않는다).
+        lock(&pty.output).ring.mark_size(cols, rows);
+        Ok(())
     }
 
     /// 띄운 프로세스 id.
@@ -398,7 +494,7 @@ fn pump_output(mut reader: Box<dyn Read + Send>, pty: &Pty) {
         if std::mem::take(&mut first)
             && let Some(rest) = strip_startup_dsr(chunk)
         {
-            // 브라우저가 붙기 전에도 프로세스가 시작되도록 서버가 답한다 (DESIGN.md 4.5).
+            // 클라이언트가 붙기 전에도 프로세스가 시작되도록 서버가 답한다 (DESIGN.md 4.5).
             if let Some(input) = lock(&pty.input).as_ref() {
                 let _ = input.try_send(CONPTY_DSR_REPLY.to_vec());
             }
@@ -465,6 +561,26 @@ mod tests {
 
     const WAIT: Duration = Duration::from_secs(15);
 
+    /// pitwall이 Claude Code 세션 안(Bash 도구 등)에서 켜졌어도 띄우는 claude는 독립 세션이다 (DESIGN.md 4.5).
+    /// 부모 세션 표시는 빼고, 사용자가 정하는 변수는 그대로 둔다.
+    #[test]
+    fn parent_claude_session_markers_are_removed() {
+        let mut cmd = CommandBuilder::new("claude");
+        for name in PARENT_SESSION_ENV {
+            cmd.env(name, "1");
+        }
+        cmd.env("CLAUDE_CODE_GIT_BASH_PATH", r"C:\Git\bin\bash.exe");
+        cmd.env("CLAUDE_CODE_PLUGIN_DIRS", r"C:\plugins");
+        scrub_parent_session(&mut cmd);
+        for name in PARENT_SESSION_ENV {
+            assert_eq!(cmd.get_env(name), None, "{name}");
+        }
+        assert!(cmd.get_env("CLAUDE_CODE_GIT_BASH_PATH").is_some());
+        assert!(cmd.get_env("CLAUDE_CODE_PLUGIN_DIRS").is_some());
+        assert!(PARENT_SESSION_ENV.contains(&"CLAUDE_CODE_CHILD_SESSION"));
+        assert!(PARENT_SESSION_ENV.contains(&"CLAUDECODE"));
+    }
+
     #[test]
     fn ring_keeps_only_latest_bytes() {
         let mut r = RingBuffer::new(5);
@@ -481,7 +597,7 @@ mod tests {
 
     #[test]
     fn replay_restores_modes_pushed_out_of_the_ring() {
-        // fullscreen 시작 시퀀스가 길어진 출력에 밀려나도 다시 붙으면 대체 화면·마우스 보고가 켜진다.
+        // 대체 화면 시작 시퀀스(사용자가 켠 fullscreen 등)가 길어진 출력에 밀려나도 다시 붙으면 대체 화면·마우스 보고가 켜진다.
         let mut r = RingBuffer::new(8);
         r.push(b"\x1b[?1049h\x1b[?1006h");
         r.push(b"\x1b[?10");
@@ -503,6 +619,72 @@ mod tests {
             [&b"\x1b[?1049h"[..], snapshot.as_slice()].concat()
         );
         assert!(r.snapshot().ends_with(b"\x1b[?1049l"));
+    }
+
+    /// 크기 표시 (DESIGN.md 4.5 "크기 기록"): 다시 그릴 때 그 크기로 그리도록 바이트 위치와 함께 준다.
+    #[test]
+    fn sizes_are_marked_at_byte_positions() {
+        let mut r = RingBuffer::new(64);
+        r.mark_size(120, 30);
+        r.push(b"aaaa");
+        r.mark_size(120, 41);
+        r.mark_size(120, 41); // 같은 크기는 한 번만
+        r.push(b"bb");
+        r.mark_size(100, 50);
+        let (bytes, sizes) = r.replay_with_sizes();
+        assert_eq!(bytes, b"aaaabb");
+        assert_eq!(
+            sizes,
+            vec![
+                SizeMark {
+                    offset: 0,
+                    cols: 120,
+                    rows: 30
+                },
+                SizeMark {
+                    offset: 4,
+                    cols: 120,
+                    rows: 41
+                },
+                SizeMark {
+                    offset: 6,
+                    cols: 100,
+                    rows: 50
+                },
+            ]
+        );
+    }
+
+    /// 밀려난 구간의 크기는 버리되, 버퍼 맨 앞 시점의 크기는 0 위치로 남긴다. 모드 복원 시퀀스만큼 민다.
+    #[test]
+    fn sizes_follow_the_ring_start_and_mode_prefix() {
+        let mut r = RingBuffer::new(8);
+        r.mark_size(80, 24);
+        r.push(b"\x1b[?1049h");
+        r.mark_size(80, 40);
+        r.push(b"0123");
+        r.mark_size(80, 60);
+        r.push(b"4567");
+        let (bytes, sizes) = r.replay_with_sizes();
+        let prefix = b"\x1b[?1049h".len();
+        assert_eq!(&bytes[..prefix], b"\x1b[?1049h");
+        assert_eq!(&bytes[prefix..], b"01234567");
+        assert_eq!(
+            sizes,
+            vec![
+                SizeMark {
+                    offset: 0,
+                    cols: 80,
+                    rows: 40
+                },
+                SizeMark {
+                    offset: prefix + 4,
+                    cols: 80,
+                    rows: 60
+                },
+            ]
+        );
+        assert_eq!(r.replay(), bytes, "replay는 같은 바이트");
     }
 
     #[test]
@@ -582,30 +764,57 @@ mod tests {
         }
     }
 
+    /// Claude Code는 기본 렌더러로 띄운다 (2026-12-02 결정 기록). pitwall은 fullscreen 변수를 넣지 않는다.
     #[test]
-    fn fullscreen_is_on_unless_the_user_already_chose() {
-        assert_eq!(fullscreen_env(false), Some("1"));
-        assert_eq!(fullscreen_env(true), None);
-    }
-
-    #[test]
-    fn fullscreen_env_reaches_the_terminal() {
-        // 테스트를 돌리는 환경에 이미 값이 있으면 물려받은 값을 따르므로 확인할 게 없다.
-        if std::env::var_os(FULLSCREEN_ENV).is_some() {
+    fn fullscreen_env_is_not_injected() {
+        // 테스트를 돌리는 환경에 이미 값이 있으면 그대로 물려받으므로 확인할 게 없다.
+        if std::env::var_os("CLAUDE_CODE_NO_FLICKER").is_some() {
             return;
         }
         let dir = tempfile::tempdir().unwrap();
         let m = PtyManager::default();
-        let script = if cfg!(windows) {
-            "echo fullscreen=%CLAUDE_CODE_NO_FLICKER%."
+        // cmd는 없는 변수를 `%NAME%` 그대로 출력한다.
+        let (script, unset) = if cfg!(windows) {
+            (
+                "echo fullscreen=%CLAUDE_CODE_NO_FLICKER%.",
+                "fullscreen=%CLAUDE_CODE_NO_FLICKER%.",
+            )
         } else {
-            "printf 'fullscreen=%s.\\n' \"$CLAUDE_CODE_NO_FLICKER\""
+            (
+                "printf 'fullscreen=%s.\\n' \"$CLAUDE_CODE_NO_FLICKER\"",
+                "fullscreen=.",
+            )
         };
         let (program, args) = shell(script);
         let (tag, exited) = spawn(&m, spec(program, args, dir.path()));
         let mut att = m.attach(tag).unwrap();
-        let text = wait_for_output(&mut att, "fullscreen=1.");
-        assert!(text.contains("fullscreen=1."), "{text:?}");
+        let text = wait_for_output(&mut att, unset);
+        assert!(text.contains(unset), "{text:?}");
+        assert!(exited.recv_timeout(WAIT).unwrap());
+    }
+
+    /// 띄운 프로세스에는 부모 세션 표시가 없다. Claude Code 안에서 테스트를 돌리면 부모 환경에 실제로 있다.
+    #[test]
+    fn spawned_process_has_no_parent_session_marker() {
+        let dir = tempfile::tempdir().unwrap();
+        let m = PtyManager::default();
+        // cmd는 없는 변수를 `%NAME%` 그대로 출력한다.
+        let (script, unset) = if cfg!(windows) {
+            (
+                "echo child=%CLAUDE_CODE_CHILD_SESSION%.",
+                "child=%CLAUDE_CODE_CHILD_SESSION%.",
+            )
+        } else {
+            (
+                "printf 'child=%s.\\n' \"$CLAUDE_CODE_CHILD_SESSION\"",
+                "child=.",
+            )
+        };
+        let (program, args) = shell(script);
+        let (tag, exited) = spawn(&m, spec(program, args, dir.path()));
+        let mut att = m.attach(tag).unwrap();
+        let text = wait_for_output(&mut att, unset);
+        assert!(text.contains(unset), "{text:?}");
         assert!(exited.recv_timeout(WAIT).unwrap());
     }
 
@@ -668,6 +877,30 @@ mod tests {
 
         m.kill(tag).unwrap();
         assert!(!exited.recv_timeout(WAIT).unwrap(), "죽인 프로세스는 실패");
+    }
+
+    /// attach는 띄울 때 크기와 resize한 크기를 바이트 위치와 함께 준다.
+    #[test]
+    fn attach_reports_spawn_and_resize_sizes() {
+        let dir = tempfile::tempdir().unwrap();
+        let m = PtyManager::default();
+        let (tag, exited) = spawn(&m, spec(interactive_shell(), vec![], dir.path()));
+        let first = m.attach(tag).unwrap();
+        assert_eq!(
+            first.sizes.first(),
+            Some(&SizeMark {
+                offset: 0,
+                cols: 100,
+                rows: 30
+            })
+        );
+        m.resize(tag, 120, 40).unwrap();
+        let again = m.attach(tag).unwrap();
+        let last = again.sizes.last().unwrap();
+        assert_eq!((last.cols, last.rows), (120, 40));
+        assert!(last.offset <= again.backlog.len());
+        m.kill(tag).unwrap();
+        let _ = exited.recv_timeout(WAIT);
     }
 
     /// 쓰기가 끝나지 않는 writer. `release`가 닫힐 때까지 막힌다.

@@ -43,25 +43,29 @@ void main() {
     expect(find.byTooltip(ko.contextTip(90)), findsWidgets);
   });
 
-  testWidgets('카드·사이드바 줄에 보이고, 크게 보기 탭에도 보인다', (tester) async {
+  testWidgets('카드와 크게 보기 탭에 보인다. 사이드바 줄에는 없다(2026-12-02)', (tester) async {
     final s = session('a1', tag: 't-a1', context: 55);
     final c = await pumpApp(tester, sessions: [s]);
     expect(chip('t-a1'), findsOneWidget, reason: '보드 카드');
-    // 사이드바 프로젝트를 펼치면 세션 줄에도.
     await tester.tap(find.byKey(const ValueKey('tree-chevron-p1')));
     await tester.pumpAndSettle();
-    expect(find.descendant(of: find.byKey(const ValueKey('tree-session-t-a1')), matching: chip('t-a1')), findsOneWidget);
-    expect(chip('t-a1'), findsNWidgets(2), reason: '카드 + 사이드바');
+    expect(find.byKey(const ValueKey('tree-session-t-a1')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('tree-session-t-a1')), matching: chip('t-a1')), findsNothing);
+    expect(chip('t-a1'), findsOneWidget, reason: '카드만');
     c.openSession(s);
     await tester.pumpAndSettle();
     expect(find.descendant(of: find.byKey(const ValueKey('focus-tab-t-a1')), matching: chip('t-a1')), findsOneWidget);
   });
 
   testWidgets('오른쪽 worktree 패널 세션 줄과 크게 보기 아래 정보 줄에도 보인다', (tester) async {
-    await pumpWithGit(tester, sessions: [session('aaaa1111', tag: 'tttt1111', context: 77)]);
+    // 메인 폴더 카드는 없으므로 패널 세션 줄은 worktree에서 도는 세션으로 본다.
+    await pumpWithGit(tester, sessions: [
+      session('aaaa1111', tag: 'tttt1111', context: 77),
+      session('bbbb2222', tag: 'tttt2222', context: 55, workspace: 'C:/git/app-api'),
+    ]);
     await open(tester, 'aaaa1111');
     await settle(tester);
-    expect(find.descendant(of: find.byKey(const ValueKey('right-panel')), matching: chip('tttt1111')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('right-panel')), matching: chip('tttt2222')), findsOneWidget);
     expect(find.descendant(of: find.byKey(const ValueKey('focus-footer')), matching: chip('tttt1111')), findsOneWidget);
   });
 

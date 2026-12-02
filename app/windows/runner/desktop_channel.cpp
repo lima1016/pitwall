@@ -88,6 +88,8 @@ DesktopChannel::DesktopChannel(flutter::BinaryMessenger* messenger,
         HandleWindowCall(call, std::move(result));
       });
   maximized_ = ::IsZoomed(window_) != FALSE;
+  // 파일 끌어다 놓기 (DESIGN.md M6.6). Flutter 자식 창은 받지 않으므로 부모인 이 창으로 온다.
+  ::DragAcceptFiles(window_, TRUE);
 }
 
 void DesktopChannel::ApplyFrame() {
@@ -100,6 +102,12 @@ void DesktopChannel::ApplyFrame() {
 }
 
 DesktopChannel::~DesktopChannel() {
+  if (drop_child_ != nullptr) {
+    ::RemoveWindowSubclass(drop_child_, &DesktopChannel::ChildDropProc, 1);
+    ::DragAcceptFiles(drop_child_, FALSE);
+    drop_child_ = nullptr;
+  }
+  ::DragAcceptFiles(window_, FALSE);
   channel_->SetMethodCallHandler(nullptr);
   window_channel_->SetMethodCallHandler(nullptr);
   RemoveTrayIcon();
@@ -160,6 +168,68 @@ void DesktopChannel::NotifyMaximized() {
   args[EncodableValue("maximized")] = EncodableValue(now);
   window_channel_->InvokeMethod(
       "maximizedChanged", std::make_unique<EncodableValue>(std::move(args)));
+}
+
+void DesktopChannel::AcceptDropsOn(HWND child) {
+  if (child == nullptr || drop_child_ != nullptr) {
+    return;
+  }
+  if (!::SetWindowSubclass(child, &DesktopChannel::ChildDropProc, 1,
+                           reinterpret_cast<DWORD_PTR>(this))) {
+    return;
+  }
+  drop_child_ = child;
+  ::DragAcceptFiles(child, TRUE);
+}
+
+LRESULT CALLBACK DesktopChannel::ChildDropProc(HWND hwnd, UINT message,
+                                               WPARAM wparam, LPARAM lparam,
+                                               UINT_PTR /*id*/,
+                                               DWORD_PTR self) {
+  if (message == WM_DROPFILES) {
+    // 자식 창은 최상위 창 클라이언트 (0,0)부터 덮으므로 좌표는 그대로 Flutter 화면 물리 픽셀이다.
+    reinterpret_cast<DesktopChannel*>(self)->SendDroppedFiles(
+        reinterpret_cast<HDROP>(wparam));
+    return 0;
+  }
+  if (message == WM_NCDESTROY) {
+    ::RemoveWindowSubclass(hwnd, &DesktopChannel::ChildDropProc, 1);
+    reinterpret_cast<DesktopChannel*>(self)->drop_child_ = nullptr;
+  }
+  return ::DefSubclassProc(hwnd, message, wparam, lparam);
+}
+
+void DesktopChannel::SendDroppedFiles(HDROP drop) {
+  // 놓은 자리: 이 창 클라이언트 좌표. 캡션이 없어 Flutter 화면 물리 픽셀과 같다.
+  POINT pt{};
+  ::DragQueryPoint(drop, &pt);
+  flutter::EncodableList paths;
+  const UINT count = ::DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+  for (UINT i = 0; i < count; ++i) {
+    const UINT len = ::DragQueryFileW(drop, i, nullptr, 0);
+    if (len == 0) {
+      continue;
+    }
+    std::wstring path(static_cast<size_t>(len) + 1, L'\0');
+    if (::DragQueryFileW(drop, i, path.data(), len + 1) == 0) {
+      continue;
+    }
+    path.resize(len);
+    std::string utf8 = Utf8FromUtf16(path.c_str());
+    if (!utf8.empty()) {
+      paths.emplace_back(std::move(utf8));
+    }
+  }
+  ::DragFinish(drop);
+  if (paths.empty()) {
+    return;
+  }
+  EncodableMap args;
+  args[EncodableValue("paths")] = EncodableValue(std::move(paths));
+  args[EncodableValue("x")] = EncodableValue(static_cast<int32_t>(pt.x));
+  args[EncodableValue("y")] = EncodableValue(static_cast<int32_t>(pt.y));
+  window_channel_->InvokeMethod(
+      "filesDropped", std::make_unique<EncodableValue>(std::move(args)));
 }
 
 void DesktopChannel::HandleMethodCall(
@@ -298,6 +368,10 @@ bool DesktopChannel::HandleMessage(UINT message, WPARAM wparam,
       params->rgrc[0].top += MaximizedInset();
     }
     return true;  // FlutterWindow가 0을 돌려준다.
+  }
+  if (message == WM_DROPFILES) {
+    SendDroppedFiles(reinterpret_cast<HDROP>(wparam));
+    return true;
   }
   if (message == WM_SIZE) {
     NotifyMaximized();
