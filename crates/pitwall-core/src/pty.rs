@@ -1,4 +1,5 @@
 //! owned 세션 PTY (DESIGN.md 4.5). 출력은 해석하지 않고 바이트 그대로 넘긴다.
+//! 예외: 링버퍼에서 밀려나는 출력의 터미널 모드 시퀀스만 훑어 다시 붙을 때 되살린다 ([`crate::term_modes`]).
 //! 세션 상태는 여기서 판단하지 않는다. 상태는 hook으로만 받는다.
 
 use std::collections::{HashMap, VecDeque};
@@ -11,6 +12,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use tokio::sync::broadcast;
 use uuid::Uuid;
+
+use crate::term_modes::ModeTracker;
 
 /// spawn한 프로세스에 심는 환경 변수. `pitwall hook`이 읽어서 서버로 보낸다.
 pub const SESSION_TAG_ENV: &str = "PITWALL_SESSION_TAG";
@@ -40,6 +43,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct RingBuffer {
     buf: VecDeque<u8>,
     cap: usize,
+    /// 밀려난 출력으로 본 "버퍼 맨 앞 시점"의 터미널 모드 (DESIGN.md 4.5 "터미널 모드 복원").
+    start_modes: ModeTracker,
 }
 
 impl RingBuffer {
@@ -47,18 +52,35 @@ impl RingBuffer {
         RingBuffer {
             buf: VecDeque::with_capacity(cap.min(64 * 1024)),
             cap,
+            start_modes: ModeTracker::default(),
         }
     }
 
     pub fn push(&mut self, data: &[u8]) {
-        let data = &data[data.len().saturating_sub(self.cap)..];
+        let (dropped_new, data) = data.split_at(data.len().saturating_sub(self.cap));
         let overflow = (self.buf.len() + data.len()).saturating_sub(self.cap);
+        if overflow > 0 {
+            // 밀려나는 순서대로: 있던 바이트의 앞쪽, 그다음 이번 조각에서 바로 버려지는 앞쪽.
+            let (a, b) = self.buf.as_slices();
+            let from_a = overflow.min(a.len());
+            self.start_modes.feed(&a[..from_a]);
+            self.start_modes.feed(&b[..overflow - from_a]);
+        }
         self.buf.drain(..overflow);
+        self.start_modes.feed(dropped_new);
         self.buf.extend(data);
     }
 
     pub fn snapshot(&self) -> Vec<u8> {
         self.buf.iter().copied().collect()
+    }
+
+    /// 다시 붙는 터미널에 보낼 내용: 버퍼 맨 앞 시점의 모드를 되살리는 시퀀스 + [`snapshot`](Self::snapshot).
+    /// 대체 화면·마우스 보고를 켠 시퀀스가 밀려나도 다시 붙은 터미널이 같은 모드로 그린다.
+    pub fn replay(&self) -> Vec<u8> {
+        let mut out = self.start_modes.restore_sequence();
+        out.extend(self.buf.iter().copied());
+        out
     }
 
     pub fn len(&self) -> usize {
@@ -306,7 +328,7 @@ impl PtyManager {
         let pty = self.get(tag)?;
         let out = lock(&pty.output);
         Ok(Attachment {
-            backlog: out.ring.snapshot(),
+            backlog: out.ring.replay(),
             live: out.tx.subscribe(),
         })
     }
@@ -455,6 +477,39 @@ mod tests {
         assert_eq!(r.len(), 5);
         r.push(b"");
         assert_eq!(r.snapshot(), b"56789");
+    }
+
+    #[test]
+    fn replay_restores_modes_pushed_out_of_the_ring() {
+        // fullscreen 시작 시퀀스가 길어진 출력에 밀려나도 다시 붙으면 대체 화면·마우스 보고가 켜진다.
+        let mut r = RingBuffer::new(8);
+        r.push(b"\x1b[?1049h\x1b[?1006h");
+        r.push(b"\x1b[?10");
+        r.push(b"00h0123456789");
+        assert_eq!(r.snapshot(), b"23456789");
+        assert_eq!(r.replay(), b"\x1b[?1049h\x1b[?1000h\x1b[?1006h23456789");
+    }
+
+    #[test]
+    fn replay_uses_mode_at_ring_start_not_latest() {
+        // 링버퍼 안에서 켠 모드는 링버퍼가 다시 켜므로 앞에 붙이지 않는다. 안에서 끈 것도 그대로 재생된다.
+        let mut r = RingBuffer::new(16);
+        r.push(b"\x1b[?1049h");
+        assert_eq!(r.replay(), b"\x1b[?1049h", "아직 밀려나지 않았다");
+        r.push(b"abcdefgh\x1b[?1049l");
+        let snapshot = r.snapshot();
+        assert_eq!(
+            r.replay(),
+            [&b"\x1b[?1049h"[..], snapshot.as_slice()].concat()
+        );
+        assert!(r.snapshot().ends_with(b"\x1b[?1049l"));
+    }
+
+    #[test]
+    fn replay_without_dropped_modes_is_snapshot() {
+        let mut r = RingBuffer::new(4);
+        r.push(b"\x1b[31mhello");
+        assert_eq!(r.replay(), r.snapshot());
     }
 
     #[test]

@@ -121,6 +121,13 @@ Future<void> open(WidgetTester tester) async {
 Finder get editor => find.byKey(const ValueKey('memory-editor'));
 
 void main() {
+  testWidgets('숨은 탭은 TickerMode가 꺼져 있다', (tester) async {
+    await pumpHost(tester);
+    await open(tester);
+    bool ticking(int i) => tester.widget<TickerMode>(find.byKey(ValueKey('pp-tab-ticker-$i'), skipOffstage: false)).enabled;
+    expect([ticking(0), ticking(1)], [true, false], reason: '메모리(보임) · git');
+  });
+
   testWidgets('명시적으로 열면 오른쪽 시트에 이름·경로·탭·파일 목록·편집 칸이 보인다', (tester) async {
     final h = await pumpHost(tester);
     expect(find.byType(ProjectPanelSheet), findsNothing);

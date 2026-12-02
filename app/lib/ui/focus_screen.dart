@@ -105,11 +105,13 @@ class _FocusScreenState extends State<FocusScreen> {
     super.dispose();
   }
 
-  void _bind() {
+  /// 컨트롤러의 배치를 듣는다. 다른 배치로 바뀌었으면(다른 프로젝트 세션을 열었다) true.
+  bool _bind() {
     final layout = c.split;
-    if (identical(layout, _bound)) return;
+    if (identical(layout, _bound)) return false;
     _bound?.removeListener(_relayout);
     _bound = layout?..addListener(_relayout);
+    return true;
   }
 
   (int, String?) _activeNow() => (_layout.activeId, _layout.keyOf(_layout.activeId));
@@ -132,8 +134,10 @@ class _FocusScreenState extends State<FocusScreen> {
     if (_syncing || !mounted) return;
     _syncing = true;
     try {
-      _bind();
+      final swapped = _bind();
       _syncNow();
+      // 배치가 바뀌면 새 배치는 아직 알린 적이 없다: 칸 정리·키 포커스를 여기서 맞춘다 (분할은 프로젝트마다).
+      if (swapped && c.split != null) _relayout();
     } finally {
       _syncing = false;
     }
