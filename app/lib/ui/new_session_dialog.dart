@@ -20,18 +20,38 @@ Future<void> showNewSessionDialog(
   String? projectId,
   int? intoPane,
   DateTime Function()? now,
+  String? initialBranch,
+  String? initialPrompt,
 }) => showDialog<void>(
   context: context,
-  builder: (_) =>
-      NewSessionDialog(controller: controller, projectId: projectId, intoPane: intoPane, now: now ?? DateTime.now),
+  builder: (_) => NewSessionDialog(
+    controller: controller,
+    projectId: projectId,
+    intoPane: intoPane,
+    now: now ?? DateTime.now,
+    initialBranch: initialBranch,
+    initialPrompt: initialPrompt,
+  ),
 );
 
 class NewSessionDialog extends StatefulWidget {
-  const NewSessionDialog({super.key, required this.controller, this.projectId, this.intoPane, required this.now});
+  const NewSessionDialog({
+    super.key,
+    required this.controller,
+    this.projectId,
+    this.intoPane,
+    required this.now,
+    this.initialBranch,
+    this.initialPrompt,
+  });
   final BoardController controller;
   final String? projectId;
   final int? intoPane;
   final DateTime Function() now;
+
+  /// Jira [worktree에서 시작]이 미리 채우는 브랜치(`issue-<KEY>-<slug>`)와 첫 지시 (M6.5-J2). 사용자가 고칠 수 있다.
+  final String? initialBranch;
+  final String? initialPrompt;
 
   @override
   State<NewSessionDialog> createState() => _NewSessionDialogState();
@@ -61,7 +81,7 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
   LaunchLocation _location = LaunchLocation.newWorktree;
   late final TextEditingController _branch;
   final _worktreeText = TextEditingController();
-  final _prompt = TextEditingController();
+  late final _prompt = TextEditingController(text: widget.initialPrompt ?? '');
   String? _pickedWorktree;
   String? _error;
   bool _submitting = false;
@@ -82,7 +102,7 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
     final list = _projects;
     _projectId = list.any((p) => p.id == widget.projectId) ? widget.projectId! : (list.isEmpty ? '' : list.first.id);
     // 처음 위치가 새 worktree라 브랜치 기본값을 바로 채운다. 사용자가 고칠 수 있다.
-    _branch = TextEditingController(text: defaultBranch(widget.now()));
+    _branch = TextEditingController(text: widget.initialBranch ?? defaultBranch(widget.now()));
   }
 
   @override

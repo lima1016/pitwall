@@ -484,9 +484,13 @@ class JiraWorkspaceController extends ChangeNotifier {
     return true;
   }
 
-  /// `@` 사람 고르기. 빈 글자면 요청하지 않는다. 실패하면 빈 목록.
+  /// 사람 칩에서 고른 사람 이름 (id → 이름). 칩 글자에 쓴다.
+  final personNames = <String, String>{};
+
+  /// `@` 사람 고르기·사람 칩. 그 이슈를 볼 수 있는 사람을 찾는다(이슈가 없으면 목록 첫 줄).
+  /// 빈 글자면 요청하지 않는다. 실패하면 빈 목록.
   Future<List<JiraUser>> searchUsers(String q) async {
-    final s = site, key = selectedKey;
+    final s = site, key = selectedKey ?? rows.firstOrNull?.key;
     if (s == null || key == null || q.trim().isEmpty) return const [];
     try {
       final list = await api.jiraUsers(s.siteId, key, q.trim());
@@ -524,8 +528,16 @@ class JiraWorkspaceController extends ChangeNotifier {
   void _setViews(List<JiraSavedView> next) {
     views = next;
     _notify();
-    unawaited(store?.saveJiraViews(next));
+    final save = store?.saveJiraViews(next) ?? Future<void>.value();
+    _saved = save;
+    unawaited(save);
   }
+
+  Future<void> _saved = Future<void>.value();
+
+  /// 마지막 저장이 끝날 때 (테스트용).
+  @visibleForTesting
+  Future<void> get saved => _saved;
 
   @override
   void dispose() {

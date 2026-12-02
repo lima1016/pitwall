@@ -942,6 +942,183 @@ class KoStrings extends Strings {
   String jiraToastMentioned(String key) => "Jira · $key 댓글에서 나를 멘션";
   @override
   String jiraToastMany(int n) => "Jira · 새 알림 $n건";
+  // Jira 작업 공간 (DESIGN.md M6.5-J2)
+  @override
+  final jiraNavNotices = '알림';
+  @override
+  final jiraMyIssues = '내 이슈';
+  @override
+  final jiraMineAssigned = '내 담당';
+  @override
+  final jiraMineReported = '내가 보고함';
+  @override
+  final jiraMineMentioned = '나를 멘션';
+  @override
+  final jiraMineWatching = '지켜보는 중';
+  @override
+  final jiraFavFilters = '저장한 필터 (Jira 즐겨찾기)';
+  @override
+  final jiraSavedViews = 'pitwall에 저장한 보기';
+  @override
+  final jiraSaveView = '+ 지금 보기를 저장';
+  @override
+  final jiraSaveViewTitle = '보기 저장';
+  @override
+  final jiraViewName = '이름';
+  @override
+  final jiraViewMenu = '보기 메뉴';
+  @override
+  final jiraSave = '저장';
+  @override
+  final jiraRename = '이름 바꾸기';
+  @override
+  final jiraDelete = '지우기';
+  @override
+  final jiraViewsFull = '저장한 보기는 30개까지입니다';
+  @override
+  String jiraOpenCount(int n) => "이슈 $n개";
+  @override
+  final jiraJustRefreshed = '방금 새로고침';
+  @override
+  final jiraNewChanges = '새 변경 있음 · ↻';
+  @override
+  final jiraModeBasic = '기본';
+  @override
+  final jiraRefresh = '새로고침';
+  @override
+  final jiraChipProject = '프로젝트';
+  @override
+  final jiraChipStatus = '상태';
+  @override
+  final jiraChipType = '유형';
+  @override
+  final jiraChipPriority = '우선순위';
+  @override
+  final jiraChipReporter = '보고자';
+  @override
+  final jiraChipAssignee = '담당자';
+  @override
+  final jiraChipUpdated = '업데이트';
+  @override
+  final jiraSearchHint = '제목·키 검색';
+  @override
+  final jiraFilterSearch = '검색';
+  @override
+  final jiraClearChip = '조건 지우기';
+  @override
+  final jiraCategory = '범주';
+  @override
+  final jiraStatuses = '상태';
+  @override
+  final jiraCatTodo = '할 일';
+  @override
+  final jiraCatProgress = '진행 중';
+  @override
+  final jiraCatDone = '완료';
+  @override
+  final jiraUpdatedAny = '전체';
+  @override
+  final jiraUpdatedToday = '오늘';
+  @override
+  final jiraUpdatedWeek = '7일';
+  @override
+  final jiraUpdatedMonth = '30일';
+  @override
+  final jiraMe = '나';
+  @override
+  final jiraTypeToSearch = '이름을 입력하세요';
+  @override
+  final jiraJqlHint = 'JQL (Enter로 검색)';
+  @override
+  final jiraJqlTooLong = 'JQL은 4000자까지입니다';
+  @override
+  final jiraJqlInvalid = 'JQL 오류';
+  @override
+  final jiraDropJqlTitle = '기본 모드로 돌아가기';
+  @override
+  final jiraDropJqlBody = '칩으로 나타낼 수 없는 조건은 버려집니다.';
+  @override
+  final jiraDropJqlOk = '돌아가기';
+  @override
+  final jiraColKey = '키';
+  @override
+  final jiraColSummary = '제목';
+  @override
+  final jiraColStatus = '상태';
+  @override
+  final jiraColPriority = '우선';
+  @override
+  final jiraColUpdated = '업데이트';
+  @override
+  final jiraOverdue = '기한 지남';
+  @override
+  final jiraEmpty = '조건에 맞는 이슈가 없습니다';
+  @override
+  final jiraNarrow = '필터를 좁혀 주세요';
+  @override
+  String jiraFooterTotal(int shown, int total) => "$total개 중 $shown개 표시";
+  @override
+  String jiraFooterMore(int shown) => "$shown개 표시 · 더 있음";
+  @override
+  String jiraFooterShown(int shown) => "$shown개 표시";
+  @override
+  final jiraRetry = '다시 시도';
+  @override
+  final jiraOpenAccounts = '연결된 계정 열기';
+  @override
+  final jiraErrUnauthorized = '토큰을 확인해 주세요 (설정 → 연결된 계정)';
+  @override
+  final jiraErrNotFound = '이슈나 사이트를 찾지 못했습니다';
+  @override
+  final jiraErrBadRequest = '요청이 올바르지 않습니다';
+  @override
+  String jiraErrOther(String code) => "Jira 요청 실패: $code";
+  @override
+  final jiraNoSite = 'Jira 사이트를 불러오지 못했습니다';
+  @override
+  final jiraSelectIssue = '이슈를 고르면 여기에 상세가 보입니다';
+  @override
+  final jiraStartWorktree = 'worktree에서 시작';
+  @override
+  final jiraOpenBrowser = '브라우저로 열기';
+  @override
+  final jiraPropStatus = '상태';
+  @override
+  final jiraPropAssignee = '담당자';
+  @override
+  final jiraPropReporter = '보고자';
+  @override
+  final jiraPropPriority = '우선순위';
+  @override
+  final jiraPropEpic = '에픽';
+  @override
+  final jiraPropDue = '기한';
+  @override
+  String jiraDue(DateTime d, int daysLeft) => '${d.month}월 ${d.day}일 (${daysLeft >= 0 ? '$daysLeft일 남음' : '${-daysLeft}일 지남'})';
+  @override
+  final jiraUnassigned = '없음';
+  @override
+  final jiraMoreInBrowser = '더 보기 (브라우저)';
+  @override
+  String jiraComments(int n) => "댓글 $n";
+  @override
+  String jiraOlderComments(int n) => "이전 댓글 $n개는 브라우저에서";
+  @override
+  final jiraNoComments = '댓글이 없습니다';
+  @override
+  final jiraNeedsScreen = 'Jira에서 추가 입력이 필요합니다';
+  @override
+  final jiraNoTransitions = '바꿀 수 있는 상태가 없습니다';
+  @override
+  final jiraCommentHint = '댓글 쓰기 (@로 멘션, Ctrl+Enter로 보내기)';
+  @override
+  final jiraCommentSend = '댓글 달기';
+  @override
+  final jiraCommentUnknown = '보냈는지 확인하지 못했습니다. 댓글 목록을 확인해 주세요.';
+  @override
+  String jiraCommentFailed(String why) => "댓글을 보내지 못했습니다: $why";
+  @override
+  final jiraCommentTooLong = '8000자까지 쓸 수 있습니다';
   @override
   final settingsJiraGroup = 'Jira 알림';
   @override

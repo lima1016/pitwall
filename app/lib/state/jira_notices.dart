@@ -7,6 +7,19 @@ import 'package:flutter/foundation.dart';
 
 import '../api/jira_types.dart';
 
+/// 큰 화면에서 열 이슈 (Windows 알림 클릭·오른쪽 [Jira] 탭, spec §5.1). Jira 화면이 읽고 비운다.
+class JiraOpenRequest {
+  const JiraOpenRequest({this.siteId, this.issueKey, this.commentId, this.notices = false});
+  final String? siteId;
+  final String? issueKey;
+
+  /// 멘션 알림이면 강조할 댓글.
+  final String? commentId;
+
+  /// 알림 화면으로 연다(아니면 "내 담당").
+  final bool notices;
+}
+
 class JiraNotices extends ChangeNotifier {
   JiraApi? _api;
   bool _disposed = false;
@@ -22,6 +35,22 @@ class JiraNotices extends ChangeNotifier {
 
   /// 한 번의 확인에서 새로 온 알림 묶음 (`jira.unread`가 오면 비운다). 토스트에 쓴다.
   final List<JiraNotice> _batch = [];
+
+  /// 아직 Jira 화면이 받지 않은 열기 요청.
+  JiraOpenRequest? openRequest;
+
+  /// 큰 화면에서 그 이슈를 열어 달라고 한다. 화면을 바꾸는 것은 부르는 쪽(`setView`)이다.
+  void requestOpen(JiraOpenRequest r) {
+    openRequest = r;
+    _notify();
+  }
+
+  /// Jira 화면이 요청을 가져간다.
+  JiraOpenRequest? takeOpenRequest() {
+    final r = openRequest;
+    openRequest = null;
+    return r;
+  }
 
   /// 새 알림 묶음을 받는 쪽 (DesktopNotifier).
   void Function(List<JiraNotice> batch)? onNew;
