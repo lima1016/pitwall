@@ -206,10 +206,13 @@ class BoardController extends ChangeNotifier {
   }
 
   /// 분할 칸에 세션을 넣고 그 칸을 활성으로 (고르기 칸에서 고름, 그 칸에서 만든 새 세션).
-  /// 그 칸이 이미 닫혔으면 [openSession]과 같다.
+  /// 그 칸이 이미 닫혔거나 지금 배치가 다른 프로젝트면 [openSession]과 같다. 칸 id는 배치마다 1부터라
+  /// 세션을 만드는 사이 다른 프로젝트로 옮겼으면 그 배치의 같은 번호 칸에 넣으면 안 된다 (분할은 프로젝트마다).
   void openInPane(int paneId, Session s) {
     final layout = split;
-    if (layout == null || !layout.paneIds.contains(paneId)) return openSession(s);
+    if (layout == null || layout.projectId != s.projectId || !layout.paneIds.contains(paneId)) {
+      return openSession(s);
+    }
     _closedTabs.remove(s.key);
     layout
       ..assign(paneId, s.key)

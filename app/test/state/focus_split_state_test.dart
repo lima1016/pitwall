@@ -212,6 +212,25 @@ void main() {
       expect(c.split!.paneIds.map(c.split!.keyOf), ['a', 'b']);
     });
 
+    test('openInPane: 다른 프로젝트 배치의 같은 번호 칸에 넣지 않고 세션 프로젝트 배치로 간다', () {
+      // a 칸에서 [바로 시작]을 누르고, 만들어지기 전에 b 프로젝트로 가서 나눴다 (칸 id는 배치마다 1부터).
+      final c = controller([s('a'), s('x', project: 'p2'), s('y', project: 'p2')]);
+      c.openSession(c.board.byKey('a')!);
+      final picker = c.split!.split(Axis.horizontal)!;
+      c.openSession(c.board.byKey('x')!);
+      final other = c.split!.split(Axis.horizontal)!;
+      c.openInPane(other, c.board.byKey('y')!);
+      expect(other, picker, reason: '번호가 겹치는 상황');
+
+      c.board.apply(SessionUpserted(s('n')));
+      c.openInPane(picker, c.board.byKey('n')!);
+      expect(c.split!.projectId, 'p1');
+      expect(c.split!.paneIds.map(c.split!.keyOf), ['a', 'n'], reason: '나눠 둔 a 배치의 고르기 칸에');
+      expect(c.focused?.key, 'n');
+      c.openSession(c.board.byKey('x')!);
+      expect(c.split!.paneIds.map(c.split!.keyOf), ['x', 'y'], reason: 'p2 배치는 그대로');
+    });
+
     test('크게 보기를 닫으면 남겨 둔 배치도 버린다', () {
       final c = controller([s('a'), s('b'), s('x', project: 'p2')]);
       splitAB(c);
