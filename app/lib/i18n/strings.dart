@@ -309,6 +309,7 @@ abstract class Strings {
   String newFailed(String m);
 
   // 보드/대시보드 전환과 대시보드
+  String get viewSessions;
   String get viewDashboard;
   String resume(String name);
   String get dashLoading;

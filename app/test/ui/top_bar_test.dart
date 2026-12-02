@@ -1,5 +1,6 @@
-// 상단 바 구성 (DESIGN.md 8.1 "M6.0 UI 개편" 상단 바 구성): 사이드바 접기, [대시보드] 버튼(로고 바로 뒤),
-// 상단 바 새 세션 버튼·단축키 없음, 세션 수 칩(대기·작업·완료). 찾기 자리는 없다. 라이트·다크, 한·영, 좁은 창에서 넘치지 않는다.
+// 상단 바 구성 (DESIGN.md 8.1 "M6.0 UI 개편" 상단 바 구성): 사이드바 접기(로고 바로 뒤), 화면 전환 버튼 없음
+// (사이드바 맨 위 메뉴로 옮김, M6.5-J3), 상단 바 새 세션 버튼·단축키 없음, 세션 수 칩(대기·작업·완료). 찾기 자리는 없다.
+// 라이트·다크, 한·영, 좁은 창에서 넘치지 않는다.
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -40,21 +41,15 @@ void main() {
     );
   }
 
-  testWidgets('[대시보드] 버튼 하나가 로고 바로 뒤에 있고 누를 때마다 대시보드와 보드를 오간다', (tester) async {
-    final c = await pumpApp(tester);
+  testWidgets('화면 전환 버튼은 상단 바에 없다 (사이드바 맨 위 메뉴로 옮김)', (tester) async {
+    await pumpApp(tester);
+    final bar = find.byType(AppTopBar);
     expect(find.byKey(const ValueKey('view-board')), findsNothing, reason: '[보드] 칸은 없다');
-    expect(find.descendant(of: find.byType(AppTopBar), matching: find.text('보드')), findsNothing);
-    final brand = tester.getRect(find.byKey(const ValueKey('titlebar-brand')));
-    final button = tester.getRect(find.byKey(const ValueKey('view-dashboard')));
-    expect(button.left - brand.right, inInclusiveRange(0, 8));
+    expect(find.descendant(of: bar, matching: find.text('보드')), findsNothing);
+    expect(find.descendant(of: bar, matching: find.byKey(const ValueKey('view-dashboard'))), findsNothing);
+    expect(find.descendant(of: bar, matching: find.text(ko.viewDashboard)), findsNothing);
     // 로고 칸은 글자 폭만: 사이드바 폭(248)만큼 떨어져 있지 않다.
-    expect(brand.right, lessThan(200));
-    await tester.tap(find.byKey(const ValueKey('view-dashboard')));
-    await tester.pump();
-    expect(c.view, AppView.dashboard);
-    await tester.tap(find.byKey(const ValueKey('view-dashboard')));
-    await tester.pump();
-    expect(c.view, AppView.board);
+    expect(tester.getRect(find.byKey(const ValueKey('titlebar-brand'))).right, lessThan(200));
   });
 
   testWidgets('찾기 자리·돋보기가 없다', (tester) async {
@@ -76,7 +71,6 @@ void main() {
     expect(find.byTooltip(ko.sidebarCollapse), findsOneWidget);
     final brand = tester.getRect(find.byKey(const ValueKey('titlebar-brand')));
     expect(tester.getRect(button).left - brand.right, inInclusiveRange(0, 8));
-    expect(tester.getRect(find.byKey(const ValueKey('view-dashboard'))).left, greaterThan(tester.getRect(button).right));
     expect(find.byType(Sidebar), findsOneWidget);
 
     await tester.tap(button);
@@ -120,7 +114,7 @@ void main() {
     expect(find.text(ko.newTitle), findsNothing);
   });
 
-  testWidgets('연결되지 않았으면 [대시보드]·세션 수 칩이 없다', (tester) async {
+  testWidgets('연결되지 않았으면 화면 메뉴·세션 수 칩이 없다', (tester) async {
     await pumpApp(tester, status: ConnectionStatus.serverDown);
     expect(find.byKey(const ValueKey('view-dashboard')), findsNothing);
     expect(find.byKey(const ValueKey('topbar-inbox')), findsNothing);
@@ -276,7 +270,7 @@ void main() {
 
     for (final lang in [AppLanguage.ko, AppLanguage.en]) {
       for (final w in const [640.0, 800.0, 1000.0, 1280.0, 1920.0, 3840.0]) {
-        testWidgets('${lang.name} ${w.toInt()}: 넘침 없음, [대시보드]는 로고 바로 뒤, 오른쪽 묶음은 끝', (tester) async {
+        testWidgets('${lang.name} ${w.toInt()}: 넘침 없음, 오른쪽 묶음은 끝', (tester) async {
           setLanguage(lang);
           addTearDown(() => setLanguage(AppLanguage.ko));
           await pumpChrome(
@@ -287,13 +281,11 @@ void main() {
           expectClean(tester);
           expect(tester.getRect(find.byKey(const ValueKey('window-close'))).right, w);
           expectTopBarInvariants(tester, lang == AppLanguage.en ? en : ko, w);
-          final brand = tester.getRect(find.byKey(const ValueKey('titlebar-brand')));
-          expect(tester.getRect(find.byKey(const ValueKey('view-dashboard'))).left - brand.right, inInclusiveRange(0, 8));
           if (w >= 1000) {
             expect(
-              find.descendant(of: find.byType(AppTopBar), matching: find.text((lang == AppLanguage.en ? en : ko).viewDashboard)),
+              find.descendant(of: find.byKey(const ValueKey('topbar-working')), matching: find.text((lang == AppLanguage.en ? en : ko).chipWorking(0))),
               findsOneWidget,
-              reason: '넓으면 버튼 글자가 보인다',
+              reason: '넓으면 칩 글자가 보인다',
             );
           }
         });
@@ -329,10 +321,10 @@ void main() {
 void expectTopBarInvariants(WidgetTester tester, Strings s, double w) {
   expect(find.byKey(const ValueKey('topbar-search')), findsNothing);
   final right = tester.getRect(find.byKey(const ValueKey('topbar-right')));
-  final button = find.byKey(const ValueKey('view-dashboard'));
-  if (button.evaluate().isNotEmpty) {
-    expect(tester.getRect(button).right, lessThanOrEqualTo(right.left), reason: '오른쪽 묶음과 겹치지 않는다');
-    // 버튼이 아이콘만이어도 이름은 툴팁으로.
-    expect(find.byTooltip(s.viewDashboard), findsOneWidget);
-  }
+  expect(right.right, lessThanOrEqualTo(w));
+  // 화면 전환은 사이드바 맨 위 메뉴에만 있다.
+  final bar = find.byType(AppTopBar);
+  expect(find.descendant(of: bar, matching: find.byKey(const ValueKey('view-dashboard'))), findsNothing);
+  expect(find.descendant(of: bar, matching: find.byKey(const ValueKey('view-jira'))), findsNothing);
+  expect(find.descendant(of: bar, matching: find.text(s.viewDashboard)), findsNothing);
 }
