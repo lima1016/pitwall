@@ -114,16 +114,44 @@ fn shell(cmd: &str) -> std::process::Command {
     }
 }
 
-/// `CLAUDE_CODE_GIT_BASH_PATH`, 없으면 PATH의 `bash`. `System32\bash.exe`(WSL)는 Git Bash가 아니라 뺀다.
+/// Git Bash 찾기 (DESIGN.md 4.5 "원래 상태 줄 이어 실행").
 fn git_bash() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("CLAUDE_CODE_GIT_BASH_PATH").map(PathBuf::from)
-        && p.is_file()
-    {
+    git_bash_from(
+        std::env::var_os("CLAUDE_CODE_GIT_BASH_PATH").map(PathBuf::from),
+        &std::env::var_os("PATH").unwrap_or_default(),
+    )
+}
+
+/// `CLAUDE_CODE_GIT_BASH_PATH` → PATH의 `bash.exe` 중 WSL(`System32`, `WindowsApps`)이 아닌 것 →
+/// PATH의 `git.exe`가 든 Git 설치 폴더의 `bin\bash.exe`. Git 기본 설치는 PATH에 `Git\cmd`만 넣으므로
+/// 마지막 단계가 없으면 WSL `bash`만 보이고 Git Bash를 놓친다.
+fn git_bash_from(env: Option<PathBuf>, path: &std::ffi::OsStr) -> Option<PathBuf> {
+    if let Some(p) = env.filter(|p| p.is_file()) {
         return Some(p);
     }
-    let found = pitwall_core::pty::find_program("bash")?;
-    let lower = found.to_string_lossy().to_ascii_lowercase();
-    (!lower.contains("\\system32\\") && !lower.contains("/system32/")).then_some(found)
+    let dirs: Vec<PathBuf> = std::env::split_paths(path).collect();
+    let is_wsl = |p: &Path| {
+        let lower = p.to_string_lossy().to_ascii_lowercase().replace('/', "\\");
+        lower.contains("\\system32\\") || lower.contains("\\windowsapps\\")
+    };
+    if let Some(bash) = dirs
+        .iter()
+        .map(|d| d.join("bash.exe"))
+        .find(|p| p.is_file() && !is_wsl(p))
+    {
+        return Some(bash);
+    }
+    // `Git\cmd\git.exe`, `Git\bin\git.exe`, `Git\mingw64\bin\git.exe` → `Git\bin\bash.exe`.
+    dirs.iter()
+        .map(|d| d.join("git.exe"))
+        .filter(|g| g.is_file())
+        .find_map(|g| {
+            g.ancestors()
+                .skip(2)
+                .take(2)
+                .map(|root| root.join("bin").join("bash.exe"))
+                .find(|b| b.is_file())
+        })
 }
 
 /// `cmd`를 셸로 실행하고 `input`을 stdin으로 준다. 정상 종료면 stdout, 아니면(실패·시간 초과) None.
@@ -296,6 +324,44 @@ mod tests {
         // 깨진 파일은 없는 것으로.
         write(&home.join("settings.json"), "{ broken");
         assert_eq!(user_command(Some(&project), Some(&home)), None);
+    }
+
+    /// 이 PC처럼 PATH에 `Git\cmd`와 WSL `bash`만 있어도 Git Bash를 찾는다.
+    #[test]
+    fn git_bash_found_from_git_install_when_only_wsl_bash_is_on_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let touch = |p: PathBuf| {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, "").unwrap();
+            p
+        };
+        let sys32 = dir.path().join("Windows").join("System32");
+        let apps = dir.path().join("WindowsApps");
+        let git = dir.path().join("Git");
+        touch(sys32.join("bash.exe"));
+        touch(apps.join("bash.exe"));
+        touch(git.join("cmd").join("git.exe"));
+        let bash = touch(git.join("bin").join("bash.exe"));
+        let path = std::env::join_paths([&sys32, &apps, &git.join("cmd")]).unwrap();
+        assert_eq!(git_bash_from(None, &path), Some(bash.clone()));
+
+        // PATH에 Git Bash가 있으면 그것.
+        let usr = dir.path().join("usr").join("bin");
+        let other = touch(usr.join("bash.exe"));
+        let path2 = std::env::join_paths([&sys32, &usr]).unwrap();
+        assert_eq!(git_bash_from(None, &path2), Some(other));
+
+        // 환경 변수가 먼저, 없는 파일이면 건너뛴다.
+        let env = touch(dir.path().join("custom").join("bash.exe"));
+        assert_eq!(git_bash_from(Some(env.clone()), &path), Some(env));
+        assert_eq!(
+            git_bash_from(Some(dir.path().join("missing.exe")), &path),
+            Some(bash)
+        );
+
+        // WSL뿐이면 없음(PowerShell로 떨어진다).
+        let only_wsl = std::env::join_paths([&sys32, &apps]).unwrap();
+        assert_eq!(git_bash_from(None, &only_wsl), None);
     }
 
     #[test]
