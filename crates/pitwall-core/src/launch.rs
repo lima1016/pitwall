@@ -15,7 +15,7 @@ use crate::pty::{self, Attachment, PtyError, PtyManager, SpawnSpec};
 use crate::session::Session;
 use crate::session::registry::{Board, DismissError, StopError};
 
-/// 처음 띄울 때 터미널 크기. 브라우저가 붙으면 resize로 맞춘다.
+/// 처음 띄울 때 터미널 크기. 클라이언트가 붙으면 resize로 맞춘다.
 const INITIAL_COLS: u16 = 120;
 const INITIAL_ROWS: u16 = 30;
 

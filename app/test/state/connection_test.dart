@@ -537,4 +537,10 @@ class _View implements PtyView {
 
   @override
   void focus() {}
+
+  @override
+  void replaySize(int cols, int rows) {}
+
+  @override
+  void replayDone() {}
 }
