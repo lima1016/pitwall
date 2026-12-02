@@ -1294,6 +1294,14 @@ class KoStrings extends Strings {
   @override
   final jiraAssignUnknown = '바뀌었는지 확인하지 못했습니다. 담당자를 확인해 주세요.';
   @override
+  final jiraStalledTitle = '멈춤으로 볼 상태';
+  @override
+  final jiraStalledHint = '고른 상태의 이슈와 보드에서 플래그를 건 이슈를 멈춘 이슈로 셉니다. 사이트마다 따로 저장합니다.';
+  @override
+  String jiraStalledCount(int n) => '멈춤으로 볼 상태 $n개';
+  @override
+  final jiraStalledLoadFailed = '상태 목록을 받지 못했습니다';
+  @override
   final settingsJiraGroup = 'Jira 알림';
   @override
   final settingsJiraNotify = '할당·멘션 알림';

@@ -134,6 +134,21 @@ void main() {
     expect(find.byKey(const ValueKey('jira-list-back')), findsNothing, reason: '왼쪽에서 고른 목록에는 돌아가기가 없다');
   });
 
+  testWidgets('설정의 멈춤 상태로 나를 기다림의 멈춘 이슈를 묻고, ↻는 설정을 다시 읽는다', (tester) async {
+    final store = MemoryEasyStore(stalled: {'s1': ['3']});
+    final api = myWorkApi();
+    await pumpJira(tester, api: api, size: wide, mine: false, easyStore: store);
+    expect(api.count('search'), 3);
+    expect(api.searches.map((s) => s.$1), contains(contains('statusCategory != Done AND (status in (3))')));
+    expect(find.byKey(const ValueKey('jira-mywork-table-waiting')), findsOneWidget);
+    store.stalled = {
+      's1': ['3', '4'],
+    };
+    await tester.tap(find.byKey(const ValueKey('jira-mywork-refresh')));
+    await tester.pumpAndSettle();
+    expect(api.searches.map((s) => s.$1), contains(contains('status in (3, 4)')));
+  });
+
   testWidgets('760px보다 좁으면 위에 탭 세 개', (tester) async {
     final api = myWorkApi();
     await pumpJira(tester, api: api, mine: false);

@@ -1322,6 +1322,14 @@ class EnStrings extends Strings {
   final jiraAssignNoPerm = "You don't have permission to change this issue's assignee";
   @override
   final jiraAssignUnknown = 'Could not confirm the change. Check the assignee.';
+  @override
+  final jiraStalledTitle = 'Statuses that count as stalled';
+  @override
+  final jiraStalledHint = 'Issues in these statuses, and issues flagged on a board, count as stalled. Saved per site.';
+  @override
+  String jiraStalledCount(int n) => '$n stalled statuses';
+  @override
+  final jiraStalledLoadFailed = "Couldn't load the status list";
 
   static String _month(DateTime d) =>
       const ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.month - 1];

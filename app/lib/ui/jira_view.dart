@@ -261,12 +261,23 @@ class _JiraViewState extends State<JiraView> {
                       JiraNavMyWork() when _myWork != null => JiraMyWorkPane(
                         ws: ws,
                         mw: _myWork!,
+                        onRefresh: () {
+                          _readStalled();
+                          _myWork?.stalled = ws.stalled;
+                          _myWork?.refresh();
+                        },
                         onOpenTable: _openList,
                         onStart: widget.onStartWorktree == null ? null : _start,
                       ),
                       JiraNavTeam() when _team != null => JiraTeamPane(
                         team: _team!,
                         selectedPerson: _person?.user.id,
+                        onRefresh: () {
+                          _readStalled();
+                          final t = _team!;
+                          t.stalledStatuses = _stalledIds[t.siteId] ?? const [];
+                          t.refresh();
+                        },
                         onPerson: (x) => setState(() => _person = x),
                         onIssue: _openIssue,
                       ),

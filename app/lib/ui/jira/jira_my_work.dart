@@ -24,9 +24,12 @@ String myWorkTitle(JiraMyWorkColumn c) => switch (c) {
 };
 
 class JiraMyWorkPane extends StatefulWidget {
-  const JiraMyWorkPane({super.key, required this.ws, required this.mw, this.onOpenTable, this.onStart});
+  const JiraMyWorkPane({super.key, required this.ws, required this.mw, this.onOpenTable, this.onStart, this.onRefresh});
   final JiraWorkspaceController ws;
   final JiraMyWorkController mw;
+
+  /// [↻]. 없으면 세 칸을 그대로 다시 받는다. Jira 화면은 설정의 멈춤 상태를 다시 읽고 받는다.
+  final VoidCallback? onRefresh;
 
   /// [표로 보기]: 그 칸의 제목과 JQL로 J2 목록을 연다.
   final void Function(String title, String jql)? onOpenTable;
@@ -77,7 +80,7 @@ class _JiraMyWorkPaneState extends State<JiraMyWorkPane> {
                   key: const ValueKey('jira-mywork-refresh'),
                   icon: Icons.refresh,
                   tooltip: L.jiraRefresh,
-                  onPressed: loading ? null : () => mw.refresh(),
+                  onPressed: loading ? null : (widget.onRefresh ?? mw.refresh),
                 ),
               ],
             ),

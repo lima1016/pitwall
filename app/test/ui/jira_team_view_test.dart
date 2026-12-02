@@ -129,6 +129,22 @@ void main() {
     expect(api.count('team'), 2, reason: '↻');
   });
 
+  testWidgets('↻는 설정의 멈춤 상태를 다시 읽고 센다', (tester) async {
+    final store = MemoryEasyStore(
+      boards: {
+        's1': [1],
+      },
+    );
+    final api = await openTeam(tester, store: store);
+    expect(api.teamRequests.last.$2, isEmpty);
+    store.stalled = {
+      's1': ['3'],
+    };
+    await tester.tap(find.byKey(const ValueKey('jira-team-refresh')));
+    await tester.pumpAndSettle();
+    expect(api.teamRequests.last.$2, ['3']);
+  });
+
   testWidgets('멈춤 조건이 없으면 멈춘 이슈 칸·열을 숨긴다', (tester) async {
     final api = FakeWorkspaceApi()
       ..team = JiraTeam(

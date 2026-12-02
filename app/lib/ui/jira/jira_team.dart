@@ -36,8 +36,18 @@ String teamScopeLine(JiraTeamScope s, {DateTime? now}) {
 }
 
 class JiraTeamPane extends StatelessWidget {
-  const JiraTeamPane({super.key, required this.team, required this.onPerson, required this.onIssue, this.selectedPerson});
+  const JiraTeamPane({
+    super.key,
+    required this.team,
+    required this.onPerson,
+    required this.onIssue,
+    this.selectedPerson,
+    this.onRefresh,
+  });
   final JiraTeamController team;
+
+  /// [↻]·[다시 시도]. 없으면 그대로 다시 센다. Jira 화면은 설정의 멈춤 상태를 다시 읽고 센다.
+  final VoidCallback? onRefresh;
   final ValueChanged<JiraTeamPerson> onPerson;
   final ValueChanged<String> onIssue;
 
@@ -82,7 +92,7 @@ class JiraTeamPane extends StatelessWidget {
                   key: const ValueKey('jira-team-refresh'),
                   icon: Icons.refresh,
                   tooltip: L.jiraRefresh,
-                  onPressed: id == null || team.state == JiraTeamState.loading ? null : team.refresh,
+                  onPressed: id == null || team.state == JiraTeamState.loading ? null : (onRefresh ?? team.refresh),
                 ),
               ],
             ),
@@ -104,7 +114,7 @@ class JiraTeamPane extends StatelessWidget {
             Text(text, key: ValueKey(key), textAlign: TextAlign.center, style: F.text(size: 13, color: color ?? p.muted)),
             if (retry) ...[
               const SizedBox(height: 10),
-              PwButton(label: L.jiraRetry, kind: ButtonKind.secondary, onPressed: team.refresh),
+              PwButton(label: L.jiraRetry, kind: ButtonKind.secondary, onPressed: onRefresh ?? team.refresh),
             ],
           ],
         ),
