@@ -7,6 +7,8 @@
 // 권한 응답은 칸 안 버튼을 눌렀을 때만 보낸다.
 // 앱 자체 단축키는 두지 않는다. 키는 모두 Claude Code(터미널)로 간다 (13장 2026-12-01).
 
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 import 'package:flutter/gestures.dart' show GestureDisposition, GestureMultiDragStartCallback, MultiDragGestureRecognizer, MultiDragPointerState;
 import 'package:material_ui/material_ui.dart';
@@ -34,8 +36,8 @@ const _dividerSize = 8.0;
 /// 칸 탭 줄 높이.
 const _tabsHeight = 41.0;
 
-/// 비활성 칸의 불투명도 (orca `split-group-dim`).
-const _inactiveDim = 0.95;
+/// 비활성 칸에 덧칠하는 바탕색 알파 (orca `split-group-dim`의 불투명도 0.95와 같은 모양).
+const _inactiveDim = 0.05;
 
 class FocusScreen extends StatefulWidget {
   const FocusScreen({super.key, required this.controller, required this.session});
@@ -139,7 +141,7 @@ class _FocusScreenState extends State<FocusScreen> {
         Expanded(
           child: Padding(
             padding: EdgeInsets.all(_layout.isSplit ? S.s2 : 0),
-            child: _node(_layout.root),
+            child: _root(),
           ),
         ),
         // 아래 세션 정보 줄 (DESIGN.md 8.1 "M6.0 UI 개편" 크게 보기). 활성 칸의 활성 탭 세션.
@@ -218,6 +220,37 @@ class _FocusScreenState extends State<FocusScreen> {
     setState(() {});
   }
 
+  /// 배치 전체. 창이 배치의 최소 크기보다 작으면(큰 화면에서 만든 배치를 작은 창에서 복원 등)
+  /// 최소 크기로 그리고 가로·세로 스크롤로 본다. 칸이 최소보다 작아지거나 음수 크기가 나오지 않는다.
+  Widget _root() => LayoutBuilder(
+    builder: (context, box) {
+      final tree = _node(_layout.root);
+      final need = _minOf(_layout.root);
+      if (box.maxWidth >= need.width && box.maxHeight >= need.height) return tree;
+      return SingleChildScrollView(
+        key: const ValueKey('split-overflow'),
+        scrollDirection: Axis.horizontal,
+        child: SingleChildScrollView(
+          child: SizedBox(
+            width: math.max(box.maxWidth, need.width),
+            height: math.max(box.maxHeight, need.height),
+            child: tree,
+          ),
+        ),
+      );
+    },
+  );
+
+  /// 노드의 최소 크기: 칸은 폭 [paneMinWidth], 높이 [paneMinHeight] + 탭 줄. 묶음은 그 방향으로 더하고 경계선을 넣는다.
+  static Size _minOf(SplitNode n) => switch (n) {
+    SplitLeaf() => const Size(paneMinWidth, paneMinHeight + _tabsHeight),
+    SplitBranch(:final axis, :final first, :final second) => _joinMin(axis, _minOf(first), _minOf(second)),
+  };
+
+  static Size _joinMin(Axis axis, Size a, Size b) => axis == Axis.horizontal
+      ? Size(a.width + b.width + _dividerSize, math.max(a.height, b.height))
+      : Size(math.max(a.width, b.width), a.height + b.height + _dividerSize);
+
   Widget _node(SplitNode n) => switch (n) {
     SplitLeaf(:final id) => _pane(id),
     SplitBranch() => _branch(n),
@@ -226,9 +259,12 @@ class _FocusScreenState extends State<FocusScreen> {
   Widget _branch(SplitBranch b) => LayoutBuilder(
     builder: (context, box) {
       final horizontal = b.axis == Axis.horizontal;
-      final total = (horizontal ? box.maxWidth : box.maxHeight) - _dividerSize;
-      final min = horizontal ? paneMinWidth : paneMinHeight;
-      final first = total * clampRatio(b.ratio, total, min);
+      final total = math.max(0.0, (horizontal ? box.maxWidth : box.maxHeight) - _dividerSize);
+      // 양쪽 최소는 그 안의 칸 수만큼(위아래 칸은 탭 줄 포함). 경계선을 끌어도 그 아래로 줄지 않는다.
+      final a = _minOf(b.first), z = _minOf(b.second);
+      final minFirst = horizontal ? a.width : a.height, minSecond = horizontal ? z.width : z.height;
+      double clamp(double r) => clampSplit(r, total, minFirst, minSecond);
+      final first = total * clamp(b.ratio);
       return Flex(
         direction: b.axis,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -236,7 +272,7 @@ class _FocusScreenState extends State<FocusScreen> {
           SizedBox(width: horizontal ? first : null, height: horizontal ? null : first, child: _node(b.first)),
           SplitDivider(
             axis: b.axis,
-            onDrag: (delta) => _layout.setRatio(b, clampRatio(clampRatio(b.ratio, total, min) + delta / total, total, min)),
+            onDrag: (delta) => total <= 0 ? null : _layout.setRatio(b, clamp(clamp(b.ratio) + delta / total)),
           ),
           Expanded(child: _node(b.second)),
         ],
@@ -922,52 +958,51 @@ class SplitPaneView extends StatelessWidget {
         return Listener(
           behavior: HitTestBehavior.translucent,
           onPointerDown: (_) => onActivate(),
-          child: Opacity(
-            key: const ValueKey('pane-dim'),
-            opacity: split && !active ? _inactiveDim : 1.0,
-            child: ClipRRect(
-              borderRadius: radius,
-              child: DecoratedBox(
-                position: DecorationPosition.foreground,
-                decoration: BoxDecoration(
-                  borderRadius: radius,
-                  border: split ? Border.all(color: p.line) : null,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _PaneTabs(
+          child: ClipRRect(
+            borderRadius: radius,
+            child: DecoratedBox(
+              // 비활성 칸은 바탕색을 살짝 덧칠한다. Opacity와 달리 칸마다 합성 레이어를 만들지 않는다.
+              key: const ValueKey('pane-dim'),
+              position: DecorationPosition.foreground,
+              decoration: BoxDecoration(
+                borderRadius: radius,
+                color: split && !active ? p.bg.withValues(alpha: _inactiveDim) : null,
+                border: split ? Border.all(color: p.line) : null,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _PaneTabs(
+                    paneId: paneId,
+                    sessions: tabs,
+                    controller: controller,
+                    current: sessionKey,
+                    paneActive: active,
+                    split: split,
+                    canSplitH: canH,
+                    canSplitV: canV,
+                    onSelect: onSelect,
+                    onClose: onClose,
+                    onSplit: onSplit,
+                    onDropTab: onDropTab,
+                    onNew: onNew,
+                    starting: starting,
+                    afterAnswer: afterAnswer,
+                  ),
+                  Expanded(
+                    key: const ValueKey('pane-body'),
+                    child: _PaneDropTarget(
                       paneId: paneId,
-                      sessions: tabs,
-                      controller: controller,
-                      current: sessionKey,
-                      paneActive: active,
-                      split: split,
-                      canSplitH: canH,
-                      canSplitV: canV,
-                      onSelect: onSelect,
-                      onClose: onClose,
-                      onSplit: onSplit,
-                      onDropTab: onDropTab,
-                      onNew: onNew,
-                      starting: starting,
-                      afterAnswer: afterAnswer,
+                      allowH: canH,
+                      allowV: canV,
+                      isNoOpDrop: isNoOpDrop,
+                      onDrop: onDropEdge,
+                      child: s == null
+                          ? const SizedBox.expand()
+                          : FocusView(controller: controller, session: s, autofocus: active, compact: split),
                     ),
-                    Expanded(
-                      key: const ValueKey('pane-body'),
-                      child: _PaneDropTarget(
-                        paneId: paneId,
-                        allowH: canH,
-                        allowV: canV,
-                        isNoOpDrop: isNoOpDrop,
-                        onDrop: onDropEdge,
-                        child: s == null
-                            ? const SizedBox.expand()
-                            : FocusView(controller: controller, session: s, autofocus: active, compact: split),
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ),

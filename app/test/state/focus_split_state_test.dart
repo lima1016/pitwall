@@ -29,8 +29,12 @@ const projects = [
 class MemStore implements SplitLayoutsStore {
   Map<String, Object?> data = {};
   int saves = 0;
+  int loads = 0;
   @override
-  Map<String, Object?> loadSplitLayouts() => {...data};
+  Map<String, Object?> loadSplitLayouts() {
+    loads++;
+    return {...data};
+  }
   @override
   Future<void> saveSplitLayouts(Map<String, Object?> byProject) async {
     saves++;
@@ -196,6 +200,38 @@ void main() {
     c.activatePane(c.split!.paneIds.first);
     await Future<void>.delayed(const Duration(milliseconds: 60));
     expect(store.saves, 1);
+  });
+
+  test('저장할 때마다 파일을 다시 읽지 않는다 (처음 한 번만)', () async {
+    final store = MemStore()..data = {'p2': 'keep'};
+    final c = controller([s('a'), s('b'), s('x', project: 'p2')], store: store);
+    c.openSession(at(c, 'a'));
+    c.dropTab(c.split!.activeId, at(c, 'b'), DropEdge.right);
+    await Future<void>.delayed(Duration.zero);
+    c.activatePane(c.split!.paneIds.first);
+    await Future<void>.delayed(Duration.zero);
+    c.openSession(at(c, 'x'));
+    await Future<void>.delayed(Duration.zero);
+    expect(store.loads, 1);
+    expect(store.saves, greaterThanOrEqualTo(2));
+    expect(store.data.keys, containsAll(['p1', 'p2']));
+  });
+
+  test('dispose 뒤에는 배치가 바뀌어도 저장하지 않는다', () async {
+    final store = MemStore();
+    final c = BoardController(loadRuntime: () => const RuntimeMissing())
+      ..splitStore = store
+      ..splitSaveDelay = Duration.zero;
+    c.board.replace(projects, [s('a'), s('b')]);
+    c.openSession(at(c, 'a'));
+    c.dropTab(c.split!.activeId, at(c, 'b'), DropEdge.right);
+    final layout = c.split!;
+    await Future<void>.delayed(Duration.zero);
+    c.dispose();
+    final saves = store.saves;
+    layout.activate(layout.paneIds.first);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(store.saves, saves);
   });
 
   test('세션의 프로젝트가 바뀌면 예전 배치에서 빠지고, 지금 세션이면 새 프로젝트 배치로 따라간다', () {

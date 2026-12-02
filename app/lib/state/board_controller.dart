@@ -195,6 +195,10 @@ class BoardController extends ChangeNotifier {
   /// 지운 프로젝트의 배치. 다음 저장 때 파일에서도 뺀다.
   final _forgottenLayouts = <String>{};
 
+  /// 저장된 배치 전체. 처음 한 번만 파일에서 읽고, 그 뒤로는 저장할 때 이 값을 고쳐 쓴다(UI 스레드에서 매번 읽지 않는다).
+  Map<String, Object?>? _savedLayouts;
+  Map<String, Object?> get _saved => _savedLayouts ??= splitStore?.loadSplitLayouts() ?? {};
+
   static String _storeKey(String? projectId) => projectId ?? SplitLayoutsStore.unsortedKey;
 
   /// 그 프로젝트 배치. 없으면 저장된 것을 복원하고(없는 세션은 빼고), 그것도 없으면 한 칸.
@@ -204,7 +208,7 @@ class BoardController extends ChangeNotifier {
     if (have != null) return have;
     final saved = _forgottenLayouts.contains(_storeKey(projectId))
         ? null
-        : splitStore?.loadSplitLayouts()[_storeKey(projectId)];
+        : _saved[_storeKey(projectId)];
     final layout = SplitLayout.fromJson(saved, projectId: projectId) ?? SplitLayout(projectId: projectId);
     layout.prune((k) => board.byKey(k) != null && !_closedTabs.contains(k));
     for (final s in board.sessions) {
@@ -218,7 +222,7 @@ class BoardController extends ChangeNotifier {
   }
 
   void _scheduleSave() {
-    if (splitStore == null) return;
+    if (splitStore == null || _disposed) return;
     _saveTimer?.cancel();
     _saveTimer = Timer(splitSaveDelay, _saveLayouts);
   }
@@ -226,7 +230,7 @@ class BoardController extends ChangeNotifier {
   void _saveLayouts() {
     final store = splitStore;
     if (store == null) return;
-    final all = store.loadSplitLayouts()..removeWhere((k, _) => _forgottenLayouts.contains(k));
+    final all = {..._saved}..removeWhere((k, _) => _forgottenLayouts.contains(k));
     for (final MapEntry(:key, :value) in _layouts.entries) {
       if (value.activeKey == null) {
         all.remove(_storeKey(key));
@@ -234,6 +238,7 @@ class BoardController extends ChangeNotifier {
         all[_storeKey(key)] = value.toJson();
       }
     }
+    _savedLayouts = all;
     unawaited(store.saveSplitLayouts(all));
   }
 
