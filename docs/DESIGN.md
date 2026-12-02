@@ -1318,7 +1318,7 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
     4. 설치 폴더 지우기: 파일을 하나씩 지우며 막대를 채운다. 못 지운 파일은 0.5초마다 10초까지 다시 하고, 그래도 남으면 실패(남은 수)로 끝난다. 빈 폴더까지 지운다.
     - 설정과 기록(`~/.pitwall`, `%APPDATA%\pitwall`)은 지우지 않는다. 기록은 `%APPDATA%\pitwall\logs\uninstall.log`(256KB, `.1` 하나).
     - `%TEMP%` 사본은 실행 중이라 스스로 지울 수 없어 남는다. Windows 임시 파일 정리에 맡긴다.
-  - **install.ps1**: 제거 등록 명령을 위처럼 바꾼다. `uninstall.ps1`은 그대로 쓴다(손으로 지울 때의 대안이고, 앱의 `canSelfUpdate`가 설치 스크립트로 깔았는지 이 파일로 판단한다).
+  - **install.ps1**: 제거 등록 명령을 위처럼 바꾼다. 단 설치한 `pitwall.exe`가 `uninstall-app`을 모르면(`PITWALL_VERSION`으로 옛 릴리스를 깔 때, `uninstall-app --help`가 0이 아니면) 예전 PowerShell 명령을 쓴다. `uninstall.ps1`은 그대로 쓴다(손으로 지울 때의 대안이고, 앱의 `canSelfUpdate`가 설치 스크립트로 깔았는지 이 파일로 판단한다).
   - **앱**: 설치 스크립트로 깐 경우 `recover` 때 제거 등록의 `UninstallString`이 새 명령이 아니면 고쳐 쓴다(`DisplayVersion` 맞추기와 같은 곳). 그래서 예전 설치본도 이 버전으로 업데이트하면 새 제거를 쓴다.
   - 테스트: Rust — 진행 상태 모델(단계 전환, 깜빡임, `n/4 · m:ss`, 상태 줄, 버튼, 고정 크기 안의 배치), 문구 ko/en, `update-apply`가 단계마다 보내는 알림 순서(성공·`in_use`·`swap`), 프로세스 경로 거르기, `uninstall-app`(가짜 프로세스·임시 settings.json·임시 바로가기·가짜 등록·남는 파일), `--target` 검사(`%TEMP%` 밖, 필요한 exe 없음이면 거부), 앱 설정 언어 읽기. Dart — `--lang` 인자, `UninstallString` 맞추기, `logged` 표시. 창 그리기는 임시 폴더 시뮬레이션에서 `PrintWindow` 캡처로 사람이 확인한다.
   - 완료 기준: 위 테스트와 게이트 통과. 임시 폴더 시뮬레이션에서 업데이트 3경우(정상·잠깐 막힘·되돌림)와 제거 2경우(정상·일부 남음)의 창 캡처가 목업과 같은 구성이다.
