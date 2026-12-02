@@ -10,6 +10,7 @@ import 'package:pitwall_app/i18n/strings.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_state.dart';
 import 'package:pitwall_app/state/status_groups.dart';
+import 'package:pitwall_app/theme/tokens.dart';
 
 import '../widget_test.dart' show answerable, pumpApp;
 import 'language_test.dart' show expectClean;
@@ -66,7 +67,39 @@ void main() {
     expect(seg('all'), '${ko.filterAll} 5');
     expect(seg('waiting'), '${ko.filterWaiting} 2');
     expect(seg('working'), '${ko.groupWorking} 1');
+    expect(seg('ready'), '${ko.groupReady} 0');
     expect(seg('done'), '${ko.groupDone} 2');
+  });
+
+  testWidgets('준비됨(starting): 작업 중과 따로 센다. 작업 중 뒤·완료 앞의 카드, [준비됨] 필터, 머리줄 점은 ready', (tester) async {
+    final c = await pumpApp(tester, sessions: [
+      s('done1111', status: Status.idle),
+      s('redy1111', status: Status.starting),
+      s('work1111'),
+    ]);
+    String seg(String id) => tester
+        .widgetList<Text>(find.descendant(of: find.byKey(ValueKey('board-filter-$id')), matching: find.byType(Text)))
+        .map((t) => t.data)
+        .join(' ');
+    expect(seg('working'), '${ko.groupWorking} 1');
+    expect(seg('ready'), '${ko.groupReady} 1');
+    expect(ko.groupReady, '준비됨');
+    expect(en.groupReady, 'Ready');
+    final ready = find.byKey(const ValueKey('card-redy1111'));
+    expect(ready, findsOneWidget, reason: '준비됨은 카드');
+    final work = tester.getTopLeft(find.byKey(const ValueKey('card-work1111')));
+    final rdy = tester.getTopLeft(ready);
+    expect(rdy.dy > work.dy || (rdy.dy == work.dy && rdy.dx > work.dx), isTrue, reason: '작업 중 다음');
+    await tester.tap(find.byKey(const ValueKey('board-filter-ready')));
+    await tester.pump();
+    expect(c.boardGroup, StatusGroup.ready);
+    expect(find.byKey(const ValueKey('card-work1111')), findsNothing);
+    expect(find.byKey(const ValueKey('row-done1111')), findsNothing);
+    expect(ready, findsOneWidget);
+    // 준비됨만 남은 프로젝트 머리줄의 점은 ready 색.
+    final pal = tester.element(projectHeader('p1')).pal;
+    final dot = tester.widget<Container>(find.descendant(of: projectHeader('p1'), matching: find.byType(Container)).first);
+    expect((dot.decoration! as BoxDecoration).color, pal.ready);
   });
 
   testWidgets('프로젝트별 묶음: 대기가 있는 프로젝트 먼저, 미분류는 끝. 안은 대기 → 작업 중 카드, 완료는 아래 줄 목록', (tester) async {

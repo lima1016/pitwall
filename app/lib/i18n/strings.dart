@@ -459,6 +459,7 @@ abstract class Strings {
   String get inboxTitle;
   String inboxWaiting(int n);
   String chipWorking(int n);
+  String chipReady(int n);
   String contextTip(int percent);
   String get detailContext;
   String get detailActivity;
@@ -600,6 +601,7 @@ abstract class Strings {
   String get boardAllTitle;
   String boardSummary(int sessions, int waiting);
   String get groupWorking;
+  String get groupReady;
   String get groupDone;
   String get filterAll;
   String get filterWaiting;

@@ -813,6 +813,8 @@ class EnStrings extends Strings {
   @override
   String chipWorking(int n) => '$n working';
   @override
+  String chipReady(int n) => '$n ready';
+  @override
   String chipDone(int n) => '$n done';
   @override
   String inboxOpenTip(int n) => n == 1
@@ -1087,6 +1089,8 @@ class EnStrings extends Strings {
 
   @override
   final groupWorking = 'Working';
+  @override
+  final groupReady = 'Ready';
   @override
   final groupDone = 'Done';
   @override

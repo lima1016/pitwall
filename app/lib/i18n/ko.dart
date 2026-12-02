@@ -794,6 +794,8 @@ class KoStrings extends Strings {
   @override
   String chipWorking(int n) => '작업 $n';
   @override
+  String chipReady(int n) => '준비 $n';
+  @override
   String chipDone(int n) => '완료 $n';
   @override
   String inboxOpenTip(int n) => '권한·입력을 기다리는 세션 $n개 — 눌러서 열기';
@@ -1062,6 +1064,8 @@ class KoStrings extends Strings {
   String boardSummary(int sessions, int waiting) => waiting > 0 ? '세션 $sessions개 · 대기 $waiting' : '세션 $sessions개';
   @override
   final groupWorking = '작업 중';
+  @override
+  final groupReady = '준비됨';
   @override
   final groupDone = '완료';
   @override

@@ -20,7 +20,7 @@ Session s(String id, Status status) => Session(
 );
 
 void main() {
-  test('countByGroup: 입력 대기·작업 중·완료 (웹 규칙)', () {
+  test('countByGroup: 대기·작업 중·준비됨·완료. 준비됨(starting)은 작업 중에 넣지 않는다', () {
     final c = countByGroup([
       s('a', Status.needsPermission),
       s('b', Status.needsInput),
@@ -32,7 +32,7 @@ void main() {
       s('h', Status.stopped),
       s('i', Status.unknown),
     ]);
-    expect((c.waiting, c.working, c.done), (2, 2, 2));
+    expect((c.waiting, c.working, c.ready, c.done), (2, 1, 1, 2));
     expect(c.total, 6);
   });
 }

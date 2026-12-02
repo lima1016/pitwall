@@ -40,10 +40,11 @@ void main() {
   group('프로젝트별 묶기', () {
     List<String> ids(ProjectGroup g) => [for (final s in g.sessions) s.id];
 
-    test('대기 세션이 있는 프로젝트 먼저, 그다음 등록 순서, 미분류는 맨 끝. 안은 대기→작업 중→완료', () {
+    test('대기 세션이 있는 프로젝트 먼저, 그다음 등록 순서, 미분류는 맨 끝. 안은 대기→작업 중→준비됨→완료', () {
       final groups = groupByProject([
         _p('u1', null, Status.needsInput),
         _p('a-done', 'a', Status.idle),
+        _p('a-ready', 'a', Status.starting),
         _p('b-work', 'b', Status.working),
         _p('a-work', 'a', Status.working),
         _p('c-ask', 'c', Status.needsPermission),
@@ -51,7 +52,7 @@ void main() {
       ], ['a', 'b', 'c']);
       expect([for (final g in groups) g.projectId], ['c', 'a', 'b', null]);
       expect(ids(groups[0]), ['c-ask', 'c-done']);
-      expect(ids(groups[1]), ['a-work', 'a-done']);
+      expect(ids(groups[1]), ['a-work', 'a-ready', 'a-done']);
       expect(groups[0].waiting, 1);
       expect(groups[3].waiting, 1, reason: '미분류는 대기가 있어도 맨 끝');
     });
@@ -63,11 +64,11 @@ void main() {
     });
   });
 
-  test('상태 → 묶음: 대기 / 작업 중(working·starting) / 완료(그 밖 모두)', () {
+  test('상태 → 묶음: 대기 / 작업 중(working) / 준비됨(starting) / 완료(그 밖 모두)', () {
     expect(statusGroupOf(Status.needsPermission), StatusGroup.waiting);
     expect(statusGroupOf(Status.needsInput), StatusGroup.waiting);
     expect(statusGroupOf(Status.working), StatusGroup.working);
-    expect(statusGroupOf(Status.starting), StatusGroup.working);
+    expect(statusGroupOf(Status.starting), StatusGroup.ready);
     for (final s in [Status.idle, Status.ended, Status.failed, Status.stopped, Status.unknown]) {
       expect(statusGroupOf(s), StatusGroup.done, reason: s.name);
     }
@@ -81,9 +82,10 @@ void main() {
       _s('w2', Status.starting),
       _s('d2', Status.failed),
     ]);
-    expect(split.keys, StatusGroup.values);
+    expect(split.keys, [StatusGroup.waiting, StatusGroup.working, StatusGroup.ready, StatusGroup.done]);
     expect(split[StatusGroup.waiting]!.map((s) => s.id), ['p1']);
-    expect(split[StatusGroup.working]!.map((s) => s.id), ['w1', 'w2']);
+    expect(split[StatusGroup.working]!.map((s) => s.id), ['w1']);
+    expect(split[StatusGroup.ready]!.map((s) => s.id), ['w2']);
     expect(split[StatusGroup.done]!.map((s) => s.id), ['d1', 'd2']);
     expect(splitByStatus(const [])[StatusGroup.waiting], isEmpty);
   });
