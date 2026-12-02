@@ -1,4 +1,4 @@
-// 가운데 영역: 상단 바(테마 전환), 세션 카드 그리드, 크게 보기, 서버 없음 화면.
+// 가운데 영역: 화면마다 다른 머리줄, 세션 카드 그리드, 크게 보기, 대시보드, Jira 화면(가운데 | 상세), 서버 없음 화면.
 
 import 'package:material_ui/material_ui.dart';
 
@@ -109,7 +109,6 @@ class MainArea extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // 테마·언어 전환과 펫 버튼은 설정 창으로 옮겼다 (DESIGN.md 8.1 "M6.0 UI 개편").
           if (leading != null) TopBar(leading: leading),
           if (error != null) ErrorBanner(message: error, onClose: controller.clearActionError),
           Expanded(child: body),
@@ -187,7 +186,7 @@ class _BoardHeader extends StatelessWidget {
     return Row(
       children: [
         const SizedBox(width: S.s2),
-        // 좁은 창에서는 상단 바 오른쪽(보기·테마 전환)에 자리를 내주고 말줄임한다.
+        // 좁은 창에서는 말줄임한다.
         Flexible(
           child: Text(
             L.boardTitle,
@@ -616,7 +615,7 @@ class FocusView extends StatelessWidget {
       ),
     );
 
-    // observed: 터미널은 IDE에 있다. 웹과 같은 안내와 지금 상태.
+    // observed: 터미널은 IDE에 있다. IDE에서 답하라는 안내와 지금 상태.
     return SingleChildScrollView(
       padding: EdgeInsets.all(compact ? S.s3 : S.s4),
       child: Column(
