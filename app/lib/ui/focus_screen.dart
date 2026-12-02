@@ -1,6 +1,6 @@
 // 크게 보기 본문: 같은 프로젝트 탭 줄, 제자리 분할 (DESIGN.md 8.1 "크게 보기 이동", "분할 화면").
 //
-// 한 칸일 때는 보통 크게 보기와 같고, [Split]을 누르면 그 자리에서 칸이 나뉜다(화면 전환 없음).
+// 한 칸일 때는 보통 크게 보기와 같고, 탭 오른쪽 클릭 메뉴나 탭 끌기로 그 자리에서 칸이 나뉜다(화면 전환 없음).
 // 칸 위젯은 GlobalKey로 옮겨 붙여 터미널이 끊기지 않는다. 활성 칸 세션이 컨트롤러의 "지금 세션"이다.
 // 칸 배치(SplitLayout)는 BoardController.split에 있다. 대시보드로 가서 이 화면이 사라져도 배치는 남는다.
 // 칸 [닫기]는 칸만 닫고 세션은 건드리지 않는다. 권한 응답은 칸 안 버튼을 눌렀을 때만 보낸다.
@@ -57,7 +57,7 @@ class _FocusScreenState extends State<FocusScreen> {
   /// 칸 세션의 마지막 모습. owned 세션의 id 교체 틈에 대신 보여 준다.
   final _lastSeen = <String, Session>{};
   final _graceTimers = <String, Timer>{};
-  final _keys = FocusNode(debugLabel: 'focus-shortcuts');
+  final _focusSink = FocusNode(debugLabel: 'focus-sink');
 
   /// 마지막으로 본 활성 칸과 그 세션. 바뀌면 키 포커스를 다시 맞춘다.
   (int, String?)? _lastActive;
@@ -101,7 +101,7 @@ class _FocusScreenState extends State<FocusScreen> {
     for (final t in _graceTimers.values) {
       t.cancel();
     }
-    _keys.dispose();
+    _focusSink.dispose();
     super.dispose();
   }
 
@@ -124,7 +124,7 @@ class _FocusScreenState extends State<FocusScreen> {
     final now = _activeNow();
     if (now != _lastActive) {
       _lastActive = now;
-      _keysFocusUnlessTerminal();
+      _sinkFocusUnlessTerminal();
     }
   }
 
@@ -213,11 +213,11 @@ class _FocusScreenState extends State<FocusScreen> {
 
   /// 활성 칸에 입력을 받는 터미널이 없으면(고르기, observed, 끝남, 끊김) 포커스를 터미널 밖으로 옮긴다.
   /// 그래야 키가 활성이 아닌 칸 터미널로 가지 않는다. 터미널이 있으면 그 칸 터미널이 스스로 잡는다.
-  void _keysFocusUnlessTerminal() {
+  void _sinkFocusUnlessTerminal() {
     final key = _layout.keyOf(_layout.activeId);
     final s = key == null ? null : _sessionOf(key);
     final liveTerminal = s != null && s.isOwned && !s.status.isFinished && c.status == ConnectionStatus.open;
-    if (!liveTerminal) _keys.requestFocus();
+    if (!liveTerminal) _focusSink.requestFocus();
   }
 
   // ---- 사용자 동작 ----
@@ -292,7 +292,7 @@ class _FocusScreenState extends State<FocusScreen> {
         ],
       );
     return Focus(
-      focusNode: _keys,
+      focusNode: _focusSink,
       autofocus: true,
       // 오른쪽 worktree 패널 (DESIGN.md 8.1 "분할 화면" 2026-12-01 오른쪽 패널).
       child: LayoutBuilder(

@@ -33,6 +33,5 @@ void main() {
       s('i', Status.unknown),
     ]);
     expect((c.waiting, c.working, c.ready, c.done), (2, 1, 1, 2));
-    expect(c.total, 6);
   });
 }

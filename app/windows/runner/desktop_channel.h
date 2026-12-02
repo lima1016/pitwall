@@ -16,7 +16,8 @@
 // 앱 창과 Windows 알림 (docs/DESIGN.md 8.1 "알림 (앱)"). 메서드 채널 "pitwall/desktop".
 // 앱 -> 런너: setTitle {title}, isForeground -> bool, flash, bringToFront,
 //             notify {key?, title, body} -> bool,
-//             processImageName {pid} -> string? (실행 파일 이름, DESIGN.md 7.2)
+//             processImageName {pid} -> string? (실행 파일 이름, DESIGN.md 7.2),
+//             processMemory {pid} -> int? (working set 바이트, DESIGN.md M6.9)
 // 런너 -> 앱: notificationClicked {key?}
 // 알림은 트레이 아이콘 풍선(Shell_NotifyIconW NIF_INFO)이다. Windows 10/11에서는 토스트로 보인다.
 // 알림 패키지(플러그인)를 쓰지 않는 이유는 DESIGN.md 13장.

@@ -354,11 +354,10 @@ class _AskBox extends StatelessWidget {
   }
 }
 
-/// 명령 코드 블록 (`termBg`, mono). 카드에서는 한 줄 말줄임 + 넘치면 [전체 보기], 검사 패널에서는 줄바꿈.
+/// 명령 코드 블록 (`termBg`, mono). 한 줄 말줄임 + 넘치면 [전체 보기].
 class CommandBlock extends StatelessWidget {
-  const CommandBlock(this.text, {super.key, this.wrap = false});
+  const CommandBlock(this.text, {super.key});
   final String text;
-  final bool wrap;
 
   @override
   Widget build(BuildContext context) {
@@ -371,7 +370,7 @@ class CommandBlock extends StatelessWidget {
         borderRadius: BorderRadius.circular(R.sm),
         border: Border.all(color: p.line),
       ),
-      child: wrap ? Text(text, style: style) : ExpandableCode(text: text, style: style),
+      child: ExpandableCode(text: text, style: style),
     );
   }
 }

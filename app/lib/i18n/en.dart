@@ -1,5 +1,5 @@
 // 영어 화면 문구 (DESIGN.md 8.1 "언어"). 키는 ko.dart와 같다(`Strings`를 구현).
-// 웹 web/src/i18n/en.ts에 같은 뜻의 키가 있으면 그 말을 그대로 쓴다.
+// 예전 웹 en.ts에 같은 뜻의 키가 있던 것은 그 말을 그대로 쓴다(웹은 2026-12-02 지움).
 
 import '../api/accounts_types.dart';
 import '../api/maintenance.dart';

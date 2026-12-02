@@ -1,4 +1,4 @@
-// 프로젝트 메모리/Git 패널 (DESIGN.md 8.1 "M5.5 메모리/Git 패널", 웹 ProjectPanel/MemoryPanel/GitPanel).
+// 프로젝트 메모리/Git 패널 (DESIGN.md 8.1 "M5.5 메모리/Git 패널").
 //
 // 창 오른쪽에서 밀려 나오는 시트다. 프로젝트 클릭(필터)으로는 열지 않고 [showProjectPanels]를 부르는
 // 명시적 동작(사이드바 [⋯] 메뉴의 "메모리/Git 보기")으로만 연다.
@@ -55,16 +55,14 @@ class ControllerProjectSource implements ProjectSource {
 Future<void> showProjectPanels(
   BuildContext context,
   BoardController controller,
-  ProjectSummary project, {
-  ProjectPanelTab initialTab = ProjectPanelTab.memory,
-}) => showProjectPanelSheet(
+  ProjectSummary project,
+) => showProjectPanelSheet(
   context,
   project: project,
   source: ControllerProjectSource(controller),
   revisions: controller.memory,
   watch: controller,
   exists: () => controller.board.projects.any((p) => p.id == project.id),
-  initialTab: initialTab,
 );
 
 /// [showProjectPanels]의 바탕. 데이터 출처를 직접 준다 (테스트).
@@ -75,7 +73,6 @@ Future<void> showProjectPanelSheet(
   required MemoryRevisions revisions,
   Listenable? watch,
   bool Function()? exists,
-  ProjectPanelTab initialTab = ProjectPanelTab.memory,
 }) {
   final p = context.pal;
   return showGeneralDialog<void>(
@@ -90,7 +87,6 @@ Future<void> showProjectPanelSheet(
       revisions: revisions,
       watch: watch,
       exists: exists,
-      initialTab: initialTab,
     ),
     transitionBuilder: (context, animation, _, child) => SlideTransition(
       position: Tween(begin: const Offset(1, 0), end: Offset.zero).animate(
@@ -133,7 +129,6 @@ class ProjectPanelSheet extends StatefulWidget {
     required this.revisions,
     this.watch,
     this.exists,
-    this.initialTab = ProjectPanelTab.memory,
   });
   final ProjectSummary project;
   final ProjectSource source;
@@ -142,7 +137,6 @@ class ProjectPanelSheet extends StatefulWidget {
   /// 바뀔 때마다 [exists]를 다시 본다 (프로젝트 목록).
   final Listenable? watch;
   final bool Function()? exists;
-  final ProjectPanelTab initialTab;
 
   /// 창 폭에 맞춘 시트 폭: 창의 55%, 420~640.
   static double widthFor(double window) => (window * 0.55).clamp(420.0, 640.0).clamp(0.0, window);
@@ -153,8 +147,8 @@ class ProjectPanelSheet extends StatefulWidget {
 
 class _ProjectPanelSheetState extends State<ProjectPanelSheet> {
   late final MemoryEditor _memory;
-  late ProjectPanelTab _tab = widget.initialTab;
-  late bool _gitOpened = widget.initialTab == ProjectPanelTab.git;
+  ProjectPanelTab _tab = ProjectPanelTab.memory;
+  bool _gitOpened = false;
   late int _revision;
   bool _closed = false;
 

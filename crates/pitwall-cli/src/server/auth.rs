@@ -7,7 +7,8 @@ use axum::response::{IntoResponse, Response};
 
 use super::AppState;
 
-/// WebSocket 하위 프로토콜 이름. 브라우저는 `["pitwall", token]`으로 연결한다.
+/// WebSocket 하위 프로토콜 이름. 헤더를 못 붙이는 클라이언트용으로 `["pitwall", token]` 연결도 받는다
+/// (예전 브라우저 UI가 쓰던 방식. 앱과 CLI는 `Authorization: Bearer`).
 pub const WS_PROTOCOL: &str = "pitwall";
 
 pub async fn guard(State(st): State<AppState>, req: Request, next: Next) -> Response {

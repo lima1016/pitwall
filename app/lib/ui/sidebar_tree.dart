@@ -1,5 +1,5 @@
 // 사이드바 트리의 줄들 (DESIGN.md 8.1 "사이드바 트리와 프로젝트 = 터미널"):
-// 프로젝트 줄 맨 앞 펼침 꺾쇠, 펼친 프로젝트 아래 세션 줄, 세션이 없을 때 "세션 없음 · ▶ 시작" 줄.
+// 프로젝트 줄 맨 앞 펼침 꺾쇠, 펼친 프로젝트 아래 세션 줄과 "끝난 N개" 줄, 세로 안내선.
 // 줄을 누르는 동작(세션 열기, 바로 시작)은 사이드바가 컨트롤러에 잇는다. 여기서는 그리기만 한다.
 
 import 'package:material_ui/material_ui.dart';
@@ -84,15 +84,14 @@ class ProjectAvatar extends StatelessWidget {
   }
 }
 
-/// 세션 줄 왼쪽의 세로 안내선 + 들여쓰기. [color]가 있으면 1.5px 그 색(프로젝트 색), 없으면 옅은 1px `line`.
-class _Guide extends StatelessWidget {
-  const _Guide({required this.child, this.color});
+/// 세션 줄 왼쪽의 세로 안내선(1.5px, 프로젝트 색) + 들여쓰기. 트리 줄과 "이어서 하기" 줄(sidebar_resume.dart)이 같이 쓴다.
+class SidebarGuide extends StatelessWidget {
+  const SidebarGuide({super.key, required this.child, required this.color});
   final Widget child;
-  final Color? color;
+  final Color color;
 
   @override
   Widget build(BuildContext context) {
-    final p = context.pal;
     return Padding(
       padding: const EdgeInsets.only(left: _indent),
       child: Stack(
@@ -101,7 +100,7 @@ class _Guide extends StatelessWidget {
             left: 0,
             top: 0,
             bottom: 0,
-            child: Container(width: color == null ? 1 : 1.5, color: color ?? p.line),
+            child: Container(width: 1.5, color: color),
           ),
           Padding(padding: const EdgeInsets.only(left: 6), child: child),
         ],
@@ -117,21 +116,21 @@ class SidebarEndedToggle extends StatelessWidget {
     required this.count,
     required this.expanded,
     required this.onPressed,
-    this.guideColor,
+    required this.guideColor,
   });
   final int count;
   final bool expanded;
   final VoidCallback onPressed;
 
-  /// 안내선 색 (프로젝트 색). null이면 옅은 `line`.
-  final Color? guideColor;
+  /// 안내선 색 (프로젝트 색).
+  final Color guideColor;
 
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
     return Padding(
       padding: const EdgeInsets.only(bottom: 1),
-      child: _Guide(
+      child: SidebarGuide(
         color: guideColor,
         child: PwPressable(
           onPressed: onPressed,
@@ -174,13 +173,12 @@ class SidebarSessionRow extends StatelessWidget {
     required this.onTap,
     this.open = false,
     this.unseen = false,
-    this.tint,
+    required this.tint,
   });
   final Session session;
 
   /// 프로젝트 색 (DESIGN.md 8.1 "사이드바 개편"): 안내선(알파 0.45), 지금 세션의 강조선과 배경(알파 0.14).
-  /// null이면 예전처럼 옅은 `line` 안내선과 `accent` 강조선.
-  final Color? tint;
+  final Color tint;
 
   /// 끝났는데 아직 열어 보지 않았다 (DESIGN.md 8.1 "완료 표시"): 줄 끝에 점.
   final bool unseen;
@@ -201,10 +199,7 @@ class SidebarSessionRow extends StatelessWidget {
     final finished = s.status.isFinished;
     final branch = s.branch;
     final label = branch ?? s.name;
-    final tint = this.tint;
-    final rowBg = tint == null
-        ? Color.alphaBlend(p.fillHover, p.panel)
-        : Color.alphaBlend(tint.withValues(alpha: 0.14), p.panel);
+    final rowBg = Color.alphaBlend(tint.withValues(alpha: 0.14), p.panel);
     final nameColor = selected ? p.fg : (open ? p.fg2 : (finished ? p.muted : p.fg2));
     final nameWeight = selected ? 590.0 : 400.0;
 
@@ -260,7 +255,7 @@ class SidebarSessionRow extends StatelessWidget {
         ],
       ),
     );
-    // 지금 세션: 왼쪽 accent 선 (프로젝트 줄 강조와 같은 모양).
+    // 지금 세션: 왼쪽 프로젝트 색 선 (프로젝트 줄 강조와 같은 모양).
     row = Stack(
       children: [
         row,
@@ -271,15 +266,15 @@ class SidebarSessionRow extends StatelessWidget {
             bottom: 5,
             child: Container(
               width: 2,
-              decoration: BoxDecoration(color: tint ?? p.accent, borderRadius: BorderRadius.circular(1)),
+              decoration: BoxDecoration(color: tint, borderRadius: BorderRadius.circular(1)),
             ),
           ),
       ],
     );
     return Padding(
       padding: const EdgeInsets.only(bottom: 1),
-      child: _Guide(
-        color: tint?.withValues(alpha: 0.45),
+      child: SidebarGuide(
+        color: tint.withValues(alpha: 0.45),
         child: Tooltip(
           message: '${s.name} · ${L.status(s.status)}',
           waitDuration: const Duration(milliseconds: 500),

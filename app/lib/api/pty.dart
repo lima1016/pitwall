@@ -31,6 +31,55 @@ abstract interface class PtyView {
 
   /// 키 입력 포커스를 잡는다 (파일 탭 [@ 세션에 넣기] 뒤, DESIGN.md 8.1 "오른쪽 패널 파일 탭").
   void focus();
+
+  /// 다시 그리는 중: 이어지는 출력은 [cols]×[rows] 터미널에 그렸던 것이다. 그 크기로 그린다.
+  /// 서버에 크기를 보내지 않는다 (DESIGN.md 4.5 "크기 기록").
+  void replaySize(int cols, int rows);
+
+  /// 다시 그리기가 끝났다. 자기 화면 크기로 돌아간다.
+  void replayDone();
+}
+
+/// 출력 조각에 붙인 크기 표시 (조각 안 위치 기준). 조각 목록의 타입은 그대로 두고 표시만 덧붙인다.
+final Expando<List<SizeMark>> _marks = Expando('pty size marks');
+
+/// 다시 그리기 끝 표시.
+const Object _replayEnd = #replayEnd;
+
+/// 조각들을 화면에 넘길 차례로 편다: 바이트, 크기([SizeMark]), 끝([_replayEnd]).
+/// 크기 표시가 하나도 없으면 null (예전처럼 바이트만 넘긴다). 바이트 없이 이어진 크기는 마지막 것만 남긴다.
+List<Object>? _replayItems(List<Uint8List> chunks) {
+  if (!chunks.any((c) => _marks[c] != null)) return null;
+  final items = <Object>[];
+  void bytes(Uint8List b) {
+    if (b.isEmpty) return;
+    final last = items.isEmpty ? null : items.last;
+    if (last is Uint8List) {
+      items[items.length - 1] = Uint8List(last.length + b.length)
+        ..setRange(0, last.length, last)
+        ..setRange(last.length, last.length + b.length, b);
+    } else {
+      items.add(b);
+    }
+  }
+
+  void size(SizeMark m) {
+    if (items.isNotEmpty && items.last is SizeMark) items.removeLast();
+    items.add(m);
+  }
+
+  for (final c in chunks) {
+    var pos = 0;
+    for (final m in _marks[c] ?? const <SizeMark>[]) {
+      final at = m.offset.clamp(pos, c.length);
+      bytes(Uint8List.sublistView(c, pos, at));
+      size(m);
+      pos = at;
+    }
+    bytes(Uint8List.sublistView(c, pos));
+  }
+  items.add(_replayEnd);
+  return items;
 }
 
 /// 열린 소켓으로 메시지 하나를 보낸다. 보냈으면 true.
@@ -42,34 +91,51 @@ class _Feed {
   final PtyView view;
   final int slice;
   final void Function(void Function()) defer;
-  final _queue = ListQueue<Uint8List>();
+  /// 바이트, 크기([SizeMark]), 다시 그리기 끝([_replayEnd]).
+  final _queue = ListQueue<Object>();
   bool _scheduled = false;
   bool _closed = false;
 
   void add(Uint8List bytes) => addAll([bytes]);
 
   /// 여러 조각(화면을 다시 열 때의 보관 출력)을 한 묶음으로. 합이 [slice] 이하이고 줄이 비어 있으면 바로 넘긴다.
+  /// 크기 표시가 붙은 조각이 있으면 다시 그리기다: 구간마다 그 크기로 그리고 끝을 알린다 (DESIGN.md 4.5).
   void addAll(List<Uint8List> chunks) {
     if (_closed || chunks.isEmpty) return;
-    final total = chunks.fold<int>(0, (n, c) => n + c.length);
+    final items = _replayItems(chunks) ?? chunks;
+    final total = items.fold<int>(0, (n, c) => n + (c is Uint8List ? c.length : 0));
     if (_queue.isEmpty && !_scheduled && total <= slice) {
-      for (final c in chunks) {
-        view.write(c);
-      }
+      items.forEach(_deliver);
       return;
     }
-    for (final bytes in chunks) {
-      for (var i = 0; i < bytes.length; i += slice) {
-        _enqueue(Uint8List.sublistView(bytes, i, i + slice < bytes.length ? i + slice : bytes.length));
+    for (final item in items) {
+      if (item is! Uint8List) {
+        _queue.add(item);
+        continue;
+      }
+      for (var i = 0; i < item.length; i += slice) {
+        _enqueue(Uint8List.sublistView(item, i, i + slice < item.length ? i + slice : item.length));
       }
     }
     _pump();
   }
 
+  void _deliver(Object item) {
+    switch (item) {
+      case Uint8List b:
+        view.write(b);
+      case SizeMark m:
+        view.replaySize(m.cols, m.rows);
+      default:
+        view.replayDone();
+    }
+  }
+
   /// 작은 조각은 앞 조각에 붙여 한 차례에 [slice]까지 넘긴다(작은 조각 수천 개를 한 차례씩 넘기지 않게).
   void _enqueue(Uint8List piece) {
-    if (_queue.isNotEmpty && _queue.last.length + piece.length <= slice) {
-      final last = _queue.removeLast();
+    final tail = _queue.isEmpty ? null : _queue.last;
+    if (tail is Uint8List && tail.length + piece.length <= slice) {
+      final last = _queue.removeLast() as Uint8List;
       _queue.add(
         Uint8List(last.length + piece.length)
           ..setRange(0, last.length, last)
@@ -86,7 +152,11 @@ class _Feed {
     defer(() {
       _scheduled = false;
       if (_closed || _queue.isEmpty) return;
-      view.write(_queue.removeFirst());
+      // 크기·끝 표시는 바로 다음 바이트와 같은 차례에 넘긴다(표시만 한 차례를 쓰지 않게).
+      while (_queue.isNotEmpty && _queue.first is! Uint8List) {
+        _deliver(_queue.removeFirst());
+      }
+      if (_queue.isNotEmpty) _deliver(_queue.removeFirst());
       _pump();
     });
   }
@@ -237,13 +307,19 @@ class PtyHub {
   int get knownIdCount => _idToTag.length;
 
   /// [reset]이면 서버가 링버퍼부터 다시 보낸 것이다. 그 터미널의 화면과 보관 출력을 먼저 지운다.
-  void handleOutput(String sessionId, String data, {bool reset = false}) {
+  /// [sizes]가 있으면 다시 그릴 출력이다: 조각에 크기 표시를 붙여 그때 크기로 그리게 한다 (DESIGN.md 4.5).
+  void handleOutput(String sessionId, String data, {bool reset = false, List<SizeMark> sizes = const []}) {
     final Uint8List bytes;
     try {
       bytes = base64Decode(data);
     } on FormatException {
       return;
     }
+    final marks = [
+      for (final m in sizes)
+        if (m.offset <= bytes.length) m,
+    ]..sort((a, b) => a.offset.compareTo(b.offset));
+    if (marks.isNotEmpty) _marks[bytes] = marks;
     _sweep();
     final tag = _entries.containsKey(sessionId) ? sessionId : _idToTag[sessionId];
     if (tag != null) {
@@ -292,7 +368,15 @@ class PtyHub {
   }
 
   bool resize(String tag, int cols, int rows) {
-    _entries[tag]?.lastSize = (cols, rows);
+    final entry = _entries[tag];
+    if (entry != null) {
+      entry.lastSize = (cols, rows);
+      // 이 뒤 보관 출력은 이 크기로 그린 것이다. 화면을 다시 열 때 그 크기로 다시 그린다 (DESIGN.md 4.5).
+      // 보고 있는 화면에는 넘기지 않는다: 그 화면이 이미 이 크기다.
+      final mark = Uint8List(0);
+      _marks[mark] = [SizeMark(offset: 0, cols: cols, rows: rows)];
+      entry.chunks.add(mark);
+    }
     return _send?.call({'type': 'pty.resize', 'session_id': tag, 'cols': cols, 'rows': rows}) ?? false;
   }
 
@@ -349,8 +433,17 @@ class PtyHub {
     if (entry == null) return;
     entry.chunks.add(bytes);
     entry.size += bytes.length;
+    SizeMark? dropped;
     while (entry.size > maxBuffer && entry.chunks.length > 1) {
-      entry.size -= entry.chunks.removeAt(0).length;
+      final old = entry.chunks.removeAt(0);
+      entry.size -= old.length;
+      dropped = _marks[old]?.last ?? dropped;
+    }
+    // 잘려 나간 구간의 마지막 크기가 남은 출력 맨 앞 시점의 크기다.
+    if (dropped != null) {
+      final start = Uint8List(0);
+      _marks[start] = [SizeMark(offset: 0, cols: dropped.cols, rows: dropped.rows)];
+      entry.chunks.insert(0, start);
     }
     for (final feed in entry.views.values.toList()) {
       feed.add(bytes);
