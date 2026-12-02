@@ -49,6 +49,27 @@ pub struct Notice {
     pub url: String,
     /// 본 것 기록 키: `assigned:<key>:<시각>`, `mentioned:<comment id>`.
     pub key: String,
+    /// 그 일이 Jira에서 일어난 시각(할당 변경·댓글·이슈 생성). 못 읽으면 없다 (M6.5-J2).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<chrono::DateTime<chrono::Utc>>,
+    /// 확인할 때의 이슈 상태 (M6.5-J2).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<workspace::StatusRef>,
+}
+
+/// Jira 시각(`2026-12-02T10:00:00.000+0900`) 또는 RFC 3339 → UTC.
+pub fn parse_jira_time(raw: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    chrono::DateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S%.f%z")
+        .or_else(|_| chrono::DateTime::parse_from_rfc3339(raw))
+        .ok()
+        .map(|t| t.with_timezone(&chrono::Utc))
+}
+
+fn issue_status(issue: &Value) -> Option<workspace::StatusRef> {
+    issue
+        .pointer("/fields/status")
+        .filter(|v| v.is_object())
+        .map(workspace::parse_status)
 }
 
 impl std::fmt::Debug for Notice {
@@ -200,7 +221,7 @@ pub fn check_once(
         &search_path(
             account,
             &jql,
-            "summary,assignee,reporter,created",
+            "summary,assignee,reporter,created,status",
             MAX_ASSIGNED,
             true,
         ),
@@ -268,6 +289,8 @@ pub fn check_once(
             excerpt: None,
             url: browse(key),
             key: format!("assigned:{key}:{at}"),
+            at: parse_jira_time(at),
+            status: issue_status(issue),
         });
     }
 
@@ -279,7 +302,7 @@ pub fn check_once(
         &search_path(
             account,
             &jql,
-            "summary,updated",
+            "summary,updated,status",
             MAX_MENTION_CANDIDATES,
             false,
         ),
@@ -317,9 +340,8 @@ pub fn check_once(
         {
             let created = c.get("created").and_then(Value::as_str).unwrap_or("");
             // Jira 형식(`2026-12-02T01:00:00.000+0900`), 안 되면 RFC 3339. 시각을 못 읽으면 예전 댓글로 보고 건너뛴다.
-            let recent = chrono::DateTime::parse_from_str(created, "%Y-%m-%dT%H:%M:%S%.f%z")
-                .or_else(|_| chrono::DateTime::parse_from_rfc3339(created))
-                .is_ok_and(|t| t.with_timezone(&chrono::Utc) >= since);
+            let at = parse_jira_time(created);
+            let recent = at.is_some_and(|t| t >= since);
             let body = c.get("body").and_then(Value::as_str).unwrap_or("");
             let author = c.get("author").cloned().unwrap_or(Value::Null);
             if !recent || is_me(&author, &ids) || !ids.iter().any(|id| mentions_me(body, id, cloud))
@@ -339,6 +361,8 @@ pub fn check_once(
                 excerpt: Some(excerpt(body)),
                 url: browse(key),
                 key: format!("mentioned:{id}"),
+                at,
+                status: issue_status(issue),
             });
         }
     }
@@ -401,7 +425,8 @@ pub(crate) mod tests {
     }
 
     fn assigned_issue(key: &str, author: &str, to: &str) -> Value {
-        json!({ "key": key, "fields": { "summary": "로그인 버그", "reporter": { "name": "lee", "displayName": "Lee" }, "created": "2026-11-01T00:00:00.000+0000" },
+        json!({ "key": key, "fields": { "summary": "로그인 버그", "reporter": { "name": "lee", "displayName": "Lee" }, "created": "2026-11-01T00:00:00.000+0000",
+                "status": { "name": "In Progress", "statusCategory": { "key": "indeterminate" } } },
             "changelog": { "histories": [
                 { "author": { "name": author, "displayName": author.to_uppercase() }, "created": "2026-12-02T01:00:00.000+0000",
                   "items": [ { "field": "assignee", "to": to } ] } ] } })
@@ -424,6 +449,50 @@ pub(crate) mod tests {
         assert_eq!(n[0].actor, "KIM");
         assert_eq!(n[0].url, "https://jira.corp/browse/PW-45");
         assert_eq!(n[0].key, "assigned:PW-45:2026-12-02T01:00:00.000+0000");
+        let v = serde_json::to_value(&n[0]).unwrap();
+        assert_eq!(v["at"], "2026-12-02T01:00:00Z", "할당 변경 시각");
+        assert_eq!(
+            v["status"],
+            json!({ "name": "In Progress", "category": "in_progress" })
+        );
+        assert!(
+            f.calls.lock().unwrap()[1]
+                .contains("fields=summary%2Cassignee%2Creporter%2Ccreated%2Cstatus")
+        );
+    }
+
+    #[test]
+    fn created_and_mention_times_are_kept() {
+        let created = json!({ "key": "PW-50", "fields": { "summary": "s", "reporter": { "name": "park" }, "created": "2026-12-02T11:00:00.000+0900" }, "changelog": { "histories": [] } });
+        let comment_at = chrono::Utc::now() - chrono::Duration::minutes(1);
+        let f = FakeJira {
+            routes: vec![
+                ("assignee%20CHANGED", json!({ "issues": [created] })),
+                (
+                    "comment%20~",
+                    json!({ "issues": [ { "key": "PW-12", "fields": { "summary": "s" } } ] }),
+                ),
+                (
+                    "/comment?",
+                    json!({ "comments": [ { "id": "77", "created": comment_at.format("%Y-%m-%dT%H:%M:%S%.3f+0000").to_string(), "author": { "name": "lee" }, "body": "[~me]" } ] }),
+                ),
+            ],
+            calls: Mutex::default(),
+        };
+        let n = check_once(&f, &jira(JiraKind::Server, "me"), &secret(), 6)
+            .unwrap()
+            .notices;
+        assert_eq!(
+            n[0].at.map(|t| t.to_rfc3339()),
+            Some("2026-12-02T02:00:00+00:00".into()),
+            "만들 때 할당은 이슈 생성 시각"
+        );
+        assert_eq!(n[0].status, None, "상태가 없으면 비운다");
+        assert_eq!(
+            n[1].at.map(|t| t.timestamp_millis()),
+            Some(comment_at.timestamp_millis()),
+            "멘션은 댓글 시각"
+        );
     }
 
     #[test]
@@ -563,6 +632,8 @@ pub(crate) mod tests {
             excerpt: Some("비밀스러운 댓글".into()),
             url: "u".into(),
             key: "mentioned:1".into(),
+            at: None,
+            status: None,
         };
         assert!(!format!("{n:?}").contains("비밀스러운"));
     }

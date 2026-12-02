@@ -245,6 +245,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/accounts/{id}/token", put(accounts::replace_token))
         .route("/api/jira/notices", get(jira::notices))
         .route("/api/jira/notices/read", post(jira::read))
+        .route("/api/jira/notices/hide", post(jira::hide))
         .route(
             "/api/jira/notify-settings",
             get(jira::get_settings).put(jira::put_settings),

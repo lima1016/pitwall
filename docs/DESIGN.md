@@ -462,7 +462,7 @@ enum PendingRequest {
 | POST | `/api/accounts/:id/check` | 저장된 토큰으로 다시 확인. `?if_stale=1`이면 10분 안의 결과는 그대로 |
 | PUT | `/api/accounts/:id/token` | `{ token }` 같은 사용자 토큰일 때만 바꾼다. 다르면 422 `login_mismatch` |
 | DELETE | `/api/accounts/:id` | 목록과 자격 증명에서 지운다. 204 |
-| GET | `/api/jira/notices` | Jira 알림(M6.5-J1): 이번 서버 실행에서 받은 최근 알림 50개, `unread`, 사이트별 상태 `{ site_id, state: "ok"\|"failing"\|"waiting", error?, next_check_at? }`. 외부 요청 없음 |
+| GET | `/api/jira/notices` | Jira 알림(M6.5-J1): 이번 서버 실행에서 받은 최근 알림 50개(M6.5-J2부터 알림마다 `read: bool`), `unread`, 사이트별 상태 `{ site_id, state: "ok"\|"failing"\|"waiting", error?, next_check_at? }`. 외부 요청 없음 |
 | POST | `/api/jira/notices/read` | 읽음. `{ keys: [...] }`이면 그 알림만(M6.5-J2), 없으면 모두(`seq`까지). 204 |
 | POST | `/api/jira/notices/hide` | `{ keys: [...] }` 이번 서버 실행 동안 목록에서 뺀다(읽음 포함, 본 것 기록은 그대로). 204 (M6.5-J2) |
 | GET/PUT | `/api/jira/notify-settings` | `{ enabled, interval_minutes: 1\|5\|15 }`. 그 밖의 값은 400 |
@@ -564,7 +564,7 @@ enum PendingRequest {
 - `request.created` `{ session_id, request_id, tool_name, summary }` (보드에서 답할 수 있는 권한 요청만)
 - `request.resolved` `{ session_id, request_id, resolution }`. `resolution`: `allow`, `deny`, `cleared`(터미널 응답·중지·종료·새 요청으로 정리), `timed_out`(타임아웃 또는 hook 연결 끊김. 터미널로 넘어감)
 - `memory.changed` `{ project_id, path }`
-- `jira.notice` `{ notice: { site_id, kind: "assigned"|"mentioned", issue_key, summary, actor, excerpt?, url, key, at?, status? } }` (M6.5-J1. `at`(할당·댓글 시각)·`status`(`{ name, category }`)는 M6.5-J2). `excerpt`는 멘션 댓글 앞 80자이고 로그에 남기지 않는다
+- `jira.notice` `{ notice: { site_id, kind: "assigned"|"mentioned", issue_key, summary, actor, excerpt?, url, key, at?, status? } }` (M6.5-J1. `at`(할당·댓글 시각)·`status`(`{ name, category }`)는 M6.5-J2). `excerpt`는 멘션 댓글 앞 80자이고 로그에 남기지 않는다. 이 이벤트의 알림에는 `read`가 없다(새 알림이라 안 읽음)
 - `jira.unread` `{ count }`
 - `pty.output` `{ session_id, data(base64), reset? }`. `reset: true`면 클라이언트는 그 터미널 화면과 보관 출력을 지우고 `data`(서버 링버퍼 전체)부터 다시 그린다. 서버는 출력 전달이 밀려 중간 출력을 놓쳤을 때(실시간 채널 `Lagged`) 이렇게 다시 맞춘다. 보통 출력과 attach 직후 링버퍼에는 `reset`이 없다.
 
