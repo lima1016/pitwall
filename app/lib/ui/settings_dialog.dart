@@ -357,7 +357,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
         hint = L.updateFailZipHint;
       } else if (notFinished && u.phase == UpdatePhase.idle) {
         final r = u.recovered;
-        hint = r is UpdateNotFinished && r.reason == 'in_use' ? L.updateNotFinishedInUse : L.updateNotFinishedOther;
+        hint = r is UpdateNotFinished ? notFinishedHint(r) : L.updateNotFinishedOther;
       } else {
         hint = null;
       }

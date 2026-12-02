@@ -76,10 +76,20 @@ String updateFailText(UpdateFailReason r) => switch (r) {
 /// 지난 업데이트 결과 알림 문구. 알릴 것이 없으면 null.
 String? recoveredText(UpdateOutcome? o) => switch (o) {
   UpdateSucceeded(:final version) => L.updateDone(version.tag),
-  UpdateNotFinished(:final reason) =>
-    '${L.updateNotFinished}. ${reason == 'in_use' ? L.updateNotFinishedInUse : L.updateNotFinishedOther}',
+  final UpdateNotFinished r => '${L.updateNotFinished}. ${notFinishedHint(r)}',
   null => null,
 };
+
+/// 마치지 못한 이유 안내. 접근 거부(5)는 보안 프로그램·권한, 사용 중은 쥔 프로그램 안내.
+/// 실패 때 아직 떠 있던 pitwall 프로그램이 있으면 이름을 덧붙인다 (M6.8 "기록").
+String notFinishedHint(UpdateNotFinished r) {
+  final base = r.osError == 5
+      ? L.updateNotFinishedDenied
+      : r.reason == 'in_use'
+      ? L.updateNotFinishedInUse
+      : L.updateNotFinishedOther;
+  return r.holders.isEmpty ? base : '$base (${L.updateNotFinishedHolders(r.holders.join(', '))})';
+}
 
 class UpdateConfirmDialog extends StatelessWidget {
   const UpdateConfirmDialog({super.key, required this.body, required this.liveSessions});

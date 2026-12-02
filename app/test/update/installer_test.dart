@@ -194,6 +194,29 @@ void main() {
       expect((readUpdateOutcome(install, v022) as UpdateNotFinished).reason, 'version');
     });
 
+    test('failed면 OS 오류 번호와 남은 프로그램 이름을 읽는다(형식 검사, 5개까지)', () {
+      writeWork(
+        pending: {'version': '0.3.0'},
+        result: {
+          'status': 'failed',
+          'reason': 'swap',
+          'os_error': 5,
+          'holders': ['pitwall_app.exe', '<b>', 'a.exe', 'b.exe', 'c.exe', 'd.exe', 'e.exe', 7],
+        },
+      );
+      final r = readUpdateOutcome(install, v022) as UpdateNotFinished;
+      expect(r.reason, 'swap');
+      expect(r.osError, 5);
+      expect(r.holders, ['pitwall_app.exe', 'a.exe', 'b.exe', 'c.exe', 'd.exe']);
+    });
+
+    test('OS 오류 번호와 이름이 없거나 이상하면 비운다', () {
+      writeWork(pending: {'version': '0.3.0'}, result: {'status': 'failed', 'reason': 'in_use', 'os_error': 'x', 'holders': 'x'});
+      final r = readUpdateOutcome(install, v022) as UpdateNotFinished;
+      expect(r.osError, isNull);
+      expect(r.holders, isEmpty);
+    });
+
     test('이상한 이유 문자열은 그대로 내지 않는다', () {
       writeWork(pending: {'version': '0.3.0'}, result: {'status': 'failed', 'reason': '<script>'});
       expect((readUpdateOutcome(install, v022) as UpdateNotFinished).reason, 'failed');
