@@ -119,6 +119,7 @@ class PtyHub {
   PtyHub({
     this.maxBuffer = 256 * 1024,
     this.maxPending = 256,
+    this.maxPendingBytes = 1024 * 1024,
     this.detachAfter = const Duration(seconds: 5),
     this.sliceBytes = 16 * 1024,
     DateTime Function()? clock,
@@ -138,6 +139,9 @@ class PtyHub {
   /// 아직 어느 터미널인지 모르는 id로 온 출력을 몇 개까지 잡아 둘지.
   final int maxPending;
 
+  /// 잡아 둔 출력의 바이트 합 상한. 조각 하나가 링버퍼(256KB)만큼 클 수 있어 개수만으로는 막지 못한다.
+  final int maxPendingBytes;
+
   /// 화면이 모두 떨어진 터미널을 detach하기까지 기다리는 시간. 분할·탭 전환으로
   /// 위젯이 떨어졌다 바로 다시 붙는 경우에는 detach하지 않는다.
   final Duration detachAfter;
@@ -156,7 +160,19 @@ class PtyHub {
   /// 이 연결에서 detach한 tag. 서버가 detach를 받기 전에 보낸 출력을 잡아 두지 않고 버린다.
   final _detached = <String>{};
   int _pendingCount = 0;
+  int _pendingBytes = 0;
   PtySend? _send;
+
+  /// [_pending]에서 [id]의 출력을 꺼내고 개수·바이트 합에서 뺀다.
+  List<Uint8List>? _takePending(String id) {
+    final held = _pending.remove(id);
+    if (held == null) return null;
+    _pendingCount -= held.length;
+    for (final c in held) {
+      _pendingBytes -= c.length;
+    }
+    return held;
+  }
 
   bool get isConnected => _send != null;
 
@@ -167,6 +183,7 @@ class PtyHub {
     _pendingReset.clear();
     _detached.clear();
     _pendingCount = 0;
+    _pendingBytes = 0;
     for (final tag in _entries.keys.toList()) {
       final entry = _entries[tag]!;
       entry.chunks.clear();
@@ -197,9 +214,8 @@ class PtyHub {
     final origin = s.origin;
     if (origin is! OwnedOrigin) return;
     _idToTag[s.id] = origin.tag;
-    final held = _pending.remove(s.id);
+    final held = _takePending(s.id);
     if (held == null) return;
-    _pendingCount -= held.length;
     if (_pendingReset.remove(s.id)) _clear(origin.tag);
     for (final chunk in held) {
       _append(origin.tag, chunk);
@@ -210,8 +226,7 @@ class PtyHub {
   /// owned 세션의 id 교체(옛 id 지움 → 새 id upsert)에서도 옛 id만 잊으므로 출력은 그대로 이어진다.
   void forgetSession(String sessionId) {
     _idToTag.remove(sessionId);
-    final held = _pending.remove(sessionId);
-    if (held != null) _pendingCount -= held.length;
+    _takePending(sessionId);
     _pendingReset.remove(sessionId);
   }
 
@@ -238,13 +253,13 @@ class PtyHub {
     }
     if (_detached.contains(sessionId)) return;
     if (reset) {
-      final held = _pending.remove(sessionId);
-      if (held != null) _pendingCount -= held.length;
+      _takePending(sessionId);
       _pendingReset.add(sessionId);
     }
-    if (_pendingCount >= maxPending) return;
+    if (_pendingCount >= maxPending || _pendingBytes + bytes.length > maxPendingBytes) return;
     (_pending[sessionId] ??= []).add(bytes);
     _pendingCount++;
+    _pendingBytes += bytes.length;
   }
 
   /// 터미널 화면을 붙인다. 보관한 출력을 먼저 그려 준다. 반환값으로 뗀다.

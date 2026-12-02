@@ -163,6 +163,30 @@ void main() {
     expect(v.text, 'ab');
   });
 
+  test('잡아 두는 출력은 maxPendingBytes 바이트까지 (개수 상한 안이어도)', () {
+    final hub = PtyHub(maxPendingBytes: 5);
+    hub.connected(Wire().send);
+    final v = FakeView();
+    hub.subscribe('tag-1', v);
+    for (final s in ['abc', 'de', 'fgh']) {
+      hub.handleOutput('claude-1', b64(s));
+    }
+    hub.noteSession(owned('claude-1', 'tag-1'));
+    expect(v.text, 'abcde');
+  });
+
+  test('흘려보내거나 잊은 출력은 바이트 상한에서 빠진다', () {
+    final hub = PtyHub(maxPendingBytes: 4);
+    hub.connected(Wire().send);
+    final v = FakeView();
+    hub.subscribe('tag-1', v);
+    hub.handleOutput('claude-1', b64('abcd'));
+    hub.forgetSession('claude-1');
+    hub.handleOutput('claude-2', b64('wxyz'));
+    hub.noteSession(owned('claude-2', 'tag-1'));
+    expect(v.text, 'wxyz');
+  });
+
   test('보관 출력은 maxBuffer 바이트를 넘으면 오래된 조각부터 버린다 (마지막 조각은 남는다)', () {
     final hub = PtyHub(maxBuffer: 10);
     hub.connected(Wire().send);
