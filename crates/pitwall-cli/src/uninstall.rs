@@ -313,15 +313,12 @@ pub fn uninstall(target: &Path, ops: &mut impl Ops, report: &dyn Report) -> u32 
     let mut tries = 0;
     while !left.is_empty() && tries < RETRIES {
         tries += 1;
+        // 업데이트 창처럼 오른쪽에는 다시 시도 횟수만 쓴다(좁은 칸에 들어가게).
         lane(
             report,
             STEP_FILES,
             LaneState::Wait,
-            format!(
-                "{}/{} · {tries}/{RETRIES}",
-                total - left.len() as u32,
-                total
-            ),
+            format!("{tries}/{RETRIES}"),
         );
         if tries == 1 {
             report.send(Event::Status(Some(Status::Waiting)));

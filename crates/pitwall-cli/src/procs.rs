@@ -10,12 +10,10 @@ pub struct Holder {
     pub pid: u32,
 }
 
-/// `exe`가 `root` 폴더 아래(또는 같은 경로)인지. Windows 경로는 대소문자와 `/`·`\`를 가리지 않는다.
+/// `exe`가 `root` 폴더 아래(또는 같은 경로)인지. 비교는 `pitwall-core` 경로 유틸을 거친다
+/// (대소문자, `/`·`\`, 8.3 짧은 이름). 빈 폴더는 아무것도 품지 않는다.
 pub fn is_under(exe: &str, root: &Path) -> bool {
-    let norm = |s: &str| s.replace('/', "\\").trim_end_matches('\\').to_lowercase();
-    let exe = norm(exe);
-    let root = norm(&root.to_string_lossy());
-    !root.is_empty() && (exe == root || exe.starts_with(&format!("{root}\\")))
+    !root.as_os_str().is_empty() && pitwall_core::paths::is_within(Path::new(exe), root)
 }
 
 /// 실행 파일이 `roots` 중 하나 아래에 있는 프로세스. 이 프로세스 자신은 빼고, 모르면 빈 목록.
