@@ -401,6 +401,32 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
       JiraUser.parseList(await _json('GET', '${_site(site)}/users', null, {'issue': issue, 'q': q}, _slow));
 
   @override
+  Future<List<JiraBoard>> jiraBoards(String site) async =>
+      JiraBoard.parseList(await _json('GET', '${_site(site)}/boards', null, null, _slow));
+
+  @override
+  Future<String?> jiraFlaggedField(String site) async {
+    final json = await _json('GET', '${_site(site)}/flagged-field', null, null, _slow);
+    return json is Map && json['id'] is String ? json['id'] as String : null;
+  }
+
+  @override
+  Future<JiraTeam> jiraTeam(String site, int boardId, {List<String> stalledStatuses = const []}) async =>
+      JiraTeam.parse(
+        await _json('POST', '${_site(site)}/team', {'board_id': boardId, 'stalled_statuses': stalledStatuses}, null, _slow),
+      ) ??
+      (throw const FormatException('jira team'));
+
+  @override
+  Future<List<JiraUser>> jiraAssignable(String site, String key, String q) async =>
+      JiraUser.parseList(await _json('GET', '${_site(site)}/issues/${_seg(key)}/assignable', null, {'q': q}, _slow));
+
+  /// 쓰기: 한 번만 보낸다. 시간 초과면 서버가 `unknown_result`(504)를 준다.
+  @override
+  Future<void> jiraAssign(String site, String key, String userId) async =>
+      _json('PUT', '${_site(site)}/issues/${_seg(key)}/assignee', {'id': userId}, null, _slow);
+
+  @override
   Future<JiraNotifySettings> jiraSettings() async =>
       JiraNotifySettings.parse(await _json('GET', '/api/jira/notify-settings')) ??
       (throw const FormatException('jira settings'));

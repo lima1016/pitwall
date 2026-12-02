@@ -149,6 +149,8 @@ String jiraErrorText(JiraError e) => switch (e.kind) {
   JiraErrorKind.needsScreen => L.jiraNeedsScreen,
   JiraErrorKind.unknownResult => L.jiraCommentUnknown,
   JiraErrorKind.badRequest => L.jiraErrBadRequest,
+  JiraErrorKind.tooMany => L.jiraErrTooMany,
+  JiraErrorKind.noActiveSprint => L.jiraErrNoActiveSprint,
   JiraErrorKind.other => L.jiraErrOther(e.message ?? ''),
 };
 
@@ -299,4 +301,41 @@ String jiraFirstPrompt(JiraIssueDetail d) {
     '${d.row.key} ${d.row.summary}',
     if (desc.trim().isNotEmpty) desc.trim(),
   ].join('\n\n');
+}
+
+/// Jira 표시: 파란 둥근 마름모 (로고가 아니다, spec 2026-12-02-jira-easy §2 비목표). 가운데는 뚫려 있다.
+class JiraMark extends StatelessWidget {
+  const JiraMark({super.key, this.size = 14, this.color = jiraBlue});
+  final double size;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) =>
+      SizedBox(width: size, height: size, child: CustomPaint(painter: _MarkPainter(color)));
+}
+
+class _MarkPainter extends CustomPainter {
+  const _MarkPainter(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.shortestSide / 24;
+    Path diamond(double side, double radius) {
+      final half = side * s / 2;
+      final rect = Rect.fromCenter(center: Offset.zero, width: half * 2, height: half * 2);
+      return Path()..addRRect(RRect.fromRectAndRadius(rect, Radius.circular(radius * s)));
+    }
+
+    final shape = Path.combine(PathOperation.difference, diamond(14, 3.5), diamond(5.6, 1.2));
+    canvas
+      ..save()
+      ..translate(size.width / 2, size.height / 2)
+      ..rotate(0.785398)
+      ..drawPath(shape, Paint()..color = color)
+      ..restore();
+  }
+
+  @override
+  bool shouldRepaint(_MarkPainter old) => old.color != color;
 }

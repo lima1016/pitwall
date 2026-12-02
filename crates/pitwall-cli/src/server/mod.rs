@@ -199,7 +199,7 @@ pub async fn bind_loopback(port: u16) -> std::io::Result<tokio::net::TcpListener
     }
 }
 
-/// Jira 작업 공간 라우트 (M6.5-J2). 쓰기·검색(POST)은 본문 64 KiB 상한.
+/// Jira 작업 공간 라우트 (M6.5-J2·J3). 쓰기·검색·팀 현황(POST·PUT)은 본문 64 KiB 상한.
 fn jira_workspace_routes() -> Router<AppState> {
     use jira_workspace as jw;
     let limit = || DefaultBodyLimit::max(jw::MAX_WRITE_BODY);
@@ -219,6 +219,17 @@ fn jira_workspace_routes() -> Router<AppState> {
         .route(
             "/api/jira/{site}/issues/{key}/comments",
             post(jw::add_comment).layer(limit()),
+        )
+        .route("/api/jira/{site}/boards", get(jw::boards))
+        .route("/api/jira/{site}/flagged-field", get(jw::flagged_field))
+        .route("/api/jira/{site}/team", post(jw::team).layer(limit()))
+        .route(
+            "/api/jira/{site}/issues/{key}/assignable",
+            get(jw::assignable),
+        )
+        .route(
+            "/api/jira/{site}/issues/{key}/assignee",
+            put(jw::assign).layer(limit()),
         )
 }
 
@@ -2611,6 +2622,15 @@ mod tests {
         assert_eq!(items.len(), 5);
         let t = items.iter().find(|i| i["id"] == "temp").unwrap();
         assert_eq!(t["removable_files"], 1);
+        // 한 번 재서 1/3/5일을 모두 담는다. 앱은 기간을 바꿀 때 다시 부르지 않는다.
+        let days: Vec<u64> = t["by_days"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["days"].as_u64().unwrap())
+            .collect();
+        assert_eq!(days, [1, 3, 5]);
+        assert_eq!(t["by_days"][0]["removable_files"], 1);
     }
 
     #[tokio::test]

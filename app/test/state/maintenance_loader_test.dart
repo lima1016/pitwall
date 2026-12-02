@@ -7,7 +7,7 @@ import 'package:pitwall_app/api/maintenance.dart';
 import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/state/maintenance_loader.dart';
 
-DiskItem item(DiskItemId id, {int removableFiles = 1, int removableBytes = 100}) => DiskItem(
+DiskItem item(DiskItemId id, {int removableFiles = 1, int removableBytes = 100, bool byDays = false}) => DiskItem(
   id: id,
   root: 'r',
   totalBytes: 1000,
@@ -15,6 +15,11 @@ DiskItem item(DiskItemId id, {int removableFiles = 1, int removableBytes = 100})
   removableBytes: removableBytes,
   removableFiles: removableFiles,
   protectedFiles: 0,
+  byDays: {
+    if (byDays)
+      for (final d in [1, 3, 5])
+        d: PeriodCount(days: d, removableBytes: 100 ~/ d, removableFiles: 6 ~/ d, protectedFiles: 0),
+  },
 );
 
 class FakeBackend implements MaintenanceBackend {
@@ -25,6 +30,9 @@ class FakeBackend implements MaintenanceBackend {
   Object? scanError;
   int? serverMem = 2048;
 
+  /// 서버가 `by_days`를 보내는지 (옛 서버면 false).
+  bool byDays = false;
+
   @override
   Future<DiskScan> diskScan(int days) {
     scans.add(days);
@@ -32,7 +40,7 @@ class FakeBackend implements MaintenanceBackend {
     if (e != null) return Future.error(e);
     final h = hold;
     if (h != null) return h.future;
-    return Future.value(DiskScan(days: days, items: [for (final id in DiskItemId.values) item(id)]));
+    return Future.value(DiskScan(days: days, items: [for (final id in DiskItemId.values) item(id, byDays: byDays)]));
   }
 
   @override
@@ -75,7 +83,19 @@ void main() {
     expect(l.checked, {DiskItemId.claudeCache, DiskItemId.temp, DiskItemId.pitwallBackups});
   });
 
-  test('기간을 바꾸면 그 기간으로 다시 잰다', () async {
+  test('기간을 바꾸면 받아 둔 기간별 셈으로 바로 바꾸고 서버에 다시 묻지 않는다', () async {
+    final b = FakeBackend()..byDays = true;
+    final l = MaintenanceLoader(b);
+    await l.refresh();
+    await l.setDays(3);
+    expect(b.scans, [1]);
+    final scan = (l.disk as Loaded<DiskScan>).value;
+    expect(scan.days, 3);
+    expect(scan.items.first.removableFiles, 2);
+    expect(l.selectedFiles, 6);
+  });
+
+  test('기간별 셈이 없으면(옛 서버) 그 기간으로 다시 잰다', () async {
     final b = FakeBackend();
     final l = MaintenanceLoader(b);
     await l.refresh();

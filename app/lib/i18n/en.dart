@@ -833,7 +833,6 @@ class EnStrings extends Strings {
   @override
   final detailContext = 'Context';
   @override
-  final detailActivity = 'Doing';
   @override
   String chipWorking(int n) => '$n working';
   @override
@@ -1023,6 +1022,10 @@ class EnStrings extends Strings {
   @override
   final jiraNavNotices = 'Notifications';
   @override
+  final jiraNavMyWork = 'My work';
+  @override
+  final jiraNavTeam = 'Team';
+  @override
   final jiraMyIssues = 'My issues';
   @override
   final jiraMineAssigned = 'Assigned to me';
@@ -1149,6 +1152,10 @@ class EnStrings extends Strings {
   @override
   final jiraErrBadRequest = 'Invalid request';
   @override
+  final jiraErrTooMany = 'Too many issues. Pick a board with a sprint or narrow the board filter';
+  @override
+  final jiraErrNoActiveSprint = 'No active sprint';
+  @override
   String jiraErrOther(String code) => "Jira request failed: $code";
   @override
   final jiraNoSite = 'Could not load Jira sites';
@@ -1196,6 +1203,139 @@ class EnStrings extends Strings {
   String jiraCommentFailed(String why) => "Could not send the comment: $why";
   @override
   final jiraCommentTooLong = 'Up to 8000 characters';
+  @override
+  final jiraMwInProgress = 'In progress';
+  @override
+  final jiraMwWaiting = 'Waiting on me';
+  @override
+  final jiraMwNext = 'Up next';
+  @override
+  final jiraMwInProgressWhy = 'Assigned to me · in progress';
+  @override
+  final jiraMwWaitingWhy = 'Mentions · new assignments · my stalled issues';
+  @override
+  final jiraMwNextWhy = 'This sprint · assigned to me · by priority';
+  @override
+  final jiraMwNextNoSprint = 'Assigned to me · to do';
+  @override
+  final jiraMwDoneHidden = 'done hidden';
+  @override
+  final jiraMwEmpty = 'Nothing here';
+  @override
+  final jiraOpenAsTable = 'Open as table';
+  @override
+  final jiraLoadMore = 'Load more';
+  @override
+  final jiraBack = 'Back';
+  @override
+  final jiraSessionStart = 'Start';
+  @override
+  final jiraSessionOpen = 'Open session';
+  @override
+  final jiraSessionLabel = 'pitwall session';
+  @override
+  final jiraQuickOverdue = 'Overdue';
+  @override
+  final jiraQuickStale = 'Not moving';
+  @override
+  final jiraQuickSprint = 'This sprint';
+  @override
+  final jiraQuickStalled = 'Stalled';
+  @override
+  final jiraQuickUnassigned = 'Unassigned';
+  @override
+  final jiraQuickRecent = 'Recently viewed';
+  @override
+  final jiraQuickStalledOff = 'Pick stalled statuses in Settings';
+  @override
+  final jiraColSession = 'pitwall session';
+  @override
+  final jiraTeamPick = 'Choose boards';
+  @override
+  final jiraTeamPickTitle = 'Boards for the team overview';
+  @override
+  String jiraTeamPickHint(int max) => 'Up to $max boards in the menu';
+  @override
+  final jiraTeamNoBoards = 'No boards';
+  @override
+  final jiraTeamScrum = 'Scrum';
+  @override
+  final jiraTeamKanban = 'Kanban';
+  @override
+  final jiraTeamBoardFilter = 'Open issues + done in the last 2 weeks';
+  @override
+  String jiraTeamDates(DateTime start, DateTime end) => '${_month(start)} ${start.day} – ${_month(end)} ${end.day}';
+  @override
+  String jiraTeamDaysLeft(int days) => days >= 0 ? '$days days left' : 'ended ${-days} days ago';
+  @override
+  final jiraTeamProgress = 'Progress';
+  @override
+  String jiraTeamDoneOf(int total) => '/ $total done';
+  @override
+  final jiraTeamPeople = 'By person';
+  @override
+  final jiraTeamPeopleSub = 'Workload · stalled · overdue';
+  @override
+  final jiraTeamColName = 'Name';
+  @override
+  final jiraTeamColLoad = 'Workload';
+  @override
+  final jiraTeamColStalled = 'Stalled';
+  @override
+  final jiraTeamNoPeople = 'No assigned issues';
+  @override
+  final jiraTeamAttention = 'Needs attention';
+  @override
+  final jiraTeamAttentionSub = 'Most urgent first';
+  @override
+  final jiraTeamNoAttention = 'Nothing needs attention';
+  @override
+  final jiraTagFlagged = 'Flagged';
+  @override
+  final jiraTagStalledStatus = 'Stalled status';
+  @override
+  String jiraTagOverdue(int days) => '$days days overdue';
+  @override
+  String jiraTagStale(int days) => 'Idle for $days days';
+  @override
+  String jiraTeamCounted(int n) => 'Counted $n issues';
+  @override
+  final jiraTeamIdle = 'Choose a board to see the team overview';
+  @override
+  String jiraPersonSub(String scope, int n) => '$scope · $n issues';
+  @override
+  final jiraPersonFirst = 'First';
+  @override
+  String jiraPersonDone(int n) => 'Done $n';
+  @override
+  final jiraShowMore = 'Show';
+  @override
+  final jiraAssignChange = 'Change assignee';
+  @override
+  final jiraAssignSearch = 'Find a person';
+  @override
+  final jiraAssignNone = 'No one found';
+  @override
+  final jiraAssignNoPerm = "You don't have permission to change this issue's assignee";
+  @override
+  final jiraAssignUnknown = 'Could not confirm the change. Check the assignee.';
+  @override
+  final jiraStalledTitle = 'Statuses that count as stalled';
+  @override
+  final jiraStalledHint = 'Issues in these statuses, and issues flagged on a board, count as stalled. Saved per site.';
+  @override
+  String jiraStalledCount(int n) => '$n stalled statuses';
+  @override
+  final jiraStalledLoadFailed = "Couldn't load the status list";
+  @override
+  final jiraEpicGroup = 'Group by epic';
+  @override
+  final jiraNoEpic = 'No epic';
+  @override
+  final jiraPersonAsList = 'View as list';
+
+  static String _month(DateTime d) =>
+      const ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.month - 1];
   @override
   final settingsJiraGroup = 'Jira notifications';
   @override

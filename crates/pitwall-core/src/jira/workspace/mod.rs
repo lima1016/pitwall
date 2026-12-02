@@ -6,6 +6,7 @@
 pub mod html;
 pub mod mention;
 pub mod ops;
+pub mod team;
 
 use serde::Serialize;
 use serde_json::Value;
@@ -94,6 +95,9 @@ pub struct IssueRow {
     /// `YYYY-MM-DD`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub due: Option<String>,
+    /// Cloud `parent`(에픽 등, 목록 에픽별 묶기). Server/DC Epic Link는 [확인 필요]라 비워 둔다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent: Option<ParentRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -124,11 +128,9 @@ impl std::fmt::Debug for Comment {
 /// 이슈 상세. 줄 필드가 평평하게 펼쳐진다.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct IssueDetail {
+    /// `parent`는 줄([`IssueRow::parent`])에 있다.
     #[serde(flatten)]
     pub row: IssueRow,
-    /// Cloud `parent`(에픽 등). Server/DC Epic Link는 [확인 필요]라 비워 둔다.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub parent: Option<ParentRef>,
     pub description: String,
     /// 오래된 순, 최근 [`DETAIL_COMMENTS`]개.
     pub comments: Vec<Comment>,
@@ -271,6 +273,23 @@ pub fn parse_row(issue: &Value, cloud: bool) -> Option<IssueRow> {
         reporter: obj("reporter").and_then(|u| parse_user(u, cloud)),
         updated: s(f, "updated").map(to_rfc3339).unwrap_or_default(),
         due: s(f, "duedate").map(str::to_owned),
+        parent: parse_parent(f, cloud),
+    })
+}
+
+/// Cloud `fields.parent` → [`ParentRef`]. Server/DC는 `None` (Epic Link는 [확인 필요]).
+fn parse_parent(f: &Value, cloud: bool) -> Option<ParentRef> {
+    if !cloud {
+        return None;
+    }
+    let p = f.get("parent")?;
+    Some(ParentRef {
+        key: s(p, "key")?.to_owned(),
+        summary: p
+            .pointer("/fields/summary")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned(),
     })
 }
 
@@ -326,20 +345,6 @@ pub fn parse_detail(
 ) -> Option<IssueDetail> {
     let row = parse_row(issue, cloud)?;
     let f = issue.get("fields").unwrap_or(&Value::Null);
-    let parent = if cloud {
-        f.get("parent").and_then(|p| {
-            Some(ParentRef {
-                key: s(p, "key")?.to_owned(),
-                summary: p
-                    .pointer("/fields/summary")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_owned(),
-            })
-        })
-    } else {
-        None
-    };
     let description = match issue
         .pointer("/renderedFields/description")
         .and_then(Value::as_str)
@@ -386,7 +391,6 @@ pub fn parse_detail(
         .unwrap_or(out.len() as u64);
     Some(IssueDetail {
         row,
-        parent,
         description,
         comments: out,
         comment_total: total,
@@ -548,7 +552,8 @@ mod tests {
                     "assignee": { "accountId": "557058:abc", "displayName": "Kim" },
                     "reporter": { "accountId": "557058:def", "displayName": "Lee" },
                     "updated": "2026-12-02T10:00:00.000+0900",
-                    "duedate": "2026-12-10"
+                    "duedate": "2026-12-10",
+                    "parent": { "key": "PW-1", "fields": { "summary": "에픽" } }
                 }
             }, { "key": "bad key" }],
             "nextPageToken": "tok-2",
@@ -593,7 +598,8 @@ mod tests {
                 "assignee": { "id": "557058:abc", "name": "Kim" },
                 "reporter": { "id": "557058:def", "name": "Lee" },
                 "updated": "2026-12-02T01:00:00Z",
-                "due": "2026-12-10"
+                "due": "2026-12-10",
+                "parent": { "key": "PW-1", "summary": "에픽" }
             })
         );
         let mut last = cloud_search();
@@ -625,7 +631,6 @@ mod tests {
     #[test]
     fn parses_detail_with_comments_oldest_first() {
         let mut issue = cloud_search()["issues"][0].clone();
-        issue["fields"]["parent"] = json!({ "key": "PW-1", "fields": { "summary": "에픽" } });
         issue["fields"]["description"] = json!("h1. raw");
         issue["renderedFields"] = json!({ "description": "<h1>제목</h1><p>본문 &amp; 끝</p>" });
         let comments = json!({
@@ -640,7 +645,7 @@ mod tests {
         let d = parse_detail(&issue, &comments, true, &["557058:abc".into()]).unwrap();
         assert_eq!(d.description, "제목\n\n본문 & 끝");
         assert_eq!(
-            d.parent,
+            d.row.parent,
             Some(ParentRef {
                 key: "PW-1".into(),
                 summary: "에픽".into()
@@ -654,6 +659,15 @@ mod tests {
         assert!(d.comments[1].mentions_me);
         let v = serde_json::to_value(&d).unwrap();
         assert_eq!(v["key"], "PW-12", "줄 필드가 평평하게 펼쳐진다");
+        assert_eq!(v["parent"], json!({ "key": "PW-1", "summary": "에픽" }));
+        assert_eq!(
+            serde_json::to_string(&d)
+                .unwrap()
+                .matches("\"parent\"")
+                .count(),
+            1,
+            "parent는 한 번만"
+        );
         assert_eq!(
             v["comments"][1]["author"],
             json!({ "id": "a2", "name": "Park" })
@@ -665,7 +679,7 @@ mod tests {
         s_issue["fields"]["parent"] = json!({ "key": "OPS-1" });
         s_issue["fields"]["description"] = json!("그냥 글");
         let d = parse_detail(&s_issue, &json!({ "comments": [] }), false, &[]).unwrap();
-        assert_eq!(d.parent, None);
+        assert_eq!(d.row.parent, None);
         assert_eq!(d.description, "그냥 글");
         assert_eq!(d.comment_total, 0);
     }

@@ -70,12 +70,24 @@ pub struct DiskRoots {
 }
 
 /// 항목 하나를 잰 결과 (`GET /api/maintenance/disk`의 `items` 한 줄).
+/// `removable_*`·`protected_files`는 요청한 기간 값이고, `by_days`에 1/3/5일 값이 모두 있다.
 #[derive(Serialize, Debug)]
 pub struct DiskItem {
     pub id: DiskItemId,
     pub root: Option<PathBuf>,
     pub total_bytes: u64,
     pub total_files: u64,
+    pub removable_bytes: u64,
+    pub removable_files: u64,
+    pub protected_files: u64,
+    /// `ALLOWED_DAYS` 순서. 한 번 돈 결과로 센다(기간을 바꿀 때 다시 돌지 않게).
+    pub by_days: Vec<PeriodCount>,
+}
+
+/// 한 기간의 지울 수 있는 양 (`items[].by_days` 한 줄).
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PeriodCount {
+    pub days: u32,
     pub removable_bytes: u64,
     pub removable_files: u64,
     pub protected_files: u64,
@@ -92,45 +104,57 @@ pub struct CleanReport {
 
 /// 다섯 항목을 잰다. `DiskItemId::ALL` 순서로 한 줄씩 돌려준다. 루트가 없으면 0으로 채운 줄이다.
 /// 수정 시각이 `days`일보다 오래된 파일이 지울 수 있는 것이고, `protected`의 세션 id는
-/// 기간과 상관없이 남긴다(체크포인트·대화 기록).
+/// 기간과 상관없이 남긴다(체크포인트·대화 기록). 폴더는 항목마다 한 번만 돈다.
 pub fn scan(
     roots: &DiskRoots,
     days: u32,
     protected: &HashSet<String>,
     now: SystemTime,
 ) -> Vec<DiskItem> {
-    let mut items = Vec::with_capacity(DiskItemId::ALL.len());
-    for id in DiskItemId::ALL {
-        let sel = candidates(roots, id, days, protected, now);
-        items.push(measure(id, sel));
-    }
-    items
+    DiskItemId::ALL
+        .iter()
+        .map(|&id| measure(id, candidates(roots, id, protected), days, now))
+        .collect()
 }
 
-/// 한 항목의 후보를 크기와 수로 줄인다.
-fn measure(id: DiskItemId, sel: Selection) -> DiskItem {
-    let mut item = DiskItem {
+/// 한 항목의 후보를 크기와 수로 줄인다. 기간별 셈은 메모리에 든 목록만 다시 본다.
+fn measure(id: DiskItemId, sel: Selection, days: u32, now: SystemTime) -> DiskItem {
+    let picked = count(&sel.files, days, now);
+    let by_days = ALLOWED_DAYS
+        .iter()
+        .map(|&d| count(&sel.files, d, now))
+        .collect();
+    DiskItem {
         id,
         root: sel.root,
-        total_bytes: 0,
-        total_files: 0,
+        total_bytes: sel.files.iter().map(|c| c.bytes).sum(),
+        total_files: sel.files.len() as u64,
+        removable_bytes: picked.removable_bytes,
+        removable_files: picked.removable_files,
+        protected_files: picked.protected_files,
+        by_days,
+    }
+}
+
+fn count(files: &[Candidate], days: u32, now: SystemTime) -> PeriodCount {
+    let cutoff = Cutoff::new(now, days);
+    let mut p = PeriodCount {
+        days,
         removable_bytes: 0,
         removable_files: 0,
         protected_files: 0,
     };
-    for c in &sel.files {
-        item.total_bytes += c.bytes;
-        item.total_files += 1;
-        match c.class {
+    for c in files {
+        match c.class(cutoff) {
             Class::Removable => {
-                item.removable_bytes += c.bytes;
-                item.removable_files += 1;
+                p.removable_bytes += c.bytes;
+                p.removable_files += 1;
             }
-            Class::Protected => item.protected_files += 1,
+            Class::Protected => p.protected_files += 1,
             Class::Kept => {}
         }
     }
-    item
+    p
 }
 
 /// 고른 항목에서 지울 수 있는 파일을 지운다. 대상은 여기서 다시 고른다(이전 재기 결과를 믿지 않는다).
@@ -142,21 +166,24 @@ pub fn clean(
     protected: &HashSet<String>,
     now: SystemTime,
 ) -> CleanReport {
+    let cutoff = Cutoff::new(now, days);
     let mut report = CleanReport::default();
     for id in DiskItemId::ALL {
         if !ids.contains(&id) {
             continue;
         }
-        let sel = candidates(roots, id, days, protected, now);
+        let sel = candidates(roots, id, protected);
         for c in &sel.files {
-            match c.class {
+            match c.class(cutoff) {
                 Class::Removable => remove_counted(c, &mut report),
                 Class::Protected => report.skipped_protected += 1,
                 Class::Kept => {}
             }
         }
-        for dir in &sel.old_dirs {
-            remove_empty_dir(dir, &roots.temp);
+        for dir in &sel.dirs {
+            if cutoff.is_old(dir.modified) {
+                remove_empty_dir(&dir.path, &roots.temp);
+            }
         }
     }
     report
@@ -173,20 +200,43 @@ enum Class {
     Kept,
 }
 
+/// 후보 파일을 어떻게 분류하는지. 기간은 분류할 때 받는다(한 번 돌고 여러 기간으로 센다).
+#[derive(Clone, Copy)]
+enum Rule {
+    /// 캐시·임시 파일: 기간이 지나면 `Removable`, 아니면 `Kept`.
+    Age,
+    /// 체크포인트·대화 기록: 보호된 세션이면 늘 `Protected`, 아니면 기간 안일 때 `Protected`.
+    Session { kept: bool },
+    /// 기간과 상관없다 (백업: 개수로 정한다).
+    Fixed(Class),
+}
+
 struct Candidate {
     path: PathBuf,
     /// 지우기 직전에 정규화한 부모 폴더가 이 폴더 아래인지 다시 본다.
     root: PathBuf,
     bytes: u64,
-    class: Class,
+    modified: Option<SystemTime>,
+    rule: Rule,
+}
+
+impl Candidate {
+    fn class(&self, cutoff: Cutoff) -> Class {
+        match self.rule {
+            Rule::Age => cutoff.class(self.modified, Class::Kept),
+            Rule::Session { kept: true } => Class::Protected,
+            Rule::Session { kept: false } => cutoff.class(self.modified, Class::Protected),
+            Rule::Fixed(class) => class,
+        }
+    }
 }
 
 /// 한 항목의 대상. `scan`과 `clean`이 같은 규칙을 쓰도록 `candidates` 한 곳에서 만든다.
 struct Selection {
     root: Option<PathBuf>,
     files: Vec<Candidate>,
-    /// `temp`만: 수정 시각이 기간보다 오래된 하위 폴더. 깊은 것이 먼저 온다.
-    old_dirs: Vec<PathBuf>,
+    /// `temp`만: 하위 폴더. 깊은 것이 먼저 온다. 기간이 지난 것만 비었을 때 지운다.
+    dirs: Vec<Found>,
 }
 
 impl Selection {
@@ -194,16 +244,17 @@ impl Selection {
         Selection {
             root,
             files: Vec::new(),
-            old_dirs: Vec::new(),
+            dirs: Vec::new(),
         }
     }
 
-    fn push(&mut self, f: Found, root: &Path, class: Class) {
+    fn push(&mut self, f: Found, root: &Path, rule: Rule) {
         self.files.push(Candidate {
             path: f.path,
             root: root.to_path_buf(),
             bytes: f.bytes,
-            class,
+            modified: f.modified,
+            rule,
         });
     }
 }
@@ -256,22 +307,15 @@ impl Cutoff {
     }
 }
 
-/// 한 항목의 대상 파일을 고른다. `scan`과 `clean`이 함께 쓴다.
-fn candidates(
-    roots: &DiskRoots,
-    id: DiskItemId,
-    days: u32,
-    protected: &HashSet<String>,
-    now: SystemTime,
-) -> Selection {
-    let cutoff = Cutoff::new(now, days);
+/// 한 항목의 대상 파일을 고른다. `scan`과 `clean`이 함께 쓴다. 기간은 보지 않는다.
+fn candidates(roots: &DiskRoots, id: DiskItemId, protected: &HashSet<String>) -> Selection {
     let home = roots.claude_home.as_deref();
     match id {
-        DiskItemId::ClaudeCache => cache(home, cutoff),
-        DiskItemId::ClaudeCheckpoints => checkpoints(home, cutoff, protected),
-        DiskItemId::ClaudeTranscripts => transcripts(home, cutoff, protected),
+        DiskItemId::ClaudeCache => cache(home),
+        DiskItemId::ClaudeCheckpoints => checkpoints(home, protected),
+        DiskItemId::ClaudeTranscripts => transcripts(home, protected),
         DiskItemId::Temp if is_safe_temp_root(&roots.temp, paths::home_dir().as_deref()) => {
-            temp(&roots.temp, cutoff)
+            temp(&roots.temp)
         }
         DiskItemId::Temp => Selection::empty(None),
         DiskItemId::PitwallBackups => backups(home),
@@ -279,7 +323,7 @@ fn candidates(
 }
 
 /// `claude_cache`: 캐시 폴더 안의 모든 파일. 기간만 본다(세션 id로 거르지 않는다).
-fn cache(home: Option<&Path>, cutoff: Cutoff) -> Selection {
+fn cache(home: Option<&Path>) -> Selection {
     let Some(home) = home else {
         return Selection::empty(None);
     };
@@ -290,15 +334,14 @@ fn cache(home: Option<&Path>, cutoff: Cutoff) -> Selection {
             continue;
         }
         for f in files_under(&root) {
-            let class = cutoff.class(f.modified, Class::Kept);
-            sel.push(f, &root, class);
+            sel.push(f, &root, Rule::Age);
         }
     }
     sel
 }
 
 /// `claude_checkpoints`: `file-history/<세션 id>/` 안의 파일. 세션 id는 폴더 이름이다.
-fn checkpoints(home: Option<&Path>, cutoff: Cutoff, keep: &HashSet<String>) -> Selection {
+fn checkpoints(home: Option<&Path>, keep: &HashSet<String>) -> Selection {
     let Some(root) = home.map(|h| h.join("file-history")) else {
         return Selection::empty(None);
     };
@@ -309,8 +352,7 @@ fn checkpoints(home: Option<&Path>, cutoff: Cutoff, keep: &HashSet<String>) -> S
     for (sid, dir) in sub_dirs(&root) {
         let kept = keep.contains(&sid);
         for f in files_under(&dir) {
-            let class = session_class(cutoff, kept, f.modified);
-            sel.push(f, &root, class);
+            sel.push(f, &root, Rule::Session { kept });
         }
     }
     sel
@@ -318,7 +360,7 @@ fn checkpoints(home: Option<&Path>, cutoff: Cutoff, keep: &HashSet<String>) -> S
 
 /// `claude_transcripts`: `projects/<프로젝트>/` 바로 아래의 `<세션 id>.jsonl`과 `<세션 id>/` 폴더 안
 /// 파일. `memory/`는 세지도 들어가지도 않는다. 그 밖의 맨 위 파일은 건드리지 않는다.
-fn transcripts(home: Option<&Path>, cutoff: Cutoff, keep: &HashSet<String>) -> Selection {
+fn transcripts(home: Option<&Path>, keep: &HashSet<String>) -> Selection {
     let Some(root) = home.map(|h| h.join("projects")) else {
         return Selection::empty(None);
     };
@@ -330,8 +372,7 @@ fn transcripts(home: Option<&Path>, cutoff: Cutoff, keep: &HashSet<String>) -> S
         for (sid, files) in sessions(&project) {
             let kept = keep.contains(&sid);
             for f in files {
-                let class = session_class(cutoff, kept, f.modified);
-                sel.push(f, &root, class);
+                sel.push(f, &root, Rule::Session { kept });
             }
         }
     }
@@ -345,8 +386,7 @@ fn sessions(project: &Path) -> Vec<(String, Vec<Found>)> {
         return out;
     };
     for entry in entries.flatten() {
-        let path = entry.path();
-        let Ok(md) = fs::symlink_metadata(&path) else {
+        let Ok(md) = entry.metadata() else {
             continue;
         };
         if is_link(&md) {
@@ -357,7 +397,7 @@ fn sessions(project: &Path) -> Vec<(String, Vec<Found>)> {
             if name.eq_ignore_ascii_case(MEMORY_DIR) {
                 continue;
             }
-            let files = files_under(&path);
+            let files = files_under(&entry.path());
             out.push((name, files));
             continue;
         }
@@ -365,20 +405,11 @@ fn sessions(project: &Path) -> Vec<(String, Vec<Found>)> {
             continue;
         };
         if md.is_file() {
-            let found = Found::new(path, &md);
+            let found = Found::new(entry.path(), &md);
             out.push((sid.to_string(), vec![found]));
         }
     }
     out
-}
-
-/// 체크포인트·대화 기록: 보호된 세션이거나 기간 안이면 `Protected`.
-fn session_class(cutoff: Cutoff, kept: bool, modified: Option<SystemTime>) -> Class {
-    if kept {
-        Class::Protected
-    } else {
-        cutoff.class(modified, Class::Protected)
-    }
 }
 
 /// `%TEMP%`로 받은 폴더를 정리 대상으로 써도 되는지. 환경 변수가 잘못돼 드라이브 루트·홈·홈 상위나
@@ -397,21 +428,16 @@ pub fn is_safe_temp_root(temp: &Path, home: Option<&Path>) -> bool {
     !home.is_some_and(|h| paths::is_within(h, &real))
 }
 
-/// `temp`: 아래의 모든 파일. 기간만 본다. 파일을 지운 뒤 비게 될 수 있는 오래된 하위 폴더도 고른다.
+/// `temp`: 아래의 모든 파일. 기간만 본다. 파일을 지운 뒤 비게 될 수 있는 하위 폴더도 담는다.
 /// 폴더 수정 시각은 파일을 지우기 전에 잰 값이다(지우면 부모 폴더 시각이 바뀐다).
-fn temp(root: &Path, cutoff: Cutoff) -> Selection {
+fn temp(root: &Path) -> Selection {
     let mut walk = Walk::default();
     walk_dir(root, &mut walk);
     let mut sel = Selection::empty(Some(root.to_path_buf()));
     for f in walk.files {
-        let class = cutoff.class(f.modified, Class::Kept);
-        sel.push(f, root, class);
+        sel.push(f, root, Rule::Age);
     }
-    for d in walk.dirs {
-        if cutoff.is_old(d.modified) {
-            sel.old_dirs.push(d.path);
-        }
-    }
+    sel.dirs = walk.dirs;
     sel
 }
 
@@ -431,28 +457,21 @@ fn backups(home: Option<&Path>) -> Selection {
         if !name.starts_with(BACKUP_PREFIX) {
             continue;
         }
-        let path = entry.path();
-        let Ok(md) = fs::symlink_metadata(&path) else {
+        let Ok(md) = entry.metadata() else {
             continue;
         };
         if md.is_file() && !is_link(&md) {
-            found.push((name, path, md.len()));
+            found.push((name, Found::new(entry.path(), &md)));
         }
     }
-    found.sort();
-    found.reverse();
-    for (i, (_, path, bytes)) in found.into_iter().enumerate() {
+    found.sort_by(|a, b| b.0.cmp(&a.0));
+    for (i, (_, f)) in found.into_iter().enumerate() {
         let class = if i < KEEP_BACKUPS {
             Class::Kept
         } else {
             Class::Removable
         };
-        sel.files.push(Candidate {
-            path,
-            root: home.to_path_buf(),
-            bytes,
-            class,
-        });
+        sel.push(f, home, Rule::Fixed(class));
     }
     sel
 }
@@ -464,10 +483,12 @@ fn sub_dirs(dir: &Path) -> Vec<(String, PathBuf)> {
         return out;
     };
     for entry in entries.flatten() {
-        let path = entry.path();
-        if is_plain_dir(&path) {
+        let Ok(md) = entry.metadata() else {
+            continue;
+        };
+        if md.is_dir() && !is_link(&md) {
             let name = entry.file_name().to_string_lossy().into_owned();
-            out.push((name, path));
+            out.push((name, entry.path()));
         }
     }
     out
@@ -481,23 +502,26 @@ fn files_under(dir: &Path) -> Vec<Found> {
 }
 
 /// `dir` 아래를 모두 돈다. 링크·재분석 지점은 세지도 들어가지도 않는다. 읽을 수 없는 것은 건너뛴다.
+/// 크기·수정 시각·속성은 `DirEntry::metadata`로 얻는다. 링크를 따라가지 않고, Windows에서는 폴더
+/// 목록에 함께 온 값이라 파일을 따로 열지 않는다(파일마다 `symlink_metadata`를 부르면 그 수만큼 연다).
+/// 쓰는 중인 파일은 크기가 조금 늦게 보일 수 있지만, 지울 때는 그 자리에서 다시 잰다.
 fn walk_dir(dir: &Path, out: &mut Walk) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
-        let path = entry.path();
-        let Ok(md) = fs::symlink_metadata(&path) else {
+        let Ok(md) = entry.metadata() else {
             continue;
         };
         if is_link(&md) {
             continue;
         }
         if md.is_dir() {
+            let path = entry.path();
             walk_dir(&path, out);
             out.dirs.push(Found::new(path, &md));
         } else if md.is_file() {
-            out.files.push(Found::new(path, &md));
+            out.files.push(Found::new(entry.path(), &md));
         }
     }
 }
@@ -701,6 +725,38 @@ mod tests {
         assert_eq!(item.removable_files, 2);
         assert_eq!(item.removable_bytes, 20);
         assert_eq!(item.protected_files, 0);
+    }
+
+    /// 한 번 재면 1/3/5일 기간의 지울 수 있는 양이 모두 나온다. 위쪽 필드는 요청한 기간 값이다.
+    #[test]
+    fn scan_counts_every_period_in_one_pass() {
+        let fx = Fixture::new();
+        let ago = |d: u64| SystemTime::now() - Duration::from_secs(d * DAY_SECS + 3600);
+        let cache = fx.home.join("paste-cache");
+        put(&cache.join("2d"), ago(2));
+        put(&cache.join("4d"), ago(4));
+        put(&cache.join("6d"), ago(6));
+        put(&cache.join("new"), SystemTime::now());
+        put(&fx.home.join("projects").join("p").join("s.jsonl"), ago(4));
+        let items = scan(&fx.roots(), 3, &none(), SystemTime::now());
+
+        let c = row(&items, DiskItemId::ClaudeCache);
+        let got: Vec<(u32, u64, u64)> = c
+            .by_days
+            .iter()
+            .map(|p| (p.days, p.removable_files, p.removable_bytes))
+            .collect();
+        assert_eq!(got, [(1, 3, 30), (3, 2, 20), (5, 1, 10)]);
+        assert_eq!((c.removable_files, c.removable_bytes), (2, 20));
+        assert_eq!(c.total_files, 4);
+
+        let t = row(&items, DiskItemId::ClaudeTranscripts);
+        let got: Vec<(u32, u64, u64)> = t
+            .by_days
+            .iter()
+            .map(|p| (p.days, p.removable_files, p.protected_files))
+            .collect();
+        assert_eq!(got, [(1, 1, 0), (3, 1, 0), (5, 0, 1)]);
     }
 
     #[test]

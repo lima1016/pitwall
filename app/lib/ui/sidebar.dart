@@ -415,7 +415,6 @@ class _SidebarState extends State<Sidebar> {
       selected: s.key == focusKey,
       open: openKeys.contains(s.key),
       unseen: controller.isUnseenDone(s),
-      controller: controller,
       tint: tint,
       onTap: () => controller.openSession(s),
     );

@@ -7,13 +7,20 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/jira_types.dart';
 import '../i18n/strings.dart';
+import '../state/jira_my_work.dart';
 import '../state/jira_notices.dart';
+import '../state/jira_query.dart' show andJql, teamPersonCondition, teamTileCondition;
+import '../state/jira_team.dart';
 import '../state/jira_workspace.dart';
 import '../theme/tokens.dart';
+import 'jira/jira_common.dart';
 import 'jira/jira_detail.dart';
 import 'jira/jira_list.dart';
+import 'jira/jira_my_work.dart';
 import 'jira/jira_nav.dart';
 import 'jira/jira_notices_pane.dart';
+import 'jira/jira_session_chip.dart';
+import 'jira/jira_team.dart';
 
 /// Jira 브랜드 파랑 (아이콘·키 글자).
 const jiraBlue = Color(0xFF2684FF);
@@ -36,6 +43,8 @@ class JiraView extends StatefulWidget {
     required this.jira,
     required this.api,
     this.store,
+    this.easyStore,
+    this.sessions,
     this.onStartWorktree,
     this.onOpenAccounts,
     this.debounce = const Duration(milliseconds: 300),
@@ -43,6 +52,12 @@ class JiraView extends StatefulWidget {
   final JiraNotices jira;
   final JiraWorkspaceApi? api;
   final JiraViewsStore? store;
+
+  /// 팀 보드·"멈춤으로 볼 상태" (J3). 없으면(테스트) 저장하지 않는다.
+  final JiraEasyStore? easyStore;
+
+  /// pitwall 세션 목록 (세션 칩, J3). 없으면 칩을 그리지 않는다.
+  final JiraSessionSource? sessions;
   final void Function(JiraIssueDetail detail)? onStartWorktree;
   final VoidCallback? onOpenAccounts;
   final Duration debounce;
@@ -53,6 +68,23 @@ class JiraView extends StatefulWidget {
 
 class _JiraViewState extends State<JiraView> {
   JiraWorkspaceController? _ws;
+
+  /// 내 할 일 (J3). 사이트마다 만들고, 사이트를 바꾸거나 화면을 닫으면 버린다.
+  JiraMyWorkController? _myWork;
+
+  /// 팀 현황 (J3). 사이트마다 만든다.
+  JiraTeamController? _team;
+
+  /// 오른쪽에 요약을 보이는 팀원 (팀 현황에서 눌렀을 때).
+  JiraTeamPerson? _person;
+
+  /// [표로 보기]로 연 목록과 그 전에 보던 곳 ([돌아가기]).
+  JiraNav? _openedList;
+  JiraNav? _backTo;
+
+  /// "멈춤으로 볼 상태" (사이트 → 상태 id). 화면을 열 때와 왼쪽에서 고를 때 다시 읽는다.
+  Map<String, List<String>> _stalledIds = const {};
+  JiraNav? _lastNav;
 
   /// 목록을 받은 뒤 새 알림이 왔다 ("새 변경 있음").
   bool _newChanges = false;
@@ -66,7 +98,13 @@ class _JiraViewState extends State<JiraView> {
     _topNotice = widget.jira.notices.firstOrNull?.key;
     widget.jira.addListener(_onJira);
     if (api == null) return;
-    final ws = JiraWorkspaceController(api: api, store: widget.store, debounce: widget.debounce)..addListener(_onWs);
+    _readStalled();
+    final ws = JiraWorkspaceController(
+      api: api,
+      store: widget.store,
+      debounce: widget.debounce,
+      stalledStatuses: (site) => _stalledIds[site] ?? const [],
+    )..addListener(_onWs);
     _ws = ws;
     final req = widget.jira.takeOpenRequest();
     ws.open(
@@ -82,14 +120,95 @@ class _JiraViewState extends State<JiraView> {
   void dispose() {
     widget.jira.removeListener(_onJira);
     _ws?.dispose();
+    _myWork?.dispose();
+    _team?.dispose();
     super.dispose();
   }
 
+  void _readStalled() => _stalledIds = widget.easyStore?.loadJiraStalledStatuses() ?? const {};
+
   void _onWs() {
     final ws = _ws!;
+    _sync(ws);
     // 목록을 새로 받기 시작하면 "새 변경 있음"을 지운다.
     if (ws.loading && !_wasLoading && _newChanges) setState(() => _newChanges = false);
     _wasLoading = ws.loading;
+  }
+
+  /// 사이트·왼쪽 선택에 맞춰 내 할 일을 만들고 받는다. 화면이 열려 있을 때만 묻는다.
+  void _sync(JiraWorkspaceController ws) {
+    final site = ws.site;
+    if (site == null) return;
+    if (ws.nav != _lastNav) {
+      _lastNav = ws.nav;
+      _readStalled();
+      if (ws.nav != _openedList) _openedList = _backTo = null;
+      _person = null;
+    }
+    var mw = _myWork;
+    if (mw == null || mw.siteId != site.siteId) {
+      mw?.dispose();
+      mw = _myWork = JiraMyWorkController(api: ws.api, siteId: site.siteId, notices: widget.jira, stalled: ws.stalled);
+      _team?.dispose();
+      final team = _team = JiraTeamController(api: ws.api, siteId: site.siteId, store: widget.easyStore);
+      // 고른 보드의 이름 (서버 30분 캐시). 고른 보드가 없으면 [보드 고르기]를 열 때 받는다.
+      if (team.selectedBoards.isNotEmpty) team.loadBoards();
+    }
+    if (ws.nav is JiraNavMyWork && !mw.loaded) {
+      mw.stalled = ws.stalled;
+      mw.load();
+    } else if (mw.stalled != ws.stalled) {
+      mw.setStalled(ws.stalled);
+    }
+  }
+
+  /// 왼쪽 "팀"의 보드: 고를 때마다 센다 (타이머 없음).
+  void _openTeam(int boardId) {
+    final ws = _ws!, team = _team;
+    if (team == null) return;
+    ws.selectNav(JiraNavTeam(boardId));
+    team.stalledStatuses = _stalledIds[team.siteId] ?? const [];
+    team.load(boardId);
+  }
+
+  /// 팀 현황의 이슈 줄·팀원 요약의 이슈: 오른쪽에 상세.
+  void _openIssue(String key) {
+    setState(() => _person = null);
+    _ws?.select(key);
+  }
+
+  /// [표로 보기]: 그 JQL로 J2 목록을 열고 [돌아가기]를 보인다.
+  void _openList(String title, String jql) {
+    final ws = _ws!;
+    final back = ws.nav;
+    final nav = JiraNavFilter(JiraFilter(id: 'pitwall:$title', name: title, jql: jql));
+    ws.selectNav(nav);
+    _openedList = nav;
+    _backTo = back;
+    setState(() {});
+  }
+
+  /// 팀 현황 숫자 칸: 범위 JQL에 그 칸의 조건을 붙여 목록을 연다. 조건이 없으면(멈춤 조건 없음) 열지 않는다.
+  void _openTile(String id, String label) {
+    final ws = _ws, t = _team?.team;
+    if (ws == null || t == null || t.scope.jql.isEmpty) return;
+    final cond = teamTileCondition(id, stalled: ws.stalled);
+    if (cond == null) return;
+    _openList('${t.scope.name} · $label', andJql(t.scope.jql, cond));
+  }
+
+  void _goBack() {
+    final back = _backTo;
+    if (back != null) _ws?.selectNav(back);
+  }
+
+  /// 카드의 [시작]: 상세를 받아 J2 [worktree에서 시작]과 같이 연다.
+  Future<void> _start(String key) async {
+    final ws = _ws, onStart = widget.onStartWorktree;
+    if (ws == null || onStart == null) return;
+    if (ws.selectedKey != key || ws.detail == null) await ws.select(key);
+    final d = ws.detail;
+    if (mounted && d != null && d.row.key == key) onStart(d);
   }
 
   void _onJira() {
@@ -125,7 +244,7 @@ class _JiraViewState extends State<JiraView> {
                 : Text(L.jiraNoSite, style: F.text(size: 13, color: p.muted)),
           );
         }
-        return LayoutBuilder(
+        final view = LayoutBuilder(
           builder: (context, box) {
             final narrow = box.maxWidth < 1000;
             return Container(
@@ -137,23 +256,73 @@ class _JiraViewState extends State<JiraView> {
                     width: narrow ? 180 : 220,
                     child: DecoratedBox(
                       decoration: BoxDecoration(border: Border(right: BorderSide(color: p.line))),
-                      child: JiraNavPane(ws: ws, notices: widget.jira),
+                      child: JiraNavPane(
+                        ws: ws,
+                        notices: widget.jira,
+                        team: _team,
+                        onTeam: _openTeam,
+                        onPickBoards: _team == null ? null : () => showTeamBoardPicker(context, _team!),
+                      ),
                     ),
                   ),
                   Expanded(
-                    child: ws.nav is JiraNavNotices
-                        ? JiraNoticesPane(jira: widget.jira, ws: ws)
-                        : JiraListPane(ws: ws, newChanges: _newChanges, onOpenAccounts: widget.onOpenAccounts),
+                    child: switch (ws.nav) {
+                      JiraNavNotices() => JiraNoticesPane(jira: widget.jira, ws: ws),
+                      JiraNavMyWork() when _myWork != null => JiraMyWorkPane(
+                        ws: ws,
+                        mw: _myWork!,
+                        onRefresh: () {
+                          _readStalled();
+                          _myWork?.stalled = ws.stalled;
+                          _myWork?.refresh();
+                        },
+                        onOpenTable: _openList,
+                        onStart: widget.onStartWorktree == null ? null : _start,
+                      ),
+                      JiraNavTeam() when _team != null => JiraTeamPane(
+                        team: _team!,
+                        selectedPerson: _person?.user.id,
+                        onRefresh: () {
+                          _readStalled();
+                          final t = _team!;
+                          t.stalledStatuses = _stalledIds[t.siteId] ?? const [];
+                          t.refresh();
+                        },
+                        onPerson: (x) => setState(() => _person = x),
+                        onIssue: _openIssue,
+                        onTile: _team!.team?.scope.jql.isNotEmpty ?? false ? _openTile : null,
+                      ),
+                      _ => JiraListPane(
+                        ws: ws,
+                        newChanges: _newChanges,
+                        onOpenAccounts: widget.onOpenAccounts,
+                        onBack: _backTo != null && ws.nav == _openedList ? _goBack : null,
+                      ),
+                    },
                   ),
                   SizedBox(
                     width: narrow ? 290 : 340,
-                    child: JiraDetailPane(ws: ws, onStartWorktree: widget.onStartWorktree),
+                    child: switch ((_person, _team?.team)) {
+                      (final x?, final t?) when ws.nav is JiraNavTeam => JiraPersonPane(
+                        key: ValueKey('jira-person-${x.user.id}'),
+                        person: x,
+                        team: t,
+                        onIssue: _openIssue,
+                        onClose: () => setState(() => _person = null),
+                        onList: t.scope.jql.isEmpty || x.user.id.isEmpty
+                            ? null
+                            : () => _openList(x.user.name, andJql(t.scope.jql, teamPersonCondition(x.user.id))),
+                      ),
+                      _ => JiraDetailPane(ws: ws, onStartWorktree: widget.onStartWorktree),
+                    },
                   ),
                 ],
               ),
             );
           },
         );
+        final src = widget.sessions;
+        return src == null ? view : JiraSessionScope(source: src, child: view);
       },
     );
   }
@@ -175,7 +344,7 @@ class _NoticesOnly extends StatelessWidget {
         children: [
           Row(
             children: [
-              const Icon(Icons.diamond, size: 16, color: jiraBlue),
+              const JiraMark(size: 16),
               const SizedBox(width: S.s2),
               Text(L.jiraNotices, style: F.text(size: 15, weight: 590, color: p.fg)),
               const Spacer(),

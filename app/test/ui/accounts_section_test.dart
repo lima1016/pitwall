@@ -4,10 +4,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/accounts_types.dart';
 import 'package:pitwall_app/api/client.dart' show ApiException;
+import 'package:pitwall_app/api/jira_types.dart';
 import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/main.dart' show themeFor;
 import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/accounts_section.dart';
+
+import '../state/jira_fake.dart';
 
 class FakeAccountsApi implements AccountsApi {
   FakeAccountsApi({this.github, List<ConnectedAccount>? accounts, this.addError})
@@ -228,5 +231,70 @@ void main() {
     );
     await pumpSection(tester, api);
     expect(find.textContaining('x.atlassian.net  ·  Kim  ·  Cloud'), findsOneWidget);
+  });
+
+  testWidgets('Jira 사이트 "멈춤으로 볼 상태": 상태 값(완료 제외)에서 골라 사이트별로 저장한다', (tester) async {
+    final api = FakeAccountsApi(
+      github: const GithubStatus(GithubState.loggedOut),
+      accounts: const [
+        ConnectedAccount(id: 's1', provider: AccountProvider.jira, kind: JiraKind.cloud, baseUrl: 'https://acme.atlassian.net', status: AccountCheck.ok),
+      ],
+    );
+    final jira = FakeWorkspaceApi()
+      ..fields = const JiraFields(
+        statuses: [
+          JiraStatusValue(id: '3', name: 'Blocked', category: JiraStatusCategory.inProgress),
+          JiraStatusValue(id: '10001', name: 'Waiting', category: JiraStatusCategory.todo),
+          JiraStatusValue(id: '5', name: 'Done', category: JiraStatusCategory.done),
+        ],
+      );
+    final store = MemoryEasyStore(stalled: {'other': ['9']});
+    tester.view.physicalSize = const Size(900, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: themeFor(Palette.dark),
+        home: Scaffold(
+          body: SingleChildScrollView(child: AccountsSection(api: api, jiraApi: jira, jiraStore: store)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(jira.count('fields'), 0, reason: '열기 전에는 묻지 않는다');
+    await tester.tap(find.byKey(const ValueKey('account-stalled-s1')));
+    await tester.pumpAndSettle();
+    expect(jira.count('fields'), 1);
+    expect(find.byKey(const ValueKey('jira-stalled-5')), findsNothing, reason: '완료 범주는 고를 수 없다');
+    await tester.tap(find.byKey(const ValueKey('jira-stalled-10001')));
+    await tester.tap(find.byKey(const ValueKey('jira-stalled-3')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('jira-stalled-save')));
+    await tester.pumpAndSettle();
+    expect(store.stalled, {
+      'other': ['9'],
+      's1': ['3', '10001'],
+    });
+    expect(find.textContaining(ko.jiraStalledCount(2)), findsOneWidget);
+    // 다시 열면 고른 것이 체크되어 있고, 모두 끄고 저장하면 그 사이트만 지운다.
+    await tester.tap(find.byKey(const ValueKey('account-stalled-s1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('jira-stalled-3')));
+    await tester.tap(find.byKey(const ValueKey('jira-stalled-10001')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('jira-stalled-save')));
+    await tester.pumpAndSettle();
+    expect(store.stalled, {
+      'other': ['9'],
+    });
+  });
+
+  testWidgets('Jira 작업 공간이 없으면 "멈춤으로 볼 상태" 버튼이 없다', (tester) async {
+    final api = FakeAccountsApi(
+      github: const GithubStatus(GithubState.loggedOut),
+      accounts: const [ConnectedAccount(id: 's1', provider: AccountProvider.jira, baseUrl: 'https://acme.atlassian.net')],
+    );
+    await pumpSection(tester, api);
+    expect(find.byKey(const ValueKey('account-stalled-s1')), findsNothing);
   });
 }

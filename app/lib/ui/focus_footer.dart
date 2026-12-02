@@ -1,5 +1,5 @@
 // 크게 보기 아래 세션 정보 줄 (DESIGN.md 8.1 "M6.0 UI 개편" 크게 보기 "아래 정보 줄").
-// 컨텍스트 사용률·지금 하는 일·작업 위치·브랜치를 한 줄로(시작 시각은 2026-12-02에 뺌). 분할 중이면 활성 칸 세션.
+// 컨텍스트 사용률·작업 위치·브랜치를 한 줄로(시작 시각·하는 일은 2026-12-02에 뺌). 분할 중이면 활성 칸 세션.
 // 값은 한 줄 말줄임, 전체는 툴팁.
 
 import 'package:material_ui/material_ui.dart';
@@ -15,7 +15,7 @@ class FocusFooter extends StatelessWidget {
   const FocusFooter({super.key, required this.session, this.controller});
   final Session session;
 
-  /// 있으면 하는 일·사용률만 바뀐 갱신에도 다시 그린다 (M6.7: 그런 갱신은 크게 보기를 다시 빌드하지 않는다).
+  /// 있으면 사용률만 바뀐 갱신에도 다시 그린다 (M6.7: 그런 갱신은 크게 보기를 다시 빌드하지 않는다).
   final BoardController? controller;
 
   static const height = 28.0;
@@ -35,7 +35,6 @@ class FocusFooter extends StatelessWidget {
         session: session,
         controller: controller,
         builder: (context, s) {
-          final activity = s.currentActivity;
           return Row(
             children: [
               // 컨텍스트 사용률: 맨 앞, 긴 막대 (2026-12-02 시작 시각 대신).
@@ -43,11 +42,6 @@ class FocusFooter extends StatelessWidget {
                 Text(L.detailContext, maxLines: 1, style: F.text(size: 11, color: p.faint)),
                 const SizedBox(width: S.s2),
                 ContextChip(session: s, controller: controller, barWidth: 64),
-                const SizedBox(width: S.s4),
-              ],
-              // 하는 일: 터미널이 있는 owned 세션만. observed 크게 보기는 본문에 이미 현재 활동 줄이 있다.
-              if (s.isOwned && activity != null && activity.isNotEmpty) ...[
-                Flexible(flex: 3, child: _Item('activity', L.detailActivity, activity, mono: true)),
                 const SizedBox(width: S.s4),
               ],
               Flexible(flex: 3, child: _Item('workspace', L.detailWorkspace, s.workspace, mono: true)),

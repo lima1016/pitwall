@@ -147,6 +147,109 @@ String _status(JiraChips c) {
   return cats ?? names!;
 }
 
+// ---- 빠른 보기 칩·멈춤 조건 (M6.5-J3, spec 2026-12-02-jira-easy §4·§5) ----
+
+/// 빠른 보기 칩. 켠 칩의 JQL 조각이 목록 JQL에 AND로 붙는다. 순서는 화면 순서이자 JQL 순서.
+enum JiraQuick {
+  overdue('duedate < now() AND statusCategory != Done'),
+  stale('statusCategory = "In Progress" AND updated < -14d'),
+  sprint('sprint in openSprints()'),
+
+  /// 멈춤 조건은 사이트마다 다르다 ([stalledClause]).
+  stalled(null),
+  unassigned('assignee is EMPTY'),
+  recent('issuekey in issueHistory()');
+
+  const JiraQuick(this._clause);
+  final String? _clause;
+
+  /// 이 칩의 JQL 조각. 멈춘 이슈 칩은 [stalled]를 쓰고, 없으면 null(칩을 쓸 수 없다).
+  String? clause({String? stalled}) => this == JiraQuick.stalled ? stalled : _clause;
+}
+
+final _flagField = RegExp(r'^customfield_(\d+)$');
+final _numericId = RegExp(r'^\d+$');
+
+/// 멈춤 조건: 플래그 필드(`customfield_N` → `cf[N] is not EMPTY`) OR 고른 상태(`status in (id, …)`).
+/// 둘 다 없으면 null. 둘이면 다른 조건과 AND로 묶일 수 있게 괄호로 싼다. 숫자가 아닌 id는 버린다.
+String? stalledClause(String? flagFieldId, Iterable<String> statusIds) {
+  final flag = _flagField.firstMatch(flagFieldId ?? '')?.group(1);
+  final ids = [
+    for (final id in statusIds)
+      if (_numericId.hasMatch(id)) id,
+  ];
+  final parts = [
+    if (flag != null) 'cf[$flag] is not EMPTY',
+    if (ids.isNotEmpty) 'status in (${ids.join(', ')})',
+  ];
+  return switch (parts) {
+    [] => null,
+    [final one] => one,
+    _ => '(${parts.join(' OR ')})',
+  };
+}
+
+/// 켠 빠른 보기 칩을 [jql]에 AND로 붙인다. 정렬은 맨 뒤에 그대로 둔다.
+String withQuick(String jql, Set<JiraQuick> quick, {String? stalled}) {
+  final frags = [
+    for (final q in JiraQuick.values)
+      if (quick.contains(q)) ?q.clause(stalled: stalled),
+  ];
+  if (frags.isEmpty) return jql;
+  final m = RegExp(r'(^|\s+)ORDER\s+BY\s+.*$', caseSensitive: false, dotAll: true).firstMatch(jql);
+  final order = m?.group(0)?.trim();
+  final core = (m == null ? jql : jql.substring(0, m.start)).trim();
+  final parts = [if (core.isNotEmpty) _wrap(core), ...frags];
+  return [parts.join(' AND '), ?order].join(' ');
+}
+
+/// 에픽 하나와 그 에픽에 든 줄 번호 (받은 페이지 안).
+class JiraEpicGroup {
+  const JiraEpicGroup(this.epic, this.rows);
+
+  /// null이면 "에픽 없음".
+  final JiraParent? epic;
+  final List<int> rows;
+}
+
+/// 받은 줄을 에픽(`parent`)으로 묶는다 (J3, spec 2026-12-02-jira-easy §4). 요청 없음.
+/// 에픽은 처음 나온 순서, 줄은 받은 순서. 에픽 없는 줄은 맨 뒤 한 묶음.
+List<JiraEpicGroup> groupByEpic(List<JiraIssueRow> rows) {
+  final byKey = <String, (JiraParent, List<int>)>{};
+  final none = <int>[];
+  for (var i = 0; i < rows.length; i++) {
+    final p = rows[i].parent;
+    if (p == null) {
+      none.add(i);
+    } else {
+      (byKey[p.key] ??= (p, <int>[])).$2.add(i);
+    }
+  }
+  return [
+    for (final (p, idx) in byKey.values) JiraEpicGroup(p, idx),
+    if (none.isNotEmpty) JiraEpicGroup(null, none),
+  ];
+}
+
+/// 팀 현황 숫자 칸 → 목록 조건 (J3). 멈춤은 사이트의 멈춤 조건([stalled]). 쓸 수 없는 칸은 null.
+String? teamTileCondition(String id, {String? stalled}) => switch (id) {
+  'stalled' => stalled,
+  'overdue' => JiraQuick.overdue.clause(),
+  'unassigned' => 'assignee is EMPTY AND statusCategory != Done',
+  'stale' => JiraQuick.stale.clause(),
+  _ => null,
+};
+
+/// 팀원 → 목록 조건. id는 따옴표로 싸고 이스케이프한다.
+String teamPersonCondition(String userId) => 'assignee = ${jqlString(userId)}';
+
+/// 범위 JQL에 조건을 AND로 붙인다 (팀 현황 → 목록). 범위는 괄호로 싼다. 조건이 없으면 범위 그대로.
+String andJql(String scope, String? condition) {
+  final c = condition?.trim() ?? '';
+  if (c.isEmpty) return scope;
+  return '($scope) AND $c';
+}
+
 /// pitwall에 저장한 보기 (`app_settings.json` `jira_views`, 최대 30). Jira에는 쓰지 않는다.
 class JiraSavedView {
   const JiraSavedView({required this.siteId, required this.name, required this.jql});
