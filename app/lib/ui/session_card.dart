@@ -388,6 +388,8 @@ class SessionRow extends StatefulWidget {
     this.now,
     this.live,
     this.unseen = false,
+    this.onAdopt,
+    this.adopting = false,
   });
   final Session session;
   final String? projectName;
@@ -395,6 +397,10 @@ class SessionRow extends StatefulWidget {
   final bool dismissing;
   final VoidCallback onDismiss;
   final bool first;
+
+  /// 있으면 끝난 observed 세션 줄에 [pitwall로 가져오기] (DESIGN.md 6.1 adopt).
+  final VoidCallback? onAdopt;
+  final bool adopting;
 
   /// 끝났는데 아직 열어 보지 않았다: 이름 뒤에 점.
   final bool unseen;
@@ -497,6 +503,15 @@ class _SessionRowState extends State<SessionRow> {
                           );
                         },
                       ),
+                    if (widget.onAdopt case final adopt?) ...[
+                      const SizedBox(width: 6),
+                      PwIconButton(
+                        key: ValueKey('adopt-${s.key}'),
+                        icon: Icons.login_rounded,
+                        tooltip: L.adopt,
+                        onPressed: widget.adopting ? null : adopt,
+                      ),
+                    ],
                     if (s.status.isFinished) ...[
                       const SizedBox(width: 6),
                       PwIconButton(icon: Icons.close, tooltip: L.sessionDismiss, onPressed: widget.dismissing ? null : widget.onDismiss),

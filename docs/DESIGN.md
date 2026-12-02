@@ -488,6 +488,7 @@ enum PendingRequest {
 | GET | `/api/sessions/resumable` | 이어서 할 수 있는 세션 목록 (M6.3, 아래 세부) |
 | POST | `/api/sessions/resumable/:session_id/resume` | 같은 위치에서 `claude --resume <session_id>`를 owned로 띄운다. 201 + 세션 |
 | DELETE | `/api/sessions/resumable/:session_id` | 목록과 `sessions.json`에서만 지운다(git·폴더는 건드리지 않음). 204 |
+| POST | `/api/sessions/:id/adopt` | 끝난 observed 세션을 같은 위치에서 `claude --resume <id>`로 owned로 띄운다(pitwall로 가져오기, 아래 세부). 201 + 세션 |
 | GET | `/api/maintenance/disk?days=1` | 디스크 항목 다섯 개의 크기와 지울 수 있는 양 (M6.9). `days`는 1(기본)/3/5, 그 밖은 400. 항목마다 `by_days`에 1/3/5일 셈이 모두 있다. 재기·정리가 도는 중이면 409 |
 | POST | `/api/maintenance/disk/clean` | `{ ids, days }` 기간이 지난 파일만 지운다 (M6.9). `{ removed_files, removed_bytes, skipped_in_use, skipped_protected }`. 대상은 서버가 다시 고른다. 400·409는 위와 같다 |
 | GET | `/api/status` | pitwall 상태 (M6.9). `{ pid, uptime_secs, sessions_live, sessions_ended, ptys_live, ptys_exited, ring_bytes }` |
@@ -557,6 +558,9 @@ enum PendingRequest {
   - `claude --resume <session_id>`의 공식 동작 (CLI reference·Sessions 문서, 2026-12-01 확인): ID·이름·트랜스크립트 경로를 받는다. `--fork-session` 없이는 **같은 session_id를 이어 쓴다**(그래서 위의 "끝난 세션을 먼저 지운다"가 필요하다). ID는 지금 폴더와 그 worktree에서 먼저 찾고 다른 프로젝트까지 찾으므로 폴더가 달라도 열리지만, pitwall은 원래 폴더에서만 띄운다. 같은 세션을 두 곳에서 동시에 이어 열면 한 트랜스크립트에 같이 쓴다: pitwall 안에서는 409로 막지만 바깥 터미널에서 따로 연 것은 막지 못한다(알려진 한계).
   - 같은 항목에 대한 동시 요청은 하나만 실행된다(목록에서 먼저 빼고, 실패하면 되돌린다).
 - `DELETE /api/sessions/resumable/:session_id`: 형식이 틀리면 400, 목록과 파일 어디에도 없으면 404, 성공 204. 그 `session_id`의 기록을 파일에서 모두 지운다.
+- `POST /api/sessions/:id/adopt` (pitwall로 가져오기, 2026-12-02 사용자 결정 "끝난 뒤에만 가져오기"): pitwall 밖에서 시작한(observed) 세션은 그 터미널의 입출력을 pitwall이 가져올 수 없으므로, **끝난 뒤에** 같은 대화를 pitwall 안에서 이어서 연다. 돌고 있는 세션은 같은 대화를 두 프로세스가 이어 쓰게 되므로 받지 않는다.
+  - 조건: 형식이 안전하다(위 `session_id` 형식, 아니면 400). 보드에 그 id의 세션이 있고 observed이며(owned·없음은 404) 끝났다(`ended`/`failed`/`stopped`, 아니면 409). `project_id`가 등록된 프로젝트다(미분류·해제됨은 404). 대화 기록 파일이 있다(위 조건 4와 같은 확인, 없다고 확인되면 404). 작업 폴더가 프로젝트 루트나 그 worktree다(아니면 400).
+  - 실행은 [이어서 하기]와 같다: 보드의 끝난 세션을 먼저 지우고 `["--resume", <id>]`로 owned를 띄운다. 새 기록(`sessions.json`)에 `resumed_from`이 붙고 `prompted`는 참이다(대화 기록이 있으므로). 같은 id 동시 요청은 하나만 실행한다(409). 실행 실패 500. 코드는 `pitwall-core::restore`의 `Restore::adopt` 하나(CLAUDE.md 예외 2의 파일 확인을 그대로 쓴다).
 - 이 API들은 WebSocket 이벤트를 따로 보내지 않는다. 앱은 연결할 때와 [이어서 하기]/[지우기] 뒤에 목록을 다시 받는다.
 
 ### 6.2 WebSocket `/ws`
@@ -1156,6 +1160,7 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
     - **데이터**: `BoardController`가 서버에 붙을 때(첫 연결·다시 연결) 한 번 `GET /api/sessions/resumable`을 받는다. [이어서]·[×] 뒤와 프로젝트 등록 해제 뒤에 다시 받는다. owned 세션이 끝남 상태로 바뀌거나 보드에서 지워지면 0.6초 뒤 한 번 다시 받는다(서버가 기록을 쓸 틈). 주기적으로 묻지 않는다. 실패하면 빈 목록으로 두고 사이드바에 오류를 띄우지 않는다(복원은 부가 기능).
     - 타입·REST 호출은 `app/lib/api/`에 둔다(`Resumable`: `session_id`, `project_id`, `workspace`, `location`, `branch`, `started_at`, `last_at`, `last_status`). 웹 화면은 이번 범위 밖이다.
     - 문구(한/영): "이어서 하기"/"Resume", "이어서"/"Resume", "목록에서 지우기"/"Remove from list".
+  - **pitwall로 가져오기 (2026-12-02)**: 끝난 observed 세션의 보드 목록 줄과 크게 보기 본문(observed 안내 아래)에 [pitwall로 가져오기]를 둔다. 프로젝트가 없는(미분류) 세션에는 두지 않는다. 누르는 동안 그 버튼을 막고, 성공하면 [이어서]처럼 받은 세션을 보드에 넣고 크게 보기를 연다. 실패는 그 자리 한 줄. 돌고 있는 observed 세션에는 버튼이 없다(끝나면 생긴다).
   - 테스트: 서버 쪽은 이미 있는 restore 테스트(core·server). 앱: 목록 파싱, 연결 때 한 번 받기, 프로젝트 아래 머리줄·개수·펼침, 처음 받은 목록이면 자동 펼침, hover 버튼, [이어서] 성공 → 크게 보기·실패 → 오류 줄, [×] 성공·404, 라이트/다크·한/영 넘침 없음.
 - **M6.4 pitwall CLI (#36)**
   - 에이전트·스크립트가 pitwall을 통해 작업자를 다룬다: `pitwall sessions [--json]`, `pitwall spawn --project <p> [--worktree <branch>] [--prompt <text>]`, `pitwall wait <id> --until waiting|done|any [--timeout]`, `pitwall send <id> <text>`, `pitwall stop <id>`, `pitwall tail <id>`. `runtime.json` 토큰으로 기존 REST/WS를 쓴다. 권한 응답 명령은 만들지 않는다(사람만 답한다).
@@ -1577,6 +1582,7 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-12-02 | M6.5-J3 "Jira 쉽게 쓰기"를 더한다: 내 할 일 세 칸(첫 화면), 빠른 보기 칩, 세션 연결, PM·PL용 팀 현황, 담당자 바꾸기. "멈춘 이슈"는 플래그 + 사용자가 고른 상태만 세고, "리뷰 대기"처럼 상태 이름으로 짐작해야 하는 숫자는 넣지 않는다. 담당자를 "없음"으로 되돌리기는 뺀다 | 사용자: "jira 이슈 관리하기 힘들다 너무 복잡하다 너무 많다", "pm이나 pl 입장에서도 생각해야", 목업 1~3 고름, "담당자 바꾸기 넣고". 세 묶음을 위아래로 쌓으면 한 묶음이 40개일 때 다음 묶음이 밀려 내려간다는 지적으로 나란히 세 칸. 칸반 보드는 스프린트가 없어 "열린 이슈 + 최근 2주 완료"로 센다. 담당자 해제 본문은 공식 문서로 확인되지 않았다 |
 | 2026-12-02 | 화면 전환을 상단 바 버튼([대시보드]·[◆ Jira])에서 사이드바 맨 위 `[세션 · 대시보드 · Jira]`로 옮기고, Jira 화면에서는 앱 사이드바 자리에 Jira 메뉴를 넣어 사이드바를 하나로 한다. 이름은 "이슈"가 아니라 "Jira", 아이콘은 Jira 로고가 아닌 비슷한 파란 마름모 | 사용자: "대시보드랑 jira 있는 버튼 위치 너무 애매한데", 목업 A/B 중 "B가 괜찮은거같은데", "이슈가 아니라 jira 아니야?", "사이드바 2개 너무 별로야". 로고는 Atlassian 상표 지침상 승인 없이 쓰지 않는다 |
 | 2026-12-02 | M6.3 [이어서 하기] 목록에서 사용자가 끝낸 세션(`stopped`: [중지]·앱 종료 [모두 끄기], `ended`: `/exit` 등 정상 종료)을 뺀다. 서버·PC가 꺼지며 끊긴 세션과 `failed`만 남긴다. 같은 날 "이번 실행에서 끝난 세션을 더한다"를 `failed`만으로 줄인다 | 사용자 결정: "사용자가 직접 종료했으면 끝난 작업 따로 하지말라고", "우리 ui 통해서 종료한건 … 그냥 끝낸걸로 하라고", `/exit`도 뺀다. 목록은 사용자가 끝내지 않은 일을 다시 여는 곳이다 |
+| 2026-12-02 | 끝난 observed 세션을 [pitwall로 가져오기]로 같은 위치에서 `claude --resume`해 owned로 연다(`POST /api/sessions/:id/adopt`). 돌고 있는 세션은 받지 않는다 | 사용자 질문 "pitwall 밖에서 시작한 세션은 pitwall로 못 들고와?" → 결정 "1번(끝난 뒤에만)". 다른 프로그램이 쥔 터미널 입출력은 가져올 수 없고, 돌고 있을 때 이어 열면 한 대화를 두 프로세스가 같이 쓴다. 종료를 기다렸다 자동으로 여는 방식(2번)은 고르지 않았다 |
 | 2026-12-01 | M6.9 관리 패널: 디스크 정리(공식 문서가 Claude Code 자동 정리 대상으로 적은 폴더·대화 기록·체크포인트·%TEMP%·init 백업의 파일만, 기간 N일, 살아 있는 세션·이어서 하기 세션 보호, 사용 중이면 건너뜀), worktree 정리(`git worktree remove`, force 없음), pitwall 상태(앱 RSS + runner 채널 `processMemory`) | 사용자 요청("쓰레기 값·임시값·cache가 쌓기만 하고 삭제는 안 하니 pitwall에서 관리", 디스크 용량, "사용 중이면 건너뛰면 된다", "폴더가 아니라 하위 파일만"). `claude purge`는 공식이지만 그 프로젝트의 `memory/`까지 지우고 세션을 골라 남길 수 없어 쓰지 않는다. `cleanupPeriodDays`만 줄이는 방법은 바로 지워지지 않고 사용자 `settings.json`을 고쳐야 한다. 서버 메모리는 새 Rust 의존성 없이(이 PC에서 Cargo.lock을 갱신할 수 없다, M6.7) 앱 runner 채널로 잰다. `tasklist`는 콘솔 창이 번쩍이고 출력이 언어마다 달라 쓰지 않는다(2026-11-30 결정과 같은 이유) |
 | 2026-12-01 | 앱 대시보드에서 토큰·비용 표시를 모두 뺀다. 세션 수 타일만 남기고 디스크·worktree·pitwall 패널을 둔다(M6.9). 서버 사용량 API와 웹은 그대로 | 사용자 요청("토큰, 비용 기록 왜해? 대시보드 지금 저거 다 뺄껀데? 파일 정리랑 메모리 등 이런 거 다 추가하기로 했잖아"). 앱이 대시보드를 열 때 프로젝트마다 사용량 API를 부르던 비용도 없어진다 (→ 2026-12-02 지움) |
 | 2026-12-01 | M6.8: 앱 업데이트는 PowerShell 대신 앱이 직접 내려받고 sha256을 검증해 `<dest>.update\new`에 푼다. 교체는 설치된 `pitwall.exe` 사본(`update-apply`)이 폴더 이름 바꾸기 두 번으로 하고 실패하면 되돌린다. zip 파일로 설치, 다음 실행 때 결과 알림, 제거 등록 버전 맞추기를 더한다. install.ps1도 `<dest>.new`/`<dest>.old` 교체로 바꾼다 | 사용자 보고: 회사 PC에서 업데이트가 중간에 막혔다(파일은 바뀌었는데 등록 버전 0.2.1, 앱이 다시 켜지지 않음). `irm … iex`·`-ExecutionPolicy Bypass`·앱→cmd→powershell은 EDR이 다운로드 크래들로 잡는 모양이고, `data\`를 지우고 덮어쓰는 방식은 복사 도중 끊기면 앱을 못 켜게 만든다. Velopack은 설치 위치·패키징을 통째로 바꿔야 해서 이번에는 쓰지 않는다. 무서명 exe라 평판 기반 차단은 남는다. 코드 서명(SignPath Foundation, OSS 무료)은 따로 다룬다 |

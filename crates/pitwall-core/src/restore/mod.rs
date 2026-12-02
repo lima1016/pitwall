@@ -552,37 +552,97 @@ impl Restore {
         if resumable(record, board).is_none() || !self.has_conversation(session_id) {
             return Err(ResumeError::NotFound);
         }
-        let project = record
-            .project_id
-            .as_deref()
-            .and_then(|id| board.project(id))
-            .ok_or(ResumeError::NotFound)?;
-        // 4.6 "임의 폴더 실행 방지": 프로젝트 루트나 그 worktree에서만 띄운다.
-        let key = paths::compare_key(&record.workspace);
-        let workspace = if paths::compare_key(&project.path) == key {
-            project.path.clone()
-        } else {
-            git::worktree_paths(&project.path)
-                .into_iter()
-                .find(|p| paths::compare_key(p) == key)
-                .map(|p| paths::normalize(&p))
-                .ok_or_else(|| ResumeError::UnknownWorktree(record.workspace.clone()))?
-        };
-        let args = vec!["--resume".to_owned(), session_id.to_owned()];
-        // Windows `.cmd` 규칙(4.5): 형식 검사로 이미 막히지만 실행 인자 전체를 한 번 더 본다.
-        if args.iter().any(|a| a.chars().any(is_cmd_special)) {
+        launch_resume(
+            launcher,
+            board,
+            record.project_id.as_deref(),
+            &record.workspace,
+            session_id,
+        )
+    }
+
+    /// pitwall로 가져오기: 끝난 observed 세션을 같은 폴더에서 `claude --resume <id>`로 owned로 띄운다.
+    /// 돌고 있으면 [`ResumeError::Running`]. 블로킹. (DESIGN.md 6.1 `POST /api/sessions/:id/adopt`)
+    pub fn adopt(&self, launcher: &Launcher, session_id: &str) -> Result<Session, ResumeError> {
+        if !is_safe_session_id(session_id) {
             return Err(ResumeError::InvalidId);
         }
-        // 같은 id의 끝난 세션이 보드에 있으면 먼저 지워야 새 tag의 첫 hook이 그 id로 묶인다.
-        if board
+        let board = launcher.board().clone();
+        let source = board
             .sessions(None)
-            .iter()
-            .any(|s| s.id == session_id && s.status.is_terminal())
-        {
-            let _ = board.dismiss(session_id);
+            .into_iter()
+            .find(|s| s.id == session_id && s.origin.tag().is_none())
+            .ok_or(ResumeError::NotFound)?;
+        if !source.status.is_terminal() {
+            return Err(ResumeError::Running);
         }
-        Ok(launcher.launch_in(workspace, args)?)
+        if !self.has_conversation(session_id) {
+            return Err(ResumeError::NotFound);
+        }
+        {
+            let mut inner = self.lock();
+            if !inner.in_flight.insert(session_id.to_owned()) {
+                return Err(ResumeError::Running);
+            }
+        }
+        let guard = InFlight(self, session_id);
+        let result = launch_resume(
+            launcher,
+            &board,
+            source.project_id.as_deref(),
+            &source.workspace,
+            session_id,
+        );
+        drop(guard);
+        let session = result?;
+        if let Some(tag) = session.origin.tag() {
+            let location = location_of(session.project_id.as_deref(), &session.workspace, &board);
+            let record = record_of(&session, tag, location, Some(session_id.to_owned()), true);
+            let mut inner = self.lock();
+            inner.store.upsert(record);
+            // 기록을 못 써도 세션은 이미 떴다. 다음 변화 때 다시 쓴다.
+            let _ = inner.store.save();
+        }
+        Ok(session)
     }
+}
+
+/// 프로젝트 루트나 그 worktree에서 `claude --resume <id>`를 owned로 띄운다. [이어서]와 가져오기가 같이 쓴다.
+fn launch_resume(
+    launcher: &Launcher,
+    board: &Board,
+    project_id: Option<&str>,
+    workspace: &Path,
+    session_id: &str,
+) -> Result<Session, ResumeError> {
+    let project = project_id
+        .and_then(|id| board.project(id))
+        .ok_or(ResumeError::NotFound)?;
+    // 4.6 "임의 폴더 실행 방지": 프로젝트 루트나 그 worktree에서만 띄운다.
+    let key = paths::compare_key(workspace);
+    let workspace = if paths::compare_key(&project.path) == key {
+        project.path.clone()
+    } else {
+        git::worktree_paths(&project.path)
+            .into_iter()
+            .find(|p| paths::compare_key(p) == key)
+            .map(|p| paths::normalize(&p))
+            .ok_or_else(|| ResumeError::UnknownWorktree(workspace.to_path_buf()))?
+    };
+    let args = vec!["--resume".to_owned(), session_id.to_owned()];
+    // Windows `.cmd` 규칙(4.5): 형식 검사로 이미 막히지만 실행 인자 전체를 한 번 더 본다.
+    if args.iter().any(|a| a.chars().any(is_cmd_special)) {
+        return Err(ResumeError::InvalidId);
+    }
+    // 같은 id의 끝난 세션이 보드에 있으면 먼저 지워야 새 tag의 첫 hook이 그 id로 묶인다.
+    if board
+        .sessions(None)
+        .iter()
+        .any(|s| s.id == session_id && s.status.is_terminal())
+    {
+        let _ = board.dismiss(session_id);
+    }
+    Ok(launcher.launch_in(workspace, args)?)
 }
 
 /// 놓을 때 `in_flight`에서 그 id를 뺀다.

@@ -396,6 +396,10 @@ class KoStrings extends Strings {
   @override
   String resumeFailed(String error) => '이어서 열지 못했습니다: $error';
   @override
+  final adopt = 'pitwall로 가져오기';
+  @override
+  String adoptFailed(String error) => '가져오지 못했습니다: $error';
+  @override
   final resumeGroup = '이어서 하기';
   @override
   final resumeAction = '이어서';

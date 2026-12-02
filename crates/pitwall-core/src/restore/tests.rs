@@ -914,3 +914,114 @@ fn resume_refuses_without_a_transcript_file() {
         Err(ResumeError::NotFound)
     ));
 }
+
+// ---- pitwall로 가져오기 (DESIGN.md 6.1 `POST /api/sessions/:id/adopt`) ----
+
+fn observed(f: &Fixture, sid: &str, cwd: &Path) {
+    hook(
+        &f.board,
+        HookKind::SessionStart,
+        serde_json::json!({"session_id": sid, "cwd": cwd}),
+        None,
+    );
+}
+
+fn end_observed(f: &Fixture, sid: &str, cwd: &Path) {
+    hook(
+        &f.board,
+        HookKind::SessionEnd,
+        serde_json::json!({"session_id": sid, "cwd": cwd}),
+        None,
+    );
+}
+
+#[test]
+fn adopt_resumes_an_ended_observed_session_as_owned() {
+    let f = fixture();
+    let wt = f.root.join("app-z");
+    git::add_worktree(&f.repo, &wt, "z").unwrap();
+    observed(&f, SID, &wt);
+    end_observed(&f, SID, &wt);
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let launcher = Launcher::with_program(f.board.clone(), fake_claude(&f.root).to_string_lossy());
+
+    let s = r.adopt(&launcher, SID).unwrap();
+    let tag = s.origin.tag().expect("owned");
+    assert_eq!(paths::compare_key(&s.workspace), paths::compare_key(&wt));
+    assert_eq!(s.branch.as_deref(), Some("z"));
+    assert!(
+        !f.board.sessions(None).iter().any(|x| x.id == SID),
+        "끝난 observed 세션은 보드에서 지운다"
+    );
+    wait_output(&launcher, &s.id, &format!("ARGS=--resume {SID}"));
+    let (store, _) = SessionStore::load(f.root.join(FILE_NAME));
+    let new = store.records().iter().find(|x| x.tag == tag).unwrap();
+    assert_eq!(new.resumed_from.as_deref(), Some(SID));
+    assert!(
+        new.prompted,
+        "대화 기록이 있으므로 이어서 하기 대상이 될 수 있다"
+    );
+}
+
+#[test]
+fn adopt_errors() {
+    let f = fixture();
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let launcher = Launcher::with_program(f.board.clone(), fake_claude(&f.root).to_string_lossy());
+
+    assert!(matches!(
+        r.adopt(&launcher, "-x"),
+        Err(ResumeError::InvalidId)
+    ));
+    assert!(matches!(
+        r.adopt(&launcher, SID),
+        Err(ResumeError::NotFound)
+    ));
+
+    // 돌고 있는 observed 세션은 받지 않는다.
+    observed(&f, SID, &f.repo);
+    assert!(matches!(r.adopt(&launcher, SID), Err(ResumeError::Running)));
+
+    // owned 세션은 대상이 아니다.
+    let (_, s) = owned(&f, "owned-1");
+    assert!(matches!(
+        r.adopt(&launcher, &s.id),
+        Err(ResumeError::NotFound)
+    ));
+
+    // 프로젝트 밖(미분류) 세션은 대상이 아니다.
+    let outside = f.root.join("elsewhere");
+    std::fs::create_dir_all(&outside).unwrap();
+    observed(&f, "loose", &outside);
+    end_observed(&f, "loose", &outside);
+    assert!(matches!(
+        r.adopt(&launcher, "loose"),
+        Err(ResumeError::NotFound)
+    ));
+
+    // 대화 기록 파일이 없다고 확인되면 띄우지 않고 보드의 세션도 남긴다.
+    end_observed(&f, SID, &f.repo);
+    let projects = f.root.join("claude-projects");
+    std::fs::create_dir_all(projects.join("x")).unwrap();
+    let (r2, _) = Restore::open(f.root.join(FILE_NAME));
+    let r2 = r2.with_transcripts(projects.clone());
+    assert!(matches!(
+        r2.adopt(&launcher, SID),
+        Err(ResumeError::NotFound)
+    ));
+    assert!(f.board.sessions(None).iter().any(|x| x.id == SID));
+
+    // 기록 파일이 있으면 연다.
+    std::fs::write(projects.join("x").join(format!("{SID}.jsonl")), "").unwrap();
+    let s = r2.adopt(&launcher, SID).unwrap();
+    wait_output(&launcher, &s.id, "ARGS=--resume");
+
+    // 실행 파일이 없으면 실행 오류.
+    observed(&f, "late", &f.repo);
+    end_observed(&f, "late", &f.repo);
+    let missing = Launcher::with_program(f.board.clone(), "pitwall-test-no-such-program");
+    assert!(matches!(
+        r.adopt(&missing, "late"),
+        Err(ResumeError::Launch(_))
+    ));
+}

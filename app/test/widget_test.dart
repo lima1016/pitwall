@@ -49,6 +49,12 @@ class FakeController extends BoardController {
   @override
   Future<void> dismissSession(Session s) async => dismissals.add(s.key);
 
+  /// [pitwall로 가져오기]를 누른 세션 id (DESIGN.md 6.1 adopt).
+  final adopts = <String>[];
+
+  @override
+  Future<void> adoptSession(Session s) async => adopts.add(s.id);
+
   /// 있으면 git 요약을 서버 대신 준다. 없으면 빈 요약(보드의 worktree 패널이 화면을 띄우자마자 읽는다).
   Future<GitSummary> Function(String projectId)? onGit;
   final gitCalls = <String>[];
