@@ -476,7 +476,7 @@ enum PendingRequest {
 | GET | `/api/sessions/resumable` | 이어서 할 수 있는 세션 목록 (M6.3, 아래 세부) |
 | POST | `/api/sessions/resumable/:session_id/resume` | 같은 위치에서 `claude --resume <session_id>`를 owned로 띄운다. 201 + 세션 |
 | DELETE | `/api/sessions/resumable/:session_id` | 목록과 `sessions.json`에서만 지운다(git·폴더는 건드리지 않음). 204 |
-| GET | `/api/maintenance/disk?days=1` | 디스크 항목 다섯 개의 크기와 지울 수 있는 양 (M6.9). `days`는 1(기본)/3/5, 그 밖은 400. 재기·정리가 도는 중이면 409 |
+| GET | `/api/maintenance/disk?days=1` | 디스크 항목 다섯 개의 크기와 지울 수 있는 양 (M6.9). `days`는 1(기본)/3/5, 그 밖은 400. 항목마다 `by_days`에 1/3/5일 셈이 모두 있다. 재기·정리가 도는 중이면 409 |
 | POST | `/api/maintenance/disk/clean` | `{ ids, days }` 기간이 지난 파일만 지운다 (M6.9). `{ removed_files, removed_bytes, skipped_in_use, skipped_protected }`. 대상은 서버가 다시 고른다. 400·409는 위와 같다 |
 | GET | `/api/status` | pitwall 상태 (M6.9). `{ pid, uptime_secs, sessions_live, sessions_ended, ptys_live, ptys_exited, ring_bytes }` |
 
@@ -1208,7 +1208,7 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
   - 대시보드 구성이 바뀐다 (앱만): 토큰·비용 표시(총 토큰·총 비용 타일, 모델별 사용량, 프로젝트별 토큰, 프로젝트 상세)를 모두 뺀다. 남는 것은 위에서부터 **큰 숫자 타일 4개**(지울 수 있음 = 체크한 항목의 지울 수 있는 크기와 파일 수, 디스크 사용 = 다섯 항목 전체 크기, 메모리 = 앱+서버 합과 각각, 터미널 = 살아 있는 PTY 수와 끝난 수·켜진 시간) → **[디스크] 패널**이다(2026-12-01 사용자 피드백 개편, 결정 기록). 세션 수(입력 대기 · 작업 중 · 완료)는 대시보드가 아니라 상단 바 숫자 칩으로 옮긴다(8.1 상단 바, `feat/ui-layout-tidy` 뒤에 넣는다). worktree 목록은 대시보드가 아니라 "전체 세션" 보드의 오른쪽 worktree 패널(M6.1)에서 본다(같은 순서로 넣는다). 앱은 대시보드에서 `GET /api/projects/:id/usage`를 더는 부르지 않는다. 서버의 `usage.rs`와 사용량 API, 웹 대시보드는 그대로 둔다(웹을 어떻게 할지는 M7 메모). 이 항목이 M5.4·M6.0의 앱 대시보드 배치 규칙을 대신한다.
   - 왜: Claude Code를 오래 쓰면 `~/.claude`와 `%TEMP%`에 기록·임시 파일이 쌓여 디스크를 먹고 PC가 느려진다(사용자 보고). 대시보드에서 크기를 보고 지우게 한다. 같은 패널에 다 쓴 worktree 정리와 pitwall 자신의 무게(오래 켜 두기 목표, M6.7)를 보여 준다.
   - 하지 않는 것: 폴더 자체를 지우지 않는다(폴더 안 파일만). 사용자가 경로를 입력해 지우게 하지 않는다. 자동·주기 정리를 하지 않는다(누를 때만). `memory/`, `settings.json`, `plugins/`, 로그인 정보, `history.jsonl`은 건드리지 않는다. 휴지통으로 옮기지 않고 바로 지운다(용량 확보가 목적, 확인 창에서 알린다). 웹(`web/`)은 이번 범위 밖이다(앱만).
-  - 가벼움: 계속 도는 타이머·감시가 없다. 크기 재기는 대시보드를 열거나 [새로고침]를 누를 때만 서버의 blocking 작업으로 한다. 한 번에 하나의 재기/정리만 돈다(겹치면 409).
+  - 가벼움: 계속 도는 타이머·감시가 없다. 크기 재기는 대시보드를 열거나 [새로고침]를 누를 때만 서버의 blocking 작업으로 한다. 한 번에 하나의 재기/정리만 돈다(겹치면 409). 폴더는 항목마다 한 번만 돌고 1/3/5일 셈을 함께 낸다. 앱은 기간을 바꿀 때 서버를 다시 부르지 않는다. 파일 크기·수정 시각·속성은 폴더 목록을 읽을 때 같이 온 값(`DirEntry::metadata`)을 쓰고 파일마다 따로 열지 않는다(2026-12-02, 결정 기록).
   - **디스크 항목** (서버가 위치를 정한다. `~/.claude`는 `CLAUDE_CONFIG_DIR`가 있으면 그 폴더, `%TEMP%`는 서버의 `std::env::temp_dir()`):
     | id | 위치 | 지우는 것 | 보호 |
     |---|---|---|---|
@@ -1227,7 +1227,7 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
   - **worktree 정리**: 대시보드에 두지 않는다(2026-12-01 사용자 피드백, 결정 기록). "전체 세션"·프로젝트 보드의 오른쪽 worktree 패널(크게 보기의 M6.1 패널을 세션 없이, [worktree]만, 머리에 프로젝트 고르기)에서 보고 M6.1 [main에 합치기]·[정리]로 지운다. 따로 목록 API를 두지 않는다(M6.1 git 요약을 쓴다).
   - **pitwall 상태**: 서버 가동 시간, PID, 세션 수(살아 있음/끝남), PTY 수(살아 있음/끝남)와 링버퍼 합계 바이트, 앱 메모리(`ProcessInfo.currentRss`)와 서버 메모리. 서버 메모리는 새 Rust 의존성 없이 앱 runner 채널(`pitwall/desktop`)에 `processMemory {pid}` 메서드를 더해 얻는다(`OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `GetProcessMemoryInfo`의 `WorkingSetSize`, `processImageName`과 같은 방식). 앱은 콘솔 프로그램(`tasklist`)을 부르지 않는다(7.2 "자식 프로세스 창"). PID는 `runtime.json`의 값이고, 대시보드를 열 때와 [새로고침] 때만 부른다. 실패하면 "알 수 없음".
   - API (모두 토큰·Origin 검사 안, 6.1):
-    - `GET /api/maintenance/disk?days=1` → `{ days, items: [{ id, root, total_bytes, total_files, removable_bytes, removable_files, protected_files }] }`. 루트가 없으면 0으로 채운 줄.
+    - `GET /api/maintenance/disk?days=1` → `{ days, items: [{ id, root, total_bytes, total_files, removable_bytes, removable_files, protected_files, by_days: [{ days, removable_bytes, removable_files, protected_files }] }] }`. 루트가 없으면 0으로 채운 줄. `removable_*`·`protected_files`는 요청한 `days` 값이고, `by_days`는 1/3/5일 순서로 셋 다 있다. 앱은 `by_days`가 없는 줄이 있으면(옛 서버) 기간을 바꿀 때 다시 부른다.
     - `POST /api/maintenance/disk/clean` `{ ids: [...], days }` → `{ removed_files, removed_bytes, skipped_in_use, skipped_protected }`. 지우는 대상은 서버가 그 자리에서 다시 고른다(재기 결과를 믿지 않는다).
     - worktree 지우기는 새 API를 두지 않고 M6.1의 `POST /api/projects/:id/worktrees/remove`를 쓴다.
     - `GET /api/status` → `{ pid, uptime_secs, sessions_live, sessions_ended, ptys_live, ptys_exited, ring_bytes }`.
@@ -1584,6 +1584,7 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-12-01 | M6.9 대시보드를 다시 짠다: 세션 수 타일과 worktree 패널을 빼고, 큰 숫자 타일 4개(지울 수 있음·디스크 사용·메모리·터미널) + 항목별 막대가 있는 디스크 패널로 둔다. 세션 수는 상단 바 숫자 칩(대기·작업·완료, 대기 칩은 받은편지함을 연다)으로, worktree는 "전체 세션" 보드의 오른쪽 worktree 패널로 옮긴다. 상단 바·오른쪽 패널 변경은 `feat/ui-layout-tidy`가 develop에 들어간 뒤 넣는다 | 사용자 피드백(앱을 띄워 보고): "나를 기다림 작업중 완료 이거 안볼꺼같아 … 맨위 header 쪽에 바로 보이게", "dashboard 느낌이 좀 없다", "worktree는 dashboard에서 있는게 아니라 전체 세션 누르면 보여야". 화면 목업 세 쌍 중 모두 A안을 골랐다. 상단 바와 오른쪽 패널은 다른 브랜치가 고치는 중이라 겹치지 않게 순서를 둔다 |
 | 2026-12-02 | 좁은 창에서 오른쪽 패널을 겹쳐 펴면 머리줄 [접기 ›]를 숨기고 오른쪽 줄 화살표를 ›(접기)로 바꾼다 | 사용자 요청: 머리줄 [새로고침] [›] 바로 옆에 줄의 [‹]가 붙어 겹쳐 보였다. 둘 다 같은 접기/펴기이고 펴진 상태의 ‹는 방향도 반대였다. 줄을 빼면 칸·터미널 폭이 28px 바뀌어 다시 그려지므로 줄을 남기고 버튼을 하나로 만든다. 넓은 창은 그대로(머리줄 › 하나) |
 | 2026-12-01 | M6.9 디스크 정리 기간을 7/14/30일에서 1/3/5일로 바꾸고 기본을 1일로 한다 | 사용자 결정(앱으로 확인하고): "30일 14일 7일 너무 길어 1일 3일 5일로 해줘". 이 PC의 `%TEMP%`는 모두 최근 이틀 안 파일이라 7일 기준으로는 지울 것이 0이었다. Claude Code는 스스로 30일(`cleanupPeriodDays` 기본)이 지나면 지우므로 그보다 짧게 비우는 것이 이 기능의 쓸모다. 열려 있는 파일은 건너뛰고, 실행 중 세션의 기록·되돌리기 백업은 기간과 상관없이 남긴다 |
+| 2026-12-02 | M6.9 디스크 재기를 가볍게: 파일 정보는 `DirEntry::metadata`(Windows는 폴더 목록 값, 파일을 열지 않음)로 얻고, 한 번 돌아 1/3/5일 셈을 `by_days`로 함께 보낸다. 앱은 기간을 바꿀 때 서버를 부르지 않는다 | 사용자 요청("디스크 용량 불러오느라 app 멈추거나 느려지면 안 된다"). 이 PC(`%TEMP%` 파일 1.2만 개, 캐시가 찬 상태)에서 한 번 재기 0.73초 → 0.26초, 기간을 바꿀 때마다 하던 다시 재기가 없어진다. 앱은 원래도 응답을 기다리기만 해서 멈추지 않는다. 쓰는 중인 파일은 목록 값 크기가 조금 늦을 수 있지만 지울 때는 그 자리에서 다시 잰다 |
 | 2026-12-01 | 상단 바의 [보드] [대시보드] 전환을 없애고 [대시보드] 버튼 하나만 둔다. 보드로는 사이드바 "전체 세션"이나 프로젝트를 눌러 돌아간다. PR #78(상단 바 정리)이 develop에 들어간 뒤 그 위에서 상단 바 숫자 칩·전체 세션 worktree 패널과 함께 넣는다 | 사용자 결정: "전체 세션 = 보드면 꼭 두개 다 둬야하나? 대시보드 하나만 있어도될꺼같은데", "대시보드 하나만 두자". 사이드바 "전체 세션"이 이미 보드를 연다. 상단 바 위치는 header에 두는 것을 유지한다. #78과 같은 파일이라 #78을 먼저 merge하고 이어서 한다 |
 | 2026-12-02 | 서버가 링버퍼에서 밀려나는 출력의 DEC 사설 모드(`CSI ? … h/l`)를 기억했다가 attach 때 링버퍼 앞에 되살려 보낸다 | 사용자 피드백: "내용 길어져서 위로 올리려고 스크롤 하려하는데 스크롤 안돼서 위에 내용 못보냐"(길어진 뒤에만). fullscreen 렌더러는 시작할 때만 대체 화면(`1049`)·마우스 보고(`1000`대·`1006`)를 켜는데, 256KB를 넘으면 그 시퀀스가 밀려나 다시 붙은 터미널(탭 전환 5초 뒤 detach, 밀림 `reset`)에서 휠이 Claude Code로 가지 않았다. 현재 상태가 아니라 링버퍼 맨 앞 시점 상태를 쓰는 것은, 링버퍼 안에서 모드를 끄고 켜는 출력이 그대로 다시 재생되기 때문이다. 링버퍼를 키우는 방법은 언젠가 다시 밀려나므로 쓰지 않는다 |
 | 2026-12-02 | 분할 배치는 프로젝트마다 둔다. 다른 프로젝트 세션을 열면 지금 배치(칸 둘 이상)를 그 프로젝트 몫으로 남기고 연 세션 프로젝트의 배치(없으면 한 칸)로 바꾼다. 크게 보기를 닫으면 모두 버린다 | 사용자 피드백: a 프로젝트를 a-1 \| a-2로 나눈 채 b로 가면 활성 칸만 b-1로 바뀌어 "b-1 \| a-2"가 됐다. "split는 해당 프로젝트 내에서만 되게 해야지". 탭 줄·고르기 칸이 이미 같은 프로젝트만 보이므로 배치도 프로젝트 단위로 맞춘다. 남겨 둔 배치는 칸 key뿐이라 가볍고, 보이지 않는 배치에는 터미널이 붙지 않는다 |
