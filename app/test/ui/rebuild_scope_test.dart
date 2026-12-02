@@ -48,26 +48,26 @@ void main() {
     expect((content, shell), (1, 1), reason: '같은 값이면 울리지 않는다');
   });
 
-  testWidgets('보드: 활동만 바뀌면 보드·카드는 그대로이고 활동 줄만 새 글자', (tester) async {
+  testWidgets('보드: 사용률만 바뀌면 보드·카드는 그대로이고 게이지만 새 값', (tester) async {
     final c = await pumpApp(
       tester,
-      sessions: [session('aaaa1111', activity: 'Bash: first'), session('bbbb2222', activity: 'Read: other')],
+      sessions: [session('aaaa1111', context: 10), session('bbbb2222', context: 20)],
     );
     final main = tester.widget(find.byType(MainArea));
     final grid = tester.widget(find.byType(BoardGrid));
     final card = tester.widget(find.byKey(const ValueKey('card-aaaa1111')));
-    expect(find.text('first'), findsOneWidget);
+    expect(find.text('10%'), findsOneWidget);
 
-    await live(tester, c, session('aaaa1111', activity: 'Bash: second'));
-    expect(find.text('second'), findsOneWidget);
-    expect(find.text('first'), findsNothing);
+    await live(tester, c, session('aaaa1111', context: 30));
+    expect(find.text('30%'), findsOneWidget);
+    expect(find.text('10%'), findsNothing);
     expect(identical(tester.widget(find.byType(MainArea)), main), isTrue, reason: '가운데 영역을 다시 빌드하지 않는다');
     expect(identical(tester.widget(find.byType(BoardGrid)), grid), isTrue, reason: '보드 전체를 다시 빌드하지 않는다');
     expect(identical(tester.widget(find.byKey(const ValueKey('card-aaaa1111'))), card), isTrue);
     expect(tester.widgetList(find.byType(SessionCard)), hasLength(2));
 
     // 상태가 바뀌면 보드를 다시 빌드한다(묶음이 바뀐다).
-    await live(tester, c, session('aaaa1111', activity: 'Bash: second', status: Status.needsInput));
+    await live(tester, c, session('aaaa1111', context: 30, status: Status.needsInput));
     expect(identical(tester.widget(find.byType(BoardGrid)), grid), isFalse);
   });
 

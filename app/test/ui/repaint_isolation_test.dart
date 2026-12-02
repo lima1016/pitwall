@@ -12,7 +12,7 @@ import 'package:pitwall_app/pet/pet_settings.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/ui/board_view.dart' show MainArea;
 import 'package:pitwall_app/ui/common.dart';
-import 'package:pitwall_app/ui/session_card.dart' show StatusPill;
+import 'package:pitwall_app/ui/session_card.dart' show SessionCard;
 import 'package:pitwall_app/ui/sidebar.dart';
 import 'package:pitwall_app/ui/top_bar.dart';
 
@@ -69,8 +69,8 @@ void main() {
     expect(contains(boundaryOf(sidebar), main), isFalse, reason: '사이드바 1초 시계가 가운데를 칠하지 않는다');
     expect(contains(boundaryOf(main), sidebar), isFalse);
     expect(contains(boundaryOf(top), main), isFalse);
-    // 고리 경계는 고리만 담는다(옆 상태 글자를 다시 칠하지 않는다).
-    final label = ro(tester, find.descendant(of: find.byType(StatusPill), matching: find.byType(Text)));
+    // 고리 경계는 고리만 담는다(옆 카드 제목을 다시 칠하지 않는다).
+    final label = ro(tester, find.descendant(of: find.byType(SessionCard), matching: find.byType(Text)));
     expect(contains(boundaryOf(spinner), label), isFalse);
   });
 }

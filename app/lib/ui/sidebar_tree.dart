@@ -6,11 +6,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/types.dart';
 import '../i18n/strings.dart';
-import '../state/board_controller.dart';
 import '../theme/project_color.dart';
 import '../theme/tokens.dart';
 import 'common.dart' show UnseenDot;
-import 'context_chip.dart';
 import 'dialog_kit.dart' show PwPressable;
 
 /// 세션 줄의 들여쓰기 (꺾쇠 가운데에 안내선이 오게).
@@ -166,8 +164,8 @@ class SidebarEndedToggle extends StatelessWidget {
   }
 }
 
-/// 펼친 프로젝트 아래 세션 한 줄: 상태 점, 이름(브랜치가 있으면 브랜치), 짧은 상태 글자.
-/// 대기 세션은 점에 hot 고리, 상태 글자는 hot pill로 눈에 띄게. 색만으로 구분하지 않게 글자를 같이 쓴다.
+/// 펼친 프로젝트 아래 세션 한 줄: 상태 점, 이름(브랜치가 있으면 브랜치), 대기면 hot pill 상태 글자.
+/// 그 밖의 상태 이름은 툴팁·접근성 이름에 있다 (2026-12-02).
 class SidebarSessionRow extends StatelessWidget {
   const SidebarSessionRow({
     super.key,
@@ -176,7 +174,6 @@ class SidebarSessionRow extends StatelessWidget {
     required this.onTap,
     this.open = false,
     this.unseen = false,
-    this.controller,
     this.tint,
   });
   final Session session;
@@ -185,10 +182,7 @@ class SidebarSessionRow extends StatelessWidget {
   /// null이면 예전처럼 옅은 `line` 안내선과 `accent` 강조선.
   final Color? tint;
 
-  /// 있으면 컨텍스트 칩이 사용률만 바뀐 갱신에도 다시 그린다 (사이드바는 활동만 바뀐 갱신에 다시 빌드하지 않는다).
-  final BoardController? controller;
-
-  /// 끝났는데 아직 열어 보지 않았다 (DESIGN.md 8.1 "완료 표시"): 상태 글자 앞에 점.
+  /// 끝났는데 아직 열어 보지 않았다 (DESIGN.md 8.1 "완료 표시"): 줄 끝에 점.
   final bool unseen;
 
   /// 지금 크게 보는 세션 (분할이면 활성 칸).
@@ -214,7 +208,8 @@ class SidebarSessionRow extends StatelessWidget {
     final nameColor = selected ? p.fg : (open ? p.fg2 : (finished ? p.muted : p.fg2));
     final nameWeight = selected ? 590.0 : 400.0;
 
-    final status = waiting
+    // 2026-12-02: 상태 글자는 대기 pill만. 그 밖의 상태는 점·체크로 본다 (DESIGN.md 8.1 트리).
+    final Widget? status = waiting
         ? Container(
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
             decoration: BoxDecoration(
@@ -224,10 +219,7 @@ class SidebarSessionRow extends StatelessWidget {
             ),
             child: Text(L.navStatus(s.status), style: F.text(size: 10.5, weight: 590, color: p.hot)),
           )
-        : Text(
-            L.navStatus(s.status),
-            style: F.text(size: 11, weight: 510, color: s.status == Status.failed ? p.bad : p.muted),
-          );
+        : null;
 
     Widget row = PwPressable(
       onPressed: onTap,
@@ -263,9 +255,8 @@ class SidebarSessionRow extends StatelessWidget {
             ),
           ),
           const SizedBox(width: S.s1 + 2),
-          if (unseen) ...[UnseenDot(key: ValueKey('unseen-tree-${s.key}')), const SizedBox(width: 5)],
-          if (s.contextPercent != null) ...[ContextChip(session: s, controller: controller), const SizedBox(width: 5)],
-          status,
+          if (unseen) ...[UnseenDot(key: ValueKey('unseen-tree-${s.key}')), if (status != null) const SizedBox(width: 5)],
+          ?status,
         ],
       ),
     );
