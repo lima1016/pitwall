@@ -1,6 +1,6 @@
 // 펫 그림과 움직임 (DESIGN.md 8.1 "펫 (앱)" 그림·CPU·움직이는 SVG).
 // 상태 움직임 값(크기 비례, 눈에 보이는 idle), SVG 자체 애니메이션이 있으면 줄인 움직임,
-// 층 그리기와 시간에 따른 변환, 창 포커스를 잃어도(inactive) 10초까지 움직이고 그 뒤·숨김/최소화에서 멈춤,
+// 층 그리기와 시간에 따른 변환, 창 포커스를 잃어도(inactive) 3초까지 움직이고 그 뒤·숨김/최소화에서 멈춤,
 // 애니메이션 줄이기면 정지.
 
 import 'dart:ui' as ui;
@@ -122,12 +122,33 @@ void main() {
       }
       final raw = tester.widget<RawImage>(first);
       expect(raw.width, 96);
-      // 움직임(확대·회전·소수 픽셀 이동)에 늘어나 흐려지지 않게 화면 픽셀의 2배로 굽는다.
-      expect(raw.image!.width, (96 * MediaQuery.devicePixelRatioOf(tester.element(first)) * 2).round());
+      // 움직임(확대·회전·소수 픽셀 이동)에 늘어나 흐려지지 않게 화면 픽셀보다 조금 크게(1.25배) 굽는다.
+      final dpr = MediaQuery.devicePixelRatioOf(tester.element(first));
+      expect(raw.image!.width, ((96 * dpr).round() * 1.25).round());
       // 구운 뒤에도 층 변환은 시간에 따라 바뀐다.
       final m = layerMatrix(tester, 1).clone();
       await tester.pump(const Duration(milliseconds: 400));
       expect(layerMatrix(tester, 1), isNot(m));
+    });
+
+    testWidgets('구운 층은 Opacity 위젯 없이 RawImage 불투명도로 그린다 (층마다 합성 레이어를 만들지 않게)', (tester) async {
+      await pumpFigure(tester, art: art); // idle: 상태 불투명도 0.9
+      final first = find.descendant(of: find.byKey(const ValueKey('pet-layer-0')), matching: find.byType(RawImage));
+      for (var n = 0; n < 100 && first.evaluate().isEmpty; n++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await tester.pump();
+      }
+      expect(first, findsOneWidget);
+      expect(find.descendant(of: find.byType(PetFigure), matching: find.byType(Opacity)), findsNothing,
+          reason: '층 불투명도·상태 불투명도(idle 0.9) 모두 그리기 알파로');
+      double rawOpacity(int i) => tester
+          .widget<RawImage>(find.descendant(of: find.byKey(ValueKey('pet-layer-$i')), matching: find.byType(RawImage)))
+          .opacity!
+          .value;
+      expect(rawOpacity(0), closeTo(0.9, 1e-9), reason: '정적 층에도 idle 불투명도');
+      final a = rawOpacity(4);
+      await tester.pump(const Duration(milliseconds: 900));
+      expect(rawOpacity(4), isNot(a), reason: 'mote 층은 불투명도가 움직인다');
     });
 
     testWidgets('층 변환은 viewBox 기준점을 위젯 좌표로 옮긴 회전이다 (flower: 50,50 → 위젯 가운데)', (tester) async {
@@ -187,7 +208,7 @@ void main() {
       expect(find.descendant(of: within, matching: find.byType(SvgPicture)), findsNothing);
       final raw = tester.widget<RawImage>(find.descendant(of: within, matching: find.byType(RawImage)));
       expect(raw.width, 96);
-      expect(raw.image!.width, (96 * MediaQuery.devicePixelRatioOf(tester.element(within)) * 2).round());
+      expect(raw.image!.width, ((96 * MediaQuery.devicePixelRatioOf(tester.element(within))).round() * 1.25).round());
     }
 
     testWidgets('층이 없는 가져온 SVG', (tester) async {
@@ -268,13 +289,14 @@ void main() {
       expect(layerMatrix(tester, 1), isNot(frozen));
     });
 
-    testWidgets('inactive가 10초 이어지면 멈추고, resumed가 되면 바로 다시 움직인다', (tester) async {
+    testWidgets('inactive가 3초 이어지면 멈추고, resumed가 되면 바로 다시 움직인다', (tester) async {
       addTearDown(() => setLife(tester, AppLifecycleState.resumed));
       await pumpFigure(tester, art: buildPetArt(animatedPetSvg));
+      expect(petInactiveGrace, const Duration(seconds: 3));
       setLife(tester, AppLifecycleState.inactive);
       await tester.pump();
-      await tester.pump(const Duration(seconds: 9));
-      expect(SchedulerBinding.instance.transientCallbackCount, greaterThan(0), reason: '10초 전에는 움직인다');
+      await tester.pump(const Duration(seconds: 2));
+      expect(SchedulerBinding.instance.transientCallbackCount, greaterThan(0), reason: '3초 전에는 움직인다');
       await tester.pump(const Duration(seconds: 2));
       await tester.pump();
       final frozen = layerMatrix(tester, 1).clone();
@@ -293,21 +315,21 @@ void main() {
       expect(SchedulerBinding.instance.transientCallbackCount, greaterThan(0));
     });
 
-    testWidgets('inactive로 멈춘 뒤 펫 상태가 바뀌면 바로 움직이고, 다시 10초 뒤 멈춘다', (tester) async {
+    testWidgets('inactive로 멈춘 뒤 펫 상태가 바뀌면 바로 움직이고, 다시 3초 뒤 멈춘다', (tester) async {
       addTearDown(() => setLife(tester, AppLifecycleState.resumed));
       await pumpFigure(tester, mood: PetMood.idle);
       setLife(tester, AppLifecycleState.inactive);
       await tester.pump();
-      await tester.pump(const Duration(seconds: 11));
+      await tester.pump(const Duration(seconds: 4));
       expect(SchedulerBinding.instance.transientCallbackCount, 0);
 
       await pumpFigure(tester, mood: PetMood.waiting);
       final pose = moodMatrix(tester).clone();
       await tester.pump(const Duration(milliseconds: 200));
       expect(moodMatrix(tester), isNot(pose), reason: '상태가 바뀌면 바로 움직인다');
-      await tester.pump(const Duration(seconds: 11));
+      await tester.pump(const Duration(seconds: 4));
       await tester.pump();
-      expect(SchedulerBinding.instance.transientCallbackCount, 0, reason: '다시 10초 뒤 멈춘다');
+      expect(SchedulerBinding.instance.transientCallbackCount, 0, reason: '다시 3초 뒤 멈춘다');
     });
 
     testWidgets('최소화(paused)여도 멈춘다 (내장 펫, 상태 움직임)', (tester) async {
@@ -334,18 +356,40 @@ void main() {
     });
   });
 
+  group('굽기는 한 프레임에 한 장 (켤 때 한 프레임에 몰리지 않게)', () {
+    testWidgets('장 사이마다 다음 프레임을 기다린다 (첫 장 앞·끝 장 뒤는 아님)', (tester) async {
+      final loaders = [for (var i = 0; i < 3; i++) const SvgStringLoader(animatedPetSvg)];
+      var waits = 0;
+      final images = await tester.runAsync(
+        () => bakePetSvgs(
+          loaders,
+          48,
+          1,
+          nextFrame: () async => waits++,
+        ),
+      );
+      expect(waits, 2);
+      expect(images, hasLength(3));
+      for (final i in images!) {
+        i.dispose();
+      }
+    });
+  });
+
   group('굽는 해상도 (흐림 방지)', () {
-    test('화면 픽셀의 2배. 층이 많아 예산을 넘으면 줄이되 화면 픽셀 밑으로는 내리지 않는다', () {
-      expect(petBakePixels(96, 1.25, 1), 240);
-      expect(petBakePixels(96, 1, 4), 192);
-      // 320px · 1.5배 · 32층: 2배(960)면 예산을 넘는다 → 줄인다
-      final big = petBakePixels(320, 1.5, 32);
-      expect(big, lessThan(960));
-      expect(big, greaterThanOrEqualTo(480));
+    test('화면 픽셀의 1.25배. 층이 많아 예산을 넘으면 줄이되 화면 픽셀 밑으로는 내리지 않는다', () {
+      expect(petBakePixels(96, 1.25, 1), 150);
+      expect(petBakePixels(96, 1, 4), 120);
+      // 216px · 1.0배 · 32층(실측한 사용자 펫): 2배였을 때 432 → 270. 텍스처 픽셀이 약 2.6분의 1
+      expect(petBakePixels(216, 1, 32), 270);
+      // 400px · 1.5배 · 32층: 1.25배(750)면 예산을 넘는다 → 줄인다
+      final big = petBakePixels(400, 1.5, 32);
+      expect(big, lessThan(750));
+      expect(big, greaterThanOrEqualTo(600));
       expect(big * big * 32, lessThanOrEqualTo(petBakeBudgetPixels));
       // 예산이 화면 픽셀에도 못 미치면 화면 픽셀 그대로 (흐리게 굽지 않는다)
       expect(petBakePixels(320, 3, 64), 960);
-      expect(petBakePixels(0.1, 1, 1), 2, reason: '최소 1픽셀의 2배');
+      expect(petBakePixels(0.1, 1, 1), 1, reason: '최소 1픽셀');
     });
   });
 }

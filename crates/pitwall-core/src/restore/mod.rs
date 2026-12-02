@@ -363,7 +363,7 @@ impl Restore {
         let candidates = store
             .records()
             .iter()
-            .filter(|r| r.session_id.is_some() && r.prompted)
+            .filter(|r| r.session_id.is_some() && r.prompted && !ended_by_user(&r.last_status))
             .cloned()
             .collect();
         let restore = Restore {
@@ -421,15 +421,17 @@ impl Restore {
             }
             return Ok(removed);
         }
-        // 이번 실행에서 끝난 세션도 바로 목록에 넣는다 (2026-12-02, DESIGN.md 5장).
+        // 사용자가 끝낸 세션은 목록에서 빼고, 이번 실행에서 크래시로 끝난 세션은 바로 넣는다
+        // (2026-12-02, DESIGN.md 6.1 "세션 복원 API 세부").
         if session.status.is_terminal()
-            && record.prompted
             && let Some(sid) = record.session_id.clone()
         {
             inner
                 .candidates
                 .retain(|r| r.session_id.as_deref() != Some(sid.as_str()));
-            inner.candidates.insert(0, record.clone());
+            if session.status == Status::Failed && record.prompted {
+                inner.candidates.insert(0, record.clone());
+            }
         }
         if inner.store.upsert(record) {
             inner.store.save()?;
@@ -633,6 +635,12 @@ fn record_of(
         resumed_from,
         prompted,
     }
+}
+
+/// 사용자가 끝낸 세션의 마지막 상태: pitwall UI로 중지(`stopped`) 또는 Claude 정상 종료(`ended`).
+/// 끝난 작업이라 [이어서 하기]에 넣지 않는다 (2026-12-02 사용자 결정).
+fn ended_by_user(last_status: &str) -> bool {
+    last_status == status_name(Status::Stopped) || last_status == status_name(Status::Ended)
 }
 
 /// 조건 1·3: 안전한 id, 등록된 프로젝트, 남아 있는 폴더.

@@ -205,10 +205,10 @@ void main() {
       expect(art.layers.fold(0, (n, l) => n + count(l.svg, '<circle')), 40);
     });
 
-    test('기본 상한은 32', () {
-      expect(petMaxLayers, 32);
+    test('기본 상한은 16 (합성 장수를 줄인다, 성능 보고서 2026-12-02)', () {
+      expect(petMaxLayers, 16);
       final art = buildPetArt(manyMotesSvg(60));
-      expect(art.layers.length, 32);
+      expect(art.layers.length, 16);
     });
   });
 

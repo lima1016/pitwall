@@ -249,11 +249,11 @@ class _ProjectPanelSheetState extends State<ProjectPanelSheet> {
                     Expanded(
                       child: IndexedStack(
                         index: _tab.index,
-                        children: [
+                        children: tickOnlyVisible(_tab.index, keyPrefix: 'pp-tab-ticker', [
                           // 탭을 오가도 편집 중인 메모리가 사라지지 않게 둘 다 둔다.
                           _MemoryTab(editor: _memory),
                           _gitOpened ? _GitTab(source: widget.source, projectId: _id) : const SizedBox.shrink(),
-                        ],
+                        ]),
                       ),
                     ),
                   ],
