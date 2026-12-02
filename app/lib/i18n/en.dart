@@ -202,7 +202,7 @@ class EnStrings extends Strings {
   @override
   final fileMentionWaiting = 'Not inserted while the session is waiting for an answer';
   @override
-  final fileMentionStarting = 'Not inserted while the session is starting';
+  final fileMentionStarting = 'Not inserted while Claude is starting up';
   @override
   final fileMentionSpace =
       'Paths with spaces are not inserted: the official docs do not describe an @ form for them. Use [Copy path]';
