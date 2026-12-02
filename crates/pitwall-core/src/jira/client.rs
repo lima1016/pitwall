@@ -1,23 +1,169 @@
-//! Jira v2 REST GET (DESIGN.md 7.3). 연결된 계정 확인과 같은 ureq 설정·인증 규칙을 쓴다.
+//! Jira v2 REST GET·POST (DESIGN.md 7.3). 연결된 계정 확인과 같은 ureq 설정·인증 규칙을 쓴다.
+//!
+//! 쓰기(POST)는 부른 쪽이 한 번만 부른다. 이 모듈도 다시 보내지 않는다. 보낸 뒤 답을 못 받으면
+//! [`CheckError::UnknownResult`]다.
 
 use base64::Engine;
 use serde_json::Value;
 
-use crate::accounts::probe::{CheckError, MAX_BODY, agent, transport};
+use crate::accounts::probe::{CheckError, ErrorText, MAX_BODY, agent, transport};
 use crate::accounts::{Account, JiraKind, Secret};
 
 pub trait JiraHttp: Send + Sync {
     /// `path_and_query`는 `/rest/api/2/...`로 시작한다. 등록된 `base_url` 뒤에만 붙인다.
+    /// Jira가 400을 주면 [`CheckError::BadRequest`]에 `errorMessages` 첫 줄을 담는다.
     fn get(
         &self,
         account: &Account,
         secret: &Secret,
         path_and_query: &str,
     ) -> Result<Value, CheckError>;
+
+    /// JSON 본문 POST. 2xx면 (상태, 본문). 본문이 없으면(204) `Value::Null`.
+    /// 보낸 뒤 시간 초과·연결 끊김이면 [`CheckError::UnknownResult`]. 다시 보내지 않는다.
+    /// 기본 구현은 쓰기를 하지 않는다(알림 폴러용 가짜는 GET만 쓴다).
+    fn post(
+        &self,
+        _account: &Account,
+        _secret: &Secret,
+        _path_and_query: &str,
+        _body: &Value,
+    ) -> Result<(u16, Value), CheckError> {
+        Err(CheckError::Other(0))
+    }
 }
 
 /// 실제 HTTP. 블로킹이다.
 pub struct UreqJira;
+
+fn auth_header(account: &Account, secret: &Secret) -> String {
+    match account.kind {
+        Some(JiraKind::Cloud) => {
+            let pair = format!(
+                "{}:{}",
+                account.email.as_deref().unwrap_or_default(),
+                secret.expose()
+            );
+            format!(
+                "Basic {}",
+                base64::engine::general_purpose::STANDARD.encode(pair)
+            )
+        }
+        _ => format!("Bearer {}", secret.expose()),
+    }
+}
+
+/// 보내기 전에 실패한 것(연결·이름 찾기·TLS)은 쓰지 않은 게 확실하다. 그 밖은 썼는지 모른다.
+fn write_transport(e: ureq::Error) -> CheckError {
+    use ureq::Timeout;
+    match e {
+        ureq::Error::Timeout(Timeout::Resolve | Timeout::Connect)
+        | ureq::Error::ConnectionFailed
+        | ureq::Error::HostNotFound
+        | ureq::Error::Tls(_)
+        | ureq::Error::NativeTls(_)
+        | ureq::Error::TooManyRedirects
+        | ureq::Error::RedirectFailed => transport(e),
+        // 연결을 맺지 못한 입출력 오류도 보내기 전이다.
+        ureq::Error::Io(ref io)
+            if matches!(
+                io.kind(),
+                std::io::ErrorKind::ConnectionRefused
+                    | std::io::ErrorKind::AddrNotAvailable
+                    | std::io::ErrorKind::NetworkUnreachable
+                    | std::io::ErrorKind::HostUnreachable
+            ) =>
+        {
+            transport(e)
+        }
+        _ => CheckError::UnknownResult,
+    }
+}
+
+/// Jira 오류 본문 `{ "errorMessages": [..], "errors": { .. } }`에서 첫 문구.
+fn first_error_message(text: &str) -> ErrorText {
+    let v: Value = serde_json::from_str(text).unwrap_or(Value::Null);
+    let msg = v
+        .get("errorMessages")
+        .and_then(Value::as_array)
+        .and_then(|a| a.iter().find_map(Value::as_str))
+        .or_else(|| {
+            v.get("errors")
+                .and_then(Value::as_object)
+                .and_then(|o| o.values().find_map(Value::as_str))
+        })
+        .unwrap_or("");
+    ErrorText::new(msg)
+}
+
+fn read_body(resp: &mut ureq::http::Response<ureq::Body>) -> Result<String, ureq::Error> {
+    resp.body_mut()
+        .with_config()
+        .limit(MAX_BODY)
+        .read_to_string()
+}
+
+impl UreqJira {
+    fn send(
+        &self,
+        account: &Account,
+        secret: &Secret,
+        path_and_query: &str,
+        body: Option<&Value>,
+    ) -> Result<(u16, Value), CheckError> {
+        if account.base_url.starts_with("http://") && !account.allow_insecure {
+            return Err(CheckError::Insecure);
+        }
+        debug_assert!(path_and_query.starts_with("/rest/api/2/"));
+        let auth = auth_header(account, secret);
+        let url = format!("{}{path_and_query}", account.base_url);
+        let agent = agent();
+        let sent = match body {
+            None => agent
+                .get(&url)
+                .header("Authorization", &auth)
+                .header("Accept", "application/json")
+                .call()
+                .map_err(transport),
+            Some(b) => agent
+                .post(&url)
+                .header("Authorization", &auth)
+                .header("Accept", "application/json")
+                .header("Content-Type", "application/json")
+                .send(b.to_string())
+                .map_err(write_transport),
+        };
+        drop(auth);
+        let mut resp = sent?;
+        let status = resp.status().as_u16();
+        match status {
+            200..=299 => {}
+            300..=399 => return Err(CheckError::Redirect),
+            400 => {
+                let text = read_body(&mut resp).unwrap_or_default();
+                return Err(CheckError::BadRequest(first_error_message(&text)));
+            }
+            401 | 403 => return Err(CheckError::Unauthorized),
+            404 => return Err(CheckError::NotFound),
+            s => return Err(CheckError::Other(s)),
+        }
+        let text = match read_body(&mut resp) {
+            Ok(t) => t,
+            // 쓰기는 2xx를 받았으면 이미 쓰였다. 본문을 못 읽어도 성공으로 둔다.
+            Err(_) if body.is_some() => return Ok((status, Value::Null)),
+            Err(ureq::Error::BodyExceedsLimit(_)) => return Err(CheckError::Other(status)),
+            Err(e) => return Err(transport(e)),
+        };
+        if text.trim().is_empty() {
+            return Ok((status, Value::Null));
+        }
+        match serde_json::from_str(&text) {
+            Ok(v) => Ok((status, v)),
+            Err(_) if body.is_some() => Ok((status, Value::Null)),
+            Err(_) => Err(CheckError::Other(status)),
+        }
+    }
+}
 
 impl JiraHttp for UreqJira {
     fn get(
@@ -26,50 +172,18 @@ impl JiraHttp for UreqJira {
         secret: &Secret,
         path_and_query: &str,
     ) -> Result<Value, CheckError> {
-        if account.base_url.starts_with("http://") && !account.allow_insecure {
-            return Err(CheckError::Insecure);
-        }
-        debug_assert!(path_and_query.starts_with("/rest/api/2/"));
-        let auth = match account.kind {
-            Some(JiraKind::Cloud) => {
-                let pair = format!(
-                    "{}:{}",
-                    account.email.as_deref().unwrap_or_default(),
-                    secret.expose()
-                );
-                format!(
-                    "Basic {}",
-                    base64::engine::general_purpose::STANDARD.encode(pair)
-                )
-            }
-            _ => format!("Bearer {}", secret.expose()),
-        };
-        let url = format!("{}{path_and_query}", account.base_url);
-        let mut resp = agent()
-            .get(&url)
-            .header("Authorization", &auth)
-            .header("Accept", "application/json")
-            .call()
-            .map_err(transport)?;
-        drop(auth);
-        let status = resp.status().as_u16();
-        match status {
-            200..=299 => {}
-            300..=399 => return Err(CheckError::Redirect),
-            401 | 403 => return Err(CheckError::Unauthorized),
-            404 => return Err(CheckError::NotFound),
-            s => return Err(CheckError::Other(s)),
-        }
-        let text = resp
-            .body_mut()
-            .with_config()
-            .limit(MAX_BODY)
-            .read_to_string()
-            .map_err(|e| match e {
-                ureq::Error::BodyExceedsLimit(_) => CheckError::Other(status),
-                e => transport(e),
-            })?;
-        serde_json::from_str(&text).map_err(|_| CheckError::Other(status))
+        self.send(account, secret, path_and_query, None)
+            .map(|(_, v)| v)
+    }
+
+    fn post(
+        &self,
+        account: &Account,
+        secret: &Secret,
+        path_and_query: &str,
+        body: &Value,
+    ) -> Result<(u16, Value), CheckError> {
+        self.send(account, secret, path_and_query, Some(body))
     }
 }
 
@@ -148,6 +262,203 @@ mod tests {
                 .starts_with("GET /rest/api/2/issue/PW-7/comment?orderBy=-created&maxResults=10 "),
             "{}",
             reqs[3]
+        );
+    }
+
+    /// 한 요청만 받아 정한 상태·본문으로 답하는 서버. 요청(머리+본문)을 돌려준다.
+    fn serve_once(
+        status: &'static str,
+        body: String,
+    ) -> (String, std::sync::mpsc::Receiver<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let req = read_request(&mut s);
+            let _ = tx.send(req);
+            let _ = s.write_all(
+                format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            );
+        });
+        (base, rx)
+    }
+
+    /// 머리와 `Content-Length`만큼의 본문을 읽는다.
+    pub(crate) fn read_request(s: &mut std::net::TcpStream) -> String {
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 2048];
+        loop {
+            if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                let head = String::from_utf8_lossy(&buf[..end]).to_lowercase();
+                let len: usize = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:"))
+                    .and_then(|v| v.trim().parse().ok())
+                    .unwrap_or(0);
+                if buf.len() >= end + 4 + len {
+                    break;
+                }
+            }
+            let n = s.read(&mut chunk).unwrap_or(0);
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&chunk[..n]);
+        }
+        String::from_utf8_lossy(&buf).into_owned()
+    }
+
+    fn local(base: String) -> Account {
+        let mut a = jira(JiraKind::Server, "me");
+        a.base_url = base;
+        a.allow_insecure = true;
+        a
+    }
+
+    fn pat() -> Secret {
+        Secret::new("pat-1".into())
+    }
+
+    #[test]
+    fn post_201_parses_body_and_sends_json() {
+        let (base, rx) = serve_once("201 Created", r#"{"id":"10002"}"#.into());
+        let body = serde_json::json!({ "body": "hi" });
+        let (status, v) = UreqJira
+            .post(
+                &local(base),
+                &pat(),
+                "/rest/api/2/issue/PW-1/comment",
+                &body,
+            )
+            .unwrap();
+        assert_eq!(status, 201);
+        assert_eq!(v["id"], "10002");
+        let req = rx.recv().unwrap();
+        assert!(
+            req.starts_with("POST /rest/api/2/issue/PW-1/comment "),
+            "{req}"
+        );
+        assert!(req.contains("Bearer pat-1"));
+        assert!(
+            req.to_lowercase()
+                .contains("content-type: application/json")
+        );
+        assert!(req.ends_with(r#"{"body":"hi"}"#), "{req}");
+    }
+
+    #[test]
+    fn post_204_is_null() {
+        let (base, _rx) = serve_once("204 No Content", String::new());
+        let (status, v) = UreqJira
+            .post(
+                &local(base),
+                &pat(),
+                "/rest/api/2/issue/PW-1/transitions",
+                &serde_json::json!({ "transition": { "id": "21" } }),
+            )
+            .unwrap();
+        assert_eq!((status, v), (204, Value::Null));
+    }
+
+    #[test]
+    fn bad_request_keeps_first_error_message() {
+        let long = format!(
+            r#"{{"errorMessages":["Error in the JQL Query: '{}'\nsecond line"],"errors":{{}}}}"#,
+            "x".repeat(300)
+        );
+        let (base, _rx) = serve_once("400 Bad Request", long);
+        let err = UreqJira
+            .get(&local(base), &pat(), "/rest/api/2/search?jql=x")
+            .unwrap_err();
+        let CheckError::BadRequest(text) = &err else {
+            panic!("{err:?}")
+        };
+        assert!(text.as_str().starts_with("Error in the JQL Query"));
+        assert_eq!(text.as_str().chars().count(), ErrorText::MAX_CHARS);
+        assert!(!format!("{err:?}").contains("JQL"), "Debug에 문구가 없다");
+        assert_eq!(err.code(), "bad_request");
+
+        let (base, _rx) = serve_once(
+            "400 Bad Request",
+            r#"{"errors":{"x":"Field x is required"}}"#.into(),
+        );
+        let err = UreqJira
+            .post(
+                &local(base),
+                &pat(),
+                "/rest/api/2/issue/PW-1/transitions",
+                &Value::Null,
+            )
+            .unwrap_err();
+        assert_eq!(
+            err,
+            CheckError::BadRequest(ErrorText::new("Field x is required"))
+        );
+    }
+
+    #[test]
+    fn redirect_is_rejected_for_get_and_post() {
+        let (base, _rx) = serve_once("302 Found", String::new());
+        assert_eq!(
+            UreqJira.get(&local(base), &pat(), "/rest/api/2/myself"),
+            Err(CheckError::Redirect)
+        );
+        let (base, _rx) = serve_once("302 Found", String::new());
+        assert_eq!(
+            UreqJira.post(
+                &local(base),
+                &pat(),
+                "/rest/api/2/issue/PW-1/comment",
+                &Value::Null
+            ),
+            Err(CheckError::Redirect)
+        );
+    }
+
+    #[test]
+    fn post_without_answer_is_unknown_result_and_sent_once() {
+        // 요청을 읽고 답 없이 연결을 끊는다.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let c = count.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut s = stream.unwrap();
+                read_request(&mut s);
+                c.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                drop(s);
+            }
+        });
+        let r = UreqJira.post(
+            &local(base),
+            &pat(),
+            "/rest/api/2/issue/PW-1/comment",
+            &serde_json::json!({ "body": "x" }),
+        );
+        assert_eq!(r, Err(CheckError::UnknownResult));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn post_to_closed_port_is_unreachable_not_unknown() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        drop(listener);
+        assert_eq!(
+            UreqJira.post(
+                &local(base),
+                &pat(),
+                "/rest/api/2/issue/PW-1/comment",
+                &Value::Null
+            ),
+            Err(CheckError::Unreachable)
         );
     }
 }

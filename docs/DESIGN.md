@@ -462,7 +462,7 @@ enum PendingRequest {
 | POST | `/api/accounts/:id/check` | 저장된 토큰으로 다시 확인. `?if_stale=1`이면 10분 안의 결과는 그대로 |
 | PUT | `/api/accounts/:id/token` | `{ token }` 같은 사용자 토큰일 때만 바꾼다. 다르면 422 `login_mismatch` |
 | DELETE | `/api/accounts/:id` | 목록과 자격 증명에서 지운다. 204 |
-| GET | `/api/jira/notices` | Jira 알림(M6.5-J1): 이번 서버 실행에서 받은 최근 알림 50개, `unread`, 사이트별 상태 `{ site_id, state: "ok"\|"failing"\|"waiting", error?, next_check_at? }`. 외부 요청 없음 |
+| GET | `/api/jira/notices` | Jira 알림(M6.5-J1): 이번 서버 실행에서 받은 최근 알림 50개(M6.5-J2부터 알림마다 `read: bool`), `unread`, 사이트별 상태 `{ site_id, state: "ok"\|"failing"\|"waiting", error?, next_check_at? }`. 외부 요청 없음 |
 | POST | `/api/jira/notices/read` | 읽음. `{ keys: [...] }`이면 그 알림만(M6.5-J2), 없으면 모두(`seq`까지). 204 |
 | POST | `/api/jira/notices/hide` | `{ keys: [...] }` 이번 서버 실행 동안 목록에서 뺀다(읽음 포함, 본 것 기록은 그대로). 204 (M6.5-J2) |
 | GET/PUT | `/api/jira/notify-settings` | `{ enabled, interval_minutes: 1\|5\|15 }`. 그 밖의 값은 400 |
@@ -564,7 +564,7 @@ enum PendingRequest {
 - `request.created` `{ session_id, request_id, tool_name, summary }` (보드에서 답할 수 있는 권한 요청만)
 - `request.resolved` `{ session_id, request_id, resolution }`. `resolution`: `allow`, `deny`, `cleared`(터미널 응답·중지·종료·새 요청으로 정리), `timed_out`(타임아웃 또는 hook 연결 끊김. 터미널로 넘어감)
 - `memory.changed` `{ project_id, path }`
-- `jira.notice` `{ notice: { site_id, kind: "assigned"|"mentioned", issue_key, summary, actor, excerpt?, url, key, at?, status? } }` (M6.5-J1. `at`(할당·댓글 시각)·`status`(`{ name, category }`)는 M6.5-J2). `excerpt`는 멘션 댓글 앞 80자이고 로그에 남기지 않는다
+- `jira.notice` `{ notice: { site_id, kind: "assigned"|"mentioned", issue_key, summary, actor, excerpt?, url, key, at?, status? } }` (M6.5-J1. `at`(할당·댓글 시각)·`status`(`{ name, category }`)는 M6.5-J2). `excerpt`는 멘션 댓글 앞 80자이고 로그에 남기지 않는다. 이 이벤트의 알림에는 `read`가 없다(새 알림이라 안 읽음)
 - `jira.unread` `{ count }`
 - `pty.output` `{ session_id, data(base64), reset? }`. `reset: true`면 클라이언트는 그 터미널 화면과 보관 출력을 지우고 `data`(서버 링버퍼 전체)부터 다시 그린다. 서버는 출력 전달이 밀려 중간 출력을 놓쳤을 때(실시간 채널 `Lagged`) 이렇게 다시 맞춘다. 보통 출력과 attach 직후 링버퍼에는 `reset`이 없다.
 
@@ -629,7 +629,7 @@ pitwall은 프로세스를 실행하고 권한 요청에 답할 수 있다. 다�
 | Jira Server/DC | `GET <base>/rest/api/2/myself` | `Bearer <PAT>` (Jira 8.14+) | `name` / `displayName` |
 | GitHub | `gh auth status --json hosts --active` (절대 `--show-token` 없이) | `gh` 로그인 | 호스트별 `login` |
 
-- **오류 코드**: `unauthorized`(401/403), `unreachable`(DNS·접속 거부·시간 초과), `tls`, `not_found`(404), `redirect`, `http_insecure`, `unsupported_os`, `login_mismatch`, `other`(그 밖, 본문 초과 포함).
+- **오류 코드**: `unauthorized`(401/403), `unreachable`(DNS·접속 거부·시간 초과), `tls`, `not_found`(404), `redirect`, `http_insecure`, `unsupported_os`, `login_mismatch`, `other`(그 밖, 본문 초과 포함). Jira 작업 공간(M6.5-J2)은 여기에 `bad_request`(400, 잘못된 `:key`·페이지 토큰·댓글 조각·전환 id), `jql`(400, `message`는 Jira 문구 첫 줄 200자), `needs_screen`(422), `unknown_result`(504)을 더하고, 없는 `:site`는 404 `not_found`, Jira 401·403은 401, 그 밖 Jira·연결 오류는 502로 준다.
 - **토큰**: 요청 본문으로 한 번 받아 확인 → 자격 증명 관리자에 쓰고 버린다. 확인할 때마다 자격 증명 관리자에서 읽어 요청 하나에만 쓴다. 로그·tracing·응답·오류 문자열에 넣지 않는다(`Secret` 타입의 `Debug`는 `***`). Windows가 아니면 `unsupported_os`.
 - **주기 확인 예외 (Jira 알림, M6.5-J1)**: 연결된 계정 중 Jira만, 다음이 모두 맞을 때 서버가 주기적으로 묻는다: Jira 계정 1개 이상, 알림 켬(`jira_notify.json`), `/ws` 클라이언트 1개 이상(앱이 꺼져 있으면 묻지 않는다). 간격 1·5·15분(기본 5). 한 번에 사이트마다 할당 검색 1번(최대 50, `expand=changelog`), 멘션 후보 검색 1번(최대 20), 후보가 있을 때만 이슈마다 댓글 1번(최대 10). 시간 조건은 서버 시간대 문제를 피하려고 상대 시간 `-<분>m`(지난 확인 이후 + 1분 겹침)만 쓴다. 429면 그 사이트는 두 주기 건너뛰고, 실패해도 재시도 루프 없이 다음 주기를 기다린다. API: Cloud `/rest/api/2/search/jql`(예전 `/search`는 제거 중, CHANGE-2046), Server/DC `/rest/api/2/search`, 댓글 `/rest/api/2/issue/{key}/comment?orderBy=-created`. Cloud도 v2를 써서 멘션이 wiki 표기(`[~accountid:<id>]`, Server는 `[~<name>]`)로 온다. 출처: Jira Cloud OpenAPI `swagger.v3.json`, Jira Server REST 9.12
 - **Jira 작업 공간 (M6.5-J2, spec `2026-12-02-jira-workspace-design.md` 5장)**: 앱의 Jira 화면이 열려 있거나 크게 보기 오른쪽 [Jira] 탭이 펼쳐져 있을 때, 사용자가 목록을 고르거나 누를 때만 묻는다. 타이머·자동 새로고침 없음. 값 목록(프로젝트·상태·유형·우선순위)·즐겨찾기 필터는 사이트마다 서버 메모리 30분 캐시. **쓰기는 두 가지뿐**: 상태 전환(`POST /issue/{key}/transitions`)과 댓글(`POST /issue/{key}/comment`, 멘션은 서버가 조각 목록을 wiki 표기 `[~accountid:<id>]`/`[~<name>]`로 만든다, id는 `[A-Za-z0-9:._@-]{1,128}`만). 쓰기는 사용자가 누를 때 한 번만 보내고 서버·앱 모두 다시 보내지 않는다(시간 초과면 `unknown_result`로 알리고 목록만 다시 받는다). 쓰기 요청 본문 64 KiB 상한. 댓글 본문·JQL은 로그에 남기지 않는다. Cloud 검색 `/rest/api/2/search/jql`(nextPageToken, 전체 개수 없음), Server `/rest/api/2/search`(startAt, total). 멘션 후보 `/rest/api/2/user/viewissue/search`(Cloud `query`, Server `username`). 출처는 spec 9장
