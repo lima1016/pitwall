@@ -58,4 +58,34 @@ void main() {
     // 위젯을 치우면 타이머도 멈춘다 (남아 있으면 testWidgets가 실패한다).
     await tester.pumpWidget(const SizedBox());
   });
+  testWidgets('1분 미만인 줄이 여러 개여도 1초 시계(Timer)는 하나: 같은 프레임에 같이 바뀐다', (tester) async {
+    final base = DateTime(2026, 12, 1, 9);
+    var now = base.add(const Duration(seconds: 30));
+    // 시작 시각이 1초 안에서 서로 어긋난 세 줄. 줄마다 타이머를 돌리면 초당 세 번 다시 그린다.
+    final ats = [base, base.add(const Duration(milliseconds: 300)), base.add(const Duration(milliseconds: 700))];
+    await tester.pumpWidget(Directionality(
+      textDirection: TextDirection.ltr,
+      child: Column(children: [for (final at in ats) AgoText(at: at, clock: () => now)]),
+    ));
+    expect(AgoText.debugSecondListeners, 3);
+    expect(AgoText.debugSecondClockRunning, isTrue);
+    expect(find.text('30초'), findsOneWidget);
+    expect(find.text('29초'), findsNWidgets(2));
+
+    // 시계 한 칸 사이(1초 미만)에는 프레임을 요청하지 않는다.
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(tester.binding.hasScheduledFrame, isFalse);
+    now = now.add(const Duration(seconds: 1));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('31초'), findsOneWidget);
+    expect(find.text('30초'), findsNWidgets(2));
+
+    // 1분을 넘은 줄은 공유 시계에서 빠지고, 화면에서 다 빠지면 시계도 멈춘다.
+    now = base.add(const Duration(seconds: 61));
+    await tester.pump(const Duration(seconds: 1));
+    expect(AgoText.debugSecondListeners, 0);
+    expect(AgoText.debugSecondClockRunning, isFalse);
+    await tester.pumpWidget(const SizedBox());
+    expect(AgoText.debugSecondClockRunning, isFalse);
+  });
 }
