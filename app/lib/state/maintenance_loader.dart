@@ -1,5 +1,6 @@
 // M6.9 대시보드 상태 (DESIGN.md 9장 M6.9): 디스크와 pitwall 상태(메모리·터미널).
-// 타이머가 없다. 대시보드를 열 때와 [새로고침]·기간 바꾸기·정리 뒤에만 잰다. 늦게 온 옛 응답은 버린다.
+// 타이머가 없다. 대시보드를 열 때와 [새로고침]·정리 뒤에만 잰다. 기간은 받아 둔 기간별 셈으로 바꾼다.
+// 늦게 온 옛 응답은 버린다.
 
 import 'dart:async';
 import 'dart:io';
@@ -95,12 +96,17 @@ class MaintenanceLoader extends ChangeNotifier {
   /// 디스크와 상태를 다시 잰다 ([새로고침], 대시보드 열 때).
   Future<void> refresh() => Future.wait([_scan(), _loadRest()]);
 
-  /// 기간을 바꾸고 디스크만 다시 잰다.
+  /// 기간을 바꾼다. 받아 둔 기간별 셈이 있으면 바로 바꾸고, 없으면(재는 중·옛 서버) 디스크만 다시 잰다.
   Future<void> setDays(int value) {
     if (value == days) return Future.value();
     days = value;
     lastClean = null;
-    return _scan();
+    final current = disk;
+    final switched = current is Loaded<DiskScan> ? current.value.forDays(value) : null;
+    if (switched == null) return _scan();
+    disk = Loaded(switched);
+    _notify();
+    return Future.value();
   }
 
   void toggle(DiskItemId id, bool on) {
