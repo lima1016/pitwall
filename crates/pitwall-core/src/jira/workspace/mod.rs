@@ -6,6 +6,7 @@
 pub mod html;
 pub mod mention;
 pub mod ops;
+pub mod team;
 
 use serde::Serialize;
 use serde_json::Value;
