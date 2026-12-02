@@ -1334,6 +1334,8 @@ class EnStrings extends Strings {
   final jiraEpicGroup = 'Group by epic';
   @override
   final jiraNoEpic = 'No epic';
+  @override
+  final jiraPersonAsList = 'View as list';
 
   static String _month(DateTime d) =>
       const ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.month - 1];

@@ -9,6 +9,7 @@ import '../api/jira_types.dart';
 import '../i18n/strings.dart';
 import '../state/jira_my_work.dart';
 import '../state/jira_notices.dart';
+import '../state/jira_query.dart' show andJql, teamPersonCondition, teamTileCondition;
 import '../state/jira_team.dart';
 import '../state/jira_workspace.dart';
 import '../theme/tokens.dart';
@@ -187,6 +188,15 @@ class _JiraViewState extends State<JiraView> {
     setState(() {});
   }
 
+  /// 팀 현황 숫자 칸: 범위 JQL에 그 칸의 조건을 붙여 목록을 연다. 조건이 없으면(멈춤 조건 없음) 열지 않는다.
+  void _openTile(String id, String label) {
+    final ws = _ws, t = _team?.team;
+    if (ws == null || t == null || t.scope.jql.isEmpty) return;
+    final cond = teamTileCondition(id, stalled: ws.stalled);
+    if (cond == null) return;
+    _openList('${t.scope.name} · $label', andJql(t.scope.jql, cond));
+  }
+
   void _goBack() {
     final back = _backTo;
     if (back != null) _ws?.selectNav(back);
@@ -280,6 +290,7 @@ class _JiraViewState extends State<JiraView> {
                         },
                         onPerson: (x) => setState(() => _person = x),
                         onIssue: _openIssue,
+                        onTile: _team!.team?.scope.jql.isNotEmpty ?? false ? _openTile : null,
                       ),
                       _ => JiraListPane(
                         ws: ws,
@@ -298,6 +309,9 @@ class _JiraViewState extends State<JiraView> {
                         team: t,
                         onIssue: _openIssue,
                         onClose: () => setState(() => _person = null),
+                        onList: t.scope.jql.isEmpty || x.user.id.isEmpty
+                            ? null
+                            : () => _openList(x.user.name, andJql(t.scope.jql, teamPersonCondition(x.user.id))),
                       ),
                       _ => JiraDetailPane(ws: ws, onStartWorktree: widget.onStartWorktree),
                     },

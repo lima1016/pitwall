@@ -83,6 +83,22 @@ void main() {
     });
   });
 
+  group('팀 현황 → 목록 조건', () {
+    test('숫자 칸마다 조건, 멈춤은 사이트 조건, 없으면 null', () {
+      expect(teamTileCondition('overdue'), 'duedate < now() AND statusCategory != Done');
+      expect(teamTileCondition('unassigned'), 'assignee is EMPTY AND statusCategory != Done');
+      expect(teamTileCondition('stale'), 'statusCategory = "In Progress" AND updated < -14d');
+      expect(teamTileCondition('stalled', stalled: '(cf[1] is not EMPTY OR status in (3))'), '(cf[1] is not EMPTY OR status in (3))');
+      expect(teamTileCondition('stalled'), isNull);
+      expect(teamTileCondition('progress'), isNull);
+    });
+
+    test('팀원은 id를 따옴표로 싸고 이스케이프한다', () {
+      expect(teamPersonCondition('557058:abc'), 'assignee = "557058:abc"');
+      expect(teamPersonCondition('a"b'), r'assignee = "a\"b"');
+    });
+  });
+
   group('조건 붙이기', () {
     test('범위 JQL을 괄호로 싸고 조건을 AND로 붙인다', () {
       expect(andJql('filter = 1 AND (statusCategory != Done OR resolved >= -14d)', 'assignee is EMPTY'),

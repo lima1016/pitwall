@@ -231,6 +231,18 @@ List<JiraEpicGroup> groupByEpic(List<JiraIssueRow> rows) {
   ];
 }
 
+/// 팀 현황 숫자 칸 → 목록 조건 (J3). 멈춤은 사이트의 멈춤 조건([stalled]). 쓸 수 없는 칸은 null.
+String? teamTileCondition(String id, {String? stalled}) => switch (id) {
+  'stalled' => stalled,
+  'overdue' => JiraQuick.overdue.clause(),
+  'unassigned' => 'assignee is EMPTY AND statusCategory != Done',
+  'stale' => JiraQuick.stale.clause(),
+  _ => null,
+};
+
+/// 팀원 → 목록 조건. id는 따옴표로 싸고 이스케이프한다.
+String teamPersonCondition(String userId) => 'assignee = ${jqlString(userId)}';
+
 /// 범위 JQL에 조건을 AND로 붙인다 (팀 현황 → 목록). 범위는 괄호로 싼다. 조건이 없으면 범위 그대로.
 String andJql(String scope, String? condition) {
   final c = condition?.trim() ?? '';

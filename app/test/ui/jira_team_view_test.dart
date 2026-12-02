@@ -20,6 +20,7 @@ final richTeam = JiraTeam(
     name: 'Sprint 24',
     start: DateTime(2026, 12, 2),
     end: DateTime(2026, 12, 13),
+    jql: 'sprint = 7',
   ),
   total: 6,
   counts: const JiraTeamCounts(todo: 2, inProgress: 3, done: 1, stalled: 1, overdue: 1, unassigned: 1, stale: 1),
@@ -215,6 +216,55 @@ void main() {
     expect(api.count('issue:PW-43'), 1);
     expect(find.byKey(const ValueKey('jira-person')), findsNothing);
     expect(find.text('PW-43 설명'), findsOneWidget);
+  });
+
+  testWidgets('숫자 칸을 누르면 범위 JQL에 조건을 붙여 목록을 열고, [돌아가기]로 팀 현황', (tester) async {
+    final api = await openTeam(tester, store: MemoryEasyStore(boards: {'s1': [1]}, stalled: {'s1': ['3']}));
+    final cases = {
+      'overdue': '(sprint = 7) AND duedate < now() AND statusCategory != Done',
+      'unassigned': '(sprint = 7) AND assignee is EMPTY AND statusCategory != Done',
+      'stale': '(sprint = 7) AND statusCategory = "In Progress" AND updated < -14d',
+      'stalled': '(sprint = 7) AND status in (3)',
+    };
+    for (final MapEntry(key: id, value: jql) in cases.entries) {
+      await tester.tap(find.byKey(ValueKey('jira-kpi-$id')));
+      await tester.pumpAndSettle();
+      expect(api.searches.last.$1, startsWith(jql), reason: id);
+      await tester.tap(find.byKey(const ValueKey('jira-list-back')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('jira-team')), findsOneWidget, reason: id);
+    }
+  });
+
+  testWidgets('범위 JQL이 없으면(예전 서버) 숫자 칸을 눌러도 목록을 열지 않는다', (tester) async {
+    final api = FakeWorkspaceApi()
+      ..team = JiraTeam(
+        scope: const JiraTeamScope(kind: JiraTeamScopeKind.sprint, name: 'S'),
+        total: 1,
+        counts: const JiraTeamCounts(overdue: 1),
+        stalledAvailable: false,
+        people: const [],
+        attention: const [],
+      );
+    await openTeam(tester, api: api);
+    final before = api.count('search');
+    await tester.tap(find.byKey(const ValueKey('jira-kpi-overdue')));
+    await tester.pumpAndSettle();
+    expect(api.count('search'), before);
+    expect(find.byKey(const ValueKey('jira-team')), findsOneWidget);
+  });
+
+  testWidgets('팀원 요약의 [목록으로 보기]: assignee를 따옴표로 붙여 목록을 연다', (tester) async {
+    final api = await openTeam(tester);
+    await tester.tap(find.byKey(const ValueKey('jira-team-person-kim')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('jira-person-list')));
+    await tester.pumpAndSettle();
+    expect(api.searches.last.$1, startsWith('(sprint = 7) AND assignee = "kim"'));
+    expect(find.byKey(const ValueKey('jira-list-back')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('jira-list-back')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('jira-team')), findsOneWidget);
   });
 
   testWidgets('먼저 챙길 이슈를 누르면 오른쪽에 상세', (tester) async {

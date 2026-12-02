@@ -1,6 +1,6 @@
 // 팀 현황 (M6.5-J3, spec 2026-12-02-jira-easy §7, 목업 ③④, PM·PL): 범위 머리, 숫자 칸, 팀원별 진행,
 // 먼저 챙길 이슈, 팀원 요약(오른쪽), 보드 고르기. 숫자는 서버가 센다. 고를 때와 ↻를 누를 때만 묻는다.
-// 숫자 칸·팀원을 눌러 목록으로 가는 것은 하지 않는다: 응답에 범위 JQL(스프린트·필터 id)이 없다.
+// 숫자 칸·팀원 요약의 [목록으로 보기]는 범위 JQL(`scope.jql`)에 조건을 붙여 J2 목록을 연다 ([돌아가기]로 돌아온다).
 
 import 'package:material_ui/material_ui.dart';
 
@@ -41,6 +41,7 @@ class JiraTeamPane extends StatelessWidget {
     required this.team,
     required this.onPerson,
     required this.onIssue,
+    this.onTile,
     this.selectedPerson,
     this.onRefresh,
   });
@@ -50,6 +51,9 @@ class JiraTeamPane extends StatelessWidget {
   final VoidCallback? onRefresh;
   final ValueChanged<JiraTeamPerson> onPerson;
   final ValueChanged<String> onIssue;
+
+  /// 숫자 칸(`stalled`·`overdue`·`unassigned`·`stale`)을 눌렀을 때. null이면 누를 수 없다.
+  final void Function(String id, String label)? onTile;
 
   /// 오른쪽에 요약을 보이는 팀원 id.
   final String? selectedPerson;
@@ -146,7 +150,7 @@ class JiraTeamPane extends StatelessWidget {
               key: const ValueKey('jira-team'),
               padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
               children: [
-                _Kpis(team: t, width: box.maxWidth - 28),
+                _Kpis(team: t, width: box.maxWidth - 28, onTile: onTile),
                 const SizedBox(height: 12),
                 if (wide)
                   Row(
@@ -202,8 +206,9 @@ class _Bar extends StatelessWidget {
 
 /// 위 숫자 칸: 진행 막대 + 범례, 멈춘 이슈(조건이 있을 때만), 기한 지남, 담당자 없음, 오래 안 움직임.
 class _Kpis extends StatelessWidget {
-  const _Kpis({required this.team, required this.width});
+  const _Kpis({required this.team, required this.width, this.onTile});
   final JiraTeam team;
+  final void Function(String id, String label)? onTile;
   final double width;
 
   @override
@@ -245,10 +250,10 @@ class _Kpis extends StatelessWidget {
       ),
     );
     final small = [
-      if (team.stalledAvailable) _Tile(id: 'stalled', label: L.jiraQuickStalled, value: '${c.stalled}', color: p.bad),
-      _Tile(id: 'overdue', label: L.jiraQuickOverdue, value: '${c.overdue}', color: p.hot),
-      _Tile(id: 'unassigned', label: L.jiraQuickUnassigned, value: '${c.unassigned}'),
-      _Tile(id: 'stale', label: L.jiraQuickStale, value: '${c.stale}'),
+      if (team.stalledAvailable) _Tile(id: 'stalled', label: L.jiraQuickStalled, value: '${c.stalled}', color: p.bad, onTap: onTile),
+      _Tile(id: 'overdue', label: L.jiraQuickOverdue, value: '${c.overdue}', color: p.hot, onTap: onTile),
+      _Tile(id: 'unassigned', label: L.jiraQuickUnassigned, value: '${c.unassigned}', onTap: onTile),
+      _Tile(id: 'stale', label: L.jiraQuickStale, value: '${c.stale}', onTap: onTile),
     ];
     if (width >= 720) {
       return IntrinsicHeight(
@@ -279,7 +284,8 @@ class _Kpis extends StatelessWidget {
 }
 
 class _Tile extends StatelessWidget {
-  const _Tile({required this.id, required this.label, required this.value, this.unit, this.color, this.extra});
+  const _Tile({required this.id, required this.label, required this.value, this.unit, this.color, this.extra, this.onTap});
+  final void Function(String id, String label)? onTap;
   final String id;
   final String label;
   final String value;
@@ -290,7 +296,8 @@ class _Tile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    return Container(
+    final tap = onTap;
+    final box = Container(
       key: ValueKey('jira-kpi-$id'),
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
       decoration: BoxDecoration(
@@ -319,6 +326,11 @@ class _Tile extends StatelessWidget {
           ?extra,
         ],
       ),
+    );
+    if (tap == null) return box;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => tap(id, label), child: box),
     );
   }
 }
@@ -570,8 +582,18 @@ class _Attention extends StatelessWidget {
 
 /// 오른쪽 팀원 요약 (목업 ④). 팀 현황 응답에 든 그 사람 이슈만 쓴다 (요청 0번).
 class JiraPersonPane extends StatefulWidget {
-  const JiraPersonPane({super.key, required this.person, required this.team, required this.onIssue, required this.onClose});
+  const JiraPersonPane({
+    super.key,
+    required this.person,
+    required this.team,
+    required this.onIssue,
+    required this.onClose,
+    this.onList,
+  });
   final JiraTeamPerson person;
+
+  /// [목록으로 보기]. null이면 숨긴다 (범위 JQL이 없을 때).
+  final VoidCallback? onList;
   final JiraTeam team;
   final ValueChanged<String> onIssue;
   final VoidCallback onClose;
@@ -700,6 +722,13 @@ class _JiraPersonPaneState extends State<JiraPersonPane> {
               mini('overdue', x.overdue, L.jiraQuickOverdue, bad: true),
             ],
           ),
+          if (widget.onList case final onList?) ...[
+            const SizedBox(height: 10),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: PwButton(key: const ValueKey('jira-person-list'), label: L.jiraPersonAsList, icon: Icons.list, kind: ButtonKind.secondary, onPressed: onList),
+            ),
+          ],
           if (first.isNotEmpty) ...[section(L.jiraPersonFirst), for (final i in first) line(i)],
           if (doing.isNotEmpty) ...[section(categoryLabel(JiraStatusCategory.inProgress)), for (final i in doing) line(i)],
           if (todo.isNotEmpty) ...[section(categoryLabel(JiraStatusCategory.todo)), for (final i in todo) line(i)],

@@ -1306,6 +1306,8 @@ class KoStrings extends Strings {
   @override
   final jiraNoEpic = '에픽 없음';
   @override
+  final jiraPersonAsList = '목록으로 보기';
+  @override
   final settingsJiraGroup = 'Jira 알림';
   @override
   final settingsJiraNotify = '할당·멘션 알림';

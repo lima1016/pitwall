@@ -725,6 +725,7 @@ abstract class Strings {
   String get jiraStalledLoadFailed;
   String get jiraEpicGroup;
   String get jiraNoEpic;
+  String get jiraPersonAsList;
   String get settingsJiraGroup;
   String get settingsJiraNotify;
   String get settingsJiraInterval;
