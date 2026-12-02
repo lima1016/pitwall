@@ -186,50 +186,79 @@ void main() {
     expect(c.phase, UpdatePhase.upToDate);
   });
 
-  test('설치: 확인한 자산만 내려받아 검증·준비하고, 서버를 끄고, apply.exe를 띄운 뒤 앱을 끝낸다', () async {
+  test('준비: 확인한 자산만 내려받아 검증·준비하고 준비됨이 된다. 서버·앱은 그대로', () async {
     final c = make();
     await c.checkNow();
-    await c.install();
+    await c.prepare();
     expect(downloads.map((u) => u.pathSegments.last), [releaseSumAsset, releaseAsset]);
     expect(File('$install.update${sep}new${sep}pitwall_app.exe').readAsStringSync(), 'new app');
+    expect(c.phase, UpdatePhase.ready);
+    expect(c.staged?.version, ReleaseVersion.parse('0.3.0'));
+    expect(c.available, isNull);
+    expect(serverStops, 0, reason: '세션을 끝내지 않는다');
+    expect(launched, isEmpty);
+    expect(quits, 0);
+    expect(c.installError, isNull);
+  });
+
+  test('적용: 준비된 뒤에만 서버를 끄고 apply.exe를 띄운 뒤 앱을 끝낸다', () async {
+    final c = make();
+    await c.checkNow();
+    await c.apply();
+    expect(launched, isEmpty, reason: '준비 전에는 적용하지 않는다');
+    await c.prepare();
+    await c.apply();
     expect(serverStops, 1);
-    expect(launched, hasLength(1));
     expect(launched.single.args, ['update-apply', '--target', install, '--version', '0.3.0']);
     expect(quits, 1);
-    expect(c.installError, isNull);
+  });
+
+  test('준비됨인 동안은 확인하지 않는다', () async {
+    final c = make();
+    await c.checkNow();
+    await c.prepare();
+    tag = 'v0.4.0';
+    await c.checkNow();
+    expect(fetches, 1);
+    expect(c.phase, UpdatePhase.ready);
   });
 
   test('체크섬이 다르면 준비하지 않고 앱은 그대로다', () async {
     sum = '${'0' * 64}  $releaseAsset';
     final c = make();
     await c.checkNow();
-    await c.install();
+    await c.prepare();
     expect(c.installError, UpdateFailReason.checksum);
     expect(c.phase, UpdatePhase.available, reason: '다시 시도할 수 있다');
+    expect(c.staged, isNull);
     expect(Directory('$install.update').existsSync(), isFalse);
     expect(serverStops, 0);
     expect(launched, isEmpty);
     expect(quits, 0);
   });
 
-  test('설치 스크립트로 설치하지 않았으면 설치하지 않는다', () async {
+  test('설치 스크립트로 설치하지 않았으면 준비·적용하지 않는다', () async {
     final c = make(installable: false);
     await c.checkNow();
     expect(c.canInstall, isFalse);
-    await c.install();
-    await c.installZip('${dir.path}${sep}x.zip');
+    await c.prepare();
+    await c.prepareZip('${dir.path}${sep}x.zip');
+    await c.apply();
     expect(downloads, isEmpty);
     expect(launched, isEmpty);
     expect(quits, 0);
   });
 
-  test('실행에 실패하면 앱을 끝내지 않고 작업 폴더를 치운다', () async {
+  test('실행에 실패하면 앱을 끝내지 않고 작업 폴더를 치우고 새 버전 있음으로 돌아간다', () async {
     final c = make(launch: (_) async => throw const ProcessException('apply.exe', []));
     await c.checkNow();
-    await c.install();
+    await c.prepare();
+    await c.apply();
     expect(quits, 0);
     expect(c.installError, UpdateFailReason.launch);
     expect(c.launchFailed, isTrue);
+    expect(c.phase, UpdatePhase.available);
+    expect(c.staged, isNull);
     expect(Directory('$install.update').existsSync(), isFalse);
   });
 
@@ -240,32 +269,41 @@ void main() {
       File(zipPath).writeAsBytesSync(zip);
     });
 
-    test('.sha256이 옆에 없으면 검증 없이 설치하고 버전 인자를 넣지 않는다', () async {
+    test('.sha256이 옆에 없으면 검증 없이 준비하고, 적용할 때 버전 인자를 넣지 않는다', () async {
       final c = make();
-      await c.installZip(zipPath);
+      await c.prepareZip(zipPath);
       expect(downloads, isEmpty, reason: '네트워크를 쓰지 않는다');
+      expect(c.phase, UpdatePhase.ready);
+      expect(c.staged?.version, isNull);
+      expect(c.staged?.zipName, 'pitwall-windows-x64.zip');
+      expect(c.staged?.verified, isFalse);
+      expect(quits, 0);
+      await c.apply();
       expect(launched.single.args, ['update-apply', '--target', install]);
       expect(quits, 1);
     });
 
-    test('.sha256이 맞으면 설치, 다르면 거부', () async {
+    test('.sha256이 맞으면 준비, 다르면 거부', () async {
       File('$zipPath.sha256').writeAsStringSync(sum);
-      await make().installZip(zipPath);
-      expect(quits, 1);
+      final ok = make();
+      await ok.prepareZip(zipPath);
+      expect(ok.phase, UpdatePhase.ready);
+      expect(ok.staged?.verified, isTrue);
 
       File('$zipPath.sha256').writeAsStringSync('${'1' * 64}  x');
       final c = make();
-      await c.installZip(zipPath);
+      await c.prepareZip(zipPath);
       expect(c.installError, UpdateFailReason.checksum);
-      expect(quits, 1);
+      expect(c.staged, isNull);
     });
 
     test('필요한 파일이 없는 zip은 거부', () async {
       final a = Archive()..add(ArchiveFile('readme.txt', 1, [65]));
       File(zipPath).writeAsBytesSync(ZipEncoder().encode(a));
       final c = make();
-      await c.installZip(zipPath);
+      await c.prepareZip(zipPath);
       expect(c.installError, UpdateFailReason.archive);
+      expect(c.staged, isNull);
       expect(launched, isEmpty);
     });
   });
