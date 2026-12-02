@@ -36,6 +36,9 @@ GitSummary summary({List<Worktree>? trees}) => GitSummary(
   recentCommits: const [],
 );
 
+/// pitwall이 띄운(owned) 세션을 worktree에서. 메인 폴더 카드는 없으므로 세션 줄은 worktree 카드에서 본다.
+Session ownedIn(String id, String workspace) => session(id, tag: id, workspace: workspace);
+
 Finder get panel => find.byKey(const ValueKey('right-panel'));
 Finder get rail => find.byKey(const ValueKey('right-panel-rail'));
 
@@ -110,7 +113,7 @@ void main() {
       expect([ticking(0), ticking(1), ticking(2)], [false, true, false], reason: '파일 · worktree(보임) · Jira');
     });
 
-    testWidgets('넓은 창: 크게 보기를 열면 패널이 열려 있다. 메인 폴더 먼저, 나머지는 브랜치 순, bare 빼고. 세션은 그 경로 카드에', (tester) async {
+    testWidgets('넓은 창: 크게 보기를 열면 패널이 열려 있다. 메인 폴더·bare 빼고 브랜치 순. 세션은 그 경로 카드에', (tester) async {
       final c = await pumpWithGit(tester, sessions: [
         session('obsa1111'),
         session('obsb2222', workspace: r'C:\git\app-login\'),
@@ -122,15 +125,28 @@ void main() {
       expect(rail, findsNothing);
       expect(c.gitCalls, ['p1']);
 
-      final ys = [for (final p in [r'C:\git\app', 'C:/git/app-api', 'C:/git/app-login', 'C:/git/app-x']) tester.getTopLeft(card(p)).dy];
-      expect(ys, orderedEquals([...ys]..sort()), reason: '메인 → feat/api → feat/login → detached');
+      final ys = [for (final p in ['C:/git/app-api', 'C:/git/app-login', 'C:/git/app-x']) tester.getTopLeft(card(p)).dy];
+      expect(ys, orderedEquals([...ys]..sort()), reason: 'feat/api → feat/login → detached');
       expect(card('C:/git/bare.git'), findsNothing);
-      expect(find.descendant(of: card(r'C:\git\app'), matching: find.text(ko.newLocMain)), findsOneWidget);
+      // 메인 폴더 카드는 없다 (2026-12-02 사용자 결정). 메인 폴더 세션은 보드·사이드바에서 본다.
+      expect(card(r'C:\git\app'), findsNothing);
+      expect(find.byKey(const ValueKey('wt-session-obsa1111')), findsNothing);
       expect(find.descendant(of: card('C:/git/app-x'), matching: find.textContaining(ko.gitDetached)), findsOneWidget);
 
-      expect(find.descendant(of: card(r'C:\git\app'), matching: find.byKey(const ValueKey('wt-session-obsa1111'))), findsOneWidget);
       expect(find.descendant(of: card('C:/git/app-login'), matching: find.byKey(const ValueKey('wt-session-obsb2222'))), findsOneWidget);
       expect(find.byKey(const ValueKey('wt-session-webc3333')), findsNothing, reason: '다른 프로젝트');
+    });
+
+    testWidgets('메인 폴더뿐이면 카드 없이 안내 한 줄', (tester) async {
+      await pumpWithGit(
+        tester,
+        sessions: [session('obsa1111')],
+        git: summary(trees: const [Worktree(path: 'C:/git/app', branch: 'main')]),
+      );
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      expect(card('C:/git/app'), findsNothing);
+      expect(find.text(ko.rpNoWorktrees), findsOneWidget);
     });
 
     testWidgets('카드의 세션을 누르면 그 세션 크게 보기', (tester) async {
@@ -149,12 +165,12 @@ void main() {
       ]);
       await open(tester, 'obsa1111');
       await settle(tester);
-      expect(startIn(r'C:\git\app'), findsNothing, reason: '지금 세션이 도는 메인 폴더');
+      expect(startIn(r'C:\git\app'), findsNothing, reason: '메인 폴더 카드는 없다');
       expect(startIn('C:/git/app-login'), findsOneWidget, reason: '끝난 세션뿐');
       expect(startIn('C:/git/app-api'), findsOneWidget, reason: '세션 없음');
     });
 
-    testWidgets('[여기서 세션 시작]: 메인 폴더는 main_folder, worktree는 existing_worktree(그 경로). 첫 지시 없음', (tester) async {
+    testWidgets('[여기서 세션 시작]: existing_worktree(그 경로). 첫 지시 없음', (tester) async {
       final c = await pumpWithGit(tester, sessions: [session('obsa1111', workspace: 'C:/git/app-x')]);
       var n = 0;
       c.onCreate = (req) => session('new${n++}0000', workspace: req.worktree ?? r'C:\git\app');
@@ -162,11 +178,8 @@ void main() {
       await settle(tester);
       await tester.tap(startIn('C:/git/app-login'));
       await settle(tester);
-      await tester.tap(startIn(r'C:\git\app'));
-      await settle(tester);
       expect(c.creates.map((e) => e.$1), [
         const CreateSessionRequest(projectId: 'p1', location: LaunchLocation.existingWorktree, worktree: 'C:/git/app-login'),
-        const CreateSessionRequest(projectId: 'p1', location: LaunchLocation.mainFolder),
       ]);
     });
 
@@ -174,20 +187,22 @@ void main() {
       windows();
       final c = await pumpWithGit(tester, sessions: [
         session('obsa1111'),
-        owned('tagb2222'),
-        session('obsc3333', tag: 'obsc3333', status: Status.ended),
+        ownedIn('tagb2222', 'C:/git/app-api'),
+        session('obsc3333', tag: 'obsc3333', status: Status.ended, workspace: 'C:/git/app-api'),
+        session('obsd4444', workspace: 'C:/git/app-api'),
       ]);
       connectFakeSocket(c);
       await open(tester, 'obsa1111');
       await settle(tester);
       Finder stopOf(String id) => find.byKey(ValueKey('wt-stop-$id'));
-      expect(stopOf('obsa1111'), findsNothing, reason: 'observed는 pitwall이 끌 수 없다');
+      expect(find.byKey(const ValueKey('wt-session-obsd4444')), findsOneWidget);
+      expect(stopOf('obsd4444'), findsNothing, reason: 'observed는 pitwall이 끌 수 없다');
       expect(stopOf('obsc3333'), findsNothing, reason: '이미 끝남');
-      expect(find.descendant(of: card(r'C:\git\app'), matching: stopOf('tagb2222')), findsOneWidget);
+      expect(find.descendant(of: card('C:/git/app-api'), matching: stopOf('tagb2222')), findsOneWidget);
 
       await tester.tap(stopOf('tagb2222'));
       await tester.pumpAndSettle();
-      expect(find.text(ko.stopConfirm('app · tagb2222')), findsOneWidget);
+      expect(find.text(ko.stopConfirm('app-api · tagb2222')), findsOneWidget);
       await tester.tap(find.text(ko.permCancel));
       await tester.pumpAndSettle();
       expect(c.stops, isEmpty);
@@ -206,7 +221,8 @@ void main() {
         tester,
         sessions: [
           session('obsa1111'),
-          owned('tagb2222'),
+          session('obsd4444', workspace: 'C:/git/app-a'),
+          ownedIn('tagb2222', 'C:/git/app-a'),
         ],
         git: summary(trees: const [
           Worktree(path: 'C:/git/app', branch: 'main'),
@@ -223,12 +239,12 @@ void main() {
       final cardRight = tester.getRect(card('C:/git/app-a')).right;
       expect(cardRight - right('wt-cleanup-$short'), lessThan(16), reason: '카드 오른쪽 끝에 붙는다');
 
-      // 같은 카드(메인 폴더)의 observed 줄(중지 없음)과 owned 줄(중지 있음)의 상태 글자 오른쪽 끝이 같다.
+      // 같은 카드(app-a)의 observed 줄(중지 없음)과 owned 줄(중지 있음)의 상태 글자 오른쪽 끝이 같다.
       double statusRight(String id) => tester
           .getRect(find.descendant(of: find.byKey(ValueKey('wt-session-$id')), matching: find.text(ko.status(Status.working))))
           .right;
       expect(find.byKey(const ValueKey('wt-stop-tagb2222')), findsOneWidget);
-      expect(statusRight('obsa1111'), statusRight('tagb2222'));
+      expect(statusRight('obsd4444'), statusRight('tagb2222'));
     });
 
     group('세션 줄 오른쪽 클릭 메뉴', () {
@@ -241,7 +257,7 @@ void main() {
       Finder item(String text) => find.widgetWithText(MenuItemButton, text);
 
       testWidgets('열기·경로 복사·세션 삭제가 있다. [열기]는 크게 보기', (tester) async {
-        final c = await pumpWithGit(tester, sessions: [session('obsa1111'), owned('tagb2222')]);
+        final c = await pumpWithGit(tester, sessions: [session('obsa1111'), ownedIn('tagb2222', 'C:/git/app-api')]);
         connectFakeSocket(c);
         await open(tester, 'obsa1111');
         await settle(tester);
@@ -257,14 +273,14 @@ void main() {
 
       testWidgets('[세션 삭제] owned 살아 있음: 중지 확인창을 거친다. 취소면 0건, 확인이면 stop 1건', (tester) async {
         windows();
-        final c = await pumpWithGit(tester, sessions: [session('obsa1111'), owned('tagb2222')]);
+        final c = await pumpWithGit(tester, sessions: [session('obsa1111'), ownedIn('tagb2222', 'C:/git/app-api')]);
         connectFakeSocket(c);
         await open(tester, 'obsa1111');
         await settle(tester);
         await rightClick(tester, 'tagb2222');
         await tester.tap(item(ko.rpSessionDelete));
         await tester.pumpAndSettle();
-        expect(find.text(ko.stopConfirm('app · tagb2222')), findsOneWidget);
+        expect(find.text(ko.stopConfirm('app-api · tagb2222')), findsOneWidget);
         await tester.tap(find.text(ko.permCancel));
         await tester.pumpAndSettle();
         expect(c.stops, isEmpty);
@@ -281,7 +297,7 @@ void main() {
       testWidgets('[세션 삭제] 끝난 세션: 바로 보드에서 지운다', (tester) async {
         final c = await pumpWithGit(tester, sessions: [
           session('obsa1111'),
-          session('obsc3333', tag: 'obsc3333', status: Status.ended),
+          session('obsc3333', tag: 'obsc3333', status: Status.ended, workspace: 'C:/git/app-api'),
         ]);
         connectFakeSocket(c);
         await open(tester, 'obsa1111');
@@ -294,7 +310,7 @@ void main() {
       });
 
       testWidgets('[세션 삭제] 터미널에서 띄운 살아 있는 세션: 꺼져 있고 이유를 적는다', (tester) async {
-        final c = await pumpWithGit(tester, sessions: [session('obsa1111'), session('obsb2222')]);
+        final c = await pumpWithGit(tester, sessions: [session('obsa1111'), session('obsb2222', workspace: 'C:/git/app-api')]);
         connectFakeSocket(c);
         await open(tester, 'obsa1111');
         await settle(tester);
@@ -479,7 +495,7 @@ void main() {
       fail = false;
       await tester.tap(find.byKey(const ValueKey('right-panel-refresh')));
       await settle(tester);
-      expect(card(r'C:\git\app'), findsOneWidget);
+      expect(card('C:/git/app-api'), findsOneWidget);
       expect(c.gitCalls, ['p1', 'p1']);
     });
 
@@ -559,7 +575,7 @@ void main() {
       await settle(tester);
       expect(c.rightPanelTab, RightPanelTab.worktrees);
       expect(c.gitCalls, ['p1']);
-      expect(card(r'C:\git\app'), findsOneWidget);
+      expect(card('C:/git/app-api'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('right-panel-tab-files')));
       await settle(tester);
       expect(c.fileCalls, hasLength(1), reason: '같은 root는 다시 읽지 않는다');

@@ -241,7 +241,7 @@ class _RightPanelState extends State<RightPanel> {
     return null;
   }
 
-  Future<void> _start(ProjectSummary pr, Worktree w, bool main) async {
+  Future<void> _start(ProjectSummary pr, Worktree w) async {
     final k = pathKey(w.path);
     if (_starting.contains(k)) return;
     setState(() {
@@ -250,9 +250,7 @@ class _RightPanelState extends State<RightPanel> {
     });
     try {
       await c.createSession(
-        main
-            ? CreateSessionRequest(projectId: pr.id, location: LaunchLocation.mainFolder)
-            : CreateSessionRequest(projectId: pr.id, location: LaunchLocation.existingWorktree, worktree: w.path),
+        CreateSessionRequest(projectId: pr.id, location: LaunchLocation.existingWorktree, worktree: w.path),
       );
     } on Object catch (e) {
       if (mounted) setState(() => _startError = L.newFailed(c.errorText(e)));
@@ -452,14 +450,12 @@ class _RightPanelState extends State<RightPanel> {
       );
     }
     final git = _git;
+    // 메인 폴더(프로젝트 경로) 카드는 두지 않는다 (2026-12-02 사용자 결정).
     final mainKey = pathKey(pr.path);
-    final trees = [...?git?.worktrees.where((w) => !w.bare)]
-      ..sort((a, b) {
-        final am = pathKey(a.path) == mainKey, bm = pathKey(b.path) == mainKey;
-        if (am != bm) return am ? -1 : 1;
-        // detached는 이름이 없어 뒤로.
-        return (a.branch ?? '\u{FFFF}').compareTo(b.branch ?? '\u{FFFF}');
-      });
+    final trees = [
+      for (final w in git?.worktrees ?? const <Worktree>[])
+        if (!w.bare && pathKey(w.path) != mainKey) w,
+    ]..sort((a, b) => (a.branch ?? '\u{FFFF}').compareTo(b.branch ?? '\u{FFFF}')); // detached는 이름이 없어 뒤로.
     return ListView(
       padding: const EdgeInsets.all(S.s2),
       children: [
@@ -502,8 +498,10 @@ class _RightPanelState extends State<RightPanel> {
               ],
             ),
           ),
+        if (git != null && trees.isEmpty)
+          KeyedSubtree(key: const ValueKey('wt-empty'), child: _line(context, L.rpNoWorktrees, p.muted)),
         for (final w in trees) ...[
-          _card(context, pr, w, pathKey(w.path) == mainKey, git?.branch),
+          _card(context, pr, w),
           const SizedBox(height: S.s2),
         ],
       ],
@@ -528,13 +526,13 @@ class _RightPanelState extends State<RightPanel> {
     child: Text(text, style: F.text(size: 12, color: color)),
   );
 
-  /// [into]는 메인 폴더의 지금 브랜치(합치기 대상). detached면 null이라 [합치기]를 끈다.
-  Widget _card(BuildContext context, ProjectSummary pr, Worktree w, bool main, String? into) {
+  /// worktree 카드 하나. 메인 폴더는 카드를 만들지 않는다([_body]가 뺀다).
+  Widget _card(BuildContext context, ProjectSummary pr, Worktree w) {
     final p = context.pal;
     final k = pathKey(w.path);
     final branch = w.branch;
-    // 메인 폴더·detached·bare에는 합치기·정리가 없다 (DESIGN.md M6.1).
-    final ops = !main && !w.detached && !w.bare && branch != null;
+    // detached·bare에는 정리가 없다 (DESIGN.md M6.1).
+    final ops = !w.detached && !w.bare && branch != null;
     final busy = _working.contains(k) || _cleaningAll;
     final cleanable = ops && _cleanable.any((path) => pathKey(path) == k);
     final sessions = [
@@ -559,7 +557,7 @@ class _RightPanelState extends State<RightPanel> {
             children: [
               Icon(w.detached ? Icons.commit : Icons.call_split, size: 14, color: p.muted),
               const SizedBox(width: S.s1 + 2),
-              // 이름(+ 메인 배지)이 남는 폭을 다 맡는다: 오른쪽 아이콘은 이름 길이와 상관없이 늘 카드 오른쪽 끝.
+              // 이름(+ 배지)이 남는 폭을 다 맡는다: 오른쪽 아이콘은 이름 길이와 상관없이 늘 카드 오른쪽 끝.
               // (`Flexible` + `Spacer`는 남는 폭을 반씩 나눠, 이름이 짧으면 아이콘이 가운데 쪽으로 밀렸다.)
               Expanded(
                 child: Row(
@@ -572,18 +570,7 @@ class _RightPanelState extends State<RightPanel> {
                         style: F.text(size: 12.5, weight: 590, color: p.fg),
                       ),
                     ),
-                    if (main) ...[
-                      const SizedBox(width: S.s1 + 2),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(R.pill),
-                          border: Border.all(color: p.line),
-                        ),
-                        child: Text(L.newLocMain, maxLines: 1, style: F.text(size: 10.5, color: p.muted)),
-                      ),
-                    ],
-                    // 지워도 잃을 게 없는 worktree (DESIGN.md M6.1 "정리 가능 표시"). 메인 배지와 같은 모양.
+                    // 지워도 잃을 게 없는 worktree (DESIGN.md M6.1 "정리 가능 표시").
                     if (cleanable) ...[
                       const SizedBox(width: S.s1 + 2),
                       Tooltip(
@@ -640,7 +627,7 @@ class _RightPanelState extends State<RightPanel> {
                 label: L.rpStartHere,
                 icon: Icons.play_arrow_rounded,
                 kind: ButtonKind.secondary,
-                onPressed: _starting.contains(k) ? null : () => _start(pr, w, main),
+                onPressed: _starting.contains(k) ? null : () => _start(pr, w),
               ),
             ),
           ],

@@ -241,6 +241,8 @@ class EnStrings extends Strings {
   @override
   final rpCleanupAll = 'Clean up all';
   @override
+  final rpNoWorktrees = 'No worktrees yet. Create one with [▶] or [New worktree…].';
+  @override
   String rpCleanableCount(int n) => n == 1 ? '1 worktree safe to clean' : '$n worktrees safe to clean';
   @override
   String rpCleanupAllConfirm(int n) =>
