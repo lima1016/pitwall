@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- 내장 펫 "피트" 나를 기다림: 주황 눈, 깜박이는 느낌표. 저장소 MIT. -->
+  <style>
+    @keyframes pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+    #alert { animation: pulse 0.9s ease-in-out infinite; }
+  </style>
+  <ellipse cx="32" cy="59" rx="15" ry="2.6" fill="#000000" fill-opacity="0.22"/>
+  <path d="M12 34a20 20 0 0 1 40 0v8a12 12 0 0 1-12 12H24a12 12 0 0 1-12-12z" fill="#BD93F9" stroke="#3B3F8F" stroke-width="2.4"/>
+  <path d="M14 26h36" stroke="#FF79C6" stroke-width="4" stroke-linecap="round"/>
+  <rect x="17" y="30" width="30" height="13" rx="6.5" fill="#1E1F29" stroke="#3B3F8F" stroke-width="2"/>
+  <rect x="24" y="33.5" width="5" height="6" rx="2.5" fill="#FFB86C"/>
+  <rect x="35" y="33.5" width="5" height="6" rx="2.5" fill="#FFB86C"/>
+  <rect x="19" y="53" width="8" height="5" rx="2.5" fill="#6272A4"/>
+  <rect x="37" y="53" width="8" height="5" rx="2.5" fill="#6272A4"/>
+  <g id="alert">
+    <circle cx="52" cy="12" r="7" fill="#FFB86C"/>
+    <path d="M52 8v5" stroke="#21222C" stroke-width="2.2" stroke-linecap="round"/>
+    <circle cx="52" cy="15.6" r="1.2" fill="#21222C"/>
+  </g>
+</svg>

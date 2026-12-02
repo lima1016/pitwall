@@ -44,7 +44,7 @@ void main() {
   // 사이드바 트리 펼침 상태는 같은 설정 파일에 저장한다 (DESIGN.md 8.1 "사이드바 트리와 프로젝트 = 터미널").
   final tree = SidebarTree(settings);
   // 펫 (DESIGN.md 8.1 "펫 (앱)"). 설정은 같은 app_settings.json의 `pet`.
-  final pet = PetController(board: controller, store: PetSettingsStore(settings.file));
+  final pet = PetController(board: controller, store: PetSettingsStore(settings.file), builtin: loadBuiltinPetAsset);
   // 커스텀 제목 표시줄의 창 명령 (DESIGN.md 8.1 "M6.0 UI 개편" 창 = 상단 바).
   // 창에 파일을 끌어다 놓으면 놓은 자리의 터미널 칸에 경로를 넣는다 (DESIGN.md M6.6 "파일 끌어다 놓기").
   final chrome = WindowChrome()..onFilesDropped = (paths, at) => terminalDropTargets.dropPhysical(paths, at);
