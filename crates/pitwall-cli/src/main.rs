@@ -5,9 +5,12 @@ mod hook;
 mod hook_exe;
 mod init;
 mod logfile;
+mod procs;
+mod progress;
 mod runtime;
 mod server;
 mod statusline;
+mod uninstall;
 mod update;
 
 use std::path::PathBuf;
@@ -69,6 +72,16 @@ enum Command {
         /// Version being installed (written to the result file)
         #[arg(long)]
         version: Option<String>,
+        /// Language of the progress window (ko, en). Default: the app's language setting
+        #[arg(long)]
+        lang: Option<String>,
+    },
+    /// Remove pitwall (Settings > Apps > pitwall > Uninstall runs this). DESIGN.md M6.10
+    #[command(hide = true, name = "uninstall-app")]
+    UninstallApp {
+        /// Install folder to remove. Only the copy in %TEMP% accepts it
+        #[arg(long, value_name = "DIR")]
+        target: Option<PathBuf>,
     },
     // 실행 중인 서버에 붙는 명령 (sessions, spawn, wait, send, stop, tail). DESIGN.md 4.7
     #[command(flatten)]
@@ -97,7 +110,12 @@ fn main() -> ExitCode {
             settings,
         } => run_init(yes, uninstall, settings),
         Command::Serve { port, no_open: _ } => run_serve(port),
-        Command::UpdateApply { target, version } => update::run(&target, version.as_deref()),
+        Command::UpdateApply {
+            target,
+            version,
+            lang,
+        } => update::run(&target, version.as_deref(), lang.as_deref()),
+        Command::UninstallApp { target } => uninstall::run(target.as_deref()),
         Command::Client(command) => client::run(command),
     }
 }

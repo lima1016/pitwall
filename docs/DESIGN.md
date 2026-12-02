@@ -1296,8 +1296,8 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
       | 제거 제목 / 둘째 줄 | pitwall을 제거하는 중 / 설치 폴더 | Removing pitwall / install folder |
       | 제거 단계 | pitwall 끄기 · Claude Code 연결 해제 · 바로가기 지우기 · 설치 폴더 지우기 | Close pitwall · Disconnect Claude Code · Remove shortcuts · Delete install folder |
       | 기다리는 중 | 다른 프로그램이 파일을 쓰는 중 · 기다리는 중 | Another program is using the files · waiting |
-      | 업데이트 성공 | vB로 업데이트했습니다 | Updated to vB |
-      | 업데이트 실패 | 다른 프로그램이 새 파일을 쓰고 있었습니다 · vA로 되돌림 (`in_use`: 다른 프로그램이 설치 폴더를 쓰고 있었습니다 · 바꾸지 않음) | Another program was using the new files · rolled back to vA (`in_use`: … the install folder · nothing changed) |
+      | 업데이트 성공 | vB 버전으로 업데이트했습니다 | Updated to vB |
+      | 업데이트 실패 | 다른 프로그램이 새 파일을 쓰고 있었습니다 · vA 버전으로 되돌림 (`in_use`: 다른 프로그램이 설치 폴더를 쓰고 있었습니다 · 바꾸지 않음) | Another program was using the new files · rolled back to vA (`in_use`: … the install folder · nothing changed) |
       | 제거 성공 | pitwall을 제거했습니다 | pitwall was removed |
       | 제거 일부 실패 | 파일 N개 남음 · 폴더를 쓰는 창을 닫고 다시 시도 | N files left · close windows using the folder and retry |
 
