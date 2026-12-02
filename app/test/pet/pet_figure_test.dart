@@ -356,6 +356,26 @@ void main() {
     });
   });
 
+  group('굽기는 한 프레임에 한 장 (켤 때 한 프레임에 몰리지 않게)', () {
+    testWidgets('장 사이마다 다음 프레임을 기다린다 (첫 장 앞·끝 장 뒤는 아님)', (tester) async {
+      final loaders = [for (var i = 0; i < 3; i++) const SvgStringLoader(animatedPetSvg)];
+      var waits = 0;
+      final images = await tester.runAsync(
+        () => bakePetSvgs(
+          loaders,
+          48,
+          1,
+          nextFrame: () async => waits++,
+        ),
+      );
+      expect(waits, 2);
+      expect(images, hasLength(3));
+      for (final i in images!) {
+        i.dispose();
+      }
+    });
+  });
+
   group('굽는 해상도 (흐림 방지)', () {
     test('화면 픽셀의 1.25배. 층이 많아 예산을 넘으면 줄이되 화면 픽셀 밑으로는 내리지 않는다', () {
       expect(petBakePixels(96, 1.25, 1), 150);
