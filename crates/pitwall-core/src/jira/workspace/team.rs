@@ -152,6 +152,8 @@ pub struct TeamScope {
     pub start: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub end: Option<String>,
+    /// 범위 JQL. 앱이 숫자 칸·팀원을 눌러 목록을 열 때 이 JQL에 조건을 붙인다.
+    pub jql: String,
 }
 
 impl TeamScope {
@@ -161,15 +163,17 @@ impl TeamScope {
             name: sp.name.clone(),
             start: sp.start.clone(),
             end: sp.end.clone(),
+            jql: sprint_jql(sp.id),
         }
     }
 
-    pub fn board_filter(board: &Board) -> Self {
+    pub fn board_filter(board: &Board, filter_id: u64) -> Self {
         TeamScope {
             kind: ScopeKind::BoardFilter,
             name: board.name.clone(),
             start: None,
             end: None,
+            jql: board_filter_jql(filter_id),
         }
     }
 }
@@ -584,7 +588,7 @@ mod tests {
         );
         assert_eq!(
             serde_json::to_value(TeamScope::sprint(&sp)).unwrap(),
-            json!({ "kind": "sprint", "name": "Sprint 24", "start": "2026-12-02T00:00:00Z", "end": "2026-12-13T00:00:00Z" })
+            json!({ "kind": "sprint", "name": "Sprint 24", "start": "2026-12-02T00:00:00Z", "end": "2026-12-13T00:00:00Z", "jql": "sprint = 7" })
         );
         assert_eq!(
             pick_active_sprint(&json!({ "values": [{ "id": 8, "name": "x" }] })).map(|s| s.id),
@@ -617,8 +621,8 @@ mod tests {
             project_key: None,
         };
         assert_eq!(
-            serde_json::to_value(TeamScope::board_filter(&b)).unwrap(),
-            json!({ "kind": "board_filter", "name": "Ops" })
+            serde_json::to_value(TeamScope::board_filter(&b, 10100)).unwrap(),
+            json!({ "kind": "board_filter", "name": "Ops", "jql": "filter = 10100 AND (statusCategory != Done OR resolved >= -14d)" })
         );
     }
 
@@ -784,6 +788,7 @@ mod tests {
                     reporter: None,
                     updated: self.updated.into(),
                     due: self.due.map(str::to_owned),
+                    parent: None,
                 },
                 status_id: Some(self.status_id.into()),
                 flagged: self.flagged,
@@ -804,6 +809,7 @@ mod tests {
             name: "S".into(),
             start: None,
             end: None,
+            jql: "sprint = 1".into(),
         }
     }
 
@@ -877,7 +883,10 @@ mod tests {
         assert!(!t.stalled_available);
         let v = serde_json::to_value(&t).unwrap();
         assert_eq!(v["stalled_available"], false);
-        assert_eq!(v["scope"], json!({ "kind": "sprint", "name": "S" }));
+        assert_eq!(
+            v["scope"],
+            json!({ "kind": "sprint", "name": "S", "jql": "sprint = 1" })
+        );
     }
 
     #[test]

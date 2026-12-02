@@ -91,7 +91,7 @@ pitwall은 짐작하지 않고 두 가지만 센다. 둘 다 없으면 멈춘 �
 
 ### 7.2 세기 (서버)
 - 서버가 범위 JQL로 기존 검색을 `fields=assignee,status,duedate,updated,priority,issuetype,summary[,<flagged id>]`, 100개씩 최대 5페이지(500개)만 받는다. 500개를 넘으면(Server `total > 500`, Cloud 다음 페이지 토큰이 남음) 세지 않고 `too_many`를 준다 → 앱 "범위가 넓습니다. 스프린트가 있는 보드를 고르거나 보드 필터를 좁혀 주세요".
-- 서버가 세어 앱에 주는 것(이슈 본문·설명은 주지 않는다):
+- 서버가 세어 앱에 주는 것(이슈 본문·설명은 주지 않는다). 범위 JQL도 `scope.jql`로 준다(숫자 칸·팀원을 눌러 목록을 열 때 쓴다):
   - 범주별 개수: 할 일 / 진행 중 / 완료(`statusCategory.key`: `new`/`indeterminate`/`done`).
   - 멈춤(5장 조건, 완료 제외), 기한 지남(`duedate < 오늘`, 완료 제외), 담당자 없음(완료 제외), 오래 안 움직임(진행 범주 + `updated`가 14일 전보다 오래됨).
   - 팀원별: 이름·id·범주별 개수·멈춤·기한 지남. 담당자 없음은 팀원 줄에 넣지 않는다.
@@ -119,12 +119,12 @@ pitwall은 짐작하지 않고 두 가지만 센다. 둘 다 없으면 멈춘 �
 | 메서드 | 경로 | 설명 |
 |---|---|---|
 | GET | `/api/jira/:site/boards` | 보드 목록 `{ boards: [{ id, name, type: "scrum"\|"kanban"\|..., project_key? }] }`. 최대 50, 30분 캐시 |
-| POST | `/api/jira/:site/team` | `{ board_id, stalled_statuses?: [id] }` → 7.2 결과 `{ scope: { kind: "sprint"\|"board_filter", name, start?, end? }, counts, people, attention, total }` 또는 422 `too_many` / 404 `no_active_sprint` |
+| POST | `/api/jira/:site/team` | `{ board_id, stalled_statuses?: [id] }` → 7.2 결과 `{ scope: { kind: "sprint"\|"board_filter", name, start?, end?, jql }, counts, people, attention, total }` 또는 422 `too_many` / 404 `no_active_sprint` |
 | GET | `/api/jira/:site/flagged-field` | `{ id? }` (5장. 없으면 `id` 없음). `/fields` 캐시와 함께 30분 |
 | GET | `/api/jira/:site/issues/:key/assignable?q=` | 담당자 후보 최대 10명 |
 | PUT | `/api/jira/:site/issues/:key/assignee` | `{ id }` → 204. 쓰기 규칙은 J2와 같다 |
 
-내 할 일·빠른 보기는 기존 `POST /api/jira/:site/search`로 한다(새 API 없음).
+내 할 일·빠른 보기는 기존 `POST /api/jira/:site/search`로 한다(새 API 없음). 검색 줄에 Cloud `parent`를 더 받는다(에픽별 묶기, Server/DC는 비움).
 
 ## 10. 성능
 

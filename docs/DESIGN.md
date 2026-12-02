@@ -465,12 +465,12 @@ enum PendingRequest {
 | GET/PUT | `/api/jira/notify-settings` | `{ enabled, interval_minutes: 1\|5\|15 }`. 그 밖의 값은 400 |
 | GET | `/api/jira/sites` | Jira 작업 공간(M6.5-J2): 연결된 사이트와 내 id·이름. 외부 요청 없음 |
 | GET | `/api/jira/:site/fields` · `/filters` · `/counts` · `/mentions` | 값 목록(30분 캐시) · 즐겨찾기 필터 · 내 이슈 개수 · 나를 멘션 목록 |
-| POST | `/api/jira/:site/search` | `{ jql, page_token?, max? }` → `{ issues, next_page_token?, total? }`. 50개씩, JQL 4000자 상한 |
+| POST | `/api/jira/:site/search` | `{ jql, page_token?, max? }` → `{ issues, next_page_token?, total? }` (줄에 Cloud `parent`, M6.5-J3 에픽별 묶기). 50개씩, JQL 4000자 상한 |
 | GET | `/api/jira/:site/issues/:key` · `/transitions` | 상세(설명·최근 댓글 20, 본문은 일반 글자로 변환) · 가능한 상태 전환 |
 | POST | `/api/jira/:site/issues/:key/transitions` · `/comments` | **Jira에 쓰기**(사용자가 누를 때 한 번만, 재시도 없음): 상태 바꾸기 `{ id }` → 204 / 422 `needs_screen`, 댓글 `{ parts }` → 201 / 504 `unknown_result` |
 | GET | `/api/jira/:site/users?issue=&q=` | 멘션 후보 최대 10. 세부: spec `2026-12-02-jira-workspace-design.md` 5.7 |
 | GET | `/api/jira/:site/boards` · `/flagged-field` | 보드 목록(최대 50, 30분 캐시) · "Flagged" 필드 id(없으면 비움). M6.5-J3, spec `2026-12-02-jira-easy-design.md` 9장 |
-| POST | `/api/jira/:site/team` | `{ board_id, stalled_statuses? }` → 팀 현황(범위·범주별 개수·멈춤·기한 지남·담당자 없음·오래 안 움직임·팀원별·먼저 챙길 이슈 20). 500개 넘으면 422 `too_many`, 진행 중 스프린트 없으면 404 `no_active_sprint` (M6.5-J3) |
+| POST | `/api/jira/:site/team` | `{ board_id, stalled_statuses? }` → 팀 현황(범위·범위 JQL `scope.jql`·범주별 개수·멈춤·기한 지남·담당자 없음·오래 안 움직임·팀원별·먼저 챙길 이슈 20). 500개 넘으면 422 `too_many`, 진행 중 스프린트 없으면 404 `no_active_sprint` (M6.5-J3) |
 | GET | `/api/jira/:site/issues/:key/assignable?q=` | 담당자 후보 최대 10 (M6.5-J3) |
 | PUT | `/api/jira/:site/issues/:key/assignee` | **Jira에 쓰기**(J2와 같은 규칙: 누를 때 한 번만, 재시도 없음): 담당자 바꾸기 `{ id }` → 204 / 504 `unknown_result`. "없음"으로 되돌리기는 하지 않는다 (M6.5-J3) |
 | GET | `/api/hooks/status` | Claude Code hook 설치 상태 (4.1). `{ state: "installed" \| "missing" \| "outdated", settings_path }`. 읽기만 한다 |

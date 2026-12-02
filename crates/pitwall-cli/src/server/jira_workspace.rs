@@ -1122,7 +1122,7 @@ mod tests {
         assert_eq!(s, StatusCode::OK, "{v}");
         assert_eq!(
             v["scope"],
-            json!({ "kind": "sprint", "name": "Sprint 24", "start": "2026-12-02T00:00:00Z", "end": "2026-12-13T00:00:00Z" })
+            json!({ "kind": "sprint", "name": "Sprint 24", "start": "2026-12-02T00:00:00Z", "end": "2026-12-13T00:00:00Z", "jql": "sprint = 30" })
         );
         assert_eq!(v["total"], 2);
         assert_eq!(v["counts"]["stalled"], 1);

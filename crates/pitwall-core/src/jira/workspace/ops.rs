@@ -14,9 +14,8 @@ use uuid::Uuid;
 use super::mention::is_mention_id;
 use super::team::{
     Board, StalledRule, TEAM_FIELDS, TEAM_MAX, TEAM_PAGE, TEAM_PAGES, Team, TeamScope,
-    assignee_body, board_filter_jql, check_status_ids, count_team, find_flagged_field, flag_cf,
-    parse_board, parse_board_filter, parse_boards, parse_team_issues, pick_active_sprint,
-    sprint_jql,
+    assignee_body, check_status_ids, count_team, find_flagged_field, flag_cf, parse_board,
+    parse_board_filter, parse_boards, parse_team_issues, pick_active_sprint,
 };
 use super::{
     Counts, Fields, Filter, IdName, IssueDetail, IssueRow, MAX_JQL, MAX_PAGE, MAX_USERS, Part,
@@ -29,7 +28,8 @@ use crate::accounts::{Account, Secret};
 use crate::jira::{JiraHttp, encode, is_cloud, is_me, mentions_me};
 
 /// 목록 줄에 받는 필드.
-pub const ROW_FIELDS: &str = "summary,status,priority,issuetype,assignee,reporter,updated,duedate";
+pub const ROW_FIELDS: &str =
+    "summary,status,priority,issuetype,assignee,reporter,updated,duedate,parent";
 /// 상세에 받는 필드.
 pub const DETAIL_FIELDS: &str =
     "summary,status,priority,issuetype,assignee,reporter,updated,duedate,description,parent";
@@ -456,7 +456,9 @@ pub fn team(
             &format!("/rest/agile/1.0/board/{}/sprint?state=active", board.id),
         )?;
         let sprint = pick_active_sprint(&res).ok_or(OpError::NoActiveSprint)?;
-        (TeamScope::sprint(&sprint), sprint_jql(sprint.id))
+        let scope = TeamScope::sprint(&sprint);
+        let jql = scope.jql.clone();
+        (scope, jql)
     } else {
         let res = http.get(
             account,
@@ -464,7 +466,9 @@ pub fn team(
             &format!("/rest/agile/1.0/board/{}/configuration", board.id),
         )?;
         let filter = parse_board_filter(&res).ok_or(OpError::Jira(CheckError::Other(200)))?;
-        (TeamScope::board_filter(&board), board_filter_jql(filter))
+        let scope = TeamScope::board_filter(&board, filter);
+        let jql = scope.jql.clone();
+        (scope, jql)
     };
     let cloud = is_cloud(account);
     let flag = req
@@ -696,6 +700,11 @@ mod tests {
     use crate::accounts::JiraKind;
     use crate::jira::tests::jira;
     use crate::jira::workspace::team;
+
+    #[test]
+    fn row_fields_include_parent_for_epic_grouping() {
+        assert!(ROW_FIELDS.split(',').any(|f| f == "parent"));
+    }
 
     /// 경로 일부로 GET 응답을 고르고, POST는 정해 둔 결과를 돌려주는 가짜. 요청을 센다.
     struct Fake {
@@ -1199,7 +1208,7 @@ mod tests {
         let t = team(&f, &server(), &sec(), &team_req(Some(board), &["10001"])).unwrap();
         assert_eq!(
             serde_json::to_value(&t.scope).unwrap(),
-            json!({ "kind": "board_filter", "name": "Ops" })
+            json!({ "kind": "board_filter", "name": "Ops", "jql": "filter = 10100 AND (statusCategory != Done OR resolved >= -14d)" })
         );
         let c = f.calls();
         assert_eq!(c[0], "GET /rest/agile/1.0/board/5/configuration");
