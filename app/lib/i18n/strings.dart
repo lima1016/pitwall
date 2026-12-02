@@ -700,7 +700,7 @@ abstract class Strings {
   String get updateNotFinished;
   String get updateNotFinishedInUse;
   String get updateNotFinishedOther;
-  String get updateNotFinishedDenied;
+  String get updateNotFinishedSwap;
   String updateNotFinishedHolders(String names);
   // 사이드바
   String connLive(String address);

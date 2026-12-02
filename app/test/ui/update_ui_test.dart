@@ -335,8 +335,9 @@ void main() {
     expect(recoveredText(const UpdateNotFinished('in_use')), contains(ko.updateNotFinishedInUse));
     expect(recoveredText(const UpdateNotFinished('interrupted')), contains(ko.updateNotFinishedOther));
     expect(recoveredText(null), isNull);
-    // 접근 거부(5)는 보안 프로그램·권한 안내, 남은 프로그램 이름이 있으면 덧붙인다.
-    expect(recoveredText(const UpdateNotFinished('swap', osError: 5)), contains(ko.updateNotFinishedDenied));
+    // 새 버전 넣기 실패(swap)는 따로 안내한다. OS 오류 번호로는 문구를 고르지 않는다.
+    expect(recoveredText(const UpdateNotFinished('swap', osError: 5)), contains(ko.updateNotFinishedSwap));
+    expect(recoveredText(const UpdateNotFinished('in_use', osError: 5)), contains(ko.updateNotFinishedInUse));
     final held = recoveredText(const UpdateNotFinished('in_use', osError: 32, holders: ['pitwall_app.exe', 'pitwall.exe']))!;
     expect(held, contains(ko.updateNotFinishedInUse));
     expect(held, contains(ko.updateNotFinishedHolders('pitwall_app.exe, pitwall.exe')));

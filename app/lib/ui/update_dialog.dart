@@ -80,14 +80,15 @@ String? recoveredText(UpdateOutcome? o) => switch (o) {
   null => null,
 };
 
-/// 마치지 못한 이유 안내. 접근 거부(5)는 보안 프로그램·권한, 사용 중은 쥔 프로그램 안내.
-/// 실패 때 아직 떠 있던 pitwall 프로그램이 있으면 이름을 덧붙인다 (M6.8 "기록").
+/// 마치지 못한 이유 안내. 이유(`in_use`·`swap`)로 고르고, OS 오류 번호는 쓰지 않는다
+/// (파일을 쥔 프로세스가 있어도 폴더 이름 바꾸기는 5를 돌려준다). 실패 때 아직 떠 있던 pitwall 프로그램이
+/// 있으면 이름을 덧붙인다 (M6.8 "기록").
 String notFinishedHint(UpdateNotFinished r) {
-  final base = r.osError == 5
-      ? L.updateNotFinishedDenied
-      : r.reason == 'in_use'
-      ? L.updateNotFinishedInUse
-      : L.updateNotFinishedOther;
+  final base = switch (r.reason) {
+    'in_use' => L.updateNotFinishedInUse,
+    'swap' => L.updateNotFinishedSwap,
+    _ => L.updateNotFinishedOther,
+  };
   return r.holders.isEmpty ? base : '$base (${L.updateNotFinishedHolders(r.holders.join(', '))})';
 }
 
