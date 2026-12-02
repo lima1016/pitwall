@@ -219,8 +219,9 @@ class _SiteStatus extends StatelessWidget {
   );
 }
 
-/// 알림 목록. 화면에 그려지면(안 읽은 게 있으면) 모두 읽음 처리한다.
-class JiraNoticeList extends StatefulWidget {
+/// 좁은 알림 목록 (서버에 붙지 않았을 때의 Jira 화면). 보이기만 해서는 읽음이 아니다 (M6.5-J2).
+/// 줄을 누르면 그 알림만 읽음으로 하고 브라우저로 연다.
+class JiraNoticeList extends StatelessWidget {
   const JiraNoticeList({super.key, required this.jira, this.dense = false});
   final JiraNotices jira;
 
@@ -228,62 +229,38 @@ class JiraNoticeList extends StatefulWidget {
   final bool dense;
 
   @override
-  State<JiraNoticeList> createState() => _JiraNoticeListState();
-}
-
-class _JiraNoticeListState extends State<JiraNoticeList> {
-  /// 이번에 보이기 시작할 때 안 읽음이던 키 (읽음 처리 뒤에도 파란 줄을 잠깐 남긴다).
-  Set<String> _fresh = {};
-
-  @override
-  void initState() {
-    super.initState();
-    widget.jira.addListener(_onChange);
-    _markSoon();
-  }
-
-  @override
-  void dispose() {
-    widget.jira.removeListener(_onChange);
-    super.dispose();
-  }
-
-  void _onChange() {
-    if (!mounted) return;
-    setState(() {});
-    _markSoon();
-  }
-
-  void _markSoon() {
-    final j = widget.jira;
-    if (j.unread == 0) return;
-    _fresh = {..._fresh, ...j.notices.take(j.unread).map((n) => n.key)};
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) widget.jira.markRead();
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.pal;
-    final list = widget.jira.notices;
-    if (list.isEmpty) {
-      return Center(
-        child: Text(L.jiraNoNotices, style: F.text(size: 13, color: p.muted)),
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: jira,
+    builder: (context, _) {
+      final p = context.pal;
+      final list = jira.notices;
+      if (list.isEmpty) {
+        return Center(
+          child: Text(L.jiraNoNotices, style: F.text(size: 13, color: p.muted)),
+        );
+      }
+      return ListView.builder(
+        itemCount: list.length,
+        itemBuilder: (context, i) => _NoticeRow(
+          notice: list[i],
+          fresh: jira.isUnread(list[i]),
+          dense: dense,
+          onTap: () {
+            jira.markOne(list[i].key);
+            openInBrowser(list[i].url);
+          },
+        ),
       );
-    }
-    return ListView.builder(
-      itemCount: list.length,
-      itemBuilder: (context, i) => _NoticeRow(notice: list[i], fresh: _fresh.contains(list[i].key), dense: widget.dense),
-    );
-  }
+    },
+  );
 }
 
 class _NoticeRow extends StatelessWidget {
-  const _NoticeRow({required this.notice, required this.fresh, required this.dense});
+  const _NoticeRow({required this.notice, required this.fresh, required this.dense, required this.onTap});
   final JiraNotice notice;
   final bool fresh;
   final bool dense;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -300,7 +277,7 @@ class _NoticeRow extends StatelessWidget {
         child: InkWell(
           key: ValueKey('jira-notice-${notice.key}'),
           borderRadius: BorderRadius.circular(8),
-          onTap: () => openInBrowser(notice.url),
+          onTap: onTap,
           child: Container(
             padding: EdgeInsets.all(dense ? 8 : 10),
             decoration: BoxDecoration(

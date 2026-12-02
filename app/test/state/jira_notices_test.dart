@@ -116,7 +116,7 @@ void main() {
       c.jira.onUnread(1);
       await Future<void>.delayed(Duration.zero);
       expect(shell.toasts.single.title, ko.jiraToastAssigned('PW-45'));
-      expect(shell.toasts.single.key, DesktopNotifier.jiraKey);
+      expect(shell.toasts.single.key, 'jira:s1:PW-45', reason: '키는 jira:<site>:<issue>');
       for (final k in ['PW-1', 'PW-2', 'PW-3']) {
         c.jira.onNotice(notice(k, kind: JiraNoticeKind.mentioned));
       }
@@ -140,6 +140,22 @@ void main() {
       shell.onClick!(DesktopNotifier.jiraKey);
       expect(shell.fronts, 1);
       expect(c.view, AppView.jira);
+      expect(c.jira.openRequest?.notices, isTrue);
+      expect(c.jira.openRequest?.issueKey, isNull, reason: '묶음 알림은 알림 화면만');
+    });
+
+    test('알림 하나를 누르면 알림 화면에서 그 이슈(멘션이면 그 댓글)를 연다', () {
+      c.jira.onNotice(JiraNotice.parse({
+        'site_id': 's1',
+        'kind': 'mentioned',
+        'issue_key': 'PW-12',
+        'url': 'u',
+        'key': 'mentioned:777',
+      })!);
+      shell.onClick!('jira:s1:PW-12');
+      expect(c.view, AppView.jira);
+      final r = c.jira.takeOpenRequest()!;
+      expect((r.siteId, r.issueKey, r.commentId, r.notices), ('s1', 'PW-12', '777', true));
     });
   });
 
@@ -160,7 +176,7 @@ void main() {
       expect(find.byKey(const ValueKey('view-jira')), findsNothing);
     });
 
-    testWidgets('버튼에 안 읽은 수, 누르면 목록이 보이고 모두 읽음', (tester) async {
+    testWidgets('버튼에 안 읽은 수, 누르면 목록이 보이지만 보이기만 해서는 읽음이 아니다', (tester) async {
       final (c, api) = await pump(tester);
       expect(
         find.descendant(of: find.byKey(const ValueKey('view-jira')), matching: find.text('2')),
@@ -171,9 +187,8 @@ void main() {
       expect(c.view, AppView.jira);
       expect(find.byKey(const ValueKey('jira-view')), findsOneWidget);
       expect(find.text('PW-1 제목'), findsOneWidget);
-      expect(api.reads, 1);
-      expect(c.jira.unread, 0);
-      expect(find.byKey(const ValueKey('jira-badge')), findsNothing, reason: '읽으면 배지가 사라진다');
+      expect(api.reads, 0, reason: 'M6.5-J2: 보이기만 해서는 읽음이 아니다');
+      expect(c.jira.unread, 2);
       await tester.tap(find.byKey(const ValueKey('view-jira')));
       await tester.pumpAndSettle();
       expect(c.view, AppView.board, reason: '다시 누르면 돌아간다');
