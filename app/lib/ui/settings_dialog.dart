@@ -314,7 +314,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
     final u = widget.update!;
     return ListenableBuilder(
       listenable: u,
-      builder: (context, _) => u.available == null
+      builder: (context, _) => u.available == null && u.staged == null
           ? const SizedBox.shrink()
           : Container(
               key: const ValueKey('settings-nav-update-dot'),
@@ -333,6 +333,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
     builder: (context, _) {
       final p = context.pal;
       final available = u.available;
+      final staged = u.staged;
       final preparing = u.phase == UpdatePhase.preparing;
       final error = u.installError;
       final notFinished = u.recovered is UpdateNotFinished;
@@ -346,6 +347,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
               UpdatePhase.available => L.updateAvailable(available!.tag),
               UpdatePhase.preparing =>
                 progress == null ? L.updatePreparing : L.updateDownloading((progress * 100).round()),
+              UpdatePhase.ready => staged?.version != null ? L.updateReady(staged!.version!.tag) : L.updateReadyZip,
               UpdatePhase.failed => L.updateFailed,
             };
       final String? hint;
@@ -363,16 +365,22 @@ class _SettingsDialogState extends State<SettingsDialog> {
       // 상태 점: 새 버전 = brand, 최신 = ok, 실패 = bad, 그 밖 = muted.
       final statusColor = error != null || u.phase == UpdatePhase.failed
           ? p.bad
-          : available != null
+          : available != null || staged != null
           ? p.brand
           : u.phase == UpdatePhase.upToDate
           ? p.ok
           : p.muted;
-      final action = available != null || preparing
+      final action = staged != null
+          ? PwButton(
+              key: const ValueKey('update-apply'),
+              label: L.updateApply,
+              onPressed: u.canInstall ? () => confirmApply(context, u, widget.controller) : null,
+            )
+          : available != null || preparing
           ? PwButton(
               key: const ValueKey('update-install'),
               label: L.updateInstall,
-              onPressed: u.canInstall && !preparing ? () => confirmUpdate(context, u, widget.controller) : null,
+              onPressed: u.canInstall && !preparing ? () => startUpdate(context, u) : null,
             )
           : PwButton(
               key: const ValueKey('update-check-now'),
@@ -390,7 +398,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
             decoration: BoxDecoration(
               color: p.surface2,
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: available != null ? p.ring : p.line),
+              border: Border.all(color: available != null || staged != null ? p.ring : p.line),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -481,7 +489,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                     key: const ValueKey('update-zip-pick'),
                     label: L.updateZipPick,
                     kind: ButtonKind.secondary,
-                    onPressed: preparing ? null : () => confirmZipUpdate(context, u, widget.controller),
+                    onPressed: preparing ? null : () => pickZipUpdate(context, u),
                   ),
                 ),
             ],

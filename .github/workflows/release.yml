@@ -6,10 +6,15 @@ name: Release
 # 코드 서명(DESIGN.md "코드 서명"): 저장소 변수 SIGNPATH_ORGANIZATION_ID가 있고 태그 릴리스일 때만
 # pitwall.exe·pitwall_app.exe를 SignPath로 서명한다. 서명 요청은 SignPath에서 사람이 승인해야 끝난다.
 # 변수가 없으면 지금처럼 서명 없이 올린다.
+#
+# 빌드 시간: 서버(server)와 앱(app)을 따로 동시에 빌드하고 windows가 모아 묶는다.
+# 태그 실행은 다른 태그가 만든 캐시를 못 읽고 기본 브랜치(main) 캐시만 읽는다. 그래서 main push에서
+# server·app만 돌려 캐시(Rust 의존성 release 빌드, Flutter SDK)를 데워 두고, 묶기·올리기는 하지 않는다.
 
 on:
   push:
     tags: ["v*"]
+    branches: [main]
   workflow_dispatch:
     inputs:
       mode:
@@ -21,8 +26,17 @@ on:
 permissions:
   contents: write
 
+# 같은 ref에서 다시 돌면 앞 실행을 취소한다(main 캐시 데우기가 쌓이지 않게).
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
 jobs:
-  windows:
+  server:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
@@ -39,27 +53,64 @@ jobs:
           npm run build
 
       - uses: dtolnay/rust-toolchain@stable
+      # 캐시 저장은 main에서만. 태그·수동 실행은 main 캐시를 읽기만 한다(태그 캐시는 다음 태그가 못 읽는다).
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: server build
         run: cargo build --release -p pitwall-cli
+      - uses: actions/upload-artifact@v4
+        if: github.ref != 'refs/heads/main'
+        with:
+          name: server
+          path: target/release/pitwall.exe
+          if-no-files-found: error
+          retention-days: 1
 
+  app:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           flutter-version: 3.50.1
           cache: true
       - name: app build
+        if: github.ref != 'refs/heads/main'
         working-directory: app
         run: flutter build windows --${{ inputs.mode == 'profile' && 'profile' || 'release' }}
+      - uses: actions/upload-artifact@v4
+        if: github.ref != 'refs/heads/main'
+        with:
+          name: app
+          path: app/build/windows/x64/runner/${{ inputs.mode == 'profile' && 'Profile' || 'Release' }}/
+          if-no-files-found: error
+          retention-days: 1
+
+  windows:
+    needs: [server, app]
+    if: github.ref != 'refs/heads/main'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      # 앱 Runner 폴더 내용과 pitwall.exe를 dist\pitwall 한곳에 받는다.
+      - uses: actions/download-artifact@v4
+        with:
+          name: app
+          path: dist/pitwall
+      - uses: actions/download-artifact@v4
+        with:
+          name: server
+          path: dist/pitwall
 
       - name: stage files
         shell: pwsh
         run: |
           $out = "dist\pitwall"
-          New-Item -ItemType Directory -Force $out | Out-Null
-          $mode = if ("${{ inputs.mode }}" -eq "profile") { "Profile" } else { "Release" }
-          Copy-Item -Recurse -Force "app\build\windows\x64\runner\$mode\*" $out
-          Copy-Item -Force target\release\pitwall.exe $out
+          foreach ($exe in "pitwall.exe", "pitwall_app.exe") {
+            if (-not (Test-Path "$out\$exe")) { throw "$exe missing" }
+          }
           # VC++ 런타임을 같이 넣어 재배포 패키지 없는 PC에서도 실행되게 한다.
           foreach ($dll in "msvcp140.dll","vcruntime140.dll","vcruntime140_1.dll") {
             Copy-Item -Force "$env:SystemRoot\System32\$dll" $out

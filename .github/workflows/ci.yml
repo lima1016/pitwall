@@ -14,6 +14,11 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # CI 빌드 시간 줄이기: 증분 빌드는 매번 새 체크아웃이라 쓸모없고 캐시만 키운다.
+  # 디버그 정보를 빼면 컴파일·링크(Windows PDB)가 빨라지고 캐시도 작아진다. 패닉 위치는 그대로 나온다.
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
 
 jobs:
   # main 브랜치 보호의 필수 체크. main으로 가는 PR은 develop에서만 받는다 (CLAUDE.md 브랜치 흐름).
@@ -47,13 +52,17 @@ jobs:
       - name: web install
         working-directory: web
         run: npm ci
+      # 웹 검사는 OS와 상관없어 ubuntu에서만 한다. Windows는 내장용 빌드만.
       - name: web lint
+        if: runner.os == 'Linux'
         working-directory: web
         run: npm run lint
       - name: web typecheck
+        if: runner.os == 'Linux'
         working-directory: web
         run: npm run typecheck
       - name: web test
+        if: runner.os == 'Linux'
         working-directory: web
         run: npm test
       - name: web build
@@ -63,7 +72,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      # 캐시는 develop·main push에서만 저장한다. PR은 base 브랜치(develop) 캐시를 읽기만 해서
+      # 실행마다 저장(15~50초)을 하지 않고, 저장소 캐시 한도(10GB)도 PR 캐시로 밀리지 않는다.
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.event_name == 'push' }}
       - name: cargo fmt
         run: cargo fmt --all -- --check
       - name: cargo clippy
