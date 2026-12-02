@@ -18,9 +18,11 @@ import '../theme/tokens.dart';
 
 /// 터미널 키 (DESIGN.md 8.1 "M5.2 터미널 키", 13장).
 /// Ctrl+C는 넣지 않아 항상 PTY로 간다. 기본 단축키의 Ctrl+A(전체 선택)는 셸의 줄 처음 이동과 겹쳐 뺀다.
-/// Ctrl+V와 Alt+V는 여기 두지 않고 [TerminalPane]이 먼저 받는다 (M6.6 이미지 붙여넣기).
+/// Ctrl+V·Alt+V·Shift+Insert는 여기 두지 않고 [TerminalPane]이 먼저 받는다 (M6.6 이미지 붙여넣기).
+/// Ctrl+Insert(복사)·Shift+Insert(붙여넣기)는 Windows 터미널의 표준 키다(13장 2026-12-02).
 final Map<ShortcutActivator, Intent> terminalShortcuts = {
   const SingleActivator(LogicalKeyboardKey.keyC, control: true, shift: true): CopySelectionTextIntent.copy,
+  const SingleActivator(LogicalKeyboardKey.insert, control: true): CopySelectionTextIntent.copy,
   const SingleActivator(LogicalKeyboardKey.keyV, control: true, shift: true):
       const PasteTextIntent(SelectionChangedCause.keyboard),
 };
@@ -265,7 +267,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   }
 
   /// 조합 중에는 키를 터미널로 보내지 않는다 (IME가 처리한다). xterm 내장 입력과 같은 규칙.
-  /// Alt+V·Ctrl+V는 xterm 단축키보다 먼저 여기서 받는다 (M6.6 이미지 붙여넣기). Shift+Enter는 LF로 바꿔 보낸다.
+  /// Alt+V·Ctrl+V·Shift+Insert는 xterm 단축키보다 먼저 여기서 받는다 (M6.6 이미지 붙여넣기). Shift+Enter는 LF로 바꿔 보낸다.
   /// 글자는 텍스트 입력 한 통로로만 받는다: 텍스트 입력이 붙어 있으면 글자 키는 처리하지 않은 것으로
   /// 돌려 엔진이 텍스트 입력으로 넘기게 한다(TextField와 같은 경로). 둘 다 보내면 두 번 쳐진다.
   KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
@@ -277,6 +279,10 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       return KeyEventResult.handled;
     }
     if (_isTextKey(event, kb) && (_connection?.attached ?? false)) return KeyEventResult.skipRemainingHandlers;
+    if (_isShiftInsert(event, kb)) {
+      if (!widget.readOnly) _pasteOrImage(); // Ctrl+V와 같다 (Windows Terminal의 Shift+Insert)
+      return KeyEventResult.handled;
+    }
     if (event.logicalKey != LogicalKeyboardKey.keyV) return KeyEventResult.ignored;
     if (kb.isShiftPressed || kb.isMetaPressed || kb.isAltPressed == kb.isControlPressed) return KeyEventResult.ignored;
     if (widget.readOnly) return KeyEventResult.handled;
@@ -287,6 +293,14 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     }
     return KeyEventResult.handled;
   }
+
+  /// Shift만 누른 Insert. 없으면 xterm이 Insert 키 코드(`ESC [2;2~`)를 PTY로 보내 아무 일도 없었다.
+  static bool _isShiftInsert(KeyEvent event, HardwareKeyboard kb) =>
+      event.logicalKey == LogicalKeyboardKey.insert &&
+      kb.isShiftPressed &&
+      !kb.isControlPressed &&
+      !kb.isAltPressed &&
+      !kb.isMetaPressed;
 
   /// Shift만 누른 Enter(숫자패드 Enter 포함). 키 반복도 같다.
   static bool _isShiftEnter(KeyEvent event, HardwareKeyboard kb) {
