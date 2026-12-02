@@ -1,7 +1,10 @@
 //! 업데이트·제거 진행 창 (DESIGN.md M6.10). Windows에서는 winsafe 창을 띄우고,
 //! 창을 만들 수 없으면(Windows가 아니거나 실패) 같은 일을 창 없이 한다.
 
+// 창을 그리는 쪽(window)은 Windows에서만 있다. 다른 OS에서는 상태·문구 일부가 쓰이지 않는다.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub mod model;
+#[cfg_attr(not(windows), allow(dead_code))]
 pub mod text;
 #[cfg(windows)]
 mod window;

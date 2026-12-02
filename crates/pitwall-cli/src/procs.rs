@@ -80,6 +80,8 @@ mod imp {
 mod tests {
     use super::*;
 
+    // Windows 경로 규칙(대소문자 무시, `\`)을 보는 테스트라 Windows에서만 돈다.
+    #[cfg(windows)]
     #[test]
     fn under_is_case_and_separator_insensitive() {
         let root = Path::new(r"C:\Users\me\AppData\Local\Programs\pitwall");

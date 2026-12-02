@@ -21,6 +21,7 @@ pub const RETRIES: u32 = 20;
 pub const REQUIRED: [&str; 2] = ["pitwall.exe", "pitwall_app.exe"];
 
 /// 제거 등록 키 (`HKCU\` 아래).
+#[cfg_attr(not(windows), allow(dead_code))]
 pub const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\pitwall";
 
 /// uninstall.log 상한. 넘으면 `.1` 하나로 돌린다.
