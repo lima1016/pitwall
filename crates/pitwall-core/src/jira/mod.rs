@@ -5,6 +5,7 @@
 
 pub mod client;
 pub mod seen;
+pub mod workspace;
 
 use serde::Serialize;
 use serde_json::Value;
