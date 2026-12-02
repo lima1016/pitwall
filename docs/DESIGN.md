@@ -463,8 +463,15 @@ enum PendingRequest {
 | PUT | `/api/accounts/:id/token` | `{ token }` 같은 사용자 토큰일 때만 바꾼다. 다르면 422 `login_mismatch` |
 | DELETE | `/api/accounts/:id` | 목록과 자격 증명에서 지운다. 204 |
 | GET | `/api/jira/notices` | Jira 알림(M6.5-J1): 이번 서버 실행에서 받은 최근 알림 50개, `unread`, 사이트별 상태 `{ site_id, state: "ok"\|"failing"\|"waiting", error?, next_check_at? }`. 외부 요청 없음 |
-| POST | `/api/jira/notices/read` | 모두 읽음. 204 |
+| POST | `/api/jira/notices/read` | 읽음. `{ keys: [...] }`이면 그 알림만(M6.5-J2), 없으면 모두(`seq`까지). 204 |
+| POST | `/api/jira/notices/hide` | `{ keys: [...] }` 이번 서버 실행 동안 목록에서 뺀다(읽음 포함, 본 것 기록은 그대로). 204 (M6.5-J2) |
 | GET/PUT | `/api/jira/notify-settings` | `{ enabled, interval_minutes: 1\|5\|15 }`. 그 밖의 값은 400 |
+| GET | `/api/jira/sites` | Jira 작업 공간(M6.5-J2): 연결된 사이트와 내 id·이름. 외부 요청 없음 |
+| GET | `/api/jira/:site/fields` · `/filters` · `/counts` · `/mentions` | 값 목록(30분 캐시) · 즐겨찾기 필터 · 내 이슈 개수 · 나를 멘션 목록 |
+| POST | `/api/jira/:site/search` | `{ jql, page_token?, max? }` → `{ issues, next_page_token?, total? }`. 50개씩, JQL 4000자 상한 |
+| GET | `/api/jira/:site/issues/:key` · `/transitions` | 상세(설명·최근 댓글 20, 본문은 일반 글자로 변환) · 가능한 상태 전환 |
+| POST | `/api/jira/:site/issues/:key/transitions` · `/comments` | **Jira에 쓰기**(사용자가 누를 때 한 번만, 재시도 없음): 상태 바꾸기 `{ id }` → 204 / 422 `needs_screen`, 댓글 `{ parts }` → 201 / 504 `unknown_result` |
+| GET | `/api/jira/:site/users?issue=&q=` | 멘션 후보 최대 10. 세부: spec `2026-12-02-jira-workspace-design.md` 5.7 |
 | GET | `/api/hooks/status` | Claude Code hook 설치 상태 (4.1). `{ state: "installed" \| "missing" \| "outdated", settings_path }`. 읽기만 한다 |
 | GET | `/api/hooks/preview` | 설치하면 바뀔 내용. `{ settings_path, changes: [{ event, command, action: "add" \| "update" }], diff, backup }`(`backup` = 지금 파일이 있어 백업이 생긴다). 쓰지 않는다 |
 | POST | `/api/hooks/install` | 백업 후 병합해서 쓴다. `{ state, settings_path, changed, backup_path }`(`backup_path`는 백업이 없으면 null) |
@@ -557,7 +564,7 @@ enum PendingRequest {
 - `request.created` `{ session_id, request_id, tool_name, summary }` (보드에서 답할 수 있는 권한 요청만)
 - `request.resolved` `{ session_id, request_id, resolution }`. `resolution`: `allow`, `deny`, `cleared`(터미널 응답·중지·종료·새 요청으로 정리), `timed_out`(타임아웃 또는 hook 연결 끊김. 터미널로 넘어감)
 - `memory.changed` `{ project_id, path }`
-- `jira.notice` `{ notice: { site_id, kind: "assigned"|"mentioned", issue_key, summary, actor, excerpt?, url, key } }` (M6.5-J1). `excerpt`는 멘션 댓글 앞 80자이고 로그에 남기지 않는다
+- `jira.notice` `{ notice: { site_id, kind: "assigned"|"mentioned", issue_key, summary, actor, excerpt?, url, key, at?, status? } }` (M6.5-J1. `at`(할당·댓글 시각)·`status`(`{ name, category }`)는 M6.5-J2). `excerpt`는 멘션 댓글 앞 80자이고 로그에 남기지 않는다
 - `jira.unread` `{ count }`
 - `pty.output` `{ session_id, data(base64), reset? }`. `reset: true`면 클라이언트는 그 터미널 화면과 보관 출력을 지우고 `data`(서버 링버퍼 전체)부터 다시 그린다. 서버는 출력 전달이 밀려 중간 출력을 놓쳤을 때(실시간 채널 `Lagged`) 이렇게 다시 맞춘다. 보통 출력과 attach 직후 링버퍼에는 `reset`이 없다.
 
@@ -625,6 +632,7 @@ pitwall은 프로세스를 실행하고 권한 요청에 답할 수 있다. 다�
 - **오류 코드**: `unauthorized`(401/403), `unreachable`(DNS·접속 거부·시간 초과), `tls`, `not_found`(404), `redirect`, `http_insecure`, `unsupported_os`, `login_mismatch`, `other`(그 밖, 본문 초과 포함).
 - **토큰**: 요청 본문으로 한 번 받아 확인 → 자격 증명 관리자에 쓰고 버린다. 확인할 때마다 자격 증명 관리자에서 읽어 요청 하나에만 쓴다. 로그·tracing·응답·오류 문자열에 넣지 않는다(`Secret` 타입의 `Debug`는 `***`). Windows가 아니면 `unsupported_os`.
 - **주기 확인 예외 (Jira 알림, M6.5-J1)**: 연결된 계정 중 Jira만, 다음이 모두 맞을 때 서버가 주기적으로 묻는다: Jira 계정 1개 이상, 알림 켬(`jira_notify.json`), `/ws` 클라이언트 1개 이상(앱이 꺼져 있으면 묻지 않는다). 간격 1·5·15분(기본 5). 한 번에 사이트마다 할당 검색 1번(최대 50, `expand=changelog`), 멘션 후보 검색 1번(최대 20), 후보가 있을 때만 이슈마다 댓글 1번(최대 10). 시간 조건은 서버 시간대 문제를 피하려고 상대 시간 `-<분>m`(지난 확인 이후 + 1분 겹침)만 쓴다. 429면 그 사이트는 두 주기 건너뛰고, 실패해도 재시도 루프 없이 다음 주기를 기다린다. API: Cloud `/rest/api/2/search/jql`(예전 `/search`는 제거 중, CHANGE-2046), Server/DC `/rest/api/2/search`, 댓글 `/rest/api/2/issue/{key}/comment?orderBy=-created`. Cloud도 v2를 써서 멘션이 wiki 표기(`[~accountid:<id>]`, Server는 `[~<name>]`)로 온다. 출처: Jira Cloud OpenAPI `swagger.v3.json`, Jira Server REST 9.12
+- **Jira 작업 공간 (M6.5-J2, spec `2026-12-02-jira-workspace-design.md` 5장)**: 앱의 Jira 화면이 열려 있거나 크게 보기 오른쪽 [Jira] 탭이 펼쳐져 있을 때, 사용자가 목록을 고르거나 누를 때만 묻는다. 타이머·자동 새로고침 없음. 값 목록(프로젝트·상태·유형·우선순위)·즐겨찾기 필터는 사이트마다 서버 메모리 30분 캐시. **쓰기는 두 가지뿐**: 상태 전환(`POST /issue/{key}/transitions`)과 댓글(`POST /issue/{key}/comment`, 멘션은 서버가 조각 목록을 wiki 표기 `[~accountid:<id>]`/`[~<name>]`로 만든다, id는 `[A-Za-z0-9:._@-]{1,128}`만). 쓰기는 사용자가 누를 때 한 번만 보내고 서버·앱 모두 다시 보내지 않는다(시간 초과면 `unknown_result`로 알리고 목록만 다시 받는다). 쓰기 요청 본문 64 KiB 상한. 댓글 본문·JQL은 로그에 남기지 않는다. Cloud 검색 `/rest/api/2/search/jql`(nextPageToken, 전체 개수 없음), Server `/rest/api/2/search`(startAt, total). 멘션 후보 `/rest/api/2/user/viewissue/search`(Cloud `query`, Server `username`). 출처는 spec 9장
 
 ### 7.2 앱이 서버를 띄우고 끌 때 (M5.1+, 9장)
 
@@ -1139,6 +1147,9 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
   - **M6.5-2 이슈에서 시작 (#38)**: 프로젝트 저장소의 열린 이슈(GitHub `gh issue list`, GitLab `/projects/:id/issues`, Jira JQL) → [worktree에서 시작](브랜치 `issue-<key>-<slug>`, 첫 지시에 이슈 제목·본문). 프로젝트 ↔ 계정은 `origin` 호스트로 자동 연결, Jira는 프로젝트 키를 고른다. 화면을 열 때만 한 페이지(최대 50개).
   - **M6.5-J1 Jira 알림** (spec `docs/superpowers/specs/2026-12-02-jira-workspace-design.md` 4장): 나에게 새로 할당된 이슈(담당자가 나로 바뀜 또는 나에게 할당된 채 만들어짐)와 댓글 멘션을 Windows 알림으로 알리고, 상단 바 [◆ Jira] 버튼·Jira 화면(알림 목록)·크게 보기 오른쪽 [Jira] 탭에 안 읽은 수를 단다. 내가 한 행동, 설명의 멘션은 알리지 않는다. 처음 연결할 때는 예전 일을 알리지 않는다. 한 번 확인에서 2개 이상이면 토스트 하나로 묶는다. 알림을 누르면 Jira 화면이 열린다. 목록이 실제로 보일 때 모두 읽음. 2단계(M6.5-J2 큰 화면)는 같은 화면을 키운다.
     - 완료 기준: 가짜 Jira로 할당·멘션 끝-끝, 앱이 꺼져 있으면 확인 0번, 다시 켜도 중복 없음(테스트). 사용자 Jira에서 할당·멘션을 한 번씩 해 보고 간격 안에 알림이 오는지(수동).
+  - **M6.5-J2 Jira 작업 공간** (spec 같은 파일 5장, 목업 `docs/mockups/jira-workspace.html`, 계획 `docs/superpowers/plans/2026-12-02-jira-workspace-j2-plan.md`): 상단 바 [◆ Jira]를 왼쪽(알림·내 담당·내가 보고함·나를 멘션·지켜보는 중·즐겨찾기 필터·pitwall 저장 보기) / 가운데(필터 칩·JQL·이슈 표) / 오른쪽(상세·댓글) 작업 공간으로 키운다. 상세에서 **상태 바꾸기와 댓글(@멘션)**을 한다. 알림 화면은 날짜 묶기·거르기·하나씩 읽음·숨기기로 바꾸고, 보이기만 해서는 읽음이 되지 않는다. 크게 보기 오른쪽 [Jira] 탭은 "이 세션의 이슈(브랜치 `issue-<KEY>-…`) + 안 읽은 알림 3 + 내 담당 진행 중 5"로 바꾼다.
+    - 성능: 화면이 열려 있을 때만 요청·상태(`JiraWorkspaceController`는 화면과 함께 버림), 자동 새로고침 없음, 50개씩·보이는 줄만, 아바타 이미지 받지 않음.
+    - 완료 기준: 가짜 Jira로 목록·페이지·필터·JQL 오류·상세·상태 바꾸기·멘션 댓글 끝-끝(테스트), 쓰기 시간 초과 때 재시도 0번(테스트), 화면을 닫으면 Jira 요청 0번(테스트). 사용자 Jira에서 내 담당·내가 보고함 목록, 상태 한 번 바꾸기, 멘션 댓글 한 번(받는 사람에게 Jira 알림이 가는지)(수동).
   - **M6.5-3 PR/MR 초안과 CI (#39)**: worktree의 커밋으로 PR(GitHub)·MR(GitLab) 초안(제목·본문 미리보기 후 사용자가 보냄), 실패한 CI job 로그 끝부분을 에이전트에게 보내기(사용자가 누를 때만). Jira는 해당 없음.
   - 완료 기준(전체): 연결한 사용자가 이슈 → worktree 세션 → PR/MR 초안까지 앱 안에서 끝낸다. 연결하지 않은 사용자에게는 다른 기능이 그대로 동작한다.
 
@@ -1476,6 +1487,7 @@ UI 정리(#80·#86·#89) 때 일부러 범위에서 뺀 것. 급하지 않고, �
 | 2026-12-01 | M6.3 [이어서 하기]가 hook 없이 실패로 끝나면 원래 기록까지 지운다. `sessions.json`은 `sync_all` 뒤 `rename` | 리뷰(tubeworm-e4): Claude가 대화 기록을 지운 항목이 목록에 계속 남는다. 기록이 있는지 미리 보려면 `~/.claude/projects`를 읽어야 해서 금지 규칙에 걸리므로, 실제로 열어 보고 실패하면 지운다. 한 번이라도 묶였던 세션의 실패는 그대로 둔다 |
 | 2026-12-02 | M6.3 [이어서 하기] 목록에 이번 실행에서 끝난 세션을 더하고, 지시를 한 번도 받지 않은 세션(`prompted` 거짓)은 뺀다 | 사용자 테스트: 지시 없이 띄운 세션만 목록에 남아 [이어서]가 "세션 끝남"으로 끝났고, 닫기 버튼(서버는 계속 실행)만으로는 목록이 바뀌지 않았다. 사용자 결정 "1,2 해보자". 열자마자 대화 없이 끝난 세션을 목록에서 지우는 안(3)은 하지 않는다 |
 | 2026-12-02 | M6.3 [이어서 하기]는 목록에 넣기 전에 `projects/*/<session_id>.jsonl`이 있는지만 본다(내용은 읽지 않음). CLAUDE.md "내부 파일 형식에 의존하지 않는다"에 예외 2로 적는다 | 사용자 결정("읽는거로 바꿔 orca처럼"). 설치된 Orca가 다시 열기 전에 대화 기록을 찾는 것을 확인했다. 파일 이름만 보므로 형식이 바뀌어도 내용 해석이 깨질 일은 없고, 폴더를 못 찾으면 예전처럼 보여 준다 |
+| 2026-12-02 | M6.5-J2를 목업 `jira-workspace.html`로 다시 정한다: 큰 화면 = 알림·내 이슈(담당·보고·멘션·지켜봄)·즐겨찾기 필터·저장 보기 / 필터 칩+JQL / 상세. 오른쪽 [Jira] 탭은 이 세션의 이슈+요약. 쓰기는 상태 바꾸기와 댓글(@멘션)만 넣고, 알림은 누른 것만 읽음. "내 팀" 보기는 미룬다 | 사용자: "대시보드 옆 jira tab하고 오른쪽 jira 기능이랑 똑같은 거 같은데", "담당자나 보고자로 들어가 있는 issue도 목록", "jira처럼 필터", 목업 승인("좋아 이대로"), "상태나 댓글도 달 수 있나? mention도". 예전 spec은 편집을 비목표로 뒀지만 사용자 요청으로 상태·댓글만 연다. 쓰기는 누를 때 한 번만·재시도 없음으로 중복 댓글을 막는다 |
 | 2026-12-02 | M6.3 [이어서 하기] 목록에서 사용자가 끝낸 세션(`stopped`: [중지]·앱 종료 [모두 끄기], `ended`: `/exit` 등 정상 종료)을 뺀다. 서버·PC가 꺼지며 끊긴 세션과 `failed`만 남긴다. 같은 날 "이번 실행에서 끝난 세션을 더한다"를 `failed`만으로 줄인다 | 사용자 결정: "사용자가 직접 종료했으면 끝난 작업 따로 하지말라고", "우리 ui 통해서 종료한건 … 그냥 끝낸걸로 하라고", `/exit`도 뺀다. 목록은 사용자가 끝내지 않은 일을 다시 여는 곳이다 |
 | 2026-12-01 | M6.9 관리 패널: 디스크 정리(공식 문서가 Claude Code 자동 정리 대상으로 적은 폴더·대화 기록·체크포인트·%TEMP%·init 백업의 파일만, 기간 N일, 살아 있는 세션·이어서 하기 세션 보호, 사용 중이면 건너뜀), worktree 정리(`git worktree remove`, force 없음), pitwall 상태(앱 RSS + runner 채널 `processMemory`) | 사용자 요청("쓰레기 값·임시값·cache가 쌓기만 하고 삭제는 안 하니 pitwall에서 관리", 디스크 용량, "사용 중이면 건너뛰면 된다", "폴더가 아니라 하위 파일만"). `claude purge`는 공식이지만 그 프로젝트의 `memory/`까지 지우고 세션을 골라 남길 수 없어 쓰지 않는다. `cleanupPeriodDays`만 줄이는 방법은 바로 지워지지 않고 사용자 `settings.json`을 고쳐야 한다. 서버 메모리는 새 Rust 의존성 없이(이 PC에서 Cargo.lock을 갱신할 수 없다, M6.7) 앱 runner 채널로 잰다. `tasklist`는 콘솔 창이 번쩍이고 출력이 언어마다 달라 쓰지 않는다(2026-11-30 결정과 같은 이유) |
 | 2026-12-01 | 앱 대시보드에서 토큰·비용 표시를 모두 뺀다. 세션 수 타일만 남기고 디스크·worktree·pitwall 패널을 둔다(M6.9). 서버 사용량 API와 웹은 그대로 | 사용자 요청("토큰, 비용 기록 왜해? 대시보드 지금 저거 다 뺄껀데? 파일 정리랑 메모리 등 이런 거 다 추가하기로 했잖아"). 앱이 대시보드를 열 때 프로젝트마다 사용량 API를 부르던 비용도 없어진다 |
