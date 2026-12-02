@@ -77,23 +77,28 @@ void main() {
     expect(c.projectHome, isNull);
   });
 
-  test('분할 중: 이미 칸에 있으면 그 칸을 활성, 없으면 활성 칸을 그 세션으로. 칸 수는 그대로', () {
-    final c = controller([s('a'), s('b'), s('w', project: 'p2', status: Status.needsPermission)]);
+  test('분할 중: 다른 프로젝트는 그 프로젝트 배치로. 같은 프로젝트로 돌아오면 나눈 그대로, 이미 칸에 있으면 그 칸을 활성', () {
+    final c = controller([
+      s('a'),
+      s('b', status: Status.needsInput),
+      s('w', project: 'p2', status: Status.needsPermission),
+    ]);
     c.openSession(c.board.byKey('a')!);
     final layout = c.split!;
     final first = layout.activeId;
     final second = layout.split(Axis.horizontal)!;
     c.openInPane(second, c.board.byKey('b')!);
-
-    c.openProject('p2');
-    expect(c.split!.paneIds.map(c.split!.keyOf), ['a', 'w'], reason: '활성 칸(b)이 w로');
-    expect(c.focused?.key, 'w');
-
     c.openSession(c.board.byKey('a')!);
     expect(c.split!.activeId, first);
+
     c.openProject('p2');
-    expect(c.split!.activeId, second, reason: 'w가 이미 열린 칸을 활성');
-    expect(c.split!.paneIds.length, 2);
+    expect(c.split!.paneIds.map(c.split!.keyOf), ['w'], reason: '분할은 프로젝트마다 (2026-12-02): a 칸이 섞이지 않는다');
+    expect(c.focused?.key, 'w');
+
+    c.openProject('p1');
+    expect(c.split, same(layout));
+    expect(c.split!.paneIds.map(c.split!.keyOf), ['a', 'b']);
+    expect(c.split!.activeId, second, reason: 'b(입력 대기)가 이미 열린 칸을 활성');
   });
 
   test('분할 중 살아 있는 세션이 없는 프로젝트를 누르면 분할을 버리고 빈 화면', () {

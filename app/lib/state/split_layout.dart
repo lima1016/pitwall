@@ -43,7 +43,7 @@ double clampRatio(double ratio, double total, double min) {
 enum DropEdge { left, right, top, bottom, center }
 
 class SplitLayout extends ChangeNotifier {
-  SplitLayout(String sessionKey, {String? projectId}) {
+  SplitLayout(String sessionKey, {this.projectId}) {
     _panes[_nextId] = _Pane(sessionKey, projectId);
     _root = SplitLeaf(_nextId);
     _active = _nextId++;
@@ -51,6 +51,9 @@ class SplitLayout extends ChangeNotifier {
 
   /// 칸마다 터미널과 PTY 구독이 하나씩 붙는다 (웹 MAX_PINNED와 같은 이유).
   static const maxPanes = 4;
+
+  /// 이 배치의 프로젝트 (미분류면 null). 분할은 프로젝트마다 따로다 (DESIGN.md 8.1 "분할은 프로젝트마다").
+  final String? projectId;
 
   final _panes = <int, _Pane>{};
   late SplitNode _root;
