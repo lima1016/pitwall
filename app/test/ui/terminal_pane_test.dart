@@ -151,10 +151,41 @@ void main() {
       expect(sent.join(), contains('abc'));
     });
 
-    testWidgets('끝난 세션(readOnly)에서는 Alt+V·Ctrl+V가 아무것도 보내지 않는다', (tester) async {
+    Future<void> shiftInsert(WidgetTester tester) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft, platform: 'windows');
+      await tester.sendKeyEvent(LogicalKeyboardKey.insert, platform: 'windows');
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft, platform: 'windows');
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('Shift+Insert: Ctrl+V처럼 텍스트를 붙이고 Insert 키 코드는 보내지 않는다', (tester) async {
+      await pumpLive(tester);
+      clipboard = 'from shift insert';
+      await shiftInsert(tester);
+      expect(sent.join(), contains('from shift insert'));
+      expect(sent.join(), isNot(contains('\x1b[2')), reason: 'Insert 키 코드(ESC [2;2~)가 PTY로 가면 안 된다');
+    });
+
+    testWidgets('Shift+Insert: 텍스트가 없으면(이미지만) ESC v를 넘긴다', (tester) async {
+      await pumpLive(tester);
+      clipboard = null;
+      await shiftInsert(tester);
+      expect(sent, [imagePasteKey]);
+    });
+
+    test('Ctrl+Insert는 복사 (Windows 터미널 표준 키)', () {
+      expect(
+        terminalShortcuts[const SingleActivator(LogicalKeyboardKey.insert, control: true)],
+        CopySelectionTextIntent.copy,
+      );
+    });
+
+    testWidgets('끝난 세션(readOnly)에서는 Alt+V·Ctrl+V·Shift+Insert가 아무것도 보내지 않는다', (tester) async {
       await pumpLive(tester, readOnly: true);
       await press(tester, LogicalKeyboardKey.altLeft);
       await press(tester, LogicalKeyboardKey.controlLeft);
+      clipboard = 'x';
+      await shiftInsert(tester);
       expect(sent, isEmpty);
     });
 
