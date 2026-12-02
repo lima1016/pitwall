@@ -995,7 +995,7 @@ class KoStrings extends Strings {
   @override
   final jiraMineReported = '올린 일';
   @override
-  final jiraMineMentioned = '@나';
+  final jiraMineMentioned = '멘션';
   @override
   final jiraMineWatching = '지켜보기';
   @override
