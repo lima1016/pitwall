@@ -94,7 +94,9 @@ impl ModeTracker {
 
     fn apply(&mut self, on: bool) {
         for p in self.params.split(|&c| c == b';') {
-            let mode = std::str::from_utf8(p).ok().and_then(|s| s.parse::<u16>().ok());
+            let mode = std::str::from_utf8(p)
+                .ok()
+                .and_then(|s| s.parse::<u16>().ok());
             if let Some(mode) = mode
                 && !SKIP_MODES.contains(&mode)
             {
@@ -106,7 +108,10 @@ impl ModeTracker {
     /// 기억한 모드를 되살리는 시퀀스. 화면 버퍼 모드를 먼저, 나머지는 번호 순. 기억한 것이 없으면 빈 값.
     pub fn restore_sequence(&self) -> Vec<u8> {
         let buffer = self.modes.iter().filter(|(m, _)| BUFFER_MODES.contains(*m));
-        let rest = self.modes.iter().filter(|(m, _)| !BUFFER_MODES.contains(*m));
+        let rest = self
+            .modes
+            .iter()
+            .filter(|(m, _)| !BUFFER_MODES.contains(*m));
         let mut out = Vec::new();
         for (mode, on) in buffer.chain(rest) {
             let flag = if *on { 'h' } else { 'l' };

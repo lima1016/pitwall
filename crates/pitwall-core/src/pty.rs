@@ -498,7 +498,10 @@ mod tests {
         assert_eq!(r.replay(), b"\x1b[?1049h", "아직 밀려나지 않았다");
         r.push(b"abcdefgh\x1b[?1049l");
         let snapshot = r.snapshot();
-        assert_eq!(r.replay(), [&b"\x1b[?1049h"[..], snapshot.as_slice()].concat());
+        assert_eq!(
+            r.replay(),
+            [&b"\x1b[?1049h"[..], snapshot.as_slice()].concat()
+        );
         assert!(r.snapshot().ends_with(b"\x1b[?1049l"));
     }
 
