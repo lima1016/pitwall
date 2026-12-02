@@ -1,4 +1,4 @@
-// 메모리/Git 패널(M5.5) API 타입. 모양은 web/src/api/types.ts의 Memory*, GitSummary와 같다.
+// 메모리/Git 패널(M5.5) API 타입 (Memory*, GitSummary).
 // DESIGN.md 6.1 "메모리 API 세부", "git API 세부".
 //
 // 파싱 원칙은 types.dart와 같다: 모양이 틀리면 빈 목록, 못 읽는 항목은 그 항목만 건너뛴다.

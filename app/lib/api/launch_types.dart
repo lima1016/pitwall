@@ -1,5 +1,5 @@
-// M5.3 사이드바·새 세션이 쓰는 API 타입 (web/src/api/types.ts의 DiscoverCandidate, Location,
-// CreateSessionRequest, GitSummary.worktrees와 같은 모양). 공용 types.dart와 병합 충돌을 줄이려고 따로 둔다.
+// M5.3 사이드바·새 세션이 쓰는 API 타입 (DiscoverCandidate, Location, CreateSessionRequest,
+// GitSummary.worktrees). 공용 types.dart와 병합 충돌을 줄이려고 따로 둔다.
 // 파싱 원칙은 types.dart와 같다: 모르는 값에 크래시하지 않고, 못 읽는 항목만 건너뛴다.
 
 T? _as<T>(Object? v) => v is T ? v : null;

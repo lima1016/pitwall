@@ -1,7 +1,7 @@
 // 앱 대시보드 (DESIGN.md 9장 M6.9 "대시보드 개편"). 상단 바의 돌아가기 칩도 여기 둔다.
 // 머리줄([새로고침]) → 큰 숫자 타일 4개(지울 수 있음·디스크·메모리·터미널) → [디스크] 패널.
 // 세션 수는 상단 바, worktree는 "전체 세션" 보드의 오른쪽 패널에서 본다.
-// 토큰·비용은 앱에서 보여 주지 않고 사용량 API도 부르지 않는다 (서버 API와 웹은 그대로).
+// 토큰·비용은 앱에서 보여 주지 않고 사용량 API도 부르지 않는다 (서버 API는 그대로).
 
 import 'package:material_ui/material_ui.dart';
 
@@ -9,7 +9,6 @@ import '../i18n/strings.dart';
 import '../state/board_controller.dart';
 import '../state/maintenance_loader.dart';
 import '../theme/tokens.dart';
-import 'charts.dart';
 import 'common.dart';
 import 'dashboard_maintenance.dart';
 
@@ -35,7 +34,7 @@ class DashboardLeading extends StatelessWidget {
     final focused = controller.focused;
     return LayoutBuilder(
       builder: (context, box) {
-        // 좁으면 제목을 빼고 칩에 자리를 준다 (보기 전환 토글이 이미 "대시보드"를 보여 준다).
+        // 좁으면 제목을 빼고 칩에 자리를 준다 (상단 바 [대시보드] 버튼이 이미 켜져 있다).
         final showTitle = focused == null || box.maxWidth >= 280;
         return Row(
           children: [
@@ -252,15 +251,13 @@ class _DashHead extends StatelessWidget {
 // 조각들
 // ---------------------------------------------------------------------------
 
-/// 창 폭에 맞춰 열 수를 정하는 같은 폭 격자. 높이는 칸마다 다를 수 있고 위로 맞춘다.
+/// 창 폭에 맞춰 열 수를 정하는 같은 폭 격자. 한 줄의 칸 높이를 맞추므로(IntrinsicHeight)
+/// 안에 LayoutBuilder가 없는 칸(스탯 타일)에만 쓴다.
 class DashGrid extends StatelessWidget {
-  const DashGrid({super.key, required this.children, required this.minWidth, this.equalHeight = false});
+  const DashGrid({super.key, required this.children, required this.minWidth});
   final List<Widget> children;
   final double minWidth;
   static const gap = _gap;
-
-  /// 한 줄의 칸 높이를 맞춘다. 안에 LayoutBuilder가 없는 칸(스탯 타일)에만 쓴다.
-  final bool equalHeight;
 
   @override
   Widget build(BuildContext context) {
@@ -273,7 +270,7 @@ class DashGrid extends StatelessWidget {
           final chunk = children.sublist(i, (i + cols).clamp(0, children.length));
           if (rows.isNotEmpty) rows.add(const SizedBox(height: gap));
           final row = Row(
-            crossAxisAlignment: equalHeight ? CrossAxisAlignment.stretch : CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               for (var j = 0; j < chunk.length; j++) ...[
                 if (j > 0) const SizedBox(width: gap),
@@ -281,7 +278,7 @@ class DashGrid extends StatelessWidget {
               ],
             ],
           );
-          rows.add(equalHeight ? IntrinsicHeight(child: row) : row);
+          rows.add(IntrinsicHeight(child: row));
         }
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows);
       },
@@ -291,11 +288,10 @@ class DashGrid extends StatelessWidget {
 
 /// 목업 `.panel`: 표면 + 1px 테두리(반경 10), 제목 줄(`.ph`: 12×16, 12.5px 600, 아래 구분선, 오른쪽 안내) + 본문(18).
 class DashPanel extends StatelessWidget {
-  const DashPanel({super.key, this.title, this.trailing, required this.child, this.padding = _pad});
-  final String? title;
+  const DashPanel({super.key, required this.title, this.trailing, required this.child});
+  final String title;
   final Widget? trailing;
   final Widget child;
-  final double padding;
 
   static const radius = 10.0;
 
@@ -311,36 +307,34 @@ class DashPanel extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (title != null)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line))),
-              // 오른쪽 끝에 기간 고르기 같은 조작 (목업 `.ph` space-between). 좁아서 안 들어가면 다음 줄로.
-              child: Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: S.s2,
-                runSpacing: S.s2,
-                children: [
-                  Text(
-                    title!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: F.text(size: 12.5, weight: 590, color: p.fg2),
-                  ),
-                  ?trailing,
-                ],
-              ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line))),
+            // 오른쪽 끝에 기간 고르기 같은 조작 (목업 `.ph` space-between). 좁아서 안 들어가면 다음 줄로.
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: S.s2,
+              runSpacing: S.s2,
+              children: [
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: F.text(size: 12.5, weight: 590, color: p.fg2),
+                ),
+                ?trailing,
+              ],
             ),
-          Padding(padding: EdgeInsets.all(padding), child: child),
+          ),
+          Padding(padding: const EdgeInsets.all(_pad), child: child),
         ],
       ),
     );
   }
 }
 
-/// 목업 `.tile`: 라벨(12px) → 큰 숫자(30px) → 부제(11.5px). 축약했으면 정확한 값은 툴팁.
-/// 나를 기다리는 세션이 있으면 hot.
+/// 목업 `.tile`: 라벨(12px) → 큰 숫자(30px) → 부제(11.5px).
 class StatTile extends StatelessWidget {
   const StatTile({
     super.key,
@@ -348,44 +342,37 @@ class StatTile extends StatelessWidget {
     required this.label,
     required this.valueKey,
     this.sub,
-    this.hot = false,
     this.good = false,
-    this.tooltip,
   });
   final String value;
   final String label;
   final String valueKey;
   final Widget? sub;
-  final bool hot;
 
   /// 좋은 소식(지울 수 있는 용량 등)이면 숫자를 ok 색으로.
   final bool good;
-  final String? tooltip;
 
   static const valueSize = 30.0;
 
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    Widget number = KeyedSubtree(
+    final number = KeyedSubtree(
       key: ValueKey(valueKey),
       child: Text(
         value,
         maxLines: 1,
         style: tabular(
-          F.text(size: valueSize, weight: 650, color: hot ? p.hot : (good ? p.ok : p.fg), height: 1.2),
+          F.text(size: valueSize, weight: 650, color: good ? p.ok : p.fg, height: 1.2),
         ).copyWith(letterSpacing: -0.6),
       ),
     );
-    if (tooltip != null) {
-      number = Tooltip(message: tooltip, waitDuration: const Duration(milliseconds: 300), child: number);
-    }
     return Container(
       padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
       decoration: BoxDecoration(
-        color: hot ? Color.alphaBlend(p.hotBg, p.surface) : p.surface,
+        color: p.surface,
         borderRadius: BorderRadius.circular(DashPanel.radius),
-        border: Border.all(color: hot ? p.hotLine : p.line),
+        border: Border.all(color: p.line),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

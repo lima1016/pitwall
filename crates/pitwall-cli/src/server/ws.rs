@@ -1,6 +1,6 @@
 //! WebSocket `/ws` (DESIGN.md 6.2).
-//! 서버 → 브라우저: 보드 이벤트, `pty.output`.
-//! 브라우저 → 서버: `pty.attach`, `pty.detach`, `pty.input`, `pty.resize`.
+//! 서버 → 클라이언트: 보드 이벤트, `pty.output`.
+//! 클라이언트 → 서버: `pty.attach`, `pty.detach`, `pty.input`, `pty.resize`.
 
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -10,7 +10,7 @@ use axum::extract::ws::{Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
 use axum::response::Response;
 use base64::Engine;
 use pitwall_core::events::BoardEvent;
-use pitwall_core::pty::Attachment;
+use pitwall_core::pty::{Attachment, SizeMark};
 use pitwall_core::session::registry::Board;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
@@ -26,7 +26,7 @@ const OUTPUT_QUEUE: usize = 256;
 /// 직렬화한 보드 이벤트를 연결들에 나눠 주는 채널 크기. 밀린 연결은 전체 상태를 다시 받는다.
 const FEED_CAPACITY: usize = 256;
 
-/// 브라우저 → 서버. 입력 내용은 로그에 남기지 않는다.
+/// 클라이언트 → 서버. 입력 내용은 로그에 남기지 않는다.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type")]
 enum ClientMessage {
@@ -45,7 +45,7 @@ enum ClientMessage {
     },
 }
 
-/// 서버 → 브라우저 터미널 출력. `data`는 base64.
+/// 서버 → 클라이언트 터미널 출력. `data`는 base64.
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename = "pty.output")]
 struct PtyOutput<'a> {
@@ -54,17 +54,27 @@ struct PtyOutput<'a> {
     /// true면 클라이언트가 그 터미널을 지우고 `data`(링버퍼 전체)부터 다시 그린다 (DESIGN.md 6.2).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     reset: bool,
+    /// 다시 그릴 출력(attach 때 링버퍼, `reset`)에서 크기가 바뀐 곳. 클라이언트는 `offset` 바이트부터를
+    /// 그 크기로 그린 뒤 자기 크기로 돌아간다. 실시간 출력에는 없다 (DESIGN.md 4.5 "크기 기록", 6.2).
+    #[serde(skip_serializing_if = "<[SizeMark]>::is_empty")]
+    sizes: &'a [SizeMark],
 }
 
 fn output_json(session_id: &str, bytes: &[u8]) -> Option<String> {
-    output_message(session_id, bytes, false)
+    output_message(session_id, bytes, false, &[])
 }
 
-fn output_message(session_id: &str, bytes: &[u8], reset: bool) -> Option<String> {
+fn output_message(
+    session_id: &str,
+    bytes: &[u8],
+    reset: bool,
+    sizes: &[SizeMark],
+) -> Option<String> {
     serde_json::to_string(&PtyOutput {
         session_id,
         data: base64::engine::general_purpose::STANDARD.encode(bytes),
         reset,
+        sizes,
     })
     .ok()
 }
@@ -285,7 +295,9 @@ fn forward(
                     tracing::debug!(skipped = n, "pty output lagged; resending ring buffer");
                     let Some(again) = resync() else { return };
                     live = again.live;
-                    let Some(text) = output_message(&id.borrow(), &again.backlog, true) else {
+                    let Some(text) =
+                        output_message(&id.borrow(), &again.backlog, true, &again.sizes)
+                    else {
                         continue;
                     };
                     if out.send(text).await.is_err() {
@@ -298,7 +310,7 @@ fn forward(
     })
 }
 
-/// 브라우저 메시지 하나를 처리한다. 잘못된 메시지는 무시한다. 소켓이 끊겼으면 false.
+/// 클라이언트 메시지 하나를 처리한다. 잘못된 메시지는 무시한다. 소켓이 끊겼으면 false.
 async fn handle_client(
     socket: &mut WebSocket,
     st: &AppState,
@@ -315,7 +327,15 @@ async fn handle_client(
     };
     match msg {
         ClientMessage::Attach { session_id } => {
-            let Ok((tag, Attachment { backlog, live })) = st.launcher.attach(&session_id) else {
+            let Ok((
+                tag,
+                Attachment {
+                    backlog,
+                    sizes,
+                    live,
+                },
+            )) = st.launcher.attach(&session_id)
+            else {
                 tracing::debug!(session = %session_id, "pty.attach: not an owned session");
                 return true;
             };
@@ -326,7 +346,7 @@ async fn handle_client(
             // 링버퍼 먼저. 그 뒤 실시간 출력 (attach가 둘 사이를 빈틈없이 잇는다).
             let id = st.board.session_id_for_tag(tag).unwrap_or(session_id);
             if !backlog.is_empty()
-                && let Some(text) = output_json(&id, &backlog)
+                && let Some(text) = output_message(&id, &backlog, false, &sizes)
                 && !send_text(socket, text).await
             {
                 return false;
@@ -417,8 +437,36 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&output_json("s1", b"x").unwrap()).unwrap();
         assert!(v.get("reset").is_none());
         let v: serde_json::Value =
-            serde_json::from_str(&output_message("s1", b"x", true).unwrap()).unwrap();
+            serde_json::from_str(&output_message("s1", b"x", true, &[]).unwrap()).unwrap();
         assert_eq!(v["reset"], true);
+    }
+
+    /// 다시 그릴 출력(attach·reset)에는 크기 표시가 붙는다. 실시간 출력에는 없다 (DESIGN.md 6.2).
+    #[test]
+    fn backlog_carries_size_marks() {
+        let sizes = [
+            SizeMark {
+                offset: 0,
+                cols: 120,
+                rows: 30,
+            },
+            SizeMark {
+                offset: 4,
+                cols: 120,
+                rows: 41,
+            },
+        ];
+        let v: serde_json::Value =
+            serde_json::from_str(&output_message("s1", b"abcdef", false, &sizes).unwrap()).unwrap();
+        assert_eq!(
+            v["sizes"],
+            serde_json::json!([
+                { "offset": 0, "cols": 120, "rows": 30 },
+                { "offset": 4, "cols": 120, "rows": 41 },
+            ])
+        );
+        let v: serde_json::Value = serde_json::from_str(&output_json("s1", b"x").unwrap()).unwrap();
+        assert!(v.get("sizes").is_none());
     }
 
     /// 실시간 출력이 밀리면(Lagged) 링버퍼를 `reset`으로 다시 보내고 새 구독으로 이어 간다.
@@ -436,6 +484,11 @@ mod tests {
         let _task = forward(live, id, out, move || {
             Some(Attachment {
                 backlog: b"SNAP".to_vec(),
+                sizes: vec![SizeMark {
+                    offset: 0,
+                    cols: 80,
+                    rows: 24,
+                }],
                 live: fresh.lock().unwrap().take()?,
             })
         });
@@ -450,6 +503,7 @@ mod tests {
             .decode(first["data"].as_str().unwrap())
             .unwrap();
         assert_eq!(data, b"SNAP");
+        assert_eq!(first["sizes"][0]["rows"], 24, "reset에도 크기 표시");
 
         tx2.send(Arc::from(&b"after"[..])).unwrap();
         let second = next(tokio::time::timeout(wait, out_rx.recv()).await.unwrap());
