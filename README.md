@@ -23,6 +23,12 @@ Requires [Claude Code](https://docs.anthropic.com/en/docs/claude-code). In Power
 ```powershell
 irm https://raw.githubusercontent.com/lima1016/pitwall/main/install.ps1 | iex
 ```
+<img width="1913" height="1039" alt="image" src="https://github.com/user-attachments/assets/91555a33-db86-401f-b213-84434821613d" />
+<img width="1916" height="1030" alt="image" src="https://github.com/user-attachments/assets/a546f839-eea7-49c2-814d-17f11c1d1dac" />
+<img width="890" height="633" alt="image" src="https://github.com/user-attachments/assets/5adb330f-bbc0-4c6b-81d8-ca2c5a5159c7" />
+<img width="987" height="703" alt="image" src="https://github.com/user-attachments/assets/397ef840-15d7-4241-b559-e13d68980f80" />
+
+
 
 Then start **pitwall** from the desktop or Start menu.
 
