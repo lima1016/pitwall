@@ -1330,6 +1330,10 @@ class EnStrings extends Strings {
   String jiraStalledCount(int n) => '$n stalled statuses';
   @override
   final jiraStalledLoadFailed = "Couldn't load the status list";
+  @override
+  final jiraEpicGroup = 'Group by epic';
+  @override
+  final jiraNoEpic = 'No epic';
 
   static String _month(DateTime d) =>
       const ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.month - 1];

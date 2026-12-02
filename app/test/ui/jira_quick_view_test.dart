@@ -2,6 +2,7 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pitwall_app/api/jira_types.dart';
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/i18n/strings.dart';
@@ -46,6 +47,37 @@ void main() {
     await tester.tap(chip);
     await tester.pump(const Duration(milliseconds: 400));
     expect(api.searches.last.$1, contains('AND status in (3)'));
+  });
+
+  testWidgets('에픽별 묶기: 켜면 에픽 머리줄, 에픽 없음은 맨 뒤, 검색은 다시 하지 않는다', (tester) async {
+    JiraIssueRow withEpic(String key, String? epic) {
+      final r = row(key);
+      return JiraIssueRow(
+        key: r.key,
+        summary: r.summary,
+        status: r.status,
+        updated: r.updated,
+        parent: epic == null ? null : JiraParent(key: epic, summary: '$epic 에픽'),
+      );
+    }
+
+    final (api, _) = await pumpJira(tester, size: const Size(1600, 900));
+    api.rows = [withEpic('PW-1', null), withEpic('PW-2', 'PW-100'), withEpic('PW-3', 'PW-100')];
+    await tester.tap(find.byKey(const ValueKey('jira-nav-mine-reported')));
+    await tester.pumpAndSettle();
+    final before = api.count('search');
+    await tester.tap(find.byKey(const ValueKey('jira-quick-epic')));
+    await tester.pumpAndSettle();
+    expect(api.count('search'), before);
+    expect(find.text('PW-100 에픽 (PW-100)'), findsOneWidget);
+    final epicY = tester.getTopLeft(find.byKey(const ValueKey('jira-epic-PW-100'))).dy;
+    final noneY = tester.getTopLeft(find.byKey(const ValueKey('jira-epic-none'))).dy;
+    final pw1Y = tester.getTopLeft(find.text('PW-1')).dy;
+    expect(epicY < noneY && noneY < pw1Y, isTrue, reason: '에픽 없음이 맨 뒤');
+    await tester.tap(find.byKey(const ValueKey('jira-quick-epic')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('jira-epic-none')), findsNothing);
+    expectClean(tester);
   });
 
   testWidgets('목록 "pitwall 세션" 칸: 넓으면 보이고 누르면 열린다, 좁으면 숨긴다', (tester) async {

@@ -281,6 +281,37 @@ void main() {
       expect(api.calls.last, 'assignable:PW-1:');
     });
 
+    test('에픽별 묶기: 요청 없이 켜고 끄며, 목록을 바꾸면 꺼진다. Server는 에픽 있는 줄이 있을 때만', () async {
+      await c.open(nav: assigned);
+      await settle();
+      expect(c.canGroupByEpic, isTrue, reason: 'Cloud');
+      final calls = api.calls.length;
+      c.setEpicGroups(true);
+      expect(c.epicGroups, isTrue);
+      expect(api.calls.length, calls);
+      c.selectNav(const JiraNavMine(JiraMine.reported));
+      expect(c.epicGroups, isFalse);
+
+      final server = FakeWorkspaceApi(
+        sites: const [JiraSite(siteId: 's2', cloud: false, baseUrl: 'https://jira.corp')],
+      );
+      final s = JiraWorkspaceController(api: server, debounce: Duration.zero);
+      addTearDown(s.dispose);
+      await s.open(nav: assigned);
+      await settle();
+      expect(s.canGroupByEpic, isFalse);
+      server.rows = [
+        JiraIssueRow(
+          key: 'OPS-1',
+          summary: 's',
+          status: const JiraStatus(name: 'x', category: JiraStatusCategory.todo),
+          parent: const JiraParent(key: 'OPS-0', summary: 'e'),
+        ),
+      ];
+      await s.refresh();
+      expect(s.canGroupByEpic, isTrue);
+    });
+
     test('사람 찾기: 빈 글자는 요청하지 않는다', () async {
       await c.open(nav: assigned);
       await settle();

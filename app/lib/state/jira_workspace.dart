@@ -153,6 +153,9 @@ class JiraWorkspaceController extends ChangeNotifier {
 
   /// 켠 빠른 보기 칩 (J3).
   Set<JiraQuick> quick = const {};
+
+  /// 에픽별 묶기 (J3). 받은 페이지 안에서만 묶는다 (요청 없음).
+  bool epicGroups = false;
   bool jqlMode = false;
 
   /// JQL 모드에서 쓴 글.
@@ -297,6 +300,7 @@ class JiraWorkspaceController extends ChangeNotifier {
     nav = next;
     chips = JiraChips.none;
     quick = const {};
+    epicGroups = false;
     jqlMode = false;
     jqlText = '';
     _timer?.cancel();
@@ -322,6 +326,16 @@ class JiraWorkspaceController extends ChangeNotifier {
     chips = next;
     _notify();
     _schedule();
+  }
+
+  /// [에픽별 묶기]를 보인다: Cloud이거나, 받은 줄 중 하나라도 에픽이 있다 (Server/DC는 보통 없다).
+  bool get canGroupByEpic => (site?.cloud ?? false) || rows.any((r) => r.parent != null);
+
+  /// [에픽별 묶기]를 켜고 끈다. 다시 묻지 않는다.
+  void setEpicGroups(bool on) {
+    if (on == epicGroups) return;
+    epicGroups = on;
+    _notify();
   }
 
   /// 빠른 보기 칩을 켜고 끈다. 300ms 뒤 한 번 검색한다.

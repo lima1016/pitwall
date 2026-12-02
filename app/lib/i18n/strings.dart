@@ -723,6 +723,8 @@ abstract class Strings {
   String get jiraStalledHint;
   String jiraStalledCount(int n);
   String get jiraStalledLoadFailed;
+  String get jiraEpicGroup;
+  String get jiraNoEpic;
   String get settingsJiraGroup;
   String get settingsJiraNotify;
   String get settingsJiraInterval;

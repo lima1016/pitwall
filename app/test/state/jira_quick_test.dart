@@ -1,6 +1,7 @@
 // 빠른 보기 칩 → JQL 조각, 멈춤 조건 (spec 2026-12-02-jira-easy §4·§5).
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pitwall_app/api/jira_types.dart';
 import 'package:pitwall_app/state/jira_query.dart';
 
 void main() {
@@ -54,6 +55,40 @@ void main() {
     test('앞 조건이 비어 있으면 칩만', () {
       expect(withQuick('', {JiraQuick.recent}), 'issuekey in issueHistory()');
       expect(withQuick('ORDER BY rank', {JiraQuick.recent}), 'issuekey in issueHistory() ORDER BY rank');
+    });
+  });
+
+  group('에픽별 묶기', () {
+    JiraIssueRow r(String key, [String? epic]) => JiraIssueRow(
+      key: key,
+      summary: key,
+      status: const JiraStatus(name: 'To Do', category: JiraStatusCategory.todo),
+      parent: epic == null ? null : JiraParent(key: epic, summary: '$epic 제목'),
+    );
+
+    test('처음 나온 에픽 순서로 묶고 에픽 없는 줄은 맨 뒤', () {
+      final g = groupByEpic([r('A-1', 'E-2'), r('A-2'), r('A-3', 'E-1'), r('A-4', 'E-2')]);
+      expect(g.map((x) => x.epic?.key), ['E-2', 'E-1', null]);
+      expect(g.map((x) => x.rows), [
+        [0, 3],
+        [2],
+        [1],
+      ]);
+      expect(g.first.epic?.summary, 'E-2 제목');
+    });
+
+    test('에픽이 하나도 없으면 "에픽 없음" 한 묶음, 빈 목록이면 없음', () {
+      expect(groupByEpic([r('A-1')]).single.epic, isNull);
+      expect(groupByEpic(const []), isEmpty);
+    });
+  });
+
+  group('조건 붙이기', () {
+    test('범위 JQL을 괄호로 싸고 조건을 AND로 붙인다', () {
+      expect(andJql('filter = 1 AND (statusCategory != Done OR resolved >= -14d)', 'assignee is EMPTY'),
+          '(filter = 1 AND (statusCategory != Done OR resolved >= -14d)) AND assignee is EMPTY');
+      expect(andJql('sprint = 7', null), 'sprint = 7');
+      expect(andJql('sprint = 7', 'assignee = ${jqlString('a"b')}'), r'(sprint = 7) AND assignee = "a\"b"');
     });
   });
 }

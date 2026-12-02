@@ -1302,6 +1302,10 @@ class KoStrings extends Strings {
   @override
   final jiraStalledLoadFailed = '상태 목록을 받지 못했습니다';
   @override
+  final jiraEpicGroup = '에픽별 묶기';
+  @override
+  final jiraNoEpic = '에픽 없음';
+  @override
   final settingsJiraGroup = 'Jira 알림';
   @override
   final settingsJiraNotify = '할당·멘션 알림';

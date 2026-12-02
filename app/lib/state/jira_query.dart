@@ -203,6 +203,41 @@ String withQuick(String jql, Set<JiraQuick> quick, {String? stalled}) {
   return [parts.join(' AND '), ?order].join(' ');
 }
 
+/// 에픽 하나와 그 에픽에 든 줄 번호 (받은 페이지 안).
+class JiraEpicGroup {
+  const JiraEpicGroup(this.epic, this.rows);
+
+  /// null이면 "에픽 없음".
+  final JiraParent? epic;
+  final List<int> rows;
+}
+
+/// 받은 줄을 에픽(`parent`)으로 묶는다 (J3, spec 2026-12-02-jira-easy §4). 요청 없음.
+/// 에픽은 처음 나온 순서, 줄은 받은 순서. 에픽 없는 줄은 맨 뒤 한 묶음.
+List<JiraEpicGroup> groupByEpic(List<JiraIssueRow> rows) {
+  final byKey = <String, (JiraParent, List<int>)>{};
+  final none = <int>[];
+  for (var i = 0; i < rows.length; i++) {
+    final p = rows[i].parent;
+    if (p == null) {
+      none.add(i);
+    } else {
+      (byKey[p.key] ??= (p, <int>[])).$2.add(i);
+    }
+  }
+  return [
+    for (final (p, idx) in byKey.values) JiraEpicGroup(p, idx),
+    if (none.isNotEmpty) JiraEpicGroup(null, none),
+  ];
+}
+
+/// 범위 JQL에 조건을 AND로 붙인다 (팀 현황 → 목록). 범위는 괄호로 싼다. 조건이 없으면 범위 그대로.
+String andJql(String scope, String? condition) {
+  final c = condition?.trim() ?? '';
+  if (c.isEmpty) return scope;
+  return '($scope) AND $c';
+}
+
 /// pitwall에 저장한 보기 (`app_settings.json` `jira_views`, 최대 30). Jira에는 쓰지 않는다.
 class JiraSavedView {
   const JiraSavedView({required this.siteId, required this.name, required this.jql});

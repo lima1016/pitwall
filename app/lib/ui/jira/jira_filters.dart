@@ -88,7 +88,49 @@ class JiraQuickBar extends StatelessWidget {
       );
     }
 
-    return Wrap(spacing: 6, runSpacing: 6, children: [for (final q in JiraQuick.values) chip(q)]);
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: [
+        for (final q in JiraQuick.values) chip(q),
+        if (ws.canGroupByEpic)
+          Semantics(
+            button: true,
+            toggled: ws.epicGroups,
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: GestureDetector(
+                key: const ValueKey('jira-quick-epic'),
+                onTap: () => ws.setEpicGroups(!ws.epicGroups),
+                child: Container(
+                  height: 26,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  decoration: BoxDecoration(
+                    color: ws.epicGroups ? jiraBlue.withValues(alpha: 0.14) : p.surface2,
+                    borderRadius: BorderRadius.circular(13),
+                    border: Border.all(color: ws.epicGroups ? jiraBlue : p.lineStrong),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.account_tree_outlined, size: 12, color: ws.epicGroups ? jiraBlue : p.faint),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          L.jiraEpicGroup,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: F.text(size: 12, weight: ws.epicGroups ? 590 : 400, color: ws.epicGroups ? p.fg : p.fg2),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
   }
 }
 

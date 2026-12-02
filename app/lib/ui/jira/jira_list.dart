@@ -311,6 +311,13 @@ class _BodyState extends State<_Body> {
           peopleIsReporter: ws.base.peopleField == 'reporter',
           sessions: JiraSessionScope.of(context) != null,
         );
+        // 에픽별 묶기: 머리줄(에픽)과 줄 번호를 차례로. 끄면 줄 번호만.
+        final entries = <(JiraEpicGroup?, int)>[
+          if (ws.epicGroups)
+            for (final g in groupByEpic(ws.rows)) ...[(g, -1), for (final i in g.rows) (null, i)]
+          else
+            for (var i = 0; i < ws.rows.length; i++) (null, i),
+        ];
         final extra = ws.loadingMore || ws.capped ? 1 : 0;
         return Focus(
           focusNode: _focus,
@@ -322,16 +329,18 @@ class _BodyState extends State<_Body> {
                 child: ListView.builder(
                   key: const ValueKey('jira-table'),
                   controller: _scroll,
-                  itemCount: ws.rows.length + extra,
+                  itemCount: entries.length + extra,
                   itemExtent: 34,
-                  itemBuilder: (context, i) {
-                    if (i >= ws.rows.length) {
+                  itemBuilder: (context, n) {
+                    if (n >= entries.length) {
                       return Center(
                         child: ws.capped
                             ? Text(L.jiraNarrow, style: F.text(size: 12, color: p.faint))
                             : const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
                       );
                     }
+                    final (group, i) = entries[n];
+                    if (group != null) return _EpicHeader(group: group);
                     final r = ws.rows[i];
                     return _Row(
                       row: r,
@@ -388,6 +397,39 @@ class _Cols {
     updated: w >= 360,
     personLabel: peopleIsReporter ? L.jiraChipReporter : L.jiraChipAssignee,
   );
+}
+
+/// 에픽별 묶기의 머리줄: "에픽 · 제목 (KEY)  N" 또는 "에픽 없음".
+class _EpicHeader extends StatelessWidget {
+  const _EpicHeader({required this.group});
+  final JiraEpicGroup group;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final e = group.epic;
+    return Container(
+      key: ValueKey('jira-epic-${e?.key ?? 'none'}'),
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      decoration: BoxDecoration(color: p.surface2, border: Border(bottom: BorderSide(color: p.line))),
+      child: Row(
+        children: [
+          Icon(Icons.account_tree_outlined, size: 13, color: e == null ? p.faint : const Color(0xFF904EE2)),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              e == null ? L.jiraNoEpic : '${e.summary} (${e.key})',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: F.text(size: 12, weight: 590, color: e == null ? p.muted : p.fg2),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text('${group.rows.length}', style: F.text(size: 11.5, color: p.faint)),
+        ],
+      ),
+    );
+  }
 }
 
 class _HeaderRow extends StatelessWidget {
