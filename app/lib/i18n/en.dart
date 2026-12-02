@@ -1151,6 +1151,10 @@ class EnStrings extends Strings {
   @override
   final jiraErrBadRequest = 'Invalid request';
   @override
+  final jiraErrTooMany = 'Too many issues. Pick a board with a sprint or narrow the board filter';
+  @override
+  final jiraErrNoActiveSprint = 'No active sprint';
+  @override
   String jiraErrOther(String code) => "Jira request failed: $code";
   @override
   final jiraNoSite = 'Could not load Jira sites';

@@ -127,6 +127,62 @@ class FakeWorkspaceApi implements JiraWorkspaceApi {
     calls.add('users:$q');
     return users;
   }
+
+  // ---- J3 ----
+
+  List<JiraBoard> boards = const [
+    JiraBoard(id: 1, name: 'PW 보드', type: 'scrum', projectKey: 'PW'),
+    JiraBoard(id: 2, name: 'Ops', type: 'kanban'),
+  ];
+  String? flaggedField;
+
+  /// 팀 현황 응답을 만든다. 없으면 [team].
+  JiraTeam Function(int boardId, List<String> stalled)? onTeam;
+  JiraTeam team = const JiraTeam(
+    scope: JiraTeamScope(kind: JiraTeamScopeKind.sprint, name: 'Sprint 1'),
+    total: 3,
+    counts: JiraTeamCounts(todo: 1, inProgress: 1, done: 1),
+    stalledAvailable: false,
+  );
+  Object? teamError;
+
+  /// 있으면 팀 현황이 이것을 기다린다 (차례로 하나씩 쓴다).
+  final pendingTeams = <Completer<JiraTeam>>[];
+  final teamRequests = <(int boardId, List<String> stalled)>[];
+  Object? assignError;
+
+  @override
+  Future<List<JiraBoard>> jiraBoards(String site) async {
+    calls.add('boards');
+    return boards;
+  }
+
+  @override
+  Future<String?> jiraFlaggedField(String site) async {
+    calls.add('flagged');
+    return flaggedField;
+  }
+
+  @override
+  Future<JiraTeam> jiraTeam(String site, int boardId, {List<String> stalledStatuses = const []}) async {
+    calls.add('team:$boardId');
+    teamRequests.add((boardId, stalledStatuses));
+    if (pendingTeams.isNotEmpty) return pendingTeams.removeAt(0).future;
+    if (teamError case final e?) throw e;
+    return onTeam?.call(boardId, stalledStatuses) ?? team;
+  }
+
+  @override
+  Future<List<JiraUser>> jiraAssignable(String site, String key, String q) async {
+    calls.add('assignable:$key:$q');
+    return users;
+  }
+
+  @override
+  Future<void> jiraAssign(String site, String key, String userId) async {
+    calls.add('assign:$key:$userId');
+    if (assignError case final e?) throw e;
+  }
 }
 
 const needsScreen = ApiException(422, 'needs_screen');

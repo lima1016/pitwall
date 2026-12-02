@@ -1122,6 +1122,10 @@ class KoStrings extends Strings {
   @override
   final jiraErrBadRequest = '요청이 올바르지 않습니다';
   @override
+  final jiraErrTooMany = '범위가 넓습니다. 스프린트가 있는 보드를 고르거나 보드 필터를 좁혀 주세요';
+  @override
+  final jiraErrNoActiveSprint = '진행 중인 스프린트가 없습니다';
+  @override
   String jiraErrOther(String code) => "Jira 요청 실패: $code";
   @override
   final jiraNoSite = 'Jira 사이트를 불러오지 못했습니다';

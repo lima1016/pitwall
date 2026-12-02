@@ -551,7 +551,7 @@ class JiraMentionPart extends JiraCommentPart {
   };
 }
 
-enum JiraErrorKind { jql, needsScreen, unknownResult, unauthorized, notFound, badRequest, other }
+enum JiraErrorKind { jql, needsScreen, unknownResult, unauthorized, notFound, badRequest, tooMany, noActiveSprint, other }
 
 /// 작업 공간 요청 오류. 서버 `{ error, message? }`에서 만든다. `message`는 JQL 오류 문구만.
 class JiraError {
@@ -571,6 +571,8 @@ class JiraError {
       'unknown_result' => const JiraError(JiraErrorKind.unknownResult),
       'not_found' => const JiraError(JiraErrorKind.notFound),
       'bad_request' => const JiraError(JiraErrorKind.badRequest),
+      'too_many' => const JiraError(JiraErrorKind.tooMany),
+      'no_active_sprint' => const JiraError(JiraErrorKind.noActiveSprint),
       _ when e.isAuth => const JiraError(JiraErrorKind.unauthorized),
       final code => JiraError(JiraErrorKind.other, code ?? 'HTTP ${e.statusCode}'),
     };
@@ -602,4 +604,208 @@ abstract interface class JiraWorkspaceApi {
   /// 새 댓글 id.
   Future<String> jiraComment(String site, String key, List<JiraCommentPart> parts);
   Future<List<JiraUser>> jiraUsers(String site, String issue, String q);
+
+  // ---- J3 (spec 2026-12-02-jira-easy §7·§8) ----
+
+  /// 보드 목록 (최대 50, 서버 30분 캐시).
+  Future<List<JiraBoard>> jiraBoards(String site);
+
+  /// 플래그 필드 id (`customfield_10021`). 없으면 null.
+  Future<String?> jiraFlaggedField(String site);
+
+  /// 보드 하나의 팀 현황. [stalledStatuses]는 "멈춤으로 볼 상태" id.
+  /// 500개가 넘으면 `too_many`, 진행 중 스프린트가 없으면 `no_active_sprint`.
+  Future<JiraTeam> jiraTeam(String site, int boardId, {List<String> stalledStatuses = const []});
+
+  /// 담당자 후보 (최대 10).
+  Future<List<JiraUser>> jiraAssignable(String site, String key, String q);
+
+  /// 담당자를 바꾼다. 누를 때 한 번만 부르고 다시 보내지 않는다.
+  Future<void> jiraAssign(String site, String key, String userId);
+}
+
+// ---- 팀 현황·보드 (J3, spec 2026-12-02-jira-easy §7·§9) ----
+
+/// `GET /api/jira/:site/boards`의 보드 하나.
+class JiraBoard {
+  const JiraBoard({required this.id, required this.name, required this.type, this.projectKey});
+  final int id;
+  final String name;
+
+  /// `scrum`, `kanban`, 그 밖 Jira가 준 값.
+  final String type;
+  final String? projectKey;
+
+  bool get scrum => type == 'scrum';
+
+  static JiraBoard? parse(Object? json) {
+    if (json is! Map || json['id'] is! int) return null;
+    return JiraBoard(
+      id: json['id'] as int,
+      name: _str(json, 'name') ?? '',
+      type: _str(json, 'type') ?? '',
+      projectKey: _str(json, 'project_key'),
+    );
+  }
+
+  /// `{ boards: [...] }` 또는 배열.
+  static List<JiraBoard> parseList(Object? json) => _list(json is Map ? json['boards'] : json, parse);
+}
+
+enum JiraTeamScopeKind { sprint, boardFilter }
+
+/// 팀 현황 범위: 스크럼은 진행 중 스프린트, 칸반은 보드 필터(열린 이슈 + 최근 2주 완료).
+class JiraTeamScope {
+  const JiraTeamScope({required this.kind, required this.name, this.start, this.end});
+  final JiraTeamScopeKind kind;
+  final String name;
+  final DateTime? start;
+  final DateTime? end;
+
+  static JiraTeamScope? parse(Object? json) {
+    if (json is! Map) return null;
+    final kind = switch (json['kind']) {
+      'sprint' => JiraTeamScopeKind.sprint,
+      'board_filter' => JiraTeamScopeKind.boardFilter,
+      _ => null,
+    };
+    if (kind == null) return null;
+    return JiraTeamScope(kind: kind, name: _str(json, 'name') ?? '', start: _time(json['start']), end: _time(json['end']));
+  }
+}
+
+int _int(Object? json, String k) => json is Map && json[k] is int ? json[k] as int : 0;
+
+/// 범위 전체 숫자. 멈춤·기한 지남·담당자 없음은 완료를 뺀 것.
+class JiraTeamCounts {
+  const JiraTeamCounts({
+    this.todo = 0,
+    this.inProgress = 0,
+    this.done = 0,
+    this.stalled = 0,
+    this.overdue = 0,
+    this.unassigned = 0,
+    this.stale = 0,
+  });
+  final int todo;
+  final int inProgress;
+  final int done;
+  final int stalled;
+  final int overdue;
+  final int unassigned;
+  final int stale;
+
+  static JiraTeamCounts parse(Object? json) => JiraTeamCounts(
+    todo: _int(json, 'todo'),
+    inProgress: _int(json, 'in_progress'),
+    done: _int(json, 'done'),
+    stalled: _int(json, 'stalled'),
+    overdue: _int(json, 'overdue'),
+    unassigned: _int(json, 'unassigned'),
+    stale: _int(json, 'stale'),
+  );
+}
+
+/// 팀원 한 줄. [issues]는 그 사람 이슈 줄 최대 30 (팀원 요약에 쓴다, 요청 0번).
+class JiraTeamPerson {
+  const JiraTeamPerson({
+    required this.user,
+    this.todo = 0,
+    this.inProgress = 0,
+    this.done = 0,
+    this.stalled = 0,
+    this.overdue = 0,
+    this.issues = const [],
+  });
+  final JiraUser user;
+  final int todo;
+  final int inProgress;
+  final int done;
+  final int stalled;
+  final int overdue;
+  final List<JiraIssueRow> issues;
+
+  int get total => todo + inProgress + done;
+
+  static JiraTeamPerson? parse(Object? json) {
+    if (json is! Map) return null;
+    final user = JiraUser.parse(json['user']);
+    if (user == null) return null;
+    return JiraTeamPerson(
+      user: user,
+      todo: _int(json, 'todo'),
+      inProgress: _int(json, 'in_progress'),
+      done: _int(json, 'done'),
+      stalled: _int(json, 'stalled'),
+      overdue: _int(json, 'overdue'),
+      issues: _list(json['issues'], JiraIssueRow.parse),
+    );
+  }
+}
+
+/// 먼저 챙길 이유. 서버 순서: 멈춤(플래그·상태) → 기한 지남 → 담당자 없음 → 오래 안 움직임.
+enum JiraAttentionReason {
+  flagged('flagged'),
+  stalledStatus('stalled_status'),
+  overdue('overdue'),
+  unassigned('unassigned'),
+  stale('stale');
+
+  const JiraAttentionReason(this.wire);
+  final String wire;
+
+  static JiraAttentionReason? parse(Object? v) => values.where((r) => r.wire == v).firstOrNull;
+}
+
+/// 먼저 챙길 이슈 한 줄. [days]는 기한이 지난 날 수·안 움직인 날 수.
+class JiraAttention {
+  const JiraAttention({required this.issue, required this.reason, this.days});
+  final JiraIssueRow issue;
+  final JiraAttentionReason reason;
+  final int? days;
+
+  /// 모르는 이유는 버린다.
+  static JiraAttention? parse(Object? json) {
+    if (json is! Map) return null;
+    final issue = JiraIssueRow.parse(json['issue']);
+    final reason = JiraAttentionReason.parse(json['reason']);
+    if (issue == null || reason == null) return null;
+    return JiraAttention(issue: issue, reason: reason, days: json['days'] is int ? json['days'] as int : null);
+  }
+}
+
+/// `POST /api/jira/:site/team`.
+class JiraTeam {
+  const JiraTeam({
+    required this.scope,
+    required this.total,
+    required this.counts,
+    required this.stalledAvailable,
+    this.people = const [],
+    this.attention = const [],
+  });
+  final JiraTeamScope scope;
+  final int total;
+  final JiraTeamCounts counts;
+
+  /// 멈춤 조건(플래그 필드 또는 고른 상태)이 있다. 없으면 멈춘 이슈 칸을 숨긴다.
+  final bool stalledAvailable;
+  final List<JiraTeamPerson> people;
+
+  /// 최대 20.
+  final List<JiraAttention> attention;
+
+  static JiraTeam? parse(Object? json) {
+    if (json is! Map) return null;
+    final scope = JiraTeamScope.parse(json['scope']);
+    if (scope == null) return null;
+    return JiraTeam(
+      scope: scope,
+      total: _int(json, 'total'),
+      counts: JiraTeamCounts.parse(json['counts']),
+      stalledAvailable: json['stalled_available'] == true,
+      people: _list(json['people'], JiraTeamPerson.parse),
+      attention: _list(json['attention'], JiraAttention.parse),
+    );
+  }
 }

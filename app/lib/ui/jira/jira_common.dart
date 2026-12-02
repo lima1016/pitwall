@@ -149,6 +149,8 @@ String jiraErrorText(JiraError e) => switch (e.kind) {
   JiraErrorKind.needsScreen => L.jiraNeedsScreen,
   JiraErrorKind.unknownResult => L.jiraCommentUnknown,
   JiraErrorKind.badRequest => L.jiraErrBadRequest,
+  JiraErrorKind.tooMany => L.jiraErrTooMany,
+  JiraErrorKind.noActiveSprint => L.jiraErrNoActiveSprint,
   JiraErrorKind.other => L.jiraErrOther(e.message ?? ''),
 };
 

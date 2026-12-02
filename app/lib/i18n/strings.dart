@@ -632,6 +632,8 @@ abstract class Strings {
   String get jiraErrUnauthorized;
   String get jiraErrNotFound;
   String get jiraErrBadRequest;
+  String get jiraErrTooMany;
+  String get jiraErrNoActiveSprint;
   String jiraErrOther(String code);
   String get jiraNoSite;
   String get jiraSelectIssue;
