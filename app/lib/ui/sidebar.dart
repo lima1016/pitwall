@@ -181,7 +181,7 @@ class _SidebarState extends State<Sidebar> {
     final focusKey = controller.focusKey;
     final scoped = focusKey == null;
     final layout = controller.split;
-    final openKeys = layout == null ? const <String>{} : {...layout.paneIds.map(layout.keyOf).nonNulls};
+    final openKeys = layout == null ? const <String>{} : {...layout.visibleKeys};
     final inbox = inboxSessions(board.sessions);
     final now = _now();
     _consumeResumeAutoExpand(tree);

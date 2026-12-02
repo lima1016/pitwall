@@ -50,7 +50,7 @@ class DesktopNotifier {
     final layout = controller.split;
     final screen = (
       focusKey: focusKey,
-      paneKeys: focusKey == null || layout == null ? const <String>{} : {...layout.paneIds.map(layout.keyOf).nonNulls},
+      paneKeys: focusKey == null || layout == null ? const <String>{} : {...layout.visibleKeys},
       filter: controller.filter,
       dashboard: controller.view == AppView.dashboard,
     );

@@ -1,6 +1,6 @@
 // 프로젝트 줄 누르기 = 그 프로젝트 터미널 (DESIGN.md 8.1 "사이드바 트리와 프로젝트 = 터미널", 13장).
 
-import 'package:flutter/painting.dart' show Axis;
+import 'package:pitwall_app/state/split_layout.dart' show DropEdge;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/api/runtime.dart';
 import 'package:pitwall_app/api/types.dart';
@@ -86,29 +86,29 @@ void main() {
     c.openSession(c.board.byKey('a')!);
     final layout = c.split!;
     final first = layout.activeId;
-    final second = layout.split(Axis.horizontal)!;
-    c.openInPane(second, c.board.byKey('b')!);
+    c.dropTab(first, c.board.byKey('b')!, DropEdge.right);
+    final second = layout.activeId;
     c.openSession(c.board.byKey('a')!);
     expect(c.split!.activeId, first);
 
     c.openProject('p2');
-    expect(c.split!.paneIds.map(c.split!.keyOf), ['w'], reason: '분할은 프로젝트마다 (2026-12-02): a 칸이 섞이지 않는다');
+    expect(c.split!.visibleKeys, ['w'], reason: '분할은 프로젝트마다 (2026-12-02): a 칸이 섞이지 않는다');
     expect(c.focused?.key, 'w');
 
     c.openProject('p1');
     expect(c.split, same(layout));
-    expect(c.split!.paneIds.map(c.split!.keyOf), ['a', 'b']);
+    expect(c.split!.visibleKeys, ['a', 'b']);
     expect(c.split!.activeId, second, reason: 'b(입력 대기)가 이미 열린 칸을 활성');
   });
 
-  test('분할 중 살아 있는 세션이 없는 프로젝트를 누르면 분할을 버리고 빈 화면', () {
+  test('분할 중 살아 있는 세션이 없는 프로젝트를 누르면 빈 화면', () {
     final c = controller([s('a'), s('b')]);
     c.openSession(c.board.byKey('a')!);
-    c.split!.split(Axis.horizontal);
+    c.dropTab(c.split!.activeId, c.board.byKey('b')!, DropEdge.right);
     c.openProject('p2');
     expect(c.split, isNull);
     expect(c.projectHome, 'p2');
     c.openSession(c.board.byKey('b')!);
-    expect(c.split!.paneIds.length, 1, reason: '다시 열면 한 칸부터');
+    expect(c.split!.paneIds.length, 2, reason: '배치는 프로젝트마다 남는다 (2026-12-03)');
   });
 }

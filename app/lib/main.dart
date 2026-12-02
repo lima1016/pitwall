@@ -40,6 +40,7 @@ void main() {
   final supervisor = ServerSupervisor(settings: settings);
   final controller = BoardController(ensureServer: supervisor.ensure)
     ..jiraViews = settings
+    ..splitStore = settings
     ..start();
   final theme = ThemeController(settings);
   // 사이드바 트리 펼침 상태는 같은 설정 파일에 저장한다 (DESIGN.md 8.1 "사이드바 트리와 프로젝트 = 터미널").

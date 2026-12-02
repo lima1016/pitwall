@@ -58,6 +58,10 @@ typedef RuntimeLoader = RuntimeResult Function();
 Duration defaultBackoff(int attempt) =>
     Duration(milliseconds: math.min(10000, 500 * math.pow(2, math.min(attempt, 10)).toInt()));
 
+/// owned 세션은 첫 hook에서 `session.removed`와 `session.upserted`가 따로 온다 (DESIGN.md 4.5).
+/// 이만큼 기다려도 같은 tag가 다시 오지 않으면 지워진 것으로 본다.
+const ownedSwapGrace = Duration(milliseconds: 1500);
+
 class BoardController extends ChangeNotifier {
   BoardController({RuntimeLoader? loadRuntime, Duration Function(int attempt)? backoff, this.ensureServer})
     : _loadRuntime = loadRuntime ?? readRuntime,
@@ -141,7 +145,6 @@ class BoardController extends ChangeNotifier {
   void setFilter(BoardFilter f) {
     _filter = f;
     _focusKey = null;
-    _dropSplits();
     _projectHome = null;
     _view = AppView.board;
     _notify();
@@ -165,117 +168,225 @@ class BoardController extends ChangeNotifier {
     _filter = ProjectFilter(projectId);
     _focusKey = null;
     _lastFocused = null;
-    _dropSplits();
     _projectHome = projectId;
     _view = AppView.board;
     _notify();
   }
 
-  /// 크게 보기의 칸 배치 (DESIGN.md 8.1 "분할 화면" 구현 세부). 크게 보기 중에만 있다.
-  /// 화면 이동 상태(`view`·`focusKey`)와 같은 곳에 두어 대시보드를 오가도 남는다.
-  SplitLayout? _split;
-  SplitLayout? get split => _focusKey == null ? null : _split;
+  /// 크게 보기의 칸 배치 (DESIGN.md 8.1 "분할 화면", orca 방식). 프로젝트마다 하나(미분류는 null 키).
+  /// 보드로 나가도, 다른 프로젝트로 옮겨도 남고, [splitStore]에 저장해 앱을 다시 켜도 복원한다.
+  /// 화면에 붙은 배치(지금 프로젝트)만 터미널·구독이 있다.
+  final _layouts = <String?, SplitLayout>{};
 
-  /// 다른 프로젝트로 옮기며 남겨 둔 분할 배치 (프로젝트 id → 배치, 미분류는 null 키). 칸이 둘 이상인 것만.
-  /// 화면에 붙지 않으므로 터미널·구독이 없다. 크게 보기를 닫을 때 함께 버린다.
-  final _parkedSplits = <String?, SplitLayout>{};
+  /// 크게 보기 중인 배치의 프로젝트.
+  String? _layoutProject;
 
-  void _dropSplits() {
-    _split = null;
-    _parkedSplits.clear();
-  }
+  /// 크게 보기 중인 프로젝트의 배치. 크게 보기가 아니면 null.
+  SplitLayout? get split => _focusKey == null ? null : _layouts[_layoutProject];
 
-  /// 크게 보기의 지금 세션 key. 활성 칸이 고르기 칸이면 마지막으로 활성이던 세션이다.
-  String? get focusKey => _focusKey;
+  /// 분할 배치 저장소 (`app_settings.json` `split_layouts`). 없으면(테스트) 저장하지 않는다.
+  SplitLayoutsStore? splitStore;
 
-  /// 세션 크게 보기를 연다 (카드, 사이드바, 알림 클릭, 새 세션, 탭).
-  /// 분할 중이면 탭과 같은 규칙: 그 세션이 이미 칸에 있으면 그 칸을 활성, 없으면 활성 칸을 그 세션으로.
-  /// 분할은 프로젝트마다다: 다른 프로젝트 세션이면 지금 배치를 남겨 두고 그 프로젝트 배치(없으면 한 칸)로 바꾼다.
-  void openSession(Session s) {
-    _closedTabs.remove(s.key);
-    var layout = focused == null ? null : _split;
-    if (layout != null && layout.projectId != s.projectId) {
-      if (layout.isSplit) _parkedSplits[layout.projectId] = layout;
-      layout = _unpark(s.projectId);
+  /// 배치가 바뀐 뒤 이만큼 모아서 한 번 저장한다.
+  @visibleForTesting
+  Duration splitSaveDelay = const Duration(milliseconds: 300);
+  Timer? _saveTimer;
+
+  /// 지운 프로젝트의 배치. 다음 저장 때 파일에서도 뺀다.
+  final _forgottenLayouts = <String>{};
+
+  static String _storeKey(String? projectId) => projectId ?? SplitLayoutsStore.unsortedKey;
+
+  /// 그 프로젝트 배치. 없으면 저장된 것을 복원하고(없는 세션은 빼고), 그것도 없으면 한 칸.
+  /// 그 프로젝트 세션 중 칸에 없고 닫지 않은 것은 활성 칸 끝에 붙인다.
+  SplitLayout _layoutFor(String? projectId) {
+    final have = _layouts[projectId];
+    if (have != null) return have;
+    final saved = _forgottenLayouts.contains(_storeKey(projectId))
+        ? null
+        : splitStore?.loadSplitLayouts()[_storeKey(projectId)];
+    final layout = SplitLayout.fromJson(saved, projectId: projectId) ?? SplitLayout(projectId: projectId);
+    layout.prune((k) => board.byKey(k) != null && !_closedTabs.contains(k));
+    for (final s in board.sessions) {
+      if (s.projectId == projectId && !_closedTabs.contains(s.key)) layout.add(s.key);
     }
-    if (layout == null) {
-      _split = SplitLayout(s.key, projectId: s.projectId);
-    } else {
-      _split = layout..show(s.key);
+    for (final k in layout.allKeys) {
+      _tabSeen[k] = board.byKey(k)!;
     }
-    _focus(s);
-  }
-
-  /// 남겨 둔 배치를 꺼낸다. 그 사이 목록에서 사라진 세션의 칸은 닫는다(마지막 한 칸은 [SplitLayout.close]가 남긴다).
-  SplitLayout? _unpark(String? projectId) {
-    final layout = _parkedSplits.remove(projectId);
-    if (layout == null) return null;
-    for (final id in layout.paneIds) {
-      final key = layout.keyOf(id);
-      if (key != null && board.byKey(key) == null) layout.close(id);
-    }
+    _layouts[projectId] = layout..addListener(_scheduleSave);
     return layout;
   }
 
-  /// 분할 칸에 세션을 넣고 그 칸을 활성으로 (고르기 칸에서 고름, 그 칸에서 만든 새 세션).
-  /// 그 칸이 이미 닫혔거나 지금 배치가 다른 프로젝트면 [openSession]과 같다. 칸 id는 배치마다 1부터라
-  /// 세션을 만드는 사이 다른 프로젝트로 옮겼으면 그 배치의 같은 번호 칸에 넣으면 안 된다 (분할은 프로젝트마다).
+  void _scheduleSave() {
+    if (splitStore == null) return;
+    _saveTimer?.cancel();
+    _saveTimer = Timer(splitSaveDelay, _saveLayouts);
+  }
+
+  void _saveLayouts() {
+    final store = splitStore;
+    if (store == null) return;
+    final all = store.loadSplitLayouts()..removeWhere((k, _) => _forgottenLayouts.contains(k));
+    for (final MapEntry(:key, :value) in _layouts.entries) {
+      if (value.activeKey == null) {
+        all.remove(_storeKey(key));
+      } else {
+        all[_storeKey(key)] = value.toJson();
+      }
+    }
+    unawaited(store.saveSplitLayouts(all));
+  }
+
+  /// 프로젝트를 지우면 그 배치도 잊는다.
+  /// 그 프로젝트를 크게 보는 중이면 지금 세션으로 새 배치를 연다(크게 보기 중에는 배치가 늘 있다).
+  /// 세션이 미분류로 바뀌면 [_syncLayouts]가 미분류 배치로 옮긴다.
+  void _forgetLayout(String projectId) {
+    _layouts.remove(projectId)?.removeListener(_scheduleSave);
+    _forgottenLayouts.add(projectId);
+    final current = focused;
+    if (current != null && _layoutProject == projectId) openSession(current);
+    _scheduleSave();
+  }
+
+  /// owned 세션은 첫 hook에서 `session.removed`와 `session.upserted`가 따로 온다 (DESIGN.md 4.5).
+  /// 이만큼 기다려도 같은 tag가 다시 오지 않으면 탭을 뺀다.
+  @visibleForTesting
+  Duration ownedSwapGraceOverride = ownedSwapGrace;
+  final _swapTimers = <String, Timer>{};
+
+  /// 닫은 owned 탭의 id 교체 틈 타이머 (닫은 탭 기억을 교체 틈 뒤에 버린다).
+  final _closedSwapTimers = <String, Timer>{};
+
+  /// 칸 탭 세션의 마지막 모습. owned 세션의 id 교체 틈에 대신 보여 준다.
+  final _tabSeen = <String, Session>{};
+
+  @visibleForTesting
+  int get debugTabSeenCount => _tabSeen.length;
+
+  /// 칸 탭에 보여 줄 세션. owned는 id 교체 틈에 마지막 모습을 쓴다.
+  Session? tabSession(String key) {
+    final s = board.byKey(key);
+    if (s != null) return s;
+    return _swapTimers.containsKey(key) ? _tabSeen[key] : null;
+  }
+
+  /// 세션 목록이 바뀐 뒤 배치를 맞춘다: 새 세션은 활성 칸에 붙이고, 사라진 세션 탭은 뺀다(owned는 교체 틈을 기다린다).
+  /// 다른 프로젝트로 옮겨 간 세션(등록 해제로 미분류가 됨 등)의 탭도 뺀다. 지금 세션이 옮겨 갔으면 크게 보기가 따라간다.
+  /// 빼는 탭은 배치마다 모아 한 번에 빼고 지금 세션은 그 뒤에 한 번만 맞춘다(여럿이 사라져도 남은 탭으로).
+  void _syncLayouts() {
+    Session? movedFocus;
+    for (final layout in [..._layouts.values]) {
+      for (final s in board.sessions) {
+        if (s.projectId == layout.projectId && !_closedTabs.contains(s.key)) layout.add(s.key);
+      }
+      final gone = <String>[];
+      for (final key in [...layout.allKeys]) {
+        final s = board.byKey(key);
+        if (s != null && s.projectId != layout.projectId) {
+          gone.add(key);
+          if (key == _focusKey && identical(layout, split)) movedFocus = s;
+          continue;
+        }
+        if (s != null) {
+          _tabSeen[key] = s;
+          _swapTimers.remove(key)?.cancel();
+          continue;
+        }
+        final seen = _tabSeen[key];
+        if (seen != null && seen.isOwned && !_dismissing.contains(key)) {
+          _swapTimers[key] ??= Timer(ownedSwapGraceOverride, () {
+            _swapTimers.remove(key);
+            if (board.byKey(key) == null) _dropTabs(layout, [key]);
+          });
+        } else {
+          gone.add(key);
+        }
+      }
+      if (gone.isNotEmpty && movedFocus == null) _dropTabs(layout, gone);
+      if (movedFocus != null && identical(layout, split)) {
+        for (final k in gone) {
+          layout.remove(k);
+        }
+      } else if (gone.isNotEmpty && movedFocus != null) {
+        _dropTabs(layout, gone);
+      }
+    }
+    _tabSeen.removeWhere((k, _) => !_layouts.values.any((l) => l.paneOf(k) != null));
+    if (movedFocus != null) openSession(movedFocus);
+  }
+
+  /// 탭들을 빼고, 크게 보기 중인 배치면 지금 세션을 활성 탭으로 한 번 맞춘다.
+  void _dropTabs(SplitLayout layout, List<String> keys) {
+    for (final key in keys) {
+      _tabSeen.remove(key);
+      layout.remove(key);
+    }
+    if (identical(layout, split)) _followLayout(layout);
+  }
+
+  /// 지금 세션을 배치의 활성 탭으로 맞춘다. 활성 탭이 없으면 보드로.
+  void _followLayout(SplitLayout layout) {
+    final key = layout.activeKey;
+    final s = key == null ? null : tabSession(key);
+    if (s == null) return closeSession();
+    if (s.key == _focusKey) return _notify();
+    _focus(s);
+  }
+
+  /// 크게 보기의 지금 세션 key (= 활성 칸의 활성 탭).
+  String? get focusKey => _focusKey;
+
+  /// 세션 크게 보기를 연다 (카드, 사이드바, 알림 클릭, 새 세션).
+  /// 그 프로젝트 배치(없으면 복원, 그것도 없으면 한 칸)를 열고, 그 탭이 있는 칸·탭을 활성으로(없으면 활성 칸에 붙인다).
+  void openSession(Session s) {
+    _closedTabs.remove(s.key);
+    _layoutProject = s.projectId;
+    _tabSeen[s.key] = s;
+    _layoutFor(s.projectId).show(s.key);
+    _focus(s);
+  }
+
+  /// 세션을 [paneId] 칸에 넣고 활성으로 (그 칸 [+]로 만든 새 세션).
+  /// 그 칸이 이미 닫혔거나 지금 배치가 다른 프로젝트면 [openSession]과 같다.
   void openInPane(int paneId, Session s) {
     final layout = split;
     if (layout == null || layout.projectId != s.projectId || !layout.paneIds.contains(paneId)) {
       return openSession(s);
     }
     _closedTabs.remove(s.key);
-    layout
-      ..assign(paneId, s.key)
-      ..activate(paneId);
+    _tabSeen[s.key] = s;
+    layout.moveTo(s.key, paneId);
     _focus(s);
   }
 
-  /// 크게 보기 탭을 끌어 [paneId] 칸의 [edge]에 놓았다 (DESIGN.md 8.1 "탭 끌어다 나누기").
-  /// 나누기·옮기기·바꾸기는 [SplitLayout.dropAt]이 하고, 바뀌었으면 그 세션이 지금 세션이 된다.
+  /// 칸을 활성으로 (칸을 누름). 지금 세션은 그 칸의 활성 탭.
+  void activatePane(int paneId) {
+    final layout = split;
+    if (layout == null || layout.activeId == paneId) return;
+    layout.activate(paneId);
+    _followLayout(layout);
+  }
+
+  /// 탭을 끌어 [paneId] 칸의 [edge]에 놓았다(오른쪽 클릭 "분할로 옮기기"도 같다). 가장자리면 나누고, 가운데면 옮긴다.
   void dropTab(int paneId, Session s, DropEdge edge) {
     final layout = split;
-    if (layout == null || layout.dropAt(paneId, s.key, edge) == null) return;
+    if (layout == null || layout.splitWith(s.key, paneId, edge) == null) return;
     _closedTabs.remove(s.key);
     _focus(s);
   }
 
-  /// 분할 칸을 닫는다(세션은 그대로). 활성 칸 세션이 빠지면 활성 칸, 아니면 다른 칸의 세션이 지금 세션이 되고,
-  /// 세션이 있는 칸이 없으면 보드로 돌아간다. 한 칸뿐이면 크게 보기를 닫는다.
-  /// [sessionOf]는 화면이 owned 세션의 id 교체 틈에 마지막 모습을 이어 줄 때 넘긴다.
-  void closePane(int paneId, {Session? Function(String key)? sessionOf}) {
+  /// 탭을 [paneId] 칸 탭 줄의 [index] 자리로 (다른 칸이면 옮기기, 같은 칸이면 순서 바꾸기).
+  void moveTab(Session s, int paneId, {int? index}) {
     final layout = split;
     if (layout == null || !layout.paneIds.contains(paneId)) return;
-    if (!layout.isSplit) return closeSession();
-    layout.close(paneId);
-    final find = sessionOf ?? board.byKey;
-    final current = _focusKey;
-    if (current != null && layout.paneOf(current) != null && find(current) != null) {
-      // 지금 세션 칸은 남았다. 활성 칸이 고르기여도 지금 세션은 그대로다.
-      return _notify();
-    }
-    for (final id in [layout.activeId, ...layout.paneIds]) {
-      final key = layout.keyOf(id);
-      final s = key == null ? null : find(key);
-      if (s != null) {
-        layout.activate(id);
-        return _focus(s);
-      }
-    }
-    closeSession();
+    layout.moveTo(s.key, paneId, index: index);
+    _focus(s);
   }
 
-  // ---- 크게 보기 탭 닫기 (DESIGN.md 8.1 "M6.0 UI 개편" 크게 보기 "탭 닫기") ----
+  // ---- 크게 보기 탭 닫기 (DESIGN.md 8.1 "분할 화면" 탭 ×) ----
 
   /// 탭 줄에서 닫은 observed 세션 key. 다시 열면([openSession]) 돌아온다. 저장하지 않는다.
   final _closedTabs = <String>{};
-
-  /// 크게 보기 탭 줄: 지금 세션과 같은 프로젝트 세션 중 닫지 않은 것(지금 세션은 늘 포함).
-  List<Session> focusTabs(Session current) => [
-    for (final s in sameProject(board.sessions, current))
-      if (s.key == current.key || !_closedTabs.contains(s.key)) s,
-  ];
 
   @visibleForTesting
   int get closedTabCount => _closedTabs.length;
@@ -284,28 +395,14 @@ class BoardController extends ChangeNotifier {
   void hideTab(String key) {
     _closedTabs.add(key);
     leaveTab(key);
-    _notify();
   }
 
-  /// 탭을 닫은 뒤 화면을 옮긴다. 분할 중이면 그 세션 칸만 닫는다. 아니면 닫은 탭이 지금 탭일 때
-  /// 오른쪽 옆(없으면 왼쪽 옆) 탭으로, 남은 탭이 없으면 보드로. 세션에는 아무 요청도 보내지 않는다.
+  /// 탭을 칸에서 뺀다. 칸이 비면 닫히고, 지금 세션은 활성 칸의 활성 탭(칸 안 최근 사용 순서)으로.
+  /// 남은 탭이 없으면 보드로. 세션에는 아무 요청도 보내지 않는다.
   void leaveTab(String key) {
     final layout = split;
-    final cur = focused;
-    if (layout == null || cur == null) return;
-    if (layout.isSplit) {
-      final pane = layout.paneOf(key);
-      if (pane != null) closePane(pane);
-      return;
-    }
-    if (cur.key != key) return;
-    final tabs = sameProject(board.sessions, cur);
-    final i = tabs.indexWhere((s) => s.key == key);
-    bool keep(Session s) => s.key != key && !_closedTabs.contains(s.key);
-    final right = i < 0 ? const <Session>[] : tabs.sublist(i + 1).where(keep);
-    final left = i < 0 ? const <Session>[] : tabs.sublist(0, i).reversed.where(keep);
-    final next = right.isNotEmpty ? right.first : (left.isNotEmpty ? left.first : null);
-    next == null ? closeSession() : openSession(next);
+    if (layout == null || layout.paneOf(key) == null) return;
+    _dropTabs(layout, [key]);
   }
 
   // ---- 권한에 답한 뒤 갈 곳 (DESIGN.md 8.1 "답한 뒤 칩", 2026-12-01). 앱 메모리에만 둔다. ----
@@ -466,13 +563,12 @@ class BoardController extends ChangeNotifier {
     return api.removeWorktree(projectId, path);
   }
 
-  /// 크게 보기를 닫고 보드로 ([← 전체 보기]). 분할 배치도 버린다.
+  /// 크게 보기를 닫고 보드로 ([← 전체 보기]). 분할 배치는 남는다(프로젝트마다).
   void closeSession() {
     _focusKey = null;
     _previousKey = null;
     _answeredKey = null;
     _lastFocused = null;
-    _dropSplits();
     _projectHome = null;
     _notify();
   }
@@ -617,6 +713,7 @@ class BoardController extends ChangeNotifier {
     // 끊긴 사이 지워진 세션의 기억은 버린다 (오래 켜 두어도 쌓이지 않게).
     pty.retainSessions({for (final s in board.sessions) s.id});
     _closedTabs.removeWhere((key) => board.byKey(key) == null);
+    _syncLayouts();
     synced = true;
     _everOpen = true;
     _attempt = 0;
@@ -710,8 +807,10 @@ class BoardController extends ChangeNotifier {
   /// 지금 크게 보기(분할이면 어느 칸이든)로 보고 있는 세션.
   bool _visibleNow(String key) {
     if (_focusKey == null || _view != AppView.board) return false;
-    final layout = _split;
-    return key == _focusKey || (layout != null && layout.paneOf(key) != null);
+    final layout = split;
+    if (key == _focusKey) return true;
+    final pane = layout?.paneOf(key);
+    return pane != null && layout!.activeTabOf(pane) == key;
   }
 
   void _trackDone(Status? before, Session after) {
@@ -742,12 +841,33 @@ class BoardController extends ChangeNotifier {
       SessionRemoved(:final sessionId) => board.byId(sessionId)?.isFinishedOwned ?? false,
       _ => false,
     };
-    // 지워진 observed 세션의 닫은 탭 기억도 버린다 (owned는 탭을 닫지 않으므로 id 교체와 상관없다).
-    if (e case SessionRemoved(:final sessionId)) _closedTabs.remove(board.byId(sessionId)?.key);
+    // 지워진 세션의 닫은 탭 기억도 버린다. owned는 id 교체(removed → upserted)일 수 있으므로 교체 틈이
+    // 지나도 돌아오지 않았을 때만 버린다(닫은 owned 탭이 새 id로 다시 붙지 않게).
+    if (e case SessionRemoved(:final sessionId)) {
+      if (board.byId(sessionId) case final gone? when _closedTabs.contains(gone.key)) {
+        final key = gone.key;
+        if (gone.isOwned && !_dismissing.contains(key)) {
+          _closedSwapTimers[key]?.cancel();
+          _closedSwapTimers[key] = Timer(ownedSwapGraceOverride, () {
+            _closedSwapTimers.remove(key);
+            if (board.byKey(key) == null) _closedTabs.remove(key);
+          });
+        } else {
+          _closedTabs.remove(key);
+        }
+      }
+    }
+    // 칸 탭 세션의 마지막 모습: owned id 교체 틈에 탭을 남기고 대신 보여 준다.
+    if (e case SessionRemoved(:final sessionId)) {
+      if (board.byId(sessionId) case final gone? when _layouts.values.any((l) => l.paneOf(gone.key) != null)) {
+        _tabSeen[gone.key] = gone;
+      }
+    }
     final changed = board.apply(e);
     if (ownedEnded) _scheduleResumableReload();
     if (e is SessionUpserted) _trackDone(prevStatus, e.session);
     _maybeRefreshProjects();
+    if (changed && !activityOnly) _syncLayouts();
     if (changed) {
       _checkAutoDismiss();
       if (activityOnly) {
@@ -821,18 +941,26 @@ class BoardController extends ChangeNotifier {
     }
   }
 
-  /// owned 세션 중지. 끝난 상태가 되면 카드도 지운다. 확인창은 화면이 띄운다.
-  Future<void> stopSession(Session s) async {
+  /// owned 세션 중지. 끝난 상태가 되면 카드도 지운다. 중지 요청이 받아들여졌으면 true.
+  /// 연결이 없거나 실패하면 [actionError]에 알리고 false. 이미 중지 중이면 false.
+  Future<bool> stopSession(Session s) async {
     final key = s.key;
     final api = _api;
-    if (api == null || _stopping.contains(key)) return;
+    if (_stopping.contains(key)) return false;
+    if (api == null) {
+      actionError = L.stopFailed(L.notConnected);
+      _notify();
+      return false;
+    }
     _stopping.add(key);
     _autoDismiss.add(key);
     actionError = null;
     _notify();
+    var ok = true;
     try {
       await api.stopSession(key);
     } on Object catch (e) {
+      ok = false;
       _autoDismiss.remove(key);
       actionError = L.stopFailed(_failure(e));
     } finally {
@@ -840,6 +968,7 @@ class BoardController extends ChangeNotifier {
       _notify();
     }
     _checkAutoDismiss();
+    return ok;
   }
 
   /// 끝난 세션을 보드에서 지운다. 카드는 서버의 `session.removed`로 사라진다.
@@ -852,10 +981,9 @@ class BoardController extends ChangeNotifier {
     _notify();
     try {
       await api.dismissSession(key);
-      // 분할 중이면 그 칸만 닫고 남은 칸으로 이어 간다. 한 칸이면 보드로.
-      final pane = split?.paneOf(key);
-      if (pane != null) {
-        closePane(pane);
+      // 그 탭만 빼고 남은 탭으로 이어 간다. 남은 탭이 없으면 보드로.
+      if (split?.paneOf(key) != null) {
+        leaveTab(key);
       } else if (_focusKey == key) {
         closeSession();
       }
@@ -1013,6 +1141,7 @@ class BoardController extends ChangeNotifier {
       await api.removeProject(p.id);
       if (_filter case ProjectFilter(:final projectId) when projectId == p.id) _filter = const AllFilter();
       if (_projectHome == p.id) _projectHome = null;
+      _forgetLayout(p.id);
       await _reloadProjects(api);
       unawaited(_loadResumable());
     } on Object catch (e) {
@@ -1175,17 +1304,21 @@ class BoardController extends ChangeNotifier {
   /// 실패는 [sidebarError].
   Future<void> quickStart(ProjectSummary p) => _quickStart(p, () => quickRequest(p.id));
 
+  /// 분할 칸 [+]: [quickStart]와 같고, 만든 세션은 그 칸에 들어간다.
+  Future<void> quickStartInPane(ProjectSummary p, int paneId) =>
+      _quickStart(p, () => quickRequest(p.id), intoPane: paneId);
+
   /// [⋯] "메인 폴더에서 시작": 메인 폴더, 첫 지시 없음 (예전 [▶]).
   Future<void> quickStartMain(ProjectSummary p) =>
       _quickStart(p, () => CreateSessionRequest(projectId: p.id, location: LaunchLocation.mainFolder));
 
-  Future<void> _quickStart(ProjectSummary p, CreateSessionRequest Function() request) async {
+  Future<void> _quickStart(ProjectSummary p, CreateSessionRequest Function() request, {int? intoPane}) async {
     if (_quickStarting.contains(p.id)) return;
     _quickStarting.add(p.id);
     sidebarError = null;
     _notify();
     try {
-      await createSession(request());
+      await createSession(request(), intoPane: intoPane);
     } on Object catch (e) {
       sidebarError = L.quickStartFailed(p.name, _failure(e));
     } finally {
@@ -1227,6 +1360,8 @@ class BoardController extends ChangeNotifier {
     if (status == ConnectionStatus.open && _status != ConnectionStatus.open) _connectionEpoch++;
     if (status != null) _status = status;
     if (reason != null) _downReason = reason;
+    // 테스트가 board를 직접 바꿨으면 배치도 맞춘다 (실제로는 [_applyLive]가 한다).
+    _syncLayouts();
     _notify();
   }
 
@@ -1234,6 +1369,11 @@ class BoardController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _resumableReload?.cancel();
+    if (_saveTimer?.isActive ?? false) _saveLayouts();
+    _saveTimer?.cancel();
+    for (final t in [..._swapTimers.values, ..._closedSwapTimers.values]) {
+      t.cancel();
+    }
     _generation++;
     _timer?.cancel();
     _teardown();

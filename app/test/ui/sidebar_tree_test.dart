@@ -17,7 +17,7 @@ import 'package:pitwall_app/ui/dialog_kit.dart' show PwPressable;
 import 'package:pitwall_app/ui/focus_screen.dart' show SplitPaneView;
 import 'package:pitwall_app/ui/sidebar.dart' show Sidebar;
 
-import 'focus_split_test.dart' show splitRight;
+import 'focus_split_test.dart' show moveToSplit;
 
 class FakeController extends BoardController {
   FakeController() : super(loadRuntime: () => const RuntimeMissing());
@@ -202,12 +202,12 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(sessionRow('aaaa1111'));
       await tester.pumpAndSettle();
-      await splitRight(tester);
+      await moveToSplit(tester, 'bbbb2222', ko.splitRight);
       await tester.pumpAndSettle();
       await tester.tap(sessionRow('cccc3333'));
       await tester.pumpAndSettle();
       final panes = tester.widgetList<SplitPaneView>(find.byType(SplitPaneView)).map((p) => p.sessionKey);
-      expect(panes, ['aaaa1111', 'cccc3333'], reason: '새(활성) 칸에 들어간다');
+      expect(panes, ['cccc3333', 'bbbb2222'], reason: '그 세션 탭이 있는 칸·탭을 활성으로');
       expect(c.focused?.key, 'cccc3333');
     });
 

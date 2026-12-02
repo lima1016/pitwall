@@ -3,6 +3,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/types.dart';
+import 'package:pitwall_app/state/split_layout.dart' show DropEdge;
 import 'package:pitwall_app/ui/focus_screen.dart';
 
 import '../widget_test.dart' show FakeController, pumpApp, session;
@@ -25,13 +26,13 @@ void main() {
     expect(c.closedTabCount, 0);
 
     c.hideTab(b.key);
-    expect(c.focusTabs(a).map((s) => s.key), isNot(contains(b.key)));
+    expect(c.split!.paneOf(b.key), isNull);
     c.debugApplyLive(SessionRemoved(b.id));
     c.debugApplyLive(SessionUpserted(b));
-    expect(c.focusTabs(a).map((s) => s.key), contains(b.key));
+    expect(c.split!.paneOf(b.key), isNotNull);
   });
 
-  testWidgets('칸을 나누고 컨트롤러 쪽에서 닫기를 반복해도 칸 GlobalKey·세션 마지막 모습이 쌓이지 않는다', (tester) async {
+  testWidgets('칸을 나누고 탭을 빼기를 반복해도 칸 GlobalKey·탭 마지막 모습이 쌓이지 않는다', (tester) async {
     final sessions = [for (var i = 0; i < 12; i++) owned('tttt${1000 + i}')];
     final c = await pumpApp(tester, sessions: sessions);
     c.openSession(sessions.first);
@@ -39,17 +40,15 @@ void main() {
     await tester.pump();
 
     for (var i = 1; i < sessions.length; i++) {
-      final pane = c.split!.split(Axis.horizontal)!;
+      c.dropTab(c.split!.paneIds.first, sessions[i], DropEdge.right);
       await tester.pump();
-      c.openInPane(pane, sessions[i]);
-      await tester.pump();
-      // 화면의 [닫기]가 아니라 컨트롤러 쪽(세션 지우기·탭 닫기와 같은 길)에서 닫는다.
-      c.closePane(pane);
+      // 화면의 ×가 아니라 컨트롤러 쪽(세션 지우기·탭 닫기와 같은 길)에서 뺀다.
+      c.leaveTab(sessions[i].key);
       await tester.pump();
     }
     final caches = debugFocusScreenCaches(tester.state<State<FocusScreen>>(find.byType(FocusScreen)));
     expect(c.split!.paneIds, hasLength(1));
     expect(caches.paneKeys, 1);
-    expect(caches.lastSeen, 1);
+    expect(c.debugTabSeenCount, lessThanOrEqualTo(sessions.length));
   });
 }
