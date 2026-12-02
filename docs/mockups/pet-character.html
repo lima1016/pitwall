@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>기본 펫 캐릭터 시안 (2026-12-02)</title>
+<!-- DESIGN.md 8.1 "펫 (앱)" 기본 펫을 pitwall만의 캐릭터로 바꾸는 시안 3개. 직접 그린 SVG, 저장소 MIT.
+     움직임은 앱이 읽는 CSS 부분 집합(transform의 rotate/scale/translate, opacity)만 쓴다(pet_css.dart). -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=Noto+Sans+KR:wght@400;500;600&amp;display=swap">
+<style>
+:root{--bg:#282A36;--panel:#21222C;--line:rgba(255,255,255,.10);--fg:#F8F8F2;--muted:#A3ABD0;--accent:#BD93F9}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:Inter,'Noto Sans KR',sans-serif;padding:24px 16px 48px}
+h1{font-size:18px;font-weight:600;margin:0 0 4px}
+p.lead{color:var(--muted);font-size:13px;margin:0 0 24px;line-height:1.6}
+.concept{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin:0 0 20px}
+.concept h2{font-size:15px;font-weight:600;margin:0 0 2px}
+.concept .why{color:var(--muted);font-size:12.5px;margin:0 0 14px;line-height:1.55}
+.row{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:12px}
+.cell{border:1px solid var(--line);border-radius:10px;padding:10px 6px 8px;text-align:center}
+.cell.light{background:#F7F7FA;color:#1A1B1E}
+.cell svg{width:96px;height:96px;display:block;margin:0 auto 6px}
+.cell span{font-size:11.5px;color:var(--muted)}
+.cell.light span{color:#5B5F73}
+.tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:999px;background:rgba(189,147,249,.15);color:var(--accent);margin-left:6px;vertical-align:1px}
+/* 움직임: 앱 부분 집합만 */
+@keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
+@keyframes blink{0%,92%,100%{opacity:1}95%{opacity:0}}
+@keyframes look{0%,100%{transform:translateX(0)}30%{transform:translateX(-3px)}70%{transform:translateX(3px)}}
+@keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+@keyframes hop{0%,100%{transform:translateY(0)}40%{transform:translateY(-8px)}}
+@keyframes pulse{0%,100%{opacity:.35}50%{opacity:1}}
+@keyframes wave{0%,100%{transform:rotate(-8deg)}50%{transform:rotate(10deg)}}
+@keyframes zoom{0%{transform:translateX(4px);opacity:0}50%{opacity:1}100%{transform:translateX(-6px);opacity:0}}
+.bob{animation:bob 2.4s ease-in-out infinite}
+.blink{animation:blink 3.2s linear infinite}
+.look{animation:look 1.6s ease-in-out infinite}
+.spin{animation:spin 1s linear infinite;transform-origin:32px 36px}
+.hop{animation:hop .9s ease-in-out infinite}
+.pulse{animation:pulse .9s ease-in-out infinite}
+.wave{animation:wave .7s ease-in-out infinite;transform-origin:46px 40px}
+.zoom{animation:zoom .6s linear infinite}
+.zoom2{animation:zoom .6s linear infinite;animation-delay:-.3s}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+</head>
+<body>
+<h1>기본 펫 캐릭터 시안</h1>
+<p class="lead">pitwall(피트 월 = 레이스를 지휘하는 자리)에서 따온 캐릭터 3안. 상태마다 쉼·작업 중·나를 기다림·끝남 4장이고, 마지막 칸은 라이트 테마.<br>
+움직임은 앱이 지금 읽을 수 있는 CSS(회전·크기·이동·투명도)만 써서 그대로 옮길 수 있다.</p>
+
+<!-- ───────────── A. 헬멧 피트 ───────────── -->
+<section class="concept">
+  <h2>A. 헬멧 "피트" <span class="tag">추천</span></h2>
+  <p class="why">레이싱 헬멧을 쓴 동그란 드라이버. 바이저 안 두 눈만 보인다. 지금 로봇 "피트"의 동그란 몸·보라색을 이어받아 바꿔도 낯설지 않다.</p>
+  <div class="row">
+    <div class="cell">
+      <svg viewBox="0 0 64 64" aria-label="A 쉼"><g class="bob">
+        <ellipse cx="32" cy="59" rx="15" ry="2.6" fill="#000" fill-opacity=".22"/>
+        <path d="M12 34a20 20 0 0 1 40 0v8a12 12 0 0 1-12 12H24a12 12 0 0 1-12-12z" fill="#BD93F9" stroke="#3B3F8F" stroke-width="2.4"/>
+        <path d="M14 26h36" stroke="#FF79C6" stroke-width="4" stroke-linecap="round"/>
+        <rect x="17" y="30" width="30" height="13" rx="6.5" fill="#1E1F29" stroke="#3B3F8F" stroke-width="2"/>
+        <g class="blink"><rect x="24" y="34.5" width="5" height="4" rx="2" fill="#8BE9FD"/><rect x="35" y="34.5" width="5" height="4" rx="2" fill="#8BE9FD"/></g>
+        <rect x="19" y="53" width="8" height="5" rx="2.5" fill="#6272A4"/><rect x="37" y="53" width="8" height="5" rx="2.5" fill="#6272A4"/>
+      </g></svg><span>쉼 · 천천히 숨쉬고 깜박</span>
+    </div>
+    <div class="cell">
+      <svg viewBox="0 0 64 64" aria-label="A 작업 중">
+        <ellipse cx="32" cy="59" rx="15" ry="2.6" fill="#000" fill-opacity=".22"/>
+        <g class="zoom"><path d="M4 30h7" stroke="#8BE9FD" stroke-width="2" stroke-linecap="round"/></g>
+        <g class="zoom2"><path d="M3 40h6" stroke="#8BE9FD" stroke-width="2" stroke-linecap="round"/></g>
+        <path d="M12 34a20 20 0 0 1 40 0v8a12 12 0 0 1-12 12H24a12 12 0 0 1-12-12z" fill="#BD93F9" stroke="#3B3F8F" stroke-width="2.4"/>
+        <path d="M14 26h36" stroke="#FF79C6" stroke-width="4" stroke-linecap="round"/>
+        <rect x="17" y="30" width="30" height="13" rx="6.5" fill="#1E1F29" stroke="#3B3F8F" stroke-width="2"/>
+        <g class="look"><rect x="24" y="34.5" width="5" height="4" rx="2" fill="#50FA7B"/><rect x="35" y="34.5" width="5" height="4" rx="2" fill="#50FA7B"/></g>
+        <rect x="19" y="53" width="8" height="5" rx="2.5" fill="#6272A4"/><rect x="37" y="53" width="8" height="5" rx="2.5" fill="#6272A4"/>
+      </svg><span>작업 중 · 눈이 좌우로, 속도선</span>
+    </div>
+    <div class="cell">
+      <svg viewBox="0 0 64 64" aria-label="A 나를 기다림"><g class="hop">
+        <ellipse cx="32" cy="59" rx="15" ry="2.6" fill="#000" fill-opacity=".22"/>
+        <path d="M12 34a20 20 0 0 1 40 0v8a12 12 0 0 1-12 12H24a12 12 0 0 1-12-12z" fill="#BD93F9" stroke="#3B3F8F" stroke-width="2.4"/>
+        <path d="M14 26h36" stroke="#FF79C6" stroke-width="4" stroke-linecap="round"/>
+        <rect x="17" y="30" width="30" height="13" rx="6.5" fill="#1E1F29" stroke="#3B3F8F" stroke-width="2"/>
+        <rect x="24" y="33.5" width="5" height="6" rx="2.5" fill="#FFB86C"/><rect x="35" y="33.5" width="5" height="6" rx="2.5" fill="#FFB86C"/>
+        <rect x="19" y="53" width="8" height="5" rx="2.5" fill="#6272A4"/><rect x="37" y="53" width="8" height="5" rx="2.5" fill="#6272A4"/>
+        <g class="pulse"><circle cx="52" cy="12" r="7" fill="#FFB86C"/><path d="M52 8v5" stroke="#21222C" stroke-width="2.2" stroke-linecap="round"/><circle cx="52" cy="15.6" r="1.2" fill="#21222C"/></g>
+      </g></svg><span>나를 기다림 · 통통 + 느낌표</span>
+    </div>
+    <div class="cell">
+      <svg viewBox="0 0 64 64" aria-label="A 끝남">
+        <ellipse cx="32" cy="59" rx="15" ry="2.6" fill="#000" fill-opacity=".22"/>
+        <g class="wave"><path d="M46 40V12" stroke="#A3ABD0" stroke-width="2" stroke-linecap="round"/>
+          <path d="M46 12h12v9H46z" fill="#F8F8F2"/><path d="M46 12h3v3h-3zM52 12h3v3h-3zM49 15h3v3h-3zM55 15h3v3h-3zM46 18h3v3h-3zM52 18h3v3h-3z" fill="#1E1F29"/></g>
+        <path d="M8 34a20 20 0 0 1 40 0v8a12 12 0 0 1-12 12H20a12 12 0 0 1-12-12z" fill="#BD93F9" stroke="#3B3F8F" stroke-width="2.4"/>
+        <path d="M10 26h36" stroke="#FF79C6" stroke-width="4" stroke-linecap="round"/>
+        <rect x="13" y="30" width="30" height="13" rx="6.5" fill="#1E1F29" stroke="#3B3F8F" stroke-width="2"/>
+        <path d="M20 38q2.5-3 5 0M31 38q2.5-3 5 0" fill="none" stroke="#50FA7B" stroke-width="2" stroke-linecap="round"/>
+        <rect x="15" y="53" width="8" height="5" rx="2.5" fill="#6272A4"/><rect x="33" y="53" width="8" height="5" rx="2.5" fill="#6272A4"/>
+      </svg><span>끝남 · 체커 깃발</span>
+    </div>
+    <div class="cell light">
+      <svg viewBox="0 0 64 64" aria-label="A 라이트"><g class="bob">
+        <ellipse cx="32" cy="59" rx="15" ry="2.6" fill="#000" fill-opacity=".12"/>
+        <path d="M12 34a20 20 0 0 1 40 0v8a12 12 0 0 1-12 12H24a12 12 0 0 1-12-12z" fill="#7F8AFF" stroke="#3B3F8F" stroke-width="2.4"/>
+        <path d="M14 26h36" stroke="#E0569B" stroke-width="4" stroke-linecap="round"/>
+        <rect x="17" y="30" width="30" height="13" rx="6.5" fill="#1E1F29" stroke="#3B3F8F" stroke-width="2"/>
+        <g class="blink"><rect x="24" y="34.5" width="5" height="4" rx="2" fill="#8BE9FD"/><rect x="35" y="34.5" width="5" height="4" rx="2" fill="#8BE9FD"/></g>
+        <rect x="19" y="53" width="8" height="5" rx="2.5" fill="#5E6AD2"/><rect x="37" y="53" width="8" height="5" rx="2.5" fill="#5E6AD2"/>
+      </g></svg><span>라이트 테마</span>
+    </div>
+  </div>
+</section>
+
+<!-- ───────────── B. 타이어 타이 ───────────── -->
+<section class="concept">
+  <h2>B. 타이어 "타이"</h2>
+  <p class="why">피트 스톱의 상징인 타이어. 가운데 휠에 얼굴이 있고, 작업 중에는 트레드가 돈다. 상태를 타이어 띠 색(초록·주황)으로도 보여 준다.</p>
+  <div class="row">
+    <div class="cell">
+      <svg viewBox="0 0 64 64" aria-label="B 쉼"><g class="bob">
+        <ellipse cx="32" cy="59" rx="16" ry="2.6" fill="#000" fill-opacity=".22"/>
+        <circle cx="32" cy="34" r="22" fill="#2B2C38" stroke="#14151C" stroke-width="2.4"/>
+        <circle cx="32" cy="34" r="17" fill="none" stroke="#BD93F9" stroke-width="2.6"/>
+        <circle cx="32" cy="34" r="13" fill="#E6E7F0" stroke="#14151C" stroke-width="2"/>
+        <g class="blink"><circle cx="27.5" cy="33" r="2.2" fill="#1E1F29"/><circle cx="36.5" cy="33" r="2.2" fill="#1E1F29"/></g>
+        <path d="M29.5 38.5q2.5 2 5 0" fill="none" stroke="#1E1F29" stroke-width="1.6" stroke-linecap="round"/>
+      </g></svg><span>쉼</span>
+    </div>
+    <div class="cell">
+      <svg viewBox="0 0 64 64" aria-label="B 작업 중">
+        <ellipse cx="32" cy="59" rx="16" ry="2.6" fill="#000" fill-opacity=".22"/>
+        <circle cx="32" cy="34" r="22" fill="#2B2C38" stroke="#14151C" stroke-width="2.4"/>
+        <g class="spin"><path d="M32 12v5M32 51v5M10 34h5M49 34h5M16.4 18.4l3.5 3.5M44.1 46.1l3.5 3.5M16.4 49.6l3.5-3.5M44.1 21.9l3.5-3.5" stroke="#4A4C5E" stroke-width="3" stroke-linecap="round"/></g>
+        <circle cx="32" cy="34" r="17" fill="none" stroke="#50FA7B" stroke-width="2.6"/>
+        <circle cx="32" cy="34" r="13" fill="#E6E7F0" stroke="#14151C" stroke-width="2"/>
+        <g class="look"><circle cx="27.5" cy="33" r="2.2" fill="#1E1F29"/><circle cx="36.5" cy="33" r="2.2" fill="#1E1F29"/></g>
+        <path d="M29 38.5h6" stroke="#1E1F29" stroke-width="1.6" stroke-linecap="round"/>
+      </svg><span>작업 중 · 트레드가 돈다</span>
+    </div>
+    <div class="cell">
+      <svg viewBox="0 0 64 64" aria-label="B 나를 기다림"><g class="hop">
+        <ellipse cx="32" cy="59" rx="16" ry="2.6" fill="#000" fill-opacity=".22"/>
+        <circle cx="32" cy="34" r="22" fill="#2B2C38" stroke="#14151C" stroke-width="2.4"/>
+        <circle class="pulse" cx="32" cy="34" r="17" fill="none" stroke="#FFB86C" stroke-width="3"/>
+        <circle cx="32" cy="34" r="13" fill="#E6E7F0" stroke="#14151C" stroke-width="2"/>
+        <circle cx="27.5" cy="32.5" r="2.6" fill="#1E1F29"/><circle cx="36.5" cy="32.5" r="2.6" fill="#1E1F29"/>
+        <circle cx="32" cy="39" r="1.8" fill="#1E1F29"/>
+      </g></svg><span>나를 기다림 · 주황 띠 깜박</span>
+    </div>
+    <div class="cell">
+      <svg viewBox="0 0 64 64" aria-label="B 끝남">
+        <ellipse cx="32" cy="59" rx="16" ry="2.6" fill="#000" fill-opacity=".22"/>
+        <circle cx="32" cy="34" r="22" fill="#2B2C38" stroke="#14151C" stroke-width="2.4"/>
+        <circle cx="32" cy="34" r="17" fill="none" stroke="#50FA7B" stroke-width="2.6"/>
+        <circle cx="32" cy="34" r="13" fill="#E6E7F0" stroke="#14151C" stroke-width="2"/>
+        <path d="M25.5 33q2-2.5 4 0M34.5 33q2-2.5 4 0" fill="none" stroke="#1E1F29" stroke-width="1.8" stroke-linecap="round"/>
+        <path d="M28.5 37.5q3.5 3.5 7 0" fill="none" stroke="#1E1F29" stroke-width="1.8" stroke-linecap="round"/>
+        <g class="pulse"><path d="M50 10l1.6 3.4 3.4 1.6-3.4 1.6L50 20l-1.6-3.4L45 15l3.4-1.6z" fill="#F1FA8C"/></g>
+      </svg><span>끝남 · 반짝</span>
+    </div>
+    <div class="cell light">
+      <svg viewBox="0 0 64 64" aria-label="B 라이트"><g class="bob">
+        <ellipse cx="32" cy="59" rx="16" ry="2.6" fill="#000" fill-opacity=".12"/>
+        <circle cx="32" cy="34" r="22" fill="#2B2C38" stroke="#14151C" stroke-width="2.4"/>
+        <circle cx="32" cy="34" r="17" fill="none" stroke="#5E6AD2" stroke-width="2.6"/>
+        <circle cx="32" cy="34" r="13" fill="#FFFFFF" stroke="#14151C" stroke-width="2"/>
+        <g class="blink"><circle cx="27.5" cy="33" r="2.2" fill="#1E1F29"/><circle cx="36.5" cy="33" r="2.2" fill="#1E1F29"/></g>
+        <path d="M29.5 38.5q2.5 2 5 0" fill="none" stroke="#1E1F29" stroke-width="1.6" stroke-linecap="round"/>
+      </g></svg><span>라이트 테마</span>
+    </div>
+  </div>
+</section>
+
+<!-- ───────────── C. 스타트 라이트 런치 ───────────── -->
+<section class="concept">
+  <h2>C. 스타트 라이트 "런치"</h2>
+  <p class="why">출발 신호등 상자에 다리가 달린 캐릭터. 불빛이 곧 상태라 한눈에 읽힌다(작업 중 = 하나씩 켜짐, 기다림 = 빨강 깜박, 끝남 = 초록). 대신 얼굴 표정은 단순하다.</p>
+  <div class="row">
+    <div class="cell">
+      <svg viewBox="0 0 64 64" aria-label="C 쉼"><g class="bob">
+        <ellipse cx="32" cy="59" rx="14" ry="2.6" fill="#000" fill-opacity=".22"/>
+        <rect x="12" y="14" width="40" height="34" rx="9" fill="#2B2C38" stroke="#14151C" stroke-width="2.4"/>
+        <path d="M24 14V9M40 14V9" stroke="#6272A4" stroke-width="3" stroke-linecap="round"/>
+        <circle cx="22" cy="26" r="5" fill="#44475A"/><circle cx="32" cy="26" r="5" fill="#44475A"/><circle cx="42" cy="26" r="5" fill="#44475A"/>
+        <g class="blink"><circle cx="26" cy="39" r="2.2" fill="#F8F8F2"/><circle cx="38" cy="39" r="2.2" fill="#F8F8F2"/></g>
+        <rect x="20" y="48" width="6" height="9" rx="3" fill="#6272A4"/><rect x="38" y="48" width="6" height="9" rx="3" fill="#6272A4"/>
+      </g></svg><span>쉼 · 불 꺼짐</span>
+    </div>
+    <div class="cell">
+      <svg viewBox="0 0 64 64" aria-label="C 작업 중">
+        <ellipse cx="32" cy="59" rx="14" ry="2.6" fill="#000" fill-opacity=".22"/>
+        <rect x="12" y="14" width="40" height="34" rx="9" fill="#2B2C38" stroke="#14151C" stroke-width="2.4"/>
+        <path d="M24 14V9M40 14V9" stroke="#6272A4" stroke-width="3" stroke-linecap="round"/>
+        <circle cx="22" cy="26" r="5" fill="#44475A"/><circle cx="32" cy="26" r="5" fill="#44475A"/><circle cx="42" cy="26" r="5" fill="#44475A"/>
+        <circle class="pulse" cx="22" cy="26" r="5" fill="#BD93F9"/>
+        <circle class="pulse" style="animation-delay:.3s" cx="32" cy="26" r="5" fill="#BD93F9"/>
+        <circle class="pulse" style="animation-delay:.6s" cx="42" cy="26" r="5" fill="#BD93F9"/>
+        <g class="look"><circle cx="26" cy="39" r="2.2" fill="#F8F8F2"/><circle cx="38" cy="39" r="2.2" fill="#F8F8F2"/></g>
+        <rect x="20" y="48" width="6" height="9" rx="3" fill="#6272A4"/><rect x="38" y="48" width="6" height="9" rx="3" fill="#6272A4"/>
+      </svg><span>작업 중 · 보라 불이 차례로</span>
+    </div>
+    <div class="cell">
+      <svg viewBox="0 0 64 64" aria-label="C 나를 기다림"><g class="hop">
+        <ellipse cx="32" cy="59" rx="14" ry="2.6" fill="#000" fill-opacity=".22"/>
+        <rect x="12" y="14" width="40" height="34" rx="9" fill="#2B2C38" stroke="#14151C" stroke-width="2.4"/>
+        <path d="M24 14V9M40 14V9" stroke="#6272A4" stroke-width="3" stroke-linecap="round"/>
+        <circle cx="22" cy="26" r="5" fill="#44475A"/><circle cx="32" cy="26" r="5" fill="#44475A"/><circle cx="42" cy="26" r="5" fill="#44475A"/>
+        <g class="pulse"><circle cx="22" cy="26" r="5" fill="#FF5555"/><circle cx="32" cy="26" r="5" fill="#FF5555"/><circle cx="42" cy="26" r="5" fill="#FF5555"/></g>
+        <circle cx="26" cy="38.5" r="2.8" fill="#F8F8F2"/><circle cx="38" cy="38.5" r="2.8" fill="#F8F8F2"/>
+        <rect x="20" y="48" width="6" height="9" rx="3" fill="#6272A4"/><rect x="38" y="48" width="6" height="9" rx="3" fill="#6272A4"/>
+      </g></svg><span>나를 기다림 · 빨강 깜박</span>
+    </div>
+    <div class="cell">
+      <svg viewBox="0 0 64 64" aria-label="C 끝남">
+        <ellipse cx="32" cy="59" rx="14" ry="2.6" fill="#000" fill-opacity=".22"/>
+        <rect x="12" y="14" width="40" height="34" rx="9" fill="#2B2C38" stroke="#14151C" stroke-width="2.4"/>
+        <path d="M24 14V9M40 14V9" stroke="#6272A4" stroke-width="3" stroke-linecap="round"/>
+        <circle cx="22" cy="26" r="5" fill="#50FA7B"/><circle cx="32" cy="26" r="5" fill="#50FA7B"/><circle cx="42" cy="26" r="5" fill="#50FA7B"/>
+        <path d="M23.5 39q2.5-3 5 0M35.5 39q2.5-3 5 0" fill="none" stroke="#F8F8F2" stroke-width="2" stroke-linecap="round"/>
+        <rect x="20" y="48" width="6" height="9" rx="3" fill="#6272A4"/><rect x="38" y="48" width="6" height="9" rx="3" fill="#6272A4"/>
+      </svg><span>끝남 · 모두 초록</span>
+    </div>
+    <div class="cell light">
+      <svg viewBox="0 0 64 64" aria-label="C 라이트"><g class="bob">
+        <ellipse cx="32" cy="59" rx="14" ry="2.6" fill="#000" fill-opacity=".12"/>
+        <rect x="12" y="14" width="40" height="34" rx="9" fill="#2B2C38" stroke="#14151C" stroke-width="2.4"/>
+        <path d="M24 14V9M40 14V9" stroke="#5E6AD2" stroke-width="3" stroke-linecap="round"/>
+        <circle cx="22" cy="26" r="5" fill="#44475A"/><circle cx="32" cy="26" r="5" fill="#44475A"/><circle cx="42" cy="26" r="5" fill="#44475A"/>
+        <g class="blink"><circle cx="26" cy="39" r="2.2" fill="#F8F8F2"/><circle cx="38" cy="39" r="2.2" fill="#F8F8F2"/></g>
+        <rect x="20" y="48" width="6" height="9" rx="3" fill="#5E6AD2"/><rect x="38" y="48" width="6" height="9" rx="3" fill="#5E6AD2"/>
+      </g></svg><span>라이트 테마</span>
+    </div>
+  </div>
+</section>
+</body>
+</html>

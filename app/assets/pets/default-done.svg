@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- 내장 펫 "피트" 끝남: 웃는 눈, 흔드는 체커 깃발. 저장소 MIT. -->
+  <style>
+    @keyframes wave { 0%, 100% { transform: rotate(-8deg); } 50% { transform: rotate(10deg); } }
+    #flag { animation: wave 0.7s ease-in-out infinite; transform-origin: 46px 40px; }
+  </style>
+  <ellipse cx="32" cy="59" rx="15" ry="2.6" fill="#000000" fill-opacity="0.22"/>
+  <g id="flag">
+    <path d="M46 40V12" stroke="#A3ABD0" stroke-width="2" stroke-linecap="round"/>
+    <path d="M46 12h12v9H46z" fill="#F8F8F2"/>
+    <path d="M46 12h3v3h-3zM52 12h3v3h-3zM49 15h3v3h-3zM55 15h3v3h-3zM46 18h3v3h-3zM52 18h3v3h-3z" fill="#1E1F29"/>
+  </g>
+  <path d="M8 34a20 20 0 0 1 40 0v8a12 12 0 0 1-12 12H20a12 12 0 0 1-12-12z" fill="#BD93F9" stroke="#3B3F8F" stroke-width="2.4"/>
+  <path d="M10 26h36" stroke="#FF79C6" stroke-width="4" stroke-linecap="round"/>
+  <rect x="13" y="30" width="30" height="13" rx="6.5" fill="#1E1F29" stroke="#3B3F8F" stroke-width="2"/>
+  <path d="M20 38q2.5-3 5 0M31 38q2.5-3 5 0" fill="none" stroke="#50FA7B" stroke-width="2" stroke-linecap="round"/>
+  <rect x="15" y="53" width="8" height="5" rx="2.5" fill="#6272A4"/>
+  <rect x="33" y="53" width="8" height="5" rx="2.5" fill="#6272A4"/>
+</svg>

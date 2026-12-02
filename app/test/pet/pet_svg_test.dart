@@ -6,6 +6,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/i18n/ko.dart';
+import 'package:pitwall_app/pet/pet_anim.dart';
+import 'package:pitwall_app/pet/pet_controller.dart';
+import 'package:pitwall_app/pet/pet_settings.dart';
 import 'package:pitwall_app/pet/pet_svg.dart';
 
 const ok = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4" fill="#f00"/></svg>';
@@ -165,9 +168,21 @@ void main() {
     });
   });
 
-  test('내장 펫 SVG는 검사를 통과한다', () async {
-    final bytes = File('assets/pets/default.svg').readAsBytesSync();
-    expect(bytes.length, lessThan(8 * 1024));
-    expect(await problemOf(bytes), isNull);
+  test('내장 펫 SVG(기본·상태별 4장)는 검사를 통과한다', () async {
+    for (final f in builtinPetAssets.values) {
+      final bytes = File(f).readAsBytesSync();
+      expect(bytes.length, lessThan(8 * 1024), reason: f);
+      expect(await problemOf(bytes), isNull, reason: f);
+    }
+  });
+
+  test('내장 펫: 기본(쉼)은 SVG 자체 움직임이 없고, 상태별 3장은 움직인다', () {
+    String read(PetSlot s) => File(builtinPetAssets[s]!).readAsStringSync();
+    expect(buildPetArt(read(PetSlot.base)).animated, isFalse, reason: '쉬는 동안 펫 시계가 초당 4장에 머물게');
+    for (final s in [PetSlot.working, PetSlot.waiting, PetSlot.done]) {
+      final art = buildPetArt(read(s));
+      expect(art.animated, isTrue, reason: '$s');
+      expect(art.layers.where((l) => l.chain.isNotEmpty), isNotEmpty, reason: '$s');
+    }
   });
 }
