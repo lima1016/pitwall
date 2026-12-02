@@ -58,7 +58,7 @@ Future<(FakeWorkspaceApi, JiraNotices)> pumpJira(
     ),
   );
   await tester.pumpAndSettle();
-  // 안 읽은 알림이 없으면 기본은 "내 할 일"(J3)이다. J2 목록을 보는 테스트는 "내 담당"을 고른다.
+  // 안 읽은 알림이 없으면 기본은 "내 할 일"(J3)이다. J2 목록을 보는 테스트는 "맡은 일"을 고른다.
   if (mine ?? j.unread == 0) {
     await tester.tap(find.byKey(const ValueKey('jira-nav-mine-assigned')));
     await tester.pumpAndSettle();
@@ -74,10 +74,10 @@ void main() {
     expect(find.byKey(const ValueKey('jira-row-PW-1')), findsNothing);
   });
 
-  testWidgets('내 담당을 고르면 목록과 개수, 줄을 누르면 상세', (tester) async {
+  testWidgets('맡은 일을 고르면 목록과 개수, 줄을 누르면 상세', (tester) async {
     final (api, _) = await pumpJira(tester);
     expect(find.byKey(const ValueKey('jira-nav-mine-assigned')), findsOneWidget);
-    expect(find.text('12'), findsOneWidget, reason: '내 담당 개수');
+    expect(find.text('12'), findsOneWidget, reason: '맡은 일 개수');
     expect(find.byKey(const ValueKey('jira-row-PW-1')), findsOneWidget);
     expect(find.text('리뷰 대기'), findsOneWidget, reason: '즐겨찾기 필터');
     await tester.tap(find.byKey(const ValueKey('jira-row-PW-1')));
@@ -99,6 +99,8 @@ void main() {
   testWidgets('칩 드롭다운에서 고르면 300ms 뒤 한 번 검색한다', (tester) async {
     final (api, _) = await pumpJira(tester);
     final before = api.count('search');
+    await tester.tap(find.byKey(const ValueKey('jira-filter')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('jira-chip-project')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('jira-opt-PW')));
@@ -109,12 +111,14 @@ void main() {
     expect(api.searches.last.$1, contains('project in ("PW")'));
     await tester.tapAt(const Offset(5, 5));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('jira-chip-project-clear')), findsOneWidget);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('jira-active-project-clear')), findsOneWidget);
   });
 
   testWidgets('JQL 모드: 오류 문구를 입력칸 아래에 보인다', (tester) async {
     final (api, _) = await pumpJira(tester);
-    await tester.tap(find.byKey(const ValueKey('jira-mode-jql')));
+    await tester.tap(find.byKey(const ValueKey('jira-jql-toggle')));
     await tester.pumpAndSettle();
     api.searchError = const ApiException(400, 'jql', {'error': 'jql', 'message': "Field 'foo' does not exist"});
     await tester.enterText(find.byKey(const ValueKey('jira-jql')), 'foo = 1');
@@ -174,7 +178,7 @@ void main() {
     expect(ctl.text, '', reason: '성공하면 비운다');
   });
 
-  testWidgets('저장한 보기: 추가하고 메뉴에서 지운다', (tester) async {
+  testWidgets('저장한 필터: 추가하고 메뉴에서 지운다', (tester) async {
     await pumpJira(tester);
     await tester.tap(find.byKey(const ValueKey('jira-nav-save-view')));
     await tester.pumpAndSettle();
@@ -225,7 +229,7 @@ void main() {
           await tester.tap(find.byKey(const ValueKey('jira-row-PW-1')));
           await tester.pumpAndSettle();
           expectClean(tester, reason: 'detail');
-          await tester.tap(find.byKey(const ValueKey('jira-mode-jql')));
+          await tester.tap(find.byKey(const ValueKey('jira-jql-toggle')));
           await tester.pumpAndSettle();
           expectClean(tester, reason: 'jql');
           await tester.tap(find.byKey(const ValueKey('jira-nav-notices')));

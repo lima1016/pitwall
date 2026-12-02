@@ -591,7 +591,12 @@ abstract class Strings {
   String jiraOpenCount(int n);
   String get jiraJustRefreshed;
   String get jiraNewChanges;
-  String get jiraModeBasic;
+  String get jiraJqlToggle;
+  String get jiraFilter;
+  String get jiraQuickViews;
+  String get jiraConditions;
+  String get jiraCondAny;
+  String get jiraClearAll;
   String get jiraRefresh;
   String get jiraChipProject;
   String get jiraChipStatus;

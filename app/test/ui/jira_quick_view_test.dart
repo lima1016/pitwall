@@ -9,6 +9,7 @@ import 'package:pitwall_app/i18n/strings.dart';
 
 import '../state/jira_fake.dart';
 import 'jira_my_work_view_test.dart' show FakeSessions, sess;
+import 'jira_list_header_test.dart' show openFilter;
 import 'jira_workspace_view_test.dart' show pumpJira;
 import 'language_test.dart' show expectClean;
 
@@ -17,6 +18,7 @@ void main() {
 
   testWidgets('빠른 보기 칩: 켜면 300ms 뒤 JQL에 AND로 붙고, 끄면 빠진다', (tester) async {
     final (api, _) = await pumpJira(tester);
+    await openFilter(tester);
     final before = api.count('search');
     await tester.tap(find.byKey(const ValueKey('jira-quick-overdue')));
     await tester.pump(const Duration(milliseconds: 100));
@@ -31,6 +33,7 @@ void main() {
 
   testWidgets('멈춤 조건이 없으면 [멈춘 이슈]는 흐리고 눌러도 검색하지 않는다 (툴팁 안내)', (tester) async {
     final (api, _) = await pumpJira(tester);
+    await openFilter(tester);
     final chip = find.byKey(const ValueKey('jira-quick-stalled'));
     expect(tester.widget<Tooltip>(chip).message, ko.jiraQuickStalledOff);
     final before = api.count('search');
@@ -42,6 +45,7 @@ void main() {
   testWidgets('설정에서 멈춤 상태를 골랐으면 [멈춘 이슈]가 켜진다', (tester) async {
     final store = MemoryEasyStore(stalled: {'s1': ['3']});
     final (api, _) = await pumpJira(tester, easyStore: store);
+    await openFilter(tester);
     final chip = find.byKey(const ValueKey('jira-quick-stalled'));
     expect(tester.widget(chip), isNot(isA<Tooltip>()));
     await tester.tap(chip);
@@ -65,6 +69,7 @@ void main() {
     api.rows = [withEpic('PW-1', null), withEpic('PW-2', 'PW-100'), withEpic('PW-3', 'PW-100')];
     await tester.tap(find.byKey(const ValueKey('jira-nav-mine-reported')));
     await tester.pumpAndSettle();
+    await openFilter(tester);
     final before = api.count('search');
     await tester.tap(find.byKey(const ValueKey('jira-quick-epic')));
     await tester.pumpAndSettle();
@@ -100,6 +105,7 @@ void main() {
           final sessions = FakeSessions([sess('a', 'issue-PW-1-x', Status.needsPermission)]);
           addTearDown(sessions.dispose);
           await pumpJira(tester, size: size, light: light, sessions: sessions.source);
+          await openFilter(tester);
           await tester.tap(find.byKey(const ValueKey('jira-quick-sprint')));
           await tester.pump(const Duration(milliseconds: 400));
           await tester.pumpAndSettle();

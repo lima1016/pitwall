@@ -1,4 +1,5 @@
-// 필터 칩과 드롭다운 (spec §5.3, 목업 B). 칩마다 검색칸 + 체크 목록. 바꾸면 컨트롤러가 300ms 뒤 한 번 검색한다.
+// 목록 머리 줄의 [필터] 창(빠른 보기 + 조건), 켠 것 칩 줄, 검색칸 (spec §5.3, 2026-12-03 한 줄 머리 줄).
+// 조건마다 검색칸 + 체크 목록. 바꾸면 컨트롤러가 300ms 뒤 한 번 검색한다.
 
 import 'dart:async';
 
@@ -34,57 +35,64 @@ String quickLabel(JiraQuick q) => switch (q) {
   JiraQuick.recent => L.jiraQuickRecent,
 };
 
-/// 빠른 보기 칩 줄 (J3, spec 2026-12-02-jira-easy §4). 켜고 끄며, 켠 칩의 JQL이 목록 JQL에 AND로 붙는다.
+/// 빠른 보기 칩 (J3, spec 2026-12-02-jira-easy §4). [필터] 창 안에 있다. 켜고 끄며, 켠 칩의 JQL이 목록 JQL에 AND로 붙는다.
 /// 개수는 보이지 않는다(칩마다 요청이 생긴다). 멈춤 조건이 없으면 [멈춘 이슈]는 흐리고 누를 수 없다.
-class JiraQuickBar extends StatelessWidget {
-  const JiraQuickBar({super.key, required this.ws});
+class JiraQuickChips extends StatelessWidget {
+  const JiraQuickChips({super.key, required this.ws});
   final JiraWorkspaceController ws;
 
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
     final stalled = ws.stalled;
+    Widget pill({required bool on, IconData? icon, required String label}) => Container(
+      height: 26,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      decoration: BoxDecoration(
+        color: on ? jiraBlue.withValues(alpha: 0.14) : p.surface2,
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(color: on ? jiraBlue : p.lineStrong),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[Icon(icon, size: 12, color: on ? jiraBlue : p.faint), const SizedBox(width: 4)],
+          if (on && icon == null) ...[const Icon(Icons.check, size: 12, color: jiraBlue), const SizedBox(width: 4)],
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: F.text(size: 12, weight: on ? 590 : 400, color: on ? p.fg : p.fg2),
+            ),
+          ),
+        ],
+      ),
+    );
+    Widget toggle(Key key, bool on, VoidCallback onTap, Widget child) => Semantics(
+      button: true,
+      toggled: on,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(key: key, onTap: onTap, child: child),
+      ),
+    );
     Widget chip(JiraQuick q) {
       final on = ws.quick.contains(q);
       final enabled = q.clause(stalled: stalled) != null;
-      final box = Opacity(
-        opacity: enabled ? 1 : 0.45,
-        child: Container(
-          height: 26,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          decoration: BoxDecoration(
-            color: on ? jiraBlue.withValues(alpha: 0.14) : p.surface2,
-            borderRadius: BorderRadius.circular(13),
-            border: Border.all(color: on ? jiraBlue : p.lineStrong),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (on) ...[const Icon(Icons.check, size: 12, color: jiraBlue), const SizedBox(width: 4)],
-              Flexible(
-                child: Text(
-                  quickLabel(q),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: F.text(size: 12, weight: on ? 590 : 400, color: on ? p.fg : p.fg2),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-      if (!enabled) return Tooltip(key: ValueKey('jira-quick-${q.name}'), message: L.jiraQuickStalledOff, child: box);
-      return Semantics(
-        button: true,
-        toggled: on,
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
-          child: GestureDetector(
-            key: ValueKey('jira-quick-${q.name}'),
-            onTap: () => ws.setQuick(on ? ({...ws.quick}..remove(q)) : {...ws.quick, q}),
-            child: box,
-          ),
-        ),
+      final box = pill(on: on, label: quickLabel(q));
+      if (!enabled) {
+        return Tooltip(
+          key: ValueKey('jira-quick-${q.name}'),
+          message: L.jiraQuickStalledOff,
+          child: Opacity(opacity: 0.45, child: box),
+        );
+      }
+      return toggle(
+        ValueKey('jira-quick-${q.name}'),
+        on,
+        () => ws.setQuick(on ? ({...ws.quick}..remove(q)) : {...ws.quick, q}),
+        box,
       );
     }
 
@@ -94,60 +102,362 @@ class JiraQuickBar extends StatelessWidget {
       children: [
         for (final q in JiraQuick.values) chip(q),
         if (ws.canGroupByEpic)
-          Semantics(
-            button: true,
-            toggled: ws.epicGroups,
-            child: MouseRegion(
-              cursor: SystemMouseCursors.click,
-              child: GestureDetector(
-                key: const ValueKey('jira-quick-epic'),
-                onTap: () => ws.setEpicGroups(!ws.epicGroups),
-                child: Container(
-                  height: 26,
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  decoration: BoxDecoration(
-                    color: ws.epicGroups ? jiraBlue.withValues(alpha: 0.14) : p.surface2,
-                    borderRadius: BorderRadius.circular(13),
-                    border: Border.all(color: ws.epicGroups ? jiraBlue : p.lineStrong),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.account_tree_outlined, size: 12, color: ws.epicGroups ? jiraBlue : p.faint),
-                      const SizedBox(width: 4),
-                      Flexible(
-                        child: Text(
-                          L.jiraEpicGroup,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: F.text(size: 12, weight: ws.epicGroups ? 590 : 400, color: ws.epicGroups ? p.fg : p.fg2),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+          toggle(
+            const ValueKey('jira-quick-epic'),
+            ws.epicGroups,
+            () => ws.setEpicGroups(!ws.epicGroups),
+            pill(on: ws.epicGroups, icon: Icons.account_tree_outlined, label: L.jiraEpicGroup),
           ),
       ],
     );
   }
 }
 
-/// 칩 줄. 칩이 감싸지면(Wrap) 좁은 화면에서도 넘치지 않는다.
-class JiraChipsBar extends StatefulWidget {
-  const JiraChipsBar({super.key, required this.ws});
+/// 조건 하나 (프로젝트·상태·유형·우선순위·사람·업데이트). [value]가 null이면 꺼져 있다.
+class JiraCond {
+  const JiraCond({required this.id, required this.label, required this.value, required this.clear, required this.popup});
+  final String id;
+  final String label;
+  final String? value;
+  final VoidCallback clear;
+  final WidgetBuilder popup;
+}
+
+/// 조건 여섯 개. 고르는 창은 조건마다 검색칸 + 체크 목록이다.
+List<JiraCond> jiraConditions(JiraWorkspaceController ws) {
+  final c = ws.chips;
+  final fields = ws.fields;
+  String names(Iterable<String> v) => v.join(', ');
+  final statusValue = [...c.categories.map(categoryLabel), ...c.statuses];
+  return [
+    JiraCond(
+      id: 'project',
+      label: L.jiraChipProject,
+      value: c.projects.isEmpty ? null : names(c.projects),
+      clear: () => ws.setChips(ws.chips.copyWith(projects: {})),
+      popup: (ctx) => _CheckList(
+        options: [for (final p in fields.projects) (p.key, '${p.key} · ${p.name}')],
+        selected: () => ws.chips.projects,
+        onToggle: (k) => ws.setChips(ws.chips.copyWith(projects: _toggle(ws.chips.projects, k))),
+      ),
+    ),
+    JiraCond(
+      id: 'status',
+      label: L.jiraChipStatus,
+      value: statusValue.isEmpty ? null : names(statusValue),
+      clear: () => ws.setChips(ws.chips.copyWith(categories: {}, statuses: {})),
+      popup: (ctx) => _CheckList(
+        groups: [
+          (
+            L.jiraCategory,
+            [for (final cat in JiraStatusCategory.values) ('cat:${cat.wire}', categoryLabel(cat))],
+          ),
+          (L.jiraStatuses, [for (final s in fields.statuses) (s.name, s.name)]),
+        ],
+        selected: () => {
+          for (final cat in ws.chips.categories) 'cat:${cat.wire}',
+          ...ws.chips.statuses,
+        },
+        onToggle: (k) {
+          final ch = ws.chips;
+          if (k.startsWith('cat:')) {
+            final cat = JiraStatusCategory.parse(k.substring(4));
+            final next = {...ch.categories};
+            next.contains(cat) ? next.remove(cat) : next.add(cat);
+            ws.setChips(ch.copyWith(categories: next));
+          } else {
+            ws.setChips(ch.copyWith(statuses: _toggle(ch.statuses, k)));
+          }
+        },
+      ),
+    ),
+    JiraCond(
+      id: 'type',
+      label: L.jiraChipType,
+      value: c.issueTypes.isEmpty ? null : names(c.issueTypes),
+      clear: () => ws.setChips(ws.chips.copyWith(issueTypes: {})),
+      popup: (ctx) => _CheckList(
+        options: [for (final t in fields.issueTypes) (t.name, t.name)],
+        selected: () => ws.chips.issueTypes,
+        onToggle: (k) => ws.setChips(ws.chips.copyWith(issueTypes: _toggle(ws.chips.issueTypes, k))),
+      ),
+    ),
+    JiraCond(
+      id: 'priority',
+      label: L.jiraChipPriority,
+      value: c.priorities.isEmpty ? null : names(c.priorities),
+      clear: () => ws.setChips(ws.chips.copyWith(priorities: {})),
+      popup: (ctx) => _CheckList(
+        options: [for (final t in fields.priorities) (t.name, t.name)],
+        selected: () => ws.chips.priorities,
+        onToggle: (k) => ws.setChips(ws.chips.copyWith(priorities: _toggle(ws.chips.priorities, k))),
+      ),
+    ),
+    JiraCond(
+      id: 'people',
+      label: ws.base.peopleField == 'reporter' ? L.jiraChipReporter : L.jiraChipAssignee,
+      value: c.people.isEmpty
+          ? null
+          : names(c.people.map((id) => id == JiraChips.meId ? L.jiraMe : (ws.personNames[id] ?? id))),
+      clear: () => ws.setChips(ws.chips.copyWith(people: {})),
+      popup: (ctx) => _PeopleList(ws: ws),
+    ),
+    JiraCond(
+      id: 'updated',
+      label: L.jiraChipUpdated,
+      value: c.updated == JiraUpdated.any ? null : updatedLabel(c.updated),
+      clear: () => ws.setChips(ws.chips.copyWith(updated: JiraUpdated.any)),
+      popup: (ctx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final u in JiraUpdated.values)
+            JiraPopupRow(
+              key: ValueKey('jira-updated-${u.name}'),
+              label: updatedLabel(u),
+              checked: ws.chips.updated == u,
+              onTap: () {
+                ws.setChips(ws.chips.copyWith(updated: u));
+                Navigator.of(ctx).pop();
+              },
+            ),
+        ],
+      ),
+    ),
+  ];
+}
+
+/// [필터] 배지 수: 켠 빠른 보기 + 켠 조건.
+int jiraActiveCount(JiraWorkspaceController ws) =>
+    ws.quick.length + jiraConditions(ws).where((c) => c.value != null).length;
+
+void _openCond(BuildContext anchor, JiraCond c) => showJiraPopup<void>(anchor, builder: c.popup, width: 230);
+
+/// 머리 줄의 [필터 (n)]. 누르면 빠른 보기 + 조건 창.
+class JiraFilterButton extends StatelessWidget {
+  const JiraFilterButton({super.key, required this.ws});
   final JiraWorkspaceController ws;
 
   @override
-  State<JiraChipsBar> createState() => _JiraChipsBarState();
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final n = jiraActiveCount(ws);
+    return Builder(
+      builder: (anchor) => Semantics(
+        button: true,
+        label: L.jiraFilter,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
+            key: const ValueKey('jira-filter'),
+            onTap: () => showJiraPopup<void>(
+              anchor,
+              width: 320,
+              builder: (ctx) => ListenableBuilder(listenable: ws, builder: (ctx, _) => _FilterPanel(ws: ws)),
+            ),
+            child: Container(
+              height: 26,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              decoration: BoxDecoration(
+                color: n > 0 ? jiraBlue.withValues(alpha: 0.14) : p.surface2,
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: n > 0 ? jiraBlue : p.lineStrong),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.filter_list, size: 13, color: n > 0 ? jiraBlue : p.muted),
+                  const SizedBox(width: 4),
+                  Text(L.jiraFilter, style: F.text(size: 12, color: n > 0 ? p.fg : p.fg2)),
+                  if (n > 0) ...[
+                    const SizedBox(width: 5),
+                    Container(
+                      key: const ValueKey('jira-filter-count'),
+                      padding: const EdgeInsets.symmetric(horizontal: 5),
+                      decoration: BoxDecoration(color: jiraBlue, borderRadius: BorderRadius.circular(8)),
+                      child: Text('$n', style: F.text(size: 10.5, weight: 700, color: const Color(0xFFFFFFFF))),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
-class _JiraChipsBarState extends State<JiraChipsBar> {
+class _FilterPanel extends StatelessWidget {
+  const _FilterPanel({required this.ws});
+  final JiraWorkspaceController ws;
+
+  @override
+  Widget build(BuildContext context) => SingleChildScrollView(
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        JiraPopupGroup(L.jiraQuickViews),
+        Padding(padding: const EdgeInsets.fromLTRB(6, 4, 6, 6), child: JiraQuickChips(ws: ws)),
+        JiraPopupGroup(L.jiraConditions),
+        for (final c in jiraConditions(ws)) _CondRow(cond: c),
+      ],
+    ),
+  );
+}
+
+/// 창 안 조건 한 줄: 이름 | 고른 값(없으면 전체) ›. 누르면 그 조건을 고르는 창.
+class _CondRow extends StatelessWidget {
+  const _CondRow({required this.cond});
+  final JiraCond cond;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final v = cond.value;
+    return Builder(
+      builder: (anchor) => InkWell(
+        key: ValueKey('jira-chip-${cond.id}'),
+        onTap: () => _openCond(anchor, cond),
+        borderRadius: BorderRadius.circular(5),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+          child: Row(
+            children: [
+              Text(cond.label, style: F.text(size: 12.5, color: p.fg2)),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  v ?? L.jiraCondAny,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
+                  style: F.text(size: 12, weight: v == null ? 400 : 600, color: v == null ? p.faint : jiraBlue),
+                ),
+              ),
+              Icon(Icons.chevron_right, size: 14, color: p.faint),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 머리 줄 아래 둘째 줄: 켠 것만 칩으로(×는 그것만 끈다) + [모두 지우기]. 아무것도 안 켰으면 줄이 없다.
+class JiraActiveChips extends StatelessWidget {
+  const JiraActiveChips({super.key, required this.ws});
+  final JiraWorkspaceController ws;
+
+  @override
+  Widget build(BuildContext context) {
+    final conds = jiraConditions(ws).where((c) => c.value != null).toList();
+    final quick = [
+      for (final q in JiraQuick.values)
+        if (ws.quick.contains(q)) q,
+    ];
+    if (conds.isEmpty && quick.isEmpty) return const SizedBox.shrink();
+    final p = context.pal;
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Wrap(
+        key: const ValueKey('jira-active-row'),
+        spacing: 6,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          for (final q in quick)
+            _ActiveChip(
+              id: 'quick-${q.name}',
+              text: quickLabel(q),
+              onClear: () => ws.setQuick({...ws.quick}..remove(q)),
+            ),
+          for (final c in conds)
+            Builder(
+              builder: (anchor) => _ActiveChip(
+                id: c.id,
+                text: '${c.label}: ${c.value}',
+                onTap: () => _openCond(anchor, c),
+                onClear: c.clear,
+              ),
+            ),
+          MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: GestureDetector(
+              key: const ValueKey('jira-clear-all'),
+              onTap: () {
+                ws.setChips(JiraChips(text: ws.chips.text));
+                ws.setQuick(const {});
+              },
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+                child: Text(L.jiraClearAll, style: F.text(size: 12, color: p.faint)),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ActiveChip extends StatelessWidget {
+  const _ActiveChip({required this.id, required this.text, required this.onClear, this.onTap});
+  final String id;
+  final String text;
+  final VoidCallback onClear;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return MouseRegion(
+      cursor: onTap == null ? MouseCursor.defer : SystemMouseCursors.click,
+      child: GestureDetector(
+        key: ValueKey('jira-active-$id'),
+        onTap: onTap,
+        child: Container(
+          height: 24,
+          constraints: const BoxConstraints(maxWidth: 260),
+          padding: const EdgeInsets.only(left: 10, right: 6),
+          decoration: BoxDecoration(color: jiraBlue.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(12)),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 12, color: p.fg)),
+              ),
+              const SizedBox(width: 4),
+              MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: GestureDetector(
+                  key: ValueKey('jira-active-$id-clear'),
+                  onTap: onClear,
+                  child: Tooltip(message: L.jiraClearChip, child: Icon(Icons.close, size: 12, color: p.faint)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 머리 줄의 제목·키 검색칸. 바꾸면 컨트롤러가 300ms 뒤 한 번 검색한다.
+class JiraSearchField extends StatefulWidget {
+  const JiraSearchField({super.key, required this.ws});
+  final JiraWorkspaceController ws;
+
+  @override
+  State<JiraSearchField> createState() => _JiraSearchFieldState();
+}
+
+class _JiraSearchFieldState extends State<JiraSearchField> {
   late final _text = TextEditingController(text: widget.ws.chips.text);
 
   @override
-  void didUpdateWidget(JiraChipsBar old) {
+  void didUpdateWidget(JiraSearchField old) {
     super.didUpdateWidget(old);
     // 목록을 바꾸면 컨트롤러가 칩을 비운다. 입력칸도 따라 비운다.
     if (widget.ws.chips.text != _text.text && widget.ws.chips.text.isEmpty) _text.clear();
@@ -159,209 +469,40 @@ class _JiraChipsBarState extends State<JiraChipsBar> {
     super.dispose();
   }
 
-  JiraWorkspaceController get ws => widget.ws;
-  JiraChips get c => ws.chips;
-
-  String _names(Iterable<String> v) => v.join(', ');
-
-  @override
-  Widget build(BuildContext context) {
-    final fields = ws.fields;
-    final people = ws.base.peopleField == 'reporter' ? L.jiraChipReporter : L.jiraChipAssignee;
-    final statusValue = [
-      ...c.categories.map(categoryLabel),
-      ...c.statuses,
-    ];
-    return Wrap(
-      spacing: 6,
-      runSpacing: 6,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        _Chip(
-          id: 'project',
-          label: L.jiraChipProject,
-          value: c.projects.isEmpty ? null : _names(c.projects),
-          onClear: () => ws.setChips(c.copyWith(projects: {})),
-          popup: (ctx) => _CheckList(
-            options: [for (final p in fields.projects) (p.key, '${p.key} · ${p.name}')],
-            selected: () => ws.chips.projects,
-            onToggle: (k) => ws.setChips(ws.chips.copyWith(projects: _toggle(ws.chips.projects, k))),
-          ),
-        ),
-        _Chip(
-          id: 'status',
-          label: L.jiraChipStatus,
-          value: statusValue.isEmpty ? null : statusValue.join(', '),
-          onClear: () => ws.setChips(c.copyWith(categories: {}, statuses: {})),
-          popup: (ctx) => _CheckList(
-            groups: [
-              (
-                L.jiraCategory,
-                [for (final cat in JiraStatusCategory.values) ('cat:${cat.wire}', categoryLabel(cat))],
-              ),
-              (L.jiraStatuses, [for (final s in fields.statuses) (s.name, s.name)]),
-            ],
-            selected: () => {
-              for (final cat in ws.chips.categories) 'cat:${cat.wire}',
-              ...ws.chips.statuses,
-            },
-            onToggle: (k) {
-              final ch = ws.chips;
-              if (k.startsWith('cat:')) {
-                final cat = JiraStatusCategory.parse(k.substring(4));
-                final next = {...ch.categories};
-                next.contains(cat) ? next.remove(cat) : next.add(cat);
-                ws.setChips(ch.copyWith(categories: next));
-              } else {
-                ws.setChips(ch.copyWith(statuses: _toggle(ch.statuses, k)));
-              }
-            },
-          ),
-        ),
-        _Chip(
-          id: 'type',
-          label: L.jiraChipType,
-          value: c.issueTypes.isEmpty ? null : _names(c.issueTypes),
-          onClear: () => ws.setChips(c.copyWith(issueTypes: {})),
-          popup: (ctx) => _CheckList(
-            options: [for (final t in fields.issueTypes) (t.name, t.name)],
-            selected: () => ws.chips.issueTypes,
-            onToggle: (k) => ws.setChips(ws.chips.copyWith(issueTypes: _toggle(ws.chips.issueTypes, k))),
-          ),
-        ),
-        _Chip(
-          id: 'priority',
-          label: L.jiraChipPriority,
-          value: c.priorities.isEmpty ? null : _names(c.priorities),
-          onClear: () => ws.setChips(c.copyWith(priorities: {})),
-          popup: (ctx) => _CheckList(
-            options: [for (final t in fields.priorities) (t.name, t.name)],
-            selected: () => ws.chips.priorities,
-            onToggle: (k) => ws.setChips(ws.chips.copyWith(priorities: _toggle(ws.chips.priorities, k))),
-          ),
-        ),
-        _Chip(
-          id: 'people',
-          label: people,
-          value: c.people.isEmpty
-              ? null
-              : _names(c.people.map((id) => id == JiraChips.meId ? L.jiraMe : (ws.personNames[id] ?? id))),
-          onClear: () => ws.setChips(c.copyWith(people: {})),
-          popup: (ctx) => _PeopleList(ws: ws),
-        ),
-        _Chip(
-          id: 'updated',
-          label: L.jiraChipUpdated,
-          value: c.updated == JiraUpdated.any ? null : updatedLabel(c.updated),
-          onClear: () => ws.setChips(c.copyWith(updated: JiraUpdated.any)),
-          popup: (ctx) => Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final u in JiraUpdated.values)
-                JiraPopupRow(
-                  key: ValueKey('jira-updated-${u.name}'),
-                  label: updatedLabel(u),
-                  checked: ws.chips.updated == u,
-                  onTap: () {
-                    ws.setChips(ws.chips.copyWith(updated: u));
-                    Navigator.of(ctx).pop();
-                  },
-                ),
-            ],
-          ),
-        ),
-        SizedBox(
-          width: 180,
-          height: 26,
-          child: TextField(
-            key: const ValueKey('jira-search'),
-            controller: _text,
-            onChanged: (v) => ws.setChips(ws.chips.copyWith(text: v)),
-            style: F.text(size: 12, color: context.pal.fg),
-            cursorColor: context.pal.accent,
-            decoration: InputDecoration(
-              isDense: true,
-              hintText: L.jiraSearchHint,
-              hintStyle: F.text(size: 12, color: context.pal.faint),
-              prefixIcon: Icon(Icons.search, size: 14, color: context.pal.faint),
-              prefixIconConstraints: const BoxConstraints(minWidth: 26),
-              contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(6),
-                borderSide: BorderSide(color: context.pal.lineStrong),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(6),
-                borderSide: BorderSide(color: context.pal.accent),
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-Set<String> _toggle(Set<String> s, String k) => s.contains(k) ? ({...s}..remove(k)) : {...s, k};
-
-class _Chip extends StatelessWidget {
-  const _Chip({required this.id, required this.label, required this.value, required this.onClear, required this.popup});
-  final String id;
-  final String label;
-  final String? value;
-  final VoidCallback onClear;
-  final WidgetBuilder popup;
-
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    final set = value != null;
-    return Builder(
-      builder: (anchor) => MouseRegion(
-        cursor: SystemMouseCursors.click,
-        child: GestureDetector(
-          key: ValueKey('jira-chip-$id'),
-          onTap: () => showJiraPopup<void>(anchor, builder: popup, width: 230),
-          child: Container(
-            height: 26,
-            constraints: const BoxConstraints(maxWidth: 240),
-            padding: const EdgeInsets.symmetric(horizontal: 9),
-            decoration: BoxDecoration(
-              color: set ? jiraBlue.withValues(alpha: 0.14) : p.surface2,
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(color: set ? jiraBlue : p.lineStrong),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(set ? '$label: ' : label, style: F.text(size: 12, color: set ? p.fg : p.fg2)),
-                if (set)
-                  Flexible(
-                    child: Text(
-                      value!,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: F.text(size: 12, weight: 600, color: jiraBlue),
-                    ),
-                  )
-                else
-                  Icon(Icons.expand_more, size: 14, color: p.faint),
-                if (set) ...[
-                  const SizedBox(width: 4),
-                  GestureDetector(
-                    key: ValueKey('jira-chip-$id-clear'),
-                    onTap: onClear,
-                    child: Tooltip(message: L.jiraClearChip, child: Icon(Icons.close, size: 12, color: p.faint)),
-                  ),
-                ],
-              ],
-            ),
+    final ws = widget.ws;
+    return SizedBox(
+      height: 26,
+      child: TextField(
+        key: const ValueKey('jira-search'),
+        controller: _text,
+        onChanged: (v) => ws.setChips(ws.chips.copyWith(text: v)),
+        style: F.text(size: 12, color: p.fg),
+        cursorColor: p.accent,
+        decoration: InputDecoration(
+          isDense: true,
+          hintText: L.jiraSearchHint,
+          hintStyle: F.text(size: 12, color: p.faint),
+          prefixIcon: Icon(Icons.search, size: 14, color: p.faint),
+          prefixIconConstraints: const BoxConstraints(minWidth: 26),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(6),
+            borderSide: BorderSide(color: p.lineStrong),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(6),
+            borderSide: BorderSide(color: p.accent),
           ),
         ),
       ),
     );
   }
 }
+
+Set<String> _toggle(Set<String> s, String k) => s.contains(k) ? ({...s}..remove(k)) : {...s, k};
 
 /// 검색칸 + 체크 목록. 고를 때마다 바로 칩을 바꾼다(검색은 컨트롤러가 300ms 뒤 한 번).
 class _CheckList extends StatefulWidget {

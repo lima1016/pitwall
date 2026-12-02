@@ -1039,7 +1039,17 @@ class KoStrings extends Strings {
   @override
   final jiraNewChanges = '새 변경 있음 · ↻';
   @override
-  final jiraModeBasic = '기본';
+  final jiraJqlToggle = 'JQL';
+  @override
+  final jiraFilter = '필터';
+  @override
+  final jiraQuickViews = '빠른 보기';
+  @override
+  final jiraConditions = '조건';
+  @override
+  final jiraCondAny = '전체';
+  @override
+  final jiraClearAll = '모두 지우기';
   @override
   final jiraRefresh = '새로고침';
   @override

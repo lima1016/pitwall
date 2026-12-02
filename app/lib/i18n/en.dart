@@ -1068,7 +1068,17 @@ class EnStrings extends Strings {
   @override
   final jiraNewChanges = 'New changes · ↻';
   @override
-  final jiraModeBasic = 'Basic';
+  final jiraJqlToggle = 'JQL';
+  @override
+  final jiraFilter = 'Filter';
+  @override
+  final jiraQuickViews = 'Quick views';
+  @override
+  final jiraConditions = 'Conditions';
+  @override
+  final jiraCondAny = 'Any';
+  @override
+  final jiraClearAll = 'Clear all';
   @override
   final jiraRefresh = 'Refresh';
   @override
