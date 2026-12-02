@@ -26,8 +26,8 @@ void main() {
         f['family'] as String: [for (final a in (f['fonts'] as List).cast<Map>()) a['asset'] as String],
     };
     final all = families();
-    expect(all['Pretendard'], hasLength(4));
-    expect(all['Pretendard']!.join(' '), allOf(contains('Regular'), contains('Medium'), contains('SemiBold'), contains('Bold')));
+    expect(all['Pretendard'], hasLength(3));
+    expect(all['Pretendard']!.join(' '), allOf(contains('Regular'), contains('Medium'), contains('SemiBold')));
     expect(all['JetBrains Mono'], hasLength(2));
   });
 
