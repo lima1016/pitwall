@@ -1094,6 +1094,37 @@ class BoardController extends ChangeNotifier {
     unawaited(_loadResumable());
   }
 
+  final _adopting = <String>{};
+  final _adoptErrors = <String, String>{};
+
+  /// pitwall로 가져오기 (DESIGN.md 6.1 `POST /api/sessions/:id/adopt`): 끝난 observed 세션이고 등록된 프로젝트에 있을 때만.
+  /// 돌고 있는 세션은 같은 대화를 두 프로세스가 쓰게 되므로 받지 않는다.
+  bool canAdopt(Session s) =>
+      !s.isOwned && s.status.isFinished && s.projectId != null && board.projectName(s.projectId) != null;
+
+  bool isAdopting(String sessionId) => _adopting.contains(sessionId);
+
+  /// 마지막 가져오기 실패 문구. 성공하거나 다시 누르면 지운다.
+  String? adoptError(String sessionId) => _adoptErrors[sessionId];
+
+  /// [pitwall로 가져오기]: 성공하면 받은 세션 크게 보기, 실패하면 [adoptError]. 던지지 않는다.
+  Future<void> adoptSession(Session s) async {
+    final id = s.id;
+    if (_adopting.contains(id)) return;
+    _adopting.add(id);
+    _adoptErrors.remove(id);
+    _notify();
+    try {
+      final created = await _requireApi().adoptSession(id);
+      _sessionCreated(created, null);
+    } on Object catch (e) {
+      _adoptErrors[id] = L.adoptFailed(_failure(e));
+    } finally {
+      _adopting.remove(id);
+      _notify();
+    }
+  }
+
   /// [×]: 목록과 `sessions.json`에서만 지운다. 404면 이미 없는 것으로 보고 조용히 뺀다.
   Future<void> forgetResumable(Resumable r) async {
     sidebarError = null;

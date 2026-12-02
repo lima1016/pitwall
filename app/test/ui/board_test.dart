@@ -279,4 +279,36 @@ void main() {
       }
     }
   });
+
+  testWidgets('끝난 observed 세션 줄에만 [pitwall로 가져오기]. 누르면 가져오기 1건, 크게 보기는 열지 않는다', (tester) async {
+    final c = await pumpApp(
+      tester,
+      sessions: [
+        s('done1111', status: Status.ended),
+        s('work1111'),
+        s('ownd1111', status: Status.ended, tag: 'ownd1111'),
+        s('lose1111', status: Status.ended, project: null),
+      ],
+    );
+    expect(find.byKey(const ValueKey('adopt-done1111')), findsOneWidget);
+    expect(find.byKey(const ValueKey('adopt-ownd1111')), findsNothing, reason: 'owned');
+    expect(find.byKey(const ValueKey('adopt-lose1111')), findsNothing, reason: '미분류');
+    expect(find.byKey(const ValueKey('adopt-work1111')), findsNothing, reason: '돌고 있음');
+    await tester.tap(find.byKey(const ValueKey('adopt-done1111')));
+    await tester.pump();
+    expect(c.adopts, ['done1111']);
+    expect(c.focused, isNull);
+  });
+
+  testWidgets('끝난 observed 세션 크게 보기에 [pitwall로 가져오기], 돌고 있으면 없다', (tester) async {
+    final c = await pumpApp(tester, sessions: [s('done1111', status: Status.ended), s('work1111')]);
+    c.openSession(c.board.sessions.firstWhere((x) => x.id == 'work1111'));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('focus-adopt-work1111')), findsNothing);
+    c.openSession(c.board.sessions.firstWhere((x) => x.id == 'done1111'));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('focus-adopt-done1111')));
+    await tester.pump();
+    expect(c.adopts, ['done1111']);
+  });
 }

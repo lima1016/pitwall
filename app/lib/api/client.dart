@@ -154,6 +154,12 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
     return Session.fromJson(json) ?? (throw const FormatException('session'));
   }
 
+  /// pitwall로 가져오기: 끝난 observed 세션을 같은 폴더에서 `claude --resume <id>`로 owned로 띄운다. 201 + Session.
+  Future<Session> adoptSession(String sessionId) async {
+    final json = await _send('POST', '/api/sessions/${_seg(sessionId)}/adopt', null, const Duration(seconds: 60));
+    return Session.fromJson(json) ?? (throw const FormatException('session'));
+  }
+
   /// 목록과 `sessions.json`에서만 지운다. git·폴더는 그대로. 없으면 404.
   Future<void> forgetResumable(String sessionId) => _write('DELETE', '/api/sessions/resumable/${_seg(sessionId)}');
 

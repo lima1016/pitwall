@@ -306,6 +306,8 @@ class BoardGrid extends StatelessWidget {
               now: now,
               live: controller,
               unseen: controller.isUnseenDone(sessions[i]),
+              onAdopt: controller.canAdopt(sessions[i]) ? () => controller.adoptSession(sessions[i]) : null,
+              adopting: controller.isAdopting(sessions[i].id),
             ),
         ],
       ),
@@ -666,6 +668,23 @@ class FocusView extends StatelessWidget {
               ],
             ),
           ),
+          // 끝난 observed 세션은 pitwall 안에서 이어서 연다 (DESIGN.md 6.1 adopt).
+          if (controller.canAdopt(s)) ...[
+            const SizedBox(height: S.s3),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: PwButton(
+                key: ValueKey('focus-adopt-${s.key}'),
+                label: L.adopt,
+                icon: Icons.login_rounded,
+                onPressed: controller.isAdopting(s.id) ? null : () => controller.adoptSession(s),
+              ),
+            ),
+            if (controller.adoptError(s.id) case final err?) ...[
+              const SizedBox(height: S.s2),
+              Text(err, style: F.text(size: 12, color: p.bad)),
+            ],
+          ],
           const SizedBox(height: S.s4),
           // 활동 글자만 바뀐 갱신은 이 두 줄만 다시 그린다 (DESIGN.md M6.7).
           LiveSession(
