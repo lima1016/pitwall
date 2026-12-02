@@ -1253,6 +1253,69 @@ class EnStrings extends Strings {
   @override
   final jiraColSession = 'pitwall session';
   @override
+  final jiraTeamPick = 'Choose boards';
+  @override
+  final jiraTeamPickTitle = 'Boards for the team overview';
+  @override
+  String jiraTeamPickHint(int max) => 'Up to $max boards in the menu';
+  @override
+  final jiraTeamNoBoards = 'No boards';
+  @override
+  final jiraTeamScrum = 'Scrum';
+  @override
+  final jiraTeamKanban = 'Kanban';
+  @override
+  final jiraTeamBoardFilter = 'Open issues + done in the last 2 weeks';
+  @override
+  String jiraTeamDates(DateTime start, DateTime end) => '${_month(start)} ${start.day} – ${_month(end)} ${end.day}';
+  @override
+  String jiraTeamDaysLeft(int days) => days >= 0 ? '$days days left' : 'ended ${-days} days ago';
+  @override
+  final jiraTeamProgress = 'Progress';
+  @override
+  String jiraTeamDoneOf(int total) => '/ $total done';
+  @override
+  final jiraTeamPeople = 'By person';
+  @override
+  final jiraTeamPeopleSub = 'Workload · stalled · overdue';
+  @override
+  final jiraTeamColName = 'Name';
+  @override
+  final jiraTeamColLoad = 'Workload';
+  @override
+  final jiraTeamColStalled = 'Stalled';
+  @override
+  final jiraTeamNoPeople = 'No assigned issues';
+  @override
+  final jiraTeamAttention = 'Needs attention';
+  @override
+  final jiraTeamAttentionSub = 'Most urgent first';
+  @override
+  final jiraTeamNoAttention = 'Nothing needs attention';
+  @override
+  final jiraTagFlagged = 'Flagged';
+  @override
+  final jiraTagStalledStatus = 'Stalled status';
+  @override
+  String jiraTagOverdue(int days) => '$days days overdue';
+  @override
+  String jiraTagStale(int days) => 'Idle for $days days';
+  @override
+  String jiraTeamCounted(int n) => 'Counted $n issues';
+  @override
+  final jiraTeamIdle = 'Choose a board to see the team overview';
+  @override
+  String jiraPersonSub(String scope, int n) => '$scope · $n issues';
+  @override
+  final jiraPersonFirst = 'First';
+  @override
+  String jiraPersonDone(int n) => 'Done $n';
+  @override
+  final jiraShowMore = 'Show';
+
+  static String _month(DateTime d) =>
+      const ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.month - 1];
+  @override
   final settingsJiraGroup = 'Jira notifications';
   @override
   final settingsJiraNotify = 'Assignments and mentions';

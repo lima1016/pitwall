@@ -19,6 +19,7 @@ import 'jira/jira_my_work.dart';
 import 'jira/jira_nav.dart';
 import 'jira/jira_notices_pane.dart';
 import 'jira/jira_session_chip.dart';
+import 'jira/jira_team.dart';
 
 /// Jira 브랜드 파랑 (아이콘·키 글자).
 const jiraBlue = Color(0xFF2684FF);
@@ -70,6 +71,12 @@ class _JiraViewState extends State<JiraView> {
   /// 내 할 일 (J3). 사이트마다 만들고, 사이트를 바꾸거나 화면을 닫으면 버린다.
   JiraMyWorkController? _myWork;
 
+  /// 팀 현황 (J3). 사이트마다 만든다.
+  JiraTeamController? _team;
+
+  /// 오른쪽에 요약을 보이는 팀원 (팀 현황에서 눌렀을 때).
+  JiraTeamPerson? _person;
+
   /// [표로 보기]로 연 목록과 그 전에 보던 곳 ([돌아가기]).
   JiraNav? _openedList;
   JiraNav? _backTo;
@@ -113,6 +120,7 @@ class _JiraViewState extends State<JiraView> {
     widget.jira.removeListener(_onJira);
     _ws?.dispose();
     _myWork?.dispose();
+    _team?.dispose();
     super.dispose();
   }
 
@@ -134,11 +142,16 @@ class _JiraViewState extends State<JiraView> {
       _lastNav = ws.nav;
       _readStalled();
       if (ws.nav != _openedList) _openedList = _backTo = null;
+      _person = null;
     }
     var mw = _myWork;
     if (mw == null || mw.siteId != site.siteId) {
       mw?.dispose();
       mw = _myWork = JiraMyWorkController(api: ws.api, siteId: site.siteId, notices: widget.jira, stalled: ws.stalled);
+      _team?.dispose();
+      final team = _team = JiraTeamController(api: ws.api, siteId: site.siteId, store: widget.easyStore);
+      // 고른 보드의 이름 (서버 30분 캐시). 고른 보드가 없으면 [보드 고르기]를 열 때 받는다.
+      if (team.selectedBoards.isNotEmpty) team.loadBoards();
     }
     if (ws.nav is JiraNavMyWork && !mw.loaded) {
       mw.stalled = ws.stalled;
@@ -146,6 +159,21 @@ class _JiraViewState extends State<JiraView> {
     } else if (mw.stalled != ws.stalled) {
       mw.setStalled(ws.stalled);
     }
+  }
+
+  /// 왼쪽 "팀"의 보드: 고를 때마다 센다 (타이머 없음).
+  void _openTeam(int boardId) {
+    final ws = _ws!, team = _team;
+    if (team == null) return;
+    ws.selectNav(JiraNavTeam(boardId));
+    team.stalledStatuses = _stalledIds[team.siteId] ?? const [];
+    team.load(boardId);
+  }
+
+  /// 팀 현황의 이슈 줄·팀원 요약의 이슈: 오른쪽에 상세.
+  void _openIssue(String key) {
+    setState(() => _person = null);
+    _ws?.select(key);
   }
 
   /// [표로 보기]: 그 JQL로 J2 목록을 열고 [돌아가기]를 보인다.
@@ -218,7 +246,13 @@ class _JiraViewState extends State<JiraView> {
                     width: narrow ? 180 : 220,
                     child: DecoratedBox(
                       decoration: BoxDecoration(border: Border(right: BorderSide(color: p.line))),
-                      child: JiraNavPane(ws: ws, notices: widget.jira),
+                      child: JiraNavPane(
+                        ws: ws,
+                        notices: widget.jira,
+                        team: _team,
+                        onTeam: _openTeam,
+                        onPickBoards: _team == null ? null : () => showTeamBoardPicker(context, _team!),
+                      ),
                     ),
                   ),
                   Expanded(
@@ -230,6 +264,12 @@ class _JiraViewState extends State<JiraView> {
                         onOpenTable: _openList,
                         onStart: widget.onStartWorktree == null ? null : _start,
                       ),
+                      JiraNavTeam() when _team != null => JiraTeamPane(
+                        team: _team!,
+                        selectedPerson: _person?.user.id,
+                        onPerson: (x) => setState(() => _person = x),
+                        onIssue: _openIssue,
+                      ),
                       _ => JiraListPane(
                         ws: ws,
                         newChanges: _newChanges,
@@ -240,7 +280,16 @@ class _JiraViewState extends State<JiraView> {
                   ),
                   SizedBox(
                     width: narrow ? 290 : 340,
-                    child: JiraDetailPane(ws: ws, onStartWorktree: widget.onStartWorktree),
+                    child: switch ((_person, _team?.team)) {
+                      (final x?, final t?) when ws.nav is JiraNavTeam => JiraPersonPane(
+                        key: ValueKey('jira-person-${x.user.id}'),
+                        person: x,
+                        team: t,
+                        onIssue: _openIssue,
+                        onClose: () => setState(() => _person = null),
+                      ),
+                      _ => JiraDetailPane(ws: ws, onStartWorktree: widget.onStartWorktree),
+                    },
                   ),
                 ],
               ),

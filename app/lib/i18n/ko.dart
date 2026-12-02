@@ -1224,6 +1224,66 @@ class KoStrings extends Strings {
   @override
   final jiraColSession = 'pitwall 세션';
   @override
+  final jiraTeamPick = '보드 고르기';
+  @override
+  final jiraTeamPickTitle = '팀 현황에 볼 보드';
+  @override
+  String jiraTeamPickHint(int max) => '왼쪽 메뉴에 $max개까지 둘 수 있습니다';
+  @override
+  final jiraTeamNoBoards = '보드가 없습니다';
+  @override
+  final jiraTeamScrum = '스크럼';
+  @override
+  final jiraTeamKanban = '칸반';
+  @override
+  final jiraTeamBoardFilter = '열린 이슈 + 최근 2주 완료';
+  @override
+  String jiraTeamDates(DateTime start, DateTime end) => '${start.month}월 ${start.day}일 – ${end.month}월 ${end.day}일';
+  @override
+  String jiraTeamDaysLeft(int days) => days >= 0 ? '$days일 남음' : '${-days}일 지남';
+  @override
+  final jiraTeamProgress = '진행';
+  @override
+  String jiraTeamDoneOf(int total) => '/ $total 완료';
+  @override
+  final jiraTeamPeople = '팀원별 진행';
+  @override
+  final jiraTeamPeopleSub = '맡은 일 · 멈춤 · 기한 지남';
+  @override
+  final jiraTeamColName = '이름';
+  @override
+  final jiraTeamColLoad = '맡은 일';
+  @override
+  final jiraTeamColStalled = '멈춤';
+  @override
+  final jiraTeamNoPeople = '담당자가 있는 이슈가 없습니다';
+  @override
+  final jiraTeamAttention = '먼저 챙길 이슈';
+  @override
+  final jiraTeamAttentionSub = '급한 것부터';
+  @override
+  final jiraTeamNoAttention = '챙길 이슈가 없습니다';
+  @override
+  final jiraTagFlagged = '플래그';
+  @override
+  final jiraTagStalledStatus = '멈춤 상태';
+  @override
+  String jiraTagOverdue(int days) => '기한 $days일 지남';
+  @override
+  String jiraTagStale(int days) => '$days일째 안 움직임';
+  @override
+  String jiraTeamCounted(int n) => '이슈 $n개를 세었음';
+  @override
+  final jiraTeamIdle = '보드를 고르면 팀 현황을 셉니다';
+  @override
+  String jiraPersonSub(String scope, int n) => '$scope · $n개 담당';
+  @override
+  final jiraPersonFirst = '먼저 챙길 것';
+  @override
+  String jiraPersonDone(int n) => '완료 $n';
+  @override
+  final jiraShowMore = '펼치기';
+  @override
   final settingsJiraGroup = 'Jira 알림';
   @override
   final settingsJiraNotify = '할당·멘션 알림';

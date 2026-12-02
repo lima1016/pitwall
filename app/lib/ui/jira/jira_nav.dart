@@ -5,17 +5,28 @@ import 'package:material_ui/material_ui.dart';
 import '../../i18n/strings.dart';
 import '../../state/jira_notices.dart';
 import '../../state/jira_query.dart';
+import '../../state/jira_team.dart';
 import '../../state/jira_workspace.dart';
 import '../../theme/tokens.dart';
 import '../common.dart';
 import '../dialog_kit.dart';
 import '../jira_view.dart' show jiraBlue;
 import 'jira_common.dart';
+import 'jira_team.dart' show teamBoardName;
 
 class JiraNavPane extends StatelessWidget {
-  const JiraNavPane({super.key, required this.ws, required this.notices});
+  const JiraNavPane({super.key, required this.ws, required this.notices, this.team, this.onTeam, this.onPickBoards});
   final JiraWorkspaceController ws;
   final JiraNotices notices;
+
+  /// 팀 현황 (J3). 없으면 "팀" 묶음이 없다.
+  final JiraTeamController? team;
+
+  /// 팀 보드를 고른다 (그 보드를 센다).
+  final ValueChanged<int>? onTeam;
+
+  /// [보드 고르기].
+  final VoidCallback? onPickBoards;
 
   @override
   Widget build(BuildContext context) {
@@ -54,6 +65,31 @@ class JiraNavPane extends StatelessWidget {
           mine(JiraMine.reported, L.jiraMineReported, c.reported),
           mine(JiraMine.mentioned, L.jiraMineMentioned, ws.nav == const JiraNavMine(JiraMine.mentioned) && !ws.loading ? ws.rows.length : null),
           mine(JiraMine.watching, L.jiraMineWatching, c.watching),
+          if (team case final t?)
+            ListenableBuilder(
+              listenable: t,
+              builder: (context, _) => Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  JiraSection(L.jiraNavTeam),
+                  for (final id in t.selectedBoards)
+                    _NavItem(
+                      id: 'team-$id',
+                      icon: Icons.groups_outlined,
+                      label: teamBoardName(t, id),
+                      on: ws.nav == JiraNavTeam(id),
+                      onTap: () => onTeam?.call(id),
+                    ),
+                  _NavItem(
+                    id: 'team-pick',
+                    icon: Icons.add,
+                    label: L.jiraTeamPick,
+                    faint: true,
+                    onTap: () => onPickBoards?.call(),
+                  ),
+                ],
+              ),
+            ),
           if (ws.filters.isNotEmpty) ...[
             JiraSection(L.jiraFavFilters),
             for (final f in ws.filters)
