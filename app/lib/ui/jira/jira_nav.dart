@@ -1,4 +1,4 @@
-// Jira 작업 공간 왼쪽 (spec §5.2, 목업 A): 사이트, 알림, 내 이슈, 즐겨찾기 필터, 저장한 보기.
+// Jira 작업 공간 왼쪽 (spec §5.2, 목업 A): 사이트, 알림, 내 이슈(맡은 일·올린 일·@나·지켜보기), 즐겨찾기 필터, 저장한 필터.
 // J3부터 앱 사이드바 자리에 들어간다 (spec 2026-12-02-jira-easy §2.6, ui/jira_view.dart `JiraScreenNav`).
 
 import 'package:material_ui/material_ui.dart';
@@ -48,8 +48,14 @@ class JiraNavPane extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.pal;
     final c = ws.counts;
-    Widget mine(JiraMine m, String label, int? count) =>
-        _NavItem(id: 'mine-${m.name}', label: label, count: count, on: ws.nav == JiraNavMine(m), onTap: () => ws.selectNav(JiraNavMine(m)));
+    Widget mine(JiraMine m, IconData icon, String label, int? count) => _NavItem(
+      id: 'mine-${m.name}',
+      icon: icon,
+      label: label,
+      count: count,
+      on: ws.nav == JiraNavMine(m),
+      onTap: () => ws.selectNav(JiraNavMine(m)),
+    );
     return Container(
       color: p.panel,
       child: ListView(
@@ -78,10 +84,15 @@ class JiraNavPane extends StatelessWidget {
             ),
           ),
           JiraSection(L.jiraMyIssues),
-          mine(JiraMine.assigned, L.jiraMineAssigned, c.assigned),
-          mine(JiraMine.reported, L.jiraMineReported, c.reported),
-          mine(JiraMine.mentioned, L.jiraMineMentioned, ws.nav == const JiraNavMine(JiraMine.mentioned) && !ws.loading ? ws.rows.length : null),
-          mine(JiraMine.watching, L.jiraMineWatching, c.watching),
+          mine(JiraMine.assigned, Icons.radio_button_checked, L.jiraMineAssigned, c.assigned),
+          mine(JiraMine.reported, Icons.edit_outlined, L.jiraMineReported, c.reported),
+          mine(
+            JiraMine.mentioned,
+            Icons.alternate_email,
+            L.jiraMineMentioned,
+            ws.nav == const JiraNavMine(JiraMine.mentioned) && !ws.loading ? ws.rows.length : null,
+          ),
+          mine(JiraMine.watching, Icons.visibility_outlined, L.jiraMineWatching, c.watching),
           if (team case final t?)
             ListenableBuilder(
               listenable: t,
@@ -123,6 +134,7 @@ class JiraNavPane extends StatelessWidget {
           for (final v in ws.siteViews)
             _NavItem(
               id: 'view-${v.name}',
+              icon: Icons.filter_alt_outlined,
               label: v.name,
               on: ws.nav == JiraNavView(v),
               onTap: () => ws.selectNav(JiraNavView(v)),
@@ -141,7 +153,7 @@ class JiraNavPane extends StatelessWidget {
   }
 }
 
-/// [+ 지금 보기를 저장]: 이름을 묻고 저장한다.
+/// [＋ 필터 저장]: 이름을 묻고 저장한다 (설정 키는 그대로 `jira_views`).
 Future<void> saveViewDialog(BuildContext context, JiraWorkspaceController ws, {JiraSavedView? rename}) =>
     showDialog<void>(context: context, builder: (_) => _ViewNameDialog(ws: ws, rename: rename));
 

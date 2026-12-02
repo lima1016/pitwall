@@ -1,4 +1,5 @@
-// 가운데: 머리줄, [기본 | JQL], 칩 또는 JQL 입력, 이슈 표, 아래 줄 (spec §5.3, 목업 A).
+// 가운데: 머리 줄 한 줄(제목·개수 | 검색 · [필터] · {} · ↻, JQL이면 입력칸), 켠 것 칩 줄, 이슈 표, 아래 줄
+// (spec §5.3, 2026-12-03 "3줄씩 있으니까 별로" → 한 줄).
 // 표는 보이는 줄만 그린다(ListView.builder). 스크롤 끝에서 다음 페이지, 500개에서 멈춘다.
 
 import 'package:flutter/services.dart';
@@ -49,16 +50,6 @@ class JiraListPane extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
           child: _Head(ws: ws, newChanges: newChanges, onBack: onBack),
         ),
-        if (ws.searchable)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
-            child: ws.jqlMode
-                ? _JqlBox(ws: ws)
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [JiraQuickBar(ws: ws), const SizedBox(height: 6), JiraChipsBar(ws: ws)],
-                  ),
-          ),
         Divider(height: 1, color: p.line),
         Expanded(child: _Body(ws: ws, onOpenAccounts: onOpenAccounts)),
         Container(
@@ -89,84 +80,128 @@ class _Head extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
+    final lead = [
+      if (onBack != null) ...[
+        PwIconButton(key: const ValueKey('jira-list-back'), icon: Icons.arrow_back, tooltip: L.jiraBack, onPressed: onBack),
+        const SizedBox(width: 4),
+      ],
+    ];
+    final title = Text(
+      jiraNavTitle(ws.nav),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: F.text(size: 15, weight: 620, color: p.fg),
+    );
+    final trail = [
+      if (ws.searchable) ...[_JqlToggle(ws: ws), const SizedBox(width: 2)],
+      PwIconButton(
+        key: const ValueKey('jira-refresh'),
+        icon: Icons.refresh,
+        tooltip: L.jiraRefresh,
+        onPressed: ws.loading ? null : () => ws.refresh(),
+      ),
+    ];
+    if (ws.searchable && ws.jqlMode) return _JqlRow(ws: ws, lead: [...lead, title], trail: trail);
     final count = ws.total ?? (ws.hasMore ? null : ws.rows.length);
     final sub = [
       if (count != null) L.jiraOpenCount(count),
       if (ws.refreshedAt != null && !ws.loading) L.jiraJustRefreshed,
     ].join(' · ');
-    return LayoutBuilder(builder: (context, box) => _row(context, p, sub, tight: box.maxWidth < 320));
-  }
-
-  /// [tight]: 아주 좁으면 [기본 | JQL]을 줄여 넣는다.
-  Widget _row(BuildContext context, Palette p, String sub, {required bool tight}) {
-    final mode = Segmented<bool>(
-      value: ws.jqlMode,
-      keyPrefix: 'jira-mode',
-      options: [
-        SegmentOption(false, L.jiraModeBasic, id: 'basic'),
-        SegmentOption(true, 'JQL', id: 'jql'),
-      ],
-      onChanged: (on) async {
-        if (!on && ws.jqlEdited) {
-          final ok = await showConfirm(
-            context,
-            title: L.jiraDropJqlTitle,
-            body: L.jiraDropJqlBody,
-            confirmLabel: L.jiraDropJqlOk,
-          );
-          if (!ok) return;
-        }
-        ws.setJqlMode(on);
-      },
-    );
-    return Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
       children: [
-        if (onBack != null) ...[
-          PwIconButton(key: const ValueKey('jira-list-back'), icon: Icons.arrow_back, tooltip: L.jiraBack, onPressed: onBack),
-          const SizedBox(width: 4),
-        ],
-        Flexible(
-          child: Text(
-            jiraNavTitle(ws.nav),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: F.text(size: 15, weight: 620, color: p.fg),
+        LayoutBuilder(
+          builder: (context, box) => Row(
+            children: [
+              ...lead,
+              Expanded(
+                child: Row(
+                  children: [
+                    Flexible(flex: 3, child: title),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      flex: 2,
+                      child: Text(
+                        newChanges ? L.jiraNewChanges : sub,
+                        key: const ValueKey('jira-list-sub'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: F.text(size: 12, color: newChanges ? jiraBlue : p.muted),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (ws.searchable) ...[
+                const SizedBox(width: 8),
+                SizedBox(width: (box.maxWidth * 0.3).clamp(90.0, 240.0), child: JiraSearchField(ws: ws)),
+                const SizedBox(width: 6),
+                JiraFilterButton(ws: ws),
+                const SizedBox(width: 4),
+              ],
+              ...trail,
+            ],
           ),
         ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(
-            newChanges ? L.jiraNewChanges : sub,
-            key: const ValueKey('jira-list-sub'),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: F.text(size: 12, color: newChanges ? jiraBlue : p.muted),
-          ),
-        ),
-        if (ws.searchable) ...[
-          if (tight) Flexible(flex: 3, child: FittedBox(fit: BoxFit.scaleDown, child: mode)) else mode,
-          const SizedBox(width: 6),
-        ],
-        PwIconButton(
-          key: const ValueKey('jira-refresh'),
-          icon: Icons.refresh,
-          tooltip: L.jiraRefresh,
-          onPressed: ws.loading ? null : () => ws.refresh(),
-        ),
+        if (ws.searchable) JiraActiveChips(ws: ws),
       ],
     );
   }
 }
 
-class _JqlBox extends StatefulWidget {
-  const _JqlBox({required this.ws});
+/// `{}`: 기본 ↔ JQL. JQL이면 강조. 손으로 고친 JQL을 버릴 때는 묻는다.
+class _JqlToggle extends StatelessWidget {
+  const _JqlToggle({required this.ws});
   final JiraWorkspaceController ws;
 
   @override
-  State<_JqlBox> createState() => _JqlBoxState();
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final on = ws.jqlMode;
+    return Tooltip(
+      key: const ValueKey('jira-jql-toggle'),
+      message: L.jiraJqlToggle,
+      child: Semantics(
+        button: true,
+        toggled: on,
+        label: L.jiraJqlToggle,
+        child: HoverSurface(
+          onTap: () async {
+            if (on && ws.jqlEdited) {
+              final ok = await showConfirm(
+                context,
+                title: L.jiraDropJqlTitle,
+                body: L.jiraDropJqlBody,
+                confirmLabel: L.jiraDropJqlOk,
+              );
+              if (!ok) return;
+            }
+            ws.setJqlMode(!on);
+          },
+          color: on ? jiraBlue.withValues(alpha: 0.14) : const Color(0x00000000),
+          noBorder: true,
+          radius: R.sm,
+          padding: const EdgeInsets.all(4),
+          child: Icon(Icons.data_object, size: 15, color: on ? jiraBlue : p.muted),
+        ),
+      ),
+    );
+  }
 }
 
-class _JqlBoxState extends State<_JqlBox> {
+/// JQL 모드의 머리 줄: 제목 | JQL 입력칸 | {} ↻. 오류는 그 아래 한 줄.
+class _JqlRow extends StatefulWidget {
+  const _JqlRow({required this.ws, required this.lead, required this.trail});
+  final JiraWorkspaceController ws;
+  final List<Widget> lead;
+  final List<Widget> trail;
+
+  @override
+  State<_JqlRow> createState() => _JqlRowState();
+}
+
+class _JqlRowState extends State<_JqlRow> {
   late final _text = TextEditingController(text: widget.ws.jqlText);
 
   @override
@@ -184,17 +219,29 @@ class _JqlBoxState extends State<_JqlBox> {
   Widget build(BuildContext context) {
     final err = widget.ws.listError;
     final tooLong = _text.text.length > maxJql;
+    final lead = widget.lead;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        PwTextField(
-          key: const ValueKey('jira-jql'),
-          controller: _text,
-          mono: true,
-          hint: L.jiraJqlHint,
-          onChanged: (_) => setState(() {}),
-          onSubmitted: (_) => _submit(),
+        Row(
+          children: [
+            ...lead.take(lead.length - 1),
+            ConstrainedBox(constraints: const BoxConstraints(maxWidth: 160), child: lead.last),
+            const SizedBox(width: 10),
+            Expanded(
+              child: PwTextField(
+                key: const ValueKey('jira-jql'),
+                controller: _text,
+                mono: true,
+                hint: L.jiraJqlHint,
+                onChanged: (_) => setState(() {}),
+                onSubmitted: (_) => _submit(),
+              ),
+            ),
+            const SizedBox(width: 6),
+            ...widget.trail,
+          ],
         ),
         if (tooLong)
           Padding(padding: const EdgeInsets.only(top: 6), child: InlineError(L.jiraJqlTooLong))

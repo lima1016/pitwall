@@ -1005,25 +1005,25 @@ class KoStrings extends Strings {
   @override
   final jiraMyIssues = '내 이슈';
   @override
-  final jiraMineAssigned = '내 담당';
+  final jiraMineAssigned = '맡은 일';
   @override
-  final jiraMineReported = '내가 보고함';
+  final jiraMineReported = '올린 일';
   @override
-  final jiraMineMentioned = '나를 멘션';
+  final jiraMineMentioned = '@나';
   @override
-  final jiraMineWatching = '지켜보는 중';
+  final jiraMineWatching = '지켜보기';
   @override
-  final jiraFavFilters = '저장한 필터 (Jira 즐겨찾기)';
+  final jiraFavFilters = 'Jira 즐겨찾기';
   @override
-  final jiraSavedViews = 'pitwall에 저장한 보기';
+  final jiraSavedViews = '저장한 필터';
   @override
-  final jiraSaveView = '+ 지금 보기를 저장';
+  final jiraSaveView = '＋ 필터 저장';
   @override
-  final jiraSaveViewTitle = '보기 저장';
+  final jiraSaveViewTitle = '필터 저장';
   @override
   final jiraViewName = '이름';
   @override
-  final jiraViewMenu = '보기 메뉴';
+  final jiraViewMenu = '필터 메뉴';
   @override
   final jiraSave = '저장';
   @override
@@ -1031,7 +1031,7 @@ class KoStrings extends Strings {
   @override
   final jiraDelete = '지우기';
   @override
-  final jiraViewsFull = '저장한 보기는 30개까지입니다';
+  final jiraViewsFull = '저장한 필터는 30개까지입니다';
   @override
   String jiraOpenCount(int n) => "이슈 $n개";
   @override
@@ -1039,7 +1039,17 @@ class KoStrings extends Strings {
   @override
   final jiraNewChanges = '새 변경 있음 · ↻';
   @override
-  final jiraModeBasic = '기본';
+  final jiraJqlToggle = 'JQL';
+  @override
+  final jiraFilter = '필터';
+  @override
+  final jiraQuickViews = '빠른 보기';
+  @override
+  final jiraConditions = '조건';
+  @override
+  final jiraCondAny = '전체';
+  @override
+  final jiraClearAll = '모두 지우기';
   @override
   final jiraRefresh = '새로고침';
   @override
