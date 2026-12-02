@@ -1312,6 +1312,16 @@ class EnStrings extends Strings {
   String jiraPersonDone(int n) => 'Done $n';
   @override
   final jiraShowMore = 'Show';
+  @override
+  final jiraAssignChange = 'Change assignee';
+  @override
+  final jiraAssignSearch = 'Find a person';
+  @override
+  final jiraAssignNone = 'No one found';
+  @override
+  final jiraAssignNoPerm = "You don't have permission to change this issue's assignee";
+  @override
+  final jiraAssignUnknown = 'Could not confirm the change. Check the assignee.';
 
   static String _month(DateTime d) =>
       const ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.month - 1];

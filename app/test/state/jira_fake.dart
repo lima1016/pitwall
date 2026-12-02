@@ -173,15 +173,23 @@ class FakeWorkspaceApi implements JiraWorkspaceApi {
     return onTeam?.call(boardId, stalledStatuses) ?? team;
   }
 
+  /// 있으면 담당자 후보 찾기가 이것을 기다린다 (차례로 하나씩 쓴다).
+  final pendingAssignable = <Completer<List<JiraUser>>>[];
+
+  /// 있으면 담당자 바꾸기가 이것을 기다린다.
+  Completer<void>? assignPending;
+
   @override
   Future<List<JiraUser>> jiraAssignable(String site, String key, String q) async {
     calls.add('assignable:$key:$q');
+    if (pendingAssignable.isNotEmpty) return pendingAssignable.removeAt(0).future;
     return users;
   }
 
   @override
   Future<void> jiraAssign(String site, String key, String userId) async {
     calls.add('assign:$key:$userId');
+    if (assignPending case final p?) await p.future;
     if (assignError case final e?) throw e;
   }
 }

@@ -1284,6 +1284,16 @@ class KoStrings extends Strings {
   @override
   final jiraShowMore = '펼치기';
   @override
+  final jiraAssignChange = '담당자 바꾸기';
+  @override
+  final jiraAssignSearch = '사람 찾기';
+  @override
+  final jiraAssignNone = '찾은 사람이 없습니다';
+  @override
+  final jiraAssignNoPerm = '이 이슈의 담당자를 바꿀 권한이 없습니다';
+  @override
+  final jiraAssignUnknown = '바뀌었는지 확인하지 못했습니다. 담당자를 확인해 주세요.';
+  @override
   final settingsJiraGroup = 'Jira 알림';
   @override
   final settingsJiraNotify = '할당·멘션 알림';

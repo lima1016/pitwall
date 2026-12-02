@@ -238,6 +238,49 @@ void main() {
       expect(c.commentState, JiraCommentState.idle);
     });
 
+    test('담당자 바꾸기: 한 번만 보내고 보내는 동안 잠근다, 성공하면 상세를 다시 받는다', () async {
+      await c.open(nav: assigned);
+      await settle();
+      await c.select('PW-1');
+      final gate = api.assignPending = Completer<void>();
+      final f = c.assign(const JiraUser(id: 'acc:1', name: 'Kim'));
+      expect(c.assigning, isTrue);
+      await c.assign(const JiraUser(id: 'acc:2', name: 'Lee'));
+      expect(api.count('assign:'), 1, reason: '보내는 동안 두 번째는 보내지 않는다');
+      gate.complete();
+      await f;
+      expect(c.assigning, isFalse);
+      expect(c.assignError, isNull);
+      expect(api.calls.where((x) => x.startsWith('assign:')), ['assign:PW-1:acc:1']);
+      expect(api.count('issue:PW-1'), 2);
+    });
+
+    test('담당자 바꾸기: 403은 다시 받지 않고 남긴다, 결과를 모르면 다시 보내지 않고 상세만 받는다', () async {
+      await c.open(nav: assigned);
+      await settle();
+      await c.select('PW-1');
+      api.assignError = const ApiException(403, 'forbidden');
+      await c.assign(const JiraUser(id: 'acc:1', name: 'Kim'));
+      expect(c.assignError?.kind, JiraErrorKind.unauthorized);
+      expect(api.count('issue:PW-1'), 1);
+      api.assignError = unknownResult;
+      await c.assign(const JiraUser(id: 'acc:1', name: 'Kim'));
+      expect(c.assignError?.kind, JiraErrorKind.unknownResult);
+      expect(api.count('assign:'), 2, reason: '누를 때마다 한 번, 재시도 0번');
+      expect(api.count('issue:PW-1'), 2);
+      await c.select('PW-2');
+      expect(c.assignError, isNull, reason: '다른 이슈를 열면 지운다');
+    });
+
+    test('담당자 후보: 빈 글자도 묻고(Server 빈 검색), 10명까지', () async {
+      await c.open(nav: assigned);
+      await settle();
+      await c.select('PW-1');
+      api.users = [for (var i = 0; i < 12; i++) JiraUser(id: 'u$i', name: 'U$i')];
+      expect(await c.searchAssignable(''), hasLength(10));
+      expect(api.calls.last, 'assignable:PW-1:');
+    });
+
     test('사람 찾기: 빈 글자는 요청하지 않는다', () async {
       await c.open(nav: assigned);
       await settle();

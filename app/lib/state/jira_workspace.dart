@@ -183,6 +183,10 @@ class JiraWorkspaceController extends ChangeNotifier {
   JiraCommentState commentState = JiraCommentState.idle;
   JiraError? commentError;
 
+  /// 담당자를 바꾸는 중 (J3). 그동안 담당자 칸을 잠근다.
+  bool assigning = false;
+  JiraError? assignError;
+
   // ---- 저장한 보기 ----
 
   List<JiraSavedView> views;
@@ -444,6 +448,8 @@ class JiraWorkspaceController extends ChangeNotifier {
     transitionError = null;
     commentState = JiraCommentState.idle;
     commentError = null;
+    assigning = false;
+    assignError = null;
   }
 
   /// 줄·알림을 누르면 오른쪽 상세를 연다.
@@ -541,6 +547,44 @@ class JiraWorkspaceController extends ChangeNotifier {
     _notify();
     await reloadDetail();
     return true;
+  }
+
+  /// 담당자 후보 최대 수.
+  static const maxAssignable = 10;
+
+  /// 담당자 고르기 (J3, spec 2026-12-02-jira-easy §8): 지금 이슈의 담당자 후보.
+  /// 빈 글자도 묻는다 (Server는 빈 검색으로 후보를 준다). 실패하면 빈 목록.
+  Future<List<JiraUser>> searchAssignable(String q) async {
+    final s = site, key = selectedKey;
+    if (s == null || key == null) return const [];
+    try {
+      final list = await api.jiraAssignable(s.siteId, key, q.trim());
+      return _disposed ? const [] : list.take(maxAssignable).toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// 담당자를 한 번 바꾼다. 확인 없음, 재시도 없음, 보내는 동안 다시 부르면 무시한다.
+  /// 성공이면 상세(와 목록의 그 줄)를 다시 받는다. 결과를 모르면 다시 보내지 않고 상세만 받는다.
+  Future<void> assign(JiraUser user) async {
+    final s = site, key = selectedKey;
+    if (s == null || key == null || assigning) return;
+    final gen = _detailGen;
+    assigning = true;
+    assignError = null;
+    _notify();
+    try {
+      await api.jiraAssign(s.siteId, key, user.id);
+    } catch (e) {
+      if (_disposed || gen != _detailGen) return;
+      assignError = JiraError.of(e);
+    }
+    if (_disposed || gen != _detailGen) return;
+    assigning = false;
+    _notify();
+    final err = assignError;
+    if (err == null || err.kind == JiraErrorKind.unknownResult) await reloadDetail();
   }
 
   /// 사람 칩에서 고른 사람 이름 (id → 이름). 칩 글자에 쓴다.

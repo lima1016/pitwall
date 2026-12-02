@@ -714,6 +714,11 @@ abstract class Strings {
   String get jiraPersonFirst;
   String jiraPersonDone(int n);
   String get jiraShowMore;
+  String get jiraAssignChange;
+  String get jiraAssignSearch;
+  String get jiraAssignNone;
+  String get jiraAssignNoPerm;
+  String get jiraAssignUnknown;
   String get settingsJiraGroup;
   String get settingsJiraNotify;
   String get settingsJiraInterval;
