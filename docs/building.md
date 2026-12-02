@@ -21,9 +21,6 @@ In PowerShell:
 git clone https://github.com/lima1016/pitwall.git
 cd pitwall
 
-# web UI (embedded into the server binary)
-cd web; npm ci; npm run build; cd ..
-
 # server / CLI  ->  target\release\pitwall.exe
 cargo build --release -p pitwall-cli
 
@@ -53,8 +50,6 @@ This adds pitwall hooks to `~/.claude/settings.json`. It backs up the file, show
 ## 5. Run
 
 Start `pitwall_app.exe` from that folder (pin it to the taskbar if you like). Sessions you start from the app, and any `claude` you run in your own terminals after step 4, show up on the board.
-
-Prefer the browser? Run `pitwall.exe` alone — it serves the same board on `http://127.0.0.1` and opens your browser.
 
 ## Uninstall
 
@@ -89,4 +84,3 @@ See [DESIGN.md](DESIGN.md) for the full design (Korean).
 
 - **Server & CLI:** Rust (tokio, axum, portable-pty)
 - **Desktop app:** Flutter (Windows)
-- **Web UI:** TypeScript, React, Vite, xterm.js
