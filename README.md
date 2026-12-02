@@ -12,7 +12,7 @@ One screen for every Claude Code session across your projects: see who is workin
 - **"Needs you" inbox**: sessions waiting on a permission prompt or your answer, plus a Windows notification.
 - **Approve in place**: Allow / Deny from the app. pitwall never approves on its own.
 - **Start sessions from the app** in a project folder or a new git worktree, with tabs and up to 4 terminals side by side. Paste images into Claude Code with `Alt+V` (or `Ctrl+V`).
-- **Usage dashboard**: tokens per project and model.
+- **Dashboard**: see what Claude Code leaves on disk and clean up old files and merged worktrees, plus pitwall's own memory and terminal status.
 - **Project memory**: view and edit `CLAUDE.md` and `.claude/` rules.
 - A small desk pet that reacts to your sessions (bring your own SVG).
 
@@ -41,7 +41,9 @@ The installer connects pitwall to Claude Code by adding hooks to `~/.claude/sett
 ## Privacy & safety
 
 - Runs only on your machine (`127.0.0.1`), protected by a random token. No telemetry.
-- The only outside connections are for updates: at startup and then every 6 hours, the app asks GitHub for the latest release (no token or personal data), and when you click **Update** it downloads that release's zip and `.sha256`. Turn the check off in Settings → General.
+- The only outside connections are for updates and for accounts you connect:
+  - Updates: at startup and then every 6 hours, the app asks GitHub for the latest release (no token or personal data), and when you click **Update** it downloads that release's zip and `.sha256`. Turn the check off in Settings → General.
+  - Connected accounts (GitHub, GitLab, Jira): only after you register one in Settings. The server then talks only to the addresses you registered, and tokens stay in Windows Credential Manager.
 - Permission requests are answered only when you click.
 
 ## Code signing policy
@@ -51,7 +53,7 @@ Windows release binaries (`pitwall.exe`, `pitwall_app.exe`) are currently unsign
 - When signing is enabled, only binaries built by this repository's GitHub Actions release workflow from a `v*` tag are signed. Third-party files in the zip (Flutter engine, VC++ runtime) are shipped unchanged.
 - Committers and reviewers: [lima1016](https://github.com/lima1016). Changes from other contributors are reviewed before merge.
 - Approvers: [lima1016](https://github.com/lima1016). Every signing request is approved by hand.
-- Privacy: pitwall does not send your data anywhere. Its only network traffic outside your machine is the update check to `api.github.com` and, when you click **Update**, downloading that release from GitHub (see above).
+- Privacy: pitwall does not send your data anywhere. Its only network traffic outside your machine is the update check to `api.github.com`, downloading a release from GitHub when you click **Update**, and requests to the GitHub, GitLab or Jira addresses you register as connected accounts (see above).
 
 ## More
 
