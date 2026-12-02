@@ -6,6 +6,7 @@
 #include <flutter/method_channel.h>
 #include <windows.h>
 #include <shellapi.h>
+#include <commctrl.h>
 
 #include <cstdint>
 #include <memory>
@@ -38,6 +39,10 @@ class DesktopChannel {
   // FlutterWindow가 이 객체를 desktop_에 넣은 뒤에 불러야 한다.
   void ApplyFrame();
 
+  // 파일 끌어다 놓기를 Flutter 화면 자식 창에서도 받는다 (DESIGN.md M6.6). 마우스 아래 자식 창이
+  // 파일을 받지 않으면 Windows는 부모로 올려 보내지 않고 금지 커서를 보인다.
+  void AcceptDropsOn(HWND child);
+
   // 최상위 창 메시지를 먼저 본다. 처리했으면 true.
   bool HandleMessage(UINT message, WPARAM wparam, LPARAM lparam);
 
@@ -69,10 +74,16 @@ class DesktopChannel {
   void NotifyMaximized();
   // WM_DROPFILES: 경로들과 놓은 자리를 앱에 넘기고 drop을 놓아 준다.
   void SendDroppedFiles(HDROP drop);
+  // 자식 창 서브클래스: WM_DROPFILES만 받고 나머지는 엔진 창 프로시저로.
+  static LRESULT CALLBACK ChildDropProc(HWND hwnd, UINT message, WPARAM wparam,
+                                        LPARAM lparam, UINT_PTR id,
+                                        DWORD_PTR self);
   // 최대화 때 화면 밖으로 나가는 테두리 두께 (위쪽을 이만큼 띄운다).
   int MaximizedInset() const;
 
   HWND window_;
+  // 파일 놓기를 받는 Flutter 화면 자식 창 (서브클래스를 건 창). 없으면 nullptr.
+  HWND drop_child_ = nullptr;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> window_channel_;
   bool maximized_ = false;

@@ -102,6 +102,11 @@ void DesktopChannel::ApplyFrame() {
 }
 
 DesktopChannel::~DesktopChannel() {
+  if (drop_child_ != nullptr) {
+    ::RemoveWindowSubclass(drop_child_, &DesktopChannel::ChildDropProc, 1);
+    ::DragAcceptFiles(drop_child_, FALSE);
+    drop_child_ = nullptr;
+  }
   ::DragAcceptFiles(window_, FALSE);
   channel_->SetMethodCallHandler(nullptr);
   window_channel_->SetMethodCallHandler(nullptr);
@@ -163,6 +168,35 @@ void DesktopChannel::NotifyMaximized() {
   args[EncodableValue("maximized")] = EncodableValue(now);
   window_channel_->InvokeMethod(
       "maximizedChanged", std::make_unique<EncodableValue>(std::move(args)));
+}
+
+void DesktopChannel::AcceptDropsOn(HWND child) {
+  if (child == nullptr || drop_child_ != nullptr) {
+    return;
+  }
+  if (!::SetWindowSubclass(child, &DesktopChannel::ChildDropProc, 1,
+                           reinterpret_cast<DWORD_PTR>(this))) {
+    return;
+  }
+  drop_child_ = child;
+  ::DragAcceptFiles(child, TRUE);
+}
+
+LRESULT CALLBACK DesktopChannel::ChildDropProc(HWND hwnd, UINT message,
+                                               WPARAM wparam, LPARAM lparam,
+                                               UINT_PTR /*id*/,
+                                               DWORD_PTR self) {
+  if (message == WM_DROPFILES) {
+    // 자식 창은 최상위 창 클라이언트 (0,0)부터 덮으므로 좌표는 그대로 Flutter 화면 물리 픽셀이다.
+    reinterpret_cast<DesktopChannel*>(self)->SendDroppedFiles(
+        reinterpret_cast<HDROP>(wparam));
+    return 0;
+  }
+  if (message == WM_NCDESTROY) {
+    ::RemoveWindowSubclass(hwnd, &DesktopChannel::ChildDropProc, 1);
+    reinterpret_cast<DesktopChannel*>(self)->drop_child_ = nullptr;
+  }
+  return ::DefSubclassProc(hwnd, message, wparam, lparam);
 }
 
 void DesktopChannel::SendDroppedFiles(HDROP drop) {
