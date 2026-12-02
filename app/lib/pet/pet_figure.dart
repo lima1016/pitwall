@@ -97,11 +97,18 @@ Future<List<ui.Image>> bakePetLayers(List<PetArtLayer> layers, double size, doub
 
 /// SVG들을 [size]×[size] 칸(`BoxFit.contain`, 가운데, viewport로 자름 — `SvgPicture`와 같은 배치)에
 /// [petBakePixels] 픽셀 비트맵으로 굽는다. 하나라도 실패하면 만든 것을 버리고 오류를 낸다.
-Future<List<ui.Image>> bakePetSvgs(List<SvgLoader<Object?>> loaders, double size, double dpr) async {
+/// 한 프레임에 한 장: 장 사이마다 [nextFrame](기본 다음 프레임 끝)을 기다린다 (DESIGN.md 8.1 "펫" 굽기).
+Future<List<ui.Image>> bakePetSvgs(
+  List<SvgLoader<Object?>> loaders,
+  double size,
+  double dpr, {
+  Future<void> Function()? nextFrame,
+}) async {
   final px = petBakePixels(size, dpr, loaders.length);
   final out = <ui.Image>[];
   try {
     for (final loader in loaders) {
+      if (out.isNotEmpty) await (nextFrame ?? () => SchedulerBinding.instance.endOfFrame)();
       final info = await vg.loadPicture(loader, null);
       try {
         final w = info.size.width, h = info.size.height;
@@ -201,7 +208,13 @@ class _PetFigureState extends State<PetFigure> with TickerProviderStateMixin {
     final List<SvgLoader<Object?>> loaders = layered
         ? [for (final l in art!.layers) SvgStringLoader(l.svg)]
         : [art == null ? const SvgAssetLoader(builtinPetAsset) : SvgStringLoader(art.svg)];
-    bakePetSvgs(loaders, size, dpr).then(
+    // 위젯이 없어지면 남은 장을 굽지 않는다(구운 장은 bakePetSvgs가 버린다).
+    Future<void> nextFrame() async {
+      await SchedulerBinding.instance.endOfFrame;
+      if (_disposed) throw StateError('pet figure disposed');
+    }
+
+    bakePetSvgs(loaders, size, dpr, nextFrame: nextFrame).then(
       (images) {
         _baking.remove(key);
         if (_disposed) {
