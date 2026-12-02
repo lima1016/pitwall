@@ -319,7 +319,8 @@ class _PetFigureState extends State<PetFigure> {
   @override
   void didUpdateWidget(PetFigure old) {
     super.didUpdateWidget(old);
-    if (old.art != widget.art) _svgStart = _clock.value; // 새 그림의 애니메이션은 0초부터
+    final artChanged = old.art != widget.art;
+    if (artChanged) _svgStart = _clockNow; // 새 그림의 애니메이션은 0초부터
     final moodChanged = old.mood != widget.mood;
     if (moodChanged && _life0 == AppLifecycleState.inactive) {
       // inactive로 멈춰 있어도 상태가 바뀌면 바로 움직이고, 다시 3초를 센다.
@@ -327,6 +328,8 @@ class _PetFigureState extends State<PetFigure> {
       _armInactive(restart: true);
     }
     _sync(restart: moodChanged);
+    // 간격이 바뀌었을 수 있다(idle 500ms → working 125ms 등): 예약해 둔 다음 장을 새 간격으로 다시 맞춘다.
+    if ((moodChanged || artChanged) && _running && _origin != null && _frameCallback == null) _scheduleNext();
   }
 
   /// 상태 움직임 진행도(0~1). done은 1에서 멈춘다. 애니메이션 줄이기면 0.
@@ -512,7 +515,8 @@ class _PetFigureState extends State<PetFigure> {
                 } else if (still != null) {
                   body = still;
                 } else {
-                  final t = _clock.value - _svgStart;
+                  // 그림이 장 사이에 바뀌면 다음 장까지 시계가 _svgStart보다 작다: 그동안은 0초 자세.
+                  final t = math.max(0.0, _clock.value - _svgStart);
                   body = Stack(
                     children: [
                       for (var i = 0; i < layers.length; i++)

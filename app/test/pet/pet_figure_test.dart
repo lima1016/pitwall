@@ -325,6 +325,17 @@ void main() {
       }
     });
 
+    testWidgets('idle(500ms 간격)에서 working으로 바뀌면 남은 500ms를 기다리지 않고 125ms 간격으로 움직인다', (tester) async {
+      await pumpFigure(tester); // 내장 펫 idle: 500ms
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+      await pumpFigure(tester, mood: PetMood.working);
+      final a = moodMatrix(tester).clone();
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.pump();
+      expect(moodMatrix(tester), isNot(a), reason: '바뀐 뒤 150ms 안에 한 장은 그려야 한다');
+    });
+
     testWidgets('펫을 없애면 시계도 멈춘다', (tester) async {
       await pumpFigure(tester, mood: PetMood.working);
       await tester.pump();
