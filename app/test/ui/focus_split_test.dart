@@ -503,7 +503,7 @@ void main() {
       expect(inputs(sent, 'taga1111'), ['q'], reason: '돌아오면 활성 칸 터미널이 다시 키를 받는다');
     });
 
-    testWidgets('분할 중 알림 클릭(openSession): 칸에 있으면 그 칸 활성, 없으면 활성 칸을 바꾸고 분할은 유지', (tester) async {
+    testWidgets('분할 중 알림 클릭(openSession): 칸에 있으면 그 칸 활성. 다른 프로젝트면 그 프로젝트 배치로, 돌아오면 나눈 그대로', (tester) async {
       final c = await pumpApp(tester, sessions: [
         session('obsa1111'),
         session('obsb2222'),
@@ -525,9 +525,17 @@ void main() {
       c.openSession(c.board.byKey('webc3333')!);
       await tester.pump();
       await tester.pump();
-      expect(paneWidgets(tester).map((p) => p.sessionKey), ['webc3333', 'obsb2222']);
+      // 분할은 프로젝트마다 (2026-12-02): 다른 프로젝트 화면에 앞 프로젝트 칸이 섞이지 않는다.
+      expect(paneWidgets(tester).map((p) => p.sessionKey), ['webc3333'], reason: '"webc | obsb"가 되면 안 된다');
       expect(c.focused?.key, 'webc3333');
       expect(find.byKey(const ValueKey('focus-tab-webc3333')), findsOneWidget, reason: '탭 줄은 지금 세션 프로젝트');
+
+      c.openSession(c.board.byKey('obsb2222')!);
+      await tester.pump();
+      await tester.pump();
+      expect(paneWidgets(tester).map((p) => p.sessionKey), ['obsa1111', 'obsb2222'], reason: '나눠 둔 배치 그대로');
+      expect(paneWidgets(tester)[1].active, isTrue);
+      expect(c.focused?.key, 'obsb2222');
     });
 
     testWidgets('사이드바에서 범위를 고르면 분할을 버린다', (tester) async {
