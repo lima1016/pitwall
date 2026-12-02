@@ -28,6 +28,29 @@ class JiraNavNotices extends JiraNav {
   int get hashCode => 1;
 }
 
+/// 내 할 일 세 칸 (J3, 화면을 열 때 기본). 목록은 [JiraMyWorkController]가 받는다.
+class JiraNavMyWork extends JiraNav {
+  const JiraNavMyWork();
+
+  @override
+  bool operator ==(Object other) => other is JiraNavMyWork;
+
+  @override
+  int get hashCode => 2;
+}
+
+/// 팀 현황 (J3). 숫자는 [JiraTeamController]가 받는다.
+class JiraNavTeam extends JiraNav {
+  const JiraNavTeam(this.boardId);
+  final int boardId;
+
+  @override
+  bool operator ==(Object other) => other is JiraNavTeam && other.boardId == boardId;
+
+  @override
+  int get hashCode => Object.hash(3, boardId);
+}
+
 class JiraNavMine extends JiraNav {
   const JiraNavMine(this.mine);
   final JiraMine mine;
@@ -70,12 +93,22 @@ abstract interface class JiraViewsStore {
 enum JiraCommentState { idle, sending, unknownResult, error }
 
 class JiraWorkspaceController extends ChangeNotifier {
-  JiraWorkspaceController({required this.api, this.store, this.debounce = const Duration(milliseconds: 300)})
-    : views = store?.loadJiraViews() ?? const [];
+  JiraWorkspaceController({
+    required this.api,
+    this.store,
+    this.debounce = const Duration(milliseconds: 300),
+    this.stalledStatuses,
+  }) : views = store?.loadJiraViews() ?? const [];
 
   final JiraWorkspaceApi api;
   final JiraViewsStore? store;
   final Duration debounce;
+
+  /// 사이트의 "멈춤으로 볼 상태" (`app_settings.json` `jira_stalled_statuses`). 부를 때마다 읽는다.
+  final List<String> Function(String siteId)? stalledStatuses;
+
+  /// 화면을 열 때 기본으로 고르는 곳.
+  static const defaultNav = JiraNavMyWork();
 
   static const pageSize = 50;
 
@@ -103,10 +136,26 @@ class JiraWorkspaceController extends ChangeNotifier {
   List<JiraFilter> filters = const [];
   JiraFields fields = JiraFields.empty;
 
+  /// 플래그 필드 id (J3). 없거나 모르면 null.
+  String? flaggedField;
+
+  /// 멈춤 조건 (spec 2026-12-02-jira-easy §5). 플래그 필드도 고른 상태도 없으면 null.
+  String? get stalled {
+    final s = site;
+    if (s == null) return null;
+    return stalledClause(flaggedField, stalledStatuses?.call(s.siteId) ?? const []);
+  }
+
   // ---- 목록 ----
 
   JiraNav nav = const JiraNavNotices();
   JiraChips chips = JiraChips.none;
+
+  /// 켠 빠른 보기 칩 (J3).
+  Set<JiraQuick> quick = const {};
+
+  /// 에픽별 묶기 (J3). 받은 페이지 안에서만 묶는다 (요청 없음).
+  bool epicGroups = false;
   bool jqlMode = false;
 
   /// JQL 모드에서 쓴 글.
@@ -137,6 +186,10 @@ class JiraWorkspaceController extends ChangeNotifier {
   JiraCommentState commentState = JiraCommentState.idle;
   JiraError? commentError;
 
+  /// 담당자를 바꾸는 중 (J3). 그동안 담당자 칸을 잠근다.
+  bool assigning = false;
+  JiraError? assignError;
+
   // ---- 저장한 보기 ----
 
   List<JiraSavedView> views;
@@ -153,7 +206,10 @@ class JiraWorkspaceController extends ChangeNotifier {
   bool get capped => _nextToken != null && rows.length >= maxRows;
 
   /// 칩과 검색을 쓸 수 있는 목록 ("나를 멘션"·알림은 아니다).
-  bool get searchable => nav is! JiraNavNotices && nav != const JiraNavMine(JiraMine.mentioned);
+  bool get searchable => _listNav(nav) && nav != const JiraNavMine(JiraMine.mentioned);
+
+  /// 가운데에 J2 목록을 받는 곳 (알림·내 할 일·팀은 아니다).
+  static bool _listNav(JiraNav n) => n is! JiraNavNotices && n is! JiraNavMyWork && n is! JiraNavTeam;
 
   JiraBase get base => switch (nav) {
     JiraNavMine(mine: JiraMine.assigned) => JiraBase.assigned,
@@ -164,8 +220,8 @@ class JiraWorkspaceController extends ChangeNotifier {
     _ => const JiraBase(''),
   };
 
-  /// 칩이 만든 JQL.
-  String get builtJql => buildJql(base, chips);
+  /// 칩과 빠른 보기 칩이 만든 JQL.
+  String get builtJql => withQuick(buildJql(base, chips), quick, stalled: stalled);
 
   /// 지금 검색에 쓰는 JQL.
   String get currentJql => jqlMode ? jqlText : builtJql;
@@ -192,7 +248,7 @@ class JiraWorkspaceController extends ChangeNotifier {
       return;
     }
     unawaited(_loadSiteData());
-    selectNav(nav ?? (hasUnread ? const JiraNavNotices() : const JiraNavMine(JiraMine.assigned)));
+    selectNav(nav ?? (hasUnread ? const JiraNavNotices() : defaultNav));
     if (issueKey != null) unawaited(select(issueKey, commentId: commentId));
   }
 
@@ -204,9 +260,10 @@ class JiraWorkspaceController extends ChangeNotifier {
     counts = const JiraCounts();
     filters = const [];
     fields = JiraFields.empty;
+    flaggedField = null;
     _clearDetail();
     unawaited(_loadSiteData());
-    selectNav(nav is JiraNavNotices ? nav : const JiraNavMine(JiraMine.assigned));
+    selectNav(nav is JiraNavNotices ? nav : defaultNav);
   }
 
   Future<void> _loadSiteData() async {
@@ -215,6 +272,7 @@ class JiraWorkspaceController extends ChangeNotifier {
     await Future.wait([
       _guard(() => api.jiraFields(s.siteId), (v) => fields = v, s),
       _guard(() => api.jiraFilters(s.siteId), (v) => filters = v, s),
+      _guard(() => api.jiraFlaggedField(s.siteId), (v) => flaggedField = v, s),
       _loadCounts(),
     ]);
   }
@@ -241,11 +299,13 @@ class JiraWorkspaceController extends ChangeNotifier {
   void selectNav(JiraNav next) {
     nav = next;
     chips = JiraChips.none;
+    quick = const {};
+    epicGroups = false;
     jqlMode = false;
     jqlText = '';
     _timer?.cancel();
     _resetList();
-    if (next is JiraNavNotices) {
+    if (!_listNav(next)) {
       _listGen++;
       _notify();
       return;
@@ -264,6 +324,23 @@ class JiraWorkspaceController extends ChangeNotifier {
   /// 칩·검색을 바꾼다. 300ms 뒤 한 번 검색한다.
   void setChips(JiraChips next) {
     chips = next;
+    _notify();
+    _schedule();
+  }
+
+  /// [에픽별 묶기]를 보인다: Cloud이거나, 받은 줄 중 하나라도 에픽이 있다 (Server/DC는 보통 없다).
+  bool get canGroupByEpic => (site?.cloud ?? false) || rows.any((r) => r.parent != null);
+
+  /// [에픽별 묶기]를 켜고 끈다. 다시 묻지 않는다.
+  void setEpicGroups(bool on) {
+    if (on == epicGroups) return;
+    epicGroups = on;
+    _notify();
+  }
+
+  /// 빠른 보기 칩을 켜고 끈다. 300ms 뒤 한 번 검색한다.
+  void setQuick(Set<JiraQuick> next) {
+    quick = Set.unmodifiable(next);
     _notify();
     _schedule();
   }
@@ -300,7 +377,7 @@ class JiraWorkspaceController extends ChangeNotifier {
   /// [↻]: 개수와 지금 목록을 다시 받는다.
   Future<void> refresh() async {
     unawaited(_loadCounts());
-    if (nav is JiraNavNotices) return;
+    if (!_listNav(nav)) return;
     await _search();
   }
 
@@ -385,6 +462,8 @@ class JiraWorkspaceController extends ChangeNotifier {
     transitionError = null;
     commentState = JiraCommentState.idle;
     commentError = null;
+    assigning = false;
+    assignError = null;
   }
 
   /// 줄·알림을 누르면 오른쪽 상세를 연다.
@@ -482,6 +561,44 @@ class JiraWorkspaceController extends ChangeNotifier {
     _notify();
     await reloadDetail();
     return true;
+  }
+
+  /// 담당자 후보 최대 수.
+  static const maxAssignable = 10;
+
+  /// 담당자 고르기 (J3, spec 2026-12-02-jira-easy §8): 지금 이슈의 담당자 후보.
+  /// 빈 글자도 묻는다 (Server는 빈 검색으로 후보를 준다). 실패하면 빈 목록.
+  Future<List<JiraUser>> searchAssignable(String q) async {
+    final s = site, key = selectedKey;
+    if (s == null || key == null) return const [];
+    try {
+      final list = await api.jiraAssignable(s.siteId, key, q.trim());
+      return _disposed ? const [] : list.take(maxAssignable).toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// 담당자를 한 번 바꾼다. 확인 없음, 재시도 없음, 보내는 동안 다시 부르면 무시한다.
+  /// 성공이면 상세(와 목록의 그 줄)를 다시 받는다. 결과를 모르면 다시 보내지 않고 상세만 받는다.
+  Future<void> assign(JiraUser user) async {
+    final s = site, key = selectedKey;
+    if (s == null || key == null || assigning) return;
+    final gen = _detailGen;
+    assigning = true;
+    assignError = null;
+    _notify();
+    try {
+      await api.jiraAssign(s.siteId, key, user.id);
+    } catch (e) {
+      if (_disposed || gen != _detailGen) return;
+      assignError = JiraError.of(e);
+    }
+    if (_disposed || gen != _detailGen) return;
+    assigning = false;
+    _notify();
+    final err = assignError;
+    if (err == null || err.kind == JiraErrorKind.unknownResult) await reloadDetail();
   }
 
   /// 사람 칩에서 고른 사람 이름 (id → 이름). 칩 글자에 쓴다.

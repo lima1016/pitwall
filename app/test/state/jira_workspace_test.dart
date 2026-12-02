@@ -14,6 +14,8 @@ import 'jira_fake.dart';
 
 Future<void> settle() => Future<void>.delayed(Duration.zero);
 
+const assigned = JiraNavMine(JiraMine.assigned);
+
 void main() {
   group('JQL 만들기', () {
     test('내 담당: 기본은 완료 제외, 정렬은 업데이트 순', () {
@@ -61,14 +63,65 @@ void main() {
       if (!c.disposed) c.dispose();
     });
 
-    test('열면 사이트·값 목록·필터·개수를 한 번 받고, 안 읽은 알림이 없으면 내 담당', () async {
+    test('열면 사이트·값 목록·필터·개수·플래그 필드를 한 번 받고, 안 읽은 알림이 없으면 내 할 일 (목록은 받지 않는다)', () async {
       await c.open();
       await settle();
       expect(c.site?.siteId, 's1');
-      expect(c.nav, const JiraNavMine(JiraMine.assigned));
-      expect((api.count('fields'), api.count('filters'), api.count('counts'), api.count('search')), (1, 1, 1, 1));
-      expect(c.rows.map((r) => r.key), ['PW-1', 'PW-2']);
+      expect(c.nav, const JiraNavMyWork());
+      expect((api.count('fields'), api.count('filters'), api.count('counts'), api.count('flagged')), (1, 1, 1, 1));
+      expect(api.count('search'), 0, reason: '내 할 일은 JiraMyWorkController가 묻는다');
+      expect(c.searchable, isFalse);
       expect(c.counts.assigned, 12);
+    });
+
+    test('내 담당을 고르면 목록을 받는다', () async {
+      await c.open(nav: assigned);
+      await settle();
+      expect(c.nav, const JiraNavMine(JiraMine.assigned));
+      expect(api.count('search'), 1);
+      expect(c.rows.map((r) => r.key), ['PW-1', 'PW-2']);
+    });
+
+    test('팀을 고르면 목록을 받지 않고, 사이트를 바꾸면 내 할 일로 돌아간다', () async {
+      final api2 = FakeWorkspaceApi(sites: [site1, const JiraSite(siteId: 's2', cloud: false, baseUrl: 'https://j')]);
+      final c2 = JiraWorkspaceController(api: api2);
+      addTearDown(c2.dispose);
+      await c2.open();
+      await settle();
+      c2.selectNav(const JiraNavTeam(7));
+      expect(c2.nav, const JiraNavTeam(7));
+      expect(c2.nav == const JiraNavTeam(8), isFalse);
+      expect((api2.count('search'), c2.searchable), (0, false));
+      await c2.refresh();
+      expect(api2.count('search'), 0);
+      c2.setSite('s2');
+      expect(c2.nav, const JiraNavMyWork());
+    });
+
+    test('빠른 보기 칩: 300ms 뒤 한 번, JQL에 AND로 붙고, 다른 목록을 고르면 꺼진다', () async {
+      await c.open(nav: assigned);
+      await settle();
+      final before = api.count('search');
+      c.setQuick({JiraQuick.unassigned});
+      c.setQuick({JiraQuick.unassigned, JiraQuick.sprint});
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      expect(api.count('search'), before + 1);
+      expect(api.searches.last.$1,
+          'assignee = currentUser() AND statusCategory != Done AND sprint in openSprints() AND assignee is EMPTY ORDER BY updated DESC');
+      c.selectNav(const JiraNavMine(JiraMine.reported));
+      expect(c.quick, isEmpty);
+    });
+
+    test('멈춤 조건: 플래그 필드와 고른 상태로 만들고, 없으면 null', () async {
+      api.flaggedField = 'customfield_10021';
+      final c2 = JiraWorkspaceController(api: api, stalledStatuses: (site) => site == 's1' ? ['3'] : const []);
+      addTearDown(c2.dispose);
+      expect(c2.stalled, isNull, reason: '사이트를 열기 전');
+      await c2.open(nav: assigned);
+      await settle();
+      expect(c2.stalled, '(cf[10021] is not EMPTY OR status in (3))');
+      c2.setQuick({JiraQuick.stalled});
+      expect(c2.builtJql, contains('AND (cf[10021] is not EMPTY OR status in (3)) ORDER BY'));
     });
 
     test('안 읽은 알림이 있으면 알림을 고르고 목록을 받지 않는다', () async {
@@ -79,7 +132,7 @@ void main() {
     });
 
     test('디바운스: 연달아 바꾸면 마지막 것으로 한 번', () async {
-      await c.open();
+      await c.open(nav: assigned);
       await settle();
       final before = api.count('search');
       c.setChips(const JiraChips(text: 'a'));
@@ -93,7 +146,7 @@ void main() {
     });
 
     test('앞선 요청의 늦은 응답은 버린다', () async {
-      await c.open();
+      await c.open(nav: assigned);
       await settle();
       final first = Completer<JiraSearchPage>(), second = Completer<JiraSearchPage>();
       api.pending.addAll([first, second]);
@@ -113,7 +166,7 @@ void main() {
         n += 50;
         return JiraSearchPage(issues: [for (var i = start; i < start + 50; i++) row('PW-$i')], nextPageToken: 't$n');
       };
-      await c.open();
+      await c.open(nav: assigned);
       await settle();
       expect(c.rows, hasLength(50));
       for (var i = 0; i < 20; i++) {
@@ -126,7 +179,7 @@ void main() {
     });
 
     test('나를 멘션은 /mentions를 쓰고 검색할 수 없다', () async {
-      await c.open();
+      await c.open(nav: assigned);
       await settle();
       c.selectNav(const JiraNavMine(JiraMine.mentioned));
       await settle();
@@ -136,7 +189,7 @@ void main() {
     });
 
     test('JQL 모드: 칩 JQL을 보이고, 고치면 jqlEdited, 서버 jql 오류 문구를 담는다', () async {
-      await c.open();
+      await c.open(nav: assigned);
       await settle();
       c.setJqlMode(true);
       expect(c.jqlText, c.builtJql);
@@ -154,7 +207,7 @@ void main() {
     });
 
     test('상세: 상태 바꾸기는 한 번 보내고 다시 받는다, needs_screen이면 남긴다', () async {
-      await c.open();
+      await c.open(nav: assigned);
       await settle();
       await c.select('PW-1');
       expect(c.detail?.row.key, 'PW-1');
@@ -171,7 +224,7 @@ void main() {
     });
 
     test('댓글: 결과를 모르면 다시 보내지 않고 상세만 다시 받는다', () async {
-      await c.open();
+      await c.open(nav: assigned);
       await settle();
       await c.select('PW-1');
       api.commentError = unknownResult;
@@ -185,8 +238,82 @@ void main() {
       expect(c.commentState, JiraCommentState.idle);
     });
 
+    test('담당자 바꾸기: 한 번만 보내고 보내는 동안 잠근다, 성공하면 상세를 다시 받는다', () async {
+      await c.open(nav: assigned);
+      await settle();
+      await c.select('PW-1');
+      final gate = api.assignPending = Completer<void>();
+      final f = c.assign(const JiraUser(id: 'acc:1', name: 'Kim'));
+      expect(c.assigning, isTrue);
+      await c.assign(const JiraUser(id: 'acc:2', name: 'Lee'));
+      expect(api.count('assign:'), 1, reason: '보내는 동안 두 번째는 보내지 않는다');
+      gate.complete();
+      await f;
+      expect(c.assigning, isFalse);
+      expect(c.assignError, isNull);
+      expect(api.calls.where((x) => x.startsWith('assign:')), ['assign:PW-1:acc:1']);
+      expect(api.count('issue:PW-1'), 2);
+    });
+
+    test('담당자 바꾸기: 403은 다시 받지 않고 남긴다, 결과를 모르면 다시 보내지 않고 상세만 받는다', () async {
+      await c.open(nav: assigned);
+      await settle();
+      await c.select('PW-1');
+      api.assignError = const ApiException(403, 'forbidden');
+      await c.assign(const JiraUser(id: 'acc:1', name: 'Kim'));
+      expect(c.assignError?.kind, JiraErrorKind.unauthorized);
+      expect(api.count('issue:PW-1'), 1);
+      api.assignError = unknownResult;
+      await c.assign(const JiraUser(id: 'acc:1', name: 'Kim'));
+      expect(c.assignError?.kind, JiraErrorKind.unknownResult);
+      expect(api.count('assign:'), 2, reason: '누를 때마다 한 번, 재시도 0번');
+      expect(api.count('issue:PW-1'), 2);
+      await c.select('PW-2');
+      expect(c.assignError, isNull, reason: '다른 이슈를 열면 지운다');
+    });
+
+    test('담당자 후보: 빈 글자도 묻고(Server 빈 검색), 10명까지', () async {
+      await c.open(nav: assigned);
+      await settle();
+      await c.select('PW-1');
+      api.users = [for (var i = 0; i < 12; i++) JiraUser(id: 'u$i', name: 'U$i')];
+      expect(await c.searchAssignable(''), hasLength(10));
+      expect(api.calls.last, 'assignable:PW-1:');
+    });
+
+    test('에픽별 묶기: 요청 없이 켜고 끄며, 목록을 바꾸면 꺼진다. Server는 에픽 있는 줄이 있을 때만', () async {
+      await c.open(nav: assigned);
+      await settle();
+      expect(c.canGroupByEpic, isTrue, reason: 'Cloud');
+      final calls = api.calls.length;
+      c.setEpicGroups(true);
+      expect(c.epicGroups, isTrue);
+      expect(api.calls.length, calls);
+      c.selectNav(const JiraNavMine(JiraMine.reported));
+      expect(c.epicGroups, isFalse);
+
+      final server = FakeWorkspaceApi(
+        sites: const [JiraSite(siteId: 's2', cloud: false, baseUrl: 'https://jira.corp')],
+      );
+      final s = JiraWorkspaceController(api: server, debounce: Duration.zero);
+      addTearDown(s.dispose);
+      await s.open(nav: assigned);
+      await settle();
+      expect(s.canGroupByEpic, isFalse);
+      server.rows = [
+        JiraIssueRow(
+          key: 'OPS-1',
+          summary: 's',
+          status: const JiraStatus(name: 'x', category: JiraStatusCategory.todo),
+          parent: const JiraParent(key: 'OPS-0', summary: 'e'),
+        ),
+      ];
+      await s.refresh();
+      expect(s.canGroupByEpic, isTrue);
+    });
+
     test('사람 찾기: 빈 글자는 요청하지 않는다', () async {
-      await c.open();
+      await c.open(nav: assigned);
       await settle();
       await c.select('PW-1');
       expect(await c.searchUsers(' '), isEmpty);
@@ -195,7 +322,7 @@ void main() {
     });
 
     test('화면을 닫으면 디바운스가 취소되고 늦은 응답은 무시한다', () async {
-      await c.open();
+      await c.open(nav: assigned);
       await settle();
       final late = Completer<JiraSearchPage>();
       api.pending.add(late);
@@ -215,7 +342,7 @@ void main() {
     final store = SettingsStore(File('${dir.path}/app_settings.json'));
     final api = FakeWorkspaceApi();
     final c = JiraWorkspaceController(api: api, store: store);
-    await c.open();
+    await c.open(nav: assigned);
     await settle();
     expect(c.saveView('  '), isFalse);
     expect(c.saveView('PW 진행 중'), isTrue);

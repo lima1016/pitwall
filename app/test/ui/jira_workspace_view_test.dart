@@ -10,9 +10,11 @@ import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/i18n/strings.dart';
 import 'package:pitwall_app/main.dart' show themeFor;
 import 'package:pitwall_app/state/jira_notices.dart';
+import 'package:pitwall_app/state/jira_team.dart' show JiraEasyStore;
 import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/jira/jira_comment_box.dart';
 import 'package:pitwall_app/ui/jira/jira_common.dart';
+import 'package:pitwall_app/ui/jira/jira_session_chip.dart' show JiraSessionSource;
 import 'package:pitwall_app/ui/jira_view.dart';
 
 import '../state/jira_fake.dart';
@@ -25,6 +27,9 @@ Future<(FakeWorkspaceApi, JiraNotices)> pumpJira(
   Size size = const Size(1280, 800),
   bool light = false,
   void Function(JiraIssueDetail)? onStart,
+  bool? mine,
+  JiraSessionSource? sessions,
+  JiraEasyStore? easyStore,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -40,7 +45,14 @@ Future<(FakeWorkspaceApi, JiraNotices)> pumpJira(
             // 사이드바 자리.
             const SizedBox(width: 240),
             Expanded(
-              child: JiraView(jira: j, api: a, onStartWorktree: onStart, debounce: const Duration(milliseconds: 300)),
+              child: JiraView(
+                jira: j,
+                api: a,
+                onStartWorktree: onStart,
+                sessions: sessions,
+                easyStore: easyStore,
+                debounce: const Duration(milliseconds: 300),
+              ),
             ),
           ],
         ),
@@ -48,11 +60,23 @@ Future<(FakeWorkspaceApi, JiraNotices)> pumpJira(
     ),
   );
   await tester.pumpAndSettle();
+  // 안 읽은 알림이 없으면 기본은 "내 할 일"(J3)이다. J2 목록을 보는 테스트는 "내 담당"을 고른다.
+  if (mine ?? j.unread == 0) {
+    await tester.tap(find.byKey(const ValueKey('jira-nav-mine-assigned')));
+    await tester.pumpAndSettle();
+  }
   return (a, j);
 }
 
 void main() {
-  testWidgets('열면 내 담당 목록과 개수, 줄을 누르면 상세', (tester) async {
+  testWidgets('안 읽은 알림이 없으면 기본은 내 할 일이고 J2 목록은 받지 않는다', (tester) async {
+    final (api, _) = await pumpJira(tester, mine: false);
+    expect(api.count('search'), 2, reason: '내 할 일 두 칸만 (멈춤 조건이 없다)');
+    expect(api.searches.map((s) => s.$1), everyElement(anyOf(contains('"In Progress"'), contains('"To Do"'))));
+    expect(find.byKey(const ValueKey('jira-row-PW-1')), findsNothing);
+  });
+
+  testWidgets('내 담당을 고르면 목록과 개수, 줄을 누르면 상세', (tester) async {
     final (api, _) = await pumpJira(tester);
     expect(find.byKey(const ValueKey('jira-nav-mine-assigned')), findsOneWidget);
     expect(find.text('12'), findsOneWidget, reason: '내 담당 개수');

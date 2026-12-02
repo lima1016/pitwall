@@ -3,7 +3,8 @@
 //!
 //! - 요청마다: `:site`로 Jira 계정을 찾고(없으면 404), `:key`를 검사하고(틀리면 400), 토큰을 읽고,
 //!   외부 요청 동시 제한(4)을 얻고, core를 `spawn_blocking`에서 부른다.
-//! - 쓰기(상태 전환·댓글)는 사용자가 누를 때 한 번만 보낸다. 서버는 다시 보내지 않는다.
+//! - 쓰기(상태 전환·댓글·담당자)는 사용자가 누를 때 한 번만 보낸다. 서버는 다시 보내지 않는다.
+//! - 보드·팀 현황·담당자(M6.5-J3, spec `2026-12-02-jira-easy-design.md` 7~9장).
 //! - 댓글 본문·JQL·토큰은 로그에 남기지 않는다. 실패 로그에는 경로 이름과 오류 코드만.
 
 use std::sync::Arc;
@@ -16,7 +17,10 @@ use axum::response::{IntoResponse, Response};
 use pitwall_core::accounts::probe::CheckError;
 use pitwall_core::accounts::{Account, JiraKind, Secret, SecretError};
 use pitwall_core::jira::JiraHttp;
-use pitwall_core::jira::workspace::ops::{self, FIELDS_TTL, FieldsCache, OpError, TtlCache};
+use pitwall_core::jira::workspace::ops::{
+    self, FIELDS_TTL, FieldsCache, OpError, TeamRequest, TtlCache,
+};
+use pitwall_core::jira::workspace::team::{Board, StalledRule, check_status_ids};
 use pitwall_core::jira::workspace::{Filter, Part, is_issue_key};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -34,6 +38,8 @@ pub struct JiraWorkspace {
     fields: FieldsCache,
     filters: TtlCache<Vec<Filter>>,
     me: TtlCache<Vec<String>>,
+    boards: TtlCache<Vec<Board>>,
+    flagged: TtlCache<Option<String>>,
 }
 
 /// 테스트 빌드 기본값: 외부 요청을 하지 않는다.
@@ -51,6 +57,8 @@ impl JiraWorkspace {
             fields: FieldsCache::default(),
             filters: TtlCache::new(FIELDS_TTL),
             me: TtlCache::new(ME_TTL),
+            boards: TtlCache::new(FIELDS_TTL),
+            flagged: TtlCache::new(FIELDS_TTL),
         }
     }
 
@@ -70,6 +78,16 @@ impl JiraWorkspace {
         let ids = ops::my_ids(self.http.as_ref(), account, secret)?;
         self.me.put(account.id, ids.clone(), Instant::now());
         Ok(ids)
+    }
+
+    /// "Flagged" 필드 id(캐시, 없으면 `/field` 한 번). 블로킹.
+    fn flagged_field(&self, account: &Account, secret: &Secret) -> Result<Option<String>, OpError> {
+        if let Some(id) = self.flagged.get(account.id, Instant::now()) {
+            return Ok(id);
+        }
+        let id = ops::flagged_field(self.http.as_ref(), account, secret)?;
+        self.flagged.put(account.id, id.clone(), Instant::now());
+        Ok(id)
     }
 }
 
@@ -92,6 +110,8 @@ fn op_error(route: &'static str, e: OpError) -> Response {
             .into_response(),
         OpError::NeedsScreen => error(StatusCode::UNPROCESSABLE_ENTITY, "needs_screen"),
         OpError::UnknownResult => error(StatusCode::GATEWAY_TIMEOUT, "unknown_result"),
+        OpError::TooMany => error(StatusCode::UNPROCESSABLE_ENTITY, "too_many"),
+        OpError::NoActiveSprint => error(StatusCode::NOT_FOUND, "no_active_sprint"),
         OpError::Jira(CheckError::Unauthorized) => error(StatusCode::UNAUTHORIZED, "unauthorized"),
         OpError::Jira(CheckError::NotFound) => error(StatusCode::NOT_FOUND, "not_found"),
         OpError::Jira(e) => error(StatusCode::BAD_GATEWAY, e.code()),
@@ -379,6 +399,124 @@ pub async fn users(
     ok_json(r)
 }
 
+// ---- M6.5-J3: 보드·팀 현황·담당자 ----
+
+/// `GET /api/jira/{site}/boards`: 보드 목록(최대 50, 30분 캐시).
+pub async fn boards(State(st): State<AppState>, Path(site): Path<String>) -> Response {
+    let r = run(&st, "boards", &site, None, |ws, a, s| {
+        if let Some(b) = ws.boards.get(a.id, Instant::now()) {
+            return Ok(b);
+        }
+        let b = ops::boards(ws.http.as_ref(), a, s)?;
+        ws.boards.put(a.id, b.clone(), Instant::now());
+        Ok(b)
+    })
+    .await;
+    ok_json(r.map(|boards| json!({ "boards": boards })))
+}
+
+/// `GET /api/jira/{site}/flagged-field`: `{ id }` 또는 `{}`(30분 캐시).
+pub async fn flagged_field(State(st): State<AppState>, Path(site): Path<String>) -> Response {
+    let r = run(&st, "flagged_field", &site, None, |ws, a, s| {
+        ws.flagged_field(a, s)
+    })
+    .await;
+    ok_json(r.map(|id| match id {
+        Some(id) => json!({ "id": id }),
+        None => json!({}),
+    }))
+}
+
+#[derive(Deserialize)]
+pub struct TeamBody {
+    board_id: u64,
+    #[serde(default)]
+    stalled_statuses: Vec<String>,
+}
+
+/// `POST /api/jira/{site}/team`: 팀 현황. 422 `too_many`, 404 `no_active_sprint`.
+pub async fn team(
+    State(st): State<AppState>,
+    Path(site): Path<String>,
+    Json(body): Json<TeamBody>,
+) -> Response {
+    if !check_status_ids(&body.stalled_statuses) {
+        return error(StatusCode::BAD_REQUEST, "bad_request");
+    }
+    let r = run(&st, "team", &site, None, move |ws, a, s| {
+        let now = Instant::now();
+        let board = ws
+            .boards
+            .get(a.id, now)
+            .and_then(|bs| bs.into_iter().find(|b| b.id == body.board_id));
+        // 플래그 필드·우선순위 순서는 없어도 센다(멈춤은 상태만, 담당자 없음은 이름순).
+        let flag_field = ws.flagged_field(a, s).unwrap_or(None);
+        let priorities = match ws.fields.get(a.id, now) {
+            Some(f) => f.priorities,
+            None => ops::priorities(ws.http.as_ref(), a, s).unwrap_or_default(),
+        };
+        let req = TeamRequest {
+            board_id: body.board_id,
+            board,
+            rule: StalledRule {
+                flag_field,
+                statuses: body.stalled_statuses,
+            },
+            priorities: &priorities,
+            today: chrono::Local::now().date_naive(),
+            now: chrono::Utc::now(),
+        };
+        ops::team(ws.http.as_ref(), a, s, &req)
+    })
+    .await;
+    ok_json(r)
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct AssignableQuery {
+    #[serde(default)]
+    q: String,
+}
+
+/// `GET /api/jira/{site}/issues/{key}/assignable?q=`: 담당자 후보 최대 10명.
+pub async fn assignable(
+    State(st): State<AppState>,
+    Path((site, key)): Path<(String, String)>,
+    Query(q): Query<AssignableQuery>,
+) -> Response {
+    let k = key.clone();
+    let r = run(&st, "assignable", &site, Some(&key), move |ws, a, s| {
+        ops::assignable(ws.http.as_ref(), a, s, &k, &q.q)
+    })
+    .await;
+    ok_json(r)
+}
+
+#[derive(Deserialize)]
+pub struct AssigneeBody {
+    id: String,
+}
+
+/// `PUT /api/jira/{site}/issues/{key}/assignee`: **쓰기**. 한 번만 보낸다.
+pub async fn assign(
+    State(st): State<AppState>,
+    Path((site, key)): Path<(String, String)>,
+    Json(body): Json<AssigneeBody>,
+) -> Response {
+    let k = key.clone();
+    let r = run(&st, "assign", &site, Some(&key), move |ws, a, s| {
+        ops::assign(ws.http.as_ref(), a, s, &k, &body.id)
+    })
+    .await;
+    match r {
+        Ok(()) => {
+            tracing::info!(issue = %key, "jira assignee sent");
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err(resp) => *resp,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
@@ -397,8 +535,10 @@ mod tests {
     struct Fake {
         gets: Mutex<Vec<(&'static str, Result<Value, CheckError>)>>,
         post_reply: Mutex<Option<Result<(u16, Value), CheckError>>>,
+        put_reply: Mutex<Option<Result<(u16, Value), CheckError>>>,
         calls: Mutex<Vec<String>>,
         posts: AtomicUsize,
+        puts: AtomicUsize,
         bodies: Mutex<Vec<Value>>,
     }
 
@@ -424,6 +564,23 @@ mod tests {
             self.calls.lock().unwrap().push(format!("POST {path}"));
             self.bodies.lock().unwrap().push(body.clone());
             self.post_reply
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or(Ok((204, Value::Null)))
+        }
+
+        fn put(
+            &self,
+            _: &Account,
+            _: &Secret,
+            path: &str,
+            body: &Value,
+        ) -> Result<(u16, Value), CheckError> {
+            self.puts.fetch_add(1, Ordering::SeqCst);
+            self.calls.lock().unwrap().push(format!("PUT {path}"));
+            self.bodies.lock().unwrap().push(body.clone());
+            self.put_reply
                 .lock()
                 .unwrap()
                 .clone()
@@ -795,6 +952,266 @@ mod tests {
             (StatusCode::OK, json!({})),
             "Cloud 개수는 [확인 필요]라 숨긴다"
         );
+    }
+
+    // ---- M6.5-J3 ----
+
+    async fn put(f: &Fixture, uri: &str, body: Value) -> (StatusCode, Value) {
+        call(f, "PUT", uri, Some(body.to_string()), true).await
+    }
+
+    #[tokio::test]
+    async fn j3_routes_require_token() {
+        let f = fixture(JiraKind::Cloud).await;
+        let site = f.site;
+        for (m, uri) in [
+            ("GET", format!("/api/jira/{site}/boards")),
+            ("GET", format!("/api/jira/{site}/flagged-field")),
+            ("POST", format!("/api/jira/{site}/team")),
+            (
+                "GET",
+                format!("/api/jira/{site}/issues/PW-1/assignable?q=k"),
+            ),
+            ("PUT", format!("/api/jira/{site}/issues/PW-1/assignee")),
+        ] {
+            let (s, _) = call(&f, m, &uri, Some("{}".into()), false).await;
+            assert_eq!(s, StatusCode::UNAUTHORIZED, "{m} {uri}");
+        }
+        assert!(f.fake.calls.lock().unwrap().is_empty());
+        assert_eq!(f.fake.puts.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn j3_bad_key_id_and_status_ids_400() {
+        let f = fixture(JiraKind::Cloud).await;
+        let site = f.site;
+        let bad = (StatusCode::BAD_REQUEST, json!({ "error": "bad_request" }));
+        let (s, v) = get(&f, &format!("/api/jira/{site}/issues/pw-1/assignable?q=k")).await;
+        assert_eq!((s, v), bad.clone());
+        let long = "a".repeat(101);
+        let (s, v) = get(
+            &f,
+            &format!("/api/jira/{site}/issues/PW-1/assignable?q={long}"),
+        )
+        .await;
+        assert_eq!((s, v), bad.clone());
+        let (s, v) = put(
+            &f,
+            &format!("/api/jira/{site}/issues/PW-1x/assignee"),
+            json!({ "id": "a1" }),
+        )
+        .await;
+        assert_eq!((s, v), bad.clone());
+        for id in ["a]b", "", "a b"] {
+            let (s, v) = put(
+                &f,
+                &format!("/api/jira/{site}/issues/PW-1/assignee"),
+                json!({ "id": id }),
+            )
+            .await;
+            assert_eq!((s, v), bad.clone(), "{id:?}");
+        }
+        let many: Vec<String> = (0..51).map(|n| n.to_string()).collect();
+        for statuses in [json!(["10001", "1) OR (1"]), json!(["x"]), json!(many)] {
+            let (s, v) = post(
+                &f,
+                &format!("/api/jira/{site}/team"),
+                json!({ "board_id": 1, "stalled_statuses": statuses }),
+            )
+            .await;
+            assert_eq!((s, v), bad.clone());
+        }
+        assert!(f.fake.calls.lock().unwrap().is_empty());
+        assert_eq!(f.fake.puts.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn team_too_many_422_and_no_active_sprint_404() {
+        let f = fixture(JiraKind::Server).await;
+        let site = f.site;
+        let uri = format!("/api/jira/{site}/team");
+        f.fake.gets.lock().unwrap().extend([
+            ("/sprint?state=active", Ok(json!({ "values": [] }))),
+            ("/configuration", Ok(json!({ "filter": { "id": 10100 } }))),
+            (
+                "/rest/agile/1.0/board/7",
+                Ok(json!({ "id": 7, "name": "PW", "type": "scrum" })),
+            ),
+            (
+                "/rest/agile/1.0/board/8",
+                Ok(json!({ "id": 8, "name": "Ops", "type": "kanban" })),
+            ),
+            (
+                "/rest/api/2/search?",
+                Ok(json!({ "startAt": 0, "total": 900, "issues": [issue("OPS-1")] })),
+            ),
+        ]);
+        let (s, v) = post(&f, &uri, json!({ "board_id": 7 })).await;
+        assert_eq!(
+            (s, v),
+            (
+                StatusCode::NOT_FOUND,
+                json!({ "error": "no_active_sprint" })
+            )
+        );
+        let (s, v) = post(&f, &uri, json!({ "board_id": 8 })).await;
+        assert_eq!(
+            (s, v),
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                json!({ "error": "too_many" })
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn boards_flagged_field_and_team_end_to_end() {
+        let f = fixture(JiraKind::Cloud).await;
+        let site = f.site;
+        f.fake.gets.lock().unwrap().extend([
+            (
+                "/rest/agile/1.0/board?",
+                Ok(
+                    json!({ "values": [{ "id": 123, "name": "PW board", "type": "scrum", "location": { "projectKey": "PW" } }] }),
+                ),
+            ),
+            (
+                "/sprint?state=active",
+                Ok(
+                    json!({ "values": [{ "id": 30, "state": "active", "name": "Sprint 24", "startDate": "2026-12-02T00:00:00.000Z", "endDate": "2026-12-13T00:00:00.000Z" }] }),
+                ),
+            ),
+            (
+                "/rest/api/2/field",
+                Ok(
+                    json!([{ "id": "customfield_10021", "name": "Flagged", "custom": true, "schema": { "custom": "com.atlassian.jira.plugin.system.customfieldtypes:multicheckboxes" } }]),
+                ),
+            ),
+            (
+                "/search/jql?",
+                Ok(json!({ "issues": [
+                    { "key": "PW-1", "fields": { "summary": "a",
+                      "status": { "id": "3", "name": "Doing", "statusCategory": { "key": "indeterminate" } },
+                      "assignee": { "accountId": "a1", "displayName": "Kim" },
+                      "customfield_10021": [{ "value": "Impediment" }], "updated": "2026-12-01T00:00:00.000+0000" } },
+                    issue("PW-2")
+                ], "isLast": true })),
+            ),
+        ]);
+        let (s, v) = get(&f, &format!("/api/jira/{site}/boards")).await;
+        assert_eq!(
+            (s, v),
+            (
+                StatusCode::OK,
+                json!({ "boards": [{ "id": 123, "name": "PW board", "type": "scrum", "project_key": "PW" }] })
+            )
+        );
+        get(&f, &format!("/api/jira/{site}/boards")).await;
+        let (s, v) = get(&f, &format!("/api/jira/{site}/flagged-field")).await;
+        assert_eq!(
+            (s, v),
+            (StatusCode::OK, json!({ "id": "customfield_10021" }))
+        );
+
+        let (s, v) = post(
+            &f,
+            &format!("/api/jira/{site}/team"),
+            json!({ "board_id": 123, "stalled_statuses": ["10001"] }),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        assert_eq!(
+            v["scope"],
+            json!({ "kind": "sprint", "name": "Sprint 24", "start": "2026-12-02T00:00:00Z", "end": "2026-12-13T00:00:00Z", "jql": "sprint = 30" })
+        );
+        assert_eq!(v["total"], 2);
+        assert_eq!(v["counts"]["stalled"], 1);
+        assert_eq!(v["counts"]["unassigned"], 1);
+        assert_eq!(v["stalled_available"], true);
+        assert_eq!(v["people"][0]["user"], json!({ "id": "a1", "name": "Kim" }));
+        assert_eq!(v["people"][0]["issues"][0]["key"], "PW-1");
+        assert_eq!(v["attention"][0]["reason"], "flagged");
+        assert_eq!(v["attention"][0]["issue"]["key"], "PW-1");
+
+        let calls = f.fake.calls.lock().unwrap().clone();
+        let count = |p: &str| calls.iter().filter(|c| c.contains(p)).count();
+        assert_eq!(count("/rest/agile/1.0/board?"), 1, "보드 목록은 캐시");
+        assert_eq!(count("/rest/api/2/field"), 1, "플래그 필드는 캐시");
+        assert_eq!(
+            count("/rest/agile/1.0/board/123"),
+            1,
+            "보드 종류는 캐시에서, 스프린트만 묻는다"
+        );
+
+        // 플래그 필드가 없는 사이트는 `{}`.
+        let f = fixture(JiraKind::Server).await;
+        let (s, v) = get(&f, &format!("/api/jira/{}/flagged-field", f.site)).await;
+        assert_eq!((s, v), (StatusCode::OK, json!({})));
+    }
+
+    #[tokio::test]
+    async fn assignable_and_assign_once_without_retry() {
+        let f = fixture(JiraKind::Server).await;
+        let site = f.site;
+        f.fake.gets.lock().unwrap().push((
+            "/user/assignable/search",
+            Ok(json!([{ "name": "kim", "displayName": "Kim" }])),
+        ));
+        let (s, v) = get(&f, &format!("/api/jira/{site}/issues/PW-1/assignable?q=ki")).await;
+        assert_eq!(
+            (s, v),
+            (StatusCode::OK, json!([{ "id": "kim", "name": "Kim" }]))
+        );
+        assert!(
+            f.fake.calls.lock().unwrap()[0]
+                .ends_with("/user/assignable/search?issueKey=PW-1&username=ki&maxResults=10")
+        );
+
+        let uri = format!("/api/jira/{site}/issues/PW-1/assignee");
+        let (s, _) = put(&f, &uri, json!({ "id": "kim" })).await;
+        assert_eq!(s, StatusCode::NO_CONTENT);
+        assert_eq!(
+            f.fake.bodies.lock().unwrap().last().unwrap(),
+            &json!({ "name": "kim" })
+        );
+
+        // 결과 모름: 504, PUT은 그 한 번뿐.
+        *f.fake.put_reply.lock().unwrap() = Some(Err(CheckError::UnknownResult));
+        let before = f.fake.puts.load(Ordering::SeqCst);
+        let (s, v) = put(&f, &uri, json!({ "id": "kim" })).await;
+        assert_eq!(
+            (s, v),
+            (
+                StatusCode::GATEWAY_TIMEOUT,
+                json!({ "error": "unknown_result" })
+            )
+        );
+        assert_eq!(f.fake.puts.load(Ordering::SeqCst), before + 1, "재시도 0번");
+
+        // Jira 403 → 401.
+        *f.fake.put_reply.lock().unwrap() = Some(Err(CheckError::Unauthorized));
+        let (s, v) = put(&f, &uri, json!({ "id": "kim" })).await;
+        assert_eq!(
+            (s, v),
+            (StatusCode::UNAUTHORIZED, json!({ "error": "unauthorized" }))
+        );
+        assert_eq!(f.fake.posts.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn assignee_body_over_64k_is_413() {
+        let f = fixture(JiraKind::Cloud).await;
+        let big = json!({ "id": "a".repeat(MAX_WRITE_BODY) }).to_string();
+        let (s, _) = call(
+            &f,
+            "PUT",
+            &format!("/api/jira/{}/issues/PW-1/assignee", f.site),
+            Some(big),
+            true,
+        )
+        .await;
+        assert_eq!(s, StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(f.fake.puts.load(Ordering::SeqCst), 0);
     }
 
     /// tracing 출력을 모으는 쓰개.

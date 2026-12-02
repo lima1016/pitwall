@@ -996,6 +996,10 @@ class KoStrings extends Strings {
   @override
   final jiraNavNotices = '알림';
   @override
+  final jiraNavMyWork = '내 할 일';
+  @override
+  final jiraNavTeam = '팀';
+  @override
   final jiraMyIssues = '내 이슈';
   @override
   final jiraMineAssigned = '내 담당';
@@ -1122,6 +1126,10 @@ class KoStrings extends Strings {
   @override
   final jiraErrBadRequest = '요청이 올바르지 않습니다';
   @override
+  final jiraErrTooMany = '범위가 넓습니다. 스프린트가 있는 보드를 고르거나 보드 필터를 좁혀 주세요';
+  @override
+  final jiraErrNoActiveSprint = '진행 중인 스프린트가 없습니다';
+  @override
   String jiraErrOther(String code) => "Jira 요청 실패: $code";
   @override
   final jiraNoSite = 'Jira 사이트를 불러오지 못했습니다';
@@ -1169,6 +1177,136 @@ class KoStrings extends Strings {
   String jiraCommentFailed(String why) => "댓글을 보내지 못했습니다: $why";
   @override
   final jiraCommentTooLong = '8000자까지 쓸 수 있습니다';
+  @override
+  final jiraMwInProgress = '지금 하는 중';
+  @override
+  final jiraMwWaiting = '나를 기다림';
+  @override
+  final jiraMwNext = '다음 할 일';
+  @override
+  final jiraMwInProgressWhy = '내 담당 · 진행 중';
+  @override
+  final jiraMwWaitingWhy = '멘션 · 새로 할당 · 멈춘 내 이슈';
+  @override
+  final jiraMwNextWhy = '이번 스프린트 · 내 담당 · 우선순위 순';
+  @override
+  final jiraMwNextNoSprint = '내 담당 · 할 일';
+  @override
+  final jiraMwDoneHidden = '완료는 숨김';
+  @override
+  final jiraMwEmpty = '없음';
+  @override
+  final jiraOpenAsTable = '표로 보기';
+  @override
+  final jiraLoadMore = '더 받기';
+  @override
+  final jiraBack = '돌아가기';
+  @override
+  final jiraSessionStart = '시작';
+  @override
+  final jiraSessionOpen = '세션 열기';
+  @override
+  final jiraSessionLabel = 'pitwall 세션';
+  @override
+  final jiraQuickOverdue = '기한 지남';
+  @override
+  final jiraQuickStale = '오래 안 움직임';
+  @override
+  final jiraQuickSprint = '이번 스프린트';
+  @override
+  final jiraQuickStalled = '멈춘 이슈';
+  @override
+  final jiraQuickUnassigned = '담당자 없음';
+  @override
+  final jiraQuickRecent = '최근 본 것';
+  @override
+  final jiraQuickStalledOff = '설정에서 멈춤 상태를 고르세요';
+  @override
+  final jiraColSession = 'pitwall 세션';
+  @override
+  final jiraTeamPick = '보드 고르기';
+  @override
+  final jiraTeamPickTitle = '팀 현황에 볼 보드';
+  @override
+  String jiraTeamPickHint(int max) => '왼쪽 메뉴에 $max개까지 둘 수 있습니다';
+  @override
+  final jiraTeamNoBoards = '보드가 없습니다';
+  @override
+  final jiraTeamScrum = '스크럼';
+  @override
+  final jiraTeamKanban = '칸반';
+  @override
+  final jiraTeamBoardFilter = '열린 이슈 + 최근 2주 완료';
+  @override
+  String jiraTeamDates(DateTime start, DateTime end) => '${start.month}월 ${start.day}일 – ${end.month}월 ${end.day}일';
+  @override
+  String jiraTeamDaysLeft(int days) => days >= 0 ? '$days일 남음' : '${-days}일 지남';
+  @override
+  final jiraTeamProgress = '진행';
+  @override
+  String jiraTeamDoneOf(int total) => '/ $total 완료';
+  @override
+  final jiraTeamPeople = '팀원별 진행';
+  @override
+  final jiraTeamPeopleSub = '맡은 일 · 멈춤 · 기한 지남';
+  @override
+  final jiraTeamColName = '이름';
+  @override
+  final jiraTeamColLoad = '맡은 일';
+  @override
+  final jiraTeamColStalled = '멈춤';
+  @override
+  final jiraTeamNoPeople = '담당자가 있는 이슈가 없습니다';
+  @override
+  final jiraTeamAttention = '먼저 챙길 이슈';
+  @override
+  final jiraTeamAttentionSub = '급한 것부터';
+  @override
+  final jiraTeamNoAttention = '챙길 이슈가 없습니다';
+  @override
+  final jiraTagFlagged = '플래그';
+  @override
+  final jiraTagStalledStatus = '멈춤 상태';
+  @override
+  String jiraTagOverdue(int days) => '기한 $days일 지남';
+  @override
+  String jiraTagStale(int days) => '$days일째 안 움직임';
+  @override
+  String jiraTeamCounted(int n) => '이슈 $n개를 세었음';
+  @override
+  final jiraTeamIdle = '보드를 고르면 팀 현황을 셉니다';
+  @override
+  String jiraPersonSub(String scope, int n) => '$scope · $n개 담당';
+  @override
+  final jiraPersonFirst = '먼저 챙길 것';
+  @override
+  String jiraPersonDone(int n) => '완료 $n';
+  @override
+  final jiraShowMore = '펼치기';
+  @override
+  final jiraAssignChange = '담당자 바꾸기';
+  @override
+  final jiraAssignSearch = '사람 찾기';
+  @override
+  final jiraAssignNone = '찾은 사람이 없습니다';
+  @override
+  final jiraAssignNoPerm = '이 이슈의 담당자를 바꿀 권한이 없습니다';
+  @override
+  final jiraAssignUnknown = '바뀌었는지 확인하지 못했습니다. 담당자를 확인해 주세요.';
+  @override
+  final jiraStalledTitle = '멈춤으로 볼 상태';
+  @override
+  final jiraStalledHint = '고른 상태의 이슈와 보드에서 플래그를 건 이슈를 멈춘 이슈로 셉니다. 사이트마다 따로 저장합니다.';
+  @override
+  String jiraStalledCount(int n) => '멈춤으로 볼 상태 $n개';
+  @override
+  final jiraStalledLoadFailed = '상태 목록을 받지 못했습니다';
+  @override
+  final jiraEpicGroup = '에픽별 묶기';
+  @override
+  final jiraNoEpic = '에픽 없음';
+  @override
+  final jiraPersonAsList = '목록으로 보기';
   @override
   final settingsJiraGroup = 'Jira 알림';
   @override

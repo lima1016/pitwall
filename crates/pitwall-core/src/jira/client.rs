@@ -1,6 +1,6 @@
-//! Jira v2 REST GET·POST (DESIGN.md 7.3). 연결된 계정 확인과 같은 ureq 설정·인증 규칙을 쓴다.
+//! Jira v2 REST·Agile 1.0 GET·POST·PUT (DESIGN.md 7.3). 연결된 계정 확인과 같은 ureq 설정·인증 규칙을 쓴다.
 //!
-//! 쓰기(POST)는 부른 쪽이 한 번만 부른다. 이 모듈도 다시 보내지 않는다. 보낸 뒤 답을 못 받으면
+//! 쓰기(POST·PUT)는 부른 쪽이 한 번만 부른다. 이 모듈도 다시 보내지 않는다. 보낸 뒤 답을 못 받으면
 //! [`CheckError::UnknownResult`]다.
 
 use base64::Engine;
@@ -10,7 +10,7 @@ use crate::accounts::probe::{CheckError, ErrorText, MAX_BODY, agent, transport};
 use crate::accounts::{Account, JiraKind, Secret};
 
 pub trait JiraHttp: Send + Sync {
-    /// `path_and_query`는 `/rest/api/2/...`로 시작한다. 등록된 `base_url` 뒤에만 붙인다.
+    /// `path_and_query`는 `/rest/api/2/...` 또는 `/rest/agile/1.0/...`로 시작한다. 등록된 `base_url` 뒤에만 붙인다.
     /// Jira가 400을 주면 [`CheckError::BadRequest`]에 `errorMessages` 첫 줄을 담는다.
     fn get(
         &self,
@@ -31,6 +31,24 @@ pub trait JiraHttp: Send + Sync {
     ) -> Result<(u16, Value), CheckError> {
         Err(CheckError::Other(0))
     }
+
+    /// JSON 본문 PUT. 규칙은 [`JiraHttp::post`]와 같다(한 번만, 답을 못 받으면 `UnknownResult`).
+    fn put(
+        &self,
+        _account: &Account,
+        _secret: &Secret,
+        _path_and_query: &str,
+        _body: &Value,
+    ) -> Result<(u16, Value), CheckError> {
+        Err(CheckError::Other(0))
+    }
+}
+
+/// 쓰기 방법.
+#[derive(Clone, Copy)]
+enum WriteMethod {
+    Post,
+    Put,
 }
 
 /// 실제 HTTP. 블로킹이다.
@@ -109,12 +127,15 @@ impl UreqJira {
         account: &Account,
         secret: &Secret,
         path_and_query: &str,
-        body: Option<&Value>,
+        body: Option<(WriteMethod, &Value)>,
     ) -> Result<(u16, Value), CheckError> {
         if account.base_url.starts_with("http://") && !account.allow_insecure {
             return Err(CheckError::Insecure);
         }
-        debug_assert!(path_and_query.starts_with("/rest/api/2/"));
+        debug_assert!(
+            path_and_query.starts_with("/rest/api/2/")
+                || path_and_query.starts_with("/rest/agile/1.0/")
+        );
         let auth = auth_header(account, secret);
         let url = format!("{}{path_and_query}", account.base_url);
         let agent = agent();
@@ -125,8 +146,15 @@ impl UreqJira {
                 .header("Accept", "application/json")
                 .call()
                 .map_err(transport),
-            Some(b) => agent
+            Some((WriteMethod::Post, b)) => agent
                 .post(&url)
+                .header("Authorization", &auth)
+                .header("Accept", "application/json")
+                .header("Content-Type", "application/json")
+                .send(b.to_string())
+                .map_err(write_transport),
+            Some((WriteMethod::Put, b)) => agent
+                .put(&url)
                 .header("Authorization", &auth)
                 .header("Accept", "application/json")
                 .header("Content-Type", "application/json")
@@ -183,7 +211,27 @@ impl JiraHttp for UreqJira {
         path_and_query: &str,
         body: &Value,
     ) -> Result<(u16, Value), CheckError> {
-        self.send(account, secret, path_and_query, Some(body))
+        self.send(
+            account,
+            secret,
+            path_and_query,
+            Some((WriteMethod::Post, body)),
+        )
+    }
+
+    fn put(
+        &self,
+        account: &Account,
+        secret: &Secret,
+        path_and_query: &str,
+        body: &Value,
+    ) -> Result<(u16, Value), CheckError> {
+        self.send(
+            account,
+            secret,
+            path_and_query,
+            Some((WriteMethod::Put, body)),
+        )
     }
 }
 
@@ -349,6 +397,40 @@ mod tests {
                 .contains("content-type: application/json")
         );
         assert!(req.ends_with(r#"{"body":"hi"}"#), "{req}");
+    }
+
+    #[test]
+    fn put_204_sends_json_once() {
+        let (base, rx) = serve_once("204 No Content", String::new());
+        let (status, v) = UreqJira
+            .put(
+                &local(base),
+                &pat(),
+                "/rest/api/2/issue/PW-1/assignee",
+                &serde_json::json!({ "name": "kim" }),
+            )
+            .unwrap();
+        assert_eq!((status, v), (204, Value::Null));
+        let req = rx.recv().unwrap();
+        assert!(
+            req.starts_with("PUT /rest/api/2/issue/PW-1/assignee "),
+            "{req}"
+        );
+        assert!(req.ends_with(r#"{"name":"kim"}"#), "{req}");
+    }
+
+    #[test]
+    fn agile_get_is_allowed() {
+        let (base, rx) = serve_once("200 OK", r#"{"values":[]}"#.into());
+        let v = UreqJira
+            .get(&local(base), &pat(), "/rest/agile/1.0/board?maxResults=50")
+            .unwrap();
+        assert_eq!(v["values"], serde_json::json!([]));
+        assert!(
+            rx.recv()
+                .unwrap()
+                .starts_with("GET /rest/agile/1.0/board?maxResults=50 ")
+        );
     }
 
     #[test]

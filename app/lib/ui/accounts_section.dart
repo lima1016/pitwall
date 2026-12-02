@@ -4,18 +4,27 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../api/accounts_types.dart';
+import '../api/jira_types.dart';
 import '../i18n/strings.dart';
 import '../state/accounts_controller.dart';
+import '../state/jira_team.dart';
 import '../theme/tokens.dart';
 import 'account_dialog.dart';
 import 'common.dart';
 import 'dialog_kit.dart';
+import 'jira/jira_common.dart' show JiraPopupRow;
 
 class AccountsSection extends StatefulWidget {
-  const AccountsSection({super.key, required this.api, this.onChanged});
+  const AccountsSection({super.key, required this.api, this.onChanged, this.jiraApi, this.jiraStore});
 
   /// 서버에 연결되지 않았으면 null.
   final AccountsApi? api;
+
+  /// Jira 사이트의 상태 값 목록 (J2 `/fields`). 있으면 Jira 줄에 "멈춤으로 볼 상태"가 생긴다 (M6.5-J3).
+  final JiraWorkspaceApi? jiraApi;
+
+  /// "멈춤으로 볼 상태" 저장 (`app_settings.json` `jira_stalled_statuses`).
+  final JiraEasyStore? jiraStore;
 
   /// 계정을 더하거나 지웠을 때 (Jira 버튼·탭을 맞춘다).
   final VoidCallback? onChanged;
@@ -70,7 +79,7 @@ class _AccountsSectionState extends State<AccountsSection> {
             const SizedBox(height: S.s3),
             _ProviderCard(c: c, provider: AccountProvider.gitlab),
             const SizedBox(height: S.s3),
-            _ProviderCard(c: c, provider: AccountProvider.jira),
+            _ProviderCard(c: c, provider: AccountProvider.jira, jiraApi: widget.jiraApi, jiraStore: widget.jiraStore),
           ],
         );
       },
@@ -213,10 +222,28 @@ class _GithubCard extends StatelessWidget {
   }
 }
 
-class _ProviderCard extends StatelessWidget {
-  const _ProviderCard({required this.c, required this.provider});
+class _ProviderCard extends StatefulWidget {
+  const _ProviderCard({required this.c, required this.provider, this.jiraApi, this.jiraStore});
   final AccountsController c;
   final AccountProvider provider;
+  final JiraWorkspaceApi? jiraApi;
+  final JiraEasyStore? jiraStore;
+
+  @override
+  State<_ProviderCard> createState() => _ProviderCardState();
+}
+
+class _ProviderCardState extends State<_ProviderCard> {
+  AccountsController get c => widget.c;
+  AccountProvider get provider => widget.provider;
+
+  Future<void> _stalled(BuildContext context, ConnectedAccount a) async {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => _StalledDialog(api: widget.jiraApi!, store: widget.jiraStore!, siteId: a.id, site: a.title),
+    );
+    if (mounted) setState(() {});
+  }
 
   Future<void> _remove(BuildContext context, ConnectedAccount a) async {
     final ok = await showConfirm(
@@ -233,6 +260,8 @@ class _ProviderCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final gitlab = provider == AccountProvider.gitlab;
     final list = c.accounts.where((a) => a.provider == provider).toList();
+    final stalledOn = !gitlab && widget.jiraApi != null && widget.jiraStore != null;
+    final stalled = stalledOn ? widget.jiraStore!.loadJiraStalledStatuses() : const <String, List<String>>{};
     return _Card(
       icon: gitlab ? Icons.merge_type : Icons.task_alt,
       title: gitlab ? L.accGitlab : L.accJira,
@@ -263,8 +292,16 @@ class _ProviderCard extends StatelessWidget {
                     if (a.status != null && a.status != AccountCheck.ok) L.accCheckMessage(a.status!),
                     if (a.status == null) L.accNotChecked,
                     if (a.allowInsecure) L.accInsecure,
+                    if (stalled[a.id] case final ids? when ids.isNotEmpty) L.jiraStalledCount(ids.length),
                   ].join(' · ').ifEmpty(null),
             actions: [
+              if (stalledOn)
+                PwIconButton(
+                  key: ValueKey('account-stalled-${a.id}'),
+                  icon: Icons.pause_circle_outline,
+                  tooltip: L.jiraStalledTitle,
+                  onPressed: () => _stalled(context, a),
+                ),
               if (a.status == AccountCheck.unauthorized)
                 PwIconButton(
                   icon: Icons.key_outlined,
@@ -280,6 +317,125 @@ class _ProviderCard extends StatelessWidget {
             ],
           ),
       ],
+    );
+  }
+}
+
+/// "멈춤으로 볼 상태" (M6.5-J3, spec 2026-12-02-jira-easy §5): 그 사이트의 상태 값(J2 `/fields`, 완료 범주 제외)에서 고른다.
+/// [저장]을 누를 때 `jira_stalled_statuses`의 그 사이트 값만 바꾼다. Jira에는 쓰지 않는다.
+class _StalledDialog extends StatefulWidget {
+  const _StalledDialog({required this.api, required this.store, required this.siteId, required this.site});
+  final JiraWorkspaceApi api;
+  final JiraEasyStore store;
+  final String siteId;
+  final String site;
+
+  @override
+  State<_StalledDialog> createState() => _StalledDialogState();
+}
+
+class _StalledDialogState extends State<_StalledDialog> {
+  late final JiraTeamController _team = JiraTeamController(api: widget.api, siteId: widget.siteId, store: widget.store);
+  late final Set<String> _picked = {..._team.stalledStatuses};
+  final _search = TextEditingController();
+  List<JiraStatusValue>? _statuses;
+  bool _failed = false;
+  String _q = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final f = await widget.api.jiraFields(widget.siteId);
+      if (!mounted) return;
+      setState(() => _statuses = [
+        for (final s in f.statuses)
+          if (s.category != JiraStatusCategory.done) s,
+      ]);
+    } catch (_) {
+      if (mounted) setState(() => _failed = true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _team.dispose();
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final all = _statuses;
+    // 목록에 있는 순서로 저장한다. 목록에 없는(지워진) 상태 id는 그대로 둔다.
+    _team.setStalledStatuses([
+      if (all != null)
+        for (final s in all)
+          if (_picked.contains(s.id)) s.id,
+      for (final id in _picked)
+        if (all == null || !all.any((s) => s.id == id)) id,
+    ]);
+    Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final list = _statuses;
+    final q = _q.toLowerCase();
+    return PwDialog(
+      title: L.jiraStalledTitle,
+      width: 420,
+      onClose: () => Navigator.of(context).pop(),
+      actions: [
+        PwButton(label: L.permCancel, kind: ButtonKind.secondary, onPressed: () => Navigator.of(context).pop()),
+        PwButton(key: const ValueKey('jira-stalled-save'), label: L.jiraSave, onPressed: list == null ? null : _save),
+      ],
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(widget.site, style: F.code(size: 12, color: p.fg2)),
+          const SizedBox(height: 4),
+          Text(L.jiraStalledHint, style: F.text(size: 12, color: p.muted, height: 1.45)),
+          const SizedBox(height: 10),
+          if (_failed)
+            InlineError(L.jiraStalledLoadFailed)
+          else if (list == null)
+            const Padding(
+              padding: EdgeInsets.all(12),
+              child: Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))),
+            )
+          else ...[
+            PwTextField(
+              key: const ValueKey('jira-stalled-search'),
+              controller: _search,
+              hint: L.jiraFilterSearch,
+              onChanged: (v) => setState(() => _q = v),
+            ),
+            const SizedBox(height: 6),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 300),
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final s in list)
+                    if (q.isEmpty || s.name.toLowerCase().contains(q))
+                      JiraPopupRow(
+                        key: ValueKey('jira-stalled-${s.id}'),
+                        label: s.name,
+                        checked: _picked.contains(s.id),
+                        onTap: () => setState(() => _picked.contains(s.id) ? _picked.remove(s.id) : _picked.add(s.id)),
+                      ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

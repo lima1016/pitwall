@@ -14,9 +14,12 @@ import '../dialog_kit.dart';
 import '../jira_view.dart' show jiraBlue;
 import 'jira_common.dart';
 import 'jira_filters.dart';
+import 'jira_session_chip.dart';
 
 String jiraNavTitle(JiraNav nav) => switch (nav) {
   JiraNavNotices() => L.jiraNavNotices,
+  JiraNavMyWork() => L.jiraNavMyWork,
+  JiraNavTeam() => L.jiraNavTeam,
   JiraNavMine(mine: JiraMine.assigned) => L.jiraMineAssigned,
   JiraNavMine(mine: JiraMine.reported) => L.jiraMineReported,
   JiraNavMine(mine: JiraMine.mentioned) => L.jiraMineMentioned,
@@ -26,8 +29,11 @@ String jiraNavTitle(JiraNav nav) => switch (nav) {
 };
 
 class JiraListPane extends StatelessWidget {
-  const JiraListPane({super.key, required this.ws, this.newChanges = false, this.onOpenAccounts});
+  const JiraListPane({super.key, required this.ws, this.newChanges = false, this.onOpenAccounts, this.onBack});
   final JiraWorkspaceController ws;
+
+  /// [표로 보기]로 열었으면 그 전 화면으로 돌아간다.
+  final VoidCallback? onBack;
 
   /// 목록을 연 뒤 새 알림이 왔다 (자동 새로고침 대신 표시만).
   final bool newChanges;
@@ -41,12 +47,17 @@ class JiraListPane extends StatelessWidget {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
-          child: _Head(ws: ws, newChanges: newChanges),
+          child: _Head(ws: ws, newChanges: newChanges, onBack: onBack),
         ),
         if (ws.searchable)
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
-            child: ws.jqlMode ? _JqlBox(ws: ws) : JiraChipsBar(ws: ws),
+            child: ws.jqlMode
+                ? _JqlBox(ws: ws)
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [JiraQuickBar(ws: ws), const SizedBox(height: 6), JiraChipsBar(ws: ws)],
+                  ),
           ),
         Divider(height: 1, color: p.line),
         Expanded(child: _Body(ws: ws, onOpenAccounts: onOpenAccounts)),
@@ -70,9 +81,10 @@ class JiraListPane extends StatelessWidget {
 }
 
 class _Head extends StatelessWidget {
-  const _Head({required this.ws, required this.newChanges});
+  const _Head({required this.ws, required this.newChanges, this.onBack});
   final JiraWorkspaceController ws;
   final bool newChanges;
+  final VoidCallback? onBack;
 
   @override
   Widget build(BuildContext context) {
@@ -82,8 +94,37 @@ class _Head extends StatelessWidget {
       if (count != null) L.jiraOpenCount(count),
       if (ws.refreshedAt != null && !ws.loading) L.jiraJustRefreshed,
     ].join(' · ');
+    return LayoutBuilder(builder: (context, box) => _row(context, p, sub, tight: box.maxWidth < 320));
+  }
+
+  /// [tight]: 아주 좁으면 [기본 | JQL]을 줄여 넣는다.
+  Widget _row(BuildContext context, Palette p, String sub, {required bool tight}) {
+    final mode = Segmented<bool>(
+      value: ws.jqlMode,
+      keyPrefix: 'jira-mode',
+      options: [
+        SegmentOption(false, L.jiraModeBasic, id: 'basic'),
+        SegmentOption(true, 'JQL', id: 'jql'),
+      ],
+      onChanged: (on) async {
+        if (!on && ws.jqlEdited) {
+          final ok = await showConfirm(
+            context,
+            title: L.jiraDropJqlTitle,
+            body: L.jiraDropJqlBody,
+            confirmLabel: L.jiraDropJqlOk,
+          );
+          if (!ok) return;
+        }
+        ws.setJqlMode(on);
+      },
+    );
     return Row(
       children: [
+        if (onBack != null) ...[
+          PwIconButton(key: const ValueKey('jira-list-back'), icon: Icons.arrow_back, tooltip: L.jiraBack, onPressed: onBack),
+          const SizedBox(width: 4),
+        ],
         Flexible(
           child: Text(
             jiraNavTitle(ws.nav),
@@ -103,26 +144,7 @@ class _Head extends StatelessWidget {
           ),
         ),
         if (ws.searchable) ...[
-          Segmented<bool>(
-            value: ws.jqlMode,
-            keyPrefix: 'jira-mode',
-            options: [
-              SegmentOption(false, L.jiraModeBasic, id: 'basic'),
-              SegmentOption(true, 'JQL', id: 'jql'),
-            ],
-            onChanged: (on) async {
-              if (!on && ws.jqlEdited) {
-                final ok = await showConfirm(
-                  context,
-                  title: L.jiraDropJqlTitle,
-                  body: L.jiraDropJqlBody,
-                  confirmLabel: L.jiraDropJqlOk,
-                );
-                if (!ok) return;
-              }
-              ws.setJqlMode(on);
-            },
-          ),
+          if (tight) Flexible(flex: 3, child: FittedBox(fit: BoxFit.scaleDown, child: mode)) else mode,
           const SizedBox(width: 6),
         ],
         PwIconButton(
@@ -284,7 +306,18 @@ class _BodyState extends State<_Body> {
     }
     return LayoutBuilder(
       builder: (context, box) {
-        final cols = _Cols.forWidth(box.maxWidth, peopleIsReporter: ws.base.peopleField == 'reporter');
+        final cols = _Cols.forWidth(
+          box.maxWidth,
+          peopleIsReporter: ws.base.peopleField == 'reporter',
+          sessions: JiraSessionScope.of(context) != null,
+        );
+        // 에픽별 묶기: 머리줄(에픽)과 줄 번호를 차례로. 끄면 줄 번호만.
+        final entries = <(JiraEpicGroup?, int)>[
+          if (ws.epicGroups)
+            for (final g in groupByEpic(ws.rows)) ...[(g, -1), for (final i in g.rows) (null, i)]
+          else
+            for (var i = 0; i < ws.rows.length; i++) (null, i),
+        ];
         final extra = ws.loadingMore || ws.capped ? 1 : 0;
         return Focus(
           focusNode: _focus,
@@ -296,16 +329,18 @@ class _BodyState extends State<_Body> {
                 child: ListView.builder(
                   key: const ValueKey('jira-table'),
                   controller: _scroll,
-                  itemCount: ws.rows.length + extra,
+                  itemCount: entries.length + extra,
                   itemExtent: 34,
-                  itemBuilder: (context, i) {
-                    if (i >= ws.rows.length) {
+                  itemBuilder: (context, n) {
+                    if (n >= entries.length) {
                       return Center(
                         child: ws.capped
                             ? Text(L.jiraNarrow, style: F.text(size: 12, color: p.faint))
                             : const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
                       );
                     }
+                    final (group, i) = entries[n];
+                    if (group != null) return _EpicHeader(group: group);
                     final r = ws.rows[i];
                     return _Row(
                       row: r,
@@ -328,22 +363,73 @@ class _BodyState extends State<_Body> {
   }
 }
 
-/// 폭에 맞춰 보일 칸. 좁으면 사람 → 우선 → 업데이트 순으로 뺀다.
+/// 폭에 맞춰 보일 칸. 좁으면 세션 → 사람 → 우선 → 업데이트 순으로 뺀다.
 class _Cols {
-  const _Cols({required this.person, required this.priority, required this.updated, required this.personLabel});
+  const _Cols({
+    required this.person,
+    required this.priority,
+    required this.updated,
+    required this.personLabel,
+    this.session = false,
+    this.compact = false,
+  });
   final bool person;
   final bool priority;
   final bool updated;
   final String personLabel;
 
-  static const key = 100.0, status = 90.0, pri = 40.0, personW = 116.0, upd = 80.0;
+  /// "pitwall 세션" 칸 (J3). 세션 목록이 있고 넓을 때만.
+  final bool session;
 
-  static _Cols forWidth(double w, {required bool peopleIsReporter}) => _Cols(
+  /// 아주 좁은 곳 (가운데가 300px 아래): 키·상태 칸을 줄인다.
+  final bool compact;
+
+  double get keyW => compact ? 78 : key;
+  double get statusW => compact ? 64 : status;
+
+  static const key = 100.0, status = 90.0, pri = 40.0, personW = 116.0, upd = 80.0, sessionW = 150.0;
+
+  static _Cols forWidth(double w, {required bool peopleIsReporter, bool sessions = false}) => _Cols(
+    compact: w < 300,
+    session: sessions && w >= 720,
     person: w >= 560,
     priority: w >= 440,
     updated: w >= 360,
     personLabel: peopleIsReporter ? L.jiraChipReporter : L.jiraChipAssignee,
   );
+}
+
+/// 에픽별 묶기의 머리줄: "에픽 · 제목 (KEY)  N" 또는 "에픽 없음".
+class _EpicHeader extends StatelessWidget {
+  const _EpicHeader({required this.group});
+  final JiraEpicGroup group;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final e = group.epic;
+    return Container(
+      key: ValueKey('jira-epic-${e?.key ?? 'none'}'),
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      decoration: BoxDecoration(color: p.surface2, border: Border(bottom: BorderSide(color: p.line))),
+      child: Row(
+        children: [
+          Icon(Icons.account_tree_outlined, size: 13, color: e == null ? p.faint : const Color(0xFF904EE2)),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              e == null ? L.jiraNoEpic : '${e.summary} (${e.key})',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: F.text(size: 12, weight: 590, color: e == null ? p.muted : p.fg2),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text('${group.rows.length}', style: F.text(size: 11.5, color: p.faint)),
+        ],
+      ),
+    );
+  }
 }
 
 class _HeaderRow extends StatelessWidget {
@@ -363,11 +449,12 @@ class _HeaderRow extends StatelessWidget {
       decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line))),
       child: Row(
         children: [
-          h(L.jiraColKey, _Cols.key),
+          h(L.jiraColKey, cols.keyW),
           h(L.jiraColSummary),
-          h(L.jiraColStatus, _Cols.status),
+          h(L.jiraColStatus, cols.statusW),
           if (cols.priority) h(L.jiraColPriority, _Cols.pri),
           if (cols.person) h(cols.personLabel, _Cols.personW),
+          if (cols.session) h(L.jiraColSession, _Cols.sessionW),
           if (cols.updated) h(L.jiraColUpdated, _Cols.upd),
         ],
       ),
@@ -402,7 +489,7 @@ class _Row extends StatelessWidget {
         child: Row(
           children: [
             SizedBox(
-              width: _Cols.key,
+              width: cols.keyW,
               child: Row(
                 children: [
                   JiraTypeSquare(type: row.issueType),
@@ -420,11 +507,25 @@ class _Row extends StatelessWidget {
               ),
             ),
             SizedBox(
-              width: _Cols.status,
+              width: cols.statusW,
               child: Align(alignment: Alignment.centerLeft, child: JiraStatusPill(status: row.status)),
             ),
             if (cols.priority) SizedBox(width: _Cols.pri, child: JiraPriority(priority: row.priority)),
             if (cols.person) SizedBox(width: _Cols.personW, child: JiraPerson(user: person)),
+            if (cols.session)
+              SizedBox(
+                width: _Cols.sessionW,
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: JiraSessionChip(
+                      issueKey: row.key,
+                      none: Text('—', style: F.text(size: 12, color: p.faint)),
+                    ),
+                  ),
+                ),
+              ),
             if (cols.updated)
               SizedBox(
                 width: _Cols.upd,

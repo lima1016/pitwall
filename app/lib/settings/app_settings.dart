@@ -7,6 +7,8 @@
 // `language`("system" | "ko" | "en", 앱이 읽고 쓴다, DESIGN.md 8.1 "언어"),
 // `update_check`(bool, 기본 true, 앱이 읽고 쓴다, DESIGN.md M6.6),
 // `jira_views`(`[{ site_id, name, jql }]`, 최대 30, 앱이 읽고 쓴다, DESIGN.md M6.5-J2),
+// `jira_team_boards`(`{ site_id: [board id] }`, 사이트마다 최대 5, 앱이 읽고 쓴다, M6.5-J3),
+// `jira_stalled_statuses`(`{ site_id: [status id] }`, 앱이 읽고 쓴다, M6.5-J3),
 // `notifications`(`needs_permission`/`needs_input`/`done` → bool, 사용자가 설정 창에서 바꾼 값만, DESIGN.md 8.1 "알림 (앱)").
 // 토큰·포트 같은 값은 절대 넣지 않는다 (runtime.json과 별개). 저장할 때 모르는 필드는 그대로 둔다.
 
@@ -19,6 +21,7 @@ import 'package:material_ui/material_ui.dart' show ThemeMode;
 
 import '../i18n/strings.dart';
 import '../state/jira_query.dart';
+import '../state/jira_team.dart';
 import '../state/jira_workspace.dart';
 
 enum ThemeChoice {
@@ -70,7 +73,7 @@ File? settingsFile(Map<String, String> env) {
   return File('$appData${sep}pitwall${sep}app_settings.json');
 }
 
-class SettingsStore implements JiraViewsStore {
+class SettingsStore implements JiraViewsStore, JiraEasyStore {
   SettingsStore(this.file);
 
   /// 이 프로세스 환경의 기본 위치.
@@ -182,6 +185,41 @@ class SettingsStore implements JiraViewsStore {
   @override
   Future<void> saveJiraViews(List<JiraSavedView> views) =>
       _save('jira_views', [for (final v in views.take(JiraSavedView.max)) v.toJson()]);
+
+  /// 팀 현황에 고른 보드 (`jira_team_boards`, M6.5-J3). 사이트마다 정수 id만, 중복 없이 5개까지.
+  @override
+  Map<String, List<int>> loadJiraTeamBoards() => _perSite<int>('jira_team_boards', maxTeamBoards);
+
+  /// `jira_team_boards`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
+  @override
+  Future<void> saveJiraTeamBoards(Map<String, List<int>> boards) => _save('jira_team_boards', {
+    for (final MapEntry(:key, :value) in boards.entries) key: value.take(maxTeamBoards).toList(),
+  });
+
+  /// "멈춤으로 볼 상태" (`jira_stalled_statuses`, M6.5-J3). 사이트마다 문자열 id만.
+  @override
+  Map<String, List<String>> loadJiraStalledStatuses() => _perSite<String>('jira_stalled_statuses', null);
+
+  /// `jira_stalled_statuses`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
+  @override
+  Future<void> saveJiraStalledStatuses(Map<String, List<String>> statuses) =>
+      _save('jira_stalled_statuses', {for (final MapEntry(:key, :value) in statuses.entries) key: value});
+
+  /// `{ site_id: [T] }`. 객체가 아니면 빈 값, 배열이 아닌 사이트와 [T]가 아닌 값은 버린다. 빈 사이트는 뺀다.
+  Map<String, List<T>> _perSite<T>(String key, int? max) {
+    final v = _read()?[key];
+    if (v is! Map) return {};
+    final out = <String, List<T>>{};
+    for (final MapEntry(key: site, value: list) in v.entries) {
+      if (site is! String || list is! List) continue;
+      final ids = <T>{
+        for (final e in list)
+          if (e is T) e,
+      }.take(max ?? list.length).toList();
+      if (ids.isNotEmpty) out[site] = ids;
+    }
+    return out;
+  }
 
   /// 저장은 한 번에 하나씩 차례로 한다 (같은 임시 파일을 두 저장이 동시에 쓰지 않게, 앞 저장의 값을 지우지 않게).
   Future<void> _queue = Future.value();
