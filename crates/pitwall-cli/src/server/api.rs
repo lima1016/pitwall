@@ -22,7 +22,6 @@ use pitwall_core::paths;
 use pitwall_core::permission::Decision;
 use pitwall_core::project::AddProjectError;
 use pitwall_core::session::registry::{BoardError, DismissError, RespondError, StopError};
-use pitwall_core::usage;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
@@ -419,24 +418,6 @@ pub async fn get_file_content(
     match result {
         Some(Ok(file)) => Json(file).into_response(),
         Some(Err(e)) => files_error(e),
-        None => internal(),
-    }
-}
-
-/// 프로젝트(루트 + 모든 worktree)의 토큰 사용량과 비용 (DESIGN.md 3.3).
-/// 트랜스크립트가 없거나 못 읽으면 오류가 아니라 빈 결과다. 없는 프로젝트만 404.
-pub async fn get_usage(State(st): State<AppState>, Path(id): Path<String>) -> Response {
-    let Some(project) = st.board.project(&id) else {
-        return project_not_found();
-    };
-    let home = st.claude_projects_dir.clone();
-    let usage = blocking(move || match home {
-        Some(home) => usage::project_usage(&home, &project.path),
-        None => usage::ProjectUsage::default(),
-    })
-    .await;
-    match usage {
-        Some(usage) => Json(usage).into_response(),
         None => internal(),
     }
 }

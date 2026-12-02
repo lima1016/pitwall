@@ -7,7 +7,6 @@
 |---|---|---|
 | [Claude Code](https://docs.anthropic.com/en/docs/claude-code) | latest | `claude` must be on `PATH` |
 | [Rust](https://rustup.rs) | stable | edition 2024 |
-| [Node.js](https://nodejs.org) | 24+ | builds the web UI embedded in the server |
 | [Flutter](https://docs.flutter.dev/get-started/install/windows/desktop) | 3.50+ (stable) | Windows desktop target |
 | Visual Studio 2022 | — | workload **Desktop development with C++** (needed by Flutter Windows builds) |
 
@@ -71,7 +70,7 @@ Local data lives in `~/.pitwall` (server) and `%APPDATA%\pitwall` (app settings,
 ## How it works
 
 ```
-Claude Code sessions ──(official hooks)──▶ pitwall server (127.0.0.1) ──▶ desktop app / web UI
+Claude Code sessions ──(official hooks)──▶ pitwall server (127.0.0.1) ──▶ desktop app
                     ◀──(PTY, for sessions pitwall launched)──┘
 ```
 

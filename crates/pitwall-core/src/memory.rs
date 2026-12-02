@@ -165,12 +165,6 @@ pub fn check_rel_segments(rel: &str) -> Result<Vec<&str>, PathError> {
     Ok(segments)
 }
 
-/// 감시 이벤트용: 절대 경로를 허용된 상대 경로로 바꾼다. 허용되지 않으면 None.
-pub fn rel_path_of(root: &Path, abs: &Path) -> Option<String> {
-    let rel = paths::relative_to(abs, root)?;
-    check_rel_path(&rel).ok().map(|_| rel)
-}
-
 /// 검사를 통과한 실제 위치.
 #[derive(Debug)]
 struct Target {
@@ -464,22 +458,6 @@ pub(crate) mod tests {
         // `.claude/worktrees` 바로 그 폴더만 막는다. 비슷한 이름이나 더 깊은 곳은 괜찮다.
         assert_eq!(check_rel_path(".claude/worktrees.md"), Ok(()));
         assert_eq!(check_rel_path(".claude/commands/worktrees/x.md"), Ok(()));
-    }
-
-    #[test]
-    fn rel_path_of_maps_watch_events() {
-        let (_d, root, outside) = setup();
-        assert_eq!(
-            rel_path_of(&root, &root.join("CLAUDE.md")).as_deref(),
-            Some("CLAUDE.md")
-        );
-        assert_eq!(
-            rel_path_of(&root, &root.join(".claude").join("commands").join("x.md")).as_deref(),
-            Some(".claude/commands/x.md")
-        );
-        assert_eq!(rel_path_of(&root, &root.join("src").join("main.rs")), None);
-        assert_eq!(rel_path_of(&root, &root.join(".claude")), None);
-        assert_eq!(rel_path_of(&root, &outside.join("secret.md")), None);
     }
 
     // ---- 목록과 읽기 ----

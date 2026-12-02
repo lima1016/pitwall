@@ -122,6 +122,25 @@ pub fn display_name(path: &Path) -> String {
         .unwrap_or_else(|| path.to_string_lossy().into_owned())
 }
 
+/// Claude Code 트랜스크립트 홈 계산 (환경을 직접 읽지 않는 순수 함수).
+/// `config_dir`가 있고 비어 있지 않으면 `<config_dir>/projects`, 아니면 `<home>/.claude/projects`.
+/// 세션 복원(M6.3)이 `<projects>/*/<session_id>.jsonl` 파일이 있는지만 볼 때 쓴다 (CLAUDE.md 예외 2).
+pub fn projects_dir_from(
+    config_dir: Option<std::ffi::OsString>,
+    home: Option<PathBuf>,
+) -> Option<PathBuf> {
+    match config_dir.filter(|d| !d.is_empty()) {
+        Some(dir) => Some(PathBuf::from(dir).join("projects")),
+        None => home.map(|h| h.join(".claude").join("projects")),
+    }
+}
+
+/// 이 PC의 트랜스크립트 홈: `CLAUDE_CONFIG_DIR/projects` 또는 `~/.claude/projects`.
+/// 홈 디렉터리는 [`home_dir`] (Windows는 `USERPROFILE`)로 찾는다.
+pub fn claude_projects_dir() -> Option<PathBuf> {
+    projects_dir_from(std::env::var_os("CLAUDE_CONFIG_DIR"), home_dir())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -218,5 +237,23 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let n = normalize(dir.path());
         assert!(!n.to_string_lossy().starts_with(r"\\?\"));
+    }
+
+    #[test]
+    fn projects_dir_prefers_config_dir_env() {
+        assert_eq!(
+            projects_dir_from(Some("/cfg".into()), Some("/home/u".into())),
+            Some(PathBuf::from("/cfg").join("projects"))
+        );
+        // 빈 값은 없는 것으로 본다.
+        assert_eq!(
+            projects_dir_from(Some("".into()), Some("/home/u".into())),
+            Some(PathBuf::from("/home/u").join(".claude").join("projects"))
+        );
+        assert_eq!(
+            projects_dir_from(None, Some("/home/u".into())),
+            Some(PathBuf::from("/home/u").join(".claude").join("projects"))
+        );
+        assert_eq!(projects_dir_from(None, None), None);
     }
 }
