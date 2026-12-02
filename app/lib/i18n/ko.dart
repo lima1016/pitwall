@@ -194,7 +194,7 @@ class KoStrings extends Strings {
   @override
   final fileMentionWaiting = '응답을 기다리는 중에는 넣지 않습니다';
   @override
-  final fileMentionStarting = '세션이 시작되는 중에는 넣지 않습니다';
+  final fileMentionStarting = 'Claude가 켜지는 중에는 넣지 않습니다';
   @override
   final fileMentionSpace = '공백이 든 경로는 @ 참조 형식이 공식 문서에 없어 넣지 않습니다. [경로 복사]를 쓰세요';
   @override
