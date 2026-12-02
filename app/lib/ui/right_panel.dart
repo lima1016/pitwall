@@ -302,6 +302,7 @@ class _RightPanelState extends State<RightPanel> {
     _drawn = _signature();
     final p = context.pal;
     final pr = _project;
+    final tab = _onJira ? 2 : (_onWorktrees ? 1 : 0);
     return Container(
       key: const ValueKey('right-panel'),
       width: rightPanelWidth,
@@ -368,9 +369,9 @@ class _RightPanelState extends State<RightPanel> {
           // [파일] 탭은 한 번 열면 살려 둔다: [worktree]를 다녀와도 목록·편 폴더를 다시 읽지 않는다.
           Expanded(
             child: IndexedStack(
-              index: _onJira ? 2 : (_onWorktrees ? 1 : 0),
+              index: tab,
               sizing: StackFit.expand,
-              children: [
+              children: tickOnlyVisible(tab, keyPrefix: 'rp-tab-ticker', [
                 _filesOpened || (!_onWorktrees && !_onJira) ? _files(context, pr) : const SizedBox.shrink(),
                 _onWorktrees ? _body(context, pr) : const SizedBox.shrink(),
                 // 보일 때만 만든다: 목록이 그려지면 모두 읽음 (패널이 접혀 있으면 이 위젯 자체가 없다).
@@ -380,7 +381,7 @@ class _RightPanelState extends State<RightPanel> {
                         child: JiraNoticeList(jira: c.jira, dense: true),
                       )
                     : const SizedBox.shrink(),
-              ],
+              ]),
             ),
           ),
         ],
