@@ -1034,25 +1034,25 @@ class EnStrings extends Strings {
   @override
   final jiraMyIssues = 'My issues';
   @override
-  final jiraMineAssigned = 'Assigned to me';
+  final jiraMineAssigned = 'Assigned';
   @override
-  final jiraMineReported = 'Reported by me';
+  final jiraMineReported = 'Reported';
   @override
-  final jiraMineMentioned = 'Mentioning me';
+  final jiraMineMentioned = '@me';
   @override
   final jiraMineWatching = 'Watching';
   @override
-  final jiraFavFilters = 'Saved filters (Jira favorites)';
+  final jiraFavFilters = 'Jira favorites';
   @override
-  final jiraSavedViews = 'Views saved in pitwall';
+  final jiraSavedViews = 'Saved filters';
   @override
-  final jiraSaveView = '+ Save current view';
+  final jiraSaveView = '+ Save filter';
   @override
-  final jiraSaveViewTitle = 'Save view';
+  final jiraSaveViewTitle = 'Save filter';
   @override
   final jiraViewName = 'Name';
   @override
-  final jiraViewMenu = 'View menu';
+  final jiraViewMenu = 'Filter menu';
   @override
   final jiraSave = 'Save';
   @override
@@ -1060,7 +1060,7 @@ class EnStrings extends Strings {
   @override
   final jiraDelete = 'Delete';
   @override
-  final jiraViewsFull = 'You can save up to 30 views';
+  final jiraViewsFull = 'You can save up to 30 filters';
   @override
   String jiraOpenCount(int n) => "$n issues";
   @override

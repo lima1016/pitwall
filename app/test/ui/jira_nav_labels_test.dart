@@ -1,0 +1,39 @@
+// Jira 왼쪽 메뉴 이름 (2026-12-03, 사용자 "내 담당… 별로"): 내 이슈 아래 맡은 일·올린 일·@나·지켜보기, 저장한 필터.
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:pitwall_app/i18n/en.dart';
+import 'package:pitwall_app/i18n/ko.dart';
+
+import 'jira_workspace_view_test.dart' show pumpJira;
+
+void main() {
+  testWidgets('왼쪽 메뉴: 내 이슈 아래 맡은 일·올린 일·@나·지켜보기, 아이콘과 개수, 저장한 필터', (tester) async {
+    await pumpJira(tester, mine: false);
+    expect(ko.jiraMineAssigned, '맡은 일');
+    expect(ko.jiraMineReported, '올린 일');
+    expect(ko.jiraMineMentioned, '@나');
+    expect(ko.jiraMineWatching, '지켜보기');
+    expect(ko.jiraSaveView, '＋ 필터 저장');
+    expect(ko.jiraSavedViews, '저장한 필터');
+    expect(en.jiraMineAssigned, 'Assigned');
+    expect(en.jiraMineMentioned, '@me');
+    for (final m in ['assigned', 'reported', 'mentioned', 'watching']) {
+      final item = find.byKey(ValueKey('jira-nav-mine-$m'));
+      expect(find.descendant(of: item, matching: find.byType(Icon)), findsOneWidget, reason: m);
+    }
+    expect(find.descendant(of: find.byKey(const ValueKey('jira-nav-mine-assigned')), matching: find.text('12')), findsOneWidget);
+    expect(find.text(ko.jiraMyIssues.toUpperCase()), findsOneWidget);
+    expect(find.text(ko.jiraSavedViews.toUpperCase()), findsOneWidget);
+    expect(find.text('내 담당'), findsNothing);
+    expect(find.text('+ 지금 보기를 저장'), findsNothing);
+  });
+
+  testWidgets('필터 저장 창 제목은 "필터 저장"', (tester) async {
+    await pumpJira(tester);
+    await tester.tap(find.byKey(const ValueKey('jira-nav-save-view')));
+    await tester.pumpAndSettle();
+    expect(find.text(ko.jiraSaveViewTitle), findsOneWidget);
+    expect(ko.jiraSaveViewTitle, '필터 저장');
+  });
+}
