@@ -26,6 +26,7 @@ Session s(
   Duration? updatedAgo,
   bool stale = false,
   String? tag,
+  int? context,
 }) {
   final now = DateTime.now();
   return Session(
@@ -41,6 +42,7 @@ Session s(
     stale: stale,
     startedAt: startedAgo == null ? null : now.subtract(startedAgo),
     updatedAt: updatedAgo == null ? null : now.subtract(updatedAgo),
+    contextPercent: context,
   );
 }
 
@@ -157,14 +159,37 @@ void main() {
     expect(find.descendant(of: card, matching: find.text(ko.answerInIde)), findsOneWidget);
   });
 
-  testWidgets('작업 중 카드: 도구(흐린 mono)와 대상, 메타(프로젝트·브랜치), 경과 "N분째"', (tester) async {
-    await pumpApp(tester, sessions: mixed);
+  testWidgets('작업 중 카드: 상태 글자·현재 활동 없이 상태 표시·컨텍스트 게이지, 메타, 경과 "N분째"', (tester) async {
+    await pumpApp(
+      tester,
+      sessions: [
+        s(
+          'work1111',
+          tag: 'work1111',
+          activity: 'Edit: app/lib/ui/sidebar.dart',
+          context: 42,
+          startedAgo: const Duration(minutes: 12, seconds: 30),
+        ),
+      ],
+    );
     final card = find.byKey(const ValueKey('card-work1111'));
-    expect(find.descendant(of: card, matching: find.text('Edit')), findsOneWidget);
-    expect(find.descendant(of: card, matching: find.text('app/lib/ui/sidebar.dart')), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.text('Edit')), findsNothing);
+    expect(find.descendant(of: card, matching: find.text('app/lib/ui/sidebar.dart')), findsNothing);
+    expect(find.descendant(of: card, matching: find.text(ko.status(Status.working))), findsNothing);
+    expect(find.descendant(of: card, matching: find.byKey(const ValueKey('card-mark-work1111'))), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.byKey(const ValueKey('context-work1111'))), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.text('42%')), findsOneWidget);
     expect(find.descendant(of: card, matching: find.text('app')), findsOneWidget);
     expect(find.descendant(of: card, matching: find.text('feat/x')), findsOneWidget);
     expect(find.descendant(of: card, matching: find.text(ko.elapsedFor(const Duration(minutes: 12)))), findsOneWidget);
+  });
+
+  testWidgets('준비됨 카드도 상태 글자가 없다. observed는 게이지 없이 점과 이름만', (tester) async {
+    await pumpApp(tester, sessions: [s('redy1111', status: Status.starting)]);
+    final card = find.byKey(const ValueKey('card-redy1111'));
+    expect(find.descendant(of: card, matching: find.text(ko.status(Status.starting))), findsNothing);
+    expect(find.descendant(of: card, matching: find.byKey(const ValueKey('card-mark-redy1111'))), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.textContaining('%')), findsNothing);
   });
 
   testWidgets('완료는 목록 줄(카드 아님). 끝난 세션 줄에만 [×] → 지우기 1건. 줄을 누르면 크게 보기', (tester) async {

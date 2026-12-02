@@ -808,7 +808,6 @@ class KoStrings extends Strings {
   @override
   final detailContext = '컨텍스트';
   @override
-  final detailActivity = '하는 일';
   @override
   String chipWorking(int n) => '작업 $n';
   @override

@@ -835,7 +835,6 @@ class EnStrings extends Strings {
   @override
   final detailContext = 'Context';
   @override
-  final detailActivity = 'Doing';
   @override
   String chipWorking(int n) => '$n working';
   @override

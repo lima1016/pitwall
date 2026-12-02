@@ -475,7 +475,6 @@ abstract class Strings {
   String chipReady(int n);
   String contextTip(int percent);
   String get detailContext;
-  String get detailActivity;
   String chipDone(int n);
   String inboxOpenTip(int n);
   // 설정 창
