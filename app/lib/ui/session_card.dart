@@ -227,9 +227,9 @@ class StatusPill extends StatelessWidget {
     final p = context.pal;
     final group = statusGroupOf(status);
     final (fg, bg) = switch (group) {
-      _ when status == Status.starting => (p.ready, p.readyBg),
       StatusGroup.waiting => (p.hot, p.hotBg),
       StatusGroup.working => (p.run, p.runBg),
+      StatusGroup.ready => (p.ready, p.readyBg),
       StatusGroup.done => (p.status(status), p.fillHover),
     };
     final Widget icon = switch (status) {

@@ -1,14 +1,15 @@
-// 보드 상태 묶음 (DESIGN.md 8.1 "M6.0 UI 개편" 보드): 나를 기다림 / 작업 중 / 완료.
+// 보드 상태 묶음 (DESIGN.md 8.1 "M6.0 UI 개편" 보드): 나를 기다림 / 작업 중 / 준비됨 / 완료.
 
 import '../api/types.dart';
 
-enum StatusGroup { waiting, working, done }
+enum StatusGroup { waiting, working, ready, done }
 
-/// 대기 = `needs_permission`/`needs_input`, 작업 중 = `working`/`starting`, 완료 = 그 밖 모두
-/// (`idle`/`ended`/`failed`/`stopped`/모르는 상태. 화면에서는 상태 글자로 구분된다).
+/// 대기 = `needs_permission`/`needs_input`, 작업 중 = `working`, 준비됨 = `starting`(첫 지시를 기다림),
+/// 완료 = 그 밖 모두 (`idle`/`ended`/`failed`/`stopped`/모르는 상태. 화면에서는 상태 글자로 구분된다).
 StatusGroup statusGroupOf(Status s) {
   if (s.isWaiting) return StatusGroup.waiting;
-  if (s == Status.working || s == Status.starting) return StatusGroup.working;
+  if (s == Status.working) return StatusGroup.working;
+  if (s == Status.starting) return StatusGroup.ready;
   return StatusGroup.done;
 }
 
@@ -17,7 +18,7 @@ class ProjectGroup {
   const ProjectGroup({required this.projectId, required this.sessions, required this.waiting});
   final String? projectId;
 
-  /// 대기 → 작업 중 → 완료 순. 같은 상태 안은 받은 순서(보드 순서) 그대로.
+  /// 대기 → 작업 중 → 준비됨 → 완료 순. 같은 상태 안은 받은 순서(보드 순서) 그대로.
   final List<Session> sessions;
 
   /// 대기 세션 수.
@@ -53,7 +54,7 @@ List<ProjectGroup> groupByProject(Iterable<Session> sessions, List<String> proje
   return groups;
 }
 
-/// 묶음 순서(대기 → 작업 중 → 완료)로 나눈다. 묶음 안 순서는 받은 순서(보드 순서) 그대로.
+/// 묶음 순서(대기 → 작업 중 → 준비됨 → 완료)로 나눈다. 묶음 안 순서는 받은 순서(보드 순서) 그대로.
 Map<StatusGroup, List<Session>> splitByStatus(Iterable<Session> sessions) {
   final out = {for (final g in StatusGroup.values) g: <Session>[]};
   for (final s in sessions) {
