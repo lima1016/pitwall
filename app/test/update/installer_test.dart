@@ -40,6 +40,14 @@ class FakeRegistry implements DisplayVersionStore {
     writes++;
     value = version;
   }
+
+  String? uninstall;
+
+  @override
+  String? readUninstall() => uninstall;
+
+  @override
+  void writeUninstall(String command) => uninstall = command;
 }
 
 void main() {
@@ -232,6 +240,17 @@ void main() {
       final none = FakeRegistry(null);
       expect(syncDisplayVersion(none, '0.2.2'), isFalse);
       expect(none.writes, 0);
+    });
+
+    test('제거 명령: 키가 있고 새 명령이 아니면 pitwall.exe uninstall-app으로 고친다 (M6.10)', () {
+      final r = FakeRegistry('0.3.2')
+        ..uninstall = r'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\P\pitwall\uninstall.ps1"';
+      expect(syncUninstallCommand(r, r'C:\P\pitwall'), isTrue);
+      expect(r.uninstall, r'"C:\P\pitwall\pitwall.exe" uninstall-app');
+      expect(syncUninstallCommand(r, r'C:\P\pitwall'), isFalse, reason: '같으면 쓰지 않는다');
+      final none = FakeRegistry(null);
+      expect(syncUninstallCommand(none, r'C:\P\pitwall'), isFalse, reason: '등록이 없으면 만들지 않는다');
+      expect(none.uninstall, isNull);
     });
   });
 }

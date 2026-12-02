@@ -178,6 +178,7 @@ class UpdateController extends ChangeNotifier {
     _keepApplyLog();
     clearWorkDir(installDir);
     syncDisplayVersion(_registry, current.toString());
+    syncUninstallCommand(_registry, installDir);
   }
 
   /// 작업 폴더가 지워지기 전에 교체 도우미의 기록(`apply.log`)과 결과(`result.json`)를 update.log로 옮긴다.
@@ -197,10 +198,14 @@ class UpdateController extends ChangeNotifier {
     }
 
     final lines = <String>['recover current=$current outcome=${_outcomeText(_recovered)}'];
-    for (final l in read('apply.log', 32 * 1024).split('\n')) {
-      if (l.trim().isNotEmpty) lines.add('apply: ${l.trimRight()}');
-    }
     final result = read('result.json', 4 * 1024).trim();
+    // M6.10부터 교체 도우미가 update.log에 직접 남긴다(`logged`). 그때는 apply.log를 다시 옮기지 않는다.
+    final logged = RegExp(r'"logged"\s*:\s*true').hasMatch(result);
+    if (!logged) {
+      for (final l in read('apply.log', 32 * 1024).split('\n')) {
+        if (l.trim().isNotEmpty) lines.add('apply: ${l.trimRight()}');
+      }
+    }
     if (result.isNotEmpty) lines.add('result: $result');
     _log.append(lines);
   }
@@ -337,7 +342,7 @@ class UpdateController extends ChangeNotifier {
       await _stopServer();
     } catch (_) {}
     try {
-      await _launch(updateLaunch(installDir, staged.version));
+      await _launch(updateLaunch(installDir, staged.version, lang: currentLanguage.name));
     } catch (e) {
       _log.append(['apply launch failed ${e.runtimeType} current=$current']);
       clearWorkDir(installDir);

@@ -160,8 +160,9 @@ class UpdateLaunch {
   final String workingDirectory;
 }
 
-/// `<installDir>.update\apply.exe update-apply --target <installDir> [--version X.Y.Z]`.
-UpdateLaunch updateLaunch(String installDir, ReleaseVersion? version) {
+/// `<installDir>.update\apply.exe update-apply --target <installDir> [--version X.Y.Z] --lang ko|en`.
+/// `lang`은 진행 창 언어다(DESIGN.md M6.10). 앱과 같은 언어로 보인다.
+UpdateLaunch updateLaunch(String installDir, ReleaseVersion? version, {String lang = 'ko'}) {
   final work = updateWorkDir(installDir);
   final sep = Platform.pathSeparator;
   return UpdateLaunch(
@@ -171,6 +172,8 @@ UpdateLaunch updateLaunch(String installDir, ReleaseVersion? version) {
       '--target',
       installDir,
       if (version != null) ...['--version', version.toString()],
+      '--lang',
+      lang,
     ],
     workingDirectory: work,
   );
