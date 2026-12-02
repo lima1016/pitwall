@@ -115,10 +115,16 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     terminal.onOutput = (data) {
       if (!widget.readOnly) widget.hub.input(widget.tag, data);
     };
-    terminal.onResize = (cols, rows, _, _) => _sendSize(cols, rows);
+    terminal.onResize = (cols, rows, _, _) {
+      if (_ownResize) return; // 다시 그리기용 크기 변경은 화면 크기가 아니다.
+      _viewSize = (cols, rows);
+      if (!_replaying) _sendSize(cols, rows);
+    };
     _terminal = terminal;
     _viewKey = GlobalKey<TerminalViewState>();
     _reported = null;
+    _replaying = false;
+    _viewSize = null;
     // withCallback은 close 때 한 번만 내보내므로 쓰면 안 된다. 터미널 스트림은 닫히지 않는다.
     _decoder = const Utf8Decoder(
       allowMalformed: true,
@@ -127,6 +133,45 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
 
   @override
   void write(Uint8List data) => _decoder.add(data);
+
+  /// 지난 출력을 그때 크기로 다시 그리는 중 (DESIGN.md 4.5 "크기 기록"). 이동안 크기를 서버에 보내지 않는다.
+  bool _replaying = false;
+
+  /// 화면(레이아웃)이 정한 마지막 크기. 다시 그리기가 끝나면 이 크기로 돌아온다. 아직 레이아웃 전이면 null.
+  (int, int)? _viewSize;
+
+  /// 다시 그리기 때문에 터미널 크기를 바꾸는 중. 그때 오는 크기 알림은 화면 크기가 아니다.
+  bool _ownResize = false;
+
+  void _resizeQuietly(int cols, int rows) {
+    _ownResize = true;
+    try {
+      _terminal.resize(cols, rows);
+    } finally {
+      _ownResize = false;
+    }
+  }
+
+  /// 이어지는 출력은 [cols]×[rows] 터미널에 그렸던 것이다. 그 크기로 그려야 ConPTY가 크기를 바꿀 때마다
+  /// 맨 위부터 다시 그린 화면이 스크롤백에 겹쳐 쌓이지 않는다.
+  @override
+  void replaySize(int cols, int rows) {
+    if (!mounted || cols <= 0 || rows <= 0) return;
+    _replaying = true;
+    _resizeQuietly(cols, rows);
+  }
+
+  /// 다시 그리기 끝: 화면 크기로 돌아가고, 서버에도 화면 크기를 알린다(이미 같으면 보내지 않는다).
+  /// 아직 레이아웃 전이면 첫 레이아웃이 화면 크기로 맞춘다.
+  @override
+  void replayDone() {
+    if (!_replaying) return;
+    _replaying = false;
+    final view = _viewSize;
+    if (view == null || !mounted) return;
+    _resizeQuietly(view.$1, view.$2);
+    _sendSize(view.$1, view.$2);
+  }
 
   /// 다시 연결: 화면을 지운다. xterm 4.0.0에는 reset API가 없어 새 객체로 바꾼다 (13장).
   @override
@@ -150,7 +195,8 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   }
 
   void _reportSize() {
-    if (!mounted) return;
+    // 다시 그리는 중의 터미널 크기는 지난 크기다. 끝나면 [replayDone]이 화면 크기를 알린다.
+    if (!mounted || _replaying) return;
     _sendSize(_terminal.viewWidth, _terminal.viewHeight);
   }
 

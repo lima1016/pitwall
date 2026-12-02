@@ -253,7 +253,9 @@ sealed class BoardEvent {
         final id = _as<String>(m['session_id']);
         final data = _as<String>(m['data']);
         final reset = _as<bool>(m['reset']) ?? false;
-        return id == null || data == null ? null : PtyOutputEvent(id, data, reset: reset);
+        return id == null || data == null
+            ? null
+            : PtyOutputEvent(id, data, reset: reset, sizes: SizeMark.parseList(m['sizes']));
       case 'memory.changed':
         final project = _as<String>(m['project_id']);
         return project == null ? null : MemoryChanged(project, _as<String>(m['path']) ?? '');      case 'jira.notice':
@@ -286,12 +288,42 @@ class JiraUnreadEvent extends BoardEvent {
 
 /// 서버 → 클라이언트 터미널 출력. `sessionId`는 보낼 때의 현재 id, `data`는 base64.
 class PtyOutputEvent extends BoardEvent {
-  const PtyOutputEvent(this.sessionId, this.data, {this.reset = false});
+  const PtyOutputEvent(this.sessionId, this.data, {this.reset = false, this.sizes = const []});
   final String sessionId;
   final String data;
 
   /// true면 그 터미널을 지우고 [data](서버 링버퍼 전체)부터 다시 그린다. 서버가 출력을 놓쳤을 때 온다.
   final bool reset;
+
+  /// 다시 그릴 출력(attach 직후 링버퍼, [reset])에서 터미널 크기가 바뀐 곳. 실시간 출력이면 비어 있다.
+  final List<SizeMark> sizes;
+}
+
+/// 다시 그릴 출력 안에서 터미널 크기가 바뀐 곳: [offset] 바이트부터는 [cols]×[rows]로 그린 출력이다
+/// (DESIGN.md 4.5 "크기 기록", 6.2 `pty.output.sizes`).
+class SizeMark {
+  const SizeMark({required this.offset, required this.cols, required this.rows});
+  final int offset;
+  final int cols;
+  final int rows;
+
+  /// 이상한 값(숫자가 아님, 음수 위치, 0 이하 크기)은 건너뛴다.
+  static List<SizeMark> parseList(Object? v) => [
+    for (final e in _as<List>(v) ?? const [])
+      if (_as<Map>(e) case final m?)
+        if ((_as<int>(m['offset']), _as<int>(m['cols']), _as<int>(m['rows'])) case (final o?, final c?, final r?))
+          if (o >= 0 && c > 0 && r > 0) SizeMark(offset: o, cols: c, rows: r),
+  ];
+
+  @override
+  bool operator ==(Object other) =>
+      other is SizeMark && other.offset == offset && other.cols == cols && other.rows == rows;
+
+  @override
+  int get hashCode => Object.hash(offset, cols, rows);
+
+  @override
+  String toString() => 'SizeMark($offset, ${cols}x$rows)';
 }
 
 /// 권한 요청 응답 (`POST /api/sessions/:id/permission`의 `decision`).
