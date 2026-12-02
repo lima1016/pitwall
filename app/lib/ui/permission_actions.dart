@@ -1,4 +1,4 @@
-// 권한 요청의 [허용] [거부] (DESIGN.md 4.4, 8장, 웹 PermissionActions).
+// 권한 요청의 [허용] [거부] (DESIGN.md 4.4, 8장).
 // 보내는 것은 오직 사용자가 버튼을 눌렀을 때다. [거부]는 사유 입력칸(선택)을 먼저 연다.
 
 import 'package:material_ui/material_ui.dart';
@@ -123,7 +123,7 @@ class _PermissionActionsState extends State<PermissionActions> {
 }
 
 /// 권한 요청 요약 + (답할 수 있으면) [허용] [거부], 없으면 어디서 답할지 안내.
-/// 카드와 크게 보기가 같이 쓴다 (웹 PermissionBlock).
+/// 카드와 크게 보기가 같이 쓴다.
 class PermissionBlock extends StatelessWidget {
   const PermissionBlock({super.key, required this.session, required this.busy, required this.onAnswer});
   final Session session;

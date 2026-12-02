@@ -46,7 +46,7 @@ class NotConnectedException implements Exception {
   String toString() => L.notConnected;
 }
 
-/// 가운데 영역: 세션 보드(크게 보기 포함) 또는 사용량 대시보드 (DESIGN.md 8.1 "M5.4 대시보드").
+/// 가운데 영역: 세션 보드(크게 보기 포함) 또는 정리 대시보드(M6.9) (DESIGN.md 8.1 "M5.4 대시보드").
 enum AppView { board, dashboard, jira }
 
 /// 크게 보기 오른쪽 패널 탭.
@@ -188,7 +188,7 @@ class BoardController extends ChangeNotifier {
   /// 크게 보기의 지금 세션 key. 활성 칸이 고르기 칸이면 마지막으로 활성이던 세션이다.
   String? get focusKey => _focusKey;
 
-  /// 세션 크게 보기를 연다 (카드, 사이드바, 알림 클릭, 새 세션, 탭, 단축키).
+  /// 세션 크게 보기를 연다 (카드, 사이드바, 알림 클릭, 새 세션, 탭).
   /// 분할 중이면 탭과 같은 규칙: 그 세션이 이미 칸에 있으면 그 칸을 활성, 없으면 활성 칸을 그 세션으로.
   /// 분할은 프로젝트마다다: 다른 프로젝트 세션이면 지금 배치를 남겨 두고 그 프로젝트 배치(없으면 한 칸)로 바꾼다.
   void openSession(Session s) {

@@ -108,7 +108,7 @@ class _ArcPainter extends CustomPainter {
   bool shouldRepaint(_ArcPainter old) => old.color != color || old.stroke != stroke;
 }
 
-/// 웹 `StatusBadge`: 투명 배경 + 글자색 35% 테두리, 점 + 라벨. 색만으로 구분하지 않는다.
+/// 상태 배지: 투명 배경 + 글자색 35% 테두리, 점 + 라벨. 색만으로 구분하지 않는다.
 class StatusBadge extends StatelessWidget {
   const StatusBadge(this.status, {super.key, this.shrink = false});
   final Status status;
@@ -378,7 +378,7 @@ class _PwFocusableState extends State<PwFocusable> {
   }
 }
 
-/// 키보드 포커스 표시 (웹 `:focus-visible` outline). 레이아웃을 흔들지 않게 위에 덧그린다.
+/// 키보드 포커스 표시. 레이아웃을 흔들지 않게 위에 덧그린다.
 BoxDecoration focusRing(BuildContext context, double radius) => BoxDecoration(
   borderRadius: BorderRadius.circular(radius),
   border: Border.all(color: context.pal.ring, width: 2),
@@ -465,7 +465,7 @@ class _HoverSurfaceState extends State<HoverSurface> {
 
 enum ButtonKind { primary, danger, secondary }
 
-/// 웹 `.primary`/`.danger`/`.secondary` 버튼. `onPressed`가 null이면 비활성.
+/// primary/danger/secondary 버튼. `onPressed`가 null이면 비활성.
 class PwButton extends StatelessWidget {
   const PwButton({super.key, required this.label, required this.onPressed, this.icon, this.kind = ButtonKind.primary});
   final String label;

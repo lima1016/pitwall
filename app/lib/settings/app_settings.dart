@@ -2,6 +2,8 @@
 // 필드: `theme`(앱이 읽고 쓴다), `server_exe`(사용자가 직접 넣고 앱은 읽기만 한다),
 // `sidebar_expanded`(사이드바 트리에서 펼친 프로젝트 id 배열, 앱이 읽고 쓴다),
 // `sidebar_collapsed`(bool, 기본 false, 사이드바 전체 접기, 앱이 읽고 쓴다, DESIGN.md 8.1 "사이드바 접기"),
+// `project_order`(사이드바 프로젝트 순서, 앱이 읽고 쓴다, DESIGN.md 8.1 "사이드바 개편"),
+// `pet`(펫 설정 객체, pet_settings.dart가 읽고 쓴다, DESIGN.md 8.1 "펫 (앱)"),
 // `language`("system" | "ko" | "en", 앱이 읽고 쓴다, DESIGN.md 8.1 "언어"),
 // `update_check`(bool, 기본 true, 앱이 읽고 쓴다, DESIGN.md M6.6),
 // `jira_views`(`[{ site_id, name, jql }]`, 최대 30, 앱이 읽고 쓴다, DESIGN.md M6.5-J2),
