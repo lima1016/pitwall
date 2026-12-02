@@ -131,6 +131,12 @@ class _RightPanelState extends State<RightPanel> {
   /// 합치기·정리 중인 worktree 경로 키. 그 카드 버튼을 끈다.
   final _working = <String>{};
 
+  /// 정리 가능 worktree 경로 (서버가 준 순서). 못 읽으면 비어 있다 (DESIGN.md M6.1 "정리 가능 표시").
+  List<String> _cleanable = const [];
+
+  /// [모두 정리] 중. [모두 정리]와 카드 정리 버튼을 모두 끈다.
+  bool _cleaningAll = false;
+
   BoardController get c => widget.controller;
 
   Set<String> _workspaces() => {
@@ -170,6 +176,7 @@ class _RightPanelState extends State<RightPanel> {
       _startError = null;
       _readProject = null;
       _opMessage = null;
+      _cleanable = const [];
       if (_onWorktrees) _load();
     }
   }
@@ -206,11 +213,15 @@ class _RightPanelState extends State<RightPanel> {
     _readFor = _workspaces();
     final gen = ++_gen;
     setState(() => _loading = true);
+    // 정리 가능 목록은 git 요약과 같이 읽는다. 못 읽으면 표시만 없다.
+    final cleanable = c.fetchCleanable(id).then<List<String>>((v) => v, onError: (Object _) => const <String>[]);
     try {
       final g = await c.fetchGit(id);
+      final ready = await cleanable;
       if (!mounted || gen != _gen) return;
       setState(() {
         _git = g;
+        _cleanable = ready;
         _error = null;
         _loading = false;
       });
@@ -296,6 +307,44 @@ class _RightPanelState extends State<RightPanel> {
       return r.branchDeleted ? L.rpCleaned(r.branch) : L.rpCleanedKeptBranch(r.branch);
     },
   );
+
+  /// [모두 정리]: 확인 창 → 정리 API를 경로마다 차례로 → 결과 한 줄 → 다시 읽기.
+  /// 일괄 API는 없다: 서버가 경로마다 다시 검사한다 (DESIGN.md M6.1 "정리 가능 표시").
+  Future<void> _cleanupAll(ProjectSummary pr) async {
+    final paths = _cleanable;
+    if (_cleaningAll || paths.isEmpty) return;
+    final ok = await showConfirm(
+      context,
+      title: L.rpCleanupAll,
+      body: '${L.rpCleanupAllConfirm(paths.length)}\n\n${paths.join('\n')}',
+      confirmLabel: L.rpCleanupAll,
+      danger: true,
+    );
+    if (!ok || !mounted) return;
+    setState(() {
+      _cleaningAll = true;
+      _opMessage = null;
+    });
+    var done = 0;
+    String? firstError;
+    var failed = 0;
+    for (final path in paths) {
+      try {
+        await c.removeWorktree(pr.id, path);
+        done++;
+      } on Object catch (e) {
+        failed++;
+        firstError ??= c.errorText(e);
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _cleaningAll = false;
+      _opMessage = failed == 0 ? L.rpCleanedAll(done) : L.rpCleanedSome(done, failed, firstError ?? '');
+      _opFailed = failed > 0;
+    });
+    await _load();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -429,6 +478,30 @@ class _RightPanelState extends State<RightPanel> {
         if (_startError case final e?) _line(context, e, p.bad),
         if (_opMessage case final m?)
           KeyedSubtree(key: const ValueKey('wt-op-message'), child: _line(context, m, _opFailed ? p.bad : p.fg2)),
+        if (_cleanable.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: S.s2),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    L.rpCleanableCount(_cleanable.length),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: F.text(size: 12, color: p.fg2),
+                  ),
+                ),
+                if (_cleaningAll) Padding(padding: const EdgeInsets.only(right: S.s1), child: RunSpinner(color: p.muted)),
+                PwButton(
+                  key: const ValueKey('wt-cleanup-all'),
+                  label: L.rpCleanupAll,
+                  icon: Icons.delete_sweep_outlined,
+                  kind: ButtonKind.secondary,
+                  onPressed: _cleaningAll || _working.isNotEmpty ? null : () => _cleanupAll(pr),
+                ),
+              ],
+            ),
+          ),
         for (final w in trees) ...[
           _card(context, pr, w, pathKey(w.path) == mainKey, git?.branch),
           const SizedBox(height: S.s2),
@@ -462,7 +535,8 @@ class _RightPanelState extends State<RightPanel> {
     final branch = w.branch;
     // 메인 폴더·detached·bare에는 합치기·정리가 없다 (DESIGN.md M6.1).
     final ops = !main && !w.detached && !w.bare && branch != null;
-    final busy = _working.contains(k);
+    final busy = _working.contains(k) || _cleaningAll;
+    final cleanable = ops && _cleanable.any((path) => pathKey(path) == k);
     final sessions = [
       for (final s in c.board.sessions)
         if (s.projectId == pr.id && pathKey(s.workspace) == k) s,
@@ -507,6 +581,24 @@ class _RightPanelState extends State<RightPanel> {
                           border: Border.all(color: p.line),
                         ),
                         child: Text(L.newLocMain, maxLines: 1, style: F.text(size: 10.5, color: p.muted)),
+                      ),
+                    ],
+                    // 지워도 잃을 게 없는 worktree (DESIGN.md M6.1 "정리 가능 표시"). 메인 배지와 같은 모양.
+                    if (cleanable) ...[
+                      const SizedBox(width: S.s1 + 2),
+                      Tooltip(
+                        message: L.rpCleanableTip,
+                        waitDuration: const Duration(milliseconds: 400),
+                        child: Container(
+                          key: ValueKey('wt-cleanable-$k'),
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                          decoration: BoxDecoration(
+                            color: p.readyBg,
+                            borderRadius: BorderRadius.circular(R.pill),
+                            border: Border.all(color: p.ready.withValues(alpha: 0.4)),
+                          ),
+                          child: Text(L.rpCleanable, maxLines: 1, style: F.text(size: 10.5, color: p.ready)),
+                        ),
                       ),
                     ],
                   ],

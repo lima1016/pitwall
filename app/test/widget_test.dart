@@ -82,6 +82,15 @@ class FakeController extends BoardController {
     return f == null ? super.fetchFileContent(projectId, root, path) : f(root, path);
   }
 
+  /// 정리 가능 worktree 경로(M6.1 "정리 가능 표시"). 없으면 빈 목록.
+  Future<List<String>> Function(String projectId)? onCleanable;
+
+  @override
+  Future<List<String>> fetchCleanable(String projectId) {
+    final f = onCleanable;
+    return f == null ? Future.value(const []) : f(projectId);
+  }
+
   /// worktree 정리(M6.1): 요청을 기록하고, 있으면 이 함수의 결과(던지면 실패)를 준다.
   final worktreeOps = <(String, String)>[];
   Future<WorktreeRemoved> Function(String path)? onRemove;

@@ -240,6 +240,10 @@ pub fn router(state: AppState) -> Router {
             "/api/projects/{id}/worktrees/remove",
             post(api::remove_worktree),
         )
+        .route(
+            "/api/projects/{id}/worktrees/cleanable",
+            get(api::cleanable_worktrees),
+        )
         .route("/api/projects/{id}/files", get(api::get_files))
         .route(
             "/api/projects/{id}/files/content",
@@ -1845,6 +1849,7 @@ mod tests {
             ("GET", format!("/api/projects/{id}/memory")),
             ("PUT", format!("/api/projects/{id}/memory")),
             ("GET", format!("/api/projects/{id}/git")),
+            ("GET", format!("/api/projects/{id}/worktrees/cleanable")),
         ] {
             let r = req(method, &path)
                 .header(header::CONTENT_TYPE, "application/json")
@@ -2118,6 +2123,53 @@ mod tests {
         assert_eq!(s, StatusCode::OK, "{body}");
         assert_eq!(parse(&body)["branch_deleted"], true);
         assert!(!other.exists());
+    }
+
+    /// 정리 가능 목록 (DESIGN.md M6.1 "정리 가능 표시"): 끝나지 않은 세션이 있는 worktree는 빠진다.
+    #[tokio::test]
+    async fn worktree_cleanable_route() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (repo, id) = repo_project(&st, dir.path());
+        git_ok(&repo, &["config", "user.name", "t"]);
+        git_ok(&repo, &["config", "user.email", "t@example.com"]);
+        git_ok(&repo, &["config", "commit.gpgsign", "false"]);
+        let merged = worktree_with_commit(&repo, "merged", "m.txt", "m");
+        git_ok(&repo, &["merge", "-q", "--no-edit", "merged"]);
+        let busy = worktree_with_commit(&repo, "busy", "b.txt", "b");
+        git_ok(&repo, &["merge", "-q", "--no-edit", "busy"]);
+        let wip = worktree_with_commit(&repo, "wip", "w.txt", "w");
+        st.board
+            .register_owned(uuid::Uuid::new_v4(), busy.clone(), None, chrono::Utc::now());
+
+        let url = format!("/api/projects/{id}/worktrees/cleanable");
+        let (s, _, body) = send(&st, get(&url)).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        let keys: Vec<String> = parse(&body)["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| pitwall_core::paths::compare_key(std::path::Path::new(p.as_str().unwrap())))
+            .collect();
+        assert_eq!(keys, vec![pitwall_core::paths::compare_key(&merged)]);
+        assert!(busy.is_dir() && wip.is_dir(), "읽기만 한다");
+
+        assert_eq!(
+            send(&st, get("/api/projects/nope/worktrees/cleanable"))
+                .await
+                .0,
+            StatusCode::NOT_FOUND
+        );
+        let (_, plain) = plain_project(&st, &dir.path().join("plain"));
+        assert_eq!(
+            send(
+                &st,
+                get(&format!("/api/projects/{plain}/worktrees/cleanable"))
+            )
+            .await
+            .0,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
     }
 
     // ---- 읽기 전용 파일 API (DESIGN.md 6.1 "파일 API 세부") ----

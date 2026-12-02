@@ -236,6 +236,10 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   );
 
   /// worktree를 지우고, 합쳐진 브랜치면 브랜치도 지운다 (DESIGN.md M6.1). 살아 있는 세션·변경이 있으면 409.
+  /// 지워도 잃을 게 없는 worktree 경로 (M6.1 "정리 가능 표시"). 읽기만 한다.
+  Future<List<String>> cleanableWorktrees(String projectId) async =>
+      parseCleanable(await _json('GET', '/api/projects/${_seg(projectId)}/worktrees/cleanable'));
+
   Future<WorktreeRemoved> removeWorktree(String projectId, String path) async =>
       WorktreeRemoved.parse(await _json('POST', '/api/projects/${_seg(projectId)}/worktrees/remove', {'path': path}));
 

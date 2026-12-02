@@ -224,6 +224,21 @@ class KoStrings extends Strings {
   @override
   String rpOpFailed(String m) => '할 수 없습니다: $m';
   @override
+  final rpCleanable = '정리 가능';
+  @override
+  final rpCleanableTip = '합쳐졌거나 새 커밋이 없고, 바뀐 파일과 도는 세션이 없습니다. 지워도 잃는 것이 없습니다.';
+  @override
+  final rpCleanupAll = '모두 정리';
+  @override
+  String rpCleanableCount(int n) => '정리 가능 $n개';
+  @override
+  String rpCleanupAllConfirm(int n) => '정리 가능한 worktree $n개의 폴더와 브랜치를 지웁니다. 모두 합쳐졌거나 새 커밋이 없어 잃는 것은 없습니다.';
+  @override
+  String rpCleanedAll(int n) => 'worktree $n개를 정리했습니다.';
+  @override
+  String rpCleanedSome(int done, int failed, String firstError) =>
+      'worktree $done개를 정리했고 $failed개는 못 했습니다: $firstError';
+  @override
   final hooksCardTitle = 'Claude Code 연결하기';
   @override
   final hooksCardTitleOutdated = 'Claude Code 연결 다시 하기';

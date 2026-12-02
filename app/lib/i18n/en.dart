@@ -235,6 +235,22 @@ class EnStrings extends Strings {
   @override
   String rpOpFailed(String m) => 'Could not do that: $m';
   @override
+  final rpCleanable = 'Safe to clean';
+  @override
+  final rpCleanableTip = 'Merged or no new commits, no changed files, and no running session. Nothing is lost.';
+  @override
+  final rpCleanupAll = 'Clean up all';
+  @override
+  String rpCleanableCount(int n) => n == 1 ? '1 worktree safe to clean' : '$n worktrees safe to clean';
+  @override
+  String rpCleanupAllConfirm(int n) =>
+      'Delete the folders and branches of $n worktree${n == 1 ? '' : 's'}. All are merged or have no new commits, so nothing is lost.';
+  @override
+  String rpCleanedAll(int n) => 'Cleaned up $n worktree${n == 1 ? '' : 's'}.';
+  @override
+  String rpCleanedSome(int done, int failed, String firstError) =>
+      'Cleaned up $done; could not clean up $failed: $firstError';
+  @override
   final hooksCardTitle = 'Connect Claude Code';
   @override
   final hooksCardTitleOutdated = 'Reconnect Claude Code';

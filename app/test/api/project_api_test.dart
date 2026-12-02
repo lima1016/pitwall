@@ -235,6 +235,17 @@ void main() {
       expect((err! as ApiException).statusCode, 422);
       expect(err.toString(), 'fatal: not a git repository');
     });
+
+    test('GET worktrees/cleanable: 경로 목록. 이상한 값은 건너뛴다 (M6.1 정리 가능)', () async {
+      server.body = {
+        'paths': ['C:/git/app-a', '', 3, 'C:/git/app-b'],
+      };
+      expect(await api.cleanableWorktrees('p 1'), ['C:/git/app-a', 'C:/git/app-b']);
+      expect(server.requests.single.method, 'GET');
+      expect(server.requests.single.path, '/api/projects/p%201/worktrees/cleanable');
+      expect(parseCleanable('x'), isEmpty);
+      expect(parseCleanable({'paths': 'C:/x'}), isEmpty);
+    });
   });
 
   group('memory.changed 전달', () {
