@@ -106,13 +106,14 @@ Future<FakeController> pumpSidebar(
   Palette palette = Palette.dark,
   FakeController Function()? make,
   SidebarTree? tree,
+  List<ProjectSummary> projectList = projects,
 }) async {
   tester.view.physicalSize = const Size(1200, 800);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final c = make?.call() ?? FakeController();
   addTearDown(c.dispose);
-  c.board.replace(projects, sessions);
+  c.board.replace(projectList, sessions);
   c.debugSet(status: ConnectionStatus.open);
   await tester.pumpWidget(
     MaterialApp(
@@ -219,6 +220,56 @@ void main() {
       expect(tester.getTopLeft(row('p2')).dy, lessThan(tester.getTopLeft(row('p1')).dy));
       expect(find.byKey(const ValueKey('project-divider-p2')), findsNothing);
       expect(find.byKey(const ValueKey('project-divider-p1')), findsOneWidget);
+    });
+
+    double y(WidgetTester tester, String id) => tester.getTopLeft(row(id)).dy;
+
+    testWidgets('[⋯] 위로/아래로 이동: 끝에서는 그 항목이 없고, 누르면 순서가 바뀌어 저장된다', (tester) async {
+      final tree = SidebarTree(SettingsStore(null));
+      addTearDown(tree.dispose);
+      await pumpSidebar(tester, tree: tree);
+      await openMenu(tester, 'p1');
+      expect(find.text(ko.projectsMoveUp), findsNothing);
+      expect(find.text(ko.projectsMoveDown), findsOneWidget);
+      await tester.tap(find.text(ko.projectsMoveDown));
+      await tester.pumpAndSettle();
+      expect(y(tester, 'p2'), lessThan(y(tester, 'p1')));
+      expect(tree.ordered(['p1', 'p2'], (s) => s), ['p2', 'p1']);
+
+      await openMenu(tester, 'p1');
+      expect(find.text(ko.projectsMoveDown), findsNothing);
+      await tester.tap(find.text(ko.projectsMoveUp));
+      await tester.pumpAndSettle();
+      expect(y(tester, 'p1'), lessThan(y(tester, 'p2')));
+    });
+
+    testWidgets('프로젝트가 하나면 이동 항목이 없다', (tester) async {
+      await pumpSidebar(tester, projectList: [projects.first]);
+      await openMenu(tester, 'p1');
+      expect(find.text(ko.projectsMoveUp), findsNothing);
+      expect(find.text(ko.projectsMoveDown), findsNothing);
+    });
+
+    testWidgets('마우스를 올리면 끌기 손잡이가 보이고, 끌면 순서가 바뀌어 저장된다', (tester) async {
+      final tree = SidebarTree(SettingsStore(null));
+      addTearDown(tree.dispose);
+      await pumpSidebar(tester, tree: tree);
+      final handle = find.byKey(const ValueKey('drag-p1'));
+      expect(handle, findsOneWidget);
+      expect(opacityOf(tester, 'p1'), 0);
+      await hover(tester, row('p1'));
+      expect(opacityOf(tester, 'p1'), 1);
+      expect(find.byTooltip(ko.projectsDragHandle('app')), findsOneWidget);
+      final drag = await tester.startGesture(tester.getCenter(handle));
+      await tester.pump(const Duration(milliseconds: 50));
+      for (var i = 0; i < 10; i++) {
+        await drag.moveBy(const Offset(0, 10));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(y(tester, 'p2'), lessThan(y(tester, 'p1')));
+      expect(tree.ordered(['p1', 'p2'], (s) => s), ['p2', 'p1']);
     });
   });
 

@@ -216,8 +216,7 @@ class KoStrings extends Strings {
   @override
   final rpSessionDeleteObserved = '터미널에서 직접 띄운 세션은 끝난 뒤에 지울 수 있습니다';
   @override
-  String rpCleanupConfirm(String path) =>
-      '$path 폴더를 지웁니다(git worktree remove). 합쳐진 브랜치면 브랜치도 지우고, 아니면 브랜치는 남깁니다.';
+  String rpCleanupConfirm(String path) => '$path 폴더를 지웁니다(git worktree remove). 합쳐진 브랜치면 브랜치도 지우고, 아니면 브랜치는 남깁니다.';
   @override
   String rpCleaned(String branch) => 'worktree와 $branch 브랜치를 지웠습니다.';
   @override
@@ -367,6 +366,12 @@ class KoStrings extends Strings {
   String projectsQuickStart(String name) => '$name: 새 worktree에서 Claude 바로 시작';
   @override
   String projectsMore(String name) => '$name 더보기';
+  @override
+  String get projectsMoveUp => '위로 이동';
+  @override
+  String get projectsMoveDown => '아래로 이동';
+  @override
+  String projectsDragHandle(String name) => '$name 끌어서 순서 바꾸기';
   @override
   final projectsNewSessionMenu = '새 worktree로 세션 시작…';
   @override
@@ -531,9 +536,8 @@ class KoStrings extends Strings {
   @override
   final diskConfirmOk = '삭제';
   @override
-  String diskResult(int total, int removed, String size, int inUse) => inUse == 0
-      ? '$removed개 지움($size).'
-      : '$total개 중 $removed개 지움($size). $inUse개는 사용 중이라 지우지 못했습니다.';
+  String diskResult(int total, int removed, String size, int inUse) =>
+      inUse == 0 ? '$removed개 지움($size).' : '$total개 중 $removed개 지움($size). $inUse개는 사용 중이라 지우지 못했습니다.';
   @override
   String diskFailed(String m) => '디스크 사용량을 확인하지 못했습니다: $m';
   @override
@@ -555,7 +559,6 @@ class KoStrings extends Strings {
     final h = secs ~/ 3600, m = secs % 3600 ~/ 60;
     return h > 0 ? '$h시간 $m분' : '$m분';
   }
-
 
   // 메모리/Git 패널 (M5.5, 웹 panel.* / memory.* / git.*)
   @override

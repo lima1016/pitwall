@@ -95,7 +95,8 @@ class EnStrings extends Strings {
   @override
   final answerInTerminal = 'Open the session and answer in its terminal.';
   @override
-  final terminalKeysHint = 'New line Shift+Enter · Copy Ctrl+Shift+C · Paste Ctrl+V · Image Alt+V · Ctrl+C interrupts claude';
+  final terminalKeysHint =
+      'New line Shift+Enter · Copy Ctrl+Shift+C · Paste Ctrl+V · Image Alt+V · Ctrl+C interrupts claude';
 
   // 크게 보기 이동과 제자리 분할
   @override
@@ -203,7 +204,8 @@ class EnStrings extends Strings {
   @override
   final fileMentionStarting = 'Not inserted while the session is starting';
   @override
-  final fileMentionSpace = 'Paths with spaces are not inserted: the official docs do not describe an @ form for them. Use [Copy path]';
+  final fileMentionSpace =
+      'Paths with spaces are not inserted: the official docs do not describe an @ form for them. Use [Copy path]';
   @override
   final fileCopyPath = 'Copy path';
   @override
@@ -228,7 +230,8 @@ class EnStrings extends Strings {
   @override
   String rpCleaned(String branch) => 'Removed the worktree and the $branch branch.';
   @override
-  String rpCleanedKeptBranch(String branch) => 'Removed the worktree. $branch is not merged yet, so the branch was kept.';
+  String rpCleanedKeptBranch(String branch) =>
+      'Removed the worktree. $branch is not merged yet, so the branch was kept.';
   @override
   String rpOpFailed(String m) => 'Could not do that: $m';
   @override
@@ -379,6 +382,12 @@ class EnStrings extends Strings {
   @override
   String projectsMore(String name) => 'More actions for $name';
   @override
+  String get projectsMoveUp => 'Move up';
+  @override
+  String get projectsMoveDown => 'Move down';
+  @override
+  String projectsDragHandle(String name) => 'Drag to reorder $name';
+  @override
   final projectsNewSessionMenu = 'Start in a new worktree…';
   @override
   final projectsOpenPanelMenu = 'View memory / Git';
@@ -525,7 +534,8 @@ class EnStrings extends Strings {
   @override
   String diskItemHint(DiskItemId id) => switch (id) {
     DiskItemId.claudeCache => 'Short-lived Claude Code files: pastes, shell snapshots, debug logs',
-    DiskItemId.claudeCheckpoints => 'Originals saved before Claude edits a file. Deleting them ends /rewind for that session',
+    DiskItemId.claudeCheckpoints =>
+      'Originals saved before Claude edits a file. Deleting them ends /rewind for that session',
     DiskItemId.claudeTranscripts => 'Deleting them means that conversation can no longer be resumed',
     DiskItemId.temp => '%TEMP%, shared by every app, not just Claude Code',
     DiskItemId.pitwallBackups => 'settings.json backups pitwall made when connecting hooks. The newest 3 are kept',
@@ -558,7 +568,8 @@ class EnStrings extends Strings {
   @override
   String diskNoneOld(int days, String total) => 'Nothing older than $days days · $total total';
   @override
-  String diskNothingOld(int days) => 'The checked items have no files older than $days days. Check other items or pick a shorter period.';
+  String diskNothingOld(int days) =>
+      'The checked items have no files older than $days days. Check other items or pick a shorter period.';
   @override
   final pwUnknown = 'Unknown';
   @override
@@ -566,7 +577,6 @@ class EnStrings extends Strings {
     final h = secs ~/ 3600, m = secs % 3600 ~/ 60;
     return h > 0 ? '${h}h ${m}m' : '${m}m';
   }
-
 
   // 메모리/Git 패널 (웹 panel.* / memory.* / git.*)
   @override
@@ -1026,7 +1036,8 @@ class EnStrings extends Strings {
   @override
   final updateConfirmTitle = 'Update';
   @override
-  String updateConfirmBody(String tag) => 'pitwall will close and switch to $tag. pitwall starts again when it finishes.';
+  String updateConfirmBody(String tag) =>
+      'pitwall will close and switch to $tag. pitwall starts again when it finishes.';
   @override
   String updateSessionsEnd(int n) => _plural(n, '1 running session will end', '$n running sessions will end');
   @override

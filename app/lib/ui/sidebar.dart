@@ -132,9 +132,23 @@ class _SidebarState extends State<Sidebar> {
       );
     }
 
+    final ordered = tree.ordered(board.projects, (pr) => pr.id);
+    final ids = [for (final pr in ordered) pr.id];
+
     // 프로젝트 묶음 (DESIGN.md 8.1 "사이드바 개편"): 첫 묶음이 아니면 위에 구분선, 세션 안내선은 프로젝트 색.
-    Widget project(ProjectSummary pr, {required bool first}) {
-      final body = _projectBody(context, pr, tree, scoped: scoped, focusKey: focusKey, openKeys: openKeys, now: now);
+    Widget project(ProjectSummary pr, {required int index}) {
+      final first = index == 0;
+      final body = _projectBody(
+        context,
+        pr,
+        tree,
+        scoped: scoped,
+        focusKey: focusKey,
+        openKeys: openKeys,
+        now: now,
+        ids: ids,
+        index: index,
+      );
       return KeyedSubtree(
         key: ValueKey('tree-${pr.id}'),
         child: Column(
@@ -153,8 +167,6 @@ class _SidebarState extends State<Sidebar> {
       );
     }
 
-    final ordered = tree.ordered(board.projects, (pr) => pr.id);
-
     return _frame(context, [
       _SectionHeader(
         first: true,
@@ -169,7 +181,19 @@ class _SidebarState extends State<Sidebar> {
         ),
       ),
       item('all', L.projectsAll, const AllFilter(), icon: Icons.space_dashboard_outlined),
-      for (var i = 0; i < ordered.length; i++) project(ordered[i], first: i == 0),
+      // 끌어서 순서 바꾸기 (8.1 "사이드바 개편"). 묶음(줄 + 펼친 세션)째 옮긴다. 그림자는 쓰지 않는다.
+      ReorderableListView(
+        key: const ValueKey('project-list'),
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        buildDefaultDragHandles: false,
+        proxyDecorator: (child, _, _) => Container(
+          decoration: BoxDecoration(color: p.surface, borderRadius: BorderRadius.circular(R.sm)),
+          child: child,
+        ),
+        onReorderItem: (from, to) => tree.moveProject(ids, ids[from], to),
+        children: [for (var i = 0; i < ordered.length; i++) project(ordered[i], index: i)],
+      ),
       if (board.hasUnclassified)
         item('unclassified', L.projectsUnclassified, const UnclassifiedFilter(), icon: Icons.inbox_outlined),
       if (error != null)
@@ -214,6 +238,8 @@ class _SidebarState extends State<Sidebar> {
     required String? focusKey,
     required Set<String> openKeys,
     required DateTime now,
+    required List<String> ids,
+    required int index,
   }) {
     final p = context.pal;
     final board = controller.board;
@@ -255,6 +281,7 @@ class _SidebarState extends State<Sidebar> {
           if (!(d.kind.status?.isWaiting ?? false)) d,
       ],
       waitingBadge: true,
+      dragIndex: index,
       tooltip: dotsTitle(dots),
       onTap: () {
         tree.expand(pr.id);
@@ -271,6 +298,9 @@ class _SidebarState extends State<Sidebar> {
         ),
         // 한 번 누르기 시작은 새 worktree다. 메인 폴더에서 바로 시작은 여기로 옮겼다 (2026-12-01).
         _MenuEntry(L.projectsMainFolderMenu, Icons.folder_outlined, () => controller.quickStartMain(pr)),
+        if (index > 0) _MenuEntry(L.projectsMoveUp, Icons.arrow_upward, () => tree.moveProject(ids, pr.id, index - 1)),
+        if (index < ids.length - 1)
+          _MenuEntry(L.projectsMoveDown, Icons.arrow_downward, () => tree.moveProject(ids, pr.id, index + 1)),
         _MenuEntry(L.projectsRemove, Icons.link_off, () => _confirmRemove(context, pr), danger: true),
       ],
     );
@@ -544,6 +574,7 @@ class _ProjectRow extends StatefulWidget {
     this.quickStarting = false,
     this.menu,
     this.waitingBadge = false,
+    this.dragIndex,
   });
 
   final String id;
@@ -569,6 +600,9 @@ class _ProjectRow extends StatefulWidget {
 
   /// 대기 세션이 있으면 줄 오른쪽에 대기 수 배지 (개별 프로젝트 줄, DESIGN.md 8.1 "사이드바 개편").
   final bool waitingBadge;
+
+  /// 있으면 [▶] 왼쪽에 끌기 손잡이 (이 줄의 `ReorderableListView` 위치).
+  final int? dragIndex;
 
   @override
   State<_ProjectRow> createState() => _ProjectRowState();
@@ -695,6 +729,24 @@ class _ProjectRowState extends State<_ProjectRow> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  if (widget.dragIndex case final i?) ...[
+                    ReorderableDragStartListener(
+                      index: i,
+                      child: Tooltip(
+                        message: L.projectsDragHandle(widget.name),
+                        child: MouseRegion(
+                          cursor: SystemMouseCursors.grab,
+                          child: SizedBox(
+                            key: ValueKey('drag-${widget.id}'),
+                            width: 18,
+                            height: 24,
+                            child: Icon(Icons.drag_indicator, size: 14, color: p.muted),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                  ],
                   _RowIconButton(
                     key: ValueKey('quick-${widget.id}'),
                     icon: Icons.play_arrow_rounded,
