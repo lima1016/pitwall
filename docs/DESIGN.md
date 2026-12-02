@@ -1263,7 +1263,7 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
     - 2가 끝나면 **준비됨**(`UpdatePhase.ready`): 상태 줄 "vX.Y.Z를 받아 두었습니다. 다시 시작하면 바뀝니다", 설정 창 버튼과 알약은 [다시 시작해서 업데이트]. 누르면 확인창("pitwall을 닫고 vX.Y.Z로 바꿉니다…" + 살아 있는 owned 세션 수 경고)을 띄우고 [업데이트]를 눌렀을 때만 3을 한다. 취소하면 준비된 채로 둔다.
     - 준비됨인 동안은 자동 확인·[지금 확인]을 하지 않는다. 적용하지 않고 앱을 끄면 다음 실행 때 `recover`가 작업 폴더를 지우므로 다시 내려받는다(앱을 닫을 때 적용하지 않는다). 3이 실패하면(도우미 실행 실패) 작업 폴더를 지우고 새 버전 있음으로 돌아간다.
     - zip 파일로 설치도 같다: zip을 고르면 확인창 없이 검증·준비해 준비됨이 되고, 적용 확인창에 zip 이름과 검증 여부(`.sha256` 없으면 그 사실)를 적는다.
-  - **`pitwall update-apply`** (숨은 명령, `crates/pitwall-cli/src/update.rs`, 표준 라이브러리만): `--target`, 선택 `--version`. 작업 폴더는 늘 `<target>.update`로 정해지고 다른 경로는 받지 않는다. `new\pitwall_app.exe`가 없으면 아무것도 하지 않는다.
+  - **`pitwall update-apply`** (숨은 명령, `crates/pitwall-cli/src/update.rs`, 표준 라이브러리만 → M6.10부터 진행 창에 `winsafe`): `--target`, 선택 `--version`. 작업 폴더는 늘 `<target>.update`로 정해지고 다른 경로는 받지 않는다. `new\pitwall_app.exe`가 없으면 아무것도 하지 않는다.
     1. `<target>` → `<target>.update\old`. 실패하면 0.5초마다 30초까지 다시 한다(설치 폴더 exe를 쥔 프로세스, 예를 들어 끝나 가는 앱이나 hook이 놓을 때까지). 끝내 못 하면 `result.json`에 `failed`/`in_use`를 쓴다.
     2. `new\` → `<target>`. 실패하면 1과 같이 0.5초마다 30초까지 다시 한다(→ 2026-12-02: 회사 PC 보안 프로그램이 막 푼 새 exe를 검사하느라 잠깐 쥐는 경우). 끝내 못 하면 `old\`를 `<target>`으로 되돌리고 `failed`/`swap`을 쓴다.
     3. 성공하면 `ok`를 쓰고 `old\`를 지운다(실패해도 괜찮다).
@@ -1282,6 +1282,50 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
   - 외부 접속(7장 7): 확인(`api.github.com`)에 더해 사용자가 [업데이트]를 눌렀을 때 위 두 자산 주소(`github.com`, GitHub이 돌려주는 자산 저장소로의 리디렉션 포함)만 받는다. 토큰·사용자 정보는 보내지 않는다.
   - 테스트: Dart — 자산 주소 검사(다른 저장소·태그·호스트·http 거부, `.sha256` 없음), sha256 파일 해석, zip 풀기(정상, `..`·절대 경로 거부, 필수 파일 없음), 준비 단계(가짜 내려받기: 체크섬 불일치·크기 초과면 `<dest>`가 그대로이고 작업 폴더가 지워짐, 성공이면 `new\`·`apply.exe`·`pending.json`·`uninstall.ps1`), 실행 인자, `recover`(ok·failed·pending만·지금 버전이 같으면 ok), 설정 창 줄과 zip 확인창. Rust — 임시 폴더로 바꾸기 성공, 첫 이름 바꾸기가 계속 실패하면 `in_use`이고 `<target>` 그대로, 두 번째가 실패하면 되돌림, 작업 폴더에 `new`가 없으면 아무것도 안 함.
   - 완료 기준: 위 테스트와 게이트 통과. 설치본에서 (a) 다음 릴리스를 앱 [업데이트]로 깔고 다시 켜진다, (b) 브라우저로 받은 zip으로 깔린다, (c) 업데이트 중 `pitwall.exe`를 다른 프로세스가 쥐고 있으면 옛 버전이 다시 켜지고 실패를 알린다. 이 셋은 사람이 확인한다.
+
+- **M6.10 업데이트·제거 진행 창과 PowerShell 없는 제거 (사용자 요청, 2026-12-02)**
+  - 배경: [다시 시작해서 업데이트]를 누르면 앱이 꺼진 뒤 새 앱이 켜질 때까지(막히면 30초 넘게) 화면에 아무것도 없었다. 설정 > 앱에서 제거하면 PowerShell 창이 떴다가 사라지고, 폴더 지우기는 숨은 창에서 해서 실패해도 알 수 없었다. 사용자 보고: "update가 되고있는건지 느린건지 전혀 모르겠어". 목업(사용자 승인): https://claude.ai/artifact/H1DTNzL7k4jJsrdhCBu4RD
+  - **진행 창** (`crates/pitwall-cli/src/progress/`): `update-apply`와 `uninstall-app`이 띄우는 작은 창. Win32 창을 `winsafe`로 만들고 안쪽은 GDI로 직접 그린다(`unsafe` 없음, 워크스페이스 `unsafe_code = "forbid"` 그대로). 앱이 꺼진 뒤에도 보인다. Windows가 아니면 창 없이 같은 일만 한다.
+    - 크기는 460×300(논리 픽셀, DPI 배율을 따른다)으로 고정한다. 내용에 따라 늘거나 줄지 않는다.
+    - 위에서부터: 머리(pitwall 심볼 막대 세 개 + 제목 + 둘째 줄), 단계 막대 4줄, 상태 한 줄, 구분선, 아래 줄(왼쪽 `n/4 · m:ss`, 오른쪽 버튼). 제목과 둘째 줄은 처음부터 끝까지 바뀌지 않는다. 결과·이유는 상태 줄 한 줄에만 쓴다(넘치면 줄임표).
+    - 단계 막대는 상태만 보인다(차오르는 연출 없음): 빈 막대 = 아직, 주황 전체 = 하는 중, 진한 색 전체 = 끝남, 주황 깜빡임(0.5초) + 오른쪽 `n/61` = 다른 프로그램 때문에 기다리는 중, 빨강 = 실패. 진행률을 실제로 잴 수 있는 "설치 폴더 지우기"만 지운 파일 수만큼 차고 오른쪽에 `n/전체`를 쓴다.
+    - 색: pitwall 심볼에서 온다. 주황 `#FB923C`는 "하는 중·기다리는 중"에만 쓴다. Windows 앱 모드(`HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\AppsUseLightTheme`, 없으면 라이트)를 따라 라이트/다크를 고르고, 다크면 제목 표시줄도 다크로 한다(`DWMWA_USE_IMMERSIVE_DARK_MODE`). 라이트: 바탕 `#F7F7F8`, 글자 `#0B0C0D`, 흐린 글자 `#6B7079`, 빈 막대 `#E3E5E8`, 끝남 `#0B0C0D`, 실패 `#DC2626`, 성공 `#16A34A`. 다크: 바탕 `#1F2028`, 글자 `#F4F4F5`, 흐린 글자 `#9097A8`, 빈 막대 `#33353F`, 끝남 `#F4F4F5`, 실패 `#F87171`, 성공 `#4ADE80`. 글꼴은 Windows 기본(Segoe UI, 한글은 맑은 고딕).
+    - 언어: 업데이트는 앱이 `--lang ko|en`을 넘긴다. 제거는 `%APPDATA%\pitwall\app_settings.json`의 `language`(`ko`/`en`, `system`이거나 없으면 Windows 표시 언어가 한국어일 때 ko)를 읽는다.
+    - 문구(8장 문구 원칙: 짧게, 설명·부연 없이). 진행 중에는 상태 줄이 비어 있다.
+
+      | 경우 | ko | en |
+      |---|---|---|
+      | 업데이트 제목 / 둘째 줄 | pitwall을 업데이트하는 중 / `vA → vB` | Updating pitwall / `vA → vB` |
+      | 업데이트 단계 | pitwall 끄기 · 옛 파일 치우기 · 새 버전 넣기 · 다시 켜기 | Close pitwall · Move old files · Put new version · Restart |
+      | 제거 제목 / 둘째 줄 | pitwall을 제거하는 중 / 설치 폴더 | Removing pitwall / install folder |
+      | 제거 단계 | pitwall 끄기 · Claude Code 연결 해제 · 바로가기 지우기 · 설치 폴더 지우기 | Close pitwall · Disconnect Claude Code · Remove shortcuts · Delete install folder |
+      | 기다리는 중 | 다른 프로그램이 파일을 쓰는 중 · 기다리는 중 | Another program is using the files · waiting |
+      | 업데이트 성공 | vB 버전으로 업데이트했습니다 | Updated to vB |
+      | 업데이트 실패 | 다른 프로그램이 새 파일을 쓰고 있었습니다 · vA 버전으로 되돌림 (`in_use`: 다른 프로그램이 설치 폴더를 쓰고 있었습니다 · 바꾸지 않음) | Another program was using the new files · rolled back to vA (`in_use`: … the install folder · nothing changed) |
+      | 제거 성공 | pitwall을 제거했습니다 | pitwall was removed |
+      | 제거 일부 실패 | 파일 N개 남음 · 폴더를 쓰는 창을 닫고 다시 시도 | N files left · close windows using the folder and retry |
+
+    - 버튼은 끝났을 때만 아래 줄 오른쪽에 나온다. 성공: 업데이트는 버튼 없이 새 앱을 띄우고 1.5초 뒤 창을 닫는다. 제거는 [닫기]. 실패: [기록 복사] [기록 폴더 열기] [다시 시도] [닫기]. [기록 복사]는 이번 실행의 기록 줄을 클립보드에 넣고, [기록 폴더 열기]는 `%APPDATA%\pitwall\logs`를 탐색기로 연다. [다시 시도]는 1단계부터 다시 한다.
+    - 창 [X]는 [닫기]와 같다. 작업 중에는 닫을 수 없다(누르면 무시).
+  - **`update-apply`에 더한 것**
+    - 1단계 "pitwall 끄기": 실행 파일이 `<target>` 아래에 있는 프로세스(끝나 가는 앱, 앱이 띄운 서버)가 사라질 때까지 0.25초마다 10초까지 기다린다. 끄지는 않는다(앱이 이미 끄고 나간다). 그다음 M6.8의 1~3.
+    - 실패하면 창을 띄운 채 기다리고, [닫기]를 누르면 그때 옛 앱을 띄운다. 성공하면 바로 새 앱을 띄운다.
+    - 남은 프로세스(`holders`)는 `tasklist` 이름 대신 실행 파일 경로로 찾는다: `<target>`·`new\` 아래 exe로 떠 있는 프로세스(Toolhelp 스냅숏 + `QueryFullProcessImageName`). 다른 설치본의 pitwall은 더 들지 않는다.
+    - 기록을 `%APPDATA%\pitwall\logs\update.log`에도 직접 붙이고 `result.json`에 `"logged": true`를 쓴다. 앱 `recover`는 이 표시가 있으면 apply.log를 다시 옮기지 않는다(이 표시가 없는 옛 `apply.exe`의 결과는 지금처럼 옮긴다).
+    - 앱은 `--lang`을 넘긴다. `apply.exe`는 설치된 `pitwall.exe` 사본이라 앱과 버전이 같다. 그래서 진행 창은 이 버전이 설치된 뒤의 다음 업데이트부터 보인다.
+  - **`pitwall uninstall-app`** (숨은 명령, `crates/pitwall-cli/src/uninstall.rs`): PowerShell 없이 제거한다.
+    - 제거 등록(`HKCU\…\Uninstall\pitwall`)의 `UninstallString`·`QuietUninstallString`은 `"<dest>\pitwall.exe" uninstall-app`이다.
+    - 설치 폴더 안의 exe로는 그 폴더를 지울 수 없다. 그래서 처음 실행은 자신을 `%TEMP%\pitwall-uninstall-<pid>.exe`로 복사하고, 그 사본을 `uninstall-app --target <dest>`로 띄운 뒤 끝난다. 사본이 창을 띄우고 아래 4단계를 한다. `--target`은 사본이 `%TEMP%`에서 돌 때만 받고, 그 폴더에 `pitwall.exe`와 `pitwall_app.exe`가 함께 있을 때만 지운다(엉뚱한 폴더를 지우지 않는다).
+    1. pitwall 끄기: 실행 파일이 `<dest>` 아래인 프로세스를 끈다.
+    2. Claude Code 연결 해제: `~/.claude/settings.json`에서 pitwall 항목만 지운다(`init::apply`의 제거, 백업 먼저). 파일이 없거나 pitwall 항목이 없으면 건너뛴다.
+    3. 바로가기 지우기: 시작 메뉴 `Programs\pitwall.lnk`, 바탕화면 `pitwall.lnk`, 제거 등록 키.
+    4. 설치 폴더 지우기: 파일을 하나씩 지우며 막대를 채운다. 못 지운 파일은 0.5초마다 10초까지 다시 하고, 그래도 남으면 실패(남은 수)로 끝난다. 빈 폴더까지 지운다.
+    - 설정과 기록(`~/.pitwall`, `%APPDATA%\pitwall`)은 지우지 않는다. 기록은 `%APPDATA%\pitwall\logs\uninstall.log`(256KB, `.1` 하나).
+    - `%TEMP%` 사본은 실행 중이라 스스로 지울 수 없어 남는다. Windows 임시 파일 정리에 맡긴다.
+  - **install.ps1**: 제거 등록 명령을 위처럼 바꾼다. 단 설치한 `pitwall.exe`가 `uninstall-app`을 모르면(`PITWALL_VERSION`으로 옛 릴리스를 깔 때, `uninstall-app --help`가 0이 아니면) 예전 PowerShell 명령을 쓴다. `uninstall.ps1`은 그대로 쓴다(손으로 지울 때의 대안이고, 앱의 `canSelfUpdate`가 설치 스크립트로 깔았는지 이 파일로 판단한다).
+  - **앱**: 설치 스크립트로 깐 경우 `recover` 때 제거 등록의 `UninstallString`이 새 명령이 아니면 고쳐 쓴다(`DisplayVersion` 맞추기와 같은 곳). 그래서 예전 설치본도 이 버전으로 업데이트하면 새 제거를 쓴다.
+  - 테스트: Rust — 진행 상태 모델(단계 전환, 깜빡임, `n/4 · m:ss`, 상태 줄, 버튼, 고정 크기 안의 배치), 문구 ko/en, `update-apply`가 단계마다 보내는 알림 순서(성공·`in_use`·`swap`), 프로세스 경로 거르기, `uninstall-app`(가짜 프로세스·임시 settings.json·임시 바로가기·가짜 등록·남는 파일), `--target` 검사(`%TEMP%` 밖, 필요한 exe 없음이면 거부), 앱 설정 언어 읽기. Dart — `--lang` 인자, `UninstallString` 맞추기, `logged` 표시. 창 그리기는 임시 폴더 시뮬레이션에서 `PrintWindow` 캡처로 사람이 확인한다.
+  - 완료 기준: 위 테스트와 게이트 통과. 임시 폴더 시뮬레이션에서 업데이트 3경우(정상·잠깐 막힘·되돌림)와 제거 2경우(정상·일부 남음)의 창 캡처가 목업과 같은 구성이다.
 
 - **코드 서명 (사용자 요청, 2026-12-01)**
   - 목표: 릴리스의 `pitwall.exe`·`pitwall_app.exe`에 Authenticode 서명을 붙인다. 그러면 SmartScreen 평판이 버전이 아니라 게시자에 쌓이고, 회사 보안 제품의 "평판 낮은 무서명 실행 파일" 규칙을 덜 탄다. IT가 "이 게시자 허용" 규칙(AppLocker·WDAC)을 만들 수도 있다 (M6.8 배경).
@@ -1535,6 +1579,7 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-12-01 | 앱 대시보드에서 토큰·비용 표시를 모두 뺀다. 세션 수 타일만 남기고 디스크·worktree·pitwall 패널을 둔다(M6.9). 서버 사용량 API와 웹은 그대로 | 사용자 요청("토큰, 비용 기록 왜해? 대시보드 지금 저거 다 뺄껀데? 파일 정리랑 메모리 등 이런 거 다 추가하기로 했잖아"). 앱이 대시보드를 열 때 프로젝트마다 사용량 API를 부르던 비용도 없어진다 (→ 2026-12-02 지움) |
 | 2026-12-01 | M6.8: 앱 업데이트는 PowerShell 대신 앱이 직접 내려받고 sha256을 검증해 `<dest>.update\new`에 푼다. 교체는 설치된 `pitwall.exe` 사본(`update-apply`)이 폴더 이름 바꾸기 두 번으로 하고 실패하면 되돌린다. zip 파일로 설치, 다음 실행 때 결과 알림, 제거 등록 버전 맞추기를 더한다. install.ps1도 `<dest>.new`/`<dest>.old` 교체로 바꾼다 | 사용자 보고: 회사 PC에서 업데이트가 중간에 막혔다(파일은 바뀌었는데 등록 버전 0.2.1, 앱이 다시 켜지지 않음). `irm … iex`·`-ExecutionPolicy Bypass`·앱→cmd→powershell은 EDR이 다운로드 크래들로 잡는 모양이고, `data\`를 지우고 덮어쓰는 방식은 복사 도중 끊기면 앱을 못 켜게 만든다. Velopack은 설치 위치·패키징을 통째로 바꿔야 해서 이번에는 쓰지 않는다. 무서명 exe라 평판 기반 차단은 남는다. 코드 서명(SignPath Foundation, OSS 무료)은 따로 다룬다 |
 | 2026-12-02 | M6.8: `update-apply` 2단계(`new` → `<target>`)도 30초까지 다시 하고, 단계별 기록(`apply.log`)을 남긴다. 앱은 다음 실행 때 이를 `%APPDATA%\pitwall\logs\update.log`로 옮기고 실패 알림에 쥔 프로그램 이름을 보인다. 준비 실패도 같은 파일에 남긴다. 실패 때 OS 오류 번호와 남은 pitwall 프로세스(`tasklist`)를 적는다. Restart Manager는 `unsafe` FFI가 필요해 쓰지 않는다 | 사용자 보고: 회사 PC에서 [업데이트] → 앱이 꺼졌다가 창 없이 옛 버전으로 다시 켜지는 일이 잦다. 개인 PC에서는 재현되지 않아(릴리스 zip을 풀자마자 교체 6번 모두 성공) 원인을 확정할 증거가 필요하다. 2단계는 한 번만 시도해 보안 프로그램이 새 exe를 잠깐 쥐면 바로 되돌렸다. 작업 폴더는 다음 실행 때 지워져 결과 코드도 사라졌다 |
+| 2026-12-02 | M6.10: 업데이트 교체와 제거에 진행 창을 띄우고, 제거를 PowerShell 대신 `pitwall uninstall-app`으로 한다. 창은 `winsafe`(안전한 Win32 래퍼)로 만들고 안쪽은 직접 그린다. 크기 고정, 단계 막대는 상태만, 결과는 상태 줄 한 줄 | 사용자 보고: 업데이트·제거가 되고 있는지 알 수 없었다. Flutter 창은 런타임이 바꾸거나 지울 설치 폴더 안에 있어 통째로 옮겨 띄워야 하므로 쓰지 않았다. Win32를 직접 부르면 `unsafe`가 필요한데 워크스페이스가 막으므로, `unsafe`를 감싼 `winsafe`(MIT, 0.0.x)를 쓴다. 시제품(220KB)으로 한글·진행 막대·스레드 갱신을 확인했다. 진행률이 없는 단계에 차오르는 게이지를 보이지 않고, 창이 늘었다 줄었다 하지 않게 한다(사용자 의견) |
 | 2026-12-01 | M6.1(#32)은 worktree [main에 합치기]·[정리]만 오른쪽 worktree 패널에 넣고, 사이드바 worktree 하위 줄(앞섬/뒤처짐)은 하지 않는다. 합치기 충돌은 `merge --abort`로 되돌리고 파일 목록만 보여 준다 | 사용자 결정("3, 4번만 하고 사이드바 줄은 빼자"), 목표는 안정성·경량화. 앞섬/뒤처짐은 git을 돌려야 알 수 있어 사이드바가 자주 다시 그려지는 곳에 비용을 더한다. 합치기·정리는 누를 때 한 번만 git을 부른다. 충돌 상태로 두면 메인 폴더에서 도는 다른 세션과 사용자 작업이 반쯤 합쳐진 파일 위에서 돌게 되므로, 되돌리고 사용자(또는 에이전트)가 직접 풀게 한다 |
 | 2026-12-02 | 오른쪽 worktree 패널의 [main에 합치기]와 서버 `POST /api/projects/:id/worktrees/merge`, `git::merge_worktree`를 없앤다. [정리]는 그대로 | 사용자 결정: "오른쪽 worktree에 main에 합치기 이거 없애도 될꺼같고". 합치기는 PR(develop → main 흐름)과 git으로 하고 있어 앱 버튼을 쓰지 않는다. 버튼만 숨기면 쓰지 않는 API와 충돌 처리 코드가 남으므로 함께 지운다. 정리의 "합쳐진 브랜치만 지움" 판단(`merge-base --is-ancestor`)은 그대로다 |
 | 2026-12-02 | worktree 패널에 "정리 가능" 배지와 [모두 정리]를 둔다. 기준은 지워도 잃을 게 없는 것(합쳐졌거나 새 커밋 없음 + 변경 없음 + 끝나지 않은 세션 없음), 날짜는 보지 않는다. 일괄 지우기 API 없이 정리 API를 차례로 부른다. 사이드바에는 두지 않는다 | 사용자 결정(기준 "지워도 잃을 게 없는 것", 표시 "패널 표시 + [모두 정리]"). [▶]가 세션마다 worktree·브랜치를 만들어 자동 정리 없이 쌓인다. 날짜 기준은 커밋을 잃을 수 있어 뺐다. 사이드바는 다른 개편과 겹친다 |

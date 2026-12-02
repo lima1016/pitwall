@@ -309,7 +309,7 @@ void main() {
     expect(find.text(ko.updateZipConfirmBody('pitwall-windows-x64.zip', verified: false)), findsOneWidget);
     await tester.tap(find.byKey(UpdateConfirmDialog.installKey));
     await tester.pumpAndSettle();
-    expect(launched.single.args, ['update-apply', '--target', r'C:\pitwall']);
+    expect(launched.single.args, ['update-apply', '--target', r'C:\pitwall', '--lang', 'ko']);
     expect(quits, 1);
   });
 
@@ -350,4 +350,10 @@ class _NoRegistry implements DisplayVersionStore {
 
   @override
   void write(String version) {}
+
+  @override
+  String? readUninstall() => null;
+
+  @override
+  void writeUninstall(String command) {}
 }

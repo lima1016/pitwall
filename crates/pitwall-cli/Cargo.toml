@@ -32,6 +32,10 @@ tungstenite = { version = "0.29.0", default-features = false, features = ["hands
 ureq = { version = "3.5.1", default-features = false }
 uuid = "1.29.2"
 
+[target.'cfg(windows)'.dependencies]
+# 업데이트·제거 진행 창 (DESIGN.md M6.10). unsafe를 감싼 안전한 Win32 래퍼라 이 크레이트에는 unsafe가 없다.
+winsafe = { version = "0.0.29", features = ["gui", "kernel", "advapi", "dwm", "uxtheme", "shell"] }
+
 [dev-dependencies]
 futures-util = "0.3.34"
 http-body-util = "0.1.5"
