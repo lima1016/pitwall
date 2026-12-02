@@ -33,10 +33,6 @@ class Palette extends ThemeExtension<Palette> {
     required this.ok,
     required this.bad,
     required this.badBg,
-    required this.series1,
-    required this.series2,
-    required this.series3,
-    required this.series4,
     required this.terminal,
     required this.surface2,
     required this.lineStrong,
@@ -45,7 +41,6 @@ class Palette extends ThemeExtension<Palette> {
     required this.run,
     required this.runBg,
     required this.termBg,
-    required this.kbd,
     required this.ready,
     required this.readyBg,
   });
@@ -61,13 +56,11 @@ class Palette extends ThemeExtension<Palette> {
   final Color line, lineSoft, fill, fillHover;
   // 상태
   final Color hot, hotBg, ok, bad, badBg;
-  // 차트 계열 색. 마지막은 "기타"
-  final Color series1, series2, series3, series4;
   final TerminalTheme terminal;
 
   // M6.0 목업(docs/mockups/ui-refresh.html) 단계: 안쪽 상자 면, 진한 선, 대기 카드 테두리,
-  // 완료·작업 중 pill 바탕, 명령 코드 블록 바탕, 단축키 칩 바탕.
-  final Color surface2, lineStrong, hotLine, okBg, run, runBg, termBg, kbd;
+  // 완료·작업 중 pill 바탕, 명령 코드 블록 바탕.
+  final Color surface2, lineStrong, hotLine, okBg, run, runBg, termBg;
 
   // 준비됨(`starting`, 첫 지시를 기다림). 작업 중(`run`)과 구별되는 색과 pill 바탕.
   final Color ready, readyBg;
@@ -97,10 +90,6 @@ class Palette extends ThemeExtension<Palette> {
     ok: Color(0xFF50FA7B),
     bad: Color(0xFFFF5555),
     badBg: Color(0x1FFF5555),
-    series1: Color(0xFFBD93F9),
-    series2: Color(0xFF8BE9FD),
-    series3: Color(0xFFFF79C6),
-    series4: Color(0xFF6272A4),
     terminal: _darkTerminal,
     surface2: Color(0xFF2E303E),
     lineStrong: Color(0x24FFFFFF), // 0.14
@@ -109,7 +98,6 @@ class Palette extends ThemeExtension<Palette> {
     run: Color(0xFFBD93F9),
     runBg: Color(0x24BD93F9),
     termBg: Color(0xFF21222C),
-    kbd: Color(0x14FFFFFF), // 0.08
     ready: Color(0xFF8BE9FD),
     readyBg: Color(0x218BE9FD),
   );
@@ -139,10 +127,6 @@ class Palette extends ThemeExtension<Palette> {
     ok: Color(0xFF047857),
     bad: Color(0xFFB91C1C),
     badBg: Color(0x14B91C1C),
-    series1: Color(0xFF5E6AD2),
-    series2: Color(0xFF0F766E),
-    series3: Color(0xFFA21CAF),
-    series4: Color(0xFF64748B),
     terminal: _lightTerminal,
     surface2: Color(0xFFF7F7F8),
     lineStrong: Color(0x1C000000), // 0.11
@@ -151,7 +135,6 @@ class Palette extends ThemeExtension<Palette> {
     run: Color(0xFF5E6AD2),
     runBg: Color(0x145E6AD2),
     termBg: Color(0xFFFFFFFF),
-    kbd: Color(0x0D000000), // 0.05
     ready: Color(0xFF0E7490), // 흰 배경 대비 약 5.4:1
     readyBg: Color(0x140E7490),
   );
@@ -248,7 +231,6 @@ abstract final class S {
   static const s2 = 8.0;
   static const s3 = 16.0;
   static const s4 = 24.0;
-  static const s5 = 32.0;
   static const topbarH = 49.0;
 }
 

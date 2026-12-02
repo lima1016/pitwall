@@ -1,5 +1,5 @@
 // 서버 API 타입은 app/lib/api/ 한 곳에 모은다 (CLAUDE.md 구조 규칙).
-// 모양은 web/src/api/types.ts와 같다. Rust 정의: crates/pitwall-core/src/session/*.rs, project.rs, events.rs
+// 모양은 예전 웹 types.ts와 같다(웹은 2026-12-02 지움). Rust 정의: crates/pitwall-core/src/session/*.rs, project.rs, events.rs
 //
 // 파싱 원칙: 모르는 필드·상태값·종류가 와도 크래시하지 않는다. 필드가 빠지면 기본값,
 // 아예 못 읽는 항목(id 없음 등)은 그 항목만 건너뛴다 (DESIGN.md 9장 M5.1).

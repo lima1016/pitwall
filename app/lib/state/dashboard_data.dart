@@ -1,9 +1,9 @@
-// 대시보드 세션 수. 웹 session.ts `countByGroup`에서 왔고, 준비됨(`starting`)만 따로 센다 (DESIGN.md 9장 M5.4, M6.9, 13장 2026-12-02).
+// 상단 바 숫자 칩의 세션 분류. 준비됨(`starting`)만 따로 센다 (DESIGN.md 9장 M5.4, M6.9, 13장 2026-12-02).
 // 위젯을 모르는 순수 함수라 테스트가 쉽다.
 
 import '../api/types.dart';
 
-/// 상단 바·대시보드의 세션 분류 (웹 `countByGroup`). 실패·중지는 어디에도 세지 않는다.
+/// 상단 바 숫자 칩의 세션 분류. 실패·중지는 어디에도 세지 않는다.
 /// 준비됨(`starting`)은 작업 중과 따로 센다 (DESIGN.md 13장 2026-12-02).
 class GroupCounts {
   const GroupCounts({required this.waiting, required this.working, required this.ready, required this.done});
@@ -11,7 +11,6 @@ class GroupCounts {
   final int working;
   final int ready;
   final int done;
-  int get total => waiting + working + ready + done;
 }
 
 GroupCounts countByGroup(Iterable<Session> list) {

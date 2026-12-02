@@ -1,6 +1,7 @@
 // 크게 보기 오른쪽 worktree 패널 (DESIGN.md 8.1 "분할 화면" 2026-12-01 오른쪽 패널, 목업 docs/mockups/worktree-tab.html).
 //
-// 탭 두 개: [파일](지금 세션 worktree의 폴더 트리, files_tab.dart)과 [worktree](그 프로젝트의 worktree 카드).
+// 탭: [파일](지금 세션 worktree의 폴더 트리, files_tab.dart), [worktree](그 프로젝트의 worktree 카드),
+// [Jira](Jira 계정이 있을 때만, jira/jira_session_tab.dart, DESIGN.md M6.5-J1).
 // 보드("전체 세션")에서는 세션이 없어 [worktree]만 보이고, 탭 자리에 프로젝트 고르기가 온다 (M6.9 피드백, 13장).
 // worktree 탭은 이미 있는 git 요약(`GET /api/projects/:id/git`)만 쓴다. 탭은 고른 것만 읽는다.
 

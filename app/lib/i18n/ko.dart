@@ -1,4 +1,4 @@
-// 한국어 화면 문구 (DESIGN.md 8.1 "언어"). 웹 web/src/i18n/ko.ts와 같은 말을 쓴다.
+// 한국어 화면 문구 (DESIGN.md 8.1 "언어"). 예전 웹 ko.ts와 같은 말을 썼다(웹은 2026-12-02 지움).
 // 모양은 strings.dart의 `Strings`이고, 영어는 같은 키로 en.dart에 있다.
 
 import '../api/accounts_types.dart';

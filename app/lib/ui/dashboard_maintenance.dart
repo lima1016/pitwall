@@ -7,7 +7,6 @@ import '../api/maintenance.dart';
 import '../i18n/strings.dart';
 import '../state/maintenance_loader.dart';
 import '../theme/tokens.dart';
-import 'charts.dart';
 import 'common.dart';
 import 'dashboard.dart';
 import 'dialog_kit.dart';
@@ -56,7 +55,6 @@ class MaintenanceTiles extends StatelessWidget {
     );
     return DashGrid(
       minWidth: 170,
-      equalHeight: true,
       children: [
         StatTile(
           valueKey: 'tile-removable',

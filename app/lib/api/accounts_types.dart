@@ -1,4 +1,4 @@
-// 연결된 계정 API 타입 (DESIGN.md M6.5, 6.1 `/api/accounts*`, 7.3). web/src/api/types.ts와 같은 모양.
+// 연결된 계정 API 타입 (DESIGN.md M6.5, 6.1 `/api/accounts*`, 7.3)..
 // 토큰은 요청 인자로만 보내고 어떤 타입에도 담지 않는다.
 
 enum AccountProvider {
