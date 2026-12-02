@@ -24,6 +24,31 @@ enum DiskItemId {
 
 int _int(Object? v) => v is int ? v : 0;
 
+/// 한 기간의 지울 수 있는 양 (`items[].by_days` 한 줄).
+class PeriodCount {
+  const PeriodCount({
+    required this.days,
+    required this.removableBytes,
+    required this.removableFiles,
+    required this.protectedFiles,
+  });
+
+  final int days;
+  final int removableBytes;
+  final int removableFiles;
+  final int protectedFiles;
+
+  static PeriodCount? parse(Object? json) {
+    if (json is! Map || json['days'] is! int) return null;
+    return PeriodCount(
+      days: json['days'] as int,
+      removableBytes: _int(json['removable_bytes']),
+      removableFiles: _int(json['removable_files']),
+      protectedFiles: _int(json['protected_files']),
+    );
+  }
+}
+
 /// 디스크 항목 한 줄.
 class DiskItem {
   const DiskItem({
@@ -34,6 +59,7 @@ class DiskItem {
     required this.removableBytes,
     required this.removableFiles,
     required this.protectedFiles,
+    this.byDays = const {},
   });
 
   final DiskItemId id;
@@ -48,11 +74,31 @@ class DiskItem {
   /// 세션 보호·기간 때문에 남기는 파일 수 (체크포인트·대화 기록만).
   final int protectedFiles;
 
+  /// 기간(일)별 셈. 서버가 한 번 재서 1/3/5일을 모두 보낸다. 옛 서버면 비어 있다.
+  final Map<int, PeriodCount> byDays;
+
+  /// `days` 기간의 값으로 바꾼 줄. 그 기간 셈이 없으면 null.
+  DiskItem? forDays(int days) {
+    final p = byDays[days];
+    if (p == null) return null;
+    return DiskItem(
+      id: id,
+      root: root,
+      totalBytes: totalBytes,
+      totalFiles: totalFiles,
+      removableBytes: p.removableBytes,
+      removableFiles: p.removableFiles,
+      protectedFiles: p.protectedFiles,
+      byDays: byDays,
+    );
+  }
+
   static DiskItem? parse(Object? json) {
     if (json is! Map) return null;
     final id = DiskItemId.parse(json['id']);
     if (id == null) return null;
     final root = json['root'];
+    final periods = json['by_days'];
     return DiskItem(
       id: id,
       root: root is String ? root : null,
@@ -61,6 +107,10 @@ class DiskItem {
       removableBytes: _int(json['removable_bytes']),
       removableFiles: _int(json['removable_files']),
       protectedFiles: _int(json['protected_files']),
+      byDays: {
+        if (periods is List)
+          for (final p in periods.map(PeriodCount.parse).whereType<PeriodCount>()) p.days: p,
+      },
     );
   }
 }
@@ -70,6 +120,17 @@ class DiskScan {
   const DiskScan({required this.days, required this.items});
   final int days;
   final List<DiskItem> items;
+
+  /// 다시 재지 않고 `days` 기간으로 바꾼 결과. 그 기간 셈이 없는 줄이 하나라도 있으면 null(서버에 다시 묻는다).
+  DiskScan? forDays(int days) {
+    final next = <DiskItem>[];
+    for (final item in items) {
+      final changed = item.forDays(days);
+      if (changed == null) return null;
+      next.add(changed);
+    }
+    return DiskScan(days: days, items: next);
+  }
 
   static DiskScan parse(Object? json) {
     if (json is! Map) return const DiskScan(days: 1, items: []);

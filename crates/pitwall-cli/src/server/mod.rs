@@ -2611,6 +2611,15 @@ mod tests {
         assert_eq!(items.len(), 5);
         let t = items.iter().find(|i| i["id"] == "temp").unwrap();
         assert_eq!(t["removable_files"], 1);
+        // 한 번 재서 1/3/5일을 모두 담는다. 앱은 기간을 바꿀 때 다시 부르지 않는다.
+        let days: Vec<u64> = t["by_days"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["days"].as_u64().unwrap())
+            .collect();
+        assert_eq!(days, [1, 3, 5]);
+        assert_eq!(t["by_days"][0]["removable_files"], 1);
     }
 
     #[tokio::test]
