@@ -25,11 +25,21 @@ class WindowChrome extends ChangeNotifier {
   /// 창이 최대화돼 있는지 (최대화 버튼 아이콘, 위쪽 크기 조절 띠).
   bool get maximized => _maximized;
 
+  /// 창에 파일을 끌어다 놓았을 때 (DESIGN.md M6.6 "파일 끌어다 놓기"). 자리는 최상위 창 클라이언트
+  /// 좌표의 물리 픽셀(= Flutter 화면 물리 픽셀).
+  void Function(List<String> paths, Offset physical)? onFilesDropped;
+
   Future<Object?> _onCall(MethodCall call) async {
+    final args = call.arguments;
     if (call.method == 'maximizedChanged') {
-      final args = call.arguments;
       final v = args is Map ? args['maximized'] : null;
       if (v is bool) _set(v);
+    } else if (call.method == 'filesDropped' && args is Map) {
+      final raw = args['paths'], x = args['x'], y = args['y'];
+      if (raw is! List || x is! num || y is! num) return null;
+      final paths = [for (final p in raw) if (p is String && p.isNotEmpty) p];
+      if (paths.isEmpty || _disposed) return null;
+      onFilesDropped?.call(paths, Offset(x.toDouble(), y.toDouble()));
     }
     return null;
   }

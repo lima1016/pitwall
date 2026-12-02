@@ -15,6 +15,7 @@ import 'package:xterm2/xterm.dart';
 
 import '../api/pty.dart';
 import '../theme/tokens.dart';
+import 'file_drop.dart';
 
 /// 터미널 키 (DESIGN.md 8.1 "M5.2 터미널 키", 13장).
 /// Ctrl+C는 넣지 않아 항상 PTY로 간다. 기본 단축키의 Ctrl+A(전체 선택)는 셸의 줄 처음 이동과 겹쳐 뺀다.
@@ -75,7 +76,7 @@ class TerminalPane extends StatefulWidget {
   State<TerminalPane> createState() => _TerminalPaneState();
 }
 
-class _TerminalPaneState extends State<TerminalPane> with TextInputClient implements PtyView {
+class _TerminalPaneState extends State<TerminalPane> with TextInputClient implements PtyView, TerminalDropTarget {
   late Terminal _terminal;
   late ByteConversionSink _decoder;
   late GlobalKey<TerminalViewState> _viewKey;
@@ -104,6 +105,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     _unsubscribe = widget.hub.subscribe(widget.tag, this);
     _focus.addListener(_syncInput);
     _focusSoon();
+    terminalDropTargets.add(this);
   }
 
   /// 새 터미널과 UTF-8 스트리밍 디코더. 조각 경계에서 잘린 멀티바이트 문자(한글)를 이어 붙인다.
@@ -170,6 +172,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
 
   @override
   void dispose() {
+    terminalDropTargets.remove(this);
     _unsubscribe?.call();
     _focus.removeListener(_syncInput);
     _closeInput();
@@ -333,6 +336,20 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     }
     _terminal.paste(text);
     _controller.clearSelection();
+  }
+
+  // 파일 끌어다 놓기 (DESIGN.md M6.6): 놓은 자리가 이 칸이면 경로를 붙여넣고 포커스를 잡는다.
+  @override
+  RenderObject? get dropRenderObject => mounted ? context.findRenderObject() : null;
+
+  @override
+  bool get acceptsDrop => !widget.readOnly;
+
+  @override
+  void receiveDrop(String text) {
+    if (!mounted || widget.readOnly) return;
+    _terminal.paste(text);
+    _takeFocus();
   }
 
   @override
