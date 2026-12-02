@@ -1,6 +1,6 @@
 // 펫 그림과 움직임 (DESIGN.md 8.1 "펫 (앱)" 그림·CPU·움직이는 SVG).
 // 상태 움직임과 SVG 자체 애니메이션(CSS 부분 집합)은 끊어 그리는 시계 하나를 같이 쓴다: vsync(60fps)가 아니라
-// Timer로 정해진 간격(초당 8장, 움직이는 SVG 없는 idle은 2장)에만 한 장을 그린다(Orca처럼. Windows Flutter는
+// Timer로 정해진 간격(초당 15장, 움직이는 SVG 없는 idle은 4장)에만 한 장을 그린다(Orca처럼. Windows Flutter는
 // 프레임마다 창 전체를 다시 그린다, DESIGN.md 8.1 "펫" 프레임). 위치는 프레임 시각(실제 경과 시간)으로 계산한다.
 // 창이 숨겨지거나 최소화(hidden/paused/detached)면 둘 다 멈춘다. 포커스만 잃은 inactive에서는 3초까지만
 // 움직인다(Windows는 옆 창을 보기만 해도 inactive이고, 다른 창에 가려져도 hidden을 알리지 않는다).
@@ -48,10 +48,10 @@ Widget petPicture(String? svg, double size) {
   );
 }
 
-/// 펫을 한 장씩 그리는 간격 (DESIGN.md 8.1 "펫" 프레임). 움직이는 SVG가 있거나 idle이 아니면 초당 8장
-/// (Orca 스프라이트 기본 fps), 움직이는 SVG 없는 idle은 초당 2장(Orca idle 프레임은 한 장에 0.66~1.9초).
+/// 펫을 한 장씩 그리는 간격 (DESIGN.md 8.1 "펫" 프레임). 움직이는 SVG가 있거나 idle이 아니면 초당 15장,
+/// 움직이는 SVG 없는 idle은 초당 4장. 처음의 8장·2장(Orca 스프라이트)은 버벅여 보였다(13장 2026-12-02).
 Duration petFrameInterval(PetMood mood, {required bool animatedSvg}) =>
-    animatedSvg || mood != PetMood.idle ? const Duration(milliseconds: 125) : const Duration(milliseconds: 500);
+    animatedSvg || mood != PetMood.idle ? const Duration(microseconds: 66667) : const Duration(milliseconds: 250);
 
 /// 지금 돌고 있는 펫 시계 수. 테스트가 "멈췄다(프레임을 요청하지 않는다)"를 확인하는 데 쓴다.
 @visibleForTesting
@@ -328,7 +328,7 @@ class _PetFigureState extends State<PetFigure> {
       _armInactive(restart: true);
     }
     _sync(restart: moodChanged);
-    // 간격이 바뀌었을 수 있다(idle 500ms → working 125ms 등): 예약해 둔 다음 장을 새 간격으로 다시 맞춘다.
+    // 간격이 바뀌었을 수 있다(idle 250ms → working 67ms 등): 예약해 둔 다음 장을 새 간격으로 다시 맞춘다.
     if ((moodChanged || artChanged) && _running && _origin != null && _frameCallback == null) _scheduleNext();
   }
 
