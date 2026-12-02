@@ -61,7 +61,7 @@ impl std::fmt::Debug for Notice {
     }
 }
 
-fn is_cloud(account: &Account) -> bool {
+pub(crate) fn is_cloud(account: &Account) -> bool {
     account.kind == Some(JiraKind::Cloud)
 }
 
@@ -84,7 +84,7 @@ fn search_path(account: &Account, jql: &str, fields: &str, max: u32, changelog: 
 }
 
 /// 쿼리 값 인코딩 (영숫자와 `-._~` 외에는 `%XX`).
-fn encode(text: &str) -> String {
+pub(crate) fn encode(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for b in text.bytes() {
         if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
@@ -150,7 +150,7 @@ pub struct CheckResult {
 const CLOCK_SLACK_MINUTES: i64 = 5;
 
 /// "나"를 가리킬 수 있는 값들: Cloud는 accountId, Server/DC는 name과 key(Jira 8+ 사용자는 `JIRAUSER…` key).
-fn my_ids(
+pub(crate) fn my_ids(
     http: &dyn JiraHttp,
     account: &Account,
     secret: &Secret,
@@ -168,7 +168,7 @@ fn my_ids(
     Ok(ids)
 }
 
-fn is_me(user: &Value, ids: &[String]) -> bool {
+pub(crate) fn is_me(user: &Value, ids: &[String]) -> bool {
     ["accountId", "name", "key"].iter().any(|k| {
         user.get(*k)
             .and_then(Value::as_str)
