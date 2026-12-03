@@ -1010,16 +1010,6 @@ class EnStrings extends Strings {
   @override
   String jiraToastMany(int n) => "Jira · $n new notifications";
   // Jira 작업 공간 (DESIGN.md M6.5-J2)
-  @override
-  final jiraThisIssue = "This session's issue";
-  @override
-  String jiraUnreadN(int n) => "Unread $n";
-  @override
-  final jiraMyInProgress = 'Assigned to me · In progress';
-  @override
-  final jiraSeeAll = 'Open the full view →';
-  @override
-  String jiraCommentsLine(int n, String who, String ago) => "$n comments · $who $ago";
   // Jira 작업 공간 (DESIGN.md M6.5-J2)
   @override
   final jiraNoticeAll = 'All';
