@@ -157,6 +157,10 @@ class EnStrings extends Strings {
   @override
   final rpStartHere = 'Start here';
   @override
+  final rpNow = 'Now';
+  @override
+  final rpActive = 'Active';
+  @override
   final rpCollapse = 'Collapse panel';
   @override
   final rpExpand = 'Expand panel';

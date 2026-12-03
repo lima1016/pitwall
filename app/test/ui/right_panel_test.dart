@@ -137,6 +137,59 @@ void main() {
       expect(find.byKey(const ValueKey('wt-session-webc3333')), findsNothing, reason: '다른 프로젝트');
     });
 
+    testWidgets('지금 세션의 worktree가 맨 위 지금 칸, 나머지는 작업 중, 정리 가능은 맨 아래', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111', workspace: r'C:\git\app-login')]);
+      c.onCleanable = (_) async => ['C:/git/app-api'];
+      await tester.tap(find.textContaining('obsa1111').first); // 이름이 작업 폴더를 따른다
+      await settle(tester);
+      await tester.tap(find.byKey(const ValueKey('right-panel-refresh')));
+      await settle(tester);
+      final now = find.byKey(const ValueKey('wt-now'));
+      final active = find.byKey(const ValueKey('wt-sec-active'));
+      final cleanable = find.byKey(const ValueKey('wt-sec-cleanable'));
+      expect(find.descendant(of: now, matching: card('C:/git/app-login')), findsOneWidget);
+      double y(Finder f) => tester.getTopLeft(f).dy;
+      expect(y(now), lessThan(y(active)));
+      expect(y(active), lessThan(y(card('C:/git/app-x'))));
+      expect(y(card('C:/git/app-x')), lessThan(y(cleanable)));
+      expect(y(cleanable), lessThan(y(card('C:/git/app-api'))));
+      expect(find.descendant(of: active, matching: find.text('1')), findsOneWidget, reason: 'app-x 하나');
+      expect(find.descendant(of: cleanable, matching: find.byKey(const ValueKey('wt-cleanup-all'))), findsOneWidget);
+    });
+
+    testWidgets('지금 세션이 메인 폴더면 지금 칸이 없고 다른 줄은 그대로', (tester) async {
+      await pumpWithGit(tester, sessions: [session('obsa1111')]);
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      expect(find.byKey(const ValueKey('wt-now')), findsNothing);
+      for (final p in ['C:/git/app-api', 'C:/git/app-login', 'C:/git/app-x']) {
+        expect(card(p), findsOneWidget);
+      }
+    });
+
+    testWidgets('지금 칸의 worktree가 정리 가능이어도 지금 칸에만 한 번', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111', workspace: 'C:/git/app-api')]);
+      c.onCleanable = (_) async => ['C:/git/app-api'];
+      await tester.tap(find.textContaining('obsa1111').first); // 이름이 작업 폴더를 따른다
+      await settle(tester);
+      await tester.tap(find.byKey(const ValueKey('right-panel-refresh')));
+      await settle(tester);
+      expect(card('C:/git/app-api'), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const ValueKey('wt-now')), matching: card('C:/git/app-api')), findsOneWidget);
+      expect(find.byKey(const ValueKey('wt-sec-cleanable')), findsNothing, reason: '남는 정리 가능이 없다');
+    });
+
+    testWidgets('줄에는 경로 글자·배지가 없고 경로는 이름 툴팁', (tester) async {
+      await pumpWithGit(tester, sessions: [session('obsa1111')]);
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      expect(find.descendant(of: card('C:/git/app-api'), matching: find.text('C:/git/app-api')), findsNothing);
+      expect(
+        find.descendant(of: card('C:/git/app-api'), matching: find.byWidgetPredicate((w) => w is Tooltip && w.message == 'C:/git/app-api')),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('메인 폴더뿐이면 카드 없이 안내 한 줄', (tester) async {
       await pumpWithGit(
         tester,
@@ -363,28 +416,29 @@ void main() {
     });
 
     group('정리 가능 표시 (M6.1, 2026-12-02)', () {
-      Finder badgeOf(String path) => find.byKey(ValueKey('wt-cleanable-${pathKey(path)}'));
+      final section = find.byKey(const ValueKey('wt-sec-cleanable'));
       final all = find.byKey(const ValueKey('wt-cleanup-all'));
       final message = find.byKey(const ValueKey('wt-op-message'));
 
-      testWidgets('정리 가능이 없으면 배지도 [모두 정리]도 없다', (tester) async {
+      testWidgets('정리 가능이 없으면 정리 가능 묶음도 [모두 정리]도 없다', (tester) async {
         await pumpWithGit(tester, sessions: [session('obsa1111')]);
         await open(tester, 'obsa1111');
         await settle(tester);
-        expect(badgeOf('C:/git/app-login'), findsNothing);
+        expect(section, findsNothing);
         expect(all, findsNothing);
       });
 
-      testWidgets('서버가 준 경로의 카드에만 배지. 경로 표기가 달라도 맞춘다', (tester) async {
+      testWidgets('서버가 준 경로의 줄만 정리 가능 묶음에. 경로 표기가 달라도 맞춘다', (tester) async {
         final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
         c.onCleanable = (_) async => [r'C:\git\app-api'];
         await open(tester, 'obsa1111');
         await settle(tester);
         await tester.tap(find.byKey(const ValueKey('right-panel-refresh')));
         await settle(tester);
-        expect(badgeOf('C:/git/app-api'), findsOneWidget);
-        expect(badgeOf('C:/git/app-login'), findsNothing);
-        expect(find.text(ko.rpCleanableCount(1)), findsOneWidget);
+        double y(Finder f) => tester.getTopLeft(f).dy;
+        expect(y(card('C:/git/app-api')), greaterThan(y(section)));
+        expect(y(card('C:/git/app-login')), lessThan(y(section)));
+        expect(find.descendant(of: section, matching: find.text('1')), findsOneWidget);
         expect(all, findsOneWidget);
       });
 
@@ -538,7 +592,8 @@ void main() {
           await open(tester, 'obsa1111');
           await settle(tester);
           expect(panel, findsOneWidget);
-          expect(find.text((lang == AppLanguage.en ? en : ko).rpStartHere), findsOneWidget, reason: '세션이 없는 app-x만');
+          expect(find.byKey(ValueKey('wt-start-${pathKey('C:/git/app-x')}')), findsOneWidget, reason: '세션이 없는 app-x만');
+          expect(find.byKey(ValueKey('wt-start-${pathKey('C:/git/${'deep/' * 20}wt')}')), findsNothing);
           expectClean(tester);
         });
       }

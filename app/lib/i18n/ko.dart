@@ -150,6 +150,10 @@ class KoStrings extends Strings {
   @override
   final rpStartHere = '여기서 세션 시작';
   @override
+  final rpNow = '지금';
+  @override
+  final rpActive = '작업 중';
+  @override
   final rpCollapse = '패널 접기';
   @override
   final rpExpand = '패널 펴기';
