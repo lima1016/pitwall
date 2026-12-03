@@ -106,18 +106,25 @@ class JiraNotices extends ChangeNotifier {
   }
 
   /// 이번 서버 실행 동안 목록에서 뺀다. 읽음도 같이 (본 것 기록은 그대로라 다시 알리지 않는다).
-  void hide(String key) {
+  void hide(String key) => hideAll([key]);
+
+  /// [모두 지우기]: 여러 알림을 한 번에 뺀다. 목록에 있는 것만 한 요청으로 보낸다.
+  void hideAll(Iterable<String> keys) {
     final api = _api;
-    final n = notices.where((x) => x.key == key).firstOrNull;
-    if (n == null) return;
-    final was = isUnread(n);
+    final want = keys.toSet();
+    final gone = [
+      for (final x in notices)
+        if (want.contains(x.key)) x,
+    ];
+    if (gone.isEmpty) return;
+    final wasUnread = gone.where(isUnread).length;
     notices = [
       for (final x in notices)
-        if (x.key != key) _fix(x),
+        if (!want.contains(x.key)) _fix(x),
     ];
-    if (was && unread > 0) unread--;
+    unread = (unread - wasUnread).clamp(0, unread);
     _notify();
-    if (api != null) unawaited(api.jiraHideNotices([key]).catchError((Object _) {}));
+    if (api != null) unawaited(api.jiraHideNotices([for (final x in gone) x.key]).catchError((Object _) {}));
   }
 
   /// 옛 서버(`read` 없음)의 알림에 지금 읽음 상태를 적어 둔다. 목록 순서가 바뀌어도 맞게.
