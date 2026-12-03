@@ -76,6 +76,10 @@ Duration defaultBackoff(int attempt) =>
 /// 이만큼 기다려도 같은 tag가 다시 오지 않으면 지워진 것으로 본다.
 const ownedSwapGrace = Duration(milliseconds: 1500);
 
+/// 붙었던 서버에 다시 연결이 이만큼 연달아 실패하면(접속 거부, `runtime.json` 없음·깨짐) 서버가 없다고 보고
+/// serverDown([다시 시도])으로 바꾼다. 서버를 스스로 다시 띄우지는 않고, 다시 연결은 뒤에서 계속한다 (DESIGN.md 9장 M5.1+).
+const serverGoneAfter = 3;
+
 class BoardController extends ChangeNotifier {
   BoardController({RuntimeLoader? loadRuntime, Duration Function(int attempt)? backoff, this.ensureServer})
     : _loadRuntime = loadRuntime ?? readRuntime,
@@ -146,6 +150,9 @@ class BoardController extends ChangeNotifier {
   int _generation = 0;
   int _attempt = 0;
   bool _everOpen = false;
+
+  /// 붙은 뒤 연달아 실패한 다시 연결 수 (토큰 거절은 세지 않는다). [serverGoneAfter]가 되면 serverDown.
+  int _failedReconnects = 0;
   bool _disposed = false;
   Timer? _timer;
   PitwallApi? _api;
@@ -687,6 +694,7 @@ class BoardController extends ChangeNotifier {
   void start() {
     _everOpen = false;
     _attempt = 0;
+    _failedReconnects = 0;
     final ensure = ensureServer;
     if (ensure == null) {
       unawaited(_connect());
@@ -717,7 +725,10 @@ class BoardController extends ChangeNotifier {
     _teardown();
     if (_disposed) return;
     final gen = ++_generation;
-    _setStatus(_everOpen ? ConnectionStatus.reconnecting : ConnectionStatus.connecting);
+    // 서버가 없다고 본 뒤 뒤에서 다시 붙어 보는 동안은 serverDown([다시 시도])을 그대로 둔다.
+    if (!(_everOpen && _status == ConnectionStatus.serverDown)) {
+      _setStatus(_everOpen ? ConnectionStatus.reconnecting : ConnectionStatus.connecting);
+    }
 
     final RuntimeInfo info;
     switch (_loadRuntime()) {
@@ -750,6 +761,10 @@ class BoardController extends ChangeNotifier {
 
     final early = <BoardEvent>[];
     var synced = false;
+    // `board.snapshot_begin`~`end` 사이에 온 세션 (id 순서대로). 끝나면 이것만 남긴다 (DESIGN.md 6.2).
+    Map<String, Session>? snapshot;
+    // 목록 동기화 전에 끝난 스냅샷. 그 앞의 이벤트는 이것이 대신한다.
+    List<Session>? earlySnapshot;
     _sub = ws.listen(
       (data) {
         if (data is! String) return;
@@ -772,10 +787,32 @@ class BoardController extends ChangeNotifier {
           case JiraUnreadEvent(:final count, :final seq, :final sites):
             jira.onUnread(count, seq: seq, sites: sites);
             return;
+          case BoardSnapshotBegin():
+            snapshot = {};
+            return;
+          case BoardSnapshotEnd():
+            final got = snapshot?.values.toList();
+            snapshot = null;
+            if (got == null) return;
+            if (synced) {
+              _applySnapshot(got);
+            } else {
+              early.clear();
+              earlySnapshot = got;
+            }
+            return;
           case SessionUpserted(:final session):
             pty.noteSession(session);
+            if (snapshot != null) {
+              snapshot![session.id] = session;
+              return;
+            }
           case SessionRemoved(:final sessionId):
             pty.forgetSession(sessionId);
+            if (snapshot != null) {
+              snapshot!.remove(sessionId);
+              return;
+            }
           default:
         }
         if (synced) {
@@ -805,6 +842,7 @@ class BoardController extends ChangeNotifier {
     for (final s in sessions) {
       pty.noteSession(s);
     }
+    if (earlySnapshot case final snap?) board.replaceSessions(snap);
     for (final e in early) {
       board.apply(e);
     }
@@ -815,6 +853,7 @@ class BoardController extends ChangeNotifier {
     synced = true;
     _everOpen = true;
     _attempt = 0;
+    _failedReconnects = 0;
     _downReason = null;
     lastError = null;
     _status = ConnectionStatus.open;
@@ -926,6 +965,30 @@ class BoardController extends ChangeNotifier {
   /// 위젯 테스트용: `/ws`로 온 것처럼 이벤트를 적용한다.
   @visibleForTesting
   void debugApplyLive(BoardEvent e) => _applyLive(e);
+
+  /// 스냅샷 적용 중에는 알림을 모았다가 끝에서 한 번 울린다.
+  bool _batching = false;
+  bool _batchDirty = false;
+
+  /// 세션 스냅샷이 끝났다(밀려서 다시 맞춤): [sessions]만 남긴다. 끊긴 사이·밀린 사이 지워진 세션(유령 카드)을 지운다.
+  /// 세션마다 실시간 이벤트처럼 적용해(완료 표시·칸 탭·자동 지우기) 화면 알림은 한 번만 울린다.
+  void _applySnapshot(List<Session> sessions) {
+    final ids = {for (final s in sessions) s.id};
+    _batching = true;
+    _batchDirty = false;
+    try {
+      for (final s in sessions) {
+        _applyLive(SessionUpserted(s));
+      }
+      for (final gone in board.sessions.where((s) => !ids.contains(s.id)).toList()) {
+        pty.forgetSession(gone.id);
+        _applyLive(SessionRemoved(gone.id));
+      }
+    } finally {
+      _batching = false;
+    }
+    if (_batchDirty) _notify();
+  }
 
   void _applyLive(BoardEvent e) {
     final before = e is SessionUpserted ? board.byId(e.session.id) : null;
@@ -1209,17 +1272,21 @@ class BoardController extends ChangeNotifier {
     _downReason = reason;
     lastError = error?.runtimeType.toString();
     if (_everOpen) {
-      _scheduleReconnect();
+      // 토큰 거절은 서버가 살아 있다는 뜻이다.
+      if (reason != DownReason.unauthorized) _failedReconnects++;
+      _scheduleReconnect(serverGone: _failedReconnects >= serverGoneAfter);
     } else {
       _teardown();
       _setStatus(ConnectionStatus.serverDown);
     }
   }
 
-  void _scheduleReconnect() {
+  /// [serverGone]이면 serverDown으로 두고(서버를 띄우는 것은 [다시 시도]가 한다) 다시 연결은 계속한다.
+  /// 사용자가 서버를 다시 켜면 그대로 붙는다.
+  void _scheduleReconnect({bool serverGone = false}) {
     _generation++; // 진행 중이던 시도의 결과는 버린다.
     _teardown();
-    _setStatus(ConnectionStatus.reconnecting);
+    _setStatus(serverGone ? ConnectionStatus.serverDown : ConnectionStatus.reconnecting);
     _timer?.cancel();
     _timer = Timer(_backoff(_attempt++), () => unawaited(_connect()));
   }
@@ -1244,6 +1311,10 @@ class BoardController extends ChangeNotifier {
   /// (활동 글자만 바뀐 세션 갱신, hook 상태).
   void _notify({bool shell = true, bool content = true}) {
     if (_disposed) return;
+    if (_batching) {
+      _batchDirty = true;
+      return;
+    }
     if (shell) _shell.ping();
     if (content) _content.ping();
     notifyListeners();

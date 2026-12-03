@@ -38,6 +38,9 @@ class FakeServer {
   /// 있으면 쓰기 응답을 이 신호까지 미룬다 (보내는 중 상태 확인용).
   Completer<void>? holdWrites;
 
+  /// /ws가 열리자마자 보내는 메시지 (서버의 첫 스냅샷 흉내).
+  List<Map<String, Object?>> greeting = [];
+
   /// 클라이언트가 /ws로 보낸 메시지 (pty.*).
   final wsReceived = <Map<String, Object?>>[];
 
@@ -65,6 +68,9 @@ class FakeServer {
       }
       final ws = await WebSocketTransformer.upgrade(r);
       sockets.add(ws);
+      for (final m in greeting) {
+        ws.add(jsonEncode(m));
+      }
       ws.listen((m) {
         if (m is String) wsReceived.add(jsonDecode(m) as Map<String, Object?>);
       });
@@ -219,6 +225,68 @@ void main() {
     expect(c.status, ConnectionStatus.open);
   });
 
+  group('board.snapshot_begin/end 사이의 세션이 서버의 전부다 (유령 카드 지우기)', () {
+    const begin = {'type': 'board.snapshot_begin'};
+    const end = {'type': 'board.snapshot_end'};
+    Map<String, Object?> up(String id, [String status = 'idle']) => {
+      'type': 'session.upserted',
+      'session': {'id': id, 'project_id': 'p1', 'status': status},
+    };
+
+    test('다시 맞출 때(밀림) 스냅샷에 없는 세션은 지우고 알림은 끝에서 한 번', () async {
+      server.sessions = [
+        {'id': 's1', 'project_id': 'p1', 'status': 'working'},
+        {'id': 's2', 'project_id': 'p1', 'status': 'working'},
+      ];
+      writeRuntime(server.port);
+      final c = make()..start();
+      await until(() => c.status == ConnectionStatus.open && c.board.sessions.length == 2 && c.hooks != null);
+      var notified = 0;
+      c.addListener(() => notified++);
+
+      server.push(begin);
+      server.push(up('s2', 'needs_input'));
+      server.push(up('s3'));
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(notified, 0, reason: '끝 표시 전에는 화면을 바꾸지 않는다');
+      expect(c.board.sessions.map((x) => x.id), ['s1', 's2']);
+
+      server.push(end);
+      await until(() => notified > 0, what: 'snapshot applied');
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(notified, 1);
+      expect(c.board.sessions.map((x) => x.id).toList()..sort(), ['s2', 's3']);
+      expect(c.board.byId('s2')!.status, Status.needsInput);
+
+      // 끝난 뒤 오는 이벤트는 바로 적용한다.
+      server.push(up('s4'));
+      await until(() => c.board.byId('s4') != null, what: 'live after snapshot');
+    });
+
+    test('연결 직후 스냅샷이 REST보다 먼저 와도 스냅샷에 없는 세션은 남지 않는다', () async {
+      server.sessions = [
+        {'id': 'ghost', 'project_id': 'p1', 'status': 'working'},
+        {'id': 's9', 'project_id': 'p1', 'status': 'idle'},
+      ];
+      server.greeting = [begin, up('s9'), end];
+      writeRuntime(server.port);
+      final c = make()..start();
+      await until(() => c.status == ConnectionStatus.open);
+      await until(() => c.board.sessions.map((x) => x.id).join(',') == 's9', what: 'ghost removed');
+    });
+
+    test('끝 표시 없이 끊기면 모아 둔 것은 버린다 (다음 연결이 다시 맞춘다)', () async {
+      writeRuntime(server.port);
+      final c = make()..start();
+      await until(() => c.status == ConnectionStatus.open && c.board.sessions.isNotEmpty);
+      server.push(begin);
+      server.push(up('half'));
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(c.board.byId('half'), isNull);
+      expect(c.board.byId('s1'), isNotNull);
+    });
+  });
+
   test('활동만 바뀐 upsert는 전체 알림만 울리고 shell(사이드바·상단 바)은 울리지 않는다 (DESIGN.md M6.7)', () async {
     writeRuntime(server.port);
     final c = make()..start();
@@ -310,6 +378,71 @@ void main() {
     writeRuntime(server.port);
     await until(() => c.status == ConnectionStatus.open, what: 'reconnect to new port');
     expect(server.wsHeaders, isNotEmpty);
+  });
+
+  group('붙었다가 서버가 죽으면 다시 연결 몇 번 뒤 serverDown([다시 시도]). 스스로 띄우지 않는다', () {
+    BoardController makeWithEnsure(Future<bool> Function() ensure) => controller = BoardController(
+      loadRuntime: () => readRuntimeFile(rtFile),
+      backoff: (_) => const Duration(milliseconds: 20),
+      ensureServer: ensure,
+    );
+
+    test('연속 실패가 serverGoneAfter번이면 serverDown. ensureServer는 다시 부르지 않는다', () async {
+      writeRuntime(server.port);
+      var calls = 0;
+      final c = makeWithEnsure(() async {
+        calls++;
+        return true;
+      })..start();
+      await until(() => c.status == ConnectionStatus.open);
+
+      await server.stop();
+      rtFile.deleteSync(); // 서버가 죽었다: runtime.json도 없다.
+      await until(() => c.status == ConnectionStatus.serverDown, what: 'server gone');
+      expect(c.downReason, DownReason.noRuntime);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(c.status, ConnectionStatus.serverDown, reason: '뒤에서 다시 붙어 보는 동안에도 serverDown을 유지한다');
+      expect(calls, 1, reason: '사용자가 끈 서버를 스스로 되살리지 않는다');
+
+      // 사용자가 서버를 다시 켜면 그대로 붙는다.
+      server = FakeServer();
+      await server.start();
+      writeRuntime(server.port);
+      await until(() => c.status == ConnectionStatus.open, what: 'reconnect in background');
+      expect(calls, 1);
+    });
+
+    test('그 상태의 [다시 시도]는 ensureServer부터 다시 탄다', () async {
+      writeRuntime(server.port);
+      var calls = 0;
+      final c = makeWithEnsure(() async {
+        calls++;
+        if (calls > 1) {
+          server = FakeServer();
+          await server.start();
+          writeRuntime(server.port);
+        }
+        return true;
+      })..start();
+      await until(() => c.status == ConnectionStatus.open);
+      await server.stop();
+      rtFile.deleteSync();
+      await until(() => c.status == ConnectionStatus.serverDown, what: 'server gone');
+
+      c.retry();
+      await until(() => c.status == ConnectionStatus.open, what: 'retry');
+      expect(calls, 2);
+    });
+
+    test('토큰 거절(unauthorized)은 서버가 살아 있다는 뜻이라 다시 연결 중으로 둔다', () async {
+      writeRuntime(server.port);
+      final c = makeWithEnsure(() async => true)..start();
+      await until(() => c.status == ConnectionStatus.open);
+      writeRuntime(server.port, 'wrong-token-zzz');
+      await server.dropSockets();
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      expect(c.status, ConnectionStatus.reconnecting);
+    });
   });
 
   test('runtime.json이 없으면 서버 없음(noRuntime), 다시 시도하면 붙는다', () async {
