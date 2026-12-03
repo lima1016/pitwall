@@ -2,13 +2,14 @@
 //! 작업 위치를 정하고(필요하면 worktree 생성) PTY로 claude를 띄운 뒤 보드에 등록한다.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
 use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::git::{self, BranchError, GitError};
+use crate::names;
 use crate::paths;
 use crate::project::Project;
 use crate::pty::{self, Attachment, PtyError, PtyManager, SpawnSpec};
@@ -32,8 +33,12 @@ pub enum Location {
 pub struct LaunchRequest {
     pub project_id: String,
     pub location: Location,
+    /// 새 worktree 브랜치. 없거나 공백뿐이면 서버가 짓는다 (DESIGN.md 4.6).
     #[serde(default)]
     pub branch: Option<String>,
+    /// 새 worktree가 갈라질 기준. 없으면 [`git::default_base`].
+    #[serde(default)]
+    pub base: Option<String>,
     #[serde(default)]
     pub worktree: Option<PathBuf>,
     #[serde(default)]
@@ -46,6 +51,8 @@ pub enum LaunchError {
     ProjectNotFound,
     #[error(transparent)]
     Branch(#[from] BranchError),
+    #[error("invalid base: {0}")]
+    InvalidBase(String),
     #[error("worktree path is required")]
     MissingWorktree,
     #[error("not a worktree of this project: {0}")]
@@ -78,6 +85,8 @@ pub struct Launcher {
     program: String,
     /// 세션 hook 설정 파일 (DESIGN.md 4.5 "세션 hook"). 있으면 `claude --settings <이 파일>`로 띄운다.
     session_settings: Option<PathBuf>,
+    /// 새 worktree 이름 고르기와 `git worktree add`를 한 번에 하나씩 (DESIGN.md 4.6).
+    new_worktree: Mutex<()>,
 }
 
 impl Launcher {
@@ -91,6 +100,7 @@ impl Launcher {
             ptys: PtyManager::default(),
             program: program.into(),
             session_settings: None,
+            new_worktree: Mutex::new(()),
         }
     }
 
@@ -126,7 +136,12 @@ impl Launcher {
         if let Some(p) = prompt {
             check_prompt(&program, p)?;
         }
-        let (workspace, branch) = resolve_workspace(&project, req)?;
+        let (workspace, branch) = if req.location == Location::NewWorktree {
+            let _one = self.new_worktree.lock().unwrap_or_else(|e| e.into_inner());
+            resolve_workspace(&project, req)?
+        } else {
+            resolve_workspace(&project, req)?
+        };
         self.spawn_owned(
             program,
             workspace,
@@ -276,6 +291,14 @@ pub(crate) fn is_cmd_special(c: char) -> bool {
     )
 }
 
+/// 쓰이지 않는 서킷 이름 (DESIGN.md 4.6): 로컬 브랜치도, `<project>-<이름>` 폴더도 없는 것.
+fn auto_branch(project: &Path) -> String {
+    let seed = Uuid::new_v4().as_u128() as u64;
+    names::pick(seed, |name| {
+        git::branch_exists(project, name) || git::default_worktree_dir(project, name).exists()
+    })
+}
+
 /// 작업 위치와 브랜치를 정한다. 새 worktree면 여기서 만든다.
 fn resolve_workspace(
     project: &Project,
@@ -283,11 +306,21 @@ fn resolve_workspace(
 ) -> Result<(PathBuf, Option<String>), LaunchError> {
     match req.location {
         Location::NewWorktree => {
-            let branch = req.branch.as_deref().unwrap_or("");
-            git::validate_branch(&project.path, branch)?;
-            let dir = git::default_worktree_dir(&project.path, branch);
-            git::add_worktree(&project.path, &dir, branch)?;
-            Ok((paths::normalize(&dir), Some(branch.to_owned())))
+            let base = match req.base.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
+                Some(b) if git::validate_base(&project.path, b) => Some(b.to_owned()),
+                Some(b) => return Err(LaunchError::InvalidBase(b.to_owned())),
+                None => git::default_base(&project.path),
+            };
+            let branch = match req.branch.as_deref().filter(|b| !b.trim().is_empty()) {
+                Some(b) => {
+                    git::validate_branch(&project.path, b)?;
+                    b.to_owned()
+                }
+                None => auto_branch(&project.path),
+            };
+            let dir = git::default_worktree_dir(&project.path, &branch);
+            git::add_worktree_from(&project.path, &dir, &branch, base.as_deref())?;
+            Ok((paths::normalize(&dir), Some(branch)))
         }
         Location::ExistingWorktree => {
             let wanted = req.worktree.as_ref().ok_or(LaunchError::MissingWorktree)?;
@@ -345,6 +378,7 @@ mod tests {
             project_id: f.project.id.clone(),
             location,
             branch: None,
+            base: None,
             worktree: None,
             prompt: None,
         }
@@ -394,16 +428,11 @@ mod tests {
     #[test]
     fn invalid_branch_creates_nothing() {
         let f = fixture(shell());
-        for (branch, want) in [
-            (None, BranchError::Empty),
-            (Some("has space"), BranchError::Whitespace),
-        ] {
-            let mut r = req(&f, Location::NewWorktree);
-            r.branch = branch.map(Into::into);
-            match f.launcher.launch(&r) {
-                Err(LaunchError::Branch(e)) => assert_eq!(e, want),
-                other => panic!("{other:?}"),
-            }
+        let mut r = req(&f, Location::NewWorktree);
+        r.branch = Some("has space".into());
+        match f.launcher.launch(&r) {
+            Err(LaunchError::Branch(e)) => assert_eq!(e, BranchError::Whitespace),
+            other => panic!("{other:?}"),
         }
         let mut r = req(&f, Location::NewWorktree);
         r.branch = Some("a..b".into());
@@ -412,6 +441,90 @@ mod tests {
             Err(LaunchError::Branch(BranchError::Invalid(_)))
         ));
         assert!(f.launcher.board().sessions(None).is_empty());
+    }
+
+    fn git_out(dir: &Path, args: &[&str]) -> String {
+        let out = crate::process::command("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
+    #[test]
+    fn empty_branch_gets_an_unused_circuit_name() {
+        let f = fixture(shell());
+        // 목록 이름 하나만 남기고 모두 쓰인 것으로 만든다: 반은 브랜치, 반은 폴더.
+        let free = names::CIRCUITS[7];
+        for (i, n) in names::CIRCUITS.iter().enumerate() {
+            if *n == free {
+                continue;
+            }
+            if i % 2 == 0 {
+                git_out(&f.repo, &["branch", n]);
+            } else {
+                std::fs::create_dir(git::default_worktree_dir(&f.repo, n)).unwrap();
+            }
+        }
+        // 남은 이름이 먼저, 그다음은 다 쓰였으니 숫자가 붙는다(어느 이름인지는 무작위).
+        for (blank, check) in [
+            (
+                None,
+                Box::new(move |b: &str| b == free) as Box<dyn Fn(&str) -> bool>,
+            ),
+            (Some("   "), Box::new(|b: &str| b.ends_with("-2"))),
+        ] {
+            let mut r = req(&f, Location::NewWorktree);
+            r.branch = blank.map(Into::into);
+            let s = f.launcher.launch(&r).unwrap();
+            let got = s.branch.clone().unwrap();
+            assert!(check(&got), "{got}");
+            let wt = git::default_worktree_dir(&f.repo, &got);
+            assert_eq!(paths::compare_key(&s.workspace), paths::compare_key(&wt));
+            f.launcher.stop(&s.id).unwrap();
+        }
+    }
+
+    #[test]
+    fn new_worktree_branches_off_the_default_base_or_the_given_one() {
+        let f = fixture(shell());
+        git_out(&f.repo, &["branch", "-M", "main"]);
+        let main = git_out(&f.repo, &["rev-parse", "HEAD"]);
+        // 메인 폴더는 다른 브랜치에 커밋이 하나 더 있다.
+        git_out(&f.repo, &["switch", "-q", "-c", "other"]);
+        git_out(&f.repo, &["commit", "-q", "--allow-empty", "-m", "other"]);
+        let other = git_out(&f.repo, &["rev-parse", "HEAD"]);
+
+        let mut r = req(&f, Location::NewWorktree);
+        r.branch = Some("from-default".into());
+        let s = f.launcher.launch(&r).unwrap();
+        assert_eq!(git_out(&s.workspace, &["rev-parse", "HEAD"]), main);
+        f.launcher.stop(&s.id).unwrap();
+
+        r.branch = Some("from-other".into());
+        r.base = Some("other".into());
+        let s = f.launcher.launch(&r).unwrap();
+        assert_eq!(git_out(&s.workspace, &["rev-parse", "HEAD"]), other);
+        f.launcher.stop(&s.id).unwrap();
+
+        for bad in ["nope", "-x"] {
+            r.branch = Some("bad-base".into());
+            r.base = Some(bad.into());
+            assert!(
+                matches!(f.launcher.launch(&r), Err(LaunchError::InvalidBase(_))),
+                "{bad}"
+            );
+        }
+        assert!(!f.root.join("app-bad-base").exists());
     }
 
     #[test]

@@ -1164,6 +1164,7 @@ mod tests {
                 project_id,
                 location: pitwall_core::launch::Location::MainFolder,
                 branch: None,
+                base: None,
                 worktree: None,
                 prompt: None,
             })
@@ -1239,6 +1240,7 @@ mod tests {
                 project_id,
                 location: pitwall_core::launch::Location::MainFolder,
                 branch: None,
+                base: None,
                 worktree: None,
                 prompt: None,
             })

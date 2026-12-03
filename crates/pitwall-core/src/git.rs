@@ -82,6 +82,8 @@ pub struct Commit {
 pub struct GitSummary {
     /// 현재 브랜치. detached HEAD면 없음.
     pub branch: Option<String>,
+    /// 새 worktree 기본 기준 ([`default_base`]). 없으면 메인 폴더 HEAD.
+    pub default_base: Option<String>,
     pub worktrees: Vec<Worktree>,
     /// `git status --porcelain` 줄 수 (추적 안 된 파일 포함).
     pub changed_files: usize,
@@ -133,6 +135,7 @@ pub fn summary(repo: &Path) -> Result<GitSummary, GitError> {
         .filter(|s| !s.is_empty());
     Ok(GitSummary {
         branch,
+        default_base: default_base(repo),
         worktrees,
         changed_files: status.lines().filter(|l| !l.trim().is_empty()).count(),
         recent_commits,
@@ -259,24 +262,76 @@ pub fn default_worktree_dir(project: &Path, branch: &str) -> PathBuf {
     }
 }
 
-/// `git -C <project> worktree add -b <branch> <dir>`. `dir`이 이미 있으면 git을 부르지 않고 오류.
-/// 브랜치 이름은 먼저 `validate_branch`로 검사해야 한다.
+/// `git -C <project> worktree add -b <branch> <dir>` (메인 폴더 HEAD에서 갈라진다).
 pub fn add_worktree(project: &Path, dir: &Path, branch: &str) -> Result<(), GitError> {
+    add_worktree_from(project, dir, branch, None)
+}
+
+/// `git -C <project> worktree add -b <branch> -- <dir> [<base>]`. `dir`이 이미 있으면 git을 부르지 않고 오류.
+/// 브랜치 이름은 먼저 `validate_branch`로, 기준은 `validate_base`로 검사해야 한다.
+pub fn add_worktree_from(
+    project: &Path,
+    dir: &Path,
+    branch: &str,
+    base: Option<&str>,
+) -> Result<(), GitError> {
     if dir.exists() {
         return Err(GitError(format!("'{}' already exists", dir.display())));
     }
-    git_checked(
-        project,
-        &[
-            "worktree".as_ref(),
-            "add".as_ref(),
-            "-b".as_ref(),
-            branch.as_ref(),
-            "--".as_ref(),
-            dir.as_os_str(),
-        ],
-    )
-    .map(|_| ())
+    let mut args: Vec<&std::ffi::OsStr> = vec![
+        "worktree".as_ref(),
+        "add".as_ref(),
+        "-b".as_ref(),
+        branch.as_ref(),
+        "--".as_ref(),
+        dir.as_os_str(),
+    ];
+    if let Some(b) = base {
+        args.push(b.as_ref());
+    }
+    git_checked(project, &args).map(|_| ())
+}
+
+/// 로컬 브랜치 `refs/heads/<name>`이 있는지.
+pub fn branch_exists(repo: &Path, name: &str) -> bool {
+    let full = format!("refs/heads/{name}");
+    git_readonly(repo, &["show-ref", "--verify", "--quiet", &full]).is_ok()
+}
+
+/// 새 worktree 기본 기준 (DESIGN.md 4.6, Orca와 같은 순서): `origin/HEAD`가 가리키는 브랜치 →
+/// `origin/main` → `origin/master` → `main` → `master`. 모두 없으면 None(메인 폴더 HEAD).
+pub fn default_base(repo: &Path) -> Option<String> {
+    let head = git_readonly(repo, &["symbolic-ref", "-q", "refs/remotes/origin/HEAD"]).ok();
+    if let Some(rest) = head
+        .as_deref()
+        .and_then(|o| o.trim().strip_prefix("refs/remotes/"))
+        && !rest.is_empty()
+        && ref_exists(repo, &format!("refs/remotes/{rest}"))
+    {
+        return Some(rest.to_owned());
+    }
+    [
+        ("refs/remotes/origin/main", "origin/main"),
+        ("refs/remotes/origin/master", "origin/master"),
+        ("refs/heads/main", "main"),
+        ("refs/heads/master", "master"),
+    ]
+    .into_iter()
+    .find(|(full, _)| ref_exists(repo, full))
+    .map(|(_, short)| short.to_owned())
+}
+
+fn ref_exists(repo: &Path, full: &str) -> bool {
+    git_readonly(repo, &["show-ref", "--verify", "--quiet", full]).is_ok()
+}
+
+/// 기준 검사: `-`로 시작하지 않고 커밋으로 풀려야 한다 (DESIGN.md 4.6).
+pub fn validate_base(repo: &Path, base: &str) -> bool {
+    if base.is_empty() || base.starts_with('-') || base.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let spec = format!("{base}^{{commit}}");
+    git_readonly(repo, &["rev-parse", "--verify", "--quiet", &spec]).is_ok()
 }
 
 /// 현재 브랜치 이름. detached HEAD나 git 저장소가 아니면 None.
@@ -547,6 +602,83 @@ pub(crate) mod tests {
             .map(|p| crate::paths::compare_key(p))
             .collect();
         assert!(keys.contains(&crate::paths::compare_key(&wt)), "{keys:?}");
+    }
+
+    /// 테스트 저장소에서 git을 실행하고 출력을 돌려준다(커밋 작성자 고정).
+    fn out(repo: &Path, args: &[&str]) -> String {
+        let out = command("git")
+            .arg("-C")
+            .arg(repo)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
+    #[test]
+    fn default_base_follows_orca_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = init_repo(dir.path());
+        out(&repo, &["branch", "-M", "work"]);
+        // main/master/원격 없음 → 메인 폴더 HEAD.
+        assert_eq!(default_base(&repo), None);
+        out(&repo, &["branch", "master"]);
+        assert_eq!(default_base(&repo).as_deref(), Some("master"));
+        out(&repo, &["branch", "main"]);
+        assert_eq!(default_base(&repo).as_deref(), Some("main"));
+        out(&repo, &["update-ref", "refs/remotes/origin/master", "HEAD"]);
+        assert_eq!(default_base(&repo).as_deref(), Some("origin/master"));
+        out(&repo, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        assert_eq!(default_base(&repo).as_deref(), Some("origin/main"));
+        out(
+            &repo,
+            &["update-ref", "refs/remotes/origin/develop", "HEAD"],
+        );
+        out(
+            &repo,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/develop",
+            ],
+        );
+        assert_eq!(default_base(&repo).as_deref(), Some("origin/develop"));
+    }
+
+    #[test]
+    fn validate_base_needs_a_commit() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = init_repo(dir.path());
+        out(&repo, &["branch", "-M", "main"]);
+        assert!(validate_base(&repo, "main"));
+        assert!(validate_base(&repo, "HEAD"));
+        for bad in ["", "nope", "-x", "--help", "a b"] {
+            assert!(!validate_base(&repo, bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn add_worktree_from_branches_off_the_base() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = init_repo(dir.path());
+        out(&repo, &["branch", "-M", "main"]);
+        let base = out(&repo, &["rev-parse", "HEAD"]);
+        // 메인 폴더는 다른 브랜치에서 커밋을 하나 더 했다.
+        out(&repo, &["switch", "-q", "-c", "other"]);
+        out(&repo, &["commit", "-q", "--allow-empty", "-m", "other"]);
+
+        assert!(!branch_exists(&repo, "monza"));
+        let wt = dir.path().join("app-monza");
+        add_worktree_from(&repo, &wt, "monza", Some("main")).unwrap();
+        assert!(branch_exists(&repo, "monza"));
+        assert_eq!(out(&wt, &["rev-parse", "HEAD"]), base);
     }
 
     #[test]
