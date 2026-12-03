@@ -142,6 +142,21 @@ void main() {
     });
   });
 
+  // 서버 `DELETE /api/sessions/:id` 규칙과 같다: 끝난 세션, 또는 stale observed 세션 (DESIGN.md 2.1, 8.1).
+  test('canDismiss: 끝났거나 stale observed', () {
+    Session s(Status status, {bool stale = false, bool owned = false}) => Session.fromJson(sessionJson({
+      'status': status.wire,
+      'stale': stale,
+      if (owned) 'origin': {'kind': 'owned', 'tag': 'tag-1'},
+    }))!;
+    expect(s(Status.ended).canDismiss, isTrue);
+    expect(s(Status.stopped, owned: true).canDismiss, isTrue);
+    expect(s(Status.working).canDismiss, isFalse);
+    expect(s(Status.working, stale: true).canDismiss, isTrue);
+    expect(s(Status.needsPermission, stale: true).canDismiss, isTrue);
+    expect(s(Status.working, stale: true, owned: true).canDismiss, isFalse);
+  });
+
   group('ProjectSummary.fromJson', () {
     test('정상과 누락', () {
       final p = ProjectSummary.fromJson({

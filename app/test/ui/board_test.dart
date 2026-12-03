@@ -207,6 +207,24 @@ void main() {
     expect(c.focused?.id, 'idle1111');
   });
 
+  testWidgets('끝나지 않은 stale observed 카드에도 [×] → 지우기 1건. stale owned 카드에는 없다', (tester) async {
+    final c = await pumpApp(
+      tester,
+      sessions: [
+        s('gone1111', stale: true),
+        s('ownd1111', tag: 'ownd1111', stale: true),
+        s('work1111'),
+      ],
+    );
+    Finder x(String id) => find.descendant(of: find.byKey(ValueKey('card-$id')), matching: find.byTooltip(ko.sessionDismiss));
+    expect(x('ownd1111'), findsNothing);
+    expect(x('work1111'), findsNothing);
+    await tester.tap(x('gone1111'));
+    await tester.pump();
+    expect(c.dismissals, ['gone1111']);
+    expect(c.focused, isNull);
+  });
+
   testWidgets('필터: [작업 중]을 고르면 그 묶음만. 크게 보기를 다녀와도 남는다', (tester) async {
     final c = await pumpApp(tester, sessions: mixed);
     await tester.tap(find.byKey(const ValueKey('board-filter-working')));

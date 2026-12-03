@@ -548,6 +548,22 @@ void main() {
         expect(c.stops, isEmpty);
         expect(c.dismissals, isEmpty);
       });
+
+      testWidgets('[세션 삭제] 30분 넘게 소식 없는(stale) observed 세션: 바로 보드에서 지운다', (tester) async {
+        final c = await pumpWithGit(tester, sessions: [
+          session('obsa1111'),
+          session('obsb2222', workspace: 'C:/git/app-api', stale: true),
+        ]);
+        connectFakeSocket(c);
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await rightClick(tester, 'obsb2222');
+        expect(find.text(ko.rpSessionDeleteObserved), findsNothing);
+        await tester.tap(item(ko.rpSessionDelete));
+        await tester.pumpAndSettle();
+        expect(c.dismissals, ['obsb2222']);
+        expect(c.stops, isEmpty);
+      });
     });
 
     group('정리 (M6.1, 합치기는 2026-12-02에 없앰)', () {
