@@ -1372,6 +1372,62 @@ mod tests {
         }
     }
 
+    /// 큰 붙여넣기(한도 안)는 받고, 한도를 넘는 메시지는 그 연결을 닫는다.
+    #[tokio::test]
+    async fn websocket_limits_client_message_size() {
+        use futures_util::StreamExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (st, port) = serve_on_random_port(dir.path()).await;
+        let mut ws = connect_ws(port).await;
+        read_snapshot(&mut ws).await;
+
+        let paste = "x".repeat(2 * 1024 * 1024);
+        ws_send(
+            &mut ws,
+            json!({"type": "pty.input", "session_id": "nope", "data": paste}),
+        )
+        .await;
+        st.board.handle_hook(
+            pitwall_core::hooks::HookKind::Stop,
+            &pitwall_core::hooks::HookPayload {
+                session_id: "s1".into(),
+                cwd: Some(dir.path().to_owned()),
+                ..Default::default()
+            },
+            chrono::Utc::now(),
+        );
+        st.board.flush();
+        let msg = tokio::time::timeout(Duration::from_secs(5), ws.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_str(msg.to_text().unwrap()).unwrap();
+        assert_eq!(
+            v["type"], "session.upserted",
+            "2 MiB 붙여넣기 뒤에도 연결은 살아 있다"
+        );
+
+        let too_big = "x".repeat(ws::MAX_CLIENT_MESSAGE + 1);
+        let _ = futures_util::SinkExt::send(
+            &mut ws,
+            tokio_tungstenite::tungstenite::Message::text(too_big),
+        )
+        .await;
+        let closed = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                match ws.next().await {
+                    None | Some(Err(_)) => return true,
+                    Some(Ok(m)) if m.is_close() => return true,
+                    Some(Ok(_)) => {}
+                }
+            }
+        })
+        .await
+        .expect("한도를 넘으면 연결이 닫혀야 한다");
+        assert!(closed);
+    }
+
     /// 연결하면 지금 세션을 틀에 감싼 스냅샷으로 받는다 (DESIGN.md 6.2).
     #[tokio::test]
     async fn websocket_sends_framed_snapshot_on_connect() {

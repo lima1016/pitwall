@@ -27,6 +27,11 @@ const OUTPUT_QUEUE: usize = 256;
 /// 직렬화한 보드 이벤트를 연결들에 나눠 주는 채널 크기. 밀린 연결은 전체 상태를 다시 받는다.
 const FEED_CAPACITY: usize = 256;
 
+/// 클라이언트 → 서버 메시지 하나의 최대 크기. 가장 큰 정상 메시지는 터미널 붙여넣기(`pty.input`)인데
+/// 앱은 나눠 보내지 않으므로 큰 로그를 붙여넣어도 들어가게 넉넉히 둔다. tungstenite 기본값(64 MiB)보다
+/// 작게 잡아 메모리를 지킨다. 넘으면 그 연결을 닫는다 (DESIGN.md 6.2).
+pub(crate) const MAX_CLIENT_MESSAGE: usize = 8 * 1024 * 1024;
+
 /// 클라이언트 → 서버. 입력 내용은 로그에 남기지 않는다.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type")]
@@ -125,6 +130,8 @@ async fn relay(mut rx: broadcast::Receiver<BoardEvent>, tx: broadcast::Sender<Fe
 
 pub async fn handler(State(st): State<AppState>, ws: WebSocketUpgrade) -> Response {
     ws.protocols([WS_PROTOCOL])
+        .max_message_size(MAX_CLIENT_MESSAGE)
+        .max_frame_size(MAX_CLIENT_MESSAGE)
         .on_upgrade(move |socket| run(socket, st))
 }
 
