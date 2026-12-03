@@ -123,6 +123,10 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   /// owned 세션 중지. observed는 400.
   Future<void> stopSession(String id) => _write('POST', '/api/sessions/${_seg(id)}/stop');
 
+  /// 세션 이름(탭 이름 바꾸기). null이나 빈 문자열이면 자동 이름으로. 바뀐 세션은 `session.updated`로도 온다.
+  Future<void> renameSession(String id, String? name) =>
+      _write('PATCH', '/api/sessions/${_seg(id)}', {'name': name});
+
   /// 끝난 세션을 보드에서 지운다. 204 뒤 서버가 `session.removed`를 보낸다. 살아 있으면 400.
   Future<void> dismissSession(String id) => _write('DELETE', '/api/sessions/${_seg(id)}');
 

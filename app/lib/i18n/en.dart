@@ -153,6 +153,14 @@ class EnStrings extends Strings {
   @override
   final tabCopyPath = 'Copy working folder path';
   @override
+  final tabRename = 'Rename';
+  @override
+  final tabRenameSave = 'Save';
+  @override
+  final tabRenameTooLong = 'Up to 40 characters';
+  @override
+  String renameFailed(String m) => 'Could not rename the session: $m';
+  @override
   final rpNewWorktree = 'New session';
   @override
   final rpStartHere = 'Start here';
