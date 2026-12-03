@@ -28,7 +28,6 @@ import 'jira_notices.dart';
 import 'jira_workspace.dart' show JiraViewsStore;
 import 'file_tree.dart' show mentionText;
 import 'focus_nav.dart';
-import 'launch_form.dart' show defaultBranch;
 import 'maintenance_loader.dart';
 import 'memory_revisions.dart';
 import 'project_nav.dart';
@@ -1287,35 +1286,17 @@ class BoardController extends ChangeNotifier {
     return s;
   }
 
-  /// 자동 브랜치 이름의 시각. 테스트에서 바꿔 끼운다.
-  DateTime Function() clock = DateTime.now;
+  /// 한 번 누르기 시작(사이드바 [▶], 탭 [+], 프로젝트 빈 화면·분할 칸 [바로 시작])의 요청 (DESIGN.md 8.1, 2026-12-04):
+  /// 메인 폴더, 첫 지시 없음. 새 worktree는 새 세션 창에서 고른다.
+  CreateSessionRequest quickRequest(String projectId) =>
+      CreateSessionRequest(projectId: projectId, location: LaunchLocation.mainFolder);
 
-  /// 이 앱이 한 번 누르기 시작으로 만든 브랜치(`프로젝트 id` + 이름). 같은 초에 또 눌러도 겹치지 않게 한다.
-  final _autoBranches = <String>{};
-
-  /// 한 번 누르기 시작(사이드바 [▶], 탭 [+], 프로젝트 빈 화면·분할 칸 [바로 시작])의 요청 (DESIGN.md 8.1, 2026-12-01):
-  /// 새 worktree + 새 세션 창과 같은 자동 브랜치 이름(`session-YYYYMMDD-HHMMSS`, 현지 시각), 첫 지시 없음.
-  /// 같은 프로젝트에서 같은 이름을 이미 만들었으면 `-2`, `-3`…을 붙인다.
-  CreateSessionRequest quickRequest(String projectId) {
-    final base = defaultBranch(clock());
-    var name = base;
-    for (var n = 2; !_autoBranches.add('$projectId\n$name'); n++) {
-      name = '$base-$n';
-    }
-    return CreateSessionRequest(projectId: projectId, location: LaunchLocation.newWorktree, branch: name);
-  }
-
-  /// [▶] 바로 시작: 새 worktree(자동 브랜치), 첫 지시 없음. 프로젝트마다 보내는 중에는 다시 보내지 않는다.
-  /// 실패는 [sidebarError].
+  /// [▶] 바로 시작. 프로젝트마다 보내는 중에는 다시 보내지 않는다. 실패는 [sidebarError].
   Future<void> quickStart(ProjectSummary p) => _quickStart(p, () => quickRequest(p.id));
 
   /// 분할 칸 [+]: [quickStart]와 같고, 만든 세션은 그 칸에 들어간다.
   Future<void> quickStartInPane(ProjectSummary p, int paneId) =>
       _quickStart(p, () => quickRequest(p.id), intoPane: paneId);
-
-  /// [⋯] "메인 폴더에서 시작": 메인 폴더, 첫 지시 없음 (예전 [▶]).
-  Future<void> quickStartMain(ProjectSummary p) =>
-      _quickStart(p, () => CreateSessionRequest(projectId: p.id, location: LaunchLocation.mainFolder));
 
   /// [⋯] "이전 대화 열기": 메인 폴더에서 `claude --resume`(대화 고르기). orca·herdr 등에서 쓰던 대화를 연다
   /// (DESIGN.md M6.3 "이전 대화 열기").

@@ -23,13 +23,6 @@ class LaunchForm {
   final String prompt;
 }
 
-String _pad(int n) => n.toString().padLeft(2, '0');
-
-/// 새 worktree 브랜치 기본값 `session-YYYYMMDD-HHMMSS` (현지 시각). 숫자와 `-`뿐이라
-/// `git check-ref-format --branch`를 통과한다.
-String defaultBranch(DateTime now) =>
-    'session-${now.year}${_pad(now.month)}${_pad(now.day)}-${_pad(now.hour)}${_pad(now.minute)}${_pad(now.second)}';
-
 /// 서버 `git::default_worktree_dir`와 같은 규칙: 프로젝트 옆 `<프로젝트>-<브랜치 마지막 조각>`.
 String worktreeDir(String projectPath, String branch) {
   final sep = projectPath.contains(r'\') && !projectPath.contains('/') ? r'\' : '/';

@@ -14,17 +14,6 @@ LaunchForm form({
 }) => LaunchForm(projectId: 'p1', location: location, branch: branch, base: base, worktree: worktree, prompt: prompt);
 
 void main() {
-  group('defaultBranch', () {
-    test('현지 시각으로 session-YYYYMMDD-HHMMSS, 0을 채운다', () {
-      expect(defaultBranch(DateTime(2026, 1, 5, 7, 8, 9)), 'session-20260105-070809');
-      expect(defaultBranch(DateTime(2026, 11, 14, 23, 59, 30)), 'session-20261114-235930');
-    });
-
-    test('클라이언트 검사를 통과한다', () {
-      expect(validateLaunch(form(branch: defaultBranch(DateTime.now()))), isNull);
-    });
-  });
-
   test('worktreeDir: 서버처럼 프로젝트 옆 <프로젝트>-<브랜치 마지막 조각>', () {
     expect(worktreeDir('C:/work/app', 'feat/login'), 'C:/work/app-login');
     expect(worktreeDir('/home/me/app/', 'fix'), '/home/me/app-fix');

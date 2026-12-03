@@ -73,7 +73,7 @@ class EnStrings extends Strings {
   final originObserved = 'Started outside pitwall';
 
   @override
-  final focusNewTab = 'New session (start now in a new worktree)';
+  final focusNewTab = 'New session (start now in the main folder)';
   @override
   final detailWorkspace = 'Workspace';
   @override
@@ -379,7 +379,7 @@ class EnStrings extends Strings {
   @override
   String projectsRemoveFailed(String m) => 'Could not remove the project: $m';
   @override
-  String projectsQuickStart(String name) => '$name: start Claude now in a new worktree';
+  String projectsQuickStart(String name) => '$name: start Claude now in the main folder';
   @override
   String projectsMore(String name) => 'More actions for $name';
   @override
@@ -698,7 +698,7 @@ class EnStrings extends Strings {
   @override
   final projectHomeQuickStart = 'Start now';
   @override
-  final projectHomeQuickStartTip = 'Start Claude in a new worktree (auto branch name) with no prompt';
+  final projectHomeQuickStartTip = 'Start Claude in the main folder with no prompt';
   @override
   final projectHomeNewWorktreeTip = 'Open the new session dialog to choose the branch, location and first prompt';
 
@@ -1523,7 +1523,6 @@ class EnStrings extends Strings {
   @override
   final hooksSidebarOutdated = 'Hook path outdated';
   @override
-  final projectsMainFolderMenu = 'Start in the main folder';
   @override
   final projectsPastConversationMenu = 'Open past conversation';
   @override
