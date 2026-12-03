@@ -3,6 +3,7 @@
 //! 클라이언트 → 서버: `pty.attach`, `pty.detach`, `pty.input`, `pty.resize`.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use axum::extract::State;
@@ -209,24 +210,33 @@ fn set_id(tx: &watch::Sender<String>, id: &str) {
     });
 }
 
-/// `/ws` 연결 수를 센다(Jira 알림 폴러가 본다). 연결이 끝나면 줄인다.
-struct ClientCount(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+/// `/ws` 연결 수를 센다(Jira 알림 폴러, 권한 대기가 본다). 연결이 끝나면 줄인다.
+/// 마지막 연결이 끝나면 보드에서 답을 기다리던 권한 요청을 결정 없이 만료시킨다 (DESIGN.md 4.4).
+struct ClientCount {
+    count: Arc<AtomicUsize>,
+    board: Arc<Board>,
+}
 
 impl ClientCount {
-    fn new(c: &std::sync::Arc<std::sync::atomic::AtomicUsize>) -> Self {
-        c.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        ClientCount(c.clone())
+    fn new(st: &AppState) -> Self {
+        st.ws_clients.fetch_add(1, Ordering::SeqCst);
+        ClientCount {
+            count: st.ws_clients.clone(),
+            board: st.board.clone(),
+        }
     }
 }
 
 impl Drop for ClientCount {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        if self.count.fetch_sub(1, Ordering::SeqCst) == 1 {
+            self.board.expire_waiting_permissions(chrono::Utc::now());
+        }
     }
 }
 
 async fn run(mut socket: WebSocket, st: AppState) {
-    let _count = ClientCount::new(&st.ws_clients);
+    let _count = ClientCount::new(&st);
     // 구독을 먼저 해야 스냅샷과 그 사이의 변경을 놓치지 않는다.
     let mut rx = st.ws_feed.subscribe(&st.board);
     if !send_snapshot(&mut socket, &st).await {

@@ -668,20 +668,49 @@ pub async fn receive_statusline(
 /// - 결정이 오면 200 + hook 출력 JSON. `pitwall hook`이 그대로 stdout에 쓴다.
 /// - 타임아웃, 정리됨, 끝난 세션이면 204 빈 본문 → Claude Code가 터미널에서 묻는다.
 ///
+/// - `/ws` 클라이언트(앱)가 하나도 없으면 기다리지 않고 바로 204. 보드에서 답할 사람이 없다.
+///   세션 상태(`needs_permission`, 보드에서 답할 수 없는 요청)는 그대로 반영한다.
+///
 /// 결정은 `answer_permission`(사용자 응답)에서만 온다. 여기서 결정을 만들지 않는다.
 async fn wait_for_permission(st: AppState, payload: HookPayload, tag: Option<Uuid>) -> Response {
     let board = st.board.clone();
+    if !has_ui(&st) {
+        return match blocking(move || {
+            board.handle_hook_tagged(
+                HookKind::PermissionRequest,
+                &payload,
+                tag,
+                chrono::Utc::now(),
+            )
+        })
+        .await
+        {
+            Some(_) => StatusCode::NO_CONTENT.into_response(),
+            None => internal(),
+        };
+    }
     let wait =
         match blocking(move || board.request_permission(&payload, tag, chrono::Utc::now())).await {
             Some(Some(wait)) => wait,
             Some(None) => return StatusCode::NO_CONTENT.into_response(),
             None => return internal(),
         };
+    // 확인과 등록 사이에 마지막 클라이언트가 떠났으면 그쪽 만료를 놓쳤을 수 있다. 다시 본다.
+    // wait가 버려지면 요청은 만료된다(결정 없음).
+    if !has_ui(&st) {
+        drop(wait);
+        return StatusCode::NO_CONTENT.into_response();
+    }
     // hook 연결이 끊기면 이 future가 버려지고, wait의 Drop이 요청을 만료시킨다.
     match wait.wait(st.permission_timeout).await {
         Some(decision) => (StatusCode::OK, Json(decision.hook_output())).into_response(),
         None => StatusCode::NO_CONTENT.into_response(),
     }
+}
+
+/// 보드에서 답할 수 있는 UI(`/ws` 연결)가 하나라도 있는지.
+fn has_ui(st: &AppState) -> bool {
+    st.ws_clients.load(Ordering::SeqCst) > 0
 }
 
 #[derive(Deserialize)]

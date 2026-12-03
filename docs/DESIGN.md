@@ -259,6 +259,7 @@ Claude Code ─▶ pitwall hook PermissionRequest ─▶ POST /hooks/PermissionR
   - 서버 대기 시간은 `pitwall_core::permission::WAIT_TIMEOUT`(50초). 결정이 오면 `POST /hooks/PermissionRequest`가 200 + 위 출력 JSON을, 결정이 없으면(타임아웃, 정리됨) 204 빈 본문을 돌려준다. `pitwall hook`은 200이고 본문이 올바른 결정 JSON일 때만 stdout에 쓴다. 본문을 그대로 넘기지 않고 서버가 만드는 필드(`hookEventName`, `decision.behavior`, 거부의 `decision.message`)만으로 다시 만든다(2026-12-04). 서버를 흉내 낸 응답이 `updatedPermissions`·`updatedInput` 같은 필드를 더해도 Claude Code에 닿지 않는다.
   - `pitwall hook PermissionRequest`의 HTTP 타임아웃은 서버 대기 시간 + 5초(55초). 서버의 204나 마지막 순간의 결정이 도착할 여유를 둔다. 어느 쪽이 먼저 끝나도 결과는 "출력 없음"이다. Claude Code command hook 기본 타임아웃(600초, 2026-11-14 공식 문서 확인)보다 짧다.
   - 타임아웃이나 hook 연결 끊김: 세션은 `needs_permission` 그대로 두고(실제로 터미널에서 묻고 있다) `request_id`만 비운다. UI는 "터미널에서 답하세요"로 보여 준다.
+  - 보드가 없을 때 (2026-12-04, 13장): `/ws` 클라이언트가 하나도 없으면(앱을 닫고 서버만 둠, `pitwall serve`만 실행) 답할 사람이 없으므로 기다리지 않고 바로 204를 준다. 세션은 위 타임아웃과 같은 모양(`needs_permission`, `request_id` 없음)으로 반영한다. 기다리는 중에 마지막 `/ws` 연결이 끊기면 대기 중인 요청을 모두 만료시킨다(`request.resolved` `timed_out`, hook은 204). 어느 쪽도 결정을 만들지 않는다. 앱이 다시 붙은 뒤에 오는 요청부터 다시 보드에서 답할 수 있다.
   - 거부할 때 `message`가 없으면 기본 사유("Denied by the user in pitwall.")를 넣는다. 공식 문서가 `message`의 필수 여부를 밝히지 않아 항상 보낸다.
   - 이미 정리됐거나 없는 요청에 대한 응답은 404. 결정은 한 번만 전달된다.
 - "항상 허용" 같은 규칙 저장 기능은 MVP에서 하지 않는다. 그건 Claude Code의 permissions 설정이 할 일이다.
@@ -1508,6 +1509,7 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-12-04 | 루프백 HTTP 클라이언트(hook·statusline·CLI·health 확인)는 프록시 환경 변수를 따르지 않는다(`proxy(None)`). 연결된 계정의 외부 접속은 그대로 따른다 (4.2) | 점검 지적: ureq 3 기본 설정이 `HTTP(S)_PROXY`/`ALL_PROXY`를 읽고 `127.0.0.1`도 예외로 두지 않아, 회사 프록시 환경에서 hook 본문·Bearer 토큰·권한 결정이 프록시(CONNECT 터널 안은 평문)로 나갔다 |
 | 2026-12-04 | `pitwall hook PermissionRequest`는 서버 본문을 그대로 쓰지 않고 `hookEventName`·`decision.behavior`·거부 `message`만으로 다시 만든다 (4.4) | 점검 지적(보안 강화): allow/deny만 확인하고 본문을 그대로 넘겨, 포트를 가로챈 응답이 `updatedPermissions`(영구 허용 규칙) 같은 필드를 덧붙일 수 있었다. 서버(`Decision::hook_output`)가 만드는 출력은 그대로 통과한다 |
 | 2026-12-04 | `pitwall hook`·`statusline`은 인자 읽기에 실패해도 exit 0으로 조용히 끝난다 (4.2) | 점검 지적: `Cli::parse()`는 인자 오류에 exit 2를 내는데, Claude Code는 hook의 exit 2를 막기로 읽는다. 예전 hook 명령이 새 exe와 인자가 어긋나면 모든 도구 호출과 지시가 막힐 수 있었다 |
+| 2026-12-04 | `/ws` 클라이언트가 없으면 권한 요청을 기다리지 않고 바로 204, 마지막 클라이언트가 끊기면 대기 요청을 만료 | 앱을 닫고 서버만 두면 아무도 답할 수 없는데 Claude Code가 매 요청 50초씩 멈췄다. 결정 없음(204)이라 터미널이 바로 묻고, pitwall이 대신 허용하는 경로는 여전히 없다 |
 | 2026-11-14 | 거부 결정에는 항상 `message`를 넣는다 | 공식 문서가 `message`의 필수 여부를 밝히지 않는다. 사유가 없으면 기본 문구를 쓴다 |
 | 2026-11-14 | 브라우저 알림은 대기 상태로 바뀔 때 한 번, 보드 창에 포커스가 없을 때만 | 재연결 스냅샷이나 새로고침마다 같은 알림이 반복되지 않게 한다. 보고 있는 화면에서 알림은 소음이고, 처음 열 때 이미 대기 중인 세션은 화면에 보인다 |
 | 2026-11-14 | 키보드 단축키 `j`/`k` 이동, `a` 허용, `d` 거부. Enter는 쓰지 않음 | 텍스트 입력과 겹치지 않는 한 글자 키. Enter는 포커스된 버튼의 기본 동작과 겹쳐 의도치 않은 허용 위험이 있다. 키보드 거부는 사유 없이(기본 사유) 보낸다 |

@@ -360,6 +360,17 @@ impl Board {
         }
     }
 
+    /// 보드에서 답을 기다리는 권한 요청을 모두 만료시킨다 (DESIGN.md 4.4 "보드가 없을 때").
+    /// 마지막 UI 클라이언트가 떠나면 부른다: 답할 사람이 없으니 기다리던 hook은 결정 없이 끝나고
+    /// Claude Code가 터미널에서 묻는다. 결정을 만들지 않는다. 만료시킨 개수를 돌려준다.
+    pub fn expire_waiting_permissions(&self, now: DateTime<Utc>) -> usize {
+        let ids: Vec<Uuid> = self.lock().waiters.keys().copied().collect();
+        for id in &ids {
+            self.expire_permission(*id, now);
+        }
+        ids.len()
+    }
+
     /// 상태 머신에 이벤트를 반영하고, `pending`에서 빠진 권한 요청의 waiter를 버린다
     /// (버리면 기다리던 쪽은 결정 없이 끝난다). 빠진 요청 id를 돌려준다.
     /// 세션 상태를 바꾸는 곳은 모두 이 함수를 거친다.
@@ -2154,6 +2165,30 @@ mod tests {
         let waiting = tokio::spawn(second.wait(LONG));
         assert_eq!(b.respond("s1", id, Decision::Allow, Utc::now()), Ok(()));
         assert_eq!(waiting.await.unwrap(), Some(Decision::Allow));
+    }
+
+    /// UI가 모두 떠나면 기다리던 요청은 결정 없이 끝나고 터미널로 넘어간다.
+    #[tokio::test]
+    async fn expiring_waiting_permissions_hands_over_to_terminal() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = arc_board(dir.path());
+        let w1 = ask(&b, "s1", dir.path());
+        let w2 = ask(&b, "s2", dir.path());
+        let mut rx = b.subscribe();
+
+        assert_eq!(b.expire_waiting_permissions(Utc::now()), 2);
+        assert_eq!(w1.wait(LONG).await, None);
+        assert_eq!(w2.wait(LONG).await, None);
+        for id in ["s1", "s2"] {
+            let s = session(&b, id);
+            assert_eq!(s.status, Status::NeedsPermission);
+            assert_eq!(state::pending_request_id(&s), None);
+        }
+        assert_eq!(
+            resolutions(&drain(&mut rx)),
+            vec![Resolution::TimedOut, Resolution::TimedOut]
+        );
+        assert_eq!(b.expire_waiting_permissions(Utc::now()), 0);
     }
 
     #[tokio::test]
