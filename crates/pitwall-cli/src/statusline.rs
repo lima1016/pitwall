@@ -195,18 +195,21 @@ pub fn run_chain(cmd: &str, input: &[u8], timeout: Duration) -> Option<Vec<u8>> 
     reader.join().ok()
 }
 
+/// 서버로 보내는 클라이언트. 프록시를 쓰지 않는다 ([`runtime::loopback_config`]).
+fn agent() -> ureq::Agent {
+    runtime::loopback_config()
+        .timeout_global(Some(SEND_TIMEOUT))
+        .build()
+        .into()
+}
+
 /// 서버에 사용률을 알린다. 실패는 무시한다.
 fn report(rt: &Runtime, input: &Input, tag: Option<&str>) {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(SEND_TIMEOUT))
-        .http_status_as_error(false)
-        .build()
-        .into();
     let body = serde_json::json!({
         "session_id": input.session_id,
         "used_percentage": input.used_percentage,
     });
-    let mut req = agent
+    let mut req = agent()
         .post(format!("http://127.0.0.1:{}/statusline", rt.port))
         .header("Authorization", format!("Bearer {}", rt.token))
         .content_type("application/json");
@@ -362,6 +365,13 @@ mod tests {
         // WSL뿐이면 없음(PowerShell로 떨어진다).
         let only_wsl = std::env::join_paths([&sys32, &apps]).unwrap();
         assert_eq!(git_bash_from(None, &only_wsl), None);
+    }
+
+    #[test]
+    fn agent_ignores_proxy_settings() {
+        let a = agent();
+        assert!(a.config().proxy().is_none());
+        assert_eq!(a.config().timeouts().global, Some(SEND_TIMEOUT));
     }
 
     #[test]

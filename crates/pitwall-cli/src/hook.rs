@@ -122,6 +122,14 @@ fn decision_output(status: u16, body: &str) -> Option<&str> {
     ok.then_some(body)
 }
 
+/// 서버로 보내는 클라이언트. 프록시를 쓰지 않는다 ([`runtime::loopback_config`]).
+fn agent(timeout: Duration) -> ureq::Agent {
+    runtime::loopback_config()
+        .timeout_global(Some(timeout))
+        .build()
+        .into()
+}
+
 #[cfg(test)]
 fn send(
     rt: &Runtime,
@@ -141,12 +149,7 @@ fn send_with(
     session: bool,
     timeout: Duration,
 ) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(timeout))
-        .http_status_as_error(false)
-        .build()
-        .into();
-    let mut req = agent
+    let mut req = agent(timeout)
         .post(format!("http://127.0.0.1:{}/hooks/{event}", rt.port))
         .header("Authorization", format!("Bearer {}", rt.token))
         .content_type("application/json");
@@ -253,6 +256,13 @@ mod tests {
         send(&rt(port), "Stop", b"{}", None, SEND_TIMEOUT).unwrap();
         let req = server.join().unwrap().to_ascii_lowercase();
         assert!(!req.contains("x-pitwall-session-tag"), "{req}");
+    }
+
+    #[test]
+    fn agent_ignores_proxy_settings() {
+        let a = agent(SEND_TIMEOUT);
+        assert!(a.config().proxy().is_none());
+        assert_eq!(a.config().timeouts().global, Some(SEND_TIMEOUT));
     }
 
     #[test]

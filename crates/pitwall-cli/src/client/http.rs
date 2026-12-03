@@ -66,12 +66,7 @@ impl Conn {
         body: Option<&Value>,
         timeout: Duration,
     ) -> CliResult<Value> {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_connect(Some(CONNECT_TIMEOUT))
-            .timeout_global(Some(timeout))
-            .http_status_as_error(false)
-            .build()
-            .into();
+        let agent = agent(timeout);
         let url = format!("http://127.0.0.1:{}{path}", self.port);
         let result = match method {
             "GET" => agent
@@ -105,6 +100,15 @@ impl Conn {
         }
         Err(status_error(status, &text))
     }
+}
+
+/// 서버로 보내는 클라이언트. 프록시를 쓰지 않는다 ([`crate::runtime::loopback_config`]).
+fn agent(timeout: Duration) -> ureq::Agent {
+    crate::runtime::loopback_config()
+        .timeout_connect(Some(CONNECT_TIMEOUT))
+        .timeout_global(Some(timeout))
+        .build()
+        .into()
 }
 
 /// 접속 자체가 안 되면 "실행 중이 아님", 응답이 늦으면 그 밖의 오류.
@@ -166,6 +170,13 @@ mod tests {
         let e = status_error(500, "<html>");
         assert_eq!(e.exit, Exit::Other);
         assert_eq!(e.message, "the server answered with status 500");
+    }
+
+    #[test]
+    fn agent_ignores_proxy_settings() {
+        let a = agent(REQUEST_TIMEOUT);
+        assert!(a.config().proxy().is_none());
+        assert_eq!(a.config().timeouts().connect, Some(CONNECT_TIMEOUT));
     }
 
     #[test]
