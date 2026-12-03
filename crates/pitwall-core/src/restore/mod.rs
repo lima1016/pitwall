@@ -477,11 +477,25 @@ impl Restore {
                 .cloned()
                 .collect()
         };
-        candidates
+        let candidates: Vec<Resumable> = candidates
             .into_iter()
             .filter(|r| r.session_id.as_ref().is_some_and(|sid| !live.contains(sid)))
             .filter_map(|r| resumable(&r, board))
-            .filter(|r| self.has_conversation(&r.session_id))
+            .collect();
+        if candidates.is_empty() {
+            return candidates;
+        }
+        // `projects` 폴더는 한 번만 읽고 후보를 모두 확인한다. 못 읽으면 모름 → 빼지 않는다 (조건 4).
+        let Some(folders) = self
+            .transcripts
+            .as_deref()
+            .and_then(transcript::Folders::read)
+        else {
+            return candidates;
+        };
+        candidates
+            .into_iter()
+            .filter(|r| folders.has(&r.session_id))
             .collect()
     }
 

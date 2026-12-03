@@ -88,6 +88,9 @@ pub enum RespondError {
 
 struct Inner {
     config: Config,
+    /// `config`의 프로젝트 목록. id는 경로를 정규화해서 만들어 디스크를 보므로 바뀔 때만 만든다.
+    /// `config`를 바꾸면 항상 [`Inner::set_config`]로 함께 바꾼다.
+    projects: Vec<Project>,
     roots: Vec<ProjectRoots>,
     sessions: HashMap<SessionId, Session>,
     /// 아직 UI로 보내지 않은 변경. `flush`가 모아서 보낸다 (PreToolUse 디바운스).
@@ -100,6 +103,13 @@ struct Inner {
     /// owned 세션이 다른 id로 옮겨 가며 놓은 옛 Claude `session_id`. 이 id의 늦은 hook은 버린다.
     /// 최근 [`RELEASED_IDS`]개.
     released: VecDeque<SessionId>,
+}
+
+impl Inner {
+    fn set_config(&mut self, config: Config) {
+        self.projects = config.projects();
+        self.config = config;
+    }
 }
 
 /// 기억하는 지운 tag 개수 (DESIGN.md 4.5 "지운 owned 세션의 tag").
@@ -185,12 +195,14 @@ impl Board {
 
     fn load_with(config_path: PathBuf, git: Git) -> Result<Board, ConfigError> {
         let config = Config::load(&config_path)?;
-        let roots = git.roots_for(config.projects());
+        let projects = config.projects();
+        let roots = git.roots_for(projects.clone());
         Ok(Board {
             config_path,
             git,
             inner: Mutex::new(Inner {
                 config,
+                projects,
                 roots,
                 sessions: HashMap::new(),
                 dirty: HashSet::new(),
@@ -842,12 +854,9 @@ impl Board {
         self.publish_cleared(key, gone);
     }
 
+    /// 등록된 프로젝트 하나. REST 요청마다, 세션 복원 기록마다 불리므로 만들어 둔 목록에서 찾는다.
     pub fn project(&self, id: &str) -> Option<Project> {
-        self.lock()
-            .config
-            .projects()
-            .into_iter()
-            .find(|p| p.id == id)
+        self.lock().projects.iter().find(|p| p.id == id).cloned()
     }
 
     /// `cwd`가 어느 프로젝트에도 안 맞으면 새로 만든 worktree일 수 있어 worktree 목록을 다시 읽어야 한다.
@@ -860,10 +869,10 @@ impl Board {
     /// 읽는 사이 프로젝트 목록이 바뀌었으면 바뀐 목록으로 다시 읽는다.
     fn refresh_roots(&self) -> MutexGuard<'_, Inner> {
         loop {
-            let projects = self.lock().config.projects();
+            let projects = self.lock().projects.clone();
             let roots = self.git.roots_for(projects.clone());
             let mut inner = self.lock();
-            if inner.config.projects() == projects {
+            if inner.projects == projects {
                 inner.roots = roots;
                 return inner;
             }
@@ -918,9 +927,9 @@ impl Board {
     pub fn projects(&self) -> Vec<ProjectSummary> {
         let inner = self.lock();
         inner
-            .config
-            .projects()
-            .into_iter()
+            .projects
+            .iter()
+            .cloned()
             .map(|project| {
                 let mine = || {
                     inner
@@ -944,7 +953,7 @@ impl Board {
             let mut config = inner.config.clone();
             let project = config.add_project(path)?;
             config.save(&self.config_path)?;
-            inner.config = config;
+            inner.set_config(config);
             project
         };
         let mut inner = self.refresh_roots();
@@ -972,7 +981,7 @@ impl Board {
             return Ok(false);
         }
         config.save(&self.config_path)?;
-        inner.config = config;
+        inner.set_config(config);
         inner.roots.retain(|r| r.project.id != id);
         let Inner {
             sessions, dirty, ..
@@ -2337,6 +2346,21 @@ mod tests {
             assert_eq!(r.project, *p);
             assert_eq!(r.roots, vec![p.path.join("wt"), p.path.clone()]);
         }
+    }
+
+    /// `project(id)`는 등록·해제를 바로 따른다 (만들어 둔 목록이 설정과 어긋나지 않는다).
+    #[test]
+    fn project_lookup_follows_add_and_remove() {
+        let dir = tempfile::tempdir().unwrap();
+        let proj = dir.path().join("app");
+        std::fs::create_dir_all(&proj).unwrap();
+        let b = board(dir.path());
+        let p = b.add_project(&proj).unwrap();
+        assert_eq!(b.project(&p.id), Some(p.clone()));
+        assert_eq!(b.project("nope"), None);
+        assert_eq!(board(dir.path()).project(&p.id), Some(p.clone()));
+        b.remove_project(&p.id).unwrap();
+        assert_eq!(b.project(&p.id), None);
     }
 
     #[test]
