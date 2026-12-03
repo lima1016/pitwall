@@ -169,6 +169,51 @@ void main() {
       expect(v.log, ['size:90x20', 'w:cccc', 'done']);
     });
 
+    test('조각이 많아도 크기 구간마다 이어 붙여 다시 그린다 (연이은 크기는 마지막 것만)', () {
+      final hub = PtyHub(sliceBytes: 1 << 20);
+      hub.connected(Wire().send);
+      final unsub = hub.subscribe('t1', FakeView());
+      hub.handleOutput('t1', b64('a'), sizes: [const SizeMark(offset: 0, cols: 80, rows: 24)]);
+      for (var i = 0; i < 1999; i++) {
+        hub.handleOutput('t1', b64('a'));
+      }
+      hub.resize('t1', 100, 40);
+      for (var i = 0; i < 2000; i++) {
+        hub.handleOutput('t1', b64('b'));
+      }
+      hub.resize('t1', 90, 30);
+      hub.resize('t1', 70, 20);
+      for (var i = 0; i < 500; i++) {
+        hub.handleOutput('t1', b64('c'));
+      }
+      unsub();
+      final v = FakeView();
+      hub.subscribe('t1', v);
+      expect(v.log, [
+        'size:80x24',
+        'w:${'a' * 2000}',
+        'size:100x40',
+        'w:${'b' * 2000}',
+        'size:70x20',
+        'w:${'c' * 500}',
+        'done',
+      ]);
+    });
+
+    test('작은 조각이 많이 넘쳐도 maxBuffer만큼 마지막 출력을 남긴다', () {
+      final hub = PtyHub(maxBuffer: 100);
+      hub.connected(Wire().send);
+      final unsub = hub.subscribe('t1', FakeView());
+      for (var i = 0; i < 1000; i++) {
+        hub.handleOutput('t1', b64(String.fromCharCode(48 + i % 10)));
+      }
+      expect(hub.bufferedBytes('t1'), 100);
+      unsub();
+      final v = FakeView();
+      hub.subscribe('t1', v);
+      expect(v.text, '0123456789' * 10);
+    });
+
     test('크기 표시가 없는 서버(예전 버전)면 예전처럼 쓰기만 한다', () {
       final hub = PtyHub();
       hub.connected(Wire().send);
