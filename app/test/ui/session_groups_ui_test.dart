@@ -2,7 +2,7 @@
 // 그룹 끌어 순서 바꾸기, 오른쪽 클릭 메뉴, 줄 안 이름 입력칸. 그룹이 없는 프로젝트는 예전 모양.
 
 import 'package:flutter/gestures.dart' show kSecondaryMouseButton, PointerDeviceKind;
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter/services.dart' show LogicalKeyboardKey, SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/runtime.dart';
@@ -20,6 +20,20 @@ class GroupController extends BoardController {
   final created = <(String, String, String?)>[];
   final renamed = <(String, String)>[];
   final groupMoves = <(String, int)>[];
+  final renames = <(String, String?)>[];
+  final stops = <String>[];
+
+  @override
+  Future<bool> renameSession(Session s, String? name) async {
+    renames.add((s.id, name));
+    return true;
+  }
+
+  @override
+  Future<bool> stopSession(Session s) async {
+    stops.add(s.id);
+    return true;
+  }
 
   @override
   Future<bool> renameGroup(String projectId, String groupId, String name) async {
@@ -70,12 +84,18 @@ Session moved(Session s, String? group) => Session(
   group: group,
 );
 
-Session session(String id, {String project = 'p1', String? group, Status status = Status.working}) => Session(
+Session session(
+  String id, {
+  String project = 'p1',
+  String? group,
+  Status status = Status.working,
+  bool owned = false,
+}) => Session(
   id: id,
   projectId: project,
-  workspace: r'C:\git\app',
+  workspace: 'C:\\git\\app-$id',
   branch: 'b-$id',
-  origin: const ObservedOrigin(),
+  origin: owned ? OwnedOrigin(id) : const ObservedOrigin(),
   status: status,
   currentActivity: null,
   lastPrompt: null,
@@ -289,5 +309,55 @@ void main() {
     await tester.pumpAndSettle();
     expect(field, findsNothing);
     expect(c.created, isEmpty);
+  });
+
+  // 2026-12-04 사용자 요청 "세션 줄 메뉴에 세항목 넣자": 이름 바꾸기 · 작업 위치 경로 복사 · 세션 중지.
+  testWidgets('세션 줄 오른쪽 클릭 → 이름 바꾸기: 탭과 같은 이름 창, 저장하면 보낸다', (tester) async {
+    final c = await pumpApp(tester, sessions);
+    await expand(tester, 'p1');
+    await rightClick(tester, row('s2'));
+    await tester.tap(find.text(ko.tabRename));
+    await tester.pumpAndSettle();
+    final field = find.byKey(const ValueKey('session-rename-field'));
+    expect(field, findsOneWidget);
+    await tester.enterText(field, ' 결제 ');
+    await tester.tap(find.byKey(const ValueKey('session-rename-save')));
+    await tester.pumpAndSettle();
+    expect(c.renames, [('s2', '결제')]);
+  });
+
+  testWidgets('세션 줄 오른쪽 클릭 → 작업 위치 경로 복사: 그 세션의 작업 폴더', (tester) async {
+    final copied = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied.add((call.arguments as Map)['text'] as String);
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await pumpApp(tester, sessions);
+    await expand(tester, 'p1');
+    await rightClick(tester, row('s3'));
+    await tester.tap(find.text(ko.tabCopyPath));
+    await tester.pumpAndSettle();
+    expect(copied, [r'C:\git\app-s3']);
+  });
+
+  testWidgets('세션 중지는 살아 있는 owned 세션에만 있고, 확인창에서 [중지]를 눌러야 보낸다', (tester) async {
+    final c = await pumpApp(tester, [
+      session('o1', owned: true),
+      session('o2', owned: true, status: Status.ended),
+      session('w2'),
+    ]);
+    await expand(tester, 'p1');
+    await rightClick(tester, row('w2'));
+    expect(find.text(ko.sessionStop), findsNothing, reason: 'observed는 중지할 수 없다');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await rightClick(tester, row('o1'));
+    await tester.tap(find.text(ko.sessionStop));
+    await tester.pumpAndSettle();
+    expect(c.stops, isEmpty, reason: '확인 전');
+    await tester.tap(find.text(ko.stopConfirmButton));
+    await tester.pumpAndSettle();
+    expect(c.stops, ['o1']);
   });
 }
