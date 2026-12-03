@@ -6,6 +6,8 @@ name: Release
 # 코드 서명(DESIGN.md "코드 서명"): 저장소 변수 SIGNPATH_ORGANIZATION_ID가 있고 태그 릴리스일 때만
 # pitwall.exe·pitwall_app.exe를 SignPath로 서명한다. 서명 요청은 SignPath에서 사람이 승인해야 끝난다.
 # 변수가 없으면 지금처럼 서명 없이 올린다.
+# 업데이트 서명(DESIGN.md "코드 서명"의 "업데이트 서명"): zip에 ed25519 서명(.sig)을 붙인다. 비밀 UPDATE_SIGNING_KEY가
+# 없으면 태그 릴리스는 실패하고(새 앱은 서명 없는 릴리스를 받지 않는다), 수동 실행은 서명을 건너뛴다.
 #
 # 빌드 시간: 서버(server)와 앱(app)을 따로 동시에 빌드하고 windows가 모아 묶는다.
 # 태그 실행은 다른 태그가 만든 캐시를 못 읽고 기본 브랜치(main) 캐시만 읽는다. 그래서 main push에서
@@ -148,13 +150,52 @@ jobs:
           Get-FileHash dist\pitwall-windows-x64.zip -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  pitwall-windows-x64.zip" } | Set-Content -Encoding ascii dist\pitwall-windows-x64.zip.sha256
           Get-ChildItem dist
 
+      # zip 바이트에 ed25519로 서명해 .sig(64바이트 서명의 base64 한 줄)를 만들고, 저장소의 공개 키로 다시 확인한다.
+      # 비밀 키는 RUNNER_TEMP의 임시 파일에만 쓰고 바로 지운다. 출력하지 않는다.
+      - name: sign zip
+        shell: pwsh
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        run: |
+          $zip = "dist\pitwall-windows-x64.zip"
+          if (-not $env:UPDATE_SIGNING_KEY) {
+            if ($env:IS_TAG -eq 'true') { throw "UPDATE_SIGNING_KEY is not set: refusing to publish an unsigned release" }
+            Write-Host "UPDATE_SIGNING_KEY is not set: skipping the signature (manual run)"
+            exit 0
+          }
+          # -rawin(ed25519)은 OpenSSL 3이 필요하다. PATH에 1.1.1이 있을 수 있어 Git for Windows 것을 먼저 보고 버전으로 고른다.
+          $cands = @("$env:ProgramFiles\Git\usr\bin\openssl.exe", "$env:ProgramFiles\Git\mingw64\bin\openssl.exe") +
+            @(Get-Command openssl -All -ErrorAction SilentlyContinue | ForEach-Object Source)
+          $openssl = $cands | Where-Object { $_ -and (Test-Path $_) -and ((& $_ version) -match '^OpenSSL 3\.') } | Select-Object -First 1
+          if (-not $openssl) { throw "OpenSSL 3 not found" }
+          Write-Host "openssl: $openssl"
+          $key = Join-Path $env:RUNNER_TEMP "update-signing-key.pem"
+          $raw = Join-Path $env:RUNNER_TEMP "update-signature.bin"
+          try {
+            [IO.File]::WriteAllText($key, $env:UPDATE_SIGNING_KEY)
+            & $openssl pkeyutl -sign -rawin -inkey $key -in $zip -out $raw
+            if ($LASTEXITCODE -ne 0) { throw "signing failed" }
+          } finally {
+            Remove-Item -Force -ErrorAction SilentlyContinue $key
+          }
+          $bytes = [IO.File]::ReadAllBytes($raw)
+          if ($bytes.Length -ne 64) { throw "unexpected signature length: $($bytes.Length)" }
+          [Convert]::ToBase64String($bytes) | Set-Content -NoNewline -Encoding ascii "$zip.sig"
+          # .sig를 다시 풀어 저장소의 공개 키로 확인한다. 비밀이 다른 키면 여기서 실패한다.
+          $check = Join-Path $env:RUNNER_TEMP "update-signature-check.bin"
+          [IO.File]::WriteAllBytes($check, [Convert]::FromBase64String((Get-Content -Raw "$zip.sig")))
+          & $openssl pkeyutl -verify -pubin -inkey .github\update-signing-key.pub.pem -rawin -in $zip -sigfile $check
+          if ($LASTEXITCODE -ne 0) { throw "signature does not verify with .github/update-signing-key.pub.pem" }
+          Get-ChildItem dist
+
       - name: publish release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          gh release create "${{ github.ref_name }}" dist\pitwall-windows-x64.zip dist\pitwall-windows-x64.zip.sha256 `
+          gh release create "${{ github.ref_name }}" dist\pitwall-windows-x64.zip dist\pitwall-windows-x64.zip.sha256 dist\pitwall-windows-x64.zip.sig `
             --title "pitwall ${{ github.ref_name }}" --generate-notes
 
       - name: upload artifact (manual runs)
@@ -162,4 +203,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: pitwall-windows-x64${{ inputs.mode == 'profile' && '-profile' || '' }}
-          path: dist\pitwall-windows-x64.zip
+          # .sig는 비밀이 있을 때만 생긴다.
+          path: |
+            dist\pitwall-windows-x64.zip
+            dist\pitwall-windows-x64.zip.sig

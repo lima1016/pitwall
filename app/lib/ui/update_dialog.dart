@@ -68,6 +68,7 @@ void _reportFailure(ScaffoldMessengerState? messenger, UpdateController update) 
 String updateFailText(UpdateFailReason r) => switch (r) {
   UpdateFailReason.download => L.updateFailDownload,
   UpdateFailReason.checksum => L.updateFailChecksum,
+  UpdateFailReason.signature => L.updateFailSignature,
   UpdateFailReason.archive => L.updateFailArchive,
   UpdateFailReason.files => L.updateFailFiles,
   UpdateFailReason.launch => L.updateFailLaunch,

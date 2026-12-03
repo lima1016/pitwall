@@ -5,11 +5,13 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:cryptography/dart.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/update/installer.dart';
 import 'package:pitwall_app/update/registry.dart';
 import 'package:pitwall_app/update/release.dart';
+import 'package:pitwall_app/update/signature.dart';
 import 'package:pitwall_app/update/update_controller.dart';
 import 'package:pitwall_app/update/update_log.dart';
 
@@ -20,6 +22,15 @@ Uint8List releaseZip() {
     a.add(ArchiveFile(name, data.length, data));
   }
   return Uint8List.fromList(ZipEncoder().encode(a));
+}
+
+/// 테스트 키(고정 시드)로 서명한 `.sig` 내용(base64)과 그 공개 키.
+Future<({String sig, String pub})> testSign(List<int> message) async {
+  final ed = DartEd25519();
+  final pair = await ed.newKeyPairFromSeed(List.filled(32, 7));
+  final pub = await pair.extractPublicKey();
+  final sig = await ed.sign(message, keyPair: pair);
+  return (sig: base64.encode(sig.bytes), pub: base64.encode(pub.bytes));
 }
 
 class FakeRegistry implements DisplayVersionStore {
@@ -54,10 +65,12 @@ void main() {
   late int serverStops;
   late Uint8List zip;
   late String sum;
+  late String sig;
+  late String testKey;
   late FakeRegistry registry;
   late File logFile;
 
-  setUp(() {
+  setUp(() async {
     dir = Directory.systemTemp.createTempSync('pitwall-upd-');
     logFile = File('${dir.path}${sep}logs${sep}update.log');
     file = File('${dir.path}${sep}app_settings.json');
@@ -73,6 +86,9 @@ void main() {
     serverStops = 0;
     zip = releaseZip();
     sum = '${sha256Hex(zip)}  $releaseAsset';
+    final signed = await testSign(zip);
+    sig = signed.sig;
+    testKey = signed.pub;
     registry = FakeRegistry('0.2.0')..uninstall = 'powershell.exe -NoProfile -File "uninstall.ps1"';
   });
   tearDown(() => dir.deleteSync(recursive: true));
@@ -80,7 +96,7 @@ void main() {
   String releaseBody(String t) => jsonEncode({
     'tag_name': t,
     'assets': [
-      for (final a in [releaseAsset, releaseSumAsset])
+      for (final a in [releaseAsset, releaseSumAsset, releaseSigAsset])
         {'name': a, 'browser_download_url': 'https://github.com/lima1016/pitwall/releases/download/$t/$a'},
     ],
   });
@@ -97,13 +113,18 @@ void main() {
     log: UpdateLog(logFile),
     download: download ?? (uri, max, onProgress) async {
       downloads.add(uri);
-      final bytes = uri.path.endsWith('.sha256') ? Uint8List.fromList(utf8.encode(sum)) : zip;
+      final bytes = uri.path.endsWith('.sha256')
+          ? Uint8List.fromList(utf8.encode(sum))
+          : uri.path.endsWith('.sig')
+          ? Uint8List.fromList(utf8.encode(sig))
+          : zip;
       if (bytes.length > max) throw const UpdateFailure(UpdateFailReason.download);
       onProgress(bytes.length, bytes.length);
       return bytes;
     },
     readZip: (path) async => File(path).readAsBytes(),
     launch: launch ?? (l) async => launched.add(l),
+    verifySignature: (zip, sig) => verifyUpdateSignature(zip, sig, keys: [testKey]),
     stopServer: () async => serverStops++,
     registry: registry,
     quit: () => quits++,
@@ -202,7 +223,7 @@ void main() {
     final c = make();
     await c.checkNow();
     await c.prepare();
-    expect(downloads.map((u) => u.pathSegments.last), [releaseSumAsset, releaseAsset]);
+    expect(downloads.map((u) => u.pathSegments.last), [releaseSumAsset, releaseSigAsset, releaseAsset]);
     expect(File('$install.update${sep}new${sep}pitwall_app.exe').readAsStringSync(), 'new app');
     expect(c.phase, UpdatePhase.ready);
     expect(c.staged?.version, ReleaseVersion.parse('0.3.0'));
@@ -248,6 +269,59 @@ void main() {
     expect(launched, isEmpty);
     expect(quits, 0);
     expect(logFile.readAsStringSync(), contains('prepare failed reason=checksum'));
+  });
+
+  group('서명', () {
+    Future<UpdateController> prepared() async {
+      final c = make();
+      await c.checkNow();
+      await c.prepare();
+      return c;
+    }
+
+    void expectRejected(UpdateController c) {
+      expect(c.installError, UpdateFailReason.signature);
+      expect(c.phase, UpdatePhase.available, reason: '다시 시도할 수 있다');
+      expect(c.staged, isNull);
+      expect(Directory('$install.update').existsSync(), isFalse, reason: '풀기 전에 거부한다');
+      expect(launched, isEmpty);
+      expect(logFile.readAsStringSync(), contains('prepare failed reason=signature'));
+    }
+
+    test('다른 바이트에 대한 서명이면 sha256이 맞아도 거부한다', () async {
+      sig = (await testSign([1, 2, 3])).sig;
+      expectRejected(await prepared());
+    });
+
+    test('릴리스 키가 아닌 키로 서명했으면 거부한다', () async {
+      final c = UpdateController(
+        store: SettingsStore(file),
+        current: ReleaseVersion.parse('0.2.1')!,
+        installDir: install,
+        installable: true,
+        fetch: (_, _) async => (status: 200, body: releaseBody(tag)),
+        log: UpdateLog(logFile),
+        download: (uri, max, onProgress) async => uri.path.endsWith('.sha256')
+            ? Uint8List.fromList(utf8.encode(sum))
+            : uri.path.endsWith('.sig')
+            ? Uint8List.fromList(utf8.encode(sig))
+            : zip,
+        launch: (l) async => launched.add(l),
+        registry: registry,
+        quit: () => quits++,
+      );
+      await c.checkNow();
+      await c.prepare();
+      expectRejected(c);
+    });
+
+    test('.sig 내용이 깨졌거나 64바이트가 아니면 거부한다', () async {
+      for (final bad in ['', 'not base64!!', base64.encode(List.filled(32, 1))]) {
+        sig = bad;
+        expectRejected(await prepared());
+        logFile.deleteSync();
+      }
+    });
   });
 
   test('내려받기 실패는 설명과 함께 update.log에 남는다', () async {
@@ -319,6 +393,33 @@ void main() {
       await c.prepareZip(zipPath);
       expect(c.installError, UpdateFailReason.checksum);
       expect(c.staged, isNull);
+    });
+
+    test('옆에 .sig가 있으면 확인한다: 맞으면 검증됨, 틀리거나 깨졌으면 거부', () async {
+      File('$zipPath.sig').writeAsStringSync('$sig\r\n');
+      final ok = make();
+      await ok.prepareZip(zipPath);
+      expect(ok.phase, UpdatePhase.ready);
+      expect(ok.staged?.verified, isTrue, reason: '.sha256 없이 .sig만 있어도 검증됨');
+      Directory('$install.update').deleteSync(recursive: true);
+
+      final otherSig = (await testSign([9])).sig;
+      for (final bad in [otherSig, 'broken']) {
+        File('$zipPath.sig').writeAsStringSync(bad);
+        final c = make();
+        await c.prepareZip(zipPath);
+        expect(c.installError, UpdateFailReason.signature);
+        expect(c.staged, isNull);
+        expect(Directory('$install.update').existsSync(), isFalse);
+      }
+    });
+
+    test('.sha256이 맞아도 .sig가 틀리면 거부', () async {
+      File('$zipPath.sha256').writeAsStringSync(sum);
+      File('$zipPath.sig').writeAsStringSync((await testSign([9])).sig);
+      final c = make();
+      await c.prepareZip(zipPath);
+      expect(c.installError, UpdateFailReason.signature);
     });
 
     test('필요한 파일이 없는 zip은 거부', () async {

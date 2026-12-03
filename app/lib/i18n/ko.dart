@@ -1425,6 +1425,8 @@ class KoStrings extends Strings {
   @override
   final updateFailChecksum = '파일 확인(sha256)이 맞지 않습니다';
   @override
+  final updateFailSignature = '서명이 맞지 않습니다';
+  @override
   final updateFailArchive = 'zip 파일이 올바르지 않습니다';
   @override
   final updateFailFiles = '설치 파일을 준비하지 못했습니다';
@@ -1443,7 +1445,7 @@ class KoStrings extends Strings {
   @override
   String updateZipConfirmBody(String name, {required bool verified}) => verified
       ? 'pitwall을 닫고 $name 파일의 버전으로 바꾼 뒤 다시 켭니다.'
-      : 'pitwall을 닫고 $name 파일의 버전으로 바꾼 뒤 다시 켭니다. 옆에 .sha256 파일이 없어 내용을 확인하지 않았습니다.';
+      : 'pitwall을 닫고 $name 파일의 버전으로 바꾼 뒤 다시 켭니다. 옆에 .sig·.sha256 파일이 없어 내용을 확인하지 않았습니다.';
   @override
   String updateDone(String tag) => '$tag 버전으로 업데이트했습니다';
   @override

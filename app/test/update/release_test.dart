@@ -7,7 +7,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/update/release.dart';
 import 'package:pitwall_app/update/version.dart';
 
-String release(String tag, {List<String> assets = const [releaseAsset, '$releaseAsset.sha256'], String? base}) =>
+const allAssets = [releaseAsset, releaseSumAsset, releaseSigAsset];
+
+String release(String tag, {List<String> assets = allAssets, String? base}) =>
     jsonEncode({
       'tag_name': tag,
       'assets': [
@@ -70,10 +72,32 @@ void main() {
         'https://github.com/lima1016/pitwall/releases/download/v0.3.0/pitwall-windows-x64.zip',
       );
       expect(r.sumUrl.toString(), '${r.zipUrl}.sha256');
+      expect(r.sigUrl.toString(), '${r.zipUrl}.sig');
     });
 
     test('.sha256 자산이 없으면 앱에서 설치하지 않는다(최신으로 본다)', () {
-      expect(interpretRelease(200, release('v0.3.0', assets: [releaseAsset]), current), isA<UpToDate>());
+      final noSum = release('v0.3.0', assets: [releaseAsset, releaseSigAsset]);
+      expect(interpretRelease(200, noSum, current), isA<UpToDate>());
+    });
+
+    test('.sig 자산이 없으면 앱에서 설치하지 않는다(서명 없는 릴리스, 최신으로 본다)', () {
+      final noSig = release('v0.3.0', assets: [releaseAsset, releaseSumAsset]);
+      expect(interpretRelease(200, noSig, current), isA<UpToDate>());
+    });
+
+    test('.sig 주소가 다른 태그면 받지 않는다', () {
+      final body = jsonEncode({
+        'tag_name': 'v0.3.0',
+        'assets': [
+          for (final a in [releaseAsset, releaseSumAsset])
+            {'name': a, 'browser_download_url': 'https://github.com/lima1016/pitwall/releases/download/v0.3.0/$a'},
+          {
+            'name': releaseSigAsset,
+            'browser_download_url': 'https://github.com/lima1016/pitwall/releases/download/v0.2.9/$releaseSigAsset',
+          },
+        ],
+      });
+      expect(interpretRelease(200, body, current), isA<UpToDate>());
     });
 
     test('자산 주소가 이 저장소·이 태그·https가 아니면 받지 않는다', () {

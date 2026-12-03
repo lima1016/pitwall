@@ -9,6 +9,9 @@ import 'dart:io';
 const releaseRepo = 'lima1016/pitwall';
 const releaseAsset = 'pitwall-windows-x64.zip';
 const releaseSumAsset = '$releaseAsset.sha256';
+
+/// zip 바이트의 ed25519 서명(base64 한 줄). DESIGN.md "코드 서명"의 "업데이트 서명".
+const releaseSigAsset = '$releaseAsset.sig';
 final latestReleaseUri = Uri.parse('https://api.github.com/repos/$releaseRepo/releases/latest');
 const releaseHeaders = {'User-Agent': 'pitwall-app', 'Accept': 'application/vnd.github+json'};
 const releaseTimeout = Duration(seconds: 10);
@@ -61,12 +64,13 @@ class UpToDate extends UpdateCheck {
 }
 
 class UpdateAvailable extends UpdateCheck {
-  const UpdateAvailable(this.version, {required this.zipUrl, required this.sumUrl});
+  const UpdateAvailable(this.version, {required this.zipUrl, required this.sumUrl, required this.sigUrl});
   final ReleaseVersion version;
 
-  /// zip과 `.sha256` 자산 주소. [releaseAssetUrl]과 정확히 같은 것만 받는다.
+  /// zip, `.sha256`, `.sig` 자산 주소. [releaseAssetUrl]과 정확히 같은 것만 받는다.
   final Uri zipUrl;
   final Uri sumUrl;
+  final Uri sigUrl;
 }
 
 /// 이 저장소, 이 태그의 자산 주소. 응답의 `browser_download_url`은 이것과 같아야 한다.
@@ -77,8 +81,9 @@ class CheckFailed extends UpdateCheck {
   const CheckFailed();
 }
 
-/// GitHub "latest release" 응답을 푼다. 새 버전은 태그 형식이 맞고, zip과 `.sha256` 자산이 정해진 주소로 있고,
+/// GitHub "latest release" 응답을 푼다. 새 버전은 태그 형식이 맞고, zip·`.sha256`·`.sig` 자산이 정해진 주소로 있고,
 /// [current]보다 높을 때만. 자산이 아직 없거나 주소가 다르면 최신으로 본다(올리는 중일 수 있다).
+/// 서명(`.sig`) 없는 릴리스도 받지 않는다.
 /// 그 밖에 이상한 응답은 확인 실패.
 UpdateCheck interpretRelease(int status, String body, ReleaseVersion current) {
   if (status != 200) return const CheckFailed();
@@ -105,8 +110,9 @@ UpdateCheck interpretRelease(int status, String body, ReleaseVersion current) {
 
   final zip = url(releaseAsset);
   final sum = url(releaseSumAsset);
-  if (zip == null || sum == null) return const UpToDate();
-  return UpdateAvailable(v, zipUrl: zip, sumUrl: sum);
+  final sig = url(releaseSigAsset);
+  if (zip == null || sum == null || sig == null) return const UpToDate();
+  return UpdateAvailable(v, zipUrl: zip, sumUrl: sum, sigUrl: sig);
 }
 
 typedef ReleaseReply = ({int status, String body});

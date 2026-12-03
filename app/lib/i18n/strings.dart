@@ -795,6 +795,7 @@ abstract class Strings {
   String updateInstallFailed(String reason);
   String get updateFailDownload;
   String get updateFailChecksum;
+  String get updateFailSignature;
   String get updateFailArchive;
   String get updateFailFiles;
   String get updateFailLaunch;
