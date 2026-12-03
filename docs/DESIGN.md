@@ -369,7 +369,7 @@ MVP에는 DB를 두지 않는다.
 
 | 파일 | 내용 |
 |---|---|
-| `~/.pitwall/config.toml` | 등록한 프로젝트 목록, 포트, 알림 설정 |
+| `~/.pitwall/config.toml` | 등록한 프로젝트 목록(프로젝트별 세션 그룹 이름 포함), 포트, 알림 설정 |
 | `~/.pitwall/accounts.json` | 연결된 계정(M6.5, 7.3) 목록: provider, 주소, 표시 이름 등 비밀이 아닌 것만. 토큰은 Windows 자격 증명 관리자(`pitwall:account:<id>`). 연결이 없으면 파일도 없다 |
 | `~/.pitwall/jira_seen.json` | Jira 알림(M6.5-J1)에서 사이트마다 마지막 확인 시각과 이미 알린 키 최근 500개. 다시 켜도 같은 일을 다시 알리지 않게 한다 |
 | `~/.pitwall/jira_notify.json` | Jira 알림 설정 `{ enabled, interval_minutes }`(기본 켬, 5분). 앱 설정 화면이 API로 읽고 쓴다 |
@@ -384,15 +384,16 @@ MVP에는 DB를 두지 않는다.
 
 `sessions.json` 규칙 (M6.3, 13장 결정 기록, 코드: `pitwall-core::restore`):
 - 위치: `pitwall_home()/sessions.json` (`PITWALL_HOME`을 따른다). 서버만 읽고 쓴다.
-- 형식: `{ "version": 1, "sessions": [기록…] }`. 기록 = `{ tag, session_id, project_id, workspace, location, branch, started_at, last_at, last_status, resumed_from, prompted, name }`.
+- 형식: `{ "version": 1, "sessions": [기록…] }`. 기록 = `{ tag, session_id, project_id, workspace, location, branch, started_at, last_at, last_status, resumed_from, prompted, name, group? }`.
   - `prompted`: 이 대화가 지시를 한 번이라도 받았는가(`UserPromptSubmit` hook, 첫 지시 포함). [이어서 하기]로 띄운 세션은 이어 받은 기록의 값을 물려받는다. 없는 기록(예전 파일)은 false. 기록이 새 `session_id`를 얻을 때 그 id의 대화 기록 파일이 이미 있으면(CLAUDE.md 예외 2와 같은 존재 확인, 이 순간 한 번) 참이다: 대화 고르기로 연 지난 대화(M6.3 "이전 대화 열기")는 지시 전에도 이어 열 수 있다. 지시 없이 띄웠다 닫은 세션은 Claude Code가 대화 기록을 만들지 않아 `--resume`이 "대화 없음"으로 끝나므로 목록에 넣지 않는다(2026-12-02 사용자 보고).
   - `tag`: owned 세션 tag(uuid, 기록의 키). `session_id`: hook이 준 Claude `session_id`(공식 필드), 아직 묶이지 않았으면 `null`. `/clear` 등으로 다시 묶이면 새 id로 바뀐다.
   - `location`: `main_folder`(작업 폴더가 프로젝트 루트) 또는 `worktree`. `workspace`는 작업 폴더 절대 경로.
   - `last_status`: 마지막으로 쓸 때의 세션 상태(2.1의 이름). `started_at`/`last_at`: RFC 3339.
   - `resumed_from`: 이 세션이 [이어서 하기]로 띄운 것이면 이어 받은 `session_id`.
   - `name`: 사용자가 붙인 세션 이름(`PATCH /api/sessions/:id`). 없으면 `null`. 바뀌면 다시 쓴다. [이어서 하기]·가져오기로 띄운 새 세션이 이 이름(가져오기는 observed 세션의 이름)을 이어 받는다. observed 세션 이름은 서버가 켜져 있는 동안만 남는다.
+  - `group`: 사용자가 넣은 세션 그룹 id(8.1 "세션 그룹"). 없으면 키를 쓰지 않는다(파일을 키우지 않게). [이어서 하기]·가져오기로 띄운 새 세션이 이어 받는다(그 그룹이 아직 있을 때만). 그룹을 풀거나 프로젝트를 등록 해제하면 그 그룹을 가리키는 기록에서 지우고, 서버가 켜질 때도 프로젝트 그룹 목록에 없는 값은 지운다.
   - 제목·첫 지시·마지막 프롬프트·현재 활동·대기 요청·터미널 출력은 **남기지 않는다**. 제목은 hook 공식 필드에 없고, 지시로 만들면 프롬프트를 남기게 된다. 화면은 브랜치·폴더 이름·시각으로 구분한다.
-- 언제 쓰나: owned 세션이 생길 때, hook으로 `session_id`가 묶이거나 바뀔 때, 상태가 끝남(`ended`/`failed`/`stopped`)으로 바뀌거나 끝남에서 살아날 때, 브랜치·프로젝트가 바뀔 때. 다른 상태 변화(작업 중 ↔ 쉼 등)로는 쓰지 않는다. 서버는 보드 이벤트(`session.upserted`)를 구독해 기록하므로 보드 코드에 손대지 않는다. 이벤트를 놓치면(버스 지연) 보드 전체를 다시 훑는다.
+- 언제 쓰나: owned 세션이 생길 때, hook으로 `session_id`가 묶이거나 바뀔 때, 이름·그룹이 바뀔 때, 상태가 끝남(`ended`/`failed`/`stopped`)으로 바뀌거나 끝남에서 살아날 때, 브랜치·프로젝트가 바뀔 때. 다른 상태 변화(작업 중 ↔ 쉼 등)로는 쓰지 않는다. 서버는 보드 이벤트(`session.upserted`)를 구독해 기록하므로 보드 코드에 손대지 않는다. 이벤트를 놓치면(버스 지연) 보드 전체를 다시 훑는다.
 - 쓰기: 같은 폴더의 `sessions.json.tmp`에 쓰고 디스크에 내린 뒤(`sync_all`) `rename`으로 바꾼다(원자적). 쓰기 실패는 경고 로그만 남기고 서버는 계속 동작한다.
 - 상한: 50개. 넘으면 `last_at`이 오래된 것부터 버린다. 같은 `session_id`를 가진 기록은 가장 최근 것 하나만 남기고, `resumed_from`이 있는 기록이 `session_id`를 얻으면 이어 받은 원래 기록(`session_id == resumed_from`)을 지운다(이어서 하기를 여러 번 해도 한 줄).
 - 이어 열 수 없게 된 대화: `resumed_from`이 있는 기록이 `session_id`를 한 번도 얻지 못하고 `failed`로 끝나면(hook 하나 없이 `claude --resume`이 끝남. Claude가 오래된 대화 기록을 지웠거나 id를 거절한 경우) 그 기록과 원래 기록(`session_id == resumed_from`)을 함께 지운다. 대화 기록이 남아 있는지는 Claude 내부 파일이라 미리 보지 않는다("절대 하지 말 것").
@@ -405,6 +406,7 @@ port = 7311
 [[projects]]
 name = "cdp-backend"
 path = "C:/work/cdp-backend"
+groups = [{ id = "3f9a0c1e", name = "대응" }, { id = "b71d4e20", name = "개발" }]  # 세션 그룹(8.1). 없으면 키를 쓰지 않는다
 
 [notifications]
 needs_permission = true
@@ -415,6 +417,7 @@ done = true
 ### 5.1 핵심 타입 (Rust 기준 개요)
 ```rust
 struct Project { id: ProjectId, name: String, path: PathBuf }
+struct SessionGroup { id: String, name: String } // 프로젝트별, config.toml [[projects]].groups
 
 struct Session {
     id: SessionId,                // Claude Code session_id
@@ -427,6 +430,7 @@ struct Session {
     last_prompt: Option<String>,
     pending: Option<PendingRequest>,
     name: Option<String>,         // 사용자가 붙인 이름(탭 이름 바꾸기). None이면 화면이 자동 이름
+    group: Option<String>,        // 세션 그룹 id(8.1 "세션 그룹"). 그 세션 프로젝트의 그룹만. None이면 "그룹 없음"
     started_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
 }
@@ -447,15 +451,18 @@ enum PendingRequest {
 ### 6.1 REST
 | 메서드 | 경로 | 설명 |
 |---|---|---|
-| GET | `/api/projects` | 프로젝트 목록과 세션 수, 대기 수 |
+| GET | `/api/projects` | 프로젝트 목록과 세션 수, 대기 수, 세션 그룹 `groups: [{ id, name }]`(만든 순서) |
 | POST | `/api/projects` | 프로젝트 등록 `{ path }` |
 | GET | `/api/discover` | 프로젝트 추가 후보. 홈 아래 흔한 개발 폴더와 사용자가 쓰는 폴더(등록된 프로젝트·세션 작업 폴더 옆)에서 찾은 git 저장소 `[{ path, name }]` (등록된 것 제외) |
-| DELETE | `/api/projects/:id` | 등록 해제 (파일은 건드리지 않음) |
+| DELETE | `/api/projects/:id` | 등록 해제 (파일은 건드리지 않음). 그 프로젝트의 세션 그룹도 함께 지우고, 세션·`sessions.json` 기록의 `group`을 비운다 |
+| POST | `/api/projects/:id/groups` | 세션 그룹 만들기 `{ name }`(8.1 "세션 그룹"). 앞뒤 공백을 자르고 1~40자(글자 수), 제어 문자·같은 이름·프로젝트당 20개 넘음은 400, 없는 프로젝트 404. 201 + `{ id, name }`. id는 서버가 정하는 16진수 8자 |
+| PATCH | `/api/projects/:id/groups/:group_id` | 그룹 이름 바꾸기 `{ name }`. 검사는 만들기와 같다. 없는 프로젝트·그룹 404. 200 + `{ id, name }` |
+| DELETE | `/api/projects/:id/groups/:group_id` | 그룹 풀기. 그룹만 지우고 세션은 멈추지 않는다. 그 그룹의 세션은 `group: null`(`session.upserted`), `sessions.json` 기록에서도 지운다. 없으면 404, 성공 204 |
 | GET | `/api/sessions` | 전체 세션. `?project=` 필터 |
 | POST | `/api/sessions` | owned 세션 생성 `{ project_id, location, branch?, base?, worktree?, prompt?, resume? }`. 새 worktree에서 `branch`가 없으면 서버가 이름을 짓는다(4.6). `resume: true`면 id 없이 `claude --resume`(대화 고르기, M6.3 "이전 대화 열기") |
 | POST | `/api/sessions/:id/stop` | owned 세션 중지. observed는 400 |
 | DELETE | `/api/sessions/:id` | 끝난 세션(`ended`/`failed`/`stopped`)을 보드에서 지운다. 파일이나 git에는 영향 없음. 살아 있는 세션(`starting`/`working`/`needs_permission`/`needs_input`/`idle`)은 400, 없는 세션 404, 성공 204 + `session.removed` |
-| PATCH | `/api/sessions/:id` | 세션 이름 바꾸기(탭 이름, 8.1 "탭 이름 바꾸기"). 본문 `{ name: string \| null }`. 앞뒤 공백을 자르고, 비었거나 `null`이면 자동 이름으로 돌린다. 40자(글자 수) 넘음·제어 문자는 400, 없는 세션 404. 200 + 바뀐 `Session`, 곧바로 `session.upserted`. 상태 전환이 아니고 `updated_at`도 바꾸지 않는다. owned·observed 둘 다. id 또는 owned tag |
+| PATCH | `/api/sessions/:id` | 세션 이름 바꾸기(탭 이름, 8.1 "탭 이름 바꾸기")와 그룹 옮기기(8.1 "세션 그룹"). 본문 `{ name?: string \| null, group?: string \| null }`. **키가 없으면 그 값은 그대로**, `null`이면 지운다. 이름: 앞뒤 공백을 자르고, 비었거나 `null`이면 자동 이름으로 돌린다. 40자(글자 수) 넘음·제어 문자는 400. 그룹: 그 세션 프로젝트의 그룹 id만(미분류 세션·다른 프로젝트 그룹·없는 그룹은 400). 없는 세션 404. 검사가 하나라도 실패하면 아무것도 바꾸지 않는다. 200 + 바뀐 `Session`, 곧바로 `session.upserted`. 상태 전환이 아니고 `updated_at`도 바꾸지 않는다. owned·observed 둘 다(observed의 이름·그룹은 서버가 켜져 있는 동안만). id 또는 owned tag |
 | POST | `/api/sessions/:id/permission` | `{ request_id, decision: "allow" \| "deny", message? }` |
 | GET | `/api/projects/:id/memory` | `CLAUDE.md`, `CLAUDE.local.md`, `.claude/` 아래 텍스트 파일 목록과 내용 |
 | PUT | `/api/projects/:id/memory` | `{ path, content, base_hash }`. 충돌 시 409 |
@@ -886,6 +893,14 @@ pitwall은 프로세스를 실행하고 권한 요청에 답할 수 있다. 다�
   - **세션 줄 누르기 = 그 세션 터미널** (`openSession`, 카드·알림과 같은 규칙. 분할 중이면 활성 칸에 연다, 이미 다른 칸에 있으면 그 칸을 활성). 지금 보고 있는 세션 줄(보드 보기에서 `focusKey`)은 줄 배경 + 왼쪽 accent 선 + 굵은 글자로 강조, 분할의 다른 칸에 열린 세션은 글자만 한 단계 진하게. 프로젝트 줄은 그 프로젝트 빈 화면을 볼 때 강조하고, 지금 세션이 그 프로젝트에 있으면 이름만 진하게 한다. "전체 세션"·"미분류" 줄은 크게 보기·빈 화면이 아닐 때 그 범위면 강조.
   - **"전체 세션" 보드는 프로젝트별로 묶는다** (→ M6.0: 상태 묶음 "나를 기다림/작업 중/완료"로 바뀐다. 아래 "M6.0 UI 개편" 보드): 등록된 프로젝트 순서대로 머리글(꺾쇠 없는 폴더 아이콘, 이름 버튼(누르면 `openProject`), 살아 있는 수, 대기 수) + 그 아래 카드 그리드. 세션 없는 프로젝트는 머리글도 없다. 미분류(그리고 목록에 아직 없는 프로젝트 id)는 맨 뒤 "미분류" 묶음. "미분류" 범위나 테스트용 프로젝트 범위(`setFilter(ProjectFilter)`)는 묶지 않고 예전처럼 한 그리드.
   - 그대로인 것: [⋯] 메뉴(메모리/Git, 새 worktree, 등록 해제), [▶], 상태 점·개수, 알림 클릭 → `openSession`, 돌아가기 칩, 같은 프로젝트 탭, 분할, 터미널 입력.
+- **세션 그룹 (앱, 2026-12-03, 사용자 피드백 "프로젝트 하위에서도 그룹을 만들어 세션1,2,3은 대응, 4,5,6은 개발처럼 나눠 보기")**. 목업 `docs/mockups/session-groups.html`의 A안(사이드바만, 사용자 선택). 프로젝트 안에서 사용자가 이름을 붙인 그룹으로 세션 줄을 묶는다. 탭 줄·보드·분할은 그대로다.
+  - **저장** (사용자 결정: 디스크를 거의 쓰지 않고, 지우면 남는 것이 없게): 그룹 목록은 서버 `config.toml`의 그 `[[projects]]` 안 `groups`(`{ id, name }`, 없으면 키를 쓰지 않는다), 세션이 어느 그룹인지는 서버 `Session.group`과 `sessions.json` 기록의 `group`(5장). 새 파일을 만들지 않고, 앱 설정 파일에도 그룹을 두지 않는다. 그룹 접힘은 앱 메모리에만 둔다(기본 펼침, 저장하지 않음).
+  - **정리**: 그룹 풀기 → 그 그룹을 가리키는 세션과 기록에서 곧바로 지운다. 프로젝트 등록 해제 → 그룹 목록이 프로젝트 항목과 함께 사라지고 세션·기록의 `group`도 지운다. 서버가 켜질 때 프로젝트 그룹 목록에 없는 기록의 `group`을 지운다. 세션 기록 자체는 원래 규칙(50개 상한 등)대로 지워지며 그룹 값도 함께 사라진다. 프로젝트당 그룹 20개, 이름 40자 상한.
+  - **새 세션은 "그룹 없음"** (사용자 결정). [이어서 하기]·가져오기로 다시 연 세션은 원래 그룹으로 돌아간다(사용자 결정, 그 그룹이 아직 있을 때만). observed 세션도 넣을 수 있지만 서버가 켜져 있는 동안만 기억한다(이름과 같다).
+  - **트리**: 그룹이 하나라도 있는 프로젝트를 펼치면 세션 줄 대신 그룹 줄(만든 순서) → 그 아래 그 그룹 세션 줄, 마지막에 "그룹 없음" 줄 → 그룹 없는 세션 줄. 그룹 줄: 꺾쇠(누르면 접기/펴기), 이름(굵게, `muted`), 살아 있는 세션 수(흐린 작은 배지), 호버하면 [⋯](이름 바꾸기 / 그룹 풀기). 빈 그룹도 보인다(옮겨 넣을 자리). "그룹 없음" 줄은 그룹 없는 세션이 있을 때만이고 [⋯]·꺾쇠가 없다. 그룹이 하나도 없는 프로젝트는 지금과 똑같다. 세션 줄 모양·순서·"끝난 N개"·"이어서 하기" 줄은 그대로이고, 끝난 세션은 "끝난 N개"를 펼쳤을 때 자기 그룹 아래에 보인다.
+  - **만들기**: 프로젝트 [⋯] 메뉴 "새 그룹", 또는 세션 줄 오른쪽 클릭 → "그룹으로 옮기기" → "새 그룹…". 작은 창(입력칸 하나, [취소] [만들기], Enter = 만들기, 40자 넘으면 창 안 한 줄)으로 이름을 받는다. 세션 줄에서 만들었으면 만든 뒤 그 세션을 바로 넣는다. 이름 바꾸기도 같은 창.
+  - **옮기기**: 세션 줄을 끌어 그룹 줄이나 "그룹 없음" 줄에 놓는다(놓일 줄은 accent 테두리). 또는 세션 줄 오른쪽 클릭 → "그룹으로 옮기기" → 그룹들 / 그룹 없음(지금 그룹은 체크, 막힘). 다른 프로젝트 줄에는 놓을 수 없다. 저장은 `PATCH /api/sessions/:id { group }`, 화면은 `session.upserted`로 바뀐다(실패하면 오류 배너).
+  - **그룹 풀기**: 확인창 없이 바로(세션은 멈추지 않고 "그룹 없음"으로 간다). 그룹 목록은 그룹 API 응답 뒤 `GET /api/projects`로 다시 읽는다.
 - **사이드바 개편 (앱, 2026-12-02, B안)** (목업 `docs/mockups/sidebar-refresh.html`, 13장). 사용자 요청 원문: "왼쪽 목록 리스트 ui 개선하고싶은데 일단 프로젝트 위치도 좀 변경했으면 좋겠도 모양도 변경했으면 좋겠고 각 프로젝트가 구분이 좀 잘 가게 했으면좋겠는데 우리 ui 컨셉은 모던하고 심플하고 깔끔하게 하는게 목적이야", 목업 세 안 중 "B가 좋다", "B이긴 하지만 A의 그 색깔은 좋은거같아 B는 너무 진하다", 위치 변경 = "끌어서 순서 바꾸기". 앱만 바꾼다(웹·서버 그대로, 새 API 없음).
   - **순서** (위에서부터): 섹션 제목 "프로젝트" [+] → "전체 세션" → 프로젝트들 → "미분류" → 서버 오류 → "나를 기다리는 세션" 인박스(예전 맨 위에서 프로젝트 아래로) → 아래쪽 연결 상태 줄. 섹션 제목 글자는 `faint` 대신 `muted`(대비 3.3:1 → 6:1).
   - **프로젝트 줄**: 꺾쇠 + 20px 둥근 사각 아이콘(이름 첫 글자, `trim` 뒤 첫 grapheme 대문자, 빈 이름은 `?`) + 이름 13.5px. 오른쪽은 대기 세션이 있으면 대기 수 배지(`hotBg` 바탕, `hot` 글자)와 대기를 뺀 상태 점, 없으면 상태 점만. 프로젝트 줄 사이(첫 줄 위는 빼고)에 1px `lineSoft` 구분선.
@@ -1595,6 +1610,7 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-12-01 | 화면 문구 정리: 전체 보드 제목은 사이드바 줄과 같은 "전체 세션"(돌아가기 버튼은 동작이라 "전체 보기" 그대로), 사이드바 인박스 제목은 보드 묶음과 같은 "나를 기다림"(짧은 칸·필터는 "대기"), 프로젝트 추가 창의 검색 결과 없음 안내는 숨은 직접 입력칸 대신 [폴더 선택…]을 가리킨다. 말투는 합니다체, 단축키는 Ctrl+K 꼴, 경로 예시는 Windows 구분자 | 사용자 요청(한국어 개선). 같은 화면·묶음을 세 가지 이름으로 불렀고, 직접 입력칸을 폴더 선택 창 뒤로 숨긴 뒤에도 안내가 그 칸을 가리켰다 |
 | 2026-12-01 | 앱 크게 보기의 나누기 아이콘 두 개를 탭 줄에서 빼고, 탭 오른쪽 클릭 메뉴와 단축키(Ctrl+\ / Ctrl+Shift+\)로 옮긴다 | 사용자 요청("아이콘들이 여기 저기 있어서 split 저렇게 아이콘 말고 탭 오른쪽 버튼 눌러서 split"). 오른쪽에 파일·worktree 패널이 들어오면 탭 줄 아이콘이 더 늘어난다. 메뉴만 두면 기능을 찾기 어려워 메뉴 항목에 단축키를 같이 적는다. 목업 docs/mockups/worktree-tab.html (→ 2026-12-01 앱 단축키 없앰) |
 | 2026-12-03 | 세션 이름 바꾸기: 서버 `Session.name` + `PATCH /api/sessions/:id`, `sessions.json` 기록에 `name`, 앱은 탭 오른쪽 클릭 메뉴 [이름 바꾸기] 하나 | 사용자 피드백("tab 이름 고치게 해주는거"). 저장 위치는 앱 설정 대신 서버(사용자 선택): 알림·사이드바·[이어서 하기]까지 같은 이름이 보이고 앱을 다시 켜도 남는다. 이름은 사용자가 적은 표시용 값이라 프롬프트·출력 기록 금지 규칙에 걸리지 않는다. 여는 방법은 메뉴만(사용자 선택, 더블클릭 없음) |
+| 2026-12-03 | 세션 그룹: 그룹 목록은 `config.toml` 프로젝트 항목의 `groups`, 소속은 `Session.group`·`sessions.json` 기록의 `group`. 그룹 CRUD는 `/api/projects/:id/groups`, 옮기기는 `PATCH /api/sessions/:id`에 `group`을 더하고 키가 없으면 그대로로 바꿈. 앱은 사이드바 트리만(A안) | 사용자 피드백(프로젝트 안 그룹)과 결정(A안, 디스크·찌꺼기 최소, 이어서 하기는 원래 그룹, 새 세션은 그룹 없음). 앱 설정에 두면 사라진 세션의 소속이 계속 쌓이고 [이어서 하기]로 이어 받을 수 없다. 서버 기록에 두면 기록·프로젝트와 함께 지워지고 새 파일이 없다. 같은 PATCH에 이름과 그룹을 함께 받으려면 키 없음과 `null`을 구분해야 한다 |
 | 2026-12-01 | 크게 보기 탭을 끌어 칸 가장자리에 놓으면 그 방향으로 나누고, 가운데면 그 칸의 세션을 바꾼다. 다른 칸에 있던 세션은 옮긴다 | 사용자 요청("orca 보면 탭 끌어다 당겨서 split 가능하게 하자나"). 우클릭 메뉴·단축키만으로는 찾기 어렵다. 복제 대신 옮기기는 같은 PTY를 두 칸에서 그리지 않으려는 것. 사용자가 제안 동작을 승인("응 해보자") |
 | 2026-12-01 | 앱 크게 보기 오른쪽에 접는 worktree 패널을 둔다. 접고 펴는 키는 Ctrl+Shift+E (목업의 Ctrl+B 아님) | 사용자 요청("왼쪽은 프로젝트 리스트로 오른쪽에 file worktree"). Ctrl+B는 Claude Code가 실행 중 명령을 백그라운드로 보내는 키라 가로채면 안 된다. 서버 API는 이미 있는 git 요약만 쓴다. 파일 탭은 새 API와 보안 범위를 정한 뒤 따로 넣는다 (→ 2026-12-01 앱 단축키 없앰) |
 | 2026-12-01 | 릴리스 워크플로에서 `--prerelease`를 뺀다. v0.2.1은 정식(latest) 릴리스로 바꿨다 | v0.1.0~v0.2.1이 모두 사전 릴리스라 `releases/latest`가 404였다. 앱 업데이트 확인(M6.6)이 다음 버전을 찾지 못한다. install.ps1은 `releases?per_page=1`이라 영향이 없었다 |
