@@ -285,7 +285,8 @@ abstract class Strings {
   String get newLocMain;
   String get newBranch;
   String get newBranchPlaceholder;
-  String get newBranchRequired;
+  String get newBase;
+  String get newBaseDefault;
   String get newBranchSpaces;
   String get newWorktree;
   String get newWorktreePlaceholder;

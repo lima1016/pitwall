@@ -437,6 +437,7 @@ fn launch_error(e: LaunchError) -> Response {
         LaunchError::Branch(_)
         | LaunchError::MissingWorktree
         | LaunchError::UnknownWorktree(_)
+        | LaunchError::InvalidBase(_)
         | LaunchError::UnsafePrompt
         | LaunchError::InvalidResume => StatusCode::BAD_REQUEST,
         LaunchError::Git(_) => StatusCode::UNPROCESSABLE_ENTITY,

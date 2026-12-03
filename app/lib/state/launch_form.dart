@@ -10,6 +10,7 @@ class LaunchForm {
     required this.projectId,
     this.location = LaunchLocation.newWorktree,
     this.branch = '',
+    this.base = '',
     this.worktree = '',
     this.prompt = '',
   });
@@ -17,6 +18,7 @@ class LaunchForm {
   final String projectId;
   final LaunchLocation location;
   final String branch;
+  final String base;
   final String worktree;
   final String prompt;
 }
@@ -44,9 +46,8 @@ String worktreeDir(String projectPath, String branch) {
 /// 문제가 있으면 보여 줄 문구.
 String? validateLaunch(LaunchForm f) {
   if (f.location == LaunchLocation.newWorktree) {
-    final branch = f.branch.trim();
-    if (branch.isEmpty) return L.newBranchRequired;
-    if (RegExp(r'\s').hasMatch(branch)) return L.newBranchSpaces;
+    // 비어 있으면 서버가 이름을 짓는다 (DESIGN.md 4.6).
+    if (RegExp(r'\s').hasMatch(f.branch.trim())) return L.newBranchSpaces;
   }
   if (f.location == LaunchLocation.existingWorktree && f.worktree.trim().isEmpty) return L.newWorktreeRequired;
   return null;
@@ -54,10 +55,13 @@ String? validateLaunch(LaunchForm f) {
 
 CreateSessionRequest toRequest(LaunchForm f) {
   final prompt = f.prompt.trim();
+  final newTree = f.location == LaunchLocation.newWorktree;
+  String? orNull(String s) => s.trim().isEmpty ? null : s.trim();
   return CreateSessionRequest(
     projectId: f.projectId,
     location: f.location,
-    branch: f.location == LaunchLocation.newWorktree ? f.branch.trim() : null,
+    branch: newTree ? orNull(f.branch) : null,
+    base: newTree ? orNull(f.base) : null,
     worktree: f.location == LaunchLocation.existingWorktree ? f.worktree.trim() : null,
     prompt: prompt.isEmpty ? null : prompt,
   );
@@ -71,9 +75,10 @@ String commandPreview(String projectPath, LaunchForm f) {
   var cwd = projectPath;
   if (f.location == LaunchLocation.newWorktree) {
     final b = f.branch.trim();
-    final branch = b.isEmpty ? '<branch>' : b;
+    final branch = b.isEmpty ? '<auto>' : b;
+    final base = f.base.trim();
     cwd = worktreeDir(projectPath, branch);
-    lines.add('git -C ${_quote(projectPath)} worktree add ${_quote(cwd)} -b $branch');
+    lines.add('git -C ${_quote(projectPath)} worktree add ${_quote(cwd)} -b $branch${base.isEmpty ? '' : ' $base'}');
   } else if (f.location == LaunchLocation.existingWorktree) {
     final w = f.worktree.trim();
     cwd = w.isEmpty ? '<worktree>' : w;

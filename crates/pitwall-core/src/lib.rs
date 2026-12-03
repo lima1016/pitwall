@@ -10,6 +10,7 @@ pub mod jira;
 pub mod launch;
 pub mod maintenance;
 pub mod memory;
+pub mod names;
 pub mod paths;
 pub mod permission;
 pub mod process;
