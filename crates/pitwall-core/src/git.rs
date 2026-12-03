@@ -1,13 +1,42 @@
 //! git 명령 실행. `git2`는 쓰지 않는다 (DESIGN.md 3.2).
 
 use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::time::Duration;
 
-use crate::process::command;
+use crate::process::{command, output_with_timeout};
 
 use serde::Serialize;
 
+/// 읽기·작은 쓰기 git 명령의 시간 제한. 넘으면 죽이고 실패로 본다.
+const GIT_TIMEOUT: Duration = Duration::from_secs(30);
+/// `git worktree add`의 시간 제한. 체크아웃과 post-checkout hook이 오래 걸릴 수 있다.
+const GIT_WORKTREE_ADD_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// 모든 git 실행이 거치는 곳. 시간 제한을 걸고 넘으면 프로세스를 죽인다.
+fn run_git(cmd: &mut Command, timeout: Duration) -> std::io::Result<Output> {
+    output_with_timeout(cmd, timeout)
+}
+
+/// 인자에 맞는 시간 제한. `worktree add`만 길게 준다.
+fn timeout_for<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> Duration {
+    let mut it = args
+        .iter()
+        .map(|a| a.as_ref())
+        .filter(|a| *a != "--no-optional-locks");
+    if it.next() == Some("worktree".as_ref()) && it.next() == Some("add".as_ref()) {
+        GIT_WORKTREE_ADD_TIMEOUT
+    } else {
+        GIT_TIMEOUT
+    }
+}
+
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
-    let out = command("git").arg("-C").arg(dir).args(args).output().ok()?;
+    let out = run_git(
+        command("git").arg("-C").arg(dir).args(args),
+        timeout_for(args),
+    )
+    .ok()?;
     out.status
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
@@ -163,13 +192,15 @@ pub fn ls_files(dir: &Path) -> Result<String, GitError> {
 
 /// `rel`(`dir` 기준 상대 경로)이 git 무시 대상인지. 추적 중인 파일은 무시 대상이 아니다.
 pub fn is_ignored(dir: &Path, rel: &str) -> Result<bool, GitError> {
-    let out = command("git")
-        .arg("--no-optional-locks")
-        .arg("-C")
-        .arg(dir)
-        .args(["check-ignore", "-q", "--", rel])
-        .output()
-        .map_err(|e| GitError(format!("failed to run git: {e}")))?;
+    let out = run_git(
+        command("git")
+            .arg("--no-optional-locks")
+            .arg("-C")
+            .arg(dir)
+            .args(["check-ignore", "-q", "--", rel]),
+        GIT_TIMEOUT,
+    )
+    .map_err(|e| GitError(format!("failed to run git: {e}")))?;
     match out.status.code() {
         Some(0) => Ok(true),
         Some(1) => Ok(false),
@@ -191,12 +222,11 @@ pub struct GitError(pub String);
 
 /// 실패하면 stderr를 오류로 돌려준다.
 fn git_checked(dir: &Path, args: &[&std::ffi::OsStr]) -> Result<String, GitError> {
-    let out = command("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .map_err(|e| GitError(format!("failed to run git: {e}")))?;
+    let out = run_git(
+        command("git").arg("-C").arg(dir).args(args),
+        timeout_for(args),
+    )
+    .map_err(|e| GitError(format!("failed to run git: {e}")))?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
@@ -1017,5 +1047,18 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         assert!(worktree_paths(dir.path()).is_empty());
         assert_eq!(current_branch(dir.path()), None);
+    }
+
+    #[test]
+    fn worktree_add_gets_longer_timeout() {
+        assert_eq!(
+            timeout_for(&["worktree", "add", "-b", "x"]),
+            GIT_WORKTREE_ADD_TIMEOUT
+        );
+        assert_eq!(
+            timeout_for(&["--no-optional-locks", "worktree", "list"]),
+            GIT_TIMEOUT
+        );
+        assert_eq!(timeout_for(&["status", "--porcelain"]), GIT_TIMEOUT);
     }
 }

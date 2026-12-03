@@ -150,7 +150,7 @@ pitwall/
 | 직렬화 | serde, serde_json | |
 | CLI | clap | |
 | 로깅 | tracing | |
-| git | `git` 명령 실행 | `git2`는 쓰지 않는다. worktree 지원과 사용자 git 설정을 그대로 따르기 위해 |
+| git | `git` 명령 실행 | `git2`는 쓰지 않는다. worktree 지원과 사용자 git 설정을 그대로 따르기 위해. 모든 git 실행에 시간 제한을 건다(30초, `worktree add`만 120초). 넘으면 프로세스를 죽이고 git 실패로 본다 |
 | 데스크톱 앱 (M5) | Flutter 3.50 (Dart 3.14), Windows만 | 가볍다: Chromium(웹뷰) 없이 직접 그린다. 렌더러는 Skia로 고정한다(`app/windows/runner/main.cpp`, Impeller보다 메모리가 적다, 13장 2026-12-02). 빈 앱 release 빌드 약 25MB. 위젯을 직접 그리므로 꾸미기 자유도가 높다 |
 | 앱 상태 관리 | Flutter 기본 `ChangeNotifier` | 의존성 없음. 상태가 "연결 + 세션/프로젝트 목록" 하나라 riverpod의 provider 그래프가 필요 없다 (13장) |
 | 앱 HTTP/WebSocket | `dart:io` `HttpClient`, `WebSocket` | 헤더를 직접 정할 수 있어 서버 검사(7장)를 그대로 통과한다. 추가 패키지 없음 |
@@ -1513,6 +1513,7 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-11-14 | 해시는 SHA-256 (`sha2` 크레이트) | 충돌 감지가 목적이라 가볍고 표준적인 해시면 된다. 내용 길이 비교 같은 약한 방법은 같은 길이 수정에서 놓친다 |
 | 2026-11-14 | 메모리 감시는 루트 비재귀 + `.claude/` 재귀 | 루트를 재귀로 감시하면 큰 저장소(`node_modules`, `target`)에서 Linux inotify 감시 수가 폭증한다 |
 | 2026-11-14 | git 상태 조회는 `--no-optional-locks`, git 실패는 422 | 패널 조회가 세션들의 git 작업과 index 잠금으로 부딪히지 않게 한다. 422는 4.6의 git 실패 규칙과 같다 |
+| 2026-12-04 | git 명령에 시간 제한(30초, `worktree add` 120초). 넘으면 죽이고 git 실패 | 네트워크 드라이브나 멈춘 post-checkout hook에서 git이 끝나지 않으면 blocking 스레드가 영영 잡혔다 |
 | 2026-11-14 | 끝난 세션 지우기 `DELETE /api/sessions/:id` 추가 (M1~M4 밖의 작은 기능). 끝난 상태만 허용 | 끝난 세션이 보드에 계속 쌓이고 지울 방법이 없었다. 살아 있는 세션을 지우면 다음 hook에서 다시 생겨 혼란스럽고 대기 중인 권한 요청을 잃으므로 400으로 막는다 |
 | 2026-11-14 | 보드의 [×] 지우기는 서버가 끝난 상태로 보낸 카드에만 보인다 | 상태 판단은 서버 한 곳이다. owned 세션이 `/clear`로 잠깐 `ended`였다가 다시 살아나는 틈에 지우면 다음 `SessionStart`가 observed로 등록될 수 있지만, 브라우저는 그 경합을 알 수 없어 서버 상태를 그대로 따른다 |
 | 2026-11-14 | "방금 변경됨"은 클라이언트가 해시로 판단한다 | `memory.changed`에는 해시가 없다(`{ project_id, path }`). 이벤트를 받으면 목록을 다시 읽어 마지막으로 본 해시나 내가 저장한 응답 해시와 비교한다. 같으면 내 저장이 만든 이벤트라 표시하지 않는다 |
