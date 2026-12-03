@@ -39,9 +39,11 @@ class GroupController extends BoardController {
     return true;
   }
 
+  /// 서버처럼 `session.upserted`로 바뀐 세션을 돌려보낸다 (화면이 그 이벤트로 바뀌는지 본다).
   @override
   Future<bool> moveToGroup(Session s, String? groupId) async {
     moves.add((s.id, groupId));
+    debugApplyLive(SessionUpserted(moved(s, groupId)));
     return true;
   }
 
@@ -51,6 +53,22 @@ class GroupController extends BoardController {
     return true;
   }
 }
+
+Session moved(Session s, String? group) => Session(
+  id: s.id,
+  projectId: s.projectId,
+  workspace: s.workspace,
+  branch: s.branch,
+  origin: s.origin,
+  status: s.status,
+  currentActivity: s.currentActivity,
+  lastPrompt: s.lastPrompt,
+  pending: s.pending,
+  stale: s.stale,
+  startedAt: s.startedAt,
+  updatedAt: s.updatedAt,
+  group: group,
+);
 
 Session session(String id, {String project = 'p1', String? group, Status status = Status.working}) => Session(
   id: id,
@@ -164,6 +182,9 @@ void main() {
     await expand(tester, 'p1');
     await dragTo(tester, row('s2'), tester.getCenter(row('s3')));
     expect(c.moves, [('s2', 'g1')]);
+    // 접었다 펴지 않아도 곧바로 그 그룹 안에 보인다.
+    expect(top(tester, row('s2')), greaterThan(top(tester, header('p1-g1'))));
+    expect(top(tester, row('s2')), lessThan(top(tester, header('p1-g2'))));
     await tester.tap(row('s1'));
     await tester.pumpAndSettle();
     expect(c.moves, hasLength(1));
