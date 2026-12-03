@@ -119,6 +119,23 @@ abstract class Strings {
   /// 탭 오른쪽 클릭 메뉴: 그 세션의 작업 폴더 경로를 클립보드로.
   String get tabCopyPath;
 
+  /// 탭 오른쪽 클릭 메뉴: 세션 이름 바꾸기 (DESIGN.md 8.1 "탭 이름 바꾸기"). 창 제목·저장 버튼도 같이 쓴다.
+  String get tabRename;
+  String get tabRenameSave;
+
+  /// 이름이 40자를 넘을 때 입력 창 아래 한 줄.
+  String get tabRenameTooLong;
+  String renameFailed(String m);
+
+  /// 세션 그룹 (DESIGN.md 8.1 "세션 그룹"): 프로젝트 [⋯] "새 그룹", 세션 오른쪽 클릭 "그룹으로 옮기기",
+  /// 그룹 줄 [⋯] "그룹 풀기", "그룹 없음" 줄, 이름 창의 [만들기], 실패 배너.
+  String get groupNew;
+  String get groupNewEllipsis;
+  String get groupMoveTo;
+  String get groupOut;
+  String get groupUngroup;
+  String groupFailed(String m);
+
   /// 크게 보기 오른쪽 worktree 패널 (DESIGN.md 8.1 "분할 화면" 2026-12-01 오른쪽 패널).
   String get rpNewWorktree;
   String get rpStartHere;
@@ -166,6 +183,12 @@ abstract class Strings {
   String rpCleanableCount(int n);
   String rpCleanupAllConfirm(int n);
   String rpCleanedAll(int n);
+  String cleanupOfferText(String label);
+  String get cleanupOfferAction;
+  String get cleanupOfferDone;
+  String cleanupOfferFailed(String m);
+  String artifactCopied(String file, String dir);
+  String artifactCopyFailed(String file, String m);
   String rpCleanedSome(int done, int failed, String firstError);
 
   // Claude Code hook 연결 (DESIGN.md 8.1 "Claude Code 연결 카드", #40)
@@ -246,8 +269,6 @@ abstract class Strings {
   String projectsRemoveFailed(String m);
   String projectsQuickStart(String name);
   String projectsMore(String name);
-  String get projectsMoveUp;
-  String get projectsMoveDown;
   String get projectsNewSessionMenu;
   String get projectsOpenPanelMenu;
   String quickStartFailed(String name, String m);
@@ -285,7 +306,8 @@ abstract class Strings {
   String get newLocMain;
   String get newBranch;
   String get newBranchPlaceholder;
-  String get newBranchRequired;
+  String get newBase;
+  String get newBaseDefault;
   String get newBranchSpaces;
   String get newWorktree;
   String get newWorktreePlaceholder;
@@ -568,6 +590,7 @@ abstract class Strings {
   String get jiraFavFilters;
   String get jiraSavedViews;
   String get jiraSaveView;
+  String get jiraSavedEmpty;
   String get jiraSaveViewTitle;
   String get jiraViewName;
   String get jiraViewMenu;
@@ -679,6 +702,7 @@ abstract class Strings {
   String get jiraQuickStalledOff;
   String get jiraColSession;
   String get jiraTeamPick;
+  String get jiraTeamRemove;
   String get jiraTeamPickTitle;
   String jiraTeamPickHint(int max);
   String get jiraTeamNoBoards;
@@ -812,7 +836,7 @@ abstract class Strings {
   String afterAnswerBack(String name);
   String get hooksSidebarMissing;
   String get hooksSidebarOutdated;
-  String get projectsMainFolderMenu;
+  String get projectsPastConversationMenu;
   String get unseenDone;
   String get clearFinished;
   String get clearFinishedTitle;

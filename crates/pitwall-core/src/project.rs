@@ -60,6 +60,54 @@ impl Default for Config {
 pub struct ProjectEntry {
     pub name: String,
     pub path: PathBuf,
+    /// 세션 그룹 (DESIGN.md 8.1 "세션 그룹"). 비었으면 파일에 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<SessionGroup>,
+}
+
+/// 프로젝트 안에서 사용자가 이름을 붙인 세션 묶음. 세션 쪽에는 `id`만 남는다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionGroup {
+    pub id: String,
+    pub name: String,
+}
+
+/// 그룹 이름 글자 수 상한.
+pub const GROUP_NAME_MAX_CHARS: usize = 40;
+/// 프로젝트당 그룹 수 상한.
+pub const MAX_GROUPS: usize = 20;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum GroupError {
+    #[error("project not found")]
+    ProjectNotFound,
+    #[error("group not found")]
+    GroupNotFound,
+    #[error("group name is empty")]
+    Empty,
+    #[error("group name is longer than 40 characters")]
+    TooLong,
+    #[error("group name contains control characters")]
+    Invalid,
+    #[error("a group with this name already exists")]
+    Duplicate,
+    #[error("a project can have at most 20 groups")]
+    TooMany,
+}
+
+/// 앞뒤 공백을 자르고 검사한 그룹 이름.
+fn group_name(name: &str) -> Result<&str, GroupError> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(GroupError::Empty);
+    }
+    if name.chars().any(char::is_control) {
+        return Err(GroupError::Invalid);
+    }
+    if name.chars().count() > GROUP_NAME_MAX_CHARS {
+        return Err(GroupError::TooLong);
+    }
+    Ok(name)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -161,6 +209,7 @@ impl Config {
         let entry = ProjectEntry {
             name: paths::display_name(&path),
             path,
+            groups: Vec::new(),
         };
         self.projects.push(entry.clone());
         Ok(Project::new(entry.name, entry.path))
@@ -172,6 +221,112 @@ impl Config {
         self.projects.retain(|p| project_id(&p.path) != id);
         self.projects.len() != before
     }
+}
+
+impl Config {
+    fn entry_mut(&mut self, project_id: &str) -> Result<&mut ProjectEntry, GroupError> {
+        self.projects
+            .iter_mut()
+            .find(|p| project_id_of(p) == project_id)
+            .ok_or(GroupError::ProjectNotFound)
+    }
+
+    /// 그 프로젝트의 그룹(만든 순서). 없는 프로젝트면 빈 목록.
+    pub fn groups(&self, project_id: &str) -> &[SessionGroup] {
+        self.projects
+            .iter()
+            .find(|p| project_id_of(p) == project_id)
+            .map_or(&[], |p| p.groups.as_slice())
+    }
+
+    pub fn has_group(&self, project_id: &str, group_id: &str) -> bool {
+        self.groups(project_id).iter().any(|g| g.id == group_id)
+    }
+
+    /// 그룹을 만든다. id는 16진수 8자(프로젝트 안에서 겹치지 않게).
+    pub fn create_group(
+        &mut self,
+        project_id: &str,
+        name: &str,
+    ) -> Result<SessionGroup, GroupError> {
+        let name = group_name(name)?;
+        let entry = self.entry_mut(project_id)?;
+        if entry.groups.iter().any(|g| g.name == name) {
+            return Err(GroupError::Duplicate);
+        }
+        if entry.groups.len() >= MAX_GROUPS {
+            return Err(GroupError::TooMany);
+        }
+        let id = loop {
+            let id = uuid::Uuid::new_v4().simple().to_string()[..8].to_owned();
+            if !entry.groups.iter().any(|g| g.id == id) {
+                break id;
+            }
+        };
+        let group = SessionGroup {
+            id,
+            name: name.to_owned(),
+        };
+        entry.groups.push(group.clone());
+        Ok(group)
+    }
+
+    pub fn rename_group(
+        &mut self,
+        project_id: &str,
+        group_id: &str,
+        name: &str,
+    ) -> Result<SessionGroup, GroupError> {
+        let name = group_name(name)?;
+        let entry = self.entry_mut(project_id)?;
+        if entry
+            .groups
+            .iter()
+            .any(|g| g.name == name && g.id != group_id)
+        {
+            return Err(GroupError::Duplicate);
+        }
+        let group = entry
+            .groups
+            .iter_mut()
+            .find(|g| g.id == group_id)
+            .ok_or(GroupError::GroupNotFound)?;
+        group.name = name.to_owned();
+        Ok(group.clone())
+    }
+
+    /// 그룹을 목록의 [position] 자리(옮긴 뒤 기준, 0부터)로 옮긴다. 끝을 넘으면 맨 끝.
+    pub fn move_group(
+        &mut self,
+        project_id: &str,
+        group_id: &str,
+        position: usize,
+    ) -> Result<SessionGroup, GroupError> {
+        let entry = self.entry_mut(project_id)?;
+        let from = entry
+            .groups
+            .iter()
+            .position(|g| g.id == group_id)
+            .ok_or(GroupError::GroupNotFound)?;
+        let group = entry.groups.remove(from);
+        let to = position.min(entry.groups.len());
+        entry.groups.insert(to, group.clone());
+        Ok(group)
+    }
+
+    pub fn delete_group(&mut self, project_id: &str, group_id: &str) -> Result<(), GroupError> {
+        let entry = self.entry_mut(project_id)?;
+        let before = entry.groups.len();
+        entry.groups.retain(|g| g.id != group_id);
+        if entry.groups.len() == before {
+            return Err(GroupError::GroupNotFound);
+        }
+        Ok(())
+    }
+}
+
+fn project_id_of(entry: &ProjectEntry) -> ProjectId {
+    project_id(&entry.path)
 }
 
 /// 프로젝트와 그 worktree 경로들. cwd 매칭에 쓴다.
@@ -261,6 +416,89 @@ done = false
         ));
         assert!(cfg.remove_project(&p.id));
         assert!(!cfg.remove_project(&p.id));
+    }
+
+    /// 세션 그룹: 만들기·이름 바꾸기·지우기, 검사, 비었으면 파일에 `groups` 키가 없다.
+    #[test]
+    fn groups_create_rename_delete_and_validate() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let mut cfg = Config::default();
+        let p = cfg.add_project(dir.path()).unwrap();
+        cfg.save(&path).unwrap();
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("groups"));
+
+        let a = cfg.create_group(&p.id, "  대응 ").unwrap();
+        assert_eq!(a.name, "대응");
+        assert_eq!(a.id.len(), 8);
+        assert!(a.id.chars().all(|c| c.is_ascii_hexdigit()));
+        let b = cfg.create_group(&p.id, "개발").unwrap();
+        assert_ne!(a.id, b.id);
+        assert_eq!(cfg.groups(&p.id), [a.clone(), b.clone()]);
+        assert!(cfg.has_group(&p.id, &a.id));
+
+        assert_eq!(cfg.create_group(&p.id, "대응"), Err(GroupError::Duplicate));
+        assert_eq!(cfg.create_group(&p.id, "  "), Err(GroupError::Empty));
+        assert_eq!(cfg.create_group(&p.id, "a\tb"), Err(GroupError::Invalid));
+        let max = "가".repeat(GROUP_NAME_MAX_CHARS);
+        assert_eq!(
+            cfg.create_group(&p.id, &format!("{max}가")),
+            Err(GroupError::TooLong)
+        );
+        assert_eq!(
+            cfg.create_group("nope", "x"),
+            Err(GroupError::ProjectNotFound)
+        );
+
+        // 이름 바꾸기: 자기 이름 그대로는 된다, 다른 그룹 이름은 안 된다.
+        assert_eq!(cfg.rename_group(&p.id, &a.id, "대응").unwrap().name, "대응");
+        assert_eq!(
+            cfg.rename_group(&p.id, &a.id, "개발"),
+            Err(GroupError::Duplicate)
+        );
+        assert_eq!(cfg.rename_group(&p.id, &a.id, "CS").unwrap().name, "CS");
+        assert_eq!(
+            cfg.rename_group(&p.id, "nope", "x"),
+            Err(GroupError::GroupNotFound)
+        );
+
+        // 순서 옮기기 (v2): 자리는 옮긴 뒤 목록에서의 위치, 끝을 넘으면 맨 끝.
+        let c = cfg.create_group(&p.id, "리뷰").unwrap();
+        let order = |cfg: &Config| -> Vec<String> {
+            cfg.groups(&p.id).iter().map(|g| g.id.clone()).collect()
+        };
+        cfg.move_group(&p.id, &c.id, 0).unwrap();
+        assert_eq!(order(&cfg), [c.id.clone(), a.id.clone(), b.id.clone()]);
+        cfg.move_group(&p.id, &c.id, 99).unwrap();
+        assert_eq!(order(&cfg), [a.id.clone(), b.id.clone(), c.id.clone()]);
+        cfg.move_group(&p.id, &a.id, 1).unwrap();
+        assert_eq!(order(&cfg), [b.id.clone(), a.id.clone(), c.id.clone()]);
+        assert_eq!(
+            cfg.move_group(&p.id, "nope", 0),
+            Err(GroupError::GroupNotFound)
+        );
+        cfg.delete_group(&p.id, &c.id).unwrap();
+
+        cfg.save(&path).unwrap();
+        assert_eq!(Config::load(&path).unwrap(), cfg);
+
+        cfg.delete_group(&p.id, &a.id).unwrap();
+        assert_eq!(
+            cfg.delete_group(&p.id, &a.id),
+            Err(GroupError::GroupNotFound)
+        );
+        cfg.delete_group(&p.id, &b.id).unwrap();
+        cfg.save(&path).unwrap();
+        assert!(
+            !std::fs::read_to_string(&path).unwrap().contains("groups"),
+            "다 지우면 키도 남지 않는다"
+        );
+
+        // 상한.
+        for i in 0..MAX_GROUPS {
+            cfg.create_group(&p.id, &format!("g{i}")).unwrap();
+        }
+        assert_eq!(cfg.create_group(&p.id, "more"), Err(GroupError::TooMany));
     }
 
     #[test]

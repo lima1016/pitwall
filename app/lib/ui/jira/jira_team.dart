@@ -779,8 +779,19 @@ Future<void> showTeamBoardPicker(BuildContext context, JiraTeamController team) 
                   padding: EdgeInsets.all(12),
                   child: Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))),
                 )
-              else if (err != null)
-                InlineError(jiraErrorText(err))
+              else if (err != null) ...[
+                InlineError(jiraErrorText(err)),
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: PwButton(
+                    key: const ValueKey('jira-team-boards-retry'),
+                    label: L.jiraRetry,
+                    kind: ButtonKind.secondary,
+                    onPressed: team.loadBoards,
+                  ),
+                ),
+              ]
               else if (team.boards.isEmpty)
                 Text(L.jiraTeamNoBoards, style: F.text(size: 12.5, color: p.faint))
               else

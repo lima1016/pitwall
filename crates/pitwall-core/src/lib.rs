@@ -1,6 +1,7 @@
 //! pitwall 도메인 로직. axum이나 HTTP 타입에 의존하지 않는다.
 
 pub mod accounts;
+pub mod artifacts;
 pub mod discover;
 pub mod events;
 pub mod files;
@@ -10,6 +11,7 @@ pub mod jira;
 pub mod launch;
 pub mod maintenance;
 pub mod memory;
+pub mod names;
 pub mod paths;
 pub mod permission;
 pub mod process;

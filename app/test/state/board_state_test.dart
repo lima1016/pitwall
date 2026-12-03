@@ -106,7 +106,17 @@ void main() {
   });
 
   group('오래 켜 두기 (DESIGN.md M6.7)', () {
-    Session changed(Session x, {String? activity, String? prompt, DateTime? updated, Status? status, String? branch, bool? stale}) =>
+    Session changed(
+      Session x, {
+      String? activity,
+      String? prompt,
+      DateTime? updated,
+      Status? status,
+      String? branch,
+      bool? stale,
+      String? group,
+      String? customName,
+    }) =>
         Session(
           id: x.id,
           projectId: x.projectId,
@@ -120,6 +130,8 @@ void main() {
           stale: stale ?? x.stale,
           startedAt: x.startedAt,
           updatedAt: updated ?? x.updatedAt,
+          group: group ?? x.group,
+          customName: customName ?? x.customName,
         );
 
     test('활동 글자(current_activity, last_prompt, updated_at)만 바뀐 갱신을 가린다', () {
@@ -130,6 +142,9 @@ void main() {
       expect(onlyActivityChanged(a, changed(a, stale: true)), isFalse);
       expect(onlyActivityChanged(a, s('a', project: 'p2')), isFalse);
       expect(onlyActivityChanged(a, s('a', tag: 'tag-1')), isFalse, reason: 'observed → owned');
+      // 2026-12-04 사용자 보고 "그룹에 끌어 놓아도 바로 반영 안 되고 접었다 펴야 들어간다": 그룹·이름은 사이드바에 보인다.
+      expect(onlyActivityChanged(a, changed(a, group: 'g1')), isFalse);
+      expect(onlyActivityChanged(a, changed(a, customName: '로그인')), isFalse);
     });
 
     test('대기 중인 세션은 인박스가 시간을 보이므로 활동만 바뀌어도 가리지 않는다', () {

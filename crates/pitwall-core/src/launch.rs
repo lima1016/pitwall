@@ -2,13 +2,14 @@
 //! 작업 위치를 정하고(필요하면 worktree 생성) PTY로 claude를 띄운 뒤 보드에 등록한다.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
 use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::git::{self, BranchError, GitError};
+use crate::names;
 use crate::paths;
 use crate::project::Project;
 use crate::pty::{self, Attachment, PtyError, PtyManager, SpawnSpec};
@@ -32,12 +33,19 @@ pub enum Location {
 pub struct LaunchRequest {
     pub project_id: String,
     pub location: Location,
+    /// 새 worktree 브랜치. 없거나 공백뿐이면 서버가 짓는다 (DESIGN.md 4.6).
     #[serde(default)]
     pub branch: Option<String>,
+    /// 새 worktree가 갈라질 기준. 없으면 [`git::default_base`].
+    #[serde(default)]
+    pub base: Option<String>,
     #[serde(default)]
     pub worktree: Option<PathBuf>,
     #[serde(default)]
     pub prompt: Option<String>,
+    /// 이전 대화 열기: id 없이 `claude --resume`(대화 고르기). DESIGN.md 6.1 "`resume: true`".
+    #[serde(default)]
+    pub resume: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -46,6 +54,8 @@ pub enum LaunchError {
     ProjectNotFound,
     #[error(transparent)]
     Branch(#[from] BranchError),
+    #[error("invalid base: {0}")]
+    InvalidBase(String),
     #[error("worktree path is required")]
     MissingWorktree,
     #[error("not a worktree of this project: {0}")]
@@ -54,6 +64,8 @@ pub enum LaunchError {
         "the first prompt contains characters that cmd.exe would interpret (\" % ^ & | < > ! ( ) or a newline); start without a prompt and type it in the terminal"
     )]
     UnsafePrompt,
+    #[error("opening a past conversation needs an existing folder and no first prompt")]
+    InvalidResume,
     #[error(transparent)]
     Git(#[from] GitError),
     #[error("'{0}' was not found in PATH")]
@@ -78,6 +90,8 @@ pub struct Launcher {
     program: String,
     /// 세션 hook 설정 파일 (DESIGN.md 4.5 "세션 hook"). 있으면 `claude --settings <이 파일>`로 띄운다.
     session_settings: Option<PathBuf>,
+    /// 새 worktree 이름 고르기와 `git worktree add`를 한 번에 하나씩 (DESIGN.md 4.6).
+    new_worktree: Mutex<()>,
 }
 
 impl Launcher {
@@ -91,6 +105,7 @@ impl Launcher {
             ptys: PtyManager::default(),
             program: program.into(),
             session_settings: None,
+            new_worktree: Mutex::new(()),
         }
     }
 
@@ -123,16 +138,19 @@ impl Launcher {
             .as_deref()
             .map(str::trim)
             .filter(|p| !p.is_empty());
+        if req.resume && (prompt.is_some() || req.location == Location::NewWorktree) {
+            return Err(LaunchError::InvalidResume);
+        }
         if let Some(p) = prompt {
             check_prompt(&program, p)?;
         }
-        let (workspace, branch) = resolve_workspace(&project, req)?;
-        self.spawn_owned(
-            program,
-            workspace,
-            branch,
-            prompt.map(str::to_owned).into_iter().collect(),
-        )
+        let (workspace, branch) = if req.location == Location::NewWorktree {
+            let _one = self.new_worktree.lock().unwrap_or_else(|e| e.into_inner());
+            resolve_workspace(&project, req)?
+        } else {
+            resolve_workspace(&project, req)?
+        };
+        self.spawn_owned(program, workspace, branch, claude_args(prompt, req.resume))
     }
 
     /// 이미 정해진 작업 폴더에서 주어진 인자로 claude를 owned로 띄운다 (M6.3 세션 복원).
@@ -157,13 +175,7 @@ impl Launcher {
             .board
             .register_owned(tag, workspace.clone(), branch, Utc::now());
         let board = self.board.clone();
-        let spec = SpawnSpec {
-            program,
-            args: with_settings(self.session_settings.as_deref(), args),
-            cwd: workspace,
-            cols: INITIAL_COLS,
-            rows: INITIAL_ROWS,
-        };
+        let spec = owned_spec(program, workspace, self.session_settings.as_deref(), args);
         let spawned = self.ptys.spawn(
             tag,
             spec,
@@ -224,6 +236,14 @@ impl Launcher {
     }
 }
 
+/// 새 세션의 claude 인자(세션 hook 앞붙이기 전). 첫 지시는 한 인자로, 이전 대화 열기는 id 없는 `--resume`.
+fn claude_args(prompt: Option<&str>, resume: bool) -> Vec<String> {
+    if resume {
+        return vec!["--resume".to_owned()];
+    }
+    prompt.map(str::to_owned).into_iter().collect()
+}
+
 /// 세션 hook: `--settings <파일>`을 다른 인자(첫 지시, `--resume <id>`)보다 앞에 둔다 (DESIGN.md 4.5 "세션 hook").
 /// 새 세션과 [이어서 하기](M6.3) 둘 다 이 길로 띄운다. 빠지면 서버가 그 세션의 hook을 버린다.
 fn with_settings(settings: Option<&Path>, rest: Vec<String>) -> Vec<String> {
@@ -236,6 +256,30 @@ fn with_settings(settings: Option<&Path>, rest: Vec<String>) -> Vec<String> {
     args
 }
 
+/// owned 세션 실행 명령. 세션 hook이 켜져 있으면 `--settings <파일>`을 붙이고
+/// [`pty::SESSION_HOOKS_ENV`]`=1`을 심는다. 전역 hook은 이 값을 보고 바로 끝난다
+/// (DESIGN.md 4.5 "세션 hook"). 둘은 늘 함께 간다.
+fn owned_spec(
+    program: PathBuf,
+    cwd: PathBuf,
+    settings: Option<&Path>,
+    args: Vec<String>,
+) -> SpawnSpec {
+    let env = if settings.is_some() {
+        vec![(pty::SESSION_HOOKS_ENV.to_owned(), "1".to_owned())]
+    } else {
+        Vec::new()
+    };
+    SpawnSpec {
+        program,
+        args: with_settings(settings, args),
+        cwd,
+        cols: INITIAL_COLS,
+        rows: INITIAL_ROWS,
+        env,
+    }
+}
+
 #[cfg(test)]
 fn spawn_spec(
     program: PathBuf,
@@ -244,13 +288,12 @@ fn spawn_spec(
     prompt: Option<&str>,
 ) -> SpawnSpec {
     // 첫 지시는 `claude "<prompt>"` 실행 인자로 넘긴다 (13장).
-    SpawnSpec {
+    owned_spec(
         program,
-        args: with_settings(settings, prompt.map(str::to_owned).into_iter().collect()),
         cwd,
-        cols: INITIAL_COLS,
-        rows: INITIAL_ROWS,
-    }
+        settings,
+        prompt.map(str::to_owned).into_iter().collect(),
+    )
 }
 
 /// Windows 배치 파일은 인자를 cmd.exe가 다시 해석한다 (DESIGN.md 4.5, 13장).
@@ -276,6 +319,14 @@ pub(crate) fn is_cmd_special(c: char) -> bool {
     )
 }
 
+/// 쓰이지 않는 서킷 이름 (DESIGN.md 4.6): 로컬 브랜치도, `<project>-<이름>` 폴더도 없는 것.
+fn auto_branch(project: &Path) -> String {
+    let seed = Uuid::new_v4().as_u128() as u64;
+    names::pick(seed, |name| {
+        git::branch_exists(project, name) || git::default_worktree_dir(project, name).exists()
+    })
+}
+
 /// 작업 위치와 브랜치를 정한다. 새 worktree면 여기서 만든다.
 fn resolve_workspace(
     project: &Project,
@@ -283,11 +334,21 @@ fn resolve_workspace(
 ) -> Result<(PathBuf, Option<String>), LaunchError> {
     match req.location {
         Location::NewWorktree => {
-            let branch = req.branch.as_deref().unwrap_or("");
-            git::validate_branch(&project.path, branch)?;
-            let dir = git::default_worktree_dir(&project.path, branch);
-            git::add_worktree(&project.path, &dir, branch)?;
-            Ok((paths::normalize(&dir), Some(branch.to_owned())))
+            let base = match req.base.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
+                Some(b) if git::validate_base(&project.path, b) => Some(b.to_owned()),
+                Some(b) => return Err(LaunchError::InvalidBase(b.to_owned())),
+                None => git::default_base(&project.path),
+            };
+            let branch = match req.branch.as_deref().filter(|b| !b.trim().is_empty()) {
+                Some(b) => {
+                    git::validate_branch(&project.path, b)?;
+                    b.to_owned()
+                }
+                None => auto_branch(&project.path),
+            };
+            let dir = git::default_worktree_dir(&project.path, &branch);
+            git::add_worktree_from(&project.path, &dir, &branch, base.as_deref())?;
+            Ok((paths::normalize(&dir), Some(branch)))
         }
         Location::ExistingWorktree => {
             let wanted = req.worktree.as_ref().ok_or(LaunchError::MissingWorktree)?;
@@ -345,8 +406,10 @@ mod tests {
             project_id: f.project.id.clone(),
             location,
             branch: None,
+            base: None,
             worktree: None,
             prompt: None,
+            resume: false,
         }
     }
 
@@ -394,16 +457,11 @@ mod tests {
     #[test]
     fn invalid_branch_creates_nothing() {
         let f = fixture(shell());
-        for (branch, want) in [
-            (None, BranchError::Empty),
-            (Some("has space"), BranchError::Whitespace),
-        ] {
-            let mut r = req(&f, Location::NewWorktree);
-            r.branch = branch.map(Into::into);
-            match f.launcher.launch(&r) {
-                Err(LaunchError::Branch(e)) => assert_eq!(e, want),
-                other => panic!("{other:?}"),
-            }
+        let mut r = req(&f, Location::NewWorktree);
+        r.branch = Some("has space".into());
+        match f.launcher.launch(&r) {
+            Err(LaunchError::Branch(e)) => assert_eq!(e, BranchError::Whitespace),
+            other => panic!("{other:?}"),
         }
         let mut r = req(&f, Location::NewWorktree);
         r.branch = Some("a..b".into());
@@ -412,6 +470,90 @@ mod tests {
             Err(LaunchError::Branch(BranchError::Invalid(_)))
         ));
         assert!(f.launcher.board().sessions(None).is_empty());
+    }
+
+    fn git_out(dir: &Path, args: &[&str]) -> String {
+        let out = crate::process::command("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
+    #[test]
+    fn empty_branch_gets_an_unused_circuit_name() {
+        let f = fixture(shell());
+        // 목록 이름 하나만 남기고 모두 쓰인 것으로 만든다: 반은 브랜치, 반은 폴더.
+        let free = names::CIRCUITS[7];
+        for (i, n) in names::CIRCUITS.iter().enumerate() {
+            if *n == free {
+                continue;
+            }
+            if i % 2 == 0 {
+                git_out(&f.repo, &["branch", n]);
+            } else {
+                std::fs::create_dir(git::default_worktree_dir(&f.repo, n)).unwrap();
+            }
+        }
+        // 남은 이름이 먼저, 그다음은 다 쓰였으니 숫자가 붙는다(어느 이름인지는 무작위).
+        for (blank, check) in [
+            (
+                None,
+                Box::new(move |b: &str| b == free) as Box<dyn Fn(&str) -> bool>,
+            ),
+            (Some("   "), Box::new(|b: &str| b.ends_with("-2"))),
+        ] {
+            let mut r = req(&f, Location::NewWorktree);
+            r.branch = blank.map(Into::into);
+            let s = f.launcher.launch(&r).unwrap();
+            let got = s.branch.clone().unwrap();
+            assert!(check(&got), "{got}");
+            let wt = git::default_worktree_dir(&f.repo, &got);
+            assert_eq!(paths::compare_key(&s.workspace), paths::compare_key(&wt));
+            f.launcher.stop(&s.id).unwrap();
+        }
+    }
+
+    #[test]
+    fn new_worktree_branches_off_the_default_base_or_the_given_one() {
+        let f = fixture(shell());
+        git_out(&f.repo, &["branch", "-M", "main"]);
+        let main = git_out(&f.repo, &["rev-parse", "HEAD"]);
+        // 메인 폴더는 다른 브랜치에 커밋이 하나 더 있다.
+        git_out(&f.repo, &["switch", "-q", "-c", "other"]);
+        git_out(&f.repo, &["commit", "-q", "--allow-empty", "-m", "other"]);
+        let other = git_out(&f.repo, &["rev-parse", "HEAD"]);
+
+        let mut r = req(&f, Location::NewWorktree);
+        r.branch = Some("from-default".into());
+        let s = f.launcher.launch(&r).unwrap();
+        assert_eq!(git_out(&s.workspace, &["rev-parse", "HEAD"]), main);
+        f.launcher.stop(&s.id).unwrap();
+
+        r.branch = Some("from-other".into());
+        r.base = Some("other".into());
+        let s = f.launcher.launch(&r).unwrap();
+        assert_eq!(git_out(&s.workspace, &["rev-parse", "HEAD"]), other);
+        f.launcher.stop(&s.id).unwrap();
+
+        for bad in ["nope", "-x"] {
+            r.branch = Some("bad-base".into());
+            r.base = Some(bad.into());
+            assert!(
+                matches!(f.launcher.launch(&r), Err(LaunchError::InvalidBase(_))),
+                "{bad}"
+            );
+        }
+        assert!(!f.root.join("app-bad-base").exists());
     }
 
     #[test]
@@ -578,6 +720,19 @@ mod tests {
         assert_eq!(spec.args.len(), 2);
     }
 
+    /// 세션 hook으로 띄울 때만 전역 hook을 건너뛰라는 표시를 심는다.
+    #[test]
+    fn session_hooks_flag_env_only_with_settings() {
+        let settings = Path::new("/home/me/.pitwall/session-hooks.json");
+        let on = spawn_spec("claude".into(), "/w".into(), Some(settings), None);
+        assert_eq!(
+            on.env,
+            vec![(pty::SESSION_HOOKS_ENV.to_owned(), "1".to_owned())]
+        );
+        let off = spawn_spec("claude".into(), "/w".into(), None, Some("go"));
+        assert!(off.env.is_empty());
+    }
+
     #[test]
     fn session_settings_are_off_by_default_and_turn_on_with_a_safe_path() {
         let f = fixture(shell());
@@ -608,6 +763,45 @@ mod tests {
             assert!(check_prompt(exe, bad).is_ok(), "{bad:?}");
         }
         assert!(check_prompt(bat, "fix the login bug, then run tests.").is_ok());
+    }
+
+    /// 이전 대화 열기 (DESIGN.md 6.1 "`resume: true`"): id 없이 `--resume`만 넘긴다.
+    #[test]
+    fn resume_runs_picker_without_an_id() {
+        assert_eq!(claude_args(None, true), vec!["--resume".to_owned()]);
+        assert_eq!(claude_args(Some("go"), false), vec!["go".to_owned()]);
+        assert!(claude_args(None, false).is_empty());
+        let r: LaunchRequest = serde_json::from_value(serde_json::json!({
+            "project_id": "p", "location": "main_folder"
+        }))
+        .unwrap();
+        assert!(!r.resume, "기본은 새 대화");
+    }
+
+    /// 새 worktree에는 지난 대화가 없고, `--resume` 뒤의 첫 지시는 대화 id로 읽힌다. 아무것도 만들지 않는다.
+    #[test]
+    fn resume_rejects_new_worktree_and_prompt() {
+        let f = fixture(shell());
+        let mut r = req(&f, Location::NewWorktree);
+        r.branch = Some("feat".into());
+        r.resume = true;
+        assert!(matches!(
+            f.launcher.launch(&r),
+            Err(LaunchError::InvalidResume)
+        ));
+        assert!(!f.root.join("app-feat").exists());
+        let mut r = req(&f, Location::MainFolder);
+        r.resume = true;
+        r.prompt = Some("go".into());
+        assert!(matches!(
+            f.launcher.launch(&r),
+            Err(LaunchError::InvalidResume)
+        ));
+        assert!(f.launcher.board().sessions(None).is_empty());
+        // 빈 첫 지시는 없는 것과 같다.
+        r.prompt = Some("  ".into());
+        let s = f.launcher.launch(&r).unwrap();
+        f.launcher.stop(&s.id).unwrap();
     }
 
     #[test]

@@ -20,8 +20,10 @@ use pitwall_core::maintenance;
 use pitwall_core::memory::{self, MemoryError};
 use pitwall_core::paths;
 use pitwall_core::permission::Decision;
-use pitwall_core::project::AddProjectError;
-use pitwall_core::session::registry::{BoardError, DismissError, RespondError, StopError};
+use pitwall_core::project::{AddProjectError, GroupError};
+use pitwall_core::session::registry::{
+    BoardError, DismissError, RenameError, RespondError, SessionPatch, StopError,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
@@ -38,6 +40,10 @@ fn board_error(e: BoardError) -> Response {
         BoardError::Add(AddProjectError::NotFound(_)) => StatusCode::BAD_REQUEST,
         BoardError::Add(AddProjectError::Duplicate(_)) => StatusCode::CONFLICT,
         BoardError::Config(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        BoardError::Group(GroupError::ProjectNotFound | GroupError::GroupNotFound) => {
+            StatusCode::NOT_FOUND
+        }
+        BoardError::Group(_) => StatusCode::BAD_REQUEST,
     };
     error(status, e)
 }
@@ -191,6 +197,7 @@ pub async fn remove_project(State(st): State<AppState>, Path(id): Path<String>) 
         let r = s.board.remove_project(&id);
         if matches!(r, Ok(true)) {
             s.sync_memory_watch();
+            s.prune_group_records();
         }
         r
     })
@@ -437,7 +444,9 @@ fn launch_error(e: LaunchError) -> Response {
         LaunchError::Branch(_)
         | LaunchError::MissingWorktree
         | LaunchError::UnknownWorktree(_)
-        | LaunchError::UnsafePrompt => StatusCode::BAD_REQUEST,
+        | LaunchError::InvalidBase(_)
+        | LaunchError::UnsafePrompt
+        | LaunchError::InvalidResume => StatusCode::BAD_REQUEST,
         LaunchError::Git(_) => StatusCode::UNPROCESSABLE_ENTITY,
         LaunchError::ProgramNotFound(_) | LaunchError::Spawn(_) => {
             StatusCode::INTERNAL_SERVER_ERROR
@@ -480,6 +489,113 @@ pub async fn dismiss_session(State(st): State<AppState>, Path(id): Path<String>)
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e @ DismissError::NotFound) => error(StatusCode::NOT_FOUND, e),
         Err(e @ DismissError::NotTerminal) => error(StatusCode::BAD_REQUEST, e),
+    }
+}
+
+/// 키가 있으면 `Some`(값이 null이면 `Some(None)`), 없으면 `#[serde(default)]`로 `None`.
+fn present<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
+}
+
+#[derive(Deserialize)]
+pub struct UpdateSession {
+    /// null이나 빈 문자열이면 자동 이름으로 돌린다. 키가 없으면 그대로.
+    #[serde(default, deserialize_with = "present")]
+    name: Option<Option<String>>,
+    /// 그 세션 프로젝트의 그룹 id. null이면 "그룹 없음". 키가 없으면 그대로.
+    #[serde(default, deserialize_with = "present")]
+    group: Option<Option<String>>,
+}
+
+/// `PATCH /api/sessions/:id` — 세션 이름(탭 이름 바꾸기)과 그룹(세션 그룹). 바뀐 세션을 돌려준다.
+pub async fn update_session(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<UpdateSession>,
+) -> Response {
+    let patch = SessionPatch {
+        name: body.name,
+        group: body.group,
+    };
+    match st.board.update_session(&id, patch) {
+        Ok(session) => Json(session).into_response(),
+        Err(e @ RenameError::NotFound) => error(StatusCode::NOT_FOUND, e),
+        Err(e @ (RenameError::TooLong | RenameError::Invalid | RenameError::UnknownGroup)) => {
+            error(StatusCode::BAD_REQUEST, e)
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct GroupName {
+    name: String,
+}
+
+/// `PATCH /api/projects/:id/groups/:group_id` 본문. 둘 다 없으면 400.
+#[derive(Deserialize)]
+pub struct UpdateGroup {
+    name: Option<String>,
+    position: Option<usize>,
+}
+
+/// `POST /api/projects/:id/groups` — 세션 그룹 만들기 (DESIGN.md 8.1 "세션 그룹").
+pub async fn create_group(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<GroupName>,
+) -> Response {
+    let s = st.clone();
+    match blocking(move || s.board.create_group(&id, &body.name)).await {
+        Some(Ok(group)) => (StatusCode::CREATED, Json(group)).into_response(),
+        Some(Err(e)) => board_error(e),
+        None => internal(),
+    }
+}
+
+/// `PATCH /api/projects/:id/groups/:group_id` — 그룹 이름 바꾸기·순서 옮기기.
+pub async fn update_group(
+    State(st): State<AppState>,
+    Path((id, group)): Path<(String, String)>,
+    Json(body): Json<UpdateGroup>,
+) -> Response {
+    if body.name.is_none() && body.position.is_none() {
+        return error(StatusCode::BAD_REQUEST, "name 또는 position이 필요합니다");
+    }
+    let s = st.clone();
+    match blocking(move || {
+        s.board
+            .update_group(&id, &group, body.name.as_deref(), body.position)
+    })
+    .await
+    {
+        Some(Ok(group)) => Json(group).into_response(),
+        Some(Err(e)) => board_error(e),
+        None => internal(),
+    }
+}
+
+/// `DELETE /api/projects/:id/groups/:group_id` — 그룹 풀기. 세션과 기록에서도 지운다.
+pub async fn delete_group(
+    State(st): State<AppState>,
+    Path((id, group)): Path<(String, String)>,
+) -> Response {
+    let s = st.clone();
+    let result = blocking(move || {
+        let r = s.board.delete_group(&id, &group);
+        if r.is_ok() {
+            s.prune_group_records();
+        }
+        r
+    })
+    .await;
+    match result {
+        Some(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Some(Err(e)) => board_error(e),
+        None => internal(),
     }
 }
 

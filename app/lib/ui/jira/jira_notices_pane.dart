@@ -1,5 +1,6 @@
 // 큰 화면 가운데의 알림 (spec §5.6, 목업 C). 오늘 / 어제 / 이전으로 묶고, 전체·할당·멘션으로 거른다.
 // 보이기만 해서는 읽음이 아니다: 누른 알림, 줄의 [읽음], [모두 읽음]만 읽음이 된다.
+// [모두 지우기]는 지금 거르기로 보이는 알림을 한 번에 숨긴다(줄의 [숨기기]와 같다).
 // 목록 조각([JiraNoticeFeed])은 데이터와 콜백만 받는다. 작업 공간 틀이 바뀌어도 그대로 쓴다.
 
 import 'package:material_ui/material_ui.dart';
@@ -118,6 +119,19 @@ class _JiraNoticesPaneState extends State<JiraNoticesPane> {
                     kind: ButtonKind.secondary,
                     label: L.jiraReadAll,
                     onPressed: j.unread > 0 ? j.markRead : null,
+                  ),
+                  Builder(
+                    builder: (context) {
+                      final shown = [
+                        for (final n in jiraNoticeItems(j.notices, _filter, DateTime.now()).whereType<JiraNotice>()) n.key,
+                      ];
+                      return PwButton(
+                        key: const ValueKey('jira-clear-all'),
+                        kind: ButtonKind.secondary,
+                        label: L.jiraClearAll,
+                        onPressed: shown.isEmpty ? null : () => j.hideAll(shown),
+                      );
+                    },
                   ),
                 ],
               ),

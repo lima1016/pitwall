@@ -2,6 +2,7 @@
 
 mod accounts;
 mod api;
+mod artifacts;
 pub mod auth;
 mod jira;
 mod jira_workspace;
@@ -16,7 +17,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::middleware;
-use axum::routing::{delete, get, post, put};
+use axum::routing::{delete, get, patch, post, put};
 use pitwall_core::launch::Launcher;
 use pitwall_core::memory::watch::MemoryWatcher;
 use pitwall_core::restore::Restore;
@@ -156,6 +157,15 @@ impl AppState {
         }
     }
 
+    /// `sessions.json` 기록에서 더는 없는 세션 그룹을 지운다. 블로킹. 실패는 경고만 (DESIGN.md 8.1 "세션 그룹").
+    pub fn prune_group_records(&self) {
+        if let Some(restore) = &self.restore
+            && let Err(e) = restore.prune_groups(&self.board)
+        {
+            tracing::warn!("cannot write sessions.json: {e}");
+        }
+    }
+
     /// 감시 대상을 등록된 프로젝트에 맞춘다. 블로킹이다 (감시 등록이 파일 시스템을 본다).
     pub fn sync_memory_watch(&self) {
         let Some(watch) = &self.memory_watch else {
@@ -242,6 +252,11 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/discover", get(api::discover_projects))
         .route("/api/projects/{id}", delete(api::remove_project))
+        .route("/api/projects/{id}/groups", post(api::create_group))
+        .route(
+            "/api/projects/{id}/groups/{group}",
+            patch(api::update_group).delete(api::delete_group),
+        )
         .route(
             "/api/projects/{id}/memory",
             get(api::get_memory).put(api::put_memory),
@@ -264,7 +279,10 @@ pub fn router(state: AppState) -> Router {
             "/api/sessions",
             get(api::list_sessions).post(api::create_session),
         )
-        .route("/api/sessions/{id}", delete(api::dismiss_session))
+        .route(
+            "/api/sessions/{id}",
+            delete(api::dismiss_session).patch(api::update_session),
+        )
         .route("/api/sessions/{id}/stop", post(api::stop_session))
         .route(
             "/api/sessions/{id}/permission",
@@ -386,7 +404,12 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
         Arc::new(tokio::task::spawn_blocking(move || restore::open(path, projects)).await?);
     restore::spawn_recorder(board.clone(), restore.clone());
     state.restore = Some(restore);
+    // 풀린 그룹·등록 해제한 프로젝트의 그룹이 기록에 남아 있으면 지운다 (DESIGN.md 8.1 "세션 그룹" 정리).
+    let st = state.clone();
+    tokio::task::spawn_blocking(move || st.prune_group_records()).await?;
     state.jira.clone().spawn(state.clone());
+    // worktree 빌드 결과를 메인 폴더로 복사 (M6.1 "빌드 결과 메인으로 복사").
+    artifacts::spawn(board.clone());
     let result = axum::serve(listener, router(state))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
@@ -891,6 +914,206 @@ mod tests {
         }
     }
 
+    fn rename(id: &str, body: serde_json::Value) -> Request<Body> {
+        authed("PATCH", &format!("/api/sessions/{id}"))
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    }
+
+    /// 탭 이름 바꾸기: 200과 바뀐 세션, 비우면 자동 이름(null), 오류는 400/404, 토큰 필요.
+    #[tokio::test]
+    async fn rename_session_sets_clears_and_validates() {
+        use pitwall_core::hooks::HookKind;
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        session_hook(&st, HookKind::UserPromptSubmit, "live");
+
+        let (s, _, body) = send(&st, rename("live", json!({"name": " 로그인 "}))).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(parse(&body)["name"], "로그인");
+        assert_eq!(st.board.sessions(None)[0].name.as_deref(), Some("로그인"));
+
+        let (s, _, body) = send(&st, rename("live", json!({"name": null}))).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(parse(&body)["name"], serde_json::Value::Null);
+
+        let (s, _, body) = send(&st, rename("live", json!({"name": "a".repeat(41)}))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        assert!(parse(&body)["error"].is_string());
+        assert_eq!(
+            send(&st, rename("nope", json!({"name": "a"}))).await.0,
+            StatusCode::NOT_FOUND
+        );
+        let r = req("PATCH", "/api/sessions/live")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"name":"a"}"#))
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(st.board.sessions(None)[0].name, None);
+    }
+
+    fn json_req(method: &str, path: &str, body: serde_json::Value) -> Request<Body> {
+        authed(method, path)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    }
+
+    /// 세션 그룹 (DESIGN.md 8.1 "세션 그룹"): 만들기·이름 바꾸기·풀기, PATCH로 옮기기(이름은 그대로),
+    /// 풀면 세션과 `sessions.json` 기록에서도 지운다. 토큰 필요.
+    #[tokio::test]
+    async fn session_groups_api() {
+        use pitwall_core::restore::{LocationKind, SessionRecord, SessionStore};
+        let dir = tempfile::tempdir().unwrap();
+        let proj = dir.path().join("app");
+        std::fs::create_dir_all(&proj).unwrap();
+        let mut st = state(dir.path());
+        let id = st.board.add_project(&proj).unwrap().id;
+        st.board.handle_hook(
+            pitwall_core::hooks::HookKind::SessionStart,
+            &pitwall_core::hooks::HookPayload {
+                session_id: "live".into(),
+                cwd: Some(proj.clone()),
+                ..Default::default()
+            },
+            chrono::Utc::now(),
+        );
+        st.board.rename("live", Some("로그인")).unwrap();
+
+        let groups = format!("/api/projects/{id}/groups");
+        let (s, _, body) = send(&st, json_req("POST", &groups, json!({"name": " 대응 "}))).await;
+        assert_eq!(s, StatusCode::CREATED, "{body}");
+        let g = parse(&body)["id"].as_str().unwrap().to_owned();
+        assert_eq!(parse(&body)["name"], "대응");
+        let (s, _, body) = send(&st, json_req("POST", &groups, json!({"name": "대응"}))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "같은 이름 {body}");
+        let (s, _, _) = send(
+            &st,
+            json_req("POST", "/api/projects/nope/groups", json!({"name": "x"})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+        let (_, _, body) = send(
+            &st,
+            authed("GET", "/api/projects").body(Body::empty()).unwrap(),
+        )
+        .await;
+        assert_eq!(
+            parse(&body)[0]["groups"],
+            json!([{"id": g, "name": "대응"}])
+        );
+
+        let (s, _, body) = send(
+            &st,
+            json_req("PATCH", &format!("{groups}/{g}"), json!({"name": "CS"})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(parse(&body)["name"], "CS");
+        let (s, _, _) = send(
+            &st,
+            json_req("PATCH", &format!("{groups}/nope"), json!({"name": "x"})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+
+        // 순서 옮기기: position만 보내면 이름은 그대로. 둘 다 없으면 400.
+        let (s, _, body) = send(&st, json_req("POST", &groups, json!({"name": "개발"}))).await;
+        assert_eq!(s, StatusCode::CREATED, "{body}");
+        let g2 = parse(&body)["id"].as_str().unwrap().to_owned();
+        let (s, _, body) = send(
+            &st,
+            json_req("PATCH", &format!("{groups}/{g2}"), json!({"position": 0})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(parse(&body)["name"], "개발");
+        let (_, _, body) = send(
+            &st,
+            authed("GET", "/api/projects").body(Body::empty()).unwrap(),
+        )
+        .await;
+        assert_eq!(
+            parse(&body)[0]["groups"],
+            json!([{"id": g2, "name": "개발"}, {"id": g, "name": "CS"}])
+        );
+        let (s, _, _) = send(&st, json_req("PATCH", &format!("{groups}/{g2}"), json!({}))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        let (s, _, _) = send(
+            &st,
+            json_req("DELETE", &format!("{groups}/{g2}"), json!({})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NO_CONTENT);
+
+        // 옮기기: 그룹만 보내면 이름은 그대로. 빈 본문은 아무것도 바꾸지 않는다.
+        let (s, _, body) = send(
+            &st,
+            json_req("PATCH", "/api/sessions/live", json!({"group": g})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(parse(&body)["group"], g.as_str());
+        assert_eq!(parse(&body)["name"], "로그인");
+        let (_, _, body) = send(&st, json_req("PATCH", "/api/sessions/live", json!({}))).await;
+        assert_eq!(parse(&body)["name"], "로그인");
+        assert_eq!(parse(&body)["group"], g.as_str());
+        let (s, _, _) = send(
+            &st,
+            json_req("PATCH", "/api/sessions/live", json!({"group": "nope"})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        // 이름만 바꾸면 그룹은 그대로.
+        let (_, _, body) = send(
+            &st,
+            json_req("PATCH", "/api/sessions/live", json!({"name": null})),
+        )
+        .await;
+        assert_eq!(parse(&body)["name"], serde_json::Value::Null);
+        assert_eq!(parse(&body)["group"], g.as_str());
+
+        // 풀기: 세션과 기록에서 지운다.
+        let file = dir.path().join("sessions.json");
+        let mut store = SessionStore::load(file.clone()).0;
+        let now = chrono::Utc::now();
+        store.upsert(SessionRecord {
+            tag: uuid::Uuid::new_v4(),
+            session_id: Some("old".into()),
+            project_id: Some(id.clone()),
+            workspace: proj.clone(),
+            location: LocationKind::MainFolder,
+            branch: None,
+            started_at: now,
+            last_at: now,
+            last_status: "failed".into(),
+            resumed_from: None,
+            prompted: true,
+            name: None,
+            group: Some(g.clone()),
+        });
+        store.save().unwrap();
+        st.restore = Some(Arc::new(Restore::open(file.clone()).0));
+        let r = req("DELETE", &format!("{groups}/{g}"))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::UNAUTHORIZED);
+        let r = authed("DELETE", &format!("{groups}/{g}"))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(st.board.sessions(None)[0].group, None);
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(!text.contains("\"group\""), "{text}");
+        let r = authed("DELETE", &format!("{groups}/{g}"))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::NOT_FOUND);
+        let config = std::fs::read_to_string(dir.path().join("config.toml")).unwrap();
+        assert!(!config.contains("groups"), "{config}");
+    }
+
     #[tokio::test]
     async fn dismiss_errors_and_requires_token() {
         use pitwall_core::hooks::HookKind;
@@ -1164,8 +1387,10 @@ mod tests {
                 project_id,
                 location: pitwall_core::launch::Location::MainFolder,
                 branch: None,
+                base: None,
                 worktree: None,
                 prompt: None,
+                resume: false,
             })
         })
         .await
@@ -1239,8 +1464,10 @@ mod tests {
                 project_id,
                 location: pitwall_core::launch::Location::MainFolder,
                 branch: None,
+                base: None,
                 worktree: None,
                 prompt: None,
+                resume: false,
             })
         })
         .await
@@ -2577,6 +2804,8 @@ mod tests {
             last_status: "ended".into(),
             resumed_from: None,
             prompted: true,
+            name: None,
+            group: None,
         });
         store.save().unwrap();
         let mut st = state(dir.path());

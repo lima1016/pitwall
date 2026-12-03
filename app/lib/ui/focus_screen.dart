@@ -10,7 +10,6 @@
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
-import 'package:flutter/gestures.dart' show GestureDisposition, GestureMultiDragStartCallback, MultiDragGestureRecognizer, MultiDragPointerState;
 import 'package:material_ui/material_ui.dart';
 
 import '../api/types.dart';
@@ -26,6 +25,8 @@ import 'focus_footer.dart';
 import 'new_session_dialog.dart' show pwMenuItemStyle, pwMenuStyle;
 import 'right_panel.dart';
 import 'session_card.dart' show promptSnippet;
+import 'session_rename_dialog.dart';
+import 'slop_draggable.dart';
 
 /// 칸 최소 크기 (논리 픽셀). 터미널이 읽을 수 없을 만큼 작아지지 않게 한다. 나눌 수 있는지도 이것으로 정한다.
 const paneMinWidth = 240.0;
@@ -402,7 +403,7 @@ class _PaneTabsState extends State<_PaneTabs> {
 
   /// 탭을 끌어 칸에 놓으면 나누기·옮기기 (DESIGN.md 8.1 "탭 끌어다 나누기"). 탭 위젯은 그대로 감싸기만 한다.
   /// 피드백 왼쪽 위가 포인터라서, 놓는 칸이 `details.offset`을 포인터 위치로 쓴다.
-  Widget _draggable(Session s, Widget tab) => _SlopDraggable<Session>(
+  Widget _draggable(Session s, Widget tab) => SlopDraggable<Session>(
     data: s,
     dragAnchorStrategy: pointerDragAnchorStrategy,
     feedback: _DragChip(name: s.name),
@@ -467,7 +468,7 @@ class _PaneTabsState extends State<_PaneTabs> {
                               ),
                             ),
                           ),
-                        // [+]: 이 프로젝트에서 새 worktree로 바로 시작하고 이 칸에 연다. 미분류면 없다.
+                        // [+]: 이 프로젝트의 메인 폴더에서 바로 시작하고 이 칸에 연다. 미분류면 없다.
                         if (widget.onNew case final start?)
                           PwIconButton(
                             key: ValueKey('pane-new-${widget.paneId}'),
@@ -499,48 +500,6 @@ class _PaneTabsState extends State<_PaneTabs> {
       ),
     );
   }
-}
-
-/// 이만큼 움직여야 탭 끌기가 시작된다. `Draggable` 기본(마우스 1px)이면 살짝 흔들린 클릭이 끌기로 바뀌어
-/// 탭 전환·×가 먹지 않는다. 탭 인식(`kTouchSlop` 18px)보다 작아 끌기를 먼저 알아챈다.
-const _tabDragSlop = 6.0;
-
-/// [_tabDragSlop]만큼 움직여야 시작하는 [Draggable].
-class _SlopDraggable<T extends Object> extends Draggable<T> {
-  const _SlopDraggable({
-    required super.child,
-    required super.feedback,
-    super.data,
-    super.childWhenDragging,
-    super.dragAnchorStrategy,
-  });
-
-  @override
-  MultiDragGestureRecognizer createRecognizer(GestureMultiDragStartCallback onStart) =>
-      _SlopDragRecognizer(allowedButtonsFilter: allowedButtonsFilter)..onStart = onStart;
-}
-
-class _SlopDragRecognizer extends MultiDragGestureRecognizer {
-  _SlopDragRecognizer({super.allowedButtonsFilter}) : super(debugOwner: null);
-
-  @override
-  MultiDragPointerState createNewPointerState(PointerDownEvent event) =>
-      _SlopPointerState(event.position, event.kind, gestureSettings);
-
-  @override
-  String get debugDescription => 'tab drag';
-}
-
-class _SlopPointerState extends MultiDragPointerState {
-  _SlopPointerState(super.initialPosition, super.kind, super.gestureSettings);
-
-  @override
-  void checkForResolutionAfterMove() {
-    if (pendingDelta!.distance > _tabDragSlop) resolve(GestureDisposition.accepted);
-  }
-
-  @override
-  void accepted(GestureMultiDragStartCallback starter) => starter(initialPosition);
 }
 
 /// 끄는 탭을 따라다니는 작은 이름표.
@@ -737,7 +696,14 @@ class _TabState extends State<_Tab> {
   bool _hover = false;
   final _menu = MenuController();
 
-  /// 오른쪽 클릭 메뉴: 분할로 옮기기(탭이 둘 이상일 때) / 경로 복사 / 그 탭 닫기. 단축키는 없다.
+  /// 이름 바꾸기 창을 띄우고 저장하면 서버에 보낸다. 화면은 `session.updated`로 바뀐다.
+  Future<void> _rename(BoardController c) async {
+    final picked = await askSessionName(context, widget.session);
+    if (picked == null) return;
+    await c.renameSession(widget.session, picked.$1);
+  }
+
+  /// 오른쪽 클릭 메뉴: 분할로 옮기기(탭이 둘 이상일 때) / 이름 바꾸기 / 경로 복사 / 그 탭 닫기. 단축키는 없다.
   List<Widget> _menuItems(BuildContext context) {
     final s = widget.session;
     Widget dir(DropEdge edge, String label, IconData icon, bool can) => MenuItemButton(
@@ -762,6 +728,13 @@ class _TabState extends State<_Tab> {
         ),
         const Divider(height: 9),
       ],
+      if (widget.controller case final c?)
+        MenuItemButton(
+          style: pwMenuItemStyle(context),
+          leadingIcon: const Icon(Icons.edit_outlined, size: 15),
+          onPressed: () => _rename(c),
+          child: Text(L.tabRename),
+        ),
       MenuItemButton(
         style: pwMenuItemStyle(context),
         leadingIcon: const Icon(Icons.copy_outlined, size: 15),

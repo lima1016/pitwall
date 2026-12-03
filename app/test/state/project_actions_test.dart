@@ -297,9 +297,8 @@ void main() {
     expect(c.focused, isNull);
   });
 
-  test('quickStart: 새 worktree + 자동 브랜치, 첫 지시 없음. 보내는 중엔 그 프로젝트를 다시 보내지 않고, 끝나면 크게 보기', () async {
+  test('quickStart: 메인 폴더, 첫 지시 없음. 보내는 중엔 그 프로젝트를 다시 보내지 않고, 끝나면 크게 보기', () async {
     final c = await connected();
-    c.clock = () => DateTime(2026, 12, 1, 9, 5, 7);
     server.holdWrites = Completer<void>();
     server.onWrite = (m, p, b) => (status: 201, body: owned('tag-q', 'tag-q'));
     final first = c.quickStart(c.board.projects.first);
@@ -309,7 +308,7 @@ void main() {
     server.holdWrites!.complete();
     await first;
     expect(server.writes.length, 1);
-    expect(server.writes.single.body, {'project_id': 'p1', 'location': 'new_worktree', 'branch': 'session-20261201-090507'});
+    expect(server.writes.single.body, {'project_id': 'p1', 'location': 'main_folder'});
     expect(c.isQuickStarting('p1'), isFalse);
     expect(c.focused?.key, 'tag-q');
   });
@@ -340,28 +339,149 @@ void main() {
     expect(list.map((w) => w.path), ['C:/git/app-login']);
   });
 
+  test('artifact.copied: 복사 알림 한 줄, 실패면 오류. 올 때마다 새 알림', () async {
+    final c = await connected();
+    server.push({
+      'type': 'artifact.copied',
+      'project_id': 'p1',
+      'file': 'app-1.0.jar',
+      'dir': 'build/libs',
+      'dest': r'C:\git\app\build\libs\app-1.0.jar',
+    });
+    await until(() => c.artifactNotice != null, what: 'notice');
+    final first = c.artifactNotice!;
+    expect(first.failed, isFalse);
+    expect(first.message, allOf(contains('app-1.0.jar'), contains('build/libs')));
+    server.push({
+      'type': 'artifact.copied',
+      'project_id': 'p1',
+      'file': 'app-1.0.jar',
+      'dir': 'build/libs',
+      'dest': r'C:\git\app\build\libs\app-1.0.jar',
+      'error': 'file is in use',
+    });
+    await until(() => !identical(c.artifactNotice, first), what: 'second notice');
+    expect(c.artifactNotice!.failed, isTrue);
+    expect(c.artifactNotice!.message, contains('file is in use'));
+  });
+
+  group('세션이 끝날 때 정리 안내 (M6.1)', () {
+    const wt = r'C:\git\app-monza';
+    const cleanableUrl = '/api/projects/p1/worktrees/cleanable';
+    Map<String, Object?> inWorktree(String status, {String tag = 'tag-w', String workspace = wt, Object? origin}) => {
+      ...owned('id-$tag', tag, status: status),
+      'workspace': workspace,
+      'branch': 'monza',
+      'origin': ?origin,
+    };
+    void cleanable(List<String> paths) => server.git[cleanableUrl] = (status: 200, body: {'paths': paths});
+    Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 150));
+
+    test('owned 세션이 stopped로 바뀌고 그 worktree가 정리 가능이면 안내를 하나 만든다', () async {
+      final c = await connected();
+      cleanable(['C:/git/app-monza']);
+      server.push({'type': 'session.upserted', 'session': inWorktree('working')});
+      await until(() => c.board.sessions.isNotEmpty);
+      expect(c.cleanupOffer, isNull);
+      server.push({'type': 'session.upserted', 'session': inWorktree('stopped')});
+      await until(() => c.cleanupOffer != null, what: 'offer');
+      expect((c.cleanupOffer!.projectId, c.cleanupOffer!.path, c.cleanupOffer!.label), ('p1', wt, 'monza'));
+    });
+
+    test('ended도 묻는다. failed·메인 폴더·정리 불가·observed는 묻지 않는다', () async {
+      final c = await connected();
+      cleanable(['C:/git/app-monza', 'C:/git/app']);
+      for (final (tag, workspace, origin) in [
+        ('tag-f', wt, null),
+        ('tag-m', r'C:\git\app', null),
+        ('tag-x', r'C:\git\app-other', null),
+        ('tag-o', wt, {'kind': 'observed'}),
+      ]) {
+        server.push({'type': 'session.upserted', 'session': inWorktree('working', tag: tag, workspace: workspace, origin: origin)});
+        server.push({
+          'type': 'session.upserted',
+          'session': inWorktree(tag == 'tag-f' ? 'failed' : 'ended', tag: tag, workspace: workspace, origin: origin),
+        });
+      }
+      await settle();
+      expect(c.cleanupOffer, isNull);
+      server.push({'type': 'session.upserted', 'session': inWorktree('working', tag: 'tag-e')});
+      server.push({'type': 'session.upserted', 'session': inWorktree('ended', tag: 'tag-e')});
+      await until(() => c.cleanupOffer != null, what: 'offer');
+    });
+
+    test('같은 경로는 한 번만 묻는다. 정리 목록 읽기 실패는 조용히 넘어간다', () async {
+      final c = await connected();
+      server.push({'type': 'session.upserted', 'session': inWorktree('working', tag: 'tag-1')});
+      server.push({'type': 'session.upserted', 'session': inWorktree('stopped', tag: 'tag-1')});
+      await settle();
+      expect(c.cleanupOffer, isNull, reason: '정리 목록 404');
+      cleanable(['C:/git/app-monza']);
+      server.push({'type': 'session.upserted', 'session': inWorktree('working', tag: 'tag-2')});
+      server.push({'type': 'session.upserted', 'session': inWorktree('stopped', tag: 'tag-2')});
+      await until(() => c.cleanupOffer != null, what: 'offer');
+      final first = c.cleanupOffer!;
+      c.dismissCleanupOffer(first);
+      expect(c.cleanupOffer, isNull);
+      server.push({'type': 'session.upserted', 'session': inWorktree('working', tag: 'tag-3')});
+      server.push({'type': 'session.upserted', 'session': inWorktree('stopped', tag: 'tag-3')});
+      await settle();
+      expect(c.cleanupOffer, isNull, reason: '이미 물은 경로');
+    });
+
+    test('acceptCleanup: 정리 API를 부르고 결과 한 줄, 패널 다시 읽기 신호', () async {
+      final c = await connected();
+      cleanable(['C:/git/app-monza']);
+      server.push({'type': 'session.upserted', 'session': inWorktree('working')});
+      server.push({'type': 'session.upserted', 'session': inWorktree('stopped')});
+      await until(() => c.cleanupOffer != null, what: 'offer');
+      final rev = c.worktreesRevision;
+      server.onWrite = (m, p, b) => (status: 200, body: {'branch': 'monza', 'branch_deleted': true});
+      final ok = await c.acceptCleanup(c.cleanupOffer!);
+      expect(server.writes.single.path, '/api/projects/p1/worktrees/remove');
+      expect(server.writes.single.body, {'path': wt});
+      expect(ok.done, isTrue);
+      expect(c.cleanupOffer, isNull);
+      expect(c.worktreesRevision, rev + 1);
+    });
+
+    test('acceptCleanup 실패: 서버 오류를 그대로, 패널 신호 없음', () async {
+      final c = await connected();
+      cleanable(['C:/git/app-monza']);
+      server.push({'type': 'session.upserted', 'session': inWorktree('working')});
+      server.push({'type': 'session.upserted', 'session': inWorktree('stopped')});
+      await until(() => c.cleanupOffer != null, what: 'offer');
+      final rev = c.worktreesRevision;
+      server.onWrite = (m, p, b) => (status: 409, body: {'error': 'worktree has uncommitted changes'});
+      final r = await c.acceptCleanup(c.cleanupOffer!);
+      expect(r.done, isFalse);
+      expect(r.message, contains('worktree has uncommitted changes'));
+      expect(c.worktreesRevision, rev);
+    });
+  });
+
   test('연결 전에는 쓰기 메서드가 "연결 안 됨"으로 실패한다', () async {
     final c = controller = BoardController(loadRuntime: () => const RuntimeMissing());
     await expectLater(c.discover(), throwsA(isA<NotConnectedException>()));
     expect(c.errorText(const NotConnectedException()), isNotEmpty);
   });
 
-  test('quickStartMain([⋯] 메인 폴더에서 시작): 메인 폴더 + 첫 지시 없음', () async {
+  test('openPastConversation([⋯] 이전 대화 열기): 메인 폴더 + resume, 실패는 사이드바 오류 줄', () async {
     final c = await connected();
-    server.onWrite = (m, p, b) => (status: 201, body: owned('tag-m', 'tag-m'));
-    await c.quickStartMain(c.board.projects.first);
-    expect(server.writes.single.body, {'project_id': 'p1', 'location': 'main_folder'});
+    server.onWrite = (m, p, b) => (status: 201, body: owned('tag-r', 'tag-r'));
+    await c.openPastConversation(c.board.projects.first);
+    expect(server.writes.single.body, {'project_id': 'p1', 'location': 'main_folder', 'resume': true});
+    expect(c.sidebarError, isNull);
+    server.onWrite = (m, p, b) => (status: 500, body: {'error': 'boom'});
+    await c.openPastConversation(c.board.projects.first);
+    expect(c.sidebarError, contains('boom'));
   });
 
-  test('quickRequest: 같은 초에 같은 프로젝트로 또 만들면 -2, -3을 붙인다. 다른 프로젝트는 그대로', () {
+  test('quickRequest: 메인 폴더, 브랜치·첫 지시 없음. 여러 번 눌러도 같다', () {
     final c = BoardController(loadRuntime: () => const RuntimeMissing());
     addTearDown(c.dispose);
-    c.clock = () => DateTime(2026, 12, 1, 9, 5, 7);
-    expect(c.quickRequest('p1').branch, 'session-20261201-090507');
-    expect(c.quickRequest('p1').branch, 'session-20261201-090507-2');
-    expect(c.quickRequest('p1').branch, 'session-20261201-090507-3');
-    expect(c.quickRequest('p2').branch, 'session-20261201-090507');
-    expect(c.quickRequest('p2').location, LaunchLocation.newWorktree);
-    expect(c.quickRequest('p2').prompt, isNull);
+    const want = CreateSessionRequest(projectId: 'p1', location: LaunchLocation.mainFolder);
+    expect(c.quickRequest('p1'), want);
+    expect(c.quickRequest('p1'), want);
   });
 }

@@ -27,7 +27,7 @@ pub const CHAIN_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_OUTPUT: usize = 64 * 1024;
 
 /// statusLine 입력에서 쓰는 것만.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Input {
     pub session_id: String,
     /// 0~100. 아직 모르면 None (문서: 세션 초기에는 `null`일 수 있다).
@@ -195,18 +195,22 @@ pub fn run_chain(cmd: &str, input: &[u8], timeout: Duration) -> Option<Vec<u8>> 
     reader.join().ok()
 }
 
+/// 서버로 보내는 클라이언트. 프록시를 쓰지 않는다 ([`runtime::loopback_config`]).
+fn agent() -> ureq::Agent {
+    runtime::loopback_config()
+        .timeout_connect(Some(runtime::EVENT_CONNECT_TIMEOUT))
+        .timeout_global(Some(SEND_TIMEOUT))
+        .build()
+        .into()
+}
+
 /// 서버에 사용률을 알린다. 실패는 무시한다.
 fn report(rt: &Runtime, input: &Input, tag: Option<&str>) {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(SEND_TIMEOUT))
-        .http_status_as_error(false)
-        .build()
-        .into();
     let body = serde_json::json!({
         "session_id": input.session_id,
         "used_percentage": input.used_percentage,
     });
-    let mut req = agent
+    let mut req = agent()
         .post(format!("http://127.0.0.1:{}/statusline", rt.port))
         .header("Authorization", format!("Bearer {}", rt.token))
         .content_type("application/json");
@@ -227,23 +231,43 @@ pub fn run() {
         return;
     }
     let input = parse(&body);
-    if let (Some(input), Some(rt)) = (&input, Runtime::read(&runtime::path())) {
-        let tag = std::env::var(pitwall_core::pty::SESSION_TAG_ENV).ok();
-        report(
-            &rt,
-            input,
-            tag.as_deref().map(str::trim).filter(|t| !t.is_empty()),
-        );
-    }
+    // 강제 종료된 서버가 남긴 파일이면 보내지 않는다 (hook과 같다).
+    let rt = Runtime::read(&runtime::path()).filter(Runtime::server_process_alive);
+    let to_report = input.clone().zip(rt);
+    let tag = std::env::var(pitwall_core::pty::SESSION_TAG_ENV)
+        .ok()
+        .map(|t| t.trim().to_owned())
+        .filter(|t| !t.is_empty());
     let project = input.as_ref().and_then(|i| i.project_dir.clone());
-    let home = pitwall_core::paths::claude_home();
-    if let Some(cmd) = user_command(project.as_deref(), home.as_deref())
-        && let Some(out) = run_chain(&cmd, &body, CHAIN_TIMEOUT)
-    {
-        let mut stdout = std::io::stdout().lock();
-        let _ = stdout.write_all(&out);
-        let _ = stdout.flush();
+    let mut stdout = std::io::stdout().lock();
+    report_and_chain(
+        move || {
+            if let Some((input, rt)) = to_report {
+                report(&rt, &input, tag.as_deref());
+            }
+        },
+        || {
+            let home = pitwall_core::paths::claude_home();
+            let cmd = user_command(project.as_deref(), home.as_deref())?;
+            run_chain(&cmd, &body, CHAIN_TIMEOUT)
+        },
+        &mut stdout,
+    );
+}
+
+/// 서버 보고(`report`, 자기 타임아웃 300 ms)와 사용자 statusLine(`chain`)을 함께 돌린다.
+/// 사용자 출력은 나오는 대로 쓰고, 끝내기 전에 보고를 기다린다. 걸리는 시간은 둘의 합이 아니라 큰 쪽.
+fn report_and_chain(
+    report: impl FnOnce() + Send + 'static,
+    chain: impl FnOnce() -> Option<Vec<u8>>,
+    out: &mut impl Write,
+) {
+    let reporter = std::thread::spawn(report);
+    if let Some(bytes) = chain() {
+        let _ = out.write_all(&bytes);
+        let _ = out.flush();
     }
+    let _ = reporter.join();
 }
 
 #[cfg(test)]
@@ -362,6 +386,49 @@ mod tests {
         // WSL뿐이면 없음(PowerShell로 떨어진다).
         let only_wsl = std::env::join_paths([&sys32, &apps]).unwrap();
         assert_eq!(git_bash_from(None, &only_wsl), None);
+    }
+
+    #[test]
+    fn agent_ignores_proxy_settings() {
+        let a = agent();
+        assert!(a.config().proxy().is_none());
+        assert_eq!(a.config().timeouts().global, Some(SEND_TIMEOUT));
+        assert_eq!(
+            a.config().timeouts().connect,
+            Some(runtime::EVENT_CONNECT_TIMEOUT)
+        );
+    }
+
+    /// 보고와 사용자 상태 줄은 함께 돈다: 시간이 더해지지 않고 출력은 그대로다.
+    #[test]
+    fn report_runs_alongside_the_user_status_line() {
+        let reported = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = reported.clone();
+        let start = Instant::now();
+        let mut out = Vec::new();
+        report_and_chain(
+            move || {
+                std::thread::sleep(Duration::from_millis(300));
+                flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            },
+            || {
+                std::thread::sleep(Duration::from_millis(300));
+                Some(b"line".to_vec())
+            },
+            &mut out,
+        );
+        assert!(
+            start.elapsed() < Duration::from_millis(550),
+            "{:?}",
+            start.elapsed()
+        );
+        assert_eq!(out, b"line");
+        // 끝나기 전에 보고를 기다린다.
+        assert!(reported.load(std::sync::atomic::Ordering::SeqCst));
+
+        let mut out = Vec::new();
+        report_and_chain(|| {}, || None, &mut out);
+        assert!(out.is_empty());
     }
 
     #[test]

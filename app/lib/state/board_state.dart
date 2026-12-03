@@ -63,6 +63,9 @@ bool onlyActivityChanged(Session before, Session after) =>
     !before.status.isWaiting &&
     before.stale == after.stale &&
     before.startedAt == after.startedAt &&
+    // 이름·그룹은 사이드바 트리와 탭에 보인다 (8.1 "탭 이름 바꾸기", "세션 그룹").
+    before.customName == after.customName &&
+    before.group == after.group &&
     before.pending.runtimeType == after.pending.runtimeType;
 
 class BoardState {
@@ -119,7 +122,12 @@ class BoardState {
         final removed = _byId.remove(sessionId) != null;
         if (removed) _changed();
         return removed;
-      case IgnoredEvent() || PtyOutputEvent() || MemoryChanged() || JiraNoticeEvent() || JiraUnreadEvent():
+      case IgnoredEvent() ||
+          PtyOutputEvent() ||
+          MemoryChanged() ||
+          ArtifactCopied() ||
+          JiraNoticeEvent() ||
+          JiraUnreadEvent():
         return false;
     }
   }

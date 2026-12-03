@@ -59,20 +59,68 @@ class JiraNotices extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
-  /// 연결될 때·계정이 바뀔 때. 실패하면 조용히 그대로 둔다.
+  // ---- 보내지 못한 읽음·숨기기 (2026-12-04) ----
+  // 화면은 누른 대로 바로 바꾸고, 서버(127.0.0.1) 요청이 실패하면 여기 적어 둔다. 다시 연결될 때([reload]) 한 번 다시 보낸다.
+  // 타이머로 다시 묻지 않는다. 앱을 끄면 잊는다(다음 실행은 서버 상태를 따른다).
+
+  final _pendingRead = <String>{};
+  final _pendingHide = <String>{};
+  int? _pendingReadSeq;
+
+  /// 테스트용: 아직 서버에 못 보낸 것이 있다.
+  @visibleForTesting
+  bool get hasPending => _pendingRead.isNotEmpty || _pendingHide.isNotEmpty || _pendingReadSeq != null;
+
+  /// 적어 둔 것을 보낸다. 보낸 것만 지운다.
+  Future<void> _flush(JiraApi api) async {
+    Future<void> send(Future<void> Function() call, void Function() done) async {
+      try {
+        await call();
+        done();
+      } catch (_) {
+        // 아직 끊겨 있다. 다음 연결 때 다시.
+      }
+    }
+
+    if (_pendingHide.isNotEmpty) {
+      final keys = [..._pendingHide];
+      await send(() => api.jiraHideNotices(keys), () => _pendingHide.removeAll(keys));
+    }
+    if (_pendingReadSeq case final s?) {
+      await send(() => api.jiraMarkRead(s), () {
+        if (_pendingReadSeq == s) _pendingReadSeq = null;
+      });
+    }
+    if (_pendingRead.isNotEmpty) {
+      final keys = [..._pendingRead];
+      await send(() => api.jiraReadNotices(keys), () => _pendingRead.removeAll(keys));
+    }
+  }
+
+  /// 연결될 때·계정이 바뀔 때. 실패하면 조용히 그대로 둔다. 보내지 못한 읽음·숨기기를 먼저 보낸다.
   Future<void> reload(JiraApi? api) async {
     _api = api;
     if (api == null) return;
     try {
       hasJira = await api.hasJiraAccount();
       if (hasJira) {
+        await _flush(api);
         final o = await api.jiraNotices();
+        // 아직 못 보낸 숨기기는 빼고, 못 보낸 읽음은 읽음으로 본다(서버 수에서도 뺀다).
+        var stillUnread = 0;
+        final fresh = <JiraNotice>[];
+        for (final n in o.notices) {
+          final pending = _pendingHide.contains(n.key) || _pendingRead.contains(n.key);
+          if (pending && n.read == false) stillUnread++;
+          if (_pendingHide.contains(n.key)) continue;
+          fresh.add(_pendingRead.contains(n.key) ? n.copyWith(read: true) : n);
+        }
         // 응답을 기다리는 사이 이벤트가 먼저 왔으면 그쪽이 새것이다. 목록은 합치고 번호가 큰 쪽을 쓴다.
         final known = {for (final n in notices) n.key};
-        notices = [...notices, ...o.notices.where((n) => !known.contains(n.key))].take(50).toList();
+        notices = [...notices, ...fresh.where((n) => !known.contains(n.key))].take(50).toList();
         if (o.seq >= seq) {
           seq = o.seq;
-          unread = o.unread;
+          unread = _pendingReadSeq != null ? 0 : (o.unread - stillUnread).clamp(0, o.unread);
           sites = o.sites;
         }
       } else {
@@ -102,22 +150,31 @@ class JiraNotices extends ChangeNotifier {
     notices = [for (final x in notices) x.key == key ? x.copyWith(read: true) : _fix(x)];
     if (unread > 0) unread--;
     _notify();
-    if (api != null) unawaited(api.jiraReadNotices([key]).catchError((Object _) {}));
+    if (api != null) unawaited(api.jiraReadNotices([key]).catchError((Object _) => _pendingRead.add(key)));
   }
 
   /// 이번 서버 실행 동안 목록에서 뺀다. 읽음도 같이 (본 것 기록은 그대로라 다시 알리지 않는다).
-  void hide(String key) {
+  void hide(String key) => hideAll([key]);
+
+  /// [모두 지우기]: 여러 알림을 한 번에 뺀다. 목록에 있는 것만 한 요청으로 보낸다.
+  /// 서버가 실패하면 되돌리지 않고 적어 두었다가 다시 연결될 때 보낸다.
+  void hideAll(Iterable<String> keys) {
     final api = _api;
-    final n = notices.where((x) => x.key == key).firstOrNull;
-    if (n == null) return;
-    final was = isUnread(n);
+    final want = keys.toSet();
+    final gone = [
+      for (final x in notices)
+        if (want.contains(x.key)) x,
+    ];
+    if (gone.isEmpty) return;
+    final wasUnread = gone.where(isUnread).length;
     notices = [
       for (final x in notices)
-        if (x.key != key) _fix(x),
+        if (!want.contains(x.key)) _fix(x),
     ];
-    if (was && unread > 0) unread--;
+    unread = (unread - wasUnread).clamp(0, unread);
     _notify();
-    if (api != null) unawaited(api.jiraHideNotices([key]).catchError((Object _) {}));
+    final sent = [for (final x in gone) x.key];
+    if (api != null) unawaited(api.jiraHideNotices(sent).catchError((Object _) => _pendingHide.addAll(sent)));
   }
 
   /// 옛 서버(`read` 없음)의 알림에 지금 읽음 상태를 적어 둔다. 목록 순서가 바뀌어도 맞게.
@@ -149,7 +206,13 @@ class JiraNotices extends ChangeNotifier {
     unread = 0;
     notices = [for (final x in notices) x.read == false ? x.copyWith(read: true) : x];
     _notify();
-    unawaited(api.jiraMarkRead(seq).catchError((Object _) {}));
+    final s = seq;
+    unawaited(
+      api.jiraMarkRead(s).catchError((Object _) {
+        final p = _pendingReadSeq;
+        _pendingReadSeq = p == null || s > p ? s : p;
+      }),
+    );
   }
 
   @override
