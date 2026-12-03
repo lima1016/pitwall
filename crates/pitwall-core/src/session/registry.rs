@@ -52,7 +52,7 @@ pub enum StopError {
 pub enum DismissError {
     #[error("session not found")]
     NotFound,
-    #[error("only ended, failed or stopped sessions can be dismissed")]
+    #[error("only ended, failed, stopped or stale observed sessions can be dismissed")]
     NotTerminal,
 }
 
@@ -801,16 +801,25 @@ impl Board {
     }
 
     /// 끝난 세션(`ended`/`failed`/`stopped`)을 보드에서 지운다. 상태 전환이 아니라 목록에서 빼기.
+    /// 오래 소식 없는(`stale`) observed 세션도 지울 수 있다: 터미널 창을 닫으면 SessionEnd가 오지 않아
+    /// 끝나지 않은 채로 남기 때문이다 (DESIGN.md 2.1). 이때도 상태는 바꾸지 않고 목록에서만 뺀다.
     /// 파일이나 git은 건드리지 않는다. 현재 id 또는 tag 문자열을 받는다.
     pub fn dismiss(&self, id_or_tag: &str) -> Result<(), DismissError> {
         let key = {
             let mut inner = self.lock();
             let key = Self::find_key(&inner, id_or_tag).ok_or(DismissError::NotFound)?;
             let session = inner.sessions.get(&key).ok_or(DismissError::NotFound)?;
-            if !session.status.is_terminal() {
+            let abandoned = session.origin == Origin::Observed && session.stale;
+            if !session.status.is_terminal() && !abandoned {
                 return Err(DismissError::NotTerminal);
             }
-            if let Some(tag) = session.origin.tag() {
+            let pending = state::pending_request_id(session);
+            let tag = session.origin.tag();
+            // 남은 권한 대기가 있으면 버린다 → 기다리던 hook은 결정 없이 끝난다.
+            if let Some(request_id) = pending {
+                inner.waiters.remove(&request_id);
+            }
+            if let Some(tag) = tag {
                 if inner.retired.len() >= RETIRED_TAGS {
                     inner.retired.pop_front();
                 }
@@ -1787,6 +1796,53 @@ mod tests {
         }
         assert_eq!(b.sessions(None).len(), 5);
         assert!(drain(&mut rx).is_empty());
+    }
+
+    /// 터미널 창을 닫아 SessionEnd가 안 온 observed 세션: stale이 되면 지울 수 있다. 상태는 그대로다.
+    #[test]
+    fn stale_observed_session_can_be_dismissed() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let then = Utc::now() - chrono::Duration::hours(2);
+        b.handle_hook(
+            HookKind::UserPromptSubmit,
+            &payload("gone", dir.path()),
+            then,
+        );
+        b.handle_hook(
+            HookKind::UserPromptSubmit,
+            &payload("fresh", dir.path()),
+            Utc::now(),
+        );
+        // stale 표시 전에는 지울 수 없다.
+        assert_eq!(b.dismiss("gone"), Err(DismissError::NotTerminal));
+        b.tick_stale(Utc::now());
+        assert!(session(&b, "gone").stale);
+        assert_eq!(session(&b, "gone").status, Status::Working);
+        b.flush();
+        let mut rx = b.subscribe();
+
+        assert_eq!(b.dismiss("fresh"), Err(DismissError::NotTerminal));
+        assert_eq!(b.dismiss("gone"), Ok(()));
+        assert_eq!(
+            drain(&mut rx),
+            vec![BoardEvent::SessionRemoved {
+                session_id: "gone".into()
+            }]
+        );
+        assert_eq!(b.sessions(None).len(), 1);
+    }
+
+    /// owned 세션은 stale이 되지 않는다(PTY가 살아 있다). 끝나기 전에는 지울 수 없다.
+    #[test]
+    fn live_owned_session_still_cannot_be_dismissed() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let tag = Uuid::new_v4();
+        let then = Utc::now() - chrono::Duration::hours(2);
+        b.register_owned(tag, dir.path().to_owned(), None, then);
+        b.tick_stale(Utc::now());
+        assert_eq!(b.dismiss(&tag.to_string()), Err(DismissError::NotTerminal));
     }
 
     #[test]

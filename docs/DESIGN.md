@@ -74,6 +74,7 @@ starting ──▶ working ◀──▶ needs_permission
 - 사용자가 Esc로 중단하면 `Stop` hook이 오지 않는다(공식 문서). 그 세션은 다음 hook이 올 때까지 `working`으로 남고, 오래되면 `stale`로 보인다.
 - `Notification`의 `idle_prompt`는 상태를 바꾸지 않는다 (이미 `idle`).
 - 끝난 상태(`ended`/`failed`/`stopped`)의 세션은 사용자가 보드에서 지울 때까지 남는다 (`DELETE /api/sessions/:id`). 지워도 상태 전환이 아니라 보드 목록에서 빼는 것이다. 같은 `session_id`로 hook이 다시 오면 새 세션으로 등록된다.
+- 끝나지 않았어도 `stale` 표시가 붙은 observed 세션은 지울 수 있다. 터미널 창을 닫으면 `SessionEnd`가 오지 않아 끝난 상태가 되지 않기 때문이다(13장 결정 기록, 2026-12-04). 마찬가지로 상태는 바꾸지 않고 목록에서만 뺀다. owned 세션은 `stale`이 되지 않으므로 끝나야 지울 수 있다.
 - 단 끝난 observed 세션은 서버가 최근 30개까지만 남긴다. 넘으면 가장 오래전에 갱신된 것부터 목록에서 빼고 `session.removed`를 보낸다(사용자가 지운 것과 같다). owned 세션은 세지 않는다(끝난 PTY는 따로 최근 16개, 4.5). 오래 켜 두면 IDE에서 띄웠다 끝낸 세션이 끝없이 쌓이기 때문이다 (13장 결정 기록).
 - 상태 전환은 `pitwall-core`의 한 곳(상태 머신 모듈)에서만 일어난다. 테스트로 전환표를 고정한다.
 
@@ -474,7 +475,7 @@ enum PendingRequest {
 | GET | `/api/sessions` | 전체 세션. `?project=` 필터 |
 | POST | `/api/sessions` | owned 세션 생성 `{ project_id, location, branch?, base?, worktree?, prompt?, resume? }`. 새 worktree에서 `branch`가 없으면 서버가 이름을 짓는다(4.6). `resume: true`면 id 없이 `claude --resume`(대화 고르기, M6.3 "이전 대화 열기") |
 | POST | `/api/sessions/:id/stop` | owned 세션 중지. observed는 400 |
-| DELETE | `/api/sessions/:id` | 끝난 세션(`ended`/`failed`/`stopped`)을 보드에서 지운다. 파일이나 git에는 영향 없음. 살아 있는 세션(`starting`/`working`/`needs_permission`/`needs_input`/`idle`)은 400, 없는 세션 404, 성공 204 + `session.removed` |
+| DELETE | `/api/sessions/:id` | 끝난 세션(`ended`/`failed`/`stopped`)이나 `stale` observed 세션(2.1)을 보드에서 지운다. 파일이나 git에는 영향 없음. 그 밖의 살아 있는 세션(`starting`/`working`/`needs_permission`/`needs_input`/`idle`)은 400, 없는 세션 404, 성공 204 + `session.removed` |
 | PATCH | `/api/sessions/:id` | 세션 이름 바꾸기(탭 이름, 8.1 "탭 이름 바꾸기")와 그룹 옮기기(8.1 "세션 그룹"). 본문 `{ name?: string \| null, group?: string \| null }`. **키가 없으면 그 값은 그대로**, `null`이면 지운다. 이름: 앞뒤 공백을 자르고, 비었거나 `null`이면 자동 이름으로 돌린다. 40자(글자 수) 넘음·제어 문자는 400. 그룹: 그 세션 프로젝트의 그룹 id만(미분류 세션·다른 프로젝트 그룹·없는 그룹은 400). 없는 세션 404. 검사가 하나라도 실패하면 아무것도 바꾸지 않는다. 200 + 바뀐 `Session`, 곧바로 `session.upserted`. 상태 전환이 아니고 `updated_at`도 바꾸지 않는다. owned·observed 둘 다(observed의 이름·그룹은 서버가 켜져 있는 동안만). id 또는 owned tag |
 | POST | `/api/sessions/:id/permission` | `{ request_id, decision: "allow" \| "deny", message? }` |
 | GET | `/api/projects/:id/memory` | `CLAUDE.md`, `CLAUDE.local.md`, `.claude/` 아래 텍스트 파일 목록과 내용 |
@@ -1519,6 +1520,7 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-11-14 | git 상태 조회는 `--no-optional-locks`, git 실패는 422 | 패널 조회가 세션들의 git 작업과 index 잠금으로 부딪히지 않게 한다. 422는 4.6의 git 실패 규칙과 같다 |
 | 2026-12-04 | git 명령에 시간 제한(30초, `worktree add` 120초). 넘으면 죽이고 git 실패 | 네트워크 드라이브나 멈춘 post-checkout hook에서 git이 끝나지 않으면 blocking 스레드가 영영 잡혔다 |
 | 2026-11-14 | 끝난 세션 지우기 `DELETE /api/sessions/:id` 추가 (M1~M4 밖의 작은 기능). 끝난 상태만 허용 | 끝난 세션이 보드에 계속 쌓이고 지울 방법이 없었다. 살아 있는 세션을 지우면 다음 hook에서 다시 생겨 혼란스럽고 대기 중인 권한 요청을 잃으므로 400으로 막는다 |
+| 2026-12-04 | `stale` observed 세션도 `DELETE /api/sessions/:id`로 지울 수 있다 | 터미널 창을 닫은 세션은 `SessionEnd`가 오지 않아 끝나지 않은 채 남고 지울 방법이 없었다. 30분 넘게 hook이 없는 세션이라 다음 hook에서 다시 생겨도 혼란이 적다. 상태 전환이 아니라 목록에서 빼기라 상태 머신 규칙은 그대로다 |
 | 2026-11-14 | 보드의 [×] 지우기는 서버가 끝난 상태로 보낸 카드에만 보인다 | 상태 판단은 서버 한 곳이다. owned 세션이 `/clear`로 잠깐 `ended`였다가 다시 살아나는 틈에 지우면 다음 `SessionStart`가 observed로 등록될 수 있지만, 브라우저는 그 경합을 알 수 없어 서버 상태를 그대로 따른다 |
 | 2026-11-14 | "방금 변경됨"은 클라이언트가 해시로 판단한다 | `memory.changed`에는 해시가 없다(`{ project_id, path }`). 이벤트를 받으면 목록을 다시 읽어 마지막으로 본 해시나 내가 저장한 응답 해시와 비교한다. 같으면 내 저장이 만든 이벤트라 표시하지 않는다 |
 | 2026-11-14 | 메모리 저장 충돌(409)은 자동으로 덮어쓰지 않고 사용자가 고른다 | 세션이 방금 고친 `CLAUDE.md`를 보드가 모르고 지우면 안 된다. 최신 내용을 보여 주고 불러오기나 명시적 덮어쓰기를 고르게 한다 |
