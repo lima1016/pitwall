@@ -28,7 +28,6 @@ import 'jira_notices.dart';
 import 'jira_workspace.dart' show JiraViewsStore;
 import 'file_tree.dart' show mentionText;
 import 'focus_nav.dart';
-import 'launch_form.dart' show defaultBranch;
 import 'maintenance_loader.dart';
 import 'memory_revisions.dart';
 import 'project_nav.dart';
@@ -38,6 +37,21 @@ import 'status_groups.dart';
 enum ConnectionStatus { connecting, open, reconnecting, serverDown }
 
 enum DownReason { noRuntime, badRuntime, unreachable, unauthorized }
+
+/// 세션이 끝날 때 띄우는 worktree 정리 안내 (DESIGN.md M6.1). [label]은 브랜치(없으면 폴더 이름).
+class CleanupOffer {
+  const CleanupOffer({required this.projectId, required this.path, required this.label});
+  final String projectId;
+  final String path;
+  final String label;
+}
+
+/// 빌드 결과 복사 알림 한 줄 (DESIGN.md M6.1 "빌드 결과 메인으로 복사").
+class ArtifactNotice {
+  const ArtifactNotice(this.message, {this.failed = false});
+  final String message;
+  final bool failed;
+}
 
 /// 서버에 붙어 있지 않을 때 쓰기 동작이 던진다. 화면에는 [L.notConnected]로 보인다.
 class NotConnectedException implements Exception {
@@ -568,6 +582,82 @@ class BoardController extends ChangeNotifier {
     return api.removeWorktree(projectId, path);
   }
 
+  // ---- 세션이 끝날 때 정리 안내 (DESIGN.md M6.1 "세션이 끝날 때 정리 안내") ----
+
+  /// 지금 띄울 안내. 앱 아래 스낵바가 보고 띄운다.
+  CleanupOffer? get cleanupOffer => _cleanupOffer;
+  CleanupOffer? _cleanupOffer;
+
+  /// 이번 실행에서 이미 물은 worktree 경로(비교 키).
+  final _cleanupAsked = <String>{};
+
+  /// 안내로 worktree를 지울 때마다 1씩 오른다. worktree 패널이 보고 다시 읽는다.
+  int get worktreesRevision => _worktreesRevision;
+  int _worktreesRevision = 0;
+
+  /// owned 세션이 `ended`·`stopped`로 바뀌었고 메인 폴더가 아닌 worktree면 정리 가능인지 물어본다.
+  /// `failed`는 이어서 하기 대상이라 묻지 않는다.
+  void _maybeOfferCleanup(Status? prev, Session s) {
+    if (!s.isOwned || prev == null || prev.isFinished) return;
+    if (s.status != Status.ended && s.status != Status.stopped) return;
+    final projectId = s.projectId;
+    if (projectId == null || s.workspace.isEmpty) return;
+    final project = board.projects.where((p) => p.id == projectId).firstOrNull;
+    final key = pathKey(s.workspace);
+    if (project == null || key == pathKey(project.path) || _cleanupAsked.contains(key)) return;
+    unawaited(_checkCleanup(projectId, s));
+  }
+
+  Future<void> _checkCleanup(String projectId, Session s) async {
+    final List<String> paths;
+    try {
+      paths = await fetchCleanable(projectId);
+    } on Object {
+      return; // 판단할 수 없으면 묻지 않는다.
+    }
+    final key = pathKey(s.workspace);
+    if (!paths.any((p) => pathKey(p) == key) || !_cleanupAsked.add(key)) return;
+    final parts = s.workspace.split(RegExp(r'[\\/]')).where((p) => p.isNotEmpty);
+    final branch = s.branch;
+    final label = branch != null && branch.isNotEmpty ? branch : (parts.isEmpty ? s.workspace : parts.last);
+    _cleanupOffer = CleanupOffer(projectId: projectId, path: s.workspace, label: label);
+    _notify();
+  }
+
+  /// 빌드 결과 복사 알림 (DESIGN.md M6.1 "빌드 결과 메인으로 복사"). 올 때마다 새 값이라 스낵바가 한 번씩 띄운다.
+  ArtifactNotice? get artifactNotice => _artifactNotice;
+  ArtifactNotice? _artifactNotice;
+
+  void _onArtifactCopied(ArtifactCopied e) {
+    final error = e.error;
+    _artifactNotice = ArtifactNotice(
+      error == null ? L.artifactCopied(e.file, e.dir) : L.artifactCopyFailed(e.file, error),
+      failed: error != null,
+    );
+    _notify(shell: false, content: false);
+  }
+
+  /// 안내를 닫는다(스낵바가 사라졌을 때). 다른 안내로 바뀌었으면 그대로 둔다.
+  void dismissCleanupOffer(CleanupOffer o) {
+    if (!identical(_cleanupOffer, o)) return;
+    _cleanupOffer = null;
+    _notify();
+  }
+
+  /// 안내의 [지우기]: 정리 API를 부르고 결과 한 줄을 돌려준다. 성공하면 worktree 패널을 다시 읽게 한다.
+  Future<({bool done, String message})> acceptCleanup(CleanupOffer o) async {
+    if (identical(_cleanupOffer, o)) _cleanupOffer = null;
+    try {
+      await removeWorktree(o.projectId, o.path);
+      _worktreesRevision++;
+      _notify();
+      return (done: true, message: L.cleanupOfferDone);
+    } on Object catch (e) {
+      _notify();
+      return (done: false, message: L.cleanupOfferFailed(_failure(e)));
+    }
+  }
+
   /// 크게 보기를 닫고 보드로 ([← 전체 보기]). 분할 배치는 남는다(프로젝트마다).
   void closeSession() {
     _focusKey = null;
@@ -672,6 +762,9 @@ class BoardController extends ChangeNotifier {
             return;
           case MemoryChanged(:final projectId):
             memory.bump(projectId);
+            return;
+          case final ArtifactCopied copied:
+            _onArtifactCopied(copied);
             return;
           case JiraNoticeEvent(:final notice):
             jira.onNotice(notice);
@@ -870,7 +963,10 @@ class BoardController extends ChangeNotifier {
     }
     final changed = board.apply(e);
     if (ownedEnded) _scheduleResumableReload();
-    if (e is SessionUpserted) _trackDone(prevStatus, e.session);
+    if (e is SessionUpserted) {
+      _trackDone(prevStatus, e.session);
+      _maybeOfferCleanup(prevStatus, e.session);
+    }
     _maybeRefreshProjects();
     if (changed && !activityOnly) _syncLayouts();
     if (changed) {
@@ -1352,35 +1448,17 @@ class BoardController extends ChangeNotifier {
     return s;
   }
 
-  /// 자동 브랜치 이름의 시각. 테스트에서 바꿔 끼운다.
-  DateTime Function() clock = DateTime.now;
+  /// 한 번 누르기 시작(사이드바 [▶], 탭 [+], 프로젝트 빈 화면·분할 칸 [바로 시작])의 요청 (DESIGN.md 8.1, 2026-12-04):
+  /// 메인 폴더, 첫 지시 없음. 새 worktree는 새 세션 창에서 고른다.
+  CreateSessionRequest quickRequest(String projectId) =>
+      CreateSessionRequest(projectId: projectId, location: LaunchLocation.mainFolder);
 
-  /// 이 앱이 한 번 누르기 시작으로 만든 브랜치(`프로젝트 id` + 이름). 같은 초에 또 눌러도 겹치지 않게 한다.
-  final _autoBranches = <String>{};
-
-  /// 한 번 누르기 시작(사이드바 [▶], 탭 [+], 프로젝트 빈 화면·분할 칸 [바로 시작])의 요청 (DESIGN.md 8.1, 2026-12-01):
-  /// 새 worktree + 새 세션 창과 같은 자동 브랜치 이름(`session-YYYYMMDD-HHMMSS`, 현지 시각), 첫 지시 없음.
-  /// 같은 프로젝트에서 같은 이름을 이미 만들었으면 `-2`, `-3`…을 붙인다.
-  CreateSessionRequest quickRequest(String projectId) {
-    final base = defaultBranch(clock());
-    var name = base;
-    for (var n = 2; !_autoBranches.add('$projectId\n$name'); n++) {
-      name = '$base-$n';
-    }
-    return CreateSessionRequest(projectId: projectId, location: LaunchLocation.newWorktree, branch: name);
-  }
-
-  /// [▶] 바로 시작: 새 worktree(자동 브랜치), 첫 지시 없음. 프로젝트마다 보내는 중에는 다시 보내지 않는다.
-  /// 실패는 [sidebarError].
+  /// [▶] 바로 시작. 프로젝트마다 보내는 중에는 다시 보내지 않는다. 실패는 [sidebarError].
   Future<void> quickStart(ProjectSummary p) => _quickStart(p, () => quickRequest(p.id));
 
   /// 분할 칸 [+]: [quickStart]와 같고, 만든 세션은 그 칸에 들어간다.
   Future<void> quickStartInPane(ProjectSummary p, int paneId) =>
       _quickStart(p, () => quickRequest(p.id), intoPane: paneId);
-
-  /// [⋯] "메인 폴더에서 시작": 메인 폴더, 첫 지시 없음 (예전 [▶]).
-  Future<void> quickStartMain(ProjectSummary p) =>
-      _quickStart(p, () => CreateSessionRequest(projectId: p.id, location: LaunchLocation.mainFolder));
 
   /// [⋯] "이전 대화 열기": 메인 폴더에서 `claude --resume`(대화 고르기). orca·herdr 등에서 쓰던 대화를 연다
   /// (DESIGN.md M6.3 "이전 대화 열기").

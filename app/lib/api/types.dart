@@ -307,6 +307,18 @@ sealed class BoardEvent {
         return project == null ? null : MemoryChanged(project, _as<String>(m['path']) ?? '');      case 'jira.notice':
         final n = JiraNotice.parse(m['notice']);
         return n == null ? null : JiraNoticeEvent(n);
+      case 'artifact.copied':
+        final project = _as<String>(m['project_id']);
+        final file = _as<String>(m['file']);
+        return project == null || file == null
+            ? null
+            : ArtifactCopied(
+                projectId: project,
+                file: file,
+                dir: _as<String>(m['dir']) ?? '',
+                dest: _as<String>(m['dest']) ?? '',
+                error: _as<String>(m['error']),
+              );
       case 'jira.unread':
         final c = _as<int>(m['count']);
         return c == null
@@ -396,6 +408,19 @@ class MemoryChanged extends BoardEvent {
   const MemoryChanged(this.projectId, this.path);
   final String projectId;
   final String path;
+}
+
+/// worktree 빌드 결과를 메인 폴더로 복사했다 (DESIGN.md M6.1 "빌드 결과 메인으로 복사").
+/// [error]가 있으면 복사하지 못했다.
+class ArtifactCopied extends BoardEvent {
+  const ArtifactCopied({required this.projectId, required this.file, required this.dir, required this.dest, this.error});
+  final String projectId;
+  final String file;
+
+  /// 프로젝트 기준 폴더 (`build/libs`, `target`).
+  final String dir;
+  final String dest;
+  final String? error;
 }
 
 class IgnoredEvent extends BoardEvent {

@@ -2,6 +2,7 @@
 
 mod accounts;
 mod api;
+mod artifacts;
 pub mod auth;
 mod jira;
 mod jira_workspace;
@@ -407,6 +408,8 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
     let st = state.clone();
     tokio::task::spawn_blocking(move || st.prune_group_records()).await?;
     state.jira.clone().spawn(state.clone());
+    // worktree 빌드 결과를 메인 폴더로 복사 (M6.1 "빌드 결과 메인으로 복사").
+    artifacts::spawn(board.clone());
     let result = axum::serve(listener, router(state))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;

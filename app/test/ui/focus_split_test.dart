@@ -124,10 +124,9 @@ void main() {
       expect(find.byKey(ValueKey('pane-new-${paneWidgets(tester)[0].paneId}')), findsNothing);
     });
 
-    testWidgets('칸 [+]: 지금 프로젝트에서 새 worktree로 바로 시작(자동 브랜치, 첫 지시 없음)', (tester) async {
+    testWidgets('칸 [+]: 지금 프로젝트의 메인 폴더에서 바로 시작(첫 지시 없음)', (tester) async {
       final c = await pumpApp(tester, sessions: [session('obsa1111')]);
       c.onCreate = (req) => session('newx0000');
-      c.clock = () => DateTime(2026, 12, 1, 9, 5, 7);
       await open(tester, 'obsa1111');
       final pane = paneWidgets(tester)[0].paneId;
       final plus = find.byKey(ValueKey('pane-new-$pane'));
@@ -136,7 +135,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(c.creates, [
-        (const CreateSessionRequest(projectId: 'p1', location: LaunchLocation.newWorktree, branch: 'session-20261201-090507'), pane),
+        (const CreateSessionRequest(projectId: 'p1', location: LaunchLocation.mainFolder), pane),
       ]);
     });
 
@@ -547,7 +546,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       final (req, pane) = c.creates.single;
-      expect((req.projectId, req.location, req.prompt), ('p1', LaunchLocation.newWorktree, null));
+      expect((req.projectId, req.location, req.prompt), ('p1', LaunchLocation.mainFolder, null));
       expect(pane, left);
       expect(tabsIn(tester, 0), ['taga1111', 'tagn9999']);
       expect(paneWidgets(tester)[0].active, isTrue);

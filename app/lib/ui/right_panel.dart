@@ -149,6 +149,9 @@ class _RightPanelState extends State<RightPanel> {
   /// [모두 정리] 중. [모두 정리]와 카드 정리 버튼을 모두 끈다.
   bool _cleaningAll = false;
 
+  /// 마지막으로 읽을 때의 [BoardController.worktreesRevision].
+  int _readRevision = 0;
+
   BoardController get c => widget.controller;
 
   /// 읽을 대상: 모든 프로젝트면 `*`, 아니면 프로젝트 id (없으면 null).
@@ -220,7 +223,9 @@ class _RightPanelState extends State<RightPanel> {
     }
     final now = _workspaces();
     final before = _readFor;
-    if (before != null && (now.length != before.length || !now.containsAll(before))) {
+    // 세션이 끝날 때 정리 안내로 worktree를 지웠으면(worktreesRevision) 다시 읽는다.
+    if (before != null &&
+        (now.length != before.length || !now.containsAll(before) || c.worktreesRevision != _readRevision)) {
       _load();
     } else if (!listEquals(_signature(), _drawn)) {
       setState(() {}); // 이 프로젝트 세션의 상태가 바뀌었다: 카드의 세션 줄만 다시 그린다.
@@ -237,6 +242,7 @@ class _RightPanelState extends State<RightPanel> {
     final ids = _ids();
     _readIds = ids;
     _readFor = _workspaces();
+    _readRevision = c.worktreesRevision;
     final gen = ++_gen;
     setState(() => _loading = true);
     final gits = <String, GitSummary>{};

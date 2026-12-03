@@ -44,7 +44,6 @@ class FakeController extends BoardController {
   final added = <String>[];
   final removed = <String>[];
   final quick = <String>[];
-  final quickMain = <String>[];
   final pastConversation = <String>[];
   final created = <CreateSessionRequest>[];
 
@@ -65,9 +64,6 @@ class FakeController extends BoardController {
 
   @override
   Future<void> quickStart(ProjectSummary p) async => quick.add(p.id);
-
-  @override
-  Future<void> quickStartMain(ProjectSummary p) async => quickMain.add(p.id);
 
   @override
   Future<void> openPastConversation(ProjectSummary p) async => pastConversation.add(p.id);
@@ -496,22 +492,13 @@ void main() {
       expect(opacityOf(tester, 'p2'), 1);
     });
 
-    testWidgets('[⋯] "메인 폴더에서 시작": 메인 폴더 바로 시작 1건. [▶]는 새 worktree 쪽이다', (tester) async {
-      final c = await pumpSidebar(tester);
-      await openMenu(tester, 'p1');
-      await tester.tap(find.text(ko.projectsMainFolderMenu));
-      await tester.pumpAndSettle();
-      expect(c.quickMain, ['p1']);
-      expect(c.quick, isEmpty);
-    });
-
     testWidgets('[⋯] "이전 대화 열기": 대화 고르기로 1건 시작', (tester) async {
       final c = await pumpSidebar(tester);
       await openMenu(tester, 'p1');
       await tester.tap(find.text(ko.projectsPastConversationMenu));
       await tester.pumpAndSettle();
       expect(c.pastConversation, ['p1']);
-      expect(c.quickMain, isEmpty);
+      expect(c.quick, isEmpty);
     });
 
     testWidgets('보내는 중인 프로젝트의 [▶]는 막힌다', (tester) async {

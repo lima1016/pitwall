@@ -468,7 +468,7 @@ class _PaneTabsState extends State<_PaneTabs> {
                               ),
                             ),
                           ),
-                        // [+]: 이 프로젝트에서 새 worktree로 바로 시작하고 이 칸에 연다. 미분류면 없다.
+                        // [+]: 이 프로젝트의 메인 폴더에서 바로 시작하고 이 칸에 연다. 미분류면 없다.
                         if (widget.onNew case final start?)
                           PwIconButton(
                             key: ValueKey('pane-new-${widget.paneId}'),

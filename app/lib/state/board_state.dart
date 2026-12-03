@@ -122,7 +122,12 @@ class BoardState {
         final removed = _byId.remove(sessionId) != null;
         if (removed) _changed();
         return removed;
-      case IgnoredEvent() || PtyOutputEvent() || MemoryChanged() || JiraNoticeEvent() || JiraUnreadEvent():
+      case IgnoredEvent() ||
+          PtyOutputEvent() ||
+          MemoryChanged() ||
+          ArtifactCopied() ||
+          JiraNoticeEvent() ||
+          JiraUnreadEvent():
         return false;
     }
   }

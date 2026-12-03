@@ -68,7 +68,7 @@ class KoStrings extends Strings {
   final originObserved = 'pitwall 밖에서 시작';
 
   @override
-  final focusNewTab = '새 세션 (새 worktree로 바로 시작)';
+  final focusNewTab = '새 세션 (메인 폴더에서 바로 시작)';
   @override
   final detailWorkspace = '작업 위치';
   @override
@@ -242,6 +242,18 @@ class KoStrings extends Strings {
   @override
   String rpCleanedAll(int n) => 'worktree $n개를 정리했습니다.';
   @override
+  String cleanupOfferText(String label) => '$label worktree 정리 가능';
+  @override
+  final cleanupOfferAction = '지우기';
+  @override
+  final cleanupOfferDone = 'worktree를 정리했습니다.';
+  @override
+  String cleanupOfferFailed(String m) => '정리하지 못했습니다: $m';
+  @override
+  String artifactCopied(String file, String dir) => '$file → 메인 $dir';
+  @override
+  String artifactCopyFailed(String file, String m) => '$file을 메인으로 복사하지 못했습니다: $m';
+  @override
   String rpCleanedSome(int done, int failed, String firstError) =>
       'worktree $done개를 정리했고 $failed개는 못 했습니다: $firstError';
   @override
@@ -384,7 +396,7 @@ class KoStrings extends Strings {
   @override
   String projectsRemoveFailed(String m) => '프로젝트를 등록 해제하지 못했습니다: $m';
   @override
-  String projectsQuickStart(String name) => '$name: 새 worktree에서 Claude 바로 시작';
+  String projectsQuickStart(String name) => '$name: 메인 폴더에서 Claude 바로 시작';
   @override
   String projectsMore(String name) => '$name 더보기';
   @override
@@ -689,7 +701,7 @@ class KoStrings extends Strings {
   @override
   final projectHomeQuickStart = '바로 시작';
   @override
-  final projectHomeQuickStartTip = '새 worktree(브랜치 이름 자동)에서 첫 지시 없이 Claude를 시작합니다';
+  final projectHomeQuickStartTip = '메인 폴더에서 첫 지시 없이 Claude를 시작합니다';
   @override
   final projectHomeNewWorktreeTip = '새 세션 창을 열어 브랜치·작업 위치·첫 지시를 정합니다';
 
@@ -993,8 +1005,6 @@ class KoStrings extends Strings {
   final jiraRead = '읽음';
   @override
   final jiraHide = '숨기기';
-  @override
-  final jiraHideFailed = '지우지 못했습니다';
   @override
   final jiraToday = '오늘';
   @override
@@ -1502,7 +1512,6 @@ class KoStrings extends Strings {
   @override
   final hooksSidebarOutdated = 'hook 경로 낡음';
   @override
-  final projectsMainFolderMenu = '메인 폴더에서 시작';
   @override
   final projectsPastConversationMenu = '이전 대화 열기';
   @override

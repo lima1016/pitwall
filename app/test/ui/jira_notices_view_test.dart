@@ -153,18 +153,13 @@ void main() {
       expect(b.onPressed, isNull, reason: '지울 게 없으면 누를 수 없다');
     });
 
-    testWidgets('지우기가 서버에서 실패하면 알림을 되돌리고 한 줄로 알린다', (tester) async {
+    testWidgets('지우기가 서버에서 실패해도 지운 채로 두고 오류를 띄우지 않는다 (다시 연결될 때 다시 보낸다)', (tester) async {
       final (api, j) = await pump(tester);
-      api.hideError = Exception('down');
+      api.down = Exception('down');
       await tester.tap(find.byKey(const ValueKey('jira-clear-all')));
       await tester.pumpAndSettle();
-      expect((j.notices.length, j.unread), (3, 2), reason: '되돌린다');
-      expect(find.text(ko.jiraHideFailed), findsOneWidget);
-      api.hideError = null;
-      await tester.tap(find.byKey(const ValueKey('jira-clear-all')));
-      await tester.pumpAndSettle();
-      expect(j.notices, isEmpty);
-      expect(find.text(ko.jiraHideFailed), findsNothing, reason: '다음에 성공하면 지운다');
+      expect((j.notices.length, j.unread), (0, 0));
+      expect(find.text(ko.jiraNoNotices), findsOneWidget);
     });
 
     testWidgets('[숨기기]는 목록에서 뺀다', (tester) async {

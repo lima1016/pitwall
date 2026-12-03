@@ -183,6 +183,12 @@ abstract class Strings {
   String rpCleanableCount(int n);
   String rpCleanupAllConfirm(int n);
   String rpCleanedAll(int n);
+  String cleanupOfferText(String label);
+  String get cleanupOfferAction;
+  String get cleanupOfferDone;
+  String cleanupOfferFailed(String m);
+  String artifactCopied(String file, String dir);
+  String artifactCopyFailed(String file, String m);
   String rpCleanedSome(int done, int failed, String firstError);
 
   // Claude Code hook 연결 (DESIGN.md 8.1 "Claude Code 연결 카드", #40)
@@ -575,7 +581,6 @@ abstract class Strings {
   String get jiraReadAll;
   String get jiraRead;
   String get jiraHide;
-  String get jiraHideFailed;
   String get jiraToday;
   String get jiraYesterday;
   String get jiraEarlier;
@@ -837,7 +842,6 @@ abstract class Strings {
   String afterAnswerBack(String name);
   String get hooksSidebarMissing;
   String get hooksSidebarOutdated;
-  String get projectsMainFolderMenu;
   String get projectsPastConversationMenu;
   String get unseenDone;
   String get clearFinished;

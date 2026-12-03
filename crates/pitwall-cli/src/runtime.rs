@@ -37,15 +37,42 @@ impl Runtime {
     }
 }
 
+/// `127.0.0.1`의 pitwall 서버에 붙는 HTTP 클라이언트 설정 (DESIGN.md 4.2).
+/// 프록시 환경 변수(`HTTP(S)_PROXY`, `ALL_PROXY`)를 따르지 않는다: ureq 기본 설정은 이를 읽고
+/// 루프백도 예외로 두지 않아, hook 본문·토큰·권한 결정이 프록시를 거쳐 나갈 수 있다.
+/// 상태 코드는 오류로 바꾸지 않는다(부르는 쪽이 본다).
+pub fn loopback_config() -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
+    without_proxy(ureq::Agent::config_builder()).http_status_as_error(false)
+}
+
+fn without_proxy(
+    builder: ureq::config::ConfigBuilder<ureq::typestate::AgentScope>,
+) -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
+    builder.proxy(None)
+}
+
+/// 이벤트마다 실행되는 클라이언트(hook, statusline)의 접속 타임아웃.
+/// 살아 있는 서버면 루프백 접속은 바로 된다. Windows는 닫힌 포트 접속이 거부를 몇 번 다시 시도해
+/// 약 2초 걸리므로, 이게 없으면 남은 `runtime.json`(pid가 재사용된 경우) 때문에 hook이 전송
+/// 타임아웃을 다 쓴다 (DESIGN.md 4.2).
+pub const EVENT_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(250);
+
+impl Runtime {
+    /// 이 파일을 쓴 서버 프로세스가 살아 있을 수 있는지. 확실히 끝났으면 false: 접속하지 않는다.
+    /// 앱이 서버를 강제 종료하면 파일이 남는다(5장 `runtime.json` 추가 규칙).
+    pub fn server_process_alive(&self) -> bool {
+        crate::procs::is_alive(self.pid)
+    }
+}
+
 /// 살아 있는 서버 확인에 쓰는 짧은 타임아웃.
 const HEALTH_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(1500);
 
 /// `rt`가 가리키는 서버가 그 토큰으로 `GET /api/health`에 200을 주면 true (DESIGN.md 5장, 7.2).
 /// 접속 거부·타임아웃·401 등은 모두 "죽은 파일"이다. 블로킹이다.
 pub fn server_alive(rt: &Runtime) -> bool {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    let agent: ureq::Agent = loopback_config()
         .timeout_global(Some(HEALTH_TIMEOUT))
-        .http_status_as_error(false)
         .build()
         .into();
     agent
@@ -120,6 +147,19 @@ mod tests {
         };
         rt.write(&p).unwrap();
         assert_eq!(Runtime::read(&p), Some(rt));
+    }
+
+    /// 프록시가 설정돼 있어도(환경 변수에서 온 것과 같다) 루프백 설정은 프록시를 쓰지 않는다.
+    #[test]
+    fn loopback_config_drops_any_proxy() {
+        let proxied = ureq::Agent::config_builder()
+            .proxy(Some(ureq::Proxy::new("http://10.0.0.1:3128").unwrap()));
+        assert!(proxied.build().proxy().is_some());
+        let proxied = ureq::Agent::config_builder()
+            .proxy(Some(ureq::Proxy::new("http://10.0.0.1:3128").unwrap()));
+        assert!(without_proxy(proxied).build().proxy().is_none());
+        assert!(loopback_config().build().proxy().is_none());
+        assert!(!loopback_config().build().http_status_as_error());
     }
 
     #[cfg(unix)]

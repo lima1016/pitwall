@@ -73,7 +73,7 @@ class EnStrings extends Strings {
   final originObserved = 'Started outside pitwall';
 
   @override
-  final focusNewTab = 'New session (start now in a new worktree)';
+  final focusNewTab = 'New session (start now in the main folder)';
   @override
   final detailWorkspace = 'Workspace';
   @override
@@ -253,6 +253,18 @@ class EnStrings extends Strings {
   @override
   String rpCleanedAll(int n) => 'Cleaned up $n worktree${n == 1 ? '' : 's'}.';
   @override
+  String cleanupOfferText(String label) => 'Worktree $label can be cleaned up';
+  @override
+  final cleanupOfferAction = 'Delete';
+  @override
+  final cleanupOfferDone = 'Worktree cleaned up.';
+  @override
+  String cleanupOfferFailed(String m) => 'Could not clean up: $m';
+  @override
+  String artifactCopied(String file, String dir) => '$file → main $dir';
+  @override
+  String artifactCopyFailed(String file, String m) => 'Could not copy $file to the main folder: $m';
+  @override
   String rpCleanedSome(int done, int failed, String firstError) =>
       'Cleaned up $done; could not clean up $failed: $firstError';
   @override
@@ -399,7 +411,7 @@ class EnStrings extends Strings {
   @override
   String projectsRemoveFailed(String m) => 'Could not remove the project: $m';
   @override
-  String projectsQuickStart(String name) => '$name: start Claude now in a new worktree';
+  String projectsQuickStart(String name) => '$name: start Claude now in the main folder';
   @override
   String projectsMore(String name) => 'More actions for $name';
   @override
@@ -714,7 +726,7 @@ class EnStrings extends Strings {
   @override
   final projectHomeQuickStart = 'Start now';
   @override
-  final projectHomeQuickStartTip = 'Start Claude in a new worktree (auto branch name) with no prompt';
+  final projectHomeQuickStartTip = 'Start Claude in the main folder with no prompt';
   @override
   final projectHomeNewWorktreeTip = 'Open the new session dialog to choose the branch, location and first prompt';
 
@@ -1021,8 +1033,6 @@ class EnStrings extends Strings {
   final jiraRead = 'Read';
   @override
   final jiraHide = 'Hide';
-  @override
-  final jiraHideFailed = "Couldn't clear";
   @override
   final jiraToday = 'Today';
   @override
@@ -1539,7 +1549,6 @@ class EnStrings extends Strings {
   @override
   final hooksSidebarOutdated = 'Hook path outdated';
   @override
-  final projectsMainFolderMenu = 'Start in the main folder';
   @override
   final projectsPastConversationMenu = 'Open past conversation';
   @override
