@@ -110,6 +110,11 @@ fn parse_log(out: &str) -> Vec<Commit> {
         .collect()
 }
 
+/// 다른 모듈(`forge`)이 쓰는 상태 조회 실행. [`git_readonly`]와 같다.
+pub(crate) fn readonly(dir: &Path, args: &[&str]) -> Result<String, GitError> {
+    git_readonly(dir, args)
+}
+
 /// 상태 조회용 실행: 다른 세션의 git 작업과 index 잠금으로 부딪히지 않게 한다.
 fn git_readonly(dir: &Path, args: &[&str]) -> Result<String, GitError> {
     let mut all: Vec<&std::ffi::OsStr> = vec!["--no-optional-locks".as_ref()];

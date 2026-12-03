@@ -4,6 +4,7 @@ pub mod accounts;
 pub mod discover;
 pub mod events;
 pub mod files;
+pub mod forge;
 pub mod git;
 pub mod hooks;
 pub mod jira;
