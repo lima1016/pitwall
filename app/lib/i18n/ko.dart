@@ -1482,6 +1482,8 @@ class KoStrings extends Strings {
   @override
   final projectsMainFolderMenu = '메인 폴더에서 시작';
   @override
+  final projectsPastConversationMenu = '이전 대화 열기';
+  @override
   final unseenDone = '새로 끝남 (아직 열어 보지 않음)';
   @override
   final clearFinished = '끝난 세션 지우기';

@@ -1519,6 +1519,8 @@ class EnStrings extends Strings {
   @override
   final projectsMainFolderMenu = 'Start in the main folder';
   @override
+  final projectsPastConversationMenu = 'Open past conversation';
+  @override
   final unseenDone = 'Newly finished (not opened yet)';
   @override
   final clearFinished = 'Clear finished';

@@ -43,6 +43,9 @@ pub struct LaunchRequest {
     pub worktree: Option<PathBuf>,
     #[serde(default)]
     pub prompt: Option<String>,
+    /// 이전 대화 열기: id 없이 `claude --resume`(대화 고르기). DESIGN.md 6.1 "`resume: true`".
+    #[serde(default)]
+    pub resume: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -61,6 +64,8 @@ pub enum LaunchError {
         "the first prompt contains characters that cmd.exe would interpret (\" % ^ & | < > ! ( ) or a newline); start without a prompt and type it in the terminal"
     )]
     UnsafePrompt,
+    #[error("opening a past conversation needs an existing folder and no first prompt")]
+    InvalidResume,
     #[error(transparent)]
     Git(#[from] GitError),
     #[error("'{0}' was not found in PATH")]
@@ -133,6 +138,9 @@ impl Launcher {
             .as_deref()
             .map(str::trim)
             .filter(|p| !p.is_empty());
+        if req.resume && (prompt.is_some() || req.location == Location::NewWorktree) {
+            return Err(LaunchError::InvalidResume);
+        }
         if let Some(p) = prompt {
             check_prompt(&program, p)?;
         }
@@ -142,12 +150,7 @@ impl Launcher {
         } else {
             resolve_workspace(&project, req)?
         };
-        self.spawn_owned(
-            program,
-            workspace,
-            branch,
-            prompt.map(str::to_owned).into_iter().collect(),
-        )
+        self.spawn_owned(program, workspace, branch, claude_args(prompt, req.resume))
     }
 
     /// 이미 정해진 작업 폴더에서 주어진 인자로 claude를 owned로 띄운다 (M6.3 세션 복원).
@@ -237,6 +240,14 @@ impl Launcher {
     pub fn board(&self) -> &Arc<Board> {
         &self.board
     }
+}
+
+/// 새 세션의 claude 인자(세션 hook 앞붙이기 전). 첫 지시는 한 인자로, 이전 대화 열기는 id 없는 `--resume`.
+fn claude_args(prompt: Option<&str>, resume: bool) -> Vec<String> {
+    if resume {
+        return vec!["--resume".to_owned()];
+    }
+    prompt.map(str::to_owned).into_iter().collect()
 }
 
 /// 세션 hook: `--settings <파일>`을 다른 인자(첫 지시, `--resume <id>`)보다 앞에 둔다 (DESIGN.md 4.5 "세션 hook").
@@ -381,6 +392,7 @@ mod tests {
             base: None,
             worktree: None,
             prompt: None,
+            resume: false,
         }
     }
 
@@ -721,6 +733,45 @@ mod tests {
             assert!(check_prompt(exe, bad).is_ok(), "{bad:?}");
         }
         assert!(check_prompt(bat, "fix the login bug, then run tests.").is_ok());
+    }
+
+    /// 이전 대화 열기 (DESIGN.md 6.1 "`resume: true`"): id 없이 `--resume`만 넘긴다.
+    #[test]
+    fn resume_runs_picker_without_an_id() {
+        assert_eq!(claude_args(None, true), vec!["--resume".to_owned()]);
+        assert_eq!(claude_args(Some("go"), false), vec!["go".to_owned()]);
+        assert!(claude_args(None, false).is_empty());
+        let r: LaunchRequest = serde_json::from_value(serde_json::json!({
+            "project_id": "p", "location": "main_folder"
+        }))
+        .unwrap();
+        assert!(!r.resume, "기본은 새 대화");
+    }
+
+    /// 새 worktree에는 지난 대화가 없고, `--resume` 뒤의 첫 지시는 대화 id로 읽힌다. 아무것도 만들지 않는다.
+    #[test]
+    fn resume_rejects_new_worktree_and_prompt() {
+        let f = fixture(shell());
+        let mut r = req(&f, Location::NewWorktree);
+        r.branch = Some("feat".into());
+        r.resume = true;
+        assert!(matches!(
+            f.launcher.launch(&r),
+            Err(LaunchError::InvalidResume)
+        ));
+        assert!(!f.root.join("app-feat").exists());
+        let mut r = req(&f, Location::MainFolder);
+        r.resume = true;
+        r.prompt = Some("go".into());
+        assert!(matches!(
+            f.launcher.launch(&r),
+            Err(LaunchError::InvalidResume)
+        ));
+        assert!(f.launcher.board().sessions(None).is_empty());
+        // 빈 첫 지시는 없는 것과 같다.
+        r.prompt = Some("  ".into());
+        let s = f.launcher.launch(&r).unwrap();
+        f.launcher.stop(&s.id).unwrap();
     }
 
     #[test]

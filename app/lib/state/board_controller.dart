@@ -1317,6 +1317,13 @@ class BoardController extends ChangeNotifier {
   Future<void> quickStartMain(ProjectSummary p) =>
       _quickStart(p, () => CreateSessionRequest(projectId: p.id, location: LaunchLocation.mainFolder));
 
+  /// [⋯] "이전 대화 열기": 메인 폴더에서 `claude --resume`(대화 고르기). orca·herdr 등에서 쓰던 대화를 연다
+  /// (DESIGN.md M6.3 "이전 대화 열기").
+  Future<void> openPastConversation(ProjectSummary p) => _quickStart(
+    p,
+    () => CreateSessionRequest(projectId: p.id, location: LaunchLocation.mainFolder, resume: true),
+  );
+
   Future<void> _quickStart(ProjectSummary p, CreateSessionRequest Function() request, {int? intoPane}) async {
     if (_quickStarting.contains(p.id)) return;
     _quickStarting.add(p.id);

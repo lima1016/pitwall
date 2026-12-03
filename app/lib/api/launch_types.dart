@@ -41,6 +41,7 @@ class CreateSessionRequest {
     this.base,
     this.worktree,
     this.prompt,
+    this.resume = false,
   });
   final String projectId;
   final LaunchLocation location;
@@ -53,6 +54,9 @@ class CreateSessionRequest {
   final String? worktree;
   final String? prompt;
 
+  /// 이전 대화 열기: id 없이 `claude --resume`(대화 고르기). DESIGN.md 6.1 "`resume: true`".
+  final bool resume;
+
   Map<String, Object?> toJson() => {
     'project_id': projectId,
     'location': location.wire,
@@ -60,6 +64,7 @@ class CreateSessionRequest {
     'base': ?base,
     'worktree': ?worktree,
     'prompt': ?prompt,
+    if (resume) 'resume': true,
   };
 
   @override
@@ -70,10 +75,11 @@ class CreateSessionRequest {
       other.branch == branch &&
       other.base == base &&
       other.worktree == worktree &&
-      other.prompt == prompt;
+      other.prompt == prompt &&
+      other.resume == resume;
 
   @override
-  int get hashCode => Object.hash(projectId, location, branch, base, worktree, prompt);
+  int get hashCode => Object.hash(projectId, location, branch, base, worktree, prompt, resume);
 
   @override
   String toString() => 'CreateSessionRequest(${toJson()})';

@@ -1167,6 +1167,7 @@ mod tests {
                 base: None,
                 worktree: None,
                 prompt: None,
+                resume: false,
             })
         })
         .await
@@ -1243,6 +1244,7 @@ mod tests {
                 base: None,
                 worktree: None,
                 prompt: None,
+                resume: false,
             })
         })
         .await

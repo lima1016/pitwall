@@ -820,6 +820,7 @@ abstract class Strings {
   String get hooksSidebarMissing;
   String get hooksSidebarOutdated;
   String get projectsMainFolderMenu;
+  String get projectsPastConversationMenu;
   String get unseenDone;
   String get clearFinished;
   String get clearFinishedTitle;
