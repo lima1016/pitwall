@@ -59,7 +59,7 @@ void main() {
         body: jsonEncode({
           'tag_name': tag,
           'assets': [
-            for (final a in [releaseAsset, releaseSumAsset])
+            for (final a in [releaseAsset, releaseSumAsset, releaseSigAsset])
               {'name': a, 'browser_download_url': 'https://github.com/lima1016/pitwall/releases/download/$tag/$a'},
           ],
         }),
@@ -68,10 +68,14 @@ void main() {
         await gate?.future;
         if (failDownload) throw const UpdateFailure(UpdateFailReason.download);
         final zip = Uint8List.fromList([1, 2, 3]);
+        if (uri.path.endsWith('.sig')) return Uint8List.fromList(utf8.encode(base64.encode(List.filled(64, 0))));
         return uri.path.endsWith('.sha256') ? Uint8List.fromList(utf8.encode(sha256Hex(zip))) : zip;
       },
+      // 서명 확인 자체는 signature_test·update_controller_test가 본다.
+      verifySignature: (_, _) async => true,
       readZip: (_) async => Uint8List.fromList([1, 2, 3]),
       readSum: (_) async => sumBeside,
+      readSig: (_) async => null,
       stage: ({required installDir, required zip, version}) async => staged.add(version?.tag ?? 'zip'),
       pickZip: () async => picked,
       launch: (l) async => launched.add(l),

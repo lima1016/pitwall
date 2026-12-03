@@ -16,6 +16,7 @@ import '../settings/app_settings.dart';
 import 'installer.dart';
 import 'registry.dart';
 import 'release.dart';
+import 'signature.dart';
 import 'update_log.dart';
 import 'version.dart';
 
@@ -42,8 +43,11 @@ typedef StageFn = Future<void> Function({required String installDir, required Ui
 /// 고른 zip을 읽는다. 테스트는 가짜를 쓴다.
 typedef ZipReader = Future<Uint8List> Function(String path);
 
-/// 고른 zip 옆의 `<이름>.sha256` 내용. 없으면 null.
+/// 고른 zip 옆의 `<이름>.sha256`(또는 `.sig`) 내용. 없으면 null.
 typedef SumReader = Future<String?> Function(String zipPath);
+
+/// zip 바이트 전체에 대한 서명이 릴리스 키로 맞는지. 테스트는 키를 바꾼다.
+typedef SignatureCheck = Future<bool> Function(Uint8List zip, Uint8List signature);
 
 Future<String?> pickUpdateZip() => pickFileWin32(L.updateZipFilter, '*.zip');
 
@@ -63,6 +67,24 @@ Future<String?> readSumBeside(String zipPath) async {
   }
 }
 
+/// 고른 zip 옆의 `<이름>.sig`. 없거나 읽지 못하면 null. 너무 크면 깨진 서명(빈 문자열)으로 본다.
+Future<String?> readSigBeside(String zipPath) async {
+  final f = File('$zipPath.sig');
+  try {
+    if (!await f.exists()) return null;
+    if (await f.length() > maxSigBytes) return '';
+    return await f.readAsString();
+  } catch (_) {
+    return null;
+  }
+}
+
+/// `.sig` 내용으로 zip 서명을 확인한다. 깨졌거나 맞지 않으면 [UpdateFailReason.signature].
+Future<void> _checkSignature(Uint8List zip, String sigText, SignatureCheck verify) async {
+  final sig = parseSignature(sigText);
+  if (sig == null || !await verify(zip, sig)) throw const UpdateFailure(UpdateFailReason.signature);
+}
+
 class UpdateController extends ChangeNotifier {
   UpdateController({
     required SettingsStore store,
@@ -73,6 +95,8 @@ class UpdateController extends ChangeNotifier {
     this._download = httpDownload,
     this._readZip = readZipFile,
     this._readSum = readSumBeside,
+    this._readSig = readSigBeside,
+    this._verifySignature = verifyUpdateSignature,
     this._launch = systemLaunch,
     this._stage = stageUpdate,
     this._pickZip = pickUpdateZip,
@@ -106,6 +130,8 @@ class UpdateController extends ChangeNotifier {
   final Downloader _download;
   final ZipReader _readZip;
   final SumReader _readSum;
+  final SumReader _readSig;
+  final SignatureCheck _verifySignature;
   final UpdateLauncher _launch;
   final StageFn _stage;
   final Future<String?> Function() _pickZip;
@@ -263,6 +289,7 @@ class UpdateController extends ChangeNotifier {
       final sumText = await _download(found.sumUrl, maxSumBytes, (_, _) {});
       final want = parseSha256(String.fromCharCodes(sumText));
       if (want == null) throw const UpdateFailure(UpdateFailReason.checksum);
+      final sigText = String.fromCharCodes(await _download(found.sigUrl, maxSigBytes, (_, _) {}));
       final zip = await _download(found.zipUrl, maxZipBytes, (got, total) {
         if (total == null || total <= 0) return;
         final p = got / total;
@@ -272,11 +299,14 @@ class UpdateController extends ChangeNotifier {
         }
       });
       if (await _sha256(zip) != want) throw const UpdateFailure(UpdateFailReason.checksum);
+      // 풀기 전에 서명을 확인한다. `.sha256`은 같은 릴리스에서 와서 릴리스가 바뀌면 함께 바뀐다.
+      await _checkSignature(zip, sigText, _verifySignature);
       return zip;
     });
   }
 
-  /// 사용자가 고른 zip을 준비한다. 옆에 `.sha256`이 있으면 검증하고 맞지 않으면 거부한다.
+  /// 사용자가 고른 zip을 준비한다. 옆에 `.sha256`·`.sig`가 있으면 검증하고 맞지 않으면 거부한다.
+  /// 둘 다 없으면 검증 없이 준비한다(사용자가 직접 고른 파일이다).
   Future<void> prepareZip(String path) async {
     if (!canInstall || _phase == UpdatePhase.preparing) return;
     final name = path.split(RegExp(r'[\\/]')).last;
@@ -294,6 +324,11 @@ class UpdateController extends ChangeNotifier {
       if (sumText != null) {
         final want = parseSha256(sumText);
         if (want == null || await _sha256(zip) != want) throw const UpdateFailure(UpdateFailReason.checksum);
+        verified = true;
+      }
+      final sigText = await _readSig(path);
+      if (sigText != null) {
+        await _checkSignature(zip, sigText, _verifySignature);
         verified = true;
       }
       return zip;

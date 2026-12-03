@@ -69,7 +69,12 @@ void main() {
       final (pub, sig) = await signWithTestKey(msg);
       final (otherPub, _) = await signWithTestKey(msg, seed: 9);
       expect(await verifyUpdateSignature(msg, sig, keys: [otherPub, pub]), isTrue);
-      expect(await verifyUpdateSignature(msg, sig, keys: ['!!', base64.encode([1, 2]), pub]), isTrue);
+      final withBroken = [
+        '!!',
+        base64.encode(const [1, 2]),
+        pub,
+      ];
+      expect(await verifyUpdateSignature(msg, sig, keys: withBroken), isTrue);
       expect(await verifyUpdateSignature(msg, sig, keys: [otherPub]), isFalse);
       expect(await verifyUpdateSignature(msg, sig, keys: const []), isFalse);
       expect(await verifyUpdateSignature(msg, sig), isFalse, reason: '테스트 키는 릴리스 키 목록에 없다');

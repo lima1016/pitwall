@@ -33,11 +33,7 @@ Uint8List? parseSignature(String text) {
 }
 
 /// [message] 전체에 대한 [signature]가 [keys] 중 하나로 맞으면 true. 어떤 이상도 false다(예외를 던지지 않는다).
-Future<bool> verifyUpdateSignature(
-  Uint8List message,
-  Uint8List signature, {
-  List<String> keys = updateSigningKeys,
-}) {
+Future<bool> verifyUpdateSignature(Uint8List message, Uint8List signature, {List<String> keys = updateSigningKeys}) {
   if (signature.length != _signatureLength) return Future.value(false);
   return message.length > _verifyInIsolateBytes
       ? Isolate.run(() => _verify(message, signature, keys))

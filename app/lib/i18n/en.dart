@@ -1457,6 +1457,8 @@ class EnStrings extends Strings {
   @override
   final updateFailChecksum = 'the sha256 check did not match';
   @override
+  final updateFailSignature = 'the signature did not match';
+  @override
   final updateFailArchive = 'the zip file is not valid';
   @override
   final updateFailFiles = 'could not prepare the files';
@@ -1475,7 +1477,7 @@ class EnStrings extends Strings {
   @override
   String updateZipConfirmBody(String name, {required bool verified}) => verified
       ? 'pitwall will close, switch to the version in $name, and start again.'
-      : 'pitwall will close, switch to the version in $name, and start again. There is no .sha256 file next to it, so its contents were not verified.';
+      : 'pitwall will close, switch to the version in $name, and start again. There is no .sig or .sha256 file next to it, so its contents were not verified.';
   @override
   String updateDone(String tag) => 'Updated to $tag';
   @override
