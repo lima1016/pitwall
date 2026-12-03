@@ -991,9 +991,9 @@ class KoStrings extends Strings {
   @override
   final jiraMyIssues = '내 이슈';
   @override
-  final jiraMineAssigned = '맡은 일';
+  final jiraMineAssigned = '담당';
   @override
-  final jiraMineReported = '올린 일';
+  final jiraMineReported = '등록';
   @override
   final jiraMineMentioned = '멘션';
   @override
@@ -1177,15 +1177,15 @@ class KoStrings extends Strings {
   @override
   final jiraCommentTooLong = '8000자까지 쓸 수 있습니다';
   @override
-  final jiraMwInProgress = '지금 하는 중';
+  final jiraMwInProgress = '진행 중';
   @override
-  final jiraMwWaiting = '나를 기다림';
+  final jiraMwWaiting = '확인 필요';
   @override
-  final jiraMwNext = '다음 할 일';
+  final jiraMwNext = '할 일';
   @override
   final jiraMwInProgressWhy = '내 담당 · 진행 중';
   @override
-  final jiraMwWaitingWhy = '멘션 · 새로 할당 · 멈춘 내 이슈';
+  final jiraMwWaitingWhy = '멘션 · 새로 할당 · 막힌 이슈';
   @override
   final jiraMwNextWhy = '이번 스프린트 · 내 담당 · 우선순위 순';
   @override
@@ -1223,9 +1223,9 @@ class KoStrings extends Strings {
   @override
   final jiraColSession = 'pitwall 세션';
   @override
-  final jiraTeamPick = '보드 고르기';
+  final jiraTeamPick = '보드';
   @override
-  final jiraTeamRemove = '메뉴에서 빼기';
+  final jiraTeamRemove = '빼기';
   @override
   final jiraTeamPickTitle = '팀 현황에 볼 보드';
   @override
@@ -1249,11 +1249,11 @@ class KoStrings extends Strings {
   @override
   final jiraTeamPeople = '팀원별 진행';
   @override
-  final jiraTeamPeopleSub = '맡은 일 · 멈춤 · 기한 지남';
+  final jiraTeamPeopleSub = '담당 · 멈춤 · 기한 지남';
   @override
   final jiraTeamColName = '이름';
   @override
-  final jiraTeamColLoad = '맡은 일';
+  final jiraTeamColLoad = '담당';
   @override
   final jiraTeamColStalled = '멈춤';
   @override

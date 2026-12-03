@@ -1207,13 +1207,13 @@ class EnStrings extends Strings {
   @override
   final jiraMwInProgress = 'In progress';
   @override
-  final jiraMwWaiting = 'Waiting on me';
+  final jiraMwWaiting = 'Needs me';
   @override
-  final jiraMwNext = 'Up next';
+  final jiraMwNext = 'To do';
   @override
   final jiraMwInProgressWhy = 'Assigned to me · in progress';
   @override
-  final jiraMwWaitingWhy = 'Mentions · new assignments · my stalled issues';
+  final jiraMwWaitingWhy = 'Mentions · new assignments · blocked issues';
   @override
   final jiraMwNextWhy = 'This sprint · assigned to me · by priority';
   @override
@@ -1251,9 +1251,9 @@ class EnStrings extends Strings {
   @override
   final jiraColSession = 'pitwall session';
   @override
-  final jiraTeamPick = 'Choose boards';
+  final jiraTeamPick = 'Board';
   @override
-  final jiraTeamRemove = 'Remove from menu';
+  final jiraTeamRemove = 'Remove';
   @override
   final jiraTeamPickTitle = 'Boards for the team overview';
   @override

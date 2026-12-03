@@ -133,7 +133,7 @@ class JiraScreen extends ChangeNotifier {
     }
   }
 
-  /// 보던 보드를 메뉴에서 빼면([×]·[보드 고르기]) 그 화면을 남기지 않고 내 할 일로 돌아간다.
+  /// 보던 보드를 메뉴에서 빼면([×]·[＋ 보드] 창) 그 화면을 남기지 않고 내 할 일로 돌아간다.
   void _onTeam() {
     final ws = this.ws, t = team;
     if (ws == null || t == null) return;
