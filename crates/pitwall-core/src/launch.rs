@@ -236,12 +236,17 @@ impl Launcher {
     }
 }
 
-/// 새 세션의 claude 인자(세션 hook 앞붙이기 전). 첫 지시는 한 인자로, 이전 대화 열기는 id 없는 `--resume`.
+/// 새 세션의 claude 인자(세션 hook 앞붙이기 전). 첫 지시는 `--` 뒤 한 인자로, 이전 대화 열기는 id 없는 `--resume`.
+/// `--`가 있어야 `-`로 시작하는 첫 지시가 claude 옵션으로 읽히지 않는다 (DESIGN.md 4.5).
+/// 첫 지시는 늘 맨 끝이다. [`with_settings`]는 앞에만 붙인다.
 fn claude_args(prompt: Option<&str>, resume: bool) -> Vec<String> {
     if resume {
         return vec!["--resume".to_owned()];
     }
-    prompt.map(str::to_owned).into_iter().collect()
+    match prompt {
+        Some(p) => vec!["--".to_owned(), p.to_owned()],
+        None => Vec::new(),
+    }
 }
 
 /// 세션 hook: `--settings <파일>`을 다른 인자(첫 지시, `--resume <id>`)보다 앞에 둔다 (DESIGN.md 4.5 "세션 hook").
@@ -287,13 +292,8 @@ fn spawn_spec(
     settings: Option<&Path>,
     prompt: Option<&str>,
 ) -> SpawnSpec {
-    // 첫 지시는 `claude "<prompt>"` 실행 인자로 넘긴다 (13장).
-    owned_spec(
-        program,
-        cwd,
-        settings,
-        prompt.map(str::to_owned).into_iter().collect(),
-    )
+    // 첫 지시는 `claude -- "<prompt>"` 실행 인자로 넘긴다 (13장).
+    owned_spec(program, cwd, settings, claude_args(prompt, false))
 }
 
 /// Windows 배치 파일은 인자를 cmd.exe가 다시 해석한다 (DESIGN.md 4.5, 13장).
@@ -696,7 +696,10 @@ mod tests {
             None,
             Some("fix the \"bug\" now"),
         );
-        assert_eq!(spec.args, vec!["fix the \"bug\" now".to_owned()]);
+        assert_eq!(
+            spec.args,
+            vec!["--".to_owned(), "fix the \"bug\" now".to_owned()]
+        );
         assert!(
             spawn_spec("claude".into(), "/w".into(), None, None)
                 .args
@@ -713,6 +716,7 @@ mod tests {
             vec![
                 "--settings".to_owned(),
                 settings.to_string_lossy().into_owned(),
+                "--".to_owned(),
                 "go".to_owned()
             ]
         );
@@ -765,11 +769,34 @@ mod tests {
         assert!(check_prompt(bat, "fix the login bug, then run tests.").is_ok());
     }
 
+    /// `-`로 시작하는 첫 지시는 `--` 뒤에 둬서 claude 옵션으로 읽히지 않게 한다 (DESIGN.md 4.5).
+    #[test]
+    fn dash_prompt_comes_after_end_of_options() {
+        let settings = Path::new("/s.json");
+        for p in ["--dangerously-skip-permissions", "-p foo", "-"] {
+            let spec = spawn_spec("claude".into(), "/w".into(), Some(settings), Some(p));
+            assert_eq!(
+                spec.args,
+                vec![
+                    "--settings".to_owned(),
+                    settings.to_string_lossy().into_owned(),
+                    "--".to_owned(),
+                    p.to_owned()
+                ]
+            );
+        }
+        // `-`로 시작하는 지시도 거부하지 않는다 (배치 파일 규칙은 cmd 특수 문자만 본다).
+        assert!(check_prompt(Path::new(r"C:\npm\claude.cmd"), "--help me").is_ok());
+    }
+
     /// 이전 대화 열기 (DESIGN.md 6.1 "`resume: true`"): id 없이 `--resume`만 넘긴다.
     #[test]
     fn resume_runs_picker_without_an_id() {
         assert_eq!(claude_args(None, true), vec!["--resume".to_owned()]);
-        assert_eq!(claude_args(Some("go"), false), vec!["go".to_owned()]);
+        assert_eq!(
+            claude_args(Some("go"), false),
+            vec!["--".to_owned(), "go".to_owned()]
+        );
         assert!(claude_args(None, false).is_empty());
         let r: LaunchRequest = serde_json::from_value(serde_json::json!({
             "project_id": "p", "location": "main_folder"
