@@ -40,6 +40,14 @@ enum ConnectionStatus { connecting, open, reconnecting, serverDown }
 enum DownReason { noRuntime, badRuntime, unreachable, unauthorized }
 
 /// 서버에 붙어 있지 않을 때 쓰기 동작이 던진다. 화면에는 [L.notConnected]로 보인다.
+/// 세션이 끝날 때 띄우는 worktree 정리 안내 (DESIGN.md M6.1). [label]은 브랜치(없으면 폴더 이름).
+class CleanupOffer {
+  const CleanupOffer({required this.projectId, required this.path, required this.label});
+  final String projectId;
+  final String path;
+  final String label;
+}
+
 class NotConnectedException implements Exception {
   const NotConnectedException();
   @override
@@ -568,6 +576,69 @@ class BoardController extends ChangeNotifier {
     return api.removeWorktree(projectId, path);
   }
 
+  // ---- 세션이 끝날 때 정리 안내 (DESIGN.md M6.1 "세션이 끝날 때 정리 안내") ----
+
+  /// 지금 띄울 안내. 앱 아래 스낵바가 보고 띄운다.
+  CleanupOffer? get cleanupOffer => _cleanupOffer;
+  CleanupOffer? _cleanupOffer;
+
+  /// 이번 실행에서 이미 물은 worktree 경로(비교 키).
+  final _cleanupAsked = <String>{};
+
+  /// 안내로 worktree를 지울 때마다 1씩 오른다. worktree 패널이 보고 다시 읽는다.
+  int get worktreesRevision => _worktreesRevision;
+  int _worktreesRevision = 0;
+
+  /// owned 세션이 `ended`·`stopped`로 바뀌었고 메인 폴더가 아닌 worktree면 정리 가능인지 물어본다.
+  /// `failed`는 이어서 하기 대상이라 묻지 않는다.
+  void _maybeOfferCleanup(Status? prev, Session s) {
+    if (!s.isOwned || prev == null || prev.isFinished) return;
+    if (s.status != Status.ended && s.status != Status.stopped) return;
+    final projectId = s.projectId;
+    if (projectId == null || s.workspace.isEmpty) return;
+    final project = board.projects.where((p) => p.id == projectId).firstOrNull;
+    final key = pathKey(s.workspace);
+    if (project == null || key == pathKey(project.path) || _cleanupAsked.contains(key)) return;
+    unawaited(_checkCleanup(projectId, s));
+  }
+
+  Future<void> _checkCleanup(String projectId, Session s) async {
+    final List<String> paths;
+    try {
+      paths = await fetchCleanable(projectId);
+    } on Object {
+      return; // 판단할 수 없으면 묻지 않는다.
+    }
+    final key = pathKey(s.workspace);
+    if (!paths.any((p) => pathKey(p) == key) || !_cleanupAsked.add(key)) return;
+    final parts = s.workspace.split(RegExp(r'[\\/]')).where((p) => p.isNotEmpty);
+    final branch = s.branch;
+    final label = branch != null && branch.isNotEmpty ? branch : (parts.isEmpty ? s.workspace : parts.last);
+    _cleanupOffer = CleanupOffer(projectId: projectId, path: s.workspace, label: label);
+    _notify();
+  }
+
+  /// 안내를 닫는다(스낵바가 사라졌을 때). 다른 안내로 바뀌었으면 그대로 둔다.
+  void dismissCleanupOffer(CleanupOffer o) {
+    if (!identical(_cleanupOffer, o)) return;
+    _cleanupOffer = null;
+    _notify();
+  }
+
+  /// 안내의 [지우기]: 정리 API를 부르고 결과 한 줄을 돌려준다. 성공하면 worktree 패널을 다시 읽게 한다.
+  Future<({bool done, String message})> acceptCleanup(CleanupOffer o) async {
+    if (identical(_cleanupOffer, o)) _cleanupOffer = null;
+    try {
+      await removeWorktree(o.projectId, o.path);
+      _worktreesRevision++;
+      _notify();
+      return (done: true, message: L.cleanupOfferDone);
+    } on Object catch (e) {
+      _notify();
+      return (done: false, message: L.cleanupOfferFailed(_failure(e)));
+    }
+  }
+
   /// 크게 보기를 닫고 보드로 ([← 전체 보기]). 분할 배치는 남는다(프로젝트마다).
   void closeSession() {
     _focusKey = null;
@@ -870,7 +941,10 @@ class BoardController extends ChangeNotifier {
     }
     final changed = board.apply(e);
     if (ownedEnded) _scheduleResumableReload();
-    if (e is SessionUpserted) _trackDone(prevStatus, e.session);
+    if (e is SessionUpserted) {
+      _trackDone(prevStatus, e.session);
+      _maybeOfferCleanup(prevStatus, e.session);
+    }
     _maybeRefreshProjects();
     if (changed && !activityOnly) _syncLayouts();
     if (changed) {
