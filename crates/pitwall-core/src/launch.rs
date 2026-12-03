@@ -320,10 +320,16 @@ pub(crate) fn is_cmd_special(c: char) -> bool {
 }
 
 /// 쓰이지 않는 서킷 이름 (DESIGN.md 4.6): 로컬 브랜치도, `<project>-<이름>` 폴더도 없는 것.
+/// 브랜치 목록은 한 번만 읽는다(이름마다 git을 띄우면 쓰인 이름이 많을 때 Windows에서 수 초).
+/// 대소문자는 무시한다(Windows에서 브랜치 파일 이름이 겹친다).
 fn auto_branch(project: &Path) -> String {
     let seed = Uuid::new_v4().as_u128() as u64;
+    let used: std::collections::HashSet<String> = git::local_branches(project)
+        .into_iter()
+        .map(|b| b.to_lowercase())
+        .collect();
     names::pick(seed, |name| {
-        git::branch_exists(project, name) || git::default_worktree_dir(project, name).exists()
+        used.contains(&name.to_lowercase()) || git::default_worktree_dir(project, name).exists()
     })
 }
 
@@ -489,21 +495,46 @@ mod tests {
         String::from_utf8_lossy(&out.stdout).trim().to_owned()
     }
 
+    fn git_stdin(dir: &Path, args: &[&str], input: &str) {
+        use std::io::Write;
+        let mut child = crate::process::command("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        assert!(child.wait().unwrap().success(), "{args:?}");
+    }
+
     #[test]
     fn empty_branch_gets_an_unused_circuit_name() {
         let f = fixture(shell());
         // 목록 이름 하나만 남기고 모두 쓰인 것으로 만든다: 반은 브랜치, 반은 폴더.
         let free = names::CIRCUITS[7];
+        // 브랜치는 `git update-ref --stdin` 한 번으로 만든다(이름마다 git을 띄우면 Windows에서 수십 초).
+        let head = git_out(&f.repo, &["rev-parse", "HEAD"]);
+        let mut refs = String::new();
         for (i, n) in names::CIRCUITS.iter().enumerate() {
             if *n == free {
                 continue;
             }
             if i % 2 == 0 {
-                git_out(&f.repo, &["branch", n]);
+                refs.push_str(&format!(
+                    "create refs/heads/{n} {head}
+"
+                ));
             } else {
                 std::fs::create_dir(git::default_worktree_dir(&f.repo, n)).unwrap();
             }
         }
+        git_stdin(&f.repo, &["update-ref", "--stdin"], &refs);
         // 남은 이름이 먼저, 그다음은 다 쓰였으니 숫자가 붙는다(어느 이름인지는 무작위).
         for (blank, check) in [
             (
