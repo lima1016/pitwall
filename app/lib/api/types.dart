@@ -116,6 +116,7 @@ class Session {
     required this.startedAt,
     required this.updatedAt,
     this.contextPercent,
+    this.customName,
   });
 
   final String id;
@@ -136,11 +137,15 @@ class Session {
   /// 컨텍스트 창 사용률 0~100 (DESIGN.md 4.5 "세션 컨텍스트"). owned 세션의 statusLine에서만 온다. 모르면 null.
   final int? contextPercent;
 
+  /// 사용자가 붙인 이름(서버 `name`, 탭 이름 바꾸기). 없으면 null이고 [name]은 자동 이름이다.
+  final String? customName;
+
   /// id가 없으면 null (이 항목만 건너뛴다).
   static Session? fromJson(Object? json) {
     final m = _as<Map>(json);
     final id = _as<String>(m?['id']);
     if (m == null || id == null || id.isEmpty) return null;
+    final custom = _as<String>(m['name'])?.trim();
     return Session(
       id: id,
       projectId: _as<String>(m['project_id']),
@@ -155,6 +160,7 @@ class Session {
       startedAt: _date(m['started_at']),
       updatedAt: _date(m['updated_at']),
       contextPercent: _as<int>(m['context_percent']),
+      customName: custom == null || custom.isEmpty ? null : custom,
     );
   }
 
@@ -178,8 +184,11 @@ class Session {
   /// 끝난 owned 세션 (이어서 하기 목록에 들어갈 수 있다, M6.3).
   bool get isFinishedOwned => isOwned && status.isFinished;
 
-  /// workspace 마지막 조각(기본 위치 worktree면 브랜치) · id 앞 8자.
-  String get name {
+  /// 화면에 보이는 이름: 사용자가 붙인 이름, 없으면 [autoName].
+  String get name => customName ?? autoName;
+
+  /// 자동 이름: workspace 마지막 조각(기본 위치 worktree면 브랜치) · id 앞 8자.
+  String get autoName {
     final parts = workspace.split(RegExp(r'[\\/]')).where((p) => p.isNotEmpty);
     final folder = parts.isEmpty ? id : parts.last;
     // 기본 위치 worktree(`<프로젝트>-<브랜치 마지막 조각>`, DESIGN.md 4.6)면 폴더 대신 브랜치 이름.

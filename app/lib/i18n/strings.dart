@@ -119,6 +119,14 @@ abstract class Strings {
   /// 탭 오른쪽 클릭 메뉴: 그 세션의 작업 폴더 경로를 클립보드로.
   String get tabCopyPath;
 
+  /// 탭 오른쪽 클릭 메뉴: 세션 이름 바꾸기 (DESIGN.md 8.1 "탭 이름 바꾸기"). 창 제목·저장 버튼도 같이 쓴다.
+  String get tabRename;
+  String get tabRenameSave;
+
+  /// 이름이 40자를 넘을 때 입력 창 아래 한 줄.
+  String get tabRenameTooLong;
+  String renameFailed(String m);
+
   /// 크게 보기 오른쪽 worktree 패널 (DESIGN.md 8.1 "분할 화면" 2026-12-01 오른쪽 패널).
   String get rpNewWorktree;
   String get rpStartHere;

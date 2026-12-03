@@ -976,6 +976,26 @@ class BoardController extends ChangeNotifier {
     return ok;
   }
 
+  /// 세션 이름을 바꾼다(탭 이름 바꾸기). null이나 빈 이름이면 자동 이름으로. 화면은 서버의
+  /// `session.updated`로 바뀐다. 연결이 없거나 실패하면 [actionError]에 알리고 false.
+  Future<bool> renameSession(Session s, String? name) async {
+    final api = _api;
+    if (api == null) {
+      actionError = L.renameFailed(L.notConnected);
+      _notify();
+      return false;
+    }
+    actionError = null;
+    try {
+      await api.renameSession(s.key, name);
+      return true;
+    } on Object catch (e) {
+      actionError = L.renameFailed(_failure(e));
+      _notify();
+      return false;
+    }
+  }
+
   /// 끝난 세션을 보드에서 지운다. 카드는 서버의 `session.removed`로 사라진다.
   Future<void> dismissSession(Session s) async {
     final key = s.key;

@@ -146,6 +146,14 @@ class KoStrings extends Strings {
   @override
   final tabCopyPath = '작업 위치 경로 복사';
   @override
+  final tabRename = '이름 바꾸기';
+  @override
+  final tabRenameSave = '저장';
+  @override
+  final tabRenameTooLong = '40자까지';
+  @override
+  String renameFailed(String m) => '이름을 바꾸지 못했습니다: $m';
+  @override
   final rpNewWorktree = '새 세션';
   @override
   final rpStartHere = '여기서 세션 시작';
