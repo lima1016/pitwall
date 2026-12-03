@@ -1,5 +1,5 @@
 // 앱 아이콘 생성 스크립트(tool/app_icon.dart)와 커밋된 windows/runner/resources/app_icon.ico
-// (DESIGN.md 8.1 "M6.0 UI 개편" 앱 아이콘).
+//.
 
 import 'dart:io';
 import 'dart:typed_data';

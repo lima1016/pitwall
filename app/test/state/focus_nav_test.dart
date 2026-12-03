@@ -1,4 +1,4 @@
-// 크게 보기 이동 규칙 (DESIGN.md 8장 "같은 프로젝트 탭", 8.1 "크게 보기 이동"). 웹 shortcuts.ts nextKey·session.ts sameProject와 같다.
+// 크게 보기 이동 규칙. 웹 shortcuts.ts nextKey·session.ts sameProject와 같다.
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/api/types.dart';

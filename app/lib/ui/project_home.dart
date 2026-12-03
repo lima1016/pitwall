@@ -1,4 +1,4 @@
-// 프로젝트 빈 화면 (DESIGN.md 8.1 "사이드바 트리와 프로젝트 = 터미널"):
+// 프로젝트 빈 화:
 // 살아 있는 세션이 없는 프로젝트를 누르면 터미널 자리에 보인다. [바로 시작] [새 worktree로…].
 // 둘 다 사용자가 눌렀을 때만 보내고, 만든 세션은 `createSession` → `openSession`으로 터미널이 바로 열린다.
 
@@ -58,7 +58,7 @@ class _ProjectHomeState extends State<ProjectHome> {
     if (old.project.id != widget.project.id) _error = null;
   }
 
-  /// [바로 시작]: 사이드바 [▶]와 같은 요청(새 worktree, 자동 브랜치, 첫 지시 없음). 누를 때만 보낸다.
+  /// [바로 시작]: 사이드바 [▶]와 같은 요청(메인 폴더, 첫 지시 없음). 누를 때만 보낸다.
   Future<void> _quickStart() async {
     if (_starting) return;
     setState(() {
@@ -83,7 +83,7 @@ class _ProjectHomeState extends State<ProjectHome> {
   Widget build(BuildContext context) {
     final pr = widget.project;
     final finished = widget.controller.board.sessions.where((s) => s.projectId == pr.id && s.status.isFinished).length;
-    // 같은 빈 상태 위젯 (DESIGN.md 8.1 "M6.0 UI 개편" 빈 상태): 프로젝트 이름, 경로(mono), 안내, 시작 버튼.
+    // 같은 빈 상태 위: 프로젝트 이름, 경로(mono), 안내, 시작 버튼.
     return EmptyState(
       key: const ValueKey('project-home'),
       icon: Icons.terminal_rounded,

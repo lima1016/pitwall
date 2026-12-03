@@ -1,0 +1,113 @@
+// 터미널 경로 Ctrl+클: 밑줄과 탐색기 열기.
+
+import 'dart:convert';
+import 'dart:io' show FileSystemEntityType;
+
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:pitwall_app/api/pty.dart';
+import 'package:pitwall_app/theme/tokens.dart';
+import 'package:pitwall_app/ui/terminal_links.dart';
+import 'package:pitwall_app/ui/terminal_pane.dart';
+import 'package:xterm2/xterm.dart';
+
+void main() {
+  final launched = <List<String>>[];
+  late void Function(List<String>) savedLauncher;
+  late FileSystemEntityType Function(String) savedType;
+
+  setUp(() {
+    launched.clear();
+    savedLauncher = explorerLauncher;
+    savedType = terminalPathType;
+    explorerLauncher = launched.add;
+    terminalPathType = (p) => switch (p) {
+      r'C:\work\app\src\main.dart' => FileSystemEntityType.file,
+      r'C:\work\app\build\libs' => FileSystemEntityType.directory,
+      _ => FileSystemEntityType.notFound,
+    };
+  });
+
+  tearDown(() {
+    explorerLauncher = savedLauncher;
+    terminalPathType = savedType;
+  });
+
+  Future<void> pump(WidgetTester tester, String text) async {
+    final hub = PtyHub();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(extensions: const [Palette.dark]),
+        home: Scaffold(
+          body: TerminalPane(hub: hub, tag: 't1', readOnly: true, workspace: r'C:\work\app'),
+        ),
+      ),
+    );
+    hub.handleOutput('t1', base64Encode(utf8.encode(text)));
+    await tester.pump();
+  }
+
+  /// 0번 줄 [col]번 칸 가운데의 화면 좌표.
+  Offset cell(WidgetTester tester, int col) {
+    final rt = tester.state<TerminalViewState>(find.byType(TerminalView)).renderTerminal;
+    final size = rt.cellSize;
+    return rt.localToGlobal(rt.getOffset(CellOffset(col, 0)) + Offset(size.width / 2, size.height / 2));
+  }
+
+  List<TerminalUnderline> underlines(WidgetTester tester) =>
+      tester.widget<TerminalView>(find.byType(TerminalView)).controller!.underlines;
+
+  testWidgets('Ctrl+클릭한 파일 경로는 그 폴더를 열고 파일을 고른다(:줄은 뗀다)', (tester) async {
+    await pump(tester, 'see src/main.dart:12 ok');
+    await tester.tapAt(cell(tester, 6));
+    await tester.pump();
+    expect(launched, isEmpty, reason: 'Ctrl 없는 누르기는 그대로');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.tapAt(cell(tester, 6));
+    await tester.pump();
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    expect(launched, [
+      ['/select,', r'C:\work\app\src\main.dart'],
+    ]);
+  });
+
+  testWidgets('Ctrl+클릭한 폴더는 그 폴더를 연다. 없는 경로·빈 칸은 아무 일 없음', (tester) async {
+    await pump(tester, r'out C:\work\app\build\libs and nope.txt');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    // 이어 누르면 두 번 누르기(단어 선택)로 묶이므로 사이를 둔다.
+    for (final col in [8, 33, 3]) {
+      await tester.tapAt(cell(tester, col));
+      await tester.pump(const Duration(milliseconds: 600));
+    }
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    expect(launched, [
+      [r'C:\work\app\build\libs'],
+    ]);
+  });
+
+  testWidgets('Ctrl을 누른 채 경로 위에 올리면 밑줄, Ctrl을 떼면 지운다', (tester) async {
+    await pump(tester, 'see src/main.dart:12 ok');
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: cell(tester, 0));
+    await mouse.moveTo(cell(tester, 6));
+    await tester.pump();
+    expect(underlines(tester), isEmpty, reason: 'Ctrl 없음');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    expect(underlines(tester), hasLength(1));
+    final range = underlines(tester).single.range!;
+    expect((range.begin.x, range.end.x), (4, 'see src/main.dart:12'.length));
+    await mouse.moveTo(cell(tester, 1));
+    await tester.pump();
+    expect(underlines(tester), isEmpty, reason: '경로가 아닌 곳');
+    await mouse.moveTo(cell(tester, 6));
+    await tester.pump();
+    expect(underlines(tester), hasLength(1));
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    expect(underlines(tester), isEmpty);
+  });
+}

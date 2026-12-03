@@ -60,6 +60,54 @@ impl Default for Config {
 pub struct ProjectEntry {
     pub name: String,
     pub path: PathBuf,
+    /// 세션 그룹. 비었으면 파일에 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<SessionGroup>,
+}
+
+/// 프로젝트 안에서 사용자가 이름을 붙인 세션 묶음. 세션 쪽에는 `id`만 남는다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionGroup {
+    pub id: String,
+    pub name: String,
+}
+
+/// 그룹 이름 글자 수 상한.
+pub const GROUP_NAME_MAX_CHARS: usize = 40;
+/// 프로젝트당 그룹 수 상한.
+pub const MAX_GROUPS: usize = 20;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum GroupError {
+    #[error("project not found")]
+    ProjectNotFound,
+    #[error("group not found")]
+    GroupNotFound,
+    #[error("group name is empty")]
+    Empty,
+    #[error("group name is longer than 40 characters")]
+    TooLong,
+    #[error("group name contains control characters")]
+    Invalid,
+    #[error("a group with this name already exists")]
+    Duplicate,
+    #[error("a project can have at most 20 groups")]
+    TooMany,
+}
+
+/// 앞뒤 공백을 자르고 검사한 그룹 이름.
+fn group_name(name: &str) -> Result<&str, GroupError> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(GroupError::Empty);
+    }
+    if name.chars().any(char::is_control) {
+        return Err(GroupError::Invalid);
+    }
+    if name.chars().count() > GROUP_NAME_MAX_CHARS {
+        return Err(GroupError::TooLong);
+    }
+    Ok(name)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,7 +149,7 @@ impl Config {
         paths::pitwall_home().join("config.toml")
     }
 
-    /// 파일이 없으면 기본값.
+    /// 파일이 없으면 기본값. 깨진 파일은 오류 (서버 시작은 [`Config::load_or_recover`]).
     pub fn load(path: &Path) -> Result<Config, ConfigError> {
         match std::fs::read_to_string(path) {
             Ok(text) => toml::from_str(&text).map_err(|source| ConfigError::Parse {
@@ -116,15 +164,27 @@ impl Config {
         }
     }
 
-    pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
-        let io = |source| ConfigError::Io {
-            path: path.to_owned(),
-            source,
-        };
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(io)?;
+    /// [`Config::load`]와 같되 깨진 파일은 옆으로 옮기고(`config.toml.bak`) 기본값으로 시작한다.
+    /// 옮긴 경로를 함께 돌려준다. 옮기지 못하면 덮어쓰지 않으려고 원래 오류를 돌려준다.
+    pub fn load_or_recover(path: &Path) -> Result<(Config, Option<PathBuf>), ConfigError> {
+        match Config::load(path) {
+            Ok(config) => Ok((config, None)),
+            Err(err @ ConfigError::Parse { .. }) => match back_up_broken(path) {
+                Some(backup) => Ok((Config::default(), Some(backup))),
+                None => Err(err),
+            },
+            Err(err) => Err(err),
         }
-        std::fs::write(path, toml::to_string_pretty(self)?).map_err(io)
+    }
+
+    /// 원자적으로 쓴다(임시 파일 + 이름 바꾸기). 중간에 끊겨도 반쯤 쓴 설정이 남지 않는다.
+    pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
+        crate::atomic_file::write_atomic(path, toml::to_string_pretty(self)?.as_bytes()).map_err(
+            |source| ConfigError::Io {
+                path: path.to_owned(),
+                source,
+            },
+        )
     }
 
     pub fn projects(&self) -> Vec<Project> {
@@ -133,6 +193,23 @@ impl Config {
             .map(|p| Project::new(p.name.clone(), p.path.clone()))
             .collect()
     }
+}
+
+/// 깨진 설정 파일을 `<이름>.bak`(있으면 `.bak.1`, `.bak.2`…)으로 옮긴다. 옮긴 경로.
+fn back_up_broken(path: &Path) -> Option<PathBuf> {
+    let base = path.as_os_str().to_owned();
+    let backup = (0..1000)
+        .map(|n| {
+            let mut b = base.clone();
+            b.push(".bak");
+            if n > 0 {
+                b.push(format!(".{n}"));
+            }
+            PathBuf::from(b)
+        })
+        .find(|b| !b.exists())?;
+    std::fs::rename(path, &backup).ok()?;
+    Some(backup)
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -161,6 +238,7 @@ impl Config {
         let entry = ProjectEntry {
             name: paths::display_name(&path),
             path,
+            groups: Vec::new(),
         };
         self.projects.push(entry.clone());
         Ok(Project::new(entry.name, entry.path))
@@ -172,6 +250,112 @@ impl Config {
         self.projects.retain(|p| project_id(&p.path) != id);
         self.projects.len() != before
     }
+}
+
+impl Config {
+    fn entry_mut(&mut self, project_id: &str) -> Result<&mut ProjectEntry, GroupError> {
+        self.projects
+            .iter_mut()
+            .find(|p| project_id_of(p) == project_id)
+            .ok_or(GroupError::ProjectNotFound)
+    }
+
+    /// 그 프로젝트의 그룹(만든 순서). 없는 프로젝트면 빈 목록.
+    pub fn groups(&self, project_id: &str) -> &[SessionGroup] {
+        self.projects
+            .iter()
+            .find(|p| project_id_of(p) == project_id)
+            .map_or(&[], |p| p.groups.as_slice())
+    }
+
+    pub fn has_group(&self, project_id: &str, group_id: &str) -> bool {
+        self.groups(project_id).iter().any(|g| g.id == group_id)
+    }
+
+    /// 그룹을 만든다. id는 16진수 8자(프로젝트 안에서 겹치지 않게).
+    pub fn create_group(
+        &mut self,
+        project_id: &str,
+        name: &str,
+    ) -> Result<SessionGroup, GroupError> {
+        let name = group_name(name)?;
+        let entry = self.entry_mut(project_id)?;
+        if entry.groups.iter().any(|g| g.name == name) {
+            return Err(GroupError::Duplicate);
+        }
+        if entry.groups.len() >= MAX_GROUPS {
+            return Err(GroupError::TooMany);
+        }
+        let id = loop {
+            let id = uuid::Uuid::new_v4().simple().to_string()[..8].to_owned();
+            if !entry.groups.iter().any(|g| g.id == id) {
+                break id;
+            }
+        };
+        let group = SessionGroup {
+            id,
+            name: name.to_owned(),
+        };
+        entry.groups.push(group.clone());
+        Ok(group)
+    }
+
+    pub fn rename_group(
+        &mut self,
+        project_id: &str,
+        group_id: &str,
+        name: &str,
+    ) -> Result<SessionGroup, GroupError> {
+        let name = group_name(name)?;
+        let entry = self.entry_mut(project_id)?;
+        if entry
+            .groups
+            .iter()
+            .any(|g| g.name == name && g.id != group_id)
+        {
+            return Err(GroupError::Duplicate);
+        }
+        let group = entry
+            .groups
+            .iter_mut()
+            .find(|g| g.id == group_id)
+            .ok_or(GroupError::GroupNotFound)?;
+        group.name = name.to_owned();
+        Ok(group.clone())
+    }
+
+    /// 그룹을 목록의 [position] 자리(옮긴 뒤 기준, 0부터)로 옮긴다. 끝을 넘으면 맨 끝.
+    pub fn move_group(
+        &mut self,
+        project_id: &str,
+        group_id: &str,
+        position: usize,
+    ) -> Result<SessionGroup, GroupError> {
+        let entry = self.entry_mut(project_id)?;
+        let from = entry
+            .groups
+            .iter()
+            .position(|g| g.id == group_id)
+            .ok_or(GroupError::GroupNotFound)?;
+        let group = entry.groups.remove(from);
+        let to = position.min(entry.groups.len());
+        entry.groups.insert(to, group.clone());
+        Ok(group)
+    }
+
+    pub fn delete_group(&mut self, project_id: &str, group_id: &str) -> Result<(), GroupError> {
+        let entry = self.entry_mut(project_id)?;
+        let before = entry.groups.len();
+        entry.groups.retain(|g| g.id != group_id);
+        if entry.groups.len() == before {
+            return Err(GroupError::GroupNotFound);
+        }
+        Ok(())
+    }
+}
+
+fn project_id_of(entry: &ProjectEntry) -> ProjectId {
+    project_id(&entry.path)
 }
 
 /// 프로젝트와 그 worktree 경로들. cwd 매칭에 쓴다.
@@ -246,6 +430,48 @@ done = false
         ));
     }
 
+    /// 깨진 설정은 `.bak`으로 옮기고 기본값으로 시작한다. 다음 저장은 새 파일에 한다.
+    #[test]
+    fn broken_config_is_backed_up_and_defaults_are_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "port = [").unwrap();
+        let (cfg, backup) = Config::load_or_recover(&path).unwrap();
+        assert_eq!(cfg, Config::default());
+        let backup = backup.unwrap();
+        assert_eq!(backup, dir.path().join("config.toml.bak"));
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), "port = [");
+        assert!(!path.exists());
+
+        // 한 번 더 깨지면 앞 백업을 덮지 않는다.
+        std::fs::write(&path, "port = {").unwrap();
+        let (_, again) = Config::load_or_recover(&path).unwrap();
+        assert_eq!(again.unwrap(), dir.path().join("config.toml.bak.1"));
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), "port = [");
+
+        // 멀쩡한 파일·없는 파일은 백업하지 않는다.
+        cfg.save(&path).unwrap();
+        assert_eq!(Config::load_or_recover(&path).unwrap(), (cfg, None));
+    }
+
+    /// 저장은 임시 파일을 거쳐 바꿔 끼운다: 폴더에 설정 파일만 남는다.
+    #[test]
+    fn save_replaces_file_atomically() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nested").join("config.toml");
+        let mut cfg = Config::default();
+        cfg.save(&path).unwrap();
+        cfg.port = 7400;
+        cfg.save(&path).unwrap();
+        assert_eq!(Config::load(&path).unwrap().port, 7400);
+        let names: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["config.toml"]);
+    }
+
     #[test]
     fn add_project_rejects_missing_and_duplicate() {
         let dir = tempfile::tempdir().unwrap();
@@ -261,6 +487,89 @@ done = false
         ));
         assert!(cfg.remove_project(&p.id));
         assert!(!cfg.remove_project(&p.id));
+    }
+
+    /// 세션 그룹: 만들기·이름 바꾸기·지우기, 검사, 비었으면 파일에 `groups` 키가 없다.
+    #[test]
+    fn groups_create_rename_delete_and_validate() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let mut cfg = Config::default();
+        let p = cfg.add_project(dir.path()).unwrap();
+        cfg.save(&path).unwrap();
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("groups"));
+
+        let a = cfg.create_group(&p.id, "  대응 ").unwrap();
+        assert_eq!(a.name, "대응");
+        assert_eq!(a.id.len(), 8);
+        assert!(a.id.chars().all(|c| c.is_ascii_hexdigit()));
+        let b = cfg.create_group(&p.id, "개발").unwrap();
+        assert_ne!(a.id, b.id);
+        assert_eq!(cfg.groups(&p.id), [a.clone(), b.clone()]);
+        assert!(cfg.has_group(&p.id, &a.id));
+
+        assert_eq!(cfg.create_group(&p.id, "대응"), Err(GroupError::Duplicate));
+        assert_eq!(cfg.create_group(&p.id, "  "), Err(GroupError::Empty));
+        assert_eq!(cfg.create_group(&p.id, "a\tb"), Err(GroupError::Invalid));
+        let max = "가".repeat(GROUP_NAME_MAX_CHARS);
+        assert_eq!(
+            cfg.create_group(&p.id, &format!("{max}가")),
+            Err(GroupError::TooLong)
+        );
+        assert_eq!(
+            cfg.create_group("nope", "x"),
+            Err(GroupError::ProjectNotFound)
+        );
+
+        // 이름 바꾸기: 자기 이름 그대로는 된다, 다른 그룹 이름은 안 된다.
+        assert_eq!(cfg.rename_group(&p.id, &a.id, "대응").unwrap().name, "대응");
+        assert_eq!(
+            cfg.rename_group(&p.id, &a.id, "개발"),
+            Err(GroupError::Duplicate)
+        );
+        assert_eq!(cfg.rename_group(&p.id, &a.id, "CS").unwrap().name, "CS");
+        assert_eq!(
+            cfg.rename_group(&p.id, "nope", "x"),
+            Err(GroupError::GroupNotFound)
+        );
+
+        // 순서 옮기기 (v2): 자리는 옮긴 뒤 목록에서의 위치, 끝을 넘으면 맨 끝.
+        let c = cfg.create_group(&p.id, "리뷰").unwrap();
+        let order = |cfg: &Config| -> Vec<String> {
+            cfg.groups(&p.id).iter().map(|g| g.id.clone()).collect()
+        };
+        cfg.move_group(&p.id, &c.id, 0).unwrap();
+        assert_eq!(order(&cfg), [c.id.clone(), a.id.clone(), b.id.clone()]);
+        cfg.move_group(&p.id, &c.id, 99).unwrap();
+        assert_eq!(order(&cfg), [a.id.clone(), b.id.clone(), c.id.clone()]);
+        cfg.move_group(&p.id, &a.id, 1).unwrap();
+        assert_eq!(order(&cfg), [b.id.clone(), a.id.clone(), c.id.clone()]);
+        assert_eq!(
+            cfg.move_group(&p.id, "nope", 0),
+            Err(GroupError::GroupNotFound)
+        );
+        cfg.delete_group(&p.id, &c.id).unwrap();
+
+        cfg.save(&path).unwrap();
+        assert_eq!(Config::load(&path).unwrap(), cfg);
+
+        cfg.delete_group(&p.id, &a.id).unwrap();
+        assert_eq!(
+            cfg.delete_group(&p.id, &a.id),
+            Err(GroupError::GroupNotFound)
+        );
+        cfg.delete_group(&p.id, &b.id).unwrap();
+        cfg.save(&path).unwrap();
+        assert!(
+            !std::fs::read_to_string(&path).unwrap().contains("groups"),
+            "다 지우면 키도 남지 않는다"
+        );
+
+        // 상한.
+        for i in 0..MAX_GROUPS {
+            cfg.create_group(&p.id, &format!("g{i}")).unwrap();
+        }
+        assert_eq!(cfg.create_group(&p.id, "more"), Err(GroupError::TooMany));
     }
 
     #[test]

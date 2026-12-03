@@ -1,4 +1,4 @@
-// 새 세션 창 (DESIGN.md 4.6, 8장 "새 세션 창", 8.1 M5.3).
+// 새 세션 창 (DESIGN.md 4.6, M5.3).
 // 기존 worktree는 경로 입력 대신 GET /api/projects/:id/git 목록에서 고른다(없거나 실패하면 직접 입력).
 
 import 'package:material_ui/material_ui.dart';
@@ -19,7 +19,6 @@ Future<void> showNewSessionDialog(
   BoardController controller, {
   String? projectId,
   int? intoPane,
-  DateTime Function()? now,
   String? initialBranch,
   String? initialPrompt,
 }) => showDialog<void>(
@@ -28,7 +27,6 @@ Future<void> showNewSessionDialog(
     controller: controller,
     projectId: projectId,
     intoPane: intoPane,
-    now: now ?? DateTime.now,
     initialBranch: initialBranch,
     initialPrompt: initialPrompt,
   ),
@@ -40,14 +38,12 @@ class NewSessionDialog extends StatefulWidget {
     required this.controller,
     this.projectId,
     this.intoPane,
-    required this.now,
     this.initialBranch,
     this.initialPrompt,
   });
   final BoardController controller;
   final String? projectId;
   final int? intoPane;
-  final DateTime Function() now;
 
   /// Jira [worktree에서 시작]이 미리 채우는 브랜치(`issue-<KEY>-<slug>`)와 첫 지시 (M6.5-J2). 사용자가 고칠 수 있다.
   final String? initialBranch;
@@ -80,12 +76,16 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
   late String _projectId;
   LaunchLocation _location = LaunchLocation.newWorktree;
   late final TextEditingController _branch;
+  final _base = TextEditingController();
   final _worktreeText = TextEditingController();
   late final _prompt = TextEditingController(text: widget.initialPrompt ?? '');
   String? _pickedWorktree;
   String? _error;
   bool _submitting = false;
   final _trees = <String, _Trees>{};
+
+  /// 프로젝트별 기본 기준 (`GET /api/projects/:id/git`의 `default_base`). 기준 칸 안내 글자.
+  final _defaultBases = <String, String?>{};
 
   List<ProjectSummary> get _projects => widget.controller.board.projects;
 
@@ -101,13 +101,15 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
     super.initState();
     final list = _projects;
     _projectId = list.any((p) => p.id == widget.projectId) ? widget.projectId! : (list.isEmpty ? '' : list.first.id);
-    // 처음 위치가 새 worktree라 브랜치 기본값을 바로 채운다. 사용자가 고칠 수 있다.
-    _branch = TextEditingController(text: widget.initialBranch ?? defaultBranch(widget.now()));
+    // 비워 두면 서버가 서킷 이름을 짓는다 (DESIGN.md 4.6). Jira는 이름을 미리 채운다.
+    _branch = TextEditingController(text: widget.initialBranch ?? '');
+    _loadBase();
   }
 
   @override
   void dispose() {
     _branch.dispose();
+    _base.dispose();
     _worktreeText.dispose();
     _prompt.dispose();
     super.dispose();
@@ -125,11 +127,24 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
     projectId: _projectId,
     location: _location,
     branch: _branch.text,
+    base: _base.text,
     worktree: _worktreeValue,
     prompt: _prompt.text,
   );
 
   void _changed() => setState(() => _error = null);
+
+  void _loadBase() {
+    final id = _projectId;
+    if (id.isEmpty || _defaultBases.containsKey(id)) return;
+    _defaultBases[id] = null;
+    widget.controller.fetchGit(id).then(
+      (g) {
+        if (mounted) setState(() => _defaultBases[id] = g.defaultBase);
+      },
+      onError: (Object _) {},
+    );
+  }
 
   void _loadTrees() {
     final p = _project;
@@ -149,10 +164,6 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
     setState(() {
       _location = loc;
       _error = null;
-      // 새 worktree를 고를 때 브랜치 칸이 비어 있으면 기본값을 채운다. 적어 둔 이름은 그대로 둔다.
-      if (loc == LaunchLocation.newWorktree && _branch.text.trim().isEmpty) {
-        _branch.text = defaultBranch(widget.now());
-      }
     });
     if (loc == LaunchLocation.existingWorktree) _loadTrees();
   }
@@ -163,6 +174,7 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
       _pickedWorktree = null;
       _error = null;
     });
+    _loadBase();
     if (_location == LaunchLocation.existingWorktree) _loadTrees();
   }
 
@@ -266,6 +278,16 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
             mono: true,
             autofocus: true,
             hint: L.newBranchPlaceholder,
+            onChanged: (_) => _changed(),
+            onSubmitted: (_) => _submit(),
+          ),
+          gap,
+          FieldLabel(L.newBase),
+          PwTextField(
+            key: const ValueKey('new-base'),
+            controller: _base,
+            mono: true,
+            hint: _defaultBases[_projectId] ?? L.newBaseDefault,
             onChanged: (_) => _changed(),
             onSubmitted: (_) => _submit(),
           ),

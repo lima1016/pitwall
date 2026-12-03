@@ -1,4 +1,4 @@
-// 한국어 화면 문구 (DESIGN.md 8.1 "언어"). 예전 웹 ko.ts와 같은 말을 썼다(웹은 2026-12-02 지움).
+// 한국어 화면 문구. 예전 웹 ko.ts와 같은 말을 썼다(웹은 2026-12-02 지움).
 // 모양은 strings.dart의 `Strings`이고, 영어는 같은 키로 en.dart에 있다.
 
 import '../api/accounts_types.dart';
@@ -68,7 +68,7 @@ class KoStrings extends Strings {
   final originObserved = 'pitwall 밖에서 시작';
 
   @override
-  final focusNewTab = '새 세션 (새 worktree로 바로 시작)';
+  final focusNewTab = '새 세션 (메인 폴더에서 바로 시작)';
   @override
   final detailWorkspace = '작업 위치';
   @override
@@ -92,7 +92,7 @@ class KoStrings extends Strings {
   @override
   final terminalKeysHint = '줄바꿈 Shift+Enter · 복사 Ctrl+Shift+C · 붙여넣기 Ctrl+V · 이미지 Alt+V · Ctrl+C는 claude 중단 키';
 
-  // 크게 보기 이동과 제자리 분할 (DESIGN.md 8.1)
+  // 크게 보기 이동과 제자리 분할
   @override
   final moveToSplit = '분할로 옮기기';
   @override
@@ -104,7 +104,7 @@ class KoStrings extends Strings {
   @override
   final splitUp = '위';
   @override
-  final paneNewWorktree = '새 worktree로…';
+  final paneNewWorktree = '새 세션';
 
   // 권한 응답 (웹 permission.*)
   @override
@@ -146,9 +146,39 @@ class KoStrings extends Strings {
   @override
   final tabCopyPath = '작업 위치 경로 복사';
   @override
-  final rpNewWorktree = '새 worktree…';
+  final tabRename = '이름 바꾸기';
+  @override
+  final tabRenameSave = '저장';
+  @override
+  final tabRenameTooLong = '40자까지';
+  @override
+  String renameFailed(String m) => '이름을 바꾸지 못했습니다: $m';
+  @override
+  final groupNew = '새 그룹';
+  @override
+  final groupNewEllipsis = '새 그룹…';
+  @override
+  final groupMoveTo = '그룹으로 옮기기';
+  @override
+  final groupOut = '그룹에서 빼기';
+  @override
+  final groupUngroup = '그룹 풀기';
+  @override
+  String groupFailed(String m) => '그룹을 바꾸지 못했습니다: $m';
+  @override
+  final rpNewWorktree = '새 세션';
   @override
   final rpStartHere = '여기서 세션 시작';
+  @override
+  final rpNow = '지금';
+  @override
+  final rpActive = '작업 중';
+  @override
+  final rpNoSession = '세션 없음';
+  @override
+  final rpOpenExplorer = '탐색기에서 열기';
+  @override
+  String rpExplorerFailed(String e) => '탐색기를 열지 못했습니다: $e';
   @override
   final rpCollapse = '패널 접기';
   @override
@@ -214,13 +244,25 @@ class KoStrings extends Strings {
   @override
   final rpCleanupAll = '모두 정리';
   @override
-  final rpNoWorktrees = '아직 worktree가 없습니다. [▶]나 [새 worktree…]로 만들 수 있습니다.';
+  final rpNoWorktrees = '아직 worktree가 없습니다.';
   @override
   String rpCleanableCount(int n) => '정리 가능 $n개';
   @override
   String rpCleanupAllConfirm(int n) => '정리 가능한 worktree $n개의 폴더와 브랜치를 지웁니다. 모두 합쳐졌거나 새 커밋이 없어 잃는 것은 없습니다.';
   @override
   String rpCleanedAll(int n) => 'worktree $n개를 정리했습니다.';
+  @override
+  String cleanupOfferText(String label) => '$label worktree 정리 가능';
+  @override
+  final cleanupOfferAction = '지우기';
+  @override
+  final cleanupOfferDone = 'worktree를 정리했습니다.';
+  @override
+  String cleanupOfferFailed(String m) => '정리하지 못했습니다: $m';
+  @override
+  String artifactCopied(String file, String dir) => '$file → 메인 $dir';
+  @override
+  String artifactCopyFailed(String file, String m) => '$file을 메인으로 복사하지 못했습니다: $m';
   @override
   String rpCleanedSome(int done, int failed, String firstError) =>
       'worktree $done개를 정리했고 $failed개는 못 했습니다: $firstError';
@@ -336,7 +378,7 @@ class KoStrings extends Strings {
   @override
   final exitCancel = '취소';
 
-  // Windows 알림 (DESIGN.md 8.1 "알림 (앱)"). 세션 이름과 상태만 쓴다. 프롬프트·도구 입력은 넣지 않는다.
+  // Windows 알림. 세션 이름과 상태만 쓴다. 프롬프트·도구 입력은 넣지 않는다.
   @override
   final notifyPermission = '권한 요청을 기다립니다';
   @override
@@ -364,15 +406,11 @@ class KoStrings extends Strings {
   @override
   String projectsRemoveFailed(String m) => '프로젝트를 등록 해제하지 못했습니다: $m';
   @override
-  String projectsQuickStart(String name) => '$name: 새 worktree에서 Claude 바로 시작';
+  String projectsQuickStart(String name) => '$name: 메인 폴더에서 Claude 바로 시작';
   @override
   String projectsMore(String name) => '$name 더보기';
   @override
-  String get projectsMoveUp => '위로 이동';
-  @override
-  String get projectsMoveDown => '아래로 이동';
-  @override
-  final projectsNewSessionMenu = '새 worktree로 세션 시작…';
+  final projectsNewSessionMenu = '새 세션';
   @override
   final projectsOpenPanelMenu = '메모리/Git 보기';
   @override
@@ -436,9 +474,11 @@ class KoStrings extends Strings {
   @override
   final newBranch = '브랜치';
   @override
-  final newBranchPlaceholder = '예: feat/login';
+  final newBranchPlaceholder = '자동';
   @override
-  final newBranchRequired = '브랜치 이름을 입력하세요.';
+  final newBase = '기준';
+  @override
+  final newBaseDefault = '기본 브랜치';
   @override
   final newBranchSpaces = '브랜치 이름에는 공백을 넣을 수 없습니다.';
   @override
@@ -474,7 +514,7 @@ class KoStrings extends Strings {
   @override
   String newFailed(String m) => '세션을 시작하지 못했습니다: $m';
 
-  // 보드/대시보드 전환과 대시보드 (웹 top.*, dashboard.*, DESIGN.md 8.1 "M5.4 대시보드")
+  // 보드/대시보드 전환과 대시보드 (웹 top.*, dashboard.*)
   @override
   final viewSessions = '세션';
   @override
@@ -645,7 +685,7 @@ class KoStrings extends Strings {
   @override
   final gitNoCommits = '아직 커밋이 없습니다.';
 
-  // 사이드바 트리·프로젝트 = 터미널·프로젝트별 보드 (DESIGN.md 8.1 "사이드바 트리와 프로젝트 = 터미널")
+  // 사이드바 트리·프로젝트 = 터미널·프로젝트별 보드
   @override
   String navExpand(String name) => '$name 펼치기';
   @override
@@ -671,11 +711,11 @@ class KoStrings extends Strings {
   @override
   final projectHomeQuickStart = '바로 시작';
   @override
-  final projectHomeQuickStartTip = '새 worktree(브랜치 이름 자동)에서 첫 지시 없이 Claude를 시작합니다';
+  final projectHomeQuickStartTip = '메인 폴더에서 첫 지시 없이 Claude를 시작합니다';
   @override
   final projectHomeNewWorktreeTip = '새 세션 창을 열어 브랜치·작업 위치·첫 지시를 정합니다';
 
-  // 펫 (DESIGN.md 8.1 "펫 (앱)"). 말풍선에는 개수와 세션 이름만.
+  // 펫. 말풍선에는 개수와 세션 이름만.
   @override
   String petBubblePermission(int n) => '승인 대기 $n개';
   @override
@@ -952,16 +992,6 @@ class KoStrings extends Strings {
   @override
   String jiraToastMany(int n) => "Jira · 새 알림 $n건";
   // Jira 작업 공간 (DESIGN.md M6.5-J2)
-  @override
-  final jiraThisIssue = '이 세션의 이슈';
-  @override
-  String jiraUnreadN(int n) => "안 읽은 알림 $n";
-  @override
-  final jiraMyInProgress = '내 담당 · 진행 중';
-  @override
-  final jiraSeeAll = '큰 화면에서 모두 보기 →';
-  @override
-  String jiraCommentsLine(int n, String who, String ago) => "댓글 $n · $who $ago";
   // Jira 작업 공간 (DESIGN.md M6.5-J2)
   @override
   final jiraNoticeAll = '전체';
@@ -991,9 +1021,9 @@ class KoStrings extends Strings {
   @override
   final jiraMyIssues = '내 이슈';
   @override
-  final jiraMineAssigned = '맡은 일';
+  final jiraMineAssigned = '담당';
   @override
-  final jiraMineReported = '올린 일';
+  final jiraMineReported = '등록';
   @override
   final jiraMineMentioned = '멘션';
   @override
@@ -1003,7 +1033,9 @@ class KoStrings extends Strings {
   @override
   final jiraSavedViews = '저장한 필터';
   @override
-  final jiraSaveView = '＋ 필터 저장';
+  final jiraSaveView = '＋ 지금 조건 저장';
+  @override
+  final jiraSavedEmpty = '없음';
   @override
   final jiraSaveViewTitle = '필터 저장';
   @override
@@ -1177,15 +1209,15 @@ class KoStrings extends Strings {
   @override
   final jiraCommentTooLong = '8000자까지 쓸 수 있습니다';
   @override
-  final jiraMwInProgress = '지금 하는 중';
+  final jiraMwInProgress = '진행 중';
   @override
-  final jiraMwWaiting = '나를 기다림';
+  final jiraMwWaiting = '확인 필요';
   @override
-  final jiraMwNext = '다음 할 일';
+  final jiraMwNext = '할 일';
   @override
   final jiraMwInProgressWhy = '내 담당 · 진행 중';
   @override
-  final jiraMwWaitingWhy = '멘션 · 새로 할당 · 멈춘 내 이슈';
+  final jiraMwWaitingWhy = '멘션 · 새로 할당 · 보류';
   @override
   final jiraMwNextWhy = '이번 스프린트 · 내 담당 · 우선순위 순';
   @override
@@ -1213,17 +1245,19 @@ class KoStrings extends Strings {
   @override
   final jiraQuickSprint = '이번 스프린트';
   @override
-  final jiraQuickStalled = '멈춘 이슈';
+  final jiraQuickStalled = '보류';
   @override
   final jiraQuickUnassigned = '담당자 없음';
   @override
   final jiraQuickRecent = '최근 본 것';
   @override
-  final jiraQuickStalledOff = '설정에서 멈춤 상태를 고르세요';
+  final jiraQuickStalledOff = '설정에서 보류로 볼 상태를 고르세요';
   @override
   final jiraColSession = 'pitwall 세션';
   @override
-  final jiraTeamPick = '보드 고르기';
+  final jiraTeamPick = '보드';
+  @override
+  final jiraTeamRemove = '빼기';
   @override
   final jiraTeamPickTitle = '팀 현황에 볼 보드';
   @override
@@ -1247,13 +1281,13 @@ class KoStrings extends Strings {
   @override
   final jiraTeamPeople = '팀원별 진행';
   @override
-  final jiraTeamPeopleSub = '맡은 일 · 멈춤 · 기한 지남';
+  final jiraTeamPeopleSub = '담당 · 보류 · 기한 지남';
   @override
   final jiraTeamColName = '이름';
   @override
-  final jiraTeamColLoad = '맡은 일';
+  final jiraTeamColLoad = '담당';
   @override
-  final jiraTeamColStalled = '멈춤';
+  final jiraTeamColStalled = '보류';
   @override
   final jiraTeamNoPeople = '담당자가 있는 이슈가 없습니다';
   @override
@@ -1265,7 +1299,7 @@ class KoStrings extends Strings {
   @override
   final jiraTagFlagged = '플래그';
   @override
-  final jiraTagStalledStatus = '멈춤 상태';
+  final jiraTagStalledStatus = '보류 상태';
   @override
   String jiraTagOverdue(int days) => '기한 $days일 지남';
   @override
@@ -1293,11 +1327,11 @@ class KoStrings extends Strings {
   @override
   final jiraAssignUnknown = '바뀌었는지 확인하지 못했습니다. 담당자를 확인해 주세요.';
   @override
-  final jiraStalledTitle = '멈춤으로 볼 상태';
+  final jiraStalledTitle = '보류로 볼 상태';
   @override
-  final jiraStalledHint = '고른 상태의 이슈와 보드에서 플래그를 건 이슈를 멈춘 이슈로 셉니다. 사이트마다 따로 저장합니다.';
+  final jiraStalledHint = '고른 상태의 이슈와 보드에서 플래그를 건 이슈를 보류로 셉니다. 사이트마다 따로 저장합니다.';
   @override
-  String jiraStalledCount(int n) => '멈춤으로 볼 상태 $n개';
+  String jiraStalledCount(int n) => '보류로 볼 상태 $n개';
   @override
   final jiraStalledLoadFailed = '상태 목록을 받지 못했습니다';
   @override
@@ -1391,6 +1425,8 @@ class KoStrings extends Strings {
   @override
   final updateFailChecksum = '파일 확인(sha256)이 맞지 않습니다';
   @override
+  final updateFailSignature = '서명이 맞지 않습니다';
+  @override
   final updateFailArchive = 'zip 파일이 올바르지 않습니다';
   @override
   final updateFailFiles = '설치 파일을 준비하지 못했습니다';
@@ -1409,7 +1445,7 @@ class KoStrings extends Strings {
   @override
   String updateZipConfirmBody(String name, {required bool verified}) => verified
       ? 'pitwall을 닫고 $name 파일의 버전으로 바꾼 뒤 다시 켭니다.'
-      : 'pitwall을 닫고 $name 파일의 버전으로 바꾼 뒤 다시 켭니다. 옆에 .sha256 파일이 없어 내용을 확인하지 않았습니다.';
+      : 'pitwall을 닫고 $name 파일의 버전으로 바꾼 뒤 다시 켭니다. 옆에 .sig·.sha256 파일이 없어 내용을 확인하지 않았습니다.';
   @override
   String updateDone(String tag) => '$tag 버전으로 업데이트했습니다';
   @override
@@ -1464,7 +1500,7 @@ class KoStrings extends Strings {
   @override
   String elapsedFor(Duration d) => '${_unit(d)}째';
 
-  // 2026-12-01 UX 다듬기 (DESIGN.md 8.1)
+  // 2026-12-01 UX 다듬기
   @override
   final codeExpand = '전체 보기';
   @override
@@ -1478,7 +1514,8 @@ class KoStrings extends Strings {
   @override
   final hooksSidebarOutdated = 'hook 경로 낡음';
   @override
-  final projectsMainFolderMenu = '메인 폴더에서 시작';
+  @override
+  final projectsPastConversationMenu = '이전 대화 열기';
   @override
   final unseenDone = '새로 끝남 (아직 열어 보지 않음)';
   @override

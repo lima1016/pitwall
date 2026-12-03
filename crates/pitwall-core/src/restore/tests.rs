@@ -29,6 +29,7 @@ fn record(tag: Uuid, session_id: Option<&str>, last: i64) -> SessionRecord {
         last_status: "working".into(),
         resumed_from: None,
         prompted: true,
+        name: None,
     }
 }
 
@@ -226,6 +227,8 @@ fn upsert_reports_only_meaningful_changes() {
     assert!(store.upsert(r.clone()), "끝남에서 살아남");
     r.branch = Some("other".into());
     assert!(store.upsert(r.clone()), "브랜치");
+    r.name = Some("로그인".into());
+    assert!(store.upsert(r.clone()), "이름");
     assert_eq!(store.records().len(), 1);
 }
 
@@ -345,6 +348,15 @@ fn observe_records_owned_sessions_only() {
     assert_eq!(rec.project_id.as_deref(), Some(f.project_id.as_str()));
     assert_eq!(rec.location, LocationKind::MainFolder);
     assert_eq!(rec.last_status, "starting");
+    assert_eq!(rec.name, None);
+    // 이름을 바꾸면 기록에도 남는다.
+    let renamed = f.board.rename(&tag.to_string(), Some("로그인")).unwrap();
+    assert!(
+        r.observe(&renamed, &f.board).unwrap(),
+        "이름은 쓸 만한 차이"
+    );
+    let (store, _) = SessionStore::load(f.root.join(FILE_NAME));
+    assert_eq!(store.records()[0].name.as_deref(), Some("로그인"));
 }
 
 #[test]
@@ -676,11 +688,22 @@ fn resume_runs_claude_with_resume_flag_in_same_folder() {
     let mut rec = rec_for(&f, Some(SID), 1);
     rec.workspace = paths::normalize(&wt);
     rec.location = LocationKind::Worktree;
+    rec.name = Some("로그인 고치기".into());
     seed(&f, &[rec]);
     let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    assert_eq!(
+        r.list(&f.board)[0].name.as_deref(),
+        Some("로그인 고치기"),
+        "목록에도 이름이 보인다"
+    );
     let launcher = Launcher::with_program(f.board.clone(), fake_claude(&f.root).to_string_lossy());
 
     let s = r.resume(&launcher, SID).unwrap();
+    assert_eq!(
+        s.name.as_deref(),
+        Some("로그인 고치기"),
+        "이름을 이어 받는다"
+    );
     assert_eq!(paths::compare_key(&s.workspace), paths::compare_key(&wt));
     assert_eq!(s.branch.as_deref(), Some("y"));
     let tag = s.origin.tag().expect("owned");
@@ -696,6 +719,7 @@ fn resume_runs_claude_with_resume_flag_in_same_folder() {
     let (store, _) = SessionStore::load(f.root.join(FILE_NAME));
     let new = store.records().iter().find(|x| x.tag == tag).unwrap();
     assert_eq!(new.resumed_from.as_deref(), Some(SID));
+    assert_eq!(new.name.as_deref(), Some("로그인 고치기"));
 
     // 첫 hook이 같은 id로 오면 새 tag에 묶이고 원래 기록은 한 줄로 합쳐진다.
     hook(
@@ -889,6 +913,29 @@ fn list_hides_sessions_without_a_transcript_file() {
     );
 }
 
+/// 대화 고르기(`claude --resume`, id 없이)로 연 지난 대화는 지시 전에 끊겨도 목록에 나온다:
+/// 기록이 `session_id`를 얻을 때 그 대화 기록 파일이 이미 있으면 `prompted`다 (DESIGN.md 5장).
+#[test]
+fn picked_past_conversation_counts_as_prompted() {
+    let f = fixture();
+    let projects = f.root.join("claude-projects");
+    std::fs::create_dir_all(projects.join("C--git-app")).unwrap();
+    std::fs::write(projects.join("C--git-app").join("picked.jsonl"), b"").unwrap();
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let r = r.with_transcripts(projects);
+    let (picked, _) = owned(&f, "picked");
+    let (fresh, _) = owned(&f, "fresh");
+    observe_all(&r, &f.board);
+    f.board.process_exited(picked, false, Utc::now());
+    f.board.process_exited(fresh, false, Utc::now());
+    observe_all(&r, &f.board);
+    assert_eq!(
+        ids(&r.list(&f.board)),
+        vec!["picked"],
+        "파일 없는 새 대화는 그대로 빠진다"
+    );
+}
+
 /// 대화 기록 폴더를 못 찾으면 "모름"으로 보고 빼지 않는다 (예전 동작).
 #[test]
 fn missing_projects_dir_does_not_hide_anything() {
@@ -941,11 +988,13 @@ fn adopt_resumes_an_ended_observed_session_as_owned() {
     let wt = f.root.join("app-z");
     git::add_worktree(&f.repo, &wt, "z").unwrap();
     observed(&f, SID, &wt);
+    f.board.rename(SID, Some("밖에서 시작")).unwrap();
     end_observed(&f, SID, &wt);
     let (r, _) = Restore::open(f.root.join(FILE_NAME));
     let launcher = Launcher::with_program(f.board.clone(), fake_claude(&f.root).to_string_lossy());
 
     let s = r.adopt(&launcher, SID).unwrap();
+    assert_eq!(s.name.as_deref(), Some("밖에서 시작"), "이름을 이어 받는다");
     let tag = s.origin.tag().expect("owned");
     assert_eq!(paths::compare_key(&s.workspace), paths::compare_key(&wt));
     assert_eq!(s.branch.as_deref(), Some("z"));
@@ -1024,4 +1073,31 @@ fn adopt_errors() {
         r.adopt(&missing, "late"),
         Err(ResumeError::Launch(_))
     ));
+}
+
+// ---- 세션 그룹 (DESIGN.md 2026-12-04) ----
+
+/// 기록에는 그룹을 두지 않는다. 예전 파일의 `group` 키는 무시하고, 다시 연 세션은 그 그룹이 있어도 "그룹 없음"으로
+/// 시작하며, 다음에 쓸 때 키가 사라진다.
+#[test]
+fn old_group_key_is_ignored_resume_starts_without_group_and_key_is_dropped() {
+    let f = fixture();
+    let group = f.board.create_group(&f.project_id, "대응").unwrap();
+    let mut rec = rec_for(&f, Some(SID), 1);
+    rec.name = Some("이름".into());
+    seed(&f, &[rec]);
+    let path = f.root.join(FILE_NAME);
+    let mut json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    json["sessions"][0]["group"] = serde_json::json!(group.id);
+    std::fs::write(&path, json.to_string()).unwrap();
+
+    let (r, _) = Restore::open(path.clone());
+    let launcher = Launcher::with_program(f.board.clone(), fake_claude(&f.root).to_string_lossy());
+    let s = r.resume(&launcher, SID).unwrap();
+    assert_eq!(s.name.as_deref(), Some("이름"), "이름은 이어 받는다");
+    assert_eq!(s.group, None, "그룹은 이어 받지 않는다");
+    wait_output(&launcher, &s.id, &format!("ARGS=--resume {SID}"));
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(!text.contains("\"group\""), "{text}");
 }

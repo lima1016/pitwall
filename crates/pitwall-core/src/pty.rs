@@ -17,6 +17,10 @@ use crate::term_modes::ModeTracker;
 
 /// spawn한 프로세스에 심는 환경 변수. `pitwall hook`이 읽어서 서버로 보낸다.
 pub const SESSION_TAG_ENV: &str = "PITWALL_SESSION_TAG";
+/// 세션 hook(`claude --settings`)으로 띄웠을 때만 `1`로 심는 환경 변수 (DESIGN.md 4.5 "세션 hook").
+/// 전역 hook으로 실행된 `pitwall hook`은 이 값과 tag가 있으면 서버가 어차피 버릴 이벤트이므로
+/// 아무것도 보내지 않고 끝낸다. 부모 환경에서 물려받은 값은 spawn 때 늘 지운다.
+pub const SESSION_HOOKS_ENV: &str = "PITWALL_SESSION_HOOKS";
 /// 세션마다 보관하는 최근 출력 크기.
 pub const RING_CAPACITY: usize = 256 * 1024;
 /// 끝난 PTY(마지막 화면용 링버퍼)를 몇 개까지 남길지 (DESIGN.md M6.7). 오래된 것부터 지운다.
@@ -49,11 +53,28 @@ fn scrub_parent_session(cmd: &mut CommandBuilder) {
     }
 }
 
+/// 띄울 명령과 환경. 부모 Claude 세션 표시와 물려받은 [`SESSION_HOOKS_ENV`]는 빼고,
+/// tag와 `spec.env`를 넣는다.
+fn command(tag: Uuid, spec: &SpawnSpec) -> CommandBuilder {
+    let mut cmd = CommandBuilder::new(spec.program.as_os_str());
+    cmd.args(&spec.args);
+    cmd.cwd(spec.cwd.as_os_str());
+    scrub_parent_session(&mut cmd);
+    cmd.env_remove(SESSION_HOOKS_ENV);
+    cmd.env(SESSION_TAG_ENV, tag.to_string());
+    // 클라이언트(앱) 터미널은 xterm2다.
+    cmd.env("TERM", "xterm-256color");
+    for (k, v) in &spec.env {
+        cmd.env(k, v);
+    }
+    cmd
+}
+
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// 다시 그릴 출력 안에서 터미널 크기가 바뀐 곳 (DESIGN.md 4.5 "크기 기록").
+/// 다시 그릴 출력 안에서 터미널 크기가 바뀐 곳.
 /// `offset` 바이트부터는 `cols`×`rows` 터미널에 그린 출력이다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct SizeMark {
@@ -67,7 +88,7 @@ pub struct SizeMark {
 pub struct RingBuffer {
     buf: VecDeque<u8>,
     cap: usize,
-    /// 밀려난 출력으로 본 "버퍼 맨 앞 시점"의 터미널 모드 (DESIGN.md 4.5 "터미널 모드 복원").
+    /// 밀려난 출력으로 본 "버퍼 맨 앞 시점"의 터미널 모드.
     start_modes: ModeTracker,
     /// 지금까지 넣은 바이트 수. 버퍼 맨 앞의 절대 위치는 `end - buf.len()`.
     end: u64,
@@ -147,7 +168,7 @@ impl RingBuffer {
 
     /// [`replay`](Self::replay)와 그 안에서 크기가 바뀐 곳. 첫 표시는 맨 앞(0) 시점의 크기다.
     /// 다시 붙는 터미널이 지난 출력을 그때 크기로 그리게 한다. 지금 크기로만 그리면 크기가 바뀔 때마다
-    /// 다시 그린 화면이 스크롤백에 겹쳐 쌓인다 (DESIGN.md 4.5 "크기 기록").
+    /// 다시 그린 화면이 스크롤백에 겹쳐 쌓인다.
     pub fn replay_with_sizes(&self) -> (Vec<u8>, Vec<SizeMark>) {
         let mut out = self.start_modes.restore_sequence();
         let prefix = out.len();
@@ -185,6 +206,8 @@ pub struct SpawnSpec {
     pub cwd: PathBuf,
     pub cols: u16,
     pub rows: u16,
+    /// 더 넣을 환경 변수 (예: [`SESSION_HOOKS_ENV`]).
+    pub env: Vec<(String, String)>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -208,7 +231,7 @@ pub type ExitCallback = Box<dyn FnOnce(bool) + Send>;
 /// attach 결과: 지금까지의 출력과, 그 뒤 출력을 받을 구독. 둘 사이에 빠지거나 겹치는 바이트가 없다.
 pub struct Attachment {
     pub backlog: Vec<u8>,
-    /// `backlog` 안에서 터미널 크기가 바뀐 곳 (DESIGN.md 4.5 "크기 기록").
+    /// `backlog` 안에서 터미널 크기가 바뀐 곳.
     pub sizes: Vec<SizeMark>,
     pub live: broadcast::Receiver<Arc<[u8]>>,
 }
@@ -308,14 +331,7 @@ impl PtyManager {
             })
             .map_err(|e| spawn_err(&e))?;
 
-        let mut cmd = CommandBuilder::new(spec.program.as_os_str());
-        cmd.args(&spec.args);
-        cmd.cwd(spec.cwd.as_os_str());
-        scrub_parent_session(&mut cmd);
-        cmd.env(SESSION_TAG_ENV, tag.to_string());
-        // 클라이언트(앱) 터미널은 xterm2다.
-        cmd.env("TERM", "xterm-256color");
-
+        let cmd = command(tag, &spec);
         let mut child = pair.slave.spawn_command(cmd).map_err(|e| spawn_err(&e))?;
         // slave를 닫아야 프로세스가 끝났을 때 reader가 EOF를 받는다.
         drop(pair.slave);
@@ -435,7 +451,7 @@ impl PtyManager {
     }
 
     /// 터미널 크기를 바꾼다. 쓰기와 잠금을 나눠 막힌 입력을 기다리지 않는다.
-    /// 바꾼 크기는 링버퍼에 표시해 다시 붙는 터미널이 그 뒤 출력을 이 크기로 그리게 한다 (DESIGN.md 4.5 "크기 기록").
+    /// 바꾼 크기는 링버퍼에 표시해 다시 붙는 터미널이 그 뒤 출력을 이 크기로 그리게 한다.
     pub fn resize(&self, tag: Uuid, cols: u16, rows: u16) -> Result<(), PtyError> {
         let pty = self.get(tag)?;
         {
@@ -621,7 +637,7 @@ mod tests {
         assert!(r.snapshot().ends_with(b"\x1b[?1049l"));
     }
 
-    /// 크기 표시 (DESIGN.md 4.5 "크기 기록"): 다시 그릴 때 그 크기로 그리도록 바이트 위치와 함께 준다.
+    /// 크기 표: 다시 그릴 때 그 크기로 그리도록 바이트 위치와 함께 준다.
     #[test]
     fn sizes_are_marked_at_byte_positions() {
         let mut r = RingBuffer::new(64);
@@ -727,6 +743,7 @@ mod tests {
             cwd: cwd.to_owned(),
             cols: 100,
             rows: 30,
+            env: Vec::new(),
         }
     }
 
@@ -816,6 +833,23 @@ mod tests {
         let text = wait_for_output(&mut att, unset);
         assert!(text.contains(unset), "{text:?}");
         assert!(exited.recv_timeout(WAIT).unwrap());
+    }
+
+    #[test]
+    fn command_sets_tag_and_extra_env_and_drops_inherited_session_hooks_flag() {
+        let tag = Uuid::new_v4();
+        let mut s = spec(PathBuf::from("prog"), Vec::new(), Path::new("."));
+        let cmd = command(tag, &s);
+        assert_eq!(
+            cmd.get_env(SESSION_TAG_ENV),
+            Some(OsStr::new(&tag.to_string()))
+        );
+        // 물려받은 값이 있어도 넘기지 않는다(세션 hook 없이 띄운 claude의 전역 hook이 꺼지면 안 된다).
+        assert_eq!(cmd.get_env(SESSION_HOOKS_ENV), None);
+
+        s.env = vec![(SESSION_HOOKS_ENV.to_owned(), "1".to_owned())];
+        let cmd = command(tag, &s);
+        assert_eq!(cmd.get_env(SESSION_HOOKS_ENV), Some(OsStr::new("1")));
     }
 
     #[test]
@@ -925,7 +959,15 @@ mod tests {
     fn stuck_write_does_not_block_resize_kill_or_exit() {
         let dir = tempfile::tempdir().unwrap();
         let m = Arc::new(PtyManager::default());
-        let (tag, exited) = spawn(&m, spec(interactive_shell(), vec![], dir.path()));
+        // Unix에서는 원래 writer를 바꿔 끼우면 portable-pty가 writer를 닫으며 EOF(VEOF)를 보내
+        // 대화형 셸이 resize·kill 전에 끝날 수 있다. 입력을 읽지 않고 EOF로 끝나지 않는
+        // `sleep`을 띄워 resize·kill이 살아 있는 프로세스를 상대하게 한다. Windows는 EOF를 보내지 않는다.
+        let (program, args) = if cfg!(windows) {
+            (interactive_shell(), vec![])
+        } else {
+            ("sleep".into(), vec!["30".into()])
+        };
+        let (tag, exited) = spawn(&m, spec(program, args, dir.path()));
         let (entered_tx, entered) = mpsc::channel();
         let (release, release_rx) = mpsc::channel::<()>();
         let pty = m.get(tag).unwrap();
@@ -955,8 +997,7 @@ mod tests {
             .recv_timeout(WAIT)
             .expect("write·resize·kill이 막힌 쓰기를 기다렸다");
         assert!(busy, "큐가 넘치면 InputBusy");
-        // 종료 처리도 막힌 쓰기를 기다리지 않는다. 성공·실패는 보지 않는다: Unix에서는 원래
-        // writer를 바꿔 끼울 때 portable-pty가 EOF를 보내 셸이 kill 전에 정상 종료할 수 있다.
+        // 종료 처리도 막힌 쓰기를 기다리지 않는다. 성공·실패는 보지 않는다 (kill로 끝났다).
         exited
             .recv_timeout(WAIT)
             .expect("종료 처리가 막힌 쓰기를 기다렸다");

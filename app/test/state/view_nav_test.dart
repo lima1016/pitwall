@@ -1,4 +1,4 @@
-// 상단 바 [보드]: 크게 보기·프로젝트 빈 화면에서 다시 누르면 보드로 돌아간다 (DESIGN.md 8.1, 2026-12-01).
+// 상단 바 [보드]: 크게 보기·프로젝트 빈 화면에서 다시 누르면 보드로 돌아간다 (DESIGN.md 2026-12-01).
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/state/board_controller.dart';

@@ -29,6 +29,23 @@ $tmp   = Join-Path ([IO.Path]::GetTempPath()) ("pitwall-install-" + [Guid]::NewG
 $staged = "$dest.new"
 $old    = "$dest.old"
 $tagName = $null
+# Folders this script may replace or delete: missing, empty, or a pitwall install.
+# PITWALL_INSTALL_DIR could point at an existing folder of the user's (e.g. Documents);
+# that folder (and its .new/.old siblings) must never be renamed away or deleted.
+function Test-PitwallFolder($path) {
+    if (-not (Test-Path -LiteralPath $path)) { return $true }
+    if (-not (Test-Path -LiteralPath $path -PathType Container)) { return $false }
+    if (-not (Get-ChildItem -LiteralPath $path -Force | Select-Object -First 1)) { return $true }
+    foreach ($marker in 'pitwall.exe', 'pitwall_app.exe') {
+        if (Test-Path -LiteralPath (Join-Path $path $marker) -PathType Leaf) { return $true }
+    }
+    return $false
+}
+foreach ($d in $dest, $staged, $old) {
+    if (-not (Test-PitwallFolder $d)) {
+        throw "$d already exists and is not a pitwall install; refusing to replace it. Set PITWALL_INSTALL_DIR to an empty or new folder."
+    }
+}
 New-Item -ItemType Directory -Force $tmp | Out-Null
 
 try {
@@ -49,15 +66,16 @@ try {
         Write-Host "pitwall: downloading $($rel.tag_name)..."
         Invoke-WebRequest -Uri $a.browser_download_url -OutFile $zip -UseBasicParsing
 
+        # Fail closed: never install a download that could not be verified.
         $sum = $rel.assets | Where-Object name -eq "$asset.sha256" | Select-Object -First 1
-        if ($sum) {
-            $sumFile = Join-Path $tmp "$asset.sha256"
-            Invoke-WebRequest -Uri $sum.browser_download_url -OutFile $sumFile -UseBasicParsing
-            $expected = ((Get-Content -Raw $sumFile).Trim() -split '\s+')[0].ToLower()
-            $actual = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
-            if ($expected -ne $actual) { throw "checksum mismatch (expected $expected, got $actual)" }
-            Write-Host "pitwall: checksum OK"
-        }
+        if (-not $sum) { throw "release $($rel.tag_name) has no $asset.sha256; refusing to install an unverified download" }
+        $sumFile = Join-Path $tmp "$asset.sha256"
+        Invoke-WebRequest -Uri $sum.browser_download_url -OutFile $sumFile -UseBasicParsing
+        $expected = ((Get-Content -Raw $sumFile).Trim() -split '\s+')[0].ToLower()
+        if ($expected -notmatch '^[0-9a-f]{64}$') { throw "$asset.sha256 is not a SHA-256 checksum; refusing to install" }
+        $actual = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+        if ($expected -ne $actual) { throw "checksum mismatch (expected $expected, got $actual)" }
+        Write-Host "pitwall: checksum OK"
     }
 
     $unz = Join-Path $tmp 'unz'
@@ -142,8 +160,13 @@ foreach ($l in @(
 }
 Remove-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\pitwall' -Recurse -Force -ErrorAction SilentlyContinue
 # This script lives inside $dest, so delete the folder after it exits.
-Start-Process -WindowStyle Hidden cmd.exe -ArgumentList '/c', "ping -n 3 127.0.0.1 >nul & rmdir /s /q `"$dest`""
-Write-Host "pitwall: removed. Your settings are kept in $env:USERPROFILE\.pitwall"
+# Only if it really is the pitwall install folder: never delete a folder without pitwall's exes.
+if ((Test-Path -LiteralPath (Join-Path $dest 'pitwall.exe')) -or (Test-Path -LiteralPath (Join-Path $dest 'pitwall_app.exe'))) {
+    Start-Process -WindowStyle Hidden cmd.exe -ArgumentList '/c', "ping -n 3 127.0.0.1 >nul & rmdir /s /q `"$dest`""
+    Write-Host "pitwall: removed. Your settings are kept in $env:USERPROFILE\.pitwall"
+} else {
+    Write-Host "pitwall: $dest does not look like a pitwall install; leaving the folder in place"
+}
 '@ | Set-Content -Encoding UTF8 $uninstall
 
     # Register under Settings > Apps (per-user)

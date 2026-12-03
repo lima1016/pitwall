@@ -1,4 +1,4 @@
-// 메모리 편집 상태 (DESIGN.md 8장 "오른쪽 패널" 메모리, 8.1 "M5.5 메모리/Git 패널", 13장 해시 판단).
+// 메모리 편집 상태 (DESIGN.md 13장 해시 판단).
 // 웹 MemoryPanel.test.tsx와 같은 시나리오를 네트워크 없이 확인한다.
 
 import 'dart:async';

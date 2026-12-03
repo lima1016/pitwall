@@ -19,6 +19,15 @@ import 'types.dart';
 
 const loopbackHost = '127.0.0.1';
 
+/// loopback 클라이언트의 프록시 선택. 환경 변수(HTTP_PROXY 등)를 무시하고 항상 직접 붙는다.
+/// 기본값(`findProxyFromEnvironment`)이면 토큰이 실린 요청이 프록시로 샐 수 있다 (DESIGN.md 7.1).
+String loopbackFindProxy(Uri _) => 'DIRECT';
+
+/// 127.0.0.1 전용 [HttpClient]. REST와 `/ws`가 같이 쓴다.
+HttpClient loopbackHttpClient() => HttpClient()
+  ..connectionTimeout = const Duration(seconds: 3)
+  ..findProxy = loopbackFindProxy;
+
 /// HTTP 오류. 서버 오류 본문 `{ error }`의 문구만 담는다 (예: git 오류). 토큰은 담기지 않는다.
 class ApiException implements Exception {
   const ApiException(this.statusCode, [this.serverMessage, this.body]);
@@ -34,11 +43,11 @@ class ApiException implements Exception {
   String toString() => serverMessage ?? 'HTTP $statusCode';
 }
 
-/// `/ws` ping 간격 (DESIGN.md 8.1). 서버(tungstenite)는 ping에 pong을 자동으로 답한다.
+/// `/ws` ping 간격. 서버(tungstenite)는 ping에 pong을 자동으로 답한다.
 const wsPingInterval = Duration(seconds: 15);
 
 class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
-  PitwallApi(this._runtime) : _http = HttpClient()..connectionTimeout = const Duration(seconds: 3);
+  PitwallApi(this._runtime) : _http = loopbackHttpClient();
 
   final RuntimeInfo _runtime;
   final HttpClient _http;
@@ -122,6 +131,32 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
 
   /// owned 세션 중지. observed는 400.
   Future<void> stopSession(String id) => _write('POST', '/api/sessions/${_seg(id)}/stop');
+
+  /// 세션 이름(탭 이름 바꾸기). null이나 빈 문자열이면 자동 이름으로. 바뀐 세션은 `session.updated`로도 온다.
+  Future<void> renameSession(String id, String? name) =>
+      _write('PATCH', '/api/sessions/${_seg(id)}', {'name': name});
+
+  /// 세션을 그 프로젝트의 그룹으로 옮긴다(null이면 "그룹 없음"). 이름은 그대로.
+  Future<void> setSessionGroup(String id, String? group) =>
+      _write('PATCH', '/api/sessions/${_seg(id)}', {'group': group});
+
+  /// 세션 그룹 만들기. 만든 그룹을 돌려준다(응답이 이상하면 [ApiException]).
+  Future<SessionGroup> createGroup(String projectId, String name) async {
+    final group = SessionGroup.fromJson(await _send('POST', '/api/projects/${_seg(projectId)}/groups', {'name': name}));
+    if (group == null) throw const ApiException(500, null);
+    return group;
+  }
+
+  Future<void> renameGroup(String projectId, String groupId, String name) =>
+      _write('PATCH', '/api/projects/${_seg(projectId)}/groups/${_seg(groupId)}', {'name': name});
+
+  /// 그룹을 목록의 [position] 자리(옮긴 뒤 기준, 0부터)로 옮긴다 (8.1 "세션 그룹" 그룹 순서).
+  Future<void> moveGroup(String projectId, String groupId, int position) =>
+      _write('PATCH', '/api/projects/${_seg(projectId)}/groups/${_seg(groupId)}', {'position': position});
+
+  /// 그룹 풀기. 세션은 서버가 "그룹 없음"으로 돌리고 `session.upserted`로 알린다.
+  Future<void> deleteGroup(String projectId, String groupId) =>
+      _write('DELETE', '/api/projects/${_seg(projectId)}/groups/${_seg(groupId)}');
 
   /// 끝난 세션을 보드에서 지운다. 204 뒤 서버가 `session.removed`를 보낸다. 살아 있으면 400.
   Future<void> dismissSession(String id) => _write('DELETE', '/api/sessions/${_seg(id)}');
@@ -230,7 +265,7 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   Future<GitSummary> git(String projectId) async =>
       GitSummary.parse(await _json('GET', '/api/projects/${_seg(projectId)}/git'));
 
-  // ---- 읽기 전용 파일 (DESIGN.md 6.1 "파일 API 세부") ----
+  // ---- 읽기 전용 파일 ----
 
   /// worktree `root`의 파일 목록. 그 프로젝트 worktree가 아니면 400, git 실패 422 [ApiException].
   Future<FileListing> files(String projectId, String root) async =>
@@ -265,7 +300,7 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   /// 서버 pid·가동 시간·세션·PTY 수.
   Future<ServerStatus> serverStatus() async => ServerStatus.parse(await _json('GET', '/api/status'));
 
-  // ---- Claude Code hook 설치 (DESIGN.md 4.1 "앱에서 연결하기", #40) ----
+  // ---- Claude Code hook 설치 (#40) ----
 
   /// 설치 상태. 깨진 설정이면 422, 경로를 모르면 503 [ApiException].
   Future<HookStatus> hooksStatus() async =>

@@ -1,4 +1,4 @@
-// Claude Code hook 설치 API 타입 (DESIGN.md 4.1 "앱에서 연결하기", 6.1 `/api/hooks/*`, #40).
+// Claude Code hook 설치 API 타입 (DESIGN.md 6.1 `/api/hooks/*`, #40).
 // 서버가 경로와 명령을 정한다. 앱은 읽어서 보여 주고, 사용자가 [추가]·[연결 해제]를 눌렀을 때만 쓰기 요청을 보낸다.
 
 enum HookState {

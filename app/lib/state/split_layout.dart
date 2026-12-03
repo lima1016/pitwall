@@ -1,4 +1,4 @@
-// 크게 보기 분할 배치 (DESIGN.md 8.1 "분할 화면", orca 방식).
+// 크게 보기 분할 배치 (orca 방식).
 // 이진 트리: 칸(leaf)을 나누면 그 자리가 [기존 칸 | 새 칸] 묶음(branch)이 되고, 칸이 비면 형제가 부모 자리를 채운다.
 // 칸마다 탭(세션 key) 목록과 활성 탭이 있다. 세션 하나는 칸 하나에만 있고, 빈 칸은 없다(마지막 한 칸만 빌 수 있다).
 // 칸 수 제한은 없다. 나눌 공간은 화면이 칸 크기로 판단한다. 화면을 모르는 순수 상태라 테스트가 쉽다.
@@ -59,7 +59,7 @@ double clampSplit(double ratio, double total, double firstMin, double secondMin)
   return ratio.clamp(firstMin / total, 1 - secondMin / total);
 }
 
-/// 탭을 놓은 칸 안의 자리 (DESIGN.md 8.1 "탭 끌어다 나누기").
+/// 탭을 놓은 칸 안의 자리.
 enum DropEdge { left, right, top, bottom, center }
 
 /// 분할 배치 저장소 (`app_settings.json` `split_layouts`). 키는 프로젝트 id, 미분류는 [unsortedKey].

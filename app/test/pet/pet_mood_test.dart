@@ -1,4 +1,4 @@
-// 펫 상태 매핑과 말풍선 문구 (DESIGN.md 8.1 "펫 (앱)").
+// 펫 상태 매핑과 말풍선 문구.
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/api/types.dart';

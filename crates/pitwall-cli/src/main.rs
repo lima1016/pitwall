@@ -88,8 +88,41 @@ enum Command {
     Client(client::Command),
 }
 
+/// 인자 읽기 결과.
+enum Parsed {
+    Run(Cli),
+    /// Claude Code가 실행하는 명령의 인자가 틀렸다: 아무것도 출력하지 않고 exit 0.
+    Quiet,
+    /// clap 오류·도움말: clap이 출력하고 끝낸다(오류는 exit 2).
+    Clap(clap::Error),
+}
+
+/// Claude Code가 실행하는 명령(`hook`, `statusline`, 사본 `pitwall-hook.exe`도 같은 실행 파일)은
+/// 인자가 틀려도 exit 0으로 조용히 끝난다. hook의 exit 2는 `PreToolUse`·`UserPromptSubmit`을
+/// 막는다(DESIGN.md 4.2). 그 밖의 명령은 clap 오류를 그대로 낸다.
+fn parse_args(args: Vec<std::ffi::OsString>) -> Parsed {
+    match Cli::try_parse_from(&args) {
+        Ok(cli) => Parsed::Run(cli),
+        Err(e) => {
+            let called_by_claude = args
+                .get(1)
+                .and_then(|a| a.to_str())
+                .is_some_and(|a| matches!(a, "hook" | "statusline"));
+            if called_by_claude && e.use_stderr() {
+                Parsed::Quiet
+            } else {
+                Parsed::Clap(e)
+            }
+        }
+    }
+}
+
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = match parse_args(std::env::args_os().collect()) {
+        Parsed::Run(cli) => cli,
+        Parsed::Quiet => return ExitCode::SUCCESS,
+        Parsed::Clap(e) => e.exit(),
+    };
     match cli.command.unwrap_or(Command::Serve {
         port: None,
         no_open: false,
@@ -177,7 +210,7 @@ fn run_init(yes: bool, uninstall: bool, settings: Option<PathBuf>) -> ExitCode {
         return ExitCode::FAILURE;
     };
     let exe = match std::env::current_exe() {
-        // 서버와 같은 hook 사본을 쓴다 (DESIGN.md 4.1 "hook 실행 파일").
+        // 서버와 같은 hook 사본을 쓴다.
         Ok(p) => hook_exe::for_hooks(
             pitwall_core::paths::normalize(&p),
             &pitwall_core::paths::pitwall_home(),
@@ -200,5 +233,55 @@ fn run_init(yes: bool, uninstall: bool, settings: Option<PathBuf>) -> ExitCode {
             eprintln!("pitwall: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Parsed {
+        parse_args(args.iter().map(Into::into).collect())
+    }
+
+    /// hook·statusline은 인자가 틀려도 exit 2(Claude Code에서 "막기")를 내지 않는다.
+    #[test]
+    fn hook_and_statusline_parse_errors_are_quiet() {
+        for args in [
+            &["pitwall", "hook"][..],
+            &["pitwall", "hook", "Stop", "--bogus"],
+            &["pitwall", "hook", "Stop", "extra"],
+            &["pitwall", "statusline", "extra"],
+            &["pitwall", "statusline", "--bogus"],
+        ] {
+            assert!(matches!(parse(args), Parsed::Quiet), "{args:?}");
+        }
+        assert!(matches!(
+            parse(&["pitwall", "hook", "Stop", "--session"]),
+            Parsed::Run(Cli {
+                command: Some(Command::Hook { session: true, .. })
+            })
+        ));
+        assert!(matches!(
+            parse(&["pitwall", "statusline"]),
+            Parsed::Run(Cli {
+                command: Some(Command::Statusline)
+            })
+        ));
+    }
+
+    #[test]
+    fn other_parse_errors_stay_clap_errors() {
+        for args in [
+            &["pitwall", "bogus"][..],
+            &["pitwall", "serve", "--port", "x"],
+        ] {
+            match parse(args) {
+                Parsed::Clap(e) => assert!(e.use_stderr(), "{args:?}"),
+                _ => panic!("{args:?}"),
+            }
+        }
+        // 도움말은 오류가 아니다(exit 0).
+        assert!(matches!(parse(&["pitwall", "--help"]), Parsed::Clap(e) if !e.use_stderr()));
     }
 }

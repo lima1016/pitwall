@@ -29,7 +29,7 @@ class RunSpinner extends StatelessWidget {
   static const period = Duration(milliseconds: 1600);
 
   /// 한 바퀴를 나누는 단계 수. 단계마다 창 전체가 다시 그려지므로(Windows) 6단계(초당 3.75번)로 둔다.
-  /// 세션이 많으면 고리가 거의 늘 돌아 12단계(7.5번)는 손대지 않아도 GPU를 계속 썼다(docs/perf/2026-12-02).
+  /// 세션이 많으면 고리가 거의 늘 돌아 12단계(7.5번)는 손대지 않아도 GPU를 계속 썼다(2026-12-02 측정).
   static const steps = 6;
 
   static final _clock = _SpinClock();
@@ -146,7 +146,7 @@ class StatusBadge extends StatelessWidget {
   }
 }
 
-/// 상태 기호 (DESIGN.md 8.1 "완료 표시"): 완료(`idle`/`ended`) = 체크 `ok`, 실패 = 오류 `bad`, 중지 = 정지 `muted`,
+/// 상태 기: 완료(`idle`/`ended`) = 체크 `ok`, 실패 = 오류 `bad`, 중지 = 정지 `muted`,
 /// 그 밖은 상태 색 점. 색만으로 구분하지 않게 끝난 상태는 모양이 다르다. 목록 줄·탭이 같이 쓴다.
 class StatusGlyph extends StatelessWidget {
   const StatusGlyph(this.status, {super.key, this.size = 14});
@@ -188,7 +188,7 @@ class UnseenDot extends StatelessWidget {
   );
 }
 
-/// 빈 상태 하나 (DESIGN.md 8.1 "M6.0 UI 개편" 빈 상태, 목업 `.empty`): 44px 둥근 상자 안 아이콘, 제목, 설명,
+/// 빈 상태 하나 (목업 `.empty`): 44px 둥근 상자 안 아이콘, 제목, 설명,
 /// 선택인 행동 버튼. 보드·서버 없음·프로젝트 빈 화면·대시보드·패널이 모두 쓴다.
 class EmptyState extends StatelessWidget {
   const EmptyState({
@@ -337,7 +337,7 @@ class _CommandChipState extends State<CommandChip> {
   }
 }
 
-/// 키보드로 닿고(Tab) Enter/Space로 누를 수 있게 감싼다 (DESIGN.md 8.1 "키보드 접근성", 2026-12-01).
+/// 키보드로 닿고(Tab) Enter/Space로 누를 수 있게 감싼다 (DESIGN.md 2026-12-01).
 /// [builder]는 키보드 포커스 표시를 그릴지(`focused`)를 받는다. 마우스 누르기와 호버는 부르는 쪽이 맡는다.
 /// [onActivate]가 null이면 포커스를 받지 않는다. 마우스로 눌러도 포커스를 가져가지 않는다(터미널 포커스 유지).
 class PwFocusable extends StatefulWidget {
@@ -565,7 +565,7 @@ class Label extends StatelessWidget {
   );
 }
 
-/// 세그먼트 컨트롤 (목업 `.seg`, DESIGN.md 8.1 "M6.0 UI 개편"): 설정 창의 테마·언어, 보드 필터·보기 전환.
+/// 세그먼트 컨트롤 (목업 `.seg`): 설정 창의 테마·언어, 보드 필터·보기 전환.
 /// 고른 칸은 `surface` 바탕. 칸마다 `ValueKey('$keyPrefix-$id')`(누르는 곳)와 `…-option`(Semantics).
 /// 아이콘만 있는 칸은 `label`을 툴팁과 접근성 라벨로 쓴다.
 class Segmented<T> extends StatelessWidget {
@@ -707,7 +707,7 @@ List<Widget> tickOnlyVisible(int index, List<Widget> children, {required String 
     TickerMode(key: ValueKey('$keyPrefix-$i'), enabled: i == index, child: children[i]),
 ];
 
-/// "12초", "3분" 같은 짧은 경과 시간 (DESIGN.md M6.7 "사이드바 시간").
+/// "12초", "3분" 같은 짧은 경과 시간.
 /// 1분 미만은 모든 줄이 같이 듣는 1초 시계 하나로, 그 위는 표시 단위의 다음 경계(다음 분, 다음 시간, …)에
 /// 자기만 다시 그린다. 화면에서 빠지면 타이머도 멈춘다.
 class AgoText extends StatefulWidget {

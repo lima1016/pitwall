@@ -1,4 +1,4 @@
-// 펫 SVG 파일 고르기 (DESIGN.md 8.1 "펫 (앱)" 파일 선택, 13장).
+// 펫 SVG 파일 고르기 (DESIGN.md 13장).
 // `file_selector`는 플러그인이라 Windows 빌드에 개발자 모드(심볼릭 링크)가 필요하다. 그래서
 // comdlg32 `GetOpenFileNameW`를 dart:ffi로 직접 부른다. 대화상자는 자기 메시지 루프를 돌므로
 // Flutter UI 스레드를 막지 않게 별도 isolate(스레드)에서 부르고, 앱 창을 소유자로 둔다.

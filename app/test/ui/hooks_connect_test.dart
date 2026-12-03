@@ -1,4 +1,4 @@
-// Claude Code hook 연결 (DESIGN.md 4.1 "앱에서 연결하기", 8.1 "Claude Code 연결 카드", #40).
+// Claude Code hook 연결 (#40).
 // 카드는 missing/outdated일 때만, 미리 보기를 여는 것만으로는 쓰지 않고 [추가]를 눌러야 설치 1건.
 // 설정 창 [연결 해제]는 확인 창에서 눌러야 1건.
 

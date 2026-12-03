@@ -1,4 +1,4 @@
-// 세션 카드와 목록 줄 (DESIGN.md 8.1 "M6.0 UI 개편" 보드). 카드·줄 빈 곳을 누르면 크게 보기.
+// 세션 카드와 목록 줄. 카드·줄 빈 곳을 누르면 크게 보기.
 // 안쪽 버튼([허용] [거부…] [×])은 자기 동작만 하고 카드를 열지 않는다. 권한 응답은 버튼을 눌렀을 때만.
 // 서버가 요청 마감·모델·토큰을 주지 않으므로 남은 시간 막대와 모델 메타는 그리지 않는다.
 
@@ -14,7 +14,7 @@ import 'context_chip.dart';
 import 'live_session.dart';
 import 'permission_actions.dart';
 
-/// 마지막 지시(`last_prompt`)의 앞부분 한 줄 (DESIGN.md 8.1 "세션 구별", 2026-12-01). 같은 폴더 세션은 이름
+/// 마지막 지시(`last_prompt`)의 앞부분 한 줄 (DESIGN.md 2026-12-01). 같은 폴더 세션은 이름
 /// ("폴더 · id 8자")만으로 구별하기 어려워 카드 부제·탭에 쓴다. 공백을 한 칸으로 줄이고 [max]자를 넘으면 말줄임.
 /// 비었으면 null.
 String? promptSnippet(String? prompt, {int max = 80}) {
@@ -65,13 +65,13 @@ class SessionCard extends StatelessWidget {
     final children = <Widget>[
       Row(
         children: [
-          // 2026-12-02: 대기가 아니면 상태 글자 대신 제목 앞 상태 표시 (DESIGN.md 8.1 "카드는 상태 글자·활동 없이 컨텍스트만").
+          // 2026-12-02: 대기가 아니면 상태 글자 대신 제목 앞 상태 표시.
           if (!waiting) ...[CardMark(s.status, key: ValueKey('card-mark-${s.key}')), const SizedBox(width: S.s2)],
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // 마지막 지시는 카드에 늘 보이지 않고 툴팁에만 둔다 (2026-12-01 사용자 요청, DESIGN.md 8.1 "세션 구별").
+                // 마지막 지시는 카드에 늘 보이지 않고 툴팁에만 둔다 (DESIGN.md 2026-12-01 사용자 요청).
                 _withPromptTip(
                   s,
                   Text(
@@ -88,7 +88,7 @@ class SessionCard extends StatelessWidget {
           const SizedBox(width: S.s2),
           ContextChip(session: s, controller: live, barWidth: 48),
           if (waiting) ...[const SizedBox(width: S.s1 + 2), Flexible(child: StatusPill(s.status))],
-          if (s.status.isFinished) ...[
+          if (s.canDismiss) ...[
             const SizedBox(width: S.s1),
             PwIconButton(icon: Icons.close, tooltip: L.sessionDismiss, onPressed: dismissing ? null : onDismiss),
           ],
@@ -512,7 +512,7 @@ class _SessionRowState extends State<SessionRow> {
                         onPressed: widget.adopting ? null : adopt,
                       ),
                     ],
-                    if (s.status.isFinished) ...[
+                    if (s.canDismiss) ...[
                       const SizedBox(width: 6),
                       PwIconButton(icon: Icons.close, tooltip: L.sessionDismiss, onPressed: widget.dismissing ? null : widget.onDismiss),
                     ],

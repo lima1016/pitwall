@@ -10,7 +10,8 @@ use serde_json::Value;
 use super::{Account, JiraKind, Provider, Secret};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-const TOTAL_TIMEOUT: Duration = Duration::from_secs(10);
+/// 테스트에서는 짧게: 응답 없는 서버를 기다리는 테스트가 10초를 쓰지 않게.
+const TOTAL_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 10 });
 /// 응답 본문 상한.
 pub const MAX_BODY: u64 = 256 * 1024;
 

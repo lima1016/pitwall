@@ -1,4 +1,4 @@
-// 사이드바 연결 줄의 "hook 미연결 · 연결하기" (DESIGN.md 8.1 "Claude Code 연결 카드", 2026-12-01).
+// 사이드바 연결 줄의 "hook 미연결 · 연결하기" (DESIGN.md 2026-12-01).
 // 보드 카드가 안 보이는 크게 보기에서도 보이고, 누르면 같은 미리 보기 대화상자. 여는 것만으로는 쓰지 않는다.
 
 import 'package:flutter_test/flutter_test.dart';

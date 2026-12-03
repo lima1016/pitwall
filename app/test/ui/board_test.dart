@@ -1,4 +1,4 @@
-// M6.0 보드 (DESIGN.md 8.1 "M6.0 UI 개편" 보드): 상태 묶음, 대기 카드(명령·[허용][거부…]), 작업 중 카드(도구·대상·경과),
+// M6.0 보: 상태 묶음, 대기 카드(명령·[허용][거부…]), 작업 중 카드(도구·대상·경과),
 // 완료 목록 줄, 필터 세그먼트와 카드/목록 전환. 권한 응답은 버튼을 눌렀을 때만 1건.
 
 import 'package:flutter_test/flutter_test.dart';
@@ -205,6 +205,24 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('row-idle1111')));
     await tester.pump();
     expect(c.focused?.id, 'idle1111');
+  });
+
+  testWidgets('끝나지 않은 stale observed 카드에도 [×] → 지우기 1건. stale owned 카드에는 없다', (tester) async {
+    final c = await pumpApp(
+      tester,
+      sessions: [
+        s('gone1111', stale: true),
+        s('ownd1111', tag: 'ownd1111', stale: true),
+        s('work1111'),
+      ],
+    );
+    Finder x(String id) => find.descendant(of: find.byKey(ValueKey('card-$id')), matching: find.byTooltip(ko.sessionDismiss));
+    expect(x('ownd1111'), findsNothing);
+    expect(x('work1111'), findsNothing);
+    await tester.tap(x('gone1111'));
+    await tester.pump();
+    expect(c.dismissals, ['gone1111']);
+    expect(c.focused, isNull);
   });
 
   testWidgets('필터: [작업 중]을 고르면 그 묶음만. 크게 보기를 다녀와도 남는다', (tester) async {

@@ -1,4 +1,4 @@
-// 크게 보기에서 권한에 답한 뒤 칩: 다른 대기 세션이 있으면 "다음 대기", 없으면 "이전 세션" (DESIGN.md 8.1, 2026-12-01).
+// 크게 보기에서 권한에 답한 뒤 칩: 다른 대기 세션이 있으면 "다음 대기", 없으면 "이전 세션" (DESIGN.md 2026-12-01).
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';

@@ -1,17 +1,17 @@
-// 앱 설정 (DESIGN.md 8.1 "라이트 테마", 7.2). `%APPDATA%\pitwall\app_settings.json` 한 파일.
+// 앱 설정 (DESIGN.md 7.2). `%APPDATA%\pitwall\app_settings.json` 한 파일.
 // 필드: `theme`(앱이 읽고 쓴다), `server_exe`(사용자가 직접 넣고 앱은 읽기만 한다),
 // `sidebar_expanded`(사이드바 트리에서 펼친 프로젝트 id 배열, 앱이 읽고 쓴다),
-// `sidebar_collapsed`(bool, 기본 false, 사이드바 전체 접기, 앱이 읽고 쓴다, DESIGN.md 8.1 "사이드바 접기"),
-// `project_order`(사이드바 프로젝트 순서, 앱이 읽고 쓴다, DESIGN.md 8.1 "사이드바 개편"),
-// `pet`(펫 설정 객체, pet_settings.dart가 읽고 쓴다, DESIGN.md 8.1 "펫 (앱)"),
-// `language`("system" | "ko" | "en", 앱이 읽고 쓴다, DESIGN.md 8.1 "언어"),
+// `sidebar_collapsed`(bool, 기본 false, 사이드바 전체 접기, 앱이 읽고 쓴다),
+// `project_order`(사이드바 프로젝트 순서, 앱이 읽고 쓴다),
+// `pet`(펫 설정 객체, pet_settings.dart가 읽고 쓴다),
+// `language`("system" | "ko" | "en", 앱이 읽고 쓴다),
 // `update_check`(bool, 기본 true, 앱이 읽고 쓴다, DESIGN.md M6.6),
 // `jira_views`(`[{ site_id, name, jql }]`, 최대 30, 앱이 읽고 쓴다, DESIGN.md M6.5-J2),
 // `jira_team_boards`(`{ site_id: [board id] }`, 사이트마다 최대 5, 앱이 읽고 쓴다, M6.5-J3),
 // `jira_stalled_statuses`(`{ site_id: [status id] }`, 앱이 읽고 쓴다, M6.5-J3),
-// `notifications`(`needs_permission`/`needs_input`/`done` → bool, 사용자가 설정 창에서 바꾼 값만, DESIGN.md 8.1 "알림 (앱)"),
+// `notifications`(`needs_permission`/`needs_input`/`done` → bool, 사용자가 설정 창에서 바꾼 값만),
 // `split_layouts`(프로젝트 id(미분류 "_") → 크게 보기 분할 배치 `{tree, panes, active_pane}`, 세션 key와 칸 구조만,
-// 앱이 읽고 쓴다, DESIGN.md 8.1 "분할 화면").
+// 앱이 읽고 쓴다,.
 // 토큰·포트 같은 값은 절대 넣지 않는다 (runtime.json과 별개). 저장할 때 모르는 필드는 그대로 둔다.
 
 import 'dart:convert';
@@ -44,7 +44,7 @@ enum ThemeChoice {
   }
 }
 
-/// 화면 언어 설정 (DESIGN.md 8.1 "언어"). `system`은 Windows UI 언어를 따른다.
+/// 화면 언어 설정. `system`은 Windows UI 언어를 따른다.
 enum LanguageChoice {
   system('system'),
   ko('ko'),
@@ -118,7 +118,7 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore 
   /// `language`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
   Future<void> saveLanguage(LanguageChoice choice) => _save('language', choice.wire);
 
-  /// 사이드바 트리에서 펼친 프로젝트 id (`sidebar_expanded`, DESIGN.md 8.1 "사이드바 트리").
+  /// 사이드바 트리에서 펼친 프로젝트 id (`sidebar_expanded`).
   /// 없거나 깨졌거나 배열이 아니면 빈 집합. 비어 있지 않은 문자열만 읽는다.
   Set<String> loadExpandedProjects() {
     final v = _read()?['sidebar_expanded'];
@@ -132,7 +132,7 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore 
   /// `sidebar_expanded`만 바꾼다(정렬해서 저장). 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
   Future<void> saveExpandedProjects(Iterable<String> ids) => _save('sidebar_expanded', [...ids]..sort());
 
-  /// 사이드바 프로젝트 순서 (`project_order`, DESIGN.md 8.1 "사이드바 개편"). 배열이 아니면 빈 순서.
+  /// 사이드바 프로젝트 순서 (`project_order`). 배열이 아니면 빈 순서.
   /// 비어 있지 않은 문자열만, 중복은 첫 것만 읽는다.
   List<String> loadProjectOrder() {
     final v = _read()?['project_order'];
@@ -148,7 +148,7 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore 
   /// `project_order`만 바꾼다(화면 순서 그대로, 정렬하지 않는다). 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
   Future<void> saveProjectOrder(List<String> ids) => _save('project_order', [...ids]);
 
-  /// 사이드바를 접어 두었는지 (`sidebar_collapsed`, DESIGN.md 8.1 "사이드바 접기"). `true`일 때만 접힘.
+  /// 사이드바를 접어 두었는지 (`sidebar_collapsed`). `true`일 때만 접힘.
   bool loadSidebarCollapsed() => _read()?['sidebar_collapsed'] == true;
 
   /// `sidebar_collapsed`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
@@ -224,7 +224,7 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore 
     return out;
   }
 
-  /// 크게 보기 분할 배치 (`split_layouts`, DESIGN.md 8.1 "분할 화면"). 없거나 깨졌거나 객체가 아니면 빈 값.
+  /// 크게 보기 분할 배치 (`split_layouts`). 없거나 깨졌거나 객체가 아니면 빈 값.
   /// 각 값의 모양은 [SplitLayout.fromJson]이 본다.
   @override
   Map<String, Object?> loadSplitLayouts() {
@@ -279,7 +279,7 @@ class ThemeController extends ChangeNotifier {
   }
 }
 
-/// 언어 선택 상태 (DESIGN.md 8.1 "언어"). 현재 사전(`L`)을 바꾸는 곳은 이것 하나다.
+/// 언어 선택 상태. 현재 사전(`L`)을 바꾸는 곳은 이것 하나다.
 /// 만들 때 저장된 값으로 현재 사전을 맞추고, 바꾸면 사전을 바꾼 뒤 화면에 알리고 저장한다.
 class LanguageController extends ChangeNotifier {
   LanguageController(this._store, {Locale Function()? systemLocale})

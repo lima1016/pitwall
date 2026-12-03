@@ -130,6 +130,31 @@ void main() {
     test('workspace 이름은 / 와 \\ 모두 구분자', () {
       expect(Session.fromJson(sessionJson({'workspace': '/home/u/app-a/'}))!.name, 'app-a · abcdef12');
     });
+
+    test('기본 위치 worktree(<프로젝트>-<브랜치 마지막 조각>)면 폴더 대신 브랜치 이름', () {
+      Session s(String ws, String? branch) => Session.fromJson(sessionJson({'workspace': ws, 'branch': branch}))!;
+      expect(s(r'C:\git\pitwall-jarama', 'jarama').name, 'jarama · abcdef12');
+      expect(s('/w/app-login', 'feat/login').name, 'feat/login · abcdef12');
+      // 메인 폴더나 직접 고른 폴더는 그대로.
+      expect(s(r'C:\git\pitwall', 'main').name, 'pitwall · abcdef12');
+      expect(s('/w/elsewhere', 'jarama').name, 'elsewhere · abcdef12');
+      expect(s('/w/app-x', null).name, 'app-x · abcdef12');
+    });
+  });
+
+  // 서버 `DELETE /api/sessions/:id` 규칙과 같다: 끝난 세션, 또는 stale observed 세션 (DESIGN.md 2.1).
+  test('canDismiss: 끝났거나 stale observed', () {
+    Session s(Status status, {bool stale = false, bool owned = false}) => Session.fromJson(sessionJson({
+      'status': status.wire,
+      'stale': stale,
+      if (owned) 'origin': {'kind': 'owned', 'tag': 'tag-1'},
+    }))!;
+    expect(s(Status.ended).canDismiss, isTrue);
+    expect(s(Status.stopped, owned: true).canDismiss, isTrue);
+    expect(s(Status.working).canDismiss, isFalse);
+    expect(s(Status.working, stale: true).canDismiss, isTrue);
+    expect(s(Status.needsPermission, stale: true).canDismiss, isTrue);
+    expect(s(Status.working, stale: true, owned: true).canDismiss, isFalse);
   });
 
   group('ProjectSummary.fromJson', () {
@@ -176,6 +201,11 @@ void main() {
     test('session.removed', () {
       final e = BoardEvent.parse('{"type":"session.removed","session_id":"s1"}');
       expect((e as SessionRemoved).sessionId, 's1');
+    });
+
+    test('board.snapshot_begin / board.snapshot_end', () {
+      expect(BoardEvent.parse('{"type":"board.snapshot_begin"}'), isA<BoardSnapshotBegin>());
+      expect(BoardEvent.parse('{"type":"board.snapshot_end"}'), isA<BoardSnapshotEnd>());
     });
 
     test('pty.output', () {

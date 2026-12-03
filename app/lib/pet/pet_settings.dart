@@ -1,4 +1,4 @@
-// 펫 설정 (DESIGN.md 8.1 "펫 (앱)" 저장). `app_settings.json`의 `pet` 객체 하나.
+// 펫 설정. `app_settings.json`의 `pet` 객체 하나.
 // 다른 필드(theme, server_exe, 모르는 필드)는 그대로 둔다. 토큰·포트 같은 값은 넣지 않는다.
 
 import 'dart:convert';
@@ -108,7 +108,7 @@ class PetSettings {
   final String? selected;
   final List<PetEntry> pets;
 
-  /// 펫 자리 (DESIGN.md 8.1 "펫 (앱)" 위치). 펫이 움직일 수 있는 범위(오버레이에서 펫 크기와 양쪽 여백을 뺀
+  /// 펫 자리. 펫이 움직일 수 있는 범위(오버레이에서 펫 크기와 양쪽 여백을 뺀
   /// 폭·높이)에서의 비율 0~1. x는 왼쪽에서, y는 아래에서 잰다. 비율이라 창 크기가 바뀌어도 창 안에 있다.
   final double x;
   final double y;

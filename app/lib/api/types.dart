@@ -116,6 +116,8 @@ class Session {
     required this.startedAt,
     required this.updatedAt,
     this.contextPercent,
+    this.customName,
+    this.group,
   });
 
   final String id;
@@ -133,14 +135,21 @@ class Session {
   final DateTime? startedAt;
   final DateTime? updatedAt;
 
-  /// 컨텍스트 창 사용률 0~100 (DESIGN.md 4.5 "세션 컨텍스트"). owned 세션의 statusLine에서만 온다. 모르면 null.
+  /// 컨텍스트 창 사용률 0~100. owned 세션의 statusLine에서만 온다. 모르면 null.
   final int? contextPercent;
+
+  /// 사용자가 붙인 이름(서버 `name`, 탭 이름 바꾸기). 없으면 null이고 [name]은 자동 이름이다.
+  final String? customName;
+
+  /// 세션 그룹 id (서버 `group`). 없으면 "그룹 없음".
+  final String? group;
 
   /// id가 없으면 null (이 항목만 건너뛴다).
   static Session? fromJson(Object? json) {
     final m = _as<Map>(json);
     final id = _as<String>(m?['id']);
     if (m == null || id == null || id.isEmpty) return null;
+    final custom = _as<String>(m['name'])?.trim();
     return Session(
       id: id,
       projectId: _as<String>(m['project_id']),
@@ -155,6 +164,8 @@ class Session {
       startedAt: _date(m['started_at']),
       updatedAt: _date(m['updated_at']),
       contextPercent: _as<int>(m['context_percent']),
+      customName: custom == null || custom.isEmpty ? null : custom,
+      group: _nonEmpty(_as<String>(m['group'])),
     );
   }
 
@@ -175,19 +186,53 @@ class Session {
   /// 중지 버튼: pitwall이 띄웠고 아직 끝나지 않은 세션만 (web `canStop`).
   bool get canStop => isOwned && !status.isFinished;
 
+  /// 보드에서 지울 수 있는 세션: 끝났거나, 오래 소식 없는(`stale`) observed 세션.
+  /// 서버 `DELETE /api/sessions/:id` 규칙과 같다 (DESIGN.md 2.1). owned는 끝나야 한다.
+  bool get canDismiss => status.isFinished || (origin is ObservedOrigin && stale);
+
   /// 끝난 owned 세션 (이어서 하기 목록에 들어갈 수 있다, M6.3).
   bool get isFinishedOwned => isOwned && status.isFinished;
 
-  /// web `sessionName`: workspace 마지막 조각 · id 앞 8자.
-  String get name {
+  /// 화면에 보이는 이름: 사용자가 붙인 이름, 없으면 [autoName].
+  String get name => customName ?? autoName;
+
+  /// 자동 이름: workspace 마지막 조각(기본 위치 worktree면 브랜치) · id 앞 8자.
+  String get autoName {
     final parts = workspace.split(RegExp(r'[\\/]')).where((p) => p.isNotEmpty);
-    final base = parts.isEmpty ? id : parts.last;
+    final folder = parts.isEmpty ? id : parts.last;
+    // 기본 위치 worktree(`<프로젝트>-<브랜치 마지막 조각>`, DESIGN.md 4.6)면 폴더 대신 브랜치 이름.
+    final b = branch;
+    final base = b != null && folder.endsWith('-${b.split('/').last}') ? b : folder;
     final short = id.length > 8 ? id.substring(0, 8) : id;
     return '$base · $short';
   }
 }
 
 DateTime? _date(Object? v) => v is String ? DateTime.tryParse(v) : null;
+
+String? _nonEmpty(String? v) => v == null || v.isEmpty ? null : v;
+
+/// 프로젝트 안의 세션 그룹. 세션에는 [id]만 남는다.
+class SessionGroup {
+  const SessionGroup({required this.id, required this.name});
+  final String id;
+  final String name;
+
+  /// id·이름이 없으면 null (이 항목만 건너뛴다).
+  static SessionGroup? fromJson(Object? json) {
+    final m = _as<Map>(json);
+    final id = _nonEmpty(_as<String>(m?['id']));
+    final name = _nonEmpty(_as<String>(m?['name']));
+    if (id == null || name == null) return null;
+    return SessionGroup(id: id, name: name);
+  }
+
+  @override
+  bool operator ==(Object other) => other is SessionGroup && other.id == id && other.name == name;
+
+  @override
+  int get hashCode => Object.hash(id, name);
+}
 
 class ProjectSummary {
   const ProjectSummary({
@@ -196,6 +241,7 @@ class ProjectSummary {
     required this.path,
     required this.sessionCount,
     required this.waitingCount,
+    this.groups = const [],
   });
 
   final String id;
@@ -203,6 +249,9 @@ class ProjectSummary {
   final String path;
   final int sessionCount;
   final int waitingCount;
+
+  /// 세션 그룹(만든 순서). 없으면 빈 목록이고 사이드바는 예전 모양이다.
+  final List<SessionGroup> groups;
 
   static ProjectSummary? fromJson(Object? json) {
     final m = _as<Map>(json);
@@ -215,6 +264,7 @@ class ProjectSummary {
       path: _as<String>(m['path']) ?? '',
       sessionCount: _as<int>(m['session_count']) ?? 0,
       waitingCount: _as<int>(m['waiting_count']) ?? 0,
+      groups: (_as<List>(m['groups']) ?? const []).map(SessionGroup.fromJson).whereType<SessionGroup>().toList(),
     );
   }
 }
@@ -249,6 +299,10 @@ sealed class BoardEvent {
       case 'session.removed':
         final id = _as<String>(m['session_id']);
         return id == null ? null : SessionRemoved(id);
+      case 'board.snapshot_begin':
+        return const BoardSnapshotBegin();
+      case 'board.snapshot_end':
+        return const BoardSnapshotEnd();
       case 'pty.output':
         final id = _as<String>(m['session_id']);
         final data = _as<String>(m['data']);
@@ -261,6 +315,18 @@ sealed class BoardEvent {
         return project == null ? null : MemoryChanged(project, _as<String>(m['path']) ?? '');      case 'jira.notice':
         final n = JiraNotice.parse(m['notice']);
         return n == null ? null : JiraNoticeEvent(n);
+      case 'artifact.copied':
+        final project = _as<String>(m['project_id']);
+        final file = _as<String>(m['file']);
+        return project == null || file == null
+            ? null
+            : ArtifactCopied(
+                projectId: project,
+                file: file,
+                dir: _as<String>(m['dir']) ?? '',
+                dest: _as<String>(m['dest']) ?? '',
+                error: _as<String>(m['error']),
+              );
       case 'jira.unread':
         final c = _as<int>(m['count']);
         return c == null
@@ -300,7 +366,7 @@ class PtyOutputEvent extends BoardEvent {
 }
 
 /// 다시 그릴 출력 안에서 터미널 크기가 바뀐 곳: [offset] 바이트부터는 [cols]×[rows]로 그린 출력이다
-/// (DESIGN.md 4.5 "크기 기록", 6.2 `pty.output.sizes`).
+/// (DESIGN.md 6.2 `pty.output.sizes`).
 class SizeMark {
   const SizeMark({required this.offset, required this.cols, required this.rows});
   final int offset;
@@ -340,6 +406,17 @@ class SessionUpserted extends BoardEvent {
   final Session session;
 }
 
+/// 세션 스냅샷의 시작 (연결 직후, 밀려서 다시 맞출 때). 끝 표시까지 온 `session.upserted`가 서버의 전부다.
+/// 예전 서버는 보내지 않는다 (DESIGN.md 6.2).
+class BoardSnapshotBegin extends BoardEvent {
+  const BoardSnapshotBegin();
+}
+
+/// 세션 스냅샷의 끝. 시작 표시 뒤 온 세션만 남기고 나머지는 지운다.
+class BoardSnapshotEnd extends BoardEvent {
+  const BoardSnapshotEnd();
+}
+
 class SessionRemoved extends BoardEvent {
   const SessionRemoved(this.sessionId);
   final String sessionId;
@@ -350,6 +427,19 @@ class MemoryChanged extends BoardEvent {
   const MemoryChanged(this.projectId, this.path);
   final String projectId;
   final String path;
+}
+
+/// worktree 빌드 결과를 메인 폴더로 복사했다.
+/// [error]가 있으면 복사하지 못했다.
+class ArtifactCopied extends BoardEvent {
+  const ArtifactCopied({required this.projectId, required this.file, required this.dir, required this.dest, this.error});
+  final String projectId;
+  final String file;
+
+  /// 프로젝트 기준 폴더 (`build/libs`, `target`).
+  final String dir;
+  final String dest;
+  final String? error;
 }
 
 class IgnoredEvent extends BoardEvent {

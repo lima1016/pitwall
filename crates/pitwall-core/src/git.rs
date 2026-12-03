@@ -1,13 +1,42 @@
 //! git 명령 실행. `git2`는 쓰지 않는다 (DESIGN.md 3.2).
 
 use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::time::Duration;
 
-use crate::process::command;
+use crate::process::{command, output_with_timeout};
 
 use serde::Serialize;
 
+/// 읽기·작은 쓰기 git 명령의 시간 제한. 넘으면 죽이고 실패로 본다.
+const GIT_TIMEOUT: Duration = Duration::from_secs(30);
+/// `git worktree add`의 시간 제한. 체크아웃과 post-checkout hook이 오래 걸릴 수 있다.
+const GIT_WORKTREE_ADD_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// 모든 git 실행이 거치는 곳. 시간 제한을 걸고 넘으면 프로세스를 죽인다.
+fn run_git(cmd: &mut Command, timeout: Duration) -> std::io::Result<Output> {
+    output_with_timeout(cmd, timeout)
+}
+
+/// 인자에 맞는 시간 제한. `worktree add`만 길게 준다.
+fn timeout_for<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> Duration {
+    let mut it = args
+        .iter()
+        .map(|a| a.as_ref())
+        .filter(|a| *a != "--no-optional-locks");
+    if it.next() == Some("worktree".as_ref()) && it.next() == Some("add".as_ref()) {
+        GIT_WORKTREE_ADD_TIMEOUT
+    } else {
+        GIT_TIMEOUT
+    }
+}
+
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
-    let out = command("git").arg("-C").arg(dir).args(args).output().ok()?;
+    let out = run_git(
+        command("git").arg("-C").arg(dir).args(args),
+        timeout_for(args),
+    )
+    .ok()?;
     out.status
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
@@ -82,6 +111,8 @@ pub struct Commit {
 pub struct GitSummary {
     /// 현재 브랜치. detached HEAD면 없음.
     pub branch: Option<String>,
+    /// 새 worktree 기본 기준 ([`default_base`]). 없으면 메인 폴더 HEAD.
+    pub default_base: Option<String>,
     pub worktrees: Vec<Worktree>,
     /// `git status --porcelain` 줄 수 (추적 안 된 파일 포함).
     pub changed_files: usize,
@@ -133,6 +164,7 @@ pub fn summary(repo: &Path) -> Result<GitSummary, GitError> {
         .filter(|s| !s.is_empty());
     Ok(GitSummary {
         branch,
+        default_base: default_base(repo),
         worktrees,
         changed_files: status.lines().filter(|l| !l.trim().is_empty()).count(),
         recent_commits,
@@ -160,13 +192,15 @@ pub fn ls_files(dir: &Path) -> Result<String, GitError> {
 
 /// `rel`(`dir` 기준 상대 경로)이 git 무시 대상인지. 추적 중인 파일은 무시 대상이 아니다.
 pub fn is_ignored(dir: &Path, rel: &str) -> Result<bool, GitError> {
-    let out = command("git")
-        .arg("--no-optional-locks")
-        .arg("-C")
-        .arg(dir)
-        .args(["check-ignore", "-q", "--", rel])
-        .output()
-        .map_err(|e| GitError(format!("failed to run git: {e}")))?;
+    let out = run_git(
+        command("git")
+            .arg("--no-optional-locks")
+            .arg("-C")
+            .arg(dir)
+            .args(["check-ignore", "-q", "--", rel]),
+        GIT_TIMEOUT,
+    )
+    .map_err(|e| GitError(format!("failed to run git: {e}")))?;
     match out.status.code() {
         Some(0) => Ok(true),
         Some(1) => Ok(false),
@@ -188,12 +222,11 @@ pub struct GitError(pub String);
 
 /// 실패하면 stderr를 오류로 돌려준다.
 fn git_checked(dir: &Path, args: &[&std::ffi::OsStr]) -> Result<String, GitError> {
-    let out = command("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .map_err(|e| GitError(format!("failed to run git: {e}")))?;
+    let out = run_git(
+        command("git").arg("-C").arg(dir).args(args),
+        timeout_for(args),
+    )
+    .map_err(|e| GitError(format!("failed to run git: {e}")))?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
@@ -259,24 +292,92 @@ pub fn default_worktree_dir(project: &Path, branch: &str) -> PathBuf {
     }
 }
 
-/// `git -C <project> worktree add -b <branch> <dir>`. `dir`이 이미 있으면 git을 부르지 않고 오류.
-/// 브랜치 이름은 먼저 `validate_branch`로 검사해야 한다.
+/// `git -C <project> worktree add -b <branch> <dir>` (메인 폴더 HEAD에서 갈라진다).
 pub fn add_worktree(project: &Path, dir: &Path, branch: &str) -> Result<(), GitError> {
+    add_worktree_from(project, dir, branch, None)
+}
+
+/// `git -C <project> worktree add -b <branch> -- <dir> [<base>]`. `dir`이 이미 있으면 git을 부르지 않고 오류.
+/// 브랜치 이름은 먼저 `validate_branch`로, 기준은 `validate_base`로 검사해야 한다.
+pub fn add_worktree_from(
+    project: &Path,
+    dir: &Path,
+    branch: &str,
+    base: Option<&str>,
+) -> Result<(), GitError> {
     if dir.exists() {
         return Err(GitError(format!("'{}' already exists", dir.display())));
     }
-    git_checked(
-        project,
-        &[
-            "worktree".as_ref(),
-            "add".as_ref(),
-            "-b".as_ref(),
-            branch.as_ref(),
-            "--".as_ref(),
-            dir.as_os_str(),
-        ],
+    let mut args: Vec<&std::ffi::OsStr> = vec![
+        "worktree".as_ref(),
+        "add".as_ref(),
+        "-b".as_ref(),
+        branch.as_ref(),
+        "--".as_ref(),
+        dir.as_os_str(),
+    ];
+    if let Some(b) = base {
+        args.push(b.as_ref());
+    }
+    git_checked(project, &args).map(|_| ())
+}
+
+/// 로컬 브랜치 `refs/heads/<name>`이 있는지.
+pub fn branch_exists(repo: &Path, name: &str) -> bool {
+    let full = format!("refs/heads/{name}");
+    git_readonly(repo, &["show-ref", "--verify", "--quiet", &full]).is_ok()
+}
+
+/// 로컬 브랜치 이름 전부(`refs/heads/` 뒤). git 한 번. 실패하면 빈 목록.
+pub fn local_branches(repo: &Path) -> Vec<String> {
+    git_readonly(
+        repo,
+        &["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"],
     )
-    .map(|_| ())
+    .map(|o| {
+        o.lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned)
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+/// 새 worktree 기본 기준 (DESIGN.md 4.6, Orca와 같은 순서): `origin/HEAD`가 가리키는 브랜치 →
+/// `origin/main` → `origin/master` → `main` → `master`. 모두 없으면 None(메인 폴더 HEAD).
+pub fn default_base(repo: &Path) -> Option<String> {
+    let head = git_readonly(repo, &["symbolic-ref", "-q", "refs/remotes/origin/HEAD"]).ok();
+    if let Some(rest) = head
+        .as_deref()
+        .and_then(|o| o.trim().strip_prefix("refs/remotes/"))
+        && !rest.is_empty()
+        && ref_exists(repo, &format!("refs/remotes/{rest}"))
+    {
+        return Some(rest.to_owned());
+    }
+    [
+        ("refs/remotes/origin/main", "origin/main"),
+        ("refs/remotes/origin/master", "origin/master"),
+        ("refs/heads/main", "main"),
+        ("refs/heads/master", "master"),
+    ]
+    .into_iter()
+    .find(|(full, _)| ref_exists(repo, full))
+    .map(|(_, short)| short.to_owned())
+}
+
+fn ref_exists(repo: &Path, full: &str) -> bool {
+    git_readonly(repo, &["show-ref", "--verify", "--quiet", full]).is_ok()
+}
+
+/// 기준 검사: `-`로 시작하지 않고 커밋으로 풀려야 한다 (DESIGN.md 4.6).
+pub fn validate_base(repo: &Path, base: &str) -> bool {
+    if base.is_empty() || base.starts_with('-') || base.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let spec = format!("{base}^{{commit}}");
+    git_readonly(repo, &["rev-parse", "--verify", "--quiet", &spec]).is_ok()
 }
 
 /// 현재 브랜치 이름. detached HEAD나 git 저장소가 아니면 None.
@@ -286,7 +387,7 @@ pub fn current_branch(dir: &Path) -> Option<String> {
     (!name.is_empty() && name != "HEAD").then(|| name.to_owned())
 }
 
-// ---- worktree 합치기·정리 (DESIGN.md M6.1 "worktree 동작") ----
+// ---- worktree 합치기·정리 ----
 // 사용자가 누를 때만 부른다. 막히는 조건이면 아무것도 바꾸지 않고 돌려준다.
 
 /// worktree 정리 실패.
@@ -361,7 +462,7 @@ fn is_ancestor(dir: &Path, a: &str, b: &str) -> bool {
     git(dir, &["merge-base", "--is-ancestor", a, b]).is_some()
 }
 
-/// 지워도 잃을 게 없는 worktree 경로 (DESIGN.md M6.1 "정리 가능 표시"). 읽기만 한다.
+/// 지워도 잃을 게 없는 worktree 경로. 읽기만 한다.
 /// 메인 폴더·bare·detached가 아니고, `live`가 false고, 브랜치가 메인 폴더 HEAD의 조상이고
 /// (합쳐졌거나 새 커밋 없음), 커밋 안 된 변경(추적 안 된 파일 포함)이 없을 때.
 /// [`remove_worktree`]와 같은 판단 함수를 쓴다. 판단할 수 없는 worktree(폴더 없음 등)는 빼고,
@@ -547,6 +648,96 @@ pub(crate) mod tests {
             .map(|p| crate::paths::compare_key(p))
             .collect();
         assert!(keys.contains(&crate::paths::compare_key(&wt)), "{keys:?}");
+    }
+
+    /// 테스트 저장소에서 git을 실행하고 출력을 돌려준다(커밋 작성자 고정).
+    fn out(repo: &Path, args: &[&str]) -> String {
+        let out = command("git")
+            .arg("-C")
+            .arg(repo)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
+    #[test]
+    fn default_base_follows_orca_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = init_repo(dir.path());
+        out(&repo, &["branch", "-M", "work"]);
+        // main/master/원격 없음 → 메인 폴더 HEAD.
+        assert_eq!(default_base(&repo), None);
+        out(&repo, &["branch", "master"]);
+        assert_eq!(default_base(&repo).as_deref(), Some("master"));
+        out(&repo, &["branch", "main"]);
+        assert_eq!(default_base(&repo).as_deref(), Some("main"));
+        out(&repo, &["update-ref", "refs/remotes/origin/master", "HEAD"]);
+        assert_eq!(default_base(&repo).as_deref(), Some("origin/master"));
+        out(&repo, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        assert_eq!(default_base(&repo).as_deref(), Some("origin/main"));
+        out(
+            &repo,
+            &["update-ref", "refs/remotes/origin/develop", "HEAD"],
+        );
+        out(
+            &repo,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/develop",
+            ],
+        );
+        assert_eq!(default_base(&repo).as_deref(), Some("origin/develop"));
+    }
+
+    #[test]
+    fn validate_base_needs_a_commit() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = init_repo(dir.path());
+        out(&repo, &["branch", "-M", "main"]);
+        assert!(validate_base(&repo, "main"));
+        assert!(validate_base(&repo, "HEAD"));
+        for bad in ["", "nope", "-x", "--help", "a b"] {
+            assert!(!validate_base(&repo, bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn add_worktree_from_branches_off_the_base() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = init_repo(dir.path());
+        out(&repo, &["branch", "-M", "main"]);
+        let base = out(&repo, &["rev-parse", "HEAD"]);
+        // 메인 폴더는 다른 브랜치에서 커밋을 하나 더 했다.
+        out(&repo, &["switch", "-q", "-c", "other"]);
+        out(&repo, &["commit", "-q", "--allow-empty", "-m", "other"]);
+
+        assert!(!branch_exists(&repo, "monza"));
+        let wt = dir.path().join("app-monza");
+        add_worktree_from(&repo, &wt, "monza", Some("main")).unwrap();
+        assert!(branch_exists(&repo, "monza"));
+        assert_eq!(out(&wt, &["rev-parse", "HEAD"]), base);
+    }
+
+    #[test]
+    fn local_branches_lists_heads_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = init_repo(dir.path());
+        out(&repo, &["branch", "-M", "main"]);
+        out(&repo, &["branch", "feat/login"]);
+        let mut got = local_branches(&repo);
+        got.sort();
+        assert_eq!(got, vec!["feat/login".to_owned(), "main".to_owned()]);
+        // 저장소가 아니면 빈 목록.
+        assert!(local_branches(&dir.path().join("none")).is_empty());
     }
 
     #[test]
@@ -811,7 +1002,7 @@ pub(crate) mod tests {
         assert!(branch_exists(&repo, "wip"));
     }
 
-    /// 정리 가능 (DESIGN.md M6.1 "정리 가능 표시"): 지워도 잃을 게 없는 worktree만.
+    /// 정리 가: 지워도 잃을 게 없는 worktree만.
     #[test]
     fn cleanable_lists_only_worktrees_that_lose_nothing() {
         let dir = tempfile::tempdir().unwrap();
@@ -885,5 +1076,18 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         assert!(worktree_paths(dir.path()).is_empty());
         assert_eq!(current_branch(dir.path()), None);
+    }
+
+    #[test]
+    fn worktree_add_gets_longer_timeout() {
+        assert_eq!(
+            timeout_for(&["worktree", "add", "-b", "x"]),
+            GIT_WORKTREE_ADD_TIMEOUT
+        );
+        assert_eq!(
+            timeout_for(&["--no-optional-locks", "worktree", "list"]),
+            GIT_TIMEOUT
+        );
+        assert_eq!(timeout_for(&["status", "--porcelain"]), GIT_TIMEOUT);
     }
 }

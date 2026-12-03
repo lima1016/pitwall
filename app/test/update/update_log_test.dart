@@ -1,4 +1,4 @@
-// 업데이트 기록 파일 (DESIGN.md M6.8 "다음 실행 때": update.log).
+// 업데이트 기록 파일.
 
 import 'dart:io';
 

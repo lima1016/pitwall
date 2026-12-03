@@ -1,4 +1,4 @@
-// 권한 요청의 [허용] [거부] (DESIGN.md 4.4, 8장).
+// 권한 요청의 [허용] [거부] (DESIGN.md 4.4).
 // 보내는 것은 오직 사용자가 버튼을 눌렀을 때다. [거부]는 사유 입력칸(선택)을 먼저 연다.
 
 import 'package:material_ui/material_ui.dart';
@@ -184,7 +184,7 @@ class AnswerHint extends StatelessWidget {
   }
 }
 
-/// 권한 요약 같은 명령 글자 (DESIGN.md 8.1 "권한 요약 전체 보기", 2026-12-01).
+/// 권한 요약 같은 명령 글자 (DESIGN.md 2026-12-01).
 /// [collapsedLines]줄에 다 들어가면 그대로. 넘치면 말줄임과 함께 [전체 보기]를 보이고, 누르면 전체 글자를
 /// 고를 수 있는 글자(`SelectableText`)로 높이 [expandedMaxHeight] 안에서 스크롤해 보인다. [접기]로 돌아간다.
 /// 요청이 바뀌면(부르는 쪽 key) 접힌 상태로 다시 시작한다. 권한 응답과는 상관이 없다.

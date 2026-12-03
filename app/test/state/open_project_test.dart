@@ -1,4 +1,4 @@
-// 프로젝트 줄 누르기 = 그 프로젝트 터미널 (DESIGN.md 8.1 "사이드바 트리와 프로젝트 = 터미널", 13장).
+// 프로젝트 줄 누르기 = 그 프로젝트 터미널 (DESIGN.md 13장).
 
 import 'package:pitwall_app/state/split_layout.dart' show DropEdge;
 import 'package:flutter_test/flutter_test.dart';

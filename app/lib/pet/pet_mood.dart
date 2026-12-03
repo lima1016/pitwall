@@ -1,4 +1,4 @@
-// 펫 상태 매핑과 말풍선 문구 (DESIGN.md 8.1 "펫 (앱)"). 순수 Dart라 테스트에서 바로 쓴다.
+// 펫 상태 매핑과 말풍선 문구. 순수 Dart라 테스트에서 바로 쓴다.
 // 말풍선에는 세션 이름과 개수만 싣는다. 프롬프트·도구 입력·권한 요약·Claude 메시지는 넣지 않는다.
 
 import '../api/types.dart';
@@ -13,7 +13,7 @@ PetMood petMoodOf(Iterable<Session> sessions) {
   for (final s in sessions) {
     any = true;
     if (s.status.isWaiting) return PetMood.waiting;
-    // 준비됨(`starting`)은 첫 지시를 기다리는 중이라 작업 중으로 세지 않는다 (DESIGN.md 8.1 "상태 매핑").
+    // 준비됨(`starting`)은 첫 지시를 기다리는 중이라 작업 중으로 세지 않는다.
     if (s.status == Status.working) working = true;
   }
   if (working) return PetMood.working;

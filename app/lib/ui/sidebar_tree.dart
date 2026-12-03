@@ -1,7 +1,8 @@
-// 사이드바 트리의 줄들 (DESIGN.md 8.1 "사이드바 트리와 프로젝트 = 터미널"):
+// 사이드바 트리의 줄:
 // 프로젝트 줄 맨 앞 펼침 꺾쇠, 펼친 프로젝트 아래 세션 줄과 "끝난 N개" 줄, 세로 안내선.
 // 줄을 누르는 동작(세션 열기, 바로 시작)은 사이드바가 컨트롤러에 잇는다. 여기서는 그리기만 한다.
 
+import 'package:flutter/services.dart' show LengthLimitingTextInputFormatter, LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
 import '../api/types.dart';
@@ -10,6 +11,8 @@ import '../theme/project_color.dart';
 import '../theme/tokens.dart';
 import 'common.dart' show UnseenDot;
 import 'dialog_kit.dart' show PwPressable;
+import 'context_menu.dart';
+import 'slop_draggable.dart';
 
 /// 세션 줄의 들여쓰기 (꺾쇠 가운데에 안내선이 오게).
 const _indent = 15.0;
@@ -56,7 +59,7 @@ class TreeChevron extends StatelessWidget {
   }
 }
 
-/// 프로젝트 색 둥근 사각 아이콘(이름 첫 글자, DESIGN.md 8.1 "사이드바 개편"). 바탕은 그 색 알파 [projectTintAlpha].
+/// 프로젝트 색 둥근 사각 아이콘(이름 첫 글자). 바탕은 그 색 알파 [projectTintAlpha].
 class ProjectAvatar extends StatelessWidget {
   const ProjectAvatar({super.key, required this.projectId, required this.name, this.size = 20});
   final String projectId;
@@ -86,9 +89,13 @@ class ProjectAvatar extends StatelessWidget {
 
 /// 세션 줄 왼쪽의 세로 안내선(1.5px, 프로젝트 색) + 들여쓰기. 트리 줄과 "이어서 하기" 줄(sidebar_resume.dart)이 같이 쓴다.
 class SidebarGuide extends StatelessWidget {
-  const SidebarGuide({super.key, required this.child, required this.color});
+  const SidebarGuide({super.key, required this.child, required this.color, this.inset = 0});
   final Widget child;
   final Color color;
+
+  /// 세션 그룹 안 줄: 안내선은 프로젝트 자리에 두고 내용만 이만큼 더 들인다.
+  /// 0보다 크면 그룹 폴더 꺾쇠 아래에 흐린 1px 선을 하나 더 긋는다.
+  final double inset;
 
   @override
   Widget build(BuildContext context) {
@@ -102,14 +109,21 @@ class SidebarGuide extends StatelessWidget {
             bottom: 0,
             child: Container(width: 1.5, color: color),
           ),
-          Padding(padding: const EdgeInsets.only(left: 6), child: child),
+          if (inset > 0)
+            Positioned(
+              left: 6 + S.s2 + 5.5,
+              top: 0,
+              bottom: 0,
+              child: Container(width: 1, color: context.pal.line),
+            ),
+          Padding(padding: EdgeInsets.only(left: 6 + inset), child: child),
         ],
       ),
     );
   }
 }
 
-/// 프로젝트 트리 끝의 "끝난 N개" 줄 (DESIGN.md 8.1 "끝난 세션 정리", 2026-12-01). 누르면 끝난 세션 줄을 펴고 접는다.
+/// 프로젝트 트리 끝의 "끝난 N개" 줄 (DESIGN.md 2026-12-01). 누르면 끝난 세션 줄을 펴고 접는다.
 class SidebarEndedToggle extends StatelessWidget {
   const SidebarEndedToggle({
     super.key,
@@ -174,13 +188,17 @@ class SidebarSessionRow extends StatelessWidget {
     this.open = false,
     this.unseen = false,
     required this.tint,
+    this.inset = 0,
   });
   final Session session;
 
-  /// 프로젝트 색 (DESIGN.md 8.1 "사이드바 개편"): 안내선(알파 0.45), 지금 세션의 강조선과 배경(알파 0.14).
+  /// 그룹 안 세션이면 한 단계 들인다 ([SidebarGuide.inset]).
+  final double inset;
+
+  /// 프로젝트 : 안내선(알파 0.45), 지금 세션의 강조선과 배경(알파 0.14).
   final Color tint;
 
-  /// 끝났는데 아직 열어 보지 않았다 (DESIGN.md 8.1 "완료 표시"): 줄 끝에 점.
+  /// 끝났는데 아직 열어 보지 않았: 줄 끝에 점.
   final bool unseen;
 
   /// 지금 크게 보는 세션 (분할이면 활성 칸).
@@ -203,7 +221,7 @@ class SidebarSessionRow extends StatelessWidget {
     final nameColor = selected ? p.fg : (open ? p.fg2 : (finished ? p.muted : p.fg2));
     final nameWeight = selected ? 590.0 : 400.0;
 
-    // 2026-12-02: 상태 글자는 대기 pill만. 그 밖의 상태는 점·체크로 본다 (DESIGN.md 8.1 트리).
+    // 2026-12-02: 상태 글자는 대기 pill만. 그 밖의 상태는 점·체크로 본다.
     final Widget? status = waiting
         ? Container(
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
@@ -275,12 +293,312 @@ class SidebarSessionRow extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 1),
       child: SidebarGuide(
         color: tint.withValues(alpha: 0.45),
+        inset: inset,
         child: Tooltip(
           message: '${s.name} · ${L.status(s.status)}',
           waitDuration: const Duration(milliseconds: 500),
           child: row,
         ),
       ),
+    );
+  }
+}
+
+/// 사이드바에서 끄는 세션. 크게 보기 칸의 탭 끌기(`Session`)와 섞이지 않게 따로 감싼다.
+class SidebarSessionDrag {
+  const SidebarSessionDrag(this.session);
+  final Session session;
+}
+
+/// 사이드바에서 끄는 세션 그룹. 같은 프로젝트 안에서만 놓인다.
+class SidebarGroupDrag {
+  const SidebarGroupDrag(this.projectId, this.groupId);
+  final String projectId;
+  final String groupId;
+}
+
+/// 그룹 안 세션 줄의 들임.
+const groupInset = 12.0;
+
+/// 그룹 폴더 : 꺾쇠 + 폴더 아이콘 + 이름 + 살아 있는 세션 수.
+/// [editing]이면 이름 자리가 입력칸이 된다(새 그룹 줄도 같은 위젯). 오른쪽 클릭 메뉴는 [menu],
+/// [drag]가 있으면 끌어서 그룹 순서를 바꾼다.
+class SidebarGroupHeader extends StatelessWidget {
+  const SidebarGroupHeader({
+    super.key,
+    required this.label,
+    required this.live,
+    required this.guideColor,
+    this.expanded = true,
+    this.onToggle,
+    this.menu = const [],
+    this.drag,
+    this.editing = false,
+    this.onSubmitName,
+    this.onCancelEdit,
+  });
+  final String label;
+  final int live;
+  final Color guideColor;
+  final bool expanded;
+  final VoidCallback? onToggle;
+  final List<Widget> menu;
+  final SidebarGroupDrag? drag;
+  final bool editing;
+
+  /// 입력칸에서 Enter 또는 다른 곳을 눌렀을 때 (앞뒤 공백을 자른 이름, 비었으면 [onCancelEdit]).
+  final ValueChanged<String>? onSubmitName;
+  final VoidCallback? onCancelEdit;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final name = editing
+        ? GroupNameField(
+            key: const ValueKey('group-name-field'),
+            initial: label,
+            onSubmit: (v) => onSubmitName?.call(v),
+            onCancel: () => onCancelEdit?.call(),
+          )
+        : Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: F.text(size: 12.5, weight: 590, color: p.fg2),
+          );
+    final content = Row(
+      children: [
+        SizedBox(
+          width: 12,
+          child: AnimatedRotation(
+            turns: expanded ? 0.25 : 0,
+            duration: const Duration(milliseconds: 140),
+            child: Icon(Icons.chevron_right_rounded, size: 12, color: p.faint),
+          ),
+        ),
+        const SizedBox(width: 4),
+        Icon(expanded ? Icons.folder_open_outlined : Icons.folder_outlined, size: 14, color: p.muted),
+        const SizedBox(width: S.s2 - 2),
+        Expanded(child: name),
+        if (!editing && live > 0) ...[
+          const SizedBox(width: S.s1),
+          Text(
+            '$live',
+            style: F.text(size: 11, color: p.faint).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+          ),
+          const SizedBox(width: 2),
+        ],
+      ],
+    );
+    Widget row = editing
+        ? Padding(padding: const EdgeInsets.fromLTRB(S.s2, 3, 6, 3), child: content)
+        : PwPressable(
+            onPressed: onToggle,
+            semanticLabel: label,
+            color: const Color(0x00000000),
+            padding: const EdgeInsets.fromLTRB(S.s2, 5, 6, 5),
+            child: content,
+          );
+    final d = drag;
+    if (d != null && !editing) {
+      row = SlopDraggable<SidebarGroupDrag>(
+        data: d,
+        dragAnchorStrategy: pointerDragAnchorStrategy,
+        feedback: dragChip(context, label, icon: Icons.folder_outlined),
+        childWhenDragging: Opacity(opacity: 0.4, child: row),
+        child: row,
+      );
+    }
+    if (!editing) row = ContextMenuRegion(minWidth: 160, menuChildren: menu, child: row);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 1),
+      child: SidebarGuide(color: guideColor, child: row),
+    );
+  }
+}
+
+/// 끄는 동안 포인터 옆에 보이는 작은 이름표 (세션·그룹 끌기).
+Widget dragChip(BuildContext context, String label, {IconData? icon}) {
+  final p = context.pal;
+  return Material(
+    color: p.surface,
+    elevation: 6,
+    shadowColor: const Color(0x40000000),
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(R.sm), side: BorderSide(color: p.line)),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[Icon(icon, size: 13, color: p.muted), const SizedBox(width: 6)],
+          Text(label, style: F.text(size: 12, color: p.fg)),
+        ],
+      ),
+    ),
+  );
+}
+
+/// 줄 안 그룹 이름 입력칸. Enter·다른 곳 누르기 = [onSubmit],
+/// Esc = [onCancel], 비었으면 [onCancel]. 40자(글자 수)에서 더 입력되지 않는다.
+class GroupNameField extends StatefulWidget {
+  const GroupNameField({super.key, required this.initial, required this.onSubmit, required this.onCancel});
+  final String initial;
+  final ValueChanged<String> onSubmit;
+  final VoidCallback onCancel;
+
+  @override
+  State<GroupNameField> createState() => _GroupNameFieldState();
+}
+
+class _GroupNameFieldState extends State<GroupNameField> {
+  late final _text = TextEditingController(text: widget.initial)
+    ..selection = TextSelection(baseOffset: 0, extentOffset: widget.initial.length);
+  final _focus = FocusNode();
+  bool _done = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(() {
+      if (!_focus.hasFocus) _finish(submit: true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _text.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _finish({required bool submit}) {
+    if (_done) return;
+    _done = true;
+    final name = _text.text.trim();
+    if (submit && name.isNotEmpty) {
+      widget.onSubmit(name);
+    } else {
+      widget.onCancel();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Container(
+      height: 22,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      alignment: Alignment.centerLeft,
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(R.xs),
+        border: Border.all(color: p.accent),
+      ),
+      child: CallbackShortcuts(
+        bindings: {const SingleActivator(LogicalKeyboardKey.escape): () => _finish(submit: false)},
+        child: TextField(
+          controller: _text,
+          focusNode: _focus,
+          autofocus: true,
+          maxLines: 1,
+          cursorColor: p.accent,
+          cursorHeight: 14,
+          style: F.text(size: 12.5, color: p.fg),
+          inputFormatters: [LengthLimitingTextInputFormatter(groupNameMaxChars)],
+          decoration: const InputDecoration.collapsed(hintText: ''),
+          onSubmitted: (_) => _finish(submit: true),
+        ),
+      ),
+    );
+  }
+}
+
+/// 서버와 같은 그룹 이름 글자 수 상한 (`pitwall-core` `GROUP_NAME_MAX_CHARS`).
+const groupNameMaxChars = 40;
+
+/// 세션·그룹을 놓는 자리. 그룹 폴더 하나(줄 + 그 세션들)나
+/// 그룹 없는 세션 묶음 하나를 감싼다. 세션을 놓으면 [onDropSession](accent 테두리), 그룹을 놓으면 위·아래 절반에
+/// 따라 [onDropGroup](놓일 쪽에 2px accent 선). [groupId]가 null이면 그룹 없는 묶음이라 그룹은 받지 않는다.
+class SidebarDropZone extends StatefulWidget {
+  const SidebarDropZone({
+    super.key,
+    required this.projectId,
+    required this.groupId,
+    required this.onDropSession,
+    required this.child,
+    this.onDropGroup,
+  });
+  final String projectId;
+  final String? groupId;
+  final void Function(Session s) onDropSession;
+  final void Function(String groupId, {required bool after})? onDropGroup;
+  final Widget child;
+
+  @override
+  State<SidebarDropZone> createState() => _SidebarDropZoneState();
+}
+
+class _SidebarDropZoneState extends State<SidebarDropZone> {
+  bool _after = false;
+
+  bool _accepts(Object? data) => switch (data) {
+    SidebarSessionDrag(:final session) => session.projectId == widget.projectId && session.group != widget.groupId,
+    SidebarGroupDrag(:final projectId, :final groupId) =>
+      widget.onDropGroup != null && projectId == widget.projectId && groupId != widget.groupId,
+    _ => false,
+  };
+
+  void _track(Offset global) {
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    final after = box.globalToLocal(global).dy > box.size.height / 2;
+    if (after != _after) setState(() => _after = after);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return DragTarget<Object>(
+      onWillAcceptWithDetails: (d) => _accepts(d.data),
+      onMove: (d) {
+        if (d.data is SidebarGroupDrag) _track(d.offset);
+      },
+      onAcceptWithDetails: (d) {
+        switch (d.data) {
+          case SidebarSessionDrag(:final session):
+            widget.onDropSession(session);
+          case SidebarGroupDrag(:final groupId):
+            _track(d.offset);
+            widget.onDropGroup?.call(groupId, after: _after);
+        }
+      },
+      builder: (context, candidates, _) {
+        final data = candidates.firstOrNull;
+        // 테두리는 위에 그려 줄 높이를 바꾸지 않는다. 위젯 구조는 늘 같게 둔다(바뀌면 끌기가 끊긴다).
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            color: data is SidebarSessionDrag ? p.accent.withValues(alpha: 0.10) : null,
+            borderRadius: BorderRadius.circular(R.sm),
+          ),
+          position: DecorationPosition.background,
+          child: DecoratedBox(
+            position: DecorationPosition.foreground,
+            decoration: switch (data) {
+              SidebarSessionDrag() => BoxDecoration(
+                borderRadius: BorderRadius.circular(R.sm),
+                border: Border.all(color: p.accent),
+              ),
+              SidebarGroupDrag() => BoxDecoration(
+                border: _after
+                    ? Border(bottom: BorderSide(color: p.accent, width: 2))
+                    : Border(top: BorderSide(color: p.accent, width: 2)),
+              ),
+              _ => const BoxDecoration(),
+            },
+            child: widget.child,
+          ),
+        );
+      },
     );
   }
 }

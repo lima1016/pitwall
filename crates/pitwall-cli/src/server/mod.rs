@@ -2,7 +2,9 @@
 
 mod accounts;
 mod api;
+mod artifacts;
 pub mod auth;
+mod instance;
 mod jira;
 mod jira_workspace;
 mod restore;
@@ -16,7 +18,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::middleware;
-use axum::routing::{delete, get, post, put};
+use axum::routing::{delete, get, patch, post, put};
 use pitwall_core::launch::Launcher;
 use pitwall_core::memory::watch::MemoryWatcher;
 use pitwall_core::restore::Restore;
@@ -75,7 +77,7 @@ pub struct AppState {
     pub home_dir: Option<PathBuf>,
     /// 세션 복원 (M6.3, DESIGN.md 5장 `sessions.json`). None이면 꺼짐: 목록은 비고 기록하지 않는다.
     pub restore: Option<Arc<Restore>>,
-    /// hook을 설치할 Claude Code 사용자 설정 파일 (DESIGN.md 4.1 "앱에서 연결하기").
+    /// hook을 설치할 Claude Code 사용자 설정 파일.
     /// 테스트 빌드의 기본값은 None이라 실제 `~/.claude/settings.json`을 건드릴 수 없다. 테스트는 임시 경로를 넣는다.
     pub claude_settings: Option<PathBuf>,
     /// hook 명령에 넣는 pitwall 실행 파일. 기본은 지금 서버 실행 파일. 테스트 빌드 기본값은 None.
@@ -242,6 +244,11 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/discover", get(api::discover_projects))
         .route("/api/projects/{id}", delete(api::remove_project))
+        .route("/api/projects/{id}/groups", post(api::create_group))
+        .route(
+            "/api/projects/{id}/groups/{group}",
+            patch(api::update_group).delete(api::delete_group),
+        )
         .route(
             "/api/projects/{id}/memory",
             get(api::get_memory).put(api::put_memory),
@@ -264,7 +271,10 @@ pub fn router(state: AppState) -> Router {
             "/api/sessions",
             get(api::list_sessions).post(api::create_session),
         )
-        .route("/api/sessions/{id}", delete(api::dismiss_session))
+        .route(
+            "/api/sessions/{id}",
+            delete(api::dismiss_session).patch(api::update_session),
+        )
         .route("/api/sessions/{id}/stop", post(api::stop_session))
         .route(
             "/api/sessions/{id}/permission",
@@ -319,17 +329,31 @@ pub struct ServeOptions {
 
 /// 서버를 띄우고 Ctrl+C가 올 때까지 실행한다.
 pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
+    // 서버는 하나만. 잠금은 프로세스가 끝날 때까지 쥔다(강제 종료여도 OS가 푼다).
+    let runtime_path = runtime::path();
+    let lock_path = instance::lock_path(&runtime_path);
+    let _instance = match instance::acquire(&lock_path)? {
+        Some(lock) => lock,
+        None => anyhow::bail!("{}", already_running(Runtime::read(&runtime_path).as_ref())),
+    };
+
     let config_path = opts.config_path.clone();
     let board = tokio::task::spawn_blocking(move || Board::load(config_path)).await??;
     let board = Arc::new(board);
+    if let Some(backup) = board.config_backup() {
+        // 내용은 찍지 않는다. 옮긴 위치만 알린다.
+        tracing::warn!(
+            backup = %backup.display(),
+            "config.toml could not be parsed; moved it aside and started with default settings"
+        );
+    }
 
-    // 남은 runtime.json이 살아 있는 서버를 가리키면 시작하지 않는다. 죽은 파일이면 아래에서 덮어쓴다.
-    let runtime_path = runtime::path();
+    // 잠금이 없던 예전 버전 서버가 떠 있을 수 있다. runtime.json이 살아 있는 서버를 가리키면
+    // 시작하지 않는다. 죽은 파일이면 아래에서 덮어쓴다.
     if let Some(old) = Runtime::read(&runtime_path) {
-        let port = old.port;
-        let pid = old.pid;
+        let message = already_running(Some(&old));
         if tokio::task::spawn_blocking(move || runtime::server_alive(&old)).await? {
-            anyhow::bail!("pitwall is already running on port {port} (pid {pid}).");
+            anyhow::bail!("{message}");
         }
     }
 
@@ -352,7 +376,7 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
     println!("pitwall: listening on http://{addr}/");
 
     // hook은 서버 exe가 아니라 pitwall 홈의 사본을 실행한다. 빌드·업데이트가 실행 중인 exe와 부딪히지 않게
-    // (DESIGN.md 4.1 "hook 실행 파일"). 세션 hook과 전역 hook 설치 둘 다 이 경로를 쓴다.
+    //. 세션 hook과 전역 hook 설치 둘 다 이 경로를 쓴다.
     let home = runtime_path.parent().map(std::path::Path::to_path_buf);
     let exe = std::env::current_exe()
         .ok()
@@ -387,13 +411,33 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
     restore::spawn_recorder(board.clone(), restore.clone());
     state.restore = Some(restore);
     state.jira.clone().spawn(state.clone());
+    // worktree 빌드 결과를 메인 폴더로 복사 (M6.1 "빌드 결과 메인으로 복사").
+    artifacts::spawn(board.clone());
     let result = axum::serve(listener, router(state))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
         .await;
-    let _ = std::fs::remove_file(&runtime_path);
+    remove_runtime_if_ours(&runtime_path, std::process::id());
     Ok(result?)
+}
+
+fn already_running(rt: Option<&Runtime>) -> String {
+    match rt {
+        Some(rt) => format!(
+            "pitwall is already running on port {} (pid {}).",
+            rt.port, rt.pid
+        ),
+        None => "pitwall is already running.".to_owned(),
+    }
+}
+
+/// 끝날 때 `runtime.json`을 지운다. 다른 서버가 쓴 파일(다른 pid)이면 건드리지 않는다.
+fn remove_runtime_if_ours(path: &std::path::Path, pid: u32) -> bool {
+    match Runtime::read(path) {
+        Some(rt) if rt.pid == pid => std::fs::remove_file(path).is_ok(),
+        _ => false,
+    }
 }
 
 fn spawn_background(board: Arc<Board>) {
@@ -459,6 +503,37 @@ mod tests {
 
     fn json_body(v: serde_json::Value) -> Body {
         Body::from(v.to_string())
+    }
+
+    /// 끝날 때는 자기 pid의 runtime.json만 지운다.
+    #[test]
+    fn shutdown_removes_only_own_runtime_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("runtime.json");
+        let rt = |pid| Runtime {
+            port: 7311,
+            token: "t".into(),
+            pid,
+        };
+        rt(42).write(&path).unwrap();
+        assert!(!remove_runtime_if_ours(&path, 7));
+        assert_eq!(Runtime::read(&path), Some(rt(42)));
+        assert!(remove_runtime_if_ours(&path, 42));
+        assert!(!path.exists());
+        assert!(!remove_runtime_if_ours(&path, 42), "없는 파일");
+    }
+
+    #[test]
+    fn already_running_message_names_port_and_pid() {
+        let rt = Runtime {
+            port: 7400,
+            token: "secret-token".into(),
+            pid: 99,
+        };
+        let msg = already_running(Some(&rt));
+        assert_eq!(msg, "pitwall is already running on port 7400 (pid 99).");
+        assert!(!msg.contains("secret-token"));
+        assert_eq!(already_running(None), "pitwall is already running.");
     }
 
     #[test]
@@ -891,6 +966,183 @@ mod tests {
         }
     }
 
+    fn rename(id: &str, body: serde_json::Value) -> Request<Body> {
+        authed("PATCH", &format!("/api/sessions/{id}"))
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    }
+
+    /// 탭 이름 바꾸기: 200과 바뀐 세션, 비우면 자동 이름(null), 오류는 400/404, 토큰 필요.
+    #[tokio::test]
+    async fn rename_session_sets_clears_and_validates() {
+        use pitwall_core::hooks::HookKind;
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        session_hook(&st, HookKind::UserPromptSubmit, "live");
+
+        let (s, _, body) = send(&st, rename("live", json!({"name": " 로그인 "}))).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(parse(&body)["name"], "로그인");
+        assert_eq!(st.board.sessions(None)[0].name.as_deref(), Some("로그인"));
+
+        let (s, _, body) = send(&st, rename("live", json!({"name": null}))).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(parse(&body)["name"], serde_json::Value::Null);
+
+        let (s, _, body) = send(&st, rename("live", json!({"name": "a".repeat(41)}))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        assert!(parse(&body)["error"].is_string());
+        assert_eq!(
+            send(&st, rename("nope", json!({"name": "a"}))).await.0,
+            StatusCode::NOT_FOUND
+        );
+        let r = req("PATCH", "/api/sessions/live")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"name":"a"}"#))
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(st.board.sessions(None)[0].name, None);
+    }
+
+    fn json_req(method: &str, path: &str, body: serde_json::Value) -> Request<Body> {
+        authed(method, path)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    }
+
+    /// 세션 그: 만들기·이름 바꾸기·풀기, PATCH로 옮기기(이름은 그대로),
+    /// 풀면 그 그룹의 세션은 "그룹 없음"이 된다. 토큰 필요.
+    #[tokio::test]
+    async fn session_groups_api() {
+        let dir = tempfile::tempdir().unwrap();
+        let proj = dir.path().join("app");
+        std::fs::create_dir_all(&proj).unwrap();
+        let st = state(dir.path());
+        let id = st.board.add_project(&proj).unwrap().id;
+        st.board.handle_hook(
+            pitwall_core::hooks::HookKind::SessionStart,
+            &pitwall_core::hooks::HookPayload {
+                session_id: "live".into(),
+                cwd: Some(proj.clone()),
+                ..Default::default()
+            },
+            chrono::Utc::now(),
+        );
+        st.board.rename("live", Some("로그인")).unwrap();
+
+        let groups = format!("/api/projects/{id}/groups");
+        let (s, _, body) = send(&st, json_req("POST", &groups, json!({"name": " 대응 "}))).await;
+        assert_eq!(s, StatusCode::CREATED, "{body}");
+        let g = parse(&body)["id"].as_str().unwrap().to_owned();
+        assert_eq!(parse(&body)["name"], "대응");
+        let (s, _, body) = send(&st, json_req("POST", &groups, json!({"name": "대응"}))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "같은 이름 {body}");
+        let (s, _, _) = send(
+            &st,
+            json_req("POST", "/api/projects/nope/groups", json!({"name": "x"})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+        let (_, _, body) = send(
+            &st,
+            authed("GET", "/api/projects").body(Body::empty()).unwrap(),
+        )
+        .await;
+        assert_eq!(
+            parse(&body)[0]["groups"],
+            json!([{"id": g, "name": "대응"}])
+        );
+
+        let (s, _, body) = send(
+            &st,
+            json_req("PATCH", &format!("{groups}/{g}"), json!({"name": "CS"})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(parse(&body)["name"], "CS");
+        let (s, _, _) = send(
+            &st,
+            json_req("PATCH", &format!("{groups}/nope"), json!({"name": "x"})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+
+        // 순서 옮기기: position만 보내면 이름은 그대로. 둘 다 없으면 400.
+        let (s, _, body) = send(&st, json_req("POST", &groups, json!({"name": "개발"}))).await;
+        assert_eq!(s, StatusCode::CREATED, "{body}");
+        let g2 = parse(&body)["id"].as_str().unwrap().to_owned();
+        let (s, _, body) = send(
+            &st,
+            json_req("PATCH", &format!("{groups}/{g2}"), json!({"position": 0})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(parse(&body)["name"], "개발");
+        let (_, _, body) = send(
+            &st,
+            authed("GET", "/api/projects").body(Body::empty()).unwrap(),
+        )
+        .await;
+        assert_eq!(
+            parse(&body)[0]["groups"],
+            json!([{"id": g2, "name": "개발"}, {"id": g, "name": "CS"}])
+        );
+        let (s, _, _) = send(&st, json_req("PATCH", &format!("{groups}/{g2}"), json!({}))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        let (s, _, _) = send(
+            &st,
+            json_req("DELETE", &format!("{groups}/{g2}"), json!({})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NO_CONTENT);
+
+        // 옮기기: 그룹만 보내면 이름은 그대로. 빈 본문은 아무것도 바꾸지 않는다.
+        let (s, _, body) = send(
+            &st,
+            json_req("PATCH", "/api/sessions/live", json!({"group": g})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(parse(&body)["group"], g.as_str());
+        assert_eq!(parse(&body)["name"], "로그인");
+        let (_, _, body) = send(&st, json_req("PATCH", "/api/sessions/live", json!({}))).await;
+        assert_eq!(parse(&body)["name"], "로그인");
+        assert_eq!(parse(&body)["group"], g.as_str());
+        let (s, _, _) = send(
+            &st,
+            json_req("PATCH", "/api/sessions/live", json!({"group": "nope"})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        // 이름만 바꾸면 그룹은 그대로.
+        let (_, _, body) = send(
+            &st,
+            json_req("PATCH", "/api/sessions/live", json!({"name": null})),
+        )
+        .await;
+        assert_eq!(parse(&body)["name"], serde_json::Value::Null);
+        assert_eq!(parse(&body)["group"], g.as_str());
+
+        // 풀기: 세션에서 지운다(기록에는 그룹이 없다, 8.1 "세션 그룹" 2026-12-04).
+        let r = req("DELETE", &format!("{groups}/{g}"))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::UNAUTHORIZED);
+        let r = authed("DELETE", &format!("{groups}/{g}"))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(st.board.sessions(None)[0].group, None);
+        let r = authed("DELETE", &format!("{groups}/{g}"))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::NOT_FOUND);
+        let config = std::fs::read_to_string(dir.path().join("config.toml")).unwrap();
+        assert!(!config.contains("groups"), "{config}");
+    }
+
     #[tokio::test]
     async fn dismiss_errors_and_requires_token() {
         use pitwall_core::hooks::HookKind;
@@ -1068,6 +1320,7 @@ mod tests {
             resp.headers().get(header::SEC_WEBSOCKET_PROTOCOL).unwrap(),
             "pitwall"
         );
+        assert!(read_snapshot(&mut ws).await.is_empty());
 
         let payload = pitwall_core::hooks::HookPayload {
             session_id: "s1".into(),
@@ -1118,6 +1371,114 @@ mod tests {
         tokio_tungstenite::connect_async(request).await.unwrap().0
     }
 
+    /// 연결 직후 스냅샷(`board.snapshot_begin` … `board.snapshot_end`)을 읽고 그 사이 세션 id를 돌려준다.
+    async fn read_snapshot(ws: &mut Ws) -> Vec<String> {
+        use futures_util::StreamExt;
+        let mut next = async || -> serde_json::Value {
+            let msg = tokio::time::timeout(Duration::from_secs(5), ws.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            serde_json::from_str(msg.to_text().unwrap()).unwrap()
+        };
+        assert_eq!(next().await, json!({"type": "board.snapshot_begin"}));
+        let mut ids = Vec::new();
+        loop {
+            let v = next().await;
+            if v == json!({"type": "board.snapshot_end"}) {
+                return ids;
+            }
+            assert_eq!(v["type"], "session.upserted", "{v}");
+            ids.push(v["session"]["id"].as_str().unwrap().to_owned());
+        }
+    }
+
+    /// 큰 붙여넣기(한도 안)는 받고, 한도를 넘는 메시지는 그 연결을 닫는다.
+    #[tokio::test]
+    async fn websocket_limits_client_message_size() {
+        use futures_util::StreamExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (st, port) = serve_on_random_port(dir.path()).await;
+        let mut ws = connect_ws(port).await;
+        read_snapshot(&mut ws).await;
+
+        let paste = "x".repeat(2 * 1024 * 1024);
+        ws_send(
+            &mut ws,
+            json!({"type": "pty.input", "session_id": "nope", "data": paste}),
+        )
+        .await;
+        st.board.handle_hook(
+            pitwall_core::hooks::HookKind::Stop,
+            &pitwall_core::hooks::HookPayload {
+                session_id: "s1".into(),
+                cwd: Some(dir.path().to_owned()),
+                ..Default::default()
+            },
+            chrono::Utc::now(),
+        );
+        st.board.flush();
+        let msg = tokio::time::timeout(Duration::from_secs(5), ws.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_str(msg.to_text().unwrap()).unwrap();
+        assert_eq!(
+            v["type"], "session.upserted",
+            "2 MiB 붙여넣기 뒤에도 연결은 살아 있다"
+        );
+
+        let too_big = "x".repeat(ws::MAX_CLIENT_MESSAGE + 1);
+        let _ = futures_util::SinkExt::send(
+            &mut ws,
+            tokio_tungstenite::tungstenite::Message::text(too_big),
+        )
+        .await;
+        let closed = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                match ws.next().await {
+                    None | Some(Err(_)) => return true,
+                    Some(Ok(m)) if m.is_close() => return true,
+                    Some(Ok(_)) => {}
+                }
+            }
+        })
+        .await
+        .expect("한도를 넘으면 연결이 닫혀야 한다");
+        assert!(closed);
+    }
+
+    /// 연결하면 지금 세션을 틀에 감싼 스냅샷으로 받는다 (DESIGN.md 6.2).
+    #[tokio::test]
+    async fn websocket_sends_framed_snapshot_on_connect() {
+        let dir = tempfile::tempdir().unwrap();
+        let (st, port) = serve_on_random_port(dir.path()).await;
+        st.board.handle_hook(
+            pitwall_core::hooks::HookKind::Stop,
+            &pitwall_core::hooks::HookPayload {
+                session_id: "s1".into(),
+                cwd: Some(dir.path().to_owned()),
+                ..Default::default()
+            },
+            chrono::Utc::now(),
+        );
+        let mut ws = connect_ws(port).await;
+        assert_eq!(read_snapshot(&mut ws).await, vec!["s1".to_owned()]);
+    }
+
+    /// 서버가 `/ws` 연결을 셀 때까지 기다린다 (연결 직후에는 아직 안 셌을 수 있다).
+    async fn wait_for_ws_clients(st: &AppState, n: usize) {
+        for _ in 0..500 {
+            if st.ws_clients.load(std::sync::atomic::Ordering::SeqCst) == n {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("ws client count never reached {n}");
+    }
+
     async fn ws_send(ws: &mut Ws, v: serde_json::Value) {
         use futures_util::SinkExt;
         use tokio_tungstenite::tungstenite::Message;
@@ -1164,8 +1525,10 @@ mod tests {
                 project_id,
                 location: pitwall_core::launch::Location::MainFolder,
                 branch: None,
+                base: None,
                 worktree: None,
                 prompt: None,
+                resume: false,
             })
         })
         .await
@@ -1239,8 +1602,10 @@ mod tests {
                 project_id,
                 location: pitwall_core::launch::Location::MainFolder,
                 branch: None,
+                base: None,
                 worktree: None,
                 prompt: None,
+                resume: false,
             })
         })
         .await
@@ -1325,6 +1690,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (st, port) = serve_on_random_port(dir.path()).await;
         let mut ws = connect_ws(port).await;
+        read_snapshot(&mut ws).await;
         ws_send(&mut ws, json!({"type": "pty.attach", "session_id": "nope"})).await;
         ws_send(
             &mut ws,
@@ -1379,6 +1745,13 @@ mod tests {
             .unwrap()
     }
 
+    /// 앱(`/ws` 클라이언트)이 붙어 있는 것으로 둔다. 권한 요청은 답할 UI가 있을 때만 기다린다.
+    fn with_app(st: AppState) -> AppState {
+        st.ws_clients
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        st
+    }
+
     /// 대기 요청이 생길 때까지 기다렸다가 request_id를 돌려준다.
     async fn pending_request_id(st: &AppState, session: &str) -> String {
         for _ in 0..500 {
@@ -1406,7 +1779,7 @@ mod tests {
     #[tokio::test]
     async fn permission_timeout_returns_204_without_any_decision() {
         let dir = tempfile::tempdir().unwrap();
-        let mut st = state(dir.path());
+        let mut st = with_app(state(dir.path()));
         st.permission_timeout = Duration::from_millis(50);
 
         let (s, _, body) = send(&st, permission_hook("s1", dir.path())).await;
@@ -1426,6 +1799,55 @@ mod tests {
         assert_eq!(v[0]["pending"]["request_id"], serde_json::Value::Null);
     }
 
+    /// 앱이 없으면(서버만 켜 둠, `pitwall serve`) 기다리지 않고 바로 204. 터미널이 묻는다.
+    #[tokio::test]
+    async fn permission_without_any_ui_returns_204_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        assert_eq!(st.ws_clients.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let (s, _, body) = tokio::time::timeout(
+            Duration::from_secs(5),
+            send(&st, permission_hook("s1", dir.path())),
+        )
+        .await
+        .expect("50초를 기다리지 않는다");
+        assert_eq!(s, StatusCode::NO_CONTENT);
+        assert!(body.is_empty(), "{body}");
+        // 세션은 권한 대기로 보이지만 보드에서 답할 요청은 없다.
+        let s = st.board.sessions(None).pop().unwrap();
+        assert_eq!(s.status, pitwall_core::session::Status::NeedsPermission);
+        assert!(matches!(
+            s.pending,
+            Some(pitwall_core::session::PendingRequest::Permission {
+                request_id: None,
+                ..
+            })
+        ));
+    }
+
+    /// 마지막 `/ws` 연결이 끊기면 기다리던 hook은 결정 없이 바로 끝난다.
+    #[tokio::test]
+    async fn last_ws_disconnect_ends_waiting_permission_without_decision() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, port) = serve_on_random_port(dir.path()).await;
+        let ws = connect_ws(port).await;
+        wait_for_ws_clients(&st, 1).await;
+        st.port = 7311;
+        let hook = tokio::spawn({
+            let st = st.clone();
+            let r = permission_hook("s1", dir.path());
+            async move { send(&st, r).await }
+        });
+        pending_request_id(&st, "s1").await;
+        drop(ws);
+        let (s, _, body) = tokio::time::timeout(Duration::from_secs(5), hook)
+            .await
+            .expect("연결이 끊기면 50초를 기다리지 않는다")
+            .unwrap();
+        assert_eq!(s, StatusCode::NO_CONTENT);
+        assert!(body.is_empty(), "{body}");
+    }
+
     #[test]
     fn default_permission_timeout_is_fifty_seconds() {
         let dir = tempfile::tempdir().unwrap();
@@ -1438,7 +1860,7 @@ mod tests {
     #[tokio::test]
     async fn allow_from_board_is_returned_to_the_hook() {
         let dir = tempfile::tempdir().unwrap();
-        let st = state(dir.path());
+        let st = with_app(state(dir.path()));
         let hook = tokio::spawn({
             let st = st.clone();
             let r = permission_hook("s1", dir.path());
@@ -1473,7 +1895,7 @@ mod tests {
     #[tokio::test]
     async fn deny_with_message_is_returned_to_the_hook() {
         let dir = tempfile::tempdir().unwrap();
-        let st = state(dir.path());
+        let st = with_app(state(dir.path()));
         let hook = tokio::spawn({
             let st = st.clone();
             let r = permission_hook("s1", dir.path());
@@ -1500,7 +1922,7 @@ mod tests {
     #[tokio::test]
     async fn terminal_answer_ends_waiting_hook_without_decision() {
         let dir = tempfile::tempdir().unwrap();
-        let st = state(dir.path());
+        let st = with_app(state(dir.path()));
         let hook = tokio::spawn({
             let st = st.clone();
             let r = permission_hook("s1", dir.path());
@@ -1529,7 +1951,7 @@ mod tests {
     #[tokio::test]
     async fn permission_answer_errors() {
         let dir = tempfile::tempdir().unwrap();
-        let st = state(dir.path());
+        let st = with_app(state(dir.path()));
         let _hook = tokio::spawn({
             let st = st.clone();
             let r = permission_hook("s1", dir.path());
@@ -1584,6 +2006,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (mut st, port) = serve_on_random_port(dir.path()).await;
         let mut ws = connect_ws(port).await;
+        wait_for_ws_clients(&st, 1).await;
         // 같은 보드에 프로세스 안에서 보낼 요청은 테스트 HOST(7311)에 맞춘다.
         st.port = 7311;
         let hook = tokio::spawn({
@@ -1656,6 +2079,7 @@ mod tests {
     async fn end_to_end_hook_prints_board_decision() {
         let dir = tempfile::tempdir().unwrap();
         let (st, port) = serve_on_random_port(dir.path()).await;
+        let st = with_app(st);
         let hook = tokio::spawn({
             let cwd = dir.path().to_owned();
             async move { hook_stdout(port, "s1", &cwd).await }
@@ -1689,7 +2113,7 @@ mod tests {
         assert_eq!(hook_stdout(port, "s1", dir.path()).await, "");
     }
 
-    // ---- Claude Code hook 설치 (DESIGN.md 4.1 "앱에서 연결하기", #40) ----
+    // ---- Claude Code hook 설치 (#40) ----
 
     /// 임시 설정 파일과 가짜 실행 파일 경로를 넣은 상태. 실제 `~/.claude/settings.json`은 쓰지 않는다.
     fn hooks_state(dir: &std::path::Path) -> (AppState, std::path::PathBuf) {
@@ -2051,7 +2475,7 @@ mod tests {
         assert!(parse(&body)["error"].is_string());
     }
 
-    // ---- worktree 합치기·정리 (DESIGN.md M6.1 "worktree 동작") ----
+    // ---- worktree 합치기·정리 ----
 
     fn git_ok(dir: &std::path::Path, args: &[&str]) {
         let ok = pitwall_core::process::command("git")
@@ -2136,7 +2560,7 @@ mod tests {
         assert!(!other.exists());
     }
 
-    /// 정리 가능 목록 (DESIGN.md M6.1 "정리 가능 표시"): 끝나지 않은 세션이 있는 worktree는 빠진다.
+    /// 정리 가능 목: 끝나지 않은 세션이 있는 worktree는 빠진다.
     #[tokio::test]
     async fn worktree_cleanable_route() {
         let dir = tempfile::tempdir().unwrap();
@@ -2183,7 +2607,7 @@ mod tests {
         );
     }
 
-    // ---- 읽기 전용 파일 API (DESIGN.md 6.1 "파일 API 세부") ----
+    // ---- 읽기 전용 파일 API ----
 
     /// 쿼리 값 퍼센트 인코딩 (영숫자와 `-_.~`만 그대로).
     fn enc(s: &str) -> String {
@@ -2577,6 +3001,7 @@ mod tests {
             last_status: "ended".into(),
             resumed_from: None,
             prompted: true,
+            name: None,
         });
         store.save().unwrap();
         let mut st = state(dir.path());
@@ -2722,7 +3147,7 @@ mod tests {
 
     use serde_json::json;
 
-    // ---- statusLine 컨텍스트 사용률 (DESIGN.md 4.5 "세션 컨텍스트") ----
+    // ---- statusLine 컨텍스트 사용률 ----
 
     fn statusline_req(tag: Option<&str>, body: serde_json::Value) -> Request<Body> {
         let mut r = authed("POST", "/statusline").header(header::CONTENT_TYPE, "application/json");

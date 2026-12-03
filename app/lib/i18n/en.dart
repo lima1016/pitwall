@@ -1,4 +1,4 @@
-// 영어 화면 문구 (DESIGN.md 8.1 "언어"). 키는 ko.dart와 같다(`Strings`를 구현).
+// 영어 화면 문구. 키는 ko.dart와 같다(`Strings`를 구현).
 // 예전 웹 en.ts에 같은 뜻의 키가 있던 것은 그 말을 그대로 쓴다(웹은 2026-12-02 지움).
 
 import '../api/accounts_types.dart';
@@ -73,7 +73,7 @@ class EnStrings extends Strings {
   final originObserved = 'Started outside pitwall';
 
   @override
-  final focusNewTab = 'New session (start now in a new worktree)';
+  final focusNewTab = 'New session (start now in the main folder)';
   @override
   final detailWorkspace = 'Workspace';
   @override
@@ -110,7 +110,7 @@ class EnStrings extends Strings {
   @override
   final splitUp = 'Up';
   @override
-  final paneNewWorktree = 'New worktree…';
+  final paneNewWorktree = 'New session';
 
   // 권한 응답 (웹 permission.*)
   @override
@@ -153,9 +153,39 @@ class EnStrings extends Strings {
   @override
   final tabCopyPath = 'Copy working folder path';
   @override
-  final rpNewWorktree = 'New worktree…';
+  final tabRename = 'Rename';
+  @override
+  final tabRenameSave = 'Save';
+  @override
+  final tabRenameTooLong = 'Up to 40 characters';
+  @override
+  String renameFailed(String m) => 'Could not rename the session: $m';
+  @override
+  final groupNew = 'New group';
+  @override
+  final groupNewEllipsis = 'New group…';
+  @override
+  final groupMoveTo = 'Move to group';
+  @override
+  final groupOut = 'Remove from group';
+  @override
+  final groupUngroup = 'Ungroup';
+  @override
+  String groupFailed(String m) => 'Could not change the group: $m';
+  @override
+  final rpNewWorktree = 'New session';
   @override
   final rpStartHere = 'Start here';
+  @override
+  final rpNow = 'Now';
+  @override
+  final rpActive = 'Active';
+  @override
+  final rpNoSession = 'No session';
+  @override
+  final rpOpenExplorer = 'Open in Explorer';
+  @override
+  String rpExplorerFailed(String e) => "Couldn't open Explorer: $e";
   @override
   final rpCollapse = 'Collapse panel';
   @override
@@ -224,7 +254,7 @@ class EnStrings extends Strings {
   @override
   final rpCleanupAll = 'Clean up all';
   @override
-  final rpNoWorktrees = 'No worktrees yet. Create one with [▶] or [New worktree…].';
+  final rpNoWorktrees = 'No worktrees yet.';
   @override
   String rpCleanableCount(int n) => n == 1 ? '1 worktree safe to clean' : '$n worktrees safe to clean';
   @override
@@ -232,6 +262,18 @@ class EnStrings extends Strings {
       'Delete the folders and branches of $n worktree${n == 1 ? '' : 's'}. All are merged or have no new commits, so nothing is lost.';
   @override
   String rpCleanedAll(int n) => 'Cleaned up $n worktree${n == 1 ? '' : 's'}.';
+  @override
+  String cleanupOfferText(String label) => 'Worktree $label can be cleaned up';
+  @override
+  final cleanupOfferAction = 'Delete';
+  @override
+  final cleanupOfferDone = 'Worktree cleaned up.';
+  @override
+  String cleanupOfferFailed(String m) => 'Could not clean up: $m';
+  @override
+  String artifactCopied(String file, String dir) => '$file → main $dir';
+  @override
+  String artifactCopyFailed(String file, String m) => 'Could not copy $file to the main folder: $m';
   @override
   String rpCleanedSome(int done, int failed, String firstError) =>
       'Cleaned up $done; could not clean up $failed: $firstError';
@@ -379,15 +421,11 @@ class EnStrings extends Strings {
   @override
   String projectsRemoveFailed(String m) => 'Could not remove the project: $m';
   @override
-  String projectsQuickStart(String name) => '$name: start Claude now in a new worktree';
+  String projectsQuickStart(String name) => '$name: start Claude now in the main folder';
   @override
   String projectsMore(String name) => 'More actions for $name';
   @override
-  String get projectsMoveUp => 'Move up';
-  @override
-  String get projectsMoveDown => 'Move down';
-  @override
-  final projectsNewSessionMenu = 'Start in a new worktree…';
+  final projectsNewSessionMenu = 'New session';
   @override
   final projectsOpenPanelMenu = 'View memory / Git';
   @override
@@ -451,9 +489,11 @@ class EnStrings extends Strings {
   @override
   final newBranch = 'Branch';
   @override
-  final newBranchPlaceholder = 'e.g. feat/login';
+  final newBranchPlaceholder = 'auto';
   @override
-  final newBranchRequired = 'Enter a branch name.';
+  final newBase = 'Base';
+  @override
+  final newBaseDefault = 'default branch';
   @override
   final newBranchSpaces = 'Branch names cannot contain spaces.';
   @override
@@ -696,7 +736,7 @@ class EnStrings extends Strings {
   @override
   final projectHomeQuickStart = 'Start now';
   @override
-  final projectHomeQuickStartTip = 'Start Claude in a new worktree (auto branch name) with no prompt';
+  final projectHomeQuickStartTip = 'Start Claude in the main folder with no prompt';
   @override
   final projectHomeNewWorktreeTip = 'Open the new session dialog to choose the branch, location and first prompt';
 
@@ -980,16 +1020,6 @@ class EnStrings extends Strings {
   @override
   String jiraToastMany(int n) => "Jira · $n new notifications";
   // Jira 작업 공간 (DESIGN.md M6.5-J2)
-  @override
-  final jiraThisIssue = "This session's issue";
-  @override
-  String jiraUnreadN(int n) => "Unread $n";
-  @override
-  final jiraMyInProgress = 'Assigned to me · In progress';
-  @override
-  final jiraSeeAll = 'Open the full view →';
-  @override
-  String jiraCommentsLine(int n, String who, String ago) => "$n comments · $who $ago";
   // Jira 작업 공간 (DESIGN.md M6.5-J2)
   @override
   final jiraNoticeAll = 'All';
@@ -1031,7 +1061,9 @@ class EnStrings extends Strings {
   @override
   final jiraSavedViews = 'Saved filters';
   @override
-  final jiraSaveView = '+ Save filter';
+  final jiraSaveView = '+ Save current filter';
+  @override
+  final jiraSavedEmpty = 'None';
   @override
   final jiraSaveViewTitle = 'Save filter';
   @override
@@ -1207,13 +1239,13 @@ class EnStrings extends Strings {
   @override
   final jiraMwInProgress = 'In progress';
   @override
-  final jiraMwWaiting = 'Waiting on me';
+  final jiraMwWaiting = 'Needs me';
   @override
-  final jiraMwNext = 'Up next';
+  final jiraMwNext = 'To do';
   @override
   final jiraMwInProgressWhy = 'Assigned to me · in progress';
   @override
-  final jiraMwWaitingWhy = 'Mentions · new assignments · my stalled issues';
+  final jiraMwWaitingWhy = 'Mentions · new assignments · blocked issues';
   @override
   final jiraMwNextWhy = 'This sprint · assigned to me · by priority';
   @override
@@ -1251,7 +1283,9 @@ class EnStrings extends Strings {
   @override
   final jiraColSession = 'pitwall session';
   @override
-  final jiraTeamPick = 'Choose boards';
+  final jiraTeamPick = 'Board';
+  @override
+  final jiraTeamRemove = 'Remove';
   @override
   final jiraTeamPickTitle = 'Boards for the team overview';
   @override
@@ -1423,6 +1457,8 @@ class EnStrings extends Strings {
   @override
   final updateFailChecksum = 'the sha256 check did not match';
   @override
+  final updateFailSignature = 'the signature did not match';
+  @override
   final updateFailArchive = 'the zip file is not valid';
   @override
   final updateFailFiles = 'could not prepare the files';
@@ -1441,7 +1477,7 @@ class EnStrings extends Strings {
   @override
   String updateZipConfirmBody(String name, {required bool verified}) => verified
       ? 'pitwall will close, switch to the version in $name, and start again.'
-      : 'pitwall will close, switch to the version in $name, and start again. There is no .sha256 file next to it, so its contents were not verified.';
+      : 'pitwall will close, switch to the version in $name, and start again. There is no .sig or .sha256 file next to it, so its contents were not verified.';
   @override
   String updateDone(String tag) => 'Updated to $tag';
   @override
@@ -1501,7 +1537,7 @@ class EnStrings extends Strings {
   @override
   String elapsedFor(Duration d) => 'for ${_unit(d)}';
 
-  // 2026-12-01 UX polish (DESIGN.md 8.1)
+  // 2026-12-01 UX polish
   @override
   final codeExpand = 'Show all';
   @override
@@ -1515,7 +1551,8 @@ class EnStrings extends Strings {
   @override
   final hooksSidebarOutdated = 'Hook path outdated';
   @override
-  final projectsMainFolderMenu = 'Start in the main folder';
+  @override
+  final projectsPastConversationMenu = 'Open past conversation';
   @override
   final unseenDone = 'Newly finished (not opened yet)';
   @override

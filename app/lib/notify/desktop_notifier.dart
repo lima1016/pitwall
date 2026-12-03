@@ -1,4 +1,4 @@
-// 보드 변화를 보고 창 제목, Windows 알림, 작업 표시줄 깜빡임을 맡는다 (DESIGN.md 8.1 "알림 (앱)").
+// 보드 변화를 보고 창 제목, Windows 알림, 작업 표시줄 깜빡임을 맡는다.
 // 알림을 누르면 창을 앞으로 가져오고 그 세션 크게 보기를 연다.
 // 이 경로는 화면 상태(크게 보기)만 바꾼다. 권한 응답·세션 중지 같은 쓰기 동작은 부르지 않는다.
 
@@ -100,13 +100,8 @@ class DesktopNotifier {
   /// Jira 화면을 앞에서 보고 있으면 띄우지 않는다.
   Future<void> _deliverJira(List<JiraNotice> batch) async {
     if (_disposed || batch.isEmpty) return;
-    // Jira 화면이나 크게 보기 오른쪽 [Jira] 탭을 보고 있으면 목록이 바로 보인다.
-    final watching =
-        controller.view == AppView.jira ||
-        (controller.view == AppView.board &&
-            controller.focused != null &&
-            controller.rightPanelTab == RightPanelTab.jira);
-    if (watching && await shell.isForeground()) return;
+    // Jira 화면을 보고 있으면 목록이 바로 보인다.
+    if (controller.view == AppView.jira && await shell.isForeground()) return;
     if (_disposed) return;
     final ToastSpec toast;
     if (batch.length == 1) {

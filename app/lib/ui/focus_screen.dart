@@ -1,4 +1,4 @@
-// 크게 보기 본문: 칸마다 탭 줄이 있는 제자리 분할 (DESIGN.md 8.1 "분할 화면", orca 방식).
+// 크게 보기 본문: 칸마다 탭 줄이 있는 제자리 분할 (orca 방식).
 //
 // 화면 전체 탭 줄은 없다. 칸마다 탭 줄(그 칸 세션들 + [+])이 있고 본문은 그 칸 활성 탭의 터미널이다.
 // 탭을 칸 가장자리로 끌거나 탭 메뉴 "분할로 옮기기"로 나누고, 다른 칸 탭 줄·가운데로 끌면 옮긴다. 빈 칸은 닫힌다.
@@ -10,7 +10,6 @@
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
-import 'package:flutter/gestures.dart' show GestureDisposition, GestureMultiDragStartCallback, MultiDragGestureRecognizer, MultiDragPointerState;
 import 'package:material_ui/material_ui.dart';
 
 import '../api/types.dart';
@@ -26,6 +25,8 @@ import 'focus_footer.dart';
 import 'new_session_dialog.dart' show pwMenuItemStyle, pwMenuStyle;
 import 'right_panel.dart';
 import 'session_card.dart' show promptSnippet;
+import 'session_rename_dialog.dart';
+import 'slop_draggable.dart';
 
 /// 칸 최소 크기 (논리 픽셀). 터미널이 읽을 수 없을 만큼 작아지지 않게 한다. 나눌 수 있는지도 이것으로 정한다.
 const paneMinWidth = 240.0;
@@ -144,14 +145,14 @@ class _FocusScreenState extends State<FocusScreen> {
             child: _root(),
           ),
         ),
-        // 아래 세션 정보 줄 (DESIGN.md 8.1 "M6.0 UI 개편" 크게 보기). 활성 칸의 활성 탭 세션.
+        // 아래 세션 정보 줄. 활성 칸의 활성 탭 세션.
         FocusFooter(session: current, controller: c),
       ],
     );
     return Focus(
       focusNode: _focusSink,
       autofocus: true,
-      // 오른쪽 worktree 패널 (DESIGN.md 8.1 "분할 화면" 2026-12-01 오른쪽 패널).
+      // 오른쪽 worktree 패널.
       child: LayoutBuilder(
         builder: (context, box) {
           final wide = box.maxWidth >= rightPanelAutoMin;
@@ -400,9 +401,9 @@ class _PaneTabsState extends State<_PaneTabs> {
   /// 이 칸의 유일한 탭을 이 줄에 놓는 것은 아무 일도 아니다.
   bool _noOp(Session s) => widget.sessions.length == 1 && widget.sessions.single.key == s.key;
 
-  /// 탭을 끌어 칸에 놓으면 나누기·옮기기 (DESIGN.md 8.1 "탭 끌어다 나누기"). 탭 위젯은 그대로 감싸기만 한다.
+  /// 탭을 끌어 칸에 놓으면 나누기·옮기기. 탭 위젯은 그대로 감싸기만 한다.
   /// 피드백 왼쪽 위가 포인터라서, 놓는 칸이 `details.offset`을 포인터 위치로 쓴다.
-  Widget _draggable(Session s, Widget tab) => _SlopDraggable<Session>(
+  Widget _draggable(Session s, Widget tab) => SlopDraggable<Session>(
     data: s,
     dragAnchorStrategy: pointerDragAnchorStrategy,
     feedback: _DragChip(name: s.name),
@@ -467,7 +468,7 @@ class _PaneTabsState extends State<_PaneTabs> {
                               ),
                             ),
                           ),
-                        // [+]: 이 프로젝트에서 새 worktree로 바로 시작하고 이 칸에 연다. 미분류면 없다.
+                        // [+]: 이 프로젝트의 메인 폴더에서 바로 시작하고 이 칸에 연다. 미분류면 없다.
                         if (widget.onNew case final start?)
                           PwIconButton(
                             key: ValueKey('pane-new-${widget.paneId}'),
@@ -499,48 +500,6 @@ class _PaneTabsState extends State<_PaneTabs> {
       ),
     );
   }
-}
-
-/// 이만큼 움직여야 탭 끌기가 시작된다. `Draggable` 기본(마우스 1px)이면 살짝 흔들린 클릭이 끌기로 바뀌어
-/// 탭 전환·×가 먹지 않는다. 탭 인식(`kTouchSlop` 18px)보다 작아 끌기를 먼저 알아챈다.
-const _tabDragSlop = 6.0;
-
-/// [_tabDragSlop]만큼 움직여야 시작하는 [Draggable].
-class _SlopDraggable<T extends Object> extends Draggable<T> {
-  const _SlopDraggable({
-    required super.child,
-    required super.feedback,
-    super.data,
-    super.childWhenDragging,
-    super.dragAnchorStrategy,
-  });
-
-  @override
-  MultiDragGestureRecognizer createRecognizer(GestureMultiDragStartCallback onStart) =>
-      _SlopDragRecognizer(allowedButtonsFilter: allowedButtonsFilter)..onStart = onStart;
-}
-
-class _SlopDragRecognizer extends MultiDragGestureRecognizer {
-  _SlopDragRecognizer({super.allowedButtonsFilter}) : super(debugOwner: null);
-
-  @override
-  MultiDragPointerState createNewPointerState(PointerDownEvent event) =>
-      _SlopPointerState(event.position, event.kind, gestureSettings);
-
-  @override
-  String get debugDescription => 'tab drag';
-}
-
-class _SlopPointerState extends MultiDragPointerState {
-  _SlopPointerState(super.initialPosition, super.kind, super.gestureSettings);
-
-  @override
-  void checkForResolutionAfterMove() {
-    if (pendingDelta!.distance > _tabDragSlop) resolve(GestureDisposition.accepted);
-  }
-
-  @override
-  void accepted(GestureMultiDragStartCallback starter) => starter(initialPosition);
 }
 
 /// 끄는 탭을 따라다니는 작은 이름표.
@@ -668,7 +627,7 @@ class _PaneDropTargetState extends State<_PaneDropTarget> {
   }
 }
 
-/// 탭 닫기 (DESIGN.md 8.1 "분할 화면" 탭 ×). 탭 ×, 가운데 버튼, 메뉴의 닫기가 부르는 한 곳.
+/// 탭 닫기. 탭 ×, 가운데 버튼, 메뉴의 닫기가 부르는 한 곳.
 /// owned 살아 있음 = 확인 없이 바로 중지(orca처럼, 2026-12-03), 끝남 = 보드에서 지우기, observed = 탭만 닫기.
 /// 닫은 탭은 다시 열 때([BoardController.openSession])까지 칸에 다시 붙지 않는다. 권한 응답은 보내지 않는다.
 Future<void> closeFocusTab(BuildContext context, BoardController c, Session s) async {
@@ -737,7 +696,14 @@ class _TabState extends State<_Tab> {
   bool _hover = false;
   final _menu = MenuController();
 
-  /// 오른쪽 클릭 메뉴: 분할로 옮기기(탭이 둘 이상일 때) / 경로 복사 / 그 탭 닫기. 단축키는 없다.
+  /// 이름 바꾸기 창을 띄우고 저장하면 서버에 보낸다. 화면은 `session.updated`로 바뀐다.
+  Future<void> _rename(BoardController c) async {
+    final picked = await askSessionName(context, widget.session);
+    if (picked == null) return;
+    await c.renameSession(widget.session, picked.$1);
+  }
+
+  /// 오른쪽 클릭 메뉴: 분할로 옮기기(탭이 둘 이상일 때) / 이름 바꾸기 / 경로 복사 / 그 탭 닫기. 단축키는 없다.
   List<Widget> _menuItems(BuildContext context) {
     final s = widget.session;
     Widget dir(DropEdge edge, String label, IconData icon, bool can) => MenuItemButton(
@@ -762,6 +728,13 @@ class _TabState extends State<_Tab> {
         ),
         const Divider(height: 9),
       ],
+      if (widget.controller case final c?)
+        MenuItemButton(
+          style: pwMenuItemStyle(context),
+          leadingIcon: const Icon(Icons.edit_outlined, size: 15),
+          onPressed: () => _rename(c),
+          child: Text(L.tabRename),
+        ),
       MenuItemButton(
         style: pwMenuItemStyle(context),
         leadingIcon: const Icon(Icons.copy_outlined, size: 15),
@@ -802,7 +775,7 @@ class _TabState extends State<_Tab> {
             ),
           )
         : const SizedBox(width: closeSize, height: closeSize);
-    // 마지막 지시는 탭에 늘 보이지 않고 툴팁에만 둔다 (2026-12-01 사용자 요청, DESIGN.md 8.1 "세션 구별").
+    // 마지막 지시는 탭에 늘 보이지 않고 툴팁에만 둔다 (DESIGN.md 2026-12-01 사용자 요청).
     final prompt = promptSnippet(s.lastPrompt);
     // 활성 칸의 활성 탭은 아래 2px 강조색 밑줄 (orca). 비활성 칸은 배경만.
     final underline = current && widget.accent;

@@ -41,4 +41,6 @@ futures-util = "0.3.34"
 http-body-util = "0.1.5"
 tempfile = "3.27.0"
 tokio-tungstenite = "0.30.0"
+# 시간을 멈춘 테스트(`start_paused`)
+tokio = { version = "1.54.1", features = ["test-util"] }
 tower = { version = "0.5.3", features = ["util"] }

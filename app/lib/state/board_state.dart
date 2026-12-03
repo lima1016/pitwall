@@ -49,7 +49,7 @@ class Counts {
 }
 
 /// 화면 뼈대(사이드바·상단 바)에 보이는 것은 그대로이고 활동 글자(`current_activity`,
-/// `last_prompt`, `updated_at`)만 바뀐 갱신인지 (DESIGN.md M6.7 "셸 다시 빌드 줄이기").
+/// `last_prompt`, `updated_at`)만 바뀐 갱신인지.
 /// hook은 도구를 쓸 때마다 오므로 작업 중 갱신은 대부분 이것이다. 대기 중인 세션은
 /// 인박스가 `updated_at`을 보이므로 가리지 않는다.
 bool onlyActivityChanged(Session before, Session after) =>
@@ -63,6 +63,9 @@ bool onlyActivityChanged(Session before, Session after) =>
     !before.status.isWaiting &&
     before.stale == after.stale &&
     before.startedAt == after.startedAt &&
+    // 이름·그룹은 사이드바 트리와 탭에 보인다 (8.1 "탭 이름 바꾸기", "세션 그룹").
+    before.customName == after.customName &&
+    before.group == after.group &&
     before.pending.runtimeType == after.pending.runtimeType;
 
 class BoardState {
@@ -106,6 +109,15 @@ class BoardState {
     _changed();
   }
 
+  /// 세션만 통째로 바꾼다 (프로젝트는 그대로). `/ws` 세션 스냅샷이 끝났을 때.
+  void replaceSessions(Iterable<Session> sessions) {
+    _byId.clear();
+    for (final s in sessions) {
+      _upsert(s);
+    }
+    _changed();
+  }
+
   void setProjects(List<ProjectSummary> projects) => _projects = List.unmodifiable(projects);
 
   /// 이벤트 하나를 적용한다. 화면이 바뀌어야 하면 true.
@@ -119,7 +131,14 @@ class BoardState {
         final removed = _byId.remove(sessionId) != null;
         if (removed) _changed();
         return removed;
-      case IgnoredEvent() || PtyOutputEvent() || MemoryChanged() || JiraNoticeEvent() || JiraUnreadEvent():
+      case IgnoredEvent() ||
+          PtyOutputEvent() ||
+          MemoryChanged() ||
+          ArtifactCopied() ||
+          JiraNoticeEvent() ||
+          JiraUnreadEvent() ||
+          BoardSnapshotBegin() ||
+          BoardSnapshotEnd():
         return false;
     }
   }

@@ -19,6 +19,7 @@ import 'state/board_controller.dart';
 import 'state/sidebar_tree.dart';
 import 'theme/tokens.dart';
 import 'ui/board_view.dart';
+import 'ui/cleanup_offer.dart';
 import 'ui/file_drop.dart';
 import 'ui/jira_view.dart' show JiraScreenScope;
 import 'ui/language_switcher.dart';
@@ -35,7 +36,7 @@ void main() {
   // 잡은 오류를 %APPDATA%\pitwall\logs\app.log에 남긴다 (DESIGN.md M6.7). 기존 처리도 그대로 한다.
   ErrorLog(errorLogFile(Platform.environment)).install();
   final settings = SettingsStore.forEnvironment();
-  // 화면 언어를 가장 먼저 정한다 (DESIGN.md 8.1 "언어"). 아래 컨트롤러들이 만드는 문구도 이 언어를 쓴다.
+  // 화면 언어를 가장 먼저 정한다. 아래 컨트롤러들이 만드는 문구도 이 언어를 쓴다.
   final language = LanguageController(settings);
   final supervisor = ServerSupervisor(settings: settings);
   final controller = BoardController(ensureServer: supervisor.ensure)
@@ -43,11 +44,11 @@ void main() {
     ..splitStore = settings
     ..start();
   final theme = ThemeController(settings);
-  // 사이드바 트리 펼침 상태는 같은 설정 파일에 저장한다 (DESIGN.md 8.1 "사이드바 트리와 프로젝트 = 터미널").
+  // 사이드바 트리 펼침 상태는 같은 설정 파일에 저장한다.
   final tree = SidebarTree(settings);
-  // 펫 (DESIGN.md 8.1 "펫 (앱)"). 설정은 같은 app_settings.json의 `pet`.
+  // 펫. 설정은 같은 app_settings.json의 `pet`.
   final pet = PetController(board: controller, store: PetSettingsStore(settings.file), builtin: loadBuiltinPetAsset);
-  // 커스텀 제목 표시줄의 창 명령 (DESIGN.md 8.1 "M6.0 UI 개편" 창 = 상단 바).
+  // 커스텀 제목 표시줄의 창 명령.
   // 창에 파일을 끌어다 놓으면 놓은 자리의 터미널 칸에 경로를 넣는다 (DESIGN.md M6.6 "파일 끌어다 놓기").
   final chrome = WindowChrome()..onFilesDropped = (paths, at) => terminalDropTargets.dropPhysical(paths, at);
   // 앱 안 업데이트 (DESIGN.md M6.6, M6.8). 지난 업데이트 결과를 읽고 작업 폴더를 치운 뒤,
@@ -69,11 +70,11 @@ void main() {
     ),
   );
   unawaited(chrome.init());
-  // Windows 알림·작업 표시줄 깜빡임·창 제목 배지 (DESIGN.md 8.1 "알림 (앱)"). runApp 뒤라 채널을 쓸 수 있다.
+  // Windows 알림·작업 표시줄 깜빡임·창 제목 배지. runApp 뒤라 채널을 쓸 수 있다.
   DesktopNotifier(controller: controller, shell: ChannelDesktopShell()).start();
 }
 
-/// 사이드바 [⋯] "메모리/Git 보기"가 부른다 (DESIGN.md 8.1 "M5.5 메모리/Git 패널").
+/// 사이드바 [⋯] "메모리/Git 보기"가 부른다.
 /// 프로젝트 이름 클릭(그 프로젝트 터미널 열기)과는 별개다. 그 사이 등록 해제된 프로젝트면 아무것도 하지 않는다.
 void openProjectPanels(BuildContext context, BoardController controller, String projectId) {
   for (final pr in controller.board.projects) {
@@ -167,7 +168,7 @@ class PitwallApp extends StatelessWidget {
             // 사이드바·가운데·상단 바·펫은 각자 RepaintBoundary 안에 둔다: 한쪽이 움직여도(펫 프레임,
             // 인박스 시간 글자) 다른 쪽 글자를 다시 칠하지 않는다 (DESIGN.md 13장 2026-12-01 "앱 성능 2차").
             // Jira 화면이 열려 있는 동안만 Jira 화면 상태를 두고 사이드바(Jira 메뉴)와 가운데에 같이 준다
-            // (DESIGN.md 8.1 "사이드바" 화면 메뉴, M6.5-J3 사이드바 하나).
+            // (DESIGN.md M6.5-J3 사이드바 하나).
             return JiraScreenScope(
               create: jiraOpen(controller) ? () => newJiraScreen(controller) : null,
               builder: (context, jira) {
@@ -250,7 +251,10 @@ class PitwallApp extends StatelessWidget {
           // 테마 전환은 즉시 바꾼다 (보간된 중간 색은 의미가 없다).
           themeAnimationDuration: Duration.zero,
           home: Scaffold(
-            body: update == null ? body : RecoveredUpdateNotice(update: update!, child: body),
+            body: CleanupOfferListener(
+              controller: controller,
+              child: update == null ? body : RecoveredUpdateNotice(update: update!, child: body),
+            ),
           ),
         );
       },

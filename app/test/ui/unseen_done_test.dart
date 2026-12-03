@@ -1,4 +1,4 @@
-// 확인하지 않은 완료 표시와 탭의 상태 기호 (DESIGN.md 8.1 "완료 표시", 2026-12-01). 앱 메모리에만 둔다.
+// 확인하지 않은 완료 표시와 탭의 상태 기호 (DESIGN.md 2026-12-01). 앱 메모리에만 둔다.
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';

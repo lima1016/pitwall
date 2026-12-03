@@ -1,4 +1,4 @@
-// M6.3 세션 복원이 쓰는 API 타입 (DESIGN.md 6.1 "세션 복원 API 세부").
+// M6.3 세션 복원이 쓰는 API 타입.
 // 파싱 원칙은 types.dart와 같다: 모르는 값에 크래시하지 않고, 못 읽는 항목만 건너뛴다.
 
 import 'launch_types.dart' show lastSegment;
@@ -18,6 +18,7 @@ class Resumable {
     this.branch,
     this.startedAt,
     this.lastAt,
+    this.name,
   });
 
   /// Claude `session_id` (이어서 하기·지우기의 키).
@@ -34,8 +35,11 @@ class Resumable {
   final DateTime? startedAt;
   final DateTime? lastAt;
 
-  /// 줄에 보일 이름: 브랜치, 없으면 작업 폴더 이름.
-  String get label => branch ?? lastSegment(workspace);
+  /// 사용자가 붙인 세션 이름(탭 이름 바꾸기). 없으면 null.
+  final String? name;
+
+  /// 줄에 보일 이름: 붙인 이름, 없으면 브랜치, 그것도 없으면 작업 폴더 이름.
+  String get label => name ?? branch ?? lastSegment(workspace);
 
   static Resumable? fromJson(Object? json) {
     final m = _as<Map>(json);
@@ -43,6 +47,7 @@ class Resumable {
     final project = _as<String>(m?['project_id']);
     if (m == null || id == null || id.isEmpty || project == null || project.isEmpty) return null;
     final branch = _as<String>(m['branch']);
+    final name = _as<String>(m['name'])?.trim();
     return Resumable(
       sessionId: id,
       projectId: project,
@@ -52,6 +57,7 @@ class Resumable {
       branch: branch == null || branch.isEmpty ? null : branch,
       startedAt: _date(m['started_at']),
       lastAt: _date(m['last_at']),
+      name: name == null || name.isEmpty ? null : name,
     );
   }
 }

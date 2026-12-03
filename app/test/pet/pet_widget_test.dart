@@ -1,4 +1,4 @@
-// 펫 위젯 (DESIGN.md 8.1 "펫 (앱)"): 말풍선 표시/숨김, 끌어 옮기기(패널 위에서도)·오른쪽 클릭, 손바닥 커서,
+// 펫 위: 말풍선 표시/숨김, 끌어 옮기기(패널 위에서도)·오른쪽 클릭, 손바닥 커서,
 // 흐리게, 라이트/다크, 내장 펫 폴백, 펫 창.
 // 펫은 계속 움직이므로 오버레이가 있는 테스트는 pumpAndSettle 대신 pump를 쓴다.
 
@@ -429,7 +429,7 @@ void main() {
 
     await tester.runAsync(() => pet.select(pet.settings.pets.first.id));
     await tester.pump();
-    // 새 그림을 굽는 동안은 바로 전에 구운 그림(내장 펫)을 그대로 그린다 (DESIGN.md 8.1 "펫" CPU).
+    // 새 그림을 굽는 동안은 바로 전에 구운 그림(내장 펫)을 그대로 그린다.
     for (var n = 0; n < 100 && find.byKey(const ValueKey('pet-custom')).evaluate().isEmpty; n++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
       await tester.pump();
@@ -453,7 +453,7 @@ void main() {
         MaterialApp(
           theme: themeFor(palette),
           home: Scaffold(
-            // M6.0: 펫 창 대신 설정 창 "펫" 칸에 같은 위젯이 들어간다 (DESIGN.md 8.1 "M6.0 UI 개편").
+            // M6.0: 펫 창 대신 설정 창 "펫" 칸에 같은 위젯이 들어간다.
             body: SingleChildScrollView(padding: const EdgeInsets.all(24), child: PetSettingsPane(pet: pet)),
           ),
         ),

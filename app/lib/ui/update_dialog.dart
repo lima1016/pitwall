@@ -1,4 +1,4 @@
-// 업데이트 준비와 적용 확인창 (DESIGN.md M6.6 "확인창", M6.8 "준비와 적용 나누기"). 상단 바 알약, 설정 창
+// 업데이트 준비와 적용 확인창. 상단 바 알약, 설정 창
 // [업데이트]·[다시 시작해서 업데이트]·[zip 고르기…]가 같이 쓴다. 준비는 확인창 없이 백그라운드로 하고,
 // 적용(서버를 다시 켜므로 owned 세션이 끝난다)은 확인창에서 [업데이트]를 눌렀을 때만 한다.
 
@@ -24,7 +24,7 @@ Future<void> startUpdate(BuildContext context, UpdateController update) async {
   _reportFailure(messenger, update);
 }
 
-/// zip을 고르면 검증·준비한다 (DESIGN.md M6.8 "zip 파일로 설치"). 적용은 [confirmApply].
+/// zip을 고르면 검증·준비한다. 적용은 [confirmApply].
 Future<void> pickZipUpdate(BuildContext context, UpdateController update) async {
   if (!update.canInstall || update.phase == UpdatePhase.preparing) return;
   final messenger = ScaffoldMessenger.maybeOf(context);
@@ -68,6 +68,7 @@ void _reportFailure(ScaffoldMessengerState? messenger, UpdateController update) 
 String updateFailText(UpdateFailReason r) => switch (r) {
   UpdateFailReason.download => L.updateFailDownload,
   UpdateFailReason.checksum => L.updateFailChecksum,
+  UpdateFailReason.signature => L.updateFailSignature,
   UpdateFailReason.archive => L.updateFailArchive,
   UpdateFailReason.files => L.updateFailFiles,
   UpdateFailReason.launch => L.updateFailLaunch,
@@ -138,7 +139,7 @@ class UpdateConfirmDialog extends StatelessWidget {
   }
 }
 
-/// 지난 업데이트 결과를 앱이 뜬 뒤 한 번 알린다 (DESIGN.md M6.8 "다음 실행 때").
+/// 지난 업데이트 결과를 앱이 뜬 뒤 한 번 알린다.
 class RecoveredUpdateNotice extends StatefulWidget {
   const RecoveredUpdateNotice({super.key, required this.update, required this.child});
   final UpdateController update;

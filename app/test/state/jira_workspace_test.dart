@@ -347,12 +347,12 @@ void main() {
     expect(c.saveView('  '), isFalse);
     expect(c.saveView('PW 진행 중'), isTrue);
     c.renameView(c.views.single, '바뀐 이름');
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await c.saved; // 정해진 시간이 아니라 저장이 끝날 때까지 기다린다 (바쁠 때 50ms를 넘겼다).
     final loaded = SettingsStore(File('${dir.path}/app_settings.json')).loadJiraViews();
     expect(loaded.single.name, '바뀐 이름');
     expect(loaded.single.jql, c.builtJql);
     c.deleteView(c.views.single);
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await c.saved; // 정해진 시간이 아니라 저장이 끝날 때까지 기다린다 (바쁠 때 50ms를 넘겼다).
     expect(store.loadJiraViews(), isEmpty);
     for (var i = 0; i < 31; i++) {
       c.saveView('v$i');

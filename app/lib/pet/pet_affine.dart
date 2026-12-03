@@ -1,4 +1,4 @@
-// 2D 아핀 변환 (DESIGN.md 8.1 "펫 (앱)" 움직이는 SVG). Flutter에 의존하지 않아 isolate에서도 쓴다.
+// 2D 아핀 변환. Flutter에 의존하지 않아 isolate에서도 쓴다.
 // SVG 행렬과 같은 뜻: x' = a·x + c·y + e, y' = b·x + d·y + f.
 
 import 'dart:math' as math;

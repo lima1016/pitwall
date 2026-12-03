@@ -34,7 +34,7 @@ pub fn hook_command(exe: &Path, kind: HookKind) -> String {
 /// 세션 hook으로 실행될 때 `pitwall hook <event>` 뒤에 붙는 표시 (DESIGN.md 4.5 "세션 hook").
 pub const SESSION_FLAG: &str = "--session";
 
-/// owned 세션의 statusLine 명령 (DESIGN.md 4.5 "세션 컨텍스트"). hook 명령처럼 `/` 경로를 따옴표로 감싼다.
+/// owned 세션의 statusLine 명령. hook 명령처럼 `/` 경로를 따옴표로 감싼다.
 pub fn statusline_command(exe: &Path) -> String {
     let exe = exe.to_string_lossy().replace('\\', "/");
     format!("\"{exe}\" statusline")
@@ -61,16 +61,13 @@ pub fn session_settings(exe: &Path) -> Value {
 }
 
 /// [`session_settings`]를 파일로 쓴다(폴더가 없으면 만든다). 같은 내용이면 다시 써도 된다.
+/// 원자적으로 쓴다: 쓰는 도중에 Claude가 읽어도 반쯤 쓴 JSON을 보지 않는다.
 pub fn write_session_settings(path: &Path, exe: &Path) -> Result<(), InitError> {
-    let io = |source| InitError::Io {
+    let text = serde_json::to_string_pretty(&session_settings(exe)).expect("json");
+    pitwall_core::atomic_file::write_atomic(path, text.as_bytes()).map_err(|source| InitError::Io {
         path: path.to_path_buf(),
         source,
-    };
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(io)?;
-    }
-    let text = serde_json::to_string_pretty(&session_settings(exe)).expect("json");
-    std::fs::write(path, text).map_err(io)
+    })
 }
 
 /// pitwall이 추가한 명령인지. 실행 파일 이름(`pitwall`, `pitwall.exe`, hook 사본 `pitwall-hook(.exe)`)과
@@ -198,7 +195,7 @@ fn read_settings(path: &Path) -> Result<Option<String>, InitError> {
     }
 }
 
-/// hook 설치 상태 (DESIGN.md 4.1 "앱에서 연결하기").
+/// hook 설치 상태.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum HookState {
@@ -508,7 +505,7 @@ mod tests {
         }
     }
 
-    /// owned 세션의 상태 줄은 `pitwall statusline` (DESIGN.md 4.5 "세션 컨텍스트").
+    /// owned 세션의 상태 줄은 `pitwall statusline`.
     #[test]
     fn session_settings_set_the_statusline_command() {
         let v = session_settings(&exe());

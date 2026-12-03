@@ -1,4 +1,4 @@
-// M5.5 메모리/Git 패널 화면 (DESIGN.md 8.1 "M5.5 메모리/Git 패널").
+// M5.5 메모리/Git 패널 화면.
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';

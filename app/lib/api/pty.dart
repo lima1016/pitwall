@@ -2,7 +2,7 @@
 //
 // - 터미널은 owned `tag`로 구분하고, 서버에도 tag로 보낸다 (서버는 id와 tag 둘 다 받는다).
 // - 연결마다 tag당 `pty.attach`를 한 번만 보낸다. 다시 attach하면 링버퍼가 또 와서
-//   화면에 두 번 그려지기 때문이다 (DESIGN.md 8장, 13장).
+//   화면에 두 번 그려지기 때문이다 (DESIGN.md 13장).
 // - 화면이 하나도 남지 않은 지 [detachAfter]가 지난 tag는 `pty.detach`를 보내고 보관 출력을 버린다.
 //   안 보는 세션의 출력이 계속 오지 않게 한다. 다시 보면 새로 attach해서 서버 링버퍼로 복원한다
 //   (DESIGN.md M6.7 오래 켜 두기). 타이머 없이 출력이 오거나 화면이 붙을 때 한꺼번에 정리한다:
@@ -17,6 +17,7 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
+import 'dart:typed_data' show BytesBuilder;
 
 import 'package:flutter/foundation.dart';
 
@@ -29,11 +30,11 @@ abstract interface class PtyView {
   /// 화면을 지운다. 다시 연결해서 서버 링버퍼부터 다시 받을 때 부른다.
   void reset();
 
-  /// 키 입력 포커스를 잡는다 (파일 탭 [@ 세션에 넣기] 뒤, DESIGN.md 8.1 "오른쪽 패널 파일 탭").
+  /// 키 입력 포커스를 잡는다 (파일 탭 [@ 세션에 넣기] 뒤).
   void focus();
 
   /// 다시 그리는 중: 이어지는 출력은 [cols]×[rows] 터미널에 그렸던 것이다. 그 크기로 그린다.
-  /// 서버에 크기를 보내지 않는다 (DESIGN.md 4.5 "크기 기록").
+  /// 서버에 크기를 보내지 않는다.
   void replaySize(int cols, int rows);
 
   /// 다시 그리기가 끝났다. 자기 화면 크기로 돌아간다.
@@ -48,22 +49,17 @@ const Object _replayEnd = #replayEnd;
 
 /// 조각들을 화면에 넘길 차례로 편다: 바이트, 크기([SizeMark]), 끝([_replayEnd]).
 /// 크기 표시가 하나도 없으면 null (예전처럼 바이트만 넘긴다). 바이트 없이 이어진 크기는 마지막 것만 남긴다.
-List<Object>? _replayItems(List<Uint8List> chunks) {
+List<Object>? _replayItems(Iterable<Uint8List> chunks) {
   if (!chunks.any((c) => _marks[c] != null)) return null;
   final items = <Object>[];
-  void bytes(Uint8List b) {
-    if (b.isEmpty) return;
-    final last = items.isEmpty ? null : items.last;
-    if (last is Uint8List) {
-      items[items.length - 1] = Uint8List(last.length + b.length)
-        ..setRange(0, last.length, last)
-        ..setRange(last.length, last.length + b.length, b);
-    } else {
-      items.add(b);
-    }
+  // 크기 표시 사이의 바이트는 모았다가 구간마다 한 번만 이어 붙인다(조각마다 복사하면 O(n²)).
+  final run = BytesBuilder(copy: false);
+  void flush() {
+    if (run.isNotEmpty) items.add(run.takeBytes());
   }
 
   void size(SizeMark m) {
+    flush();
     if (items.isNotEmpty && items.last is SizeMark) items.removeLast();
     items.add(m);
   }
@@ -72,12 +68,13 @@ List<Object>? _replayItems(List<Uint8List> chunks) {
     var pos = 0;
     for (final m in _marks[c] ?? const <SizeMark>[]) {
       final at = m.offset.clamp(pos, c.length);
-      bytes(Uint8List.sublistView(c, pos, at));
+      if (at > pos) run.add(Uint8List.sublistView(c, pos, at));
       size(m);
       pos = at;
     }
-    bytes(Uint8List.sublistView(c, pos));
+    if (pos < c.length) run.add(Uint8List.sublistView(c, pos));
   }
+  flush();
   items.add(_replayEnd);
   return items;
 }
@@ -100,9 +97,9 @@ class _Feed {
 
   /// 여러 조각(화면을 다시 열 때의 보관 출력)을 한 묶음으로. 합이 [slice] 이하이고 줄이 비어 있으면 바로 넘긴다.
   /// 크기 표시가 붙은 조각이 있으면 다시 그리기다: 구간마다 그 크기로 그리고 끝을 알린다 (DESIGN.md 4.5).
-  void addAll(List<Uint8List> chunks) {
+  void addAll(Iterable<Uint8List> chunks) {
     if (_closed || chunks.isEmpty) return;
-    final items = _replayItems(chunks) ?? chunks;
+    final Iterable<Object> items = _replayItems(chunks) ?? chunks;
     final total = items.fold<int>(0, (n, c) => n + (c is Uint8List ? c.length : 0));
     if (_queue.isEmpty && !_scheduled && total <= slice) {
       items.forEach(_deliver);
@@ -176,7 +173,7 @@ class _Entry {
   final views = <PtyView, _Feed>{};
 
   /// 이 연결에서 받은 출력. 화면을 다시 열 때 다시 그린다.
-  final chunks = <Uint8List>[];
+  final chunks = ListQueue<Uint8List>();
   int size = 0;
   bool attached = false;
   (int, int)? lastSize;
@@ -435,7 +432,7 @@ class PtyHub {
     entry.size += bytes.length;
     SizeMark? dropped;
     while (entry.size > maxBuffer && entry.chunks.length > 1) {
-      final old = entry.chunks.removeAt(0);
+      final old = entry.chunks.removeFirst();
       entry.size -= old.length;
       dropped = _marks[old]?.last ?? dropped;
     }
@@ -443,7 +440,7 @@ class PtyHub {
     if (dropped != null) {
       final start = Uint8List(0);
       _marks[start] = [SizeMark(offset: 0, cols: dropped.cols, rows: dropped.rows)];
-      entry.chunks.insert(0, start);
+      entry.chunks.addFirst(start);
     }
     for (final feed in entry.views.values.toList()) {
       feed.add(bytes);

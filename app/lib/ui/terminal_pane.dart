@@ -1,4 +1,4 @@
-// owned 세션 터미널 (xterm 패키지). 웹 Terminal.tsx와 같은 역할 (DESIGN.md 8.1, 9장 M5.2).
+// owned 세션 터미널 (xterm 패키지). 웹 Terminal.tsx와 같은 역할 (DESIGN.md 9장 M5.2).
 // 서버가 attach 때 링버퍼를 먼저 보내고 실시간 출력을 이어 보낸다. 출력은 해석하지 않고 그대로 그린다.
 // 입력 내용은 로그에 남기지 않는다.
 //
@@ -16,8 +16,9 @@ import 'package:xterm2/xterm.dart';
 import '../api/pty.dart';
 import '../theme/tokens.dart';
 import 'file_drop.dart';
+import 'terminal_links.dart';
 
-/// 터미널 키 (DESIGN.md 8.1 "M5.2 터미널 키", 13장).
+/// 터미널 키 (DESIGN.md 13장).
 /// Ctrl+C는 넣지 않아 항상 PTY로 간다. 기본 단축키의 Ctrl+A(전체 선택)는 셸의 줄 처음 이동과 겹쳐 뺀다.
 /// Ctrl+V·Alt+V·Shift+Insert는 여기 두지 않고 [TerminalPane]이 먼저 받는다 (M6.6 이미지 붙여넣기).
 /// Ctrl+Insert(복사)·Shift+Insert(붙여넣기)는 Windows 터미널의 표준 키다(13장 2026-12-02).
@@ -57,7 +58,17 @@ class _TerminalSink implements Sink<String> {
 }
 
 class TerminalPane extends StatefulWidget {
-  const TerminalPane({super.key, required this.hub, required this.tag, this.readOnly = false, this.autofocus = true});
+  const TerminalPane({
+    super.key,
+    required this.hub,
+    required this.tag,
+    this.readOnly = false,
+    this.autofocus = true,
+    this.workspace,
+  });
+
+  /// 세션 작업 위치. 경로 Ctrl+클릭에서 상대 경로의 기준이다.
+  final String? workspace;
 
   final PtyHub hub;
 
@@ -68,7 +79,7 @@ class TerminalPane extends StatefulWidget {
   final bool readOnly;
 
   /// 스스로 포커스를 잡는다 (들어올 때, 다시 연결될 때, false → true로 바뀔 때).
-  /// 분할 화면에서는 활성 칸만 true라 키 입력이 활성 칸 터미널로만 간다 (DESIGN.md 8.1).
+  /// 분할 화면에서는 활성 칸만 true라 키 입력이 활성 칸 터미널로만 간다.
   /// 누르면 이 값과 상관없이 포커스를 잡는다.
   final bool autofocus;
 
@@ -106,10 +117,12 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     _focus.addListener(_syncInput);
     _focusSoon();
     terminalDropTargets.add(this);
+    HardwareKeyboard.instance.addHandler(_onModifier);
   }
 
   /// 새 터미널과 UTF-8 스트리밍 디코더. 조각 경계에서 잘린 멀티바이트 문자(한글)를 이어 붙인다.
   void _newTerminal() {
+    _clearLink(rebuild: false); // 밑줄은 지난 터미널 버퍼의 칸을 가리킨다.
     // 서버 PTY는 Windows에서 ConPTY다. 줄 끝을 공백으로 채우고 다음 줄로 가므로 그 줄바꿈을 진짜 줄바꿈으로 본다.
     final terminal = Terminal(maxLines: terminalScrollback, windowsPtyMode: Platform.isWindows);
     terminal.onOutput = (data) {
@@ -134,7 +147,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   @override
   void write(Uint8List data) => _decoder.add(data);
 
-  /// 지난 출력을 그때 크기로 다시 그리는 중 (DESIGN.md 4.5 "크기 기록"). 이동안 크기를 서버에 보내지 않는다.
+  /// 지난 출력을 그때 크기로 다시 그리는 중. 이동안 크기를 서버에 보내지 않는다.
   bool _replaying = false;
 
   /// 화면(레이아웃)이 정한 마지막 크기. 다시 그리기가 끝나면 이 크기로 돌아온다. 아직 레이아웃 전이면 null.
@@ -218,6 +231,8 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
 
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_onModifier);
+    _clearLink(rebuild: false);
     terminalDropTargets.remove(this);
     _unsubscribe?.call();
     _focus.removeListener(_syncInput);
@@ -467,6 +482,106 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   @override
   void performPrivateCommand(String action, Map<String, dynamic> data) {}
 
+  // ---- 경로 Ctrl+클릭 ----
+
+  /// 마우스가 마지막으로 있던 화면 좌표. 벗어나면 null.
+  Offset? _hoverAt;
+
+  /// 왼쪽 버튼을 누른 화면 좌표. 떼는 자리가 가까우면 클릭으로 본다.
+  Offset? _downAt;
+
+  /// 지금 밑줄을 친 경로와 그 칸(0번부터, 끝은 제외).
+  TerminalUnderline? _underline;
+  ({int y, int x1, int x2})? _linkCells;
+
+  /// 누름과 뗌 사이 이보다 멀리 움직이면 끌기(선택)다.
+  static const _clickSlop = 4.0;
+
+  bool get _ctrl => HardwareKeyboard.instance.isControlPressed;
+
+  /// Ctrl을 누르거나 떼면 마우스 아래 밑줄을 다시 본다. 키는 그대로 흘려보낸다.
+  bool _onModifier(KeyEvent e) {
+    final k = e.logicalKey;
+    if (k == LogicalKeyboardKey.controlLeft || k == LogicalKeyboardKey.controlRight) _refreshLink();
+    return false;
+  }
+
+  /// [global] 자리 글자의 경로와 그 칸. 경로가 아니거나 없으면 null.
+  (TerminalPath, ({int y, int x1, int x2}))? _linkAt(Offset global) {
+    final view = _viewKey.currentState;
+    if (view == null) return null;
+    final rt = view.renderTerminal;
+    final local = rt.globalToLocal(global);
+    if (!(Offset.zero & rt.size).contains(local)) return null;
+    final cell = rt.getCellOffset(local);
+    final lines = _terminal.buffer.lines;
+    if (cell.y < 0 || cell.y >= lines.length) return null;
+    final line = lines[cell.y];
+    // 칸 ↔ 글자 위치. 넓은 글자(한글)의 둘째 칸은 앞 글자와 같은 위치다.
+    final text = StringBuffer();
+    final cellOfIndex = <int>[];
+    final indexOfCell = List<int>.filled(line.length, 0);
+    for (var i = 0; i < line.length; i++) {
+      if (line.getWidth(i) == 0 && i > 0 && line.getWidth(i - 1) == 2) {
+        indexOfCell[i] = indexOfCell[i - 1];
+        continue;
+      }
+      final code = line.getCodePoint(i);
+      final ch = code == 0 ? ' ' : String.fromCharCode(code);
+      indexOfCell[i] = text.length;
+      text.write(ch);
+      for (var u = 0; u < ch.length; u++) {
+        cellOfIndex.add(i);
+      }
+    }
+    if (cell.x >= line.length) return null;
+    final found = pathCandidateAt(text.toString(), indexOfCell[cell.x]);
+    if (found == null) return null;
+    final target = resolveTerminalPath(found.path, widget.workspace);
+    if (target == null) return null;
+    final last = cellOfIndex[found.end - 1];
+    final x2 = last + (line.getWidth(last) == 2 ? 2 : 1);
+    return (target, (y: cell.y, x1: cellOfIndex[found.start], x2: x2));
+  }
+
+  void _refreshLink() {
+    if (!mounted) return;
+    final at = _hoverAt;
+    final hit = at != null && _ctrl ? _linkAt(at) : null;
+    if (hit == null) {
+      _clearLink();
+      return;
+    }
+    final cells = hit.$2;
+    if (cells == _linkCells) return;
+    _underline?.dispose();
+    _underline = _controller.underline(
+      p1: _terminal.buffer.createAnchor(cells.x1, cells.y),
+      p2: _terminal.buffer.createAnchor(cells.x2, cells.y),
+      color: context.pal.accent,
+    );
+    setState(() => _linkCells = cells);
+  }
+
+  void _clearLink({bool rebuild = true}) {
+    if (_underline == null && _linkCells == null) return;
+    _underline?.dispose();
+    _underline = null;
+    if (rebuild && mounted) {
+      setState(() => _linkCells = null);
+    } else {
+      _linkCells = null;
+    }
+  }
+
+  void _onPointerUp(PointerUpEvent e) {
+    final down = _downAt;
+    _downAt = null;
+    if (down == null || !_ctrl || (e.position - down).distance > _clickSlop) return;
+    final hit = _linkAt(e.position);
+    if (hit != null) explorerLauncher(explorerArgs(hit.$1));
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
@@ -482,32 +597,45 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
             if (_composing != null) _applyComposing();
           });
         }
-        return Listener(
-          // 터미널을 누르면 확실히 포커스를 잡는다. 제스처 경쟁에 끼지 않아 선택·드래그는 그대로다.
-          onPointerDown: (e) {
-            if (!widget.readOnly && e.buttons == kPrimaryButton) _takeFocus();
+        return MouseRegion(
+          onExit: (_) {
+            _hoverAt = null;
+            _clearLink();
           },
-          child: TerminalView(
-            _terminal,
-            key: _viewKey,
-            controller: _controller,
-            focusNode: _focus,
-            theme: p.terminal,
-            textStyle: const TerminalStyle(
-              fontSize: 13,
-              fontFamily: F.mono,
-              fontFamilyFallback: [...F.monoFallback, 'Segoe UI Emoji'],
+          child: Listener(
+            // 터미널을 누르면 확실히 포커스를 잡는다. 제스처 경쟁에 끼지 않아 선택·드래그는 그대로다.
+            onPointerDown: (e) {
+              _downAt = e.buttons == kPrimaryButton ? e.position : null;
+              if (!widget.readOnly && e.buttons == kPrimaryButton) _takeFocus();
+            },
+            onPointerUp: _onPointerUp,
+            onPointerHover: (e) {
+              _hoverAt = e.position;
+              _refreshLink();
+            },
+            child: TerminalView(
+              _terminal,
+              key: _viewKey,
+              controller: _controller,
+              focusNode: _focus,
+              theme: p.terminal,
+              textStyle: const TerminalStyle(
+                fontSize: 13,
+                fontFamily: F.mono,
+                fontFamilyFallback: [...F.monoFallback, 'Segoe UI Emoji'],
+              ),
+              padding: const EdgeInsets.all(S.s2),
+              readOnly: widget.readOnly,
+              // 내장 텍스트 입력은 끈다. 글자 키는 키 이벤트의 character로, IME는 위 TextInputClient로 받는다.
+              hardwareKeyboardOnly: true,
+              onKeyEvent: _onKeyEvent,
+              keyboardAppearance: p.brightness,
+              cursorType: TerminalCursorType.block,
+              // 프로그램이 깜박임을 요청해도 깜박이지 않는다. 깜박일 때마다 터미널을 다시 그린다.
+              cursorBlink: false,
+              shortcuts: terminalShortcuts,
+              mouseCursor: _linkCells == null ? SystemMouseCursors.text : SystemMouseCursors.click,
             ),
-            padding: const EdgeInsets.all(S.s2),
-            readOnly: widget.readOnly,
-            // 내장 텍스트 입력은 끈다. 글자 키는 키 이벤트의 character로, IME는 위 TextInputClient로 받는다.
-            hardwareKeyboardOnly: true,
-            onKeyEvent: _onKeyEvent,
-            keyboardAppearance: p.brightness,
-            cursorType: TerminalCursorType.block,
-            // 프로그램이 깜박임을 요청해도 깜박이지 않는다. 깜박일 때마다 터미널을 다시 그린다.
-            cursorBlink: false,
-            shortcuts: terminalShortcuts,
           ),
         );
       },

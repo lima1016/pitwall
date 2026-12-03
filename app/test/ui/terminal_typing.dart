@@ -1,4 +1,4 @@
-// 터미널 글자 입력을 Windows 엔진처럼 흉내 낸다 (DESIGN.md 11장 "한글 IME").
+// 터미널 글자 입력을 Windows 엔진처럼 흉내 낸다.
 // 처리되지 않은 글자 키는 엔진이 텍스트 입력 버퍼에 덧붙이고 버퍼 전체를 updateEditingValue로 보낸다.
 // 앱이 setEditingState로 버퍼를 비우면 그 뒤부터 빈 버퍼에 덧붙인다.
 

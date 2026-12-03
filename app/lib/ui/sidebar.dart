@@ -1,4 +1,4 @@
-// 왼쪽 사이드바 (DESIGN.md 8장, 8.1 M5.3): 맨 위 화면 메뉴 [세션 · 대시보드 · Jira](M6.5-J3), [프로젝트 추가],
+// 왼쪽 사이드바 (DESIGN.md M5.3): 맨 위 화면 메뉴 [세션 · 대시보드 · Jira](M6.5-J3), [프로젝트 추가],
 // 전체 세션·프로젝트·미분류 줄, 연결 상태. Jira 화면에서는 화면 메뉴 아래가 Jira 메뉴다(사이드바 하나).
 // 프로젝트 줄: 꺾쇠 + 이름 + 상태 점(종류별 하나) + 살아 있는 수·대기 배지. 호버/포커스 때 [▶] 바로 시작과 [⋯] 메뉴.
 // 트리 (8.1 "사이드바 트리와 프로젝트 = 터미널"): 프로젝트 줄을 누르면 펼쳐지고 그 프로젝트 터미널이 열린다
@@ -7,6 +7,7 @@
 
 import 'dart:async';
 
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
 import '../api/hooks_types.dart';
@@ -20,31 +21,36 @@ import '../state/inbox.dart';
 import '../state/jira_screen.dart';
 import '../state/project_dots.dart';
 import '../state/project_nav.dart';
+import '../state/session_groups.dart';
 import '../state/sidebar_tree.dart';
 import '../theme/project_color.dart';
 import '../theme/tokens.dart';
 import 'add_project_dialog.dart';
 import 'common.dart';
 import 'dialog_kit.dart';
+import 'context_menu.dart';
 import 'hooks_connect.dart' show showHooksConnectDialog;
 import 'jira/jira_common.dart' show JiraMark;
 import 'jira_view.dart' show JiraScreenNav, UnreadBadge;
 import 'new_session_dialog.dart';
+import 'session_rename_dialog.dart';
 import 'sidebar_resume.dart';
 import 'sidebar_tree.dart';
+import 'slop_draggable.dart';
+import 'stop_confirm.dart';
 
 class Sidebar extends StatefulWidget {
   const Sidebar({super.key, required this.controller, this.onOpenPanels, this.now, this.tree, this.jira});
   final BoardController controller;
 
   /// Jira 화면 상태. 있으면(Jira 화면) 프로젝트 목록 대신 화면 메뉴 아래 Jira 메뉴를 그린다
-  /// (DESIGN.md 8.1 "사이드바" 화면 메뉴, M6.5-J3 사이드바 하나).
+  /// (DESIGN.md M6.5-J3 사이드바 하나).
   final JiraScreen? jira;
 
   /// [⋯] 메뉴의 "메모리/Git 보기". null이면 항목을 숨긴다 (패널은 따로 만들어 병합 때 잇는다).
   final void Function(String projectId)? onOpenPanels;
 
-  /// 새 worktree 브랜치 기본값의 시각. 테스트에서 바꿔 끼운다.
+  /// 지금 시각(경과 시간 표시). 테스트에서 바꿔 끼운다.
   final DateTime Function()? now;
 
   /// 트리 펼침 상태. null이면 저장하지 않는 자체 상태를 쓴다 (테스트).
@@ -57,57 +63,91 @@ class Sidebar extends StatefulWidget {
 }
 
 class _SidebarState extends State<Sidebar> {
-  // 프로젝트 끌기 (DESIGN.md 8.1 "사이드바 개편" 순서 바꾸기). 끄는 동안 모든 프로젝트를 접어 줄만 보이게 해서
-  // 세션이 많은 프로젝트도 한 줄 높이만큼만 움직이면 자리가 바뀐다. 놓으면 펼침은 그대로 돌아온다.
+  // 프로젝트 끌기 (DESIGN.md 2026-12-04). 끄는 동안 아무것도 접거나 옮기지 않는다:
+  // 잡은 줄은 제자리에서 흐려지고, 이름표가 마우스를 따라오며, 놓일 자리에 가로선이 보인다.
   final _scroll = ScrollController();
   final _listKey = GlobalKey();
-  _ProjectDrag? _drag;
+
+  /// 프로젝트 묶음(줄 + 펼친 세션)마다 하나. 놓일 자리를 포인터 위치로 고를 때 쓴다.
+  final _blockKeys = <String, GlobalKey>{};
+  ({List<String> ids, String id, int from})? _drag;
+
+  /// 놓일 자리: [_drag]의 `ids`에서 이 번째 묶음 앞(길이와 같으면 맨 끝). 제자리면 null.
+  int? _slot;
+  double? _pointerY;
   Timer? _edgeTimer;
 
   /// 가장자리 자동 스크롤: 목록 위·아래 이 거리 안이면 프레임마다 [_edgeStep]px씩 굴린다.
   static const _edgeZone = 32.0;
   static const _edgeStep = 8.0;
 
-  void _dragStart(List<String> ids, String id, double rowHeight) {
+  void _dragStart(List<String> ids, String id) {
     final from = ids.indexOf(id);
     if (from < 0) return;
-    // 줄 사이 간격 = 줄 높이 + 구분선(1px + 위아래 4px).
-    setState(() => _drag = _ProjectDrag(ids: ids, id: id, from: from, extent: rowHeight + 9));
+    setState(() {
+      _drag = (ids: ids, id: id, from: from);
+      _slot = null;
+    });
   }
 
-  void _dragUpdate(DragUpdateDetails d) {
-    final drag = _drag;
-    if (drag == null) return;
-    drag.pointerY = d.globalPosition.dy;
-    setState(() => drag.moveBy(d.delta.dy));
+  /// 포인터 움직임은 사이드바 전체의 [Listener]로 받는다. 잡은 줄이 스크롤되어 사라져도(목록이 지운다) 끌기가
+  /// 이어지게 하려는 것이다(그 줄의 `Draggable` 콜백은 그때 멈춘다).
+  void _pointerMove(PointerMoveEvent e) {
+    if (_drag == null) return;
+    _pointerY = e.position.dy;
+    _updateSlot();
     _edgeTimer ??= Timer.periodic(const Duration(milliseconds: 16), (_) => _edgeScroll());
   }
 
-  /// 포인터가 목록 위·아래 가장자리에 있으면 사이드바를 굴리고, 굴린 만큼 끄는 줄도 같이 옮긴다.
-  void _edgeScroll() {
+  /// 포인터가 어느 묶음의 위 절반이면 그 앞, 아래 절반이면 그 뒤. 자기 앞·뒤는 제자리(null).
+  void _updateSlot() {
     final drag = _drag;
+    final y = _pointerY;
+    if (drag == null || y == null) return;
+    var slot = drag.ids.length;
+    for (var i = 0; i < drag.ids.length; i++) {
+      final box = _blockKeys[drag.ids[i]]?.currentContext?.findRenderObject() as RenderBox?;
+      if (box == null || !box.attached || !box.hasSize) continue;
+      if (y < box.localToGlobal(Offset.zero).dy + box.size.height / 2) {
+        slot = i;
+        break;
+      }
+    }
+    final next = slot == drag.from || slot == drag.from + 1 ? null : slot;
+    if (next != _slot) setState(() => _slot = next);
+  }
+
+  /// 포인터가 목록 위·아래 가장자리에 있으면 사이드바를 굴리고, 굴린 뒤 놓일 자리를 다시 고른다.
+  void _edgeScroll() {
     final box = _listKey.currentContext?.findRenderObject() as RenderBox?;
-    final y = drag?.pointerY;
-    if (drag == null || box == null || y == null || !_scroll.hasClients) return;
+    final y = _pointerY;
+    if (_drag == null || box == null || y == null || !_scroll.hasClients) return;
     final top = box.localToGlobal(Offset.zero).dy;
     final bottom = top + box.size.height;
     final dir = y < top + _edgeZone ? -1.0 : (y > bottom - _edgeZone ? 1.0 : 0.0);
     if (dir == 0) return;
     final pos = _scroll.position;
     final next = (pos.pixels + dir * _edgeStep).clamp(pos.minScrollExtent, pos.maxScrollExtent);
-    final moved = next - pos.pixels;
-    if (moved == 0) return;
+    if (next == pos.pixels) return;
     _scroll.jumpTo(next);
-    setState(() => drag.moveBy(moved));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _updateSlot();
+    });
   }
 
-  void _dragEnd(SidebarTree tree) {
+  void _dragEnd() {
+    final tree = _tree;
     final drag = _drag;
+    final slot = _slot;
     _edgeTimer?.cancel();
     _edgeTimer = null;
+    _pointerY = null;
     if (drag == null) return;
-    setState(() => _drag = null);
-    if (drag.to != drag.from) tree.moveProject(drag.ids, drag.id, drag.to);
+    setState(() {
+      _drag = null;
+      _slot = null;
+    });
+    if (slot != null) tree.moveProject(drag.ids, drag.id, slot > drag.from ? slot - 1 : slot);
   }
 
   SidebarTree? _own;
@@ -121,6 +161,13 @@ class _SidebarState extends State<Sidebar> {
 
   /// "이어서 하기"를 편 프로젝트 (M6.3). 저장하지 않는다.
   final _resumeOpen = <String>{};
+
+  /// 접은 세션 그룹 `프로젝트 id/그룹 id`. 저장하지 않는다(기본 펼침).
+  final _groupClosed = <String>{};
+
+  /// 줄 안 입력칸으로 이름을 받는 중인 그룹. [groupId]가 null이면
+  /// 새 그룹(그룹들 맨 아래 입력칸 줄), [move]는 만든 뒤 넣을 세션. 저장하지 않는다.
+  ({String projectId, String? groupId, Session? move})? _editing;
 
   /// 처음 받은 이어서 할 세션 목록이면 그 프로젝트와 "이어서 하기"를 한 번 펼친다. 빌드 뒤에 바꾼다.
   void _consumeResumeAutoExpand(SidebarTree tree) {
@@ -146,11 +193,16 @@ class _SidebarState extends State<Sidebar> {
   }
 
   // Tab 순서는 위젯 순서(위에서 아래)로 한다. 읽기 순서 정책은 줄 안에 꺾쇠·[▶]·[⋯]가 겹친 프로젝트 줄에서
-  // 같은 줄을 오가며 빠져나오지 못했다 (DESIGN.md 8.1 "키보드 접근성").
+  // 같은 줄을 오가며 빠져나오지 못했다.
   @override
   Widget build(BuildContext context) => FocusTraversalGroup(
     policy: WidgetOrderTraversalPolicy(),
-    child: ListenableBuilder(listenable: _tree, builder: (context, _) => _build(context)),
+    child: Listener(
+      onPointerMove: _pointerMove,
+      onPointerUp: (_) => _dragEnd(),
+      onPointerCancel: (_) => _dragEnd(),
+      child: ListenableBuilder(listenable: _tree, builder: (context, _) => _build(context)),
+    ),
   );
 
   BoardController get controller => widget.controller;
@@ -202,15 +254,11 @@ class _SidebarState extends State<Sidebar> {
 
     final saved = tree.ordered(board.projects, (pr) => pr.id);
     final ids = [for (final pr in saved) pr.id];
-    // 끄는 중이면 끄는 프로젝트를 지금 자리(to)에 둔 순서로 그린다.
-    final drag = _drag;
-    final ordered = drag == null || !ids.contains(drag.id)
-        ? saved
-        : ([...saved]
-            ..remove(saved[ids.indexOf(drag.id)])
-            ..insert(drag.to, saved[ids.indexOf(drag.id)]));
+    final ordered = saved;
+    _blockKeys.removeWhere((id, _) => !ids.contains(id));
+    final slot = _drag == null ? null : _slot;
 
-    // 프로젝트 묶음 (DESIGN.md 8.1 "사이드바 개편"): 첫 묶음이 아니면 위에 구분선, 세션 안내선은 프로젝트 색.
+    // 프로젝트 묶: 첫 묶음이 아니면 위에 구분선, 세션 안내선은 프로젝트 색.
     Widget project(ProjectSummary pr, {required int index}) {
       final first = index == 0;
       final body = _projectBody(
@@ -224,12 +272,19 @@ class _SidebarState extends State<Sidebar> {
         ids: ids,
         index: index,
       );
-      // 끄는 줄은 놓일 자리(to)에서 포인터를 따라 남은 만큼 옮겨 그린다. 구분선은 자리(slot)에 붙어 제자리에 있고,
-      // 바탕색도 바꾸지 않는다 (2026-12-02 사용자 피드백). 위젯 구조는 끌기 전후로 같게 둔다(바뀌면 끌기 제스처가 끊긴다).
-      final dragging = drag != null && drag.id == pr.id;
+      // 놓일 자리 선: 그 묶음 위(맨 끝이면 마지막 묶음 아래)에 2px accent. 줄 높이를 바꾸지 않게 위에 그린다.
+      // 위젯 구조는 끌기 전후로 같게 둔다(바뀌면 끌기 제스처가 끊긴다).
+      final line = BorderSide(color: p.accent, width: 2);
+      final mark = slot == index
+          ? Border(top: line)
+          : (slot == ordered.length && index == ordered.length - 1 ? Border(bottom: line) : null);
       return KeyedSubtree(
         key: ValueKey('tree-${pr.id}'),
-        child: Column(
+        child: DecoratedBox(
+          key: _blockKeys.putIfAbsent(pr.id, GlobalKey.new),
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(border: mark),
+          child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (!first)
@@ -239,8 +294,9 @@ class _SidebarState extends State<Sidebar> {
                 margin: const EdgeInsets.fromLTRB(S.s2, 4, S.s2, 4),
                 color: p.lineSoft,
               ),
-            Transform.translate(offset: Offset(0, dragging ? drag.residual : 0), child: body),
-          ],
+              body,
+            ],
+          ),
         ),
       );
     }
@@ -264,7 +320,7 @@ class _SidebarState extends State<Sidebar> {
           item('all', L.projectsAll, const AllFilter(), icon: Icons.space_dashboard_outlined),
         ],
       ),
-      // 프로젝트들. 끌어서 순서 바꾸기는 각 줄의 세로 끌기(_dragStart/_dragUpdate/_dragEnd).
+      // 프로젝트들. 끌어서 순서 바꾸기는 각 줄의 끌기(_dragStart, 사이드바 Listener의 _pointerMove/_dragEnd).
       SliverList.list(children: [for (var i = 0; i < ordered.length; i++) project(ordered[i], index: i)]),
       SliverList.list(
         children: [
@@ -329,7 +385,7 @@ class _SidebarState extends State<Sidebar> {
     final open = widget.onOpenPanels;
     final expanded = tree.isExpanded(pr.id);
     final selected = scoped && filter == f;
-    final row = _ProjectRow(
+    final projectRow = _ProjectRow(
       key: ValueKey('project-${pr.id}'),
       id: pr.id,
       name: pr.name,
@@ -361,9 +417,6 @@ class _SidebarState extends State<Sidebar> {
         for (final d in dots)
           if (d.kind.status?.isWaiting ?? false) '${d.kind.label}: ${d.count}',
       ].join(', '),
-      onDragStart: (h) => _dragStart(ids, pr.id, h),
-      onDragUpdate: _dragUpdate,
-      onDragEnd: () => _dragEnd(tree),
       tooltip: dotsTitle(dots),
       onTap: () {
         tree.expand(pr.id);
@@ -376,18 +429,37 @@ class _SidebarState extends State<Sidebar> {
         _MenuEntry(
           L.projectsNewSessionMenu,
           Icons.call_split,
-          () => showNewSessionDialog(context, controller, projectId: pr.id, now: widget.now),
+          () => showNewSessionDialog(context, controller, projectId: pr.id),
         ),
-        // 한 번 누르기 시작은 새 worktree다. 메인 폴더에서 바로 시작은 여기로 옮겼다 (2026-12-01).
-        _MenuEntry(L.projectsMainFolderMenu, Icons.folder_outlined, () => controller.quickStartMain(pr)),
-        if (index > 0) _MenuEntry(L.projectsMoveUp, Icons.arrow_upward, () => tree.moveProject(ids, pr.id, index - 1)),
-        if (index < ids.length - 1)
-          _MenuEntry(L.projectsMoveDown, Icons.arrow_downward, () => tree.moveProject(ids, pr.id, index + 1)),
+        _MenuEntry(L.projectsPastConversationMenu, Icons.history, () => controller.openPastConversation(pr)),
+        _MenuEntry(L.groupNew, Icons.create_new_folder_outlined, () => _startNewGroup(pr, tree)),
         _MenuEntry(L.projectsRemove, Icons.link_off, () => _confirmRemove(context, pr), danger: true),
       ],
     );
-    // 끄는 동안은 모든 프로젝트를 줄만 (세션 줄은 놓으면 그대로 돌아온다).
-    if (!expanded || _drag != null) return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [row]);
+    // 그룹에 든 세션을 프로젝트 줄에 놓으면 그룹에서 뺀다. 끌기 제스처가 끊기지
+    // 않게 늘 감싼다.
+    final row = DragTarget<SidebarSessionDrag>(
+      onWillAcceptWithDetails: (d) => d.data.session.projectId == pr.id && d.data.session.group != null,
+      onAcceptWithDetails: (d) => controller.moveToGroup(d.data.session, null),
+      builder: (context, candidates, _) => DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: candidates.isEmpty
+            ? const BoxDecoration()
+            : BoxDecoration(
+                borderRadius: BorderRadius.circular(R.sm),
+                border: Border.all(color: context.pal.accent),
+              ),
+        child: SlopDraggable<_ProjectDragData>(
+          data: _ProjectDragData(pr.id),
+          dragAnchorStrategy: pointerDragAnchorStrategy,
+          feedback: dragChip(context, pr.name),
+          childWhenDragging: Opacity(opacity: 0.4, child: projectRow),
+          onDragStarted: () => _dragStart(ids, pr.id),
+          child: projectRow,
+        ),
+      ),
+    );
+    if (!expanded) return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [row]);
     final list = projectSessions(board.sessions, pr.id);
     // 이어서 할 세션 (M6.3): 세션 줄들 아래 "이어서 하기 N", 펴면 그 줄들.
     final resumable = controller.resumableFor(pr.id);
@@ -413,8 +485,9 @@ class _SidebarState extends State<Sidebar> {
             guideColor: guide,
           ),
     ];
+    final editing = _editing?.projectId == pr.id ? _editing : null;
     // 세션이 없으면 줄만 (M6.0: "세션 없음 · ▶ 시작" 줄은 없앴다. 줄의 [▶]로 시작한다).
-    if (list.isEmpty && resume.isEmpty) {
+    if (list.isEmpty && resume.isEmpty && pr.groups.isEmpty && editing == null) {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [row]);
     }
     // 끝난 세션은 "끝난 N개" 줄 하나로 접는다(펼치면 보인다). 지금 보거나 칸에 열린 끝난 세션은 접혀도 보인다.
@@ -423,21 +496,137 @@ class _SidebarState extends State<Sidebar> {
         if (s.status.isFinished) s,
     ];
     final showFinished = _endedOpen.contains(pr.id);
-    Widget sessionRow(Session s) => SidebarSessionRow(
+    Widget sessionRow(Session s, {double inset = 0}) => _GroupableSessionRow(
       key: ValueKey('tree-session-${s.key}'),
+      project: pr,
       session: s,
-      selected: s.key == focusKey,
-      open: openKeys.contains(s.key),
-      unseen: controller.isUnseenDone(s),
-      tint: tint,
-      onTap: () => controller.openSession(s),
+      onMove: (g) => controller.moveToGroup(s, g),
+      onNewGroup: () => _startNewGroup(pr, tree, move: s),
+      onRename: () async {
+        final picked = await askSessionName(context, s);
+        if (picked != null) await controller.renameSession(s, picked.$1);
+      },
+      onStop: s.canStop && !controller.isStopping(s) ? () => confirmStopSession(context, controller, s) : null,
+      child: SidebarSessionRow(
+        session: s,
+        selected: s.key == focusKey,
+        open: openKeys.contains(s.key),
+        unseen: controller.isUnseenDone(s),
+        tint: tint,
+        inset: inset,
+        onTap: () => controller.openSession(s),
+      ),
     );
+    bool visible(Session s) =>
+        !s.status.isFinished || showFinished || s.key == focusKey || openKeys.contains(s.key);
+    // 세션 그: 그룹 없는 세션이 맨 위(제목 줄 없이), 그다음 그룹 폴더들.
+    // 그룹이 없으면 예전 모양.
+    final sections = groupSessions(list, pr.groups);
+    final order = [for (final g in pr.groups) g.id];
+    void dropGroup(String target, String moved, {required bool after}) {
+      final from = order.indexOf(moved);
+      var to = order.indexOf(target) + (after ? 1 : 0);
+      if (from < 0 || to < 0) return;
+      if (from < to) to--;
+      if (to != from) controller.moveGroup(pr.id, moved, to);
+    }
+
+    Widget folder(GroupSection sec) {
+      final g = sec.group!;
+      final key = '${pr.id}/${g.id}';
+      final open = !_groupClosed.contains(key);
+      final renaming = editing?.groupId == g.id;
+      return SidebarDropZone(
+        key: ValueKey('tree-group-${pr.id}-${g.id}'),
+        projectId: pr.id,
+        groupId: g.id,
+        onDropSession: (s) => controller.moveToGroup(s, g.id),
+        onDropGroup: (moved, {required after}) => dropGroup(g.id, moved, after: after),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SidebarGroupHeader(
+              key: ValueKey('group-head-${pr.id}-${g.id}'),
+              label: g.name,
+              live: sec.sessions.where((s) => !s.status.isFinished).length,
+              guideColor: guide,
+              expanded: open,
+              onToggle: () => setState(() => open ? _groupClosed.add(key) : _groupClosed.remove(key)),
+              drag: SidebarGroupDrag(pr.id, g.id),
+              editing: renaming,
+              onSubmitName: (name) {
+                setState(() => _editing = null);
+                if (name != g.name) controller.renameGroup(pr.id, g.id, name);
+              },
+              onCancelEdit: () => setState(() => _editing = null),
+              menu: [
+                MenuItemButton(
+                  style: pwMenuItemStyle(context),
+                  leadingIcon: const Icon(Icons.edit_outlined, size: 15),
+                  onPressed: () => setState(() => _editing = (projectId: pr.id, groupId: g.id, move: null)),
+                  child: Text(L.tabRename),
+                ),
+                MenuItemButton(
+                  style: pwMenuItemStyle(context),
+                  leadingIcon: const Icon(Icons.folder_off_outlined, size: 15),
+                  onPressed: () => controller.deleteGroup(pr.id, g.id),
+                  child: Text(L.groupUngroup),
+                ),
+              ],
+            ),
+            if (open)
+              for (final s in sec.sessions)
+                if (visible(s)) sessionRow(s, inset: groupInset),
+          ],
+        ),
+      );
+    }
+
+    final rows = sections.isEmpty
+        ? [
+            for (final s in list)
+              if (visible(s)) sessionRow(s),
+          ]
+        : [
+            for (final sec in sections)
+              if (sec.group == null)
+                SidebarDropZone(
+                  key: ValueKey('tree-loose-${pr.id}'),
+                  projectId: pr.id,
+                  groupId: null,
+                  onDropSession: (s) => controller.moveToGroup(s, null),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final s in sec.sessions)
+                        if (visible(s)) sessionRow(s),
+                    ],
+                  ),
+                )
+              else
+                folder(sec),
+          ];
+    final newGroup = editing != null && editing.groupId == null
+        ? SidebarGroupHeader(
+            key: ValueKey('group-new-${pr.id}'),
+            label: '',
+            live: 0,
+            guideColor: guide,
+            expanded: false,
+            editing: true,
+            onSubmitName: (name) {
+              setState(() => _editing = null);
+              controller.createGroup(pr.id, name, move: editing.move);
+            },
+            onCancelEdit: () => setState(() => _editing = null),
+          )
+        : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         row,
-        for (final s in list)
-          if (!s.status.isFinished || showFinished || s.key == focusKey || openKeys.contains(s.key)) sessionRow(s),
+        ...rows,
+        ?newGroup,
         if (finished.isNotEmpty)
           SidebarEndedToggle(
             key: ValueKey('tree-ended-${pr.id}'),
@@ -452,6 +641,12 @@ class _SidebarState extends State<Sidebar> {
     );
   }
 
+  /// 새 그룹 입력칸 줄을 연다. [move]가 있으면 만든 뒤 그 세션을 넣는다. 그룹이 보이게 프로젝트를 편다.
+  void _startNewGroup(ProjectSummary pr, SidebarTree tree, {Session? move}) {
+    tree.expand(pr.id);
+    setState(() => _editing = (projectId: pr.id, groupId: null, move: move));
+  }
+
   /// 사이드바 틀: 스크롤되는 목록(sliver들, [body]가 있으면 그것) + 아래쪽 연결 상태 줄.
   Widget _frame(BuildContext context, List<Widget> slivers, {Widget? body}) {
     final p = context.pal;
@@ -464,7 +659,7 @@ class _SidebarState extends State<Sidebar> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // 로고는 상단 바(제목 표시줄)로 옮겼다 (DESIGN.md 8.1 "M6.0 UI 개편").
+          // 로고는 상단 바(제목 표시줄)로 옮겼다.
           Expanded(
             child: body ?? CustomScrollView(
               key: _listKey,
@@ -538,7 +733,7 @@ class _SectionHeader extends StatelessWidget {
   }
 }
 
-/// 사이드바 맨 위 화면 메뉴 (DESIGN.md 8.1 "사이드바" 화면 메뉴, spec 2026-12-02-jira-easy §2.6): [세션 · 대시보드 · Jira].
+/// 사이드바 맨 위 화면 메뉴 (spec 2026-12-02-jira-easy §2.6): [세션 · 대시보드 · Jira].
 /// 지금 화면을 강조하고 누르면 `setView`. 연결된 동안만 보이고, Jira 줄은 Jira 계정이 있을 때만(안 읽은 알림 수 배지).
 /// 아래에 구분선. 키는 `view-sessions`·`view-dashboard`·`view-jira`.
 class _ViewMenu extends StatelessWidget {
@@ -775,9 +970,6 @@ class _ProjectRow extends StatefulWidget {
     this.menu,
     this.waitingBadge = false,
     this.waitingLabel = '',
-    this.onDragStart,
-    this.onDragUpdate,
-    this.onDragEnd,
   });
 
   final String id;
@@ -801,16 +993,11 @@ class _ProjectRow extends StatefulWidget {
   final bool quickStarting;
   final List<_MenuEntry>? menu;
 
-  /// 대기 세션이 있으면 줄 오른쪽에 대기 수 배지 (개별 프로젝트 줄, DESIGN.md 8.1 "사이드바 개편").
+  /// 대기 세션이 있으면 줄 오른쪽에 대기 수 배지 (개별 프로젝트 줄).
   final bool waitingBadge;
 
   /// 대기 배지의 접근성 라벨 (종류별 "승인 대기: N, 입력 대기: N"). 숫자만 읽히지 않게.
   final String waitingLabel;
-
-  /// 있으면 줄 아무 데나 잡고 세로로 끌어 순서를 바꾼다. 인자는 이 줄의 높이.
-  final ValueChanged<double>? onDragStart;
-  final GestureDragUpdateCallback? onDragUpdate;
-  final VoidCallback? onDragEnd;
 
   @override
   State<_ProjectRow> createState() => _ProjectRowState();
@@ -923,6 +1110,16 @@ class _ProjectRowState extends State<_ProjectRow> {
       );
     }
 
+    // 오른쪽 클릭 = [⋯]와 같은 메뉴를 누른 자리에.
+    final menuItems = [
+      for (final m in widget.menu!)
+        MenuItemButton(
+          style: pwMenuItemStyle(context, danger: m.danger),
+          leadingIcon: Icon(m.icon, size: 15),
+          onPressed: m.onSelected,
+          child: Text(m.label),
+        ),
+    ];
     final actions = Positioned(
       right: 4,
       top: 0,
@@ -956,15 +1153,7 @@ class _ProjectRowState extends State<_ProjectRow> {
                     alignmentOffset: const Offset(-160, 4),
                     onOpen: () => setState(() => _menuOpen = true),
                     onClose: () => setState(() => _menuOpen = false),
-                    menuChildren: [
-                      for (final m in widget.menu!)
-                        MenuItemButton(
-                          style: pwMenuItemStyle(context, danger: m.danger),
-                          leadingIcon: Icon(m.icon, size: 15),
-                          onPressed: m.onSelected,
-                          child: Text(m.label),
-                        ),
-                    ],
+                    menuChildren: menuItems,
                     builder: (context, menu, _) => _RowIconButton(
                       key: ValueKey('more-${widget.id}'),
                       icon: Icons.more_horiz,
@@ -982,7 +1171,7 @@ class _ProjectRowState extends State<_ProjectRow> {
       ),
     );
 
-    final row = Padding(
+    return Padding(
       padding: const EdgeInsets.only(bottom: 2),
       child: MouseRegion(
         onEnter: (_) => setState(() => _hover = true),
@@ -997,44 +1186,22 @@ class _ProjectRowState extends State<_ProjectRow> {
           canRequestFocus: false,
           skipTraversal: true,
           onFocusChange: (f) => setState(() => _focusWithin = f),
-          child: Stack(children: [main, actions]),
+          child: ContextMenuRegion(
+            menuChildren: menuItems,
+            onOpen: () => setState(() => _menuOpen = true),
+            onClose: () => setState(() => _menuOpen = false),
+            child: Stack(children: [main, actions]),
+          ),
         ),
       ),
-    );
-    // 줄 아무 데나 잡고 위아래로 움직이면 끌기 (2026-12-02 "줄 전체는 안돼?"). 그냥 클릭은 지금처럼 연다:
-    // 세로로 일정 거리(slop)를 움직여야 끌기가 이기고, 그 전에 떼면 클릭이 이긴다.
-    final start = widget.onDragStart;
-    if (start == null) return row;
-    return GestureDetector(
-      onVerticalDragStart: (_) => start(context.size?.height ?? 36),
-      onVerticalDragUpdate: widget.onDragUpdate,
-      onVerticalDragEnd: (_) => widget.onDragEnd?.call(),
-      onVerticalDragCancel: widget.onDragEnd,
-      child: row,
     );
   }
 }
 
-/// 끄는 중인 프로젝트 하나. [dy]는 끌기 시작부터 움직인 거리(자동 스크롤 포함), [to]는 지금 놓일 자리.
-class _ProjectDrag {
-  _ProjectDrag({required this.ids, required this.id, required this.from, required this.extent}) : to = from;
-  final List<String> ids;
+/// 사이드바에서 끄는 프로젝트. 놓일 자리는 사이드바가 포인터로 고른다.
+class _ProjectDragData {
+  const _ProjectDragData(this.id);
   final String id;
-  final int from;
-
-  /// 줄 하나가 차지하는 세로 간격 (접힌 상태).
-  final double extent;
-  int to;
-  double dy = 0;
-  double? pointerY;
-
-  void moveBy(double delta) {
-    dy += delta;
-    to = (from + (dy / extent).round()).clamp(0, ids.length - 1);
-  }
-
-  /// 놓일 자리에서 포인터까지 남은 거리. 끄는 줄을 이만큼 옮겨 그려 포인터를 따라오게 한다.
-  double get residual => dy - (to - from) * extent;
 }
 
 /// 줄 안의 24px 아이콘 버튼. 키보드로 닿고(Tab) Enter/Space로 누른다.
@@ -1240,6 +1407,98 @@ class ConnectionIndicator extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// 트리 세션 줄에 세션 그룹 동작을 붙인: 오른쪽 클릭 → "그룹으로 옮기기",
+/// 그룹이 있는 프로젝트면 끌어서 그룹 줄에 놓기. 왼쪽 클릭은 그대로 그 세션 열기.
+class _GroupableSessionRow extends StatelessWidget {
+  const _GroupableSessionRow({
+    super.key,
+    required this.project,
+    required this.session,
+    required this.onMove,
+    required this.onNewGroup,
+    required this.onRename,
+    required this.child,
+    this.onStop,
+  });
+  final ProjectSummary project;
+  final Session session;
+  final void Function(String? group) onMove;
+  final VoidCallback onNewGroup;
+  final VoidCallback onRename;
+
+  /// 살아 있는 owned 세션에만 (확인창을 거친다).
+  final VoidCallback? onStop;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = session;
+    final groups = project.groups;
+    final known = {for (final g in groups) g.id};
+    final current = known.contains(s.group) ? s.group : null;
+    Widget item(String label, String? group, {IconData? icon}) => MenuItemButton(
+      style: pwMenuItemStyle(context),
+      leadingIcon: Icon(current == group ? Icons.check : icon, size: 15),
+      onPressed: current == group ? null : () => onMove(group),
+      child: Text(label),
+    );
+    Widget row = child;
+    if (groups.isNotEmpty) {
+      row = SlopDraggable<SidebarSessionDrag>(
+        data: SidebarSessionDrag(s),
+        dragAnchorStrategy: pointerDragAnchorStrategy,
+        feedback: dragChip(context, s.branch ?? s.name),
+        childWhenDragging: Opacity(opacity: 0.4, child: row),
+        child: row,
+      );
+    }
+    return ContextMenuRegion(
+      menuChildren: [
+        SubmenuButton(
+          style: pwMenuItemStyle(context),
+          menuStyle: pwMenuStyle(context, minWidth: 160),
+          leadingIcon: const Icon(Icons.folder_outlined, size: 15),
+          menuChildren: [
+            for (final g in groups) item(g.name, g.id),
+            if (current != null) item(L.groupOut, null, icon: Icons.folder_off_outlined),
+            if (groups.isNotEmpty) const Divider(height: 9),
+            MenuItemButton(
+              style: pwMenuItemStyle(context),
+              leadingIcon: const Icon(Icons.create_new_folder_outlined, size: 15),
+              onPressed: onNewGroup,
+              child: Text(L.groupNewEllipsis),
+            ),
+          ],
+          child: Text(L.groupMoveTo),
+        ),
+        // 2026-12-04 사용자 요청: 탭 메뉴와 같은 이름 바꾸기 · 경로 복사 · 중지.
+        MenuItemButton(
+          style: pwMenuItemStyle(context),
+          leadingIcon: const Icon(Icons.edit_outlined, size: 15),
+          onPressed: onRename,
+          child: Text(L.tabRename),
+        ),
+        MenuItemButton(
+          style: pwMenuItemStyle(context),
+          leadingIcon: const Icon(Icons.copy_outlined, size: 15),
+          onPressed: () => Clipboard.setData(ClipboardData(text: s.workspace)),
+          child: Text(L.tabCopyPath),
+        ),
+        if (onStop case final stop?) ...[
+          const Divider(height: 9),
+          MenuItemButton(
+            style: pwMenuItemStyle(context, danger: true),
+            leadingIcon: const Icon(Icons.stop_circle_outlined, size: 15),
+            onPressed: stop,
+            child: Text(L.sessionStop),
+          ),
+        ],
+      ],
+      child: row,
     );
   }
 }

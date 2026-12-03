@@ -1,4 +1,4 @@
-// 펫 상태 (DESIGN.md 8.1 "펫 (앱)"). 세션 목록을 보고 보일 상태·말풍선을 정하고, 설정과 가져온 펫을 관리한다.
+// 펫 상태. 세션 목록을 보고 보일 상태·말풍선을 정하고, 설정과 가져온 펫을 관리한다.
 // 쓰기 동작(가져오기·이름 바꾸기·삭제)은 모두 사용자가 펫 빠른 패널에서 누른 버튼에서만 부른다.
 // 세션에 대해 하는 일은 말풍선을 눌렀을 때 크게 보기를 여는 것(openSession)뿐이다.
 
@@ -25,7 +25,7 @@ PetSlot slotFor(PetMood mood) => switch (mood) {
   PetMood.done => PetSlot.done,
 };
 
-/// 내장 펫 "피트"의 칸별 그림 (DESIGN.md 8.1 "펫" 그림). 쉼은 기본 그림을 쓴다.
+/// 내장 펫 "피트"의 칸별 그림. 쉼은 기본 그림을 쓴다.
 const builtinPetAssets = {
   PetSlot.base: 'assets/pets/default.svg',
   PetSlot.working: 'assets/pets/default-working.svg',
@@ -185,7 +185,7 @@ class PetController extends ChangeNotifier {
     _loaded = _loadSvgs();
   }
 
-  /// 끌어다 놓은 자리 (DESIGN.md 8.1 "펫 (앱)" 위치). 끄는 동안이 아니라 놓을 때 한 번만 부른다(저장 한 번).
+  /// 끌어다 놓은 자리. 끄는 동안이 아니라 놓을 때 한 번만 부른다(저장 한 번).
   void setPlace(double x, double y) => _update(_settings.copyWith(x: x, y: y));
 
   /// 펫 그림 흐리게 (0~[maxPetFade]).

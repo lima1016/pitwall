@@ -97,6 +97,11 @@ pub struct SessionRecord {
     /// 지시를 한 번이라도 받았는가. 아니면 대화 기록이 없어 이어 열 수 없다 (DESIGN.md 5장).
     #[serde(default)]
     pub prompted: bool,
+    /// 사용자가 붙인 세션 이름(탭 이름 바꾸기). [이어서 하기]로 띄운 세션이 이어 받는다.
+    #[serde(default)]
+    pub name: Option<String>,
+    // 세션 그룹은 두지 않는다. 예전 파일의
+    // `group` 키는 serde가 무시하고, 다음에 쓸 때 사라진다.
 }
 
 impl SessionRecord {
@@ -112,6 +117,7 @@ impl SessionRecord {
             || self.branch != other.branch
             || self.resumed_from != other.resumed_from
             || self.prompted != other.prompted
+            || self.name != other.name
             || terminal_changed
     }
 }
@@ -206,7 +212,7 @@ impl SessionStore {
         self.records.iter().find(|r| r.tag == tag)
     }
 
-    /// 넣거나 바꾼다. 파일에 다시 쓸 만한 변화면 true (DESIGN.md 5장 "언제 쓰나").
+    /// 넣거나 바꾼다. 파일에 다시 쓸 만한 변화면 true.
     pub fn upsert(&mut self, record: SessionRecord) -> bool {
         let mut changed = match self.records.iter_mut().find(|r| r.tag == record.tag) {
             Some(old) => {
@@ -265,29 +271,12 @@ impl SessionStore {
         if self.read_only {
             return Ok(());
         }
-        if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let name = self
-            .path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| FILE_NAME.to_owned());
-        let tmp = self.path.with_file_name(format!("{name}.tmp"));
         let body = serde_json::to_vec_pretty(&FileOut {
             version: VERSION,
             sessions: &self.records,
         })
         .map_err(io::Error::other)?;
-        {
-            // 이름을 바꾸기 전에 디스크에 내려 둔다. 전원이 나가도 반쯤 쓴 파일로 바뀌지 않게.
-            let mut file = std::fs::File::create(&tmp)?;
-            io::Write::write_all(&mut file, &body)?;
-            file.sync_all()?;
-        }
-        std::fs::rename(&tmp, &self.path).inspect_err(|_| {
-            let _ = std::fs::remove_file(&tmp);
-        })
+        crate::atomic_file::write_atomic(&self.path, &body)
     }
 }
 
@@ -315,6 +304,8 @@ pub struct Resumable {
     pub started_at: DateTime<Utc>,
     pub last_at: DateTime<Utc>,
     pub last_status: String,
+    /// 사용자가 붙인 이름. 없으면 화면이 자동 이름을 쓴다.
+    pub name: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -405,7 +396,18 @@ impl Restore {
         let old = inner.store.find_tag(tag);
         let resumed_from = old.and_then(|r| r.resumed_from.clone());
         let prompted = old.is_some_and(|r| r.prompted) || session.last_prompt.is_some();
-        let record = record_of(session, tag, location, resumed_from, prompted);
+        let mut record = record_of(session, tag, location, resumed_from, prompted);
+        // 대화 고르기로 연 지난 대화는 지시 전에도 이어 열 수 있다. 새 id를 얻는 순간 한 번만 본다
+        // (DESIGN.md 5장 `prompted`, CLAUDE.md 예외 2: 파일이 있는지만).
+        if !record.prompted
+            && let Some(sid) = record.session_id.as_deref()
+            && old.and_then(|r| r.session_id.as_deref()) != Some(sid)
+            && is_safe_session_id(sid)
+            && let Some(dir) = self.transcripts.as_deref()
+            && transcript::has_transcript(dir, sid) == Some(true)
+        {
+            record.prompted = true;
+        }
         // [이어서 하기]로 띄웠는데 hook 하나 없이 실패로 끝났으면 그 대화는 이어 열 수 없다
         // (Claude가 대화 기록을 지웠거나 `--resume`이 거절). 원래 기록과 이 기록을 함께 지운다.
         if let (Some(origin), None, Status::Failed) =
@@ -422,7 +424,7 @@ impl Restore {
             return Ok(removed);
         }
         // 사용자가 끝낸 세션은 목록에서 빼고, 이번 실행에서 크래시로 끝난 세션은 바로 넣는다
-        // (2026-12-02, DESIGN.md 6.1 "세션 복원 API 세부").
+        // (DESIGN.md 2026-12-02).
         if session.status.is_terminal()
             && let Some(sid) = record.session_id.clone()
         {
@@ -456,11 +458,25 @@ impl Restore {
                 .cloned()
                 .collect()
         };
-        candidates
+        let candidates: Vec<Resumable> = candidates
             .into_iter()
             .filter(|r| r.session_id.as_ref().is_some_and(|sid| !live.contains(sid)))
             .filter_map(|r| resumable(&r, board))
-            .filter(|r| self.has_conversation(&r.session_id))
+            .collect();
+        if candidates.is_empty() {
+            return candidates;
+        }
+        // `projects` 폴더는 한 번만 읽고 후보를 모두 확인한다. 못 읽으면 모름 → 빼지 않는다 (조건 4).
+        let Some(folders) = self
+            .transcripts
+            .as_deref()
+            .and_then(transcript::Folders::read)
+        else {
+            return candidates;
+        };
+        candidates
+            .into_iter()
+            .filter(|r| folders.has(&r.session_id))
             .collect()
     }
 
@@ -518,8 +534,8 @@ impl Restore {
         let guard = InFlight(self, session_id);
         let result = self.resume_record(launcher, &board, &record, session_id);
         drop(guard);
+        let session = carry_name(&board, result?, record.name.as_deref());
         let mut inner = self.lock();
-        let session = result?;
         inner
             .candidates
             .retain(|r| r.session_id.as_deref() != Some(session_id));
@@ -594,7 +610,7 @@ impl Restore {
             session_id,
         );
         drop(guard);
-        let session = result?;
+        let session = carry_name(&board, result?, source.name.as_deref());
         if let Some(tag) = session.origin.tag() {
             let location = location_of(session.project_id.as_deref(), &session.workspace, &board);
             let record = record_of(&session, tag, location, Some(session_id.to_owned()), true);
@@ -643,6 +659,15 @@ fn launch_resume(
         let _ = board.dismiss(session_id);
     }
     Ok(launcher.launch_in(workspace, args)?)
+}
+
+/// 이어 받은 세션에 원래 이름을 붙인다. 붙이지 못하면 그대로 둔다. 그룹은 이어 받지 않는다
+///.
+fn carry_name(board: &Board, session: Session, name: Option<&str>) -> Session {
+    match name {
+        Some(name) => board.rename(&session.id, Some(name)).unwrap_or(session),
+        None => session,
+    }
 }
 
 /// 놓을 때 `in_flight`에서 그 id를 뺀다.
@@ -694,6 +719,7 @@ fn record_of(
         last_status: status_name(session.status).to_owned(),
         resumed_from,
         prompted,
+        name: session.name.clone(),
     }
 }
 
@@ -720,5 +746,6 @@ fn resumable(r: &SessionRecord, board: &Board) -> Option<Resumable> {
         started_at: r.started_at,
         last_at: r.last_at,
         last_status: r.last_status.clone(),
+        name: r.name.clone(),
     })
 }

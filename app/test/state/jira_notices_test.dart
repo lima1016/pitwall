@@ -30,13 +30,23 @@ class FakeJiraApi implements JiraApi {
   Future<void> jiraMarkRead(int seq) async {
     reads++;
     readSeqs.add(seq);
+    if (down case final e?) throw e;
   }
+
+  /// 있으면 읽음·숨기기 요청이 이것으로 실패한다 (서버가 끊긴 때).
+  Object? down;
   final readKeys = <List<String>>[];
   final hidden = <List<String>>[];
   @override
-  Future<void> jiraReadNotices(List<String> keys) async => readKeys.add(keys);
+  Future<void> jiraReadNotices(List<String> keys) async {
+    readKeys.add(keys);
+    if (down case final e?) throw e;
+  }
   @override
-  Future<void> jiraHideNotices(List<String> keys) async => hidden.add(keys);
+  Future<void> jiraHideNotices(List<String> keys) async {
+    hidden.add(keys);
+    if (down case final e?) throw e;
+  }
   @override
   Future<JiraNotifySettings> jiraSettings() async => settings;
   @override
@@ -82,6 +92,48 @@ void main() {
     expect(j.notices.first.issueKey, 'PW-2', reason: '최신이 위');
     j.onUnread(0);
     expect(batches, hasLength(1), reason: '읽음 이벤트는 토스트가 아니다');
+  });
+
+  test('읽음·숨기기가 실패하면 화면은 그대로 두고, 다시 연결될 때(reload) 한 번 다시 보낸다', () async {
+    final api = FakeJiraApi(
+      overview: JiraOverview(notices: [notice('PW-1'), notice('PW-2'), notice('PW-3')], unread: 3, sites: const [], seq: 7),
+    );
+    final j = JiraNotices();
+    await j.reload(api);
+    api.down = Exception('down');
+    j.markOne('k-PW-1');
+    j.hide('k-PW-2');
+    await Future<void>.delayed(Duration.zero);
+    expect((j.notices.map((n) => n.issueKey).join(','), j.unread), ('PW-1,PW-3', 1), reason: '되돌리지 않는다');
+    expect(j.isUnread(j.notices.first), isFalse);
+    // 끊긴 동안 다시 연결해도 실패하면 기억한 채로 둔다.
+    await j.reload(api);
+    expect((api.readKeys.length, api.hidden.length), (2, 2));
+    expect(j.notices.map((n) => n.issueKey), isNot(contains('PW-2')), reason: '못 보낸 숨기기는 받은 목록에서도 뺀다');
+    expect(j.hasPending, isTrue);
+    api.down = null;
+    api.overview = JiraOverview(notices: [notice('PW-3')], unread: 1, sites: const [], seq: 7);
+    await j.reload(api);
+    expect(api.readKeys.last, ['k-PW-1']);
+    expect(api.hidden.last, ['k-PW-2']);
+    await j.reload(api);
+    expect((api.readKeys.length, api.hidden.length), (3, 3), reason: '보낸 뒤에는 다시 보내지 않는다');
+    expect(j.hasPending, isFalse);
+  });
+
+  test('[모두 읽음]이 실패하면 다시 연결될 때 그 번호로 다시 보낸다', () async {
+    final api = FakeJiraApi(overview: JiraOverview(notices: [notice('PW-1')], unread: 1, sites: const [], seq: 9));
+    final j = JiraNotices();
+    await j.reload(api);
+    api.down = Exception('down');
+    j.markRead();
+    await Future<void>.delayed(Duration.zero);
+    expect(j.unread, 0);
+    api.down = null;
+    api.overview = JiraOverview(notices: [notice('PW-1')], unread: 0, sites: const [], seq: 9);
+    await j.reload(api);
+    expect(api.readSeqs, [9, 9]);
+    expect(j.unread, 0);
   });
 
   test('읽음은 안 읽은 게 있을 때만 서버에 보낸다', () async {

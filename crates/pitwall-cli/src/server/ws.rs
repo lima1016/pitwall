@@ -3,28 +3,42 @@
 //! 클라이언트 → 서버: `pty.attach`, `pty.detach`, `pty.input`, `pty.resize`.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use axum::extract::State;
 use axum::extract::ws::{Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
 use axum::response::Response;
 use base64::Engine;
 use pitwall_core::events::BoardEvent;
-use pitwall_core::pty::{Attachment, SizeMark};
+use pitwall_core::pty::{Attachment, RING_CAPACITY, SizeMark};
 use pitwall_core::session::registry::Board;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::AppState;
 use super::auth::WS_PROTOCOL;
 
-/// attach한 터미널 출력이 소켓으로 나가기 전에 쌓이는 메시지 수.
-const OUTPUT_QUEUE: usize = 256;
+/// attach한 터미널 출력이 소켓으로 나가기 전에 쌓이는 메시지 수. 전달 작업이 큐가 찬 동안 출력을 모으므로
+/// 작게 둔다: 메시지 하나가 링버퍼만큼 클 수 있고, 큐에 오래 머문 출력은 밀림 판단(`reset`)에 늦게 잡힌다.
+const OUTPUT_QUEUE: usize = 8;
+/// 출력이 이어질 때 터미널 하나의 메시지 사이 최소 간격. Windows 타이머는 약 15ms로 올림된다(화면 한 프레임 정도).
+/// 쉬다가 온 첫 출력은 기다리지 않는다.
+const SEND_INTERVAL: Duration = Duration::from_millis(5);
+/// 모인 출력이 이만큼이면 간격을 기다리지 않고 보낸다.
+const SEND_NOW_BYTES: usize = 16 * 1024;
 /// 직렬화한 보드 이벤트를 연결들에 나눠 주는 채널 크기. 밀린 연결은 전체 상태를 다시 받는다.
 const FEED_CAPACITY: usize = 256;
+
+/// 클라이언트 → 서버 메시지 하나의 최대 크기. 가장 큰 정상 메시지는 터미널 붙여넣기(`pty.input`)인데
+/// 앱은 나눠 보내지 않으므로 큰 로그를 붙여넣어도 들어가게 넉넉히 둔다. tungstenite 기본값(64 MiB)보다
+/// 작게 잡아 메모리를 지킨다. 넘으면 그 연결을 닫는다 (DESIGN.md 6.2).
+pub(crate) const MAX_CLIENT_MESSAGE: usize = 8 * 1024 * 1024;
 
 /// 클라이언트 → 서버. 입력 내용은 로그에 남기지 않는다.
 #[derive(Debug, Deserialize)]
@@ -55,11 +69,12 @@ struct PtyOutput<'a> {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     reset: bool,
     /// 다시 그릴 출력(attach 때 링버퍼, `reset`)에서 크기가 바뀐 곳. 클라이언트는 `offset` 바이트부터를
-    /// 그 크기로 그린 뒤 자기 크기로 돌아간다. 실시간 출력에는 없다 (DESIGN.md 4.5 "크기 기록", 6.2).
+    /// 그 크기로 그린 뒤 자기 크기로 돌아간다. 실시간 출력에는 없다 (DESIGN.md 6.2).
     #[serde(skip_serializing_if = "<[SizeMark]>::is_empty")]
     sizes: &'a [SizeMark],
 }
 
+#[cfg(test)]
 fn output_json(session_id: &str, bytes: &[u8]) -> Option<String> {
     output_message(session_id, bytes, false, &[])
 }
@@ -124,17 +139,31 @@ async fn relay(mut rx: broadcast::Receiver<BoardEvent>, tx: broadcast::Sender<Fe
 
 pub async fn handler(State(st): State<AppState>, ws: WebSocketUpgrade) -> Response {
     ws.protocols([WS_PROTOCOL])
+        .max_message_size(MAX_CLIENT_MESSAGE)
+        .max_frame_size(MAX_CLIENT_MESSAGE)
         .on_upgrade(move |socket| run(socket, st))
 }
 
-async fn send_snapshot(socket: &mut WebSocket, st: &AppState) -> bool {
-    for session in st.board.sessions(None) {
-        let event = BoardEvent::SessionUpserted {
+/// 보드 스냅샷 앞뒤 틀 (DESIGN.md 6.2). 클라이언트는 그 사이의 `session.upserted`를 모았다가
+/// 끝 표시에서 세션 목록을 통째로 바꾼다. 그래서 밀린 동안 놓친 `session.removed`도 맞춰진다.
+pub(crate) const SNAPSHOT_BEGIN: &str = r#"{"type":"board.snapshot_begin"}"#;
+pub(crate) const SNAPSHOT_END: &str = r#"{"type":"board.snapshot_end"}"#;
+
+/// 연결 직후와 다시 맞출 때 보내는 메시지들: 시작 표시, 지금 세션마다 `session.upserted`, 끝 표시.
+fn snapshot_messages(board: &Board) -> Vec<String> {
+    let mut out = vec![SNAPSHOT_BEGIN.to_owned()];
+    out.extend(board.sessions(None).into_iter().filter_map(|session| {
+        serde_json::to_string(&BoardEvent::SessionUpserted {
             session: Box::new(session),
-        };
-        let Ok(text) = serde_json::to_string(&event) else {
-            continue;
-        };
+        })
+        .ok()
+    }));
+    out.push(SNAPSHOT_END.to_owned());
+    out
+}
+
+async fn send_snapshot(socket: &mut WebSocket, st: &AppState) -> bool {
+    for text in snapshot_messages(&st.board) {
         if !send_text(socket, text).await {
             return false;
         }
@@ -209,24 +238,33 @@ fn set_id(tx: &watch::Sender<String>, id: &str) {
     });
 }
 
-/// `/ws` 연결 수를 센다(Jira 알림 폴러가 본다). 연결이 끝나면 줄인다.
-struct ClientCount(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+/// `/ws` 연결 수를 센다(Jira 알림 폴러, 권한 대기가 본다). 연결이 끝나면 줄인다.
+/// 마지막 연결이 끝나면 보드에서 답을 기다리던 권한 요청을 결정 없이 만료시킨다 (DESIGN.md 4.4).
+struct ClientCount {
+    count: Arc<AtomicUsize>,
+    board: Arc<Board>,
+}
 
 impl ClientCount {
-    fn new(c: &std::sync::Arc<std::sync::atomic::AtomicUsize>) -> Self {
-        c.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        ClientCount(c.clone())
+    fn new(st: &AppState) -> Self {
+        st.ws_clients.fetch_add(1, Ordering::SeqCst);
+        ClientCount {
+            count: st.ws_clients.clone(),
+            board: st.board.clone(),
+        }
     }
 }
 
 impl Drop for ClientCount {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        if self.count.fetch_sub(1, Ordering::SeqCst) == 1 {
+            self.board.expire_waiting_permissions(chrono::Utc::now());
+        }
     }
 }
 
 async fn run(mut socket: WebSocket, st: AppState) {
-    let _count = ClientCount::new(&st.ws_clients);
+    let _count = ClientCount::new(&st);
     // 구독을 먼저 해야 스냅샷과 그 사이의 변경을 놓치지 않는다.
     let mut rx = st.ws_feed.subscribe(&st.board);
     if !send_snapshot(&mut socket, &st).await {
@@ -270,8 +308,10 @@ async fn run(mut socket: WebSocket, st: AppState) {
     }
 }
 
-/// 터미널 출력을 연결의 보내기 큐로 넘기는 작업.
-/// 밀려서 중간 출력을 놓치면 `resync`로 링버퍼와 새 구독을 다시 받아 `reset`으로 보낸다.
+/// 터미널 출력을 연결의 보내기 큐로 넘기는 작업 (DESIGN.md 6.2 "출력 모아 보내기").
+/// 조각마다 메시지를 만들지 않고, 큐에 자리가 날 때까지 온 조각을 모아 한 메시지로 보낸다.
+/// 못 보낸 출력이 링버퍼 크기를 넘거나 실시간 채널이 밀리면(Lagged) 그것을 버리고
+/// `resync`로 링버퍼와 새 구독을 다시 받아 `reset`으로 보낸다.
 fn forward(
     mut live: broadcast::Receiver<Arc<[u8]>>,
     id: watch::Receiver<String>,
@@ -279,35 +319,108 @@ fn forward(
     resync: impl Fn() -> Option<Attachment> + Send + 'static,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
+        let mut pending = Pending::default();
+        // 마지막 메시지를 보낸 때. 쉬다가 온 출력(키 입력 되울림)은 바로 보낸다.
+        let mut sent_at: Option<Instant> = None;
         loop {
-            match live.recv().await {
-                Ok(chunk) => {
-                    let Some(text) = output_json(&id.borrow(), &chunk) else {
-                        continue;
-                    };
-                    if out.send(text).await.is_err() {
-                        return;
+            // 출력이 이어지는 동안은 [SEND_INTERVAL]에 한 번만 보낸다(그동안 온 조각을 모은다).
+            let wait = sent_at
+                .map(|t| t + SEND_INTERVAL)
+                .filter(|due| pending.data.len() < SEND_NOW_BYTES && *due > Instant::now());
+            let ready = async {
+                if let Some(due) = wait {
+                    tokio::time::sleep_until(due).await;
+                }
+                out.reserve().await
+            };
+            tokio::select! {
+                // 자리가 났으면 모인 것부터 보낸다.
+                biased;
+                permit = ready, if !pending.data.is_empty() => {
+                    let Ok(permit) = permit else { return };
+                    if let Some(text) = pending.take(&id.borrow()) {
+                        permit.send(text);
+                        sent_at = Some(Instant::now());
                     }
                 }
-                Err(RecvError::Lagged(n)) => {
-                    // 놓친 출력을 건너뛰면 xterm 상태(대체 화면, 커서, 색)가 어긋난다.
-                    // attach처럼 링버퍼부터 다시 보내되 클라이언트가 화면을 지우게 한다.
-                    tracing::debug!(skipped = n, "pty output lagged; resending ring buffer");
-                    let Some(again) = resync() else { return };
-                    live = again.live;
-                    let Some(text) =
-                        output_message(&id.borrow(), &again.backlog, true, &again.sizes)
-                    else {
-                        continue;
-                    };
-                    if out.send(text).await.is_err() {
+                chunk = live.recv() => match chunk {
+                    Ok(chunk) => {
+                        pending.push(&chunk);
+                        if pending.behind > RING_CAPACITY {
+                            // 링버퍼보다 많이 밀렸다. 링버퍼(놓친 것보다 작다)로 다시 맞춘다.
+                            tracing::debug!(behind = pending.behind, "pty output behind; resending ring buffer");
+                            if !pending.resync(&resync, &mut live) {
+                                return;
+                            }
+                        }
+                    }
+                    Err(RecvError::Lagged(n)) => {
+                        // 놓친 출력을 건너뛰면 xterm 상태(대체 화면, 커서, 색)가 어긋난다.
+                        // attach처럼 링버퍼부터 다시 보내되 클라이언트가 화면을 지우게 한다.
+                        tracing::debug!(skipped = n, "pty output lagged; resending ring buffer");
+                        if !pending.resync(&resync, &mut live) {
+                            return;
+                        }
+                    }
+                    Err(RecvError::Closed) => {
+                        // PTY가 끝났다. 모인 것은 보내고 끝낸다.
+                        let text = pending.take(&id.borrow());
+                        if let Some(text) = text {
+                            let _ = out.send(text).await;
+                        }
                         return;
                     }
-                }
-                Err(RecvError::Closed) => return,
+                },
             }
         }
     })
+}
+
+/// 한 터미널의 아직 보내지 않은 출력.
+#[derive(Default)]
+struct Pending {
+    data: Vec<u8>,
+    /// true면 `data`는 링버퍼(+ 그 뒤 출력)이고 `reset`으로 보낸다.
+    reset: bool,
+    sizes: Vec<SizeMark>,
+    /// 마지막으로 보내거나 다시 맞춘 뒤 모인 바이트 수. 링버퍼 크기를 넘으면 다시 맞춘다.
+    behind: usize,
+}
+
+impl Pending {
+    fn push(&mut self, chunk: &[u8]) {
+        self.data.extend_from_slice(chunk);
+        self.behind += chunk.len();
+    }
+
+    /// 모인 출력을 버리고 링버퍼와 새 구독으로 바꾼다. PTY가 없어졌으면 false.
+    fn resync(
+        &mut self,
+        resync: &impl Fn() -> Option<Attachment>,
+        live: &mut broadcast::Receiver<Arc<[u8]>>,
+    ) -> bool {
+        let Some(again) = resync() else {
+            return false;
+        };
+        *live = again.live;
+        *self = Pending {
+            data: again.backlog,
+            reset: true,
+            sizes: again.sizes,
+            behind: 0,
+        };
+        true
+    }
+
+    /// 모인 출력을 메시지 하나로 꺼낸다. 비었으면 None.
+    fn take(&mut self, id: &str) -> Option<String> {
+        if self.data.is_empty() {
+            return None;
+        }
+        let text = output_message(id, &self.data, self.reset, &self.sizes);
+        *self = Pending::default();
+        text
+    }
 }
 
 /// 클라이언트 메시지 하나를 처리한다. 잘못된 메시지는 무시한다. 소켓이 끊겼으면 false.
@@ -511,8 +624,178 @@ mod tests {
         assert_eq!(second["data"], "YWZ0ZXI=");
     }
 
+    fn payload(text: &str) -> (Vec<u8>, bool) {
+        let v: serde_json::Value = serde_json::from_str(text).unwrap();
+        let data = base64::engine::general_purpose::STANDARD
+            .decode(v["data"].as_str().unwrap())
+            .unwrap();
+        (data, v.get("reset").is_some())
+    }
+
+    /// 다른 작업(전달 작업)이 받은 것을 다 처리할 때까지 기다린다.
+    async fn settle() {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+
+    async fn next_out(rx: &mut mpsc::Receiver<String>) -> (Vec<u8>, bool) {
+        let wait = std::time::Duration::from_secs(5);
+        let text = tokio::time::timeout(wait, rx.recv())
+            .await
+            .unwrap()
+            .expect("출력이 와야 한다");
+        payload(&text)
+    }
+
+    /// 보내기 큐가 차 있는 동안 온 조각은 모았다가 자리가 나면 한 메시지로 보낸다 (DESIGN.md 6.2 "출력 모아 보내기").
+    #[tokio::test]
+    async fn output_is_coalesced_while_the_queue_is_full() {
+        let (tx, live) = broadcast::channel::<Arc<[u8]>>(64);
+        let (_id_tx, id) = watch::channel("s1".to_owned());
+        let (out, mut out_rx) = mpsc::channel(1);
+        let _task = forward(live, id, out, || None);
+        tx.send(Arc::from(&b"a"[..])).unwrap();
+        settle().await;
+        for c in [&b"b"[..], b"c", b"d"] {
+            tx.send(Arc::from(c)).unwrap();
+        }
+        settle().await;
+        assert_eq!(next_out(&mut out_rx).await, (b"a".to_vec(), false));
+        assert_eq!(next_out(&mut out_rx).await, (b"bcd".to_vec(), false));
+    }
+
+    /// 출력이 이어지면 터미널마다 [SEND_INTERVAL]에 한 번만 보낸다. 쉬다가 온 첫 출력(키 입력 되울림)은 바로 간다.
+    #[tokio::test(start_paused = true)]
+    async fn streaming_output_is_sent_at_most_once_per_interval() {
+        async fn run_others() {
+            for _ in 0..20 {
+                tokio::task::yield_now().await;
+            }
+        }
+        let (tx, live) = broadcast::channel::<Arc<[u8]>>(64);
+        let (_id_tx, id) = watch::channel("s1".to_owned());
+        let (out, mut out_rx) = mpsc::channel(OUTPUT_QUEUE);
+        let _task = forward(live, id, out, || None);
+        tx.send(Arc::from(&b"a"[..])).unwrap();
+        run_others().await;
+        assert_eq!(payload(&out_rx.try_recv().unwrap()).0, b"a", "바로 보낸다");
+
+        tx.send(Arc::from(&b"b"[..])).unwrap();
+        tx.send(Arc::from(&b"c"[..])).unwrap();
+        run_others().await;
+        assert!(out_rx.try_recv().is_err(), "간격 안에서는 모은다");
+        assert_eq!(next_out(&mut out_rx).await, (b"bc".to_vec(), false));
+
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        tx.send(Arc::from(&b"d"[..])).unwrap();
+        run_others().await;
+        assert_eq!(
+            payload(&out_rx.try_recv().unwrap()).0,
+            b"d",
+            "쉬었다 온 출력은 바로"
+        );
+
+        // 간격 안이라도 많이 모이면 기다리지 않는다.
+        let big: Arc<[u8]> = Arc::from(vec![b'x'; SEND_NOW_BYTES]);
+        tx.send(big).unwrap();
+        run_others().await;
+        assert_eq!(payload(&out_rx.try_recv().unwrap()).0.len(), SEND_NOW_BYTES);
+    }
+
+    /// 못 보낸 출력이 링버퍼 크기를 넘으면 버리고 링버퍼를 `reset`으로 보낸다. 그 뒤 출력은 이어 붙인다.
+    /// 실시간 채널이 밀리기(Lagged) 전이라도 그렇다.
+    #[tokio::test]
+    async fn falling_behind_more_than_the_ring_resets_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (tx, live) = broadcast::channel::<Arc<[u8]>>(64);
+        let (tx2, live2) = broadcast::channel::<Arc<[u8]>>(64);
+        let fresh = std::sync::Mutex::new(Some(live2));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = calls.clone();
+        let (_id_tx, id) = watch::channel("s1".to_owned());
+        let (out, mut out_rx) = mpsc::channel(1);
+        let _task = forward(live, id, out, move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+            Some(Attachment {
+                backlog: b"SNAP".to_vec(),
+                sizes: vec![],
+                live: fresh.lock().unwrap().take()?,
+            })
+        });
+        tx.send(Arc::from(&b"a"[..])).unwrap();
+        settle().await;
+        let big: Arc<[u8]> = Arc::from(vec![b'x'; 100 * 1024]);
+        for _ in 0..3 {
+            tx.send(big.clone()).unwrap();
+        }
+        settle().await;
+        tx2.send(Arc::from(&b"after"[..])).unwrap();
+        settle().await;
+        assert_eq!(next_out(&mut out_rx).await, (b"a".to_vec(), false));
+        assert_eq!(next_out(&mut out_rx).await, (b"SNAPafter".to_vec(), true));
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "reset은 한 번");
+    }
+
+    /// PTY가 끝나도 모아 둔 출력은 보내고 끝낸다.
+    #[tokio::test]
+    async fn pending_output_is_sent_when_the_pty_ends() {
+        let (tx, live) = broadcast::channel::<Arc<[u8]>>(64);
+        let (_id_tx, id) = watch::channel("s1".to_owned());
+        let (out, mut out_rx) = mpsc::channel(1);
+        let _task = forward(live, id, out, || None);
+        tx.send(Arc::from(&b"a"[..])).unwrap();
+        settle().await;
+        tx.send(Arc::from(&b"bye"[..])).unwrap();
+        drop(tx);
+        settle().await;
+        assert_eq!(next_out(&mut out_rx).await, (b"a".to_vec(), false));
+        assert_eq!(next_out(&mut out_rx).await, (b"bye".to_vec(), false));
+        assert!(out_rx.recv().await.is_none(), "전달 작업이 끝난다");
+    }
+
     fn board(dir: &std::path::Path) -> Arc<Board> {
         Arc::new(Board::load(dir.join("config.toml")).unwrap())
+    }
+
+    /// 스냅샷은 시작·끝 표시로 감싼다. 세션이 없어도 두 표시는 온다.
+    #[test]
+    fn snapshot_is_framed_with_begin_and_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let types = |msgs: Vec<String>| -> Vec<String> {
+            msgs.iter()
+                .map(|m| {
+                    let v: serde_json::Value = serde_json::from_str(m).unwrap();
+                    v["type"].as_str().unwrap().to_owned()
+                })
+                .collect()
+        };
+        assert_eq!(
+            types(snapshot_messages(&b)),
+            vec!["board.snapshot_begin", "board.snapshot_end"]
+        );
+        assert_eq!(SNAPSHOT_BEGIN, r#"{"type":"board.snapshot_begin"}"#);
+        assert_eq!(SNAPSHOT_END, r#"{"type":"board.snapshot_end"}"#);
+
+        for id in ["s1", "s2"] {
+            b.handle_hook(
+                pitwall_core::hooks::HookKind::Stop,
+                &pitwall_core::hooks::HookPayload {
+                    session_id: id.into(),
+                    cwd: Some(dir.path().to_owned()),
+                    ..Default::default()
+                },
+                chrono::Utc::now(),
+            );
+        }
+        assert_eq!(
+            types(snapshot_messages(&b)),
+            vec![
+                "board.snapshot_begin",
+                "session.upserted",
+                "session.upserted",
+                "board.snapshot_end"
+            ]
+        );
     }
 
     /// 보드 이벤트는 한 번만 직렬화하고 모든 연결이 같은 버퍼를 받는다.

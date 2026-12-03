@@ -1,5 +1,5 @@
 // Orca식 내비게이션: 사이드바 트리, 프로젝트 = 터미널, 프로젝트 빈 화면, 프로젝트별로 묶은 보드
-// (DESIGN.md 8.1 "사이드바 트리와 프로젝트 = 터미널", 13장).
+// (DESIGN.md 13장).
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -158,7 +158,7 @@ void main() {
       expect(tree.isExpanded('p1'), isTrue);
     });
 
-    // M6.0: "세션 없음 · ▶ 시작" 줄은 없앴다. 시작은 프로젝트 줄의 [▶] (DESIGN.md 8.1 "M6.0 UI 개편").
+    // M6.0: "세션 없음 · ▶ 시작" 줄은 없앴다. 시작은 프로젝트 줄의 [▶].
     testWidgets('세션이 없는 프로젝트는 펼쳐도 아래 줄이 없다', (tester) async {
       final c = await pumpApp(tester);
       await tester.tap(find.byKey(const ValueKey('tree-chevron-p3')));
@@ -211,9 +211,8 @@ void main() {
       expect(c.focused?.key, 'cccc3333');
     });
 
-    testWidgets('살아 있는 세션이 없으면 빈 화면, [바로 시작]은 새 worktree 요청 1건 후 터미널이 열린다', (tester) async {
+    testWidgets('살아 있는 세션이 없으면 빈 화면, [바로 시작]은 메인 폴더 요청 1건 후 터미널이 열린다', (tester) async {
       final c = await pumpApp(tester, sessions: [session('dddd1111', project: 'p3', status: Status.ended)]);
-      c.clock = () => DateTime(2026, 12, 1, 9, 5, 7);
       await tapProject(tester, 'p3');
       expect(c.focused, isNull);
       expect(find.byKey(const ValueKey('project-home')), findsOneWidget);
@@ -222,7 +221,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('home-quick-start')));
       await tester.pumpAndSettle();
       expect(c.creates, [
-        const CreateSessionRequest(projectId: 'p3', location: LaunchLocation.newWorktree, branch: 'session-20261201-090507'),
+        const CreateSessionRequest(projectId: 'p3', location: LaunchLocation.mainFolder),
       ]);
       expect(c.focused?.key, 'new11111');
       expect(find.byKey(const ValueKey('project-home')), findsNothing);

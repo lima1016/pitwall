@@ -1,4 +1,5 @@
-// 목록 머리 줄의 [필터] 창(빠른 보기 + 조건), 켠 것 칩 줄, 검색칸 (spec §5.3, 2026-12-03 한 줄 머리 줄).
+// 목록 머리 줄의 [필터] 창(저장한 필터 + 빠른 보기 + 조건 + 지금 조건 저장), 켠 것 칩 줄, 검색칸
+// (spec §5.3, 2026-12-03 한 줄 머리 줄, 2026-12-04 저장한 필터를 왼쪽 메뉴에서 이 창으로).
 // 조건마다 검색칸 + 체크 목록. 바꾸면 컨트롤러가 300ms 뒤 한 번 검색한다.
 
 import 'dart:async';
@@ -10,8 +11,11 @@ import '../../i18n/strings.dart';
 import '../../state/jira_query.dart';
 import '../../state/jira_workspace.dart';
 import '../../theme/tokens.dart';
+import '../common.dart';
+import '../dialog_kit.dart';
 import '../jira_view.dart' show jiraBlue;
 import 'jira_common.dart';
+import 'jira_list.dart' show jiraNavTitle;
 
 String categoryLabel(JiraStatusCategory c) => switch (c) {
   JiraStatusCategory.todo => L.jiraCatTodo,
@@ -287,21 +291,202 @@ class JiraFilterButton extends StatelessWidget {
   }
 }
 
-class _FilterPanel extends StatelessWidget {
+/// 저장할 때 미리 채우는 이름: 목록 이름 · 켠 빠른 보기 · 켠 조건(이름: 값).
+String jiraViewDefaultName(JiraWorkspaceController ws) => [
+  jiraNavTitle(ws.nav),
+  for (final q in JiraQuick.values)
+    if (ws.quick.contains(q)) quickLabel(q),
+  for (final c in jiraConditions(ws))
+    if (c.value case final v?) '${c.label}: $v',
+].join(' · ');
+
+/// [필터] 창 (2026-12-04): 맨 위 저장한 필터, 빠른 보기, 조건, 맨 아래 [＋ 지금 조건 저장].
+/// 저장·이름 바꾸기는 창 안 한 줄 입력칸에서 한다(한 번에 하나).
+class _FilterPanel extends StatefulWidget {
   const _FilterPanel({required this.ws});
   final JiraWorkspaceController ws;
 
   @override
-  Widget build(BuildContext context) => SingleChildScrollView(
-    child: Column(
+  State<_FilterPanel> createState() => _FilterPanelState();
+}
+
+class _FilterPanelState extends State<_FilterPanel> {
+  final _name = TextEditingController();
+
+  /// 이름을 받는 중: 새로 저장(null 아님, 값 없음)이면 [_naming], 이름 바꾸기면 [_renaming].
+  bool _naming = false;
+  JiraSavedView? _renaming;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  JiraWorkspaceController get ws => widget.ws;
+
+  bool get _canSave => jiraActiveCount(ws) > 0 && ws.views.length < JiraSavedView.max;
+
+  void _startSave() {
+    if (!_canSave) return;
+    setState(() {
+      _renaming = null;
+      _naming = true;
+      _name.text = jiraViewDefaultName(ws);
+      _name.selection = TextSelection(baseOffset: 0, extentOffset: _name.text.length);
+    });
+  }
+
+  void _startRename(JiraSavedView v) => setState(() {
+    _naming = false;
+    _renaming = v;
+    _name.text = v.name;
+    _name.selection = TextSelection(baseOffset: 0, extentOffset: _name.text.length);
+  });
+
+  void _cancel() => setState(() {
+    _naming = false;
+    _renaming = null;
+  });
+
+  void _submit() {
+    final r = _renaming;
+    if (r != null) {
+      ws.renameView(r, _name.text);
+      _cancel();
+    } else if (ws.saveView(_name.text)) {
+      _cancel();
+    }
+  }
+
+  Widget _nameField() => Padding(
+    padding: const EdgeInsets.fromLTRB(6, 2, 6, 6),
+    child: Row(
+      children: [
+        Expanded(
+          child: PwTextField(key: const ValueKey('jira-view-name'), controller: _name, autofocus: true, onSubmitted: (_) => _submit()),
+        ),
+        const SizedBox(width: 6),
+        PwButton(key: const ValueKey('jira-view-cancel'), label: L.permCancel, kind: ButtonKind.secondary, onPressed: _cancel),
+        const SizedBox(width: 4),
+        PwButton(key: const ValueKey('jira-view-save'), label: L.jiraSave, onPressed: _submit),
+      ],
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final views = ws.siteViews;
+    final full = ws.views.length >= JiraSavedView.max;
+    // 위는 스크롤, 맨 아래 [＋ 지금 조건 저장]은 늘 보인다.
+    return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        JiraPopupGroup(L.jiraQuickViews),
-        Padding(padding: const EdgeInsets.fromLTRB(6, 4, 6, 6), child: JiraQuickChips(ws: ws)),
-        JiraPopupGroup(L.jiraConditions),
-        for (final c in jiraConditions(ws)) _CondRow(cond: c),
+        Flexible(
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                JiraPopupGroup(L.jiraSavedViews),
+                if (views.isEmpty)
+                  Padding(
+                    key: const ValueKey('jira-saved-empty'),
+                    padding: const EdgeInsets.fromLTRB(6, 2, 6, 6),
+                    child: Text(L.jiraSavedEmpty, style: F.text(size: 12, color: p.faint)),
+                  ),
+                for (final v in views)
+                  if (_renaming == v)
+                    _nameField()
+                  else
+                    JiraPopupRow(
+                      key: ValueKey('jira-saved-${v.name}'),
+                      label: v.name,
+                      leading: Icon(
+                        ws.nav == JiraNavView(v) ? Icons.star : Icons.star_border,
+                        size: 13,
+                        color: ws.nav == JiraNavView(v) ? jiraBlue : p.faint,
+                      ),
+                      trailing: _ViewMenu(view: v, onRename: () => _startRename(v), onDelete: () => ws.deleteView(v)),
+                      onTap: () {
+                        Navigator.of(context).pop();
+                        ws.selectNav(JiraNavView(v));
+                      },
+                    ),
+                Divider(height: 9, color: p.line),
+                JiraPopupGroup(L.jiraQuickViews),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(6, 4, 6, 6),
+                  child: JiraQuickChips(ws: ws),
+                ),
+                JiraPopupGroup(L.jiraConditions),
+                for (final c in jiraConditions(ws)) _CondRow(cond: c),
+              ],
+            ),
+          ),
+        ),
+        Divider(height: 9, color: p.line),
+        if (_naming)
+          _nameField()
+        else
+          // 눌리지 않을 때도 탭을 먹는다(창 밖 탭으로 보고 창이 닫히지 않게).
+          MouseRegion(
+            cursor: _canSave ? SystemMouseCursors.click : SystemMouseCursors.basic,
+            child: GestureDetector(
+              key: const ValueKey('jira-view-save-start'),
+              behavior: HitTestBehavior.opaque,
+              onTap: _startSave,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                child: Text(full ? L.jiraViewsFull : L.jiraSaveView, style: F.text(size: 12.5, weight: 510, color: _canSave ? jiraBlue : p.faint)),
+              ),
+            ),
+          ),
       ],
+    );
+  }
+}
+
+/// 저장한 필터 줄의 ⋯: 이름 바꾸기 · 삭제.
+class _ViewMenu extends StatelessWidget {
+  const _ViewMenu({required this.view, required this.onRename, required this.onDelete});
+  final JiraSavedView view;
+  final VoidCallback onRename;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) => Builder(
+    builder: (anchor) => PwIconButton(
+      key: ValueKey('jira-view-menu-${view.name}'),
+      icon: Icons.more_horiz,
+      tooltip: L.jiraViewMenu,
+      onPressed: () => showJiraPopup<void>(
+        anchor,
+        width: 150,
+        builder: (ctx) => Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            JiraPopupRow(
+              key: const ValueKey('jira-view-rename'),
+              label: L.jiraRename,
+              onTap: () {
+                Navigator.of(ctx).pop();
+                onRename();
+              },
+            ),
+            JiraPopupRow(
+              key: const ValueKey('jira-view-delete'),
+              label: L.jiraDelete,
+              onTap: () {
+                Navigator.of(ctx).pop();
+                onDelete();
+              },
+            ),
+          ],
+        ),
+      ),
     ),
   );
 }

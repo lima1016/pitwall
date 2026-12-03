@@ -1,4 +1,4 @@
-// 상단 바 구성 (DESIGN.md 8.1 "M6.0 UI 개편" 상단 바 구성).
+// 상단 바 구성.
 // 로고 · 사이드바 접기 · 여백 · 세션 수 칩(대기·작업·완료) · 업데이트 알약(M6.6) · 설정 · 창 버튼.
 // 화면 전환([대시보드]·[◆ Jira])은 사이드바 맨 위 메뉴로 옮겼다(M6.5-J3, 8.1 "사이드바" 화면 메뉴).
 // 찾기 자리는 없다(13장). 앱 자체 단축키는 두지 않는다(13장 2026-12-01, 키는 모두 Claude Code로).
@@ -25,7 +25,7 @@ Future<void> openNewSession(BuildContext context, BoardController controller) =>
 
 bool _live(BoardController c) => c.status == ConnectionStatus.open || c.status == ConnectionStatus.reconnecting;
 
-/// 상단 바 배치 (DESIGN.md 8.1 "M6.0 UI 개편" 상단 바 배치, 2026-12-01 찾기 자리 없앰).
+/// 상단 바 배치 (DESIGN.md 2026-12-01 찾기 자리 없앰).
 /// 왼쪽 = 로고 바로 뒤 사이드바 접기 버튼, 오른쪽 = 세션 수 칩·업데이트·설정(+ 창 버튼).
 /// 사이 빈 곳은 창 끌기 영역이다. 오른쪽 묶음이 다 안 들어가면 칩은 점과 수만이 된다.
 class AppTopBar extends StatelessWidget {
@@ -399,7 +399,7 @@ class _TopBarIconButtonState extends State<TopBarIconButton> {
 }
 
 /// 새 버전 알림 알약 (DESIGN.md M6.6 "화면"): `brand` 바탕. 누르면 업데이트 확인창. 좁으면 아이콘만.
-/// 업데이트 알약 내용 (DESIGN.md M6.8 "준비와 적용 나누기"): 새 버전 있음 = 내려받기, 준비 중 = 진행(눌러도 아무것도
+/// 업데이트 알약 내: 새 버전 있음 = 내려받기, 준비 중 = 진행(눌러도 아무것도
 /// 안 함), 준비됨 = [다시 시작해서 업데이트](적용 확인창). 그 밖에는 알약이 없다.
 class _UpdatePillModel {
   const _UpdatePillModel(this.label, this.tooltip, this.onPressed);

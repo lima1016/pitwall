@@ -1,4 +1,4 @@
-// 프로젝트 색과 첫 글자 (DESIGN.md 8.1 "사이드바 개편"). 저장하지 않고 id에서 늘 같은 값을 만든다.
+// 프로젝트 색과 첫 글자. 저장하지 않고 id에서 늘 같은 값을 만든다.
 // 주황은 "대기"(`hot`) 뜻이라 뺐다. 글자는 실제 아이콘 바탕(그 색 알파 [projectTintAlpha]를 panel·호버 위에 섞은 것) 대비 4.5:1 이상.
 
 import 'package:material_ui/material_ui.dart';

@@ -1,4 +1,4 @@
-//! 서버 로그 파일 (DESIGN.md M6.7 "서버 로그 파일").
+//! 서버 로그 파일.
 //! `<pitwall_home>/logs/server.log`에 쓰고, 넘치면 `server.log.1` 하나로 돌린다.
 //! 새 의존성 없이 `tracing_subscriber` writer로 붙인다. 쓰기에 실패해도 서버는 계속 돈다.
 

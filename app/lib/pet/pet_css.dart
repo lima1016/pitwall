@@ -1,4 +1,4 @@
-// 펫 SVG 안 `<style>`의 CSS 애니메이션 부분 집합 (DESIGN.md 8.1 "펫 (앱)" 움직이는 SVG).
+// 펫 SVG 안 `<style>`의 CSS 애니메이션 부분 집합.
 // flutter_svg는 CSS 애니메이션을 그리지 않는다. 여기서 읽은 값으로 층마다 Flutter 변환을 건다.
 //
 // 지원: 선택자 `#id`/`.class`(태그 붙여도 됨, 쉼표 목록), animation 축약과 개별 속성

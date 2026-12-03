@@ -1,4 +1,4 @@
-//! 세션 하나를 WebSocket 이벤트로 따라간다 (DESIGN.md 4.7 "id 따라가기").
+//! 세션 하나를 WebSocket 이벤트로 따라간다.
 //! owned 세션은 첫 hook에서 id가 tag에서 Claude `session_id`로 바뀐다 (4.5).
 
 use std::time::Instant;
