@@ -50,7 +50,7 @@ class NotConnectedException implements Exception {
 enum AppView { board, dashboard, jira }
 
 /// 크게 보기 오른쪽 패널 탭.
-enum RightPanelTab { files, worktrees, jira }
+enum RightPanelTab { files, worktrees }
 
 typedef RuntimeLoader = RuntimeResult Function();
 

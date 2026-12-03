@@ -110,7 +110,7 @@ void main() {
       await open(tester, 'obsa1111');
       await settle(tester);
       bool ticking(int i) => tester.widget<TickerMode>(find.byKey(ValueKey('rp-tab-ticker-$i'), skipOffstage: false)).enabled;
-      expect([ticking(0), ticking(1), ticking(2)], [false, true, false], reason: '파일 · worktree(보임) · Jira');
+      expect([ticking(0), ticking(1)], [false, true], reason: '파일 · worktree(보임)');
     });
 
     testWidgets('넓은 창: 크게 보기를 열면 패널이 열려 있다. 메인 폴더·bare 빼고 브랜치 순. 세션은 그 경로 카드에', (tester) async {
