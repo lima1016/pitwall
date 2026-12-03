@@ -68,11 +68,33 @@ class _SidebarState extends State<Sidebar> {
   static const _edgeZone = 32.0;
   static const _edgeStep = 8.0;
 
-  void _dragStart(List<String> ids, String id, double rowHeight) {
+  /// 끄는 동안 프로젝트 목록 위에 두는 빈 칸. 위 프로젝트가 접혀 줄어든 만큼을 스크롤로 다 못 메우면 여기서 메운다.
+  double _dragGap = 0;
+
+  void _dragStart(List<String> ids, String id, BuildContext rowContext) {
     final from = ids.indexOf(id);
     if (from < 0) return;
+    final box = rowContext.findRenderObject() as RenderBox?;
+    final before = box?.localToGlobal(Offset.zero).dy;
     // 줄 사이 간격 = 줄 높이 + 구분선(1px + 위아래 4px).
-    setState(() => _drag = _ProjectDrag(ids: ids, id: id, from: from, extent: rowHeight + 9));
+    final drag = _ProjectDrag(ids: ids, id: id, from: from, extent: (box?.size.height ?? 36) + 9);
+    setState(() => _drag = drag);
+    // 모두 접히면 위 프로젝트의 세션 줄만큼 잡은 줄이 위로 당겨져 포인터에서 벗어난다 (2026-12-04 사용자 피드백).
+    // 접힌 뒤 줄이 움직인 만큼 목록을 되돌려 잡은 줄을 포인터 아래에 둔다: 먼저 스크롤로, 모자라면 위 빈 칸으로.
+    if (before != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _drag != drag || !rowContext.mounted || !_scroll.hasClients) return;
+        final now = rowContext.findRenderObject() as RenderBox?;
+        if (now == null || !now.attached) return;
+        final shift = now.localToGlobal(Offset.zero).dy - drag.residual - before;
+        if (shift >= 0) return;
+        final pos = _scroll.position;
+        final next = (pos.pixels + shift).clamp(pos.minScrollExtent, pos.maxScrollExtent);
+        final rest = shift - (next - pos.pixels);
+        if (next != pos.pixels) _scroll.jumpTo(next);
+        if (rest < 0) setState(() => _dragGap = -rest);
+      });
+    }
   }
 
   void _dragUpdate(DragUpdateDetails d) {
@@ -106,7 +128,10 @@ class _SidebarState extends State<Sidebar> {
     _edgeTimer?.cancel();
     _edgeTimer = null;
     if (drag == null) return;
-    setState(() => _drag = null);
+    setState(() {
+      _drag = null;
+      _dragGap = 0;
+    });
     if (drag.to != drag.from) tree.moveProject(drag.ids, drag.id, drag.to);
   }
 
@@ -265,6 +290,8 @@ class _SidebarState extends State<Sidebar> {
         ],
       ),
       // 프로젝트들. 끌어서 순서 바꾸기는 각 줄의 세로 끌기(_dragStart/_dragUpdate/_dragEnd).
+      // 끄는 동안만 높이가 생긴다 (_dragStart). 끌기 중 sliver 구성이 바뀌지 않게 늘 둔다.
+      SliverToBoxAdapter(child: SizedBox(height: _dragGap)),
       SliverList.list(children: [for (var i = 0; i < ordered.length; i++) project(ordered[i], index: i)]),
       SliverList.list(
         children: [
@@ -361,7 +388,7 @@ class _SidebarState extends State<Sidebar> {
         for (final d in dots)
           if (d.kind.status?.isWaiting ?? false) '${d.kind.label}: ${d.count}',
       ].join(', '),
-      onDragStart: (h) => _dragStart(ids, pr.id, h),
+      onDragStart: (row) => _dragStart(ids, pr.id, row),
       onDragUpdate: _dragUpdate,
       onDragEnd: () => _dragEnd(tree),
       tooltip: dotsTitle(dots),
@@ -809,7 +836,7 @@ class _ProjectRow extends StatefulWidget {
   final String waitingLabel;
 
   /// 있으면 줄 아무 데나 잡고 세로로 끌어 순서를 바꾼다. 인자는 이 줄의 높이.
-  final ValueChanged<double>? onDragStart;
+  final ValueChanged<BuildContext>? onDragStart;
   final GestureDragUpdateCallback? onDragUpdate;
   final VoidCallback? onDragEnd;
 
@@ -1007,7 +1034,7 @@ class _ProjectRowState extends State<_ProjectRow> {
     final start = widget.onDragStart;
     if (start == null) return row;
     return GestureDetector(
-      onVerticalDragStart: (_) => start(context.size?.height ?? 36),
+      onVerticalDragStart: (_) => start(context),
       onVerticalDragUpdate: widget.onDragUpdate,
       onVerticalDragEnd: (_) => widget.onDragEnd?.call(),
       onVerticalDragCancel: widget.onDragEnd,

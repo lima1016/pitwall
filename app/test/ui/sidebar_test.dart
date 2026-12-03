@@ -364,6 +364,31 @@ void main() {
       expect(find.byKey(const ValueKey('tree-session-s0')), findsOneWidget);
     });
 
+    // 2026-12-04 사용자 피드백 "잡은 프로젝트가 마우스에서 벗어나서 저 위로 올라가버리더라": 끄는 동안 위 프로젝트가
+    // 접혀도 잡은 줄은 포인터 아래에 그대로 있고, 접힌 줄들이 그 위로 붙는다.
+    testWidgets('펼쳐진 긴 프로젝트 아래 줄을 잡으면 위가 접혀도 줄이 포인터에서 벗어나지 않는다', (tester) async {
+      final tree = SidebarTree(SettingsStore(null));
+      addTearDown(tree.dispose);
+      tree.expand('p1');
+      await pumpSidebar(tester, tree: tree, sessions: manySessions());
+      final before = y(tester, 'p2');
+      final rowStep = tester.getSize(row('p2')).height + 12;
+      final drag = await tester.startGesture(tester.getCenter(find.text('web')), kind: PointerDeviceKind.mouse);
+      await tester.pump(const Duration(milliseconds: 50));
+      for (var i = 0; i < 4; i++) {
+        await drag.moveBy(const Offset(0, -4));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(find.byKey(const ValueKey('tree-session-s0')), findsNothing, reason: '끄는 동안은 접힌다');
+      expect(y(tester, 'p2'), closeTo(before - 16, 6), reason: '줄은 포인터를 따라 16px쯤만 올라간다(끌기 시작 전 여유만큼 덜)');
+      expect(y(tester, 'p1'), closeTo(y(tester, 'p2') - rowStep, rowStep / 2), reason: '접힌 p1이 바로 위에 붙는다');
+      await drag.moveBy(Offset(0, -rowStep * 1.2));
+      await tester.pump(const Duration(milliseconds: 16));
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(tree.ordered(['p1', 'p2'], (s) => s), ['p2', 'p1']);
+    });
+
     testWidgets('아래 프로젝트를 펼쳐진 긴 프로젝트 위로 한 줄 높이만큼 끌어 올릴 수 있다', (tester) async {
       final tree = SidebarTree(SettingsStore(null));
       addTearDown(tree.dispose);
