@@ -219,6 +219,37 @@ void main() {
       expect(startIn('C:/git/app-api'), findsOneWidget);
     });
 
+    testWidgets('키보드: 줄에서 아이콘으로 넘어가면 줄 테두리는 사라진다', (tester) async {
+      await pumpWithGit(tester, sessions: [session('obsa1111')]);
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      bool ring(String p) => tester.widget<Container>(find.byKey(ValueKey('wt-row-${pathKey(p)}'))).foregroundDecoration != null;
+      for (var i = 0; i < 60 && !ring('C:/git/app-api'); i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+      }
+      expect(ring('C:/git/app-api'), isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      final ctx = FocusManager.instance.primaryFocus!.context!;
+      expect(find.descendant(of: card('C:/git/app-api'), matching: find.byElementPredicate((e) => e == ctx)), findsOneWidget,
+          reason: '포커스는 아직 그 줄의 아이콘');
+      expect(ring('C:/git/app-api'), isFalse, reason: '테두리는 아이콘에만');
+    });
+
+    testWidgets('줄이 지금 칸으로 옮겨 가도 같은 줄(상태)을 쓴다', (tester) async {
+      await pumpWithGit(tester, sessions: [session('obsa1111'), session('obsb2222', workspace: 'C:/git/app-api')]);
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      Finder rowOf(String p) =>
+          find.descendant(of: card(p), matching: find.byWidgetPredicate((w) => w.runtimeType.toString() == '_WorktreeRow'), matchRoot: true);
+      final before = tester.state(rowOf('C:/git/app-api'));
+      await tester.tap(find.byKey(const ValueKey('wt-session-obsb2222')));
+      await settle(tester);
+      expect(find.descendant(of: find.byKey(const ValueKey('wt-now')), matching: card('C:/git/app-api')), findsOneWidget);
+      expect(identical(tester.state(rowOf('C:/git/app-api')), before), isTrue, reason: '포커스·마우스 올림 상태가 남는다');
+    });
+
     testWidgets('정리 중이면 마우스를 떼도 도는 표시가 보인다', (tester) async {
       final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
       final done = Completer<WorktreeRemoved>();
@@ -588,6 +619,29 @@ void main() {
         expect(y(card('C:/git/app-login')), lessThan(y(section)));
         expect(find.descendant(of: section, matching: find.text('1')), findsOneWidget);
         expect(all, findsOneWidget);
+      });
+
+      testWidgets('[모두 정리] 중 도는 표시는 지우는 줄에만. 다른 줄의 정리는 꺼짐', (tester) async {
+        final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+        c.onCleanable = (_) async => ['C:/git/app-api'];
+        final done = Completer<WorktreeRemoved>();
+        c.onRemove = (_) => done.future;
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await tester.tap(find.byKey(const ValueKey('right-panel-refresh')));
+        await settle(tester);
+        await tester.tap(all);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pump();
+        Finder spin(String p) => find.descendant(of: card(p), matching: find.byType(RunSpinner));
+        expect(spin('C:/git/app-api'), findsOneWidget);
+        expect(spin('C:/git/app-login'), findsNothing);
+        expect(spin('C:/git/app-x'), findsNothing);
+        await hover(tester, card('C:/git/app-login'));
+        expect(find.byKey(ValueKey('wt-cleanup-${pathKey('C:/git/app-login')}')), findsNothing, reason: '모두 정리 중에는 다른 정리를 하지 않는다');
+        done.complete(const WorktreeRemoved(branch: 'feat/api', branchDeleted: true));
+        await tester.pumpAndSettle();
       });
 
       testWidgets('[모두 정리]: 확인 창에서 눌러야 경로마다 차례로 1건씩. 실패가 있으면 개수와 첫 오류', (tester) async {

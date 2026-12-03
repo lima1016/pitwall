@@ -8,7 +8,8 @@
 
 import 'dart:async';
 
-import 'dart:io' show Platform, Process, ProcessStartMode;
+import 'dart:ffi';
+import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
@@ -27,16 +28,31 @@ import 'context_chip.dart';
 import 'files_tab.dart';
 import 'dialog_kit.dart' show showConfirm;
 import 'new_session_dialog.dart';
+import '../pet/pet_file_picker.dart' show Win32Heap;
 import 'stop_confirm.dart';
 
 /// worktree 폴더를 탐색기로 연다 (DESIGN.md 8.1 "worktree 탭 줄 목록"). 경로는 서버 git 목록의 worktree 경로뿐이다.
 /// 테스트는 바꿔 끼운다.
 Future<void> Function(String path) openInExplorer = _systemExplorer;
 
+/// explorer.exe에 명령줄 인자로 넘기면 쉼표를 스위치 구분으로 읽어 `C:,b`를 잘못 연다.
+/// 셸에 경로 문자열을 그대로 넘긴다(ShellExecuteW "explore").
 Future<void> _systemExplorer(String path) async {
   if (!Platform.isWindows) return;
-  await Process.start('explorer.exe', [path], mode: ProcessStartMode.detached);
+  final heap = Win32Heap();
+  try {
+    final open = DynamicLibrary.open('shell32.dll').lookupFunction<_ShellExecuteC, _ShellExecuteDart>('ShellExecuteW');
+    final r = open(0, heap.wide('explore'), heap.wide(path), nullptr, nullptr, _swShowNormal);
+    // 32 이하는 실패 (Win32 문서). 목록 위 오류 한 줄로 보인다.
+    if (r <= 32) throw StateError('ShellExecute $r');
+  } finally {
+    heap.freeAll();
+  }
 }
+
+const _swShowNormal = 1;
+typedef _ShellExecuteC = IntPtr Function(IntPtr, Pointer<Uint16>, Pointer<Uint16>, Pointer<Uint16>, Pointer<Uint16>, Int32);
+typedef _ShellExecuteDart = int Function(int, Pointer<Uint16>, Pointer<Uint16>, Pointer<Uint16>, Pointer<Uint16>, int);
 
 /// 펼친 패널 폭과 접힌 줄 폭.
 const rightPanelWidth = 300.0;
@@ -142,6 +158,15 @@ class _RightPanelState extends State<RightPanel> {
   String? _startError;
   final _starting = <String>{};
 
+  /// 줄마다 같은 State를 쓰게 하는 키. 줄이 지금 칸과 목록 사이를 옮겨도 포커스·마우스 올림이 남는다.
+  final _rowKeys = <String, GlobalKey>{};
+
+  /// 이번에 보이는 worktree 키만 남긴다 (지운 worktree의 키를 들고 있지 않게).
+  void _pruneRowKeys(Iterable<Worktree> shown) {
+    final keep = {for (final w in shown) pathKey(w.path)};
+    _rowKeys.removeWhere((k, _) => !keep.contains(k));
+  }
+
   /// [파일] 탭 [새로고침] 횟수.
   int _filesReload = 0;
 
@@ -162,6 +187,9 @@ class _RightPanelState extends State<RightPanel> {
 
   /// [모두 정리] 중. [모두 정리]와 카드 정리 버튼을 모두 끈다.
   bool _cleaningAll = false;
+
+  /// [모두 정리]가 지우는 worktree 경로 키. 도는 표시는 이 줄에만.
+  Set<String> _cleaningPaths = const {};
 
   BoardController get c => widget.controller;
 
@@ -420,6 +448,7 @@ class _RightPanelState extends State<RightPanel> {
     if (!ok || !mounted) return;
     setState(() {
       _cleaningAll = true;
+      _cleaningPaths = {for (final (_, path) in paths) pathKey(path)};
       _opMessage = null;
     });
     var done = 0;
@@ -437,6 +466,7 @@ class _RightPanelState extends State<RightPanel> {
     if (!mounted) return;
     setState(() {
       _cleaningAll = false;
+      _cleaningPaths = const {};
       _opMessage = failed == 0 ? L.rpCleanedAll(done) : L.rpCleanedSome(done, failed, firstError ?? '');
       _opFailed = failed > 0;
     });
@@ -553,6 +583,7 @@ class _RightPanelState extends State<RightPanel> {
     }
     final git = _gits[pr.id];
     final trees = _trees(pr);
+    _pruneRowKeys(trees);
     // 지금 칸(활성 칸 세션의 작업 위치) → 작업 중 → 정리 가능 (2026-12-04 A안). 지금 칸은 정리 가능이어도 지금 칸에만.
     final ws = widget.session?.workspace;
     final nowKey = ws == null ? null : pathKey(ws);
@@ -664,6 +695,7 @@ class _RightPanelState extends State<RightPanel> {
     final p = context.pal;
     final groups = <Widget>[];
     final seen = <String>{};
+    _pruneRowKeys([for (final pr in c.board.projects) ..._trees(pr)]);
     for (final pr in c.board.projects) {
       final trees = [
         for (final w in _trees(pr))
@@ -785,8 +817,10 @@ class _RightPanelState extends State<RightPanel> {
   /// worktree 줄 하나. 메인 폴더는 줄을 만들지 않는다([_trees]가 뺀다). [dim]이면 정리 가능(흐린 이름).
   Widget _row(ProjectSummary pr, Worktree w, {bool dim = false, bool now = false}) {
     final k = pathKey(w.path);
-    return _WorktreeRow(
+    return KeyedSubtree(
       key: ValueKey('wt-$k'),
+      child: _WorktreeRow(
+      key: _rowKeys.putIfAbsent(k, GlobalKey.new),
       controller: c,
       worktree: w,
       sessions: [
@@ -796,7 +830,8 @@ class _RightPanelState extends State<RightPanel> {
       focusedKey: c.focused?.key,
       // detached·bare에는 정리가 없다 (DESIGN.md M6.1).
       ops: !w.detached && !w.bare && w.branch != null,
-      busy: _working.contains(k) || _cleaningAll,
+      busy: _working.contains(k) || _cleaningPaths.contains(k),
+      locked: _cleaningAll,
       starting: _starting.contains(k),
       dim: dim,
       now: now,
@@ -806,6 +841,7 @@ class _RightPanelState extends State<RightPanel> {
         _opMessage = m;
         _opFailed = true;
       }),
+      ),
     );
   }
 }
@@ -821,6 +857,7 @@ class _WorktreeRow extends StatefulWidget {
     required this.focusedKey,
     required this.ops,
     required this.busy,
+    required this.locked,
     required this.starting,
     required this.dim,
     required this.now,
@@ -838,6 +875,9 @@ class _WorktreeRow extends StatefulWidget {
 
   /// 정리 중. 아이콘 대신 도는 표시.
   final bool busy;
+
+  /// [모두 정리] 중. 이 줄의 정리는 끈다(도는 표시는 [busy]일 때만).
+  final bool locked;
 
   /// [여기서 세션 시작] 요청 중.
   final bool starting;
@@ -899,13 +939,25 @@ class _WorktreeRowState extends State<_WorktreeRow> {
     MenuItemButton(
       style: pwMenuItemStyle(context, danger: true),
       leadingIcon: const Icon(Icons.delete_outline, size: 15),
-      onPressed: widget.ops && !widget.busy ? widget.onCleanup : null,
+      onPressed: widget.ops && !widget.busy && !widget.locked ? widget.onCleanup : null,
       child: Text(L.rpCleanup),
     ),
   ];
 
   @override
+  void initState() {
+    super.initState();
+    // 포커스가 줄 안에서 아이콘으로 옮겨 갈 때는 onFocusChange가 불리지 않는다: 줄 테두리를 다시 그린다.
+    _node.addListener(_onFocus);
+  }
+
+  void _onFocus() {
+    if (mounted) setState(() => _focus = _node.hasFocus);
+  }
+
+  @override
   void dispose() {
+    _node.removeListener(_onFocus);
     _node.dispose();
     super.dispose();
   }
@@ -924,8 +976,8 @@ class _WorktreeRowState extends State<_WorktreeRow> {
       onExit: (_) => setState(() => _hover = false),
       child: Focus(
         focusNode: _node,
-        onFocusChange: (v) => setState(() => _focus = v),
         child: Container(
+      key: ValueKey('wt-row-$k'),
       margin: const EdgeInsets.only(bottom: 2),
       decoration: BoxDecoration(
         color: _hover ? p.fillHover : const Color(0x00000000),
@@ -972,7 +1024,7 @@ class _WorktreeRowState extends State<_WorktreeRow> {
                     tooltip: L.rpStartHere,
                     onPressed: widget.starting ? null : widget.onStart,
                   ),
-                if (show && widget.ops && !widget.busy)
+                if (show && widget.ops && !widget.busy && !widget.locked)
                   PwIconButton(
                     key: ValueKey('wt-cleanup-$k'),
                     icon: Icons.delete_outline,
