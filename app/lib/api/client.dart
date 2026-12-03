@@ -127,6 +127,24 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   Future<void> renameSession(String id, String? name) =>
       _write('PATCH', '/api/sessions/${_seg(id)}', {'name': name});
 
+  /// 세션을 그 프로젝트의 그룹으로 옮긴다(null이면 "그룹 없음"). 이름은 그대로 (DESIGN.md 8.1 "세션 그룹").
+  Future<void> setSessionGroup(String id, String? group) =>
+      _write('PATCH', '/api/sessions/${_seg(id)}', {'group': group});
+
+  /// 세션 그룹 만들기. 만든 그룹을 돌려준다(응답이 이상하면 [ApiException]).
+  Future<SessionGroup> createGroup(String projectId, String name) async {
+    final group = SessionGroup.fromJson(await _send('POST', '/api/projects/${_seg(projectId)}/groups', {'name': name}));
+    if (group == null) throw const ApiException(500, null);
+    return group;
+  }
+
+  Future<void> renameGroup(String projectId, String groupId, String name) =>
+      _write('PATCH', '/api/projects/${_seg(projectId)}/groups/${_seg(groupId)}', {'name': name});
+
+  /// 그룹 풀기. 세션은 서버가 "그룹 없음"으로 돌리고 `session.upserted`로 알린다.
+  Future<void> deleteGroup(String projectId, String groupId) =>
+      _write('DELETE', '/api/projects/${_seg(projectId)}/groups/${_seg(groupId)}');
+
   /// 끝난 세션을 보드에서 지운다. 204 뒤 서버가 `session.removed`를 보낸다. 살아 있으면 400.
   Future<void> dismissSession(String id) => _write('DELETE', '/api/sessions/${_seg(id)}');
 

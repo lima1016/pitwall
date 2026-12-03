@@ -161,6 +161,20 @@ class EnStrings extends Strings {
   @override
   String renameFailed(String m) => 'Could not rename the session: $m';
   @override
+  final groupNew = 'New group';
+  @override
+  final groupNewEllipsis = 'New group…';
+  @override
+  final groupMoveTo = 'Move to group';
+  @override
+  final groupNone = 'No group';
+  @override
+  final groupUngroup = 'Ungroup';
+  @override
+  final groupCreate = 'Create';
+  @override
+  String groupFailed(String m) => 'Could not change the group: $m';
+  @override
   final rpNewWorktree = 'New session';
   @override
   final rpStartHere = 'Start here';

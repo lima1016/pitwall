@@ -10,6 +10,7 @@ import '../theme/project_color.dart';
 import '../theme/tokens.dart';
 import 'common.dart' show UnseenDot;
 import 'dialog_kit.dart' show PwPressable;
+import 'new_session_dialog.dart' show pwMenuItemStyle, pwMenuStyle;
 
 /// 세션 줄의 들여쓰기 (꺾쇠 가운데에 안내선이 오게).
 const _indent = 15.0;
@@ -281,6 +282,159 @@ class SidebarSessionRow extends StatelessWidget {
           child: row,
         ),
       ),
+    );
+  }
+}
+
+/// 사이드바에서 끄는 세션 (DESIGN.md 8.1 "세션 그룹" 옮기기). 크게 보기 칸의 탭 끌기(`Session`)와 섞이지 않게 따로 감싼다.
+class SidebarSessionDrag {
+  const SidebarSessionDrag(this.session);
+  final Session session;
+}
+
+/// 그룹 줄 [⋯] 메뉴 한 칸.
+class GroupMenuEntry {
+  const GroupMenuEntry(this.label, this.icon, this.onSelected);
+  final String label;
+  final IconData icon;
+  final VoidCallback onSelected;
+}
+
+/// 그룹 줄 (DESIGN.md 8.1 "세션 그룹"): 꺾쇠, 이름, 살아 있는 세션 수, 호버하면 [⋯].
+/// "그룹 없음" 줄은 [menu]가 없고 꺾쇠도 없다. 세션 줄을 끌어 놓으면 [onDrop].
+class SidebarGroupHeader extends StatefulWidget {
+  const SidebarGroupHeader({
+    super.key,
+    required this.label,
+    required this.live,
+    required this.guideColor,
+    required this.onDrop,
+    required this.accepts,
+    this.expanded,
+    this.onToggle,
+    this.menu,
+    this.moreLabel = '',
+  });
+  final String label;
+  final int live;
+  final Color guideColor;
+
+  /// null이면 꺾쇠가 없다("그룹 없음").
+  final bool? expanded;
+  final VoidCallback? onToggle;
+  final List<GroupMenuEntry>? menu;
+  final String moreLabel;
+
+  /// 끌어 온 세션을 이 줄로 옮긴다. [accepts]가 거짓인 세션(다른 프로젝트)은 받지 않고 테두리도 없다.
+  final void Function(Session s) onDrop;
+  final bool Function(Session s) accepts;
+
+  @override
+  State<SidebarGroupHeader> createState() => _SidebarGroupHeaderState();
+}
+
+class _SidebarGroupHeaderState extends State<SidebarGroupHeader> {
+  bool _hover = false;
+  bool _menuOpen = false;
+  final _menu = MenuController();
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final expanded = widget.expanded;
+    final menu = widget.menu;
+    final showMore = menu != null && (_hover || _menuOpen);
+    return DragTarget<SidebarSessionDrag>(
+      onWillAcceptWithDetails: (d) => widget.accepts(d.data.session),
+      onAcceptWithDetails: (d) => widget.onDrop(d.data.session),
+      builder: (context, candidates, _) {
+        final dropping = candidates.isNotEmpty;
+        Widget row = PwPressable(
+          onPressed: widget.onToggle,
+          semanticLabel: widget.label,
+          borderColor: dropping ? p.accent : null,
+          color: dropping ? p.accent.withValues(alpha: 0.10) : const Color(0x00000000),
+          padding: const EdgeInsets.fromLTRB(S.s2, 4, 4, 4),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 12,
+                child: expanded == null
+                    ? null
+                    : AnimatedRotation(
+                        turns: expanded ? 0.25 : 0,
+                        duration: const Duration(milliseconds: 140),
+                        child: Icon(Icons.chevron_right_rounded, size: 12, color: p.faint),
+                      ),
+              ),
+              const SizedBox(width: S.s2 - 1),
+              Expanded(
+                child: Text(
+                  widget.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: F.text(size: 12, weight: expanded == null ? 400 : 590, color: expanded == null ? p.faint : p.muted),
+                ),
+              ),
+              if (!showMore && widget.live > 0)
+                Container(
+                  constraints: const BoxConstraints(minWidth: 16),
+                  height: 16,
+                  padding: const EdgeInsets.symmetric(horizontal: 5),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(color: p.fillHover, borderRadius: BorderRadius.circular(R.pill)),
+                  child: Text('${widget.live}', style: F.text(size: 10.5, color: p.fg2)),
+                ),
+              if (menu != null)
+                Visibility(
+                  visible: showMore,
+                  maintainSize: false,
+                  child: MenuAnchor(
+                    controller: _menu,
+                    style: pwMenuStyle(context, minWidth: 160),
+                    onOpen: () => setState(() => _menuOpen = true),
+                    onClose: () => setState(() => _menuOpen = false),
+                    menuChildren: [
+                      for (final m in menu)
+                        MenuItemButton(
+                          style: pwMenuItemStyle(context),
+                          leadingIcon: Icon(m.icon, size: 15),
+                          onPressed: m.onSelected,
+                          child: Text(m.label),
+                        ),
+                    ],
+                    builder: (context, c, _) => Tooltip(
+                      message: widget.moreLabel,
+                      waitDuration: const Duration(milliseconds: 500),
+                      child: PwPressable(
+                        onPressed: () => c.isOpen ? c.close() : c.open(),
+                        semanticLabel: widget.moreLabel,
+                        radius: R.xs,
+                        hoverColor: p.fillHover,
+                        child: SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: Icon(Icons.more_horiz, size: 14, color: _menuOpen ? p.fg : p.muted),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 1),
+          child: SidebarGuide(
+            color: widget.guideColor,
+            child: MouseRegion(
+              onEnter: (_) => setState(() => _hover = true),
+              onExit: (_) => setState(() => _hover = false),
+              child: row,
+            ),
+          ),
+        );
+      },
     );
   }
 }

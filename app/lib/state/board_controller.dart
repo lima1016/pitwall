@@ -996,6 +996,47 @@ class BoardController extends ChangeNotifier {
     }
   }
 
+  // ---- 세션 그룹 (DESIGN.md 8.1 "세션 그룹"). 사용자가 누른 메뉴·끌어 놓기에서만 부른다. ----
+
+  /// 그룹 요청 하나. 실패하면 [actionError]에 알리고 false. 그룹 목록은 끝나면 다시 읽는다.
+  Future<bool> _groupCall(Future<void> Function(PitwallApi api) call, {bool reload = true}) async {
+    final api = _api;
+    if (api == null) {
+      actionError = L.groupFailed(L.notConnected);
+      _notify();
+      return false;
+    }
+    actionError = null;
+    try {
+      await call(api);
+      if (reload) await _reloadProjects(api);
+      return true;
+    } on Object catch (e) {
+      actionError = L.groupFailed(_failure(e));
+      _notify();
+      return false;
+    }
+  }
+
+  /// 그룹을 만든다. [move]가 있으면 만든 뒤 그 세션을 바로 넣는다.
+  Future<bool> createGroup(String projectId, String name, {Session? move}) => _groupCall((api) async {
+    final group = await api.createGroup(projectId, name);
+    if (move != null) await api.setSessionGroup(move.key, group.id);
+  });
+
+  Future<bool> renameGroup(String projectId, String groupId, String name) =>
+      _groupCall((api) => api.renameGroup(projectId, groupId, name));
+
+  /// 그룹 풀기. 세션은 멈추지 않고 서버의 `session.upserted`로 "그룹 없음"이 된다.
+  Future<bool> deleteGroup(String projectId, String groupId) =>
+      _groupCall((api) => api.deleteGroup(projectId, groupId));
+
+  /// 세션을 그룹으로 옮긴다(null이면 "그룹 없음"). 같은 그룹이면 아무것도 보내지 않는다.
+  Future<bool> moveToGroup(Session s, String? groupId) async {
+    if (s.group == groupId) return true;
+    return _groupCall((api) => api.setSessionGroup(s.key, groupId), reload: false);
+  }
+
   /// 끝난 세션을 보드에서 지운다. 카드는 서버의 `session.removed`로 사라진다.
   Future<void> dismissSession(Session s) async {
     final key = s.key;

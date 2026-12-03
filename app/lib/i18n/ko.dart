@@ -154,6 +154,20 @@ class KoStrings extends Strings {
   @override
   String renameFailed(String m) => '이름을 바꾸지 못했습니다: $m';
   @override
+  final groupNew = '새 그룹';
+  @override
+  final groupNewEllipsis = '새 그룹…';
+  @override
+  final groupMoveTo = '그룹으로 옮기기';
+  @override
+  final groupNone = '그룹 없음';
+  @override
+  final groupUngroup = '그룹 풀기';
+  @override
+  final groupCreate = '만들기';
+  @override
+  String groupFailed(String m) => '그룹을 바꾸지 못했습니다: $m';
+  @override
   final rpNewWorktree = '새 세션';
   @override
   final rpStartHere = '여기서 세션 시작';
