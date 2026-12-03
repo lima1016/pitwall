@@ -406,7 +406,11 @@ port = 7311
 [[projects]]
 name = "cdp-backend"
 path = "C:/work/cdp-backend"
-groups = [{ id = "3f9a0c1e", name = "대응" }, { id = "b71d4e20", name = "개발" }]  # 세션 그룹(8.1). 없으면 키를 쓰지 않는다
+
+# 세션 그룹(8.1 "세션 그룹"). 없으면 쓰지 않는다
+[[projects.groups]]
+id = "3f9a0c1e"
+name = "대응"
 
 [notifications]
 needs_permission = true
