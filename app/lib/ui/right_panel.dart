@@ -868,7 +868,8 @@ class _WorktreeRowState extends State<_WorktreeRow> {
 
   Future<void> _openExplorer() async {
     try {
-      await openInExplorer(widget.worktree.path);
+      // git은 `C:/git/x`처럼 `/`로 주는데 explorer.exe는 그 경로를 받지 못하고 기본 폴더를 연다.
+      await openInExplorer(widget.worktree.path.replaceAll('/', '\\'));
     } on Object catch (e) {
       widget.onError(L.rpExplorerFailed('$e'));
     }
@@ -879,7 +880,7 @@ class _WorktreeRowState extends State<_WorktreeRow> {
     MenuItemButton(
       style: pwMenuItemStyle(context),
       leadingIcon: const Icon(Icons.play_arrow_rounded, size: 15),
-      onPressed: canStart && !widget.starting ? widget.onStart : null,
+      onPressed: canStart && !widget.starting && !widget.busy ? widget.onStart : null,
       child: Text(L.rpStartHere),
     ),
     MenuItemButton(
@@ -963,19 +964,20 @@ class _WorktreeRowState extends State<_WorktreeRow> {
                 if (widget.busy) Padding(padding: const EdgeInsets.only(right: S.s1), child: RunSpinner(color: p.muted)),
                 if (!show && !widget.busy && widget.sessions.isEmpty)
                   Text(L.rpNoSession, maxLines: 1, style: F.text(size: 11, color: p.faint)),
-                if (show && canStart)
+                // 정리 중에는 시작하지 않는다(지워지고 있는 폴더에 세션을 띄우지 않게).
+                if (show && canStart && !widget.busy)
                   PwIconButton(
                     key: ValueKey('wt-start-$k'),
                     icon: Icons.play_arrow_rounded,
                     tooltip: L.rpStartHere,
                     onPressed: widget.starting ? null : widget.onStart,
                   ),
-                if (show && widget.ops)
+                if (show && widget.ops && !widget.busy)
                   PwIconButton(
                     key: ValueKey('wt-cleanup-$k'),
                     icon: Icons.delete_outline,
                     tooltip: L.rpCleanup,
-                    onPressed: widget.busy ? null : widget.onCleanup,
+                    onPressed: widget.onCleanup,
                   ),
               ],
             ),

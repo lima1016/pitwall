@@ -387,13 +387,34 @@ void main() {
         await rightClickRow(tester, 'C:/git/app-api');
         await tester.tap(item(ko.rpOpenExplorer));
         await tester.pumpAndSettle();
-        expect(opened, ['C:/git/app-api']);
+        expect(opened, [r'C:\git\app-api'], reason: 'explorer.exe는 / 경로를 받지 못한다: 역슬래시로 바꿔 넘긴다');
 
         openInExplorer = (_) => Future.error(Exception('boom'));
         await rightClickRow(tester, 'C:/git/app-api');
         await tester.tap(item(ko.rpOpenExplorer));
         await tester.pumpAndSettle();
         expect(find.textContaining(ko.rpExplorerFailed('')), findsOneWidget);
+      });
+
+      testWidgets('정리 중에는 [▶]도 메뉴 [여기서 세션 시작]도 없다/꺼짐', (tester) async {
+        final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+        final done = Completer<WorktreeRemoved>();
+        c.onRemove = (_) => done.future;
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await hover(tester, card('C:/git/app-api'));
+        await tester.tap(find.byKey(ValueKey('wt-cleanup-${pathKey('C:/git/app-api')}')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pump();
+        await hover(tester, card('C:/git/app-api'));
+        expect(startIn('C:/git/app-api'), findsNothing, reason: '지워지고 있는 폴더에 세션을 띄우지 않는다');
+        expect(find.byKey(ValueKey('wt-cleanup-${pathKey('C:/git/app-api')}')), findsNothing, reason: '아이콘 대신 도는 표시');
+        await rightClickRow(tester, 'C:/git/app-api');
+        expect(tester.widget<MenuItemButton>(item(ko.rpStartHere)).onPressed, isNull);
+        await tester.tapAt(Offset.zero);
+        done.complete(const WorktreeRemoved(branch: 'feat/api', branchDeleted: true));
+        await tester.pumpAndSettle();
       });
 
       testWidgets('메뉴 [정리]는 아이콘과 같은 확인 창을 거친다', (tester) async {
