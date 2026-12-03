@@ -574,6 +574,7 @@ abstract class Strings {
   String get jiraFavFilters;
   String get jiraSavedViews;
   String get jiraSaveView;
+  String get jiraSavedEmpty;
   String get jiraSaveViewTitle;
   String get jiraViewName;
   String get jiraViewMenu;

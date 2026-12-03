@@ -1003,7 +1003,9 @@ class KoStrings extends Strings {
   @override
   final jiraSavedViews = '저장한 필터';
   @override
-  final jiraSaveView = '＋ 필터 저장';
+  final jiraSaveView = '＋ 지금 조건 저장';
+  @override
+  final jiraSavedEmpty = '없음';
   @override
   final jiraSaveViewTitle = '필터 저장';
   @override

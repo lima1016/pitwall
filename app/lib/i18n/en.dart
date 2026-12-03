@@ -1031,7 +1031,9 @@ class EnStrings extends Strings {
   @override
   final jiraSavedViews = 'Saved filters';
   @override
-  final jiraSaveView = '+ Save filter';
+  final jiraSaveView = '+ Save current filter';
+  @override
+  final jiraSavedEmpty = 'None';
   @override
   final jiraSaveViewTitle = 'Save filter';
   @override

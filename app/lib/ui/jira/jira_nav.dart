@@ -1,4 +1,5 @@
-// Jira 작업 공간 왼쪽 (spec §5.2, 목업 A): 사이트, 알림, 내 이슈(담당·등록·멘션·지켜보기), 즐겨찾기 필터, 저장한 필터.
+// Jira 작업 공간 왼쪽 (spec §5.2, 목업 A): 사이트, 알림, 내 이슈(담당·등록·멘션·지켜보기), 즐겨찾기 필터.
+// 저장한 필터는 2026-12-04부터 목록 [필터] 창 안에 있다 (jira_filters.dart). 여기의 이름 창은 JQL 모드 저장에 쓴다.
 // J3부터 앱 사이드바 자리에 들어간다 (spec 2026-12-02-jira-easy §2.6, ui/jira_view.dart `JiraScreenNav`).
 
 import 'package:material_ui/material_ui.dart';
@@ -136,30 +137,13 @@ class JiraNavPane extends StatelessWidget {
                 onTap: () => ws.selectNav(JiraNavFilter(f)),
               ),
           ],
-          JiraSection(L.jiraSavedViews),
-          for (final v in ws.siteViews)
-            _NavItem(
-              id: 'view-${v.name}',
-              icon: Icons.filter_alt_outlined,
-              label: v.name,
-              on: ws.nav == JiraNavView(v),
-              onTap: () => ws.selectNav(JiraNavView(v)),
-              trailing: _ViewMenu(ws: ws, view: v),
-            ),
-          if (ws.searchable)
-            _NavItem(
-              id: 'save-view',
-              label: L.jiraSaveView,
-              faint: true,
-              onTap: () => saveViewDialog(context, ws),
-            ),
         ],
       ),
     );
   }
 }
 
-/// [＋ 필터 저장]: 이름을 묻고 저장한다 (설정 키는 그대로 `jira_views`).
+/// JQL 모드의 [☆ 저장]: 이름을 묻고 저장한다 (설정 키는 그대로 `jira_views`).
 Future<void> saveViewDialog(BuildContext context, JiraWorkspaceController ws, {JiraSavedView? rename}) =>
     showDialog<void>(context: context, builder: (_) => _ViewNameDialog(ws: ws, rename: rename));
 
@@ -213,46 +197,6 @@ class _ViewNameDialogState extends State<_ViewNameDialog> {
         PwTextField(key: const ValueKey('jira-view-name'), controller: _text, autofocus: true, onSubmitted: (_) => _submit()),
         if (_error case final e?) ...[const SizedBox(height: 8), InlineError(e)],
       ],
-    ),
-  );
-}
-
-class _ViewMenu extends StatelessWidget {
-  const _ViewMenu({required this.ws, required this.view});
-  final JiraWorkspaceController ws;
-  final JiraSavedView view;
-
-  @override
-  Widget build(BuildContext context) => Builder(
-    builder: (anchor) => PwIconButton(
-      key: ValueKey('jira-view-menu-${view.name}'),
-      icon: Icons.more_horiz,
-      tooltip: L.jiraViewMenu,
-      onPressed: () => showJiraPopup<void>(
-        anchor,
-        width: 160,
-        builder: (ctx) => Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            JiraPopupRow(
-              key: const ValueKey('jira-view-rename'),
-              label: L.jiraRename,
-              onTap: () {
-                Navigator.of(ctx).pop();
-                saveViewDialog(context, ws, rename: view);
-              },
-            ),
-            JiraPopupRow(
-              key: const ValueKey('jira-view-delete'),
-              label: L.jiraDelete,
-              onTap: () {
-                Navigator.of(ctx).pop();
-                ws.deleteView(view);
-              },
-            ),
-          ],
-        ),
-      ),
     ),
   );
 }
