@@ -4,6 +4,7 @@ mod accounts;
 mod api;
 mod artifacts;
 pub mod auth;
+mod instance;
 mod jira;
 mod jira_workspace;
 mod restore;
@@ -337,6 +338,14 @@ pub struct ServeOptions {
 
 /// 서버를 띄우고 Ctrl+C가 올 때까지 실행한다.
 pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
+    // 서버는 하나만. 잠금은 프로세스가 끝날 때까지 쥔다(강제 종료여도 OS가 푼다).
+    let runtime_path = runtime::path();
+    let lock_path = instance::lock_path(&runtime_path);
+    let _instance = match instance::acquire(&lock_path)? {
+        Some(lock) => lock,
+        None => anyhow::bail!("{}", already_running(Runtime::read(&runtime_path).as_ref())),
+    };
+
     let config_path = opts.config_path.clone();
     let board = tokio::task::spawn_blocking(move || Board::load(config_path)).await??;
     let board = Arc::new(board);
@@ -348,13 +357,12 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
         );
     }
 
-    // 남은 runtime.json이 살아 있는 서버를 가리키면 시작하지 않는다. 죽은 파일이면 아래에서 덮어쓴다.
-    let runtime_path = runtime::path();
+    // 잠금이 없던 예전 버전 서버가 떠 있을 수 있다. runtime.json이 살아 있는 서버를 가리키면
+    // 시작하지 않는다. 죽은 파일이면 아래에서 덮어쓴다.
     if let Some(old) = Runtime::read(&runtime_path) {
-        let port = old.port;
-        let pid = old.pid;
+        let message = already_running(Some(&old));
         if tokio::task::spawn_blocking(move || runtime::server_alive(&old)).await? {
-            anyhow::bail!("pitwall is already running on port {port} (pid {pid}).");
+            anyhow::bail!("{message}");
         }
     }
 
@@ -422,8 +430,26 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
             let _ = tokio::signal::ctrl_c().await;
         })
         .await;
-    let _ = std::fs::remove_file(&runtime_path);
+    remove_runtime_if_ours(&runtime_path, std::process::id());
     Ok(result?)
+}
+
+fn already_running(rt: Option<&Runtime>) -> String {
+    match rt {
+        Some(rt) => format!(
+            "pitwall is already running on port {} (pid {}).",
+            rt.port, rt.pid
+        ),
+        None => "pitwall is already running.".to_owned(),
+    }
+}
+
+/// 끝날 때 `runtime.json`을 지운다. 다른 서버가 쓴 파일(다른 pid)이면 건드리지 않는다.
+fn remove_runtime_if_ours(path: &std::path::Path, pid: u32) -> bool {
+    match Runtime::read(path) {
+        Some(rt) if rt.pid == pid => std::fs::remove_file(path).is_ok(),
+        _ => false,
+    }
 }
 
 fn spawn_background(board: Arc<Board>) {
@@ -489,6 +515,37 @@ mod tests {
 
     fn json_body(v: serde_json::Value) -> Body {
         Body::from(v.to_string())
+    }
+
+    /// 끝날 때는 자기 pid의 runtime.json만 지운다.
+    #[test]
+    fn shutdown_removes_only_own_runtime_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("runtime.json");
+        let rt = |pid| Runtime {
+            port: 7311,
+            token: "t".into(),
+            pid,
+        };
+        rt(42).write(&path).unwrap();
+        assert!(!remove_runtime_if_ours(&path, 7));
+        assert_eq!(Runtime::read(&path), Some(rt(42)));
+        assert!(remove_runtime_if_ours(&path, 42));
+        assert!(!path.exists());
+        assert!(!remove_runtime_if_ours(&path, 42), "없는 파일");
+    }
+
+    #[test]
+    fn already_running_message_names_port_and_pid() {
+        let rt = Runtime {
+            port: 7400,
+            token: "secret-token".into(),
+            pid: 99,
+        };
+        let msg = already_running(Some(&rt));
+        assert_eq!(msg, "pitwall is already running on port 7400 (pid 99).");
+        assert!(!msg.contains("secret-token"));
+        assert_eq!(already_running(None), "pitwall is already running.");
     }
 
     #[test]

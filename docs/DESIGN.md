@@ -381,6 +381,7 @@ MVP에는 DB를 두지 않는다.
 | `~/.pitwall/jira_seen.json` | Jira 알림(M6.5-J1)에서 사이트마다 마지막 확인 시각과 이미 알린 키 최근 500개. 다시 켜도 같은 일을 다시 알리지 않게 한다 |
 | `~/.pitwall/jira_notify.json` | Jira 알림 설정 `{ enabled, interval_minutes }`(기본 켬, 5분). 앱 설정 화면이 API로 읽고 쓴다 |
 | `~/.pitwall/runtime.json` | 실행 중인 서버의 포트, 토큰, PID. 서버 정상 종료 시 삭제(아래 추가 규칙). Unix는 권한 0600. Windows는 사용자 프로필 폴더의 기본 ACL에 맡긴다 (결정 기록) |
+| `~/.pitwall/server.lock` | 서버 한 개 잠금(2026-12-04). 내용 없음. 서버가 켜져 있는 동안 혼자 열어 쥔다(아래 추가 규칙) |
 | 메모리 상태 | 세션 목록과 상태, 대기 요청, 활동 로그. 서버를 재시작하면 사라진다 |
 | `~/.pitwall/sessions.json` | owned 세션 기록(M6.3 세션 복원). 프롬프트·출력·도구 입력은 남기지 않는다. 아래 규칙 |
 
@@ -388,6 +389,8 @@ MVP에는 DB를 두지 않는다.
 - `port`는 실제로 바인딩한 포트다. 설정 포트를 못 써서 OS가 정한 포트로 바꿨으면(7장 1항 아래) 그 포트를 쓴다.
 - 서버가 비정상 종료되면(강제 종료, 크래시) 파일이 남는다. 읽는 쪽(`pitwall hook`, 앱)은 남은 파일을 지우지 않는다. hook은 `pid` 프로세스가 끝났으면 접속하지 않고, 살아 있어 보이면 짧은 접속 타임아웃 뒤 조용히 끝난다(4.2). 앱은 `GET /api/health`로 살아 있는지 본다 (7.2).
 - 서버는 시작할 때 이 파일을 통째로 덮어쓴다. 다만 그 전에 파일이 가리키는 서버가 그 토큰으로 `GET /api/health`에 200을 주면 "이미 실행 중"으로 보고 시작하지 않는다(exit 1). 포트 폴백이 생겨 두 번째 서버가 조용히 다른 포트에 떠 hook을 가로채는 일을 막는다.
+- 서버 한 개 잠금 (2026-12-04, 13장): 위 확인 → bind 사이에 두 서버가 함께 시작하면 둘 다 뜰 수 있었다. 그래서 서버는 무엇보다 먼저 `server.lock`(`runtime.json`과 같은 폴더)을 혼자만 쓸 수 있게 연다(Windows: 공유 모드 0, 그 밖: `File::try_lock`). 열지 못하면 다른 서버가 쥐고 있는 것이라 위와 같은 "이미 실행 중"(exit 1, `runtime.json`을 읽을 수 있으면 그 포트·pid)으로 끝난다. 잠금은 프로세스가 끝날 때까지 쥐고, 강제 종료(앱의 `TerminateProcess`, 7.2)나 크래시여도 OS가 푼다. 파일은 지우지 않는다. health 확인은 잠금이 없던 예전 버전 서버 때문에 그대로 둔다.
+- 서버는 정상 종료할 때 이 파일의 `pid`가 자기 pid일 때만 지운다. 다른 서버가 쓴 파일은 건드리지 않는다.
 
 `sessions.json` 규칙 (M6.3, 13장 결정 기록, 코드: `pitwall-core::restore`):
 - 위치: `pitwall_home()/sessions.json` (`PITWALL_HOME`을 따른다). 서버만 읽고 쓴다.
@@ -686,7 +689,7 @@ pitwall은 프로세스를 실행하고 권한 요청에 답할 수 있다. 다�
   - 통과 조건: 절대 경로, 파일 이름이 정확히 `pitwall.exe`(대소문자 무시), 일반 파일로 존재. `PATH`의 상대 경로 항목(`.` 등, 현재 폴더 바꿔치기)은 건너뛴다. `server_exe`가 조건에 안 맞으면 무시하고 다음 후보로 간다.
   - 못 찾으면 실행하지 않고 "서버 실행 파일을 찾을 수 없습니다"와 본 위치 목록, `server_exe` 설정 안내를 보인다.
 - **실행**: `"<pitwall.exe>" serve --no-open`, `ProcessStartMode.detached`(Windows `DETACHED_PROCESS`: 콘솔 창 없음, 앱이 꺼져도 살아 있다), 셸을 거치지 않는다(`runInShell: false`, 인자는 고정 값뿐). 작업 폴더는 실행 파일 폴더. 환경 변수는 앱의 것을 물려준다(`PITWALL_HOME` 포함). 서버는 늘 그렇듯 `127.0.0.1`에만 바인딩하고, 앱도 `127.0.0.1`에만 접속한다 (7.1).
-- **시작 대기**: 200ms마다 `runtime.json`을 읽어 `pid`가 방금 띄운 프로세스 pid와 같고 health를 통과하면 연결한다. 최대 15초. 그 전에 프로세스가 사라지면 바로 실패로 본다. 토큰은 지금처럼 메모리에만 둔다.
+- **시작 대기**: 200ms마다 `runtime.json`을 읽어 `pid`가 방금 띄운 프로세스 pid와 같고 health를 통과하면 연결한다. 최대 15초. 그 전에 프로세스가 사라지면 바로 실패로 본다. 다른 서버가 이미 떠 있으면 새 서버는 `server.lock`을 못 잡고 곧바로 끝난다(5장). 예전 health 확인 때와 같이 "먼저 죽음"으로 보인다. 토큰은 지금처럼 메모리에만 둔다.
 - **끌 때 확인**: 앱은 **이번 실행에서 자기가 띄운 서버만** 끈다. 끄기 직전에 (a) health 응답 `pid`가 띄운 pid와 같고 (b) 런너 채널 `processImageName`(아래 "자식 프로세스 창")으로 본 그 pid의 이미지 이름이 `pitwall.exe`일 때만 `Process.killPid`(TerminateProcess)로 끈다. 하나라도 어긋나면 아무것도 죽이지 않는다. 강제 종료라 `runtime.json`이 남지만 위 판정으로 무시된다.
 - **세션 보호**: 앱이 띄운 서버라도 살아 있는 owned 세션(`starting`/`working`/`needs_permission`/`needs_input`/`idle`/모르는 상태)이 있으면 사용자 확인 없이 끄지 않는다. 세션 목록을 서버에서 다시 받지 못해 0개임을 확인할 수 없으면 서버를 끄지 않고 둔다. observed 세션은 서버가 꺼져도 hook이 조용히 끝나므로(4.2) 세지 않는다. 기다리던 권한 요청은 결정 없이 터미널로 넘어간다(4.4).
 - **자식 프로세스 창** (2026-11-30): 앱이 띄운 서버는 콘솔이 없다(`DETACHED_PROCESS`). 콘솔 없는 프로세스나 GUI 앱이 콘솔 프로그램(`git.exe`, `cmd.exe`, `tasklist.exe` 등)을 실행하면 Windows가 새 콘솔 창을 만들어 잠깐 보였다 사라진다. 그래서 서버·CLI는 자식 프로세스를 항상 `pitwall_core::process::command`로 만들고, 이 함수는 Windows에서 `CREATE_NO_WINDOW`(0x08000000)를 건다. 테스트 코드도 `Command::new`를 직접 쓰지 않는다. claude PTY는 `portable_pty`의 ConPTY로 띄우므로(`std::process::Command`가 아님) 해당 없다. 앱은 콘솔 프로그램을 실행하지 않는다: pid의 이미지 이름은 `tasklist` 대신 런너 채널 `pitwall/desktop`의 `processImageName {pid}`(`OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `QueryFullProcessImageNameW`, 이미 끝난 프로세스면 null)로 받는다.
@@ -1587,6 +1590,7 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-11-30 | 앱 창 제목 배지는 `pitwall (2)` (웹 탭은 `(2) pitwall`) | 사용자 지시. 작업 표시줄과 Alt+Tab에서 앱 이름이 먼저 보인다 |
 | 2026-11-30 | `GET /api/health`(토큰 필요, `{ pid, version }`) 추가 | 앱이 남은 `runtime.json`이 살아 있는 서버인지 알아야 한다. 기존 `/api/projects`도 인증된 GET이지만 pid가 없어 "이 파일을 쓴 바로 그 서버"인지와 끌 대상 pid를 확인할 수 없다. 토큰을 요구해 다른 프로세스가 pid를 캐지 못하게 한다 |
 | 2026-11-30 | 서버는 시작할 때 `runtime.json`이 가리키는 서버가 health에 답하면 "이미 실행 중"으로 끝난다 | 폴백 때문에 두 번째 서버가 조용히 다른 포트에 떠 `runtime.json`을 덮어쓰면 첫 서버의 세션이 hook을 잃는다. 응답이 없으면 죽은 파일로 보고 덮어쓴다 |
+| 2026-12-04 | 서버는 시작하자마자 `server.lock`을 혼자 열어 쥐고(Windows 공유 모드 0), 못 열면 "이미 실행 중"으로 끝난다. 끝날 때는 자기 pid의 `runtime.json`만 지운다 | `runtime.json` 확인 → health → bind가 원자적이지 않아 동시에 시작한 두 서버가 다른 포트로 둘 다 떴고, 먼저 끝난 서버가 남은 서버의 `runtime.json`을 지웠다. 파일 잠금은 프로세스가 죽으면 OS가 풀어 강제 종료와도 맞는다 |
 | 2026-11-30 | 앱 종료 정책: 앱이 띄운 서버만 끈다. 살아 있는 owned 세션이 0개로 확인될 때만 묻지 않고 끄고, 있으면 [백그라운드에 두고 닫기](기본)/[세션까지 모두 종료]/[취소]로 묻는다. 끄기 전 health pid와 `tasklist` 이미지 이름을 확인한다 | 사용자가 따로 띄운 서버나 돌아가는 claude 세션을 앱 종료가 몰래 죽이면 안 된다. 기본을 "남겨 두기"로 해 실수로 Enter를 눌러도 작업이 살아남는다. pid 재사용으로 엉뚱한 프로세스를 죽이지 않게 두 가지를 확인한다 |
 | 2026-11-30 | 앱은 죽은 `runtime.json`을 지우지 않는다 | 서버 소유 파일이다. 지우는 순간 새 서버가 쓰는 파일과 경합할 수 있다. 서버가 시작할 때 덮어쓴다 |
 | 2026-12-04 | `pitwall hook`·`statusline`은 `runtime.json`의 `pid` 프로세스가 끝났으면 접속하지 않고, 접속 타임아웃을 250 ms로 따로 둔다. 파일은 지금처럼 지우지 않는다 (4.2) | 점검 측정: 앱이 서버를 TerminateProcess로 끄면 파일이 남고, Windows는 닫힌 루프백 포트 접속에 약 2초 걸려 hook이 전송 타임아웃(1초)을 다 썼다(남은 파일 1090 ms, 없을 때 112 ms). 모든 도구 호출마다 PreToolUse·PostToolUse가 1초씩 늦어진다 |
