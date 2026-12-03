@@ -27,7 +27,7 @@ import '../theme/tokens.dart';
 import 'add_project_dialog.dart';
 import 'common.dart';
 import 'dialog_kit.dart';
-import 'group_name_dialog.dart';
+import 'context_menu.dart';
 import 'hooks_connect.dart' show showHooksConnectDialog;
 import 'jira/jira_common.dart' show JiraMark;
 import 'jira_view.dart' show JiraScreenNav, UnreadBadge;
@@ -127,6 +127,10 @@ class _SidebarState extends State<Sidebar> {
 
   /// 접은 세션 그룹 `프로젝트 id/그룹 id` (DESIGN.md 8.1 "세션 그룹"). 저장하지 않는다(기본 펼침).
   final _groupClosed = <String>{};
+
+  /// 줄 안 입력칸으로 이름을 받는 중인 그룹 (DESIGN.md 8.1 "세션 그룹" 만들기·이름 바꾸기). [groupId]가 null이면
+  /// 새 그룹(그룹들 맨 아래 입력칸 줄), [move]는 만든 뒤 넣을 세션. 저장하지 않는다.
+  ({String projectId, String? groupId, Session? move})? _editing;
 
   /// 처음 받은 이어서 할 세션 목록이면 그 프로젝트와 "이어서 하기"를 한 번 펼친다. 빌드 뒤에 바꾼다.
   void _consumeResumeAutoExpand(SidebarTree tree) {
@@ -335,7 +339,7 @@ class _SidebarState extends State<Sidebar> {
     final open = widget.onOpenPanels;
     final expanded = tree.isExpanded(pr.id);
     final selected = scoped && filter == f;
-    final row = _ProjectRow(
+    final projectRow = _ProjectRow(
       key: ValueKey('project-${pr.id}'),
       id: pr.id,
       name: pr.name,
@@ -387,12 +391,25 @@ class _SidebarState extends State<Sidebar> {
         // 한 번 누르기 시작은 새 worktree다. 메인 폴더에서 바로 시작은 여기로 옮겼다 (2026-12-01).
         _MenuEntry(L.projectsMainFolderMenu, Icons.folder_outlined, () => controller.quickStartMain(pr)),
         _MenuEntry(L.projectsPastConversationMenu, Icons.history, () => controller.openPastConversation(pr)),
-        _MenuEntry(L.groupNew, Icons.create_new_folder_outlined, () => _newGroup(context, pr, tree)),
-        if (index > 0) _MenuEntry(L.projectsMoveUp, Icons.arrow_upward, () => tree.moveProject(ids, pr.id, index - 1)),
-        if (index < ids.length - 1)
-          _MenuEntry(L.projectsMoveDown, Icons.arrow_downward, () => tree.moveProject(ids, pr.id, index + 1)),
+        _MenuEntry(L.groupNew, Icons.create_new_folder_outlined, () => _startNewGroup(pr, tree)),
         _MenuEntry(L.projectsRemove, Icons.link_off, () => _confirmRemove(context, pr), danger: true),
       ],
+    );
+    // 그룹에 든 세션을 프로젝트 줄에 놓으면 그룹에서 뺀다 (DESIGN.md 8.1 "세션 그룹" 옮기기). 끌기 제스처가 끊기지
+    // 않게 늘 감싼다.
+    final row = DragTarget<SidebarSessionDrag>(
+      onWillAcceptWithDetails: (d) => d.data.session.projectId == pr.id && d.data.session.group != null,
+      onAcceptWithDetails: (d) => controller.moveToGroup(d.data.session, null),
+      builder: (context, candidates, _) => DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: candidates.isEmpty
+            ? const BoxDecoration()
+            : BoxDecoration(
+                borderRadius: BorderRadius.circular(R.sm),
+                border: Border.all(color: context.pal.accent),
+              ),
+        child: projectRow,
+      ),
     );
     // 끄는 동안은 모든 프로젝트를 줄만 (세션 줄은 놓으면 그대로 돌아온다).
     if (!expanded || _drag != null) return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [row]);
@@ -421,8 +438,9 @@ class _SidebarState extends State<Sidebar> {
             guideColor: guide,
           ),
     ];
+    final editing = _editing?.projectId == pr.id ? _editing : null;
     // 세션이 없으면 줄만 (M6.0: "세션 없음 · ▶ 시작" 줄은 없앴다. 줄의 [▶]로 시작한다).
-    if (list.isEmpty && resume.isEmpty && pr.groups.isEmpty) {
+    if (list.isEmpty && resume.isEmpty && pr.groups.isEmpty && editing == null) {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [row]);
     }
     // 끝난 세션은 "끝난 N개" 줄 하나로 접는다(펼치면 보인다). 지금 보거나 칸에 열린 끝난 세션은 접혀도 보인다.
@@ -431,71 +449,132 @@ class _SidebarState extends State<Sidebar> {
         if (s.status.isFinished) s,
     ];
     final showFinished = _endedOpen.contains(pr.id);
-    Widget sessionRow(Session s) => _GroupableSessionRow(
+    Widget sessionRow(Session s, {double inset = 0}) => _GroupableSessionRow(
       key: ValueKey('tree-session-${s.key}'),
       project: pr,
       session: s,
       onMove: (g) => controller.moveToGroup(s, g),
-      onNewGroup: () => _newGroup(context, pr, tree, move: s),
+      onNewGroup: () => _startNewGroup(pr, tree, move: s),
       child: SidebarSessionRow(
         session: s,
         selected: s.key == focusKey,
         open: openKeys.contains(s.key),
         unseen: controller.isUnseenDone(s),
         tint: tint,
+        inset: inset,
         onTap: () => controller.openSession(s),
       ),
     );
     bool visible(Session s) =>
         !s.status.isFinished || showFinished || s.key == focusKey || openKeys.contains(s.key);
-    // 세션 그룹 (DESIGN.md 8.1 "세션 그룹"): 그룹이 있으면 그룹 줄 아래에 그 세션들. 없으면 예전 모양.
+    // 세션 그룹 (DESIGN.md 8.1 "세션 그룹" 모양 v2): 그룹 없는 세션이 맨 위(제목 줄 없이), 그다음 그룹 폴더들.
+    // 그룹이 없으면 예전 모양.
     final sections = groupSessions(list, pr.groups);
-    bool accepts(Session s) => s.projectId == pr.id;
+    final order = [for (final g in pr.groups) g.id];
+    void dropGroup(String target, String moved, {required bool after}) {
+      final from = order.indexOf(moved);
+      var to = order.indexOf(target) + (after ? 1 : 0);
+      if (from < 0 || to < 0) return;
+      if (from < to) to--;
+      if (to != from) controller.moveGroup(pr.id, moved, to);
+    }
+
+    Widget folder(GroupSection sec) {
+      final g = sec.group!;
+      final key = '${pr.id}/${g.id}';
+      final open = !_groupClosed.contains(key);
+      final renaming = editing?.groupId == g.id;
+      return SidebarDropZone(
+        key: ValueKey('tree-group-${pr.id}-${g.id}'),
+        projectId: pr.id,
+        groupId: g.id,
+        onDropSession: (s) => controller.moveToGroup(s, g.id),
+        onDropGroup: (moved, {required after}) => dropGroup(g.id, moved, after: after),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SidebarGroupHeader(
+              key: ValueKey('group-head-${pr.id}-${g.id}'),
+              label: g.name,
+              live: sec.sessions.where((s) => !s.status.isFinished).length,
+              guideColor: guide,
+              expanded: open,
+              onToggle: () => setState(() => open ? _groupClosed.add(key) : _groupClosed.remove(key)),
+              drag: SidebarGroupDrag(pr.id, g.id),
+              editing: renaming,
+              onSubmitName: (name) {
+                setState(() => _editing = null);
+                if (name != g.name) controller.renameGroup(pr.id, g.id, name);
+              },
+              onCancelEdit: () => setState(() => _editing = null),
+              menu: [
+                MenuItemButton(
+                  style: pwMenuItemStyle(context),
+                  leadingIcon: const Icon(Icons.edit_outlined, size: 15),
+                  onPressed: () => setState(() => _editing = (projectId: pr.id, groupId: g.id, move: null)),
+                  child: Text(L.tabRename),
+                ),
+                MenuItemButton(
+                  style: pwMenuItemStyle(context),
+                  leadingIcon: const Icon(Icons.folder_off_outlined, size: 15),
+                  onPressed: () => controller.deleteGroup(pr.id, g.id),
+                  child: Text(L.groupUngroup),
+                ),
+              ],
+            ),
+            if (open)
+              for (final s in sec.sessions)
+                if (visible(s)) sessionRow(s, inset: groupInset),
+          ],
+        ),
+      );
+    }
+
     final rows = sections.isEmpty
         ? [
             for (final s in list)
               if (visible(s)) sessionRow(s),
           ]
         : [
-            for (final sec in sections) ...[
-              if (sec.group case final g?)
-                SidebarGroupHeader(
-                  key: ValueKey('tree-group-${pr.id}-${g.id}'),
-                  label: g.name,
-                  live: sec.sessions.where((s) => !s.status.isFinished).length,
-                  guideColor: guide,
-                  expanded: !_groupClosed.contains('${pr.id}/${g.id}'),
-                  onToggle: () => setState(() {
-                    final k = '${pr.id}/${g.id}';
-                    if (!_groupClosed.remove(k)) _groupClosed.add(k);
-                  }),
-                  moreLabel: L.projectsMore(g.name),
-                  menu: [
-                    GroupMenuEntry(L.tabRename, Icons.edit_outlined, () => _renameGroup(context, pr, g)),
-                    GroupMenuEntry(L.groupUngroup, Icons.folder_off_outlined, () => controller.deleteGroup(pr.id, g.id)),
-                  ],
-                  accepts: accepts,
-                  onDrop: (s) => controller.moveToGroup(s, g.id),
+            for (final sec in sections)
+              if (sec.group == null)
+                SidebarDropZone(
+                  key: ValueKey('tree-loose-${pr.id}'),
+                  projectId: pr.id,
+                  groupId: null,
+                  onDropSession: (s) => controller.moveToGroup(s, null),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final s in sec.sessions)
+                        if (visible(s)) sessionRow(s),
+                    ],
+                  ),
                 )
               else
-                SidebarGroupHeader(
-                  key: ValueKey('tree-group-${pr.id}-none'),
-                  label: L.groupNone,
-                  live: sec.sessions.where((s) => !s.status.isFinished).length,
-                  guideColor: guide,
-                  accepts: accepts,
-                  onDrop: (s) => controller.moveToGroup(s, null),
-                ),
-              if (sec.group == null || !_groupClosed.contains('${pr.id}/${sec.group!.id}'))
-                for (final s in sec.sessions)
-                  if (visible(s)) Padding(padding: const EdgeInsets.only(left: 12), child: sessionRow(s)),
-            ],
+                folder(sec),
           ];
+    final newGroup = editing != null && editing.groupId == null
+        ? SidebarGroupHeader(
+            key: ValueKey('group-new-${pr.id}'),
+            label: '',
+            live: 0,
+            guideColor: guide,
+            expanded: false,
+            editing: true,
+            onSubmitName: (name) {
+              setState(() => _editing = null);
+              controller.createGroup(pr.id, name, move: editing.move);
+            },
+            onCancelEdit: () => setState(() => _editing = null),
+          )
+        : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         row,
         ...rows,
+        ?newGroup,
         if (finished.isNotEmpty)
           SidebarEndedToggle(
             key: ValueKey('tree-ended-${pr.id}'),
@@ -510,18 +589,10 @@ class _SidebarState extends State<Sidebar> {
     );
   }
 
-  /// 새 그룹 창. [move]가 있으면 만든 뒤 그 세션을 넣는다. 그룹이 보이게 프로젝트를 편다.
-  Future<void> _newGroup(BuildContext context, ProjectSummary pr, SidebarTree tree, {Session? move}) async {
-    final name = await askGroupName(context);
-    if (name == null) return;
+  /// 새 그룹 입력칸 줄을 연다. [move]가 있으면 만든 뒤 그 세션을 넣는다. 그룹이 보이게 프로젝트를 편다.
+  void _startNewGroup(ProjectSummary pr, SidebarTree tree, {Session? move}) {
     tree.expand(pr.id);
-    await controller.createGroup(pr.id, name, move: move);
-  }
-
-  Future<void> _renameGroup(BuildContext context, ProjectSummary pr, SessionGroup g) async {
-    final name = await askGroupName(context, initial: g.name);
-    if (name == null || name == g.name) return;
-    await controller.renameGroup(pr.id, g.id, name);
+    setState(() => _editing = (projectId: pr.id, groupId: null, move: move));
   }
 
   /// 사이드바 틀: 스크롤되는 목록(sliver들, [body]가 있으면 그것) + 아래쪽 연결 상태 줄.
@@ -995,6 +1066,16 @@ class _ProjectRowState extends State<_ProjectRow> {
       );
     }
 
+    // 오른쪽 클릭 = [⋯]와 같은 메뉴를 누른 자리에 (DESIGN.md 8.1 "세션 그룹" 오른쪽 클릭 메뉴).
+    final menuItems = [
+      for (final m in widget.menu!)
+        MenuItemButton(
+          style: pwMenuItemStyle(context, danger: m.danger),
+          leadingIcon: Icon(m.icon, size: 15),
+          onPressed: m.onSelected,
+          child: Text(m.label),
+        ),
+    ];
     final actions = Positioned(
       right: 4,
       top: 0,
@@ -1028,15 +1109,7 @@ class _ProjectRowState extends State<_ProjectRow> {
                     alignmentOffset: const Offset(-160, 4),
                     onOpen: () => setState(() => _menuOpen = true),
                     onClose: () => setState(() => _menuOpen = false),
-                    menuChildren: [
-                      for (final m in widget.menu!)
-                        MenuItemButton(
-                          style: pwMenuItemStyle(context, danger: m.danger),
-                          leadingIcon: Icon(m.icon, size: 15),
-                          onPressed: m.onSelected,
-                          child: Text(m.label),
-                        ),
-                    ],
+                    menuChildren: menuItems,
                     builder: (context, menu, _) => _RowIconButton(
                       key: ValueKey('more-${widget.id}'),
                       icon: Icons.more_horiz,
@@ -1069,7 +1142,12 @@ class _ProjectRowState extends State<_ProjectRow> {
           canRequestFocus: false,
           skipTraversal: true,
           onFocusChange: (f) => setState(() => _focusWithin = f),
-          child: Stack(children: [main, actions]),
+          child: ContextMenuRegion(
+            menuChildren: menuItems,
+            onOpen: () => setState(() => _menuOpen = true),
+            onClose: () => setState(() => _menuOpen = false),
+            child: Stack(children: [main, actions]),
+          ),
         ),
       ),
     );
@@ -1318,7 +1396,7 @@ class ConnectionIndicator extends StatelessWidget {
 
 /// 트리 세션 줄에 세션 그룹 동작을 붙인다 (DESIGN.md 8.1 "세션 그룹"): 오른쪽 클릭 → "그룹으로 옮기기",
 /// 그룹이 있는 프로젝트면 끌어서 그룹 줄에 놓기. 왼쪽 클릭은 그대로 그 세션 열기.
-class _GroupableSessionRow extends StatefulWidget {
+class _GroupableSessionRow extends StatelessWidget {
   const _GroupableSessionRow({
     super.key,
     required this.project,
@@ -1334,47 +1412,28 @@ class _GroupableSessionRow extends StatefulWidget {
   final Widget child;
 
   @override
-  State<_GroupableSessionRow> createState() => _GroupableSessionRowState();
-}
-
-class _GroupableSessionRowState extends State<_GroupableSessionRow> {
-  final _menu = MenuController();
-
-  @override
   Widget build(BuildContext context) {
-    final p = context.pal;
-    final s = widget.session;
-    final groups = widget.project.groups;
+    final s = session;
+    final groups = project.groups;
     final known = {for (final g in groups) g.id};
     final current = known.contains(s.group) ? s.group : null;
-    Widget item(String label, String? group) => MenuItemButton(
+    Widget item(String label, String? group, {IconData? icon}) => MenuItemButton(
       style: pwMenuItemStyle(context),
-      leadingIcon: Icon(current == group ? Icons.check : null, size: 15),
-      onPressed: current == group ? null : () => widget.onMove(group),
+      leadingIcon: Icon(current == group ? Icons.check : icon, size: 15),
+      onPressed: current == group ? null : () => onMove(group),
       child: Text(label),
     );
-    Widget row = widget.child;
+    Widget row = child;
     if (groups.isNotEmpty) {
       row = SlopDraggable<SidebarSessionDrag>(
         data: SidebarSessionDrag(s),
         dragAnchorStrategy: pointerDragAnchorStrategy,
-        feedback: Material(
-          color: p.surface,
-          elevation: 6,
-          shadowColor: const Color(0x40000000),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(R.sm), side: BorderSide(color: p.line)),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-            child: Text(s.branch ?? s.name, style: F.text(size: 12, color: p.fg)),
-          ),
-        ),
+        feedback: dragChip(context, s.branch ?? s.name),
         childWhenDragging: Opacity(opacity: 0.4, child: row),
         child: row,
       );
     }
-    return MenuAnchor(
-      controller: _menu,
-      style: pwMenuStyle(context),
+    return ContextMenuRegion(
       menuChildren: [
         SubmenuButton(
           style: pwMenuItemStyle(context),
@@ -1382,21 +1441,19 @@ class _GroupableSessionRowState extends State<_GroupableSessionRow> {
           leadingIcon: const Icon(Icons.folder_outlined, size: 15),
           menuChildren: [
             for (final g in groups) item(g.name, g.id),
-            if (groups.isNotEmpty) ...[item(L.groupNone, null), const Divider(height: 9)],
+            if (current != null) item(L.groupOut, null, icon: Icons.folder_off_outlined),
+            if (groups.isNotEmpty) const Divider(height: 9),
             MenuItemButton(
               style: pwMenuItemStyle(context),
               leadingIcon: const Icon(Icons.create_new_folder_outlined, size: 15),
-              onPressed: widget.onNewGroup,
+              onPressed: onNewGroup,
               child: Text(L.groupNewEllipsis),
             ),
           ],
           child: Text(L.groupMoveTo),
         ),
       ],
-      child: GestureDetector(
-        onSecondaryTapUp: (d) => _menu.open(position: d.localPosition),
-        child: row,
-      ),
+      child: row,
     );
   }
 }

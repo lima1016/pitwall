@@ -2,7 +2,7 @@
 
 import 'dart:async';
 
-import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryMouseButton;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -248,30 +248,23 @@ void main() {
 
     double y(WidgetTester tester, String id) => tester.getTopLeft(row(id)).dy;
 
-    testWidgets('[⋯] 위로/아래로 이동: 끝에서는 그 항목이 없고, 누르면 순서가 바뀌어 저장된다', (tester) async {
-      final tree = SidebarTree(SettingsStore(null));
-      addTearDown(tree.dispose);
-      await pumpSidebar(tester, tree: tree);
-      await openMenu(tester, 'p1');
-      expect(find.text(ko.projectsMoveUp), findsNothing);
-      expect(find.text(ko.projectsMoveDown), findsOneWidget);
-      await tester.tap(find.text(ko.projectsMoveDown));
+    // 2026-12-04 사용자 결정: 프로젝트 줄 오른쪽 클릭 = [⋯]와 같은 메뉴, "위로/아래로 이동"은 없앴다(끌기만).
+    testWidgets('프로젝트 줄 오른쪽 클릭은 [⋯]와 같은 메뉴를 열고, 위로/아래로 이동 항목은 없다', (tester) async {
+      await pumpSidebar(tester);
+      final right = await tester.createGesture(kind: PointerDeviceKind.mouse, buttons: kSecondaryMouseButton);
+      await right.down(tester.getCenter(row('p1')));
+      await right.up();
+      await right.removePointer();
       await tester.pumpAndSettle();
-      expect(y(tester, 'p2'), lessThan(y(tester, 'p1')));
-      expect(tree.ordered(['p1', 'p2'], (s) => s), ['p2', 'p1']);
-
-      await openMenu(tester, 'p1');
-      expect(find.text(ko.projectsMoveDown), findsNothing);
-      await tester.tap(find.text(ko.projectsMoveUp));
+      expect(find.text(ko.projectsRemove), findsOneWidget);
+      expect(find.text(ko.groupNew), findsOneWidget);
+      expect(find.text('위로 이동'), findsNothing);
+      expect(find.text('아래로 이동'), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
-      expect(y(tester, 'p1'), lessThan(y(tester, 'p2')));
-    });
-
-    testWidgets('프로젝트가 하나면 이동 항목이 없다', (tester) async {
-      await pumpSidebar(tester, projectList: [projects.first]);
       await openMenu(tester, 'p1');
-      expect(find.text(ko.projectsMoveUp), findsNothing);
-      expect(find.text(ko.projectsMoveDown), findsNothing);
+      expect(find.text(ko.projectsRemove), findsOneWidget);
+      expect(find.text('아래로 이동'), findsNothing);
     });
 
     testWidgets('목록이 화면보다 길면 아래 가장자리로 끌 때 사이드바가 스크롤되어 끝까지 옮길 수 있다', (tester) async {

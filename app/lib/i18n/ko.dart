@@ -160,11 +160,9 @@ class KoStrings extends Strings {
   @override
   final groupMoveTo = '그룹으로 옮기기';
   @override
-  final groupNone = '그룹 없음';
+  final groupOut = '그룹에서 빼기';
   @override
   final groupUngroup = '그룹 풀기';
-  @override
-  final groupCreate = '만들기';
   @override
   String groupFailed(String m) => '그룹을 바꾸지 못했습니다: $m';
   @override
@@ -389,10 +387,6 @@ class KoStrings extends Strings {
   String projectsQuickStart(String name) => '$name: 새 worktree에서 Claude 바로 시작';
   @override
   String projectsMore(String name) => '$name 더보기';
-  @override
-  String get projectsMoveUp => '위로 이동';
-  @override
-  String get projectsMoveDown => '아래로 이동';
   @override
   final projectsNewSessionMenu = '새 세션';
   @override

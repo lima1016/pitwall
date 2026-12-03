@@ -132,9 +132,8 @@ abstract class Strings {
   String get groupNew;
   String get groupNewEllipsis;
   String get groupMoveTo;
-  String get groupNone;
+  String get groupOut;
   String get groupUngroup;
-  String get groupCreate;
   String groupFailed(String m);
 
   /// 크게 보기 오른쪽 worktree 패널 (DESIGN.md 8.1 "분할 화면" 2026-12-01 오른쪽 패널).
@@ -264,8 +263,6 @@ abstract class Strings {
   String projectsRemoveFailed(String m);
   String projectsQuickStart(String name);
   String projectsMore(String name);
-  String get projectsMoveUp;
-  String get projectsMoveDown;
   String get projectsNewSessionMenu;
   String get projectsOpenPanelMenu;
   String quickStartFailed(String name, String m);

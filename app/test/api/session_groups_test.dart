@@ -49,17 +49,18 @@ void main() {
       expect(groupSessions([session('s1')], const []), isEmpty);
     });
 
-    test('만든 순서, 빈 그룹도, 그룹 없음은 마지막·있을 때만, 모르는 id는 그룹 없음', () {
+    // v2 (2026-12-04): 그룹 없는 세션은 맨 위(제목 줄 없이), 그다음 그룹들.
+    test('그룹 없음은 맨 앞·있을 때만, 그다음 저장 순서, 빈 그룹도, 모르는 id는 그룹 없음', () {
       final list = [session('s1', group: 'b'), session('s2'), session('s3', group: 'a'), session('s4', group: 'gone')];
       final sections = groupSessions(list, const [a, b, SessionGroup(id: 'c', name: '빈')]);
-      expect([for (final x in sections) x.group?.id], ['a', 'b', 'c', null]);
+      expect([for (final x in sections) x.group?.id], [null, 'a', 'b', 'c']);
       expect(
         [for (final x in sections) x.sessions.map((s) => s.id).toList()],
         [
+          ['s2', 's4'],
           ['s3'],
           ['s1'],
           <String>[],
-          ['s2', 's4'],
         ],
       );
       expect(groupSessions([session('s1', group: 'a')], const [a]).map((x) => x.group?.id), ['a']);
@@ -93,9 +94,10 @@ void main() {
 
     tearDown(() => server.close(force: true));
 
-    test('그룹 만들기·이름 바꾸기·풀기, 세션 옮기기는 group 키만', () async {
+    test('그룹 만들기·이름 바꾸기·순서 옮기기·풀기, 세션 옮기기는 group 키만', () async {
       expect(await api.createGroup('p 1', '대응'), const SessionGroup(id: 'a1', name: '대응'));
       await api.renameGroup('p 1', 'a1', 'CS');
+      await api.moveGroup('p 1', 'a1', 0);
       await api.deleteGroup('p 1', 'a1');
       await api.setSessionGroup('s1', 'a1');
       await api.setSessionGroup('s1', null);
@@ -103,6 +105,7 @@ void main() {
         [for (final r in seen) (r.$1, r.$2)],
         [
           ('POST', '/api/projects/p%201/groups'),
+          ('PATCH', '/api/projects/p%201/groups/a1'),
           ('PATCH', '/api/projects/p%201/groups/a1'),
           ('DELETE', '/api/projects/p%201/groups/a1'),
           ('PATCH', '/api/sessions/s1'),
@@ -114,6 +117,7 @@ void main() {
         [
           {'name': '대응'},
           {'name': 'CS'},
+          {'position': 0},
           null,
           {'group': 'a1'},
           {'group': null},

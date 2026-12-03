@@ -167,11 +167,9 @@ class EnStrings extends Strings {
   @override
   final groupMoveTo = 'Move to group';
   @override
-  final groupNone = 'No group';
+  final groupOut = 'Remove from group';
   @override
   final groupUngroup = 'Ungroup';
-  @override
-  final groupCreate = 'Create';
   @override
   String groupFailed(String m) => 'Could not change the group: $m';
   @override
@@ -404,10 +402,6 @@ class EnStrings extends Strings {
   String projectsQuickStart(String name) => '$name: start Claude now in a new worktree';
   @override
   String projectsMore(String name) => 'More actions for $name';
-  @override
-  String get projectsMoveUp => 'Move up';
-  @override
-  String get projectsMoveDown => 'Move down';
   @override
   final projectsNewSessionMenu = 'New session';
   @override

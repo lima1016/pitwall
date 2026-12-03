@@ -141,6 +141,10 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   Future<void> renameGroup(String projectId, String groupId, String name) =>
       _write('PATCH', '/api/projects/${_seg(projectId)}/groups/${_seg(groupId)}', {'name': name});
 
+  /// 그룹을 목록의 [position] 자리(옮긴 뒤 기준, 0부터)로 옮긴다 (8.1 "세션 그룹" 그룹 순서).
+  Future<void> moveGroup(String projectId, String groupId, int position) =>
+      _write('PATCH', '/api/projects/${_seg(projectId)}/groups/${_seg(groupId)}', {'position': position});
+
   /// 그룹 풀기. 세션은 서버가 "그룹 없음"으로 돌리고 `session.upserted`로 알린다.
   Future<void> deleteGroup(String projectId, String groupId) =>
       _write('DELETE', '/api/projects/${_seg(projectId)}/groups/${_seg(groupId)}');

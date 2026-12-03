@@ -1027,6 +1027,10 @@ class BoardController extends ChangeNotifier {
   Future<bool> renameGroup(String projectId, String groupId, String name) =>
       _groupCall((api) => api.renameGroup(projectId, groupId, name));
 
+  /// 그룹 순서 옮기기. [position]은 옮긴 뒤 목록에서의 자리. 끝나면 프로젝트 목록을 다시 읽는다.
+  Future<bool> moveGroup(String projectId, String groupId, int position) =>
+      _groupCall((api) => api.moveGroup(projectId, groupId, position));
+
   /// 그룹 풀기. 세션은 멈추지 않고 서버의 `session.upserted`로 "그룹 없음"이 된다.
   Future<bool> deleteGroup(String projectId, String groupId) =>
       _groupCall((api) => api.deleteGroup(projectId, groupId));
