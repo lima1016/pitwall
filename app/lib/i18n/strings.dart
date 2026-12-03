@@ -124,6 +124,7 @@ abstract class Strings {
   String get rpStartHere;
   String get rpNow;
   String get rpActive;
+  String get rpNoSession;
   String get rpCollapse;
   String get rpExpand;
   String get rpUnclassified;

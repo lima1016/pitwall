@@ -1,6 +1,9 @@
 // 크게 보기 오른쪽 worktree 패널 (DESIGN.md 8.1 "분할 화면" 2026-12-01 오른쪽 패널, 목업 docs/mockups/worktree-tab.html).
 
+import 'dart:async';
+
 import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryButton;
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/client.dart' show ApiException;
@@ -13,6 +16,7 @@ import 'package:pitwall_app/i18n/strings.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_controller.dart' show RightPanelTab;
 import 'package:pitwall_app/state/board_state.dart' show ProjectFilter;
+import 'package:pitwall_app/ui/common.dart' show RunSpinner;
 import 'package:pitwall_app/ui/focus_screen.dart' show SplitPaneView;
 
 import '../widget_test.dart' show FakeController, pumpApp, session;
@@ -189,6 +193,48 @@ void main() {
       );
     });
 
+    testWidgets('줄 아이콘은 마우스를 올렸을 때만. 세션이 없으면 그 자리에 "세션 없음"', (tester) async {
+      await pumpWithGit(tester, sessions: [session('obsa1111')]);
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      final noSession = find.descendant(of: card('C:/git/app-api'), matching: find.text(ko.rpNoSession));
+      expect(startIn('C:/git/app-api'), findsNothing);
+      expect(noSession, findsOneWidget);
+      await hover(tester, card('C:/git/app-api'));
+      expect(startIn('C:/git/app-api'), findsOneWidget);
+      expect(find.byKey(ValueKey('wt-cleanup-${pathKey('C:/git/app-api')}')), findsOneWidget);
+      expect(noSession, findsNothing);
+      expect(startIn('C:/git/app-login'), findsNothing, reason: '다른 줄은 그대로 숨김');
+    });
+
+    testWidgets('키보드: 줄 안에 포커스가 있으면 아이콘이 보인다', (tester) async {
+      await pumpWithGit(tester, sessions: [session('obsa1111')]);
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      for (var i = 0; i < 60 && startIn('C:/git/app-api').evaluate().isEmpty; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+      }
+      expect(startIn('C:/git/app-api'), findsOneWidget);
+    });
+
+    testWidgets('정리 중이면 마우스를 떼도 도는 표시가 보인다', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+      final done = Completer<WorktreeRemoved>();
+      c.onRemove = (_) => done.future;
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      await hover(tester, card('C:/git/app-api'));
+      await tester.tap(find.byKey(ValueKey('wt-cleanup-${pathKey('C:/git/app-api')}')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pump();
+      await hover(tester, find.byKey(const ValueKey('right-panel-refresh')));
+      expect(find.descendant(of: card('C:/git/app-api'), matching: find.byType(RunSpinner)), findsOneWidget);
+      done.complete(const WorktreeRemoved(branch: 'feat/api', branchDeleted: true));
+      await tester.pumpAndSettle();
+    });
+
     testWidgets('메인 폴더뿐이면 카드 없이 안내 한 줄', (tester) async {
       await pumpWithGit(
         tester,
@@ -218,7 +264,9 @@ void main() {
       await open(tester, 'obsa1111');
       await settle(tester);
       expect(startIn(r'C:\git\app'), findsNothing, reason: '메인 폴더 카드는 없다');
+      await hover(tester, card('C:/git/app-login'));
       expect(startIn('C:/git/app-login'), findsOneWidget, reason: '끝난 세션뿐');
+      await hover(tester, card('C:/git/app-api'));
       expect(startIn('C:/git/app-api'), findsOneWidget, reason: '세션 없음');
     });
 
@@ -228,6 +276,7 @@ void main() {
       c.onCreate = (req) => session('new${n++}0000', workspace: req.worktree ?? r'C:\git\app');
       await tester.tap(find.textContaining('obsa1111').first);
       await settle(tester);
+      await hover(tester, card('C:/git/app-login'));
       await tester.tap(startIn('C:/git/app-login'));
       await settle(tester);
       expect(c.creates.map((e) => e.$1), [
@@ -287,9 +336,12 @@ void main() {
       await settle(tester);
       double right(String key) => tester.getRect(find.byKey(ValueKey(key))).right;
       final short = pathKey('C:/git/app-a'), long = pathKey('C:/git/app-long');
-      expect(right('wt-cleanup-$short'), right('wt-cleanup-$long'));
+      await hover(tester, card('C:/git/app-a'));
+      final shortRight = right('wt-cleanup-$short');
+      await hover(tester, card('C:/git/app-long'));
+      expect(shortRight, right('wt-cleanup-$long'));
       final cardRight = tester.getRect(card('C:/git/app-a')).right;
-      expect(cardRight - right('wt-cleanup-$short'), lessThan(16), reason: '카드 오른쪽 끝에 붙는다');
+      expect(cardRight - shortRight, lessThan(16), reason: '줄 오른쪽 끝에 붙는다');
 
       // 같은 카드(app-a)의 observed 줄(중지 없음)과 owned 줄(중지 있음)의 상태 글자 오른쪽 끝이 같다.
       double statusRight(String id) => tester
@@ -383,10 +435,12 @@ void main() {
         await pumpWithGit(tester, sessions: [session('obsa1111')]);
         await open(tester, 'obsa1111');
         await settle(tester);
+        await hover(tester, card('C:/git/app-login'));
         expect(mergeOf('C:/git/app-login'), findsNothing);
         expect(cleanupOf('C:/git/app-login'), findsOneWidget);
         expect(mergeOf(r'C:\gitpp'), findsNothing);
         expect(cleanupOf(r'C:\gitpp'), findsNothing);
+        await hover(tester, card('C:/git/app-x'));
         expect(mergeOf('C:/git/app-x'), findsNothing);
         expect(cleanupOf('C:/git/app-x'), findsNothing);
       });
@@ -396,6 +450,7 @@ void main() {
         c.onRemove = (path) async => const WorktreeRemoved(branch: 'feat/api', branchDeleted: false);
         await open(tester, 'obsa1111');
         await settle(tester);
+        await hover(tester, card('C:/git/app-api'));
         await tester.tap(cleanupOf('C:/git/app-api'));
         await tester.pumpAndSettle();
         expect(find.text(ko.rpCleanupConfirm('C:/git/app-api')), findsOneWidget);
@@ -405,6 +460,7 @@ void main() {
         expect(find.text(ko.rpCleanedKeptBranch('feat/api')), findsOneWidget);
 
         c.onRemove = (path) => Future.error(const ApiException(409, 'a session is still running'));
+        await hover(tester, card('C:/git/app-login'));
         await tester.tap(cleanupOf('C:/git/app-login'));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('confirm-ok')));
@@ -591,7 +647,9 @@ void main() {
           await open(tester, 'obsa1111');
           await settle(tester);
           expect(panel, findsOneWidget);
+          await hover(tester, card('C:/git/app-x'));
           expect(find.byKey(ValueKey('wt-start-${pathKey('C:/git/app-x')}')), findsOneWidget, reason: '세션이 없는 app-x만');
+          await hover(tester, card('C:/git/${'deep/' * 20}wt'));
           expect(find.byKey(ValueKey('wt-start-${pathKey('C:/git/${'deep/' * 20}wt')}')), findsNothing);
           expectClean(tester);
         });

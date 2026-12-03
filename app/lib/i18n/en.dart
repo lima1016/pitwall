@@ -161,6 +161,8 @@ class EnStrings extends Strings {
   @override
   final rpActive = 'Active';
   @override
+  final rpNoSession = 'No session';
+  @override
   final rpCollapse = 'Collapse panel';
   @override
   final rpExpand = 'Expand panel';

@@ -828,6 +828,17 @@ class _WorktreeRow extends StatefulWidget {
 class _WorktreeRowState extends State<_WorktreeRow> {
   BoardController get c => widget.controller;
 
+  /// 줄 아이콘은 마우스를 올렸거나 줄 안에 포커스가 있을 때만 (키보드 사용자도 Tab으로 닿는다).
+  bool _hover = false;
+  bool _focus = false;
+  final _node = FocusNode(debugLabel: 'worktree-row');
+
+  @override
+  void dispose() {
+    _node.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
@@ -836,8 +847,20 @@ class _WorktreeRowState extends State<_WorktreeRow> {
     final title = w.branch ?? (head == null ? L.gitDetached : '${L.gitDetached} · ${head.length > 7 ? head.substring(0, 7) : head}');
     final k = pathKey(w.path);
     final canStart = !widget.sessions.any((s) => !s.status.isFinished);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 2),
+    final show = _hover || _focus;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: Focus(
+        focusNode: _node,
+        onFocusChange: (v) => setState(() => _focus = v),
+        child: Container(
+      margin: const EdgeInsets.only(bottom: 2),
+      decoration: BoxDecoration(
+        color: _hover ? p.fillHover : const Color(0x00000000),
+        borderRadius: BorderRadius.circular(R.sm),
+      ),
+      foregroundDecoration: _node.hasPrimaryFocus ? focusRing(context, R.sm) : null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -860,14 +883,16 @@ class _WorktreeRowState extends State<_WorktreeRow> {
                   ),
                 ),
                 if (widget.busy) Padding(padding: const EdgeInsets.only(right: S.s1), child: RunSpinner(color: p.muted)),
-                if (canStart)
+                if (!show && !widget.busy && widget.sessions.isEmpty)
+                  Text(L.rpNoSession, maxLines: 1, style: F.text(size: 11, color: p.faint)),
+                if (show && canStart)
                   PwIconButton(
                     key: ValueKey('wt-start-$k'),
                     icon: Icons.play_arrow_rounded,
                     tooltip: L.rpStartHere,
                     onPressed: widget.starting ? null : widget.onStart,
                   ),
-                if (widget.ops)
+                if (show && widget.ops)
                   PwIconButton(
                     key: ValueKey('wt-cleanup-$k'),
                     icon: Icons.delete_outline,
@@ -883,6 +908,8 @@ class _WorktreeRowState extends State<_WorktreeRow> {
               child: _SessionRow(key: ValueKey('wt-session-${s.key}'), controller: c, session: s, focused: s.key == widget.focusedKey),
             ),
         ],
+      ),
+        ),
       ),
     );
   }
