@@ -19,6 +19,15 @@ import 'types.dart';
 
 const loopbackHost = '127.0.0.1';
 
+/// loopback 클라이언트의 프록시 선택. 환경 변수(HTTP_PROXY 등)를 무시하고 항상 직접 붙는다.
+/// 기본값(`findProxyFromEnvironment`)이면 토큰이 실린 요청이 프록시로 샐 수 있다 (DESIGN.md 7.1).
+String loopbackFindProxy(Uri _) => 'DIRECT';
+
+/// 127.0.0.1 전용 [HttpClient]. REST와 `/ws`가 같이 쓴다.
+HttpClient loopbackHttpClient() => HttpClient()
+  ..connectionTimeout = const Duration(seconds: 3)
+  ..findProxy = loopbackFindProxy;
+
 /// HTTP 오류. 서버 오류 본문 `{ error }`의 문구만 담는다 (예: git 오류). 토큰은 담기지 않는다.
 class ApiException implements Exception {
   const ApiException(this.statusCode, [this.serverMessage, this.body]);
@@ -38,7 +47,7 @@ class ApiException implements Exception {
 const wsPingInterval = Duration(seconds: 15);
 
 class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
-  PitwallApi(this._runtime) : _http = HttpClient()..connectionTimeout = const Duration(seconds: 3);
+  PitwallApi(this._runtime) : _http = loopbackHttpClient();
 
   final RuntimeInfo _runtime;
   final HttpClient _http;
