@@ -1,0 +1,79 @@
+//! 빌드 결과 메인으로 복사 작업 (DESIGN.md M6.1 "빌드 결과 메인으로 복사").
+//! 판단·복사는 `pitwall_core::artifacts`가 하고, 여기서는 1초마다 불러 결과를 이벤트로 보낸다.
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use pitwall_core::artifacts::{self, ArtifactSync, Copied};
+use pitwall_core::events::BoardEvent;
+use pitwall_core::session::registry::Board;
+
+/// 확인 간격. 빌드가 끝나고 1~2초 뒤 메인에 생긴다.
+const EVERY: Duration = Duration::from_secs(1);
+
+pub(crate) fn spawn(board: Arc<Board>) {
+    tokio::spawn(async move {
+        let sync = Arc::new(Mutex::new(ArtifactSync::new()));
+        let mut t = tokio::time::interval(EVERY);
+        t.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            t.tick().await;
+            let (b, s) = (board.clone(), sync.clone());
+            let Ok(copied) = tokio::task::spawn_blocking(move || check(&b, &s)).await else {
+                continue;
+            };
+            let events = board.events();
+            for c in copied {
+                if let Some(e) = &c.error {
+                    tracing::warn!(file = %c.file, "cannot copy a build output to the main folder: {e}");
+                }
+                events.publish(event(c));
+            }
+        }
+    });
+}
+
+fn check(board: &Board, sync: &Mutex<ArtifactSync>) -> Vec<Copied> {
+    let projects: Vec<_> = board.projects().into_iter().map(|p| p.project).collect();
+    let targets = artifacts::targets(&board.sessions(None), &projects);
+    sync.lock()
+        .map(|mut s| s.tick(&targets))
+        .unwrap_or_default()
+}
+
+fn event(c: Copied) -> BoardEvent {
+    BoardEvent::ArtifactCopied {
+        project_id: c.project_id,
+        file: c.file,
+        dir: c.dir,
+        dest: c.dest.to_string_lossy().into_owned(),
+        error: c.error,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn event_serializes_with_type_and_skips_missing_error() {
+        let v = serde_json::to_value(event(Copied {
+            project_id: "p1".into(),
+            file: "app.jar".into(),
+            dir: "build/libs".into(),
+            dest: "C:/git/app/build/libs/app.jar".into(),
+            error: None,
+        }))
+        .unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({
+                "type": "artifact.copied",
+                "project_id": "p1",
+                "file": "app.jar",
+                "dir": "build/libs",
+                "dest": "C:/git/app/build/libs/app.jar",
+            })
+        );
+    }
+}

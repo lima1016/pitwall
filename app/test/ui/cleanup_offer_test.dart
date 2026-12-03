@@ -12,7 +12,16 @@ class _Fake extends BoardController {
   _Fake() : super(loadRuntime: () => const RuntimeMissing());
 
   CleanupOffer? offer;
+  ArtifactNotice? notice;
   final accepted = <CleanupOffer>[];
+
+  @override
+  ArtifactNotice? get artifactNotice => notice;
+
+  void copied(ArtifactNotice n) {
+    notice = n;
+    notifyListeners();
+  }
   final dismissed = <CleanupOffer>[];
   ({bool done, String message}) reply = (done: true, message: 'worktree를 정리했습니다.');
 
@@ -73,6 +82,18 @@ void main() {
     expect(find.text(ko.cleanupOfferText('monza')), findsNothing);
     expect(c.accepted, isEmpty);
     expect(c.dismissed, [monza]);
+  });
+
+  testWidgets('빌드 결과 복사 알림은 한 번씩 한 줄로 보이고 시간이 지나면 사라진다', (tester) async {
+    final c = await pump(tester);
+    final n = ArtifactNotice(ko.artifactCopied('app-1.0.jar', 'build/libs'));
+    c.copied(n);
+    await tester.pumpAndSettle();
+    expect(find.text('app-1.0.jar → 메인 build/libs'), findsOneWidget);
+    c.copied(n); // 같은 알림은 다시 띄우지 않는다.
+    await tester.pump(CleanupOfferListener.noticeDuration + const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(find.text('app-1.0.jar → 메인 build/libs'), findsNothing);
   });
 
   testWidgets('정리 실패는 서버 오류를 한 줄로', (tester) async {
