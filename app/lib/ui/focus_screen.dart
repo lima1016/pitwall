@@ -10,7 +10,6 @@
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
-import 'package:flutter/gestures.dart' show GestureDisposition, GestureMultiDragStartCallback, MultiDragGestureRecognizer, MultiDragPointerState;
 import 'package:material_ui/material_ui.dart';
 
 import '../api/types.dart';
@@ -27,6 +26,7 @@ import 'new_session_dialog.dart' show pwMenuItemStyle, pwMenuStyle;
 import 'right_panel.dart';
 import 'session_card.dart' show promptSnippet;
 import 'session_rename_dialog.dart';
+import 'slop_draggable.dart';
 
 /// 칸 최소 크기 (논리 픽셀). 터미널이 읽을 수 없을 만큼 작아지지 않게 한다. 나눌 수 있는지도 이것으로 정한다.
 const paneMinWidth = 240.0;
@@ -403,7 +403,7 @@ class _PaneTabsState extends State<_PaneTabs> {
 
   /// 탭을 끌어 칸에 놓으면 나누기·옮기기 (DESIGN.md 8.1 "탭 끌어다 나누기"). 탭 위젯은 그대로 감싸기만 한다.
   /// 피드백 왼쪽 위가 포인터라서, 놓는 칸이 `details.offset`을 포인터 위치로 쓴다.
-  Widget _draggable(Session s, Widget tab) => _SlopDraggable<Session>(
+  Widget _draggable(Session s, Widget tab) => SlopDraggable<Session>(
     data: s,
     dragAnchorStrategy: pointerDragAnchorStrategy,
     feedback: _DragChip(name: s.name),
@@ -500,48 +500,6 @@ class _PaneTabsState extends State<_PaneTabs> {
       ),
     );
   }
-}
-
-/// 이만큼 움직여야 탭 끌기가 시작된다. `Draggable` 기본(마우스 1px)이면 살짝 흔들린 클릭이 끌기로 바뀌어
-/// 탭 전환·×가 먹지 않는다. 탭 인식(`kTouchSlop` 18px)보다 작아 끌기를 먼저 알아챈다.
-const _tabDragSlop = 6.0;
-
-/// [_tabDragSlop]만큼 움직여야 시작하는 [Draggable].
-class _SlopDraggable<T extends Object> extends Draggable<T> {
-  const _SlopDraggable({
-    required super.child,
-    required super.feedback,
-    super.data,
-    super.childWhenDragging,
-    super.dragAnchorStrategy,
-  });
-
-  @override
-  MultiDragGestureRecognizer createRecognizer(GestureMultiDragStartCallback onStart) =>
-      _SlopDragRecognizer(allowedButtonsFilter: allowedButtonsFilter)..onStart = onStart;
-}
-
-class _SlopDragRecognizer extends MultiDragGestureRecognizer {
-  _SlopDragRecognizer({super.allowedButtonsFilter}) : super(debugOwner: null);
-
-  @override
-  MultiDragPointerState createNewPointerState(PointerDownEvent event) =>
-      _SlopPointerState(event.position, event.kind, gestureSettings);
-
-  @override
-  String get debugDescription => 'tab drag';
-}
-
-class _SlopPointerState extends MultiDragPointerState {
-  _SlopPointerState(super.initialPosition, super.kind, super.gestureSettings);
-
-  @override
-  void checkForResolutionAfterMove() {
-    if (pendingDelta!.distance > _tabDragSlop) resolve(GestureDisposition.accepted);
-  }
-
-  @override
-  void accepted(GestureMultiDragStartCallback starter) => starter(initialPosition);
 }
 
 /// 끄는 탭을 따라다니는 작은 이름표.

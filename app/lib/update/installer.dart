@@ -1,5 +1,5 @@
 // 업데이트 준비와 결과 읽기 (DESIGN.md M6.8 "앱 업데이트 흐름", "다음 실행 때", "zip 파일로 설치").
-// 앱이 켜진 채로 zip을 내려받고(또는 사용자가 고른 zip을 읽고) sha256을 확인해 `<installDir>.update\new`에 푼다.
+// 앱이 켜진 채로 zip을 내려받고(또는 사용자가 고른 zip을 읽고) sha256과 서명을 확인해 `<installDir>.update\new`에 푼다.
 // 여기까지는 설치 폴더를 건드리지 않는다. 교체는 `pitwall update-apply`(Rust)가 한다.
 // 내려받기는 사용자가 [업데이트]를 눌렀을 때만, 확인 응답이 준 이 저장소의 자산 주소로만 한다(7장 7).
 
@@ -28,6 +28,9 @@ enum UpdateFailReason {
 
   /// sha256이 맞지 않거나 `.sha256` 내용이 이상하다.
   checksum,
+
+  /// ed25519 서명이 맞지 않거나 `.sig` 내용이 이상하다 (DESIGN.md "코드 서명"의 "업데이트 서명").
+  signature,
 
   /// zip이 깨졌거나 위험한 경로가 있거나 필요한 파일이 없다.
   archive,

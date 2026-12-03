@@ -117,6 +117,7 @@ class Session {
     required this.updatedAt,
     this.contextPercent,
     this.customName,
+    this.group,
   });
 
   final String id;
@@ -140,6 +141,9 @@ class Session {
   /// 사용자가 붙인 이름(서버 `name`, 탭 이름 바꾸기). 없으면 null이고 [name]은 자동 이름이다.
   final String? customName;
 
+  /// 세션 그룹 id (서버 `group`, DESIGN.md 8.1 "세션 그룹"). 없으면 "그룹 없음".
+  final String? group;
+
   /// id가 없으면 null (이 항목만 건너뛴다).
   static Session? fromJson(Object? json) {
     final m = _as<Map>(json);
@@ -161,6 +165,7 @@ class Session {
       updatedAt: _date(m['updated_at']),
       contextPercent: _as<int>(m['context_percent']),
       customName: custom == null || custom.isEmpty ? null : custom,
+      group: _nonEmpty(_as<String>(m['group'])),
     );
   }
 
@@ -201,6 +206,30 @@ class Session {
 
 DateTime? _date(Object? v) => v is String ? DateTime.tryParse(v) : null;
 
+String? _nonEmpty(String? v) => v == null || v.isEmpty ? null : v;
+
+/// 프로젝트 안의 세션 그룹 (DESIGN.md 8.1 "세션 그룹"). 세션에는 [id]만 남는다.
+class SessionGroup {
+  const SessionGroup({required this.id, required this.name});
+  final String id;
+  final String name;
+
+  /// id·이름이 없으면 null (이 항목만 건너뛴다).
+  static SessionGroup? fromJson(Object? json) {
+    final m = _as<Map>(json);
+    final id = _nonEmpty(_as<String>(m?['id']));
+    final name = _nonEmpty(_as<String>(m?['name']));
+    if (id == null || name == null) return null;
+    return SessionGroup(id: id, name: name);
+  }
+
+  @override
+  bool operator ==(Object other) => other is SessionGroup && other.id == id && other.name == name;
+
+  @override
+  int get hashCode => Object.hash(id, name);
+}
+
 class ProjectSummary {
   const ProjectSummary({
     required this.id,
@@ -208,6 +237,7 @@ class ProjectSummary {
     required this.path,
     required this.sessionCount,
     required this.waitingCount,
+    this.groups = const [],
   });
 
   final String id;
@@ -215,6 +245,9 @@ class ProjectSummary {
   final String path;
   final int sessionCount;
   final int waitingCount;
+
+  /// 세션 그룹(만든 순서, DESIGN.md 8.1 "세션 그룹"). 없으면 빈 목록이고 사이드바는 예전 모양이다.
+  final List<SessionGroup> groups;
 
   static ProjectSummary? fromJson(Object? json) {
     final m = _as<Map>(json);
@@ -227,6 +260,7 @@ class ProjectSummary {
       path: _as<String>(m['path']) ?? '',
       sessionCount: _as<int>(m['session_count']) ?? 0,
       waitingCount: _as<int>(m['waiting_count']) ?? 0,
+      groups: (_as<List>(m['groups']) ?? const []).map(SessionGroup.fromJson).whereType<SessionGroup>().toList(),
     );
   }
 }

@@ -154,6 +154,18 @@ class KoStrings extends Strings {
   @override
   String renameFailed(String m) => '이름을 바꾸지 못했습니다: $m';
   @override
+  final groupNew = '새 그룹';
+  @override
+  final groupNewEllipsis = '새 그룹…';
+  @override
+  final groupMoveTo = '그룹으로 옮기기';
+  @override
+  final groupOut = '그룹에서 빼기';
+  @override
+  final groupUngroup = '그룹 풀기';
+  @override
+  String groupFailed(String m) => '그룹을 바꾸지 못했습니다: $m';
+  @override
   final rpNewWorktree = '새 세션';
   @override
   final rpStartHere = '여기서 세션 시작';
@@ -397,10 +409,6 @@ class KoStrings extends Strings {
   String projectsQuickStart(String name) => '$name: 메인 폴더에서 Claude 바로 시작';
   @override
   String projectsMore(String name) => '$name 더보기';
-  @override
-  String get projectsMoveUp => '위로 이동';
-  @override
-  String get projectsMoveDown => '아래로 이동';
   @override
   final projectsNewSessionMenu = '새 세션';
   @override
@@ -1417,6 +1425,8 @@ class KoStrings extends Strings {
   @override
   final updateFailChecksum = '파일 확인(sha256)이 맞지 않습니다';
   @override
+  final updateFailSignature = '서명이 맞지 않습니다';
+  @override
   final updateFailArchive = 'zip 파일이 올바르지 않습니다';
   @override
   final updateFailFiles = '설치 파일을 준비하지 못했습니다';
@@ -1435,7 +1445,7 @@ class KoStrings extends Strings {
   @override
   String updateZipConfirmBody(String name, {required bool verified}) => verified
       ? 'pitwall을 닫고 $name 파일의 버전으로 바꾼 뒤 다시 켭니다.'
-      : 'pitwall을 닫고 $name 파일의 버전으로 바꾼 뒤 다시 켭니다. 옆에 .sha256 파일이 없어 내용을 확인하지 않았습니다.';
+      : 'pitwall을 닫고 $name 파일의 버전으로 바꾼 뒤 다시 켭니다. 옆에 .sig·.sha256 파일이 없어 내용을 확인하지 않았습니다.';
   @override
   String updateDone(String tag) => '$tag 버전으로 업데이트했습니다';
   @override

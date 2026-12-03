@@ -1,7 +1,7 @@
-// 크게 보기 오른쪽 worktree 패널 (DESIGN.md 8.1 "분할 화면" 2026-12-01 오른쪽 패널, 목업 docs/mockups/worktree-tab.html).
+// 크게 보기 오른쪽 worktree 패널 (DESIGN.md 8.1 "분할 화면" 2026-12-01 오른쪽 패널).
 //
 // 탭: [파일](지금 세션 worktree의 폴더 트리, files_tab.dart), [worktree](그 프로젝트의 worktree 줄 목록:
-// 지금 칸 · 작업 중 · 정리 가능, DESIGN.md 8.1 "worktree 탭 줄 목록" 2026-12-04, 목업 docs/mockups/worktree-panel-refresh.html).
+// 지금 칸 · 작업 중 · 정리 가능, DESIGN.md 8.1 "worktree 탭 줄 목록" 2026-12-04).
 // Jira 탭은 두지 않는다 (DESIGN.md M6.5-J2, 2026-12-04).
 // 보드에서는 세션이 없어 [worktree]만 보인다. "전체 세션"이면 모든 프로젝트를 묶어 보인다 (M6.1 "모든 프로젝트 보기").
 // worktree 탭은 이미 있는 git 요약(`GET /api/projects/:id/git`)만 쓴다. 탭은 고른 것만 읽는다.

@@ -15,7 +15,10 @@ use crate::events::{BoardEvent, EventBus};
 use crate::git;
 use crate::hooks::{HookKind, HookPayload};
 use crate::permission::{Decision, PermissionWait, Resolution};
-use crate::project::{AddProjectError, Config, ConfigError, Project, ProjectRoots, match_project};
+use crate::project::{
+    AddProjectError, Config, ConfigError, GroupError, Project, ProjectRoots, SessionGroup,
+    match_project,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProjectSummary {
@@ -23,6 +26,8 @@ pub struct ProjectSummary {
     pub project: Project,
     pub session_count: usize,
     pub waiting_count: usize,
+    /// 세션 그룹 (DESIGN.md 8.1 "세션 그룹"). 만든 순서.
+    pub groups: Vec<SessionGroup>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -31,6 +36,8 @@ pub enum BoardError {
     Add(#[from] AddProjectError),
     #[error(transparent)]
     Config(#[from] ConfigError),
+    #[error(transparent)]
+    Group(#[from] GroupError),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -45,7 +52,7 @@ pub enum StopError {
 pub enum DismissError {
     #[error("session not found")]
     NotFound,
-    #[error("only ended, failed or stopped sessions can be dismissed")]
+    #[error("only ended, failed, stopped or stale observed sessions can be dismissed")]
     NotTerminal,
 }
 
@@ -60,6 +67,16 @@ pub enum RenameError {
     TooLong,
     #[error("name contains control characters")]
     Invalid,
+    /// 세션 프로젝트에 없는 그룹이거나 미분류 세션.
+    #[error("group not found in this session's project")]
+    UnknownGroup,
+}
+
+/// `PATCH /api/sessions/:id`의 바꿀 값. 바깥 `None`은 그대로, `Some(None)`은 지우기.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SessionPatch {
+    pub name: Option<Option<String>>,
+    pub group: Option<Option<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -71,6 +88,9 @@ pub enum RespondError {
 
 struct Inner {
     config: Config,
+    /// `config`의 프로젝트 목록. id는 경로를 정규화해서 만들어 디스크를 보므로 바뀔 때만 만든다.
+    /// `config`를 바꾸면 항상 [`Inner::set_config`]로 함께 바꾼다.
+    projects: Vec<Project>,
     roots: Vec<ProjectRoots>,
     sessions: HashMap<SessionId, Session>,
     /// 아직 UI로 보내지 않은 변경. `flush`가 모아서 보낸다 (PreToolUse 디바운스).
@@ -83,6 +103,13 @@ struct Inner {
     /// owned 세션이 다른 id로 옮겨 가며 놓은 옛 Claude `session_id`. 이 id의 늦은 hook은 버린다.
     /// 최근 [`RELEASED_IDS`]개.
     released: VecDeque<SessionId>,
+}
+
+impl Inner {
+    fn set_config(&mut self, config: Config) {
+        self.projects = config.projects();
+        self.config = config;
+    }
 }
 
 /// 기억하는 지운 tag 개수 (DESIGN.md 4.5 "지운 owned 세션의 tag").
@@ -106,6 +133,8 @@ const KEEP_ENDED_OBSERVED: usize = 30;
 
 pub struct Board {
     config_path: PathBuf,
+    /// 시작할 때 설정 파일이 깨져 옮겨 둔 곳. 서버가 경고 로그로 알린다.
+    config_backup: Option<PathBuf>,
     /// 보드 전체 잠금. git 하위 프로세스는 이 잠금을 잡은 채로 부르지 않는다
     /// (Windows에서 한 번에 50~150ms라 그동안 hook 수신이 멈춘다).
     inner: Mutex<Inner>,
@@ -131,16 +160,33 @@ impl Default for Git {
     }
 }
 
+/// worktree 목록을 한 번에 몇 개까지 함께 읽을지. 프로젝트가 많아도 git 프로세스가 너무 많이 뜨지 않게.
+const ROOTS_PARALLEL: usize = 8;
+
 impl Git {
+    /// 프로젝트마다 `git worktree list`를 부른다. hook 응답 경로에서도 불리므로 차례로 부르지 않고
+    /// [`ROOTS_PARALLEL`]개씩 함께 부른다 (프로젝트 20개를 차례로 부르면 hook 타임아웃 1초에 가깝다).
+    /// 결과 순서는 `projects` 순서 그대로다.
     fn roots_for(&self, projects: Vec<Project>) -> Vec<ProjectRoots> {
-        projects
-            .into_iter()
-            .map(|project| {
-                let mut roots = (self.worktree_paths)(&project.path);
+        let mut out = Vec::with_capacity(projects.len());
+        for chunk in projects.chunks(ROOTS_PARALLEL) {
+            let found: Vec<Vec<PathBuf>> = std::thread::scope(|scope| {
+                let handles: Vec<_> = chunk
+                    .iter()
+                    .map(|project| scope.spawn(|| (self.worktree_paths)(&project.path)))
+                    .collect();
+                handles
+                    .into_iter()
+                    // git 질의가 패닉하면 그 프로젝트는 worktree 없이 본다.
+                    .map(|h| h.join().unwrap_or_default())
+                    .collect()
+            });
+            for (project, mut roots) in chunk.iter().cloned().zip(found) {
                 roots.push(project.path.clone());
-                ProjectRoots { project, roots }
-            })
-            .collect()
+                out.push(ProjectRoots { project, roots });
+            }
+        }
+        out
     }
 }
 
@@ -150,13 +196,17 @@ impl Board {
     }
 
     fn load_with(config_path: PathBuf, git: Git) -> Result<Board, ConfigError> {
-        let config = Config::load(&config_path)?;
-        let roots = git.roots_for(config.projects());
+        // 깨진 설정 파일 때문에 서버가 못 뜨는 일이 없게 옆으로 옮기고 기본값으로 시작한다.
+        let (config, config_backup) = Config::load_or_recover(&config_path)?;
+        let projects = config.projects();
+        let roots = git.roots_for(projects.clone());
         Ok(Board {
             config_path,
+            config_backup,
             git,
             inner: Mutex::new(Inner {
                 config,
+                projects,
                 roots,
                 sessions: HashMap::new(),
                 dirty: HashSet::new(),
@@ -171,6 +221,11 @@ impl Board {
     fn lock(&self) -> MutexGuard<'_, Inner> {
         // 다른 스레드가 패닉해도 데이터는 단순한 맵이라 계속 쓴다.
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// 시작할 때 깨진 설정 파일을 옮겨 둔 경로. 멀쩡했으면 None.
+    pub fn config_backup(&self) -> Option<&Path> {
+        self.config_backup.as_deref()
     }
 
     pub fn port(&self) -> u16 {
@@ -303,6 +358,17 @@ impl Board {
         if let Some(event) = event {
             self.bus.publish(event);
         }
+    }
+
+    /// 보드에서 답을 기다리는 권한 요청을 모두 만료시킨다 (DESIGN.md 4.4 "보드가 없을 때").
+    /// 마지막 UI 클라이언트가 떠나면 부른다: 답할 사람이 없으니 기다리던 hook은 결정 없이 끝나고
+    /// Claude Code가 터미널에서 묻는다. 결정을 만들지 않는다. 만료시킨 개수를 돌려준다.
+    pub fn expire_waiting_permissions(&self, now: DateTime<Utc>) -> usize {
+        let ids: Vec<Uuid> = self.lock().waiters.keys().copied().collect();
+        for id in &ids {
+            self.expire_permission(*id, now);
+        }
+        ids.len()
     }
 
     /// 상태 머신에 이벤트를 반영하고, `pending`에서 빠진 권한 요청의 waiter를 버린다
@@ -673,8 +739,37 @@ impl Board {
     /// 비었거나 None이면 자동 이름으로 돌린다. 상태 전환이 아니고 `updated_at`도 건드리지 않는다.
     /// 바로 알리고 바꾼 세션을 돌려준다.
     pub fn rename(&self, id_or_tag: &str, name: Option<&str>) -> Result<Session, RenameError> {
-        let name = name.map(str::trim).filter(|n| !n.is_empty());
-        if let Some(n) = name {
+        self.update_session(
+            id_or_tag,
+            SessionPatch {
+                name: Some(name.map(str::to_owned)),
+                group: None,
+            },
+        )
+    }
+
+    /// 세션을 그 프로젝트의 그룹으로 옮긴다(None이면 "그룹 없음"). 나머지는 [`Board::rename`]과 같다.
+    pub fn set_group(&self, id_or_tag: &str, group: Option<&str>) -> Result<Session, RenameError> {
+        self.update_session(
+            id_or_tag,
+            SessionPatch {
+                name: None,
+                group: Some(group.map(str::to_owned)),
+            },
+        )
+    }
+
+    /// 이름·그룹을 한꺼번에 바꾼다 (DESIGN.md 6.1 `PATCH /api/sessions/:id`). 검사가 하나라도 실패하면
+    /// 아무것도 바꾸지 않는다. 상태 전환이 아니고 `updated_at`도 건드리지 않는다. 바로 알린다.
+    pub fn update_session(
+        &self,
+        id_or_tag: &str,
+        patch: SessionPatch,
+    ) -> Result<Session, RenameError> {
+        let name = patch
+            .name
+            .map(|n| n.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty()));
+        if let Some(Some(n)) = &name {
             if n.chars().any(char::is_control) {
                 return Err(RenameError::Invalid);
             }
@@ -685,8 +780,27 @@ impl Board {
         let snapshot = {
             let mut inner = self.lock();
             let key = Self::find_key(&inner, id_or_tag).ok_or(RenameError::NotFound)?;
+            let project = inner
+                .sessions
+                .get(&key)
+                .ok_or(RenameError::NotFound)?
+                .project_id
+                .clone();
+            if let Some(Some(g)) = &patch.group {
+                let known = project
+                    .as_deref()
+                    .is_some_and(|p| inner.config.has_group(p, g));
+                if !known {
+                    return Err(RenameError::UnknownGroup);
+                }
+            }
             let session = inner.sessions.get_mut(&key).ok_or(RenameError::NotFound)?;
-            session.name = name.map(str::to_owned);
+            if let Some(name) = name {
+                session.name = name;
+            }
+            if let Some(group) = patch.group {
+                session.group = group;
+            }
             let snapshot = session.clone();
             inner.dirty.remove(&key);
             snapshot
@@ -698,16 +812,25 @@ impl Board {
     }
 
     /// 끝난 세션(`ended`/`failed`/`stopped`)을 보드에서 지운다. 상태 전환이 아니라 목록에서 빼기.
+    /// 오래 소식 없는(`stale`) observed 세션도 지울 수 있다: 터미널 창을 닫으면 SessionEnd가 오지 않아
+    /// 끝나지 않은 채로 남기 때문이다 (DESIGN.md 2.1). 이때도 상태는 바꾸지 않고 목록에서만 뺀다.
     /// 파일이나 git은 건드리지 않는다. 현재 id 또는 tag 문자열을 받는다.
     pub fn dismiss(&self, id_or_tag: &str) -> Result<(), DismissError> {
         let key = {
             let mut inner = self.lock();
             let key = Self::find_key(&inner, id_or_tag).ok_or(DismissError::NotFound)?;
             let session = inner.sessions.get(&key).ok_or(DismissError::NotFound)?;
-            if !session.status.is_terminal() {
+            let abandoned = session.origin == Origin::Observed && session.stale;
+            if !session.status.is_terminal() && !abandoned {
                 return Err(DismissError::NotTerminal);
             }
-            if let Some(tag) = session.origin.tag() {
+            let pending = state::pending_request_id(session);
+            let tag = session.origin.tag();
+            // 남은 권한 대기가 있으면 버린다 → 기다리던 hook은 결정 없이 끝난다.
+            if let Some(request_id) = pending {
+                inner.waiters.remove(&request_id);
+            }
+            if let Some(tag) = tag {
                 if inner.retired.len() >= RETIRED_TAGS {
                     inner.retired.pop_front();
                 }
@@ -760,12 +883,9 @@ impl Board {
         self.publish_cleared(key, gone);
     }
 
+    /// 등록된 프로젝트 하나. REST 요청마다, 세션 복원 기록마다 불리므로 만들어 둔 목록에서 찾는다.
     pub fn project(&self, id: &str) -> Option<Project> {
-        self.lock()
-            .config
-            .projects()
-            .into_iter()
-            .find(|p| p.id == id)
+        self.lock().projects.iter().find(|p| p.id == id).cloned()
     }
 
     /// `cwd`가 어느 프로젝트에도 안 맞으면 새로 만든 worktree일 수 있어 worktree 목록을 다시 읽어야 한다.
@@ -778,10 +898,10 @@ impl Board {
     /// 읽는 사이 프로젝트 목록이 바뀌었으면 바뀐 목록으로 다시 읽는다.
     fn refresh_roots(&self) -> MutexGuard<'_, Inner> {
         loop {
-            let projects = self.lock().config.projects();
+            let projects = self.lock().projects.clone();
             let roots = self.git.roots_for(projects.clone());
             let mut inner = self.lock();
-            if inner.config.projects() == projects {
+            if inner.projects == projects {
                 inner.roots = roots;
                 return inner;
             }
@@ -836,9 +956,9 @@ impl Board {
     pub fn projects(&self) -> Vec<ProjectSummary> {
         let inner = self.lock();
         inner
-            .config
-            .projects()
-            .into_iter()
+            .projects
+            .iter()
+            .cloned()
             .map(|project| {
                 let mine = || {
                     inner
@@ -849,6 +969,7 @@ impl Board {
                 ProjectSummary {
                     session_count: mine().filter(|s| !s.status.is_terminal()).count(),
                     waiting_count: mine().filter(|s| s.status.is_waiting()).count(),
+                    groups: inner.config.groups(&project.id).to_vec(),
                     project,
                 }
             })
@@ -861,7 +982,7 @@ impl Board {
             let mut config = inner.config.clone();
             let project = config.add_project(path)?;
             config.save(&self.config_path)?;
-            inner.config = config;
+            inner.set_config(config);
             project
         };
         let mut inner = self.refresh_roots();
@@ -889,7 +1010,7 @@ impl Board {
             return Ok(false);
         }
         config.save(&self.config_path)?;
-        inner.config = config;
+        inner.set_config(config);
         inner.roots.retain(|r| r.project.id != id);
         let Inner {
             sessions, dirty, ..
@@ -897,10 +1018,87 @@ impl Board {
         for (sid, s) in sessions.iter_mut() {
             if s.project_id.as_deref() == Some(id) {
                 s.project_id = None;
+                // 그룹은 프로젝트 항목과 함께 사라졌다 (DESIGN.md 8.1 "세션 그룹" 정리).
+                s.group = None;
                 dirty.insert(sid.clone());
             }
         }
         Ok(true)
+    }
+
+    /// 그 프로젝트에 그 그룹이 있는가.
+    pub fn has_group(&self, project_id: &str, group_id: &str) -> bool {
+        self.lock().config.has_group(project_id, group_id)
+    }
+
+    /// 설정을 바꿔 저장하고 나서야 메모리에 반영한다(저장 실패면 그대로).
+    fn edit_config<T>(
+        &self,
+        inner: &mut Inner,
+        f: impl FnOnce(&mut Config) -> Result<T, GroupError>,
+    ) -> Result<T, BoardError> {
+        let mut config = inner.config.clone();
+        let out = f(&mut config)?;
+        config.save(&self.config_path)?;
+        inner.config = config;
+        Ok(out)
+    }
+
+    /// 세션 그룹 만들기 (DESIGN.md 6.1 `POST /api/projects/:id/groups`).
+    pub fn create_group(&self, project_id: &str, name: &str) -> Result<SessionGroup, BoardError> {
+        let mut inner = self.lock();
+        self.edit_config(&mut inner, |c| c.create_group(project_id, name))
+    }
+
+    /// 그룹 이름 바꾸기·순서 옮기기를 한 번에 (`PATCH /api/projects/:id/groups/:group_id`). 하나라도 실패하면
+    /// 아무것도 저장하지 않는다. 둘 다 없으면 `GroupNotFound`(API가 먼저 400으로 막는다).
+    pub fn update_group(
+        &self,
+        project_id: &str,
+        group_id: &str,
+        name: Option<&str>,
+        position: Option<usize>,
+    ) -> Result<SessionGroup, BoardError> {
+        let mut inner = self.lock();
+        self.edit_config(&mut inner, |c| {
+            let mut group = None;
+            if let Some(name) = name {
+                group = Some(c.rename_group(project_id, group_id, name)?);
+            }
+            if let Some(position) = position {
+                group = Some(c.move_group(project_id, group_id, position)?);
+            }
+            group.ok_or(GroupError::GroupNotFound)
+        })
+    }
+
+    /// 그룹 풀기. 그 그룹의 세션은 "그룹 없음"이 되고 바로 알린다. 세션은 멈추지 않는다.
+    pub fn delete_group(&self, project_id: &str, group_id: &str) -> Result<(), BoardError> {
+        let changed: Vec<Session> = {
+            let mut inner = self.lock();
+            self.edit_config(&mut inner, |c| c.delete_group(project_id, group_id))?;
+            let Inner {
+                sessions, dirty, ..
+            } = &mut *inner;
+            sessions
+                .iter_mut()
+                .filter(|(_, s)| {
+                    s.project_id.as_deref() == Some(project_id)
+                        && s.group.as_deref() == Some(group_id)
+                })
+                .map(|(key, s)| {
+                    s.group = None;
+                    dirty.remove(key);
+                    s.clone()
+                })
+                .collect()
+        };
+        for session in changed {
+            self.bus.publish(BoardEvent::SessionUpserted {
+                session: Box::new(session),
+            });
+        }
+        Ok(())
     }
 }
 
@@ -1152,6 +1350,113 @@ mod tests {
             b.rename("outside", Some("밖")).unwrap().name.as_deref(),
             Some("밖")
         );
+    }
+
+    /// 세션 그룹: 그 프로젝트 그룹으로만 옮기고, 이름은 그대로 두며, 그룹 풀기·등록 해제는 세션에서 지운다.
+    #[test]
+    fn session_groups_move_validate_and_clean_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let proj = dir.path().join("app");
+        let other = dir.path().join("other");
+        std::fs::create_dir_all(&proj).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let b = board(dir.path());
+        let p = b.add_project(&proj).unwrap();
+        let q = b.add_project(&other).unwrap();
+        let g = b.create_group(&p.id, "대응").unwrap();
+        let h = b.create_group(&q.id, "개발").unwrap();
+        assert_eq!(b.projects()[0].groups, vec![g.clone()]);
+        assert!(matches!(
+            b.create_group(&p.id, "대응"),
+            Err(BoardError::Group(GroupError::Duplicate))
+        ));
+        // 설정 파일에 남는다.
+        let reloaded = board(dir.path());
+        assert_eq!(reloaded.projects()[0].groups, vec![g.clone()]);
+
+        b.handle_hook(HookKind::SessionStart, &payload("s1", &proj), Utc::now());
+        b.handle_hook(
+            HookKind::SessionStart,
+            &payload("loose", dir.path()),
+            Utc::now(),
+        );
+        b.flush();
+        b.rename("s1", Some("로그인")).unwrap();
+        let mut rx = b.subscribe();
+
+        let s = b.set_group("s1", Some(&g.id)).unwrap();
+        assert_eq!(s.group.as_deref(), Some(g.id.as_str()));
+        assert_eq!(
+            s.name.as_deref(),
+            Some("로그인"),
+            "그룹만 바꾸면 이름은 그대로"
+        );
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(BoardEvent::SessionUpserted { .. })
+        ));
+        // 다른 프로젝트 그룹, 없는 그룹, 미분류 세션은 거절하고 아무것도 바꾸지 않는다.
+        assert_eq!(
+            b.set_group("s1", Some(&h.id)),
+            Err(RenameError::UnknownGroup)
+        );
+        assert_eq!(
+            b.set_group("loose", Some(&g.id)),
+            Err(RenameError::UnknownGroup)
+        );
+        assert_eq!(
+            b.update_session(
+                "s1",
+                SessionPatch {
+                    name: Some(Some("새 이름".into())),
+                    group: Some(Some("nope".into())),
+                }
+            ),
+            Err(RenameError::UnknownGroup)
+        );
+        let now = b.sessions(Some(&p.id))[0].clone();
+        assert_eq!(now.name.as_deref(), Some("로그인"));
+        assert_eq!(now.group.as_deref(), Some(g.id.as_str()));
+        // 이름만 바꾸면 그룹은 그대로.
+        assert_eq!(
+            b.rename("s1", None).unwrap().group.as_deref(),
+            Some(g.id.as_str())
+        );
+
+        // 그룹 이름 바꾸기는 세션에 영향이 없다.
+        assert_eq!(
+            b.update_group(&p.id, &g.id, Some("CS"), None).unwrap().name,
+            "CS"
+        );
+        assert!(matches!(
+            b.update_group(&p.id, "nope", Some("x"), None),
+            Err(BoardError::Group(GroupError::GroupNotFound))
+        ));
+
+        // 그룹 풀기: 세션은 "그룹 없음"이 되고 바로 알린다.
+        while rx.try_recv().is_ok() {}
+        b.delete_group(&p.id, &g.id).unwrap();
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(BoardEvent::SessionUpserted { session }) if session.id == "s1" && session.group.is_none()
+        ));
+        assert!(b.projects()[0].groups.is_empty());
+        assert!(!b.has_group(&p.id, &g.id));
+
+        // 등록 해제: 프로젝트 그룹과 세션의 그룹이 함께 사라진다.
+        let g2 = b.create_group(&p.id, "다시").unwrap();
+        b.set_group("s1", Some(&g2.id)).unwrap();
+        assert!(b.remove_project(&p.id).unwrap());
+        assert_eq!(
+            b.sessions(None)
+                .iter()
+                .find(|s| s.id == "s1")
+                .unwrap()
+                .group,
+            None
+        );
+        let text = std::fs::read_to_string(dir.path().join("config.toml")).unwrap();
+        assert!(!text.contains("다시"));
     }
 
     #[test]
@@ -1504,6 +1809,53 @@ mod tests {
         assert!(drain(&mut rx).is_empty());
     }
 
+    /// 터미널 창을 닫아 SessionEnd가 안 온 observed 세션: stale이 되면 지울 수 있다. 상태는 그대로다.
+    #[test]
+    fn stale_observed_session_can_be_dismissed() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let then = Utc::now() - chrono::Duration::hours(2);
+        b.handle_hook(
+            HookKind::UserPromptSubmit,
+            &payload("gone", dir.path()),
+            then,
+        );
+        b.handle_hook(
+            HookKind::UserPromptSubmit,
+            &payload("fresh", dir.path()),
+            Utc::now(),
+        );
+        // stale 표시 전에는 지울 수 없다.
+        assert_eq!(b.dismiss("gone"), Err(DismissError::NotTerminal));
+        b.tick_stale(Utc::now());
+        assert!(session(&b, "gone").stale);
+        assert_eq!(session(&b, "gone").status, Status::Working);
+        b.flush();
+        let mut rx = b.subscribe();
+
+        assert_eq!(b.dismiss("fresh"), Err(DismissError::NotTerminal));
+        assert_eq!(b.dismiss("gone"), Ok(()));
+        assert_eq!(
+            drain(&mut rx),
+            vec![BoardEvent::SessionRemoved {
+                session_id: "gone".into()
+            }]
+        );
+        assert_eq!(b.sessions(None).len(), 1);
+    }
+
+    /// owned 세션은 stale이 되지 않는다(PTY가 살아 있다). 끝나기 전에는 지울 수 없다.
+    #[test]
+    fn live_owned_session_still_cannot_be_dismissed() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let tag = Uuid::new_v4();
+        let then = Utc::now() - chrono::Duration::hours(2);
+        b.register_owned(tag, dir.path().to_owned(), None, then);
+        b.tick_stale(Utc::now());
+        assert_eq!(b.dismiss(&tag.to_string()), Err(DismissError::NotTerminal));
+    }
+
     #[test]
     fn dismiss_unknown_session_is_not_found() {
         let dir = tempfile::tempdir().unwrap();
@@ -1815,6 +2167,30 @@ mod tests {
         assert_eq!(waiting.await.unwrap(), Some(Decision::Allow));
     }
 
+    /// UI가 모두 떠나면 기다리던 요청은 결정 없이 끝나고 터미널로 넘어간다.
+    #[tokio::test]
+    async fn expiring_waiting_permissions_hands_over_to_terminal() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = arc_board(dir.path());
+        let w1 = ask(&b, "s1", dir.path());
+        let w2 = ask(&b, "s2", dir.path());
+        let mut rx = b.subscribe();
+
+        assert_eq!(b.expire_waiting_permissions(Utc::now()), 2);
+        assert_eq!(w1.wait(LONG).await, None);
+        assert_eq!(w2.wait(LONG).await, None);
+        for id in ["s1", "s2"] {
+            let s = session(&b, id);
+            assert_eq!(s.status, Status::NeedsPermission);
+            assert_eq!(state::pending_request_id(&s), None);
+        }
+        assert_eq!(
+            resolutions(&drain(&mut rx)),
+            vec![Resolution::TimedOut, Resolution::TimedOut]
+        );
+        assert_eq!(b.expire_waiting_permissions(Utc::now()), 0);
+    }
+
     #[tokio::test]
     async fn respond_requires_matching_session_and_request() {
         let dir = tempfile::tempdir().unwrap();
@@ -2044,6 +2420,60 @@ mod tests {
         let s = g.board.sessions(None).pop().unwrap();
         assert_eq!(s.origin, Origin::Owned { tag });
         assert!(s.project_id.is_some());
+    }
+
+    /// 프로젝트가 여럿이면 worktree 목록을 함께 읽는다: 걸린 시간은 합이 아니라 가장 느린 하나쯤이다.
+    #[test]
+    fn roots_for_reads_projects_in_parallel() {
+        const DELAY: Duration = Duration::from_millis(200);
+        let git = Git {
+            current_branch: Box::new(|_| None),
+            worktree_paths: Box::new(|p| {
+                std::thread::sleep(DELAY);
+                vec![p.join("wt")]
+            }),
+        };
+        let projects: Vec<Project> = (0..ROOTS_PARALLEL)
+            .map(|i| Project::new(format!("p{i}"), PathBuf::from(format!("/x/p{i}"))))
+            .collect();
+        let started = std::time::Instant::now();
+        let roots = git.roots_for(projects.clone());
+        let took = started.elapsed();
+        assert!(took < DELAY * 3, "차례로 읽었다: {took:?} (하나 {DELAY:?})");
+        // 순서와 내용은 그대로다.
+        assert_eq!(roots.len(), projects.len());
+        for (r, p) in roots.iter().zip(&projects) {
+            assert_eq!(r.project, *p);
+            assert_eq!(r.roots, vec![p.path.join("wt"), p.path.clone()]);
+        }
+    }
+
+    /// `project(id)`는 등록·해제를 바로 따른다 (만들어 둔 목록이 설정과 어긋나지 않는다).
+    #[test]
+    fn project_lookup_follows_add_and_remove() {
+        let dir = tempfile::tempdir().unwrap();
+        let proj = dir.path().join("app");
+        std::fs::create_dir_all(&proj).unwrap();
+        let b = board(dir.path());
+        let p = b.add_project(&proj).unwrap();
+        assert_eq!(b.project(&p.id), Some(p.clone()));
+        assert_eq!(b.project("nope"), None);
+        assert_eq!(board(dir.path()).project(&p.id), Some(p.clone()));
+        b.remove_project(&p.id).unwrap();
+        assert_eq!(b.project(&p.id), None);
+    }
+
+    #[test]
+    fn broken_config_starts_with_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("config.toml"), "projects = 3").unwrap();
+        let b = board(dir.path());
+        assert!(b.projects().is_empty());
+        assert_eq!(
+            b.config_backup(),
+            Some(dir.path().join("config.toml.bak").as_path())
+        );
+        assert_eq!(board(dir.path()).config_backup(), None);
     }
 
     #[test]

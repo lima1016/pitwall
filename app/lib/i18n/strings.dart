@@ -127,6 +127,15 @@ abstract class Strings {
   String get tabRenameTooLong;
   String renameFailed(String m);
 
+  /// 세션 그룹 (DESIGN.md 8.1 "세션 그룹"): 프로젝트 [⋯] "새 그룹", 세션 오른쪽 클릭 "그룹으로 옮기기",
+  /// 그룹 줄 [⋯] "그룹 풀기", "그룹 없음" 줄, 이름 창의 [만들기], 실패 배너.
+  String get groupNew;
+  String get groupNewEllipsis;
+  String get groupMoveTo;
+  String get groupOut;
+  String get groupUngroup;
+  String groupFailed(String m);
+
   /// 크게 보기 오른쪽 worktree 패널 (DESIGN.md 8.1 "분할 화면" 2026-12-01 오른쪽 패널).
   String get rpNewWorktree;
   String get rpStartHere;
@@ -265,8 +274,6 @@ abstract class Strings {
   String projectsRemoveFailed(String m);
   String projectsQuickStart(String name);
   String projectsMore(String name);
-  String get projectsMoveUp;
-  String get projectsMoveDown;
   String get projectsNewSessionMenu;
   String get projectsOpenPanelMenu;
   String quickStartFailed(String name, String m);
@@ -787,6 +794,7 @@ abstract class Strings {
   String updateInstallFailed(String reason);
   String get updateFailDownload;
   String get updateFailChecksum;
+  String get updateFailSignature;
   String get updateFailArchive;
   String get updateFailFiles;
   String get updateFailLaunch;

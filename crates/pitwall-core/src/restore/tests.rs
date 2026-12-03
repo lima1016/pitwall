@@ -1074,3 +1074,30 @@ fn adopt_errors() {
         Err(ResumeError::Launch(_))
     ));
 }
+
+// ---- 세션 그룹 (DESIGN.md 8.1 "세션 그룹", 2026-12-04) ----
+
+/// 기록에는 그룹을 두지 않는다. 예전 파일의 `group` 키는 무시하고, 다시 연 세션은 그 그룹이 있어도 "그룹 없음"으로
+/// 시작하며, 다음에 쓸 때 키가 사라진다.
+#[test]
+fn old_group_key_is_ignored_resume_starts_without_group_and_key_is_dropped() {
+    let f = fixture();
+    let group = f.board.create_group(&f.project_id, "대응").unwrap();
+    let mut rec = rec_for(&f, Some(SID), 1);
+    rec.name = Some("이름".into());
+    seed(&f, &[rec]);
+    let path = f.root.join(FILE_NAME);
+    let mut json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    json["sessions"][0]["group"] = serde_json::json!(group.id);
+    std::fs::write(&path, json.to_string()).unwrap();
+
+    let (r, _) = Restore::open(path.clone());
+    let launcher = Launcher::with_program(f.board.clone(), fake_claude(&f.root).to_string_lossy());
+    let s = r.resume(&launcher, SID).unwrap();
+    assert_eq!(s.name.as_deref(), Some("이름"), "이름은 이어 받는다");
+    assert_eq!(s.group, None, "그룹은 이어 받지 않는다");
+    wait_output(&launcher, &s.id, &format!("ARGS=--resume {SID}"));
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(!text.contains("\"group\""), "{text}");
+}

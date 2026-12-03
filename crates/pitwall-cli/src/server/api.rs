@@ -20,9 +20,9 @@ use pitwall_core::maintenance;
 use pitwall_core::memory::{self, MemoryError};
 use pitwall_core::paths;
 use pitwall_core::permission::Decision;
-use pitwall_core::project::AddProjectError;
+use pitwall_core::project::{AddProjectError, GroupError};
 use pitwall_core::session::registry::{
-    BoardError, DismissError, RenameError, RespondError, StopError,
+    BoardError, DismissError, RenameError, RespondError, SessionPatch, StopError,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -40,6 +40,10 @@ fn board_error(e: BoardError) -> Response {
         BoardError::Add(AddProjectError::NotFound(_)) => StatusCode::BAD_REQUEST,
         BoardError::Add(AddProjectError::Duplicate(_)) => StatusCode::CONFLICT,
         BoardError::Config(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        BoardError::Group(GroupError::ProjectNotFound | GroupError::GroupNotFound) => {
+            StatusCode::NOT_FOUND
+        }
+        BoardError::Group(_) => StatusCode::BAD_REQUEST,
     };
     error(status, e)
 }
@@ -487,23 +491,103 @@ pub async fn dismiss_session(State(st): State<AppState>, Path(id): Path<String>)
     }
 }
 
-#[derive(Deserialize)]
-pub struct RenameSession {
-    /// null이나 빈 문자열이면 자동 이름으로 돌린다.
-    #[serde(default)]
-    name: Option<String>,
+/// 키가 있으면 `Some`(값이 null이면 `Some(None)`), 없으면 `#[serde(default)]`로 `None`.
+fn present<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
 }
 
-/// `PATCH /api/sessions/:id` — 세션 이름(탭 이름 바꾸기). 바뀐 세션을 돌려준다.
-pub async fn rename_session(
+#[derive(Deserialize)]
+pub struct UpdateSession {
+    /// null이나 빈 문자열이면 자동 이름으로 돌린다. 키가 없으면 그대로.
+    #[serde(default, deserialize_with = "present")]
+    name: Option<Option<String>>,
+    /// 그 세션 프로젝트의 그룹 id. null이면 "그룹 없음". 키가 없으면 그대로.
+    #[serde(default, deserialize_with = "present")]
+    group: Option<Option<String>>,
+}
+
+/// `PATCH /api/sessions/:id` — 세션 이름(탭 이름 바꾸기)과 그룹(세션 그룹). 바뀐 세션을 돌려준다.
+pub async fn update_session(
     State(st): State<AppState>,
     Path(id): Path<String>,
-    Json(body): Json<RenameSession>,
+    Json(body): Json<UpdateSession>,
 ) -> Response {
-    match st.board.rename(&id, body.name.as_deref()) {
+    let patch = SessionPatch {
+        name: body.name,
+        group: body.group,
+    };
+    match st.board.update_session(&id, patch) {
         Ok(session) => Json(session).into_response(),
         Err(e @ RenameError::NotFound) => error(StatusCode::NOT_FOUND, e),
-        Err(e @ (RenameError::TooLong | RenameError::Invalid)) => error(StatusCode::BAD_REQUEST, e),
+        Err(e @ (RenameError::TooLong | RenameError::Invalid | RenameError::UnknownGroup)) => {
+            error(StatusCode::BAD_REQUEST, e)
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct GroupName {
+    name: String,
+}
+
+/// `PATCH /api/projects/:id/groups/:group_id` 본문. 둘 다 없으면 400.
+#[derive(Deserialize)]
+pub struct UpdateGroup {
+    name: Option<String>,
+    position: Option<usize>,
+}
+
+/// `POST /api/projects/:id/groups` — 세션 그룹 만들기 (DESIGN.md 8.1 "세션 그룹").
+pub async fn create_group(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<GroupName>,
+) -> Response {
+    let s = st.clone();
+    match blocking(move || s.board.create_group(&id, &body.name)).await {
+        Some(Ok(group)) => (StatusCode::CREATED, Json(group)).into_response(),
+        Some(Err(e)) => board_error(e),
+        None => internal(),
+    }
+}
+
+/// `PATCH /api/projects/:id/groups/:group_id` — 그룹 이름 바꾸기·순서 옮기기.
+pub async fn update_group(
+    State(st): State<AppState>,
+    Path((id, group)): Path<(String, String)>,
+    Json(body): Json<UpdateGroup>,
+) -> Response {
+    if body.name.is_none() && body.position.is_none() {
+        return error(StatusCode::BAD_REQUEST, "name 또는 position이 필요합니다");
+    }
+    let s = st.clone();
+    match blocking(move || {
+        s.board
+            .update_group(&id, &group, body.name.as_deref(), body.position)
+    })
+    .await
+    {
+        Some(Ok(group)) => Json(group).into_response(),
+        Some(Err(e)) => board_error(e),
+        None => internal(),
+    }
+}
+
+/// `DELETE /api/projects/:id/groups/:group_id` — 그룹 풀기. 그 그룹의 세션은 "그룹 없음"이 된다.
+pub async fn delete_group(
+    State(st): State<AppState>,
+    Path((id, group)): Path<(String, String)>,
+) -> Response {
+    let s = st.clone();
+    let result = blocking(move || s.board.delete_group(&id, &group)).await;
+    match result {
+        Some(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Some(Err(e)) => board_error(e),
+        None => internal(),
     }
 }
 
@@ -576,20 +660,49 @@ pub async fn receive_statusline(
 /// - 결정이 오면 200 + hook 출력 JSON. `pitwall hook`이 그대로 stdout에 쓴다.
 /// - 타임아웃, 정리됨, 끝난 세션이면 204 빈 본문 → Claude Code가 터미널에서 묻는다.
 ///
+/// - `/ws` 클라이언트(앱)가 하나도 없으면 기다리지 않고 바로 204. 보드에서 답할 사람이 없다.
+///   세션 상태(`needs_permission`, 보드에서 답할 수 없는 요청)는 그대로 반영한다.
+///
 /// 결정은 `answer_permission`(사용자 응답)에서만 온다. 여기서 결정을 만들지 않는다.
 async fn wait_for_permission(st: AppState, payload: HookPayload, tag: Option<Uuid>) -> Response {
     let board = st.board.clone();
+    if !has_ui(&st) {
+        return match blocking(move || {
+            board.handle_hook_tagged(
+                HookKind::PermissionRequest,
+                &payload,
+                tag,
+                chrono::Utc::now(),
+            )
+        })
+        .await
+        {
+            Some(_) => StatusCode::NO_CONTENT.into_response(),
+            None => internal(),
+        };
+    }
     let wait =
         match blocking(move || board.request_permission(&payload, tag, chrono::Utc::now())).await {
             Some(Some(wait)) => wait,
             Some(None) => return StatusCode::NO_CONTENT.into_response(),
             None => return internal(),
         };
+    // 확인과 등록 사이에 마지막 클라이언트가 떠났으면 그쪽 만료를 놓쳤을 수 있다. 다시 본다.
+    // wait가 버려지면 요청은 만료된다(결정 없음).
+    if !has_ui(&st) {
+        drop(wait);
+        return StatusCode::NO_CONTENT.into_response();
+    }
     // hook 연결이 끊기면 이 future가 버려지고, wait의 Drop이 요청을 만료시킨다.
     match wait.wait(st.permission_timeout).await {
         Some(decision) => (StatusCode::OK, Json(decision.hook_output())).into_response(),
         None => StatusCode::NO_CONTENT.into_response(),
     }
+}
+
+/// 보드에서 답할 수 있는 UI(`/ws` 연결)가 하나라도 있는지.
+fn has_ui(st: &AppState) -> bool {
+    st.ws_clients.load(Ordering::SeqCst) > 0
 }
 
 #[derive(Deserialize)]

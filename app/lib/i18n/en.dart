@@ -161,6 +161,18 @@ class EnStrings extends Strings {
   @override
   String renameFailed(String m) => 'Could not rename the session: $m';
   @override
+  final groupNew = 'New group';
+  @override
+  final groupNewEllipsis = 'New group…';
+  @override
+  final groupMoveTo = 'Move to group';
+  @override
+  final groupOut = 'Remove from group';
+  @override
+  final groupUngroup = 'Ungroup';
+  @override
+  String groupFailed(String m) => 'Could not change the group: $m';
+  @override
   final rpNewWorktree = 'New session';
   @override
   final rpStartHere = 'Start here';
@@ -412,10 +424,6 @@ class EnStrings extends Strings {
   String projectsQuickStart(String name) => '$name: start Claude now in the main folder';
   @override
   String projectsMore(String name) => 'More actions for $name';
-  @override
-  String get projectsMoveUp => 'Move up';
-  @override
-  String get projectsMoveDown => 'Move down';
   @override
   final projectsNewSessionMenu = 'New session';
   @override
@@ -1449,6 +1457,8 @@ class EnStrings extends Strings {
   @override
   final updateFailChecksum = 'the sha256 check did not match';
   @override
+  final updateFailSignature = 'the signature did not match';
+  @override
   final updateFailArchive = 'the zip file is not valid';
   @override
   final updateFailFiles = 'could not prepare the files';
@@ -1467,7 +1477,7 @@ class EnStrings extends Strings {
   @override
   String updateZipConfirmBody(String name, {required bool verified}) => verified
       ? 'pitwall will close, switch to the version in $name, and start again.'
-      : 'pitwall will close, switch to the version in $name, and start again. There is no .sha256 file next to it, so its contents were not verified.';
+      : 'pitwall will close, switch to the version in $name, and start again. There is no .sig or .sha256 file next to it, so its contents were not verified.';
   @override
   String updateDone(String tag) => 'Updated to $tag';
   @override
