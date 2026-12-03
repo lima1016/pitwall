@@ -253,7 +253,7 @@ Claude Code ─▶ pitwall hook PermissionRequest ─▶ POST /hooks/PermissionR
 - 터미널에서 먼저 답한 경우: 대기 요청이 남아 있을 수 있으므로, 같은 세션에서 `PostToolUse`나 `UserPromptSubmit`, `Stop`이 오면 그 세션의 대기 요청을 정리한다.
 - 구현 세부 (M3, 13장 결정 기록):
   - 대기 요청의 기준은 세션의 `pending` 하나다. 상태 머신이 `pending`에서 권한 요청을 빼면(터미널 응답, 중지, 종료, 같은 세션의 새 권한 요청) 그 요청의 oneshot도 함께 정리되고, 기다리던 hook은 결정 없이 끝난다.
-  - 서버 대기 시간은 `pitwall_core::permission::WAIT_TIMEOUT`(50초). 결정이 오면 `POST /hooks/PermissionRequest`가 200 + 위 출력 JSON을, 결정이 없으면(타임아웃, 정리됨) 204 빈 본문을 돌려준다. `pitwall hook`은 200이고 본문이 올바른 결정 JSON일 때만 그대로 stdout에 쓴다.
+  - 서버 대기 시간은 `pitwall_core::permission::WAIT_TIMEOUT`(50초). 결정이 오면 `POST /hooks/PermissionRequest`가 200 + 위 출력 JSON을, 결정이 없으면(타임아웃, 정리됨) 204 빈 본문을 돌려준다. `pitwall hook`은 200이고 본문이 올바른 결정 JSON일 때만 stdout에 쓴다. 본문을 그대로 넘기지 않고 서버가 만드는 필드(`hookEventName`, `decision.behavior`, 거부의 `decision.message`)만으로 다시 만든다(2026-12-04). 서버를 흉내 낸 응답이 `updatedPermissions`·`updatedInput` 같은 필드를 더해도 Claude Code에 닿지 않는다.
   - `pitwall hook PermissionRequest`의 HTTP 타임아웃은 서버 대기 시간 + 5초(55초). 서버의 204나 마지막 순간의 결정이 도착할 여유를 둔다. 어느 쪽이 먼저 끝나도 결과는 "출력 없음"이다. Claude Code command hook 기본 타임아웃(600초, 2026-11-14 공식 문서 확인)보다 짧다.
   - 타임아웃이나 hook 연결 끊김: 세션은 `needs_permission` 그대로 두고(실제로 터미널에서 묻고 있다) `request_id`만 비운다. UI는 "터미널에서 답하세요"로 보여 준다.
   - 거부할 때 `message`가 없으면 기본 사유("Denied by the user in pitwall.")를 넣는다. 공식 문서가 `message`의 필수 여부를 밝히지 않아 항상 보낸다.
@@ -1441,6 +1441,7 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-11-14 | 대기 oneshot은 세션 `pending`을 따라간다 | 정리 규칙을 상태 머신(state.rs) 한 곳에 두고, oneshot은 `pending`에서 빠지면 함께 버린다. 같은 세션에서 권한 요청이 겹치면 앞 요청은 결정 없이 터미널로 넘어간다(허용으로 처리되는 일 없음) |
 | 2026-11-14 | `pitwall hook PermissionRequest`의 HTTP 타임아웃은 서버 대기(50초) + 5초 | 둘이 같으면 서버의 204나 마지막 순간의 결정과 경합한다. 어느 쪽이든 결과가 "출력 없음"이라 안전하고, 600초 기본 hook 타임아웃보다 충분히 짧다 |
 | 2026-12-04 | 루프백 HTTP 클라이언트(hook·statusline·CLI·health 확인)는 프록시 환경 변수를 따르지 않는다(`proxy(None)`). 연결된 계정의 외부 접속은 그대로 따른다 (4.2) | 점검 지적: ureq 3 기본 설정이 `HTTP(S)_PROXY`/`ALL_PROXY`를 읽고 `127.0.0.1`도 예외로 두지 않아, 회사 프록시 환경에서 hook 본문·Bearer 토큰·권한 결정이 프록시(CONNECT 터널 안은 평문)로 나갔다 |
+| 2026-12-04 | `pitwall hook PermissionRequest`는 서버 본문을 그대로 쓰지 않고 `hookEventName`·`decision.behavior`·거부 `message`만으로 다시 만든다 (4.4) | 점검 지적(보안 강화): allow/deny만 확인하고 본문을 그대로 넘겨, 포트를 가로챈 응답이 `updatedPermissions`(영구 허용 규칙) 같은 필드를 덧붙일 수 있었다. 서버(`Decision::hook_output`)가 만드는 출력은 그대로 통과한다 |
 | 2026-11-14 | 거부 결정에는 항상 `message`를 넣는다 | 공식 문서가 `message`의 필수 여부를 밝히지 않는다. 사유가 없으면 기본 문구를 쓴다 |
 | 2026-11-14 | 브라우저 알림은 대기 상태로 바뀔 때 한 번, 보드 창에 포커스가 없을 때만 | 재연결 스냅샷이나 새로고침마다 같은 알림이 반복되지 않게 한다. 보고 있는 화면에서 알림은 소음이고, 처음 열 때 이미 대기 중인 세션은 화면에 보인다 |
 | 2026-11-14 | 키보드 단축키 `j`/`k` 이동, `a` 허용, `d` 거부. Enter는 쓰지 않음 | 텍스트 입력과 겹치지 않는 한 글자 키. Enter는 포커스된 버튼의 기본 동작과 겹쳐 의도치 않은 허용 위험이 있다. 키보드 거부는 사유 없이(기본 사유) 보낸다 |
