@@ -30,6 +30,7 @@ fn record(tag: Uuid, session_id: Option<&str>, last: i64) -> SessionRecord {
         resumed_from: None,
         prompted: true,
         name: None,
+        group: None,
     }
 }
 
@@ -229,6 +230,8 @@ fn upsert_reports_only_meaningful_changes() {
     assert!(store.upsert(r.clone()), "브랜치");
     r.name = Some("로그인".into());
     assert!(store.upsert(r.clone()), "이름");
+    r.group = Some("3f9a0c1e".into());
+    assert!(store.upsert(r.clone()), "그룹");
     assert_eq!(store.records().len(), 1);
 }
 
@@ -689,6 +692,8 @@ fn resume_runs_claude_with_resume_flag_in_same_folder() {
     rec.workspace = paths::normalize(&wt);
     rec.location = LocationKind::Worktree;
     rec.name = Some("로그인 고치기".into());
+    let group = f.board.create_group(&f.project_id, "대응").unwrap();
+    rec.group = Some(group.id.clone());
     seed(&f, &[rec]);
     let (r, _) = Restore::open(f.root.join(FILE_NAME));
     assert_eq!(
@@ -703,6 +708,11 @@ fn resume_runs_claude_with_resume_flag_in_same_folder() {
         s.name.as_deref(),
         Some("로그인 고치기"),
         "이름을 이어 받는다"
+    );
+    assert_eq!(
+        s.group.as_deref(),
+        Some(group.id.as_str()),
+        "원래 그룹으로 돌아간다"
     );
     assert_eq!(paths::compare_key(&s.workspace), paths::compare_key(&wt));
     assert_eq!(s.branch.as_deref(), Some("y"));
@@ -720,6 +730,7 @@ fn resume_runs_claude_with_resume_flag_in_same_folder() {
     let new = store.records().iter().find(|x| x.tag == tag).unwrap();
     assert_eq!(new.resumed_from.as_deref(), Some(SID));
     assert_eq!(new.name.as_deref(), Some("로그인 고치기"));
+    assert_eq!(new.group.as_deref(), Some(group.id.as_str()));
 
     // 첫 hook이 같은 id로 오면 새 tag에 묶이고 원래 기록은 한 줄로 합쳐진다.
     hook(
@@ -1073,4 +1084,85 @@ fn adopt_errors() {
         r.adopt(&missing, "late"),
         Err(ResumeError::Launch(_))
     ));
+}
+
+// ---- 세션 그룹 (DESIGN.md 8.1 "세션 그룹") ----
+
+/// 그룹이 없으면 파일에 `group` 키를 쓰지 않는다(파일을 키우지 않게). 있으면 남고 다시 읽힌다.
+#[test]
+fn group_key_is_written_only_when_set() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = store_in(dir.path());
+    store.upsert(record(Uuid::new_v4(), Some("a"), 1));
+    store.save().unwrap();
+    let text = std::fs::read_to_string(dir.path().join(FILE_NAME)).unwrap();
+    assert!(!text.contains("\"group\""), "{text}");
+
+    let mut r = record(Uuid::new_v4(), Some("b"), 2);
+    r.group = Some("3f9a0c1e".into());
+    store.upsert(r);
+    store.save().unwrap();
+    let store = store_in(dir.path());
+    assert_eq!(store.records()[0].group.as_deref(), Some("3f9a0c1e"));
+}
+
+/// 풀린 그룹·등록 해제한 프로젝트의 그룹은 기록과 목록에서 지운다. 남은 그룹은 그대로.
+#[test]
+fn prune_groups_clears_groups_that_no_longer_exist() {
+    let f = fixture();
+    let keep = f.board.create_group(&f.project_id, "대응").unwrap();
+    let gone = f.board.create_group(&f.project_id, "개발").unwrap();
+    let mut a = rec_for(&f, Some("a"), 1);
+    a.group = Some(keep.id.clone());
+    let mut b = rec_for(&f, Some("b"), 2);
+    b.group = Some(gone.id.clone());
+    let mut c = rec_for(&f, Some("c"), 3);
+    c.project_id = Some("other".into());
+    c.group = Some(keep.id.clone());
+    seed(&f, &[a, b, c]);
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    // c: 그 프로젝트에 없는 그룹이라 서버가 켜질 때 바로 지운다.
+    assert!(r.prune_groups(&f.board).unwrap());
+    assert!(!r.prune_groups(&f.board).unwrap(), "다 맞으면 쓰지 않는다");
+
+    f.board.delete_group(&f.project_id, &gone.id).unwrap();
+    assert!(r.prune_groups(&f.board).unwrap());
+    let (store, _) = SessionStore::load(f.root.join(FILE_NAME));
+    let group_of = |sid: &str| {
+        store
+            .records()
+            .iter()
+            .find(|x| x.session_id.as_deref() == Some(sid))
+            .unwrap()
+            .group
+            .clone()
+    };
+    assert_eq!(group_of("a").as_deref(), Some(keep.id.as_str()));
+    assert_eq!(group_of("b"), None);
+    assert_eq!(group_of("c"), None, "다른 프로젝트에 없는 그룹");
+
+    // 등록 해제하면 그 프로젝트의 그룹도 기록에서 사라진다.
+    f.board.remove_project(&f.project_id).unwrap();
+    assert!(r.prune_groups(&f.board).unwrap());
+    let (store, _) = SessionStore::load(f.root.join(FILE_NAME));
+    assert!(store.records().iter().all(|x| x.group.is_none()));
+    assert!(!r.prune_groups(&f.board).unwrap(), "두 번째는 할 일이 없다");
+}
+
+/// 이어서 하기 전에 그룹을 풀었으면 이름만 이어 받고 그룹은 "그룹 없음".
+#[test]
+fn resume_skips_a_group_that_was_removed() {
+    let f = fixture();
+    let group = f.board.create_group(&f.project_id, "대응").unwrap();
+    let mut rec = rec_for(&f, Some(SID), 1);
+    rec.name = Some("이름".into());
+    rec.group = Some(group.id.clone());
+    seed(&f, &[rec]);
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    f.board.delete_group(&f.project_id, &group.id).unwrap();
+    let launcher = Launcher::with_program(f.board.clone(), fake_claude(&f.root).to_string_lossy());
+    let s = r.resume(&launcher, SID).unwrap();
+    assert_eq!(s.name.as_deref(), Some("이름"));
+    assert_eq!(s.group, None);
+    wait_output(&launcher, &s.id, &format!("ARGS=--resume {SID}"));
 }

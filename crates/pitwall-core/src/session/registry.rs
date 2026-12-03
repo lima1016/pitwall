@@ -15,7 +15,10 @@ use crate::events::{BoardEvent, EventBus};
 use crate::git;
 use crate::hooks::{HookKind, HookPayload};
 use crate::permission::{Decision, PermissionWait, Resolution};
-use crate::project::{AddProjectError, Config, ConfigError, Project, ProjectRoots, match_project};
+use crate::project::{
+    AddProjectError, Config, ConfigError, GroupError, Project, ProjectRoots, SessionGroup,
+    match_project,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProjectSummary {
@@ -23,6 +26,8 @@ pub struct ProjectSummary {
     pub project: Project,
     pub session_count: usize,
     pub waiting_count: usize,
+    /// 세션 그룹 (DESIGN.md 8.1 "세션 그룹"). 만든 순서.
+    pub groups: Vec<SessionGroup>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -31,6 +36,8 @@ pub enum BoardError {
     Add(#[from] AddProjectError),
     #[error(transparent)]
     Config(#[from] ConfigError),
+    #[error(transparent)]
+    Group(#[from] GroupError),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -60,6 +67,16 @@ pub enum RenameError {
     TooLong,
     #[error("name contains control characters")]
     Invalid,
+    /// 세션 프로젝트에 없는 그룹이거나 미분류 세션.
+    #[error("group not found in this session's project")]
+    UnknownGroup,
+}
+
+/// `PATCH /api/sessions/:id`의 바꿀 값. 바깥 `None`은 그대로, `Some(None)`은 지우기.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SessionPatch {
+    pub name: Option<Option<String>>,
+    pub group: Option<Option<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -673,8 +690,37 @@ impl Board {
     /// 비었거나 None이면 자동 이름으로 돌린다. 상태 전환이 아니고 `updated_at`도 건드리지 않는다.
     /// 바로 알리고 바꾼 세션을 돌려준다.
     pub fn rename(&self, id_or_tag: &str, name: Option<&str>) -> Result<Session, RenameError> {
-        let name = name.map(str::trim).filter(|n| !n.is_empty());
-        if let Some(n) = name {
+        self.update_session(
+            id_or_tag,
+            SessionPatch {
+                name: Some(name.map(str::to_owned)),
+                group: None,
+            },
+        )
+    }
+
+    /// 세션을 그 프로젝트의 그룹으로 옮긴다(None이면 "그룹 없음"). 나머지는 [`Board::rename`]과 같다.
+    pub fn set_group(&self, id_or_tag: &str, group: Option<&str>) -> Result<Session, RenameError> {
+        self.update_session(
+            id_or_tag,
+            SessionPatch {
+                name: None,
+                group: Some(group.map(str::to_owned)),
+            },
+        )
+    }
+
+    /// 이름·그룹을 한꺼번에 바꾼다 (DESIGN.md 6.1 `PATCH /api/sessions/:id`). 검사가 하나라도 실패하면
+    /// 아무것도 바꾸지 않는다. 상태 전환이 아니고 `updated_at`도 건드리지 않는다. 바로 알린다.
+    pub fn update_session(
+        &self,
+        id_or_tag: &str,
+        patch: SessionPatch,
+    ) -> Result<Session, RenameError> {
+        let name = patch
+            .name
+            .map(|n| n.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty()));
+        if let Some(Some(n)) = &name {
             if n.chars().any(char::is_control) {
                 return Err(RenameError::Invalid);
             }
@@ -685,8 +731,27 @@ impl Board {
         let snapshot = {
             let mut inner = self.lock();
             let key = Self::find_key(&inner, id_or_tag).ok_or(RenameError::NotFound)?;
+            let project = inner
+                .sessions
+                .get(&key)
+                .ok_or(RenameError::NotFound)?
+                .project_id
+                .clone();
+            if let Some(Some(g)) = &patch.group {
+                let known = project
+                    .as_deref()
+                    .is_some_and(|p| inner.config.has_group(p, g));
+                if !known {
+                    return Err(RenameError::UnknownGroup);
+                }
+            }
             let session = inner.sessions.get_mut(&key).ok_or(RenameError::NotFound)?;
-            session.name = name.map(str::to_owned);
+            if let Some(name) = name {
+                session.name = name;
+            }
+            if let Some(group) = patch.group {
+                session.group = group;
+            }
             let snapshot = session.clone();
             inner.dirty.remove(&key);
             snapshot
@@ -849,6 +914,7 @@ impl Board {
                 ProjectSummary {
                     session_count: mine().filter(|s| !s.status.is_terminal()).count(),
                     waiting_count: mine().filter(|s| s.status.is_waiting()).count(),
+                    groups: inner.config.groups(&project.id).to_vec(),
                     project,
                 }
             })
@@ -897,10 +963,87 @@ impl Board {
         for (sid, s) in sessions.iter_mut() {
             if s.project_id.as_deref() == Some(id) {
                 s.project_id = None;
+                // 그룹은 프로젝트 항목과 함께 사라졌다 (DESIGN.md 8.1 "세션 그룹" 정리).
+                s.group = None;
                 dirty.insert(sid.clone());
             }
         }
         Ok(true)
+    }
+
+    /// 그 프로젝트에 그 그룹이 있는가. 기록 정리(`Restore::prune_groups`)가 쓴다.
+    pub fn has_group(&self, project_id: &str, group_id: &str) -> bool {
+        self.lock().config.has_group(project_id, group_id)
+    }
+
+    /// 설정을 바꿔 저장하고 나서야 메모리에 반영한다(저장 실패면 그대로).
+    fn edit_config<T>(
+        &self,
+        inner: &mut Inner,
+        f: impl FnOnce(&mut Config) -> Result<T, GroupError>,
+    ) -> Result<T, BoardError> {
+        let mut config = inner.config.clone();
+        let out = f(&mut config)?;
+        config.save(&self.config_path)?;
+        inner.config = config;
+        Ok(out)
+    }
+
+    /// 세션 그룹 만들기 (DESIGN.md 6.1 `POST /api/projects/:id/groups`).
+    pub fn create_group(&self, project_id: &str, name: &str) -> Result<SessionGroup, BoardError> {
+        let mut inner = self.lock();
+        self.edit_config(&mut inner, |c| c.create_group(project_id, name))
+    }
+
+    /// 그룹 이름 바꾸기·순서 옮기기를 한 번에 (`PATCH /api/projects/:id/groups/:group_id`). 하나라도 실패하면
+    /// 아무것도 저장하지 않는다. 둘 다 없으면 `GroupNotFound`(API가 먼저 400으로 막는다).
+    pub fn update_group(
+        &self,
+        project_id: &str,
+        group_id: &str,
+        name: Option<&str>,
+        position: Option<usize>,
+    ) -> Result<SessionGroup, BoardError> {
+        let mut inner = self.lock();
+        self.edit_config(&mut inner, |c| {
+            let mut group = None;
+            if let Some(name) = name {
+                group = Some(c.rename_group(project_id, group_id, name)?);
+            }
+            if let Some(position) = position {
+                group = Some(c.move_group(project_id, group_id, position)?);
+            }
+            group.ok_or(GroupError::GroupNotFound)
+        })
+    }
+
+    /// 그룹 풀기. 그 그룹의 세션은 "그룹 없음"이 되고 바로 알린다. 세션은 멈추지 않는다.
+    pub fn delete_group(&self, project_id: &str, group_id: &str) -> Result<(), BoardError> {
+        let changed: Vec<Session> = {
+            let mut inner = self.lock();
+            self.edit_config(&mut inner, |c| c.delete_group(project_id, group_id))?;
+            let Inner {
+                sessions, dirty, ..
+            } = &mut *inner;
+            sessions
+                .iter_mut()
+                .filter(|(_, s)| {
+                    s.project_id.as_deref() == Some(project_id)
+                        && s.group.as_deref() == Some(group_id)
+                })
+                .map(|(key, s)| {
+                    s.group = None;
+                    dirty.remove(key);
+                    s.clone()
+                })
+                .collect()
+        };
+        for session in changed {
+            self.bus.publish(BoardEvent::SessionUpserted {
+                session: Box::new(session),
+            });
+        }
+        Ok(())
     }
 }
 
@@ -1152,6 +1295,113 @@ mod tests {
             b.rename("outside", Some("밖")).unwrap().name.as_deref(),
             Some("밖")
         );
+    }
+
+    /// 세션 그룹: 그 프로젝트 그룹으로만 옮기고, 이름은 그대로 두며, 그룹 풀기·등록 해제는 세션에서 지운다.
+    #[test]
+    fn session_groups_move_validate_and_clean_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let proj = dir.path().join("app");
+        let other = dir.path().join("other");
+        std::fs::create_dir_all(&proj).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let b = board(dir.path());
+        let p = b.add_project(&proj).unwrap();
+        let q = b.add_project(&other).unwrap();
+        let g = b.create_group(&p.id, "대응").unwrap();
+        let h = b.create_group(&q.id, "개발").unwrap();
+        assert_eq!(b.projects()[0].groups, vec![g.clone()]);
+        assert!(matches!(
+            b.create_group(&p.id, "대응"),
+            Err(BoardError::Group(GroupError::Duplicate))
+        ));
+        // 설정 파일에 남는다.
+        let reloaded = board(dir.path());
+        assert_eq!(reloaded.projects()[0].groups, vec![g.clone()]);
+
+        b.handle_hook(HookKind::SessionStart, &payload("s1", &proj), Utc::now());
+        b.handle_hook(
+            HookKind::SessionStart,
+            &payload("loose", dir.path()),
+            Utc::now(),
+        );
+        b.flush();
+        b.rename("s1", Some("로그인")).unwrap();
+        let mut rx = b.subscribe();
+
+        let s = b.set_group("s1", Some(&g.id)).unwrap();
+        assert_eq!(s.group.as_deref(), Some(g.id.as_str()));
+        assert_eq!(
+            s.name.as_deref(),
+            Some("로그인"),
+            "그룹만 바꾸면 이름은 그대로"
+        );
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(BoardEvent::SessionUpserted { .. })
+        ));
+        // 다른 프로젝트 그룹, 없는 그룹, 미분류 세션은 거절하고 아무것도 바꾸지 않는다.
+        assert_eq!(
+            b.set_group("s1", Some(&h.id)),
+            Err(RenameError::UnknownGroup)
+        );
+        assert_eq!(
+            b.set_group("loose", Some(&g.id)),
+            Err(RenameError::UnknownGroup)
+        );
+        assert_eq!(
+            b.update_session(
+                "s1",
+                SessionPatch {
+                    name: Some(Some("새 이름".into())),
+                    group: Some(Some("nope".into())),
+                }
+            ),
+            Err(RenameError::UnknownGroup)
+        );
+        let now = b.sessions(Some(&p.id))[0].clone();
+        assert_eq!(now.name.as_deref(), Some("로그인"));
+        assert_eq!(now.group.as_deref(), Some(g.id.as_str()));
+        // 이름만 바꾸면 그룹은 그대로.
+        assert_eq!(
+            b.rename("s1", None).unwrap().group.as_deref(),
+            Some(g.id.as_str())
+        );
+
+        // 그룹 이름 바꾸기는 세션에 영향이 없다.
+        assert_eq!(
+            b.update_group(&p.id, &g.id, Some("CS"), None).unwrap().name,
+            "CS"
+        );
+        assert!(matches!(
+            b.update_group(&p.id, "nope", Some("x"), None),
+            Err(BoardError::Group(GroupError::GroupNotFound))
+        ));
+
+        // 그룹 풀기: 세션은 "그룹 없음"이 되고 바로 알린다.
+        while rx.try_recv().is_ok() {}
+        b.delete_group(&p.id, &g.id).unwrap();
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(BoardEvent::SessionUpserted { session }) if session.id == "s1" && session.group.is_none()
+        ));
+        assert!(b.projects()[0].groups.is_empty());
+        assert!(!b.has_group(&p.id, &g.id));
+
+        // 등록 해제: 프로젝트 그룹과 세션의 그룹이 함께 사라진다.
+        let g2 = b.create_group(&p.id, "다시").unwrap();
+        b.set_group("s1", Some(&g2.id)).unwrap();
+        assert!(b.remove_project(&p.id).unwrap());
+        assert_eq!(
+            b.sessions(None)
+                .iter()
+                .find(|s| s.id == "s1")
+                .unwrap()
+                .group,
+            None
+        );
+        let text = std::fs::read_to_string(dir.path().join("config.toml")).unwrap();
+        assert!(!text.contains("다시"));
     }
 
     #[test]

@@ -70,6 +70,8 @@ pub struct Session {
     pub context_percent: Option<u8>,
     /// 사용자가 붙인 이름(탭 이름 바꾸기). None이면 화면이 자동 이름을 쓴다. 상태가 아니라 표시용 값이다.
     pub name: Option<String>,
+    /// 세션 그룹 id (DESIGN.md 8.1 "세션 그룹"). 그 세션 프로젝트의 그룹만. None이면 "그룹 없음". 표시용 값이다.
+    pub group: Option<String>,
     pub started_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -89,6 +91,7 @@ impl Session {
             stale: false,
             context_percent: None,
             name: None,
+            group: None,
             started_at: now,
             updated_at: now,
         }

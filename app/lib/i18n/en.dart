@@ -161,6 +161,18 @@ class EnStrings extends Strings {
   @override
   String renameFailed(String m) => 'Could not rename the session: $m';
   @override
+  final groupNew = 'New group';
+  @override
+  final groupNewEllipsis = 'New group…';
+  @override
+  final groupMoveTo = 'Move to group';
+  @override
+  final groupOut = 'Remove from group';
+  @override
+  final groupUngroup = 'Ungroup';
+  @override
+  String groupFailed(String m) => 'Could not change the group: $m';
+  @override
   final rpNewWorktree = 'New session';
   @override
   final rpStartHere = 'Start here';
@@ -402,10 +414,6 @@ class EnStrings extends Strings {
   String projectsQuickStart(String name) => '$name: start Claude now in the main folder';
   @override
   String projectsMore(String name) => 'More actions for $name';
-  @override
-  String get projectsMoveUp => 'Move up';
-  @override
-  String get projectsMoveDown => 'Move down';
   @override
   final projectsNewSessionMenu = 'New session';
   @override

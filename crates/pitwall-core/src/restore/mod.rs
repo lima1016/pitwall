@@ -100,6 +100,9 @@ pub struct SessionRecord {
     /// 사용자가 붙인 세션 이름(탭 이름 바꾸기). [이어서 하기]로 띄운 세션이 이어 받는다.
     #[serde(default)]
     pub name: Option<String>,
+    /// 세션 그룹 id (DESIGN.md 8.1 "세션 그룹"). 없으면 파일에 키를 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 impl SessionRecord {
@@ -116,6 +119,7 @@ impl SessionRecord {
             || self.resumed_from != other.resumed_from
             || self.prompted != other.prompted
             || self.name != other.name
+            || self.group != other.group
             || terminal_changed
     }
 }
@@ -481,6 +485,31 @@ impl Restore {
             .collect()
     }
 
+    /// 그 프로젝트에 더는 없는 그룹(풀었거나 프로젝트를 등록 해제)을 기록에서 지운다.
+    /// 서버가 켜질 때와 그룹 풀기·등록 해제 뒤에 부른다 (DESIGN.md 8.1 "세션 그룹" 정리). 파일을 썼으면 true. 블로킹.
+    pub fn prune_groups(&self, board: &Board) -> io::Result<bool> {
+        let mut inner = self.lock();
+        let mut changed = false;
+        let Inner {
+            store, candidates, ..
+        } = &mut *inner;
+        for r in store.records.iter_mut().chain(candidates.iter_mut()) {
+            let keep = match (&r.group, &r.project_id) {
+                (None, _) => true,
+                (Some(g), Some(p)) => board.has_group(p, g),
+                (Some(_), None) => false,
+            };
+            if !keep {
+                r.group = None;
+                changed = true;
+            }
+        }
+        if changed {
+            store.save()?;
+        }
+        Ok(changed)
+    }
+
     /// 기록에 있는 모든 `session_id`. 디스크 정리(M6.9)가 이 대화를 지우지 않게 쓴다.
     pub fn known_session_ids(&self) -> HashSet<String> {
         self.lock()
@@ -535,7 +564,12 @@ impl Restore {
         let guard = InFlight(self, session_id);
         let result = self.resume_record(launcher, &board, &record, session_id);
         drop(guard);
-        let session = carry_name(&board, result?, record.name.as_deref());
+        let session = carry_labels(
+            &board,
+            result?,
+            record.name.as_deref(),
+            record.group.as_deref(),
+        );
         let mut inner = self.lock();
         inner
             .candidates
@@ -611,7 +645,12 @@ impl Restore {
             session_id,
         );
         drop(guard);
-        let session = carry_name(&board, result?, source.name.as_deref());
+        let session = carry_labels(
+            &board,
+            result?,
+            source.name.as_deref(),
+            source.group.as_deref(),
+        );
         if let Some(tag) = session.origin.tag() {
             let location = location_of(session.project_id.as_deref(), &session.workspace, &board);
             let record = record_of(&session, tag, location, Some(session_id.to_owned()), true);
@@ -662,12 +701,20 @@ fn launch_resume(
     Ok(launcher.launch_in(workspace, args)?)
 }
 
-/// 이어 받은 세션에 원래 이름을 붙인다. 이름이 없거나 붙이지 못하면 그대로 둔다.
-fn carry_name(board: &Board, session: Session, name: Option<&str>) -> Session {
-    match name {
-        Some(name) => board.rename(&session.id, Some(name)).unwrap_or(session),
-        None => session,
+/// 이어 받은 세션에 원래 이름과 그룹을 붙인다. 없거나 붙이지 못하면(그룹이 풀렸으면) 그 값은 그대로 둔다.
+fn carry_labels(
+    board: &Board,
+    mut session: Session,
+    name: Option<&str>,
+    group: Option<&str>,
+) -> Session {
+    if let Some(name) = name {
+        session = board.rename(&session.id, Some(name)).unwrap_or(session);
     }
+    if let Some(group) = group {
+        session = board.set_group(&session.id, Some(group)).unwrap_or(session);
+    }
+    session
 }
 
 /// 놓을 때 `in_flight`에서 그 id를 뺀다.
@@ -720,6 +767,7 @@ fn record_of(
         resumed_from,
         prompted,
         name: session.name.clone(),
+        group: session.group.clone(),
     }
 }
 
