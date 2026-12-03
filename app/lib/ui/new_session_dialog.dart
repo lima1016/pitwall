@@ -19,7 +19,6 @@ Future<void> showNewSessionDialog(
   BoardController controller, {
   String? projectId,
   int? intoPane,
-  DateTime Function()? now,
   String? initialBranch,
   String? initialPrompt,
 }) => showDialog<void>(
@@ -28,7 +27,6 @@ Future<void> showNewSessionDialog(
     controller: controller,
     projectId: projectId,
     intoPane: intoPane,
-    now: now ?? DateTime.now,
     initialBranch: initialBranch,
     initialPrompt: initialPrompt,
   ),
@@ -40,14 +38,12 @@ class NewSessionDialog extends StatefulWidget {
     required this.controller,
     this.projectId,
     this.intoPane,
-    required this.now,
     this.initialBranch,
     this.initialPrompt,
   });
   final BoardController controller;
   final String? projectId;
   final int? intoPane;
-  final DateTime Function() now;
 
   /// Jira [worktree에서 시작]이 미리 채우는 브랜치(`issue-<KEY>-<slug>`)와 첫 지시 (M6.5-J2). 사용자가 고칠 수 있다.
   final String? initialBranch;
