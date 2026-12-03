@@ -384,12 +384,13 @@ MVP에는 DB를 두지 않는다.
 
 `sessions.json` 규칙 (M6.3, 13장 결정 기록, 코드: `pitwall-core::restore`):
 - 위치: `pitwall_home()/sessions.json` (`PITWALL_HOME`을 따른다). 서버만 읽고 쓴다.
-- 형식: `{ "version": 1, "sessions": [기록…] }`. 기록 = `{ tag, session_id, project_id, workspace, location, branch, started_at, last_at, last_status, resumed_from, prompted }`.
+- 형식: `{ "version": 1, "sessions": [기록…] }`. 기록 = `{ tag, session_id, project_id, workspace, location, branch, started_at, last_at, last_status, resumed_from, prompted, name }`.
   - `prompted`: 이 대화가 지시를 한 번이라도 받았는가(`UserPromptSubmit` hook, 첫 지시 포함). [이어서 하기]로 띄운 세션은 이어 받은 기록의 값을 물려받는다. 없는 기록(예전 파일)은 false. 기록이 새 `session_id`를 얻을 때 그 id의 대화 기록 파일이 이미 있으면(CLAUDE.md 예외 2와 같은 존재 확인, 이 순간 한 번) 참이다: 대화 고르기로 연 지난 대화(M6.3 "이전 대화 열기")는 지시 전에도 이어 열 수 있다. 지시 없이 띄웠다 닫은 세션은 Claude Code가 대화 기록을 만들지 않아 `--resume`이 "대화 없음"으로 끝나므로 목록에 넣지 않는다(2026-12-02 사용자 보고).
   - `tag`: owned 세션 tag(uuid, 기록의 키). `session_id`: hook이 준 Claude `session_id`(공식 필드), 아직 묶이지 않았으면 `null`. `/clear` 등으로 다시 묶이면 새 id로 바뀐다.
   - `location`: `main_folder`(작업 폴더가 프로젝트 루트) 또는 `worktree`. `workspace`는 작업 폴더 절대 경로.
   - `last_status`: 마지막으로 쓸 때의 세션 상태(2.1의 이름). `started_at`/`last_at`: RFC 3339.
   - `resumed_from`: 이 세션이 [이어서 하기]로 띄운 것이면 이어 받은 `session_id`.
+  - `name`: 사용자가 붙인 세션 이름(`PATCH /api/sessions/:id`). 없으면 `null`. 바뀌면 다시 쓴다. [이어서 하기]·가져오기로 띄운 새 세션이 이 이름(가져오기는 observed 세션의 이름)을 이어 받는다. observed 세션 이름은 서버가 켜져 있는 동안만 남는다.
   - 제목·첫 지시·마지막 프롬프트·현재 활동·대기 요청·터미널 출력은 **남기지 않는다**. 제목은 hook 공식 필드에 없고, 지시로 만들면 프롬프트를 남기게 된다. 화면은 브랜치·폴더 이름·시각으로 구분한다.
 - 언제 쓰나: owned 세션이 생길 때, hook으로 `session_id`가 묶이거나 바뀔 때, 상태가 끝남(`ended`/`failed`/`stopped`)으로 바뀌거나 끝남에서 살아날 때, 브랜치·프로젝트가 바뀔 때. 다른 상태 변화(작업 중 ↔ 쉼 등)로는 쓰지 않는다. 서버는 보드 이벤트(`session.upserted`)를 구독해 기록하므로 보드 코드에 손대지 않는다. 이벤트를 놓치면(버스 지연) 보드 전체를 다시 훑는다.
 - 쓰기: 같은 폴더의 `sessions.json.tmp`에 쓰고 디스크에 내린 뒤(`sync_all`) `rename`으로 바꾼다(원자적). 쓰기 실패는 경고 로그만 남기고 서버는 계속 동작한다.
@@ -425,6 +426,7 @@ struct Session {
     current_activity: Option<String>, // 예: "Bash: ./gradlew test"
     last_prompt: Option<String>,
     pending: Option<PendingRequest>,
+    name: Option<String>,         // 사용자가 붙인 이름(탭 이름 바꾸기). None이면 화면이 자동 이름
     started_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
 }
@@ -453,6 +455,7 @@ enum PendingRequest {
 | POST | `/api/sessions` | owned 세션 생성 `{ project_id, location, branch?, base?, worktree?, prompt?, resume? }`. 새 worktree에서 `branch`가 없으면 서버가 이름을 짓는다(4.6). `resume: true`면 id 없이 `claude --resume`(대화 고르기, M6.3 "이전 대화 열기") |
 | POST | `/api/sessions/:id/stop` | owned 세션 중지. observed는 400 |
 | DELETE | `/api/sessions/:id` | 끝난 세션(`ended`/`failed`/`stopped`)을 보드에서 지운다. 파일이나 git에는 영향 없음. 살아 있는 세션(`starting`/`working`/`needs_permission`/`needs_input`/`idle`)은 400, 없는 세션 404, 성공 204 + `session.removed` |
+| PATCH | `/api/sessions/:id` | 세션 이름 바꾸기(탭 이름, 8.1 "탭 이름 바꾸기"). 본문 `{ name: string \| null }`. 앞뒤 공백을 자르고, 비었거나 `null`이면 자동 이름으로 돌린다. 40자(글자 수) 넘음·제어 문자는 400, 없는 세션 404. 200 + 바뀐 `Session`, 곧바로 `session.upserted`. 상태 전환이 아니고 `updated_at`도 바꾸지 않는다. owned·observed 둘 다. id 또는 owned tag |
 | POST | `/api/sessions/:id/permission` | `{ request_id, decision: "allow" \| "deny", message? }` |
 | GET | `/api/projects/:id/memory` | `CLAUDE.md`, `CLAUDE.local.md`, `.claude/` 아래 텍스트 파일 목록과 내용 |
 | PUT | `/api/projects/:id/memory` | `{ path, content, base_hash }`. 충돌 시 409 |
@@ -551,7 +554,7 @@ enum PendingRequest {
   2. 지금 보드에 같은 id의 **살아 있는** 세션이 없다(사용자가 바깥에서 이미 이어서 연 경우 등).
   3. `project_id`가 아직 등록된 프로젝트이고, `workspace` 폴더가 아직 있다.
   - 같은 `session_id`는 한 줄만(가장 최근). `last_at` 최근 순.
-- `GET /api/sessions/resumable` → `[{ session_id, project_id, workspace, location, branch, started_at, last_at, last_status }]`. 조건은 요청할 때마다 다시 본다(폴더 삭제, 프로젝트 해제가 바로 반영). 복원 기능이 꺼져 있으면(테스트 등) 빈 목록.
+- `GET /api/sessions/resumable` → `[{ session_id, project_id, workspace, location, branch, started_at, last_at, last_status, name }]`. 조건은 요청할 때마다 다시 본다(폴더 삭제, 프로젝트 해제가 바로 반영). 복원 기능이 꺼져 있으면(테스트 등) 빈 목록.
 - `session_id` 형식: 1~128자, ASCII 영문·숫자·`-`·`_`만, 첫 글자는 영문·숫자(`-`로 시작해 플래그로 읽히지 않게). 실제 값은 uuid다. 이 검사로 4.5의 Windows `.cmd` 규칙(`cmd.exe` 특수 문자)도 자연히 지켜지고, 실행 인자 전체를 같은 특수 문자 검사에 한 번 더 통과시킨다.
 - `POST /api/sessions/resumable/:session_id/resume`: 
   - 형식이 틀리면 400, 목록에 없으면(조건을 못 채움 포함) 404, 같은 id의 살아 있는 세션이 보드에 있으면 409.
@@ -823,6 +826,7 @@ pitwall은 프로세스를 실행하고 권한 요청에 답할 수 있다. 다�
     - **세션이 칸에 들어오는 규칙**: `openSession`(카드·사이드바·알림·새 세션)은 그 프로젝트 배치를 열고, 그 탭이 있는 칸·탭을 활성으로(없으면 활성 칸 끝에 붙인다). 그 프로젝트에 새로 생긴 세션은 활성 칸 끝에 붙고 활성은 그대로. 칸 [+]로 만든 세션은 응답 사이에 다른 칸을 눌렀어도 그 칸에 들어간다. 목록에서 사라진 세션 탭은 빠진다(owned는 id 교체 틈 1.5초를 기다린다, 컨트롤러가 처리).
     - **배치 유지**: 프로젝트마다 배치 하나(미분류는 하나). 보드로 나가도, 다른 프로젝트로 옮겨도, 범위를 골라도 버리지 않는다. 앱 설정 `split_layouts`(프로젝트 id, 미분류 `"_"` → `{tree, panes:[{tabs, active}], active_pane}`, 세션 key와 칸 구조만)에 300ms 모아서 저장하고(파일은 처음 한 번만 읽고 그 뒤로는 앱이 가진 값을 고쳐 쓴다. 앱을 닫은 뒤에는 저장을 예약하지 않는다), 그 프로젝트를 처음 크게 볼 때 복원한다. 지금 목록에 없는 key는 빼고 빈 칸은 접는다. 모양이 틀리면 조용히 한 칸. 서버를 다시 켜면 owned key가 바뀌어 그 탭은 빠진다(받아들임). 등록 해제한 프로젝트의 배치는 지운다.
     - **탭 ×** (사용자 결정 "orca처럼 바로 종료"): owned 살아 있음은 확인창 없이 바로 중지(실패하면 오류 배너, 탭은 남는다). 끝난 세션은 보드에서 지우기, observed는 탭만 닫기(예전과 같다). 닫은 탭은 다시 열 때까지 칸에 다시 붙지 않는다. 칸 닫기 버튼은 없다(orca의 "칸 닫기 = 그 칸 탭 모두 종료"는 여러 세션을 확인 없이 끄게 되어 넣지 않았다). 권한 응답은 보내지 않는다.
+    - **탭 이름 바꾸기** (2026-12-03, 사용자 피드백 "tab 이름 고치게 해주는거"): 탭 오른쪽 클릭 메뉴에 [이름 바꾸기](연필 아이콘, 경로 복사 위)를 둔다. 누르면 작은 창: 입력칸 하나(지금 붙인 이름, 없으면 비어 있고 자동 이름 "폴더 · id 앞 8자"를 힌트로), [취소] [저장]. Enter = 저장. 앞뒤 공백을 자르고 비워서 저장하면 자동 이름으로 돌아간다. 40자를 넘으면 창 안 한 줄 "40자까지". 저장은 `PATCH /api/sessions/:id`이고 화면은 서버의 `session.upserted`로 바뀐다(실패하면 오류 배너). 이름은 서버 `Session.name`이라 탭·보드 카드·사이드바·인박스·알림 제목·[이어서 하기] 줄이 모두 같은 이름(앱 `Session.name` = 붙인 이름 → 자동 이름)을 쓴다. 더블클릭 편집과 단축키는 없다(사용자 선택: 메뉴만).
   - **제자리 분할**: VS Code/tmux처럼 지금 보는 크게 보기 화면에서 [Split]을 누르면 그 자리에서 바로 둘로 나뉜다. 화면 전환이나 새 창은 없다. 기존 세션은 원래 칸에 그대로 남고(터미널도 끊기지 않는다), 새 칸에는 "같은 프로젝트의 세션 고르기" 목록과 [새 세션 시작]이 보인다. 고르면 그 칸이 그 세션이 된다.
   - **크기 조절**: 칸 사이 경계선을 드래그해서 비율을 바꾼다. 칸마다 최소 폭/높이를 두어 터미널이 읽을 수 없을 만큼 작아지지 않게 한다. 경계선은 마우스를 올리면 커서와 색이 바뀐다.
   - **닫기**: 칸의 [닫기]를 누르면 그 칸이 사라지고 이웃 칸이 바로 그 자리를 채운다(합쳐짐). 마지막 한 칸이 남으면 보통 크게 보기다. 세션이 지워지거나(`session.removed`) 중지로 사라지면 그 칸도 닫힌다(owned 세션의 id 교체 틈에는 tag로 이어져 닫히지 않는다).
@@ -1175,7 +1179,7 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
     - **[이어서]**: `POST /api/sessions/resumable/:session_id/resume`. 누르는 동안 그 줄은 진행 표시로 막는다(두 번 누르기 방지). 성공하면 받은 세션을 보드에 넣고 그 세션 크게 보기를 연다(새 세션 만들기와 같은 `openSession` 경로). 실패하면 사이드바 오류 줄(`sidebarError`)에 서버 `error`를 보이고 목록을 다시 받는다. 확인 대화상자는 없다(되돌리기 쉬운 동작: 세션을 끄면 된다).
     - **[×]**: `DELETE /api/sessions/resumable/:session_id`. 확인 대화상자 없이 지운다(목록 기록만 지우고 git·폴더·대화 기록은 그대로라, 바깥에서 `claude --resume`으로는 여전히 열 수 있다). 404면 이미 없는 것으로 보고 조용히 목록에서 뺀다.
     - **데이터**: `BoardController`가 서버에 붙을 때(첫 연결·다시 연결) 한 번 `GET /api/sessions/resumable`을 받는다. [이어서]·[×] 뒤와 프로젝트 등록 해제 뒤에 다시 받는다. owned 세션이 끝남 상태로 바뀌거나 보드에서 지워지면 0.6초 뒤 한 번 다시 받는다(서버가 기록을 쓸 틈). 주기적으로 묻지 않는다. 실패하면 빈 목록으로 두고 사이드바에 오류를 띄우지 않는다(복원은 부가 기능).
-    - 타입·REST 호출은 `app/lib/api/`에 둔다(`Resumable`: `session_id`, `project_id`, `workspace`, `location`, `branch`, `started_at`, `last_at`, `last_status`). 웹 화면은 이번 범위 밖이다.
+    - 타입·REST 호출은 `app/lib/api/`에 둔다(`Resumable`: `session_id`, `project_id`, `workspace`, `location`, `branch`, `started_at`, `last_at`, `last_status`, `name`. 줄 이름은 `name` → 브랜치 → 폴더 이름 순). 웹 화면은 이번 범위 밖이다.
     - 문구(한/영): "이어서 하기"/"Resume", "이어서"/"Resume", "목록에서 지우기"/"Remove from list".
   - **pitwall로 가져오기 (2026-12-02)**: 끝난 observed 세션의 보드 목록 줄과 크게 보기 본문(observed 안내 아래)에 [pitwall로 가져오기]를 둔다. 프로젝트가 없는(미분류) 세션에는 두지 않는다. 누르는 동안 그 버튼을 막고, 성공하면 [이어서]처럼 받은 세션을 보드에 넣고 크게 보기를 연다. 실패는 그 자리 한 줄. 돌고 있는 observed 세션에는 버튼이 없다(끝나면 생긴다).
   - **이전 대화 열기 (2026-12-04)**: 프로젝트 [⋯] 메뉴의 "메인 폴더에서 시작" 아래에 "이전 대화 열기"를 둔다. 누르면 메인 폴더에서 `POST /api/sessions`(`location: main_folder`, `resume: true`)로 띄우고 [바로 시작]처럼 크게 보기를 연다(보내는 중 다시 누르지 않음, 실패는 사이드바 오류 줄). 터미널에 Claude Code의 대화 고르기 화면이 뜬다. 보드에 카드가 없는 대화(pitwall을 켜기 전에 끝낸 orca·herdr 세션, 강제 종료로 `SessionEnd`가 안 온 세션)를 여는 길이다. worktree의 대화는 고르기 화면의 `Ctrl+W`로 보인다(공식 sessions 문서). 문구(한/영): "이전 대화 열기"/"Open past conversation".
@@ -1590,6 +1594,7 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-12-01 | 한국어 상태 이름을 한 벌로 맞춘다: 시작 중 / 작업 중 / 승인 대기 / 입력 대기 / 응답 완료(`idle`) / 종료됨 / 실패 / 중지됨. 사이드바 줄과 카드·웹이 같은 이름을 쓴다. `needs_permission`+`needs_input` 묶음 개수의 이름은 "입력 대기" 대신 "대기" | 사용자 요청("유휴, 시작중 이런거 정리"). `idle`이 사이드바에선 "유휴", 카드·웹에선 "대기"여서 나를 기다리는 세션의 "대기"와 겹쳤다. "유휴"는 낯선 말이고 `idle`은 Stop hook = 응답을 끝낸 상태라 "응답 완료"로 쓴다. `ended`는 "완료"/"종료"가 섞여 있어 "종료됨"(중지됨과 같은 꼴). "권한 요청"/"승인 대기"도 섞여 있어 상태 이름은 "입력 대기"와 짝인 "승인 대기", 요청 자체(상자 제목·알림 설정)는 "권한 요청"으로 둔다. 묶음 개수는 권한 요청도 포함하므로 "입력 대기"가 틀린 이름이었다 |
 | 2026-12-01 | 화면 문구 정리: 전체 보드 제목은 사이드바 줄과 같은 "전체 세션"(돌아가기 버튼은 동작이라 "전체 보기" 그대로), 사이드바 인박스 제목은 보드 묶음과 같은 "나를 기다림"(짧은 칸·필터는 "대기"), 프로젝트 추가 창의 검색 결과 없음 안내는 숨은 직접 입력칸 대신 [폴더 선택…]을 가리킨다. 말투는 합니다체, 단축키는 Ctrl+K 꼴, 경로 예시는 Windows 구분자 | 사용자 요청(한국어 개선). 같은 화면·묶음을 세 가지 이름으로 불렀고, 직접 입력칸을 폴더 선택 창 뒤로 숨긴 뒤에도 안내가 그 칸을 가리켰다 |
 | 2026-12-01 | 앱 크게 보기의 나누기 아이콘 두 개를 탭 줄에서 빼고, 탭 오른쪽 클릭 메뉴와 단축키(Ctrl+\ / Ctrl+Shift+\)로 옮긴다 | 사용자 요청("아이콘들이 여기 저기 있어서 split 저렇게 아이콘 말고 탭 오른쪽 버튼 눌러서 split"). 오른쪽에 파일·worktree 패널이 들어오면 탭 줄 아이콘이 더 늘어난다. 메뉴만 두면 기능을 찾기 어려워 메뉴 항목에 단축키를 같이 적는다. 목업 docs/mockups/worktree-tab.html (→ 2026-12-01 앱 단축키 없앰) |
+| 2026-12-03 | 세션 이름 바꾸기: 서버 `Session.name` + `PATCH /api/sessions/:id`, `sessions.json` 기록에 `name`, 앱은 탭 오른쪽 클릭 메뉴 [이름 바꾸기] 하나 | 사용자 피드백("tab 이름 고치게 해주는거"). 저장 위치는 앱 설정 대신 서버(사용자 선택): 알림·사이드바·[이어서 하기]까지 같은 이름이 보이고 앱을 다시 켜도 남는다. 이름은 사용자가 적은 표시용 값이라 프롬프트·출력 기록 금지 규칙에 걸리지 않는다. 여는 방법은 메뉴만(사용자 선택, 더블클릭 없음) |
 | 2026-12-01 | 크게 보기 탭을 끌어 칸 가장자리에 놓으면 그 방향으로 나누고, 가운데면 그 칸의 세션을 바꾼다. 다른 칸에 있던 세션은 옮긴다 | 사용자 요청("orca 보면 탭 끌어다 당겨서 split 가능하게 하자나"). 우클릭 메뉴·단축키만으로는 찾기 어렵다. 복제 대신 옮기기는 같은 PTY를 두 칸에서 그리지 않으려는 것. 사용자가 제안 동작을 승인("응 해보자") |
 | 2026-12-01 | 앱 크게 보기 오른쪽에 접는 worktree 패널을 둔다. 접고 펴는 키는 Ctrl+Shift+E (목업의 Ctrl+B 아님) | 사용자 요청("왼쪽은 프로젝트 리스트로 오른쪽에 file worktree"). Ctrl+B는 Claude Code가 실행 중 명령을 백그라운드로 보내는 키라 가로채면 안 된다. 서버 API는 이미 있는 git 요약만 쓴다. 파일 탭은 새 API와 보안 범위를 정한 뒤 따로 넣는다 (→ 2026-12-01 앱 단축키 없앰) |
 | 2026-12-01 | 릴리스 워크플로에서 `--prerelease`를 뺀다. v0.2.1은 정식(latest) 릴리스로 바꿨다 | v0.1.0~v0.2.1이 모두 사전 릴리스라 `releases/latest`가 404였다. 앱 업데이트 확인(M6.6)이 다음 버전을 찾지 못한다. install.ps1은 `releases?per_page=1`이라 영향이 없었다 |
