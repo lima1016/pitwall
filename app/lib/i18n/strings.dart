@@ -547,12 +547,6 @@ abstract class Strings {
   String jiraToastMentioned(String key);
   String jiraToastMany(int n);
   // Jira 작업 공간 (DESIGN.md M6.5-J2)
-  String get jiraThisIssue;
-  String jiraUnreadN(int n);
-  String get jiraMyInProgress;
-  String get jiraSeeAll;
-  String jiraCommentsLine(int n, String who, String ago);
-  // Jira 작업 공간 (DESIGN.md M6.5-J2)
   String get jiraNoticeAll;
   String get jiraNoticeAssigned;
   String get jiraNoticeMentioned;

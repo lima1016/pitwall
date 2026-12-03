@@ -100,13 +100,8 @@ class DesktopNotifier {
   /// Jira 화면을 앞에서 보고 있으면 띄우지 않는다.
   Future<void> _deliverJira(List<JiraNotice> batch) async {
     if (_disposed || batch.isEmpty) return;
-    // Jira 화면이나 크게 보기 오른쪽 [Jira] 탭을 보고 있으면 목록이 바로 보인다.
-    final watching =
-        controller.view == AppView.jira ||
-        (controller.view == AppView.board &&
-            controller.focused != null &&
-            controller.rightPanelTab == RightPanelTab.jira);
-    if (watching && await shell.isForeground()) return;
+    // Jira 화면을 보고 있으면 목록이 바로 보인다.
+    if (controller.view == AppView.jira && await shell.isForeground()) return;
     if (_disposed) return;
     final ToastSpec toast;
     if (batch.length == 1) {

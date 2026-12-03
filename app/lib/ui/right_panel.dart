@@ -1,7 +1,7 @@
 // 크게 보기 오른쪽 worktree 패널 (DESIGN.md 8.1 "분할 화면" 2026-12-01 오른쪽 패널, 목업 docs/mockups/worktree-tab.html).
 //
-// 탭: [파일](지금 세션 worktree의 폴더 트리, files_tab.dart), [worktree](그 프로젝트의 worktree 카드),
-// [Jira](Jira 계정이 있을 때만, jira/jira_session_tab.dart, DESIGN.md M6.5-J1).
+// 탭: [파일](지금 세션 worktree의 폴더 트리, files_tab.dart), [worktree](그 프로젝트의 worktree 카드).
+// Jira 탭은 두지 않는다 (DESIGN.md M6.5-J2, 2026-12-04).
 // 보드에서는 세션이 없어 [worktree]만 보인다. "전체 세션"이면 모든 프로젝트를 묶어 보인다 (M6.1 "모든 프로젝트 보기").
 // worktree 탭은 이미 있는 git 요약(`GET /api/projects/:id/git`)만 쓴다. 탭은 고른 것만 읽는다.
 
@@ -19,7 +19,6 @@ import '../theme/tokens.dart';
 import 'common.dart';
 import 'context_chip.dart';
 import 'files_tab.dart';
-import 'jira/jira_session_tab.dart';
 import 'dialog_kit.dart' show showConfirm;
 import 'new_session_dialog.dart';
 import 'stop_confirm.dart';
@@ -129,13 +128,8 @@ class _RightPanelState extends State<RightPanel> {
   /// [파일] 탭을 한 번이라도 그렸다.
   bool _filesOpened = false;
 
-  bool get _onWorktrees =>
-      widget.session == null ||
-      c.rightPanelTab == RightPanelTab.worktrees ||
-      (c.rightPanelTab == RightPanelTab.jira && !c.jira.hasJira);
+  bool get _onWorktrees => widget.session == null || c.rightPanelTab == RightPanelTab.worktrees;
 
-  /// 크게 보기에서 [Jira] 탭 (DESIGN.md M6.5-J1). Jira 계정이 있을 때만.
-  bool get _onJira => widget.session != null && c.rightPanelTab == RightPanelTab.jira && c.jira.hasJira;
   /// 합치기·정리 결과 한 줄 (DESIGN.md M6.1). [_opFailed]면 오류 색.
   String? _opMessage;
   bool _opFailed = false;
@@ -402,7 +396,7 @@ class _RightPanelState extends State<RightPanel> {
     _drawn = _signature();
     final p = context.pal;
     final pr = _project;
-    final tab = _onJira ? 2 : (_onWorktrees ? 1 : 0);
+    final tab = _onWorktrees ? 1 : 0;
     return Container(
       key: const ValueKey('right-panel'),
       width: rightPanelWidth,
@@ -422,32 +416,20 @@ class _RightPanelState extends State<RightPanel> {
                 if (widget.header case final h?)
                   Expanded(child: h)
                 else ...[
-                  ListenableBuilder(
-                    listenable: c.jira,
-                    builder: (context, _) => Segmented<RightPanelTab>(
-                      keyPrefix: 'right-panel-tab',
-                      value: _onJira ? RightPanelTab.jira : (_onWorktrees ? RightPanelTab.worktrees : RightPanelTab.files),
-                      onChanged: c.setRightPanelTab,
-                      // 300px 폭에 [새로고침]·[접기]와 함께 들어가도록 아이콘 없이 글자만. Jira는 안 읽은 수.
-                      options: [
-                        SegmentOption(RightPanelTab.files, L.rpTabFiles, id: 'files'),
-                        SegmentOption(RightPanelTab.worktrees, L.gitWorktrees, id: 'worktrees'),
-                        if (c.jira.hasJira)
-                          SegmentOption(
-                            RightPanelTab.jira,
-                            L.viewJira,
-                            id: 'jira',
-                            count: c.jira.unread > 0 ? c.jira.unread : null,
-                          ),
-                      ],
-                    ),
+                  Segmented<RightPanelTab>(
+                    keyPrefix: 'right-panel-tab',
+                    value: _onWorktrees ? RightPanelTab.worktrees : RightPanelTab.files,
+                    onChanged: c.setRightPanelTab,
+                    // 300px 폭에 [새로고침]·[접기]와 함께 들어가도록 아이콘 없이 글자만.
+                    options: [
+                      SegmentOption(RightPanelTab.files, L.rpTabFiles, id: 'files'),
+                      SegmentOption(RightPanelTab.worktrees, L.gitWorktrees, id: 'worktrees'),
+                    ],
                   ),
                   const Spacer(),
                 ],
                 // 읽는 동안은 [새로고침] 자리에 도는 표시 (자리를 더 쓰지 않는다).
-                if (_onJira)
-                  const SizedBox.shrink()
-                else if (_loading && _onWorktrees)
+                if (_loading && _onWorktrees)
                   SizedBox(width: 23, child: Center(child: RunSpinner(color: p.muted)))
                 else if (_key != null)
                   PwIconButton(
@@ -472,20 +454,8 @@ class _RightPanelState extends State<RightPanel> {
               index: tab,
               sizing: StackFit.expand,
               children: tickOnlyVisible(tab, keyPrefix: 'rp-tab-ticker', [
-                _filesOpened || (!_onWorktrees && !_onJira) ? _files(context, pr) : const SizedBox.shrink(),
+                _filesOpened || !_onWorktrees ? _files(context, pr) : const SizedBox.shrink(),
                 _onWorktrees ? _body(context, pr) : const SizedBox.shrink(),
-                // 보일 때만 만든다: 펼칠 때·세션을 바꿀 때 한 번 받는다 (패널이 접혀 있으면 이 위젯 자체가 없다, M6.5-J2).
-                _onJira
-                    ? JiraSessionTab(
-                        api: c.jiraWorkspaceApi,
-                        jira: c.jira,
-                        branch: widget.session?.branch,
-                        onOpen: (req) {
-                          c.jira.requestOpen(req);
-                          c.setView(AppView.jira);
-                        },
-                      )
-                    : const SizedBox.shrink(),
               ]),
             ),
           ),
