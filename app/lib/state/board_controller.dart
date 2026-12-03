@@ -62,6 +62,10 @@ Duration defaultBackoff(int attempt) =>
 /// 이만큼 기다려도 같은 tag가 다시 오지 않으면 지워진 것으로 본다.
 const ownedSwapGrace = Duration(milliseconds: 1500);
 
+/// 붙었던 서버에 다시 연결이 이만큼 연달아 실패하면(접속 거부, `runtime.json` 없음·깨짐) 서버가 없다고 보고
+/// serverDown([다시 시도])으로 바꾼다. 서버를 스스로 다시 띄우지는 않고, 다시 연결은 뒤에서 계속한다 (DESIGN.md 9장 M5.1+).
+const serverGoneAfter = 3;
+
 class BoardController extends ChangeNotifier {
   BoardController({RuntimeLoader? loadRuntime, Duration Function(int attempt)? backoff, this.ensureServer})
     : _loadRuntime = loadRuntime ?? readRuntime,
@@ -132,6 +136,9 @@ class BoardController extends ChangeNotifier {
   int _generation = 0;
   int _attempt = 0;
   bool _everOpen = false;
+
+  /// 붙은 뒤 연달아 실패한 다시 연결 수 (토큰 거절은 세지 않는다). [serverGoneAfter]가 되면 serverDown.
+  int _failedReconnects = 0;
   bool _disposed = false;
   Timer? _timer;
   PitwallApi? _api;
@@ -597,6 +604,7 @@ class BoardController extends ChangeNotifier {
   void start() {
     _everOpen = false;
     _attempt = 0;
+    _failedReconnects = 0;
     final ensure = ensureServer;
     if (ensure == null) {
       unawaited(_connect());
@@ -627,7 +635,10 @@ class BoardController extends ChangeNotifier {
     _teardown();
     if (_disposed) return;
     final gen = ++_generation;
-    _setStatus(_everOpen ? ConnectionStatus.reconnecting : ConnectionStatus.connecting);
+    // 서버가 없다고 본 뒤 뒤에서 다시 붙어 보는 동안은 serverDown([다시 시도])을 그대로 둔다.
+    if (!(_everOpen && _status == ConnectionStatus.serverDown)) {
+      _setStatus(_everOpen ? ConnectionStatus.reconnecting : ConnectionStatus.connecting);
+    }
 
     final RuntimeInfo info;
     switch (_loadRuntime()) {
@@ -722,6 +733,7 @@ class BoardController extends ChangeNotifier {
     synced = true;
     _everOpen = true;
     _attempt = 0;
+    _failedReconnects = 0;
     _downReason = null;
     lastError = null;
     _status = ConnectionStatus.open;
@@ -1048,17 +1060,21 @@ class BoardController extends ChangeNotifier {
     _downReason = reason;
     lastError = error?.runtimeType.toString();
     if (_everOpen) {
-      _scheduleReconnect();
+      // 토큰 거절은 서버가 살아 있다는 뜻이다.
+      if (reason != DownReason.unauthorized) _failedReconnects++;
+      _scheduleReconnect(serverGone: _failedReconnects >= serverGoneAfter);
     } else {
       _teardown();
       _setStatus(ConnectionStatus.serverDown);
     }
   }
 
-  void _scheduleReconnect() {
+  /// [serverGone]이면 serverDown으로 두고(서버를 띄우는 것은 [다시 시도]가 한다) 다시 연결은 계속한다.
+  /// 사용자가 서버를 다시 켜면 그대로 붙는다.
+  void _scheduleReconnect({bool serverGone = false}) {
     _generation++; // 진행 중이던 시도의 결과는 버린다.
     _teardown();
-    _setStatus(ConnectionStatus.reconnecting);
+    _setStatus(serverGone ? ConnectionStatus.serverDown : ConnectionStatus.reconnecting);
     _timer?.cancel();
     _timer = Timer(_backoff(_attempt++), () => unawaited(_connect()));
   }
