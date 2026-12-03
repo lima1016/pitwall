@@ -68,6 +68,8 @@ pub struct Session {
     /// 컨텍스트 창 사용률(0~100, 정수). owned 세션의 statusLine에서만 온다(DESIGN.md 4.5 "세션 컨텍스트").
     /// 아직 모르면 None. 상태가 아니라 표시용 값이다.
     pub context_percent: Option<u8>,
+    /// 사용자가 붙인 이름(탭 이름 바꾸기). None이면 화면이 자동 이름을 쓴다. 상태가 아니라 표시용 값이다.
+    pub name: Option<String>,
     pub started_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -86,6 +88,7 @@ impl Session {
             pending: None,
             stale: false,
             context_percent: None,
+            name: None,
             started_at: now,
             updated_at: now,
         }

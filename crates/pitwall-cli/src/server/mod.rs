@@ -264,7 +264,10 @@ pub fn router(state: AppState) -> Router {
             "/api/sessions",
             get(api::list_sessions).post(api::create_session),
         )
-        .route("/api/sessions/{id}", delete(api::dismiss_session))
+        .route(
+            "/api/sessions/{id}",
+            delete(api::dismiss_session).patch(api::rename_session),
+        )
         .route("/api/sessions/{id}/stop", post(api::stop_session))
         .route(
             "/api/sessions/{id}/permission",
@@ -889,6 +892,45 @@ mod tests {
                 break;
             }
         }
+    }
+
+    fn rename(id: &str, body: serde_json::Value) -> Request<Body> {
+        authed("PATCH", &format!("/api/sessions/{id}"))
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    }
+
+    /// 탭 이름 바꾸기: 200과 바뀐 세션, 비우면 자동 이름(null), 오류는 400/404, 토큰 필요.
+    #[tokio::test]
+    async fn rename_session_sets_clears_and_validates() {
+        use pitwall_core::hooks::HookKind;
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        session_hook(&st, HookKind::UserPromptSubmit, "live");
+
+        let (s, _, body) = send(&st, rename("live", json!({"name": " 로그인 "}))).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(parse(&body)["name"], "로그인");
+        assert_eq!(st.board.sessions(None)[0].name.as_deref(), Some("로그인"));
+
+        let (s, _, body) = send(&st, rename("live", json!({"name": null}))).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(parse(&body)["name"], serde_json::Value::Null);
+
+        let (s, _, body) = send(&st, rename("live", json!({"name": "a".repeat(41)}))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        assert!(parse(&body)["error"].is_string());
+        assert_eq!(
+            send(&st, rename("nope", json!({"name": "a"}))).await.0,
+            StatusCode::NOT_FOUND
+        );
+        let r = req("PATCH", "/api/sessions/live")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"name":"a"}"#))
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(st.board.sessions(None)[0].name, None);
     }
 
     #[tokio::test]
@@ -2581,6 +2623,7 @@ mod tests {
             last_status: "ended".into(),
             resumed_from: None,
             prompted: true,
+            name: None,
         });
         store.save().unwrap();
         let mut st = state(dir.path());
