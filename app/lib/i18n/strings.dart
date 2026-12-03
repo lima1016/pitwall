@@ -560,7 +560,6 @@ abstract class Strings {
   String get jiraReadAll;
   String get jiraRead;
   String get jiraHide;
-  String get jiraHideFailed;
   String get jiraToday;
   String get jiraYesterday;
   String get jiraEarlier;

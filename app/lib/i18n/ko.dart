@@ -978,8 +978,6 @@ class KoStrings extends Strings {
   @override
   final jiraHide = '숨기기';
   @override
-  final jiraHideFailed = '지우지 못했습니다';
-  @override
   final jiraToday = '오늘';
   @override
   final jiraYesterday = '어제';
