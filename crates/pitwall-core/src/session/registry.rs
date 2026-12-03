@@ -633,8 +633,34 @@ impl Board {
     }
 
     /// pitwall이 띄운 세션을 등록한다. 첫 hook 전까지 id는 tag 문자열이다.
+    /// 어느 프로젝트로 띄우는지 모르면(세션 복원) 모든 프로젝트의 worktree 목록을 다시 읽는다.
     pub fn register_owned(
         &self,
+        tag: Uuid,
+        workspace: PathBuf,
+        branch: Option<String>,
+        now: DateTime<Utc>,
+    ) -> Session {
+        self.register_owned_with(None, tag, workspace, branch, now)
+    }
+
+    /// [`Board::register_owned`]와 같되, `workspace`가 아는 경로가 아니면(새 worktree)
+    /// `project_id` 프로젝트의 worktree 목록만 다시 읽는다. 세션을 띄울 때마다 모든 프로젝트에
+    /// `git worktree list`를 부르지 않게 한다.
+    pub fn register_owned_in(
+        &self,
+        project_id: &str,
+        tag: Uuid,
+        workspace: PathBuf,
+        branch: Option<String>,
+        now: DateTime<Utc>,
+    ) -> Session {
+        self.register_owned_with(Some(project_id), tag, workspace, branch, now)
+    }
+
+    fn register_owned_with(
+        &self,
+        project_id: Option<&str>,
         tag: Uuid,
         workspace: PathBuf,
         branch: Option<String>,
@@ -643,7 +669,10 @@ impl Board {
         let mut inner = self.lock();
         if Self::needs_refresh(&inner, &workspace) {
             drop(inner);
-            inner = self.refresh_roots();
+            inner = match project_id {
+                Some(id) => self.refresh_project_roots(id),
+                None => self.refresh_roots(),
+            };
         }
         let id = tag.to_string();
         let mut session = Session::new(id.clone(), workspace.clone(), now);
@@ -904,6 +933,32 @@ impl Board {
             if inner.projects == projects {
                 inner.roots = roots;
                 return inner;
+            }
+        }
+    }
+
+    /// 프로젝트 하나의 worktree 목록만 다시 읽어 넣고 잡은 잠금을 돌려준다. git은 잠금 밖에서 부른다.
+    /// 읽는 사이 그 프로젝트가 바뀌었으면 다시 읽고, 빠졌으면 넣지 않는다.
+    fn refresh_project_roots(&self, id: &str) -> MutexGuard<'_, Inner> {
+        loop {
+            let Some(project) = self.lock().projects.iter().find(|p| p.id == id).cloned() else {
+                return self.lock();
+            };
+            let fresh = self.git.roots_for(vec![project.clone()]).pop();
+            let mut inner = self.lock();
+            match inner.projects.iter().find(|p| p.id == id) {
+                Some(p) if *p == project => {
+                    if let Some(fresh) = fresh {
+                        match inner.roots.iter_mut().find(|r| r.project.id == id) {
+                            Some(r) => *r = fresh,
+                            // 결과는 순서와 상관없이 맞춘다 (`match_project`는 가장 긴 루트를 고른다).
+                            None => inner.roots.push(fresh),
+                        }
+                    }
+                    return inner;
+                }
+                Some(_) => continue,
+                None => return inner,
             }
         }
     }
@@ -2420,6 +2475,60 @@ mod tests {
         let s = g.board.sessions(None).pop().unwrap();
         assert_eq!(s.origin, Origin::Owned { tag });
         assert!(s.project_id.is_some());
+
+        // 프로젝트를 아는 등록도 git을 잠금 밖에서 부른다.
+        let wt2 = dir.path().join("app-two");
+        std::fs::create_dir_all(&wt2).unwrap();
+        g.gate.worktrees.lock().unwrap().push(wt2.clone());
+        let id = s.project_id.clone().unwrap();
+        let called = g.run(move |b| {
+            b.register_owned_in(&id, Uuid::new_v4(), wt2, None, Utc::now());
+        });
+        assert_eq!(called, vec!["worktrees"]);
+    }
+
+    /// 세션을 띄울 때는 그 프로젝트의 worktree 목록만 다시 읽는다 (다른 프로젝트의 git은 부르지 않는다).
+    #[test]
+    fn register_owned_in_refreshes_only_that_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        let wt = dir.path().join("a-feat");
+        for p in [&a, &b, &wt] {
+            std::fs::create_dir_all(p).unwrap();
+        }
+        let calls: Arc<Mutex<HashMap<PathBuf, usize>>> = Arc::default();
+        let new_worktrees: Arc<Mutex<Vec<PathBuf>>> = Arc::default();
+        let (c, w) = (calls.clone(), new_worktrees.clone());
+        let a_key = crate::paths::normalize(&a);
+        let git = Git {
+            current_branch: Box::new(|_| None),
+            worktree_paths: Box::new(move |p| {
+                *c.lock().unwrap().entry(p.to_owned()).or_default() += 1;
+                if crate::paths::normalize(p) == a_key {
+                    w.lock().unwrap().clone()
+                } else {
+                    Vec::new()
+                }
+            }),
+        };
+        let board = Board::load_with(dir.path().join("config.toml"), git).unwrap();
+        let pa = board.add_project(&a).unwrap();
+        let pb = board.add_project(&b).unwrap();
+        // 프로젝트 등록 뒤에 a의 worktree를 만들었다.
+        new_worktrees.lock().unwrap().push(wt.clone());
+        calls.lock().unwrap().clear();
+
+        let tag = Uuid::new_v4();
+        let s = board.register_owned_in(&pa.id, tag, wt.clone(), None, Utc::now());
+        assert_eq!(s.project_id.as_deref(), Some(pa.id.as_str()));
+        let calls = calls.lock().unwrap().clone();
+        assert_eq!(calls.get(&pa.path), Some(&1), "{calls:?}");
+        assert_eq!(calls.get(&pb.path), None, "{calls:?}");
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        // 다른 프로젝트의 목록은 그대로 남는다.
+        let inner = board.lock();
+        assert!(inner.roots.iter().any(|r| r.project.id == pb.id));
+        assert_eq!(inner.roots.len(), 2);
     }
 
     /// 프로젝트가 여럿이면 worktree 목록을 함께 읽는다: 걸린 시간은 합이 아니라 가장 느린 하나쯤이다.
