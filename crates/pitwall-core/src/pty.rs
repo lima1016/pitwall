@@ -959,7 +959,15 @@ mod tests {
     fn stuck_write_does_not_block_resize_kill_or_exit() {
         let dir = tempfile::tempdir().unwrap();
         let m = Arc::new(PtyManager::default());
-        let (tag, exited) = spawn(&m, spec(interactive_shell(), vec![], dir.path()));
+        // Unix에서는 원래 writer를 바꿔 끼우면 portable-pty가 writer를 닫으며 EOF(VEOF)를 보내
+        // 대화형 셸이 resize·kill 전에 끝날 수 있다. 입력을 읽지 않고 EOF로 끝나지 않는
+        // `sleep`을 띄워 resize·kill이 살아 있는 프로세스를 상대하게 한다. Windows는 EOF를 보내지 않는다.
+        let (program, args) = if cfg!(windows) {
+            (interactive_shell(), vec![])
+        } else {
+            ("sleep".into(), vec!["30".into()])
+        };
+        let (tag, exited) = spawn(&m, spec(program, args, dir.path()));
         let (entered_tx, entered) = mpsc::channel();
         let (release, release_rx) = mpsc::channel::<()>();
         let pty = m.get(tag).unwrap();
@@ -989,8 +997,7 @@ mod tests {
             .recv_timeout(WAIT)
             .expect("write·resize·kill이 막힌 쓰기를 기다렸다");
         assert!(busy, "큐가 넘치면 InputBusy");
-        // 종료 처리도 막힌 쓰기를 기다리지 않는다. 성공·실패는 보지 않는다: Unix에서는 원래
-        // writer를 바꿔 끼울 때 portable-pty가 EOF를 보내 셸이 kill 전에 정상 종료할 수 있다.
+        // 종료 처리도 막힌 쓰기를 기다리지 않는다. 성공·실패는 보지 않는다 (kill로 끝났다).
         exited
             .recv_timeout(WAIT)
             .expect("종료 처리가 막힌 쓰기를 기다렸다");
