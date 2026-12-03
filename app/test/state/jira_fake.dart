@@ -151,10 +151,12 @@ class FakeWorkspaceApi implements JiraWorkspaceApi {
   final pendingTeams = <Completer<JiraTeam>>[];
   final teamRequests = <(int boardId, List<String> stalled)>[];
   Object? assignError;
+  Object? boardsError;
 
   @override
   Future<List<JiraBoard>> jiraBoards(String site) async {
     calls.add('boards');
+    if (boardsError case final e?) throw e;
     return boards;
   }
 

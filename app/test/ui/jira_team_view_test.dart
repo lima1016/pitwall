@@ -89,6 +89,19 @@ void main() {
     expect(api.count('team'), 0, reason: '보드를 누르기 전에는 세지 않는다');
   });
 
+  testWidgets('보드 목록을 못 받으면 창 안 [다시 시도]로 다시 받는다', (tester) async {
+    final api = FakeWorkspaceApi()..boardsError = const ApiException(500, 'jira_down');
+    await pumpJira(tester, api: api, easyStore: MemoryEasyStore(), mine: false);
+    await tester.tap(find.byKey(const ValueKey('jira-nav-team-pick')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('jira-team-boards-retry')), findsOneWidget);
+    api.boardsError = null;
+    await tester.tap(find.byKey(const ValueKey('jira-team-boards-retry')));
+    await tester.pumpAndSettle();
+    expect(api.count('boards'), 2);
+    expect(find.byKey(const ValueKey('jira-team-board-1')), findsOneWidget);
+  });
+
   testWidgets('[보드 고르기]: 5개가 찼으면 더 고를 수 없다', (tester) async {
     final store = MemoryEasyStore(
       boards: {

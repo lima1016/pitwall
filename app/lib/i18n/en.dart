@@ -1004,6 +1004,8 @@ class EnStrings extends Strings {
   @override
   final jiraHide = 'Hide';
   @override
+  final jiraHideFailed = "Couldn't clear";
+  @override
   final jiraToday = 'Today';
   @override
   final jiraYesterday = 'Yesterday';

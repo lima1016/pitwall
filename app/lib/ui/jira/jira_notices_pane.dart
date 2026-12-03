@@ -97,7 +97,11 @@ class _JiraNoticesPaneState extends State<JiraNoticesPane> {
                     children: [
                       Text(L.jiraNavNotices, style: F.text(size: 15, weight: 620, color: p.fg)),
                       const SizedBox(width: 8),
-                      Flexible(child: _NextCheck(jira: j)),
+                      Flexible(
+                        child: j.hideFailed
+                            ? Text(L.jiraHideFailed, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 12, color: p.bad))
+                            : _NextCheck(jira: j),
+                      ),
                     ],
                   ),
                   // 아주 좁으면(1024 창 + 사이드바) 줄이지 않고 살짝 작게 그린다.
