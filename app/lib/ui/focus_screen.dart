@@ -23,6 +23,7 @@ import 'common.dart';
 import 'context_chip.dart';
 import 'dashboard.dart' show ResumeChip;
 import 'focus_footer.dart';
+import 'pr_slot.dart' show CiFailBox;
 import 'new_session_dialog.dart' show pwMenuItemStyle, pwMenuStyle;
 import 'right_panel.dart';
 import 'session_card.dart' show promptSnippet;
@@ -143,6 +144,13 @@ class _FocusScreenState extends State<FocusScreen> {
             padding: EdgeInsets.all(_layout.isSplit ? S.s2 : 0),
             child: _root(),
           ),
+        ),
+        // CI 실패 상자 (M6.5-3): 정보 줄의 실패 칩을 누르면 그 위에.
+        ListenableBuilder(
+          listenable: c.prs,
+          builder: (context, _) => c.prs.boxFor == current.key
+              ? CiFailBox(key: ValueKey('ci-box-${current.key}'), session: current, store: c.prs)
+              : const SizedBox.shrink(),
         ),
         // 아래 세션 정보 줄 (DESIGN.md 8.1 "M6.0 UI 개편" 크게 보기). 활성 칸의 활성 탭 세션.
         FocusFooter(session: current, controller: c),

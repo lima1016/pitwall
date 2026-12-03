@@ -1497,6 +1497,56 @@ class KoStrings extends Strings {
   @override
   String treeEnded(int n) => '끝난 $n개';
 
+  // ---- PR/MR과 CI (M6.5-3) ----
+  @override
+  String prCreate(bool mr) => mr ? 'MR 만들기' : 'PR 만들기';
+  @override
+  String prDialogTitle(bool mr) => mr ? 'MR 초안' : 'PR 초안';
+  @override
+  final prDraft = '초안';
+  @override
+  final prMerged = '합쳐짐';
+  @override
+  final prClosed = '닫힘';
+  @override
+  final ciPending = 'CI 진행 중';
+  @override
+  final ciPass = 'CI 통과';
+  @override
+  final ciFail = 'CI 실패';
+  @override
+  final prRefresh = '새로 확인';
+  @override
+  String prCheckFailed(String m) => 'PR을 확인하지 못했습니다: $m';
+  @override
+  final prBase = '대상 브랜치';
+  @override
+  final prTitle = '제목';
+  @override
+  final prBody = '본문';
+  @override
+  final prAsDraft = '초안으로';
+  @override
+  String prCommits(int n, bool pushed) => '커밋 $n개 · ${pushed ? '푸시됨' : '푸시 안 됨'}';
+  @override
+  final prPushAndCreate = '푸시하고 올리기';
+  @override
+  final prCreateOnly = '올리기';
+  @override
+  final prCancel = '취소';
+  @override
+  final ciOpenBrowser = '브라우저로 열기';
+  @override
+  final ciSendToSession = '세션에 보내기';
+  @override
+  final ciSent = '보냈습니다';
+  @override
+  final ciNoLog = '로그 없음';
+  @override
+  String ciLogFailed(String m) => '로그를 받지 못했습니다: $m';
+  @override
+  String ciFixAsk(String job) => 'CI가 실패했어. 고쳐 줘 ($job)';
+
   @override
   String status(Status s) => switch (s) {
     Status.starting => '준비됨',

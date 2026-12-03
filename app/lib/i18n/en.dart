@@ -1535,6 +1535,56 @@ class EnStrings extends Strings {
   @override
   String treeEnded(int n) => '$n finished';
 
+  // ---- PR/MR and CI (M6.5-3) ----
+  @override
+  String prCreate(bool mr) => mr ? 'Create MR' : 'Create PR';
+  @override
+  String prDialogTitle(bool mr) => mr ? 'MR draft' : 'PR draft';
+  @override
+  final prDraft = 'Draft';
+  @override
+  final prMerged = 'Merged';
+  @override
+  final prClosed = 'Closed';
+  @override
+  final ciPending = 'CI running';
+  @override
+  final ciPass = 'CI passed';
+  @override
+  final ciFail = 'CI failed';
+  @override
+  final prRefresh = 'Check again';
+  @override
+  String prCheckFailed(String m) => 'Could not check PR: $m';
+  @override
+  final prBase = 'Target branch';
+  @override
+  final prTitle = 'Title';
+  @override
+  final prBody = 'Description';
+  @override
+  final prAsDraft = 'As draft';
+  @override
+  String prCommits(int n, bool pushed) => '$n commit${n == 1 ? '' : 's'} · ${pushed ? 'pushed' : 'not pushed'}';
+  @override
+  final prPushAndCreate = 'Push and open';
+  @override
+  final prCreateOnly = 'Open';
+  @override
+  final prCancel = 'Cancel';
+  @override
+  final ciOpenBrowser = 'Open in browser';
+  @override
+  final ciSendToSession = 'Send to session';
+  @override
+  final ciSent = 'Sent';
+  @override
+  final ciNoLog = 'No log';
+  @override
+  String ciLogFailed(String m) => 'Could not load log: $m';
+  @override
+  String ciFixAsk(String job) => 'CI failed. Please fix it ($job)';
+
   @override
   String status(Status s) => switch (s) {
     Status.starting => 'Ready',

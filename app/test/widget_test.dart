@@ -18,6 +18,7 @@ import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/update/update_controller.dart';
 import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/state/board_state.dart';
+import 'package:pitwall_app/state/session_pr.dart';
 import 'package:pitwall_app/state/sidebar_tree.dart';
 import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/project_panels.dart';
@@ -31,6 +32,12 @@ class FakeController extends BoardController {
   FakeController() : super(loadRuntime: () => const RuntimeMissing()) {
     hooksPromptEnabled = false;
   }
+  /// 있으면 크게 보기 PR/MR 칸이 서버 대신 이것을 쓴다 (M6.5-3). `setup`에서 넣는다.
+  PrBackend? prFake;
+
+  @override
+  PrBackend prBackend() => prFake ?? super.prBackend();
+
   int retries = 0;
   final answers = <(String, Decision, String?)>[];
   final stops = <String>[];

@@ -828,6 +828,32 @@ abstract class Strings {
   String clearFinishedBody(int n);
   String treeEnded(int n);
 
+  // ---- PR/MR과 CI (M6.5-3) ----
+  String prCreate(bool mr);
+  String prDialogTitle(bool mr);
+  String get prDraft;
+  String get prMerged;
+  String get prClosed;
+  String get ciPending;
+  String get ciPass;
+  String get ciFail;
+  String get prRefresh;
+  String prCheckFailed(String m);
+  String get prBase;
+  String get prTitle;
+  String get prBody;
+  String get prAsDraft;
+  String prCommits(int n, bool pushed);
+  String get prPushAndCreate;
+  String get prCreateOnly;
+  String get prCancel;
+  String get ciOpenBrowser;
+  String get ciSendToSession;
+  String get ciSent;
+  String get ciNoLog;
+  String ciLogFailed(String m);
+  String ciFixAsk(String job);
+
   /// 상태 배지 라벨.
   String status(Status s);
 }

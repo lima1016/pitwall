@@ -1,6 +1,6 @@
 // 크게 보기 아래 세션 정보 줄 (DESIGN.md 8.1 "M6.0 UI 개편" 크게 보기 "아래 정보 줄").
 // 컨텍스트 사용률·작업 위치·브랜치를 한 줄로(시작 시각·하는 일은 2026-12-02에 뺌). 분할 중이면 활성 칸 세션.
-// 값은 한 줄 말줄임, 전체는 툴팁.
+// 값은 한 줄 말줄임, 전체는 툴팁. 끝에 PR/MR 칸(M6.5-3).
 
 import 'package:material_ui/material_ui.dart';
 
@@ -10,6 +10,7 @@ import '../state/board_controller.dart';
 import '../theme/tokens.dart';
 import 'context_chip.dart';
 import 'live_session.dart';
+import 'pr_slot.dart';
 
 class FocusFooter extends StatelessWidget {
   const FocusFooter({super.key, required this.session, this.controller});
@@ -50,6 +51,11 @@ class FocusFooter extends StatelessWidget {
                 flex: 2,
                 child: _Item('branch', L.detailBranch, s.branch ?? L.cardNoBranch, mono: s.branch != null),
               ),
+              // PR/MR 칸 (M6.5-3): 연결된 GitHub·GitLab 저장소일 때만 보인다.
+              if (controller != null) ...[
+                const SizedBox(width: S.s4),
+                PrSlot(session: s, store: controller!.prs),
+              ],
             ],
           );
         },

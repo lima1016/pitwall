@@ -31,6 +31,7 @@ import 'focus_nav.dart';
 import 'maintenance_loader.dart';
 import 'memory_revisions.dart';
 import 'project_nav.dart';
+import 'session_pr.dart';
 import 'split_layout.dart';
 import 'status_groups.dart';
 
@@ -552,6 +553,12 @@ class BoardController extends ChangeNotifier {
 
   /// 대시보드 관리 패널이 쓰는 호출 (M6.9). 테스트는 바꿔 끼운다.
   MaintenanceBackend maintenanceBackend() => ControllerMaintenance(this);
+
+  /// 크게 보기 PR/MR 칸이 쓰는 호출 (M6.5-3). 테스트는 바꿔 끼운다.
+  PrBackend prBackend() => ApiPrBackend(() => api, (s, data) => s.isOwned && !s.status.isFinished && pty.input(s.key, data));
+
+  /// 세션별 PR/MR·CI 상태. 정보 줄을 처음 그릴 때 만든다.
+  late final PrStore prs = PrStore(prBackend());
 
   /// worktree 정리 (DESIGN.md M6.1). 패널 확인 창에서만 부른다. 연결이 없으면 [StateError].
   /// 정리 가능 worktree 경로 (M6.1 "정리 가능 표시"). 테스트는 바꿔 끼운다.
@@ -1361,6 +1368,7 @@ class BoardController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    prs.dispose();
     _resumableReload?.cancel();
     if (_saveTimer?.isActive ?? false) _saveLayouts();
     _saveTimer?.cancel();

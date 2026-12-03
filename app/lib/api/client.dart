@@ -13,6 +13,7 @@ import 'jira_types.dart';
 import 'launch_types.dart';
 import 'maintenance.dart';
 import 'project_types.dart';
+import 'pr_types.dart';
 import 'restore_types.dart';
 import 'runtime.dart';
 import 'types.dart';
@@ -122,6 +123,28 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
 
   /// owned 세션 중지. observed는 400.
   Future<void> stopSession(String id) => _write('POST', '/api/sessions/${_seg(id)}/stop');
+
+  // ---- PR/MR과 CI (M6.5-3). 탭을 열 때·↻·초안 창에서 누를 때만 부른다. ----
+
+  /// `GET /api/sessions/:id/pr`. gh·GitLab을 거쳐 오래 걸릴 수 있다.
+  Future<SessionPr> sessionPr(String id) async =>
+      SessionPr.fromJson(await _json('GET', '/api/sessions/${_seg(id)}/pr', null, null, const Duration(seconds: 45)));
+
+  /// `POST /api/sessions/:id/pr`: 필요하면 푸시하고 PR/MR을 만든다. 한 번만 보낸다.
+  Future<SessionPr> createPr(String id, {required String base, required String title, required String body, required bool draft}) async =>
+      SessionPr.fromJson(await _json(
+        'POST',
+        '/api/sessions/${_seg(id)}/pr',
+        {'base': base, 'title': title, 'body': body, 'draft': draft},
+        null,
+        const Duration(seconds: 180),
+      ));
+
+  /// `GET /api/sessions/:id/pr/log?job=` → 로그 끝 80줄.
+  Future<String> prLog(String id, String job) async {
+    final json = await _json('GET', '/api/sessions/${_seg(id)}/pr/log', null, {'job': job}, const Duration(seconds: 45));
+    return json is Map && json['text'] is String ? json['text'] as String : '';
+  }
 
   /// 끝난 세션을 보드에서 지운다. 204 뒤 서버가 `session.removed`를 보낸다. 살아 있으면 400.
   Future<void> dismissSession(String id) => _write('DELETE', '/api/sessions/${_seg(id)}');
