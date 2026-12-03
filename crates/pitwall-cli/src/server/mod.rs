@@ -1298,6 +1298,7 @@ mod tests {
             resp.headers().get(header::SEC_WEBSOCKET_PROTOCOL).unwrap(),
             "pitwall"
         );
+        assert!(read_snapshot(&mut ws).await.is_empty());
 
         let payload = pitwall_core::hooks::HookPayload {
             session_id: "s1".into(),
@@ -1346,6 +1347,47 @@ mod tests {
             format!("pitwall, {TOKEN}").parse().unwrap(),
         );
         tokio_tungstenite::connect_async(request).await.unwrap().0
+    }
+
+    /// 연결 직후 스냅샷(`board.snapshot_begin` … `board.snapshot_end`)을 읽고 그 사이 세션 id를 돌려준다.
+    async fn read_snapshot(ws: &mut Ws) -> Vec<String> {
+        use futures_util::StreamExt;
+        let mut next = async || -> serde_json::Value {
+            let msg = tokio::time::timeout(Duration::from_secs(5), ws.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            serde_json::from_str(msg.to_text().unwrap()).unwrap()
+        };
+        assert_eq!(next().await, json!({"type": "board.snapshot_begin"}));
+        let mut ids = Vec::new();
+        loop {
+            let v = next().await;
+            if v == json!({"type": "board.snapshot_end"}) {
+                return ids;
+            }
+            assert_eq!(v["type"], "session.upserted", "{v}");
+            ids.push(v["session"]["id"].as_str().unwrap().to_owned());
+        }
+    }
+
+    /// 연결하면 지금 세션을 틀에 감싼 스냅샷으로 받는다 (DESIGN.md 6.2).
+    #[tokio::test]
+    async fn websocket_sends_framed_snapshot_on_connect() {
+        let dir = tempfile::tempdir().unwrap();
+        let (st, port) = serve_on_random_port(dir.path()).await;
+        st.board.handle_hook(
+            pitwall_core::hooks::HookKind::Stop,
+            &pitwall_core::hooks::HookPayload {
+                session_id: "s1".into(),
+                cwd: Some(dir.path().to_owned()),
+                ..Default::default()
+            },
+            chrono::Utc::now(),
+        );
+        let mut ws = connect_ws(port).await;
+        assert_eq!(read_snapshot(&mut ws).await, vec!["s1".to_owned()]);
     }
 
     /// 서버가 `/ws` 연결을 셀 때까지 기다린다 (연결 직후에는 아직 안 셌을 수 있다).
@@ -1570,6 +1612,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (st, port) = serve_on_random_port(dir.path()).await;
         let mut ws = connect_ws(port).await;
+        read_snapshot(&mut ws).await;
         ws_send(&mut ws, json!({"type": "pty.attach", "session_id": "nope"})).await;
         ws_send(
             &mut ws,

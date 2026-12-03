@@ -128,14 +128,26 @@ pub async fn handler(State(st): State<AppState>, ws: WebSocketUpgrade) -> Respon
         .on_upgrade(move |socket| run(socket, st))
 }
 
-async fn send_snapshot(socket: &mut WebSocket, st: &AppState) -> bool {
-    for session in st.board.sessions(None) {
-        let event = BoardEvent::SessionUpserted {
+/// 보드 스냅샷 앞뒤 틀 (DESIGN.md 6.2). 클라이언트는 그 사이의 `session.upserted`를 모았다가
+/// 끝 표시에서 세션 목록을 통째로 바꾼다. 그래서 밀린 동안 놓친 `session.removed`도 맞춰진다.
+pub(crate) const SNAPSHOT_BEGIN: &str = r#"{"type":"board.snapshot_begin"}"#;
+pub(crate) const SNAPSHOT_END: &str = r#"{"type":"board.snapshot_end"}"#;
+
+/// 연결 직후와 다시 맞출 때 보내는 메시지들: 시작 표시, 지금 세션마다 `session.upserted`, 끝 표시.
+fn snapshot_messages(board: &Board) -> Vec<String> {
+    let mut out = vec![SNAPSHOT_BEGIN.to_owned()];
+    out.extend(board.sessions(None).into_iter().filter_map(|session| {
+        serde_json::to_string(&BoardEvent::SessionUpserted {
             session: Box::new(session),
-        };
-        let Ok(text) = serde_json::to_string(&event) else {
-            continue;
-        };
+        })
+        .ok()
+    }));
+    out.push(SNAPSHOT_END.to_owned());
+    out
+}
+
+async fn send_snapshot(socket: &mut WebSocket, st: &AppState) -> bool {
+    for text in snapshot_messages(&st.board) {
         if !send_text(socket, text).await {
             return false;
         }
@@ -523,6 +535,48 @@ mod tests {
 
     fn board(dir: &std::path::Path) -> Arc<Board> {
         Arc::new(Board::load(dir.join("config.toml")).unwrap())
+    }
+
+    /// 스냅샷은 시작·끝 표시로 감싼다. 세션이 없어도 두 표시는 온다.
+    #[test]
+    fn snapshot_is_framed_with_begin_and_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let types = |msgs: Vec<String>| -> Vec<String> {
+            msgs.iter()
+                .map(|m| {
+                    let v: serde_json::Value = serde_json::from_str(m).unwrap();
+                    v["type"].as_str().unwrap().to_owned()
+                })
+                .collect()
+        };
+        assert_eq!(
+            types(snapshot_messages(&b)),
+            vec!["board.snapshot_begin", "board.snapshot_end"]
+        );
+        assert_eq!(SNAPSHOT_BEGIN, r#"{"type":"board.snapshot_begin"}"#);
+        assert_eq!(SNAPSHOT_END, r#"{"type":"board.snapshot_end"}"#);
+
+        for id in ["s1", "s2"] {
+            b.handle_hook(
+                pitwall_core::hooks::HookKind::Stop,
+                &pitwall_core::hooks::HookPayload {
+                    session_id: id.into(),
+                    cwd: Some(dir.path().to_owned()),
+                    ..Default::default()
+                },
+                chrono::Utc::now(),
+            );
+        }
+        assert_eq!(
+            types(snapshot_messages(&b)),
+            vec![
+                "board.snapshot_begin",
+                "session.upserted",
+                "session.upserted",
+                "board.snapshot_end"
+            ]
+        );
     }
 
     /// 보드 이벤트는 한 번만 직렬화하고 모든 연결이 같은 버퍼를 받는다.

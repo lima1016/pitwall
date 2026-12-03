@@ -596,6 +596,7 @@ enum PendingRequest {
 
 ### 6.2 WebSocket `/ws`
 서버 → 클라이언트:
+- 보드 스냅샷 틀 (2026-12-04, 13장): 연결 직후와, 서버가 보드 이벤트를 놓쳐 다시 맞출 때(이벤트 채널 `Lagged`) 서버는 지금 세션 전체를 `{"type":"board.snapshot_begin"}` → 세션마다 `session.upserted` → `{"type":"board.snapshot_end"}` 순서로 보낸다(세션이 없어도 두 표시는 온다). 클라이언트는 시작과 끝 사이의 `session.upserted`를 모았다가 끝 표시에서 세션 목록을 그것으로 통째로 바꾼다. 밀린 사이 놓친 `session.removed`가 남긴 유령 카드가 이렇게 사라진다. 틀 사이에 다른 이벤트는 끼지 않는다(같은 연결에서 차례로 보낸다).
 - `session.upserted` (세션 전체 스냅샷)
 - `session.removed` `{ session_id }` (owned 세션 id 바뀜, spawn 실패, 끝난 세션 지우기, 끝난 observed 세션이 30개를 넘어 오래된 것 빼기)
 - `request.created` `{ session_id, request_id, tool_name, summary }` (보드에서 답할 수 있는 권한 요청만)
@@ -1574,6 +1575,7 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-12-04 | 앱 터미널에서 `Ctrl`+클릭한 경로(드라이브 절대 경로, 세션 workspace 기준 상대 경로, `:줄` 무시, 있는 경로만)를 탐색기로 연다. 폴더는 그 폴더, 파일은 `/select,`로 고르기만 하고 실행하지 않는다 | 사용자 요청("파일 위치 줄 때 ctrl + click 하면 그 폴더 켜지게, orca나 기본으로 제공되는 key"). Orca·VS Code 터미널이 `Ctrl`+클릭으로 링크를 연다. 터미널 출력은 믿을 수 없어 파일을 기본 앱으로 열지 않는다 |
 | 2026-12-02 | 파일 끌어다 놓기는 Flutter 화면 자식 창에도 `DragAcceptFiles`를 걸고 `SetWindowSubclass`로 그 창의 `WM_DROPFILES`를 받는다 | 바로 위 행의 [확인 필요]를 설치본에서 확인했다: 최상위 창에만 걸면 마우스 아래 자식 창이 파일을 받지 않아 금지 커서가 뜨고 아무것도 오지 않았다(사용자 "마우스가 금지 표시로 바뀌고 파일 안넣어지는데"). 앱은 관리자 권한이 아니었다. 자식 창 서브클래스는 `WM_DROPFILES` 하나만 처리하고 나머지는 엔진 창 프로시저로 넘긴다 |
 | 2026-11-30 | Flutter 앱은 `/ws`가 열릴 때마다 REST로 세션·프로젝트 목록을 다시 받아 통째로 바꾼다 | 서버 스냅샷은 upsert만 보내서 끊긴 사이 지워진 세션이 남는다. 프로젝트 변경 이벤트도 없다. 웹은 이 동기화를 하지 않지만 앱은 오래 켜 두는 창이라 맞춘다 |
+| 2026-12-04 | `/ws` 보드 스냅샷을 `board.snapshot_begin`/`board.snapshot_end`로 감싼다(6.2) | 연결 중에 이벤트가 밀려 다시 맞출 때는 upsert만 다시 보내서, 그 사이 놓친 `session.removed`의 세션이 유령 카드로 남았다. 끝 표시에서 목록을 통째로 바꾸면 REST 재조회 없이도 맞는다 |
 | 2026-11-30 | 서버 자동 실행·종료를 M5.5에서 M5.1+로 앞당긴다 | 사용자 불편: 앱 X를 눌러도 서버가 남거나, 죽은 서버의 `runtime.json`을 따라가 "서버 없음"에 막혔다. 앱만 켜면 되는 흐름이 분할 화면보다 먼저 필요하다 |
 | 2026-11-30 | 설정 포트 bind가 `AddrInUse`/`PermissionDenied`(Windows 10013)면 `127.0.0.1:0`으로 한 번 폴백 | 7311이 Windows 예약 포트 범위(Hyper-V/WSL)에 걸려 서버가 아예 안 떴다. hook과 앱은 `runtime.json`의 포트만 쓰므로 포트가 바뀌어도 된다. 다음 포트를 차례로 찾는 방식은 예약 범위가 넓으면 오래 걸리고 결과가 같다 |
 | 2026-11-30 | 앱 알림은 알림 패키지(`flutter_local_notifications`, `local_notifier`) 대신 Windows 런너의 Win32 호출(`Shell_NotifyIconW` 풍선, `FlashWindowEx`, `SetWindowTextW`, `SetForegroundWindow`)을 메서드 채널 `pitwall/desktop`으로 쓴다. 새 패키지 없음 | 두 패키지 모두 Windows 지원은 되지만 Flutter 플러그인이라 Windows 빌드에 심볼릭 링크(개발자 모드)가 필요하다. 이 개발 PC에서 `flutter pub add flutter_local_notifications` 직후 "Building with plugins requires symlink support"가 나왔다. 지금 앱은 플러그인이 하나도 없어 개발자 모드 없이 빌드되고, 사용자마다 빌드 환경을 바꾸게 하고 싶지 않다. 풍선은 Windows 10/11에서 토스트로 보이고, 토스트 API와 달리 AUMID 레지스트리 등록이나 시작 메뉴 바로가기 같은 시스템 변경이 필요 없다. 대가는 알림마다 클릭 대상을 실을 수 없다는 것(11장) |
