@@ -436,9 +436,11 @@ class KoStrings extends Strings {
   @override
   final newBranch = '브랜치';
   @override
-  final newBranchPlaceholder = '예: feat/login';
+  final newBranchPlaceholder = '자동';
   @override
-  final newBranchRequired = '브랜치 이름을 입력하세요.';
+  final newBase = '기준';
+  @override
+  final newBaseDefault = '기본 브랜치';
   @override
   final newBranchSpaces = '브랜치 이름에는 공백을 넣을 수 없습니다.';
   @override

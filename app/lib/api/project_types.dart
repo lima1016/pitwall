@@ -136,10 +136,19 @@ class Commit {
 
 /// `GET /api/projects/:id/git`. git 실패는 422.
 class GitSummary {
-  const GitSummary({required this.branch, required this.worktrees, required this.changedFiles, required this.recentCommits});
+  const GitSummary({
+    required this.branch,
+    this.defaultBase,
+    required this.worktrees,
+    required this.changedFiles,
+    required this.recentCommits,
+  });
 
   /// detached HEAD면 null
   final String? branch;
+
+  /// 새 worktree 기본 기준 (DESIGN.md 4.6). null이면 메인 폴더 HEAD.
+  final String? defaultBase;
   final List<Worktree> worktrees;
 
   /// `git status --porcelain` 줄 수
@@ -152,6 +161,7 @@ class GitSummary {
     final m = _as<Map>(json);
     return GitSummary(
       branch: _as<String>(m?['branch']),
+      defaultBase: _as<String>(m?['default_base']),
       worktrees: _list(m?['worktrees'], Worktree.fromJson),
       changedFiles: _as<int>(m?['changed_files']) ?? 0,
       recentCommits: _list(m?['recent_commits'], Commit.fromJson),

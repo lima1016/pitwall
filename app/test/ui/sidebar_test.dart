@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/client.dart';
 import 'package:pitwall_app/api/launch_types.dart';
+import 'package:pitwall_app/api/project_types.dart' show GitSummary;
 import 'package:pitwall_app/api/runtime.dart';
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/i18n/ko.dart';
@@ -20,6 +21,7 @@ import 'package:pitwall_app/state/sidebar_tree.dart';
 import 'package:pitwall_app/theme/project_color.dart';
 import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/add_project_dialog.dart';
+import 'package:pitwall_app/ui/dialog_kit.dart' show PwTextField;
 import 'package:pitwall_app/ui/folder_picker.dart';
 import 'package:pitwall_app/ui/sidebar.dart';
 
@@ -75,6 +77,10 @@ class FakeController extends BoardController {
 
   @override
   Future<List<WorktreeEntry>> worktrees(ProjectSummary p) async => trees;
+
+  @override
+  Future<GitSummary> fetchGit(String projectId) async =>
+      const GitSummary(branch: 'main', defaultBase: 'origin/main', worktrees: [], changedFiles: 0, recentCommits: []);
 }
 
 Session session(String id, {String? project = 'p1', Status status = Status.working, String? tag}) => Session(
@@ -707,10 +713,10 @@ void main() {
       find.descendant(of: find.byKey(ValueKey(key)), matching: find.byType(EditableText)),
     );
 
-    testWidgets('그 프로젝트가 골라져 있고, 새 worktree 브랜치 기본값은 session-YYYYMMDD-HHMMSS(수정 가능)', (tester) async {
+    testWidgets('그 프로젝트가 골라져 있고, 새 worktree 브랜치는 빈 칸(적으면 그 이름)', (tester) async {
       final c = await openNew(tester);
       expect(find.byKey(const ValueKey('new-project-p2')), findsOneWidget);
-      expect(field(tester, 'new-branch').controller.text, 'session-20261130-090507');
+      expect(field(tester, 'new-branch').controller.text, isEmpty);
       expect(find.textContaining('worktree add'), findsOneWidget, reason: '명령 미리보기');
 
       await tester.enterText(find.byKey(const ValueKey('new-branch')), 'feat/login');
@@ -728,17 +734,31 @@ void main() {
       expect(find.text(ko.newTitle), findsNothing, reason: '만들면 닫힌다');
     });
 
-    testWidgets('브랜치를 비우면 보내지 않고 안내. 공백도 안 된다', (tester) async {
+    testWidgets('브랜치 칸은 처음에 비어 있고 "자동". 공백은 안 된다', (tester) async {
       final c = await openNew(tester);
-      await tester.enterText(find.byKey(const ValueKey('new-branch')), '');
-      await tester.tap(find.text(ko.newSubmit));
-      await tester.pumpAndSettle();
-      expect(find.text(ko.newBranchRequired), findsOneWidget);
+      expect(tester.widget<PwTextField>(find.byKey(const ValueKey('new-branch'))).hint, ko.newBranchPlaceholder);
+      // 기준 칸 안내 글자는 서버의 기본 기준.
+      expect(tester.widget<PwTextField>(find.byKey(const ValueKey('new-base'))).hint, 'origin/main');
       await tester.enterText(find.byKey(const ValueKey('new-branch')), 'a b');
       await tester.tap(find.text(ko.newSubmit));
       await tester.pumpAndSettle();
       expect(find.text(ko.newBranchSpaces), findsOneWidget);
       expect(c.created, isEmpty);
+    });
+
+    testWidgets('브랜치·기준을 비우면 둘 다 보내지 않는다(서버가 정한다). 기준을 적으면 보낸다', (tester) async {
+      final c = await openNew(tester, id: 'p2');
+      await tester.tap(find.text(ko.newSubmit));
+      await tester.pumpAndSettle();
+      expect(c.created, [const CreateSessionRequest(projectId: 'p2', location: LaunchLocation.newWorktree)]);
+    });
+
+    testWidgets('기준을 적으면 보낸다', (tester) async {
+      final d = await openNew(tester, id: 'p2');
+      await tester.enterText(find.byKey(const ValueKey('new-base')), ' develop ');
+      await tester.tap(find.text(ko.newSubmit));
+      await tester.pumpAndSettle();
+      expect(d.created, [const CreateSessionRequest(projectId: 'p2', location: LaunchLocation.newWorktree, base: 'develop')]);
     });
 
     testWidgets('기존 worktree: 목록에서 골라 보낸다', (tester) async {
@@ -776,15 +796,15 @@ void main() {
       expect(c.created.single.worktree, 'C:/w/x');
     });
 
-    testWidgets('메인 폴더: 주의 문구, 브랜치 없이 보낸다. 새 worktree로 돌아오면 비운 브랜치를 다시 채운다', (tester) async {
+    testWidgets('메인 폴더: 주의 문구, 브랜치 없이 보낸다. 새 worktree로 돌아와도 비운 브랜치는 그대로', (tester) async {
       final c = await openNew(tester);
-      await tester.enterText(find.byKey(const ValueKey('new-branch')), '');
+      await tester.enterText(find.byKey(const ValueKey('new-branch')), 'x');
       await tester.tap(find.text(ko.newLocMain));
       await tester.pumpAndSettle();
       expect(find.text(ko.newMainWarning), findsOneWidget);
       await tester.tap(find.text(ko.newLocNew));
       await tester.pumpAndSettle();
-      expect(field(tester, 'new-branch').controller.text, 'session-20261130-090507');
+      expect(field(tester, 'new-branch').controller.text, 'x', reason: '적어 둔 이름은 남는다');
       await tester.tap(find.text(ko.newLocMain));
       await tester.pumpAndSettle();
       await tester.tap(find.text(ko.newSubmit));

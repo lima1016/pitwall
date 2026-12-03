@@ -451,9 +451,11 @@ class EnStrings extends Strings {
   @override
   final newBranch = 'Branch';
   @override
-  final newBranchPlaceholder = 'e.g. feat/login';
+  final newBranchPlaceholder = 'auto';
   @override
-  final newBranchRequired = 'Enter a branch name.';
+  final newBase = 'Base';
+  @override
+  final newBaseDefault = 'default branch';
   @override
   final newBranchSpaces = 'Branch names cannot contain spaces.';
   @override
