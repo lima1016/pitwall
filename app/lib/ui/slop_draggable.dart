@@ -17,6 +17,9 @@ class SlopDraggable<T extends Object> extends Draggable<T> {
     super.data,
     super.childWhenDragging,
     super.dragAnchorStrategy,
+    super.onDragStarted,
+    super.onDragUpdate,
+    super.onDragEnd,
   });
 
   @override

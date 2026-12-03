@@ -267,6 +267,22 @@ void main() {
       expect(find.text('아래로 이동'), findsNothing);
     });
 
+    /// 포인터로 [from]을 잡아 [to]까지 작은 걸음으로 옮긴다. [midway]는 놓기 전에 부른다.
+    Future<void> dragTo(WidgetTester tester, Finder from, Offset to, {Future<void> Function()? midway}) async {
+      final start = tester.getCenter(from);
+      final g = await tester.startGesture(start, kind: PointerDeviceKind.mouse);
+      await tester.pump(const Duration(milliseconds: 50));
+      for (var i = 1; i <= 10; i++) {
+        await g.moveTo(Offset.lerp(start, to, i / 10)!);
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await midway?.call();
+      await g.up();
+      await tester.pumpAndSettle();
+    }
+
+    List<Session> manySessions() => [for (var i = 0; i < 6; i++) session('s$i')];
+
     testWidgets('목록이 화면보다 길면 아래 가장자리로 끌 때 사이드바가 스크롤되어 끝까지 옮길 수 있다', (tester) async {
       final many = [
         for (var i = 0; i < 30; i++)
@@ -277,38 +293,28 @@ void main() {
       await pumpSidebar(tester, tree: tree, projectList: many);
       tester.view.physicalSize = const Size(1200, 500);
       await tester.pumpAndSettle();
-      final start = tester.getCenter(find.text('proj0'));
-      final drag = await tester.startGesture(start);
-      await tester.pump(const Duration(milliseconds: 50));
       final bottom = tester.getBottomLeft(find.byType(Sidebar)).dy - 40;
-      final dy = bottom - start.dy;
-      for (var i = 0; i < 10; i++) {
-        await drag.moveBy(Offset(0, dy / 10));
-        await tester.pump(const Duration(milliseconds: 16));
-      }
-      for (var i = 0; i < 120; i++) {
-        await tester.pump(const Duration(milliseconds: 50));
-      }
-      await drag.up();
-      await tester.pumpAndSettle();
+      await dragTo(
+        tester,
+        find.text('proj0'),
+        Offset(tester.getCenter(find.text('proj0')).dx, bottom),
+        midway: () async {
+          for (var i = 0; i < 120; i++) {
+            await tester.pump(const Duration(milliseconds: 50));
+          }
+        },
+      );
       final order = tree.ordered([for (final p in many) p.id], (s) => s);
       expect(order.indexOf('q0'), greaterThan(20));
     });
 
     // 2026-12-02 사용자 요청 "줄 전체는 안돼?": 손잡이 없이 줄 아무 데나 잡고 끈다.
-    testWidgets('프로젝트 줄 아무 데나 잡고 위아래로 끌면 순서가 바뀌어 저장된다. 손잡이는 없다', (tester) async {
+    testWidgets('프로젝트 줄 아무 데나 잡고 다른 프로젝트 아래 절반에 놓으면 그 뒤로 옮겨 저장된다. 손잡이는 없다', (tester) async {
       final tree = SidebarTree(SettingsStore(null));
       addTearDown(tree.dispose);
       final c = await pumpSidebar(tester, tree: tree);
       expect(find.byKey(const ValueKey('drag-p1')), findsNothing);
-      final drag = await tester.startGesture(tester.getCenter(find.text('app')));
-      await tester.pump(const Duration(milliseconds: 50));
-      for (var i = 0; i < 10; i++) {
-        await drag.moveBy(const Offset(0, 10));
-        await tester.pump(const Duration(milliseconds: 16));
-      }
-      await drag.up();
-      await tester.pumpAndSettle();
+      await dragTo(tester, find.text('app'), tester.getBottomLeft(row('p2')) + const Offset(60, -4));
       expect(y(tester, 'p2'), lessThan(y(tester, 'p1')));
       expect(tree.ordered(['p1', 'p2'], (s) => s), ['p2', 'p1']);
       // 끌기는 클릭이 아니다: 프로젝트를 열지 않는다.
@@ -325,83 +331,73 @@ void main() {
       expect(tree.ordered(['p1', 'p2'], (s) => s), ['p1', 'p2']);
     });
 
-    // 2026-12-02 사용자 요청: 세션이 많아 길어진 프로젝트도 한 줄 높이만큼만 끌면 자리가 바뀌게,
-    // 끄는 동안 모든 프로젝트를 접어 줄만 보이고, 놓으면 펼침을 되돌린다.
-    List<Session> manySessions() => [for (var i = 0; i < 6; i++) session('s$i')];
-
-    Future<void> dragBy(WidgetTester tester, Finder from, double dy, {Future<void> Function()? midway}) async {
-      final drag = await tester.startGesture(tester.getCenter(from));
-      await tester.pump(const Duration(milliseconds: 50));
-      for (var i = 0; i < 10; i++) {
-        await drag.moveBy(Offset(0, dy / 10));
-        await tester.pump(const Duration(milliseconds: 16));
-      }
-      await midway?.call();
-      await drag.up();
-      await tester.pumpAndSettle();
-    }
-
-    testWidgets('펼쳐 세션이 많은 프로젝트도 한 줄 높이만큼 끌면 아래로 옮겨진다. 끄는 동안은 접히고 놓으면 다시 펼쳐진다', (tester) async {
+    // 2026-12-04 사용자 결정 ("세션 많은 프로젝트 밑에 프로젝트 올릴때 여전히 이상해"): 끄는 동안 아무것도 접거나
+    // 옮기지 않고, 놓일 자리에 선만 보인다. 놓을 곳을 가리키기만 하면 된다.
+    testWidgets('펼쳐진 긴 프로젝트 아래 줄을 그 프로젝트 줄 위에 놓으면 그 앞으로. 끄는 동안 접히지도 움직이지도 않는다', (tester) async {
       final tree = SidebarTree(SettingsStore(null));
       addTearDown(tree.dispose);
       tree.expand('p1');
       await pumpSidebar(tester, tree: tree, sessions: manySessions());
-      expect(find.byKey(const ValueKey('tree-session-s0')), findsOneWidget);
-      final step = y(tester, 'p2') - y(tester, 'p1');
-      final rowStep = tester.getSize(row('p1')).height + 12;
-      expect(step, greaterThan(rowStep * 3), reason: '펼친 p1은 여러 줄 높이');
-      await dragBy(
+      final p1 = y(tester, 'p1');
+      final p2 = y(tester, 'p2');
+      await dragTo(
         tester,
-        find.text('app'),
-        rowStep * 1.2,
+        find.text('web'),
+        tester.getTopLeft(row('p1')) + const Offset(60, 4),
         midway: () async {
-          expect(find.byKey(const ValueKey('tree-session-s0')), findsNothing, reason: '끄는 동안은 접힌다');
+          expect(find.byKey(const ValueKey('tree-session-s0')), findsOneWidget, reason: '접지 않는다');
+          expect(y(tester, 'p1'), p1, reason: '위 프로젝트는 제자리');
+          expect(y(tester, 'p2'), p2, reason: '잡은 줄도 제자리(흐리게)');
+          final lines = tester
+              .widgetList<DecoratedBox>(find.ancestor(of: row('p1'), matching: find.byType(DecoratedBox)))
+              .map((d) => d.decoration)
+              .whereType<BoxDecoration>()
+              .map((d) => d.border)
+              .whereType<Border>()
+              .where((b) => b.top.width == 2);
+          expect(lines, hasLength(1), reason: 'p1 위에 놓일 자리 선');
+          expect(find.text('web'), findsNWidgets(2), reason: '마우스를 따라오는 이름표');
         },
       );
       expect(tree.ordered(['p1', 'p2'], (s) => s), ['p2', 'p1']);
       expect(tree.isExpanded('p1'), isTrue);
-      expect(find.byKey(const ValueKey('tree-session-s0')), findsOneWidget);
     });
 
-    testWidgets('아래 프로젝트를 펼쳐진 긴 프로젝트 위로 한 줄 높이만큼 끌어 올릴 수 있다', (tester) async {
+    testWidgets('펼쳐진 긴 프로젝트는 한 줄만 내려 아래 프로젝트의 아래 절반에 놓으면 그 뒤로', (tester) async {
       final tree = SidebarTree(SettingsStore(null));
       addTearDown(tree.dispose);
       tree.expand('p1');
       await pumpSidebar(tester, tree: tree, sessions: manySessions());
-      final rowStep = tester.getSize(row('p2')).height + 12;
-      await dragBy(tester, find.text('web'), -rowStep * 1.2);
+      await dragTo(tester, find.text('app'), tester.getBottomLeft(row('p2')) + const Offset(60, -4));
       expect(tree.ordered(['p1', 'p2'], (s) => s), ['p2', 'p1']);
     });
 
-    // 2026-12-02 사용자 피드백 "왜 색깔이 바뀌고 왜 위에 구분선도 같이 움직여?": 줄만 따라오고 구분선은 제자리, 바탕색은 그대로.
-    testWidgets('끄는 동안 줄만 포인터를 따라오고 그 위 구분선은 제자리, 줄 바탕색도 바뀌지 않는다', (tester) async {
+    // 2026-12-02 사용자 피드백 "왜 색깔이 바뀌고 왜 위에 구분선도 같이 움직여?": 구분선은 제자리, 줄 바탕색도 그대로.
+    testWidgets('끄는 동안 구분선은 제자리, 줄 바탕색도 바뀌지 않는다', (tester) async {
       await pumpSidebar(tester);
       final divider = find.byKey(const ValueKey('project-divider-p2'));
       final dividerY = tester.getTopLeft(divider).dy;
-      final rowY = y(tester, 'p2');
-      final drag = await tester.startGesture(tester.getCenter(find.text('web')), kind: PointerDeviceKind.mouse);
-      await tester.pump(const Duration(milliseconds: 50));
-      for (var i = 0; i < 4; i++) {
-        await drag.moveBy(const Offset(0, -4));
-        await tester.pump(const Duration(milliseconds: 16));
-      }
-      expect(y(tester, 'p2'), lessThan(rowY - 4), reason: '줄은 따라온다');
-      expect(tester.getTopLeft(divider).dy, dividerY, reason: '구분선은 제자리');
-      final painted = tester
-          .widgetList<DecoratedBox>(find.ancestor(of: row('p2'), matching: find.byType(DecoratedBox)))
-          .map((d) => (d.decoration as BoxDecoration?)?.color)
-          .where((c) => c == Palette.dark.surface);
-      expect(painted, isEmpty, reason: '끄는 줄에 바탕색을 깔지 않는다');
-      await drag.up();
-      await tester.pumpAndSettle();
+      await dragTo(
+        tester,
+        find.text('web'),
+        tester.getTopLeft(row('p1')) + const Offset(60, 4),
+        midway: () async {
+          expect(tester.getTopLeft(divider).dy, dividerY, reason: '구분선은 제자리');
+          final painted = tester
+              .widgetList<DecoratedBox>(find.ancestor(of: row('p2'), matching: find.byType(DecoratedBox)))
+              .map((d) => (d.decoration as BoxDecoration?)?.color)
+              .where((c) => c == Palette.dark.surface);
+          expect(painted, isEmpty, reason: '끄는 줄에 바탕색을 깔지 않는다');
+        },
+      );
     });
 
-    testWidgets('조금만 끌다 놓으면 순서는 그대로, 펼침도 그대로', (tester) async {
+    testWidgets('자기 자리 위에서 놓으면 순서는 그대로, 펼침도 그대로', (tester) async {
       final tree = SidebarTree(SettingsStore(null));
       addTearDown(tree.dispose);
       tree.expand('p1');
       await pumpSidebar(tester, tree: tree, sessions: manySessions());
-      await dragBy(tester, find.text('app'), 8);
+      await dragTo(tester, find.text('app'), tester.getCenter(find.text('app')) + const Offset(0, 30));
       expect(tree.ordered(['p1', 'p2'], (s) => s), ['p1', 'p2']);
       expect(find.byKey(const ValueKey('tree-session-s0')), findsOneWidget);
     });
