@@ -34,12 +34,22 @@ enum LaunchLocation {
 
 /// `POST /api/sessions` 본문. 응답은 201 + `Session`.
 class CreateSessionRequest {
-  const CreateSessionRequest({required this.projectId, required this.location, this.branch, this.worktree, this.prompt});
+  const CreateSessionRequest({
+    required this.projectId,
+    required this.location,
+    this.branch,
+    this.worktree,
+    this.prompt,
+    this.resume = false,
+  });
   final String projectId;
   final LaunchLocation location;
   final String? branch;
   final String? worktree;
   final String? prompt;
+
+  /// 이전 대화 열기: id 없이 `claude --resume`(대화 고르기). DESIGN.md 6.1 "`resume: true`".
+  final bool resume;
 
   Map<String, Object?> toJson() => {
     'project_id': projectId,
@@ -47,6 +57,7 @@ class CreateSessionRequest {
     'branch': ?branch,
     'worktree': ?worktree,
     'prompt': ?prompt,
+    if (resume) 'resume': true,
   };
 
   @override
@@ -56,10 +67,11 @@ class CreateSessionRequest {
       other.location == location &&
       other.branch == branch &&
       other.worktree == worktree &&
-      other.prompt == prompt;
+      other.prompt == prompt &&
+      other.resume == resume;
 
   @override
-  int get hashCode => Object.hash(projectId, location, branch, worktree, prompt);
+  int get hashCode => Object.hash(projectId, location, branch, worktree, prompt, resume);
 
   @override
   String toString() => 'CreateSessionRequest(${toJson()})';

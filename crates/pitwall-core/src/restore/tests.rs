@@ -889,6 +889,29 @@ fn list_hides_sessions_without_a_transcript_file() {
     );
 }
 
+/// 대화 고르기(`claude --resume`, id 없이)로 연 지난 대화는 지시 전에 끊겨도 목록에 나온다:
+/// 기록이 `session_id`를 얻을 때 그 대화 기록 파일이 이미 있으면 `prompted`다 (DESIGN.md 5장).
+#[test]
+fn picked_past_conversation_counts_as_prompted() {
+    let f = fixture();
+    let projects = f.root.join("claude-projects");
+    std::fs::create_dir_all(projects.join("C--git-app")).unwrap();
+    std::fs::write(projects.join("C--git-app").join("picked.jsonl"), b"").unwrap();
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let r = r.with_transcripts(projects);
+    let (picked, _) = owned(&f, "picked");
+    let (fresh, _) = owned(&f, "fresh");
+    observe_all(&r, &f.board);
+    f.board.process_exited(picked, false, Utc::now());
+    f.board.process_exited(fresh, false, Utc::now());
+    observe_all(&r, &f.board);
+    assert_eq!(
+        ids(&r.list(&f.board)),
+        vec!["picked"],
+        "파일 없는 새 대화는 그대로 빠진다"
+    );
+}
+
 /// 대화 기록 폴더를 못 찾으면 "모름"으로 보고 빼지 않는다 (예전 동작).
 #[test]
 fn missing_projects_dir_does_not_hide_anything() {
