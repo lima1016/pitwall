@@ -297,9 +297,8 @@ void main() {
     expect(c.focused, isNull);
   });
 
-  test('quickStart: 새 worktree + 자동 브랜치, 첫 지시 없음. 보내는 중엔 그 프로젝트를 다시 보내지 않고, 끝나면 크게 보기', () async {
+  test('quickStart: 메인 폴더, 첫 지시 없음. 보내는 중엔 그 프로젝트를 다시 보내지 않고, 끝나면 크게 보기', () async {
     final c = await connected();
-    c.clock = () => DateTime(2026, 12, 1, 9, 5, 7);
     server.holdWrites = Completer<void>();
     server.onWrite = (m, p, b) => (status: 201, body: owned('tag-q', 'tag-q'));
     final first = c.quickStart(c.board.projects.first);
@@ -309,7 +308,7 @@ void main() {
     server.holdWrites!.complete();
     await first;
     expect(server.writes.length, 1);
-    expect(server.writes.single.body, {'project_id': 'p1', 'location': 'new_worktree', 'branch': 'session-20261201-090507'});
+    expect(server.writes.single.body, {'project_id': 'p1', 'location': 'main_folder'});
     expect(c.isQuickStarting('p1'), isFalse);
     expect(c.focused?.key, 'tag-q');
   });
@@ -346,13 +345,6 @@ void main() {
     expect(c.errorText(const NotConnectedException()), isNotEmpty);
   });
 
-  test('quickStartMain([⋯] 메인 폴더에서 시작): 메인 폴더 + 첫 지시 없음', () async {
-    final c = await connected();
-    server.onWrite = (m, p, b) => (status: 201, body: owned('tag-m', 'tag-m'));
-    await c.quickStartMain(c.board.projects.first);
-    expect(server.writes.single.body, {'project_id': 'p1', 'location': 'main_folder'});
-  });
-
   test('openPastConversation([⋯] 이전 대화 열기): 메인 폴더 + resume, 실패는 사이드바 오류 줄', () async {
     final c = await connected();
     server.onWrite = (m, p, b) => (status: 201, body: owned('tag-r', 'tag-r'));
@@ -364,15 +356,11 @@ void main() {
     expect(c.sidebarError, contains('boom'));
   });
 
-  test('quickRequest: 같은 초에 같은 프로젝트로 또 만들면 -2, -3을 붙인다. 다른 프로젝트는 그대로', () {
+  test('quickRequest: 메인 폴더, 브랜치·첫 지시 없음. 여러 번 눌러도 같다', () {
     final c = BoardController(loadRuntime: () => const RuntimeMissing());
     addTearDown(c.dispose);
-    c.clock = () => DateTime(2026, 12, 1, 9, 5, 7);
-    expect(c.quickRequest('p1').branch, 'session-20261201-090507');
-    expect(c.quickRequest('p1').branch, 'session-20261201-090507-2');
-    expect(c.quickRequest('p1').branch, 'session-20261201-090507-3');
-    expect(c.quickRequest('p2').branch, 'session-20261201-090507');
-    expect(c.quickRequest('p2').location, LaunchLocation.newWorktree);
-    expect(c.quickRequest('p2').prompt, isNull);
+    const want = CreateSessionRequest(projectId: 'p1', location: LaunchLocation.mainFolder);
+    expect(c.quickRequest('p1'), want);
+    expect(c.quickRequest('p1'), want);
   });
 }

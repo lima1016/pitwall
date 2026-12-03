@@ -58,7 +58,7 @@ class _ProjectHomeState extends State<ProjectHome> {
     if (old.project.id != widget.project.id) _error = null;
   }
 
-  /// [바로 시작]: 사이드바 [▶]와 같은 요청(새 worktree, 자동 브랜치, 첫 지시 없음). 누를 때만 보낸다.
+  /// [바로 시작]: 사이드바 [▶]와 같은 요청(메인 폴더, 첫 지시 없음). 누를 때만 보낸다.
   Future<void> _quickStart() async {
     if (_starting) return;
     setState(() {
