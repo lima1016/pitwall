@@ -353,6 +353,17 @@ void main() {
     expect(server.writes.single.body, {'project_id': 'p1', 'location': 'main_folder'});
   });
 
+  test('openPastConversation([⋯] 이전 대화 열기): 메인 폴더 + resume, 실패는 사이드바 오류 줄', () async {
+    final c = await connected();
+    server.onWrite = (m, p, b) => (status: 201, body: owned('tag-r', 'tag-r'));
+    await c.openPastConversation(c.board.projects.first);
+    expect(server.writes.single.body, {'project_id': 'p1', 'location': 'main_folder', 'resume': true});
+    expect(c.sidebarError, isNull);
+    server.onWrite = (m, p, b) => (status: 500, body: {'error': 'boom'});
+    await c.openPastConversation(c.board.projects.first);
+    expect(c.sidebarError, contains('boom'));
+  });
+
   test('quickRequest: 같은 초에 같은 프로젝트로 또 만들면 -2, -3을 붙인다. 다른 프로젝트는 그대로', () {
     final c = BoardController(loadRuntime: () => const RuntimeMissing());
     addTearDown(c.dispose);
