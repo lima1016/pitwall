@@ -107,6 +107,12 @@ class JiraNavPane extends StatelessWidget {
                       label: teamBoardName(t, id),
                       on: ws.nav == JiraNavTeam(id),
                       onTap: () => onTeam?.call(id),
+                      trailing: PwIconButton(
+                        key: ValueKey('jira-team-remove-$id'),
+                        icon: Icons.close,
+                        tooltip: L.jiraTeamRemove,
+                        onPressed: () => t.removeBoard(id),
+                      ),
                     ),
                   _NavItem(
                     id: 'team-pick',

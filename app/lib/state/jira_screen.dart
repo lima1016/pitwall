@@ -121,7 +121,7 @@ class JiraScreen extends ChangeNotifier {
       mw?.dispose();
       mw = myWork = JiraMyWorkController(api: ws.api, siteId: site.siteId, notices: jira, stalled: ws.stalled);
       team?.dispose();
-      final t = team = JiraTeamController(api: ws.api, siteId: site.siteId, store: easyStore);
+      final t = team = JiraTeamController(api: ws.api, siteId: site.siteId, store: easyStore)..addListener(_onTeam);
       // 고른 보드의 이름 (서버 30분 캐시). 고른 보드가 없으면 [보드 고르기]를 열 때 받는다.
       if (t.selectedBoards.isNotEmpty) t.loadBoards();
     }
@@ -130,6 +130,16 @@ class JiraScreen extends ChangeNotifier {
       mw.load();
     } else if (mw.stalled != ws.stalled) {
       mw.setStalled(ws.stalled);
+    }
+  }
+
+  /// 보던 보드를 메뉴에서 빼면([×]·[보드 고르기]) 그 화면을 남기지 않고 내 할 일로 돌아간다.
+  void _onTeam() {
+    final ws = this.ws, t = team;
+    if (ws == null || t == null) return;
+    if (ws.nav case JiraNavTeam(:final boardId) when !t.selectedBoards.contains(boardId)) {
+      _person = null;
+      ws.selectNav(JiraWorkspaceController.defaultNav);
     }
   }
 

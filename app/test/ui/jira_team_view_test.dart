@@ -103,6 +103,39 @@ void main() {
     expect(store.boards['s1'], [11, 12, 13, 14, 15]);
   });
 
+  testWidgets('메뉴의 보드 [×]로 바로 빼고 저장한다, 보던 보드면 내 할 일로 돌아간다', (tester) async {
+    final store = MemoryEasyStore(
+      boards: {
+        's1': [1, 2],
+      },
+    );
+    await openTeam(tester, store: store);
+    expect(find.byKey(const ValueKey('jira-team')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('jira-team-remove-2')));
+    await tester.pumpAndSettle();
+    expect(store.boards['s1'], [1]);
+    expect(find.byKey(const ValueKey('jira-nav-team-2')), findsNothing);
+    expect(find.byKey(const ValueKey('jira-team')), findsOneWidget, reason: '다른 보드를 빼면 보던 화면 그대로');
+    await tester.tap(find.byKey(const ValueKey('jira-team-remove-1')));
+    await tester.pumpAndSettle();
+    expect(store.boards.containsKey('s1'), isFalse);
+    expect(find.byKey(const ValueKey('jira-nav-team-1')), findsNothing);
+    expect(find.byKey(const ValueKey('jira-team')), findsNothing, reason: '뺀 보드 화면이 남지 않는다');
+    expect(find.byKey(const ValueKey('jira-mywork-refresh')), findsOneWidget);
+  });
+
+  testWidgets('[보드 고르기]에서 보던 보드를 풀어도 내 할 일로 돌아간다', (tester) async {
+    await openTeam(tester);
+    await tester.tap(find.byKey(const ValueKey('jira-nav-team-pick')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('jira-team-board-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('jira-team-pick-done')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('jira-team')), findsNothing);
+    expect(find.byKey(const ValueKey('jira-mywork-refresh')), findsOneWidget);
+  });
+
   testWidgets('보드를 누르면 한 번 센다: 범위·숫자 칸·팀원·먼저 챙길 이슈, 멈춤 상태를 함께 보낸다', (tester) async {
     final api = await openTeam(
       tester,

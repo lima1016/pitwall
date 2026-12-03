@@ -685,6 +685,7 @@ abstract class Strings {
   String get jiraQuickStalledOff;
   String get jiraColSession;
   String get jiraTeamPick;
+  String get jiraTeamRemove;
   String get jiraTeamPickTitle;
   String jiraTeamPickHint(int max);
   String get jiraTeamNoBoards;

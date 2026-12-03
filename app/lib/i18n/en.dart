@@ -1253,6 +1253,8 @@ class EnStrings extends Strings {
   @override
   final jiraTeamPick = 'Choose boards';
   @override
+  final jiraTeamRemove = 'Remove from menu';
+  @override
   final jiraTeamPickTitle = 'Boards for the team overview';
   @override
   String jiraTeamPickHint(int max) => 'Up to $max boards in the menu';

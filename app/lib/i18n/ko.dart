@@ -1225,6 +1225,8 @@ class KoStrings extends Strings {
   @override
   final jiraTeamPick = '보드 고르기';
   @override
+  final jiraTeamRemove = '메뉴에서 빼기';
+  @override
   final jiraTeamPickTitle = '팀 현황에 볼 보드';
   @override
   String jiraTeamPickHint(int max) => '왼쪽 메뉴에 $max개까지 둘 수 있습니다';
