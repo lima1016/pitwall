@@ -65,12 +65,12 @@ pub struct Session {
     pub pending: Option<PendingRequest>,
     /// observed 세션에서 hook이 오래 오지 않음. 상태는 바꾸지 않는 표시용 플래그.
     pub stale: bool,
-    /// 컨텍스트 창 사용률(0~100, 정수). owned 세션의 statusLine에서만 온다(DESIGN.md 4.5 "세션 컨텍스트").
+    /// 컨텍스트 창 사용률(0~100, 정수). owned 세션의 statusLine에서만 온다.
     /// 아직 모르면 None. 상태가 아니라 표시용 값이다.
     pub context_percent: Option<u8>,
     /// 사용자가 붙인 이름(탭 이름 바꾸기). None이면 화면이 자동 이름을 쓴다. 상태가 아니라 표시용 값이다.
     pub name: Option<String>,
-    /// 세션 그룹 id (DESIGN.md 8.1 "세션 그룹"). 그 세션 프로젝트의 그룹만. None이면 "그룹 없음". 표시용 값이다.
+    /// 세션 그룹 id. 그 세션 프로젝트의 그룹만. None이면 "그룹 없음". 표시용 값이다.
     pub group: Option<String>,
     pub started_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,

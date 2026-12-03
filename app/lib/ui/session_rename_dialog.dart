@@ -1,4 +1,4 @@
-// 탭 이름 바꾸기 창 (DESIGN.md 8.1 "탭 이름 바꾸기"). 비우고 저장하면 자동 이름으로 돌아간다.
+// 탭 이름 바꾸기 창. 비우고 저장하면 자동 이름으로 돌아간다.
 
 import 'package:material_ui/material_ui.dart';
 

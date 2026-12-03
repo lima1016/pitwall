@@ -1,4 +1,4 @@
-// 사이드바 프로젝트 줄의 상태 점 (DESIGN.md 8장, 8.1 M5.3. 웹 Sidebar `statusCounts`와 같은 규칙).
+// 사이드바 프로젝트 줄의 상태 점 (DESIGN.md M5.3. 웹 Sidebar `statusCounts`와 같은 규칙).
 
 import '../api/types.dart';
 import '../i18n/strings.dart';

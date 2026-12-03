@@ -1,4 +1,4 @@
-// 크게 보기 분할 배치와 컨트롤러: 프로젝트마다 배치, 탭이 들어오고 나가는 규칙, 저장 (DESIGN.md 8.1 "분할 화면").
+// 크게 보기 분할 배치와 컨트롤러: 프로젝트마다 배치, 탭이 들어오고 나가는 규칙, 저장.
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/api/runtime.dart';

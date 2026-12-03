@@ -1,4 +1,4 @@
-// 사이드바 트리의 펼침 상태 (DESIGN.md 8.1 "사이드바 트리와 프로젝트 = 터미널" 펼침).
+// 사이드바 트리의 펼침 상태.
 // 펼친 프로젝트 id만 기억하고 바뀔 때마다 앱 설정 파일(`sidebar_expanded`)에 저장한다. 기본은 접힘.
 // 사이드바 전체 접기(`sidebar_collapsed`, 8.1 "사이드바 접기")도 같이 기억한다. 기본은 펼침.
 
@@ -16,7 +16,7 @@ class SidebarTree extends ChangeNotifier {
   final Set<String> _expanded;
   bool _collapsed;
 
-  /// 저장된 프로젝트 순서 (`project_order`, DESIGN.md 8.1 "사이드바 개편").
+  /// 저장된 프로젝트 순서 (`project_order`).
   List<String> _order;
 
   /// 저장된 순서에 있는 것 먼저(그 순서), 없는 것은 들어온 순서대로 뒤에. 모르는 id는 무시한다.

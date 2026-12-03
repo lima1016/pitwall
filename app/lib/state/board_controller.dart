@@ -46,7 +46,7 @@ class CleanupOffer {
   final String label;
 }
 
-/// 빌드 결과 복사 알림 한 줄 (DESIGN.md M6.1 "빌드 결과 메인으로 복사").
+/// 빌드 결과 복사 알림 한 줄.
 class ArtifactNotice {
   const ArtifactNotice(this.message, {this.failed = false});
   final String message;
@@ -60,7 +60,7 @@ class NotConnectedException implements Exception {
   String toString() => L.notConnected;
 }
 
-/// 가운데 영역: 세션 보드(크게 보기 포함) 또는 정리 대시보드(M6.9) (DESIGN.md 8.1 "M5.4 대시보드").
+/// 가운데 영역: 세션 보드(크게 보기 포함) 또는 정리 대시보드(M6.9).
 enum AppView { board, dashboard, jira }
 
 /// 크게 보기 오른쪽 패널 탭.
@@ -172,7 +172,7 @@ class BoardController extends ChangeNotifier {
   }
 
   /// 살아 있는 세션이 없는 프로젝트를 눌렀을 때 터미널 자리에 보이는 빈 화면의 프로젝트 id
-  /// (DESIGN.md 8.1 "사이드바 트리와 프로젝트 = 터미널"). 크게 보기 중이면 null.
+  ///. 크게 보기 중이면 null.
   String? _projectHome;
   String? get projectHome => _focusKey == null ? _projectHome : null;
 
@@ -194,7 +194,7 @@ class BoardController extends ChangeNotifier {
     _notify();
   }
 
-  /// 크게 보기의 칸 배치 (DESIGN.md 8.1 "분할 화면", orca 방식). 프로젝트마다 하나(미분류는 null 키).
+  /// 크게 보기의 칸 배치 (orca 방식). 프로젝트마다 하나(미분류는 null 키).
   /// 보드로 나가도, 다른 프로젝트로 옮겨도 남고, [splitStore]에 저장해 앱을 다시 켜도 복원한다.
   /// 화면에 붙은 배치(지금 프로젝트)만 터미널·구독이 있다.
   final _layouts = <String?, SplitLayout>{};
@@ -409,7 +409,7 @@ class BoardController extends ChangeNotifier {
     _focus(s);
   }
 
-  // ---- 크게 보기 탭 닫기 (DESIGN.md 8.1 "분할 화면" 탭 ×) ----
+  // ---- 크게 보기 탭 닫기 ----
 
   /// 탭 줄에서 닫은 observed 세션 key. 다시 열면([openSession]) 돌아온다. 저장하지 않는다.
   final _closedTabs = <String>{};
@@ -431,7 +431,7 @@ class BoardController extends ChangeNotifier {
     _dropTabs(layout, [key]);
   }
 
-  // ---- 권한에 답한 뒤 갈 곳 (DESIGN.md 8.1 "답한 뒤 칩", 2026-12-01). 앱 메모리에만 둔다. ----
+  // ---- 권한에 답한 뒤 갈 곳 (DESIGN.md 2026-12-01). 앱 메모리에만 둔다. ----
 
   /// 지금 세션 바로 전에 크게 보던 세션 key. 보드에서 열었으면 null.
   String? _previousKey;
@@ -491,7 +491,7 @@ class BoardController extends ChangeNotifier {
     _notify();
   }
 
-  // ---- 보드 필터와 보기 (DESIGN.md 8.1 "M6.0 UI 개편" 보드). 크게 보기를 다녀와도 남는다. 저장하지 않는다. ----
+  // ---- 보드 필터와 보기. 크게 보기를 다녀와도 남는다. 저장하지 않는다. ----
 
   StatusGroup? _boardGroup;
   bool _boardList = false;
@@ -514,7 +514,7 @@ class BoardController extends ChangeNotifier {
     _notify();
   }
 
-  // ---- 크게 보기 오른쪽 패널 (DESIGN.md 8.1 "분할 화면" 2026-12-01 오른쪽 패널). 저장하지 않는다. ----
+  // ---- 크게 보기 오른쪽 패널. 저장하지 않는다. ----
 
   bool? _rightPanel;
 
@@ -527,7 +527,7 @@ class BoardController extends ChangeNotifier {
     _notify();
   }
 
-  /// 오른쪽 패널 탭. 처음엔 [파일] (DESIGN.md 8.1 "2026-12-01 오른쪽 패널 파일 탭"). 저장하지 않는다.
+  /// 오른쪽 패널 탭. 처음엔 [파일]. 저장하지 않는다.
   RightPanelTab _rightPanelTab = RightPanelTab.files;
   RightPanelTab get rightPanelTab => _rightPanelTab;
 
@@ -589,7 +589,7 @@ class BoardController extends ChangeNotifier {
     return api.removeWorktree(projectId, path);
   }
 
-  // ---- 세션이 끝날 때 정리 안내 (DESIGN.md M6.1 "세션이 끝날 때 정리 안내") ----
+  // ---- 세션이 끝날 때 정리 안내 ----
 
   /// 지금 띄울 안내. 앱 아래 스낵바가 보고 띄운다.
   CleanupOffer? get cleanupOffer => _cleanupOffer;
@@ -631,7 +631,7 @@ class BoardController extends ChangeNotifier {
     _notify();
   }
 
-  /// 빌드 결과 복사 알림 (DESIGN.md M6.1 "빌드 결과 메인으로 복사"). 올 때마다 새 값이라 스낵바가 한 번씩 띄운다.
+  /// 빌드 결과 복사 알림. 올 때마다 새 값이라 스낵바가 한 번씩 띄운다.
   ArtifactNotice? get artifactNotice => _artifactNotice;
   ArtifactNotice? _artifactNotice;
 
@@ -868,7 +868,7 @@ class BoardController extends ChangeNotifier {
     unawaited(jira.reload(api));
   }
 
-  // ---- Claude Code hook 연결 (DESIGN.md 4.1 "앱에서 연결하기", 8.1 "Claude Code 연결 카드", #40) ----
+  // ---- Claude Code hook 연결 (#40) ----
   // 읽기(상태·미리 보기)는 자동으로 해도 되지만, 쓰기(설치·해제)는 사용자가 누른 버튼에서만 부른다.
 
   HookStatus? _hooks;
@@ -889,8 +889,8 @@ class BoardController extends ChangeNotifier {
     _setHooks(next);
   }
 
-  /// 앱을 켜고 처음 hook이 없거나 낡았다고 알게 되면 연결 창을 한 번 바로 연다 (DESIGN.md 8.1
-  /// "Claude Code 연결 카드" 2026-12-01). 쓰기는 여전히 창의 [추가]를 눌러야 한다. 테스트는 끈다.
+  /// 앱을 켜고 처음 hook이 없거나 낡았다고 알게 되면 연결 창을 한 번 바로 연다
+  /// (2026-12-01). 쓰기는 여전히 창의 [추가]를 눌러야 한다. 테스트는 끈다.
   bool hooksPromptEnabled = true;
   bool _hooksPrompted = false;
 
@@ -934,7 +934,7 @@ class BoardController extends ChangeNotifier {
   @visibleForTesting
   void debugSetHooks(HookStatus? s) => _setHooks(s);
 
-  // ---- 확인하지 않은 완료 (DESIGN.md 8.1 "완료 표시", 2026-12-01). 앱 메모리에만 둔다. ----
+  // ---- 확인하지 않은 완료 (DESIGN.md 2026-12-01). 앱 메모리에만 둔다. ----
 
   final _unseenDone = <String>{};
 
@@ -1060,7 +1060,7 @@ class BoardController extends ChangeNotifier {
   final _stopping = <String>{};
   final _dismissing = <String>{};
 
-  /// 중지를 누른 세션(key). 끝난 상태가 되면 자동으로 지운다 (DESIGN.md 8장 "중지하면 카드도 사라진다").
+  /// 중지를 누른 세션(key). 끝난 상태가 되면 자동으로 지운다.
   final _autoDismiss = <String>{};
 
   /// 화면 위쪽 오류 배너. 응답 본문의 서버 오류 문구만 담는다.
@@ -1155,7 +1155,7 @@ class BoardController extends ChangeNotifier {
     }
   }
 
-  // ---- 세션 그룹 (DESIGN.md 8.1 "세션 그룹"). 사용자가 누른 메뉴·끌어 놓기에서만 부른다. ----
+  // ---- 세션 그룹. 사용자가 누른 메뉴·끌어 놓기에서만 부른다. ----
 
   /// 그룹 요청 하나. 실패하면 [actionError]에 알리고 false. 그룹 목록은 끝나면 다시 읽는다.
   Future<bool> _groupCall(Future<void> Function(PitwallApi api) call, {bool reload = true}) async {
@@ -1224,7 +1224,7 @@ class BoardController extends ChangeNotifier {
     }
   }
 
-  /// 보드 "완료" 묶음의 [끝난 세션 지우기] (DESIGN.md 8.1, 2026-12-01). 확인 창은 화면이 띄운다.
+  /// 보드 "완료" 묶음의 [끝난 세션 지우기] (DESIGN.md 2026-12-01). 확인 창은 화면이 띄운다.
   /// 끝난 세션(`ended`/`failed`/`stopped`)만 하나씩 기존 `DELETE /api/sessions/:id`로 지운다(새 API 없음).
   /// 하나가 실패해도 나머지는 계속한다(오류 배너는 마지막 실패).
   Future<void> dismissFinished(Iterable<Session> list) async {
@@ -1337,7 +1337,7 @@ class BoardController extends ChangeNotifier {
   /// 울리지 않는다. 그 밖의 모든 변화에는 이 컨트롤러와 함께 울린다.
   Listenable get shell => _shell;
 
-  // ---- 사이드바·새 세션·프로젝트 관리 (DESIGN.md 8.1 M5.3). 모두 사용자가 누른 버튼에서만 부른다. ----
+  // ---- 사이드바·새 세션·프로젝트 관리 (DESIGN.md M5.3). 모두 사용자가 누른 버튼에서만 부른다. ----
 
   final _quickStarting = <String>{};
 
@@ -1387,7 +1387,7 @@ class BoardController extends ChangeNotifier {
     _notify();
   }
 
-  // ---- 세션 복원 (DESIGN.md 9장 M6.3 "앱 화면: 사이드바 '이어서 하기'") ----
+  // ---- 세션 복원 ----
 
   var _resumable = const <Resumable>[];
   final _resuming = <String>{};
@@ -1519,7 +1519,7 @@ class BoardController extends ChangeNotifier {
     return s;
   }
 
-  /// 한 번 누르기 시작(사이드바 [▶], 탭 [+], 프로젝트 빈 화면·분할 칸 [바로 시작])의 요청 (DESIGN.md 8.1, 2026-12-04):
+  /// 한 번 누르기 시작(사이드바 [▶], 탭 [+], 프로젝트 빈 화면·분할 칸 [바로 시작])의 요청 (DESIGN.md 2026-12-04):
   /// 메인 폴더, 첫 지시 없음. 새 worktree는 새 세션 창에서 고른다.
   CreateSessionRequest quickRequest(String projectId) =>
       CreateSessionRequest(projectId: projectId, location: LaunchLocation.mainFolder);

@@ -1,4 +1,4 @@
-// M6.0 사이드바 (DESIGN.md 8.1 "M6.0 UI 개편" 사이드바): "나를 기다리는 세션" 인박스, 프로젝트 섹션 [+],
+// M6.0 사이드: "나를 기다리는 세션" 인박스, 프로젝트 섹션 [+],
 // 점만 남은 프로젝트 줄, "세션 없음" 줄 없음, 아래쪽 연결 상태 한 줄.
 
 import 'package:flutter/gestures.dart' show PointerDeviceKind;

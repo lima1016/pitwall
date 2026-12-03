@@ -1,4 +1,4 @@
-// 펫 SVG를 층으로 나누기 위한 아주 작은 XML 토크나이저 (DESIGN.md 8.1 "펫 (앱)" 움직이는 SVG).
+// 펫 SVG를 층으로 나누기 위한 아주 작은 XML 토크나이저.
 // 원본 글자에서의 위치(start/end)를 기억해, 요소를 지우거나 시작 태그만 바꾼 새 SVG를 글자 이어 붙이기로 만든다.
 // 검사(checkPetSvg)를 통과한 SVG만 들어온다(DOCTYPE/ENTITY 없음). 깨졌으면 FormatException.
 // Flutter에 의존하지 않는다(isolate에서 쓴다).

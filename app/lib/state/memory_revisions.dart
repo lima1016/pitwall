@@ -1,4 +1,4 @@
-// 프로젝트별 `memory.changed` 번호 (DESIGN.md 8.1 "M5.5 메모리/Git 패널").
+// 프로젝트별 `memory.changed` 번호.
 // 열린 메모리 패널이 자기 프로젝트 번호가 바뀌면 목록을 다시 읽는다. 내용·해시는 담지 않는다.
 
 import 'package:flutter/foundation.dart';

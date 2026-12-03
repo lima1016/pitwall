@@ -1,4 +1,4 @@
-// 사이드바 "이어서 하기" (DESIGN.md 9장 M6.3 "앱 화면: 사이드바 '이어서 하기'", 목업 session-restore.html A).
+// 사이드바 "이어서 하기" (목업 session-restore.html A).
 // 펼친 프로젝트의 세션 줄 아래 머리줄 하나와, 펴면 이어서 할 세션 줄들. 누르는 동작은 사이드바가 컨트롤러에 잇는다.
 
 import 'package:material_ui/material_ui.dart';

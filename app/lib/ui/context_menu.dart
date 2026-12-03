@@ -1,4 +1,4 @@
-// 오른쪽 클릭 메뉴 (DESIGN.md 8.1 "세션 그룹" 오른쪽 클릭 메뉴). 누른 자리에 [MenuAnchor]를 연다.
+// 오른쪽 클릭 메뉴. 누른 자리에 [MenuAnchor]를 연다.
 // 메뉴 모양은 [pwMenuStyle]·[pwMenuItemStyle]과 같게 둔다.
 
 import 'package:material_ui/material_ui.dart';

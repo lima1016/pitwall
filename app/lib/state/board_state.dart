@@ -49,7 +49,7 @@ class Counts {
 }
 
 /// 화면 뼈대(사이드바·상단 바)에 보이는 것은 그대로이고 활동 글자(`current_activity`,
-/// `last_prompt`, `updated_at`)만 바뀐 갱신인지 (DESIGN.md M6.7 "셸 다시 빌드 줄이기").
+/// `last_prompt`, `updated_at`)만 바뀐 갱신인지.
 /// hook은 도구를 쓸 때마다 오므로 작업 중 갱신은 대부분 이것이다. 대기 중인 세션은
 /// 인박스가 `updated_at`을 보이므로 가리지 않는다.
 bool onlyActivityChanged(Session before, Session after) =>

@@ -1,4 +1,4 @@
-// 보드 변화 → 창 제목, 알림, 깜빡임, 알림 클릭 → 크게 보기 (DESIGN.md 8.1 "알림 (앱)").
+// 보드 변화 → 창 제목, 알림, 깜빡임, 알림 클릭 → 크게 보기.
 // 가짜 창(FakeShell)과 네트워크 없는 컨트롤러로 본다.
 
 import 'package:pitwall_app/state/split_layout.dart' show DropEdge;

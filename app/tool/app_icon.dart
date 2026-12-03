@@ -1,4 +1,4 @@
-// 앱 아이콘 만들기 (DESIGN.md 8.1 "M6.0 UI 개편" 앱 아이콘). 패키지 없이 dart:io만 쓴다.
+// 앱 아이콘 만들기. 패키지 없이 dart:io만 쓴다.
 //
 //   cd app && flutter pub run tool/app_icon.dart     (또는 dart run tool/app_icon.dart)
 //

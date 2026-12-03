@@ -1,4 +1,4 @@
-// config.toml [notifications] 읽기 (DESIGN.md 8.1 "알림 (앱)" 설정). 실제 ~/.pitwall은 건드리지 않고 임시 폴더만 쓴다.
+// config.toml [notifications] 읽기. 실제 ~/.pitwall은 건드리지 않고 임시 폴더만 쓴다.
 
 import 'dart:io';
 

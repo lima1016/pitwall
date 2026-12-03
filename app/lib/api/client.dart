@@ -43,7 +43,7 @@ class ApiException implements Exception {
   String toString() => serverMessage ?? 'HTTP $statusCode';
 }
 
-/// `/ws` ping 간격 (DESIGN.md 8.1). 서버(tungstenite)는 ping에 pong을 자동으로 답한다.
+/// `/ws` ping 간격. 서버(tungstenite)는 ping에 pong을 자동으로 답한다.
 const wsPingInterval = Duration(seconds: 15);
 
 class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
@@ -136,7 +136,7 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   Future<void> renameSession(String id, String? name) =>
       _write('PATCH', '/api/sessions/${_seg(id)}', {'name': name});
 
-  /// 세션을 그 프로젝트의 그룹으로 옮긴다(null이면 "그룹 없음"). 이름은 그대로 (DESIGN.md 8.1 "세션 그룹").
+  /// 세션을 그 프로젝트의 그룹으로 옮긴다(null이면 "그룹 없음"). 이름은 그대로.
   Future<void> setSessionGroup(String id, String? group) =>
       _write('PATCH', '/api/sessions/${_seg(id)}', {'group': group});
 
@@ -265,7 +265,7 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   Future<GitSummary> git(String projectId) async =>
       GitSummary.parse(await _json('GET', '/api/projects/${_seg(projectId)}/git'));
 
-  // ---- 읽기 전용 파일 (DESIGN.md 6.1 "파일 API 세부") ----
+  // ---- 읽기 전용 파일 ----
 
   /// worktree `root`의 파일 목록. 그 프로젝트 worktree가 아니면 400, git 실패 422 [ApiException].
   Future<FileListing> files(String projectId, String root) async =>
@@ -300,7 +300,7 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   /// 서버 pid·가동 시간·세션·PTY 수.
   Future<ServerStatus> serverStatus() async => ServerStatus.parse(await _json('GET', '/api/status'));
 
-  // ---- Claude Code hook 설치 (DESIGN.md 4.1 "앱에서 연결하기", #40) ----
+  // ---- Claude Code hook 설치 (#40) ----
 
   /// 설치 상태. 깨진 설정이면 422, 경로를 모르면 503 [ApiException].
   Future<HookStatus> hooksStatus() async =>

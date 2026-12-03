@@ -77,7 +77,7 @@ pub struct AppState {
     pub home_dir: Option<PathBuf>,
     /// 세션 복원 (M6.3, DESIGN.md 5장 `sessions.json`). None이면 꺼짐: 목록은 비고 기록하지 않는다.
     pub restore: Option<Arc<Restore>>,
-    /// hook을 설치할 Claude Code 사용자 설정 파일 (DESIGN.md 4.1 "앱에서 연결하기").
+    /// hook을 설치할 Claude Code 사용자 설정 파일.
     /// 테스트 빌드의 기본값은 None이라 실제 `~/.claude/settings.json`을 건드릴 수 없다. 테스트는 임시 경로를 넣는다.
     pub claude_settings: Option<PathBuf>,
     /// hook 명령에 넣는 pitwall 실행 파일. 기본은 지금 서버 실행 파일. 테스트 빌드 기본값은 None.
@@ -376,7 +376,7 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
     println!("pitwall: listening on http://{addr}/");
 
     // hook은 서버 exe가 아니라 pitwall 홈의 사본을 실행한다. 빌드·업데이트가 실행 중인 exe와 부딪히지 않게
-    // (DESIGN.md 4.1 "hook 실행 파일"). 세션 hook과 전역 hook 설치 둘 다 이 경로를 쓴다.
+    //. 세션 hook과 전역 hook 설치 둘 다 이 경로를 쓴다.
     let home = runtime_path.parent().map(std::path::Path::to_path_buf);
     let exe = std::env::current_exe()
         .ok()
@@ -1012,7 +1012,7 @@ mod tests {
             .unwrap()
     }
 
-    /// 세션 그룹 (DESIGN.md 8.1 "세션 그룹"): 만들기·이름 바꾸기·풀기, PATCH로 옮기기(이름은 그대로),
+    /// 세션 그: 만들기·이름 바꾸기·풀기, PATCH로 옮기기(이름은 그대로),
     /// 풀면 그 그룹의 세션은 "그룹 없음"이 된다. 토큰 필요.
     #[tokio::test]
     async fn session_groups_api() {
@@ -2113,7 +2113,7 @@ mod tests {
         assert_eq!(hook_stdout(port, "s1", dir.path()).await, "");
     }
 
-    // ---- Claude Code hook 설치 (DESIGN.md 4.1 "앱에서 연결하기", #40) ----
+    // ---- Claude Code hook 설치 (#40) ----
 
     /// 임시 설정 파일과 가짜 실행 파일 경로를 넣은 상태. 실제 `~/.claude/settings.json`은 쓰지 않는다.
     fn hooks_state(dir: &std::path::Path) -> (AppState, std::path::PathBuf) {
@@ -2475,7 +2475,7 @@ mod tests {
         assert!(parse(&body)["error"].is_string());
     }
 
-    // ---- worktree 합치기·정리 (DESIGN.md M6.1 "worktree 동작") ----
+    // ---- worktree 합치기·정리 ----
 
     fn git_ok(dir: &std::path::Path, args: &[&str]) {
         let ok = pitwall_core::process::command("git")
@@ -2560,7 +2560,7 @@ mod tests {
         assert!(!other.exists());
     }
 
-    /// 정리 가능 목록 (DESIGN.md M6.1 "정리 가능 표시"): 끝나지 않은 세션이 있는 worktree는 빠진다.
+    /// 정리 가능 목: 끝나지 않은 세션이 있는 worktree는 빠진다.
     #[tokio::test]
     async fn worktree_cleanable_route() {
         let dir = tempfile::tempdir().unwrap();
@@ -2607,7 +2607,7 @@ mod tests {
         );
     }
 
-    // ---- 읽기 전용 파일 API (DESIGN.md 6.1 "파일 API 세부") ----
+    // ---- 읽기 전용 파일 API ----
 
     /// 쿼리 값 퍼센트 인코딩 (영숫자와 `-_.~`만 그대로).
     fn enc(s: &str) -> String {
@@ -3147,7 +3147,7 @@ mod tests {
 
     use serde_json::json;
 
-    // ---- statusLine 컨텍스트 사용률 (DESIGN.md 4.5 "세션 컨텍스트") ----
+    // ---- statusLine 컨텍스트 사용률 ----
 
     fn statusline_req(tag: Option<&str>, body: serde_json::Value) -> Request<Body> {
         let mut r = authed("POST", "/statusline").header(header::CONTENT_TYPE, "application/json");

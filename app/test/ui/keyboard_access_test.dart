@@ -1,4 +1,4 @@
-// 키보드 접근성 (DESIGN.md 8.1 "키보드 접근성", 2026-12-01): 버튼·탭·카드·인박스 줄이
+// 키보드 접근성 (DESIGN.md 2026-12-01): 버튼·탭·카드·인박스 줄이
 // Tab으로 포커스를 받고 Enter/Space로 눌리며, 포커스면 ring 테두리가 보인다.
 
 import 'package:flutter/services.dart' show LogicalKeyboardKey;

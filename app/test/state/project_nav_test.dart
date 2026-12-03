@@ -1,4 +1,4 @@
-// 사이드바 트리·프로젝트 = 터미널·보드 묶음 규칙 (DESIGN.md 8.1 "사이드바 트리와 프로젝트 = 터미널").
+// 사이드바 트리·프로젝트 = 터미널·보드 묶음 규칙.
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/api/types.dart';

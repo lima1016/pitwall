@@ -1,4 +1,4 @@
-// 터미널 경로 Ctrl+클릭 (DESIGN.md 8.1 "경로 Ctrl+클릭"): 줄 글자에서 경로를 찾고, 있는 경로만 탐색기로 연다.
+// 터미널 경로 Ctrl+클: 줄 글자에서 경로를 찾고, 있는 경로만 탐색기로 연다.
 // 터미널 출력은 믿을 수 없는 글자다. 파일은 탐색기에서 고르기만 하고 실행하지 않는다.
 
 import 'dart:io' show FileSystemEntity, FileSystemEntityType, Platform, Process;

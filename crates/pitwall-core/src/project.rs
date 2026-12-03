@@ -60,7 +60,7 @@ impl Default for Config {
 pub struct ProjectEntry {
     pub name: String,
     pub path: PathBuf,
-    /// 세션 그룹 (DESIGN.md 8.1 "세션 그룹"). 비었으면 파일에 쓰지 않는다.
+    /// 세션 그룹. 비었으면 파일에 쓰지 않는다.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<SessionGroup>,
 }

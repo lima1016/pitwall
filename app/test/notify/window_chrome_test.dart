@@ -1,4 +1,4 @@
-// 커스텀 제목 표시줄의 창 명령 (DESIGN.md 8.1 "M6.0 UI 개편" 창 = 상단 바). 런너 대신 가짜 핸들러로 본다.
+// 커스텀 제목 표시줄의 창 명령. 런너 대신 가짜 핸들러로 본다.
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';

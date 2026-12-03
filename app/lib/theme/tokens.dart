@@ -1,4 +1,4 @@
-// 디자인 토큰 (DESIGN.md 8.1). 다크는 Dracula 색이고(8.1 "다크 = Dracula", 웹과 다르다),
+// 디자인 토큰. 다크는 Dracula 색이고(8.1 "다크 = Dracula", 웹과 다르다),
 // 라이트는 같은 이름의 두 번째 세트다(Linear 라이트 톤, 글자 대비 4.5:1 이상).
 // 위젯은 상수 대신 `context.pal`로 지금 테마의 값을 읽는다. 그림자는 쓰지 않는다.
 
@@ -58,7 +58,7 @@ class Palette extends ThemeExtension<Palette> {
   final Color hot, hotBg, ok, bad, badBg;
   final TerminalTheme terminal;
 
-  // M6.0 목업(docs/mockups/ui-refresh.html) 단계: 안쪽 상자 면, 진한 선, 대기 카드 테두리,
+  // M6.0 UI 개편 단계: 안쪽 상자 면, 진한 선, 대기 카드 테두리,
   // 완료·작업 중 pill 바탕, 명령 코드 블록 바탕.
   final Color surface2, lineStrong, hotLine, okBg, run, runBg, termBg;
 
@@ -234,7 +234,7 @@ abstract final class S {
   static const topbarH = 49.0;
 }
 
-/// 폰트 (DESIGN.md 8.1 "M6.0 UI 개편" 글꼴). 앱에 넣은 Pretendard(본문)와 JetBrains Mono(코드)를 쓰고,
+/// 폰트. 앱에 넣은 Pretendard(본문)와 JetBrains Mono(코드)를 쓰고,
 /// 없으면 시스템 폰트로 대체한다. 정적 글꼴이라 510·590은 500·600으로 그린다.
 /// 색을 주지 않으면 DefaultTextStyle(테마의 fg)을 따른다.
 abstract final class F {

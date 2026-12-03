@@ -1,4 +1,4 @@
-// 설정 창 (DESIGN.md 8.1 "M6.0 UI 개편" 설정 창). 상단 바 ⚙에서 연다.
+// 설정 창. 상단 바 ⚙에서 연다.
 // 왼쪽 목록 [일반] [Claude Code] [알림] [서버] [연결된 계정] [업데이트], 오른쪽 내용(칸 제목·설명 + 묶음 카드).
 // 목록 맨 아래에는 늘 앱 버전이 있다. 바꾸면 바로 적용·저장된다. 모양은 8.1 "설정 창 개편", "설정 창 칸 나누기".
 // 펫 설정은 여기 없고 사이드바 아래쪽 줄의 펫 빠른 패널에 있다 (8.1 "펫 (앱)" 빠른 패널, #30).
@@ -325,7 +325,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
     );
   }
 
-  /// "업데이트" 칸 (DESIGN.md M6.6 "화면", M6.8, 8.1 "설정 창 칸 나누기"): 맨 위 카드에 현재 버전(크게)과
+  /// "업데이트" 칸 (DESIGN.md M6.6 "화면", M6.8): 맨 위 카드에 현재 버전(크게)과
   /// [지금 확인]/[업데이트], 그 아래 상태 한 줄. 아래 묶음에 자동 확인 켬/끔과 zip 파일로 설치.
   /// 준비 중이면 진행률, 준비가 실패했거나 지난 업데이트가 끝나지 않았으면 그 이유를 보인다.
   Widget _updateSection(UpdateController u) => ListenableBuilder(
@@ -499,7 +499,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
     },
   );
 
-  /// 알림 켬/끔 (DESIGN.md 8.1 "알림 (앱)"). 바꾸면 바로 앱 설정에 저장되고 다음 알림부터 적용된다.
+  /// 알림 켬/끔. 바꾸면 바로 앱 설정에 저장되고 다음 알림부터 적용된다.
   Widget _notify() {
     final prefs = _notifyPrefs;
     void set(String key, bool on) {

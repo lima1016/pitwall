@@ -1,4 +1,4 @@
-// M6.3 세션 복원이 쓰는 API 타입 (DESIGN.md 6.1 "세션 복원 API 세부").
+// M6.3 세션 복원이 쓰는 API 타입.
 // 파싱 원칙은 types.dart와 같다: 모르는 값에 크래시하지 않고, 못 읽는 항목만 건너뛴다.
 
 import 'launch_types.dart' show lastSegment;

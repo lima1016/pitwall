@@ -74,7 +74,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// 다시 그릴 출력 안에서 터미널 크기가 바뀐 곳 (DESIGN.md 4.5 "크기 기록").
+/// 다시 그릴 출력 안에서 터미널 크기가 바뀐 곳.
 /// `offset` 바이트부터는 `cols`×`rows` 터미널에 그린 출력이다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct SizeMark {
@@ -88,7 +88,7 @@ pub struct SizeMark {
 pub struct RingBuffer {
     buf: VecDeque<u8>,
     cap: usize,
-    /// 밀려난 출력으로 본 "버퍼 맨 앞 시점"의 터미널 모드 (DESIGN.md 4.5 "터미널 모드 복원").
+    /// 밀려난 출력으로 본 "버퍼 맨 앞 시점"의 터미널 모드.
     start_modes: ModeTracker,
     /// 지금까지 넣은 바이트 수. 버퍼 맨 앞의 절대 위치는 `end - buf.len()`.
     end: u64,
@@ -168,7 +168,7 @@ impl RingBuffer {
 
     /// [`replay`](Self::replay)와 그 안에서 크기가 바뀐 곳. 첫 표시는 맨 앞(0) 시점의 크기다.
     /// 다시 붙는 터미널이 지난 출력을 그때 크기로 그리게 한다. 지금 크기로만 그리면 크기가 바뀔 때마다
-    /// 다시 그린 화면이 스크롤백에 겹쳐 쌓인다 (DESIGN.md 4.5 "크기 기록").
+    /// 다시 그린 화면이 스크롤백에 겹쳐 쌓인다.
     pub fn replay_with_sizes(&self) -> (Vec<u8>, Vec<SizeMark>) {
         let mut out = self.start_modes.restore_sequence();
         let prefix = out.len();
@@ -231,7 +231,7 @@ pub type ExitCallback = Box<dyn FnOnce(bool) + Send>;
 /// attach 결과: 지금까지의 출력과, 그 뒤 출력을 받을 구독. 둘 사이에 빠지거나 겹치는 바이트가 없다.
 pub struct Attachment {
     pub backlog: Vec<u8>,
-    /// `backlog` 안에서 터미널 크기가 바뀐 곳 (DESIGN.md 4.5 "크기 기록").
+    /// `backlog` 안에서 터미널 크기가 바뀐 곳.
     pub sizes: Vec<SizeMark>,
     pub live: broadcast::Receiver<Arc<[u8]>>,
 }
@@ -451,7 +451,7 @@ impl PtyManager {
     }
 
     /// 터미널 크기를 바꾼다. 쓰기와 잠금을 나눠 막힌 입력을 기다리지 않는다.
-    /// 바꾼 크기는 링버퍼에 표시해 다시 붙는 터미널이 그 뒤 출력을 이 크기로 그리게 한다 (DESIGN.md 4.5 "크기 기록").
+    /// 바꾼 크기는 링버퍼에 표시해 다시 붙는 터미널이 그 뒤 출력을 이 크기로 그리게 한다.
     pub fn resize(&self, tag: Uuid, cols: u16, rows: u16) -> Result<(), PtyError> {
         let pty = self.get(tag)?;
         {
@@ -637,7 +637,7 @@ mod tests {
         assert!(r.snapshot().ends_with(b"\x1b[?1049l"));
     }
 
-    /// 크기 표시 (DESIGN.md 4.5 "크기 기록"): 다시 그릴 때 그 크기로 그리도록 바이트 위치와 함께 준다.
+    /// 크기 표: 다시 그릴 때 그 크기로 그리도록 바이트 위치와 함께 준다.
     #[test]
     fn sizes_are_marked_at_byte_positions() {
         let mut r = RingBuffer::new(64);

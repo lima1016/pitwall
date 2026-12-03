@@ -1,4 +1,4 @@
-//! hook 전용 실행 파일 사본 (DESIGN.md 4.1 "hook 실행 파일").
+//! hook 전용 실행 파일 사본.
 //!
 //! Claude Code는 이벤트마다 hook 명령으로 pitwall을 실행한다. Windows는 실행 중인 exe를 덮어쓰지
 //! 못하게 하므로, hook이 서버 exe를 직접 가리키면 빌드·업데이트가 "Access is denied"로 부딪힌다.

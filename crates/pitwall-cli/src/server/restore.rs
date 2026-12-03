@@ -1,4 +1,4 @@
-//! 세션 복원 API와 기록 작업 (DESIGN.md 6.1 "세션 복원 API 세부", 5장 `sessions.json`, M6.3).
+//! 세션 복원 API와 기록 작업 (DESIGN.md 5장 `sessions.json`, M6.3).
 
 use std::sync::Arc;
 

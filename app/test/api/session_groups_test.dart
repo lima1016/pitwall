@@ -1,4 +1,4 @@
-// 세션 그룹 (DESIGN.md 8.1 "세션 그룹", 6.1 `/api/projects/:id/groups`, `PATCH /api/sessions/:id`).
+// 세션 그룹 (DESIGN.md 6.1 `/api/projects/:id/groups`, `PATCH /api/sessions/:id`).
 // 파싱, 사이드바 나누기, REST 경로·본문.
 
 import 'dart:convert';

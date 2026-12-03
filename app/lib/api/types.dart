@@ -135,13 +135,13 @@ class Session {
   final DateTime? startedAt;
   final DateTime? updatedAt;
 
-  /// 컨텍스트 창 사용률 0~100 (DESIGN.md 4.5 "세션 컨텍스트"). owned 세션의 statusLine에서만 온다. 모르면 null.
+  /// 컨텍스트 창 사용률 0~100. owned 세션의 statusLine에서만 온다. 모르면 null.
   final int? contextPercent;
 
   /// 사용자가 붙인 이름(서버 `name`, 탭 이름 바꾸기). 없으면 null이고 [name]은 자동 이름이다.
   final String? customName;
 
-  /// 세션 그룹 id (서버 `group`, DESIGN.md 8.1 "세션 그룹"). 없으면 "그룹 없음".
+  /// 세션 그룹 id (서버 `group`). 없으면 "그룹 없음".
   final String? group;
 
   /// id가 없으면 null (이 항목만 건너뛴다).
@@ -187,7 +187,7 @@ class Session {
   bool get canStop => isOwned && !status.isFinished;
 
   /// 보드에서 지울 수 있는 세션: 끝났거나, 오래 소식 없는(`stale`) observed 세션.
-  /// 서버 `DELETE /api/sessions/:id` 규칙과 같다 (DESIGN.md 2.1, 8.1). owned는 끝나야 한다.
+  /// 서버 `DELETE /api/sessions/:id` 규칙과 같다 (DESIGN.md 2.1). owned는 끝나야 한다.
   bool get canDismiss => status.isFinished || (origin is ObservedOrigin && stale);
 
   /// 끝난 owned 세션 (이어서 하기 목록에 들어갈 수 있다, M6.3).
@@ -212,7 +212,7 @@ DateTime? _date(Object? v) => v is String ? DateTime.tryParse(v) : null;
 
 String? _nonEmpty(String? v) => v == null || v.isEmpty ? null : v;
 
-/// 프로젝트 안의 세션 그룹 (DESIGN.md 8.1 "세션 그룹"). 세션에는 [id]만 남는다.
+/// 프로젝트 안의 세션 그룹. 세션에는 [id]만 남는다.
 class SessionGroup {
   const SessionGroup({required this.id, required this.name});
   final String id;
@@ -250,7 +250,7 @@ class ProjectSummary {
   final int sessionCount;
   final int waitingCount;
 
-  /// 세션 그룹(만든 순서, DESIGN.md 8.1 "세션 그룹"). 없으면 빈 목록이고 사이드바는 예전 모양이다.
+  /// 세션 그룹(만든 순서). 없으면 빈 목록이고 사이드바는 예전 모양이다.
   final List<SessionGroup> groups;
 
   static ProjectSummary? fromJson(Object? json) {
@@ -366,7 +366,7 @@ class PtyOutputEvent extends BoardEvent {
 }
 
 /// 다시 그릴 출력 안에서 터미널 크기가 바뀐 곳: [offset] 바이트부터는 [cols]×[rows]로 그린 출력이다
-/// (DESIGN.md 4.5 "크기 기록", 6.2 `pty.output.sizes`).
+/// (DESIGN.md 6.2 `pty.output.sizes`).
 class SizeMark {
   const SizeMark({required this.offset, required this.cols, required this.rows});
   final int offset;
@@ -429,7 +429,7 @@ class MemoryChanged extends BoardEvent {
   final String path;
 }
 
-/// worktree 빌드 결과를 메인 폴더로 복사했다 (DESIGN.md M6.1 "빌드 결과 메인으로 복사").
+/// worktree 빌드 결과를 메인 폴더로 복사했다.
 /// [error]가 있으면 복사하지 못했다.
 class ArtifactCopied extends BoardEvent {
   const ArtifactCopied({required this.projectId, required this.file, required this.dir, required this.dest, this.error});

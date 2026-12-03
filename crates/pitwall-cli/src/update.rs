@@ -1,4 +1,4 @@
-//! `pitwall update-apply` (DESIGN.md M6.8 "`pitwall update-apply`", M6.10 "진행 창").
+//! `pitwall update-apply` (DESIGN.md M6.10 "진행 창").
 //!
 //! 앱이 `<target>.update\new`에 새 버전을 풀어 두고, 설치된 `pitwall.exe`를 `<target>.update\apply.exe`로
 //! 복사해 이 명령을 띄운 뒤 끝난다. 여기서는 폴더 이름 바꾸기 두 번으로 교체하고, 실패하면 되돌린다.

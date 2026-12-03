@@ -69,7 +69,7 @@ struct PtyOutput<'a> {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     reset: bool,
     /// 다시 그릴 출력(attach 때 링버퍼, `reset`)에서 크기가 바뀐 곳. 클라이언트는 `offset` 바이트부터를
-    /// 그 크기로 그린 뒤 자기 크기로 돌아간다. 실시간 출력에는 없다 (DESIGN.md 4.5 "크기 기록", 6.2).
+    /// 그 크기로 그린 뒤 자기 크기로 돌아간다. 실시간 출력에는 없다 (DESIGN.md 6.2).
     #[serde(skip_serializing_if = "<[SizeMark]>::is_empty")]
     sizes: &'a [SizeMark],
 }

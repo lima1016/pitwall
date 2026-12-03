@@ -1,4 +1,4 @@
-// 사이드바 트리 펼침 상태와 저장 (DESIGN.md 8.1 "사이드바 트리와 프로젝트 = 터미널" 펼침).
+// 사이드바 트리 펼침 상태와 저장.
 
 import 'dart:convert';
 import 'dart:io';
@@ -131,7 +131,7 @@ void main() {
     expect(SettingsStore(file).loadSidebarCollapsed(), isTrue);
   });
 
-  // 프로젝트 순서 (DESIGN.md 8.1 "사이드바 개편").
+  // 프로젝트 순서.
   group('project_order', () {
     test('정렬하지 않고 그대로 저장하고, 다른 필드는 그대로', () async {
       file.parent.createSync(recursive: true);

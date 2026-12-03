@@ -1,4 +1,4 @@
-// 좁은 창에서 겹쳐 뜨는 오른쪽 패널: 그림자 없이 `lineStrong` 선으로 층을 나눈다 (DESIGN.md 8.1 "테마 토큰", 2026-12-01).
+// 좁은 창에서 겹쳐 뜨는 오른쪽 패널: 그림자 없이 `lineStrong` 선으로 층을 나눈다 (DESIGN.md 2026-12-01).
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';

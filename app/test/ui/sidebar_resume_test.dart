@@ -1,4 +1,4 @@
-// M6.3 세션 복원 사이드바 (DESIGN.md 9장 M6.3 "앱 화면: 사이드바 '이어서 하기'", 목업 session-restore.html A):
+// M6.3 세션 복원 사이드바 (목업 session-restore.html A):
 // 펼친 프로젝트 아래 "이어서 하기 N" 머리줄, 펴면 세션 줄, 올리면 [이어서] [×].
 
 import 'package:flutter_test/flutter_test.dart';

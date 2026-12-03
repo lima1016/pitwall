@@ -1,4 +1,4 @@
-// 크게 보기 분할: 칸마다 탭 줄 (DESIGN.md 8.1 "분할 화면", orca 방식). 앱 자체 단축키는 없다(13장 2026-12-01).
+// 크게 보기 분할: 칸마다 탭 줄 (orca 방식). 앱 자체 단축키는 없다(13장 2026-12-01).
 
 import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
 import 'package:flutter/gestures.dart' show PointerDeviceKind, kMiddleMouseButton, kSecondaryButton;

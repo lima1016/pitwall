@@ -34,7 +34,7 @@ pub fn hook_command(exe: &Path, kind: HookKind) -> String {
 /// 세션 hook으로 실행될 때 `pitwall hook <event>` 뒤에 붙는 표시 (DESIGN.md 4.5 "세션 hook").
 pub const SESSION_FLAG: &str = "--session";
 
-/// owned 세션의 statusLine 명령 (DESIGN.md 4.5 "세션 컨텍스트"). hook 명령처럼 `/` 경로를 따옴표로 감싼다.
+/// owned 세션의 statusLine 명령. hook 명령처럼 `/` 경로를 따옴표로 감싼다.
 pub fn statusline_command(exe: &Path) -> String {
     let exe = exe.to_string_lossy().replace('\\', "/");
     format!("\"{exe}\" statusline")
@@ -195,7 +195,7 @@ fn read_settings(path: &Path) -> Result<Option<String>, InitError> {
     }
 }
 
-/// hook 설치 상태 (DESIGN.md 4.1 "앱에서 연결하기").
+/// hook 설치 상태.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum HookState {
@@ -505,7 +505,7 @@ mod tests {
         }
     }
 
-    /// owned 세션의 상태 줄은 `pitwall statusline` (DESIGN.md 4.5 "세션 컨텍스트").
+    /// owned 세션의 상태 줄은 `pitwall statusline`.
     #[test]
     fn session_settings_set_the_statusline_command() {
         let v = session_settings(&exe());

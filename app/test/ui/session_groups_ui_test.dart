@@ -1,4 +1,4 @@
-// 사이드바 세션 그룹 (DESIGN.md 8.1 "세션 그룹" v2): 그룹 없는 세션이 맨 위, 그룹 폴더, 접기, 끌어 넣기·빼기,
+// 사이드바 세션 그: 그룹 없는 세션이 맨 위, 그룹 폴더, 접기, 끌어 넣기·빼기,
 // 그룹 끌어 순서 바꾸기, 오른쪽 클릭 메뉴, 줄 안 이름 입력칸. 그룹이 없는 프로젝트는 예전 모양.
 
 import 'package:flutter/gestures.dart' show kSecondaryMouseButton, PointerDeviceKind;

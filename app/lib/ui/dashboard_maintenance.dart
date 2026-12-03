@@ -1,4 +1,4 @@
-// M6.9 대시보드 본문 (DESIGN.md 9장 M6.9 "앱 화면"): 큰 숫자 타일 4개와 디스크 패널.
+// M6.9 대시보드 본: 큰 숫자 타일 4개와 디스크 패널.
 // 상태는 MaintenanceLoader 하나가 갖고, 여기는 그리기와 확인 창만 한다.
 
 import 'package:material_ui/material_ui.dart';

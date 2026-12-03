@@ -1,4 +1,4 @@
-// pitwall로 가져오기 (DESIGN.md 6.1 `POST /api/sessions/:id/adopt`, M6.3 "pitwall로 가져오기"):
+// pitwall로 가져오기 (DESIGN.md 6.1 `POST /api/sessions/:id/adopt`):
 // 끝난 observed 세션만 가져올 수 있고, 성공하면 받은 세션 크게 보기를 연다. 가짜 HttpServer로 확인한다.
 
 import 'dart:async';

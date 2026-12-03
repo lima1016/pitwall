@@ -65,7 +65,7 @@ class MainArea extends StatelessWidget {
     final focused = controller.focused;
     final live = _live(controller);
     final jira = this.jira;
-    // 크게 보기는 머리줄 없이 탭 줄부터 (DESIGN.md 8.1, 13장 2026-12-01). 돌아가기는 사이드바 "전체 세션".
+    // 크게 보기는 머리줄 없이 탭 줄부터 (DESIGN.md 13장 2026-12-01). 돌아가기는 사이드바 "전체 세션".
     final Widget? leading;
     final Widget body;
     if (!live) {
@@ -92,19 +92,19 @@ class MainArea extends StatelessWidget {
         ),
       );
     } else if (controller.view == AppView.dashboard) {
-      // 대시보드가 크게 보기보다 우선한다 (DESIGN.md 8.1 "M5.4 대시보드").
+      // 대시보드가 크게 보기보다 우선한다.
       leading = DashboardLeading(controller: controller);
       body = Dashboard(key: const ValueKey('dashboard'), controller: controller);
     } else if (focused != null) {
       leading = null;
       body = FocusScreen(controller: controller, session: focused);
     } else if (_homeProject() case final pr?) {
-      // 살아 있는 세션이 없는 프로젝트: 터미널 자리에 빈 화면 (DESIGN.md 8.1 "사이드바 트리와 프로젝트 = 터미널").
+      // 살아 있는 세션이 없는 프로젝트: 터미널 자리에 빈 화면.
       leading = ProjectHomeHeader(project: pr);
       body = ProjectHome(key: ValueKey('home-${pr.id}'), controller: controller, project: pr);
     } else {
       leading = _BoardHeader(controller: controller);
-      // hook이 없거나 경로가 낡았으면 보드(빈 상태 포함) 위에 연결 카드 (DESIGN.md 8.1 "Claude Code 연결 카드").
+      // hook이 없거나 경로가 낡았으면 보드(빈 상태 포함) 위에 연결 카드.
       // 오른쪽에 worktree 패널 (13장 2026-12-01: worktree는 대시보드가 아니라 "전체 세션" 보드에서 본다).
       body = BoardWithWorktrees(
         controller: controller,
@@ -118,7 +118,7 @@ class MainArea extends StatelessWidget {
       );
     }
     final error = controller.actionError;
-    // hook이 없으면 처음 한 번 연결 창을 바로 연다 (DESIGN.md 8.1 "Claude Code 연결 카드" 2026-12-01).
+    // hook이 없으면 처음 한 번 연결 창을 바로 연다.
     return HooksAutoPrompt(
       controller: controller,
       child: Column(
@@ -227,7 +227,7 @@ class _BoardHeader extends StatelessWidget {
   }
 }
 
-/// 보드 (DESIGN.md 8.1 "M6.0 UI 개편" 보드): 머리줄(제목·요약·필터·보기 전환) + 상태 묶음
+/// 보: 머리줄(제목·요약·필터·보기 전환) + 상태 묶음
 /// (나를 기다림 / 작업 중 / 완료). 카드 보기에서는 대기·작업 중이 카드, 완료가 목록 줄. 목록 보기는 모두 줄.
 class BoardGrid extends StatelessWidget {
   const BoardGrid({super.key, required this.controller});
@@ -318,7 +318,7 @@ class BoardGrid extends StatelessWidget {
         final width = box.maxWidth - _padX * 2;
         final cols = ((width + _gap) / (_minCard + _gap)).floor().clamp(1, 6);
         final cardWidth = ((width - _gap * (cols - 1)) / cols).floorToDouble();
-        // 프로젝트별로 묶는다 (DESIGN.md 8.1 "보드 프로젝트별 묶기"). 상태 필터는 먼저 적용한다.
+        // 프로젝트별로 묶는다. 상태 필터는 먼저 적용한다.
         final projects = groupByProject(only == null ? list : groups[only]!, [for (final pr in board.projects) pr.id]);
         return SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(_padX, 18, _padX, 28),
@@ -525,7 +525,7 @@ class _ProjectHeader extends StatelessWidget {
   }
 }
 
-/// 크게 보기 (DESIGN.md 8.1 "M5.2 크게 보기").
+/// 크게 보기.
 class FocusView extends StatelessWidget {
   const FocusView({
     super.key,
@@ -574,7 +574,7 @@ class FocusView extends StatelessWidget {
               session: s,
               busy: controller.isAnswering(s),
               onAnswer: (d, m) {
-                // 답한 뒤 "다음 대기 / 이전 세션" 칩 (DESIGN.md 8.1, 2026-12-01).
+                // 답한 뒤 "다음 대기 / 이전 세션" 칩 (DESIGN.md 2026-12-01).
                 controller.noteAnswered(s);
                 controller.answerPermission(s, d, message: m);
               },

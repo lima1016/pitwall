@@ -1,4 +1,4 @@
-// 사이드바 트리의 줄들 (DESIGN.md 8.1 "사이드바 트리와 프로젝트 = 터미널"):
+// 사이드바 트리의 줄:
 // 프로젝트 줄 맨 앞 펼침 꺾쇠, 펼친 프로젝트 아래 세션 줄과 "끝난 N개" 줄, 세로 안내선.
 // 줄을 누르는 동작(세션 열기, 바로 시작)은 사이드바가 컨트롤러에 잇는다. 여기서는 그리기만 한다.
 
@@ -59,7 +59,7 @@ class TreeChevron extends StatelessWidget {
   }
 }
 
-/// 프로젝트 색 둥근 사각 아이콘(이름 첫 글자, DESIGN.md 8.1 "사이드바 개편"). 바탕은 그 색 알파 [projectTintAlpha].
+/// 프로젝트 색 둥근 사각 아이콘(이름 첫 글자). 바탕은 그 색 알파 [projectTintAlpha].
 class ProjectAvatar extends StatelessWidget {
   const ProjectAvatar({super.key, required this.projectId, required this.name, this.size = 20});
   final String projectId;
@@ -93,7 +93,7 @@ class SidebarGuide extends StatelessWidget {
   final Widget child;
   final Color color;
 
-  /// 세션 그룹 안 줄(DESIGN.md 8.1 "세션 그룹" 모양): 안내선은 프로젝트 자리에 두고 내용만 이만큼 더 들인다.
+  /// 세션 그룹 안 줄: 안내선은 프로젝트 자리에 두고 내용만 이만큼 더 들인다.
   /// 0보다 크면 그룹 폴더 꺾쇠 아래에 흐린 1px 선을 하나 더 긋는다.
   final double inset;
 
@@ -123,7 +123,7 @@ class SidebarGuide extends StatelessWidget {
   }
 }
 
-/// 프로젝트 트리 끝의 "끝난 N개" 줄 (DESIGN.md 8.1 "끝난 세션 정리", 2026-12-01). 누르면 끝난 세션 줄을 펴고 접는다.
+/// 프로젝트 트리 끝의 "끝난 N개" 줄 (DESIGN.md 2026-12-01). 누르면 끝난 세션 줄을 펴고 접는다.
 class SidebarEndedToggle extends StatelessWidget {
   const SidebarEndedToggle({
     super.key,
@@ -195,10 +195,10 @@ class SidebarSessionRow extends StatelessWidget {
   /// 그룹 안 세션이면 한 단계 들인다 ([SidebarGuide.inset]).
   final double inset;
 
-  /// 프로젝트 색 (DESIGN.md 8.1 "사이드바 개편"): 안내선(알파 0.45), 지금 세션의 강조선과 배경(알파 0.14).
+  /// 프로젝트 : 안내선(알파 0.45), 지금 세션의 강조선과 배경(알파 0.14).
   final Color tint;
 
-  /// 끝났는데 아직 열어 보지 않았다 (DESIGN.md 8.1 "완료 표시"): 줄 끝에 점.
+  /// 끝났는데 아직 열어 보지 않았: 줄 끝에 점.
   final bool unseen;
 
   /// 지금 크게 보는 세션 (분할이면 활성 칸).
@@ -221,7 +221,7 @@ class SidebarSessionRow extends StatelessWidget {
     final nameColor = selected ? p.fg : (open ? p.fg2 : (finished ? p.muted : p.fg2));
     final nameWeight = selected ? 590.0 : 400.0;
 
-    // 2026-12-02: 상태 글자는 대기 pill만. 그 밖의 상태는 점·체크로 본다 (DESIGN.md 8.1 트리).
+    // 2026-12-02: 상태 글자는 대기 pill만. 그 밖의 상태는 점·체크로 본다.
     final Widget? status = waiting
         ? Container(
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
@@ -304,23 +304,23 @@ class SidebarSessionRow extends StatelessWidget {
   }
 }
 
-/// 사이드바에서 끄는 세션 (DESIGN.md 8.1 "세션 그룹" 옮기기). 크게 보기 칸의 탭 끌기(`Session`)와 섞이지 않게 따로 감싼다.
+/// 사이드바에서 끄는 세션. 크게 보기 칸의 탭 끌기(`Session`)와 섞이지 않게 따로 감싼다.
 class SidebarSessionDrag {
   const SidebarSessionDrag(this.session);
   final Session session;
 }
 
-/// 사이드바에서 끄는 세션 그룹 (DESIGN.md 8.1 "세션 그룹" 그룹 순서). 같은 프로젝트 안에서만 놓인다.
+/// 사이드바에서 끄는 세션 그룹. 같은 프로젝트 안에서만 놓인다.
 class SidebarGroupDrag {
   const SidebarGroupDrag(this.projectId, this.groupId);
   final String projectId;
   final String groupId;
 }
 
-/// 그룹 안 세션 줄의 들임 (DESIGN.md 8.1 "세션 그룹" 모양: 한 단계 12px).
+/// 그룹 안 세션 줄의 들임.
 const groupInset = 12.0;
 
-/// 그룹 폴더 줄 (DESIGN.md 8.1 "세션 그룹" 모양 v2): 꺾쇠 + 폴더 아이콘 + 이름 + 살아 있는 세션 수.
+/// 그룹 폴더 : 꺾쇠 + 폴더 아이콘 + 이름 + 살아 있는 세션 수.
 /// [editing]이면 이름 자리가 입력칸이 된다(새 그룹 줄도 같은 위젯). 오른쪽 클릭 메뉴는 [menu],
 /// [drag]가 있으면 끌어서 그룹 순서를 바꾼다.
 class SidebarGroupHeader extends StatelessWidget {
@@ -438,7 +438,7 @@ Widget dragChip(BuildContext context, String label, {IconData? icon}) {
   );
 }
 
-/// 줄 안 그룹 이름 입력칸 (DESIGN.md 8.1 "세션 그룹" 만들기·이름 바꾸기). Enter·다른 곳 누르기 = [onSubmit],
+/// 줄 안 그룹 이름 입력칸. Enter·다른 곳 누르기 = [onSubmit],
 /// Esc = [onCancel], 비었으면 [onCancel]. 40자(글자 수)에서 더 입력되지 않는다.
 class GroupNameField extends StatefulWidget {
   const GroupNameField({super.key, required this.initial, required this.onSubmit, required this.onCancel});
@@ -516,7 +516,7 @@ class _GroupNameFieldState extends State<GroupNameField> {
 /// 서버와 같은 그룹 이름 글자 수 상한 (`pitwall-core` `GROUP_NAME_MAX_CHARS`).
 const groupNameMaxChars = 40;
 
-/// 세션·그룹을 놓는 자리 (DESIGN.md 8.1 "세션 그룹" 옮기기·그룹 순서). 그룹 폴더 하나(줄 + 그 세션들)나
+/// 세션·그룹을 놓는 자리. 그룹 폴더 하나(줄 + 그 세션들)나
 /// 그룹 없는 세션 묶음 하나를 감싼다. 세션을 놓으면 [onDropSession](accent 테두리), 그룹을 놓으면 위·아래 절반에
 /// 따라 [onDropGroup](놓일 쪽에 2px accent 선). [groupId]가 null이면 그룹 없는 묶음이라 그룹은 받지 않는다.
 class SidebarDropZone extends StatefulWidget {
