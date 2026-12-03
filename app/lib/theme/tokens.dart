@@ -58,7 +58,7 @@ class Palette extends ThemeExtension<Palette> {
   final Color hot, hotBg, ok, bad, badBg;
   final TerminalTheme terminal;
 
-  // M6.0 목업(docs/mockups/ui-refresh.html) 단계: 안쪽 상자 면, 진한 선, 대기 카드 테두리,
+  // M6.0 UI 개편 단계: 안쪽 상자 면, 진한 선, 대기 카드 테두리,
   // 완료·작업 중 pill 바탕, 명령 코드 블록 바탕.
   final Color surface2, lineStrong, hotLine, okBg, run, runBg, termBg;
 

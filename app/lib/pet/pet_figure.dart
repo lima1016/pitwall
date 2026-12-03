@@ -94,7 +94,7 @@ const petBakeBudgetPixels = 12 * 1024 * 1024;
 /// 굽는 비트맵 한 변의 픽셀 수. 화면 픽셀(`size × dpr`)의 1.25배로 굽는다:
 /// 상태 움직임(대기 1.08배, 위로 뜰 때 소수 픽셀 이동)과 층 애니메이션(확대·회전)이 비트맵을 늘리거나
 /// 다시 보간하므로, 화면 크기 그대로 구우면 흐리고 계단이 진다. 줄여 그리는 쪽은 밉맵(medium)이라 선명하다.
-/// 2배였을 때는 층 32장 펫이 매 프레임 텍스처를 4배 읽었다(docs/perf/2026-12-02).
+/// 2배였을 때는 층 32장 펫이 매 프레임 텍스처를 4배 읽었다(2026-12-02 측정).
 /// [count]장 합이 [petBakeBudgetPixels]를 넘으면 줄이되 화면 픽셀 밑으로는 내리지 않는다.
 int petBakePixels(double size, double dpr, int count) {
   final screen = math.max(1, (size * dpr).round());
@@ -179,7 +179,7 @@ bool _visible(AppLifecycleState? s) =>
     s == null || s == AppLifecycleState.resumed || s == AppLifecycleState.inactive;
 
 /// inactive(포커스만 잃음)가 이만큼 이어지면 멈춘다 (DESIGN.md 8.1 "펫" CPU). 뒤에 있는 창이 펫 때문에
-/// 창 전체를 계속 다시 그리지 않게 짧게 둔다(docs/perf/2026-12-02).
+/// 창 전체를 계속 다시 그리지 않게 짧게 둔다(2026-12-02 측정).
 const petInactiveGrace = Duration(seconds: 3);
 
 class _PetFigureState extends State<PetFigure> {
@@ -470,7 +470,7 @@ class _PetFigureState extends State<PetFigure> {
     final viewToBox = layered ? art!.viewToBox(size) : PetAffine.identity;
     // 구운 비트맵이 모두 있으면 불투명도(층 애니메이션 × 상태 움직임)를 RawImage 그리기 알파로 준다:
     // Opacity 위젯은 층마다 합성 레이어(OpacityLayer + 따로 녹화한 picture)를 만들어 32층이면 프레임마다
-    // 수십 개가 생겼다(docs/perf/2026-12-02). 굽기 전(SvgPicture)에만 Opacity를 쓴다.
+    // 수십 개가 생겼다(2026-12-02 측정). 굽기 전(SvgPicture)에만 Opacity를 쓴다.
     final imaged = baked != null && baked.isNotEmpty && (!layered || baked.length >= layers.length);
     // 아직 굽지 못한 층 그림은 빌드 때 한 번 만든다.
     final pictures = [

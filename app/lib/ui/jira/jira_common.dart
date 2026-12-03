@@ -1,5 +1,5 @@
 // Jira 작업 공간이 같이 쓰는 작은 조각: 상태 알약, 유형 네모, 우선순위 화살표, 이니셜 원, 오류 문구,
-// 붙여 띄우는 작은 창 (DESIGN.md M6.5-J2, 목업 `docs/mockups/jira-workspace.html`).
+// 붙여 띄우는 작은 창 (DESIGN.md M6.5-J2).
 
 import 'package:material_ui/material_ui.dart';
 

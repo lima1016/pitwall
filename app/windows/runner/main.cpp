@@ -19,7 +19,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   flutter::DartProject project(L"data");
   // Skia로 그린다. Impeller(3.50 Windows 기본)보다 빈 화면 기준 메모리가
-  // 약 145MB 적다 (docs/perf/2026-12-02-renderer-memory.md, DESIGN.md 13장).
+  // 약 145MB 적다 (2026-12-02 측정, DESIGN.md 13장).
   project.set_impeller_switch(flutter::ImpellerSwitch::Disabled);
 
   std::vector<std::string> command_line_arguments =

@@ -29,7 +29,7 @@ class RunSpinner extends StatelessWidget {
   static const period = Duration(milliseconds: 1600);
 
   /// 한 바퀴를 나누는 단계 수. 단계마다 창 전체가 다시 그려지므로(Windows) 6단계(초당 3.75번)로 둔다.
-  /// 세션이 많으면 고리가 거의 늘 돌아 12단계(7.5번)는 손대지 않아도 GPU를 계속 썼다(docs/perf/2026-12-02).
+  /// 세션이 많으면 고리가 거의 늘 돌아 12단계(7.5번)는 손대지 않아도 GPU를 계속 썼다(2026-12-02 측정).
   static const steps = 6;
 
   static final _clock = _SpinClock();
