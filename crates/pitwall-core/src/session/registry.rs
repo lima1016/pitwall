@@ -148,16 +148,33 @@ impl Default for Git {
     }
 }
 
+/// worktree 목록을 한 번에 몇 개까지 함께 읽을지. 프로젝트가 많아도 git 프로세스가 너무 많이 뜨지 않게.
+const ROOTS_PARALLEL: usize = 8;
+
 impl Git {
+    /// 프로젝트마다 `git worktree list`를 부른다. hook 응답 경로에서도 불리므로 차례로 부르지 않고
+    /// [`ROOTS_PARALLEL`]개씩 함께 부른다 (프로젝트 20개를 차례로 부르면 hook 타임아웃 1초에 가깝다).
+    /// 결과 순서는 `projects` 순서 그대로다.
     fn roots_for(&self, projects: Vec<Project>) -> Vec<ProjectRoots> {
-        projects
-            .into_iter()
-            .map(|project| {
-                let mut roots = (self.worktree_paths)(&project.path);
+        let mut out = Vec::with_capacity(projects.len());
+        for chunk in projects.chunks(ROOTS_PARALLEL) {
+            let found: Vec<Vec<PathBuf>> = std::thread::scope(|scope| {
+                let handles: Vec<_> = chunk
+                    .iter()
+                    .map(|project| scope.spawn(|| (self.worktree_paths)(&project.path)))
+                    .collect();
+                handles
+                    .into_iter()
+                    // git 질의가 패닉하면 그 프로젝트는 worktree 없이 본다.
+                    .map(|h| h.join().unwrap_or_default())
+                    .collect()
+            });
+            for (project, mut roots) in chunk.iter().cloned().zip(found) {
                 roots.push(project.path.clone());
-                ProjectRoots { project, roots }
-            })
-            .collect()
+                out.push(ProjectRoots { project, roots });
+            }
+        }
+        out
     }
 }
 
@@ -2294,6 +2311,32 @@ mod tests {
         let s = g.board.sessions(None).pop().unwrap();
         assert_eq!(s.origin, Origin::Owned { tag });
         assert!(s.project_id.is_some());
+    }
+
+    /// 프로젝트가 여럿이면 worktree 목록을 함께 읽는다: 걸린 시간은 합이 아니라 가장 느린 하나쯤이다.
+    #[test]
+    fn roots_for_reads_projects_in_parallel() {
+        const DELAY: Duration = Duration::from_millis(200);
+        let git = Git {
+            current_branch: Box::new(|_| None),
+            worktree_paths: Box::new(|p| {
+                std::thread::sleep(DELAY);
+                vec![p.join("wt")]
+            }),
+        };
+        let projects: Vec<Project> = (0..ROOTS_PARALLEL)
+            .map(|i| Project::new(format!("p{i}"), PathBuf::from(format!("/x/p{i}"))))
+            .collect();
+        let started = std::time::Instant::now();
+        let roots = git.roots_for(projects.clone());
+        let took = started.elapsed();
+        assert!(took < DELAY * 3, "차례로 읽었다: {took:?} (하나 {DELAY:?})");
+        // 순서와 내용은 그대로다.
+        assert_eq!(roots.len(), projects.len());
+        for (r, p) in roots.iter().zip(&projects) {
+            assert_eq!(r.project, *p);
+            assert_eq!(r.roots, vec![p.path.join("wt"), p.path.clone()]);
+        }
     }
 
     #[test]
