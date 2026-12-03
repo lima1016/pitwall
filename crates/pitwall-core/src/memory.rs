@@ -4,7 +4,7 @@
 //! - 요청 경로: 프로젝트 루트 기준 상대 경로, `/` 구분. [`check_rel_path`]
 //! - 실제 경로: 링크를 푼 경로도 프로젝트 안의 허용된 경로여야 한다. [`resolve`]
 
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -209,12 +209,17 @@ fn resolve(root: &Path, rel: &str) -> Result<Target, MemoryError> {
 
 /// 텍스트면 내용. 아니면 이유. 파일 API도 같이 쓴다.
 pub(crate) fn read_text(path: &Path) -> Result<Result<String, SkipReason>, MemoryError> {
-    if std::fs::metadata(path)?.len() > MAX_FILE_BYTES {
+    read_text_from(&mut std::fs::File::open(path)?)
+}
+
+/// 이미 연 파일에서 텍스트를 읽는다 (쓰기는 검사한 그 핸들로 읽고 쓴다).
+fn read_text_from(file: &mut std::fs::File) -> Result<Result<String, SkipReason>, MemoryError> {
+    if file.metadata()?.len() > MAX_FILE_BYTES {
         return Ok(Err(SkipReason::TooLarge));
     }
     // 크기를 본 뒤 파일이 커져도 한도 + 1바이트까지만 읽는다.
     let mut bytes = Vec::new();
-    std::fs::File::open(path)?
+    Read::by_ref(file)
         .take(MAX_FILE_BYTES + 1)
         .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_FILE_BYTES {
@@ -311,6 +316,50 @@ fn walk(dir: &Path, rel: &str, depth: usize, out: &mut Vec<String>) {
 /// 같은 프로세스 안의 쓰기를 한 줄로 세워 검사와 쓰기 사이에 끼어들지 않게 한다.
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 
+/// Windows `CreateFileW`의 `FILE_FLAG_OPEN_REPARSE_POINT`: 마지막 조각이 링크·junction이면 따라가지 않고 그것을 연다.
+#[cfg(windows)]
+const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+
+/// 검사를 통과한 실제 파일(`real`)을 읽기·쓰기로 연다. 검사와 쓰기 사이에 그 자리가 링크로
+/// 바뀌었으면 링크 너머를 쓰지 않고 `Escapes` (DESIGN.md 6.1 "메모리 API 세부").
+/// - Windows: 마지막 조각의 링크를 따라가지 않고 열어, 연 핸들이 보통 파일인지 본다.
+/// - Unix: 열기 직전 `lstat`이 보통 파일이고, 연 파일이 그것과 같은 파일(dev, inode)이어야 한다.
+/// - 둘 다: 연 뒤 실제 경로를 다시 풀어 그대로인지 본다 (부모 폴더가 링크로 바뀐 경우).
+fn open_checked(real: &Path) -> Result<std::fs::File, MemoryError> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true).write(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        opts.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    #[cfg(unix)]
+    let before = {
+        let m = std::fs::symlink_metadata(real)?;
+        if !m.file_type().is_file() {
+            return Err(PathError::Escapes.into());
+        }
+        m
+    };
+    let file = opts.open(real)?;
+    let meta = file.metadata()?;
+    // Windows에서 링크·junction을 연 핸들은 is_file이 아니다.
+    if !meta.file_type().is_file() {
+        return Err(PathError::Escapes.into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if (meta.dev(), meta.ino()) != (before.dev(), before.ino()) {
+            return Err(PathError::Escapes.into());
+        }
+    }
+    if dunce::canonicalize(real).ok().as_deref() != Some(real) {
+        return Err(PathError::Escapes.into());
+    }
+    Ok(file)
+}
+
 /// 메모리 파일을 쓴다. 새 해시를 돌려준다.
 /// - `base_hash`가 현재 내용 해시와 다르면 `Conflict`.
 /// - `base_hash`가 None이면 새 파일 만들기. 이미 있으면 `Conflict`. 부모 폴더는 만들지 않는다.
@@ -320,20 +369,36 @@ pub fn write(
     content: &str,
     base_hash: Option<&str>,
 ) -> Result<String, MemoryError> {
+    write_with(root, rel, content, base_hash, |_| {})
+}
+
+/// [`write`] 본체. `after_check`는 검사를 마친 뒤 파일을 열기 전에 불린다 (테스트가 그 사이에 파일을 바꿔 본다).
+fn write_with(
+    root: &Path,
+    rel: &str,
+    content: &str,
+    base_hash: Option<&str>,
+    after_check: impl FnOnce(&Path),
+) -> Result<String, MemoryError> {
     if content.len() as u64 > MAX_FILE_BYTES {
         return Err(MemoryError::TooLarge);
     }
     let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let target = resolve(root, rel)?;
+    after_check(&target.real);
     if target.exists {
-        let current = read_text(&target.real)?.map_err(MemoryError::NotText)?;
+        // 해시 비교와 쓰기를 검사한 같은 핸들로 한다. 경로로 다시 열면 그 사이 바뀐 링크를 따라간다.
+        let mut file = open_checked(&target.real)?;
+        let current = read_text_from(&mut file)?.map_err(MemoryError::NotText)?;
         let current_hash = content_hash(current.as_bytes());
         if base_hash != Some(current_hash.as_str()) {
             return Err(MemoryError::Conflict {
                 current_hash: Some(current_hash),
             });
         }
-        std::fs::write(&target.real, content)?;
+        file.set_len(0)?;
+        file.seek(SeekFrom::Start(0))?;
+        file.write_all(content.as_bytes())?;
     } else {
         if base_hash.is_some() {
             return Err(MemoryError::Conflict { current_hash: None });
@@ -829,6 +894,110 @@ pub(crate) mod tests {
             Err(PathError::Escapes.into())
         );
         assert!(!outside.join("new.md").exists());
+    }
+
+    // ---- 검사와 쓰기 사이에 바뀌기 ----
+
+    /// 링크로 쓰는 메모리 파일: 실제 경로가 허용된 곳이면 실제 파일에 쓴다.
+    #[test]
+    fn write_through_symlink_between_allowed_files_updates_real_file() {
+        let (_d, root, _) = setup();
+        fs::write(root.join("CLAUDE.md"), "shared").unwrap();
+        let alias = root.join(".claude").join("alias.md");
+        if file_link(&root.join("CLAUDE.md"), &alias).is_none() {
+            return;
+        }
+        assert_eq!(
+            write(&root, ".claude/alias.md", "updated", Some(&hash("shared"))),
+            Ok(hash("updated"))
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("CLAUDE.md")).unwrap(),
+            "updated"
+        );
+        assert!(
+            fs::symlink_metadata(&alias)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+    }
+
+    /// 덮어쓰기는 내용을 통째로 바꾼다 (더 짧은 내용이어도 뒤가 남지 않는다).
+    #[test]
+    fn overwrite_with_shorter_content_truncates() {
+        let (_d, root, _) = setup();
+        fs::write(root.join("CLAUDE.md"), "long long content").unwrap();
+        assert_eq!(
+            write(
+                &root,
+                "CLAUDE.md",
+                "short",
+                Some(&hash("long long content"))
+            ),
+            Ok(hash("short"))
+        );
+        assert_eq!(fs::read_to_string(root.join("CLAUDE.md")).unwrap(), "short");
+    }
+
+    /// 검사를 마친 뒤 파일이 밖을 가리키는 링크로 바뀌면 링크 너머를 쓰지 않는다.
+    #[test]
+    fn file_swapped_for_link_after_check_is_refused() {
+        let (_d, root, outside) = setup();
+        // 링크를 만들 수 있는지 먼저 본다 (Windows는 개발자 모드나 관리자 권한이 필요).
+        let probe = root.join(".claude").join("probe.md");
+        if file_link(&outside.join("secret.md"), &probe).is_none() {
+            return;
+        }
+        fs::remove_file(&probe).unwrap();
+        let file = root.join(".claude").join("a.md");
+        // 밖의 파일과 내용이 같아 해시 검사로는 걸리지 않는다.
+        fs::write(&file, "top secret").unwrap();
+        let r = write_with(
+            &root,
+            ".claude/a.md",
+            "pwned",
+            Some(&hash("top secret")),
+            |real| {
+                fs::remove_file(real).unwrap();
+                file_link(&outside.join("secret.md"), real).unwrap();
+            },
+        );
+        assert_eq!(r, Err(PathError::Escapes.into()));
+        assert_eq!(
+            fs::read_to_string(outside.join("secret.md")).unwrap(),
+            "top secret"
+        );
+    }
+
+    /// 검사를 마친 뒤 부모 폴더가 밖을 가리키는 링크(Windows는 junction)로 바뀌어도 쓰지 않는다.
+    #[test]
+    fn parent_swapped_for_dir_link_after_check_is_refused() {
+        let (_d, root, outside) = setup();
+        let sub = root.join(".claude").join("sub");
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(sub.join("a.md"), "top secret").unwrap();
+        fs::write(outside.join("a.md"), "top secret").unwrap();
+        let moved = root.join("moved");
+        let r = write_with(
+            &root,
+            ".claude/sub/a.md",
+            "pwned",
+            Some(&hash("top secret")),
+            |_| {
+                fs::rename(&sub, &moved).unwrap();
+                dir_link(&outside, &sub);
+            },
+        );
+        assert_eq!(r, Err(PathError::Escapes.into()));
+        assert_eq!(
+            fs::read_to_string(outside.join("a.md")).unwrap(),
+            "top secret"
+        );
+        assert_eq!(
+            fs::read_to_string(moved.join("a.md")).unwrap(),
+            "top secret"
+        );
     }
 
     #[test]
