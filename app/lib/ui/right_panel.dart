@@ -5,6 +5,8 @@
 // 보드에서는 세션이 없어 [worktree]만 보인다. "전체 세션"이면 모든 프로젝트를 묶어 보인다 (M6.1 "모든 프로젝트 보기").
 // worktree 탭은 이미 있는 git 요약(`GET /api/projects/:id/git`)만 쓴다. 탭은 고른 것만 읽는다.
 
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
@@ -15,6 +17,7 @@ import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
 import '../state/memory_editor.dart' show describeApiError;
+import '../state/worktree_reload.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
 import 'context_chip.dart';
@@ -114,8 +117,13 @@ class _RightPanelState extends State<RightPanel> {
   /// 모든 프로젝트 보기에서 접은 묶음 (앱 메모리에만).
   final _collapsed = <String>{};
 
-  /// 마지막으로 읽었을 때의 그 프로젝트(들) 세션 작업 폴더 모음. 바뀌면 다시 읽는다.
-  Set<String>? _readFor;
+  /// 마지막으로 본 프로젝트별 세션 작업 폴더 모음. 바뀐 프로젝트만 [_reloadDelay] 뒤 다시 읽는다.
+  Map<String, Set<String>>? _readFor;
+
+  /// 세션이 몰려 생기거나 끝날 때 git을 몰아 부르지 않게 모으는 시간.
+  static const _reloadDelay = Duration(milliseconds: 1500);
+  Timer? _reloadTimer;
+  final _reloadIds = <String>{};
 
   /// 마지막으로 읽은 대상(`*` = 모든 프로젝트)과 그때의 프로젝트 id들.
   String? _readKey;
@@ -159,10 +167,13 @@ class _RightPanelState extends State<RightPanel> {
 
   bool _shown(String? projectId) => projectId != null && (widget.allProjects || projectId == widget.projectId);
 
-  Set<String> _workspaces() => {
-    for (final s in c.board.sessions)
-      if (_shown(s.projectId)) pathKey(s.workspace),
-  };
+  Map<String, Set<String>> _workspaces() {
+    final m = <String, Set<String>>{};
+    for (final s in c.board.sessions) {
+      if (_shown(s.projectId)) (m[s.projectId!] ??= {}).add(pathKey(s.workspace));
+    }
+    return m;
+  }
 
   /// 마지막으로 그린 세션 줄의 재료. 같으면 다시 그리지 않는다(다른 프로젝트·활동 글자만의 변화).
   List<Object?>? _drawn;
@@ -197,12 +208,15 @@ class _RightPanelState extends State<RightPanel> {
       _readKey = null;
       _opMessage = null;
       _cleanables = const {};
+      _reloadTimer?.cancel();
+      _reloadIds.clear();
       if (_onWorktrees) _load();
     }
   }
 
   @override
   void dispose() {
+    _reloadTimer?.cancel();
     c.content.removeListener(_onBoard);
     super.dispose();
   }
@@ -220,9 +234,18 @@ class _RightPanelState extends State<RightPanel> {
     }
     final now = _workspaces();
     final before = _readFor;
-    if (before != null && (now.length != before.length || !now.containsAll(before))) {
-      _load();
-    } else if (!listEquals(_signature(), _drawn)) {
+    final changed = before == null ? const <String>{} : changedProjects(before, now);
+    if (changed.isNotEmpty) {
+      _readFor = now;
+      _reloadIds.addAll(changed);
+      _reloadTimer?.cancel();
+      _reloadTimer = Timer(_reloadDelay, () {
+        final ids = {..._reloadIds};
+        _reloadIds.clear();
+        if (mounted) _load(only: ids);
+      });
+    }
+    if (!listEquals(_signature(), _drawn)) {
       setState(() {}); // 이 프로젝트 세션의 상태가 바뀌었다: 카드의 세션 줄만 다시 그린다.
     }
   }
@@ -230,15 +253,24 @@ class _RightPanelState extends State<RightPanel> {
   /// 동시에 읽는 프로젝트 수. 프로젝트가 많아도 서버·git이 몰리지 않게 (DESIGN.md M6.1 "모든 프로젝트 보기").
   static const _parallel = 4;
 
-  Future<void> _load() async {
+  /// [only]가 없으면 보일 프로젝트를 모두 읽는다([새로고침], 처음, 대상이 바뀜).
+  /// 있으면 그 프로젝트만 읽고 나머지는 읽은 것을 그대로 둔다(작업 폴더가 바뀐 프로젝트).
+  Future<void> _load({Set<String>? only}) async {
     final key = _key;
     _readKey = key;
     if (key == null) return;
-    final ids = _ids();
-    _readIds = ids;
-    _readFor = _workspaces();
-    final gen = ++_gen;
-    setState(() => _loading = true);
+    final all = _ids();
+    if (only == null) {
+      _reloadTimer?.cancel();
+      _reloadIds.clear();
+      _readIds = all;
+      _readFor = _workspaces();
+    }
+    final ids = only == null ? all : [for (final id in all) if (only.contains(id)) id];
+    if (only != null && ids.isEmpty) return;
+    // 일부만 읽는 중에 모두 읽기가 시작되면 일부 결과는 버린다.
+    final gen = only == null ? ++_gen : _gen;
+    if (only == null) setState(() => _loading = true);
     final gits = <String, GitSummary>{};
     final errors = <String, String>{};
     final cleanables = <String, List<String>>{};
@@ -259,7 +291,15 @@ class _RightPanelState extends State<RightPanel> {
     }
 
     await Future.wait([for (var i = 0; i < _parallel && i < ids.length; i++) worker()]);
-    if (!mounted || gen != _gen) return;
+    if (!mounted || gen != _gen || key != _readKey) return;
+    if (only != null) {
+      setState(() {
+        _gits = {..._gits, ...gits};
+        _errors = {..._errors}..removeWhere((id, _) => only.contains(id))..addAll(errors);
+        _cleanables = {..._cleanables}..removeWhere((id, _) => only.contains(id))..addAll(cleanables);
+      });
+      return;
+    }
     setState(() {
       _gits = gits;
       _errors = errors;
