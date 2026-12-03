@@ -671,6 +671,10 @@ class BoardController extends ChangeNotifier {
 
     final early = <BoardEvent>[];
     var synced = false;
+    // `board.snapshot_begin`~`end` 사이에 온 세션 (id 순서대로). 끝나면 이것만 남긴다 (DESIGN.md 6.2).
+    Map<String, Session>? snapshot;
+    // 목록 동기화 전에 끝난 스냅샷. 그 앞의 이벤트는 이것이 대신한다.
+    List<Session>? earlySnapshot;
     _sub = ws.listen(
       (data) {
         if (data is! String) return;
@@ -690,10 +694,32 @@ class BoardController extends ChangeNotifier {
           case JiraUnreadEvent(:final count, :final seq, :final sites):
             jira.onUnread(count, seq: seq, sites: sites);
             return;
+          case BoardSnapshotBegin():
+            snapshot = {};
+            return;
+          case BoardSnapshotEnd():
+            final got = snapshot?.values.toList();
+            snapshot = null;
+            if (got == null) return;
+            if (synced) {
+              _applySnapshot(got);
+            } else {
+              early.clear();
+              earlySnapshot = got;
+            }
+            return;
           case SessionUpserted(:final session):
             pty.noteSession(session);
+            if (snapshot != null) {
+              snapshot![session.id] = session;
+              return;
+            }
           case SessionRemoved(:final sessionId):
             pty.forgetSession(sessionId);
+            if (snapshot != null) {
+              snapshot!.remove(sessionId);
+              return;
+            }
           default:
         }
         if (synced) {
@@ -723,6 +749,7 @@ class BoardController extends ChangeNotifier {
     for (final s in sessions) {
       pty.noteSession(s);
     }
+    if (earlySnapshot case final snap?) board.replaceSessions(snap);
     for (final e in early) {
       board.apply(e);
     }
@@ -845,6 +872,30 @@ class BoardController extends ChangeNotifier {
   /// 위젯 테스트용: `/ws`로 온 것처럼 이벤트를 적용한다.
   @visibleForTesting
   void debugApplyLive(BoardEvent e) => _applyLive(e);
+
+  /// 스냅샷 적용 중에는 알림을 모았다가 끝에서 한 번 울린다.
+  bool _batching = false;
+  bool _batchDirty = false;
+
+  /// 세션 스냅샷이 끝났다(밀려서 다시 맞춤): [sessions]만 남긴다. 끊긴 사이·밀린 사이 지워진 세션(유령 카드)을 지운다.
+  /// 세션마다 실시간 이벤트처럼 적용해(완료 표시·칸 탭·자동 지우기) 화면 알림은 한 번만 울린다.
+  void _applySnapshot(List<Session> sessions) {
+    final ids = {for (final s in sessions) s.id};
+    _batching = true;
+    _batchDirty = false;
+    try {
+      for (final s in sessions) {
+        _applyLive(SessionUpserted(s));
+      }
+      for (final gone in board.sessions.where((s) => !ids.contains(s.id)).toList()) {
+        pty.forgetSession(gone.id);
+        _applyLive(SessionRemoved(gone.id));
+      }
+    } finally {
+      _batching = false;
+    }
+    if (_batchDirty) _notify();
+  }
 
   void _applyLive(BoardEvent e) {
     final before = e is SessionUpserted ? board.byId(e.session.id) : null;
@@ -1099,6 +1150,10 @@ class BoardController extends ChangeNotifier {
   /// (활동 글자만 바뀐 세션 갱신, hook 상태).
   void _notify({bool shell = true, bool content = true}) {
     if (_disposed) return;
+    if (_batching) {
+      _batchDirty = true;
+      return;
+    }
     if (shell) _shell.ping();
     if (content) _content.ping();
     notifyListeners();

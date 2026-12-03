@@ -178,6 +178,11 @@ void main() {
       expect((e as SessionRemoved).sessionId, 's1');
     });
 
+    test('board.snapshot_begin / board.snapshot_end', () {
+      expect(BoardEvent.parse('{"type":"board.snapshot_begin"}'), isA<BoardSnapshotBegin>());
+      expect(BoardEvent.parse('{"type":"board.snapshot_end"}'), isA<BoardSnapshotEnd>());
+    });
+
     test('pty.output', () {
       final e = BoardEvent.parse('{"type":"pty.output","session_id":"s1","data":"aGk="}');
       expect((e as PtyOutputEvent).sessionId, 's1');

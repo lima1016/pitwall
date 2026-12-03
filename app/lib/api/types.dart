@@ -249,6 +249,10 @@ sealed class BoardEvent {
       case 'session.removed':
         final id = _as<String>(m['session_id']);
         return id == null ? null : SessionRemoved(id);
+      case 'board.snapshot_begin':
+        return const BoardSnapshotBegin();
+      case 'board.snapshot_end':
+        return const BoardSnapshotEnd();
       case 'pty.output':
         final id = _as<String>(m['session_id']);
         final data = _as<String>(m['data']);
@@ -338,6 +342,17 @@ enum Decision {
 class SessionUpserted extends BoardEvent {
   const SessionUpserted(this.session);
   final Session session;
+}
+
+/// 세션 스냅샷의 시작 (연결 직후, 밀려서 다시 맞출 때). 끝 표시까지 온 `session.upserted`가 서버의 전부다.
+/// 예전 서버는 보내지 않는다 (DESIGN.md 6.2).
+class BoardSnapshotBegin extends BoardEvent {
+  const BoardSnapshotBegin();
+}
+
+/// 세션 스냅샷의 끝. 시작 표시 뒤 온 세션만 남기고 나머지는 지운다.
+class BoardSnapshotEnd extends BoardEvent {
+  const BoardSnapshotEnd();
 }
 
 class SessionRemoved extends BoardEvent {

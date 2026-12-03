@@ -106,6 +106,15 @@ class BoardState {
     _changed();
   }
 
+  /// 세션만 통째로 바꾼다 (프로젝트는 그대로). `/ws` 세션 스냅샷이 끝났을 때.
+  void replaceSessions(Iterable<Session> sessions) {
+    _byId.clear();
+    for (final s in sessions) {
+      _upsert(s);
+    }
+    _changed();
+  }
+
   void setProjects(List<ProjectSummary> projects) => _projects = List.unmodifiable(projects);
 
   /// 이벤트 하나를 적용한다. 화면이 바뀌어야 하면 true.
@@ -119,7 +128,13 @@ class BoardState {
         final removed = _byId.remove(sessionId) != null;
         if (removed) _changed();
         return removed;
-      case IgnoredEvent() || PtyOutputEvent() || MemoryChanged() || JiraNoticeEvent() || JiraUnreadEvent():
+      case IgnoredEvent() ||
+          PtyOutputEvent() ||
+          MemoryChanged() ||
+          JiraNoticeEvent() ||
+          JiraUnreadEvent() ||
+          BoardSnapshotBegin() ||
+          BoardSnapshotEnd():
         return false;
     }
   }
