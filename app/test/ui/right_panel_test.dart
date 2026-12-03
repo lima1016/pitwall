@@ -511,6 +511,9 @@ void main() {
       c.board.apply(SessionUpserted(session('obsn9999', workspace: r'C:\git\app-new')));
       c.debugSet();
       await settle(tester);
+      expect(c.gitCalls, hasLength(1), reason: '세션이 몰려 생길 때 git을 몰아 부르지 않게 잠깐 모은다');
+      await tester.pump(const Duration(milliseconds: 1500));
+      await settle(tester);
       expect(c.gitCalls, hasLength(2));
     });
 
@@ -757,6 +760,29 @@ void main() {
       expect(card('C:/git/app-login'), findsOneWidget);
       expect(card('C:/git/web-x'), findsOneWidget);
       expect(card('C:/git/web'), findsNothing, reason: '메인 폴더 카드는 없다');
+    });
+
+    testWidgets('작업 폴더가 바뀐 프로젝트만 1.5초 모았다가 다시 읽고, 나머지는 읽은 것을 그대로 둔다', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('a1'), session('b1', project: 'p2')], keepBoardGit: true);
+      await perProject(tester, c);
+      expect(card('C:/git/app-login'), findsOneWidget);
+      c.gitCalls.clear();
+      for (final (i, id) in ['n1', 'n2', 'n3'].indexed) {
+        c.board.apply(SessionUpserted(session(id, project: 'p2', workspace: 'C:/git/web-$i')));
+        c.debugSet();
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+      expect(c.gitCalls, isEmpty, reason: '바뀌는 동안은 기다린다');
+      await tester.pump(const Duration(milliseconds: 1500));
+      await settle(tester);
+      expect(c.gitCalls, ['p2']);
+      expect(card('C:/git/app-login'), findsOneWidget, reason: 'p1은 읽은 것을 그대로 보인다');
+      expect(card('C:/git/web-x'), findsOneWidget);
+
+      c.gitCalls.clear();
+      await tester.tap(find.byKey(const ValueKey('right-panel-refresh')));
+      await settle(tester);
+      expect(c.gitCalls.toSet(), {'p1', 'p2'}, reason: '[새로고침]은 모두 다시 읽는다');
     });
 
     testWidgets('메인 폴더 말고 worktree가 없는 프로젝트는 묶음이 없다', (tester) async {
