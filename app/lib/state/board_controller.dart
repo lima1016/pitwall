@@ -39,7 +39,6 @@ enum ConnectionStatus { connecting, open, reconnecting, serverDown }
 
 enum DownReason { noRuntime, badRuntime, unreachable, unauthorized }
 
-/// 서버에 붙어 있지 않을 때 쓰기 동작이 던진다. 화면에는 [L.notConnected]로 보인다.
 /// 세션이 끝날 때 띄우는 worktree 정리 안내 (DESIGN.md M6.1). [label]은 브랜치(없으면 폴더 이름).
 class CleanupOffer {
   const CleanupOffer({required this.projectId, required this.path, required this.label});
@@ -48,6 +47,7 @@ class CleanupOffer {
   final String label;
 }
 
+/// 서버에 붙어 있지 않을 때 쓰기 동작이 던진다. 화면에는 [L.notConnected]로 보인다.
 class NotConnectedException implements Exception {
   const NotConnectedException();
   @override

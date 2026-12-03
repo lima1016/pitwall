@@ -62,6 +62,7 @@ class _CleanupOfferListenerState extends State<CleanupOfferListener> {
               label: L.cleanupOfferAction,
               onPressed: () async {
                 final r = await c.acceptCleanup(offer);
+                if (!messenger.mounted) return; // 기다리는 사이 앱 화면이 닫혔다.
                 messenger.showSnackBar(SnackBar(content: Text(r.message), duration: const Duration(seconds: 6)));
               },
             ),
