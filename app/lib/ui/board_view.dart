@@ -607,6 +607,7 @@ class FocusView extends StatelessWidget {
                   tag: owned.tag,
                   readOnly: finished || !connected,
                   autofocus: autofocus,
+                  workspace: s.workspace,
                 ),
               ),
             ),

@@ -49,6 +49,19 @@ pub enum DismissError {
     NotTerminal,
 }
 
+/// 세션 이름 글자 수 상한 (DESIGN.md 6.1 `PATCH /api/sessions/:id`).
+pub const NAME_MAX_CHARS: usize = 40;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RenameError {
+    #[error("session not found")]
+    NotFound,
+    #[error("name is longer than 40 characters")]
+    TooLong,
+    #[error("name contains control characters")]
+    Invalid,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RespondError {
     /// 없는 세션, 없거나 이미 정리된 요청, 다른 세션의 요청.
@@ -656,6 +669,34 @@ impl Board {
         Ok(tag)
     }
 
+    /// 세션 이름을 바꾼다(탭 이름 바꾸기). 현재 id 또는 tag 문자열을 받는다. 앞뒤 공백을 자르고,
+    /// 비었거나 None이면 자동 이름으로 돌린다. 상태 전환이 아니고 `updated_at`도 건드리지 않는다.
+    /// 바로 알리고 바꾼 세션을 돌려준다.
+    pub fn rename(&self, id_or_tag: &str, name: Option<&str>) -> Result<Session, RenameError> {
+        let name = name.map(str::trim).filter(|n| !n.is_empty());
+        if let Some(n) = name {
+            if n.chars().any(char::is_control) {
+                return Err(RenameError::Invalid);
+            }
+            if n.chars().count() > NAME_MAX_CHARS {
+                return Err(RenameError::TooLong);
+            }
+        }
+        let snapshot = {
+            let mut inner = self.lock();
+            let key = Self::find_key(&inner, id_or_tag).ok_or(RenameError::NotFound)?;
+            let session = inner.sessions.get_mut(&key).ok_or(RenameError::NotFound)?;
+            session.name = name.map(str::to_owned);
+            let snapshot = session.clone();
+            inner.dirty.remove(&key);
+            snapshot
+        };
+        self.bus.publish(BoardEvent::SessionUpserted {
+            session: Box::new(snapshot.clone()),
+        });
+        Ok(snapshot)
+    }
+
     /// 끝난 세션(`ended`/`failed`/`stopped`)을 보드에서 지운다. 상태 전환이 아니라 목록에서 빼기.
     /// 파일이나 git은 건드리지 않는다. 현재 id 또는 tag 문자열을 받는다.
     pub fn dismiss(&self, id_or_tag: &str) -> Result<(), DismissError> {
@@ -1056,6 +1097,61 @@ mod tests {
             .find(|s| s.id == "outside")
             .unwrap();
         assert_eq!(outside.context_percent, None);
+    }
+
+    /// 세션 이름(탭 이름 바꾸기): 앞뒤 공백을 자르고, 비우면 자동 이름으로, 길거나 제어 문자면 거절.
+    #[test]
+    fn rename_sets_trims_clears_and_validates() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let tag = Uuid::new_v4();
+        b.register_owned(tag, dir.path().to_owned(), None, Utc::now());
+        b.flush();
+        let mut rx = b.subscribe();
+        let before = b.sessions(None)[0].updated_at;
+
+        // 첫 hook 전이면 tag로 찾는다. 바로 알린다.
+        let s = b
+            .rename(&tag.to_string(), Some("  로그인 고치기 "))
+            .unwrap();
+        assert_eq!(s.name.as_deref(), Some("로그인 고치기"));
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(BoardEvent::SessionUpserted { session }) if session.name.as_deref() == Some("로그인 고치기")
+        ));
+        // 목록 순서(updated_at)는 바꾸지 않는다.
+        assert_eq!(b.sessions(None)[0].updated_at, before);
+
+        // 이름은 id가 바뀌어도 따라간다.
+        tagged(&b, HookKind::SessionStart, "claude-1", dir.path(), tag);
+        assert_eq!(b.sessions(None)[0].name.as_deref(), Some("로그인 고치기"));
+
+        // 비우면(공백만, null) 자동 이름.
+        assert_eq!(b.rename("claude-1", Some("   ")).unwrap().name, None);
+        b.rename("claude-1", Some("x")).unwrap();
+        assert_eq!(b.rename("claude-1", None).unwrap().name, None);
+
+        // 글자 수(바이트 아님) 상한, 제어 문자, 없는 세션.
+        let max = "가".repeat(NAME_MAX_CHARS);
+        assert_eq!(b.rename("claude-1", Some(&max)).unwrap().name, Some(max));
+        let long = "가".repeat(NAME_MAX_CHARS + 1);
+        assert_eq!(b.rename("claude-1", Some(&long)), Err(RenameError::TooLong));
+        assert_eq!(
+            b.rename("claude-1", Some("a\nb")),
+            Err(RenameError::Invalid)
+        );
+        assert_eq!(b.rename("nope", Some("a")), Err(RenameError::NotFound));
+
+        // observed 세션도 바꿀 수 있다.
+        b.handle_hook(
+            HookKind::SessionStart,
+            &payload("outside", dir.path()),
+            Utc::now(),
+        );
+        assert_eq!(
+            b.rename("outside", Some("밖")).unwrap().name.as_deref(),
+            Some("밖")
+        );
     }
 
     #[test]

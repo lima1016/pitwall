@@ -29,6 +29,7 @@ fn record(tag: Uuid, session_id: Option<&str>, last: i64) -> SessionRecord {
         last_status: "working".into(),
         resumed_from: None,
         prompted: true,
+        name: None,
     }
 }
 
@@ -226,6 +227,8 @@ fn upsert_reports_only_meaningful_changes() {
     assert!(store.upsert(r.clone()), "끝남에서 살아남");
     r.branch = Some("other".into());
     assert!(store.upsert(r.clone()), "브랜치");
+    r.name = Some("로그인".into());
+    assert!(store.upsert(r.clone()), "이름");
     assert_eq!(store.records().len(), 1);
 }
 
@@ -345,6 +348,15 @@ fn observe_records_owned_sessions_only() {
     assert_eq!(rec.project_id.as_deref(), Some(f.project_id.as_str()));
     assert_eq!(rec.location, LocationKind::MainFolder);
     assert_eq!(rec.last_status, "starting");
+    assert_eq!(rec.name, None);
+    // 이름을 바꾸면 기록에도 남는다.
+    let renamed = f.board.rename(&tag.to_string(), Some("로그인")).unwrap();
+    assert!(
+        r.observe(&renamed, &f.board).unwrap(),
+        "이름은 쓸 만한 차이"
+    );
+    let (store, _) = SessionStore::load(f.root.join(FILE_NAME));
+    assert_eq!(store.records()[0].name.as_deref(), Some("로그인"));
 }
 
 #[test]
@@ -676,11 +688,22 @@ fn resume_runs_claude_with_resume_flag_in_same_folder() {
     let mut rec = rec_for(&f, Some(SID), 1);
     rec.workspace = paths::normalize(&wt);
     rec.location = LocationKind::Worktree;
+    rec.name = Some("로그인 고치기".into());
     seed(&f, &[rec]);
     let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    assert_eq!(
+        r.list(&f.board)[0].name.as_deref(),
+        Some("로그인 고치기"),
+        "목록에도 이름이 보인다"
+    );
     let launcher = Launcher::with_program(f.board.clone(), fake_claude(&f.root).to_string_lossy());
 
     let s = r.resume(&launcher, SID).unwrap();
+    assert_eq!(
+        s.name.as_deref(),
+        Some("로그인 고치기"),
+        "이름을 이어 받는다"
+    );
     assert_eq!(paths::compare_key(&s.workspace), paths::compare_key(&wt));
     assert_eq!(s.branch.as_deref(), Some("y"));
     let tag = s.origin.tag().expect("owned");
@@ -696,6 +719,7 @@ fn resume_runs_claude_with_resume_flag_in_same_folder() {
     let (store, _) = SessionStore::load(f.root.join(FILE_NAME));
     let new = store.records().iter().find(|x| x.tag == tag).unwrap();
     assert_eq!(new.resumed_from.as_deref(), Some(SID));
+    assert_eq!(new.name.as_deref(), Some("로그인 고치기"));
 
     // 첫 hook이 같은 id로 오면 새 tag에 묶이고 원래 기록은 한 줄로 합쳐진다.
     hook(
@@ -964,11 +988,13 @@ fn adopt_resumes_an_ended_observed_session_as_owned() {
     let wt = f.root.join("app-z");
     git::add_worktree(&f.repo, &wt, "z").unwrap();
     observed(&f, SID, &wt);
+    f.board.rename(SID, Some("밖에서 시작")).unwrap();
     end_observed(&f, SID, &wt);
     let (r, _) = Restore::open(f.root.join(FILE_NAME));
     let launcher = Launcher::with_program(f.board.clone(), fake_claude(&f.root).to_string_lossy());
 
     let s = r.adopt(&launcher, SID).unwrap();
+    assert_eq!(s.name.as_deref(), Some("밖에서 시작"), "이름을 이어 받는다");
     let tag = s.origin.tag().expect("owned");
     assert_eq!(paths::compare_key(&s.workspace), paths::compare_key(&wt));
     assert_eq!(s.branch.as_deref(), Some("z"));

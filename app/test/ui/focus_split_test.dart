@@ -124,10 +124,9 @@ void main() {
       expect(find.byKey(ValueKey('pane-new-${paneWidgets(tester)[0].paneId}')), findsNothing);
     });
 
-    testWidgets('칸 [+]: 지금 프로젝트에서 새 worktree로 바로 시작(자동 브랜치, 첫 지시 없음)', (tester) async {
+    testWidgets('칸 [+]: 지금 프로젝트의 메인 폴더에서 바로 시작(첫 지시 없음)', (tester) async {
       final c = await pumpApp(tester, sessions: [session('obsa1111')]);
       c.onCreate = (req) => session('newx0000');
-      c.clock = () => DateTime(2026, 12, 1, 9, 5, 7);
       await open(tester, 'obsa1111');
       final pane = paneWidgets(tester)[0].paneId;
       final plus = find.byKey(ValueKey('pane-new-$pane'));
@@ -136,7 +135,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(c.creates, [
-        (const CreateSessionRequest(projectId: 'p1', location: LaunchLocation.newWorktree, branch: 'session-20261201-090507'), pane),
+        (const CreateSessionRequest(projectId: 'p1', location: LaunchLocation.mainFolder), pane),
       ]);
     });
 
@@ -329,6 +328,42 @@ void main() {
       expect(copied, [c.board.byKey('obsa1111')!.workspace]);
     });
 
+    testWidgets('메뉴의 [이름 바꾸기]: 붙인 이름이 탭에 보이고, 입력 창에서 바꾸거나 비워 자동 이름으로', (tester) async {
+      final c = await pumpApp(tester, sessions: [session('obsa1111', name: '로그인 고치기')]);
+      // 보드 카드도 붙인 이름으로 보인다.
+      await tester.tap(find.text('로그인 고치기').first);
+      await tester.pump();
+      await tester.pump();
+      expect(find.descendant(of: tabOf('obsa1111'), matching: find.text('로그인 고치기')), findsOneWidget);
+
+      await tabMenu(tester, tabOf('obsa1111'));
+      await menuTap(tester, ko.tabRename);
+      final field = find.byKey(const ValueKey('session-rename-field'));
+      expect(tester.widget<EditableText>(find.descendant(of: field, matching: find.byType(EditableText))).controller.text,
+          '로그인 고치기');
+      expect(find.text('app · obsa1111'), findsWidgets, reason: '자동 이름을 힌트로 보인다');
+      await tester.enterText(field, '  결제 화면 ');
+      await tester.tap(find.byKey(const ValueKey('session-rename-save')));
+      await tester.pumpAndSettle();
+      expect(c.renames, [('obsa1111', '결제 화면')]);
+      expect(field, findsNothing);
+
+      // 비우고 Enter → 자동 이름(null).
+      await tabMenu(tester, tabOf('obsa1111'));
+      await menuTap(tester, ko.tabRename);
+      await tester.enterText(field, '');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(c.renames.last, ('obsa1111', null));
+
+      // 취소하면 보내지 않는다.
+      await tabMenu(tester, tabOf('obsa1111'));
+      await menuTap(tester, ko.tabRename);
+      await tester.tap(find.text(ko.permCancel));
+      await tester.pumpAndSettle();
+      expect(c.renames, hasLength(2));
+    });
+
     testWidgets('경계선 드래그로 크기 조절, 최소 폭은 지킨다', (tester) async {
       await pumpApp(tester, sessions: [session('obsa1111'), session('obsb2222')]);
       await open(tester, 'obsa1111');
@@ -511,7 +546,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       final (req, pane) = c.creates.single;
-      expect((req.projectId, req.location, req.prompt), ('p1', LaunchLocation.newWorktree, null));
+      expect((req.projectId, req.location, req.prompt), ('p1', LaunchLocation.mainFolder, null));
       expect(pane, left);
       expect(tabsIn(tester, 0), ['taga1111', 'tagn9999']);
       expect(paneWidgets(tester)[0].active, isTrue);

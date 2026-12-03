@@ -15,6 +15,7 @@ import '../dialog_kit.dart';
 import '../jira_view.dart' show jiraBlue;
 import 'jira_common.dart';
 import 'jira_filters.dart';
+import 'jira_nav.dart' show saveViewDialog;
 import 'jira_session_chip.dart';
 
 String jiraNavTitle(JiraNav nav) => switch (nav) {
@@ -101,7 +102,15 @@ class _Head extends StatelessWidget {
         onPressed: ws.loading ? null : () => ws.refresh(),
       ),
     ];
-    if (ws.searchable && ws.jqlMode) return _JqlRow(ws: ws, lead: [...lead, title], trail: trail);
+    if (ws.searchable && ws.jqlMode) {
+      final save = PwIconButton(
+        key: const ValueKey('jira-jql-save'),
+        icon: Icons.star_border,
+        tooltip: L.jiraSaveViewTitle,
+        onPressed: ws.jqlText.trim().isEmpty ? null : () => saveViewDialog(context, ws),
+      );
+      return _JqlRow(ws: ws, lead: [...lead, title], trail: [save, ...trail]);
+    }
     final count = ws.total ?? (ws.hasMore ? null : ws.rows.length);
     final sub = [
       if (count != null) L.jiraOpenCount(count),

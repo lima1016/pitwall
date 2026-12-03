@@ -97,6 +97,9 @@ pub struct SessionRecord {
     /// 지시를 한 번이라도 받았는가. 아니면 대화 기록이 없어 이어 열 수 없다 (DESIGN.md 5장).
     #[serde(default)]
     pub prompted: bool,
+    /// 사용자가 붙인 세션 이름(탭 이름 바꾸기). [이어서 하기]로 띄운 세션이 이어 받는다.
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 impl SessionRecord {
@@ -112,6 +115,7 @@ impl SessionRecord {
             || self.branch != other.branch
             || self.resumed_from != other.resumed_from
             || self.prompted != other.prompted
+            || self.name != other.name
             || terminal_changed
     }
 }
@@ -315,6 +319,8 @@ pub struct Resumable {
     pub started_at: DateTime<Utc>,
     pub last_at: DateTime<Utc>,
     pub last_status: String,
+    /// 사용자가 붙인 이름. 없으면 화면이 자동 이름을 쓴다.
+    pub name: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -529,8 +535,8 @@ impl Restore {
         let guard = InFlight(self, session_id);
         let result = self.resume_record(launcher, &board, &record, session_id);
         drop(guard);
+        let session = carry_name(&board, result?, record.name.as_deref());
         let mut inner = self.lock();
-        let session = result?;
         inner
             .candidates
             .retain(|r| r.session_id.as_deref() != Some(session_id));
@@ -605,7 +611,7 @@ impl Restore {
             session_id,
         );
         drop(guard);
-        let session = result?;
+        let session = carry_name(&board, result?, source.name.as_deref());
         if let Some(tag) = session.origin.tag() {
             let location = location_of(session.project_id.as_deref(), &session.workspace, &board);
             let record = record_of(&session, tag, location, Some(session_id.to_owned()), true);
@@ -654,6 +660,14 @@ fn launch_resume(
         let _ = board.dismiss(session_id);
     }
     Ok(launcher.launch_in(workspace, args)?)
+}
+
+/// 이어 받은 세션에 원래 이름을 붙인다. 이름이 없거나 붙이지 못하면 그대로 둔다.
+fn carry_name(board: &Board, session: Session, name: Option<&str>) -> Session {
+    match name {
+        Some(name) => board.rename(&session.id, Some(name)).unwrap_or(session),
+        None => session,
+    }
 }
 
 /// 놓을 때 `in_flight`에서 그 id를 뺀다.
@@ -705,6 +719,7 @@ fn record_of(
         last_status: status_name(session.status).to_owned(),
         resumed_from,
         prompted,
+        name: session.name.clone(),
     }
 }
 
@@ -731,5 +746,6 @@ fn resumable(r: &SessionRecord, board: &Board) -> Option<Resumable> {
         started_at: r.started_at,
         last_at: r.last_at,
         last_status: r.last_status.clone(),
+        name: r.name.clone(),
     })
 }

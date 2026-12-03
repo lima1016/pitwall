@@ -44,7 +44,7 @@ class Sidebar extends StatefulWidget {
   /// [⋯] 메뉴의 "메모리/Git 보기". null이면 항목을 숨긴다 (패널은 따로 만들어 병합 때 잇는다).
   final void Function(String projectId)? onOpenPanels;
 
-  /// 새 worktree 브랜치 기본값의 시각. 테스트에서 바꿔 끼운다.
+  /// 지금 시각(경과 시간 표시). 테스트에서 바꿔 끼운다.
   final DateTime Function()? now;
 
   /// 트리 펼침 상태. null이면 저장하지 않는 자체 상태를 쓴다 (테스트).
@@ -376,10 +376,8 @@ class _SidebarState extends State<Sidebar> {
         _MenuEntry(
           L.projectsNewSessionMenu,
           Icons.call_split,
-          () => showNewSessionDialog(context, controller, projectId: pr.id, now: widget.now),
+          () => showNewSessionDialog(context, controller, projectId: pr.id),
         ),
-        // 한 번 누르기 시작은 새 worktree다. 메인 폴더에서 바로 시작은 여기로 옮겼다 (2026-12-01).
-        _MenuEntry(L.projectsMainFolderMenu, Icons.folder_outlined, () => controller.quickStartMain(pr)),
         _MenuEntry(L.projectsPastConversationMenu, Icons.history, () => controller.openPastConversation(pr)),
         if (index > 0) _MenuEntry(L.projectsMoveUp, Icons.arrow_upward, () => tree.moveProject(ids, pr.id, index - 1)),
         if (index < ids.length - 1)

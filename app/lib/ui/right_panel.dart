@@ -191,6 +191,9 @@ class _RightPanelState extends State<RightPanel> {
   /// [모두 정리]가 지우는 worktree 경로 키. 도는 표시는 이 줄에만.
   Set<String> _cleaningPaths = const {};
 
+  /// 마지막으로 읽을 때의 [BoardController.worktreesRevision].
+  int _readRevision = 0;
+
   BoardController get c => widget.controller;
 
   /// 읽을 대상: 모든 프로젝트면 `*`, 아니면 프로젝트 id (없으면 null).
@@ -268,6 +271,11 @@ class _RightPanelState extends State<RightPanel> {
     }
     final now = _workspaces();
     final before = _readFor;
+    // 세션이 끝날 때 정리 안내로 worktree를 지웠으면(worktreesRevision) 모두 다시 읽는다.
+    if (before != null && c.worktreesRevision != _readRevision) {
+      _load();
+      return;
+    }
     final changed = before == null ? const <String>{} : changedProjects(before, now);
     if (changed.isNotEmpty) {
       _readFor = now;
@@ -299,6 +307,7 @@ class _RightPanelState extends State<RightPanel> {
       _reloadIds.clear();
       _readIds = all;
       _readFor = _workspaces();
+      _readRevision = c.worktreesRevision;
     }
     final ids = only == null ? all : [for (final id in all) if (only.contains(id)) id];
     if (only != null && ids.isEmpty) return;

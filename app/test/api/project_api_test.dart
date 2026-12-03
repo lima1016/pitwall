@@ -128,6 +128,7 @@ void main() {
     test('git 요약: 브랜치(detached면 null), worktree, 변경 수, 커밋', () {
       final g = GitSummary.parse({
         'branch': null,
+        'default_base': 'origin/main',
         'changed_files': 3,
         'worktrees': [
           {'path': r'C:\git\app', 'head': 'abc', 'branch': 'main', 'detached': false, 'bare': false},
@@ -140,6 +141,7 @@ void main() {
         ],
       });
       expect(g.branch, isNull);
+      expect(g.defaultBase, 'origin/main');
       expect(g.changedFiles, 3);
       expect(g.worktrees.length, 2);
       expect(g.worktrees[0].branch, 'main');
@@ -152,6 +154,7 @@ void main() {
     test('git 요약: 필드가 빠져도 기본값', () {
       final g = GitSummary.parse({'branch': 'main'});
       expect(g.branch, 'main');
+      expect(g.defaultBase, isNull);
       expect(g.changedFiles, 0);
       expect(g.worktrees, isEmpty);
       expect(g.recentCommits, isEmpty);
@@ -165,6 +168,20 @@ void main() {
       expect((e! as MemoryChanged).projectId, 'p1');
       expect((e as MemoryChanged).path, 'CLAUDE.md');
       expect(BoardEvent.parse(jsonEncode({'type': 'memory.changed'})), isNull, reason: 'project_id 없음');
+    });
+
+    test('artifact.copied 이벤트 (M6.1 빌드 결과 복사)', () {
+      final ok = BoardEvent.parse(
+        jsonEncode({'type': 'artifact.copied', 'project_id': 'p1', 'file': 'a.jar', 'dir': 'build/libs', 'dest': 'C:/x/a.jar'}),
+      );
+      expect(ok, isA<ArtifactCopied>());
+      final a = ok! as ArtifactCopied;
+      expect((a.projectId, a.file, a.dir, a.dest, a.error), ('p1', 'a.jar', 'build/libs', 'C:/x/a.jar', null));
+      final failed = BoardEvent.parse(
+        jsonEncode({'type': 'artifact.copied', 'project_id': 'p1', 'file': 'a.jar', 'error': 'in use'}),
+      );
+      expect((failed! as ArtifactCopied).error, 'in use');
+      expect(BoardEvent.parse(jsonEncode({'type': 'artifact.copied', 'project_id': 'p1'})), isNull, reason: 'file 없음');
     });
   });
 

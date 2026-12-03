@@ -26,6 +26,10 @@ void main() {
       const CreateSessionRequest(projectId: 'p', location: LaunchLocation.newWorktree, branch: 'b', prompt: 'go').toJson(),
       {'project_id': 'p', 'location': 'new_worktree', 'branch': 'b', 'prompt': 'go'},
     );
+    expect(
+      const CreateSessionRequest(projectId: 'p', location: LaunchLocation.newWorktree, base: 'origin/main').toJson(),
+      {'project_id': 'p', 'location': 'new_worktree', 'base': 'origin/main'},
+    );
   });
 
   test('worktree 목록: 메인 폴더(구분자·대소문자·끝 / 무시)와 bare는 빼고, 깨진 항목은 건너뛴다', () {

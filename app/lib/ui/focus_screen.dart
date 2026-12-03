@@ -26,6 +26,7 @@ import 'focus_footer.dart';
 import 'new_session_dialog.dart' show pwMenuItemStyle, pwMenuStyle;
 import 'right_panel.dart';
 import 'session_card.dart' show promptSnippet;
+import 'session_rename_dialog.dart';
 
 /// 칸 최소 크기 (논리 픽셀). 터미널이 읽을 수 없을 만큼 작아지지 않게 한다. 나눌 수 있는지도 이것으로 정한다.
 const paneMinWidth = 240.0;
@@ -467,7 +468,7 @@ class _PaneTabsState extends State<_PaneTabs> {
                               ),
                             ),
                           ),
-                        // [+]: 이 프로젝트에서 새 worktree로 바로 시작하고 이 칸에 연다. 미분류면 없다.
+                        // [+]: 이 프로젝트의 메인 폴더에서 바로 시작하고 이 칸에 연다. 미분류면 없다.
                         if (widget.onNew case final start?)
                           PwIconButton(
                             key: ValueKey('pane-new-${widget.paneId}'),
@@ -737,7 +738,14 @@ class _TabState extends State<_Tab> {
   bool _hover = false;
   final _menu = MenuController();
 
-  /// 오른쪽 클릭 메뉴: 분할로 옮기기(탭이 둘 이상일 때) / 경로 복사 / 그 탭 닫기. 단축키는 없다.
+  /// 이름 바꾸기 창을 띄우고 저장하면 서버에 보낸다. 화면은 `session.updated`로 바뀐다.
+  Future<void> _rename(BoardController c) async {
+    final picked = await askSessionName(context, widget.session);
+    if (picked == null) return;
+    await c.renameSession(widget.session, picked.$1);
+  }
+
+  /// 오른쪽 클릭 메뉴: 분할로 옮기기(탭이 둘 이상일 때) / 이름 바꾸기 / 경로 복사 / 그 탭 닫기. 단축키는 없다.
   List<Widget> _menuItems(BuildContext context) {
     final s = widget.session;
     Widget dir(DropEdge edge, String label, IconData icon, bool can) => MenuItemButton(
@@ -762,6 +770,13 @@ class _TabState extends State<_Tab> {
         ),
         const Divider(height: 9),
       ],
+      if (widget.controller case final c?)
+        MenuItemButton(
+          style: pwMenuItemStyle(context),
+          leadingIcon: const Icon(Icons.edit_outlined, size: 15),
+          onPressed: () => _rename(c),
+          child: Text(L.tabRename),
+        ),
       MenuItemButton(
         style: pwMenuItemStyle(context),
         leadingIcon: const Icon(Icons.copy_outlined, size: 15),

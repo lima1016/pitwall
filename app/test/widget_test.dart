@@ -56,6 +56,15 @@ class FakeController extends BoardController {
   @override
   Future<void> dismissSession(Session s) async => dismissals.add(s.key);
 
+  /// 탭 이름 바꾸기 요청 (세션 key, 이름 또는 null).
+  final renames = <(String, String?)>[];
+
+  @override
+  Future<bool> renameSession(Session s, String? name) async {
+    renames.add((s.key, name));
+    return true;
+  }
+
   /// [pitwall로 가져오기]를 누른 세션 id (DESIGN.md 6.1 adopt).
   final adopts = <String>[];
 
@@ -169,6 +178,7 @@ Session session(
   bool stale = false,
   String workspace = r'C:\git\app',
   int? context,
+  String? name,
 }) => Session(
   id: id,
   projectId: project,
@@ -183,6 +193,7 @@ Session session(
   startedAt: null,
   updatedAt: null,
   contextPercent: context,
+  customName: name,
 );
 
 const projects = [

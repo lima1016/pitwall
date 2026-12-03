@@ -38,13 +38,19 @@ class CreateSessionRequest {
     required this.projectId,
     required this.location,
     this.branch,
+    this.base,
     this.worktree,
     this.prompt,
     this.resume = false,
   });
   final String projectId;
   final LaunchLocation location;
+
+  /// 새 worktree 브랜치. null이면 서버가 짓는다 (DESIGN.md 4.6).
   final String? branch;
+
+  /// 새 worktree 기준. null이면 서버 기본 기준.
+  final String? base;
   final String? worktree;
   final String? prompt;
 
@@ -55,6 +61,7 @@ class CreateSessionRequest {
     'project_id': projectId,
     'location': location.wire,
     'branch': ?branch,
+    'base': ?base,
     'worktree': ?worktree,
     'prompt': ?prompt,
     if (resume) 'resume': true,
@@ -66,12 +73,13 @@ class CreateSessionRequest {
       other.projectId == projectId &&
       other.location == location &&
       other.branch == branch &&
+      other.base == base &&
       other.worktree == worktree &&
       other.prompt == prompt &&
       other.resume == resume;
 
   @override
-  int get hashCode => Object.hash(projectId, location, branch, worktree, prompt, resume);
+  int get hashCode => Object.hash(projectId, location, branch, base, worktree, prompt, resume);
 
   @override
   String toString() => 'CreateSessionRequest(${toJson()})';

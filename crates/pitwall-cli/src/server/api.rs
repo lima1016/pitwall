@@ -21,7 +21,9 @@ use pitwall_core::memory::{self, MemoryError};
 use pitwall_core::paths;
 use pitwall_core::permission::Decision;
 use pitwall_core::project::AddProjectError;
-use pitwall_core::session::registry::{BoardError, DismissError, RespondError, StopError};
+use pitwall_core::session::registry::{
+    BoardError, DismissError, RenameError, RespondError, StopError,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
@@ -437,6 +439,7 @@ fn launch_error(e: LaunchError) -> Response {
         LaunchError::Branch(_)
         | LaunchError::MissingWorktree
         | LaunchError::UnknownWorktree(_)
+        | LaunchError::InvalidBase(_)
         | LaunchError::UnsafePrompt
         | LaunchError::InvalidResume => StatusCode::BAD_REQUEST,
         LaunchError::Git(_) => StatusCode::UNPROCESSABLE_ENTITY,
@@ -481,6 +484,26 @@ pub async fn dismiss_session(State(st): State<AppState>, Path(id): Path<String>)
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e @ DismissError::NotFound) => error(StatusCode::NOT_FOUND, e),
         Err(e @ DismissError::NotTerminal) => error(StatusCode::BAD_REQUEST, e),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct RenameSession {
+    /// null이나 빈 문자열이면 자동 이름으로 돌린다.
+    #[serde(default)]
+    name: Option<String>,
+}
+
+/// `PATCH /api/sessions/:id` — 세션 이름(탭 이름 바꾸기). 바뀐 세션을 돌려준다.
+pub async fn rename_session(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<RenameSession>,
+) -> Response {
+    match st.board.rename(&id, body.name.as_deref()) {
+        Ok(session) => Json(session).into_response(),
+        Err(e @ RenameError::NotFound) => error(StatusCode::NOT_FOUND, e),
+        Err(e @ (RenameError::TooLong | RenameError::Invalid)) => error(StatusCode::BAD_REQUEST, e),
     }
 }
 
