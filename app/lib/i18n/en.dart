@@ -110,7 +110,7 @@ class EnStrings extends Strings {
   @override
   final splitUp = 'Up';
   @override
-  final paneNewWorktree = 'New worktree…';
+  final paneNewWorktree = 'New session';
 
   // 권한 응답 (웹 permission.*)
   @override
@@ -153,7 +153,7 @@ class EnStrings extends Strings {
   @override
   final tabCopyPath = 'Copy working folder path';
   @override
-  final rpNewWorktree = 'New worktree…';
+  final rpNewWorktree = 'New session';
   @override
   final rpStartHere = 'Start here';
   @override
@@ -224,7 +224,7 @@ class EnStrings extends Strings {
   @override
   final rpCleanupAll = 'Clean up all';
   @override
-  final rpNoWorktrees = 'No worktrees yet. Create one with [▶] or [New worktree…].';
+  final rpNoWorktrees = 'No worktrees yet.';
   @override
   String rpCleanableCount(int n) => n == 1 ? '1 worktree safe to clean' : '$n worktrees safe to clean';
   @override
@@ -387,7 +387,7 @@ class EnStrings extends Strings {
   @override
   String get projectsMoveDown => 'Move down';
   @override
-  final projectsNewSessionMenu = 'Start in a new worktree…';
+  final projectsNewSessionMenu = 'New session';
   @override
   final projectsOpenPanelMenu = 'View memory / Git';
   @override

@@ -130,6 +130,16 @@ void main() {
     test('workspace 이름은 / 와 \\ 모두 구분자', () {
       expect(Session.fromJson(sessionJson({'workspace': '/home/u/app-a/'}))!.name, 'app-a · abcdef12');
     });
+
+    test('기본 위치 worktree(<프로젝트>-<브랜치 마지막 조각>)면 폴더 대신 브랜치 이름', () {
+      Session s(String ws, String? branch) => Session.fromJson(sessionJson({'workspace': ws, 'branch': branch}))!;
+      expect(s(r'C:\git\pitwall-jarama', 'jarama').name, 'jarama · abcdef12');
+      expect(s('/w/app-login', 'feat/login').name, 'feat/login · abcdef12');
+      // 메인 폴더나 직접 고른 폴더는 그대로.
+      expect(s(r'C:\git\pitwall', 'main').name, 'pitwall · abcdef12');
+      expect(s('/w/elsewhere', 'jarama').name, 'elsewhere · abcdef12');
+      expect(s('/w/app-x', null).name, 'app-x · abcdef12');
+    });
   });
 
   group('ProjectSummary.fromJson', () {

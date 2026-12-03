@@ -104,7 +104,7 @@ class KoStrings extends Strings {
   @override
   final splitUp = '위';
   @override
-  final paneNewWorktree = '새 worktree로…';
+  final paneNewWorktree = '새 세션';
 
   // 권한 응답 (웹 permission.*)
   @override
@@ -146,7 +146,7 @@ class KoStrings extends Strings {
   @override
   final tabCopyPath = '작업 위치 경로 복사';
   @override
-  final rpNewWorktree = '새 worktree…';
+  final rpNewWorktree = '새 세션';
   @override
   final rpStartHere = '여기서 세션 시작';
   @override
@@ -214,7 +214,7 @@ class KoStrings extends Strings {
   @override
   final rpCleanupAll = '모두 정리';
   @override
-  final rpNoWorktrees = '아직 worktree가 없습니다. [▶]나 [새 worktree…]로 만들 수 있습니다.';
+  final rpNoWorktrees = '아직 worktree가 없습니다.';
   @override
   String rpCleanableCount(int n) => '정리 가능 $n개';
   @override
@@ -372,7 +372,7 @@ class KoStrings extends Strings {
   @override
   String get projectsMoveDown => '아래로 이동';
   @override
-  final projectsNewSessionMenu = '새 worktree로 세션 시작…';
+  final projectsNewSessionMenu = '새 세션';
   @override
   final projectsOpenPanelMenu = '메모리/Git 보기';
   @override

@@ -178,10 +178,13 @@ class Session {
   /// 끝난 owned 세션 (이어서 하기 목록에 들어갈 수 있다, M6.3).
   bool get isFinishedOwned => isOwned && status.isFinished;
 
-  /// web `sessionName`: workspace 마지막 조각 · id 앞 8자.
+  /// workspace 마지막 조각(기본 위치 worktree면 브랜치) · id 앞 8자.
   String get name {
     final parts = workspace.split(RegExp(r'[\\/]')).where((p) => p.isNotEmpty);
-    final base = parts.isEmpty ? id : parts.last;
+    final folder = parts.isEmpty ? id : parts.last;
+    // 기본 위치 worktree(`<프로젝트>-<브랜치 마지막 조각>`, DESIGN.md 4.6)면 폴더 대신 브랜치 이름.
+    final b = branch;
+    final base = b != null && folder.endsWith('-${b.split('/').last}') ? b : folder;
     final short = id.length > 8 ? id.substring(0, 8) : id;
     return '$base · $short';
   }
