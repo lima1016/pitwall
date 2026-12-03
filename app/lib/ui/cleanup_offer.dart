@@ -1,5 +1,6 @@
-// 세션이 끝날 때 worktree 정리 안내 (DESIGN.md M6.1 "세션이 끝날 때 정리 안내").
-// 컨트롤러가 안내를 만들면 창 아래 스낵바 한 줄 "〈브랜치〉 worktree 정리 가능 [지우기]"를 띄운다.
+// 창 아래 한 줄 알림 (DESIGN.md M6.1).
+// - 세션이 끝날 때 worktree 정리 안내: "〈브랜치〉 worktree 정리 가능 [지우기]".
+// - 빌드 결과 메인으로 복사: "〈파일〉 → 메인 〈폴더〉" (실패면 오류 한 줄).
 
 import 'package:material_ui/material_ui.dart';
 
@@ -14,6 +15,9 @@ class CleanupOfferListener extends StatefulWidget {
 
   static const duration = Duration(seconds: 10);
 
+  /// 빌드 결과 복사 알림이 보이는 시간.
+  static const noticeDuration = Duration(seconds: 6);
+
   @override
   State<CleanupOfferListener> createState() => _CleanupOfferListenerState();
 }
@@ -21,6 +25,9 @@ class CleanupOfferListener extends StatefulWidget {
 class _CleanupOfferListenerState extends State<CleanupOfferListener> {
   /// 이미 띄운 안내. 같은 안내를 두 번 띄우지 않는다.
   CleanupOffer? _shown;
+
+  /// 이미 띄운 빌드 결과 복사 알림.
+  ArtifactNotice? _notice;
 
   @override
   void initState() {
@@ -44,12 +51,24 @@ class _CleanupOfferListenerState extends State<CleanupOfferListener> {
   }
 
   void _onChange() {
-    final offer = widget.controller.cleanupOffer;
-    if (offer == null || identical(offer, _shown) || !mounted) return;
+    if (!mounted) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
     if (messenger == null) return;
-    _shown = offer;
     final c = widget.controller;
+    final notice = c.artifactNotice;
+    if (notice != null && !identical(notice, _notice)) {
+      _notice = notice;
+      messenger.showSnackBar(
+        SnackBar(
+          key: const ValueKey('artifact-notice'),
+          content: Text(notice.message),
+          duration: CleanupOfferListener.noticeDuration,
+        ),
+      );
+    }
+    final offer = c.cleanupOffer;
+    if (offer == null || identical(offer, _shown)) return;
+    _shown = offer;
     messenger
         .showSnackBar(
           SnackBar(

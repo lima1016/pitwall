@@ -241,6 +241,10 @@ class EnStrings extends Strings {
   @override
   String cleanupOfferFailed(String m) => 'Could not clean up: $m';
   @override
+  String artifactCopied(String file, String dir) => '$file → main $dir';
+  @override
+  String artifactCopyFailed(String file, String m) => 'Could not copy $file to the main folder: $m';
+  @override
   String rpCleanedSome(int done, int failed, String firstError) =>
       'Cleaned up $done; could not clean up $failed: $firstError';
   @override

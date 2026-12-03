@@ -339,6 +339,32 @@ void main() {
     expect(list.map((w) => w.path), ['C:/git/app-login']);
   });
 
+  test('artifact.copied: 복사 알림 한 줄, 실패면 오류. 올 때마다 새 알림', () async {
+    final c = await connected();
+    server.push({
+      'type': 'artifact.copied',
+      'project_id': 'p1',
+      'file': 'app-1.0.jar',
+      'dir': 'build/libs',
+      'dest': r'C:\git\app\build\libs\app-1.0.jar',
+    });
+    await until(() => c.artifactNotice != null, what: 'notice');
+    final first = c.artifactNotice!;
+    expect(first.failed, isFalse);
+    expect(first.message, allOf(contains('app-1.0.jar'), contains('build/libs')));
+    server.push({
+      'type': 'artifact.copied',
+      'project_id': 'p1',
+      'file': 'app-1.0.jar',
+      'dir': 'build/libs',
+      'dest': r'C:\git\app\build\libs\app-1.0.jar',
+      'error': 'file is in use',
+    });
+    await until(() => !identical(c.artifactNotice, first), what: 'second notice');
+    expect(c.artifactNotice!.failed, isTrue);
+    expect(c.artifactNotice!.message, contains('file is in use'));
+  });
+
   group('세션이 끝날 때 정리 안내 (M6.1)', () {
     const wt = r'C:\git\app-monza';
     const cleanableUrl = '/api/projects/p1/worktrees/cleanable';

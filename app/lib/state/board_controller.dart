@@ -46,6 +46,13 @@ class CleanupOffer {
   final String label;
 }
 
+/// 빌드 결과 복사 알림 한 줄 (DESIGN.md M6.1 "빌드 결과 메인으로 복사").
+class ArtifactNotice {
+  const ArtifactNotice(this.message, {this.failed = false});
+  final String message;
+  final bool failed;
+}
+
 /// 서버에 붙어 있지 않을 때 쓰기 동작이 던진다. 화면에는 [L.notConnected]로 보인다.
 class NotConnectedException implements Exception {
   const NotConnectedException();
@@ -617,6 +624,19 @@ class BoardController extends ChangeNotifier {
     _notify();
   }
 
+  /// 빌드 결과 복사 알림 (DESIGN.md M6.1 "빌드 결과 메인으로 복사"). 올 때마다 새 값이라 스낵바가 한 번씩 띄운다.
+  ArtifactNotice? get artifactNotice => _artifactNotice;
+  ArtifactNotice? _artifactNotice;
+
+  void _onArtifactCopied(ArtifactCopied e) {
+    final error = e.error;
+    _artifactNotice = ArtifactNotice(
+      error == null ? L.artifactCopied(e.file, e.dir) : L.artifactCopyFailed(e.file, error),
+      failed: error != null,
+    );
+    _notify(shell: false, content: false);
+  }
+
   /// 안내를 닫는다(스낵바가 사라졌을 때). 다른 안내로 바뀌었으면 그대로 둔다.
   void dismissCleanupOffer(CleanupOffer o) {
     if (!identical(_cleanupOffer, o)) return;
@@ -742,6 +762,9 @@ class BoardController extends ChangeNotifier {
             return;
           case MemoryChanged(:final projectId):
             memory.bump(projectId);
+            return;
+          case final ArtifactCopied copied:
+            _onArtifactCopied(copied);
             return;
           case JiraNoticeEvent(:final notice):
             jira.onNotice(notice);
