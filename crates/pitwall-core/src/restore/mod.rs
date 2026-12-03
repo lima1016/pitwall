@@ -273,29 +273,12 @@ impl SessionStore {
         if self.read_only {
             return Ok(());
         }
-        if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let name = self
-            .path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| FILE_NAME.to_owned());
-        let tmp = self.path.with_file_name(format!("{name}.tmp"));
         let body = serde_json::to_vec_pretty(&FileOut {
             version: VERSION,
             sessions: &self.records,
         })
         .map_err(io::Error::other)?;
-        {
-            // 이름을 바꾸기 전에 디스크에 내려 둔다. 전원이 나가도 반쯤 쓴 파일로 바뀌지 않게.
-            let mut file = std::fs::File::create(&tmp)?;
-            io::Write::write_all(&mut file, &body)?;
-            file.sync_all()?;
-        }
-        std::fs::rename(&tmp, &self.path).inspect_err(|_| {
-            let _ = std::fs::remove_file(&tmp);
-        })
+        crate::atomic_file::write_atomic(&self.path, &body)
     }
 }
 
@@ -477,11 +460,25 @@ impl Restore {
                 .cloned()
                 .collect()
         };
-        candidates
+        let candidates: Vec<Resumable> = candidates
             .into_iter()
             .filter(|r| r.session_id.as_ref().is_some_and(|sid| !live.contains(sid)))
             .filter_map(|r| resumable(&r, board))
-            .filter(|r| self.has_conversation(&r.session_id))
+            .collect();
+        if candidates.is_empty() {
+            return candidates;
+        }
+        // `projects` 폴더는 한 번만 읽고 후보를 모두 확인한다. 못 읽으면 모름 → 빼지 않는다 (조건 4).
+        let Some(folders) = self
+            .transcripts
+            .as_deref()
+            .and_then(transcript::Folders::read)
+        else {
+            return candidates;
+        };
+        candidates
+            .into_iter()
+            .filter(|r| folders.has(&r.session_id))
             .collect()
     }
 

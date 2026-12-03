@@ -74,6 +74,7 @@ starting ──▶ working ◀──▶ needs_permission
 - 사용자가 Esc로 중단하면 `Stop` hook이 오지 않는다(공식 문서). 그 세션은 다음 hook이 올 때까지 `working`으로 남고, 오래되면 `stale`로 보인다.
 - `Notification`의 `idle_prompt`는 상태를 바꾸지 않는다 (이미 `idle`).
 - 끝난 상태(`ended`/`failed`/`stopped`)의 세션은 사용자가 보드에서 지울 때까지 남는다 (`DELETE /api/sessions/:id`). 지워도 상태 전환이 아니라 보드 목록에서 빼는 것이다. 같은 `session_id`로 hook이 다시 오면 새 세션으로 등록된다.
+- 끝나지 않았어도 `stale` 표시가 붙은 observed 세션은 지울 수 있다. 터미널 창을 닫으면 `SessionEnd`가 오지 않아 끝난 상태가 되지 않기 때문이다(13장 결정 기록, 2026-12-04). 마찬가지로 상태는 바꾸지 않고 목록에서만 뺀다. owned 세션은 `stale`이 되지 않으므로 끝나야 지울 수 있다.
 - 단 끝난 observed 세션은 서버가 최근 30개까지만 남긴다. 넘으면 가장 오래전에 갱신된 것부터 목록에서 빼고 `session.removed`를 보낸다(사용자가 지운 것과 같다). owned 세션은 세지 않는다(끝난 PTY는 따로 최근 16개, 4.5). 오래 켜 두면 IDE에서 띄웠다 끝낸 세션이 끝없이 쌓이기 때문이다 (13장 결정 기록).
 - 상태 전환은 `pitwall-core`의 한 곳(상태 머신 모듈)에서만 일어난다. 테스트로 전환표를 고정한다.
 
@@ -150,7 +151,7 @@ pitwall/
 | 직렬화 | serde, serde_json | |
 | CLI | clap | |
 | 로깅 | tracing | |
-| git | `git` 명령 실행 | `git2`는 쓰지 않는다. worktree 지원과 사용자 git 설정을 그대로 따르기 위해 |
+| git | `git` 명령 실행 | `git2`는 쓰지 않는다. worktree 지원과 사용자 git 설정을 그대로 따르기 위해. 모든 git 실행에 시간 제한을 건다(30초, `worktree add`만 120초). 넘으면 프로세스를 죽이고 git 실패로 본다 |
 | 데스크톱 앱 (M5) | Flutter 3.50 (Dart 3.14), Windows만 | 가볍다: Chromium(웹뷰) 없이 직접 그린다. 렌더러는 Skia로 고정한다(`app/windows/runner/main.cpp`, Impeller보다 메모리가 적다, 13장 2026-12-02). 빈 앱 release 빌드 약 25MB. 위젯을 직접 그리므로 꾸미기 자유도가 높다 |
 | 앱 상태 관리 | Flutter 기본 `ChangeNotifier` | 의존성 없음. 상태가 "연결 + 세션/프로젝트 목록" 하나라 riverpod의 provider 그래프가 필요 없다 (13장) |
 | 앱 HTTP/WebSocket | `dart:io` `HttpClient`, `WebSocket` | 헤더를 직접 정할 수 있어 서버 검사(7장)를 그대로 통과한다. 추가 패키지 없음 |
@@ -258,6 +259,7 @@ Claude Code ─▶ pitwall hook PermissionRequest ─▶ POST /hooks/PermissionR
   - 서버 대기 시간은 `pitwall_core::permission::WAIT_TIMEOUT`(50초). 결정이 오면 `POST /hooks/PermissionRequest`가 200 + 위 출력 JSON을, 결정이 없으면(타임아웃, 정리됨) 204 빈 본문을 돌려준다. `pitwall hook`은 200이고 본문이 올바른 결정 JSON일 때만 stdout에 쓴다. 본문을 그대로 넘기지 않고 서버가 만드는 필드(`hookEventName`, `decision.behavior`, 거부의 `decision.message`)만으로 다시 만든다(2026-12-04). 서버를 흉내 낸 응답이 `updatedPermissions`·`updatedInput` 같은 필드를 더해도 Claude Code에 닿지 않는다.
   - `pitwall hook PermissionRequest`의 HTTP 타임아웃은 서버 대기 시간 + 5초(55초). 서버의 204나 마지막 순간의 결정이 도착할 여유를 둔다. 어느 쪽이 먼저 끝나도 결과는 "출력 없음"이다. Claude Code command hook 기본 타임아웃(600초, 2026-11-14 공식 문서 확인)보다 짧다.
   - 타임아웃이나 hook 연결 끊김: 세션은 `needs_permission` 그대로 두고(실제로 터미널에서 묻고 있다) `request_id`만 비운다. UI는 "터미널에서 답하세요"로 보여 준다.
+  - 보드가 없을 때 (2026-12-04, 13장): `/ws` 클라이언트가 하나도 없으면(앱을 닫고 서버만 둠, `pitwall serve`만 실행) 답할 사람이 없으므로 기다리지 않고 바로 204를 준다. 세션은 위 타임아웃과 같은 모양(`needs_permission`, `request_id` 없음)으로 반영한다. 기다리는 중에 마지막 `/ws` 연결이 끊기면 대기 중인 요청을 모두 만료시킨다(`request.resolved` `timed_out`, hook은 204). 어느 쪽도 결정을 만들지 않는다. 앱이 다시 붙은 뒤에 오는 요청부터 다시 보드에서 답할 수 있다.
   - 거부할 때 `message`가 없으면 기본 사유("Denied by the user in pitwall.")를 넣는다. 공식 문서가 `message`의 필수 여부를 밝히지 않아 항상 보낸다.
   - 이미 정리됐거나 없는 요청에 대한 응답은 404. 결정은 한 번만 전달된다.
 - "항상 허용" 같은 규칙 저장 기능은 MVP에서 하지 않는다. 그건 Claude Code의 permissions 설정이 할 일이다.
@@ -379,6 +381,7 @@ MVP에는 DB를 두지 않는다.
 | `~/.pitwall/jira_seen.json` | Jira 알림(M6.5-J1)에서 사이트마다 마지막 확인 시각과 이미 알린 키 최근 500개. 다시 켜도 같은 일을 다시 알리지 않게 한다 |
 | `~/.pitwall/jira_notify.json` | Jira 알림 설정 `{ enabled, interval_minutes }`(기본 켬, 5분). 앱 설정 화면이 API로 읽고 쓴다 |
 | `~/.pitwall/runtime.json` | 실행 중인 서버의 포트, 토큰, PID. 서버 정상 종료 시 삭제(아래 추가 규칙). Unix는 권한 0600. Windows는 사용자 프로필 폴더의 기본 ACL에 맡긴다 (결정 기록) |
+| `~/.pitwall/server.lock` | 서버 한 개 잠금(2026-12-04). 내용 없음. 서버가 켜져 있는 동안 혼자 열어 쥔다(아래 추가 규칙) |
 | 메모리 상태 | 세션 목록과 상태, 대기 요청, 활동 로그. 서버를 재시작하면 사라진다 |
 | `~/.pitwall/sessions.json` | owned 세션 기록(M6.3 세션 복원). 프롬프트·출력·도구 입력은 남기지 않는다. 아래 규칙 |
 
@@ -386,6 +389,8 @@ MVP에는 DB를 두지 않는다.
 - `port`는 실제로 바인딩한 포트다. 설정 포트를 못 써서 OS가 정한 포트로 바꿨으면(7장 1항 아래) 그 포트를 쓴다.
 - 서버가 비정상 종료되면(강제 종료, 크래시) 파일이 남는다. 읽는 쪽(`pitwall hook`, 앱)은 남은 파일을 지우지 않는다. hook은 `pid` 프로세스가 끝났으면 접속하지 않고, 살아 있어 보이면 짧은 접속 타임아웃 뒤 조용히 끝난다(4.2). 앱은 `GET /api/health`로 살아 있는지 본다 (7.2).
 - 서버는 시작할 때 이 파일을 통째로 덮어쓴다. 다만 그 전에 파일이 가리키는 서버가 그 토큰으로 `GET /api/health`에 200을 주면 "이미 실행 중"으로 보고 시작하지 않는다(exit 1). 포트 폴백이 생겨 두 번째 서버가 조용히 다른 포트에 떠 hook을 가로채는 일을 막는다.
+- 서버 한 개 잠금 (2026-12-04, 13장): 위 확인 → bind 사이에 두 서버가 함께 시작하면 둘 다 뜰 수 있었다. 그래서 서버는 무엇보다 먼저 `server.lock`(`runtime.json`과 같은 폴더)을 혼자만 쓸 수 있게 연다(Windows: 공유 모드 0, 그 밖: `File::try_lock`). 열지 못하면 다른 서버가 쥐고 있는 것이라 위와 같은 "이미 실행 중"(exit 1, `runtime.json`을 읽을 수 있으면 그 포트·pid)으로 끝난다. 잠금은 프로세스가 끝날 때까지 쥐고, 강제 종료(앱의 `TerminateProcess`, 7.2)나 크래시여도 OS가 푼다. 파일은 지우지 않는다. health 확인은 잠금이 없던 예전 버전 서버 때문에 그대로 둔다.
+- 서버는 정상 종료할 때 이 파일의 `pid`가 자기 pid일 때만 지운다. 다른 서버가 쓴 파일은 건드리지 않는다.
 
 `sessions.json` 규칙 (M6.3, 13장 결정 기록, 코드: `pitwall-core::restore`):
 - 위치: `pitwall_home()/sessions.json` (`PITWALL_HOME`을 따른다). 서버만 읽고 쓴다.
@@ -403,6 +408,10 @@ MVP에는 DB를 두지 않는다.
 - 상한: 50개. 넘으면 `last_at`이 오래된 것부터 버린다. 같은 `session_id`를 가진 기록은 가장 최근 것 하나만 남기고, `resumed_from`이 있는 기록이 `session_id`를 얻으면 이어 받은 원래 기록(`session_id == resumed_from`)을 지운다(이어서 하기를 여러 번 해도 한 줄).
 - 이어 열 수 없게 된 대화: `resumed_from`이 있는 기록이 `session_id`를 한 번도 얻지 못하고 `failed`로 끝나면(hook 하나 없이 `claude --resume`이 끝남. Claude가 오래된 대화 기록을 지웠거나 id를 거절한 경우) 그 기록과 원래 기록(`session_id == resumed_from`)을 함께 지운다. 대화 기록이 남아 있는지는 Claude 내부 파일이라 미리 보지 않는다("절대 하지 말 것").
 - 읽기: 파일이 없으면 빈 목록. JSON이 깨졌거나 `version`이 1이 아니면 덮어쓰지 않고 `sessions.broken-<UTC 시각>.json`으로 이름을 바꿔 두고 빈 목록으로 시작한다(경고 로그). 기록 하나가 깨졌으면 그 기록만 건너뛴다. 모르는 필드는 무시한다.
+
+`config.toml` 규칙 (13장 결정 기록, 2026-12-04):
+- 쓰기: `sessions.json`과 같이 같은 폴더의 `config.toml.tmp`에 쓰고 디스크에 내린 뒤 `rename`으로 바꾼다(원자적, `pitwall_core::atomic_file`). 세션 hook 설정 파일(`session-hooks.json`, 4.1)도 같은 방식으로 쓴다.
+- 읽기: 파일이 없으면 기본값. TOML이 깨졌으면 서버 시작을 막지 않는다: `config.toml.bak`(있으면 `.bak.1`, `.bak.2`…)으로 이름을 바꿔 두고 기본값으로 시작하며 옮긴 경로만 경고 로그로 남긴다(내용은 남기지 않는다). 이름을 못 바꾸면 덮어쓰지 않으려고 예전처럼 시작하지 않는다.
 
 `config.toml` 예시:
 ```toml
@@ -470,7 +479,7 @@ enum PendingRequest {
 | GET | `/api/sessions` | 전체 세션. `?project=` 필터 |
 | POST | `/api/sessions` | owned 세션 생성 `{ project_id, location, branch?, base?, worktree?, prompt?, resume? }`. 새 worktree에서 `branch`가 없으면 서버가 이름을 짓는다(4.6). `resume: true`면 id 없이 `claude --resume`(대화 고르기, M6.3 "이전 대화 열기") |
 | POST | `/api/sessions/:id/stop` | owned 세션 중지. observed는 400 |
-| DELETE | `/api/sessions/:id` | 끝난 세션(`ended`/`failed`/`stopped`)을 보드에서 지운다. 파일이나 git에는 영향 없음. 살아 있는 세션(`starting`/`working`/`needs_permission`/`needs_input`/`idle`)은 400, 없는 세션 404, 성공 204 + `session.removed` |
+| DELETE | `/api/sessions/:id` | 끝난 세션(`ended`/`failed`/`stopped`)이나 `stale` observed 세션(2.1)을 보드에서 지운다. 파일이나 git에는 영향 없음. 그 밖의 살아 있는 세션(`starting`/`working`/`needs_permission`/`needs_input`/`idle`)은 400, 없는 세션 404, 성공 204 + `session.removed` |
 | PATCH | `/api/sessions/:id` | 세션 이름 바꾸기(탭 이름, 8.1 "탭 이름 바꾸기")와 그룹 옮기기(8.1 "세션 그룹"). 본문 `{ name?: string \| null, group?: string \| null }`. **키가 없으면 그 값은 그대로**, `null`이면 지운다. 이름: 앞뒤 공백을 자르고, 비었거나 `null`이면 자동 이름으로 돌린다. 40자(글자 수) 넘음·제어 문자는 400. 그룹: 그 세션 프로젝트의 그룹 id만(미분류 세션·다른 프로젝트 그룹·없는 그룹은 400). 없는 세션 404. 검사가 하나라도 실패하면 아무것도 바꾸지 않는다. 200 + 바뀐 `Session`, 곧바로 `session.upserted`. 상태 전환이 아니고 `updated_at`도 바꾸지 않는다. owned·observed 둘 다(observed의 이름·그룹은 서버가 켜져 있는 동안만). id 또는 owned tag |
 | POST | `/api/sessions/:id/permission` | `{ request_id, decision: "allow" \| "deny", message? }` |
 | GET | `/api/projects/:id/memory` | `CLAUDE.md`, `CLAUDE.local.md`, `.claude/` 아래 텍스트 파일 목록과 내용 |
@@ -590,6 +599,7 @@ enum PendingRequest {
 
 ### 6.2 WebSocket `/ws`
 서버 → 클라이언트:
+- 보드 스냅샷 틀 (2026-12-04, 13장): 연결 직후와, 서버가 보드 이벤트를 놓쳐 다시 맞출 때(이벤트 채널 `Lagged`) 서버는 지금 세션 전체를 `{"type":"board.snapshot_begin"}` → 세션마다 `session.upserted` → `{"type":"board.snapshot_end"}` 순서로 보낸다(세션이 없어도 두 표시는 온다). 클라이언트는 시작과 끝 사이의 `session.upserted`를 모았다가 끝 표시에서 세션 목록을 그것으로 통째로 바꾼다. 밀린 사이 놓친 `session.removed`가 남긴 유령 카드가 이렇게 사라진다. 틀 사이에 다른 이벤트는 끼지 않는다(같은 연결에서 차례로 보낸다).
 - `session.upserted` (세션 전체 스냅샷)
 - `session.removed` `{ session_id }` (owned 세션 id 바뀜, spawn 실패, 끝난 세션 지우기, 끝난 observed 세션이 30개를 넘어 오래된 것 빼기)
 - `request.created` `{ session_id, request_id, tool_name, summary }` (보드에서 답할 수 있는 권한 요청만)
@@ -605,6 +615,7 @@ enum PendingRequest {
 - `pty.resize` `{ session_id, cols, rows }`
 - `pty.attach` `{ session_id }` (링버퍼 내용 먼저 받기)
 - `pty.detach` `{ session_id }` (그 연결의 출력 전달 멈추기, M6.7. 다시 attach하면 링버퍼부터)
+- 메시지 하나(프레임 하나도)의 최대 크기는 8 MiB다(2026-12-04, 13장). 가장 큰 정상 메시지는 붙여넣기 `pty.input`이고 앱은 나눠 보내지 않는다. 넘으면 서버가 그 연결을 닫는다(클라이언트는 다시 붙는다).
 
 ---
 
@@ -678,7 +689,7 @@ pitwall은 프로세스를 실행하고 권한 요청에 답할 수 있다. 다�
   - 통과 조건: 절대 경로, 파일 이름이 정확히 `pitwall.exe`(대소문자 무시), 일반 파일로 존재. `PATH`의 상대 경로 항목(`.` 등, 현재 폴더 바꿔치기)은 건너뛴다. `server_exe`가 조건에 안 맞으면 무시하고 다음 후보로 간다.
   - 못 찾으면 실행하지 않고 "서버 실행 파일을 찾을 수 없습니다"와 본 위치 목록, `server_exe` 설정 안내를 보인다.
 - **실행**: `"<pitwall.exe>" serve --no-open`, `ProcessStartMode.detached`(Windows `DETACHED_PROCESS`: 콘솔 창 없음, 앱이 꺼져도 살아 있다), 셸을 거치지 않는다(`runInShell: false`, 인자는 고정 값뿐). 작업 폴더는 실행 파일 폴더. 환경 변수는 앱의 것을 물려준다(`PITWALL_HOME` 포함). 서버는 늘 그렇듯 `127.0.0.1`에만 바인딩하고, 앱도 `127.0.0.1`에만 접속한다 (7.1).
-- **시작 대기**: 200ms마다 `runtime.json`을 읽어 `pid`가 방금 띄운 프로세스 pid와 같고 health를 통과하면 연결한다. 최대 15초. 그 전에 프로세스가 사라지면 바로 실패로 본다. 토큰은 지금처럼 메모리에만 둔다.
+- **시작 대기**: 200ms마다 `runtime.json`을 읽어 `pid`가 방금 띄운 프로세스 pid와 같고 health를 통과하면 연결한다. 최대 15초. 그 전에 프로세스가 사라지면 바로 실패로 본다. 다른 서버가 이미 떠 있으면 새 서버는 `server.lock`을 못 잡고 곧바로 끝난다(5장). 예전 health 확인 때와 같이 "먼저 죽음"으로 보인다. 토큰은 지금처럼 메모리에만 둔다.
 - **끌 때 확인**: 앱은 **이번 실행에서 자기가 띄운 서버만** 끈다. 끄기 직전에 (a) health 응답 `pid`가 띄운 pid와 같고 (b) 런너 채널 `processImageName`(아래 "자식 프로세스 창")으로 본 그 pid의 이미지 이름이 `pitwall.exe`일 때만 `Process.killPid`(TerminateProcess)로 끈다. 하나라도 어긋나면 아무것도 죽이지 않는다. 강제 종료라 `runtime.json`이 남지만 위 판정으로 무시된다.
 - **세션 보호**: 앱이 띄운 서버라도 살아 있는 owned 세션(`starting`/`working`/`needs_permission`/`needs_input`/`idle`/모르는 상태)이 있으면 사용자 확인 없이 끄지 않는다. 세션 목록을 서버에서 다시 받지 못해 0개임을 확인할 수 없으면 서버를 끄지 않고 둔다. observed 세션은 서버가 꺼져도 hook이 조용히 끝나므로(4.2) 세지 않는다. 기다리던 권한 요청은 결정 없이 터미널로 넘어간다(4.4).
 - **자식 프로세스 창** (2026-11-30): 앱이 띄운 서버는 콘솔이 없다(`DETACHED_PROCESS`). 콘솔 없는 프로세스나 GUI 앱이 콘솔 프로그램(`git.exe`, `cmd.exe`, `tasklist.exe` 등)을 실행하면 Windows가 새 콘솔 창을 만들어 잠깐 보였다 사라진다. 그래서 서버·CLI는 자식 프로세스를 항상 `pitwall_core::process::command`로 만들고, 이 함수는 Windows에서 `CREATE_NO_WINDOW`(0x08000000)를 건다. 테스트 코드도 `Command::new`를 직접 쓰지 않는다. claude PTY는 `portable_pty`의 ConPTY로 띄우므로(`std::process::Command`가 아님) 해당 없다. 앱은 콘솔 프로그램을 실행하지 않는다: pid의 이미지 이름은 `tasklist` 대신 런너 채널 `pitwall/desktop`의 `processImageName {pid}`(`OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `QueryFullProcessImageNameW`, 이미 끝난 프로세스면 null)로 받는다.
@@ -1504,6 +1515,7 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-12-04 | `pitwall hook PermissionRequest`는 서버 본문을 그대로 쓰지 않고 `hookEventName`·`decision.behavior`·거부 `message`만으로 다시 만든다 (4.4) | 점검 지적(보안 강화): allow/deny만 확인하고 본문을 그대로 넘겨, 포트를 가로챈 응답이 `updatedPermissions`(영구 허용 규칙) 같은 필드를 덧붙일 수 있었다. 서버(`Decision::hook_output`)가 만드는 출력은 그대로 통과한다 |
 | 2026-12-04 | `pitwall hook`·`statusline`은 인자 읽기에 실패해도 exit 0으로 조용히 끝난다 (4.2) | 점검 지적: `Cli::parse()`는 인자 오류에 exit 2를 내는데, Claude Code는 hook의 exit 2를 막기로 읽는다. 예전 hook 명령이 새 exe와 인자가 어긋나면 모든 도구 호출과 지시가 막힐 수 있었다 |
 | 2026-11-14 | 거부 결정에는 항상 `message`를 넣는다 | 공식 문서가 `message`의 필수 여부를 밝히지 않는다. 사유가 없으면 기본 문구를 쓴다 |
+| 2026-12-04 | `/ws` 클라이언트가 없으면 권한 요청을 기다리지 않고 바로 204, 마지막 클라이언트가 끊기면 대기 요청을 만료 | 앱을 닫고 서버만 두면 아무도 답할 수 없는데 Claude Code가 매 요청 50초씩 멈췄다. 결정 없음(204)이라 터미널이 바로 묻고, pitwall이 대신 허용하는 경로는 여전히 없다 |
 | 2026-11-14 | 브라우저 알림은 대기 상태로 바뀔 때 한 번, 보드 창에 포커스가 없을 때만 | 재연결 스냅샷이나 새로고침마다 같은 알림이 반복되지 않게 한다. 보고 있는 화면에서 알림은 소음이고, 처음 열 때 이미 대기 중인 세션은 화면에 보인다 |
 | 2026-11-14 | 키보드 단축키 `j`/`k` 이동, `a` 허용, `d` 거부. Enter는 쓰지 않음 | 텍스트 입력과 겹치지 않는 한 글자 키. Enter는 포커스된 버튼의 기본 동작과 겹쳐 의도치 않은 허용 위험이 있다. 키보드 거부는 사유 없이(기본 사유) 보낸다 |
 | 2026-11-14 | 메모리 경로는 요청 경로와 링크를 푼 실제 경로를 둘 다 검사한다 | `..` 검사만으로는 심볼릭 링크·junction으로 프로젝트 밖이나 허용 안 된 파일에 닿는 것을 막지 못한다. 실제 경로도 "프로젝트 안의 허용된 경로"여야 한다 |
@@ -1513,7 +1525,9 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-11-14 | 해시는 SHA-256 (`sha2` 크레이트) | 충돌 감지가 목적이라 가볍고 표준적인 해시면 된다. 내용 길이 비교 같은 약한 방법은 같은 길이 수정에서 놓친다 |
 | 2026-11-14 | 메모리 감시는 루트 비재귀 + `.claude/` 재귀 | 루트를 재귀로 감시하면 큰 저장소(`node_modules`, `target`)에서 Linux inotify 감시 수가 폭증한다 |
 | 2026-11-14 | git 상태 조회는 `--no-optional-locks`, git 실패는 422 | 패널 조회가 세션들의 git 작업과 index 잠금으로 부딪히지 않게 한다. 422는 4.6의 git 실패 규칙과 같다 |
+| 2026-12-04 | git 명령에 시간 제한(30초, `worktree add` 120초). 넘으면 죽이고 git 실패 | 네트워크 드라이브나 멈춘 post-checkout hook에서 git이 끝나지 않으면 blocking 스레드가 영영 잡혔다 |
 | 2026-11-14 | 끝난 세션 지우기 `DELETE /api/sessions/:id` 추가 (M1~M4 밖의 작은 기능). 끝난 상태만 허용 | 끝난 세션이 보드에 계속 쌓이고 지울 방법이 없었다. 살아 있는 세션을 지우면 다음 hook에서 다시 생겨 혼란스럽고 대기 중인 권한 요청을 잃으므로 400으로 막는다 |
+| 2026-12-04 | `stale` observed 세션도 `DELETE /api/sessions/:id`로 지울 수 있다 | 터미널 창을 닫은 세션은 `SessionEnd`가 오지 않아 끝나지 않은 채 남고 지울 방법이 없었다. 30분 넘게 hook이 없는 세션이라 다음 hook에서 다시 생겨도 혼란이 적다. 상태 전환이 아니라 목록에서 빼기라 상태 머신 규칙은 그대로다 |
 | 2026-11-14 | 보드의 [×] 지우기는 서버가 끝난 상태로 보낸 카드에만 보인다 | 상태 판단은 서버 한 곳이다. owned 세션이 `/clear`로 잠깐 `ended`였다가 다시 살아나는 틈에 지우면 다음 `SessionStart`가 observed로 등록될 수 있지만, 브라우저는 그 경합을 알 수 없어 서버 상태를 그대로 따른다 |
 | 2026-11-14 | "방금 변경됨"은 클라이언트가 해시로 판단한다 | `memory.changed`에는 해시가 없다(`{ project_id, path }`). 이벤트를 받으면 목록을 다시 읽어 마지막으로 본 해시나 내가 저장한 응답 해시와 비교한다. 같으면 내 저장이 만든 이벤트라 표시하지 않는다 |
 | 2026-11-14 | 메모리 저장 충돌(409)은 자동으로 덮어쓰지 않고 사용자가 고른다 | 세션이 방금 고친 `CLAUDE.md`를 보드가 모르고 지우면 안 된다. 최신 내용을 보여 주고 불러오기나 명시적 덮어쓰기를 고르게 한다 |
@@ -1565,6 +1579,8 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-12-04 | 앱 터미널에서 `Ctrl`+클릭한 경로(드라이브 절대 경로, 세션 workspace 기준 상대 경로, `:줄` 무시, 있는 경로만)를 탐색기로 연다. 폴더는 그 폴더, 파일은 `/select,`로 고르기만 하고 실행하지 않는다 | 사용자 요청("파일 위치 줄 때 ctrl + click 하면 그 폴더 켜지게, orca나 기본으로 제공되는 key"). Orca·VS Code 터미널이 `Ctrl`+클릭으로 링크를 연다. 터미널 출력은 믿을 수 없어 파일을 기본 앱으로 열지 않는다 |
 | 2026-12-02 | 파일 끌어다 놓기는 Flutter 화면 자식 창에도 `DragAcceptFiles`를 걸고 `SetWindowSubclass`로 그 창의 `WM_DROPFILES`를 받는다 | 바로 위 행의 [확인 필요]를 설치본에서 확인했다: 최상위 창에만 걸면 마우스 아래 자식 창이 파일을 받지 않아 금지 커서가 뜨고 아무것도 오지 않았다(사용자 "마우스가 금지 표시로 바뀌고 파일 안넣어지는데"). 앱은 관리자 권한이 아니었다. 자식 창 서브클래스는 `WM_DROPFILES` 하나만 처리하고 나머지는 엔진 창 프로시저로 넘긴다 |
 | 2026-11-30 | Flutter 앱은 `/ws`가 열릴 때마다 REST로 세션·프로젝트 목록을 다시 받아 통째로 바꾼다 | 서버 스냅샷은 upsert만 보내서 끊긴 사이 지워진 세션이 남는다. 프로젝트 변경 이벤트도 없다. 웹은 이 동기화를 하지 않지만 앱은 오래 켜 두는 창이라 맞춘다 |
+| 2026-12-04 | `/ws` 보드 스냅샷을 `board.snapshot_begin`/`board.snapshot_end`로 감싼다(6.2) | 연결 중에 이벤트가 밀려 다시 맞출 때는 upsert만 다시 보내서, 그 사이 놓친 `session.removed`의 세션이 유령 카드로 남았다. 끝 표시에서 목록을 통째로 바꾸면 REST 재조회 없이도 맞는다 |
+| 2026-12-04 | `/ws` 클라이언트 메시지 크기 상한 8 MiB(프레임도 같음) | tungstenite 기본(메시지 64 MiB)에 기대고 있었다. 붙여넣기 `pty.input`을 나눠 보내지 않으므로 큰 로그 붙여넣기는 들어가게 1 MiB보다 넉넉히 둔다 |
 | 2026-11-30 | 서버 자동 실행·종료를 M5.5에서 M5.1+로 앞당긴다 | 사용자 불편: 앱 X를 눌러도 서버가 남거나, 죽은 서버의 `runtime.json`을 따라가 "서버 없음"에 막혔다. 앱만 켜면 되는 흐름이 분할 화면보다 먼저 필요하다 |
 | 2026-11-30 | 설정 포트 bind가 `AddrInUse`/`PermissionDenied`(Windows 10013)면 `127.0.0.1:0`으로 한 번 폴백 | 7311이 Windows 예약 포트 범위(Hyper-V/WSL)에 걸려 서버가 아예 안 떴다. hook과 앱은 `runtime.json`의 포트만 쓰므로 포트가 바뀌어도 된다. 다음 포트를 차례로 찾는 방식은 예약 범위가 넓으면 오래 걸리고 결과가 같다 |
 | 2026-11-30 | 앱 알림은 알림 패키지(`flutter_local_notifications`, `local_notifier`) 대신 Windows 런너의 Win32 호출(`Shell_NotifyIconW` 풍선, `FlashWindowEx`, `SetWindowTextW`, `SetForegroundWindow`)을 메서드 채널 `pitwall/desktop`으로 쓴다. 새 패키지 없음 | 두 패키지 모두 Windows 지원은 되지만 Flutter 플러그인이라 Windows 빌드에 심볼릭 링크(개발자 모드)가 필요하다. 이 개발 PC에서 `flutter pub add flutter_local_notifications` 직후 "Building with plugins requires symlink support"가 나왔다. 지금 앱은 플러그인이 하나도 없어 개발자 모드 없이 빌드되고, 사용자마다 빌드 환경을 바꾸게 하고 싶지 않다. 풍선은 Windows 10/11에서 토스트로 보이고, 토스트 API와 달리 AUMID 레지스트리 등록이나 시작 메뉴 바로가기 같은 시스템 변경이 필요 없다. 대가는 알림마다 클릭 대상을 실을 수 없다는 것(11장) |
@@ -1574,6 +1590,7 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-11-30 | 앱 창 제목 배지는 `pitwall (2)` (웹 탭은 `(2) pitwall`) | 사용자 지시. 작업 표시줄과 Alt+Tab에서 앱 이름이 먼저 보인다 |
 | 2026-11-30 | `GET /api/health`(토큰 필요, `{ pid, version }`) 추가 | 앱이 남은 `runtime.json`이 살아 있는 서버인지 알아야 한다. 기존 `/api/projects`도 인증된 GET이지만 pid가 없어 "이 파일을 쓴 바로 그 서버"인지와 끌 대상 pid를 확인할 수 없다. 토큰을 요구해 다른 프로세스가 pid를 캐지 못하게 한다 |
 | 2026-11-30 | 서버는 시작할 때 `runtime.json`이 가리키는 서버가 health에 답하면 "이미 실행 중"으로 끝난다 | 폴백 때문에 두 번째 서버가 조용히 다른 포트에 떠 `runtime.json`을 덮어쓰면 첫 서버의 세션이 hook을 잃는다. 응답이 없으면 죽은 파일로 보고 덮어쓴다 |
+| 2026-12-04 | 서버는 시작하자마자 `server.lock`을 혼자 열어 쥐고(Windows 공유 모드 0), 못 열면 "이미 실행 중"으로 끝난다. 끝날 때는 자기 pid의 `runtime.json`만 지운다 | `runtime.json` 확인 → health → bind가 원자적이지 않아 동시에 시작한 두 서버가 다른 포트로 둘 다 떴고, 먼저 끝난 서버가 남은 서버의 `runtime.json`을 지웠다. 파일 잠금은 프로세스가 죽으면 OS가 풀어 강제 종료와도 맞는다 |
 | 2026-11-30 | 앱 종료 정책: 앱이 띄운 서버만 끈다. 살아 있는 owned 세션이 0개로 확인될 때만 묻지 않고 끄고, 있으면 [백그라운드에 두고 닫기](기본)/[세션까지 모두 종료]/[취소]로 묻는다. 끄기 전 health pid와 `tasklist` 이미지 이름을 확인한다 | 사용자가 따로 띄운 서버나 돌아가는 claude 세션을 앱 종료가 몰래 죽이면 안 된다. 기본을 "남겨 두기"로 해 실수로 Enter를 눌러도 작업이 살아남는다. pid 재사용으로 엉뚱한 프로세스를 죽이지 않게 두 가지를 확인한다 |
 | 2026-11-30 | 앱은 죽은 `runtime.json`을 지우지 않는다 | 서버 소유 파일이다. 지우는 순간 새 서버가 쓰는 파일과 경합할 수 있다. 서버가 시작할 때 덮어쓴다 |
 | 2026-12-04 | `pitwall hook`·`statusline`은 `runtime.json`의 `pid` 프로세스가 끝났으면 접속하지 않고, 접속 타임아웃을 250 ms로 따로 둔다. 파일은 지금처럼 지우지 않는다 (4.2) | 점검 측정: 앱이 서버를 TerminateProcess로 끄면 파일이 남고, Windows는 닫힌 루프백 포트 접속에 약 2초 걸려 hook이 전송 타임아웃(1초)을 다 썼다(남은 파일 1090 ms, 없을 때 112 ms). 모든 도구 호출마다 PreToolUse·PostToolUse가 1초씩 늦어진다 |
@@ -1665,6 +1682,7 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-12-01 | M6.3 [이어서 하기]는 `claude --resume <session_id>`(`--fork-session` 없이)로 같은 session_id를 이어 쓴다. 기록에 제목은 남기지 않는다 | 공식 CLI reference·Sessions 문서로 `--resume`이 ID를 받고 기본은 같은 ID를 이어 쓴다는 것을 확인했다. 제목은 hook 공식 필드가 아니고, 지시문으로 만들면 프롬프트를 저장하게 된다 |
 | 2026-12-01 | M6.3 이어서 할 세션 목록은 사이드바의 프로젝트 아래 "이어서 하기" 묶음에 둔다(보드 맨 위 묶음이 아니라) | 사용자 결정(목업 A/B 비교 후 "사이드바로 하자"). 어느 프로젝트 작업인지 위치로 보이고, 보드·크게 보기·대시보드 어디서나 보인다 |
 | 2026-12-01 | M6.3 [이어서 하기]가 hook 없이 실패로 끝나면 원래 기록까지 지운다. `sessions.json`은 `sync_all` 뒤 `rename` | 리뷰(tubeworm-e4): Claude가 대화 기록을 지운 항목이 목록에 계속 남는다. 기록이 있는지 미리 보려면 `~/.claude/projects`를 읽어야 해서 금지 규칙에 걸리므로, 실제로 열어 보고 실패하면 지운다. 한 번이라도 묶였던 세션의 실패는 그대로 둔다 |
+| 2026-12-04 | `config.toml`은 원자적으로 쓰고, 깨졌으면 `.bak`으로 옮기고 기본값으로 시작한다(5장) | 쓰는 중 끊기면 반쯤 쓴 설정이 남았고, 깨진 설정은 서버 시작을 이유도 안 보이고 막았다(앱이 띄운 서버는 콘솔이 없다). `sessions.json`의 깨진 파일 처리와 맞춘다 |
 | 2026-12-02 | M6.3 [이어서 하기] 목록에 이번 실행에서 끝난 세션을 더하고, 지시를 한 번도 받지 않은 세션(`prompted` 거짓)은 뺀다 | 사용자 테스트: 지시 없이 띄운 세션만 목록에 남아 [이어서]가 "세션 끝남"으로 끝났고, 닫기 버튼(서버는 계속 실행)만으로는 목록이 바뀌지 않았다. 사용자 결정 "1,2 해보자". 열자마자 대화 없이 끝난 세션을 목록에서 지우는 안(3)은 하지 않는다 |
 | 2026-12-02 | M6.3 [이어서 하기]는 목록에 넣기 전에 `projects/*/<session_id>.jsonl`이 있는지만 본다(내용은 읽지 않음). CLAUDE.md "내부 파일 형식에 의존하지 않는다"에 예외 2로 적는다 | 사용자 결정("읽는거로 바꿔 orca처럼"). 설치된 Orca가 다시 열기 전에 대화 기록을 찾는 것을 확인했다. 파일 이름만 보므로 형식이 바뀌어도 내용 해석이 깨질 일은 없고, 폴더를 못 찾으면 예전처럼 보여 준다 |
 | 2026-12-02 | CI·Release 빌드 시간을 줄인다. CI: 증분 빌드·디버그 정보 끔, Rust 캐시는 push(develop·main)에서만 저장, 웹 lint·typecheck·test는 ubuntu에서만. Release: 서버·앱을 따로 동시에 빌드하고 묶기 job이 모은다. main push에서 서버 release 빌드·Flutter SDK 캐시를 미리 데운다(묶기·올리기는 안 함) | 사용자 요청("build 오래걸리거든? 속도 개선"). 측정(GitHub 기록): PR CI Windows 약 2.8분(`cargo test` 60초), Release 약 8.5분. 태그 실행은 다른 태그의 캐시를 못 읽고 기본 브랜치 캐시만 읽어서, 서버 release 빌드 139초·Flutter SDK 설치 111초·캐시 저장 80초를 매번 처음부터 했다 |

@@ -3,6 +3,7 @@
 //! 클라이언트 → 서버: `pty.attach`, `pty.detach`, `pty.input`, `pty.resize`.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use axum::extract::State;
@@ -25,6 +26,11 @@ use super::auth::WS_PROTOCOL;
 const OUTPUT_QUEUE: usize = 256;
 /// 직렬화한 보드 이벤트를 연결들에 나눠 주는 채널 크기. 밀린 연결은 전체 상태를 다시 받는다.
 const FEED_CAPACITY: usize = 256;
+
+/// 클라이언트 → 서버 메시지 하나의 최대 크기. 가장 큰 정상 메시지는 터미널 붙여넣기(`pty.input`)인데
+/// 앱은 나눠 보내지 않으므로 큰 로그를 붙여넣어도 들어가게 넉넉히 둔다. tungstenite 기본값(64 MiB)보다
+/// 작게 잡아 메모리를 지킨다. 넘으면 그 연결을 닫는다 (DESIGN.md 6.2).
+pub(crate) const MAX_CLIENT_MESSAGE: usize = 8 * 1024 * 1024;
 
 /// 클라이언트 → 서버. 입력 내용은 로그에 남기지 않는다.
 #[derive(Debug, Deserialize)]
@@ -124,17 +130,31 @@ async fn relay(mut rx: broadcast::Receiver<BoardEvent>, tx: broadcast::Sender<Fe
 
 pub async fn handler(State(st): State<AppState>, ws: WebSocketUpgrade) -> Response {
     ws.protocols([WS_PROTOCOL])
+        .max_message_size(MAX_CLIENT_MESSAGE)
+        .max_frame_size(MAX_CLIENT_MESSAGE)
         .on_upgrade(move |socket| run(socket, st))
 }
 
-async fn send_snapshot(socket: &mut WebSocket, st: &AppState) -> bool {
-    for session in st.board.sessions(None) {
-        let event = BoardEvent::SessionUpserted {
+/// 보드 스냅샷 앞뒤 틀 (DESIGN.md 6.2). 클라이언트는 그 사이의 `session.upserted`를 모았다가
+/// 끝 표시에서 세션 목록을 통째로 바꾼다. 그래서 밀린 동안 놓친 `session.removed`도 맞춰진다.
+pub(crate) const SNAPSHOT_BEGIN: &str = r#"{"type":"board.snapshot_begin"}"#;
+pub(crate) const SNAPSHOT_END: &str = r#"{"type":"board.snapshot_end"}"#;
+
+/// 연결 직후와 다시 맞출 때 보내는 메시지들: 시작 표시, 지금 세션마다 `session.upserted`, 끝 표시.
+fn snapshot_messages(board: &Board) -> Vec<String> {
+    let mut out = vec![SNAPSHOT_BEGIN.to_owned()];
+    out.extend(board.sessions(None).into_iter().filter_map(|session| {
+        serde_json::to_string(&BoardEvent::SessionUpserted {
             session: Box::new(session),
-        };
-        let Ok(text) = serde_json::to_string(&event) else {
-            continue;
-        };
+        })
+        .ok()
+    }));
+    out.push(SNAPSHOT_END.to_owned());
+    out
+}
+
+async fn send_snapshot(socket: &mut WebSocket, st: &AppState) -> bool {
+    for text in snapshot_messages(&st.board) {
         if !send_text(socket, text).await {
             return false;
         }
@@ -209,24 +229,33 @@ fn set_id(tx: &watch::Sender<String>, id: &str) {
     });
 }
 
-/// `/ws` 연결 수를 센다(Jira 알림 폴러가 본다). 연결이 끝나면 줄인다.
-struct ClientCount(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+/// `/ws` 연결 수를 센다(Jira 알림 폴러, 권한 대기가 본다). 연결이 끝나면 줄인다.
+/// 마지막 연결이 끝나면 보드에서 답을 기다리던 권한 요청을 결정 없이 만료시킨다 (DESIGN.md 4.4).
+struct ClientCount {
+    count: Arc<AtomicUsize>,
+    board: Arc<Board>,
+}
 
 impl ClientCount {
-    fn new(c: &std::sync::Arc<std::sync::atomic::AtomicUsize>) -> Self {
-        c.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        ClientCount(c.clone())
+    fn new(st: &AppState) -> Self {
+        st.ws_clients.fetch_add(1, Ordering::SeqCst);
+        ClientCount {
+            count: st.ws_clients.clone(),
+            board: st.board.clone(),
+        }
     }
 }
 
 impl Drop for ClientCount {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        if self.count.fetch_sub(1, Ordering::SeqCst) == 1 {
+            self.board.expire_waiting_permissions(chrono::Utc::now());
+        }
     }
 }
 
 async fn run(mut socket: WebSocket, st: AppState) {
-    let _count = ClientCount::new(&st.ws_clients);
+    let _count = ClientCount::new(&st);
     // 구독을 먼저 해야 스냅샷과 그 사이의 변경을 놓치지 않는다.
     let mut rx = st.ws_feed.subscribe(&st.board);
     if !send_snapshot(&mut socket, &st).await {
@@ -513,6 +542,48 @@ mod tests {
 
     fn board(dir: &std::path::Path) -> Arc<Board> {
         Arc::new(Board::load(dir.join("config.toml")).unwrap())
+    }
+
+    /// 스냅샷은 시작·끝 표시로 감싼다. 세션이 없어도 두 표시는 온다.
+    #[test]
+    fn snapshot_is_framed_with_begin_and_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let types = |msgs: Vec<String>| -> Vec<String> {
+            msgs.iter()
+                .map(|m| {
+                    let v: serde_json::Value = serde_json::from_str(m).unwrap();
+                    v["type"].as_str().unwrap().to_owned()
+                })
+                .collect()
+        };
+        assert_eq!(
+            types(snapshot_messages(&b)),
+            vec!["board.snapshot_begin", "board.snapshot_end"]
+        );
+        assert_eq!(SNAPSHOT_BEGIN, r#"{"type":"board.snapshot_begin"}"#);
+        assert_eq!(SNAPSHOT_END, r#"{"type":"board.snapshot_end"}"#);
+
+        for id in ["s1", "s2"] {
+            b.handle_hook(
+                pitwall_core::hooks::HookKind::Stop,
+                &pitwall_core::hooks::HookPayload {
+                    session_id: id.into(),
+                    cwd: Some(dir.path().to_owned()),
+                    ..Default::default()
+                },
+                chrono::Utc::now(),
+            );
+        }
+        assert_eq!(
+            types(snapshot_messages(&b)),
+            vec![
+                "board.snapshot_begin",
+                "session.upserted",
+                "session.upserted",
+                "board.snapshot_end"
+            ]
+        );
     }
 
     /// 보드 이벤트는 한 번만 직렬화하고 모든 연결이 같은 버퍼를 받는다.

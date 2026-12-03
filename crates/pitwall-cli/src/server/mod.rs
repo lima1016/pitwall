@@ -4,6 +4,7 @@ mod accounts;
 mod api;
 mod artifacts;
 pub mod auth;
+mod instance;
 mod jira;
 mod jira_workspace;
 mod restore;
@@ -337,17 +338,31 @@ pub struct ServeOptions {
 
 /// 서버를 띄우고 Ctrl+C가 올 때까지 실행한다.
 pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
+    // 서버는 하나만. 잠금은 프로세스가 끝날 때까지 쥔다(강제 종료여도 OS가 푼다).
+    let runtime_path = runtime::path();
+    let lock_path = instance::lock_path(&runtime_path);
+    let _instance = match instance::acquire(&lock_path)? {
+        Some(lock) => lock,
+        None => anyhow::bail!("{}", already_running(Runtime::read(&runtime_path).as_ref())),
+    };
+
     let config_path = opts.config_path.clone();
     let board = tokio::task::spawn_blocking(move || Board::load(config_path)).await??;
     let board = Arc::new(board);
+    if let Some(backup) = board.config_backup() {
+        // 내용은 찍지 않는다. 옮긴 위치만 알린다.
+        tracing::warn!(
+            backup = %backup.display(),
+            "config.toml could not be parsed; moved it aside and started with default settings"
+        );
+    }
 
-    // 남은 runtime.json이 살아 있는 서버를 가리키면 시작하지 않는다. 죽은 파일이면 아래에서 덮어쓴다.
-    let runtime_path = runtime::path();
+    // 잠금이 없던 예전 버전 서버가 떠 있을 수 있다. runtime.json이 살아 있는 서버를 가리키면
+    // 시작하지 않는다. 죽은 파일이면 아래에서 덮어쓴다.
     if let Some(old) = Runtime::read(&runtime_path) {
-        let port = old.port;
-        let pid = old.pid;
+        let message = already_running(Some(&old));
         if tokio::task::spawn_blocking(move || runtime::server_alive(&old)).await? {
-            anyhow::bail!("pitwall is already running on port {port} (pid {pid}).");
+            anyhow::bail!("{message}");
         }
     }
 
@@ -415,8 +430,26 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
             let _ = tokio::signal::ctrl_c().await;
         })
         .await;
-    let _ = std::fs::remove_file(&runtime_path);
+    remove_runtime_if_ours(&runtime_path, std::process::id());
     Ok(result?)
+}
+
+fn already_running(rt: Option<&Runtime>) -> String {
+    match rt {
+        Some(rt) => format!(
+            "pitwall is already running on port {} (pid {}).",
+            rt.port, rt.pid
+        ),
+        None => "pitwall is already running.".to_owned(),
+    }
+}
+
+/// 끝날 때 `runtime.json`을 지운다. 다른 서버가 쓴 파일(다른 pid)이면 건드리지 않는다.
+fn remove_runtime_if_ours(path: &std::path::Path, pid: u32) -> bool {
+    match Runtime::read(path) {
+        Some(rt) if rt.pid == pid => std::fs::remove_file(path).is_ok(),
+        _ => false,
+    }
 }
 
 fn spawn_background(board: Arc<Board>) {
@@ -482,6 +515,37 @@ mod tests {
 
     fn json_body(v: serde_json::Value) -> Body {
         Body::from(v.to_string())
+    }
+
+    /// 끝날 때는 자기 pid의 runtime.json만 지운다.
+    #[test]
+    fn shutdown_removes_only_own_runtime_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("runtime.json");
+        let rt = |pid| Runtime {
+            port: 7311,
+            token: "t".into(),
+            pid,
+        };
+        rt(42).write(&path).unwrap();
+        assert!(!remove_runtime_if_ours(&path, 7));
+        assert_eq!(Runtime::read(&path), Some(rt(42)));
+        assert!(remove_runtime_if_ours(&path, 42));
+        assert!(!path.exists());
+        assert!(!remove_runtime_if_ours(&path, 42), "없는 파일");
+    }
+
+    #[test]
+    fn already_running_message_names_port_and_pid() {
+        let rt = Runtime {
+            port: 7400,
+            token: "secret-token".into(),
+            pid: 99,
+        };
+        let msg = already_running(Some(&rt));
+        assert_eq!(msg, "pitwall is already running on port 7400 (pid 99).");
+        assert!(!msg.contains("secret-token"));
+        assert_eq!(already_running(None), "pitwall is already running.");
     }
 
     #[test]
@@ -1291,6 +1355,7 @@ mod tests {
             resp.headers().get(header::SEC_WEBSOCKET_PROTOCOL).unwrap(),
             "pitwall"
         );
+        assert!(read_snapshot(&mut ws).await.is_empty());
 
         let payload = pitwall_core::hooks::HookPayload {
             session_id: "s1".into(),
@@ -1339,6 +1404,114 @@ mod tests {
             format!("pitwall, {TOKEN}").parse().unwrap(),
         );
         tokio_tungstenite::connect_async(request).await.unwrap().0
+    }
+
+    /// 연결 직후 스냅샷(`board.snapshot_begin` … `board.snapshot_end`)을 읽고 그 사이 세션 id를 돌려준다.
+    async fn read_snapshot(ws: &mut Ws) -> Vec<String> {
+        use futures_util::StreamExt;
+        let mut next = async || -> serde_json::Value {
+            let msg = tokio::time::timeout(Duration::from_secs(5), ws.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            serde_json::from_str(msg.to_text().unwrap()).unwrap()
+        };
+        assert_eq!(next().await, json!({"type": "board.snapshot_begin"}));
+        let mut ids = Vec::new();
+        loop {
+            let v = next().await;
+            if v == json!({"type": "board.snapshot_end"}) {
+                return ids;
+            }
+            assert_eq!(v["type"], "session.upserted", "{v}");
+            ids.push(v["session"]["id"].as_str().unwrap().to_owned());
+        }
+    }
+
+    /// 큰 붙여넣기(한도 안)는 받고, 한도를 넘는 메시지는 그 연결을 닫는다.
+    #[tokio::test]
+    async fn websocket_limits_client_message_size() {
+        use futures_util::StreamExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (st, port) = serve_on_random_port(dir.path()).await;
+        let mut ws = connect_ws(port).await;
+        read_snapshot(&mut ws).await;
+
+        let paste = "x".repeat(2 * 1024 * 1024);
+        ws_send(
+            &mut ws,
+            json!({"type": "pty.input", "session_id": "nope", "data": paste}),
+        )
+        .await;
+        st.board.handle_hook(
+            pitwall_core::hooks::HookKind::Stop,
+            &pitwall_core::hooks::HookPayload {
+                session_id: "s1".into(),
+                cwd: Some(dir.path().to_owned()),
+                ..Default::default()
+            },
+            chrono::Utc::now(),
+        );
+        st.board.flush();
+        let msg = tokio::time::timeout(Duration::from_secs(5), ws.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_str(msg.to_text().unwrap()).unwrap();
+        assert_eq!(
+            v["type"], "session.upserted",
+            "2 MiB 붙여넣기 뒤에도 연결은 살아 있다"
+        );
+
+        let too_big = "x".repeat(ws::MAX_CLIENT_MESSAGE + 1);
+        let _ = futures_util::SinkExt::send(
+            &mut ws,
+            tokio_tungstenite::tungstenite::Message::text(too_big),
+        )
+        .await;
+        let closed = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                match ws.next().await {
+                    None | Some(Err(_)) => return true,
+                    Some(Ok(m)) if m.is_close() => return true,
+                    Some(Ok(_)) => {}
+                }
+            }
+        })
+        .await
+        .expect("한도를 넘으면 연결이 닫혀야 한다");
+        assert!(closed);
+    }
+
+    /// 연결하면 지금 세션을 틀에 감싼 스냅샷으로 받는다 (DESIGN.md 6.2).
+    #[tokio::test]
+    async fn websocket_sends_framed_snapshot_on_connect() {
+        let dir = tempfile::tempdir().unwrap();
+        let (st, port) = serve_on_random_port(dir.path()).await;
+        st.board.handle_hook(
+            pitwall_core::hooks::HookKind::Stop,
+            &pitwall_core::hooks::HookPayload {
+                session_id: "s1".into(),
+                cwd: Some(dir.path().to_owned()),
+                ..Default::default()
+            },
+            chrono::Utc::now(),
+        );
+        let mut ws = connect_ws(port).await;
+        assert_eq!(read_snapshot(&mut ws).await, vec!["s1".to_owned()]);
+    }
+
+    /// 서버가 `/ws` 연결을 셀 때까지 기다린다 (연결 직후에는 아직 안 셌을 수 있다).
+    async fn wait_for_ws_clients(st: &AppState, n: usize) {
+        for _ in 0..500 {
+            if st.ws_clients.load(std::sync::atomic::Ordering::SeqCst) == n {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("ws client count never reached {n}");
     }
 
     async fn ws_send(ws: &mut Ws, v: serde_json::Value) {
@@ -1552,6 +1725,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (st, port) = serve_on_random_port(dir.path()).await;
         let mut ws = connect_ws(port).await;
+        read_snapshot(&mut ws).await;
         ws_send(&mut ws, json!({"type": "pty.attach", "session_id": "nope"})).await;
         ws_send(
             &mut ws,
@@ -1606,6 +1780,13 @@ mod tests {
             .unwrap()
     }
 
+    /// 앱(`/ws` 클라이언트)이 붙어 있는 것으로 둔다. 권한 요청은 답할 UI가 있을 때만 기다린다.
+    fn with_app(st: AppState) -> AppState {
+        st.ws_clients
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        st
+    }
+
     /// 대기 요청이 생길 때까지 기다렸다가 request_id를 돌려준다.
     async fn pending_request_id(st: &AppState, session: &str) -> String {
         for _ in 0..500 {
@@ -1633,7 +1814,7 @@ mod tests {
     #[tokio::test]
     async fn permission_timeout_returns_204_without_any_decision() {
         let dir = tempfile::tempdir().unwrap();
-        let mut st = state(dir.path());
+        let mut st = with_app(state(dir.path()));
         st.permission_timeout = Duration::from_millis(50);
 
         let (s, _, body) = send(&st, permission_hook("s1", dir.path())).await;
@@ -1653,6 +1834,55 @@ mod tests {
         assert_eq!(v[0]["pending"]["request_id"], serde_json::Value::Null);
     }
 
+    /// 앱이 없으면(서버만 켜 둠, `pitwall serve`) 기다리지 않고 바로 204. 터미널이 묻는다.
+    #[tokio::test]
+    async fn permission_without_any_ui_returns_204_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        assert_eq!(st.ws_clients.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let (s, _, body) = tokio::time::timeout(
+            Duration::from_secs(5),
+            send(&st, permission_hook("s1", dir.path())),
+        )
+        .await
+        .expect("50초를 기다리지 않는다");
+        assert_eq!(s, StatusCode::NO_CONTENT);
+        assert!(body.is_empty(), "{body}");
+        // 세션은 권한 대기로 보이지만 보드에서 답할 요청은 없다.
+        let s = st.board.sessions(None).pop().unwrap();
+        assert_eq!(s.status, pitwall_core::session::Status::NeedsPermission);
+        assert!(matches!(
+            s.pending,
+            Some(pitwall_core::session::PendingRequest::Permission {
+                request_id: None,
+                ..
+            })
+        ));
+    }
+
+    /// 마지막 `/ws` 연결이 끊기면 기다리던 hook은 결정 없이 바로 끝난다.
+    #[tokio::test]
+    async fn last_ws_disconnect_ends_waiting_permission_without_decision() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, port) = serve_on_random_port(dir.path()).await;
+        let ws = connect_ws(port).await;
+        wait_for_ws_clients(&st, 1).await;
+        st.port = 7311;
+        let hook = tokio::spawn({
+            let st = st.clone();
+            let r = permission_hook("s1", dir.path());
+            async move { send(&st, r).await }
+        });
+        pending_request_id(&st, "s1").await;
+        drop(ws);
+        let (s, _, body) = tokio::time::timeout(Duration::from_secs(5), hook)
+            .await
+            .expect("연결이 끊기면 50초를 기다리지 않는다")
+            .unwrap();
+        assert_eq!(s, StatusCode::NO_CONTENT);
+        assert!(body.is_empty(), "{body}");
+    }
+
     #[test]
     fn default_permission_timeout_is_fifty_seconds() {
         let dir = tempfile::tempdir().unwrap();
@@ -1665,7 +1895,7 @@ mod tests {
     #[tokio::test]
     async fn allow_from_board_is_returned_to_the_hook() {
         let dir = tempfile::tempdir().unwrap();
-        let st = state(dir.path());
+        let st = with_app(state(dir.path()));
         let hook = tokio::spawn({
             let st = st.clone();
             let r = permission_hook("s1", dir.path());
@@ -1700,7 +1930,7 @@ mod tests {
     #[tokio::test]
     async fn deny_with_message_is_returned_to_the_hook() {
         let dir = tempfile::tempdir().unwrap();
-        let st = state(dir.path());
+        let st = with_app(state(dir.path()));
         let hook = tokio::spawn({
             let st = st.clone();
             let r = permission_hook("s1", dir.path());
@@ -1727,7 +1957,7 @@ mod tests {
     #[tokio::test]
     async fn terminal_answer_ends_waiting_hook_without_decision() {
         let dir = tempfile::tempdir().unwrap();
-        let st = state(dir.path());
+        let st = with_app(state(dir.path()));
         let hook = tokio::spawn({
             let st = st.clone();
             let r = permission_hook("s1", dir.path());
@@ -1756,7 +1986,7 @@ mod tests {
     #[tokio::test]
     async fn permission_answer_errors() {
         let dir = tempfile::tempdir().unwrap();
-        let st = state(dir.path());
+        let st = with_app(state(dir.path()));
         let _hook = tokio::spawn({
             let st = st.clone();
             let r = permission_hook("s1", dir.path());
@@ -1811,6 +2041,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (mut st, port) = serve_on_random_port(dir.path()).await;
         let mut ws = connect_ws(port).await;
+        wait_for_ws_clients(&st, 1).await;
         // 같은 보드에 프로세스 안에서 보낼 요청은 테스트 HOST(7311)에 맞춘다.
         st.port = 7311;
         let hook = tokio::spawn({
@@ -1883,6 +2114,7 @@ mod tests {
     async fn end_to_end_hook_prints_board_decision() {
         let dir = tempfile::tempdir().unwrap();
         let (st, port) = serve_on_random_port(dir.path()).await;
+        let st = with_app(st);
         let hook = tokio::spawn({
             let cwd = dir.path().to_owned();
             async move { hook_stdout(port, "s1", &cwd).await }

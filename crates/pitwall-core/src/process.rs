@@ -6,7 +6,10 @@
 //! claude PTY는 `portable_pty`(ConPTY)로 띄우므로 해당 없다.
 
 use std::ffi::OsStr;
-use std::process::Command;
+use std::io::{self, Read};
+use std::process::{Command, Output, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 /// Windows `CREATE_NO_WINDOW`: 콘솔 프로그램을 창 없는 콘솔에 붙여 실행한다.
 #[cfg(windows)]
@@ -34,6 +37,70 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
         cmd.creation_flags(creation_flags());
     }
     cmd
+}
+
+/// 끝나기를 기다리며 상태를 다시 보는 간격.
+const POLL_EVERY: Duration = Duration::from_millis(20);
+
+/// `cmd.output()`과 같되 `timeout`이 지나면 프로세스를 죽이고 `TimedOut` 오류를 돌려준다.
+/// 멈춘 git(네트워크 드라이브, 끝나지 않는 hook)이 blocking 스레드를 영영 잡지 않게 한다.
+/// stdout/stderr는 따로 스레드에서 읽는다(파이프가 차서 서로 기다리는 일이 없게).
+/// 죽인 프로세스의 손자가 파이프를 쥐고 있어도 기다리지 않는다(읽는 스레드는 그냥 놓아 둔다).
+pub fn output_with_timeout(cmd: &mut Command, timeout: Duration) -> io::Result<Output> {
+    let deadline = Instant::now() + timeout;
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let read_all = |pipe: Option<Box<dyn Read + Send>>| {
+        let (tx, rx) = mpsc::channel();
+        if let Some(mut pipe) = pipe {
+            std::thread::spawn(move || {
+                let mut buf = Vec::new();
+                let _ = pipe.read_to_end(&mut buf);
+                let _ = tx.send(buf);
+            });
+        } else {
+            let _ = tx.send(Vec::new());
+        }
+        rx
+    };
+    let stdout = read_all(
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let stderr = read_all(
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let timed_out = || io::Error::new(io::ErrorKind::TimedOut, "command timed out");
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(timed_out());
+        }
+        std::thread::sleep(POLL_EVERY.min(deadline - now));
+    };
+    // 끝났어도 손자 프로세스가 파이프를 쥐고 있을 수 있다. 남은 시간만 기다린다.
+    let collect = |rx: mpsc::Receiver<Vec<u8>>| {
+        rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .map_err(|_| timed_out())
+    };
+    Ok(Output {
+        status,
+        stdout: collect(stdout)?,
+        stderr: collect(stderr)?,
+    })
 }
 
 #[cfg(test)]
@@ -65,5 +132,38 @@ mod tests {
         let out = command("sh").args(["-c", "echo pitwall"]).output().unwrap();
         assert!(out.status.success());
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "pitwall");
+    }
+
+    #[test]
+    fn output_with_timeout_returns_output_of_fast_command() {
+        #[cfg(windows)]
+        let mut cmd = command("cmd");
+        #[cfg(windows)]
+        cmd.args(["/C", "echo pitwall& echo oops 1>&2"]);
+        #[cfg(not(windows))]
+        let mut cmd = command("sh");
+        #[cfg(not(windows))]
+        cmd.args(["-c", "echo pitwall; echo oops 1>&2"]);
+        let out = output_with_timeout(&mut cmd, Duration::from_secs(30)).unwrap();
+        assert!(out.status.success());
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "pitwall");
+        assert_eq!(String::from_utf8_lossy(&out.stderr).trim(), "oops");
+    }
+
+    /// 멈춘 명령은 시간이 다 되면 죽이고 TimedOut. 끝날 때까지 기다리지 않는다.
+    #[test]
+    fn output_with_timeout_kills_slow_command() {
+        #[cfg(windows)]
+        let mut cmd = command("ping");
+        #[cfg(windows)]
+        cmd.args(["-n", "30", "127.0.0.1"]);
+        #[cfg(not(windows))]
+        let mut cmd = command("sleep");
+        #[cfg(not(windows))]
+        cmd.arg("30");
+        let started = Instant::now();
+        let err = output_with_timeout(&mut cmd, Duration::from_millis(300)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 }

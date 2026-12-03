@@ -149,7 +149,7 @@ impl Config {
         paths::pitwall_home().join("config.toml")
     }
 
-    /// 파일이 없으면 기본값.
+    /// 파일이 없으면 기본값. 깨진 파일은 오류 (서버 시작은 [`Config::load_or_recover`]).
     pub fn load(path: &Path) -> Result<Config, ConfigError> {
         match std::fs::read_to_string(path) {
             Ok(text) => toml::from_str(&text).map_err(|source| ConfigError::Parse {
@@ -164,15 +164,27 @@ impl Config {
         }
     }
 
-    pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
-        let io = |source| ConfigError::Io {
-            path: path.to_owned(),
-            source,
-        };
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(io)?;
+    /// [`Config::load`]와 같되 깨진 파일은 옆으로 옮기고(`config.toml.bak`) 기본값으로 시작한다.
+    /// 옮긴 경로를 함께 돌려준다. 옮기지 못하면 덮어쓰지 않으려고 원래 오류를 돌려준다.
+    pub fn load_or_recover(path: &Path) -> Result<(Config, Option<PathBuf>), ConfigError> {
+        match Config::load(path) {
+            Ok(config) => Ok((config, None)),
+            Err(err @ ConfigError::Parse { .. }) => match back_up_broken(path) {
+                Some(backup) => Ok((Config::default(), Some(backup))),
+                None => Err(err),
+            },
+            Err(err) => Err(err),
         }
-        std::fs::write(path, toml::to_string_pretty(self)?).map_err(io)
+    }
+
+    /// 원자적으로 쓴다(임시 파일 + 이름 바꾸기). 중간에 끊겨도 반쯤 쓴 설정이 남지 않는다.
+    pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
+        crate::atomic_file::write_atomic(path, toml::to_string_pretty(self)?.as_bytes()).map_err(
+            |source| ConfigError::Io {
+                path: path.to_owned(),
+                source,
+            },
+        )
     }
 
     pub fn projects(&self) -> Vec<Project> {
@@ -181,6 +193,23 @@ impl Config {
             .map(|p| Project::new(p.name.clone(), p.path.clone()))
             .collect()
     }
+}
+
+/// 깨진 설정 파일을 `<이름>.bak`(있으면 `.bak.1`, `.bak.2`…)으로 옮긴다. 옮긴 경로.
+fn back_up_broken(path: &Path) -> Option<PathBuf> {
+    let base = path.as_os_str().to_owned();
+    let backup = (0..1000)
+        .map(|n| {
+            let mut b = base.clone();
+            b.push(".bak");
+            if n > 0 {
+                b.push(format!(".{n}"));
+            }
+            PathBuf::from(b)
+        })
+        .find(|b| !b.exists())?;
+    std::fs::rename(path, &backup).ok()?;
+    Some(backup)
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -399,6 +428,48 @@ done = false
             Config::load(&path),
             Err(ConfigError::Parse { .. })
         ));
+    }
+
+    /// 깨진 설정은 `.bak`으로 옮기고 기본값으로 시작한다. 다음 저장은 새 파일에 한다.
+    #[test]
+    fn broken_config_is_backed_up_and_defaults_are_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "port = [").unwrap();
+        let (cfg, backup) = Config::load_or_recover(&path).unwrap();
+        assert_eq!(cfg, Config::default());
+        let backup = backup.unwrap();
+        assert_eq!(backup, dir.path().join("config.toml.bak"));
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), "port = [");
+        assert!(!path.exists());
+
+        // 한 번 더 깨지면 앞 백업을 덮지 않는다.
+        std::fs::write(&path, "port = {").unwrap();
+        let (_, again) = Config::load_or_recover(&path).unwrap();
+        assert_eq!(again.unwrap(), dir.path().join("config.toml.bak.1"));
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), "port = [");
+
+        // 멀쩡한 파일·없는 파일은 백업하지 않는다.
+        cfg.save(&path).unwrap();
+        assert_eq!(Config::load_or_recover(&path).unwrap(), (cfg, None));
+    }
+
+    /// 저장은 임시 파일을 거쳐 바꿔 끼운다: 폴더에 설정 파일만 남는다.
+    #[test]
+    fn save_replaces_file_atomically() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nested").join("config.toml");
+        let mut cfg = Config::default();
+        cfg.save(&path).unwrap();
+        cfg.port = 7400;
+        cfg.save(&path).unwrap();
+        assert_eq!(Config::load(&path).unwrap().port, 7400);
+        let names: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["config.toml"]);
     }
 
     #[test]
