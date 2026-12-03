@@ -78,6 +78,15 @@ const RETIRED_TAGS: usize = 64;
 /// 기억하는 옛 owned 세션 id 개수 (DESIGN.md 4.5 "`/clear` 순서 뒤바뀜").
 const RELEASED_IDS: usize = 64;
 
+/// 묶인 owned 세션이 살아 있어도 새 `session_id`로 옮기는 경우 (DESIGN.md 4.5).
+#[derive(Clone, Copy)]
+struct Rebind {
+    /// `/clear`의 SessionStart.
+    clearing: bool,
+    /// `resume` SessionStart. 아직 지시를 받지 않은 세션만(대화 고르기).
+    resuming: bool,
+}
+
 /// 서버가 남기는 끝난 observed 세션 개수 (DESIGN.md 2.1). 넘으면 오래된 것부터 뺀다.
 /// owned 세션은 세지 않는다 (PTY와 함께 앱이 지운다).
 const KEEP_ENDED_OBSERVED: usize = 30;
@@ -329,6 +338,12 @@ impl Board {
         let mut events = Vec::new();
         // `/clear`의 새 SessionStart는 앞 세션의 SessionEnd보다 먼저 올 수 있다 (DESIGN.md 4.5).
         let clearing = kind == HookKind::SessionStart && payload.source.as_deref() == Some("clear");
+        // 대화 고르기(`claude --resume`, id 없이)로 고른 대화 (DESIGN.md 4.5 "대화 고르기로 연 세션").
+        let resuming =
+            kind == HookKind::SessionStart && payload.source.as_deref() == Some("resume");
+        let rebind_when = Rebind { clearing, resuming };
+        // 고른 id의 끝난 세션을 보드에서 뺐으면 그 id. 새 카드보다 먼저 removed를 보낸다.
+        let mut replaced: Option<SessionId> = None;
 
         // 새 세션을 만들어야 하면 git(브랜치, worktree 목록)은 잠금을 놓고 부른 뒤 다시 잡는다.
         // 그 사이에 바뀌었을 수 있으므로 판단은 다시 잡은 잠금 아래에서 한 번 더 한다.
@@ -346,8 +361,15 @@ impl Board {
             if tag.is_some() && kind != HookKind::SessionStart && inner.released.contains(&id) {
                 return None;
             }
+            let mut inner = inner;
+            if resuming
+                && let Some(tag) = tag
+                && Self::take_ended_for_resume(&mut inner, tag, &id, rebind_when)
+            {
+                replaced = Some(id.clone());
+            }
             let creates = !inner.sessions.contains_key(&id)
-                && tag.is_none_or(|tag| Self::rebind_source(&inner, tag, clearing).is_none());
+                && tag.is_none_or(|tag| Self::rebind_source(&inner, tag, rebind_when).is_none());
             if !creates || branch.is_some() {
                 break inner;
             }
@@ -361,7 +383,7 @@ impl Board {
 
         let rebound = match tag {
             Some(tag) if !inner.sessions.contains_key(&id) => {
-                Self::rebind(&mut inner, tag, &id, clearing)
+                Self::rebind(&mut inner, tag, &id, rebind_when)
             }
             _ => None,
         };
@@ -427,6 +449,9 @@ impl Board {
                 let snapshot = inner.sessions.get(&id)?.clone();
                 inner.dirty.remove(&id);
                 drop(inner);
+                if let Some(session_id) = replaced {
+                    self.bus.publish(BoardEvent::SessionRemoved { session_id });
+                }
                 self.bus
                     .publish(BoardEvent::SessionRemoved { session_id: old });
                 self.bus.publish(BoardEvent::SessionUpserted {
@@ -469,20 +494,50 @@ impl Board {
     }
 
     /// tag의 owned 세션 중 새 `session_id`로 옮길 수 있는 것의 id.
-    /// 아직 안 묶였거나 끝났으면 옮긴다. `clearing`(`/clear`의 SessionStart)이면 살아 있어도 옮긴다.
-    fn rebind_source(inner: &Inner, tag: Uuid, clearing: bool) -> Option<SessionId> {
+    /// 아직 안 묶였거나 끝났으면 옮긴다. `/clear`의 SessionStart면 살아 있어도 옮기고,
+    /// `resume` SessionStart면 아직 지시를 받지 않은 세션(대화 고르기)만 살아 있어도 옮긴다.
+    fn rebind_source(inner: &Inner, tag: Uuid, when: Rebind) -> Option<SessionId> {
         let unbound = tag.to_string();
         inner
             .sessions
             .values()
             .find(|s| s.origin.tag() == Some(tag))
-            .filter(|s| clearing || s.id == unbound || s.status.is_terminal())
+            .filter(|s| {
+                when.clearing
+                    || s.id == unbound
+                    || s.status.is_terminal()
+                    || (when.resuming && s.last_prompt.is_none())
+            })
             .map(|s| s.id.clone())
     }
 
+    /// 대화 고르기로 고른 id가 보드에 다른 **끝난** 세션으로 있고 tag의 세션이 그 id로 옮겨 갈 수 있으면
+    /// 그 세션을 보드에서 뺀다(owned면 [지우기]처럼 tag 은퇴). 뺐으면 true. removed는 부른 쪽이 보낸다.
+    fn take_ended_for_resume(inner: &mut Inner, tag: Uuid, id: &str, when: Rebind) -> bool {
+        let Some(existing) = inner.sessions.get(id) else {
+            return false;
+        };
+        if !existing.status.is_terminal() || existing.origin.tag() == Some(tag) {
+            return false;
+        }
+        let other_tag = existing.origin.tag();
+        if Self::rebind_source(inner, tag, when).is_none() {
+            return false;
+        }
+        if let Some(t) = other_tag {
+            if inner.retired.len() >= RETIRED_TAGS {
+                inner.retired.pop_front();
+            }
+            inner.retired.push_back(t);
+        }
+        inner.sessions.remove(id);
+        inner.dirty.remove(id);
+        true
+    }
+
     /// tag의 owned 세션을 `new_id`로 옮긴다. 옮겼으면 옛 id.
-    fn rebind(inner: &mut Inner, tag: Uuid, new_id: &str, clearing: bool) -> Option<SessionId> {
-        let old = Self::rebind_source(inner, tag, clearing)?;
+    fn rebind(inner: &mut Inner, tag: Uuid, new_id: &str, when: Rebind) -> Option<SessionId> {
+        let old = Self::rebind_source(inner, tag, when)?;
         let mut session = inner.sessions.remove(&old)?;
         session.id = new_id.to_owned();
         inner.dirty.remove(&old);
@@ -1143,7 +1198,83 @@ mod tests {
         assert_eq!(list[0].origin, Origin::Owned { tag });
     }
 
+    /// 대화 고르기(`claude --resume`, id 없이)가 고르기 전에 새 id로 `startup`을 보내도
+    /// 고른 대화로 옮겨 간다 (DESIGN.md 4.5 "대화 고르기로 연 세션").
+    #[test]
+    fn picker_resume_after_startup_rebinds_unprompted_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let tag = Uuid::new_v4();
+        b.register_owned(tag, dir.path().to_owned(), None, Utc::now());
+        tagged_start(&b, "fresh", dir.path(), tag, "startup");
+        tagged_start(&b, "old", dir.path(), tag, "resume");
+        let list = b.sessions(None);
+        assert_eq!(list.len(), 1, "{list:?}");
+        assert_eq!(list[0].id, "old");
+        assert_eq!(list[0].origin, Origin::Owned { tag });
+        // 옛 id의 늦은 hook은 버린다.
+        tagged(&b, HookKind::SessionEnd, "fresh", dir.path(), tag);
+        assert_eq!(b.sessions(None).len(), 1);
+    }
+
+    /// 고른 대화가 보드에 끝난 observed 세션으로 있으면(바깥에서 쓰다 끝남) 그 카드를 owned로 바꾼다.
+    #[test]
+    fn picker_resume_replaces_ended_session_with_same_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        b.handle_hook(
+            HookKind::SessionStart,
+            &payload("old", dir.path()),
+            Utc::now(),
+        );
+        b.handle_hook(
+            HookKind::SessionEnd,
+            &payload("old", dir.path()),
+            Utc::now(),
+        );
+        let tag = Uuid::new_v4();
+        b.register_owned(tag, dir.path().to_owned(), None, Utc::now());
+        let mut rx = b.subscribe();
+        tagged_start(&b, "old", dir.path(), tag, "resume");
+        let list = b.sessions(None);
+        assert_eq!(list.len(), 1, "{list:?}");
+        assert_eq!(list[0].id, "old");
+        assert_eq!(list[0].origin, Origin::Owned { tag });
+        assert_eq!(list[0].status, Status::Starting);
+        // 앱이 옛 카드를 지우고 새 카드를 받는 순서: removed(old) → removed(tag) → upserted(old).
+        let mut seen = Vec::new();
+        while let Ok(e) = rx.try_recv() {
+            match e {
+                BoardEvent::SessionRemoved { session_id } => seen.push(format!("-{session_id}")),
+                BoardEvent::SessionUpserted { session } => seen.push(format!("+{}", session.id)),
+                _ => {}
+            }
+        }
+        assert_eq!(
+            seen,
+            vec!["-old".to_owned(), format!("-{tag}"), "+old".to_owned()]
+        );
+    }
+
+    /// 고른 대화가 살아 있는 다른 세션이면 건드리지 않는다.
+    #[test]
+    fn picker_resume_leaves_live_session_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        b.handle_hook(
+            HookKind::SessionStart,
+            &payload("old", dir.path()),
+            Utc::now(),
+        );
+        let tag = Uuid::new_v4();
+        b.register_owned(tag, dir.path().to_owned(), None, Utc::now());
+        tagged_start(&b, "old", dir.path(), tag, "resume");
+        assert_eq!(session(&b, "old").origin, Origin::Observed);
+        assert_eq!(b.session_id_for_tag(tag), Some(tag.to_string()));
+    }
+
     /// 하위 claude가 물려받은 tag로 `startup`·`resume`하면 살아 있는 owned 세션을 가져가지 않는다.
+    /// 하위 claude는 지시를 받은 세션 안에서만 생긴다.
     #[test]
     fn nested_start_without_clear_stays_observed() {
         let dir = tempfile::tempdir().unwrap();
@@ -1151,6 +1282,7 @@ mod tests {
         let tag = Uuid::new_v4();
         b.register_owned(tag, dir.path().to_owned(), None, Utc::now());
         tagged_start(&b, "outer", dir.path(), tag, "startup");
+        tagged(&b, HookKind::UserPromptSubmit, "outer", dir.path(), tag);
         tagged_start(&b, "inner", dir.path(), tag, "startup");
         tagged_start(&b, "inner2", dir.path(), tag, "resume");
         assert_eq!(b.session_id_for_tag(tag).as_deref(), Some("outer"));
