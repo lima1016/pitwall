@@ -340,6 +340,13 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
     let config_path = opts.config_path.clone();
     let board = tokio::task::spawn_blocking(move || Board::load(config_path)).await??;
     let board = Arc::new(board);
+    if let Some(backup) = board.config_backup() {
+        // 내용은 찍지 않는다. 옮긴 위치만 알린다.
+        tracing::warn!(
+            backup = %backup.display(),
+            "config.toml could not be parsed; moved it aside and started with default settings"
+        );
+    }
 
     // 남은 runtime.json이 살아 있는 서버를 가리키면 시작하지 않는다. 죽은 파일이면 아래에서 덮어쓴다.
     let runtime_path = runtime::path();

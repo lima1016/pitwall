@@ -61,16 +61,13 @@ pub fn session_settings(exe: &Path) -> Value {
 }
 
 /// [`session_settings`]를 파일로 쓴다(폴더가 없으면 만든다). 같은 내용이면 다시 써도 된다.
+/// 원자적으로 쓴다: 쓰는 도중에 Claude가 읽어도 반쯤 쓴 JSON을 보지 않는다.
 pub fn write_session_settings(path: &Path, exe: &Path) -> Result<(), InitError> {
-    let io = |source| InitError::Io {
+    let text = serde_json::to_string_pretty(&session_settings(exe)).expect("json");
+    pitwall_core::atomic_file::write_atomic(path, text.as_bytes()).map_err(|source| InitError::Io {
         path: path.to_path_buf(),
         source,
-    };
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(io)?;
-    }
-    let text = serde_json::to_string_pretty(&session_settings(exe)).expect("json");
-    std::fs::write(path, text).map_err(io)
+    })
 }
 
 /// pitwall이 추가한 명령인지. 실행 파일 이름(`pitwall`, `pitwall.exe`, hook 사본 `pitwall-hook(.exe)`)과

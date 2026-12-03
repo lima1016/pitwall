@@ -133,6 +133,8 @@ const KEEP_ENDED_OBSERVED: usize = 30;
 
 pub struct Board {
     config_path: PathBuf,
+    /// 시작할 때 설정 파일이 깨져 옮겨 둔 곳. 서버가 경고 로그로 알린다.
+    config_backup: Option<PathBuf>,
     /// 보드 전체 잠금. git 하위 프로세스는 이 잠금을 잡은 채로 부르지 않는다
     /// (Windows에서 한 번에 50~150ms라 그동안 hook 수신이 멈춘다).
     inner: Mutex<Inner>,
@@ -194,11 +196,13 @@ impl Board {
     }
 
     fn load_with(config_path: PathBuf, git: Git) -> Result<Board, ConfigError> {
-        let config = Config::load(&config_path)?;
+        // 깨진 설정 파일 때문에 서버가 못 뜨는 일이 없게 옆으로 옮기고 기본값으로 시작한다.
+        let (config, config_backup) = Config::load_or_recover(&config_path)?;
         let projects = config.projects();
         let roots = git.roots_for(projects.clone());
         Ok(Board {
             config_path,
+            config_backup,
             git,
             inner: Mutex::new(Inner {
                 config,
@@ -217,6 +221,11 @@ impl Board {
     fn lock(&self) -> MutexGuard<'_, Inner> {
         // 다른 스레드가 패닉해도 데이터는 단순한 맵이라 계속 쓴다.
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// 시작할 때 깨진 설정 파일을 옮겨 둔 경로. 멀쩡했으면 None.
+    pub fn config_backup(&self) -> Option<&Path> {
+        self.config_backup.as_deref()
     }
 
     pub fn port(&self) -> u16 {
@@ -2361,6 +2370,19 @@ mod tests {
         assert_eq!(board(dir.path()).project(&p.id), Some(p.clone()));
         b.remove_project(&p.id).unwrap();
         assert_eq!(b.project(&p.id), None);
+    }
+
+    #[test]
+    fn broken_config_starts_with_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("config.toml"), "projects = 3").unwrap();
+        let b = board(dir.path());
+        assert!(b.projects().is_empty());
+        assert_eq!(
+            b.config_backup(),
+            Some(dir.path().join("config.toml.bak").as_path())
+        );
+        assert_eq!(board(dir.path()).config_backup(), None);
     }
 
     #[test]

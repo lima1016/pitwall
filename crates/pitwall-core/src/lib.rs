@@ -2,6 +2,7 @@
 
 pub mod accounts;
 pub mod artifacts;
+pub mod atomic_file;
 pub mod discover;
 pub mod events;
 pub mod files;
