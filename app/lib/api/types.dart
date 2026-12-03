@@ -186,6 +186,10 @@ class Session {
   /// 중지 버튼: pitwall이 띄웠고 아직 끝나지 않은 세션만 (web `canStop`).
   bool get canStop => isOwned && !status.isFinished;
 
+  /// 보드에서 지울 수 있는 세션: 끝났거나, 오래 소식 없는(`stale`) observed 세션.
+  /// 서버 `DELETE /api/sessions/:id` 규칙과 같다 (DESIGN.md 2.1, 8.1). owned는 끝나야 한다.
+  bool get canDismiss => status.isFinished || (origin is ObservedOrigin && stale);
+
   /// 끝난 owned 세션 (이어서 하기 목록에 들어갈 수 있다, M6.3).
   bool get isFinishedOwned => isOwned && status.isFinished;
 

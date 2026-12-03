@@ -88,7 +88,7 @@ class SessionCard extends StatelessWidget {
           const SizedBox(width: S.s2),
           ContextChip(session: s, controller: live, barWidth: 48),
           if (waiting) ...[const SizedBox(width: S.s1 + 2), Flexible(child: StatusPill(s.status))],
-          if (s.status.isFinished) ...[
+          if (s.canDismiss) ...[
             const SizedBox(width: S.s1),
             PwIconButton(icon: Icons.close, tooltip: L.sessionDismiss, onPressed: dismissing ? null : onDismiss),
           ],
@@ -512,7 +512,7 @@ class _SessionRowState extends State<SessionRow> {
                         onPressed: widget.adopting ? null : adopt,
                       ),
                     ],
-                    if (s.status.isFinished) ...[
+                    if (s.canDismiss) ...[
                       const SizedBox(width: 6),
                       PwIconButton(icon: Icons.close, tooltip: L.sessionDismiss, onPressed: widget.dismissing ? null : widget.onDismiss),
                     ],
