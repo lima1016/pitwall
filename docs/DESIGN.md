@@ -266,7 +266,7 @@ Claude Code ─▶ pitwall hook PermissionRequest ─▶ POST /hooks/PermissionR
 
 ### 4.5 owned 세션 (PTY)
 - spawn: `portable-pty`로 `claude`를 실행한다. `cwd`는 workspace 경로.
-- 첫 지시가 있으면 `claude "<prompt>"` 형태로 실행 인자에 넣어 바로 넘긴다 (12장, 13장 결정 기록). PTY 준비 타이밍에 의존하지 않는다.
+- 첫 지시가 있으면 `claude "<prompt>"` 형태로 실행 인자에 넣어 바로 넘긴다 (12장, 13장 결정 기록). PTY 준비 타이밍에 의존하지 않는다. 첫 지시 바로 앞에는 `--`를 넣는다(`claude [--settings <파일>] -- "<prompt>"`). `-`로 시작하는 첫 지시(`--dangerously-skip-permissions`, `-p …`)가 claude 옵션으로 읽히지 않게 한다. `--`는 늘 맨 마지막 인자 앞이고, 그 뒤에 다른 옵션을 붙이지 않는다 (13장 2026-12-04).
 - 출력은 바이트 스트림 그대로 WebSocket으로 보내고, 클라이언트(앱의 터미널 위젯)가 그린다. 서버는 출력을 해석하지 않는다.
 - 서버는 세션마다 최근 출력 일부(예: 256KB 링버퍼)를 보관해서, 클라이언트를 새로 열어도 화면을 복원한다.
 - 터미널 모드 복원 (2026-12-02): 대체 화면·마우스 보고·붙여넣기 같은 모드는 프로그램이 시작할 때 한 번만 켠다(`CSI ? Pn h`). 출력이 길어져 그 시퀀스가 링버퍼 밖으로 밀려나면, 다시 붙은 터미널은 일반 화면·마우스 꺼짐으로 시작해 휠이 Claude Code로 가지 않고 위 내용을 볼 수 없다. 그래서 서버는 링버퍼에서 밀려나는 바이트의 DEC 사설 모드 설정/해제(`CSI ? … h`/`l`, `ESC c`는 모두 지움)만 훑어 "링버퍼 맨 앞 시점의 모드"를 기억하고, attach할 때 그 모드를 되살리는 시퀀스를 링버퍼 앞에 붙여 보낸다(대체 화면 모드를 먼저, 나머지는 번호 순). 동기화 출력(`2026`)은 되살리지 않는다. 화면 내용·색·그 밖의 출력은 여전히 해석하지 않는다. `pitwall tail`도 같은 attach를 쓰므로 맨 앞에 이 시퀀스가 붙을 수 있다(원래 제어 문자를 그대로 쓰는 명령이다).
@@ -314,6 +314,7 @@ Claude Code ─▶ pitwall hook PermissionRequest ─▶ POST /hooks/PermissionR
 - **기준 (2026-12-03, Orca와 같다)**: 새 worktree는 `base`에서 갈라진다. `base`가 없으면 기본 기준: `refs/remotes/origin/HEAD`가 가리키는 브랜치 → `origin/main` → `origin/master` → `main` → `master` 중 처음 있는 것, 모두 없으면 메인 폴더 HEAD. `fetch`는 하지 않는다(마지막으로 받아 둔 원격 상태). `base`를 주면 `-`로 시작하지 않고 `git rev-parse --verify --quiet <base>^{commit}`이 성공해야 한다(아니면 400 `invalid base`).
 - worktree 생성이 실패하면 세션을 만들지 않고 git 오류 메시지를 그대로 보여 준다.
 - 기존 worktree는 그 프로젝트의 `git worktree list` 결과에 있는 경로만 받는다 (임의 폴더 실행 방지). 새 worktree 폴더 위치는 기본값만 쓴다.
+- 첫 지시는 `-`로 시작해도 그대로 받는다. 서버가 `--` 뒤에 넘겨 지시 글로만 쓰인다 (4.5).
 - API 응답: 성공 201 + 세션. 입력 오류(브랜치, 위치, worktree 경로, 첫 지시) 400, 없는 프로젝트 404, git 실패 422 (`error`에 git stderr 그대로), 실행 실패 500.
 
 ### 4.7 pitwall CLI (M6.4)
@@ -1516,6 +1517,7 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-11-14 | tag는 HTTP 헤더 `X-Pitwall-Session-Tag`로 보낸다 | hook JSON 본문을 그대로 전달하는 4.2 원칙 유지. 본문을 다시 직렬화하지 않아도 된다 |
 | 2026-11-14 | 살아 있는 owned 세션의 tag로 다른 `session_id`가 오면 observed로 처리 | 세션 안에서 띄운 하위 claude가 env를 물려받아 owned 세션 카드를 가로채는 일을 막는다. `/clear`처럼 앞 세션이 끝난 뒤면 다시 묶는다 |
 | 2026-11-14 | Windows에서 `claude`가 배치 파일이면 `cmd.exe` 특수 문자가 든 첫 지시는 거부 | 배치 파일 인자는 `cmd.exe`가 다시 해석해 명령 주입이 가능하다 (BatBadBut). 첫 지시 없이 띄운 뒤 터미널에서 입력하면 된다 |
+| 2026-12-04 | owned 세션의 첫 지시 앞에 `--`를 넣는다(`claude [--settings <파일>] -- "<prompt>"`). `-`로 시작하는 첫 지시는 거부하지 않는다 | 첫 지시가 `--dangerously-skip-permissions`·`-p foo`처럼 `-`로 시작하면 claude 옵션으로 읽혔다. 공식 CLI 문서(cli-reference)는 `--`를 따로 적지 않아 직접 확인했다: Claude Code 2.1.335, npm `claude.cmd`를 거쳐 `claude --settings s.json -- "--version"`은 버전을 찍지 않고 지시로 받았고, `--` 없이는 버전을 찍었다. `--`는 `cmd.exe` 특수 문자가 아니라 배치 파일 규칙(위 줄)과 겹치지 않는다 |
 | 2026-11-14 | Windows ConPTY의 시작 커서 질의 하나는 서버가 답한다 | portable-pty가 `PSEUDOCONSOLE_INHERIT_CURSOR`로 ConPTY를 만들어, 답이 없으면 브라우저가 붙을 때까지 claude가 멈춘다. 링버퍼에 질의를 남기면 나중에 붙은 xterm.js가 답을 claude 입력으로 보내므로 떼어 낸다 |
 | 2026-11-14 | 기존 worktree는 `git worktree list`에 있는 경로만 허용 | API로 임의 폴더에서 프로세스를 띄우지 못하게 한다 |
 | 2026-11-14 | M2 새 세션 창의 기존 worktree는 경로 직접 입력 | worktree 목록 API는 M4(`/api/projects/:id/git`) 범위다. M2에서 API를 늘리지 않고, 서버 검증(4.6)으로 임의 폴더 실행은 막힌다 |
