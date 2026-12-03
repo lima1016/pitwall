@@ -7,6 +7,8 @@
 
 import 'dart:async';
 
+import 'dart:io' show Platform, Process, ProcessStartMode;
+
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
@@ -25,6 +27,15 @@ import 'files_tab.dart';
 import 'dialog_kit.dart' show showConfirm;
 import 'new_session_dialog.dart';
 import 'stop_confirm.dart';
+
+/// worktree 폴더를 탐색기로 연다 (DESIGN.md 8.1 "worktree 탭 줄 목록"). 경로는 서버 git 목록의 worktree 경로뿐이다.
+/// 테스트는 바꿔 끼운다.
+Future<void> Function(String path) openInExplorer = _systemExplorer;
+
+Future<void> _systemExplorer(String path) async {
+  if (!Platform.isWindows) return;
+  await Process.start('explorer.exe', [path], mode: ProcessStartMode.detached);
+}
 
 /// 펼친 패널 폭과 접힌 줄 폭.
 const rightPanelWidth = 300.0;
@@ -778,6 +789,10 @@ class _RightPanelState extends State<RightPanel> {
       now: now,
       onStart: () => _start(pr, w),
       onCleanup: () => _cleanup(pr, w),
+      onError: (m) => setState(() {
+        _opMessage = m;
+        _opFailed = true;
+      }),
     );
   }
 }
@@ -798,6 +813,7 @@ class _WorktreeRow extends StatefulWidget {
     required this.now,
     required this.onStart,
     required this.onCleanup,
+    required this.onError,
   });
   final BoardController controller;
   final Worktree worktree;
@@ -821,6 +837,9 @@ class _WorktreeRow extends StatefulWidget {
   final VoidCallback onStart;
   final VoidCallback onCleanup;
 
+  /// 목록 위 오류 한 줄 (탐색기 열기 실패).
+  final ValueChanged<String> onError;
+
   @override
   State<_WorktreeRow> createState() => _WorktreeRowState();
 }
@@ -832,6 +851,44 @@ class _WorktreeRowState extends State<_WorktreeRow> {
   bool _hover = false;
   bool _focus = false;
   final _node = FocusNode(debugLabel: 'worktree-row');
+  final _menu = MenuController();
+
+  Future<void> _openExplorer() async {
+    try {
+      await openInExplorer(widget.worktree.path);
+    } on Object catch (e) {
+      widget.onError(L.rpExplorerFailed('$e'));
+    }
+  }
+
+  /// 오른쪽 클릭 메뉴: [여기서 세션 시작] / [경로 복사] / [탐색기에서 열기] / 구분선 / [정리]. 조건이 안 맞으면 꺼 둔다.
+  List<Widget> _menuItems(BuildContext context, {required bool canStart}) => [
+    MenuItemButton(
+      style: pwMenuItemStyle(context),
+      leadingIcon: const Icon(Icons.play_arrow_rounded, size: 15),
+      onPressed: canStart && !widget.starting ? widget.onStart : null,
+      child: Text(L.rpStartHere),
+    ),
+    MenuItemButton(
+      style: pwMenuItemStyle(context),
+      leadingIcon: const Icon(Icons.copy_outlined, size: 15),
+      onPressed: () => Clipboard.setData(ClipboardData(text: widget.worktree.path)),
+      child: Text(L.tabCopyPath),
+    ),
+    MenuItemButton(
+      style: pwMenuItemStyle(context),
+      leadingIcon: const Icon(Icons.folder_open_outlined, size: 15),
+      onPressed: _openExplorer,
+      child: Text(L.rpOpenExplorer),
+    ),
+    const Divider(height: 9),
+    MenuItemButton(
+      style: pwMenuItemStyle(context, danger: true),
+      leadingIcon: const Icon(Icons.delete_outline, size: 15),
+      onPressed: widget.ops && !widget.busy ? widget.onCleanup : null,
+      child: Text(L.rpCleanup),
+    ),
+  ];
 
   @override
   void dispose() {
@@ -864,7 +921,15 @@ class _WorktreeRowState extends State<_WorktreeRow> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
+          // 오른쪽 버튼 = worktree 메뉴. 세션 줄 위에서는 세션 메뉴가 뜬다.
+          MenuAnchor(
+            controller: _menu,
+            style: pwMenuStyle(context),
+            menuChildren: _menuItems(context, canStart: canStart),
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onSecondaryTapUp: (d) => _menu.open(position: d.localPosition),
+              child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
             child: Row(
               children: [
@@ -900,6 +965,8 @@ class _WorktreeRowState extends State<_WorktreeRow> {
                     onPressed: widget.busy ? null : widget.onCleanup,
                   ),
               ],
+            ),
+              ),
             ),
           ),
           for (final s in widget.sessions)

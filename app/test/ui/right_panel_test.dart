@@ -18,6 +18,7 @@ import 'package:pitwall_app/state/board_controller.dart' show RightPanelTab;
 import 'package:pitwall_app/state/board_state.dart' show ProjectFilter;
 import 'package:pitwall_app/ui/common.dart' show RunSpinner;
 import 'package:pitwall_app/ui/focus_screen.dart' show SplitPaneView;
+import 'package:pitwall_app/ui/right_panel.dart' show openInExplorer;
 
 import '../widget_test.dart' show FakeController, pumpApp, session;
 import 'focus_split_test.dart' show connectFakeSocket, inputs, open, owned, windows;
@@ -349,6 +350,77 @@ void main() {
           .right;
       expect(find.byKey(const ValueKey('wt-stop-tagb2222')), findsOneWidget);
       expect(statusRight('obsd4444'), statusRight('tagb2222'));
+    });
+
+    group('worktree 줄 오른쪽 클릭 메뉴', () {
+      Finder item(String text) => find.widgetWithText(MenuItemButton, text);
+      Future<void> rightClickRow(WidgetTester tester, String path, {IconData icon = Icons.call_split}) async {
+        await tester.tap(find.descendant(of: card(path), matching: find.byIcon(icon)).first, buttons: kSecondaryButton);
+        await tester.pumpAndSettle();
+      }
+
+      testWidgets('시작·경로 복사·탐색기·정리. 끝나지 않은 세션이 있으면 시작은 꺼짐, detached는 정리 꺼짐', (tester) async {
+        await pumpWithGit(tester, sessions: [session('obsa1111'), session('obsb2222', workspace: 'C:/git/app-login')]);
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await rightClickRow(tester, 'C:/git/app-login');
+        for (final t in [ko.rpStartHere, ko.tabCopyPath, ko.rpOpenExplorer, ko.rpCleanup]) {
+          expect(item(t), findsOneWidget, reason: t);
+        }
+        expect(tester.widget<MenuItemButton>(item(ko.rpStartHere)).onPressed, isNull);
+        expect(tester.widget<MenuItemButton>(item(ko.rpCleanup)).onPressed, isNotNull);
+        await tester.tapAt(Offset.zero);
+        await tester.pumpAndSettle();
+        await rightClickRow(tester, 'C:/git/app-x', icon: Icons.commit);
+        expect(tester.widget<MenuItemButton>(item(ko.rpCleanup)).onPressed, isNull);
+        expect(tester.widget<MenuItemButton>(item(ko.rpStartHere)).onPressed, isNotNull);
+      });
+
+      testWidgets('[탐색기에서 열기]는 그 경로로 한 번. 실패하면 오류 한 줄', (tester) async {
+        final opened = <String>[];
+        final old = openInExplorer;
+        addTearDown(() => openInExplorer = old);
+        openInExplorer = (p) async => opened.add(p);
+        await pumpWithGit(tester, sessions: [session('obsa1111')]);
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await rightClickRow(tester, 'C:/git/app-api');
+        await tester.tap(item(ko.rpOpenExplorer));
+        await tester.pumpAndSettle();
+        expect(opened, ['C:/git/app-api']);
+
+        openInExplorer = (_) => Future.error(Exception('boom'));
+        await rightClickRow(tester, 'C:/git/app-api');
+        await tester.tap(item(ko.rpOpenExplorer));
+        await tester.pumpAndSettle();
+        expect(find.textContaining(ko.rpExplorerFailed('')), findsOneWidget);
+      });
+
+      testWidgets('메뉴 [정리]는 아이콘과 같은 확인 창을 거친다', (tester) async {
+        final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await rightClickRow(tester, 'C:/git/app-api');
+        await tester.tap(item(ko.rpCleanup));
+        await tester.pumpAndSettle();
+        expect(find.text(ko.rpCleanupConfirm('C:/git/app-api')), findsOneWidget);
+        await tester.tap(find.text(ko.permCancel));
+        await tester.pumpAndSettle();
+        expect(c.worktreeOps, isEmpty);
+      });
+
+      testWidgets('메뉴 [여기서 세션 시작]은 existing_worktree 한 번', (tester) async {
+        final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+        c.onCreate = (req) => session('new00000', workspace: req.worktree ?? r'C:\git\app');
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await rightClickRow(tester, 'C:/git/app-api');
+        await tester.tap(item(ko.rpStartHere));
+        await settle(tester);
+        expect(c.creates.map((e) => e.$1), [
+          const CreateSessionRequest(projectId: 'p1', location: LaunchLocation.existingWorktree, worktree: 'C:/git/app-api'),
+        ]);
+      });
     });
 
     group('세션 줄 오른쪽 클릭 메뉴', () {

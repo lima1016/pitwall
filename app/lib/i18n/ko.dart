@@ -156,6 +156,10 @@ class KoStrings extends Strings {
   @override
   final rpNoSession = '세션 없음';
   @override
+  final rpOpenExplorer = '탐색기에서 열기';
+  @override
+  String rpExplorerFailed(String e) => '탐색기를 열지 못했습니다: $e';
+  @override
   final rpCollapse = '패널 접기';
   @override
   final rpExpand = '패널 펴기';
