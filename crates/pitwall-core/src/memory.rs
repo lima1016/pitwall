@@ -19,7 +19,8 @@ pub mod watch;
 pub const MAX_FILE_BYTES: u64 = 1024 * 1024;
 /// `.claude/` 아래를 읽을 때의 한도.
 const MAX_DEPTH: usize = 8;
-const MAX_FILES: usize = 500;
+/// 테스트에서는 작게: 한도를 넘는 파일을 만드는 테스트가 Windows에서 파일 500개를 쓰지 않게.
+const MAX_FILES: usize = if cfg!(test) { 20 } else { 500 };
 
 const ROOT_FILES: [&str; 2] = ["CLAUDE.md", "CLAUDE.local.md"];
 const CLAUDE_DIR: &str = ".claude";

@@ -298,6 +298,22 @@ pub fn branch_exists(repo: &Path, name: &str) -> bool {
     git_readonly(repo, &["show-ref", "--verify", "--quiet", &full]).is_ok()
 }
 
+/// 로컬 브랜치 이름 전부(`refs/heads/` 뒤). git 한 번. 실패하면 빈 목록.
+pub fn local_branches(repo: &Path) -> Vec<String> {
+    git_readonly(
+        repo,
+        &["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"],
+    )
+    .map(|o| {
+        o.lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned)
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
 /// 새 worktree 기본 기준 (DESIGN.md 4.6, Orca와 같은 순서): `origin/HEAD`가 가리키는 브랜치 →
 /// `origin/main` → `origin/master` → `main` → `master`. 모두 없으면 None(메인 폴더 HEAD).
 pub fn default_base(repo: &Path) -> Option<String> {
@@ -679,6 +695,19 @@ pub(crate) mod tests {
         add_worktree_from(&repo, &wt, "monza", Some("main")).unwrap();
         assert!(branch_exists(&repo, "monza"));
         assert_eq!(out(&wt, &["rev-parse", "HEAD"]), base);
+    }
+
+    #[test]
+    fn local_branches_lists_heads_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = init_repo(dir.path());
+        out(&repo, &["branch", "-M", "main"]);
+        out(&repo, &["branch", "feat/login"]);
+        let mut got = local_branches(&repo);
+        got.sort();
+        assert_eq!(got, vec!["feat/login".to_owned(), "main".to_owned()]);
+        // 저장소가 아니면 빈 목록.
+        assert!(local_branches(&dir.path().join("none")).is_empty());
     }
 
     #[test]
