@@ -1,6 +1,7 @@
 // 크게 보기 오른쪽 worktree 패널 (DESIGN.md 8.1 "분할 화면" 2026-12-01 오른쪽 패널, 목업 docs/mockups/worktree-tab.html).
 //
-// 탭: [파일](지금 세션 worktree의 폴더 트리, files_tab.dart), [worktree](그 프로젝트의 worktree 카드).
+// 탭: [파일](지금 세션 worktree의 폴더 트리, files_tab.dart), [worktree](그 프로젝트의 worktree 줄 목록:
+// 지금 칸 · 작업 중 · 정리 가능, DESIGN.md 8.1 "worktree 탭 줄 목록" 2026-12-04, 목업 docs/mockups/worktree-panel-refresh.html).
 // Jira 탭은 두지 않는다 (DESIGN.md M6.5-J2, 2026-12-04).
 // 보드에서는 세션이 없어 [worktree]만 보인다. "전체 세션"이면 모든 프로젝트를 묶어 보인다 (M6.1 "모든 프로젝트 보기").
 // worktree 탭은 이미 있는 git 요약(`GET /api/projects/:id/git`)만 쓴다. 탭은 고른 것만 읽는다.
@@ -467,19 +468,36 @@ class _RightPanelState extends State<RightPanel> {
                 if (widget.header case final h?)
                   Expanded(child: h)
                 else ...[
-                  Segmented<RightPanelTab>(
-                    keyPrefix: 'right-panel-tab',
-                    value: _onWorktrees ? RightPanelTab.worktrees : RightPanelTab.files,
-                    onChanged: c.setRightPanelTab,
-                    // 300px 폭에 [새로고침]·[접기]와 함께 들어가도록 아이콘 없이 글자만.
-                    options: [
-                      SegmentOption(RightPanelTab.files, L.rpTabFiles, id: 'files'),
-                      SegmentOption(RightPanelTab.worktrees, L.gitWorktrees, id: 'worktrees'),
-                    ],
+                  // 300px 폭에 [+]·[새로고침]·[접기]와 함께 들어가도록 아이콘 없이 글자만.
+                  // 자리가 모자라면(영어 등) 탭 묶음만 조금 줄인다. 넉넉하면 원래 크기.
+                  Flexible(
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Segmented<RightPanelTab>(
+                          keyPrefix: 'right-panel-tab',
+                          value: _onWorktrees ? RightPanelTab.worktrees : RightPanelTab.files,
+                          onChanged: c.setRightPanelTab,
+                          options: [
+                            SegmentOption(RightPanelTab.files, L.rpTabFiles, id: 'files'),
+                            SegmentOption(RightPanelTab.worktrees, L.gitWorktrees, id: 'worktrees'),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
-                  const Spacer(),
                 ],
                 // 읽는 동안은 [새로고침] 자리에 도는 표시 (자리를 더 쓰지 않는다).
+                // [새 worktree…]: [worktree] 탭(보드 포함)에서만 (2026-12-04, 목록 위 버튼을 옮김).
+                if (_onWorktrees && _key != null)
+                  PwIconButton(
+                    key: const ValueKey('right-panel-new-worktree'),
+                    icon: Icons.add,
+                    tooltip: L.rpNewWorktree,
+                    onPressed: () => showNewSessionDialog(context, c, projectId: widget.allProjects ? null : widget.projectId),
+                  ),
                 if (_loading && _onWorktrees)
                   SizedBox(width: 23, child: Center(child: RunSpinner(color: p.muted)))
                 else if (_key != null)
@@ -554,7 +572,7 @@ class _RightPanelState extends State<RightPanel> {
     return ListView(
       padding: const EdgeInsets.all(S.s2),
       children: [
-        ..._top(context, pr.id),
+        ..._top(context),
         if (_errors[pr.id] case final e?) _line(context, e, p.bad),
         if (git != null && trees.isEmpty)
           KeyedSubtree(key: const ValueKey('wt-empty'), child: _line(context, L.rpNoWorktrees, p.muted)),
@@ -657,15 +675,21 @@ class _RightPanelState extends State<RightPanel> {
       groups.add(_groupHead(context, pr, trees.length, open));
       if (error != null) groups.add(_line(context, error, p.bad));
       if (open) {
+        // 묶음 안에서 정리 가능은 흐리게 맨 아래 (2026-12-04 A안). 하위 묶음 머리줄은 두지 않는다.
+        final cleanKeys = {for (final path in _cleanables[pr.id] ?? const <String>[]) pathKey(path)};
+        bool clean(Worktree w) => cleanKeys.contains(pathKey(w.path));
         for (final w in trees) {
-          groups.add(_row(pr, w));
+          if (!clean(w)) groups.add(_row(pr, w));
+        }
+        for (final w in trees) {
+          if (clean(w)) groups.add(_row(pr, w, dim: true));
         }
       }
     }
     return ListView(
       padding: const EdgeInsets.all(S.s2),
       children: [
-        ..._top(context, null),
+        ..._top(context),
         if (groups.isEmpty && _gits.isNotEmpty)
           KeyedSubtree(key: const ValueKey('wt-empty'), child: _line(context, L.rpNoWorktrees, p.muted)),
         ...groups,
@@ -704,22 +728,11 @@ class _RightPanelState extends State<RightPanel> {
     );
   }
 
-  /// 목록 위: [새 worktree…], 시작·정리 결과 한 줄, 정리 가능 합계와 [모두 정리].
-  List<Widget> _top(BuildContext context, String? projectId) {
+  /// 목록 위: 시작·정리 결과 한 줄, (모든 프로젝트 보기만) 정리 가능 합계와 [모두 정리].
+  List<Widget> _top(BuildContext context) {
     final p = context.pal;
     final cleanable = _allCleanable();
     return [
-      Align(
-        alignment: Alignment.centerLeft,
-        child: PwButton(
-          key: const ValueKey('right-panel-new-worktree'),
-          label: L.rpNewWorktree,
-          icon: Icons.call_split,
-          kind: ButtonKind.secondary,
-          onPressed: () => showNewSessionDialog(context, c, projectId: projectId),
-        ),
-      ),
-      const SizedBox(height: S.s2),
       if (_startError case final e?) _line(context, e, p.bad),
       if (_opMessage case final m?)
         KeyedSubtree(key: const ValueKey('wt-op-message'), child: _line(context, m, _opFailed ? p.bad : p.fg2)),

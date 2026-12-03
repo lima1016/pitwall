@@ -16,7 +16,7 @@ import 'package:pitwall_app/i18n/strings.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_controller.dart' show RightPanelTab;
 import 'package:pitwall_app/state/board_state.dart' show ProjectFilter;
-import 'package:pitwall_app/ui/common.dart' show RunSpinner;
+import 'package:pitwall_app/ui/common.dart' show PwButton, RunSpinner;
 import 'package:pitwall_app/ui/focus_screen.dart' show SplitPaneView;
 import 'package:pitwall_app/ui/right_panel.dart' show openInExplorer;
 
@@ -599,13 +599,25 @@ void main() {
       });
     });
 
-    testWidgets('[새 worktree…]는 그 프로젝트를 고른 새 세션 창을 연다', (tester) async {
+    testWidgets('[+]는 머리줄에 있고 [worktree] 탭에서만. 누르면 그 프로젝트 새 세션 창', (tester) async {
       await pumpWithGit(tester, sessions: [session('obsa1111')]);
       await open(tester, 'obsa1111');
       await settle(tester);
-      await tester.tap(find.byKey(const ValueKey('right-panel-new-worktree')));
+      final plus = find.byKey(const ValueKey('right-panel-new-worktree'));
+      final refresh = find.byKey(const ValueKey('right-panel-refresh'));
+      expect((tester.getCenter(plus).dy - tester.getCenter(refresh).dy).abs(), lessThan(2), reason: '머리줄 같은 줄');
+      expect(tester.getCenter(plus).dx, lessThan(tester.getCenter(refresh).dx), reason: '[새로고침] 앞');
+      expect(find.byType(PwButton), findsNothing, reason: '목록 위 [새 worktree…] 버튼은 없다');
+      await tester.tap(plus);
       await settle(tester);
       expect(find.text(ko.newTitle), findsOneWidget);
+    });
+
+    testWidgets('[파일] 탭에서는 [+]가 없다', (tester) async {
+      await pumpWithGit(tester, sessions: [session('obsa1111')], tab: RightPanelTab.files);
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      expect(find.byKey(const ValueKey('right-panel-new-worktree')), findsNothing);
     });
 
     testWidgets('[접기]면 얇은 줄만 남고, 줄을 누르면 다시 편다. 칸이 그만큼 넓어진다', (tester) async {
@@ -967,6 +979,26 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('right-panel-refresh')));
       await settle(tester);
       expect(c.gitCalls.toSet(), {'p1', 'p2'}, reason: '[새로고침]은 모두 다시 읽는다');
+    });
+
+    testWidgets('모든 프로젝트: 지금 칸 없음, 묶음 안에서 정리 가능이 맨 아래, 윗줄에 합계와 [모두 정리]', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('a1')], keepBoardGit: true);
+      c.onGit = (id) async => id == 'p1'
+          ? trees(const [
+              Worktree(path: 'C:/git/app', branch: 'main'),
+              Worktree(path: 'C:/git/app-a', branch: 'a'),
+              Worktree(path: 'C:/git/app-b', branch: 'b'),
+            ])
+          : webTrees;
+      c.onCleanable = (id) async => id == 'p1' ? ['C:/git/app-a'] : <String>[];
+      await tester.tap(find.byKey(const ValueKey('right-panel-refresh')));
+      await settle(tester);
+      expect(find.byKey(const ValueKey('wt-now')), findsNothing);
+      expect(find.byKey(const ValueKey('wt-sec-active')), findsNothing, reason: '하위 묶음 머리줄은 없다');
+      expect(tester.getTopLeft(card('C:/git/app-b')).dy, lessThan(tester.getTopLeft(card('C:/git/app-a')).dy));
+      expect(find.text(ko.rpCleanableCount(1)), findsOneWidget);
+      expect(find.byKey(const ValueKey('wt-cleanup-all')), findsOneWidget);
+      expect(find.byKey(const ValueKey('right-panel-new-worktree')), findsOneWidget, reason: '보드에서도 [+]');
     });
 
     testWidgets('메인 폴더 말고 worktree가 없는 프로젝트는 묶음이 없다', (tester) async {
