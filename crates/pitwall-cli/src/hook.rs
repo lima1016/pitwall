@@ -37,11 +37,16 @@ pub fn run(event: &str, session: bool) {
     {
         return;
     }
+    // pitwall이 띄운 claude면 spawn 때 심은 tag를 물려받는다 (DESIGN.md 4.5).
+    let tag = tag_from(std::env::var(pitwall_core::pty::SESSION_TAG_ENV).ok());
+    // stdin은 위에서 다 읽었다: Claude Code가 쓰다가 끊긴 파이프를 만나지 않게.
+    let hooks_env = std::env::var(pitwall_core::pty::SESSION_HOOKS_ENV).ok();
+    if skip_global_hook(session, tag.as_deref(), hooks_env.as_deref()) {
+        return;
+    }
     let Some(rt) = Runtime::read(&runtime::path()) else {
         return;
     };
-    // pitwall이 띄운 claude면 spawn 때 심은 tag를 물려받는다 (DESIGN.md 4.5).
-    let tag = tag_from(std::env::var(pitwall_core::pty::SESSION_TAG_ENV).ok());
     let mut stdout = std::io::stdout().lock();
     let _ = deliver_if_running(&rt, event, &body, tag.as_deref(), session, &mut stdout);
 }
@@ -60,6 +65,12 @@ fn deliver_if_running(
         return Ok(());
     }
     deliver_with(rt, event, body, tag, session, timeout_for(event), out)
+}
+
+/// 세션 hook으로 띄운 owned 세션에서 전역 hook으로 실행됐는지. 그러면 서버가 이 이벤트를
+/// 버리므로(세션 hook 쪽이 같은 이벤트를 보낸다) 아무것도 보내지 않는다 (DESIGN.md 4.5 "세션 hook").
+fn skip_global_hook(session: bool, tag: Option<&str>, session_hooks_env: Option<&str>) -> bool {
+    !session && tag.is_some() && session_hooks_env.map(str::trim) == Some("1")
 }
 
 fn timeout_for(event: &str) -> Duration {
@@ -342,6 +353,17 @@ mod tests {
         let mut out = Vec::new();
         deliver_if_running(&live, "Stop", b"{}", None, false, &mut out).unwrap();
         assert!(server.join().unwrap().starts_with("POST /hooks/Stop "));
+    }
+
+    #[test]
+    fn global_hook_in_a_session_hooks_launch_is_skipped() {
+        assert!(skip_global_hook(false, Some("tag"), Some("1")));
+        // 세션 hook 자신은 보낸다.
+        assert!(!skip_global_hook(true, Some("tag"), Some("1")));
+        // 세션 hook 없이 띄웠거나(표시 없음) 바깥 세션(tag 없음)이면 보낸다.
+        assert!(!skip_global_hook(false, Some("tag"), None));
+        assert!(!skip_global_hook(false, Some("tag"), Some("0")));
+        assert!(!skip_global_hook(false, None, Some("1")));
     }
 
     #[test]

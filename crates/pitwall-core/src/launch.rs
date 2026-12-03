@@ -160,13 +160,7 @@ impl Launcher {
             .board
             .register_owned(tag, workspace.clone(), branch, Utc::now());
         let board = self.board.clone();
-        let spec = SpawnSpec {
-            program,
-            args: with_settings(self.session_settings.as_deref(), args),
-            cwd: workspace,
-            cols: INITIAL_COLS,
-            rows: INITIAL_ROWS,
-        };
+        let spec = owned_spec(program, workspace, self.session_settings.as_deref(), args);
         let spawned = self.ptys.spawn(
             tag,
             spec,
@@ -247,6 +241,30 @@ fn with_settings(settings: Option<&Path>, rest: Vec<String>) -> Vec<String> {
     args
 }
 
+/// owned 세션 실행 명령. 세션 hook이 켜져 있으면 `--settings <파일>`을 붙이고
+/// [`pty::SESSION_HOOKS_ENV`]`=1`을 심는다. 전역 hook은 이 값을 보고 바로 끝난다
+/// (DESIGN.md 4.5 "세션 hook"). 둘은 늘 함께 간다.
+fn owned_spec(
+    program: PathBuf,
+    cwd: PathBuf,
+    settings: Option<&Path>,
+    args: Vec<String>,
+) -> SpawnSpec {
+    let env = if settings.is_some() {
+        vec![(pty::SESSION_HOOKS_ENV.to_owned(), "1".to_owned())]
+    } else {
+        Vec::new()
+    };
+    SpawnSpec {
+        program,
+        args: with_settings(settings, args),
+        cwd,
+        cols: INITIAL_COLS,
+        rows: INITIAL_ROWS,
+        env,
+    }
+}
+
 #[cfg(test)]
 fn spawn_spec(
     program: PathBuf,
@@ -255,13 +273,12 @@ fn spawn_spec(
     prompt: Option<&str>,
 ) -> SpawnSpec {
     // 첫 지시는 `claude "<prompt>"` 실행 인자로 넘긴다 (13장).
-    SpawnSpec {
+    owned_spec(
         program,
-        args: with_settings(settings, prompt.map(str::to_owned).into_iter().collect()),
         cwd,
-        cols: INITIAL_COLS,
-        rows: INITIAL_ROWS,
-    }
+        settings,
+        prompt.map(str::to_owned).into_iter().collect(),
+    )
 }
 
 /// Windows 배치 파일은 인자를 cmd.exe가 다시 해석한다 (DESIGN.md 4.5, 13장).
@@ -588,6 +605,19 @@ mod tests {
         );
         let spec = spawn_spec("claude".into(), "/w".into(), Some(settings), None);
         assert_eq!(spec.args.len(), 2);
+    }
+
+    /// 세션 hook으로 띄울 때만 전역 hook을 건너뛰라는 표시를 심는다.
+    #[test]
+    fn session_hooks_flag_env_only_with_settings() {
+        let settings = Path::new("/home/me/.pitwall/session-hooks.json");
+        let on = spawn_spec("claude".into(), "/w".into(), Some(settings), None);
+        assert_eq!(
+            on.env,
+            vec![(pty::SESSION_HOOKS_ENV.to_owned(), "1".to_owned())]
+        );
+        let off = spawn_spec("claude".into(), "/w".into(), None, Some("go"));
+        assert!(off.env.is_empty());
     }
 
     #[test]

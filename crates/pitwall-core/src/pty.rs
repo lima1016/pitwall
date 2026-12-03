@@ -17,6 +17,10 @@ use crate::term_modes::ModeTracker;
 
 /// spawn한 프로세스에 심는 환경 변수. `pitwall hook`이 읽어서 서버로 보낸다.
 pub const SESSION_TAG_ENV: &str = "PITWALL_SESSION_TAG";
+/// 세션 hook(`claude --settings`)으로 띄웠을 때만 `1`로 심는 환경 변수 (DESIGN.md 4.5 "세션 hook").
+/// 전역 hook으로 실행된 `pitwall hook`은 이 값과 tag가 있으면 서버가 어차피 버릴 이벤트이므로
+/// 아무것도 보내지 않고 끝낸다. 부모 환경에서 물려받은 값은 spawn 때 늘 지운다.
+pub const SESSION_HOOKS_ENV: &str = "PITWALL_SESSION_HOOKS";
 /// 세션마다 보관하는 최근 출력 크기.
 pub const RING_CAPACITY: usize = 256 * 1024;
 /// 끝난 PTY(마지막 화면용 링버퍼)를 몇 개까지 남길지 (DESIGN.md M6.7). 오래된 것부터 지운다.
@@ -47,6 +51,23 @@ fn scrub_parent_session(cmd: &mut CommandBuilder) {
     for name in PARENT_SESSION_ENV {
         cmd.env_remove(name);
     }
+}
+
+/// 띄울 명령과 환경. 부모 Claude 세션 표시와 물려받은 [`SESSION_HOOKS_ENV`]는 빼고,
+/// tag와 `spec.env`를 넣는다.
+fn command(tag: Uuid, spec: &SpawnSpec) -> CommandBuilder {
+    let mut cmd = CommandBuilder::new(spec.program.as_os_str());
+    cmd.args(&spec.args);
+    cmd.cwd(spec.cwd.as_os_str());
+    scrub_parent_session(&mut cmd);
+    cmd.env_remove(SESSION_HOOKS_ENV);
+    cmd.env(SESSION_TAG_ENV, tag.to_string());
+    // 클라이언트(앱) 터미널은 xterm2다.
+    cmd.env("TERM", "xterm-256color");
+    for (k, v) in &spec.env {
+        cmd.env(k, v);
+    }
+    cmd
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -185,6 +206,8 @@ pub struct SpawnSpec {
     pub cwd: PathBuf,
     pub cols: u16,
     pub rows: u16,
+    /// 더 넣을 환경 변수 (예: [`SESSION_HOOKS_ENV`]).
+    pub env: Vec<(String, String)>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -308,14 +331,7 @@ impl PtyManager {
             })
             .map_err(|e| spawn_err(&e))?;
 
-        let mut cmd = CommandBuilder::new(spec.program.as_os_str());
-        cmd.args(&spec.args);
-        cmd.cwd(spec.cwd.as_os_str());
-        scrub_parent_session(&mut cmd);
-        cmd.env(SESSION_TAG_ENV, tag.to_string());
-        // 클라이언트(앱) 터미널은 xterm2다.
-        cmd.env("TERM", "xterm-256color");
-
+        let cmd = command(tag, &spec);
         let mut child = pair.slave.spawn_command(cmd).map_err(|e| spawn_err(&e))?;
         // slave를 닫아야 프로세스가 끝났을 때 reader가 EOF를 받는다.
         drop(pair.slave);
@@ -727,6 +743,7 @@ mod tests {
             cwd: cwd.to_owned(),
             cols: 100,
             rows: 30,
+            env: Vec::new(),
         }
     }
 
@@ -816,6 +833,23 @@ mod tests {
         let text = wait_for_output(&mut att, unset);
         assert!(text.contains(unset), "{text:?}");
         assert!(exited.recv_timeout(WAIT).unwrap());
+    }
+
+    #[test]
+    fn command_sets_tag_and_extra_env_and_drops_inherited_session_hooks_flag() {
+        let tag = Uuid::new_v4();
+        let mut s = spec(PathBuf::from("prog"), Vec::new(), Path::new("."));
+        let cmd = command(tag, &s);
+        assert_eq!(
+            cmd.get_env(SESSION_TAG_ENV),
+            Some(OsStr::new(&tag.to_string()))
+        );
+        // 물려받은 값이 있어도 넘기지 않는다(세션 hook 없이 띄운 claude의 전역 hook이 꺼지면 안 된다).
+        assert_eq!(cmd.get_env(SESSION_HOOKS_ENV), None);
+
+        s.env = vec![(SESSION_HOOKS_ENV.to_owned(), "1".to_owned())];
+        let cmd = command(tag, &s);
+        assert_eq!(cmd.get_env(SESSION_HOOKS_ENV), Some(OsStr::new("1")));
     }
 
     #[test]
