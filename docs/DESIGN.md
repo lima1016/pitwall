@@ -229,6 +229,7 @@ curl 대신 자체 서브커맨드를 쓴다. Windows와 macOS에서 똑같이 �
 | `SessionEnd` | `session_id`, `reason`(`clear`/`resume`/`logout`/`prompt_input_exit`/`other`) | 상태 `ended`. SessionEnd hook 전체 예산이 1.5초이므로 전송 타임아웃 1초를 넘기지 않는다 |
 
 - `cwd` 매칭 규칙: 등록된 프로젝트 경로 또는 그 프로젝트의 worktree 경로(`git worktree list --porcelain`으로 구함) 아래면 그 프로젝트 소속이다. 어디에도 안 맞으면 "미분류" 프로젝트로 보여 주고, UI에서 등록을 제안한다.
+  - worktree 목록은 캐시해 두고, 어디에도 안 맞는 `cwd`가 오면(새로 만든 worktree일 수 있다) 다시 읽는다. hook은 어느 프로젝트인지 모르므로 모든 프로젝트를, pitwall이 세션을 띄울 때(`POST /api/sessions`)는 그 프로젝트 하나만 다시 읽는다. git은 보드 잠금 밖에서 부른다.
 - 경로 비교는 정규화(대소문자, 구분자, 심볼릭 링크) 후 한다. Windows에서 특히 주의한다.
 - 모든 hook 입력에는 공통 필드 `session_id`, `transcript_path`, `cwd`, `hook_event_name`, `permission_mode`가 온다. `transcript_path`는 읽지 않는다 (1.3).
 

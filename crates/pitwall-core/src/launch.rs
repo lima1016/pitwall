@@ -150,7 +150,13 @@ impl Launcher {
         } else {
             resolve_workspace(&project, req)?
         };
-        self.spawn_owned(program, workspace, branch, claude_args(prompt, req.resume))
+        self.spawn_owned(
+            Some(&project.id),
+            program,
+            workspace,
+            branch,
+            claude_args(prompt, req.resume),
+        )
     }
 
     /// 이미 정해진 작업 폴더에서 주어진 인자로 claude를 owned로 띄운다 (M6.3 세션 복원).
@@ -159,21 +165,29 @@ impl Launcher {
         let program = pty::find_program(&self.program)
             .ok_or_else(|| LaunchError::ProgramNotFound(self.program.clone()))?;
         let branch = git::current_branch(&workspace);
-        self.spawn_owned(program, workspace, branch, args)
+        self.spawn_owned(None, program, workspace, branch, args)
     }
 
     /// 보드에 등록하고 PTY로 띄운다. 실패하면 세션을 남기지 않는다.
+    /// `project_id`를 알면 새 worktree를 찾을 때 그 프로젝트의 worktree 목록만 다시 읽는다.
     fn spawn_owned(
         &self,
+        project_id: Option<&str>,
         program: PathBuf,
         workspace: PathBuf,
         branch: Option<String>,
         args: Vec<String>,
     ) -> Result<Session, LaunchError> {
         let tag = Uuid::new_v4();
-        let session = self
-            .board
-            .register_owned(tag, workspace.clone(), branch, Utc::now());
+        let now = Utc::now();
+        let session = match project_id {
+            Some(id) => self
+                .board
+                .register_owned_in(id, tag, workspace.clone(), branch, now),
+            None => self
+                .board
+                .register_owned(tag, workspace.clone(), branch, now),
+        };
         let board = self.board.clone();
         let spec = owned_spec(program, workspace, self.session_settings.as_deref(), args);
         let spawned = self.ptys.spawn(
