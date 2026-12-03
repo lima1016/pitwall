@@ -8,7 +8,6 @@ import 'package:pitwall_app/api/file_types.dart';
 import 'package:pitwall_app/api/launch_types.dart';
 import 'package:pitwall_app/api/project_types.dart';
 import 'package:pitwall_app/api/types.dart';
-import 'package:pitwall_app/i18n/en.dart';
 import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/i18n/strings.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
