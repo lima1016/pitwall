@@ -197,7 +197,6 @@ pub async fn remove_project(State(st): State<AppState>, Path(id): Path<String>) 
         let r = s.board.remove_project(&id);
         if matches!(r, Ok(true)) {
             s.sync_memory_watch();
-            s.prune_group_records();
         }
         r
     })
@@ -578,20 +577,13 @@ pub async fn update_group(
     }
 }
 
-/// `DELETE /api/projects/:id/groups/:group_id` — 그룹 풀기. 세션과 기록에서도 지운다.
+/// `DELETE /api/projects/:id/groups/:group_id` — 그룹 풀기. 그 그룹의 세션은 "그룹 없음"이 된다.
 pub async fn delete_group(
     State(st): State<AppState>,
     Path((id, group)): Path<(String, String)>,
 ) -> Response {
     let s = st.clone();
-    let result = blocking(move || {
-        let r = s.board.delete_group(&id, &group);
-        if r.is_ok() {
-            s.prune_group_records();
-        }
-        r
-    })
-    .await;
+    let result = blocking(move || s.board.delete_group(&id, &group)).await;
     match result {
         Some(Ok(())) => StatusCode::NO_CONTENT.into_response(),
         Some(Err(e)) => board_error(e),

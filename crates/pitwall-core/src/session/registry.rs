@@ -971,7 +971,7 @@ impl Board {
         Ok(true)
     }
 
-    /// 그 프로젝트에 그 그룹이 있는가. 기록 정리(`Restore::prune_groups`)가 쓴다.
+    /// 그 프로젝트에 그 그룹이 있는가.
     pub fn has_group(&self, project_id: &str, group_id: &str) -> bool {
         self.lock().config.has_group(project_id, group_id)
     }

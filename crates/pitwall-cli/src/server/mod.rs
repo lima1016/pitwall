@@ -157,15 +157,6 @@ impl AppState {
         }
     }
 
-    /// `sessions.json` 기록에서 더는 없는 세션 그룹을 지운다. 블로킹. 실패는 경고만 (DESIGN.md 8.1 "세션 그룹").
-    pub fn prune_group_records(&self) {
-        if let Some(restore) = &self.restore
-            && let Err(e) = restore.prune_groups(&self.board)
-        {
-            tracing::warn!("cannot write sessions.json: {e}");
-        }
-    }
-
     /// 감시 대상을 등록된 프로젝트에 맞춘다. 블로킹이다 (감시 등록이 파일 시스템을 본다).
     pub fn sync_memory_watch(&self) {
         let Some(watch) = &self.memory_watch else {
@@ -404,9 +395,6 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
         Arc::new(tokio::task::spawn_blocking(move || restore::open(path, projects)).await?);
     restore::spawn_recorder(board.clone(), restore.clone());
     state.restore = Some(restore);
-    // 풀린 그룹·등록 해제한 프로젝트의 그룹이 기록에 남아 있으면 지운다 (DESIGN.md 8.1 "세션 그룹" 정리).
-    let st = state.clone();
-    tokio::task::spawn_blocking(move || st.prune_group_records()).await?;
     state.jira.clone().spawn(state.clone());
     // worktree 빌드 결과를 메인 폴더로 복사 (M6.1 "빌드 결과 메인으로 복사").
     artifacts::spawn(board.clone());
@@ -961,14 +949,13 @@ mod tests {
     }
 
     /// 세션 그룹 (DESIGN.md 8.1 "세션 그룹"): 만들기·이름 바꾸기·풀기, PATCH로 옮기기(이름은 그대로),
-    /// 풀면 세션과 `sessions.json` 기록에서도 지운다. 토큰 필요.
+    /// 풀면 그 그룹의 세션은 "그룹 없음"이 된다. 토큰 필요.
     #[tokio::test]
     async fn session_groups_api() {
-        use pitwall_core::restore::{LocationKind, SessionRecord, SessionStore};
         let dir = tempfile::tempdir().unwrap();
         let proj = dir.path().join("app");
         std::fs::create_dir_all(&proj).unwrap();
-        let mut st = state(dir.path());
+        let st = state(dir.path());
         let id = st.board.add_project(&proj).unwrap().id;
         st.board.handle_hook(
             pitwall_core::hooks::HookKind::SessionStart,
@@ -1074,27 +1061,7 @@ mod tests {
         assert_eq!(parse(&body)["name"], serde_json::Value::Null);
         assert_eq!(parse(&body)["group"], g.as_str());
 
-        // 풀기: 세션과 기록에서 지운다.
-        let file = dir.path().join("sessions.json");
-        let mut store = SessionStore::load(file.clone()).0;
-        let now = chrono::Utc::now();
-        store.upsert(SessionRecord {
-            tag: uuid::Uuid::new_v4(),
-            session_id: Some("old".into()),
-            project_id: Some(id.clone()),
-            workspace: proj.clone(),
-            location: LocationKind::MainFolder,
-            branch: None,
-            started_at: now,
-            last_at: now,
-            last_status: "failed".into(),
-            resumed_from: None,
-            prompted: true,
-            name: None,
-            group: Some(g.clone()),
-        });
-        store.save().unwrap();
-        st.restore = Some(Arc::new(Restore::open(file.clone()).0));
+        // 풀기: 세션에서 지운다(기록에는 그룹이 없다, 8.1 "세션 그룹" 2026-12-04).
         let r = req("DELETE", &format!("{groups}/{g}"))
             .body(Body::empty())
             .unwrap();
@@ -1104,8 +1071,6 @@ mod tests {
             .unwrap();
         assert_eq!(send(&st, r).await.0, StatusCode::NO_CONTENT);
         assert_eq!(st.board.sessions(None)[0].group, None);
-        let text = std::fs::read_to_string(&file).unwrap();
-        assert!(!text.contains("\"group\""), "{text}");
         let r = authed("DELETE", &format!("{groups}/{g}"))
             .body(Body::empty())
             .unwrap();
@@ -2805,7 +2770,6 @@ mod tests {
             resumed_from: None,
             prompted: true,
             name: None,
-            group: None,
         });
         store.save().unwrap();
         let mut st = state(dir.path());
