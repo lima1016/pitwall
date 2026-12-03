@@ -139,6 +139,11 @@ abstract class Strings {
   /// 크게 보기 오른쪽 worktree 패널 (DESIGN.md 8.1 "분할 화면" 2026-12-01 오른쪽 패널).
   String get rpNewWorktree;
   String get rpStartHere;
+  String get rpNow;
+  String get rpActive;
+  String get rpNoSession;
+  String get rpOpenExplorer;
+  String rpExplorerFailed(String e);
   String get rpCollapse;
   String get rpExpand;
   String get rpUnclassified;

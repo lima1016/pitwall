@@ -1,11 +1,15 @@
-// 크게 보기 오른쪽 worktree 패널 (DESIGN.md 8.1 "분할 화면" 2026-12-01 오른쪽 패널, 목업 docs/mockups/worktree-tab.html).
+// 크게 보기 오른쪽 worktree 패널 (DESIGN.md 8.1 "분할 화면" 2026-12-01 오른쪽 패널).
 //
-// 탭: [파일](지금 세션 worktree의 폴더 트리, files_tab.dart), [worktree](그 프로젝트의 worktree 카드).
+// 탭: [파일](지금 세션 worktree의 폴더 트리, files_tab.dart), [worktree](그 프로젝트의 worktree 줄 목록:
+// 지금 칸 · 작업 중 · 정리 가능, DESIGN.md 8.1 "worktree 탭 줄 목록" 2026-12-04).
 // Jira 탭은 두지 않는다 (DESIGN.md M6.5-J2, 2026-12-04).
 // 보드에서는 세션이 없어 [worktree]만 보인다. "전체 세션"이면 모든 프로젝트를 묶어 보인다 (M6.1 "모든 프로젝트 보기").
 // worktree 탭은 이미 있는 git 요약(`GET /api/projects/:id/git`)만 쓴다. 탭은 고른 것만 읽는다.
 
 import 'dart:async';
+
+import 'dart:ffi';
+import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
@@ -24,7 +28,31 @@ import 'context_chip.dart';
 import 'files_tab.dart';
 import 'dialog_kit.dart' show showConfirm;
 import 'new_session_dialog.dart';
+import '../pet/pet_file_picker.dart' show Win32Heap;
 import 'stop_confirm.dart';
+
+/// worktree 폴더를 탐색기로 연다 (DESIGN.md 8.1 "worktree 탭 줄 목록"). 경로는 서버 git 목록의 worktree 경로뿐이다.
+/// 테스트는 바꿔 끼운다.
+Future<void> Function(String path) openInExplorer = _systemExplorer;
+
+/// explorer.exe에 명령줄 인자로 넘기면 쉼표를 스위치 구분으로 읽어 `C:,b`를 잘못 연다.
+/// 셸에 경로 문자열을 그대로 넘긴다(ShellExecuteW "explore").
+Future<void> _systemExplorer(String path) async {
+  if (!Platform.isWindows) return;
+  final heap = Win32Heap();
+  try {
+    final open = DynamicLibrary.open('shell32.dll').lookupFunction<_ShellExecuteC, _ShellExecuteDart>('ShellExecuteW');
+    final r = open(0, heap.wide('explore'), heap.wide(path), nullptr, nullptr, _swShowNormal);
+    // 32 이하는 실패 (Win32 문서). 목록 위 오류 한 줄로 보인다.
+    if (r <= 32) throw StateError('ShellExecute $r');
+  } finally {
+    heap.freeAll();
+  }
+}
+
+const _swShowNormal = 1;
+typedef _ShellExecuteC = IntPtr Function(IntPtr, Pointer<Uint16>, Pointer<Uint16>, Pointer<Uint16>, Pointer<Uint16>, Int32);
+typedef _ShellExecuteDart = int Function(int, Pointer<Uint16>, Pointer<Uint16>, Pointer<Uint16>, Pointer<Uint16>, int);
 
 /// 펼친 패널 폭과 접힌 줄 폭.
 const rightPanelWidth = 300.0;
@@ -130,6 +158,15 @@ class _RightPanelState extends State<RightPanel> {
   String? _startError;
   final _starting = <String>{};
 
+  /// 줄마다 같은 State를 쓰게 하는 키. 줄이 지금 칸과 목록 사이를 옮겨도 포커스·마우스 올림이 남는다.
+  final _rowKeys = <String, GlobalKey>{};
+
+  /// 이번에 보이는 worktree 키만 남긴다 (지운 worktree의 키를 들고 있지 않게).
+  void _pruneRowKeys(Iterable<Worktree> shown) {
+    final keep = {for (final w in shown) pathKey(w.path)};
+    _rowKeys.removeWhere((k, _) => !keep.contains(k));
+  }
+
   /// [파일] 탭 [새로고침] 횟수.
   int _filesReload = 0;
 
@@ -150,6 +187,9 @@ class _RightPanelState extends State<RightPanel> {
 
   /// [모두 정리] 중. [모두 정리]와 카드 정리 버튼을 모두 끈다.
   bool _cleaningAll = false;
+
+  /// [모두 정리]가 지우는 worktree 경로 키. 도는 표시는 이 줄에만.
+  Set<String> _cleaningPaths = const {};
 
   /// 마지막으로 읽을 때의 [BoardController.worktreesRevision].
   int _readRevision = 0;
@@ -417,6 +457,7 @@ class _RightPanelState extends State<RightPanel> {
     if (!ok || !mounted) return;
     setState(() {
       _cleaningAll = true;
+      _cleaningPaths = {for (final (_, path) in paths) pathKey(path)};
       _opMessage = null;
     });
     var done = 0;
@@ -434,6 +475,7 @@ class _RightPanelState extends State<RightPanel> {
     if (!mounted) return;
     setState(() {
       _cleaningAll = false;
+      _cleaningPaths = const {};
       _opMessage = failed == 0 ? L.rpCleanedAll(done) : L.rpCleanedSome(done, failed, firstError ?? '');
       _opFailed = failed > 0;
     });
@@ -465,19 +507,36 @@ class _RightPanelState extends State<RightPanel> {
                 if (widget.header case final h?)
                   Expanded(child: h)
                 else ...[
-                  Segmented<RightPanelTab>(
-                    keyPrefix: 'right-panel-tab',
-                    value: _onWorktrees ? RightPanelTab.worktrees : RightPanelTab.files,
-                    onChanged: c.setRightPanelTab,
-                    // 300px 폭에 [새로고침]·[접기]와 함께 들어가도록 아이콘 없이 글자만.
-                    options: [
-                      SegmentOption(RightPanelTab.files, L.rpTabFiles, id: 'files'),
-                      SegmentOption(RightPanelTab.worktrees, L.gitWorktrees, id: 'worktrees'),
-                    ],
+                  // 300px 폭에 [+]·[새로고침]·[접기]와 함께 들어가도록 아이콘 없이 글자만.
+                  // 자리가 모자라면(영어 등) 탭 묶음만 조금 줄인다. 넉넉하면 원래 크기.
+                  Flexible(
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Segmented<RightPanelTab>(
+                          keyPrefix: 'right-panel-tab',
+                          value: _onWorktrees ? RightPanelTab.worktrees : RightPanelTab.files,
+                          onChanged: c.setRightPanelTab,
+                          options: [
+                            SegmentOption(RightPanelTab.files, L.rpTabFiles, id: 'files'),
+                            SegmentOption(RightPanelTab.worktrees, L.gitWorktrees, id: 'worktrees'),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
-                  const Spacer(),
                 ],
                 // 읽는 동안은 [새로고침] 자리에 도는 표시 (자리를 더 쓰지 않는다).
+                // [새 worktree…]: [worktree] 탭(보드 포함)에서만 (2026-12-04, 목록 위 버튼을 옮김).
+                if (_onWorktrees && _key != null)
+                  PwIconButton(
+                    key: const ValueKey('right-panel-new-worktree'),
+                    icon: Icons.add,
+                    tooltip: L.rpNewWorktree,
+                    onPressed: () => showNewSessionDialog(context, c, projectId: widget.allProjects ? null : widget.projectId),
+                  ),
                 if (_loading && _onWorktrees)
                   SizedBox(width: 23, child: Center(child: RunSpinner(color: p.muted)))
                 else if (_key != null)
@@ -533,17 +592,108 @@ class _RightPanelState extends State<RightPanel> {
     }
     final git = _gits[pr.id];
     final trees = _trees(pr);
+    _pruneRowKeys(trees);
+    // 지금 칸(활성 칸 세션의 작업 위치) → 작업 중 → 정리 가능 (2026-12-04 A안). 지금 칸은 정리 가능이어도 지금 칸에만.
+    final ws = widget.session?.workspace;
+    final nowKey = ws == null ? null : pathKey(ws);
+    final cleanKeys = {for (final path in _cleanables[pr.id] ?? const <String>[]) pathKey(path)};
+    Worktree? now;
+    final active = <Worktree>[], cleanable = <Worktree>[];
+    for (final w in trees) {
+      final k = pathKey(w.path);
+      if (k == nowKey) {
+        now = w;
+      } else if (cleanKeys.contains(k)) {
+        cleanable.add(w);
+      } else {
+        active.add(w);
+      }
+    }
     return ListView(
       padding: const EdgeInsets.all(S.s2),
       children: [
-        ..._top(context, pr.id),
+        ..._top(context),
         if (_errors[pr.id] case final e?) _line(context, e, p.bad),
         if (git != null && trees.isEmpty)
           KeyedSubtree(key: const ValueKey('wt-empty'), child: _line(context, L.rpNoWorktrees, p.muted)),
-        for (final w in trees) ...[
-          _card(context, pr, w),
-          const SizedBox(height: S.s2),
+        if (now != null) _nowBox(context, pr, now),
+        if (active.isNotEmpty) _section(context, key: 'wt-sec-active', label: L.rpActive, count: active.length),
+        for (final w in active) _row(pr, w),
+        if (cleanable.isNotEmpty)
+          _section(
+            context,
+            key: 'wt-sec-cleanable',
+            label: L.rpCleanable,
+            count: cleanable.length,
+            tooltip: L.rpCleanableTip,
+            trailing: _cleanupAllLink(context),
+          ),
+        for (final w in cleanable) _row(pr, w, dim: true),
+      ],
+    );
+  }
+
+  /// 지금 칸: accent 테두리·옅은 accent 바탕, 위에 "지금" 라벨.
+  Widget _nowBox(BuildContext context, ProjectSummary pr, Worktree w) {
+    final p = context.pal;
+    return Container(
+      key: const ValueKey('wt-now'),
+      margin: const EdgeInsets.only(bottom: S.s2),
+      padding: const EdgeInsets.fromLTRB(S.s1 + 2, S.s1 + 2, S.s1 + 2, S.s1),
+      decoration: BoxDecoration(
+        color: Color.alphaBlend(p.accent.withValues(alpha: 0.10), p.surface),
+        borderRadius: BorderRadius.circular(R.md),
+        border: Border.all(color: p.accent.withValues(alpha: 0.35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(left: 6, bottom: 2),
+            child: Text(L.rpNow, style: F.text(size: 10.5, weight: 600, color: p.accent)),
+          ),
+          _row(pr, w, now: true),
         ],
+      ),
+    );
+  }
+
+  /// 묶음 머리줄: 이름 · 개수 (· 오른쪽 끝 [trailing]).
+  Widget _section(BuildContext context, {required String key, required String label, required int count, String? tooltip, Widget? trailing}) {
+    final p = context.pal;
+    Widget title = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(label, style: F.text(size: 11, weight: 600, color: p.faint)),
+        const SizedBox(width: S.s1 + 2),
+        Text('$count', style: F.text(size: 11, color: p.muted)),
+      ],
+    );
+    if (tooltip != null) title = Tooltip(message: tooltip, waitDuration: const Duration(milliseconds: 400), child: title);
+    return Padding(
+      key: ValueKey(key),
+      padding: const EdgeInsets.fromLTRB(6, S.s2, 0, 2),
+      child: Row(children: [title, const Spacer(), ?trailing]),
+    );
+  }
+
+  /// [모두 정리] 글자 버튼. 진행 중이면 도는 표시와 함께 꺼 둔다.
+  Widget _cleanupAllLink(BuildContext context) {
+    final p = context.pal;
+    final enabled = !_cleaningAll && _working.isEmpty;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (_cleaningAll) Padding(padding: const EdgeInsets.only(right: S.s1), child: RunSpinner(color: p.muted)),
+        HoverSurface(
+          key: const ValueKey('wt-cleanup-all'),
+          onTap: enabled ? _cleanupAll : null,
+          color: const Color(0x00000000),
+          noBorder: true,
+          radius: R.sm,
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          child: Text(L.rpCleanupAll, style: F.text(size: 11.5, weight: 550, color: enabled ? p.muted : p.faint)),
+        ),
       ],
     );
   }
@@ -554,6 +704,7 @@ class _RightPanelState extends State<RightPanel> {
     final p = context.pal;
     final groups = <Widget>[];
     final seen = <String>{};
+    _pruneRowKeys([for (final pr in c.board.projects) ..._trees(pr)]);
     for (final pr in c.board.projects) {
       final trees = [
         for (final w in _trees(pr))
@@ -565,17 +716,21 @@ class _RightPanelState extends State<RightPanel> {
       groups.add(_groupHead(context, pr, trees.length, open));
       if (error != null) groups.add(_line(context, error, p.bad));
       if (open) {
+        // 묶음 안에서 정리 가능은 흐리게 맨 아래 (2026-12-04 A안). 하위 묶음 머리줄은 두지 않는다.
+        final cleanKeys = {for (final path in _cleanables[pr.id] ?? const <String>[]) pathKey(path)};
+        bool clean(Worktree w) => cleanKeys.contains(pathKey(w.path));
         for (final w in trees) {
-          groups
-            ..add(_card(context, pr, w))
-            ..add(const SizedBox(height: S.s2));
+          if (!clean(w)) groups.add(_row(pr, w));
+        }
+        for (final w in trees) {
+          if (clean(w)) groups.add(_row(pr, w, dim: true));
         }
       }
     }
     return ListView(
       padding: const EdgeInsets.all(S.s2),
       children: [
-        ..._top(context, null),
+        ..._top(context),
         if (groups.isEmpty && _gits.isNotEmpty)
           KeyedSubtree(key: const ValueKey('wt-empty'), child: _line(context, L.rpNoWorktrees, p.muted)),
         ...groups,
@@ -614,26 +769,16 @@ class _RightPanelState extends State<RightPanel> {
     );
   }
 
-  /// 목록 위: [새 worktree…], 시작·정리 결과 한 줄, 정리 가능 합계와 [모두 정리].
-  List<Widget> _top(BuildContext context, String? projectId) {
+  /// 목록 위: 시작·정리 결과 한 줄, (모든 프로젝트 보기만) 정리 가능 합계와 [모두 정리].
+  List<Widget> _top(BuildContext context) {
     final p = context.pal;
     final cleanable = _allCleanable();
     return [
-      Align(
-        alignment: Alignment.centerLeft,
-        child: PwButton(
-          key: const ValueKey('right-panel-new-worktree'),
-          label: L.rpNewWorktree,
-          icon: Icons.call_split,
-          kind: ButtonKind.secondary,
-          onPressed: () => showNewSessionDialog(context, c, projectId: projectId),
-        ),
-      ),
-      const SizedBox(height: S.s2),
       if (_startError case final e?) _line(context, e, p.bad),
       if (_opMessage case final m?)
         KeyedSubtree(key: const ValueKey('wt-op-message'), child: _line(context, m, _opFailed ? p.bad : p.fg2)),
-      if (cleanable.isNotEmpty)
+      // 한 프로젝트 보기에서는 정리 가능 묶음 머리줄이 [모두 정리]를 맡는다.
+      if (widget.allProjects && cleanable.isNotEmpty)
         Padding(
           padding: const EdgeInsets.only(bottom: S.s2),
           child: Row(
@@ -678,112 +823,236 @@ class _RightPanelState extends State<RightPanel> {
     child: Text(text, style: F.text(size: 12, color: color)),
   );
 
-  /// worktree 카드 하나. 메인 폴더는 카드를 만들지 않는다([_body]가 뺀다).
-  Widget _card(BuildContext context, ProjectSummary pr, Worktree w) {
-    final p = context.pal;
+  /// worktree 줄 하나. 메인 폴더는 줄을 만들지 않는다([_trees]가 뺀다). [dim]이면 정리 가능(흐린 이름).
+  Widget _row(ProjectSummary pr, Worktree w, {bool dim = false, bool now = false}) {
     final k = pathKey(w.path);
-    final branch = w.branch;
-    // detached·bare에는 정리가 없다 (DESIGN.md M6.1).
-    final ops = !w.detached && !w.bare && branch != null;
-    final busy = _working.contains(k) || _cleaningAll;
-    final cleanable = ops && (_cleanables[pr.id] ?? const <String>[]).any((path) => pathKey(path) == k);
-    final sessions = [
-      for (final s in c.board.sessions)
-        if (s.projectId == pr.id && pathKey(s.workspace) == k) s,
-    ];
-    final focused = c.focused?.key;
+    return KeyedSubtree(
+      key: ValueKey('wt-$k'),
+      child: _WorktreeRow(
+      key: _rowKeys.putIfAbsent(k, GlobalKey.new),
+      controller: c,
+      worktree: w,
+      sessions: [
+        for (final s in c.board.sessions)
+          if (s.projectId == pr.id && pathKey(s.workspace) == k) s,
+      ],
+      focusedKey: c.focused?.key,
+      // detached·bare에는 정리가 없다 (DESIGN.md M6.1).
+      ops: !w.detached && !w.bare && w.branch != null,
+      busy: _working.contains(k) || _cleaningPaths.contains(k),
+      locked: _cleaningAll,
+      starting: _starting.contains(k),
+      dim: dim,
+      now: now,
+      onStart: () => _start(pr, w),
+      onCleanup: () => _cleanup(pr, w),
+      onError: (m) => setState(() {
+        _opMessage = m;
+        _opFailed = true;
+      }),
+      ),
+    );
+  }
+}
+
+/// worktree 줄 (DESIGN.md 8.1 "worktree 탭 줄 목록", 2026-12-04). 첫 줄은 브랜치 아이콘·이름(툴팁 = 경로)과
+/// 오른쪽 끝 [▶ 여기서 세션 시작]·[정리], 그 아래에 이 worktree의 세션 줄을 들여 쓴다.
+class _WorktreeRow extends StatefulWidget {
+  const _WorktreeRow({
+    super.key,
+    required this.controller,
+    required this.worktree,
+    required this.sessions,
+    required this.focusedKey,
+    required this.ops,
+    required this.busy,
+    required this.locked,
+    required this.starting,
+    required this.dim,
+    required this.now,
+    required this.onStart,
+    required this.onCleanup,
+    required this.onError,
+  });
+  final BoardController controller;
+  final Worktree worktree;
+  final List<Session> sessions;
+  final String? focusedKey;
+
+  /// [정리]를 할 수 있는 worktree(브랜치가 있음).
+  final bool ops;
+
+  /// 정리 중. 아이콘 대신 도는 표시.
+  final bool busy;
+
+  /// [모두 정리] 중. 이 줄의 정리는 끈다(도는 표시는 [busy]일 때만).
+  final bool locked;
+
+  /// [여기서 세션 시작] 요청 중.
+  final bool starting;
+
+  /// 정리 가능 묶음: 이름을 흐리게.
+  final bool dim;
+
+  /// 지금 칸 안의 줄: 아이콘·이름을 accent로.
+  final bool now;
+  final VoidCallback onStart;
+  final VoidCallback onCleanup;
+
+  /// 목록 위 오류 한 줄 (탐색기 열기 실패).
+  final ValueChanged<String> onError;
+
+  @override
+  State<_WorktreeRow> createState() => _WorktreeRowState();
+}
+
+class _WorktreeRowState extends State<_WorktreeRow> {
+  BoardController get c => widget.controller;
+
+  /// 줄 아이콘은 마우스를 올렸거나 줄 안에 포커스가 있을 때만 (키보드 사용자도 Tab으로 닿는다).
+  bool _hover = false;
+  bool _focus = false;
+  final _node = FocusNode(debugLabel: 'worktree-row');
+  final _menu = MenuController();
+
+  Future<void> _openExplorer() async {
+    try {
+      // git은 `C:/git/x`처럼 `/`로 주는데 explorer.exe는 그 경로를 받지 못하고 기본 폴더를 연다.
+      await openInExplorer(widget.worktree.path.replaceAll('/', '\\'));
+    } on Object catch (e) {
+      widget.onError(L.rpExplorerFailed('$e'));
+    }
+  }
+
+  /// 오른쪽 클릭 메뉴: [여기서 세션 시작] / [경로 복사] / [탐색기에서 열기] / 구분선 / [정리]. 조건이 안 맞으면 꺼 둔다.
+  List<Widget> _menuItems(BuildContext context, {required bool canStart}) => [
+    MenuItemButton(
+      style: pwMenuItemStyle(context),
+      leadingIcon: const Icon(Icons.play_arrow_rounded, size: 15),
+      onPressed: canStart && !widget.starting && !widget.busy ? widget.onStart : null,
+      child: Text(L.rpStartHere),
+    ),
+    MenuItemButton(
+      style: pwMenuItemStyle(context),
+      leadingIcon: const Icon(Icons.copy_outlined, size: 15),
+      onPressed: () => Clipboard.setData(ClipboardData(text: widget.worktree.path)),
+      child: Text(L.tabCopyPath),
+    ),
+    MenuItemButton(
+      style: pwMenuItemStyle(context),
+      leadingIcon: const Icon(Icons.folder_open_outlined, size: 15),
+      onPressed: _openExplorer,
+      child: Text(L.rpOpenExplorer),
+    ),
+    const Divider(height: 9),
+    MenuItemButton(
+      style: pwMenuItemStyle(context, danger: true),
+      leadingIcon: const Icon(Icons.delete_outline, size: 15),
+      onPressed: widget.ops && !widget.busy && !widget.locked ? widget.onCleanup : null,
+      child: Text(L.rpCleanup),
+    ),
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    // 포커스가 줄 안에서 아이콘으로 옮겨 갈 때는 onFocusChange가 불리지 않는다: 줄 테두리를 다시 그린다.
+    _node.addListener(_onFocus);
+  }
+
+  void _onFocus() {
+    if (mounted) setState(() => _focus = _node.hasFocus);
+  }
+
+  @override
+  void dispose() {
+    _node.removeListener(_onFocus);
+    _node.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final w = widget.worktree;
     final head = w.head;
     final title = w.branch ?? (head == null ? L.gitDetached : '${L.gitDetached} · ${head.length > 7 ? head.substring(0, 7) : head}');
-    return Container(
-      key: ValueKey('wt-$k'),
-      padding: const EdgeInsets.all(S.s2 + 2),
+    final k = pathKey(w.path);
+    final canStart = !widget.sessions.any((s) => !s.status.isFinished);
+    final show = _hover || _focus;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: Focus(
+        focusNode: _node,
+        child: Container(
+      key: ValueKey('wt-row-$k'),
+      margin: const EdgeInsets.only(bottom: 2),
       decoration: BoxDecoration(
-        color: p.surface,
-        borderRadius: BorderRadius.circular(R.md),
-        border: Border.all(color: p.line),
+        color: _hover ? p.fillHover : const Color(0x00000000),
+        borderRadius: BorderRadius.circular(R.sm),
       ),
+      foregroundDecoration: _node.hasPrimaryFocus ? focusRing(context, R.sm) : null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              Icon(w.detached ? Icons.commit : Icons.call_split, size: 14, color: p.muted),
-              const SizedBox(width: S.s1 + 2),
-              // 이름(+ 배지)이 남는 폭을 다 맡는다: 오른쪽 아이콘은 이름 길이와 상관없이 늘 카드 오른쪽 끝.
-              // (`Flexible` + `Spacer`는 남는 폭을 반씩 나눠, 이름이 짧으면 아이콘이 가운데 쪽으로 밀렸다.)
-              Expanded(
-                child: Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: F.text(size: 12.5, weight: 590, color: p.fg),
-                      ),
+          // 오른쪽 버튼 = worktree 메뉴. 세션 줄 위에서는 세션 메뉴가 뜬다.
+          MenuAnchor(
+            controller: _menu,
+            style: pwMenuStyle(context),
+            menuChildren: _menuItems(context, canStart: canStart),
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onSecondaryTapUp: (d) => _menu.open(position: d.localPosition),
+              child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+            child: Row(
+              children: [
+                Icon(w.detached ? Icons.commit : Icons.call_split, size: 14, color: widget.now ? p.accent : (widget.dim ? p.faint : p.muted)),
+                const SizedBox(width: S.s1 + 2),
+                Expanded(
+                  child: Tooltip(
+                    message: w.path,
+                    waitDuration: const Duration(milliseconds: 600),
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: F.text(size: 12.5, weight: widget.dim ? 500 : 560, color: widget.dim ? p.muted : p.fg),
                     ),
-                    // 지워도 잃을 게 없는 worktree (DESIGN.md M6.1 "정리 가능 표시").
-                    if (cleanable) ...[
-                      const SizedBox(width: S.s1 + 2),
-                      Tooltip(
-                        message: L.rpCleanableTip,
-                        waitDuration: const Duration(milliseconds: 400),
-                        child: Container(
-                          key: ValueKey('wt-cleanable-$k'),
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                          decoration: BoxDecoration(
-                            color: p.readyBg,
-                            borderRadius: BorderRadius.circular(R.pill),
-                            border: Border.all(color: p.ready.withValues(alpha: 0.4)),
-                          ),
-                          child: Text(L.rpCleanable, maxLines: 1, style: F.text(size: 10.5, color: p.ready)),
-                        ),
-                      ),
-                    ],
-                  ],
+                  ),
                 ),
-              ),
-              // 정리는 머리줄 오른쪽 끝 아이콘. 브랜치 이름이 줄어들고 버튼은 늘 보인다. (합치기는 2026-12-02에 없앰)
-              if (ops) ...[
-                if (busy) Padding(padding: const EdgeInsets.only(right: S.s1), child: RunSpinner(color: p.muted)),
-                PwIconButton(
-                  key: ValueKey('wt-cleanup-$k'),
-                  icon: Icons.delete_outline,
-                  tooltip: L.rpCleanup,
-                  onPressed: busy ? null : () => _cleanup(pr, w),
-                ),
+                if (widget.busy) Padding(padding: const EdgeInsets.only(right: S.s1), child: RunSpinner(color: p.muted)),
+                if (!show && !widget.busy && widget.sessions.isEmpty)
+                  Text(L.rpNoSession, maxLines: 1, style: F.text(size: 11, color: p.faint)),
+                // 정리 중에는 시작하지 않는다(지워지고 있는 폴더에 세션을 띄우지 않게).
+                if (show && canStart && !widget.busy)
+                  PwIconButton(
+                    key: ValueKey('wt-start-$k'),
+                    icon: Icons.play_arrow_rounded,
+                    tooltip: L.rpStartHere,
+                    onPressed: widget.starting ? null : widget.onStart,
+                  ),
+                if (show && widget.ops && !widget.busy && !widget.locked)
+                  PwIconButton(
+                    key: ValueKey('wt-cleanup-$k'),
+                    icon: Icons.delete_outline,
+                    tooltip: L.rpCleanup,
+                    onPressed: widget.onCleanup,
+                  ),
               ],
-            ],
-          ),
-          const SizedBox(height: 2),
-          Tooltip(
-            message: w.path,
-            waitDuration: const Duration(milliseconds: 600),
-            child: Text(
-              w.path,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: F.text(size: 11.5, color: p.muted),
             ),
-          ),
-          if (sessions.isNotEmpty) const SizedBox(height: S.s1 + 2),
-          for (final s in sessions)
-            _SessionRow(key: ValueKey('wt-session-${s.key}'), controller: c, session: s, focused: s.key == focused),
-          // [여기서 세션 시작]은 그 worktree에 끝나지 않은 세션이 없을 때만 (이미 도는 세션이 있으면 헷갈린다).
-          if (!sessions.any((s) => !s.status.isFinished)) ...[
-            const SizedBox(height: S.s1 + 2),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: PwButton(
-                key: ValueKey('wt-start-$k'),
-                label: L.rpStartHere,
-                icon: Icons.play_arrow_rounded,
-                kind: ButtonKind.secondary,
-                onPressed: _starting.contains(k) ? null : () => _start(pr, w),
               ),
             ),
-          ],
+          ),
+          for (final s in widget.sessions)
+            Padding(
+              padding: const EdgeInsets.only(left: 15),
+              child: _SessionRow(key: ValueKey('wt-session-${s.key}'), controller: c, session: s, focused: s.key == widget.focusedKey),
+            ),
         ],
+      ),
+        ),
       ),
     );
   }

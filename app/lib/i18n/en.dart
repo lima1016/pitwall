@@ -177,6 +177,16 @@ class EnStrings extends Strings {
   @override
   final rpStartHere = 'Start here';
   @override
+  final rpNow = 'Now';
+  @override
+  final rpActive = 'Active';
+  @override
+  final rpNoSession = 'No session';
+  @override
+  final rpOpenExplorer = 'Open in Explorer';
+  @override
+  String rpExplorerFailed(String e) => "Couldn't open Explorer: $e";
+  @override
   final rpCollapse = 'Collapse panel';
   @override
   final rpExpand = 'Expand panel';
