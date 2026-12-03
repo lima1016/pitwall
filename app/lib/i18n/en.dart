@@ -233,6 +233,14 @@ class EnStrings extends Strings {
   @override
   String rpCleanedAll(int n) => 'Cleaned up $n worktree${n == 1 ? '' : 's'}.';
   @override
+  String cleanupOfferText(String label) => 'Worktree $label can be cleaned up';
+  @override
+  final cleanupOfferAction = 'Delete';
+  @override
+  final cleanupOfferDone = 'Worktree cleaned up.';
+  @override
+  String cleanupOfferFailed(String m) => 'Could not clean up: $m';
+  @override
   String rpCleanedSome(int done, int failed, String firstError) =>
       'Cleaned up $done; could not clean up $failed: $firstError';
   @override

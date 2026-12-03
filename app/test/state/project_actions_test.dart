@@ -339,6 +339,101 @@ void main() {
     expect(list.map((w) => w.path), ['C:/git/app-login']);
   });
 
+  group('세션이 끝날 때 정리 안내 (M6.1)', () {
+    const wt = r'C:\git\app-monza';
+    const cleanableUrl = '/api/projects/p1/worktrees/cleanable';
+    Map<String, Object?> inWorktree(String status, {String tag = 'tag-w', String workspace = wt, Object? origin}) => {
+      ...owned('id-$tag', tag, status: status),
+      'workspace': workspace,
+      'branch': 'monza',
+      'origin': ?origin,
+    };
+    void cleanable(List<String> paths) => server.git[cleanableUrl] = (status: 200, body: {'paths': paths});
+    Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 150));
+
+    test('owned 세션이 stopped로 바뀌고 그 worktree가 정리 가능이면 안내를 하나 만든다', () async {
+      final c = await connected();
+      cleanable(['C:/git/app-monza']);
+      server.push({'type': 'session.upserted', 'session': inWorktree('working')});
+      await until(() => c.board.sessions.isNotEmpty);
+      expect(c.cleanupOffer, isNull);
+      server.push({'type': 'session.upserted', 'session': inWorktree('stopped')});
+      await until(() => c.cleanupOffer != null, what: 'offer');
+      expect((c.cleanupOffer!.projectId, c.cleanupOffer!.path, c.cleanupOffer!.label), ('p1', wt, 'monza'));
+    });
+
+    test('ended도 묻는다. failed·메인 폴더·정리 불가·observed는 묻지 않는다', () async {
+      final c = await connected();
+      cleanable(['C:/git/app-monza', 'C:/git/app']);
+      for (final (tag, workspace, origin) in [
+        ('tag-f', wt, null),
+        ('tag-m', r'C:\git\app', null),
+        ('tag-x', r'C:\git\app-other', null),
+        ('tag-o', wt, {'kind': 'observed'}),
+      ]) {
+        server.push({'type': 'session.upserted', 'session': inWorktree('working', tag: tag, workspace: workspace, origin: origin)});
+        server.push({
+          'type': 'session.upserted',
+          'session': inWorktree(tag == 'tag-f' ? 'failed' : 'ended', tag: tag, workspace: workspace, origin: origin),
+        });
+      }
+      await settle();
+      expect(c.cleanupOffer, isNull);
+      server.push({'type': 'session.upserted', 'session': inWorktree('working', tag: 'tag-e')});
+      server.push({'type': 'session.upserted', 'session': inWorktree('ended', tag: 'tag-e')});
+      await until(() => c.cleanupOffer != null, what: 'offer');
+    });
+
+    test('같은 경로는 한 번만 묻는다. 정리 목록 읽기 실패는 조용히 넘어간다', () async {
+      final c = await connected();
+      server.push({'type': 'session.upserted', 'session': inWorktree('working', tag: 'tag-1')});
+      server.push({'type': 'session.upserted', 'session': inWorktree('stopped', tag: 'tag-1')});
+      await settle();
+      expect(c.cleanupOffer, isNull, reason: '정리 목록 404');
+      cleanable(['C:/git/app-monza']);
+      server.push({'type': 'session.upserted', 'session': inWorktree('working', tag: 'tag-2')});
+      server.push({'type': 'session.upserted', 'session': inWorktree('stopped', tag: 'tag-2')});
+      await until(() => c.cleanupOffer != null, what: 'offer');
+      final first = c.cleanupOffer!;
+      c.dismissCleanupOffer(first);
+      expect(c.cleanupOffer, isNull);
+      server.push({'type': 'session.upserted', 'session': inWorktree('working', tag: 'tag-3')});
+      server.push({'type': 'session.upserted', 'session': inWorktree('stopped', tag: 'tag-3')});
+      await settle();
+      expect(c.cleanupOffer, isNull, reason: '이미 물은 경로');
+    });
+
+    test('acceptCleanup: 정리 API를 부르고 결과 한 줄, 패널 다시 읽기 신호', () async {
+      final c = await connected();
+      cleanable(['C:/git/app-monza']);
+      server.push({'type': 'session.upserted', 'session': inWorktree('working')});
+      server.push({'type': 'session.upserted', 'session': inWorktree('stopped')});
+      await until(() => c.cleanupOffer != null, what: 'offer');
+      final rev = c.worktreesRevision;
+      server.onWrite = (m, p, b) => (status: 200, body: {'branch': 'monza', 'branch_deleted': true});
+      final ok = await c.acceptCleanup(c.cleanupOffer!);
+      expect(server.writes.single.path, '/api/projects/p1/worktrees/remove');
+      expect(server.writes.single.body, {'path': wt});
+      expect(ok.done, isTrue);
+      expect(c.cleanupOffer, isNull);
+      expect(c.worktreesRevision, rev + 1);
+    });
+
+    test('acceptCleanup 실패: 서버 오류를 그대로, 패널 신호 없음', () async {
+      final c = await connected();
+      cleanable(['C:/git/app-monza']);
+      server.push({'type': 'session.upserted', 'session': inWorktree('working')});
+      server.push({'type': 'session.upserted', 'session': inWorktree('stopped')});
+      await until(() => c.cleanupOffer != null, what: 'offer');
+      final rev = c.worktreesRevision;
+      server.onWrite = (m, p, b) => (status: 409, body: {'error': 'worktree has uncommitted changes'});
+      final r = await c.acceptCleanup(c.cleanupOffer!);
+      expect(r.done, isFalse);
+      expect(r.message, contains('worktree has uncommitted changes'));
+      expect(c.worktreesRevision, rev);
+    });
+  });
+
   test('연결 전에는 쓰기 메서드가 "연결 안 됨"으로 실패한다', () async {
     final c = controller = BoardController(loadRuntime: () => const RuntimeMissing());
     await expectLater(c.discover(), throwsA(isA<NotConnectedException>()));

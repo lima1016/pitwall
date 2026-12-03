@@ -222,6 +222,14 @@ class KoStrings extends Strings {
   @override
   String rpCleanedAll(int n) => 'worktree $n개를 정리했습니다.';
   @override
+  String cleanupOfferText(String label) => '$label worktree 정리 가능';
+  @override
+  final cleanupOfferAction = '지우기';
+  @override
+  final cleanupOfferDone = 'worktree를 정리했습니다.';
+  @override
+  String cleanupOfferFailed(String m) => '정리하지 못했습니다: $m';
+  @override
   String rpCleanedSome(int done, int failed, String firstError) =>
       'worktree $done개를 정리했고 $failed개는 못 했습니다: $firstError';
   @override

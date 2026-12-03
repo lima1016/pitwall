@@ -166,6 +166,10 @@ abstract class Strings {
   String rpCleanableCount(int n);
   String rpCleanupAllConfirm(int n);
   String rpCleanedAll(int n);
+  String cleanupOfferText(String label);
+  String get cleanupOfferAction;
+  String get cleanupOfferDone;
+  String cleanupOfferFailed(String m);
   String rpCleanedSome(int done, int failed, String firstError);
 
   // Claude Code hook 연결 (DESIGN.md 8.1 "Claude Code 연결 카드", #40)

@@ -19,6 +19,7 @@ import 'state/board_controller.dart';
 import 'state/sidebar_tree.dart';
 import 'theme/tokens.dart';
 import 'ui/board_view.dart';
+import 'ui/cleanup_offer.dart';
 import 'ui/file_drop.dart';
 import 'ui/jira_view.dart' show JiraScreenScope;
 import 'ui/language_switcher.dart';
@@ -250,7 +251,10 @@ class PitwallApp extends StatelessWidget {
           // 테마 전환은 즉시 바꾼다 (보간된 중간 색은 의미가 없다).
           themeAnimationDuration: Duration.zero,
           home: Scaffold(
-            body: update == null ? body : RecoveredUpdateNotice(update: update!, child: body),
+            body: CleanupOfferListener(
+              controller: controller,
+              child: update == null ? body : RecoveredUpdateNotice(update: update!, child: body),
+            ),
           ),
         );
       },
