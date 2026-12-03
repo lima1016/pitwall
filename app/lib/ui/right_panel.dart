@@ -1,7 +1,7 @@
-// 크게 보기 오른쪽 worktree 패널 (DESIGN.md 8.1 "분할 화면" 2026-12-01 오른쪽 패널).
+// 크게 보기 오른쪽 worktree 패널.
 //
 // 탭: [파일](지금 세션 worktree의 폴더 트리, files_tab.dart), [worktree](그 프로젝트의 worktree 줄 목록:
-// 지금 칸 · 작업 중 · 정리 가능, DESIGN.md 8.1 "worktree 탭 줄 목록" 2026-12-04).
+// 지금 칸 · 작업 중 · 정리 가능,.
 // Jira 탭은 두지 않는다 (DESIGN.md M6.5-J2, 2026-12-04).
 // 보드에서는 세션이 없어 [worktree]만 보인다. "전체 세션"이면 모든 프로젝트를 묶어 보인다 (M6.1 "모든 프로젝트 보기").
 // worktree 탭은 이미 있는 git 요약(`GET /api/projects/:id/git`)만 쓴다. 탭은 고른 것만 읽는다.
@@ -31,7 +31,7 @@ import 'new_session_dialog.dart';
 import '../pet/pet_file_picker.dart' show Win32Heap;
 import 'stop_confirm.dart';
 
-/// worktree 폴더를 탐색기로 연다 (DESIGN.md 8.1 "worktree 탭 줄 목록"). 경로는 서버 git 목록의 worktree 경로뿐이다.
+/// worktree 폴더를 탐색기로 연다. 경로는 서버 git 목록의 worktree 경로뿐이다.
 /// 테스트는 바꿔 끼운다.
 Future<void> Function(String path) openInExplorer = _systemExplorer;
 
@@ -117,7 +117,7 @@ class RightPanel extends StatefulWidget {
   final BoardController controller;
   final String? projectId;
 
-  /// 보드 "전체 세션": 모든 프로젝트의 worktree를 프로젝트별 묶음으로 (DESIGN.md M6.1 "모든 프로젝트 보기").
+  /// 보드 "전체 세션": 모든 프로젝트의 worktree를 프로젝트별 묶음으로.
   final bool allProjects;
 
   /// 활성 칸 세션. [파일] 탭의 root는 이 세션의 작업 위치다. null이면(보드) [worktree]만.
@@ -182,7 +182,7 @@ class _RightPanelState extends State<RightPanel> {
   /// 합치기·정리 중인 worktree 경로 키. 그 카드 버튼을 끈다.
   final _working = <String>{};
 
-  /// 프로젝트별 정리 가능 worktree 경로 (서버가 준 순서). 못 읽으면 비어 있다 (DESIGN.md M6.1 "정리 가능 표시").
+  /// 프로젝트별 정리 가능 worktree 경로 (서버가 준 순서). 못 읽으면 비어 있다.
   Map<String, List<String>> _cleanables = const {};
 
   /// [모두 정리] 중. [모두 정리]와 카드 정리 버튼을 모두 끈다.
@@ -292,7 +292,7 @@ class _RightPanelState extends State<RightPanel> {
     }
   }
 
-  /// 동시에 읽는 프로젝트 수. 프로젝트가 많아도 서버·git이 몰리지 않게 (DESIGN.md M6.1 "모든 프로젝트 보기").
+  /// 동시에 읽는 프로젝트 수. 프로젝트가 많아도 서버·git이 몰리지 않게.
   static const _parallel = 4;
 
   /// [only]가 없으면 보일 프로젝트를 모두 읽는다([새로고침], 처음, 대상이 바뀜).
@@ -377,7 +377,7 @@ class _RightPanelState extends State<RightPanel> {
   }
 
   /// [정리]: 확인 창 → 요청 1건 → 결과 한 줄 → git 요약 다시 읽기.
-  /// 확인 창에서 누르지 않으면 아무것도 보내지 않는다 (DESIGN.md M6.1 "worktree 동작").
+  /// 확인 창에서 누르지 않으면 아무것도 보내지 않는다.
   Future<void> _op(
     Worktree w, {
     required String title,
@@ -436,7 +436,7 @@ class _RightPanelState extends State<RightPanel> {
   }
 
   /// [모두 정리]: 확인 창 → 정리 API를 프로젝트·경로마다 차례로 → 결과 한 줄 → 다시 읽기.
-  /// 일괄 API는 없다: 서버가 경로마다 다시 검사한다 (DESIGN.md M6.1 "정리 가능 표시").
+  /// 일괄 API는 없다: 서버가 경로마다 다시 검사한다.
   Future<void> _cleanupAll() async {
     final paths = _allCleanable();
     if (_cleaningAll || paths.isEmpty) return;
@@ -855,7 +855,7 @@ class _RightPanelState extends State<RightPanel> {
   }
 }
 
-/// worktree 줄 (DESIGN.md 8.1 "worktree 탭 줄 목록", 2026-12-04). 첫 줄은 브랜치 아이콘·이름(툴팁 = 경로)과
+/// worktree 줄 (DESIGN.md 2026-12-04). 첫 줄은 브랜치 아이콘·이름(툴팁 = 경로)과
 /// 오른쪽 끝 [▶ 여기서 세션 시작]·[정리], 그 아래에 이 worktree의 세션 줄을 들여 쓴다.
 class _WorktreeRow extends StatefulWidget {
   const _WorktreeRow({
@@ -1078,7 +1078,7 @@ class _SessionRowState extends State<_SessionRow> {
 
   BoardController get c => widget.controller;
 
-  /// [세션 삭제] (DESIGN.md 8.1 오른쪽 패널 "세션 줄 메뉴"). owned 살아 있음 = 중지 확인창을 거쳐야만 중지하고
+  /// [세션 삭제]. owned 살아 있음 = 중지 확인창을 거쳐야만 중지하고
   /// 끝나면 보드에서도 지운다(`stopSession`이 거는 자동 지우기, 여기서 따로 부르지 않는다). 끝난 세션·stale observed 세션 = 보드에서 지우기.
   /// 그 밖의 터미널에서 띄운 살아 있는 세션은 pitwall이 끌 수 없어 꺼 둔다.
   Future<void> _delete() async {

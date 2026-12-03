@@ -1,4 +1,4 @@
-// 파일 탭 트리와 [@ 세션에 넣기] 규칙 (DESIGN.md 8.1 "2026-12-01 오른쪽 패널 파일 탭").
+// 파일 탭 트리와 [@ 세션에 넣기] 규칙.
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/api/file_types.dart';

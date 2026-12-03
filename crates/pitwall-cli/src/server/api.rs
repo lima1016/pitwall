@@ -57,7 +57,7 @@ fn internal() -> Response {
     error(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
 }
 
-// ---- Claude Code hook 설치 (DESIGN.md 4.1 "앱에서 연결하기", 6.1) ----
+// ---- Claude Code hook 설치 (DESIGN.md 6.1) ----
 // 병합·백업 규칙은 `crate::init` 한 곳을 CLI와 같이 쓴다. 요청 본문은 받지 않는다(경로·명령은 서버가 정한다).
 
 /// 대상 설정 파일과 hook 명령에 넣을 실행 파일. 모르면 None(→ [`unknown_paths`] 503).
@@ -287,7 +287,7 @@ pub async fn get_git(State(st): State<AppState>, Path(id): Path<String>) -> Resp
     }
 }
 
-// ---- worktree 정리 (DESIGN.md M6.1 "worktree 동작", 6.1) ----
+// ---- worktree 정리 (DESIGN.md 6.1) ----
 // 사용자가 앱 확인 창에서 누를 때만 온다. 경로 검증·막힘 판단은 `git::remove_worktree`가 한다.
 
 #[derive(Deserialize)]
@@ -338,7 +338,7 @@ struct Cleanable {
     paths: Vec<PathBuf>,
 }
 
-/// 지워도 잃을 게 없는 worktree 경로 (DESIGN.md M6.1 "정리 가능 표시"). 읽기만 한다.
+/// 지워도 잃을 게 없는 worktree 경로. 읽기만 한다.
 pub async fn cleanable_worktrees(State(st): State<AppState>, Path(id): Path<String>) -> Response {
     let Some(project) = st.board.project(&id) else {
         return project_not_found();
@@ -357,7 +357,7 @@ pub async fn cleanable_worktrees(State(st): State<AppState>, Path(id): Path<Stri
     }
 }
 
-// ---- 읽기 전용 파일 API (DESIGN.md 6.1 "파일 API 세부") ----
+// ---- 읽기 전용 파일 API ----
 // 파일 경로와 내용은 로그에 남기지 않는다(오류도 종류만).
 
 fn files_error(e: FilesError) -> Response {
@@ -541,7 +541,7 @@ pub struct UpdateGroup {
     position: Option<usize>,
 }
 
-/// `POST /api/projects/:id/groups` — 세션 그룹 만들기 (DESIGN.md 8.1 "세션 그룹").
+/// `POST /api/projects/:id/groups` — 세션 그룹 만들기.
 pub async fn create_group(
     State(st): State<AppState>,
     Path(id): Path<String>,
@@ -638,7 +638,7 @@ pub struct StatusLineReport {
     used_percentage: Option<f64>,
 }
 
-/// `pitwall statusline` 전용 (DESIGN.md 4.5 "세션 컨텍스트"). owned 세션의 컨텍스트 사용률만 넣는다.
+/// `pitwall statusline` 전용. owned 세션의 컨텍스트 사용률만 넣는다.
 /// tag가 없으면(바깥 세션) 아무것도 하지 않는다. 늘 204: 상태 줄을 늦추지 않는다.
 pub async fn receive_statusline(
     State(st): State<AppState>,

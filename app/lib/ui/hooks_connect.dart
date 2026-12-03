@@ -1,4 +1,4 @@
-// Claude Code hook 연결 (DESIGN.md 4.1 "앱에서 연결하기", 8.1 "Claude Code 연결 카드", #40).
+// Claude Code hook 연결 (#40).
 // 보드 위 카드 → 미리 보기 대화상자 → [추가]를 눌러야만 쓴다. 설정 창 일반 칸의 "Claude Code" 묶음도 여기 있다.
 
 import 'package:material_ui/material_ui.dart';
@@ -12,7 +12,7 @@ import 'dialog_kit.dart' show InlineError;
 
 /// 앱을 켜고 처음 hook이 없거나 낡았다고 알게 되면 연결 창(미리 보기)을 바로 한 번 연다.
 /// 창을 닫으면 이번 실행 동안은 다시 열지 않는다(카드·사이드바 줄로 언제든 다시 연다).
-/// 쓰기는 창의 [추가]를 눌러야만 한다 (DESIGN.md 8.1 "Claude Code 연결 카드" 2026-12-01).
+/// 쓰기는 창의 [추가]를 눌러야만 한다.
 class HooksAutoPrompt extends StatefulWidget {
   const HooksAutoPrompt({super.key, required this.controller, required this.child});
   final BoardController controller;

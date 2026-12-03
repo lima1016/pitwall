@@ -1,4 +1,4 @@
-// 펫 SVG 안 CSS 애니메이션 부분 집합 (DESIGN.md 8.1 "펫 (앱)" 움직이는 SVG).
+// 펫 SVG 안 CSS 애니메이션 부분 집합.
 // 파서: 키프레임(퍼센트·from/to·묶음), animation 축약·개별 속성, 선택자(#id/.class), 우선순위,
 // 지원 안 하는 속성 무시, 깨진 CSS → 빈 결과. 시간 샘플: 보간·timing-function·음수 delay·alternate·반복 끝.
 

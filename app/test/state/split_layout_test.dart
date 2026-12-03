@@ -1,4 +1,4 @@
-// 크게 보기 분할 배치: 칸마다 탭 목록 (DESIGN.md 8.1 "분할 화면", orca 방식).
+// 크게 보기 분할 배치: 칸마다 탭 목록 (orca 방식).
 
 import 'package:flutter/painting.dart' show Axis;
 import 'package:flutter_test/flutter_test.dart';

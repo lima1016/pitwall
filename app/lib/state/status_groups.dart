@@ -1,4 +1,4 @@
-// 보드 상태 묶음 (DESIGN.md 8.1 "M6.0 UI 개편" 보드): 나를 기다림 / 작업 중 / 준비됨 / 완료.
+// 보드 상태 묶: 나를 기다림 / 작업 중 / 준비됨 / 완료.
 
 import '../api/types.dart';
 
@@ -13,7 +13,7 @@ StatusGroup statusGroupOf(Status s) {
   return StatusGroup.done;
 }
 
-/// 보드의 프로젝트 묶음 하나 (DESIGN.md 8.1 "보드 프로젝트별 묶기"). [projectId]가 null이면 미분류.
+/// 보드의 프로젝트 묶음 하나. [projectId]가 null이면 미분류.
 class ProjectGroup {
   const ProjectGroup({required this.projectId, required this.sessions, required this.waiting});
   final String? projectId;

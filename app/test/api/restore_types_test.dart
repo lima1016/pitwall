@@ -1,4 +1,4 @@
-// M6.3 세션 복원 목록 (`GET /api/sessions/resumable`, DESIGN.md 6.1 "세션 복원 API 세부") 파싱.
+// M6.3 세션 복원 목록 (`GET /api/sessions/resumable`) 파싱.
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/api/restore_types.dart';

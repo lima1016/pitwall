@@ -1,4 +1,4 @@
-// 보드 상태 묶음과 필터·보기 상태 (DESIGN.md 8.1 "M6.0 UI 개편" 보드).
+// 보드 상태 묶음과 필터·보기 상태.
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/api/runtime.dart';

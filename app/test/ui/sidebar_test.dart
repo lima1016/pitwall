@@ -171,7 +171,7 @@ Future<void> openMenu(WidgetTester tester, String id) async {
 }
 
 void main() {
-  // 2026-12-02 사이드바 개편 B안 (DESIGN.md 8.1 "사이드바 개편").
+  // 2026-12-02 사이드바 개편 B안.
   group('사이드바 B안', () {
     testWidgets('인박스는 프로젝트 목록 아래', (tester) async {
       await pumpSidebar(
@@ -400,7 +400,7 @@ void main() {
   });
 
   group('사이드바 목록', () {
-    // M6.0: "프로젝트" 섹션 제목 옆 [+] 아이콘 (DESIGN.md 8.1 "M6.0 UI 개편").
+    // M6.0: "프로젝트" 섹션 제목 옆 [+] 아이콘.
     testWidgets('[프로젝트 추가]는 "전체 세션" 위', (tester) async {
       await pumpSidebar(tester);
       final add = tester.getTopLeft(find.byTooltip(ko.projectsAdd));
@@ -597,7 +597,7 @@ void main() {
       expect(find.text(ko.addEmptyTitle), findsOneWidget);
     });
 
-    // 폴더 선택 창 (DESIGN.md 8.1 M5.3 → 2026-12-01). 실제 Win32 창 대신 가짜를 끼운다.
+    // 폴더 선택 창 (DESIGN.md M5.3 → 2026-12-01). 실제 Win32 창 대신 가짜를 끼운다.
     late List<String?> picks;
     late int pickCalls;
     Object? pickError;

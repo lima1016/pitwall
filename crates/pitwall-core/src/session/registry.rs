@@ -26,7 +26,7 @@ pub struct ProjectSummary {
     pub project: Project,
     pub session_count: usize,
     pub waiting_count: usize,
-    /// 세션 그룹 (DESIGN.md 8.1 "세션 그룹"). 만든 순서.
+    /// 세션 그룹. 만든 순서.
     pub groups: Vec<SessionGroup>,
 }
 
@@ -112,10 +112,10 @@ impl Inner {
     }
 }
 
-/// 기억하는 지운 tag 개수 (DESIGN.md 4.5 "지운 owned 세션의 tag").
+/// 기억하는 지운 tag 개수.
 const RETIRED_TAGS: usize = 64;
 
-/// 기억하는 옛 owned 세션 id 개수 (DESIGN.md 4.5 "`/clear` 순서 뒤바뀜").
+/// 기억하는 옛 owned 세션 id 개수.
 const RELEASED_IDS: usize = 64;
 
 /// 묶인 owned 세션이 살아 있어도 새 `session_id`로 옮기는 경우 (DESIGN.md 4.5).
@@ -417,7 +417,7 @@ impl Board {
         let mut events = Vec::new();
         // `/clear`의 새 SessionStart는 앞 세션의 SessionEnd보다 먼저 올 수 있다 (DESIGN.md 4.5).
         let clearing = kind == HookKind::SessionStart && payload.source.as_deref() == Some("clear");
-        // 대화 고르기(`claude --resume`, id 없이)로 고른 대화 (DESIGN.md 4.5 "대화 고르기로 연 세션").
+        // 대화 고르기(`claude --resume`, id 없이)로 고른 대화.
         let resuming =
             kind == HookKind::SessionStart && payload.source.as_deref() == Some("resume");
         let rebind_when = Rebind { clearing, resuming };
@@ -684,7 +684,7 @@ impl Board {
         session
     }
 
-    /// owned 세션의 컨텍스트 사용률을 넣는다 (DESIGN.md 4.5 "세션 컨텍스트", statusLine에서 온다).
+    /// owned 세션의 컨텍스트 사용률을 넣는다 (statusLine에서 온다).
     /// `session_id`로 찾고, 없으면 `tag`로 찾는다(첫 hook 전이면 id가 아직 tag다). owned가 아니면 버린다.
     /// 0~100으로 자른 정수 %. 바뀌었을 때만 변경 목록에 넣고 true. `updated_at`은 건드리지 않는다
     /// (목록 순서가 사용률 때문에 흔들리지 않게).
@@ -1073,7 +1073,7 @@ impl Board {
         for (sid, s) in sessions.iter_mut() {
             if s.project_id.as_deref() == Some(id) {
                 s.project_id = None;
-                // 그룹은 프로젝트 항목과 함께 사라졌다 (DESIGN.md 8.1 "세션 그룹" 정리).
+                // 그룹은 프로젝트 항목과 함께 사라졌다.
                 s.group = None;
                 dirty.insert(sid.clone());
             }
@@ -1655,7 +1655,7 @@ mod tests {
     }
 
     /// 대화 고르기(`claude --resume`, id 없이)가 고르기 전에 새 id로 `startup`을 보내도
-    /// 고른 대화로 옮겨 간다 (DESIGN.md 4.5 "대화 고르기로 연 세션").
+    /// 고른 대화로 옮겨 간다.
     #[test]
     fn picker_resume_after_startup_rebinds_unprompted_session() {
         let dir = tempfile::tempdir().unwrap();

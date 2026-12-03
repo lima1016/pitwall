@@ -1,4 +1,4 @@
-// 제거 등록 버전·명령 맞추기 (DESIGN.md M6.8 "다음 실행 때", M6.10).
+// 제거 등록 버전·명령 맞추기 (DESIGN.md M6.10).
 // install.ps1이 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\pitwall`에 남긴 `DisplayVersion`이
 // 지금 앱 버전과 다르면 고쳐 쓴다(설정 > 앱에 보이는 버전). 키가 없으면(설치 스크립트로 깔지 않음) 만들지 않는다.
 // advapi32를 dart:ffi로 부른다. 실패해도 조용히 넘어간다.

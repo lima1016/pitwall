@@ -1,4 +1,4 @@
-// 메서드 채널 `pitwall/desktop` (DESIGN.md 8.1 "알림 (앱)" 구현). 런너 대신 가짜 핸들러로 본다.
+// 메서드 채널 `pitwall/desktop`. 런너 대신 가짜 핸들러로 본다.
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';

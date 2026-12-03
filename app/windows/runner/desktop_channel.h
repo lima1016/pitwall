@@ -13,7 +13,7 @@
 #include <optional>
 #include <string>
 
-// 앱 창과 Windows 알림 (docs/DESIGN.md 8.1 "알림 (앱)"). 메서드 채널 "pitwall/desktop".
+// 앱 창과 Windows 알림. 메서드 채널 "pitwall/desktop".
 // 앱 -> 런너: setTitle {title}, isForeground -> bool, flash, bringToFront,
 //             notify {key?, title, body} -> bool,
 //             processImageName {pid} -> string? (실행 파일 이름, DESIGN.md 7.2),
@@ -22,7 +22,7 @@
 // 알림은 트레이 아이콘 풍선(Shell_NotifyIconW NIF_INFO)이다. Windows 10/11에서는 토스트로 보인다.
 // 알림 패키지(플러그인)를 쓰지 않는 이유는 DESIGN.md 13장.
 //
-// 커스텀 제목 표시줄 (DESIGN.md 8.1 "M6.0 UI 개편" 창 = 상단 바). 같은 방식의 채널 "pitwall/window".
+// 커스텀 제목 표시줄. 같은 방식의 채널 "pitwall/window".
 // 앱 -> 런너: drag, resizeTop, minimize, toggleMaximize, close, isMaximized -> bool
 // 런너 -> 앱: maximizedChanged {maximized},
 //             filesDropped {paths, x, y} (파일 끌어다 놓기, DESIGN.md M6.6. x·y는 클라이언트 물리 픽셀)

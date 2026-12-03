@@ -100,7 +100,7 @@ pub struct SessionRecord {
     /// 사용자가 붙인 세션 이름(탭 이름 바꾸기). [이어서 하기]로 띄운 세션이 이어 받는다.
     #[serde(default)]
     pub name: Option<String>,
-    // 세션 그룹은 두지 않는다 (DESIGN.md 8.1 "세션 그룹" 2026-12-04: 다시 연 세션도 그룹 없이). 예전 파일의
+    // 세션 그룹은 두지 않는다. 예전 파일의
     // `group` 키는 serde가 무시하고, 다음에 쓸 때 사라진다.
 }
 
@@ -212,7 +212,7 @@ impl SessionStore {
         self.records.iter().find(|r| r.tag == tag)
     }
 
-    /// 넣거나 바꾼다. 파일에 다시 쓸 만한 변화면 true (DESIGN.md 5장 "언제 쓰나").
+    /// 넣거나 바꾼다. 파일에 다시 쓸 만한 변화면 true.
     pub fn upsert(&mut self, record: SessionRecord) -> bool {
         let mut changed = match self.records.iter_mut().find(|r| r.tag == record.tag) {
             Some(old) => {
@@ -424,7 +424,7 @@ impl Restore {
             return Ok(removed);
         }
         // 사용자가 끝낸 세션은 목록에서 빼고, 이번 실행에서 크래시로 끝난 세션은 바로 넣는다
-        // (2026-12-02, DESIGN.md 6.1 "세션 복원 API 세부").
+        // (DESIGN.md 2026-12-02).
         if session.status.is_terminal()
             && let Some(sid) = record.session_id.clone()
         {
@@ -662,7 +662,7 @@ fn launch_resume(
 }
 
 /// 이어 받은 세션에 원래 이름을 붙인다. 붙이지 못하면 그대로 둔다. 그룹은 이어 받지 않는다
-/// (DESIGN.md 8.1 "세션 그룹": 세션은 늘 "그룹 없음"으로 시작).
+///.
 fn carry_name(board: &Board, session: Session, name: Option<&str>) -> Session {
     match name {
         Some(name) => board.rename(&session.id, Some(name)).unwrap_or(session),

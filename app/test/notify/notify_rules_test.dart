@@ -1,4 +1,4 @@
-// 알림 판단 로직 (DESIGN.md 8.1 "알림 (앱)"). 네트워크·창 없이 순수 함수만 본다.
+// 알림 판단 로직. 네트워크·창 없이 순수 함수만 본다.
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/api/types.dart';

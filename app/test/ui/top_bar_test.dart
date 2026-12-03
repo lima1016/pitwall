@@ -1,4 +1,4 @@
-// 상단 바 구성 (DESIGN.md 8.1 "M6.0 UI 개편" 상단 바 구성): 사이드바 접기(로고 바로 뒤), 화면 전환 버튼 없음
+// 상단 바 구: 사이드바 접기(로고 바로 뒤), 화면 전환 버튼 없음
 // (사이드바 맨 위 메뉴로 옮김, M6.5-J3), 상단 바 새 세션 버튼·단축키 없음, 세션 수 칩(대기·작업·완료). 찾기 자리는 없다.
 // 라이트·다크, 한·영, 좁은 창에서 넘치지 않는다.
 
@@ -248,7 +248,7 @@ void main() {
     }
   });
 
-  // D·E (DESIGN.md 8.1 "M6.0 UI 개편" 상단 바 배치): 실제 앱처럼 창 버튼이 있는 상단 바.
+  // D·: 실제 앱처럼 창 버튼이 있는 상단 바.
   group('창 버튼이 있는 상단 바 배치', () {
     const channel = MethodChannel(WindowChrome.channelName);
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;

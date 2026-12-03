@@ -1,7 +1,7 @@
-// 펫 그림과 움직임 (DESIGN.md 8.1 "펫 (앱)" 그림·CPU·움직이는 SVG).
+// 펫 그림과 움직임.
 // 상태 움직임과 SVG 자체 애니메이션(CSS 부분 집합)은 끊어 그리는 시계 하나를 같이 쓴다: vsync(60fps)가 아니라
 // Timer로 정해진 간격(초당 15장, 움직이는 SVG 없는 idle은 4장)에만 한 장을 그린다(Orca처럼. Windows Flutter는
-// 프레임마다 창 전체를 다시 그린다, DESIGN.md 8.1 "펫" 프레임). 위치는 프레임 시각(실제 경과 시간)으로 계산한다.
+// 프레임마다 창 전체를 다시 그린다,. 위치는 프레임 시각(실제 경과 시간)으로 계산한다.
 // 창이 숨겨지거나 최소화(hidden/paused/detached)면 둘 다 멈춘다. 포커스만 잃은 inactive에서는 3초까지만
 // 움직인다(Windows는 옆 창을 보기만 해도 inactive이고, 다른 창에 가려져도 hidden을 알리지 않는다).
 // resumed나 펫 상태가 바뀌면 바로 다시 움직인다. 시스템이 애니메이션 줄이기를 켰으면 원래 그림 한 장으로 정지.
@@ -48,7 +48,7 @@ Widget petPicture(String? svg, double size) {
   );
 }
 
-/// 펫을 한 장씩 그리는 간격 (DESIGN.md 8.1 "펫" 프레임). 움직이는 SVG가 있거나 idle이 아니면 초당 15장,
+/// 펫을 한 장씩 그리는 간격. 움직이는 SVG가 있거나 idle이 아니면 초당 15장,
 /// 움직이는 SVG 없는 idle은 초당 4장. 처음의 8장·2장(Orca 스프라이트)은 버벅여 보였다(13장 2026-12-02).
 Duration petFrameInterval(PetMood mood, {required bool animatedSvg}) =>
     animatedSvg || mood != PetMood.idle ? const Duration(microseconds: 66667) : const Duration(milliseconds: 250);
@@ -108,7 +108,7 @@ Future<List<ui.Image>> bakePetLayers(List<PetArtLayer> layers, double size, doub
 
 /// SVG들을 [size]×[size] 칸(`BoxFit.contain`, 가운데, viewport로 자름 — `SvgPicture`와 같은 배치)에
 /// [petBakePixels] 픽셀 비트맵으로 굽는다. 하나라도 실패하면 만든 것을 버리고 오류를 낸다.
-/// 한 프레임에 한 장: 장 사이마다 [nextFrame](기본 다음 프레임 끝)을 기다린다 (DESIGN.md 8.1 "펫" 굽기).
+/// 한 프레임에 한 장: 장 사이마다 [nextFrame](기본 다음 프레임 끝)을 기다린다.
 Future<List<ui.Image>> bakePetSvgs(
   List<SvgLoader<Object?>> loaders,
   double size,
@@ -156,7 +156,7 @@ const petBakeCacheEntries = 3;
 const petBakeCacheBudgetPixels = 2 * petBakeBudgetPixels;
 
 /// flutter_svg 전역 캐시(컴파일한 SVG 바이트) 상한. 기본 32MB는 층마다 넣은 바이트를 구운 뒤에도 들고 있다.
-/// 펫만 SVG를 쓰고 한 번 구우면 다시 읽지 않으므로 작게 둔다 (DESIGN.md 8.1 "펫" 메모리).
+/// 펫만 SVG를 쓰고 한 번 구우면 다시 읽지 않으므로 작게 둔다.
 const petSvgCacheBytes = 4 * 1024 * 1024;
 
 /// 구운 비트맵의 기준: 층인지, 그림(null = 내장), 크기, dpr.
@@ -178,7 +178,7 @@ class PetFigure extends StatefulWidget {
 bool _visible(AppLifecycleState? s) =>
     s == null || s == AppLifecycleState.resumed || s == AppLifecycleState.inactive;
 
-/// inactive(포커스만 잃음)가 이만큼 이어지면 멈춘다 (DESIGN.md 8.1 "펫" CPU). 뒤에 있는 창이 펫 때문에
+/// inactive(포커스만 잃음)가 이만큼 이어지면 멈춘다. 뒤에 있는 창이 펫 때문에
 /// 창 전체를 계속 다시 그리지 않게 짧게 둔다(2026-12-02 측정).
 const petInactiveGrace = Duration(seconds: 3);
 

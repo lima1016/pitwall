@@ -210,7 +210,7 @@ fn run_init(yes: bool, uninstall: bool, settings: Option<PathBuf>) -> ExitCode {
         return ExitCode::FAILURE;
     };
     let exe = match std::env::current_exe() {
-        // 서버와 같은 hook 사본을 쓴다 (DESIGN.md 4.1 "hook 실행 파일").
+        // 서버와 같은 hook 사본을 쓴다.
         Ok(p) => hook_exe::for_hooks(
             pitwall_core::paths::normalize(&p),
             &pitwall_core::paths::pitwall_home(),

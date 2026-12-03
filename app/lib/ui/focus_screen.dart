@@ -1,4 +1,4 @@
-// 크게 보기 본문: 칸마다 탭 줄이 있는 제자리 분할 (DESIGN.md 8.1 "분할 화면", orca 방식).
+// 크게 보기 본문: 칸마다 탭 줄이 있는 제자리 분할 (orca 방식).
 //
 // 화면 전체 탭 줄은 없다. 칸마다 탭 줄(그 칸 세션들 + [+])이 있고 본문은 그 칸 활성 탭의 터미널이다.
 // 탭을 칸 가장자리로 끌거나 탭 메뉴 "분할로 옮기기"로 나누고, 다른 칸 탭 줄·가운데로 끌면 옮긴다. 빈 칸은 닫힌다.
@@ -145,14 +145,14 @@ class _FocusScreenState extends State<FocusScreen> {
             child: _root(),
           ),
         ),
-        // 아래 세션 정보 줄 (DESIGN.md 8.1 "M6.0 UI 개편" 크게 보기). 활성 칸의 활성 탭 세션.
+        // 아래 세션 정보 줄. 활성 칸의 활성 탭 세션.
         FocusFooter(session: current, controller: c),
       ],
     );
     return Focus(
       focusNode: _focusSink,
       autofocus: true,
-      // 오른쪽 worktree 패널 (DESIGN.md 8.1 "분할 화면" 2026-12-01 오른쪽 패널).
+      // 오른쪽 worktree 패널.
       child: LayoutBuilder(
         builder: (context, box) {
           final wide = box.maxWidth >= rightPanelAutoMin;
@@ -401,7 +401,7 @@ class _PaneTabsState extends State<_PaneTabs> {
   /// 이 칸의 유일한 탭을 이 줄에 놓는 것은 아무 일도 아니다.
   bool _noOp(Session s) => widget.sessions.length == 1 && widget.sessions.single.key == s.key;
 
-  /// 탭을 끌어 칸에 놓으면 나누기·옮기기 (DESIGN.md 8.1 "탭 끌어다 나누기"). 탭 위젯은 그대로 감싸기만 한다.
+  /// 탭을 끌어 칸에 놓으면 나누기·옮기기. 탭 위젯은 그대로 감싸기만 한다.
   /// 피드백 왼쪽 위가 포인터라서, 놓는 칸이 `details.offset`을 포인터 위치로 쓴다.
   Widget _draggable(Session s, Widget tab) => SlopDraggable<Session>(
     data: s,
@@ -627,7 +627,7 @@ class _PaneDropTargetState extends State<_PaneDropTarget> {
   }
 }
 
-/// 탭 닫기 (DESIGN.md 8.1 "분할 화면" 탭 ×). 탭 ×, 가운데 버튼, 메뉴의 닫기가 부르는 한 곳.
+/// 탭 닫기. 탭 ×, 가운데 버튼, 메뉴의 닫기가 부르는 한 곳.
 /// owned 살아 있음 = 확인 없이 바로 중지(orca처럼, 2026-12-03), 끝남 = 보드에서 지우기, observed = 탭만 닫기.
 /// 닫은 탭은 다시 열 때([BoardController.openSession])까지 칸에 다시 붙지 않는다. 권한 응답은 보내지 않는다.
 Future<void> closeFocusTab(BuildContext context, BoardController c, Session s) async {
@@ -775,7 +775,7 @@ class _TabState extends State<_Tab> {
             ),
           )
         : const SizedBox(width: closeSize, height: closeSize);
-    // 마지막 지시는 탭에 늘 보이지 않고 툴팁에만 둔다 (2026-12-01 사용자 요청, DESIGN.md 8.1 "세션 구별").
+    // 마지막 지시는 탭에 늘 보이지 않고 툴팁에만 둔다 (DESIGN.md 2026-12-01 사용자 요청).
     final prompt = promptSnippet(s.lastPrompt);
     // 활성 칸의 활성 탭은 아래 2px 강조색 밑줄 (orca). 비활성 칸은 배경만.
     final underline = current && widget.accent;

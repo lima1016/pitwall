@@ -1,4 +1,4 @@
-// 인박스 경과 시간 글자 (DESIGN.md M6.7 "사이드바 시간"): 표시 단위의 경계에만 자기만 다시 그린다.
+// 인박스 경과 시간 글: 표시 단위의 경계에만 자기만 다시 그린다.
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';

@@ -1,4 +1,4 @@
-// 화면 언어 (DESIGN.md 8.1 "언어"): 상단 바 언어 전환, 바꾸면 앱 전체가 바로 다시 그려짐, 다시 켜도 유지,
+// 화면 언: 상단 바 언어 전환, 바꾸면 앱 전체가 바로 다시 그려짐, 다시 켜도 유지,
 // 영어(더 길 수 있다)로 주요 화면이 다크·라이트·좁은 창에서 넘치지 않음.
 
 import 'dart:async';
@@ -63,7 +63,7 @@ void main() {
   LanguageController controller({Locale locale = const Locale('ko')}) =>
       LanguageController(SettingsStore(file), systemLocale: () => locale);
 
-  // M6.0: 언어 전환은 상단 바에서 설정 창 "일반"으로 옮겼다 (DESIGN.md 8.1 "M6.0 UI 개편").
+  // M6.0: 언어 전환은 상단 바에서 설정 창 "일반"으로 옮겼다.
   Future<void> openSettings(WidgetTester tester) async {
     await tester.tap(find.byKey(const ValueKey('topbar-settings')));
     await tester.pumpAndSettle();

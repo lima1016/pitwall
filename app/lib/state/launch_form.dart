@@ -1,4 +1,4 @@
-// 새 세션 창 입력값과 검사 (예전 웹 launch.ts를 옮겼다, 웹은 2026-12-02 지움. DESIGN.md 4.6, 8장).
+// 새 세션 창 입력값과 검사 (예전 웹 launch.ts를 옮겼다, 웹은 2026-12-02 지움. DESIGN.md 4.6).
 
 import 'dart:convert';
 

@@ -1,4 +1,4 @@
-// 글꼴과 M6.0 토큰 (DESIGN.md 8.1 "M6.0 UI 개편").
+// 글꼴과 M6.0 토큰.
 
 import 'dart:convert';
 import 'dart:ui' show Color;

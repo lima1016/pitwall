@@ -1,4 +1,4 @@
-// 프로젝트 색과 첫 글자 (DESIGN.md 8.1 "사이드바 개편").
+// 프로젝트 색과 첫 글자.
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';

@@ -1,4 +1,4 @@
-// 펫 SVG 검사·정리 (DESIGN.md 8.1 "펫 (앱)" 보안).
+// 펫 SVG 검사·정리.
 
 import 'dart:async';
 import 'dart:convert';

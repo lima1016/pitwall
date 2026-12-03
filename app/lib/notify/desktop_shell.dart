@@ -1,4 +1,4 @@
-// 앱 창과 Windows 알림 (DESIGN.md 8.1 "알림 (앱)" 구현).
+// 앱 창과 Windows 알림.
 // Windows 런너(windows/runner/desktop_channel.cpp)가 Win32를 부르고 메서드 채널 `pitwall/desktop`으로 연다.
 // 알림 패키지(플러그인)를 쓰지 않는 이유는 DESIGN.md 13장. 판단 로직은 이 인터페이스만 안다.
 
@@ -7,7 +7,7 @@ import 'package:flutter/services.dart';
 
 import 'notify_rules.dart';
 
-/// 커스텀 제목 표시줄의 창 명령 (DESIGN.md 8.1 "M6.0 UI 개편" 창 = 상단 바).
+/// 커스텀 제목 표시줄의 창 명령.
 /// 런너(desktop_channel.cpp)가 같은 방식의 채널 `pitwall/window`로 연다. 알림 채널과 나눈 것은
 /// 앱 쪽 메서드 핸들러가 채널마다 하나뿐이라 알림 클릭 핸들러와 겹치지 않게 하려는 것이다.
 /// 채널이 없거나(테스트, 다른 OS) 오류가 나도 던지지 않는다.

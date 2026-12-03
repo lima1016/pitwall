@@ -1,4 +1,4 @@
-//! `pitwall statusline`: owned 세션의 statusLine 명령 (DESIGN.md 4.5 "세션 컨텍스트").
+//! `pitwall statusline`: owned 세션의 statusLine 명령.
 //!
 //! Claude Code가 상태 줄을 그릴 때 이 명령을 실행하고 stdin으로 JSON을 준다.
 //! 1. 그중 `session_id`와 `context_window.used_percentage`만 서버에 보낸다(짧은 타임아웃, 실패는 무시).
@@ -114,7 +114,7 @@ fn shell(cmd: &str) -> std::process::Command {
     }
 }
 
-/// Git Bash 찾기 (DESIGN.md 4.5 "원래 상태 줄 이어 실행").
+/// Git Bash 찾기.
 fn git_bash() -> Option<PathBuf> {
     git_bash_from(
         std::env::var_os("CLAUDE_CODE_GIT_BASH_PATH").map(PathBuf::from),

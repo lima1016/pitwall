@@ -1,4 +1,4 @@
-// 세션이 끝날 때 worktree 정리 안내 스낵바 (DESIGN.md M6.1 "세션이 끝날 때 정리 안내").
+// 세션이 끝날 때 worktree 정리 안내 스낵바.
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';

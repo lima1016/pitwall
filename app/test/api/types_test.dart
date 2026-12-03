@@ -142,7 +142,7 @@ void main() {
     });
   });
 
-  // 서버 `DELETE /api/sessions/:id` 규칙과 같다: 끝난 세션, 또는 stale observed 세션 (DESIGN.md 2.1, 8.1).
+  // 서버 `DELETE /api/sessions/:id` 규칙과 같다: 끝난 세션, 또는 stale observed 세션 (DESIGN.md 2.1).
   test('canDismiss: 끝났거나 stale observed', () {
     Session s(Status status, {bool stale = false, bool owned = false}) => Session.fromJson(sessionJson({
       'status': status.wire,

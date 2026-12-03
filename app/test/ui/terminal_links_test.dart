@@ -1,4 +1,4 @@
-// 터미널 경로 Ctrl+클릭의 경로 찾기 (DESIGN.md 8.1 "경로 Ctrl+클릭").
+// 터미널 경로 Ctrl+클릭의 경로 찾기.
 
 import 'dart:io' show FileSystemEntityType;
 

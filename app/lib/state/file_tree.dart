@@ -1,4 +1,4 @@
-// 오른쪽 패널 파일 탭의 트리와 [@ 세션에 넣기] 규칙 (DESIGN.md 8.1 "2026-12-01 오른쪽 패널 파일 탭").
+// 오른쪽 패널 파일 탭의 트리와 [@ 세션에 넣기] 규칙.
 // 화면과 떼어 둔 순수 로직이다.
 
 import '../api/launch_types.dart' show pathKey;
@@ -165,7 +165,7 @@ MentionState mentionState(Session? s, String root, String rel) {
   if (s == null || !s.isOwned || s.status.isFinished || root.isEmpty) return MentionState.hidden;
   if (pathKey(s.workspace) != pathKey(root)) return MentionState.hidden;
   if (s.status.isWaiting) return MentionState.waiting;
-  // 준비됨(starting)은 첫 hook 뒤(서버가 id를 tag에서 Claude session_id로 바꿈)면 입력칸이 떠 있다 (DESIGN.md 8.1).
+  // 준비됨(starting)은 첫 hook 뒤(서버가 id를 tag에서 Claude session_id로 바꿈)면 입력칸이 떠 있다.
   final ready = s.status == Status.working || s.status == Status.idle || (s.status == Status.starting && s.id != s.key);
   if (!ready) return MentionState.starting;
   // 공백과 제어 문자(ESC 등)는 터미널 입력으로 보내지 않는다.

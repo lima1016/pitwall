@@ -1,4 +1,4 @@
-// 한국어 화면 문구 (DESIGN.md 8.1 "언어"). 예전 웹 ko.ts와 같은 말을 썼다(웹은 2026-12-02 지움).
+// 한국어 화면 문구. 예전 웹 ko.ts와 같은 말을 썼다(웹은 2026-12-02 지움).
 // 모양은 strings.dart의 `Strings`이고, 영어는 같은 키로 en.dart에 있다.
 
 import '../api/accounts_types.dart';
@@ -92,7 +92,7 @@ class KoStrings extends Strings {
   @override
   final terminalKeysHint = '줄바꿈 Shift+Enter · 복사 Ctrl+Shift+C · 붙여넣기 Ctrl+V · 이미지 Alt+V · Ctrl+C는 claude 중단 키';
 
-  // 크게 보기 이동과 제자리 분할 (DESIGN.md 8.1)
+  // 크게 보기 이동과 제자리 분할
   @override
   final moveToSplit = '분할로 옮기기';
   @override
@@ -378,7 +378,7 @@ class KoStrings extends Strings {
   @override
   final exitCancel = '취소';
 
-  // Windows 알림 (DESIGN.md 8.1 "알림 (앱)"). 세션 이름과 상태만 쓴다. 프롬프트·도구 입력은 넣지 않는다.
+  // Windows 알림. 세션 이름과 상태만 쓴다. 프롬프트·도구 입력은 넣지 않는다.
   @override
   final notifyPermission = '권한 요청을 기다립니다';
   @override
@@ -514,7 +514,7 @@ class KoStrings extends Strings {
   @override
   String newFailed(String m) => '세션을 시작하지 못했습니다: $m';
 
-  // 보드/대시보드 전환과 대시보드 (웹 top.*, dashboard.*, DESIGN.md 8.1 "M5.4 대시보드")
+  // 보드/대시보드 전환과 대시보드 (웹 top.*, dashboard.*)
   @override
   final viewSessions = '세션';
   @override
@@ -685,7 +685,7 @@ class KoStrings extends Strings {
   @override
   final gitNoCommits = '아직 커밋이 없습니다.';
 
-  // 사이드바 트리·프로젝트 = 터미널·프로젝트별 보드 (DESIGN.md 8.1 "사이드바 트리와 프로젝트 = 터미널")
+  // 사이드바 트리·프로젝트 = 터미널·프로젝트별 보드
   @override
   String navExpand(String name) => '$name 펼치기';
   @override
@@ -715,7 +715,7 @@ class KoStrings extends Strings {
   @override
   final projectHomeNewWorktreeTip = '새 세션 창을 열어 브랜치·작업 위치·첫 지시를 정합니다';
 
-  // 펫 (DESIGN.md 8.1 "펫 (앱)"). 말풍선에는 개수와 세션 이름만.
+  // 펫. 말풍선에는 개수와 세션 이름만.
   @override
   String petBubblePermission(int n) => '승인 대기 $n개';
   @override
@@ -1500,7 +1500,7 @@ class KoStrings extends Strings {
   @override
   String elapsedFor(Duration d) => '${_unit(d)}째';
 
-  // 2026-12-01 UX 다듬기 (DESIGN.md 8.1)
+  // 2026-12-01 UX 다듬기
   @override
   final codeExpand = '전체 보기';
   @override

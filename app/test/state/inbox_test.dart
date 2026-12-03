@@ -1,4 +1,4 @@
-// "나를 기다리는 세션" 인박스 정렬 (DESIGN.md 8.1 "M6.0 UI 개편" 사이드바).
+// "나를 기다리는 세션" 인박스 정렬.
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/api/types.dart';

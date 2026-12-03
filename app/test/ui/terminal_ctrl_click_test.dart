@@ -1,4 +1,4 @@
-// 터미널 경로 Ctrl+클릭 (DESIGN.md 8.1 "경로 Ctrl+클릭"): 밑줄과 탐색기 열기.
+// 터미널 경로 Ctrl+클: 밑줄과 탐색기 열기.
 
 import 'dart:convert';
 import 'dart:io' show FileSystemEntityType;

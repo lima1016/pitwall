@@ -1,4 +1,4 @@
-// 앱 오류 기록 (DESIGN.md M6.7 "앱 오류 기록").
+// 앱 오류 기록.
 
 import 'dart:io';
 

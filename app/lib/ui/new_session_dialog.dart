@@ -1,4 +1,4 @@
-// 새 세션 창 (DESIGN.md 4.6, 8장 "새 세션 창", 8.1 M5.3).
+// 새 세션 창 (DESIGN.md 4.6, M5.3).
 // 기존 worktree는 경로 입력 대신 GET /api/projects/:id/git 목록에서 고른다(없거나 실패하면 직접 입력).
 
 import 'package:material_ui/material_ui.dart';

@@ -1,4 +1,4 @@
-// 가져온 펫 파일 (DESIGN.md 8.1 "펫 (앱)" 저장). `%APPDATA%\pitwall\pets\<id>\<slot>.svg`.
+// 가져온 펫 파일. `%APPDATA%\pitwall\pets\<id>\<slot>.svg`.
 // 검사를 통과한 정리된 내용만 복사한다. 원본 경로는 기억하지 않는다.
 // id는 앱이 만든 형식(`isValidPetId`)만 경로로 쓴다.
 

@@ -1,4 +1,4 @@
-// 왼쪽 사이드바 (DESIGN.md 8장, 8.1 M5.3): 맨 위 화면 메뉴 [세션 · 대시보드 · Jira](M6.5-J3), [프로젝트 추가],
+// 왼쪽 사이드바 (DESIGN.md M5.3): 맨 위 화면 메뉴 [세션 · 대시보드 · Jira](M6.5-J3), [프로젝트 추가],
 // 전체 세션·프로젝트·미분류 줄, 연결 상태. Jira 화면에서는 화면 메뉴 아래가 Jira 메뉴다(사이드바 하나).
 // 프로젝트 줄: 꺾쇠 + 이름 + 상태 점(종류별 하나) + 살아 있는 수·대기 배지. 호버/포커스 때 [▶] 바로 시작과 [⋯] 메뉴.
 // 트리 (8.1 "사이드바 트리와 프로젝트 = 터미널"): 프로젝트 줄을 누르면 펼쳐지고 그 프로젝트 터미널이 열린다
@@ -44,7 +44,7 @@ class Sidebar extends StatefulWidget {
   final BoardController controller;
 
   /// Jira 화면 상태. 있으면(Jira 화면) 프로젝트 목록 대신 화면 메뉴 아래 Jira 메뉴를 그린다
-  /// (DESIGN.md 8.1 "사이드바" 화면 메뉴, M6.5-J3 사이드바 하나).
+  /// (DESIGN.md M6.5-J3 사이드바 하나).
   final JiraScreen? jira;
 
   /// [⋯] 메뉴의 "메모리/Git 보기". null이면 항목을 숨긴다 (패널은 따로 만들어 병합 때 잇는다).
@@ -63,7 +63,7 @@ class Sidebar extends StatefulWidget {
 }
 
 class _SidebarState extends State<Sidebar> {
-  // 프로젝트 끌기 (DESIGN.md 8.1 "사이드바 개편" 순서 바꾸기, 2026-12-04). 끄는 동안 아무것도 접거나 옮기지 않는다:
+  // 프로젝트 끌기 (DESIGN.md 2026-12-04). 끄는 동안 아무것도 접거나 옮기지 않는다:
   // 잡은 줄은 제자리에서 흐려지고, 이름표가 마우스를 따라오며, 놓일 자리에 가로선이 보인다.
   final _scroll = ScrollController();
   final _listKey = GlobalKey();
@@ -162,10 +162,10 @@ class _SidebarState extends State<Sidebar> {
   /// "이어서 하기"를 편 프로젝트 (M6.3). 저장하지 않는다.
   final _resumeOpen = <String>{};
 
-  /// 접은 세션 그룹 `프로젝트 id/그룹 id` (DESIGN.md 8.1 "세션 그룹"). 저장하지 않는다(기본 펼침).
+  /// 접은 세션 그룹 `프로젝트 id/그룹 id`. 저장하지 않는다(기본 펼침).
   final _groupClosed = <String>{};
 
-  /// 줄 안 입력칸으로 이름을 받는 중인 그룹 (DESIGN.md 8.1 "세션 그룹" 만들기·이름 바꾸기). [groupId]가 null이면
+  /// 줄 안 입력칸으로 이름을 받는 중인 그룹. [groupId]가 null이면
   /// 새 그룹(그룹들 맨 아래 입력칸 줄), [move]는 만든 뒤 넣을 세션. 저장하지 않는다.
   ({String projectId, String? groupId, Session? move})? _editing;
 
@@ -193,7 +193,7 @@ class _SidebarState extends State<Sidebar> {
   }
 
   // Tab 순서는 위젯 순서(위에서 아래)로 한다. 읽기 순서 정책은 줄 안에 꺾쇠·[▶]·[⋯]가 겹친 프로젝트 줄에서
-  // 같은 줄을 오가며 빠져나오지 못했다 (DESIGN.md 8.1 "키보드 접근성").
+  // 같은 줄을 오가며 빠져나오지 못했다.
   @override
   Widget build(BuildContext context) => FocusTraversalGroup(
     policy: WidgetOrderTraversalPolicy(),
@@ -258,7 +258,7 @@ class _SidebarState extends State<Sidebar> {
     _blockKeys.removeWhere((id, _) => !ids.contains(id));
     final slot = _drag == null ? null : _slot;
 
-    // 프로젝트 묶음 (DESIGN.md 8.1 "사이드바 개편"): 첫 묶음이 아니면 위에 구분선, 세션 안내선은 프로젝트 색.
+    // 프로젝트 묶: 첫 묶음이 아니면 위에 구분선, 세션 안내선은 프로젝트 색.
     Widget project(ProjectSummary pr, {required int index}) {
       final first = index == 0;
       final body = _projectBody(
@@ -436,7 +436,7 @@ class _SidebarState extends State<Sidebar> {
         _MenuEntry(L.projectsRemove, Icons.link_off, () => _confirmRemove(context, pr), danger: true),
       ],
     );
-    // 그룹에 든 세션을 프로젝트 줄에 놓으면 그룹에서 뺀다 (DESIGN.md 8.1 "세션 그룹" 옮기기). 끌기 제스처가 끊기지
+    // 그룹에 든 세션을 프로젝트 줄에 놓으면 그룹에서 뺀다. 끌기 제스처가 끊기지
     // 않게 늘 감싼다.
     final row = DragTarget<SidebarSessionDrag>(
       onWillAcceptWithDetails: (d) => d.data.session.projectId == pr.id && d.data.session.group != null,
@@ -519,7 +519,7 @@ class _SidebarState extends State<Sidebar> {
     );
     bool visible(Session s) =>
         !s.status.isFinished || showFinished || s.key == focusKey || openKeys.contains(s.key);
-    // 세션 그룹 (DESIGN.md 8.1 "세션 그룹" 모양 v2): 그룹 없는 세션이 맨 위(제목 줄 없이), 그다음 그룹 폴더들.
+    // 세션 그: 그룹 없는 세션이 맨 위(제목 줄 없이), 그다음 그룹 폴더들.
     // 그룹이 없으면 예전 모양.
     final sections = groupSessions(list, pr.groups);
     final order = [for (final g in pr.groups) g.id];
@@ -659,7 +659,7 @@ class _SidebarState extends State<Sidebar> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // 로고는 상단 바(제목 표시줄)로 옮겼다 (DESIGN.md 8.1 "M6.0 UI 개편").
+          // 로고는 상단 바(제목 표시줄)로 옮겼다.
           Expanded(
             child: body ?? CustomScrollView(
               key: _listKey,
@@ -733,7 +733,7 @@ class _SectionHeader extends StatelessWidget {
   }
 }
 
-/// 사이드바 맨 위 화면 메뉴 (DESIGN.md 8.1 "사이드바" 화면 메뉴, spec 2026-12-02-jira-easy §2.6): [세션 · 대시보드 · Jira].
+/// 사이드바 맨 위 화면 메뉴 (spec 2026-12-02-jira-easy §2.6): [세션 · 대시보드 · Jira].
 /// 지금 화면을 강조하고 누르면 `setView`. 연결된 동안만 보이고, Jira 줄은 Jira 계정이 있을 때만(안 읽은 알림 수 배지).
 /// 아래에 구분선. 키는 `view-sessions`·`view-dashboard`·`view-jira`.
 class _ViewMenu extends StatelessWidget {
@@ -993,7 +993,7 @@ class _ProjectRow extends StatefulWidget {
   final bool quickStarting;
   final List<_MenuEntry>? menu;
 
-  /// 대기 세션이 있으면 줄 오른쪽에 대기 수 배지 (개별 프로젝트 줄, DESIGN.md 8.1 "사이드바 개편").
+  /// 대기 세션이 있으면 줄 오른쪽에 대기 수 배지 (개별 프로젝트 줄).
   final bool waitingBadge;
 
   /// 대기 배지의 접근성 라벨 (종류별 "승인 대기: N, 입력 대기: N"). 숫자만 읽히지 않게.
@@ -1110,7 +1110,7 @@ class _ProjectRowState extends State<_ProjectRow> {
       );
     }
 
-    // 오른쪽 클릭 = [⋯]와 같은 메뉴를 누른 자리에 (DESIGN.md 8.1 "세션 그룹" 오른쪽 클릭 메뉴).
+    // 오른쪽 클릭 = [⋯]와 같은 메뉴를 누른 자리에.
     final menuItems = [
       for (final m in widget.menu!)
         MenuItemButton(
@@ -1198,7 +1198,7 @@ class _ProjectRowState extends State<_ProjectRow> {
   }
 }
 
-/// 사이드바에서 끄는 프로젝트 (DESIGN.md 8.1 "사이드바 개편" 순서 바꾸기). 놓일 자리는 사이드바가 포인터로 고른다.
+/// 사이드바에서 끄는 프로젝트. 놓일 자리는 사이드바가 포인터로 고른다.
 class _ProjectDragData {
   const _ProjectDragData(this.id);
   final String id;
@@ -1411,7 +1411,7 @@ class ConnectionIndicator extends StatelessWidget {
   }
 }
 
-/// 트리 세션 줄에 세션 그룹 동작을 붙인다 (DESIGN.md 8.1 "세션 그룹"): 오른쪽 클릭 → "그룹으로 옮기기",
+/// 트리 세션 줄에 세션 그룹 동작을 붙인: 오른쪽 클릭 → "그룹으로 옮기기",
 /// 그룹이 있는 프로젝트면 끌어서 그룹 줄에 놓기. 왼쪽 클릭은 그대로 그 세션 열기.
 class _GroupableSessionRow extends StatelessWidget {
   const _GroupableSessionRow({
@@ -1475,7 +1475,7 @@ class _GroupableSessionRow extends StatelessWidget {
           ],
           child: Text(L.groupMoveTo),
         ),
-        // 2026-12-04 사용자 요청: 탭 메뉴와 같은 이름 바꾸기 · 경로 복사 · 중지 (DESIGN.md 8.1 "세션 그룹" 오른쪽 클릭 메뉴).
+        // 2026-12-04 사용자 요청: 탭 메뉴와 같은 이름 바꾸기 · 경로 복사 · 중지.
         MenuItemButton(
           style: pwMenuItemStyle(context),
           leadingIcon: const Icon(Icons.edit_outlined, size: 15),

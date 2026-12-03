@@ -1,4 +1,4 @@
-// 펫 설정 저장/불러오기 (DESIGN.md 8.1 "펫 (앱)" 저장). app_settings.json의 다른 필드를 지우지 않는다.
+// 펫 설정 저장/불러오기. app_settings.json의 다른 필드를 지우지 않는다.
 
 import 'dart:convert';
 import 'dart:io';

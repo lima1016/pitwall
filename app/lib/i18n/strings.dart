@@ -1,4 +1,4 @@
-// 화면 문구 사전의 공통 모양 (DESIGN.md 8.1 "언어"). 한국어(ko.dart)와 영어(en.dart)가 이 클래스를 구현한다.
+// 화면 문구 사전의 공통 모양. 한국어(ko.dart)와 영어(en.dart)가 이 클래스를 구현한다.
 // 키를 하나 더하면 두 사전 모두 구현해야 컴파일된다 (빠진 키는 컴파일 오류).
 // 화면은 `L.키`로 지금 언어의 사전을 읽는다. 언어를 바꾸는 것은 `setLanguage` 하나뿐이다.
 
@@ -119,7 +119,7 @@ abstract class Strings {
   /// 탭 오른쪽 클릭 메뉴: 그 세션의 작업 폴더 경로를 클립보드로.
   String get tabCopyPath;
 
-  /// 탭 오른쪽 클릭 메뉴: 세션 이름 바꾸기 (DESIGN.md 8.1 "탭 이름 바꾸기"). 창 제목·저장 버튼도 같이 쓴다.
+  /// 탭 오른쪽 클릭 메뉴: 세션 이름 바꾸기. 창 제목·저장 버튼도 같이 쓴다.
   String get tabRename;
   String get tabRenameSave;
 
@@ -127,7 +127,7 @@ abstract class Strings {
   String get tabRenameTooLong;
   String renameFailed(String m);
 
-  /// 세션 그룹 (DESIGN.md 8.1 "세션 그룹"): 프로젝트 [⋯] "새 그룹", 세션 오른쪽 클릭 "그룹으로 옮기기",
+  /// 세션 그: 프로젝트 [⋯] "새 그룹", 세션 오른쪽 클릭 "그룹으로 옮기기",
   /// 그룹 줄 [⋯] "그룹 풀기", "그룹 없음" 줄, 이름 창의 [만들기], 실패 배너.
   String get groupNew;
   String get groupNewEllipsis;
@@ -136,7 +136,7 @@ abstract class Strings {
   String get groupUngroup;
   String groupFailed(String m);
 
-  /// 크게 보기 오른쪽 worktree 패널 (DESIGN.md 8.1 "분할 화면" 2026-12-01 오른쪽 패널).
+  /// 크게 보기 오른쪽 worktree 패널.
   String get rpNewWorktree;
   String get rpStartHere;
   String get rpNow;
@@ -149,7 +149,7 @@ abstract class Strings {
   String get rpUnclassified;
   String rpLoadFailed(String m);
 
-  /// 오른쪽 패널 파일 탭과 파일 시트 (DESIGN.md 8.1 "2026-12-01 오른쪽 패널 파일 탭").
+  /// 오른쪽 패널 파일 탭과 파일 시트.
   String get rpTabFiles;
   String filesCurrent(String name);
   String get filesNotWorktree;
@@ -168,7 +168,7 @@ abstract class Strings {
   String get fileSkippedTooLarge;
   String fileLoadFailed(String m);
 
-  /// 오른쪽 worktree 패널의 합치기·정리 (DESIGN.md M6.1 "worktree 동작").
+  /// 오른쪽 worktree 패널의 합치기·정리.
   String get rpCleanup;
   String get rpSessionOpen;
   String get rpSessionDelete;
@@ -178,7 +178,7 @@ abstract class Strings {
   String rpCleanedKeptBranch(String branch);
   String rpOpFailed(String m);
 
-  /// 정리 가능 표시와 [모두 정리] (DESIGN.md M6.1 "정리 가능 표시").
+  /// 정리 가능 표시와 [모두 정리].
   String get rpCleanable;
   String get rpCleanableTip;
   String get rpCleanupAll;
@@ -196,7 +196,7 @@ abstract class Strings {
   String artifactCopyFailed(String file, String m);
   String rpCleanedSome(int done, int failed, String firstError);
 
-  // Claude Code hook 연결 (DESIGN.md 8.1 "Claude Code 연결 카드", #40)
+  // Claude Code hook 연결 (#40)
   String get hooksCardTitle;
   String get hooksCardTitleOutdated;
   String get hooksCardBody;
@@ -232,7 +232,7 @@ abstract class Strings {
   String get themeDark;
   String get themeSystem;
 
-  // 언어 (DESIGN.md 8.1 "언어"). 언어 이름은 어느 사전에서나 그 언어 자신의 말로 쓴다(못 읽는 언어로 바뀌어도 되돌릴 수 있게).
+  // 언어. 언어 이름은 어느 사전에서나 그 언어 자신의 말로 쓴다(못 읽는 언어로 바뀌어도 되돌릴 수 있게).
   // 한글은 ko.dart에만 두므로 영어 사전은 `languageKo`를 한국어 사전에서 빌린다.
   String get languageLabel;
   String get languageSystem;
@@ -483,7 +483,7 @@ abstract class Strings {
   String get petErrPicker;
   String get petPickerFilter;
 
-  // M6.0 UI 개편 (DESIGN.md 8.1 "M6.0 UI 개편")
+  // M6.0 UI 개편
   // 창 버튼
   String get windowMinimize;
   String get windowMaximize;
@@ -835,7 +835,7 @@ abstract class Strings {
   /// 작업 중 카드: "12분째".
   String elapsedFor(Duration d);
 
-  // 2026-12-01 UX 다듬기 (DESIGN.md 8.1)
+  // 2026-12-01 UX 다듬기
   String get codeExpand;
   String get codeCollapse;
   String afterAnswerNext(String name);

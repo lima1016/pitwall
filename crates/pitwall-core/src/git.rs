@@ -387,7 +387,7 @@ pub fn current_branch(dir: &Path) -> Option<String> {
     (!name.is_empty() && name != "HEAD").then(|| name.to_owned())
 }
 
-// ---- worktree 합치기·정리 (DESIGN.md M6.1 "worktree 동작") ----
+// ---- worktree 합치기·정리 ----
 // 사용자가 누를 때만 부른다. 막히는 조건이면 아무것도 바꾸지 않고 돌려준다.
 
 /// worktree 정리 실패.
@@ -462,7 +462,7 @@ fn is_ancestor(dir: &Path, a: &str, b: &str) -> bool {
     git(dir, &["merge-base", "--is-ancestor", a, b]).is_some()
 }
 
-/// 지워도 잃을 게 없는 worktree 경로 (DESIGN.md M6.1 "정리 가능 표시"). 읽기만 한다.
+/// 지워도 잃을 게 없는 worktree 경로. 읽기만 한다.
 /// 메인 폴더·bare·detached가 아니고, `live`가 false고, 브랜치가 메인 폴더 HEAD의 조상이고
 /// (합쳐졌거나 새 커밋 없음), 커밋 안 된 변경(추적 안 된 파일 포함)이 없을 때.
 /// [`remove_worktree`]와 같은 판단 함수를 쓴다. 판단할 수 없는 worktree(폴더 없음 등)는 빼고,
@@ -1002,7 +1002,7 @@ pub(crate) mod tests {
         assert!(branch_exists(&repo, "wip"));
     }
 
-    /// 정리 가능 (DESIGN.md M6.1 "정리 가능 표시"): 지워도 잃을 게 없는 worktree만.
+    /// 정리 가: 지워도 잃을 게 없는 worktree만.
     #[test]
     fn cleanable_lists_only_worktrees_that_lose_nothing() {
         let dir = tempfile::tempdir().unwrap();

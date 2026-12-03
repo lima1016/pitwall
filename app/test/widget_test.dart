@@ -269,7 +269,7 @@ void main() {
     expect(c.retries, 1);
   });
 
-  // M6.0 카드 (DESIGN.md 8.1 "M6.0 UI 개편" 보드): 마지막 지시는 카드에서 빠지고(크게 보기에 있다)
+  // M6.0 카: 마지막 지시는 카드에서 빠지고(크게 보기에 있다)
   // 현재 활동은 "도구"와 "대상"으로 나눠 보인다. 완료 묶음은 목록 줄이다(board_test).
   testWidgets('카드: 이름, 프로젝트, 브랜치. 상태 글자·현재 활동은 없다(2026-12-02)', (tester) async {
     await pumpApp(
@@ -591,7 +591,7 @@ void main() {
   });
 
   group('테마', () {
-    // M6.0: 테마 전환은 설정 창 "일반"에 있다 (DESIGN.md 8.1 "M6.0 UI 개편").
+    // M6.0: 테마 전환은 설정 창 "일반"에 있다.
     testWidgets('설정 창의 [라이트] [다크] [시스템] 전환', (tester) async {
       final theme = ThemeController(SettingsStore(null));
       tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
