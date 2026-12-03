@@ -174,9 +174,39 @@ impl Accounts {
         Some((account, secret))
     }
 
+    /// `gh`가 이 호스트에 로그인돼 있는가 (PR/CI, M6.5-3). 확인한 적이 없을 때만 `gh`를 한 번 실행한다.
+    pub(crate) async fn github_has_host(&self, host: &str) -> bool {
+        let cached = lock(&self.github).clone();
+        let status = match cached {
+            Some(s) => s,
+            None => self.check_github().await,
+        };
+        matches!(status, GhStatus::Hosts(hosts) if hosts.iter().any(|h| h.ok && h.host.eq_ignore_ascii_case(host)))
+    }
+
+    /// 이 호스트의 확인된 GitLab 계정과 토큰 (PR/CI, M6.5-3). 토큰을 못 읽으면 None.
+    pub(crate) async fn gitlab_for_host(&self, host: &str) -> Option<(Account, Secret)> {
+        let account = lock(&self.list)
+            .iter()
+            .find(|a| {
+                a.provider == Provider::Gitlab
+                    && a.login.is_some()
+                    && url_host(&a.base_url).eq_ignore_ascii_case(host)
+            })
+            .cloned()?;
+        let id = account.id;
+        let secret = self.blocking_secrets(move |s| s.get(id)).await.ok()??;
+        Some((account, secret))
+    }
+
     /// 외부 요청 동시 제한(연결된 계정 확인과 Jira 알림이 같이 쓴다).
     pub(crate) fn gate(&self) -> Arc<Semaphore> {
         self.gate.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_github_for_tests(&self, status: GhStatus) {
+        *lock(&self.github) = Some(status);
     }
 
     #[cfg(test)]
@@ -312,6 +342,13 @@ impl Accounts {
         *lock(&self.github) = Some(status.clone());
         status
     }
+}
+
+/// `https://host[:port]/path`의 호스트.
+fn url_host(base: &str) -> &str {
+    let rest = base.split_once("://").map_or(base, |(_, r)| r);
+    let authority = rest.split('/').next().unwrap_or("");
+    authority.split(':').next().unwrap_or("")
 }
 
 fn with_status(account: &Account, checked: Option<&Checked>) -> Value {

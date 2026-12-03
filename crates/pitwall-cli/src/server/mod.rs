@@ -3,6 +3,7 @@
 mod accounts;
 mod api;
 pub mod auth;
+mod forge;
 mod jira;
 mod jira_workspace;
 mod restore;
@@ -98,6 +99,8 @@ pub struct AppState {
     pub jira_ws: Arc<jira_workspace::JiraWorkspace>,
     /// 지금 붙어 있는 `/ws` 연결 수. Jira 알림은 0이면 묻지 않는다.
     pub ws_clients: Arc<std::sync::atomic::AtomicUsize>,
+    /// PR/CI용 `gh` (M6.5-3). 테스트 빌드 기본값은 `gh` 없음.
+    pub forge_gh: Arc<dyn pitwall_core::forge::github::GhCli>,
 }
 
 impl AppState {
@@ -153,6 +156,11 @@ impl AppState {
                 jira_workspace::JiraWorkspace::system()
             }),
             ws_clients: Arc::default(),
+            forge_gh: if cfg!(test) {
+                Arc::new(forge::NoGhCli)
+            } else {
+                Arc::new(pitwall_core::forge::github::SystemGhCli)
+            },
         }
     }
 
@@ -280,6 +288,11 @@ pub fn router(state: AppState) -> Router {
             post(restore::resume),
         )
         .route("/api/sessions/{id}/adopt", post(restore::adopt))
+        .route(
+            "/api/sessions/{id}/pr",
+            get(forge::get_pr).post(forge::create_pr),
+        )
+        .route("/api/sessions/{id}/pr/log", get(forge::job_log))
         .route("/api/maintenance/disk", get(api::disk_scan))
         .route("/api/maintenance/disk/clean", post(api::disk_clean))
         .route("/api/status", get(api::server_status))
@@ -762,6 +775,221 @@ mod tests {
 
     fn parse(body: &str) -> serde_json::Value {
         serde_json::from_str(body).unwrap()
+    }
+
+    // ---- PR/CI (M6.5-3) ----
+
+    /// 인자로 답을 고르는 가짜 `gh`. `pr list`는 만들기 전엔 빈 목록, 뒤엔 PR 하나.
+    struct ScriptGh {
+        created: std::sync::Mutex<Vec<(Vec<String>, Option<String>)>>,
+    }
+
+    impl pitwall_core::forge::github::GhCli for ScriptGh {
+        fn run(
+            &self,
+            _dir: &std::path::Path,
+            args: &[&str],
+            stdin: Option<&str>,
+            _t: Duration,
+        ) -> Result<pitwall_core::forge::RunOut, pitwall_core::forge::ForgeError> {
+            let out = |code: i32, stdout: &str| pitwall_core::forge::RunOut {
+                code: Some(code),
+                stdout: stdout.into(),
+                stderr: String::new(),
+            };
+            let made = !self.created.lock().unwrap().is_empty();
+            Ok(match args[..2] {
+                ["pr", "list"] if made => out(
+                    0,
+                    r#"[{"number":9,"title":"t","state":"OPEN","isDraft":true,"url":"https://github.com/a/b/pull/9"}]"#,
+                ),
+                ["pr", "list"] => out(0, "[]"),
+                ["pr", "create"] => {
+                    self.created.lock().unwrap().push((
+                        args.iter().map(|a| a.to_string()).collect(),
+                        stdin.map(str::to_owned),
+                    ));
+                    out(0, "https://github.com/a/b/pull/9\n")
+                }
+                ["pr", "checks"] => out(
+                    8,
+                    r#"[{"name":"test","state":"FAILURE","bucket":"fail","link":"https://github.com/a/b/actions/runs/1/job/2","workflow":"ci"}]"#,
+                ),
+                ["run", "view"] => out(0, "test\tstep\t2026-12-04T00:00:00.0000000Z boom\n"),
+                _ => out(1, ""),
+            })
+        }
+    }
+
+    fn git_id(dir: &std::path::Path, args: &[&str]) {
+        let o = pitwall_core::process::command("git")
+            .arg("-C")
+            .arg(dir)
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.com",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            o.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    }
+
+    /// `origin`은 github.com 주소(읽기)이고 푸시는 로컬 bare 저장소로 가는 작업 폴더. 브랜치에 커밋 1개.
+    fn github_repo(root: &std::path::Path) -> std::path::PathBuf {
+        let bare = root.join("remote.git");
+        std::fs::create_dir_all(&bare).unwrap();
+        git_id(&bare, &["init", "-q", "--bare", "-b", "main"]);
+        let repo = root.join("app");
+        std::fs::create_dir_all(&repo).unwrap();
+        git_id(&repo, &["init", "-q", "-b", "main"]);
+        git_id(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
+        git_id(
+            &repo,
+            &["remote", "add", "origin", "https://github.com/a/b.git"],
+        );
+        git_id(
+            &repo,
+            &[
+                "remote",
+                "set-url",
+                "--push",
+                "origin",
+                bare.to_str().unwrap(),
+            ],
+        );
+        git_id(&repo, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        git_id(
+            &repo,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/main",
+            ],
+        );
+        git_id(&repo, &["checkout", "-q", "-b", "issue-142-login"]);
+        git_id(
+            &repo,
+            &["commit", "-q", "--allow-empty", "-m", "fix: 재시도"],
+        );
+        repo
+    }
+
+    #[tokio::test]
+    async fn pr_is_null_without_a_connected_host_and_404_without_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = pitwall_core::paths::normalize(dir.path());
+        let repo = github_repo(&root);
+        let st = state(&root);
+        let tag = uuid::Uuid::new_v4();
+        st.board.register_owned(tag, repo, None, chrono::Utc::now());
+        // gh 로그인 호스트가 없다 → 칸 없음(외부 요청 없음).
+        st.accounts
+            .set_github_for_tests(pitwall_core::accounts::github::GhStatus::Hosts(vec![]));
+        let get = |p: String| authed("GET", &p).body(Body::empty()).unwrap();
+        let (s, _, body) = send(&st, get(format!("/api/sessions/{tag}/pr"))).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(parse(&body), json!({ "forge": null }));
+        let (s, _, _) = send(&st, get("/api/sessions/nope/pr".into())).await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+        let r = req("GET", &format!("/api/sessions/{tag}/pr"))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::UNAUTHORIZED);
+    }
+
+    /// 끝-끝: PR 없음 → 만들기(푸시 + gh pr create, 본문은 stdin) → PR·CI 실패 → 실패 로그.
+    #[tokio::test]
+    async fn github_pr_push_create_checks_and_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = pitwall_core::paths::normalize(dir.path());
+        let repo = github_repo(&root);
+        let mut st = state(&root);
+        let gh = Arc::new(ScriptGh {
+            created: Default::default(),
+        });
+        st.forge_gh = gh.clone();
+        st.accounts
+            .set_github_for_tests(pitwall_core::accounts::github::GhStatus::Hosts(vec![
+                pitwall_core::accounts::github::GhHost {
+                    host: "github.com".into(),
+                    login: "octo".into(),
+                    ok: true,
+                },
+            ]));
+        let tag = uuid::Uuid::new_v4();
+        st.board
+            .register_owned(tag, repo.clone(), None, chrono::Utc::now());
+
+        let (s, _, body) = send(
+            &st,
+            authed("GET", &format!("/api/sessions/{tag}/pr"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        let v = parse(&body);
+        assert_eq!(v["forge"], "github");
+        assert_eq!(v["branch"], "issue-142-login");
+        assert_eq!(v["base"], "main");
+        assert_eq!(v["ahead"], 1);
+        assert_eq!(v["pushed"], false);
+        assert_eq!(v["commits"], json!(["fix: 재시도"]));
+        assert_eq!(v["pr"], serde_json::Value::Null);
+
+        // 잘못된 제목은 아무것도 하지 않는다.
+        let post = |b: serde_json::Value| {
+            authed("POST", &format!("/api/sessions/{tag}/pr"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(b.to_string()))
+                .unwrap()
+        };
+        let (s, _, _) = send(&st, post(json!({ "base": "main", "title": " " }))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        assert!(gh.created.lock().unwrap().is_empty());
+
+        let (s, _, body) = send(
+            &st,
+            post(json!({ "base": "main", "title": "로그인 재시도", "body": "Closes #142", "draft": true })),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{body}");
+        let v = parse(&body);
+        assert_eq!(v["pushed"], true, "푸시했다");
+        assert_eq!(v["pr"]["number"], 9);
+        assert_eq!(v["checks"]["state"], "fail");
+        assert_eq!(v["checks"]["jobs"][0]["id"], "2");
+        let (args, stdin) = gh.created.lock().unwrap()[0].clone();
+        assert!(
+            args.contains(&"--title=로그인 재시도".to_owned())
+                && args.contains(&"--draft".to_owned())
+        );
+        assert_eq!(stdin.as_deref(), Some("Closes #142"));
+
+        // 이미 열린 PR이 있으면 다시 만들지 않는다.
+        let (s, _, body) = send(&st, post(json!({ "base": "main", "title": "또" }))).await;
+        assert_eq!(s, StatusCode::CONFLICT);
+        assert_eq!(parse(&body)["code"], "exists");
+        assert_eq!(gh.created.lock().unwrap().len(), 1);
+
+        let (s, _, body) = send(
+            &st,
+            authed("GET", &format!("/api/sessions/{tag}/pr/log?job=2"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(parse(&body)["text"], "boom");
     }
 
     #[tokio::test]
