@@ -995,14 +995,26 @@ impl Board {
         self.edit_config(&mut inner, |c| c.create_group(project_id, name))
     }
 
-    pub fn rename_group(
+    /// 그룹 이름 바꾸기·순서 옮기기를 한 번에 (`PATCH /api/projects/:id/groups/:group_id`). 하나라도 실패하면
+    /// 아무것도 저장하지 않는다. 둘 다 없으면 `GroupNotFound`(API가 먼저 400으로 막는다).
+    pub fn update_group(
         &self,
         project_id: &str,
         group_id: &str,
-        name: &str,
+        name: Option<&str>,
+        position: Option<usize>,
     ) -> Result<SessionGroup, BoardError> {
         let mut inner = self.lock();
-        self.edit_config(&mut inner, |c| c.rename_group(project_id, group_id, name))
+        self.edit_config(&mut inner, |c| {
+            let mut group = None;
+            if let Some(name) = name {
+                group = Some(c.rename_group(project_id, group_id, name)?);
+            }
+            if let Some(position) = position {
+                group = Some(c.move_group(project_id, group_id, position)?);
+            }
+            group.ok_or(GroupError::GroupNotFound)
+        })
     }
 
     /// 그룹 풀기. 그 그룹의 세션은 "그룹 없음"이 되고 바로 알린다. 세션은 멈추지 않는다.
@@ -1357,9 +1369,12 @@ mod tests {
         );
 
         // 그룹 이름 바꾸기는 세션에 영향이 없다.
-        assert_eq!(b.rename_group(&p.id, &g.id, "CS").unwrap().name, "CS");
+        assert_eq!(
+            b.update_group(&p.id, &g.id, Some("CS"), None).unwrap().name,
+            "CS"
+        );
         assert!(matches!(
-            b.rename_group(&p.id, "nope", "x"),
+            b.update_group(&p.id, "nope", Some("x"), None),
             Err(BoardError::Group(GroupError::GroupNotFound))
         ));
 

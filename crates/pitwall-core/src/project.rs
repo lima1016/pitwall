@@ -295,6 +295,25 @@ impl Config {
         Ok(group.clone())
     }
 
+    /// 그룹을 목록의 [position] 자리(옮긴 뒤 기준, 0부터)로 옮긴다. 끝을 넘으면 맨 끝.
+    pub fn move_group(
+        &mut self,
+        project_id: &str,
+        group_id: &str,
+        position: usize,
+    ) -> Result<SessionGroup, GroupError> {
+        let entry = self.entry_mut(project_id)?;
+        let from = entry
+            .groups
+            .iter()
+            .position(|g| g.id == group_id)
+            .ok_or(GroupError::GroupNotFound)?;
+        let group = entry.groups.remove(from);
+        let to = position.min(entry.groups.len());
+        entry.groups.insert(to, group.clone());
+        Ok(group)
+    }
+
     pub fn delete_group(&mut self, project_id: &str, group_id: &str) -> Result<(), GroupError> {
         let entry = self.entry_mut(project_id)?;
         let before = entry.groups.len();
@@ -442,6 +461,23 @@ done = false
             cfg.rename_group(&p.id, "nope", "x"),
             Err(GroupError::GroupNotFound)
         );
+
+        // 순서 옮기기 (v2): 자리는 옮긴 뒤 목록에서의 위치, 끝을 넘으면 맨 끝.
+        let c = cfg.create_group(&p.id, "리뷰").unwrap();
+        let order = |cfg: &Config| -> Vec<String> {
+            cfg.groups(&p.id).iter().map(|g| g.id.clone()).collect()
+        };
+        cfg.move_group(&p.id, &c.id, 0).unwrap();
+        assert_eq!(order(&cfg), [c.id.clone(), a.id.clone(), b.id.clone()]);
+        cfg.move_group(&p.id, &c.id, 99).unwrap();
+        assert_eq!(order(&cfg), [a.id.clone(), b.id.clone(), c.id.clone()]);
+        cfg.move_group(&p.id, &a.id, 1).unwrap();
+        assert_eq!(order(&cfg), [b.id.clone(), a.id.clone(), c.id.clone()]);
+        assert_eq!(
+            cfg.move_group(&p.id, "nope", 0),
+            Err(GroupError::GroupNotFound)
+        );
+        cfg.delete_group(&p.id, &c.id).unwrap();
 
         cfg.save(&path).unwrap();
         assert_eq!(Config::load(&path).unwrap(), cfg);

@@ -535,6 +535,13 @@ pub struct GroupName {
     name: String,
 }
 
+/// `PATCH /api/projects/:id/groups/:group_id` 본문. 둘 다 없으면 400.
+#[derive(Deserialize)]
+pub struct UpdateGroup {
+    name: Option<String>,
+    position: Option<usize>,
+}
+
 /// `POST /api/projects/:id/groups` — 세션 그룹 만들기 (DESIGN.md 8.1 "세션 그룹").
 pub async fn create_group(
     State(st): State<AppState>,
@@ -549,14 +556,22 @@ pub async fn create_group(
     }
 }
 
-/// `PATCH /api/projects/:id/groups/:group_id` — 그룹 이름 바꾸기.
-pub async fn rename_group(
+/// `PATCH /api/projects/:id/groups/:group_id` — 그룹 이름 바꾸기·순서 옮기기.
+pub async fn update_group(
     State(st): State<AppState>,
     Path((id, group)): Path<(String, String)>,
-    Json(body): Json<GroupName>,
+    Json(body): Json<UpdateGroup>,
 ) -> Response {
+    if body.name.is_none() && body.position.is_none() {
+        return error(StatusCode::BAD_REQUEST, "name 또는 position이 필요합니다");
+    }
     let s = st.clone();
-    match blocking(move || s.board.rename_group(&id, &group, &body.name)).await {
+    match blocking(move || {
+        s.board
+            .update_group(&id, &group, body.name.as_deref(), body.position)
+    })
+    .await
+    {
         Some(Ok(group)) => Json(group).into_response(),
         Some(Err(e)) => board_error(e),
         None => internal(),

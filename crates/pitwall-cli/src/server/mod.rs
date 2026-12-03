@@ -254,7 +254,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/projects/{id}/groups", post(api::create_group))
         .route(
             "/api/projects/{id}/groups/{group}",
-            patch(api::rename_group).delete(api::delete_group),
+            patch(api::update_group).delete(api::delete_group),
         )
         .route(
             "/api/projects/{id}/memory",
@@ -1014,6 +1014,35 @@ mod tests {
         )
         .await;
         assert_eq!(s, StatusCode::NOT_FOUND);
+
+        // 순서 옮기기: position만 보내면 이름은 그대로. 둘 다 없으면 400.
+        let (s, _, body) = send(&st, json_req("POST", &groups, json!({"name": "개발"}))).await;
+        assert_eq!(s, StatusCode::CREATED, "{body}");
+        let g2 = parse(&body)["id"].as_str().unwrap().to_owned();
+        let (s, _, body) = send(
+            &st,
+            json_req("PATCH", &format!("{groups}/{g2}"), json!({"position": 0})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(parse(&body)["name"], "개발");
+        let (_, _, body) = send(
+            &st,
+            authed("GET", "/api/projects").body(Body::empty()).unwrap(),
+        )
+        .await;
+        assert_eq!(
+            parse(&body)[0]["groups"],
+            json!([{"id": g2, "name": "개발"}, {"id": g, "name": "CS"}])
+        );
+        let (s, _, _) = send(&st, json_req("PATCH", &format!("{groups}/{g2}"), json!({}))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        let (s, _, _) = send(
+            &st,
+            json_req("DELETE", &format!("{groups}/{g2}"), json!({})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NO_CONTENT);
 
         // 옮기기: 그룹만 보내면 이름은 그대로. 빈 본문은 아무것도 바꾸지 않는다.
         let (s, _, body) = send(
