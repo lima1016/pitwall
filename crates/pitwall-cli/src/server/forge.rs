@@ -227,27 +227,31 @@ pub async fn create_pr(
     };
     let gh: Arc<dyn GhCli> = st.forge_gh.clone();
     let (body_text, draft) = (req.body, req.draft);
-    let done = tokio::task::spawn_blocking(move || -> Result<Value, Response> {
+    let done = tokio::task::spawn_blocking(move || -> Result<Value, Box<Response>> {
         let Some(state) = forge::branch_state(&dir) else {
-            return Err(err(StatusCode::CONFLICT, "no_branch", "not on a branch"));
+            return Err(Box::new(err(
+                StatusCode::CONFLICT,
+                "no_branch",
+                "not on a branch",
+            )));
         };
         if state.branch == state.base || state.ahead == 0 {
-            return Err(err(
+            return Err(Box::new(err(
                 StatusCode::CONFLICT,
                 "no_commits",
                 "no commits to propose",
-            ));
+            )));
         }
         if let Some(pr) = t
             .find(gh.as_ref(), &dir, &state.branch)
-            .map_err(forge_err)?
+            .map_err(|e| Box::new(forge_err(e)))?
             && pr.state == forge::PrState::Open
         {
-            return Err(err(
+            return Err(Box::new(err(
                 StatusCode::CONFLICT,
                 "exists",
                 "a pull request already exists",
-            ));
+            )));
         }
         if !state.pushed {
             forge::push(&dir, &state.branch).map_err(|e| {
@@ -256,7 +260,7 @@ pub async fn create_pr(
                     PushError::Timeout => StatusCode::GATEWAY_TIMEOUT,
                     _ => StatusCode::BAD_GATEWAY,
                 };
-                err(status, e.code(), e)
+                Box::new(err(status, e.code(), e))
             })?;
         }
         match &t {
@@ -277,13 +281,13 @@ pub async fn create_pr(
                 .create_mr(&state.branch, &base, &title, &body_text, draft)
                 .map(|_| ()),
         }
-        .map_err(forge_err)?;
-        snapshot(gh.as_ref(), &dir, &t, &host).map_err(forge_err)
+        .map_err(|e| Box::new(forge_err(e)))?;
+        snapshot(gh.as_ref(), &dir, &t, &host).map_err(|e| Box::new(forge_err(e)))
     })
     .await;
     match done {
         Ok(Ok(v)) => (StatusCode::CREATED, Json(v)).into_response(),
-        Ok(Err(resp)) => resp,
+        Ok(Err(resp)) => *resp,
         Err(_) => err(StatusCode::INTERNAL_SERVER_ERROR, "other", "internal error"),
     }
 }
