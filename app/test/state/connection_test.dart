@@ -312,6 +312,71 @@ void main() {
     expect(server.wsHeaders, isNotEmpty);
   });
 
+  group('붙었다가 서버가 죽으면 다시 연결 몇 번 뒤 serverDown([다시 시도]). 스스로 띄우지 않는다', () {
+    BoardController makeWithEnsure(Future<bool> Function() ensure) => controller = BoardController(
+      loadRuntime: () => readRuntimeFile(rtFile),
+      backoff: (_) => const Duration(milliseconds: 20),
+      ensureServer: ensure,
+    );
+
+    test('연속 실패가 serverGoneAfter번이면 serverDown. ensureServer는 다시 부르지 않는다', () async {
+      writeRuntime(server.port);
+      var calls = 0;
+      final c = makeWithEnsure(() async {
+        calls++;
+        return true;
+      })..start();
+      await until(() => c.status == ConnectionStatus.open);
+
+      await server.stop();
+      rtFile.deleteSync(); // 서버가 죽었다: runtime.json도 없다.
+      await until(() => c.status == ConnectionStatus.serverDown, what: 'server gone');
+      expect(c.downReason, DownReason.noRuntime);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(c.status, ConnectionStatus.serverDown, reason: '뒤에서 다시 붙어 보는 동안에도 serverDown을 유지한다');
+      expect(calls, 1, reason: '사용자가 끈 서버를 스스로 되살리지 않는다');
+
+      // 사용자가 서버를 다시 켜면 그대로 붙는다.
+      server = FakeServer();
+      await server.start();
+      writeRuntime(server.port);
+      await until(() => c.status == ConnectionStatus.open, what: 'reconnect in background');
+      expect(calls, 1);
+    });
+
+    test('그 상태의 [다시 시도]는 ensureServer부터 다시 탄다', () async {
+      writeRuntime(server.port);
+      var calls = 0;
+      final c = makeWithEnsure(() async {
+        calls++;
+        if (calls > 1) {
+          server = FakeServer();
+          await server.start();
+          writeRuntime(server.port);
+        }
+        return true;
+      })..start();
+      await until(() => c.status == ConnectionStatus.open);
+      await server.stop();
+      rtFile.deleteSync();
+      await until(() => c.status == ConnectionStatus.serverDown, what: 'server gone');
+
+      c.retry();
+      await until(() => c.status == ConnectionStatus.open, what: 'retry');
+      expect(calls, 2);
+    });
+
+    test('토큰 거절(unauthorized)은 서버가 살아 있다는 뜻이라 다시 연결 중으로 둔다', () async {
+      writeRuntime(server.port);
+      final c = makeWithEnsure(() async => true)..start();
+      await until(() => c.status == ConnectionStatus.open);
+      writeRuntime(server.port, 'wrong-token-zzz');
+      await server.dropSockets();
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      expect(c.status, ConnectionStatus.reconnecting);
+    });
+  });
+
   test('runtime.json이 없으면 서버 없음(noRuntime), 다시 시도하면 붙는다', () async {
     final c = make()..start();
     await until(() => c.status == ConnectionStatus.serverDown);
