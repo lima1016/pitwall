@@ -43,15 +43,23 @@ pub fn run(event: &str, session: bool) {
     // pitwall이 띄운 claude면 spawn 때 심은 tag를 물려받는다 (DESIGN.md 4.5).
     let tag = tag_from(std::env::var(pitwall_core::pty::SESSION_TAG_ENV).ok());
     let mut stdout = std::io::stdout().lock();
-    let _ = deliver_with(
-        &rt,
-        event,
-        &body,
-        tag.as_deref(),
-        session,
-        timeout_for(event),
-        &mut stdout,
-    );
+    let _ = deliver_if_running(&rt, event, &body, tag.as_deref(), session, &mut stdout);
+}
+
+/// `runtime.json`을 쓴 서버 프로세스가 끝났으면 접속하지 않고 끝낸다(강제 종료로 남은 파일).
+/// 살아 있을 수 있으면 [`deliver_with`].
+fn deliver_if_running(
+    rt: &Runtime,
+    event: &str,
+    body: &[u8],
+    tag: Option<&str>,
+    session: bool,
+    out: &mut impl Write,
+) -> Result<(), ureq::Error> {
+    if !rt.server_process_alive() {
+        return Ok(());
+    }
+    deliver_with(rt, event, body, tag, session, timeout_for(event), out)
 }
 
 fn timeout_for(event: &str) -> Duration {
@@ -125,6 +133,7 @@ fn decision_output(status: u16, body: &str) -> Option<&str> {
 /// 서버로 보내는 클라이언트. 프록시를 쓰지 않는다 ([`runtime::loopback_config`]).
 fn agent(timeout: Duration) -> ureq::Agent {
     runtime::loopback_config()
+        .timeout_connect(Some(runtime::EVENT_CONNECT_TIMEOUT))
         .timeout_global(Some(timeout))
         .build()
         .into()
@@ -263,6 +272,58 @@ mod tests {
         let a = agent(SEND_TIMEOUT);
         assert!(a.config().proxy().is_none());
         assert_eq!(a.config().timeouts().global, Some(SEND_TIMEOUT));
+        // pid가 재사용돼 살아 있어 보여도 닫힌 포트 접속에 전송 시간을 다 쓰지 않는다.
+        assert_eq!(
+            a.config().timeouts().connect,
+            Some(runtime::EVENT_CONNECT_TIMEOUT)
+        );
+        assert!(runtime::EVENT_CONNECT_TIMEOUT < SEND_TIMEOUT);
+    }
+
+    /// 강제 종료로 남은 `runtime.json`: 서버 프로세스가 끝났으면 접속하지 않는다.
+    #[cfg(windows)]
+    #[test]
+    fn dead_server_pid_skips_the_connection() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut child = std::process::Command::new("cmd")
+            .args(["/c", "exit 0"])
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        child.wait().unwrap();
+        let dead = Runtime {
+            port,
+            token: "t".into(),
+            pid,
+        };
+        let start = std::time::Instant::now();
+        let mut out = Vec::new();
+        deliver_if_running(&dead, PERMISSION_EVENT, b"{}", None, false, &mut out).unwrap();
+        assert!(start.elapsed() < Duration::from_millis(100));
+        assert!(out.is_empty());
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(
+            listener
+                .accept()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::WouldBlock),
+            "접속하지 않아야 한다"
+        );
+        drop(child);
+    }
+
+    #[test]
+    fn live_server_pid_still_delivers() {
+        let (port, server) = serve_one(no_content());
+        let live = Runtime {
+            port,
+            token: "t".into(),
+            pid: std::process::id(),
+        };
+        let mut out = Vec::new();
+        deliver_if_running(&live, "Stop", b"{}", None, false, &mut out).unwrap();
+        assert!(server.join().unwrap().starts_with("POST /hooks/Stop "));
     }
 
     #[test]

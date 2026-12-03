@@ -207,6 +207,7 @@ curl 대신 자체 서브커맨드를 쓴다. Windows와 macOS에서 똑같이 �
 - 포트와 토큰은 `~/.pitwall/runtime.json`에서 읽는다 (서버가 시작할 때 쓴다). `PITWALL_HOME` 환경 변수로 `~/.pitwall` 위치를 바꿀 수 있다 (테스트용).
 - **서버가 꺼져 있거나 응답이 없으면 아무것도 출력하지 않고 exit 0.** Claude Code 작업을 절대 막지 않는다.
 - 일반 이벤트는 짧은 타임아웃(1초)으로 보내고 응답을 기다리지 않는다.
+- **남은 `runtime.json` (2026-12-04)**: 보내기 전에 파일의 `pid` 프로세스가 살아 있는지 본다(Windows `OpenProcess` + 종료 코드, `procs::is_alive`). 확실히 끝났으면 접속하지 않고 끝낸다. 권한이 없는 등 모르면 살아 있다고 보고 보낸다(Windows 밖은 늘 보낸다). 접속 타임아웃은 250 ms(`runtime::EVENT_CONNECT_TIMEOUT`)로 따로 둔다: Windows는 닫힌 루프백 포트 접속이 거부를 다시 시도해 약 2초 걸리므로, pid가 재사용돼 살아 있어 보여도 전송 타임아웃(1초)을 다 쓰지 않게 한다. `pitwall statusline`(4.5)도 같다. 앱이 서버를 강제 종료하면 파일이 남는데(7.2), 이게 없으면 이벤트마다 hook이 1초씩 걸렸다.
 - `PermissionRequest`만 응답을 기다린다 (4.4).
 - 본문은 4 MiB까지 보낸다. 넘으면 보내지 않는다. 서버 `/hooks/<event>`도 같은 상수로 한도를 둔다 (어긋나면 큰 권한 요청이 413으로 조용히 사라진다).
 - **프록시를 쓰지 않는다 (2026-12-04)**: `127.0.0.1`의 서버에 붙는 HTTP 클라이언트(`pitwall hook`, `pitwall statusline`, CLI 명령(4.7), 시작 때 health 확인)는 `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`를 따르지 않는다(`runtime::loopback_config`). ureq 기본 설정은 이 환경 변수를 읽고 루프백도 예외로 두지 않아, 그대로 두면 hook 본문(프롬프트·도구 입력), 토큰, 권한 결정이 프록시를 거쳐 나간다. 연결된 계정(7.3)의 외부 접속은 지금처럼 프록시 환경 변수를 따른다.
@@ -286,7 +287,7 @@ Claude Code ─▶ pitwall hook PermissionRequest ─▶ POST /hooks/PermissionR
   - 파일을 못 쓰거나 exe 경로를 모르면(테스트 빌드 포함) 세션 hook을 끄고 예전처럼 전역 hook에만 기댄다. Windows 배치 파일(`claude.cmd`)로 띄울 때 파일 경로에 cmd 특수 문자가 있으면 마찬가지로 끈다(4.5 첫 지시 규칙과 같은 이유).
 - **세션 컨텍스트 (2026-12-02)**: owned 세션의 컨텍스트 창 사용률(%)을 카드·탭·사이드바에 보인다. hook 입력에는 이 값이 없고, 대화 기록 `.jsonl`은 읽지 않는다(CLAUDE.md). 공식 경로인 statusLine 입력 JSON의 `context_window.used_percentage`(code.claude.com/docs/en/statusline)를 쓴다.
   - 넣는 곳: 세션 hook과 같은 `session-hooks.json`에 `"statusLine": {"type":"command","command":"\"<hook exe>\" statusline","padding":0}`을 더한다. `--settings`는 사용자·프로젝트 설정보다 우선하므로(code.claude.com/docs/en/settings) owned 세션에서는 이 명령이 실행된다. 사용자 `settings.json`은 건드리지 않는다. pitwall 밖에서 띄운 세션에는 들어가지 않아 사용률이 없다(`null`).
-  - `pitwall statusline`: stdin(최대 1 MB)에서 `session_id`와 `context_window.used_percentage`(없거나 `null`이면 `null`)만 꺼내 `POST /statusline { session_id, used_percentage }`(hook과 같은 토큰, owned tag 헤더)로 보낸다. 타임아웃 300 ms, 실패는 무시한다. 대화 내용·경로는 보내지 않는다.
+  - `pitwall statusline`: stdin(최대 1 MB)에서 `session_id`와 `context_window.used_percentage`(없거나 `null`이면 `null`)만 꺼내 `POST /statusline { session_id, used_percentage }`(hook과 같은 토큰, owned tag 헤더)로 보낸다. 타임아웃 300 ms(접속 250 ms), 실패는 무시한다. `runtime.json`의 서버 프로세스가 끝났으면 보내지 않는다(4.2 "남은 `runtime.json`"). 대화 내용·경로는 보내지 않는다.
   - **원래 상태 줄 이어 실행**: 사용자가 쓰던 statusLine이 있으면 그것을 같은 stdin으로 실행하고 stdout을 그대로 내보낸다(예: Orca의 상태 줄이 계속 값을 받는다). 찾는 순서는 Claude Code 우선순위대로 `<project_dir>/.claude/settings.local.json` → `<project_dir>/.claude/settings.json` → 사용자 설정(`CLAUDE_CONFIG_DIR` 또는 `~/.claude/settings.json`). `project_dir`은 입력의 `workspace.project_dir`(없으면 `cwd`). `type`이 `command`가 아니거나 pitwall 자신의 `statusline` 명령이면 건너뛴다(재귀 방지). 셸은 Claude Code와 같게: Windows는 Git Bash(`CLAUDE_CODE_GIT_BASH_PATH` → PATH의 `bash.exe` 중 WSL(`System32`·`WindowsApps`)이 아닌 것 → PATH의 `git.exe`가 든 Git 설치 폴더의 `bin\bash.exe`. Git 기본 설치는 PATH에 `Git\cmd`만 넣는다, 2026-12-03 결정 기록), 없으면 `powershell -NoProfile -Command`; 그 밖은 `sh -c`. 5초가 넘으면 끊고 아무것도 내보내지 않는다. 없으면 아무것도 출력하지 않는다(상태 줄이 비어 있는 것은 전과 같다).
   - 서버: `Session.context_percent`(0~100 정수, 반올림·자름, 모르면 `null`). owned 세션만 받고, session_id로 못 찾으면 tag로 찾는다. 값이 바뀔 때만 `session.upserted`, `updated_at`은 건드리지 않는다(목록 순서가 흔들리지 않게). 상태 전환이 아니다.
   - 앱: 카드, 크게 보기 탭, 오른쪽 worktree 패널 세션 줄, 크게 보기 아래 정보 줄에 (사이드바 세션 줄은 2026-12-02에 뺐다, 결정 기록) **막대 게이지 + `NN%`**를 늘 보인다(마우스를 올리지 않아도 얼마나 찼는지 보이게, 2026-12-02 사용자 요청. 툴팁 "컨텍스트 NN% 사용"은 설명). 막대와 글자는 70% 미만 `accent`/`fg2`, 70% 이상 `hot`(주황), 90% 이상 `bad`(빨강). `null`이면 그리지 않는다. 끄기는 기존 [세션 중지](확인창)를 쓴다.
@@ -378,7 +379,7 @@ MVP에는 DB를 두지 않는다.
 
 `runtime.json` 추가 규칙 (13장 결정 기록, 2026-11-30):
 - `port`는 실제로 바인딩한 포트다. 설정 포트를 못 써서 OS가 정한 포트로 바꿨으면(7장 1항 아래) 그 포트를 쓴다.
-- 서버가 비정상 종료되면(강제 종료, 크래시) 파일이 남는다. 읽는 쪽(`pitwall hook`, 앱)은 남은 파일을 지우지 않는다. hook은 접속 실패로 조용히 끝나고, 앱은 `GET /api/health`로 살아 있는지 본다 (7.2).
+- 서버가 비정상 종료되면(강제 종료, 크래시) 파일이 남는다. 읽는 쪽(`pitwall hook`, 앱)은 남은 파일을 지우지 않는다. hook은 `pid` 프로세스가 끝났으면 접속하지 않고, 살아 있어 보이면 짧은 접속 타임아웃 뒤 조용히 끝난다(4.2). 앱은 `GET /api/health`로 살아 있는지 본다 (7.2).
 - 서버는 시작할 때 이 파일을 통째로 덮어쓴다. 다만 그 전에 파일이 가리키는 서버가 그 토큰으로 `GET /api/health`에 200을 주면 "이미 실행 중"으로 보고 시작하지 않는다(exit 1). 포트 폴백이 생겨 두 번째 서버가 조용히 다른 포트에 떠 hook을 가로채는 일을 막는다.
 
 `sessions.json` 규칙 (M6.3, 13장 결정 기록, 코드: `pitwall-core::restore`):
@@ -1510,6 +1511,7 @@ pitwall의 강점(hook 기반 정확한 상태, 권한 승인 UI, 메모리 편�
 | 2026-11-30 | 서버는 시작할 때 `runtime.json`이 가리키는 서버가 health에 답하면 "이미 실행 중"으로 끝난다 | 폴백 때문에 두 번째 서버가 조용히 다른 포트에 떠 `runtime.json`을 덮어쓰면 첫 서버의 세션이 hook을 잃는다. 응답이 없으면 죽은 파일로 보고 덮어쓴다 |
 | 2026-11-30 | 앱 종료 정책: 앱이 띄운 서버만 끈다. 살아 있는 owned 세션이 0개로 확인될 때만 묻지 않고 끄고, 있으면 [백그라운드에 두고 닫기](기본)/[세션까지 모두 종료]/[취소]로 묻는다. 끄기 전 health pid와 `tasklist` 이미지 이름을 확인한다 | 사용자가 따로 띄운 서버나 돌아가는 claude 세션을 앱 종료가 몰래 죽이면 안 된다. 기본을 "남겨 두기"로 해 실수로 Enter를 눌러도 작업이 살아남는다. pid 재사용으로 엉뚱한 프로세스를 죽이지 않게 두 가지를 확인한다 |
 | 2026-11-30 | 앱은 죽은 `runtime.json`을 지우지 않는다 | 서버 소유 파일이다. 지우는 순간 새 서버가 쓰는 파일과 경합할 수 있다. 서버가 시작할 때 덮어쓴다 |
+| 2026-12-04 | `pitwall hook`·`statusline`은 `runtime.json`의 `pid` 프로세스가 끝났으면 접속하지 않고, 접속 타임아웃을 250 ms로 따로 둔다. 파일은 지금처럼 지우지 않는다 (4.2) | 점검 측정: 앱이 서버를 TerminateProcess로 끄면 파일이 남고, Windows는 닫힌 루프백 포트 접속에 약 2초 걸려 hook이 전송 타임아웃(1초)을 다 썼다(남은 파일 1090 ms, 없을 때 112 ms). 모든 도구 호출마다 PreToolUse·PostToolUse가 1초씩 늦어진다 |
 | 2026-11-30 | 서버 실행 파일 경로를 `app_settings.json`의 `server_exe`로도 받는다 (8.1 "경로를 넣지 않는다"의 예외) | 개발 중이나 앱과 따로 설치한 경우 앱 exe 옆에 `pitwall.exe`가 없다. 비밀 값이 아니고 사용자가 직접 넣는 값이며, 파일 이름이 `pitwall.exe`인 절대 경로만 받는다 |
 | 2026-11-30 | M5.2(테마)와 M5.1+(`server_exe`)가 따로 만든 설정 읽기를 `app/lib/settings/app_settings.dart`의 `SettingsStore` 하나로 합친다. 테마 저장은 파일을 읽어 `theme`만 바꾸고 나머지 필드는 그대로 쓴다. 읽기는 둘 다 BOM을 건너뛴다 | 같은 파일을 두 코드가 따로 읽고 쓰면 테마 저장이 사용자가 넣은 `server_exe`를 지운다. 사용자가 메모장으로 `server_exe`를 넣으면 BOM이 붙을 수 있다 |
 | 2026-11-30 | 앱 터미널의 텍스트 입력은 xterm 내장(`CustomTextEdit`)을 끄고(`hardwareKeyboardOnly: true`) `TerminalPane`이 `viewId`를 넣은 `TextInputClient`로 직접 붙인다. 포커스 노드도 `TerminalPane`이 갖고 크게 보기 진입·재연결·클릭 때 직접 잡는다 | 실서버에서 크게 보기 터미널에 글자가 하나도 안 들어갔다. `xterm` 4.0.0이 `viewId` 없이 `setClient`를 보내 Windows 엔진이 거절했기 때문이다(Enter·화살표만 키 이벤트로 갔다). 패키지는 pub 캐시라 고칠 수 없고 갱신도 드물어, 포크보다 앱 쪽 작은 클라이언트가 덜 무겁다 |

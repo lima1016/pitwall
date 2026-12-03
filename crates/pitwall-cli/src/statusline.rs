@@ -198,6 +198,7 @@ pub fn run_chain(cmd: &str, input: &[u8], timeout: Duration) -> Option<Vec<u8>> 
 /// 서버로 보내는 클라이언트. 프록시를 쓰지 않는다 ([`runtime::loopback_config`]).
 fn agent() -> ureq::Agent {
     runtime::loopback_config()
+        .timeout_connect(Some(runtime::EVENT_CONNECT_TIMEOUT))
         .timeout_global(Some(SEND_TIMEOUT))
         .build()
         .into()
@@ -230,7 +231,9 @@ pub fn run() {
         return;
     }
     let input = parse(&body);
-    if let (Some(input), Some(rt)) = (&input, Runtime::read(&runtime::path())) {
+    // 강제 종료된 서버가 남긴 파일이면 보내지 않는다 (hook과 같다).
+    let rt = Runtime::read(&runtime::path()).filter(Runtime::server_process_alive);
+    if let (Some(input), Some(rt)) = (&input, rt) {
         let tag = std::env::var(pitwall_core::pty::SESSION_TAG_ENV).ok();
         report(
             &rt,
@@ -372,6 +375,10 @@ mod tests {
         let a = agent();
         assert!(a.config().proxy().is_none());
         assert_eq!(a.config().timeouts().global, Some(SEND_TIMEOUT));
+        assert_eq!(
+            a.config().timeouts().connect,
+            Some(runtime::EVENT_CONNECT_TIMEOUT)
+        );
     }
 
     #[test]

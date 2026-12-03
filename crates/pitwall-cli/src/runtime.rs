@@ -51,6 +51,20 @@ fn without_proxy(
     builder.proxy(None)
 }
 
+/// 이벤트마다 실행되는 클라이언트(hook, statusline)의 접속 타임아웃.
+/// 살아 있는 서버면 루프백 접속은 바로 된다. Windows는 닫힌 포트 접속이 거부를 몇 번 다시 시도해
+/// 약 2초 걸리므로, 이게 없으면 남은 `runtime.json`(pid가 재사용된 경우) 때문에 hook이 전송
+/// 타임아웃을 다 쓴다 (DESIGN.md 4.2).
+pub const EVENT_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(250);
+
+impl Runtime {
+    /// 이 파일을 쓴 서버 프로세스가 살아 있을 수 있는지. 확실히 끝났으면 false: 접속하지 않는다.
+    /// 앱이 서버를 강제 종료하면 파일이 남는다(5장 `runtime.json` 추가 규칙).
+    pub fn server_process_alive(&self) -> bool {
+        crate::procs::is_alive(self.pid)
+    }
+}
+
 /// 살아 있는 서버 확인에 쓰는 짧은 타임아웃.
 const HEALTH_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(1500);
 
