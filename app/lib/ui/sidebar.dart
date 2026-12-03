@@ -7,6 +7,7 @@
 
 import 'dart:async';
 
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
 import '../api/hooks_types.dart';
@@ -32,9 +33,11 @@ import 'hooks_connect.dart' show showHooksConnectDialog;
 import 'jira/jira_common.dart' show JiraMark;
 import 'jira_view.dart' show JiraScreenNav, UnreadBadge;
 import 'new_session_dialog.dart';
+import 'session_rename_dialog.dart';
 import 'sidebar_resume.dart';
 import 'sidebar_tree.dart';
 import 'slop_draggable.dart';
+import 'stop_confirm.dart';
 
 class Sidebar extends StatefulWidget {
   const Sidebar({super.key, required this.controller, this.onOpenPanels, this.now, this.tree, this.jira});
@@ -499,6 +502,11 @@ class _SidebarState extends State<Sidebar> {
       session: s,
       onMove: (g) => controller.moveToGroup(s, g),
       onNewGroup: () => _startNewGroup(pr, tree, move: s),
+      onRename: () async {
+        final picked = await askSessionName(context, s);
+        if (picked != null) await controller.renameSession(s, picked.$1);
+      },
+      onStop: s.canStop && !controller.isStopping(s) ? () => confirmStopSession(context, controller, s) : null,
       child: SidebarSessionRow(
         session: s,
         selected: s.key == focusKey,
@@ -1412,12 +1420,18 @@ class _GroupableSessionRow extends StatelessWidget {
     required this.session,
     required this.onMove,
     required this.onNewGroup,
+    required this.onRename,
     required this.child,
+    this.onStop,
   });
   final ProjectSummary project;
   final Session session;
   final void Function(String? group) onMove;
   final VoidCallback onNewGroup;
+  final VoidCallback onRename;
+
+  /// 살아 있는 owned 세션에만 (확인창을 거친다).
+  final VoidCallback? onStop;
   final Widget child;
 
   @override
@@ -1461,6 +1475,28 @@ class _GroupableSessionRow extends StatelessWidget {
           ],
           child: Text(L.groupMoveTo),
         ),
+        // 2026-12-04 사용자 요청: 탭 메뉴와 같은 이름 바꾸기 · 경로 복사 · 중지 (DESIGN.md 8.1 "세션 그룹" 오른쪽 클릭 메뉴).
+        MenuItemButton(
+          style: pwMenuItemStyle(context),
+          leadingIcon: const Icon(Icons.edit_outlined, size: 15),
+          onPressed: onRename,
+          child: Text(L.tabRename),
+        ),
+        MenuItemButton(
+          style: pwMenuItemStyle(context),
+          leadingIcon: const Icon(Icons.copy_outlined, size: 15),
+          onPressed: () => Clipboard.setData(ClipboardData(text: s.workspace)),
+          child: Text(L.tabCopyPath),
+        ),
+        if (onStop case final stop?) ...[
+          const Divider(height: 9),
+          MenuItemButton(
+            style: pwMenuItemStyle(context, danger: true),
+            leadingIcon: const Icon(Icons.stop_circle_outlined, size: 15),
+            onPressed: stop,
+            child: Text(L.sessionStop),
+          ),
+        ],
       ],
       child: row,
     );
