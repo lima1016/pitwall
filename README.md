@@ -1,20 +1,28 @@
-# pitwall
+<h1 align="center">pitwall</h1>
 
-> Your pit wall for Claude Code sessions.
+<p align="center"><b>Your pit wall for Claude Code sessions.</b><br>
+Every session, every project, one screen. See who is working, who is done, and who is waiting for you.</p>
 
-One screen for every Claude Code session across your projects: see who is working and who is waiting for you, answer permission prompts, and jump into any session's terminal.
+<p align="center">Windows · Alpha · English / 한국어 · MIT</p>
 
-**Windows only** (macOS is not supported). Alpha. UI in English / 한국어.
+![pitwall board: sessions grouped by project, one waiting for approval](docs/images/board.png)
+
+## Why
+
+Running several Claude Code sessions means tab-hopping to find the one that stopped to ask you something. pitwall watches them all and puts the ones that need you first.
 
 ## Features
 
-- **Every session on one board**, grouped into *needs you* / *working* / *done*, updated live.
-- **"Needs you" inbox**: sessions waiting on a permission prompt or your answer, plus a Windows notification.
-- **Approve in place**: Allow / Deny from the app. pitwall never approves on its own.
-- **Start sessions from the app** in a project folder or a new git worktree, with tabs and up to 4 terminals side by side. Paste images into Claude Code with `Alt+V` (or `Ctrl+V`).
-- **Dashboard**: see what Claude Code leaves on disk and clean up old files and merged worktrees, plus pitwall's own memory and terminal status.
+- **One board for every session**: live status (*waiting* / *working* / *done*), grouped by project.
+- **Approve in place**: answer permission prompts with **Allow** / **Deny**. pitwall never approves on its own.
+- **Never miss a prompt**: a "Waiting for you" list and Windows notifications.
+- **Start sessions here**: in the project folder or a new git worktree, with tabs and up to 4 terminals side by side.
+- **Organize**: drag projects and sessions, sort sessions into folders, rename them.
+- **Clean up**: see what Claude Code leaves on disk and remove old files and merged worktrees.
 - **Project memory**: view and edit `CLAUDE.md` and `.claude/` rules.
 - A small desk pet that reacts to your sessions (bring your own SVG).
+
+![pitwall dashboard: disk used by Claude Code and what can be freed](docs/images/dashboard.png)
 
 ## Install
 
@@ -23,12 +31,6 @@ Requires [Claude Code](https://docs.anthropic.com/en/docs/claude-code). In Power
 ```powershell
 irm https://raw.githubusercontent.com/lima1016/pitwall/main/install.ps1 | iex
 ```
-<img width="1913" height="1039" alt="image" src="https://github.com/user-attachments/assets/91555a33-db86-401f-b213-84434821613d" />
-<img width="1916" height="1030" alt="image" src="https://github.com/user-attachments/assets/a546f839-eea7-49c2-814d-17f11c1d1dac" />
-<img width="890" height="633" alt="image" src="https://github.com/user-attachments/assets/5adb330f-bbc0-4c6b-81d8-ca2c5a5159c7" />
-<img width="987" height="703" alt="image" src="https://github.com/user-attachments/assets/397ef840-15d7-4241-b559-e13d68980f80" />
-
-
 
 Then start **pitwall** from the desktop or Start menu.
 
