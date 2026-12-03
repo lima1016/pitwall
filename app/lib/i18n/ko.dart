@@ -976,6 +976,8 @@ class KoStrings extends Strings {
   @override
   final jiraHide = '숨기기';
   @override
+  final jiraHideFailed = '지우지 못했습니다';
+  @override
   final jiraToday = '오늘';
   @override
   final jiraYesterday = '어제';
@@ -991,9 +993,9 @@ class KoStrings extends Strings {
   @override
   final jiraMyIssues = '내 이슈';
   @override
-  final jiraMineAssigned = '맡은 일';
+  final jiraMineAssigned = '담당';
   @override
-  final jiraMineReported = '올린 일';
+  final jiraMineReported = '등록';
   @override
   final jiraMineMentioned = '멘션';
   @override
@@ -1003,7 +1005,9 @@ class KoStrings extends Strings {
   @override
   final jiraSavedViews = '저장한 필터';
   @override
-  final jiraSaveView = '＋ 필터 저장';
+  final jiraSaveView = '＋ 지금 조건 저장';
+  @override
+  final jiraSavedEmpty = '없음';
   @override
   final jiraSaveViewTitle = '필터 저장';
   @override
@@ -1177,15 +1181,15 @@ class KoStrings extends Strings {
   @override
   final jiraCommentTooLong = '8000자까지 쓸 수 있습니다';
   @override
-  final jiraMwInProgress = '지금 하는 중';
+  final jiraMwInProgress = '진행 중';
   @override
-  final jiraMwWaiting = '나를 기다림';
+  final jiraMwWaiting = '확인 필요';
   @override
-  final jiraMwNext = '다음 할 일';
+  final jiraMwNext = '할 일';
   @override
   final jiraMwInProgressWhy = '내 담당 · 진행 중';
   @override
-  final jiraMwWaitingWhy = '멘션 · 새로 할당 · 멈춘 내 이슈';
+  final jiraMwWaitingWhy = '멘션 · 새로 할당 · 보류';
   @override
   final jiraMwNextWhy = '이번 스프린트 · 내 담당 · 우선순위 순';
   @override
@@ -1213,17 +1217,19 @@ class KoStrings extends Strings {
   @override
   final jiraQuickSprint = '이번 스프린트';
   @override
-  final jiraQuickStalled = '멈춘 이슈';
+  final jiraQuickStalled = '보류';
   @override
   final jiraQuickUnassigned = '담당자 없음';
   @override
   final jiraQuickRecent = '최근 본 것';
   @override
-  final jiraQuickStalledOff = '설정에서 멈춤 상태를 고르세요';
+  final jiraQuickStalledOff = '설정에서 보류로 볼 상태를 고르세요';
   @override
   final jiraColSession = 'pitwall 세션';
   @override
-  final jiraTeamPick = '보드 고르기';
+  final jiraTeamPick = '보드';
+  @override
+  final jiraTeamRemove = '빼기';
   @override
   final jiraTeamPickTitle = '팀 현황에 볼 보드';
   @override
@@ -1247,13 +1253,13 @@ class KoStrings extends Strings {
   @override
   final jiraTeamPeople = '팀원별 진행';
   @override
-  final jiraTeamPeopleSub = '맡은 일 · 멈춤 · 기한 지남';
+  final jiraTeamPeopleSub = '담당 · 보류 · 기한 지남';
   @override
   final jiraTeamColName = '이름';
   @override
-  final jiraTeamColLoad = '맡은 일';
+  final jiraTeamColLoad = '담당';
   @override
-  final jiraTeamColStalled = '멈춤';
+  final jiraTeamColStalled = '보류';
   @override
   final jiraTeamNoPeople = '담당자가 있는 이슈가 없습니다';
   @override
@@ -1265,7 +1271,7 @@ class KoStrings extends Strings {
   @override
   final jiraTagFlagged = '플래그';
   @override
-  final jiraTagStalledStatus = '멈춤 상태';
+  final jiraTagStalledStatus = '보류 상태';
   @override
   String jiraTagOverdue(int days) => '기한 $days일 지남';
   @override
@@ -1293,11 +1299,11 @@ class KoStrings extends Strings {
   @override
   final jiraAssignUnknown = '바뀌었는지 확인하지 못했습니다. 담당자를 확인해 주세요.';
   @override
-  final jiraStalledTitle = '멈춤으로 볼 상태';
+  final jiraStalledTitle = '보류로 볼 상태';
   @override
-  final jiraStalledHint = '고른 상태의 이슈와 보드에서 플래그를 건 이슈를 멈춘 이슈로 셉니다. 사이트마다 따로 저장합니다.';
+  final jiraStalledHint = '고른 상태의 이슈와 보드에서 플래그를 건 이슈를 보류로 셉니다. 사이트마다 따로 저장합니다.';
   @override
-  String jiraStalledCount(int n) => '멈춤으로 볼 상태 $n개';
+  String jiraStalledCount(int n) => '보류로 볼 상태 $n개';
   @override
   final jiraStalledLoadFailed = '상태 목록을 받지 못했습니다';
   @override

@@ -1004,6 +1004,8 @@ class EnStrings extends Strings {
   @override
   final jiraHide = 'Hide';
   @override
+  final jiraHideFailed = "Couldn't clear";
+  @override
   final jiraToday = 'Today';
   @override
   final jiraYesterday = 'Yesterday';
@@ -1031,7 +1033,9 @@ class EnStrings extends Strings {
   @override
   final jiraSavedViews = 'Saved filters';
   @override
-  final jiraSaveView = '+ Save filter';
+  final jiraSaveView = '+ Save current filter';
+  @override
+  final jiraSavedEmpty = 'None';
   @override
   final jiraSaveViewTitle = 'Save filter';
   @override
@@ -1207,13 +1211,13 @@ class EnStrings extends Strings {
   @override
   final jiraMwInProgress = 'In progress';
   @override
-  final jiraMwWaiting = 'Waiting on me';
+  final jiraMwWaiting = 'Needs me';
   @override
-  final jiraMwNext = 'Up next';
+  final jiraMwNext = 'To do';
   @override
   final jiraMwInProgressWhy = 'Assigned to me · in progress';
   @override
-  final jiraMwWaitingWhy = 'Mentions · new assignments · my stalled issues';
+  final jiraMwWaitingWhy = 'Mentions · new assignments · blocked issues';
   @override
   final jiraMwNextWhy = 'This sprint · assigned to me · by priority';
   @override
@@ -1251,7 +1255,9 @@ class EnStrings extends Strings {
   @override
   final jiraColSession = 'pitwall session';
   @override
-  final jiraTeamPick = 'Choose boards';
+  final jiraTeamPick = 'Board';
+  @override
+  final jiraTeamRemove = 'Remove';
   @override
   final jiraTeamPickTitle = 'Boards for the team overview';
   @override

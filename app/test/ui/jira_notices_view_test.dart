@@ -7,6 +7,7 @@ import 'package:pitwall_app/api/jira_types.dart';
 import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/i18n/strings.dart';
 import 'package:pitwall_app/state/jira_notices.dart';
+import 'package:pitwall_app/ui/common.dart' show PwButton;
 import 'package:pitwall_app/ui/jira/jira_notices_pane.dart';
 
 import '../state/jira_notices_test.dart' show FakeJiraApi;
@@ -130,6 +131,40 @@ void main() {
       await tester.pumpAndSettle();
       expect((api.reads, j.unread), (1, 0));
       expect(find.text(ko.jiraReadAll), findsOneWidget);
+    });
+
+    testWidgets('[모두 지우기]는 지금 보이는 알림을 한 번에 뺀다', (tester) async {
+      final (api, j) = await pump(tester);
+      await tester.tap(find.byKey(const ValueKey('jira-notice-filter-mentioned')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('jira-clear-all')));
+      await tester.pumpAndSettle();
+      expect(api.hidden.single, ['mentioned:c-PW-45'], reason: '거른 것만');
+      expect(j.unread, 1);
+      await tester.tap(find.byKey(const ValueKey('jira-notice-filter-all')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('jira-notice-assigned:OPS-212:t')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('jira-clear-all')));
+      await tester.pumpAndSettle();
+      expect(api.hidden.last, unorderedEquals(['assigned:OPS-212:t', 'assigned:PW-38:t']));
+      expect((j.unread, j.notices.length), (0, 0));
+      expect(find.text(ko.jiraNoNotices), findsOneWidget);
+      final b = tester.widget<PwButton>(find.byKey(const ValueKey('jira-clear-all')));
+      expect(b.onPressed, isNull, reason: '지울 게 없으면 누를 수 없다');
+    });
+
+    testWidgets('지우기가 서버에서 실패하면 알림을 되돌리고 한 줄로 알린다', (tester) async {
+      final (api, j) = await pump(tester);
+      api.hideError = Exception('down');
+      await tester.tap(find.byKey(const ValueKey('jira-clear-all')));
+      await tester.pumpAndSettle();
+      expect((j.notices.length, j.unread), (3, 2), reason: '되돌린다');
+      expect(find.text(ko.jiraHideFailed), findsOneWidget);
+      api.hideError = null;
+      await tester.tap(find.byKey(const ValueKey('jira-clear-all')));
+      await tester.pumpAndSettle();
+      expect(j.notices, isEmpty);
+      expect(find.text(ko.jiraHideFailed), findsNothing, reason: '다음에 성공하면 지운다');
     });
 
     testWidgets('[숨기기]는 목록에서 뺀다', (tester) async {

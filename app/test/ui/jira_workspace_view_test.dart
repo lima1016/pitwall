@@ -14,6 +14,7 @@ import 'package:pitwall_app/state/jira_screen.dart';
 import 'package:pitwall_app/state/jira_team.dart' show JiraEasyStore;
 import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/jira/jira_comment_box.dart';
+import 'package:pitwall_app/ui/dialog_kit.dart' show PwTextField;
 import 'package:pitwall_app/ui/jira/jira_common.dart';
 import 'package:pitwall_app/ui/jira/jira_session_chip.dart' show JiraSessionSource;
 import 'package:pitwall_app/ui/jira_view.dart';
@@ -178,19 +179,61 @@ void main() {
     expect(ctl.text, '', reason: '성공하면 비운다');
   });
 
-  testWidgets('저장한 필터: 추가하고 메뉴에서 지운다', (tester) async {
-    await pumpJira(tester);
-    await tester.tap(find.byKey(const ValueKey('jira-nav-save-view')));
+  testWidgets('저장한 필터는 [필터] 창 안: 조건이 없으면 저장할 수 없고, 켜면 이름을 미리 채워 저장한다', (tester) async {
+    final (api, _) = await pumpJira(tester);
+    expect(find.text(ko.jiraSavedViews.toUpperCase()), findsNothing, reason: '왼쪽 메뉴에는 없다');
+    await tester.tap(find.byKey(const ValueKey('jira-filter')));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const ValueKey('jira-view-name')), 'PW 진행 중');
+    expect(find.byKey(const ValueKey('jira-saved-empty')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('jira-view-save-start')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('jira-view-name')), findsNothing, reason: '조건이 없으면 눌리지 않는다');
+    await tester.tap(find.byKey(const ValueKey('jira-quick-overdue')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('jira-view-save-start')));
+    await tester.pumpAndSettle();
+    final field = tester.widget<PwTextField>(find.byKey(const ValueKey('jira-view-name')));
+    expect(field.controller.text, '${ko.jiraMineAssigned} · ${ko.jiraQuickOverdue}');
+    await tester.enterText(find.byKey(const ValueKey('jira-view-name')), 'PW 기한');
     await tester.tap(find.byKey(const ValueKey('jira-view-save')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('jira-nav-view-PW 진행 중')), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('jira-view-menu-PW 진행 중')));
+    expect(find.byKey(const ValueKey('jira-saved-PW 기한')), findsOneWidget);
+    // 누르면 그 조건으로 목록이 열리고 창은 닫힌다.
+    final before = api.count('search');
+    await tester.tap(find.byKey(const ValueKey('jira-saved-PW 기한')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('jira-saved-PW 기한')), findsNothing);
+    expect(api.count('search'), greaterThan(before));
+    expect(api.searches.last.$1, contains('duedate < now()'));
+    expect(find.text('PW 기한'), findsOneWidget, reason: '목록 제목');
+  });
+
+  testWidgets('저장한 필터 ⋯: 그 자리에서 이름 바꾸기, 삭제', (tester) async {
+    await pumpJira(tester);
+    await tester.tap(find.byKey(const ValueKey('jira-filter')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('jira-quick-overdue')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('jira-view-save-start')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('jira-view-name')), 'A');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('jira-view-menu-A')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('jira-view-rename')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('jira-view-name')), 'B');
+    await tester.tap(find.byKey(const ValueKey('jira-view-save')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('jira-saved-A')), findsNothing);
+    expect(find.byKey(const ValueKey('jira-saved-B')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('jira-view-menu-B')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('jira-view-delete')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('jira-nav-view-PW 진행 중')), findsNothing);
+    expect(find.byKey(const ValueKey('jira-saved-B')), findsNothing);
+    expect(find.byKey(const ValueKey('jira-saved-empty')), findsOneWidget);
   });
 
   testWidgets('[worktree에서 시작]은 브랜치와 첫 지시를 넘긴다', (tester) async {

@@ -559,6 +559,7 @@ abstract class Strings {
   String get jiraReadAll;
   String get jiraRead;
   String get jiraHide;
+  String get jiraHideFailed;
   String get jiraToday;
   String get jiraYesterday;
   String get jiraEarlier;
@@ -574,6 +575,7 @@ abstract class Strings {
   String get jiraFavFilters;
   String get jiraSavedViews;
   String get jiraSaveView;
+  String get jiraSavedEmpty;
   String get jiraSaveViewTitle;
   String get jiraViewName;
   String get jiraViewMenu;
@@ -685,6 +687,7 @@ abstract class Strings {
   String get jiraQuickStalledOff;
   String get jiraColSession;
   String get jiraTeamPick;
+  String get jiraTeamRemove;
   String get jiraTeamPickTitle;
   String jiraTeamPickHint(int max);
   String get jiraTeamNoBoards;

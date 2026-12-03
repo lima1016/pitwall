@@ -106,18 +106,47 @@ class JiraNotices extends ChangeNotifier {
   }
 
   /// 이번 서버 실행 동안 목록에서 뺀다. 읽음도 같이 (본 것 기록은 그대로라 다시 알리지 않는다).
-  void hide(String key) {
+  void hide(String key) => hideAll([key]);
+
+  /// 마지막 숨기기 요청이 서버에서 실패했다 (알림 화면에 한 줄). 다음 숨기기 때 지운다.
+  bool hideFailed = false;
+
+  /// [모두 지우기]: 여러 알림을 한 번에 뺀다. 목록에 있는 것만 한 요청으로 보낸다.
+  /// 화면에서 먼저 빼고, 서버가 실패하면 그 알림과 안 읽은 수를 되돌린다 (안 그러면 다음에 다시 받을 때 말없이 돌아온다).
+  void hideAll(Iterable<String> keys) {
     final api = _api;
-    final n = notices.where((x) => x.key == key).firstOrNull;
-    if (n == null) return;
-    final was = isUnread(n);
-    notices = [
-      for (final x in notices)
-        if (x.key != key) _fix(x),
+    final want = keys.toSet();
+    final before = notices.map(_fix).toList();
+    final gone = [
+      for (final x in before)
+        if (want.contains(x.key)) x,
     ];
-    if (was && unread > 0) unread--;
+    if (gone.isEmpty) return;
+    final wasUnread = gone.where((x) => x.read == false).length;
+    notices = [
+      for (final x in before)
+        if (!want.contains(x.key)) x,
+    ];
+    unread = (unread - wasUnread).clamp(0, unread);
+    hideFailed = false;
     _notify();
-    if (api != null) unawaited(api.jiraHideNotices([key]).catchError((Object _) {}));
+    if (api == null) return;
+    unawaited(
+      api.jiraHideNotices([for (final x in gone) x.key]).catchError((Object _) {
+        if (_disposed) return;
+        final now = {for (final x in notices) x.key: x};
+        final old = {for (final x in before) x.key};
+        notices = [
+          // 그 사이 새로 온 알림은 위에 그대로 둔다.
+          for (final x in notices)
+            if (!old.contains(x.key)) x,
+          for (final x in before) ?(want.contains(x.key) ? x : now[x.key]),
+        ].take(50).toList();
+        unread += wasUnread;
+        hideFailed = true;
+        _notify();
+      }),
+    );
   }
 
   /// 옛 서버(`read` 없음)의 알림에 지금 읽음 상태를 적어 둔다. 목록 순서가 바뀌어도 맞게.
