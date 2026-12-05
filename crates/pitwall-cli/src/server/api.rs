@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use axum::Json;
 use axum::body::Bytes;
@@ -831,6 +831,59 @@ pub(crate) fn protected_sessions(st: &AppState) -> HashSet<String> {
 #[derive(Deserialize)]
 pub struct DiskQuery {
     days: Option<u32>,
+    /// `1`이면 캐시를 쓰지 않고 다시 잰다.
+    refresh: Option<u8>,
+}
+
+/// 재기 결과를 이만큼 서버 메모리에 둔다. 대시보드를 열 때마다 `%TEMP%`를 다시 돌지 않게.
+const DISK_CACHE_TTL: Duration = Duration::from_secs(45);
+
+/// 마지막 재기 결과 하나. 루트·보호 세션이 같을 때만 쓴다. 정리하면 비운다.
+/// 기간이 다르면 `by_days`에서 위쪽 값을 다시 채운다(`with_days`).
+pub(crate) struct DiskCache {
+    at: Instant,
+    key: DiskKey,
+    items: serde_json::Value,
+}
+
+type DiskKey = (Option<PathBuf>, PathBuf, Vec<String>);
+
+fn disk_key(roots: &maintenance::DiskRoots, keep: &HashSet<String>) -> DiskKey {
+    let mut ids: Vec<String> = keep.iter().cloned().collect();
+    ids.sort();
+    (roots.claude_home.clone(), roots.temp.clone(), ids)
+}
+
+/// 캐시한 `items`의 `removable_*`·`protected_files`를 `days` 기간 값으로 바꾼다.
+fn with_days(mut items: serde_json::Value, days: u32) -> serde_json::Value {
+    for item in items.as_array_mut().into_iter().flatten() {
+        let period = item["by_days"]
+            .as_array()
+            .and_then(|ps| ps.iter().find(|p| p["days"] == days).cloned());
+        if let Some(p) = period {
+            for f in ["removable_bytes", "removable_files", "protected_files"] {
+                item[f] = p[f].clone();
+            }
+        }
+    }
+    items
+}
+
+fn cached_disk(st: &AppState, key: &DiskKey) -> Option<serde_json::Value> {
+    let cache = st.disk_cache.lock().unwrap_or_else(|e| e.into_inner());
+    cache
+        .as_ref()
+        .filter(|c| &c.key == key && c.at.elapsed() < DISK_CACHE_TTL)
+        .map(|c| c.items.clone())
+}
+
+fn store_disk(st: &AppState, key: Option<DiskKey>, items: serde_json::Value) {
+    let mut cache = st.disk_cache.lock().unwrap_or_else(|e| e.into_inner());
+    *cache = key.map(|key| DiskCache {
+        at: Instant::now(),
+        key,
+        items,
+    });
 }
 
 pub async fn disk_scan(State(st): State<AppState>, Query(q): Query<DiskQuery>) -> Response {
@@ -843,13 +896,23 @@ pub async fn disk_scan(State(st): State<AppState>, Query(q): Query<DiskQuery>) -
     };
     let roots = disk_roots(&st);
     let keep = protected_sessions(&st);
+    let key = disk_key(&roots, &keep);
+    if q.refresh != Some(1)
+        && let Some(items) = cached_disk(&st, &key)
+    {
+        let items = with_days(items, days);
+        return Json(json!({ "days": days, "items": items })).into_response();
+    }
     let items = blocking(move || {
         let _guard = guard;
         maintenance::scan(&roots, days, &keep, SystemTime::now())
     })
     .await;
-    match items {
-        Some(items) => Json(json!({ "days": days, "items": items })).into_response(),
+    match items.and_then(|items| serde_json::to_value(items).ok()) {
+        Some(items) => {
+            store_disk(&st, Some(key), items.clone());
+            Json(json!({ "days": days, "items": items })).into_response()
+        }
         None => internal(),
     }
 }
@@ -875,6 +938,7 @@ pub async fn disk_clean(State(st): State<AppState>, Json(body): Json<DiskClean>)
         maintenance::clean(&roots, &body.ids, days, &keep, SystemTime::now())
     })
     .await;
+    store_disk(&st, None, serde_json::Value::Null);
     match report {
         Some(report) => Json(report).into_response(),
         None => internal(),
