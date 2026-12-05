@@ -45,7 +45,7 @@ M6.3·M6.9가 쓰는 위치:
 > 이벤트 이름, 입력 필드, 출력 형식, 타임아웃은 공식 hooks 문서(https://code.claude.com/docs)로 확인한다.
 
 ### 4.1 hook 설치 (`pitwall init`)
-- 대상은 전역 `~/.claude/settings.json`만. `settings.json.pitwall-backup-<timestamp>` 백업 → **병합**(기존 hook은 지우거나 바꾸지 않음) → diff 확인(y/N, `--yes`) → 임시 파일에 써서 바꿔 넣기.
+- 대상은 전역 `~/.claude/settings.json`만. `settings.json.pitwall-backup-<timestamp>` 백업(최근 3개) → **병합**(기존 hook은 지우거나 바꾸지 않음) → diff 확인(y/N, `--yes`) → 다시 읽어 바뀌었으면 멈춤 → 원자적 쓰기. 앞 BOM은 읽고 그대로 두고, 링크면 가리키는 파일에 쓴다.
 - 이벤트 8개, matcher 없음: `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Notification`, `Stop`, `PermissionRequest`. 명령 `"<hook exe 절대 경로>" hook <EventName>`(PATH 의존 없음).
 - `--uninstall`: 명령에 `pitwall`/`pitwall.exe`/`pitwall-hook`/`pitwall-hook.exe`와 ` hook `이 함께 든 항목만 지운다(`is_pitwall_command`).
 - hook exe는 pitwall 홈의 사본 `bin/pitwall-hook.exe`(Windows 밖 `pitwall-hook`). 서버 시작·`init` 때 다르면 `.new`/`.old` 이름 바꾸기로 교체한다. 못 만들면 서버 exe 경로.
@@ -126,13 +126,13 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | `jira_notify.json` | `{ enabled, interval_minutes }`(기본 켬, 5분) |
 | `logs/server.log` | 5MB, `server.log.1` 하나. 기본 `info`, `RUST_LOG` |
 
-- `config.toml`·`session-hooks.json`은 `.tmp` → `rename`으로 쓴다. `config.toml`이 깨졌으면 `.bak`(`.bak.1`…)로 옮기고 기본값.
+- `config.toml`·`session-hooks.json`은 `<이름>.<pid>-<n>.tmp` → fsync → `rename`으로 쓴다(1분 넘은 남은 임시 파일은 다음 쓰기가 지움). `config.toml`이 깨졌으면 `.bak`(`.bak.N`, 최근 3개)로 옮기고 기본값.
 - 서버는 먼저 `server.lock`을 독점으로 연다. 못 열거나 기존 서버가 health 200이면 "이미 실행 중"(exit 1). `runtime.json`은 시작 때 덮어쓰고(`port`는 실제 포트) 종료 때 `pid`가 자기 것일 때만 지운다. 남은 파일은 읽는 쪽이 지우지 않는다(hook은 pid, 앱은 health로 판정).
 - **`sessions.json`** (서버만): `{ "version": 1, "sessions": [{ tag, session_id, project_id, workspace, location, branch, started_at, last_at, last_status, resumed_from, prompted, name }] }`.
   - `session_id`는 묶이기 전 `null`. `location` = `main_folder`|`worktree`. 시각 RFC 3339. `resumed_from` = 이어서 띄운 원래 id. `prompted` = 지시를 받았는가. 그룹은 두지 않는다(옛 `group` 키는 무시).
   - 제목·지시·프롬프트·활동·대기 요청·출력은 **남기지 않는다**.
   - 바뀔 때 원자적으로 쓴다. 상한 50개(`last_at` 오래된 것부터), 같은 `session_id`는 최근 하나.
-  - 깨졌거나 `version` ≠ 1이면 `sessions.broken-<UTC 시각>.json`으로 옮기고 빈 목록. 모르는 필드는 무시.
+  - 깨졌거나 `version` ≠ 1이면 `sessions.broken-<UTC 시각>.json`(최근 3개)으로 옮기고 빈 목록. 모르는 필드는 무시.
 - **`session-hooks.json`**: 서버 시작 때 쓴다. `{"hooks": {<각 이벤트>: [{"hooks":[{"type":"command","command":"\"<hook exe>\" hook <이벤트> --session"}]}]}, "statusLine": {"type":"command","command":"\"<hook exe>\" statusline","padding":0}}`.
 - **앱 쪽 파일** (`%APPDATA%\pitwall\`): `app_settings.json`은 화면 설정만(토큰·포트 없음, 모르는 필드 보존). 예외 `server_exe`는 사용자가 넣고 앱은 읽기만(7.2). 그 밖 `pets/`, `logs/app.log`(1MB), `logs/update.log`·`uninstall.log`(256KB), 각 `.1` 하나. 앱은 `config.toml`의 `[notifications]`만 읽는다.
 
@@ -405,6 +405,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-11-30 | 앱 종료는 앱이 띄운 서버만, pid·이미지 이름 확인 | 몰래 죽이지 않음, pid 재사용 |
 | 2026-11-30 | 자식 프로세스는 `CREATE_NO_WINDOW` 한 곳 | 콘솔 창 번쩍임 |
 | 2026-11-30 | hook 설치는 미리 보기 → [추가]로만, `init.rs` 한 곳 | 사용자 설정을 확인 없이 안 씀 |
+| 2026-12-05 | `settings.json`: BOM 허용, 쓰기 직전 다시 읽기, 링크는 대상에 쓰기, 백업·`.bak`·`broken` 최근 3개 | BOM이면 hook을 못 지웠다, 백업이 끝없이 쌓였다 |
 | 2026-11-30 | CLI에 권한 응답 없음, `send`는 `needs_permission` 거절 | 권한은 사람만 답한다 |
 | 2026-11-30 | CLI 종료 코드 0~7 | 메시지 파싱 없이 분기 |
 | 2026-11-30 | 문구 한국어·영어, CLI 영어 | 공개 저장소, 의존성 없음 |

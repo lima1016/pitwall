@@ -154,6 +154,36 @@ fn broken_file_is_backed_up_not_overwritten() {
     }
 }
 
+/// 깨진 파일 백업은 최근 3개만 남긴다.
+#[test]
+fn broken_backups_keep_newest_three() {
+    let dir = tempfile::tempdir().unwrap();
+    for i in 1..=4 {
+        let old = dir
+            .path()
+            .join(format!("sessions.broken-2020010{i}T000000.000Z.json"));
+        std::fs::write(old, "x").unwrap();
+    }
+    let path = dir.path().join(FILE_NAME);
+    std::fs::write(&path, "{ not json").unwrap();
+    let (_, outcome) = SessionStore::load(path);
+    let LoadOutcome::Broken {
+        backup: Some(backup),
+    } = outcome
+    else {
+        panic!("{outcome:?}")
+    };
+    let mut names: Vec<String> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names.len(), 3, "{names:?}");
+    assert!(backup.exists());
+    assert!(names.contains(&"sessions.broken-20200104T000000.000Z.json".to_string()));
+}
+
 #[test]
 fn bad_entries_are_skipped_and_unknown_fields_ignored() {
     let dir = tempfile::tempdir().unwrap();
