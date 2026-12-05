@@ -77,7 +77,7 @@ Duration defaultBackoff(int attempt) =>
 const ownedSwapGrace = Duration(milliseconds: 1500);
 
 /// 붙었던 서버에 다시 연결이 이만큼 연달아 실패하면(접속 거부, `runtime.json` 없음·깨짐) 서버가 없다고 보고
-/// serverDown([다시 시도])으로 바꾼다. 서버를 스스로 다시 띄우지는 않고, 다시 연결은 뒤에서 계속한다 (DESIGN.md 9장 M5.1+).
+/// serverDown([다시 시도])으로 바꾼다. 서버를 다시 띄우는 일은 앱의 서버 실행 쪽(`ensureServer`·`server_launch.dart`)이 맡고, 여기서는 다시 연결만 뒤에서 계속한다 (DESIGN.md 9장 M5.1+).
 const serverGoneAfter = 3;
 
 class BoardController extends ChangeNotifier {
