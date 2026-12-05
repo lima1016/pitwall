@@ -174,11 +174,11 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 |---|---|---|
 | GET | `/api/projects/:id/memory` | `{ files: [{ path, content, hash }], skipped: [{ path, reason }] }`. `hash` = SHA-256 16진 |
 | PUT | `/api/projects/:id/memory` | `{ path, content, base_hash }` → 200 `{ path, hash }`. 해시 다름 409 `{ error, current_hash }`, `base_hash: null`은 새 파일(있으면 409). 경로·텍스트 400, 404. 쓰기는 검사한 그 파일 핸들 하나로만 하고, 그 사이 링크로 바뀌면400. |
-| GET | `/api/projects/:id/git` | `{ branch, default_base, worktrees: [{ path, head, branch, detached, bare }], changed_files, recent_commits: [{ hash, short_hash, author, date, subject }] }`. git 아님 422 `not_git`. 2초 캐시, 세션 만들기·worktree 정리 때 비움 |
+| GET | `/api/projects/:id/git` | `{ branch, default_base, worktrees: [{ path, head, branch, detached, bare }], changed_files, recent_commits: [{ hash, short_hash, author, date, subject }] }`. git 아님 422 `not_git`. 2초 캐시(오류 포함, 같은 저장소는 한 번만 읽음), 세션 만들기·worktree 정리 때 비움 |
 | GET | `/api/projects/:id/files?root=` | `{ root, files, truncated }`. `git ls-files -z --cached --others --exclude-standard`(git 아니면 폴더를 훑음), 최대 20,000 |
 | GET | `/api/projects/:id/files/content?root=&path=` | `{ path, content }` 또는 `{ path, skipped: "binary"\|"too_large" }`. 위반 400, 없음 404 |
 | POST | `/api/projects/:id/worktrees/remove` | `{ path }` → `{ branch, branch_deleted }`. 끝나지 않은 세션·커밋 안 된 변경 409, 메인·bare·detached 400, 404, git 422 |
-| GET | `/api/projects/:id/worktrees/cleanable` | `{ paths }`. 404, git 아님 422 |
+| GET | `/api/projects/:id/worktrees/cleanable` | `{ paths }`. 404, git 아님 422. 살아 있는 세션이 같으면 10초 캐시(git 요약과 함께 비움) |
 
 - 경로 검사(`check_rel_path`, 메모리·파일 공용): 상대 경로 `/`. 메모리는 `CLAUDE.md`, `CLAUDE.local.md`, `.claude/` 아래(`.claude/worktrees/` 제외)만. 거부: 절대·드라이브 접두사, `.`/`..`, `\`, `:`, NUL, `.`·공백으로 끝남, 장치 이름. 링크를 풀어 다시 검사. 텍스트만(UTF-8, NUL 없음, 1 MiB 이하).
 - 파일 API `root`는 그 프로젝트 `git worktree list`(bare 제외) 경로나 그 안. `.git` 조각·`check-ignore` 대상·root 밖 400.
@@ -431,6 +431,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-05 | IME가 보낸 글자를 바꾸며 더하면 바뀐 만큼 DEL 뒤 보냄 | 조합 밖 Backspace는 버퍼를 안 줄임(측정) |
 | 2026-12-05 | 서버 경량화(#199): 메모리 감시 `.claude/worktrees` 제외, 대기열 4096, 스레드 2~4 | 이벤트 폭주, 스레드 38개 |
 | 2026-12-05 | git 요약(#199): git 4번 동시, 서버 2초 캐시 | 차례로 최대 9번 |
+| 2026-12-05 | 패널용 읽기 git은 서버 전체 4개까지, 같은 저장소는 한 번만, 오류도 캐시 | `not_git` 요청마다 git 5번, 몰리면 수십 개 |
 | 2026-12-01 | [이어서 하기]는 `--resume <id>`(fork 없음), 제목 안 남김 | 프롬프트 저장 회피 |
 | 2026-12-01 | 디스크 정리는 Claude Code가 지우는 폴더·%TEMP%·init 백업만, 세션 보호 | `claude purge`는 `memory/`까지 지움 |
 | 2026-12-01 | 업데이트는 sha256 검증 후 폴더 이름 바꾸기, 실패하면 되돌림 | EDR, 중간 끊김 |

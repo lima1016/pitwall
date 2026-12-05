@@ -173,7 +173,50 @@ fn parse_log(out: &str) -> Vec<Commit> {
 }
 
 /// 상태 조회용 실행 ([`READONLY_FLAGS`]). 실패하면 stderr를 오류로 돌려준다.
+/// 패널·목록용 읽기 전용 git이 한 번에 몇 개까지 돌지. 프로젝트가 많아도 프로세스가 몰리지 않게.
+/// hook 경로(`current_branch`, `worktree_paths`)는 기다리지 않게 세지 않는다.
+const READONLY_PARALLEL: usize = 4;
+
+static READONLY_SLOTS: Slots = Slots::new(READONLY_PARALLEL);
+
+/// 동시에 도는 개수를 세는 문. 다 차면 하나가 끝날 때까지 기다린다.
+struct Slots {
+    max: usize,
+    busy: std::sync::Mutex<usize>,
+    freed: std::sync::Condvar,
+}
+
+struct SlotGuard<'a>(&'a Slots);
+
+impl Slots {
+    const fn new(max: usize) -> Self {
+        Slots {
+            max,
+            busy: std::sync::Mutex::new(0),
+            freed: std::sync::Condvar::new(),
+        }
+    }
+
+    fn enter(&self) -> SlotGuard<'_> {
+        let mut busy = self.busy.lock().unwrap_or_else(|e| e.into_inner());
+        while *busy >= self.max {
+            busy = self.freed.wait(busy).unwrap_or_else(|e| e.into_inner());
+        }
+        *busy += 1;
+        SlotGuard(self)
+    }
+}
+
+impl Drop for SlotGuard<'_> {
+    fn drop(&mut self) {
+        let mut busy = self.0.busy.lock().unwrap_or_else(|e| e.into_inner());
+        *busy -= 1;
+        self.0.freed.notify_one();
+    }
+}
+
 fn git_readonly(dir: &Path, args: &[&str]) -> Result<String, GitError> {
+    let _slot = READONLY_SLOTS.enter();
     checked_output(
         command("git")
             .args(READONLY_FLAGS)
@@ -778,6 +821,26 @@ pub(crate) mod tests {
         worktree_paths(&repo);
         current_branch(&repo);
         assert!(!repo.join("fsmon-ran").exists(), "fsmonitor 명령이 돌았다");
+    }
+
+    #[test]
+    fn slots_cap_concurrency() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let slots = Slots::new(2);
+        let (now, peak) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| {
+                    let _g = slots.enter();
+                    let n = now.fetch_add(1, Ordering::SeqCst) + 1;
+                    peak.fetch_max(n, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(20));
+                    now.fetch_sub(1, Ordering::SeqCst);
+                });
+            }
+        });
+        assert_eq!(peak.load(Ordering::SeqCst), 2);
+        assert_eq!(*slots.busy.lock().unwrap(), 0);
     }
 
     #[test]
