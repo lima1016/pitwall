@@ -57,6 +57,7 @@ fn timeout_for<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> Duration {
 
 /// 읽기 전용 실행의 앞 인자. 다른 세션의 git 작업과 index 잠금으로 부딪히지 않게 하고,
 /// 저장소 설정(`.git/config`)에 적힌 `core.fsmonitor` 명령을 상태 조회 때 실행하지 않는다.
+/// git 2.36 미만은 `false`를 hook 명령 이름으로 읽어 실패하는 `false`를 한 번 더 띄우고 그냥 전체를 훑는다.
 const READONLY_FLAGS: [&str; 3] = ["--no-optional-locks", "-c", "core.fsmonitor=false"];
 
 /// 읽기 전용 git. 실패하면 None.
@@ -231,12 +232,25 @@ fn parse_log(out: &str) -> Vec<Commit> {
         .collect()
 }
 
-/// 상태 조회용 실행 ([`READONLY_FLAGS`]). 실패하면 stderr를 오류로 돌려준다.
-/// 패널·목록용 읽기 전용 git이 한 번에 몇 개까지 돌지. 프로젝트가 많아도 프로세스가 몰리지 않게.
-/// hook 경로(`current_branch`, `worktree_paths`)는 기다리지 않게 세지 않는다.
+/// 화면이 알아서 읽는 패널 git([`summary`], [`cleanable_worktrees`])이 한 번에 몇 개까지 돌지.
+/// 프로젝트가 많아도 프로세스가 몰리지 않게. 사용자가 누른 일(새 세션, 정리)과 hook 경로는
+/// 이 상한을 기다리지 않는다.
 const READONLY_PARALLEL: usize = 4;
 
 static READONLY_SLOTS: Slots = Slots::new(READONLY_PARALLEL);
+
+thread_local! {
+    /// 이 스레드의 git이 패널 읽기인가 ([`in_panel`] 안).
+    static PANEL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `f` 안의 읽기 전용 git을 패널 읽기로 센다([`READONLY_PARALLEL`]개까지).
+fn in_panel<T>(f: impl FnOnce() -> T) -> T {
+    let before = PANEL.with(|p| p.replace(true));
+    let out = f();
+    PANEL.with(|p| p.set(before));
+    out
+}
 
 /// 동시에 도는 개수를 세는 문. 다 차면 하나가 끝날 때까지 기다린다.
 struct Slots {
@@ -274,8 +288,10 @@ impl Drop for SlotGuard<'_> {
     }
 }
 
+/// 상태 조회용 실행 ([`READONLY_FLAGS`]). 실패하면 stderr를 오류로 돌려준다.
+/// 패널 읽기([`in_panel`])면 [`READONLY_PARALLEL`]개까지만 함께 돈다.
 fn git_readonly(dir: &Path, args: &[&str]) -> Result<String, GitError> {
-    let _slot = READONLY_SLOTS.enter();
+    let _slot = PANEL.with(|p| p.get()).then(|| READONLY_SLOTS.enter());
     checked_output(
         command("git")
             .args(READONLY_FLAGS)
@@ -286,6 +302,10 @@ fn git_readonly(dir: &Path, args: &[&str]) -> Result<String, GitError> {
     )
 }
 
+fn panel_read(dir: &Path, args: &[&str]) -> Result<String, GitError> {
+    in_panel(|| git_readonly(dir, args))
+}
+
 /// 현재 브랜치, worktree 목록, 변경 파일 수, 최근 커밋 10개.
 /// git 저장소가 아니면 git 오류를 그대로 돌려준다.
 /// git은 4번(`status`, `worktree list`, `log`, `for-each-ref`)만, 동시에 부른다(#199: 차례로 최대 9번이었다).
@@ -293,10 +313,10 @@ pub fn summary(repo: &Path) -> Result<GitSummary, GitError> {
     let format = format!("--format=%H{SEP}%h{SEP}%an{SEP}%aI{SEP}%s");
     let count = format!("-n{RECENT_COMMITS}");
     let (status, worktrees, log, refs) = std::thread::scope(|s| {
-        let status = s.spawn(|| git_readonly(repo, &["status", "--porcelain=v2", "--branch"]));
-        let worktrees = s.spawn(|| git_readonly(repo, &["worktree", "list", "--porcelain"]));
-        let log = s.spawn(|| git_readonly(repo, &["log", &count, &format]));
-        let refs = s.spawn(|| base_candidates(repo));
+        let status = s.spawn(|| panel_read(repo, &["status", "--porcelain=v2", "--branch"]));
+        let worktrees = s.spawn(|| panel_read(repo, &["worktree", "list", "--porcelain"]));
+        let log = s.spawn(|| panel_read(repo, &["log", &count, &format]));
+        let refs = s.spawn(|| in_panel(|| base_candidates(repo)));
         let join = |h: std::thread::ScopedJoinHandle<'_, Result<String, GitError>>| {
             h.join()
                 .unwrap_or_else(|_| Err(GitError("git thread panicked".into())))
@@ -386,10 +406,15 @@ pub fn is_ignored(dir: &Path, rel: &str) -> Result<bool, GitError> {
 #[error("{0}")]
 pub struct GitError(pub String);
 
-/// 실패하면 stderr를 오류로 돌려준다.
+/// 실패하면 stderr를 오류로 돌려준다. 쓰는 git도 안에서 상태를 보므로(`worktree remove` 등)
+/// 저장소의 fsmonitor 명령을 돌리지 않는다.
 fn git_checked(dir: &Path, args: &[&std::ffi::OsStr]) -> Result<String, GitError> {
     checked_output(
-        command("git").arg("-C").arg(dir).args(args),
+        command("git")
+            .args(["-c", "core.fsmonitor=false"])
+            .arg("-C")
+            .arg(dir)
+            .args(args),
         timeout_for(args),
     )
 }
@@ -727,6 +752,10 @@ pub fn cleanable_worktrees(
     project: &Path,
     live: impl Fn(&Path) -> bool,
 ) -> Result<Vec<PathBuf>, GitError> {
+    in_panel(|| cleanable_in(project, live))
+}
+
+fn cleanable_in(project: &Path, live: impl Fn(&Path) -> bool) -> Result<Vec<PathBuf>, GitError> {
     let list = parse_worktrees(&git_readonly(
         project,
         &["worktree", "list", "--porcelain"],
@@ -918,6 +947,45 @@ pub(crate) mod tests {
         worktree_paths(&repo);
         current_branch(&repo);
         assert!(!repo.join("fsmon-ran").exists(), "fsmonitor 명령이 돌았다");
+    }
+
+    /// `worktree remove`도 안에서 상태를 본다. 쓰는 git도 저장소의 fsmonitor 명령을 돌리지 않는다.
+    #[test]
+    fn worktree_remove_does_not_run_repo_fsmonitor() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = repo_with_identity(tmp.path());
+        let wt = tmp.path().join("app-fs");
+        add_worktree(&repo, &wt, "fs").unwrap();
+        let marker = crate::paths::normalize(tmp.path()).join("fsmon-ran");
+        let cmd = format!(
+            "echo x > '{}'; exit 1",
+            marker.to_string_lossy().replace('\\', "/")
+        );
+        run(&repo, &["config", "core.fsmonitor", &cmd]);
+        remove_worktree(&repo, &wt, false).unwrap();
+        assert!(!wt.exists());
+        assert!(!marker.exists(), "fsmonitor 명령이 돌았다");
+    }
+
+    /// 사용자가 누른 일(정리, 새 세션)의 git은 패널 읽기 상한을 기다리지 않는다.
+    #[test]
+    fn user_actions_skip_the_panel_cap() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = init_repo(tmp.path());
+        let held: Vec<_> = (0..READONLY_PARALLEL)
+            .map(|_| READONLY_SLOTS.enter())
+            .collect();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let r = repo.clone();
+        std::thread::spawn(move || {
+            let _ = has_changes(&r, true);
+            let _ = local_branches(&r);
+            let _ = default_base(&r);
+            tx.send(()).unwrap();
+        });
+        let done = rx.recv_timeout(Duration::from_secs(20));
+        drop(held);
+        assert!(done.is_ok(), "패널 상한을 기다렸다");
     }
 
     #[test]
