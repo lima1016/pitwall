@@ -172,27 +172,48 @@ fn git_readonly(dir: &Path, args: &[&str]) -> Result<String, GitError> {
 
 /// 현재 브랜치, worktree 목록, 변경 파일 수, 최근 커밋 10개.
 /// git 저장소가 아니면 git 오류를 그대로 돌려준다.
+/// git은 4번(`status`, `worktree list`, `log`, `for-each-ref`)만, 동시에 부른다(#199: 차례로 최대 9번이었다).
 pub fn summary(repo: &Path) -> Result<GitSummary, GitError> {
-    let status = git_readonly(repo, &["status", "--porcelain"])?;
-    let worktrees = parse_worktrees(&git_readonly(repo, &["worktree", "list", "--porcelain"])?);
     let format = format!("--format=%H{SEP}%h{SEP}%an{SEP}%aI{SEP}%s");
     let count = format!("-n{RECENT_COMMITS}");
-    // 커밋이 없는 저장소에서는 log가 실패한다. 빈 목록으로 본다.
-    let recent_commits = git_readonly(repo, &["log", &count, &format])
-        .map(|s| parse_log(&s))
-        .unwrap_or_default();
-    // symbolic-ref는 커밋이 없는 브랜치도 이름을 주고, detached면 실패한다.
-    let branch = git_readonly(repo, &["symbolic-ref", "-q", "--short", "HEAD"])
-        .ok()
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty());
+    let (status, worktrees, log, refs) = std::thread::scope(|s| {
+        let status = s.spawn(|| git_readonly(repo, &["status", "--porcelain=v2", "--branch"]));
+        let worktrees = s.spawn(|| git_readonly(repo, &["worktree", "list", "--porcelain"]));
+        let log = s.spawn(|| git_readonly(repo, &["log", &count, &format]));
+        let refs = s.spawn(|| base_candidates(repo));
+        let join = |h: std::thread::ScopedJoinHandle<'_, Result<String, GitError>>| {
+            h.join()
+                .unwrap_or_else(|_| Err(GitError("git thread panicked".into())))
+        };
+        (join(status), join(worktrees), join(log), join(refs))
+    });
+    let (branch, changed_files) = parse_status_v2(&status?);
     Ok(GitSummary {
         branch,
-        default_base: default_base(repo),
-        worktrees,
-        changed_files: status.lines().filter(|l| !l.trim().is_empty()).count(),
-        recent_commits,
+        default_base: refs.ok().and_then(|r| pick_default_base(&r)),
+        worktrees: parse_worktrees(&worktrees?),
+        changed_files,
+        // 커밋이 없는 저장소에서는 log가 실패한다. 빈 목록으로 본다.
+        recent_commits: log.map(|s| parse_log(&s)).unwrap_or_default(),
     })
+}
+
+/// `status --porcelain=v2 --branch`: 현재 브랜치(detached면 None, 커밋이 없어도 이름은 있다)와
+/// 변경 줄 수(추적 안 된 파일 포함, `#` 머리줄 제외).
+fn parse_status_v2(out: &str) -> (Option<String>, usize) {
+    let mut branch = None;
+    let mut changed = 0;
+    for line in out.lines() {
+        if let Some(head) = line.strip_prefix("# branch.head ") {
+            let head = head.trim();
+            if head != "(detached)" && !head.is_empty() {
+                branch = Some(head.to_owned());
+            }
+        } else if !line.starts_with('#') && !line.trim().is_empty() {
+            changed += 1;
+        }
+    }
+    (branch, changed)
 }
 
 /// `git worktree list --porcelain`. 저장소가 아니면 git 오류.
@@ -370,13 +391,41 @@ pub fn local_branches(repo: &Path) -> Vec<String> {
 
 /// 새 worktree 기본 기준 (DESIGN.md 4.6, Orca와 같은 순서): `origin/HEAD`가 가리키는 브랜치 →
 /// `origin/main` → `origin/master` → `main` → `master`. 모두 없으면 None(메인 폴더 HEAD).
+/// git은 `for-each-ref` 한 번만 부른다.
 pub fn default_base(repo: &Path) -> Option<String> {
-    let head = git_readonly(repo, &["symbolic-ref", "-q", "refs/remotes/origin/HEAD"]).ok();
-    if let Some(rest) = head
-        .as_deref()
-        .and_then(|o| o.trim().strip_prefix("refs/remotes/"))
+    pick_default_base(&base_candidates(repo).ok()?)
+}
+
+/// 기준 후보 ref와 그 ref가 가리키는 곳(`origin/HEAD`). 한 줄에 `<ref>\t<symref>`.
+/// 가리키는 곳이 없는 `origin/HEAD`는 git이 내보내지 않는다.
+fn base_candidates(repo: &Path) -> Result<String, GitError> {
+    git_readonly(
+        repo,
+        &[
+            "for-each-ref",
+            "--format=%(refname)%09%(symref)",
+            "refs/remotes/origin",
+            "refs/heads/main",
+            "refs/heads/master",
+        ],
+    )
+}
+
+/// [`base_candidates`] 출력에서 [`default_base`] 순서대로 고른다.
+fn pick_default_base(out: &str) -> Option<String> {
+    let mut refs = std::collections::HashSet::new();
+    let mut head = None;
+    for line in out.lines() {
+        let (name, target) = line.split_once('\t').unwrap_or((line, ""));
+        if name == "refs/remotes/origin/HEAD" && !target.is_empty() {
+            head = Some(target.to_owned());
+        }
+        refs.insert(name.to_owned());
+    }
+    if let Some(target) = head
+        && refs.contains(&target)
+        && let Some(rest) = target.strip_prefix("refs/remotes/")
         && !rest.is_empty()
-        && ref_exists(repo, &format!("refs/remotes/{rest}"))
     {
         return Some(rest.to_owned());
     }
@@ -387,12 +436,8 @@ pub fn default_base(repo: &Path) -> Option<String> {
         ("refs/heads/master", "master"),
     ]
     .into_iter()
-    .find(|(full, _)| ref_exists(repo, full))
+    .find(|(full, _)| refs.contains(*full))
     .map(|(_, short)| short.to_owned())
-}
-
-fn ref_exists(repo: &Path, full: &str) -> bool {
-    git_readonly(repo, &["show-ref", "--verify", "--quiet", full]).is_ok()
 }
 
 /// 기준 검사: `-`로 시작하지 않고 커밋으로 풀려야 한다 (DESIGN.md 4.6).
@@ -747,6 +792,62 @@ pub(crate) mod tests {
             ],
         );
         assert_eq!(default_base(&repo).as_deref(), Some("origin/develop"));
+    }
+
+    #[test]
+    fn status_v2_gives_branch_and_changed_count() {
+        let clean = "# branch.oid 2dcc\n# branch.head main\n# branch.upstream origin/main\n# branch.ab +0 -0\n";
+        assert_eq!(parse_status_v2(clean), (Some("main".into()), 0));
+        let dirty = "# branch.oid (initial)\n# branch.head trunk\n1 .M N... 100644 100644 100644 a b x.rs\n? new.txt\n";
+        assert_eq!(parse_status_v2(dirty), (Some("trunk".into()), 2));
+        let detached = "# branch.oid 2dcc\n# branch.head (detached)\n";
+        assert_eq!(parse_status_v2(detached), (None, 0));
+    }
+
+    #[test]
+    fn pick_default_base_follows_orca_order() {
+        assert_eq!(pick_default_base(""), None);
+        assert_eq!(
+            pick_default_base("refs/heads/master\t\n").as_deref(),
+            Some("master")
+        );
+        assert_eq!(
+            pick_default_base(
+                "refs/heads/main\t\nrefs/heads/master\t\nrefs/remotes/origin/master\t\n"
+            )
+            .as_deref(),
+            Some("origin/master")
+        );
+        let with_head = "refs/heads/main\t\nrefs/remotes/origin/HEAD\trefs/remotes/origin/develop\nrefs/remotes/origin/develop\t\nrefs/remotes/origin/main\t\n";
+        assert_eq!(
+            pick_default_base(with_head).as_deref(),
+            Some("origin/develop")
+        );
+        // 가리키는 곳이 목록에 없으면 다음 순서로.
+        let dangling =
+            "refs/remotes/origin/HEAD\trefs/remotes/origin/gone\nrefs/remotes/origin/main\t\n";
+        assert_eq!(pick_default_base(dangling).as_deref(), Some("origin/main"));
+    }
+
+    #[test]
+    fn default_base_skips_dangling_origin_head() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = init_repo(dir.path());
+        out(&repo, &["branch", "-M", "work"]);
+        out(&repo, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        out(
+            &repo,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/gone",
+            ],
+        );
+        assert_eq!(default_base(&repo).as_deref(), Some("origin/main"));
+        assert_eq!(
+            summary(&repo).unwrap().default_base.as_deref(),
+            Some("origin/main")
+        );
     }
 
     #[test]

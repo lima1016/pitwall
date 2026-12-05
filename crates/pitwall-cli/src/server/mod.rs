@@ -4,6 +4,7 @@ mod accounts;
 mod api;
 mod artifacts;
 pub mod auth;
+mod git_cache;
 mod instance;
 mod jira;
 mod jira_workspace;
@@ -100,6 +101,8 @@ pub struct AppState {
     pub jira_ws: Arc<jira_workspace::JiraWorkspace>,
     /// 지금 붙어 있는 `/ws` 연결 수. Jira 알림은 0이면 묻지 않는다.
     pub ws_clients: Arc<std::sync::atomic::AtomicUsize>,
+    /// git 패널 요약 캐시 (#199). worktree를 만들거나 지우면 비운다.
+    pub git_cache: Arc<git_cache::GitCache>,
 }
 
 impl AppState {
@@ -155,6 +158,7 @@ impl AppState {
                 jira_workspace::JiraWorkspace::system()
             }),
             ws_clients: Arc::default(),
+            git_cache: Arc::default(),
         }
     }
 
@@ -2467,6 +2471,14 @@ mod tests {
         assert_eq!(v["worktrees"].as_array().unwrap().len(), 1);
         assert!(v["worktrees"][0]["path"].is_string());
 
+        // 2초 안에는 지난 요약을 준다 (#199). worktree를 지우거나 만들면 비운다.
+        std::fs::write(repo.join("new2.txt"), "x").unwrap();
+        let (_, _, body) = send(&st, get(&format!("/api/projects/{id}/git"))).await;
+        assert_eq!(parse(&body)["changed_files"], 1, "캐시된 요약");
+        st.git_cache.clear();
+        let (_, _, body) = send(&st, get(&format!("/api/projects/{id}/git"))).await;
+        assert_eq!(parse(&body)["changed_files"], 2);
+
         // git 저장소가 아니면 422 + git 메시지
         let plain = tempfile::tempdir().unwrap();
         let other = st.board.add_project(plain.path()).unwrap().id;
@@ -2554,10 +2566,15 @@ mod tests {
         // 세션 없는 worktree: 지우고, 합쳐졌으니 브랜치도 지운다.
         let other = worktree_with_commit(&repo, "other", "o.txt", "o");
         git_ok(&repo, &["merge", "-q", "--no-edit", "other"]);
+        let (_, _, body) = send(&st, get(&format!("/api/projects/{id}/git"))).await;
+        assert_eq!(parse(&body)["worktrees"].as_array().unwrap().len(), 3);
         let (s, _, body) = send(&st, worktree_req(&id, "remove", &other)).await;
         assert_eq!(s, StatusCode::OK, "{body}");
         assert_eq!(parse(&body)["branch_deleted"], true);
         assert!(!other.exists());
+        // 지운 직후 요약은 캐시가 아니라 새로 읽은 것이다 (#199).
+        let (_, _, body) = send(&st, get(&format!("/api/projects/{id}/git"))).await;
+        assert_eq!(parse(&body)["worktrees"].as_array().unwrap().len(), 2);
     }
 
     /// 정리 가능 목: 끝나지 않은 세션이 있는 worktree는 빠진다.

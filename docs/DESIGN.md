@@ -172,7 +172,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 |---|---|---|
 | GET | `/api/projects/:id/memory` | `{ files: [{ path, content, hash }], skipped: [{ path, reason }] }`. `hash` = SHA-256 16진 |
 | PUT | `/api/projects/:id/memory` | `{ path, content, base_hash }` → 200 `{ path, hash }`. 해시 다름 409 `{ error, current_hash }`, `base_hash: null`은 새 파일(있으면 409). 경로·텍스트 400, 404. 쓰기는 검사한 그 파일 핸들 하나로만 하고, 그 사이 링크로 바뀌면(Windows `FILE_FLAG_OPEN_REPARSE_POINT`, Unix `lstat`·(dev, inode) 비교) 400. 새 파일은 `create_new` |
-| GET | `/api/projects/:id/git` | `{ branch, default_base, worktrees: [{ path, head, branch, detached, bare }], changed_files, recent_commits: [{ hash, short_hash, author, date, subject }] }`. git 아님 422 |
+| GET | `/api/projects/:id/git` | `{ branch, default_base, worktrees: [{ path, head, branch, detached, bare }], changed_files, recent_commits: [{ hash, short_hash, author, date, subject }] }`. git 아님 422. 2초 캐시, 세션 만들기·worktree 정리 때 비움 |
 | GET | `/api/projects/:id/files?root=` | `{ root, files, truncated }`. `git ls-files -z --cached --others --exclude-standard`, 최대 20,000 |
 | GET | `/api/projects/:id/files/content?root=&path=` | `{ path, content }` 또는 `{ path, skipped: "binary"\|"too_large" }`. 위반 400, 없음 404 |
 | POST | `/api/projects/:id/worktrees/remove` | `{ path }` → `{ branch, branch_deleted }`. 끝나지 않은 세션·커밋 안 된 변경 409, 메인·bare·detached 400, 404, git 422 |
@@ -437,6 +437,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-01 | 앱 성능 2차: 고리 시계 하나, `RepaintBoundary`로 영역 분리, 펫 그림 비트맵 굽기, 끈 펫은 메모리에 안 둠 | 펫이 터미널까지 다시 칠했다 |
 | 2026-12-05 | 앱 성능 3차(#199): 고리는 창이 숨으면 바로·포커스 잃고 3초면 멈춤, 펫은 쉬는 상태 30초면 멈춤, 보드는 보이는 줄만 만듦, 터미널 크기는 100ms 모아 보냄 | 뒤에 있는 창이 CPU 6.6%를 씀 |
 | 2026-12-05 | 서버 경량화(#199): 메모리 감시는 `.claude/worktrees` 빼고, 대기열 4096개 넘치면 프로젝트마다 빈 `path`로 다시 확인. 끝나지 않은 owned 세션이 없으면 빌드 결과 확인 건너뜀. 작업 스레드 2~4개 | worktree 빌드 이벤트가 쏟아짐, 28코어에서 스레드 38개 |
+| 2026-12-05 | git 요약(#199): git 4번(`status --porcelain=v2 --branch`, `worktree list`, `log`, `for-each-ref`)을 동시에, 서버 2초 캐시 | 차례로 최대 9번, 패널이 프로젝트마다 읽음 |
 | 2026-12-01 | [이어서 하기]는 `--resume <id>`(fork 없음), 제목 안 남김 | 프롬프트 저장 회피 |
 | 2026-12-01 | 디스크 정리는 Claude Code가 지우는 폴더·%TEMP%·init 백업만, 세션 보호 | `claude purge`는 `memory/`까지 지움 |
 | 2026-12-01 | 업데이트는 sha256 검증 후 폴더 이름 바꾸기, 실패하면 되돌림 | EDR, 중간 끊김 |
