@@ -248,8 +248,8 @@ class _PetLayerState extends State<PetLayer> implements PetPointerHandler {
             notices: notices,
             tail: bubble == null ? waitingTail : null,
           );
-    // 대기 중에 펫이 뛰어올라도 말풍선을 덮지 않게 그 높이만큼 띄운다(펫 위일 때만).
-    final rise = S.s1 + 2 + petPeakRise(PetMood.waiting, size);
+    // 펫 바로 위에 붙인다. 대기 중이면 펫이 뛰어오르므로 그 높이만큼만 더 띄운다(펫 위일 때만).
+    final rise = S.s1 + (pet.mood == PetMood.waiting ? petPeakRise(PetMood.waiting, size) : 0);
     final bubbles = AnimatedSwitcher(
       duration: const Duration(milliseconds: 160),
       transitionBuilder: (child, a) => FadeTransition(

@@ -39,64 +39,67 @@ class NoticeBubbleView extends StatelessWidget {
       NoticeTone.info => p.accent,
     };
     final border = n.tone == NoticeTone.bad ? p.bad.withValues(alpha: 0.45) : p.fg.withValues(alpha: 0.16);
-    final box = Container(
-      key: ValueKey('notice-${n.id}'),
-      padding: const EdgeInsets.fromLTRB(10, 7, 4, 8),
-      decoration: BoxDecoration(
-        color: p.surface,
-        borderRadius: BorderRadius.circular(R.md + 2),
-        border: Border.all(color: border),
-        boxShadow: const [BoxShadow(color: Color(0x1A000000), blurRadius: 14, offset: Offset(0, 4))],
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 5),
-            child: Container(width: 7, height: 7, decoration: BoxDecoration(color: dot, shape: BoxShape.circle)),
-          ),
-          const SizedBox(width: S.s2),
-          Flexible(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(n.title, maxLines: 3, overflow: TextOverflow.ellipsis, style: F.text(size: 12, weight: 590, color: p.fg)),
-                if (n.subtitle case final s?) ...[
-                  const SizedBox(height: 1),
-                  Text(s, maxLines: 3, overflow: TextOverflow.ellipsis, style: F.text(size: 11.5, color: p.muted)),
-                ],
-                if (n.actions.isNotEmpty) ...[
-                  const SizedBox(height: 7),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      for (final a in n.actions)
-                        _SmallButton(
-                          key: ValueKey('notice-${n.id}-${a.id ?? a.label}'),
-                          label: a.label,
-                          primary: a.primary,
-                          onPressed: () => notices.press(n, a),
-                        ),
-                    ],
-                  ),
-                ],
-              ],
+    // 글 길이만큼만 넓힌다(최대 [maxWidth]): 넓은 상자에 글이 왼쪽으로 몰려 보이지 않게. 폭이 정해진 자리(사이드바)는 그 폭.
+    final box = IntrinsicWidth(
+      child: Container(
+        key: ValueKey('notice-${n.id}'),
+        padding: const EdgeInsets.fromLTRB(10, 7, 4, 8),
+        decoration: BoxDecoration(
+          color: p.surface,
+          borderRadius: BorderRadius.circular(R.md + 2),
+          border: Border.all(color: border),
+          boxShadow: const [BoxShadow(color: Color(0x1A000000), blurRadius: 14, offset: Offset(0, 4))],
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 5),
+              child: Container(width: 7, height: 7, decoration: BoxDecoration(color: dot, shape: BoxShape.circle)),
             ),
-          ),
-          const SizedBox(width: 2),
-          SizedBox(
-            width: 22,
-            height: 22,
-            child: PwIconButton(
-              key: ValueKey('notice-${n.id}-close'),
-              icon: Icons.close,
-              tooltip: L.addClose,
-              onPressed: () => notices.close(n.id),
+            const SizedBox(width: S.s2),
+            Flexible(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(n.title, maxLines: 3, overflow: TextOverflow.ellipsis, style: F.text(size: 12, weight: 590, color: p.fg)),
+                  if (n.subtitle case final s?) ...[
+                    const SizedBox(height: 1),
+                    Text(s, maxLines: 3, overflow: TextOverflow.ellipsis, style: F.text(size: 11.5, color: p.muted)),
+                  ],
+                  if (n.actions.isNotEmpty) ...[
+                    const SizedBox(height: 7),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final a in n.actions)
+                          _SmallButton(
+                            key: ValueKey('notice-${n.id}-${a.id ?? a.label}'),
+                            label: a.label,
+                            primary: a.primary,
+                            onPressed: () => notices.press(n, a),
+                          ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
             ),
-          ),
-        ],
+            const SizedBox(width: 2),
+            SizedBox(
+              width: 22,
+              height: 22,
+              child: PwIconButton(
+                key: ValueKey('notice-${n.id}-close'),
+                icon: Icons.close,
+                tooltip: L.addClose,
+                onPressed: () => notices.close(n.id),
+              ),
+            ),
+          ],
+        ),
       ),
     );
     final t = tail;
