@@ -53,9 +53,17 @@ pub trait Ops {
     fn pitwall_home(&self) -> Option<PathBuf>;
 }
 
-/// pitwall 홈에서 제거 때 지우는 폴더(안의 파일 모두)와 파일. 나머지(설정·기록)는 남긴다.
-const HOME_DIRS: [&str; 2] = ["bin", "logs"];
+/// pitwall 홈에서 제거 때 지우는 파일. 나머지(설정·기록)는 남긴다. 폴더는 비었을 때만 지운다
+/// (`PITWALL_HOME`이 넓은 폴더면 남의 `bin\`·`logs\`가 있을 수 있다).
 const HOME_FILES: [&str; 3] = ["session-hooks.json", "runtime.json", "server.lock"];
+/// `logs/` 안의 서버 로그와 돌린 것.
+const LOG_FILES: [&str; 2] = ["server.log", "server.log.1"];
+/// `bin/` 안의 hook exe 사본 이름. 교체하다 남은 `<이름>.<숫자>.new`/`.old`도 지운다.
+const HOOK_EXE: &str = if cfg!(windows) {
+    "pitwall-hook.exe"
+} else {
+    "pitwall-hook"
+};
 
 /// `%TEMP%`에 만드는 자기 사본 이름: `pitwall-uninstall-<pid>.exe`.
 const COPY_PREFIX: &str = "pitwall-uninstall-";
@@ -197,20 +205,28 @@ pub fn remove_old_copies(temp: &Path) {
 fn schedule_self_delete(me: &Path) {
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        let mut cmd = pitwall_core::process::command("cmd.exe");
-        cmd.raw_arg(format!(
-            "/d /c ping -n 3 127.0.0.1 >nul & del /f /q \"{}\"",
-            me.display()
-        ));
-        cmd.current_dir(std::env::temp_dir());
-        cmd.stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        let _ = cmd.spawn();
+        let _ = self_delete_command(me, 3).spawn();
     }
     #[cfg(not(windows))]
     let _ = me;
+}
+
+/// `pings`번 ping(약 1초씩)으로 기다렸다가 `path`를 지우는 창 없는 `cmd`. 경로는 환경 변수로 넘긴다:
+/// 명령줄에 넣으면 `%`가 든 경로를 cmd가 변수로 펼친다. 펼친 값은 다시 펼치지 않고, 따옴표 안이라
+/// `&`·`^`도 그대로다(지연 확장은 `/v:off`로 끈다).
+#[cfg(windows)]
+fn self_delete_command(path: &Path, pings: u32) -> std::process::Command {
+    use std::os::windows::process::CommandExt;
+    let mut cmd = pitwall_core::process::command("cmd.exe");
+    cmd.env("PITWALL_DELETE", path);
+    cmd.raw_arg(format!(
+        "/d /v:off /c ping -n {pings} 127.0.0.1 >nul & del /f /q \"%PITWALL_DELETE%\""
+    ));
+    cmd.current_dir(std::env::temp_dir());
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    cmd
 }
 
 /// 사본만 받는 `--target` 검사: 이 exe가 `%TEMP%` 안에서 돌고, 대상에 pitwall 실행 파일 둘이 다 있어야 한다.
@@ -331,13 +347,20 @@ pub fn uninstall(target: &Path, ops: &mut impl Ops, report: &dyn Report) -> u32 
 
     // 2. Claude Code 연결 해제(백업 먼저). 실패해도 나머지는 한다.
     lane(report, STEP_HOOKS, LaneState::Run, "");
-    match ops.remove_hooks(&target.join("pitwall.exe")) {
-        Ok(changed) => log.line(&format!("hooks changed={changed}")),
-        Err(e) => log.line(&format!(
-            "hooks failed {}",
-            e.chars().take(120).collect::<String>()
-        )),
-    }
+    // hook이 없어졌을 때만 hook exe 사본을 지운다. 남은 hook이 없는 exe를 부르면 Claude Code가 이벤트마다 오류를 낸다.
+    let hooks_gone = match ops.remove_hooks(&target.join("pitwall.exe")) {
+        Ok(changed) => {
+            log.line(&format!("hooks changed={changed}"));
+            true
+        }
+        Err(e) => {
+            log.line(&format!(
+                "hooks failed {}",
+                e.chars().take(120).collect::<String>()
+            ));
+            false
+        }
+    };
     lane(report, STEP_HOOKS, LaneState::Done, "");
 
     // 3. 바로가기·앱 등록.
@@ -384,7 +407,7 @@ pub fn uninstall(target: &Path, ops: &mut impl Ops, report: &dyn Report) -> u32 
     }
     remove_empty_dirs(target);
     if let Some(home) = ops.pitwall_home() {
-        let removed = clean_home(&home, ops);
+        let removed = clean_home(&home, hooks_gone, ops);
         log.line(&format!("home removed={removed}"));
     }
     let remaining = left.len() as u32;
@@ -419,30 +442,50 @@ pub fn uninstall(target: &Path, ops: &mut impl Ops, report: &dyn Report) -> u32 
     remaining
 }
 
-/// pitwall 홈에서 `HOME_DIRS` 안 파일과 `HOME_FILES`를 지운다. 실패는 건너뛴다(설치 폴더 수에 안 넣음).
-/// 지운 파일 수.
-fn clean_home(home: &Path, ops: &mut impl Ops) -> u32 {
-    let mut removed = 0;
+/// pitwall 홈에서 pitwall이 만든 이름의 파일만 지운다: `HOME_FILES`, `logs/`의 `LOG_FILES`, 그리고
+/// `with_hook`이면 `bin/`의 hook exe 사본(남은 `.new`/`.old` 포함). `bin/`·`logs/`는 비었을 때만 지운다.
+/// 실패는 건너뛴다(설치 폴더 수에 안 넣음). 지운 파일 수.
+fn clean_home(home: &Path, with_hook: bool, ops: &mut impl Ops) -> u32 {
     let mut files: Vec<PathBuf> = HOME_FILES.iter().map(|f| home.join(f)).collect();
-    for d in HOME_DIRS {
-        let dir = home.join(d);
-        // 링크면 따라가지 않는다(링크 너머를 지우지 않게).
-        if fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
-            files.extend(list_files(&dir));
-        }
+    let logs = home.join("logs");
+    files.extend(LOG_FILES.iter().map(|f| logs.join(f)));
+    let bin = home.join("bin");
+    if with_hook {
+        files.push(bin.join(HOOK_EXE));
+        files.extend(
+            fs::read_dir(&bin)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter(|e| is_hook_leftover(&e.file_name().to_string_lossy()))
+                .map(|e| e.path()),
+        );
     }
+    let mut removed = 0;
     for f in files {
-        if fs::symlink_metadata(&f).is_ok() && ops.remove_file(&f).is_ok() {
+        // 링크·폴더는 건드리지 않는다(링크 너머를 지우지 않게).
+        if fs::symlink_metadata(&f).is_ok_and(|m| m.is_file()) && ops.remove_file(&f).is_ok() {
             removed += 1;
         }
     }
-    for d in HOME_DIRS {
-        let dir = home.join(d);
-        if fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
-            remove_empty_dirs(&dir);
-        }
+    for dir in [bin, logs] {
+        let _ = fs::remove_dir(dir);
     }
     removed
+}
+
+/// `pitwall-hook.exe.<pid>.<시각>.new`/`.old` (`hook_exe.rs`가 교체하다 남긴 것).
+fn is_hook_leftover(name: &str) -> bool {
+    let Some(rest) = name
+        .strip_prefix(HOOK_EXE)
+        .and_then(|r| r.strip_prefix('.'))
+    else {
+        return false;
+    };
+    let stamp = rest
+        .strip_suffix(".new")
+        .or_else(|| rest.strip_suffix(".old"));
+    stamp.is_some_and(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit() || c == b'.'))
 }
 
 /// `dir` 아래 파일 전부(깊은 것부터 순서는 상관없다). 링크는 따라가지 않고 링크 자체를 지운다.
@@ -750,7 +793,7 @@ mod tests {
         let home = tmp.path().join(".pitwall");
         let gone = [
             home.join("bin").join("pitwall-hook.exe"),
-            home.join("logs").join("pitwall.log"),
+            home.join("logs").join("server.log"),
             home.join("session-hooks.json"),
             home.join("runtime.json"),
             home.join("server.lock"),
@@ -792,5 +835,72 @@ mod tests {
         assert!(!old.exists());
         assert!(other.exists());
         assert!(unrelated.exists());
+    }
+
+    /// hook을 지우지 못했으면(settings.json이 깨졌거나 바뀜) hook exe 사본은 남긴다. 지우면
+    /// Claude Code가 이벤트마다 없는 exe를 부르며 오류를 낸다.
+    #[test]
+    fn hook_copy_stays_when_hooks_were_not_removed() {
+        let (tmp, dest) = install();
+        let home = tmp.path().join(".pitwall");
+        let hook = home.join("bin").join("pitwall-hook.exe");
+        let log = home.join("logs").join("server.log");
+        for f in [&hook, &log] {
+            fs::create_dir_all(f.parent().unwrap()).unwrap();
+            fs::write(f, "x").unwrap();
+        }
+        let mut ops = FakeOps::new();
+        ops.home = Some(home.clone());
+        ops.hooks = Err("bad json".into());
+        uninstall(&dest, &mut ops, &Rec::default());
+        assert!(hook.exists());
+        assert!(!log.exists());
+    }
+
+    /// `PITWALL_HOME`이 넓은 폴더여도 pitwall이 만든 이름만 지운다. 남은 것이 있으면 폴더도 남긴다.
+    #[test]
+    fn only_known_pitwall_files_are_removed_from_home() {
+        let (tmp, dest) = install();
+        let home = tmp.path().join("work");
+        let ours = [
+            home.join("bin").join("pitwall-hook.exe"),
+            home.join("bin").join("pitwall-hook.exe.123.old"),
+            home.join("bin").join("pitwall-hook.exe.123.new"),
+            home.join("logs").join("server.log"),
+            home.join("logs").join("server.log.1"),
+        ];
+        let theirs = [
+            home.join("bin").join("tool.exe"),
+            home.join("bin").join("sub").join("x.dll"),
+            home.join("logs").join("build.log"),
+        ];
+        for f in ours.iter().chain(&theirs) {
+            fs::create_dir_all(f.parent().unwrap()).unwrap();
+            fs::write(f, "x").unwrap();
+        }
+        let mut ops = FakeOps::new();
+        ops.home = Some(home.clone());
+        uninstall(&dest, &mut ops, &Rec::default());
+        for f in &ours {
+            assert!(!f.exists(), "{}", f.display());
+        }
+        for f in &theirs {
+            assert!(f.exists(), "{}", f.display());
+        }
+    }
+
+    /// `%`·`&`·`^`가 든 경로도 그대로 지운다(cmd가 변수로 펼치지 않는다). 옆 파일은 남는다.
+    #[cfg(windows)]
+    #[test]
+    fn self_delete_handles_special_characters() {
+        let tmp = tempfile::tempdir().unwrap();
+        let target = tmp.path().join("a%PATH%b&c^d.exe");
+        let decoy = tmp.path().join("aC");
+        fs::write(&target, "x").unwrap();
+        fs::write(&decoy, "x").unwrap();
+        let status = self_delete_command(&target, 1).status().unwrap();
+        assert!(status.success());
+        assert!(!target.exists());
+        assert!(decoy.exists());
     }
 }
