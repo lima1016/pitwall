@@ -188,7 +188,7 @@ class PitwallApp extends StatelessWidget {
                     builder: (context, _) => MainArea(controller: controller, jira: jira),
                   ),
                 );
-                // 상단 바가 없다 (8장 "창 틀", 2026-12-05): 사이드바가 창 높이 전체를 쓰고 맨 위에 로고·세션 수 칩,
+                // 상단 바가 없다 (8장 "상단 바 없음", 2026-12-05): 사이드바가 창 높이 전체를 쓰고 맨 위에 로고·세션 수 칩,
                 // 접으면 좁은 띠. 창 버튼·업데이트 알약은 가운데 영역 위 줄.
                 final collapsed = tree?.collapsed ?? false;
                 return Row(

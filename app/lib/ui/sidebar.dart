@@ -44,7 +44,7 @@ class Sidebar extends StatefulWidget {
   const Sidebar({super.key, required this.controller, this.onOpenPanels, this.now, this.tree, this.jira, this.header});
   final BoardController controller;
 
-  /// 맨 위 머리(로고·설정·접기·세션 수 칩, DESIGN.md 8장 "창 틀"). 없으면(테스트) 그리지 않는다.
+  /// 맨 위 머리(로고·설정·접기·세션 수 칩, DESIGN.md 8장 "상단 바 없음"). 없으면(테스트) 그리지 않는다.
   final Widget? header;
 
   /// Jira 화면 상태. 있으면(Jira 화면) 프로젝트 목록 대신 화면 메뉴 아래 Jira 메뉴를 그린다
