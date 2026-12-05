@@ -435,28 +435,31 @@ class BoardHead extends StatelessWidget {
       key: const ValueKey('board-head'),
       children: [
         const SizedBox(width: 14),
+        // 제목·요약은 누를 수 없다: 끌기·두 번 누르기가 아래 창 끌기 층으로 간다.
         Expanded(
-          child: Row(
-            children: [
-              Flexible(
-                child: Text(
-                  _title(),
-                  key: const ValueKey('board-title'),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: F.text(size: 14, weight: 650, color: p.fg),
+          child: IgnorePointer(
+            child: Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    _title(),
+                    key: const ValueKey('board-title'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: F.text(size: 14, weight: 650, color: p.fg),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 10),
-              Flexible(
-                child: Text(
-                  L.boardSummary(list.length, waiting),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: F.text(size: 12, color: p.muted),
+                const SizedBox(width: 10),
+                Flexible(
+                  child: Text(
+                    L.boardSummary(list.length, waiting),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: F.text(size: 12, color: p.muted),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
         // 좁으면 버튼이 줄어든다(넘치지 않게).
