@@ -70,6 +70,23 @@ class SidebarTree extends ChangeNotifier {
     _changed();
   }
 
+  /// 지금 등록된 프로젝트 [ids]에 없는 id를 펼침·순서에서 뺀다(주인이 지워진 값). 바뀐 것이 있을 때만 쓴다.
+  void retainProjects(Set<String> ids) {
+    final expanded = _expanded.length;
+    _expanded.retainAll(ids);
+    final order = _order.where(ids.contains).toList();
+    final orderChanged = order.length != _order.length;
+    if (expanded == _expanded.length && !orderChanged) return;
+    final saves = <Future<void>>[];
+    if (expanded != _expanded.length) saves.add(_store.saveExpandedProjects(_expanded));
+    if (orderChanged) {
+      _order = order;
+      saves.add(_store.saveProjectOrder(order));
+    }
+    notifyListeners();
+    saved = Future.wait(saves);
+  }
+
   void _changed() {
     notifyListeners();
     saved = _store.saveExpandedProjects(_expanded);

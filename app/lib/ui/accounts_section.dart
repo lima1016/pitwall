@@ -44,7 +44,14 @@ class _AccountsSectionState extends State<AccountsSection> {
 
   void _start() {
     final api = widget.api;
-    _c = api == null ? null : (AccountsController(api, onChanged: widget.onChanged)..load());
+    _c = api == null
+        ? null
+        : (AccountsController(
+            api,
+            onChanged: widget.onChanged,
+            // 지운 Jira 사이트의 팀 보드·멈춤 상태·저장한 보기도 지운다.
+            onRemoved: (id) => widget.jiraStore?.forgetJiraSite(id),
+          )..load());
   }
 
   /// 서버에 다시 붙어 클라이언트가 바뀌면 새로 읽는다.

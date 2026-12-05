@@ -14,6 +14,9 @@ abstract interface class JiraEasyStore {
   Future<void> saveJiraTeamBoards(Map<String, List<int>> boards);
   Map<String, List<String>> loadJiraStalledStatuses();
   Future<void> saveJiraStalledStatuses(Map<String, List<String>> statuses);
+
+  /// 계정(사이트)을 지웠다: 그 사이트의 저장 값을 모두 뺀다.
+  Future<void> forgetJiraSite(String siteId);
 }
 
 /// 사이트별로 고를 수 있는 보드 수.

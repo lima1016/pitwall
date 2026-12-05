@@ -50,6 +50,15 @@ Future<void> main() async {
   final theme = ThemeController(settings);
   // 사이드바 트리 펼침 상태는 같은 설정 파일에 저장한다.
   final tree = SidebarTree(settings);
+  // 지워진 프로젝트의 펼침·순서는 디스크에서도 뺀다. 붙어 있을 때만(목록이 서버와 같을 때) 본다.
+  // 목록이 바뀔 때만(새 리스트) 본다.
+  List<Object>? seenProjects;
+  controller.addListener(() {
+    final projects = controller.board.projects;
+    if (controller.status != ConnectionStatus.open || identical(projects, seenProjects)) return;
+    seenProjects = projects;
+    tree.retainProjects({for (final p in projects) p.id});
+  });
   // 펫. 설정은 같은 app_settings.json의 `pet`.
   final pet = PetController(board: controller, store: PetSettingsStore(settings.file), builtin: loadBuiltinPetAsset);
   // 커스텀 제목 표시줄의 창 명령.

@@ -196,4 +196,22 @@ void main() {
       expect(tree.ordered(['a', 'b'], (s) => s), ['a', 'b']);
     });
   });
+
+  // 주인이 지워진 값은 디스크에서도 뺀다 (split_layouts와 같다).
+  test('지워진 프로젝트 id는 sidebar_expanded·project_order에서 뺀다. 그대로면 쓰지 않는다', () async {
+    file.parent.createSync(recursive: true);
+    file.writeAsStringSync(jsonEncode({'sidebar_expanded': ['p1', 'p2'], 'project_order': ['p2', 'p3', 'p1']}));
+    final tree = SidebarTree(SettingsStore(file));
+    addTearDown(tree.dispose);
+    final stamp = file.lastModifiedSync();
+    tree.retainProjects({'p1', 'p2', 'p3'});
+    await tree.saved;
+    expect(file.lastModifiedSync(), stamp, reason: '바뀐 것이 없으면 쓰지 않는다');
+
+    tree.retainProjects({'p1', 'p3'});
+    await tree.saved;
+    expect(tree.isExpanded('p2'), isFalse);
+    expect(json()['sidebar_expanded'], ['p1']);
+    expect(json()['project_order'], ['p3', 'p1']);
+  });
 }

@@ -86,16 +86,37 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore,
 
   final File? file;
 
+  // 읽은 내용 캐시. load*가 시작 때만 10번 넘게 불려 매번 읽고 풀지 않는다. 저장하면 쓴 값으로 바꾼다.
+  // 밖에서 고친 파일(`server_exe` 직접 넣기)은 수정 시각·크기가 달라지면 다시 읽는다.
+  Map<String, Object?>? _cache;
+  (DateTime, int)? _cacheStamp;
+  bool _cached = false;
+
+  /// 실제로 파일을 읽어 푼 횟수(테스트용).
+  @visibleForTesting
+  int debugReads = 0;
+
+  static (DateTime, int)? _stampOf(File f) {
+    final st = f.statSync();
+    return st.type == FileSystemEntityType.notFound ? null : (st.modified, st.size);
+  }
+
   /// 파일의 JSON 객체. 없거나 깨졌거나 객체가 아니면 null. 메모장이 붙이는 BOM은 건너뛴다.
   Map<String, Object?>? _read() {
     final f = file;
     if (f == null) return null;
     try {
-      if (!f.existsSync()) return null;
+      final stamp = _stampOf(f);
+      if (_cached && stamp == _cacheStamp) return _cache;
+      _cached = true;
+      _cacheStamp = stamp;
+      _cache = null;
+      if (stamp == null) return null;
+      debugReads++;
       var text = f.readAsStringSync();
       if (text.startsWith('﻿')) text = text.substring(1);
       final json = jsonDecode(text);
-      return json is Map ? json.cast<String, Object?>() : null;
+      return _cache = json is Map ? Map.unmodifiable(json.cast<String, Object?>()) : null;
     } on Object {
       return null;
     }
@@ -268,17 +289,39 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore,
   Future<void> _save(String key, Object value) => _update(key, (_) => value);
 
   /// [key] 값을 지금 파일 내용으로 계산해 바꾼다. 계산도 차례 안에서 해서 앞 저장의 값을 잃지 않는다.
-  Future<void> _update(String key, Object Function(Map<String, Object?>? json) value) {
+  Future<void> _update(String key, Object Function(Map<String, Object?>? json) value) =>
+      _updateAll((old) => {...?old, key: value(old)});
+
+  /// Jira 계정(사이트)을 지웠다: 그 사이트의 `jira_team_boards`·`jira_stalled_statuses`·`jira_views`를 한 번에 뺀다.
+  @override
+  Future<void> forgetJiraSite(String siteId) => _updateAll((old) {
+    final json = {...?old};
+    for (final key in ['jira_team_boards', 'jira_stalled_statuses']) {
+      if (json[key] case final Map m when m.containsKey(siteId)) json[key] = {...m}..remove(siteId);
+    }
+    if (json['jira_views'] case final List views) {
+      json['jira_views'] = [
+        for (final v in views)
+          if (!(v is Map && v['site_id'] == siteId)) v,
+      ];
+    }
+    return json;
+  });
+
+  /// 파일 전체를 지금 내용으로 계산해 바꾼다. 임시 파일에 쓴 뒤 바꿔 넣고, 캐시도 쓴 값으로 바꾼다.
+  Future<void> _updateAll(Map<String, Object?> Function(Map<String, Object?>? old) change) {
     final f = file;
     if (f == null) return Future.value();
     final next = _queue.then((_) async {
-      final old = _read();
-      final json = {...?old, key: value(old)};
+      final json = change(_read());
       try {
         await f.parent.create(recursive: true);
         final tmp = File('${f.path}.tmp');
         await tmp.writeAsString(const JsonEncoder.withIndent('  ').convert(json), flush: true);
         await tmp.rename(f.path);
+        _cache = Map.unmodifiable(json);
+        _cacheStamp = _stampOf(f);
+        _cached = true;
       } on FileSystemException {
         // 저장 실패는 조용히 넘어간다.
       }
