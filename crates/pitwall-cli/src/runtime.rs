@@ -107,11 +107,21 @@ fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
 
 #[cfg(windows)]
 fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    write_private_in(path, data, pitwall_core::paths::home_dir().as_deref())
+    write_private_in(
+        path,
+        data,
+        pitwall_core::paths::home_dir().as_deref(),
+        restrict_to_user,
+    )
 }
 
 #[cfg(windows)]
-fn write_private_in(path: &Path, data: &[u8], home: Option<&Path>) -> std::io::Result<()> {
+fn write_private_in(
+    path: &Path,
+    data: &[u8],
+    home: Option<&Path>,
+    restrict: fn(&Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     let dir = path.parent().unwrap_or(Path::new("."));
     if needs_private_acl(dir, home) {
         // 남은 파일에 다른 사람 권한이 붙어 있을 수 있으니 지우고 새로 만든 뒤, 토큰을 쓰기 전에 잠근다.
@@ -120,9 +130,9 @@ fn write_private_in(path: &Path, data: &[u8], home: Option<&Path>) -> std::io::R
             _ => {}
         }
         std::fs::File::create_new(path)?;
-        if let Err(e) = restrict_to_user(path) {
-            let _ = std::fs::remove_file(path);
-            return Err(e);
+        // 네트워크 드라이브·FAT/exFAT처럼 ACL을 못 거는 곳이면 경고만 하고 그대로 쓴다(서버는 뜬다).
+        if let Err(e) = restrict(path) {
+            tracing::warn!("could not restrict runtime.json to the current user: {e}");
         }
     }
     std::fs::write(path, data)
@@ -276,7 +286,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("runtime.json");
         std::fs::write(&p, "old").unwrap();
-        write_private_in(&p, b"new", None).unwrap();
+        write_private_in(&p, b"new", None, restrict_to_user).unwrap();
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "new");
         let out = std::process::Command::new("icacls")
             .arg(&p)
@@ -284,6 +294,18 @@ mod tests {
             .unwrap();
         let text = String::from_utf8_lossy(&out.stdout);
         assert!(!text.contains("(I)"), "{text}");
+    }
+
+    /// ACL을 못 걸어도(FAT·네트워크 드라이브) 파일을 지우거나 실패하지 않고 그대로 쓴다.
+    #[cfg(windows)]
+    #[test]
+    fn acl_failure_still_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("runtime.json");
+        std::fs::write(&p, "old").unwrap();
+        let fail: fn(&Path) -> std::io::Result<()> = |_| Err(std::io::Error::other("no acl"));
+        write_private_in(&p, b"new", None, fail).unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "new");
     }
 
     #[cfg(unix)]
