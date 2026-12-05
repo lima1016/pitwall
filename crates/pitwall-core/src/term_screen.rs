@@ -100,6 +100,9 @@ pub struct TermScreen {
     parser: vt100::Parser<History>,
     /// `vt100`이 따로 기억하지 않는 DEC 사설 모드(포커스 보고 등)와 스크롤백 지우기를 본다.
     modes: ModeTracker,
+    /// 테스트용: 다음 `feed`에서 해석기 패닉을 흉내 낸다.
+    #[cfg(test)]
+    panic_next: bool,
 }
 
 impl TermScreen {
@@ -119,10 +122,42 @@ impl TermScreen {
         TermScreen {
             parser,
             modes: ModeTracker::default(),
+            #[cfg(test)]
+            panic_next: false,
         }
     }
 
-    pub fn feed(&mut self, mut data: &[u8]) {
+    /// 출력을 그린다. 해석기(`vt100`)가 패닉하면 화면을 새 해석기로 다시 시작한다.
+    /// 패닉이 출력 펌프 스레드를 죽이면 ConPTY 파이프가 차서 claude가 멈춘다. 원본 출력은 펌프가 그대로 넘긴다.
+    pub fn feed(&mut self, data: &[u8]) {
+        let fed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.feed_inner(data)));
+        if fed.is_err() {
+            self.restart();
+        }
+    }
+
+    /// 해석기를 새로 만든다. 크기와 남긴 줄(서식 텍스트, 해석기 상태와 무관)은 그대로 둔다.
+    fn restart(&mut self) {
+        let (cols, rows) = self.size();
+        self.restart_at(cols, rows);
+    }
+
+    fn restart_at(&mut self, cols: u16, rows: u16) {
+        let old = self.parser.callbacks_mut();
+        let history = History {
+            rows: std::mem::take(&mut old.rows),
+            bytes: std::mem::take(&mut old.bytes),
+            cap: old.cap,
+        };
+        self.parser = vt100::Parser::new_with_callbacks(non_zero(rows), non_zero(cols), 0, history);
+        self.modes = ModeTracker::default();
+    }
+
+    fn feed_inner(&mut self, mut data: &[u8]) {
+        #[cfg(test)]
+        if std::mem::take(&mut self.panic_next) {
+            panic!("test: parser panic");
+        }
         // 스크롤백 지우기를 만나면 거기까지 그리고 남긴 줄을 비운다.
         while let Some(end) = self.modes.feed_until_erase_scrollback(data) {
             self.parser.process(&data[..end]);
@@ -133,8 +168,15 @@ impl TermScreen {
     }
 
     /// 크기를 바꾼다. 줄어들어 화면 위로 밀려난 줄은 남긴 줄에 들어간다.
+    /// 해석기가 패닉하면 새 크기로 다시 시작한다 ([`feed`](Self::feed)와 같은 까닭).
     pub fn resize(&mut self, cols: u16, rows: u16) {
-        self.parser.set_size(non_zero(rows), non_zero(cols));
+        let parser = &mut self.parser;
+        let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            parser.set_size(non_zero(rows), non_zero(cols));
+        }));
+        if done.is_err() {
+            self.restart_at(cols, rows);
+        }
     }
 
     /// 지금 크기 (cols, rows).
@@ -350,6 +392,27 @@ mod tests {
         p.screen_mut().set_scrollback(usize::MAX);
         let cell = p.screen().cell(u16::try_from(row).unwrap(), 0).unwrap();
         assert_eq!(cell.fgcolor(), vt100::Color::Idx(1));
+    }
+
+    /// 해석기가 패닉해도 출력 펌프는 죽지 않는다(죽으면 ConPTY 파이프가 차서 claude가 멈춘다).
+    /// 화면은 새 해석기로 다시 시작하고, 남긴 줄과 크기는 그대로다.
+    #[test]
+    fn parser_panic_resets_the_screen_and_keeps_history() {
+        let mut s = TermScreen::new(20, 5);
+        s.feed(&numbered(30));
+        let kept = s.history_bytes();
+        assert!(kept > 0);
+        s.panic_next = true;
+        s.feed(b"boom");
+        assert_eq!(s.size(), (20, 5));
+        assert_eq!(s.history_bytes(), kept, "남긴 줄은 그대로");
+        s.feed(
+            b"after
+",
+        );
+        let got = lines(&replay(&s));
+        assert!(got.contains(&"line 0".to_owned()));
+        assert!(got.contains(&"after".to_owned()));
     }
 
     #[test]
