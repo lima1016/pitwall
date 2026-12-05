@@ -650,6 +650,97 @@ void main() {
     });
   });
 
+  group('출력 박자 (2026-12-05: 출력 조각마다 그리지 않는다)', () {
+    const tick = Duration(milliseconds: 40);
+    Future<void> wait() => Future<void>.delayed(tick * 2);
+
+    test('평소 출력은 모았다가 박자에 한 번에 넘긴다, 분할 칸이 여럿이어도 한 박자', () async {
+      final hub = PtyHub(outputInterval: tick, windowActive: () => true);
+      hub.connected(Wire().send);
+      final a = FakeView(), b = FakeView();
+      hub.subscribe('t1', a);
+      hub.subscribe('t2', b);
+      for (final s in ['a', 'b', 'c']) {
+        hub.handleOutput('t1', b64(s));
+        hub.handleOutput('t2', b64(s.toUpperCase()));
+      }
+      expect(a.writes, isEmpty, reason: '박자 전에는 넘기지 않는다');
+      expect(b.writes, isEmpty);
+      await wait();
+      expect(a.writes, ['abc'], reason: '모은 것을 한 번에');
+      expect(b.writes, ['ABC']);
+    });
+
+    test('키를 누른 터미널의 출력은 바로 넘기고, 모아 둔 것도 그때 먼저 넘긴다', () async {
+      final hub = PtyHub(outputInterval: tick, windowActive: () => true);
+      hub.connected(Wire().send);
+      final a = FakeView(), b = FakeView();
+      hub.subscribe('t1', a);
+      hub.subscribe('t2', b);
+      hub.handleOutput('t1', b64('old '));
+      hub.handleOutput('t2', b64('other'));
+      hub.input('t1', 'x');
+      await Future<void>.delayed(Duration.zero);
+      expect(a.text, 'old ', reason: '입력 전에 모아 둔 출력이 먼저');
+      hub.handleOutput('t1', b64('x'));
+      expect(a.text, 'old x', reason: '입력 직후 출력(글자 되돌림)은 바로');
+      expect(b.writes, isEmpty, reason: '다른 터미널은 그대로 박자를 기다린다');
+      await wait();
+      expect(b.text, 'other');
+    });
+
+    test('창이 뒤에 있으면 더 느린 박자', () async {
+      var active = false;
+      final hub = PtyHub(outputInterval: tick, backgroundOutputInterval: tick * 4, windowActive: () => active);
+      hub.connected(Wire().send);
+      final a = FakeView();
+      hub.subscribe('t1', a);
+      hub.handleOutput('t1', b64('bg'));
+      await wait();
+      expect(a.writes, isEmpty);
+      await Future<void>.delayed(tick * 3);
+      expect(a.text, 'bg');
+      active = true;
+      hub.handleOutput('t1', b64('!'));
+      await wait();
+      expect(a.text, 'bg!');
+    });
+
+    test('뒤 창에서 모으다가 창이 앞으로 오면 다음 박자에 바로 넘긴다', () async {
+      var active = false;
+      final hub = PtyHub(outputInterval: tick, backgroundOutputInterval: tick * 20, windowActive: () => active);
+      hub.connected(Wire().send);
+      final a = FakeView();
+      hub.subscribe('t1', a);
+      hub.handleOutput('t1', b64('bg'));
+      await wait();
+      expect(a.writes, isEmpty);
+      active = true;
+      await wait();
+      expect(a.text, 'bg', reason: '긴 뒤 창 간격을 다 기다리지 않는다');
+    });
+
+    test('기본값(0)은 지금처럼 바로 넘긴다', () {
+      final hub = PtyHub();
+      hub.connected(Wire().send);
+      final a = FakeView();
+      hub.subscribe('t1', a);
+      hub.handleOutput('t1', b64('now'));
+      expect(a.text, 'now');
+    });
+
+    test('모으는 중에 화면을 지우면(reset) 모아 둔 옛 출력은 그리지 않는다', () async {
+      final hub = PtyHub(outputInterval: tick, windowActive: () => true);
+      hub.connected(Wire().send);
+      final a = FakeView();
+      hub.subscribe('t1', a);
+      hub.handleOutput('t1', b64('stale'));
+      hub.handleOutput('t1', b64('fresh'), reset: true);
+      await wait();
+      expect(a.text, 'fresh');
+    });
+  });
+
   test('지워진 세션의 id → tag는 잊는다 (오래 켜 두어도 쌓이지 않는다)', () {
     final hub = PtyHub()..connected(Wire().send);
     for (var i = 0; i < 100; i++) {
