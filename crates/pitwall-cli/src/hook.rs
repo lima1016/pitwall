@@ -457,7 +457,10 @@ mod tests {
         assert!(start.elapsed() < Duration::from_secs(3));
     }
 
-    /// 큰 본문(수 MiB `Write`)을 천천히 받는 서버에도 다 올린다: 짧은 한도가 올리는 시간을 자르지 않는다.
+    /// 큰 본문(수 MiB `Write`)을 천천히 받는 서버에도 본문을 끝까지 넘긴다: 짧은 한도가 올리는 중에
+    /// 끊으면 서버 핸들러가 돌지 않아 이벤트가 사라진다. 서버가 받은 바이트로 본다. 클라이언트가 응답을
+    /// 받는지는 보지 않는다: Linux는 루프백 소켓 버퍼가 커서 본문이 버퍼에 다 들어간 뒤 응답 대기(300 ms)가
+    /// 먼저 끝날 수 있다. 그래도 버퍼에 든 본문은 서버가 끝까지 읽는다(정상 종료, 서버는 끊겨도 처리한다).
     #[test]
     fn large_body_to_a_slow_reader_is_delivered() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -468,21 +471,20 @@ mod tests {
             let (mut sock, _) = listener.accept().unwrap();
             let mut got = 0usize;
             let mut buf = vec![0u8; 64 * 1024];
-            // 헤더 포함 본문 끝까지 64 KiB마다 쉬며 읽는다(약 0.5초).
+            // 헤더 포함 본문 끝까지 64 KiB마다 쉬며 읽는다(약 0.5초). 끊기면(잘린 업로드) 멈춘다.
             while got < len {
-                let n = sock.read(&mut buf).unwrap();
-                if n == 0 {
-                    break;
+                match sock.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => got += n,
                 }
-                got += n;
                 std::thread::sleep(Duration::from_millis(10));
             }
             let _ = sock.write_all(no_content().as_bytes());
             got
         });
-        let r = send(&rt(port), "PreToolUse", &body, None, SEND_TIMEOUT);
-        assert!(r.is_ok_and(|r| r.status() == 204));
-        assert!(server.join().unwrap() >= len);
+        let _ = send(&rt(port), "PreToolUse", &body, None, SEND_TIMEOUT);
+        let got = server.join().unwrap();
+        assert!(got >= len, "서버가 받은 바이트 {got} < 본문 {len}");
     }
 
     /// 멈춘 서버(접속은 받고 답하지 않음): 일반 이벤트는 짧게, `PermissionRequest`는 확인에서 바로 끝난다.
