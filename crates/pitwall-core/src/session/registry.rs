@@ -92,6 +92,8 @@ struct Inner {
     /// `config`를 바꾸면 항상 [`Inner::set_config`]로 함께 바꾼다.
     projects: Vec<Project>,
     roots: Vec<ProjectRoots>,
+    /// 모든 프로젝트의 worktree 목록을 마지막으로 읽은 때. [`ROOTS_TTL`]이 지나야 다시 읽는다.
+    roots_at: Option<std::time::Instant>,
     sessions: HashMap<SessionId, Session>,
     /// 아직 UI로 보내지 않은 변경. `flush`가 모아서 보낸다 (PreToolUse 디바운스).
     dirty: HashSet<SessionId>,
@@ -160,6 +162,17 @@ impl Default for Git {
     }
 }
 
+/// 어느 프로젝트의 worktree인지 모를 때 모든 프로젝트의 worktree 목록을 다시 읽는 최소 간격.
+/// pitwall이 만든 worktree와 `.git` 파일로 어느 프로젝트 것인지 알 수 있는 worktree는 기다리지 않는다.
+pub const ROOTS_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// 맞는 프로젝트가 없는 `cwd`에 대해 worktree 목록을 어떻게 다시 읽을지.
+enum Refresh {
+    No,
+    Project(String),
+    All,
+}
+
 /// worktree 목록을 한 번에 몇 개까지 함께 읽을지. 프로젝트가 많아도 git 프로세스가 너무 많이 뜨지 않게.
 const ROOTS_PARALLEL: usize = 8;
 
@@ -208,6 +221,7 @@ impl Board {
                 config,
                 projects,
                 roots,
+                roots_at: Some(std::time::Instant::now()),
                 sessions: HashMap::new(),
                 dirty: HashSet::new(),
                 waiters: HashMap::new(),
@@ -456,7 +470,7 @@ impl Board {
             drop(inner);
             branch = Some((self.git.current_branch)(&workspace));
             if refresh {
-                drop(self.refresh_roots());
+                self.refresh_for(&workspace);
             }
         };
 
@@ -926,6 +940,44 @@ impl Board {
         !inner.roots.is_empty() && match_project(cwd, &inner.roots).is_none()
     }
 
+    /// 어느 프로젝트에도 안 맞는 `cwd`의 worktree 목록을 고른 만큼만 다시 읽는다 (S5).
+    /// `.git` 파일이 등록된 프로젝트를 가리키면 그 프로젝트만, 메인 체크아웃이거나 git이 아니면 읽지 않고,
+    /// 알 수 없으면 모든 프로젝트를 [`ROOTS_TTL`]에 한 번까지만. 잠금 밖에서 부른다.
+    fn refresh_for(&self, cwd: &Path) {
+        let owner = git::worktree_owner(cwd);
+        let plan = {
+            let inner = self.lock();
+            Self::refresh_plan(&inner, owner, std::time::Instant::now())
+        };
+        match plan {
+            Refresh::No => {}
+            Refresh::Project(id) => drop(self.refresh_project_roots(&id)),
+            Refresh::All => drop(self.refresh_roots()),
+        }
+    }
+
+    fn refresh_plan(inner: &Inner, owner: git::WorktreeOwner, now: std::time::Instant) -> Refresh {
+        let main = match owner {
+            git::WorktreeOwner::NotLinked => return Refresh::No,
+            git::WorktreeOwner::Linked(main) => Some(crate::paths::compare_key(&main)),
+            git::WorktreeOwner::Unknown => None,
+        };
+        // 메인 폴더가 프로젝트이거나 그 worktree 목록에 있으면 그 프로젝트만 읽는다.
+        if let Some(main) = &main
+            && let Some(r) = inner.roots.iter().find(|r| {
+                r.roots
+                    .iter()
+                    .any(|p| crate::paths::compare_key(p) == *main)
+            })
+        {
+            return Refresh::Project(r.project.id.clone());
+        }
+        let fresh = inner
+            .roots_at
+            .is_some_and(|at| now.saturating_duration_since(at) < ROOTS_TTL);
+        if fresh { Refresh::No } else { Refresh::All }
+    }
+
     /// 프로젝트 worktree 목록을 다시 읽어 넣고 잡은 잠금을 돌려준다. git은 잠금 밖에서 부른다.
     /// 읽는 사이 프로젝트 목록이 바뀌었으면 바뀐 목록으로 다시 읽는다.
     fn refresh_roots(&self) -> MutexGuard<'_, Inner> {
@@ -935,9 +987,46 @@ impl Board {
             let mut inner = self.lock();
             if inner.projects == projects {
                 inner.roots = roots;
+                inner.roots_at = Some(std::time::Instant::now());
                 return inner;
             }
         }
+    }
+
+    /// pitwall이 그 프로젝트의 worktree를 바꿨다(정리 등): 그 프로젝트의 목록만 다시 읽는다. 블로킹.
+    pub fn refresh_project(&self, id: &str) {
+        drop(self.refresh_project_roots(id));
+    }
+
+    /// 프로젝트별 루트(프로젝트 경로와 worktree들, 보드가 들고 있는 것). 세션 기록처럼 여러 `cwd`를
+    /// 프로젝트에 맞출 때 쓴다. `cwds` 중 안 맞는 것은 hook과 같은 규칙으로 필요한 만큼만 다시 읽는다. 블로킹.
+    pub fn project_roots_for<'a>(
+        &self,
+        cwds: impl IntoIterator<Item = &'a Path>,
+    ) -> Vec<ProjectRoots> {
+        let mut done: HashSet<String> = HashSet::new();
+        let mut all = false;
+        for cwd in cwds {
+            if !Self::needs_refresh(&self.lock(), cwd) {
+                continue;
+            }
+            let owner = git::worktree_owner(cwd);
+            let plan = Self::refresh_plan(&self.lock(), owner, std::time::Instant::now());
+            match plan {
+                Refresh::No => {}
+                Refresh::Project(id) => {
+                    if done.insert(id.clone()) && !all {
+                        self.refresh_project(&id);
+                    }
+                }
+                Refresh::All if !all => {
+                    all = true;
+                    drop(self.refresh_roots());
+                }
+                Refresh::All => {}
+            }
+        }
+        self.lock().roots.clone()
     }
 
     /// 프로젝트 하나의 worktree 목록만 다시 읽어 넣고 잡은 잠금을 돌려준다. git은 잠금 밖에서 부른다.
@@ -2459,6 +2548,7 @@ mod tests {
         let p = g.board.add_project(&proj).unwrap();
         // 프로젝트 등록 뒤에 worktree를 만들었다.
         g.gate.worktrees.lock().unwrap().push(wt.clone());
+        link_to(&wt, &proj);
 
         let cwd = wt.clone();
         let called = g.run(move |b| {
@@ -2476,6 +2566,76 @@ mod tests {
         let cwd = other.path().to_owned();
         let called = g.run(move |b| {
             b.handle_hook(HookKind::SessionStart, &payload("s1", &cwd), Utc::now());
+        });
+        assert_eq!(called, vec!["branch"]);
+    }
+
+    /// `dir`을 `main` 저장소의 연결된 worktree처럼 보이게 한다 (`.git` 파일).
+    fn link_to(dir: &Path, main: &Path) {
+        let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+        let gitdir = main.join(".git").join("worktrees").join(name);
+        std::fs::write(
+            dir.join(".git"),
+            format!(
+                "gitdir: {}
+",
+                gitdir.display()
+            ),
+        )
+        .unwrap();
+    }
+
+    /// 프로젝트·worktree가 아닌 폴더의 새 세션은 git worktree 목록을 다시 읽지 않는다 (S5:
+    /// 새 세션마다 모든 프로젝트에 git을 띄웠다). 다른 저장소의 메인 폴더도 같다.
+    #[test]
+    fn unrelated_cwd_does_not_refresh_worktrees() {
+        let dir = tempfile::tempdir().unwrap();
+        let proj = dir.path().join("app");
+        let plain = dir.path().join("notes");
+        let other = dir.path().join("other-repo");
+        for p in [&proj, &plain, &other] {
+            std::fs::create_dir_all(p).unwrap();
+        }
+        std::fs::create_dir_all(other.join(".git")).unwrap();
+        let g = gated_board(dir.path());
+        g.board.add_project(&proj).unwrap();
+        for (id, cwd) in [("s1", plain), ("s2", other.join("src"))] {
+            let called = g.run(move |b| {
+                b.handle_hook(HookKind::SessionStart, &payload(id, &cwd), Utc::now());
+            });
+            assert_eq!(called, vec!["branch"], "{id}");
+        }
+    }
+
+    /// 등록 안 된 저장소의 worktree(알 수 없음)는 모든 프로젝트를 다시 읽되, [`ROOTS_TTL`] 안에는 한 번만.
+    #[test]
+    fn unknown_worktree_refreshes_all_at_most_once_per_ttl() {
+        let dir = tempfile::tempdir().unwrap();
+        let proj = dir.path().join("app");
+        let (x, y) = (dir.path().join("x-wt"), dir.path().join("y-wt"));
+        for p in [&proj, &x, &y] {
+            std::fs::create_dir_all(p).unwrap();
+        }
+        link_to(&x, &dir.path().join("x"));
+        link_to(&y, &dir.path().join("y"));
+        let g = gated_board(dir.path());
+        g.board.add_project(&proj).unwrap();
+        // 등록 때 읽었으니 아직 새것이다.
+        let cwd = x.clone();
+        let called = g.run(move |b| {
+            b.handle_hook(HookKind::SessionStart, &payload("s1", &cwd), Utc::now());
+        });
+        assert_eq!(called, vec!["branch"]);
+        // 오래되면 다시 읽는다. 그 뒤 곧바로 온 것은 다시 읽지 않는다.
+        g.board.lock().roots_at = None;
+        let cwd = x.clone();
+        let called = g.run(move |b| {
+            b.handle_hook(HookKind::SessionStart, &payload("s2", &cwd), Utc::now());
+        });
+        assert_eq!(called, vec!["branch", "worktrees"]);
+        let cwd = y.clone();
+        let called = g.run(move |b| {
+            b.handle_hook(HookKind::SessionStart, &payload("s3", &cwd), Utc::now());
         });
         assert_eq!(called, vec!["branch"]);
     }

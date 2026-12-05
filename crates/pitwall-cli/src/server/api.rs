@@ -335,8 +335,15 @@ pub async fn remove_worktree(
     let live = live_workspaces(&st)
         .iter()
         .any(|w| paths::is_within(w, &body.path));
-    let result = blocking(move || git::remove_worktree(&project.path, &body.path, live)).await;
-    st.git_cache.clear(); // 실패했어도 일부 지웠을 수 있다.
+    let board = st.board.clone();
+    let result = blocking(move || {
+        let r = git::remove_worktree(&project.path, &body.path, live);
+        // 실패했어도 일부 지웠을 수 있다. 보드의 worktree 목록(cwd 매칭)도 그 프로젝트만 다시 읽는다.
+        board.refresh_project(&project.id);
+        r
+    })
+    .await;
+    st.git_cache.clear();
     match result {
         Some(Ok(removed)) => Json(removed).into_response(),
         Some(Err(e)) => worktree_error(e),
