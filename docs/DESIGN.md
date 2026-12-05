@@ -442,7 +442,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-05 | 서버 경량화(#199): 메모리 감시 `.claude/worktrees` 제외, 대기열 4096, 스레드 2~4 | 이벤트 폭주, 스레드 38개 |
 | 2026-12-05 | 세션 변경 보내기는 변경이 생길 때만 깨어 250ms 모음 | 쉴 때도 250ms마다 깼다 |
 | 2026-12-05 | git 요약(#199): git 4번 동시, 서버 2초 캐시 | 차례로 최대 9번 |
-| 2026-12-05 | 릴리스 빌드 `lto = "fat"`, `codegen-units = 1`, `strip`(panic은 unwind) | `pitwall.exe` 9.88MB → 9.14MB |
+| 2026-12-05 | 배포는 `dist` 프로필(fat LTO, `codegen-units = 1`), 로컬 `release`는 thin LTO. 둘 다 `strip`, panic은 unwind | 크기 10.0→9.0MB, 로컬 빌드 96s→32s |
 | 2026-12-05 | 패널 읽기 git(요약·정리 가능 목록)은 서버 전체 4개까지(누른 일·hook은 제외), 같은 저장소는 한 번만, 오류도 캐시 | `not_git` 요청마다 git 5번, 몰리면 수십 개 |
 | 2026-12-05 | 안 맞는 `cwd`는 `.git` 파일로 프로젝트를 골라 그것만 다시 읽음(모르면 30초에 한 번) | 새 세션마다 모든 프로젝트에 git, 등록 안 된 폴더 SessionStart 111~137ms |
 | 2026-12-01 | [이어서 하기]는 `--resume <id>`(fork 없음), 제목 안 남김 | 프롬프트 저장 회피 |

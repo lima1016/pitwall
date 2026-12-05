@@ -16,7 +16,13 @@ all = { level = "warn", priority = -1 }
 
 # 릴리스 exe를 작게: 크레이트 경계를 넘는 최적화, 디버그 기호 제거. panic은 unwind 그대로(패닉을
 # 잡아 서버를 유지하는 곳이 있다).
+# 로컬 release: thin LTO로 빠르게 빌드한다 (clean 32s, cli만 바꾸면 16s / fat은 96s, 74s).
 [profile.release]
+lto = "thin"
+strip = true
+
+# 배포(release.yml)만 fat LTO로 가장 작게 만든다 (pitwall.exe 10.0MB → 9.0MB). panic은 unwind 그대로.
+[profile.dist]
+inherits = "release"
 lto = "fat"
 codegen-units = 1
-strip = true
