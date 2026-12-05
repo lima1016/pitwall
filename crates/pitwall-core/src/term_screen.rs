@@ -91,6 +91,25 @@ fn ends_line(row: &RowContents<'_>, mut state: BasicFormattedCaptureState) -> bo
     first.0 == Some('\n')
 }
 
+/// 보통 화면에 보이는 줄들을 남긴 줄 하나(혼자 그릴 수 있는 서식 텍스트)로. 대체 화면이거나 비었으면 None.
+/// 줄 사이에 이어지는 속성이 있을 수 있어 나누지 않고 한 덩어리로 남긴다.
+fn visible_as_history(screen: &vt100::Screen) -> Option<String> {
+    if screen.alternate_screen() {
+        return None;
+    }
+    let mut visible = String::new();
+    let _ =
+        screen.write_contents_formatted_basic(&mut visible, BasicFormattedCaptureRange::Visible);
+    let visible = visible.trim_end_matches(['\n', ' ']);
+    if visible.is_empty() {
+        return None;
+    }
+    let mut row = visible.replace('\n', "\r\n");
+    row.push_str(RESET_ATTRS);
+    row.push_str("\r\n");
+    Some(row)
+}
+
 fn non_zero(n: u16) -> NonZeroU16 {
     NonZeroU16::new(n).unwrap_or(NonZeroU16::MIN)
 }
@@ -143,6 +162,17 @@ impl TermScreen {
     }
 
     fn restart_at(&mut self, cols: u16, rows: u16) {
+        // 지금 화면에 보이던 줄도 남긴 줄로 옮긴다(지난 대화를 올려 볼 수 있게). 해석기 상태가 깨져 이것도
+        // 패닉하면 화면은 버린다.
+        let parser = &self.parser;
+        let visible = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            visible_as_history(parser.screen())
+        }))
+        .ok()
+        .flatten();
+        if let Some(row) = visible {
+            self.parser.callbacks_mut().push(row);
+        }
         let old = self.parser.callbacks_mut();
         let history = History {
             rows: std::mem::take(&mut old.rows),
@@ -405,10 +435,17 @@ mod tests {
         s.panic_next = true;
         s.feed(b"boom");
         assert_eq!(s.size(), (20, 5));
-        assert_eq!(s.history_bytes(), kept, "남긴 줄은 그대로");
+        assert!(
+            s.history_bytes() > kept,
+            "남긴 줄은 그대로 두고 보이던 줄을 더한다"
+        );
         s.feed(b"after\r\n");
         let got = lines(&replay(&s));
         assert!(got.contains(&"line 0".to_owned()));
+        // 패닉 때 화면에 있던 줄도 남긴 줄로 옮긴다 (지난 대화를 올려 볼 수 있어야 한다).
+        for visible in ["line 26", "line 27", "line 28", "line 29"] {
+            assert!(got.contains(&visible.to_owned()), "{visible}: {got:?}");
+        }
         assert!(got.contains(&"after".to_owned()));
     }
 
