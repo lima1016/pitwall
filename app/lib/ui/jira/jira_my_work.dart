@@ -308,7 +308,7 @@ class _ColumnState extends State<_Column> {
     final start = widget.onStart;
     Widget body;
     if (l.loading && widget.items.isEmpty) {
-      body = const Center(child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)));
+      body = const Center(child: RunSpinner(size: 16));
     } else if (err != null && widget.items.isEmpty) {
       body = Center(
         child: Padding(
@@ -337,7 +337,7 @@ class _ColumnState extends State<_Column> {
               padding: const EdgeInsets.only(top: 2),
               child: Center(
                 child: l.loadingMore
-                    ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                    ? const RunSpinner(size: 14)
                     : TextButton(
                         key: ValueKey('jira-mywork-more-${widget.id}'),
                         onPressed: widget.onLoadMore,

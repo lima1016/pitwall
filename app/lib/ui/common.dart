@@ -20,8 +20,10 @@ import 'beat.dart';
 /// `TickerMode`가 꺼진 곳(가려진 경로 등)에서도 멈춘다.
 /// 창이 숨거나 최소화되면 바로, 포커스를 잃고 [inactiveGrace]가 지나면 멈춘다(#199: 뒤에 있는 창이 계속 다시 그렸다).
 class RunSpinner extends StatelessWidget {
-  const RunSpinner({super.key, required this.color, this.size = 9});
-  final Color color;
+  const RunSpinner({super.key, this.color, this.size = 9});
+
+  /// 고리 색. 생략하면 강조색(accent).
+  final Color? color;
   final double size;
 
   /// 고리 선 두께.
@@ -53,7 +55,7 @@ class RunSpinner extends StatelessWidget {
         turns: still ? kAlwaysDismissedAnimation : _clock,
         child: CustomPaint(
           size: Size.square(size),
-          painter: _ArcPainter(color: color, stroke: stroke),
+          painter: _ArcPainter(color: color ?? context.pal.accent, stroke: stroke),
         ),
       ),
     );

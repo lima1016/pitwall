@@ -3,6 +3,8 @@
 // "애니메이션 줄이기"(MediaQuery.disableAnimations)면 멈춘다. 테스트 공통 설정은 애니메이션 줄이기를 켜 두므로
 // 다른 테스트의 pumpAndSettle이 끝없는 회전에 걸리지 않는다.
 
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/types.dart';
@@ -36,6 +38,15 @@ double turns(WidgetTester tester) =>
     tester.widget<RotationTransition>(find.descendant(of: find.byType(RunSpinner), matching: find.byType(RotationTransition))).turns.value;
 
 void main() {
+  test('앱 코드에 vsync로 도는 기본 스피너가 없다 (모두 박자를 따르는 RunSpinner)', () {
+    final offenders = [
+      for (final f in Directory('lib').listSync(recursive: true).whereType<File>())
+        if (f.path.endsWith('.dart') && !f.path.contains('server_launch') && f.readAsStringSync().contains('ProgressIndicator('))
+          f.path,
+    ];
+    expect(offenders, isEmpty);
+  });
+
   testWidgets('상태 pill은 돌지 않는다: 작업 중도 번개 아이콘, 프레임 요청 없음', (tester) async {
     allowAnimations(tester);
     for (final s in Status.values) {

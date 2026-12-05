@@ -13,6 +13,7 @@ import '../state/jira_query.dart' show andJql, teamPersonCondition;
 import '../state/jira_screen.dart';
 import '../state/jira_workspace.dart';
 import '../theme/tokens.dart';
+import 'common.dart' show RunSpinner;
 import 'jira/jira_common.dart';
 import 'jira/jira_detail.dart';
 import 'jira/jira_list.dart';
@@ -134,7 +135,7 @@ class JiraView extends StatelessWidget {
             color: p.bg,
             alignment: Alignment.center,
             child: ws.loadingSites
-                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                ? const RunSpinner(size: 18)
                 : Text(L.jiraNoSite, style: F.text(size: 13, color: p.muted)),
           );
         }

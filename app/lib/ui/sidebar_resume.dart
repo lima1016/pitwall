@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api/restore_types.dart';
 import '../i18n/strings.dart';
 import '../theme/tokens.dart';
+import 'common.dart' show RunSpinner;
 import 'dialog_kit.dart' show PwPressable;
 import 'sidebar_tree.dart' show SidebarGuide;
 
@@ -119,11 +120,7 @@ class _ResumeRowState extends State<ResumeRow> {
             width: 20,
             height: 20,
             child: Center(
-              child: SizedBox(
-                width: 12,
-                height: 12,
-                child: CircularProgressIndicator(strokeWidth: 1.6, color: p.accent),
-              ),
+              child: RunSpinner(size: 12, color: p.accent),
             ),
           )
         : PwPressable(

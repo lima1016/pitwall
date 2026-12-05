@@ -7,6 +7,7 @@ import 'package:pitwall_app/api/restore_types.dart';
 import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/i18n/strings.dart';
 import 'package:pitwall_app/theme/tokens.dart';
+import 'package:pitwall_app/ui/common.dart' show RunSpinner;
 
 import 'language_test.dart' show expectClean;
 import 'sidebar_test.dart' show FakeController, fixedNow, hover, pumpSidebar;
@@ -107,7 +108,7 @@ void main() {
     c.debugSetResumable([resumable('s1')], autoExpand: true);
     await tester.pump();
     await tester.pump();
-    expect(find.descendant(of: key('resume-row-s1'), matching: find.byType(CircularProgressIndicator)), findsOneWidget);
+    expect(find.descendant(of: key('resume-row-s1'), matching: find.byType(RunSpinner)), findsOneWidget);
     expect(key('resume-go-s1'), findsNothing, reason: '보내는 중에는 [이어서] 대신 진행 표시');
     await tester.tap(key('resume-row-s1'), warnIfMissed: false);
     await tester.pump();

@@ -166,7 +166,7 @@ class _Spinner extends StatelessWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: p.accent)),
+        RunSpinner(size: 20, color: p.accent),
         const SizedBox(height: S.s3),
         Text(L.connConnecting, style: F.text(size: 13, color: p.muted)),
       ],
