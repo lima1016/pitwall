@@ -33,9 +33,13 @@ class FakeBackend implements MaintenanceBackend {
   /// 서버가 `by_days`를 보내는지 (옛 서버면 false).
   bool byDays = false;
 
+  /// refresh=1로 부른 횟수.
+  int forced = 0;
+
   @override
-  Future<DiskScan> diskScan(int days) {
+  Future<DiskScan> diskScan(int days, {bool refresh = false}) {
     scans.add(days);
+    if (refresh) forced++;
     final e = scanError;
     if (e != null) return Future.error(e);
     final h = hold;
@@ -85,6 +89,17 @@ void main() {
     expect(l.serverMemory, 2048);
     expect(l.appMemory, 4096);
     expect(l.checked, {DiskItemId.claudeCache, DiskItemId.temp, DiskItemId.pitwallBackups});
+  });
+
+  test('열 때는 서버 캐시를 쓰고, refresh(force: true)일 때만 다시 재라고 한다', () async {
+    final b = FakeBackend();
+    final l = MaintenanceLoader(b);
+    await l.refresh();
+    expect(b.forced, 0);
+    await l.refresh(force: true);
+    expect(b.forced, 1);
+    await l.clean();
+    expect(b.forced, 1, reason: '정리 뒤에는 서버가 스스로 다시 잰다');
   });
 
   test('기간을 바꾸면 받아 둔 기간별 셈으로 바로 바꾸고 서버에 다시 묻지 않는다', () async {

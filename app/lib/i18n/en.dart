@@ -597,7 +597,8 @@ class EnStrings extends Strings {
   @override
   final tileRemovable = 'Can free up';
   @override
-  String tileRemovableSub(int files) => 'Checked items · ${_plural(files, '1 file', '$files files')}';
+  String tileRemovableSub(int files, {bool approx = false}) =>
+      'Checked items · ${approx ? '~' : ''}${_plural(files, '1 file', '$files files')}';
   @override
   final tileDisk = 'Disk used';
   @override

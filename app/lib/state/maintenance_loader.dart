@@ -34,7 +34,8 @@ class Failed<T> extends Load<T> {
 
 /// 패널이 쓰는 서버·OS 호출. 테스트는 가짜로 바꿔 끼운다.
 abstract class MaintenanceBackend {
-  Future<DiskScan> diskScan(int days);
+  /// [refresh]면 서버 캐시(45초)를 건너뛰고 다시 잰다.
+  Future<DiskScan> diskScan(int days, {bool refresh = false});
   Future<CleanReport> cleanDisk(Set<DiskItemId> ids, int days);
   Future<ServerStatus> status();
 
@@ -54,7 +55,7 @@ class ControllerMaintenance implements MaintenanceBackend {
   PitwallApi get _api => _controller.api ?? (throw StateError('not connected'));
 
   @override
-  Future<DiskScan> diskScan(int days) async => _api.diskScan(days);
+  Future<DiskScan> diskScan(int days, {bool refresh = false}) async => _api.diskScan(days, refresh: refresh);
 
   @override
   Future<CleanReport> cleanDisk(Set<DiskItemId> ids, int days) async => _api.cleanDisk(ids, days);
@@ -103,10 +104,10 @@ class MaintenanceLoader extends ChangeNotifier {
     cleanedIds = const {};
   }
 
-  /// 디스크와 상태를 다시 잰다 ([새로고침], 대시보드 열 때).
-  Future<void> refresh() {
+  /// 디스크와 상태를 다시 잰다. 대시보드를 열 때는 서버 캐시를 쓰고, [다시 재기]만 [force]로 다시 재게 한다.
+  Future<void> refresh({bool force = false}) {
     _clearResult();
-    return Future.wait([_scan(), _loadRest()]);
+    return Future.wait([_scan(force: force), _loadRest()]);
   }
 
   /// 기간을 바꾼다. 받아 둔 기간별 셈이 있으면 바로 바꾸고, 없으면(재는 중·옛 서버) 디스크만 다시 잰다.
@@ -136,6 +137,9 @@ class MaintenanceLoader extends ChangeNotifier {
   int get selectedFiles => _selectedItems.fold(0, (s, i) => s + i.removableFiles);
   int get selectedBytes => _selectedItems.fold(0, (s, i) => s + i.removableBytes);
 
+  /// 고른 줄 중 상한에 걸려 세다 멈춘 것이 있다(합계 앞에 "~").
+  bool get selectedApproximate => _selectedItems.any((i) => i.approximate);
+
   /// 고른 항목을 정리하고 다시 잰다. 확인 창은 부르는 쪽(화면)이 띄운다.
   Future<void> clean() async {
     if (cleaning || _checked.isEmpty) return;
@@ -154,7 +158,7 @@ class MaintenanceLoader extends ChangeNotifier {
     await _scan(keep: true);
   }
 
-  Future<void> _scan({bool keep = false}) async {
+  Future<void> _scan({bool keep = false, bool force = false}) async {
     final gen = ++_diskGen;
     if (!(keep && disk is Loaded<DiskScan>)) {
       disk = const Loading();
@@ -162,7 +166,7 @@ class MaintenanceLoader extends ChangeNotifier {
     }
     Load<DiskScan> next;
     try {
-      next = Loaded(await _backend.diskScan(days));
+      next = Loaded(await _backend.diskScan(days, refresh: force));
     } catch (e) {
       next = Failed(describe(e));
     }

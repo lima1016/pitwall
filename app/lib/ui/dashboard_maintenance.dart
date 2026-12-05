@@ -59,15 +59,15 @@ class MaintenanceTiles extends StatelessWidget {
         StatTile(
           valueKey: 'tile-removable',
           label: L.tileRemovable,
-          value: scanned ? formatBytes(loader.selectedBytes) : _dash,
+          value: scanned ? approxText(formatBytes(loader.selectedBytes), loader.selectedApproximate) : _dash,
           good: scanned && loader.selectedBytes > 0,
           highlight: loader.lastClean != null,
-          sub: sub(L.tileRemovableSub(loader.selectedFiles)),
+          sub: sub(L.tileRemovableSub(loader.selectedFiles, approx: loader.selectedApproximate)),
         ),
         StatTile(
           valueKey: 'tile-disk',
           label: L.tileDisk,
-          value: scanned ? formatBytes(total) : _dash,
+          value: scanned ? approxText(formatBytes(total), items.any((i) => i.approximate)) : _dash,
           sub: sub(L.tileDiskSub),
         ),
         StatTile(
@@ -91,6 +91,9 @@ class MaintenanceTiles extends StatelessWidget {
 // 디스크
 // ---------------------------------------------------------------------------
 
+/// 서버가 상한에 걸려 세다 멈춘 값이면 앞에 "~" (설명 문장 없이).
+String approxText(String value, bool approximate) => approximate ? '~$value' : value;
+
 class DiskPanel extends StatelessWidget {
   const DiskPanel({super.key = const ValueKey('disk-panel'), required this.loader});
   final MaintenanceLoader loader;
@@ -99,7 +102,7 @@ class DiskPanel extends StatelessWidget {
     final ok = await showConfirm(
       context,
       title: L.diskClean,
-      body: L.diskConfirm(formatBytes(loader.selectedBytes), loader.selectedFiles),
+      body: L.diskConfirm(approxText(formatBytes(loader.selectedBytes), loader.selectedApproximate), loader.selectedFiles),
       confirmLabel: L.diskConfirmOk,
       danger: true,
     );
@@ -204,7 +207,9 @@ class DiskPanel extends StatelessWidget {
                   else
                     PwButton(
                       key: const ValueKey('disk-clean'),
-                      label: canClean ? L.diskCleanSized(formatBytes(loader.selectedBytes)) : L.diskClean,
+                      label: canClean
+                          ? L.diskCleanSized(approxText(formatBytes(loader.selectedBytes), loader.selectedApproximate))
+                          : L.diskClean,
                       icon: Icons.delete_outline,
                       kind: ButtonKind.danger,
                       onPressed: canClean ? () => _confirmClean(context) : null,
@@ -232,14 +237,15 @@ class _DiskRow extends StatelessWidget {
     final p = context.pal;
     final on = loader.checked.contains(item.id);
     final share = item.totalBytes == 0 ? 0.0 : (item.removableBytes / item.totalBytes).clamp(0.0, 1.0);
+    String size(int bytes) => approxText(formatBytes(bytes), item.approximate);
     final numbers = item.root == null
         ? L.diskNoFolder
         : [
             // 지울 게 없으면 "0 B / 4.2 GB" 대신 왜 0인지 말한다.
             if (item.removableFiles == 0)
-              L.diskNoneOld(loader.days, formatBytes(item.totalBytes))
+              L.diskNoneOld(loader.days, size(item.totalBytes))
             else
-              '${formatBytes(item.removableBytes)} / ${formatBytes(item.totalBytes)}',
+              '${size(item.removableBytes)} / ${size(item.totalBytes)}',
             if (_showProtected && item.protectedFiles > 0) L.diskProtected(item.protectedFiles),
           ].join(' · ');
     final name = Text(L.diskItem(item.id), style: F.text(size: 13, weight: 510, color: p.fg));

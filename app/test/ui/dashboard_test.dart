@@ -19,8 +19,10 @@ import 'package:pitwall_app/ui/common.dart' show PwButton;
 import 'package:pitwall_app/ui/dashboard.dart' show StatTile;
 
 
-DiskItem disk(DiskItemId id, {int files = 2, int bytes = 2048, int protectedFiles = 0}) => DiskItem(
+DiskItem disk(DiskItemId id, {int files = 2, int bytes = 2048, int protectedFiles = 0, bool approximate = false}) =>
+    DiskItem(
   id: id,
+  approximate: approximate,
   root: r'C:\x',
   totalBytes: bytes * 2,
   totalFiles: files * 2,
@@ -40,12 +42,20 @@ class FakeMaintenance implements MaintenanceBackend {
   Completer<CleanReport>? cleanHold;
   Object? cleanErr;
 
+  /// 상한에 걸려 멈춘 줄.
+  Set<DiskItemId> approximate = {};
+
   @override
-  Future<DiskScan> diskScan(int days) async {
-    calls.add('disk:$days');
+  Future<DiskScan> diskScan(int days, {bool refresh = false}) async {
+    calls.add(refresh ? 'disk:$days:refresh' : 'disk:$days');
     return DiskScan(days: days, items: [
       for (final id in DiskItemId.values)
-        disk(id, files: removable, protectedFiles: id == DiskItemId.claudeTranscripts ? 4 : 0),
+        disk(
+          id,
+          files: removable,
+          protectedFiles: id == DiskItemId.claudeTranscripts ? 4 : 0,
+          approximate: approximate.contains(id),
+        ),
     ]);
   }
 
@@ -394,13 +404,24 @@ void main() {
     expect(find.text(ko.tileMemorySub('100.0 MB', ko.pwUnknown)), findsOneWidget);
   });
 
-  testWidgets('[다시 재기]는 디스크와 상태를 다시 잰다', (tester) async {
+  testWidgets('[다시 재기]는 디스크(서버 캐시 건너뜀)와 상태를 다시 잰다', (tester) async {
     final c = await pump(tester);
     await openDashboard(tester);
     c.fake.calls.clear();
     await tester.tap(find.byKey(const ValueKey('dash-remeasure')));
     await tester.pumpAndSettle();
-    expect(c.fake.calls, unorderedEquals(['disk:1', 'status']));
+    expect(c.fake.calls, unorderedEquals(['disk:1:refresh', 'status']));
+  });
+
+  testWidgets('상한에 걸려 멈춘 줄(approximate)은 크기·수 앞에 "~", 그 줄이 든 합계도 "~"', (tester) async {
+    await pump(tester, setup: (c) => c.fake.approximate = {DiskItemId.temp});
+    await openDashboard(tester);
+    expect(find.text('~2.0 KB / ~4.0 KB'), findsOneWidget, reason: '임시 폴더 줄');
+    expect(find.textContaining('2.0 KB / 4.0 KB'), findsNWidgets(DiskItemId.values.length - 1), reason: '나머지 줄은 그대로');
+    String tile(String key) => tester.widget<StatTile>(find.byWidgetPredicate((w) => w is StatTile && w.valueKey == key)).value;
+    expect(tile('tile-disk'), startsWith('~'));
+    expect(tile('tile-removable'), startsWith('~'), reason: '임시 폴더는 기본 체크');
+    expect(find.textContaining(ko.tileRemovableSub(6, approx: true)), findsOneWidget);
   });
 
   testWidgets('돌아가기 칩: 크게 보기 중 대시보드에 오면 보이고, 누르면 그 세션 크게 보기', (tester) async {

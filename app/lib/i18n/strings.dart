@@ -368,7 +368,7 @@ abstract class Strings {
   String get dashManageTitle;
   String get dashRemeasure;
   String get tileRemovable;
-  String tileRemovableSub(int files);
+  String tileRemovableSub(int files, {bool approx = false});
   String get tileDisk;
   String get tileDiskSub;
   String get tileMemory;

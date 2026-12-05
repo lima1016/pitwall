@@ -307,7 +307,10 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   // %TEMP%에 파일이 많으면 처음 재는 데 15초를 넘길 수 있어(디스크 캐시가 비어 있을 때) 디스크만 2분까지 기다린다.
 
   /// 디스크 항목 다섯 개. `days`는 1/3/5.
-  Future<DiskScan> diskScan(int days) async => DiskScan.parse(await _json('GET', '/api/maintenance/disk', null, {'days': '$days'}, _diskTimeout));
+  /// 서버는 결과를 45초 둔다. [refresh]면(사용자가 [다시 재기]를 눌렀을 때) 다시 잰다.
+  Future<DiskScan> diskScan(int days, {bool refresh = false}) async => DiskScan.parse(
+    await _json('GET', '/api/maintenance/disk', null, {'days': '$days', if (refresh) 'refresh': '1'}, _diskTimeout),
+  );
 
   static const _diskTimeout = Duration(minutes: 2);
 

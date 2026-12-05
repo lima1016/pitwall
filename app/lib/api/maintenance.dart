@@ -60,9 +60,13 @@ class DiskItem {
     required this.removableFiles,
     required this.protectedFiles,
     this.byDays = const {},
+    this.approximate = false,
   });
 
   final DiskItemId id;
+
+  /// 서버가 상한(파일 수·깊이)에 걸려 세다 멈췄다. 크기·수는 그보다 크다.
+  final bool approximate;
 
   /// 그 항목의 폴더. 없으면 null(크기는 0).
   final String? root;
@@ -90,6 +94,7 @@ class DiskItem {
       removableFiles: p.removableFiles,
       protectedFiles: p.protectedFiles,
       byDays: byDays,
+      approximate: approximate,
     );
   }
 
@@ -107,6 +112,7 @@ class DiskItem {
       removableBytes: _int(json['removable_bytes']),
       removableFiles: _int(json['removable_files']),
       protectedFiles: _int(json['protected_files']),
+      approximate: json['approximate'] == true,
       byDays: {
         if (periods is List)
           for (final p in periods.map(PeriodCount.parse).whereType<PeriodCount>()) p.days: p,

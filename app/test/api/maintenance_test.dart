@@ -70,6 +70,31 @@ void main() {
       expect(scan.forDays(5), isNull);
     });
 
+    test('approximate: 상한에 걸려 멈춘 줄만 켜지고, 없으면 false. 기간을 바꿔도 남는다', () {
+      final scan = DiskScan.parse({
+        'days': 1,
+        'items': [
+          {
+            'id': 'temp',
+            'approximate': true,
+            'by_days': [
+              {'days': 1},
+              {'days': 3},
+            ],
+          },
+          {
+            'id': 'claude_cache',
+            'by_days': [
+              {'days': 1},
+              {'days': 3},
+            ],
+          },
+        ],
+      });
+      expect(scan.items.map((i) => i.approximate), [true, false]);
+      expect(scan.forDays(3)!.items.map((i) => i.approximate), [true, false]);
+    });
+
     test('id 이름은 서버 값과 오간다', () {
       for (final id in DiskItemId.values) {
         expect(DiskItemId.parse(id.wire), id);
@@ -142,6 +167,14 @@ void main() {
       expect(body['days'], 7);
       expect((body['ids'] as List).toSet(), {'claude_cache', 'temp'});
       expect(seen[2].$2, '/api/status');
+    });
+
+    test('다시 재기를 누를 때만 refresh=1 (서버 45초 캐시를 건너뛴다)', () async {
+      reply = {'days': 1, 'items': <Object?>[]};
+      await api.diskScan(1);
+      await api.diskScan(1, refresh: true);
+      expect(seen[0].$2, '/api/maintenance/disk?days=1');
+      expect(seen[1].$2, '/api/maintenance/disk?days=1&refresh=1');
     });
 
     test('409면 서버 문구를 담은 ApiException', () async {

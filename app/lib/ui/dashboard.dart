@@ -204,7 +204,8 @@ class _DashboardState extends State<Dashboard> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _DashHead(onRefresh: _loader.refresh),
+          // 열 때는 서버 캐시(45초), [다시 재기]만 서버가 다시 잰다.
+          _DashHead(onRefresh: () => _loader.refresh(force: true)),
           const SizedBox(height: 14),
           MaintenanceTiles(loader: _loader),
           const SizedBox(height: _gap),

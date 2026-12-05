@@ -581,7 +581,7 @@ class KoStrings extends Strings {
   @override
   final tileRemovable = '지울 수 있음';
   @override
-  String tileRemovableSub(int files) => '체크한 항목 · 파일 $files개';
+  String tileRemovableSub(int files, {bool approx = false}) => '체크한 항목 · 파일 ${approx ? '~' : ''}$files개';
   @override
   final tileDisk = '디스크 사용';
   @override
