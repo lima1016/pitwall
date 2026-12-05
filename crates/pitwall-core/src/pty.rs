@@ -6,6 +6,7 @@ use std::collections::{HashMap, VecDeque};
 use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -30,6 +31,8 @@ const LIVE_CAPACITY: usize = 1024;
 const READ_CHUNK: usize = 8 * 1024;
 /// 쓰기 스레드로 넘어가기 전에 쌓아 두는 입력 조각 수. 넘치면 [`PtyError::InputBusy`].
 const INPUT_QUEUE: usize = 256;
+/// 아직 쓰지 않은 입력 바이트 합의 상한. 넘치면 [`PtyError::InputBusy`]. 가장 큰 메시지(8 MiB 붙여넣기) 둘이 들어간다.
+const INPUT_QUEUE_BYTES: usize = 16 * 1024 * 1024;
 
 /// Claude Code가 자기가 띄우는 자식 프로세스(Bash 도구, hook 등)에 넣는 세션 표시 (공식 문서
 /// code.claude.com/docs/en/env-vars). pitwall 서버나 앱이 Claude Code 세션 안에서 켜졌으면 이 값이
@@ -191,7 +194,7 @@ struct Pty {
     /// 살아 있는 동안만 있다. resize에 쓰고, None이면 끝난 PTY다.
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
     /// 쓰기 스레드([`start_writer`])로 가는 입력 큐. 살아 있는 동안만 있다.
-    input: Mutex<Option<SyncSender<Vec<u8>>>>,
+    input: Mutex<Option<InputQueue>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
     /// 띄운 프로세스 id (진단·테스트용).
     pid: Option<u32>,
@@ -396,10 +399,7 @@ impl PtyManager {
     pub fn write(&self, tag: Uuid, data: &[u8]) -> Result<(), PtyError> {
         let pty = self.get(tag)?;
         let input = lock(&pty.input).clone().ok_or(PtyError::Exited)?;
-        input.try_send(data.to_vec()).map_err(|e| match e {
-            TrySendError::Full(_) => PtyError::InputBusy,
-            TrySendError::Disconnected(_) => PtyError::Exited,
-        })
+        input.send(data)
     }
 
     /// 터미널 크기를 바꾼다. 쓰기와 잠금을 나눠 막힌 입력을 기다리지 않는다.
@@ -470,7 +470,7 @@ fn pump_output(mut reader: Box<dyn Read + Send>, pty: &Pty) {
         {
             // 클라이언트가 붙기 전에도 프로세스가 시작되도록 서버가 답한다 (DESIGN.md 4.5).
             if let Some(input) = lock(&pty.input).as_ref() {
-                let _ = input.try_send(CONPTY_DSR_REPLY.to_vec());
+                let _ = input.send(CONPTY_DSR_REPLY);
             }
             chunk = rest;
         }
@@ -486,22 +486,55 @@ fn pump_output(mut reader: Box<dyn Read + Send>, pty: &Pty) {
     }
 }
 
+/// 쓰기 스레드로 가는 입력 큐. 조각 수([`INPUT_QUEUE`])와 아직 쓰지 않은 바이트 합([`INPUT_QUEUE_BYTES`])으로 막는다.
+#[derive(Clone)]
+struct InputQueue {
+    tx: SyncSender<Vec<u8>>,
+    /// 큐에 넣었지만 아직 다 쓰지 않은 바이트 합. 쓰기 스레드가 쓴 뒤 줄인다.
+    queued: Arc<AtomicUsize>,
+}
+
+impl InputQueue {
+    /// 기다리지 않고 넣는다. 넘치면 [`PtyError::InputBusy`].
+    fn send(&self, data: &[u8]) -> Result<(), PtyError> {
+        let len = data.len();
+        let reserved = self
+            .queued
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |q| {
+                (q + len <= INPUT_QUEUE_BYTES).then_some(q + len)
+            });
+        if reserved.is_err() {
+            return Err(PtyError::InputBusy);
+        }
+        self.tx.try_send(data.to_vec()).map_err(|e| {
+            self.queued.fetch_sub(len, Ordering::SeqCst);
+            match e {
+                TrySendError::Full(_) => PtyError::InputBusy,
+                TrySendError::Disconnected(_) => PtyError::Exited,
+            }
+        })
+    }
+}
+
 /// PTY 입력을 쓰는 스레드를 띄우고 그 큐를 돌려준다. 큐가 닫히거나 쓰기가 실패하면 끝난다.
 /// 쓰기를 이 스레드 하나로 모아서, 막힌 쓰기가 부르는 쪽(WebSocket 연결)이나 다른 잠금을 붙잡지 않는다.
-fn start_writer(mut writer: Box<dyn Write + Send>) -> SyncSender<Vec<u8>> {
+fn start_writer(mut writer: Box<dyn Write + Send>) -> InputQueue {
     let (tx, rx) = sync_channel::<Vec<u8>>(INPUT_QUEUE);
+    let queued = Arc::new(AtomicUsize::new(0));
+    let written = queued.clone();
     std::thread::spawn(move || {
         for data in rx {
-            if writer
+            let ok = writer
                 .write_all(&data)
                 .and_then(|()| writer.flush())
-                .is_err()
-            {
+                .is_ok();
+            written.fetch_sub(data.len(), Ordering::SeqCst);
+            if !ok {
                 return;
             }
         }
     });
-    tx
+    InputQueue { tx, queued }
 }
 
 /// `PATH`에서 실행 파일을 찾는다. Windows는 `PATHEXT` 확장자를 붙여 본다.
@@ -848,6 +881,39 @@ mod tests {
             .expect("종료 처리가 막힌 쓰기를 기다렸다");
         assert!(matches!(m.write(tag, b"x"), Err(PtyError::Exited)));
         drop(release);
+    }
+
+    /// 입력 큐는 조각 수만이 아니라 바이트 합으로도 막는다 (조각 256개 × 8 MiB = 2 GiB가 쌓일 수 있었다).
+    /// 쓴 만큼은 다시 들어간다.
+    #[test]
+    fn input_queue_is_bounded_by_bytes() {
+        let m = PtyManager::default();
+        let (tag, pty) = fake_pty(
+            &m,
+            Box::new(SlowCloseMaster {
+                entered: mpsc::channel().0,
+                release: Mutex::new(mpsc::channel().1),
+            }),
+        );
+        let (entered_tx, entered) = mpsc::channel();
+        let (release, release_rx) = mpsc::channel::<()>();
+        *lock(&pty.input) = Some(start_writer(Box::new(StuckWriter {
+            entered: entered_tx,
+            release: release_rx,
+        })));
+        m.write(tag, b"first").unwrap();
+        entered.recv_timeout(WAIT).unwrap();
+        let half = vec![b'x'; INPUT_QUEUE_BYTES / 2];
+        m.write(tag, &half).unwrap();
+        assert!(matches!(m.write(tag, &half), Err(PtyError::InputBusy)));
+        m.write(tag, b"small").unwrap();
+
+        drop(release);
+        let start = Instant::now();
+        while m.write(tag, &half).is_err() {
+            assert!(start.elapsed() < WAIT, "쓴 만큼 자리가 나야 한다");
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     /// `parent`의 자식 중 `name` 프로세스 id (PowerShell CIM 조회).
