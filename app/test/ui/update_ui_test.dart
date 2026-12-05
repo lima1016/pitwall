@@ -14,11 +14,13 @@ import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/update/installer.dart';
 import 'package:pitwall_app/update/registry.dart';
 import 'package:pitwall_app/update/release.dart';
+import 'package:pitwall_app/update/release_notes.dart' show WhatsNew;
 import 'package:pitwall_app/update/update_controller.dart';
 import 'package:pitwall_app/update/version.dart';
 import 'package:pitwall_app/ui/update_dialog.dart';
 
 import '../widget_test.dart' show pumpApp, session;
+import '../update/release_notes_test.dart' show MemoryWhatsNewStore, note;
 import 'language_test.dart' show expectClean;
 
 void main() {
@@ -110,6 +112,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(ko.updateLatest), findsOneWidget);
     expect(find.byKey(const ValueKey('topbar-update')), findsNothing);
+  });
+
+  testWidgets('새 기능 카드 [모두 보기]는 설정 창 업데이트 칸의 새 기능 기록을 그 버전으로 펼쳐 연다', (tester) async {
+    final u = make();
+    final notes = [note('0.6.0', features: 2), note('0.5.0', features: 2), note('0.4.0', features: 2)];
+    final w = WhatsNew(notes: notes, store: MemoryWhatsNewStore('0.4.0'), firstRun: false, current: '0.6.0');
+    await pumpApp(tester, update: u, whatsNew: w);
+    expect(find.byKey(const ValueKey('whats-new-card')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('whats-new-all')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('whats-new-card')), findsNothing);
+    expect(find.byKey(const ValueKey('settings-group-whats-new')), findsOneWidget);
+    expect(find.text('0.5.0-f0'), findsOneWidget);
+    expect(find.text('0.4.0-f0'), findsNothing);
   });
 
   testWidgets('업데이트 칸 맨 위에 현재 버전이 크게, 목록 맨 아래에는 늘 버전', (tester) async {

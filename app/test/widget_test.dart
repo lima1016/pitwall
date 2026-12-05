@@ -16,6 +16,7 @@ import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/main.dart';
 import 'package:pitwall_app/server/supervisor.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
+import 'package:pitwall_app/update/release_notes.dart' show WhatsNew;
 import 'package:pitwall_app/update/update_controller.dart';
 import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/state/board_state.dart';
@@ -239,6 +240,7 @@ Future<FakeController> pumpApp(
   LanguageController? language,
   UpdateController? update,
   SidebarTree? tree,
+  WhatsNew? whatsNew,
   Size size = const Size(1400, 900),
   void Function(FakeController c)? setup,
 }) async {
@@ -258,6 +260,7 @@ Future<FakeController> pumpApp(
       language: language,
       update: update,
       tree: tree,
+      whatsNew: whatsNew,
     ),
   );
   return c;

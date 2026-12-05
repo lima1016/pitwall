@@ -1469,6 +1469,24 @@ class KoStrings extends Strings {
   @override
   final updateZipPick = 'zip 고르기…';
   @override
+  final whatsNewTitle = '새 기능';
+  @override
+  final whatsNewSeeAll = '모두 보기';
+  @override
+  final whatsNewOk = '확인';
+  @override
+  final whatsNewClose = '닫기';
+  @override
+  final whatsNewNow = '지금';
+  @override
+  final whatsNewOlder = '이전 버전은 GitHub 릴리스에서';
+  @override
+  String whatsNewMore(int n) => '그 밖에 새 기능 $n개';
+  @override
+  String whatsNewFixes(int n) => '고침 $n';
+  @override
+  String whatsNewFeatures(int n) => '새 기능 $n';
+  @override
   final updateZipFilter = 'pitwall zip';
   @override
   String updateZipConfirmBody(String name, {required bool verified}) => verified

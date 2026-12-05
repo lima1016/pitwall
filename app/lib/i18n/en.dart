@@ -1501,6 +1501,24 @@ class EnStrings extends Strings {
   @override
   final updateZipPick = 'Choose zip…';
   @override
+  final whatsNewTitle = "What's new";
+  @override
+  final whatsNewSeeAll = 'See all';
+  @override
+  final whatsNewOk = 'OK';
+  @override
+  final whatsNewClose = 'Close';
+  @override
+  final whatsNewNow = 'Current';
+  @override
+  final whatsNewOlder = 'Older versions on GitHub Releases';
+  @override
+  String whatsNewMore(int n) => '$n more';
+  @override
+  String whatsNewFixes(int n) => n == 1 ? '1 fix' : '$n fixes';
+  @override
+  String whatsNewFeatures(int n) => n == 1 ? '1 new' : '$n new';
+  @override
   final updateZipFilter = 'pitwall zip';
   @override
   String updateZipConfirmBody(String name, {required bool verified}) => verified

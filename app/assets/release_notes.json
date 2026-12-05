@@ -1,0 +1,81 @@
+[
+  {
+    "version": "0.5.0",
+    "date": "2026-12-04",
+    "features": [
+      { "head": true, "ko": "세션 그룹: 프로젝트 안에서 세션 묶기", "en": "Session groups inside a project" },
+      { "head": true, "ko": "탭 이름 바꾸기", "en": "Rename tabs" },
+      { "head": true, "ko": "이전 대화 열기 (claude --resume)", "en": "Open a past conversation (claude --resume)" },
+      { "head": true, "ko": "세션이 끝나면 정리할 worktree를 한 줄로 묻기", "en": "Offer to clean up the worktree when a session ends" },
+      { "ko": "터미널 경로를 Ctrl+클릭하면 탐색기로 열기", "en": "Ctrl+click a path in the terminal to open it in Explorer" },
+      { "ko": "worktree 빌드 결과(jar·war)를 메인 폴더로 복사", "en": "Copy worktree build output (jar, war) to the main folder" },
+      { "ko": "새 worktree 이름은 서킷 이름", "en": "New worktrees get circuit names" },
+      { "ko": "오른쪽 worktree 탭을 줄 목록으로", "en": "Worktree tab as a list of rows" },
+      { "ko": "업데이트 zip 서명 확인", "en": "Update zips are signature-checked" }
+    ],
+    "fixes": [
+      { "ko": "hook 클라이언트 안정성·보안", "en": "Hook client stability and security" },
+      { "ko": "권한 대기·설정 저장·서버 하나만 실행", "en": "Permission waits, settings saves, single server instance" },
+      { "ko": "터미널 다시 그리기·출력 전송 가볍게", "en": "Lighter terminal redraws and output streaming" },
+      { "ko": "-로 시작하는 첫 지시 처리", "en": "First prompts starting with -" },
+      { "ko": "오래 소식 없는 observed 세션 지우기", "en": "Remove long-silent observed sessions" }
+    ]
+  },
+  {
+    "version": "0.4.0",
+    "date": "2026-12-03",
+    "features": [
+      { "head": true, "ko": "Jira 작업 공간: 내 할 일·검색·상태 바꾸기", "en": "Jira workspace: my work, search, change status" },
+      { "head": true, "ko": "사이드바 프로젝트 색, 끌어서 순서 바꾸기", "en": "Project colors and drag to reorder in the sidebar" },
+      { "head": true, "ko": "worktree 패널에 정리 가능 표시와 [모두 정리]", "en": "Cleanable worktrees and [Clean up all]" },
+      { "head": true, "ko": "새 펫 Pit", "en": "New pet: Pit" },
+      { "ko": "터미널에 파일 끌어다 놓기", "en": "Drop files on a terminal" },
+      { "ko": "터미널 Shift+Insert 붙여넣기", "en": "Shift+Insert paste in the terminal" },
+      { "ko": "카드·사이드바에 컨텍스트만 표시", "en": "Cards and sidebar show context only" },
+      { "ko": "웹 UI를 빼고 앱 하나로", "en": "The app is the only client (web UI removed)" }
+    ],
+    "fixes": [
+      { "ko": "펫·화면 그리기 가볍게", "en": "Lighter pet and screen drawing" },
+      { "ko": "디스크 재기 빠르게", "en": "Faster disk measuring" },
+      { "ko": "업데이트 실패 원인을 update.log에", "en": "Update failures logged to update.log" }
+    ]
+  },
+  {
+    "version": "0.3.2",
+    "date": "2026-12-02",
+    "features": [
+      { "head": true, "ko": "업데이트를 뒤에서 받아 두고 다시 켤 때 적용", "en": "Updates download in the background and apply on restart" }
+    ],
+    "fixes": []
+  },
+  {
+    "version": "0.3.1",
+    "date": "2026-12-02",
+    "features": [],
+    "fixes": [
+      { "ko": "터미널 스크롤", "en": "Terminal scrolling" },
+      { "ko": "분할 화면을 프로젝트마다 기억", "en": "Split layouts kept per project" },
+      { "ko": "이어서 하기 목록", "en": "Resume list" },
+      { "ko": "화면·펫 그리기 가볍게", "en": "Lighter screen and pet drawing" }
+    ]
+  },
+  {
+    "version": "0.3.0",
+    "date": "2026-12-02",
+    "features": [
+      { "head": true, "ko": "앱에서 Claude Code hook 연결", "en": "Connect Claude Code hooks from the app" },
+      { "head": true, "ko": "연결된 계정: GitHub·GitLab·Jira", "en": "Connected accounts: GitHub, GitLab, Jira" },
+      { "head": true, "ko": "대시보드 디스크 정리", "en": "Dashboard disk cleanup" },
+      { "head": true, "ko": "서버나 PC를 다시 켠 뒤 세션 이어서 하기", "en": "Resume sessions after a server or PC restart" },
+      { "ko": "오른쪽 패널 파일 탭", "en": "Files tab in the right panel" },
+      { "ko": "세션마다 컨텍스트 사용량", "en": "Context usage per session" },
+      { "ko": "크게 보기 탭 끌어서 화면 나누기", "en": "Drag a focus tab to split" },
+      { "ko": "Jira 알림", "en": "Jira notifications" },
+      { "ko": "회사 PC에서도 끝나는 앱 안 업데이트", "en": "In-app updates that finish on locked-down PCs" }
+    ],
+    "fixes": [
+      { "ko": "하루 종일 켜 두어도 가볍게", "en": "Stays light when open all day" },
+      { "ko": "빌드·업데이트 중 hook Access is denied", "en": "Hook \"Access is denied\" during builds and updates" }
+    ]
+  }
+]
