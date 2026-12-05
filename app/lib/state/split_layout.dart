@@ -98,6 +98,15 @@ class SplitLayout extends ChangeNotifier {
   /// 칸 id. 화면 순서(왼쪽 → 오른쪽, 위 → 아래).
   List<int> get paneIds => [..._leaves(_root)];
 
+  /// 오른쪽 위 칸. 나눈 화면에서 창 버튼이 이 칸 탭 줄 끝에 붙는다.
+  int get topRightPane {
+    var n = _root;
+    while (n is SplitBranch) {
+      n = n.axis == Axis.horizontal ? n.second : n.first;
+    }
+    return (n as SplitLeaf).id;
+  }
+
   bool get isSplit => _panes.length > 1;
 
   List<String> tabsOf(int pane) => List.unmodifiable(_panes[pane]?.tabs ?? const <String>[]);
