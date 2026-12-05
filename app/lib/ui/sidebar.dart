@@ -42,8 +42,20 @@ import 'slop_draggable.dart';
 import 'stop_confirm.dart';
 
 class Sidebar extends StatefulWidget {
-  const Sidebar({super.key, required this.controller, this.onOpenPanels, this.now, this.tree, this.jira, this.header});
+  const Sidebar({
+    super.key,
+    required this.controller,
+    this.onOpenPanels,
+    this.now,
+    this.tree,
+    this.jira,
+    this.header,
+    this.onOpenSettings,
+  });
   final BoardController controller;
+
+  /// 아래 줄 펫 버튼 오른쪽 설정 버튼(2026-12-05, 맨 위 로고 옆에서 옮김). null이면 숨긴다.
+  final VoidCallback? onOpenSettings;
 
   /// 맨 위 머리(로고·설정·접기·세션 수 칩, DESIGN.md 8장 "상단 바 없음"). 없으면(테스트) 그리지 않는다.
   final Widget? header;
@@ -701,6 +713,13 @@ class _SidebarState extends State<Sidebar> {
                   ),
                   // 패널은 사이드바 오른쪽 바깥에 띄운다. 사이드바 아래의 펫을 가리지 않게.
                   const PetQuickButton(besideX: Sidebar.width),
+                  if (widget.onOpenSettings case final open?)
+                    PwIconButton(
+                      key: const ValueKey('topbar-settings'),
+                      icon: Icons.settings_outlined,
+                      tooltip: L.settingsTitle,
+                      onPressed: open,
+                    ),
                 ],
               ),
             ),

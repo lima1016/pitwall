@@ -237,12 +237,8 @@ class PitwallApp extends StatelessWidget {
                               tree: tree,
                               jira: jira,
                               onOpenPanels: (id) => openProjectPanels(context, controller, id),
-                              header: SidebarHeader(
-                                controller: controller,
-                                chrome: chrome,
-                                onOpenSettings: () => openSettings(context),
-                                onCollapse: tree?.toggleCollapsed,
-                              ),
+                              onOpenSettings: () => openSettings(context),
+                              header: SidebarHeader(controller: controller, chrome: chrome, onCollapse: tree?.toggleCollapsed),
                             ),
                     ),
                     Expanded(
