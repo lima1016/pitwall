@@ -35,9 +35,9 @@ bool _live(BoardController c) => c.status == ConnectionStatus.open || c.status =
 bool jiraOpen(BoardController c) => _live(c) && c.view == AppView.jira && c.jira.hasJira;
 
 /// 크게 보기 한 칸이면 그 탭 줄이 창 맨 위 줄을 겸한다: 셸은 창 버튼 줄을 따로 두지 않는다 (2026-12-05).
-/// [MainArea]가 크게 보기를 고르는 조건과 같다. 나눈 화면은 칸마다 탭 줄이라 창 버튼 줄을 그대로 둔다.
+/// [MainArea]가 크게 보기를 고르는 조건과 같다. 나눈 화면은 오른쪽 위 칸 탭 줄이 창 버튼을 맡는다.
 bool focusOwnsTopRow(BoardController c) =>
-    _live(c) && !jiraOpen(c) && c.view != AppView.dashboard && c.focused != null && !(c.split?.isSplit ?? false);
+    _live(c) && !jiraOpen(c) && c.view != AppView.dashboard && c.focused != null;
 
 /// Jira 화면을 열 때 셸이 만든다 ([JiraScreenScope]). 닫으면 버린다.
 JiraScreen newJiraScreen(BoardController c) => JiraScreen(
