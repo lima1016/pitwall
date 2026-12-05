@@ -251,6 +251,7 @@ class PtyHub {
   final _typedAt = <String, DateTime>{};
   final _heldFeeds = <_Feed>{};
   Timer? _flushTimer;
+  DateTime? _heldSince;
 
   static bool _lifecycleActive() {
     try {
@@ -268,12 +269,21 @@ class PtyHub {
 
   void _hold(_Feed feed) {
     _heldFeeds.add(feed);
-    _flushTimer ??= Timer(_windowActive() ? outputInterval : backgroundOutputInterval, _flushHeld);
+    _heldSince ??= _clock();
+    _flushTimer ??= Timer(outputInterval, _flushHeld);
   }
 
   /// 모든 터미널의 모아 둔 출력을 한 박자에 넘긴다(분할 칸이 여럿이어도 프레임 하나로 모이게).
+  /// 창이 뒤에 있으면 [backgroundOutputInterval]이 찰 때까지 미룬다. 박자마다 창 상태를 다시 보므로
+  /// 창이 앞으로 오면 다음 박자에 바로 넘긴다(긴 타이머 하나를 걸면 돌아와도 그만큼 늦었다).
   void _flushHeld() {
     _flushTimer = null;
+    final since = _heldSince;
+    if (!_windowActive() && since != null && _clock().difference(since) < backgroundOutputInterval) {
+      _flushTimer = Timer(outputInterval, _flushHeld);
+      return;
+    }
+    _heldSince = null;
     final feeds = [..._heldFeeds];
     _heldFeeds.clear();
     for (final f in feeds) {
@@ -344,6 +354,7 @@ class PtyHub {
       if (entry.views.isEmpty) {
         // 새 연결에서는 attach한 적이 없으니 detach도 필요 없다.
         _entries.remove(tag);
+        _typedAt.remove(tag);
         continue;
       }
       for (final feed in entry.views.values.toList()) {

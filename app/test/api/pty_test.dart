@@ -706,6 +706,20 @@ void main() {
       expect(a.text, 'bg!');
     });
 
+    test('뒤 창에서 모으다가 창이 앞으로 오면 다음 박자에 바로 넘긴다', () async {
+      var active = false;
+      final hub = PtyHub(outputInterval: tick, backgroundOutputInterval: tick * 20, windowActive: () => active);
+      hub.connected(Wire().send);
+      final a = FakeView();
+      hub.subscribe('t1', a);
+      hub.handleOutput('t1', b64('bg'));
+      await wait();
+      expect(a.writes, isEmpty);
+      active = true;
+      await wait();
+      expect(a.text, 'bg', reason: '긴 뒤 창 간격을 다 기다리지 않는다');
+    });
+
     test('기본값(0)은 지금처럼 바로 넘긴다', () {
       final hub = PtyHub();
       hub.connected(Wire().send);
