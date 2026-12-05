@@ -565,7 +565,7 @@ fn merged_into_base(main: &Path, branch: &str, targets: &[String]) -> bool {
 
 /// 지워도 잃을 게 없는 worktree 경로. 읽기만 한다.
 /// 메인 폴더·bare·detached가 아니고, `live`가 false고, 브랜치가 [`merged_into_base`]이고
-/// (합쳐졌거나 새 커밋 없음), 커밋 안 된 변경(추적 안 된 파일 포함)이 없을 때.
+/// (합쳐졌거나 새 커밋 없음), 커밋 안 된 변경(추적 안 된 파일 포함)과 링크·정션이 없을 때.
 /// [`remove_worktree`]와 같은 판단 함수를 쓴다. 판단할 수 없는 worktree(폴더 없음 등)는 빼고,
 /// `status`는 합쳐진 것에만 부른다.
 pub fn cleanable_worktrees(
@@ -593,6 +593,7 @@ pub fn cleanable_worktrees(
                 && path.is_dir()
                 && merged_into_base(&main, branch, &targets)
                 && has_changes(path, true) == Ok(false)
+                && !crate::paths::contains_link(path)
         })
         .map(|(_, path)| path)
         .collect())
@@ -627,6 +628,13 @@ pub fn remove_worktree(
             "'{}' has uncommitted changes. Commit or discard them first.",
             t.branch
         )));
+    }
+    // git status는 무시된 폴더 안의 링크를 보지 않는다. 링크 너머를 지우지 않게 막는다 (#198).
+    // 폴더가 이미 없으면 git은 기록만 지우므로 따라갈 링크도 없다.
+    if t.path.exists() && crate::paths::contains_link(&t.path) {
+        return Err(WorktreeOpError::Blocked(
+            "this worktree contains a symbolic link or junction. Remove it yourself first.".into(),
+        ));
     }
     git_checked(
         &t.main,
@@ -1267,6 +1275,39 @@ pub(crate) mod tests {
         let mut got = got;
         got.sort();
         assert_eq!(got, want);
+    }
+
+    /// 무시된 폴더 안의 링크(정션)는 `git status`에 안 보인다. 정리하면 링크 너머가 지워질 수
+    /// 있으니 막고, 정리 가능 목록에서도 뺀다 (#198).
+    #[test]
+    fn worktree_with_link_is_not_cleaned() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repo_with_identity(dir.path());
+        std::fs::write(
+            repo.join(".git/info/exclude"),
+            "node_modules
+",
+        )
+        .unwrap();
+        let outside = dir.path().join("outside");
+        let kept = outside.join("keep.txt");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(&kept, "k").unwrap();
+
+        let wt = dir.path().join("app-linked");
+        add_worktree(&repo, &wt, "linked").unwrap();
+        std::fs::create_dir_all(wt.join("node_modules")).unwrap();
+        crate::paths::make_link(&outside, &wt.join("node_modules").join("dep"));
+        assert_eq!(has_changes(&wt, true), Ok(false), "git ignores the link");
+
+        assert!(cleanable_worktrees(&repo, |_| false).unwrap().is_empty());
+        assert!(matches!(
+            remove_worktree(&repo, &wt, false),
+            Err(WorktreeOpError::Blocked(_))
+        ));
+        assert!(wt.exists());
+        assert!(kept.exists());
+        assert!(branch_exists(&repo, "linked"));
     }
 
     /// develop 흐름: 메인 폴더 HEAD(main)에 없어도 `origin/develop`에 합쳐졌으면 정리 가능이고 브랜치도 지운다.

@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 
-use crate::paths;
+use crate::paths::{self, is_link};
 
 /// 디스크 항목 (DESIGN.md M6.9 표).
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -534,23 +534,6 @@ fn is_plain_dir(path: &Path) -> bool {
     md.is_dir() && !is_link(&md)
 }
 
-/// 심볼릭 링크이거나 (Windows) 재분석 지점(정션 포함)이면 true.
-fn is_link(md: &fs::Metadata) -> bool {
-    md.file_type().is_symlink() || is_reparse_point(md)
-}
-
-#[cfg(windows)]
-fn is_reparse_point(md: &fs::Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt;
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-    md.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-}
-
-#[cfg(not(windows))]
-fn is_reparse_point(_md: &fs::Metadata) -> bool {
-    false
-}
-
 enum Removal {
     Removed(u64),
     /// 지우기가 실패했다 (다른 프로세스가 열었거나 권한 없음).
@@ -947,23 +930,7 @@ mod tests {
         assert_eq!(report.removed_files, 0);
     }
 
-    #[cfg(unix)]
-    fn make_link(target: &Path, link: &Path) {
-        std::os::unix::fs::symlink(target, link).unwrap();
-    }
-
-    #[cfg(windows)]
-    fn make_link(target: &Path, link: &Path) {
-        let out = std::process::Command::new("cmd")
-            .arg("/C")
-            .arg("mklink")
-            .arg("/J")
-            .arg(link)
-            .arg(target)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "mklink /J failed");
-    }
+    use crate::paths::make_link;
 
     #[test]
     fn clean_never_follows_links() {
