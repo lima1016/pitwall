@@ -792,7 +792,7 @@ mod tests {
         let (tmp, dest) = install();
         let home = tmp.path().join(".pitwall");
         let gone = [
-            home.join("bin").join("pitwall-hook.exe"),
+            home.join("bin").join(HOOK_EXE),
             home.join("logs").join("server.log"),
             home.join("session-hooks.json"),
             home.join("runtime.json"),
@@ -843,7 +843,7 @@ mod tests {
     fn hook_copy_stays_when_hooks_were_not_removed() {
         let (tmp, dest) = install();
         let home = tmp.path().join(".pitwall");
-        let hook = home.join("bin").join("pitwall-hook.exe");
+        let hook = home.join("bin").join(HOOK_EXE);
         let log = home.join("logs").join("server.log");
         for f in [&hook, &log] {
             fs::create_dir_all(f.parent().unwrap()).unwrap();
@@ -863,9 +863,9 @@ mod tests {
         let (tmp, dest) = install();
         let home = tmp.path().join("work");
         let ours = [
-            home.join("bin").join("pitwall-hook.exe"),
-            home.join("bin").join("pitwall-hook.exe.123.old"),
-            home.join("bin").join("pitwall-hook.exe.123.new"),
+            home.join("bin").join(HOOK_EXE),
+            home.join("bin").join(format!("{HOOK_EXE}.123.old")),
+            home.join("bin").join(format!("{HOOK_EXE}.123.new")),
             home.join("logs").join("server.log"),
             home.join("logs").join("server.log.1"),
         ];
