@@ -127,6 +127,20 @@ void main() {
       expect(w.fixCount, 3);
     });
 
+    test('unseen은 dismiss 전까지, dismiss는 한 번만 알리고 적는다', () async {
+      final store = MemoryWhatsNewStore('0.5.0');
+      final w = WhatsNew(notes: notes, store: store, firstRun: false, current: '0.6.0');
+      var told = 0;
+      w.addListener(() => told++);
+      expect(w.unseen, isTrue);
+      await w.dismiss();
+      await w.dismiss();
+      expect(w.unseen, isFalse);
+      expect(told, 1);
+      expect(store.saved, ['0.6.0']);
+      expect(WhatsNew(notes: notes, store: MemoryWhatsNewStore('0.6.0'), firstRun: false, current: '0.6.0').unseen, isFalse);
+    });
+
     test('dismiss는 지금 버전을 본 것으로 적는다', () async {
       final store = MemoryWhatsNewStore('0.4.0');
       await WhatsNew(notes: notes, store: store, firstRun: false, current: '0.6.0').dismiss();

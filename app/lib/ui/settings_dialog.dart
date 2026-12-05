@@ -36,7 +36,7 @@ Future<void> showSettingsDialog(
   UpdateController? update,
   File? notifyFile,
   SettingsStore? settings,
-  List<ReleaseNote> releaseNotes = const [],
+  WhatsNew? whatsNew,
   SettingsSection? section,
   Set<String>? expandVersions,
 }) => showDialog<void>(
@@ -48,7 +48,7 @@ Future<void> showSettingsDialog(
     update: update,
     notifyFile: notifyFile ?? configFile(Platform.environment),
     settings: settings,
-    releaseNotes: releaseNotes,
+    whatsNew: whatsNew,
     section: section,
     expandVersions: expandVersions,
   ),
@@ -63,7 +63,7 @@ class SettingsDialog extends StatefulWidget {
     this.update,
     this.notifyFile,
     this.settings,
-    this.releaseNotes = const [],
+    this.whatsNew,
     this.section,
     this.expandVersions,
   });
@@ -82,8 +82,8 @@ class SettingsDialog extends StatefulWidget {
   /// 알림 켬/끔을 저장할 앱 설정. 없으면(테스트 셸) 화면에서만 바뀌고 저장하지 않는다.
   final SettingsStore? settings;
 
-  /// 업데이트 칸 아래 새 기능 기록 (DESIGN.md M6.6 "새 기능"). 비면 기록이 없다.
-  final List<ReleaseNote> releaseNotes;
+  /// 업데이트 칸 아래 새 기능 기록과, 안 본 새 기능 점 (DESIGN.md M6.6 "새 기능"). 없으면 둘 다 없다.
+  final WhatsNew? whatsNew;
 
   /// 처음 열 칸. 없으면 일반.
   final SettingsSection? section;
@@ -133,7 +133,11 @@ class _SettingsDialogState extends State<SettingsDialog> {
     SettingsSection.developer => L.settingsDeveloperDesc,
   };
 
-  void _select(SettingsSection s) => setState(() => _section = s);
+  void _select(SettingsSection s) {
+    setState(() => _section = s);
+    // 업데이트 칸을 열면 새 기능을 본 것이다 (카드·점이 사라진다).
+    if (s == SettingsSection.update) widget.whatsNew?.dismiss();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -339,19 +343,24 @@ class _SettingsDialogState extends State<SettingsDialog> {
     children: [HooksSettingsSection(controller: widget.controller)],
   );
 
-  /// 목록의 "업데이트" 점. 새 버전을 찾았을 때만 (상단 바 알약과 달리 설치할 수 없어도 보인다).
+  /// 목록의 "업데이트" 점. 새 버전을 찾았으면 hot 점(상단 바 알약과 달리 설치할 수 없어도 보인다),
+  /// 아니고 안 본 새 기능이 있으면 accent 점.
   Widget _updateDot() {
     final u = widget.update!;
+    final w = widget.whatsNew;
+    Widget dot(String key, Color color) => Container(
+      key: ValueKey(key),
+      width: 7,
+      height: 7,
+      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+    );
     return ListenableBuilder(
-      listenable: u,
-      builder: (context, _) => u.available == null && u.staged == null
-          ? const SizedBox.shrink()
-          : Container(
-              key: const ValueKey('settings-nav-update-dot'),
-              width: 7,
-              height: 7,
-              decoration: BoxDecoration(color: context.pal.hot, shape: BoxShape.circle),
-            ),
+      listenable: Listenable.merge([u, ?w]),
+      builder: (context, _) => u.available != null || u.staged != null
+          ? dot('settings-nav-update-dot', context.pal.hot)
+          : w != null && w.unseen
+          ? dot('settings-nav-whats-new-dot', context.pal.accent)
+          : const SizedBox.shrink(),
     );
   }
 
@@ -524,11 +533,11 @@ class _SettingsDialogState extends State<SettingsDialog> {
                 ),
             ],
           ),
-          if (widget.releaseNotes.isNotEmpty)
+          if (widget.whatsNew?.notes case final notes? when notes.isNotEmpty)
             _SettingGroup(
               key: const ValueKey('settings-group-whats-new'),
               title: L.whatsNewTitle,
-              children: [ReleaseHistory(notes: widget.releaseNotes, expanded: widget.expandVersions)],
+              children: [ReleaseHistory(notes: notes, expanded: widget.expandVersions)],
             ),
         ],
       );
