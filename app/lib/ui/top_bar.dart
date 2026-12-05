@@ -95,7 +95,7 @@ class SidebarHeader extends StatelessWidget {
                 ],
               ),
             ),
-            // 칩 글자가 한 줄에 다 안 들어가면(영어 등) 다음 줄로 넘긴다. 라벨은 늘 보인다(8장 "색만으로 구분하지 않는다").
+            // 한 줄 글자 줄(2026-12-05 사용자 결정, 시안 D). 라벨은 늘 보인다(8장 "색만으로 구분하지 않는다").
             if (_live(controller))
               Padding(
                 padding: const EdgeInsets.only(right: 2, bottom: 6),
@@ -221,8 +221,9 @@ class WindowStrip extends StatelessWidget {
   }
 }
 
-/// 세션 수 칩 묶음: 대기(누르면 인박스 맨 위 세션) · 작업 · 준비(1 이상일 때만) · 완료.
-/// 가로(사이드바 머리)는 넘치면 다음 줄, 세로(접힌 띠)는 수만.
+/// 세션 수 묶음: 대기(누르면 인박스 맨 위 세션) · 작업 · 준비(1 이상일 때만) · 완료.
+/// 가로(사이드바 머리)는 한 줄 글자 줄: 알약 없이 수에만 상태 색, 대기가 있을 때만 대기 알약.
+/// 그래도 넘치면 줄을 바꾸지 않고 조금 줄인다. 세로(접힌 띠)는 칩에 수만.
 class _SessionChips extends StatelessWidget {
   const _SessionChips({
     super.key,
@@ -240,12 +241,14 @@ class _SessionChips extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.pal;
     final inbox = inboxSessions(controller.board.sessions);
+    final line = !vertical && !compact;
     // 세로(접힌 띠)는 칩 사이에 간격을 두고, 가로는 Wrap 간격을 쓴다.
     const gap = SizedBox(height: 6);
     final chips = <Widget>[
       _InboxPill(
         count: inbox.length,
         compact: compact,
+        line: line,
         onPressed: inbox.isEmpty ? null : () => controller.openSession(inbox.first),
       ),
       if (vertical) gap,
@@ -255,6 +258,7 @@ class _SessionChips extends StatelessWidget {
         count: counts.working,
         dot: p.run,
         compact: compact,
+        line: line,
       ),
       // 준비 칩은 1 이상일 때만 보인다(잠깐 머무는 상태라 칸을 늘 차지하지 않게, 2026-12-02).
       if (counts.ready > 0) ...[
@@ -265,6 +269,7 @@ class _SessionChips extends StatelessWidget {
           count: counts.ready,
           dot: p.ready,
           compact: compact,
+          line: line,
         ),
       ],
       if (vertical) gap,
@@ -274,25 +279,76 @@ class _SessionChips extends StatelessWidget {
         count: counts.done,
         dot: p.ok,
         compact: compact,
+        line: line,
       ),
     ];
-    return vertical
-        ? Column(mainAxisSize: MainAxisSize.min, children: chips)
-        : Wrap(spacing: 6, runSpacing: 6, children: chips);
+    if (vertical) return Column(mainAxisSize: MainAxisSize.min, children: chips);
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerLeft,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final (i, chip) in chips.indexed) ...[if (i > 0) SizedBox(width: line ? 10 : 6), chip],
+        ],
+      ),
+    );
   }
 }
 
-/// 작업 중·완료 수 칩 (표시만). 좁으면 점과 수만.
+/// [label] 안의 수 [n]만 [color]로 굵게. 이름은 바깥 스타일(흐린 색). 한·영 어순이 달라 수 위치를 찾는다.
+TextSpan _countSpan(String label, int n, Color color) {
+  final num = '$n';
+  final i = label.indexOf(num);
+  if (i < 0) return TextSpan(text: label);
+  return TextSpan(
+    children: [
+      if (i > 0) TextSpan(text: label.substring(0, i)),
+      TextSpan(text: num, style: TextStyle(color: color, fontWeight: FontWeight.w700)),
+      if (i + num.length < label.length) TextSpan(text: label.substring(i + num.length)),
+    ],
+  );
+}
+
+/// 한 줄 글자 줄 높이(알약 칩과 같은 26).
+const _lineHeight = 26.0;
+
+/// 작업 중·완료 수 (표시만). 가로 줄이면 알약 없이 글자, 좁으면 점과 수만.
 class _CountChip extends StatelessWidget {
-  const _CountChip({super.key, required this.label, required this.count, required this.dot, required this.compact});
+  const _CountChip({
+    super.key,
+    required this.label,
+    required this.count,
+    required this.dot,
+    required this.compact,
+    this.line = false,
+  });
   final String label;
   final int count;
   final Color dot;
   final bool compact;
+  final bool line;
 
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
+    if (line) {
+      return Semantics(
+        label: label,
+        excludeSemantics: true,
+        child: SizedBox(
+          height: _lineHeight,
+          child: Center(
+            widthFactor: 1,
+            child: Text.rich(
+              _countSpan(label, count, dot),
+              maxLines: 1,
+              style: _InboxPill.lineStyle.copyWith(color: p.muted),
+            ),
+          ),
+        ),
+      );
+    }
     return Semantics(
       label: label,
       excludeSemantics: true,
@@ -324,12 +380,16 @@ class _CountChip extends StatelessWidget {
 /// 대기 칩: 점 + "대기 N" (좁으면 점과 "N"). 연결된 동안 늘 보인다. N>0이면 `hot` 색이고 누르면
 /// 인박스 맨 위 세션 크게 보기. 0에서 생길 때 한 번만 짧게 커졌다 돌아온다("애니메이션 줄이기"면 생략).
 class _InboxPill extends StatefulWidget {
-  const _InboxPill({required this.count, required this.compact, required this.onPressed});
+  const _InboxPill({required this.count, required this.compact, required this.onPressed, this.line = false});
   final int count;
   final bool compact;
   final VoidCallback? onPressed;
 
+  /// 가로 줄: 대기가 있을 때만 알약(점 없이), 없으면 다른 수처럼 글자.
+  final bool line;
+
   static final style = F.text(size: 12, weight: 590);
+  static final lineStyle = F.text(size: 12, weight: 500);
 
   @override
   State<_InboxPill> createState() => _InboxPillState();
@@ -372,33 +432,66 @@ class _InboxPillState extends State<_InboxPill> with SingleTickerProviderStateMi
     final p = context.pal;
     final hot = widget.count > 0;
     final tip = hot ? L.inboxOpenTip(widget.count) : L.inboxWaiting(0);
-    final pill = Container(
-      height: 26,
-      padding: EdgeInsets.symmetric(horizontal: widget.compact ? 8 : 10),
-      decoration: BoxDecoration(
-        color: !hot ? p.fill : (_hover ? p.hotLine : p.hotBg),
-        borderRadius: BorderRadius.circular(R.pill),
-        border: Border.all(color: hot ? p.hotLine : p.line),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          SizedBox(
-            width: 6,
-            height: 6,
-            child: DecoratedBox(
-              decoration: BoxDecoration(color: hot ? p.hot : p.faint, shape: BoxShape.circle),
-            ),
-          ),
-          const SizedBox(width: 6),
-          Text(
-            widget.compact ? '${widget.count}' : L.inboxWaiting(widget.count),
+    final Widget pill;
+    if (widget.line && !hot) {
+      pill = SizedBox(
+        height: _lineHeight,
+        child: Center(
+          widthFactor: 1,
+          child: Text.rich(
+            _countSpan(L.inboxWaiting(0), 0, p.fg2),
             maxLines: 1,
-            style: _InboxPill.style.copyWith(color: hot ? p.hot : p.fg2),
+            style: _InboxPill.lineStyle.copyWith(color: p.muted),
           ),
-        ],
-      ),
-    );
+        ),
+      );
+    } else if (widget.line) {
+      pill = SizedBox(
+        height: _lineHeight,
+        child: Center(
+          widthFactor: 1,
+          child: Container(
+            height: 24,
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: _hover ? p.hotLine : p.hotBg,
+              borderRadius: BorderRadius.circular(R.pill),
+              border: Border.all(color: p.hotLine),
+            ),
+            child: Text(L.inboxWaiting(widget.count), maxLines: 1, style: _InboxPill.style.copyWith(color: p.hot)),
+          ),
+        ),
+      );
+    } else {
+      pill = Container(
+        height: 26,
+        padding: EdgeInsets.symmetric(horizontal: widget.compact ? 8 : 10),
+        decoration: BoxDecoration(
+          color: !hot ? p.fill : (_hover ? p.hotLine : p.hotBg),
+          borderRadius: BorderRadius.circular(R.pill),
+          border: Border.all(color: hot ? p.hotLine : p.line),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 6,
+              height: 6,
+              child: DecoratedBox(
+                decoration: BoxDecoration(color: hot ? p.hot : p.faint, shape: BoxShape.circle),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              widget.compact ? '${widget.count}' : L.inboxWaiting(widget.count),
+              maxLines: 1,
+              style: _InboxPill.style.copyWith(color: hot ? p.hot : p.fg2),
+            ),
+          ],
+        ),
+      );
+    }
     return Tooltip(
       message: tip,
       child: Semantics(
