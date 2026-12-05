@@ -50,6 +50,7 @@ Session session(
   String? branch,
   int? context,
   String workspace = r'C:\git\app',
+  String? name,
 }) => Session(
   id: id,
   projectId: project,
@@ -64,6 +65,7 @@ Session session(
   startedAt: null,
   updatedAt: null,
   contextPercent: context,
+  customName: name,
 );
 
 const projects = [
@@ -119,7 +121,7 @@ void main() {
       expect(find.descendant(of: sessionRow('aaaa1111'), matching: find.text('feat/login')), findsOneWidget);
       // 2026-12-02: 대기가 아니면 상태 글자 없이 점만.
       expect(find.descendant(of: sessionRow('aaaa1111'), matching: find.text(ko.navStatus(Status.working))), findsNothing);
-      expect(find.descendant(of: sessionRow('bbbb2222'), matching: find.text('app · bbbb2222')), findsOneWidget);
+      expect(find.descendant(of: sessionRow('bbbb2222'), matching: find.text('app')), findsOneWidget);
       expect(find.descendant(of: sessionRow('bbbb2222'), matching: find.text(ko.navStatus(Status.needsPermission))), findsOneWidget);
       // 2026-12-01: 끝난 세션은 "끝난 N개" 줄로 접혀 있다. 누르면 펴진다.
       expect(sessionRow('cccc3333'), findsNothing);
@@ -146,6 +148,13 @@ void main() {
       expect(badge('bbbb2222'), findsNothing, reason: 'worktree 세션');
       expect(badge('cccc3333'), findsOneWidget, reason: '경로 표기가 달라도 같은 폴더');
       expect(badge('dddd4444'), findsNothing, reason: '대기 pill이 줄 끝을 차지한다');
+    });
+
+    testWidgets('바꾼 이름이 있으면 브랜치 대신 그 이름 (탭과 같은 이름)', (tester) async {
+      await pumpApp(tester, sessions: [session('aaaa1111', branch: 'feat/login', name: '로그인 고치기')]);
+      await tapProject(tester, 'p1');
+      expect(find.descendant(of: sessionRow('aaaa1111'), matching: find.text('로그인 고치기')), findsOneWidget);
+      expect(find.descendant(of: sessionRow('aaaa1111'), matching: find.text('feat/login')), findsNothing);
     });
 
     testWidgets('대기 세션 줄만 상태 글자(hot 색 pill). 컨텍스트 게이지는 두지 않는다', (tester) async {

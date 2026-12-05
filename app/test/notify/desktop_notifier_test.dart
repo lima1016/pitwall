@@ -129,7 +129,7 @@ void main() {
 
     await upsert(s('aaaa1111', status: Status.needsPermission));
     expect(shell.toasts.single.key, 'aaaa1111');
-    expect(shell.toasts.single.title, 'app · aaaa1111');
+    expect(shell.toasts.single.title, 'app');
     expect(shell.flashes, 1);
     expect(shell.titles.last, 'pitwall (1)');
 

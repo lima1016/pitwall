@@ -1453,7 +1453,7 @@ class _GroupableSessionRow extends StatelessWidget {
       row = SlopDraggable<SidebarSessionDrag>(
         data: SidebarSessionDrag(s),
         dragAnchorStrategy: pointerDragAnchorStrategy,
-        feedback: dragChip(context, s.branch ?? s.name),
+        feedback: dragChip(context, s.name),
         childWhenDragging: Opacity(opacity: 0.4, child: row),
         child: row,
       );

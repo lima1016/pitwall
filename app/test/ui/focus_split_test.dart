@@ -22,9 +22,9 @@ import 'terminal_typing.dart';
 Session owned(String id, {String? project = 'p1', Status status = Status.working}) =>
     session(id, tag: id, project: project, status: status);
 
-/// 보드에서 카드를 눌러 크게 보기를 연다.
-Future<void> open(WidgetTester tester, String id) async {
-  await tester.tap(find.text('app · ${id.substring(0, 8)}').first);
+/// 보드에서 카드(끝난 세션은 목록 줄)를 이름으로 눌러 크게 보기를 연다. 이름은 기본 브랜치 `feat/<id>`.
+Future<void> open(WidgetTester tester, String id, {String? name}) async {
+  await tester.tap(find.text(name ?? 'feat/$id').first);
   await tester.pump();
   await tester.pump();
 }
@@ -341,7 +341,7 @@ void main() {
       final field = find.byKey(const ValueKey('session-rename-field'));
       expect(tester.widget<EditableText>(find.descendant(of: field, matching: find.byType(EditableText))).controller.text,
           '로그인 고치기');
-      expect(find.text('app · obsa1111'), findsWidgets, reason: '자동 이름을 힌트로 보인다');
+      expect(find.text('feat/obsa1111'), findsWidgets, reason: '자동 이름을 힌트로 보인다');
       await tester.enterText(field, '  결제 화면 ');
       await tester.tap(find.byKey(const ValueKey('session-rename-save')));
       await tester.pumpAndSettle();
