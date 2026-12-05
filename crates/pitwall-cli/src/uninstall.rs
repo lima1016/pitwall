@@ -2,7 +2,9 @@
 //!
 //! 설정 > 앱 > pitwall > 제거가 `"<dest>\pitwall.exe" uninstall-app`을 부른다. 설치 폴더 안의 exe로는
 //! 그 폴더를 지울 수 없으므로, 처음 실행은 자신을 `%TEMP%`로 복사해 `--target <dest>`로 띄우고 끝난다.
-//! 사본이 진행 창을 띄우고 4단계를 한다. 설정과 기록(`~/.pitwall`, `%APPDATA%\pitwall`)은 지우지 않는다.
+//! 사본이 진행 창을 띄우고 4단계를 한다. 끝나면 사본은 스스로 지워지게 걸어 둔다.
+//! `~/.pitwall`에서는 hook 실행 파일 사본(`bin/`)·`logs/`·다시 만드는 파일만 지우고, 설정과 기록
+//! (`config.toml`, `sessions.json`, 계정·Jira 파일, `%APPDATA%\pitwall`)은 남긴다.
 
 use crate::procs::{self, Holder};
 use crate::progress::model::{Action, Event, FAIL_ACTIONS, LaneState, Report, Status};
@@ -47,7 +49,16 @@ pub trait Ops {
     fn sleep(&mut self, d: Duration);
     /// uninstall.log를 둘 폴더. 모르면 None.
     fn log_dir(&self) -> Option<PathBuf>;
+    /// pitwall 홈(`~/.pitwall`). 모르면 None.
+    fn pitwall_home(&self) -> Option<PathBuf>;
 }
+
+/// pitwall 홈에서 제거 때 지우는 폴더(안의 파일 모두)와 파일. 나머지(설정·기록)는 남긴다.
+const HOME_DIRS: [&str; 2] = ["bin", "logs"];
+const HOME_FILES: [&str; 3] = ["session-hooks.json", "runtime.json", "server.lock"];
+
+/// `%TEMP%`에 만드는 자기 사본 이름: `pitwall-uninstall-<pid>.exe`.
+const COPY_PREFIX: &str = "pitwall-uninstall-";
 
 struct SystemOps;
 
@@ -86,6 +97,9 @@ impl Ops for SystemOps {
     }
     fn log_dir(&self) -> Option<PathBuf> {
         progress::logs_dir()
+    }
+    fn pitwall_home(&self) -> Option<PathBuf> {
+        Some(pitwall_core::paths::pitwall_home())
     }
 }
 
@@ -143,7 +157,8 @@ fn relaunch_from_temp() -> bool {
     let Some(dest) = me.parent() else {
         return false;
     };
-    let copy = std::env::temp_dir().join(format!("pitwall-uninstall-{}.exe", std::process::id()));
+    remove_old_copies(&std::env::temp_dir());
+    let copy = std::env::temp_dir().join(format!("{COPY_PREFIX}{}.exe", std::process::id()));
     if fs::copy(&me, &copy).is_err() {
         return false;
     }
@@ -157,6 +172,45 @@ fn relaunch_from_temp() -> bool {
         cmd.creation_flags(0x0000_0008);
     }
     cmd.spawn().is_ok()
+}
+
+/// 앞 제거가 남긴 `pitwall-uninstall-<숫자>.exe`를 지운다. 아직 도는 사본은 잠겨 있어 실패하고 남는다.
+pub fn remove_old_copies(temp: &Path) {
+    let Ok(entries) = fs::read_dir(temp) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let pid = name
+            .strip_prefix(COPY_PREFIX)
+            .and_then(|r| r.strip_suffix(".exe"));
+        if pid.is_some_and(|p| !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit()))
+            && e.file_type().is_ok_and(|t| t.is_file())
+        {
+            let _ = fs::remove_file(e.path());
+        }
+    }
+}
+
+/// 이 사본이 끝난 뒤 지워지게 한다: 창 없는 `cmd`가 2초쯤 기다렸다가 지운다(관리자 권한 없이 된다).
+/// 실패하면 다음 제거가 `remove_old_copies`로 지운다.
+fn schedule_self_delete(me: &Path) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = pitwall_core::process::command("cmd.exe");
+        cmd.raw_arg(format!(
+            "/d /c ping -n 3 127.0.0.1 >nul & del /f /q \"{}\"",
+            me.display()
+        ));
+        cmd.current_dir(std::env::temp_dir());
+        cmd.stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        let _ = cmd.spawn();
+    }
+    #[cfg(not(windows))]
+    let _ = me;
 }
 
 /// 사본만 받는 `--target` 검사: 이 exe가 `%TEMP%` 안에서 돌고, 대상에 pitwall 실행 파일 둘이 다 있어야 한다.
@@ -186,6 +240,7 @@ fn run_copy(target: &Path) -> bool {
         let ok = drive(&target, &mut SystemOps, ctl);
         done2.store(ok, std::sync::atomic::Ordering::SeqCst);
     });
+    schedule_self_delete(&me);
     done.load(std::sync::atomic::Ordering::SeqCst)
 }
 
@@ -328,6 +383,10 @@ pub fn uninstall(target: &Path, ops: &mut impl Ops, report: &dyn Report) -> u32 
         left.retain(|f| ops.remove_file(f).is_err());
     }
     remove_empty_dirs(target);
+    if let Some(home) = ops.pitwall_home() {
+        let removed = clean_home(&home, ops);
+        log.line(&format!("home removed={removed}"));
+    }
     let remaining = left.len() as u32;
     if remaining == 0 {
         if tries > 0 {
@@ -358,6 +417,32 @@ pub fn uninstall(target: &Path, ops: &mut impl Ops, report: &dyn Report) -> u32 
     });
     log.keep(ops.log_dir());
     remaining
+}
+
+/// pitwall 홈에서 `HOME_DIRS` 안 파일과 `HOME_FILES`를 지운다. 실패는 건너뛴다(설치 폴더 수에 안 넣음).
+/// 지운 파일 수.
+fn clean_home(home: &Path, ops: &mut impl Ops) -> u32 {
+    let mut removed = 0;
+    let mut files: Vec<PathBuf> = HOME_FILES.iter().map(|f| home.join(f)).collect();
+    for d in HOME_DIRS {
+        let dir = home.join(d);
+        // 링크면 따라가지 않는다(링크 너머를 지우지 않게).
+        if fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
+            files.extend(list_files(&dir));
+        }
+    }
+    for f in files {
+        if fs::symlink_metadata(&f).is_ok() && ops.remove_file(&f).is_ok() {
+            removed += 1;
+        }
+    }
+    for d in HOME_DIRS {
+        let dir = home.join(d);
+        if fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
+            remove_empty_dirs(&dir);
+        }
+    }
+    removed
 }
 
 /// `dir` 아래 파일 전부(깊은 것부터 순서는 상관없다). 링크는 따라가지 않고 링크 자체를 지운다.
@@ -408,6 +493,7 @@ mod tests {
         stuck: HashMap<String, u32>,
         sleeps: u32,
         log_dir: Option<PathBuf>,
+        home: Option<PathBuf>,
     }
 
     impl FakeOps {
@@ -421,6 +507,7 @@ mod tests {
                 stuck: HashMap::new(),
                 sleeps: 0,
                 log_dir: None,
+                home: None,
             }
         }
     }
@@ -457,6 +544,9 @@ mod tests {
         }
         fn log_dir(&self) -> Option<PathBuf> {
             self.log_dir.clone()
+        }
+        fn pitwall_home(&self) -> Option<PathBuf> {
+            self.home.clone()
         }
     }
 
@@ -651,5 +741,56 @@ mod tests {
             "pitwall 실행 파일이 없는 폴더는 거부"
         );
         assert!(!target_is_safe(&copy, &temp, &temp), "TEMP 자체는 거부");
+    }
+
+    /// pitwall 홈에서 hook 실행 파일 사본·로그·다시 만들 파일은 지우고, 설정·세션 기록은 남긴다.
+    #[test]
+    fn removes_hook_copy_and_logs_but_keeps_settings() {
+        let (tmp, dest) = install();
+        let home = tmp.path().join(".pitwall");
+        let gone = [
+            home.join("bin").join("pitwall-hook.exe"),
+            home.join("logs").join("pitwall.log"),
+            home.join("session-hooks.json"),
+            home.join("runtime.json"),
+            home.join("server.lock"),
+        ];
+        let kept = [
+            home.join("config.toml"),
+            home.join("sessions.json"),
+            home.join("accounts.json"),
+            home.join("jira_seen.json"),
+        ];
+        for f in gone.iter().chain(&kept) {
+            fs::create_dir_all(f.parent().unwrap()).unwrap();
+            fs::write(f, "x").unwrap();
+        }
+        let mut ops = FakeOps::new();
+        ops.home = Some(home.clone());
+        assert_eq!(uninstall(&dest, &mut ops, &Rec::default()), 0);
+        for f in &gone {
+            assert!(!f.exists(), "{}", f.display());
+        }
+        assert!(!home.join("bin").exists());
+        assert!(!home.join("logs").exists());
+        for f in &kept {
+            assert!(f.exists(), "{}", f.display());
+        }
+    }
+
+    /// 앞 제거가 `%TEMP%`에 남긴 사본은 지운다. 다른 파일은 건드리지 않는다.
+    #[test]
+    fn old_temp_copies_are_removed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let old = tmp.path().join("pitwall-uninstall-123.exe");
+        let other = tmp.path().join("pitwall-uninstall-notes.txt");
+        let unrelated = tmp.path().join("setup.exe");
+        for f in [&old, &other, &unrelated] {
+            fs::write(f, "x").unwrap();
+        }
+        remove_old_copies(tmp.path());
+        assert!(!old.exists());
+        assert!(other.exists());
+        assert!(unrelated.exists());
     }
 }
