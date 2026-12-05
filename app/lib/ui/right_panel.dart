@@ -16,6 +16,7 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
+import '../api/client.dart' show ApiException;
 import '../api/launch_types.dart';
 import '../api/project_types.dart';
 import '../api/types.dart';
@@ -338,7 +339,8 @@ class _RightPanelState extends State<RightPanel> {
           gits[id] = await c.fetchGit(id);
           cleanables[id] = await cleanable;
         } on Object catch (e) {
-          errors[id] = L.rpLoadFailed(describeApiError(e));
+          // git 아닌 프로젝트는 오류가 아니다: 흐린 한 줄만.
+          errors[id] = e is ApiException && e.serverMessage == 'not_git' ? L.rpNotGit : L.rpLoadFailed(describeApiError(e));
           if (_gits[id] case final old?) gits[id] = old; // 읽기 실패면 지난 목록을 그대로 둔다.
         }
       }
@@ -649,7 +651,7 @@ class _RightPanelState extends State<RightPanel> {
       padding: const EdgeInsets.all(S.s2),
       children: [
         ..._top(context),
-        if (_errors[pr.id] case final e?) _line(context, e, p.bad),
+        if (_errors[pr.id] case final e?) _line(context, e, e == L.rpNotGit ? p.muted : p.bad),
         if (mainNow) _nowBox(context, pr, main, main: true) else if (now != null) _nowBox(context, pr, now),
         if (main != null && !mainNow) _row(pr, main, main: true),
         if (git != null && trees.isEmpty)
@@ -752,7 +754,7 @@ class _RightPanelState extends State<RightPanel> {
       // 메인 폴더 줄은 세션이 있을 때만 (2026-12-05). 없으면 등록한 프로젝트마다 묶음이 생긴다.
       final m = _mainTree(pr);
       final main = m != null && _hasSessions(pr, m) && seen.add(pathKey(m.path)) ? m : null;
-      final error = _errors[pr.id];
+      final error = _errors[pr.id] == L.rpNotGit ? null : _errors[pr.id];
       if (trees.isEmpty && main == null && error == null) continue;
       final open = !_collapsed.contains(pr.id);
       groups.add(_groupHead(context, pr, trees.length, open));

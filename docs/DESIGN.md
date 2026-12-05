@@ -11,7 +11,7 @@ pitwall은 Claude Code 세션 여러 개를 한 화면에서 관리하는 로컬
 - 하지 않는 것: 코드 편집·diff 리뷰·머지, 다른 에이전트 CLI, 원격·팀·클라우드, Claude Code 내부 파일(`~/.claude/projects/**/*.jsonl`) 형식 의존(예외는 CLAUDE.md에 적은 것뿐, 내용은 읽지 않는다). `--dangerously-skip-permissions`를 기본으로 켜지 않는다.
 
 ## 2. 핵심 개념
-- Project = 등록한 git 저장소 루트. Workspace = 세션이 도는 폴더(메인 폴더 또는 그 worktree). Session = Claude Code 프로세스 하나(`session_id`).
+- Project = 등록한 폴더(git 저장소가 아니어도 됨: 파일은 폴더를 훑고, git 칸은 비움). Workspace = 세션이 도는 폴더(메인 폴더 또는 그 worktree). Session = Claude Code 프로세스 하나(`session_id`).
 - Observed 세션: 사용자가 직접 띄운 세션, hook으로만 상태를 받는다. Owned 세션: pitwall이 PTY로 띄운 세션, 입출력을 pitwall이 가진다.
 - 작업 = worktree = 세션 = 브랜치. 새 세션 창의 기본 위치는 새 worktree, 한 번 누르기 시작은 메인 폴더.
 - 상태: `starting`, `working`, `needs_permission`, `needs_input`, `idle`, `ended`, `failed`, `stopped`(4.3).
@@ -174,8 +174,8 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 |---|---|---|
 | GET | `/api/projects/:id/memory` | `{ files: [{ path, content, hash }], skipped: [{ path, reason }] }`. `hash` = SHA-256 16진 |
 | PUT | `/api/projects/:id/memory` | `{ path, content, base_hash }` → 200 `{ path, hash }`. 해시 다름 409 `{ error, current_hash }`, `base_hash: null`은 새 파일(있으면 409). 경로·텍스트 400, 404. 쓰기는 검사한 그 파일 핸들 하나로만 하고, 그 사이 링크로 바뀌면(Windows `FILE_FLAG_OPEN_REPARSE_POINT`, Unix `lstat`·(dev, inode) 비교) 400. 새 파일은 `create_new` |
-| GET | `/api/projects/:id/git` | `{ branch, default_base, worktrees: [{ path, head, branch, detached, bare }], changed_files, recent_commits: [{ hash, short_hash, author, date, subject }] }`. git 아님 422. 2초 캐시, 세션 만들기·worktree 정리 때 비움 |
-| GET | `/api/projects/:id/files?root=` | `{ root, files, truncated }`. `git ls-files -z --cached --others --exclude-standard`, 최대 20,000 |
+| GET | `/api/projects/:id/git` | `{ branch, default_base, worktrees: [{ path, head, branch, detached, bare }], changed_files, recent_commits: [{ hash, short_hash, author, date, subject }] }`. git 아님 422 `not_git`. 2초 캐시, 세션 만들기·worktree 정리 때 비움 |
+| GET | `/api/projects/:id/files?root=` | `{ root, files, truncated }`. `git ls-files -z --cached --others --exclude-standard`(git 아니면 폴더를 훑음, `.`폴더·`node_modules` 제외), 최대 20,000 |
 | GET | `/api/projects/:id/files/content?root=&path=` | `{ path, content }` 또는 `{ path, skipped: "binary"\|"too_large" }`. 위반 400, 없음 404 |
 | POST | `/api/projects/:id/worktrees/remove` | `{ path }` → `{ branch, branch_deleted }`. 끝나지 않은 세션·커밋 안 된 변경 409, 메인·bare·detached 400, 404, git 422 |
 | GET | `/api/projects/:id/worktrees/cleanable` | `{ paths }`. 404, git 아님 422 |

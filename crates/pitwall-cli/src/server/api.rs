@@ -286,12 +286,14 @@ pub async fn get_git(State(st): State<AppState>, Path(id): Path<String>) -> Resp
         return Json(summary).into_response();
     }
     let repo = project.path.clone();
-    match blocking(move || git::summary(&repo)).await {
+    match blocking(move || git::summary(&repo).map_err(|e| (git::is_repo(&repo), e))).await {
         Some(Ok(summary)) => {
             st.git_cache.put(project.path, summary.clone(), now);
             Json(summary).into_response()
         }
-        Some(Err(e)) => error(StatusCode::UNPROCESSABLE_ENTITY, e),
+        // git 아닌 폴더도 프로젝트가 된다. 앱은 오류 대신 "git 저장소 아님"을 보인다.
+        Some(Err((false, _))) => error(StatusCode::UNPROCESSABLE_ENTITY, "not_git"),
+        Some(Err((true, e))) => error(StatusCode::UNPROCESSABLE_ENTITY, e),
         None => internal(),
     }
 }
