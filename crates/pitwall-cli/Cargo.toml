@@ -35,6 +35,9 @@ uuid = "1.29.2"
 [target.'cfg(windows)'.dependencies]
 # 업데이트·제거 진행 창 (DESIGN.md M6.10). unsafe를 감싼 안전한 Win32 래퍼라 이 크레이트에는 unsafe가 없다.
 winsafe = { version = "0.0.29", features = ["gui", "kernel", "advapi", "dwm", "uxtheme", "shell"] }
+# hook이 토큰을 보내기 전에 `127.0.0.1:<port>`를 듣는 프로세스가 `runtime.json`의 pid인지 본다(GetExtendedTcpTable,
+# DESIGN.md 4.2). winsafe에는 이 API가 없고 이 크레이트는 unsafe를 금한다. Windows에서는 bitflags·thiserror만 끈다.
+netstat2 = "0.11.2"
 
 [dev-dependencies]
 futures-util = "0.3.34"
