@@ -90,7 +90,11 @@ void main() {
 
   // 업데이트는 설정 창의 따로 된 "업데이트" 칸에 있다 (8.1 "설정 창 칸 나누기").
   Future<void> openSettings(WidgetTester tester) async {
-    await tester.tap(find.byKey(const ValueKey('topbar-settings')));
+    // 설정 버튼이 사이드바 맨 아래라 스낵바가 덮을 수 있다. 사용자는 스낵바가 사라진 뒤 누른다.
+    final settings = find.byKey(const ValueKey('topbar-settings'));
+    ScaffoldMessenger.of(tester.element(settings)).removeCurrentSnackBar();
+    await tester.pumpAndSettle();
+    await tester.tap(settings);
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('settings-nav-update')));
     await tester.pumpAndSettle();

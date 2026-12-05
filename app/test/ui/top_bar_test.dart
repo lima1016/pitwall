@@ -65,6 +65,19 @@ void main() {
     }
   });
 
+  testWidgets('설정 버튼은 맨 위 머리가 아니라 맨 아래 줄 펫 버튼 오른쪽', (tester) async {
+    await pumpApp(tester, sessions: [session('work1111')]);
+    final settings = find.byKey(const ValueKey('topbar-settings'));
+    expect(settings, findsOneWidget);
+    expect(find.descendant(of: find.byType(SidebarHeader), matching: settings), findsNothing);
+    expect(find.descendant(of: find.byType(Sidebar), matching: settings), findsOneWidget);
+    final sidebar = tester.getRect(find.byType(Sidebar));
+    final rect = tester.getRect(settings);
+    expect(rect.bottom, greaterThan(sidebar.bottom - 40), reason: '맨 아래 줄');
+    final pet = find.byKey(const ValueKey('pet-quick'));
+    if (pet.evaluate().isNotEmpty) expect(rect.left, greaterThan(tester.getRect(pet).right - 1), reason: '펫 오른쪽');
+  });
+
   testWidgets('사이드바 접기: 머리 오른쪽 버튼. 누르면 좁은 띠만 남고 가운데가 넓어진다. 띠의 버튼으로 돌아온다', (tester) async {
     final tree = SidebarTree(SettingsStore(null));
     addTearDown(tree.dispose);
