@@ -42,12 +42,6 @@ abstract class Strings {
 
   String get connConnecting;
   String get connReconnecting;
-  String get usageFiveHour;
-  String get usageWeek;
-  String usageResets(String label, String when);
-  String usageWhen(DateTime t, {required bool today});
-  String get diagStatusFields;
-  String get diagStatusNone;
   String get connDown;
 
   String get serverDownTitle;

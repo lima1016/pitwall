@@ -19,7 +19,6 @@ pub mod pr;
 pub mod process;
 pub mod project;
 pub mod pty;
-pub mod rate_limits;
 pub mod restore;
 pub mod session;
 pub mod term_modes;
