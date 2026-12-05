@@ -22,15 +22,22 @@ class DiagUnlock {
   int _count = 0;
   DateTime? _last;
 
+  /// 열렸다. 앱이 켜져 있는 동안만 기억한다(저장하지 않음).
+  bool unlocked = false;
+
   /// 이번 누름으로 [taps]번이 찼으면 true.
   bool tap(DateTime now) {
     final last = _last;
     if (last == null || now.difference(last) > gap) _count = 0;
     _last = now;
     _count++;
+    if (_count >= taps) unlocked = true;
     return _count >= taps;
   }
 }
+
+/// 설정 [개발자] 탭을 여는 누름 수. 앱 전체에서 하나.
+final diagUnlock = DiagUnlock();
 
 /// 기록을 시작한다. 요약 첫 줄의 환경도 여기서 잰다.
 void startDiag(BuildContext context) {
@@ -46,7 +53,10 @@ void startDiag(BuildContext context) {
 
 /// 기록 중 위 줄 알약: ● 경과 시간 · [끝내기].
 class DiagPill extends StatefulWidget {
-  const DiagPill({super.key});
+  const DiagPill({super.key, this.stopKey = const ValueKey('diag-stop')});
+
+  /// [끝내기] 버튼 키. 설정 탭과 위 줄에 같이 있을 수 있어 따로 둔다.
+  final Key stopKey;
 
   @override
   State<DiagPill> createState() => _DiagPillState();
@@ -84,7 +94,7 @@ class _DiagPillState extends State<DiagPill> {
         const SizedBox(width: 6),
         Text('${two(e.inMinutes)}:${two(e.inSeconds % 60)}', style: F.code(size: 12, color: p.muted)),
         const SizedBox(width: 8),
-        PwButton(key: const ValueKey('diag-stop'), label: L.diagStop, kind: ButtonKind.secondary, onPressed: _stop),
+        PwButton(key: widget.stopKey, label: L.diagStop, kind: ButtonKind.secondary, onPressed: _stop),
       ],
     );
   }
@@ -107,5 +117,23 @@ Future<void> showDiagSummary(BuildContext context, DiagSummary summary) {
       ],
       child: SelectableText(text, style: F.code(size: 12, color: context.pal.fg)),
     ),
+  );
+}
+
+/// 설정 [개발자] 탭의 진단 기록 버튼: 기록 중이 아니면 [시작], 기록 중이면 경과 시간과 [끝내기].
+class DiagSettingsControl extends StatelessWidget {
+  const DiagSettingsControl({super.key});
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: diag,
+    builder: (context, _) => diag.active
+        ? const DiagPill(stopKey: ValueKey('settings-diag-stop'))
+        : PwButton(
+            key: const ValueKey('diag-start'),
+            label: L.diagStart,
+            kind: ButtonKind.secondary,
+            onPressed: () => startDiag(context),
+          ),
   );
 }

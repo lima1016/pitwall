@@ -786,6 +786,10 @@ abstract class Strings {
   String get settingsClaudeDesc;
   String get settingsGroupHooks;
   String settingsVersionFooter(String version);
+  String get settingsDeveloper;
+  String get settingsDeveloperDesc;
+  String get settingsGroupDiag;
+  String get diagHint;
   String get diagStart;
   String get diagStop;
   String get diagSummaryTitle;

@@ -34,7 +34,8 @@ void main() {
     });
   });
 
-  testWidgets('버전 10번 → [진단 기록 시작] → 위 줄 [끝내기] → 요약과 [복사]', (tester) async {
+  testWidgets('버전 10번 → 업데이트 아래 [개발자] 탭 → 진단 기록 시작·끝내기 → 요약과 [복사]', (tester) async {
+    addTearDown(() => diagUnlock.unlocked = false);
     String? copied;
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
       if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String;
@@ -46,39 +47,58 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
     }
 
+    Future<void> openSettings() async {
+      await tester.tap(find.byKey(const ValueKey('topbar-settings')));
+      await settle();
+    }
+
     await pumpApp(tester);
-    await tester.tap(find.byKey(const ValueKey('topbar-settings')));
-    await settle();
+    await openSettings();
+    const devNav = ValueKey('settings-nav-developer');
     final version = find.byKey(const ValueKey('settings-nav-version'));
     for (var i = 0; i < 9; i++) {
       await tester.tap(version);
     }
     await tester.pump();
-    expect(find.byKey(const ValueKey('diag-start')), findsNothing);
-    expect(find.byKey(const ValueKey('diag-stop')), findsNothing);
+    expect(find.byKey(devNav), findsNothing);
     await tester.tap(version);
-    await tester.pump();
-    expect(find.text(const KoStrings().diagStart), findsOneWidget);
+    await settle();
+    expect(find.byKey(devNav), findsOneWidget);
+    expect(find.text(const KoStrings().settingsDeveloperDesc), findsOneWidget, reason: '열리면 개발자 탭으로 간다');
 
     await tester.tap(find.byKey(const ValueKey('diag-start')));
     await settle();
     expect(diag.active, isTrue);
-    expect(find.byKey(const ValueKey('settings-nav-version')), findsNothing, reason: '시작하면 설정 창을 닫는다');
+    expect(find.byKey(const ValueKey('settings-diag-stop')), findsOneWidget);
+    expect(find.byKey(const ValueKey('diag-start')), findsNothing);
+
+    // 설정을 닫으면 위 줄에 [끝내기]. 다시 열어도 개발자 탭이 남아 있다.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle();
     expect(find.byKey(const ValueKey('diag-stop')), findsOneWidget);
     // 경과 시간은 실제 시계라 값은 보지 않고 mm:ss 모양만 본다.
-    await tester.pump(const Duration(seconds: 2));
     expect(find.textContaining(RegExp(r'^\d\d:\d\d$')), findsOneWidget);
+    await openSettings();
+    await tester.tap(find.byKey(devNav));
+    await settle();
 
-    await tester.tap(find.byKey(const ValueKey('diag-stop')));
+    await tester.tap(find.byKey(const ValueKey('settings-diag-stop')));
     await settle();
     expect(diag.active, isFalse);
-    expect(find.byKey(const ValueKey('diag-stop')), findsNothing);
     expect(find.text(const KoStrings().diagSummaryTitle), findsOneWidget);
     expect(find.textContaining('ime commits 0'), findsOneWidget);
-
     await tester.tap(find.byKey(const ValueKey('diag-copy')));
     await tester.pump();
     expect(copied, startsWith('pitwall diag '));
     expect(copied, contains('memory '));
+  });
+
+  testWidgets('개발자 탭은 10번 누르기 전에는 없다', (tester) async {
+    await pumpApp(tester);
+    await tester.tap(find.byKey(const ValueKey('topbar-settings')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byKey(const ValueKey('settings-nav-developer')), findsNothing);
+    expect(find.byKey(const ValueKey('diag-start')), findsNothing);
   });
 }

@@ -1405,7 +1405,15 @@ class KoStrings extends Strings {
   @override
   String settingsVersionFooter(String version) => 'pitwall v$version';
   @override
-  final diagStart = '진단 기록 시작';
+  final settingsDeveloper = '개발자';
+  @override
+  final settingsDeveloperDesc = '진단 도구';
+  @override
+  final settingsGroupDiag = '진단 기록';
+  @override
+  final diagHint = '숫자만 모으고 파일은 남기지 않음';
+  @override
+  final diagStart = '시작';
   @override
   final diagStop = '끝내기';
   @override
