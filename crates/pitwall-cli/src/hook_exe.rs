@@ -4,7 +4,7 @@
 //! 못하게 하므로, hook이 서버 exe를 직접 가리키면 빌드·업데이트가 "Access is denied"로 부딪힌다.
 //! 그래서 hook은 pitwall 홈의 `bin/pitwall-hook(.exe)` 사본을 실행하고, 서버가 켜질 때 이 사본을
 //! 자기 exe와 같게 맞춘다. 새 사본(`.new`)을 옆에 쓰고 한 번의 이름 바꾸기로 덮는다. 사본이 실행
-//! 중이라 막히면 잠깐 다시 해 보고, 그래도 안 되면 옛 사본을 두고 다음 시작 때 바꾼다 (DESIGN.md 4.1).
+//! 중이라 막히면 잠깐 다시 해 보고, 그래도 안 되면 실행 중인 사본을 `.old`로 옮기고 놓는다 (DESIGN.md 4.1).
 
 use std::fs::{self, File};
 use std::io::{self, Read};
@@ -17,7 +17,7 @@ pub const FILE_NAME: &str = if cfg!(windows) {
     "pitwall-hook"
 };
 
-/// 교체하다 남은 파일 표시(`<이름>.<숫자>.new`, 예전 방식의 `.old`).
+/// 교체하다 남은 파일 표시(`<이름>.<숫자>.new` / `.old`).
 const LEFTOVER: [&str; 2] = [".new", ".old"];
 
 /// `<home>/bin/<FILE_NAME>`을 `src`와 같은 내용으로 맞추고 그 경로를 돌려준다.
@@ -43,24 +43,36 @@ pub fn ensure(src: &Path, home: &Path) -> io::Result<PathBuf> {
     // 한 번의 이름 바꾸기(Windows `MoveFileEx` + 덮어쓰기)로 바꾼다: 사본 경로가 비는 순간이 없다.
     // 사본이 실행 중이면 막히므로(hook 하나는 짧다) 잠깐 다시 해 본다.
     let mut tries = 0;
-    loop {
+    let busy = loop {
         match fs::rename(&tmp, &dest) {
             Ok(()) => return Ok(dest),
             Err(_) if dest.exists() && tries < REPLACE_TRIES => {
                 tries += 1;
                 std::thread::sleep(REPLACE_WAIT);
             }
+            Err(e) if dest.exists() => break e,
             Err(e) => {
                 let _ = fs::remove_file(&tmp);
-                if !dest.exists() {
-                    return Err(e);
-                }
-                // 계속 실행 중이면 옛 사본을 그대로 쓰고 다음 시작 때 다시 바꾼다.
-                tracing::warn!("hook executable copy is in use, keeping the old one: {e}");
-                return Ok(dest);
+                return Err(e);
             }
         }
+    };
+    // 계속 실행 중이면(statusline 체인 등) 옛 사본 버전이 다음 시작까지 남지 않게, 실행 중인 사본을
+    // `.old`로 옮기고(실행 중이어도 이름 바꾸기는 된다) 새 사본을 놓는다. 그 사이의 짧은 틈은 이때만 생긴다.
+    let old = dir.join(format!("{FILE_NAME}.{stamp}.old"));
+    if let Err(e) = fs::rename(&dest, &old) {
+        let _ = fs::remove_file(&tmp);
+        tracing::warn!("hook executable copy is in use, keeping the old one: {busy}; {e}");
+        return Ok(dest);
     }
+    if let Err(e) = fs::rename(&tmp, &dest) {
+        let _ = fs::rename(&old, &dest);
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
+    // 옛 사본이 아직 실행 중이면 지금은 못 지운다. 다음 시작 때 지운다.
+    remove_leftovers(&dir);
+    Ok(dest)
 }
 
 /// 실행 중인 사본 위로 바꾸기를 다시 해 보는 횟수와 간격(합쳐 약 0.3초).
@@ -195,11 +207,12 @@ mod tests {
         assert!(bin.join("unrelated.txt").exists());
     }
 
-    /// 사본이 오래 실행 중이면 옛 사본을 그대로 두고(그 경로가 비는 순간이 없다) 다음 시작 때 바꾼다.
+    /// 사본이 오래 실행 중이면(statusline 체인은 5초까지) 덮기가 계속 막힌다. 그래도 이번에 바꾼다:
+    /// 실행 중인 사본을 `.old`로 옮기고(Windows도 허용) 새 사본을 놓는다. `.old`는 다음 시작 때 지운다.
     /// Windows에서만 의미가 있다(실행 중인 exe 위로 이름 바꾸기가 막힌다).
     #[cfg(windows)]
     #[test]
-    fn running_copy_is_kept_and_replaced_later() {
+    fn long_running_copy_is_moved_aside_and_replaced() {
         let sys = PathBuf::from(std::env::var("SystemRoot").unwrap()).join("System32");
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("home");
@@ -211,12 +224,11 @@ mod tests {
             .unwrap();
         // 실행 중이면 덮어쓰기는 막힌다.
         assert!(fs::write(&dest, b"x").is_err());
-        let kept = ensure(&sys.join("WHERE.EXE"), &home).unwrap();
-        assert_eq!(kept, dest);
-        assert!(same_content(&sys.join("PING.EXE"), &dest).unwrap());
+        let replaced = ensure(&sys.join("WHERE.EXE"), &home).unwrap();
+        assert_eq!(replaced, dest);
+        assert!(same_content(&sys.join("WHERE.EXE"), &dest).unwrap());
         running.wait().unwrap();
         ensure(&sys.join("WHERE.EXE"), &home).unwrap();
-        assert!(same_content(&sys.join("WHERE.EXE"), &dest).unwrap());
         let names: Vec<_> = fs::read_dir(home.join("bin"))
             .unwrap()
             .flatten()
