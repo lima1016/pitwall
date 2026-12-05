@@ -201,6 +201,17 @@ impl Pty {
     fn exited(&self) -> bool {
         lock(&self.master).is_none()
     }
+
+    /// 프로세스가 끝났다: 의사 콘솔과 입력 큐를 닫는다. Windows ConPTY는 콘솔을 닫아야 reader가 끝난다.
+    /// master는 잠금을 놓은 뒤 버린다. 콘솔 닫기(ClosePseudoConsole)는 출력이 다 빠질 때까지 막힐 수 있고,
+    /// 그동안 `exited()`를 보는 `stats`·`remove`가 PTY 목록 잠금을 쥔 채 기다리면 모든 입력·attach가 멈춘다.
+    fn close(&self) {
+        let master = lock(&self.master).take();
+        drop(master);
+        // 입력 큐를 닫으면 쓰기 스레드는 하던 쓰기가 끝나는 대로(콘솔이 닫혀 실패해도) 끝난다.
+        let input = lock(&self.input).take();
+        drop(input);
+    }
 }
 
 /// [`PtyManager::stats`] 결과.
@@ -237,10 +248,12 @@ impl Shared {
         if dropped.is_empty() {
             return;
         }
-        let mut ptys = lock(&self.ptys);
-        for old in dropped {
-            ptys.remove(&old);
-        }
+        // 지운 PTY는 목록 잠금을 놓은 뒤 버린다.
+        let removed: Vec<Arc<Pty>> = {
+            let mut ptys = lock(&self.ptys);
+            dropped.iter().filter_map(|old| ptys.remove(old)).collect()
+        };
+        drop(removed);
     }
 }
 
@@ -308,10 +321,7 @@ impl PtyManager {
         std::thread::spawn(move || pump_output(reader, &out));
         std::thread::spawn(move || {
             let success = child.wait().map(|s| s.success()).unwrap_or(false);
-            // 의사 콘솔을 닫는다. Windows ConPTY는 이걸 닫아야 reader가 끝난다.
-            // 입력 큐를 닫으면 쓰기 스레드는 하던 쓰기가 끝나는 대로(콘솔이 닫혀 실패해도) 끝난다.
-            lock(&pty.master).take();
-            lock(&pty.input).take();
+            pty.close();
             drop(pty);
             shared.note_exited(tag);
             on_exit(success);
@@ -340,10 +350,11 @@ impl PtyManager {
 
     /// 살아 있는/끝난 PTY 수와 보관 화면 바이트 합계 (대시보드 pitwall 상태, M6.9).
     /// 끝난 것은 `Pty::exited`(master가 닫힘)로 센다(`remove`와 같은 기준).
+    /// PTY 목록 잠금은 목록을 복사하는 동안만 쥔다(PTY마다 잠금을 잡는 동안 입력·attach를 막지 않는다).
     pub fn stats(&self) -> PtyStats {
-        let ptys = lock(&self.shared.ptys);
+        let ptys: Vec<Arc<Pty>> = lock(&self.shared.ptys).values().cloned().collect();
         let mut s = PtyStats::default();
-        for pty in ptys.values() {
+        for pty in &ptys {
             if pty.exited() {
                 s.exited += 1;
             } else {
@@ -357,18 +368,16 @@ impl PtyManager {
     /// 끝난 PTY를 지운다(세션을 보드에서 지울 때). 살아 있으면 지우지 않고 false.
     /// 그런 PTY는 끝날 때 끝난 목록에 들어가 상한에 따라 지워진다.
     pub fn remove(&self, tag: Uuid) -> bool {
+        // 지운 PTY는 목록 잠금을 놓은 뒤 버린다.
         let removed = {
             let mut ptys = lock(&self.shared.ptys);
             let exited = ptys.get(&tag).is_some_and(|pty| pty.exited());
-            if exited {
-                ptys.remove(&tag);
-            }
-            exited
+            if exited { ptys.remove(&tag) } else { None }
         };
-        if removed {
+        if removed.is_some() {
             lock(&self.shared.exited).retain(|t| *t != tag);
         }
-        removed
+        removed.is_some()
     }
 
     pub fn attach(&self, tag: Uuid) -> Result<Attachment, PtyError> {
@@ -901,6 +910,106 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(200));
         }
+    }
+
+    /// 버릴 때 `release`가 닫힐 때까지 막히는 master (Windows 24H2 전 ClosePseudoConsole처럼).
+    struct SlowCloseMaster {
+        entered: mpsc::Sender<()>,
+        release: Mutex<mpsc::Receiver<()>>,
+    }
+
+    impl Drop for SlowCloseMaster {
+        fn drop(&mut self) {
+            let _ = self.entered.send(());
+            let _ = lock(&self.release).recv();
+        }
+    }
+
+    impl MasterPty for SlowCloseMaster {
+        fn resize(&self, _: PtySize) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn get_size(&self) -> anyhow::Result<PtySize> {
+            Ok(PtySize::default())
+        }
+        fn try_clone_reader(&self) -> anyhow::Result<Box<dyn Read + Send>> {
+            anyhow::bail!("fake")
+        }
+        fn take_writer(&self) -> anyhow::Result<Box<dyn Write + Send>> {
+            anyhow::bail!("fake")
+        }
+        #[cfg(unix)]
+        fn process_group_leader(&self) -> Option<i32> {
+            None
+        }
+        #[cfg(unix)]
+        fn as_raw_fd(&self) -> Option<i32> {
+            None
+        }
+        #[cfg(unix)]
+        fn tty_name(&self) -> Option<PathBuf> {
+            None
+        }
+    }
+
+    #[derive(Debug)]
+    struct NoopKiller;
+
+    impl ChildKiller for NoopKiller {
+        fn kill(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn clone_killer(&self) -> Box<dyn ChildKiller + Send + Sync> {
+            Box::new(NoopKiller)
+        }
+    }
+
+    /// 프로세스 없이 관리자에 넣은 PTY.
+    fn fake_pty(m: &PtyManager, master: Box<dyn MasterPty + Send>) -> (Uuid, Arc<Pty>) {
+        let tag = Uuid::new_v4();
+        let (tx, _) = broadcast::channel(LIVE_CAPACITY);
+        let pty = Arc::new(Pty {
+            output: Mutex::new(Output {
+                screen: Screen::Live(Box::new(TermScreen::new(80, 24))),
+                tx,
+            }),
+            master: Mutex::new(Some(master)),
+            input: Mutex::new(None),
+            killer: Mutex::new(Box::new(NoopKiller)),
+            pid: None,
+        });
+        lock(&m.shared.ptys).insert(tag, pty.clone());
+        (tag, pty)
+    }
+
+    /// 의사 콘솔을 닫는 동안(출력이 다 빠질 때까지 막힐 수 있다) master 잠금을 쥐지 않는다.
+    /// 쥐면 `stats`·`remove`가 전체 PTY 목록 잠금을 쥔 채 기다려 모든 입력·attach가 멈춘다.
+    #[test]
+    fn closing_the_console_does_not_hold_locks() {
+        let m = Arc::new(PtyManager::default());
+        let (entered_tx, entered) = mpsc::channel();
+        let (release, release_rx) = mpsc::channel::<()>();
+        let (tag, pty) = fake_pty(
+            &m,
+            Box::new(SlowCloseMaster {
+                entered: entered_tx,
+                release: Mutex::new(release_rx),
+            }),
+        );
+        std::thread::spawn(move || pty.close());
+        entered
+            .recv_timeout(WAIT)
+            .expect("master를 버리기 시작해야 한다");
+
+        let (done_tx, done) = mpsc::channel();
+        let worker = m.clone();
+        std::thread::spawn(move || {
+            let s = worker.stats();
+            let _ = done_tx.send((s.exited, worker.remove(tag)));
+        });
+        let got = done.recv_timeout(Duration::from_secs(5));
+        drop(release);
+        assert_eq!(got.expect("stats·remove가 닫기를 기다렸다"), (1, true));
     }
 
     /// 오래 켜 두기 (DESIGN.md M6.7): 끝난 PTY는 상한까지만 남고 먼저 끝난 것부터 빠진다.
