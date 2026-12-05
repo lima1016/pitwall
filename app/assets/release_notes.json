@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.6.2",
+    "date": "2026-12-05",
+    "features": [
+      { "head": true, "ko": "대기·작업·준비·완료 수를 사이드바 맨 아래 한 줄로", "en": "Session counts moved to one line at the bottom of the sidebar" }
+    ],
+    "fixes": [
+      { "ko": "맨 위 줄을 끌어 창 옮기기·두 번 눌러 최대화", "en": "Dragging and double-clicking the top row moves and maximizes the window again" },
+      { "ko": "대시보드 [새로고침]을 오른쪽 끝으로", "en": "Dashboard refresh button sits at the right end" }
+    ]
+  },
+  {
     "version": "0.6.1",
     "date": "2026-12-05",
     "features": [
@@ -72,13 +83,5 @@
       { "ko": "디스크 재기 빠르게", "en": "Faster disk measuring" },
       { "ko": "업데이트 실패 원인을 update.log에", "en": "Update failures logged to update.log" }
     ]
-  },
-  {
-    "version": "0.3.2",
-    "date": "2026-12-02",
-    "features": [
-      { "head": true, "ko": "업데이트를 뒤에서 받아 두고 다시 켤 때 적용", "en": "Updates download in the background and apply on restart" }
-    ],
-    "fixes": []
   }
 ]
