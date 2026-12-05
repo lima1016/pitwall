@@ -2,7 +2,11 @@
 // 메모리에만 세고 파일에 쓰지 않는다. 글자·출력 내용은 담지 않는다.
 // 기록 중이 아니면 훅은 바로 돌아간다.
 
+import 'dart:async';
+import 'dart:io' show ProcessInfo;
+
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
 
 /// 요약 첫 줄의 환경.
 class DiagEnv {
@@ -52,9 +56,23 @@ class DiagSummary {
 }
 
 class DiagRecorder extends ChangeNotifier {
-  DiagRecorder({DateTime Function()? clock}) : _clock = clock ?? DateTime.now;
+  DiagRecorder({
+    DateTime Function()? clock,
+    void Function(TimingsCallback)? addTimings,
+    void Function(TimingsCallback)? removeTimings,
+    int Function()? rss,
+    this.memoryEvery = const Duration(seconds: 5),
+  }) : _clock = clock ?? DateTime.now,
+       _addTimings = addTimings ?? ((c) => SchedulerBinding.instance.addTimingsCallback(c)),
+       _removeTimings = removeTimings ?? ((c) => SchedulerBinding.instance.removeTimingsCallback(c)),
+       _rss = rss ?? (() => ProcessInfo.currentRss);
 
   final DateTime Function() _clock;
+  final void Function(TimingsCallback) _addTimings;
+  final void Function(TimingsCallback) _removeTimings;
+  final int Function() _rss;
+  final Duration memoryEvery;
+  Timer? _memTimer;
   DateTime? _startedAt;
   DiagSummary? _s;
   String? _lastKey;
@@ -78,12 +96,25 @@ class DiagRecorder extends ChangeNotifier {
     _lastKey = null;
     _lastKeyAt = null;
     _composingRow = null;
+    _addTimings(_onTimings);
+    memory(_rss());
+    _memTimer = Timer.periodic(memoryEvery, (_) => memory(_rss()));
     notifyListeners();
+  }
+
+  void _onTimings(List<FrameTiming> timings) {
+    for (final t in timings) {
+      frame(t.totalSpan);
+    }
   }
 
   DiagSummary? stop() {
     final s = _s;
     if (s == null) return null;
+    _removeTimings(_onTimings);
+    _memTimer?.cancel();
+    _memTimer = null;
+    memory(_rss());
     s.elapsed = elapsed;
     _s = null;
     _startedAt = null;
@@ -150,7 +181,7 @@ class DiagRecorder extends ChangeNotifier {
 
   void memory(int rssBytes) {
     final s = _s;
-    if (s == null) return;
+    if (s == null || rssBytes <= 0) return; // 0 이하는 잴 수 없음
     final mb = (rssBytes / (1024 * 1024)).round();
     s.memStartMb ??= mb;
     if (s.memMaxMb == null || mb > s.memMaxMb!) s.memMaxMb = mb;

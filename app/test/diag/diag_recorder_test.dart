@@ -1,3 +1,6 @@
+import 'dart:ui' show FrameTiming;
+
+import 'package:flutter/scheduler.dart' show TimingsCallback;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/diag/diag_recorder.dart';
 
@@ -9,7 +12,7 @@ void main() {
 
   setUp(() {
     now = DateTime(2026, 12, 5, 16);
-    r = DiagRecorder(clock: () => now);
+    r = DiagRecorder(clock: () => now, addTimings: (_) {}, removeTimings: (_) {}, rss: () => 0);
   });
 
   void later(int ms) => now = now.add(Duration(milliseconds: ms));
@@ -117,5 +120,46 @@ void main() {
     final lines = r.stop()!.toText().split('\n');
     expect(lines[5], 'frames 1 · slow(>16ms) 1 · max 30ms');
     expect(lines[6], 'memory 180→260→240MB');
+  });
+
+  testWidgets('기록 중에만 프레임 콜백과 메모리 타이머가 돈다', (tester) async {
+    const mb = 1024 * 1024;
+    TimingsCallback? cb;
+    var adds = 0;
+    var removes = 0;
+    var rss = 100 * mb;
+    final r = DiagRecorder(
+      addTimings: (c) {
+        adds++;
+        cb = c;
+      },
+      removeTimings: (c) {
+        if (c == cb) removes++;
+      },
+      rss: () => rss,
+    );
+    r.start(_env);
+    expect(adds, 1);
+    cb!([
+      FrameTiming(
+        vsyncStart: 0,
+        buildStart: 0,
+        buildFinish: 0,
+        rasterStart: 0,
+        rasterFinish: 40000,
+        rasterFinishWallTime: 40000,
+      ),
+    ]);
+    rss = 300 * mb;
+    await tester.pump(const Duration(seconds: 5));
+    rss = 200 * mb;
+    final s = r.stop()!;
+    expect(removes, 1);
+    expect(s.frames, 1);
+    expect(s.maxFrameMs, 40);
+    expect([s.memStartMb, s.memMaxMb, s.memEndMb], [100, 300, 200]);
+    rss = 900 * mb;
+    await tester.pump(const Duration(seconds: 10));
+    expect(adds, 1);
   });
 }
