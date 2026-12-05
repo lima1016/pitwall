@@ -343,6 +343,7 @@ class StatTile extends StatelessWidget {
     required this.valueKey,
     this.sub,
     this.good = false,
+    this.highlight = false,
   });
   final String value;
   final String label;
@@ -351,6 +352,9 @@ class StatTile extends StatelessWidget {
 
   /// 좋은 소식(지울 수 있는 용량 등)이면 숫자를 ok 색으로.
   final bool good;
+
+  /// 방금 바뀐 값(정리 직후 등): ok 색 테두리.
+  final bool highlight;
 
   static const valueSize = 30.0;
 
@@ -372,7 +376,7 @@ class StatTile extends StatelessWidget {
       decoration: BoxDecoration(
         color: p.surface,
         borderRadius: BorderRadius.circular(DashPanel.radius),
-        border: Border.all(color: p.line),
+        border: Border.all(color: highlight ? p.ok.withValues(alpha: 0.45) : p.line),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
