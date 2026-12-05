@@ -40,6 +40,9 @@ class _Store implements JiraEasyStore {
   Map<String, List<String>> loadJiraStalledStatuses() => stalled;
 
   @override
+  Future<void> forgetJiraSite(String siteId) async {}
+
+  @override
   Future<void> saveJiraStalledStatuses(Map<String, List<String>> v) async {
     saves++;
     stalled = v;

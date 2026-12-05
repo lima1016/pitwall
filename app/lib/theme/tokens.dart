@@ -235,11 +235,11 @@ abstract final class S {
   static const topbarH = 49.0;
 }
 
-/// 폰트. 앱에 넣은 Pretendard(본문)와 JetBrains Mono(코드)를 쓰고,
+/// 폰트. 앱에 넣은 Pitwall Sans(줄인 Pretendard, 본문)와 JetBrains Mono(코드)를 쓰고,
 /// 없으면 시스템 폰트로 대체한다. 정적 글꼴이라 510·590은 500·600으로 그린다.
 /// 색을 주지 않으면 DefaultTextStyle(테마의 fg)을 따른다.
 abstract final class F {
-  static const sans = 'Pretendard';
+  static const sans = 'Pitwall Sans';
   static const sansFallback = ['Segoe UI', 'Malgun Gothic'];
   static const mono = 'JetBrains Mono';
   static const monoFallback = ['Cascadia Code', 'Consolas', 'Malgun Gothic'];

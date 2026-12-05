@@ -22,6 +22,7 @@ import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/state/board_state.dart';
 import 'package:pitwall_app/state/sidebar_tree.dart';
 import 'package:pitwall_app/theme/tokens.dart';
+import 'package:pitwall_app/ui/board_view.dart' show ServerDownView;
 import 'package:pitwall_app/ui/project_panels.dart';
 import 'package:pitwall_app/ui/sidebar.dart';
 import 'package:xterm2/xterm.dart' show TerminalView;
@@ -294,8 +295,21 @@ void main() {
     final c = await pumpApp(tester, status: ConnectionStatus.serverDown, reason: DownReason.noRuntime);
     expect(find.text(ko.serverDownTitle), findsOneWidget);
     expect(find.text(ko.reasonNoRuntime), findsOneWidget);
+    // 앱이 서버를 띄울 수 없을 때(ensureServer 없음)만 터미널 안내를 보인다.
+    expect(find.text(ko.serverDownHint), findsOneWidget);
     await tester.tap(find.text(ko.retry));
     expect(c.retries, 1);
+  });
+
+  testWidgets('앱이 서버를 띄울 수 있으면 "터미널에서 실행" 안내가 없다', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: themeFor(Palette.dark),
+        home: Scaffold(body: ServerDownView(reason: DownReason.unreachable, onRetry: () {}, showHint: false)),
+      ),
+    );
+    expect(find.text(ko.serverDownTitle), findsOneWidget);
+    expect(find.text(ko.serverDownHint), findsNothing);
   });
 
   // M6.0 카: 마지막 지시는 카드에서 빠지고(크게 보기에 있다)

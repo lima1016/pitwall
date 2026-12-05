@@ -58,11 +58,46 @@ fn without_proxy(
 pub const EVENT_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(250);
 
 impl Runtime {
-    /// 이 파일을 쓴 서버 프로세스가 살아 있을 수 있는지. 확실히 끝났으면 false: 접속하지 않는다.
-    /// 앱이 서버를 강제 종료하면 파일이 남는다(5장 `runtime.json` 추가 규칙).
-    pub fn server_process_alive(&self) -> bool {
-        crate::procs::is_alive(self.pid)
+    /// 토큰을 보내도 되는 서버인지 (DESIGN.md 4.2). 이 파일의 `pid`가 살아 있는 pitwall 서버이고
+    /// `127.0.0.1:<port>`를 듣는 것이 그 프로세스일 때만. 아니면 접속하지 않는다.
+    /// 앱이 서버를 강제 종료하면 파일이 남고(5장), 그 포트는 다른 프로그램이 들을 수 있다.
+    pub fn server_trusted(&self) -> bool {
+        crate::procs::is_server_process(self.pid) && listener_owned_by(self.port, self.pid)
     }
+}
+
+/// `127.0.0.1:<port>`에서 듣는 소켓이 있고 모두 `pid` 것인지 (`GetExtendedTcpTable`, 약 1 ms).
+/// 표를 못 읽으면 false. Windows 밖은 모르므로 true.
+#[cfg(windows)]
+fn listener_owned_by(port: u16, pid: u32) -> bool {
+    use netstat2::{AddressFamilyFlags, ProtocolFlags, ProtocolSocketInfo, TcpState};
+    let Ok(sockets) = netstat2::get_sockets_info(AddressFamilyFlags::IPV4, ProtocolFlags::TCP)
+    else {
+        return false;
+    };
+    let mut owners = sockets
+        .iter()
+        .filter_map(|s| match &s.protocol_socket_info {
+            ProtocolSocketInfo::Tcp(t)
+                if t.state == TcpState::Listen
+                    && t.local_port == port
+                    && t.local_addr == std::net::Ipv4Addr::LOCALHOST =>
+            {
+                Some(&s.associated_pids)
+            }
+            _ => None,
+        });
+    let mut any = false;
+    let all_ours = owners.all(|pids| {
+        any = true;
+        pids.as_slice() == [pid]
+    });
+    any && all_ours
+}
+
+#[cfg(not(windows))]
+fn listener_owned_by(_port: u16, _pid: u32) -> bool {
+    true
 }
 
 /// 살아 있는 서버 확인에 쓰는 짧은 타임아웃.
@@ -82,7 +117,16 @@ pub fn server_alive(rt: &Runtime) -> bool {
         .is_ok_and(|r| r.status() == 200)
 }
 
-/// Unix는 0600으로 만든다. Windows는 사용자 프로필의 기본 ACL에 맡긴다 (DESIGN.md 결정 기록).
+/// Windows에서 `runtime.json`에 따로 ACL을 걸어야 하는지. 프로필(홈) 아래는 기본 ACL이 이미 사용자
+/// 전용이라 그대로 두고, `PITWALL_HOME`이 `C:\pitwall`처럼 프로필 밖이면(Authenticated Users 상속) 건다.
+/// 홈을 모르면 건다.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn needs_private_acl(dir: &Path, home: Option<&Path>) -> bool {
+    !home.is_some_and(|h| pitwall_core::paths::is_within(dir, h))
+}
+
+/// Unix는 0600으로 만든다. Windows는 프로필 밖이면 빈 파일을 만들어 사용자·SYSTEM·Administrators만
+/// 남기고(`restrict_to_user`) 그 뒤에 토큰을 쓴다. 프로필 아래는 기본 ACL에 맡긴다 (DESIGN.md 결정 기록).
 #[cfg(unix)]
 fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
@@ -96,9 +140,77 @@ fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
     f.write_all(data)
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    write_private_in(
+        path,
+        data,
+        pitwall_core::paths::home_dir().as_deref(),
+        restrict_to_user,
+    )
+}
+
+#[cfg(windows)]
+fn write_private_in(
+    path: &Path,
+    data: &[u8],
+    home: Option<&Path>,
+    restrict: fn(&Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    if needs_private_acl(dir, home) {
+        // 남은 파일에 다른 사람 권한이 붙어 있을 수 있으니 지우고 새로 만든 뒤, 토큰을 쓰기 전에 잠근다.
+        match std::fs::remove_file(path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        std::fs::File::create_new(path)?;
+        // 네트워크 드라이브·FAT/exFAT처럼 ACL을 못 거는 곳이면 경고만 하고 그대로 쓴다(서버는 뜬다).
+        if let Err(e) = restrict(path) {
+            tracing::warn!("could not restrict runtime.json to the current user: {e}");
+        }
+    }
+    std::fs::write(path, data)
+}
+
+#[cfg(not(any(unix, windows)))]
 fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
     std::fs::write(path, data)
+}
+
+/// 상속을 끊고 지금 사용자·SYSTEM·Administrators만 모든 권한을 갖게 한다. `icacls`를 쓴다
+/// (ACL을 직접 만들려면 unsafe가 필요하고, 이 저장소는 unsafe를 막는다).
+#[cfg(windows)]
+fn restrict_to_user(path: &Path) -> std::io::Result<()> {
+    let sid = current_user_sid().ok_or_else(|| std::io::Error::other("no user SID"))?;
+    let status = pitwall_core::process::command("icacls.exe")
+        .arg(path)
+        .args(["/inheritance:r", "/grant:r"])
+        .arg(format!("*{sid}:F"))
+        .args(["*S-1-5-18:F", "*S-1-5-32-544:F", "/q"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other("icacls failed"))
+    }
+}
+
+/// 이 프로세스 사용자의 SID 문자열(`S-1-5-21-…`).
+#[cfg(windows)]
+fn current_user_sid() -> Option<String> {
+    use winsafe::{self as w, co};
+    let token = w::HACCESSTOKEN::GetCurrentProcessToken();
+    let w::TokenInfo::User(user) = token
+        .GetTokenInformation(co::TOKEN_INFORMATION_CLASS::User)
+        .ok()?
+    else {
+        return None;
+    };
+    user.User.Sid().map(|sid| sid.to_string())
 }
 
 #[cfg(test)]
@@ -160,6 +272,116 @@ mod tests {
         assert!(without_proxy(proxied).build().proxy().is_none());
         assert!(loopback_config().build().proxy().is_none());
         assert!(!loopback_config().build().http_status_as_error());
+    }
+
+    #[test]
+    fn private_acl_only_outside_the_profile() {
+        let home = Path::new(if cfg!(windows) {
+            r"C:\Users\kim"
+        } else {
+            "/home/kim"
+        });
+        let inside = home.join(".pitwall");
+        let outside = Path::new(if cfg!(windows) {
+            r"C:\pitwall"
+        } else {
+            "/pitwall"
+        });
+        assert!(!needs_private_acl(&inside, Some(home)));
+        assert!(needs_private_acl(outside, Some(home)));
+        assert!(needs_private_acl(&inside, None));
+    }
+
+    /// 잠근 파일에는 상속된 항목이 없고 세 주체(사용자·SYSTEM·Administrators)만 있다.
+    #[cfg(windows)]
+    #[test]
+    fn restricted_file_has_only_three_explicit_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("runtime.json");
+        std::fs::write(&p, "{}").unwrap();
+        restrict_to_user(&p).unwrap();
+        let out = std::process::Command::new("icacls")
+            .arg(&p)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        let entries = text.lines().filter(|l| l.contains(":(")).count();
+        assert_eq!(entries, 3, "{text}");
+        assert!(!text.contains("(I)"), "{text}");
+        assert!(current_user_sid().unwrap().starts_with("S-1-5-"));
+        // 잠근 뒤에도 이 사용자는 읽고 쓸 수 있다.
+        std::fs::write(&p, "{\"a\":1}").unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "{\"a\":1}");
+    }
+
+    /// 프로필 밖이면 남은 파일도 새로 만들어 잠그고 쓴다.
+    #[cfg(windows)]
+    #[test]
+    fn write_outside_profile_locks_before_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("runtime.json");
+        std::fs::write(&p, "old").unwrap();
+        write_private_in(&p, b"new", None, restrict_to_user).unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "new");
+        let out = std::process::Command::new("icacls")
+            .arg(&p)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(!text.contains("(I)"), "{text}");
+    }
+
+    /// ACL을 못 걸어도(FAT·네트워크 드라이브) 파일을 지우거나 실패하지 않고 그대로 쓴다.
+    #[cfg(windows)]
+    #[test]
+    fn acl_failure_still_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("runtime.json");
+        std::fs::write(&p, "old").unwrap();
+        let fail: fn(&Path) -> std::io::Result<()> = |_| Err(std::io::Error::other("no acl"));
+        write_private_in(&p, b"new", None, fail).unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "new");
+    }
+
+    /// 서버를 흉내 내는 다른 프로세스가 포트를 들어도 토큰을 보내지 않는다.
+    #[cfg(windows)]
+    #[test]
+    fn listener_must_belong_to_the_runtime_pid() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let me = std::process::id();
+        assert!(listener_owned_by(port, me));
+        assert!(!listener_owned_by(port, me + 4));
+        let rt = Runtime {
+            port,
+            token: "t".into(),
+            pid: me,
+        };
+        assert!(rt.server_trusted());
+        assert!(
+            !Runtime {
+                pid: 4,
+                ..rt.clone()
+            }
+            .server_trusted()
+        );
+        drop(listener);
+        // 아무도 듣지 않으면 아니다.
+        assert!(!listener_owned_by(port, me));
+        assert!(!rt.server_trusted());
+    }
+
+    /// 표 읽기는 hook마다 하므로 싸야 한다.
+    #[cfg(windows)]
+    #[test]
+    fn listener_check_is_cheap() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let start = std::time::Instant::now();
+        for _ in 0..10 {
+            assert!(listener_owned_by(port, std::process::id()));
+        }
+        assert!(start.elapsed() < std::time::Duration::from_millis(200));
     }
 
     #[cfg(unix)]

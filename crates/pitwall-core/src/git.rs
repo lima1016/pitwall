@@ -55,9 +55,19 @@ fn timeout_for<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> Duration {
     }
 }
 
+/// 읽기 전용 실행의 앞 인자. 다른 세션의 git 작업과 index 잠금으로 부딪히지 않게 하고,
+/// 저장소 설정(`.git/config`)에 적힌 `core.fsmonitor` 명령을 상태 조회 때 실행하지 않는다.
+/// git 2.36 미만은 `false`를 hook 명령 이름으로 읽어 실패하는 `false`를 한 번 더 띄우고 그냥 전체를 훑는다.
+const READONLY_FLAGS: [&str; 3] = ["--no-optional-locks", "-c", "core.fsmonitor=false"];
+
+/// 읽기 전용 git. 실패하면 None.
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
     let out = run_git(
-        command("git").arg("-C").arg(dir).args(args),
+        command("git")
+            .args(READONLY_FLAGS)
+            .arg("-C")
+            .arg(dir)
+            .args(args),
         timeout_for(args),
     )
     .ok()?;
@@ -71,6 +81,78 @@ pub fn worktree_paths(repo: &Path) -> Vec<PathBuf> {
     git(repo, &["worktree", "list", "--porcelain"])
         .map(|s| parse_worktree_paths(&s))
         .unwrap_or_default()
+}
+
+/// `dir`이 어느 저장소의 연결된 worktree 안인지 (git을 띄우지 않는다).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorktreeOwner {
+    /// 연결된 worktree 안.
+    Linked {
+        /// 메인 폴더. 저장소 폴더 이름이 `.git`이 아니면(bare, `--separate-git-dir`) 저장소 폴더.
+        main: PathBuf,
+        /// 저장소 폴더(`<common>/worktrees/<이름>`의 `<common>`).
+        common: PathBuf,
+    },
+    /// 메인 체크아웃 안이거나 git 저장소가 아니다.
+    NotLinked,
+    /// `.git`을 읽지 못했거나 알아볼 수 없다.
+    Unknown,
+}
+
+/// `dir`(없어도 됨)에서 위로 올라가며 가장 가까운 `.git`을 본다. 폴더면 메인 체크아웃,
+/// 파일이면 `gitdir: <저장소>/worktrees/<이름>`(gitrepository-layout)에서 저장소를 찾는다.
+/// 파일 하나만 읽으므로 hook 경로에서 `git worktree list`를 모든 프로젝트에 부를지 고를 때 쓴다.
+pub fn worktree_owner(dir: &Path) -> WorktreeOwner {
+    for d in dir.ancestors() {
+        let dot = d.join(".git");
+        let md = match std::fs::symlink_metadata(&dot) {
+            Ok(md) => md,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return WorktreeOwner::Unknown,
+        };
+        if md.is_dir() {
+            return WorktreeOwner::NotLinked;
+        }
+        let Some(gitdir) = read_gitdir_file(d, &md) else {
+            return WorktreeOwner::Unknown;
+        };
+        let Some(common) = gitdir
+            .parent()
+            .filter(|p| p.file_name().is_some_and(|n| n == "worktrees"))
+            .and_then(Path::parent)
+        else {
+            // 서브모듈(`.git/modules/<이름>`) 등: 연결된 worktree가 아니다.
+            return WorktreeOwner::NotLinked;
+        };
+        let main = match common.file_name() {
+            Some(n) if n == ".git" => common.parent().unwrap_or(common),
+            _ => common,
+        };
+        return WorktreeOwner::Linked {
+            main: main.to_path_buf(),
+            common: common.to_path_buf(),
+        };
+    }
+    WorktreeOwner::NotLinked
+}
+
+/// `dir/.git`이 파일이면 그 `gitdir:`이 가리키는 곳(`dir` 기준으로 푼 경로). 폴더거나 없거나 못 읽으면 None.
+pub fn gitdir_file_target(dir: &Path) -> Option<PathBuf> {
+    let md = std::fs::symlink_metadata(dir.join(".git")).ok()?;
+    if md.is_dir() {
+        return None;
+    }
+    read_gitdir_file(dir, &md)
+}
+
+/// `dir/.git` 파일(`md`)의 `gitdir: <경로>`. 한 줄짜리라 4 KiB가 넘으면 알아볼 수 없는 것으로 본다.
+fn read_gitdir_file(dir: &Path, md: &std::fs::Metadata) -> Option<PathBuf> {
+    if md.len() > 4096 {
+        return None;
+    }
+    let text = std::fs::read_to_string(dir.join(".git")).ok()?;
+    let gitdir = text.lines().next()?.strip_prefix("gitdir:")?.trim();
+    (!gitdir.is_empty()).then(|| dir.join(gitdir)) // 절대 경로면 그대로다.
 }
 
 fn parse_worktree_paths(porcelain: &str) -> Vec<PathBuf> {
@@ -163,11 +245,78 @@ fn parse_log(out: &str) -> Vec<Commit> {
         .collect()
 }
 
-/// 상태 조회용 실행: 다른 세션의 git 작업과 index 잠금으로 부딪히지 않게 한다.
+/// 화면이 알아서 읽는 패널 git([`summary`], [`cleanable_worktrees`])이 한 번에 몇 개까지 돌지.
+/// 프로젝트가 많아도 프로세스가 몰리지 않게. 사용자가 누른 일(새 세션, 정리)과 hook 경로는
+/// 이 상한을 기다리지 않는다.
+const READONLY_PARALLEL: usize = 4;
+
+static READONLY_SLOTS: Slots = Slots::new(READONLY_PARALLEL);
+
+thread_local! {
+    /// 이 스레드의 git이 패널 읽기인가 ([`in_panel`] 안).
+    static PANEL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `f` 안의 읽기 전용 git을 패널 읽기로 센다([`READONLY_PARALLEL`]개까지).
+fn in_panel<T>(f: impl FnOnce() -> T) -> T {
+    let before = PANEL.with(|p| p.replace(true));
+    let out = f();
+    PANEL.with(|p| p.set(before));
+    out
+}
+
+/// 동시에 도는 개수를 세는 문. 다 차면 하나가 끝날 때까지 기다린다.
+struct Slots {
+    max: usize,
+    busy: std::sync::Mutex<usize>,
+    freed: std::sync::Condvar,
+}
+
+struct SlotGuard<'a>(&'a Slots);
+
+impl Slots {
+    const fn new(max: usize) -> Self {
+        Slots {
+            max,
+            busy: std::sync::Mutex::new(0),
+            freed: std::sync::Condvar::new(),
+        }
+    }
+
+    fn enter(&self) -> SlotGuard<'_> {
+        let mut busy = self.busy.lock().unwrap_or_else(|e| e.into_inner());
+        while *busy >= self.max {
+            busy = self.freed.wait(busy).unwrap_or_else(|e| e.into_inner());
+        }
+        *busy += 1;
+        SlotGuard(self)
+    }
+}
+
+impl Drop for SlotGuard<'_> {
+    fn drop(&mut self) {
+        let mut busy = self.0.busy.lock().unwrap_or_else(|e| e.into_inner());
+        *busy -= 1;
+        self.0.freed.notify_one();
+    }
+}
+
+/// 상태 조회용 실행 ([`READONLY_FLAGS`]). 실패하면 stderr를 오류로 돌려준다.
+/// 패널 읽기([`in_panel`])면 [`READONLY_PARALLEL`]개까지만 함께 돈다.
 fn git_readonly(dir: &Path, args: &[&str]) -> Result<String, GitError> {
-    let mut all: Vec<&std::ffi::OsStr> = vec!["--no-optional-locks".as_ref()];
-    all.extend(args.iter().map(|a| std::ffi::OsStr::new(*a)));
-    git_checked(dir, &all)
+    let _slot = PANEL.with(|p| p.get()).then(|| READONLY_SLOTS.enter());
+    checked_output(
+        command("git")
+            .args(READONLY_FLAGS)
+            .arg("-C")
+            .arg(dir)
+            .args(args),
+        GIT_TIMEOUT,
+    )
+}
+
+fn panel_read(dir: &Path, args: &[&str]) -> Result<String, GitError> {
+    in_panel(|| git_readonly(dir, args))
 }
 
 /// 현재 브랜치, worktree 목록, 변경 파일 수, 최근 커밋 10개.
@@ -177,10 +326,10 @@ pub fn summary(repo: &Path) -> Result<GitSummary, GitError> {
     let format = format!("--format=%H{SEP}%h{SEP}%an{SEP}%aI{SEP}%s");
     let count = format!("-n{RECENT_COMMITS}");
     let (status, worktrees, log, refs) = std::thread::scope(|s| {
-        let status = s.spawn(|| git_readonly(repo, &["status", "--porcelain=v2", "--branch"]));
-        let worktrees = s.spawn(|| git_readonly(repo, &["worktree", "list", "--porcelain"]));
-        let log = s.spawn(|| git_readonly(repo, &["log", &count, &format]));
-        let refs = s.spawn(|| base_candidates(repo));
+        let status = s.spawn(|| panel_read(repo, &["status", "--porcelain=v2", "--branch"]));
+        let worktrees = s.spawn(|| panel_read(repo, &["worktree", "list", "--porcelain"]));
+        let log = s.spawn(|| panel_read(repo, &["log", &count, &format]));
+        let refs = s.spawn(|| in_panel(|| base_candidates(repo)));
         let join = |h: std::thread::ScopedJoinHandle<'_, Result<String, GitError>>| {
             h.join()
                 .unwrap_or_else(|_| Err(GitError("git thread panicked".into())))
@@ -244,7 +393,7 @@ pub fn ls_files(dir: &Path) -> Result<String, GitError> {
 pub fn is_ignored(dir: &Path, rel: &str) -> Result<bool, GitError> {
     let out = run_git(
         command("git")
-            .arg("--no-optional-locks")
+            .args(READONLY_FLAGS)
             .arg("-C")
             .arg(dir)
             .args(["check-ignore", "-q", "--", rel]),
@@ -270,13 +419,21 @@ pub fn is_ignored(dir: &Path, rel: &str) -> Result<bool, GitError> {
 #[error("{0}")]
 pub struct GitError(pub String);
 
-/// 실패하면 stderr를 오류로 돌려준다.
+/// 실패하면 stderr를 오류로 돌려준다. 쓰는 git도 안에서 상태를 보므로(`worktree remove` 등)
+/// 저장소의 fsmonitor 명령을 돌리지 않는다.
 fn git_checked(dir: &Path, args: &[&std::ffi::OsStr]) -> Result<String, GitError> {
-    let out = run_git(
-        command("git").arg("-C").arg(dir).args(args),
+    checked_output(
+        command("git")
+            .args(["-c", "core.fsmonitor=false"])
+            .arg("-C")
+            .arg(dir)
+            .args(args),
         timeout_for(args),
     )
-    .map_err(|e| GitError(format!("failed to run git: {e}")))?;
+}
+
+fn checked_output(cmd: &mut Command, timeout: Duration) -> Result<String, GitError> {
+    let out = run_git(cmd, timeout).map_err(|e| GitError(format!("failed to run git: {e}")))?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
@@ -555,23 +712,63 @@ fn merge_targets(main: &Path) -> Vec<String> {
 /// `branch`가 [`merge_targets`] 중 하나에 합쳐졌는지(새 커밋 없음 포함). 기준 브랜치 자체
 /// (`main`·`master`·`develop`, 기준 ref의 마지막 이름)는 합쳐진 것으로 보지 않는다: 정리·지우기 대상이 아니다.
 fn merged_into_base(main: &Path, branch: &str, targets: &[String]) -> bool {
-    let base_name = |t: &String| t.rsplit('/').next() == Some(branch);
-    if ["main", "master", "develop"].contains(&branch) || targets.iter().any(base_name) {
+    if is_base_branch(branch, targets) {
         return false;
     }
     let source = format!("refs/heads/{branch}");
     targets.iter().any(|t| is_ancestor(main, &source, t))
 }
 
+/// 기준 브랜치 자체(`main`·`master`·`develop`, 기준 ref의 마지막 이름). 정리·지우기 대상이 아니다.
+fn is_base_branch(branch: &str, targets: &[String]) -> bool {
+    ["main", "master", "develop"].contains(&branch)
+        || targets.iter().any(|t| t.rsplit('/').next() == Some(branch))
+}
+
+/// [`merge_targets`] 중 하나에 합쳐진 로컬 브랜치 이름들. 기준마다 `for-each-ref --merged` 한 번
+/// (worktree마다 merge-base를 부르지 않는다). 없는 기준은 건너뛴다. 기준 브랜치 자체도 들어 있으니
+/// [`is_base_branch`]로 뺀다.
+fn merged_branches(main: &Path, targets: &[String]) -> std::collections::HashSet<String> {
+    let mut out = std::collections::HashSet::new();
+    for t in targets {
+        let merged = format!("--merged={t}");
+        if let Ok(list) = git_readonly(
+            main,
+            &[
+                "for-each-ref",
+                "--format=%(refname:lstrip=2)",
+                &merged,
+                "refs/heads",
+            ],
+        ) {
+            out.extend(
+                list.lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .map(str::to_owned),
+            );
+        }
+    }
+    out
+}
+
+/// 정리 가능 목록에서 링크를 찾을 때 worktree 하나에서 볼 항목 수. 넘으면 목록에서 뺀다
+/// (지우기는 [`remove_worktree`]가 끝까지 훑어 다시 판단한다).
+const CLEANABLE_SCAN_ENTRIES: usize = 20_000;
+
 /// 지워도 잃을 게 없는 worktree 경로. 읽기만 한다.
 /// 메인 폴더·bare·detached가 아니고, `live`가 false고, 브랜치가 [`merged_into_base`]이고
 /// (합쳐졌거나 새 커밋 없음), 커밋 안 된 변경(추적 안 된 파일 포함)과 링크·정션이 없을 때.
 /// [`remove_worktree`]와 같은 판단 함수를 쓴다. 판단할 수 없는 worktree(폴더 없음 등)는 빼고,
-/// `status`는 합쳐진 것에만 부른다.
+/// `status`와 링크 훑기는 합쳐진 것에만 한다. 링크 훑기는 [`CLEANABLE_SCAN_ENTRIES`]까지.
 pub fn cleanable_worktrees(
     project: &Path,
     live: impl Fn(&Path) -> bool,
 ) -> Result<Vec<PathBuf>, GitError> {
+    in_panel(|| cleanable_in(project, live))
+}
+
+fn cleanable_in(project: &Path, live: impl Fn(&Path) -> bool) -> Result<Vec<PathBuf>, GitError> {
     let list = parse_worktrees(&git_readonly(
         project,
         &["worktree", "list", "--porcelain"],
@@ -584,16 +781,18 @@ pub fn cleanable_worktrees(
         crate::paths::compare_key(project),
     ];
     let targets = merge_targets(&main);
+    let merged = merged_branches(&main, &targets);
     Ok(list
         .into_iter()
         .filter(|w| !w.bare && !main_keys.contains(&crate::paths::compare_key(&w.path)))
         .filter_map(|w| Some((w.branch?, w.path)))
         .filter(|(branch, path)| {
             !live(path)
+                && merged.contains(branch)
+                && !is_base_branch(branch, &targets)
                 && path.is_dir()
-                && merged_into_base(&main, branch, &targets)
                 && has_changes(path, true) == Ok(false)
-                && !crate::paths::contains_link(path)
+                && !crate::paths::contains_link_within(path, CLEANABLE_SCAN_ENTRIES)
         })
         .map(|(_, path)| path)
         .collect())
@@ -739,6 +938,87 @@ pub(crate) mod tests {
             "{}",
             String::from_utf8_lossy(&out.stderr)
         );
+    }
+
+    /// 저장소의 `.git/config`에 적힌 `core.fsmonitor` 명령은 상태 조회 때 실행된다.
+    /// 읽기 전용 질의(주기적인 `status` 포함)는 그 명령을 돌리지 않아야 한다.
+    #[test]
+    fn readonly_queries_do_not_run_repo_fsmonitor() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = init_repo(tmp.path());
+        let ok = command("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(["config", "core.fsmonitor", "echo x > fsmon-ran; exit 1"])
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+        summary(&repo).unwrap();
+        assert!(!has_changes(&repo, true).unwrap());
+        assert!(is_repo(&repo));
+        worktree_paths(&repo);
+        current_branch(&repo);
+        assert!(!repo.join("fsmon-ran").exists(), "fsmonitor 명령이 돌았다");
+    }
+
+    /// `worktree remove`도 안에서 상태를 본다. 쓰는 git도 저장소의 fsmonitor 명령을 돌리지 않는다.
+    #[test]
+    fn worktree_remove_does_not_run_repo_fsmonitor() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = repo_with_identity(tmp.path());
+        let wt = tmp.path().join("app-fs");
+        add_worktree(&repo, &wt, "fs").unwrap();
+        let marker = crate::paths::normalize(tmp.path()).join("fsmon-ran");
+        let cmd = format!(
+            "echo x > '{}'; exit 1",
+            marker.to_string_lossy().replace('\\', "/")
+        );
+        run(&repo, &["config", "core.fsmonitor", &cmd]);
+        remove_worktree(&repo, &wt, false).unwrap();
+        assert!(!wt.exists());
+        assert!(!marker.exists(), "fsmonitor 명령이 돌았다");
+    }
+
+    /// 사용자가 누른 일(정리, 새 세션)의 git은 패널 읽기 상한을 기다리지 않는다.
+    #[test]
+    fn user_actions_skip_the_panel_cap() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = init_repo(tmp.path());
+        let held: Vec<_> = (0..READONLY_PARALLEL)
+            .map(|_| READONLY_SLOTS.enter())
+            .collect();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let r = repo.clone();
+        std::thread::spawn(move || {
+            let _ = has_changes(&r, true);
+            let _ = local_branches(&r);
+            let _ = default_base(&r);
+            tx.send(()).unwrap();
+        });
+        let done = rx.recv_timeout(Duration::from_secs(20));
+        drop(held);
+        assert!(done.is_ok(), "패널 상한을 기다렸다");
+    }
+
+    #[test]
+    fn slots_cap_concurrency() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let slots = Slots::new(2);
+        let (now, peak) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| {
+                    let _g = slots.enter();
+                    let n = now.fetch_add(1, Ordering::SeqCst) + 1;
+                    peak.fetch_max(n, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(20));
+                    now.fetch_sub(1, Ordering::SeqCst);
+                });
+            }
+        });
+        assert_eq!(peak.load(Ordering::SeqCst), 2);
+        assert_eq!(*slots.busy.lock().unwrap(), 0);
     }
 
     #[test]
@@ -1344,6 +1624,79 @@ pub(crate) mod tests {
         let removed = remove_worktree(&repo, &dev, false).unwrap();
         assert!(!removed.branch_deleted);
         assert!(branch_exists(&repo, "develop"));
+    }
+
+    /// 정리 가능 목록은 worktree마다 merge-base를 부르지 않고 기준마다 한 번에 본다.
+    /// 판단은 [`merged_into_base`]와 같아야 한다.
+    #[test]
+    fn merged_branches_agree_with_single_checks() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repo_with_identity(dir.path());
+        let dev = dir.path().join("app-develop");
+        add_worktree(&repo, &dev, "develop").unwrap();
+        for (name, merge_into) in [("a", Some("main")), ("b", Some("develop")), ("c", None)] {
+            let wt = dir.path().join(format!("app-{name}"));
+            add_worktree(&repo, &wt, name).unwrap();
+            commit_file(&wt, "x.txt", name);
+            match merge_into {
+                Some("main") => run(&repo, &["merge", "-q", "--no-ff", "--no-edit", name]),
+                Some(_) => run(&dev, &["merge", "-q", "--no-ff", "--no-edit", name]),
+                None => {}
+            }
+        }
+        add_worktree(&repo, &dir.path().join("app-d"), "d").unwrap();
+        let dev_head = git(&dev, &["rev-parse", "HEAD"]).unwrap();
+        run(
+            &repo,
+            &["update-ref", "refs/remotes/origin/develop", dev_head.trim()],
+        );
+        let targets = merge_targets(&repo);
+        let merged = merged_branches(&repo, &targets);
+        for branch in ["a", "b", "c", "d", "develop", "main", "master"] {
+            assert_eq!(
+                merged.contains(branch) && !is_base_branch(branch, &targets),
+                merged_into_base(&repo, branch, &targets),
+                "{branch}"
+            );
+        }
+        assert!(merged.contains("a") && merged.contains("b") && merged.contains("d"));
+        assert!(!merged.contains("c"));
+    }
+
+    /// git을 띄우지 않고 `.git` 파일만 보고 연결된 worktree의 메인 폴더를 찾는다.
+    #[test]
+    fn worktree_owner_reads_the_git_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = init_repo(dir.path());
+        let wt = dir.path().join("app-x");
+        add_worktree(&repo, &wt, "x").unwrap();
+        let key = |o: WorktreeOwner| match o {
+            WorktreeOwner::Linked { main, .. } => Some(crate::paths::compare_key(&main)),
+            _ => None,
+        };
+        let main = Some(crate::paths::compare_key(&repo));
+        assert_eq!(key(worktree_owner(&wt)), main);
+        assert_eq!(key(worktree_owner(&wt.join("src").join("gone"))), main);
+        assert_eq!(worktree_owner(&repo), WorktreeOwner::NotLinked);
+        assert_eq!(worktree_owner(&repo.join("sub")), WorktreeOwner::NotLinked);
+        let plain = dir.path().join("plain");
+        std::fs::create_dir_all(&plain).unwrap();
+        assert_eq!(worktree_owner(&plain), WorktreeOwner::NotLinked);
+        // 알아볼 수 없는 `.git` 파일은 모른다고 본다.
+        let odd = dir.path().join("odd");
+        std::fs::create_dir_all(&odd).unwrap();
+        std::fs::write(odd.join(".git"), "nonsense").unwrap();
+        assert_eq!(worktree_owner(&odd), WorktreeOwner::Unknown);
+        // 상대 경로 gitdir도 그 폴더 기준으로 푼다.
+        let rel = dir.path().join("rel");
+        std::fs::create_dir_all(&rel).unwrap();
+        std::fs::write(
+            rel.join(".git"),
+            "gitdir: ../app/.git/worktrees/rel
+",
+        )
+        .unwrap();
+        assert_eq!(key(worktree_owner(&rel)), main);
     }
 
     #[test]

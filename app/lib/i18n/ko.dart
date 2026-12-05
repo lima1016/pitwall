@@ -399,6 +399,8 @@ class KoStrings extends Strings {
   @override
   final serverStarting = '서버 시작 중…';
   @override
+  final serverRestarting = '서버 다시 시작 중…';
+  @override
   final exeNotFoundTitle = '서버 실행 파일을 찾을 수 없습니다';
   @override
   final exeNotFoundHint =
@@ -1487,6 +1489,8 @@ class KoStrings extends Strings {
   @override
   final updateFailArchive = 'zip 파일이 올바르지 않습니다';
   @override
+  final updateFailVersion = 'zip 안 버전이 맞지 않습니다';
+  @override
   final updateFailFiles = '설치 파일을 준비하지 못했습니다';
   @override
   final updateFailLaunch = '교체 도우미를 실행하지 못했습니다';
@@ -1519,9 +1523,9 @@ class KoStrings extends Strings {
   @override
   final updateZipFilter = 'pitwall zip';
   @override
-  String updateZipConfirmBody(String name, {required bool verified}) => verified
-      ? 'pitwall을 닫고 $name 파일의 버전으로 바꾼 뒤 다시 켭니다.'
-      : 'pitwall을 닫고 $name 파일의 버전으로 바꾼 뒤 다시 켭니다. 옆에 .sig·.sha256 파일이 없어 내용을 확인하지 않았습니다.';
+  String updateZipConfirmBody(String name) => 'pitwall을 닫고 $name 파일의 버전으로 바꾼 뒤 다시 켭니다.';
+  @override
+  final updateZipUnverified = '확인 안 됨: 옆에 .sig·.sha256 파일이 없습니다';
   @override
   String updateDone(String tag) => '$tag 버전으로 업데이트했습니다';
   @override

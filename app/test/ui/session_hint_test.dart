@@ -18,6 +18,9 @@ void main() {
     expect(promptSnippet('  \n '), isNull);
     expect(promptSnippet('로그인\n  버그   고쳐줘'), '로그인 버그 고쳐줘');
     expect(promptSnippet('a' * 100, max: 10), '${'a' * 10}…');
+    // 앞이 빈 줄뿐인 긴 지시도 내용이 보인다. 아주 긴 지시는 앞부분만 보고 말줄임.
+    expect(promptSnippet('${'\n' * 5000}fix the bug'), 'fix the bug');
+    expect(promptSnippet('${'a ' * 5000}z', max: 4000), endsWith('…'));
   });
 
   testWidgets('카드: 마지막 지시를 글자로 보이지 않고 이름 툴팁에만 둔다', (tester) async {
