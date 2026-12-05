@@ -34,7 +34,7 @@ pitwall이 띄운 claude ◀──── PTY ────▶ 서버 ──REST +
 
 ### 3.3 Claude Code 기록 폴더
 
-사용량·비용 집계 기능(`usage.rs`, API, 화면)은 지웠다. 세션 복원(M6.3)과 디스크 정리(M6.9)가 아래 위치 규칙을 쓴다:
+사용량·비용 집계 기능(`usage.rs`, API, 화면)은 지웠다. 세션 복원(M6.3)·세션 기록(M6.3-2)과 디스크 정리(M6.9)가 아래 위치 규칙을 쓴다:
 - 트랜스크립트 홈(`paths.rs`): `CLAUDE_CONFIG_DIR`가 있으면 그 아래 `projects/`, 없으면 `~/.claude/projects/`.
 - 폴더 이름 인코딩: cwd에서 ASCII 영문·숫자가 아닌 문자를 하나씩 `-`로 바꾼다(`C:\git\pitwall` → `C--git-pitwall`). 비ASCII 문자도 한 글자당 `-` 하나 [확인 필요].
 
@@ -165,6 +165,8 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | POST | `/api/sessions/resumable/:session_id/resume` | 201 + 세션. 형식 400, 목록에 없음 404, 살아 있는 같은 id 409, 폴더 400, 실행 실패 500 |
 | DELETE | `/api/sessions/resumable/:session_id` | 그 id 기록 모두 지움. 형식 400, 404, 204 |
 | POST | `/api/sessions/:id/adopt` | 끝난 observed → owned(`--resume`). 201. 형식·폴더 400, 없음·owned·미등록·대화 기록 없음 404, 안 끝남·동시 409, 500 |
+| GET | `/api/history?project_id=&path=` | `[{ session_id, project_id, cwd, branch, title, first_prompt, last_at, resumable }]` 최근 순(M6.3-2). `project_id` 없음 = 전체, `path` = 그 worktree 안만. 모르는 프로젝트 404, 기록 폴더 없음 빈 목록 |
+| POST | `/api/history/:session_id/resume` | `{ cwd }` → 201 + 세션. 형식·폴더 400, 기록에 없음 404, 살아 있는 같은 id·동시 409, 실행 실패 500 |
 
 **메모리·git·파일·worktree**
 
@@ -331,6 +333,10 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 - **M6.1** 작업 = worktree: 기본 위치 새 worktree, worktree 정리(`git::remove_worktree`, force 없음, 합쳐진 브랜치만 `branch -d`), 빌드 결과(`.jar`·`.war`) 메인 복사(1초 확인, 한 방향, junction 없음).
 - **M6.2** diff 리뷰 루프: 하지 않는다.
 - **M6.3** 세션 복원: [이어서 하기] = 같은 위치에서 `claude --resume <session_id>`. 대상은 `last_status`가 `stopped`·`ended`가 아닌 기록 + 이번 실행의 `failed` owned, `prompted` 참, `session_id` 1~128자 `[A-Za-z0-9_-]`(첫 글자 영문·숫자), 살아 있는 같은 id 없음, 프로젝트 등록됨. `<projects>/*/<session_id>.jsonl`은 **있는지만** 보고, 폴더를 못 읽으면 빼지 않는다.
+- **M6.3-2** 세션 기록(Orca "Agent Session History"식, CLAUDE.md 예외 3): pitwall 밖에서 시작한 세션도 오른쪽 패널 [기록] 탭에서 이어서 연다.
+  - 읽기(`restore/history.rs`): 수정 시각 최근 300개 `<projects>/*/<id>.jsonl`. 파일 이름이 id(M6.3 형식). 앞부분(최대 1 MiB, 첫 프롬프트를 찾으면 멈춤)에서 `cwd`·`gitBranch`·첫 프롬프트, 뒤 64 KiB에서 제목(`customTitle` > `aiTitle`)과 마지막 `gitBranch`. 시각은 파일 수정 시각. 첫 프롬프트 = `type: "user"`, `isMeta`·`isSidechain` 아님, `origin.kind`가 있으면 `human`, 내용이 문자열이거나 `text` 조각(`tool_result`만이면 아님), `<`로 시작하지 않음. 공백을 한 칸으로 줄여 500자까지. 첫 프롬프트가 없으면 빼고, 못 읽는 줄·파일은 건너뛴다. (경로, 수정 시각, 크기)가 같으면 메모리 캐시를 쓴다.
+  - 대상: 등록된 프로젝트 루트나 그 worktree 안의 `cwd`만, 살아 있는 같은 id는 뺀다. 범위 = worktree 하나 / 프로젝트 / 전체. [이어서 하기]는 `cwd`가 루트나 worktree와 같을 때만(`resumable`, 4.6 임의 폴더 실행 방지). 그 밖은 [명령 복사]만.
+  - [이어서 하기] = 그 폴더에서 `claude --resume <id>`를 owned로(가져오기와 같은 경로), `sessions.json`에 `prompted: true`로 남긴다. 프롬프트는 로그에 남기지 않는다.
 - **M6.4** pitwall CLI(4.7).
 - **M6.5** 외부 작업 도구 연동(선택): 연결한 사용자는 이슈 → worktree 세션 → PR/MR 초안까지 앱 안에서. 연결하지 않으면 외부 요청 0번.
 - **M6.5-1** 연결된 계정: `gh`(Enterprise 포함), GitLab·Jira(Cloud/Server·DC, Server는 PAT만) 토큰은 자격 증명 관리자(7.3).
@@ -448,6 +454,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-02 | `web/` 삭제, 서버는 API·hook·`/ws`만, Host·Origin·토큰 검사 유지 | 클라이언트 하나 |
 | 2026-12-02 | [이어서 하기]는 `.jsonl` 존재만 확인(못 찾으면 빼지 않음), 목록은 끊긴 세션과 `failed`만 | 사용자 결정(CLAUDE.md 예외 2), 끝내지 않은 일만 |
 | 2026-12-02 | 끝난 observed만 [가져오기] | 한 대화를 두 프로세스가 쓰지 않게 |
+| 2026-12-05 | 세션 기록: `.jsonl` 내용(id·폴더·브랜치·제목·첫 프롬프트)을 읽어 pitwall 밖 세션도 [이어서 하기], 등록된 프로젝트 안만, 메시지 수는 안 셈 | 사용자 결정(CLAUDE.md 예외 3, "Claude 기록 전체 (orca식 목록)"). 메시지 수는 파일 전체를 읽어야 해서 뺐다 |
 | 2026-12-02 | Jira 알림만 주기 접속(`/ws` 있을 때만), 쓰기는 상태·댓글·담당자를 누를 때 한 번, 로고 안 씀 | webhook이 닿지 않음, 중복 댓글, 상표 지침 |
 | 2026-12-02 | worktree [main에 합치기] 없앰, "정리 가능"은 잃을 게 없는 것만(날짜 안 봄) | PR과 git으로, 커밋 보호 |
 | 2026-12-02 | [@ 넣기]는 첫 hook 전 막음 | 신뢰 메뉴를 응답 없이 고르게 됨 |
