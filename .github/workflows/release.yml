@@ -1,6 +1,7 @@
 name: Release
 
-# v* 태그를 push하면 Windows 앱(Flutter) + 서버(pitwall.exe)를 zip으로 묶어 GitHub Release에 올린다.
+# v* 태그를 push하면 Windows 앱(Flutter) + 서버(pitwall.exe) + hook 전용 작은 exe(pitwall-hook.exe, DESIGN.md 4.1)를
+# zip으로 묶어 GitHub Release에 올린다.
 # 설치: install.ps1 (README "Install")
 # 수동 실행은 artifact로만 올린다. mode=profile이면 앱을 profile로 빌드한다(측정용, DESIGN.md M6.7).
 # 코드 서명(DESIGN.md "코드 서명"): 저장소 변수 SIGNPATH_ORGANIZATION_ID가 있고 태그 릴리스일 때만
@@ -59,12 +60,14 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: server build
-        run: cargo build --release -p pitwall-cli
+        run: cargo build --release -p pitwall-cli -p pitwall-hook
       - uses: actions/upload-artifact@v4
         if: github.ref != 'refs/heads/main'
         with:
           name: server
-          path: target/release/pitwall.exe
+          path: |
+            target/release/pitwall.exe
+            target/release/pitwall-hook.exe
           if-no-files-found: error
           retention-days: 1
 
@@ -95,7 +98,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
-      # 앱 Runner 폴더 내용과 pitwall.exe를 dist\pitwall 한곳에 받는다.
+      # 앱 Runner 폴더 내용과 pitwall.exe·pitwall-hook.exe를 dist\pitwall 한곳에 받는다.
       - uses: actions/download-artifact@v4
         with:
           name: app
@@ -109,7 +112,7 @@ jobs:
         shell: pwsh
         run: |
           $out = "dist\pitwall"
-          foreach ($exe in "pitwall.exe", "pitwall_app.exe") {
+          foreach ($exe in "pitwall.exe", "pitwall-hook.exe", "pitwall_app.exe") {
             if (-not (Test-Path "$out\$exe")) { throw "$exe missing" }
           }
           # VC++ 런타임을 같이 넣어 재배포 패키지 없는 PC에서도 실행되게 한다.
@@ -144,6 +147,7 @@ jobs:
       - name: use signed files
         if: steps.unsigned.outcome == 'success'
         shell: pwsh
+        # TODO(서명 켤 때): SignPath artifact 설정과 아래 목록에 pitwall-hook.exe를 넣는다. 지금 넣으면 설정에 없어 릴리스가 멈춘다.
         run: |
           foreach ($exe in "pitwall.exe", "pitwall_app.exe") {
             $sig = Get-AuthenticodeSignature "dist\signed\$exe"

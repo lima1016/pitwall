@@ -12,7 +12,7 @@ use std::time::Duration;
 use pitwall_core::permission::WAIT_TIMEOUT;
 
 use crate::runtime::{self, Runtime};
-use crate::server::{SOURCE_HEADER, SOURCE_SESSION, TAG_HEADER};
+use crate::{SOURCE_HEADER, SOURCE_SESSION, TAG_HEADER};
 
 /// 일반 이벤트 전송 타임아웃. 서버는 보통 10 ms 안에 답하고, 클라이언트가 먼저 끊어도 이벤트는
 /// 끝까지 처리한다(`api::receive_hook`). 멈춘 서버(접속은 되고 답이 없음)에서 도구 호출마다
@@ -125,8 +125,8 @@ fn tag_from(value: Option<String>) -> Option<String> {
 }
 
 /// 이벤트를 보내고, `PermissionRequest`면 서버가 돌려준 결정을 `out`에 쓴다.
-#[cfg(test)]
-pub(crate) fn deliver(
+/// 서버 끝-끝 테스트(`pitwall-cli`)도 쓴다.
+pub fn deliver(
     rt: &Runtime,
     event: &str,
     body: &[u8],
@@ -138,7 +138,7 @@ pub(crate) fn deliver(
 }
 
 /// [`deliver`]와 같다. `session`이면 세션 hook에서 왔다는 헤더를 붙인다.
-pub(crate) fn deliver_with(
+pub fn deliver_with(
     rt: &Runtime,
     event: &str,
     body: &[u8],

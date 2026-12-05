@@ -1195,8 +1195,8 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.3",
  "http-body-util",
- "netstat2",
  "pitwall-core",
+ "pitwall-hook",
  "serde",
  "serde_json",
  "similar",
@@ -1234,6 +1234,19 @@ dependencies = [
  "ureq",
  "uuid",
  "vt100",
+]
+
+[[package]]
+name = "pitwall-hook"
+version = "0.5.0"
+dependencies = [
+ "netstat2",
+ "pitwall-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "ureq",
+ "winsafe",
 ]
 
 [[package]]
