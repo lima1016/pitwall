@@ -127,7 +127,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | `logs/server.log` | 5MB, `server.log.1` 하나. 기본 `info`, `RUST_LOG` |
 
 - `config.toml`·`session-hooks.json`은 `<이름>.<pid>-<n>.tmp` → fsync → `rename`으로 쓴다(1분 넘은 남은 임시 파일은 다음 쓰기가 지움). `config.toml`이 깨졌으면 `.bak`(`.bak.N`, 최근 3개)로 옮기고 기본값.
-- 서버는 먼저 `server.lock`을 독점으로 연다. 못 열거나 기존 서버가 health 200이면 "이미 실행 중"(exit 1). `runtime.json`은 시작 때 덮어쓰고(`port`는 실제 포트) 종료 때 `pid`가 자기 것일 때만 지운다. 남은 파일은 읽는 쪽이 지우지 않는다(hook은 pid, 앱은 health로 판정).
+- 서버는 먼저 `server.lock`을 독점으로 연다(Windows: 쓰기로 열고 읽기만 공유, 공유 위반은 50ms × 5 다시). 못 열거나 기존 서버가 health 200이면 "이미 실행 중"(exit 1). `runtime.json`은 시작 때 덮어쓰고(`port`는 실제 포트) 종료 때 `pid`가 자기 것일 때만 지운다. 남은 파일은 읽는 쪽이 지우지 않는다(hook은 pid, 앱은 health로 판정).
 - **`sessions.json`** (서버만): `{ "version": 1, "sessions": [{ tag, session_id, project_id, workspace, location, branch, started_at, last_at, last_status, resumed_from, prompted, name }] }`.
   - `session_id`는 묶이기 전 `null`. `location` = `main_folder`|`worktree`. 시각 RFC 3339. `resumed_from` = 이어서 띄운 원래 id. `prompted` = 지시를 받았는가. 그룹은 두지 않는다(옛 `group` 키는 무시).
   - 제목·지시·프롬프트·활동·대기 요청·출력은 **남기지 않는다**.
@@ -471,6 +471,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-04 | `/ws` 없으면 권한 요청 바로 204 | 매 요청 50초 멈춤 |
 | 2026-12-04 | git 명령 시간 제한 | blocking 스레드가 잡혔다 |
 | 2026-12-04 | `server.lock` 독점 | 두 서버가 동시에 떴다 |
+| 2026-12-05 | `server.lock` 읽기 공유·짧게 다시 시도 | 백신·색인기가 잠깐 열면 "이미 실행 중"이 될 수 있었다(추정) |
 | 2026-12-04 | 재연결 3번 실패해도 서버를 다시 띄우지 않음 | 일부러 끈 서버 |
 | 2026-12-05 | 설정 창 서버 칸 없앰 | 읽기 전용 값뿐 |
 | 2026-12-05 | 새 기능은 앱 안 파일, 그 전은 GitHub | 접속 없음, 안 늘어남 |
