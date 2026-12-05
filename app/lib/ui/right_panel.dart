@@ -1,7 +1,7 @@
 // 크게 보기 오른쪽 worktree 패널.
 //
 // 탭: [파일](지금 세션 worktree의 폴더 트리, files_tab.dart), [worktree](그 프로젝트의 worktree 줄 목록:
-// 지금 칸 · 작업 중 · 정리 가능,.
+// 지금 칸 · 메인 폴더 · 작업 중 · 정리 가능.
 // Jira 탭은 두지 않는다 (DESIGN.md M6.5-J2, 2026-12-04).
 // 보드에서는 세션이 없어 [worktree]만 보인다. "전체 세션"이면 모든 프로젝트를 묶어 보인다 (M6.1 "모든 프로젝트 보기").
 // worktree 탭은 이미 있는 git 요약(`GET /api/projects/:id/git`)만 쓴다. 탭은 고른 것만 읽는다.
@@ -28,6 +28,7 @@ import 'context_chip.dart';
 import 'files_tab.dart';
 import 'dialog_kit.dart' show showConfirm;
 import 'new_session_dialog.dart';
+import 'sidebar_tree.dart' show MainFolderBadge;
 import '../pet/pet_file_picker.dart' show Win32Heap;
 import 'stop_confirm.dart';
 
@@ -358,7 +359,7 @@ class _RightPanelState extends State<RightPanel> {
     return null;
   }
 
-  Future<void> _start(ProjectSummary pr, Worktree w) async {
+  Future<void> _start(ProjectSummary pr, Worktree w, {bool main = false}) async {
     final k = pathKey(w.path);
     if (_starting.contains(k)) return;
     setState(() {
@@ -367,7 +368,9 @@ class _RightPanelState extends State<RightPanel> {
     });
     try {
       await c.createSession(
-        CreateSessionRequest(projectId: pr.id, location: LaunchLocation.existingWorktree, worktree: w.path),
+        main
+            ? CreateSessionRequest(projectId: pr.id, location: LaunchLocation.mainFolder)
+            : CreateSessionRequest(projectId: pr.id, location: LaunchLocation.existingWorktree, worktree: w.path),
       );
     } on Object catch (e) {
       if (mounted) setState(() => _startError = L.newFailed(c.errorText(e)));
@@ -581,6 +584,20 @@ class _RightPanelState extends State<RightPanel> {
     ]..sort((a, b) => (a.branch ?? '\u{FFFF}').compareTo(b.branch ?? '\u{FFFF}')); // detached는 이름이 없어 뒤로.
   }
 
+  /// 메인 폴더(프로젝트 경로) worktree. git 요약에 없으면 null (2026-12-05: 목록 맨 위에 다시 둔다).
+  Worktree? _mainTree(ProjectSummary pr) {
+    final mainKey = pathKey(pr.path);
+    for (final w in _gits[pr.id]?.worktrees ?? const <Worktree>[]) {
+      if (!w.bare && pathKey(w.path) == mainKey) return w;
+    }
+    return null;
+  }
+
+  bool _hasSessions(ProjectSummary pr, Worktree w) {
+    final k = pathKey(w.path);
+    return c.board.sessions.any((s) => s.projectId == pr.id && pathKey(s.workspace) == k);
+  }
+
   Widget _body(BuildContext context, ProjectSummary? pr) {
     final p = context.pal;
     if (widget.allProjects) return _allBody(context);
@@ -592,11 +609,14 @@ class _RightPanelState extends State<RightPanel> {
     }
     final git = _gits[pr.id];
     final trees = _trees(pr);
-    _pruneRowKeys(trees);
-    // 지금 칸(활성 칸 세션의 작업 위치) → 작업 중 → 정리 가능 (2026-12-04 A안). 지금 칸은 정리 가능이어도 지금 칸에만.
+    final main = _mainTree(pr);
+    _pruneRowKeys([?main, ...trees]);
+    // 지금 칸(활성 칸 세션의 작업 위치) → 메인 폴더 → 작업 중 → 정리 가능 (2026-12-04 A안, 메인 폴더 2026-12-05).
+    // 지금 칸은 정리 가능이어도 지금 칸에만. 메인 폴더가 지금 칸이면 지금 칸에만.
     final ws = widget.session?.workspace;
     final nowKey = ws == null ? null : pathKey(ws);
     final cleanKeys = {for (final path in _cleanables[pr.id] ?? const <String>[]) pathKey(path)};
+    final mainNow = main != null && pathKey(main.path) == nowKey;
     Worktree? now;
     final active = <Worktree>[], cleanable = <Worktree>[];
     for (final w in trees) {
@@ -614,9 +634,10 @@ class _RightPanelState extends State<RightPanel> {
       children: [
         ..._top(context),
         if (_errors[pr.id] case final e?) _line(context, e, p.bad),
+        if (mainNow) _nowBox(context, pr, main, main: true) else if (now != null) _nowBox(context, pr, now),
+        if (main != null && !mainNow) _row(pr, main, main: true),
         if (git != null && trees.isEmpty)
           KeyedSubtree(key: const ValueKey('wt-empty'), child: _line(context, L.rpNoWorktrees, p.muted)),
-        if (now != null) _nowBox(context, pr, now),
         if (active.isNotEmpty) _section(context, key: 'wt-sec-active', label: L.rpActive, count: active.length),
         for (final w in active) _row(pr, w),
         if (cleanable.isNotEmpty)
@@ -634,7 +655,7 @@ class _RightPanelState extends State<RightPanel> {
   }
 
   /// 지금 칸: accent 테두리·옅은 accent 바탕, 위에 "지금" 라벨.
-  Widget _nowBox(BuildContext context, ProjectSummary pr, Worktree w) {
+  Widget _nowBox(BuildContext context, ProjectSummary pr, Worktree w, {bool main = false}) {
     final p = context.pal;
     return Container(
       key: const ValueKey('wt-now'),
@@ -652,7 +673,7 @@ class _RightPanelState extends State<RightPanel> {
             padding: const EdgeInsets.only(left: 6, bottom: 2),
             child: Text(L.rpNow, style: F.text(size: 10.5, weight: 600, color: p.accent)),
           ),
-          _row(pr, w, now: true),
+          _row(pr, w, now: true, main: main),
         ],
       ),
     );
@@ -704,14 +725,19 @@ class _RightPanelState extends State<RightPanel> {
     final p = context.pal;
     final groups = <Widget>[];
     final seen = <String>{};
-    _pruneRowKeys([for (final pr in c.board.projects) ..._trees(pr)]);
+    _pruneRowKeys([
+      for (final pr in c.board.projects) ...[?_mainTree(pr), ..._trees(pr)],
+    ]);
     for (final pr in c.board.projects) {
       final trees = [
         for (final w in _trees(pr))
           if (seen.add(pathKey(w.path))) w,
       ];
+      // 메인 폴더 줄은 세션이 있을 때만 (2026-12-05). 없으면 등록한 프로젝트마다 묶음이 생긴다.
+      final m = _mainTree(pr);
+      final main = m != null && _hasSessions(pr, m) && seen.add(pathKey(m.path)) ? m : null;
       final error = _errors[pr.id];
-      if (trees.isEmpty && error == null) continue;
+      if (trees.isEmpty && main == null && error == null) continue;
       final open = !_collapsed.contains(pr.id);
       groups.add(_groupHead(context, pr, trees.length, open));
       if (error != null) groups.add(_line(context, error, p.bad));
@@ -719,6 +745,7 @@ class _RightPanelState extends State<RightPanel> {
         // 묶음 안에서 정리 가능은 흐리게 맨 아래 (2026-12-04 A안). 하위 묶음 머리줄은 두지 않는다.
         final cleanKeys = {for (final path in _cleanables[pr.id] ?? const <String>[]) pathKey(path)};
         bool clean(Worktree w) => cleanKeys.contains(pathKey(w.path));
+        if (main != null) groups.add(_row(pr, main, main: true));
         for (final w in trees) {
           if (!clean(w)) groups.add(_row(pr, w));
         }
@@ -823,8 +850,8 @@ class _RightPanelState extends State<RightPanel> {
     child: Text(text, style: F.text(size: 12, color: color)),
   );
 
-  /// worktree 줄 하나. 메인 폴더는 줄을 만들지 않는다([_trees]가 뺀다). [dim]이면 정리 가능(흐린 이름).
-  Widget _row(ProjectSummary pr, Worktree w, {bool dim = false, bool now = false}) {
+  /// worktree 줄 하나. [main]이면 메인 폴더 줄(배지, 정리 없음). [dim]이면 정리 가능(흐린 이름).
+  Widget _row(ProjectSummary pr, Worktree w, {bool dim = false, bool now = false, bool main = false}) {
     final k = pathKey(w.path);
     return KeyedSubtree(
       key: ValueKey('wt-$k'),
@@ -837,14 +864,15 @@ class _RightPanelState extends State<RightPanel> {
           if (s.projectId == pr.id && pathKey(s.workspace) == k) s,
       ],
       focusedKey: c.focused?.key,
-      // detached·bare에는 정리가 없다 (DESIGN.md M6.1).
-      ops: !w.detached && !w.bare && w.branch != null,
+      // 메인 폴더·detached·bare에는 정리가 없다 (DESIGN.md M6.1).
+      ops: !main && !w.detached && !w.bare && w.branch != null,
       busy: _working.contains(k) || _cleaningPaths.contains(k),
       locked: _cleaningAll,
       starting: _starting.contains(k),
       dim: dim,
       now: now,
-      onStart: () => _start(pr, w),
+      main: main,
+      onStart: () => _start(pr, w, main: main),
       onCleanup: () => _cleanup(pr, w),
       onError: (m) => setState(() {
         _opMessage = m;
@@ -870,6 +898,7 @@ class _WorktreeRow extends StatefulWidget {
     required this.starting,
     required this.dim,
     required this.now,
+    this.main = false,
     required this.onStart,
     required this.onCleanup,
     required this.onError,
@@ -896,6 +925,9 @@ class _WorktreeRow extends StatefulWidget {
 
   /// 지금 칸 안의 줄: 아이콘·이름을 accent로.
   final bool now;
+
+  /// 메인 폴더 줄: 폴더 아이콘과 메인 배지.
+  final bool main;
   final VoidCallback onStart;
   final VoidCallback onCleanup;
 
@@ -1008,18 +1040,29 @@ class _WorktreeRowState extends State<_WorktreeRow> {
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
             child: Row(
               children: [
-                Icon(w.detached ? Icons.commit : Icons.call_split, size: 14, color: widget.now ? p.accent : (widget.dim ? p.faint : p.muted)),
+                Icon(
+                  widget.main ? Icons.folder_outlined : (w.detached ? Icons.commit : Icons.call_split),
+                  size: 14,
+                  color: widget.now ? p.accent : (widget.dim ? p.faint : p.muted),
+                ),
                 const SizedBox(width: S.s1 + 2),
                 Expanded(
-                  child: Tooltip(
-                    message: w.path,
-                    waitDuration: const Duration(milliseconds: 600),
-                    child: Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: F.text(size: 12.5, weight: widget.dim ? 500 : 560, color: widget.dim ? p.muted : p.fg),
-                    ),
+                  child: Row(
+                    children: [
+                      Flexible(
+                        child: Tooltip(
+                          message: w.path,
+                          waitDuration: const Duration(milliseconds: 600),
+                          child: Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: F.text(size: 12.5, weight: widget.dim ? 500 : 560, color: widget.dim ? p.muted : p.fg),
+                          ),
+                        ),
+                      ),
+                      if (widget.main) ...[const SizedBox(width: S.s1 + 2), const MainFolderBadge()],
+                    ],
                   ),
                 ),
                 if (widget.busy) Padding(padding: const EdgeInsets.only(right: S.s1), child: RunSpinner(color: p.muted)),

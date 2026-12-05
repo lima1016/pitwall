@@ -11,6 +11,7 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
 import '../api/hooks_types.dart';
+import '../api/launch_types.dart' show pathKey;
 import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../pet/pet_quick.dart';
@@ -514,6 +515,7 @@ class _SidebarState extends State<Sidebar> {
         unseen: controller.isUnseenDone(s),
         tint: tint,
         inset: inset,
+        mainFolder: pathKey(s.workspace) == pathKey(pr.path),
         onTap: () => controller.openSession(s),
       ),
     );

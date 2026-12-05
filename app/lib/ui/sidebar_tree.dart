@@ -14,6 +14,24 @@ import 'dialog_kit.dart' show PwPressable;
 import 'context_menu.dart';
 import 'slop_draggable.dart';
 
+/// 메인 폴더 표시: 테두리만 있는 작은 알약 글자 (사이드바 세션 줄, worktree 패널 메인 폴더 줄).
+class MainFolderBadge extends StatelessWidget {
+  const MainFolderBadge({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 5),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(R.pill),
+        border: Border.all(color: p.line),
+      ),
+      child: Text(L.mainBadge, maxLines: 1, style: F.text(size: 10, color: p.muted)),
+    );
+  }
+}
+
 /// 세션 줄의 들여쓰기 (꺾쇠 가운데에 안내선이 오게).
 const _indent = 15.0;
 
@@ -189,8 +207,12 @@ class SidebarSessionRow extends StatelessWidget {
     this.unseen = false,
     required this.tint,
     this.inset = 0,
+    this.mainFolder = false,
   });
   final Session session;
+
+  /// 메인 폴더(프로젝트 경로)에서 도는 세션: 이름 뒤에 메인 배지 (2026-12-05). 대기 pill이 있으면 뺀다.
+  final bool mainFolder;
 
   /// 그룹 안 세션이면 한 단계 들인다 ([SidebarGuide.inset]).
   final double inset;
@@ -267,6 +289,8 @@ class SidebarSessionRow extends StatelessWidget {
                   : F.text(size: 12.5, weight: nameWeight, color: nameColor),
             ),
           ),
+          // 대기 pill이 줄 끝을 차지하면 배지는 뺀다(좁은 사이드바에서 넘친다). 대기가 풀리면 다시 보인다.
+          if (mainFolder && status == null) ...[const SizedBox(width: S.s1 + 2), MainFolderBadge(key: ValueKey('tree-main-${s.key}'))],
           const SizedBox(width: S.s1 + 2),
           if (unseen) ...[UnseenDot(key: ValueKey('unseen-tree-${s.key}')), if (status != null) const SizedBox(width: 5)],
           ?status,
