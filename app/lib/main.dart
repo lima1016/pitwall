@@ -167,7 +167,6 @@ class PitwallApp extends StatelessWidget {
           controller: controller,
           theme: theme,
           language: language,
-          supervisor: supervisor,
           update: update,
           settings: settings,
         );

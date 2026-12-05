@@ -527,7 +527,6 @@ abstract class Strings {
   String get settingsTitle;
   String get settingsGeneral;
   String get settingsNotify;
-  String get settingsServer;
   String get settingsAccounts;
   String get settingsThemeHint;
   String get settingsLanguageHint;
@@ -537,14 +536,6 @@ abstract class Strings {
   String get settingsOn;
   String get settingsOff;
   String get settingsNotifyHint;
-  String get settingsServerAddress;
-  String get settingsServerVersion;
-  String get settingsServerOnClose;
-  String get settingsServerStops;
-  String get settingsServerStopsHint;
-  String get settingsServerKeeps;
-  String get settingsServerKeepsHint;
-  String get settingsNotConnected;
   final settingsGithub = 'GitHub';
   String get settingsConnect;
   // 연결된 계정 (DESIGN.md M6.5)
@@ -778,7 +769,6 @@ abstract class Strings {
   String get settingsJiraHint;
   String get settingsGeneralDesc;
   String get settingsNotifyDesc;
-  String get settingsServerDesc;
   String get settingsAccountsDesc;
   String get settingsGroupAppearance;
   String get settingsUpdate;
@@ -795,7 +785,6 @@ abstract class Strings {
   String get diagSummaryTitle;
   String get diagCopy;
   String get settingsGroupNotify;
-  String get settingsGroupServer;
   // 앱 안 업데이트 (DESIGN.md M6.6)
   String get updateCurrent;
   String get updateAuto;

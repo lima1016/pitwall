@@ -887,8 +887,6 @@ class KoStrings extends Strings {
   @override
   final settingsNotify = '알림';
   @override
-  final settingsServer = '서버';
-  @override
   final settingsAccounts = '연결된 계정';
   @override
   final settingsThemeHint = 'Windows 설정을 따르거나 직접 고릅니다';
@@ -906,22 +904,6 @@ class KoStrings extends Strings {
   final settingsOff = '끔';
   @override
   final settingsNotifyHint = '기본은 모두 켬입니다. 바꾸면 다음 알림부터 적용됩니다.';
-  @override
-  final settingsServerAddress = '주소';
-  @override
-  final settingsServerVersion = '버전';
-  @override
-  final settingsServerOnClose = '앱을 닫으면';
-  @override
-  final settingsServerStops = '서버도 같이 꺼짐';
-  @override
-  final settingsServerStopsHint = '실행 중인 세션이 있으면 먼저 물어봅니다';
-  @override
-  final settingsServerKeeps = '서버는 계속 실행됨';
-  @override
-  final settingsServerKeepsHint = '앱을 다시 켜면 이 서버에 그대로 붙습니다';
-  @override
-  final settingsNotConnected = '연결 안 됨';
   @override
   final settingsConnect = '연결';
   @override
@@ -1389,8 +1371,6 @@ class KoStrings extends Strings {
   @override
   final settingsNotifyDesc = '어떤 상황에서 Windows 알림을 띄울지';
   @override
-  final settingsServerDesc = '이 앱이 연결한 로컬 pitwall 서버';
-  @override
   final settingsAccountsDesc = '외부 서비스 연결 (선택)';
   @override
   final settingsGroupAppearance = '화면';
@@ -1422,8 +1402,6 @@ class KoStrings extends Strings {
   final diagCopy = '복사';
   @override
   final settingsGroupNotify = '알림 받을 상황';
-  @override
-  final settingsGroupServer = '로컬 서버';
   @override
   final updateCurrent = '현재 버전';
   @override
