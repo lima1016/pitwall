@@ -5,9 +5,76 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../api/jira_types.dart';
 import '../../i18n/strings.dart';
+import '../../notify/desktop_shell.dart' show WindowChrome;
 import '../../theme/tokens.dart';
 import '../common.dart' show RunSpinner;
 import '../jira_view.dart' show jiraBlue;
+import '../title_bar.dart' show WindowDragArea;
+
+/// Jira 화면 맨 위 줄의 창 버튼 높이. 크게 보기 탭 줄과 같다.
+const jiraTopRowHeight = 36.0;
+
+/// [JiraView]가 가운데 칸에 넘기는 틀: 오른쪽 칸(상세·팀원 요약)과 창 줄.
+/// 가운데 칸의 머리 줄은 창 폭 끝까지 가고(오른쪽 칸 위까지), 오른쪽 칸은 그 아래부터다 (2026-12-05 사용자 결정).
+class JiraPaneFrame extends InheritedWidget {
+  const JiraPaneFrame({super.key, this.side, this.windowRow = false, this.chrome, this.trailing, required super.child});
+
+  /// 머리 줄 아래 본문 오른쪽에 붙는 칸 (끌기 손잡이 + 상세). 없으면 본문만.
+  final Widget? side;
+
+  /// 머리 줄이 창 맨 위 줄을 겸한다(셸이 창 버튼 줄을 두지 않는다): 빈 곳을 끌면 창 이동.
+  final bool windowRow;
+  final WindowChrome? chrome;
+
+  /// 머리 줄 오른쪽 끝의 창 버튼 묶음.
+  final Widget? trailing;
+
+  static JiraPaneFrame? maybeOf(BuildContext context) => context.dependOnInheritedWidgetOfExactType<JiraPaneFrame>();
+
+  @override
+  bool updateShouldNotify(JiraPaneFrame old) =>
+      side != old.side || windowRow != old.windowRow || chrome != old.chrome || trailing != old.trailing;
+}
+
+/// 가운데 칸(목록·내 할 일·팀·알림)의 머리 줄 | 본문. [JiraPaneFrame] 안이면 머리 줄이 오른쪽 칸 위까지 가고,
+/// 창 맨 위 줄이면 창 버튼이 그 끝에 붙는다. [divider]면 머리 줄 아래 선(폭 끝까지).
+class JiraPaneLayout extends StatelessWidget {
+  const JiraPaneLayout({super.key, required this.head, required this.body, this.divider = false});
+  final Widget head;
+  final Widget body;
+  final bool divider;
+
+  @override
+  Widget build(BuildContext context) {
+    final f = JiraPaneFrame.maybeOf(context);
+    final side = f?.side;
+    Widget top = head;
+    if (f != null && f.windowRow) {
+      top = WindowDragArea(
+        chrome: f.chrome,
+        child: Row(
+          key: const ValueKey('jira-window-row'),
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [Expanded(child: head), ?f.trailing],
+        ),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        top,
+        if (divider) Divider(height: 1, color: context.pal.line),
+        // 오른쪽 칸이 열리고 닫혀도 본문 구조는 같다(표의 포커스·스크롤이 남는다).
+        Expanded(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [Expanded(child: body), ?side],
+          ),
+        ),
+      ],
+    );
+  }
+}
 
 /// 상태 범주 색 알약. [onTap]이 있으면 누를 수 있다(상태 바꾸기). [busy]면 진행 표시.
 class JiraStatusPill extends StatelessWidget {

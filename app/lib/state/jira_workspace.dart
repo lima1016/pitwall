@@ -277,16 +277,59 @@ class JiraWorkspaceController extends ChangeNotifier {
     if (issueKey != null) unawaited(select(issueKey, commentId: commentId));
   }
 
-  /// 사이트를 바꾼다. 목록·상세는 버리고 그 사이트 값 목록을 받는다.
-  void setSite(String siteId) {
-    final next = sites.where((s) => s.siteId == siteId).firstOrNull;
-    if (next == null || next.siteId == site?.siteId) return;
-    site = next;
+  int _sitesGen = 0;
+
+  /// 계정을 더하거나 지웠을 때 사이트 목록을 다시 받는다. 보던 사이트가 남아 있으면 그대로, 지워졌으면 남은 첫 사이트로
+  /// ([setSite]와 같이 비운다), 하나도 없으면 사이트 없음. 실패하면 그대로 둔다.
+  Future<void> reloadSites() async {
+    final gen = ++_sitesGen;
+    final List<JiraSite> next;
+    try {
+      next = await api.jiraSites();
+    } catch (_) {
+      return;
+    }
+    if (_disposed || gen != _sitesGen) return;
+    sites = next;
+    siteError = null;
+    final cur = site;
+    final kept = cur == null ? null : next.where((s) => s.siteId == cur.siteId).firstOrNull;
+    if (kept != null) {
+      site = kept;
+      _notify();
+      return;
+    }
+    final first = next.firstOrNull;
+    if (first == null) {
+      site = null;
+      _clearSite();
+      _timer?.cancel();
+      _listGen++;
+      _resetList();
+      loading = false;
+      _notify();
+      return;
+    }
+    site = first;
+    _clearSite();
+    unawaited(_loadSiteData());
+    selectNav(cur != null && nav is JiraNavNotices ? nav : defaultNav);
+  }
+
+  void _clearSite() {
     counts = const JiraCounts();
     filters = const [];
     fields = JiraFields.empty;
     flaggedField = null;
     _clearDetail();
+  }
+
+  /// 사이트를 바꾼다. 목록·상세는 버리고 그 사이트 값 목록을 받는다.
+  void setSite(String siteId) {
+    final next = sites.where((s) => s.siteId == siteId).firstOrNull;
+    if (next == null || next.siteId == site?.siteId) return;
+    site = next;
+    _clearSite();
     unawaited(_loadSiteData());
     selectNav(nav is JiraNavNotices ? nav : defaultNav);
   }

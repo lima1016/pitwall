@@ -110,6 +110,73 @@ void main() {
     expect(tester.getSize(pane).width, 290);
   });
 
+  testWidgets('끄는 가장자리는 커서를 따라간다: 최소 폭을 넘겼다 돌아와도 커서 밑. 화면 상태는 놓을 때 한 번만 알리고 한 번 저장', (tester) async {
+    final store = _WidthStore();
+    await pumpJira(tester, store: store, size: const Size(1600, 900));
+    await tester.tap(find.byKey(const ValueKey('jira-row-PW-1')));
+    await tester.pumpAndSettle();
+    final pane = find.byKey(const ValueKey('jira-detail-pane'));
+    final ws = tester.widget<JiraView>(find.byType(JiraView)).screen.ws!;
+    var notified = 0;
+    void count() => notified++;
+    ws.addListener(count);
+    addTearDown(() => ws.removeListener(count));
+    final handle = find.byKey(const ValueKey('jira-detail-resize'));
+    final start = tester.getCenter(handle);
+    expect(tester.getSize(pane).width, 340);
+    final g = await tester.startGesture(start);
+    await g.moveBy(const Offset(30, 0));
+    await tester.pump();
+    expect(tester.getSize(pane).width, 310);
+    await g.moveBy(const Offset(100, 0)); // 최소(290)를 넘긴다.
+    await tester.pump();
+    expect(tester.getSize(pane).width, 290);
+    await g.moveBy(const Offset(-100, 0)); // 시작점에서 +30: 다시 310.
+    await tester.pump();
+    expect(tester.getSize(pane).width, 310);
+    expect(tester.getRect(pane).left, closeTo(start.dx + 30 + 3, 0.01), reason: '가장자리가 커서 밑(손잡이 폭 6의 가운데)');
+    await g.moveBy(const Offset(-90, 0));
+    await tester.pump();
+    expect(tester.getSize(pane).width, 400);
+    expect(notified, 0, reason: '끄는 동안은 화면 상태를 바꾸지 않는다');
+    expect(store.saves, 0);
+    await g.up();
+    await tester.pumpAndSettle();
+    expect(notified, 1);
+    expect(store.saves, 1);
+    expect(store.width, 400);
+    expect(tester.getSize(pane).width, 400);
+  });
+
+  testWidgets('저장한 폭이 창에 맞춰 줄어 보이면 보이는 폭에서 끌기를 시작한다 (튀지 않는다)', (tester) async {
+    final store = _WidthStore()..width = 700;
+    await pumpJira(tester, store: store, size: const Size(1100, 900));
+    await tester.tap(find.byKey(const ValueKey('jira-row-PW-1')));
+    await tester.pumpAndSettle();
+    final pane = find.byKey(const ValueKey('jira-detail-pane'));
+    final shown = tester.getSize(pane).width;
+    expect(shown, lessThan(700));
+    final g = await tester.startGesture(tester.getCenter(find.byKey(const ValueKey('jira-detail-resize'))));
+    await g.moveBy(const Offset(20, 0));
+    await tester.pump();
+    expect(tester.getSize(pane).width, shown - 20);
+    await g.up();
+    await tester.pumpAndSettle();
+    expect(store.width, shown - 20);
+  });
+
+  testWidgets('머리 줄은 상세 칸 위까지 가고, 상세 칸은 머리 줄 아래부터', (tester) async {
+    await pumpJira(tester, size: const Size(1600, 900));
+    await tester.tap(find.byKey(const ValueKey('jira-row-PW-1')));
+    await tester.pumpAndSettle();
+    final pane = tester.getRect(find.byKey(const ValueKey('jira-detail-pane')));
+    final refresh = tester.getRect(find.byKey(const ValueKey('jira-refresh')));
+    expect(refresh.left, greaterThan(pane.left), reason: '머리 줄 오른쪽 끝(↻)이 상세 칸 위에 있다');
+    expect(pane.top, greaterThanOrEqualTo(refresh.bottom));
+    expect(tester.getRect(find.byKey(const ValueKey('jira-detail-resize'))).top, pane.top);
+    expect(find.byKey(const ValueKey('jira-detail-close')), findsOneWidget, reason: '상세 닫기는 칸 안에 그대로');
+  });
+
   testWidgets('저장한 폭으로 상세 칸을 연다', (tester) async {
     await pumpJira(tester, store: _WidthStore()..width = 500, size: const Size(1600, 900));
     await tester.tap(find.byKey(const ValueKey('jira-row-PW-1')));
@@ -326,6 +393,11 @@ class _WidthStore implements JiraViewsStore {
   @override
   double? loadJiraDetailWidth() => width;
 
+  int saves = 0;
+
   @override
-  Future<void> saveJiraDetailWidth(double w) async => width = w;
+  Future<void> saveJiraDetailWidth(double w) async {
+    saves++;
+    width = w;
+  }
 }

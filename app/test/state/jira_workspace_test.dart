@@ -394,4 +394,81 @@ void main() {
     expect(store.loadJiraViews().map((v) => v.name), ['남는 보기', '새 보기']);
     c.dispose();
   });
+
+  group('계정을 더하거나 지우면 사이트를 다시 받는다', () {
+    const site2 = JiraSite(siteId: 's2', cloud: false, baseUrl: 'https://jira.corp');
+    late FakeWorkspaceApi api;
+    late JiraWorkspaceController c;
+    setUp(() {
+      api = FakeWorkspaceApi(sites: [site1, site2]);
+      c = JiraWorkspaceController(api: api, debounce: const Duration(milliseconds: 300));
+    });
+    tearDown(() {
+      if (!c.disposed) c.dispose();
+    });
+
+    test('보던 사이트가 남아 있으면 그대로 둔다 (목록·상세·값 목록을 다시 받지 않는다)', () async {
+      await c.open(siteId: 's2', nav: assigned);
+      await settle();
+      await c.select('PW-1');
+      final fields = api.count('fields'), searches = api.count('search');
+      api.sites = [site2];
+      await c.reloadSites();
+      await settle();
+      expect(c.sites.map((s) => s.siteId), ['s2']);
+      expect(c.site?.siteId, 's2');
+      expect(c.nav, assigned);
+      expect(c.selectedKey, 'PW-1');
+      expect((api.count('fields'), api.count('search')), (fields, searches));
+    });
+
+    test('보던 사이트를 지웠으면 남은 첫 사이트로 바꾼다 (상세를 닫고 그 사이트 값 목록을 받는다)', () async {
+      await c.open(siteId: 's1', nav: assigned);
+      await settle();
+      await c.select('PW-1');
+      final fields = api.count('fields');
+      api.sites = [site2];
+      await c.reloadSites();
+      await settle();
+      expect(c.sites.map((s) => s.siteId), ['s2']);
+      expect(c.site?.siteId, 's2');
+      expect(c.selectedKey, isNull);
+      expect(c.nav, JiraWorkspaceController.defaultNav);
+      expect(api.count('fields'), fields + 1);
+    });
+
+    test('남은 사이트가 없으면 사이트 없음', () async {
+      await c.open(nav: assigned);
+      await settle();
+      api.sites = [];
+      await c.reloadSites();
+      await settle();
+      expect(c.sites, isEmpty);
+      expect(c.site, isNull);
+      expect(c.rows, isEmpty);
+      expect(c.selectedKey, isNull);
+    });
+
+    test('사이트가 없다가 생기면 그 사이트를 연다', () async {
+      api.sites = [];
+      await c.open();
+      await settle();
+      expect(c.site, isNull);
+      api.sites = [site2];
+      await c.reloadSites();
+      await settle();
+      expect(c.site?.siteId, 's2');
+      expect(c.nav, JiraWorkspaceController.defaultNav);
+      expect(api.count('fields'), 1);
+    });
+
+    test('받기에 실패하면 그대로 둔다', () async {
+      await c.open();
+      await settle();
+      api.sitesError = const SocketException('down');
+      await c.reloadSites();
+      expect(c.sites.length, 2);
+      expect(c.site?.siteId, 's1');
+    });
+  });
 }

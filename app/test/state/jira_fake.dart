@@ -31,7 +31,8 @@ const site1 = JiraSite(siteId: 's1', label: 'acme', cloud: true, baseUrl: 'https
 class FakeWorkspaceApi implements JiraWorkspaceApi {
   FakeWorkspaceApi({List<JiraSite>? sites}) : sites = sites ?? [site1];
 
-  final List<JiraSite> sites;
+  /// 테스트가 바꿔 끼운다(계정을 더하거나 지웠을 때).
+  List<JiraSite> sites;
 
   /// 요청 이름 기록 (`search`, `issue:PW-1`, `comment:PW-1` …).
   final calls = <String>[];
@@ -53,6 +54,7 @@ class FakeWorkspaceApi implements JiraWorkspaceApi {
   Object? transitionError;
   Object? commentError;
   Object? searchError;
+  Object? sitesError;
   List<JiraUser> users = const [JiraUser(id: 'acc:1', name: 'Kim')];
   final commentBodies = <List<JiraCommentPart>>[];
 
@@ -61,7 +63,8 @@ class FakeWorkspaceApi implements JiraWorkspaceApi {
   @override
   Future<List<JiraSite>> jiraSites() async {
     calls.add('sites');
-    return sites;
+    if (sitesError case final e?) throw e;
+    return [...sites];
   }
 
   @override

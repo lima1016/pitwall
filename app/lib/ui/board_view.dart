@@ -86,7 +86,8 @@ class MainArea extends StatelessWidget {
           : const Center(child: _Spinner());
     } else if (jira != null && jiraOpen(controller)) {
       // Jira 작업 공간 (DESIGN.md M6.5-J1·J2·J3). 대시보드와 같이 크게 보기보다 우선한다. 왼쪽 메뉴는 사이드바 자리.
-      leading = const SizedBox.shrink();
+      // 머리줄 없음: Jira 가운데 머리 줄이 창 맨 위 줄을 겸한다 (2026-12-05).
+      leading = null;
       body = JiraView(
         key: const ValueKey('jira-view'),
         screen: jira,
