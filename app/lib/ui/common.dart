@@ -17,6 +17,7 @@ import '../theme/tokens.dart';
 /// 고리 수만큼 창을 더 자주 다시 그린다. 보이는 고리가 없으면 시계도 멈춘다.
 /// 접근성 "애니메이션 줄이기"(`MediaQuery.disableAnimations`)면 같은 고리가 멈춰 있다.
 /// `TickerMode`가 꺼진 곳(가려진 경로 등)에서도 멈춘다.
+/// 창이 숨거나 최소화되면 바로, 포커스를 잃고 [inactiveGrace]가 지나면 멈춘다(#199: 뒤에 있는 창이 계속 다시 그렸다).
 class RunSpinner extends StatelessWidget {
   const RunSpinner({super.key, required this.color, this.size = 9});
   final Color color;
@@ -31,6 +32,9 @@ class RunSpinner extends StatelessWidget {
   /// 한 바퀴를 나누는 단계 수. 단계마다 창 전체가 다시 그려지므로(Windows) 6단계(초당 3.75번)로 둔다.
   /// 세션이 많으면 고리가 거의 늘 돌아 12단계(7.5번)는 손대지 않아도 GPU를 계속 썼다(2026-12-02 측정).
   static const steps = 6;
+
+  /// 포커스를 잃은(inactive) 창이 이만큼 지나면 멈춘다. 펫과 같다.
+  static const inactiveGrace = Duration(seconds: 3);
 
   static final _clock = _SpinClock();
 
@@ -55,10 +59,16 @@ class RunSpinner extends StatelessWidget {
 }
 
 /// 모든 [RunSpinner]가 같이 듣는 단계 시계. 첫 고리가 들으면 0단계부터 돌고, 마지막 고리가 떠나면 멈춘다.
+/// 듣는 고리가 있어도 창이 활성이 아니면 멈춘다(창 상태는 듣는 동안만 본다).
 class _SpinClock extends Animation<double>
     with AnimationLazyListenerMixin, AnimationLocalListenersMixin, AnimationLocalStatusListenersMixin {
   Timer? _timer;
   int _step = 0;
+  AppLifecycleListener? _life;
+
+  /// 창이 보이고 활성이다(inactive는 [RunSpinner.inactiveGrace] 동안만).
+  bool _awake = true;
+  Timer? _inactiveTimer;
 
   bool get running => _timer != null;
 
@@ -70,17 +80,52 @@ class _SpinClock extends Animation<double>
 
   @override
   void didStartListening() {
+    _life = AppLifecycleListener(onStateChange: _setLife);
+    _setLife(WidgetsBinding.instance.lifecycleState);
+  }
+
+  @override
+  void didStopListening() {
+    _life?.dispose();
+    _life = null;
+    _inactiveTimer?.cancel();
+    _inactiveTimer = null;
+    _awake = true;
+    _stop();
+    _step = 0;
+  }
+
+  void _setLife(AppLifecycleState? s) {
+    if (s == AppLifecycleState.inactive) {
+      // 이미 세고 있으면 그대로 둔다.
+      _inactiveTimer ??= Timer(RunSpinner.inactiveGrace, () {
+        _inactiveTimer = null;
+        _awake = false;
+        _stop();
+      });
+      return;
+    }
+    _inactiveTimer?.cancel();
+    _inactiveTimer = null;
+    _awake = s == null || s == AppLifecycleState.resumed;
+    if (_awake) {
+      _start();
+    } else {
+      _stop();
+    }
+  }
+
+  void _start() {
+    if (_timer != null || _life == null || !_awake) return;
     _timer = Timer.periodic(RunSpinner.period ~/ RunSpinner.steps, (_) {
       _step = (_step + 1) % RunSpinner.steps;
       notifyListeners();
     });
   }
 
-  @override
-  void didStopListening() {
+  void _stop() {
     _timer?.cancel();
     _timer = null;
-    _step = 0;
   }
 }
 

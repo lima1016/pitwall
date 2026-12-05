@@ -1,5 +1,7 @@
 // 가운데 영역: 화면마다 다른 머리줄, 세션 카드 그리드, 크게 보기, 대시보드, Jira 화면(가운데 | 상세), 서버 없음 화면.
 
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../api/types.dart';
@@ -320,54 +322,66 @@ class BoardGrid extends StatelessWidget {
         final cardWidth = ((width - _gap * (cols - 1)) / cols).floorToDouble();
         // 프로젝트별로 묶는다. 상태 필터는 먼저 적용한다.
         final projects = groupByProject(only == null ? list : groups[only]!, [for (final pr in board.projects) pr.id]);
-        return SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(_padX, 18, _padX, 28),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _BoardHead(
-                controller: controller,
-                title: _title(),
-                summary: L.boardSummary(list.length, groups[StatusGroup.waiting]!.length),
-                counts: {for (final g in StatusGroup.values) g: groups[g]!.length},
-                total: list.length,
-                maxWidth: width,
-                // 지금 범위에 끝난 세션이 있으면 [끝난 세션 지우기] (확인 후 하나씩 기존 DELETE).
-                action: _clearFinished(context, list),
-              ),
-              const SizedBox(height: 14),
-              for (final pg in projects) ...() {
-                // 카드 보기: 대기·작업 중·준비됨은 카드, 완료는 그 아래 줄 목록(지금까지의 완료 묶음과 같은 밀도).
-                final active = [for (final s in pg.sessions) if (statusGroupOf(s.status) != StatusGroup.done) s];
-                final done = [for (final s in pg.sessions) if (statusGroupOf(s.status) == StatusGroup.done) s];
-                return [
-                  _ProjectHeader(
-                    key: ValueKey('board-project-${pg.projectId ?? '-'}'),
-                    name: board.projectName(pg.projectId) ?? L.projectsUnclassified,
-                    sessions: pg.sessions,
-                  ),
-                  const SizedBox(height: 10),
-                  if (listMode)
-                    rows(pg.sessions)
-                  else ...[
-                    if (active.isNotEmpty)
-                      // 대기 카드의 4px 고리(바깥 여백)만큼 간격을 줄여 줄이 맞게 한다.
-                      Wrap(
-                        spacing: _gap,
-                        runSpacing: _gap,
-                        children: [
-                          for (final s in active)
-                            SizedBox(width: cardWidth, child: card(s)),
-                        ],
-                      ),
-                    if (active.isNotEmpty && done.isNotEmpty) const SizedBox(height: _gap),
-                    if (done.isNotEmpty) rows(done),
-                  ],
-                  const SizedBox(height: 22),
-                ];
-              }(),
-            ],
+        // 보이는 줄만 만든다(#199): 머리줄·프로젝트 머리줄·카드 한 줄·완료 목록을 각각 한 항목으로 두고 ListView가 필요한 것만 짓는다.
+        final items = <Widget Function()>[
+          () => Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: _BoardHead(
+              controller: controller,
+              title: _title(),
+              summary: L.boardSummary(list.length, groups[StatusGroup.waiting]!.length),
+              counts: {for (final g in StatusGroup.values) g: groups[g]!.length},
+              total: list.length,
+              maxWidth: width,
+              // 지금 범위에 끝난 세션이 있으면 [끝난 세션 지우기] (확인 후 하나씩 기존 DELETE).
+              action: _clearFinished(context, list),
+            ),
           ),
+        ];
+        for (final pg in projects) {
+          // 카드 보기: 대기·작업 중·준비됨은 카드, 완료는 그 아래 줄 목록(지금까지의 완료 묶음과 같은 밀도).
+          final active = [for (final s in pg.sessions) if (statusGroupOf(s.status) != StatusGroup.done) s];
+          final done = [for (final s in pg.sessions) if (statusGroupOf(s.status) == StatusGroup.done) s];
+          items.add(
+            () => Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: _ProjectHeader(
+                key: ValueKey('board-project-${pg.projectId ?? '-'}'),
+                name: board.projectName(pg.projectId) ?? L.projectsUnclassified,
+                sessions: pg.sessions,
+              ),
+            ),
+          );
+          if (listMode) {
+            items.add(() => rows(pg.sessions));
+          } else {
+            // 카드는 줄마다 한 항목. 한 줄의 높이는 그 줄에서 가장 큰 카드(전의 Wrap과 같다).
+            for (var i = 0; i < active.length; i += cols) {
+              final line = active.sublist(i, math.min(i + cols, active.length));
+              final last = i + cols >= active.length;
+              items.add(
+                () => Padding(
+                  padding: EdgeInsets.only(bottom: last && done.isEmpty ? 0 : _gap),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      for (var j = 0; j < line.length; j++) ...[
+                        if (j > 0) const SizedBox(width: _gap),
+                        SizedBox(width: cardWidth, child: card(line[j])),
+                      ],
+                    ],
+                  ),
+                ),
+              );
+            }
+            if (done.isNotEmpty) items.add(() => rows(done));
+          }
+          items.add(() => const SizedBox(height: 22));
+        }
+        return ListView.builder(
+          padding: const EdgeInsets.fromLTRB(_padX, 18, _padX, 28),
+          itemCount: items.length,
+          itemBuilder: (context, i) => items[i](),
         );
       },
     );

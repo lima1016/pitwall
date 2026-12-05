@@ -116,6 +116,38 @@ void main() {
     });
   });
 
+  testWidgets('창 크기를 바꾸는 동안의 크기 변경은 100ms 모아 마지막 크기만 보낸다 (#199)', (tester) async {
+    addTearDown(tester.view.reset);
+    final sent = <Map<String, Object?>>[];
+    final hub = PtyHub()
+      ..connected((msg) {
+        sent.add(msg);
+        return true;
+      });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(extensions: const [Palette.dark]),
+        home: Scaffold(body: TerminalPane(hub: hub, tag: 't1', readOnly: true)),
+      ),
+    );
+    await tester.pump();
+    List<(Object?, Object?)> resizes() =>
+        [for (final m in sent) if (m['type'] == 'pty.resize') (m['cols'], m['rows'])];
+    expect(resizes(), hasLength(1), reason: '처음 크기는 바로 보낸다');
+    expect(TerminalPane.resizeDebounce, const Duration(milliseconds: 100));
+    sent.clear();
+
+    for (final w in [700.0, 650.0, 600.0, 550.0]) {
+      tester.view.physicalSize = Size(w, 600);
+      tester.view.devicePixelRatio = 1;
+      await tester.pump(const Duration(milliseconds: 30));
+    }
+    expect(resizes(), isEmpty, reason: '끌고 있는 동안은 보내지 않는다');
+    await tester.pump(const Duration(milliseconds: 120));
+    final terminal = tester.widget<TerminalView>(find.byType(TerminalView)).terminal;
+    expect(resizes(), [(terminal.viewWidth, terminal.viewHeight)]);
+  });
+
   testWidgets('xterm2 설정: 커서는 깜박이지 않고, Windows에서는 ConPTY 줄바꿈 모드 (DESIGN.md 13장 2026-12-01)', (tester) async {
     await pump(tester);
     final view = tester.widget<TerminalView>(find.byType(TerminalView));
