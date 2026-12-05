@@ -327,7 +327,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 - **M5.1+** 서버 자동 실행·종료(7.2), 알림, 펫.
 - **M6** 에이전트 작업 흐름: 화면 읽기 판정·다른 에이전트·모바일·원격 서버는 하지 않는다.
 - **M6.0** UI 개편: 상단 바가 제목 표시줄, 설정 창, 인박스, 글꼴 Pretendard·JetBrains Mono.
-- **M6.1** 작업 = worktree: 기본 위치 새 worktree, worktree 정리(`git::remove_worktree`, force 없음, 합쳐진 브랜치만 `branch -d`), 빌드 결과(`.jar`·`.war`) 메인 복사(1초 확인, 한 방향, junction 없음).
+- **M6.1** 작업 = worktree: 기본 위치 새 worktree, worktree 정리(`git::remove_worktree`, force 없음, 합쳐진 브랜치만 `branch -d`, 안에 링크·정션이 있거나 다 훑지 못하면 막고 정리 가능 목록에서 뺌), 빌드 결과(`.jar`·`.war`) 메인 복사(1초 확인, 한 방향, junction 없음).
 - **M6.2** diff 리뷰 루프: 하지 않는다.
 - **M6.3** 세션 복원: [이어서 하기] = 같은 위치에서 `claude --resume <session_id>`. 대상은 `last_status`가 `stopped`·`ended`가 아닌 기록 + 이번 실행의 `failed` owned, `prompted` 참, `session_id` 1~128자 `[A-Za-z0-9_-]`(첫 글자 영문·숫자), 살아 있는 같은 id 없음, 프로젝트 등록됨. `<projects>/*/<session_id>.jsonl`은 **있는지만** 보고, 폴더를 못 읽으면 빼지 않는다.
 - **M6.4** pitwall CLI(4.7).
@@ -441,6 +441,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-01 | 코드 서명 없이 릴리스 | SignPath 거절 |
 | 2026-12-01 | [파일] 탭 읽기 전용, `git ls-files`, [@ 넣기]는 Enter 없이 | 확인 없이 세션에 보내지 않음 |
 | 2026-12-01 | worktree 정리는 `remove_worktree` 하나, 합쳐진 브랜치만 `-d` | 커밋 보호 |
+| 2026-12-05 | worktree 안(무시된 폴더 포함)에 심볼릭 링크·정션이 있으면 정리를 막는다 | `git status`는 무시된 폴더 안 링크를 못 보고, `git worktree remove`가 링크 너머를 지울 수 있다(#198) |
 | 2026-12-02 | 사용량 API·`usage.rs` 삭제 | 내부 형식 읽기 축소(사용자 결정) |
 | 2026-12-02 | `web/` 삭제, 서버는 API·hook·`/ws`만, Host·Origin·토큰 검사 유지 | 클라이언트 하나 |
 | 2026-12-02 | [이어서 하기]는 `.jsonl` 존재만 확인(못 찾으면 빼지 않음), 목록은 끊긴 세션과 `failed`만 | 사용자 결정(CLAUDE.md 예외 2), 끝내지 않은 일만 |

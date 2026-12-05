@@ -141,6 +141,63 @@ pub fn claude_projects_dir() -> Option<PathBuf> {
     projects_dir_from(std::env::var_os("CLAUDE_CONFIG_DIR"), home_dir())
 }
 
+/// 심볼릭 링크이거나 (Windows) 재분석 지점(정션 포함)이면 true. `md`는 링크를 따라가지 않고
+/// 얻은 값(`symlink_metadata`, `DirEntry::metadata`)이어야 한다.
+pub fn is_link(md: &std::fs::Metadata) -> bool {
+    md.file_type().is_symlink() || is_reparse_point(md)
+}
+
+#[cfg(windows)]
+fn is_reparse_point(md: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    md.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
+#[cfg(not(windows))]
+fn is_reparse_point(_md: &std::fs::Metadata) -> bool {
+    false
+}
+
+/// `dir` 아래(자신 제외)에 링크·재분석 지점이 하나라도 있는지. 링크를 따라가지 않고 찾으면 바로
+/// 멈춘다. 다 훑지 못하면(읽을 수 없는 폴더·항목) 있다고 보고 `true`.
+pub fn contains_link(dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return true;
+    };
+    for entry in entries {
+        let Ok(entry) = entry else {
+            return true;
+        };
+        let Ok(md) = entry.metadata() else {
+            return true;
+        };
+        if is_link(&md) || (md.is_dir() && contains_link(&entry.path())) {
+            return true;
+        }
+    }
+    false
+}
+
+/// 테스트용 링크: unix는 심볼릭 링크, Windows는 정션(`mklink /J`, 권한 필요 없음).
+#[cfg(test)]
+pub(crate) fn make_link(target: &Path, link: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    {
+        let out = std::process::Command::new("cmd")
+            .arg("/C")
+            .arg("mklink")
+            .arg("/J")
+            .arg(link)
+            .arg(target)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "mklink /J failed");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
