@@ -10,18 +10,20 @@ import 'package:pitwall_app/update/installer.dart';
 import 'package:pitwall_app/update/registry.dart';
 import 'package:pitwall_app/update/release.dart';
 
-/// 이름 → 내용으로 zip을 만든다.
-Uint8List makeZip(Map<String, String> files) {
+import 'fake_exe.dart';
+
+/// 이름 → 내용(글자 또는 바이트)으로 zip을 만든다.
+Uint8List makeZip(Map<String, Object> files) {
   final a = Archive();
   files.forEach((name, body) {
-    final data = utf8.encode(body);
+    final data = body is String ? utf8.encode(body) : body as List<int>;
     a.add(ArchiveFile(name, data.length, data));
   });
   return Uint8List.fromList(ZipEncoder().encode(a));
 }
 
-Uint8List releaseZip() => makeZip({
-  'pitwall_app.exe': 'new app',
+Uint8List releaseZip({String? version}) => makeZip({
+  'pitwall_app.exe': version == null ? 'new app' : fakeAppExe(version),
   'pitwall.exe': 'new server',
   'data/app.so': 'so',
   'data/flutter_assets/a.txt': 'a',
@@ -135,8 +137,13 @@ void main() {
 
   group('stageUpdate', () {
     test('new·apply.exe·pending.json·uninstall.ps1을 두고 설치 폴더는 그대로', () async {
-      await stageUpdate(installDir: install, zip: releaseZip(), version: ReleaseVersion.parse('0.3.0'));
-      expect(read('$work${sep}new${sep}pitwall_app.exe'), 'new app');
+      await stageUpdate(
+        installDir: install,
+        zip: releaseZip(version: '0.3.0'),
+        version: ReleaseVersion.parse('0.3.0'),
+        current: ReleaseVersion.parse('0.2.1'),
+      );
+      expect(File('$work${sep}new${sep}pitwall_app.exe').readAsBytesSync(), fakeAppExe('0.3.0'));
       expect(read('$work${sep}new${sep}uninstall.ps1'), 'uninstall');
       expect(read('$work${sep}apply.exe'), 'old server', reason: '지금 설치된 pitwall.exe 사본');
       expect(jsonDecode(read('$work${sep}pending.json')), {'version': '0.3.0'});
@@ -150,6 +157,30 @@ void main() {
       expect(jsonDecode(read('$work${sep}pending.json')), {'version': null});
     });
 
+    // 서명은 zip 바이트만 덮는다. 서명된 옛 zip을 높은 태그로 다시 올려도 안의 버전이 다르면 거부한다.
+    test('zip 안 앱 버전이 태그와 다르거나 지금 버전보다 높지 않으면 거부하고 작업 폴더를 남기지 않는다', () async {
+      for (final (inside, tag) in [('0.2.0', '0.3.0'), ('0.2.1', '0.2.1'), ('0.1.0', '0.1.0')]) {
+        await expectLater(
+          stageUpdate(
+            installDir: install,
+            zip: releaseZip(version: inside),
+            version: ReleaseVersion.parse(tag),
+            current: ReleaseVersion.parse('0.2.1'),
+          ),
+          throwsA(isA<UpdateFailure>().having((e) => e.reason, 'reason', UpdateFailReason.version)),
+          reason: '$inside in $tag',
+        );
+        expect(Directory(work).existsSync(), isFalse);
+      }
+    });
+
+    test('버전 리소스가 없는 앱이면 태그가 있을 때 거부', () async {
+      await expectLater(
+        stageUpdate(installDir: install, zip: releaseZip(), version: ReleaseVersion.parse('0.3.0')),
+        throwsA(isA<UpdateFailure>().having((e) => e.reason, 'reason', UpdateFailReason.version)),
+      );
+    });
+
     test('zip이 나쁘면 작업 폴더를 남기지 않는다', () async {
       await expectLater(
         stageUpdate(installDir: install, zip: makeZip({'readme.txt': 'x'})),
@@ -157,6 +188,17 @@ void main() {
       );
       expect(Directory(work).existsSync(), isFalse);
       expect(read('$install${sep}pitwall_app.exe'), 'old app');
+    });
+  });
+
+  group('exeFileVersion', () {
+    test('VS_FIXEDFILEINFO의 파일 버전을 읽는다', () {
+      expect(exeFileVersion(fakeAppExe('0.5.12')), ReleaseVersion.parse('0.5.12'));
+    });
+
+    test('버전 리소스가 없으면 null', () {
+      expect(exeFileVersion(Uint8List.fromList(utf8.encode('new app'))), isNull);
+      expect(exeFileVersion(Uint8List(0)), isNull);
     });
   });
 

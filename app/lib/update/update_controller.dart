@@ -38,7 +38,13 @@ Future<String> _sha256(Uint8List bytes) =>
     bytes.length > _hashInIsolateBytes ? Isolate.run(() => sha256Hex(bytes)) : Future.value(sha256Hex(bytes));
 
 /// 작업 폴더 준비([stageUpdate]). 화면 테스트는 파일을 쓰지 않는 가짜를 쓴다.
-typedef StageFn = Future<void> Function({required String installDir, required Uint8List zip, ReleaseVersion? version});
+typedef StageFn =
+    Future<void> Function({
+      required String installDir,
+      required Uint8List zip,
+      ReleaseVersion? version,
+      ReleaseVersion? current,
+    });
 
 /// 고른 zip을 읽는다. 테스트는 가짜를 쓴다.
 typedef ZipReader = Future<Uint8List> Function(String path);
@@ -353,7 +359,7 @@ class UpdateController extends ChangeNotifier {
       _progress = null;
       _notify();
       final result = staged ?? zipStaged!();
-      await _stage(installDir: installDir, zip: zip, version: result.version);
+      await _stage(installDir: installDir, zip: zip, version: result.version, current: current);
       if (_disposed) return;
       _staged = result;
       _phase = UpdatePhase.ready;

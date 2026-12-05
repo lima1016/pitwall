@@ -828,6 +828,7 @@ abstract class Strings {
   String get updateFailChecksum;
   String get updateFailSignature;
   String get updateFailArchive;
+  String get updateFailVersion;
   String get updateFailFiles;
   String get updateFailLaunch;
   String get updateFailZipHint;
@@ -844,7 +845,8 @@ abstract class Strings {
   String whatsNewFixes(int n);
   String whatsNewFeatures(int n);
   String get updateZipFilter;
-  String updateZipConfirmBody(String name, {required bool verified});
+  String updateZipConfirmBody(String name);
+  String get updateZipUnverified;
   String updateDone(String tag);
   String get updateNotFinished;
   String get updateNotFinishedInUse;
