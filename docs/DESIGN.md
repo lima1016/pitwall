@@ -355,7 +355,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 
 ### M6.5-3 PR·CI 칩 (#39, 목업 `docs/mockups/pr-ci-chip.html`)
 - 크게 보기 아래 정보 줄 오른쪽 끝, 읽기 전용. `origin`이 github.com이고 `gh`가 있을 때만. PR이 없거나 확인에 실패하면 칩 없음.
-- 그 세션을 크게 볼 때(같은 세션 1분 안엔 다시 안 묻음)·↻ 때만 서버가 그 worktree에서 `gh pr list --head <브랜치> --state all --limit 1 --json number,title,state,isDraft,url,statusCheckRollup` 한 번. 타이머 없음. 결과는 세션마다 메모리에만, 세션을 지우면 지운다.
+- `GET /api/sessions/{id}/pr`: 크게 볼 때·↻(`?refresh=1`) 때만 그 worktree에서 `gh pr list --head <브랜치> --state all --limit 1 --json number,title,state,isDraft,url,statusCheckRollup` 한 번. 결과는 세션마다 메모리 1분, 지운 세션 것은 버린다.
 - 칩: `#번호` + CI(진행 중 / 통과 / 실패 N, 체크 없으면 없음), 합쳐짐·닫힘은 회색. `#번호`는 PR, 알약은 `<url>/checks`를 브라우저로 연다.
 - 하지 않음: 이슈에서 시작(#38), PR 만들기·푸시, CI 로그, GitLab. Claude Code가 세션에서 한다.
 

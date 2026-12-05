@@ -50,7 +50,6 @@ h2{font-size:13px;font-weight:650;color:var(--fg2);margin:26px 0 10px}
 .pr .num,.pr .pill:not(.faint){cursor:pointer}
 .pill.plain{color:var(--muted);background:var(--surface2)}
 .pill.faint{color:var(--faint);background:transparent;padding:0}
-.pill.run .dot{animation:pulse 1.2s ease-in-out infinite}
 @keyframes pulse{50%{opacity:.25}}
 .refresh{width:18px;height:18px;display:grid;place-items:center;border-radius:4px;color:var(--faint)}
 .refresh:hover{color:var(--fg);background:var(--hover)}
@@ -108,7 +107,7 @@ svg{width:12px;height:12px;stroke:currentColor;fill:none;stroke-width:1.9;stroke
   </div>
 
   <div class="case">
-    <div class="label"><b>③ CI 진행 중</b> — 점이 깜빡임(애니메이션 줄이기면 멈춤). 자동으로 다시 묻지 않는다, ↻만</div>
+    <div class="label"><b>③ CI 진행 중</b> — 자동으로 다시 묻지 않는다, ↻만</div>
     <div class="focus">
       <div class="term mono"><span class="dim">❯</span> PR 올려 줘<br><span class="dim">● Bash(gh pr create --draft …)</span></div>
       <div class="footer">
