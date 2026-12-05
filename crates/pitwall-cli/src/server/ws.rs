@@ -32,6 +32,12 @@ const OUTPUT_QUEUE: usize = 8;
 const SEND_INTERVAL: Duration = Duration::from_millis(5);
 /// 모인 출력이 이만큼이면 간격을 기다리지 않고 보낸다.
 const SEND_NOW_BYTES: usize = 16 * 1024;
+/// 소켓 보내기 하나를 기다리는 최대 시간. 넘으면 연결을 닫는다(앱은 다시 연결해 화면을 받는다).
+const SEND_TIMEOUT: Duration = Duration::from_secs(10);
+/// 서버가 Ping을 보내는 간격. 앱(Dart WebSocket)은 Pong을 저절로 답한다.
+const PING_INTERVAL: Duration = Duration::from_secs(15);
+/// 클라이언트에게서 이만큼 아무것도 오지 않으면 연결을 닫는다. 멈춘 앱이 UI 연결로 남지 않게 한다.
+const CLIENT_SILENCE_LIMIT: Duration = Duration::from_secs(45);
 /// 한 터미널을 그려 둔 화면으로 다시 맞추는(`reset`) 최소 간격.
 const RESYNC_MIN_INTERVAL: Duration = Duration::from_millis(500);
 /// 직렬화한 보드 이벤트를 연결들에 나눠 주는 채널 크기. 밀린 연결은 전체 상태를 다시 받는다.
@@ -180,7 +186,18 @@ async fn send_snapshot(socket: &mut WebSocket, st: &AppState) -> bool {
 }
 
 async fn send_text(socket: &mut WebSocket, text: impl Into<Utf8Bytes>) -> bool {
-    socket.send(Message::Text(text.into())).await.is_ok()
+    send_within(socket.send(Message::Text(text.into()))).await
+}
+
+/// 소켓 보내기를 [`SEND_TIMEOUT`]까지만 기다린다. 넘거나 실패하면 false(연결을 닫는다).
+/// 받지 않는 클라이언트 하나가 이 연결의 보드 이벤트와 입력 처리를 붙잡지 않게 한다.
+async fn send_within<E>(send: impl Future<Output = Result<(), E>>) -> bool {
+    matches!(tokio::time::timeout(SEND_TIMEOUT, send).await, Ok(Ok(())))
+}
+
+/// 마지막으로 클라이언트에게서 무엇이든(Pong 포함) 받은 뒤 [`CLIENT_SILENCE_LIMIT`]가 지났는지.
+fn client_silent(heard: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(heard) >= CLIENT_SILENCE_LIMIT
 }
 
 /// attach한 터미널 하나의 전달 작업.
@@ -280,8 +297,21 @@ async fn run(mut socket: WebSocket, st: AppState) {
     }
     let (out_tx, mut out_rx) = mpsc::channel::<String>(OUTPUT_QUEUE);
     let mut attached = Attached::default();
+    let mut ping = tokio::time::interval_at(Instant::now() + PING_INTERVAL, PING_INTERVAL);
+    ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // 마지막으로 클라이언트에게서 무엇이든 받은 때.
+    let mut heard = Instant::now();
     loop {
         tokio::select! {
+            _ = ping.tick() => {
+                if client_silent(heard, Instant::now()) {
+                    tracing::debug!("websocket client silent; closing");
+                    return;
+                }
+                if !send_within(socket.send(Message::Ping(Default::default()))).await {
+                    return;
+                }
+            }
             item = rx.recv() => match item {
                 Ok(FeedItem::Event(event, text)) => {
                     attached.note_event(&event);
@@ -303,15 +333,19 @@ async fn run(mut socket: WebSocket, st: AppState) {
                     return;
                 }
             }
-            msg = socket.recv() => match msg {
-                Some(Ok(Message::Text(text))) => {
-                    if !handle_client(&mut socket, &st, &text, &out_tx, &mut attached).await {
-                        return;
+            msg = socket.recv() => {
+                // Pong·Ping 포함 무엇이든 오면 살아 있다.
+                heard = Instant::now();
+                match msg {
+                    Some(Ok(Message::Text(text))) => {
+                        if !handle_client(&mut socket, &st, &text, &out_tx, &mut attached).await {
+                            return;
+                        }
                     }
+                    Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return,
+                    Some(Ok(_)) => {}
                 }
-                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return,
-                Some(Ok(_)) => {}
-            },
+            }
         }
     }
 }
@@ -837,6 +871,30 @@ mod tests {
         assert_eq!(next_out(&mut out_rx).await, (b"a".to_vec(), false));
         assert_eq!(next_out(&mut out_rx).await, (b"bye".to_vec(), false));
         assert!(out_rx.recv().await.is_none(), "전달 작업이 끝난다");
+    }
+
+    /// 받지 않는 클라이언트에 보내기가 막히면 시간 제한 뒤 그만둔다(연결을 닫는다). 앱은 다시 연결해 화면을 받는다.
+    #[tokio::test(start_paused = true)]
+    async fn stalled_send_gives_up_after_the_limit() {
+        let start = Instant::now();
+        assert!(!send_within(std::future::pending::<Result<(), ()>>()).await);
+        assert!(start.elapsed() >= SEND_TIMEOUT);
+        assert!(send_within(async { Ok::<(), ()>(()) }).await);
+        assert!(!send_within(async { Err::<(), ()>(()) }).await);
+    }
+
+    /// 아무것도(Pong 포함) 보내지 않는 클라이언트는 [`CLIENT_SILENCE_LIMIT`] 뒤 끊는다. 멈춘 앱이
+    /// UI 연결로 남아 권한 요청이 보드에서 기다리지 않게 한다.
+    #[test]
+    fn silent_client_is_dropped_after_the_limit() {
+        let heard = Instant::now();
+        assert!(!client_silent(heard, heard + PING_INTERVAL));
+        assert!(!client_silent(heard, heard + PING_INTERVAL * 2));
+        assert!(client_silent(heard, heard + CLIENT_SILENCE_LIMIT));
+        assert!(
+            CLIENT_SILENCE_LIMIT >= PING_INTERVAL * 3,
+            "Pong이 한두 번 늦어도 끊지 않는다"
+        );
     }
 
     fn board(dir: &std::path::Path) -> Arc<Board> {
