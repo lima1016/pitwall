@@ -208,6 +208,12 @@ abstract class Strings {
   String rpCleanedAll(int n);
   String cleanupOfferText(String label);
   String get cleanupOfferAction;
+
+  /// 알림 말풍선의 [나중에] (#273).
+  String get noticeLater;
+
+  /// 새 버전 알림 말풍선의 [받기].
+  String get updateDownload;
   String get cleanupOfferDone;
   String cleanupOfferFailed(String m);
   String artifactCopied(String file, String dir);
@@ -806,7 +812,6 @@ abstract class Strings {
   String get updateInstall;
   String get updateNotInstallable;
   String updatePill(String tag);
-  String get updatePillTip;
   String get updateConfirmTitle;
   String updateConfirmBody(String tag);
   String updateSessionsEnd(int n);
@@ -814,7 +819,6 @@ abstract class Strings {
   String updateReady(String tag);
   String get updateReadyZip;
   String get updateApply;
-  String get updateApplyTip;
   // 업데이트 준비·zip 설치·지난 결과 (DESIGN.md M6.8)
   String updateDownloading(int percent);
   String get updatePreparing;

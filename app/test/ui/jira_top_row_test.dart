@@ -47,9 +47,11 @@ void main() {
     return c;
   }
 
-  testWidgets('보드에서는 창 버튼 줄이 그대로 있다', (tester) async {
+  testWidgets('보드도 따로 된 창 버튼 줄 없이 머리 줄 끝에 창 버튼', (tester) async {
     await pumpChrome(tester, 1600, jira: false);
-    expect(find.byKey(const ValueKey('window-strip')), findsOneWidget);
+    expect(find.byKey(const ValueKey('window-strip')), findsNothing);
+    expect(find.byKey(const ValueKey('board-head')), findsOneWidget);
+    expect(tester.getRect(find.byKey(const ValueKey('window-close'))).top, 0);
   });
 
   for (final w in const [1600.0, 1024.0]) {

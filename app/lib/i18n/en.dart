@@ -297,6 +297,10 @@ class EnStrings extends Strings {
   @override
   final cleanupOfferAction = 'Delete';
   @override
+  final noticeLater = 'Later';
+  @override
+  final updateDownload = 'Download';
+  @override
   final cleanupOfferDone = 'Worktree cleaned up.';
   @override
   String cleanupOfferFailed(String m) => 'Could not clean up: $m';
@@ -1473,8 +1477,6 @@ class EnStrings extends Strings {
   @override
   String updatePill(String tag) => 'Update to $tag';
   @override
-  final updatePillTip = 'Download the new version';
-  @override
   final updateConfirmTitle = 'Update';
   @override
   String updateConfirmBody(String tag) =>
@@ -1487,8 +1489,6 @@ class EnStrings extends Strings {
   final updateReadyZip = 'The zip is ready. Restart to apply it';
   @override
   final updateApply = 'Restart to update';
-  @override
-  final updateApplyTip = 'Restart pitwall to switch to the new version';
   @override
   String updateDownloading(int percent) => 'Downloading… $percent%';
   @override

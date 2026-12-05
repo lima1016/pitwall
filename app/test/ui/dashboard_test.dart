@@ -15,7 +15,7 @@ import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/state/board_state.dart';
 import 'package:pitwall_app/state/maintenance_loader.dart';
-import 'package:pitwall_app/ui/common.dart' show PwButton;
+import 'package:pitwall_app/ui/common.dart' show PwButton, PwIconButton;
 import 'package:pitwall_app/ui/dashboard.dart' show StatTile;
 
 
@@ -451,13 +451,13 @@ void main() {
     final c = await pump(tester, setup: (c) => c.fake.diskHold = Completer<void>());
     await openDashboard(tester);
     final button = find.byKey(const ValueKey('dash-remeasure'));
-    expect(tester.widget<PwButton>(button).onPressed, isNull);
+    expect(tester.widget<PwIconButton>(button).onPressed, isNull);
     await tester.tap(button, warnIfMissed: false);
     await tester.pump();
     expect(c.fake.calls.where((x) => x.startsWith('disk')), ['disk:1']);
     c.fake.diskHold!.complete();
     await tester.pumpAndSettle();
-    expect(tester.widget<PwButton>(button).onPressed, isNotNull);
+    expect(tester.widget<PwIconButton>(button).onPressed, isNotNull);
   });
 
   testWidgets('상한에 걸려 멈춘 줄(approximate)은 크기·수 앞에 "~", 그 줄이 든 합계도 "~"', (tester) async {
