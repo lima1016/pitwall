@@ -413,6 +413,8 @@ class EnStrings extends Strings {
   @override
   final serverStarting = 'Starting server…';
   @override
+  final serverRestarting = 'Restarting server…';
+  @override
   final exeNotFoundTitle = 'Server executable not found';
   @override
   final exeNotFoundHint =
@@ -1517,6 +1519,8 @@ class EnStrings extends Strings {
   @override
   final updateFailArchive = 'the zip file is not valid';
   @override
+  final updateFailVersion = 'the version inside the zip does not match';
+  @override
   final updateFailFiles = 'could not prepare the files';
   @override
   final updateFailLaunch = 'could not start the update helper';
@@ -1549,9 +1553,9 @@ class EnStrings extends Strings {
   @override
   final updateZipFilter = 'pitwall zip';
   @override
-  String updateZipConfirmBody(String name, {required bool verified}) => verified
-      ? 'pitwall will close, switch to the version in $name, and start again.'
-      : 'pitwall will close, switch to the version in $name, and start again. There is no .sig or .sha256 file next to it, so its contents were not verified.';
+  String updateZipConfirmBody(String name) => 'pitwall will close, switch to the version in $name, and start again.';
+  @override
+  final updateZipUnverified = 'Not verified: no .sig or .sha256 file next to it';
   @override
   String updateDone(String tag) => 'Updated to $tag';
   @override

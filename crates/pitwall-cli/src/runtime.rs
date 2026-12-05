@@ -58,11 +58,46 @@ fn without_proxy(
 pub const EVENT_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(250);
 
 impl Runtime {
-    /// 이 파일을 쓴 서버 프로세스가 살아 있을 수 있는지. 확실히 끝났으면 false: 접속하지 않는다.
-    /// 앱이 서버를 강제 종료하면 파일이 남는다(5장 `runtime.json` 추가 규칙).
-    pub fn server_process_alive(&self) -> bool {
-        crate::procs::is_alive(self.pid)
+    /// 토큰을 보내도 되는 서버인지 (DESIGN.md 4.2). 이 파일의 `pid`가 살아 있는 pitwall 서버이고
+    /// `127.0.0.1:<port>`를 듣는 것이 그 프로세스일 때만. 아니면 접속하지 않는다.
+    /// 앱이 서버를 강제 종료하면 파일이 남고(5장), 그 포트는 다른 프로그램이 들을 수 있다.
+    pub fn server_trusted(&self) -> bool {
+        crate::procs::is_server_process(self.pid) && listener_owned_by(self.port, self.pid)
     }
+}
+
+/// `127.0.0.1:<port>`에서 듣는 소켓이 있고 모두 `pid` 것인지 (`GetExtendedTcpTable`, 약 1 ms).
+/// 표를 못 읽으면 false. Windows 밖은 모르므로 true.
+#[cfg(windows)]
+fn listener_owned_by(port: u16, pid: u32) -> bool {
+    use netstat2::{AddressFamilyFlags, ProtocolFlags, ProtocolSocketInfo, TcpState};
+    let Ok(sockets) = netstat2::get_sockets_info(AddressFamilyFlags::IPV4, ProtocolFlags::TCP)
+    else {
+        return false;
+    };
+    let mut owners = sockets
+        .iter()
+        .filter_map(|s| match &s.protocol_socket_info {
+            ProtocolSocketInfo::Tcp(t)
+                if t.state == TcpState::Listen
+                    && t.local_port == port
+                    && t.local_addr == std::net::Ipv4Addr::LOCALHOST =>
+            {
+                Some(&s.associated_pids)
+            }
+            _ => None,
+        });
+    let mut any = false;
+    let all_ours = owners.all(|pids| {
+        any = true;
+        pids.as_slice() == [pid]
+    });
+    any && all_ours
+}
+
+#[cfg(not(windows))]
+fn listener_owned_by(_port: u16, _pid: u32) -> bool {
+    true
 }
 
 /// 살아 있는 서버 확인에 쓰는 짧은 타임아웃.
@@ -306,6 +341,47 @@ mod tests {
         let fail: fn(&Path) -> std::io::Result<()> = |_| Err(std::io::Error::other("no acl"));
         write_private_in(&p, b"new", None, fail).unwrap();
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "new");
+    }
+
+    /// 서버를 흉내 내는 다른 프로세스가 포트를 들어도 토큰을 보내지 않는다.
+    #[cfg(windows)]
+    #[test]
+    fn listener_must_belong_to_the_runtime_pid() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let me = std::process::id();
+        assert!(listener_owned_by(port, me));
+        assert!(!listener_owned_by(port, me + 4));
+        let rt = Runtime {
+            port,
+            token: "t".into(),
+            pid: me,
+        };
+        assert!(rt.server_trusted());
+        assert!(
+            !Runtime {
+                pid: 4,
+                ..rt.clone()
+            }
+            .server_trusted()
+        );
+        drop(listener);
+        // 아무도 듣지 않으면 아니다.
+        assert!(!listener_owned_by(port, me));
+        assert!(!rt.server_trusted());
+    }
+
+    /// 표 읽기는 hook마다 하므로 싸야 한다.
+    #[cfg(windows)]
+    #[test]
+    fn listener_check_is_cheap() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let start = std::time::Instant::now();
+        for _ in 0..10 {
+            assert!(listener_owned_by(port, std::process::id()));
+        }
+        assert!(start.elapsed() < std::time::Duration::from_millis(200));
     }
 
     #[cfg(unix)]

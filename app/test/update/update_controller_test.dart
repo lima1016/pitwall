@@ -15,10 +15,12 @@ import 'package:pitwall_app/update/signature.dart';
 import 'package:pitwall_app/update/update_controller.dart';
 import 'package:pitwall_app/update/update_log.dart';
 
-Uint8List releaseZip() {
+import 'fake_exe.dart';
+
+/// 안의 앱 버전이 [version]인 릴리스 zip.
+Uint8List releaseZip({String version = '0.3.0'}) {
   final a = Archive();
-  for (final (name, body) in [('pitwall_app.exe', 'new app'), ('pitwall.exe', 'new server')]) {
-    final data = utf8.encode(body);
+  for (final (name, data) in [('pitwall_app.exe', fakeAppExe(version)), ('pitwall.exe', utf8.encode('new server'))]) {
     a.add(ArchiveFile(name, data.length, data));
   }
   return Uint8List.fromList(ZipEncoder().encode(a));
@@ -224,7 +226,7 @@ void main() {
     await c.checkNow();
     await c.prepare();
     expect(downloads.map((u) => u.pathSegments.last), [releaseSumAsset, releaseSigAsset, releaseAsset]);
-    expect(File('$install.update${sep}new${sep}pitwall_app.exe').readAsStringSync(), 'new app');
+    expect(File('$install.update${sep}new${sep}pitwall_app.exe').readAsBytesSync(), fakeAppExe('0.3.0'));
     expect(c.phase, UpdatePhase.ready);
     expect(c.staged?.version, ReleaseVersion.parse('0.3.0'));
     expect(c.available, isNull);
@@ -254,6 +256,19 @@ void main() {
     await c.checkNow();
     expect(fetches, 1);
     expect(c.phase, UpdatePhase.ready);
+  });
+
+  test('서명된 옛 zip을 높은 태그로 올렸으면(안의 버전이 다르면) 준비하지 않는다', () async {
+    zip = releaseZip(version: '0.2.0');
+    sum = '${sha256Hex(zip)}  $releaseAsset';
+    sig = (await testSign(zip)).sig;
+    final c = make();
+    await c.checkNow();
+    await c.prepare();
+    expect(c.installError, UpdateFailReason.version);
+    expect(c.staged, isNull);
+    expect(Directory('$install.update').existsSync(), isFalse);
+    expect(logFile.readAsStringSync(), contains('prepare failed reason=version'));
   });
 
   test('체크섬이 다르면 준비하지 않고 앱은 그대로다', () async {
@@ -434,14 +449,16 @@ void main() {
   });
 
   group('recover', () {
-    test('지난 결과를 한 번 알리고 작업 폴더를 치우고 등록 버전을 맞춘다', () {
+    test('지난 결과를 한 번 알리고 작업 폴더를 치우고 등록 버전을 맞춘다', () async {
       Directory('$install.update').createSync();
       File('$install.update${sep}pending.json').writeAsStringSync(jsonEncode({'version': '0.2.1'}));
       File('$install.update${sep}result.json').writeAsStringSync(jsonEncode({'status': 'ok'}));
       final c = make()..recover();
+      expect(Directory('$install.update').existsSync(), isTrue, reason: '첫 화면 전에 지우기를 기다리지 않는다');
       expect(c.recovered, isA<UpdateSucceeded>());
       expect(c.takeRecoveredNotice(), isA<UpdateSucceeded>());
       expect(c.takeRecoveredNotice(), isNull, reason: '알림은 한 번');
+      await c.cleanedUp;
       expect(Directory('$install.update').existsSync(), isFalse);
       expect(registry.value, '0.2.1');
       expect(registry.uninstall, '"$install\\pitwall.exe" uninstall-app', reason: 'M6.10 제거 명령도 맞춘다');
@@ -468,12 +485,13 @@ void main() {
       expect((c.recovered as UpdateNotFinished).reason, 'in_use');
     });
 
-    test('지우기 전에 apply.log와 결과를 update.log에 옮겨 남긴다', () {
+    test('지우기 전에 apply.log와 결과를 update.log에 옮겨 남긴다', () async {
       Directory('$install.update').createSync();
       File('$install.update${sep}pending.json').writeAsStringSync(jsonEncode({'version': '0.3.0'}));
       File('$install.update${sep}apply.log').writeAsStringSync('t1 start version=0.3.0\nt2 move-new gave up os_error=5 tries=61\n');
       File('$install.update${sep}result.json').writeAsStringSync(jsonEncode({'status': 'failed', 'reason': 'swap', 'os_error': 5}));
       final c = make()..recover();
+      await c.cleanedUp;
       expect(Directory('$install.update').existsSync(), isFalse);
       final text = logFile.readAsStringSync();
       expect(text, contains('recover current=0.2.1'));
