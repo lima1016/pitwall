@@ -249,11 +249,10 @@ class PitwallApp extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            // 크게 보기 한 칸은 탭 줄이, Jira 화면은 가운데 머리 줄이 맨 위 줄을 겸하므로 이 줄을 두지 않는다
-                            // (2026-12-05). [MainArea]가 Jira 화면을 고르는 조건과 같다.
+                            // 화면 머리 줄(탭 줄)이 맨 위 줄을 겸하면 이 줄을 두지 않는다 (2026-12-05 "맨 위 줄 하나").
                             ListenableBuilder(
                               listenable: controller.content,
-                              builder: (context, _) => focusOwnsTopRow(controller) || (jira != null && jiraOpen(controller))
+                              builder: (context, _) => mainOwnsTopRow(controller, jiraScreen: jira != null)
                                   ? const SizedBox.shrink()
                                   : RepaintBoundary(
                                       child: WindowStrip(controller: controller, chrome: chrome, update: update),

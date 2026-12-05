@@ -193,6 +193,40 @@ class WindowStripScope extends InheritedWidget {
       controller != old.controller || chrome != old.chrome || update != old.update;
 }
 
+/// 화면 맨 위 줄 높이 (보드·대시보드 머리 줄, 크게 보기 탭 줄과 같다).
+const windowTopRowHeight = 36.0;
+
+/// 화면 머리 줄이 창 맨 위 줄을 겸한다 (2026-12-05 "맨 위 줄 하나"): [child] | 창 버튼. 빈 곳을 끌면 창 이동.
+/// 셸 밖(테스트)이면 창 버튼 없이 같은 높이의 줄.
+class WindowTopRow extends StatelessWidget {
+  const WindowTopRow({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final scope = WindowStripScope.maybeOf(context);
+    final trailing = WindowStripTrailing.of(scope, height: windowTopRowHeight - 1, builder: (_, t) => t);
+    return WindowDragArea(
+      chrome: scope?.chrome,
+      child: Container(
+        height: windowTopRowHeight,
+        decoration: BoxDecoration(
+          color: p.panel,
+          border: Border(bottom: BorderSide(color: p.line)),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: SizedBox(height: windowTopRowHeight - 1, child: child)),
+            ?trailing,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// 가운데 영역 위 줄: 업데이트 알약 · 창 버튼. 둘 다 없으면(테스트 셸) 줄이 없다.
 class WindowStrip extends StatelessWidget {
   const WindowStrip({super.key, required this.controller, this.chrome, this.update});

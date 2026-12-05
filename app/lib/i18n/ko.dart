@@ -42,8 +42,6 @@ class KoStrings extends Strings {
   final projectsUnclassified = '미분류';
 
   @override
-  final boardTitle = '세션';
-  @override
   final boardEmptyTitle = '아직 세션이 없습니다';
   @override
   final boardEmpty = 'pitwall에서 새 세션을 시작하세요. Claude Code를 연결해 두면 아무 터미널에서 띄운 세션도 여기에 나타납니다.';

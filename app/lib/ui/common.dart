@@ -630,6 +630,78 @@ class Label extends StatelessWidget {
   );
 }
 
+/// 밑줄 탭 (오른쪽 패널 첫 줄, 2026-12-05). 고른 탭은 `fg`·굵게·2px accent 밑줄, 나머지는 `muted`.
+/// [Segmented]와 같은 키: `ValueKey('$keyPrefix-$id')`(누르는 곳)와 `…-option`(Semantics). 줄 높이를 꽉 채운다.
+class UnderlineTabs<T> extends StatelessWidget {
+  const UnderlineTabs({super.key, required this.value, required this.options, required this.onChanged, required this.keyPrefix});
+  final T value;
+  final List<SegmentOption<T>> options;
+  final ValueChanged<T> onChanged;
+  final String keyPrefix;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    Widget tab(SegmentOption<T> o) {
+      final on = o.value == value;
+      final body = Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9),
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: on ? p.accent : const Color(0x00000000), width: 2)),
+        ),
+        alignment: Alignment.center,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              o.label,
+              maxLines: 1,
+              softWrap: false,
+              style: F.text(size: 12.5, weight: on ? 600 : 500, color: on ? p.fg : p.muted),
+            ),
+            if (o.count != null) ...[
+              const SizedBox(width: 4),
+              Text(
+                '${o.count}',
+                style: F.text(size: 11.5, weight: 500, color: p.faint).copyWith(
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ],
+        ),
+      );
+      return Semantics(
+        key: ValueKey('$keyPrefix-${o.id}-option'),
+        button: true,
+        selected: on,
+        label: o.label,
+        excludeSemantics: true,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: PwFocusable(
+            onActivate: () => onChanged(o.value),
+            builder: (context, focused) => GestureDetector(
+              key: ValueKey('$keyPrefix-${o.id}'),
+              behavior: HitTestBehavior.opaque,
+              onTap: () => onChanged(o.value),
+              child: focused
+                  ? DecoratedBox(position: DecorationPosition.foreground, decoration: focusRing(context, R.sm), child: body)
+                  : body,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [for (final o in options) tab(o)],
+    );
+  }
+}
+
 /// 세그먼트 컨트롤 (목업 `.seg`): 설정 창의 테마·언어, 보드 필터·보기 전환.
 /// 고른 칸은 `surface` 바탕. 칸마다 `ValueKey('$keyPrefix-$id')`(누르는 곳)와 `…-option`(Semantics).
 /// 아이콘만 있는 칸은 `label`을 툴팁과 접근성 라벨로 쓴다.

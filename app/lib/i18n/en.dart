@@ -46,8 +46,6 @@ class EnStrings extends Strings {
   final projectsUnclassified = 'Unclassified';
 
   @override
-  final boardTitle = 'Sessions';
-  @override
   final boardEmptyTitle = 'No sessions yet';
   @override
   final boardEmpty =
