@@ -203,14 +203,30 @@ class UpdateController extends ChangeNotifier {
     await _store.saveUpdateCheck(on);
   }
 
-  /// 앱 시작 때 한 번. 지난 업데이트 결과를 읽고 작업 폴더를 치운다. 제거 등록 버전도 맞춘다.
+  /// 앱 시작 때 한 번(첫 화면 전). 지난 업데이트 결과(작은 파일)를 읽고 제거 등록 버전도 맞춘다.
+  /// 작업 폴더(수십 MB)는 기다리지 않고 비동기로 지운다: 첫 화면을 막지 않는다. 준비는 지우기가 끝난 뒤에 한다.
   void recover() {
     if (!canInstall) return;
     _recovered = readUpdateOutcome(installDir, current);
     _keepApplyLog();
-    clearWorkDir(installDir);
+    _cleanup = _deleteWorkDir();
     syncDisplayVersion(_registry, current.toString());
     syncUninstallCommand(_registry, installDir);
+  }
+
+  Future<void> _cleanup = Future.value();
+
+  /// [recover]가 시작한 작업 폴더 지우기.
+  @visibleForTesting
+  Future<void> get cleanedUp => _cleanup;
+
+  Future<void> _deleteWorkDir() async {
+    final d = Directory(updateWorkDir(installDir));
+    try {
+      if (await d.exists()) await d.delete(recursive: true);
+    } catch (_) {
+      // 아직 끝나는 중인 apply.exe가 쥐고 있을 수 있다. 다음 준비가 다시 지운다.
+    }
   }
 
   /// 작업 폴더가 지워지기 전에 교체 도우미의 기록(`apply.log`)과 결과(`result.json`)를 update.log로 옮긴다.
@@ -354,6 +370,7 @@ class UpdateController extends ChangeNotifier {
     _staged = null;
     _notify();
     try {
+      await _cleanup;
       final zip = await obtain();
       if (_disposed) return;
       _progress = null;

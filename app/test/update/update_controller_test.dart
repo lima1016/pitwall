@@ -449,14 +449,16 @@ void main() {
   });
 
   group('recover', () {
-    test('지난 결과를 한 번 알리고 작업 폴더를 치우고 등록 버전을 맞춘다', () {
+    test('지난 결과를 한 번 알리고 작업 폴더를 치우고 등록 버전을 맞춘다', () async {
       Directory('$install.update').createSync();
       File('$install.update${sep}pending.json').writeAsStringSync(jsonEncode({'version': '0.2.1'}));
       File('$install.update${sep}result.json').writeAsStringSync(jsonEncode({'status': 'ok'}));
       final c = make()..recover();
+      expect(Directory('$install.update').existsSync(), isTrue, reason: '첫 화면 전에 지우기를 기다리지 않는다');
       expect(c.recovered, isA<UpdateSucceeded>());
       expect(c.takeRecoveredNotice(), isA<UpdateSucceeded>());
       expect(c.takeRecoveredNotice(), isNull, reason: '알림은 한 번');
+      await c.cleanedUp;
       expect(Directory('$install.update').existsSync(), isFalse);
       expect(registry.value, '0.2.1');
       expect(registry.uninstall, '"$install\\pitwall.exe" uninstall-app', reason: 'M6.10 제거 명령도 맞춘다');
@@ -483,12 +485,13 @@ void main() {
       expect((c.recovered as UpdateNotFinished).reason, 'in_use');
     });
 
-    test('지우기 전에 apply.log와 결과를 update.log에 옮겨 남긴다', () {
+    test('지우기 전에 apply.log와 결과를 update.log에 옮겨 남긴다', () async {
       Directory('$install.update').createSync();
       File('$install.update${sep}pending.json').writeAsStringSync(jsonEncode({'version': '0.3.0'}));
       File('$install.update${sep}apply.log').writeAsStringSync('t1 start version=0.3.0\nt2 move-new gave up os_error=5 tries=61\n');
       File('$install.update${sep}result.json').writeAsStringSync(jsonEncode({'status': 'failed', 'reason': 'swap', 'os_error': 5}));
       final c = make()..recover();
+      await c.cleanedUp;
       expect(Directory('$install.update').existsSync(), isFalse);
       final text = logFile.readAsStringSync();
       expect(text, contains('recover current=0.2.1'));
