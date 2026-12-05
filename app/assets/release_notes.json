@@ -1,5 +1,25 @@
 [
   {
+    "version": "0.6.0",
+    "date": "2026-12-05",
+    "features": [
+      { "head": true, "ko": "세션 기록: 지난 대화를 골라 이어서 하기", "en": "Session history: pick a past conversation and continue" },
+      { "head": true, "ko": "대시보드 디스크 정리 (대화 기록 기간 1·3·5·7일)", "en": "Dashboard disk cleanup (history period 1/3/5/7 days)" },
+      { "head": true, "ko": "세션 화면 위 줄에 탭, 터미널을 꽉 채움", "en": "Tabs in the top row, full-size terminal" },
+      { "ko": "Jira 새 알림 표시", "en": "New Jira notices" },
+      { "ko": "사용량 줄", "en": "Usage line" },
+      { "ko": "PR CI 상태 표시", "en": "PR CI status chip" }
+    ],
+    "fixes": [
+      { "ko": "출력이 많을 때 앱 CPU 30% → 10%, 최소화하면 거의 0", "en": "App CPU under heavy output 30% → 10%, near 0 when minimized" },
+      { "ko": "서버가 멈춰도 Claude가 기다리지 않음 (권한 요청 55초 → 0.3초)", "en": "Claude no longer waits on a stuck server (permission 55s → 0.3s)" },
+      { "ko": "서버가 꺼지면 앱이 다시 띄움", "en": "The app restarts the server if it dies" },
+      { "ko": "hook 실행 파일 9.5MB → 1MB, 글꼴 4.7MB → 1.4MB", "en": "Hook exe 9.5MB → 1MB, font 4.7MB → 1.4MB" },
+      { "ko": "설치·업데이트·제거 안정성", "en": "Install, update and uninstall reliability" },
+      { "ko": "터미널 다시 열기·스크롤 기록", "en": "Terminal reopen and scrollback" }
+    ]
+  },
+  {
     "version": "0.5.0",
     "date": "2026-12-04",
     "features": [
@@ -57,25 +77,6 @@
       { "ko": "분할 화면을 프로젝트마다 기억", "en": "Split layouts kept per project" },
       { "ko": "이어서 하기 목록", "en": "Resume list" },
       { "ko": "화면·펫 그리기 가볍게", "en": "Lighter screen and pet drawing" }
-    ]
-  },
-  {
-    "version": "0.3.0",
-    "date": "2026-12-02",
-    "features": [
-      { "head": true, "ko": "앱에서 Claude Code hook 연결", "en": "Connect Claude Code hooks from the app" },
-      { "head": true, "ko": "연결된 계정: GitHub·GitLab·Jira", "en": "Connected accounts: GitHub, GitLab, Jira" },
-      { "head": true, "ko": "대시보드 디스크 정리", "en": "Dashboard disk cleanup" },
-      { "head": true, "ko": "서버나 PC를 다시 켠 뒤 세션 이어서 하기", "en": "Resume sessions after a server or PC restart" },
-      { "ko": "오른쪽 패널 파일 탭", "en": "Files tab in the right panel" },
-      { "ko": "세션마다 컨텍스트 사용량", "en": "Context usage per session" },
-      { "ko": "크게 보기 탭 끌어서 화면 나누기", "en": "Drag a focus tab to split" },
-      { "ko": "Jira 알림", "en": "Jira notifications" },
-      { "ko": "회사 PC에서도 끝나는 앱 안 업데이트", "en": "In-app updates that finish on locked-down PCs" }
-    ],
-    "fixes": [
-      { "ko": "하루 종일 켜 두어도 가볍게", "en": "Stays light when open all day" },
-      { "ko": "빌드·업데이트 중 hook Access is denied", "en": "Hook \"Access is denied\" during builds and updates" }
     ]
   }
 ]
