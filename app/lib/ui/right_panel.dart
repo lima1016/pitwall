@@ -25,6 +25,7 @@ import '../state/worktree_reload.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
 import 'context_chip.dart';
+import 'context_menu.dart';
 import 'files_tab.dart';
 import 'dialog_kit.dart' show showConfirm;
 import 'new_session_dialog.dart';
@@ -945,7 +946,6 @@ class _WorktreeRowState extends State<_WorktreeRow> {
   bool _hover = false;
   bool _focus = false;
   final _node = FocusNode(debugLabel: 'worktree-row');
-  final _menu = MenuController();
 
   Future<void> _openExplorer() async {
     try {
@@ -1029,14 +1029,9 @@ class _WorktreeRowState extends State<_WorktreeRow> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           // 오른쪽 버튼 = worktree 메뉴. 세션 줄 위에서는 세션 메뉴가 뜬다.
-          MenuAnchor(
-            controller: _menu,
-            style: pwMenuStyle(context),
+          ContextMenuRegion(
             menuChildren: _menuItems(context, canStart: canStart),
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onSecondaryTapUp: (d) => _menu.open(position: d.localPosition),
-              child: Padding(
+            child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
             child: Row(
               children: [
@@ -1085,7 +1080,6 @@ class _WorktreeRowState extends State<_WorktreeRow> {
                   ),
               ],
             ),
-              ),
             ),
           ),
           for (final s in widget.sessions)
