@@ -5,6 +5,7 @@
 // 텍스트 입력(IME, 유니코드)은 xterm 내장을 쓰지 않고 여기서 직접 붙인다 (DESIGN.md 11장, 13장).
 // xterm 4.0.0은 TextInputConfiguration에 viewId를 넣지 않아 Windows 엔진이 setClient를 거절한다.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
 
@@ -66,6 +67,9 @@ class TerminalPane extends StatefulWidget {
     this.autofocus = true,
     this.workspace,
   });
+
+  /// 크기 변경을 모으는 시간. 이 안에 다시 바뀌면 마지막 크기만 서버에 보낸다 (#199).
+  static const resizeDebounce = Duration(milliseconds: 100);
 
   /// 세션 작업 위치. 경로 Ctrl+클릭에서 상대 경로의 기준이다.
   final String? workspace;
@@ -135,6 +139,9 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     };
     _terminal = terminal;
     _viewKey = GlobalKey<TerminalViewState>();
+    _sizeTimer?.cancel(); // 모아 둔 크기는 지난 터미널(tag) 것이다.
+    _sizeTimer = null;
+    _pendingSize = null;
     _reported = null;
     _replaying = false;
     _viewSize = null;
@@ -202,8 +209,34 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   /// 레이아웃 뒤 크기 알림 콜백이 이미 걸려 있다.
   bool _afterLayoutScheduled = false;
 
+  /// [TerminalPane.resizeDebounce] 뒤 보낼 크기와 그 Timer.
+  (int, int)? _pendingSize;
+  Timer? _sizeTimer;
+
+  /// 처음 크기는 바로, 그 뒤 크기 변경은 [TerminalPane.resizeDebounce] 모아 마지막 것만 보낸다.
+  /// 창을 끄는 동안 매 프레임 보내면 claude가 그때마다 화면을 다시 그린다(#199).
   void _sendSize(int cols, int rows) {
-    if (cols <= 0 || rows <= 0 || _reported == (cols, rows)) return;
+    if (cols <= 0 || rows <= 0) return;
+    if (_reported == null) {
+      _sendNow(cols, rows);
+      return;
+    }
+    if ((_pendingSize ?? _reported) == (cols, rows)) return;
+    _pendingSize = (cols, rows);
+    _sizeTimer?.cancel();
+    _sizeTimer = Timer(TerminalPane.resizeDebounce, () {
+      final size = _pendingSize;
+      _pendingSize = null;
+      _sizeTimer = null;
+      if (size != null && mounted) _sendNow(size.$1, size.$2);
+    });
+  }
+
+  void _sendNow(int cols, int rows) {
+    _sizeTimer?.cancel();
+    _sizeTimer = null;
+    _pendingSize = null;
+    if (_reported == (cols, rows)) return;
     if (widget.hub.resize(widget.tag, cols, rows)) _reported = (cols, rows);
   }
 
@@ -232,6 +265,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_onModifier);
+    _sizeTimer?.cancel();
     _clearLink(rebuild: false);
     terminalDropTargets.remove(this);
     _unsubscribe?.call();
