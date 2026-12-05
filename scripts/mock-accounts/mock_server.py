@@ -7,7 +7,8 @@
 - 127.0.0.1에만 뜬다. 토큰은 아무거나 받는다(확인하지 않는다).
 - 데이터는 메모리에만 있다: 상태 바꾸기·담당자·댓글은 끄면 사라진다.
 - 검색은 JQL을 해석하지 않는다. 알림 확인용 검색(담당자 바뀜·멘션)만 따로 알아보고, 나머지는 이슈 전부를 준다.
-- 켤 때 "나에게 할당됨" 1건과 "나를 부른 댓글" 1건이 방금 생긴 것으로 잡혀 Jira 알림을 시험할 수 있다.
+- Jira 알림 시험: pitwall은 처음 확인 때 있던 것은 알리지 않는다. 새 알림을 만들려면
+  `curl -X POST http://127.0.0.1:47110/_mock/notify` (방금 나에게 할당 1건 + 나를 부른 댓글 1건). 1분 안에 앱에 뜬다.
 """
 
 import argparse
@@ -118,6 +119,30 @@ COMMENTS = {
 LOCK = threading.Lock()
 NEXT_COMMENT = [9100]
 
+# 담당자가 나로 바뀐 기록: (이슈 키, 시각, 바꾼 사람 id).
+ASSIGNED = [("PW-144", jtime(START - timedelta(minutes=1)), "u-004")]
+NOTIFY_ROUND = [0]
+
+
+def make_events():
+    """방금 나에게 할당 1건 + 나를 부른 댓글 1건 (돌아가며 다른 이슈)."""
+    with LOCK:
+        NOTIFY_ROUND[0] += 1
+        r = NOTIFY_ROUND[0]
+        now = jtime(datetime.now(KST))
+        a = ISSUES[(r * 2) % len(ISSUES)]
+        a["fields"]["assignee"] = ME
+        a["fields"]["updated"] = now
+        ASSIGNED.append((a["key"], now, "u-002"))
+        c = ISSUES[(r * 2 + 1) % len(ISSUES)]
+        NEXT_COMMENT[0] += 1
+        COMMENTS.setdefault(c["key"], []).append({
+            "id": str(NEXT_COMMENT[0]), "author": USER_BY_ID["u-003"],
+            "body": "[~accountid:me-001] 확인 부탁드려요 (%d)" % r, "created": now,
+        })
+        c["fields"]["updated"] = now
+        return {"assigned": a["key"], "mentioned": c["key"]}
+
 
 def rendered(text):
     """댓글 원문 → 화면용 HTML(멘션 표시는 이름으로)."""
@@ -139,17 +164,19 @@ def search(q):
     max_results = int(q.get("maxResults", ["50"])[0] or 50)
     changelog = "changelog" in q.get("expand", [""])[0]
     if "CHANGED TO" in jql:
-        # 알림: 담당자가 나로 바뀜. 켤 때 PW-144가 방금 나에게 할당된 것으로 둔다.
-        i = BY_KEY["PW-144"]
-        x = public(i, changelog)
-        x["changelog"] = {"histories": [{
-            "created": jtime(START - timedelta(minutes=1)),
-            "author": USER_BY_ID["u-004"],
-            "items": [{"field": "assignee", "to": "me-001"}],
-        }]}
-        found = [x]
+        # 알림: 담당자가 나로 바뀐 이슈와 그 변경 기록.
+        found = []
+        with LOCK:
+            for key in dict.fromkeys(k for k, _, _ in ASSIGNED):
+                x = public(BY_KEY[key])
+                x["changelog"] = {"histories": [
+                    {"created": at, "author": USER_BY_ID[who], "items": [{"field": "assignee", "to": "me-001"}]}
+                    for k, at, who in ASSIGNED if k == key
+                ]}
+                found.append(x)
     elif "comment ~" in jql:
-        found = [public(BY_KEY["PW-142"])]
+        with LOCK:
+            found = [public(BY_KEY[k]) for k, cs in COMMENTS.items() if any("[~accountid:me-001]" in c["body"] for c in cs)]
     else:
         found = [public(i, changelog) for i in ISSUES]
     page = found[:max_results] if max_results else []
@@ -247,6 +274,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         p = urlparse(self.path).path.rstrip("/")
+        if p == "/_mock/notify":
+            return self.send(200, make_events())
         m = re.fullmatch(r"/rest/api/2/issue/([A-Z]+-\d+)/comment", p)
         if m and m.group(1) in BY_KEY:
             with LOCK:
