@@ -17,21 +17,6 @@ class KoStrings extends Strings {
   @override
   final connReconnecting = '연결 끊김. 다시 연결하는 중…';
   @override
-  final usageFiveHour = '5시간';
-  @override
-  final usageWeek = '주간';
-  @override
-  String usageResets(String label, String when) => '$label: $when 초기화';
-  @override
-  String usageWhen(DateTime t, {required bool today}) {
-    final hm = '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
-    return today ? hm : '${t.month}월 ${t.day}일 $hm';
-  }
-  @override
-  final diagStatusFields = 'statusLine 필드';
-  @override
-  final diagStatusNone = '아직 없음';
-  @override
   final connDown = '서버 없음';
 
   @override
@@ -895,7 +880,6 @@ class KoStrings extends Strings {
   @override
   final newSession = '새 세션';
   @override
-  @override
   final inboxTitle = '나를 기다림';
   @override
   String inboxWaiting(int n) => '대기 $n';
@@ -903,7 +887,6 @@ class KoStrings extends Strings {
   String contextTip(int percent) => '컨텍스트 $percent% 사용';
   @override
   final detailContext = '컨텍스트';
-  @override
   @override
   String chipWorking(int n) => '작업 $n';
   @override
@@ -1591,7 +1574,6 @@ class KoStrings extends Strings {
   final hooksSidebarMissing = 'hook 미연결';
   @override
   final hooksSidebarOutdated = 'hook 경로 낡음';
-  @override
   @override
   final projectsPastConversationMenu = '이전 대화 열기';
   @override

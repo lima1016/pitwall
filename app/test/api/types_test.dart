@@ -190,19 +190,6 @@ void main() {
   });
 
   group('BoardEvent.parse', () {
-    test('usage.changed: 받은 창만, 초기화 시각은 Unix 초, 키 이름', () {
-      final e = BoardEvent.parse(
-        '{"type":"usage.changed","usage":{"five_hour":{"used_percent":42,"resets_at":1765000000},'
-        '"seven_day":null,"fields":["rate_limits","session_id",3]}}',
-      );
-      final u = (e as UsageChanged).usage;
-      expect(u.fiveHour!.usedPercent, 42);
-      expect(u.fiveHour!.resetsAt, DateTime.fromMillisecondsSinceEpoch(1765000000 * 1000));
-      expect(u.sevenDay, isNull);
-      expect(u.fields, ['rate_limits', 'session_id']);
-      expect(u.hasAny, isTrue);
-      expect((BoardEvent.parse('{"type":"usage.changed"}') as UsageChanged).usage.hasAny, isFalse);
-    });
 
     test('session.upserted', () {
       final e = BoardEvent.parse(

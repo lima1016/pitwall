@@ -47,11 +47,6 @@ pub enum BoardEvent {
     /// Jira 알림 하나 (DESIGN.md M6.5-J1).
     #[serde(rename = "jira.notice")]
     JiraNotice { notice: Box<crate::jira::Notice> },
-    /// Claude 플랜 사용량이 바뀌었다 (owned 세션 statusLine `rate_limits`). 연결 직후에도 한 번 온다.
-    #[serde(rename = "usage.changed")]
-    UsageChanged {
-        usage: crate::rate_limits::RateLimits,
-    },
     /// 안 읽은 Jira 알림 수와 사이트 상태. 확인할 때마다·읽음 처리 때 온다.
     /// `seq`는 이번 서버 실행에서 받은 알림 번호(앱이 읽음 요청에 돌려준다).
     #[serde(rename = "jira.unread")]
