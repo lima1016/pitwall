@@ -102,7 +102,7 @@ class SidebarHeader extends StatelessWidget {
   }
 }
 
-/// 펼친 사이드바 맨 아래 세션 수 줄(대기·작업·준비·완료). 한 줄 글자 줄(2026-12-05 사용자 결정, 시안 D),
+/// 펼친 사이드바 맨 아래 줄의 세션 수(대기·작업·준비·완료). 연결 상태 자리에 펫·설정과 한 줄로 들어간다. 한 줄 글자 줄(2026-12-05 사용자 결정, 시안 D),
 /// 라벨은 늘 보인다(8장 "색만으로 구분하지 않는다"). 연결되지 않았으면 그리지 않는다.
 class SidebarSessionCounts extends StatelessWidget {
   const SidebarSessionCounts({super.key, required this.controller});
@@ -111,14 +111,12 @@ class SidebarSessionCounts extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (!_live(controller)) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: _SessionChips(
-        key: const ValueKey('topbar-right'),
-        controller: controller,
-        counts: countByGroup(controller.board.sessions),
-        compact: false,
-      ),
+    // 좁으면 글자가 줄어든다(칩 줄 안 FittedBox).
+    return _SessionChips(
+      key: const ValueKey('topbar-right'),
+      controller: controller,
+      counts: countByGroup(controller.board.sessions),
+      compact: false,
     );
   }
 }
