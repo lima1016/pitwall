@@ -970,26 +970,31 @@ impl Board {
     /// 알 수 없으면 모든 프로젝트를 [`ROOTS_TTL`]에 한 번까지만. 잠금 밖에서 부른다.
     fn refresh_for(&self, cwd: &Path) {
         let owner = git::worktree_owner(cwd);
-        let plan = {
-            let inner = self.lock();
-            Self::refresh_plan(&inner, owner, std::time::Instant::now())
-        };
-        match plan {
+        match self.refresh_plan(owner) {
             Refresh::No => {}
             Refresh::Project(id) => drop(self.refresh_project_roots(&id)),
             Refresh::All => drop(self.refresh_roots()),
         }
     }
 
-    fn refresh_plan(inner: &Inner, owner: git::WorktreeOwner, now: std::time::Instant) -> Refresh {
-        let main = match owner {
+    /// 경로 비교(정규화, 디스크를 본다)는 보드 잠금 밖에서 한다.
+    fn refresh_plan(&self, owner: git::WorktreeOwner) -> Refresh {
+        let (main, common) = match owner {
             git::WorktreeOwner::NotLinked => return Refresh::No,
-            git::WorktreeOwner::Linked(main) => Some(crate::paths::compare_key(&main)),
-            git::WorktreeOwner::Unknown => None,
+            git::WorktreeOwner::Linked { main, common } => (
+                Some(crate::paths::compare_key(&main)),
+                Some(crate::paths::compare_key(&common)),
+            ),
+            git::WorktreeOwner::Unknown => (None, None),
         };
-        // 메인 폴더가 프로젝트이거나 그 worktree 목록에 있으면 그 프로젝트만 읽는다.
+        let (roots, roots_at) = {
+            let inner = self.lock();
+            (inner.roots.clone(), inner.roots_at)
+        };
+        // 메인 폴더가 프로젝트이거나 그 worktree 목록에 있으면 그 프로젝트만 읽는다
+        // (정규화한 키라 정션·8.3 짧은 이름으로 등록해도 맞는다).
         if let Some(main) = &main
-            && let Some(r) = inner.roots.iter().find(|r| {
+            && let Some(r) = roots.iter().find(|r| {
                 r.roots
                     .iter()
                     .any(|p| crate::paths::compare_key(p) == *main)
@@ -997,9 +1002,16 @@ impl Board {
         {
             return Refresh::Project(r.project.id.clone());
         }
-        let fresh = inner
-            .roots_at
-            .is_some_and(|at| now.saturating_duration_since(at) < ROOTS_TTL);
+        // `--separate-git-dir`: 메인 폴더를 모른다. 프로젝트의 `.git` 파일이 같은 저장소를 가리키면 그 프로젝트.
+        if let Some(common) = &common
+            && let Some(r) = roots.iter().find(|r| {
+                git::gitdir_file_target(&r.project.path)
+                    .is_some_and(|g| crate::paths::compare_key(&g) == *common)
+            })
+        {
+            return Refresh::Project(r.project.id.clone());
+        }
+        let fresh = roots_at.is_some_and(|at| at.elapsed() < ROOTS_TTL);
         if fresh { Refresh::No } else { Refresh::All }
     }
 
@@ -1036,8 +1048,7 @@ impl Board {
                 continue;
             }
             let owner = git::worktree_owner(cwd);
-            let plan = Self::refresh_plan(&self.lock(), owner, std::time::Instant::now());
-            match plan {
+            match self.refresh_plan(owner) {
                 Refresh::No => {}
                 Refresh::Project(id) => {
                     if done.insert(id.clone()) && !all {
@@ -2772,6 +2783,73 @@ mod tests {
             });
             assert_eq!(called, vec!["branch"], "{id}");
         }
+    }
+
+    /// 새 worktree의 hook 한 번: git 질의 이름과 붙은 프로젝트.
+    fn start_in(g: &Gated, id: &'static str, cwd: &Path) -> (Vec<&'static str>, Option<String>) {
+        let cwd = cwd.to_owned();
+        let called = g.run(move |b| {
+            b.handle_hook(HookKind::SessionStart, &payload(id, &cwd), Utc::now());
+        });
+        (called, session(&g.board, id).project_id)
+    }
+
+    /// 프로젝트를 정션(별칭) 경로로 등록해도 `.git` 파일의 실제 경로와 맞춰 그 프로젝트만 읽는다.
+    #[test]
+    fn worktree_of_project_registered_through_a_link_refreshes_that_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        let proj = real.join("app");
+        let wt = dir.path().join("app-feat");
+        std::fs::create_dir_all(&proj).unwrap();
+        std::fs::create_dir_all(&wt).unwrap();
+        let alias = dir.path().join("alias");
+        crate::paths::make_link(&real, &alias);
+        let g = gated_board(dir.path());
+        let p = g.board.add_project(&alias.join("app")).unwrap();
+        g.gate.worktrees.lock().unwrap().push(wt.clone());
+        link_to(&wt, &crate::paths::normalize(&proj));
+        let (called, project) = start_in(&g, "s1", &wt);
+        assert_eq!(called, vec!["branch", "worktrees"]);
+        assert_eq!(project.as_deref(), Some(p.id.as_str()));
+    }
+
+    /// `--separate-git-dir` 저장소: 메인 폴더의 `.git`도 파일이고 worktree의 gitdir은 그 저장소 폴더 아래다.
+    /// 메인 폴더를 몰라도 프로젝트의 `.git` 파일이 같은 저장소를 가리키면 그 프로젝트만 읽는다.
+    #[test]
+    fn worktree_of_separate_git_dir_project_refreshes_that_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let proj = dir.path().join("app");
+        let sep = dir.path().join("store").join("app.git");
+        let wt = dir.path().join("app-feat");
+        for p in [&proj, &sep, &wt] {
+            std::fs::create_dir_all(p).unwrap();
+        }
+        std::fs::write(
+            proj.join(".git"),
+            format!(
+                "gitdir: {}
+",
+                sep.display()
+            ),
+        )
+        .unwrap();
+        let gitdir = sep.join("worktrees").join("app-feat");
+        std::fs::write(
+            wt.join(".git"),
+            format!(
+                "gitdir: {}
+",
+                gitdir.display()
+            ),
+        )
+        .unwrap();
+        let g = gated_board(dir.path());
+        let p = g.board.add_project(&proj).unwrap();
+        g.gate.worktrees.lock().unwrap().push(wt.clone());
+        let (called, project) = start_in(&g, "s1", &wt);
+        assert_eq!(called, vec!["branch", "worktrees"]);
+        assert_eq!(project.as_deref(), Some(p.id.as_str()));
     }
 
     /// 등록 안 된 저장소의 worktree(알 수 없음)는 모든 프로젝트를 다시 읽되, [`ROOTS_TTL`] 안에는 한 번만.

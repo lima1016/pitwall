@@ -86,8 +86,13 @@ pub fn worktree_paths(repo: &Path) -> Vec<PathBuf> {
 /// `dir`이 어느 저장소의 연결된 worktree 안인지 (git을 띄우지 않는다).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorktreeOwner {
-    /// 연결된 worktree 안. 값은 메인 폴더(bare 저장소면 그 저장소 폴더).
-    Linked(PathBuf),
+    /// 연결된 worktree 안.
+    Linked {
+        /// 메인 폴더. 저장소 폴더 이름이 `.git`이 아니면(bare, `--separate-git-dir`) 저장소 폴더.
+        main: PathBuf,
+        /// 저장소 폴더(`<common>/worktrees/<이름>`의 `<common>`).
+        common: PathBuf,
+    },
     /// 메인 체크아웃 안이거나 git 저장소가 아니다.
     NotLinked,
     /// `.git`을 읽지 못했거나 알아볼 수 없다.
@@ -108,23 +113,9 @@ pub fn worktree_owner(dir: &Path) -> WorktreeOwner {
         if md.is_dir() {
             return WorktreeOwner::NotLinked;
         }
-        // 한 줄짜리 파일이다. 크면 알아볼 수 없는 것으로 본다.
-        if md.len() > 4096 {
-            return WorktreeOwner::Unknown;
-        }
-        let Ok(text) = std::fs::read_to_string(&dot) else {
+        let Some(gitdir) = read_gitdir_file(d, &md) else {
             return WorktreeOwner::Unknown;
         };
-        let Some(gitdir) = text
-            .lines()
-            .next()
-            .and_then(|l| l.strip_prefix("gitdir:"))
-            .map(str::trim)
-            .filter(|g| !g.is_empty())
-        else {
-            return WorktreeOwner::Unknown;
-        };
-        let gitdir = d.join(gitdir); // 절대 경로면 그대로다.
         let Some(common) = gitdir
             .parent()
             .filter(|p| p.file_name().is_some_and(|n| n == "worktrees"))
@@ -137,9 +128,31 @@ pub fn worktree_owner(dir: &Path) -> WorktreeOwner {
             Some(n) if n == ".git" => common.parent().unwrap_or(common),
             _ => common,
         };
-        return WorktreeOwner::Linked(main.to_path_buf());
+        return WorktreeOwner::Linked {
+            main: main.to_path_buf(),
+            common: common.to_path_buf(),
+        };
     }
     WorktreeOwner::NotLinked
+}
+
+/// `dir/.git`이 파일이면 그 `gitdir:`이 가리키는 곳(`dir` 기준으로 푼 경로). 폴더거나 없거나 못 읽으면 None.
+pub fn gitdir_file_target(dir: &Path) -> Option<PathBuf> {
+    let md = std::fs::symlink_metadata(dir.join(".git")).ok()?;
+    if md.is_dir() {
+        return None;
+    }
+    read_gitdir_file(dir, &md)
+}
+
+/// `dir/.git` 파일(`md`)의 `gitdir: <경로>`. 한 줄짜리라 4 KiB가 넘으면 알아볼 수 없는 것으로 본다.
+fn read_gitdir_file(dir: &Path, md: &std::fs::Metadata) -> Option<PathBuf> {
+    if md.len() > 4096 {
+        return None;
+    }
+    let text = std::fs::read_to_string(dir.join(".git")).ok()?;
+    let gitdir = text.lines().next()?.strip_prefix("gitdir:")?.trim();
+    (!gitdir.is_empty()).then(|| dir.join(gitdir)) // 절대 경로면 그대로다.
 }
 
 fn parse_worktree_paths(porcelain: &str) -> Vec<PathBuf> {
@@ -1658,7 +1671,7 @@ pub(crate) mod tests {
         let wt = dir.path().join("app-x");
         add_worktree(&repo, &wt, "x").unwrap();
         let key = |o: WorktreeOwner| match o {
-            WorktreeOwner::Linked(p) => Some(crate::paths::compare_key(&p)),
+            WorktreeOwner::Linked { main, .. } => Some(crate::paths::compare_key(&main)),
             _ => None,
         };
         let main = Some(crate::paths::compare_key(&repo));
