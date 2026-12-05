@@ -28,7 +28,7 @@ pitwall이 띄운 claude ◀──── PTY ────▶ 서버 ──REST +
 - `crates/pitwall-core`: 도메인 로직(HTTP 모름). `session/state.rs`, `paths.rs`, `restore/`, `maintenance.rs`, `accounts/`·`jira/`, `process.rs`.
 - `crates/pitwall-cli`: 실행 파일 `pitwall`(serve 기본, init, hook, statusline, update-apply, uninstall-app, CLI 명령), `server/`, `client/`.
 - `app/`: 유일한 UI 클라이언트, API만 쓴다(`app/lib/api/`, 업데이트 `app/lib/update/`). 서버는 정적 파일을 내주지 않는다.
-- git은 `git` 명령 실행(`git2` 안 씀). 시간 제한 30초(`worktree add` 120초), 넘으면 죽이고 실패.
+- git은 `git` 명령 실행(`git2` 안 씀). 시간 제한 30초(`worktree add` 120초), 넘으면 죽이고 실패 읽기 전용은 `--no-optional-locks -c core.fsmonitor=false`.
 - 런너 채널(Dart ↔ Windows 런너 C++): `pitwall/desktop`(`setTitle`, `notify`, `processImageName`, `processMemory`), `pitwall/window`(`drag`, `filesDropped {paths, x, y}` 등). 플러그인 대신 이 채널을 쓴다.
 - 프로젝트 worktree 목록은 캐시하고, 어디에도 안 맞는 `cwd`가 오면 다시 읽는다(hook은 모든 프로젝트, `POST /api/sessions`는 그 프로젝트만). git은 보드 잠금 밖에서 부른다.
 
@@ -466,6 +466,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-04 | `hook`·`statusline`은 인자 오류도 exit 0 | exit 2는 "막기" |
 | 2026-12-04 | `/ws` 없으면 권한 요청 바로 204 | 매 요청 50초 멈춤 |
 | 2026-12-04 | git 명령 시간 제한 | blocking 스레드가 잡혔다 |
+| 2026-12-05 | 읽기 전용 git은 `core.fsmonitor=false` | 저장소 설정의 fsmonitor 명령이 주기 `status`마다 실행된다 |
 | 2026-12-04 | `server.lock` 독점 | 두 서버가 동시에 떴다 |
 | 2026-12-04 | 재연결 3번 실패해도 서버를 다시 띄우지 않음 | 일부러 끈 서버 |
 | 2026-12-05 | 설정 창 서버 칸 없앰 | 읽기 전용 값뿐 |

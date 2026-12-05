@@ -55,9 +55,18 @@ fn timeout_for<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> Duration {
     }
 }
 
+/// 읽기 전용 실행의 앞 인자. 다른 세션의 git 작업과 index 잠금으로 부딪히지 않게 하고,
+/// 저장소 설정(`.git/config`)에 적힌 `core.fsmonitor` 명령을 상태 조회 때 실행하지 않는다.
+const READONLY_FLAGS: [&str; 3] = ["--no-optional-locks", "-c", "core.fsmonitor=false"];
+
+/// 읽기 전용 git. 실패하면 None.
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
     let out = run_git(
-        command("git").arg("-C").arg(dir).args(args),
+        command("git")
+            .args(READONLY_FLAGS)
+            .arg("-C")
+            .arg(dir)
+            .args(args),
         timeout_for(args),
     )
     .ok()?;
@@ -163,11 +172,16 @@ fn parse_log(out: &str) -> Vec<Commit> {
         .collect()
 }
 
-/// 상태 조회용 실행: 다른 세션의 git 작업과 index 잠금으로 부딪히지 않게 한다.
+/// 상태 조회용 실행 ([`READONLY_FLAGS`]). 실패하면 stderr를 오류로 돌려준다.
 fn git_readonly(dir: &Path, args: &[&str]) -> Result<String, GitError> {
-    let mut all: Vec<&std::ffi::OsStr> = vec!["--no-optional-locks".as_ref()];
-    all.extend(args.iter().map(|a| std::ffi::OsStr::new(*a)));
-    git_checked(dir, &all)
+    checked_output(
+        command("git")
+            .args(READONLY_FLAGS)
+            .arg("-C")
+            .arg(dir)
+            .args(args),
+        GIT_TIMEOUT,
+    )
 }
 
 /// 현재 브랜치, worktree 목록, 변경 파일 수, 최근 커밋 10개.
@@ -244,7 +258,7 @@ pub fn ls_files(dir: &Path) -> Result<String, GitError> {
 pub fn is_ignored(dir: &Path, rel: &str) -> Result<bool, GitError> {
     let out = run_git(
         command("git")
-            .arg("--no-optional-locks")
+            .args(READONLY_FLAGS)
             .arg("-C")
             .arg(dir)
             .args(["check-ignore", "-q", "--", rel]),
@@ -272,11 +286,14 @@ pub struct GitError(pub String);
 
 /// 실패하면 stderr를 오류로 돌려준다.
 fn git_checked(dir: &Path, args: &[&std::ffi::OsStr]) -> Result<String, GitError> {
-    let out = run_git(
+    checked_output(
         command("git").arg("-C").arg(dir).args(args),
         timeout_for(args),
     )
-    .map_err(|e| GitError(format!("failed to run git: {e}")))?;
+}
+
+fn checked_output(cmd: &mut Command, timeout: Duration) -> Result<String, GitError> {
+    let out = run_git(cmd, timeout).map_err(|e| GitError(format!("failed to run git: {e}")))?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
@@ -739,6 +756,28 @@ pub(crate) mod tests {
             "{}",
             String::from_utf8_lossy(&out.stderr)
         );
+    }
+
+    /// 저장소의 `.git/config`에 적힌 `core.fsmonitor` 명령은 상태 조회 때 실행된다.
+    /// 읽기 전용 질의(주기적인 `status` 포함)는 그 명령을 돌리지 않아야 한다.
+    #[test]
+    fn readonly_queries_do_not_run_repo_fsmonitor() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = init_repo(tmp.path());
+        let ok = command("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(["config", "core.fsmonitor", "echo x > fsmon-ran; exit 1"])
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+        summary(&repo).unwrap();
+        assert!(!has_changes(&repo, true).unwrap());
+        assert!(is_repo(&repo));
+        worktree_paths(&repo);
+        current_branch(&repo);
+        assert!(!repo.join("fsmon-ran").exists(), "fsmonitor 명령이 돌았다");
     }
 
     #[test]
