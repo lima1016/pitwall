@@ -10,9 +10,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use crate::paths::compare_key;
+use crate::paths::{compare_key, is_link};
 use crate::project::{Project, ProjectId};
-use crate::session::{Origin, Session};
 
 /// 보는 폴더 (worktree 기준, `/` 구분).
 pub const DIRS: [&str; 2] = ["build/libs", "target"];
@@ -48,6 +47,8 @@ type Stamp = (u64, Option<SystemTime>);
 
 struct Watched {
     target: Target,
+    /// 처음 볼 때 연결된 worktree였는가([`is_linked_worktree`]). 아니면 훑지 않는다.
+    linked: bool,
     /// 마지막으로 처리한(기준이거나 복사한) 모습. 키는 `<dir>/<file>`.
     seen: HashMap<String, Stamp>,
     /// 바뀐 뒤 아직 한 번 더 보지 못한 모습.
@@ -65,18 +66,19 @@ pub fn is_linked_worktree(dir: &Path) -> bool {
     fs::symlink_metadata(dir.join(".git")).is_ok_and(|m| m.is_file())
 }
 
-/// 복사 대상: 끝나지 않은 owned 세션 중 프로젝트에 속하고 `workspace`가 연결된 worktree인 것.
-/// 메인 폴더와 같은 곳은 [`ArtifactSync::tick`]이 건너뛴다. 파일 시스템은 `.git` 하나만 본다.
-pub fn targets(sessions: &[Session], projects: &[Project]) -> Vec<Target> {
-    sessions
+/// 복사 후보: 끝나지 않은 owned 세션의 (프로젝트, `workspace`)([`Board::live_owned_workspaces`]) 중
+/// 등록된 프로젝트의 것. 파일 시스템은 보지 않는다. 메인 폴더와 같은 곳과 연결된 worktree가 아닌 곳은
+/// [`ArtifactSync::tick`]이 건너뛴다.
+///
+/// [`Board::live_owned_workspaces`]: crate::session::registry::Board::live_owned_workspaces
+pub fn targets(owned: &[(ProjectId, PathBuf)], projects: &[Project]) -> Vec<Target> {
+    owned
         .iter()
-        .filter(|s| matches!(s.origin, Origin::Owned { .. }) && !s.status.is_terminal())
-        .filter_map(|s| {
-            let pid = s.project_id.as_ref()?;
+        .filter_map(|(pid, workspace)| {
             let main = &projects.iter().find(|p| &p.id == pid)?.path;
-            is_linked_worktree(&s.workspace).then(|| Target {
+            Some(Target {
                 project_id: pid.clone(),
-                worktree: s.workspace.clone(),
+                worktree: workspace.clone(),
                 main: main.clone(),
             })
         })
@@ -99,13 +101,24 @@ impl ArtifactSync {
                 continue;
             }
             match self.watched.get_mut(&key) {
-                Some(w) if w.target == *t => w.step(&mut out),
+                Some(w) if w.target == *t => {
+                    if w.linked {
+                        w.step(&mut out);
+                    }
+                }
                 _ => {
-                    let seen = scan(&t.worktree);
+                    // `.git`은 처음 볼 때 한 번만 본다.
+                    let linked = is_linked_worktree(&t.worktree);
+                    let seen = if linked {
+                        scan(&t.worktree)
+                    } else {
+                        HashMap::new()
+                    };
                     self.watched.insert(
                         key,
                         Watched {
                             target: t.clone(),
+                            linked,
                             seen,
                             pending: HashMap::new(),
                         },
@@ -163,6 +176,20 @@ fn scan(worktree: &Path) -> HashMap<String, Stamp> {
     found
 }
 
+/// 메인 폴더 아래 `dir` 조각들(`build`, `build/libs`) 중 링크·정션이 있으면 오류. 따라가 메인 밖에 쓰지 않는다.
+fn no_link_below(main: &Path, dir: &str) -> std::io::Result<()> {
+    let mut p = main.to_path_buf();
+    for part in dir.split('/').filter(|s| !s.is_empty()) {
+        p.push(part);
+        if fs::symlink_metadata(&p).is_ok_and(|md| is_link(&md)) {
+            return Err(std::io::Error::other(
+                "the destination folder is a link or junction",
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn has_ext(name: &str) -> bool {
     Path::new(name)
         .extension()
@@ -180,7 +207,8 @@ fn copy_one(t: &Target, rel: &str) -> Copied {
         .fold(t.worktree.clone(), |p, part| p.join(part))
         .join(file);
     let tmp = dest_dir.join(format!(".{file}.pitwall-tmp"));
-    let result = fs::create_dir_all(&dest_dir)
+    let result = no_link_below(&t.main, dir)
+        .and_then(|()| fs::create_dir_all(&dest_dir))
         .and_then(|()| fs::copy(&src, &tmp))
         .and_then(|_| {
             fs::rename(&tmp, &dest).inspect_err(|_| {
@@ -202,7 +230,6 @@ fn copy_one(t: &Target, rel: &str) -> Copied {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::Status;
 
     struct Fx {
         _dir: tempfile::TempDir,
@@ -239,34 +266,18 @@ mod tests {
     }
 
     #[test]
-    fn targets_are_live_owned_project_sessions_in_linked_worktrees() {
+    fn targets_are_owned_workspaces_of_known_projects() {
         let f = fx();
-        let now = chrono::Utc::now();
         let project = Project {
             id: "p1".into(),
             name: "app".into(),
             path: f.main.clone(),
         };
-        let mk = |workspace: &Path, owned: bool, status: Status, project: Option<&str>| {
-            let mut s = Session::new("s".into(), workspace.to_path_buf(), now);
-            if owned {
-                s.origin = Origin::Owned {
-                    tag: uuid::Uuid::nil(),
-                };
-            }
-            s.status = status;
-            s.project_id = project.map(str::to_string);
-            s
-        };
-        let sessions = [
-            mk(&f.wt, true, Status::Working, Some("p1")),   // 대상
-            mk(&f.wt, true, Status::Stopped, Some("p1")),   // 끝남
-            mk(&f.wt, false, Status::Working, Some("p1")),  // observed
-            mk(&f.main, true, Status::Idle, Some("p1")),    // 메인 폴더(.git 폴더)
-            mk(&f.wt, true, Status::Working, None),         // 미분류
-            mk(&f.wt, true, Status::Working, Some("gone")), // 없는 프로젝트
+        let owned = [
+            ("p1".to_owned(), f.wt.clone()),   // 대상
+            ("gone".to_owned(), f.wt.clone()), // 없는 프로젝트
         ];
-        let got = targets(&sessions, std::slice::from_ref(&project));
+        let got = targets(&owned, std::slice::from_ref(&project));
         assert_eq!(
             got,
             [Target {
@@ -275,6 +286,44 @@ mod tests {
                 main: f.main.clone(),
             }]
         );
+    }
+
+    /// 연결된 worktree가 아니면(`.git` 파일 없음) 훑지도 복사하지도 않는다. `.git`은 처음 볼 때만 본다.
+    #[test]
+    fn non_linked_workspace_is_not_copied() {
+        let f = fx();
+        let plain = f.main.parent().unwrap().join("plain");
+        fs::create_dir_all(&plain).unwrap();
+        let t = [Target {
+            project_id: "p1".into(),
+            worktree: plain.clone(),
+            main: f.main.clone(),
+        }];
+        let mut s = ArtifactSync::new();
+        s.tick(&t);
+        put(&plain, "build/libs/app.jar", "v1");
+        s.tick(&t);
+        assert!(s.tick(&t).is_empty());
+        assert!(!f.main.join("build/libs/app.jar").exists());
+    }
+
+    /// 메인 쪽 대상 폴더가 링크(정션)면 따라가 복사하지 않는다.
+    #[test]
+    fn linked_destination_folder_is_not_followed() {
+        let f = fx();
+        let outside = f.main.parent().unwrap().join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        fs::create_dir_all(f.main.join("build")).unwrap();
+        crate::paths::make_link(&outside, &f.main.join("build").join("libs"));
+        let t = [target(&f)];
+        let mut s = ArtifactSync::new();
+        s.tick(&t);
+        put(&f.wt, "build/libs/app.jar", "v1");
+        s.tick(&t);
+        let got = s.tick(&t);
+        assert_eq!(got.len(), 1);
+        assert!(got[0].error.is_some());
+        assert!(!outside.join("app.jar").exists(), "링크 너머에 썼다");
     }
 
     #[test]

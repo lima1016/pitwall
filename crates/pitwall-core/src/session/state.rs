@@ -161,6 +161,17 @@ pub fn pending_request_id(session: &Session) -> Option<Uuid> {
     }
 }
 
+/// observed 세션에 hook이 이 시간 동안 오지 않으면 SessionEnd 없이 사라진 것으로 보고 보드에서 뺀다.
+pub const PRUNE_AFTER: Duration = Duration::hours(6);
+
+/// 보드에서 뺄 만큼 오래 조용한 observed 세션인가. 상태 전환이 아니다(지우기와 같다):
+/// 살아 있던 세션이면 다음 hook이 새로 잡는다. owned는 PTY가 끝을 알려 주므로 보지 않는다.
+pub fn is_abandoned(session: &Session, now: DateTime<Utc>) -> bool {
+    session.origin == Origin::Observed
+        && !session.status.is_terminal()
+        && now - session.updated_at > PRUNE_AFTER
+}
+
 /// stale 플래그를 다시 계산한다. 바뀌었으면 true.
 pub fn refresh_stale(session: &mut Session, now: DateTime<Utc>) -> bool {
     let stale = session.origin == Origin::Observed

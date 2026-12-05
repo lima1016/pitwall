@@ -29,6 +29,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
+use super::git_cache::Summary;
 use super::{AppState, SOURCE_HEADER, SOURCE_SESSION, TAG_HEADER};
 use crate::init::{self, InitError};
 
@@ -281,21 +282,27 @@ pub async fn get_git(State(st): State<AppState>, Path(id): Path<String>) -> Resp
     let Some(project) = st.board.project(&id) else {
         return project_not_found();
     };
-    // 2초 안에 다시 오면 지난 요약을 준다 (#199).
-    let now = std::time::Instant::now();
-    if let Some(summary) = st.git_cache.get(&project.path, now) {
-        return Json(summary).into_response();
-    }
+    // 2초 안에 다시 오면 지난 결과(오류 포함)를 주고, 읽는 중이면 함께 기다린다 (#199).
     let repo = project.path.clone();
-    match blocking(move || git::summary(&repo).map_err(|e| (git::is_repo(&repo), e))).await {
-        Some(Ok(summary)) => {
-            st.git_cache.put(project.path, summary.clone(), now);
-            Json(summary).into_response()
-        }
+    let load = || async move {
+        blocking(move || match git::summary(&repo) {
+            Ok(summary) => Summary::Ok(summary),
+            Err(_) if !git::is_repo(&repo) => Summary::NotGit,
+            Err(e) => Summary::Failed(e.to_string()),
+        })
+        .await
+        .unwrap_or(Summary::Internal)
+    };
+    match st
+        .git_cache
+        .summary(project.path, std::time::Instant::now(), load)
+        .await
+    {
+        Summary::Ok(summary) => Json(summary).into_response(),
         // git 아닌 폴더도 프로젝트가 된다. 앱은 오류 대신 "git 저장소 아님"을 보인다.
-        Some(Err((false, _))) => error(StatusCode::UNPROCESSABLE_ENTITY, "not_git"),
-        Some(Err((true, e))) => error(StatusCode::UNPROCESSABLE_ENTITY, e),
-        None => internal(),
+        Summary::NotGit => error(StatusCode::UNPROCESSABLE_ENTITY, "not_git"),
+        Summary::Failed(e) => error(StatusCode::UNPROCESSABLE_ENTITY, e),
+        Summary::Internal => internal(),
     }
 }
 
@@ -328,8 +335,15 @@ pub async fn remove_worktree(
     let live = live_workspaces(&st)
         .iter()
         .any(|w| paths::is_within(w, &body.path));
-    let result = blocking(move || git::remove_worktree(&project.path, &body.path, live)).await;
-    st.git_cache.clear(); // 실패했어도 일부 지웠을 수 있다.
+    let board = st.board.clone();
+    let result = blocking(move || {
+        let r = git::remove_worktree(&project.path, &body.path, live);
+        // 실패했어도 일부 지웠을 수 있다. 보드의 worktree 목록(cwd 매칭)도 그 프로젝트만 다시 읽는다.
+        board.refresh_project(&project.id);
+        r
+    })
+    .await;
+    st.git_cache.clear();
     match result {
         Some(Ok(removed)) => Json(removed).into_response(),
         Some(Err(e)) => worktree_error(e),
@@ -358,16 +372,26 @@ pub async fn cleanable_worktrees(State(st): State<AppState>, Path(id): Path<Stri
         return project_not_found();
     };
     let live = live_workspaces(&st);
-    let found = blocking(move || {
-        git::cleanable_worktrees(&project.path, |wt| {
-            live.iter().any(|w| paths::is_within(w, wt))
+    // 살아 있는 세션이 그대로면 잠깐 지난 결과를 준다. worktree를 바꾸는 요청이 비운다.
+    let mut live_keys: Vec<String> = live.iter().map(|w| paths::compare_key(w)).collect();
+    live_keys.sort();
+    let repo = project.path.clone();
+    let load = || async move {
+        blocking(move || {
+            git::cleanable_worktrees(&repo, |wt| live.iter().any(|w| paths::is_within(w, wt)))
+                .map_err(|e| e.to_string())
         })
-    })
-    .await;
+        .await
+        .unwrap_or_else(|| Err(String::new()))
+    };
+    let found = st
+        .git_cache
+        .cleanable((project.path, live_keys), std::time::Instant::now(), load)
+        .await;
     match found {
-        Some(Ok(paths)) => Json(Cleanable { paths }).into_response(),
-        Some(Err(e)) => error(StatusCode::UNPROCESSABLE_ENTITY, e),
-        None => internal(),
+        Ok(paths) => Json(Cleanable { paths }).into_response(),
+        Err(e) if e.is_empty() => internal(),
+        Err(e) => error(StatusCode::UNPROCESSABLE_ENTITY, e),
     }
 }
 
