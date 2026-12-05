@@ -13,8 +13,32 @@ const GIT_TIMEOUT: Duration = Duration::from_secs(30);
 /// `git worktree add`의 시간 제한. 체크아웃과 post-checkout hook이 오래 걸릴 수 있다.
 const GIT_WORKTREE_ADD_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// 모든 git 실행이 거치는 곳. 시간 제한을 걸고 넘으면 프로세스를 죽인다.
+/// 저장소 위치를 정하는 git 환경 변수 (`git rev-parse --local-env-vars`).
+/// pitwall을 git hook이나 다른 worktree 안에서 띄우면 물려받아 `-C <dir>`보다 앞서므로 지운다.
+const REPO_ENV_VARS: &[&str] = &[
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_CONFIG",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_GRAFT_FILE",
+    "GIT_INDEX_FILE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_PREFIX",
+    "GIT_SHALLOW_FILE",
+    "GIT_COMMON_DIR",
+];
+
+/// 모든 git 실행이 거치는 곳. 물려받은 저장소 변수를 지우고,
+/// 시간 제한을 걸어 넘으면 프로세스를 죽인다.
 fn run_git(cmd: &mut Command, timeout: Duration) -> std::io::Result<Output> {
+    for var in REPO_ENV_VARS {
+        cmd.env_remove(var);
+    }
     output_with_timeout(cmd, timeout)
 }
 
@@ -595,6 +619,32 @@ pub(crate) mod tests {
             assert!(ok, "git {args:?}");
         }
         repo
+    }
+
+    /// pitwall을 띄운 쪽(git hook, 다른 worktree 안의 도구)에서 물려받은 저장소 변수가
+    /// `-C <dir>`을 덮어써 "not a git repository"가 나던 문제.
+    #[test]
+    fn inherited_repo_env_vars_do_not_redirect_git() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = init_repo(tmp.path());
+        let bogus = tmp.path().join("nowhere");
+        let out = run_git(
+            command("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(["worktree", "list", "--porcelain"])
+                .env("GIT_DIR", &bogus)
+                .env("GIT_COMMON_DIR", &bogus)
+                .env("GIT_WORK_TREE", &bogus)
+                .env("GIT_INDEX_FILE", &bogus),
+            GIT_TIMEOUT,
+        )
+        .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 
     #[test]
