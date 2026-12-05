@@ -111,9 +111,15 @@ fn save_is_atomic_and_leaves_no_temp_file() {
         .collect();
     assert_eq!(names, vec![FILE_NAME.to_owned()]);
 
-    // 남은 임시 파일이 있어도(이전 쓰기 중 끊김) 덮어쓰고 바꿔 끼운다.
+    // 이전 쓰기가 끊겨 남은(1분 넘은) 임시 파일은 다음 쓰기가 치운다.
     let tmp = dir.path().join("nested").join(format!("{FILE_NAME}.tmp"));
     std::fs::write(&tmp, "garbage").unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&tmp)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(120))
+        .unwrap();
     store.upsert(record(Uuid::new_v4(), Some("t"), 2));
     store.save().unwrap();
     assert!(!tmp.exists());

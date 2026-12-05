@@ -369,9 +369,7 @@ fn write_with_backup(
         std::fs::create_dir_all(dir).map_err(io)?;
     }
     if read_settings(settings)?.as_deref() != original {
-        return Err(io(std::io::Error::other(
-            "the file changed after it was read; nothing was written, try again",
-        )));
+        return Err(io(changed()));
     }
     let target = write_target(settings).map_err(io)?;
     let backup = if original.is_some() {
@@ -404,17 +402,35 @@ fn write_with_backup(
         _ => updated.to_owned(),
     };
     // 임시 파일에 쓰고 바꿔치기해서 중간에 끊겨도 원본이 깨지지 않게 한다(실패하면 임시 파일을 지운다).
-    pitwall_core::atomic_file::write_atomic(&target, text.as_bytes()).map_err(io)?;
+    // 바꿔 넣기 바로 전에 한 번 더 읽어, 백업·쓰기 사이에 바뀌었으면 넣지 않는다.
+    let unchanged = || match read_settings(settings) {
+        Ok(now) if now.as_deref() == original => Ok(()),
+        _ => Err(changed()),
+    };
+    pitwall_core::atomic_file::write_atomic_checked(&target, text.as_bytes(), unchanged)
+        .map_err(io)?;
     if backup.is_some() {
         prune_backups(settings);
     }
     Ok(backup)
 }
 
+fn changed() -> std::io::Error {
+    std::io::Error::other("the file changed after it was read; nothing was written, try again")
+}
+
 /// 실제로 쓸 파일. 링크면 가리키는 파일(링크를 보통 파일로 바꾸지 않게), 아니면 그대로.
+/// 가리키는 파일이 없어도(끊긴 링크) 링크에 적힌 경로를 쓴다.
 fn write_target(settings: &Path) -> std::io::Result<PathBuf> {
     match std::fs::symlink_metadata(settings) {
-        Ok(md) if md.file_type().is_symlink() => Ok(pitwall_core::paths::normalize(settings)),
+        Ok(md) if md.file_type().is_symlink() => {
+            let target = std::fs::read_link(settings)?;
+            let target = match settings.parent() {
+                Some(dir) if target.is_relative() => dir.join(target),
+                _ => target,
+            };
+            Ok(pitwall_core::paths::normalize(&target))
+        }
         _ => Ok(settings.to_owned()),
     }
 }
@@ -428,11 +444,19 @@ fn prune_backups(settings: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
-    let mut backups: Vec<(String, PathBuf)> = entries
+    // `<시각>` 또는 `<시각>-<번호>`: 시각, 번호 순으로 숫자로 비교한다(문자열이면 -10이 -9보다 앞).
+    let mut backups: Vec<((String, u32), PathBuf)> = entries
         .flatten()
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-        .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
-        .filter(|(n, _)| n.starts_with(&prefix))
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let rest = name.strip_prefix(&prefix)?;
+            let key = match rest.split_once('-') {
+                Some((stamp, n)) => (stamp.to_owned(), n.parse().unwrap_or(0)),
+                None => (rest.to_owned(), 0),
+            };
+            Some((key, e.path()))
+        })
         .collect();
     backups.sort_by(|a, b| b.0.cmp(&a.0));
     for (_, path) in backups.into_iter().skip(KEEP_BACKUPS) {
@@ -966,6 +990,46 @@ mod tests {
         let made = std::os::unix::fs::symlink(&target, &link).is_ok();
         if !made {
             // Windows에서 개발자 모드가 아니면 심볼릭 링크를 만들 수 없다.
+            return;
+        }
+        assert!(apply(&link, &exe(), false).unwrap().changed);
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(status(&target, &exe()).unwrap(), HookState::Installed);
+    }
+
+    /// 같은 초 백업의 번호는 숫자로 비교한다: -11, -10이 -9보다 최근이다.
+    #[test]
+    fn backups_with_numbers_are_pruned_numerically() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, "{}\n").unwrap();
+        let name = |n: u32| format!("settings.json.pitwall-backup-20200101000000-{n}");
+        for n in [9, 10, 11] {
+            std::fs::write(dir.path().join(name(n)), "{}").unwrap();
+        }
+        apply(&path, &exe(), false).unwrap();
+        assert!(!dir.path().join(name(9)).exists());
+        assert!(dir.path().join(name(10)).exists());
+        assert!(dir.path().join(name(11)).exists());
+    }
+
+    /// 끊긴 링크(가리키는 파일이 없음)도 링크를 보통 파일로 바꾸지 않고 적힌 경로에 쓴다.
+    #[test]
+    fn dangling_symlink_writes_to_its_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("dotfiles").join("settings.json");
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        let link = dir.path().join("settings.json");
+        #[cfg(windows)]
+        let made = std::os::windows::fs::symlink_file(&target, &link).is_ok();
+        #[cfg(not(windows))]
+        let made = std::os::unix::fs::symlink(&target, &link).is_ok();
+        if !made {
             return;
         }
         assert!(apply(&link, &exe(), false).unwrap().changed);

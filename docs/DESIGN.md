@@ -116,7 +116,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 파일 | 내용 |
 |---|---|
 | `config.toml` | `port`(기본 7311), `[[projects]]`(`name`, `path`, `[[projects.groups]]` `{ id, name }`, 없으면 키를 쓰지 않음), `[notifications]` `needs_permission`/`needs_input`/`done` |
-| `runtime.json` | `{ port, token, pid }`. Unix 0600, Windows 프로필 기본 ACL(프로필 밖이면 사용자·SYSTEM·Administrators만) |
+| `runtime.json` | `{ port, token, pid }`. Unix 0600, Windows 프로필 기본 ACL(프로필 밖이면 사용자·SYSTEM·Administrators만, 못 걸면 경고만) |
 | `server.lock` | 서버 한 개 잠금, 내용 없음 |
 | `sessions.json` | owned 세션 기록(아래) |
 | `session-hooks.json` | 세션 hook 설정(아래) |
@@ -348,7 +348,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
   - 항목: `claude_cache` = `~/.claude/{paste-cache, shell-snapshots, debug, image-cache, todos, statsig, logs}` 안 파일, `claude_checkpoints` = `file-history/<session_id>/` 안 파일, `claude_transcripts` = `projects/<프로젝트>/<session_id>.jsonl`과 같은 이름 폴더 안 파일, `temp` = `%TEMP%` 아래, `pitwall_backups` = `settings.json.pitwall-backup-*` 최근 3개 제외. `~/.claude`는 `CLAUDE_CONFIG_DIR` 우선.
   - 공식 문서("Cleaned up automatically")가 Claude Code가 스스로 지운다고 적은 폴더만. 이름·크기·수정 시각만 보고 내용은 읽지 않는다. `memory/`, `plans/`, `tasks/`, `uploads/`, `backups/`, `cache/`, `telemetry/`, `plugins/`, `settings.json`, `history.jsonl`, 로그인 정보는 건드리지 않는다.
   - 기간 1(기본)/3/5일. 보드의 끝나지 않은 세션·`sessions.json`의 id는 남긴다. 실패 파일은 건너뛴다. `%TEMP%`가 드라이브 루트·홈(상위)이거나 이름에 `temp`/`tmp`가 없으면 `root: null`. 링크·정션은 따라가지도 지우지도 않고, 지우기 직전 루트 아래인지 다시 확인한다. 폴더 자체는 지우지 않는다.
-- **M6.10** 진행 창과 PowerShell 없는 제거: `pitwall uninstall-app`은 `pitwall.exe`·`pitwall_app.exe`가 함께 있는 폴더만 지운다. `~/.pitwall`은 `bin/`·`logs/`·`session-hooks.json`·`runtime.json`·`server.lock`만 지우고 설정·기록과 `%APPDATA%\pitwall`은 남긴다. `%TEMP%` 사본은 끝난 뒤 창 없는 `cmd`가 지우고, 남았으면 다음 제거가 지운다.
+- **M6.10** 진행 창과 PowerShell 없는 제거: `pitwall uninstall-app`은 `pitwall.exe`·`pitwall_app.exe`가 함께 있는 폴더만 지운다. `~/.pitwall`은 pitwall이 만든 이름만 지운다: `session-hooks.json`·`runtime.json`·`server.lock`, `logs/server.log(.1)`, hook 제거가 성공했을 때만 `bin/pitwall-hook.exe`(남은 `.new`·`.old` 포함). `bin/`·`logs/`는 비었을 때만 지우고, 설정·기록과 `%APPDATA%\pitwall`은 남긴다. `%TEMP%` 사본은 끝난 뒤 창 없는 `cmd`가 지우고(경로는 환경 변수로 넘김), 남았으면 다음 제거가 지운다.
 - **코드 서명**: Authenticode 없이 릴리스(계획 없음). `irm | iex`가 막히면 `install.cmd`. zip은 ed25519 서명(비밀 `UPDATE_SIGNING_KEY`, 공개 키 `app/lib/update/signature.dart`·`.github/update-signing-key.pub.pem`).
 
 남은 것:
