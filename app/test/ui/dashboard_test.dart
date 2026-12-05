@@ -45,9 +45,13 @@ class FakeMaintenance implements MaintenanceBackend {
   /// 상한에 걸려 멈춘 줄.
   Set<DiskItemId> approximate = {};
 
+  /// 재기를 붙잡아 둔다(재는 중 화면 확인용).
+  Completer<void>? diskHold;
+
   @override
   Future<DiskScan> diskScan(int days, {bool refresh = false}) async {
     calls.add(refresh ? 'disk:$days:refresh' : 'disk:$days');
+    await diskHold?.future;
     return DiskScan(days: days, items: [
       for (final id in DiskItemId.values)
         disk(
@@ -411,6 +415,19 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('dash-remeasure')));
     await tester.pumpAndSettle();
     expect(c.fake.calls, unorderedEquals(['disk:1:refresh', 'status']));
+  });
+
+  testWidgets('재는 동안 [다시 재기]는 꺼져 있고 눌러도 보내지 않는다', (tester) async {
+    final c = await pump(tester, setup: (c) => c.fake.diskHold = Completer<void>());
+    await openDashboard(tester);
+    final button = find.byKey(const ValueKey('dash-remeasure'));
+    expect(tester.widget<PwButton>(button).onPressed, isNull);
+    await tester.tap(button, warnIfMissed: false);
+    await tester.pump();
+    expect(c.fake.calls.where((x) => x.startsWith('disk')), ['disk:1']);
+    c.fake.diskHold!.complete();
+    await tester.pumpAndSettle();
+    expect(tester.widget<PwButton>(button).onPressed, isNotNull);
   });
 
   testWidgets('상한에 걸려 멈춘 줄(approximate)은 크기·수 앞에 "~", 그 줄이 든 합계도 "~"', (tester) async {

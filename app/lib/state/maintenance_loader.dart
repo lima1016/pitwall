@@ -106,6 +106,8 @@ class MaintenanceLoader extends ChangeNotifier {
 
   /// 디스크와 상태를 다시 잰다. 대시보드를 열 때는 서버 캐시를 쓰고, [다시 재기]만 [force]로 다시 재게 한다.
   Future<void> refresh({bool force = false}) {
+    // 재거나 정리하는 중에 또 부르면 서버가 409로 거절한다. 그동안은 무시한다.
+    if (measuring) return Future.value();
     _clearResult();
     return Future.wait([_scan(force: force), _loadRest()]);
   }
@@ -158,19 +160,30 @@ class MaintenanceLoader extends ChangeNotifier {
     await _scan(keep: true);
   }
 
+  int _scanning = 0;
+
+  /// 서버가 재거나 정리하는 중(정리 뒤 다시 재기 포함). [다시 재기]가 꺼진다.
+  bool get measuring => _scanning > 0 || cleaning;
+
   Future<void> _scan({bool keep = false, bool force = false}) async {
     final gen = ++_diskGen;
-    if (!(keep && disk is Loaded<DiskScan>)) {
-      disk = const Loading();
-      _notify();
-    }
+    _scanning++;
+    // 정리 뒤 다시 재는 동안에는 줄을 그대로 둔다. [다시 재기]를 끄도록 알리기는 한다.
+    if (!(keep && disk is Loaded<DiskScan>)) disk = const Loading();
+    _notify();
     Load<DiskScan> next;
     try {
       next = Loaded(await _backend.diskScan(days, refresh: force));
     } catch (e) {
       next = Failed(describe(e));
+    } finally {
+      _scanning--;
     }
-    if (gen != _diskGen || _disposed) return;
+    if (_disposed) return;
+    if (gen != _diskGen) {
+      if (_scanning == 0) _notify();
+      return;
+    }
     disk = next;
     _notify();
   }

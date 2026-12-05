@@ -102,6 +102,21 @@ void main() {
     expect(b.forced, 1, reason: '정리 뒤에는 서버가 스스로 다시 잰다');
   });
 
+  test('재는 중(정리 뒤 다시 재기 포함)에는 measuring이고, 그동안 다시 재기는 무시한다(서버는 409)', () async {
+    final b = FakeBackend()..hold = Completer<DiskScan>();
+    final l = MaintenanceLoader(b);
+    final first = l.refresh();
+    expect(l.measuring, isTrue);
+    await l.refresh(force: true);
+    expect(b.scans, [1], reason: '재는 중에는 보내지 않는다');
+    b.hold!.complete(DiskScan(days: 1, items: [for (final id in DiskItemId.values) item(id)]));
+    await first;
+    expect(l.measuring, isFalse);
+    expect(l.disk, isA<Loaded<DiskScan>>());
+    await l.refresh(force: true);
+    expect(b.forced, 1);
+  });
+
   test('기간을 바꾸면 받아 둔 기간별 셈으로 바로 바꾸고 서버에 다시 묻지 않는다', () async {
     final b = FakeBackend()..byDays = true;
     final l = MaintenanceLoader(b);
