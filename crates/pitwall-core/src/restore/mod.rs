@@ -486,13 +486,14 @@ impl Restore {
             .collect()
     }
 
-    /// 기록에 있는 모든 `session_id`. 디스크 정리(M6.9)가 이 대화를 지우지 않게 쓴다.
-    pub fn known_session_ids(&self) -> HashSet<String> {
+    /// 기록 중 아직 이어서 열 수 있는(`resumable`: 폴더가 있고 프로젝트가 등록됨) `session_id`.
+    /// 디스크 정리(M6.9)가 이 대화를 지우지 않게 쓴다. worktree를 지운 기록은 보통 후보가 된다.
+    pub fn resumable_session_ids(&self, board: &Board) -> HashSet<String> {
         self.lock()
             .store
             .records()
             .iter()
-            .filter_map(|r| r.session_id.clone())
+            .filter_map(|r| resumable(r, board).map(|x| x.session_id))
             .collect()
     }
 
