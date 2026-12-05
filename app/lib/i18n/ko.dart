@@ -1204,8 +1204,6 @@ class KoStrings extends Strings {
   @override
   final jiraOpenBrowser = '브라우저로 열기';
   @override
-  final jiraPropStatus = '상태';
-  @override
   final jiraPropAssignee = '담당자';
   @override
   final jiraPropReporter = '보고자';

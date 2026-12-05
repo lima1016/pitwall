@@ -1234,8 +1234,6 @@ class EnStrings extends Strings {
   @override
   final jiraOpenBrowser = 'Open in browser';
   @override
-  final jiraPropStatus = 'Status';
-  @override
   final jiraPropAssignee = 'Assignee';
   @override
   final jiraPropReporter = 'Reporter';
