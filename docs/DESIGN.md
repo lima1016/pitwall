@@ -72,7 +72,7 @@ M6.3·M6.9가 쓰는 위치:
 
 - `transcript_path`는 읽지 않는다. 모르는 필드는 허용. `cwd`가 프로젝트나 그 worktree 아래면 그 프로젝트, 아니면 미분류(정규화 후 비교).
 - owned exit 0 → `ended`, 그 밖 → `failed`, 중지 API → `stopped`. 전환은 `session/state.rs` 한 곳, 전환표는 테스트로 고정.
-- observed에 hook이 30분 없으면 `stale` 표시(상태 그대로). 보드에서 지우기는 상태 전환이 아니다(끝난 세션·`stale` observed만). 끝난 observed는 최근 30개만.
+- observed에 hook이 30분 없으면 `stale` 표시(상태 그대로). 보드에서 지우기는 상태 전환이 아니다(끝난 세션·`stale` observed만). 끝난 observed는 최근 30개만. 끝나지 않은 observed는 hook이 6시간 없으면 빼고 100개까지(오래 조용한 것부터 뺌, 다음 hook이 다시 잡음).
 
 ### 4.4 권한 승인 흐름
 - observed·owned 모두 `POST /hooks/PermissionRequest`가 기다리고, 앱이 `POST /api/sessions/:id/permission`으로 답한다. 요청마다 `oneshot`.
@@ -423,6 +423,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-01 | `last_prompt` 300자, 툴팁에만 | upsert 크기 |
 | 2026-12-01 | PTY 입력 큐 256, 차면 버림 | 막힌 쓰기가 연결 전체를 멈춤 |
 | 2026-12-01 | 오래 켜 두기 상한(PTY 16, observed 30, 5초 detach, 로그 1개 회전) | 끝없이 쌓임 |
+| 2026-12-05 | SessionEnd 없는 observed는 6시간 뒤 빼고 100개까지, 상태는 안 바꿈 | 창을 닫으면 끝없이 남았다. `ended`로 바꾸면 살아 있던 세션의 다음 hook을 못 받음 |
 | 2026-12-01 | 앱 성능 2차: `RepaintBoundary`, 펫 비트맵 굽기 | 펫이 터미널을 칠함 |
 | 2026-12-05 | 앱 성능 3차(#199): 숨거나 포커스 3초 없으면 펫 멈춤, 보이는 줄만, 터미널 크기 100ms 모음 | 뒤 창 CPU 6.6% |
 | 2026-12-05 | 펫·초 시계는 박자 하나(초당 12), 입력 30초 없으면 쉼 | 초당 25번 그렸다 |

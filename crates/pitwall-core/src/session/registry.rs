@@ -133,6 +133,9 @@ struct Rebind {
 /// owned 세션은 세지 않는다 (PTY와 함께 앱이 지운다).
 const KEEP_ENDED_OBSERVED: usize = 30;
 
+/// 서버가 남기는 끝나지 않은 observed 세션 개수. 넘으면 오래 조용한 것부터 뺀다 (SessionEnd를 못 받은 세션).
+const KEEP_LIVE_OBSERVED: usize = 100;
+
 pub struct Board {
     config_path: PathBuf,
     /// 시작할 때 설정 파일이 깨져 옮겨 둔 곳. 서버가 경고 로그로 알린다.
@@ -1074,7 +1077,8 @@ impl Board {
         n
     }
 
-    /// stale 플래그를 다시 계산하고 바뀐 세션을 변경 목록에 넣는다.
+    /// stale 플래그를 다시 계산하고 바뀐 세션을 변경 목록에 넣는다. SessionEnd 없이 오래 조용한
+    /// observed 세션([`state::is_abandoned`])과 [`KEEP_LIVE_OBSERVED`]를 넘는 것은 빼고 removed를 보낸다.
     pub fn tick_stale(&self, now: DateTime<Utc>) {
         let mut inner = self.lock();
         let Inner {
@@ -1085,6 +1089,45 @@ impl Board {
                 dirty.insert(id.clone());
             }
         }
+        let removed = Self::prune_observed(&mut inner, now);
+        drop(inner);
+        for session_id in removed {
+            self.bus.publish(BoardEvent::SessionRemoved { session_id });
+        }
+    }
+
+    /// 오래 조용하거나 개수를 넘는 끝나지 않은 observed 세션을 뺀다. 뺀 id를 돌려준다.
+    fn prune_observed(inner: &mut Inner, now: DateTime<Utc>) -> Vec<SessionId> {
+        let mut live: Vec<(DateTime<Utc>, SessionId)> = inner
+            .sessions
+            .values()
+            .filter(|s| s.origin == Origin::Observed && !s.status.is_terminal())
+            .map(|s| (s.updated_at, s.id.clone()))
+            .collect();
+        live.sort();
+        let over = live.len().saturating_sub(KEEP_LIVE_OBSERVED);
+        let gone: Vec<SessionId> = live
+            .into_iter()
+            .enumerate()
+            .filter(|(i, (_, id))| {
+                *i < over
+                    || inner
+                        .sessions
+                        .get(id)
+                        .is_some_and(|s| state::is_abandoned(s, now))
+            })
+            .map(|(_, (_, id))| id)
+            .collect();
+        for id in &gone {
+            if let Some(s) = inner.sessions.remove(id)
+                && let Some(request_id) = state::pending_request_id(&s)
+            {
+                // 기다리던 hook은 tx가 버려져 "결정 없음"으로 끝난다.
+                inner.waiters.remove(&request_id);
+            }
+            inner.dirty.remove(id);
+        }
+        gone
     }
 
     /// 끝나지 않은 owned 세션이 하나라도 있는가. 세션을 복제하지 않는다.
@@ -2127,6 +2170,72 @@ mod tests {
                 .iter()
                 .all(|e| matches!(e, BoardEvent::SessionUpserted { session } if session.id == "new" || session.id == "live"))
         );
+    }
+
+    /// SessionEnd 없이 사라진 observed 세션은 [`state::PRUNE_AFTER`] 동안 hook이 없으면 보드에서 뺀다 (S8).
+    /// 상태는 바꾸지 않고(지우기와 같음) removed를 보낸다. owned와 끝난 observed는 그대로다.
+    #[test]
+    fn silent_observed_sessions_are_pruned_after_hours() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let t0 = Utc::now();
+        b.handle_hook(HookKind::SessionStart, &payload("old", dir.path()), t0);
+        b.handle_hook(HookKind::SessionEnd, &payload("ended", dir.path()), t0);
+        let owned = Uuid::new_v4();
+        b.register_owned(owned, dir.path().to_owned(), None, t0);
+        let later = t0 + state::PRUNE_AFTER + chrono::Duration::minutes(1);
+        b.handle_hook(HookKind::SessionStart, &payload("fresh", dir.path()), later);
+        b.flush();
+        let mut rx = b.subscribe();
+
+        b.tick_stale(later);
+        assert_eq!(
+            drain(&mut rx),
+            vec![BoardEvent::SessionRemoved {
+                session_id: "old".into()
+            }]
+        );
+        let mut ids: Vec<String> = b.sessions(None).into_iter().map(|s| s.id).collect();
+        ids.sort();
+        let mut want = vec!["ended".to_owned(), "fresh".into(), owned.to_string()];
+        want.sort();
+        assert_eq!(ids, want);
+        // 다시 hook이 오면 새로 잡힌다.
+        b.handle_hook(
+            HookKind::UserPromptSubmit,
+            &payload("old", dir.path()),
+            later,
+        );
+        assert!(b.sessions(None).iter().any(|s| s.id == "old"));
+    }
+
+    /// 살아 있는 observed 세션도 [`KEEP_LIVE_OBSERVED`]개를 넘으면 오래 조용한 것부터 뺀다.
+    #[test]
+    fn live_observed_sessions_are_capped() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let t0 = Utc::now();
+        let at = |s: i64| t0 + chrono::Duration::seconds(s);
+        for i in 0..KEEP_LIVE_OBSERVED + 2 {
+            b.handle_hook(
+                HookKind::SessionStart,
+                &payload(&format!("s{i}"), dir.path()),
+                at(i as i64),
+            );
+        }
+        b.flush();
+        let mut rx = b.subscribe();
+        b.tick_stale(at(1000));
+        let mut removed: Vec<String> = drain(&mut rx)
+            .into_iter()
+            .filter_map(|e| match e {
+                BoardEvent::SessionRemoved { session_id } => Some(session_id),
+                _ => None,
+            })
+            .collect();
+        removed.sort();
+        assert_eq!(removed, vec!["s0".to_owned(), "s1".into()]);
+        assert_eq!(b.sessions(None).len(), KEEP_LIVE_OBSERVED);
     }
 
     /// 지우지 않은 owned 세션과 모르는 tag는 그대로 다룬다 (서버 재시작 뒤에도 잡히게).
