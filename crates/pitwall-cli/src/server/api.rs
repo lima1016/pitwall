@@ -618,16 +618,11 @@ pub async fn receive_hook(
     let Ok(kind) = event.parse::<HookKind>() else {
         return error(StatusCode::NOT_FOUND, "unknown hook event");
     };
-    let payload = match HookPayload::parse(&body) {
-        Ok(p) => p,
-        Err(e) => return error(StatusCode::BAD_REQUEST, e),
-    };
     // owned 세션 tag. uuid가 아니면 없는 것으로 본다.
     let tag = headers
         .get(TAG_HEADER)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| Uuid::parse_str(v.trim()).ok());
-    tracing::debug!(event = kind.as_str(), session = %payload.session_id, owned = tag.is_some(), "hook");
     // 세션 hook을 켰으면 owned 세션 이벤트는 세션 hook으로만 받는다. 전역 hook에서 온 같은 이벤트는
     // 버린다(두 번 처리하지 않게, PermissionRequest면 결정 없음). DESIGN.md 4.5 "세션 hook".
     let from_session = headers
@@ -637,15 +632,44 @@ pub async fn receive_hook(
     if tag.is_some() && !from_session && st.launcher.uses_session_hooks() {
         return StatusCode::NO_CONTENT.into_response();
     }
+    let large = body_is_large(&body);
+    let parse = move || {
+        let payload = HookPayload::parse(&body)?;
+        tracing::debug!(event = kind.as_str(), session = %payload.session_id, owned = tag.is_some(), "hook");
+        Ok::<_, serde_json::Error>(payload)
+    };
     if kind == HookKind::PermissionRequest {
-        return wait_for_permission(st, payload, tag).await;
+        // 본문(최대 4 MiB, `Write` 내용 등)이 크면 파싱도 async 워커 밖에서.
+        let parsed = if large {
+            blocking(parse).await
+        } else {
+            Some(parse())
+        };
+        return match parsed {
+            Some(Ok(payload)) => wait_for_permission(st, payload, tag).await,
+            Some(Err(e)) => error(StatusCode::BAD_REQUEST, e),
+            None => internal(),
+        };
     }
+    // 파싱과 처리를 한 blocking 작업으로: `pitwall hook`이 먼저 끊어 이 future가 버려져도
+    // 끝까지 처리된다(spawn_blocking은 취소되지 않는다). DESIGN.md 4.2.
     let board = st.board.clone();
-    match blocking(move || board.handle_hook_tagged(kind, &payload, tag, chrono::Utc::now())).await
+    match blocking(move || {
+        let payload = parse()?;
+        board.handle_hook_tagged(kind, &payload, tag, chrono::Utc::now());
+        Ok::<(), serde_json::Error>(())
+    })
+    .await
     {
-        Some(_) => StatusCode::NO_CONTENT.into_response(),
+        Some(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Some(Err(e)) => error(StatusCode::BAD_REQUEST, e),
         None => internal(),
     }
+}
+
+/// 이보다 큰 hook 본문은 blocking 스레드에서 파싱한다.
+fn body_is_large(body: &Bytes) -> bool {
+    body.len() > 256 * 1024
 }
 
 #[derive(Deserialize)]
