@@ -284,7 +284,7 @@ class JiraSection extends StatelessWidget {
   );
 }
 
-/// 이슈 키에서 브랜치 이름 (`issue-<KEY>-<slug>`, M6.5-2). 제목의 영문·숫자만 소문자로, 40자까지.
+/// 이슈 키에서 브랜치 이름 (`issue-<KEY>-<slug>`, M6.5-J3). 제목의 영문·숫자만 소문자로, 40자까지.
 String jiraBranchFor(String key, String summary) {
   final slug = summary
       .toLowerCase()
