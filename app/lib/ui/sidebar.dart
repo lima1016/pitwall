@@ -39,6 +39,7 @@ import 'sidebar_resume.dart';
 import 'sidebar_tree.dart';
 import 'slop_draggable.dart';
 import 'stop_confirm.dart';
+import 'top_bar.dart' show SidebarSessionCounts;
 
 class Sidebar extends StatefulWidget {
   const Sidebar({
@@ -676,7 +677,7 @@ class _SidebarState extends State<Sidebar> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // 상단 바가 없다: 로고·세션 수 칩은 사이드바 머리에 있다 (2026-12-05).
+          // 상단 바가 없다: 로고는 사이드바 머리, 세션 수 줄은 맨 아래에 있다 (2026-12-05).
           ?widget.header,
           Expanded(
             child: body ?? CustomScrollView(
@@ -697,29 +698,37 @@ class _SidebarState extends State<Sidebar> {
             decoration: BoxDecoration(
               border: Border(top: BorderSide(color: p.line)),
             ),
-            // 한 줄(23px). hook 미연결은 같은 줄 끝 아이콘이라 높이가 늘지 않는다.
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 23),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: ConnectionIndicator(
-                      status: controller.status,
-                      hooks: controller.hooks?.state,
-                      onConnectHooks: () => showHooksConnectDialog(context, controller),
-                    ),
+            // 세션 수 줄(대기·작업·준비·완료, 2026-12-05 머리에서 맨 아래로) + 연결 상태 한 줄(23px).
+            // hook 미연결은 같은 줄 끝 아이콘이라 높이가 늘지 않는다.
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SidebarSessionCounts(controller: controller),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 23),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: ConnectionIndicator(
+                          status: controller.status,
+                          hooks: controller.hooks?.state,
+                          onConnectHooks: () => showHooksConnectDialog(context, controller),
+                        ),
+                      ),
+                      // 패널은 사이드바 오른쪽 바깥에 띄운다. 사이드바 아래의 펫을 가리지 않게.
+                      const PetQuickButton(besideX: Sidebar.width),
+                      if (widget.onOpenSettings case final open?)
+                        PwIconButton(
+                          key: const ValueKey('topbar-settings'),
+                          icon: Icons.settings_outlined,
+                          tooltip: L.settingsTitle,
+                          onPressed: open,
+                        ),
+                    ],
                   ),
-                  // 패널은 사이드바 오른쪽 바깥에 띄운다. 사이드바 아래의 펫을 가리지 않게.
-                  const PetQuickButton(besideX: Sidebar.width),
-                  if (widget.onOpenSettings case final open?)
-                    PwIconButton(
-                      key: const ValueKey('topbar-settings'),
-                      icon: Icons.settings_outlined,
-                      tooltip: L.settingsTitle,
-                      onPressed: open,
-                    ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ],

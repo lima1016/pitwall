@@ -1,5 +1,5 @@
 // 창 틀 (DESIGN.md 8장 "상단 바 없음", 2026-12-05 상단 바 없앰, 목업 안 B).
-// - 사이드바 머리([SidebarHeader]): 로고 · 설정 · 사이드바 접기, 아래 줄에 세션 수 칩(대기·작업·준비·완료).
+// - 사이드바 머리([SidebarHeader]): 로고 · 설정 · 사이드바 접기. 세션 수 줄([SidebarSessionCounts])은 사이드바 맨 아래.
 // - 접힌 띠([SidebarRail]): 펴기 · 세로 칩(수만) · 맨 아래 설정.
 // - 창 버튼 줄([WindowStrip]): 가운데 영역 위 32px, 업데이트 알약(M6.6) · 창 버튼.
 // 화면 전환([대시보드]·[◆ Jira])은 사이드바 화면 메뉴에 있다(M6.5-J3). 찾기 자리·[+ 새 세션]·앱 단축키는 없다(13장).
@@ -27,7 +27,7 @@ Future<void> openNewSession(BuildContext context, BoardController controller) =>
 
 bool _live(BoardController c) => c.status == ConnectionStatus.open || c.status == ConnectionStatus.reconnecting;
 
-/// 펼친 사이드바 맨 위: 로고 줄(로고 · 설정 · 접기)과 세션 수 칩 줄. 연결되지 않았으면 칩 줄이 없다.
+/// 펼친 사이드바 맨 위: 로고 줄(로고 · 설정 · 접기).
 class SidebarHeader extends StatelessWidget {
   const SidebarHeader({super.key, required this.controller, this.chrome, this.onOpenSettings, this.onCollapse});
   final BoardController controller;
@@ -95,19 +95,29 @@ class SidebarHeader extends StatelessWidget {
                 ],
               ),
             ),
-            // 한 줄 글자 줄(2026-12-05 사용자 결정, 시안 D). 라벨은 늘 보인다(8장 "색만으로 구분하지 않는다").
-            if (_live(controller))
-              Padding(
-                padding: const EdgeInsets.only(right: 2, bottom: 6),
-                child: _SessionChips(
-                  key: const ValueKey('topbar-right'),
-                  controller: controller,
-                  counts: countByGroup(controller.board.sessions),
-                  compact: false,
-                ),
-              ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// 펼친 사이드바 맨 아래 세션 수 줄(대기·작업·준비·완료). 한 줄 글자 줄(2026-12-05 사용자 결정, 시안 D),
+/// 라벨은 늘 보인다(8장 "색만으로 구분하지 않는다"). 연결되지 않았으면 그리지 않는다.
+class SidebarSessionCounts extends StatelessWidget {
+  const SidebarSessionCounts({super.key, required this.controller});
+  final BoardController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_live(controller)) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: _SessionChips(
+        key: const ValueKey('topbar-right'),
+        controller: controller,
+        counts: countByGroup(controller.board.sessions),
+        compact: false,
       ),
     );
   }
@@ -207,14 +217,15 @@ class WindowTopRow extends StatelessWidget {
     final p = context.pal;
     final scope = WindowStripScope.maybeOf(context);
     final trailing = WindowStripTrailing.of(scope, height: windowTopRowHeight - 1, builder: (_, t) => t);
-    return WindowDragArea(
-      chrome: scope?.chrome,
-      child: Container(
-        height: windowTopRowHeight,
-        decoration: BoxDecoration(
-          color: p.panel,
-          border: Border(bottom: BorderSide(color: p.line)),
-        ),
+    // 배경은 끌기 층 바깥에 둔다: 안에 두면 색 칠한 상자가 누름을 먹어 끌기·두 번 누르기(최대화)가 안 된다.
+    return Container(
+      height: windowTopRowHeight,
+      decoration: BoxDecoration(
+        color: p.panel,
+        border: Border(bottom: BorderSide(color: p.line)),
+      ),
+      child: WindowDragArea(
+        chrome: scope?.chrome,
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

@@ -197,29 +197,37 @@ class _DashHead extends StatelessWidget {
       key: const ValueKey('dash-head'),
       children: [
         const SizedBox(width: 14),
-        Flexible(
-          child: Text(
-            L.dashManageTitle,
-            key: const ValueKey('dash-title'),
-            maxLines: 1,
-            softWrap: false,
-            overflow: TextOverflow.ellipsis,
-            style: F.text(size: 14, weight: 650, color: p.fg),
+        // 제목 쪽이 남는 폭을 다 차지한다: [새로고침]은 창 버튼 바로 왼쪽.
+        Expanded(
+          child: Row(
+            children: [
+              // 제목은 누를 수 없다: 끌기·두 번 누르기가 아래 창 끌기 층으로 간다.
+              Flexible(
+                child: IgnorePointer(
+                  child: Text(
+                    L.dashManageTitle,
+                    key: const ValueKey('dash-title'),
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.ellipsis,
+                    style: F.text(size: 14, weight: 650, color: p.fg),
+                  ),
+                ),
+              ),
+              if (focused != null) ...[
+                const SizedBox(width: S.s3),
+                Flexible(
+                  flex: 4,
+                  child: ResumeChip(name: focused.name, onTap: () => controller.setView(AppView.board)),
+                ),
+              ],
+            ],
           ),
         ),
-        if (focused != null) ...[
-          const SizedBox(width: S.s3),
-          Flexible(
-            flex: 4,
-            child: ResumeChip(name: focused.name, onTap: () => controller.setView(AppView.board)),
-          ),
-        ],
-        const Spacer(),
-        PwButton(
+        PwIconButton(
           key: const ValueKey('dash-remeasure'),
-          label: L.dashRemeasure,
           icon: Icons.refresh,
-          kind: ButtonKind.secondary,
+          tooltip: L.dashRemeasure,
           onPressed: onRefresh,
         ),
         const SizedBox(width: 8),
