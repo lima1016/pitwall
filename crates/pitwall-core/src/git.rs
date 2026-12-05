@@ -538,8 +538,28 @@ fn is_ancestor(dir: &Path, a: &str, b: &str) -> bool {
     git(dir, &["merge-base", "--is-ancestor", a, b]).is_some()
 }
 
+/// 합쳐짐을 보는 기준 (DESIGN.md M6.1): 메인 폴더 HEAD, 기본 기준(`origin/HEAD` → `origin/main` …),
+/// `origin/develop`. 메인 폴더가 오래된 브랜치에 있어도 develop 흐름 저장소에서 맞게 본다. 없는 ref는 조상 검사가 false.
+fn merge_targets(main: &Path) -> Vec<String> {
+    let mut targets = vec!["HEAD".to_owned()];
+    targets.extend(default_base(main));
+    targets.push("refs/remotes/origin/develop".to_owned());
+    targets
+}
+
+/// `branch`가 [`merge_targets`] 중 하나에 합쳐졌는지(새 커밋 없음 포함). 기준 브랜치 자체
+/// (`main`·`master`·`develop`, 기준 ref의 마지막 이름)는 합쳐진 것으로 보지 않는다: 정리·지우기 대상이 아니다.
+fn merged_into_base(main: &Path, branch: &str, targets: &[String]) -> bool {
+    let base_name = |t: &String| t.rsplit('/').next() == Some(branch);
+    if ["main", "master", "develop"].contains(&branch) || targets.iter().any(base_name) {
+        return false;
+    }
+    let source = format!("refs/heads/{branch}");
+    targets.iter().any(|t| is_ancestor(main, &source, t))
+}
+
 /// 지워도 잃을 게 없는 worktree 경로. 읽기만 한다.
-/// 메인 폴더·bare·detached가 아니고, `live`가 false고, 브랜치가 메인 폴더 HEAD의 조상이고
+/// 메인 폴더·bare·detached가 아니고, `live`가 false고, 브랜치가 [`merged_into_base`]이고
 /// (합쳐졌거나 새 커밋 없음), 커밋 안 된 변경(추적 안 된 파일 포함)이 없을 때.
 /// [`remove_worktree`]와 같은 판단 함수를 쓴다. 판단할 수 없는 worktree(폴더 없음 등)는 빼고,
 /// `status`는 합쳐진 것에만 부른다.
@@ -558,6 +578,7 @@ pub fn cleanable_worktrees(
         crate::paths::compare_key(&main),
         crate::paths::compare_key(project),
     ];
+    let targets = merge_targets(&main);
     Ok(list
         .into_iter()
         .filter(|w| !w.bare && !main_keys.contains(&crate::paths::compare_key(&w.path)))
@@ -565,7 +586,7 @@ pub fn cleanable_worktrees(
         .filter(|(branch, path)| {
             !live(path)
                 && path.is_dir()
-                && is_ancestor(&main, &format!("refs/heads/{branch}"), "HEAD")
+                && merged_into_base(&main, branch, &targets)
                 && has_changes(path, true) == Ok(false)
         })
         .map(|(_, path)| path)
@@ -576,11 +597,13 @@ pub fn cleanable_worktrees(
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Removed {
     pub branch: String,
-    /// 메인 폴더 HEAD에 이미 합쳐진 브랜치라 지웠다. false면 브랜치는 남아 있다.
+    /// 기준([`merged_into_base`])에 이미 합쳐진 브랜치라 지웠다. false면 브랜치는 남아 있다.
     pub branch_deleted: bool,
 }
 
-/// worktree를 지운다(`--force` 없음). 브랜치는 메인 폴더 HEAD에 합쳐졌을 때만 `branch -d`로 지운다.
+/// worktree를 지운다(`--force` 없음). 브랜치는 [`merged_into_base`]일 때만 지운다:
+/// 메인 폴더 HEAD에 합쳐졌으면 `branch -d`, 다른 기준에만 합쳐졌으면 그 확인을 믿고 `branch -D`
+/// (`-d`는 HEAD·upstream만 보아 develop에 합쳐진 브랜치를 거절한다).
 /// `live_session`이면(그 경로에서 끝나지 않은 세션이 있음) 막는다. 확인은 부르는 쪽이 받는다.
 pub fn remove_worktree(
     project: &Path,
@@ -605,12 +628,17 @@ pub fn remove_worktree(
         &["worktree".as_ref(), "remove".as_ref(), t.path.as_os_str()],
     )?;
     let source = format!("refs/heads/{}", t.branch);
-    let merged = is_ancestor(&t.main, &source, "HEAD");
+    let merged = merged_into_base(&t.main, &t.branch, &merge_targets(&t.main));
     // 합쳐진 브랜치를 못 지웠으면 "안 합쳐서 남김"과 섞지 않고 오류로 알린다. worktree는 이미 지워졌다.
     if merged {
+        let flag = if is_ancestor(&t.main, &source, "HEAD") {
+            "-d"
+        } else {
+            "-D"
+        };
         let deleted = git_checked(
             &t.main,
-            &["branch".as_ref(), "-d".as_ref(), t.branch.as_ref()],
+            &["branch".as_ref(), flag.as_ref(), t.branch.as_ref()],
         );
         if let Err(GitError(why)) = deleted {
             return Err(WorktreeOpError::Blocked(format!(
@@ -1234,6 +1262,42 @@ pub(crate) mod tests {
         let mut got = got;
         got.sort();
         assert_eq!(got, want);
+    }
+
+    /// develop 흐름: 메인 폴더 HEAD(main)에 없어도 `origin/develop`에 합쳐졌으면 정리 가능이고 브랜치도 지운다.
+    /// 기본 브랜치(develop 등)를 체크아웃한 worktree는 정리 가능으로 잡지 않고, 정리해도 그 브랜치는 남긴다.
+    #[test]
+    fn merged_into_origin_develop_counts_as_merged() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repo_with_identity(dir.path());
+        let key = |p: &Path| crate::paths::compare_key(p);
+        let dev = dir.path().join("app-develop");
+        add_worktree(&repo, &dev, "develop").unwrap();
+        let feat = dir.path().join("app-feat");
+        add_worktree(&repo, &feat, "feat").unwrap();
+        commit_file(&feat, "f.txt", "f");
+        run(&dev, &["merge", "-q", "--no-ff", "--no-edit", "feat"]);
+        let dev_head = git(&dev, &["rev-parse", "HEAD"]).unwrap();
+        run(
+            &repo,
+            &["update-ref", "refs/remotes/origin/develop", dev_head.trim()],
+        );
+        assert!(!is_ancestor(&repo, "refs/heads/feat", "HEAD"));
+
+        let got: Vec<String> = cleanable_worktrees(&repo, |_| false)
+            .unwrap()
+            .iter()
+            .map(|p| key(p))
+            .collect();
+        assert!(got.contains(&key(&feat)), "{got:?}");
+        assert!(!got.contains(&key(&dev)), "{got:?}");
+
+        let removed = remove_worktree(&repo, &feat, false).unwrap();
+        assert!(removed.branch_deleted);
+        assert!(!branch_exists(&repo, "feat"));
+        let removed = remove_worktree(&repo, &dev, false).unwrap();
+        assert!(!removed.branch_deleted);
+        assert!(branch_exists(&repo, "develop"));
     }
 
     #[test]
