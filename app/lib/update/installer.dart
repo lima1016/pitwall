@@ -10,7 +10,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
-import 'package:crypto/crypto.dart';
+import 'package:cryptography/dart.dart' show DartSha256;
 
 import 'release.dart';
 
@@ -130,7 +130,9 @@ String? parseSha256(String text) {
   return RegExp(r'^[0-9a-f]{64}$').hasMatch(first) ? first : null;
 }
 
-String sha256Hex(List<int> bytes) => sha256.convert(bytes).toString();
+/// 서명 확인(signature.dart)과 같은 `cryptography` 패키지로 계산한다.
+String sha256Hex(List<int> bytes) =>
+    [for (final b in const DartSha256().hashSync(bytes).bytes) b.toRadixString(16).padLeft(2, '0')].join();
 
 /// zip 항목 이름을 안전한 상대 경로 조각들로 바꾼다. 위험하면 null.
 /// `..`, 빈 이름, 절대 경로(`/`, `\`), 드라이브 문자·스트림(`:`)이 든 이름은 받지 않는다.
