@@ -36,8 +36,8 @@ const SEND_NOW_BYTES: usize = 16 * 1024;
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 /// 서버가 Ping을 보내는 간격. 앱(Dart WebSocket)은 Pong을 저절로 답한다.
 const PING_INTERVAL: Duration = Duration::from_secs(15);
-/// 클라이언트에게서 이만큼 아무것도 오지 않으면 연결을 닫는다. 멈춘 앱이 UI 연결로 남지 않게 한다.
-const CLIENT_SILENCE_LIMIT: Duration = Duration::from_secs(45);
+/// 서버가 보낸 Ping 뒤 이만큼 아무것도(Pong 포함) 오지 않으면 연결을 닫는다. 멈춘 앱이 UI 연결로 남지 않게 한다.
+const PONG_TIMEOUT: Duration = Duration::from_secs(30);
 /// 한 터미널을 그려 둔 화면으로 다시 맞추는(`reset`) 최소 간격.
 const RESYNC_MIN_INTERVAL: Duration = Duration::from_millis(500);
 /// 직렬화한 보드 이벤트를 연결들에 나눠 주는 채널 크기. 밀린 연결은 전체 상태를 다시 받는다.
@@ -195,9 +195,45 @@ async fn send_within<E>(send: impl Future<Output = Result<(), E>>) -> bool {
     matches!(tokio::time::timeout(SEND_TIMEOUT, send).await, Ok(Ok(())))
 }
 
-/// 마지막으로 클라이언트에게서 무엇이든(Pong 포함) 받은 뒤 [`CLIENT_SILENCE_LIMIT`]가 지났는지.
-fn client_silent(heard: Instant, now: Instant) -> bool {
-    now.saturating_duration_since(heard) >= CLIENT_SILENCE_LIMIT
+/// 서버 Ping과 답을 잰다. 보낸 Ping 뒤 [`PONG_TIMEOUT`] 동안 아무것도 오지 않으면 끊는다.
+struct Heartbeat {
+    last_tick: Instant,
+    /// 마지막으로 클라이언트에게서 무엇이든(Pong 포함) 받은 때.
+    heard: Instant,
+    /// 아직 답을 기다리는 가장 이른 Ping을 보낸 때.
+    ping_sent: Option<Instant>,
+}
+
+impl Heartbeat {
+    fn new(now: Instant) -> Self {
+        Heartbeat {
+            last_tick: now,
+            heard: now,
+            ping_sent: None,
+        }
+    }
+
+    fn heard(&mut self, now: Instant) {
+        self.heard = now;
+    }
+
+    /// Ping 틱. true면 Ping을 보내고 이어 가고, false면 연결을 닫는다.
+    fn tick(&mut self, now: Instant) -> bool {
+        let gap = now.saturating_duration_since(self.last_tick);
+        self.last_tick = now;
+        if gap > PING_INTERVAL * 2 {
+            // 절전 등으로 틱 사이가 크게 벌어졌다. 그동안 Pong이 올 틈이 없었으니 다시 잰다.
+            self.ping_sent = Some(now);
+            return true;
+        }
+        match self.ping_sent {
+            Some(sent) if self.heard < sent => now.saturating_duration_since(sent) < PONG_TIMEOUT,
+            _ => {
+                self.ping_sent = Some(now);
+                true
+            }
+        }
+    }
 }
 
 /// attach한 터미널 하나의 전달 작업.
@@ -299,12 +335,11 @@ async fn run(mut socket: WebSocket, st: AppState) {
     let mut attached = Attached::default();
     let mut ping = tokio::time::interval_at(Instant::now() + PING_INTERVAL, PING_INTERVAL);
     ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    // 마지막으로 클라이언트에게서 무엇이든 받은 때.
-    let mut heard = Instant::now();
+    let mut heartbeat = Heartbeat::new(Instant::now());
     loop {
         tokio::select! {
             _ = ping.tick() => {
-                if client_silent(heard, Instant::now()) {
+                if !heartbeat.tick(Instant::now()) {
                     tracing::debug!("websocket client silent; closing");
                     return;
                 }
@@ -335,7 +370,7 @@ async fn run(mut socket: WebSocket, st: AppState) {
             }
             msg = socket.recv() => {
                 // Pong·Ping 포함 무엇이든 오면 살아 있다.
-                heard = Instant::now();
+                heartbeat.heard(Instant::now());
                 match msg {
                     Some(Ok(Message::Text(text))) => {
                         if !handle_client(&mut socket, &st, &text, &out_tx, &mut attached).await {
@@ -883,18 +918,51 @@ mod tests {
         assert!(!send_within(async { Err::<(), ()>(()) }).await);
     }
 
-    /// 아무것도(Pong 포함) 보내지 않는 클라이언트는 [`CLIENT_SILENCE_LIMIT`] 뒤 끊는다. 멈춘 앱이
-    /// UI 연결로 남아 권한 요청이 보드에서 기다리지 않게 한다.
+    /// 서버가 보낸 Ping에 [`PONG_TIMEOUT`] 동안 아무것도(Pong 포함) 오지 않으면 끊는다. 멈춘 앱이
+    /// UI 연결로 남아 권한 요청이 보드에서 기다리지 않게 한다. 답이 오면 끊지 않는다.
     #[test]
-    fn silent_client_is_dropped_after_the_limit() {
-        let heard = Instant::now();
-        assert!(!client_silent(heard, heard + PING_INTERVAL));
-        assert!(!client_silent(heard, heard + PING_INTERVAL * 2));
-        assert!(client_silent(heard, heard + CLIENT_SILENCE_LIMIT));
+    fn unanswered_ping_closes_and_answered_ping_does_not() {
+        let t0 = Instant::now();
+        let mut hb = Heartbeat::new(t0);
+        let t1 = t0 + PING_INTERVAL;
+        assert!(hb.tick(t1), "첫 Ping");
+        hb.heard(t1 + Duration::from_millis(10));
+        assert!(hb.tick(t1 + PING_INTERVAL), "답이 왔다");
+        // 이제 답이 없다.
+        let sent = t1 + PING_INTERVAL;
+        assert!(hb.tick(sent + PING_INTERVAL), "아직 기다린다");
         assert!(
-            CLIENT_SILENCE_LIMIT >= PING_INTERVAL * 3,
-            "Pong이 한두 번 늦어도 끊지 않는다"
+            !hb.tick(sent + PING_INTERVAL * 2),
+            "Ping 뒤 30초 넘게 답이 없다"
         );
+        assert!(PONG_TIMEOUT <= PING_INTERVAL * 2);
+    }
+
+    /// 절전 뒤 깨어난 첫 틱(앞 틱과 간격이 크게 벌어짐)에는 끊지 않고 다시 잰다. 깨어난 직후는 Pong이 올 틈이 없었다.
+    #[test]
+    fn wake_from_sleep_does_not_close() {
+        let t0 = Instant::now();
+        let mut hb = Heartbeat::new(t0);
+        let t1 = t0 + PING_INTERVAL;
+        assert!(hb.tick(t1));
+        // Ping을 보낸 직후 한 시간 잠들었다가 깼다.
+        let woke = t1 + Duration::from_secs(3600);
+        assert!(hb.tick(woke), "깨어난 첫 틱은 끊지 않는다");
+        assert!(
+            hb.tick(woke + PING_INTERVAL),
+            "깨어난 뒤 Ping에 아직 기다린다"
+        );
+        assert!(
+            !hb.tick(woke + PING_INTERVAL * 2),
+            "깨어난 뒤에도 답이 없으면 끊는다"
+        );
+        // 깨어난 뒤 답하면 끊지 않는다.
+        let mut hb = Heartbeat::new(t0);
+        assert!(hb.tick(t1));
+        assert!(hb.tick(woke));
+        hb.heard(woke + Duration::from_secs(1));
+        assert!(hb.tick(woke + PING_INTERVAL));
+        assert!(hb.tick(woke + PING_INTERVAL * 2));
     }
 
     fn board(dir: &std::path::Path) -> Arc<Board> {

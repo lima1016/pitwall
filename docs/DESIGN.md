@@ -237,7 +237,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 - `pty.output` `{ session_id, data(base64), reset?, sizes? }`. `sizes`는 attach·`reset` 때만. `reset: true`면 화면과 보관 출력을 지우고 `data`부터 그린다.
 - 출력 모아 보내기: 서버는 연결·터미널마다 못 보낸 출력을 모아, 그 연결의 보내기 큐(8개)에 자리가 날 때 메시지 하나로 보낸다. 이어지는 출력은 터미널마다 5ms에 한 번, 16KB를 넘으면 바로. 쉬다 온 첫 출력은 바로 보낸다. 못 보낸 출력이 256KB를 넘으면 버리고, 자리가 날 때 화면을 한 번 만들어 `reset`으로 보낸다(터미널마다 0.5초에 한 번까지).
 
-클라이언트 → 서버: `pty.input` `{ session_id, data }`, `pty.resize` `{ session_id, cols, rows }`, `pty.attach` `{ session_id }`, `pty.detach` `{ session_id }`(그 연결 출력 멈춤). 메시지 최대 8 MiB, 넘으면 연결을 닫는다. 서버는 15초마다 Ping을 보내고, 45초 동안 아무것도(Pong 포함) 안 오거나 보내기 하나가 10초를 넘으면 연결을 닫는다.
+클라이언트 → 서버: `pty.input` `{ session_id, data }`, `pty.resize` `{ session_id, cols, rows }`, `pty.attach` `{ session_id }`, `pty.detach` `{ session_id }`(그 연결 출력 멈춤). 메시지 최대 8 MiB, 넘으면 연결을 닫는다. 서버는 15초마다 Ping을 보내고, Ping 뒤 30초 동안 아무것도(Pong 포함) 안 오거나(절전 등으로 틱이 크게 벌어지면 다시 잰다) 보내기 하나가 10초를 넘으면 연결을 닫는다.
 
 세션 객체(`Session`): `id`, `project_id`(null = 미분류), `workspace`, `branch`, `origin`(observed | owned `{ tag }`), `status`, `current_activity`, `last_prompt`, `pending`(Permission `{ request_id?, tool_name, summary }` | Input `{ message }`), `name`, `group`, `context_percent`, `started_at`, `updated_at`. 모르는 필드·상태값에 크래시하지 않는다.
 
@@ -467,7 +467,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-04 | hook은 서버 본문을 넘기지 않고 결정을 다시 만든다 | 영구 허용 필드 주입 방지 |
 | 2026-12-04 | `hook`·`statusline`은 인자 오류도 exit 0 | exit 2는 "막기" |
 | 2026-12-04 | `/ws` 없으면 권한 요청 바로 204 | 매 요청 50초 멈춤 |
-| 2026-12-05 | `/ws` 서버 Ping 15초, 무응답 45초·보내기 10초면 닫음 | 멈춘 앱이 UI 연결로 남았고, 막힌 보내기가 연결을 붙잡았다 |
+| 2026-12-05 | `/ws` 서버 Ping 15초, Ping 뒤 무응답 30초(절전 뒤 다시 잼)·보내기 10초면 닫음 | 멈춘 앱이 UI 연결로 남았고, 막힌 보내기가 연결을 붙잡았다 |
 | 2026-12-04 | git 명령 시간 제한 | blocking 스레드가 잡혔다 |
 | 2026-12-04 | `server.lock` 독점 | 두 서버가 동시에 떴다 |
 | 2026-12-04 | 재연결 3번 실패해도 서버를 다시 띄우지 않음 | 일부러 끈 서버 |
