@@ -599,7 +599,8 @@ class EnStrings extends Strings {
   @override
   final tileRemovable = 'Can free up';
   @override
-  String tileRemovableSub(int files) => 'Checked items · ${_plural(files, '1 file', '$files files')}';
+  String tileRemovableSub(int files, {bool approx = false}) =>
+      'Checked items · ${approx ? '~' : ''}${_plural(files, '1 file', '$files files')}';
   @override
   final tileDisk = 'Disk used';
   @override
@@ -620,6 +621,10 @@ class EnStrings extends Strings {
   final diskOlderThan = 'Files not modified for';
   @override
   final diskPeriod = 'Period';
+  @override
+  final diskHistoryPeriod = 'Checkpoints · history';
+  @override
+  String diskDaysShort(int days) => '${days}d';
   @override
   String diskDays(int days) => '${days}d+';
   @override

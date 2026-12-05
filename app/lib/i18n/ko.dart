@@ -583,7 +583,7 @@ class KoStrings extends Strings {
   @override
   final tileRemovable = '지울 수 있음';
   @override
-  String tileRemovableSub(int files) => '체크한 항목 · 파일 $files개';
+  String tileRemovableSub(int files, {bool approx = false}) => '체크한 항목 · 파일 ${approx ? '~' : ''}$files개';
   @override
   final tileDisk = '디스크 사용';
   @override
@@ -604,6 +604,10 @@ class KoStrings extends Strings {
   final diskOlderThan = '수정한 지 이보다 오래된 파일';
   @override
   final diskPeriod = '기간';
+  @override
+  final diskHistoryPeriod = '체크포인트·대화 기록';
+  @override
+  String diskDaysShort(int days) => '$days일';
   @override
   String diskDays(int days) => '$days일 넘음';
   @override

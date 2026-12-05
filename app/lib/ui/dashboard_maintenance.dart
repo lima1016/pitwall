@@ -13,6 +13,11 @@ import 'dialog_kit.dart';
 
 const _days = [1, 3, 5];
 
+/// 체크포인트·대화 기록 줄의 기간.
+const _historyDays = [1, 3, 5, 7];
+
+String _longDays(int d) => L.diskDays(d);
+
 /// 패널 안 한 줄 문구 (불러오는 중·실패).
 class _Note extends StatelessWidget {
   const _Note(this.text, {this.bad = false});
@@ -59,15 +64,15 @@ class MaintenanceTiles extends StatelessWidget {
         StatTile(
           valueKey: 'tile-removable',
           label: L.tileRemovable,
-          value: scanned ? formatBytes(loader.selectedBytes) : _dash,
+          value: scanned ? approxText(formatBytes(loader.selectedBytes), loader.selectedApproximate) : _dash,
           good: scanned && loader.selectedBytes > 0,
           highlight: loader.lastClean != null,
-          sub: sub(L.tileRemovableSub(loader.selectedFiles)),
+          sub: sub(L.tileRemovableSub(loader.selectedFiles, approx: loader.selectedApproximate)),
         ),
         StatTile(
           valueKey: 'tile-disk',
           label: L.tileDisk,
-          value: scanned ? formatBytes(total) : _dash,
+          value: scanned ? approxText(formatBytes(total), items.any((i) => i.approximate)) : _dash,
           sub: sub(L.tileDiskSub),
         ),
         StatTile(
@@ -91,6 +96,9 @@ class MaintenanceTiles extends StatelessWidget {
 // 디스크
 // ---------------------------------------------------------------------------
 
+/// 서버가 상한에 걸려 세다 멈춘 값이면 앞에 "~" (설명 문장 없이).
+String approxText(String value, bool approximate) => approximate ? '~$value' : value;
+
 class DiskPanel extends StatelessWidget {
   const DiskPanel({super.key = const ValueKey('disk-panel'), required this.loader});
   final MaintenanceLoader loader;
@@ -99,19 +107,54 @@ class DiskPanel extends StatelessWidget {
     final ok = await showConfirm(
       context,
       title: L.diskClean,
-      body: L.diskConfirm(formatBytes(loader.selectedBytes), loader.selectedFiles),
+      body: L.diskConfirm(approxText(formatBytes(loader.selectedBytes), loader.selectedApproximate), loader.selectedFiles),
       confirmLabel: L.diskConfirmOk,
       danger: true,
     );
     if (ok) await loader.clean();
   }
 
+  /// 기간 고르기 한 묶음: 이름 + 칸. 정리하는 동안은 잠근다.
+  /// 좁으면 이름과 칸을 두 줄로 나눈다.
+  Widget _period(
+    Palette p,
+    String label,
+    String key,
+    List<int> options,
+    int value,
+    ValueChanged<int> onChanged, {
+    String Function(int days) text = _longDays,
+  }) => Wrap(
+    crossAxisAlignment: WrapCrossAlignment.center,
+    spacing: S.s2,
+    runSpacing: S.s1,
+    children: [
+      Text(label, style: F.text(size: 12.5, color: p.muted)),
+      IgnorePointer(
+        ignoring: loader.cleaning,
+        child: Opacity(
+          opacity: loader.cleaning ? 0.5 : 1,
+          child: Segmented<int>(
+            value: value,
+            keyPrefix: key,
+            semanticPrefix: L.diskOlderThan,
+            options: [for (final d in options) SegmentOption(d, text(d), id: '$d')],
+            onChanged: onChanged,
+          ),
+        ),
+      ),
+    ],
+  );
+
   /// [선택 항목 정리]가 꺼진 이유. 누를 수 있으면 null.
   String? _disabledReason(Load<DiskScan> disk) {
     if (loader.cleaning) return null; // 버튼이 "정리하는 중…"으로 말한다.
     if (disk is! Loaded<DiskScan>) return null; // 재는 중·실패는 위 줄이 이미 말한다.
     if (loader.checked.isEmpty) return L.diskNothingChecked;
-    if (loader.selectedFiles == 0) return L.diskNothingOld(loader.days);
+    if (loader.selectedFiles == 0) {
+      // 체크한 줄이 모두 체크포인트·대화 기록이면 그 기간으로 말한다.
+      return L.diskNothingOld(loader.checked.every((id) => id.usesHistory) ? loader.historyDays : loader.days);
+    }
     return null;
   }
 
@@ -135,6 +178,21 @@ class DiskPanel extends StatelessWidget {
             ),
           },
           const SizedBox(height: S.s3),
+          // 체크포인트·대화 기록 줄은 기간을 따로 고른다(기본 7일).
+          Align(
+            alignment: Alignment.centerLeft,
+            // 칸이 넷이라 좁은 창에서도 들어가게 짧은 글자("7일")를 쓴다.
+            child: _period(
+              p,
+              L.diskHistoryPeriod,
+              'disk-history-days',
+              _historyDays,
+              loader.historyDays,
+              loader.setHistoryDays,
+              text: L.diskDaysShort,
+            ),
+          ),
+          const SizedBox(height: S.s2),
           // 아래 줄: 기간 고르기 → 결과·안내 → [선택 항목 정리] (고르고 바로 누르게 한 줄에).
           Wrap(
             alignment: WrapAlignment.spaceBetween,
@@ -142,27 +200,7 @@ class DiskPanel extends StatelessWidget {
             spacing: S.s3,
             runSpacing: S.s2,
             children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(L.diskPeriod, style: F.text(size: 12.5, color: p.muted)),
-                  const SizedBox(width: S.s2),
-                  // 정리하는 동안은 잠근다.
-                  IgnorePointer(
-                    ignoring: loader.cleaning,
-                    child: Opacity(
-                      opacity: loader.cleaning ? 0.5 : 1,
-                      child: Segmented<int>(
-                        value: loader.days,
-                        keyPrefix: 'disk-days',
-                        semanticPrefix: L.diskOlderThan,
-                        options: [for (final d in _days) SegmentOption(d, L.diskDays(d), id: '$d')],
-                        onChanged: loader.setDays,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+              _period(p, L.diskPeriod, 'disk-days', _days, loader.days, loader.setDays),
               Wrap(
                 crossAxisAlignment: WrapCrossAlignment.center,
                 spacing: S.s3,
@@ -204,7 +242,9 @@ class DiskPanel extends StatelessWidget {
                   else
                     PwButton(
                       key: const ValueKey('disk-clean'),
-                      label: canClean ? L.diskCleanSized(formatBytes(loader.selectedBytes)) : L.diskClean,
+                      label: canClean
+                          ? L.diskCleanSized(approxText(formatBytes(loader.selectedBytes), loader.selectedApproximate))
+                          : L.diskClean,
                       icon: Icons.delete_outline,
                       kind: ButtonKind.danger,
                       onPressed: canClean ? () => _confirmClean(context) : null,
@@ -232,14 +272,15 @@ class _DiskRow extends StatelessWidget {
     final p = context.pal;
     final on = loader.checked.contains(item.id);
     final share = item.totalBytes == 0 ? 0.0 : (item.removableBytes / item.totalBytes).clamp(0.0, 1.0);
+    String size(int bytes) => approxText(formatBytes(bytes), item.approximate);
     final numbers = item.root == null
         ? L.diskNoFolder
         : [
             // 지울 게 없으면 "0 B / 4.2 GB" 대신 왜 0인지 말한다.
             if (item.removableFiles == 0)
-              L.diskNoneOld(loader.days, formatBytes(item.totalBytes))
+              L.diskNoneOld(loader.periodOf(item.id), size(item.totalBytes))
             else
-              '${formatBytes(item.removableBytes)} / ${formatBytes(item.totalBytes)}',
+              '${size(item.removableBytes)} / ${size(item.totalBytes)}',
             if (_showProtected && item.protectedFiles > 0) L.diskProtected(item.protectedFiles),
           ].join(' · ');
     final name = Text(L.diskItem(item.id), style: F.text(size: 13, weight: 510, color: p.fg));

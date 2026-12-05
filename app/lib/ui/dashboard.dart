@@ -204,7 +204,9 @@ class _DashboardState extends State<Dashboard> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _DashHead(onRefresh: _loader.refresh),
+          // 열 때는 서버 캐시(45초), [다시 재기]만 서버가 다시 잰다.
+          // 재거나 정리하는 중에는 끈다(서버가 409로 거절한다).
+          _DashHead(onRefresh: _loader.measuring ? null : () => _loader.refresh(force: true)),
           const SizedBox(height: 14),
           MaintenanceTiles(loader: _loader),
           const SizedBox(height: _gap),
@@ -218,7 +220,7 @@ class _DashboardState extends State<Dashboard> {
 /// 대시보드 머리줄: 제목 + [새로고침].
 class _DashHead extends StatelessWidget {
   const _DashHead({required this.onRefresh});
-  final VoidCallback onRefresh;
+  final VoidCallback? onRefresh;
 
   @override
   Widget build(BuildContext context) {

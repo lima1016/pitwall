@@ -369,7 +369,7 @@ abstract class Strings {
   String get dashManageTitle;
   String get dashRemeasure;
   String get tileRemovable;
-  String tileRemovableSub(int files);
+  String tileRemovableSub(int files, {bool approx = false});
   String get tileDisk;
   String get tileDiskSub;
   String get tileMemory;
@@ -380,6 +380,8 @@ abstract class Strings {
   String get diskPanel;
   String get diskOlderThan;
   String get diskPeriod;
+  String get diskHistoryPeriod;
+  String diskDaysShort(int days);
   String diskDays(int days);
   String diskItem(DiskItemId id);
   String diskItemHint(DiskItemId id);

@@ -17,7 +17,7 @@ DiskItem item(DiskItemId id, {int removableFiles = 1, int removableBytes = 100, 
   protectedFiles: 0,
   byDays: {
     if (byDays)
-      for (final d in [1, 3, 5])
+      for (final d in id.usesHistory ? [1, 3, 5, 7] : [1, 3, 5])
         d: PeriodCount(days: d, removableBytes: 100 ~/ d, removableFiles: 6 ~/ d, protectedFiles: 0),
   },
 );
@@ -33,9 +33,17 @@ class FakeBackend implements MaintenanceBackend {
   /// 서버가 `by_days`를 보내는지 (옛 서버면 false).
   bool byDays = false;
 
+  /// refresh=1로 부른 횟수.
+  int forced = 0;
+
+  /// 재기마다 받은 history_days.
+  final historyScans = <int>[];
+
   @override
-  Future<DiskScan> diskScan(int days) {
+  Future<DiskScan> diskScan(int days, {int historyDays = 7, bool refresh = false}) {
     scans.add(days);
+    historyScans.add(historyDays);
+    if (refresh) forced++;
     final e = scanError;
     if (e != null) return Future.error(e);
     final h = hold;
@@ -45,9 +53,12 @@ class FakeBackend implements MaintenanceBackend {
 
   Object? cleanErr;
 
+  final cleanedHistory = <int>[];
+
   @override
-  Future<CleanReport> cleanDisk(Set<DiskItemId> ids, int days) async {
+  Future<CleanReport> cleanDisk(Set<DiskItemId> ids, int days, {int historyDays = 7}) async {
     cleaned.add((ids, days));
+    cleanedHistory.add(historyDays);
     final e = cleanErr;
     if (e != null) throw e;
     return const CleanReport(removedFiles: 3, removedBytes: 300, skippedInUse: 1, skippedProtected: 0);
@@ -85,6 +96,52 @@ void main() {
     expect(l.serverMemory, 2048);
     expect(l.appMemory, 4096);
     expect(l.checked, {DiskItemId.claudeCache, DiskItemId.temp, DiskItemId.pitwallBackups});
+  });
+
+  test('열 때는 서버 캐시를 쓰고, refresh(force: true)일 때만 다시 재라고 한다', () async {
+    final b = FakeBackend();
+    final l = MaintenanceLoader(b);
+    await l.refresh();
+    expect(b.forced, 0);
+    await l.refresh(force: true);
+    expect(b.forced, 1);
+    await l.clean();
+    expect(b.forced, 1, reason: '정리 뒤에는 서버가 스스로 다시 잰다');
+  });
+
+  test('재는 중(정리 뒤 다시 재기 포함)에는 measuring이고, 그동안 다시 재기는 무시한다(서버는 409)', () async {
+    final b = FakeBackend()..hold = Completer<DiskScan>();
+    final l = MaintenanceLoader(b);
+    final first = l.refresh();
+    expect(l.measuring, isTrue);
+    await l.refresh(force: true);
+    expect(b.scans, [1], reason: '재는 중에는 보내지 않는다');
+    b.hold!.complete(DiskScan(days: 1, items: [for (final id in DiskItemId.values) item(id)]));
+    await first;
+    expect(l.measuring, isFalse);
+    expect(l.disk, isA<Loaded<DiskScan>>());
+    await l.refresh(force: true);
+    expect(b.forced, 1);
+  });
+
+  test('체크포인트·대화 기록 기간은 따로(기본 7): 바꾸면 그 줄만 바뀌고, 재기·정리에 같이 보낸다', () async {
+    final b = FakeBackend()..byDays = true;
+    final l = MaintenanceLoader(b);
+    expect(l.historyDays, 7);
+    await l.refresh();
+    expect(b.historyScans, [7]);
+    await l.setHistoryDays(3);
+    expect(b.scans, [1], reason: '받아 둔 기간별 셈으로 바꾼다');
+    final after = (l.disk as Loaded<DiskScan>).value;
+    DiskItem row(DiskScan s, DiskItemId id) => s.items.firstWhere((i) => i.id == id);
+    expect(row(after, DiskItemId.claudeTranscripts).removableFiles, 2);
+    expect(row(after, DiskItemId.temp).removableFiles, 6, reason: '다른 줄은 1일 그대로');
+    expect(l.periodOf(DiskItemId.claudeCheckpoints), 3);
+    expect(l.periodOf(DiskItemId.temp), 1);
+    l.toggle(DiskItemId.claudeTranscripts, true);
+    await l.clean();
+    expect(b.cleanedHistory, [3]);
+    expect(b.historyScans.last, 3);
   });
 
   test('기간을 바꾸면 받아 둔 기간별 셈으로 바로 바꾸고 서버에 다시 묻지 않는다', () async {
