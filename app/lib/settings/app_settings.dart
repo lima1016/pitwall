@@ -7,6 +7,7 @@
 // `language`("system" | "ko" | "en", 앱이 읽고 쓴다),
 // `update_check`(bool, 기본 true, 앱이 읽고 쓴다, DESIGN.md M6.6),
 // `jira_views`(`[{ site_id, name, jql }]`, 최대 30, 앱이 읽고 쓴다, DESIGN.md M6.5-J2),
+// `jira_detail_width`(Jira 상세 칸 폭 290~720, 끌어서 정함),
 // `jira_team_boards`(`{ site_id: [board id] }`, 사이트마다 최대 5, 앱이 읽고 쓴다, M6.5-J3),
 // `jira_stalled_statuses`(`{ site_id: [status id] }`, 앱이 읽고 쓴다, M6.5-J3),
 // `notifications`(`needs_permission`/`needs_input`/`done` → bool, 사용자가 설정 창에서 바꾼 값만),
@@ -195,6 +196,19 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore,
   /// pitwall에 저장한 Jira 보기 (`jira_views`, DESIGN.md M6.5-J2). 깨진 항목은 버리고 30개까지.
   @override
   List<JiraSavedView> loadJiraViews() => JiraSavedView.parseList(_read()?['jira_views']);
+
+  /// Jira 상세 칸 폭 (`jira_detail_width`, 290~720). 숫자가 아니거나 범위 밖이면 null.
+  @override
+  double? loadJiraDetailWidth() {
+    final v = _read()?['jira_detail_width'];
+    if (v is! num) return null;
+    final w = v.toDouble();
+    return w >= JiraWorkspaceController.detailMin && w <= JiraWorkspaceController.detailMax ? w : null;
+  }
+
+  /// `jira_detail_width`만 바꾼다(정수로). 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
+  @override
+  Future<void> saveJiraDetailWidth(double width) => _save('jira_detail_width', width.round());
 
   /// `jira_views`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
   @override

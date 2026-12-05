@@ -336,6 +336,19 @@ void main() {
     });
   });
 
+  test('상세 칸 폭은 app_settings.json jira_detail_width 숫자 하나. 범위 밖·깨진 값은 없음', () async {
+    final dir = await Directory.systemTemp.createTemp('pw-jira-width');
+    addTearDown(() => dir.delete(recursive: true));
+    final f = File('${dir.path}/app_settings.json');
+    expect(SettingsStore(f).loadJiraDetailWidth(), isNull);
+    await SettingsStore(f).saveJiraDetailWidth(455.6);
+    expect(SettingsStore(f).loadJiraDetailWidth(), 456);
+    for (final bad in ['"x"', '10', '5000']) {
+      f.writeAsStringSync('{"jira_detail_width": $bad}');
+      expect(SettingsStore(f).loadJiraDetailWidth(), isNull, reason: bad);
+    }
+  });
+
   test('저장한 보기: 추가·이름 바꾸기·지우기가 app_settings.json에 남는다', () async {
     final dir = await Directory.systemTemp.createTemp('pw-jira-views');
     addTearDown(() => dir.delete(recursive: true));
