@@ -3,13 +3,14 @@
 use std::sync::Arc;
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use pitwall_core::events::BoardEvent;
 use pitwall_core::launch::LaunchError;
-use pitwall_core::restore::{ForgetError, LoadOutcome, Restore, ResumeError};
+use pitwall_core::restore::{ForgetError, HistoryError, LoadOutcome, Restore, ResumeError};
 use pitwall_core::session::registry::Board;
+use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::broadcast::error::RecvError;
 
@@ -117,6 +118,53 @@ pub async fn adopt(State(st): State<AppState>, Path(session_id): Path<String>) -
     match blocking(move || restore.adopt(&launcher, &session_id)).await {
         Some(Ok(session)) => {
             tracing::info!(session = %session.id, "observed session adopted");
+            (StatusCode::CREATED, Json(session)).into_response()
+        }
+        Some(Err(e)) => error(resume_status(&e), e),
+        None => internal(),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct HistoryQuery {
+    project_id: Option<String>,
+    path: Option<std::path::PathBuf>,
+}
+
+/// `GET /api/history`: 세션 기록(DESIGN.md M6.3-2). 복원이 꺼져 있으면 빈 목록.
+/// 프롬프트가 들어 있으므로 로그에 남기지 않는다.
+pub async fn history(State(st): State<AppState>, Query(q): Query<HistoryQuery>) -> Response {
+    let Some(restore) = st.restore.clone() else {
+        return Json(json!([])).into_response();
+    };
+    let board = st.board.clone();
+    match blocking(move || restore.history(&board, q.project_id.as_deref(), q.path.as_deref()))
+        .await
+    {
+        Some(Ok(list)) => Json(list).into_response(),
+        Some(Err(e @ HistoryError::ProjectNotFound)) => error(StatusCode::NOT_FOUND, e),
+        None => internal(),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct HistoryResume {
+    cwd: std::path::PathBuf,
+}
+
+/// `POST /api/history/:session_id/resume`: 기록의 대화를 그 폴더에서 owned로 이어서 연다.
+pub async fn resume_history(
+    State(st): State<AppState>,
+    Path(session_id): Path<String>,
+    Json(body): Json<HistoryResume>,
+) -> Response {
+    let Some(restore) = st.restore.clone() else {
+        return error(StatusCode::NOT_FOUND, ResumeError::NotFound);
+    };
+    let launcher = st.launcher.clone();
+    match blocking(move || restore.resume_history(&launcher, &session_id, &body.cwd)).await {
+        Some(Ok(session)) => {
+            tracing::info!(session = %session.id, "session resumed from history");
             (StatusCode::CREATED, Json(session)).into_response()
         }
         Some(Err(e)) => error(resume_status(&e), e),
