@@ -64,7 +64,7 @@ class NotConnectedException implements Exception {
 enum AppView { board, dashboard, jira }
 
 /// 크게 보기 오른쪽 패널 탭.
-enum RightPanelTab { files, worktrees }
+enum RightPanelTab { files, worktrees, history }
 
 typedef RuntimeLoader = RuntimeResult Function();
 
@@ -1472,6 +1472,25 @@ class BoardController extends ChangeNotifier {
 
   /// 마지막 가져오기 실패 문구. 성공하거나 다시 누르면 지운다.
   String? adoptError(String sessionId) => _adoptErrors[sessionId];
+
+  /// 세션 기록 (DESIGN.md M6.3-2). 연결이 없으면 [StateError]. 테스트는 바꿔 끼운다.
+  Future<List<HistoryEntry>> fetchHistory({String? projectId, String? path}) {
+    final api = _api;
+    if (api == null) return Future.error(StateError('not connected'));
+    return api.history(projectId: projectId, path: path);
+  }
+
+  /// 기록에서 [이어서 하기]: 그 폴더에서 `claude --resume <id>`. 성공하면 크게 보기하고 null,
+  /// 실패하면 한 줄 오류 문구. 던지지 않는다.
+  Future<String?> resumeFromHistory(HistoryEntry e) async {
+    try {
+      final s = await _requireApi().resumeHistory(e.sessionId, e.cwd);
+      _sessionCreated(s, null);
+      return null;
+    } on Object catch (err) {
+      return L.resumeFailed(_failure(err));
+    }
+  }
 
   /// [pitwall로 가져오기]: 성공하면 받은 세션 크게 보기, 실패하면 [adoptError]. 던지지 않는다.
   Future<void> adoptSession(Session s) async {

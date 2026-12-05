@@ -151,6 +151,19 @@ abstract class Strings {
 
   /// 오른쪽 패널 파일 탭과 파일 시트.
   String get rpTabFiles;
+
+  /// 오른쪽 패널 기록 탭 (DESIGN.md M6.3-2).
+  String get rpTabHistory;
+  String get historyScopeWorktree;
+  String get historyScopeProject;
+  String get historyScopeAll;
+  String get historySearchHint;
+  String get historyEmpty;
+  String historyLoadFailed(String m);
+  String get historyCopyId;
+  String get historyCopyCommand;
+  String get historyOutsideRoot;
+
   String filesCurrent(String name);
   String get filesNotWorktree;
   String filesLoadFailed(String m);

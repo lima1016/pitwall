@@ -294,6 +294,11 @@ pub fn router(state: AppState) -> Router {
             post(restore::resume),
         )
         .route("/api/sessions/{id}/adopt", post(restore::adopt))
+        .route("/api/history", get(restore::history))
+        .route(
+            "/api/history/{session_id}/resume",
+            post(restore::resume_history),
+        )
         .route("/api/maintenance/disk", get(api::disk_scan))
         .route("/api/maintenance/disk/clean", post(api::disk_clean))
         .route("/api/status", get(api::server_status))

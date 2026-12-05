@@ -9,6 +9,7 @@ import 'package:pitwall_app/api/file_types.dart';
 import 'package:pitwall_app/api/hooks_types.dart';
 import 'package:pitwall_app/api/launch_types.dart';
 import 'package:pitwall_app/api/project_types.dart' show GitSummary, WorktreeRemoved;
+import 'package:pitwall_app/api/restore_types.dart' show HistoryEntry;
 import 'package:pitwall_app/api/runtime.dart';
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/i18n/ko.dart';
@@ -102,6 +103,28 @@ class FakeController extends BoardController {
     contentCalls.add(path);
     final f = onFileContent;
     return f == null ? super.fetchFileContent(projectId, root, path) : f(root, path);
+  }
+
+  /// 세션 기록(M6.3-2): (프로젝트, 폴더) 요청을 기록한다. 없으면 빈 목록.
+  final historyCalls = <(String?, String?)>[];
+  Future<List<HistoryEntry>> Function(String? projectId, String? path)? onHistory;
+
+  @override
+  Future<List<HistoryEntry>> fetchHistory({String? projectId, String? path}) {
+    historyCalls.add((projectId, path));
+    final f = onHistory;
+    return f == null ? Future.value(const []) : f(projectId, path);
+  }
+
+  /// 기록에서 [이어서]: 누른 세션 id. 있으면 이 함수의 결과(오류 문구 또는 null)를 준다.
+  final historyResumed = <String>[];
+  Future<String?> Function(HistoryEntry e)? onResumeHistory;
+
+  @override
+  Future<String?> resumeFromHistory(HistoryEntry e) {
+    historyResumed.add(e.sessionId);
+    final f = onResumeHistory;
+    return f == null ? Future.value(null) : f(e);
   }
 
   /// 정리 가능 worktree 경로(M6.1 "정리 가능 표시"). 없으면 빈 목록.

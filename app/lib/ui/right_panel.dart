@@ -2,6 +2,7 @@
 //
 // 탭: [파일](지금 세션 worktree의 폴더 트리, files_tab.dart), [worktree](그 프로젝트의 worktree 줄 목록:
 // 지금 칸 · 메인 폴더 · 작업 중 · 정리 가능.
+// [기록](pitwall 밖에서 시작한 것까지 Claude 대화 기록, history_tab.dart, M6.3-2).
 // Jira 탭은 두지 않는다 (DESIGN.md M6.5-J2, 2026-12-04).
 // 보드에서는 세션이 없어 [worktree]만 보인다. "전체 세션"이면 모든 프로젝트를 묶어 보인다 (M6.1 "모든 프로젝트 보기").
 // worktree 탭은 이미 있는 git 요약(`GET /api/projects/:id/git`)만 쓴다. 탭은 고른 것만 읽는다.
@@ -27,6 +28,7 @@ import 'common.dart';
 import 'context_chip.dart';
 import 'context_menu.dart';
 import 'files_tab.dart';
+import 'history_tab.dart';
 import 'dialog_kit.dart' show showConfirm;
 import 'new_session_dialog.dart';
 import 'sidebar_tree.dart' show MainFolderBadge;
@@ -172,10 +174,17 @@ class _RightPanelState extends State<RightPanel> {
   /// [파일] 탭 [새로고침] 횟수.
   int _filesReload = 0;
 
+  /// [기록] 탭 [새로고침] 횟수.
+  int _historyReload = 0;
+
   /// [파일] 탭을 한 번이라도 그렸다.
   bool _filesOpened = false;
 
-  bool get _onWorktrees => widget.session == null || c.rightPanelTab == RightPanelTab.worktrees;
+  bool get _onHistory => c.rightPanelTab == RightPanelTab.history;
+  bool get _onWorktrees => !_onHistory && (widget.session == null || c.rightPanelTab == RightPanelTab.worktrees);
+
+  /// [기록] 탭을 한 번이라도 그렸다.
+  bool _historyOpened = false;
 
   /// 합치기·정리 결과 한 줄 (DESIGN.md M6.1). [_opFailed]면 오류 색.
   String? _opMessage;
@@ -491,7 +500,7 @@ class _RightPanelState extends State<RightPanel> {
     _drawn = _signature();
     final p = context.pal;
     final pr = _project;
-    final tab = _onWorktrees ? 1 : 0;
+    final tab = _onHistory ? 2 : (_onWorktrees ? 1 : 0);
     return Container(
       key: const ValueKey('right-panel'),
       width: rightPanelWidth,
@@ -521,11 +530,14 @@ class _RightPanelState extends State<RightPanel> {
                         alignment: Alignment.centerLeft,
                         child: Segmented<RightPanelTab>(
                           keyPrefix: 'right-panel-tab',
-                          value: _onWorktrees ? RightPanelTab.worktrees : RightPanelTab.files,
+                          value: _onHistory
+                              ? RightPanelTab.history
+                              : (_onWorktrees ? RightPanelTab.worktrees : RightPanelTab.files),
                           onChanged: c.setRightPanelTab,
                           options: [
                             SegmentOption(RightPanelTab.files, L.rpTabFiles, id: 'files'),
                             SegmentOption(RightPanelTab.worktrees, L.gitWorktrees, id: 'worktrees'),
+                            SegmentOption(RightPanelTab.history, L.rpTabHistory, id: 'history'),
                           ],
                         ),
                       ),
@@ -543,12 +555,14 @@ class _RightPanelState extends State<RightPanel> {
                   ),
                 if (_loading && _onWorktrees)
                   SizedBox(width: 23, child: Center(child: RunSpinner(color: p.muted)))
-                else if (_key != null)
+                else if (_key != null || _onHistory)
                   PwIconButton(
                     key: const ValueKey('right-panel-refresh'),
                     icon: Icons.refresh,
                     tooltip: L.gitRefresh,
-                    onPressed: _onWorktrees ? _load : () => setState(() => _filesReload++),
+                    onPressed: _onWorktrees
+                        ? _load
+                        : (_onHistory ? () => setState(() => _historyReload++) : () => setState(() => _filesReload++)),
                   ),
                 if (widget.showCollapse)
                   PwIconButton(
@@ -568,6 +582,7 @@ class _RightPanelState extends State<RightPanel> {
               children: tickOnlyVisible(tab, keyPrefix: 'rp-tab-ticker', [
                 _filesOpened || !_onWorktrees ? _files(context, pr) : const SizedBox.shrink(),
                 _onWorktrees ? _body(context, pr) : const SizedBox.shrink(),
+                _historyOpened || _onHistory ? _history() : const SizedBox.shrink(),
               ]),
             ),
           ),
@@ -844,6 +859,16 @@ class _RightPanelState extends State<RightPanel> {
       );
     }
     return FilesTab(controller: c, projectId: id, session: session, reload: _filesReload);
+  }
+
+  Widget _history() {
+    _historyOpened = true;
+    return HistoryTab(
+      controller: c,
+      projectId: widget.allProjects ? null : widget.projectId,
+      session: widget.session,
+      reload: _historyReload,
+    );
   }
 
   Widget _line(BuildContext context, String text, Color color) => Padding(
