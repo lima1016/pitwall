@@ -11,7 +11,7 @@ import '../i18n/strings.dart';
 import '../theme/tokens.dart';
 import 'beat.dart';
 
-/// 작업 중 고리 (목업 `.spin`): 오른쪽 1/4이 빈 고리가 천천히 돈다.
+/// 불러오는 중 고리 (목업 `.spin`): 오른쪽 1/4이 빈 고리가 천천히 돈다. 세션 상태는 [StatusGlyph](돌지 않음)로 보인다.
 /// 매 vsync가 아니라 [steps]단계로 끊어 돈다: 9px 고리 하나 때문에 창 전체를 초당 60번
 /// 다시 그리지 않게 한다(DESIGN.md 13장 2026-12-01). 단계 사이에는 프레임을 요청하지 않는다.
 /// 화면의 모든 고리가 시계 하나([_SpinClock])를 같이 쓰고, 그 시계는 펫과 같은 박자([Beat])에 맞춰 돈다:
@@ -204,20 +204,32 @@ class StatusGlyph extends StatelessWidget {
   final Status status;
   final double size;
 
+  /// 상태마다 모양이 다른 정지 아이콘 (2026-12-05 사용자 결정: 돌지 않고 모양으로 알아본다).
+  /// 준비됨 ▶, 작업 중 번개, 승인 대기 방패, 입력 대기 말풍선, 응답 완료 체크, 종료됨 결승 깃발, 실패 ✕, 중지됨 ■.
+  static IconData? iconOf(Status s) => switch (s) {
+    Status.starting => Icons.play_arrow_rounded,
+    Status.working => Icons.bolt_rounded,
+    Status.needsPermission => Icons.shield_outlined,
+    Status.needsInput => Icons.chat_bubble_outline,
+    Status.idle => Icons.check_rounded,
+    Status.ended => Icons.sports_score_rounded,
+    Status.failed => Icons.close_rounded,
+    Status.stopped => Icons.stop_rounded,
+    Status.unknown => null,
+  };
+
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    return switch (status) {
-      Status.idle || Status.ended => Icon(Icons.check, size: size, color: p.ok),
-      Status.failed => Icon(Icons.error_outline, size: size, color: p.bad),
-      Status.stopped => Icon(Icons.stop_circle_outlined, size: size, color: p.muted),
-      final st => SizedBox.square(
-        dimension: size,
-        child: Center(
-          child: Container(width: 6, height: 6, decoration: BoxDecoration(color: p.status(st), shape: BoxShape.circle)),
-        ),
+    final icon = iconOf(status);
+    return SizedBox.square(
+      dimension: size,
+      child: Center(
+        child: icon == null
+            ? Container(width: 6, height: 6, decoration: BoxDecoration(color: p.status(status), shape: BoxShape.circle))
+            : Icon(icon, size: size, color: p.status(status)),
       ),
-    };
+    );
   }
 }
 

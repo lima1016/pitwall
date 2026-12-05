@@ -99,7 +99,7 @@ class JiraSessionChip extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Container(width: 7, height: 7, decoration: BoxDecoration(color: p.status(s.status), shape: BoxShape.circle)),
+                  StatusGlyph(s.status, size: 10),
                   const SizedBox(width: 5),
                   Flexible(
                     child: Text(
@@ -147,7 +147,7 @@ class JiraSessionBanner extends StatelessWidget {
         ),
         child: Row(
           children: [
-            Container(width: 7, height: 7, decoration: BoxDecoration(color: p.status(s.status), shape: BoxShape.circle)),
+            StatusGlyph(s.status, size: 11),
             const SizedBox(width: 7),
             Expanded(
               child: Text(

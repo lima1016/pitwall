@@ -4,14 +4,12 @@ import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/main.dart' show themeFor;
 import 'package:pitwall_app/pet/pet_figure.dart';
 import 'package:pitwall_app/pet/pet_mood.dart';
 import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/beat.dart';
 import 'package:pitwall_app/ui/common.dart';
-import 'package:pitwall_app/ui/session_card.dart';
 
 Future<void> pumpBoth(WidgetTester tester) async {
   tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures();
@@ -20,7 +18,7 @@ Future<void> pumpBoth(WidgetTester tester) async {
       theme: themeFor(Palette.dark),
       home: const Column(
         children: [
-          StatusPill(Status.working),
+          RunSpinner(color: Color(0xFFBD93F9)),
           PetFigure(mood: PetMood.working, art: null, size: 64),
         ],
       ),
