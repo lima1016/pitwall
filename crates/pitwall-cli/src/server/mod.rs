@@ -1522,7 +1522,25 @@ mod tests {
         }
     }
 
-    /// WebSocket 터미널: attach → 입력 → 출력, 새로 연결하면 링버퍼로 화면 복원.
+    /// 그 세션의 첫 `pty.output` 메시지.
+    async fn first_output(ws: &mut Ws, session_id: &str) -> serde_json::Value {
+        use futures_util::StreamExt;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        loop {
+            let msg = tokio::time::timeout_at(deadline, ws.next())
+                .await
+                .expect("timeout waiting for pty.output")
+                .unwrap()
+                .unwrap();
+            let Ok(text) = msg.to_text() else { continue };
+            let v: serde_json::Value = serde_json::from_str(text).unwrap();
+            if v["type"] == "pty.output" && v["session_id"] == session_id {
+                return v;
+            }
+        }
+    }
+
+    /// WebSocket 터미널: attach → 입력 → 출력, 새로 연결하면 그려 둔 화면으로 복원.
     #[tokio::test]
     async fn websocket_pty_attach_input_and_restore() {
         let dir = tempfile::tempdir().unwrap();
@@ -1564,10 +1582,19 @@ mod tests {
         .await;
         read_output_until(&mut ws, &id, "7234").await;
 
-        // 새로고침: 새 연결에서 attach하면 링버퍼가 먼저 온다.
+        // 새로고침: 새 연결에서 attach하면 그려 둔 화면이 먼저, `reset`으로 한 메시지에 온다.
         let mut ws2 = connect_ws(port).await;
         ws_send(&mut ws2, json!({"type": "pty.attach", "session_id": id})).await;
-        read_output_until(&mut ws2, &id, "7234").await;
+        let first = first_output(&mut ws2, &id).await;
+        assert_eq!(first["reset"], true);
+        assert_eq!(first["sizes"][0]["offset"], 0);
+        let data = {
+            use base64::Engine;
+            base64::engine::general_purpose::STANDARD
+                .decode(first["data"].as_str().unwrap())
+                .unwrap()
+        };
+        assert!(String::from_utf8_lossy(&data).contains("7234"));
 
         // 첫 hook으로 id가 바뀌어도 같은 터미널이 이어진다. 출력에는 새 id를 쓴다.
         let tag = session.origin.tag().unwrap();
@@ -1598,7 +1625,7 @@ mod tests {
     }
 
     /// 오래 켜 두기 (DESIGN.md M6.7): detach 뒤에는 그 터미널 출력이 오지 않고,
-    /// 다시 attach하면 그 사이 출력까지 링버퍼로 온다.
+    /// 다시 attach하면 그 사이 출력까지 그려 둔 화면으로 온다.
     #[tokio::test]
     async fn websocket_pty_detach_stops_output_until_attach() {
         use futures_util::StreamExt;
@@ -1679,7 +1706,7 @@ mod tests {
             "detach 뒤 출력: {after_detach:?}"
         );
 
-        // 다시 attach하면 링버퍼부터 온다.
+        // 다시 attach하면 그려 둔 화면부터 온다.
         ws_send(&mut ws, json!({"type": "pty.attach", "session_id": id})).await;
         read_output_until(&mut ws, &id, "3345").await;
 
