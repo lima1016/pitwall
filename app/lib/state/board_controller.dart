@@ -1041,8 +1041,9 @@ class BoardController extends ChangeNotifier {
     if (changed) {
       _checkAutoDismiss();
       if (activityOnly) {
+        // 활동 글자만 바뀌었다: 그 글자를 그리는 곳([activity])만 깨운다. 전체 알림(펫·데스크톱 알림·안내 등
+        // notifyListeners 구독자)은 상태가 바뀔 때만 필요하다(세션이 많으면 이벤트마다 O(N)으로 돌았다).
         _activity.ping();
-        _notify(shell: false, content: false);
       } else {
         _notify();
       }
