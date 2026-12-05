@@ -90,7 +90,7 @@ M6.3·M6.9가 쓰는 위치:
 - **실행**: `PATH`의 `claude`(Windows `PATHEXT`)를 workspace에서 `claude --settings <session-hooks.json> [-- "<첫 지시>"]`로. 첫 지시 바로 앞에 `--`를 넣어 `-`로 시작하는 지시도 옵션으로 읽히지 않게 한다(`--`는 늘 마지막 인자 앞). `.cmd`/`.bat`이면 인자에 `" % ^ & | < > ! ( )`·줄바꿈이 있으면 오류.
 - 환경: 서버 환경을 물려주되 부모 Claude 세션 변수(`pty::PARENT_SESSION_ENV`)를 뺀다. 넣는 것: `PITWALL_SESSION_TAG=<uuid>`, 세션 hook이면 `PITWALL_SESSION_HOOKS=1`.
 - 첫 출력 `ESC[6n`은 서버가 떼고 `ESC[1;1R`로 답한다. 상태는 owned도 hook으로만.
-- **출력**: 바이트 그대로 `pty.output`. 서버가 화면을 그려 두고(`term_screen`, 밀려난 줄 1 MiB) attach 때 `reset`으로 보낸다. **입력**: PTY마다 큐 256조각, 차면 버린다.
+- **출력**: 바이트 그대로 `pty.output`. 서버가 화면을 그려 두고(`term_screen`, 밀려난 줄 1 MiB) attach 때 `reset`으로 보낸다. **입력**: PTY마다 큐 256조각·16 MiB, 차면 버린다.
 - **종료**: 중지는 `stopped`로 바꾼 뒤 직접 자식을 죽인다. 끝난 PTY는 최근 16개. 세션을 지우면 PTY도 지운다.
 - **묶기**: `pitwall hook`은 tag를 헤더 `X-Pitwall-Session-Tag`로 보낸다(uuid 아님·모르는 tag는 observed). 첫 hook 전 id는 tag 문자열, 첫 hook에서 `session.removed`(옛 id) + `session.upserted`(새 id). 클라이언트는 `origin.tag`로 잇는다.
   - 끝난 뒤 같은 tag의 새 id는 다시 묶고, 살아 있는데 다른 id면(하위 claude) observed. `source: clear`는 살아 있어도 다시 묶고 옛 id hook은 버린다. `source: resume`이고 `last_prompt`가 없으면 다시 묶는다 [확인 필요].
@@ -237,9 +237,9 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 - `jira.notice` `{ notice: { site_id, kind: "assigned"|"mentioned", issue_key, summary, actor, excerpt?, url, key, at?, status? } }`. `status` = `{ name, category }`, `excerpt`는 댓글 앞 80자(로그 금지)
 - `jira.unread` `{ count }`
 - `pty.output` `{ session_id, data(base64), reset?, sizes? }`. `sizes`는 attach·`reset` 때만. `reset: true`면 화면과 보관 출력을 지우고 `data`부터 그린다.
-- 출력 모아 보내기: 서버는 연결·터미널마다 못 보낸 출력을 모아, 그 연결의 보내기 큐(8개)에 자리가 날 때 메시지 하나로 보낸다. 이어지는 출력은 터미널마다 5ms에 한 번, 16KB를 넘으면 바로. 쉬다 온 첫 출력은 바로 보낸다. 못 보낸 출력이 256KB를 넘으면 버리고 화면을 `reset`으로 보낸다.
+- 출력 모아 보내기: 서버는 연결·터미널마다 못 보낸 출력을 모아, 그 연결의 보내기 큐(8개)에 자리가 날 때 메시지 하나로 보낸다. 이어지는 출력은 터미널마다 5ms에 한 번, 16KB를 넘으면 바로. 쉬다 온 첫 출력은 바로 보낸다. 못 보낸 출력이 256KB를 넘으면 버리고, 자리가 날 때 화면을 한 번 만들어 `reset`으로 보낸다(터미널마다 0.5초에 한 번까지).
 
-클라이언트 → 서버: `pty.input` `{ session_id, data }`, `pty.resize` `{ session_id, cols, rows }`, `pty.attach` `{ session_id }`, `pty.detach` `{ session_id }`(그 연결 출력 멈춤). 메시지 최대 8 MiB, 넘으면 연결을 닫는다.
+클라이언트 → 서버: `pty.input` `{ session_id, data }`, `pty.resize` `{ session_id, cols, rows }`, `pty.attach` `{ session_id }`, `pty.detach` `{ session_id }`(그 연결 출력 멈춤). 메시지 최대 8 MiB, 넘으면 연결을 닫는다. 서버는 15초마다 Ping을 보내고, Ping 뒤 30초 동안 아무것도(Pong 포함) 안 오거나(절전 등으로 틱이 크게 벌어지면 다시 잰다) 보내기 하나가 10초를 넘으면 연결을 닫는다.
 
 세션 객체(`Session`): `id`, `project_id`(null = 미분류), `workspace`, `branch`, `origin`(observed | owned `{ tag }`), `status`, `current_activity`, `last_prompt`, `pending`(Permission `{ request_id?, tool_name, summary }` | Input `{ message }`), `name`, `group`, `context_percent`, `started_at`, `updated_at`. 모르는 필드·상태값에 크래시하지 않는다.
 
@@ -425,6 +425,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-01 | 지운 tag 64개 기억, `source = clear`면 다시 묶음 | 유령 observed, hook 순서 비보장 |
 | 2026-12-01 | `last_prompt` 300자, 툴팁에만 | upsert 크기 |
 | 2026-12-01 | PTY 입력 큐 256, 차면 버림 | 막힌 쓰기가 연결 전체를 멈춤 |
+| 2026-12-05 | PTY 입력 큐에 바이트 상한 16 MiB | 256조각 × 8 MiB = 2 GiB까지 쌓였다 |
 | 2026-12-01 | 오래 켜 두기 상한(PTY 16, observed 30, 5초 detach, 로그 1개 회전) | 끝없이 쌓임 |
 | 2026-12-05 | SessionEnd 없는 observed는 6시간 뒤 빼고 100개까지, 상태는 안 바꿈 | 창을 닫으면 끝없이 남았다. `ended`로 바꾸면 살아 있던 세션의 다음 hook을 못 받음 |
 | 2026-12-01 | 앱 성능 2차: `RepaintBoundary`, 펫 비트맵 굽기 | 펫이 터미널을 칠함 |
@@ -463,6 +464,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-05 | 링버퍼 대신 화면 보관(1 MiB), 앱 스크롤백 1만 줄 | 원본은 다시 그리기라 대화가 잘림 |
 | 2026-12-05 | 앱 터미널 reflow 끔 | 크기 바뀌면 줄이 겹침 |
 | 2026-12-04 | `pty.output`은 JSON + base64 유지, 서버가 모아 보냄 | 원인은 89바이트마다 보낸 서버(CPU 52초 → 15초) |
+| 2026-12-05 | `reset` 화면은 자리가 날 때 한 번·0.5초 간격, blocking 스레드에서 만듦(내용 같음) | 느린 연결에 256KB마다 화면을 다시 만들어 쌓았다 |
 | 2026-12-02 | 업데이트 준비·적용 분리, 미리 자동으로 받지 않음 | 원치 않는 때 세션 종료 |
 | 2026-12-02 | 렌더러 Skia 고정 | 메모리·GPU. 유지 기간 [확인 필요] |
 | 2026-12-03 | 브랜치 기본값은 서킷 이름, 기준 `origin/HEAD` 우선(fetch 없음) | 짧은 이름, 다른 브랜치 커밋 방지 |
@@ -474,6 +476,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-04 | hook은 서버 본문을 넘기지 않고 결정을 다시 만든다 | 영구 허용 필드 주입 방지 |
 | 2026-12-04 | `hook`·`statusline`은 인자 오류도 exit 0 | exit 2는 "막기" |
 | 2026-12-04 | `/ws` 없으면 권한 요청 바로 204 | 매 요청 50초 멈춤 |
+| 2026-12-05 | `/ws` 서버 Ping 15초, Ping 뒤 무응답 30초(절전 뒤 다시 잼)·보내기 10초면 닫음 | 멈춘 앱이 UI 연결로 남았고, 막힌 보내기가 연결을 붙잡았다 |
 | 2026-12-05 | hook 300 ms, 권한 요청 전 health 300 ms 확인 | 멈춘 서버에서 도구 호출마다 2초, 권한마다 55초 |
 | 2026-12-05 | hook·statusline은 pid의 이미지 이름(`pitwall.exe`)과 포트 소유 pid를 본 뒤 토큰을 보냄 | 남은 `runtime.json` 포트를 다른 프로그램이 들으면 토큰이 샜다 |
 | 2026-12-04 | git 명령 시간 제한 | blocking 스레드가 잡혔다 |
