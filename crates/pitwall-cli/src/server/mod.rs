@@ -28,7 +28,7 @@ use pitwall_core::session::registry::Board;
 
 use crate::runtime::{self, Runtime};
 
-/// 변경 사항을 모아 UI로 보내는 간격 (PreToolUse 디바운스).
+/// 첫 변경 뒤 모아서 UI로 보내기까지 기다리는 시간 (PreToolUse 디바운스).
 const FLUSH_EVERY: Duration = Duration::from_millis(250);
 const STALE_CHECK_EVERY: Duration = Duration::from_secs(60);
 
@@ -466,9 +466,11 @@ fn remove_runtime_if_ours(path: &std::path::Path, pid: u32) -> bool {
 fn spawn_background(board: Arc<Board>) {
     let b = board.clone();
     tokio::spawn(async move {
-        let mut t = tokio::time::interval(FLUSH_EVERY);
+        // 보낼 변경이 생길 때만 깨고, [`FLUSH_EVERY`] 모았다가 한 번에 보낸다(쉴 때는 돌지 않는다).
+        let changes = b.changes();
         loop {
-            t.tick().await;
+            changes.notified().await;
+            tokio::time::sleep(FLUSH_EVERY).await;
             b.flush();
         }
     });

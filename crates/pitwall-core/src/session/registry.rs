@@ -96,7 +96,7 @@ struct Inner {
     roots_at: Option<std::time::Instant>,
     sessions: HashMap<SessionId, Session>,
     /// 아직 UI로 보내지 않은 변경. `flush`가 모아서 보낸다 (PreToolUse 디바운스).
-    dirty: HashSet<SessionId>,
+    dirty: Dirty,
     /// 보드 응답을 기다리는 권한 요청. 키는 request_id.
     /// 항상 어떤 세션의 `pending` request_id와 짝이다. `pending`에서 빠지면 함께 버린다.
     waiters: HashMap<Uuid, oneshot::Sender<Decision>>,
@@ -105,6 +105,28 @@ struct Inner {
     /// owned 세션이 다른 id로 옮겨 가며 놓은 옛 Claude `session_id`. 이 id의 늦은 hook은 버린다.
     /// 최근 [`RELEASED_IDS`]개.
     released: VecDeque<SessionId>,
+}
+
+/// 보낼 변경 목록. 넣을 때마다 flush 쪽을 깨운다([`Board::changes`]).
+#[derive(Default)]
+struct Dirty {
+    ids: HashSet<SessionId>,
+    wake: Arc<tokio::sync::Notify>,
+}
+
+impl Dirty {
+    fn insert(&mut self, id: SessionId) {
+        self.ids.insert(id);
+        self.wake.notify_one();
+    }
+
+    fn remove(&mut self, id: &str) {
+        self.ids.remove(id);
+    }
+
+    fn drain(&mut self) -> impl Iterator<Item = SessionId> + '_ {
+        self.ids.drain()
+    }
 }
 
 impl Inner {
@@ -226,7 +248,7 @@ impl Board {
                 roots,
                 roots_at: Some(std::time::Instant::now()),
                 sessions: HashMap::new(),
-                dirty: HashSet::new(),
+                dirty: Dirty::default(),
                 waiters: HashMap::new(),
                 retired: VecDeque::new(),
                 released: VecDeque::new(),
@@ -1058,6 +1080,12 @@ impl Board {
         }
     }
 
+    /// 보낼 변경이 생기면 깨는 신호. 서버는 이것을 기다렸다가 잠깐 모은 뒤 [`Board::flush`]한다.
+    /// 기다리는 쪽이 없을 때 생긴 변경도 한 번 남아 있다가 깨운다.
+    pub fn changes(&self) -> Arc<tokio::sync::Notify> {
+        self.lock().dirty.wake.clone()
+    }
+
     /// 모아 둔 변경을 이벤트로 보낸다. 보낸 개수를 돌려준다.
     pub fn flush(&self) -> usize {
         let sessions: Vec<Session> = {
@@ -1136,6 +1164,17 @@ impl Board {
             .sessions
             .values()
             .any(|s| matches!(s.origin, Origin::Owned { .. }) && !s.status.is_terminal())
+    }
+
+    /// 끝나지 않은 owned 세션 중 프로젝트에 속한 것의 (프로젝트 id, 작업 폴더). 세션 전체를 복제하지 않는다
+    /// (빌드 결과 복사가 1초마다 부른다).
+    pub fn live_owned_workspaces(&self) -> Vec<(crate::project::ProjectId, PathBuf)> {
+        self.lock()
+            .sessions
+            .values()
+            .filter(|s| matches!(s.origin, Origin::Owned { .. }) && !s.status.is_terminal())
+            .filter_map(|s| Some((s.project_id.clone()?, s.workspace.clone())))
+            .collect()
     }
 
     /// 세션 목록. 최근 갱신 순. `project`가 있으면 그 프로젝트만.
@@ -1412,6 +1451,25 @@ mod tests {
         let s = &b.projects()[0];
         assert_eq!(s.session_count, 2);
         assert_eq!(s.waiting_count, 1);
+    }
+
+    /// 보낼 변경이 생기면 flush 쪽을 깨운다. 변경이 없으면 깨우지 않는다 (서버가 250ms마다 돌지 않게).
+    #[tokio::test]
+    async fn changes_wake_the_flusher() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let wake = b.changes();
+        let quiet = tokio::time::timeout(Duration::from_millis(50), wake.notified()).await;
+        assert!(quiet.is_err(), "변경이 없는데 깨웠다");
+        b.handle_hook(
+            HookKind::SessionStart,
+            &payload("s1", dir.path()),
+            Utc::now(),
+        );
+        tokio::time::timeout(Duration::from_secs(1), wake.notified())
+            .await
+            .expect("변경이 있으면 깨운다");
+        assert_eq!(b.flush(), 1);
     }
 
     #[test]
