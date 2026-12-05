@@ -406,10 +406,7 @@ mod tests {
         s.feed(b"boom");
         assert_eq!(s.size(), (20, 5));
         assert_eq!(s.history_bytes(), kept, "남긴 줄은 그대로");
-        s.feed(
-            b"after
-",
-        );
+        s.feed(b"after\r\n");
         let got = lines(&replay(&s));
         assert!(got.contains(&"line 0".to_owned()));
         assert!(got.contains(&"after".to_owned()));

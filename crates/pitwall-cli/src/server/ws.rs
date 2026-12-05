@@ -32,6 +32,8 @@ const OUTPUT_QUEUE: usize = 8;
 const SEND_INTERVAL: Duration = Duration::from_millis(5);
 /// 모인 출력이 이만큼이면 간격을 기다리지 않고 보낸다.
 const SEND_NOW_BYTES: usize = 16 * 1024;
+/// 한 터미널을 그려 둔 화면으로 다시 맞추는(`reset`) 최소 간격.
+const RESYNC_MIN_INTERVAL: Duration = Duration::from_millis(500);
 /// 직렬화한 보드 이벤트를 연결들에 나눠 주는 채널 크기. 밀린 연결은 전체 상태를 다시 받는다.
 const FEED_CAPACITY: usize = 256;
 
@@ -316,23 +318,33 @@ async fn run(mut socket: WebSocket, st: AppState) {
 
 /// 터미널 출력을 연결의 보내기 큐로 넘기는 작업 (DESIGN.md 6.2 "출력 모아 보내기").
 /// 조각마다 메시지를 만들지 않고, 큐에 자리가 날 때까지 온 조각을 모아 한 메시지로 보낸다.
-/// 못 보낸 출력이 [`RESYNC_BEHIND`]를 넘거나 실시간 채널이 밀리면(Lagged) 그것을 버리고
-/// `resync`로 그려 둔 화면과 새 구독을 다시 받아 `reset`으로 보낸다.
+/// 못 보낸 출력이 [`RESYNC_BEHIND`]를 넘거나 실시간 채널이 밀리면(Lagged) 그것을 버리고, 큐에 자리가 날 때
+/// `resync`로 그려 둔 화면과 새 구독을 한 번 받아 `reset`으로 보낸다. 그때까지 온 출력은 버린다.
+/// 다시 맞추기는 터미널마다 [`RESYNC_MIN_INTERVAL`]에 한 번까지다 (느린 연결에 화면을 거듭 만들어 쌓지 않게).
 fn forward(
     mut live: broadcast::Receiver<Arc<[u8]>>,
     id: watch::Receiver<String>,
     out: mpsc::Sender<String>,
-    resync: impl Fn() -> Option<Attachment> + Send + 'static,
+    resync: impl Fn() -> Option<Attachment> + Send + Sync + 'static,
 ) -> JoinHandle<()> {
+    let resync = Arc::new(resync);
     tokio::spawn(async move {
         let mut pending = Pending::default();
         // 마지막 메시지를 보낸 때. 쉬다가 온 출력(키 입력 되울림)은 바로 보낸다.
         let mut sent_at: Option<Instant> = None;
+        // true면 많이 밀려 그려 둔 화면으로 다시 맞춰야 한다. 그동안은 출력을 받지 않는다.
+        let mut stale = false;
+        let mut resynced_at: Option<Instant> = None;
         loop {
-            // 출력이 이어지는 동안은 [SEND_INTERVAL]에 한 번만 보낸다(그동안 온 조각을 모은다).
-            let wait = sent_at
-                .map(|t| t + SEND_INTERVAL)
-                .filter(|due| pending.data.len() < SEND_NOW_BYTES && *due > Instant::now());
+            let wait = if stale {
+                resynced_at.map(|t| t + RESYNC_MIN_INTERVAL)
+            } else {
+                // 출력이 이어지는 동안은 [SEND_INTERVAL]에 한 번만 보낸다(그동안 온 조각을 모은다).
+                sent_at
+                    .map(|t| t + SEND_INTERVAL)
+                    .filter(|_| pending.data.len() < SEND_NOW_BYTES)
+            }
+            .filter(|due| *due > Instant::now());
             let ready = async {
                 if let Some(due) = wait {
                     tokio::time::sleep_until(due).await;
@@ -340,33 +352,43 @@ fn forward(
                 out.reserve().await
             };
             tokio::select! {
-                // 자리가 났으면 모인 것부터 보낸다.
+                // 자리가 났으면 모인 것(또는 다시 맞출 화면)부터 보낸다.
                 biased;
-                permit = ready, if !pending.data.is_empty() => {
+                permit = ready, if stale || !pending.data.is_empty() => {
                     let Ok(permit) = permit else { return };
-                    if let Some(text) = pending.take(&id.borrow()) {
+                    let text = if stale {
+                        let current = id.borrow().clone();
+                        let Some((text, fresh)) = snapshot_message(&resync, current).await else {
+                            return;
+                        };
+                        live = fresh;
+                        stale = false;
+                        resynced_at = Some(Instant::now());
+                        text
+                    } else {
+                        pending.take(&id.borrow())
+                    };
+                    if let Some(text) = text {
                         permit.send(text);
                         sent_at = Some(Instant::now());
                     }
                 }
-                chunk = live.recv() => match chunk {
+                chunk = live.recv(), if !stale => match chunk {
                     Ok(chunk) => {
                         pending.push(&chunk);
                         if pending.behind > RESYNC_BEHIND {
                             // 많이 밀렸다. 놓친 출력 대신 그려 둔 화면으로 다시 맞춘다.
                             tracing::debug!(behind = pending.behind, "pty output behind; resending screen snapshot");
-                            if !pending.resync(&resync, &mut live) {
-                                return;
-                            }
+                            pending = Pending::default();
+                            stale = true;
                         }
                     }
                     Err(RecvError::Lagged(n)) => {
                         // 놓친 출력을 건너뛰면 xterm 상태(대체 화면, 커서, 색)가 어긋난다.
                         // attach처럼 그려 둔 화면부터 다시 보내고 클라이언트가 화면을 지우게 한다.
                         tracing::debug!(skipped = n, "pty output lagged; resending screen snapshot");
-                        if !pending.resync(&resync, &mut live) {
-                            return;
-                        }
+                        pending = Pending::default();
+                        stale = true;
                     }
                     Err(RecvError::Closed) => {
                         // PTY가 끝났다. 모인 것은 보내고 끝낸다.
@@ -382,13 +404,38 @@ fn forward(
     })
 }
 
+/// 그려 둔 화면을 다시 받아 `reset` 메시지와 새 구독으로 만든다. PTY가 없어졌으면 None.
+/// 화면 만들기(출력 잠금 안)와 base64·JSON은 오래 걸릴 수 있어(최대 1 MiB 남짓) 비동기 작업 스레드가 아니라
+/// blocking 스레드에서 한다. 보내는 내용은 attach와 같다.
+async fn snapshot_message<R>(
+    resync: &Arc<R>,
+    id: String,
+) -> Option<(Option<String>, broadcast::Receiver<Arc<[u8]>>)>
+where
+    R: Fn() -> Option<Attachment> + Send + Sync + 'static,
+{
+    let resync = resync.clone();
+    tokio::task::spawn_blocking(move || {
+        let again = resync()?;
+        Some((reset_message(&id, &again), again.live))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// 그려 둔 화면을 `reset` 메시지로. 화면이 비었으면 None.
+fn reset_message(id: &str, a: &Attachment) -> Option<String> {
+    if a.backlog.is_empty() {
+        return None;
+    }
+    output_message(id, &a.backlog, true, &a.sizes)
+}
+
 /// 한 터미널의 아직 보내지 않은 출력.
 #[derive(Default)]
 struct Pending {
     data: Vec<u8>,
-    /// true면 `data`는 그려 둔 화면(+ 그 뒤 출력)이고 `reset`으로 보낸다.
-    reset: bool,
-    sizes: Vec<SizeMark>,
     /// 마지막으로 보내거나 다시 맞춘 뒤 모인 바이트 수. [`RESYNC_BEHIND`]를 넘으면 다시 맞춘다.
     behind: usize,
 }
@@ -399,31 +446,12 @@ impl Pending {
         self.behind += chunk.len();
     }
 
-    /// 모인 출력을 버리고 그려 둔 화면과 새 구독으로 바꾼다. PTY가 없어졌으면 false.
-    fn resync(
-        &mut self,
-        resync: &impl Fn() -> Option<Attachment>,
-        live: &mut broadcast::Receiver<Arc<[u8]>>,
-    ) -> bool {
-        let Some(again) = resync() else {
-            return false;
-        };
-        *live = again.live;
-        *self = Pending {
-            data: again.backlog,
-            reset: true,
-            sizes: again.sizes,
-            behind: 0,
-        };
-        true
-    }
-
     /// 모인 출력을 메시지 하나로 꺼낸다. 비었으면 None.
     fn take(&mut self, id: &str) -> Option<String> {
         if self.data.is_empty() {
             return None;
         }
-        let text = output_message(id, &self.data, self.reset, &self.sizes);
+        let text = output_message(id, &self.data, false, &[]);
         *self = Pending::default();
         text
     }
@@ -446,16 +474,20 @@ async fn handle_client(
     };
     match msg {
         ClientMessage::Attach { session_id } => {
-            let Ok((
-                tag,
-                Attachment {
-                    backlog,
-                    sizes,
-                    live,
-                },
-            )) = st.launcher.attach(&session_id)
-            else {
-                tracing::debug!(session = %session_id, "pty.attach: not an owned session");
+            // 화면 만들기와 base64·JSON은 blocking 스레드에서 한다 ([`snapshot_message`]와 같은 까닭).
+            let launcher = st.launcher.clone();
+            let board = st.board.clone();
+            let attached_now = tokio::task::spawn_blocking(move || {
+                let (tag, a) = launcher.attach(&session_id).ok()?;
+                let id = board.session_id_for_tag(tag).unwrap_or(session_id);
+                let text = reset_message(&id, &a);
+                Some((tag, id, text, a.live))
+            })
+            .await
+            .ok()
+            .flatten();
+            let Some((tag, id, text, live)) = attached_now else {
+                tracing::debug!("pty.attach: not an owned session");
                 return true;
             };
             // 이전 전달 작업은 Forward를 버릴 때 멈춘다.
@@ -464,9 +496,7 @@ async fn handle_client(
             attached.tasks.retain(|_, f| !f.task.is_finished());
             // 그려 둔 화면 먼저, `reset`으로: 다시 attach하면(화면을 다시 열 때) 클라이언트가 지우고 새로 그린다.
             // 그 뒤 실시간 출력 (attach가 둘 사이를 빈틈없이 잇는다).
-            let id = st.board.session_id_for_tag(tag).unwrap_or(session_id);
-            if !backlog.is_empty()
-                && let Some(text) = output_message(&id, &backlog, true, &sizes)
+            if let Some(text) = text
                 && !send_text(socket, text).await
             {
                 return false;
@@ -738,8 +768,58 @@ mod tests {
         tx2.send(Arc::from(&b"after"[..])).unwrap();
         settle().await;
         assert_eq!(next_out(&mut out_rx).await, (b"a".to_vec(), false));
-        assert_eq!(next_out(&mut out_rx).await, (b"SNAPafter".to_vec(), true));
+        assert_eq!(next_out(&mut out_rx).await, (b"SNAP".to_vec(), true));
+        assert_eq!(next_out(&mut out_rx).await, (b"after".to_vec(), false));
         assert_eq!(calls.load(Ordering::SeqCst), 1, "reset은 한 번");
+    }
+
+    /// 보내기 큐가 막힌 동안 계속 밀려도 화면은 다시 만들지 않는다. 자리가 날 때 한 번만 만들고,
+    /// 다음 다시 맞추기는 [`RESYNC_MIN_INTERVAL`]이 지나야 한다 (느린 연결에 화면을 거듭 쌓지 않게).
+    #[tokio::test]
+    async fn resync_is_built_once_per_free_slot_and_rate_limited() {
+        use std::collections::VecDeque;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (tx, live) = broadcast::channel::<Arc<[u8]>>(64);
+        let (tx2, live2) = broadcast::channel::<Arc<[u8]>>(64);
+        let (_tx3, live3) = broadcast::channel::<Arc<[u8]>>(64);
+        let fresh = std::sync::Mutex::new(VecDeque::from([live2, live3]));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = calls.clone();
+        let (_id_tx, id) = watch::channel("s1".to_owned());
+        let (out, mut out_rx) = mpsc::channel(1);
+        let _task = forward(live, id, out, move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+            Some(Attachment {
+                backlog: b"SNAP".to_vec(),
+                sizes: vec![],
+                live: fresh.lock().unwrap().pop_front()?,
+            })
+        });
+        tx.send(Arc::from(&b"a"[..])).unwrap();
+        settle().await;
+        let big: Arc<[u8]> = Arc::from(vec![b'x'; 100 * 1024]);
+        for _ in 0..20 {
+            tx.send(big.clone()).unwrap();
+            settle().await;
+        }
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            0,
+            "큐가 막힌 동안은 만들지 않는다"
+        );
+        assert_eq!(next_out(&mut out_rx).await, (b"a".to_vec(), false));
+        assert_eq!(next_out(&mut out_rx).await, (b"SNAP".to_vec(), true));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        // 바로 또 밀린다(첫 조각은 빈 큐로 나가고 나머지가 밀린다). 최소 간격 전에는 다시 만들지 않는다.
+        for _ in 0..4 {
+            tx2.send(big.clone()).unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "최소 간격 전");
+        assert_eq!(next_out(&mut out_rx).await, (big.to_vec(), false));
+        assert_eq!(next_out(&mut out_rx).await, (b"SNAP".to_vec(), true));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 
     /// PTY가 끝나도 모아 둔 출력은 보내고 끝낸다.

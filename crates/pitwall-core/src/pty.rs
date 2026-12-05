@@ -897,6 +897,28 @@ mod tests {
         drop(release);
     }
 
+    /// attach(그리고 다시 맞추기, 같은 함수)의 화면에는 많은 출력 뒤에도 앞서 밀려난 줄이 남아 있다.
+    /// 긴 대화를 다시 열어도 앞 내용을 올려 볼 수 있어야 한다 (보관 크기 1 MiB, DESIGN.md 4.5).
+    #[test]
+    fn attach_snapshot_keeps_earlier_scrollback_after_lots_of_output() {
+        let m = PtyManager::default();
+        let (tag, pty) = fake_pty(
+            &m,
+            Box::new(SlowCloseMaster {
+                entered: mpsc::channel().0,
+                release: Mutex::new(mpsc::channel().1),
+            }),
+        );
+        if let Screen::Live(screen) = &mut lock(&pty.output).screen {
+            for i in 0..20_000 {
+                screen.feed(format!("history line {i}\r\n").as_bytes());
+            }
+        }
+        let text = String::from_utf8_lossy(&m.attach(tag).unwrap().backlog).into_owned();
+        assert!(text.contains("history line 100\r\n"), "앞서 밀려난 줄");
+        assert!(text.contains("history line 19999"));
+    }
+
     /// 입력 큐는 조각 수만이 아니라 바이트 합으로도 막는다 (조각 256개 × 8 MiB = 2 GiB가 쌓일 수 있었다).
     /// 쓴 만큼은 다시 들어간다.
     #[test]
