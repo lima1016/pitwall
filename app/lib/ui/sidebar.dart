@@ -386,7 +386,7 @@ class _SidebarState extends State<Sidebar> {
     final guide = tint.withValues(alpha: 0.45);
     final f = ProjectFilter(pr.id);
     final counts = board.counts(f);
-    final dots = projectDots(board.sessions.where(f.matches));
+    final dots = projectDots(board.sessionsOf(pr.id));
     final open = widget.onOpenPanels;
     final expanded = tree.isExpanded(pr.id);
     final selected = scoped && filter == f;

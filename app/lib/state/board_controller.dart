@@ -77,7 +77,7 @@ Duration defaultBackoff(int attempt) =>
 const ownedSwapGrace = Duration(milliseconds: 1500);
 
 /// 붙었던 서버에 다시 연결이 이만큼 연달아 실패하면(접속 거부, `runtime.json` 없음·깨짐) 서버가 없다고 보고
-/// serverDown([다시 시도])으로 바꾼다. 서버를 스스로 다시 띄우지는 않고, 다시 연결은 뒤에서 계속한다 (DESIGN.md 9장 M5.1+).
+/// serverDown([다시 시도])으로 바꾼다. 서버를 다시 띄우는 일은 앱의 서버 실행 쪽(`ensureServer`·`server_launch.dart`)이 맡고, 여기서는 다시 연결만 뒤에서 계속한다 (DESIGN.md 9장 M5.1+).
 const serverGoneAfter = 3;
 
 class BoardController extends ChangeNotifier {
@@ -975,6 +975,7 @@ class BoardController extends ChangeNotifier {
   /// 스냅샷 적용 중에는 알림을 모았다가 끝에서 한 번 울린다.
   bool _batching = false;
   bool _batchDirty = false;
+  bool _batchActivity = false;
 
   /// 세션 스냅샷이 끝났다(밀려서 다시 맞춤): [sessions]만 남긴다. 끊긴 사이·밀린 사이 지워진 세션(유령 카드)을 지운다.
   /// 세션마다 실시간 이벤트처럼 적용해(완료 표시·칸 탭·자동 지우기) 화면 알림은 한 번만 울린다.
@@ -982,6 +983,7 @@ class BoardController extends ChangeNotifier {
     final ids = {for (final s in sessions) s.id};
     _batching = true;
     _batchDirty = false;
+    _batchActivity = false;
     try {
       for (final s in sessions) {
         _applyLive(SessionUpserted(s));
@@ -993,6 +995,7 @@ class BoardController extends ChangeNotifier {
     } finally {
       _batching = false;
     }
+    if (_batchActivity) _activity.ping();
     if (_batchDirty) _notify();
   }
 
@@ -1041,8 +1044,13 @@ class BoardController extends ChangeNotifier {
     if (changed) {
       _checkAutoDismiss();
       if (activityOnly) {
-        _activity.ping();
-        _notify(shell: false, content: false);
+        // 활동 글자만 바뀌었다: 그 글자를 그리는 곳([activity])만 깨운다. 전체 알림(펫·데스크톱 알림·안내 등
+        // notifyListeners 구독자)은 상태가 바뀔 때만 필요하다(세션이 많으면 이벤트마다 O(N)으로 돌았다).
+        if (_batching) {
+          _batchActivity = true; // 스냅샷 끝에서 한 번만
+        } else {
+          _activity.ping();
+        }
       } else {
         _notify();
       }
