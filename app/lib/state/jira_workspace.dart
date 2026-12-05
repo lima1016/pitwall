@@ -88,6 +88,10 @@ class JiraNavView extends JiraNav {
 abstract interface class JiraViewsStore {
   List<JiraSavedView> loadJiraViews();
   Future<void> saveJiraViews(List<JiraSavedView> views);
+
+  /// 상세 칸 폭 (`jira_detail_width`). 없거나 범위 밖이면 null.
+  double? loadJiraDetailWidth();
+  Future<void> saveJiraDetailWidth(double width);
 }
 
 enum JiraCommentState { idle, sending, unknownResult, error }
@@ -98,7 +102,8 @@ class JiraWorkspaceController extends ChangeNotifier {
     this.store,
     this.debounce = const Duration(milliseconds: 300),
     this.stalledStatuses,
-  }) : views = store?.loadJiraViews() ?? const [];
+  }) : views = store?.loadJiraViews() ?? const [],
+       detailWidth = store?.loadJiraDetailWidth();
 
   final JiraWorkspaceApi api;
   final JiraViewsStore? store;
@@ -106,6 +111,26 @@ class JiraWorkspaceController extends ChangeNotifier {
 
   /// 사이트의 "멈춤으로 볼 상태" (`app_settings.json` `jira_stalled_statuses`). 부를 때마다 읽는다.
   final List<String> Function(String siteId)? stalledStatuses;
+
+  /// 상세 칸 폭 범위 (2026-12-05 사용자 요청: 끌어서 조절).
+  static const detailMin = 290.0, detailMax = 720.0;
+
+  /// 사용자가 끌어 정한 상세 칸 폭. null이면 기본(창 폭에 따라 290/340).
+  double? detailWidth;
+
+  /// 끄는 동안. 저장은 [saveDetailWidth]에서 한 번.
+  void setDetailWidth(double w) {
+    final v = w.clamp(detailMin, detailMax).toDouble();
+    if (v == detailWidth) return;
+    detailWidth = v;
+    _notify();
+  }
+
+  /// 끌기를 마쳤을 때 저장한다. 실패해도 이번 실행은 그 폭.
+  void saveDetailWidth() {
+    final w = detailWidth;
+    if (w != null) unawaited(store?.saveJiraDetailWidth(w).catchError((Object _) {}));
+  }
 
   /// 화면을 열 때 기본으로 고르는 곳.
   static const defaultNav = JiraNavMyWork();
