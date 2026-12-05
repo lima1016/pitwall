@@ -9,7 +9,7 @@ import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../theme/project_color.dart';
 import '../theme/tokens.dart';
-import 'common.dart' show UnseenDot;
+import 'common.dart' show StatusGlyph, UnseenDot;
 import 'dialog_kit.dart' show PwPressable;
 import 'context_menu.dart';
 import 'slop_draggable.dart';
@@ -234,7 +234,6 @@ class SidebarSessionRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.pal;
     final s = session;
-    final color = p.status(s.status);
     final waiting = s.status.isWaiting;
     final finished = s.status.isFinished;
     // 탭과 같은 이름 (DESIGN.md 8장). 브랜치를 그대로 보일 때만 코드 글꼴.
@@ -271,13 +270,7 @@ class SidebarSessionRow extends StatelessWidget {
             height: 12,
             alignment: Alignment.center,
             decoration: waiting ? BoxDecoration(shape: BoxShape.circle, color: p.hot.withValues(alpha: 0.18)) : null,
-            child: finished && s.status != Status.failed
-                ? Icon(Icons.check_rounded, size: 10, color: p.muted)
-                : Container(
-                    width: 6,
-                    height: 6,
-                    decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-                  ),
+            child: StatusGlyph(s.status, size: 10),
           ),
           const SizedBox(width: S.s2 - 1),
           Expanded(

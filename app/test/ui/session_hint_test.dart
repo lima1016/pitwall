@@ -40,7 +40,7 @@ void main() {
     expect(tipAbove(tester, find.byKey(const ValueKey('focus-tab-obsb2222'))).message, contains('테스트 추가'));
   });
 
-  testWidgets('탭: 작업 중 세션만 도는 고리, 다른 상태는 모양 글리프', (tester) async {
+  testWidgets('탭: 상태마다 다른 정지 아이콘 (작업 중 번개), 도는 고리 없음', (tester) async {
     final c = await pumpApp(
       tester,
       sessions: [
@@ -52,10 +52,11 @@ void main() {
     c.openSession(c.board.byKey('obsa1111')!);
     await tester.pump();
     await tester.pump();
-    final spin = find.byKey(const ValueKey('focus-tab-spinner-obsa1111'));
-    expect(spin, findsOneWidget);
-    expect(find.descendant(of: spin, matching: find.byType(RunSpinner)), findsOneWidget);
-    expect(find.byKey(const ValueKey('focus-tab-spinner-obsb2222')), findsNothing);
-    expect(find.byKey(const ValueKey('focus-tab-spinner-obsc3333')), findsNothing);
+    Finder icon(String key, IconData i) =>
+        find.descendant(of: find.byKey(ValueKey('focus-tab-status-$key')), matching: find.byIcon(i));
+    expect(icon('obsa1111', Icons.bolt_rounded), findsOneWidget);
+    expect(icon('obsb2222', Icons.check_rounded), findsOneWidget);
+    expect(icon('obsc3333', Icons.chat_bubble_outline), findsOneWidget);
+    expect(find.byType(RunSpinner), findsNothing);
   });
 }

@@ -59,6 +59,10 @@ class DiagSummary {
   int frames = 0;
   int slowFrames = 0;
   int maxFrameMs = 0;
+
+  /// GPU 쪽 그리기(raster) 시간 합. 사양이 낮은 PC에서 작업 중 고리 같은 상시 그리기가 얼마나 무거운지 본다.
+  int rasterUs = 0;
+  int maxRasterUs = 0;
   int? memStartMb;
   int? memMaxMb;
   int? memEndMb;
@@ -83,8 +87,18 @@ class DiagSummary {
       'size-mismatch $sizeMismatch',
       'frames $frames · slow(>16ms) $slowFrames · max $max · stall max $stall (>100ms $stalls)',
       'memory $mem',
+      'raster ${_raster()} · fps ${_fps()}',
     ].join('\n');
   }
+
+  String _raster() {
+    if (frames == 0) return '-';
+    String ms(int us) => (us / 1000).toStringAsFixed(1);
+    return 'avg ${ms(rasterUs ~/ frames)}ms · max ${ms(maxRasterUs)}ms';
+  }
+
+  /// 기록한 동안의 평균 초당 프레임. 가만히 둔 창이면 상시 그리기(고리·펫) 박자가 보인다.
+  String _fps() => elapsed.inMilliseconds <= 0 ? '-' : (frames * 1000 / elapsed.inMilliseconds).toStringAsFixed(1);
 
   String _echo() {
     if (echoMs.isEmpty) return '-';
@@ -191,7 +205,7 @@ class DiagRecorder extends ChangeNotifier {
   void _onTimings(List<FrameTiming> timings) {
     // build와 raster는 겹쳐 돈다. 둘 중 하나라도 16ms를 넘어야 프레임을 놓친다.
     for (final t in timings) {
-      frame(t.buildDuration > t.rasterDuration ? t.buildDuration : t.rasterDuration);
+      frame(t.buildDuration > t.rasterDuration ? t.buildDuration : t.rasterDuration, raster: t.rasterDuration);
     }
   }
 
@@ -337,10 +351,12 @@ class DiagRecorder extends ChangeNotifier {
     s.term = '${cols}x$rows';
   }
 
-  void frame(Duration total) {
+  void frame(Duration total, {Duration raster = Duration.zero}) {
     final s = _s;
     if (s == null) return;
     s.frames++;
+    s.rasterUs += raster.inMicroseconds;
+    if (raster.inMicroseconds > s.maxRasterUs) s.maxRasterUs = raster.inMicroseconds;
     if (total > _slowFrame) s.slowFrames++;
     final ms = total.inMilliseconds;
     if (ms > s.maxFrameMs) s.maxFrameMs = ms;

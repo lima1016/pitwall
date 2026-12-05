@@ -68,6 +68,20 @@ void main() {
     expect(legacy.notices.map(legacy.isUnread), [true, true], reason: '새 이벤트는 안 읽음');
   });
 
+  test('새 알림: 목록을 보고 나간 뒤에는 안 읽었어도 새것이 아니다. 그 뒤에 온 것만 새것', () async {
+    final api = FakeJiraApi(
+      overview: JiraOverview(notices: [n('PW-1', read: false), n('PW-2', read: true)], unread: 1, sites: const []),
+    );
+    final j = JiraNotices();
+    await j.reload(api);
+    expect(j.notices.map(j.isNew), [true, false]);
+    j.looked();
+    expect(j.notices.map(j.isNew), [false, false]);
+    expect(j.isUnread(j.notices.first), isTrue, reason: '보기만 해서는 읽음이 아니다');
+    j.onNotice(n('PW-3'));
+    expect(j.isNew(j.notices.first), isTrue);
+  });
+
   group('화면', () {
     Future<(FakeJiraApi, JiraNotices)> pump(WidgetTester tester, {Size size = const Size(1280, 800), bool light = false}) async {
       final today = DateTime.now();
@@ -110,6 +124,22 @@ void main() {
       expect(find.byKey(const ValueKey('jira-day-earlier')), findsOneWidget);
       expect(find.text('재현돼요'), findsOneWidget);
       expect((api.reads, api.readKeys.length, j.unread), (0, 0, 2));
+    });
+
+    testWidgets('새 알림만 파란 줄. 다른 화면에 갔다 오면 안 읽은 것은 점만', (tester) async {
+      final (_, j) = await pump(tester);
+      const bar = ValueKey('jira-notice-new-mentioned:c-PW-45');
+      const dot = ValueKey('jira-notice-dot-mentioned:c-PW-45');
+      expect(find.byKey(bar), findsOneWidget);
+      expect(find.byKey(dot), findsNothing);
+      expect(find.byKey(const ValueKey('jira-notice-new-assigned:PW-38:t')), findsNothing, reason: '읽은 것');
+      await tester.tap(find.byKey(const ValueKey('jira-nav-mywork')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('jira-nav-notices')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(bar), findsNothing);
+      expect(find.byKey(dot), findsOneWidget);
+      expect(j.unread, 2, reason: '읽음은 그대로');
     });
 
     testWidgets('줄을 누르면 그 알림만 읽음이 되고 상세가 열린다', (tester) async {

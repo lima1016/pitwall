@@ -274,12 +274,27 @@ class _SiteStatus extends StatelessWidget {
 
 /// 좁은 알림 목록 (서버에 붙지 않았을 때의 Jira 화면). 보이기만 해서는 읽음이 아니다 (M6.5-J2).
 /// 줄을 누르면 그 알림만 읽음으로 하고 브라우저로 연다.
-class JiraNoticeList extends StatelessWidget {
+class JiraNoticeList extends StatefulWidget {
   const JiraNoticeList({super.key, required this.jira, this.dense = false});
   final JiraNotices jira;
 
   /// 오른쪽 패널처럼 좁은 곳.
   final bool dense;
+
+  @override
+  State<JiraNoticeList> createState() => _JiraNoticeListState();
+}
+
+class _JiraNoticeListState extends State<JiraNoticeList> {
+  JiraNotices get jira => widget.jira;
+  bool get dense => widget.dense;
+
+  @override
+  void dispose() {
+    // 떠나면 지금 알림은 더 이상 새것이 아니다(파란 줄 → 점).
+    jira.looked();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -296,7 +311,8 @@ class JiraNoticeList extends StatelessWidget {
         itemCount: list.length,
         itemBuilder: (context, i) => _NoticeRow(
           notice: list[i],
-          fresh: jira.isUnread(list[i]),
+          unread: jira.isUnread(list[i]),
+          fresh: jira.isNew(list[i]),
           dense: dense,
           onTap: () {
             jira.markOne(list[i].key);
@@ -309,8 +325,17 @@ class JiraNoticeList extends StatelessWidget {
 }
 
 class _NoticeRow extends StatelessWidget {
-  const _NoticeRow({required this.notice, required this.fresh, required this.dense, required this.onTap});
+  const _NoticeRow({
+    required this.notice,
+    required this.unread,
+    required this.fresh,
+    required this.dense,
+    required this.onTap,
+  });
   final JiraNotice notice;
+  final bool unread;
+
+  /// 새 알림이면 왼쪽 파란 줄, 안 읽었지만 새것이 아니면 키 앞 점.
   final bool fresh;
   final bool dense;
   final VoidCallback onTap;
@@ -332,6 +357,7 @@ class _NoticeRow extends StatelessWidget {
           borderRadius: BorderRadius.circular(8),
           onTap: onTap,
           child: Container(
+            key: fresh ? ValueKey('jira-notice-new-${notice.key}') : null,
             padding: EdgeInsets.all(dense ? 8 : 10),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(8),
@@ -342,6 +368,10 @@ class _NoticeRow extends StatelessWidget {
               children: [
                 Row(
                   children: [
+                    if (unread && !fresh) ...[
+                      JiraUnreadDot(key: ValueKey('jira-notice-dot-${notice.key}')),
+                      const SizedBox(width: 6),
+                    ],
                     Text(notice.issueKey, style: F.code(size: 12, color: jiraBlue)),
                     const SizedBox(width: S.s2),
                     Expanded(

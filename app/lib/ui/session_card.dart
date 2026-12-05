@@ -159,26 +159,14 @@ class _CardTail extends StatelessWidget {
   }
 }
 
-/// 제목 앞 상태 표시: 작업 중은 도는 고리, 완료는 체크, 그 밖은 상태 색 점. 이름은 툴팁과 접근성 이름으로.
+/// 제목 앞 상태 표시: 상태 아이콘([StatusGlyph], 움직이지 않음). 이름은 툴팁과 접근성 이름으로.
 class CardMark extends StatelessWidget {
   const CardMark(this.status, {super.key});
   final Status status;
 
   @override
   Widget build(BuildContext context) {
-    final p = context.pal;
-    final Widget mark = switch (statusGroupOf(status)) {
-      StatusGroup.working => RunSpinner(color: p.run),
-      StatusGroup.done when status != Status.failed => Icon(Icons.check_rounded, size: 11, color: p.muted),
-      final g => Container(
-        width: 7,
-        height: 7,
-        decoration: BoxDecoration(
-          color: g == StatusGroup.ready ? p.ready : p.status(status),
-          shape: BoxShape.circle,
-        ),
-      ),
-    };
+    final mark = StatusGlyph(status, size: 11);
     return Tooltip(
       message: L.status(status),
       waitDuration: const Duration(milliseconds: 500),
@@ -252,13 +240,7 @@ class StatusPill extends StatelessWidget {
       StatusGroup.ready => (p.ready, p.readyBg),
       StatusGroup.done => (p.status(status), p.fillHover),
     };
-    final Widget icon = switch (status) {
-      Status.needsPermission => Icon(Icons.shield_outlined, size: 11, color: fg),
-      Status.needsInput => Icon(Icons.chat_bubble_outline, size: 11, color: fg),
-      // 천천히 도는 고리. 애니메이션 줄이기면 멈춘다.
-      Status.working => RunSpinner(color: fg),
-      _ => Container(width: 6, height: 6, decoration: BoxDecoration(color: fg, shape: BoxShape.circle)),
-    };
+    final Widget icon = StatusGlyph(status, size: 11);
     return Container(
       height: 20,
       padding: const EdgeInsets.symmetric(horizontal: 7),
