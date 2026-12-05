@@ -18,6 +18,11 @@ pub(crate) fn spawn(board: Arc<Board>) {
         t.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             t.tick().await;
+            // 끝나지 않은 owned 세션이 없으면 세션을 복제해 훑지 않는다(#199). 지켜보던 것만 잊는다.
+            if !board.has_live_owned() {
+                forget(&sync);
+                continue;
+            }
             let (b, s) = (board.clone(), sync.clone());
             let Ok(copied) = tokio::task::spawn_blocking(move || check(&b, &s)).await else {
                 continue;
@@ -39,6 +44,13 @@ fn check(board: &Board, sync: &Mutex<ArtifactSync>) -> Vec<Copied> {
     sync.lock()
         .map(|mut s| s.tick(&targets))
         .unwrap_or_default()
+}
+
+/// 대상이 없을 때: 파일을 훑지 않고 지켜보던 worktree만 잊는다.
+fn forget(sync: &Mutex<ArtifactSync>) {
+    if let Ok(mut s) = sync.lock() {
+        s.tick(&[]);
+    }
 }
 
 fn event(c: Copied) -> BoardEvent {
