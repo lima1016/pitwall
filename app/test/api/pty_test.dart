@@ -650,6 +650,23 @@ void main() {
     });
   });
 
+  test('출력 없이 크기만 여러 번 바꾸면 크기 표시는 마지막 하나만 남는다 (보관 출력이 쌓이지 않는다)', () {
+    final hub = PtyHub();
+    hub.connected(Wire().send);
+    final a = FakeView();
+    hub.subscribe('t1', a);
+    hub.handleOutput('t1', b64('x'));
+    for (var i = 0; i < 500; i++) {
+      hub.resize('t1', 80 + i % 7, 24);
+    }
+    hub.resize('t1', 100, 30);
+    expect(hub.bufferedChunks('t1'), 2, reason: '출력 하나 + 크기 표시 하나');
+    final b = FakeView();
+    hub.subscribe('t1', b);
+    expect(b.log.where((l) => l.startsWith('size:')).toList(), ['size:100x30']);
+    expect(b.text, 'x');
+  });
+
   group('출력 박자 (2026-12-05: 출력 조각마다 그리지 않는다)', () {
     const tick = Duration(milliseconds: 40);
     Future<void> wait() => Future<void>.delayed(tick * 2);
