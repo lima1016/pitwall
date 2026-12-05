@@ -94,7 +94,7 @@ M6.3·M6.9가 쓰는 위치:
   - 끝난 뒤 같은 tag의 새 id는 다시 묶고, 살아 있는데 다른 id면(하위 claude) observed. `source: clear`는 살아 있어도 다시 묶고 옛 id hook은 버린다. `source: resume`이고 `last_prompt`가 없으면 다시 묶는다 [확인 필요].
   - 지운 tag·옛 id는 최근 64개 기억하고 그 hook은 버린다. `pty.*`는 id와 tag를 둘 다 받는다.
 - **세션 hook**: `--session` hook은 `X-Pitwall-Hook-Source: session`을 붙이고, owned tag가 있는데 이 헤더가 없는 hook은 204로 버린다. `PITWALL_SESSION_HOOKS=1` + tag면 `--session` 없는 `pitwall hook`은 접속 없이 exit 0. 파일을 못 쓰면 세션 hook을 끄고 전역 hook에 기댄다.
-- **컨텍스트**: `pitwall statusline`이 stdin(최대 1 MB)에서 `session_id`, `context_window.used_percentage`만 꺼내 `POST /statusline`(300 ms, 실패 무시). 사용자 원래 statusLine(`.claude/settings.local.json` → `.claude/settings.json` → 전역)을 같은 stdin으로 이어 실행한다(5초). 서버 `Session.context_percent`(0~100, owned만, 모르면 `null`), 바뀔 때만 upsert, 상태 전환 아님.
+- **컨텍스트**: `pitwall statusline`이 stdin(최대 1 MB)에서 `session_id`, `context_window.used_percentage`만 꺼내 `POST /statusline`(300 ms, 실패 무시). 사용자 원래 statusLine을 같은 stdin으로 이어 실행한다(5초). 서버 `Session.context_percent`(0~100, owned만, 모르면 `null`), 바뀔 때만 upsert, 상태 전환 아님.
 
 ### 4.6 새 세션 만들기
 - 위치: 새 worktree = `git -C <project> worktree add -b <branch> -- <dir> [<base>]`, `<dir>` = `<project>-<branch 마지막 조각>`(있으면 오류). 기존 worktree = `git worktree list`에 있는 경로만. 메인 폴더 = 프로젝트 루트, 세션 이름은 서킷.
@@ -173,9 +173,9 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | | 경로 | 요청 → 응답 |
 |---|---|---|
 | GET | `/api/projects/:id/memory` | `{ files: [{ path, content, hash }], skipped: [{ path, reason }] }`. `hash` = SHA-256 16진 |
-| PUT | `/api/projects/:id/memory` | `{ path, content, base_hash }` → 200 `{ path, hash }`. 해시 다름 409 `{ error, current_hash }`, `base_hash: null`은 새 파일(있으면 409). 경로·텍스트 400, 404. 쓰기는 검사한 그 파일 핸들 하나로만 하고, 그 사이 링크로 바뀌면(Windows `FILE_FLAG_OPEN_REPARSE_POINT`, Unix `lstat`·(dev, inode) 비교) 400. 새 파일은 `create_new` |
+| PUT | `/api/projects/:id/memory` | `{ path, content, base_hash }` → 200 `{ path, hash }`. 해시 다름 409 `{ error, current_hash }`, `base_hash: null`은 새 파일(있으면 409). 경로·텍스트 400, 404. 쓰기는 검사한 그 파일 핸들 하나로만 하고, 그 사이 링크로 바뀌면400. |
 | GET | `/api/projects/:id/git` | `{ branch, default_base, worktrees: [{ path, head, branch, detached, bare }], changed_files, recent_commits: [{ hash, short_hash, author, date, subject }] }`. git 아님 422 `not_git`. 2초 캐시, 세션 만들기·worktree 정리 때 비움 |
-| GET | `/api/projects/:id/files?root=` | `{ root, files, truncated }`. `git ls-files -z --cached --others --exclude-standard`(git 아니면 폴더를 훑음, `.`폴더·`node_modules` 제외), 최대 20,000 |
+| GET | `/api/projects/:id/files?root=` | `{ root, files, truncated }`. `git ls-files -z --cached --others --exclude-standard`(git 아니면 폴더를 훑음), 최대 20,000 |
 | GET | `/api/projects/:id/files/content?root=&path=` | `{ path, content }` 또는 `{ path, skipped: "binary"\|"too_large" }`. 위반 400, 없음 404 |
 | POST | `/api/projects/:id/worktrees/remove` | `{ path }` → `{ branch, branch_deleted }`. 끝나지 않은 세션·커밋 안 된 변경 409, 메인·bare·detached 400, 404, git 422 |
 | GET | `/api/projects/:id/worktrees/cleanable` | `{ paths }`. 404, git 아님 422 |
@@ -239,7 +239,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 
 클라이언트 → 서버: `pty.input` `{ session_id, data }`, `pty.resize` `{ session_id, cols, rows }`, `pty.attach` `{ session_id }`, `pty.detach` `{ session_id }`(그 연결 출력 멈춤). 메시지 최대 8 MiB, 넘으면 연결을 닫는다.
 
-세션 객체(`Session`): `id`, `project_id`(null = 미분류), `workspace`, `branch`, `origin`(observed | owned `{ tag }`), `status`, `current_activity`, `last_prompt`, `pending`(Permission `{ request_id?, tool_name, summary }` | Input `{ message }`), `name`, `group`, `context_percent`, `started_at`, `updated_at`. 클라이언트는 모르는 필드·상태값에 크래시하지 않는다.
+세션 객체(`Session`): `id`, `project_id`(null = 미분류), `workspace`, `branch`, `origin`(observed | owned `{ tag }`), `status`, `current_activity`, `last_prompt`, `pending`(Permission `{ request_id?, tool_name, summary }` | Input `{ message }`), `name`, `group`, `context_percent`, `started_at`, `updated_at`. 모르는 필드·상태값에 크래시하지 않는다.
 
 ---
 
@@ -251,7 +251,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 4. 메모리 API는 등록된 프로젝트의 `CLAUDE.md`, `CLAUDE.local.md`, `.claude/**` 텍스트만. 파일 API는 읽기만, worktree 안·`.git` 밖·무시되지 않은 텍스트만. 경로·링크 탈출을 막는다. 파일 경로·내용은 로그에 남기지 않는다.
 5. 서버 로그에 프롬프트 내용과 도구 입력을 기본으로 남기지 않는다.
 6. 텔레메트리 없음.
-7. 앱의 외부 접속은 업데이트뿐: 확인 `GET https://api.github.com/repos/lima1016/pitwall/releases/latest`(`User-Agent: pitwall-app`, 10초, 시작 5초 뒤·6시간마다, `update_check` 끄면 [지금 확인] 전에는 접속 없음)와, [업데이트]를 눌렀을 때 `pitwall-windows-x64.zip`·`.zip.sha256`·`.zip.sig` 내려받기. 세 `browser_download_url`이 정확히 `https://github.com/lima1016/pitwall/releases/download/<tag>/<자산 이름>`이어야 한다(리디렉션 허용). 토큰·사용자 정보를 보내지 않는다. 앱이 sha256과 zip 전체의 ed25519 서명을 확인한다(M6.8).
+7. 앱의 외부 접속은 업데이트뿐: 확인 `GET https://api.github.com/repos/lima1016/pitwall/releases/latest`(시작 5초 뒤·6시간마다, `update_check` 끄면 [지금 확인] 전에는 접속 없음)와, [업데이트]를 눌렀을 때 `pitwall-windows-x64.zip`·`.zip.sha256`·`.zip.sig` 내려받기. 세 `browser_download_url`이 정확히 `https://github.com/lima1016/pitwall/releases/download/<tag>/<자산 이름>`이어야 한다(리디렉션 허용). 토큰·사용자 정보를 보내지 않는다. 앱이 sha256과 zip 전체의 ed25519 서명을 확인한다(M6.8).
 8. 연결된 계정의 외부 접속은 **서버**가 등록된 주소로만 한다(7.3). 앱은 `127.0.0.1`(과 7항)에만 접속한다.
 9. 권한 요청에 사용자 응답 없이 `allow`를 보내는 경로는 어디에도(앱·CLI·알림·펫) 만들지 않는다.
 
@@ -343,7 +343,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 - **M6.5-J3** Jira 쉽게 쓰기: 내 할 일·빠른 보기·`issue-<KEY>-…` 세션 연결·팀 현황(최대 500개, 5페이지)·담당자 바꾸기.
 - **M6.6** 앱 안 업데이트와 이미지 붙여넣기: `Alt+V` → `\x1bv`, 파일 끌어다 놓기, 경로 Ctrl+클릭(고르기만). 버전 세 곳(`appVersion`, `app/pubspec.yaml`, `Cargo.toml`) 같음(테스트). 새 기능: `release_notes.json` 최근 5개(맨 위=앱 버전, 테스트) → 첫 실행 카드 한 번(`whats_new_seen`)·업데이트 칸·릴리스 본문.
 - **M6.7** 오래 켜 두기: 끝난 PTY 16개, 안 보이는 터미널 5초 뒤 `pty.detach`, 로그 회전.
-- **M6.8** 회사 PC에서도 끝나는 업데이트: PowerShell 없음. 준비(zip 300MB 상한, sha256·ed25519 확인, `..`·절대 경로 항목 거부, `<dest>.update\new\`에 풀기)와 적용(`apply.exe update-apply --target <dest> --version X.Y.Z --lang ko|en`, 폴더 이름 바꾸기 두 번, 실패하면 되돌림) 분리. 기록에 경로·프롬프트·토큰 없음. install.ps1은 `.sha256`이 없으면 멈추고 pitwall 설치가 아닌 폴더는 건드리지 않는다.
+- **M6.8** 회사 PC에서도 끝나는 업데이트: PowerShell 없음. 준비(zip 300MB 상한, 서명 확인, `..`·절대 경로 거부)와 적용(`apply.exe update-apply`, 실패하면 되돌림) 분리. 기록에 경로·프롬프트·토큰 없음. install.ps1은 `.sha256`이 없으면 멈추고 pitwall 설치가 아닌 폴더는 건드리지 않는다.
 - **M6.9** 대시보드 개편: 디스크 정리와 pitwall 상태(토큰·비용 없음). 누를 때만, 타이머·감시 없음, 한 번에 하나(409).
   - 항목: `claude_cache` = `~/.claude/{paste-cache, shell-snapshots, debug, image-cache, todos, statsig, logs}` 안 파일, `claude_checkpoints` = `file-history/<session_id>/` 안 파일, `claude_transcripts` = `projects/<프로젝트>/<session_id>.jsonl`과 같은 이름 폴더 안 파일, `temp` = `%TEMP%` 아래, `pitwall_backups` = `settings.json.pitwall-backup-*` 최근 3개 제외. `~/.claude`는 `CLAUDE_CONFIG_DIR` 우선.
   - 공식 문서("Cleaned up automatically")가 Claude Code가 스스로 지운다고 적은 폴더만. 이름·크기·수정 시각만 보고 내용은 읽지 않는다. `memory/`, `plans/`, `tasks/`, `uploads/`, `backups/`, `cache/`, `telemetry/`, `plugins/`, `settings.json`, `history.jsonl`, 로그인 정보는 건드리지 않는다.
@@ -425,7 +425,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-01 | 앱 성능 2차: 고리 시계 하나, `RepaintBoundary` 분리, 펫 비트맵 굽기, 끈 펫은 메모리에 없음 | 펫이 터미널까지 칠함 |
 | 2026-12-05 | 앱 성능 3차(#199): 고리는 창이 숨거나 포커스 3초 없으면 멈춤, 펫은 쉬고 30초면 멈춤, 보드는 보이는 줄만, 터미널 크기는 100ms 모음 | 뒤 창이 CPU 6.6% |
 | 2026-12-05 | 진단 기록: 설정 버전 10번 → 개발자 칸, 숫자 요약만 | 회사 PC에서만 나는 한글 입력 문제 |
-| 2026-12-05 | IME가 보낸 글자를 바꾸며 더하면 바뀐 만큼 DEL 뒤 보냄, 줄기만 하면 안 보냄 | 이 PC에서 Backspace는 버퍼를 줄이지 않음(측정) |
+| 2026-12-05 | IME가 보낸 글자를 바꾸며 더하면 바뀐 만큼 DEL 뒤 보냄 | 조합 밖 Backspace는 버퍼를 안 줄임(측정) |
 | 2026-12-05 | 서버 경량화(#199): 메모리 감시는 `.claude/worktrees` 빼고, 대기열 4096개 넘치면 프로젝트마다 빈 `path`로 다시 확인. owned 세션이 없으면 빌드 결과 확인 안 함. 스레드 2~4개 | 빌드 이벤트가 쏟아짐, 28코어에 스레드 38개 |
 | 2026-12-05 | git 요약(#199): git 4번(`status --porcelain=v2 --branch`, `worktree list`, `log`, `for-each-ref`)을 동시에, 서버 2초 캐시 | 차례로 최대 9번, 패널이 프로젝트마다 읽음 |
 | 2026-12-01 | [이어서 하기]는 `--resume <id>`(fork 없음), 제목 안 남김 | 프롬프트 저장 회피 |
@@ -445,7 +445,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-02 | owned 환경에서 부모 세션 변수를 뺌 | 대화 기록이 저장되지 않았다 |
 | 2026-12-02 | 컨텍스트는 statusLine으로 | hook에 없고 `.jsonl` 의존 회피 |
 | 2026-12-05 | 링버퍼 대신 화면 보관(1 MiB), 앱 스크롤백 1만 줄 | 원본은 다시 그리기라 대화가 잘림 |
-| 2026-12-05 | 앱 터미널 reflow 끔 | 크기 바뀐 뒤 ConPTY가 맨 위부터 다시 그려 접힌 줄이 스크롤백에 겹침. 서버 화면도 reflow 안 함 |
+| 2026-12-05 | 앱 터미널 reflow 끔 | 크기 바뀌면 줄이 겹침 |
 | 2026-12-04 | `pty.output`은 JSON + base64 유지, 서버가 모아 보냄 | 바이너리 이득은 프레임당 약 1ms, 원인은 89바이트 조각마다 보낸 서버(CPU 52초 → 15초) |
 | 2026-12-02 | 업데이트 준비·적용 분리, 미리 자동으로 받지 않음 | 원치 않는 때 세션 종료 |
 | 2026-12-02 | 렌더러 Skia 고정 | 메모리·GPU. 유지 기간 [확인 필요] |
