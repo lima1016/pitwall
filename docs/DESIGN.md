@@ -196,8 +196,8 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | GET | `/api/hooks/preview` | `{ settings_path, changes: [{ event, command, action: "add"\|"update" }], diff, backup }` |
 | POST | `/api/hooks/install` | `{ state, settings_path, changed, backup_path }`(백업 없으면 null) |
 | POST | `/api/hooks/uninstall` | install과 같은 모양 |
-| GET | `/api/maintenance/disk?days=1` | `{ days, items: [{ id, root, total_bytes, total_files, removable_bytes, removable_files, protected_files, by_days: [{ days, removable_bytes, removable_files, protected_files }] }] }`. `days`는 1/3/5(아니면 400), 작업 중 409 |
-| POST | `/api/maintenance/disk/clean` | `{ ids, days }` → `{ removed_files, removed_bytes, skipped_in_use, skipped_protected }`. 대상은 서버가 다시 고른다 |
+| GET | `/api/maintenance/disk?days=1&history_days=7&refresh=1` | `{ days, history_days, items: [{ id, root, total_bytes, total_files, removable_bytes, removable_files, protected_files, approximate, by_days: [{ days, removable_bytes, removable_files, protected_files }] }] }`. `days`는 1/3/5(기본 1), `history_days`는 1/3/5/7(기본 7, 체크포인트·대화 기록 줄에만 쓰고 그 줄의 `by_days`는 1/3/5/7), 아니면 400. 작업 중 409 |
+| POST | `/api/maintenance/disk/clean` | `{ ids, days, history_days? }` → `{ removed_files, removed_bytes, skipped_in_use, skipped_protected }`. 대상은 서버가 다시 고른다 |
 
 **연결된 계정·Jira** (외부 접속 규칙은 7.3)
 
@@ -344,10 +344,10 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 - **M6.6** 앱 안 업데이트와 이미지 붙여넣기: `Alt+V` → `\x1bv`, 파일 끌어다 놓기, 경로 Ctrl+클릭(고르기만). 버전 세 곳(`appVersion`, `app/pubspec.yaml`, `Cargo.toml`) 같음(테스트). 새 기능: `release_notes.json` 최근 5개(맨 위=앱 버전, 테스트) → 첫 실행 카드 한 번(`whats_new_seen`)·업데이트 칸·릴리스 본문.
 - **M6.7** 오래 켜 두기: 끝난 PTY 16개, 안 보이는 터미널 5초 뒤 `pty.detach`, 로그 회전.
 - **M6.8** 회사 PC에서도 끝나는 업데이트: PowerShell 없음. 준비(zip 300MB 상한, 서명 확인, `..`·절대 경로 거부)와 적용(`apply.exe update-apply`, 실패하면 되돌림) 분리. 기록에 경로·프롬프트·토큰 없음. install.ps1은 `.sha256`이 없으면 멈추고 pitwall 설치가 아닌 폴더는 건드리지 않는다.
-- **M6.9** 대시보드 개편: 디스크 정리와 pitwall 상태(토큰·비용 없음). 누를 때만, 타이머·감시 없음, 한 번에 하나(409). 재기는 파일 목록 없이 수·크기만, 항목마다 20만 개·깊이 32에서 멈추고 `approximate`, 결과는 서버에 45초(`refresh=1`·정리 뒤 다시 잼).
+- **M6.9** 대시보드 개편: 디스크 정리와 pitwall 상태(토큰·비용 없음). 누를 때만, 타이머·감시 없음, 한 번에 하나(409). 재기는 파일 목록 없이 수·크기만, 항목마다 20만 개·깊이 32에서 멈추고 `approximate`, 결과는 서버에 45초(`refresh=1`·정리 뒤 다시 잼, `refresh=1`도 2초 안이면 그대로, 동시 요청은 한 번 잰 결과를 나눠 씀).
   - 항목: `claude_cache` = `~/.claude/{paste-cache, shell-snapshots, debug, image-cache, todos, statsig, logs}` 안 파일, `claude_checkpoints` = `file-history/<session_id>/` 안 파일, `claude_transcripts` = `projects/<프로젝트>/<session_id>.jsonl`과 같은 이름 폴더 안 파일(이름이 UUID 모양일 때만), `temp` = `%TEMP%` 아래, `pitwall_backups` = `settings.json.pitwall-backup-*` 최근 3개 제외. `~/.claude`는 `CLAUDE_CONFIG_DIR` 우선.
   - 공식 문서("Cleaned up automatically")가 Claude Code가 스스로 지운다고 적은 폴더만. 이름·크기·수정 시각만 보고 내용은 읽지 않는다. `memory/`, `plans/`, `tasks/`, `uploads/`, `backups/`, `cache/`, `telemetry/`, `plugins/`, `settings.json`, `history.jsonl`, 로그인 정보는 건드리지 않는다.
-  - 기간 1(기본)/3/5일. 체크포인트·대화 기록은 기간과 상관없이 7일 안 파일과 보드의 끝나지 않은 세션·`sessions.json`의 id를 남긴다. 실패 파일은 건너뛴다. `%TEMP%`가 드라이브 루트·홈(상위)이거나 이름이 `temp`/`tmp`(또는 그 아래 숫자 폴더)가 아니면 `root: null`. 링크·정션은 따라가지도 지우지도 않고, 지우기 직전 루트 아래인지 다시 확인한다. 폴더 자체는 지우지 않는다.
+  - 기간 1(기본)/3/5일. 체크포인트·대화 기록은 따로 `history_days` 1/3/5/7일(기본 7)이고 세션 묶음(`<id>.jsonl`·`projects/*/<id>/`·`file-history/<id>/`) 단위로, 가장 최근 파일이 그 기간 안이면 묶음 전체를 남기고 모두 지났을 때만 통째로 지운다. 보드의 끝나지 않은 세션과 [이어서 하기]로 열 수 있는 기록(폴더가 있고 프로젝트가 등록됨)은 늘 남긴다. worktree를 지운 기록은 보통 후보다. 실패 파일은 건너뛴다. `%TEMP%`가 드라이브 루트·홈(상위)이거나 이름이 `temp`/`tmp`(또는 그 아래 숫자 폴더)가 아니면 `root: null`. 260자 넘는 경로도 `\\?\`를 떼고 비교한다. 링크·정션은 따라가지도 지우지도 않고, 지우기 직전 루트 아래인지 다시 확인한다. 폴더 자체는 지우지 않는다.
 - **M6.10** 진행 창과 PowerShell 없는 제거: `pitwall uninstall-app`은 `pitwall.exe`·`pitwall_app.exe`가 함께 있는 폴더만 지우고 `~/.pitwall`, `%APPDATA%\pitwall`은 남긴다.
 - **코드 서명**: Authenticode 없이 릴리스(계획 없음). `irm | iex`가 막히면 `install.cmd`. zip은 ed25519 서명(비밀 `UPDATE_SIGNING_KEY`, 공개 키 `app/lib/update/signature.dart`·`.github/update-signing-key.pub.pem`).
 
@@ -434,7 +434,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-05 | 릴리스 빌드 `lto = "fat"`, `codegen-units = 1`, `strip`(panic은 unwind) | `pitwall.exe` 9.88MB → 9.14MB |
 | 2026-12-01 | [이어서 하기]는 `--resume <id>`(fork 없음), 제목 안 남김 | 프롬프트 저장 회피 |
 | 2026-12-01 | 디스크 정리는 Claude Code가 지우는 폴더·%TEMP%·init 백업만, 세션 보호 | `claude purge`는 `memory/`까지 지움 |
-| 2026-12-05 | 디스크 정리: 세션 기록 7일 바닥·UUID 이름만·`%TEMP%` 이름 일치, 재기 상한·45초 캐시 | pitwall 밖 세션 `--resume`이 깨짐, `Templates` 통과, 열 때마다 `%TEMP%` 전체 |
+| 2026-12-05 | 디스크 정리: 체크포인트·대화 기록은 세션 묶음 단위, 기본 7일(1/3/5로 줄일 수 있음), 열 수 없는 [이어서 하기] 기록은 보호 안 함, UUID 이름만, `%TEMP%` 이름 일치, 재기 상한·45초 캐시 | 파일 단위면 되감기 앞쪽이 지워짐, 1일 기본이면 pitwall 밖 세션 `--resume`이 깨짐(사용자 결정), `Templates` 통과, 열 때마다 `%TEMP%` 전체 |
 | 2026-12-01 | 업데이트는 sha256 검증 후 폴더 이름 바꾸기, 실패하면 되돌림 | EDR, 중간 끊김 |
 | 2026-12-01 | 코드 서명 없이 릴리스(12-05 유지, 막히면 `install.cmd`) | SignPath 거절, 유료는 매년 비용 |
 | 2026-12-01 | [파일] 탭 읽기 전용, `git ls-files`, [@ 넣기]는 Enter 없이 | 확인 없이 세션에 보내지 않음 |

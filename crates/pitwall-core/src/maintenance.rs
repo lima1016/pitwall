@@ -3,7 +3,7 @@
 //! 폴더가 없거나 구조가 바뀌면 조용히 0이다. 링크·정션·재분석 지점은 따라가지도, 세지도, 지우지도 않는다.
 //! 폴더는 지우지 않는다. 예외는 `temp` 아래에서 비게 된 오래된 하위 폴더뿐이고 루트는 남긴다.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -25,6 +25,14 @@ pub enum DiskItemId {
 }
 
 impl DiskItemId {
+    /// 세션 묶음 항목(체크포인트·대화 기록)이면 true. 이 항목은 `history_days`를 쓴다.
+    pub fn is_history(self) -> bool {
+        matches!(
+            self,
+            DiskItemId::ClaudeCheckpoints | DiskItemId::ClaudeTranscripts
+        )
+    }
+
     /// 응답·화면 순서.
     pub const ALL: [DiskItemId; 5] = [
         DiskItemId::ClaudeCache,
@@ -37,6 +45,11 @@ impl DiskItemId {
 
 /// 고를 수 있는 기간(일). 이 밖의 값은 서버가 거절한다.
 pub const ALLOWED_DAYS: [u32; 3] = [1, 3, 5];
+
+/// 체크포인트·대화 기록(세션 묶음)에 고를 수 있는 기간(일)과 기본값. 기본은 7일 보호이고,
+/// 사용자가 더 짧게 골라야 최근 기록을 지운다.
+pub const HISTORY_DAYS: [u32; 4] = [1, 3, 5, 7];
+pub const DEFAULT_HISTORY_DAYS: u32 = 7;
 
 /// `pitwall_backups`에서 남기는 최근 백업 수.
 pub const KEEP_BACKUPS: usize = 3;
@@ -63,10 +76,6 @@ pub const SCAN_FILE_LIMIT: u64 = 200_000;
 
 /// 폴더를 내려가는 깊이 상한 (재기·정리 같음).
 const MAX_DEPTH: usize = 32;
-
-/// 체크포인트·대화 기록은 고른 기간과 상관없이 이 날수 안에 바뀐 파일을 남긴다.
-/// pitwall 밖에서 띄운 세션(보드·[이어서 하기]에 없음)의 `--resume`·되감기를 지킨다.
-pub const SESSION_MIN_DAYS: u32 = 7;
 
 /// 항목 위치를 정하는 두 루트. 서버가 `paths::claude_home()`과 `std::env::temp_dir()`로 채운다.
 /// 이 두 루트 자체는 링크여도 따라간다. 그 아래는 따라가지 않는다.
@@ -116,35 +125,43 @@ pub struct CleanReport {
 /// 기간과 상관없이 남긴다(체크포인트·대화 기록). 폴더는 항목마다 한 번만 돈다.
 /// 파일 목록을 메모리에 모으지 않고 수·크기만 더한다. 항목마다 `SCAN_FILE_LIMIT`개에서 멈추고
 /// `approximate`를 켠다.
+/// 체크포인트·대화 기록은 `days` 대신 `history_days`를 쓰고 `by_days`도 `HISTORY_DAYS` 순서다.
 pub fn scan(
     roots: &DiskRoots,
     days: u32,
+    history_days: u32,
     protected: &HashSet<String>,
     now: SystemTime,
 ) -> Vec<DiskItem> {
-    scan_limited(roots, days, protected, now, SCAN_FILE_LIMIT)
+    scan_limited(roots, days, history_days, protected, now, SCAN_FILE_LIMIT)
 }
 
 fn scan_limited(
     roots: &DiskRoots,
     days: u32,
+    history_days: u32,
     protected: &HashSet<String>,
     now: SystemTime,
     limit: u64,
 ) -> Vec<DiskItem> {
+    let ctx = Ctx::new(roots, protected, true);
     DiskItemId::ALL
         .iter()
         .map(|&id| {
-            let mut tally = Tally::new(days, now, limit);
-            let root = visit(roots, id, protected, &mut tally);
+            let mut tally = if id.is_history() {
+                Tally::new(&HISTORY_DAYS, history_days, now, limit)
+            } else {
+                Tally::new(&ALLOWED_DAYS, days, now, limit)
+            };
+            let root = visit(roots, id, &ctx, &mut tally);
             tally.finish(id, root)
         })
         .collect()
 }
 
-/// 재기용 셈. 요청한 기간과 `ALLOWED_DAYS`를 한 번 돌며 함께 센다.
+/// 재기용 셈. 요청한 기간과 고를 수 있는 기간들을 한 번 돌며 함께 센다.
 struct Tally {
-    /// `ALLOWED_DAYS` 순서, 마지막 하나는 요청한 기간.
+    /// 고를 수 있는 기간 순서, 마지막 하나는 요청한 기간.
     periods: Vec<(Cutoff, PeriodCount)>,
     total_bytes: u64,
     total_files: u64,
@@ -153,8 +170,8 @@ struct Tally {
 }
 
 impl Tally {
-    fn new(days: u32, now: SystemTime, limit: u64) -> Self {
-        let periods = ALLOWED_DAYS
+    fn new(choices: &[u32], days: u32, now: SystemTime, limit: u64) -> Self {
+        let periods = choices
             .iter()
             .chain(std::iter::once(&days))
             .map(|&d| {
@@ -224,16 +241,20 @@ pub fn clean(
     roots: &DiskRoots,
     ids: &[DiskItemId],
     days: u32,
+    history_days: u32,
     protected: &HashSet<String>,
     now: SystemTime,
 ) -> CleanReport {
     let mut cleaner = Cleaner {
         cutoff: Cutoff::new(now, days),
+        history: Cutoff::new(now, history_days),
         report: CleanReport::default(),
     };
+    let sessions = ids.iter().any(|id| id.is_history());
+    let ctx = Ctx::new(roots, protected, sessions);
     for id in DiskItemId::ALL {
         if ids.contains(&id) {
-            visit(roots, id, protected, &mut cleaner);
+            visit(roots, id, &ctx, &mut cleaner);
         }
     }
     cleaner.report
@@ -241,12 +262,18 @@ pub fn clean(
 
 struct Cleaner {
     cutoff: Cutoff,
+    /// 세션 묶음(체크포인트·대화 기록) 기준.
+    history: Cutoff,
     report: CleanReport,
 }
 
 impl Sink for Cleaner {
     fn file(&mut self, f: Found, root: &Path, rule: Rule) {
-        match rule.class(f.modified, self.cutoff) {
+        let cutoff = match rule {
+            Rule::Session { .. } => self.history,
+            _ => self.cutoff,
+        };
+        match rule.class(f.modified, cutoff) {
             Class::Removable => remove_counted(&f.path, root, &mut self.report),
             Class::Protected => self.report.skipped_protected += 1,
             Class::Kept => {}
@@ -289,9 +316,15 @@ enum Class {
 enum Rule {
     /// 캐시·임시 파일: 기간이 지나면 `Removable`, 아니면 `Kept`.
     Age,
-    /// 체크포인트·대화 기록: 보호된 세션이면 늘 `Protected`, 아니면 기간과 `SESSION_MIN_DAYS` 중
-    /// 긴 쪽 안일 때 `Protected`. pitwall 밖에서 띄운 세션의 `--resume`·되감기를 지키는 바닥이다.
-    Session { kept: bool },
+    /// 체크포인트·대화 기록: 세션 하나(`<id>.jsonl`, `projects/*/<id>/`, `file-history/<id>/`)를 한
+    /// 덩어리로 본다. 보호된 세션이면 늘 `Protected`. 아니면 덩어리에서 가장 최근 수정 시각
+    /// (`newest`, 모르면 None)이 `history_days`(기본 7일) 안이면 덩어리 전체가 `Protected`. 모두
+    /// 지났을 때만 통째로 지운다.
+    /// pitwall 밖에서 띄운 세션의 `--resume`·되감기(앞쪽 체크포인트 포함)를 지키는 바닥이다.
+    Session {
+        kept: bool,
+        newest: Option<SystemTime>,
+    },
     /// 기간과 상관없다 (백업: 개수로 정한다).
     Fixed(Class),
 }
@@ -300,10 +333,12 @@ impl Rule {
     fn class(self, modified: Option<SystemTime>, cutoff: Cutoff) -> Class {
         match self {
             Rule::Age => cutoff.class(modified, Class::Kept),
-            Rule::Session { kept: true } => Class::Protected,
-            Rule::Session { kept: false } => cutoff
-                .at_least(SESSION_MIN_DAYS)
-                .class(modified, Class::Protected),
+            Rule::Session { kept: true, .. } => Class::Protected,
+            // 덩어리의 가장 최근 시각이 지났으면 그 안 파일도 모두 지났다(파일 시각 ≤ 덩어리 시각).
+            Rule::Session {
+                kept: false,
+                newest,
+            } => cutoff.class(newest, Class::Protected),
             Rule::Fixed(class) => class,
         }
     }
@@ -329,27 +364,14 @@ impl Found {
 /// 수정 시각이 이 시각보다 이르면 기간이 지난 것이다. 계산할 수 없으면(시계 이상) 아무것도 지나지 않았다.
 #[derive(Clone, Copy)]
 struct Cutoff {
-    now: SystemTime,
     at: Option<SystemTime>,
-    days: u32,
 }
 
 impl Cutoff {
     fn new(now: SystemTime, days: u32) -> Self {
         let window = Duration::from_secs(u64::from(days) * DAY_SECS);
         Cutoff {
-            now,
             at: now.checked_sub(window),
-            days,
-        }
-    }
-
-    /// 기간이 `days`보다 짧으면 `days`로 늘린다.
-    fn at_least(self, days: u32) -> Self {
-        if self.days >= days {
-            self
-        } else {
-            Cutoff::new(self.now, days)
         }
     }
 
@@ -367,19 +389,94 @@ impl Cutoff {
     }
 }
 
+/// 세션 규칙에 필요한 것: 보호된 id와, 세션 덩어리마다 가장 최근 수정 시각.
+struct Ctx<'a> {
+    protected: &'a HashSet<String>,
+    /// 세션 id → 덩어리 안 파일의 가장 최근 수정 시각. 하나라도 시각을 모르면 None(보호).
+    newest: HashMap<String, Option<SystemTime>>,
+}
+
+impl<'a> Ctx<'a> {
+    /// `sessions`가 false면(세션 항목을 보지 않음) 덩어리 시각을 재지 않는다.
+    fn new(roots: &DiskRoots, protected: &'a HashSet<String>, sessions: bool) -> Self {
+        let newest = match roots.claude_home.as_deref() {
+            Some(home) if sessions => bundle_newest(home),
+            _ => HashMap::new(),
+        };
+        Ctx { protected, newest }
+    }
+
+    /// 덩어리 시각을 못 쟀으면(없는 id) 보호한다.
+    fn rule(&self, sid: &str) -> Rule {
+        Rule::Session {
+            kept: self.protected.contains(sid),
+            newest: self.newest.get(sid).copied().flatten(),
+        }
+    }
+}
+
+/// 세션 덩어리마다 가장 최근 수정 시각을 잰다. 이름·수정 시각만 본다.
+fn bundle_newest(home: &Path) -> HashMap<String, Option<SystemTime>> {
+    let mut fold = Fold::default();
+    let history = home.join("file-history");
+    if is_plain_dir(&history) {
+        for (sid, dir) in sub_dirs(&history) {
+            if is_session_id(&sid) {
+                fold.sid = sid;
+                walk(&dir, &history, Rule::Age, false, &mut fold);
+            }
+        }
+    }
+    let projects = home.join("projects");
+    if is_plain_dir(&projects) {
+        for (_, project) in sub_dirs(&projects) {
+            for_each_session(&project, &mut |sid, entry, md| {
+                fold.sid = sid.to_owned();
+                if md.is_dir() {
+                    walk(&entry, &projects, Rule::Age, false, &mut fold);
+                } else {
+                    fold.add(md.modified().ok());
+                }
+            });
+        }
+    }
+    fold.newest
+}
+
+/// `bundle_newest`의 셈: 지금 보는 세션 id에 수정 시각을 접는다.
+#[derive(Default)]
+struct Fold {
+    sid: String,
+    newest: HashMap<String, Option<SystemTime>>,
+}
+
+impl Fold {
+    fn add(&mut self, modified: Option<SystemTime>) {
+        let slot = self
+            .newest
+            .entry(self.sid.clone())
+            .or_insert(Some(SystemTime::UNIX_EPOCH));
+        *slot = match (*slot, modified) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            _ => None,
+        };
+    }
+}
+
+impl Sink for Fold {
+    fn file(&mut self, f: Found, _root: &Path, _rule: Rule) {
+        self.add(f.modified);
+    }
+}
+
 /// 한 항목의 대상 파일을 `sink`에 넘기고 그 항목의 루트를 돌려준다. `scan`과 `clean`이 함께 쓴다.
 /// 기간은 보지 않는다.
-fn visit(
-    roots: &DiskRoots,
-    id: DiskItemId,
-    protected: &HashSet<String>,
-    sink: &mut dyn Sink,
-) -> Option<PathBuf> {
+fn visit(roots: &DiskRoots, id: DiskItemId, ctx: &Ctx, sink: &mut dyn Sink) -> Option<PathBuf> {
     let home = roots.claude_home.as_deref();
     match id {
         DiskItemId::ClaudeCache => cache(home, sink),
-        DiskItemId::ClaudeCheckpoints => checkpoints(home, protected, sink),
-        DiskItemId::ClaudeTranscripts => transcripts(home, protected, sink),
+        DiskItemId::ClaudeCheckpoints => checkpoints(home, ctx, sink),
+        DiskItemId::ClaudeTranscripts => transcripts(home, ctx, sink),
         DiskItemId::Temp if is_safe_temp_root(&roots.temp, paths::home_dir().as_deref()) => {
             walk(&roots.temp, &roots.temp, Rule::Age, true, sink);
             Some(roots.temp.clone())
@@ -403,17 +500,12 @@ fn cache(home: Option<&Path>, sink: &mut dyn Sink) -> Option<PathBuf> {
 
 /// `claude_checkpoints`: `file-history/<세션 id>/` 안의 파일. 세션 id는 폴더 이름이고, 세션 id
 /// 모양(`is_session_id`)이 아닌 폴더는 건드리지 않는다.
-fn checkpoints(
-    home: Option<&Path>,
-    keep: &HashSet<String>,
-    sink: &mut dyn Sink,
-) -> Option<PathBuf> {
+fn checkpoints(home: Option<&Path>, ctx: &Ctx, sink: &mut dyn Sink) -> Option<PathBuf> {
     let root = home?.join("file-history");
     if is_plain_dir(&root) {
         for (sid, dir) in sub_dirs(&root) {
             if is_session_id(&sid) {
-                let kept = keep.contains(&sid);
-                walk(&dir, &root, Rule::Session { kept }, false, sink);
+                walk(&dir, &root, ctx.rule(&sid), false, sink);
             }
         }
     }
@@ -422,32 +514,34 @@ fn checkpoints(
 
 /// `claude_transcripts`: `projects/<프로젝트>/` 바로 아래의 `<세션 id>.jsonl`과 `<세션 id>/` 폴더 안
 /// 파일. 이름이 세션 id 모양이 아닌 것(`memory/` 등)은 세지도 들어가지도 않는다.
-fn transcripts(
-    home: Option<&Path>,
-    keep: &HashSet<String>,
-    sink: &mut dyn Sink,
-) -> Option<PathBuf> {
+fn transcripts(home: Option<&Path>, ctx: &Ctx, sink: &mut dyn Sink) -> Option<PathBuf> {
     let root = home?.join("projects");
     if is_plain_dir(&root) {
         for (_, project) in sub_dirs(&root) {
             if sink.full() {
                 break;
             }
-            sessions(&project, &root, keep, sink);
+            for_each_session(&project, &mut |sid, path, md| {
+                if sink.full() {
+                    return;
+                }
+                if md.is_dir() {
+                    walk(&path, &root, ctx.rule(sid), false, sink);
+                } else {
+                    sink.file(Found::new(path, md), &root, ctx.rule(sid));
+                }
+            });
         }
     }
     Some(root)
 }
 
-/// 프로젝트 폴더 안의 세션별 파일. `<id>.jsonl`은 그 파일 하나, `<id>/`는 그 안의 모든 파일.
-fn sessions(project: &Path, root: &Path, keep: &HashSet<String>, sink: &mut dyn Sink) {
+/// 프로젝트 폴더 바로 아래의 세션 항목: `<id>.jsonl` 파일과 `<id>/` 폴더(링크 제외, id는 세션 id 모양).
+fn for_each_session(project: &Path, f: &mut dyn FnMut(&str, PathBuf, &fs::Metadata)) {
     let Ok(entries) = fs::read_dir(project) else {
         return;
     };
     for entry in entries.flatten() {
-        if sink.full() {
-            return;
-        }
         let Ok(md) = entry.metadata() else {
             continue;
         };
@@ -455,26 +549,18 @@ fn sessions(project: &Path, root: &Path, keep: &HashSet<String>, sink: &mut dyn 
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
-        let (sid, is_dir) = if md.is_dir() {
-            (name.as_str(), true)
+        let sid = if md.is_dir() {
+            name.as_str()
         } else if md.is_file() {
             match name.strip_suffix(".jsonl") {
-                Some(sid) => (sid, false),
+                Some(sid) => sid,
                 None => continue,
             }
         } else {
             continue;
         };
-        if !is_session_id(sid) {
-            continue;
-        }
-        let rule = Rule::Session {
-            kept: keep.contains(sid),
-        };
-        if is_dir {
-            walk(&entry.path(), root, rule, false, sink);
-        } else {
-            sink.file(Found::new(entry.path(), &md), root, rule);
+        if is_session_id(sid) {
+            f(sid, entry.path(), &md);
         }
     }
 }
@@ -679,7 +765,34 @@ fn real_within(path: &Path, root: &Path) -> Option<PathBuf> {
     let parent = path.parent()?;
     let name = path.file_name()?;
     let real = dunce::canonicalize(parent).ok()?;
-    paths::is_within(&real, root).then(|| real.join(name))
+    let inside = paths::is_within_key(&plain_key(&real), &plain_key(&paths::normalize(root)));
+    inside.then(|| real.join(name))
+}
+
+/// 이미 정규화한 경로의 비교 키(`paths::compare_key`와 같은 모양). 다시 정규화하지 않는다:
+/// 긴 경로는 정규화할 때마다 `\\?\`가 다시 붙는다.
+fn plain_key(path: &Path) -> String {
+    let mut s = without_verbatim(path).to_string_lossy().replace('\\', "/");
+    while s.len() > 1 && s.ends_with('/') && !s.ends_with(":/") {
+        s.pop();
+    }
+    if cfg!(windows) {
+        s = s.to_lowercase();
+    }
+    s
+}
+
+/// 비교용: `dunce`가 260자 넘는 경로에 남기는 `\\?\`(`\\?\UNC\`) 접두사를 뗀다. 지우기는 접두사가
+/// 붙은 원래 경로로 한다(긴 경로는 그래야 열린다).
+fn without_verbatim(path: &Path) -> PathBuf {
+    let s = path.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{rest}"))
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        path.to_path_buf()
+    }
 }
 
 #[cfg(test)]
@@ -753,11 +866,11 @@ mod tests {
     }
 
     fn scan_now(fx: &Fixture, keep: &HashSet<String>) -> Vec<DiskItem> {
-        scan(&fx.roots(), 7, keep, SystemTime::now())
+        scan(&fx.roots(), 7, 7, keep, SystemTime::now())
     }
 
     fn clean_now(fx: &Fixture, ids: &[DiskItemId], keep: &HashSet<String>) -> CleanReport {
-        clean(&fx.roots(), ids, 7, keep, SystemTime::now())
+        clean(&fx.roots(), ids, 7, 7, keep, SystemTime::now())
     }
 
     fn row(items: &[DiskItem], id: DiskItemId) -> &DiskItem {
@@ -803,7 +916,7 @@ mod tests {
         let project = fx.home.join("projects").join("p");
         put(&project.join(format!("{S1}.jsonl")), ago(4));
         put(&project.join(format!("{S2}.jsonl")), ago(8));
-        let items = scan(&fx.roots(), 3, &none(), SystemTime::now());
+        let items = scan(&fx.roots(), 3, 3, &none(), SystemTime::now());
 
         let c = row(&items, DiskItemId::ClaudeCache);
         let got: Vec<(u32, u64, u64)> = c
@@ -821,8 +934,7 @@ mod tests {
             .iter()
             .map(|p| (p.days, p.removable_files, p.protected_files))
             .collect();
-        // 대화 기록은 `SESSION_MIN_DAYS`(7일) 안이면 기간과 상관없이 남긴다.
-        assert_eq!(got, [(1, 1, 1), (3, 1, 1), (5, 1, 1)]);
+        assert_eq!(got, [(1, 2, 0), (3, 2, 0), (5, 1, 1), (7, 1, 1)]);
     }
 
     #[test]
@@ -983,11 +1095,18 @@ mod tests {
             claude_home: None,
             temp: docs.clone(),
         };
-        let items = scan(&roots, 7, &none(), SystemTime::now());
+        let items = scan(&roots, 7, 7, &none(), SystemTime::now());
         let t = row(&items, DiskItemId::Temp);
         assert!(t.root.is_none());
         assert_eq!(t.total_files, 0);
-        let report = clean(&roots, &[DiskItemId::Temp], 7, &none(), SystemTime::now());
+        let report = clean(
+            &roots,
+            &[DiskItemId::Temp],
+            7,
+            7,
+            &none(),
+            SystemTime::now(),
+        );
         assert_eq!(report.removed_files, 0);
         assert!(file.exists());
     }
@@ -999,7 +1118,7 @@ mod tests {
             claude_home: None,
             temp: base.path().join("missing"),
         };
-        let items = scan(&roots, 7, &none(), SystemTime::now());
+        let items = scan(&roots, 7, 7, &none(), SystemTime::now());
         let ids: Vec<DiskItemId> = items.iter().map(|i| i.id).collect();
         assert_eq!(ids, DiskItemId::ALL);
         for item in &items {
@@ -1015,7 +1134,7 @@ mod tests {
                 assert!(item.root.is_none());
             }
         }
-        let report = clean(&roots, &DiskItemId::ALL, 7, &none(), SystemTime::now());
+        let report = clean(&roots, &DiskItemId::ALL, 7, 7, &none(), SystemTime::now());
         assert_eq!(report.removed_files, 0);
     }
 
@@ -1113,10 +1232,10 @@ mod tests {
         assert!(!is_session_id("memory"));
     }
 
-    /// pitwall 밖에서 띄운 세션의 최근 기록은 1일을 골라도 `SESSION_MIN_DAYS` 안이면 남는다.
-    /// 캐시는 고른 기간을 그대로 따른다.
+    /// 세션 묶음은 가장 최근 파일이 고른 기간 안이면 남고, 모두 지났을 때만 통째로 지운다.
+    /// 캐시도 고른 기간을 그대로 따른다.
     #[test]
-    fn session_files_younger_than_floor_survive() {
+    fn session_bundle_follows_selected_period() {
         let fx = Fixture::new();
         let four = SystemTime::now() - Duration::from_secs(4 * DAY_SECS);
         let transcript = fx
@@ -1126,15 +1245,29 @@ mod tests {
             .join(format!("{S1}.jsonl"));
         let checkpoint = fx.home.join("file-history").join(S1).join("f");
         let cache = fx.home.join("debug").join("d.txt");
-        put(&transcript, four);
-        put(&checkpoint, four);
-        put(&cache, four);
-        let report = clean(&fx.roots(), &DiskItemId::ALL, 1, &none(), SystemTime::now());
-        assert_eq!(report.removed_files, 1);
-        assert_eq!(report.skipped_protected, 2);
-        assert!(transcript.exists());
-        assert!(checkpoint.exists());
-        assert!(!cache.exists());
+        for f in [&transcript, &checkpoint, &cache] {
+            put(f, four);
+        }
+        let report = clean(
+            &fx.roots(),
+            &DiskItemId::ALL,
+            5,
+            5,
+            &none(),
+            SystemTime::now(),
+        );
+        assert_eq!((report.removed_files, report.skipped_protected), (0, 2));
+        assert!(transcript.exists() && checkpoint.exists() && cache.exists());
+        let report = clean(
+            &fx.roots(),
+            &DiskItemId::ALL,
+            3,
+            3,
+            &none(),
+            SystemTime::now(),
+        );
+        assert_eq!(report.removed_files, 3);
+        assert!(!transcript.exists() && !checkpoint.exists() && !cache.exists());
     }
 
     /// 재기는 항목마다 상한까지만 세고 `approximate`를 켠다. 정리는 상한 없이 모두 지운다.
@@ -1144,14 +1277,117 @@ mod tests {
         for i in 0..5 {
             put(&fx.temp.join(format!("{i}.tmp")), old());
         }
-        let items = scan_limited(&fx.roots(), 1, &none(), SystemTime::now(), 3);
+        let items = scan_limited(&fx.roots(), 1, 1, &none(), SystemTime::now(), 3);
         let t = row(&items, DiskItemId::Temp);
         assert_eq!((t.total_files, t.removable_files), (3, 3));
         assert!(t.approximate);
         assert!(!row(&items, DiskItemId::ClaudeCache).approximate);
-        let items = scan_limited(&fx.roots(), 1, &none(), SystemTime::now(), 5);
+        let items = scan_limited(&fx.roots(), 1, 1, &none(), SystemTime::now(), 5);
         assert!(!row(&items, DiskItemId::Temp).approximate);
         let report = clean_now(&fx, &[DiskItemId::Temp], &none());
         assert_eq!(report.removed_files, 5);
+    }
+
+    /// 세션 하나는 한 덩어리다: `.jsonl`이 최근이면 오래된 체크포인트·하위 파일도 지우지 않는다
+    /// (되감기를 앞쪽까지 지킨다). 덩어리 전체가 오래됐으면 모두 지운다.
+    #[test]
+    fn fresh_session_bundle_keeps_its_old_files() {
+        let fx = Fixture::new();
+        let project = fx.home.join("projects").join("p");
+        let fresh = [
+            project.join(format!("{S1}.jsonl")),
+            project.join(S1).join("subagents").join("a.jsonl"),
+            fx.home.join("file-history").join(S1).join("early@v1"),
+        ];
+        put(&fresh[0], SystemTime::now());
+        put(&fresh[1], old());
+        put(&fresh[2], old());
+        let stale = [
+            project.join(format!("{S2}.jsonl")),
+            fx.home.join("file-history").join(S2).join("b@v1"),
+        ];
+        for f in &stale {
+            put(f, old());
+        }
+        let items = scan(&fx.roots(), 1, 1, &none(), SystemTime::now());
+        assert_eq!(
+            row(&items, DiskItemId::ClaudeTranscripts).removable_files,
+            1
+        );
+        assert_eq!(
+            row(&items, DiskItemId::ClaudeCheckpoints).removable_files,
+            1
+        );
+        let report = clean(
+            &fx.roots(),
+            &DiskItemId::ALL,
+            1,
+            1,
+            &none(),
+            SystemTime::now(),
+        );
+        assert_eq!(report.removed_files, 2);
+        for f in &fresh {
+            assert!(f.exists(), "{}", f.display());
+        }
+        for f in &stale {
+            assert!(!f.exists(), "{}", f.display());
+        }
+    }
+
+    /// 260자가 넘는 경로(정규화하면 `\\?\` 접두사가 붙는다)도 루트 안으로 보고 지운다.
+    #[test]
+    fn long_paths_are_cleaned() {
+        let fx = Fixture::new();
+        let mut dir = fx.temp.clone();
+        while dir.as_os_str().len() < 300 {
+            dir = dir.join("a".repeat(40));
+        }
+        let file = dir.join("old.tmp");
+        put(&file, old());
+        let report = clean_now(&fx, &[DiskItemId::Temp], &none());
+        assert_eq!(report.removed_files, 1, "{report:?}");
+        assert!(!file.exists());
+    }
+
+    /// 기본(`DEFAULT_HISTORY_DAYS` = 7일)이면 6일 된 세션 묶음은 남고, 다른 항목은 `days`(1일)를 따른다.
+    /// 사용자가 `history_days`를 1로 고르면 같은 묶음이 통째로 지워진다.
+    #[test]
+    fn history_days_default_keeps_week_old_bundle() {
+        let fx = Fixture::new();
+        let six = SystemTime::now() - Duration::from_secs(6 * DAY_SECS);
+        let bundle = [
+            fx.home
+                .join("projects")
+                .join("p")
+                .join(format!("{S1}.jsonl")),
+            fx.home.join("projects").join("p").join(S1).join("t.txt"),
+            fx.home.join("file-history").join(S1).join("f@v1"),
+        ];
+        let cache = fx.home.join("debug").join("d.txt");
+        for f in bundle.iter().chain([&cache]) {
+            put(f, six);
+        }
+        let now = SystemTime::now();
+        let items = scan(&fx.roots(), 1, DEFAULT_HISTORY_DAYS, &none(), now);
+        let t = row(&items, DiskItemId::ClaudeTranscripts);
+        assert_eq!((t.removable_files, t.protected_files), (0, 2));
+        assert_eq!(
+            t.by_days.iter().map(|p| p.days).collect::<Vec<_>>(),
+            HISTORY_DAYS
+        );
+        let report = clean(
+            &fx.roots(),
+            &DiskItemId::ALL,
+            1,
+            DEFAULT_HISTORY_DAYS,
+            &none(),
+            now,
+        );
+        assert_eq!((report.removed_files, report.skipped_protected), (1, 3));
+        assert!(bundle.iter().all(|f| f.exists()));
+        let report = clean(&fx.roots(), &DiskItemId::ALL, 1, 1, &none(), now);
+        assert_eq!(report.removed_files, 3);
+        assert!(bundle.iter().all(|f| !f.exists()));
     }
 }

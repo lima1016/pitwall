@@ -852,18 +852,21 @@ fn failed_session_with_binding_is_kept() {
 
 /// 디스크 정리(M6.9)가 지우지 말아야 할 대화: 파일에 있는 모든 `session_id`.
 #[test]
-fn known_session_ids_lists_every_recorded_id() {
+fn resumable_session_ids_skip_removed_worktrees() {
     let f = fixture();
+    let mut gone = rec_for(&f, Some("gone"), 2);
+    gone.workspace = f.root.join("removed-worktree");
     seed(
         &f,
         &[
             rec_for(&f, Some("a"), 0),
             rec_for(&f, Some("b"), 1),
-            rec_for(&f, None, 2),
+            gone,
+            rec_for(&f, None, 3),
         ],
     );
     let (r, _) = Restore::open(f.root.join(FILE_NAME));
-    let mut ids: Vec<String> = r.known_session_ids().into_iter().collect();
+    let mut ids: Vec<String> = r.resumable_session_ids(&f.board).into_iter().collect();
     ids.sort();
     assert_eq!(ids, ["a", "b"]);
 }
