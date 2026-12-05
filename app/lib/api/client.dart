@@ -12,6 +12,7 @@ import 'hooks_types.dart';
 import 'jira_types.dart';
 import 'launch_types.dart';
 import 'maintenance.dart';
+import 'pr_types.dart';
 import 'project_types.dart';
 import 'restore_types.dart';
 import 'runtime.dart';
@@ -210,6 +211,12 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   }
 
   /// `GET /api/projects/:id/git` 본문 그대로 (git 실패는 422 [ApiException]).
+  /// 세션 브랜치의 PR·CI (M6.5-3). 없으면 null. [refresh]면 서버 1분 캐시를 건너뛴다.
+  Future<PrChip?> sessionPr(String id, {bool refresh = false}) async {
+    final json = await _json('GET', '/api/sessions/${_seg(id)}/pr', null, refresh ? {'refresh': '1'} : null, const Duration(seconds: 15));
+    return PrChip.parse(json is Map ? json['pr'] : null);
+  }
+
   Future<Object?> gitSummary(String projectId) => _getJson('/api/projects/${_seg(projectId)}/git');
 
   /// `/ws` 연결. 거절(401/403)이면 [WebSocketException], 서버가 없으면 [SocketException].

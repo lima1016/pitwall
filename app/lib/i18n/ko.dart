@@ -65,6 +65,18 @@ class KoStrings extends Strings {
   @override
   final cardNoBranch = '브랜치 없음';
   @override
+  final prCiPending = 'CI 진행 중';
+  @override
+  final prCiPass = 'CI 통과';
+  @override
+  String prCiFail(int n) => 'CI 실패 $n';
+  @override
+  final prMerged = '합쳐짐';
+  @override
+  final prClosed = '닫힘';
+  @override
+  final prRefresh = '다시 확인';
+  @override
   final originObserved = 'pitwall 밖에서 시작';
 
   @override
