@@ -197,6 +197,26 @@ class EnStrings extends Strings {
   @override
   final rpTabFiles = 'Files';
   @override
+  final rpTabHistory = 'History';
+  @override
+  final historyScopeWorktree = 'This worktree';
+  @override
+  final historyScopeProject = 'Project';
+  @override
+  final historyScopeAll = 'All';
+  @override
+  final historySearchHint = 'Search title, prompt, branch';
+  @override
+  final historyEmpty = 'No history';
+  @override
+  String historyLoadFailed(String m) => "Couldn't read history: $m";
+  @override
+  final historyCopyId = 'Copy ID';
+  @override
+  final historyCopyCommand = 'Copy command';
+  @override
+  final historyOutsideRoot = 'Outside root or worktree';
+  @override
   String filesCurrent(String name) => '$name · worktree of this tab';
   @override
   final filesNotWorktree = "This session's working folder is not a worktree of this project.";

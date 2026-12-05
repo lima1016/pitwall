@@ -190,6 +190,26 @@ class KoStrings extends Strings {
   @override
   final rpTabFiles = '파일';
   @override
+  final rpTabHistory = '기록';
+  @override
+  final historyScopeWorktree = '이 worktree';
+  @override
+  final historyScopeProject = '프로젝트';
+  @override
+  final historyScopeAll = '전체';
+  @override
+  final historySearchHint = '제목·프롬프트·브랜치 검색';
+  @override
+  final historyEmpty = '기록 없음';
+  @override
+  String historyLoadFailed(String m) => '기록을 읽지 못했습니다: $m';
+  @override
+  final historyCopyId = 'id 복사';
+  @override
+  final historyCopyCommand = '명령 복사';
+  @override
+  final historyOutsideRoot = '루트·worktree 밖 폴더';
+  @override
   String filesCurrent(String name) => '$name · 지금 탭의 worktree';
   @override
   final filesNotWorktree = '이 세션의 작업 위치는 이 프로젝트의 worktree가 아닙니다.';

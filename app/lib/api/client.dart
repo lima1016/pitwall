@@ -198,6 +198,17 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   /// 목록과 `sessions.json`에서만 지운다. git·폴더는 그대로. 없으면 404.
   Future<void> forgetResumable(String sessionId) => _write('DELETE', '/api/sessions/resumable/${_seg(sessionId)}');
 
+  /// 세션 기록 (M6.3-2). [projectId]가 없으면 등록된 모든 프로젝트, [path]가 있으면 그 worktree 안만.
+  Future<List<HistoryEntry>> history({String? projectId, String? path}) async => parseHistory(
+    await _json('GET', '/api/history', null, {'project_id': ?projectId, 'path': ?path}),
+  );
+
+  /// 기록의 대화를 그 폴더에서 `claude --resume <id>`로 owned로 띄운다. 201 + Session.
+  Future<Session> resumeHistory(String sessionId, String cwd) async {
+    final json = await _json('POST', '/api/history/${_seg(sessionId)}/resume', {'cwd': cwd}, null, const Duration(seconds: 60));
+    return Session.fromJson(json) ?? (throw const FormatException('session'));
+  }
+
   /// `GET /api/projects/:id/git` 본문 그대로 (git 실패는 422 [ApiException]).
   Future<Object?> gitSummary(String projectId) => _getJson('/api/projects/${_seg(projectId)}/git');
 
