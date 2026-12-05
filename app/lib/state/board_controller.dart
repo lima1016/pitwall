@@ -95,7 +95,7 @@ class BoardController extends ChangeNotifier {
   final board = BoardState();
 
   /// owned 세션 터미널 입출력. 보드와 같은 `/ws` 연결을 쓴다.
-  final pty = PtyHub();
+  final pty = PtyHub(outputInterval: PtyHub.paced);
 
   /// 마지막 Claude 플랜 사용량 (사이드바 아래 줄, 설정 개발자 칸). 서버가 아직 받지 못했으면 null.
   final usage = ValueNotifier<PlanUsage?>(null);
