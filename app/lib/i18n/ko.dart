@@ -15,9 +15,22 @@ class KoStrings extends Strings {
   @override
   final connConnecting = '연결 중…';
   @override
-  final connOpen = '실시간';
-  @override
   final connReconnecting = '연결 끊김. 다시 연결하는 중…';
+  @override
+  final usageFiveHour = '5시간';
+  @override
+  final usageWeek = '주간';
+  @override
+  String usageResets(String label, String when) => '$label: $when 초기화';
+  @override
+  String usageWhen(DateTime t, {required bool today}) {
+    final hm = '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+    return today ? hm : '${t.month}월 ${t.day}일 $hm';
+  }
+  @override
+  final diagStatusFields = 'statusLine 필드';
+  @override
+  final diagStatusNone = '아직 없음';
   @override
   final connDown = '서버 없음';
 
@@ -1506,8 +1519,6 @@ class KoStrings extends Strings {
   final updateNotFinishedSwap = '새 버전 파일을 다른 프로그램(보안 검사 등)이 쓰고 있어 바꾸지 못했습니다. 이전 버전을 그대로 씁니다. 다시 시도하거나 zip 파일로 설치하세요';
   @override
   String updateNotFinishedHolders(String names) => '아직 떠 있던 프로그램: $names';
-  @override
-  String connLive(String address) => '실시간 · $address';
   @override
   final boardAllTitle = '전체 세션';
   @override

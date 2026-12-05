@@ -324,6 +324,8 @@ sealed class BoardEvent {
                 dest: _as<String>(m['dest']) ?? '',
                 error: _as<String>(m['error']),
               );
+      case 'usage.changed':
+        return UsageChanged(PlanUsage.fromJson(m['usage']));
       case 'jira.unread':
         final c = _as<int>(m['count']);
         return c == null
@@ -339,6 +341,52 @@ sealed class BoardEvent {
 class JiraNoticeEvent extends BoardEvent {
   const JiraNoticeEvent(this.notice);
   final JiraNotice notice;
+}
+
+/// Claude 플랜 사용량 창 하나 (5시간 또는 7일).
+class RateWindow {
+  const RateWindow(this.usedPercent, {this.resetsAt});
+  final int usedPercent;
+  final DateTime? resetsAt;
+
+  static RateWindow? fromJson(Object? json) {
+    final m = _as<Map>(json);
+    final p = _as<num>(m?['used_percent']);
+    if (m == null || p == null) return null;
+    final r = _as<num>(m['resets_at']);
+    return RateWindow(
+      p.round().clamp(0, 100),
+      resetsAt: r == null ? null : DateTime.fromMillisecondsSinceEpoch(r.toInt() * 1000),
+    );
+  }
+}
+
+/// 서버가 마지막으로 받은 Claude 플랜 사용량 (owned 세션 statusLine `rate_limits`, DESIGN.md 4.x).
+/// [fields]는 진단용 statusLine 키 이름(값 없음).
+class PlanUsage {
+  const PlanUsage({this.fiveHour, this.sevenDay, this.fields = const []});
+  final RateWindow? fiveHour, sevenDay;
+  final List<String> fields;
+
+  bool get hasAny => fiveHour != null || sevenDay != null;
+
+  static PlanUsage fromJson(Object? json) {
+    final m = _as<Map>(json);
+    return PlanUsage(
+      fiveHour: RateWindow.fromJson(m?['five_hour']),
+      sevenDay: RateWindow.fromJson(m?['seven_day']),
+      fields: [
+        for (final f in _as<List>(m?['fields']) ?? const [])
+          if (f is String) f,
+      ],
+    );
+  }
+}
+
+/// 플랜 사용량이 바뀌었다. 연결 직후에도 마지막 값이 한 번 온다.
+class UsageChanged extends BoardEvent {
+  const UsageChanged(this.usage);
+  final PlanUsage usage;
 }
 
 /// 안 읽은 Jira 알림 수와 사이트 상태. 서버가 확인할 때마다·읽음 처리 때 보낸다.

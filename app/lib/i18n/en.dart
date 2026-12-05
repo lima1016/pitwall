@@ -19,9 +19,23 @@ class EnStrings extends Strings {
   @override
   final connConnecting = 'Connecting…';
   @override
-  final connOpen = 'Live';
-  @override
   final connReconnecting = 'Disconnected. Reconnecting…';
+  @override
+  final usageFiveHour = '5h';
+  @override
+  final usageWeek = 'Week';
+  @override
+  String usageResets(String label, String when) => '$label resets $when';
+  @override
+  String usageWhen(DateTime t, {required bool today}) {
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    final hm = '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+    return today ? hm : '${months[t.month - 1]} ${t.day}, $hm';
+  }
+  @override
+  final diagStatusFields = 'statusLine fields';
+  @override
+  final diagStatusNone = 'None yet';
   @override
   final connDown = 'No server';
 
@@ -1539,8 +1553,6 @@ class EnStrings extends Strings {
       'Another program (such as a security scan) was using the new files. The previous version is still in use. Try again, or install from a zip file';
   @override
   String updateNotFinishedHolders(String names) => 'Still running: $names';
-  @override
-  String connLive(String address) => 'Live · $address';
   @override
   final boardAllTitle = 'All projects';
   @override

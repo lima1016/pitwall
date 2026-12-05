@@ -137,6 +137,7 @@ class BoardState {
           ArtifactCopied() ||
           JiraNoticeEvent() ||
           JiraUnreadEvent() ||
+          UsageChanged() ||
           BoardSnapshotBegin() ||
           BoardSnapshotEnd():
         return false;

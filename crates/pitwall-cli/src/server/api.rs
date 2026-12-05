@@ -12,6 +12,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use pitwall_core::discover;
+use pitwall_core::events::BoardEvent;
 use pitwall_core::files::{self, FilesError};
 use pitwall_core::git;
 use pitwall_core::hooks::{HookKind, HookPayload};
@@ -651,9 +652,11 @@ pub async fn receive_hook(
 pub struct StatusLineReport {
     session_id: String,
     used_percentage: Option<f64>,
+    #[serde(default)]
+    rate_limits: Option<pitwall_core::rate_limits::RateLimits>,
 }
 
-/// `pitwall statusline` 전용. owned 세션의 컨텍스트 사용률만 넣는다.
+/// `pitwall statusline` 전용. owned 세션의 컨텍스트 사용률과 플랜 사용량(마지막 값 하나, 메모리만)을 넣는다.
 /// tag가 없으면(바깥 세션) 아무것도 하지 않는다. 늘 204: 상태 줄을 늦추지 않는다.
 pub async fn receive_statusline(
     State(st): State<AppState>,
@@ -667,6 +670,11 @@ pub async fn receive_statusline(
     if tag.is_some() {
         st.board
             .set_context(&body.session_id, tag, body.used_percentage);
+        if let Some(changed) = body.rate_limits.and_then(|r| st.rate_limits.set(r)) {
+            st.board
+                .events()
+                .publish(BoardEvent::UsageChanged { usage: changed });
+        }
     }
     StatusCode::NO_CONTENT.into_response()
 }

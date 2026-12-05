@@ -94,7 +94,7 @@ M6.3·M6.9가 쓰는 위치:
   - 끝난 뒤 같은 tag의 새 id는 다시 묶고, 살아 있는데 다른 id면(하위 claude) observed. `source: clear`는 살아 있어도 다시 묶고 옛 id hook은 버린다. `source: resume`이고 `last_prompt`가 없으면 다시 묶는다 [확인 필요].
   - 지운 tag·옛 id는 최근 64개 기억하고 그 hook은 버린다. `pty.*`는 id와 tag를 둘 다 받는다.
 - **세션 hook**: `--session` hook은 `X-Pitwall-Hook-Source: session`을 붙이고, owned tag가 있는데 이 헤더가 없는 hook은 204로 버린다. `PITWALL_SESSION_HOOKS=1` + tag면 `--session` 없는 `pitwall hook`은 접속 없이 exit 0. 파일을 못 쓰면 세션 hook을 끄고 전역 hook에 기댄다.
-- **컨텍스트**: `pitwall statusline`이 stdin(최대 1 MB)에서 `session_id`, `context_window.used_percentage`만 꺼내 `POST /statusline`(300 ms, 실패 무시). 사용자 원래 statusLine을 같은 stdin으로 이어 실행한다(5초). 서버 `Session.context_percent`(0~100, owned만, 모르면 `null`), 바뀔 때만 upsert, 상태 전환 아님.
+- **컨텍스트·사용량**: `pitwall statusline`이 stdin(최대 1 MB)에서 `session_id`, `context_window.used_percentage`, `rate_limits`, 키 이름(진단)만 꺼내 `POST /statusline`(300 ms, 실패 무시). 사용자 원래 statusLine을 같은 stdin으로 이어 실행한다(5초). 서버 `Session.context_percent`(0~100, owned만, 모르면 `null`), 바뀔 때만 upsert, 상태 전환 아님. 사용량은 마지막 값 하나(메모리) → `usage.changed`.
 
 ### 4.6 새 세션 만들기
 - 위치: 새 worktree = `git -C <project> worktree add -b <branch> -- <dir> [<base>]`, `<dir>` = `<project>-<branch 마지막 조각>`(있으면 오류). 기존 worktree = `git worktree list`에 있는 경로만. 메인 폴더 = 프로젝트 루트, 세션 이름은 서킷.
@@ -386,7 +386,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-11-10 | `runtime.json`에 별도 ACL 없음 | 프로필 기본 ACL로 충분 |
 | 2026-11-10 | Origin 없는 요청은 토큰만 검사 | 비브라우저 클라이언트, 브라우저는 Origin으로 막힘 |
 | 2026-11-14 | 첫 지시는 `claude "<prompt>"` 인자 | PTY 입력 타이밍이 깨지기 쉽다 |
-| 2026-12-04 | 첫 지시 앞에 `--`(`-`로 시작하는 지시를 거부하지 않음) | `--dangerously-skip-permissions` 같은 지시가 옵션으로 읽혔다 |
+| 2026-12-04 | 첫 지시 앞에 `--` | `-`로 시작하는 지시가 옵션으로 읽혔다 |
 | 2026-11-14 | 살아 있는 tag에 다른 id면 observed | 하위 claude가 카드를 가로채지 않게 |
 | 2026-11-14 | 배치 `claude`에 cmd 특수 문자 인자 거부 | 명령 주입(BatBadBut) |
 | 2026-11-14 | 기존 worktree는 `git worktree list` 경로만 | 임의 폴더 실행 방지 |
@@ -426,8 +426,8 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-05 | 앱 성능 3차(#199): 고리는 창이 숨거나 포커스 3초 없으면 멈춤, 펫은 쉬고 30초면 멈춤, 보드는 보이는 줄만, 터미널 크기는 100ms 모음 | 뒤 창이 CPU 6.6% |
 | 2026-12-05 | 진단 기록: 설정 버전 10번 → 개발자 칸, 숫자 요약만 | 회사 PC에서만 나는 한글 입력 문제 |
 | 2026-12-05 | IME가 보낸 글자를 바꾸며 더하면 바뀐 만큼 DEL 뒤 보냄 | 조합 밖 Backspace는 버퍼를 안 줄임(측정) |
-| 2026-12-05 | 서버 경량화(#199): 메모리 감시는 `.claude/worktrees` 빼고, 대기열 4096개 넘치면 프로젝트마다 빈 `path`로 다시 확인. owned 세션이 없으면 빌드 결과 확인 안 함. 스레드 2~4개 | 빌드 이벤트가 쏟아짐, 28코어에 스레드 38개 |
-| 2026-12-05 | git 요약(#199): git 4번(`status --porcelain=v2 --branch`, `worktree list`, `log`, `for-each-ref`)을 동시에, 서버 2초 캐시 | 차례로 최대 9번, 패널이 프로젝트마다 읽음 |
+| 2026-12-05 | 서버 경량화(#199): 메모리 감시는 `.claude/worktrees` 제외, 대기열 4096 넘치면 프로젝트별 다시 확인, owned 없으면 빌드 결과 확인 안 함, 스레드 2~4 | 빌드 이벤트 폭주, 스레드 38개 |
+| 2026-12-05 | git 요약(#199): git 4번 동시, 서버 2초 캐시 | 차례로 최대 9번 |
 | 2026-12-01 | [이어서 하기]는 `--resume <id>`(fork 없음), 제목 안 남김 | 프롬프트 저장 회피 |
 | 2026-12-01 | 디스크 정리는 Claude Code가 지우는 폴더·%TEMP%·init 백업만, 세션 보호 | `claude purge`는 `memory/`까지 지움 |
 | 2026-12-01 | 업데이트는 sha256 검증 후 폴더 이름 바꾸기, 실패하면 되돌림 | EDR, 중간 끊김 |
@@ -444,6 +444,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-02 | [@ 넣기]는 첫 hook 전 막음 | 신뢰 메뉴를 응답 없이 고르게 됨 |
 | 2026-12-02 | owned 환경에서 부모 세션 변수를 뺌 | 대화 기록이 저장되지 않았다 |
 | 2026-12-02 | 컨텍스트는 statusLine으로 | hook에 없고 `.jsonl` 의존 회피 |
+| 2026-12-05 | 사용량은 statusLine `rate_limits`만 | 공식 필드 |
 | 2026-12-05 | 링버퍼 대신 화면 보관(1 MiB), 앱 스크롤백 1만 줄 | 원본은 다시 그리기라 대화가 잘림 |
 | 2026-12-05 | 앱 터미널 reflow 끔 | 크기 바뀌면 줄이 겹침 |
 | 2026-12-04 | `pty.output`은 JSON + base64 유지, 서버가 모아 보냄 | 바이너리 이득은 프레임당 약 1ms, 원인은 89바이트 조각마다 보낸 서버(CPU 52초 → 15초) |
