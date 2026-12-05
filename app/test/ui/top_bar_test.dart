@@ -142,7 +142,7 @@ void main() {
         waiting('perm1111', Status.needsPermission, const Duration(seconds: 5)),
       ],
     );
-    // 아이콘만이 아니라 글자가 있는 주황 알약: "대기 2".
+    // 아이콘만이 아니라 글자: "대기 2". 채운 캡슐 없이 주황 글자 + 주황 밑줄(2026-12-05 사용자 요청).
     final pill = find.byKey(const ValueKey('topbar-inbox'));
     expect(find.descendant(of: pill, matching: find.text(ko.inboxWaiting(2))), findsOneWidget);
     expect(ko.inboxWaiting(2), '대기 2');
@@ -151,8 +151,10 @@ void main() {
     final pal = tester.element(pill).pal;
     final box = tester.widget<Container>(find.descendant(of: pill, matching: find.byType(Container)).first);
     final deco = box.decoration! as BoxDecoration;
-    expect(deco.color, pal.hotBg);
-    expect((deco.border! as Border).top.color, pal.hotLine);
+    expect(deco.color, isNull, reason: '채운 캡슐 없음');
+    final border = deco.border! as Border;
+    expect(border.bottom.color, pal.hot, reason: '밑줄');
+    expect(border.top, BorderSide.none);
     expect(
       tester.widget<Text>(find.descendant(of: pill, matching: find.text(ko.inboxWaiting(2)))).style?.color,
       pal.hot,
@@ -191,7 +193,8 @@ void main() {
     final pill = find.byKey(const ValueKey('topbar-inbox'));
     expect(find.descendant(of: pill, matching: find.text(ko.inboxWaiting(0))), findsOneWidget);
     final pal = tester.element(pill).pal;
-    expect(tester.widget<Text>(find.descendant(of: pill, matching: find.text(ko.inboxWaiting(0)))).style?.color, pal.fg2);
+    // 이름은 흐리게, 수는 fg2 (아래 "가로 줄" 테스트).
+    expect(tester.widget<Text>(find.descendant(of: pill, matching: find.text(ko.inboxWaiting(0)))).style?.color, pal.muted);
     await tester.tap(pill);
     await tester.pump();
     expect(c.focused, isNull);
@@ -199,6 +202,28 @@ void main() {
     c.debugSet(status: ConnectionStatus.open);
     await tester.pumpAndSettle();
     expect(find.descendant(of: pill, matching: find.text(ko.inboxWaiting(1))), findsOneWidget);
+  });
+
+  testWidgets('가로 줄: 작업·준비·완료와 대기 0은 알약 없이 글자, 수에만 상태 색', (tester) async {
+    await pumpApp(tester, sessions: [session('work1111'), session('redy1111', status: Status.starting)]);
+    final pal = tester.element(find.byKey(const ValueKey('topbar-working'))).pal;
+    for (final (key, color) in [
+      ('topbar-working', pal.run),
+      ('topbar-ready', pal.ready),
+      ('topbar-done', pal.ok),
+      ('topbar-inbox', pal.fg2),
+    ]) {
+      final item = find.byKey(ValueKey(key));
+      final boxes = tester.widgetList<Container>(find.descendant(of: item, matching: find.byType(Container)));
+      expect(boxes.where((b) => b.decoration != null), isEmpty, reason: '$key: 알약 없음');
+      final span = tester.widget<Text>(find.descendant(of: item, matching: find.byType(Text))).textSpan!;
+      final digits = <Color?>[];
+      span.visitChildren((s) {
+        if (s is TextSpan && s.text != null && RegExp(r'^\d+$').hasMatch(s.text!)) digits.add(s.style?.color);
+        return true;
+      });
+      expect(digits, [color], reason: '$key: 수 색');
+    }
   });
 
   testWidgets('대기 칩은 0에서 생길 때 한 번만 짧게 강조한다. 애니메이션 줄이기면 생략', (tester) async {
@@ -317,11 +342,13 @@ void main() {
       expect(find.descendant(of: pill, matching: find.text(en.inboxWaiting(3))), findsOneWidget);
       expect(find.text(en.chipReady(1)), findsOneWidget);
       expect(find.text(en.chipDone(0)), findsOneWidget);
-      // 칩은 모두 사이드바 안.
+      // 칩은 모두 사이드바 안, 한 줄(2026-12-05 사용자 요청).
       final side = tester.getRect(find.byType(Sidebar));
+      final first = tester.getRect(find.byKey(const ValueKey('topbar-inbox')));
       for (final k in ['topbar-inbox', 'topbar-working', 'topbar-ready', 'topbar-done']) {
         final r = tester.getRect(find.byKey(ValueKey(k)));
         expect(r.right, lessThanOrEqualTo(side.right), reason: k);
+        expect(r.center.dy, closeTo(first.center.dy, 0.5), reason: '$k: 한 줄');
       }
       expectClean(tester);
     });
