@@ -26,12 +26,13 @@ class RunSpinner extends StatelessWidget {
   /// 고리 선 두께.
   static const stroke = 1.5;
 
-  /// 한 바퀴. 목업(0.9초)보다 느리게 돌려 보드에 여러 개가 있어도 산만하지 않게 한다.
-  static const period = Duration(milliseconds: 1600);
+  /// 한 바퀴 1초, 12단계(초당 12번, 30°씩). orca와 같은 박자 (2026-12-05).
+  /// 6단계(초당 3.75번)는 GPU는 아꼈지만 60°씩 튀어 렉처럼 보였다. 단계마다 창 전체가 다시 그려지므로(Windows)
+  /// 매 vsync로 부드럽게 돌리지는 않는다.
+  static const period = Duration(milliseconds: 1000);
 
-  /// 한 바퀴를 나누는 단계 수. 단계마다 창 전체가 다시 그려지므로(Windows) 6단계(초당 3.75번)로 둔다.
-  /// 세션이 많으면 고리가 거의 늘 돌아 12단계(7.5번)는 손대지 않아도 GPU를 계속 썼다(2026-12-02 측정).
-  static const steps = 6;
+  /// 한 바퀴를 나누는 단계 수.
+  static const steps = 12;
 
   /// 포커스를 잃은(inactive) 창이 이만큼 지나면 멈춘다. 펫과 같다.
   static const inactiveGrace = Duration(seconds: 3);
