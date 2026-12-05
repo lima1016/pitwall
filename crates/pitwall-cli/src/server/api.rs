@@ -31,7 +31,7 @@ use uuid::Uuid;
 use super::{AppState, SOURCE_HEADER, SOURCE_SESSION, TAG_HEADER};
 use crate::init::{self, InitError};
 
-fn error(status: StatusCode, message: impl ToString) -> Response {
+pub(super) fn error(status: StatusCode, message: impl ToString) -> Response {
     (status, Json(json!({ "error": message.to_string() }))).into_response()
 }
 

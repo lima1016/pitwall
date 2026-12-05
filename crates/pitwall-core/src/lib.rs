@@ -15,6 +15,7 @@ pub mod memory;
 pub mod names;
 pub mod paths;
 pub mod permission;
+pub mod pr;
 pub mod process;
 pub mod project;
 pub mod pty;

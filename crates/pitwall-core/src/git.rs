@@ -450,6 +450,13 @@ pub fn validate_base(repo: &Path, base: &str) -> bool {
 }
 
 /// 현재 브랜치 이름. detached HEAD나 git 저장소가 아니면 None.
+/// `origin` 원격 주소. 없으면 None.
+pub fn origin_url(dir: &Path) -> Option<String> {
+    let url = git(dir, &["remote", "get-url", "origin"])?;
+    let url = url.trim();
+    (!url.is_empty()).then(|| url.to_owned())
+}
+
 pub fn current_branch(dir: &Path) -> Option<String> {
     let name = git(dir, &["rev-parse", "--abbrev-ref", "HEAD"])?;
     let name = name.trim();

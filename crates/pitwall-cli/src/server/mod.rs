@@ -8,6 +8,7 @@ mod git_cache;
 mod instance;
 mod jira;
 mod jira_workspace;
+mod pr_chip;
 mod restore;
 mod ws;
 
@@ -103,6 +104,9 @@ pub struct AppState {
     pub ws_clients: Arc<std::sync::atomic::AtomicUsize>,
     /// git 패널 요약 캐시 (#199). worktree를 만들거나 지우면 비운다.
     pub git_cache: Arc<git_cache::GitCache>,
+    /// PR·CI 칩 (M6.5-3). 테스트 빌드 기본값은 `gh`를 부르지 않는다.
+    pub gh_pr: Arc<dyn pitwall_core::pr::GhPr>,
+    pub pr_cache: Arc<pr_chip::PrCache>,
 }
 
 impl AppState {
@@ -159,6 +163,12 @@ impl AppState {
             }),
             ws_clients: Arc::default(),
             git_cache: Arc::default(),
+            gh_pr: if cfg!(test) {
+                Arc::new(pr_chip::NoGh)
+            } else {
+                Arc::new(pitwall_core::pr::SystemGhPr)
+            },
+            pr_cache: Arc::default(),
         }
     }
 
@@ -280,6 +290,7 @@ pub fn router(state: AppState) -> Router {
             delete(api::dismiss_session).patch(api::update_session),
         )
         .route("/api/sessions/{id}/stop", post(api::stop_session))
+        .route("/api/sessions/{id}/pr", get(pr_chip::get_session_pr))
         .route(
             "/api/sessions/{id}/permission",
             post(api::answer_permission),
@@ -917,6 +928,55 @@ mod tests {
         );
         assert_eq!(send(&st, stop("obs")).await.0, StatusCode::BAD_REQUEST);
         assert_eq!(send(&st, stop("nope")).await.0, StatusCode::NOT_FOUND);
+    }
+
+    struct CountingGh(std::sync::atomic::AtomicUsize);
+
+    impl pitwall_core::pr::GhPr for CountingGh {
+        fn pr_list(&self, _dir: &std::path::Path, branch: &str) -> Option<String> {
+            assert_eq!(branch, "feat/a");
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Some(r#"[{"number":7,"title":"t","state":"OPEN","isDraft":false,"url":"https://github.com/o/r/pull/7","statusCheckRollup":[{"__typename":"CheckRun","status":"COMPLETED","conclusion":"FAILURE"}]}]"#.into())
+        }
+    }
+
+    /// PR 칩: github.com origin이면 `gh` 한 번, 1분 안엔 캐시, `refresh`면 다시. 없는 세션 404.
+    #[tokio::test]
+    async fn session_pr_chip_caches_and_refreshes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = state(dir.path());
+        let gh = Arc::new(CountingGh(Default::default()));
+        st.gh_pr = gh.clone();
+        let (repo, _) = repo_project(&st, dir.path());
+        let ok = pitwall_core::process::command("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(["remote", "add", "origin", "https://github.com/o/r.git"])
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+        let tag = uuid::Uuid::new_v4();
+        let id = st
+            .board
+            .register_owned(tag, repo, Some("feat/a".into()), chrono::Utc::now())
+            .id;
+        let calls = || gh.0.load(std::sync::atomic::Ordering::SeqCst);
+
+        let (s, _, body) = send(&st, get(&format!("/api/sessions/{id}/pr"))).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        let v = parse(&body);
+        assert_eq!(v["pr"]["number"], 7);
+        assert_eq!(v["pr"]["state"], "open");
+        assert_eq!(v["pr"]["ci"], "fail");
+        assert_eq!(v["pr"]["failed"], 1);
+        send(&st, get(&format!("/api/sessions/{id}/pr"))).await;
+        assert_eq!(calls(), 1, "1분 안엔 다시 묻지 않는다");
+        send(&st, get(&format!("/api/sessions/{id}/pr?refresh=1"))).await;
+        assert_eq!(calls(), 2);
+
+        let (s, _, _) = send(&st, get("/api/sessions/nope/pr")).await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
     }
 
     fn session_hook(st: &AppState, kind: pitwall_core::hooks::HookKind, id: &str) {
@@ -2320,6 +2380,7 @@ mod tests {
             ("GET", format!("/api/projects/{id}/memory")),
             ("PUT", format!("/api/projects/{id}/memory")),
             ("GET", format!("/api/projects/{id}/git")),
+            ("GET", "/api/sessions/x/pr".to_owned()),
             ("GET", format!("/api/projects/{id}/worktrees/cleanable")),
         ] {
             let r = req(method, &path)
