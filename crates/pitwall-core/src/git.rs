@@ -517,7 +517,8 @@ pub fn remove_worktree(
             "a session is still running in this worktree. Stop it first.".into(),
         ));
     }
-    if has_changes(&t.path, true)? {
+    // 폴더가 이미 사라졌으면 잃을 변경이 없다. `git -C`가 실패하니 검사를 건너뛴다.
+    if t.path.exists() && has_changes(&t.path, true)? {
         return Err(WorktreeOpError::Blocked(format!(
             "'{}' has uncommitted changes. Commit or discard them first.",
             t.branch
@@ -971,6 +972,25 @@ pub(crate) mod tests {
         ));
         assert!(wt.join("scratch.txt").exists());
         assert!(branch_exists(&repo, "feat"));
+    }
+
+    /// 폴더가 이미 사라진 worktree도 목록에서 지울 수 있다. 잃을 변경이 없으니 막지 않는다.
+    #[test]
+    fn remove_clears_worktree_whose_folder_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repo_with_identity(dir.path());
+        let gone = dir.path().join("app-gone");
+        add_worktree(&repo, &gone, "gone").unwrap();
+        std::fs::remove_dir_all(&gone).unwrap();
+
+        let r = remove_worktree(&repo, &gone, false).unwrap();
+        assert_eq!(r.branch, "gone");
+        assert!(
+            worktrees(&repo)
+                .unwrap()
+                .iter()
+                .all(|w| !w.path.ends_with("app-gone"))
+        );
     }
 
     #[test]
