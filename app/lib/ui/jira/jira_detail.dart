@@ -39,7 +39,7 @@ class JiraDetailPane extends StatelessWidget {
       final err = ws.detailError;
       body = Center(
         child: err == null
-            ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+            ? const RunSpinner(size: 18)
             : Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -286,12 +286,7 @@ class _AssigneeField extends StatelessWidget {
         Flexible(child: JiraPerson(user: user)),
         const SizedBox(width: 3),
         if (busy)
-          const SizedBox(
-            key: ValueKey('jira-assign-busy'),
-            width: 10,
-            height: 10,
-            child: CircularProgressIndicator(strokeWidth: 1.5),
-          )
+          const RunSpinner(key: ValueKey('jira-assign-busy'), size: 10)
         else
           Icon(Icons.arrow_drop_down, size: 15, color: p.faint),
       ],
@@ -394,7 +389,7 @@ class _JiraAssigneePickerState extends State<JiraAssigneePicker> {
         if (_loading && _found.isEmpty)
           const Padding(
             padding: EdgeInsets.all(8),
-            child: Center(child: SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))),
+            child: Center(child: RunSpinner(size: 14)),
           )
         else if (_found.isEmpty)
           Padding(

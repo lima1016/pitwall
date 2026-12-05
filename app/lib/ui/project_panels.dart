@@ -372,7 +372,7 @@ class _Loading extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: p.accent)),
+          RunSpinner(size: 14, color: p.accent),
           const SizedBox(width: S.s2),
           Text(label, style: F.text(size: 13, color: p.muted)),
         ],

@@ -195,20 +195,39 @@ impl Config {
     }
 }
 
-/// 깨진 설정 파일을 `<이름>.bak`(있으면 `.bak.1`, `.bak.2`…)으로 옮긴다. 옮긴 경로.
+/// 깨진 설정 백업을 이만큼만 남긴다.
+const KEEP_BROKEN: usize = 3;
+
+/// 깨진 설정 파일을 `<이름>.bak`(있으면 가장 큰 번호 다음 `.bak.N`)으로 옮긴다. 옮긴 경로.
+/// 옮긴 뒤 번호가 큰 `KEEP_BROKEN`개만 남긴다.
 fn back_up_broken(path: &Path) -> Option<PathBuf> {
-    let base = path.as_os_str().to_owned();
-    let backup = (0..1000)
-        .map(|n| {
-            let mut b = base.clone();
-            b.push(".bak");
-            if n > 0 {
-                b.push(format!(".{n}"));
-            }
-            PathBuf::from(b)
+    let dir = path.parent()?;
+    let prefix = format!("{}.bak", path.file_name()?.to_string_lossy());
+    let numbered = |name: &str| -> Option<u32> {
+        let rest = name.strip_prefix(&prefix)?;
+        if rest.is_empty() {
+            return Some(0);
+        }
+        rest.strip_prefix('.')?.parse().ok()
+    };
+    let mut existing: Vec<(u32, PathBuf)> = std::fs::read_dir(dir)
+        .map(|it| {
+            it.flatten()
+                .filter_map(|e| Some((numbered(&e.file_name().to_string_lossy())?, e.path())))
+                .collect()
         })
-        .find(|b| !b.exists())?;
+        .unwrap_or_default();
+    let n = existing.iter().map(|(n, _)| n + 1).max().unwrap_or(0);
+    let backup = dir.join(if n == 0 {
+        prefix.clone()
+    } else {
+        format!("{prefix}.{n}")
+    });
     std::fs::rename(path, &backup).ok()?;
+    existing.sort_by_key(|e| std::cmp::Reverse(e.0));
+    for (_, old) in existing.into_iter().skip(KEEP_BROKEN - 1) {
+        let _ = std::fs::remove_file(old);
+    }
     Some(backup)
 }
 
@@ -452,6 +471,36 @@ done = false
         // 멀쩡한 파일·없는 파일은 백업하지 않는다.
         cfg.save(&path).unwrap();
         assert_eq!(Config::load_or_recover(&path).unwrap(), (cfg, None));
+    }
+
+    /// 깨진 설정 백업은 번호가 큰(최근) 3개만 남긴다. 새 백업은 가장 큰 번호 다음이다.
+    #[test]
+    fn broken_config_backups_keep_newest_three() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        for i in 0..5 {
+            std::fs::write(&path, format!("broken = [{i}")).unwrap();
+            Config::load_or_recover(&path).unwrap();
+        }
+        let mut names: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                "config.toml.bak.2",
+                "config.toml.bak.3",
+                "config.toml.bak.4"
+            ]
+        );
+        let last = dir.path().join("config.toml.bak.4");
+        assert_eq!(std::fs::read_to_string(last).unwrap(), "broken = [4");
+        std::fs::write(&path, "broken = [5").unwrap();
+        let (_, b) = Config::load_or_recover(&path).unwrap();
+        assert_eq!(b.unwrap(), dir.path().join("config.toml.bak.5"));
     }
 
     /// 저장은 임시 파일을 거쳐 바꿔 끼운다: 폴더에 설정 파일만 남는다.

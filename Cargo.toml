@@ -13,3 +13,10 @@ unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+
+# 릴리스 exe를 작게: 크레이트 경계를 넘는 최적화, 디버그 기호 제거. panic은 unwind 그대로(패닉을
+# 잡아 서버를 유지하는 곳이 있다).
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true

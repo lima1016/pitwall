@@ -28,7 +28,7 @@ use pitwall_core::session::registry::Board;
 
 use crate::runtime::{self, Runtime, RuntimeFile};
 
-/// 변경 사항을 모아 UI로 보내는 간격 (PreToolUse 디바운스).
+/// 첫 변경 뒤 모아서 UI로 보내기까지 기다리는 시간 (PreToolUse 디바운스).
 const FLUSH_EVERY: Duration = Duration::from_millis(250);
 const STALE_CHECK_EVERY: Duration = Duration::from_secs(60);
 
@@ -88,6 +88,8 @@ pub struct AppState {
     pub started_at: std::time::Instant,
     /// 디스크 재기·정리가 도는 중이면 true. 한 번에 하나만 돈다(겹치면 409).
     pub maintenance_busy: Arc<std::sync::atomic::AtomicBool>,
+    /// 마지막 디스크 재기 결과 (잠깐만 쓴다).
+    pub(crate) disk_cache: Arc<api::DiskCacheState>,
     /// 보드 이벤트를 한 번만 직렬화해서 WebSocket 연결들에 나눠 준다.
     pub(crate) ws_feed: Arc<ws::Feed>,
     /// 연결된 계정 (DESIGN.md M6.5, 7.3). 테스트 빌드 기본값은 임시 파일·메모리 저장·외부 요청 없음.
@@ -143,6 +145,7 @@ impl AppState {
             },
             started_at: std::time::Instant::now(),
             maintenance_busy: Arc::default(),
+            disk_cache: Arc::default(),
             ws_feed: Arc::default(),
             accounts: Arc::new(if cfg!(test) {
                 accounts::Accounts::for_tests()
@@ -462,9 +465,11 @@ fn remove_runtime_if_ours(path: &std::path::Path, pid: u32) -> bool {
 fn spawn_background(board: Arc<Board>) {
     let b = board.clone();
     tokio::spawn(async move {
-        let mut t = tokio::time::interval(FLUSH_EVERY);
+        // 보낼 변경이 생길 때만 깨고, [`FLUSH_EVERY`] 모았다가 한 번에 보낸다(쉴 때는 돌지 않는다).
+        let changes = b.changes();
         loop {
-            t.tick().await;
+            changes.notified().await;
+            tokio::time::sleep(FLUSH_EVERY).await;
             b.flush();
         }
     });
@@ -3177,28 +3182,36 @@ mod tests {
     fn disk_cleanup_protects_resumable_sessions() {
         use pitwall_core::restore::{LocationKind, SessionRecord, SessionStore};
         let dir = tempfile::tempdir().unwrap();
+        let mut st = state(dir.path());
+        let proj = dir.path().join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+        let project_id = st.board.add_project(&proj).unwrap().id;
         let file = dir.path().join("sessions.json");
         let mut store = SessionStore::load(file.clone()).0;
         let now = chrono::Utc::now();
-        store.upsert(SessionRecord {
-            tag: uuid::Uuid::new_v4(),
-            session_id: Some("keep-me".into()),
-            project_id: None,
-            workspace: dir.path().to_owned(),
-            location: LocationKind::MainFolder,
-            branch: None,
-            started_at: now,
-            last_at: now,
-            last_status: "ended".into(),
-            resumed_from: None,
-            prompted: true,
-            name: None,
-        });
+        // worktree 정리로 폴더가 지워진 기록은 다시 열 수 없으니 보호하지 않는다.
+        for (sid, workspace) in [("keep-me", proj.clone()), ("gone", proj.join("removed"))] {
+            store.upsert(SessionRecord {
+                tag: uuid::Uuid::new_v4(),
+                session_id: Some(sid.into()),
+                project_id: Some(project_id.clone()),
+                workspace,
+                location: LocationKind::MainFolder,
+                branch: None,
+                started_at: now,
+                last_at: now,
+                last_status: "ended".into(),
+                resumed_from: None,
+                prompted: true,
+                name: None,
+            });
+        }
         store.save().unwrap();
-        let mut st = state(dir.path());
         assert!(!api::protected_sessions(&st).contains("keep-me"));
         st.restore = Some(Arc::new(Restore::open(file).0));
-        assert!(api::protected_sessions(&st).contains("keep-me"));
+        let keep = api::protected_sessions(&st);
+        assert!(keep.contains("keep-me"));
+        assert!(!keep.contains("gone"));
     }
 
     #[test]
@@ -3250,6 +3263,139 @@ mod tests {
         assert_eq!(t["by_days"][0]["removable_files"], 1);
     }
 
+    /// 재기 결과는 잠깐 서버에 둔다. `refresh=1`이나 정리 뒤에는 다시 잰다.
+    #[tokio::test]
+    async fn disk_scan_is_cached_until_refresh_or_clean() {
+        let dir = tempfile::tempdir().unwrap();
+        let (st, _, temp) = maint_state(dir.path());
+        let temp_files = |q: &'static str| {
+            let st = st.clone();
+            async move {
+                let r = authed("GET", q).body(Body::empty()).unwrap();
+                let (status, _, body) = send(&st, r).await;
+                assert_eq!(status, StatusCode::OK, "{body}");
+                let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+                let t = v["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|i| i["id"] == "temp")
+                    .unwrap()
+                    .clone();
+                assert_eq!(t["approximate"], false);
+                t["total_files"].as_u64().unwrap()
+            }
+        };
+        old_file(&temp.join("a.tmp"));
+        assert_eq!(temp_files("/api/maintenance/disk").await, 1);
+        old_file(&temp.join("b.tmp"));
+        assert_eq!(temp_files("/api/maintenance/disk?days=3").await, 1);
+        // 방금 잰 결과(2초 안)면 refresh=1이어도 다시 재지 않는다.
+        assert_eq!(temp_files("/api/maintenance/disk?refresh=1").await, 1);
+        st.disk_cache.age_by(Duration::from_secs(3));
+        assert_eq!(temp_files("/api/maintenance/disk?refresh=1").await, 2);
+        let r = authed("POST", "/api/maintenance/disk/clean")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(json_body(json!({ "ids": ["claude_cache"], "days": 1 })))
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::OK);
+        old_file(&temp.join("c.tmp"));
+        assert_eq!(temp_files("/api/maintenance/disk").await, 3);
+    }
+
+    /// 동시에 온 재기 요청은 하나만 재고 나머지는 그 결과를 받는다(409 아님).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_disk_scans_share_one_measure() {
+        let dir = tempfile::tempdir().unwrap();
+        let (st, _, temp) = maint_state(dir.path());
+        for i in 0..200 {
+            old_file(&temp.join(format!("{i}.tmp")));
+        }
+        let mut tasks = Vec::new();
+        for _ in 0..4 {
+            let st = st.clone();
+            tasks.push(tokio::spawn(async move {
+                let r = authed("GET", "/api/maintenance/disk?refresh=1")
+                    .body(Body::empty())
+                    .unwrap();
+                send(&st, r).await.0
+            }));
+        }
+        for t in tasks {
+            assert_eq!(t.await.unwrap(), StatusCode::OK);
+        }
+        assert_eq!(
+            st.disk_cache.runs.load(std::sync::atomic::Ordering::SeqCst),
+            1
+        );
+    }
+
+    /// 체크포인트·대화 기록은 `history_days`(1/3/5/7, 기본 7)를 따른다. 6일 된 묶음은 기본이면 남고
+    /// `history_days=1`을 고르면 지워진다.
+    #[tokio::test]
+    async fn history_days_defaults_to_seven() {
+        let dir = tempfile::tempdir().unwrap();
+        let (st, home, _) = maint_state(dir.path());
+        const SID: &str = "11111111-aaaa-4bbb-8ccc-00000000000c";
+        let jsonl = home.join("projects").join("p").join(format!("{SID}.jsonl"));
+        std::fs::create_dir_all(jsonl.parent().unwrap()).unwrap();
+        std::fs::write(&jsonl, b"x").unwrap();
+        let f = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&jsonl)
+            .unwrap();
+        f.set_modified(std::time::SystemTime::now() - Duration::from_secs(6 * 86_400))
+            .unwrap();
+        drop(f);
+        let r = authed("GET", "/api/maintenance/disk")
+            .body(Body::empty())
+            .unwrap();
+        let (status, _, body) = send(&st, r).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["history_days"], 7);
+        let t = v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["id"] == "claude_transcripts")
+            .unwrap()
+            .clone();
+        assert_eq!(t["removable_files"], 0);
+        let days: Vec<u64> = t["by_days"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["days"].as_u64().unwrap())
+            .collect();
+        assert_eq!(days, [1, 3, 5, 7]);
+        assert_eq!(t["by_days"][0]["removable_files"], 1);
+        let clean = |body: serde_json::Value| {
+            authed("POST", "/api/maintenance/disk/clean")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(json_body(body))
+                .unwrap()
+        };
+        let (_, _, body) = send(
+            &st,
+            clean(json!({ "ids": ["claude_transcripts"], "days": 1 })),
+        )
+        .await;
+        assert!(body.contains("\"removed_files\":0"), "{body}");
+        assert!(jsonl.exists());
+        let (_, _, body) = send(
+            &st,
+            clean(json!({ "ids": ["claude_transcripts"], "days": 1, "history_days": 1 })),
+        )
+        .await;
+        assert!(body.contains("\"removed_files\":1"), "{body}");
+        assert!(!jsonl.exists());
+        let r = authed("GET", "/api/maintenance/disk?history_days=9")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(send(&st, r).await.0, StatusCode::BAD_REQUEST);
+    }
+
     #[tokio::test]
     async fn disk_bad_days_is_400() {
         let dir = tempfile::tempdir().unwrap();
@@ -3270,12 +3416,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (st, home, temp) = maint_state(dir.path());
         let tmp_file = temp.join("x").join("old.tmp");
-        let live = home.join("projects").join("p").join("live1.jsonl");
-        let gone = home.join("projects").join("p").join("gone1.jsonl");
+        const LIVE: &str = "11111111-aaaa-4bbb-8ccc-00000000000a";
+        const GONE: &str = "11111111-aaaa-4bbb-8ccc-00000000000b";
+        let live = home
+            .join("projects")
+            .join("p")
+            .join(format!("{LIVE}.jsonl"));
+        let gone = home
+            .join("projects")
+            .join("p")
+            .join(format!("{GONE}.jsonl"));
         for f in [&tmp_file, &live, &gone] {
             old_file(f);
         }
-        session_hook(&st, pitwall_core::hooks::HookKind::SessionStart, "live1");
+        session_hook(&st, pitwall_core::hooks::HookKind::SessionStart, LIVE);
         let r = authed("POST", "/api/maintenance/disk/clean")
             .header(header::CONTENT_TYPE, "application/json")
             .body(json_body(

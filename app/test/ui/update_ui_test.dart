@@ -78,7 +78,7 @@ void main() {
       readZip: (_) async => Uint8List.fromList([1, 2, 3]),
       readSum: (_) async => sumBeside,
       readSig: (_) async => null,
-      stage: ({required installDir, required zip, version}) async => staged.add(version?.tag ?? 'zip'),
+      stage: ({required installDir, required zip, version, current}) async => staged.add(version?.tag ?? 'zip'),
       pickZip: () async => picked,
       launch: (l) async => launched.add(l),
       registry: _NoRegistry(),
@@ -342,7 +342,8 @@ void main() {
     await tester.ensureVisible(find.byKey(const ValueKey('update-apply')));
     await tester.tap(find.byKey(const ValueKey('update-apply')));
     await tester.pumpAndSettle();
-    expect(find.text(ko.updateZipConfirmBody('pitwall-windows-x64.zip', verified: false)), findsOneWidget);
+    expect(find.text(ko.updateZipConfirmBody('pitwall-windows-x64.zip')), findsOneWidget);
+    expect(find.text(ko.updateZipUnverified), findsOneWidget, reason: '검증 안 된 zip은 경고 한 줄');
     await tester.tap(find.byKey(UpdateConfirmDialog.installKey));
     await tester.pumpAndSettle();
     expect(launched.single.args, ['update-apply', '--target', r'C:\pitwall', '--lang', 'ko']);

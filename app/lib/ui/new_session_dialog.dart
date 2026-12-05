@@ -338,7 +338,7 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
                 padding: const EdgeInsets.symmetric(vertical: S.s2),
                 child: Row(
                   children: [
-                    SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.5, color: p.muted)),
+                    RunSpinner(size: 12, color: p.muted),
                     const SizedBox(width: S.s2),
                     Text(L.newWorktreesLoading, style: F.text(size: 12, color: p.muted)),
                   ],
