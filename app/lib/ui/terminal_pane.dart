@@ -167,7 +167,8 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   @override
   void write(Uint8List data) {
     _decoder.add(data);
-    if (!diag.active) return;
+    // 분할 화면의 다른 칸 출력은 세지 않는다(입력한 칸의 echo·화면 지우기만).
+    if (!diag.active || !_focus.hasFocus) return;
     diag.output(data, composing: _composing != null);
     if (_composing != null) _diagComposingSoon();
   }
@@ -401,7 +402,8 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     _diagSizeTimer?.cancel();
     _diagSizeTimer = Timer(const Duration(milliseconds: 500), () {
       _diagSizeTimer = null;
-      if (!mounted || _replaying) return;
+      // 끊긴 동안은 크기를 보낼 수 없으니 어긋남이 아니다.
+      if (!mounted || _replaying || !widget.hub.isConnected) return;
       if (_reported != (_terminal.viewWidth, _terminal.viewHeight)) diag.sizeMismatch();
     });
   }

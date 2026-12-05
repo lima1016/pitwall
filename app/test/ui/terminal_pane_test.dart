@@ -488,6 +488,26 @@ void main() {
         expect(s.rowJump, 0);
       });
 
+      testWidgets('포커스 없는 칸(분할 화면의 다른 칸)의 출력은 세지 않는다', (tester) async {
+        final hub = await pumpLive(tester);
+        FocusManager.instance.primaryFocus?.unfocus();
+        await tester.pump();
+        hub.handleOutput('t1', base64Encode(utf8.encode('\x1b[2J')));
+        await tester.pump();
+        expect(diag.stop()!.clears, 0);
+      });
+
+      testWidgets('서버와 끊긴 동안은 크기 어긋남을 세지 않는다', (tester) async {
+        addTearDown(tester.view.reset);
+        final hub = await pumpLive(tester);
+        hub.disconnected();
+        tester.view.physicalSize = const Size(500, 400);
+        tester.view.devicePixelRatio = 1;
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 600));
+        expect(diag.stop()!.sizeMismatch, 0);
+      });
+
       testWidgets('엔진 버퍼가 보낸 글자 중간부터 바뀌면 어긋남으로 센다', (tester) async {
         await pumpLive(tester);
         await engine(tester, '가나');
