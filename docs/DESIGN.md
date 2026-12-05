@@ -8,7 +8,7 @@ pitwall은 Claude Code 세션 여러 개를 한 화면에서 관리하는 로컬
 
 ## 1. 배경과 목표
 - 여러 프로젝트의 Claude Code 세션 상태를 한 화면에서 보고, 나를 기다리는 세션(권한 요청·질문)에 그 자리에서 답하고, 프로젝트·worktree를 골라 새 세션을 띄운다. 로컬 전용, Windows 우선.
-- 하지 않는 것: 코드 편집·diff 리뷰·머지, 다른 에이전트 CLI, 원격·팀·클라우드, Claude Code 내부 파일(`~/.claude/projects/**/*.jsonl`) 형식 의존(예외는 CLAUDE.md에 적은 것뿐, 내용은 읽지 않는다). `--dangerously-skip-permissions`를 기본으로 켜지 않는다.
+- 하지 않는 것: 코드 편집·diff 리뷰·머지, 다른 에이전트 CLI, 원격·팀·클라우드, Claude Code 내부 파일(`~/.claude/projects/**/*.jsonl`) 형식 의존(예외는 CLAUDE.md에 적은 것뿐, 내용은 세션 기록만 읽는다). `--dangerously-skip-permissions`를 기본으로 켜지 않는다.
 
 ## 2. 핵심 개념
 - Project = 등록한 폴더(git 저장소가 아니어도 됨: 파일은 폴더를 훑고, git 칸은 비움). Workspace = 세션이 도는 폴더(메인 폴더 또는 그 worktree). Session = Claude Code 프로세스 하나(`session_id`).
