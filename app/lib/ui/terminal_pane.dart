@@ -129,7 +129,12 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   void _newTerminal() {
     _clearLink(rebuild: false); // 밑줄은 지난 터미널 버퍼의 칸을 가리킨다.
     // 서버 PTY는 Windows에서 ConPTY다. 줄 끝을 공백으로 채우고 다음 줄로 가므로 그 줄바꿈을 진짜 줄바꿈으로 본다.
-    final terminal = Terminal(maxLines: terminalScrollback, windowsPtyMode: Platform.isWindows);
+    // reflow 끔: 크기가 바뀌면 ConPTY가 맨 위부터 다시 그리는데, 앞서 줄을 다시 접어 밀어낸 줄이 스크롤백에 겹친다.
+    final terminal = Terminal(
+      maxLines: terminalScrollback,
+      windowsPtyMode: Platform.isWindows,
+      reflowEnabled: false,
+    );
     terminal.onOutput = (data) {
       if (widget.readOnly) return;
       if (data == '\x7f') diag.backspace(toPty: true);

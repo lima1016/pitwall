@@ -92,6 +92,26 @@ void main() {
       expect(countLines(tester, 'b'), 1);
     });
 
+    testWidgets('넓게 그린 화면이 좁아진 뒤 ConPTY가 맨 위부터 다시 그려도 줄이 겹치지 않는다(reflow 끔)', (tester) async {
+      final (hub, _) = await pumpSized(tester);
+      final terminal = tester.widget<TerminalView>(find.byType(TerminalView)).terminal;
+      final (cols, rows) = (terminal.viewWidth, terminal.viewHeight);
+      final wide = cols + 30;
+      // 서버 스냅샷처럼 줄 끝까지 공백으로 채운 줄들.
+      final snap = [for (final l in ['a', 'b', 'c']) l.padRight(wide)].join('\r\n');
+      hub.handleOutput('t1', base64Encode(utf8.encode(snap)),
+          sizes: [SizeMark(offset: 0, cols: wide, rows: rows)]);
+      await tester.pump();
+      await tester.pump();
+      expect((terminal.viewWidth, terminal.viewHeight), (cols, rows));
+      // 크기가 바뀐 뒤 ConPTY의 다시 그리기.
+      hub.handleOutput('t1', base64Encode(utf8.encode('\x1b[Ha\x1b[K\r\nb\x1b[K\r\nc\x1b[K')));
+      await tester.pump();
+      expect(countLines(tester, 'a'), 1);
+      expect(countLines(tester, 'b'), 1);
+      expect(terminal.reflowEnabled, isFalse);
+    });
+
     testWidgets('크기 표시가 없으면(지금 크기 하나로 그리면) 겹친다: 위 테스트가 무엇을 막는지', (tester) async {
       final (hub, _) = await pumpSized(tester);
       final terminal = tester.widget<TerminalView>(find.byType(TerminalView)).terminal;
