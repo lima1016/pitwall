@@ -898,9 +898,12 @@ mod tests {
     }
 
     /// attach(그리고 다시 맞추기, 같은 함수)의 화면에는 많은 출력 뒤에도 앞서 밀려난 줄이 남아 있다.
-    /// 긴 대화를 다시 열어도 앞 내용을 올려 볼 수 있어야 한다 (보관 크기 1 MiB, DESIGN.md 4.5).
+    /// 긴 대화를 다시 열어도 앞 내용을 올려 볼 수 있어야 한다. 상한(1 MiB, DESIGN.md 4.5)을 넘으면
+    /// 가장 오래된 줄만 빠지고 최근 1 MiB는 빈틈없이 남는다.
     #[test]
     fn attach_snapshot_keeps_earlier_scrollback_after_lots_of_output() {
+        use crate::term_screen::HISTORY_BYTES;
+        const LINES: usize = 80_000;
         let m = PtyManager::default();
         let (tag, pty) = fake_pty(
             &m,
@@ -909,14 +912,27 @@ mod tests {
                 release: Mutex::new(mpsc::channel().1),
             }),
         );
+        let line = |i: usize| format!("history line {i:06}\r\n");
+        assert!(
+            LINES * line(0).len() > HISTORY_BYTES * 3 / 2,
+            "상한을 넘긴다"
+        );
         if let Screen::Live(screen) = &mut lock(&pty.output).screen {
-            for i in 0..20_000 {
-                screen.feed(format!("history line {i}\r\n").as_bytes());
+            for i in 0..LINES {
+                screen.feed(line(i).as_bytes());
             }
+            assert!(screen.history_bytes() <= HISTORY_BYTES);
+            assert!(screen.history_bytes() > HISTORY_BYTES - line(0).len());
         }
         let text = String::from_utf8_lossy(&m.attach(tag).unwrap().backlog).into_owned();
-        assert!(text.contains("history line 100\r\n"), "앞서 밀려난 줄");
-        assert!(text.contains("history line 19999"));
+        let first = text.find("history line ").expect("남은 줄");
+        let earliest: usize = text[first + "history line ".len()..][..6].parse().unwrap();
+        assert!(earliest > 0, "가장 오래된 줄은 빠진다");
+        // 남은 가장 오래된 줄부터 마지막 줄까지 빠짐없이 있다(최근 1 MiB 남짓).
+        assert_eq!(text.matches("history line ").count(), LINES - earliest);
+        assert!(text.contains(&line(earliest)));
+        assert!(text.contains(&format!("history line {:06}", LINES - 1)));
+        assert!((LINES - earliest) * line(0).len() >= HISTORY_BYTES);
     }
 
     /// 입력 큐는 조각 수만이 아니라 바이트 합으로도 막는다 (조각 256개 × 8 MiB = 2 GiB가 쌓일 수 있었다).
