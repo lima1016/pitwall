@@ -9,7 +9,6 @@ environment:
 
 dependencies:
   archive: ^4.7.1
-  crypto: ^3.0.8
   cryptography: ^2.9.0
   flutter:
     sdk: flutter
