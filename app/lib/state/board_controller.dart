@@ -756,7 +756,7 @@ class BoardController extends ChangeNotifier {
       return;
     }
     _socket = ws;
-    // 보고 있는 터미널을 다시 attach한다 (재연결이면 화면을 지우고 링버퍼부터 다시 받는다).
+    // 보고 있는 터미널을 다시 attach한다 (재연결이면 화면을 지우고 서버가 그려 둔 화면부터 다시 받는다).
     pty.connected(_sendWs);
 
     final early = <BoardEvent>[];

@@ -1,5 +1,5 @@
 // owned 세션 터미널 (xterm 패키지). 웹 Terminal.tsx와 같은 역할 (DESIGN.md 9장 M5.2).
-// 서버가 attach 때 링버퍼를 먼저 보내고 실시간 출력을 이어 보낸다. 출력은 해석하지 않고 그대로 그린다.
+// 서버가 attach 때 그려 둔 화면(지난 줄 + 지금 화면)을 먼저 보내고 실시간 출력을 이어 보낸다. 출력은 해석하지 않고 그대로 그린다.
 // 입력 내용은 로그에 남기지 않는다.
 //
 // 텍스트 입력(IME, 유니코드)은 xterm 내장을 쓰지 않고 여기서 직접 붙인다 (DESIGN.md 11장, 13장).
@@ -30,9 +30,9 @@ final Map<ShortcutActivator, Intent> terminalShortcuts = {
       const PasteTextIntent(SelectionChangedCause.keyboard),
 };
 
-/// 칸마다 보관하는 스크롤백 줄 수 (DESIGN.md M6.7). 다시 붙으면 어차피 서버 링버퍼(256KB)만큼만
-/// 복원되므로 5000줄에서 줄였다. 넓은 창에서 칸당 메모리가 약 40% 준다.
-const terminalScrollback = 3000;
+/// 칸마다 보관하는 스크롤백 줄 수 (DESIGN.md 4.5, 13장 2026-12-05). 서버가 남기는 지난 줄(1 MiB)이 대략
+/// 이만큼이라 다시 붙어도 이만큼 올려 볼 수 있다.
+const terminalScrollback = 10000;
 
 /// Windows용 Claude Code의 "클립보드 이미지 붙여넣기" 키 Alt+V의 VT 표기 (DESIGN.md M6.6).
 /// xterm 패키지는 Alt+글자를 ESC + 대문자로 보내므로(= Alt+Shift+V) 직접 보낸다.

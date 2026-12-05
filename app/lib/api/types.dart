@@ -355,10 +355,10 @@ class PtyOutputEvent extends BoardEvent {
   final String sessionId;
   final String data;
 
-  /// true면 그 터미널을 지우고 [data](서버 링버퍼 전체)부터 다시 그린다. 서버가 출력을 놓쳤을 때 온다.
+  /// true면 그 터미널을 지우고 [data](서버가 그려 둔 화면)부터 다시 그린다. attach 때와 서버가 출력을 놓쳤을 때 온다.
   final bool reset;
 
-  /// 다시 그릴 출력(attach 직후 링버퍼, [reset])에서 터미널 크기가 바뀐 곳. 실시간 출력이면 비어 있다.
+  /// 다시 그릴 출력([reset])을 그릴 크기(맨 앞 하나). 예전 서버는 크기가 바뀐 곳마다 보냈다. 실시간 출력이면 비어 있다.
   final List<SizeMark> sizes;
 }
 

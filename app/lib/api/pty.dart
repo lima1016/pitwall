@@ -1,15 +1,16 @@
 // owned 세션 터미널 입출력. web/src/api/pty.ts(PtyHub)를 그대로 옮긴다 (DESIGN.md 9장 M5.2).
 //
 // - 터미널은 owned `tag`로 구분하고, 서버에도 tag로 보낸다 (서버는 id와 tag 둘 다 받는다).
-// - 연결마다 tag당 `pty.attach`를 한 번만 보낸다. 다시 attach하면 링버퍼가 또 와서
-//   화면에 두 번 그려지기 때문이다 (DESIGN.md 13장).
+// - 화면이 붙어 있는 동안은 tag당 `pty.attach`를 한 번만 보낸다. 화면이 모두 떨어졌다 다시 열면 다시 attach해서
+//   서버가 그려 둔 화면(지난 줄 전부)을 `reset`으로 받는다. 보관 출력은 최근 [PtyHub.maxBuffer]뿐이라 앞이 잘린다
+//   (DESIGN.md 4.5).
 // - 화면이 하나도 남지 않은 지 [detachAfter]가 지난 tag는 `pty.detach`를 보내고 보관 출력을 버린다.
-//   안 보는 세션의 출력이 계속 오지 않게 한다. 다시 보면 새로 attach해서 서버 링버퍼로 복원한다
+//   안 보는 세션의 출력이 계속 오지 않게 한다. 다시 보면 새로 attach해서 서버가 그려 둔 화면으로 복원한다
 //   (DESIGN.md M6.7 오래 켜 두기). 타이머 없이 출력이 오거나 화면이 붙을 때 한꺼번에 정리한다:
 //   출력이 오지 않는 터미널은 비용도 없고, 위젯이 사라진 뒤 남는 타이머도 없다.
 // - `pty.output`의 `session_id`는 첫 hook 뒤에 tag에서 Claude session_id로 바뀐다.
 //   `session.upserted`로 id → tag를 배우고, 아직 모르는 id의 출력은 잠깐 잡아 둔다.
-// - 큰 출력(다시 붙을 때 오는 링버퍼 최대 256KB, 화면 다시 열 때 보관 출력)은 [sliceBytes]씩 잘라 이벤트 루프를
+// - 큰 출력(다시 붙을 때 오는 그려 둔 화면 1 MiB 남짓, 화면을 하나 더 열 때 보관 출력)은 [sliceBytes]씩 잘라 이벤트 루프를
 //   한 번씩 돌려 가며 화면에 넘긴다. 한 번에 넘기면 터미널 해석이 한 프레임을 길게 막는다. 화면마다 차례를 지켜,
 //   잘린 조각을 넘기는 동안 온 출력은 그 뒤에 붙는다.
 // 입력 내용은 로그에 남기지 않는다.
@@ -27,7 +28,7 @@ import 'types.dart';
 abstract interface class PtyView {
   void write(Uint8List data);
 
-  /// 화면을 지운다. 다시 연결해서 서버 링버퍼부터 다시 받을 때 부른다.
+  /// 화면을 지운다. 서버가 그려 둔 화면을 다시 받을 때(`reset`) 부른다.
   void reset();
 
   /// 키 입력 포커스를 잡는다 (파일 탭 [@ 세션에 넣기] 뒤).
@@ -186,7 +187,7 @@ class PtyHub {
   PtyHub({
     this.maxBuffer = 256 * 1024,
     this.maxPending = 256,
-    this.maxPendingBytes = 1024 * 1024,
+    this.maxPendingBytes = 4 * 1024 * 1024,
     this.detachAfter = const Duration(seconds: 5),
     this.sliceBytes = 16 * 1024,
     DateTime Function()? clock,
@@ -200,13 +201,13 @@ class PtyHub {
   final int sliceBytes;
   final void Function(void Function()) _defer;
 
-  /// 터미널마다 보관하는 출력 바이트 수. 서버 링버퍼와 같은 256KB.
+  /// 터미널마다 보관하는 출력 바이트 수. 연결이 없을 때 다시 열거나 화면을 하나 더 열 때만 다시 그린다.
   final int maxBuffer;
 
   /// 아직 어느 터미널인지 모르는 id로 온 출력을 몇 개까지 잡아 둘지.
   final int maxPending;
 
-  /// 잡아 둔 출력의 바이트 합 상한. 조각 하나가 링버퍼(256KB)만큼 클 수 있어 개수만으로는 막지 못한다.
+  /// 잡아 둔 출력의 바이트 합 상한. 조각 하나가 그려 둔 화면(1 MiB 남짓)만큼 클 수 있어 개수만으로는 막지 못한다.
   final int maxPendingBytes;
 
   /// 화면이 모두 떨어진 터미널을 detach하기까지 기다리는 시간. 분할·탭 전환으로
@@ -303,7 +304,7 @@ class PtyHub {
   @visibleForTesting
   int get knownIdCount => _idToTag.length;
 
-  /// [reset]이면 서버가 링버퍼부터 다시 보낸 것이다. 그 터미널의 화면과 보관 출력을 먼저 지운다.
+  /// [reset]이면 서버가 그려 둔 화면부터 다시 보낸 것이다. 그 터미널의 화면과 보관 출력을 먼저 지운다.
   /// [sizes]가 있으면 다시 그릴 출력이다: 조각에 크기 표시를 붙여 그때 크기로 그리게 한다 (DESIGN.md 4.5).
   void handleOutput(String sessionId, String data, {bool reset = false, List<SizeMark> sizes = const []}) {
     final Uint8List bytes;
@@ -340,11 +341,20 @@ class PtyHub {
     _detached.remove(tag);
     final entry = _entries.putIfAbsent(tag, _Entry.new);
     entry.idleSince = null;
+    // 화면이 모두 떨어졌다 다시 열면 보관 출력(최근 [maxBuffer]만) 대신 다시 attach해서 서버가 그려 둔 화면(지난 줄
+    // 전부)을 `reset`으로 받는다 (DESIGN.md 4.5). 연결이 없거나 화면이 하나 더 붙을 때만 보관 출력을 그린다.
+    final reopen = entry.attached && entry.views.isEmpty && _send != null;
     final feed = _Feed(view, sliceBytes, _defer);
     entry.views[view]?.close();
     entry.views[view] = feed;
-    feed.addAll(entry.chunks);
-    if (!entry.attached) _attach(tag, entry);
+    if (reopen) {
+      entry.chunks.clear();
+      entry.size = 0;
+      _attach(tag, entry);
+    } else {
+      feed.addAll(entry.chunks);
+      if (!entry.attached) _attach(tag, entry);
+    }
     _sweep(force: true);
     return () {
       if (identical(entry.views[view], feed)) entry.views.remove(view);
