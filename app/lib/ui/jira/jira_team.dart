@@ -130,7 +130,7 @@ class JiraTeamPane extends StatelessWidget {
       case JiraTeamState.loading:
         return const Center(
           key: ValueKey('jira-team-loading'),
-          child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+          child: RunSpinner(size: 18),
         );
       case JiraTeamState.tooMany:
         return message('jira-team-too-many', L.jiraErrTooMany, color: p.hot);
@@ -777,7 +777,7 @@ Future<void> showTeamBoardPicker(BuildContext context, JiraTeamController team) 
               if (team.boardsLoading)
                 const Padding(
                   padding: EdgeInsets.all(12),
-                  child: Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))),
+                  child: Center(child: RunSpinner(size: 18)),
                 )
               else if (err != null) ...[
                 InlineError(jiraErrorText(err)),
