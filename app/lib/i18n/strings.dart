@@ -379,6 +379,8 @@ abstract class Strings {
   String get diskPanel;
   String get diskOlderThan;
   String get diskPeriod;
+  String get diskHistoryPeriod;
+  String diskDaysShort(int days);
   String diskDays(int days);
   String diskItem(DiskItemId id);
   String diskItemHint(DiskItemId id);

@@ -49,8 +49,9 @@ class FakeMaintenance implements MaintenanceBackend {
   Completer<void>? diskHold;
 
   @override
-  Future<DiskScan> diskScan(int days, {bool refresh = false}) async {
+  Future<DiskScan> diskScan(int days, {int historyDays = 7, bool refresh = false}) async {
     calls.add(refresh ? 'disk:$days:refresh' : 'disk:$days');
+    if (historyDays != 7) calls.add('history:$historyDays');
     await diskHold?.future;
     return DiskScan(days: days, items: [
       for (final id in DiskItemId.values)
@@ -64,8 +65,9 @@ class FakeMaintenance implements MaintenanceBackend {
   }
 
   @override
-  Future<CleanReport> cleanDisk(Set<DiskItemId> ids, int days) async {
+  Future<CleanReport> cleanDisk(Set<DiskItemId> ids, int days, {int historyDays = 7}) async {
     calls.add('clean:$days');
+    if (historyDays != 7) calls.add('clean-history:$historyDays');
     cleaned.add(ids);
     final e = cleanErr;
     if (e != null) throw e;
@@ -280,6 +282,18 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('disk-days-5-option')));
     await tester.pumpAndSettle();
     expect(c.fake.calls, contains('disk:5'));
+  });
+
+  testWidgets('체크포인트·대화 기록 기간은 따로 고른다(1/3/5/7, 기본 7). 고르면 그 기간으로 잰다', (tester) async {
+    final c = await pump(tester);
+    await openDashboard(tester);
+    for (final d in [1, 3, 5, 7]) {
+      expect(find.byKey(ValueKey('disk-history-days-$d-option')), findsOneWidget);
+    }
+    expect(find.byKey(const ValueKey('disk-days-7-option')), findsNothing, reason: '다른 줄 기간은 1/3/5');
+    await tester.tap(find.byKey(const ValueKey('disk-history-days-3-option')));
+    await tester.pumpAndSettle();
+    expect(c.fake.calls, contains('history:3'));
   });
 
   testWidgets('기간은 아래 줄, [선택 항목 정리]와 같은 줄에 있다', (tester) async {

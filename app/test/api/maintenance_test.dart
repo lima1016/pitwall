@@ -95,6 +95,28 @@ void main() {
       expect(scan.forDays(3)!.items.map((i) => i.approximate), [true, false]);
     });
 
+    test('체크포인트·대화 기록 줄은 history_days 기간으로, 나머지는 days 기간으로 바꾼다', () {
+      Map<String, Object?> row(String id, List<int> days) => {
+        'id': id,
+        'by_days': [
+          for (final d in days) {'days': d, 'removable_files': d, 'removable_bytes': d * 10},
+        ],
+      };
+      final scan = DiskScan.parse({
+        'days': 1,
+        'history_days': 7,
+        'items': [row('temp', [1, 3, 5]), row('claude_transcripts', [1, 3, 5, 7])],
+      });
+      expect(scan.historyDays, 7);
+      expect(DiskItemId.claudeCheckpoints.usesHistory && DiskItemId.claudeTranscripts.usesHistory, isTrue);
+      expect(DiskItemId.temp.usesHistory, isFalse);
+      final next = scan.forDays(3, historyDays: 5)!;
+      expect((next.days, next.historyDays), (3, 5));
+      expect(next.items.map((i) => i.removableFiles), [3, 5]);
+      expect(scan.forDays(1, historyDays: 7)!.items.last.removableFiles, 7);
+      expect(DiskScan.parse({'items': <Object?>[]}).historyDays, 7, reason: '옛 서버: 기본 7');
+    });
+
     test('id 이름은 서버 값과 오간다', () {
       for (final id in DiskItemId.values) {
         expect(DiskItemId.parse(id.wire), id);
@@ -160,11 +182,12 @@ void main() {
       expect((await api.serverStatus()).pid, 9);
 
       expect(seen[0].$1, 'GET');
-      expect(seen[0].$2, '/api/maintenance/disk?days=5');
+      expect(seen[0].$2, '/api/maintenance/disk?days=5&history_days=7');
       expect(seen[1].$1, 'POST');
       expect(seen[1].$2, '/api/maintenance/disk/clean');
       final body = seen[1].$3 as Map;
       expect(body['days'], 7);
+      expect(body['history_days'], 7);
       expect((body['ids'] as List).toSet(), {'claude_cache', 'temp'});
       expect(seen[2].$2, '/api/status');
     });
@@ -173,8 +196,17 @@ void main() {
       reply = {'days': 1, 'items': <Object?>[]};
       await api.diskScan(1);
       await api.diskScan(1, refresh: true);
-      expect(seen[0].$2, '/api/maintenance/disk?days=1');
-      expect(seen[1].$2, '/api/maintenance/disk?days=1&refresh=1');
+      expect(seen[0].$2, '/api/maintenance/disk?days=1&history_days=7');
+      expect(seen[1].$2, '/api/maintenance/disk?days=1&history_days=7&refresh=1');
+    });
+
+    test('체크포인트·대화 기록 기간(history_days)을 재기와 정리에 같이 보낸다', () async {
+      reply = {'days': 3, 'history_days': 5, 'items': <Object?>[]};
+      expect((await api.diskScan(3, historyDays: 5)).historyDays, 5);
+      reply = {'removed_files': 0};
+      await api.cleanDisk({DiskItemId.claudeTranscripts}, 3, historyDays: 5);
+      expect(seen[0].$2, '/api/maintenance/disk?days=3&history_days=5');
+      expect((seen[1].$3 as Map)['history_days'], 5);
     });
 
     test('409면 서버 문구를 담은 ApiException', () async {

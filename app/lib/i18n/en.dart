@@ -620,6 +620,10 @@ class EnStrings extends Strings {
   @override
   final diskPeriod = 'Period';
   @override
+  final diskHistoryPeriod = 'Checkpoints · history';
+  @override
+  String diskDaysShort(int days) => '${days}d';
+  @override
   String diskDays(int days) => '${days}d+';
   @override
   String diskItem(DiskItemId id) => switch (id) {

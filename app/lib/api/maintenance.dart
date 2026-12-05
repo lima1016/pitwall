@@ -13,6 +13,9 @@ enum DiskItemId {
   /// 서버 값.
   final String wire;
 
+  /// 체크포인트·대화 기록: 기간을 `history_days`(1/3/5/7)로 따로 센다.
+  bool get usesHistory => this == claudeCheckpoints || this == claudeTranscripts;
+
   /// 모르는 값이면 null.
   static DiskItemId? parse(Object? v) {
     for (final id in values) {
@@ -123,19 +126,26 @@ class DiskItem {
 
 /// `GET /api/maintenance/disk`.
 class DiskScan {
-  const DiskScan({required this.days, required this.items});
+  const DiskScan({required this.days, required this.items, this.historyDays = defaultHistoryDays});
   final int days;
+
+  /// 체크포인트·대화 기록 줄의 기간.
+  final int historyDays;
   final List<DiskItem> items;
 
-  /// 다시 재지 않고 `days` 기간으로 바꾼 결과. 그 기간 셈이 없는 줄이 하나라도 있으면 null(서버에 다시 묻는다).
-  DiskScan? forDays(int days) {
+  static const defaultHistoryDays = 7;
+
+  /// 다시 재지 않고 `days`(체크포인트·대화 기록은 [historyDays]) 기간으로 바꾼 결과.
+  /// 그 기간 셈이 없는 줄이 하나라도 있으면 null(서버에 다시 묻는다).
+  DiskScan? forDays(int days, {int? historyDays}) {
+    final history = historyDays ?? this.historyDays;
     final next = <DiskItem>[];
     for (final item in items) {
-      final changed = item.forDays(days);
+      final changed = item.forDays(item.id.usesHistory ? history : days);
       if (changed == null) return null;
       next.add(changed);
     }
-    return DiskScan(days: days, items: next);
+    return DiskScan(days: days, historyDays: history, items: next);
   }
 
   static DiskScan parse(Object? json) {
@@ -143,6 +153,7 @@ class DiskScan {
     final items = json['items'];
     return DiskScan(
       days: json['days'] is int ? json['days'] as int : 1,
+      historyDays: json['history_days'] is int ? json['history_days'] as int : defaultHistoryDays,
       items: items is List ? items.map(DiskItem.parse).whereType<DiskItem>().toList() : const [],
     );
   }

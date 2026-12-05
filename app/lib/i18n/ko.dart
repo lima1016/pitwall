@@ -603,6 +603,10 @@ class KoStrings extends Strings {
   @override
   final diskPeriod = '기간';
   @override
+  final diskHistoryPeriod = '체크포인트·대화 기록';
+  @override
+  String diskDaysShort(int days) => '$days일';
+  @override
   String diskDays(int days) => '$days일 넘음';
   @override
   String diskItem(DiskItemId id) => switch (id) {

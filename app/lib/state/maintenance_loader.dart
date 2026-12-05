@@ -35,8 +35,8 @@ class Failed<T> extends Load<T> {
 /// 패널이 쓰는 서버·OS 호출. 테스트는 가짜로 바꿔 끼운다.
 abstract class MaintenanceBackend {
   /// [refresh]면 서버 캐시(45초)를 건너뛰고 다시 잰다.
-  Future<DiskScan> diskScan(int days, {bool refresh = false});
-  Future<CleanReport> cleanDisk(Set<DiskItemId> ids, int days);
+  Future<DiskScan> diskScan(int days, {int historyDays = DiskScan.defaultHistoryDays, bool refresh = false});
+  Future<CleanReport> cleanDisk(Set<DiskItemId> ids, int days, {int historyDays = DiskScan.defaultHistoryDays});
   Future<ServerStatus> status();
 
   /// 서버 프로세스 메모리(바이트). 못 재면 null.
@@ -55,10 +55,12 @@ class ControllerMaintenance implements MaintenanceBackend {
   PitwallApi get _api => _controller.api ?? (throw StateError('not connected'));
 
   @override
-  Future<DiskScan> diskScan(int days, {bool refresh = false}) async => _api.diskScan(days, refresh: refresh);
+  Future<DiskScan> diskScan(int days, {int historyDays = DiskScan.defaultHistoryDays, bool refresh = false}) async =>
+      _api.diskScan(days, historyDays: historyDays, refresh: refresh);
 
   @override
-  Future<CleanReport> cleanDisk(Set<DiskItemId> ids, int days) async => _api.cleanDisk(ids, days);
+  Future<CleanReport> cleanDisk(Set<DiskItemId> ids, int days, {int historyDays = DiskScan.defaultHistoryDays}) async =>
+      _api.cleanDisk(ids, days, historyDays: historyDays);
 
   @override
   Future<ServerStatus> status() async => _api.serverStatus();
@@ -82,6 +84,12 @@ class MaintenanceLoader extends ChangeNotifier {
   int _restGen = 0;
 
   int days = 1;
+
+  /// 체크포인트·대화 기록 줄의 기간 (1/3/5/7). 저장하지 않는다([days]와 같다).
+  int historyDays = DiskScan.defaultHistoryDays;
+
+  /// 그 줄이 쓰는 기간.
+  int periodOf(DiskItemId id) => id.usesHistory ? historyDays : days;
   Load<DiskScan> disk = const Loading();
   Load<ServerStatus> status = const Loading();
   int? serverMemory;
@@ -116,9 +124,20 @@ class MaintenanceLoader extends ChangeNotifier {
   Future<void> setDays(int value) {
     if (value == days) return Future.value();
     days = value;
+    return _switchPeriod();
+  }
+
+  /// 체크포인트·대화 기록 줄의 기간을 바꾼다. [setDays]와 같다.
+  Future<void> setHistoryDays(int value) {
+    if (value == historyDays) return Future.value();
+    historyDays = value;
+    return _switchPeriod();
+  }
+
+  Future<void> _switchPeriod() {
     _clearResult();
     final current = disk;
-    final switched = current is Loaded<DiskScan> ? current.value.forDays(value) : null;
+    final switched = current is Loaded<DiskScan> ? current.value.forDays(days, historyDays: historyDays) : null;
     if (switched == null) return _scan();
     disk = Loaded(switched);
     _notify();
@@ -150,7 +169,7 @@ class MaintenanceLoader extends ChangeNotifier {
     cleanedIds = {..._checked};
     _notify();
     try {
-      lastClean = await _backend.cleanDisk({..._checked}, days);
+      lastClean = await _backend.cleanDisk({..._checked}, days, historyDays: historyDays);
     } catch (e) {
       cleanError = describe(e);
     }
@@ -173,7 +192,7 @@ class MaintenanceLoader extends ChangeNotifier {
     _notify();
     Load<DiskScan> next;
     try {
-      next = Loaded(await _backend.diskScan(days, refresh: force));
+      next = Loaded(await _backend.diskScan(days, historyDays: historyDays, refresh: force));
     } catch (e) {
       next = Failed(describe(e));
     } finally {
