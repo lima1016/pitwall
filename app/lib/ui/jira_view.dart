@@ -4,6 +4,7 @@
 
 import 'dart:io';
 
+import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:material_ui/material_ui.dart';
 
 import '../api/jira_types.dart';
@@ -133,7 +134,42 @@ class _JiraViewState extends State<JiraView> {
   /// 가운데 칸 종류가 바뀌어도(오른쪽 칸이 다른 머리 줄 아래로 옮겨도) 상세 칸 상태(쓰던 댓글)를 지킨다.
   final _sideKey = GlobalKey();
 
+  /// 끄는 동안의 상세 칸 폭. 이 칸만 다시 그리고, 놓을 때 한 번 [JiraWorkspaceController.setDetailWidth]·저장.
+  final _dragWidth = ValueNotifier<double?>(null);
+  double _dragStartWidth = 0, _dragStartX = 0;
+
+  /// 이번 빌드의 상세 칸 폭과 최대 폭 (끌기 시작에 쓴다).
+  double _shownWidth = 0, _room = JiraWorkspaceController.detailMax;
+
   JiraScreen get screen => widget.screen;
+
+  @override
+  void dispose() {
+    _dragWidth.dispose();
+    super.dispose();
+  }
+
+  void _dragStart(double x) {
+    _dragStartX = x;
+    _dragStartWidth = _shownWidth;
+    _dragWidth.value = _shownWidth;
+  }
+
+  /// 커서를 따라간다: 시작 폭 + 시작점에서 움직인 거리 (범위 밖으로 갔다 와도 가장자리가 커서 밑에 있다).
+  void _dragUpdate(double x) {
+    _dragWidth.value = (_dragStartWidth + (_dragStartX - x)).clamp(JiraWorkspaceController.detailMin, _room).toDouble();
+  }
+
+  void _dragEnd() {
+    final w = _dragWidth.value;
+    if (w == null) return;
+    final ws = screen.ws;
+    if (ws != null) {
+      ws.setDetailWidth(w);
+      ws.saveDetailWidth();
+    }
+    _dragWidth.value = null;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -166,6 +202,8 @@ class _JiraViewState extends State<JiraView> {
             final narrow = box.maxWidth < 1000;
             final room = (box.maxWidth - 320).clamp(JiraWorkspaceController.detailMin, JiraWorkspaceController.detailMax);
             final detailWidth = (ws.detailWidth ?? (narrow ? 290.0 : 340.0)).clamp(JiraWorkspaceController.detailMin, room);
+            _room = room;
+            _shownWidth = detailWidth;
             // 오른쪽 칸은 볼 것이 있을 때만: 고른 이슈(닫기로 닫힌다) 또는 팀 현황의 팀원 요약.
             final sideOpen = ws.selectedKey != null || (person != null && team?.team != null && ws.nav is JiraNavTeam);
             final sideChild = switch ((person, team?.team)) {
@@ -189,11 +227,17 @@ class _JiraViewState extends State<JiraView> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       // 왼쪽 가장자리를 끌어 폭을 바꾼다(290~720, 가운데 목록은 320 이상 남긴다). 놓으면 저장.
-                      _DetailResizeHandle(
-                        onDrag: (dx) => ws.setDetailWidth(detailWidth - dx),
-                        onEnd: ws.saveDetailWidth,
+                      _DetailResizeHandle(onStart: _dragStart, onUpdate: _dragUpdate, onEnd: _dragEnd),
+                      // 끄는 동안은 이 칸만 다시 그린다(안의 상세는 같은 위젯이라 다시 만들지 않는다).
+                      ValueListenableBuilder<double?>(
+                        valueListenable: _dragWidth,
+                        child: sideChild,
+                        builder: (context, dragging, child) => SizedBox(
+                          key: const ValueKey('jira-detail-pane'),
+                          width: dragging ?? detailWidth,
+                          child: child,
+                        ),
                       ),
-                      SizedBox(key: const ValueKey('jira-detail-pane'), width: detailWidth, child: sideChild),
                     ],
                   );
             return Container(
@@ -468,10 +512,13 @@ class UnreadBadge extends StatelessWidget {
   }
 }
 
-/// 상세 칸 왼쪽 가장자리의 끌기 손잡이 (폭 6, 마우스를 올리면 좌우 화살표).
+/// 상세 칸 왼쪽 가장자리의 끌기 손잡이 (폭 6, 마우스를 올리면 좌우 화살표). 누른 곳부터 센다(끌기 시작 여유만큼 튀지 않는다).
 class _DetailResizeHandle extends StatelessWidget {
-  const _DetailResizeHandle({required this.onDrag, required this.onEnd});
-  final ValueChanged<double> onDrag;
+  const _DetailResizeHandle({required this.onStart, required this.onUpdate, required this.onEnd});
+
+  /// 포인터의 전역 x.
+  final ValueChanged<double> onStart;
+  final ValueChanged<double> onUpdate;
   final VoidCallback onEnd;
 
   @override
@@ -480,8 +527,11 @@ class _DetailResizeHandle extends StatelessWidget {
     child: GestureDetector(
       key: const ValueKey('jira-detail-resize'),
       behavior: HitTestBehavior.opaque,
-      onHorizontalDragUpdate: (d) => onDrag(d.delta.dx),
+      dragStartBehavior: DragStartBehavior.down,
+      onHorizontalDragStart: (d) => onStart(d.globalPosition.dx),
+      onHorizontalDragUpdate: (d) => onUpdate(d.globalPosition.dx),
       onHorizontalDragEnd: (_) => onEnd(),
+      onHorizontalDragCancel: onEnd,
       child: SizedBox(
         width: 6,
         child: Center(child: VerticalDivider(width: 1, thickness: 1, color: context.pal.line)),
