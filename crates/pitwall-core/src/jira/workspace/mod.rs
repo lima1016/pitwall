@@ -643,7 +643,7 @@ mod tests {
             ]
         });
         let d = parse_detail(&issue, &comments, true, &["557058:abc".into()]).unwrap();
-        assert_eq!(d.description, "제목\n\n본문 & 끝");
+        assert_eq!(d.description, "## 제목\n\n본문 & 끝");
         assert_eq!(
             d.row.parent,
             Some(ParentRef {

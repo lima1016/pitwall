@@ -1,7 +1,8 @@
 //! Jira가 그린 HTML(설명·댓글) → 일반 글자 (spec 5.7 "본문 변환").
 //!
-//! 블록 태그는 줄바꿈, 목록 항목 앞에 `• `, 링크는 글자만, 이미지는 `[이미지]`,
-//! 스크립트·스타일 내용은 버리고, 엔티티를 풀고, 연속 빈 줄은 하나로. 서식은 남기지 않는다.
+//! 블록 태그는 줄바꿈, 목록 항목 앞에 `• `(항목 사이 빈 줄 없음), 제목(`h1`~`h6`) 앞에 `## `,
+//! 링크는 글자만, 이미지는 `[이미지]`, 스크립트·스타일 내용은 버리고, 엔티티를 풀고,
+//! 연속 빈 줄은 하나로. 그 밖의 서식은 남기지 않는다.
 
 /// 줄을 바꾸는 태그.
 const BLOCK: &[&str] = &[
@@ -28,12 +29,14 @@ pub fn html_to_text(html: &str, max_chars: usize) -> String {
     let mut out = String::with_capacity(html.len().min(max_chars * 2));
     let mut rest = html;
     let mut in_pre = 0usize;
+    // 다음 글자 앞에 붙일 줄머리 (`• `, `## `).
+    let mut lead: Option<&str> = None;
     while !rest.is_empty() {
         let Some(lt) = rest.find('<') else {
-            push_text(&mut out, rest, in_pre > 0);
+            push_text(&mut out, rest, in_pre > 0, &mut lead);
             break;
         };
-        push_text(&mut out, &rest[..lt], in_pre > 0);
+        push_text(&mut out, &rest[..lt], in_pre > 0, &mut lead);
         rest = &rest[lt..];
         // 주석
         if let Some(after) = rest.strip_prefix("<!--") {
@@ -42,7 +45,7 @@ pub fn html_to_text(html: &str, max_chars: usize) -> String {
         }
         let Some(gt) = tag_end(rest) else {
             // 닫히지 않은 `<`는 글자로 둔다.
-            push_text(&mut out, rest, in_pre > 0);
+            push_text(&mut out, rest, in_pre > 0, &mut lead);
             break;
         };
         let tag = &rest[1..gt];
@@ -75,13 +78,21 @@ pub fn html_to_text(html: &str, max_chars: usize) -> String {
             }
         }
         if name == "img" {
+            out.push_str(lead.take().unwrap_or(""));
             out.push_str("[이미지]");
             continue;
         }
-        if BLOCK.contains(&name.as_str()) {
+        let heading = matches!(name.as_str(), "h1" | "h2" | "h3" | "h4" | "h5" | "h6");
+        if closing && (name == "li" || heading) {
+            lead = None;
+        }
+        // `</li>` 뒤는 다음 항목이나 목록 끝이 줄을 바꾼다.
+        if BLOCK.contains(&name.as_str()) && !(closing && name == "li") {
             out.push('\n');
-            if name == "li" && !closing {
-                out.push_str("• ");
+            if !closing && name == "li" {
+                lead = Some("• ");
+            } else if !closing && heading {
+                lead = Some("## ");
             }
         }
         if out.chars().count() > max_chars + 64 {
@@ -108,8 +119,12 @@ fn tag_end(s: &str) -> Option<usize> {
     None
 }
 
-fn push_text(out: &mut String, raw: &str, pre: bool) {
-    let decoded = decode_entities(raw);
+fn push_text(out: &mut String, raw: &str, pre: bool, lead: &mut Option<&str>) {
+    let mut decoded = decode_entities(raw);
+    if lead.is_some() && decoded.chars().any(|c| !c.is_whitespace()) {
+        out.push_str(lead.take().unwrap_or(""));
+        decoded = decoded.trim_start().to_owned();
+    }
     if pre {
         out.push_str(&decoded);
         return;
@@ -186,23 +201,26 @@ pub fn decode_entities(s: &str) -> String {
     out
 }
 
-/// 줄 끝 공백을 지우고, 연속 빈 줄을 하나로, 앞뒤 빈 줄을 지운다.
+/// 줄 끝 공백을 지우고, 연속 빈 줄을 하나로, 앞뒤 빈 줄을 지운다. 목록 항목끼리는 빈 줄 없이 붙인다.
 fn tidy(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut blank = 0;
+    let mut prev_item = false;
     for line in s.lines() {
         let line = line.trim_end();
         if line.trim().is_empty() {
             blank += 1;
             continue;
         }
+        let item = line.starts_with("• ");
         if !out.is_empty() {
             out.push('\n');
-            if blank > 0 {
+            if blank > 0 && !(item && prev_item) {
                 out.push('\n');
             }
         }
         blank = 0;
+        prev_item = item;
         out.push_str(line);
     }
     out
@@ -230,7 +248,7 @@ mod tests {
         let text = html_to_text(html, 4000);
         assert_eq!(
             text,
-            "첫 줄 & 굵게\n둘째 줄\n\n링크: 여기\n\n• 하나\n\n• 둘\n\n제목\n\n<tag> AB  끝\n\n[이미지]"
+            "첫 줄 & 굵게\n둘째 줄\n\n링크: 여기\n\n• 하나\n• 둘\n\n## 제목\n\n<tag> AB  끝\n\n[이미지]"
         );
         assert!(!text.contains("alert") && !text.contains("color"));
     }
@@ -244,6 +262,23 @@ mod tests {
         assert_eq!(html_to_text("앞<SCRIPT>bad()", 100), "앞");
         assert_eq!(html_to_text("a < b", 100), "a < b");
         assert_eq!(html_to_text("<!-- x -->y", 100), "y");
+    }
+
+    #[test]
+    fn list_items_stay_together_and_headings_are_marked() {
+        assert_eq!(
+            html_to_text(
+                "<h3>할 일</h3><ul><li><p>가</p></li><li>나<ul><li>다</li></ul></li></ul><p>끝</p>",
+                100
+            ),
+            "## 할 일
+
+• 가
+• 나
+• 다
+
+끝"
+        );
     }
 
     #[test]

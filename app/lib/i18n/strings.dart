@@ -690,7 +690,6 @@ abstract class Strings {
   String get jiraSelectIssue;
   String get jiraStartWorktree;
   String get jiraOpenBrowser;
-  String get jiraPropStatus;
   String get jiraPropAssignee;
   String get jiraPropReporter;
   String get jiraPropPriority;
