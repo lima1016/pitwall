@@ -431,6 +431,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-05 | IME가 보낸 글자를 바꾸며 더하면 바뀐 만큼 DEL 뒤 보냄 | 조합 밖 Backspace는 버퍼를 안 줄임(측정) |
 | 2026-12-05 | 서버 경량화(#199): 메모리 감시 `.claude/worktrees` 제외, 대기열 4096, 스레드 2~4 | 이벤트 폭주, 스레드 38개 |
 | 2026-12-05 | git 요약(#199): git 4번 동시, 서버 2초 캐시 | 차례로 최대 9번 |
+| 2026-12-05 | 릴리스 빌드 `lto = "fat"`, `codegen-units = 1`, `strip`(panic은 unwind) | `pitwall.exe` 9.88MB → 9.14MB |
 | 2026-12-01 | [이어서 하기]는 `--resume <id>`(fork 없음), 제목 안 남김 | 프롬프트 저장 회피 |
 | 2026-12-01 | 디스크 정리는 Claude Code가 지우는 폴더·%TEMP%·init 백업만, 세션 보호 | `claude purge`는 `memory/`까지 지움 |
 | 2026-12-05 | 디스크 정리: 세션 기록 7일 바닥·UUID 이름만·`%TEMP%` 이름 일치, 재기 상한·45초 캐시 | pitwall 밖 세션 `--resume`이 깨짐, `Templates` 통과, 열 때마다 `%TEMP%` 전체 |
