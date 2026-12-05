@@ -182,6 +182,9 @@ bool _visible(AppLifecycleState? s) =>
 /// 창 전체를 계속 다시 그리지 않게 짧게 둔다(2026-12-02 측정).
 const petInactiveGrace = Duration(seconds: 3);
 
+/// 쉬는(idle) 상태가 이만큼 이어지면 창이 앞이어도 멈춘다. 상태가 바뀌거나 창이 다시 활성이 되면 다시 센다(#199).
+const petIdleRest = Duration(seconds: 30);
+
 class _PetFigureState extends State<PetFigure> {
   late final AppLifecycleListener _life;
 
@@ -204,6 +207,24 @@ class _PetFigureState extends State<PetFigure> {
   bool _reduce = false;
   AppLifecycleState? _life0;
   Timer? _inactiveTimer;
+
+  /// 오래 쉬어서 멈췄다([petIdleRest]).
+  bool _resting = false;
+  Timer? _restTimer;
+
+  /// 쉬는 상태면 [petIdleRest] 뒤 멈추게 다시 센다. 쉬는 상태가 아니면 세지 않는다.
+  void _armRest() {
+    _restTimer?.cancel();
+    _restTimer = null;
+    _resting = false;
+    if (widget.mood != PetMood.idle) return;
+    _restTimer = Timer(petIdleRest, () {
+      _restTimer = null;
+      if (!mounted || widget.mood != PetMood.idle) return;
+      _resting = true;
+      _sync(restart: false);
+    });
+  }
 
   /// 구운 비트맵. 층이면 층마다 하나, 정지 그림이면 한 장. 삽입 순서 = 오래 안 쓴 순서(LRU).
   final _cache = <_BakeKey, List<ui.Image>>{};
@@ -283,8 +304,11 @@ class _PetFigureState extends State<PetFigure> {
     super.initState();
     if (svg.cache.maximumByteSize > petSvgCacheBytes) svg.cache.maximumByteSize = petSvgCacheBytes;
     _setLife(WidgetsBinding.instance.lifecycleState);
+    _armRest();
     _life = AppLifecycleListener(
       onStateChange: (s) {
+        // 창이 다시 활성이 되면 쉬던 펫도 잠깐 움직인다.
+        if (s == AppLifecycleState.resumed && _life0 != AppLifecycleState.resumed) _armRest();
         _setLife(s);
         _sync(restart: false);
       },
@@ -332,6 +356,7 @@ class _PetFigureState extends State<PetFigure> {
       _active = true;
       _armInactive(restart: true);
     }
+    if (moodChanged) _armRest();
     _sync(restart: moodChanged);
     // 간격이 바뀌었을 수 있다(idle 250ms → working 67ms 등): 예약해 둔 다음 장을 새 간격으로 다시 맞춘다.
     if ((moodChanged || artChanged) && _running && _origin != null && _frameCallback == null) _scheduleNext();
@@ -349,8 +374,8 @@ class _PetFigureState extends State<PetFigure> {
   bool get _doneFinished =>
       widget.mood == PetMood.done && _clock.value - _moodStart >= petPeriod(widget.mood).inMicroseconds / 1e6;
 
-  /// 지금 움직여야 하는가: 보이고, 애니메이션 줄이기가 아니고, SVG가 움직이거나 상태 움직임이 끝나지 않았다.
-  bool get _shouldRun => _active && !_reduce && (_layered || !_doneFinished);
+  /// 지금 움직여야 하는가: 보이고, 오래 쉬지 않았고, 애니메이션 줄이기가 아니고, SVG가 움직이거나 상태 움직임이 끝나지 않았다.
+  bool get _shouldRun => _active && !_resting && !_reduce && (_layered || !_doneFinished);
 
   /// 지금 프레임을 그리는 중이면 그 프레임 시각. 아니면 null(생명 주기 알림 등 프레임 밖).
   static Duration? get _frameStamp {
@@ -443,6 +468,7 @@ class _PetFigureState extends State<PetFigure> {
     }
     _cache.clear();
     _inactiveTimer?.cancel();
+    _restTimer?.cancel();
     _life.dispose();
     _clock.dispose();
     super.dispose();

@@ -414,6 +414,42 @@ void main() {
       expect(debugPetClocksRunning, 0, reason: '다시 3초 뒤 멈춘다');
     });
 
+    testWidgets('쉬는(idle) 상태가 30초 이어지면 창이 앞이어도 멈추고, 상태가 바뀌면 다시 움직인다 (#199)', (tester) async {
+      await pumpFigure(tester, mood: PetMood.idle);
+      expect(petIdleRest, const Duration(seconds: 30));
+      await tester.pump(const Duration(seconds: 29));
+      expect(debugPetClocksRunning, greaterThan(0), reason: '30초 전에는 숨쉰다');
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(debugPetClocksRunning, 0);
+      final frozen = moodMatrix(tester).clone();
+      await tester.pump(const Duration(seconds: 1));
+      expect(moodMatrix(tester), frozen);
+
+      await pumpFigure(tester, mood: PetMood.working);
+      final pose = moodMatrix(tester).clone();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(moodMatrix(tester), isNot(pose), reason: '상태가 바뀌면 바로 움직인다');
+      await tester.pump(const Duration(seconds: 40));
+      expect(debugPetClocksRunning, greaterThan(0), reason: '작업 중에는 쉬지 않는다');
+    });
+
+    testWidgets('쉬다 멈춘 펫은 창이 다시 활성이 되면 잠깐 움직였다 30초 뒤 다시 멈춘다', (tester) async {
+      addTearDown(() => setLife(tester, AppLifecycleState.resumed));
+      await pumpFigure(tester, mood: PetMood.idle);
+      await tester.pump(const Duration(seconds: 31));
+      await tester.pump();
+      expect(debugPetClocksRunning, 0);
+      setLife(tester, AppLifecycleState.inactive);
+      setLife(tester, AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(debugPetClocksRunning, greaterThan(0));
+      await tester.pump(const Duration(seconds: 31));
+      await tester.pump();
+      expect(debugPetClocksRunning, 0);
+    });
+
     testWidgets('최소화(paused)여도 멈춘다 (내장 펫, 상태 움직임)', (tester) async {
       addTearDown(() => setLife(tester, AppLifecycleState.resumed));
       await pumpFigure(tester, mood: PetMood.working);
