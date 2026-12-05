@@ -284,28 +284,44 @@ void main() {
     expect(c.fake.calls, contains('disk:5'));
   });
 
-  testWidgets('체크포인트·대화 기록 기간은 따로 고른다(1/3/5/7, 기본 7). 고르면 그 기간으로 잰다', (tester) async {
+  testWidgets('두 묶음, 묶음마다 기간: 임시 파일 1/3/5, 대화·되돌리기 1/3/5/7(기본 7). 고르면 그 기간으로 잰다', (tester) async {
     final c = await pump(tester);
     await openDashboard(tester);
+    Finder group(String k) => find.byKey(ValueKey('$k-group'));
+    expect(find.descendant(of: group('disk-days'), matching: find.text(ko.diskGroupTemp)), findsOneWidget);
+    expect(find.descendant(of: group('disk-history-days'), matching: find.text(ko.diskGroupHistory)), findsOneWidget);
+    for (final d in [1, 3, 5]) {
+      expect(find.byKey(ValueKey('disk-days-$d-option')), findsOneWidget);
+    }
+    expect(find.byKey(const ValueKey('disk-days-7-option')), findsNothing);
     for (final d in [1, 3, 5, 7]) {
       expect(find.byKey(ValueKey('disk-history-days-$d-option')), findsOneWidget);
     }
-    expect(find.byKey(const ValueKey('disk-days-7-option')), findsNothing, reason: '다른 줄 기간은 1/3/5');
-    await tester.tap(find.byKey(const ValueKey('disk-history-days-3-option')));
+    // 각 묶음 줄은 그 머리 아래, 대화·되돌리기 묶음은 임시 파일 묶음 아래.
+    double top(Finder f) => tester.getTopLeft(f).dy;
+    final historyHead = top(group('disk-history-days'));
+    for (final id in DiskItemId.values) {
+      final row = top(find.byKey(ValueKey('disk-row-${id.wire}')));
+      if (id.usesHistory) {
+        expect(row, greaterThan(historyHead), reason: id.wire);
+      } else {
+        expect(row, allOf(greaterThan(top(group('disk-days'))), lessThan(historyHead)), reason: id.wire);
+      }
+    }
+    final three = find.byKey(const ValueKey('disk-history-days-3-option'));
+    await tester.ensureVisible(three);
+    await tester.tap(three);
     await tester.pumpAndSettle();
     expect(c.fake.calls, contains('history:3'));
   });
 
-  testWidgets('기간은 아래 줄, [선택 항목 정리]와 같은 줄에 있다', (tester) async {
+  testWidgets('[선택 항목 정리]는 디스크 줄들 아래 오른쪽', (tester) async {
     await pump(tester);
     await openDashboard(tester);
-    final days = tester.getCenter(find.byKey(const ValueKey('disk-days-1-option')));
     final clean = tester.getCenter(find.byKey(const ValueKey('disk-clean')));
-    final lastRow = tester.getBottomLeft(find.byKey(ValueKey('disk-row-${DiskItemId.values.last.wire}')));
-    expect(days.dy, greaterThan(lastRow.dy), reason: '디스크 줄들 아래');
-    expect((days.dy - clean.dy).abs(), lessThan(4), reason: '정리 버튼과 같은 줄');
-    expect(days.dx, lessThan(clean.dx));
-    expect(find.text(ko.diskPeriod), findsOneWidget);
+    final lastRow = tester.getBottomLeft(find.byKey(ValueKey('disk-row-${DiskItemId.claudeTranscripts.wire}')));
+    expect(clean.dy, greaterThan(lastRow.dy));
+    expect(clean.dx, greaterThan(tester.getCenter(find.byKey(const ValueKey('disk-panel'))).dx));
   });
 
   testWidgets('정리: 확인 창(크기·파일 수·되돌릴 수 없음) → 결과 줄 → 다시 잰다. 취소하면 아무것도 안 지운다', (tester) async {
