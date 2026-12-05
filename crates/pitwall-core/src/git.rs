@@ -526,7 +526,8 @@ pub fn remove_worktree(
         )));
     }
     // git status는 무시된 폴더 안의 링크를 보지 않는다. 링크 너머를 지우지 않게 막는다 (#198).
-    if crate::paths::contains_link(&t.path) {
+    // 폴더가 이미 없으면 git은 기록만 지우므로 따라갈 링크도 없다.
+    if t.path.exists() && crate::paths::contains_link(&t.path) {
         return Err(WorktreeOpError::Blocked(
             "this worktree contains a symbolic link or junction. Remove it yourself first.".into(),
         ));
