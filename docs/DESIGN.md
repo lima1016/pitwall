@@ -116,7 +116,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 파일 | 내용 |
 |---|---|
 | `config.toml` | `port`(기본 7311), `[[projects]]`(`name`, `path`, `[[projects.groups]]` `{ id, name }`, 없으면 키를 쓰지 않음), `[notifications]` `needs_permission`/`needs_input`/`done` |
-| `runtime.json` | `{ port, token, pid }`. Unix 0600, Windows 프로필 기본 ACL |
+| `runtime.json` | `{ port, token, pid }`. Unix 0600, Windows 프로필 기본 ACL(프로필 밖이면 사용자·SYSTEM·Administrators만) |
 | `server.lock` | 서버 한 개 잠금, 내용 없음 |
 | `sessions.json` | owned 세션 기록(아래) |
 | `session-hooks.json` | 세션 hook 설정(아래) |
@@ -384,6 +384,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-11-10 | 권한 타임아웃 때 결정하지 않음 | pitwall이 대신 허용하지 않게 |
 | 2026-11-10 | `needs_input`은 `notification_type`으로 | 문구 해석보다 안정적 |
 | 2026-11-10 | `runtime.json`에 별도 ACL 없음 | 프로필 기본 ACL로 충분 |
+| 2026-12-05 | 단, `PITWALL_HOME`이 프로필 밖이면 `runtime.json`만 사용자·SYSTEM·Administrators로 잠금(`icacls`, 토큰 쓰기 전) | `C:\pitwall`은 Authenticated Users 수정 권한을 상속, unsafe 금지 |
 | 2026-11-10 | Origin 없는 요청은 토큰만 검사 | 비브라우저 클라이언트, 브라우저는 Origin으로 막힘 |
 | 2026-11-14 | 첫 지시는 `claude "<prompt>"` 인자 | PTY 입력 타이밍이 깨지기 쉽다 |
 | 2026-12-04 | 첫 지시 앞에 `--` | `-`로 시작하는 지시가 옵션으로 읽혔다 |

@@ -82,7 +82,16 @@ pub fn server_alive(rt: &Runtime) -> bool {
         .is_ok_and(|r| r.status() == 200)
 }
 
-/// Unix는 0600으로 만든다. Windows는 사용자 프로필의 기본 ACL에 맡긴다 (DESIGN.md 결정 기록).
+/// Windows에서 `runtime.json`에 따로 ACL을 걸어야 하는지. 프로필(홈) 아래는 기본 ACL이 이미 사용자
+/// 전용이라 그대로 두고, `PITWALL_HOME`이 `C:\pitwall`처럼 프로필 밖이면(Authenticated Users 상속) 건다.
+/// 홈을 모르면 건다.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn needs_private_acl(dir: &Path, home: Option<&Path>) -> bool {
+    !home.is_some_and(|h| pitwall_core::paths::is_within(dir, h))
+}
+
+/// Unix는 0600으로 만든다. Windows는 프로필 밖이면 빈 파일을 만들어 사용자·SYSTEM·Administrators만
+/// 남기고(`restrict_to_user`) 그 뒤에 토큰을 쓴다. 프로필 아래는 기본 ACL에 맡긴다 (DESIGN.md 결정 기록).
 #[cfg(unix)]
 fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
@@ -96,9 +105,67 @@ fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
     f.write_all(data)
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    write_private_in(path, data, pitwall_core::paths::home_dir().as_deref())
+}
+
+#[cfg(windows)]
+fn write_private_in(path: &Path, data: &[u8], home: Option<&Path>) -> std::io::Result<()> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    if needs_private_acl(dir, home) {
+        // 남은 파일에 다른 사람 권한이 붙어 있을 수 있으니 지우고 새로 만든 뒤, 토큰을 쓰기 전에 잠근다.
+        match std::fs::remove_file(path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        std::fs::File::create_new(path)?;
+        if let Err(e) = restrict_to_user(path) {
+            let _ = std::fs::remove_file(path);
+            return Err(e);
+        }
+    }
+    std::fs::write(path, data)
+}
+
+#[cfg(not(any(unix, windows)))]
 fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
     std::fs::write(path, data)
+}
+
+/// 상속을 끊고 지금 사용자·SYSTEM·Administrators만 모든 권한을 갖게 한다. `icacls`를 쓴다
+/// (ACL을 직접 만들려면 unsafe가 필요하고, 이 저장소는 unsafe를 막는다).
+#[cfg(windows)]
+fn restrict_to_user(path: &Path) -> std::io::Result<()> {
+    let sid = current_user_sid().ok_or_else(|| std::io::Error::other("no user SID"))?;
+    let status = pitwall_core::process::command("icacls.exe")
+        .arg(path)
+        .args(["/inheritance:r", "/grant:r"])
+        .arg(format!("*{sid}:F"))
+        .args(["*S-1-5-18:F", "*S-1-5-32-544:F", "/q"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other("icacls failed"))
+    }
+}
+
+/// 이 프로세스 사용자의 SID 문자열(`S-1-5-21-…`).
+#[cfg(windows)]
+fn current_user_sid() -> Option<String> {
+    use winsafe::{self as w, co};
+    let token = w::HACCESSTOKEN::GetCurrentProcessToken();
+    let w::TokenInfo::User(user) = token
+        .GetTokenInformation(co::TOKEN_INFORMATION_CLASS::User)
+        .ok()?
+    else {
+        return None;
+    };
+    user.User.Sid().map(|sid| sid.to_string())
 }
 
 #[cfg(test)]
@@ -160,6 +227,63 @@ mod tests {
         assert!(without_proxy(proxied).build().proxy().is_none());
         assert!(loopback_config().build().proxy().is_none());
         assert!(!loopback_config().build().http_status_as_error());
+    }
+
+    #[test]
+    fn private_acl_only_outside_the_profile() {
+        let home = Path::new(if cfg!(windows) {
+            r"C:\Users\kim"
+        } else {
+            "/home/kim"
+        });
+        let inside = home.join(".pitwall");
+        let outside = Path::new(if cfg!(windows) {
+            r"C:\pitwall"
+        } else {
+            "/pitwall"
+        });
+        assert!(!needs_private_acl(&inside, Some(home)));
+        assert!(needs_private_acl(outside, Some(home)));
+        assert!(needs_private_acl(&inside, None));
+    }
+
+    /// 잠근 파일에는 상속된 항목이 없고 세 주체(사용자·SYSTEM·Administrators)만 있다.
+    #[cfg(windows)]
+    #[test]
+    fn restricted_file_has_only_three_explicit_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("runtime.json");
+        std::fs::write(&p, "{}").unwrap();
+        restrict_to_user(&p).unwrap();
+        let out = std::process::Command::new("icacls")
+            .arg(&p)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        let entries = text.lines().filter(|l| l.contains(":(")).count();
+        assert_eq!(entries, 3, "{text}");
+        assert!(!text.contains("(I)"), "{text}");
+        assert!(current_user_sid().unwrap().starts_with("S-1-5-"));
+        // 잠근 뒤에도 이 사용자는 읽고 쓸 수 있다.
+        std::fs::write(&p, "{\"a\":1}").unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "{\"a\":1}");
+    }
+
+    /// 프로필 밖이면 남은 파일도 새로 만들어 잠그고 쓴다.
+    #[cfg(windows)]
+    #[test]
+    fn write_outside_profile_locks_before_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("runtime.json");
+        std::fs::write(&p, "old").unwrap();
+        write_private_in(&p, b"new", None).unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "new");
+        let out = std::process::Command::new("icacls")
+            .arg(&p)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(!text.contains("(I)"), "{text}");
     }
 
     #[cfg(unix)]
