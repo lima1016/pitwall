@@ -52,84 +52,79 @@ class _JiraMyWorkPaneState extends State<JiraMyWorkPane> {
     builder: (context, _) {
       final p = context.pal;
       final loading = JiraMyWorkColumn.values.any((c) => mw.column(c).loading);
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
-            child: Row(
-              children: [
-                Flexible(
-                  child: Text(
-                    L.jiraNavMyWork,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: F.text(size: 15, weight: 620, color: p.fg),
-                  ),
+      return JiraPaneLayout(
+        head: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+          child: Row(
+            children: [
+              Flexible(
+                child: Text(
+                  L.jiraNavMyWork,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: F.text(size: 15, weight: 620, color: p.fg),
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    L.jiraMwDoneHidden,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: F.text(size: 12, color: p.muted),
-                  ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  L.jiraMwDoneHidden,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: F.text(size: 12, color: p.muted),
                 ),
-                PwIconButton(
-                  key: const ValueKey('jira-mywork-refresh'),
-                  icon: Icons.refresh,
-                  tooltip: L.jiraRefresh,
-                  onPressed: loading ? null : (widget.onRefresh ?? mw.refresh),
-                ),
-              ],
-            ),
+              ),
+              PwIconButton(
+                key: const ValueKey('jira-mywork-refresh'),
+                icon: Icons.refresh,
+                tooltip: L.jiraRefresh,
+                onPressed: loading ? null : (widget.onRefresh ?? mw.refresh),
+              ),
+            ],
           ),
-          Expanded(
-            child: LayoutBuilder(
-              builder: (context, box) {
-                if (box.maxWidth >= myWorkColumnsMinWidth) {
-                  return Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        for (final c in JiraMyWorkColumn.values) ...[
-                          if (c != JiraMyWorkColumn.inProgress) const SizedBox(width: 10),
-                          Expanded(child: _column(c)),
-                        ],
-                      ],
-                    ),
-                  );
-                }
-                return Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+        ),
+        body: LayoutBuilder(
+          builder: (context, box) {
+            if (box.maxWidth >= myWorkColumnsMinWidth) {
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final c in JiraMyWorkColumn.values) ...[
+                      if (c != JiraMyWorkColumn.inProgress) const SizedBox(width: 10),
+                      Expanded(child: _column(c)),
+                    ],
+                  ],
+                ),
+              );
+            }
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
                     children: [
-                      Row(
-                        children: [
-                          for (final c in JiraMyWorkColumn.values)
-                            Expanded(
-                              child: _Tab(
-                                id: c.name,
-                                label: myWorkTitle(c),
-                                count: _countText(c),
-                                on: _tab == c,
-                                onTap: () => setState(() => _tab = c),
-                              ),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Expanded(child: _column(_tab, header: false)),
+                      for (final c in JiraMyWorkColumn.values)
+                        Expanded(
+                          child: _Tab(
+                            id: c.name,
+                            label: myWorkTitle(c),
+                            count: _countText(c),
+                            on: _tab == c,
+                            onTap: () => setState(() => _tab = c),
+                          ),
+                        ),
                     ],
                   ),
-                );
-              },
-            ),
-          ),
-        ],
+                  const SizedBox(height: 8),
+                  Expanded(child: _column(_tab, header: false)),
+                ],
+              ),
+            );
+          },
+        ),
       );
     },
   );

@@ -110,6 +110,18 @@ void main() {
     expect(tester.getSize(pane).width, 290);
   });
 
+  testWidgets('머리 줄은 상세 칸 위까지 가고, 상세 칸은 머리 줄 아래부터', (tester) async {
+    await pumpJira(tester, size: const Size(1600, 900));
+    await tester.tap(find.byKey(const ValueKey('jira-row-PW-1')));
+    await tester.pumpAndSettle();
+    final pane = tester.getRect(find.byKey(const ValueKey('jira-detail-pane')));
+    final refresh = tester.getRect(find.byKey(const ValueKey('jira-refresh')));
+    expect(refresh.left, greaterThan(pane.left), reason: '머리 줄 오른쪽 끝(↻)이 상세 칸 위에 있다');
+    expect(pane.top, greaterThanOrEqualTo(refresh.bottom));
+    expect(tester.getRect(find.byKey(const ValueKey('jira-detail-resize'))).top, pane.top);
+    expect(find.byKey(const ValueKey('jira-detail-close')), findsOneWidget, reason: '상세 닫기는 칸 안에 그대로');
+  });
+
   testWidgets('저장한 폭으로 상세 칸을 연다', (tester) async {
     await pumpJira(tester, store: _WidthStore()..width = 500, size: const Size(1600, 900));
     await tester.tap(find.byKey(const ValueKey('jira-row-PW-1')));
