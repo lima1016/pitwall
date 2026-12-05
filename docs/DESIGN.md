@@ -265,7 +265,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 ### 7.2 앱이 서버를 띄우고 끌 때
 - **살아 있음**: `GET /api/health`(그 토큰, 1.5초) 200이고 `pid`가 `runtime.json`과 같을 때만. 앱은 파일을 지우지 않는다.
 - **실행 파일**: 앱 exe 폴더의 `pitwall.exe` → `app_settings.json`의 `server_exe` → `PATH`의 `pitwall.exe`. 절대 경로, 이름 정확히 `pitwall.exe`, 일반 파일. `PATH` 상대 항목은 건너뛴다.
-- **실행**: `"<pitwall.exe>" serve --no-open`, detached(`DETACHED_PROCESS`), `runInShell: false`, 작업 폴더 exe 폴더, 환경 상속. 200ms마다 확인, 최대 15초. 연결 뒤 서버가 죽으면 다시 띄우지 않는다(재연결 3번 연속 실패 → "서버가 실행 중이 아닙니다").
+- **실행**: `"<pitwall.exe>" serve --no-open`, detached(`DETACHED_PROCESS`), `runInShell: false`, 작업 폴더 exe 폴더, 환경 상속. 200ms마다 확인, 최대 15초. 연결 뒤 앱이 띄운 서버가 죽으면(재연결 3번 연속 실패) 1·2·5초 뒤 다시 띄우고, 5분 안에 3번을 넘으면 멈춘다("서버가 실행 중이 아닙니다"). 앱이 띄우지 않은 서버는 다시 띄우지 않는다. 다시 붙으면 끊긴 세션은 [이어서 하기]에 나온다.
 - **끄기**: 이번 실행에서 자기가 띄운 서버만. health `pid`가 띄운 pid이고 런너 `processImageName {pid}`가 `pitwall.exe`일 때만 `Process.killPid`. 어긋나면 아무것도 죽이지 않는다.
 - **세션 보호**: 살아 있는 owned 세션이 있거나 0개임을 확인할 수 없으면 사용자 확인 없이 끄지 않는다. 대기 중인 권한 요청은 결정 없이 터미널로 넘어간다.
 - **자식 프로세스 창**: 서버·CLI는 자식 프로세스를 `pitwall_core::process::command`로만 만든다(Windows `CREATE_NO_WINDOW`). 앱은 콘솔 프로그램을 실행하지 않는다.
@@ -343,7 +343,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 - **M6.5-J3** Jira 쉽게 쓰기: 내 할 일·빠른 보기·`issue-<KEY>-…` 세션 연결·팀 현황(최대 500개, 5페이지)·담당자 바꾸기.
 - **M6.6** 앱 안 업데이트와 이미지 붙여넣기: `Alt+V` → `\x1bv`, 파일 끌어다 놓기, 경로 Ctrl+클릭(고르기만). 버전 세 곳(`appVersion`, `app/pubspec.yaml`, `Cargo.toml`) 같음(테스트). 새 기능: `release_notes.json` 최근 5개(맨 위=앱 버전, 테스트) → 첫 실행 카드 한 번(`whats_new_seen`)·업데이트 칸·릴리스 본문.
 - **M6.7** 오래 켜 두기: 끝난 PTY 16개, 안 보이는 터미널 5초 뒤 `pty.detach`, 로그 회전.
-- **M6.8** 회사 PC에서도 끝나는 업데이트: PowerShell 없음. 준비(zip 300MB 상한, 서명 확인, `..`·절대 경로 거부)와 적용(`apply.exe update-apply`, 실패하면 되돌림) 분리. 기록에 경로·프롬프트·토큰 없음. install.ps1은 `.sha256`이 없으면 멈추고 pitwall 설치가 아닌 폴더는 건드리지 않는다.
+- **M6.8** 회사 PC에서도 끝나는 업데이트: PowerShell 없음. 준비(zip 300MB 상한, 서명 확인, `..`·절대 경로 거부, 푼 `pitwall_app.exe` 버전 리소스 = 태그 > 지금 버전)와 적용(`apply.exe update-apply`, 실패하면 되돌림) 분리. 기록에 경로·프롬프트·토큰 없음. install.ps1은 `.sha256`이 없으면 멈추고 pitwall 설치가 아닌 폴더는 건드리지 않는다.
 - **M6.9** 대시보드 개편: 디스크 정리와 pitwall 상태(토큰·비용 없음). 누를 때만, 타이머·감시 없음, 한 번에 하나(409).
   - 항목: `claude_cache` = `~/.claude/{paste-cache, shell-snapshots, debug, image-cache, todos, statsig, logs}` 안 파일, `claude_checkpoints` = `file-history/<session_id>/` 안 파일, `claude_transcripts` = `projects/<프로젝트>/<session_id>.jsonl`과 같은 이름 폴더 안 파일, `temp` = `%TEMP%` 아래, `pitwall_backups` = `settings.json.pitwall-backup-*` 최근 3개 제외. `~/.claude`는 `CLAUDE_CONFIG_DIR` 우선.
   - 공식 문서("Cleaned up automatically")가 Claude Code가 스스로 지운다고 적은 폴더만. 이름·크기·수정 시각만 보고 내용은 읽지 않는다. `memory/`, `plans/`, `tasks/`, `uploads/`, `backups/`, `cache/`, `telemetry/`, `plugins/`, `settings.json`, `history.jsonl`, 로그인 정보는 건드리지 않는다.
@@ -469,6 +469,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-04 | git 명령 시간 제한 | blocking 스레드가 잡혔다 |
 | 2026-12-04 | `server.lock` 독점 | 두 서버가 동시에 떴다 |
 | 2026-12-04 | 재연결 3번 실패해도 서버를 다시 띄우지 않음 | 일부러 끈 서버 |
+| 2026-12-05 | 앱이 띄운 서버만 죽으면 다시 띄움(1·2·5초, 5분 3번) | 강제 종료 뒤 세션이 다 사라짐 |
 | 2026-12-05 | 설정 창 서버 칸 없앰 | 읽기 전용 값뿐 |
 | 2026-12-05 | 새 기능은 앱 안 파일, 그 전은 GitHub | 접속 없음, 안 늘어남 |
 | 2026-12-05 | 메인 폴더 세션: 왼쪽 줄 집 아이콘, worktree 패널 맨 위 메인 폴더 줄(정리 없음, 모든 프로젝트 보기는 세션 있을 때만) | 세션이 어디에도 안 보였다 |
@@ -478,4 +479,5 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-04 | "이전 대화 열기"는 id 없는 `--resume` | 대화 기록 내용을 읽지 않음 |
 | 2026-12-05 | #38 없앰, #39는 읽기 전용 PR·CI 칩만(`gh` 한 번) | Claude Code가 하는 일, 가벼움 우선 |
 | 2026-12-04 | 릴리스 zip에 ed25519 서명 | `.sha256`만으로는 계정 탈취에 약함 |
+| 2026-12-05 | 푼 앱 exe 버전 = 태그 확인 | 서명은 zip만 덮어 옛 zip 되올리기 가능 |
 | 2026-12-04 | install.ps1은 `.sha256` 없으면 멈춤, 남의 폴더 안 지움 | 검증 없는 설치·삭제 |

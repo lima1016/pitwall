@@ -47,6 +47,13 @@ Future<void> main() async {
     ..jiraViews = settings
     ..splitStore = settings
     ..start();
+  // 붙었던 서버가 죽으면 다시 띄운다 (DESIGN.md 7.2). 다시 붙으면 [이어서 하기]가 끊긴 세션을 보인다.
+  supervisor.superviseConnection(
+    changes: controller,
+    up: () => controller.status == ConnectionStatus.open,
+    down: () => controller.status == ConnectionStatus.serverDown,
+    restart: controller.retry,
+  );
   final theme = ThemeController(settings);
   // 사이드바 트리 펼침 상태는 같은 설정 파일에 저장한다.
   final tree = SidebarTree(settings);
@@ -55,7 +62,7 @@ Future<void> main() async {
   // 커스텀 제목 표시줄의 창 명령.
   // 창에 파일을 끌어다 놓으면 놓은 자리의 터미널 칸에 경로를 넣는다 (DESIGN.md M6.6 "파일 끌어다 놓기").
   final chrome = WindowChrome()..onFilesDropped = (paths, at) => terminalDropTargets.dropPhysical(paths, at);
-  // 앱 안 업데이트 (DESIGN.md M6.6, M6.8). 지난 업데이트 결과를 읽고 작업 폴더를 치운 뒤,
+  // 앱 안 업데이트 (DESIGN.md M6.6, M6.8). 지난 업데이트 결과를 읽고 작업 폴더는 기다리지 않고 지우며,
   // 자동 확인이 켜져 있으면 시작 5초 뒤 한 번 GitHub에 묻는다. 설치 직전에는 쓰던 서버를 끈다.
   final update = UpdateController(store: settings, stopServer: () => supervisor.stopForUpdate())
     ..recover()

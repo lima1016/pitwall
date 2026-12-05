@@ -15,7 +15,11 @@ class FakeSupervisor extends ServerSupervisor {
   LaunchFailure? fakeFailure;
   List<String> fakeSearched = const [];
   int liveOwned = 2;
+  bool fakeRestarting = false;
   final choices = <ExitChoice>[];
+
+  @override
+  bool get restarting => fakeRestarting;
 
   @override
   LaunchPhase get phase => fakePhase;
@@ -147,6 +151,20 @@ void main() {
       final (sup, _) = await pumpGate(tester, LaunchPhase.starting);
       expect(find.text(ko.serverStarting), findsOneWidget);
       expect(find.text('board'), findsNothing);
+      sup.set(LaunchPhase.ready);
+      await tester.pump();
+      expect(find.text('board'), findsOneWidget);
+    });
+
+    testWidgets('죽은 서버를 다시 띄우는 동안은 한 줄만, 끝나면 보드', (tester) async {
+      final (sup, _) = await pumpGate(tester, LaunchPhase.ready);
+      sup.fakeRestarting = true;
+      sup.set(LaunchPhase.starting);
+      await tester.pump();
+      expect(find.text(ko.serverRestarting), findsOneWidget);
+      expect(find.text(ko.serverStarting), findsNothing);
+      expect(find.text('board'), findsNothing);
+      sup.fakeRestarting = false;
       sup.set(LaunchPhase.ready);
       await tester.pump();
       expect(find.text('board'), findsOneWidget);
