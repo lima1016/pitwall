@@ -237,8 +237,9 @@ class SidebarSessionRow extends StatelessWidget {
     final color = p.status(s.status);
     final waiting = s.status.isWaiting;
     final finished = s.status.isFinished;
-    final branch = s.branch;
-    final label = branch ?? s.name;
+    // 탭과 같은 이름 (DESIGN.md 8장). 브랜치를 그대로 보일 때만 코드 글꼴.
+    final label = s.name;
+    final isBranch = s.customName == null && label == s.branch;
     final rowBg = Color.alphaBlend(tint.withValues(alpha: 0.14), p.panel);
     final nameColor = selected ? p.fg : (open ? p.fg2 : (finished ? p.muted : p.fg2));
     final nameWeight = selected ? 590.0 : 400.0;
@@ -284,7 +285,7 @@ class SidebarSessionRow extends StatelessWidget {
               label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: branch != null
+              style: isBranch
                   ? F.code(size: 11.5, color: nameColor).copyWith(fontWeight: selected ? FontWeight.w600 : null)
                   : F.text(size: 12.5, weight: nameWeight, color: nameColor),
             ),

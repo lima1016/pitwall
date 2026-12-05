@@ -363,7 +363,7 @@ void main() {
 
       await tester.tap(stopOf('tagb2222'));
       await tester.pumpAndSettle();
-      expect(find.text(ko.stopConfirm('app-api · tagb2222')), findsOneWidget);
+      expect(find.text(ko.stopConfirm('feat/tagb2222')), findsOneWidget);
       await tester.tap(find.text(ko.permCancel));
       await tester.pumpAndSettle();
       expect(c.stops, isEmpty);
@@ -536,7 +536,7 @@ void main() {
         await rightClick(tester, 'tagb2222');
         await tester.tap(item(ko.rpSessionDelete));
         await tester.pumpAndSettle();
-        expect(find.text(ko.stopConfirm('app-api · tagb2222')), findsOneWidget);
+        expect(find.text(ko.stopConfirm('feat/tagb2222')), findsOneWidget);
         await tester.tap(find.text(ko.permCancel));
         await tester.pumpAndSettle();
         expect(c.stops, isEmpty);
@@ -1031,7 +1031,7 @@ void main() {
           files: [long, 'a-file-with-a-rather-long-name-${'x' * 40}.txt'],
           truncated: true,
         );
-        await open(tester, 'obsa1111');
+        await open(tester, 'obsa1111', name: 'feat/${'very-long-branch-' * 6}');
         await settle(tester);
         await hover(tester, find.byKey(ValueKey('file-a-file-with-a-rather-long-name-${'x' * 40}.txt')));
         expectClean(tester);

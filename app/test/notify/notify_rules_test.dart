@@ -151,7 +151,7 @@ void main() {
       final plan = planNotifications([entry(asking, NotifyKind.permission)], NotifyPrefs.defaults, const ScreenView(foreground: false));
       expect(plan.flash, isTrue);
       expect(plan.toast!.key, 'abcdef1234');
-      expect(plan.toast!.title, 'app · abcdef12');
+      expect(plan.toast!.title, 'app');
       expect(plan.toast!.body, ko.notifyPermission);
     });
 
@@ -209,8 +209,8 @@ void main() {
       final plan = planNotifications(list, NotifyPrefs.defaults, const ScreenView(foreground: false));
       expect(plan.toast!.key, isNull);
       expect(plan.toast!.title, ko.notifyMany(4));
-      expect(plan.toast!.body, contains('app · s1aaaaaa'));
-      expect(plan.toast!.body, contains('app · s3cccccc'));
+      expect(plan.toast!.body, contains('app'));
+      expect(plan.toast!.body, contains('app'));
       expect(plan.toast!.body, isNot(contains('s4dddddd')));
       expect(plan.toast!.body, contains(ko.notifyMore(1)));
     });

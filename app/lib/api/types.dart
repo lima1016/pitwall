@@ -196,15 +196,12 @@ class Session {
   /// 화면에 보이는 이름: 사용자가 붙인 이름, 없으면 [autoName].
   String get name => customName ?? autoName;
 
-  /// 자동 이름: workspace 마지막 조각(기본 위치 worktree면 브랜치) · id 앞 8자.
+  /// 자동 이름 (orca, DESIGN.md 8장): 브랜치, 없으면 workspace 마지막 조각. id는 붙이지 않는다.
   String get autoName {
-    final parts = workspace.split(RegExp(r'[\\/]')).where((p) => p.isNotEmpty);
-    final folder = parts.isEmpty ? id : parts.last;
-    // 기본 위치 worktree(`<프로젝트>-<브랜치 마지막 조각>`, DESIGN.md 4.6)면 폴더 대신 브랜치 이름.
     final b = branch;
-    final base = b != null && folder.endsWith('-${b.split('/').last}') ? b : folder;
-    final short = id.length > 8 ? id.substring(0, 8) : id;
-    return '$base · $short';
+    if (b != null && b.isNotEmpty) return b;
+    final parts = workspace.split(RegExp(r'[\\/]')).where((p) => p.isNotEmpty);
+    return parts.isEmpty ? id : parts.last;
   }
 }
 

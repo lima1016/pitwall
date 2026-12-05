@@ -143,6 +143,9 @@ Future<FakeController> pumpSidebar(
 
 Finder row(String id) => find.byKey(ValueKey('project-$id'));
 
+/// p1 줄의 이름 글자. 세션 줄도 폴더 이름 `app`이라 프로젝트 줄 안에서 찾는다.
+Finder get projectName => find.descendant(of: row('p1'), matching: find.text('app'));
+
 double opacityOf(WidgetTester tester, String id) =>
     tester.widget<AnimatedOpacity>(find.byKey(ValueKey('actions-$id'))).opacity;
 
@@ -310,7 +313,7 @@ void main() {
       addTearDown(tree.dispose);
       final c = await pumpSidebar(tester, tree: tree);
       expect(find.byKey(const ValueKey('drag-p1')), findsNothing);
-      await dragTo(tester, find.text('app'), tester.getBottomLeft(row('p2')) + const Offset(60, -4));
+      await dragTo(tester, projectName, tester.getBottomLeft(row('p2')) + const Offset(60, -4));
       expect(y(tester, 'p2'), lessThan(y(tester, 'p1')));
       expect(tree.ordered(['p1', 'p2'], (s) => s), ['p2', 'p1']);
       // 끌기는 클릭이 아니다: 프로젝트를 열지 않는다.
@@ -364,7 +367,7 @@ void main() {
       addTearDown(tree.dispose);
       tree.expand('p1');
       await pumpSidebar(tester, tree: tree, sessions: manySessions());
-      await dragTo(tester, find.text('app'), tester.getBottomLeft(row('p2')) + const Offset(60, -4));
+      await dragTo(tester, projectName, tester.getBottomLeft(row('p2')) + const Offset(60, -4));
       expect(tree.ordered(['p1', 'p2'], (s) => s), ['p2', 'p1']);
     });
 
@@ -393,7 +396,7 @@ void main() {
       addTearDown(tree.dispose);
       tree.expand('p1');
       await pumpSidebar(tester, tree: tree, sessions: manySessions());
-      await dragTo(tester, find.text('app'), tester.getCenter(find.text('app')) + const Offset(0, 30));
+      await dragTo(tester, projectName, tester.getCenter(projectName) + const Offset(0, 30));
       expect(tree.ordered(['p1', 'p2'], (s) => s), ['p1', 'p2']);
       expect(find.byKey(const ValueKey('tree-session-s0')), findsOneWidget);
     });

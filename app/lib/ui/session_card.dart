@@ -94,7 +94,8 @@ class SessionCard extends StatelessWidget {
           ],
         ],
       ),
-      SessionMeta(projectName: projectName, branch: s.branch, stale: s.stale),
+      // 이름이 브랜치면 브랜치 줄은 겹치므로 뺀다.
+      SessionMeta(projectName: projectName, branch: s.branch == s.name ? null : s.branch, stale: s.stale),
       if (pending is PermissionPending && s.status == Status.needsPermission)
         _AskBox(session: s, pending: pending, answering: answering, onAnswer: onAnswer)
       else if (pending case InputPending(:final message)) ...[
@@ -421,7 +422,7 @@ class _SessionRowState extends State<SessionRow> {
     final p = context.pal;
     final s = widget.session;
     final Widget icon = StatusGlyph(s.status);
-    final meta = [widget.projectName ?? L.projectsUnclassified, ?s.branch, if (s.stale) L.cardStale].join(' · ');
+    final meta = [widget.projectName ?? L.projectsUnclassified, if (s.branch != s.name) ?s.branch, if (s.stale) L.cardStale].join(' · ');
     final muted = F.text(size: 12, color: p.muted);
     return MouseRegion(
       cursor: SystemMouseCursors.click,

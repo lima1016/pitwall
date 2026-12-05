@@ -27,7 +27,7 @@ void main() {
     await tester.tap(find.text(ko.permAllow));
     await tester.pump();
     expect(c.answers.single.$1, 'obsp2222');
-    expect(find.text(ko.afterAnswerBack('app · obsa1111')), findsOneWidget);
+    expect(find.text(ko.afterAnswerBack('feat/obsa1111')), findsOneWidget);
     await tester.tap(chip);
     await tester.pump();
     await tester.pump();
@@ -48,7 +48,7 @@ void main() {
     await show(tester, c, 'obsp2222');
     await tester.tap(find.text(ko.permAllow));
     await tester.pump();
-    expect(find.text(ko.afterAnswerNext('app · obsw3333')), findsOneWidget);
+    expect(find.text(ko.afterAnswerNext('feat/obsw3333')), findsOneWidget);
     await tester.tap(chip);
     await tester.pump();
     await tester.pump();
