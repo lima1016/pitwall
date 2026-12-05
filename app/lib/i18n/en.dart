@@ -215,7 +215,7 @@ class EnStrings extends Strings {
   @override
   final historyCopyCommand = 'Copy command';
   @override
-  final historyOutsideRoot = 'Outside root or worktree';
+  final historyFolderGone = 'Folder not found';
   @override
   String filesCurrent(String name) => '$name · worktree of this tab';
   @override

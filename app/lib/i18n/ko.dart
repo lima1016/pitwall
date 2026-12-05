@@ -208,7 +208,7 @@ class KoStrings extends Strings {
   @override
   final historyCopyCommand = '명령 복사';
   @override
-  final historyOutsideRoot = '루트·worktree 밖 폴더';
+  final historyFolderGone = '폴더 없음';
   @override
   String filesCurrent(String name) => '$name · 지금 탭의 worktree';
   @override

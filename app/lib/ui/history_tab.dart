@@ -287,7 +287,7 @@ class _HistoryTabState extends State<HistoryTab> {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Tooltip(
-                        message: e.resumable ? '' : L.historyOutsideRoot,
+                        message: e.resumable ? '' : L.historyFolderGone,
                         child: PwButton(
                           key: ValueKey('history-resume-${e.sessionId}'),
                           label: L.resumeAction,

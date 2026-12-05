@@ -1128,21 +1128,27 @@ fn history_lists_sessions_inside_registered_projects_only() {
     std::fs::create_dir_all(&outside).unwrap();
     let projects = f.root.join("claude-projects");
     transcript(&projects, "in-root", &f.repo, "root");
+    std::fs::create_dir_all(f.repo.join("src")).unwrap();
     transcript(&projects, "in-sub", &f.repo.join("src"), "sub");
+    transcript(&projects, "in-gone", &f.repo.join("gone"), "gone");
     transcript(&projects, "in-wt", &wt, "wt");
     transcript(&projects, "outside", &outside, "x");
     let (r, _) = Restore::open(f.root.join(FILE_NAME));
     let r = r.with_transcripts(projects);
 
     let all = r.history(&f.board, None, None).unwrap();
-    assert_eq!(history_ids(&all), vec!["in-root", "in-sub", "in-wt"]);
+    assert_eq!(
+        history_ids(&all),
+        vec!["in-gone", "in-root", "in-sub", "in-wt"]
+    );
     let get = |id: &str| all.iter().find(|e| e.session_id == id).unwrap();
     assert!(get("in-root").resumable);
     assert!(get("in-wt").resumable);
     assert!(
-        !get("in-sub").resumable,
-        "루트·worktree가 아닌 하위 폴더는 명령 복사만"
+        get("in-sub").resumable,
+        "하위 폴더도 그 폴더에서 이어서 (orca)"
     );
+    assert!(!get("in-gone").resumable, "폴더가 없으면 명령 복사만");
     assert_eq!(get("in-wt").project_id, f.project_id);
     assert_eq!(get("in-root").first_prompt, "root");
 
@@ -1151,7 +1157,10 @@ fn history_lists_sessions_inside_registered_projects_only() {
     let root_only = r
         .history(&f.board, Some(&f.project_id), Some(&f.repo))
         .unwrap();
-    assert_eq!(history_ids(&root_only), vec!["in-root", "in-sub"]);
+    assert_eq!(
+        history_ids(&root_only),
+        vec!["in-gone", "in-root", "in-sub"]
+    );
     assert!(matches!(
         r.history(&f.board, Some("nope"), None),
         Err(HistoryError::ProjectNotFound)
@@ -1160,7 +1169,7 @@ fn history_lists_sessions_inside_registered_projects_only() {
     // 살아 있는 세션은 뺀다.
     observed(&f, "in-root", &f.repo);
     let all = r.history(&f.board, None, None).unwrap();
-    assert_eq!(history_ids(&all), vec!["in-sub", "in-wt"]);
+    assert_eq!(history_ids(&all), vec!["in-gone", "in-sub", "in-wt"]);
 }
 
 #[test]
@@ -1194,13 +1203,33 @@ fn resume_history_runs_claude_resume_in_that_folder() {
 }
 
 #[test]
+fn resume_history_opens_a_subfolder_conversation_in_that_subfolder() {
+    let f = fixture();
+    let sub = f.repo.join("app");
+    std::fs::create_dir_all(&sub).unwrap();
+    let projects = f.root.join("claude-projects");
+    transcript(&projects, SID, &sub, "하위 폴더");
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let r = r.with_transcripts(projects);
+    let launcher = Launcher::with_program(f.board.clone(), fake_claude(&f.root).to_string_lossy());
+
+    let s = r.resume_history(&launcher, SID, &sub).unwrap();
+    assert_eq!(paths::compare_key(&s.workspace), paths::compare_key(&sub));
+    assert_eq!(s.project_id.as_deref(), Some(f.project_id.as_str()));
+    wait_output(&launcher, &s.id, &format!("ARGS=--resume {SID}"));
+}
+
+#[test]
 fn resume_history_errors() {
     let f = fixture();
     let projects = f.root.join("claude-projects");
     let sub = f.repo.join("src");
     std::fs::create_dir_all(&sub).unwrap();
+    let outside = f.root.join("elsewhere");
+    std::fs::create_dir_all(&outside).unwrap();
     transcript(&projects, SID, &f.repo, "a");
-    transcript(&projects, "sub-1", &sub, "b");
+    transcript(&projects, "out-1", &outside, "b");
+    transcript(&projects, "gone-1", &f.repo.join("gone"), "c");
     let (r, _) = Restore::open(f.root.join(FILE_NAME));
     let launcher = Launcher::with_program(f.board.clone(), fake_claude(&f.root).to_string_lossy());
     assert!(
@@ -1228,10 +1257,17 @@ fn resume_history_errors() {
     );
     assert!(
         matches!(
-            r.resume_history(&launcher, "sub-1", &sub),
+            r.resume_history(&launcher, "out-1", &outside),
             Err(ResumeError::UnknownWorktree(_))
         ),
-        "프로젝트 루트·worktree가 아니면 거절"
+        "등록된 프로젝트 밖이면 거절"
+    );
+    assert!(
+        matches!(
+            r.resume_history(&launcher, "gone-1", &f.repo.join("gone")),
+            Err(ResumeError::UnknownWorktree(_))
+        ),
+        "폴더가 없으면 거절"
     );
     observed(&f, SID, &f.repo);
     assert!(matches!(

@@ -162,7 +162,7 @@ abstract class Strings {
   String historyLoadFailed(String m);
   String get historyCopyId;
   String get historyCopyCommand;
-  String get historyOutsideRoot;
+  String get historyFolderGone;
 
   String filesCurrent(String name);
   String get filesNotWorktree;
