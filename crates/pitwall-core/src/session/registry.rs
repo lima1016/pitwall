@@ -995,6 +995,14 @@ impl Board {
         }
     }
 
+    /// 끝나지 않은 owned 세션이 하나라도 있는가. 세션을 복제하지 않는다.
+    pub fn has_live_owned(&self) -> bool {
+        self.lock()
+            .sessions
+            .values()
+            .any(|s| matches!(s.origin, Origin::Owned { .. }) && !s.status.is_terminal())
+    }
+
     /// 세션 목록. 최근 갱신 순. `project`가 있으면 그 프로젝트만.
     pub fn sessions(&self, project: Option<&str>) -> Vec<Session> {
         let inner = self.lock();
@@ -1305,6 +1313,25 @@ mod tests {
         assert_eq!(b.flush(), 1);
         assert_eq!(b.owned_tag(&s.id), Some(tag));
         assert_eq!(b.session_id_for_tag(tag), Some(s.id));
+    }
+
+    /// 끝나지 않은 owned 세션이 있는지: 세션을 복제하지 않고 본다(#199, 빌드 결과 복사 확인을 건너뛸 때).
+    #[test]
+    fn has_live_owned_counts_only_unfinished_owned_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        assert!(!b.has_live_owned());
+        b.handle_hook(
+            HookKind::SessionStart,
+            &payload("observed-1", dir.path()),
+            Utc::now(),
+        );
+        assert!(!b.has_live_owned(), "observed는 세지 않는다");
+        let tag = Uuid::new_v4();
+        b.register_owned(tag, dir.path().to_owned(), None, Utc::now());
+        assert!(b.has_live_owned());
+        b.process_exited(tag, true, Utc::now());
+        assert!(!b.has_live_owned(), "끝난 owned는 세지 않는다");
     }
 
     /// 컨텍스트 사용률(statusLine, 4.5 "세션 컨텍스트"): owned 세션만, 정수 %로, 바뀔 때만 알린다.
