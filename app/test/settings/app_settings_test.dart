@@ -304,6 +304,19 @@ void main() {
       expect(store.debugReads, 1, reason: '자기가 쓴 값은 다시 읽지 않는다');
     });
 
+    test('저장 직후 다른 쓰기(펫 설정)가 끼어들면 그 내용을 다시 읽어 다음 저장이 지우지 않는다', () async {
+      final store = SettingsStore(file);
+      store.debugAfterRename = () {
+        store.debugAfterRename = null;
+        file.writeAsStringSync(jsonEncode({'theme': 'dark', 'pet': {'on': true}}));
+      };
+      await store.saveTheme(ThemeChoice.dark);
+      await store.saveLanguage(LanguageChoice.en);
+      final json = jsonDecode(file.readAsStringSync()) as Map;
+      expect(json['pet'], {'on': true});
+      expect(json['language'], 'en');
+    });
+
     test('밖에서 파일을 고치면(server_exe 직접 넣기) 다시 읽는다', () async {
       file.parent.createSync(recursive: true);
       file.writeAsStringSync('{}');
@@ -334,5 +347,10 @@ void main() {
       {'site_id': 's2', 'name': 'b', 'jql': 'y'},
     ]);
     expect(json['theme'], 'dark');
+    // 열려 있던 화면이 지우기 전 값을 들고 저장해도 되살아나지 않는다.
+    await store.saveJiraTeamBoards({'s1': [9], 's2': [3]});
+    await store.saveJiraStalledStatuses({'s1': ['1']});
+    expect(store.loadJiraTeamBoards(), {'s2': [3]});
+    expect(store.loadJiraStalledStatuses(), isEmpty);
   });
 }

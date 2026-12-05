@@ -92,6 +92,10 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore,
   (DateTime, int)? _cacheStamp;
   bool _cached = false;
 
+  /// 바꿔 넣은 직후 부른다(테스트: 그 사이 다른 쓰기 흉내).
+  @visibleForTesting
+  void Function()? debugAfterRename;
+
   /// 실제로 파일을 읽어 푼 횟수(테스트용).
   @visibleForTesting
   int debugReads = 0;
@@ -232,9 +236,14 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore,
   Future<void> saveJiraDetailWidth(double width) => _save('jira_detail_width', width.round());
 
   /// `jira_views`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
+  /// 지운 사이트의 보기는 쓰지 않는다: Jira 화면이 지우기 전 목록을 들고 있다가 저장해도 되살아나지 않는다.
   @override
-  Future<void> saveJiraViews(List<JiraSavedView> views) =>
-      _save('jira_views', [for (final v in views.take(JiraSavedView.max)) v.toJson()]);
+  Future<void> saveJiraViews(List<JiraSavedView> views) => _save('jira_views', [
+    for (final v in views.where((v) => !_forgottenJiraSites.contains(v.siteId)).take(JiraSavedView.max)) v.toJson(),
+  ]);
+
+  /// 이번 실행에서 지운 Jira 사이트 id (계정 id는 다시 쓰이지 않는다).
+  final _forgottenJiraSites = <String>{};
 
   /// 팀 현황에 고른 보드 (`jira_team_boards`, M6.5-J3). 사이트마다 정수 id만, 중복 없이 5개까지.
   @override
@@ -243,7 +252,8 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore,
   /// `jira_team_boards`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
   @override
   Future<void> saveJiraTeamBoards(Map<String, List<int>> boards) => _save('jira_team_boards', {
-    for (final MapEntry(:key, :value) in boards.entries) key: value.take(maxTeamBoards).toList(),
+    for (final MapEntry(:key, :value) in boards.entries)
+      if (!_forgottenJiraSites.contains(key)) key: value.take(maxTeamBoards).toList(),
   });
 
   /// "멈춤으로 볼 상태" (`jira_stalled_statuses`, M6.5-J3). 사이트마다 문자열 id만.
@@ -253,7 +263,10 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore,
   /// `jira_stalled_statuses`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
   @override
   Future<void> saveJiraStalledStatuses(Map<String, List<String>> statuses) =>
-      _save('jira_stalled_statuses', {for (final MapEntry(:key, :value) in statuses.entries) key: value});
+      _save('jira_stalled_statuses', {
+        for (final MapEntry(:key, :value) in statuses.entries)
+          if (!_forgottenJiraSites.contains(key)) key: value,
+      });
 
   /// `{ site_id: [T] }`. 객체가 아니면 빈 값, 배열이 아닌 사이트와 [T]가 아닌 값은 버린다. 빈 사이트는 뺀다.
   Map<String, List<T>> _perSite<T>(String key, int? max) {
@@ -294,7 +307,12 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore,
 
   /// Jira 계정(사이트)을 지웠다: 그 사이트의 `jira_team_boards`·`jira_stalled_statuses`·`jira_views`를 한 번에 뺀다.
   @override
-  Future<void> forgetJiraSite(String siteId) => _updateAll((old) {
+  Future<void> forgetJiraSite(String siteId) {
+    _forgottenJiraSites.add(siteId);
+    return _forgetJiraSite(siteId);
+  }
+
+  Future<void> _forgetJiraSite(String siteId) => _updateAll((old) {
     final json = {...?old};
     for (final key in ['jira_team_boards', 'jira_stalled_statuses']) {
       if (json[key] case final Map m when m.containsKey(siteId)) json[key] = {...m}..remove(siteId);
@@ -318,9 +336,13 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore,
         await f.parent.create(recursive: true);
         final tmp = File('${f.path}.tmp');
         await tmp.writeAsString(const JsonEncoder.withIndent('  ').convert(json), flush: true);
+        // 쓴 내용의 수정 시각·크기는 바꿔 넣기 전에 임시 파일에서 잰다(이름 바꾸기는 그대로 둔다).
+        // 바꿔 넣은 뒤 재면 그 사이 다른 쓰기(펫 설정)의 시각을 내 내용으로 잘못 기억한다.
+        final stamp = _stampOf(tmp);
         await tmp.rename(f.path);
+        debugAfterRename?.call();
         _cache = Map.unmodifiable(json);
-        _cacheStamp = _stampOf(f);
+        _cacheStamp = stamp;
         _cached = true;
       } on FileSystemException {
         // 저장 실패는 조용히 넘어간다.

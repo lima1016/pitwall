@@ -375,4 +375,23 @@ void main() {
     await c.saved;
     c.dispose();
   });
+
+  test('화면을 연 채 계정을 지운 뒤 다른 보기를 저장해도 지운 사이트의 보기가 되살아나지 않는다', () async {
+    final dir = await Directory.systemTemp.createTemp('pw-jira-views-gone');
+    addTearDown(() => dir.delete(recursive: true));
+    final store = SettingsStore(File('${dir.path}/app_settings.json'));
+    await store.saveJiraViews(const [
+      JiraSavedView(siteId: 'gone', name: '지운 계정', jql: 'a'),
+      JiraSavedView(siteId: 's1', name: '남는 보기', jql: 'b'),
+    ]);
+    final c = JiraWorkspaceController(api: FakeWorkspaceApi(), store: store);
+    await c.open(nav: assigned);
+    await settle();
+    expect(c.views, hasLength(2));
+    await store.forgetJiraSite('gone'); // 설정 창에서 계정을 지웠다.
+    expect(c.saveView('새 보기'), isTrue);
+    await c.saved;
+    expect(store.loadJiraViews().map((v) => v.name), ['남는 보기', '새 보기']);
+    c.dispose();
+  });
 }
