@@ -2,3 +2,4 @@
 *.png binary
 *.ico binary
 *.cmd -text
+*.gif binary

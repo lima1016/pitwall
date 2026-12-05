@@ -5,7 +5,7 @@ Every session, every project, one screen. See who is working, who is done, and w
 
 <p align="center">Windows · Alpha · English / 한국어 · MIT</p>
 
-![pitwall board: sessions grouped by project, one waiting for approval](docs/images/board.png)
+![pitwall: a session asks for permission, it is approved from the board, another one finishes](docs/images/demo.gif)
 
 ## Why
 
