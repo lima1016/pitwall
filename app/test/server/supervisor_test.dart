@@ -386,6 +386,19 @@ void main() {
       expect(ops.killed, isEmpty);
     });
 
+    test('띄운 서버가 죽고 다른 서버가 떴으면 runtime.json의 그 서버를 끈다', () async {
+      serverWritesRuntimeOnStart();
+      final s = make();
+      expect(await s.ensure(), isTrue);
+      expect(s.ownsServer, isTrue);
+      ops.images.remove(4242);
+      server.healthPid = 5555;
+      writeRuntime(port: server.port, pid: 5555);
+      ops.images[5555] = 'pitwall.exe';
+      expect(await s.stopForUpdate(), isTrue);
+      expect(ops.killed, [5555]);
+    });
+
     test('서버가 없으면 아무것도 하지 않는다', () async {
       writeRuntime(port: await deadPort());
       expect(await make().stopForUpdate(), isFalse);
@@ -484,6 +497,54 @@ void main() {
       expect(s.restarting, isFalse);
     });
 
+    test('dispose하면 보던 연결에서 리스너를 뗀다', () {
+      final changes = _CountingListenable();
+      final s = ServerSupervisor(loadRuntime: () => readRuntimeFile(rtFile), ops: ops);
+      s.superviseConnection(changes: changes, up: () => false, down: () => false, restart: () {});
+      expect(changes.listeners, 1);
+      s.dispose();
+      expect(changes.listeners, 0);
+    });
+
+    test('띄운 서버가 죽은 사이 다른 서버가 떴으면 거기 붙되 앱 소유가 아니다: 그 서버가 죽어도 다시 띄우지 않는다', () async {
+      serverWritesRuntimeOnStart();
+      final s = ServerSupervisor(
+        loadRuntime: () => readRuntimeFile(rtFile),
+        locate: () => const ExeFound(exe, ExeSource.besideApp),
+        ops: ops,
+        pollEvery: const Duration(milliseconds: 20),
+        aliveCheckEvery: const Duration(milliseconds: 40),
+        restartDelays: const [Duration(milliseconds: 5), Duration(milliseconds: 5), Duration(milliseconds: 5)],
+      );
+      addTearDown(s.dispose);
+      expect(await s.ensure(), isTrue);
+      expect(s.ownsServer, isTrue);
+      var restarts = 0;
+      s.superviseConnection(
+        changes: conn,
+        up: () => conn.value == 'open',
+        down: () => conn.value == 'down',
+        restart: () {
+          restarts++;
+          unawaited(s.ensure().then((_) => conn.value = 'open'));
+        },
+      );
+      conn.value = 'open';
+      // 앱이 띄운 서버(4242)가 죽고, 기다리는 사이 다른 서버(5555)가 runtime.json을 쓴다.
+      ops.images.remove(4242);
+      server.healthPid = 5555;
+      writeRuntime(port: server.port, pid: 5555);
+      conn.value = 'down';
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(restarts, 1);
+      expect(ops.started, hasLength(1), reason: '살아 있는 다른 서버에 붙고 새로 띄우지 않는다');
+      expect(conn.value, 'open');
+      expect(s.ownsServer, isFalse);
+      conn.value = 'down';
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(restarts, 1, reason: '남의 서버는 다시 띄우지 않는다');
+    });
+
     test('간격은 1초, 2초, 5초 순서', () {
       expect(ServerSupervisor.defaultRestartDelays, const [
         Duration(seconds: 1),
@@ -509,4 +570,15 @@ class _OwningSupervisor extends ServerSupervisor {
 
   @override
   bool get ownsServer => owns;
+}
+
+/// 리스너 수만 센다.
+class _CountingListenable implements Listenable {
+  int listeners = 0;
+
+  @override
+  void addListener(VoidCallback listener) => listeners++;
+
+  @override
+  void removeListener(VoidCallback listener) => listeners--;
 }
