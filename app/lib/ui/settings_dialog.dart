@@ -8,12 +8,10 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
-import '../api/client.dart' show ServerHealth;
 import '../api/jira_types.dart';
 import '../i18n/strings.dart';
 import '../notify/notify_prefs.dart';
 import '../notify/notify_rules.dart' show NotifyPrefs;
-import '../server/supervisor.dart';
 import '../settings/app_settings.dart';
 import '../state/board_controller.dart';
 import '../theme/tokens.dart';
@@ -26,14 +24,13 @@ import 'diag_controls.dart';
 import 'hooks_connect.dart';
 import 'update_dialog.dart';
 
-enum SettingsSection { general, claude, notify, server, accounts, update, developer }
+enum SettingsSection { general, claude, notify, accounts, update, developer }
 
 Future<void> showSettingsDialog(
   BuildContext context, {
   required BoardController controller,
   required ThemeController theme,
   LanguageController? language,
-  ServerSupervisor? supervisor,
   UpdateController? update,
   File? notifyFile,
   SettingsStore? settings,
@@ -43,7 +40,6 @@ Future<void> showSettingsDialog(
     controller: controller,
     theme: theme,
     language: language,
-    supervisor: supervisor,
     update: update,
     notifyFile: notifyFile ?? configFile(Platform.environment),
     settings: settings,
@@ -56,7 +52,6 @@ class SettingsDialog extends StatefulWidget {
     required this.controller,
     required this.theme,
     this.language,
-    this.supervisor,
     this.update,
     this.notifyFile,
     this.settings,
@@ -66,9 +61,6 @@ class SettingsDialog extends StatefulWidget {
 
   /// 없으면(테스트 셸) 언어 줄이 없다.
   final LanguageController? language;
-
-  /// 없으면 "이 앱이 띄운 서버"는 아니요.
-  final ServerSupervisor? supervisor;
 
   /// 앱 안 업데이트 (DESIGN.md M6.6). 없으면(테스트 셸) 업데이트 줄이 없다.
   final UpdateController? update;
@@ -85,7 +77,6 @@ class SettingsDialog extends StatefulWidget {
 
 class _SettingsDialogState extends State<SettingsDialog> {
   SettingsSection _section = SettingsSection.general;
-  Future<ServerHealth>? _health;
   late final SettingsStore _store = widget.settings ?? SettingsStore(null);
   late NotifyPrefs _notifyPrefs = effectiveNotifyPrefs(_store, widget.notifyFile);
 
@@ -99,7 +90,6 @@ class _SettingsDialogState extends State<SettingsDialog> {
     SettingsSection.general => L.settingsGeneral,
     SettingsSection.claude => L.settingsClaude,
     SettingsSection.notify => L.settingsNotify,
-    SettingsSection.server => L.settingsServer,
     SettingsSection.accounts => L.settingsAccounts,
     SettingsSection.update => L.settingsUpdate,
     SettingsSection.developer => L.settingsDeveloper,
@@ -109,7 +99,6 @@ class _SettingsDialogState extends State<SettingsDialog> {
     SettingsSection.general => Icons.tune,
     SettingsSection.claude => Icons.terminal,
     SettingsSection.notify => Icons.notifications_none,
-    SettingsSection.server => Icons.dns_outlined,
     SettingsSection.accounts => Icons.link,
     SettingsSection.update => Icons.system_update_alt,
     SettingsSection.developer => Icons.bug_report_outlined,
@@ -119,17 +108,12 @@ class _SettingsDialogState extends State<SettingsDialog> {
     SettingsSection.general => L.settingsGeneralDesc,
     SettingsSection.claude => L.settingsClaudeDesc,
     SettingsSection.notify => L.settingsNotifyDesc,
-    SettingsSection.server => L.settingsServerDesc,
     SettingsSection.accounts => L.settingsAccountsDesc,
     SettingsSection.update => L.settingsUpdateDesc,
     SettingsSection.developer => L.settingsDeveloperDesc,
   };
 
-  void _select(SettingsSection s) => setState(() {
-    _section = s;
-    // 서버 칸을 열 때 한 번 버전을 묻는다.
-    if (s == SettingsSection.server) _health = widget.controller.api?.health();
-  });
+  void _select(SettingsSection s) => setState(() => _section = s);
 
   @override
   Widget build(BuildContext context) {
@@ -256,7 +240,6 @@ class _SettingsDialogState extends State<SettingsDialog> {
       SettingsSection.general => _general(),
       SettingsSection.claude => _claude(),
       SettingsSection.notify => _notify(),
-      SettingsSection.server => _server(),
       SettingsSection.accounts => _accounts(),
       SettingsSection.update => _updateSection(widget.update!),
       SettingsSection.developer => _developer(),
@@ -577,47 +560,6 @@ class _SettingsDialogState extends State<SettingsDialog> {
     );
   }
 
-  Widget _server() {
-    final api = widget.controller.api;
-    final owned = widget.supervisor?.ownsServer ?? false;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _SettingGroup(
-          key: const ValueKey('settings-group-server'),
-          title: L.settingsGroupServer,
-          children: [
-            _SettingRow(
-              first: true,
-              icon: Icons.lan_outlined,
-              title: L.settingsServerAddress,
-              control: _ReadOnlyValue(api == null ? L.settingsNotConnected : '127.0.0.1:${api.port}', mono: api != null),
-            ),
-            _SettingRow(
-              icon: Icons.sell_outlined,
-              title: L.settingsServerVersion,
-              control: FutureBuilder<ServerHealth>(
-                future: _health,
-                builder: (context, snap) {
-                  final v = snap.data?.version ?? '';
-                  return _ReadOnlyValue(v.isEmpty ? '—' : v, mono: v.isNotEmpty);
-                },
-              ),
-            ),
-            // 누가 켰는지 대신 앱을 닫을 때 서버가 어떻게 되는지를 보인다 (8.1 서버 칸, 2026-12-01).
-            _SettingRow(
-              key: const ValueKey('settings-server-on-close'),
-              icon: Icons.power_settings_new,
-              title: L.settingsServerOnClose,
-              hint: owned ? L.settingsServerStopsHint : L.settingsServerKeepsHint,
-              control: _ReadOnlyValue(owned ? L.settingsServerStops : L.settingsServerKeeps),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-
   Widget _accounts() => AccountsSection(
     api: widget.controller.api,
     // Jira 사이트별 "멈춤으로 볼 상태" (M6.5-J3).
@@ -831,22 +773,6 @@ class _SettingRow extends StatelessWidget {
                 ],
               ),
       ),
-    );
-  }
-}
-
-/// 읽기 전용 값 (누를 수 없다).
-class _ReadOnlyValue extends StatelessWidget {
-  const _ReadOnlyValue(this.text, {this.mono = false});
-  final String text;
-  final bool mono;
-
-  @override
-  Widget build(BuildContext context) {
-    final color = context.pal.fg2;
-    return Text(
-      text,
-      style: mono ? F.code(size: 12, color: color) : F.text(size: 12.5, weight: 510, color: color),
     );
   }
 }

@@ -915,8 +915,6 @@ class EnStrings extends Strings {
   @override
   final settingsNotify = 'Notifications';
   @override
-  final settingsServer = 'Server';
-  @override
   final settingsAccounts = 'Connected accounts';
   @override
   final settingsThemeHint = 'Follow Windows or pick one';
@@ -934,22 +932,6 @@ class EnStrings extends Strings {
   final settingsOff = 'Off';
   @override
   final settingsNotifyHint = 'All on by default. Changes apply from the next notification.';
-  @override
-  final settingsServerAddress = 'Address';
-  @override
-  final settingsServerVersion = 'Version';
-  @override
-  final settingsServerOnClose = 'When you close the app';
-  @override
-  final settingsServerStops = 'Server stops too';
-  @override
-  final settingsServerStopsHint = "If sessions are running, you'll be asked first";
-  @override
-  final settingsServerKeeps = 'Server keeps running';
-  @override
-  final settingsServerKeepsHint = 'Reopening the app connects to it again';
-  @override
-  final settingsNotConnected = 'Not connected';
   @override
   final settingsConnect = 'Connect';
   @override
@@ -1420,8 +1402,6 @@ class EnStrings extends Strings {
   @override
   final settingsNotifyDesc = 'When to show a Windows notification';
   @override
-  final settingsServerDesc = 'The local pitwall server this app is connected to';
-  @override
   final settingsAccountsDesc = 'Connect outside services (optional)';
   @override
   final settingsGroupAppearance = 'Appearance';
@@ -1453,8 +1433,6 @@ class EnStrings extends Strings {
   final diagCopy = 'Copy';
   @override
   final settingsGroupNotify = 'Notify me when';
-  @override
-  final settingsGroupServer = 'Local server';
   @override
   final updateCurrent = 'Current version';
   @override
