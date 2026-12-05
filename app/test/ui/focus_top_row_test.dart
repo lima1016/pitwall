@@ -69,6 +69,7 @@ void main() {
       find.byWidgetPredicate((w) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith('pane-tabs-')),
     );
     expect(term.top, tabs.bottom);
+    expect(tabs.height, 36, reason: '탭 줄은 탭(28) 위아래 4씩');
     expect(term.right, 1600 - rightPanelWidth);
     expect(find.text(ko.terminalKeysHint), findsNothing, reason: '안내는 아래 줄 아이콘 툴팁');
     expect(find.byTooltip(ko.terminalKeysHint), findsOneWidget);

@@ -746,7 +746,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
                 fontFamily: F.mono,
                 fontFamilyFallback: [...F.monoFallback, 'Segoe UI Emoji'],
               ),
-              padding: const EdgeInsets.all(S.s2),
+              padding: const EdgeInsets.fromLTRB(S.s2, S.s1, S.s2, S.s2), // 위는 탭 줄 바로 아래라 4 (2026-12-05)
               readOnly: widget.readOnly,
               // 내장 텍스트 입력은 끈다. 글자 키는 키 이벤트의 character로, IME는 위 TextInputClient로 받는다.
               hardwareKeyboardOnly: true,

@@ -37,7 +37,7 @@ const paneMinHeight = 140.0;
 const _dividerSize = 8.0;
 
 /// 칸 탭 줄 높이.
-const _tabsHeight = 41.0;
+const _tabsHeight = 36.0;
 
 /// 비활성 칸에 덧칠하는 바탕색 알파 (orca `split-group-dim`의 불투명도 0.95와 같은 모양).
 const _inactiveDim = 0.05;
