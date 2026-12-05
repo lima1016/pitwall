@@ -118,7 +118,7 @@ class _AddProjectDialogState extends State<AddProjectDialog> {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 1.5, color: p.muted)),
+            RunSpinner(size: 14, color: p.muted),
             const SizedBox(width: S.s2),
             Text(L.addSearching, style: F.text(size: 13, color: p.muted)),
           ],

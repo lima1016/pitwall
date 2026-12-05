@@ -414,7 +414,7 @@ class _StalledDialogState extends State<_StalledDialog> {
           else if (list == null)
             const Padding(
               padding: EdgeInsets.all(12),
-              child: Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))),
+              child: Center(child: RunSpinner(size: 18)),
             )
           else ...[
             PwTextField(

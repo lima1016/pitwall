@@ -327,7 +327,7 @@ class _BodyState extends State<_Body> {
   Widget build(BuildContext context) {
     final p = context.pal;
     if (ws.loading && ws.rows.isEmpty) {
-      return const Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)));
+      return const Center(child: RunSpinner(size: 18));
     }
     final err = ws.listError;
     if (err != null && ws.rows.isEmpty && !(ws.jqlMode && err.kind == JiraErrorKind.jql)) {
@@ -392,7 +392,7 @@ class _BodyState extends State<_Body> {
                       return Center(
                         child: ws.capped
                             ? Text(L.jiraNarrow, style: F.text(size: 12, color: p.faint))
-                            : const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+                            : const RunSpinner(size: 14),
                       );
                     }
                     final (group, i) = entries[n];

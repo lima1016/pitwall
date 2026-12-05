@@ -35,6 +35,9 @@ enum UpdateFailReason {
   /// zip이 깨졌거나 위험한 경로가 있거나 필요한 파일이 없다.
   archive,
 
+  /// zip 안 앱의 버전이 릴리스 태그와 다르거나 지금 버전보다 높지 않다(서명된 옛 zip 되올리기).
+  version,
+
   /// 작업 폴더를 만들거나 쓰지 못했다.
   files,
 
@@ -186,6 +189,29 @@ void unpackZip(Uint8List bytes, String dest) {
   }
 }
 
+/// exe의 버전 리소스(`VS_VERSION_INFO`의 `VS_FIXEDFILEINFO`) 파일 버전 `X.Y.Z`. 없으면 null.
+/// Flutter Windows 러너가 pubspec `version`을 여기에 넣는다(Runner.rc).
+ReleaseVersion? exeFileVersion(Uint8List bytes) {
+  const key = 'VS_VERSION_INFO';
+  final pattern = [for (final c in key.codeUnits) ...[c, 0]];
+  final data = ByteData.sublistView(bytes);
+  outer:
+  for (var i = 0; i + pattern.length <= bytes.length; i++) {
+    for (var j = 0; j < pattern.length; j++) {
+      if (bytes[i + j] != pattern[j]) continue outer;
+    }
+    // 키 뒤 0 문자·4바이트 정렬 패딩 다음에 서명 0xFEEF04BD가 온다.
+    final end = i + pattern.length;
+    for (var k = end; k + 16 <= bytes.length && k <= end + 16; k += 2) {
+      if (data.getUint32(k, Endian.little) != 0xFEEF04BD) continue;
+      final ms = data.getUint32(k + 8, Endian.little);
+      final ls = data.getUint32(k + 12, Endian.little);
+      return ReleaseVersion(ms >> 16, ms & 0xffff, ls >> 16);
+    }
+  }
+  return null;
+}
+
 /// 작업 폴더를 지운다. 못 지우면 false(아직 끝나는 중인 `apply.exe`가 쥐고 있을 수 있다).
 bool clearWorkDir(String installDir) {
   final d = Directory(updateWorkDir(installDir));
@@ -198,8 +224,14 @@ bool clearWorkDir(String installDir) {
 }
 
 /// [zip]을 `<installDir>.update\new`에 풀고 `uninstall.ps1`, `apply.exe`(지금 설치된 `pitwall.exe`), `pending.json`을 둔다.
+/// [version](릴리스 태그)이 있으면 푼 `pitwall_app.exe`의 버전이 그것과 같고 [current]보다 높아야 한다.
 /// 실패하면 작업 폴더를 지우고 [UpdateFailure]를 던진다. 설치 폴더는 건드리지 않는다.
-Future<void> stageUpdate({required String installDir, required Uint8List zip, ReleaseVersion? version}) async {
+Future<void> stageUpdate({
+  required String installDir,
+  required Uint8List zip,
+  ReleaseVersion? version,
+  ReleaseVersion? current,
+}) async {
   final sep = Platform.pathSeparator;
   final work = updateWorkDir(installDir);
   if (!clearWorkDir(installDir)) throw const UpdateFailure(UpdateFailReason.files);
@@ -207,6 +239,17 @@ Future<void> stageUpdate({required String installDir, required Uint8List zip, Re
     final newDir = '$work${sep}new';
     // 수십 MB를 풀고 쓰므로 UI 스레드를 막지 않게 따로 돈다.
     await Isolate.run(() => unpackZip(zip, newDir));
+    if (version != null) {
+      final ReleaseVersion? built;
+      try {
+        built = exeFileVersion(await File('$newDir${sep}pitwall_app.exe').readAsBytes());
+      } catch (_) {
+        throw const UpdateFailure(UpdateFailReason.version);
+      }
+      if (built == null || built != version || (current != null && !(built > current))) {
+        throw UpdateFailure(UpdateFailReason.version, 'inside=${built ?? '-'} tag=$version');
+      }
+    }
     try {
       final uninstall = File('$installDir${sep}uninstall.ps1');
       if (uninstall.existsSync()) uninstall.copySync('$newDir${sep}uninstall.ps1');

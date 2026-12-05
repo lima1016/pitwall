@@ -78,7 +78,11 @@ class MainArea extends StatelessWidget {
     if (!live) {
       leading = const SizedBox.shrink();
       body = controller.status == ConnectionStatus.serverDown
-          ? ServerDownView(reason: controller.downReason, onRetry: controller.retry)
+          ? ServerDownView(
+              reason: controller.downReason,
+              onRetry: controller.retry,
+              showHint: controller.ensureServer == null,
+            )
           : const Center(child: _Spinner());
     } else if (jira != null && jiraOpen(controller)) {
       // Jira 작업 공간 (DESIGN.md M6.5-J1·J2·J3). 대시보드와 같이 크게 보기보다 우선한다. 왼쪽 메뉴는 사이드바 자리.
@@ -166,7 +170,7 @@ class _Spinner extends StatelessWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: p.accent)),
+        RunSpinner(size: 20, color: p.accent),
         const SizedBox(height: S.s3),
         Text(L.connConnecting, style: F.text(size: 13, color: p.muted)),
       ],
@@ -175,9 +179,12 @@ class _Spinner extends StatelessWidget {
 }
 
 class ServerDownView extends StatelessWidget {
-  const ServerDownView({super.key, required this.reason, required this.onRetry});
+  const ServerDownView({super.key, required this.reason, required this.onRetry, this.showHint = true});
   final DownReason? reason;
   final VoidCallback onRetry;
+
+  /// "터미널에서 실행" 안내. 앱이 서버를 스스로 띄울 수 있으면([다시 시도]가 띄운다) 보이지 않는다.
+  final bool showHint;
 
   @override
   Widget build(BuildContext context) {
@@ -191,7 +198,7 @@ class ServerDownView extends StatelessWidget {
     return EmptyState(
       icon: Icons.power_settings_new,
       title: L.serverDownTitle,
-      lines: [?detail, L.serverDownHint],
+      lines: [?detail, if (showHint) L.serverDownHint],
       action: PwButton(label: L.retry, icon: Icons.refresh, onPressed: onRetry),
     );
   }

@@ -1,5 +1,5 @@
 // 서버 자동 실행 화면과 종료 확인 (DESIGN.md 9장 M5.1+, 7.2).
-// - LaunchGate: 서버가 준비될 때까지 가운데 영역에 "서버 시작 중…"이나 실패 안내를 보인다.
+// - LaunchGate: 서버가 준비될 때까지(죽은 서버를 다시 띄우는 동안도) 가운데 영역에 "서버 시작 중…"이나 실패 안내를 보인다.
 // - ExitGuard: 창 X를 AppLifecycleListener.onExitRequested로 가로채 ServerSupervisor.handleExit에 맡긴다.
 // - ExitDialog: 살아 있는 owned 세션이 있을 때 묻는다. 기본(처음 포커스, Enter)은 서버를 남겨 두기.
 
@@ -21,7 +21,7 @@ class LaunchGate extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: supervisor,
-    builder: (context, _) => switch (supervisor.phase) {
+    builder: (context, _) => supervisor.restarting ? _Progress(L.serverRestarting) : switch (supervisor.phase) {
       LaunchPhase.ready => child,
       LaunchPhase.idle || LaunchPhase.checking => _Progress(L.serverChecking),
       LaunchPhase.starting => _Progress(L.serverStarting),
@@ -58,7 +58,7 @@ class _Progress extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: p.accent)),
+          RunSpinner(color: p.accent, size: 20),
           const SizedBox(height: S.s3),
           Text(label, style: F.text(size: 13, color: p.muted)),
         ],
