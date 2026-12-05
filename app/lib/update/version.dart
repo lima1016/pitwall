@@ -1,4 +1,4 @@
 // 앱 버전. `pubspec.yaml`의 version(+ 앞)과 `Cargo.toml` [workspace.package] version과
 // 같아야 한다(test/update/release_test.dart가 맞춘다). 릴리스 때 세 곳을 함께 올린다.
 
-const appVersion = '0.6.1';
+const appVersion = '0.6.2';
