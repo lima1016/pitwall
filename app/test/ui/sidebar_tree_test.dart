@@ -43,11 +43,17 @@ class FakeController extends BoardController {
   Future<List<WorktreeEntry>> worktrees(ProjectSummary p) async => const [];
 }
 
-Session session(String id, {String? project = 'p1', Status status = Status.working, String? branch, int? context}) =>
-    Session(
+Session session(
+  String id, {
+  String? project = 'p1',
+  Status status = Status.working,
+  String? branch,
+  int? context,
+  String workspace = r'C:\git\app',
+}) => Session(
   id: id,
   projectId: project,
-  workspace: r'C:\git\app',
+  workspace: workspace,
   branch: branch,
   origin: const ObservedOrigin(),
   status: status,
@@ -124,6 +130,22 @@ void main() {
       // 보드 순서 그대로
       expect(tester.getTopLeft(sessionRow('aaaa1111')).dy, lessThan(tester.getTopLeft(sessionRow('bbbb2222')).dy));
       expect(tester.getTopLeft(sessionRow('bbbb2222')).dy, lessThan(tester.getTopLeft(sessionRow('cccc3333')).dy));
+    });
+
+    testWidgets('메인 폴더에서 도는 세션 줄에만 메인 배지', (tester) async {
+      await pumpApp(tester, sessions: [
+        session('aaaa1111', branch: 'main'),
+        session('bbbb2222', branch: 'feat/login', workspace: r'C:\git\app-login'),
+        session('cccc3333', branch: 'main', workspace: 'c:/git/app/'),
+        session('dddd4444', branch: 'main', status: Status.needsPermission),
+      ]);
+      await tapProject(tester, 'p1');
+      Finder badge(String key) => find.byKey(ValueKey('tree-main-$key'));
+      expect(find.descendant(of: sessionRow('aaaa1111'), matching: badge('aaaa1111')), findsOneWidget);
+      expect(find.descendant(of: badge('aaaa1111'), matching: find.text(ko.mainBadge)), findsOneWidget);
+      expect(badge('bbbb2222'), findsNothing, reason: 'worktree 세션');
+      expect(badge('cccc3333'), findsOneWidget, reason: '경로 표기가 달라도 같은 폴더');
+      expect(badge('dddd4444'), findsNothing, reason: '대기 pill이 줄 끝을 차지한다');
     });
 
     testWidgets('대기 세션 줄만 상태 글자(hot 색 pill). 컨텍스트 게이지는 두지 않는다', (tester) async {

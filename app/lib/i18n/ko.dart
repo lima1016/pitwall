@@ -472,6 +472,8 @@ class KoStrings extends Strings {
   @override
   final newLocMain = '메인 폴더';
   @override
+  final mainBadge = '메인';
+  @override
   final newBranch = '브랜치';
   @override
   final newBranchPlaceholder = '자동';

@@ -487,6 +487,8 @@ class EnStrings extends Strings {
   @override
   final newLocMain = 'Main folder';
   @override
+  final mainBadge = 'Main';
+  @override
   final newBranch = 'Branch';
   @override
   final newBranchPlaceholder = 'auto';
