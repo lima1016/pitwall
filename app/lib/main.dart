@@ -16,6 +16,7 @@ import 'server/supervisor.dart';
 import 'settings/app_settings.dart';
 import 'settings/error_log.dart';
 import 'state/board_controller.dart';
+import 'state/notices.dart';
 import 'state/sidebar_tree.dart';
 import 'theme/tokens.dart';
 import 'ui/board_view.dart';
@@ -23,6 +24,7 @@ import 'ui/cleanup_offer.dart';
 import 'ui/file_drop.dart';
 import 'ui/jira_view.dart' show JiraScreenScope;
 import 'ui/language_switcher.dart';
+import 'ui/notice_bubble.dart';
 import 'ui/project_panels.dart';
 import 'ui/server_launch.dart';
 import 'ui/sidebar.dart';
@@ -201,6 +203,9 @@ class PitwallApp extends StatelessWidget {
               section: section,
               expandVersions: expand,
             );
+        // ⚙에 업데이트 점이 있으면(#273 U2) 설정 [업데이트] 칸을 바로 연다.
+        void openSettingsOrUpdate(BuildContext context) =>
+            openSettings(context, section: updatePending(update) ? SettingsSection.update : null);
         final tree = this.tree;
         Widget body = ListenableBuilder(
           listenable: Listenable.merge([controller.shell, ?tree]),
@@ -218,10 +223,10 @@ class PitwallApp extends StatelessWidget {
                     builder: (context, _) => MainArea(controller: controller, jira: jira),
                   ),
                 );
-                // 상단 바가 없다 (8장 "상단 바 없음", 2026-12-05): 사이드바가 창 높이 전체를 쓰고 맨 위에 로고·세션 수 칩,
-                // 접으면 좁은 띠. 창 버튼·업데이트 알약은 가운데 영역 위 줄.
+                // 상단 바가 없다 (8장 "상단 바 없음", 2026-12-05): 사이드바가 창 높이 전체를 쓰고 맨 위에 로고,
+                // 맨 아래 세션 수 줄. 접으면 좁은 띠. 창 버튼은 가운데 영역 위 줄.
                 final collapsed = tree?.collapsed ?? false;
-                return Row(
+                final row = Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     RepaintBoundary(
@@ -229,7 +234,8 @@ class PitwallApp extends StatelessWidget {
                           ? SidebarRail(
                               controller: controller,
                               chrome: chrome,
-                              onOpenSettings: () => openSettings(context),
+                              update: update,
+                              onOpenSettings: () => openSettingsOrUpdate(context),
                               onExpand: tree?.toggleCollapsed,
                             )
                           : Sidebar(
@@ -237,7 +243,8 @@ class PitwallApp extends StatelessWidget {
                               tree: tree,
                               jira: jira,
                               onOpenPanels: (id) => openProjectPanels(context, controller, id),
-                              onOpenSettings: () => openSettings(context),
+                              update: update,
+                              onOpenSettings: () => openSettingsOrUpdate(context),
                               header: SidebarHeader(controller: controller, chrome: chrome, onCollapse: tree?.toggleCollapsed),
                             ),
                     ),
@@ -245,7 +252,6 @@ class PitwallApp extends StatelessWidget {
                       child: WindowStripScope(
                         controller: controller,
                         chrome: chrome,
-                        update: update,
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
@@ -255,7 +261,7 @@ class PitwallApp extends StatelessWidget {
                               builder: (context, _) => mainOwnsTopRow(controller, jiraScreen: jira != null)
                                   ? const SizedBox.shrink()
                                   : RepaintBoundary(
-                                      child: WindowStrip(controller: controller, chrome: chrome, update: update),
+                                      child: WindowStrip(controller: controller, chrome: chrome),
                                     ),
                             ),
                             Expanded(
@@ -265,6 +271,26 @@ class PitwallApp extends StatelessWidget {
                         ),
                       ),
                     ),
+                  ],
+                );
+                // 펫이 없거나 꺼져 있으면 알림 말풍선은 사이드바 아래 펫 아이콘 위(접힌 띠면 띠 옆)에 뜬다 (#273).
+                // 펫이 켜져 있으면 펫 오버레이가 펫 머리 위에 그린다.
+                return Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    row,
+                    collapsed
+                        ? Positioned(
+                            left: SidebarRail.width + 8,
+                            bottom: 10,
+                            child: NoticeDock(pet: this.pet, collapsed: true),
+                          )
+                        : Positioned(
+                            left: 8,
+                            width: Sidebar.width - 16,
+                            bottom: 42,
+                            child: NoticeDock(pet: this.pet, collapsed: false, width: Sidebar.width - 16),
+                          ),
                   ],
                 );
               },
@@ -303,10 +329,17 @@ class PitwallApp extends StatelessWidget {
           themeMode: theme.choice.mode,
           // 테마 전환은 즉시 바꾼다 (보간된 중간 색은 의미가 없다).
           themeAnimationDuration: Duration.zero,
+          // 알림 목록은 Navigator 위에 둔다: 설정 창 같은 대화상자에서도 같은 목록에 넣는다 (#273).
+          builder: (context, child) => NoticeHost(child: child!),
           home: Scaffold(
             body: CleanupOfferListener(
               controller: controller,
-              child: update == null ? body : RecoveredUpdateNotice(update: update!, child: body),
+              child: update == null
+                  ? body
+                  : RecoveredUpdateNotice(
+                      update: update!,
+                      child: UpdateAvailableNotice(update: update!, board: controller, child: body),
+                    ),
             ),
           ),
         );

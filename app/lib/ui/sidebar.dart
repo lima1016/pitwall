@@ -26,6 +26,7 @@ import '../state/session_groups.dart';
 import '../state/sidebar_tree.dart';
 import '../theme/project_color.dart';
 import '../theme/tokens.dart';
+import '../update/update_controller.dart';
 import 'add_project_dialog.dart';
 import 'common.dart';
 import 'dialog_kit.dart';
@@ -39,7 +40,7 @@ import 'sidebar_resume.dart';
 import 'sidebar_tree.dart';
 import 'slop_draggable.dart';
 import 'stop_confirm.dart';
-import 'top_bar.dart' show SidebarSessionCounts;
+import 'top_bar.dart' show SettingsButton, SidebarSessionCounts;
 
 class Sidebar extends StatefulWidget {
   const Sidebar({
@@ -51,8 +52,12 @@ class Sidebar extends StatefulWidget {
     this.jira,
     this.header,
     this.onOpenSettings,
+    this.update,
   });
   final BoardController controller;
+
+  /// 업데이트를 기다리면 아래 줄 ⚙에 점 (#273 U2).
+  final UpdateController? update;
 
   /// 아래 줄 펫 버튼 오른쪽 설정 버튼(2026-12-05, 맨 위 로고 옆에서 옮김). null이면 숨긴다.
   final VoidCallback? onOpenSettings;
@@ -714,13 +719,7 @@ class _SidebarState extends State<Sidebar> {
                   ),
                   // 패널은 사이드바 오른쪽 바깥에 띄운다. 사이드바 아래의 펫을 가리지 않게.
                   const PetQuickButton(besideX: Sidebar.width),
-                  if (widget.onOpenSettings case final open?)
-                    PwIconButton(
-                      key: const ValueKey('topbar-settings'),
-                      icon: Icons.settings_outlined,
-                      tooltip: L.settingsTitle,
-                      onPressed: open,
-                    ),
+                  if (widget.onOpenSettings case final open?) SettingsButton(update: widget.update, onPressed: open),
                 ],
               ),
             ),

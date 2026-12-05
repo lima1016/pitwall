@@ -9,8 +9,10 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../i18n/strings.dart';
+import '../state/notices.dart';
 import '../theme/tokens.dart';
 import '../ui/dialog_kit.dart';
+import '../ui/notice_bubble.dart';
 import 'pet_controller.dart';
 import 'pet_figure.dart';
 import 'pet_grip.dart';
@@ -25,6 +27,9 @@ class PetScope extends InheritedNotifier<PetController> {
   static PetController? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<PetScope>()?.notifier;
 }
+
+/// 펫 위 자리가 이보다 좁으면 말풍선을 펫 아래로 뒤집는다(창 밖으로 잘리지 않게).
+const _flipRoom = 160.0;
 
 /// 펫과 창 가장자리 사이 최소 여백. 0이라 창 끝까지 붙여 놓을 수 있다(2026-12-01 사용자 요청).
 const petEdge = 0.0;
@@ -201,6 +206,11 @@ class _PetLayerState extends State<PetLayer> implements PetPointerHandler {
     // 말풍선은 펫이 화면 왼쪽 절반이면 왼쪽 정렬(꼬리 왼쪽), 오른쪽 절반이면 오른쪽 정렬.
     final leftSide = at.dx + size / 2 <= area.width / 2;
     final bubble = pet.bubble;
+    // 앱 알림(#273)은 대기 말풍선 위에 쌓는다(대기가 펫 쪽). 펫 위에 자리가 모자라면 둘 다 펫 아래로 뒤집는다.
+    final notices = NoticeScope.maybeOf(context);
+    final notice = notices?.current;
+    final petTop = area.height - at.dy - size;
+    final below = (bubble != null || notice != null) && petTop < _flipRoom;
     // 흐리게: 펫 그림만. 말풍선은 그대로 읽힌다. 0이어도 Opacity를 늘 둔다: 0일 때만 빼면 흐리게를 켜고 끌 때
     // 위젯 구조가 바뀌어 PetFigure가 새로 만들어지고, 움직임 시계와 구운 그림이 처음으로 돌아가 펫이 튄다.
     // (불투명도 1이면 Opacity는 따로 합성하지 않고 그대로 그린다.)
@@ -219,37 +229,56 @@ class _PetLayerState extends State<PetLayer> implements PetPointerHandler {
         child: Semantics(label: petMoodLabel(pet.mood), child: art),
       ),
     );
+    // 펫에 가장 가까운 말풍선만 꼬리를 단다.
+    final waitingTail = BubbleTail(left: leftSide, inset: size / 2, up: below);
+    final Widget? waitingView = bubble == null
+        ? null
+        : PetBubbleView(
+            key: const ValueKey('pet-bubble-view'),
+            bubble: bubble,
+            tail: waitingTail,
+            maxWidth: 280,
+            onTap: pet.openFirstWaiting,
+          );
+    final Widget? noticeView = notice == null || notices == null
+        ? null
+        : NoticeBubbleView(
+            key: ValueKey('pet-notice-${notice.id}'),
+            notice: notice,
+            notices: notices,
+            tail: bubble == null ? waitingTail : null,
+          );
+    // 대기 중에 펫이 뛰어올라도 말풍선을 덮지 않게 그 높이만큼 띄운다(펫 위일 때만).
+    final rise = S.s1 + 2 + petPeakRise(PetMood.waiting, size);
+    final bubbles = AnimatedSwitcher(
+      duration: const Duration(milliseconds: 160),
+      transitionBuilder: (child, a) => FadeTransition(
+        opacity: a,
+        child: SlideTransition(
+          position: Tween(begin: Offset(0, below ? -0.15 : 0.15), end: Offset.zero).animate(a),
+          child: child,
+        ),
+      ),
+      child: waitingView == null && noticeView == null
+          ? const SizedBox.shrink(key: ValueKey('pet-no-bubble'))
+          : Padding(
+              key: ValueKey('pet-bubble-${notice?.id}-${bubble != null}-$below'),
+              padding: below ? const EdgeInsets.only(top: S.s1 + 2) : EdgeInsets.only(bottom: rise),
+              child: Column(
+                key: const ValueKey('pet-bubble'),
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: leftSide ? CrossAxisAlignment.start : CrossAxisAlignment.end,
+                children: below
+                    ? [?waitingView, if (waitingView != null && noticeView != null) const SizedBox(height: 6), ?noticeView]
+                    : [?noticeView, if (waitingView != null && noticeView != null) const SizedBox(height: 6), ?waitingView],
+              ),
+            ),
+    );
     final column = Column(
       key: const ValueKey('pet-layer'),
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: leftSide ? CrossAxisAlignment.start : CrossAxisAlignment.end,
-      children: [
-        AnimatedSwitcher(
-          duration: const Duration(milliseconds: 160),
-          transitionBuilder: (child, a) => FadeTransition(
-            opacity: a,
-            child: SlideTransition(
-              position: Tween(begin: const Offset(0, 0.15), end: Offset.zero).animate(a),
-              child: child,
-            ),
-          ),
-          child: bubble == null
-              ? const SizedBox.shrink(key: ValueKey('pet-no-bubble'))
-              : Padding(
-                  key: const ValueKey('pet-bubble'),
-                  // 대기 중에 펫이 뛰어올라도 말풍선을 덮지 않게 그 높이만큼 띄운다.
-                  padding: EdgeInsets.only(bottom: S.s1 + 2 + petPeakRise(PetMood.waiting, size)),
-                  child: PetBubbleView(
-                    bubble: bubble,
-                    tailLeft: leftSide,
-                    tailInset: size / 2,
-                    maxWidth: 280,
-                    onTap: pet.openFirstWaiting,
-                  ),
-                ),
-        ),
-        figure,
-      ],
+      children: below ? [figure, bubbles] : [bubbles, figure],
     );
     // 펫은 매 프레임 움직이므로 자기 칠하기 범위에 둔다. 없으면 펫 한 프레임마다 셸 전체를 다시 칠한다.
     final layer = RepaintBoundary(child: column);
@@ -258,9 +287,15 @@ class _PetLayerState extends State<PetLayer> implements PetPointerHandler {
       clipBehavior: Clip.none,
       children: [
         // 펫 그림의 한쪽 끝을 고정한다: 말풍선이 펫보다 넓어도 펫이 밀리지 않는다.
-        leftSide
-            ? Positioned(left: at.dx, bottom: at.dy, child: layer)
-            : Positioned(right: area.width - at.dx - size, bottom: at.dy, child: layer),
+        // 아래로 뒤집었으면 펫 위 끝을 고정한다.
+        if (below)
+          leftSide
+              ? Positioned(left: at.dx, top: petTop, child: layer)
+              : Positioned(right: area.width - at.dx - size, top: petTop, child: layer)
+        else
+          leftSide
+              ? Positioned(left: at.dx, bottom: at.dy, child: layer)
+              : Positioned(right: area.width - at.dx - size, bottom: at.dy, child: layer),
       ],
     );
   }
@@ -273,27 +308,22 @@ class PetBubbleView extends StatelessWidget {
     required this.bubble,
     required this.onTap,
     required this.maxWidth,
-    required this.tailLeft,
-    required this.tailInset,
+    required this.tail,
   });
   final PetBubble bubble;
   final VoidCallback onTap;
   final double maxWidth;
 
-  /// 꼬리를 왼쪽(펫이 화면 왼쪽 절반) 또는 오른쪽(오른쪽 절반)에 둔다. [tailInset]은 그쪽 끝에서 꼬리 가운데까지.
-  final bool tailLeft;
-  final double tailInset;
-
-  static const _tailW = 12.0;
-  static const _tailH = 6.0;
+  /// 꼬리: 펫이 화면 왼쪽 절반이면 왼쪽, 오른쪽 절반이면 오른쪽. 말풍선이 펫 아래면 위를 가리킨다.
+  final BubbleTail tail;
 
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
     final border = p.hot.withValues(alpha: 0.45);
-    final inset = (tailInset - _tailW / 2).clamp(R.lg, double.infinity);
+    final inset = (tail.inset - BubbleTail.width / 2).clamp(R.lg, double.infinity);
     // 펫이 크면 꼬리가 펫 가운데를 가리키도록 말풍선을 최소 그 자리까지 넓힌다(최대 폭 안에서).
-    final minWidth = math.min(inset + _tailW + R.lg, maxWidth);
+    final minWidth = math.min(inset + BubbleTail.width + R.lg, maxWidth);
     return Semantics(
       container: true,
       label: '${bubble.title}, ${bubble.subtitle}. ${L.petBubbleOpenHint}',
@@ -306,8 +336,9 @@ class PetBubbleView extends StatelessWidget {
           constraints: BoxConstraints(maxWidth: maxWidth),
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: tailLeft ? CrossAxisAlignment.start : CrossAxisAlignment.end,
+            crossAxisAlignment: tail.left ? CrossAxisAlignment.start : CrossAxisAlignment.end,
             children: [
+              if (tail.up) _tailView(inset, p.surface, border),
               ConstrainedBox(
                 constraints: BoxConstraints(minWidth: minWidth),
                 child: PwPressable(
@@ -353,48 +384,20 @@ class PetBubbleView extends StatelessWidget {
                   ),
                 ),
               ),
-              Padding(
-                padding: tailLeft ? EdgeInsets.only(left: inset) : EdgeInsets.only(right: inset),
-                child: CustomPaint(
-                  key: const ValueKey('pet-bubble-tail'),
-                  size: const Size(_tailW, _tailH),
-                  painter: _TailPainter(fill: p.surface, border: border),
-                ),
-              ),
+              if (!tail.up) _tailView(inset, p.surface, border),
             ],
           ),
         ),
       ),
     );
   }
-}
 
-/// 아래를 가리키는 작은 삼각형. 위쪽 변은 말풍선 테두리와 겹쳐 지운다.
-class _TailPainter extends CustomPainter {
-  const _TailPainter({required this.fill, required this.border});
-  final Color fill;
-  final Color border;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final path = Path()
-      ..moveTo(0, -1)
-      ..lineTo(size.width / 2, size.height)
-      ..lineTo(size.width, -1);
-    canvas.drawPath(path..close(), Paint()..color = fill);
-    final edge = Path()
-      ..moveTo(0, -0.5)
-      ..lineTo(size.width / 2, size.height)
-      ..lineTo(size.width, -0.5);
-    canvas.drawPath(
-      edge,
-      Paint()
-        ..color = border
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_TailPainter old) => old.fill != fill || old.border != border;
+  Widget _tailView(double inset, Color fill, Color border) => Padding(
+    padding: tail.left ? EdgeInsets.only(left: inset) : EdgeInsets.only(right: inset),
+    child: CustomPaint(
+      key: const ValueKey('pet-bubble-tail'),
+      size: const Size(BubbleTail.width, BubbleTail.height),
+      painter: BubbleTailPainter(fill: fill, border: border, up: tail.up),
+    ),
+  );
 }
