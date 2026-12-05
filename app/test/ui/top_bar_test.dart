@@ -142,7 +142,7 @@ void main() {
         waiting('perm1111', Status.needsPermission, const Duration(seconds: 5)),
       ],
     );
-    // 아이콘만이 아니라 글자가 있는 주황 알약: "대기 2".
+    // 아이콘만이 아니라 글자: "대기 2". 채운 캡슐 없이 주황 글자 + 주황 밑줄(2026-12-05 사용자 요청).
     final pill = find.byKey(const ValueKey('topbar-inbox'));
     expect(find.descendant(of: pill, matching: find.text(ko.inboxWaiting(2))), findsOneWidget);
     expect(ko.inboxWaiting(2), '대기 2');
@@ -151,8 +151,10 @@ void main() {
     final pal = tester.element(pill).pal;
     final box = tester.widget<Container>(find.descendant(of: pill, matching: find.byType(Container)).first);
     final deco = box.decoration! as BoxDecoration;
-    expect(deco.color, pal.hotBg);
-    expect((deco.border! as Border).top.color, pal.hotLine);
+    expect(deco.color, isNull, reason: '채운 캡슐 없음');
+    final border = deco.border! as Border;
+    expect(border.bottom.color, pal.hot, reason: '밑줄');
+    expect(border.top, BorderSide.none);
     expect(
       tester.widget<Text>(find.descendant(of: pill, matching: find.text(ko.inboxWaiting(2)))).style?.color,
       pal.hot,

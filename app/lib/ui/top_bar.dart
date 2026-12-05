@@ -450,14 +450,11 @@ class _InboxPillState extends State<_InboxPill> with SingleTickerProviderStateMi
         height: _lineHeight,
         child: Center(
           widthFactor: 1,
+          // 채운 캡슐 없이 주황 글자 + 밑줄(2026-12-05 사용자 요청). 마우스를 올리면 밑줄이 굵어진다.
           child: Container(
-            height: 24,
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            alignment: Alignment.center,
+            padding: EdgeInsets.only(top: 2, bottom: _hover ? 0 : 1),
             decoration: BoxDecoration(
-              color: _hover ? p.hotLine : p.hotBg,
-              borderRadius: BorderRadius.circular(R.pill),
-              border: Border.all(color: p.hotLine),
+              border: Border(bottom: BorderSide(color: p.hot, width: _hover ? 2.5 : 1.5)),
             ),
             child: Text(L.inboxWaiting(widget.count), maxLines: 1, style: _InboxPill.style.copyWith(color: p.hot)),
           ),
