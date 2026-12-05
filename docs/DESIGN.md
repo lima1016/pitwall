@@ -251,7 +251,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 4. 메모리 API는 등록된 프로젝트의 `CLAUDE.md`, `CLAUDE.local.md`, `.claude/**` 텍스트만. 파일 API는 읽기만, worktree 안·`.git` 밖·무시되지 않은 텍스트만. 경로·링크 탈출을 막는다. 파일 경로·내용은 로그에 남기지 않는다.
 5. 서버 로그에 프롬프트 내용과 도구 입력을 기본으로 남기지 않는다.
 6. 텔레메트리 없음.
-7. 앱의 외부 접속은 업데이트뿐: 확인 `GET https://api.github.com/repos/lima1016/pitwall/releases/latest`(시작 5초 뒤·6시간마다, `update_check` 끄면 [지금 확인] 전에는 접속 없음)와, [업데이트]를 눌렀을 때 `pitwall-windows-x64.zip`·`.zip.sha256`·`.zip.sig` 내려받기. 세 `browser_download_url`이 정확히 `https://github.com/lima1016/pitwall/releases/download/<tag>/<자산 이름>`이어야 한다(리디렉션 허용). 토큰·사용자 정보를 보내지 않는다. 앱이 sha256과 zip 전체의 ed25519 서명을 확인한다(M6.8).
+7. 앱의 외부 접속은 업데이트뿐: 확인 `GET https://api.github.com/repos/lima1016/pitwall/releases/latest`(시작 5초 뒤·6시간마다, `update_check` 끄면 [지금 확인] 전에는 접속 없음)와, [업데이트]를 눌렀을 때 `pitwall-windows-x64.zip`·`.zip.sha256`·`.zip.sig` 내려받기. 세 `browser_download_url`은 `…/lima1016/pitwall/releases/download/<tag>/`만. 토큰·사용자 정보를 보내지 않는다. 앱이 sha256과 zip 전체의 ed25519 서명을 확인한다(M6.8).
 8. 연결된 계정의 외부 접속은 **서버**가 등록된 주소로만 한다(7.3). 앱은 `127.0.0.1`(과 7항)에만 접속한다.
 9. 권한 요청에 사용자 응답 없이 `allow`를 보내는 경로는 어디에도(앱·CLI·알림·펫) 만들지 않는다.
 
@@ -286,7 +286,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | Jira Server/DC | `GET <base>/rest/api/2/myself` | `Bearer <PAT>` (8.14+) | `name` / `displayName` |
 | GitHub | `gh auth status --json hosts --active` (`--show-token` 절대 없음) | `gh` 로그인 | 호스트별 `login` |
 
-- **오류 코드**: `unauthorized`(401/403), `unreachable`, `tls`, `not_found`(404), `redirect`, `http_insecure`, `unsupported_os`, `login_mismatch`, `other`. Jira는 `bad_request`(400), `jql`(400, `message`는 Jira 문구 첫 줄 200자), `needs_screen`(422), `unknown_result`(504), `too_many`(422), `no_active_sprint`(404). 없는 `:site` 404 `not_found`, Jira 401·403은 401, 그 밖 Jira·연결 오류 502.
+- **오류 코드**: `unauthorized`(401/403), `unreachable`, `tls`, `not_found`(404), `redirect`, `http_insecure`, `unsupported_os`, `login_mismatch`, `other`. Jira는 `bad_request`(400), `jql`(400, `message` 200자), `needs_screen`(422), `unknown_result`(504), `too_many`(422), `no_active_sprint`(404). 없는 `:site` 404 `not_found`, Jira 401·403은 401, 그 밖 Jira·연결 오류 502.
 - **주기 확인 예외** (Jira 알림, 유일한 주기 접속): Jira 계정 ≥1, 알림 켬, `/ws` 클라이언트 ≥1일 때만. 간격 1·5·15분(기본 5).
   - 사이트마다 할당 검색 1번(≤50, `expand=changelog`), 멘션 후보 검색 1번(≤20), 후보가 있으면 이슈마다 댓글 1번(≤10).
   - 시간 조건은 `-<분>m`(지난 확인 이후 + 1분 겹침). 429면 그 사이트는 두 주기 건너뛴다. 재시도 루프 없음.
@@ -349,7 +349,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
   - 공식 문서("Cleaned up automatically")가 Claude Code가 스스로 지운다고 적은 폴더만. 이름·크기·수정 시각만 보고 내용은 읽지 않는다. `memory/`, `plans/`, `tasks/`, `uploads/`, `backups/`, `cache/`, `telemetry/`, `plugins/`, `settings.json`, `history.jsonl`, 로그인 정보는 건드리지 않는다.
   - 기간 1(기본)/3/5일. 보드의 끝나지 않은 세션·`sessions.json`의 id는 남긴다. 실패 파일은 건너뛴다. `%TEMP%`가 드라이브 루트·홈(상위)이거나 이름에 `temp`/`tmp`가 없으면 `root: null`. 링크·정션은 따라가지도 지우지도 않고, 지우기 직전 루트 아래인지 다시 확인한다. 폴더 자체는 지우지 않는다.
 - **M6.10** 진행 창과 PowerShell 없는 제거: `pitwall uninstall-app`은 `pitwall.exe`·`pitwall_app.exe`가 함께 있는 폴더만 지우고 `~/.pitwall`, `%APPDATA%\pitwall`은 남긴다.
-- **코드 서명**: Authenticode 없이 릴리스(SignPath 단계는 꺼 둠). zip은 ed25519 서명(비밀 `UPDATE_SIGNING_KEY`, 공개 키 `app/lib/update/signature.dart`·`.github/update-signing-key.pub.pem`).
+- **코드 서명**: Authenticode 없이 릴리스(계획 없음). `irm | iex`가 막히면 `install.cmd`. zip은 ed25519 서명(비밀 `UPDATE_SIGNING_KEY`, 공개 키 `app/lib/update/signature.dart`·`.github/update-signing-key.pub.pem`).
 
 남은 것:
 
@@ -431,7 +431,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-01 | [이어서 하기]는 `--resume <id>`(fork 없음), 제목 안 남김 | 프롬프트 저장 회피 |
 | 2026-12-01 | 디스크 정리는 Claude Code가 지우는 폴더·%TEMP%·init 백업만, 세션 보호 | `claude purge`는 `memory/`까지 지움 |
 | 2026-12-01 | 업데이트는 sha256 검증 후 폴더 이름 바꾸기, 실패하면 되돌림 | EDR, 중간 끊김 |
-| 2026-12-01 | 코드 서명 없이 릴리스 | SignPath 거절 |
+| 2026-12-01 | 코드 서명 없이 릴리스(12-05 유지, 막히면 `install.cmd`) | SignPath 거절, 유료는 매년 비용 |
 | 2026-12-01 | [파일] 탭 읽기 전용, `git ls-files`, [@ 넣기]는 Enter 없이 | 확인 없이 세션에 보내지 않음 |
 | 2026-12-01 | worktree 정리는 `remove_worktree` 하나, 합쳐진 브랜치만 지움 | 커밋 보호 |
 | 2026-12-02 | 사용량 API·`usage.rs` 삭제 | 내부 형식 읽기 축소(사용자 결정) |
