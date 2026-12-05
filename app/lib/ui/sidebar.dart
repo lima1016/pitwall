@@ -41,8 +41,11 @@ import 'slop_draggable.dart';
 import 'stop_confirm.dart';
 
 class Sidebar extends StatefulWidget {
-  const Sidebar({super.key, required this.controller, this.onOpenPanels, this.now, this.tree, this.jira});
+  const Sidebar({super.key, required this.controller, this.onOpenPanels, this.now, this.tree, this.jira, this.header});
   final BoardController controller;
+
+  /// 맨 위 머리(로고·설정·접기·세션 수 칩, DESIGN.md 8장 "창 틀"). 없으면(테스트) 그리지 않는다.
+  final Widget? header;
 
   /// Jira 화면 상태. 있으면(Jira 화면) 프로젝트 목록 대신 화면 메뉴 아래 Jira 메뉴를 그린다
   /// (DESIGN.md M6.5-J3 사이드바 하나).
@@ -661,7 +664,8 @@ class _SidebarState extends State<Sidebar> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // 로고는 상단 바(제목 표시줄)로 옮겼다.
+          // 상단 바가 없다: 로고·세션 수 칩은 사이드바 머리에 있다 (2026-12-05).
+          ?widget.header,
           Expanded(
             child: body ?? CustomScrollView(
               key: _listKey,

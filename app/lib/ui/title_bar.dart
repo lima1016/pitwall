@@ -1,5 +1,5 @@
-// 상단 바 = 커스텀 제목 표시줄.
-// Windows 기본 제목 표시줄은 런너가 숨기고, 이 바가 창 맨 위 전체 폭을 맡는다.
+// 창 끌기 영역 (DESIGN.md 8장 "창 틀", 2026-12-05 상단 바 없앰).
+// Windows 기본 제목 표시줄은 런너가 숨긴다. 사이드바 머리·접힌 띠·창 버튼 줄이 이 영역으로 감싸진다.
 // 빈 곳(로고, 버튼 사이 여백)을 끌면 창이 움직이고 두 번 누르면 최대화/복원. 맨 위 4px는 위쪽 크기 조절.
 // 창 명령은 `WindowChrome`(런너 채널) 하나로만 보낸다. 실제 창 동작은 수동으로 확인한다.
 
@@ -9,98 +9,49 @@ import '../i18n/strings.dart';
 import '../notify/desktop_shell.dart';
 import '../theme/tokens.dart';
 
-class TitleBar extends StatelessWidget {
-  const TitleBar({super.key, this.chrome, this.compactBrand = false, this.children = const []});
-
-  /// 없으면(테스트 셸) 창 버튼과 끌기가 없다.
+/// [child]의 누를 수 없는 빈 곳을 창 끌기 영역으로 만든다. [chrome]이 없으면(테스트 셸) [child] 그대로.
+class WindowDragArea extends StatelessWidget {
+  const WindowDragArea({super.key, required this.chrome, required this.child});
   final WindowChrome? chrome;
-
-  /// 좁은 창: 로고 칸을 마크만 남긴다.
-  final bool compactBrand;
-
-  /// 로고 칸 뒤에 놓을 것(탭, 찾기 자리, 여백, 버튼). 누를 수 없는 빈 곳은 끌기 영역이 된다.
-  final List<Widget> children;
-
-  static const height = 44.0;
+  final Widget child;
 
   static const _resizeBand = 4.0;
 
   @override
   Widget build(BuildContext context) {
-    final p = context.pal;
     final chrome = this.chrome;
-    final bar = Row(
-      children: [
-        // 로고 칸은 글자 폭만 차지한다: 바로 뒤에 사이드바 버튼·보기 세그먼트가 온다 (8.1 상단 바 배치).
-        SizedBox(
-          key: const ValueKey('titlebar-brand'),
-          height: height,
-          // 로고는 누를 수 없다: 끌기·두 번 누르기가 아래 층으로 간다.
-          child: IgnorePointer(
-            child: Padding(
-              padding: const EdgeInsets.only(left: 14, right: 10),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const BrandMark(size: 20),
-                  if (!compactBrand) ...[
-                    const SizedBox(width: 9),
-                    Text(
-                      L.appName,
-                      maxLines: 1,
-                      style: F.text(size: 13.5, weight: 590, color: p.fg).copyWith(letterSpacing: -0.13),
-                    ),
-                  ],
-                ],
-              ),
+    if (chrome == null) return child;
+    return ListenableBuilder(
+      listenable: chrome,
+      builder: (context, _) => Stack(
+        children: [
+          Positioned.fill(
+            child: GestureDetector(
+              key: const ValueKey('titlebar-drag'),
+              behavior: HitTestBehavior.opaque,
+              onPanStart: (_) => chrome.drag(),
+              onDoubleTap: chrome.toggleMaximize,
             ),
           ),
-        ),
-        ...children,
-        if (chrome != null) WindowButtons(chrome: chrome),
-      ],
-    );
-    final content = Container(
-      height: height,
-      decoration: BoxDecoration(
-        color: p.panel,
-        border: Border(bottom: BorderSide(color: p.line)),
-      ),
-      child: chrome == null
-          ? bar
-          : ListenableBuilder(
-              listenable: chrome,
-              builder: (context, _) => Stack(
-                children: [
-                  Positioned.fill(
-                    child: GestureDetector(
-                      key: const ValueKey('titlebar-drag'),
-                      behavior: HitTestBehavior.opaque,
-                      onPanStart: (_) => chrome.drag(),
-                      onDoubleTap: chrome.toggleMaximize,
-                    ),
-                  ),
-                  bar,
-                  if (!chrome.maximized)
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      top: 0,
-                      height: _resizeBand,
-                      child: MouseRegion(
-                        cursor: SystemMouseCursors.resizeUp,
-                        child: GestureDetector(
-                          key: const ValueKey('titlebar-resize-top'),
-                          behavior: HitTestBehavior.opaque,
-                          onPanStart: (_) => chrome.resizeTop(),
-                        ),
-                      ),
-                    ),
-                ],
+          child,
+          if (!chrome.maximized)
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              height: _resizeBand,
+              child: MouseRegion(
+                cursor: SystemMouseCursors.resizeUp,
+                child: GestureDetector(
+                  key: const ValueKey('titlebar-resize-top'),
+                  behavior: HitTestBehavior.opaque,
+                  onPanStart: (_) => chrome.resizeTop(),
+                ),
               ),
             ),
+        ],
+      ),
     );
-    return Semantics(container: true, child: content);
   }
 }
 
@@ -137,10 +88,11 @@ class _MarkPainter extends CustomPainter {
   bool shouldRepaint(_MarkPainter old) => old.p != p;
 }
 
-/// 최소화, 최대화/복원, 닫기 (46×44). 닫기 hover는 Windows와 같은 빨강.
+/// 최소화, 최대화/복원, 닫기 (46×[height]). 닫기 hover는 Windows와 같은 빨강.
 class WindowButtons extends StatelessWidget {
-  const WindowButtons({super.key, required this.chrome});
+  const WindowButtons({super.key, required this.chrome, this.height = WindowStripMetrics.height});
   final WindowChrome chrome;
+  final double height;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(listenable: chrome, builder: (context, _) => _build());
@@ -155,6 +107,7 @@ class WindowButtons extends StatelessWidget {
           key: const ValueKey('window-minimize'),
           tooltip: L.windowMinimize,
           icon: Icons.remove,
+          height: height,
           onPressed: chrome.minimize,
         ),
         _WindowButton(
@@ -162,6 +115,7 @@ class WindowButtons extends StatelessWidget {
           tooltip: max ? L.windowRestore : L.windowMaximize,
           icon: max ? Icons.filter_none : Icons.crop_square,
           iconSize: max ? 12 : 14,
+          height: height,
           onPressed: chrome.toggleMaximize,
         ),
         _WindowButton(
@@ -169,6 +123,7 @@ class WindowButtons extends StatelessWidget {
           tooltip: L.windowClose,
           icon: Icons.close,
           close: true,
+          height: height,
           onPressed: chrome.close,
         ),
       ],
@@ -182,10 +137,12 @@ class _WindowButton extends StatefulWidget {
     required this.tooltip,
     required this.icon,
     required this.onPressed,
+    required this.height,
     this.iconSize = 14,
     this.close = false,
   });
   final String tooltip;
+  final double height;
   final IconData icon;
   final double iconSize;
   final bool close;
@@ -224,7 +181,7 @@ class _WindowButtonState extends State<_WindowButton> {
             onTap: widget.onPressed,
             child: Container(
               width: 46,
-              height: TitleBar.height,
+              height: widget.height,
               color: bg,
               alignment: Alignment.center,
               child: Icon(widget.icon, size: widget.iconSize, color: fg),
@@ -234,4 +191,10 @@ class _WindowButtonState extends State<_WindowButton> {
       ),
     );
   }
+}
+
+/// 창 버튼 줄 크기.
+abstract final class WindowStripMetrics {
+  /// 창 버튼 줄 높이 (예전 상단 바 44px보다 낮다).
+  static const height = 32.0;
 }
