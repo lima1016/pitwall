@@ -79,7 +79,7 @@ fn deliver_if_running(
 
 /// 서버가 [`PROBE_TIMEOUT`] 안에 `GET /api/health`에 200과 `runtime.json`의 pid로 답하는지.
 fn responds(rt: &Runtime) -> bool {
-    let Ok(mut resp) = agent(PROBE_TIMEOUT)
+    let Ok(mut resp) = agent(PROBE_TIMEOUT, 0)
         .get(format!("http://127.0.0.1:{}/api/health", rt.port))
         .header("Authorization", format!("Bearer {}", rt.token))
         .call()
@@ -196,10 +196,16 @@ fn decision_output(status: u16, body: &str) -> Option<String> {
 }
 
 /// 서버로 보내는 클라이언트. 프록시를 쓰지 않는다 ([`runtime::loopback_config`]).
-fn agent(timeout: Duration) -> ureq::Agent {
+/// `wait`는 단계마다의 한도다(접속은 [`runtime::EVENT_CONNECT_TIMEOUT`]). 본문 올리기에는
+/// 크기만큼(4 MiB에 1초) 더 준다: 큰 `Write` 본문이 잘려 이벤트가 사라지지 않게.
+fn agent(wait: Duration, body_len: usize) -> ureq::Agent {
+    let upload = Duration::from_micros(body_len as u64 * 1_000_000 / MAX_HOOK_BODY);
     runtime::loopback_config()
         .timeout_connect(Some(runtime::EVENT_CONNECT_TIMEOUT))
-        .timeout_global(Some(timeout))
+        .timeout_send_request(Some(wait))
+        .timeout_send_body(Some(wait + upload))
+        .timeout_recv_response(Some(wait))
+        .timeout_recv_body(Some(wait))
         .build()
         .into()
 }
@@ -223,7 +229,7 @@ fn send_with(
     session: bool,
     timeout: Duration,
 ) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
-    let mut req = agent(timeout)
+    let mut req = agent(timeout, body.len())
         .post(format!("http://127.0.0.1:{}/hooks/{event}", rt.port))
         .header("Authorization", format!("Bearer {}", rt.token))
         .content_type("application/json");
@@ -334,9 +340,20 @@ mod tests {
 
     #[test]
     fn agent_ignores_proxy_settings() {
-        let a = agent(SEND_TIMEOUT);
+        let a = agent(SEND_TIMEOUT, 0);
         assert!(a.config().proxy().is_none());
-        assert_eq!(a.config().timeouts().global, Some(SEND_TIMEOUT));
+        // 짧은 한도는 응답 기다리기에만. 본문 올리기는 크기만큼 더 준다.
+        let t = a.config().timeouts();
+        assert_eq!(t.global, None);
+        assert_eq!(t.recv_response, Some(SEND_TIMEOUT));
+        assert_eq!(t.send_body, Some(SEND_TIMEOUT));
+        assert_eq!(
+            agent(SEND_TIMEOUT, MAX_HOOK_BODY as usize)
+                .config()
+                .timeouts()
+                .send_body,
+            Some(SEND_TIMEOUT + Duration::from_secs(1))
+        );
         // pid가 재사용돼 살아 있어 보여도 닫힌 포트 접속에 전송 시간을 다 쓰지 않는다.
         assert_eq!(
             a.config().timeouts().connect,
@@ -438,6 +455,34 @@ mod tests {
         );
         assert!(out.is_empty());
         assert!(start.elapsed() < Duration::from_secs(3));
+    }
+
+    /// 큰 본문(수 MiB `Write`)을 천천히 받는 서버에도 다 올린다: 짧은 한도가 올리는 시간을 자르지 않는다.
+    #[test]
+    fn large_body_to_a_slow_reader_is_delivered() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let body = vec![b' '; 3 * 1024 * 1024];
+        let len = body.len();
+        let server = std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut got = 0usize;
+            let mut buf = vec![0u8; 64 * 1024];
+            // 헤더 포함 본문 끝까지 64 KiB마다 쉬며 읽는다(약 0.5초).
+            while got < len {
+                let n = sock.read(&mut buf).unwrap();
+                if n == 0 {
+                    break;
+                }
+                got += n;
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let _ = sock.write_all(no_content().as_bytes());
+            got
+        });
+        let r = send(&rt(port), "PreToolUse", &body, None, SEND_TIMEOUT);
+        assert!(r.is_ok_and(|r| r.status() == 204));
+        assert!(server.join().unwrap() >= len);
     }
 
     /// 멈춘 서버(접속은 받고 답하지 않음): 일반 이벤트는 짧게, `PermissionRequest`는 확인에서 바로 끝난다.
