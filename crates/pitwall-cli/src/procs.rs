@@ -27,12 +27,6 @@ pub fn running_under(roots: &[PathBuf]) -> Vec<Holder> {
         .collect()
 }
 
-/// `pid` 프로세스가 아직 살아 있을 수 있는지. 확실히 끝났거나 없을 때만 false.
-/// 모르면(권한 없음 등, Windows 밖) true: 부르는 쪽은 예전처럼 접속해 본다.
-pub fn is_alive(pid: u32) -> bool {
-    imp::is_alive(pid)
-}
-
 /// 프로세스를 끈다. 실패해도 조용히 넘어간다(이미 끝났을 수 있다).
 pub fn kill(pid: u32) -> bool {
     imp::kill(pid)
@@ -65,18 +59,6 @@ mod imp {
             .collect()
     }
 
-    /// `GetExitCodeProcess`가 돌려주는 "아직 실행 중" 값.
-    const STILL_ACTIVE: u32 = 259;
-
-    pub fn is_alive(pid: u32) -> bool {
-        match w::HPROCESS::OpenProcess(co::PROCESS::QUERY_LIMITED_INFORMATION, false, pid) {
-            // 누군가 핸들을 쥐고 있으면 끝난 프로세스도 열린다. 종료 코드로 가린다.
-            Ok(h) => h.GetExitCodeProcess().map_or(true, |c| c == STILL_ACTIVE),
-            // 없는 pid(0 포함)는 INVALID_PARAMETER. 다른 오류(권한 없음 등)는 살아 있다고 본다.
-            Err(e) => e != co::ERROR::INVALID_PARAMETER,
-        }
-    }
-
     pub fn kill(pid: u32) -> bool {
         w::HPROCESS::OpenProcess(co::PROCESS::TERMINATE, false, pid)
             .and_then(|h| h.TerminateProcess(1))
@@ -88,9 +70,6 @@ mod imp {
 mod imp {
     pub fn processes() -> Vec<(u32, String, String)> {
         Vec::new()
-    }
-    pub fn is_alive(_pid: u32) -> bool {
-        true
     }
     pub fn kill(_pid: u32) -> bool {
         false
@@ -126,27 +105,6 @@ mod tests {
             "다른 설치본"
         );
         assert!(!is_under(r"C:\x.exe", Path::new("")));
-    }
-
-    #[test]
-    fn this_process_is_alive() {
-        assert!(is_alive(std::process::id()));
-    }
-
-    /// 끝난 프로세스(핸들이 아직 열려 있어도)와 없는 pid는 죽은 것으로 본다.
-    #[cfg(windows)]
-    #[test]
-    fn exited_or_missing_process_is_dead() {
-        let mut child = std::process::Command::new("cmd")
-            .args(["/c", "exit 0"])
-            .spawn()
-            .unwrap();
-        let pid = child.id();
-        child.wait().unwrap();
-        // `child`가 아직 핸들을 쥐고 있다.
-        assert!(!is_alive(pid));
-        drop(child);
-        assert!(!is_alive(0));
     }
 
     #[test]

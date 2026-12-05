@@ -12,10 +12,16 @@ use std::time::Duration;
 use pitwall_core::permission::WAIT_TIMEOUT;
 
 use crate::runtime::{self, Runtime};
-use crate::server::{SOURCE_HEADER, SOURCE_SESSION, TAG_HEADER};
+use crate::{SOURCE_HEADER, SOURCE_SESSION, TAG_HEADER};
 
-/// 일반 이벤트 전송 타임아웃. SessionEnd hook 전체 예산(1.5초)보다 짧다.
-const SEND_TIMEOUT: Duration = Duration::from_secs(1);
+/// 일반 이벤트 전송 타임아웃. 서버는 보통 10 ms 안에 답하고, 클라이언트가 먼저 끊어도 이벤트는
+/// 끝까지 처리한다(`api::receive_hook`). 멈춘 서버(접속은 되고 답이 없음)에서 도구 호출마다
+/// Pre/Post 두 번 기다리는 시간이 이것이다 (DESIGN.md 4.2).
+const SEND_TIMEOUT: Duration = Duration::from_millis(300);
+/// `SessionStart`는 새 세션이면 서버가 git 브랜치를 읽어 느릴 수 있어 조금 더 기다린다.
+const SESSION_START_TIMEOUT: Duration = Duration::from_millis(500);
+/// `PermissionRequest`를 오래 기다리기 전에 서버가 답하는지 보는 `GET /api/health` 타임아웃.
+const PROBE_TIMEOUT: Duration = Duration::from_millis(300);
 /// `PermissionRequest` 전송 타임아웃: 서버 대기 시간 + 여유. 서버의 204나 마지막 순간의
 /// 결정이 도착할 수 있게 한다 (DESIGN.md 13장).
 const PERMISSION_SEND_TIMEOUT: Duration = WAIT_TIMEOUT.saturating_add(Duration::from_secs(5));
@@ -51,8 +57,9 @@ pub fn run(event: &str, session: bool) {
     let _ = deliver_if_running(&rt, event, &body, tag.as_deref(), session, &mut stdout);
 }
 
-/// `runtime.json`을 쓴 서버 프로세스가 끝났으면 접속하지 않고 끝낸다(강제 종료로 남은 파일).
-/// 살아 있을 수 있으면 [`deliver_with`].
+/// `runtime.json`의 서버가 아니면(강제 종료로 남은 파일, 다른 프로그램이 그 포트를 들음) 접속하지 않고
+/// 끝낸다: 토큰을 보내지 않는다. `PermissionRequest`는 오래 기다리기 전에 서버가 답하는지 본다.
+/// 멈춘 서버면 바로 결정 없이 끝나 Claude Code가 터미널에서 묻는다 (DESIGN.md 4.2).
 fn deliver_if_running(
     rt: &Runtime,
     event: &str,
@@ -61,10 +68,39 @@ fn deliver_if_running(
     session: bool,
     out: &mut impl Write,
 ) -> Result<(), ureq::Error> {
-    if !rt.server_process_alive() {
+    if !rt.server_trusted() {
+        return Ok(());
+    }
+    if event == PERMISSION_EVENT && !responds(rt) {
         return Ok(());
     }
     deliver_with(rt, event, body, tag, session, timeout_for(event), out)
+}
+
+/// 서버가 [`PROBE_TIMEOUT`] 안에 `GET /api/health`에 200과 `runtime.json`의 pid로 답하는지.
+fn responds(rt: &Runtime) -> bool {
+    let Ok(mut resp) = agent(PROBE_TIMEOUT, 0)
+        .get(format!("http://127.0.0.1:{}/api/health", rt.port))
+        .header("Authorization", format!("Bearer {}", rt.token))
+        .call()
+    else {
+        return false;
+    };
+    if resp.status() != 200 {
+        return false;
+    }
+    let Ok(text) = resp
+        .body_mut()
+        .with_config()
+        .limit(MAX_OUTPUT)
+        .read_to_string()
+    else {
+        return false;
+    };
+    serde_json::from_str::<serde_json::Value>(&text)
+        .ok()
+        .and_then(|v| v.get("pid")?.as_u64())
+        == Some(u64::from(rt.pid))
 }
 
 /// 세션 hook으로 띄운 owned 세션에서 전역 hook으로 실행됐는지. 그러면 서버가 이 이벤트를
@@ -74,10 +110,10 @@ fn skip_global_hook(session: bool, tag: Option<&str>, session_hooks_env: Option<
 }
 
 fn timeout_for(event: &str) -> Duration {
-    if event == PERMISSION_EVENT {
-        PERMISSION_SEND_TIMEOUT
-    } else {
-        SEND_TIMEOUT
+    match event {
+        PERMISSION_EVENT => PERMISSION_SEND_TIMEOUT,
+        "SessionStart" => SESSION_START_TIMEOUT,
+        _ => SEND_TIMEOUT,
     }
 }
 
@@ -89,8 +125,8 @@ fn tag_from(value: Option<String>) -> Option<String> {
 }
 
 /// 이벤트를 보내고, `PermissionRequest`면 서버가 돌려준 결정을 `out`에 쓴다.
-#[cfg(test)]
-pub(crate) fn deliver(
+/// 서버 끝-끝 테스트(`pitwall-cli`)도 쓴다.
+pub fn deliver(
     rt: &Runtime,
     event: &str,
     body: &[u8],
@@ -102,7 +138,7 @@ pub(crate) fn deliver(
 }
 
 /// [`deliver`]와 같다. `session`이면 세션 hook에서 왔다는 헤더를 붙인다.
-pub(crate) fn deliver_with(
+pub fn deliver_with(
     rt: &Runtime,
     event: &str,
     body: &[u8],
@@ -160,10 +196,16 @@ fn decision_output(status: u16, body: &str) -> Option<String> {
 }
 
 /// 서버로 보내는 클라이언트. 프록시를 쓰지 않는다 ([`runtime::loopback_config`]).
-fn agent(timeout: Duration) -> ureq::Agent {
+/// `wait`는 단계마다의 한도다(접속은 [`runtime::EVENT_CONNECT_TIMEOUT`]). 본문 올리기에는
+/// 크기만큼(4 MiB에 1초) 더 준다: 큰 `Write` 본문이 잘려 이벤트가 사라지지 않게.
+fn agent(wait: Duration, body_len: usize) -> ureq::Agent {
+    let upload = Duration::from_micros(body_len as u64 * 1_000_000 / MAX_HOOK_BODY);
     runtime::loopback_config()
         .timeout_connect(Some(runtime::EVENT_CONNECT_TIMEOUT))
-        .timeout_global(Some(timeout))
+        .timeout_send_request(Some(wait))
+        .timeout_send_body(Some(wait + upload))
+        .timeout_recv_response(Some(wait))
+        .timeout_recv_body(Some(wait))
         .build()
         .into()
 }
@@ -187,7 +229,7 @@ fn send_with(
     session: bool,
     timeout: Duration,
 ) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
-    let mut req = agent(timeout)
+    let mut req = agent(timeout, body.len())
         .post(format!("http://127.0.0.1:{}/hooks/{event}", rt.port))
         .header("Authorization", format!("Bearer {}", rt.token))
         .content_type("application/json");
@@ -298,9 +340,20 @@ mod tests {
 
     #[test]
     fn agent_ignores_proxy_settings() {
-        let a = agent(SEND_TIMEOUT);
+        let a = agent(SEND_TIMEOUT, 0);
         assert!(a.config().proxy().is_none());
-        assert_eq!(a.config().timeouts().global, Some(SEND_TIMEOUT));
+        // 짧은 한도는 응답 기다리기에만. 본문 올리기는 크기만큼 더 준다.
+        let t = a.config().timeouts();
+        assert_eq!(t.global, None);
+        assert_eq!(t.recv_response, Some(SEND_TIMEOUT));
+        assert_eq!(t.send_body, Some(SEND_TIMEOUT));
+        assert_eq!(
+            agent(SEND_TIMEOUT, MAX_HOOK_BODY as usize)
+                .config()
+                .timeouts()
+                .send_body,
+            Some(SEND_TIMEOUT + Duration::from_secs(1))
+        );
         // pid가 재사용돼 살아 있어 보여도 닫힌 포트 접속에 전송 시간을 다 쓰지 않는다.
         assert_eq!(
             a.config().timeouts().connect,
@@ -404,11 +457,129 @@ mod tests {
         assert!(start.elapsed() < Duration::from_secs(3));
     }
 
+    /// 큰 본문(수 MiB `Write`)을 천천히 받는 서버에도 본문을 끝까지 넘긴다: 짧은 한도가 올리는 중에
+    /// 끊으면 서버 핸들러가 돌지 않아 이벤트가 사라진다. 서버가 받은 바이트로 본다. 클라이언트가 응답을
+    /// 받는지는 보지 않는다: Linux는 루프백 소켓 버퍼가 커서 본문이 버퍼에 다 들어간 뒤 응답 대기(300 ms)가
+    /// 먼저 끝날 수 있다. 그래도 버퍼에 든 본문은 서버가 끝까지 읽는다(정상 종료, 서버는 끊겨도 처리한다).
+    #[test]
+    fn large_body_to_a_slow_reader_is_delivered() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let body = vec![b' '; 3 * 1024 * 1024];
+        let len = body.len();
+        let server = std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut got = 0usize;
+            let mut buf = vec![0u8; 64 * 1024];
+            // 헤더 포함 본문 끝까지 64 KiB마다 쉬며 읽는다(약 0.5초). 끊기면(잘린 업로드) 멈춘다.
+            while got < len {
+                match sock.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => got += n,
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let _ = sock.write_all(no_content().as_bytes());
+            got
+        });
+        let _ = send(&rt(port), "PreToolUse", &body, None, SEND_TIMEOUT);
+        let got = server.join().unwrap();
+        assert!(got >= len, "서버가 받은 바이트 {got} < 본문 {len}");
+    }
+
+    /// 멈춘 서버(접속은 받고 답하지 않음): 일반 이벤트는 짧게, `PermissionRequest`는 확인에서 바로 끝난다.
+    #[test]
+    fn hung_server_is_cheap() {
+        // accept()를 부르지 않아도 OS가 접속을 받는다. 아무것도 답하지 않는다.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let hung = Runtime {
+            port: listener.local_addr().unwrap().port(),
+            token: "t".into(),
+            pid: std::process::id(),
+        };
+        for (event, limit) in [
+            ("PreToolUse", Duration::from_millis(600)),
+            ("SessionStart", Duration::from_millis(800)),
+            (PERMISSION_EVENT, Duration::from_millis(800)),
+        ] {
+            let start = std::time::Instant::now();
+            let mut out = Vec::new();
+            let _ = deliver_if_running(&hung, event, b"{}", None, false, &mut out);
+            assert!(start.elapsed() < limit, "{event}: {:?}", start.elapsed());
+            assert!(out.is_empty());
+        }
+        drop(listener);
+    }
+
+    /// 요청을 차례로 받아 `responses`로 답하고 요청 첫 줄들을 돌려주는 가짜 서버.
+    fn serve_seq(responses: Vec<String>) -> (u16, std::thread::JoinHandle<Vec<String>>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            listener.set_nonblocking(true).unwrap();
+            let mut lines = Vec::new();
+            for response in responses {
+                let deadline = std::time::Instant::now() + Duration::from_secs(2);
+                let mut sock = loop {
+                    match listener.accept() {
+                        Ok((s, _)) => break s,
+                        Err(_) if std::time::Instant::now() < deadline => {
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
+                        Err(_) => return lines,
+                    }
+                };
+                sock.set_nonblocking(false).unwrap();
+                sock.set_read_timeout(Some(Duration::from_millis(500)))
+                    .unwrap();
+                let mut buf = [0u8; 4096];
+                let n = sock.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+                lines.push(req.lines().next().unwrap_or("").to_owned());
+                let _ = sock.write_all(response.as_bytes());
+            }
+            lines
+        });
+        (port, handle)
+    }
+
+    /// 확인에서 다른 pid가 답하면 권한 요청을 보내지 않는다. 같으면 보낸다.
+    #[test]
+    fn permission_request_is_sent_only_after_a_matching_health_reply() {
+        let me = std::process::id();
+        let health = |pid: u32| ok_json(&format!(r#"{{"pid":{pid},"version":"x"}}"#));
+
+        let (port, server) = serve_seq(vec![health(me + 4), ok_json(ALLOW)]);
+        let live = Runtime {
+            port,
+            token: "t".into(),
+            pid: me,
+        };
+        let mut out = Vec::new();
+        deliver_if_running(&live, PERMISSION_EVENT, b"{}", None, false, &mut out).unwrap();
+        assert!(out.is_empty());
+        assert_eq!(server.join().unwrap(), vec!["GET /api/health HTTP/1.1"]);
+
+        let (port, server) = serve_seq(vec![health(me), ok_json(ALLOW)]);
+        let live = Runtime { port, ..live };
+        let mut out = Vec::new();
+        deliver_if_running(&live, PERMISSION_EVENT, b"{}", None, false, &mut out).unwrap();
+        assert_eq!(json(&String::from_utf8(out).unwrap()), json(ALLOW));
+        assert_eq!(
+            server.join().unwrap(),
+            vec![
+                "GET /api/health HTTP/1.1",
+                "POST /hooks/PermissionRequest HTTP/1.1"
+            ]
+        );
+    }
+
     #[test]
     fn only_permission_request_waits_longer_than_the_server() {
-        assert_eq!(timeout_for("Stop"), Duration::from_secs(1));
-        assert_eq!(timeout_for("SessionEnd"), Duration::from_secs(1));
-        assert_eq!(timeout_for("PreToolUse"), Duration::from_secs(1));
+        assert_eq!(timeout_for("Stop"), Duration::from_millis(300));
+        assert_eq!(timeout_for("SessionEnd"), Duration::from_millis(300));
+        assert_eq!(timeout_for("PreToolUse"), Duration::from_millis(300));
+        assert_eq!(timeout_for("SessionStart"), Duration::from_millis(500));
         assert_eq!(timeout_for(PERMISSION_EVENT), Duration::from_secs(55));
         assert!(timeout_for(PERMISSION_EVENT) > WAIT_TIMEOUT);
         // Claude Code command hook 기본 타임아웃(600초)보다 짧다.

@@ -1,7 +1,8 @@
 // 크게 보기 오른쪽 worktree 패널.
 //
 // 탭: [파일](지금 세션 worktree의 폴더 트리, files_tab.dart), [worktree](그 프로젝트의 worktree 줄 목록:
-// 지금 칸 · 작업 중 · 정리 가능,.
+// 지금 칸 · 메인 폴더 · 작업 중 · 정리 가능.
+// [기록](pitwall 밖에서 시작한 것까지 Claude 대화 기록, history_tab.dart, M6.3-2).
 // Jira 탭은 두지 않는다 (DESIGN.md M6.5-J2, 2026-12-04).
 // 보드에서는 세션이 없어 [worktree]만 보인다. "전체 세션"이면 모든 프로젝트를 묶어 보인다 (M6.1 "모든 프로젝트 보기").
 // worktree 탭은 이미 있는 git 요약(`GET /api/projects/:id/git`)만 쓴다. 탭은 고른 것만 읽는다.
@@ -15,6 +16,7 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
+import '../api/client.dart' show ApiException;
 import '../api/launch_types.dart';
 import '../api/project_types.dart';
 import '../api/types.dart';
@@ -25,9 +27,12 @@ import '../state/worktree_reload.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
 import 'context_chip.dart';
+import 'context_menu.dart';
 import 'files_tab.dart';
+import 'history_tab.dart';
 import 'dialog_kit.dart' show showConfirm;
 import 'new_session_dialog.dart';
+import 'sidebar_tree.dart' show MainFolderBadge;
 import '../pet/pet_file_picker.dart' show Win32Heap;
 import 'stop_confirm.dart';
 
@@ -170,10 +175,17 @@ class _RightPanelState extends State<RightPanel> {
   /// [파일] 탭 [새로고침] 횟수.
   int _filesReload = 0;
 
+  /// [기록] 탭 [새로고침] 횟수.
+  int _historyReload = 0;
+
   /// [파일] 탭을 한 번이라도 그렸다.
   bool _filesOpened = false;
 
-  bool get _onWorktrees => widget.session == null || c.rightPanelTab == RightPanelTab.worktrees;
+  bool get _onHistory => c.rightPanelTab == RightPanelTab.history;
+  bool get _onWorktrees => !_onHistory && (widget.session == null || c.rightPanelTab == RightPanelTab.worktrees);
+
+  /// [기록] 탭을 한 번이라도 그렸다.
+  bool _historyOpened = false;
 
   /// 합치기·정리 결과 한 줄 (DESIGN.md M6.1). [_opFailed]면 오류 색.
   String? _opMessage;
@@ -327,7 +339,8 @@ class _RightPanelState extends State<RightPanel> {
           gits[id] = await c.fetchGit(id);
           cleanables[id] = await cleanable;
         } on Object catch (e) {
-          errors[id] = L.rpLoadFailed(describeApiError(e));
+          // git 아닌 프로젝트는 오류가 아니다: 흐린 한 줄만.
+          errors[id] = e is ApiException && e.serverMessage == 'not_git' ? L.rpNotGit : L.rpLoadFailed(describeApiError(e));
           if (_gits[id] case final old?) gits[id] = old; // 읽기 실패면 지난 목록을 그대로 둔다.
         }
       }
@@ -358,7 +371,7 @@ class _RightPanelState extends State<RightPanel> {
     return null;
   }
 
-  Future<void> _start(ProjectSummary pr, Worktree w) async {
+  Future<void> _start(ProjectSummary pr, Worktree w, {bool main = false}) async {
     final k = pathKey(w.path);
     if (_starting.contains(k)) return;
     setState(() {
@@ -367,7 +380,9 @@ class _RightPanelState extends State<RightPanel> {
     });
     try {
       await c.createSession(
-        CreateSessionRequest(projectId: pr.id, location: LaunchLocation.existingWorktree, worktree: w.path),
+        main
+            ? CreateSessionRequest(projectId: pr.id, location: LaunchLocation.mainFolder)
+            : CreateSessionRequest(projectId: pr.id, location: LaunchLocation.existingWorktree, worktree: w.path),
       );
     } on Object catch (e) {
       if (mounted) setState(() => _startError = L.newFailed(c.errorText(e)));
@@ -487,7 +502,7 @@ class _RightPanelState extends State<RightPanel> {
     _drawn = _signature();
     final p = context.pal;
     final pr = _project;
-    final tab = _onWorktrees ? 1 : 0;
+    final tab = _onHistory ? 2 : (_onWorktrees ? 1 : 0);
     return Container(
       key: const ValueKey('right-panel'),
       width: rightPanelWidth,
@@ -517,11 +532,14 @@ class _RightPanelState extends State<RightPanel> {
                         alignment: Alignment.centerLeft,
                         child: Segmented<RightPanelTab>(
                           keyPrefix: 'right-panel-tab',
-                          value: _onWorktrees ? RightPanelTab.worktrees : RightPanelTab.files,
+                          value: _onHistory
+                              ? RightPanelTab.history
+                              : (_onWorktrees ? RightPanelTab.worktrees : RightPanelTab.files),
                           onChanged: c.setRightPanelTab,
                           options: [
                             SegmentOption(RightPanelTab.files, L.rpTabFiles, id: 'files'),
                             SegmentOption(RightPanelTab.worktrees, L.gitWorktrees, id: 'worktrees'),
+                            SegmentOption(RightPanelTab.history, L.rpTabHistory, id: 'history'),
                           ],
                         ),
                       ),
@@ -539,12 +557,14 @@ class _RightPanelState extends State<RightPanel> {
                   ),
                 if (_loading && _onWorktrees)
                   SizedBox(width: 23, child: Center(child: RunSpinner(color: p.muted)))
-                else if (_key != null)
+                else if (_key != null || _onHistory)
                   PwIconButton(
                     key: const ValueKey('right-panel-refresh'),
                     icon: Icons.refresh,
                     tooltip: L.gitRefresh,
-                    onPressed: _onWorktrees ? _load : () => setState(() => _filesReload++),
+                    onPressed: _onWorktrees
+                        ? _load
+                        : (_onHistory ? () => setState(() => _historyReload++) : () => setState(() => _filesReload++)),
                   ),
                 if (widget.showCollapse)
                   PwIconButton(
@@ -564,6 +584,7 @@ class _RightPanelState extends State<RightPanel> {
               children: tickOnlyVisible(tab, keyPrefix: 'rp-tab-ticker', [
                 _filesOpened || !_onWorktrees ? _files(context, pr) : const SizedBox.shrink(),
                 _onWorktrees ? _body(context, pr) : const SizedBox.shrink(),
+                _historyOpened || _onHistory ? _history() : const SizedBox.shrink(),
               ]),
             ),
           ),
@@ -581,6 +602,20 @@ class _RightPanelState extends State<RightPanel> {
     ]..sort((a, b) => (a.branch ?? '\u{FFFF}').compareTo(b.branch ?? '\u{FFFF}')); // detached는 이름이 없어 뒤로.
   }
 
+  /// 메인 폴더(프로젝트 경로) worktree. git 요약에 없으면 null (2026-12-05: 목록 맨 위에 다시 둔다).
+  Worktree? _mainTree(ProjectSummary pr) {
+    final mainKey = pathKey(pr.path);
+    for (final w in _gits[pr.id]?.worktrees ?? const <Worktree>[]) {
+      if (!w.bare && pathKey(w.path) == mainKey) return w;
+    }
+    return null;
+  }
+
+  bool _hasSessions(ProjectSummary pr, Worktree w) {
+    final k = pathKey(w.path);
+    return c.board.sessions.any((s) => s.projectId == pr.id && pathKey(s.workspace) == k);
+  }
+
   Widget _body(BuildContext context, ProjectSummary? pr) {
     final p = context.pal;
     if (widget.allProjects) return _allBody(context);
@@ -592,11 +627,14 @@ class _RightPanelState extends State<RightPanel> {
     }
     final git = _gits[pr.id];
     final trees = _trees(pr);
-    _pruneRowKeys(trees);
-    // 지금 칸(활성 칸 세션의 작업 위치) → 작업 중 → 정리 가능 (2026-12-04 A안). 지금 칸은 정리 가능이어도 지금 칸에만.
+    final main = _mainTree(pr);
+    _pruneRowKeys([?main, ...trees]);
+    // 지금 칸(활성 칸 세션의 작업 위치) → 메인 폴더 → 작업 중 → 정리 가능 (2026-12-04 A안, 메인 폴더 2026-12-05).
+    // 지금 칸은 정리 가능이어도 지금 칸에만. 메인 폴더가 지금 칸이면 지금 칸에만.
     final ws = widget.session?.workspace;
     final nowKey = ws == null ? null : pathKey(ws);
     final cleanKeys = {for (final path in _cleanables[pr.id] ?? const <String>[]) pathKey(path)};
+    final mainNow = main != null && pathKey(main.path) == nowKey;
     Worktree? now;
     final active = <Worktree>[], cleanable = <Worktree>[];
     for (final w in trees) {
@@ -613,10 +651,11 @@ class _RightPanelState extends State<RightPanel> {
       padding: const EdgeInsets.all(S.s2),
       children: [
         ..._top(context),
-        if (_errors[pr.id] case final e?) _line(context, e, p.bad),
+        if (_errors[pr.id] case final e?) _line(context, e, e == L.rpNotGit ? p.muted : p.bad),
+        if (mainNow) _nowBox(context, pr, main, main: true) else if (now != null) _nowBox(context, pr, now),
+        if (main != null && !mainNow) _row(pr, main, main: true),
         if (git != null && trees.isEmpty)
           KeyedSubtree(key: const ValueKey('wt-empty'), child: _line(context, L.rpNoWorktrees, p.muted)),
-        if (now != null) _nowBox(context, pr, now),
         if (active.isNotEmpty) _section(context, key: 'wt-sec-active', label: L.rpActive, count: active.length),
         for (final w in active) _row(pr, w),
         if (cleanable.isNotEmpty)
@@ -634,7 +673,7 @@ class _RightPanelState extends State<RightPanel> {
   }
 
   /// 지금 칸: accent 테두리·옅은 accent 바탕, 위에 "지금" 라벨.
-  Widget _nowBox(BuildContext context, ProjectSummary pr, Worktree w) {
+  Widget _nowBox(BuildContext context, ProjectSummary pr, Worktree w, {bool main = false}) {
     final p = context.pal;
     return Container(
       key: const ValueKey('wt-now'),
@@ -652,7 +691,7 @@ class _RightPanelState extends State<RightPanel> {
             padding: const EdgeInsets.only(left: 6, bottom: 2),
             child: Text(L.rpNow, style: F.text(size: 10.5, weight: 600, color: p.accent)),
           ),
-          _row(pr, w, now: true),
+          _row(pr, w, now: true, main: main),
         ],
       ),
     );
@@ -704,14 +743,19 @@ class _RightPanelState extends State<RightPanel> {
     final p = context.pal;
     final groups = <Widget>[];
     final seen = <String>{};
-    _pruneRowKeys([for (final pr in c.board.projects) ..._trees(pr)]);
+    _pruneRowKeys([
+      for (final pr in c.board.projects) ...[?_mainTree(pr), ..._trees(pr)],
+    ]);
     for (final pr in c.board.projects) {
       final trees = [
         for (final w in _trees(pr))
           if (seen.add(pathKey(w.path))) w,
       ];
-      final error = _errors[pr.id];
-      if (trees.isEmpty && error == null) continue;
+      // 메인 폴더 줄은 세션이 있을 때만 (2026-12-05). 없으면 등록한 프로젝트마다 묶음이 생긴다.
+      final m = _mainTree(pr);
+      final main = m != null && _hasSessions(pr, m) && seen.add(pathKey(m.path)) ? m : null;
+      final error = _errors[pr.id] == L.rpNotGit ? null : _errors[pr.id];
+      if (trees.isEmpty && main == null && error == null) continue;
       final open = !_collapsed.contains(pr.id);
       groups.add(_groupHead(context, pr, trees.length, open));
       if (error != null) groups.add(_line(context, error, p.bad));
@@ -719,6 +763,7 @@ class _RightPanelState extends State<RightPanel> {
         // 묶음 안에서 정리 가능은 흐리게 맨 아래 (2026-12-04 A안). 하위 묶음 머리줄은 두지 않는다.
         final cleanKeys = {for (final path in _cleanables[pr.id] ?? const <String>[]) pathKey(path)};
         bool clean(Worktree w) => cleanKeys.contains(pathKey(w.path));
+        if (main != null) groups.add(_row(pr, main, main: true));
         for (final w in trees) {
           if (!clean(w)) groups.add(_row(pr, w));
         }
@@ -818,13 +863,23 @@ class _RightPanelState extends State<RightPanel> {
     return FilesTab(controller: c, projectId: id, session: session, reload: _filesReload);
   }
 
+  Widget _history() {
+    _historyOpened = true;
+    return HistoryTab(
+      controller: c,
+      projectId: widget.allProjects ? null : widget.projectId,
+      session: widget.session,
+      reload: _historyReload,
+    );
+  }
+
   Widget _line(BuildContext context, String text, Color color) => Padding(
     padding: const EdgeInsets.only(bottom: S.s2),
     child: Text(text, style: F.text(size: 12, color: color)),
   );
 
-  /// worktree 줄 하나. 메인 폴더는 줄을 만들지 않는다([_trees]가 뺀다). [dim]이면 정리 가능(흐린 이름).
-  Widget _row(ProjectSummary pr, Worktree w, {bool dim = false, bool now = false}) {
+  /// worktree 줄 하나. [main]이면 메인 폴더 줄(배지, 정리 없음). [dim]이면 정리 가능(흐린 이름).
+  Widget _row(ProjectSummary pr, Worktree w, {bool dim = false, bool now = false, bool main = false}) {
     final k = pathKey(w.path);
     return KeyedSubtree(
       key: ValueKey('wt-$k'),
@@ -837,14 +892,15 @@ class _RightPanelState extends State<RightPanel> {
           if (s.projectId == pr.id && pathKey(s.workspace) == k) s,
       ],
       focusedKey: c.focused?.key,
-      // detached·bare에는 정리가 없다 (DESIGN.md M6.1).
-      ops: !w.detached && !w.bare && w.branch != null,
+      // 메인 폴더·detached·bare에는 정리가 없다 (DESIGN.md M6.1).
+      ops: !main && !w.detached && !w.bare && w.branch != null,
       busy: _working.contains(k) || _cleaningPaths.contains(k),
       locked: _cleaningAll,
       starting: _starting.contains(k),
       dim: dim,
       now: now,
-      onStart: () => _start(pr, w),
+      main: main,
+      onStart: () => _start(pr, w, main: main),
       onCleanup: () => _cleanup(pr, w),
       onError: (m) => setState(() {
         _opMessage = m;
@@ -870,6 +926,7 @@ class _WorktreeRow extends StatefulWidget {
     required this.starting,
     required this.dim,
     required this.now,
+    this.main = false,
     required this.onStart,
     required this.onCleanup,
     required this.onError,
@@ -896,6 +953,9 @@ class _WorktreeRow extends StatefulWidget {
 
   /// 지금 칸 안의 줄: 아이콘·이름을 accent로.
   final bool now;
+
+  /// 메인 폴더 줄: 폴더 아이콘과 메인 배지.
+  final bool main;
   final VoidCallback onStart;
   final VoidCallback onCleanup;
 
@@ -913,7 +973,6 @@ class _WorktreeRowState extends State<_WorktreeRow> {
   bool _hover = false;
   bool _focus = false;
   final _node = FocusNode(debugLabel: 'worktree-row');
-  final _menu = MenuController();
 
   Future<void> _openExplorer() async {
     try {
@@ -997,29 +1056,35 @@ class _WorktreeRowState extends State<_WorktreeRow> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           // 오른쪽 버튼 = worktree 메뉴. 세션 줄 위에서는 세션 메뉴가 뜬다.
-          MenuAnchor(
-            controller: _menu,
-            style: pwMenuStyle(context),
+          ContextMenuRegion(
             menuChildren: _menuItems(context, canStart: canStart),
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onSecondaryTapUp: (d) => _menu.open(position: d.localPosition),
-              child: Padding(
+            child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
             child: Row(
               children: [
-                Icon(w.detached ? Icons.commit : Icons.call_split, size: 14, color: widget.now ? p.accent : (widget.dim ? p.faint : p.muted)),
+                Icon(
+                  widget.main ? Icons.folder_outlined : (w.detached ? Icons.commit : Icons.call_split),
+                  size: 14,
+                  color: widget.now ? p.accent : (widget.dim ? p.faint : p.muted),
+                ),
                 const SizedBox(width: S.s1 + 2),
                 Expanded(
-                  child: Tooltip(
-                    message: w.path,
-                    waitDuration: const Duration(milliseconds: 600),
-                    child: Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: F.text(size: 12.5, weight: widget.dim ? 500 : 560, color: widget.dim ? p.muted : p.fg),
-                    ),
+                  child: Row(
+                    children: [
+                      Flexible(
+                        child: Tooltip(
+                          message: w.path,
+                          waitDuration: const Duration(milliseconds: 600),
+                          child: Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: F.text(size: 12.5, weight: widget.dim ? 500 : 560, color: widget.dim ? p.muted : p.fg),
+                          ),
+                        ),
+                      ),
+                      if (widget.main) ...[const SizedBox(width: S.s1 + 2), const MainFolderBadge()],
+                    ],
                   ),
                 ),
                 if (widget.busy) Padding(padding: const EdgeInsets.only(right: S.s1), child: RunSpinner(color: p.muted)),
@@ -1042,7 +1107,6 @@ class _WorktreeRowState extends State<_WorktreeRow> {
                   ),
               ],
             ),
-              ),
             ),
           ),
           for (final s in widget.sessions)
@@ -1071,8 +1135,6 @@ class _SessionRow extends StatefulWidget {
 }
 
 class _SessionRowState extends State<_SessionRow> {
-  final _menu = MenuController();
-
   /// [PwIconButton] 한 변(아이콘 15 + 안쪽 여백 4×2).
   static const _iconSlot = 23.0;
 
@@ -1138,11 +1200,7 @@ class _SessionRowState extends State<_SessionRow> {
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
       child: Row(
         children: [
-          Container(
-            width: 6,
-            height: 6,
-            decoration: BoxDecoration(color: p.status(s.status), shape: BoxShape.circle),
-          ),
+          StatusGlyph(s.status, size: 10),
           const SizedBox(width: S.s1 + 2),
           Expanded(
             child: Text(
@@ -1176,14 +1234,6 @@ class _SessionRowState extends State<_SessionRow> {
       ),
     );
     // 오른쪽 버튼 = 메뉴. 왼쪽 버튼 누르기는 그대로 그 세션 보기.
-    return MenuAnchor(
-      controller: _menu,
-      style: pwMenuStyle(context),
-      menuChildren: _menuItems(context),
-      child: GestureDetector(
-        onSecondaryTapUp: (d) => _menu.open(position: d.localPosition),
-        child: row,
-      ),
-    );
+    return ContextMenuRegion(menuChildren: _menuItems(context), child: row);
   }
 }

@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/pty.dart';
 import 'package:pitwall_app/api/types.dart' show SizeMark;
+import 'package:pitwall_app/diag/diag_recorder.dart';
 import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/terminal_pane.dart';
 import 'package:xterm2/xterm.dart';
@@ -91,6 +92,26 @@ void main() {
       expect(countLines(tester, 'b'), 1);
     });
 
+    testWidgets('넓게 그린 화면이 좁아진 뒤 ConPTY가 맨 위부터 다시 그려도 줄이 겹치지 않는다(reflow 끔)', (tester) async {
+      final (hub, _) = await pumpSized(tester);
+      final terminal = tester.widget<TerminalView>(find.byType(TerminalView)).terminal;
+      final (cols, rows) = (terminal.viewWidth, terminal.viewHeight);
+      final wide = cols + 30;
+      // 서버 스냅샷처럼 줄 끝까지 공백으로 채운 줄들.
+      final snap = [for (final l in ['a', 'b', 'c']) l.padRight(wide)].join('\r\n');
+      hub.handleOutput('t1', base64Encode(utf8.encode(snap)),
+          sizes: [SizeMark(offset: 0, cols: wide, rows: rows)]);
+      await tester.pump();
+      await tester.pump();
+      expect((terminal.viewWidth, terminal.viewHeight), (cols, rows));
+      // 크기가 바뀐 뒤 ConPTY의 다시 그리기.
+      hub.handleOutput('t1', base64Encode(utf8.encode('\x1b[Ha\x1b[K\r\nb\x1b[K\r\nc\x1b[K')));
+      await tester.pump();
+      expect(countLines(tester, 'a'), 1);
+      expect(countLines(tester, 'b'), 1);
+      expect(terminal.reflowEnabled, isFalse);
+    });
+
     testWidgets('크기 표시가 없으면(지금 크기 하나로 그리면) 겹친다: 위 테스트가 무엇을 막는지', (tester) async {
       final (hub, _) = await pumpSized(tester);
       final terminal = tester.widget<TerminalView>(find.byType(TerminalView)).terminal;
@@ -114,6 +135,38 @@ void main() {
       expect(resizes, isNot(contains((40, 3))));
       expect(resizes, isNot(contains((40, 6))));
     });
+  });
+
+  testWidgets('창 크기를 바꾸는 동안의 크기 변경은 100ms 모아 마지막 크기만 보낸다 (#199)', (tester) async {
+    addTearDown(tester.view.reset);
+    final sent = <Map<String, Object?>>[];
+    final hub = PtyHub()
+      ..connected((msg) {
+        sent.add(msg);
+        return true;
+      });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(extensions: const [Palette.dark]),
+        home: Scaffold(body: TerminalPane(hub: hub, tag: 't1', readOnly: true)),
+      ),
+    );
+    await tester.pump();
+    List<(Object?, Object?)> resizes() =>
+        [for (final m in sent) if (m['type'] == 'pty.resize') (m['cols'], m['rows'])];
+    expect(resizes(), hasLength(1), reason: '처음 크기는 바로 보낸다');
+    expect(TerminalPane.resizeDebounce, const Duration(milliseconds: 100));
+    sent.clear();
+
+    for (final w in [700.0, 650.0, 600.0, 550.0]) {
+      tester.view.physicalSize = Size(w, 600);
+      tester.view.devicePixelRatio = 1;
+      await tester.pump(const Duration(milliseconds: 30));
+    }
+    expect(resizes(), isEmpty, reason: '끌고 있는 동안은 보내지 않는다');
+    await tester.pump(const Duration(milliseconds: 120));
+    final terminal = tester.widget<TerminalView>(find.byType(TerminalView)).terminal;
+    expect(resizes(), [(terminal.viewWidth, terminal.viewHeight)]);
   });
 
   testWidgets('xterm2 설정: 커서는 깜박이지 않고, Windows에서는 ConPTY 줄바꿈 모드 (DESIGN.md 13장 2026-12-01)', (tester) async {
@@ -296,7 +349,7 @@ void main() {
   group('글자는 한 번만 들어간다 (DESIGN.md 11장 "한글 IME")', () {
     late List<String> sent;
 
-    Future<void> pumpLive(WidgetTester tester) async {
+    Future<PtyHub> pumpLive(WidgetTester tester) async {
       sent = [];
       final hub = PtyHub()
         ..connected((msg) {
@@ -311,6 +364,7 @@ void main() {
       );
       await tester.pump();
       expect(tester.testTextInput.hasAnyClients, isTrue);
+      return hub;
     }
 
     /// 엔진이 보내는 입력 버퍼 값. [composing]은 끝의 조합 중 글자 수.
@@ -350,6 +404,21 @@ void main() {
       await engine(tester, '안녀', composing: 1);
       await engine(tester, '안녕');
       expect(sent.join(), '안녕');
+    });
+
+    testWidgets('엔진이 이미 보낸 글자를 바꾸면서 새 글자를 더하면, 바뀐 만큼 지우고 새로 보낸다', (tester) async {
+      await pumpLive(tester);
+      await engine(tester, '가나');
+      await engine(tester, '가다라');
+      expect(sent.join(), '가나\x7f다라');
+    });
+
+    testWidgets('엔진 버퍼가 짧아지기만 하면 아무것도 보내지 않는다 (Backspace는 키로 이미 보냈다)', (tester) async {
+      await pumpLive(tester);
+      await engine(tester, '가나');
+      await engine(tester, '가');
+      await engine(tester, '가다');
+      expect(sent.join(), '가나다');
     });
 
     testWidgets('같은 글자를 이어 쳐도 빠뜨리지 않는다', (tester) async {
@@ -399,6 +468,160 @@ void main() {
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft, platform: 'windows');
       await tester.pump();
       expect(sent, ['\r', '\x1b[A', '\x03']);
+    });
+
+    group('진단 기록 훅', () {
+      const env = DiagEnv(appVersion: 't', os: 't', locale: 't', dpr: 1);
+      setUp(() => diag.start(env));
+      tearDown(diag.stop);
+
+      testWidgets('확정되어 보낸 글자만 센다', (tester) async {
+        await pumpLive(tester);
+        await engine(tester, '아', composing: 1);
+        await engine(tester, '안', composing: 1);
+        await engine(tester, '안ㄴ', composing: 1);
+        await engine(tester, '안녕');
+        final s = diag.stop()!;
+        expect(s.commits, 2);
+        expect(s.chars, 2);
+        expect(s.diverged, 0);
+        expect(s.rowJump, 0);
+      });
+
+      testWidgets('포커스 없는 칸(분할 화면의 다른 칸)의 출력은 세지 않는다', (tester) async {
+        final hub = await pumpLive(tester);
+        FocusManager.instance.primaryFocus?.unfocus();
+        await tester.pump();
+        hub.handleOutput('t1', base64Encode(utf8.encode('\x1b[2J')));
+        await tester.pump();
+        expect(diag.stop()!.clears, 0);
+      });
+
+      testWidgets('서버와 끊긴 동안은 크기 어긋남을 세지 않는다', (tester) async {
+        addTearDown(tester.view.reset);
+        final hub = await pumpLive(tester);
+        hub.disconnected();
+        tester.view.physicalSize = const Size(500, 400);
+        tester.view.devicePixelRatio = 1;
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 600));
+        expect(diag.stop()!.sizeMismatch, 0);
+      });
+
+      testWidgets('엔진 버퍼가 보낸 글자 중간부터 바뀌면 어긋남으로 센다', (tester) async {
+        await pumpLive(tester);
+        await engine(tester, '가나');
+        await engine(tester, '가다');
+        expect(diag.stop()!.diverged, 1);
+      });
+
+      testWidgets('조합 중 Backspace는 IME, 확정 뒤 Backspace는 PTY로 센다', (tester) async {
+        await pumpLive(tester);
+        await engine(tester, '가', composing: 1);
+        await tester.sendKeyEvent(LogicalKeyboardKey.backspace, platform: 'windows');
+        await engine(tester, '가');
+        await tester.sendKeyEvent(LogicalKeyboardKey.backspace, platform: 'windows');
+        await tester.pump();
+        expect(sent.last, '\x7f');
+        final s = diag.stop()!;
+        expect(s.bsIme, 1);
+        expect(s.bsPty, 1);
+      });
+
+      testWidgets('조합 중 출력이 커서를 다른 줄로 옮기면 줄 튐으로 센다', (tester) async {
+        final hub = await pumpLive(tester);
+        await engine(tester, '가', composing: 1);
+        hub.handleOutput('t1', base64Encode(utf8.encode('\r\nnext')));
+        await tester.pump();
+        expect(diag.stop()!.rowJump, 1);
+      });
+
+      testWidgets('확정과 함께 다음 조합이 시작되면 새 조합의 첫 행부터 잰다 (확정 글자 echo로 줄이 넘어간 것은 줄 튐이 아니다)', (tester) async {
+        final hub = await pumpLive(tester);
+        await engine(tester, '가', composing: 1);
+        // 같은 프레임에: '가' 확정 echo가 줄을 넘기고, 다음 조합 'ㄴ'이 시작된다.
+        hub.handleOutput('t1', base64Encode(utf8.encode('\r\n')));
+        tester.testTextInput.updateEditingValue(
+          const TextEditingValue(
+            text: '가ㄴ',
+            selection: TextSelection.collapsed(offset: 2),
+            composing: TextRange(start: 1, end: 2),
+          ),
+        );
+        await tester.pump();
+        expect(diag.stop()!.rowJump, 0);
+      });
+
+      testWidgets('입력 버퍼 값 모양과 이미 보낸 글자가 지워진 것을 센다', (tester) async {
+        await pumpLive(tester);
+        await engine(tester, '가나');
+        await engine(tester, '가');
+        tester.testTextInput.updateEditingValue(
+          const TextEditingValue(
+            text: '가ㄴ다',
+            selection: TextSelection.collapsed(offset: 2),
+            composing: TextRange(start: 1, end: 2),
+          ),
+        );
+        await tester.pump();
+        final s = diag.stop()!;
+        expect(s.updates, 3);
+        expect(s.shrinks, 1);
+        expect(s.shrinkChars, 1);
+        expect(s.composingMid, 1);
+        expect(s.caretNotEnd, 1);
+      });
+
+      testWidgets('보낸 뒤 첫 출력까지 시간과 화면 지우기를 센다', (tester) async {
+        final hub = await pumpLive(tester);
+        await engine(tester, '가');
+        hub.handleOutput('t1', base64Encode(utf8.encode('\x1b[2J가')));
+        await tester.pump();
+        final s = diag.stop()!;
+        expect(s.echoMs, hasLength(1));
+        expect(s.clears, 1);
+      });
+
+      testWidgets('입력 연결이 붙고 끊긴 것, 터미널 리셋과 크기를 센다', (tester) async {
+        await pumpLive(tester);
+        tester.testTextInput.closeConnection();
+        await tester.pump();
+        final pane = tester.state(find.byType(TerminalPane)) as PtyView;
+        pane.focus();
+        await tester.pump();
+        pane.reset();
+        await tester.pump();
+        tester.view.physicalSize = const Size(900, 500);
+        addTearDown(tester.view.resetPhysicalSize);
+        await tester.pump();
+        final s = diag.stop()!;
+        expect(s.dropped, 1);
+        expect(s.attach, greaterThanOrEqualTo(1));
+        expect(s.terminalResets, 1);
+        expect(s.term, isNotNull);
+        expect(s.resizes, greaterThanOrEqualTo(1));
+      });
+
+      testWidgets('입력 연결이 끊긴 동안 키로 간 글자를 다시 붙은 IME가 또 보내면 두 번 보냄으로 센다', (tester) async {
+        await pumpLive(tester);
+        tester.testTextInput.closeConnection();
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyH, platform: 'windows');
+        (tester.state(find.byType(TerminalPane)) as PtyView).focus();
+        await tester.pump();
+        await engine(tester, 'h');
+        expect(sent, ['h', 'h']);
+        expect(diag.stop()!.doubleSend, 1);
+      });
+
+      testWidgets('기록 중 크기를 바꾸고 바로 닫아도 남는 타이머·예외가 없다', (tester) async {
+        await pumpLive(tester);
+        tester.view.physicalSize = const Size(900, 500);
+        addTearDown(tester.view.resetPhysicalSize);
+        await tester.pump();
+        await tester.pumpWidget(const SizedBox());
+        expect(diag.stop(), isNotNull);
+      });
     });
   });
 }

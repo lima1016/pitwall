@@ -204,7 +204,9 @@ class _DashboardState extends State<Dashboard> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _DashHead(onRefresh: _loader.refresh),
+          // 열 때는 서버 캐시(45초), [다시 재기]만 서버가 다시 잰다.
+          // 재거나 정리하는 중에는 끈다(서버가 409로 거절한다).
+          _DashHead(onRefresh: _loader.measuring ? null : () => _loader.refresh(force: true)),
           const SizedBox(height: 14),
           MaintenanceTiles(loader: _loader),
           const SizedBox(height: _gap),
@@ -218,7 +220,7 @@ class _DashboardState extends State<Dashboard> {
 /// 대시보드 머리줄: 제목 + [새로고침].
 class _DashHead extends StatelessWidget {
   const _DashHead({required this.onRefresh});
-  final VoidCallback onRefresh;
+  final VoidCallback? onRefresh;
 
   @override
   Widget build(BuildContext context) {
@@ -343,6 +345,7 @@ class StatTile extends StatelessWidget {
     required this.valueKey,
     this.sub,
     this.good = false,
+    this.highlight = false,
   });
   final String value;
   final String label;
@@ -351,6 +354,9 @@ class StatTile extends StatelessWidget {
 
   /// 좋은 소식(지울 수 있는 용량 등)이면 숫자를 ok 색으로.
   final bool good;
+
+  /// 방금 바뀐 값(정리 직후 등): ok 색 테두리.
+  final bool highlight;
 
   static const valueSize = 30.0;
 
@@ -372,7 +378,7 @@ class StatTile extends StatelessWidget {
       decoration: BoxDecoration(
         color: p.surface,
         borderRadius: BorderRadius.circular(DashPanel.radius),
-        border: Border.all(color: p.line),
+        border: Border.all(color: highlight ? p.ok.withValues(alpha: 0.45) : p.line),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

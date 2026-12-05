@@ -1,7 +1,8 @@
 //! `pitwall statusline`: owned 세션의 statusLine 명령.
 //!
 //! Claude Code가 상태 줄을 그릴 때 이 명령을 실행하고 stdin으로 JSON을 준다.
-//! 1. 그중 `session_id`와 `context_window.used_percentage`만 서버에 보낸다(짧은 타임아웃, 실패는 무시).
+//! 1. 그중 `session_id`, `context_window.used_percentage`, `rate_limits`(플랜 사용량)와 키 이름(값 없음)만
+//!    서버에 보낸다(짧은 타임아웃, 실패는 무시).
 //! 2. 사용자가 원래 쓰던 statusLine 명령이 있으면 같은 stdin으로 실행하고 그 출력을 그대로 내보낸다.
 //!    `--settings`의 statusLine이 사용자 설정을 덮으므로, 이어 실행하지 않으면 사용자 상태 줄이 사라진다.
 //!
@@ -12,10 +13,11 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
+use pitwall_core::rate_limits::{self, RateLimits};
 use serde_json::Value;
 
+use crate::TAG_HEADER;
 use crate::runtime::{self, Runtime};
-use crate::server::TAG_HEADER;
 
 /// stdin 최대 크기. statusLine 입력은 작다.
 const MAX_INPUT: u64 = 1024 * 1024;
@@ -34,6 +36,8 @@ pub struct Input {
     pub used_percentage: Option<f64>,
     /// 사용자 statusLine을 찾을 프로젝트 폴더: `workspace.project_dir`, 없으면 `cwd`.
     pub project_dir: Option<PathBuf>,
+    /// 플랜 사용량과 진단용 키 이름 (`pitwall_core::rate_limits`).
+    pub rate_limits: RateLimits,
 }
 
 pub fn parse(body: &[u8]) -> Option<Input> {
@@ -57,6 +61,7 @@ pub fn parse(body: &[u8]) -> Option<Input> {
         session_id,
         used_percentage,
         project_dir,
+        rate_limits: rate_limits::from_status_line(&v),
     })
 }
 
@@ -209,6 +214,7 @@ fn report(rt: &Runtime, input: &Input, tag: Option<&str>) {
     let body = serde_json::json!({
         "session_id": input.session_id,
         "used_percentage": input.used_percentage,
+        "rate_limits": input.rate_limits,
     });
     let mut req = agent()
         .post(format!("http://127.0.0.1:{}/statusline", rt.port))
@@ -231,8 +237,8 @@ pub fn run() {
         return;
     }
     let input = parse(&body);
-    // 강제 종료된 서버가 남긴 파일이면 보내지 않는다 (hook과 같다).
-    let rt = Runtime::read(&runtime::path()).filter(Runtime::server_process_alive);
+    // 강제 종료된 서버가 남긴 파일이거나 다른 프로그램이 그 포트를 들으면 보내지 않는다 (hook과 같다).
+    let rt = Runtime::read(&runtime::path()).filter(Runtime::server_trusted);
     let to_report = input.clone().zip(rt);
     let tag = std::env::var(pitwall_core::pty::SESSION_TAG_ENV)
         .ok()
@@ -273,6 +279,27 @@ fn report_and_chain(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parse_keeps_rate_limits_and_key_names_only() {
+        let i = parse(
+            br#"{"session_id":"abc","cwd":"/w","rate_limits":{"five_hour":{"used_percentage":42.4,"resets_at":1765000000}}}"#,
+        )
+        .unwrap();
+        assert_eq!(i.rate_limits.five_hour.map(|w| w.used_percent), Some(42));
+        assert_eq!(i.rate_limits.seven_day, None);
+        assert!(
+            i.rate_limits
+                .fields
+                .contains(&"rate_limits.five_hour.resets_at".to_owned())
+        );
+        assert!(
+            !i.rate_limits
+                .fields
+                .iter()
+                .any(|f| f.contains("abc") || f.contains("/w"))
+        );
+    }
 
     #[test]
     fn parse_reads_session_percent_and_project() {

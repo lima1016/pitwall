@@ -1,11 +1,12 @@
-//! owned 세션 PTY (DESIGN.md 4.5). 출력은 해석하지 않고 바이트 그대로 넘긴다.
-//! 예외: 링버퍼에서 밀려나는 출력의 터미널 모드 시퀀스만 훑어 다시 붙을 때 되살린다 ([`crate::term_modes`]).
+//! owned 세션 PTY (DESIGN.md 4.5). 출력은 바이트 그대로 넘긴다.
+//! 다시 붙는 터미널을 위해 서버도 화면을 그려 둔다 ([`crate::term_screen`]). 출력 원본은 보관하지 않는다.
 //! 세션 상태는 여기서 판단하지 않는다. 상태는 hook으로만 받는다.
 
 use std::collections::{HashMap, VecDeque};
 use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -13,7 +14,7 @@ use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_s
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
-use crate::term_modes::ModeTracker;
+use crate::term_screen::TermScreen;
 
 /// spawn한 프로세스에 심는 환경 변수. `pitwall hook`이 읽어서 서버로 보낸다.
 pub const SESSION_TAG_ENV: &str = "PITWALL_SESSION_TAG";
@@ -21,15 +22,17 @@ pub const SESSION_TAG_ENV: &str = "PITWALL_SESSION_TAG";
 /// 전역 hook으로 실행된 `pitwall hook`은 이 값과 tag가 있으면 서버가 어차피 버릴 이벤트이므로
 /// 아무것도 보내지 않고 끝낸다. 부모 환경에서 물려받은 값은 spawn 때 늘 지운다.
 pub const SESSION_HOOKS_ENV: &str = "PITWALL_SESSION_HOOKS";
-/// 세션마다 보관하는 최근 출력 크기.
-pub const RING_CAPACITY: usize = 256 * 1024;
-/// 끝난 PTY(마지막 화면용 링버퍼)를 몇 개까지 남길지 (DESIGN.md M6.7). 오래된 것부터 지운다.
+/// 한 연결이 못 보낸 출력이 이보다 많으면 버리고 그려 둔 화면을 다시 보낸다 (DESIGN.md 6.2).
+pub const RESYNC_BEHIND: usize = 256 * 1024;
+/// 끝난 PTY(마지막 화면)를 몇 개까지 남길지 (DESIGN.md M6.7). 오래된 것부터 지운다.
 pub const KEEP_EXITED: usize = 16;
 /// 실시간 출력 채널 크기 (조각 수). 이보다 밀린 구독자는 중간 출력을 놓친다.
 const LIVE_CAPACITY: usize = 1024;
 const READ_CHUNK: usize = 8 * 1024;
 /// 쓰기 스레드로 넘어가기 전에 쌓아 두는 입력 조각 수. 넘치면 [`PtyError::InputBusy`].
 const INPUT_QUEUE: usize = 256;
+/// 아직 쓰지 않은 입력 바이트 합의 상한. 넘치면 [`PtyError::InputBusy`]. 가장 큰 메시지(8 MiB 붙여넣기) 둘이 들어간다.
+const INPUT_QUEUE_BYTES: usize = 16 * 1024 * 1024;
 
 /// Claude Code가 자기가 띄우는 자식 프로세스(Bash 도구, hook 등)에 넣는 세션 표시 (공식 문서
 /// code.claude.com/docs/en/env-vars). pitwall 서버나 앱이 Claude Code 세션 안에서 켜졌으면 이 값이
@@ -83,118 +86,61 @@ pub struct SizeMark {
     pub rows: u16,
 }
 
-/// 최근 `cap` 바이트만 남기는 버퍼.
-#[derive(Debug)]
-pub struct RingBuffer {
-    buf: VecDeque<u8>,
-    cap: usize,
-    /// 밀려난 출력으로 본 "버퍼 맨 앞 시점"의 터미널 모드.
-    start_modes: ModeTracker,
-    /// 지금까지 넣은 바이트 수. 버퍼 맨 앞의 절대 위치는 `end - buf.len()`.
-    end: u64,
-    /// 크기가 바뀐 절대 위치와 크기. 버퍼 맨 앞보다 앞선 것은 맨 마지막 하나만 남긴다.
-    sizes: VecDeque<(u64, u16, u16)>,
+/// 다시 붙는 터미널에 그려 줄 화면. 프로세스가 끝나고 출력이 다 오면 바이트로 굳힌다.
+enum Screen {
+    Live(Box<TermScreen>),
+    Done {
+        snapshot: Vec<u8>,
+        cols: u16,
+        rows: u16,
+    },
 }
 
-impl RingBuffer {
-    pub fn new(cap: usize) -> Self {
-        RingBuffer {
-            buf: VecDeque::with_capacity(cap.min(64 * 1024)),
-            cap,
-            start_modes: ModeTracker::default(),
-            end: 0,
-            sizes: VecDeque::new(),
+impl Screen {
+    /// 다시 그릴 바이트와 그 크기 표시(맨 앞 하나).
+    fn snapshot(&self) -> (Vec<u8>, Vec<SizeMark>) {
+        let (bytes, cols, rows) = match self {
+            Screen::Live(s) => {
+                let (cols, rows) = s.size();
+                (s.snapshot(), cols, rows)
+            }
+            Screen::Done {
+                snapshot,
+                cols,
+                rows,
+            } => (snapshot.clone(), *cols, *rows),
+        };
+        (
+            bytes,
+            vec![SizeMark {
+                offset: 0,
+                cols,
+                rows,
+            }],
+        )
+    }
+
+    /// 보관 중인 바이트(대략): 남긴 줄 + 화면 칸 수, 또는 굳힌 바이트.
+    fn kept_bytes(&self) -> usize {
+        match self {
+            Screen::Live(s) => {
+                let (cols, rows) = s.size();
+                s.history_bytes() + usize::from(cols) * usize::from(rows)
+            }
+            Screen::Done { snapshot, .. } => snapshot.len(),
         }
     }
 
-    /// 여기부터의 출력은 `cols`×`rows`로 그린 것이다. 마지막 크기와 같으면 남기지 않는다.
-    pub fn mark_size(&mut self, cols: u16, rows: u16) {
-        if self
-            .sizes
-            .back()
-            .is_some_and(|&(_, c, r)| (c, r) == (cols, rows))
-        {
-            return;
+    /// 해석기를 버리고 지금 화면을 바이트로 굳힌다.
+    fn freeze(&mut self) {
+        if let Screen::Live(s) = self {
+            let (cols, rows) = s.size();
+            *self = Screen::Done {
+                snapshot: s.snapshot(),
+                cols,
+                rows,
+            };
         }
-        // 같은 위치에서 또 바뀌었으면 앞의 것은 그린 출력이 없다.
-        if self.sizes.back().is_some_and(|&(at, _, _)| at == self.end) {
-            self.sizes.pop_back();
-        }
-        self.sizes.push_back((self.end, cols, rows));
-    }
-
-    fn start(&self) -> u64 {
-        self.end - self.buf.len() as u64
-    }
-
-    /// 버퍼 맨 앞보다 앞선 크기는 맨 마지막 하나만 남긴다 (그게 맨 앞 시점의 크기다).
-    fn prune_sizes(&mut self) {
-        let start = self.start();
-        while self.sizes.len() > 1 && self.sizes[1].0 <= start {
-            self.sizes.pop_front();
-        }
-    }
-
-    pub fn push(&mut self, data: &[u8]) {
-        self.end += data.len() as u64;
-        self.push_bytes(data);
-        self.prune_sizes();
-    }
-
-    fn push_bytes(&mut self, data: &[u8]) {
-        let (dropped_new, data) = data.split_at(data.len().saturating_sub(self.cap));
-        let overflow = (self.buf.len() + data.len()).saturating_sub(self.cap);
-        if overflow > 0 {
-            // 밀려나는 순서대로: 있던 바이트의 앞쪽, 그다음 이번 조각에서 바로 버려지는 앞쪽.
-            let (a, b) = self.buf.as_slices();
-            let from_a = overflow.min(a.len());
-            self.start_modes.feed(&a[..from_a]);
-            self.start_modes.feed(&b[..overflow - from_a]);
-        }
-        self.buf.drain(..overflow);
-        self.start_modes.feed(dropped_new);
-        self.buf.extend(data);
-    }
-
-    pub fn snapshot(&self) -> Vec<u8> {
-        self.buf.iter().copied().collect()
-    }
-
-    /// 다시 붙는 터미널에 보낼 내용: 버퍼 맨 앞 시점의 모드를 되살리는 시퀀스 + [`snapshot`](Self::snapshot).
-    /// 대체 화면·마우스 보고를 켠 시퀀스가 밀려나도 다시 붙은 터미널이 같은 모드로 그린다.
-    pub fn replay(&self) -> Vec<u8> {
-        self.replay_with_sizes().0
-    }
-
-    /// [`replay`](Self::replay)와 그 안에서 크기가 바뀐 곳. 첫 표시는 맨 앞(0) 시점의 크기다.
-    /// 다시 붙는 터미널이 지난 출력을 그때 크기로 그리게 한다. 지금 크기로만 그리면 크기가 바뀔 때마다
-    /// 다시 그린 화면이 스크롤백에 겹쳐 쌓인다.
-    pub fn replay_with_sizes(&self) -> (Vec<u8>, Vec<SizeMark>) {
-        let mut out = self.start_modes.restore_sequence();
-        let prefix = out.len();
-        out.extend(self.buf.iter().copied());
-        let start = self.start();
-        let sizes = self
-            .sizes
-            .iter()
-            .map(|&(at, cols, rows)| {
-                let offset = if at <= start {
-                    0
-                } else {
-                    prefix + (at - start) as usize
-                };
-                SizeMark { offset, cols, rows }
-            })
-            .collect();
-        (out, sizes)
-    }
-
-    pub fn len(&self) -> usize {
-        self.buf.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.buf.is_empty()
     }
 }
 
@@ -228,17 +174,19 @@ pub enum PtyError {
 /// 프로세스가 끝나면 한 번 불린다. 인자는 exit code 0 여부.
 pub type ExitCallback = Box<dyn FnOnce(bool) + Send>;
 
-/// attach 결과: 지금까지의 출력과, 그 뒤 출력을 받을 구독. 둘 사이에 빠지거나 겹치는 바이트가 없다.
+/// attach 결과: 지금까지 그려 둔 화면과, 그 뒤 출력을 받을 구독. 둘 사이에 빠지거나 겹치는 출력이 없다.
 pub struct Attachment {
+    /// 새 터미널에 그리면 지금 화면이 되는 바이트 ([`TermScreen::snapshot`]).
     pub backlog: Vec<u8>,
-    /// `backlog` 안에서 터미널 크기가 바뀐 곳.
+    /// `backlog`를 그릴 크기. 맨 앞(0) 하나다.
     pub sizes: Vec<SizeMark>,
     pub live: broadcast::Receiver<Arc<[u8]>>,
 }
 
 struct Output {
-    ring: RingBuffer,
-    tx: broadcast::Sender<Arc<[u8]>>,
+    screen: Screen,
+    /// 실시간 출력. 출력이 다 오면 None으로 닫아 구독(전달 작업)이 `Closed`로 끝나게 한다.
+    tx: Option<broadcast::Sender<Arc<[u8]>>>,
 }
 
 /// 잠금을 따로 둔다: 프로세스가 입력을 읽지 않아 쓰기가 막혀도 resize·kill·종료 처리는 기다리지 않는다.
@@ -247,7 +195,7 @@ struct Pty {
     /// 살아 있는 동안만 있다. resize에 쓰고, None이면 끝난 PTY다.
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
     /// 쓰기 스레드([`start_writer`])로 가는 입력 큐. 살아 있는 동안만 있다.
-    input: Mutex<Option<SyncSender<Vec<u8>>>>,
+    input: Mutex<Option<InputQueue>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
     /// 띄운 프로세스 id (진단·테스트용).
     pid: Option<u32>,
@@ -257,6 +205,17 @@ impl Pty {
     fn exited(&self) -> bool {
         lock(&self.master).is_none()
     }
+
+    /// 프로세스가 끝났다: 의사 콘솔과 입력 큐를 닫는다. Windows ConPTY는 콘솔을 닫아야 reader가 끝난다.
+    /// master는 잠금을 놓은 뒤 버린다. 콘솔 닫기(ClosePseudoConsole)는 출력이 다 빠질 때까지 막힐 수 있고,
+    /// 그동안 `exited()`를 보는 `stats`·`remove`가 PTY 목록 잠금을 쥔 채 기다리면 모든 입력·attach가 멈춘다.
+    fn close(&self) {
+        let master = lock(&self.master).take();
+        drop(master);
+        // 입력 큐를 닫으면 쓰기 스레드는 하던 쓰기가 끝나는 대로(콘솔이 닫혀 실패해도) 끝난다.
+        let input = lock(&self.input).take();
+        drop(input);
+    }
 }
 
 /// [`PtyManager::stats`] 결과.
@@ -264,11 +223,11 @@ impl Pty {
 pub struct PtyStats {
     pub live: usize,
     pub exited: usize,
-    /// 보관 중인 링버퍼 바이트 합계.
+    /// 보관 중인 화면 바이트 합계(남긴 줄 + 화면 칸 수, 끝난 것은 굳힌 바이트). 이름은 API 호환으로 둔다.
     pub ring_bytes: usize,
 }
 
-/// tag별 PTY 목록. 끝난 프로세스도 링버퍼는 남겨 둔다 (마지막 화면 복원용).
+/// tag별 PTY 목록. 끝난 프로세스도 마지막 화면은 남겨 둔다.
 /// 끝난 것은 최근 `keep_exited`개까지만 두고, 세션을 지우면 같이 지운다 (DESIGN.md M6.7).
 pub struct PtyManager {
     shared: Arc<Shared>,
@@ -293,10 +252,12 @@ impl Shared {
         if dropped.is_empty() {
             return;
         }
-        let mut ptys = lock(&self.ptys);
-        for old in dropped {
-            ptys.remove(&old);
-        }
+        // 지운 PTY는 목록 잠금을 놓은 뒤 버린다.
+        let removed: Vec<Arc<Pty>> = {
+            let mut ptys = lock(&self.ptys);
+            dropped.iter().filter_map(|old| ptys.remove(old)).collect()
+        };
+        drop(removed);
     }
 }
 
@@ -349,10 +310,12 @@ impl PtyManager {
             }
         };
         let (tx, _) = broadcast::channel(LIVE_CAPACITY);
-        let mut ring = RingBuffer::new(RING_CAPACITY);
-        ring.mark_size(spec.cols, spec.rows);
+        let screen = Screen::Live(Box::new(TermScreen::new(spec.cols, spec.rows)));
         let pty = Arc::new(Pty {
-            output: Mutex::new(Output { ring, tx }),
+            output: Mutex::new(Output {
+                screen,
+                tx: Some(tx),
+            }),
             master: Mutex::new(Some(pair.master)),
             input: Mutex::new(Some(start_writer(writer))),
             killer: Mutex::new(child.clone_killer()),
@@ -365,10 +328,7 @@ impl PtyManager {
         std::thread::spawn(move || pump_output(reader, &out));
         std::thread::spawn(move || {
             let success = child.wait().map(|s| s.success()).unwrap_or(false);
-            // 의사 콘솔을 닫는다. Windows ConPTY는 이걸 닫아야 reader가 끝난다.
-            // 입력 큐를 닫으면 쓰기 스레드는 하던 쓰기가 끝나는 대로(콘솔이 닫혀 실패해도) 끝난다.
-            lock(&pty.master).take();
-            lock(&pty.input).take();
+            pty.close();
             drop(pty);
             shared.note_exited(tag);
             on_exit(success);
@@ -395,18 +355,19 @@ impl PtyManager {
         lock(&self.shared.ptys).len()
     }
 
-    /// 살아 있는/끝난 PTY 수와 링버퍼 합계 (대시보드 pitwall 상태, M6.9).
+    /// 살아 있는/끝난 PTY 수와 보관 화면 바이트 합계 (대시보드 pitwall 상태, M6.9).
     /// 끝난 것은 `Pty::exited`(master가 닫힘)로 센다(`remove`와 같은 기준).
+    /// PTY 목록 잠금은 목록을 복사하는 동안만 쥔다(PTY마다 잠금을 잡는 동안 입력·attach를 막지 않는다).
     pub fn stats(&self) -> PtyStats {
-        let ptys = lock(&self.shared.ptys);
+        let ptys: Vec<Arc<Pty>> = lock(&self.shared.ptys).values().cloned().collect();
         let mut s = PtyStats::default();
-        for pty in ptys.values() {
+        for pty in &ptys {
             if pty.exited() {
                 s.exited += 1;
             } else {
                 s.live += 1;
             }
-            s.ring_bytes += lock(&pty.output).ring.len();
+            s.ring_bytes += lock(&pty.output).screen.kept_bytes();
         }
         s
     }
@@ -414,28 +375,31 @@ impl PtyManager {
     /// 끝난 PTY를 지운다(세션을 보드에서 지울 때). 살아 있으면 지우지 않고 false.
     /// 그런 PTY는 끝날 때 끝난 목록에 들어가 상한에 따라 지워진다.
     pub fn remove(&self, tag: Uuid) -> bool {
+        // 지운 PTY는 목록 잠금을 놓은 뒤 버린다.
         let removed = {
             let mut ptys = lock(&self.shared.ptys);
             let exited = ptys.get(&tag).is_some_and(|pty| pty.exited());
-            if exited {
-                ptys.remove(&tag);
-            }
-            exited
+            if exited { ptys.remove(&tag) } else { None }
         };
-        if removed {
+        if removed.is_some() {
             lock(&self.shared.exited).retain(|t| *t != tag);
         }
-        removed
+        removed.is_some()
     }
 
     pub fn attach(&self, tag: Uuid) -> Result<Attachment, PtyError> {
         let pty = self.get(tag)?;
         let out = lock(&pty.output);
-        let (backlog, sizes) = out.ring.replay_with_sizes();
+        let (backlog, sizes) = out.screen.snapshot();
+        let live = match &out.tx {
+            Some(tx) => tx.subscribe(),
+            // 끝난 PTY: 이미 닫힌 구독을 준다.
+            None => broadcast::channel(1).1,
+        };
         Ok(Attachment {
             backlog,
             sizes,
-            live: out.tx.subscribe(),
+            live,
         })
     }
 
@@ -444,14 +408,11 @@ impl PtyManager {
     pub fn write(&self, tag: Uuid, data: &[u8]) -> Result<(), PtyError> {
         let pty = self.get(tag)?;
         let input = lock(&pty.input).clone().ok_or(PtyError::Exited)?;
-        input.try_send(data.to_vec()).map_err(|e| match e {
-            TrySendError::Full(_) => PtyError::InputBusy,
-            TrySendError::Disconnected(_) => PtyError::Exited,
-        })
+        input.send(data)
     }
 
     /// 터미널 크기를 바꾼다. 쓰기와 잠금을 나눠 막힌 입력을 기다리지 않는다.
-    /// 바꾼 크기는 링버퍼에 표시해 다시 붙는 터미널이 그 뒤 출력을 이 크기로 그리게 한다.
+    /// 서버가 그려 둔 화면도 같은 크기로 바꾼다.
     pub fn resize(&self, tag: Uuid, cols: u16, rows: u16) -> Result<(), PtyError> {
         let pty = self.get(tag)?;
         {
@@ -468,7 +429,9 @@ impl PtyManager {
                 .map_err(|e| PtyError::Io(e.to_string()))?;
         }
         // master 잠금을 놓은 뒤 출력 잠금을 잡는다 (두 잠금을 겹쳐 잡지 않는다).
-        lock(&pty.output).ring.mark_size(cols, rows);
+        if let Screen::Live(screen) = &mut lock(&pty.output).screen {
+            screen.resize(cols, rows);
+        }
         Ok(())
     }
 
@@ -503,7 +466,14 @@ fn pump_output(mut reader: Box<dyn Read + Send>, pty: &Pty) {
     let mut first = cfg!(windows);
     loop {
         let n = match reader.read(&mut buf) {
-            Ok(0) | Err(_) => return,
+            Ok(0) | Err(_) => {
+                // 출력이 다 왔다(프로세스가 끝났다). 마지막 화면만 바이트로 남기고 해석기는 버린다.
+                // 실시간 채널을 닫아 구독(전달 작업)이 끝나게 한다.
+                let mut out = lock(&pty.output);
+                out.screen.freeze();
+                out.tx = None;
+                return;
+            }
             Ok(n) => n,
         };
         let mut chunk = &buf[..n];
@@ -512,7 +482,7 @@ fn pump_output(mut reader: Box<dyn Read + Send>, pty: &Pty) {
         {
             // 클라이언트가 붙기 전에도 프로세스가 시작되도록 서버가 답한다 (DESIGN.md 4.5).
             if let Some(input) = lock(&pty.input).as_ref() {
-                let _ = input.try_send(CONPTY_DSR_REPLY.to_vec());
+                let _ = input.send(CONPTY_DSR_REPLY);
             }
             chunk = rest;
         }
@@ -520,28 +490,65 @@ fn pump_output(mut reader: Box<dyn Read + Send>, pty: &Pty) {
             continue;
         }
         let mut out = lock(&pty.output);
-        out.ring.push(chunk);
+        if let Screen::Live(screen) = &mut out.screen {
+            screen.feed(chunk);
+        }
         // 구독자가 없어도 오류가 아니다.
-        let _ = out.tx.send(Arc::from(chunk));
+        if let Some(tx) = &out.tx {
+            let _ = tx.send(Arc::from(chunk));
+        }
+    }
+}
+
+/// 쓰기 스레드로 가는 입력 큐. 조각 수([`INPUT_QUEUE`])와 아직 쓰지 않은 바이트 합([`INPUT_QUEUE_BYTES`])으로 막는다.
+#[derive(Clone)]
+struct InputQueue {
+    tx: SyncSender<Vec<u8>>,
+    /// 큐에 넣었지만 아직 다 쓰지 않은 바이트 합. 쓰기 스레드가 쓴 뒤 줄인다.
+    queued: Arc<AtomicUsize>,
+}
+
+impl InputQueue {
+    /// 기다리지 않고 넣는다. 넘치면 [`PtyError::InputBusy`].
+    fn send(&self, data: &[u8]) -> Result<(), PtyError> {
+        let len = data.len();
+        let reserved = self
+            .queued
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |q| {
+                (q + len <= INPUT_QUEUE_BYTES).then_some(q + len)
+            });
+        if reserved.is_err() {
+            return Err(PtyError::InputBusy);
+        }
+        self.tx.try_send(data.to_vec()).map_err(|e| {
+            self.queued.fetch_sub(len, Ordering::SeqCst);
+            match e {
+                TrySendError::Full(_) => PtyError::InputBusy,
+                TrySendError::Disconnected(_) => PtyError::Exited,
+            }
+        })
     }
 }
 
 /// PTY 입력을 쓰는 스레드를 띄우고 그 큐를 돌려준다. 큐가 닫히거나 쓰기가 실패하면 끝난다.
 /// 쓰기를 이 스레드 하나로 모아서, 막힌 쓰기가 부르는 쪽(WebSocket 연결)이나 다른 잠금을 붙잡지 않는다.
-fn start_writer(mut writer: Box<dyn Write + Send>) -> SyncSender<Vec<u8>> {
+fn start_writer(mut writer: Box<dyn Write + Send>) -> InputQueue {
     let (tx, rx) = sync_channel::<Vec<u8>>(INPUT_QUEUE);
+    let queued = Arc::new(AtomicUsize::new(0));
+    let written = queued.clone();
     std::thread::spawn(move || {
         for data in rx {
-            if writer
+            let ok = writer
                 .write_all(&data)
                 .and_then(|()| writer.flush())
-                .is_err()
-            {
+                .is_ok();
+            written.fetch_sub(data.len(), Ordering::SeqCst);
+            if !ok {
                 return;
             }
         }
     });
-    tx
+    InputQueue { tx, queued }
 }
 
 /// `PATH`에서 실행 파일을 찾는다. Windows는 `PATHEXT` 확장자를 붙여 본다.
@@ -598,130 +605,10 @@ mod tests {
     }
 
     #[test]
-    fn ring_keeps_only_latest_bytes() {
-        let mut r = RingBuffer::new(5);
-        assert!(r.is_empty());
-        r.push(b"abc");
-        r.push(b"defg");
-        assert_eq!(r.snapshot(), b"cdefg");
-        r.push(b"0123456789");
-        assert_eq!(r.snapshot(), b"56789");
-        assert_eq!(r.len(), 5);
-        r.push(b"");
-        assert_eq!(r.snapshot(), b"56789");
-    }
-
-    #[test]
-    fn replay_restores_modes_pushed_out_of_the_ring() {
-        // 대체 화면 시작 시퀀스(사용자가 켠 fullscreen 등)가 길어진 출력에 밀려나도 다시 붙으면 대체 화면·마우스 보고가 켜진다.
-        let mut r = RingBuffer::new(8);
-        r.push(b"\x1b[?1049h\x1b[?1006h");
-        r.push(b"\x1b[?10");
-        r.push(b"00h0123456789");
-        assert_eq!(r.snapshot(), b"23456789");
-        assert_eq!(r.replay(), b"\x1b[?1049h\x1b[?1000h\x1b[?1006h23456789");
-    }
-
-    #[test]
-    fn replay_uses_mode_at_ring_start_not_latest() {
-        // 링버퍼 안에서 켠 모드는 링버퍼가 다시 켜므로 앞에 붙이지 않는다. 안에서 끈 것도 그대로 재생된다.
-        let mut r = RingBuffer::new(16);
-        r.push(b"\x1b[?1049h");
-        assert_eq!(r.replay(), b"\x1b[?1049h", "아직 밀려나지 않았다");
-        r.push(b"abcdefgh\x1b[?1049l");
-        let snapshot = r.snapshot();
-        assert_eq!(
-            r.replay(),
-            [&b"\x1b[?1049h"[..], snapshot.as_slice()].concat()
-        );
-        assert!(r.snapshot().ends_with(b"\x1b[?1049l"));
-    }
-
-    /// 크기 표: 다시 그릴 때 그 크기로 그리도록 바이트 위치와 함께 준다.
-    #[test]
-    fn sizes_are_marked_at_byte_positions() {
-        let mut r = RingBuffer::new(64);
-        r.mark_size(120, 30);
-        r.push(b"aaaa");
-        r.mark_size(120, 41);
-        r.mark_size(120, 41); // 같은 크기는 한 번만
-        r.push(b"bb");
-        r.mark_size(100, 50);
-        let (bytes, sizes) = r.replay_with_sizes();
-        assert_eq!(bytes, b"aaaabb");
-        assert_eq!(
-            sizes,
-            vec![
-                SizeMark {
-                    offset: 0,
-                    cols: 120,
-                    rows: 30
-                },
-                SizeMark {
-                    offset: 4,
-                    cols: 120,
-                    rows: 41
-                },
-                SizeMark {
-                    offset: 6,
-                    cols: 100,
-                    rows: 50
-                },
-            ]
-        );
-    }
-
-    /// 밀려난 구간의 크기는 버리되, 버퍼 맨 앞 시점의 크기는 0 위치로 남긴다. 모드 복원 시퀀스만큼 민다.
-    #[test]
-    fn sizes_follow_the_ring_start_and_mode_prefix() {
-        let mut r = RingBuffer::new(8);
-        r.mark_size(80, 24);
-        r.push(b"\x1b[?1049h");
-        r.mark_size(80, 40);
-        r.push(b"0123");
-        r.mark_size(80, 60);
-        r.push(b"4567");
-        let (bytes, sizes) = r.replay_with_sizes();
-        let prefix = b"\x1b[?1049h".len();
-        assert_eq!(&bytes[..prefix], b"\x1b[?1049h");
-        assert_eq!(&bytes[prefix..], b"01234567");
-        assert_eq!(
-            sizes,
-            vec![
-                SizeMark {
-                    offset: 0,
-                    cols: 80,
-                    rows: 40
-                },
-                SizeMark {
-                    offset: prefix + 4,
-                    cols: 80,
-                    rows: 60
-                },
-            ]
-        );
-        assert_eq!(r.replay(), bytes, "replay는 같은 바이트");
-    }
-
-    #[test]
-    fn replay_without_dropped_modes_is_snapshot() {
-        let mut r = RingBuffer::new(4);
-        r.push(b"\x1b[31mhello");
-        assert_eq!(r.replay(), r.snapshot());
-    }
-
-    #[test]
     fn only_leading_dsr_is_stripped() {
         assert_eq!(strip_startup_dsr(b"\x1b[6nhello"), Some(&b"hello"[..]));
         assert_eq!(strip_startup_dsr(b"\x1b[6n"), Some(&b""[..]));
         assert_eq!(strip_startup_dsr(b"hi\x1b[6n"), None);
-    }
-
-    #[test]
-    fn ring_default_capacity_is_256k() {
-        let mut r = RingBuffer::new(RING_CAPACITY);
-        r.push(&vec![b'x'; RING_CAPACITY + 10]);
-        assert_eq!(r.len(), 256 * 1024);
     }
 
     fn shell(script: &str) -> (PathBuf, Vec<String>) {
@@ -913,7 +800,7 @@ mod tests {
         assert!(!exited.recv_timeout(WAIT).unwrap(), "죽인 프로세스는 실패");
     }
 
-    /// attach는 띄울 때 크기와 resize한 크기를 바이트 위치와 함께 준다.
+    /// attach는 지금 크기 하나를 맨 앞(0)에 준다. 띄울 때 크기, resize하면 그 크기.
     #[test]
     fn attach_reports_spawn_and_resize_sizes() {
         let dir = tempfile::tempdir().unwrap();
@@ -930,9 +817,14 @@ mod tests {
         );
         m.resize(tag, 120, 40).unwrap();
         let again = m.attach(tag).unwrap();
-        let last = again.sizes.last().unwrap();
-        assert_eq!((last.cols, last.rows), (120, 40));
-        assert!(last.offset <= again.backlog.len());
+        assert_eq!(
+            again.sizes,
+            [SizeMark {
+                offset: 0,
+                cols: 120,
+                rows: 40
+            }]
+        );
         m.kill(tag).unwrap();
         let _ = exited.recv_timeout(WAIT);
     }
@@ -1005,6 +897,77 @@ mod tests {
         drop(release);
     }
 
+    /// attach(그리고 다시 맞추기, 같은 함수)의 화면에는 많은 출력 뒤에도 앞서 밀려난 줄이 남아 있다.
+    /// 긴 대화를 다시 열어도 앞 내용을 올려 볼 수 있어야 한다. 상한(1 MiB, DESIGN.md 4.5)을 넘으면
+    /// 가장 오래된 줄만 빠지고 최근 1 MiB는 빈틈없이 남는다.
+    #[test]
+    fn attach_snapshot_keeps_earlier_scrollback_after_lots_of_output() {
+        use crate::term_screen::HISTORY_BYTES;
+        const LINES: usize = 80_000;
+        let m = PtyManager::default();
+        let (tag, pty) = fake_pty(
+            &m,
+            Box::new(SlowCloseMaster {
+                entered: mpsc::channel().0,
+                release: Mutex::new(mpsc::channel().1),
+            }),
+        );
+        let line = |i: usize| format!("history line {i:06}\r\n");
+        assert!(
+            LINES * line(0).len() > HISTORY_BYTES * 3 / 2,
+            "상한을 넘긴다"
+        );
+        if let Screen::Live(screen) = &mut lock(&pty.output).screen {
+            for i in 0..LINES {
+                screen.feed(line(i).as_bytes());
+            }
+            assert!(screen.history_bytes() <= HISTORY_BYTES);
+            assert!(screen.history_bytes() > HISTORY_BYTES - line(0).len());
+        }
+        let text = String::from_utf8_lossy(&m.attach(tag).unwrap().backlog).into_owned();
+        let first = text.find("history line ").expect("남은 줄");
+        let earliest: usize = text[first + "history line ".len()..][..6].parse().unwrap();
+        assert!(earliest > 0, "가장 오래된 줄은 빠진다");
+        // 남은 가장 오래된 줄부터 마지막 줄까지 빠짐없이 있다(최근 1 MiB 남짓).
+        assert_eq!(text.matches("history line ").count(), LINES - earliest);
+        assert!(text.contains(&line(earliest)));
+        assert!(text.contains(&format!("history line {:06}", LINES - 1)));
+        assert!((LINES - earliest) * line(0).len() >= HISTORY_BYTES);
+    }
+
+    /// 입력 큐는 조각 수만이 아니라 바이트 합으로도 막는다 (조각 256개 × 8 MiB = 2 GiB가 쌓일 수 있었다).
+    /// 쓴 만큼은 다시 들어간다.
+    #[test]
+    fn input_queue_is_bounded_by_bytes() {
+        let m = PtyManager::default();
+        let (tag, pty) = fake_pty(
+            &m,
+            Box::new(SlowCloseMaster {
+                entered: mpsc::channel().0,
+                release: Mutex::new(mpsc::channel().1),
+            }),
+        );
+        let (entered_tx, entered) = mpsc::channel();
+        let (release, release_rx) = mpsc::channel::<()>();
+        *lock(&pty.input) = Some(start_writer(Box::new(StuckWriter {
+            entered: entered_tx,
+            release: release_rx,
+        })));
+        m.write(tag, b"first").unwrap();
+        entered.recv_timeout(WAIT).unwrap();
+        let half = vec![b'x'; INPUT_QUEUE_BYTES / 2];
+        m.write(tag, &half).unwrap();
+        assert!(matches!(m.write(tag, &half), Err(PtyError::InputBusy)));
+        m.write(tag, b"small").unwrap();
+
+        drop(release);
+        let start = Instant::now();
+        while m.write(tag, &half).is_err() {
+            assert!(start.elapsed() < WAIT, "쓴 만큼 자리가 나야 한다");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     /// `parent`의 자식 중 `name` 프로세스 id (PowerShell CIM 조회).
     #[cfg(windows)]
     fn child_pid(parent: u32, name: &str) -> Option<u32> {
@@ -1067,6 +1030,106 @@ mod tests {
         }
     }
 
+    /// 버릴 때 `release`가 닫힐 때까지 막히는 master (Windows 24H2 전 ClosePseudoConsole처럼).
+    struct SlowCloseMaster {
+        entered: mpsc::Sender<()>,
+        release: Mutex<mpsc::Receiver<()>>,
+    }
+
+    impl Drop for SlowCloseMaster {
+        fn drop(&mut self) {
+            let _ = self.entered.send(());
+            let _ = lock(&self.release).recv();
+        }
+    }
+
+    impl MasterPty for SlowCloseMaster {
+        fn resize(&self, _: PtySize) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn get_size(&self) -> anyhow::Result<PtySize> {
+            Ok(PtySize::default())
+        }
+        fn try_clone_reader(&self) -> anyhow::Result<Box<dyn Read + Send>> {
+            anyhow::bail!("fake")
+        }
+        fn take_writer(&self) -> anyhow::Result<Box<dyn Write + Send>> {
+            anyhow::bail!("fake")
+        }
+        #[cfg(unix)]
+        fn process_group_leader(&self) -> Option<i32> {
+            None
+        }
+        #[cfg(unix)]
+        fn as_raw_fd(&self) -> Option<i32> {
+            None
+        }
+        #[cfg(unix)]
+        fn tty_name(&self) -> Option<PathBuf> {
+            None
+        }
+    }
+
+    #[derive(Debug)]
+    struct NoopKiller;
+
+    impl ChildKiller for NoopKiller {
+        fn kill(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn clone_killer(&self) -> Box<dyn ChildKiller + Send + Sync> {
+            Box::new(NoopKiller)
+        }
+    }
+
+    /// 프로세스 없이 관리자에 넣은 PTY.
+    fn fake_pty(m: &PtyManager, master: Box<dyn MasterPty + Send>) -> (Uuid, Arc<Pty>) {
+        let tag = Uuid::new_v4();
+        let (tx, _) = broadcast::channel(LIVE_CAPACITY);
+        let pty = Arc::new(Pty {
+            output: Mutex::new(Output {
+                screen: Screen::Live(Box::new(TermScreen::new(80, 24))),
+                tx: Some(tx),
+            }),
+            master: Mutex::new(Some(master)),
+            input: Mutex::new(None),
+            killer: Mutex::new(Box::new(NoopKiller)),
+            pid: None,
+        });
+        lock(&m.shared.ptys).insert(tag, pty.clone());
+        (tag, pty)
+    }
+
+    /// 의사 콘솔을 닫는 동안(출력이 다 빠질 때까지 막힐 수 있다) master 잠금을 쥐지 않는다.
+    /// 쥐면 `stats`·`remove`가 전체 PTY 목록 잠금을 쥔 채 기다려 모든 입력·attach가 멈춘다.
+    #[test]
+    fn closing_the_console_does_not_hold_locks() {
+        let m = Arc::new(PtyManager::default());
+        let (entered_tx, entered) = mpsc::channel();
+        let (release, release_rx) = mpsc::channel::<()>();
+        let (tag, pty) = fake_pty(
+            &m,
+            Box::new(SlowCloseMaster {
+                entered: entered_tx,
+                release: Mutex::new(release_rx),
+            }),
+        );
+        std::thread::spawn(move || pty.close());
+        entered
+            .recv_timeout(WAIT)
+            .expect("master를 버리기 시작해야 한다");
+
+        let (done_tx, done) = mpsc::channel();
+        let worker = m.clone();
+        std::thread::spawn(move || {
+            let s = worker.stats();
+            let _ = done_tx.send((s.exited, worker.remove(tag)));
+        });
+        let got = done.recv_timeout(Duration::from_secs(5));
+        drop(release);
+        assert_eq!(got.expect("stats·remove가 닫기를 기다렸다"), (1, true));
+    }
+
     /// 오래 켜 두기 (DESIGN.md M6.7): 끝난 PTY는 상한까지만 남고 먼저 끝난 것부터 빠진다.
     #[test]
     fn exited_ptys_are_capped_oldest_first() {
@@ -1087,6 +1150,32 @@ mod tests {
         assert_eq!(m.terminal_count(), 2);
         // 남은 것은 마지막 화면을 그대로 볼 수 있다.
         assert!(m.attach(tags[3]).is_ok());
+    }
+
+    /// 출력이 다 오면 실시간 채널을 닫는다. 붙어 있던 구독도, 끝난 뒤 attach한 구독도 `Closed`로 끝난다
+    /// (전달 작업이 끝난 PTY를 붙잡고 남지 않게).
+    #[test]
+    fn live_channel_closes_when_output_ends() {
+        use tokio::sync::broadcast::error::TryRecvError;
+        let dir = tempfile::tempdir().unwrap();
+        let m = PtyManager::default();
+        let (program, args) = shell("echo bye");
+        let (tag, exited) = spawn(&m, spec(program, args, dir.path()));
+        let mut att = m.attach(tag).unwrap();
+        assert!(exited.recv_timeout(WAIT).unwrap());
+        let start = Instant::now();
+        loop {
+            match att.live.try_recv() {
+                Err(TryRecvError::Closed) => break,
+                Ok(_) | Err(TryRecvError::Lagged(_)) => {}
+                Err(TryRecvError::Empty) => {
+                    assert!(start.elapsed() < WAIT, "실시간 채널이 닫히지 않았다");
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
+        }
+        let mut late = m.attach(tag).unwrap();
+        assert!(matches!(late.live.try_recv(), Err(TryRecvError::Closed)));
     }
 
     #[test]

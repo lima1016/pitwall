@@ -8,6 +8,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import '../api/runtime.dart';
 import '../settings/app_settings.dart';
 import 'notify_rules.dart';
@@ -20,9 +22,12 @@ File? configFile(Map<String, String> env) {
   return File('${runtime.parent.path}${sep}config.toml');
 }
 
+/// 이 프로세스 환경의 앱 설정과 config.toml. 한 번 만들어 두고 읽은 내용 캐시를 같이 쓴다.
+final _envStore = SettingsStore.forEnvironment();
+final _envConfig = configFile(Platform.environment);
+
 /// 이 프로세스 환경 기준으로 읽는다 (앱 설정 + config.toml).
-NotifyPrefs readNotifyPrefsFromEnvironment() =>
-    effectiveNotifyPrefs(SettingsStore.forEnvironment(), configFile(Platform.environment));
+NotifyPrefs readNotifyPrefsFromEnvironment() => effectiveNotifyPrefs(_envStore, _envConfig);
 
 /// 실제로 쓰는 값: 앱 설정 > config.toml > 기본(켬). 알릴 때마다 다시 읽어 바꾼 값이 바로 적용된다.
 NotifyPrefs effectiveNotifyPrefs(SettingsStore store, File? config) {
@@ -35,11 +40,24 @@ NotifyPrefs effectiveNotifyPrefs(SettingsStore store, File? config) {
   );
 }
 
+/// 마지막으로 읽은 config.toml. 수정 시각·크기가 같으면 다시 읽지 않는다(알림마다 불린다).
+({String path, (DateTime, int) stamp, NotifyPrefs prefs})? _configCache;
+
+/// config.toml을 실제로 읽은 횟수(테스트용).
+@visibleForTesting
+int debugNotifyConfigReads = 0;
+
 NotifyPrefs readNotifyPrefs(File? file) {
   if (file == null) return NotifyPrefs.defaults;
   try {
-    if (!file.existsSync()) return NotifyPrefs.defaults;
-    return parseNotifyPrefs(utf8.decode(file.readAsBytesSync()));
+    final st = file.statSync();
+    if (st.type == FileSystemEntityType.notFound) return NotifyPrefs.defaults;
+    final stamp = (st.modified, st.size);
+    if (_configCache case final c? when c.path == file.path && c.stamp == stamp) return c.prefs;
+    debugNotifyConfigReads++;
+    final prefs = parseNotifyPrefs(utf8.decode(file.readAsBytesSync()));
+    _configCache = (path: file.path, stamp: stamp, prefs: prefs);
+    return prefs;
   } on Object {
     return NotifyPrefs.defaults;
   }

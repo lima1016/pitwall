@@ -19,9 +19,9 @@ void main() {
     test('서버 이름이 있으면 그 이름, 없거나 비었으면 자동 이름', () {
       expect(parse('로그인 고치기').name, '로그인 고치기');
       expect(parse('로그인 고치기').customName, '로그인 고치기');
-      expect(parse('로그인 고치기').autoName, 'pitwall · abcdef12');
+      expect(parse('로그인 고치기').autoName, 'pitwall');
       for (final v in [null, '', '   ', 5]) {
-        expect(parse(v).name, 'pitwall · abcdef12', reason: '$v');
+        expect(parse(v).name, 'pitwall', reason: '$v');
         expect(parse(v).customName, isNull, reason: '$v');
       }
     });

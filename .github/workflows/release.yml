@@ -1,6 +1,7 @@
 name: Release
 
-# v* 태그를 push하면 Windows 앱(Flutter) + 서버(pitwall.exe)를 zip으로 묶어 GitHub Release에 올린다.
+# v* 태그를 push하면 Windows 앱(Flutter) + 서버(pitwall.exe) + hook 전용 작은 exe(pitwall-hook.exe, DESIGN.md 4.1)를
+# zip으로 묶어 GitHub Release에 올린다.
 # 설치: install.ps1 (README "Install")
 # 수동 실행은 artifact로만 올린다. mode=profile이면 앱을 profile로 빌드한다(측정용, DESIGN.md M6.7).
 # 코드 서명(DESIGN.md "코드 서명"): 저장소 변수 SIGNPATH_ORGANIZATION_ID가 있고 태그 릴리스일 때만
@@ -43,18 +44,30 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      # 앱은 zip 안 pitwall_app.exe 버전(pubspec)이 태그와 같아야 업데이트를 받는다(DESIGN.md M6.8).
+      # 버전을 올리지 않고 태그를 밀면 사용자 PC가 아니라 여기서 멈춘다. 세 곳이 같은지는 앱 테스트가 본다.
+      - name: tag matches versions
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME.Substring(1)
+          $cargo = [regex]::Match((Get-Content -Raw Cargo.toml), '(?ms)^\[workspace\.package\].*?^version\s*=\s*"([^"]+)"').Groups[1].Value
+          $pub = [regex]::Match((Get-Content -Raw app/pubspec.yaml), '(?m)^version:\s*([0-9.]+)\+').Groups[1].Value
+          if ($tag -ne $cargo -or $tag -ne $pub) { throw "tag $tag != Cargo.toml $cargo / pubspec $pub" }
       - uses: dtolnay/rust-toolchain@stable
       # 캐시 저장은 main에서만. 태그·수동 실행은 main 캐시를 읽기만 한다(태그 캐시는 다음 태그가 못 읽는다).
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: server build
-        run: cargo build --release -p pitwall-cli
+        run: cargo build --release -p pitwall-cli -p pitwall-hook
       - uses: actions/upload-artifact@v4
         if: github.ref != 'refs/heads/main'
         with:
           name: server
-          path: target/release/pitwall.exe
+          path: |
+            target/release/pitwall.exe
+            target/release/pitwall-hook.exe
           if-no-files-found: error
           retention-days: 1
 
@@ -85,7 +98,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
-      # 앱 Runner 폴더 내용과 pitwall.exe를 dist\pitwall 한곳에 받는다.
+      # 앱 Runner 폴더 내용과 pitwall.exe·pitwall-hook.exe를 dist\pitwall 한곳에 받는다.
       - uses: actions/download-artifact@v4
         with:
           name: app
@@ -99,7 +112,7 @@ jobs:
         shell: pwsh
         run: |
           $out = "dist\pitwall"
-          foreach ($exe in "pitwall.exe", "pitwall_app.exe") {
+          foreach ($exe in "pitwall.exe", "pitwall-hook.exe", "pitwall_app.exe") {
             if (-not (Test-Path "$out\$exe")) { throw "$exe missing" }
           }
           # VC++ 런타임을 같이 넣어 재배포 패키지 없는 PC에서도 실행되게 한다.
@@ -134,6 +147,7 @@ jobs:
       - name: use signed files
         if: steps.unsigned.outcome == 'success'
         shell: pwsh
+        # TODO(서명 켤 때): SignPath artifact 설정과 아래 목록에 pitwall-hook.exe를 넣는다. 지금 넣으면 설정에 없어 릴리스가 멈춘다.
         run: |
           foreach ($exe in "pitwall.exe", "pitwall_app.exe") {
             $sig = Get-AuthenticodeSignature "dist\signed\$exe"
@@ -195,8 +209,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
+          # 앱의 새 기능 카드와 같은 문장(app/assets/release_notes.json)을 영어, 한국어 단락으로 맨 위에, PR 목록은 그 아래에.
+          $ver = "${{ github.ref_name }}".Substring(1)
+          $all = Get-Content -Raw -Encoding utf8 app/assets/release_notes.json | ConvertFrom-Json
+          $rel = $all | Where-Object { $_.version -eq $ver }
+          if (-not $rel) { throw "no notes for $ver in app/assets/release_notes.json" }
+          $md = @()
+          foreach ($lang in 'en', 'ko') {
+            $feat = if ($lang -eq 'en') { "## What's new" } else { '## 새 기능' }
+            $fix = if ($lang -eq 'en') { '## Fixes' } else { '## 고침' }
+            if (@($rel.features).Count) { $md += $feat; @($rel.features) | ForEach-Object { $md += "- $($_.$lang)" }; $md += '' }
+            if (@($rel.fixes).Count) { $md += $fix; @($rel.fixes) | ForEach-Object { $md += "- $($_.$lang)" }; $md += '' }
+          }
+          $notes = Join-Path $env:RUNNER_TEMP "release-notes.md"
+          Set-Content -Encoding utf8 $notes ($md -join "`n")
           gh release create "${{ github.ref_name }}" dist\pitwall-windows-x64.zip dist\pitwall-windows-x64.zip.sha256 dist\pitwall-windows-x64.zip.sig `
-            --title "pitwall ${{ github.ref_name }}" --generate-notes
+            --title "pitwall ${{ github.ref_name }}" --notes-file $notes --generate-notes
 
       - name: upload artifact (manual runs)
         if: "!startsWith(github.ref, 'refs/tags/v')"

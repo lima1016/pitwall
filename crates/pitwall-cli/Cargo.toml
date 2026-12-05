@@ -21,11 +21,13 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock", "s
 clap = { version = "4.6.7", features = ["derive"] }
 getrandom = "0.4.3"
 pitwall-core = { path = "../pitwall-core" }
+# hook·statusline 클라이언트. 작은 `pitwall-hook.exe`와 같은 코드 (DESIGN.md 4.1).
+pitwall-hook = { path = "../pitwall-hook" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 similar = "3.2.1"
 thiserror = "2.0.21"
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "signal", "time"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 tungstenite = { version = "0.29.0", default-features = false, features = ["handshake"] }

@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pitwall_app/api/types.dart' show PlanUsage;
 import 'package:pitwall_app/i18n/en.dart';
 import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/i18n/strings.dart';
@@ -18,11 +19,12 @@ import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/common.dart' show Segmented;
+import 'package:pitwall_app/ui/diag_controls.dart' show diagUnlock;
 import 'package:pitwall_app/ui/settings_dialog.dart';
 
 import '../pet/fakes.dart' show FakeBoard;
 import '../pet/pet_widget_test.dart' show MemoryStore;
-import '../widget_test.dart' show FakeController, FakeSupervisor, paletteOf, projects, pumpApp;
+import '../widget_test.dart' show FakeController, paletteOf, projects, pumpApp;
 import 'language_test.dart' show expectClean, hangulTexts;
 
 void main() {
@@ -56,9 +58,11 @@ void main() {
     await openSettings(tester);
     expect(find.byType(SettingsDialog), findsOneWidget);
     expect(find.byKey(const ValueKey('settings-nav-update')), findsNothing);
-    for (final label in [ko.settingsGeneral, ko.settingsClaude, ko.settingsNotify, ko.settingsServer, ko.settingsAccounts]) {
+    for (final label in [ko.settingsGeneral, ko.settingsClaude, ko.settingsNotify, ko.settingsAccounts]) {
       expect(find.descendant(of: find.byKey(const ValueKey('settings-nav')), matching: find.text(label)), findsOneWidget);
     }
+    // 바꿀 것이 없던 서버 칸은 없다.
+    expect(find.byKey(const ValueKey('settings-nav-server')), findsNothing);
     expect(find.text(ko.themeLabel), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
@@ -79,19 +83,16 @@ void main() {
     await section(tester, SettingsSection.notify);
     expect(find.text(ko.settingsNotifyDesc), findsOneWidget);
     expect(find.byKey(const ValueKey('settings-group-notify')), findsOneWidget);
-    await section(tester, SettingsSection.server);
-    expect(find.text(ko.settingsServerDesc), findsOneWidget);
-    expect(find.byKey(const ValueKey('settings-group-server')), findsOneWidget);
   });
 
   testWidgets('고른 칸은 brand 막대로 표시된다', (tester) async {
     await pumpApp(tester);
     await openSettings(tester);
     expect(find.byKey(const ValueKey('settings-nav-mark-general')), findsOneWidget);
-    expect(find.byKey(const ValueKey('settings-nav-mark-server')), findsNothing);
-    await section(tester, SettingsSection.server);
+    expect(find.byKey(const ValueKey('settings-nav-mark-notify')), findsNothing);
+    await section(tester, SettingsSection.notify);
     expect(find.byKey(const ValueKey('settings-nav-mark-general')), findsNothing);
-    expect(find.byKey(const ValueKey('settings-nav-mark-server')), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings-nav-mark-notify')), findsOneWidget);
   });
 
   testWidgets('상단 바에는 테마·언어 전환과 펫 버튼이 없다', (tester) async {
@@ -158,7 +159,8 @@ void main() {
     await openSettings(tester);
     expect(find.byKey(const ValueKey('settings-nav-pet')), findsNothing);
     expect(SettingsSection.values.map((s) => s.name), isNot(contains('pet')));
-    for (final s in SettingsSection.values.where((s) => s != SettingsSection.update)) {
+    // 개발자 칸은 버전을 10번 눌러야 보인다 (diag_controls_test).
+    for (final s in SettingsSection.values.where((s) => s != SettingsSection.update && s != SettingsSection.developer)) {
       await section(tester, s);
       expect(find.descendant(of: find.byType(SettingsDialog), matching: find.byType(PetSettingsPane)), findsNothing);
     }
@@ -200,32 +202,16 @@ void main() {
     expect(effectiveNotifyPrefs(store, config).needsPermission, isTrue);
   });
 
-  testWidgets('서버: 연결 안 됨이면 주소·버전 대신 안내, 앱을 닫으면 서버가 어떻게 되는지', (tester) async {
-    final sup = FakeSupervisor();
-    addTearDown(sup.dispose);
-    await pumpApp(tester);
-    final context = tester.element(find.byKey(const ValueKey('topbar-settings')));
-    showSettingsDialog(context, controller: FakeController(), theme: ThemeController(SettingsStore(null)), supervisor: sup);
-    await tester.pumpAndSettle();
-    await section(tester, SettingsSection.server);
-    expect(find.text(ko.settingsServerAddress), findsOneWidget);
-    expect(find.text(ko.settingsNotConnected), findsOneWidget);
-    expect(find.text(ko.settingsServerOnClose), findsOneWidget);
-    expect(find.text(ko.settingsServerKeeps), findsOneWidget);
-    expect(find.text(ko.settingsServerKeepsHint), findsOneWidget);
-  });
-
-  testWidgets('서버: 앱이 켠 서버면 "서버도 같이 꺼짐"과 세션이 있으면 묻는다는 안내', (tester) async {
-    final sup = _OwnedSupervisor();
-    addTearDown(sup.dispose);
-    await pumpApp(tester);
-    final context = tester.element(find.byKey(const ValueKey('topbar-settings')));
-    showSettingsDialog(context, controller: FakeController(), theme: ThemeController(SettingsStore(null)), supervisor: sup);
-    await tester.pumpAndSettle();
-    await section(tester, SettingsSection.server);
-    expect(find.text(ko.settingsServerStops), findsOneWidget);
-    expect(find.text(ko.settingsServerStopsHint), findsOneWidget);
-    expect(find.text(ko.settingsServerKeeps), findsNothing);
+  testWidgets('개발자 칸: 서버가 받은 statusLine 키 이름(값 없음), 없으면 "아직 없음"', (tester) async {
+    diagUnlock.unlocked = true;
+    addTearDown(() => diagUnlock.unlocked = false);
+    final c = await pumpApp(tester);
+    await openSettings(tester);
+    await section(tester, SettingsSection.developer);
+    expect(find.descendant(of: find.byKey(const ValueKey('diag-status-fields')), matching: find.text(ko.diagStatusNone)), findsOneWidget);
+    c.usage.value = const PlanUsage(fields: ['rate_limits', 'rate_limits.five_hour', 'session_id']);
+    await tester.pump();
+    expect(find.text('rate_limits\nrate_limits.five_hour\nsession_id'), findsOneWidget);
   });
 
   testWidgets('연결된 계정: 서버에 연결되지 않으면 안내만 (화면은 accounts_section_test)', (tester) async {
@@ -258,6 +244,8 @@ void main() {
             addTearDown(c.dispose);
             c.board.replace(projects, const []);
             c.debugSet(status: ConnectionStatus.open);
+            diagUnlock.unlocked = true; // 개발자 칸도 넘치지 않는지 본다.
+            addTearDown(() => diagUnlock.unlocked = false);
             await tester.pumpWidget(PitwallApp(controller: c, theme: t, language: lc, pet: pet));
             await openSettings(tester);
             // 업데이트 칸은 업데이트 컨트롤러가 있어야 보인다 (넘침은 update_ui_test가 본다).
@@ -271,12 +259,6 @@ void main() {
       }
     }
   });
-}
-
-/// 이번 실행에서 앱이 서버를 켠 경우.
-class _OwnedSupervisor extends FakeSupervisor {
-  @override
-  bool get ownsServer => true;
 }
 
 /// 알림 켬/끔을 메모리에만 두는 앱 설정.

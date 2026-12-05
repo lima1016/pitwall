@@ -45,7 +45,7 @@ pub fn is_within(child: &Path, parent: &Path) -> bool {
     is_within_key(&compare_key(child), &compare_key(parent))
 }
 
-fn is_within_key(child: &str, parent: &str) -> bool {
+pub(crate) fn is_within_key(child: &str, parent: &str) -> bool {
     child == parent
         || child
             .strip_prefix(parent)
@@ -141,9 +141,102 @@ pub fn claude_projects_dir() -> Option<PathBuf> {
     projects_dir_from(std::env::var_os("CLAUDE_CONFIG_DIR"), home_dir())
 }
 
+/// 심볼릭 링크이거나 (Windows) 재분석 지점(정션 포함)이면 true. `md`는 링크를 따라가지 않고
+/// 얻은 값(`symlink_metadata`, `DirEntry::metadata`)이어야 한다.
+pub fn is_link(md: &std::fs::Metadata) -> bool {
+    md.file_type().is_symlink() || is_reparse_point(md)
+}
+
+#[cfg(windows)]
+fn is_reparse_point(md: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    md.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
+#[cfg(not(windows))]
+fn is_reparse_point(_md: &std::fs::Metadata) -> bool {
+    false
+}
+
+/// `dir` 아래(자신 제외)에 링크·재분석 지점이 하나라도 있는지. 링크를 따라가지 않고 찾으면 바로
+/// 멈춘다. 다 훑지 못하면(읽을 수 없는 폴더·항목) 있다고 보고 `true`.
+pub fn contains_link(dir: &Path) -> bool {
+    contains_link_within(dir, usize::MAX)
+}
+
+/// [`contains_link`]와 같되 항목을 `budget`개까지만 본다. 넘으면 다 훑지 못한 것으로 보고 `true`
+/// (목록을 그릴 때 `node_modules` 같은 큰 폴더를 끝까지 훑지 않게, 판단은 막는 쪽으로).
+pub fn contains_link_within(dir: &Path, budget: usize) -> bool {
+    let mut left = budget;
+    link_walk(dir, &mut left)
+}
+
+fn link_walk(dir: &Path, left: &mut usize) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return true;
+    };
+    for entry in entries {
+        let Some(rest) = left.checked_sub(1) else {
+            return true;
+        };
+        *left = rest;
+        let Ok(entry) = entry else {
+            return true;
+        };
+        let Ok(md) = entry.metadata() else {
+            return true;
+        };
+        if is_link(&md) || (md.is_dir() && link_walk(&entry.path(), left)) {
+            return true;
+        }
+    }
+    false
+}
+
+/// 테스트용 링크: unix는 심볼릭 링크, Windows는 정션(`mklink /J`, 권한 필요 없음).
+#[cfg(test)]
+pub(crate) fn make_link(target: &Path, link: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    {
+        let out = std::process::Command::new("cmd")
+            .arg("/C")
+            .arg("mklink")
+            .arg("/J")
+            .arg(link)
+            .arg(target)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "mklink /J failed");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 정해진 항목 수 안에 다 훑지 못하면 링크가 있다고 본다(막는 쪽).
+    #[test]
+    fn bounded_link_scan_fails_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let deep = dir.path().join("node_modules").join("pkg");
+        std::fs::create_dir_all(&deep).unwrap();
+        for i in 0..10 {
+            std::fs::write(deep.join(format!("f{i}.js")), "x").unwrap();
+        }
+        assert!(!contains_link(dir.path()));
+        assert!(!contains_link_within(dir.path(), 12));
+        assert!(
+            contains_link_within(dir.path(), 11),
+            "12개를 다 보지 못했다"
+        );
+
+        let outside = tempfile::tempdir().unwrap();
+        make_link(outside.path(), &dir.path().join("node_modules").join("dep"));
+        assert!(contains_link_within(dir.path(), 1000));
+    }
 
     #[test]
     fn windows_keys_ignore_case_and_separators() {

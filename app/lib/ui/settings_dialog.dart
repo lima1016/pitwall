@@ -1,5 +1,5 @@
 // 설정 창. 상단 바 ⚙에서 연다.
-// 왼쪽 목록 [일반] [Claude Code] [알림] [서버] [연결된 계정] [업데이트], 오른쪽 내용(칸 제목·설명 + 묶음 카드).
+// 왼쪽 목록 [일반] [Claude Code] [알림] [연결된 계정] [업데이트], 오른쪽 내용(칸 제목·설명 + 묶음 카드).
 // 목록 맨 아래에는 늘 앱 버전이 있다. 바꾸면 바로 적용·저장된다. 모양은 8.1 "설정 창 개편", "설정 창 칸 나누기".
 // 펫 설정은 여기 없고 사이드바 아래쪽 줄의 펫 빠른 패널에 있다 (8.1 "펫 (앱)" 빠른 패널, #30).
 // 알림 켬/끔은 앱 설정(`app_settings.json`)에 저장한다. config.toml은 읽기만 한다. 연결된 계정은 accounts_section.dart (M6.5).
@@ -8,44 +8,49 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
-import '../api/client.dart' show ServerHealth;
 import '../api/jira_types.dart';
 import '../i18n/strings.dart';
 import '../notify/notify_prefs.dart';
 import '../notify/notify_rules.dart' show NotifyPrefs;
-import '../server/supervisor.dart';
 import '../settings/app_settings.dart';
 import '../state/board_controller.dart';
 import '../theme/tokens.dart';
 import '../update/installer.dart';
+import '../update/release_notes.dart';
 import '../update/update_controller.dart';
 import '../update/version.dart';
 import 'accounts_section.dart';
 import 'common.dart';
+import 'diag_controls.dart';
 import 'hooks_connect.dart';
 import 'update_dialog.dart';
+import 'whats_new.dart';
 
-enum SettingsSection { general, claude, notify, server, accounts, update }
+enum SettingsSection { general, claude, notify, accounts, update, developer }
 
 Future<void> showSettingsDialog(
   BuildContext context, {
   required BoardController controller,
   required ThemeController theme,
   LanguageController? language,
-  ServerSupervisor? supervisor,
   UpdateController? update,
   File? notifyFile,
   SettingsStore? settings,
+  WhatsNew? whatsNew,
+  SettingsSection? section,
+  Set<String>? expandVersions,
 }) => showDialog<void>(
   context: context,
   builder: (_) => SettingsDialog(
     controller: controller,
     theme: theme,
     language: language,
-    supervisor: supervisor,
     update: update,
     notifyFile: notifyFile ?? configFile(Platform.environment),
     settings: settings,
+    whatsNew: whatsNew,
+    section: section,
+    expandVersions: expandVersions,
   ),
 );
 
@@ -55,19 +60,18 @@ class SettingsDialog extends StatefulWidget {
     required this.controller,
     required this.theme,
     this.language,
-    this.supervisor,
     this.update,
     this.notifyFile,
     this.settings,
+    this.whatsNew,
+    this.section,
+    this.expandVersions,
   });
   final BoardController controller;
   final ThemeController theme;
 
   /// 없으면(테스트 셸) 언어 줄이 없다.
   final LanguageController? language;
-
-  /// 없으면 "이 앱이 띄운 서버"는 아니요.
-  final ServerSupervisor? supervisor;
 
   /// 앱 안 업데이트 (DESIGN.md M6.6). 없으면(테스트 셸) 업데이트 줄이 없다.
   final UpdateController? update;
@@ -78,54 +82,62 @@ class SettingsDialog extends StatefulWidget {
   /// 알림 켬/끔을 저장할 앱 설정. 없으면(테스트 셸) 화면에서만 바뀌고 저장하지 않는다.
   final SettingsStore? settings;
 
+  /// 업데이트 칸 아래 새 기능 기록과, 안 본 새 기능 점 (DESIGN.md M6.6 "새 기능"). 없으면 둘 다 없다.
+  final WhatsNew? whatsNew;
+
+  /// 처음 열 칸. 없으면 일반.
+  final SettingsSection? section;
+
+  /// 새 기능 카드 [모두 보기]로 열 때 펼칠 버전. 있으면 기록까지 내려간다.
+  final Set<String>? expandVersions;
+
   @override
   State<SettingsDialog> createState() => _SettingsDialogState();
 }
 
 class _SettingsDialogState extends State<SettingsDialog> {
-  SettingsSection _section = SettingsSection.general;
-  Future<ServerHealth>? _health;
+  late SettingsSection _section = widget.section ?? SettingsSection.general;
   late final SettingsStore _store = widget.settings ?? SettingsStore(null);
   late NotifyPrefs _notifyPrefs = effectiveNotifyPrefs(_store, widget.notifyFile);
 
   /// 업데이트 컨트롤러가 없으면(테스트 셸) 업데이트 칸은 없다.
   List<SettingsSection> get _sections => [
     for (final s in SettingsSection.values)
-      if (s != SettingsSection.update || widget.update != null) s,
+      if ((s != SettingsSection.update || widget.update != null) && (s != SettingsSection.developer || diagUnlock.unlocked)) s,
   ];
 
   String _label(SettingsSection s) => switch (s) {
     SettingsSection.general => L.settingsGeneral,
     SettingsSection.claude => L.settingsClaude,
     SettingsSection.notify => L.settingsNotify,
-    SettingsSection.server => L.settingsServer,
     SettingsSection.accounts => L.settingsAccounts,
     SettingsSection.update => L.settingsUpdate,
+    SettingsSection.developer => L.settingsDeveloper,
   };
 
   IconData _icon(SettingsSection s) => switch (s) {
     SettingsSection.general => Icons.tune,
     SettingsSection.claude => Icons.terminal,
     SettingsSection.notify => Icons.notifications_none,
-    SettingsSection.server => Icons.dns_outlined,
     SettingsSection.accounts => Icons.link,
     SettingsSection.update => Icons.system_update_alt,
+    SettingsSection.developer => Icons.bug_report_outlined,
   };
 
   String _desc(SettingsSection s) => switch (s) {
     SettingsSection.general => L.settingsGeneralDesc,
     SettingsSection.claude => L.settingsClaudeDesc,
     SettingsSection.notify => L.settingsNotifyDesc,
-    SettingsSection.server => L.settingsServerDesc,
     SettingsSection.accounts => L.settingsAccountsDesc,
     SettingsSection.update => L.settingsUpdateDesc,
+    SettingsSection.developer => L.settingsDeveloperDesc,
   };
 
-  void _select(SettingsSection s) => setState(() {
-    _section = s;
-    // 서버 칸을 열 때 한 번 버전을 묻는다.
-    if (s == SettingsSection.server) _health = widget.controller.api?.health();
-  });
+  void _select(SettingsSection s) {
+    setState(() => _section = s);
+    // 업데이트 칸을 열면 새 기능을 본 것이다 (카드·점이 사라진다).
+    if (s == SettingsSection.update) widget.whatsNew?.dismiss();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -200,12 +212,20 @@ class _SettingsDialogState extends State<SettingsDialog> {
                   ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
-                    child: Text(
-                      L.settingsVersionFooter(appVersion),
-                      key: const ValueKey('settings-nav-version'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: F.code(size: 11, color: p.faint),
+                    // 10번 이어 누르면 [개발자] 탭이 생긴다 (lib/ui/diag_controls.dart).
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {
+                        final was = diagUnlock.unlocked;
+                        if (diagUnlock.tap(DateTime.now()) && !was) _select(SettingsSection.developer);
+                      },
+                      child: Text(
+                        L.settingsVersionFooter(appVersion),
+                        key: const ValueKey('settings-nav-version'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: F.code(size: 11, color: p.faint),
+                      ),
                     ),
                   ),
                 ],
@@ -244,9 +264,9 @@ class _SettingsDialogState extends State<SettingsDialog> {
       SettingsSection.general => _general(),
       SettingsSection.claude => _claude(),
       SettingsSection.notify => _notify(),
-      SettingsSection.server => _server(),
       SettingsSection.accounts => _accounts(),
       SettingsSection.update => _updateSection(widget.update!),
+      SettingsSection.developer => _developer(),
     };
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [title, content]);
   }
@@ -303,25 +323,67 @@ class _SettingsDialogState extends State<SettingsDialog> {
     );
   }
 
+  Widget _developer() => _SettingGroup(
+    key: const ValueKey('settings-group-diag'),
+    title: L.settingsGroupDiag,
+    children: [
+      _SettingRow(
+        first: true,
+        icon: Icons.monitor_heart_outlined,
+        title: L.settingsGroupDiag,
+        hint: L.diagHint,
+        control: const DiagSettingsControl(),
+      ),
+      // 회사 계정 등에서 statusLine으로 무엇이 오는지 보려고: 키 이름만(값 없음), 서버가 마지막에 받은 것.
+      ValueListenableBuilder(
+        valueListenable: widget.controller.usage,
+        builder: (context, u, _) {
+          final p = context.pal;
+          final fields = u?.fields ?? const <String>[];
+          return Container(
+            key: const ValueKey('diag-status-fields'),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(border: Border(top: BorderSide(color: p.line))),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(L.diagStatusFields, style: F.text(size: 13, weight: 550, color: p.fg)),
+                const SizedBox(height: 4),
+                fields.isEmpty
+                    ? Text(L.diagStatusNone, style: F.text(size: 12, color: p.muted))
+                    : SelectableText(fields.join('\n'), style: F.code(size: 11.5, color: p.fg2)),
+              ],
+            ),
+          );
+        },
+      ),
+    ],
+  );
+
   Widget _claude() => _SettingGroup(
     key: const ValueKey('settings-group-claude'),
     title: L.settingsGroupHooks,
     children: [HooksSettingsSection(controller: widget.controller)],
   );
 
-  /// 목록의 "업데이트" 점. 새 버전을 찾았을 때만 (상단 바 알약과 달리 설치할 수 없어도 보인다).
+  /// 목록의 "업데이트" 점. 새 버전을 찾았으면 hot 점(상단 바 알약과 달리 설치할 수 없어도 보인다),
+  /// 아니고 안 본 새 기능이 있으면 accent 점.
   Widget _updateDot() {
     final u = widget.update!;
+    final w = widget.whatsNew;
+    Widget dot(String key, Color color) => Container(
+      key: ValueKey(key),
+      width: 7,
+      height: 7,
+      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+    );
     return ListenableBuilder(
-      listenable: u,
-      builder: (context, _) => u.available == null && u.staged == null
-          ? const SizedBox.shrink()
-          : Container(
-              key: const ValueKey('settings-nav-update-dot'),
-              width: 7,
-              height: 7,
-              decoration: BoxDecoration(color: context.pal.hot, shape: BoxShape.circle),
-            ),
+      listenable: Listenable.merge([u, ?w]),
+      builder: (context, _) => u.available != null || u.staged != null
+          ? dot('settings-nav-update-dot', context.pal.hot)
+          : w != null && w.unseen
+          ? dot('settings-nav-whats-new-dot', context.pal.accent)
+          : const SizedBox.shrink(),
     );
   }
 
@@ -494,6 +556,12 @@ class _SettingsDialogState extends State<SettingsDialog> {
                 ),
             ],
           ),
+          if (widget.whatsNew?.notes case final notes? when notes.isNotEmpty)
+            _SettingGroup(
+              key: const ValueKey('settings-group-whats-new'),
+              title: L.whatsNewTitle,
+              children: [ReleaseHistory(notes: notes, expanded: widget.expandVersions)],
+            ),
         ],
       );
     },
@@ -546,47 +614,6 @@ class _SettingsDialogState extends State<SettingsDialog> {
           const SizedBox(height: S.s3),
           _JiraNotifyGroup(api: widget.controller.api!),
         ],
-      ],
-    );
-  }
-
-  Widget _server() {
-    final api = widget.controller.api;
-    final owned = widget.supervisor?.ownsServer ?? false;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _SettingGroup(
-          key: const ValueKey('settings-group-server'),
-          title: L.settingsGroupServer,
-          children: [
-            _SettingRow(
-              first: true,
-              icon: Icons.lan_outlined,
-              title: L.settingsServerAddress,
-              control: _ReadOnlyValue(api == null ? L.settingsNotConnected : '127.0.0.1:${api.port}', mono: api != null),
-            ),
-            _SettingRow(
-              icon: Icons.sell_outlined,
-              title: L.settingsServerVersion,
-              control: FutureBuilder<ServerHealth>(
-                future: _health,
-                builder: (context, snap) {
-                  final v = snap.data?.version ?? '';
-                  return _ReadOnlyValue(v.isEmpty ? '—' : v, mono: v.isNotEmpty);
-                },
-              ),
-            ),
-            // 누가 켰는지 대신 앱을 닫을 때 서버가 어떻게 되는지를 보인다 (8.1 서버 칸, 2026-12-01).
-            _SettingRow(
-              key: const ValueKey('settings-server-on-close'),
-              icon: Icons.power_settings_new,
-              title: L.settingsServerOnClose,
-              hint: owned ? L.settingsServerStopsHint : L.settingsServerKeepsHint,
-              control: _ReadOnlyValue(owned ? L.settingsServerStops : L.settingsServerKeeps),
-            ),
-          ],
-        ),
       ],
     );
   }
@@ -804,22 +831,6 @@ class _SettingRow extends StatelessWidget {
                 ],
               ),
       ),
-    );
-  }
-}
-
-/// 읽기 전용 값 (누를 수 없다).
-class _ReadOnlyValue extends StatelessWidget {
-  const _ReadOnlyValue(this.text, {this.mono = false});
-  final String text;
-  final bool mono;
-
-  @override
-  Widget build(BuildContext context) {
-    final color = context.pal.fg2;
-    return Text(
-      text,
-      style: mono ? F.code(size: 12, color: color) : F.text(size: 12.5, weight: 510, color: color),
     );
   }
 }

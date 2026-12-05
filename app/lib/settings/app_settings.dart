@@ -7,6 +7,7 @@
 // `language`("system" | "ko" | "en", 앱이 읽고 쓴다),
 // `update_check`(bool, 기본 true, 앱이 읽고 쓴다, DESIGN.md M6.6),
 // `jira_views`(`[{ site_id, name, jql }]`, 최대 30, 앱이 읽고 쓴다, DESIGN.md M6.5-J2),
+// `jira_detail_width`(Jira 상세 칸 폭 290~720, 끌어서 정함),
 // `jira_team_boards`(`{ site_id: [board id] }`, 사이트마다 최대 5, 앱이 읽고 쓴다, M6.5-J3),
 // `jira_stalled_statuses`(`{ site_id: [status id] }`, 앱이 읽고 쓴다, M6.5-J3),
 // `notifications`(`needs_permission`/`needs_input`/`done` → bool, 사용자가 설정 창에서 바꾼 값만),
@@ -26,6 +27,7 @@ import '../state/jira_query.dart';
 import '../state/jira_team.dart';
 import '../state/jira_workspace.dart';
 import '../state/split_layout.dart';
+import '../update/release_notes.dart' show WhatsNewStore;
 
 enum ThemeChoice {
   light('light', ThemeMode.light),
@@ -76,7 +78,7 @@ File? settingsFile(Map<String, String> env) {
   return File('$appData${sep}pitwall${sep}app_settings.json');
 }
 
-class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore {
+class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore, WhatsNewStore {
   SettingsStore(this.file);
 
   /// 이 프로세스 환경의 기본 위치.
@@ -84,16 +86,41 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore 
 
   final File? file;
 
+  // 읽은 내용 캐시. load*가 시작 때만 10번 넘게 불려 매번 읽고 풀지 않는다. 저장하면 쓴 값으로 바꾼다.
+  // 밖에서 고친 파일(`server_exe` 직접 넣기)은 수정 시각·크기가 달라지면 다시 읽는다.
+  Map<String, Object?>? _cache;
+  (DateTime, int)? _cacheStamp;
+  bool _cached = false;
+
+  /// 바꿔 넣은 직후 부른다(테스트: 그 사이 다른 쓰기 흉내).
+  @visibleForTesting
+  void Function()? debugAfterRename;
+
+  /// 실제로 파일을 읽어 푼 횟수(테스트용).
+  @visibleForTesting
+  int debugReads = 0;
+
+  static (DateTime, int)? _stampOf(File f) {
+    final st = f.statSync();
+    return st.type == FileSystemEntityType.notFound ? null : (st.modified, st.size);
+  }
+
   /// 파일의 JSON 객체. 없거나 깨졌거나 객체가 아니면 null. 메모장이 붙이는 BOM은 건너뛴다.
   Map<String, Object?>? _read() {
     final f = file;
     if (f == null) return null;
     try {
-      if (!f.existsSync()) return null;
+      final stamp = _stampOf(f);
+      if (_cached && stamp == _cacheStamp) return _cache;
+      _cached = true;
+      _cacheStamp = stamp;
+      _cache = null;
+      if (stamp == null) return null;
+      debugReads++;
       var text = f.readAsStringSync();
       if (text.startsWith('﻿')) text = text.substring(1);
       final json = jsonDecode(text);
-      return json is Map ? json.cast<String, Object?>() : null;
+      return _cache = json is Map ? Map.unmodifiable(json.cast<String, Object?>()) : null;
     } on Object {
       return null;
     }
@@ -160,6 +187,17 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore 
   /// `update_check`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
   Future<void> saveUpdateCheck(bool on) => _save('update_check', on);
 
+  /// 마지막으로 본 새 기능 버전 (`whats_new_seen`, DESIGN.md M6.6 "새 기능"). 문자열이 아니면 null.
+  @override
+  String? loadWhatsNewSeen() => switch (_read()?['whats_new_seen']) {
+    final String v when v.isNotEmpty => v,
+    _ => null,
+  };
+
+  /// `whats_new_seen`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
+  @override
+  Future<void> saveWhatsNewSeen(String version) => _save('whats_new_seen', version);
+
   /// 알림 종류 이름. config.toml `[notifications]`의 키와 같다.
   static const notifyKeys = ['needs_permission', 'needs_input', 'done'];
 
@@ -184,10 +222,28 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore 
   @override
   List<JiraSavedView> loadJiraViews() => JiraSavedView.parseList(_read()?['jira_views']);
 
-  /// `jira_views`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
+  /// Jira 상세 칸 폭 (`jira_detail_width`, 290~720). 숫자가 아니거나 범위 밖이면 null.
   @override
-  Future<void> saveJiraViews(List<JiraSavedView> views) =>
-      _save('jira_views', [for (final v in views.take(JiraSavedView.max)) v.toJson()]);
+  double? loadJiraDetailWidth() {
+    final v = _read()?['jira_detail_width'];
+    if (v is! num) return null;
+    final w = v.toDouble();
+    return w >= JiraWorkspaceController.detailMin && w <= JiraWorkspaceController.detailMax ? w : null;
+  }
+
+  /// `jira_detail_width`만 바꾼다(정수로). 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
+  @override
+  Future<void> saveJiraDetailWidth(double width) => _save('jira_detail_width', width.round());
+
+  /// `jira_views`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
+  /// 지운 사이트의 보기는 쓰지 않는다: Jira 화면이 지우기 전 목록을 들고 있다가 저장해도 되살아나지 않는다.
+  @override
+  Future<void> saveJiraViews(List<JiraSavedView> views) => _save('jira_views', [
+    for (final v in views.where((v) => !_forgottenJiraSites.contains(v.siteId)).take(JiraSavedView.max)) v.toJson(),
+  ]);
+
+  /// 이번 실행에서 지운 Jira 사이트 id (계정 id는 다시 쓰이지 않는다).
+  final _forgottenJiraSites = <String>{};
 
   /// 팀 현황에 고른 보드 (`jira_team_boards`, M6.5-J3). 사이트마다 정수 id만, 중복 없이 5개까지.
   @override
@@ -196,7 +252,8 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore 
   /// `jira_team_boards`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
   @override
   Future<void> saveJiraTeamBoards(Map<String, List<int>> boards) => _save('jira_team_boards', {
-    for (final MapEntry(:key, :value) in boards.entries) key: value.take(maxTeamBoards).toList(),
+    for (final MapEntry(:key, :value) in boards.entries)
+      if (!_forgottenJiraSites.contains(key)) key: value.take(maxTeamBoards).toList(),
   });
 
   /// "멈춤으로 볼 상태" (`jira_stalled_statuses`, M6.5-J3). 사이트마다 문자열 id만.
@@ -206,7 +263,10 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore 
   /// `jira_stalled_statuses`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
   @override
   Future<void> saveJiraStalledStatuses(Map<String, List<String>> statuses) =>
-      _save('jira_stalled_statuses', {for (final MapEntry(:key, :value) in statuses.entries) key: value});
+      _save('jira_stalled_statuses', {
+        for (final MapEntry(:key, :value) in statuses.entries)
+          if (!_forgottenJiraSites.contains(key)) key: value,
+      });
 
   /// `{ site_id: [T] }`. 객체가 아니면 빈 값, 배열이 아닌 사이트와 [T]가 아닌 값은 버린다. 빈 사이트는 뺀다.
   Map<String, List<T>> _perSite<T>(String key, int? max) {
@@ -242,17 +302,48 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore 
   Future<void> _save(String key, Object value) => _update(key, (_) => value);
 
   /// [key] 값을 지금 파일 내용으로 계산해 바꾼다. 계산도 차례 안에서 해서 앞 저장의 값을 잃지 않는다.
-  Future<void> _update(String key, Object Function(Map<String, Object?>? json) value) {
+  Future<void> _update(String key, Object Function(Map<String, Object?>? json) value) =>
+      _updateAll((old) => {...?old, key: value(old)});
+
+  /// Jira 계정(사이트)을 지웠다: 그 사이트의 `jira_team_boards`·`jira_stalled_statuses`·`jira_views`를 한 번에 뺀다.
+  @override
+  Future<void> forgetJiraSite(String siteId) {
+    _forgottenJiraSites.add(siteId);
+    return _forgetJiraSite(siteId);
+  }
+
+  Future<void> _forgetJiraSite(String siteId) => _updateAll((old) {
+    final json = {...?old};
+    for (final key in ['jira_team_boards', 'jira_stalled_statuses']) {
+      if (json[key] case final Map m when m.containsKey(siteId)) json[key] = {...m}..remove(siteId);
+    }
+    if (json['jira_views'] case final List views) {
+      json['jira_views'] = [
+        for (final v in views)
+          if (!(v is Map && v['site_id'] == siteId)) v,
+      ];
+    }
+    return json;
+  });
+
+  /// 파일 전체를 지금 내용으로 계산해 바꾼다. 임시 파일에 쓴 뒤 바꿔 넣고, 캐시도 쓴 값으로 바꾼다.
+  Future<void> _updateAll(Map<String, Object?> Function(Map<String, Object?>? old) change) {
     final f = file;
     if (f == null) return Future.value();
     final next = _queue.then((_) async {
-      final old = _read();
-      final json = {...?old, key: value(old)};
+      final json = change(_read());
       try {
         await f.parent.create(recursive: true);
         final tmp = File('${f.path}.tmp');
         await tmp.writeAsString(const JsonEncoder.withIndent('  ').convert(json), flush: true);
+        // 쓴 내용의 수정 시각·크기는 바꿔 넣기 전에 임시 파일에서 잰다(이름 바꾸기는 그대로 둔다).
+        // 바꿔 넣은 뒤 재면 그 사이 다른 쓰기(펫 설정)의 시각을 내 내용으로 잘못 기억한다.
+        final stamp = _stampOf(tmp);
         await tmp.rename(f.path);
+        debugAfterRename?.call();
+        _cache = Map.unmodifiable(json);
+        _cacheStamp = stamp;
+        _cached = true;
       } on FileSystemException {
         // 저장 실패는 조용히 넘어간다.
       }

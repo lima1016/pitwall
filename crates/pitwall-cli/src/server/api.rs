@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use axum::Json;
 use axum::body::Bytes;
@@ -12,6 +12,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use pitwall_core::discover;
+use pitwall_core::events::BoardEvent;
 use pitwall_core::files::{self, FilesError};
 use pitwall_core::git;
 use pitwall_core::hooks::{HookKind, HookPayload};
@@ -28,10 +29,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
+use super::git_cache::Summary;
 use super::{AppState, SOURCE_HEADER, SOURCE_SESSION, TAG_HEADER};
 use crate::init::{self, InitError};
 
-fn error(status: StatusCode, message: impl ToString) -> Response {
+pub(super) fn error(status: StatusCode, message: impl ToString) -> Response {
     (status, Json(json!({ "error": message.to_string() }))).into_response()
 }
 
@@ -280,10 +282,27 @@ pub async fn get_git(State(st): State<AppState>, Path(id): Path<String>) -> Resp
     let Some(project) = st.board.project(&id) else {
         return project_not_found();
     };
-    match blocking(move || git::summary(&project.path)).await {
-        Some(Ok(summary)) => Json(summary).into_response(),
-        Some(Err(e)) => error(StatusCode::UNPROCESSABLE_ENTITY, e),
-        None => internal(),
+    // 2초 안에 다시 오면 지난 결과(오류 포함)를 주고, 읽는 중이면 함께 기다린다 (#199).
+    let repo = project.path.clone();
+    let load = || async move {
+        blocking(move || match git::summary(&repo) {
+            Ok(summary) => Summary::Ok(summary),
+            Err(_) if !git::is_repo(&repo) => Summary::NotGit,
+            Err(e) => Summary::Failed(e.to_string()),
+        })
+        .await
+        .unwrap_or(Summary::Internal)
+    };
+    match st
+        .git_cache
+        .summary(project.path, std::time::Instant::now(), load)
+        .await
+    {
+        Summary::Ok(summary) => Json(summary).into_response(),
+        // git 아닌 폴더도 프로젝트가 된다. 앱은 오류 대신 "git 저장소 아님"을 보인다.
+        Summary::NotGit => error(StatusCode::UNPROCESSABLE_ENTITY, "not_git"),
+        Summary::Failed(e) => error(StatusCode::UNPROCESSABLE_ENTITY, e),
+        Summary::Internal => internal(),
     }
 }
 
@@ -316,7 +335,16 @@ pub async fn remove_worktree(
     let live = live_workspaces(&st)
         .iter()
         .any(|w| paths::is_within(w, &body.path));
-    match blocking(move || git::remove_worktree(&project.path, &body.path, live)).await {
+    let board = st.board.clone();
+    let result = blocking(move || {
+        let r = git::remove_worktree(&project.path, &body.path, live);
+        // 실패했어도 일부 지웠을 수 있다. 보드의 worktree 목록(cwd 매칭)도 그 프로젝트만 다시 읽는다.
+        board.refresh_project(&project.id);
+        r
+    })
+    .await;
+    st.git_cache.clear();
+    match result {
         Some(Ok(removed)) => Json(removed).into_response(),
         Some(Err(e)) => worktree_error(e),
         None => internal(),
@@ -344,16 +372,26 @@ pub async fn cleanable_worktrees(State(st): State<AppState>, Path(id): Path<Stri
         return project_not_found();
     };
     let live = live_workspaces(&st);
-    let found = blocking(move || {
-        git::cleanable_worktrees(&project.path, |wt| {
-            live.iter().any(|w| paths::is_within(w, wt))
+    // 살아 있는 세션이 그대로면 잠깐 지난 결과를 준다. worktree를 바꾸는 요청이 비운다.
+    let mut live_keys: Vec<String> = live.iter().map(|w| paths::compare_key(w)).collect();
+    live_keys.sort();
+    let repo = project.path.clone();
+    let load = || async move {
+        blocking(move || {
+            git::cleanable_worktrees(&repo, |wt| live.iter().any(|w| paths::is_within(w, wt)))
+                .map_err(|e| e.to_string())
         })
-    })
-    .await;
+        .await
+        .unwrap_or_else(|| Err(String::new()))
+    };
+    let found = st
+        .git_cache
+        .cleanable((project.path, live_keys), std::time::Instant::now(), load)
+        .await;
     match found {
-        Some(Ok(paths)) => Json(Cleanable { paths }).into_response(),
-        Some(Err(e)) => error(StatusCode::UNPROCESSABLE_ENTITY, e),
-        None => internal(),
+        Ok(paths) => Json(Cleanable { paths }).into_response(),
+        Err(e) if e.is_empty() => internal(),
+        Err(e) => error(StatusCode::UNPROCESSABLE_ENTITY, e),
     }
 }
 
@@ -461,7 +499,9 @@ pub async fn create_session(
     Json(body): Json<LaunchRequest>,
 ) -> Response {
     let launcher = st.launcher.clone();
-    match blocking(move || launcher.launch(&body)).await {
+    let result = blocking(move || launcher.launch(&body)).await;
+    st.git_cache.clear(); // 새 worktree를 만들었을 수 있다 (#199).
+    match result {
         Some(Ok(session)) => {
             tracing::info!(session = %session.id, "owned session started");
             (StatusCode::CREATED, Json(session)).into_response()
@@ -602,16 +642,11 @@ pub async fn receive_hook(
     let Ok(kind) = event.parse::<HookKind>() else {
         return error(StatusCode::NOT_FOUND, "unknown hook event");
     };
-    let payload = match HookPayload::parse(&body) {
-        Ok(p) => p,
-        Err(e) => return error(StatusCode::BAD_REQUEST, e),
-    };
     // owned 세션 tag. uuid가 아니면 없는 것으로 본다.
     let tag = headers
         .get(TAG_HEADER)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| Uuid::parse_str(v.trim()).ok());
-    tracing::debug!(event = kind.as_str(), session = %payload.session_id, owned = tag.is_some(), "hook");
     // 세션 hook을 켰으면 owned 세션 이벤트는 세션 hook으로만 받는다. 전역 hook에서 온 같은 이벤트는
     // 버린다(두 번 처리하지 않게, PermissionRequest면 결정 없음). DESIGN.md 4.5 "세션 hook".
     let from_session = headers
@@ -621,24 +656,55 @@ pub async fn receive_hook(
     if tag.is_some() && !from_session && st.launcher.uses_session_hooks() {
         return StatusCode::NO_CONTENT.into_response();
     }
+    let large = body_is_large(&body);
+    let parse = move || {
+        let payload = HookPayload::parse(&body)?;
+        tracing::debug!(event = kind.as_str(), session = %payload.session_id, owned = tag.is_some(), "hook");
+        Ok::<_, serde_json::Error>(payload)
+    };
     if kind == HookKind::PermissionRequest {
-        return wait_for_permission(st, payload, tag).await;
+        // 본문(최대 4 MiB, `Write` 내용 등)이 크면 파싱도 async 워커 밖에서.
+        let parsed = if large {
+            blocking(parse).await
+        } else {
+            Some(parse())
+        };
+        return match parsed {
+            Some(Ok(payload)) => wait_for_permission(st, payload, tag).await,
+            Some(Err(e)) => error(StatusCode::BAD_REQUEST, e),
+            None => internal(),
+        };
     }
+    // 파싱과 처리를 한 blocking 작업으로: `pitwall hook`이 먼저 끊어 이 future가 버려져도
+    // 끝까지 처리된다(spawn_blocking은 취소되지 않는다). DESIGN.md 4.2.
     let board = st.board.clone();
-    match blocking(move || board.handle_hook_tagged(kind, &payload, tag, chrono::Utc::now())).await
+    match blocking(move || {
+        let payload = parse()?;
+        board.handle_hook_tagged(kind, &payload, tag, chrono::Utc::now());
+        Ok::<(), serde_json::Error>(())
+    })
+    .await
     {
-        Some(_) => StatusCode::NO_CONTENT.into_response(),
+        Some(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Some(Err(e)) => error(StatusCode::BAD_REQUEST, e),
         None => internal(),
     }
+}
+
+/// 이보다 큰 hook 본문은 blocking 스레드에서 파싱한다.
+fn body_is_large(body: &Bytes) -> bool {
+    body.len() > 256 * 1024
 }
 
 #[derive(Deserialize)]
 pub struct StatusLineReport {
     session_id: String,
     used_percentage: Option<f64>,
+    #[serde(default)]
+    rate_limits: Option<pitwall_core::rate_limits::RateLimits>,
 }
 
-/// `pitwall statusline` 전용. owned 세션의 컨텍스트 사용률만 넣는다.
+/// `pitwall statusline` 전용. owned 세션의 컨텍스트 사용률과 플랜 사용량(마지막 값 하나, 메모리만)을 넣는다.
 /// tag가 없으면(바깥 세션) 아무것도 하지 않는다. 늘 204: 상태 줄을 늦추지 않는다.
 pub async fn receive_statusline(
     State(st): State<AppState>,
@@ -652,6 +718,11 @@ pub async fn receive_statusline(
     if tag.is_some() {
         st.board
             .set_context(&body.session_id, tag, body.used_percentage);
+        if let Some(changed) = body.rate_limits.and_then(|r| st.rate_limits.set(r)) {
+            st.board
+                .events()
+                .publish(BoardEvent::UsageChanged { usage: changed });
+        }
     }
     StatusCode::NO_CONTENT.into_response()
 }
@@ -779,7 +850,16 @@ fn days_ok(days: u32) -> bool {
 }
 
 fn bad_days() -> Response {
-    error(StatusCode::BAD_REQUEST, "days must be 1, 3 or 5")
+    error(
+        StatusCode::BAD_REQUEST,
+        "days must be 1, 3 or 5 and history_days 1, 3, 5 or 7",
+    )
+}
+
+/// 체크포인트·대화 기록 기간. 없으면 기본 7일.
+fn history_days_ok(history_days: Option<u32>) -> Option<u32> {
+    let d = history_days.unwrap_or(maintenance::DEFAULT_HISTORY_DAYS);
+    maintenance::HISTORY_DAYS.contains(&d).then_some(d)
 }
 
 fn disk_roots(st: &AppState) -> maintenance::DiskRoots {
@@ -798,9 +878,10 @@ pub(crate) fn protected_sessions(st: &AppState) -> HashSet<String> {
         .filter(|s| !s.status.is_terminal())
         .map(|s| s.id)
         .collect();
-    // M6.3: [이어서 하기] 기록에 있는 대화는 지우지 않는다(지우면 `claude --resume`이 깨진다).
+    // M6.3: [이어서 하기]로 열 수 있는 대화는 지우지 않는다(지우면 `claude --resume`이 깨진다).
+    // 폴더가 지워진 기록은 다시 열 수 없으니 보호하지 않는다.
     if let Some(restore) = &st.restore {
-        keep.extend(restore.known_session_ids());
+        keep.extend(restore.resumable_session_ids(&st.board));
     }
     keep
 }
@@ -808,25 +889,142 @@ pub(crate) fn protected_sessions(st: &AppState) -> HashSet<String> {
 #[derive(Deserialize)]
 pub struct DiskQuery {
     days: Option<u32>,
+    /// 체크포인트·대화 기록 기간(1/3/5/7, 기본 7).
+    history_days: Option<u32>,
+    /// `1`이면 캐시를 쓰지 않고 다시 잰다.
+    refresh: Option<u8>,
+}
+
+/// 재기 결과를 이만큼 서버 메모리에 둔다. 대시보드를 열 때마다 `%TEMP%`를 다시 돌지 않게.
+const DISK_CACHE_TTL: Duration = Duration::from_secs(45);
+
+/// `refresh=1`이어도 결과가 이보다 새것이면 다시 재지 않는다(연달아 누름).
+const DISK_REFRESH_MIN: Duration = Duration::from_secs(2);
+
+/// 마지막 재기 결과 하나. 루트·보호 세션이 같을 때만 쓴다. 정리하면 비운다.
+/// 기간이 다르면 `by_days`에서 위쪽 값을 다시 채운다(`with_days`).
+struct DiskCache {
+    at: Instant,
+    key: DiskKey,
+    items: serde_json::Value,
+}
+
+/// 디스크 재기 캐시와 재기 차례. 재기는 한 번에 하나만 돌고, 기다린 요청은 그 결과를 받는다.
+#[derive(Default)]
+pub(crate) struct DiskCacheState {
+    cache: std::sync::Mutex<Option<DiskCache>>,
+    scanning: tokio::sync::Mutex<()>,
+    /// 실제로 잰 횟수 (테스트용).
+    pub(crate) runs: std::sync::atomic::AtomicU64,
+}
+
+impl DiskCacheState {
+    /// `key`가 같고 `max_age`보다 새 결과.
+    fn get(&self, key: &DiskKey, max_age: Duration) -> Option<serde_json::Value> {
+        let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        cache
+            .as_ref()
+            .filter(|c| &c.key == key && c.at.elapsed() < max_age)
+            .map(|c| c.items.clone())
+    }
+
+    /// `key`가 같고 `since` 뒤에 저장된 결과(기다리는 동안 다른 요청이 잰 것).
+    fn newer_than(&self, key: &DiskKey, since: Instant) -> Option<serde_json::Value> {
+        let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        cache
+            .as_ref()
+            .filter(|c| &c.key == key && c.at >= since)
+            .map(|c| c.items.clone())
+    }
+
+    fn set(&self, entry: Option<(DiskKey, serde_json::Value)>) {
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        *cache = entry.map(|(key, items)| DiskCache {
+            at: Instant::now(),
+            key,
+            items,
+        });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn age_by(&self, d: Duration) {
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(c) = cache.as_mut() {
+            c.at = c.at.checked_sub(d).unwrap_or(c.at);
+        }
+    }
+}
+
+type DiskKey = (Option<PathBuf>, PathBuf, Vec<String>);
+
+fn disk_key(roots: &maintenance::DiskRoots, keep: &HashSet<String>) -> DiskKey {
+    let mut ids: Vec<String> = keep.iter().cloned().collect();
+    ids.sort();
+    (roots.claude_home.clone(), roots.temp.clone(), ids)
+}
+
+/// 캐시한 `items`의 `removable_*`·`protected_files`를 요청한 기간 값으로 바꾼다
+/// (체크포인트·대화 기록은 `history_days`, 나머지는 `days`).
+fn with_days(mut items: serde_json::Value, days: u32, history_days: u32) -> serde_json::Value {
+    for item in items.as_array_mut().into_iter().flatten() {
+        let history = serde_json::from_value::<maintenance::DiskItemId>(item["id"].clone())
+            .is_ok_and(|id| id.is_history());
+        let days = if history { history_days } else { days };
+        let period = item["by_days"]
+            .as_array()
+            .and_then(|ps| ps.iter().find(|p| p["days"] == days).cloned());
+        if let Some(p) = period {
+            for f in ["removable_bytes", "removable_files", "protected_files"] {
+                item[f] = p[f].clone();
+            }
+        }
+    }
+    items
 }
 
 pub async fn disk_scan(State(st): State<AppState>, Query(q): Query<DiskQuery>) -> Response {
     let days = q.days.unwrap_or(1);
-    if !days_ok(days) {
+    let Some(history_days) = history_days_ok(q.history_days).filter(|_| days_ok(days)) else {
         return bad_days();
+    };
+    let reply = |items| {
+        let items = with_days(items, days, history_days);
+        Json(json!({ "days": days, "history_days": history_days, "items": items })).into_response()
+    };
+    let asked = Instant::now();
+    let roots = disk_roots(&st);
+    let keep = protected_sessions(&st);
+    let key = disk_key(&roots, &keep);
+    let fresh_for = if q.refresh == Some(1) {
+        DISK_REFRESH_MIN
+    } else {
+        DISK_CACHE_TTL
+    };
+    if let Some(items) = st.disk_cache.get(&key, fresh_for) {
+        return reply(items);
+    }
+    // 재기가 돌고 있으면 끝나길 기다렸다가 그 결과를 쓴다.
+    let _turn = st.disk_cache.scanning.lock().await;
+    if let Some(items) = st.disk_cache.newer_than(&key, asked) {
+        return reply(items);
     }
     let Some(guard) = BusyGuard::take(&st.maintenance_busy) else {
         return busy();
     };
-    let roots = disk_roots(&st);
-    let keep = protected_sessions(&st);
+    let cache = st.disk_cache.clone();
     let items = blocking(move || {
         let _guard = guard;
-        maintenance::scan(&roots, days, &keep, SystemTime::now())
+        cache.runs.fetch_add(1, Ordering::SeqCst);
+        let scanned = maintenance::scan(&roots, days, history_days, &keep, SystemTime::now());
+        let items = serde_json::to_value(scanned).ok()?;
+        // 정리와 겹치지 않게 잠금(`_guard`)을 쥔 채 저장한다.
+        cache.set(Some((key, items.clone())));
+        Some(items)
     })
-    .await;
+    .await
+    .flatten();
     match items {
-        Some(items) => Json(json!({ "days": days, "items": items })).into_response(),
+        Some(items) => reply(items),
         None => internal(),
     }
 }
@@ -835,21 +1033,28 @@ pub async fn disk_scan(State(st): State<AppState>, Query(q): Query<DiskQuery>) -
 pub struct DiskClean {
     ids: Vec<maintenance::DiskItemId>,
     days: u32,
+    /// 체크포인트·대화 기록 기간(1/3/5/7, 기본 7).
+    history_days: Option<u32>,
 }
 
 pub async fn disk_clean(State(st): State<AppState>, Json(body): Json<DiskClean>) -> Response {
     let days = body.days;
-    if !days_ok(days) {
+    let Some(history_days) = history_days_ok(body.history_days).filter(|_| days_ok(days)) else {
         return bad_days();
-    }
+    };
     let Some(guard) = BusyGuard::take(&st.maintenance_busy) else {
         return busy();
     };
     let roots = disk_roots(&st);
     let keep = protected_sessions(&st);
+    let cache = st.disk_cache.clone();
     let report = blocking(move || {
         let _guard = guard;
-        maintenance::clean(&roots, &body.ids, days, &keep, SystemTime::now())
+        let now = SystemTime::now();
+        let report = maintenance::clean(&roots, &body.ids, days, history_days, &keep, now);
+        // 잠금을 쥔 채 비운다: 그 사이 재기가 옛 값을 저장하지 못한다.
+        cache.set(None);
+        report
     })
     .await;
     match report {

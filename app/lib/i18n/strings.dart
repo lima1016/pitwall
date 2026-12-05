@@ -41,8 +41,13 @@ abstract class Strings {
   final appName = 'pitwall';
 
   String get connConnecting;
-  String get connOpen;
   String get connReconnecting;
+  String get usageFiveHour;
+  String get usageWeek;
+  String usageResets(String label, String when);
+  String usageWhen(DateTime t, {required bool today});
+  String get diagStatusFields;
+  String get diagStatusNone;
   String get connDown;
 
   String get serverDownTitle;
@@ -68,6 +73,12 @@ abstract class Strings {
   String get cardActivity;
   String get cardPermission;
   String get cardNoBranch;
+  String get prCiPending;
+  String get prCiPass;
+  String prCiFail(int n);
+  String get prMerged;
+  String get prClosed;
+  String get prRefresh;
   String get originObserved;
 
   String get focusNewTab;
@@ -151,6 +162,19 @@ abstract class Strings {
 
   /// 오른쪽 패널 파일 탭과 파일 시트.
   String get rpTabFiles;
+
+  /// 오른쪽 패널 기록 탭 (DESIGN.md M6.3-2).
+  String get rpTabHistory;
+  String get historyScopeWorktree;
+  String get historyScopeProject;
+  String get historyScopeAll;
+  String get historySearchHint;
+  String get historyEmpty;
+  String historyLoadFailed(String m);
+  String get historyCopyId;
+  String get historyCopyCommand;
+  String get historyFolderGone;
+
   String filesCurrent(String name);
   String get filesNotWorktree;
   String filesLoadFailed(String m);
@@ -185,6 +209,7 @@ abstract class Strings {
 
   /// 메인 폴더 말고 worktree가 없을 때 (메인 폴더 카드는 두지 않는다, 2026-12-02).
   String get rpNoWorktrees;
+  String get rpNotGit;
   String rpCleanableCount(int n);
   String rpCleanupAllConfirm(int n);
   String rpCleanedAll(int n);
@@ -244,6 +269,7 @@ abstract class Strings {
   // 서버 자동 실행·종료
   String get serverChecking;
   String get serverStarting;
+  String get serverRestarting;
   String get exeNotFoundTitle;
   String get exeNotFoundHint;
   String get exeSearched;
@@ -309,6 +335,9 @@ abstract class Strings {
   String get newLocNew;
   String get newLocExisting;
   String get newLocMain;
+
+  /// 메인 폴더에서 도는 세션·메인 폴더 줄의 짧은 배지 (사이드바 세션 줄, worktree 패널).
+  String get mainBadge;
   String get newBranch;
   String get newBranchPlaceholder;
   String get newBase;
@@ -340,7 +369,7 @@ abstract class Strings {
   String get dashManageTitle;
   String get dashRemeasure;
   String get tileRemovable;
-  String tileRemovableSub(int files);
+  String tileRemovableSub(int files, {bool approx = false});
   String get tileDisk;
   String get tileDiskSub;
   String get tileMemory;
@@ -350,6 +379,9 @@ abstract class Strings {
   String diskCleanSized(String size);
   String get diskPanel;
   String get diskOlderThan;
+  String get diskPeriod;
+  String get diskHistoryPeriod;
+  String diskDaysShort(int days);
   String diskDays(int days);
   String diskItem(DiskItemId id);
   String diskItemHint(DiskItemId id);
@@ -358,7 +390,12 @@ abstract class Strings {
   String get diskClean;
   String diskConfirm(String size, int files);
   String get diskConfirmOk;
-  String diskResult(int total, int removed, String size, int inUse);
+  String diskFreed(String size);
+  String diskFreedDetail(int removed, int inUse);
+  String get diskRetry;
+  String get diskRowCleaning;
+  String get diskRowCleaned;
+  String get diskRowFailed;
   String diskFailed(String m);
   String get diskLoading;
   String get diskTimedOut;
@@ -505,7 +542,6 @@ abstract class Strings {
   String get settingsTitle;
   String get settingsGeneral;
   String get settingsNotify;
-  String get settingsServer;
   String get settingsAccounts;
   String get settingsThemeHint;
   String get settingsLanguageHint;
@@ -515,14 +551,6 @@ abstract class Strings {
   String get settingsOn;
   String get settingsOff;
   String get settingsNotifyHint;
-  String get settingsServerAddress;
-  String get settingsServerVersion;
-  String get settingsServerOnClose;
-  String get settingsServerStops;
-  String get settingsServerStopsHint;
-  String get settingsServerKeeps;
-  String get settingsServerKeepsHint;
-  String get settingsNotConnected;
   final settingsGithub = 'GitHub';
   String get settingsConnect;
   // 연결된 계정 (DESIGN.md M6.5)
@@ -756,7 +784,6 @@ abstract class Strings {
   String get settingsJiraHint;
   String get settingsGeneralDesc;
   String get settingsNotifyDesc;
-  String get settingsServerDesc;
   String get settingsAccountsDesc;
   String get settingsGroupAppearance;
   String get settingsUpdate;
@@ -764,8 +791,15 @@ abstract class Strings {
   String get settingsClaudeDesc;
   String get settingsGroupHooks;
   String settingsVersionFooter(String version);
+  String get settingsDeveloper;
+  String get settingsDeveloperDesc;
+  String get settingsGroupDiag;
+  String get diagHint;
+  String get diagStart;
+  String get diagStop;
+  String get diagSummaryTitle;
+  String get diagCopy;
   String get settingsGroupNotify;
-  String get settingsGroupServer;
   // 앱 안 업데이트 (DESIGN.md M6.6)
   String get updateCurrent;
   String get updateAuto;
@@ -796,14 +830,25 @@ abstract class Strings {
   String get updateFailChecksum;
   String get updateFailSignature;
   String get updateFailArchive;
+  String get updateFailVersion;
   String get updateFailFiles;
   String get updateFailLaunch;
   String get updateFailZipHint;
   String get updateZipTitle;
   String get updateZipHint;
   String get updateZipPick;
+  String get whatsNewTitle;
+  String get whatsNewSeeAll;
+  String get whatsNewOk;
+  String get whatsNewClose;
+  String get whatsNewNow;
+  String get whatsNewOlder;
+  String whatsNewMore(int n);
+  String whatsNewFixes(int n);
+  String whatsNewFeatures(int n);
   String get updateZipFilter;
-  String updateZipConfirmBody(String name, {required bool verified});
+  String updateZipConfirmBody(String name);
+  String get updateZipUnverified;
   String updateDone(String tag);
   String get updateNotFinished;
   String get updateNotFinishedInUse;
@@ -811,7 +856,6 @@ abstract class Strings {
   String get updateNotFinishedSwap;
   String updateNotFinishedHolders(String names);
   // 사이드바
-  String connLive(String address);
   // 보드
   String get boardAllTitle;
   String boardSummary(int sessions, int waiting);

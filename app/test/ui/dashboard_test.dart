@@ -1,6 +1,8 @@
 // 앱 대시보드 위젯: 보드/대시보드 전환, 돌아가기 칩, 다크·라이트·좁은 창에서 넘침 없음,
 // M6.9 개편: 큰 숫자 타일 4개와 디스크 패널, 토큰·비용·세션 수·worktree 없음 (9장 M6.9 "앱 화면").
 
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/client.dart';
@@ -14,10 +16,13 @@ import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/state/board_state.dart';
 import 'package:pitwall_app/state/maintenance_loader.dart';
 import 'package:pitwall_app/ui/common.dart' show PwButton;
+import 'package:pitwall_app/ui/dashboard.dart' show StatTile;
 
 
-DiskItem disk(DiskItemId id, {int files = 2, int bytes = 2048, int protectedFiles = 0}) => DiskItem(
+DiskItem disk(DiskItemId id, {int files = 2, int bytes = 2048, int protectedFiles = 0, bool approximate = false}) =>
+    DiskItem(
   id: id,
+  approximate: approximate,
   root: r'C:\x',
   totalBytes: bytes * 2,
   totalFiles: files * 2,
@@ -33,19 +38,41 @@ class FakeMaintenance implements MaintenanceBackend {
   int? serverMem = 50 * 1024 * 1024;
   int removable = 2;
 
+  /// 정리를 붙잡아 둔다(정리 중 화면 확인용).
+  Completer<CleanReport>? cleanHold;
+  Object? cleanErr;
+
+  /// 상한에 걸려 멈춘 줄.
+  Set<DiskItemId> approximate = {};
+
+  /// 재기를 붙잡아 둔다(재는 중 화면 확인용).
+  Completer<void>? diskHold;
+
   @override
-  Future<DiskScan> diskScan(int days) async {
-    calls.add('disk:$days');
+  Future<DiskScan> diskScan(int days, {int historyDays = 7, bool refresh = false}) async {
+    calls.add(refresh ? 'disk:$days:refresh' : 'disk:$days');
+    if (historyDays != 7) calls.add('history:$historyDays');
+    await diskHold?.future;
     return DiskScan(days: days, items: [
       for (final id in DiskItemId.values)
-        disk(id, files: removable, protectedFiles: id == DiskItemId.claudeTranscripts ? 4 : 0),
+        disk(
+          id,
+          files: removable,
+          protectedFiles: id == DiskItemId.claudeTranscripts ? 4 : 0,
+          approximate: approximate.contains(id),
+        ),
     ]);
   }
 
   @override
-  Future<CleanReport> cleanDisk(Set<DiskItemId> ids, int days) async {
+  Future<CleanReport> cleanDisk(Set<DiskItemId> ids, int days, {int historyDays = 7}) async {
     calls.add('clean:$days');
+    if (historyDays != 7) calls.add('clean-history:$historyDays');
     cleaned.add(ids);
+    final e = cleanErr;
+    if (e != null) throw e;
+    final h = cleanHold;
+    if (h != null) return h.future;
     return const CleanReport(removedFiles: 5, removedBytes: 5000, skippedInUse: 2, skippedProtected: 0);
   }
 
@@ -257,6 +284,30 @@ void main() {
     expect(c.fake.calls, contains('disk:5'));
   });
 
+  testWidgets('체크포인트·대화 기록 기간은 따로 고른다(1/3/5/7, 기본 7). 고르면 그 기간으로 잰다', (tester) async {
+    final c = await pump(tester);
+    await openDashboard(tester);
+    for (final d in [1, 3, 5, 7]) {
+      expect(find.byKey(ValueKey('disk-history-days-$d-option')), findsOneWidget);
+    }
+    expect(find.byKey(const ValueKey('disk-days-7-option')), findsNothing, reason: '다른 줄 기간은 1/3/5');
+    await tester.tap(find.byKey(const ValueKey('disk-history-days-3-option')));
+    await tester.pumpAndSettle();
+    expect(c.fake.calls, contains('history:3'));
+  });
+
+  testWidgets('기간은 아래 줄, [선택 항목 정리]와 같은 줄에 있다', (tester) async {
+    await pump(tester);
+    await openDashboard(tester);
+    final days = tester.getCenter(find.byKey(const ValueKey('disk-days-1-option')));
+    final clean = tester.getCenter(find.byKey(const ValueKey('disk-clean')));
+    final lastRow = tester.getBottomLeft(find.byKey(ValueKey('disk-row-${DiskItemId.values.last.wire}')));
+    expect(days.dy, greaterThan(lastRow.dy), reason: '디스크 줄들 아래');
+    expect((days.dy - clean.dy).abs(), lessThan(4), reason: '정리 버튼과 같은 줄');
+    expect(days.dx, lessThan(clean.dx));
+    expect(find.text(ko.diskPeriod), findsOneWidget);
+  });
+
   testWidgets('정리: 확인 창(크기·파일 수·되돌릴 수 없음) → 결과 줄 → 다시 잰다. 취소하면 아무것도 안 지운다', (tester) async {
     final c = await pump(tester);
     await openDashboard(tester);
@@ -275,9 +326,74 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('confirm-ok')));
     await tester.pumpAndSettle();
     expect(c.fake.cleaned.single, {DiskItemId.claudeCache, DiskItemId.temp, DiskItemId.pitwallBackups});
-    // 가짜는 5개 지움(5000 B), 2개 사용 중 → 7개 중.
-    expect(find.text(ko.diskResult(7, 5, '4.9 KB', 2)), findsOneWidget);
+    // 가짜는 5개 지움(5000 B), 2개 사용 중. 버튼 자리가 초록 "비움", 왼쪽에 자세히.
+    expect(find.byKey(const ValueKey('disk-clean')), findsNothing);
+    expect(find.descendant(of: find.byKey(const ValueKey('disk-result')), matching: find.text(ko.diskFreed('4.9 KB'))), findsOneWidget);
+    expect(find.text(ko.diskFreedDetail(5, 2)), findsOneWidget);
     expect(c.fake.calls.where((x) => x.startsWith('disk:')).length, 2);
+    // 고른 줄에만 "비움", 지울 수 있음 타일은 초록 테두리.
+    expect(find.byKey(const ValueKey('disk-mark-temp')), findsOneWidget);
+    expect(find.byKey(const ValueKey('disk-mark-claude_transcripts')), findsNothing);
+    expect(tester.widget<StatTile>(find.ancestor(of: find.byKey(const ValueKey('tile-removable')), matching: find.byType(StatTile))).highlight, isTrue);
+
+    // 체크를 바꾸면 평소 버튼으로 돌아온다.
+    await tester.tap(find.byKey(const ValueKey('disk-check-claude_transcripts')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('disk-result')), findsNothing);
+    expect(find.byKey(const ValueKey('disk-mark-temp')), findsNothing);
+    expect(find.byKey(const ValueKey('disk-clean')), findsOneWidget);
+  });
+
+  testWidgets('정리 중: 버튼은 "정리하는 중…"(잠김), 고른 줄은 "정리 중…", 나머지는 흐림, 기간 잠김, 움직임 없음', (tester) async {
+    final hold = Completer<CleanReport>();
+    final c = await pump(tester, setup: (c) => c.fake.cleanHold = hold);
+    await openDashboard(tester);
+    final clean = find.byKey(const ValueKey('disk-clean'));
+    await tester.ensureVisible(clean);
+    await tester.tap(clean);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+    await tester.pump();
+    await tester.pump();
+
+    expect(tester.widget<PwButton>(find.byKey(const ValueKey('disk-cleaning'))).onPressed, isNull);
+    expect(textOf(tester, 'disk-value-temp'), ko.diskRowCleaning);
+    expect(tester.widget<Opacity>(find.byKey(const ValueKey('disk-row-claude_transcripts'))).opacity, lessThan(1));
+    expect(tester.widget<Opacity>(find.byKey(const ValueKey('disk-row-temp'))).opacity, 1);
+    expect(
+      tester.widget<IgnorePointer>(find.ancestor(of: find.byKey(const ValueKey('disk-days-3-option')), matching: find.byType(IgnorePointer)).first).ignoring,
+      isTrue,
+    );
+    await tester.pump(const Duration(seconds: 1));
+    expect(tester.binding.hasScheduledFrame, isFalse, reason: '정리하는 동안 다시 그리지 않는다');
+
+    hold.complete(const CleanReport(removedFiles: 1, removedBytes: 10, skippedInUse: 0, skippedProtected: 0));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('disk-result')), findsOneWidget);
+    expect(c.fake.cleaned, hasLength(1));
+  });
+
+  testWidgets('정리 실패: 버튼 자리가 "실패 · 다시 시도", 이유 한 줄, 고른 줄은 "못 지움"', (tester) async {
+    final c = await pump(tester, setup: (c) => c.fake.cleanErr = TimeoutException('x'));
+    await openDashboard(tester);
+    final clean = find.byKey(const ValueKey('disk-clean'));
+    await tester.ensureVisible(clean);
+    await tester.tap(clean);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('disk-retry')), findsOneWidget);
+    expect(find.text(ko.diskTimedOut), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('disk-mark-temp')), matching: find.text(ko.diskRowFailed)), findsOneWidget);
+    // 다시 시도도 확인 창을 거친다.
+    c.fake.cleanErr = null;
+    await tester.tap(find.byKey(const ValueKey('disk-retry')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+    await tester.pumpAndSettle();
+    expect(c.fake.cleaned, hasLength(2));
+    expect(find.byKey(const ValueKey('disk-result')), findsOneWidget);
   });
 
   testWidgets('아무것도 체크하지 않으면 [선택 항목 정리]가 꺼진다', (tester) async {
@@ -306,13 +422,37 @@ void main() {
     expect(find.text(ko.tileMemorySub('100.0 MB', ko.pwUnknown)), findsOneWidget);
   });
 
-  testWidgets('[다시 재기]는 디스크와 상태를 다시 잰다', (tester) async {
+  testWidgets('[다시 재기]는 디스크(서버 캐시 건너뜀)와 상태를 다시 잰다', (tester) async {
     final c = await pump(tester);
     await openDashboard(tester);
     c.fake.calls.clear();
     await tester.tap(find.byKey(const ValueKey('dash-remeasure')));
     await tester.pumpAndSettle();
-    expect(c.fake.calls, unorderedEquals(['disk:1', 'status']));
+    expect(c.fake.calls, unorderedEquals(['disk:1:refresh', 'status']));
+  });
+
+  testWidgets('재는 동안 [다시 재기]는 꺼져 있고 눌러도 보내지 않는다', (tester) async {
+    final c = await pump(tester, setup: (c) => c.fake.diskHold = Completer<void>());
+    await openDashboard(tester);
+    final button = find.byKey(const ValueKey('dash-remeasure'));
+    expect(tester.widget<PwButton>(button).onPressed, isNull);
+    await tester.tap(button, warnIfMissed: false);
+    await tester.pump();
+    expect(c.fake.calls.where((x) => x.startsWith('disk')), ['disk:1']);
+    c.fake.diskHold!.complete();
+    await tester.pumpAndSettle();
+    expect(tester.widget<PwButton>(button).onPressed, isNotNull);
+  });
+
+  testWidgets('상한에 걸려 멈춘 줄(approximate)은 크기·수 앞에 "~", 그 줄이 든 합계도 "~"', (tester) async {
+    await pump(tester, setup: (c) => c.fake.approximate = {DiskItemId.temp});
+    await openDashboard(tester);
+    expect(find.text('~2.0 KB / ~4.0 KB'), findsOneWidget, reason: '임시 폴더 줄');
+    expect(find.textContaining('2.0 KB / 4.0 KB'), findsNWidgets(DiskItemId.values.length - 1), reason: '나머지 줄은 그대로');
+    String tile(String key) => tester.widget<StatTile>(find.byWidgetPredicate((w) => w is StatTile && w.valueKey == key)).value;
+    expect(tile('tile-disk'), startsWith('~'));
+    expect(tile('tile-removable'), startsWith('~'), reason: '임시 폴더는 기본 체크');
+    expect(find.textContaining(ko.tileRemovableSub(6, approx: true)), findsOneWidget);
   });
 
   testWidgets('돌아가기 칩: 크게 보기 중 대시보드에 오면 보이고, 누르면 그 세션 크게 보기', (tester) async {

@@ -3,7 +3,8 @@
 //! Claude Code는 이벤트마다 hook 명령으로 pitwall을 실행한다. Windows는 실행 중인 exe를 덮어쓰지
 //! 못하게 하므로, hook이 서버 exe를 직접 가리키면 빌드·업데이트가 "Access is denied"로 부딪힌다.
 //! 그래서 hook은 pitwall 홈의 `bin/pitwall-hook(.exe)` 사본을 실행하고, 서버가 켜질 때 이 사본을
-//! 자기 exe와 같게 맞춘다. 실행 중인 사본은 이름을 바꿔 치우고(Windows도 허용) 새 사본을 놓는다.
+//! 서버 exe 옆의 작은 hook exe(crate `pitwall-hook`, 없으면 서버 exe 자신)와 같게 맞춘다. 새 사본(`.new`)을 옆에 쓰고 한 번의 이름 바꾸기로 덮는다. 사본이 실행
+//! 중이라 막히면 잠깐 다시 해 보고, 그래도 안 되면 실행 중인 사본을 `.old`로 옮기고 놓는다 (DESIGN.md 4.1).
 
 use std::fs::{self, File};
 use std::io::{self, Read};
@@ -39,21 +40,33 @@ pub fn ensure(src: &Path, home: &Path) -> io::Result<PathBuf> {
     );
     let tmp = dir.join(format!("{FILE_NAME}.{stamp}.new"));
     fs::copy(src, &tmp)?;
-    let old = dir.join(format!("{FILE_NAME}.{stamp}.old"));
-    let moved = if dest.exists() {
-        // 실행 중이어도 이름 바꾸기는 된다. 지우기·덮어쓰기는 안 된다.
-        if let Err(e) = fs::rename(&dest, &old) {
-            let _ = fs::remove_file(&tmp);
-            return Err(e);
+    // 한 번의 이름 바꾸기(Windows `MoveFileEx` + 덮어쓰기)로 바꾼다: 사본 경로가 비는 순간이 없다.
+    // 사본이 실행 중이면 막히므로(hook 하나는 짧다) 잠깐 다시 해 본다.
+    let mut tries = 0;
+    let busy = loop {
+        match fs::rename(&tmp, &dest) {
+            Ok(()) => return Ok(dest),
+            Err(_) if dest.exists() && tries < REPLACE_TRIES => {
+                tries += 1;
+                std::thread::sleep(REPLACE_WAIT);
+            }
+            Err(e) if dest.exists() => break e,
+            Err(e) => {
+                let _ = fs::remove_file(&tmp);
+                return Err(e);
+            }
         }
-        true
-    } else {
-        false
     };
+    // 계속 실행 중이면(statusline 체인 등) 옛 사본 버전이 다음 시작까지 남지 않게, 실행 중인 사본을
+    // `.old`로 옮기고(실행 중이어도 이름 바꾸기는 된다) 새 사본을 놓는다. 그 사이의 짧은 틈은 이때만 생긴다.
+    let old = dir.join(format!("{FILE_NAME}.{stamp}.old"));
+    if let Err(e) = fs::rename(&dest, &old) {
+        let _ = fs::remove_file(&tmp);
+        tracing::warn!("hook executable copy is in use, keeping the old one: {busy}; {e}");
+        return Ok(dest);
+    }
     if let Err(e) = fs::rename(&tmp, &dest) {
-        if moved {
-            let _ = fs::rename(&old, &dest);
-        }
+        let _ = fs::rename(&old, &dest);
         let _ = fs::remove_file(&tmp);
         return Err(e);
     }
@@ -61,6 +74,10 @@ pub fn ensure(src: &Path, home: &Path) -> io::Result<PathBuf> {
     remove_leftovers(&dir);
     Ok(dest)
 }
+
+/// 실행 중인 사본 위로 바꾸기를 다시 해 보는 횟수와 간격(합쳐 약 0.3초).
+const REPLACE_TRIES: u32 = 10;
+const REPLACE_WAIT: std::time::Duration = std::time::Duration::from_millis(30);
 
 /// 남은 `.new`/`.old` 파일을 지운다. 실행 중이라 못 지우는 것은 그대로 둔다.
 fn remove_leftovers(dir: &Path) {
@@ -111,8 +128,12 @@ fn read_full(f: &mut File, buf: &mut [u8]) -> io::Result<usize> {
 }
 
 /// hook 명령에 넣을 실행 파일: 사본을 맞추고 그 경로. 사본을 못 만들면 `exe` 그대로(예전 동작).
+/// 사본의 원본은 `exe` 옆의 작은 hook exe(`pitwall-hook.exe`, crate `pitwall-hook`)가 이 서버와 같은
+/// 빌드(빌드 표시가 같음)일 때 그것, 아니면 `exe` 자신.
 pub fn for_hooks(exe: PathBuf, home: &Path) -> PathBuf {
-    match ensure(&exe, home) {
+    let small = exe.with_file_name(FILE_NAME);
+    let src = if same_build(&small) { &small } else { &exe };
+    match ensure(src, home) {
         Ok(copy) => pitwall_core::paths::normalize(&copy),
         Err(e) => {
             tracing::warn!(
@@ -121,6 +142,12 @@ pub fn for_hooks(exe: PathBuf, home: &Path) -> PathBuf {
             exe
         }
     }
+}
+
+/// `path`(작은 hook exe)에 이 서버와 같은 빌드 표시([`pitwall_hook::BUILD_MARKER`])가 있는지. 없으면 false.
+fn same_build(path: &Path) -> bool {
+    let marker = pitwall_hook::BUILD_MARKER.as_bytes();
+    fs::read(path).is_ok_and(|bytes| bytes.windows(marker.len()).any(|w| w == marker))
 }
 
 #[cfg(test)]
@@ -190,10 +217,12 @@ mod tests {
         assert!(bin.join("unrelated.txt").exists());
     }
 
-    /// 실제로 실행 중인 사본도 바꿀 수 있다(이 모듈이 있는 이유). Windows에서만 의미가 있다.
+    /// 사본이 오래 실행 중이면(statusline 체인은 5초까지) 덮기가 계속 막힌다. 그래도 이번에 바꾼다:
+    /// 실행 중인 사본을 `.old`로 옮기고(Windows도 허용) 새 사본을 놓는다. `.old`는 다음 시작 때 지운다.
+    /// Windows에서만 의미가 있다(실행 중인 exe 위로 이름 바꾸기가 막힌다).
     #[cfg(windows)]
     #[test]
-    fn replaces_the_copy_while_it_is_running() {
+    fn long_running_copy_is_moved_aside_and_replaced() {
         let sys = PathBuf::from(std::env::var("SystemRoot").unwrap()).join("System32");
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("home");
@@ -209,10 +238,32 @@ mod tests {
         assert_eq!(replaced, dest);
         assert!(same_content(&sys.join("WHERE.EXE"), &dest).unwrap());
         running.wait().unwrap();
-        // 옛 사본(.old)은 다음 실행 때 지워진다.
         ensure(&sys.join("WHERE.EXE"), &home).unwrap();
-        let leftovers = fs::read_dir(home.join("bin")).unwrap().count();
-        assert_eq!(leftovers, 1);
+        let names: Vec<_> = fs::read_dir(home.join("bin"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec![FILE_NAME.to_owned()]);
+    }
+
+    /// 짧게 실행 중인 사본(hook 하나는 수십 ms)은 기다렸다가 한 번의 이름 바꾸기로 바꾼다.
+    #[cfg(windows)]
+    #[test]
+    fn briefly_running_copy_is_replaced_atomically() {
+        let sys = PathBuf::from(std::env::var("SystemRoot").unwrap()).join("System32");
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let dest = ensure(&sys.join("WHERE.EXE"), &home).unwrap();
+        let mut running = std::process::Command::new(&dest)
+            .args(["/?"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let replaced = ensure(&sys.join("PING.EXE"), &home).unwrap();
+        running.wait().unwrap();
+        assert_eq!(replaced, dest);
+        assert!(same_content(&sys.join("PING.EXE"), &dest).unwrap());
     }
 
     #[test]
@@ -220,5 +271,31 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("nope.exe");
         assert_eq!(for_hooks(missing.clone(), dir.path()), missing);
+    }
+
+    /// 서버 exe 옆에 작은 hook exe(`pitwall-hook.exe`, 릴리스 zip에 함께 든다)가 있으면 그것을 사본으로.
+    #[test]
+    fn small_hook_exe_next_to_the_server_is_copied() {
+        let dir = tempfile::tempdir().unwrap();
+        let install = dir.path().join("install");
+        fs::create_dir_all(&install).unwrap();
+        let server = install.join("pitwall.exe");
+        fs::write(&server, b"big server").unwrap();
+        let home = dir.path().join("home");
+        // 옆에 없으면(개발 빌드 등) 서버 exe를 복사한다(예전 동작).
+        let copy = for_hooks(server.clone(), &home);
+        assert_eq!(fs::read(&copy).unwrap(), b"big server");
+        // 다른 빌드의 hook exe(표시가 없거나 다름, 개발 중 다시 빌드하지 않은 것)는 쓰지 않는다.
+        fs::write(install.join(FILE_NAME), b"small hook, old build").unwrap();
+        let copy = for_hooks(server.clone(), &home);
+        assert_eq!(fs::read(&copy).unwrap(), b"big server");
+        let same_build = [
+            b"small hook ".as_slice(),
+            pitwall_hook::BUILD_MARKER.as_bytes(),
+        ]
+        .concat();
+        fs::write(install.join(FILE_NAME), &same_build).unwrap();
+        let copy = for_hooks(server, &home);
+        assert_eq!(fs::read(&copy).unwrap(), same_build);
     }
 }

@@ -1,5 +1,7 @@
 // 가운데 영역: 화면마다 다른 머리줄, 세션 카드 그리드, 크게 보기, 대시보드, Jira 화면(가운데 | 상세), 서버 없음 화면.
 
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../api/types.dart';
@@ -31,6 +33,11 @@ bool _live(BoardController c) => c.status == ConnectionStatus.open || c.status =
 
 /// Jira 화면이 열려 있다: 연결됐고, 화면이 Jira이고, Jira 계정이 있다. 셸이 이때만 [JiraScreen]을 둔다.
 bool jiraOpen(BoardController c) => _live(c) && c.view == AppView.jira && c.jira.hasJira;
+
+/// 크게 보기 한 칸이면 그 탭 줄이 창 맨 위 줄을 겸한다: 셸은 창 버튼 줄을 따로 두지 않는다 (2026-12-05).
+/// [MainArea]가 크게 보기를 고르는 조건과 같다. 나눈 화면은 칸마다 탭 줄이라 창 버튼 줄을 그대로 둔다.
+bool focusOwnsTopRow(BoardController c) =>
+    _live(c) && !jiraOpen(c) && c.view != AppView.dashboard && c.focused != null && !(c.split?.isSplit ?? false);
 
 /// Jira 화면을 열 때 셸이 만든다 ([JiraScreenScope]). 닫으면 버린다.
 JiraScreen newJiraScreen(BoardController c) => JiraScreen(
@@ -71,7 +78,11 @@ class MainArea extends StatelessWidget {
     if (!live) {
       leading = const SizedBox.shrink();
       body = controller.status == ConnectionStatus.serverDown
-          ? ServerDownView(reason: controller.downReason, onRetry: controller.retry)
+          ? ServerDownView(
+              reason: controller.downReason,
+              onRetry: controller.retry,
+              showHint: controller.ensureServer == null,
+            )
           : const Center(child: _Spinner());
     } else if (jira != null && jiraOpen(controller)) {
       // Jira 작업 공간 (DESIGN.md M6.5-J1·J2·J3). 대시보드와 같이 크게 보기보다 우선한다. 왼쪽 메뉴는 사이드바 자리.
@@ -159,7 +170,7 @@ class _Spinner extends StatelessWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: p.accent)),
+        RunSpinner(size: 20, color: p.accent),
         const SizedBox(height: S.s3),
         Text(L.connConnecting, style: F.text(size: 13, color: p.muted)),
       ],
@@ -168,9 +179,12 @@ class _Spinner extends StatelessWidget {
 }
 
 class ServerDownView extends StatelessWidget {
-  const ServerDownView({super.key, required this.reason, required this.onRetry});
+  const ServerDownView({super.key, required this.reason, required this.onRetry, this.showHint = true});
   final DownReason? reason;
   final VoidCallback onRetry;
+
+  /// "터미널에서 실행" 안내. 앱이 서버를 스스로 띄울 수 있으면([다시 시도]가 띄운다) 보이지 않는다.
+  final bool showHint;
 
   @override
   Widget build(BuildContext context) {
@@ -184,7 +198,7 @@ class ServerDownView extends StatelessWidget {
     return EmptyState(
       icon: Icons.power_settings_new,
       title: L.serverDownTitle,
-      lines: [?detail, L.serverDownHint],
+      lines: [?detail, if (showHint) L.serverDownHint],
       action: PwButton(label: L.retry, icon: Icons.refresh, onPressed: onRetry),
     );
   }
@@ -320,54 +334,66 @@ class BoardGrid extends StatelessWidget {
         final cardWidth = ((width - _gap * (cols - 1)) / cols).floorToDouble();
         // 프로젝트별로 묶는다. 상태 필터는 먼저 적용한다.
         final projects = groupByProject(only == null ? list : groups[only]!, [for (final pr in board.projects) pr.id]);
-        return SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(_padX, 18, _padX, 28),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _BoardHead(
-                controller: controller,
-                title: _title(),
-                summary: L.boardSummary(list.length, groups[StatusGroup.waiting]!.length),
-                counts: {for (final g in StatusGroup.values) g: groups[g]!.length},
-                total: list.length,
-                maxWidth: width,
-                // 지금 범위에 끝난 세션이 있으면 [끝난 세션 지우기] (확인 후 하나씩 기존 DELETE).
-                action: _clearFinished(context, list),
-              ),
-              const SizedBox(height: 14),
-              for (final pg in projects) ...() {
-                // 카드 보기: 대기·작업 중·준비됨은 카드, 완료는 그 아래 줄 목록(지금까지의 완료 묶음과 같은 밀도).
-                final active = [for (final s in pg.sessions) if (statusGroupOf(s.status) != StatusGroup.done) s];
-                final done = [for (final s in pg.sessions) if (statusGroupOf(s.status) == StatusGroup.done) s];
-                return [
-                  _ProjectHeader(
-                    key: ValueKey('board-project-${pg.projectId ?? '-'}'),
-                    name: board.projectName(pg.projectId) ?? L.projectsUnclassified,
-                    sessions: pg.sessions,
-                  ),
-                  const SizedBox(height: 10),
-                  if (listMode)
-                    rows(pg.sessions)
-                  else ...[
-                    if (active.isNotEmpty)
-                      // 대기 카드의 4px 고리(바깥 여백)만큼 간격을 줄여 줄이 맞게 한다.
-                      Wrap(
-                        spacing: _gap,
-                        runSpacing: _gap,
-                        children: [
-                          for (final s in active)
-                            SizedBox(width: cardWidth, child: card(s)),
-                        ],
-                      ),
-                    if (active.isNotEmpty && done.isNotEmpty) const SizedBox(height: _gap),
-                    if (done.isNotEmpty) rows(done),
-                  ],
-                  const SizedBox(height: 22),
-                ];
-              }(),
-            ],
+        // 보이는 줄만 만든다(#199): 머리줄·프로젝트 머리줄·카드 한 줄·완료 목록을 각각 한 항목으로 두고 ListView가 필요한 것만 짓는다.
+        final items = <Widget Function()>[
+          () => Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: _BoardHead(
+              controller: controller,
+              title: _title(),
+              summary: L.boardSummary(list.length, groups[StatusGroup.waiting]!.length),
+              counts: {for (final g in StatusGroup.values) g: groups[g]!.length},
+              total: list.length,
+              maxWidth: width,
+              // 지금 범위에 끝난 세션이 있으면 [끝난 세션 지우기] (확인 후 하나씩 기존 DELETE).
+              action: _clearFinished(context, list),
+            ),
           ),
+        ];
+        for (final pg in projects) {
+          // 카드 보기: 대기·작업 중·준비됨은 카드, 완료는 그 아래 줄 목록(지금까지의 완료 묶음과 같은 밀도).
+          final active = [for (final s in pg.sessions) if (statusGroupOf(s.status) != StatusGroup.done) s];
+          final done = [for (final s in pg.sessions) if (statusGroupOf(s.status) == StatusGroup.done) s];
+          items.add(
+            () => Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: _ProjectHeader(
+                key: ValueKey('board-project-${pg.projectId ?? '-'}'),
+                name: board.projectName(pg.projectId) ?? L.projectsUnclassified,
+                sessions: pg.sessions,
+              ),
+            ),
+          );
+          if (listMode) {
+            items.add(() => rows(pg.sessions));
+          } else {
+            // 카드는 줄마다 한 항목. 한 줄의 높이는 그 줄에서 가장 큰 카드(전의 Wrap과 같다).
+            for (var i = 0; i < active.length; i += cols) {
+              final line = active.sublist(i, math.min(i + cols, active.length));
+              final last = i + cols >= active.length;
+              items.add(
+                () => Padding(
+                  padding: EdgeInsets.only(bottom: last && done.isEmpty ? 0 : _gap),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      for (var j = 0; j < line.length; j++) ...[
+                        if (j > 0) const SizedBox(width: _gap),
+                        SizedBox(width: cardWidth, child: card(line[j])),
+                      ],
+                    ],
+                  ),
+                ),
+              );
+            }
+            if (done.isNotEmpty) items.add(() => rows(done));
+          }
+          items.add(() => const SizedBox(height: 22));
+        }
+        return ListView.builder(
+          padding: const EdgeInsets.fromLTRB(_padX, 18, _padX, 28),
+          itemCount: items.length,
+          itemBuilder: (context, i) => items[i](),
         );
       },
     );
@@ -584,37 +610,39 @@ class FocusView extends StatelessWidget {
 
     final owned = s.origin;
     if (owned is OwnedOrigin) {
+      // 한 칸은 카드·여백 없이 탭 줄 아래부터 오른쪽 패널 선까지 꽉 (2026-12-05). 키 안내는 아래 줄 아이콘 툴팁.
+      // 분할 칸은 칸 테두리 안에 작은 여백.
+      final banners = [
+        ?permission,
+        if (finished) notice(Icons.info_outline, L.focusFinished, p.muted),
+        if (!connected) notice(Icons.wifi_off, L.focusDisconnected, p.hot),
+      ];
+      final terminal = Container(
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          color: p.terminal.background,
+          borderRadius: compact ? BorderRadius.circular(R.sm) : null,
+        ),
+        child: TerminalPane(
+          key: ValueKey('terminal-${owned.tag}'),
+          hub: controller.pty,
+          tag: owned.tag,
+          readOnly: finished || !connected,
+          autofocus: autofocus,
+          workspace: s.workspace,
+        ),
+      );
       return Padding(
-        padding: EdgeInsets.all(compact ? S.s2 : S.s3),
+        padding: EdgeInsets.all(compact ? S.s2 : 0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            ?permission,
-            if (finished) notice(Icons.info_outline, L.focusFinished, p.muted),
-            if (!connected) notice(Icons.wifi_off, L.focusDisconnected, p.hot),
-            Expanded(
-              child: Container(
-                clipBehavior: Clip.antiAlias,
-                decoration: BoxDecoration(
-                  color: p.terminal.background,
-                  borderRadius: BorderRadius.circular(compact ? R.sm : R.md),
-                  // 분할 칸은 칸 테두리가 있으니 안쪽 테두리를 겹쳐 그리지 않는다.
-                  border: compact ? null : Border.all(color: p.line),
-                ),
-                child: TerminalPane(
-                  key: ValueKey('terminal-${owned.tag}'),
-                  hub: controller.pty,
-                  tag: owned.tag,
-                  readOnly: finished || !connected,
-                  autofocus: autofocus,
-                  workspace: s.workspace,
-                ),
+            if (banners.isNotEmpty)
+              Padding(
+                padding: compact ? EdgeInsets.zero : const EdgeInsets.fromLTRB(S.s3, S.s3, S.s3, 0),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: banners),
               ),
-            ),
-            if (!compact) ...[
-              const SizedBox(height: S.s1 + 2),
-              Text(L.terminalKeysHint, style: F.text(size: 11, color: p.faint)),
-            ],
+            Expanded(child: terminal),
           ],
         ),
       );

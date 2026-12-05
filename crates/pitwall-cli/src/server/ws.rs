@@ -12,7 +12,8 @@ use axum::extract::ws::{Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
 use axum::response::Response;
 use base64::Engine;
 use pitwall_core::events::BoardEvent;
-use pitwall_core::pty::{Attachment, RING_CAPACITY, SizeMark};
+use pitwall_core::launch::PtyAccessError;
+use pitwall_core::pty::{Attachment, PtyError, RESYNC_BEHIND, SizeMark};
 use pitwall_core::session::registry::Board;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
@@ -25,13 +26,21 @@ use super::AppState;
 use super::auth::WS_PROTOCOL;
 
 /// attach한 터미널 출력이 소켓으로 나가기 전에 쌓이는 메시지 수. 전달 작업이 큐가 찬 동안 출력을 모으므로
-/// 작게 둔다: 메시지 하나가 링버퍼만큼 클 수 있고, 큐에 오래 머문 출력은 밀림 판단(`reset`)에 늦게 잡힌다.
+/// 작게 둔다: 메시지 하나가 그려 둔 화면(최대 1 MiB 남짓)만큼 클 수 있고, 큐에 오래 머문 출력은 밀림 판단(`reset`)에 늦게 잡힌다.
 const OUTPUT_QUEUE: usize = 8;
 /// 출력이 이어질 때 터미널 하나의 메시지 사이 최소 간격. Windows 타이머는 약 15ms로 올림된다(화면 한 프레임 정도).
 /// 쉬다가 온 첫 출력은 기다리지 않는다.
 const SEND_INTERVAL: Duration = Duration::from_millis(5);
 /// 모인 출력이 이만큼이면 간격을 기다리지 않고 보낸다.
 const SEND_NOW_BYTES: usize = 16 * 1024;
+/// 소켓 보내기 하나를 기다리는 최대 시간. 넘으면 연결을 닫는다(앱은 다시 연결해 화면을 받는다).
+const SEND_TIMEOUT: Duration = Duration::from_secs(10);
+/// 서버가 Ping을 보내는 간격. 앱(Dart WebSocket)은 Pong을 저절로 답한다.
+const PING_INTERVAL: Duration = Duration::from_secs(15);
+/// 서버가 보낸 Ping 뒤 이만큼 아무것도(Pong 포함) 오지 않으면 연결을 닫는다. 멈춘 앱이 UI 연결로 남지 않게 한다.
+const PONG_TIMEOUT: Duration = Duration::from_secs(30);
+/// 한 터미널을 그려 둔 화면으로 다시 맞추는(`reset`) 최소 간격.
+const RESYNC_MIN_INTERVAL: Duration = Duration::from_millis(500);
 /// 직렬화한 보드 이벤트를 연결들에 나눠 주는 채널 크기. 밀린 연결은 전체 상태를 다시 받는다.
 const FEED_CAPACITY: usize = 256;
 
@@ -46,7 +55,7 @@ pub(crate) const MAX_CLIENT_MESSAGE: usize = 8 * 1024 * 1024;
 enum ClientMessage {
     #[serde(rename = "pty.attach")]
     Attach { session_id: String },
-    /// 그 터미널 출력 전달을 멈춘다 (DESIGN.md M6.7). 다시 attach하면 링버퍼부터 온다.
+    /// 그 터미널 출력 전달을 멈춘다 (DESIGN.md M6.7). 다시 attach하면 그려 둔 화면부터 온다.
     #[serde(rename = "pty.detach")]
     Detach { session_id: String },
     #[serde(rename = "pty.input")]
@@ -65,10 +74,10 @@ enum ClientMessage {
 struct PtyOutput<'a> {
     session_id: &'a str,
     data: String,
-    /// true면 클라이언트가 그 터미널을 지우고 `data`(링버퍼 전체)부터 다시 그린다 (DESIGN.md 6.2).
+    /// true면 클라이언트가 그 터미널을 지우고 `data`(그려 둔 화면)부터 다시 그린다 (DESIGN.md 6.2).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     reset: bool,
-    /// 다시 그릴 출력(attach 때 링버퍼, `reset`)에서 크기가 바뀐 곳. 클라이언트는 `offset` 바이트부터를
+    /// 다시 그릴 출력(attach·`reset` 때 그려 둔 화면)을 그릴 크기. 클라이언트는 `offset` 바이트부터를
     /// 그 크기로 그린 뒤 자기 크기로 돌아간다. 실시간 출력에는 없다 (DESIGN.md 6.2).
     #[serde(skip_serializing_if = "<[SizeMark]>::is_empty")]
     sizes: &'a [SizeMark],
@@ -168,11 +177,64 @@ async fn send_snapshot(socket: &mut WebSocket, st: &AppState) -> bool {
             return false;
         }
     }
+    // 플랜 사용량은 바뀔 때만 오므로 연결 직후·다시 맞출 때 마지막 값을 한 번 보낸다.
+    if let Some(usage) = st.rate_limits.get()
+        && let Ok(text) = serde_json::to_string(&BoardEvent::UsageChanged { usage })
+    {
+        return send_text(socket, text).await;
+    }
     true
 }
 
 async fn send_text(socket: &mut WebSocket, text: impl Into<Utf8Bytes>) -> bool {
-    socket.send(Message::Text(text.into())).await.is_ok()
+    send_within(socket.send(Message::Text(text.into()))).await
+}
+
+/// 소켓 보내기를 [`SEND_TIMEOUT`]까지만 기다린다. 넘거나 실패하면 false(연결을 닫는다).
+/// 받지 않는 클라이언트 하나가 이 연결의 보드 이벤트와 입력 처리를 붙잡지 않게 한다.
+async fn send_within<E>(send: impl Future<Output = Result<(), E>>) -> bool {
+    matches!(tokio::time::timeout(SEND_TIMEOUT, send).await, Ok(Ok(())))
+}
+
+/// 서버 Ping과 답을 잰다. 보낸 Ping 뒤 [`PONG_TIMEOUT`] 동안 아무것도 오지 않으면 끊는다.
+struct Heartbeat {
+    last_tick: Instant,
+    /// 마지막으로 클라이언트에게서 무엇이든(Pong 포함) 받은 때.
+    heard: Instant,
+    /// 아직 답을 기다리는 가장 이른 Ping을 보낸 때.
+    ping_sent: Option<Instant>,
+}
+
+impl Heartbeat {
+    fn new(now: Instant) -> Self {
+        Heartbeat {
+            last_tick: now,
+            heard: now,
+            ping_sent: None,
+        }
+    }
+
+    fn heard(&mut self, now: Instant) {
+        self.heard = now;
+    }
+
+    /// Ping 틱. true면 Ping을 보내고 이어 가고, false면 연결을 닫는다.
+    fn tick(&mut self, now: Instant) -> bool {
+        let gap = now.saturating_duration_since(self.last_tick);
+        self.last_tick = now;
+        if gap > PING_INTERVAL * 2 {
+            // 절전 등으로 틱 사이가 크게 벌어졌다. 그동안 Pong이 올 틈이 없었으니 다시 잰다.
+            self.ping_sent = Some(now);
+            return true;
+        }
+        match self.ping_sent {
+            Some(sent) if self.heard < sent => now.saturating_duration_since(sent) < PONG_TIMEOUT,
+            _ => {
+                self.ping_sent = Some(now);
+                true
+            }
+        }
+    }
 }
 
 /// attach한 터미널 하나의 전달 작업.
@@ -181,6 +243,15 @@ struct Forward {
     /// 출력에 쓰는 현재 세션 id. 첫 hook에서 tag 문자열이 Claude session_id로 바뀐다.
     /// 출력 조각마다 보드를 뒤지지 않고, 연결이 받는 보드 이벤트로 갱신한다.
     id: watch::Sender<String>,
+    /// 이 전달 작업의 번호. 보내기 큐의 출력에도 붙어, 다시 attach하기 전 출력을 가려낸다.
+    generation: u64,
+}
+
+/// 전달 작업이 연결의 보내기 큐에 넣는 출력 메시지.
+struct Queued {
+    tag: Uuid,
+    generation: u64,
+    text: String,
 }
 
 impl Drop for Forward {
@@ -193,9 +264,41 @@ impl Drop for Forward {
 #[derive(Default)]
 struct Attached {
     tasks: HashMap<Uuid, Forward>,
+    generations: u64,
 }
 
 impl Attached {
+    fn next_generation(&mut self) -> u64 {
+        self.generations += 1;
+        self.generations
+    }
+
+    /// 전달 작업을 넣는다. 그 터미널의 이전 작업은 멈춘다(Forward를 버릴 때).
+    fn insert(
+        &mut self,
+        tag: Uuid,
+        generation: u64,
+        task: JoinHandle<()>,
+        id: watch::Sender<String>,
+    ) {
+        self.tasks.insert(
+            tag,
+            Forward {
+                task,
+                id,
+                generation,
+            },
+        );
+    }
+
+    /// 보내기 큐에서 꺼낸 출력을 보낼지. 그 터미널을 다시 attach했으면 이전 작업의 출력은 버린다
+    /// (새 화면 뒤에 옛 출력이 그려지지 않게). 떼었거나 끝난 터미널의 마지막 출력은 보낸다.
+    fn current(&self, tag: Uuid, generation: u64) -> bool {
+        self.tasks
+            .get(&tag)
+            .is_none_or(|f| f.generation == generation)
+    }
+
     /// 보드 이벤트에서 attach한 터미널의 현재 id를 갱신한다.
     fn note_event(&self, event: &BoardEvent) {
         match event {
@@ -270,10 +373,22 @@ async fn run(mut socket: WebSocket, st: AppState) {
     if !send_snapshot(&mut socket, &st).await {
         return;
     }
-    let (out_tx, mut out_rx) = mpsc::channel::<String>(OUTPUT_QUEUE);
+    let (out_tx, mut out_rx) = mpsc::channel::<Queued>(OUTPUT_QUEUE);
     let mut attached = Attached::default();
+    let mut ping = tokio::time::interval_at(Instant::now() + PING_INTERVAL, PING_INTERVAL);
+    ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut heartbeat = Heartbeat::new(Instant::now());
     loop {
         tokio::select! {
+            _ = ping.tick() => {
+                if !heartbeat.tick(Instant::now()) {
+                    tracing::debug!("websocket client silent; closing");
+                    return;
+                }
+                if !send_within(socket.send(Message::Ping(Default::default()))).await {
+                    return;
+                }
+            }
             item = rx.recv() => match item {
                 Ok(FeedItem::Event(event, text)) => {
                     attached.note_event(&event);
@@ -290,43 +405,59 @@ async fn run(mut socket: WebSocket, st: AppState) {
                 }
                 Err(RecvError::Closed) => return,
             },
-            Some(text) = out_rx.recv() => {
-                if !send_text(&mut socket, text).await {
+            Some(q) = out_rx.recv() => {
+                if attached.current(q.tag, q.generation) && !send_text(&mut socket, q.text).await {
                     return;
                 }
             }
-            msg = socket.recv() => match msg {
-                Some(Ok(Message::Text(text))) => {
-                    if !handle_client(&mut socket, &st, &text, &out_tx, &mut attached).await {
-                        return;
+            msg = socket.recv() => {
+                // Pong·Ping 포함 무엇이든 오면 살아 있다.
+                heartbeat.heard(Instant::now());
+                match msg {
+                    Some(Ok(Message::Text(text))) => {
+                        if !handle_client(&mut socket, &st, &text, &out_tx, &mut attached).await {
+                            return;
+                        }
                     }
+                    Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return,
+                    Some(Ok(_)) => {}
                 }
-                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return,
-                Some(Ok(_)) => {}
-            },
+            }
         }
     }
 }
 
 /// 터미널 출력을 연결의 보내기 큐로 넘기는 작업 (DESIGN.md 6.2 "출력 모아 보내기").
 /// 조각마다 메시지를 만들지 않고, 큐에 자리가 날 때까지 온 조각을 모아 한 메시지로 보낸다.
-/// 못 보낸 출력이 링버퍼 크기를 넘거나 실시간 채널이 밀리면(Lagged) 그것을 버리고
-/// `resync`로 링버퍼와 새 구독을 다시 받아 `reset`으로 보낸다.
-fn forward(
+/// 못 보낸 출력이 [`RESYNC_BEHIND`]를 넘거나 실시간 채널이 밀리면(Lagged) 그것을 버리고, 큐에 자리가 날 때
+/// `resync`로 그려 둔 화면과 새 구독을 한 번 받아 `reset`으로 보낸다. 그때까지 온 출력은 버린다.
+/// 다시 맞추기는 터미널마다 [`RESYNC_MIN_INTERVAL`]에 한 번까지다 (느린 연결에 화면을 거듭 만들어 쌓지 않게).
+/// `stamp`는 보낼 메시지를 큐 항목으로 감싼다(전달 작업 번호를 붙인다).
+fn forward<T: Send + 'static>(
     mut live: broadcast::Receiver<Arc<[u8]>>,
     id: watch::Receiver<String>,
-    out: mpsc::Sender<String>,
-    resync: impl Fn() -> Option<Attachment> + Send + 'static,
+    out: mpsc::Sender<T>,
+    stamp: impl Fn(String) -> T + Send + 'static,
+    resync: impl Fn() -> Option<Attachment> + Send + Sync + 'static,
 ) -> JoinHandle<()> {
+    let resync = Arc::new(resync);
     tokio::spawn(async move {
         let mut pending = Pending::default();
         // 마지막 메시지를 보낸 때. 쉬다가 온 출력(키 입력 되울림)은 바로 보낸다.
         let mut sent_at: Option<Instant> = None;
+        // true면 많이 밀려 그려 둔 화면으로 다시 맞춰야 한다. 그동안은 출력을 받지 않는다.
+        let mut stale = false;
+        let mut resynced_at: Option<Instant> = None;
         loop {
-            // 출력이 이어지는 동안은 [SEND_INTERVAL]에 한 번만 보낸다(그동안 온 조각을 모은다).
-            let wait = sent_at
-                .map(|t| t + SEND_INTERVAL)
-                .filter(|due| pending.data.len() < SEND_NOW_BYTES && *due > Instant::now());
+            let wait = if stale {
+                resynced_at.map(|t| t + RESYNC_MIN_INTERVAL)
+            } else {
+                // 출력이 이어지는 동안은 [SEND_INTERVAL]에 한 번만 보낸다(그동안 온 조각을 모은다).
+                sent_at
+                    .map(|t| t + SEND_INTERVAL)
+                    .filter(|_| pending.data.len() < SEND_NOW_BYTES)
+            }
+            .filter(|due| *due > Instant::now());
             let ready = async {
                 if let Some(due) = wait {
                     tokio::time::sleep_until(due).await;
@@ -334,39 +465,49 @@ fn forward(
                 out.reserve().await
             };
             tokio::select! {
-                // 자리가 났으면 모인 것부터 보낸다.
+                // 자리가 났으면 모인 것(또는 다시 맞출 화면)부터 보낸다.
                 biased;
-                permit = ready, if !pending.data.is_empty() => {
+                permit = ready, if stale || !pending.data.is_empty() => {
                     let Ok(permit) = permit else { return };
-                    if let Some(text) = pending.take(&id.borrow()) {
-                        permit.send(text);
+                    let text = if stale {
+                        let current = id.borrow().clone();
+                        let Some((text, fresh)) = snapshot_message(&resync, current).await else {
+                            return;
+                        };
+                        live = fresh;
+                        stale = false;
+                        resynced_at = Some(Instant::now());
+                        text
+                    } else {
+                        pending.take(&id.borrow())
+                    };
+                    if let Some(text) = text {
+                        permit.send(stamp(text));
                         sent_at = Some(Instant::now());
                     }
                 }
-                chunk = live.recv() => match chunk {
+                chunk = live.recv(), if !stale => match chunk {
                     Ok(chunk) => {
                         pending.push(&chunk);
-                        if pending.behind > RING_CAPACITY {
-                            // 링버퍼보다 많이 밀렸다. 링버퍼(놓친 것보다 작다)로 다시 맞춘다.
-                            tracing::debug!(behind = pending.behind, "pty output behind; resending ring buffer");
-                            if !pending.resync(&resync, &mut live) {
-                                return;
-                            }
+                        if pending.behind > RESYNC_BEHIND {
+                            // 많이 밀렸다. 놓친 출력 대신 그려 둔 화면으로 다시 맞춘다.
+                            tracing::debug!(behind = pending.behind, "pty output behind; resending screen snapshot");
+                            pending = Pending::default();
+                            stale = true;
                         }
                     }
                     Err(RecvError::Lagged(n)) => {
                         // 놓친 출력을 건너뛰면 xterm 상태(대체 화면, 커서, 색)가 어긋난다.
-                        // attach처럼 링버퍼부터 다시 보내되 클라이언트가 화면을 지우게 한다.
-                        tracing::debug!(skipped = n, "pty output lagged; resending ring buffer");
-                        if !pending.resync(&resync, &mut live) {
-                            return;
-                        }
+                        // attach처럼 그려 둔 화면부터 다시 보내고 클라이언트가 화면을 지우게 한다.
+                        tracing::debug!(skipped = n, "pty output lagged; resending screen snapshot");
+                        pending = Pending::default();
+                        stale = true;
                     }
                     Err(RecvError::Closed) => {
                         // PTY가 끝났다. 모인 것은 보내고 끝낸다.
                         let text = pending.take(&id.borrow());
                         if let Some(text) = text {
-                            let _ = out.send(text).await;
+                            let _ = out.send(stamp(text)).await;
                         }
                         return;
                     }
@@ -376,14 +517,39 @@ fn forward(
     })
 }
 
+/// 그려 둔 화면을 다시 받아 `reset` 메시지와 새 구독으로 만든다. PTY가 없어졌으면 None.
+/// 화면 만들기(출력 잠금 안)와 base64·JSON은 오래 걸릴 수 있어(최대 1 MiB 남짓) 비동기 작업 스레드가 아니라
+/// blocking 스레드에서 한다. 보내는 내용은 attach와 같다.
+async fn snapshot_message<R>(
+    resync: &Arc<R>,
+    id: String,
+) -> Option<(Option<String>, broadcast::Receiver<Arc<[u8]>>)>
+where
+    R: Fn() -> Option<Attachment> + Send + Sync + 'static,
+{
+    let resync = resync.clone();
+    tokio::task::spawn_blocking(move || {
+        let again = resync()?;
+        Some((reset_message(&id, &again), again.live))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// 그려 둔 화면을 `reset` 메시지로. 화면이 비었으면 None.
+fn reset_message(id: &str, a: &Attachment) -> Option<String> {
+    if a.backlog.is_empty() {
+        return None;
+    }
+    output_message(id, &a.backlog, true, &a.sizes)
+}
+
 /// 한 터미널의 아직 보내지 않은 출력.
 #[derive(Default)]
 struct Pending {
     data: Vec<u8>,
-    /// true면 `data`는 링버퍼(+ 그 뒤 출력)이고 `reset`으로 보낸다.
-    reset: bool,
-    sizes: Vec<SizeMark>,
-    /// 마지막으로 보내거나 다시 맞춘 뒤 모인 바이트 수. 링버퍼 크기를 넘으면 다시 맞춘다.
+    /// 마지막으로 보내거나 다시 맞춘 뒤 모인 바이트 수. [`RESYNC_BEHIND`]를 넘으면 다시 맞춘다.
     behind: usize,
 }
 
@@ -393,34 +559,20 @@ impl Pending {
         self.behind += chunk.len();
     }
 
-    /// 모인 출력을 버리고 링버퍼와 새 구독으로 바꾼다. PTY가 없어졌으면 false.
-    fn resync(
-        &mut self,
-        resync: &impl Fn() -> Option<Attachment>,
-        live: &mut broadcast::Receiver<Arc<[u8]>>,
-    ) -> bool {
-        let Some(again) = resync() else {
-            return false;
-        };
-        *live = again.live;
-        *self = Pending {
-            data: again.backlog,
-            reset: true,
-            sizes: again.sizes,
-            behind: 0,
-        };
-        true
-    }
-
     /// 모인 출력을 메시지 하나로 꺼낸다. 비었으면 None.
     fn take(&mut self, id: &str) -> Option<String> {
         if self.data.is_empty() {
             return None;
         }
-        let text = output_message(id, &self.data, self.reset, &self.sizes);
+        let text = output_message(id, &self.data, false, &[]);
         *self = Pending::default();
         text
     }
+}
+
+/// 입력 큐가 차서 입력을 버렸는지 (프로세스가 입력을 안 읽거나 너무 많이 붙여넣음).
+fn input_dropped(e: &PtyAccessError) -> bool {
+    matches!(e, PtyAccessError::Pty(PtyError::InputBusy))
 }
 
 /// 클라이언트 메시지 하나를 처리한다. 잘못된 메시지는 무시한다. 소켓이 끊겼으면 false.
@@ -428,7 +580,7 @@ async fn handle_client(
     socket: &mut WebSocket,
     st: &AppState,
     text: &str,
-    out_tx: &mpsc::Sender<String>,
+    out_tx: &mpsc::Sender<Queued>,
     attached: &mut Attached,
 ) -> bool {
     let msg = match serde_json::from_str::<ClientMessage>(text) {
@@ -440,26 +592,29 @@ async fn handle_client(
     };
     match msg {
         ClientMessage::Attach { session_id } => {
-            let Ok((
-                tag,
-                Attachment {
-                    backlog,
-                    sizes,
-                    live,
-                },
-            )) = st.launcher.attach(&session_id)
-            else {
-                tracing::debug!(session = %session_id, "pty.attach: not an owned session");
+            // 화면 만들기와 base64·JSON은 blocking 스레드에서 한다 ([`snapshot_message`]와 같은 까닭).
+            let launcher = st.launcher.clone();
+            let board = st.board.clone();
+            let attached_now = tokio::task::spawn_blocking(move || {
+                let (tag, a) = launcher.attach(&session_id).ok()?;
+                let id = board.session_id_for_tag(tag).unwrap_or(session_id);
+                let text = reset_message(&id, &a);
+                Some((tag, id, text, a.live))
+            })
+            .await
+            .ok()
+            .flatten();
+            let Some((tag, id, text, live)) = attached_now else {
+                tracing::debug!("pty.attach: not an owned session");
                 return true;
             };
             // 이전 전달 작업은 Forward를 버릴 때 멈춘다.
             attached.tasks.remove(&tag);
             // 끝난 PTY의 전달 작업은 스스로 끝난다. 목록에서도 치운다.
             attached.tasks.retain(|_, f| !f.task.is_finished());
-            // 링버퍼 먼저. 그 뒤 실시간 출력 (attach가 둘 사이를 빈틈없이 잇는다).
-            let id = st.board.session_id_for_tag(tag).unwrap_or(session_id);
-            if !backlog.is_empty()
-                && let Some(text) = output_message(&id, &backlog, false, &sizes)
+            // 그려 둔 화면 먼저, `reset`으로: 다시 attach하면(화면을 다시 열 때) 클라이언트가 지우고 새로 그린다.
+            // 그 뒤 실시간 출력 (attach가 둘 사이를 빈틈없이 잇는다).
+            if let Some(text) = text
                 && !send_text(socket, text).await
             {
                 return false;
@@ -467,8 +622,14 @@ async fn handle_client(
             let (id_tx, id_rx) = watch::channel(id);
             let launcher = st.launcher.clone();
             let resync = move || launcher.attach(&tag.to_string()).ok().map(|(_, a)| a);
-            let task = forward(live, id_rx, out_tx.clone(), resync);
-            attached.tasks.insert(tag, Forward { task, id: id_tx });
+            let generation = attached.next_generation();
+            let stamp = move |text| Queued {
+                tag,
+                generation,
+                text,
+            };
+            let task = forward(live, id_rx, out_tx.clone(), stamp, resync);
+            attached.insert(tag, generation, task, id_tx);
         }
         ClientMessage::Detach { session_id } => {
             // 보드에서 이미 지운 세션이면 tag 문자열로 온 것만 찾는다.
@@ -483,8 +644,13 @@ async fn handle_client(
         ClientMessage::Input { session_id, data } => {
             // PTY마다 있는 쓰기 스레드의 큐에 넣기만 한다 (순서는 큐가 지킨다).
             // 프로세스가 입력을 안 읽어 쓰기가 막혀도 이 연결은 멈추지 않는다.
-            if let Err(e) = st.launcher.input(&session_id, data.as_bytes()) {
-                tracing::debug!("pty.input failed: {e}");
+            match st.launcher.input(&session_id, data.as_bytes()) {
+                Ok(()) => {}
+                // 입력이 버려졌다(큐가 참). 사용자가 알아챌 수 있게 info로 남긴다. 내용은 남기지 않는다.
+                Err(e) if input_dropped(&e) => {
+                    tracing::info!(bytes = data.len(), "pty.input dropped: {e}");
+                }
+                Err(e) => tracing::debug!("pty.input failed: {e}"),
             }
         }
         ClientMessage::Resize {
@@ -582,7 +748,7 @@ mod tests {
         assert!(v.get("sizes").is_none());
     }
 
-    /// 실시간 출력이 밀리면(Lagged) 링버퍼를 `reset`으로 다시 보내고 새 구독으로 이어 간다.
+    /// 실시간 출력이 밀리면(Lagged) 그려 둔 화면을 `reset`으로 다시 보내고 새 구독으로 이어 간다.
     #[tokio::test]
     async fn lagged_output_is_resynced_from_ring_buffer() {
         use base64::Engine;
@@ -594,7 +760,7 @@ mod tests {
         let fresh = std::sync::Mutex::new(Some(live2));
         let (_id_tx, id) = watch::channel("s1".to_owned());
         let (out, mut out_rx) = mpsc::channel(8);
-        let _task = forward(live, id, out, move || {
+        let _task = forward(live, id, out, std::convert::identity, move || {
             Some(Attachment {
                 backlog: b"SNAP".to_vec(),
                 sizes: vec![SizeMark {
@@ -652,7 +818,7 @@ mod tests {
         let (tx, live) = broadcast::channel::<Arc<[u8]>>(64);
         let (_id_tx, id) = watch::channel("s1".to_owned());
         let (out, mut out_rx) = mpsc::channel(1);
-        let _task = forward(live, id, out, || None);
+        let _task = forward(live, id, out, std::convert::identity, || None);
         tx.send(Arc::from(&b"a"[..])).unwrap();
         settle().await;
         for c in [&b"b"[..], b"c", b"d"] {
@@ -674,7 +840,7 @@ mod tests {
         let (tx, live) = broadcast::channel::<Arc<[u8]>>(64);
         let (_id_tx, id) = watch::channel("s1".to_owned());
         let (out, mut out_rx) = mpsc::channel(OUTPUT_QUEUE);
-        let _task = forward(live, id, out, || None);
+        let _task = forward(live, id, out, std::convert::identity, || None);
         tx.send(Arc::from(&b"a"[..])).unwrap();
         run_others().await;
         assert_eq!(payload(&out_rx.try_recv().unwrap()).0, b"a", "바로 보낸다");
@@ -701,7 +867,7 @@ mod tests {
         assert_eq!(payload(&out_rx.try_recv().unwrap()).0.len(), SEND_NOW_BYTES);
     }
 
-    /// 못 보낸 출력이 링버퍼 크기를 넘으면 버리고 링버퍼를 `reset`으로 보낸다. 그 뒤 출력은 이어 붙인다.
+    /// 못 보낸 출력이 [`RESYNC_BEHIND`]를 넘으면 버리고 그려 둔 화면을 `reset`으로 보낸다. 그 뒤 출력은 이어 붙인다.
     /// 실시간 채널이 밀리기(Lagged) 전이라도 그렇다.
     #[tokio::test]
     async fn falling_behind_more_than_the_ring_resets_once() {
@@ -713,7 +879,7 @@ mod tests {
         let counted = calls.clone();
         let (_id_tx, id) = watch::channel("s1".to_owned());
         let (out, mut out_rx) = mpsc::channel(1);
-        let _task = forward(live, id, out, move || {
+        let _task = forward(live, id, out, std::convert::identity, move || {
             counted.fetch_add(1, Ordering::SeqCst);
             Some(Attachment {
                 backlog: b"SNAP".to_vec(),
@@ -731,8 +897,58 @@ mod tests {
         tx2.send(Arc::from(&b"after"[..])).unwrap();
         settle().await;
         assert_eq!(next_out(&mut out_rx).await, (b"a".to_vec(), false));
-        assert_eq!(next_out(&mut out_rx).await, (b"SNAPafter".to_vec(), true));
+        assert_eq!(next_out(&mut out_rx).await, (b"SNAP".to_vec(), true));
+        assert_eq!(next_out(&mut out_rx).await, (b"after".to_vec(), false));
         assert_eq!(calls.load(Ordering::SeqCst), 1, "reset은 한 번");
+    }
+
+    /// 보내기 큐가 막힌 동안 계속 밀려도 화면은 다시 만들지 않는다. 자리가 날 때 한 번만 만들고,
+    /// 다음 다시 맞추기는 [`RESYNC_MIN_INTERVAL`]이 지나야 한다 (느린 연결에 화면을 거듭 쌓지 않게).
+    #[tokio::test]
+    async fn resync_is_built_once_per_free_slot_and_rate_limited() {
+        use std::collections::VecDeque;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (tx, live) = broadcast::channel::<Arc<[u8]>>(64);
+        let (tx2, live2) = broadcast::channel::<Arc<[u8]>>(64);
+        let (_tx3, live3) = broadcast::channel::<Arc<[u8]>>(64);
+        let fresh = std::sync::Mutex::new(VecDeque::from([live2, live3]));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = calls.clone();
+        let (_id_tx, id) = watch::channel("s1".to_owned());
+        let (out, mut out_rx) = mpsc::channel(1);
+        let _task = forward(live, id, out, std::convert::identity, move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+            Some(Attachment {
+                backlog: b"SNAP".to_vec(),
+                sizes: vec![],
+                live: fresh.lock().unwrap().pop_front()?,
+            })
+        });
+        tx.send(Arc::from(&b"a"[..])).unwrap();
+        settle().await;
+        let big: Arc<[u8]> = Arc::from(vec![b'x'; 100 * 1024]);
+        for _ in 0..20 {
+            tx.send(big.clone()).unwrap();
+            settle().await;
+        }
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            0,
+            "큐가 막힌 동안은 만들지 않는다"
+        );
+        assert_eq!(next_out(&mut out_rx).await, (b"a".to_vec(), false));
+        assert_eq!(next_out(&mut out_rx).await, (b"SNAP".to_vec(), true));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        // 바로 또 밀린다(첫 조각은 빈 큐로 나가고 나머지가 밀린다). 최소 간격 전에는 다시 만들지 않는다.
+        for _ in 0..4 {
+            tx2.send(big.clone()).unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "최소 간격 전");
+        assert_eq!(next_out(&mut out_rx).await, (big.to_vec(), false));
+        assert_eq!(next_out(&mut out_rx).await, (b"SNAP".to_vec(), true));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 
     /// PTY가 끝나도 모아 둔 출력은 보내고 끝낸다.
@@ -741,7 +957,7 @@ mod tests {
         let (tx, live) = broadcast::channel::<Arc<[u8]>>(64);
         let (_id_tx, id) = watch::channel("s1".to_owned());
         let (out, mut out_rx) = mpsc::channel(1);
-        let _task = forward(live, id, out, || None);
+        let _task = forward(live, id, out, std::convert::identity, || None);
         tx.send(Arc::from(&b"a"[..])).unwrap();
         settle().await;
         tx.send(Arc::from(&b"bye"[..])).unwrap();
@@ -750,6 +966,63 @@ mod tests {
         assert_eq!(next_out(&mut out_rx).await, (b"a".to_vec(), false));
         assert_eq!(next_out(&mut out_rx).await, (b"bye".to_vec(), false));
         assert!(out_rx.recv().await.is_none(), "전달 작업이 끝난다");
+    }
+
+    /// 받지 않는 클라이언트에 보내기가 막히면 시간 제한 뒤 그만둔다(연결을 닫는다). 앱은 다시 연결해 화면을 받는다.
+    #[tokio::test(start_paused = true)]
+    async fn stalled_send_gives_up_after_the_limit() {
+        let start = Instant::now();
+        assert!(!send_within(std::future::pending::<Result<(), ()>>()).await);
+        assert!(start.elapsed() >= SEND_TIMEOUT);
+        assert!(send_within(async { Ok::<(), ()>(()) }).await);
+        assert!(!send_within(async { Err::<(), ()>(()) }).await);
+    }
+
+    /// 서버가 보낸 Ping에 [`PONG_TIMEOUT`] 동안 아무것도(Pong 포함) 오지 않으면 끊는다. 멈춘 앱이
+    /// UI 연결로 남아 권한 요청이 보드에서 기다리지 않게 한다. 답이 오면 끊지 않는다.
+    #[test]
+    fn unanswered_ping_closes_and_answered_ping_does_not() {
+        let t0 = Instant::now();
+        let mut hb = Heartbeat::new(t0);
+        let t1 = t0 + PING_INTERVAL;
+        assert!(hb.tick(t1), "첫 Ping");
+        hb.heard(t1 + Duration::from_millis(10));
+        assert!(hb.tick(t1 + PING_INTERVAL), "답이 왔다");
+        // 이제 답이 없다.
+        let sent = t1 + PING_INTERVAL;
+        assert!(hb.tick(sent + PING_INTERVAL), "아직 기다린다");
+        assert!(
+            !hb.tick(sent + PING_INTERVAL * 2),
+            "Ping 뒤 30초 넘게 답이 없다"
+        );
+        assert!(PONG_TIMEOUT <= PING_INTERVAL * 2);
+    }
+
+    /// 절전 뒤 깨어난 첫 틱(앞 틱과 간격이 크게 벌어짐)에는 끊지 않고 다시 잰다. 깨어난 직후는 Pong이 올 틈이 없었다.
+    #[test]
+    fn wake_from_sleep_does_not_close() {
+        let t0 = Instant::now();
+        let mut hb = Heartbeat::new(t0);
+        let t1 = t0 + PING_INTERVAL;
+        assert!(hb.tick(t1));
+        // Ping을 보낸 직후 한 시간 잠들었다가 깼다.
+        let woke = t1 + Duration::from_secs(3600);
+        assert!(hb.tick(woke), "깨어난 첫 틱은 끊지 않는다");
+        assert!(
+            hb.tick(woke + PING_INTERVAL),
+            "깨어난 뒤 Ping에 아직 기다린다"
+        );
+        assert!(
+            !hb.tick(woke + PING_INTERVAL * 2),
+            "깨어난 뒤에도 답이 없으면 끊는다"
+        );
+        // 깨어난 뒤 답하면 끊지 않는다.
+        let mut hb = Heartbeat::new(t0);
+        assert!(hb.tick(t1));
+        assert!(hb.tick(woke));
+        hb.heard(woke + Duration::from_secs(1));
+        assert!(hb.tick(woke + PING_INTERVAL));
+        assert!(hb.tick(woke + PING_INTERVAL * 2));
     }
 
     fn board(dir: &std::path::Path) -> Arc<Board> {
@@ -830,9 +1103,42 @@ mod tests {
             Forward {
                 task: tokio::spawn(async {}),
                 id: id_tx,
+                generation: 0,
             },
         );
         (attached, id_rx)
+    }
+
+    /// 다시 attach하면 이전 전달 작업이 보내기 큐에 남긴 출력은 버린다. 새 화면(`reset`) 뒤에 옛 출력이
+    /// 그려지면 화면이 어긋난다. 다른 터미널과 지금 전달 작업의 출력은 보낸다.
+    #[tokio::test]
+    async fn output_queued_before_reattach_is_dropped() {
+        let tag = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let mut attached = Attached::default();
+        let attach = |attached: &mut Attached, tag| {
+            let generation = attached.next_generation();
+            let (id, _) = watch::channel(String::new());
+            attached.insert(tag, generation, tokio::spawn(async {}), id);
+            generation
+        };
+        let old = attach(&mut attached, tag);
+        assert!(attached.current(tag, old));
+        let new = attach(&mut attached, tag);
+        assert_ne!(old, new);
+        assert!(!attached.current(tag, old), "다시 attach하기 전 출력");
+        assert!(attached.current(tag, new));
+        let o = attach(&mut attached, other);
+        assert!(attached.current(other, o));
+        assert!(attached.current(tag, new));
+    }
+
+    /// 입력 큐가 차서 버린 입력만 info로 남긴다(내용 없이). 없는 세션 등은 debug.
+    #[test]
+    fn only_full_input_queue_counts_as_dropped_input() {
+        assert!(input_dropped(&PtyAccessError::Pty(PtyError::InputBusy)));
+        assert!(!input_dropped(&PtyAccessError::Pty(PtyError::Exited)));
+        assert!(!input_dropped(&PtyAccessError::NotOwned));
     }
 
     /// 출력의 현재 id는 보드 이벤트로 바뀐다 (출력 조각마다 보드를 뒤지지 않는다).

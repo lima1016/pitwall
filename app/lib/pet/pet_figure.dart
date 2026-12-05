@@ -1,7 +1,8 @@
 // 펫 그림과 움직임.
 // 상태 움직임과 SVG 자체 애니메이션(CSS 부분 집합)은 끊어 그리는 시계 하나를 같이 쓴다: vsync(60fps)가 아니라
-// Timer로 정해진 간격(초당 15장, 움직이는 SVG 없는 idle은 4장)에만 한 장을 그린다(Orca처럼. Windows Flutter는
-// 프레임마다 창 전체를 다시 그린다,. 위치는 프레임 시각(실제 경과 시간)으로 계산한다.
+// 작업 중 고리와 같은 박자(`Beat`, 초당 12번)에 맞춰 한 장을 그린다(움직이는 SVG 없는 idle은 3박자마다, 초당 4장).
+// Windows Flutter는 프레임마다 창 전체를 다시 그리므로 고리와 같은 프레임에 모은다(orca처럼). 입력이 30초 없으면
+// 박자가 쉰다. 위치는 프레임 시각(실제 경과 시간)으로 계산한다.
 // 창이 숨겨지거나 최소화(hidden/paused/detached)면 둘 다 멈춘다. 포커스만 잃은 inactive에서는 3초까지만
 // 움직인다(Windows는 옆 창을 보기만 해도 inactive이고, 다른 창에 가려져도 hidden을 알리지 않는다).
 // resumed나 펫 상태가 바뀌면 바로 다시 움직인다. 시스템이 애니메이션 줄이기를 켰으면 원래 그림 한 장으로 정지.
@@ -20,6 +21,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/tokens.dart';
+import '../ui/beat.dart';
 import 'pet_affine.dart';
 import 'pet_anim.dart';
 import 'pet_mood.dart';
@@ -48,10 +50,13 @@ Widget petPicture(String? svg, double size) {
   );
 }
 
-/// 펫을 한 장씩 그리는 간격. 움직이는 SVG가 있거나 idle이 아니면 초당 15장,
-/// 움직이는 SVG 없는 idle은 초당 4장. 처음의 8장·2장(Orca 스프라이트)은 버벅여 보였다(13장 2026-12-02).
+/// 펫을 한 장씩 그리는 박자 간격. 움직이는 SVG가 있거나 idle이 아니면 매 박자(초당 12장),
+/// 움직이는 SVG 없는 idle은 3박자마다(초당 4장). 처음의 8장·2장(Orca 스프라이트)은 버벅여 보였다(13장 2026-12-02).
+/// 초당 15장은 고리와 박자가 어긋나 창을 두 배로 그렸다(2026-12-05).
+int petFrameBeats(PetMood mood, {required bool animatedSvg}) => animatedSvg || mood != PetMood.idle ? 1 : 3;
+
 Duration petFrameInterval(PetMood mood, {required bool animatedSvg}) =>
-    animatedSvg || mood != PetMood.idle ? const Duration(microseconds: 66667) : const Duration(milliseconds: 250);
+    Beat.interval * petFrameBeats(mood, animatedSvg: animatedSvg);
 
 /// 지금 돌고 있는 펫 시계 수. 테스트가 "멈췄다(프레임을 요청하지 않는다)"를 확인하는 데 쓴다.
 @visibleForTesting
@@ -182,6 +187,9 @@ bool _visible(AppLifecycleState? s) =>
 /// 창 전체를 계속 다시 그리지 않게 짧게 둔다(2026-12-02 측정).
 const petInactiveGrace = Duration(seconds: 3);
 
+/// 쉬는(idle) 상태가 이만큼 이어지면 창이 앞이어도 멈춘다. 상태가 바뀌거나 창이 다시 활성이 되면 다시 센다(#199).
+const petIdleRest = Duration(seconds: 30);
+
 class _PetFigureState extends State<PetFigure> {
   late final AppLifecycleListener _life;
 
@@ -192,9 +200,9 @@ class _PetFigureState extends State<PetFigure> {
   double _moodStart = 0;
   double _svgStart = 0;
 
-  /// 도는 중이면 다음 장을 깨울 Timer와, 깨운 뒤 그 프레임 시각을 받을 콜백 id.
+  /// 도는 중이면 박자를 듣고([_onBeat]), 깨운 뒤 그 프레임 시각을 받을 콜백 id.
   bool _running = false;
-  Timer? _timer;
+  bool _onBeat = false;
   int? _frameCallback;
 
   /// 이번에 돌기 시작한 프레임 시각에서 그때의 시계 값을 뺀 것. 시계 = 프레임 시각 − 이 값.
@@ -204,6 +212,24 @@ class _PetFigureState extends State<PetFigure> {
   bool _reduce = false;
   AppLifecycleState? _life0;
   Timer? _inactiveTimer;
+
+  /// 오래 쉬어서 멈췄다([petIdleRest]).
+  bool _resting = false;
+  Timer? _restTimer;
+
+  /// 쉬는 상태면 [petIdleRest] 뒤 멈추게 다시 센다. 쉬는 상태가 아니면 세지 않는다.
+  void _armRest() {
+    _restTimer?.cancel();
+    _restTimer = null;
+    _resting = false;
+    if (widget.mood != PetMood.idle) return;
+    _restTimer = Timer(petIdleRest, () {
+      _restTimer = null;
+      if (!mounted || widget.mood != PetMood.idle) return;
+      _resting = true;
+      _sync(restart: false);
+    });
+  }
 
   /// 구운 비트맵. 층이면 층마다 하나, 정지 그림이면 한 장. 삽입 순서 = 오래 안 쓴 순서(LRU).
   final _cache = <_BakeKey, List<ui.Image>>{};
@@ -283,8 +309,11 @@ class _PetFigureState extends State<PetFigure> {
     super.initState();
     if (svg.cache.maximumByteSize > petSvgCacheBytes) svg.cache.maximumByteSize = petSvgCacheBytes;
     _setLife(WidgetsBinding.instance.lifecycleState);
+    _armRest();
     _life = AppLifecycleListener(
       onStateChange: (s) {
+        // 창이 다시 활성이 되면 쉬던 펫도 잠깐 움직인다.
+        if (s == AppLifecycleState.resumed && _life0 != AppLifecycleState.resumed) _armRest();
         _setLife(s);
         _sync(restart: false);
       },
@@ -332,6 +361,7 @@ class _PetFigureState extends State<PetFigure> {
       _active = true;
       _armInactive(restart: true);
     }
+    if (moodChanged) _armRest();
     _sync(restart: moodChanged);
     // 간격이 바뀌었을 수 있다(idle 250ms → working 67ms 등): 예약해 둔 다음 장을 새 간격으로 다시 맞춘다.
     if ((moodChanged || artChanged) && _running && _origin != null && _frameCallback == null) _scheduleNext();
@@ -349,8 +379,8 @@ class _PetFigureState extends State<PetFigure> {
   bool get _doneFinished =>
       widget.mood == PetMood.done && _clock.value - _moodStart >= petPeriod(widget.mood).inMicroseconds / 1e6;
 
-  /// 지금 움직여야 하는가: 보이고, 애니메이션 줄이기가 아니고, SVG가 움직이거나 상태 움직임이 끝나지 않았다.
-  bool get _shouldRun => _active && !_reduce && (_layered || !_doneFinished);
+  /// 지금 움직여야 하는가: 보이고, 오래 쉬지 않았고, 애니메이션 줄이기가 아니고, SVG가 움직이거나 상태 움직임이 끝나지 않았다.
+  bool get _shouldRun => _active && !_resting && !_reduce && (_layered || !_doneFinished);
 
   /// 지금 프레임을 그리는 중이면 그 프레임 시각. 아니면 null(생명 주기 알림 등 프레임 밖).
   static Duration? get _frameStamp {
@@ -394,8 +424,8 @@ class _PetFigureState extends State<PetFigure> {
     if (!_running) return;
     _running = false;
     debugPetClocksRunning--;
-    _timer?.cancel();
-    _timer = null;
+    if (_onBeat) Beat.remove(_beatTick);
+    _onBeat = false;
     final id = _frameCallback;
     if (id != null) SchedulerBinding.instance.cancelFrameCallbackWithId(id);
     _frameCallback = null;
@@ -405,8 +435,6 @@ class _PetFigureState extends State<PetFigure> {
   /// 다음 프레임 하나를 요청하고 그 프레임 시각으로 시계를 옮긴다.
   void _requestFrame() {
     if (!_running || _frameCallback != null) return;
-    _timer?.cancel();
-    _timer = null;
     _frameCallback = SchedulerBinding.instance.scheduleFrameCallback(_onFrame);
   }
 
@@ -422,16 +450,15 @@ class _PetFigureState extends State<PetFigure> {
     _scheduleNext();
   }
 
-  /// 다음 장은 시계가 간격의 배수가 되는 때. 늦게 깨어나도 늦음이 쌓이지 않는다.
+  /// 다음 장은 박자에 맞춰 (고리와 같은 프레임).
   void _scheduleNext() {
-    final step = petFrameInterval(widget.mood, animatedSvg: _layered).inMicroseconds;
-    final now = (_clockNow * 1e6).round();
-    _timer?.cancel();
-    final wait = step - now % step;
-    _timer = Timer(Duration(microseconds: math.max(1000, wait)), () {
-      _timer = null;
-      _requestFrame();
-    });
+    if (_onBeat) return;
+    _onBeat = true;
+    Beat.add(_beatTick);
+  }
+
+  void _beatTick(int beat) {
+    if (beat % petFrameBeats(widget.mood, animatedSvg: _layered) == 0) _requestFrame();
   }
 
   @override
@@ -443,6 +470,7 @@ class _PetFigureState extends State<PetFigure> {
     }
     _cache.clear();
     _inactiveTimer?.cancel();
+    _restTimer?.cancel();
     _life.dispose();
     _clock.dispose();
     super.dispose();

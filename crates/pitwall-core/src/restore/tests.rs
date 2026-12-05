@@ -111,9 +111,15 @@ fn save_is_atomic_and_leaves_no_temp_file() {
         .collect();
     assert_eq!(names, vec![FILE_NAME.to_owned()]);
 
-    // 남은 임시 파일이 있어도(이전 쓰기 중 끊김) 덮어쓰고 바꿔 끼운다.
+    // 이전 쓰기가 끊겨 남은(1분 넘은) 임시 파일은 다음 쓰기가 치운다.
     let tmp = dir.path().join("nested").join(format!("{FILE_NAME}.tmp"));
     std::fs::write(&tmp, "garbage").unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&tmp)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(120))
+        .unwrap();
     store.upsert(record(Uuid::new_v4(), Some("t"), 2));
     store.save().unwrap();
     assert!(!tmp.exists());
@@ -152,6 +158,36 @@ fn broken_file_is_backed_up_not_overwritten() {
         assert_eq!(std::fs::read_to_string(&backup).unwrap(), content);
         assert_eq!(SessionStore::load(path).1, LoadOutcome::Loaded);
     }
+}
+
+/// 깨진 파일 백업은 최근 3개만 남긴다.
+#[test]
+fn broken_backups_keep_newest_three() {
+    let dir = tempfile::tempdir().unwrap();
+    for i in 1..=4 {
+        let old = dir
+            .path()
+            .join(format!("sessions.broken-2020010{i}T000000.000Z.json"));
+        std::fs::write(old, "x").unwrap();
+    }
+    let path = dir.path().join(FILE_NAME);
+    std::fs::write(&path, "{ not json").unwrap();
+    let (_, outcome) = SessionStore::load(path);
+    let LoadOutcome::Broken {
+        backup: Some(backup),
+    } = outcome
+    else {
+        panic!("{outcome:?}")
+    };
+    let mut names: Vec<String> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names.len(), 3, "{names:?}");
+    assert!(backup.exists());
+    assert!(names.contains(&"sessions.broken-20200104T000000.000Z.json".to_string()));
 }
 
 #[test]
@@ -852,18 +888,21 @@ fn failed_session_with_binding_is_kept() {
 
 /// 디스크 정리(M6.9)가 지우지 말아야 할 대화: 파일에 있는 모든 `session_id`.
 #[test]
-fn known_session_ids_lists_every_recorded_id() {
+fn resumable_session_ids_skip_removed_worktrees() {
     let f = fixture();
+    let mut gone = rec_for(&f, Some("gone"), 2);
+    gone.workspace = f.root.join("removed-worktree");
     seed(
         &f,
         &[
             rec_for(&f, Some("a"), 0),
             rec_for(&f, Some("b"), 1),
-            rec_for(&f, None, 2),
+            gone,
+            rec_for(&f, None, 3),
         ],
     );
     let (r, _) = Restore::open(f.root.join(FILE_NAME));
-    let mut ids: Vec<String> = r.known_session_ids().into_iter().collect();
+    let mut ids: Vec<String> = r.resumable_session_ids(&f.board).into_iter().collect();
     ids.sort();
     assert_eq!(ids, ["a", "b"]);
 }
@@ -1100,4 +1139,178 @@ fn old_group_key_is_ignored_resume_starts_without_group_and_key_is_dropped() {
     wait_output(&launcher, &s.id, &format!("ARGS=--resume {SID}"));
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(!text.contains("\"group\""), "{text}");
+}
+
+// ---- 세션 기록 (DESIGN.md M6.3-2, CLAUDE.md 예외 3) ----
+
+/// `<projects>/<folder>/<id>.jsonl`에 사람이 친 프롬프트 하나짜리 대화를 쓴다.
+fn transcript(projects: &Path, id: &str, cwd: &Path, prompt: &str) {
+    let dir = projects.join("f");
+    std::fs::create_dir_all(&dir).unwrap();
+    let line = serde_json::json!({"type":"user","cwd":cwd,"gitBranch":"main","sessionId":id,
+        "message":{"role":"user","content":prompt}});
+    std::fs::write(dir.join(format!("{id}.jsonl")), format!("{line}\n")).unwrap();
+}
+
+fn history_ids(list: &[HistoryEntry]) -> Vec<&str> {
+    let mut v: Vec<&str> = list.iter().map(|e| e.session_id.as_str()).collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn history_lists_sessions_inside_registered_projects_only() {
+    let f = fixture();
+    let wt = f.root.join("app-h");
+    git::add_worktree(&f.repo, &wt, "h").unwrap();
+    let outside = f.root.join("elsewhere");
+    std::fs::create_dir_all(&outside).unwrap();
+    let projects = f.root.join("claude-projects");
+    transcript(&projects, "in-root", &f.repo, "root");
+    std::fs::create_dir_all(f.repo.join("src")).unwrap();
+    transcript(&projects, "in-sub", &f.repo.join("src"), "sub");
+    transcript(&projects, "in-gone", &f.repo.join("gone"), "gone");
+    transcript(&projects, "in-wt", &wt, "wt");
+    transcript(&projects, "outside", &outside, "x");
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let r = r.with_transcripts(projects);
+
+    let all = r.history(&f.board, None, None).unwrap();
+    assert_eq!(
+        history_ids(&all),
+        vec!["in-gone", "in-root", "in-sub", "in-wt"]
+    );
+    let get = |id: &str| all.iter().find(|e| e.session_id == id).unwrap();
+    assert!(get("in-root").resumable);
+    assert!(get("in-wt").resumable);
+    assert!(
+        get("in-sub").resumable,
+        "하위 폴더도 그 폴더에서 이어서 (orca)"
+    );
+    assert!(!get("in-gone").resumable, "폴더가 없으면 명령 복사만");
+    assert_eq!(get("in-wt").project_id, f.project_id);
+    assert_eq!(get("in-root").first_prompt, "root");
+
+    let one = r.history(&f.board, Some(&f.project_id), Some(&wt)).unwrap();
+    assert_eq!(history_ids(&one), vec!["in-wt"]);
+    let root_only = r
+        .history(&f.board, Some(&f.project_id), Some(&f.repo))
+        .unwrap();
+    assert_eq!(
+        history_ids(&root_only),
+        vec!["in-gone", "in-root", "in-sub"]
+    );
+    assert!(matches!(
+        r.history(&f.board, Some("nope"), None),
+        Err(HistoryError::ProjectNotFound)
+    ));
+
+    // 살아 있는 세션은 뺀다.
+    observed(&f, "in-root", &f.repo);
+    let all = r.history(&f.board, None, None).unwrap();
+    assert_eq!(history_ids(&all), vec!["in-gone", "in-sub", "in-wt"]);
+}
+
+#[test]
+fn history_is_empty_without_a_transcript_folder() {
+    let f = fixture();
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    assert!(r.history(&f.board, None, None).unwrap().is_empty());
+    let r = r.with_transcripts(f.root.join("missing"));
+    assert!(r.history(&f.board, None, None).unwrap().is_empty());
+}
+
+#[test]
+fn resume_history_runs_claude_resume_in_that_folder() {
+    let f = fixture();
+    let wt = f.root.join("app-r");
+    git::add_worktree(&f.repo, &wt, "r").unwrap();
+    let projects = f.root.join("claude-projects");
+    transcript(&projects, SID, &wt, "밖에서 시작");
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let r = r.with_transcripts(projects);
+    let launcher = Launcher::with_program(f.board.clone(), fake_claude(&f.root).to_string_lossy());
+
+    let s = r.resume_history(&launcher, SID, &wt).unwrap();
+    assert_eq!(paths::compare_key(&s.workspace), paths::compare_key(&wt));
+    wait_output(&launcher, &s.id, &format!("ARGS=--resume {SID}"));
+    let tag = s.origin.tag().expect("owned");
+    let (store, _) = SessionStore::load(f.root.join(FILE_NAME));
+    let rec = store.records().iter().find(|x| x.tag == tag).unwrap();
+    assert_eq!(rec.resumed_from.as_deref(), Some(SID));
+    assert!(rec.prompted);
+}
+
+#[test]
+fn resume_history_opens_a_subfolder_conversation_in_that_subfolder() {
+    let f = fixture();
+    let sub = f.repo.join("app");
+    std::fs::create_dir_all(&sub).unwrap();
+    let projects = f.root.join("claude-projects");
+    transcript(&projects, SID, &sub, "하위 폴더");
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let r = r.with_transcripts(projects);
+    let launcher = Launcher::with_program(f.board.clone(), fake_claude(&f.root).to_string_lossy());
+
+    let s = r.resume_history(&launcher, SID, &sub).unwrap();
+    assert_eq!(paths::compare_key(&s.workspace), paths::compare_key(&sub));
+    assert_eq!(s.project_id.as_deref(), Some(f.project_id.as_str()));
+    wait_output(&launcher, &s.id, &format!("ARGS=--resume {SID}"));
+}
+
+#[test]
+fn resume_history_errors() {
+    let f = fixture();
+    let projects = f.root.join("claude-projects");
+    let sub = f.repo.join("src");
+    std::fs::create_dir_all(&sub).unwrap();
+    let outside = f.root.join("elsewhere");
+    std::fs::create_dir_all(&outside).unwrap();
+    transcript(&projects, SID, &f.repo, "a");
+    transcript(&projects, "out-1", &outside, "b");
+    transcript(&projects, "gone-1", &f.repo.join("gone"), "c");
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let launcher = Launcher::with_program(f.board.clone(), fake_claude(&f.root).to_string_lossy());
+    assert!(
+        matches!(
+            r.resume_history(&launcher, SID, &f.repo),
+            Err(ResumeError::NotFound)
+        ),
+        "기록 폴더를 모르면 열지 않는다"
+    );
+    let r = r.with_transcripts(projects);
+    assert!(matches!(
+        r.resume_history(&launcher, "-x", &f.repo),
+        Err(ResumeError::InvalidId)
+    ));
+    assert!(matches!(
+        r.resume_history(&launcher, "none", &f.repo),
+        Err(ResumeError::NotFound)
+    ));
+    assert!(
+        matches!(
+            r.resume_history(&launcher, SID, &sub),
+            Err(ResumeError::UnknownWorktree(_))
+        ),
+        "대화 기록의 폴더와 달라야 하면 거절"
+    );
+    assert!(
+        matches!(
+            r.resume_history(&launcher, "out-1", &outside),
+            Err(ResumeError::UnknownWorktree(_))
+        ),
+        "등록된 프로젝트 밖이면 거절"
+    );
+    assert!(
+        matches!(
+            r.resume_history(&launcher, "gone-1", &f.repo.join("gone")),
+            Err(ResumeError::UnknownWorktree(_))
+        ),
+        "폴더가 없으면 거절"
+    );
+    observed(&f, SID, &f.repo);
+    assert!(matches!(
+        r.resume_history(&launcher, SID, &f.repo),
+        Err(ResumeError::Running)
+    ));
 }

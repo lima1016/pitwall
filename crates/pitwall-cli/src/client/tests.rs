@@ -12,7 +12,7 @@ use pitwall_core::session::registry::Board;
 use serde_json::Value;
 
 use super::{CliResult, Command, Ctx, Exit, execute};
-use crate::runtime::Runtime;
+use crate::runtime::{Runtime, RuntimeFile};
 use crate::server::{AppState, bind_addr, router};
 
 /// 테스트에서는 claude 대신 셸을 띄운다.

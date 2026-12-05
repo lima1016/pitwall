@@ -15,9 +15,22 @@ class KoStrings extends Strings {
   @override
   final connConnecting = '연결 중…';
   @override
-  final connOpen = '실시간';
-  @override
   final connReconnecting = '연결 끊김. 다시 연결하는 중…';
+  @override
+  final usageFiveHour = '5시간';
+  @override
+  final usageWeek = '주간';
+  @override
+  String usageResets(String label, String when) => '$label: $when 초기화';
+  @override
+  String usageWhen(DateTime t, {required bool today}) {
+    final hm = '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+    return today ? hm : '${t.month}월 ${t.day}일 $hm';
+  }
+  @override
+  final diagStatusFields = 'statusLine 필드';
+  @override
+  final diagStatusNone = '아직 없음';
   @override
   final connDown = '서버 없음';
 
@@ -65,10 +78,22 @@ class KoStrings extends Strings {
   @override
   final cardNoBranch = '브랜치 없음';
   @override
+  final prCiPending = 'CI 진행 중';
+  @override
+  final prCiPass = 'CI 통과';
+  @override
+  String prCiFail(int n) => 'CI 실패 $n';
+  @override
+  final prMerged = '합쳐짐';
+  @override
+  final prClosed = '닫힘';
+  @override
+  final prRefresh = '다시 확인';
+  @override
   final originObserved = 'pitwall 밖에서 시작';
 
   @override
-  final focusNewTab = '새 세션 (메인 폴더에서 바로 시작)';
+  final focusNewTab = '새 세션 (새 worktree에서 바로 시작)';
   @override
   final detailWorkspace = '작업 위치';
   @override
@@ -190,6 +215,26 @@ class KoStrings extends Strings {
   @override
   final rpTabFiles = '파일';
   @override
+  final rpTabHistory = '기록';
+  @override
+  final historyScopeWorktree = '이 worktree';
+  @override
+  final historyScopeProject = '프로젝트';
+  @override
+  final historyScopeAll = '전체';
+  @override
+  final historySearchHint = '제목·프롬프트·브랜치 검색';
+  @override
+  final historyEmpty = '기록 없음';
+  @override
+  String historyLoadFailed(String m) => '기록을 읽지 못했습니다: $m';
+  @override
+  final historyCopyId = 'id 복사';
+  @override
+  final historyCopyCommand = '명령 복사';
+  @override
+  final historyFolderGone = '폴더 없음';
+  @override
   String filesCurrent(String name) => '$name · 지금 탭의 worktree';
   @override
   final filesNotWorktree = '이 세션의 작업 위치는 이 프로젝트의 worktree가 아닙니다.';
@@ -245,6 +290,8 @@ class KoStrings extends Strings {
   final rpCleanupAll = '모두 정리';
   @override
   final rpNoWorktrees = '아직 worktree가 없습니다.';
+  @override
+  final rpNotGit = 'git 저장소 아님';
   @override
   String rpCleanableCount(int n) => '정리 가능 $n개';
   @override
@@ -352,6 +399,8 @@ class KoStrings extends Strings {
   @override
   final serverStarting = '서버 시작 중…';
   @override
+  final serverRestarting = '서버 다시 시작 중…';
+  @override
   final exeNotFoundTitle = '서버 실행 파일을 찾을 수 없습니다';
   @override
   final exeNotFoundHint =
@@ -406,7 +455,7 @@ class KoStrings extends Strings {
   @override
   String projectsRemoveFailed(String m) => '프로젝트를 등록 해제하지 못했습니다: $m';
   @override
-  String projectsQuickStart(String name) => '$name: 메인 폴더에서 Claude 바로 시작';
+  String projectsQuickStart(String name) => '$name: 새 worktree에서 Claude 바로 시작';
   @override
   String projectsMore(String name) => '$name 더보기';
   @override
@@ -472,6 +521,8 @@ class KoStrings extends Strings {
   @override
   final newLocMain = '메인 폴더';
   @override
+  final mainBadge = '메인';
+  @override
   final newBranch = '브랜치';
   @override
   final newBranchPlaceholder = '자동';
@@ -532,7 +583,7 @@ class KoStrings extends Strings {
   @override
   final tileRemovable = '지울 수 있음';
   @override
-  String tileRemovableSub(int files) => '체크한 항목 · 파일 $files개';
+  String tileRemovableSub(int files, {bool approx = false}) => '체크한 항목 · 파일 ${approx ? '~' : ''}$files개';
   @override
   final tileDisk = '디스크 사용';
   @override
@@ -551,6 +602,12 @@ class KoStrings extends Strings {
   final diskPanel = '디스크';
   @override
   final diskOlderThan = '수정한 지 이보다 오래된 파일';
+  @override
+  final diskPeriod = '기간';
+  @override
+  final diskHistoryPeriod = '체크포인트·대화 기록';
+  @override
+  String diskDaysShort(int days) => '$days일';
   @override
   String diskDays(int days) => '$days일 넘음';
   @override
@@ -581,8 +638,17 @@ class KoStrings extends Strings {
   @override
   final diskConfirmOk = '삭제';
   @override
-  String diskResult(int total, int removed, String size, int inUse) =>
-      inUse == 0 ? '$removed개 지움($size).' : '$total개 중 $removed개 지움($size). $inUse개는 사용 중이라 지우지 못했습니다.';
+  String diskFreed(String size) => '$size 비움';
+  @override
+  String diskFreedDetail(int removed, int inUse) => inUse == 0 ? '파일 $removed개' : '파일 $removed개 · 사용 중 $inUse개 건너뜀';
+  @override
+  final diskRetry = '실패 · 다시 시도';
+  @override
+  final diskRowCleaning = '정리 중…';
+  @override
+  final diskRowCleaned = '비움';
+  @override
+  final diskRowFailed = '못 지움';
   @override
   String diskFailed(String m) => '디스크 사용량을 확인하지 못했습니다: $m';
   @override
@@ -711,7 +777,7 @@ class KoStrings extends Strings {
   @override
   final projectHomeQuickStart = '바로 시작';
   @override
-  final projectHomeQuickStartTip = '메인 폴더에서 첫 지시 없이 Claude를 시작합니다';
+  final projectHomeQuickStartTip = '새 worktree에서 첫 지시 없이 Claude를 시작합니다';
   @override
   final projectHomeNewWorktreeTip = '새 세션 창을 열어 브랜치·작업 위치·첫 지시를 정합니다';
 
@@ -853,8 +919,6 @@ class KoStrings extends Strings {
   @override
   final settingsNotify = '알림';
   @override
-  final settingsServer = '서버';
-  @override
   final settingsAccounts = '연결된 계정';
   @override
   final settingsThemeHint = 'Windows 설정을 따르거나 직접 고릅니다';
@@ -872,22 +936,6 @@ class KoStrings extends Strings {
   final settingsOff = '끔';
   @override
   final settingsNotifyHint = '기본은 모두 켬입니다. 바꾸면 다음 알림부터 적용됩니다.';
-  @override
-  final settingsServerAddress = '주소';
-  @override
-  final settingsServerVersion = '버전';
-  @override
-  final settingsServerOnClose = '앱을 닫으면';
-  @override
-  final settingsServerStops = '서버도 같이 꺼짐';
-  @override
-  final settingsServerStopsHint = '실행 중인 세션이 있으면 먼저 물어봅니다';
-  @override
-  final settingsServerKeeps = '서버는 계속 실행됨';
-  @override
-  final settingsServerKeepsHint = '앱을 다시 켜면 이 서버에 그대로 붙습니다';
-  @override
-  final settingsNotConnected = '연결 안 됨';
   @override
   final settingsConnect = '연결';
   @override
@@ -1355,8 +1403,6 @@ class KoStrings extends Strings {
   @override
   final settingsNotifyDesc = '어떤 상황에서 Windows 알림을 띄울지';
   @override
-  final settingsServerDesc = '이 앱이 연결한 로컬 pitwall 서버';
-  @override
   final settingsAccountsDesc = '외부 서비스 연결 (선택)';
   @override
   final settingsGroupAppearance = '화면';
@@ -1371,9 +1417,23 @@ class KoStrings extends Strings {
   @override
   String settingsVersionFooter(String version) => 'pitwall v$version';
   @override
-  final settingsGroupNotify = '알림 받을 상황';
+  final settingsDeveloper = '개발자';
   @override
-  final settingsGroupServer = '로컬 서버';
+  final settingsDeveloperDesc = '진단 도구';
+  @override
+  final settingsGroupDiag = '진단 기록';
+  @override
+  final diagHint = '숫자만 모으고 파일은 남기지 않음';
+  @override
+  final diagStart = '시작';
+  @override
+  final diagStop = '끝내기';
+  @override
+  final diagSummaryTitle = '진단 요약';
+  @override
+  final diagCopy = '복사';
+  @override
+  final settingsGroupNotify = '알림 받을 상황';
   @override
   final updateCurrent = '현재 버전';
   @override
@@ -1429,6 +1489,8 @@ class KoStrings extends Strings {
   @override
   final updateFailArchive = 'zip 파일이 올바르지 않습니다';
   @override
+  final updateFailVersion = 'zip 안 버전이 맞지 않습니다';
+  @override
   final updateFailFiles = '설치 파일을 준비하지 못했습니다';
   @override
   final updateFailLaunch = '교체 도우미를 실행하지 못했습니다';
@@ -1441,11 +1503,29 @@ class KoStrings extends Strings {
   @override
   final updateZipPick = 'zip 고르기…';
   @override
+  final whatsNewTitle = '새 기능';
+  @override
+  final whatsNewSeeAll = '모두 보기';
+  @override
+  final whatsNewOk = '확인';
+  @override
+  final whatsNewClose = '닫기';
+  @override
+  final whatsNewNow = '지금';
+  @override
+  final whatsNewOlder = '이전 버전은 GitHub 릴리스에서';
+  @override
+  String whatsNewMore(int n) => '그 밖에 새 기능 $n개';
+  @override
+  String whatsNewFixes(int n) => '고침 $n';
+  @override
+  String whatsNewFeatures(int n) => '새 기능 $n';
+  @override
   final updateZipFilter = 'pitwall zip';
   @override
-  String updateZipConfirmBody(String name, {required bool verified}) => verified
-      ? 'pitwall을 닫고 $name 파일의 버전으로 바꾼 뒤 다시 켭니다.'
-      : 'pitwall을 닫고 $name 파일의 버전으로 바꾼 뒤 다시 켭니다. 옆에 .sig·.sha256 파일이 없어 내용을 확인하지 않았습니다.';
+  String updateZipConfirmBody(String name) => 'pitwall을 닫고 $name 파일의 버전으로 바꾼 뒤 다시 켭니다.';
+  @override
+  final updateZipUnverified = '확인 안 됨: 옆에 .sig·.sha256 파일이 없습니다';
   @override
   String updateDone(String tag) => '$tag 버전으로 업데이트했습니다';
   @override
@@ -1458,8 +1538,6 @@ class KoStrings extends Strings {
   final updateNotFinishedSwap = '새 버전 파일을 다른 프로그램(보안 검사 등)이 쓰고 있어 바꾸지 못했습니다. 이전 버전을 그대로 씁니다. 다시 시도하거나 zip 파일로 설치하세요';
   @override
   String updateNotFinishedHolders(String names) => '아직 떠 있던 프로그램: $names';
-  @override
-  String connLive(String address) => '실시간 · $address';
   @override
   final boardAllTitle = '전체 세션';
   @override

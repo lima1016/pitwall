@@ -365,3 +365,103 @@ async fn adopt_takes_over_an_ended_observed_session() {
     }
     assert!(!f.st.board.sessions(None).iter().any(|x| x.id == SID));
 }
+
+// ---- 세션 기록 (DESIGN.md M6.3-2) ----
+
+fn with_history(f: &mut Fixture) -> PathBuf {
+    let projects = f.root.join("claude-projects");
+    let dir = projects.join("f");
+    std::fs::create_dir_all(&dir).unwrap();
+    let line = serde_json::json!({"type":"user","cwd":f.repo,"gitBranch":"main","sessionId":SID,
+        "message":{"role":"user","content":"밖에서 시작"}});
+    std::fs::write(dir.join(format!("{SID}.jsonl")), format!("{line}\n")).unwrap();
+    f.st.restore = Some(Arc::new(open(
+        f.root.join(FILE_NAME),
+        Some(projects.clone()),
+    )));
+    projects
+}
+
+fn json_post(path: &str, body: serde_json::Value) -> Request<Body> {
+    Request::builder()
+        .method("POST")
+        .uri(path)
+        .header(header::HOST, HOST)
+        .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn history_lists_and_resumes_outside_sessions() {
+    let mut f = fixture(&[]);
+    with_history(&mut f);
+
+    let (s, v) = send(&f.st, authed("GET", "/api/history")).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(ids(&v), vec![SID]);
+    assert_eq!(v[0]["first_prompt"], "밖에서 시작");
+    assert_eq!(v[0]["project_id"], f.project_id.as_str());
+    assert_eq!(v[0]["resumable"], true);
+
+    let (s, v) = send(
+        &f.st,
+        authed("GET", &format!("/api/history?project_id={}", f.project_id)),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(ids(&v), vec![SID]);
+    let (s, _) = send(&f.st, authed("GET", "/api/history?project_id=nope")).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
+    let resume = |id: &str, cwd: &FsPath| {
+        json_post(
+            &format!("/api/history/{id}/resume"),
+            serde_json::json!({ "cwd": cwd }),
+        )
+    };
+    let (s, _) = send(&f.st, resume("-x", &f.repo)).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = send(&f.st, resume("missing", &f.repo)).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _) = send(&f.st, resume(SID, &f.root)).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "다른 폴더");
+
+    let (s, v) = send(&f.st, resume(SID, &f.repo)).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert_eq!(v["origin"]["kind"], "owned");
+    let id = v["id"].as_str().unwrap().to_owned();
+    let start = Instant::now();
+    loop {
+        let (_, att) = f.st.launcher.attach(&id).unwrap();
+        let text = String::from_utf8_lossy(&att.backlog).into_owned();
+        if text.contains(&format!("ARGS=--resume {SID}")) {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(15), "{text:?}");
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+}
+
+#[tokio::test]
+async fn history_routes_require_token_and_work_without_restore() {
+    let mut f = fixture(&[]);
+    for (method, path) in [
+        ("GET", "/api/history".to_owned()),
+        ("POST", format!("/api/history/{SID}/resume")),
+    ] {
+        let r = Request::builder()
+            .method(method)
+            .uri(&path)
+            .header(header::HOST, HOST)
+            .body(Body::empty())
+            .unwrap();
+        let (s, _) = send(&f.st, r).await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED, "{method} {path}");
+    }
+    f.st.restore = None;
+    let (s, v) = send(&f.st, authed("GET", "/api/history")).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v, serde_json::json!([]));
+}

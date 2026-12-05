@@ -50,7 +50,9 @@ Future<void> confirmApply(BuildContext context, UpdateController update, BoardCo
     builder: (_) => UpdateConfirmDialog(
       body: version != null
           ? L.updateConfirmBody(version.tag)
-          : L.updateZipConfirmBody(staged.zipName ?? '', verified: staged.verified),
+          : L.updateZipConfirmBody(staged.zipName ?? ''),
+      // 서명·sha256 없이 고른 zip은 한 줄 경고를 따로 보인다.
+      warning: staged.verified ? null : L.updateZipUnverified,
       liveSessions: liveOwnedSessions(board.board.sessions),
     ),
   );
@@ -70,6 +72,7 @@ String updateFailText(UpdateFailReason r) => switch (r) {
   UpdateFailReason.checksum => L.updateFailChecksum,
   UpdateFailReason.signature => L.updateFailSignature,
   UpdateFailReason.archive => L.updateFailArchive,
+  UpdateFailReason.version => L.updateFailVersion,
   UpdateFailReason.files => L.updateFailFiles,
   UpdateFailReason.launch => L.updateFailLaunch,
 };
@@ -94,8 +97,9 @@ String notFinishedHint(UpdateNotFinished r) {
 }
 
 class UpdateConfirmDialog extends StatelessWidget {
-  const UpdateConfirmDialog({super.key, required this.body, required this.liveSessions});
+  const UpdateConfirmDialog({super.key, required this.body, required this.liveSessions, this.warning});
   final String body;
+  final String? warning;
   final int liveSessions;
 
   static const installKey = ValueKey('update-confirm-install');
@@ -119,6 +123,10 @@ class UpdateConfirmDialog extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(body, style: F.text(size: 13, color: p.fg2, height: 1.5)),
+            if (warning case final w?) ...[
+              const SizedBox(height: S.s2),
+              Text(w, style: F.text(size: 13, weight: 550, color: p.bad, height: 1.5)),
+            ],
             if (liveSessions > 0) ...[
               const SizedBox(height: S.s2),
               Text(L.updateSessionsEnd(liveSessions), style: F.text(size: 13, weight: 550, color: p.bad, height: 1.5)),

@@ -76,9 +76,25 @@ class BoardState {
   /// key(owned는 tag, observed는 id) → 세션. 목록이 바뀌면 버리고 다시 만든다.
   Map<String, Session>? _byKey;
 
+  /// 프로젝트 id → 그 프로젝트 세션(시작 순). 사이드바가 프로젝트마다 전체 세션을 훑지 않게 한 번에 나눈다.
+  Map<String, List<Session>>? _byProject;
+
   void _changed() {
     _sorted = null;
     _byKey = null;
+    _byProject = null;
+  }
+
+  /// [projectId] 프로젝트의 세션(시작 순). 목록이 바뀔 때까지 같은 목록을 돌려준다.
+  List<Session> sessionsOf(String projectId) => (_byProject ??= _groupByProject())[projectId] ?? const [];
+
+  Map<String, List<Session>> _groupByProject() {
+    final out = <String, List<Session>>{};
+    for (final s in sessions) {
+      final id = s.projectId;
+      if (id != null) (out[id] ??= []).add(s);
+    }
+    return out;
   }
 
   List<ProjectSummary> get projects => _projects;
@@ -137,6 +153,7 @@ class BoardState {
           ArtifactCopied() ||
           JiraNoticeEvent() ||
           JiraUnreadEvent() ||
+          UsageChanged() ||
           BoardSnapshotBegin() ||
           BoardSnapshotEnd():
         return false;
@@ -188,7 +205,8 @@ class BoardState {
 
   Counts counts(BoardFilter f) {
     var live = 0, waiting = 0, finished = 0;
-    for (final s in _byId.values) {
+    final Iterable<Session> pool = f is ProjectFilter ? sessionsOf(f.projectId) : _byId.values;
+    for (final s in pool) {
       if (!f.matches(s)) continue;
       if (s.status.isFinished) {
         finished++;

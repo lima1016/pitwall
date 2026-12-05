@@ -11,6 +11,7 @@ import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_state.dart';
 import 'package:pitwall_app/state/status_groups.dart';
 import 'package:pitwall_app/theme/tokens.dart';
+import 'package:pitwall_app/ui/session_card.dart' show SessionCard;
 
 import '../widget_test.dart' show answerable, pumpApp;
 import 'language_test.dart' show expectClean;
@@ -71,6 +72,19 @@ void main() {
     expect(seg('working'), '${ko.groupWorking} 1');
     expect(seg('ready'), '${ko.groupReady} 0');
     expect(seg('done'), '${ko.groupDone} 2');
+  });
+
+  testWidgets('세션이 많으면 보이는 줄의 카드만 만든다. 내리면 아래 카드가 생긴다 (#199)', (tester) async {
+    final many = [for (var i = 0; i < 60; i++) s('work${i.toString().padLeft(4, '0')}')];
+    await pumpApp(tester, sessions: many);
+    Set<Key?> cards() => {for (final e in find.byType(SessionCard).evaluate()) e.widget.key};
+    final first = cards();
+    expect(first, isNotEmpty);
+    expect(first.length, lessThan(60), reason: '화면 밖 카드는 만들지 않는다');
+    final board = find.ancestor(of: find.byType(SessionCard).first, matching: find.byType(Scrollable)).first;
+    await tester.drag(board, const Offset(0, -20000));
+    await tester.pumpAndSettle();
+    expect(cards().difference(first), isNotEmpty, reason: '내리면 아래 카드가 생긴다');
   });
 
   testWidgets('준비됨(starting): 작업 중과 따로 센다. 작업 중 뒤·완료 앞의 카드, [준비됨] 필터, 머리줄 점은 ready', (tester) async {

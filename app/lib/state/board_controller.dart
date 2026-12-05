@@ -64,7 +64,7 @@ class NotConnectedException implements Exception {
 enum AppView { board, dashboard, jira }
 
 /// 크게 보기 오른쪽 패널 탭.
-enum RightPanelTab { files, worktrees }
+enum RightPanelTab { files, worktrees, history }
 
 typedef RuntimeLoader = RuntimeResult Function();
 
@@ -77,7 +77,7 @@ Duration defaultBackoff(int attempt) =>
 const ownedSwapGrace = Duration(milliseconds: 1500);
 
 /// 붙었던 서버에 다시 연결이 이만큼 연달아 실패하면(접속 거부, `runtime.json` 없음·깨짐) 서버가 없다고 보고
-/// serverDown([다시 시도])으로 바꾼다. 서버를 스스로 다시 띄우지는 않고, 다시 연결은 뒤에서 계속한다 (DESIGN.md 9장 M5.1+).
+/// serverDown([다시 시도])으로 바꾼다. 서버를 다시 띄우는 일은 앱의 서버 실행 쪽(`ensureServer`·`server_launch.dart`)이 맡고, 여기서는 다시 연결만 뒤에서 계속한다 (DESIGN.md 9장 M5.1+).
 const serverGoneAfter = 3;
 
 class BoardController extends ChangeNotifier {
@@ -95,7 +95,10 @@ class BoardController extends ChangeNotifier {
   final board = BoardState();
 
   /// owned 세션 터미널 입출력. 보드와 같은 `/ws` 연결을 쓴다.
-  final pty = PtyHub();
+  final pty = PtyHub(outputInterval: PtyHub.paced);
+
+  /// 마지막 Claude 플랜 사용량 (사이드바 아래 줄, 설정 개발자 칸). 서버가 아직 받지 못했으면 null.
+  final usage = ValueNotifier<PlanUsage?>(null);
 
   /// 프로젝트별 `memory.changed` 번호. 메모리/Git 패널(M5.5)이 듣는다.
   final memory = MemoryRevisions();
@@ -756,7 +759,7 @@ class BoardController extends ChangeNotifier {
       return;
     }
     _socket = ws;
-    // 보고 있는 터미널을 다시 attach한다 (재연결이면 화면을 지우고 링버퍼부터 다시 받는다).
+    // 보고 있는 터미널을 다시 attach한다 (재연결이면 화면을 지우고 서버가 그려 둔 화면부터 다시 받는다).
     pty.connected(_sendWs);
 
     final early = <BoardEvent>[];
@@ -786,6 +789,9 @@ class BoardController extends ChangeNotifier {
             return;
           case JiraUnreadEvent(:final count, :final seq, :final sites):
             jira.onUnread(count, seq: seq, sites: sites);
+            return;
+          case UsageChanged(:final usage):
+            this.usage.value = usage;
             return;
           case BoardSnapshotBegin():
             snapshot = {};
@@ -969,6 +975,7 @@ class BoardController extends ChangeNotifier {
   /// 스냅샷 적용 중에는 알림을 모았다가 끝에서 한 번 울린다.
   bool _batching = false;
   bool _batchDirty = false;
+  bool _batchActivity = false;
 
   /// 세션 스냅샷이 끝났다(밀려서 다시 맞춤): [sessions]만 남긴다. 끊긴 사이·밀린 사이 지워진 세션(유령 카드)을 지운다.
   /// 세션마다 실시간 이벤트처럼 적용해(완료 표시·칸 탭·자동 지우기) 화면 알림은 한 번만 울린다.
@@ -976,6 +983,7 @@ class BoardController extends ChangeNotifier {
     final ids = {for (final s in sessions) s.id};
     _batching = true;
     _batchDirty = false;
+    _batchActivity = false;
     try {
       for (final s in sessions) {
         _applyLive(SessionUpserted(s));
@@ -987,6 +995,7 @@ class BoardController extends ChangeNotifier {
     } finally {
       _batching = false;
     }
+    if (_batchActivity) _activity.ping();
     if (_batchDirty) _notify();
   }
 
@@ -1035,8 +1044,13 @@ class BoardController extends ChangeNotifier {
     if (changed) {
       _checkAutoDismiss();
       if (activityOnly) {
-        _activity.ping();
-        _notify(shell: false, content: false);
+        // 활동 글자만 바뀌었다: 그 글자를 그리는 곳([activity])만 깨운다. 전체 알림(펫·데스크톱 알림·안내 등
+        // notifyListeners 구독자)은 상태가 바뀔 때만 필요하다(세션이 많으면 이벤트마다 O(N)으로 돌았다).
+        if (_batching) {
+          _batchActivity = true; // 스냅샷 끝에서 한 번만
+        } else {
+          _activity.ping();
+        }
       } else {
         _notify();
       }
@@ -1473,6 +1487,25 @@ class BoardController extends ChangeNotifier {
   /// 마지막 가져오기 실패 문구. 성공하거나 다시 누르면 지운다.
   String? adoptError(String sessionId) => _adoptErrors[sessionId];
 
+  /// 세션 기록 (DESIGN.md M6.3-2). 연결이 없으면 [StateError]. 테스트는 바꿔 끼운다.
+  Future<List<HistoryEntry>> fetchHistory({String? projectId, String? path}) {
+    final api = _api;
+    if (api == null) return Future.error(StateError('not connected'));
+    return api.history(projectId: projectId, path: path);
+  }
+
+  /// 기록에서 [이어서 하기]: 그 폴더에서 `claude --resume <id>`. 성공하면 크게 보기하고 null,
+  /// 실패하면 한 줄 오류 문구. 던지지 않는다.
+  Future<String?> resumeFromHistory(HistoryEntry e) async {
+    try {
+      final s = await _requireApi().resumeHistory(e.sessionId, e.cwd);
+      _sessionCreated(s, null);
+      return null;
+    } on Object catch (err) {
+      return L.resumeFailed(_failure(err));
+    }
+  }
+
   /// [pitwall로 가져오기]: 성공하면 받은 세션 크게 보기, 실패하면 [adoptError]. 던지지 않는다.
   Future<void> adoptSession(Session s) async {
     final id = s.id;
@@ -1519,10 +1552,10 @@ class BoardController extends ChangeNotifier {
     return s;
   }
 
-  /// 한 번 누르기 시작(사이드바 [▶], 탭 [+], 프로젝트 빈 화면·분할 칸 [바로 시작])의 요청 (DESIGN.md 2026-12-04):
-  /// 메인 폴더, 첫 지시 없음. 새 worktree는 새 세션 창에서 고른다.
+  /// 한 번 누르기 시작(사이드바 [▶], 탭 [+], 프로젝트 빈 화면·분할 칸 [바로 시작])의 요청 (DESIGN.md 2026-12-05):
+  /// 새 worktree, 브랜치·첫 지시 없음: 서버가 서킷 이름 브랜치를 고른다 (orca, 2026-12-05). 메인 폴더는 새 세션 창에서 고른다.
   CreateSessionRequest quickRequest(String projectId) =>
-      CreateSessionRequest(projectId: projectId, location: LaunchLocation.mainFolder);
+      CreateSessionRequest(projectId: projectId, location: LaunchLocation.newWorktree);
 
   /// [▶] 바로 시작. 프로젝트마다 보내는 중에는 다시 보내지 않는다. 실패는 [sidebarError].
   Future<void> quickStart(ProjectSummary p) => _quickStart(p, () => quickRequest(p.id));
@@ -1594,6 +1627,7 @@ class BoardController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    usage.dispose();
     _resumableReload?.cancel();
     if (_saveTimer?.isActive ?? false) _saveLayouts();
     _saveTimer?.cancel();

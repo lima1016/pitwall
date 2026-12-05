@@ -72,6 +72,8 @@ struct Stored {
 #[derive(Default)]
 struct Inner {
     seen: Option<SeenFile>,
+    /// 마지막으로 `jira_seen.json`에 쓴(또는 읽은) 내용. 바뀌지 않았으면 다시 쓰지 않는다.
+    saved_seen: Option<SeenFile>,
     /// 최신이 앞. 숨긴 알림은 빠진다.
     notices: VecDeque<Stored>,
     /// 이번 서버 실행에서 받은 알림 수(일련번호).
@@ -144,6 +146,34 @@ impl Inner {
                 .collect(),
         )
     }
+}
+
+/// 저장한 확인 시각이 이보다 오래됐으면 다른 것이 같아도 다시 쓴다. 서버를 다시 켜면 그만큼 더 넓게
+/// 묻지만(최대 하루) 중복은 키가 거른다.
+const SEEN_SAVE_EVERY: chrono::Duration = chrono::Duration::hours(1);
+
+/// `jira_seen.json`을 다시 써야 하는지. 사이트·키가 바뀌었거나, 확인 시각이 저장한 것보다 1시간 넘게
+/// 지났을 때만. 5분마다 같은 내용을 쓰지 않게 한다.
+fn seen_needs_save(saved: Option<&SeenFile>, now: &SeenFile) -> bool {
+    let Some(saved) = saved else {
+        return true;
+    };
+    if saved.sites.len() != now.sites.len() {
+        return true;
+    }
+    now.sites.iter().any(|(id, site)| {
+        let Some(old) = saved.sites.get(id) else {
+            return true;
+        };
+        if old.keys != site.keys {
+            return true;
+        }
+        match (old.last_checked, site.last_checked) {
+            (_, None) => false,
+            (None, Some(_)) => true,
+            (Some(a), Some(b)) => b - a >= SEEN_SAVE_EVERY,
+        }
+    })
 }
 
 pub struct JiraNotify {
@@ -237,6 +267,11 @@ impl JiraNotify {
         let next = now + chrono::Duration::minutes(i64::from(settings.interval_minutes));
         let previous = lock(&self.inner).seen.clone();
         let mut seen = previous.clone().unwrap_or_else(|| self.seen_store.load());
+        let saved = if previous.is_none() {
+            Some(seen.clone())
+        } else {
+            lock(&self.inner).saved_seen.clone()
+        };
         let mut states: HashMap<Uuid, SiteState> = lock(&self.inner).sites.clone();
         let http = self.http.clone();
         let store = self.seen_store.clone();
@@ -295,20 +330,25 @@ impl JiraNotify {
                     }
                 }
             }
-            if let Err(e) = store.save(&seen) {
-                tracing::warn!("could not save jira_seen.json: {e}");
+            let mut saved = saved;
+            if seen_needs_save(saved.as_ref(), &seen) {
+                match store.save(&seen) {
+                    Ok(()) => saved = Some(seen.clone()),
+                    Err(e) => tracing::warn!("could not save jira_seen.json: {e}"),
+                }
             }
-            (seen, states, fresh, asked)
+            (seen, saved, states, fresh, asked)
         })
         .await;
         // 확인 작업이 패닉하면 기록을 비우지 않는다(이전 기록 그대로, 저장도 하지 않았다).
-        let Ok((seen, states, fresh, asked)) = joined else {
+        let Ok((seen, saved, states, fresh, asked)) = joined else {
             lock(&self.inner).seen = previous;
             return 0;
         };
         let (unread, seq, sites) = {
             let mut inner = lock(&self.inner);
             inner.seen = Some(seen);
+            inner.saved_seen = saved;
             inner.sites = states;
             for n in &fresh {
                 inner.received += 1;
@@ -865,5 +905,50 @@ mod tests {
         jira.tick(&f.st).await;
         let after = lock(&jira.inner).seen.clone().unwrap();
         assert_eq!(after.sites.values().next().unwrap().last_checked, base);
+    }
+
+    /// 바뀐 것이 없으면 `jira_seen.json`을 다시 쓰지 않는다. 새 키가 생기면 쓴다.
+    #[tokio::test]
+    async fn seen_file_is_written_only_when_changed() {
+        let f = fixture().await;
+        let path = f._dir.path().join("jira_seen.json");
+        connect(&f);
+        f.st.jira.tick(&f.st).await; // 기준: 처음이라 쓴다
+        let first = std::fs::read_to_string(&path).unwrap();
+        f.st.jira.tick(&f.st).await;
+        f.st.jira.tick(&f.st).await;
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), first);
+        *lock(&f.script.reply) = Ok(assigned("PW-1"));
+        f.st.jira.tick(&f.st).await;
+        assert!(std::fs::read_to_string(&path).unwrap().contains("PW-1"));
+    }
+
+    #[test]
+    fn seen_save_rules() {
+        let id = Uuid::new_v4();
+        let now = Utc::now();
+        let file = |checked: chrono::DateTime<Utc>, keys: &[&str]| {
+            let mut f = SeenFile::default();
+            f.sites.insert(
+                id,
+                pitwall_core::jira::seen::SiteSeen {
+                    last_checked: Some(checked),
+                    keys: keys.iter().map(|k| k.to_string()).collect(),
+                },
+            );
+            f
+        };
+        let saved = file(now, &["a"]);
+        assert!(seen_needs_save(None, &saved));
+        assert!(!seen_needs_save(
+            Some(&saved),
+            &file(now + chrono::Duration::minutes(5), &["a"])
+        ));
+        assert!(seen_needs_save(
+            Some(&saved),
+            &file(now + chrono::Duration::minutes(61), &["a"])
+        ));
+        assert!(seen_needs_save(Some(&saved), &file(now, &["a", "b"])));
+        assert!(seen_needs_save(Some(&saved), &SeenFile::default()));
     }
 }

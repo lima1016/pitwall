@@ -12,6 +12,7 @@ import 'hooks_types.dart';
 import 'jira_types.dart';
 import 'launch_types.dart';
 import 'maintenance.dart';
+import 'pr_types.dart';
 import 'project_types.dart';
 import 'restore_types.dart';
 import 'runtime.dart';
@@ -198,7 +199,24 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   /// 목록과 `sessions.json`에서만 지운다. git·폴더는 그대로. 없으면 404.
   Future<void> forgetResumable(String sessionId) => _write('DELETE', '/api/sessions/resumable/${_seg(sessionId)}');
 
+  /// 세션 기록 (M6.3-2). [projectId]가 없으면 등록된 모든 프로젝트, [path]가 있으면 그 worktree 안만.
+  Future<List<HistoryEntry>> history({String? projectId, String? path}) async => parseHistory(
+    await _json('GET', '/api/history', null, {'project_id': ?projectId, 'path': ?path}),
+  );
+
+  /// 기록의 대화를 그 폴더에서 `claude --resume <id>`로 owned로 띄운다. 201 + Session.
+  Future<Session> resumeHistory(String sessionId, String cwd) async {
+    final json = await _json('POST', '/api/history/${_seg(sessionId)}/resume', {'cwd': cwd}, null, const Duration(seconds: 60));
+    return Session.fromJson(json) ?? (throw const FormatException('session'));
+  }
+
   /// `GET /api/projects/:id/git` 본문 그대로 (git 실패는 422 [ApiException]).
+  /// 세션 브랜치의 PR·CI (M6.5-3). 없으면 null. [refresh]면 서버 1분 캐시를 건너뛴다.
+  Future<PrChip?> sessionPr(String id, {bool refresh = false}) async {
+    final json = await _json('GET', '/api/sessions/${_seg(id)}/pr', null, refresh ? {'refresh': '1'} : null, const Duration(seconds: 15));
+    return PrChip.parse(json is Map ? json['pr'] : null);
+  }
+
   Future<Object?> gitSummary(String projectId) => _getJson('/api/projects/${_seg(projectId)}/git');
 
   /// `/ws` 연결. 거절(401/403)이면 [WebSocketException], 서버가 없으면 [SocketException].
@@ -288,14 +306,26 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   // 대시보드를 열 때와 [새로고침]을 누를 때만 부른다. 재기·정리가 겹치면 409.
   // %TEMP%에 파일이 많으면 처음 재는 데 15초를 넘길 수 있어(디스크 캐시가 비어 있을 때) 디스크만 2분까지 기다린다.
 
-  /// 디스크 항목 다섯 개. `days`는 1/3/5.
-  Future<DiskScan> diskScan(int days) async => DiskScan.parse(await _json('GET', '/api/maintenance/disk', null, {'days': '$days'}, _diskTimeout));
+  /// 디스크 항목 다섯 개. `days`는 1/3/5, 체크포인트·대화 기록 줄은 [historyDays] 1/3/5/7.
+  /// 서버는 결과를 45초 둔다. [refresh]면(사용자가 [다시 재기]를 눌렀을 때) 다시 잰다.
+  Future<DiskScan> diskScan(int days, {int historyDays = DiskScan.defaultHistoryDays, bool refresh = false}) async =>
+      DiskScan.parse(
+        await _json('GET', '/api/maintenance/disk', null, {
+          'days': '$days',
+          'history_days': '$historyDays',
+          if (refresh) 'refresh': '1',
+        }, _diskTimeout),
+      );
 
   static const _diskTimeout = Duration(minutes: 2);
 
   /// 고른 항목에서 기간이 지난 파일만 지운다.
-  Future<CleanReport> cleanDisk(Set<DiskItemId> ids, int days) async => CleanReport.parse(
-      await _json('POST', '/api/maintenance/disk/clean', {'ids': [for (final id in ids) id.wire], 'days': days}, null, _diskTimeout));
+  Future<CleanReport> cleanDisk(Set<DiskItemId> ids, int days, {int historyDays = DiskScan.defaultHistoryDays}) async =>
+      CleanReport.parse(await _json('POST', '/api/maintenance/disk/clean', {
+        'ids': [for (final id in ids) id.wire],
+        'days': days,
+        'history_days': historyDays,
+      }, null, _diskTimeout));
 
   /// 서버 pid·가동 시간·세션·PTY 수.
   Future<ServerStatus> serverStatus() async => ServerStatus.parse(await _json('GET', '/api/status'));

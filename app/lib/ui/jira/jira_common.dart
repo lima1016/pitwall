@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../api/jira_types.dart';
 import '../../i18n/strings.dart';
 import '../../theme/tokens.dart';
+import '../common.dart' show RunSpinner;
 import '../jira_view.dart' show jiraBlue;
 
 /// 상태 범주 색 알약. [onTap]이 있으면 누를 수 있다(상태 바꾸기). [busy]면 진행 표시.
@@ -39,7 +40,7 @@ class JiraStatusPill extends StatelessWidget {
           ),
           if (busy) ...[
             const SizedBox(width: 4),
-            SizedBox(width: 9, height: 9, child: CircularProgressIndicator(strokeWidth: 1.5, color: fg)),
+            RunSpinner(size: 9, color: fg),
           ] else if (onTap != null) ...[
             const SizedBox(width: 2),
             Icon(Icons.arrow_drop_down, size: 14, color: fg),
@@ -284,7 +285,7 @@ class JiraSection extends StatelessWidget {
   );
 }
 
-/// 이슈 키에서 브랜치 이름 (`issue-<KEY>-<slug>`, M6.5-2). 제목의 영문·숫자만 소문자로, 40자까지.
+/// 이슈 키에서 브랜치 이름 (`issue-<KEY>-<slug>`, M6.5-J3). 제목의 영문·숫자만 소문자로, 40자까지.
 String jiraBranchFor(String key, String summary) {
   final slug = summary
       .toLowerCase()
@@ -338,4 +339,16 @@ class _MarkPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_MarkPainter old) => old.color != color;
+}
+
+/// 안 읽었지만 새것이 아닌 알림: 키 앞 6px 파란 점 (새 알림은 왼쪽 파란 줄).
+class JiraUnreadDot extends StatelessWidget {
+  const JiraUnreadDot({super.key});
+
+  @override
+  Widget build(BuildContext context) => const SizedBox(
+    width: 6,
+    height: 6,
+    child: DecoratedBox(decoration: BoxDecoration(color: jiraBlue, shape: BoxShape.circle)),
+  );
 }

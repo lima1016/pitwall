@@ -1,15 +1,14 @@
 //! `pitwall` 실행 파일. 인자가 없으면 서버를 띄운다.
 
 mod client;
-mod hook;
 mod hook_exe;
+use pitwall_hook::{hook, statusline};
 mod init;
 mod logfile;
 mod procs;
 mod progress;
 mod runtime;
 mod server;
-mod statusline;
 mod uninstall;
 mod update;
 
@@ -153,9 +152,19 @@ fn main() -> ExitCode {
     }
 }
 
+/// 서버 작업 스레드 수: 코어 수만큼이 아니라 2~4개(#199). 서버는 가볍고, 막히는 일은 `spawn_blocking`으로 보낸다.
+fn server_worker_threads(cores: usize) -> usize {
+    cores.clamp(2, 4)
+}
+
 fn run_serve(port: Option<u16>) -> ExitCode {
     init_server_logging();
-    let runtime = match tokio::runtime::Runtime::new() {
+    let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(server_worker_threads(cores))
+        .enable_all()
+        .build()
+    {
         Ok(rt) => rt,
         Err(e) => {
             eprintln!("pitwall: failed to start runtime: {e}");
@@ -239,6 +248,13 @@ fn run_init(yes: bool, uninstall: bool, settings: Option<PathBuf>) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn server_uses_two_to_four_worker_threads() {
+        assert_eq!(server_worker_threads(1), 2);
+        assert_eq!(server_worker_threads(3), 3);
+        assert_eq!(server_worker_threads(28), 4);
+    }
 
     fn parse(args: &[&str]) -> Parsed {
         parse_args(args.iter().map(Into::into).collect())

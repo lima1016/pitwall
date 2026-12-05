@@ -1,10 +1,11 @@
 // owned 세션 터미널 (xterm 패키지). 웹 Terminal.tsx와 같은 역할 (DESIGN.md 9장 M5.2).
-// 서버가 attach 때 링버퍼를 먼저 보내고 실시간 출력을 이어 보낸다. 출력은 해석하지 않고 그대로 그린다.
+// 서버가 attach 때 그려 둔 화면(지난 줄 + 지금 화면)을 먼저 보내고 실시간 출력을 이어 보낸다. 출력은 해석하지 않고 그대로 그린다.
 // 입력 내용은 로그에 남기지 않는다.
 //
 // 텍스트 입력(IME, 유니코드)은 xterm 내장을 쓰지 않고 여기서 직접 붙인다 (DESIGN.md 11장, 13장).
 // xterm 4.0.0은 TextInputConfiguration에 viewId를 넣지 않아 Windows 엔진이 setClient를 거절한다.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
 
@@ -14,6 +15,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:xterm2/xterm.dart';
 
 import '../api/pty.dart';
+import '../diag/diag_recorder.dart';
 import '../theme/tokens.dart';
 import 'file_drop.dart';
 import 'terminal_links.dart';
@@ -29,9 +31,9 @@ final Map<ShortcutActivator, Intent> terminalShortcuts = {
       const PasteTextIntent(SelectionChangedCause.keyboard),
 };
 
-/// 칸마다 보관하는 스크롤백 줄 수 (DESIGN.md M6.7). 다시 붙으면 어차피 서버 링버퍼(256KB)만큼만
-/// 복원되므로 5000줄에서 줄였다. 넓은 창에서 칸당 메모리가 약 40% 준다.
-const terminalScrollback = 3000;
+/// 칸마다 보관하는 스크롤백 줄 수 (DESIGN.md 4.5, 13장 2026-12-05). 서버가 남기는 지난 줄(1 MiB)이 대략
+/// 이만큼이라 다시 붙어도 이만큼 올려 볼 수 있다.
+const terminalScrollback = 10000;
 
 /// Windows용 Claude Code의 "클립보드 이미지 붙여넣기" 키 Alt+V의 VT 표기 (DESIGN.md M6.6).
 /// xterm 패키지는 Alt+글자를 ESC + 대문자로 보내므로(= Alt+Shift+V) 직접 보낸다.
@@ -66,6 +68,9 @@ class TerminalPane extends StatefulWidget {
     this.autofocus = true,
     this.workspace,
   });
+
+  /// 크기 변경을 모으는 시간. 이 안에 다시 바뀌면 마지막 크기만 서버에 보낸다 (#199).
+  static const resizeDebounce = Duration(milliseconds: 100);
 
   /// 세션 작업 위치. 경로 Ctrl+클릭에서 상대 경로의 기준이다.
   final String? workspace;
@@ -124,17 +129,32 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   void _newTerminal() {
     _clearLink(rebuild: false); // 밑줄은 지난 터미널 버퍼의 칸을 가리킨다.
     // 서버 PTY는 Windows에서 ConPTY다. 줄 끝을 공백으로 채우고 다음 줄로 가므로 그 줄바꿈을 진짜 줄바꿈으로 본다.
-    final terminal = Terminal(maxLines: terminalScrollback, windowsPtyMode: Platform.isWindows);
+    // reflow 끔: 크기가 바뀌면 ConPTY가 맨 위부터 다시 그리는데, 앞서 줄을 다시 접어 밀어낸 줄이 스크롤백에 겹친다.
+    final terminal = Terminal(
+      maxLines: terminalScrollback,
+      windowsPtyMode: Platform.isWindows,
+      reflowEnabled: false,
+    );
     terminal.onOutput = (data) {
-      if (!widget.readOnly) widget.hub.input(widget.tag, data);
+      if (widget.readOnly) return;
+      if (data == '\x7f') diag.backspace(toPty: true);
+      diag.inputSent();
+      widget.hub.input(widget.tag, data);
     };
     terminal.onResize = (cols, rows, _, _) {
       if (_ownResize) return; // 다시 그리기용 크기 변경은 화면 크기가 아니다.
       _viewSize = (cols, rows);
       if (!_replaying) _sendSize(cols, rows);
+      if (diag.active) {
+        diag.terminalSize(cols, rows);
+        _watchSize();
+      }
     };
     _terminal = terminal;
     _viewKey = GlobalKey<TerminalViewState>();
+    _sizeTimer?.cancel(); // 모아 둔 크기는 지난 터미널(tag) 것이다.
+    _sizeTimer = null;
+    _pendingSize = null;
     _reported = null;
     _replaying = false;
     _viewSize = null;
@@ -145,7 +165,13 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   }
 
   @override
-  void write(Uint8List data) => _decoder.add(data);
+  void write(Uint8List data) {
+    _decoder.add(data);
+    // 분할 화면의 다른 칸 출력은 세지 않는다(입력한 칸의 echo·화면 지우기만).
+    if (!diag.active || !_focus.hasFocus) return;
+    diag.output(data, composing: _composing != null);
+    if (_composing != null) _diagComposingSoon();
+  }
 
   /// 지난 출력을 그때 크기로 다시 그리는 중. 이동안 크기를 서버에 보내지 않는다.
   bool _replaying = false;
@@ -190,6 +216,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   @override
   void reset() {
     if (!mounted) return;
+    diag.terminalReset();
     setState(_newTerminal);
     // 새 터미널도 지금 크기를 서버에 알린다 (첫 레이아웃 뒤).
     WidgetsBinding.instance.addPostFrameCallback((_) => _reportSize());
@@ -202,8 +229,34 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   /// 레이아웃 뒤 크기 알림 콜백이 이미 걸려 있다.
   bool _afterLayoutScheduled = false;
 
+  /// [TerminalPane.resizeDebounce] 뒤 보낼 크기와 그 Timer.
+  (int, int)? _pendingSize;
+  Timer? _sizeTimer;
+
+  /// 처음 크기는 바로, 그 뒤 크기 변경은 [TerminalPane.resizeDebounce] 모아 마지막 것만 보낸다.
+  /// 창을 끄는 동안 매 프레임 보내면 claude가 그때마다 화면을 다시 그린다(#199).
   void _sendSize(int cols, int rows) {
-    if (cols <= 0 || rows <= 0 || _reported == (cols, rows)) return;
+    if (cols <= 0 || rows <= 0) return;
+    if (_reported == null) {
+      _sendNow(cols, rows);
+      return;
+    }
+    if ((_pendingSize ?? _reported) == (cols, rows)) return;
+    _pendingSize = (cols, rows);
+    _sizeTimer?.cancel();
+    _sizeTimer = Timer(TerminalPane.resizeDebounce, () {
+      final size = _pendingSize;
+      _pendingSize = null;
+      _sizeTimer = null;
+      if (size != null && mounted) _sendNow(size.$1, size.$2);
+    });
+  }
+
+  void _sendNow(int cols, int rows) {
+    _sizeTimer?.cancel();
+    _sizeTimer = null;
+    _pendingSize = null;
+    if (_reported == (cols, rows)) return;
     if (widget.hub.resize(widget.tag, cols, rows)) _reported = (cols, rows);
   }
 
@@ -232,6 +285,8 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_onModifier);
+    _sizeTimer?.cancel();
+    _diagSizeTimer?.cancel();
     _clearLink(rebuild: false);
     terminalDropTargets.remove(this);
     _unsubscribe?.call();
@@ -293,6 +348,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       ),
     );
     _connection = connection;
+    diag.imeAttach();
     connection.show();
     connection.setEditingState(_value);
     WidgetsBinding.instance.addPostFrameCallback((_) => _updateImeRect());
@@ -301,7 +357,10 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   void _closeInput() {
     final c = _connection;
     _connection = null;
-    if (c != null && c.attached) c.close();
+    if (c != null && c.attached) {
+      diag.imeDetach();
+      c.close();
+    }
     _setComposing(null);
   }
 
@@ -309,6 +368,44 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   void _setComposing(String? text) {
     _composing = text;
     _applyComposing();
+    if (text == null) {
+      diag.composingEnd();
+    } else if (diag.active) {
+      _diagComposingSoon();
+    }
+  }
+
+  // ---- 진단 기록 (lib/diag) ----
+
+  bool _diagComposingScheduled = false;
+
+  /// 다음 프레임에 조합 글자를 그린 자리(커서 행)를 센다.
+  void _diagComposingSoon() {
+    if (_diagComposingScheduled) return;
+    _diagComposingScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _diagComposingScheduled = false;
+      if (!mounted || _composing == null) return;
+      diag.composingFrame(
+        cursorVisible: _terminal.cursorVisibleMode,
+        cursorRow: _terminal.buffer.absoluteCursorY,
+        cursorCol: _terminal.buffer.cursorX,
+        cols: _terminal.viewWidth,
+      );
+    });
+  }
+
+  Timer? _diagSizeTimer;
+
+  /// 크기를 바꾼 뒤 0.5초가 지나도 서버에 알린 크기가 화면과 다르면 센다.
+  void _watchSize() {
+    _diagSizeTimer?.cancel();
+    _diagSizeTimer = Timer(const Duration(milliseconds: 500), () {
+      _diagSizeTimer = null;
+      // 끊긴 동안은 크기를 보낼 수 없으니 어긋남이 아니다.
+      if (!mounted || _replaying || !widget.hub.isConnected) return;
+      if (_reported != (_terminal.viewWidth, _terminal.viewHeight)) diag.sizeMismatch();
+    });
   }
 
   void _applyComposing() {
@@ -335,14 +432,20 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   /// 글자는 텍스트 입력 한 통로로만 받는다: 텍스트 입력이 붙어 있으면 글자 키는 처리하지 않은 것으로
   /// 돌려 엔진이 텍스트 입력으로 넘기게 한다(TextField와 같은 경로). 둘 다 보내면 두 번 쳐진다.
   KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
-    if (_composing != null) return KeyEventResult.skipRemainingHandlers;
+    if (_composing != null) {
+      if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.backspace) diag.backspace(toPty: false);
+      return KeyEventResult.skipRemainingHandlers;
+    }
     if (event is KeyUpEvent) return KeyEventResult.ignored;
     final kb = HardwareKeyboard.instance;
     if (_isShiftEnter(event, kb)) {
       if (!widget.readOnly) widget.hub.input(widget.tag, newlineKey);
       return KeyEventResult.handled;
     }
-    if (_isTextKey(event, kb) && (_connection?.attached ?? false)) return KeyEventResult.skipRemainingHandlers;
+    if (_isTextKey(event, kb)) {
+      if (_connection?.attached ?? false) return KeyEventResult.skipRemainingHandlers;
+      if (!widget.readOnly) diag.keyText(event.character!);
+    }
     if (_isShiftInsert(event, kb)) {
       if (!widget.readOnly) _pasteOrImage(); // Ctrl+V와 같다 (Windows Terminal의 Shift+Insert)
       return KeyEventResult.handled;
@@ -430,6 +533,14 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     final isComposing = composing.isValid && !composing.isCollapsed && composing.end <= text.length;
     // 조합이 끝난 글자만 보낸다. 조합 중인 부분은 커서 자리에 그리기만 한다.
     final committed = isComposing ? text.replaceRange(composing.start, composing.end, '') : text;
+    if (diag.active) {
+      final sel = value.selection;
+      diag.imeValue(
+        composingMid: isComposing && composing.end != text.length,
+        composingMulti: isComposing && composing.end - composing.start > 1,
+        caretNotEnd: sel.isValid && (!sel.isCollapsed || sel.extentOffset != text.length),
+      );
+    }
     final from = _resetFrom;
     if (from != null && !committed.startsWith(from)) {
       // 엔진이 비우기를 적용했다. 이 값은 빈 버퍼부터 다시 쌓인 것이다.
@@ -439,7 +550,17 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     // 지난번 보낸 것과 같은 앞부분 뒤만 새 글자다. 엔진이 지운 것(짧아짐)은 보낼 게 없다.
     final same = _commonPrefix(_sent, committed);
     final fresh = committed.substring(same);
+    if (same < _sent.length) diag.imeShrink(_sent.length - same);
+    if (fresh.isNotEmpty) {
+      if (same < _sent.length) diag.imeDiverged(_sent.length - same);
+      diag.imeCommit(fresh);
+      diag.composingEnd(); // 확정으로 조합 하나가 끝났다. 이어지는 조합은 새로 잰다.
+    }
+    // 엔진이 보낸 글자를 바꾸면서(가나 → 가다) 새 글자도 더했다: 바뀐 만큼 지우고 보낸다.
+    // 짧아지기만 한 것은 Backspace 키로 이미 지웠으니 보내지 않는다.
+    final rewritten = fresh.isEmpty ? 0 : _sent.substring(same).runes.length;
     _sent = committed;
+    if (rewritten > 0 && !widget.readOnly) widget.hub.input(widget.tag, '\x7f' * rewritten);
     if (fresh.isNotEmpty) _terminal.textInput(fresh);
 
     if (isComposing) {
@@ -469,6 +590,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
 
   @override
   void connectionClosed() {
+    diag.imeDropped();
     _connection = null;
     _setComposing(null);
   }
@@ -624,7 +746,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
                 fontFamily: F.mono,
                 fontFamilyFallback: [...F.monoFallback, 'Segoe UI Emoji'],
               ),
-              padding: const EdgeInsets.all(S.s2),
+              padding: const EdgeInsets.fromLTRB(S.s2, S.s1, S.s2, S.s2), // 위는 탭 줄 바로 아래라 4 (2026-12-05)
               readOnly: widget.readOnly,
               // 내장 텍스트 입력은 끈다. 글자 키는 키 이벤트의 character로, IME는 위 TextInputClient로 받는다.
               hardwareKeyboardOnly: true,

@@ -1,15 +1,16 @@
 // owned 세션 터미널 입출력. web/src/api/pty.ts(PtyHub)를 그대로 옮긴다 (DESIGN.md 9장 M5.2).
 //
 // - 터미널은 owned `tag`로 구분하고, 서버에도 tag로 보낸다 (서버는 id와 tag 둘 다 받는다).
-// - 연결마다 tag당 `pty.attach`를 한 번만 보낸다. 다시 attach하면 링버퍼가 또 와서
-//   화면에 두 번 그려지기 때문이다 (DESIGN.md 13장).
+// - 화면이 붙어 있는 동안은 tag당 `pty.attach`를 한 번만 보낸다. 화면이 모두 떨어졌다 다시 열면 다시 attach해서
+//   서버가 그려 둔 화면(지난 줄 전부)을 `reset`으로 받는다. 보관 출력은 최근 [PtyHub.maxBuffer]뿐이라 앞이 잘린다
+//   (DESIGN.md 4.5).
 // - 화면이 하나도 남지 않은 지 [detachAfter]가 지난 tag는 `pty.detach`를 보내고 보관 출력을 버린다.
-//   안 보는 세션의 출력이 계속 오지 않게 한다. 다시 보면 새로 attach해서 서버 링버퍼로 복원한다
+//   안 보는 세션의 출력이 계속 오지 않게 한다. 다시 보면 새로 attach해서 서버가 그려 둔 화면으로 복원한다
 //   (DESIGN.md M6.7 오래 켜 두기). 타이머 없이 출력이 오거나 화면이 붙을 때 한꺼번에 정리한다:
 //   출력이 오지 않는 터미널은 비용도 없고, 위젯이 사라진 뒤 남는 타이머도 없다.
 // - `pty.output`의 `session_id`는 첫 hook 뒤에 tag에서 Claude session_id로 바뀐다.
 //   `session.upserted`로 id → tag를 배우고, 아직 모르는 id의 출력은 잠깐 잡아 둔다.
-// - 큰 출력(다시 붙을 때 오는 링버퍼 최대 256KB, 화면 다시 열 때 보관 출력)은 [sliceBytes]씩 잘라 이벤트 루프를
+// - 큰 출력(다시 붙을 때 오는 그려 둔 화면 1 MiB 남짓, 화면을 하나 더 열 때 보관 출력)은 [sliceBytes]씩 잘라 이벤트 루프를
 //   한 번씩 돌려 가며 화면에 넘긴다. 한 번에 넘기면 터미널 해석이 한 프레임을 길게 막는다. 화면마다 차례를 지켜,
 //   잘린 조각을 넘기는 동안 온 출력은 그 뒤에 붙는다.
 // 입력 내용은 로그에 남기지 않는다.
@@ -18,8 +19,10 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:typed_data' show BytesBuilder;
+import 'dart:ui' show AppLifecycleState;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart' show SchedulerBinding;
 
 import 'types.dart';
 
@@ -27,7 +30,7 @@ import 'types.dart';
 abstract interface class PtyView {
   void write(Uint8List data);
 
-  /// 화면을 지운다. 다시 연결해서 서버 링버퍼부터 다시 받을 때 부른다.
+  /// 화면을 지운다. 서버가 그려 둔 화면을 다시 받을 때(`reset`) 부른다.
   void reset();
 
   /// 키 입력 포커스를 잡는다 (파일 탭 [@ 세션에 넣기] 뒤).
@@ -83,11 +86,21 @@ List<Object>? _replayItems(Iterable<Uint8List> chunks) {
 typedef PtySend = bool Function(Map<String, Object?> msg);
 
 /// 화면 하나로 가는 출력 줄. 큰 조각은 잘라서 이벤트 루프를 돌려 가며 넘기고, 그동안 온 출력은 뒤에 붙인다.
+/// 평소 출력은 바로 넘기지 않고 모아 두었다가 허브의 박자([PtyHub.outputInterval])에 한꺼번에 넘긴다:
+/// 출력 조각마다 화면을 그리면 작업 중 터미널 하나가 창 전체를 초당 수십 번 다시 그린다(2026-12-05 측정 앱 30%).
+/// 막 타이핑한 터미널([urgent])의 출력과 다시 그리기(크기 표시가 붙은 보관 출력)는 지금처럼 바로 넘긴다.
 class _Feed {
-  _Feed(this.view, this.slice, this.defer);
+  _Feed(this.view, this.slice, this.defer, {required this.urgent, required this.onHold});
   final PtyView view;
   final int slice;
   final void Function(void Function()) defer;
+
+  /// 바로 넘겨야 하는지(방금 키 입력이 있었다). 아니면 모아 둔다.
+  final bool Function() urgent;
+
+  /// 모아 두기 시작했다. 허브가 다음 박자에 [release]를 부른다.
+  final void Function(_Feed) onHold;
+  bool _held = false;
   /// 바이트, 크기([SizeMark]), 다시 그리기 끝([_replayEnd]).
   final _queue = ListQueue<Object>();
   bool _scheduled = false;
@@ -99,7 +112,21 @@ class _Feed {
   /// 크기 표시가 붙은 조각이 있으면 다시 그리기다: 구간마다 그 크기로 그리고 끝을 알린다 (DESIGN.md 4.5).
   void addAll(Iterable<Uint8List> chunks) {
     if (_closed || chunks.isEmpty) return;
-    final Iterable<Object> items = _replayItems(chunks) ?? chunks;
+    final marked = _replayItems(chunks);
+    final Iterable<Object> items = marked ?? chunks;
+    // 평소 출력: 박자까지 모아 둔다. 이미 넘기는 중(_scheduled)이면 그 뒤에 붙여 같이 넘긴다.
+    if (marked == null && !_scheduled && (_held || _queue.isEmpty) && !urgent()) {
+      for (final c in chunks) {
+        for (var i = 0; i < c.length; i += slice) {
+          _enqueue(Uint8List.sublistView(c, i, i + slice < c.length ? i + slice : c.length));
+        }
+      }
+      if (!_held && _queue.isNotEmpty) {
+        _held = true;
+        onHold(this);
+      }
+      return;
+    }
     final total = items.fold<int>(0, (n, c) => n + (c is Uint8List ? c.length : 0));
     if (_queue.isEmpty && !_scheduled && total <= slice) {
       items.forEach(_deliver);
@@ -143,7 +170,14 @@ class _Feed {
     }
   }
 
+  /// 박자가 왔다: 모아 둔 출력을 넘긴다.
+  void release() {
+    _held = false;
+    _pump();
+  }
+
   void _pump() {
+    _held = false;
     if (_scheduled || _closed || _queue.isEmpty) return;
     _scheduled = true;
     defer(() {
@@ -184,29 +218,90 @@ class _Entry {
 
 class PtyHub {
   PtyHub({
+    this.outputInterval = Duration.zero,
+    this.backgroundOutputInterval = const Duration(milliseconds: 250),
+    this.typingWindow = const Duration(seconds: 1),
+    bool Function()? windowActive,
     this.maxBuffer = 256 * 1024,
     this.maxPending = 256,
-    this.maxPendingBytes = 1024 * 1024,
+    this.maxPendingBytes = 4 * 1024 * 1024,
     this.detachAfter = const Duration(seconds: 5),
     this.sliceBytes = 16 * 1024,
     DateTime Function()? clock,
     void Function(void Function())? defer,
   }) : _clock = clock ?? DateTime.now,
-       _defer = defer ?? _nextTurn;
+       _defer = defer ?? _nextTurn,
+       _windowActive = windowActive ?? _lifecycleActive;
 
   static void _nextTurn(void Function() f) => Timer.run(f);
+
+  /// 앱에서 쓰는 출력 박자: 초당 12번(펫·"N초"와 같은 박자 수). 0이면 모으지 않고 바로 넘긴다(테스트 기본).
+  static const paced = Duration(microseconds: 1000000 ~/ 12);
+
+  /// 평소 출력을 모아 화면에 넘기는 간격. 0이면 모으지 않는다.
+  final Duration outputInterval;
+
+  /// 창이 뒤에 있거나 숨었을 때의 간격(그래도 해석은 해 둔다: 돌아오면 바로 최신 화면).
+  final Duration backgroundOutputInterval;
+
+  /// 키를 누른 뒤 이 시간 동안 그 터미널 출력은 바로 넘긴다(입력한 글자가 늦게 보이지 않게).
+  final Duration typingWindow;
+
+  final bool Function() _windowActive;
+  final _typedAt = <String, DateTime>{};
+  final _heldFeeds = <_Feed>{};
+  Timer? _flushTimer;
+  DateTime? _heldSince;
+
+  static bool _lifecycleActive() {
+    try {
+      final s = SchedulerBinding.instance.lifecycleState;
+      return s == null || s == AppLifecycleState.resumed;
+    } catch (_) {
+      return true; // 바인딩이 없는 단위 테스트
+    }
+  }
+
+  bool _typing(String tag) {
+    final at = _typedAt[tag];
+    return at != null && _clock().difference(at) < typingWindow;
+  }
+
+  void _hold(_Feed feed) {
+    _heldFeeds.add(feed);
+    _heldSince ??= _clock();
+    _flushTimer ??= Timer(outputInterval, _flushHeld);
+  }
+
+  /// 모든 터미널의 모아 둔 출력을 한 박자에 넘긴다(분할 칸이 여럿이어도 프레임 하나로 모이게).
+  /// 창이 뒤에 있으면 [backgroundOutputInterval]이 찰 때까지 미룬다. 박자마다 창 상태를 다시 보므로
+  /// 창이 앞으로 오면 다음 박자에 바로 넘긴다(긴 타이머 하나를 걸면 돌아와도 그만큼 늦었다).
+  void _flushHeld() {
+    _flushTimer = null;
+    final since = _heldSince;
+    if (!_windowActive() && since != null && _clock().difference(since) < backgroundOutputInterval) {
+      _flushTimer = Timer(outputInterval, _flushHeld);
+      return;
+    }
+    _heldSince = null;
+    final feeds = [..._heldFeeds];
+    _heldFeeds.clear();
+    for (final f in feeds) {
+      f.release();
+    }
+  }
 
   /// 화면에 한 번에 넘기는 최대 바이트 수. 이보다 큰 출력은 잘라 이벤트 루프를 돌려 가며 넘긴다.
   final int sliceBytes;
   final void Function(void Function()) _defer;
 
-  /// 터미널마다 보관하는 출력 바이트 수. 서버 링버퍼와 같은 256KB.
+  /// 터미널마다 보관하는 출력 바이트 수. 연결이 없을 때 다시 열거나 화면을 하나 더 열 때만 다시 그린다.
   final int maxBuffer;
 
   /// 아직 어느 터미널인지 모르는 id로 온 출력을 몇 개까지 잡아 둘지.
   final int maxPending;
 
-  /// 잡아 둔 출력의 바이트 합 상한. 조각 하나가 링버퍼(256KB)만큼 클 수 있어 개수만으로는 막지 못한다.
+  /// 잡아 둔 출력의 바이트 합 상한. 조각 하나가 그려 둔 화면(1 MiB 남짓)만큼 클 수 있어 개수만으로는 막지 못한다.
   final int maxPendingBytes;
 
   /// 화면이 모두 떨어진 터미널을 detach하기까지 기다리는 시간. 분할·탭 전환으로
@@ -259,6 +354,7 @@ class PtyHub {
       if (entry.views.isEmpty) {
         // 새 연결에서는 attach한 적이 없으니 detach도 필요 없다.
         _entries.remove(tag);
+        _typedAt.remove(tag);
         continue;
       }
       for (final feed in entry.views.values.toList()) {
@@ -303,7 +399,7 @@ class PtyHub {
   @visibleForTesting
   int get knownIdCount => _idToTag.length;
 
-  /// [reset]이면 서버가 링버퍼부터 다시 보낸 것이다. 그 터미널의 화면과 보관 출력을 먼저 지운다.
+  /// [reset]이면 서버가 그려 둔 화면부터 다시 보낸 것이다. 그 터미널의 화면과 보관 출력을 먼저 지운다.
   /// [sizes]가 있으면 다시 그릴 출력이다: 조각에 크기 표시를 붙여 그때 크기로 그리게 한다 (DESIGN.md 4.5).
   void handleOutput(String sessionId, String data, {bool reset = false, List<SizeMark> sizes = const []}) {
     final Uint8List bytes;
@@ -340,11 +436,26 @@ class PtyHub {
     _detached.remove(tag);
     final entry = _entries.putIfAbsent(tag, _Entry.new);
     entry.idleSince = null;
-    final feed = _Feed(view, sliceBytes, _defer);
+    // 화면이 모두 떨어졌다 다시 열면 보관 출력(최근 [maxBuffer]만) 대신 다시 attach해서 서버가 그려 둔 화면(지난 줄
+    // 전부)을 `reset`으로 받는다 (DESIGN.md 4.5). 연결이 없거나 화면이 하나 더 붙을 때만 보관 출력을 그린다.
+    final reopen = entry.attached && entry.views.isEmpty && _send != null;
+    final feed = _Feed(
+      view,
+      sliceBytes,
+      _defer,
+      urgent: () => outputInterval == Duration.zero || _typing(tag),
+      onHold: _hold,
+    );
     entry.views[view]?.close();
     entry.views[view] = feed;
-    feed.addAll(entry.chunks);
-    if (!entry.attached) _attach(tag, entry);
+    if (reopen) {
+      entry.chunks.clear();
+      entry.size = 0;
+      _attach(tag, entry);
+    } else {
+      feed.addAll(entry.chunks);
+      if (!entry.attached) _attach(tag, entry);
+    }
     _sweep(force: true);
     return () {
       if (identical(entry.views[view], feed)) entry.views.remove(view);
@@ -354,8 +465,14 @@ class PtyHub {
   }
 
   /// 키 입력. 연결이 없으면 보내지 못하고 false.
-  bool input(String tag, String data) =>
-      _send?.call({'type': 'pty.input', 'session_id': tag, 'data': data}) ?? false;
+  bool input(String tag, String data) {
+    _typedAt[tag] = _clock();
+    // 모아 둔 출력이 있으면 바로 넘긴다(입력에 대한 답이 그 뒤에 이어진다).
+    for (final f in [...?_entries[tag]?.views.values]) {
+      if (_heldFeeds.remove(f)) f.release();
+    }
+    return _send?.call({'type': 'pty.input', 'session_id': tag, 'data': data}) ?? false;
+  }
 
   /// 그 터미널 화면에 포커스를 옮긴다. 화면이 없으면 아무것도 하지 않는다.
   void focus(String tag) {
@@ -370,6 +487,11 @@ class PtyHub {
       entry.lastSize = (cols, rows);
       // 이 뒤 보관 출력은 이 크기로 그린 것이다. 화면을 다시 열 때 그 크기로 다시 그린다 (DESIGN.md 4.5).
       // 보고 있는 화면에는 넘기지 않는다: 그 화면이 이미 이 크기다.
+      // 크기만 바뀌고 출력이 없었으면 앞 표시를 바꾼다: 출력 없이 크기만 여러 번 바꾸면(분할 끌기, 창 크기)
+      // 0바이트 표시가 바이트 상한에 걸리지 않고 끝없이 쌓였다.
+      if (entry.chunks.isNotEmpty && entry.chunks.last.isEmpty && _marks[entry.chunks.last] != null) {
+        entry.chunks.removeLast();
+      }
       final mark = Uint8List(0);
       _marks[mark] = [SizeMark(offset: 0, cols: cols, rows: rows)];
       entry.chunks.add(mark);
@@ -396,6 +518,7 @@ class PtyHub {
       final idle = entry.idleSince;
       if (idle == null || now.difference(idle) < detachAfter) continue;
       _entries.remove(tag);
+      _typedAt.remove(tag);
       if (entry.attached && (_send?.call({'type': 'pty.detach', 'session_id': tag}) ?? false)) {
         _detached.add(tag);
         // 다시 열지 않는 세션의 tag가 끝없이 쌓이지 않게 오래된 것부터 잊는다.
@@ -446,6 +569,10 @@ class PtyHub {
       feed.add(bytes);
     }
   }
+
+  /// 보관 중인 조각 수(크기 표시 포함, 테스트).
+  @visibleForTesting
+  int bufferedChunks(String tag) => _entries[tag]?.chunks.length ?? 0;
 
   /// 아직 화면에 넘기지 않은 조각 수 (테스트).
   @visibleForTesting

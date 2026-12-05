@@ -1,6 +1,6 @@
 // 크게 보기 아래 세션 정보 줄.
 // 컨텍스트 사용률·작업 위치·브랜치를 한 줄로(시작 시각·하는 일은 2026-12-02에 뺌). 분할 중이면 활성 칸 세션.
-// 값은 한 줄 말줄임, 전체는 툴팁.
+// 값은 한 줄 말줄임, 전체는 툴팁. 오른쪽 끝은 PR·CI 칩(M6.5-3).
 
 import 'package:material_ui/material_ui.dart';
 
@@ -10,6 +10,7 @@ import '../state/board_controller.dart';
 import '../theme/tokens.dart';
 import 'context_chip.dart';
 import 'live_session.dart';
+import 'pr_chip.dart';
 
 class FocusFooter extends StatelessWidget {
   const FocusFooter({super.key, required this.session, this.controller});
@@ -35,6 +36,7 @@ class FocusFooter extends StatelessWidget {
         session: session,
         controller: controller,
         builder: (context, s) {
+          final api = controller?.api;
           return Row(
             children: [
               // 컨텍스트 사용률: 맨 앞, 긴 막대 (2026-12-02 시작 시각 대신).
@@ -50,6 +52,16 @@ class FocusFooter extends StatelessWidget {
                 flex: 2,
                 child: _Item('branch', L.detailBranch, s.branch ?? L.cardNoBranch, mono: s.branch != null),
               ),
+              if ((api != null && s.branch != null) || s.isOwned) ...[const Spacer(), const SizedBox(width: S.s4)],
+              if (api != null && s.branch != null) PrChipView(sessionId: s.id, load: api.sessionPr),
+              // 터미널 키 안내: 늘 보이는 줄 대신 아이콘 툴팁 (2026-12-05, 터미널을 꽉 채우려고).
+              if (s.isOwned) ...[
+                const SizedBox(width: S.s2),
+                Tooltip(
+                  message: L.terminalKeysHint,
+                  child: Icon(Icons.keyboard_outlined, key: const ValueKey('footer-keys'), size: 15, color: p.faint),
+                ),
+              ],
             ],
           );
         },

@@ -18,6 +18,9 @@ void main() {
     expect(promptSnippet('  \n '), isNull);
     expect(promptSnippet('로그인\n  버그   고쳐줘'), '로그인 버그 고쳐줘');
     expect(promptSnippet('a' * 100, max: 10), '${'a' * 10}…');
+    // 앞이 빈 줄뿐인 긴 지시도 내용이 보인다. 아주 긴 지시는 앞부분만 보고 말줄임.
+    expect(promptSnippet('${'\n' * 5000}fix the bug'), 'fix the bug');
+    expect(promptSnippet('${'a ' * 5000}z', max: 4000), endsWith('…'));
   });
 
   testWidgets('카드: 마지막 지시를 글자로 보이지 않고 이름 툴팁에만 둔다', (tester) async {
@@ -40,7 +43,7 @@ void main() {
     expect(tipAbove(tester, find.byKey(const ValueKey('focus-tab-obsb2222'))).message, contains('테스트 추가'));
   });
 
-  testWidgets('탭: 작업 중 세션만 도는 고리, 다른 상태는 모양 글리프', (tester) async {
+  testWidgets('탭: 상태마다 다른 정지 아이콘 (작업 중 번개), 도는 고리 없음', (tester) async {
     final c = await pumpApp(
       tester,
       sessions: [
@@ -52,10 +55,11 @@ void main() {
     c.openSession(c.board.byKey('obsa1111')!);
     await tester.pump();
     await tester.pump();
-    final spin = find.byKey(const ValueKey('focus-tab-spinner-obsa1111'));
-    expect(spin, findsOneWidget);
-    expect(find.descendant(of: spin, matching: find.byType(RunSpinner)), findsOneWidget);
-    expect(find.byKey(const ValueKey('focus-tab-spinner-obsb2222')), findsNothing);
-    expect(find.byKey(const ValueKey('focus-tab-spinner-obsc3333')), findsNothing);
+    Finder icon(String key, IconData i) =>
+        find.descendant(of: find.byKey(ValueKey('focus-tab-status-$key')), matching: find.byIcon(i));
+    expect(icon('obsa1111', Icons.bolt_rounded), findsOneWidget);
+    expect(icon('obsb2222', Icons.check_rounded), findsOneWidget);
+    expect(icon('obsc3333', Icons.chat_bubble_outline), findsOneWidget);
+    expect(find.byType(RunSpinner), findsNothing);
   });
 }

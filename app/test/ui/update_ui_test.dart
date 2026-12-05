@@ -14,11 +14,13 @@ import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/update/installer.dart';
 import 'package:pitwall_app/update/registry.dart';
 import 'package:pitwall_app/update/release.dart';
+import 'package:pitwall_app/update/release_notes.dart' show WhatsNew;
 import 'package:pitwall_app/update/update_controller.dart';
 import 'package:pitwall_app/update/version.dart';
 import 'package:pitwall_app/ui/update_dialog.dart';
 
 import '../widget_test.dart' show pumpApp, session;
+import '../update/release_notes_test.dart' show MemoryWhatsNewStore, note;
 import 'language_test.dart' show expectClean;
 
 void main() {
@@ -76,7 +78,7 @@ void main() {
       readZip: (_) async => Uint8List.fromList([1, 2, 3]),
       readSum: (_) async => sumBeside,
       readSig: (_) async => null,
-      stage: ({required installDir, required zip, version}) async => staged.add(version?.tag ?? 'zip'),
+      stage: ({required installDir, required zip, version, current}) async => staged.add(version?.tag ?? 'zip'),
       pickZip: () async => picked,
       launch: (l) async => launched.add(l),
       registry: _NoRegistry(),
@@ -110,6 +112,36 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(ko.updateLatest), findsOneWidget);
     expect(find.byKey(const ValueKey('topbar-update')), findsNothing);
+  });
+
+  testWidgets('안 본 새 기능이 있으면 업데이트 칸 옆에 점, 업데이트 칸을 열면 점과 카드가 사라진다', (tester) async {
+    final u = make();
+    final store = MemoryWhatsNewStore('0.5.0');
+    final w = WhatsNew(notes: [note('0.6.0', features: 2)], store: store, firstRun: false, current: '0.6.0');
+    await pumpApp(tester, update: u, whatsNew: w);
+    await tester.tap(find.byKey(const ValueKey('topbar-settings')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('settings-nav-whats-new-dot')), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings-nav-update-dot')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('settings-nav-update')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('settings-nav-whats-new-dot')), findsNothing);
+    expect(find.byKey(const ValueKey('whats-new-card')), findsNothing);
+    expect(store.seen, '0.6.0');
+  });
+
+  testWidgets('새 기능 카드 [모두 보기]는 설정 창 업데이트 칸의 새 기능 기록을 그 버전으로 펼쳐 연다', (tester) async {
+    final u = make();
+    final notes = [note('0.6.0', features: 2), note('0.5.0', features: 2), note('0.4.0', features: 2)];
+    final w = WhatsNew(notes: notes, store: MemoryWhatsNewStore('0.4.0'), firstRun: false, current: '0.6.0');
+    await pumpApp(tester, update: u, whatsNew: w);
+    expect(find.byKey(const ValueKey('whats-new-card')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('whats-new-all')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('whats-new-card')), findsNothing);
+    expect(find.byKey(const ValueKey('settings-group-whats-new')), findsOneWidget);
+    expect(find.text('0.5.0-f0'), findsOneWidget);
+    expect(find.text('0.4.0-f0'), findsNothing);
   });
 
   testWidgets('업데이트 칸 맨 위에 현재 버전이 크게, 목록 맨 아래에는 늘 버전', (tester) async {
@@ -310,7 +342,8 @@ void main() {
     await tester.ensureVisible(find.byKey(const ValueKey('update-apply')));
     await tester.tap(find.byKey(const ValueKey('update-apply')));
     await tester.pumpAndSettle();
-    expect(find.text(ko.updateZipConfirmBody('pitwall-windows-x64.zip', verified: false)), findsOneWidget);
+    expect(find.text(ko.updateZipConfirmBody('pitwall-windows-x64.zip')), findsOneWidget);
+    expect(find.text(ko.updateZipUnverified), findsOneWidget, reason: '검증 안 된 zip은 경고 한 줄');
     await tester.tap(find.byKey(UpdateConfirmDialog.installKey));
     await tester.pumpAndSettle();
     expect(launched.single.args, ['update-apply', '--target', r'C:\pitwall', '--lang', 'ko']);

@@ -79,7 +79,7 @@ Session owned(String id, String tag) => Session(
 );
 
 void main() {
-  test('subscribe는 연결당 tag마다 pty.attach를 한 번만 보낸다', () {
+  test('화면이 남아 있는 동안은 pty.attach를 다시 보내지 않는다', () {
     final hub = PtyHub();
     final wire = Wire();
     hub.connected(wire.send);
@@ -92,6 +92,36 @@ void main() {
     ]);
   });
 
+  test('화면이 모두 떨어졌다 다시 열면 pty.attach를 다시 보내고 보관 출력은 그리지 않는다 (서버가 그려 둔 화면을 받는다)', () {
+    final hub = PtyHub();
+    final wire = Wire();
+    hub.connected(wire.send);
+    final unsub = hub.subscribe('t1', FakeView());
+    hub.resize('t1', 100, 30);
+    hub.handleOutput('t1', b64('old tail'));
+    unsub();
+    final v = FakeView();
+    hub.subscribe('t1', v);
+    expect(wire.ofType('pty.attach').length, 2);
+    expect(wire.sent.last, {'type': 'pty.resize', 'session_id': 't1', 'cols': 100, 'rows': 30});
+    expect(v.text, '');
+    hub.handleOutput('t1', b64('all history'), reset: true, sizes: [const SizeMark(offset: 0, cols: 100, rows: 30)]);
+    expect(v.text, 'all history');
+  });
+
+  test('연결이 없을 때 다시 열면 보관 출력을 다시 그린다', () {
+    final hub = PtyHub();
+    final wire = Wire();
+    hub.connected(wire.send);
+    final unsub = hub.subscribe('t1', FakeView());
+    hub.handleOutput('t1', b64('kept'));
+    unsub();
+    hub.disconnected();
+    final v = FakeView();
+    hub.subscribe('t1', v);
+    expect(v.text, 'kept');
+  });
+
   test('연결 전에 붙은 터미널은 연결될 때 attach한다', () {
     final hub = PtyHub();
     final wire = Wire();
@@ -101,15 +131,14 @@ void main() {
     expect(wire.ofType('pty.attach').length, 1);
   });
 
-  test('출력은 base64를 풀어 tag 터미널에 그리고, 보관했다가 다시 열면 다시 그린다', () {
+  test('출력은 base64를 풀어 tag 터미널에 그리고, 보관했다가 화면을 하나 더 열면 다시 그린다', () {
     final hub = PtyHub();
     hub.connected(Wire().send);
     final v1 = FakeView();
-    final unsub = hub.subscribe('t1', v1);
+    hub.subscribe('t1', v1);
     hub.handleOutput('t1', b64('hello '));
     hub.handleOutput('t1', b64('world'));
     expect(v1.text, 'hello world');
-    unsub();
     final v2 = FakeView();
     hub.subscribe('t1', v2);
     expect(v2.text, 'hello world');
@@ -118,7 +147,7 @@ void main() {
   group('크기 기록 (DESIGN.md 4.5): 다시 그릴 때 그때 크기로 그린다', () {
     const sizes = [SizeMark(offset: 0, cols: 120, rows: 30), SizeMark(offset: 4, cols: 120, rows: 41)];
 
-    test('sizes가 붙은 출력(링버퍼)은 구간마다 그 크기로 그리고 끝을 알린다', () {
+    test('sizes가 붙은 출력(그려 둔 화면)은 구간마다 그 크기로 그리고 끝을 알린다', () {
       final hub = PtyHub();
       hub.connected(Wire().send);
       final v = FakeView();
@@ -136,19 +165,18 @@ void main() {
       expect(v.log, ['w:live']);
     });
 
-    test('화면을 다시 열면 링버퍼 크기와 그 뒤 자기가 보낸 resize 지점을 따라 다시 그린다', () {
+    test('화면을 하나 더 열면 보관 출력의 크기와 그 뒤 자기가 보낸 resize 지점을 따라 다시 그린다', () {
       final hub = PtyHub();
       final wire = Wire();
       hub.connected(wire.send);
       final v1 = FakeView();
-      final unsub = hub.subscribe('t1', v1);
+      hub.subscribe('t1', v1);
       hub.handleOutput('t1', b64('aaaabb'), sizes: sizes);
       hub.handleOutput('t1', b64('cc'));
       hub.resize('t1', 100, 50);
       hub.handleOutput('t1', b64('dd'));
       expect(v1.log.last, 'w:dd', reason: '보고 있는 화면에는 자기 resize를 다시 적용하지 않는다');
       expect(v1.log.where((e) => e == 'size:100x50'), isEmpty);
-      unsub();
 
       final v2 = FakeView();
       hub.subscribe('t1', v2);
@@ -159,11 +187,10 @@ void main() {
     test('보관 출력이 넘쳐 앞이 잘려도 맨 앞 시점의 크기로 시작한다', () {
       final hub = PtyHub(maxBuffer: 4);
       hub.connected(Wire().send);
-      final unsub = hub.subscribe('t1', FakeView());
+      hub.subscribe('t1', FakeView());
       hub.handleOutput('t1', b64('aaaabb'), sizes: sizes);
       hub.resize('t1', 90, 20);
       hub.handleOutput('t1', b64('cccc'));
-      unsub();
       final v = FakeView();
       hub.subscribe('t1', v);
       expect(v.log, ['size:90x20', 'w:cccc', 'done']);
@@ -172,7 +199,7 @@ void main() {
     test('조각이 많아도 크기 구간마다 이어 붙여 다시 그린다 (연이은 크기는 마지막 것만)', () {
       final hub = PtyHub(sliceBytes: 1 << 20);
       hub.connected(Wire().send);
-      final unsub = hub.subscribe('t1', FakeView());
+      hub.subscribe('t1', FakeView());
       hub.handleOutput('t1', b64('a'), sizes: [const SizeMark(offset: 0, cols: 80, rows: 24)]);
       for (var i = 0; i < 1999; i++) {
         hub.handleOutput('t1', b64('a'));
@@ -186,7 +213,6 @@ void main() {
       for (var i = 0; i < 500; i++) {
         hub.handleOutput('t1', b64('c'));
       }
-      unsub();
       final v = FakeView();
       hub.subscribe('t1', v);
       expect(v.log, [
@@ -203,12 +229,11 @@ void main() {
     test('작은 조각이 많이 넘쳐도 maxBuffer만큼 마지막 출력을 남긴다', () {
       final hub = PtyHub(maxBuffer: 100);
       hub.connected(Wire().send);
-      final unsub = hub.subscribe('t1', FakeView());
+      hub.subscribe('t1', FakeView());
       for (var i = 0; i < 1000; i++) {
         hub.handleOutput('t1', b64(String.fromCharCode(48 + i % 10)));
       }
       expect(hub.bufferedBytes('t1'), 100);
-      unsub();
       final v = FakeView();
       hub.subscribe('t1', v);
       expect(v.text, '0123456789' * 10);
@@ -218,15 +243,14 @@ void main() {
       final hub = PtyHub();
       hub.connected(Wire().send);
       final v1 = FakeView();
-      final unsub = hub.subscribe('t1', v1);
+      hub.subscribe('t1', v1);
       hub.handleOutput('t1', b64('old'));
-      unsub();
       final v2 = FakeView();
       hub.subscribe('t1', v2);
       expect(v2.log, ['w:old']);
     });
 
-    test('모르는 id로 온 링버퍼도 크기 표시를 잃지 않는다', () {
+    test('모르는 id로 온 그려 둔 화면도 크기 표시를 잃지 않는다', () {
       final hub = PtyHub();
       hub.connected(Wire().send);
       final v = FakeView();
@@ -344,11 +368,10 @@ void main() {
   test('보관 출력은 maxBuffer 바이트를 넘으면 오래된 조각부터 버린다 (마지막 조각은 남는다)', () {
     final hub = PtyHub(maxBuffer: 10);
     hub.connected(Wire().send);
-    final unsub = hub.subscribe('t1', FakeView());
+    hub.subscribe('t1', FakeView());
     hub.handleOutput('t1', b64('12345'));
     hub.handleOutput('t1', b64('67890'));
     hub.handleOutput('t1', b64('abc'));
-    unsub();
     final v = FakeView();
     hub.subscribe('t1', v);
     expect(v.text, '67890abc');
@@ -378,7 +401,7 @@ void main() {
       {'type': 'pty.attach', 'session_id': 't1'},
       {'type': 'pty.resize', 'session_id': 't1', 'cols': 120, 'rows': 40},
     ]);
-    // 서버 링버퍼가 다시 온다.
+    // 서버가 그려 둔 화면이 다시 온다.
     hub.handleOutput('t1', b64('restored'));
     expect(v.text, 'restored');
     // 잡아 뒀던 출력도 버렸다.
@@ -440,7 +463,7 @@ void main() {
       expect(v.text, '');
     });
 
-    test('5초 안에 다시 붙으면 detach하지 않고 보관 출력을 그대로 다시 그린다', () {
+    test('5초 안에 다시 붙으면 detach하지 않고 다시 attach해서 그려 둔 화면을 받는다', () {
       final clock = FakeClock();
       final hub = PtyHub(clock: clock.call);
       final wire = Wire();
@@ -451,10 +474,11 @@ void main() {
       clock.advance(const Duration(seconds: 3));
       final v = FakeView();
       hub.subscribe('t1', v);
+      hub.handleOutput('t1', b64('kept'), reset: true);
       clock.advance(const Duration(minutes: 1));
       hub.handleOutput('t1', b64('!'));
       expect(wire.ofType('pty.detach'), isEmpty);
-      expect(wire.ofType('pty.attach').length, 1);
+      expect(wire.ofType('pty.attach').length, 2);
       expect(v.text, 'kept!');
     });
 
@@ -485,7 +509,7 @@ void main() {
       expect(hub.entryCount, 1);
     });
 
-    test('detach 뒤 다시 보면 새로 attach하고 서버 링버퍼로 복원한다', () {
+    test('detach 뒤 다시 보면 새로 attach하고 서버가 그려 둔 화면으로 복원한다', () {
       final clock = FakeClock();
       final hub = PtyHub(clock: clock.call);
       final wire = Wire();
@@ -551,7 +575,7 @@ void main() {
     });
   });
 
-  group('큰 출력은 잘라서 이벤트 루프를 돌려 가며 넘긴다 (다시 붙을 때 링버퍼 256KB)', () {
+  group('큰 출력은 잘라서 이벤트 루프를 돌려 가며 넘긴다 (다시 붙을 때 그려 둔 화면)', () {
     /// 손으로 돌리는 "다음 차례".
     final turns = <void Function()>[];
     void runTurn() => turns.removeAt(0)();
@@ -591,13 +615,12 @@ void main() {
       expect(view.text, '0123456789abz', reason: '줄이 비면 다시 바로 넘긴다');
     });
 
-    test('화면을 다시 열 때 보관 출력도 잘라서 넘긴다', () {
+    test('화면을 하나 더 열 때 보관 출력도 잘라서 넘긴다', () {
       final hub = make()..connected(Wire().send);
-      final unsub = hub.subscribe('t1', FakeView());
+      hub.subscribe('t1', FakeView());
       hub.handleOutput('t1', b64('0123'));
       hub.handleOutput('t1', b64('4567'));
       runAll();
-      unsub();
       final again = FakeView();
       hub.subscribe('t1', again);
       expect(again.text, '', reason: '보관 출력 합이 한 조각보다 크면 한 번에 그리지 않는다');
@@ -624,6 +647,114 @@ void main() {
       unsub();
       runAll();
       expect(view.text, '');
+    });
+  });
+
+  test('출력 없이 크기만 여러 번 바꾸면 크기 표시는 마지막 하나만 남는다 (보관 출력이 쌓이지 않는다)', () {
+    final hub = PtyHub();
+    hub.connected(Wire().send);
+    final a = FakeView();
+    hub.subscribe('t1', a);
+    hub.handleOutput('t1', b64('x'));
+    for (var i = 0; i < 500; i++) {
+      hub.resize('t1', 80 + i % 7, 24);
+    }
+    hub.resize('t1', 100, 30);
+    expect(hub.bufferedChunks('t1'), 2, reason: '출력 하나 + 크기 표시 하나');
+    final b = FakeView();
+    hub.subscribe('t1', b);
+    expect(b.log.where((l) => l.startsWith('size:')).toList(), ['size:100x30']);
+    expect(b.text, 'x');
+  });
+
+  group('출력 박자 (2026-12-05: 출력 조각마다 그리지 않는다)', () {
+    const tick = Duration(milliseconds: 40);
+    Future<void> wait() => Future<void>.delayed(tick * 2);
+
+    test('평소 출력은 모았다가 박자에 한 번에 넘긴다, 분할 칸이 여럿이어도 한 박자', () async {
+      final hub = PtyHub(outputInterval: tick, windowActive: () => true);
+      hub.connected(Wire().send);
+      final a = FakeView(), b = FakeView();
+      hub.subscribe('t1', a);
+      hub.subscribe('t2', b);
+      for (final s in ['a', 'b', 'c']) {
+        hub.handleOutput('t1', b64(s));
+        hub.handleOutput('t2', b64(s.toUpperCase()));
+      }
+      expect(a.writes, isEmpty, reason: '박자 전에는 넘기지 않는다');
+      expect(b.writes, isEmpty);
+      await wait();
+      expect(a.writes, ['abc'], reason: '모은 것을 한 번에');
+      expect(b.writes, ['ABC']);
+    });
+
+    test('키를 누른 터미널의 출력은 바로 넘기고, 모아 둔 것도 그때 먼저 넘긴다', () async {
+      final hub = PtyHub(outputInterval: tick, windowActive: () => true);
+      hub.connected(Wire().send);
+      final a = FakeView(), b = FakeView();
+      hub.subscribe('t1', a);
+      hub.subscribe('t2', b);
+      hub.handleOutput('t1', b64('old '));
+      hub.handleOutput('t2', b64('other'));
+      hub.input('t1', 'x');
+      await Future<void>.delayed(Duration.zero);
+      expect(a.text, 'old ', reason: '입력 전에 모아 둔 출력이 먼저');
+      hub.handleOutput('t1', b64('x'));
+      expect(a.text, 'old x', reason: '입력 직후 출력(글자 되돌림)은 바로');
+      expect(b.writes, isEmpty, reason: '다른 터미널은 그대로 박자를 기다린다');
+      await wait();
+      expect(b.text, 'other');
+    });
+
+    test('창이 뒤에 있으면 더 느린 박자', () async {
+      var active = false;
+      final hub = PtyHub(outputInterval: tick, backgroundOutputInterval: tick * 4, windowActive: () => active);
+      hub.connected(Wire().send);
+      final a = FakeView();
+      hub.subscribe('t1', a);
+      hub.handleOutput('t1', b64('bg'));
+      await wait();
+      expect(a.writes, isEmpty);
+      await Future<void>.delayed(tick * 3);
+      expect(a.text, 'bg');
+      active = true;
+      hub.handleOutput('t1', b64('!'));
+      await wait();
+      expect(a.text, 'bg!');
+    });
+
+    test('뒤 창에서 모으다가 창이 앞으로 오면 다음 박자에 바로 넘긴다', () async {
+      var active = false;
+      final hub = PtyHub(outputInterval: tick, backgroundOutputInterval: tick * 20, windowActive: () => active);
+      hub.connected(Wire().send);
+      final a = FakeView();
+      hub.subscribe('t1', a);
+      hub.handleOutput('t1', b64('bg'));
+      await wait();
+      expect(a.writes, isEmpty);
+      active = true;
+      await wait();
+      expect(a.text, 'bg', reason: '긴 뒤 창 간격을 다 기다리지 않는다');
+    });
+
+    test('기본값(0)은 지금처럼 바로 넘긴다', () {
+      final hub = PtyHub();
+      hub.connected(Wire().send);
+      final a = FakeView();
+      hub.subscribe('t1', a);
+      hub.handleOutput('t1', b64('now'));
+      expect(a.text, 'now');
+    });
+
+    test('모으는 중에 화면을 지우면(reset) 모아 둔 옛 출력은 그리지 않는다', () async {
+      final hub = PtyHub(outputInterval: tick, windowActive: () => true);
+      hub.connected(Wire().send);
+      final a = FakeView();
+      hub.subscribe('t1', a);
+      hub.handleOutput('t1', b64('stale'));
+      hub.handleOutput('t1', b64('fresh'), reset: true);
+      await wait();
+      expect(a.text, 'fresh');
     });
   });
 

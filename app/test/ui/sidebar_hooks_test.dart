@@ -25,11 +25,11 @@ void main() {
     await tester.pump();
     expect(find.byKey(const ValueKey('hooks-connect-card')), findsNothing, reason: '보드 카드는 크게 보기에 없다');
     expect(find.byKey(_line), findsOneWidget);
-    expect(find.textContaining(ko.hooksSidebarMissing), findsOneWidget);
+    expect(find.byTooltip('${ko.hooksSidebarMissing} · ${ko.hooksConnect}'), findsOneWidget);
 
     c.debugSetHooks(const HookStatus(state: HookState.outdated, settingsPath: _path));
     await tester.pump();
-    expect(find.textContaining(ko.hooksSidebarOutdated), findsOneWidget);
+    expect(find.byTooltip('${ko.hooksSidebarOutdated} · ${ko.hooksConnect}'), findsOneWidget);
   });
 
   testWidgets('누르면 미리 보기 대화상자. 여는 것만으로는 쓰지 않는다', (tester) async {

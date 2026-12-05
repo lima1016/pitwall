@@ -19,7 +19,10 @@ use crate::project::ProjectId;
 use crate::session::registry::Board;
 use crate::session::{Session, Status};
 
+mod history;
 mod transcript;
+
+pub use history::HistoryEntry;
 
 #[cfg(test)]
 mod tests;
@@ -178,6 +181,7 @@ impl SessionStore {
         (store, LoadOutcome::Loaded)
     }
 
+    /// 깨진 파일을 `sessions.broken-<UTC 시각>.json`으로 옮긴다. 이런 백업은 최근 3개만 남긴다.
     fn back_up_broken(&mut self) -> Option<PathBuf> {
         let stamp = Utc::now().format("%Y%m%dT%H%M%S%.3fZ");
         let dir = self
@@ -192,7 +196,10 @@ impl SessionStore {
             n += 1;
         }
         match std::fs::rename(&self.path, &backup) {
-            Ok(()) => Some(backup),
+            Ok(()) => {
+                prune_broken(&dir);
+                Some(backup)
+            }
             Err(_) => {
                 self.read_only = true;
                 None
@@ -345,6 +352,8 @@ pub struct Restore {
     inner: Mutex<Inner>,
     /// Claude Code `projects` 폴더. 있으면 대화 기록 파일이 있는 세션만 이어서 할 수 있다 (조건 4).
     transcripts: Option<PathBuf>,
+    /// 세션 기록(M6.3-2)을 읽은 결과. 바뀐 파일만 다시 읽는다.
+    history: history::Cache,
 }
 
 impl Restore {
@@ -364,6 +373,7 @@ impl Restore {
                 in_flight: HashSet::new(),
             }),
             transcripts: None,
+            history: history::Cache::default(),
         };
         (restore, outcome)
     }
@@ -480,13 +490,14 @@ impl Restore {
             .collect()
     }
 
-    /// 기록에 있는 모든 `session_id`. 디스크 정리(M6.9)가 이 대화를 지우지 않게 쓴다.
-    pub fn known_session_ids(&self) -> HashSet<String> {
+    /// 기록 중 아직 이어서 열 수 있는(`resumable`: 폴더가 있고 프로젝트가 등록됨) `session_id`.
+    /// 디스크 정리(M6.9)가 이 대화를 지우지 않게 쓴다. worktree를 지운 기록은 보통 후보가 된다.
+    pub fn resumable_session_ids(&self, board: &Board) -> HashSet<String> {
         self.lock()
             .store
             .records()
             .iter()
-            .filter_map(|r| r.session_id.clone())
+            .filter_map(|r| resumable(r, board).map(|x| x.session_id))
             .collect()
     }
 
@@ -623,6 +634,141 @@ impl Restore {
     }
 }
 
+/// `GET /api/history`의 범위 오류.
+#[derive(Debug, thiserror::Error)]
+pub enum HistoryError {
+    #[error("project not found")]
+    ProjectNotFound,
+}
+
+impl Restore {
+    /// 세션 기록(DESIGN.md M6.3-2): 등록된 프로젝트(또는 `project` 하나) 안에서 시작한 Claude 대화, 최근 순.
+    /// `within`이 있으면 그 폴더 안만. 살아 있는 같은 id는 뺀다. 기록 폴더가 없으면 빈 목록. 블로킹.
+    pub fn history(
+        &self,
+        board: &Board,
+        project: Option<&str>,
+        within: Option<&Path>,
+    ) -> Result<Vec<HistoryEntry>, HistoryError> {
+        let projects: Vec<crate::project::Project> = match project {
+            Some(id) => vec![board.project(id).ok_or(HistoryError::ProjectNotFound)?],
+            None => board.projects().into_iter().map(|p| p.project).collect(),
+        };
+        let Some(dir) = self.transcripts.as_deref() else {
+            return Ok(Vec::new());
+        };
+        let found = history::scan(dir, &self.history);
+        // 보드가 들고 있는 worktree 목록을 쓴다. 안 맞는 cwd만 hook과 같은 규칙으로 필요한 만큼 다시 읽는다
+        // (프로젝트마다 `git worktree list`를 차례로 부르지 않는다).
+        let mut cwds: Vec<&Path> = found.iter().map(|s| s.cwd.as_path()).collect();
+        cwds.sort();
+        cwds.dedup();
+        let ids: HashSet<&str> = projects.iter().map(|p| p.id.as_str()).collect();
+        // (루트 비교 키, 프로젝트 id). 깊은 루트(worktree가 프로젝트 안에 있을 때)부터 맞춘다.
+        let mut roots: Vec<(String, String)> = board
+            .project_roots_for(cwds)
+            .into_iter()
+            .filter(|r| ids.contains(r.project.id.as_str()))
+            .flat_map(|r| {
+                let id = r.project.id;
+                r.roots
+                    .iter()
+                    .map(|w| (paths::compare_key(w), id.clone()))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        roots.sort_by_key(|r| std::cmp::Reverse(r.0.len()));
+        roots.dedup_by(|a, b| a.0 == b.0);
+        let within = within.map(paths::compare_key);
+        let live = live_ids(board);
+        let busy = self.lock().in_flight.clone();
+        Ok(found
+            .into_iter()
+            .filter(|s| !live.contains(&s.session_id) && !busy.contains(&s.session_id))
+            .filter_map(|s| {
+                let cwd = paths::compare_key(&s.cwd);
+                if within
+                    .as_deref()
+                    .is_some_and(|w| !paths::is_within_key(&cwd, w))
+                {
+                    return None;
+                }
+                let (_, project_id) = roots.iter().find(|(r, _)| paths::is_within_key(&cwd, r))?;
+                // 루트·worktree 안이면 그 폴더 그대로 이어서 연다(orca). 폴더가 없으면 명령 복사만.
+                Some(HistoryEntry {
+                    resumable: s.cwd.is_dir(),
+                    project_id: project_id.clone(),
+                    session_id: s.session_id,
+                    cwd: s.cwd,
+                    branch: s.branch,
+                    title: s.title,
+                    first_prompt: s.first_prompt,
+                    last_at: s.last_at,
+                })
+            })
+            .collect())
+    }
+
+    /// 세션 기록에서 [이어서 하기]: `cwd`(프로젝트 루트·worktree나 그 안 폴더)에서 `claude --resume <id>`를 owned로.
+    /// 대화 기록의 폴더가 `cwd`와 같아야 한다. 블로킹. (DESIGN.md 6.1 `POST /api/history/:session_id/resume`)
+    pub fn resume_history(
+        &self,
+        launcher: &Launcher,
+        session_id: &str,
+        cwd: &Path,
+    ) -> Result<Session, ResumeError> {
+        if !is_safe_session_id(session_id) {
+            return Err(ResumeError::InvalidId);
+        }
+        let board = launcher.board().clone();
+        let scanned = self
+            .transcripts
+            .as_deref()
+            .and_then(|dir| history::find(dir, session_id))
+            .ok_or(ResumeError::NotFound)?;
+        let key = paths::compare_key(cwd);
+        if paths::compare_key(&scanned.cwd) != key {
+            return Err(ResumeError::UnknownWorktree(cwd.to_path_buf()));
+        }
+        if live_ids(&board).contains(session_id) {
+            return Err(ResumeError::Running);
+        }
+        // cwd를 담은 가장 깊은 루트·worktree의 프로젝트.
+        let project_id = board
+            .projects()
+            .into_iter()
+            .map(|p| p.project)
+            .filter_map(|p| {
+                let depth = roots_of(&p.path)
+                    .iter()
+                    .map(|r| paths::compare_key(r))
+                    .filter(|r| paths::is_within_key(&key, r))
+                    .map(|r| r.len())
+                    .max()?;
+                Some((depth, p.id))
+            })
+            .max_by_key(|(depth, _)| *depth)
+            .map(|(_, id)| id)
+            .ok_or_else(|| ResumeError::UnknownWorktree(cwd.to_path_buf()))?;
+        if !self.lock().in_flight.insert(session_id.to_owned()) {
+            return Err(ResumeError::Running);
+        }
+        let guard = InFlight(self, session_id);
+        let result = launch_resume(launcher, &board, Some(&project_id), cwd, session_id);
+        drop(guard);
+        let session = result?;
+        if let Some(tag) = session.origin.tag() {
+            let location = location_of(session.project_id.as_deref(), &session.workspace, &board);
+            let record = record_of(&session, tag, location, Some(session_id.to_owned()), true);
+            let mut inner = self.lock();
+            inner.store.upsert(record);
+            // 기록을 못 써도 세션은 이미 떴다. 다음 변화 때 다시 쓴다.
+            let _ = inner.store.save();
+        }
+        Ok(session)
+    }
+}
+
 /// 프로젝트 루트나 그 worktree에서 `claude --resume <id>`를 owned로 띄운다. [이어서]와 가져오기가 같이 쓴다.
 fn launch_resume(
     launcher: &Launcher,
@@ -634,17 +780,16 @@ fn launch_resume(
     let project = project_id
         .and_then(|id| board.project(id))
         .ok_or(ResumeError::NotFound)?;
-    // 4.6 "임의 폴더 실행 방지": 프로젝트 루트나 그 worktree에서만 띄운다.
+    // 4.6 "임의 폴더 실행 방지": 프로젝트 루트·worktree나 그 안의 있는 폴더에서만 띄운다.
+    // 비교 키는 실제 경로(링크·`..` 풀림)라 밖으로 빠져나가지 못한다.
     let key = paths::compare_key(workspace);
-    let workspace = if paths::compare_key(&project.path) == key {
-        project.path.clone()
-    } else {
-        git::worktree_paths(&project.path)
-            .into_iter()
-            .find(|p| paths::compare_key(p) == key)
-            .map(|p| paths::normalize(&p))
-            .ok_or_else(|| ResumeError::UnknownWorktree(workspace.to_path_buf()))?
-    };
+    let inside = roots_of(&project.path)
+        .iter()
+        .any(|r| paths::is_within_key(&key, &paths::compare_key(r)));
+    if !inside || !workspace.is_dir() {
+        return Err(ResumeError::UnknownWorktree(workspace.to_path_buf()));
+    }
+    let workspace = paths::normalize(workspace);
     let args = vec!["--resume".to_owned(), session_id.to_owned()];
     // Windows `.cmd` 규칙(4.5): 형식 검사로 이미 막히지만 실행 인자 전체를 한 번 더 본다.
     if args.iter().any(|a| a.chars().any(is_cmd_special)) {
@@ -659,6 +804,13 @@ fn launch_resume(
         let _ = board.dismiss(session_id);
     }
     Ok(launcher.launch_in(workspace, args)?)
+}
+
+/// 프로젝트 루트와 그 worktree들.
+fn roots_of(project: &Path) -> Vec<PathBuf> {
+    let mut roots = vec![project.to_path_buf()];
+    roots.extend(git::worktree_paths(project));
+    roots
 }
 
 /// 이어 받은 세션에 원래 이름을 붙인다. 붙이지 못하면 그대로 둔다. 그룹은 이어 받지 않는다
@@ -748,4 +900,21 @@ fn resumable(r: &SessionRecord, board: &Board) -> Option<Resumable> {
         last_status: r.last_status.clone(),
         name: r.name.clone(),
     })
+}
+
+/// `sessions.broken-*.json` 중 이름(시각)이 최근인 3개만 남긴다. 실패는 무시한다.
+fn prune_broken(dir: &Path) {
+    const KEEP: usize = 3;
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut found: Vec<(String, PathBuf)> = entries
+        .flatten()
+        .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
+        .filter(|(n, _)| n.starts_with("sessions.broken-") && n.ends_with(".json"))
+        .collect();
+    found.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, path) in found.into_iter().skip(KEEP) {
+        let _ = std::fs::remove_file(path);
+    }
 }

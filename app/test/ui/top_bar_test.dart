@@ -41,15 +41,18 @@ void main() {
     );
   }
 
-  testWidgets('화면 전환 버튼은 상단 바에 없다 (사이드바 맨 위 메뉴로 옮김)', (tester) async {
+  testWidgets('상단 바가 없다. 사이드바 머리에는 화면 전환 버튼이 없다 (화면 메뉴는 그 아래)', (tester) async {
     await pumpApp(tester);
-    final bar = find.byType(AppTopBar);
+    expect(find.byKey(const ValueKey('window-strip')), findsNothing, reason: '테스트 셸: 창 버튼·업데이트 없음');
+    final bar = find.byType(SidebarHeader);
     expect(find.byKey(const ValueKey('view-board')), findsNothing, reason: '[보드] 칸은 없다');
     expect(find.descendant(of: bar, matching: find.text('보드')), findsNothing);
     expect(find.descendant(of: bar, matching: find.byKey(const ValueKey('view-dashboard'))), findsNothing);
     expect(find.descendant(of: bar, matching: find.text(ko.viewDashboard)), findsNothing);
-    // 로고 칸은 글자 폭만: 사이드바 폭(248)만큼 떨어져 있지 않다.
-    expect(tester.getRect(find.byKey(const ValueKey('titlebar-brand'))).right, lessThan(200));
+    // 로고는 사이드바 맨 위 왼쪽.
+    final brand = tester.getRect(find.byKey(const ValueKey('titlebar-brand')));
+    expect(brand.top, lessThan(SidebarHeader.rowHeight));
+    expect(brand.right, lessThan(Sidebar.width));
   });
 
   testWidgets('찾기 자리·돋보기가 없다', (tester) async {
@@ -58,39 +61,47 @@ void main() {
       expect(find.byKey(const ValueKey('topbar-search')), findsNothing);
       expect(find.byKey(const ValueKey('topbar-search-icon')), findsNothing);
       expect(find.text('Ctrl K'), findsNothing);
-      expect(find.descendant(of: find.byType(AppTopBar), matching: find.byIcon(Icons.search)), findsNothing);
+      expect(find.descendant(of: find.byType(SidebarHeader), matching: find.byIcon(Icons.search)), findsNothing);
     }
   });
 
-  testWidgets('사이드바 접기: 로고 바로 뒤 버튼. 누르면 사이드바가 사라지고 가운데가 넓어진다. 다시 누르면 돌아온다', (tester) async {
+  testWidgets('사이드바 접기: 머리 오른쪽 버튼. 누르면 좁은 띠만 남고 가운데가 넓어진다. 띠의 버튼으로 돌아온다', (tester) async {
     final tree = SidebarTree(SettingsStore(null));
     addTearDown(tree.dispose);
-    await pumpApp(tester, tree: tree);
+    await pumpApp(tester, tree: tree, sessions: [session('work1111')]);
     final button = find.byKey(const ValueKey('topbar-sidebar'));
     expect(button, findsOneWidget);
     expect(find.byTooltip(ko.sidebarCollapse), findsOneWidget);
-    final brand = tester.getRect(find.byKey(const ValueKey('titlebar-brand')));
-    expect(tester.getRect(button).left - brand.right, inInclusiveRange(0, 8));
+    expect(find.descendant(of: find.byType(SidebarHeader), matching: button), findsOneWidget);
     expect(find.byType(Sidebar), findsOneWidget);
+    expect(find.byKey(const ValueKey('sidebar-rail')), findsNothing);
 
     await tester.tap(button);
     await tester.pump();
     expect(tree.collapsed, isTrue);
     expect(find.byType(Sidebar), findsNothing);
+    final rail = find.byKey(const ValueKey('sidebar-rail'));
+    expect(tester.getRect(rail).width, SidebarRail.width);
     expect(find.byTooltip(ko.sidebarExpand), findsOneWidget);
+    // 접어도 세션 수는 띠에 수만 남는다.
+    expect(find.descendant(of: rail, matching: find.byKey(const ValueKey('topbar-inbox'))), findsOneWidget);
+    expect(find.descendant(of: rail, matching: find.byKey(const ValueKey('topbar-working'))), findsOneWidget);
+    expect(find.descendant(of: rail, matching: find.byKey(const ValueKey('topbar-settings'))), findsOneWidget);
     expectClean(tester);
 
-    await tester.tap(button);
+    await tester.tap(find.byKey(const ValueKey('topbar-sidebar')));
     await tester.pump();
     expect(tree.collapsed, isFalse);
     expect(find.byType(Sidebar), findsOneWidget);
+    expect(rail, findsNothing);
   });
 
-  testWidgets('접어 둔 상태로 켜면 처음부터 사이드바가 없다', (tester) async {
+  testWidgets('접어 둔 상태로 켜면 처음부터 띠만 있다', (tester) async {
     final tree = SidebarTree(SettingsStore(null))..toggleCollapsed();
     addTearDown(tree.dispose);
     await pumpApp(tester, tree: tree);
     expect(find.byType(Sidebar), findsNothing);
+    expect(find.byKey(const ValueKey('sidebar-rail')), findsOneWidget);
     expect(find.byTooltip(ko.sidebarExpand), findsOneWidget);
   });
 
@@ -99,11 +110,11 @@ void main() {
     expect(find.byKey(const ValueKey('topbar-sidebar')), findsNothing);
   });
 
-  testWidgets('상단 바(설정 옆)에 [+ 새 세션] 버튼이 없다', (tester) async {
+  testWidgets('사이드바 머리(설정 옆)에 [+ 새 세션] 버튼이 없다', (tester) async {
     await pumpApp(tester, sessions: [session('work1111')]);
     expect(find.byKey(const ValueKey('topbar-new-session')), findsNothing);
-    expect(find.descendant(of: find.byType(AppTopBar), matching: find.text(ko.newSession)), findsNothing);
-    expect(find.descendant(of: find.byType(AppTopBar), matching: find.byIcon(Icons.add)), findsNothing);
+    expect(find.descendant(of: find.byType(SidebarHeader), matching: find.text(ko.newSession)), findsNothing);
+    expect(find.descendant(of: find.byType(SidebarHeader), matching: find.byIcon(Icons.add)), findsNothing);
   });
 
   // 2026-12-01 (DESIGN.md 13장): 앱 자체 단축키는 없다. 키는 모두 Claude Code로 간다.
@@ -131,7 +142,7 @@ void main() {
         waiting('perm1111', Status.needsPermission, const Duration(seconds: 5)),
       ],
     );
-    // 아이콘만이 아니라 글자가 있는 주황 알약: "대기 2".
+    // 아이콘만이 아니라 글자: "대기 2". 채운 캡슐 없이 주황 글자 + 주황 밑줄(2026-12-05 사용자 요청).
     final pill = find.byKey(const ValueKey('topbar-inbox'));
     expect(find.descendant(of: pill, matching: find.text(ko.inboxWaiting(2))), findsOneWidget);
     expect(ko.inboxWaiting(2), '대기 2');
@@ -140,8 +151,10 @@ void main() {
     final pal = tester.element(pill).pal;
     final box = tester.widget<Container>(find.descendant(of: pill, matching: find.byType(Container)).first);
     final deco = box.decoration! as BoxDecoration;
-    expect(deco.color, pal.hotBg);
-    expect((deco.border! as Border).top.color, pal.hotLine);
+    expect(deco.color, isNull, reason: '채운 캡슐 없음');
+    final border = deco.border! as Border;
+    expect(border.bottom.color, pal.hot, reason: '밑줄');
+    expect(border.top, BorderSide.none);
     expect(
       tester.widget<Text>(find.descendant(of: pill, matching: find.text(ko.inboxWaiting(2)))).style?.color,
       pal.hot,
@@ -180,7 +193,8 @@ void main() {
     final pill = find.byKey(const ValueKey('topbar-inbox'));
     expect(find.descendant(of: pill, matching: find.text(ko.inboxWaiting(0))), findsOneWidget);
     final pal = tester.element(pill).pal;
-    expect(tester.widget<Text>(find.descendant(of: pill, matching: find.text(ko.inboxWaiting(0)))).style?.color, pal.fg2);
+    // 이름은 흐리게, 수는 fg2 (아래 "가로 줄" 테스트).
+    expect(tester.widget<Text>(find.descendant(of: pill, matching: find.text(ko.inboxWaiting(0)))).style?.color, pal.muted);
     await tester.tap(pill);
     await tester.pump();
     expect(c.focused, isNull);
@@ -188,6 +202,28 @@ void main() {
     c.debugSet(status: ConnectionStatus.open);
     await tester.pumpAndSettle();
     expect(find.descendant(of: pill, matching: find.text(ko.inboxWaiting(1))), findsOneWidget);
+  });
+
+  testWidgets('가로 줄: 작업·준비·완료와 대기 0은 알약 없이 글자, 수에만 상태 색', (tester) async {
+    await pumpApp(tester, sessions: [session('work1111'), session('redy1111', status: Status.starting)]);
+    final pal = tester.element(find.byKey(const ValueKey('topbar-working'))).pal;
+    for (final (key, color) in [
+      ('topbar-working', pal.run),
+      ('topbar-ready', pal.ready),
+      ('topbar-done', pal.ok),
+      ('topbar-inbox', pal.fg2),
+    ]) {
+      final item = find.byKey(ValueKey(key));
+      final boxes = tester.widgetList<Container>(find.descendant(of: item, matching: find.byType(Container)));
+      expect(boxes.where((b) => b.decoration != null), isEmpty, reason: '$key: 알약 없음');
+      final span = tester.widget<Text>(find.descendant(of: item, matching: find.byType(Text))).textSpan!;
+      final digits = <Color?>[];
+      span.visitChildren((s) {
+        if (s is TextSpan && s.text != null && RegExp(r'^\d+$').hasMatch(s.text!)) digits.add(s.style?.color);
+        return true;
+      });
+      expect(digits, [color], reason: '$key: 수 색');
+    }
   });
 
   testWidgets('대기 칩은 0에서 생길 때 한 번만 짧게 강조한다. 애니메이션 줄이기면 생략', (tester) async {
@@ -270,7 +306,7 @@ void main() {
 
     for (final lang in [AppLanguage.ko, AppLanguage.en]) {
       for (final w in const [640.0, 800.0, 1000.0, 1280.0, 1920.0, 3840.0]) {
-        testWidgets('${lang.name} ${w.toInt()}: 넘침 없음, 오른쪽 묶음은 끝', (tester) async {
+        testWidgets('${lang.name} ${w.toInt()}: 넘침 없음, 닫기 버튼은 오른쪽 끝, 칩 글자가 보인다', (tester) async {
           setLanguage(lang);
           addTearDown(() => setLanguage(AppLanguage.ko));
           await pumpChrome(
@@ -281,18 +317,16 @@ void main() {
           expectClean(tester);
           expect(tester.getRect(find.byKey(const ValueKey('window-close'))).right, w);
           expectTopBarInvariants(tester, lang == AppLanguage.en ? en : ko, w);
-          if (w >= 1000) {
-            expect(
-              find.descendant(of: find.byKey(const ValueKey('topbar-working')), matching: find.text((lang == AppLanguage.en ? en : ko).chipWorking(0))),
-              findsOneWidget,
-              reason: '넓으면 칩 글자가 보인다',
-            );
-          }
+          // 칩은 사이드바 폭 안에서 넘치면 다음 줄로 간다. 창 폭과 상관없이 라벨이 보인다.
+          expect(
+            find.descendant(of: find.byKey(const ValueKey('topbar-working')), matching: find.text((lang == AppLanguage.en ? en : ko).chipWorking(0))),
+            findsOneWidget,
+          );
         });
       }
     }
 
-    testWidgets('en 640: 넘치지 않고 대기 칩은 수가 보인다 (준비 칩까지 넷)', (tester) async {
+    testWidgets('en 640: 넘치지 않고 칩 넷(준비 포함)의 글자가 모두 보인다', (tester) async {
       setLanguage(AppLanguage.en);
       addTearDown(() => setLanguage(AppLanguage.ko));
       await pumpChrome(
@@ -305,25 +339,30 @@ void main() {
       );
       expect(find.byKey(const ValueKey('topbar-ready')), findsOneWidget);
       final pill = find.byKey(const ValueKey('topbar-inbox'));
-      expect(find.descendant(of: pill, matching: find.textContaining('3')), findsOneWidget);
+      expect(find.descendant(of: pill, matching: find.text(en.inboxWaiting(3))), findsOneWidget);
+      expect(find.text(en.chipReady(1)), findsOneWidget);
+      expect(find.text(en.chipDone(0)), findsOneWidget);
+      // 칩은 모두 사이드바 안, 한 줄(2026-12-05 사용자 요청).
+      final side = tester.getRect(find.byType(Sidebar));
+      final first = tester.getRect(find.byKey(const ValueKey('topbar-inbox')));
+      for (final k in ['topbar-inbox', 'topbar-working', 'topbar-ready', 'topbar-done']) {
+        final r = tester.getRect(find.byKey(ValueKey(k)));
+        expect(r.right, lessThanOrEqualTo(side.right), reason: k);
+        expect(r.center.dy, closeTo(first.center.dy, 0.5), reason: '$k: 한 줄');
+      }
       expectClean(tester);
-    });
-
-    test('TopBarFit: 두 묶음 글자 폭 + 간격이 안 들어가면 아이콘(수)만', () {
-      expect(TopBarFit.of(width: 400, left: 180, right: 200).compact, isFalse);
-      expect(TopBarFit.of(width: 387, left: 180, right: 200).compact, isTrue);
-      expect(TopBarFit.of(width: 388, left: 180, right: 200).compact, isFalse);
     });
   });
 }
 
-/// 어느 폭에서나 지키는 상단 바 규칙 (E).
+/// 어느 폭에서나 지키는 창 틀 규칙 (E).
 void expectTopBarInvariants(WidgetTester tester, Strings s, double w) {
   expect(find.byKey(const ValueKey('topbar-search')), findsNothing);
-  final right = tester.getRect(find.byKey(const ValueKey('topbar-right')));
-  expect(right.right, lessThanOrEqualTo(w));
-  // 화면 전환은 사이드바 맨 위 메뉴에만 있다.
-  final bar = find.byType(AppTopBar);
+  // 칩 묶음은 사이드바 안에 있다.
+  final chips = tester.getRect(find.byKey(const ValueKey('topbar-right')));
+  expect(chips.right, lessThanOrEqualTo(Sidebar.width));
+  // 화면 전환은 사이드바 화면 메뉴에만 있다(머리에는 없다).
+  final bar = find.byType(SidebarHeader);
   expect(find.descendant(of: bar, matching: find.byKey(const ValueKey('view-dashboard'))), findsNothing);
   expect(find.descendant(of: bar, matching: find.byKey(const ValueKey('view-jira'))), findsNothing);
   expect(find.descendant(of: bar, matching: find.text(s.viewDashboard)), findsNothing);
