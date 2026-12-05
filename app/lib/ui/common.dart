@@ -9,12 +9,13 @@ import 'package:material_ui/material_ui.dart';
 import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../theme/tokens.dart';
+import 'beat.dart';
 
 /// 작업 중 고리 (목업 `.spin`): 오른쪽 1/4이 빈 고리가 천천히 돈다.
-/// 매 vsync가 아니라 [steps]단계로 끊어 돈다(`Timer`): 9px 고리 하나 때문에 창 전체를 초당 60번
+/// 매 vsync가 아니라 [steps]단계로 끊어 돈다: 9px 고리 하나 때문에 창 전체를 초당 60번
 /// 다시 그리지 않게 한다(DESIGN.md 13장 2026-12-01). 단계 사이에는 프레임을 요청하지 않는다.
-/// 화면의 모든 고리가 시계 하나([_SpinClock])를 같이 쓴다: 고리마다 Timer를 돌리면 위상이 어긋나
-/// 고리 수만큼 창을 더 자주 다시 그린다. 보이는 고리가 없으면 시계도 멈춘다.
+/// 화면의 모든 고리가 시계 하나([_SpinClock])를 같이 쓰고, 그 시계는 펫과 같은 박자([Beat])에 맞춰 돈다:
+/// 따로 돌면 위상이 어긋나 창을 더 자주 다시 그린다. 보이는 고리가 없거나 입력이 30초 없으면 멈춘다.
 /// 접근성 "애니메이션 줄이기"(`MediaQuery.disableAnimations`)면 같은 고리가 멈춰 있다.
 /// `TickerMode`가 꺼진 곳(가려진 경로 등)에서도 멈춘다.
 /// 창이 숨거나 최소화되면 바로, 포커스를 잃고 [inactiveGrace]가 지나면 멈춘다(#199: 뒤에 있는 창이 계속 다시 그렸다).
@@ -29,17 +30,17 @@ class RunSpinner extends StatelessWidget {
   /// 한 바퀴 1초, 12단계(초당 12번, 30°씩). orca와 같은 박자 (2026-12-05).
   /// 6단계(초당 3.75번)는 GPU는 아꼈지만 60°씩 튀어 렉처럼 보였다. 단계마다 창 전체가 다시 그려지므로(Windows)
   /// 매 vsync로 부드럽게 돌리지는 않는다.
-  static const period = Duration(milliseconds: 1000);
+  static const period = Duration(seconds: 1);
 
-  /// 한 바퀴를 나누는 단계 수.
-  static const steps = 12;
+  /// 한 바퀴를 나누는 단계 수. 박자 하나에 한 단계.
+  static const steps = Beat.perSecond;
 
   /// 포커스를 잃은(inactive) 창이 이만큼 지나면 멈춘다. 펫과 같다.
   static const inactiveGrace = Duration(seconds: 3);
 
   static final _clock = _SpinClock();
 
-  /// 공유 시계가 도는 중인지(테스트용).
+  /// 공유 시계가 박자를 듣는 중인지(테스트용).
   @visibleForTesting
   static bool get debugClockRunning => _clock.running;
 
@@ -63,7 +64,7 @@ class RunSpinner extends StatelessWidget {
 /// 듣는 고리가 있어도 창이 활성이 아니면 멈춘다(창 상태는 듣는 동안만 본다).
 class _SpinClock extends Animation<double>
     with AnimationLazyListenerMixin, AnimationLocalListenersMixin, AnimationLocalStatusListenersMixin {
-  Timer? _timer;
+  bool _onBeat = false;
   int _step = 0;
   AppLifecycleListener? _life;
 
@@ -71,7 +72,7 @@ class _SpinClock extends Animation<double>
   bool _awake = true;
   Timer? _inactiveTimer;
 
-  bool get running => _timer != null;
+  bool get running => _onBeat;
 
   @override
   double get value => _step / RunSpinner.steps;
@@ -117,16 +118,20 @@ class _SpinClock extends Animation<double>
   }
 
   void _start() {
-    if (_timer != null || _life == null || !_awake) return;
-    _timer = Timer.periodic(RunSpinner.period ~/ RunSpinner.steps, (_) {
-      _step = (_step + 1) % RunSpinner.steps;
-      notifyListeners();
-    });
+    if (_onBeat || _life == null || !_awake) return;
+    _onBeat = true;
+    Beat.add(_tick);
+  }
+
+  void _tick(int _) {
+    _step = (_step + 1) % RunSpinner.steps;
+    notifyListeners();
   }
 
   void _stop() {
-    _timer?.cancel();
-    _timer = null;
+    if (!_onBeat) return;
+    _onBeat = false;
+    Beat.remove(_tick);
   }
 }
 
@@ -770,7 +775,7 @@ class AgoText extends StatefulWidget {
 
   /// 1초 공유 시계가 도는 중인지(테스트용).
   @visibleForTesting
-  static bool get debugSecondClockRunning => _AgoSecondClock._timer != null;
+  static bool get debugSecondClockRunning => _AgoSecondClock.running;
 
   @override
   State<AgoText> createState() => _AgoTextState();
@@ -810,25 +815,34 @@ class _AgoTextState extends State<AgoText> {
   }
 }
 
-/// 1분 미만인 [AgoText]가 같이 듣는 1초 시계. 듣는 줄이 없으면 멈춘다.
+/// 1분 미만인 [AgoText]가 같이 듣는 1초 시계. 고리·펫과 같은 박자([Beat])의 12박자마다 한 번이라
+/// 같은 프레임에 바뀐다. 듣는 줄이 없으면 박자에서 빠진다.
 abstract final class _AgoSecondClock {
   static final _listeners = <VoidCallback>{};
-  static Timer? _timer;
+  static bool _onBeat = false;
+
+  static bool get running => _onBeat;
+
+  static void _tick(int beat) {
+    if (beat % Beat.perSecond != 0) return;
+    for (final l in [..._listeners]) {
+      l();
+    }
+  }
 
   static void add(VoidCallback l) {
     _listeners.add(l);
-    _timer ??= Timer.periodic(const Duration(seconds: 1), (_) {
-      for (final l in [..._listeners]) {
-        l();
-      }
-    });
+    if (!_onBeat) {
+      _onBeat = true;
+      Beat.add(_tick);
+    }
   }
 
   static void remove(VoidCallback l) {
     _listeners.remove(l);
-    if (_listeners.isEmpty) {
-      _timer?.cancel();
-      _timer = null;
+    if (_listeners.isEmpty && _onBeat) {
+      _onBeat = false;
+      Beat.remove(_tick);
     }
   }
 }
