@@ -26,18 +26,14 @@ use pitwall_core::memory::watch::MemoryWatcher;
 use pitwall_core::restore::Restore;
 use pitwall_core::session::registry::Board;
 
-use crate::runtime::{self, Runtime};
+use crate::runtime::{self, Runtime, RuntimeFile};
 
 /// 변경 사항을 모아 UI로 보내는 간격 (PreToolUse 디바운스).
 const FLUSH_EVERY: Duration = Duration::from_millis(250);
 const STALE_CHECK_EVERY: Duration = Duration::from_secs(60);
 
-/// `pitwall hook`이 owned 세션 tag를 실어 보내는 헤더 (DESIGN.md 4.5).
-pub const TAG_HEADER: &str = "x-pitwall-session-tag";
-
-/// 세션 hook(`claude --settings`)에서 온 이벤트 표시 (DESIGN.md 4.5 "세션 hook").
-pub const SOURCE_HEADER: &str = "x-pitwall-hook-source";
-pub const SOURCE_SESSION: &str = "session";
+/// `pitwall hook`이 보내는 헤더: owned 세션 tag, 세션 hook 표시 (DESIGN.md 4.5). 값은 hook과 같은 것 하나.
+pub use pitwall_hook::{SOURCE_HEADER, SOURCE_SESSION, TAG_HEADER};
 
 /// 세션 hook 설정 파일 이름. `runtime.json`과 같은 폴더에 둔다.
 const SESSION_HOOKS_FILE: &str = "session-hooks.json";
@@ -2230,7 +2226,7 @@ mod tests {
 
     /// 끝-끝: 실제 서버 + 실제 `pitwall hook` 전송 코드. `run`과 같은 경로로 stdout을 만든다.
     async fn hook_stdout(port: u16, session: &str, cwd: &std::path::Path) -> String {
-        let rt = pitwall_hook::runtime::Runtime {
+        let rt = crate::runtime::Runtime {
             port,
             token: TOKEN.into(),
             pid: 0,

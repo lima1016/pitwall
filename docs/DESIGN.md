@@ -49,7 +49,7 @@ M6.3·M6.9가 쓰는 위치:
 - 대상은 전역 `~/.claude/settings.json`만. `settings.json.pitwall-backup-<timestamp>` 백업 → **병합**(기존 hook은 지우거나 바꾸지 않음) → diff 확인(y/N, `--yes`) → 임시 파일에 써서 바꿔 넣기.
 - 이벤트 8개, matcher 없음: `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Notification`, `Stop`, `PermissionRequest`. 명령 `"<hook exe 절대 경로>" hook <EventName>`(PATH 의존 없음).
 - `--uninstall`: 명령에 `pitwall`/`pitwall.exe`/`pitwall-hook`/`pitwall-hook.exe`와 ` hook `이 함께 든 항목만 지운다(`is_pitwall_command`).
-- hook exe는 pitwall 홈의 사본 `bin/pitwall-hook.exe`(Windows 밖 `pitwall-hook`). 원본은 서버 exe 옆 `pitwall-hook.exe`(릴리스 zip에 함께), 없으면 서버 exe. 서버 시작·`init` 때 다르면 `.new`를 쓰고 이름 바꾸기 한 번으로 덮는다(빈 순간 없음). 사본이 실행 중이라 0.3초 안에 안 되면 실행 중인 사본을 `.old`로 옮기고 놓는다(`.old`는 다음 시작 때 지움). 못 만들면 서버 exe 경로.
+- hook exe는 pitwall 홈의 사본 `bin/pitwall-hook.exe`(Windows 밖 `pitwall-hook`). 원본은 서버 exe 옆 `pitwall-hook.exe`(릴리스 zip에 함께)가 같은 빌드 표시(`BUILD_MARKER`, 소스 해시)를 가질 때, 아니면 서버 exe. 서버 시작·`init` 때 다르면 `.new`를 쓰고 이름 바꾸기 한 번으로 덮는다(빈 순간 없음). 사본이 실행 중이라 0.3초 안에 안 되면 실행 중인 사본을 `.old`로 옮기고 놓는다(`.old`는 다음 시작 때 지움). 못 만들면 서버 exe 경로.
 - `/api/hooks/*`도 `init.rs`를 쓴다. 테스트 빌드는 대상이 없어 503. 앱은 미리 보기의 [추가]를 눌러야만 쓴다. `installed` = 8개 모두 지금 경로, `missing` = pitwall 명령 없음, `outdated` = 일부 빠짐·경로 다름. JSON이 아니면 쓰지 않고 422 `{ error }`.
 
 ### 4.2 `pitwall hook <event>`

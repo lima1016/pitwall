@@ -13,12 +13,18 @@ pub const TAG_HEADER: &str = "x-pitwall-session-tag";
 pub const SOURCE_HEADER: &str = "x-pitwall-hook-source";
 pub const SOURCE_SESSION: &str = "session";
 
+/// 빌드 표시(이 crate 소스 해시, `build.rs`). 서버는 옆의 `pitwall-hook.exe`에 같은 표시가 있을 때만
+/// 그것을 hook 사본으로 쓴다: 개발 중 다시 빌드하지 않은 옛 hook exe를 쓰지 않게 (DESIGN.md 4.1).
+pub const BUILD_MARKER: &str = concat!("pitwall-hook-build:", env!("PITWALL_HOOK_BUILD"), ";");
+
 /// 실행 파일 인자(`hook <Event> [--session]`, `statusline`)대로 실행한다. 틀린 인자는 아무것도 하지 않는다:
 /// Claude Code가 실행하는 명령은 exit 2를 내면 "막기"로 읽힌다 (DESIGN.md 4.2).
 pub fn run_args(args: &[String]) {
     match parse(args) {
         Some(Command::Hook { event, session }) => hook::run(&event, session),
         Some(Command::Statusline) => statusline::run(),
+        // 실행 파일에 빌드 표시를 남긴다(링커가 지우지 않게 쓰는 곳).
+        Some(Command::BuildId) => println!("{BUILD_MARKER}"),
         None => {}
     }
 }
@@ -27,12 +33,14 @@ pub fn run_args(args: &[String]) {
 enum Command {
     Hook { event: String, session: bool },
     Statusline,
+    BuildId,
 }
 
 fn parse(args: &[String]) -> Option<Command> {
     let (cmd, rest) = args.split_first()?;
     match cmd.as_str() {
         "statusline" if rest.is_empty() => Some(Command::Statusline),
+        "--build-id" if rest.is_empty() => Some(Command::BuildId),
         "hook" => {
             let session = rest.iter().any(|a| a == "--session");
             let mut positional = rest.iter().filter(|a| *a != "--session");
@@ -70,6 +78,7 @@ mod tests {
         assert_eq!(p(&["hook", "Stop", "--session"]), hook("Stop", true));
         assert_eq!(p(&["hook", "--session", "Stop"]), hook("Stop", true));
         assert_eq!(p(&["statusline"]), Some(Command::Statusline));
+        assert_eq!(p(&["--build-id"]), Some(Command::BuildId));
         for bad in [
             &[][..],
             &["hook"],

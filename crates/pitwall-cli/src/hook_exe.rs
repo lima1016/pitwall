@@ -128,10 +128,11 @@ fn read_full(f: &mut File, buf: &mut [u8]) -> io::Result<usize> {
 }
 
 /// hook 명령에 넣을 실행 파일: 사본을 맞추고 그 경로. 사본을 못 만들면 `exe` 그대로(예전 동작).
-/// 사본의 원본은 `exe` 옆의 작은 hook exe(`pitwall-hook.exe`, crate `pitwall-hook`), 없으면 `exe` 자신.
+/// 사본의 원본은 `exe` 옆의 작은 hook exe(`pitwall-hook.exe`, crate `pitwall-hook`)가 이 서버와 같은
+/// 빌드(빌드 표시가 같음)일 때 그것, 아니면 `exe` 자신.
 pub fn for_hooks(exe: PathBuf, home: &Path) -> PathBuf {
     let small = exe.with_file_name(FILE_NAME);
-    let src = if small.is_file() { &small } else { &exe };
+    let src = if same_build(&small) { &small } else { &exe };
     match ensure(src, home) {
         Ok(copy) => pitwall_core::paths::normalize(&copy),
         Err(e) => {
@@ -141,6 +142,12 @@ pub fn for_hooks(exe: PathBuf, home: &Path) -> PathBuf {
             exe
         }
     }
+}
+
+/// `path`(작은 hook exe)에 이 서버와 같은 빌드 표시([`pitwall_hook::BUILD_MARKER`])가 있는지. 없으면 false.
+fn same_build(path: &Path) -> bool {
+    let marker = pitwall_hook::BUILD_MARKER.as_bytes();
+    fs::read(path).is_ok_and(|bytes| bytes.windows(marker.len()).any(|w| w == marker))
 }
 
 #[cfg(test)]
@@ -278,16 +285,17 @@ mod tests {
         // 옆에 없으면(개발 빌드 등) 서버 exe를 복사한다(예전 동작).
         let copy = for_hooks(server.clone(), &home);
         assert_eq!(fs::read(&copy).unwrap(), b"big server");
-        fs::write(install.join(FILE_NAME), b"small hook").unwrap();
+        // 다른 빌드의 hook exe(표시가 없거나 다름, 개발 중 다시 빌드하지 않은 것)는 쓰지 않는다.
+        fs::write(install.join(FILE_NAME), b"small hook, old build").unwrap();
+        let copy = for_hooks(server.clone(), &home);
+        assert_eq!(fs::read(&copy).unwrap(), b"big server");
+        let same_build = [
+            b"small hook ".as_slice(),
+            pitwall_hook::BUILD_MARKER.as_bytes(),
+        ]
+        .concat();
+        fs::write(install.join(FILE_NAME), &same_build).unwrap();
         let copy = for_hooks(server, &home);
-        assert_eq!(fs::read(&copy).unwrap(), b"small hook");
-    }
-
-    /// 작은 hook exe가 보내는 헤더 이름이 서버가 읽는 이름과 같다.
-    #[test]
-    fn hook_crate_headers_match_the_server() {
-        assert_eq!(pitwall_hook::TAG_HEADER, crate::server::TAG_HEADER);
-        assert_eq!(pitwall_hook::SOURCE_HEADER, crate::server::SOURCE_HEADER);
-        assert_eq!(pitwall_hook::SOURCE_SESSION, crate::server::SOURCE_SESSION);
+        assert_eq!(fs::read(&copy).unwrap(), same_build);
     }
 }

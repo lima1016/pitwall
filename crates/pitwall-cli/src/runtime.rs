@@ -1,19 +1,9 @@
 //! `~/.pitwall/runtime.json`: 실행 중인 서버의 포트와 토큰. hook(`pitwall-hook`)이 읽는다.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Runtime {
-    pub port: u16,
-    pub token: String,
-    pub pid: u32,
-}
-
-pub fn path() -> PathBuf {
-    pitwall_core::paths::pitwall_home().join("runtime.json")
-}
+/// 파일 모양과 읽기는 hook과 같은 것 하나(`pitwall-hook`). 쓰기는 서버만 한다([`RuntimeFile`]).
+pub use pitwall_hook::runtime::{Runtime, path};
 
 /// 256비트 랜덤 토큰 (hex 64자).
 pub fn new_token() -> String {
@@ -22,18 +12,18 @@ pub fn new_token() -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-impl Runtime {
-    pub fn write(&self, path: &Path) -> std::io::Result<()> {
+/// `runtime.json` 쓰기(서버만). 읽기는 [`Runtime::read`].
+pub trait RuntimeFile {
+    fn write(&self, path: &Path) -> std::io::Result<()>;
+}
+
+impl RuntimeFile for Runtime {
+    fn write(&self, path: &Path) -> std::io::Result<()> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
         let json = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
         write_private(path, &json)
-    }
-
-    /// 없거나 읽을 수 없으면 None.
-    pub fn read(path: &Path) -> Option<Runtime> {
-        serde_json::from_slice(&std::fs::read(path).ok()?).ok()
     }
 }
 
@@ -123,28 +113,6 @@ mod tests {
         };
         rt.write(&p).unwrap();
         assert_eq!(Runtime::read(&p), Some(rt));
-    }
-
-    /// 서버가 쓴 파일을 hook(`pitwall-hook`)이 같은 값으로 읽는다. 두 구조체가 어긋나면 hook이 조용히 멈춘다.
-    #[test]
-    fn hook_reads_what_the_server_writes() {
-        let dir = tempfile::tempdir().unwrap();
-        let p = dir.path().join("runtime.json");
-        let rt = Runtime {
-            port: 50123,
-            token: new_token(),
-            pid: 77,
-        };
-        rt.write(&p).unwrap();
-        assert_eq!(
-            pitwall_hook::runtime::Runtime::read(&p),
-            Some(pitwall_hook::runtime::Runtime {
-                port: rt.port,
-                token: rt.token.clone(),
-                pid: rt.pid,
-            })
-        );
-        assert_eq!(path(), pitwall_hook::runtime::path());
     }
 
     #[cfg(unix)]

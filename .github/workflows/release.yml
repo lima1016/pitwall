@@ -137,6 +137,7 @@ jobs:
       - name: use signed files
         if: steps.unsigned.outcome == 'success'
         shell: pwsh
+        # TODO(서명 켤 때): SignPath artifact 설정과 아래 목록에 pitwall-hook.exe를 넣는다. 지금 넣으면 설정에 없어 릴리스가 멈춘다.
         run: |
           foreach ($exe in "pitwall.exe", "pitwall_app.exe") {
             $sig = Get-AuthenticodeSignature "dist\signed\$exe"
