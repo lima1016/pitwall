@@ -168,6 +168,12 @@ async fn send_snapshot(socket: &mut WebSocket, st: &AppState) -> bool {
             return false;
         }
     }
+    // 플랜 사용량은 바뀔 때만 오므로 연결 직후·다시 맞출 때 마지막 값을 한 번 보낸다.
+    if let Some(usage) = st.rate_limits.get()
+        && let Ok(text) = serde_json::to_string(&BoardEvent::UsageChanged { usage })
+    {
+        return send_text(socket, text).await;
+    }
     true
 }
 

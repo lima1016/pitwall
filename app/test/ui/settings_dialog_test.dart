@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pitwall_app/api/types.dart' show PlanUsage;
 import 'package:pitwall_app/i18n/en.dart';
 import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/i18n/strings.dart';
@@ -199,6 +200,18 @@ void main() {
     expect(config.readAsStringSync(), contains('needs_permission = false'));
     expect(effectiveNotifyPrefs(store, config).done, isFalse);
     expect(effectiveNotifyPrefs(store, config).needsPermission, isTrue);
+  });
+
+  testWidgets('개발자 칸: 서버가 받은 statusLine 키 이름(값 없음), 없으면 "아직 없음"', (tester) async {
+    diagUnlock.unlocked = true;
+    addTearDown(() => diagUnlock.unlocked = false);
+    final c = await pumpApp(tester);
+    await openSettings(tester);
+    await section(tester, SettingsSection.developer);
+    expect(find.descendant(of: find.byKey(const ValueKey('diag-status-fields')), matching: find.text(ko.diagStatusNone)), findsOneWidget);
+    c.usage.value = const PlanUsage(fields: ['rate_limits', 'rate_limits.five_hour', 'session_id']);
+    await tester.pump();
+    expect(find.text('rate_limits\nrate_limits.five_hour\nsession_id'), findsOneWidget);
   });
 
   testWidgets('연결된 계정: 서버에 연결되지 않으면 안내만 (화면은 accounts_section_test)', (tester) async {

@@ -97,6 +97,9 @@ class BoardController extends ChangeNotifier {
   /// owned 세션 터미널 입출력. 보드와 같은 `/ws` 연결을 쓴다.
   final pty = PtyHub();
 
+  /// 마지막 Claude 플랜 사용량 (사이드바 아래 줄, 설정 개발자 칸). 서버가 아직 받지 못했으면 null.
+  final usage = ValueNotifier<PlanUsage?>(null);
+
   /// 프로젝트별 `memory.changed` 번호. 메모리/Git 패널(M5.5)이 듣는다.
   final memory = MemoryRevisions();
 
@@ -786,6 +789,9 @@ class BoardController extends ChangeNotifier {
             return;
           case JiraUnreadEvent(:final count, :final seq, :final sites):
             jira.onUnread(count, seq: seq, sites: sites);
+            return;
+          case UsageChanged(:final usage):
+            this.usage.value = usage;
             return;
           case BoardSnapshotBegin():
             snapshot = {};
@@ -1613,6 +1619,7 @@ class BoardController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    usage.dispose();
     _resumableReload?.cancel();
     if (_saveTimer?.isActive ?? false) _saveLayouts();
     _saveTimer?.cancel();

@@ -104,6 +104,8 @@ pub struct AppState {
     pub ws_clients: Arc<std::sync::atomic::AtomicUsize>,
     /// git 패널 요약 캐시 (#199). worktree를 만들거나 지우면 비운다.
     pub git_cache: Arc<git_cache::GitCache>,
+    /// 마지막 Claude 플랜 사용량 (statusLine). 메모리에만.
+    pub rate_limits: Arc<pitwall_core::rate_limits::Latest>,
     /// PR·CI 칩 (M6.5-3). 테스트 빌드 기본값은 `gh`를 부르지 않는다.
     pub gh_pr: Arc<dyn pitwall_core::pr::GhPr>,
     pub pr_cache: Arc<pr_chip::PrCache>,
@@ -163,6 +165,7 @@ impl AppState {
             }),
             ws_clients: Arc::default(),
             git_cache: Arc::default(),
+            rate_limits: Arc::default(),
             gh_pr: if cfg!(test) {
                 Arc::new(pr_chip::NoGh)
             } else {
@@ -1461,6 +1464,57 @@ mod tests {
             assert_eq!(v["type"], "session.upserted", "{v}");
             ids.push(v["session"]["id"].as_str().unwrap().to_owned());
         }
+    }
+
+    /// owned 세션 statusLine의 플랜 사용량은 `usage.changed`로 오고, 새 연결은 스냅샷 뒤에 마지막 값을 받는다.
+    /// tag 없는(바깥) 세션 값은 버린다. 바뀌지 않으면 다시 보내지 않는다.
+    #[tokio::test]
+    async fn statusline_rate_limits_reach_clients_and_new_connections() {
+        use futures_util::StreamExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (st, port) = serve_on_random_port(dir.path()).await;
+        let tag = uuid::Uuid::new_v4();
+        st.board
+            .register_owned(tag, dir.path().to_owned(), None, chrono::Utc::now());
+        let mut ws = connect_ws(port).await;
+        read_snapshot(&mut ws).await;
+        // HTTP 요청 도우미는 고정 Host(7311)를 쓰므로 같은 상태를 그 포트로 본다.
+        let mut http = st.clone();
+        http.port = 7311;
+        let usage = json!({"five_hour": {"used_percent": 42, "resets_at": 1765000000},
+            "seven_day": {"used_percent": 18}, "fields": ["rate_limits", "session_id"]});
+
+        let r = statusline_req(None, json!({"session_id": "outside", "rate_limits": usage}));
+        assert_eq!(send(&http, r).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(st.rate_limits.get(), None);
+
+        for _ in 0..2 {
+            let r = statusline_req(
+                Some(&tag.to_string()),
+                json!({"session_id": "claude-1", "used_percentage": 10, "rate_limits": usage}),
+            );
+            assert_eq!(send(&http, r).await.0, StatusCode::NO_CONTENT);
+        }
+        let mut seen = Vec::new();
+        while let Ok(Some(Ok(msg))) =
+            tokio::time::timeout(Duration::from_millis(500), ws.next()).await
+        {
+            let v: serde_json::Value = serde_json::from_str(msg.to_text().unwrap()).unwrap();
+            if v["type"] == "usage.changed" {
+                seen.push(v["usage"].clone());
+            }
+        }
+        assert_eq!(seen, std::slice::from_ref(&usage));
+
+        let mut late = connect_ws(port).await;
+        read_snapshot(&mut late).await;
+        let msg = tokio::time::timeout(Duration::from_secs(5), late.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_str(msg.to_text().unwrap()).unwrap();
+        assert_eq!(v, json!({"type": "usage.changed", "usage": usage}));
     }
 
     /// 큰 붙여넣기(한도 안)는 받고, 한도를 넘는 메시지는 그 연결을 닫는다.

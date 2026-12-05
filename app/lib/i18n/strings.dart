@@ -41,8 +41,13 @@ abstract class Strings {
   final appName = 'pitwall';
 
   String get connConnecting;
-  String get connOpen;
   String get connReconnecting;
+  String get usageFiveHour;
+  String get usageWeek;
+  String usageResets(String label, String when);
+  String usageWhen(DateTime t, {required bool today});
+  String get diagStatusFields;
+  String get diagStatusNone;
   String get connDown;
 
   String get serverDownTitle;
@@ -840,7 +845,6 @@ abstract class Strings {
   String get updateNotFinishedSwap;
   String updateNotFinishedHolders(String names);
   // 사이드바
-  String connLive(String address);
   // 보드
   String get boardAllTitle;
   String boardSummary(int sessions, int waiting);
