@@ -34,6 +34,11 @@ bool _live(BoardController c) => c.status == ConnectionStatus.open || c.status =
 /// Jira 화면이 열려 있다: 연결됐고, 화면이 Jira이고, Jira 계정이 있다. 셸이 이때만 [JiraScreen]을 둔다.
 bool jiraOpen(BoardController c) => _live(c) && c.view == AppView.jira && c.jira.hasJira;
 
+/// 크게 보기 한 칸이면 그 탭 줄이 창 맨 위 줄을 겸한다: 셸은 창 버튼 줄을 따로 두지 않는다 (2026-12-05).
+/// [MainArea]가 크게 보기를 고르는 조건과 같다. 나눈 화면은 칸마다 탭 줄이라 창 버튼 줄을 그대로 둔다.
+bool focusOwnsTopRow(BoardController c) =>
+    _live(c) && !jiraOpen(c) && c.view != AppView.dashboard && c.focused != null && !(c.split?.isSplit ?? false);
+
 /// Jira 화면을 열 때 셸이 만든다 ([JiraScreenScope]). 닫으면 버린다.
 JiraScreen newJiraScreen(BoardController c) => JiraScreen(
   jira: c.jira,
@@ -598,37 +603,39 @@ class FocusView extends StatelessWidget {
 
     final owned = s.origin;
     if (owned is OwnedOrigin) {
+      // 한 칸은 카드·여백 없이 탭 줄 아래부터 오른쪽 패널 선까지 꽉 (2026-12-05). 키 안내는 아래 줄 아이콘 툴팁.
+      // 분할 칸은 칸 테두리 안에 작은 여백.
+      final banners = [
+        ?permission,
+        if (finished) notice(Icons.info_outline, L.focusFinished, p.muted),
+        if (!connected) notice(Icons.wifi_off, L.focusDisconnected, p.hot),
+      ];
+      final terminal = Container(
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          color: p.terminal.background,
+          borderRadius: compact ? BorderRadius.circular(R.sm) : null,
+        ),
+        child: TerminalPane(
+          key: ValueKey('terminal-${owned.tag}'),
+          hub: controller.pty,
+          tag: owned.tag,
+          readOnly: finished || !connected,
+          autofocus: autofocus,
+          workspace: s.workspace,
+        ),
+      );
       return Padding(
-        padding: EdgeInsets.all(compact ? S.s2 : S.s3),
+        padding: EdgeInsets.all(compact ? S.s2 : 0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            ?permission,
-            if (finished) notice(Icons.info_outline, L.focusFinished, p.muted),
-            if (!connected) notice(Icons.wifi_off, L.focusDisconnected, p.hot),
-            Expanded(
-              child: Container(
-                clipBehavior: Clip.antiAlias,
-                decoration: BoxDecoration(
-                  color: p.terminal.background,
-                  borderRadius: BorderRadius.circular(compact ? R.sm : R.md),
-                  // 분할 칸은 칸 테두리가 있으니 안쪽 테두리를 겹쳐 그리지 않는다.
-                  border: compact ? null : Border.all(color: p.line),
-                ),
-                child: TerminalPane(
-                  key: ValueKey('terminal-${owned.tag}'),
-                  hub: controller.pty,
-                  tag: owned.tag,
-                  readOnly: finished || !connected,
-                  autofocus: autofocus,
-                  workspace: s.workspace,
-                ),
+            if (banners.isNotEmpty)
+              Padding(
+                padding: compact ? EdgeInsets.zero : const EdgeInsets.fromLTRB(S.s3, S.s3, S.s3, 0),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: banners),
               ),
-            ),
-            if (!compact) ...[
-              const SizedBox(height: S.s1 + 2),
-              Text(L.terminalKeysHint, style: F.text(size: 11, color: p.faint)),
-            ],
+            Expanded(child: terminal),
           ],
         ),
       );

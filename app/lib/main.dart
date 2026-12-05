@@ -230,19 +230,27 @@ class PitwallApp extends StatelessWidget {
                             ),
                     ),
                     Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          ListenableBuilder(
-                            listenable: Listenable.merge([?update]),
-                            builder: (context, _) => RepaintBoundary(
-                              child: WindowStrip(controller: controller, chrome: chrome, update: update),
+                      child: WindowStripScope(
+                        controller: controller,
+                        chrome: chrome,
+                        update: update,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            // 크게 보기 한 칸은 탭 줄이 맨 위 줄을 겸하므로 이 줄을 두지 않는다 (2026-12-05).
+                            ListenableBuilder(
+                              listenable: controller.content,
+                              builder: (context, _) => focusOwnsTopRow(controller)
+                                  ? const SizedBox.shrink()
+                                  : RepaintBoundary(
+                                      child: WindowStrip(controller: controller, chrome: chrome, update: update),
+                                    ),
                             ),
-                          ),
-                          Expanded(
-                            child: sup == null ? main : LaunchGate(supervisor: sup, onRetry: controller.retry, child: main),
-                          ),
-                        ],
+                            Expanded(
+                              child: sup == null ? main : LaunchGate(supervisor: sup, onRetry: controller.retry, child: main),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ],

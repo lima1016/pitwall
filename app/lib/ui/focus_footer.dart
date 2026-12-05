@@ -52,10 +52,15 @@ class FocusFooter extends StatelessWidget {
                 flex: 2,
                 child: _Item('branch', L.detailBranch, s.branch ?? L.cardNoBranch, mono: s.branch != null),
               ),
-              if (api != null && s.branch != null) ...[
-                const Spacer(),
-                const SizedBox(width: S.s4),
-                PrChipView(sessionId: s.id, load: api.sessionPr),
+              if ((api != null && s.branch != null) || s.isOwned) ...[const Spacer(), const SizedBox(width: S.s4)],
+              if (api != null && s.branch != null) PrChipView(sessionId: s.id, load: api.sessionPr),
+              // 터미널 키 안내: 늘 보이는 줄 대신 아이콘 툴팁 (2026-12-05, 터미널을 꽉 채우려고).
+              if (s.isOwned) ...[
+                const SizedBox(width: S.s2),
+                Tooltip(
+                  message: L.terminalKeysHint,
+                  child: Icon(Icons.keyboard_outlined, key: const ValueKey('footer-keys'), size: 15, color: p.faint),
+                ),
               ],
             ],
           );
