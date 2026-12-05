@@ -378,6 +378,7 @@ abstract class Strings {
   String diskCleanSized(String size);
   String get diskPanel;
   String get diskOlderThan;
+  String get diskPeriod;
   String diskDays(int days);
   String diskItem(DiskItemId id);
   String diskItemHint(DiskItemId id);
@@ -386,7 +387,12 @@ abstract class Strings {
   String get diskClean;
   String diskConfirm(String size, int files);
   String get diskConfirmOk;
-  String diskResult(int total, int removed, String size, int inUse);
+  String diskFreed(String size);
+  String diskFreedDetail(int removed, int inUse);
+  String get diskRetry;
+  String get diskRowCleaning;
+  String get diskRowCleaned;
+  String get diskRowFailed;
   String diskFailed(String m);
   String get diskLoading;
   String get diskTimedOut;

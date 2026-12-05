@@ -43,9 +43,13 @@ class FakeBackend implements MaintenanceBackend {
     return Future.value(DiskScan(days: days, items: [for (final id in DiskItemId.values) item(id, byDays: byDays)]));
   }
 
+  Object? cleanErr;
+
   @override
   Future<CleanReport> cleanDisk(Set<DiskItemId> ids, int days) async {
     cleaned.add((ids, days));
+    final e = cleanErr;
+    if (e != null) throw e;
     return const CleanReport(removedFiles: 3, removedBytes: 300, skippedInUse: 1, skippedProtected: 0);
   }
 
@@ -128,6 +132,52 @@ void main() {
     expect(b.cleaned.single.$2, 1);
     expect(l.lastClean?.removedFiles, 3);
     expect(b.scans.length, 2);
+  });
+
+  test('정리 뒤 다시 재는 동안 줄을 그대로 둔다(불러오는 중으로 바꾸지 않음), 고른 항목을 기억한다', () async {
+    final b = FakeBackend();
+    final l = MaintenanceLoader(b);
+    await l.refresh();
+    final seen = <bool>[];
+    l.addListener(() => seen.add(l.disk is Loading<DiskScan>));
+    await l.clean();
+    expect(seen, everyElement(isFalse));
+    expect(l.cleanedIds, {DiskItemId.claudeCache, DiskItemId.temp, DiskItemId.pitwallBackups});
+    expect(l.lastClean, isNotNull);
+  });
+
+  test('정리 결과는 체크·기간을 바꾸거나 새로고침하면 지워진다', () async {
+    final b = FakeBackend();
+    final l = MaintenanceLoader(b);
+    await l.refresh();
+    Future<void> again() async {
+      await l.clean();
+      expect(l.lastClean, isNotNull);
+    }
+
+    await again();
+    l.toggle(DiskItemId.temp, false);
+    expect(l.lastClean, isNull);
+    expect(l.cleanedIds, isEmpty);
+    await again();
+    await l.setDays(3);
+    expect(l.lastClean, isNull);
+    expect(l.cleanedIds, isEmpty);
+    await again();
+    await l.refresh();
+    expect(l.lastClean, isNull);
+    expect(l.cleanedIds, isEmpty);
+  });
+
+  test('정리가 실패하면 이유를 남기고 고른 항목은 기억한다', () async {
+    final b = FakeBackend()..cleanErr = TimeoutException('x');
+    final l = MaintenanceLoader(b);
+    await l.refresh();
+    await l.clean();
+    expect(l.cleanError, isNotNull);
+    expect(l.lastClean, isNull);
+    expect(l.cleanedIds, isNotEmpty);
+    expect(l.cleaning, isFalse);
   });
 
   test('지울 양은 체크한 항목만 더한다', () async {

@@ -70,10 +70,12 @@ void main() {
     expect(en.resume('app · 1234'), 'Back to app · 1234');
     expect(en.quickStartFailed('app', 'boom'), 'Could not start Claude in app: boom');
     // 정리 결과: 전체 대비 지운 수, 사용 중이라 못 지운 수 (없으면 그 문장은 뺀다).
-    expect(ko.diskResult(7, 5, '3.7 MB', 2), '7개 중 5개 지움(3.7 MB). 2개는 사용 중이라 지우지 못했습니다.');
-    expect(ko.diskResult(5, 5, '3.7 MB', 0), '5개 지움(3.7 MB).');
-    expect(en.diskResult(7, 5, '3.7 MB', 2), 'Deleted 5 of 7 files (3.7 MB). 2 were in use and were not deleted.');
-    expect(en.diskResult(5, 5, '3.7 MB', 0), 'Deleted 5 files (3.7 MB).');
+    expect(ko.diskFreed('3.7 MB'), '3.7 MB 비움');
+    expect(ko.diskFreedDetail(5, 2), '파일 5개 · 사용 중 2개 건너뜀');
+    expect(ko.diskFreedDetail(5, 0), '파일 5개');
+    expect(en.diskFreed('3.7 MB'), 'Freed 3.7 MB');
+    expect(en.diskFreedDetail(5, 2), '5 files · 2 in use, skipped');
+    expect(en.diskFreedDetail(1, 0), '1 file');
     // 기간은 "그보다 오래된" 뜻이 보이게.
     expect(ko.diskDays(3), '3일 넘음');
     expect(en.diskDays(3), '3d+');

@@ -93,14 +93,27 @@ class MaintenanceLoader extends ChangeNotifier {
   CleanReport? lastClean;
   String? cleanError;
 
+  /// 마지막 정리에서 고른 항목. 줄마다 "비움"·"못 지움"을 붙일 때 쓴다.
+  Set<DiskItemId> cleanedIds = const {};
+
+  /// 정리 결과(성공·실패)를 지우고 평소 모습으로 돌린다.
+  void _clearResult() {
+    lastClean = null;
+    cleanError = null;
+    cleanedIds = const {};
+  }
+
   /// 디스크와 상태를 다시 잰다 ([새로고침], 대시보드 열 때).
-  Future<void> refresh() => Future.wait([_scan(), _loadRest()]);
+  Future<void> refresh() {
+    _clearResult();
+    return Future.wait([_scan(), _loadRest()]);
+  }
 
   /// 기간을 바꾼다. 받아 둔 기간별 셈이 있으면 바로 바꾸고, 없으면(재는 중·옛 서버) 디스크만 다시 잰다.
   Future<void> setDays(int value) {
     if (value == days) return Future.value();
     days = value;
-    lastClean = null;
+    _clearResult();
     final current = disk;
     final switched = current is Loaded<DiskScan> ? current.value.forDays(value) : null;
     if (switched == null) return _scan();
@@ -111,6 +124,7 @@ class MaintenanceLoader extends ChangeNotifier {
 
   void toggle(DiskItemId id, bool on) {
     _checked = on ? {..._checked, id} : ({..._checked}..remove(id));
+    _clearResult();
     _notify();
   }
 
@@ -126,8 +140,8 @@ class MaintenanceLoader extends ChangeNotifier {
   Future<void> clean() async {
     if (cleaning || _checked.isEmpty) return;
     cleaning = true;
-    cleanError = null;
-    lastClean = null;
+    _clearResult();
+    cleanedIds = {..._checked};
     _notify();
     try {
       lastClean = await _backend.cleanDisk({..._checked}, days);
@@ -136,13 +150,16 @@ class MaintenanceLoader extends ChangeNotifier {
     }
     cleaning = false;
     _notify();
-    await _scan();
+    // 정리 뒤 다시 재는 동안에는 줄을 그대로 둔다(칸 높이가 바뀌지 않게).
+    await _scan(keep: true);
   }
 
-  Future<void> _scan() async {
+  Future<void> _scan({bool keep = false}) async {
     final gen = ++_diskGen;
-    disk = const Loading();
-    _notify();
+    if (!(keep && disk is Loaded<DiskScan>)) {
+      disk = const Loading();
+      _notify();
+    }
     Load<DiskScan> next;
     try {
       next = Loaded(await _backend.diskScan(days));
