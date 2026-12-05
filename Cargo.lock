@@ -1185,7 +1185,7 @@ checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
 
 [[package]]
 name = "pitwall-cli"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1215,7 +1215,7 @@ dependencies = [
 
 [[package]]
 name = "pitwall-core"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -1238,7 +1238,7 @@ dependencies = [
 
 [[package]]
 name = "pitwall-hook"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "netstat2",
  "pitwall-core",

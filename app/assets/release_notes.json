@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.6.1",
+    "date": "2026-12-05",
+    "features": [
+      { "head": true, "ko": "화면 맨 위 줄 하나로: 제목·필터·탭이 창 줄을 겸함", "en": "One top row: titles, filters and tabs share the window row" },
+      { "ko": "오른쪽 패널 탭을 밑줄 탭으로", "en": "Underline tabs in the right panel" }
+    ],
+    "fixes": [
+      { "ko": "Jira 계정을 지우면 사이트 목록에서 바로 빠짐", "en": "Removed Jira accounts leave the site list right away" },
+      { "ko": "Jira 상세 칸 폭 끌기", "en": "Jira detail pane resizing" },
+      { "ko": "대시보드 제목이 두 번 나오던 것", "en": "Duplicate dashboard title" }
+    ]
+  },
+  {
     "version": "0.6.0",
     "date": "2026-12-05",
     "features": [
@@ -67,16 +80,5 @@
       { "head": true, "ko": "업데이트를 뒤에서 받아 두고 다시 켤 때 적용", "en": "Updates download in the background and apply on restart" }
     ],
     "fixes": []
-  },
-  {
-    "version": "0.3.1",
-    "date": "2026-12-02",
-    "features": [],
-    "fixes": [
-      { "ko": "터미널 스크롤", "en": "Terminal scrolling" },
-      { "ko": "분할 화면을 프로젝트마다 기억", "en": "Split layouts kept per project" },
-      { "ko": "이어서 하기 목록", "en": "Resume list" },
-      { "ko": "화면·펫 그리기 가볍게", "en": "Lighter screen and pet drawing" }
-    ]
   }
 ]
