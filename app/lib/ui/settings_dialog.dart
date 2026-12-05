@@ -623,8 +623,8 @@ class _SettingsDialogState extends State<SettingsDialog> {
     // Jira 사이트별 "멈춤으로 볼 상태" (M6.5-J3).
     jiraApi: widget.controller.jiraWorkspaceApi,
     jiraStore: _store,
-    // Jira 계정이 생기거나 없어지면 [◆ Jira] 버튼·탭을 맞춘다.
-    onChanged: () => widget.controller.jira.reload(widget.controller.api),
+    // Jira 계정이 생기거나 없어지면 [◆ Jira] 버튼·탭과 열려 있는 Jira 화면의 사이트 목록을 맞춘다.
+    onChanged: () => widget.controller.jira.accountsChanged(widget.controller.api),
   );
 }
 

@@ -11,7 +11,7 @@ class AccountsController extends ChangeNotifier {
 
   final AccountsApi _api;
 
-  /// 계정을 더하거나 지웠을 때.
+  /// 계정을 더하거나 지웠을 때, 확인 결과(로그인)가 생기거나 없어졌을 때 (서버의 Jira 사이트 목록이 바뀐다).
   final VoidCallback? onChanged;
 
   /// 계정을 지웠을 때 그 id. 앱에 남은 그 계정의 저장 값을 지운다.
@@ -62,8 +62,11 @@ class AccountsController extends ChangeNotifier {
     _notify();
   }
 
+  /// 바꾼다. 로그인이 생기거나 없어졌으면 알린다(서버는 확인된 계정만 Jira 사이트로 쓴다).
   void _replace(ConnectedAccount a) {
+    final before = accounts.where((x) => x.id == a.id).firstOrNull;
     accounts = [for (final x in accounts) x.id == a.id ? a : x];
+    if (before != null && (before.login != null) != (a.login != null)) onChanged?.call();
   }
 
   Future<void> recheck(String id, {bool ifStale = false}) async {
