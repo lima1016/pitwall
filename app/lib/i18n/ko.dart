@@ -399,6 +399,8 @@ class KoStrings extends Strings {
   @override
   final serverStarting = '서버 시작 중…';
   @override
+  final serverRestarting = '서버 다시 시작 중…';
+  @override
   final exeNotFoundTitle = '서버 실행 파일을 찾을 수 없습니다';
   @override
   final exeNotFoundHint =

@@ -413,6 +413,8 @@ class EnStrings extends Strings {
   @override
   final serverStarting = 'Starting server…';
   @override
+  final serverRestarting = 'Restarting server…';
+  @override
   final exeNotFoundTitle = 'Server executable not found';
   @override
   final exeNotFoundHint =

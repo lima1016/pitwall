@@ -269,6 +269,7 @@ abstract class Strings {
   // 서버 자동 실행·종료
   String get serverChecking;
   String get serverStarting;
+  String get serverRestarting;
   String get exeNotFoundTitle;
   String get exeNotFoundHint;
   String get exeSearched;

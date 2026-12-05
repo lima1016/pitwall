@@ -7,6 +7,9 @@
 // 종료: 이번 실행에서 띄운 서버만 끈다. 살아 있는 owned 세션이 0개로 확인될 때만 묻지 않고 끄고,
 // 있으면 사용자에게 묻는다. 끄기 전에 health pid와 이미지 이름(pitwall.exe)을 확인한다.
 // 사용자 확인 없이 세션을 죽이는 경로는 없다.
+//
+// 앱이 띄운 서버가 붙은 뒤 죽으면([superviseConnection]) 1·2·5초 뒤 다시 띄운다. 앱이 띄우지 않은 서버(터미널)는 그대로 둔다.
+// 5분 안에 3번을 넘으면 멈춘다(죽고 뜨기 반복 방지).
 
 import 'dart:async';
 import 'dart:io';
@@ -58,7 +61,11 @@ class ServerSupervisor extends ChangeNotifier {
     this.pollEvery = const Duration(milliseconds: 200),
     this.aliveCheckEvery = const Duration(seconds: 1),
     this.sessionsTimeout = const Duration(seconds: 3),
-  }) : _loadRuntime = loadRuntime ?? readRuntime,
+    this.restartDelays = defaultRestartDelays,
+    this.restartWindow = const Duration(minutes: 5),
+    DateTime Function()? now,
+  }) : _now = now ?? DateTime.now,
+       _loadRuntime = loadRuntime ?? readRuntime,
        _probe = probe ?? probeServer,
        _locate = locate ?? (() => defaultLocate(settings ?? SettingsStore.forEnvironment())),
        _ops = ops ?? const SystemProcessOps();
@@ -71,6 +78,13 @@ class ServerSupervisor extends ChangeNotifier {
   final Duration pollEvery;
   final Duration aliveCheckEvery;
   final Duration sessionsTimeout;
+
+  static const defaultRestartDelays = [Duration(seconds: 1), Duration(seconds: 2), Duration(seconds: 5)];
+
+  /// 붙었던 서버가 죽었을 때 n번째 다시 띄우기 전 기다림. [restartWindow] 안에 이 개수를 넘으면 멈춘다.
+  final List<Duration> restartDelays;
+  final Duration restartWindow;
+  final DateTime Function() _now;
 
   LaunchPhase _phase = LaunchPhase.idle;
   LaunchPhase get phase => _phase;
@@ -107,6 +121,9 @@ class ServerSupervisor extends ChangeNotifier {
     }
     // 이미 죽었다고 본 파일은 대기 중에 다시 묻지 않는다 (Windows는 닫힌 포트 접속 거부도 ~2초 걸린다).
     final stale = initial is RuntimeOk ? _key(initial.info) : null;
+    // 예전에 띄운 서버는 죽었다. 새로 띄운 서버가 붙을 때만 다시 앱 소유가 된다.
+    _ownedPid = null;
+    _ownedRuntime = null;
 
     final String exe;
     switch (_locate()) {
@@ -233,6 +250,55 @@ class ServerSupervisor extends ChangeNotifier {
     return ok;
   }
 
+  // ---- 붙었던 서버가 죽었을 때 ----
+
+  bool _armed = false;
+  Timer? _restartTimer;
+  final _restartTimes = <DateTime>[];
+
+  /// 죽은 서버를 다시 띄우는 중. LaunchGate가 한 줄로 보인다.
+  bool get restarting => _armed;
+
+  /// 보드 연결을 지켜본다. 앱이 띄운 서버([ownsServer])에 [up]이었던 뒤 [down]이 되면 [restartDelays] 간격으로 [restart]를 부른다
+  /// ([restart]는 [ensure]를 거쳐 서버를 띄우고 다시 붙는다). 다시 [up]이 되면 끝.
+  void superviseConnection({
+    required Listenable changes,
+    required bool Function() up,
+    required bool Function() down,
+    required VoidCallback restart,
+  }) {
+    var seenUp = false;
+    changes.addListener(() {
+      if (_disposed) return;
+      if (up()) {
+        seenUp = true;
+        _restartTimer?.cancel();
+        _restartTimer = null;
+        if (_armed) {
+          _armed = false;
+          notifyListeners();
+        }
+        return;
+      }
+      if (!down() || !((seenUp && ownsServer) || _armed) || _restartTimer != null) return;
+      seenUp = false;
+      final now = _now();
+      _restartTimes.removeWhere((t) => now.difference(t) >= restartWindow);
+      final n = _restartTimes.length;
+      final wasArmed = _armed;
+      _armed = n < restartDelays.length;
+      if (_armed) {
+        _restartTimer = Timer(restartDelays[n], () {
+          _restartTimer = null;
+          if (_disposed) return;
+          _restartTimes.add(_now());
+          restart();
+        });
+      }
+      if (_armed != wasArmed) notifyListeners();
+    });
+  }
+
   static bool _isServerImage(String? name) => name != null && name.toLowerCase() == serverExeName;
 
   void _set(LaunchPhase p) {
@@ -243,6 +309,7 @@ class ServerSupervisor extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _restartTimer?.cancel();
     super.dispose();
   }
 }

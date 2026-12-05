@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/api/client.dart';
 import 'package:pitwall_app/api/runtime.dart';
@@ -391,4 +392,121 @@ void main() {
       expect(ops.killed, isEmpty);
     });
   });
+
+  group('붙었던 서버가 죽으면 다시 띄운다 (superviseConnection)', () {
+    /// 보드 연결 상태 흉내: open → down.
+    late ValueNotifier<String> conn;
+    late List<DateTime> restarts;
+    late DateTime clock;
+
+    ServerSupervisor watch({List<Duration>? delays, bool owns = true}) {
+      final s = _OwningSupervisor(
+        owns: owns,
+        loadRuntime: () => readRuntimeFile(rtFile),
+        locate: () => const ExeFound(exe, ExeSource.besideApp),
+        ops: ops,
+        restartDelays: delays ?? const [Duration(milliseconds: 5), Duration(milliseconds: 5), Duration(milliseconds: 5)],
+        restartWindow: const Duration(minutes: 5),
+        now: () => clock,
+      );
+      s.superviseConnection(
+        changes: conn,
+        up: () => conn.value == 'open',
+        down: () => conn.value == 'down',
+        restart: () {
+          restarts.add(clock);
+          conn.value = 'connecting';
+        },
+      );
+      return s;
+    }
+
+    Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 40));
+
+    setUp(() {
+      conn = ValueNotifier('connecting');
+      restarts = [];
+      clock = DateTime(2026, 12, 5, 12);
+    });
+
+    test('한 번도 붙지 않았으면 다시 띄우지 않는다 (처음 실패는 화면이 알린다)', () async {
+      final s = watch();
+      conn.value = 'down';
+      await settle();
+      expect(restarts, isEmpty);
+      expect(s.restarting, isFalse);
+    });
+
+    test('붙은 뒤 죽으면 잠시 뒤 다시 띄우고, 그동안 restarting', () async {
+      final s = watch();
+      conn.value = 'open';
+      conn.value = 'down';
+      expect(s.restarting, isTrue);
+      expect(restarts, isEmpty);
+      await settle();
+      expect(restarts, hasLength(1));
+      conn.value = 'open';
+      expect(s.restarting, isFalse);
+    });
+
+    test('다시 띄우기가 실패하면 다음 간격으로 또 하고, 짧은 시간에 3번을 넘으면 멈춘다', () async {
+      final s = watch();
+      conn.value = 'open';
+      for (var i = 0; i < 4; i++) {
+        conn.value = 'down';
+        await settle();
+      }
+      expect(restarts, hasLength(3));
+      expect(s.restarting, isFalse);
+    });
+
+    test('시간이 지나면 예전 시도는 세지 않는다', () async {
+      watch();
+      for (var i = 0; i < 3; i++) {
+        conn.value = 'open';
+        conn.value = 'down';
+        await settle();
+      }
+      expect(restarts, hasLength(3));
+      clock = clock.add(const Duration(minutes: 6));
+      conn.value = 'open';
+      conn.value = 'down';
+      await settle();
+      expect(restarts, hasLength(4));
+    });
+
+    test('앱이 띄우지 않은 서버(터미널)가 죽으면 다시 띄우지 않는다', () async {
+      final s = watch(owns: false);
+      conn.value = 'open';
+      conn.value = 'down';
+      await settle();
+      expect(restarts, isEmpty);
+      expect(s.restarting, isFalse);
+    });
+
+    test('간격은 1초, 2초, 5초 순서', () {
+      expect(ServerSupervisor.defaultRestartDelays, const [
+        Duration(seconds: 1),
+        Duration(seconds: 2),
+        Duration(seconds: 5),
+      ]);
+    });
+  });
+}
+
+/// 앱이 띄운 서버인지만 바꿔 끼운다.
+class _OwningSupervisor extends ServerSupervisor {
+  _OwningSupervisor({
+    required this.owns,
+    super.loadRuntime,
+    super.locate,
+    super.ops,
+    super.restartDelays,
+    super.restartWindow,
+    super.now,
+  });
+  final bool owns;
+
+  @override
+  bool get ownsServer => owns;
 }
