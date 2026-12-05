@@ -139,7 +139,7 @@ class _FocusScreenState extends State<FocusScreen> {
   Widget build(BuildContext context) {
     final current = widget.session;
     // 한 칸이면 탭 줄이 창 맨 위 줄을 겸한다(빈 곳을 끌면 창 이동, 창 버튼도 이 줄). 셸은 창 버튼 줄을 두지 않는다
-    // (board_view `focusOwnsTopRow`, 2026-12-05). 창 버튼은 오른쪽 패널이 펴져 있으면 패널 위, 아니면 탭 줄 끝.
+    // (board_view `mainOwnsTopRow`, 2026-12-05). 창 버튼은 오른쪽 패널이 펴져 있으면 패널 위, 아니면 탭 줄 끝.
     final scope = WindowStripScope.maybeOf(context);
     final topRow = scope != null && !_layout.isSplit;
     // 나눈 화면은 오른쪽 위 칸 탭 줄이 창 줄을 겸한다(창 버튼 줄 따로 없음, 2026-12-05).

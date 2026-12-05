@@ -513,34 +513,43 @@ class _RightPanelState extends State<RightPanel> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          // 첫 줄(36, 화면 맨 위 줄 바로 아래): 밑줄 탭 [파일 · worktree · 기록] 또는 보드의 제목, 오른쪽에 그 탭 도구.
           Container(
-            height: 38,
-            padding: const EdgeInsets.only(left: S.s3, right: S.s1),
+            key: const ValueKey('right-panel-head'),
+            height: 36,
+            padding: EdgeInsets.only(left: widget.header == null ? S.s1 : S.s3, right: S.s1),
             decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line))),
             child: Row(
               children: [
                 if (widget.header case final h?)
                   Expanded(child: h)
                 else ...[
-                  // 300px 폭에 [+]·[새로고침]·[접기]와 함께 들어가도록 아이콘 없이 글자만.
-                  // 자리가 모자라면(영어 등) 탭 묶음만 조금 줄인다. 넉넉하면 원래 크기.
+                  // 300px 폭에 [+]·[새로고침]·[접기]와 함께 들어가도록 글자만. 모자라면(영어 등) 탭 묶음만 조금 줄인다.
                   Flexible(
                     child: Align(
                       alignment: Alignment.centerLeft,
                       child: FittedBox(
                         fit: BoxFit.scaleDown,
                         alignment: Alignment.centerLeft,
-                        child: Segmented<RightPanelTab>(
-                          keyPrefix: 'right-panel-tab',
-                          value: _onHistory
-                              ? RightPanelTab.history
-                              : (_onWorktrees ? RightPanelTab.worktrees : RightPanelTab.files),
-                          onChanged: c.setRightPanelTab,
-                          options: [
-                            SegmentOption(RightPanelTab.files, L.rpTabFiles, id: 'files'),
-                            SegmentOption(RightPanelTab.worktrees, L.gitWorktrees, id: 'worktrees'),
-                            SegmentOption(RightPanelTab.history, L.rpTabHistory, id: 'history'),
-                          ],
+                        child: SizedBox(
+                          height: 35,
+                          child: UnderlineTabs<RightPanelTab>(
+                            keyPrefix: 'right-panel-tab',
+                            value: _onHistory
+                                ? RightPanelTab.history
+                                : (_onWorktrees ? RightPanelTab.worktrees : RightPanelTab.files),
+                            onChanged: c.setRightPanelTab,
+                            options: [
+                              SegmentOption(RightPanelTab.files, L.rpTabFiles, id: 'files'),
+                              SegmentOption(
+                                RightPanelTab.worktrees,
+                                L.gitWorktrees,
+                                id: 'worktrees',
+                                count: pr == null || _gits[pr.id] == null ? null : _trees(pr).length,
+                              ),
+                              SegmentOption(RightPanelTab.history, L.rpTabHistory, id: 'history'),
+                            ],
+                          ),
                         ),
                       ),
                     ),

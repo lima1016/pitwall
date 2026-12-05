@@ -56,7 +56,6 @@ abstract class Strings {
   String get projectsAll;
   String get projectsUnclassified;
 
-  String get boardTitle;
   String get boardEmptyTitle;
   String get boardEmpty;
   String get boardEmptyFilteredTitle;
