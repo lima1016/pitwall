@@ -198,20 +198,36 @@ void main() {
   });
 
   // 주인이 지워진 값은 디스크에서도 뺀다 (split_layouts와 같다).
-  test('지워진 프로젝트 id는 sidebar_expanded·project_order에서 뺀다. 그대로면 쓰지 않는다', () async {
+  test('같은 서버 목록에서 빠진 프로젝트 id만 sidebar_expanded·project_order에서 뺀다. 그대로면 쓰지 않는다', () async {
     file.parent.createSync(recursive: true);
     file.writeAsStringSync(jsonEncode({'sidebar_expanded': ['p1', 'p2'], 'project_order': ['p2', 'p3', 'p1']}));
     final tree = SidebarTree(SettingsStore(file));
     addTearDown(tree.dispose);
     final stamp = file.lastModifiedSync();
-    tree.retainProjects({'p1', 'p2', 'p3'});
+    tree.seeProjects(1, {'p1', 'p2', 'p3'});
+    tree.seeProjects(1, {'p1', 'p2', 'p3'});
     await tree.saved;
     expect(file.lastModifiedSync(), stamp, reason: '바뀐 것이 없으면 쓰지 않는다');
 
-    tree.retainProjects({'p1', 'p3'});
+    tree.seeProjects(1, {'p1', 'p3'});
     await tree.saved;
     expect(tree.isExpanded('p2'), isFalse);
     expect(json()['sidebar_expanded'], ['p1']);
     expect(json()['project_order'], ['p3', 'p1']);
+  });
+
+  // 다른 PITWALL_HOME의 서버(다른 프로젝트 목록)에 붙어도 이 서버에서 본 적 없는 id는 지우지 않는다.
+  test('다시 연결되면(다른 서버일 수 있다) 처음 목록은 비교하지 않는다', () async {
+    file.parent.createSync(recursive: true);
+    file.writeAsStringSync(jsonEncode({'sidebar_expanded': ['p1'], 'project_order': ['p1', 'p2']}));
+    final tree = SidebarTree(SettingsStore(file));
+    addTearDown(tree.dispose);
+    final stamp = file.lastModifiedSync();
+    tree.seeProjects(1, {'p1', 'p2'});
+    tree.seeProjects(2, {'other'});
+    tree.seeProjects(2, const {});
+    await tree.saved;
+    expect(file.lastModifiedSync(), stamp, reason: '처음 보는 서버 목록에 없는 id는 남긴다');
+    expect(tree.isExpanded('p1'), isTrue);
   });
 }
