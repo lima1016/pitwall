@@ -1441,6 +1441,12 @@ class EnStrings extends Strings {
   @override
   final diagHint = 'Counts only, nothing saved';
   @override
+  final diagNoticeTest = 'Notice bubble test';
+  @override
+  final diagNoticeTestHint = '3 fake notices, nothing is deleted';
+  @override
+  final diagNoticeTestSend = 'Send';
+  @override
   final diagStart = 'Start';
   @override
   final diagStop = 'Stop';

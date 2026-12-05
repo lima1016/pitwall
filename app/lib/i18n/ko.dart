@@ -1408,6 +1408,12 @@ class KoStrings extends Strings {
   @override
   final diagHint = '숫자만 모으고 파일은 남기지 않음';
   @override
+  final diagNoticeTest = '알림 말풍선 시험';
+  @override
+  final diagNoticeTestHint = '가짜 알림 3개, 아무것도 지우지 않음';
+  @override
+  final diagNoticeTestSend = '보내기';
+  @override
   final diagStart = '시작';
   @override
   final diagStop = '끝내기';

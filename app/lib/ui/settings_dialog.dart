@@ -14,6 +14,7 @@ import '../notify/notify_prefs.dart';
 import '../notify/notify_rules.dart' show NotifyPrefs;
 import '../settings/app_settings.dart';
 import '../state/board_controller.dart';
+import '../state/notices.dart';
 import '../theme/tokens.dart';
 import '../update/installer.dart';
 import '../update/release_notes.dart';
@@ -333,6 +334,18 @@ class _SettingsDialogState extends State<SettingsDialog> {
         title: L.settingsGroupDiag,
         hint: L.diagHint,
         control: const DiagSettingsControl(),
+      ),
+      // 알림 말풍선 자리 확인용(#273): 버튼 있는 알림 하나, 글자만 있는 알림 둘. 실제로는 아무것도 하지 않는다.
+      _SettingRow(
+        icon: Icons.chat_bubble_outline,
+        title: L.diagNoticeTest,
+        hint: L.diagNoticeTestHint,
+        control: PwButton(
+          key: const ValueKey('diag-notice-test'),
+          label: L.diagNoticeTestSend,
+          kind: ButtonKind.secondary,
+          onPressed: () => sendTestNotices(NoticeScope.read(context)),
+        ),
       ),
     ],
   );
@@ -874,4 +887,24 @@ class _NavItem extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 개발자 칸 [보내기]: 가짜 알림 세 개. 설정 창을 닫으면 펫 위(또는 사이드바 아래)에 차례로 보인다.
+void sendTestNotices(NoticeCenter? notices) {
+  if (notices == null) return;
+  notices.show(
+    AppNotice(
+      id: 'test-cleanup',
+      title: L.cleanupOfferText('feat/sample'),
+      tone: NoticeTone.ok,
+      actions: [
+        NoticeAction(L.cleanupOfferAction, id: 'accept', primary: true, () {}),
+        NoticeAction(L.noticeLater, id: 'later', () {}),
+      ],
+    ),
+  );
+  notices.show(AppNotice(id: 'test-done', title: L.updateDone('v9.9.9'), tone: NoticeTone.ok));
+  notices.show(
+    AppNotice(id: 'test-failed', title: L.updateInstallFailed(L.updateFailDownload), tone: NoticeTone.bad),
+  );
 }
