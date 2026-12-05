@@ -405,10 +405,12 @@ class BoardGrid extends StatelessWidget {
     final p = context.pal;
     return HoverSurface(
       key: const ValueKey('clear-finished'),
-      color: const Color(0x00000000),
-      noBorder: true,
+      // 버튼으로 보이게: worktree [모두 정리]와 같은 옅은 보라 바탕·테두리.
+      color: p.accent.withValues(alpha: 0.10),
+      hoverColor: p.accent.withValues(alpha: 0.18),
+      borderColor: p.accent.withValues(alpha: 0.35),
       radius: R.sm,
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       onTap: () async {
         final ok = await showConfirm(
           context,
@@ -422,16 +424,17 @@ class BoardGrid extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.delete_sweep_outlined, size: 14, color: p.muted),
+          Icon(Icons.delete_sweep_outlined, size: 14, color: p.accent),
           const SizedBox(width: 4),
-          Text(L.clearFinished, style: F.text(size: 12, color: p.muted)),
+          Text(L.clearFinished, style: F.text(size: 12, weight: 600, color: p.accent)),
         ],
       ),
     );
   }
 }
 
-/// 보드 머리줄: 제목(범위 이름), 요약, 상태 필터와 카드/목록 전환. 좁으면 세그먼트가 아래 줄로 내려간다.
+/// 보드 머리줄: 위 줄은 제목(범위 이름)·요약 + 오른쪽 [끝난 세션 지우기]·카드/목록 전환,
+/// 아래 줄은 상태 탭(색 점 · 이름 · 수, 고른 탭은 굵게 밑줄, 0개는 흐리게). 2026-12-05 사용자 선택(시안 A).
 class _BoardHead extends StatelessWidget {
   const _BoardHead({
     required this.controller,
@@ -449,28 +452,12 @@ class _BoardHead extends StatelessWidget {
   final int total;
   final double maxWidth;
 
-  /// 세그먼트 뒤 동작 ([끝난 세션 지우기]). 없으면 그리지 않는다.
+  /// 보기 전환 앞 동작 ([끝난 세션 지우기]). 없으면 그리지 않는다.
   final Widget? action;
 
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    Widget fit(Widget w) => ConstrainedBox(
-      constraints: BoxConstraints(maxWidth: maxWidth),
-      child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: w),
-    );
-    final filter = Segmented<StatusGroup?>(
-      keyPrefix: 'board-filter',
-      value: controller.boardGroup,
-      onChanged: controller.setBoardGroup,
-      options: [
-        SegmentOption(null, L.filterAll, id: 'all', count: total),
-        SegmentOption(StatusGroup.waiting, L.filterWaiting, id: 'waiting', count: counts[StatusGroup.waiting]),
-        SegmentOption(StatusGroup.working, L.groupWorking, id: 'working', count: counts[StatusGroup.working]),
-        SegmentOption(StatusGroup.ready, L.groupReady, id: 'ready', count: counts[StatusGroup.ready]),
-        SegmentOption(StatusGroup.done, L.groupDone, id: 'done', count: counts[StatusGroup.done]),
-      ],
-    );
     final view = Segmented<bool>(
       keyPrefix: 'board-view',
       value: controller.boardList,
@@ -480,30 +467,129 @@ class _BoardHead extends StatelessWidget {
         SegmentOption(true, L.viewList, id: 'list', icon: Icons.view_list_rounded, iconOnly: true),
       ],
     );
-    return Wrap(
-      spacing: 12,
-      runSpacing: 10,
-      crossAxisAlignment: WrapCrossAlignment.center,
+    final tabs = <(StatusGroup?, String, String, int, Color?)>[
+      (null, 'all', L.filterAll, total, null),
+      (StatusGroup.waiting, 'waiting', L.filterWaiting, counts[StatusGroup.waiting] ?? 0, p.hot),
+      (StatusGroup.working, 'working', L.groupWorking, counts[StatusGroup.working] ?? 0, p.run),
+      (StatusGroup.ready, 'ready', L.groupReady, counts[StatusGroup.ready] ?? 0, p.ready),
+      (StatusGroup.done, 'done', L.groupDone, counts[StatusGroup.done] ?? 0, p.ok),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        fit(
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.baseline,
-            textBaseline: TextBaseline.alphabetic,
-            children: [
-              Text(
-                title,
-                key: const ValueKey('board-title'),
-                style: F.text(size: 17, weight: 590, color: p.fg).copyWith(letterSpacing: -0.25),
+        Row(
+          children: [
+            Expanded(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                children: [
+                  Flexible(
+                    child: Text(
+                      title,
+                      key: const ValueKey('board-title'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: F.text(size: 17, weight: 590, color: p.fg).copyWith(letterSpacing: -0.25),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Flexible(
+                    child: Text(
+                      summary,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: F.text(size: 12.5, color: p.muted),
+                    ),
+                  ),
+                ],
               ),
+            ),
+            // 좁으면 버튼이 줄어든다(넘치지 않게).
+            if (action case final a?) ...[
               const SizedBox(width: 12),
-              Text(summary, style: F.text(size: 12.5, color: p.muted)),
+              Flexible(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerRight, child: a)),
             ],
+            const SizedBox(width: 8),
+            view,
+          ],
+        ),
+        const SizedBox(height: 12),
+        DecoratedBox(
+          decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line))),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final (i, (group, id, label, n, dot)) in tabs.indexed) ...[
+                  if (i > 0) const SizedBox(width: 22),
+                  _StatusTab(
+                    key: ValueKey('board-filter-$id'),
+                    label: label,
+                    count: n,
+                    dot: dot,
+                    selected: controller.boardGroup == group,
+                    onTap: () => controller.setBoardGroup(group),
+                  ),
+                ],
+              ],
+            ),
           ),
         ),
-        fit(Row(mainAxisSize: MainAxisSize.min, children: [filter, const SizedBox(width: 8), view])),
-        ?action,
       ],
+    );
+  }
+}
+
+/// 상태 탭 하나: (색 점) 이름 수. 고르면 굵게 + 밑줄, 0개면 흐리게.
+class _StatusTab extends StatelessWidget {
+  const _StatusTab({super.key, required this.label, required this.count, required this.selected, required this.onTap, this.dot});
+  final String label;
+  final int count;
+  final Color? dot;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final zero = count == 0 && !selected;
+    final fg = selected ? p.fg : (zero ? p.faint : p.muted);
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.only(top: 2, bottom: 8),
+            decoration: BoxDecoration(
+              border: Border(bottom: BorderSide(color: selected ? p.fg : const Color(0x00000000), width: 2)),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (dot case final c?) ...[
+                  Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(color: zero ? c.withValues(alpha: 0.35) : c, shape: BoxShape.circle),
+                  ),
+                  const SizedBox(width: 7),
+                ],
+                Text(label, style: F.text(size: 13, weight: selected ? 600 : 400, color: fg)),
+                const SizedBox(width: 5),
+                Text(
+                  '$count',
+                  style: tabular(F.text(size: 13, weight: 500, color: selected ? p.fg2 : p.faint)),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
