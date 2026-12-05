@@ -26,6 +26,7 @@ import '../state/jira_query.dart';
 import '../state/jira_team.dart';
 import '../state/jira_workspace.dart';
 import '../state/split_layout.dart';
+import '../update/release_notes.dart' show WhatsNewStore;
 
 enum ThemeChoice {
   light('light', ThemeMode.light),
@@ -76,7 +77,7 @@ File? settingsFile(Map<String, String> env) {
   return File('$appData${sep}pitwall${sep}app_settings.json');
 }
 
-class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore {
+class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore, WhatsNewStore {
   SettingsStore(this.file);
 
   /// 이 프로세스 환경의 기본 위치.
@@ -159,6 +160,17 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore 
 
   /// `update_check`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
   Future<void> saveUpdateCheck(bool on) => _save('update_check', on);
+
+  /// 마지막으로 본 새 기능 버전 (`whats_new_seen`, DESIGN.md M6.6 "새 기능"). 문자열이 아니면 null.
+  @override
+  String? loadWhatsNewSeen() => switch (_read()?['whats_new_seen']) {
+    final String v when v.isNotEmpty => v,
+    _ => null,
+  };
+
+  /// `whats_new_seen`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
+  @override
+  Future<void> saveWhatsNewSeen(String version) => _save('whats_new_seen', version);
 
   /// 알림 종류 이름. config.toml `[notifications]`의 키와 같다.
   static const notifyKeys = ['needs_permission', 'needs_input', 'done'];

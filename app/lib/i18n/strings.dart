@@ -821,6 +821,15 @@ abstract class Strings {
   String get updateZipTitle;
   String get updateZipHint;
   String get updateZipPick;
+  String get whatsNewTitle;
+  String get whatsNewSeeAll;
+  String get whatsNewOk;
+  String get whatsNewClose;
+  String get whatsNewNow;
+  String get whatsNewOlder;
+  String whatsNewMore(int n);
+  String whatsNewFixes(int n);
+  String whatsNewFeatures(int n);
   String get updateZipFilter;
   String updateZipConfirmBody(String name, {required bool verified});
   String updateDone(String tag);

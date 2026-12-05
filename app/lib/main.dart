@@ -29,13 +29,17 @@ import 'ui/sidebar.dart';
 import 'ui/settings_dialog.dart';
 import 'ui/top_bar.dart';
 import 'ui/update_dialog.dart';
+import 'ui/whats_new.dart';
+import 'update/release_notes.dart';
 import 'update/update_controller.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // 잡은 오류를 %APPDATA%\pitwall\logs\app.log에 남긴다 (DESIGN.md M6.7). 기존 처리도 그대로 한다.
   ErrorLog(errorLogFile(Platform.environment)).install();
   final settings = SettingsStore.forEnvironment();
+  // 설정 파일이 아직 없으면 새로 설치한 첫 실행이다(새 기능 카드를 띄우지 않는다). 다른 것이 쓰기 전에 본다.
+  final firstRun = !(settings.file?.existsSync() ?? false);
   // 화면 언어를 가장 먼저 정한다. 아래 컨트롤러들이 만드는 문구도 이 언어를 쓴다.
   final language = LanguageController(settings);
   final supervisor = ServerSupervisor(settings: settings);
@@ -56,6 +60,8 @@ void main() {
   final update = UpdateController(store: settings, stopServer: () => supervisor.stopForUpdate())
     ..recover()
     ..scheduleAutoCheck();
+  // 업데이트 뒤 처음 켤 때 한 번 보일 새 기능 (DESIGN.md M6.6 "새 기능"). 앱에 넣은 파일만 읽는다.
+  final whatsNew = WhatsNew(notes: await loadReleaseNotes(), store: settings, firstRun: firstRun);
   runApp(
     PitwallApp(
       controller: controller,
@@ -67,6 +73,7 @@ void main() {
       chrome: chrome,
       update: update,
       settings: settings,
+      whatsNew: whatsNew,
     ),
   );
   unawaited(chrome.init());
@@ -125,6 +132,7 @@ class PitwallApp extends StatelessWidget {
     this.chrome,
     this.update,
     this.settings,
+    this.whatsNew,
   });
   final BoardController controller;
 
@@ -150,6 +158,9 @@ class PitwallApp extends StatelessWidget {
   /// 앱 설정 파일 (설정 창의 알림 켬/끔 저장). 없으면(테스트) 저장하지 않는다.
   final SettingsStore? settings;
 
+  /// 새 기능 카드와 설정 창 기록. 없으면(테스트) 둘 다 없다.
+  final WhatsNew? whatsNew;
+
   @override
   Widget build(BuildContext context) {
     final sup = supervisor;
@@ -162,14 +173,18 @@ class PitwallApp extends StatelessWidget {
         // (`LiveSession`)만 다시 그린다. 터미널·보드 전체가 hook마다 다시 빌드되지 않는다 (DESIGN.md M6.7).
         // 사이드바 접기(8.1 "사이드바 접기")는 `tree`가 기억한다. 없으면(테스트) 늘 펼침, 접기 버튼도 없다.
         // 대화상자는 MaterialApp 안쪽 context로 연다(사이드바 빌더의 context).
-        void openSettings(BuildContext context) => showSettingsDialog(
-          context,
-          controller: controller,
-          theme: theme,
-          language: language,
-          update: update,
-          settings: settings,
-        );
+        void openSettings(BuildContext context, {SettingsSection? section, Set<String>? expand}) =>
+            showSettingsDialog(
+              context,
+              controller: controller,
+              theme: theme,
+              language: language,
+              update: update,
+              settings: settings,
+              releaseNotes: whatsNew?.notes ?? const [],
+              section: section,
+              expandVersions: expand,
+            );
         final tree = this.tree;
         Widget body = ListenableBuilder(
           listenable: Listenable.merge([controller.shell, ?tree]),
@@ -248,6 +263,15 @@ class PitwallApp extends StatelessWidget {
                 PetLayer(pet: pet),
               ],
             ),
+          );
+        }
+        final wn = whatsNew;
+        if (wn != null) {
+          body = WhatsNewOverlay(
+            whatsNew: wn,
+            onShowAll: (context, versions) =>
+                openSettings(context, section: update == null ? null : SettingsSection.update, expand: versions),
+            child: body,
           );
         }
         if (sup != null) body = ExitGuard(supervisor: sup, child: body);

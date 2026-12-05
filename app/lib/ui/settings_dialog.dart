@@ -1,5 +1,5 @@
 // 설정 창. 상단 바 ⚙에서 연다.
-// 왼쪽 목록 [일반] [Claude Code] [알림] [서버] [연결된 계정] [업데이트], 오른쪽 내용(칸 제목·설명 + 묶음 카드).
+// 왼쪽 목록 [일반] [Claude Code] [알림] [연결된 계정] [업데이트], 오른쪽 내용(칸 제목·설명 + 묶음 카드).
 // 목록 맨 아래에는 늘 앱 버전이 있다. 바꾸면 바로 적용·저장된다. 모양은 8.1 "설정 창 개편", "설정 창 칸 나누기".
 // 펫 설정은 여기 없고 사이드바 아래쪽 줄의 펫 빠른 패널에 있다 (8.1 "펫 (앱)" 빠른 패널, #30).
 // 알림 켬/끔은 앱 설정(`app_settings.json`)에 저장한다. config.toml은 읽기만 한다. 연결된 계정은 accounts_section.dart (M6.5).
@@ -16,6 +16,7 @@ import '../settings/app_settings.dart';
 import '../state/board_controller.dart';
 import '../theme/tokens.dart';
 import '../update/installer.dart';
+import '../update/release_notes.dart';
 import '../update/update_controller.dart';
 import '../update/version.dart';
 import 'accounts_section.dart';
@@ -23,6 +24,7 @@ import 'common.dart';
 import 'diag_controls.dart';
 import 'hooks_connect.dart';
 import 'update_dialog.dart';
+import 'whats_new.dart';
 
 enum SettingsSection { general, claude, notify, accounts, update, developer }
 
@@ -34,6 +36,9 @@ Future<void> showSettingsDialog(
   UpdateController? update,
   File? notifyFile,
   SettingsStore? settings,
+  List<ReleaseNote> releaseNotes = const [],
+  SettingsSection? section,
+  Set<String>? expandVersions,
 }) => showDialog<void>(
   context: context,
   builder: (_) => SettingsDialog(
@@ -43,6 +48,9 @@ Future<void> showSettingsDialog(
     update: update,
     notifyFile: notifyFile ?? configFile(Platform.environment),
     settings: settings,
+    releaseNotes: releaseNotes,
+    section: section,
+    expandVersions: expandVersions,
   ),
 );
 
@@ -55,6 +63,9 @@ class SettingsDialog extends StatefulWidget {
     this.update,
     this.notifyFile,
     this.settings,
+    this.releaseNotes = const [],
+    this.section,
+    this.expandVersions,
   });
   final BoardController controller;
   final ThemeController theme;
@@ -71,12 +82,21 @@ class SettingsDialog extends StatefulWidget {
   /// 알림 켬/끔을 저장할 앱 설정. 없으면(테스트 셸) 화면에서만 바뀌고 저장하지 않는다.
   final SettingsStore? settings;
 
+  /// 업데이트 칸 아래 새 기능 기록 (DESIGN.md M6.6 "새 기능"). 비면 기록이 없다.
+  final List<ReleaseNote> releaseNotes;
+
+  /// 처음 열 칸. 없으면 일반.
+  final SettingsSection? section;
+
+  /// 새 기능 카드 [모두 보기]로 열 때 펼칠 버전. 있으면 기록까지 내려간다.
+  final Set<String>? expandVersions;
+
   @override
   State<SettingsDialog> createState() => _SettingsDialogState();
 }
 
 class _SettingsDialogState extends State<SettingsDialog> {
-  SettingsSection _section = SettingsSection.general;
+  late SettingsSection _section = widget.section ?? SettingsSection.general;
   late final SettingsStore _store = widget.settings ?? SettingsStore(null);
   late NotifyPrefs _notifyPrefs = effectiveNotifyPrefs(_store, widget.notifyFile);
 
@@ -504,6 +524,12 @@ class _SettingsDialogState extends State<SettingsDialog> {
                 ),
             ],
           ),
+          if (widget.releaseNotes.isNotEmpty)
+            _SettingGroup(
+              key: const ValueKey('settings-group-whats-new'),
+              title: L.whatsNewTitle,
+              children: [ReleaseHistory(notes: widget.releaseNotes, expanded: widget.expandVersions)],
+            ),
         ],
       );
     },

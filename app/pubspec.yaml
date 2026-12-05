@@ -26,6 +26,7 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
+    - assets/release_notes.json
     - assets/pets/default.svg
     - assets/pets/default-working.svg
     - assets/pets/default-waiting.svg
