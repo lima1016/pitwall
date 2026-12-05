@@ -487,6 +487,11 @@ class PtyHub {
       entry.lastSize = (cols, rows);
       // 이 뒤 보관 출력은 이 크기로 그린 것이다. 화면을 다시 열 때 그 크기로 다시 그린다 (DESIGN.md 4.5).
       // 보고 있는 화면에는 넘기지 않는다: 그 화면이 이미 이 크기다.
+      // 크기만 바뀌고 출력이 없었으면 앞 표시를 바꾼다: 출력 없이 크기만 여러 번 바꾸면(분할 끌기, 창 크기)
+      // 0바이트 표시가 바이트 상한에 걸리지 않고 끝없이 쌓였다.
+      if (entry.chunks.isNotEmpty && entry.chunks.last.isEmpty && _marks[entry.chunks.last] != null) {
+        entry.chunks.removeLast();
+      }
       final mark = Uint8List(0);
       _marks[mark] = [SizeMark(offset: 0, cols: cols, rows: rows)];
       entry.chunks.add(mark);
@@ -564,6 +569,10 @@ class PtyHub {
       feed.add(bytes);
     }
   }
+
+  /// 보관 중인 조각 수(크기 표시 포함, 테스트).
+  @visibleForTesting
+  int bufferedChunks(String tag) => _entries[tag]?.chunks.length ?? 0;
 
   /// 아직 화면에 넘기지 않은 조각 수 (테스트).
   @visibleForTesting
