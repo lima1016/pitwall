@@ -497,6 +497,56 @@ void main() {
         expect(diag.stop()!.rowJump, 0);
       });
 
+      testWidgets('입력 버퍼 값 모양과 이미 보낸 글자가 지워진 것을 센다', (tester) async {
+        await pumpLive(tester);
+        await engine(tester, '가나');
+        await engine(tester, '가');
+        tester.testTextInput.updateEditingValue(
+          const TextEditingValue(
+            text: '가ㄴ다',
+            selection: TextSelection.collapsed(offset: 2),
+            composing: TextRange(start: 1, end: 2),
+          ),
+        );
+        await tester.pump();
+        final s = diag.stop()!;
+        expect(s.updates, 3);
+        expect(s.shrinks, 1);
+        expect(s.shrinkChars, 1);
+        expect(s.composingMid, 1);
+        expect(s.caretNotEnd, 1);
+      });
+
+      testWidgets('보낸 뒤 첫 출력까지 시간과 화면 지우기를 센다', (tester) async {
+        final hub = await pumpLive(tester);
+        await engine(tester, '가');
+        hub.handleOutput('t1', base64Encode(utf8.encode('\x1b[2J가')));
+        await tester.pump();
+        final s = diag.stop()!;
+        expect(s.echoMs, hasLength(1));
+        expect(s.clears, 1);
+      });
+
+      testWidgets('입력 연결이 붙고 끊긴 것, 터미널 리셋과 크기를 센다', (tester) async {
+        await pumpLive(tester);
+        tester.testTextInput.closeConnection();
+        await tester.pump();
+        final pane = tester.state(find.byType(TerminalPane)) as PtyView;
+        pane.focus();
+        await tester.pump();
+        pane.reset();
+        await tester.pump();
+        tester.view.physicalSize = const Size(900, 500);
+        addTearDown(tester.view.resetPhysicalSize);
+        await tester.pump();
+        final s = diag.stop()!;
+        expect(s.dropped, 1);
+        expect(s.attach, greaterThanOrEqualTo(1));
+        expect(s.terminalResets, 1);
+        expect(s.term, isNotNull);
+        expect(s.resizes, greaterThanOrEqualTo(1));
+      });
+
       testWidgets('입력 연결이 끊긴 동안 키로 간 글자를 다시 붙은 IME가 또 보내면 두 번 보냄으로 센다', (tester) async {
         await pumpLive(tester);
         tester.testTextInput.closeConnection();

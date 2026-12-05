@@ -1,5 +1,5 @@
 // 진단 기록: 회사 PC처럼 여기서 재현되지 않는 터미널 문제를 숫자로만 잡는다.
-// 메모리에만 세고 파일에 쓰지 않는다. 글자·출력 내용은 담지 않는다.
+// 메모리에만 세고 파일에 쓰지 않는다. 글자·출력 내용·경로·이름은 담지 않는다.
 // 기록 중이 아니면 훅은 바로 돌아간다.
 
 import 'dart:async';
@@ -7,6 +7,8 @@ import 'dart:io' show ProcessInfo;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
+
+import 'keyboard_layout.dart';
 
 /// 요약 첫 줄의 환경.
 class DiagEnv {
@@ -31,6 +33,29 @@ class DiagSummary {
   int rowJump = 0;
   int cursorHidden = 0;
   int sizeMismatch = 0;
+  final keyboards = <String>[];
+  int displays = 0;
+  int dprChanges = 0;
+  String? term;
+  int resizes = 0;
+  int shrinks = 0;
+  int shrinkChars = 0;
+  int attach = 0;
+  int detach = 0;
+  int dropped = 0;
+  int updates = 0;
+  int composingMid = 0;
+  int composingMulti = 0;
+  int caretNotEnd = 0;
+  int atEdge = 0;
+  final echoMs = <int>[];
+  int clears = 0;
+  int clearsComposing = 0;
+  int syncs = 0;
+  int syncsComposing = 0;
+  int terminalResets = 0;
+  int stalls = 0;
+  int? maxStallMs;
   int frames = 0;
   int slowFrames = 0;
   int maxFrameMs = 0;
@@ -43,15 +68,29 @@ class DiagSummary {
     final t = '${two(elapsed.inMinutes)}:${two(elapsed.inSeconds % 60)}';
     final max = frames == 0 ? '-' : '${maxFrameMs}ms';
     final mem = memStartMb == null ? '-' : '$memStartMb→$memMaxMb→${memEndMb}MB';
+    final kb = keyboards.isEmpty ? '-' : keyboards.join('/');
+    final stall = maxStallMs == null ? '-' : '${maxStallMs}ms';
     return [
       'pitwall diag ${env.appVersion} · ${env.os} · dpr ${env.dpr} · ${env.locale} · $t',
+      'keyboard $kb · displays $displays · dpr-changes $dprChanges · term ${term ?? '-'} · resizes $resizes',
       'ime commits $commits · chars $chars · double-send $doubleSend · diverged $diverged',
+      'ime shrink $shrinks ($shrinkChars chars) · attach $attach · detach $detach · dropped $dropped',
+      'ime updates $updates · composing-mid $composingMid · composing-multi $composingMulti · caret-not-end $caretNotEnd',
       'backspace pty $bsPty · ime $bsIme',
-      'composing row-jump $rowJump · cursor-hidden $cursorHidden',
+      'composing row-jump $rowJump · cursor-hidden $cursorHidden · at-edge $atEdge',
+      'echo ${_echo()} (n ${echoMs.length})',
+      'output clear $clears (composing $clearsComposing) · sync $syncs (composing $syncsComposing) · terminal-reset $terminalResets',
       'size-mismatch $sizeMismatch',
-      'frames $frames · slow(>16ms) $slowFrames · max $max',
+      'frames $frames · slow(>16ms) $slowFrames · max $max · stall max $stall (>100ms $stalls)',
       'memory $mem',
     ].join('\n');
+  }
+
+  String _echo() {
+    if (echoMs.isEmpty) return '-';
+    final l = [...echoMs]..sort();
+    int at(double q) => l[((l.length - 1) * q).round()];
+    return 'p50 ${at(0.5)}ms · p95 ${at(0.95)}ms';
   }
 }
 
@@ -61,8 +100,14 @@ class DiagRecorder extends ChangeNotifier {
     void Function(TimingsCallback)? addTimings,
     void Function(TimingsCallback)? removeTimings,
     int Function()? rss,
+    String Function()? keyboard,
+    int Function()? displays,
+    double Function()? viewDpr,
     this.memoryEvery = const Duration(seconds: 5),
   }) : _clock = clock ?? DateTime.now,
+       _keyboard = keyboard ?? keyboardLayout,
+       _displays = displays ?? (() => PlatformDispatcher.instance.displays.length),
+       _viewDpr = viewDpr ?? (() => PlatformDispatcher.instance.views.firstOrNull?.devicePixelRatio ?? 0),
        _addTimings = addTimings ?? ((c) => SchedulerBinding.instance.addTimingsCallback(c)),
        _removeTimings = removeTimings ?? ((c) => SchedulerBinding.instance.removeTimingsCallback(c)),
        _rss = rss ?? (() => ProcessInfo.currentRss);
@@ -71,8 +116,15 @@ class DiagRecorder extends ChangeNotifier {
   final void Function(TimingsCallback) _addTimings;
   final void Function(TimingsCallback) _removeTimings;
   final int Function() _rss;
+  final String Function() _keyboard;
+  final int Function() _displays;
+  final double Function() _viewDpr;
   final Duration memoryEvery;
   Timer? _memTimer;
+  Timer? _stallTimer;
+  DateTime? _lastTick;
+  double? _dpr;
+  DateTime? _sentAt;
   DateTime? _startedAt;
   DiagSummary? _s;
   String? _lastKey;
@@ -81,6 +133,10 @@ class DiagRecorder extends ChangeNotifier {
 
   static const _doubleSendWindow = Duration(milliseconds: 300);
   static const _slowFrame = Duration(milliseconds: 16);
+  static const _stallEvery = Duration(milliseconds: 250);
+  static const _stallOver = 100;
+  static const _echoMax = Duration(seconds: 2);
+  static const _echoKeep = 5000;
 
   bool get active => _s != null;
 
@@ -96,10 +152,40 @@ class DiagRecorder extends ChangeNotifier {
     _lastKey = null;
     _lastKeyAt = null;
     _composingRow = null;
+    _sentAt = null;
+    _dpr = null;
+    _s!.displays = _displays();
     _addTimings(_onTimings);
-    memory(_rss());
-    _memTimer = Timer.periodic(memoryEvery, (_) => memory(_rss()));
+    _sample();
+    _memTimer = Timer.periodic(memoryEvery, (_) => _sample());
+    _lastTick = _clock();
+    _stallTimer = Timer.periodic(_stallEvery, (_) => _tick());
     notifyListeners();
+  }
+
+  /// 몇 초마다: 메모리, 키보드 배열, 배율.
+  void _sample() {
+    final s = _s;
+    if (s == null) return;
+    memory(_rss());
+    final kb = _keyboard();
+    if (kb.isNotEmpty && !s.keyboards.contains(kb)) s.keyboards.add(kb);
+    final dpr = _viewDpr();
+    final last = _dpr;
+    if (last != null && dpr != last) s.dprChanges++;
+    _dpr = dpr;
+  }
+
+  /// 250ms 타이머가 얼마나 늦게 깼는지: 앱이 멈칫한 시간.
+  void _tick() {
+    final s = _s;
+    final last = _lastTick;
+    final now = _clock();
+    _lastTick = now;
+    if (s == null || last == null) return;
+    final lag = now.difference(last).inMilliseconds - _stallEvery.inMilliseconds;
+    if (lag > _stallOver) s.stalls++;
+    if (lag > (s.maxStallMs ?? -1)) s.maxStallMs = lag < 0 ? 0 : lag;
   }
 
   void _onTimings(List<FrameTiming> timings) {
@@ -115,7 +201,9 @@ class DiagRecorder extends ChangeNotifier {
     _removeTimings(_onTimings);
     _memTimer?.cancel();
     _memTimer = null;
-    memory(_rss());
+    _stallTimer?.cancel();
+    _stallTimer = null;
+    _sample();
     s.elapsed = elapsed;
     _s = null;
     _startedAt = null;
@@ -154,9 +242,11 @@ class DiagRecorder extends ChangeNotifier {
   }
 
   /// 조합 글자를 그린 프레임. 조합 하나 안에서 행이 바뀌면 줄 튐.
-  void composingFrame({required bool cursorVisible, required int cursorRow}) {
+  /// [cursorCol]이 줄 끝 두 칸 안이면 넓은 글자가 다음 줄로 넘어갈 자리다.
+  void composingFrame({required bool cursorVisible, required int cursorRow, int cursorCol = 0, int cols = 0}) {
     final s = _s;
     if (s == null) return;
+    if (cols > 0 && cursorCol >= cols - 2) s.atEdge++;
     final first = _composingRow;
     if (first == null) {
       _composingRow = cursorRow;
@@ -170,6 +260,82 @@ class DiagRecorder extends ChangeNotifier {
 
   /// 화면 크기와 서버에 알린 크기가 한동안 어긋났다.
   void sizeMismatch() => _s?.sizeMismatch++;
+
+  /// 엔진 입력 버퍼가 이미 보낸 글자를 [chars]자 지웠다(앞부분부터 같은 데까지).
+  void imeShrink(int chars) {
+    final s = _s;
+    if (s == null) return;
+    s.shrinks++;
+    s.shrinkChars += chars;
+  }
+
+  void imeAttach() => _s?.attach++;
+  void imeDetach() => _s?.detach++;
+
+  /// 엔진이 입력 연결을 끊었다.
+  void imeDropped() => _s?.dropped++;
+
+  /// 엔진이 보낸 입력 버퍼 값 하나의 모양.
+  void imeValue({required bool composingMid, required bool composingMulti, required bool caretNotEnd}) {
+    final s = _s;
+    if (s == null) return;
+    s.updates++;
+    if (composingMid) s.composingMid++;
+    if (composingMulti) s.composingMulti++;
+    if (caretNotEnd) s.caretNotEnd++;
+  }
+
+  /// PTY로 무언가 보냈다. 답이 오기 전 다음 보냄은 처음 시각을 지우지 않는다.
+  void inputSent() {
+    if (_s == null) return;
+    _sentAt ??= _clock();
+  }
+
+  /// PTY 출력 조각. 보낸 뒤 첫 출력까지 시간(echo)과 화면 지우기·동기화 시작을 센다. 내용은 남기지 않는다.
+  void output(Uint8List data, {required bool composing}) {
+    final s = _s;
+    if (s == null) return;
+    final at = _sentAt;
+    if (at != null) {
+      _sentAt = null;
+      final d = _clock().difference(at);
+      if (d <= _echoMax && s.echoMs.length < _echoKeep) s.echoMs.add(d.inMilliseconds);
+    }
+    final clears = _count(data, _clear);
+    final syncs = _count(data, _syncOn);
+    s.clears += clears;
+    s.syncs += syncs;
+    if (composing) {
+      s.clearsComposing += clears;
+      s.syncsComposing += syncs;
+    }
+  }
+
+  static const _clear = [0x1b, 0x5b, 0x32, 0x4a]; // ESC [ 2 J
+  static const _syncOn = [0x1b, 0x5b, 0x3f, 0x32, 0x30, 0x32, 0x36, 0x68]; // ESC [ ? 2 0 2 6 h
+
+  static int _count(Uint8List data, List<int> pat) {
+    var n = 0;
+    outer:
+    for (var i = 0; i + pat.length <= data.length; i++) {
+      for (var j = 0; j < pat.length; j++) {
+        if (data[i + j] != pat[j]) continue outer;
+      }
+      n++;
+    }
+    return n;
+  }
+
+  /// 터미널을 지우고 새로 받았다(다시 연결 등).
+  void terminalReset() => _s?.terminalResets++;
+
+  /// 화면이 정한 터미널 크기.
+  void terminalSize(int cols, int rows) {
+    final s = _s;
+    if (s == null) return;
+    s.resizes++;
+    s.term = '${cols}x$rows';
+  }
 
   void frame(Duration total) {
     final s = _s;

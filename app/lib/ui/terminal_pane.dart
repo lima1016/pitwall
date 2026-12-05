@@ -133,13 +133,17 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     terminal.onOutput = (data) {
       if (widget.readOnly) return;
       if (data == '\x7f') diag.backspace(toPty: true);
+      diag.inputSent();
       widget.hub.input(widget.tag, data);
     };
     terminal.onResize = (cols, rows, _, _) {
       if (_ownResize) return; // 다시 그리기용 크기 변경은 화면 크기가 아니다.
       _viewSize = (cols, rows);
       if (!_replaying) _sendSize(cols, rows);
-      if (diag.active) _watchSize();
+      if (diag.active) {
+        diag.terminalSize(cols, rows);
+        _watchSize();
+      }
     };
     _terminal = terminal;
     _viewKey = GlobalKey<TerminalViewState>();
@@ -158,7 +162,9 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   @override
   void write(Uint8List data) {
     _decoder.add(data);
-    if (diag.active && _composing != null) _diagComposingSoon();
+    if (!diag.active) return;
+    diag.output(data, composing: _composing != null);
+    if (_composing != null) _diagComposingSoon();
   }
 
   /// 지난 출력을 그때 크기로 다시 그리는 중. 이동안 크기를 서버에 보내지 않는다.
@@ -204,6 +210,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   @override
   void reset() {
     if (!mounted) return;
+    diag.terminalReset();
     setState(_newTerminal);
     // 새 터미널도 지금 크기를 서버에 알린다 (첫 레이아웃 뒤).
     WidgetsBinding.instance.addPostFrameCallback((_) => _reportSize());
@@ -335,6 +342,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       ),
     );
     _connection = connection;
+    diag.imeAttach();
     connection.show();
     connection.setEditingState(_value);
     WidgetsBinding.instance.addPostFrameCallback((_) => _updateImeRect());
@@ -343,7 +351,10 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   void _closeInput() {
     final c = _connection;
     _connection = null;
-    if (c != null && c.attached) c.close();
+    if (c != null && c.attached) {
+      diag.imeDetach();
+      c.close();
+    }
     _setComposing(null);
   }
 
@@ -369,7 +380,12 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _diagComposingScheduled = false;
       if (!mounted || _composing == null) return;
-      diag.composingFrame(cursorVisible: _terminal.cursorVisibleMode, cursorRow: _terminal.buffer.absoluteCursorY);
+      diag.composingFrame(
+        cursorVisible: _terminal.cursorVisibleMode,
+        cursorRow: _terminal.buffer.absoluteCursorY,
+        cursorCol: _terminal.buffer.cursorX,
+        cols: _terminal.viewWidth,
+      );
     });
   }
 
@@ -510,6 +526,14 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     final isComposing = composing.isValid && !composing.isCollapsed && composing.end <= text.length;
     // 조합이 끝난 글자만 보낸다. 조합 중인 부분은 커서 자리에 그리기만 한다.
     final committed = isComposing ? text.replaceRange(composing.start, composing.end, '') : text;
+    if (diag.active) {
+      final sel = value.selection;
+      diag.imeValue(
+        composingMid: isComposing && composing.end != text.length,
+        composingMulti: isComposing && composing.end - composing.start > 1,
+        caretNotEnd: sel.isValid && (!sel.isCollapsed || sel.extentOffset != text.length),
+      );
+    }
     final from = _resetFrom;
     if (from != null && !committed.startsWith(from)) {
       // 엔진이 비우기를 적용했다. 이 값은 빈 버퍼부터 다시 쌓인 것이다.
@@ -519,6 +543,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     // 지난번 보낸 것과 같은 앞부분 뒤만 새 글자다. 엔진이 지운 것(짧아짐)은 보낼 게 없다.
     final same = _commonPrefix(_sent, committed);
     final fresh = committed.substring(same);
+    if (same < _sent.length) diag.imeShrink(_sent.length - same);
     if (fresh.isNotEmpty) {
       if (same < _sent.length) diag.imeDiverged(_sent.length - same);
       diag.imeCommit(fresh);
@@ -554,6 +579,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
 
   @override
   void connectionClosed() {
+    diag.imeDropped();
     _connection = null;
     _setComposing(null);
   }
