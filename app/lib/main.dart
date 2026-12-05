@@ -128,7 +128,7 @@ class PitwallApp extends StatelessWidget {
   });
   final BoardController controller;
 
-  /// 창 명령(끌기·창 버튼). 없으면(테스트) 상단 바에 창 버튼이 없다.
+  /// 창 명령(끌기·창 버튼). 없으면(테스트) 창 버튼 줄과 끌기가 없다.
   final WindowChrome? chrome;
   final ThemeController theme;
 
@@ -160,12 +160,22 @@ class PitwallApp extends StatelessWidget {
         // 뼈대(사이드바)는 `controller.shell`만 듣는다: 세션의 활동 글자만 바뀐 갱신(작업 중 hook 대부분)에는
         // 다시 빌드하지 않는다. 가운데 영역도 `controller.content`만 듣고, 활동 줄·시간 글자는 그 작은 위젯
         // (`LiveSession`)만 다시 그린다. 터미널·보드 전체가 hook마다 다시 빌드되지 않는다 (DESIGN.md M6.7).
-        // 사이드바 접기(8.1 "사이드바 접기")는 `tree`가 기억한다. 없으면(테스트) 늘 펼침, 상단 바 버튼도 없다.
+        // 사이드바 접기(8.1 "사이드바 접기")는 `tree`가 기억한다. 없으면(테스트) 늘 펼침, 접기 버튼도 없다.
+        // 대화상자는 MaterialApp 안쪽 context로 연다(사이드바 빌더의 context).
+        void openSettings(BuildContext context) => showSettingsDialog(
+          context,
+          controller: controller,
+          theme: theme,
+          language: language,
+          supervisor: supervisor,
+          update: update,
+          settings: settings,
+        );
         final tree = this.tree;
         Widget body = ListenableBuilder(
           listenable: Listenable.merge([controller.shell, ?tree]),
           builder: (context, _) {
-            // 사이드바·가운데·상단 바·펫은 각자 RepaintBoundary 안에 둔다: 한쪽이 움직여도(펫 프레임,
+            // 사이드바·가운데·창 버튼 줄·펫은 각자 RepaintBoundary 안에 둔다: 한쪽이 움직여도(펫 프레임,
             // 인박스 시간 글자) 다른 쪽 글자를 다시 칠하지 않는다 (DESIGN.md 13장 2026-12-01 "앱 성능 2차").
             // Jira 화면이 열려 있는 동안만 Jira 화면 상태를 두고 사이드바(Jira 메뉴)와 가운데에 같이 준다
             // (DESIGN.md M6.5-J3 사이드바 하나).
@@ -178,20 +188,48 @@ class PitwallApp extends StatelessWidget {
                     builder: (context, _) => MainArea(controller: controller, jira: jira),
                   ),
                 );
+                // 상단 바가 없다 (8장 "상단 바 없음", 2026-12-05): 사이드바가 창 높이 전체를 쓰고 맨 위에 로고·세션 수 칩,
+                // 접으면 좁은 띠. 창 버튼·업데이트 알약은 가운데 영역 위 줄.
+                final collapsed = tree?.collapsed ?? false;
                 return Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (!(tree?.collapsed ?? false))
-                      RepaintBoundary(
-                        child: Sidebar(
-                          controller: controller,
-                          tree: tree,
-                          jira: jira,
-                          onOpenPanels: (id) => openProjectPanels(context, controller, id),
-                        ),
-                      ),
+                    RepaintBoundary(
+                      child: collapsed
+                          ? SidebarRail(
+                              controller: controller,
+                              chrome: chrome,
+                              onOpenSettings: () => openSettings(context),
+                              onExpand: tree?.toggleCollapsed,
+                            )
+                          : Sidebar(
+                              controller: controller,
+                              tree: tree,
+                              jira: jira,
+                              onOpenPanels: (id) => openProjectPanels(context, controller, id),
+                              header: SidebarHeader(
+                                controller: controller,
+                                chrome: chrome,
+                                onOpenSettings: () => openSettings(context),
+                                onCollapse: tree?.toggleCollapsed,
+                              ),
+                            ),
+                    ),
                     Expanded(
-                      child: sup == null ? main : LaunchGate(supervisor: sup, onRetry: controller.retry, child: main),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          ListenableBuilder(
+                            listenable: Listenable.merge([?update]),
+                            builder: (context, _) => RepaintBoundary(
+                              child: WindowStrip(controller: controller, chrome: chrome, update: update),
+                            ),
+                          ),
+                          Expanded(
+                            child: sup == null ? main : LaunchGate(supervisor: sup, onRetry: controller.retry, child: main),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 );
@@ -213,34 +251,6 @@ class PitwallApp extends StatelessWidget {
             ),
           );
         }
-        // 상단 바가 창 맨 위 전체 폭을 맡고, 사이드바·가운데·펫은 그 아래다 (8.1 "M6.0 UI 개편").
-        body = Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            ListenableBuilder(
-              listenable: Listenable.merge([controller.shell, ?update, ?tree]),
-              builder: (context, _) => RepaintBoundary(
-                child: AppTopBar(
-                  controller: controller,
-                  chrome: chrome,
-                  update: update,
-                  sidebarCollapsed: tree?.collapsed ?? false,
-                  onToggleSidebar: tree?.toggleCollapsed,
-                  onOpenSettings: () => showSettingsDialog(
-                    context,
-                    controller: controller,
-                    theme: theme,
-                    language: language,
-                    supervisor: supervisor,
-                    update: update,
-                    settings: settings,
-                  ),
-                ),
-              ),
-            ),
-            Expanded(child: body),
-          ],
-        );
         if (sup != null) body = ExitGuard(supervisor: sup, child: body);
         return MaterialApp(
           title: L.appName,

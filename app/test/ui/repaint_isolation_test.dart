@@ -14,7 +14,6 @@ import 'package:pitwall_app/ui/board_view.dart' show MainArea;
 import 'package:pitwall_app/ui/common.dart';
 import 'package:pitwall_app/ui/session_card.dart' show SessionCard;
 import 'package:pitwall_app/ui/sidebar.dart';
-import 'package:pitwall_app/ui/top_bar.dart';
 
 import '../pet/pet_widget_test.dart' show MemoryStore;
 import '../widget_test.dart' show FakeController, projects, session;
@@ -40,7 +39,7 @@ bool contains(RenderObject ancestor, RenderObject child) {
 RenderObject ro(WidgetTester tester, Finder f) => tester.renderObject(f.first);
 
 void main() {
-  testWidgets('펫·고리·사이드바·상단 바·가운데 영역은 서로 다른 칠하기 범위', (tester) async {
+  testWidgets('펫·고리·사이드바·가운데 영역은 서로 다른 칠하기 범위', (tester) async {
     tester.view.physicalSize = const Size(1400, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -59,8 +58,8 @@ void main() {
     final spinner = ro(tester, find.descendant(of: find.byType(RunSpinner), matching: find.byType(CustomPaint)));
     final sidebar = ro(tester, find.byType(Sidebar));
     final main = ro(tester, find.byType(MainArea));
-    final top = ro(tester, find.byType(AppTopBar));
-    final others = {'sidebar': sidebar, 'main': main, 'top': top};
+    // 상단 바는 없다(2026-12-05): 세션 수 칩은 사이드바 머리(사이드바 칠하기 범위) 안.
+    final others = {'sidebar': sidebar, 'main': main};
 
     for (final MapEntry(:key, :value) in others.entries) {
       expect(contains(boundaryOf(petFig), value), isFalse, reason: '펫이 움직여도 $key는 다시 칠하지 않는다');
@@ -68,7 +67,6 @@ void main() {
     }
     expect(contains(boundaryOf(sidebar), main), isFalse, reason: '사이드바 1초 시계가 가운데를 칠하지 않는다');
     expect(contains(boundaryOf(main), sidebar), isFalse);
-    expect(contains(boundaryOf(top), main), isFalse);
     // 고리 경계는 고리만 담는다(옆 카드 제목을 다시 칠하지 않는다).
     final label = ro(tester, find.descendant(of: find.byType(SessionCard), matching: find.byType(Text)));
     expect(contains(boundaryOf(spinner), label), isFalse);

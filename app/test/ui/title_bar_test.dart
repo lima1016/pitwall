@@ -39,14 +39,19 @@ void main() {
     return (calls, chrome);
   }
 
-  testWidgets('상단 바가 창 맨 위 전체 폭(44px)이고 사이드바는 그 아래', (tester) async {
+  testWidgets('상단 바가 없다: 사이드바는 창 맨 위부터, 창 버튼 줄(32px)은 가운데 영역 위만', (tester) async {
     await pump(tester);
-    final bar = tester.getRect(find.byType(TitleBar));
-    expect(bar.topLeft, Offset.zero);
-    expect(bar.width, 1400);
-    expect(bar.height, TitleBar.height);
-    expect(TitleBar.height, 44);
-    expect(tester.getRect(find.byType(Sidebar)).top, TitleBar.height);
+    final side = tester.getRect(find.byType(Sidebar));
+    expect(side.topLeft, Offset.zero);
+    expect(side.height, 900);
+    final strip = tester.getRect(find.byKey(const ValueKey('window-strip')));
+    expect(strip.top, 0);
+    expect(strip.left, side.right);
+    expect(strip.right, 1400);
+    expect(strip.height, WindowStripMetrics.height);
+    expect(WindowStripMetrics.height, 32);
+    // 로고는 사이드바 머리에 있다.
+    expect(side.contains(tester.getCenter(find.byKey(const ValueKey('titlebar-brand')))), isTrue);
   });
 
   testWidgets('창 버튼: 최소화, 최대화, 닫기 → 런너 명령 하나씩', (tester) async {
@@ -110,7 +115,8 @@ void main() {
     addTearDown(c.dispose);
     c.debugSet(status: ConnectionStatus.open);
     await tester.pumpWidget(PitwallApp(controller: c, theme: ThemeController(SettingsStore(null))));
-    expect(find.byType(TitleBar), findsOneWidget);
+    expect(find.byKey(const ValueKey('window-strip')), findsNothing, reason: '업데이트 알약도 없으면 줄 자체가 없다');
     expect(find.byKey(const ValueKey('window-close')), findsNothing);
+    expect(find.byKey(const ValueKey('titlebar-brand')), findsOneWidget);
   });
 }
