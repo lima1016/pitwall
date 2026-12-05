@@ -21,6 +21,7 @@ pub mod pty;
 pub mod restore;
 pub mod session;
 pub mod term_modes;
+pub mod term_screen;
 
 /// pitwall 버전 (Cargo 패키지 버전).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

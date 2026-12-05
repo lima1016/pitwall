@@ -1,5 +1,5 @@
-//! owned 세션 PTY (DESIGN.md 4.5). 출력은 해석하지 않고 바이트 그대로 넘긴다.
-//! 예외: 링버퍼에서 밀려나는 출력의 터미널 모드 시퀀스만 훑어 다시 붙을 때 되살린다 ([`crate::term_modes`]).
+//! owned 세션 PTY (DESIGN.md 4.5). 출력은 바이트 그대로 넘긴다.
+//! 다시 붙는 터미널을 위해 서버도 화면을 그려 둔다 ([`crate::term_screen`]). 출력 원본은 보관하지 않는다.
 //! 세션 상태는 여기서 판단하지 않는다. 상태는 hook으로만 받는다.
 
 use std::collections::{HashMap, VecDeque};
@@ -13,7 +13,7 @@ use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_s
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
-use crate::term_modes::ModeTracker;
+use crate::term_screen::TermScreen;
 
 /// spawn한 프로세스에 심는 환경 변수. `pitwall hook`이 읽어서 서버로 보낸다.
 pub const SESSION_TAG_ENV: &str = "PITWALL_SESSION_TAG";
@@ -21,9 +21,9 @@ pub const SESSION_TAG_ENV: &str = "PITWALL_SESSION_TAG";
 /// 전역 hook으로 실행된 `pitwall hook`은 이 값과 tag가 있으면 서버가 어차피 버릴 이벤트이므로
 /// 아무것도 보내지 않고 끝낸다. 부모 환경에서 물려받은 값은 spawn 때 늘 지운다.
 pub const SESSION_HOOKS_ENV: &str = "PITWALL_SESSION_HOOKS";
-/// 세션마다 보관하는 최근 출력 크기.
-pub const RING_CAPACITY: usize = 256 * 1024;
-/// 끝난 PTY(마지막 화면용 링버퍼)를 몇 개까지 남길지 (DESIGN.md M6.7). 오래된 것부터 지운다.
+/// 한 연결이 못 보낸 출력이 이보다 많으면 버리고 그려 둔 화면을 다시 보낸다 (DESIGN.md 6.2).
+pub const RESYNC_BEHIND: usize = 256 * 1024;
+/// 끝난 PTY(마지막 화면)를 몇 개까지 남길지 (DESIGN.md M6.7). 오래된 것부터 지운다.
 pub const KEEP_EXITED: usize = 16;
 /// 실시간 출력 채널 크기 (조각 수). 이보다 밀린 구독자는 중간 출력을 놓친다.
 const LIVE_CAPACITY: usize = 1024;
@@ -83,118 +83,61 @@ pub struct SizeMark {
     pub rows: u16,
 }
 
-/// 최근 `cap` 바이트만 남기는 버퍼.
-#[derive(Debug)]
-pub struct RingBuffer {
-    buf: VecDeque<u8>,
-    cap: usize,
-    /// 밀려난 출력으로 본 "버퍼 맨 앞 시점"의 터미널 모드.
-    start_modes: ModeTracker,
-    /// 지금까지 넣은 바이트 수. 버퍼 맨 앞의 절대 위치는 `end - buf.len()`.
-    end: u64,
-    /// 크기가 바뀐 절대 위치와 크기. 버퍼 맨 앞보다 앞선 것은 맨 마지막 하나만 남긴다.
-    sizes: VecDeque<(u64, u16, u16)>,
+/// 다시 붙는 터미널에 그려 줄 화면. 프로세스가 끝나고 출력이 다 오면 바이트로 굳힌다.
+enum Screen {
+    Live(Box<TermScreen>),
+    Done {
+        snapshot: Vec<u8>,
+        cols: u16,
+        rows: u16,
+    },
 }
 
-impl RingBuffer {
-    pub fn new(cap: usize) -> Self {
-        RingBuffer {
-            buf: VecDeque::with_capacity(cap.min(64 * 1024)),
-            cap,
-            start_modes: ModeTracker::default(),
-            end: 0,
-            sizes: VecDeque::new(),
+impl Screen {
+    /// 다시 그릴 바이트와 그 크기 표시(맨 앞 하나).
+    fn snapshot(&self) -> (Vec<u8>, Vec<SizeMark>) {
+        let (bytes, cols, rows) = match self {
+            Screen::Live(s) => {
+                let (cols, rows) = s.size();
+                (s.snapshot(), cols, rows)
+            }
+            Screen::Done {
+                snapshot,
+                cols,
+                rows,
+            } => (snapshot.clone(), *cols, *rows),
+        };
+        (
+            bytes,
+            vec![SizeMark {
+                offset: 0,
+                cols,
+                rows,
+            }],
+        )
+    }
+
+    /// 보관 중인 바이트(대략): 남긴 줄 + 화면 칸 수, 또는 굳힌 바이트.
+    fn kept_bytes(&self) -> usize {
+        match self {
+            Screen::Live(s) => {
+                let (cols, rows) = s.size();
+                s.history_bytes() + usize::from(cols) * usize::from(rows)
+            }
+            Screen::Done { snapshot, .. } => snapshot.len(),
         }
     }
 
-    /// 여기부터의 출력은 `cols`×`rows`로 그린 것이다. 마지막 크기와 같으면 남기지 않는다.
-    pub fn mark_size(&mut self, cols: u16, rows: u16) {
-        if self
-            .sizes
-            .back()
-            .is_some_and(|&(_, c, r)| (c, r) == (cols, rows))
-        {
-            return;
+    /// 해석기를 버리고 지금 화면을 바이트로 굳힌다.
+    fn freeze(&mut self) {
+        if let Screen::Live(s) = self {
+            let (cols, rows) = s.size();
+            *self = Screen::Done {
+                snapshot: s.snapshot(),
+                cols,
+                rows,
+            };
         }
-        // 같은 위치에서 또 바뀌었으면 앞의 것은 그린 출력이 없다.
-        if self.sizes.back().is_some_and(|&(at, _, _)| at == self.end) {
-            self.sizes.pop_back();
-        }
-        self.sizes.push_back((self.end, cols, rows));
-    }
-
-    fn start(&self) -> u64 {
-        self.end - self.buf.len() as u64
-    }
-
-    /// 버퍼 맨 앞보다 앞선 크기는 맨 마지막 하나만 남긴다 (그게 맨 앞 시점의 크기다).
-    fn prune_sizes(&mut self) {
-        let start = self.start();
-        while self.sizes.len() > 1 && self.sizes[1].0 <= start {
-            self.sizes.pop_front();
-        }
-    }
-
-    pub fn push(&mut self, data: &[u8]) {
-        self.end += data.len() as u64;
-        self.push_bytes(data);
-        self.prune_sizes();
-    }
-
-    fn push_bytes(&mut self, data: &[u8]) {
-        let (dropped_new, data) = data.split_at(data.len().saturating_sub(self.cap));
-        let overflow = (self.buf.len() + data.len()).saturating_sub(self.cap);
-        if overflow > 0 {
-            // 밀려나는 순서대로: 있던 바이트의 앞쪽, 그다음 이번 조각에서 바로 버려지는 앞쪽.
-            let (a, b) = self.buf.as_slices();
-            let from_a = overflow.min(a.len());
-            self.start_modes.feed(&a[..from_a]);
-            self.start_modes.feed(&b[..overflow - from_a]);
-        }
-        self.buf.drain(..overflow);
-        self.start_modes.feed(dropped_new);
-        self.buf.extend(data);
-    }
-
-    pub fn snapshot(&self) -> Vec<u8> {
-        self.buf.iter().copied().collect()
-    }
-
-    /// 다시 붙는 터미널에 보낼 내용: 버퍼 맨 앞 시점의 모드를 되살리는 시퀀스 + [`snapshot`](Self::snapshot).
-    /// 대체 화면·마우스 보고를 켠 시퀀스가 밀려나도 다시 붙은 터미널이 같은 모드로 그린다.
-    pub fn replay(&self) -> Vec<u8> {
-        self.replay_with_sizes().0
-    }
-
-    /// [`replay`](Self::replay)와 그 안에서 크기가 바뀐 곳. 첫 표시는 맨 앞(0) 시점의 크기다.
-    /// 다시 붙는 터미널이 지난 출력을 그때 크기로 그리게 한다. 지금 크기로만 그리면 크기가 바뀔 때마다
-    /// 다시 그린 화면이 스크롤백에 겹쳐 쌓인다.
-    pub fn replay_with_sizes(&self) -> (Vec<u8>, Vec<SizeMark>) {
-        let mut out = self.start_modes.restore_sequence();
-        let prefix = out.len();
-        out.extend(self.buf.iter().copied());
-        let start = self.start();
-        let sizes = self
-            .sizes
-            .iter()
-            .map(|&(at, cols, rows)| {
-                let offset = if at <= start {
-                    0
-                } else {
-                    prefix + (at - start) as usize
-                };
-                SizeMark { offset, cols, rows }
-            })
-            .collect();
-        (out, sizes)
-    }
-
-    pub fn len(&self) -> usize {
-        self.buf.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.buf.is_empty()
     }
 }
 
@@ -228,16 +171,17 @@ pub enum PtyError {
 /// 프로세스가 끝나면 한 번 불린다. 인자는 exit code 0 여부.
 pub type ExitCallback = Box<dyn FnOnce(bool) + Send>;
 
-/// attach 결과: 지금까지의 출력과, 그 뒤 출력을 받을 구독. 둘 사이에 빠지거나 겹치는 바이트가 없다.
+/// attach 결과: 지금까지 그려 둔 화면과, 그 뒤 출력을 받을 구독. 둘 사이에 빠지거나 겹치는 출력이 없다.
 pub struct Attachment {
+    /// 새 터미널에 그리면 지금 화면이 되는 바이트 ([`TermScreen::snapshot`]).
     pub backlog: Vec<u8>,
-    /// `backlog` 안에서 터미널 크기가 바뀐 곳.
+    /// `backlog`를 그릴 크기. 맨 앞(0) 하나다.
     pub sizes: Vec<SizeMark>,
     pub live: broadcast::Receiver<Arc<[u8]>>,
 }
 
 struct Output {
-    ring: RingBuffer,
+    screen: Screen,
     tx: broadcast::Sender<Arc<[u8]>>,
 }
 
@@ -264,11 +208,11 @@ impl Pty {
 pub struct PtyStats {
     pub live: usize,
     pub exited: usize,
-    /// 보관 중인 링버퍼 바이트 합계.
+    /// 보관 중인 화면 바이트 합계(남긴 줄 + 화면 칸 수, 끝난 것은 굳힌 바이트). 이름은 API 호환으로 둔다.
     pub ring_bytes: usize,
 }
 
-/// tag별 PTY 목록. 끝난 프로세스도 링버퍼는 남겨 둔다 (마지막 화면 복원용).
+/// tag별 PTY 목록. 끝난 프로세스도 마지막 화면은 남겨 둔다.
 /// 끝난 것은 최근 `keep_exited`개까지만 두고, 세션을 지우면 같이 지운다 (DESIGN.md M6.7).
 pub struct PtyManager {
     shared: Arc<Shared>,
@@ -349,10 +293,9 @@ impl PtyManager {
             }
         };
         let (tx, _) = broadcast::channel(LIVE_CAPACITY);
-        let mut ring = RingBuffer::new(RING_CAPACITY);
-        ring.mark_size(spec.cols, spec.rows);
+        let screen = Screen::Live(Box::new(TermScreen::new(spec.cols, spec.rows)));
         let pty = Arc::new(Pty {
-            output: Mutex::new(Output { ring, tx }),
+            output: Mutex::new(Output { screen, tx }),
             master: Mutex::new(Some(pair.master)),
             input: Mutex::new(Some(start_writer(writer))),
             killer: Mutex::new(child.clone_killer()),
@@ -395,7 +338,7 @@ impl PtyManager {
         lock(&self.shared.ptys).len()
     }
 
-    /// 살아 있는/끝난 PTY 수와 링버퍼 합계 (대시보드 pitwall 상태, M6.9).
+    /// 살아 있는/끝난 PTY 수와 보관 화면 바이트 합계 (대시보드 pitwall 상태, M6.9).
     /// 끝난 것은 `Pty::exited`(master가 닫힘)로 센다(`remove`와 같은 기준).
     pub fn stats(&self) -> PtyStats {
         let ptys = lock(&self.shared.ptys);
@@ -406,7 +349,7 @@ impl PtyManager {
             } else {
                 s.live += 1;
             }
-            s.ring_bytes += lock(&pty.output).ring.len();
+            s.ring_bytes += lock(&pty.output).screen.kept_bytes();
         }
         s
     }
@@ -431,7 +374,7 @@ impl PtyManager {
     pub fn attach(&self, tag: Uuid) -> Result<Attachment, PtyError> {
         let pty = self.get(tag)?;
         let out = lock(&pty.output);
-        let (backlog, sizes) = out.ring.replay_with_sizes();
+        let (backlog, sizes) = out.screen.snapshot();
         Ok(Attachment {
             backlog,
             sizes,
@@ -451,7 +394,7 @@ impl PtyManager {
     }
 
     /// 터미널 크기를 바꾼다. 쓰기와 잠금을 나눠 막힌 입력을 기다리지 않는다.
-    /// 바꾼 크기는 링버퍼에 표시해 다시 붙는 터미널이 그 뒤 출력을 이 크기로 그리게 한다.
+    /// 서버가 그려 둔 화면도 같은 크기로 바꾼다.
     pub fn resize(&self, tag: Uuid, cols: u16, rows: u16) -> Result<(), PtyError> {
         let pty = self.get(tag)?;
         {
@@ -468,7 +411,9 @@ impl PtyManager {
                 .map_err(|e| PtyError::Io(e.to_string()))?;
         }
         // master 잠금을 놓은 뒤 출력 잠금을 잡는다 (두 잠금을 겹쳐 잡지 않는다).
-        lock(&pty.output).ring.mark_size(cols, rows);
+        if let Screen::Live(screen) = &mut lock(&pty.output).screen {
+            screen.resize(cols, rows);
+        }
         Ok(())
     }
 
@@ -503,7 +448,11 @@ fn pump_output(mut reader: Box<dyn Read + Send>, pty: &Pty) {
     let mut first = cfg!(windows);
     loop {
         let n = match reader.read(&mut buf) {
-            Ok(0) | Err(_) => return,
+            Ok(0) | Err(_) => {
+                // 출력이 다 왔다(프로세스가 끝났다). 마지막 화면만 바이트로 남기고 해석기는 버린다.
+                lock(&pty.output).screen.freeze();
+                return;
+            }
             Ok(n) => n,
         };
         let mut chunk = &buf[..n];
@@ -520,7 +469,9 @@ fn pump_output(mut reader: Box<dyn Read + Send>, pty: &Pty) {
             continue;
         }
         let mut out = lock(&pty.output);
-        out.ring.push(chunk);
+        if let Screen::Live(screen) = &mut out.screen {
+            screen.feed(chunk);
+        }
         // 구독자가 없어도 오류가 아니다.
         let _ = out.tx.send(Arc::from(chunk));
     }
@@ -598,130 +549,10 @@ mod tests {
     }
 
     #[test]
-    fn ring_keeps_only_latest_bytes() {
-        let mut r = RingBuffer::new(5);
-        assert!(r.is_empty());
-        r.push(b"abc");
-        r.push(b"defg");
-        assert_eq!(r.snapshot(), b"cdefg");
-        r.push(b"0123456789");
-        assert_eq!(r.snapshot(), b"56789");
-        assert_eq!(r.len(), 5);
-        r.push(b"");
-        assert_eq!(r.snapshot(), b"56789");
-    }
-
-    #[test]
-    fn replay_restores_modes_pushed_out_of_the_ring() {
-        // 대체 화면 시작 시퀀스(사용자가 켠 fullscreen 등)가 길어진 출력에 밀려나도 다시 붙으면 대체 화면·마우스 보고가 켜진다.
-        let mut r = RingBuffer::new(8);
-        r.push(b"\x1b[?1049h\x1b[?1006h");
-        r.push(b"\x1b[?10");
-        r.push(b"00h0123456789");
-        assert_eq!(r.snapshot(), b"23456789");
-        assert_eq!(r.replay(), b"\x1b[?1049h\x1b[?1000h\x1b[?1006h23456789");
-    }
-
-    #[test]
-    fn replay_uses_mode_at_ring_start_not_latest() {
-        // 링버퍼 안에서 켠 모드는 링버퍼가 다시 켜므로 앞에 붙이지 않는다. 안에서 끈 것도 그대로 재생된다.
-        let mut r = RingBuffer::new(16);
-        r.push(b"\x1b[?1049h");
-        assert_eq!(r.replay(), b"\x1b[?1049h", "아직 밀려나지 않았다");
-        r.push(b"abcdefgh\x1b[?1049l");
-        let snapshot = r.snapshot();
-        assert_eq!(
-            r.replay(),
-            [&b"\x1b[?1049h"[..], snapshot.as_slice()].concat()
-        );
-        assert!(r.snapshot().ends_with(b"\x1b[?1049l"));
-    }
-
-    /// 크기 표: 다시 그릴 때 그 크기로 그리도록 바이트 위치와 함께 준다.
-    #[test]
-    fn sizes_are_marked_at_byte_positions() {
-        let mut r = RingBuffer::new(64);
-        r.mark_size(120, 30);
-        r.push(b"aaaa");
-        r.mark_size(120, 41);
-        r.mark_size(120, 41); // 같은 크기는 한 번만
-        r.push(b"bb");
-        r.mark_size(100, 50);
-        let (bytes, sizes) = r.replay_with_sizes();
-        assert_eq!(bytes, b"aaaabb");
-        assert_eq!(
-            sizes,
-            vec![
-                SizeMark {
-                    offset: 0,
-                    cols: 120,
-                    rows: 30
-                },
-                SizeMark {
-                    offset: 4,
-                    cols: 120,
-                    rows: 41
-                },
-                SizeMark {
-                    offset: 6,
-                    cols: 100,
-                    rows: 50
-                },
-            ]
-        );
-    }
-
-    /// 밀려난 구간의 크기는 버리되, 버퍼 맨 앞 시점의 크기는 0 위치로 남긴다. 모드 복원 시퀀스만큼 민다.
-    #[test]
-    fn sizes_follow_the_ring_start_and_mode_prefix() {
-        let mut r = RingBuffer::new(8);
-        r.mark_size(80, 24);
-        r.push(b"\x1b[?1049h");
-        r.mark_size(80, 40);
-        r.push(b"0123");
-        r.mark_size(80, 60);
-        r.push(b"4567");
-        let (bytes, sizes) = r.replay_with_sizes();
-        let prefix = b"\x1b[?1049h".len();
-        assert_eq!(&bytes[..prefix], b"\x1b[?1049h");
-        assert_eq!(&bytes[prefix..], b"01234567");
-        assert_eq!(
-            sizes,
-            vec![
-                SizeMark {
-                    offset: 0,
-                    cols: 80,
-                    rows: 40
-                },
-                SizeMark {
-                    offset: prefix + 4,
-                    cols: 80,
-                    rows: 60
-                },
-            ]
-        );
-        assert_eq!(r.replay(), bytes, "replay는 같은 바이트");
-    }
-
-    #[test]
-    fn replay_without_dropped_modes_is_snapshot() {
-        let mut r = RingBuffer::new(4);
-        r.push(b"\x1b[31mhello");
-        assert_eq!(r.replay(), r.snapshot());
-    }
-
-    #[test]
     fn only_leading_dsr_is_stripped() {
         assert_eq!(strip_startup_dsr(b"\x1b[6nhello"), Some(&b"hello"[..]));
         assert_eq!(strip_startup_dsr(b"\x1b[6n"), Some(&b""[..]));
         assert_eq!(strip_startup_dsr(b"hi\x1b[6n"), None);
-    }
-
-    #[test]
-    fn ring_default_capacity_is_256k() {
-        let mut r = RingBuffer::new(RING_CAPACITY);
-        r.push(&vec![b'x'; RING_CAPACITY + 10]);
-        assert_eq!(r.len(), 256 * 1024);
     }
 
     fn shell(script: &str) -> (PathBuf, Vec<String>) {
@@ -913,7 +744,7 @@ mod tests {
         assert!(!exited.recv_timeout(WAIT).unwrap(), "죽인 프로세스는 실패");
     }
 
-    /// attach는 띄울 때 크기와 resize한 크기를 바이트 위치와 함께 준다.
+    /// attach는 지금 크기 하나를 맨 앞(0)에 준다. 띄울 때 크기, resize하면 그 크기.
     #[test]
     fn attach_reports_spawn_and_resize_sizes() {
         let dir = tempfile::tempdir().unwrap();
@@ -930,9 +761,14 @@ mod tests {
         );
         m.resize(tag, 120, 40).unwrap();
         let again = m.attach(tag).unwrap();
-        let last = again.sizes.last().unwrap();
-        assert_eq!((last.cols, last.rows), (120, 40));
-        assert!(last.offset <= again.backlog.len());
+        assert_eq!(
+            again.sizes,
+            [SizeMark {
+                offset: 0,
+                cols: 120,
+                rows: 40
+            }]
+        );
         m.kill(tag).unwrap();
         let _ = exited.recv_timeout(WAIT);
     }

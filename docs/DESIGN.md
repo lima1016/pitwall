@@ -88,7 +88,7 @@ M6.3·M6.9가 쓰는 위치:
 - **실행**: `PATH`의 `claude`(Windows `PATHEXT`)를 workspace에서 `claude --settings <session-hooks.json> [-- "<첫 지시>"]`로. 첫 지시 바로 앞에 `--`를 넣어 `-`로 시작하는 지시도 옵션으로 읽히지 않게 한다(`--`는 늘 마지막 인자 앞). `.cmd`/`.bat`이면 인자에 `" % ^ & | < > ! ( )`·줄바꿈이 있으면 오류.
 - 환경: 서버 환경을 물려주되 부모 Claude 세션 변수(`pty::PARENT_SESSION_ENV`)를 뺀다. 넣는 것: `PITWALL_SESSION_TAG=<uuid>`, 세션 hook이면 `PITWALL_SESSION_HOOKS=1`.
 - 첫 출력 `ESC[6n`은 서버가 떼고 `ESC[1;1R`로 답한다. 상태는 owned도 hook으로만.
-- **출력**: 바이트 그대로 `pty.output`. 세션마다 256KB 링버퍼, attach하면 링버퍼부터(밀려난 DEC 사설 모드 복원 시퀀스 + `sizes: [{ offset, cols, rows }]`). **입력**: PTY마다 큐 256조각, 차면 버린다.
+- **출력**: 바이트 그대로 `pty.output`. 서버는 세션마다 화면을 그려 둔다(`term_screen`, `vt100`). 화면 위로 밀려난 줄은 서식 텍스트로 최근 1 MiB까지(대체 화면 줄은 넣지 않음, `CSI 3 J`면 비움), 디스크에는 쓰지 않는다. attach하면 `reset`으로 그려 둔 상태(지난 줄 + 지금 화면 + 커서·SGR + DEC 사설 모드, 대체 화면이면 `?1049h` 뒤 그 화면)와 `sizes: [{ offset: 0, cols, rows }]`를 보낸다. 출력 원본은 보관하지 않는다. 프로세스가 끝나면 그 상태를 바이트로 굳히고 해석기는 버린다. **입력**: PTY마다 큐 256조각, 차면 버린다.
 - **종료**: 중지는 `stopped`로 바꾼 뒤 직접 자식을 죽인다. 끝난 PTY는 최근 16개. 세션을 지우면 PTY도 지운다.
 - **묶기**: `pitwall hook`은 tag를 헤더 `X-Pitwall-Session-Tag`로 보낸다(uuid 아님·모르는 tag는 observed). 첫 hook 전 id는 tag 문자열, 첫 hook에서 `session.removed`(옛 id) + `session.upserted`(새 id). 클라이언트는 `origin.tag`로 잇는다.
   - 끝난 뒤 같은 tag의 새 id는 다시 묶고, 살아 있는데 다른 id면(하위 claude) observed. `source: clear`는 살아 있어도 다시 묶고 옛 id hook은 버린다. `source: resume`이고 `last_prompt`가 없으면 다시 묶는다 [확인 필요].
@@ -235,9 +235,9 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 - `jira.notice` `{ notice: { site_id, kind: "assigned"|"mentioned", issue_key, summary, actor, excerpt?, url, key, at?, status? } }`. `status` = `{ name, category }`, `excerpt`는 댓글 앞 80자(로그 금지)
 - `jira.unread` `{ count }`
 - `pty.output` `{ session_id, data(base64), reset?, sizes? }`. `sizes`는 attach·`reset` 때만. `reset: true`면 화면과 보관 출력을 지우고 `data`부터 그린다.
-- 출력 모아 보내기: 서버는 연결·터미널마다 못 보낸 출력을 모아, 그 연결의 보내기 큐(8개)에 자리가 날 때 메시지 하나로 보낸다. 이어지는 출력은 터미널마다 5ms에 한 번, 16KB를 넘으면 바로. 쉬다 온 첫 출력은 바로 보낸다. 못 보낸 출력이 256KB를 넘으면 버리고 링버퍼 전체를 `reset`으로 보낸다. 형식은 JSON + base64 그대로.
+- 출력 모아 보내기: 서버는 연결·터미널마다 못 보낸 출력을 모아, 그 연결의 보내기 큐(8개)에 자리가 날 때 메시지 하나로 보낸다. 이어지는 출력은 터미널마다 5ms에 한 번, 16KB를 넘으면 바로. 쉬다 온 첫 출력은 바로 보낸다. 못 보낸 출력이 256KB를 넘으면 버리고 그려 둔 상태를 `reset`으로 보낸다. 형식은 JSON + base64 그대로.
 
-클라이언트 → 서버: `pty.input` `{ session_id, data }`, `pty.resize` `{ session_id, cols, rows }`, `pty.attach` `{ session_id }`, `pty.detach` `{ session_id }`(그 연결 출력 멈춤). 메시지 최대 8 MiB, 넘으면 연결을 닫는다.
+클라이언트 → 서버: `pty.input` `{ session_id, data }`, `pty.resize` `{ session_id, cols, rows }`, `pty.attach` `{ session_id }`(다시 보내면 그려 둔 상태를 `reset`으로 다시 받는다. 앱은 화면을 새로 열 때마다 보낸다), `pty.detach` `{ session_id }`(그 연결 출력 멈춤). 메시지 최대 8 MiB, 넘으면 연결을 닫는다.
 
 세션 객체(`Session`): `id`, `project_id`(null = 미분류), `workspace`, `branch`, `origin`(observed | owned `{ tag }`), `status`, `current_activity`, `last_prompt`, `pending`(Permission `{ request_id?, tool_name, summary }` | Input `{ message }`), `name`, `group`, `context_percent`, `started_at`, `updated_at`. 클라이언트는 모르는 필드·상태값에 크래시하지 않는다.
 
@@ -319,7 +319,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 끝난 것:
 - **M0** 저장소 골격: Cargo workspace와 Windows·Linux CI(fmt, clippy, test).
 - **M1** hook 수신 + 읽기 전용 보드: `init`, `hook`, 토큰·Origin 검사, 상태 머신, `session.*`.
-- **M2** owned 세션(PTY): spawn, 링버퍼, `pty.*`, 다시 연결해도 화면 복원.
+- **M2** owned 세션(PTY): spawn, 서버가 그려 둔 화면, `pty.*`, 다시 연결해도 화면 복원.
 - **M3** 승인과 알림: `PermissionRequest` 대기, 50초 뒤 터미널로.
 - **M4** 메모리와 git 패널: 편집(409 충돌 검사), `notify` 감시, git 요약.
 - **M5** Flutter 데스크톱 앱: 공통 완료 기준 `flutter analyze` 경고 0, `flutter test`, `flutter build windows --release`. `web/`은 2026-12-02에 지웠다.
@@ -460,6 +460,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-02 | owned 환경에서 부모 세션 변수를 뺌 | 대화 기록이 저장되지 않았다 |
 | 2026-12-02 | 컨텍스트는 statusLine으로 | hook에 없고 `.jsonl` 의존 회피 |
 | 2026-12-02 | 링버퍼가 `sizes`·DEC 모드 기억 | 다시 붙은 화면 깨짐 |
+| 2026-12-05 | 링버퍼 대신 서버가 화면을 그려 두고(`vt100`) 밀려난 줄만 1 MiB 보관, attach는 그 상태를 `reset`으로. 앱 스크롤백 10,000줄, 화면을 열 때마다 다시 attach | 사용자 피드백 "스크롤 올려도 지난 기록 다 못 봄"(orca·herdr는 됨). 출력 원본 256KB는 대부분 다시 그리기(스피너)라 대화가 몇 화면만 남았다. herdr(바이트 상한)와 orca(그려 둔 화면 전송)를 섞고 디스크 기록은 하지 않음 |
 | 2026-12-04 | `pty.output`은 JSON + base64 유지, 대신 서버가 출력을 모아 보낸다 | 측정상 바이너리 프레임 이득은 16ms 프레임에 약 1ms. 문제는 ConPTY 89바이트 조각마다 메시지를 만든 서버였다(CPU 52초 → 15초) |
 | 2026-12-02 | 업데이트 준비·적용 분리, 미리 자동으로 받지 않음 | 원치 않는 때 세션 종료 |
 | 2026-12-02 | 렌더러 Skia 고정 | 메모리·GPU. 유지 기간 [확인 필요] |
