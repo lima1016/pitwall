@@ -185,7 +185,8 @@ pub struct Attachment {
 
 struct Output {
     screen: Screen,
-    tx: broadcast::Sender<Arc<[u8]>>,
+    /// 실시간 출력. 출력이 다 오면 None으로 닫아 구독(전달 작업)이 `Closed`로 끝나게 한다.
+    tx: Option<broadcast::Sender<Arc<[u8]>>>,
 }
 
 /// 잠금을 따로 둔다: 프로세스가 입력을 읽지 않아 쓰기가 막혀도 resize·kill·종료 처리는 기다리지 않는다.
@@ -311,7 +312,10 @@ impl PtyManager {
         let (tx, _) = broadcast::channel(LIVE_CAPACITY);
         let screen = Screen::Live(Box::new(TermScreen::new(spec.cols, spec.rows)));
         let pty = Arc::new(Pty {
-            output: Mutex::new(Output { screen, tx }),
+            output: Mutex::new(Output {
+                screen,
+                tx: Some(tx),
+            }),
             master: Mutex::new(Some(pair.master)),
             input: Mutex::new(Some(start_writer(writer))),
             killer: Mutex::new(child.clone_killer()),
@@ -387,10 +391,15 @@ impl PtyManager {
         let pty = self.get(tag)?;
         let out = lock(&pty.output);
         let (backlog, sizes) = out.screen.snapshot();
+        let live = match &out.tx {
+            Some(tx) => tx.subscribe(),
+            // 끝난 PTY: 이미 닫힌 구독을 준다.
+            None => broadcast::channel(1).1,
+        };
         Ok(Attachment {
             backlog,
             sizes,
-            live: out.tx.subscribe(),
+            live,
         })
     }
 
@@ -459,7 +468,10 @@ fn pump_output(mut reader: Box<dyn Read + Send>, pty: &Pty) {
         let n = match reader.read(&mut buf) {
             Ok(0) | Err(_) => {
                 // 출력이 다 왔다(프로세스가 끝났다). 마지막 화면만 바이트로 남기고 해석기는 버린다.
-                lock(&pty.output).screen.freeze();
+                // 실시간 채널을 닫아 구독(전달 작업)이 끝나게 한다.
+                let mut out = lock(&pty.output);
+                out.screen.freeze();
+                out.tx = None;
                 return;
             }
             Ok(n) => n,
@@ -482,7 +494,9 @@ fn pump_output(mut reader: Box<dyn Read + Send>, pty: &Pty) {
             screen.feed(chunk);
         }
         // 구독자가 없어도 오류가 아니다.
-        let _ = out.tx.send(Arc::from(chunk));
+        if let Some(tx) = &out.tx {
+            let _ = tx.send(Arc::from(chunk));
+        }
     }
 }
 
@@ -1037,7 +1051,7 @@ mod tests {
         let pty = Arc::new(Pty {
             output: Mutex::new(Output {
                 screen: Screen::Live(Box::new(TermScreen::new(80, 24))),
-                tx,
+                tx: Some(tx),
             }),
             master: Mutex::new(Some(master)),
             input: Mutex::new(None),
@@ -1098,6 +1112,32 @@ mod tests {
         assert_eq!(m.terminal_count(), 2);
         // 남은 것은 마지막 화면을 그대로 볼 수 있다.
         assert!(m.attach(tags[3]).is_ok());
+    }
+
+    /// 출력이 다 오면 실시간 채널을 닫는다. 붙어 있던 구독도, 끝난 뒤 attach한 구독도 `Closed`로 끝난다
+    /// (전달 작업이 끝난 PTY를 붙잡고 남지 않게).
+    #[test]
+    fn live_channel_closes_when_output_ends() {
+        use tokio::sync::broadcast::error::TryRecvError;
+        let dir = tempfile::tempdir().unwrap();
+        let m = PtyManager::default();
+        let (program, args) = shell("echo bye");
+        let (tag, exited) = spawn(&m, spec(program, args, dir.path()));
+        let mut att = m.attach(tag).unwrap();
+        assert!(exited.recv_timeout(WAIT).unwrap());
+        let start = Instant::now();
+        loop {
+            match att.live.try_recv() {
+                Err(TryRecvError::Closed) => break,
+                Ok(_) | Err(TryRecvError::Lagged(_)) => {}
+                Err(TryRecvError::Empty) => {
+                    assert!(start.elapsed() < WAIT, "실시간 채널이 닫히지 않았다");
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
+        }
+        let mut late = m.attach(tag).unwrap();
+        assert!(matches!(late.live.try_recv(), Err(TryRecvError::Closed)));
     }
 
     #[test]
