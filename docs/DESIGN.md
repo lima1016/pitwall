@@ -228,7 +228,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 - `session.upserted` (세션 전체), `session.removed` `{ session_id }`
 - `request.created` `{ session_id, request_id, tool_name, summary }` (보드에서 답할 수 있는 것만)
 - `request.resolved` `{ session_id, request_id, resolution }`: `allow`, `deny`, `cleared`, `timed_out`
-- `memory.changed` `{ project_id, path }`
+- `memory.changed` `{ project_id, path }`. `path`가 비었으면 어떤 파일인지 모른다(감시 대기열이 넘침): 목록을 다시 읽는다.
 - `artifact.copied` `{ project_id, file, dir, dest, error? }` (`dir` = `build/libs`·`target`)
 - `jira.notice` `{ notice: { site_id, kind: "assigned"|"mentioned", issue_key, summary, actor, excerpt?, url, key, at?, status? } }`. `status` = `{ name, category }`, `excerpt`는 댓글 앞 80자(로그 금지)
 - `jira.unread` `{ count }`
@@ -435,6 +435,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-01 | 오래 켜 두기 상한(PTY 16, observed 30, 5초 detach, 로그 1개 회전) | 끝없이 쌓임 |
 | 2026-12-01 | 앱 성능 2차: 고리 시계 하나, `RepaintBoundary`로 영역 분리, 펫 그림 비트맵 굽기, 끈 펫은 메모리에 안 둠 | 펫이 터미널까지 다시 칠했다 |
 | 2026-12-05 | 앱 성능 3차(#199): 고리는 창이 숨으면 바로·포커스 잃고 3초면 멈춤, 펫은 쉬는 상태 30초면 멈춤, 보드는 보이는 줄만 만듦, 터미널 크기는 100ms 모아 보냄 | 뒤에 있는 창이 CPU 6.6%를 씀 |
+| 2026-12-05 | 서버 경량화(#199): 메모리 감시는 `.claude/worktrees` 빼고, 대기열 4096개 넘치면 프로젝트마다 빈 `path`로 다시 확인. 끝나지 않은 owned 세션이 없으면 빌드 결과 확인 건너뜀. 작업 스레드 2~4개 | worktree 빌드 이벤트가 쏟아짐, 28코어에서 스레드 38개 |
 | 2026-12-01 | [이어서 하기]는 `--resume <id>`(fork 없음), 제목 안 남김 | 프롬프트 저장 회피 |
 | 2026-12-01 | 디스크 정리는 Claude Code가 지우는 폴더·%TEMP%·init 백업만, 세션 보호 | `claude purge`는 `memory/`까지 지움 |
 | 2026-12-01 | 업데이트는 sha256 검증 후 폴더 이름 바꾸기, 실패하면 되돌림 | EDR, 중간 끊김 |
