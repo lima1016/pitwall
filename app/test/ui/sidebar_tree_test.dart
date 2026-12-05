@@ -134,20 +134,22 @@ void main() {
       expect(tester.getTopLeft(sessionRow('bbbb2222')).dy, lessThan(tester.getTopLeft(sessionRow('cccc3333')).dy));
     });
 
-    testWidgets('메인 폴더에서 도는 세션 줄에만 메인 배지', (tester) async {
+    testWidgets('메인 폴더에서 도는 세션 줄에만 집 아이콘 (글자 배지 없음)', (tester) async {
       await pumpApp(tester, sessions: [
-        session('aaaa1111', branch: 'main'),
+        session('aaaa1111', branch: 'main', name: 'monza'),
         session('bbbb2222', branch: 'feat/login', workspace: r'C:\git\app-login'),
         session('cccc3333', branch: 'main', workspace: 'c:/git/app/'),
         session('dddd4444', branch: 'main', status: Status.needsPermission),
       ]);
       await tapProject(tester, 'p1');
-      Finder badge(String key) => find.byKey(ValueKey('tree-main-$key'));
-      expect(find.descendant(of: sessionRow('aaaa1111'), matching: badge('aaaa1111')), findsOneWidget);
-      expect(find.descendant(of: badge('aaaa1111'), matching: find.text(ko.mainBadge)), findsOneWidget);
-      expect(badge('bbbb2222'), findsNothing, reason: 'worktree 세션');
-      expect(badge('cccc3333'), findsOneWidget, reason: '경로 표기가 달라도 같은 폴더');
-      expect(badge('dddd4444'), findsNothing, reason: '대기 pill이 줄 끝을 차지한다');
+      Finder home(String key) => find.byKey(ValueKey('tree-main-$key'));
+      expect(find.descendant(of: sessionRow('aaaa1111'), matching: home('aaaa1111')), findsOneWidget);
+      expect(tester.widget<Icon>(find.descendant(of: home('aaaa1111'), matching: find.byType(Icon))).icon, Icons.home_outlined);
+      expect(find.descendant(of: sessionRow('aaaa1111'), matching: find.text('monza')), findsOneWidget, reason: '서버가 붙인 서킷 이름');
+      expect(find.descendant(of: sessionRow('aaaa1111'), matching: find.text(ko.mainBadge)), findsNothing);
+      expect(home('bbbb2222'), findsNothing, reason: 'worktree 세션');
+      expect(home('cccc3333'), findsOneWidget, reason: '경로 표기가 달라도 같은 폴더');
+      expect(home('dddd4444'), findsNothing, reason: '대기 pill이 줄 끝을 차지한다');
     });
 
     testWidgets('바꾼 이름이 있으면 브랜치 대신 그 이름 (탭과 같은 이름)', (tester) async {
