@@ -242,6 +242,15 @@ struct Forward {
     /// 출력에 쓰는 현재 세션 id. 첫 hook에서 tag 문자열이 Claude session_id로 바뀐다.
     /// 출력 조각마다 보드를 뒤지지 않고, 연결이 받는 보드 이벤트로 갱신한다.
     id: watch::Sender<String>,
+    /// 이 전달 작업의 번호. 보내기 큐의 출력에도 붙어, 다시 attach하기 전 출력을 가려낸다.
+    generation: u64,
+}
+
+/// 전달 작업이 연결의 보내기 큐에 넣는 출력 메시지.
+struct Queued {
+    tag: Uuid,
+    generation: u64,
+    text: String,
 }
 
 impl Drop for Forward {
@@ -254,9 +263,41 @@ impl Drop for Forward {
 #[derive(Default)]
 struct Attached {
     tasks: HashMap<Uuid, Forward>,
+    generations: u64,
 }
 
 impl Attached {
+    fn next_generation(&mut self) -> u64 {
+        self.generations += 1;
+        self.generations
+    }
+
+    /// 전달 작업을 넣는다. 그 터미널의 이전 작업은 멈춘다(Forward를 버릴 때).
+    fn insert(
+        &mut self,
+        tag: Uuid,
+        generation: u64,
+        task: JoinHandle<()>,
+        id: watch::Sender<String>,
+    ) {
+        self.tasks.insert(
+            tag,
+            Forward {
+                task,
+                id,
+                generation,
+            },
+        );
+    }
+
+    /// 보내기 큐에서 꺼낸 출력을 보낼지. 그 터미널을 다시 attach했으면 이전 작업의 출력은 버린다
+    /// (새 화면 뒤에 옛 출력이 그려지지 않게). 떼었거나 끝난 터미널의 마지막 출력은 보낸다.
+    fn current(&self, tag: Uuid, generation: u64) -> bool {
+        self.tasks
+            .get(&tag)
+            .is_none_or(|f| f.generation == generation)
+    }
+
     /// 보드 이벤트에서 attach한 터미널의 현재 id를 갱신한다.
     fn note_event(&self, event: &BoardEvent) {
         match event {
@@ -331,7 +372,7 @@ async fn run(mut socket: WebSocket, st: AppState) {
     if !send_snapshot(&mut socket, &st).await {
         return;
     }
-    let (out_tx, mut out_rx) = mpsc::channel::<String>(OUTPUT_QUEUE);
+    let (out_tx, mut out_rx) = mpsc::channel::<Queued>(OUTPUT_QUEUE);
     let mut attached = Attached::default();
     let mut ping = tokio::time::interval_at(Instant::now() + PING_INTERVAL, PING_INTERVAL);
     ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -363,8 +404,8 @@ async fn run(mut socket: WebSocket, st: AppState) {
                 }
                 Err(RecvError::Closed) => return,
             },
-            Some(text) = out_rx.recv() => {
-                if !send_text(&mut socket, text).await {
+            Some(q) = out_rx.recv() => {
+                if attached.current(q.tag, q.generation) && !send_text(&mut socket, q.text).await {
                     return;
                 }
             }
@@ -390,10 +431,12 @@ async fn run(mut socket: WebSocket, st: AppState) {
 /// 못 보낸 출력이 [`RESYNC_BEHIND`]를 넘거나 실시간 채널이 밀리면(Lagged) 그것을 버리고, 큐에 자리가 날 때
 /// `resync`로 그려 둔 화면과 새 구독을 한 번 받아 `reset`으로 보낸다. 그때까지 온 출력은 버린다.
 /// 다시 맞추기는 터미널마다 [`RESYNC_MIN_INTERVAL`]에 한 번까지다 (느린 연결에 화면을 거듭 만들어 쌓지 않게).
-fn forward(
+/// `stamp`는 보낼 메시지를 큐 항목으로 감싼다(전달 작업 번호를 붙인다).
+fn forward<T: Send + 'static>(
     mut live: broadcast::Receiver<Arc<[u8]>>,
     id: watch::Receiver<String>,
-    out: mpsc::Sender<String>,
+    out: mpsc::Sender<T>,
+    stamp: impl Fn(String) -> T + Send + 'static,
     resync: impl Fn() -> Option<Attachment> + Send + Sync + 'static,
 ) -> JoinHandle<()> {
     let resync = Arc::new(resync);
@@ -438,7 +481,7 @@ fn forward(
                         pending.take(&id.borrow())
                     };
                     if let Some(text) = text {
-                        permit.send(text);
+                        permit.send(stamp(text));
                         sent_at = Some(Instant::now());
                     }
                 }
@@ -463,7 +506,7 @@ fn forward(
                         // PTY가 끝났다. 모인 것은 보내고 끝낸다.
                         let text = pending.take(&id.borrow());
                         if let Some(text) = text {
-                            let _ = out.send(text).await;
+                            let _ = out.send(stamp(text)).await;
                         }
                         return;
                     }
@@ -531,7 +574,7 @@ async fn handle_client(
     socket: &mut WebSocket,
     st: &AppState,
     text: &str,
-    out_tx: &mpsc::Sender<String>,
+    out_tx: &mpsc::Sender<Queued>,
     attached: &mut Attached,
 ) -> bool {
     let msg = match serde_json::from_str::<ClientMessage>(text) {
@@ -573,8 +616,14 @@ async fn handle_client(
             let (id_tx, id_rx) = watch::channel(id);
             let launcher = st.launcher.clone();
             let resync = move || launcher.attach(&tag.to_string()).ok().map(|(_, a)| a);
-            let task = forward(live, id_rx, out_tx.clone(), resync);
-            attached.tasks.insert(tag, Forward { task, id: id_tx });
+            let generation = attached.next_generation();
+            let stamp = move |text| Queued {
+                tag,
+                generation,
+                text,
+            };
+            let task = forward(live, id_rx, out_tx.clone(), stamp, resync);
+            attached.insert(tag, generation, task, id_tx);
         }
         ClientMessage::Detach { session_id } => {
             // 보드에서 이미 지운 세션이면 tag 문자열로 온 것만 찾는다.
@@ -700,7 +749,7 @@ mod tests {
         let fresh = std::sync::Mutex::new(Some(live2));
         let (_id_tx, id) = watch::channel("s1".to_owned());
         let (out, mut out_rx) = mpsc::channel(8);
-        let _task = forward(live, id, out, move || {
+        let _task = forward(live, id, out, std::convert::identity, move || {
             Some(Attachment {
                 backlog: b"SNAP".to_vec(),
                 sizes: vec![SizeMark {
@@ -758,7 +807,7 @@ mod tests {
         let (tx, live) = broadcast::channel::<Arc<[u8]>>(64);
         let (_id_tx, id) = watch::channel("s1".to_owned());
         let (out, mut out_rx) = mpsc::channel(1);
-        let _task = forward(live, id, out, || None);
+        let _task = forward(live, id, out, std::convert::identity, || None);
         tx.send(Arc::from(&b"a"[..])).unwrap();
         settle().await;
         for c in [&b"b"[..], b"c", b"d"] {
@@ -780,7 +829,7 @@ mod tests {
         let (tx, live) = broadcast::channel::<Arc<[u8]>>(64);
         let (_id_tx, id) = watch::channel("s1".to_owned());
         let (out, mut out_rx) = mpsc::channel(OUTPUT_QUEUE);
-        let _task = forward(live, id, out, || None);
+        let _task = forward(live, id, out, std::convert::identity, || None);
         tx.send(Arc::from(&b"a"[..])).unwrap();
         run_others().await;
         assert_eq!(payload(&out_rx.try_recv().unwrap()).0, b"a", "바로 보낸다");
@@ -819,7 +868,7 @@ mod tests {
         let counted = calls.clone();
         let (_id_tx, id) = watch::channel("s1".to_owned());
         let (out, mut out_rx) = mpsc::channel(1);
-        let _task = forward(live, id, out, move || {
+        let _task = forward(live, id, out, std::convert::identity, move || {
             counted.fetch_add(1, Ordering::SeqCst);
             Some(Attachment {
                 backlog: b"SNAP".to_vec(),
@@ -856,7 +905,7 @@ mod tests {
         let counted = calls.clone();
         let (_id_tx, id) = watch::channel("s1".to_owned());
         let (out, mut out_rx) = mpsc::channel(1);
-        let _task = forward(live, id, out, move || {
+        let _task = forward(live, id, out, std::convert::identity, move || {
             counted.fetch_add(1, Ordering::SeqCst);
             Some(Attachment {
                 backlog: b"SNAP".to_vec(),
@@ -897,7 +946,7 @@ mod tests {
         let (tx, live) = broadcast::channel::<Arc<[u8]>>(64);
         let (_id_tx, id) = watch::channel("s1".to_owned());
         let (out, mut out_rx) = mpsc::channel(1);
-        let _task = forward(live, id, out, || None);
+        let _task = forward(live, id, out, std::convert::identity, || None);
         tx.send(Arc::from(&b"a"[..])).unwrap();
         settle().await;
         tx.send(Arc::from(&b"bye"[..])).unwrap();
@@ -1043,9 +1092,34 @@ mod tests {
             Forward {
                 task: tokio::spawn(async {}),
                 id: id_tx,
+                generation: 0,
             },
         );
         (attached, id_rx)
+    }
+
+    /// 다시 attach하면 이전 전달 작업이 보내기 큐에 남긴 출력은 버린다. 새 화면(`reset`) 뒤에 옛 출력이
+    /// 그려지면 화면이 어긋난다. 다른 터미널과 지금 전달 작업의 출력은 보낸다.
+    #[tokio::test]
+    async fn output_queued_before_reattach_is_dropped() {
+        let tag = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let mut attached = Attached::default();
+        let attach = |attached: &mut Attached, tag| {
+            let generation = attached.next_generation();
+            let (id, _) = watch::channel(String::new());
+            attached.insert(tag, generation, tokio::spawn(async {}), id);
+            generation
+        };
+        let old = attach(&mut attached, tag);
+        assert!(attached.current(tag, old));
+        let new = attach(&mut attached, tag);
+        assert_ne!(old, new);
+        assert!(!attached.current(tag, old), "다시 attach하기 전 출력");
+        assert!(attached.current(tag, new));
+        let o = attach(&mut attached, other);
+        assert!(attached.current(other, o));
+        assert!(attached.current(tag, new));
     }
 
     /// 출력의 현재 id는 보드 이벤트로 바뀐다 (출력 조각마다 보드를 뒤지지 않는다).
