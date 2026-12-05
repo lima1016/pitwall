@@ -181,6 +181,7 @@ impl SessionStore {
         (store, LoadOutcome::Loaded)
     }
 
+    /// 깨진 파일을 `sessions.broken-<UTC 시각>.json`으로 옮긴다. 이런 백업은 최근 3개만 남긴다.
     fn back_up_broken(&mut self) -> Option<PathBuf> {
         let stamp = Utc::now().format("%Y%m%dT%H%M%S%.3fZ");
         let dir = self
@@ -195,7 +196,10 @@ impl SessionStore {
             n += 1;
         }
         match std::fs::rename(&self.path, &backup) {
-            Ok(()) => Some(backup),
+            Ok(()) => {
+                prune_broken(&dir);
+                Some(backup)
+            }
             Err(_) => {
                 self.read_only = true;
                 None
@@ -896,4 +900,21 @@ fn resumable(r: &SessionRecord, board: &Board) -> Option<Resumable> {
         last_status: r.last_status.clone(),
         name: r.name.clone(),
     })
+}
+
+/// `sessions.broken-*.json` 중 이름(시각)이 최근인 3개만 남긴다. 실패는 무시한다.
+fn prune_broken(dir: &Path) {
+    const KEEP: usize = 3;
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut found: Vec<(String, PathBuf)> = entries
+        .flatten()
+        .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
+        .filter(|(n, _)| n.starts_with("sessions.broken-") && n.ends_with(".json"))
+        .collect();
+    found.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, path) in found.into_iter().skip(KEEP) {
+        let _ = std::fs::remove_file(path);
+    }
 }

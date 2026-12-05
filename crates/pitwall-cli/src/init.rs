@@ -170,9 +170,12 @@ pub fn uninstall(root: &mut Value) -> Result<(), InitError> {
     Ok(())
 }
 
-/// 파일 내용을 JSON으로 읽는다. 없거나 비었으면 빈 객체.
+/// UTF-8 BOM. 메모장 등이 붙인다. 읽을 때 떼고, 쓸 때 원래 있었으면 다시 붙인다.
+const BOM: char = '\u{feff}';
+
+/// 파일 내용을 JSON으로 읽는다. 없거나 비었으면 빈 객체. 앞의 BOM은 무시한다.
 fn parse(original: Option<&str>, path: &Path) -> Result<Value, InitError> {
-    match original {
+    match original.map(|t| t.strip_prefix(BOM).unwrap_or(t)) {
         Some(text) if !text.trim().is_empty() => {
             serde_json::from_str(text).map_err(|source| InitError::BadJson {
                 path: path.to_owned(),
@@ -340,17 +343,22 @@ pub fn apply(settings: &Path, exe: &Path, remove: bool) -> Result<Applied, InitE
             backup: None,
         });
     };
-    let backup = write_with_backup(settings, original.is_some(), &updated)?;
+    let backup = write_with_backup(settings, original.as_deref(), &updated)?;
     Ok(Applied {
         changed: true,
         backup,
     })
 }
 
-/// 원본이 있으면 백업하고, 임시 파일에 쓴 뒤 바꿔 넣는다. 만든 백업 경로를 돌려준다.
+/// `init`이 남기는 백업 수. 더 오래된 것은 쓸 때마다 지운다.
+const KEEP_BACKUPS: usize = pitwall_core::maintenance::KEEP_BACKUPS;
+
+/// 원본이 있으면 백업하고, 임시 파일에 쓰고 디스크에 내린 뒤 바꿔 넣는다. 만든 백업 경로를 돌려준다.
+/// `original`은 계획할 때 읽은 내용이다. 쓰기 직전에 다시 읽어 다르면(그 사이 다른 프로그램이 고침)
+/// 쓰지 않는다. 원래 BOM이 있었으면 붙여 쓴다. `settings`가 링크면 가리키는 파일에 쓴다.
 fn write_with_backup(
     settings: &Path,
-    had_original: bool,
+    original: Option<&str>,
     updated: &str,
 ) -> Result<Option<PathBuf>, InitError> {
     let io = |source| InitError::Io {
@@ -360,7 +368,11 @@ fn write_with_backup(
     if let Some(dir) = settings.parent() {
         std::fs::create_dir_all(dir).map_err(io)?;
     }
-    let backup = if had_original {
+    if read_settings(settings)?.as_deref() != original {
+        return Err(io(changed()));
+    }
+    let target = write_target(settings).map_err(io)?;
+    let backup = if original.is_some() {
         let stamp = chrono::Local::now().format("%Y%m%d%H%M%S");
         // 같은 초에 두 번 쓰면(설치 직후 제거) 앞 백업을 덮지 않게 번호를 붙인다.
         // 번호는 1000개까지만 찾는다. 다 차 있으면 멈추거나 panic하지 않고 쓰지 않은 채 오류.
@@ -385,13 +397,71 @@ fn write_with_backup(
     } else {
         None
     };
-    // 임시 파일에 쓰고 바꿔치기해서 중간에 끊겨도 원본이 깨지지 않게 한다.
-    let mut tmp = settings.to_owned().into_os_string();
-    tmp.push(".pitwall-tmp");
-    let tmp = PathBuf::from(tmp);
-    std::fs::write(&tmp, updated).map_err(io)?;
-    std::fs::rename(&tmp, settings).map_err(io)?;
+    let text = match original {
+        Some(t) if t.starts_with(BOM) => format!("{BOM}{updated}"),
+        _ => updated.to_owned(),
+    };
+    // 임시 파일에 쓰고 바꿔치기해서 중간에 끊겨도 원본이 깨지지 않게 한다(실패하면 임시 파일을 지운다).
+    // 바꿔 넣기 바로 전에 한 번 더 읽어, 백업·쓰기 사이에 바뀌었으면 넣지 않는다.
+    let unchanged = || match read_settings(settings) {
+        Ok(now) if now.as_deref() == original => Ok(()),
+        _ => Err(changed()),
+    };
+    pitwall_core::atomic_file::write_atomic_checked(&target, text.as_bytes(), unchanged)
+        .map_err(io)?;
+    if backup.is_some() {
+        prune_backups(settings);
+    }
     Ok(backup)
+}
+
+fn changed() -> std::io::Error {
+    std::io::Error::other("the file changed after it was read; nothing was written, try again")
+}
+
+/// 실제로 쓸 파일. 링크면 가리키는 파일(링크를 보통 파일로 바꾸지 않게), 아니면 그대로.
+/// 가리키는 파일이 없어도(끊긴 링크) 링크에 적힌 경로를 쓴다.
+fn write_target(settings: &Path) -> std::io::Result<PathBuf> {
+    match std::fs::symlink_metadata(settings) {
+        Ok(md) if md.file_type().is_symlink() => {
+            let target = std::fs::read_link(settings)?;
+            let target = match settings.parent() {
+                Some(dir) if target.is_relative() => dir.join(target),
+                _ => target,
+            };
+            Ok(pitwall_core::paths::normalize(&target))
+        }
+        _ => Ok(settings.to_owned()),
+    }
+}
+
+/// `<settings>.pitwall-backup-*` 중 이름이 최근인 `KEEP_BACKUPS`개만 남긴다. 실패는 무시한다.
+fn prune_backups(settings: &Path) {
+    let (Some(dir), Some(name)) = (settings.parent(), settings.file_name()) else {
+        return;
+    };
+    let prefix = format!("{}.pitwall-backup-", name.to_string_lossy());
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    // `<시각>` 또는 `<시각>-<번호>`: 시각, 번호 순으로 숫자로 비교한다(문자열이면 -10이 -9보다 앞).
+    let mut backups: Vec<((String, u32), PathBuf)> = entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let rest = name.strip_prefix(&prefix)?;
+            let key = match rest.split_once('-') {
+                Some((stamp, n)) => (stamp.to_owned(), n.parse().unwrap_or(0)),
+                None => (rest.to_owned(), 0),
+            };
+            Some((key, e.path()))
+        })
+        .collect();
+    backups.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, path) in backups.into_iter().skip(KEEP_BACKUPS) {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 /// 바꾼 뒤의 파일 내용. 변경이 없으면 None.
@@ -462,7 +532,7 @@ pub fn run(
         }
     }
 
-    if let Some(backup) = write_with_backup(&opts.settings, original.is_some(), &updated)? {
+    if let Some(backup) = write_with_backup(&opts.settings, original.as_deref(), &updated)? {
         let _ = writeln!(out, "Backup: {}", backup.display());
     }
     let _ = writeln!(
@@ -817,5 +887,158 @@ mod tests {
         run_with(&opts(path.clone(), true, true), "").0.unwrap();
         let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(v, json!({ "model": "opus" }));
+    }
+
+    /// 메모장이 붙인 UTF-8 BOM이 있어도 읽고, 쓸 때 BOM을 그대로 둔다(제거도 된다).
+    #[test]
+    fn bom_settings_are_read_and_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, "\u{feff}{\n  \"model\": \"opus\"\n}\n").unwrap();
+        assert_eq!(status(&path, &exe()).unwrap(), HookState::Missing);
+        assert!(apply(&path, &exe(), false).unwrap().changed);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with('\u{feff}'));
+        assert_eq!(status(&path, &exe()).unwrap(), HookState::Installed);
+        assert!(apply(&path, &exe(), true).unwrap().changed);
+        assert_eq!(status(&path, &exe()).unwrap(), HookState::Missing);
+    }
+
+    /// 백업은 최근 3개만 남긴다. 다른 파일의 백업은 건드리지 않는다.
+    #[test]
+    fn backups_are_pruned_to_newest_three() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, "{}\n").unwrap();
+        for i in 1..=4 {
+            let b = dir
+                .path()
+                .join(format!("settings.json.pitwall-backup-2020010100000{i}"));
+            std::fs::write(b, "{}").unwrap();
+        }
+        let other = dir
+            .path()
+            .join("settings.local.json.pitwall-backup-20200101000001");
+        std::fs::write(&other, "{}").unwrap();
+        let backup = apply(&path, &exe(), false).unwrap().backup.unwrap();
+        let mut names: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with("settings.json.pitwall-backup-"))
+            .collect();
+        names.sort();
+        assert_eq!(names.len(), 3, "{names:?}");
+        assert!(backup.exists());
+        assert!(names.contains(&"settings.json.pitwall-backup-20200101000004".to_string()));
+        assert!(other.exists());
+        let leftovers = std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .count();
+        assert_eq!(leftovers, 0);
+    }
+
+    /// 확인을 기다리는 사이에 파일이 바뀌면 쓰지 않는다.
+    #[test]
+    fn changed_after_read_is_not_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, "{}\n").unwrap();
+        struct Edit<'a>(&'a Path);
+        impl std::io::Read for Edit<'_> {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                unreachable!()
+            }
+        }
+        impl BufRead for Edit<'_> {
+            fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+                unreachable!()
+            }
+            fn consume(&mut self, _: usize) {}
+            fn read_line(&mut self, buf: &mut String) -> std::io::Result<usize> {
+                std::fs::write(self.0, "{\"model\": \"sonnet\"}\n").unwrap();
+                buf.push_str("y\n");
+                Ok(2)
+            }
+        }
+        let mut out = Vec::new();
+        let r = run(
+            &opts(path.clone(), false, false),
+            &mut out,
+            &mut Edit(&path),
+        );
+        assert!(r.is_err());
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "{\"model\": \"sonnet\"}\n"
+        );
+    }
+
+    /// `settings.json`이 링크면 링크를 보통 파일로 바꾸지 않고 가리키는 파일에 쓴다.
+    #[test]
+    fn symlinked_settings_write_through_to_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("dotfiles").join("settings.json");
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(&target, "{}\n").unwrap();
+        let link = dir.path().join("settings.json");
+        #[cfg(windows)]
+        let made = std::os::windows::fs::symlink_file(&target, &link).is_ok();
+        #[cfg(not(windows))]
+        let made = std::os::unix::fs::symlink(&target, &link).is_ok();
+        if !made {
+            // Windows에서 개발자 모드가 아니면 심볼릭 링크를 만들 수 없다.
+            return;
+        }
+        assert!(apply(&link, &exe(), false).unwrap().changed);
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(status(&target, &exe()).unwrap(), HookState::Installed);
+    }
+
+    /// 같은 초 백업의 번호는 숫자로 비교한다: -11, -10이 -9보다 최근이다.
+    #[test]
+    fn backups_with_numbers_are_pruned_numerically() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, "{}\n").unwrap();
+        let name = |n: u32| format!("settings.json.pitwall-backup-20200101000000-{n}");
+        for n in [9, 10, 11] {
+            std::fs::write(dir.path().join(name(n)), "{}").unwrap();
+        }
+        apply(&path, &exe(), false).unwrap();
+        assert!(!dir.path().join(name(9)).exists());
+        assert!(dir.path().join(name(10)).exists());
+        assert!(dir.path().join(name(11)).exists());
+    }
+
+    /// 끊긴 링크(가리키는 파일이 없음)도 링크를 보통 파일로 바꾸지 않고 적힌 경로에 쓴다.
+    #[test]
+    fn dangling_symlink_writes_to_its_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("dotfiles").join("settings.json");
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        let link = dir.path().join("settings.json");
+        #[cfg(windows)]
+        let made = std::os::windows::fs::symlink_file(&target, &link).is_ok();
+        #[cfg(not(windows))]
+        let made = std::os::unix::fs::symlink(&target, &link).is_ok();
+        if !made {
+            return;
+        }
+        assert!(apply(&link, &exe(), false).unwrap().changed);
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(status(&target, &exe()).unwrap(), HookState::Installed);
     }
 }

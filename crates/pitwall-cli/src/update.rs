@@ -272,6 +272,17 @@ pub fn apply(
             let _ = fs::remove_dir_all(&old);
         }
         swap(target, &new, &old, ops, report, &mut log, &mut failure)
+    } else if !target.exists() && old.join(APP_EXE).is_file() {
+        // 앞 실행이 옛 버전을 옮긴 뒤 끊겼다. 새 버전이 있으면 마저 넣고, 없으면 되돌린다.
+        lane(report, STEP_CLOSE, LaneState::Done, "");
+        lane(report, STEP_OLD, LaneState::Done, "");
+        if new.join(APP_EXE).is_file() {
+            log.line("resume move-new");
+            put_new(target, &new, &old, ops, report, &mut log, &mut failure)
+        } else {
+            log.line("resume rollback");
+            roll_back(target, &old, ops, &mut log)
+        }
     } else {
         Outcome::NothingToDo
     };
@@ -437,10 +448,28 @@ fn swap(
         failure.holders = ops.holders(&[target.to_path_buf()]);
         return Outcome::InUse;
     }
+    put_new(target, new, old, ops, report, log, failure)
+}
+
+/// 2단계: 새 버전을 설치 폴더 자리에 넣는다. 안 되면 옛 버전을 되돌린다.
+fn put_new(
+    target: &Path,
+    new: &Path,
+    old: &Path,
+    ops: &mut impl Ops,
+    report: &dyn Report,
+    log: &mut Log<'_>,
+    failure: &mut Failure,
+) -> Outcome {
     if rename_with_retry(new, target, STEP_NEW, "move-new", ops, report, log, failure) {
         return Outcome::Ok;
     }
     failure.holders = ops.holders(&[new.to_path_buf()]);
+    roll_back(target, old, ops, log)
+}
+
+/// 옛 버전을 설치 폴더 자리로 되돌린다. 실패해도 `old`는 남아 다음 실행이 다시 해 본다.
+fn roll_back(target: &Path, old: &Path, ops: &mut impl Ops, log: &mut Log<'_>) -> Outcome {
     for _ in 0..10 {
         if ops.rename(old, target).is_ok() {
             log.line("rollback ok");
@@ -703,6 +732,46 @@ mod tests {
         );
     }
 
+    /// 앞 실행이 옛 버전을 옮긴 뒤 끊겨 설치 폴더가 없으면, 다음 실행이 새 버전을 마저 넣는다.
+    #[test]
+    fn resumes_when_interrupted_after_moving_old() {
+        let (_tmp, target, work) = setup();
+        fs::rename(&target, work.join("old")).unwrap();
+        let mut ops = FakeOps::new(&work);
+        let rec = Rec::default();
+        assert_eq!(apply(&target, Some("0.3.3"), &mut ops, &rec), Outcome::Ok);
+        assert_eq!(read(&target.join(APP_EXE)), "new");
+        assert!(!work.join("new").exists());
+        assert!(!work.join("old").exists());
+        assert_eq!(ops.launched, vec![target.join(APP_EXE)]);
+        assert!(read(&work.join("apply.log")).contains("resume"));
+    }
+
+    /// 이어서 넣기도 실패하면 옛 버전을 되돌려 놓는다.
+    #[test]
+    fn resume_rolls_back_when_new_cannot_move() {
+        let (_tmp, target, work) = setup();
+        fs::rename(&target, work.join("old")).unwrap();
+        let mut ops = FakeOps::new(&work);
+        ops.fail_new = u32::MAX;
+        let rec = Rec::default();
+        assert_eq!(apply(&target, None, &mut ops, &rec), Outcome::Swap);
+        assert_eq!(read(&target.join(APP_EXE)), "old");
+        assert!(!work.join("old").exists());
+    }
+
+    /// 새 버전도 설치 폴더도 없고 옛 버전만 남았으면 되돌린다.
+    #[test]
+    fn restores_old_when_only_old_is_left() {
+        let (_tmp, target, work) = setup();
+        fs::remove_dir_all(work.join("new")).unwrap();
+        fs::rename(&target, work.join("old")).unwrap();
+        let mut ops = FakeOps::new(&work);
+        let rec = Rec::default();
+        assert_eq!(apply(&target, None, &mut ops, &rec), Outcome::Swap);
+        assert_eq!(read(&target.join(APP_EXE)), "old");
+    }
+
     #[test]
     fn waits_for_app_and_server_to_exit_first() {
         let (_tmp, target, work) = setup();
@@ -928,20 +997,19 @@ mod tests {
         assert_eq!(read(&target.join(APP_EXE)), "old");
     }
 
+    /// 설치 폴더도 옮겨 둔 옛 버전도 없으면(지운 설치) 새 버전을 넣지 않는다.
     #[test]
     fn does_nothing_when_target_is_missing() {
         let (_tmp, target, work) = setup();
-        fs::rename(&target, work.join("old")).unwrap();
+        fs::remove_dir_all(&target).unwrap();
         let mut ops = FakeOps::new(&work);
         assert_eq!(
             apply(&target, None, &mut ops, &Rec::default()),
             Outcome::NothingToDo
         );
         assert_eq!(ops.renames, 0);
-        assert!(
-            work.join("old").join(APP_EXE).is_file(),
-            "옛 버전을 지우지 않는다"
-        );
+        assert!(!target.exists());
+        assert!(work.join("new").join(APP_EXE).is_file());
         assert!(ops.launched.is_empty());
     }
 
