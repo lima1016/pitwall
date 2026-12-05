@@ -181,7 +181,7 @@ class PitwallApp extends StatelessWidget {
               language: language,
               update: update,
               settings: settings,
-              releaseNotes: whatsNew?.notes ?? const [],
+              whatsNew: whatsNew,
               section: section,
               expandVersions: expand,
             );

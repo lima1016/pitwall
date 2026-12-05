@@ -3,6 +3,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/i18n/ko.dart';
+import 'package:pitwall_app/i18n/strings.dart';
 import 'package:pitwall_app/ui/jira_view.dart' as jira;
 import 'package:pitwall_app/ui/whats_new.dart';
 import 'package:pitwall_app/update/release_notes.dart';
@@ -67,6 +68,21 @@ void main() {
         {'0.6.0', '0.5.0'},
       ]);
       expect(store.seen, '0.6.0');
+    });
+
+    testWidgets('문장은 지금 언어로: 영어면 영어 문장과 영어 문구', (tester) async {
+      setLanguage(AppLanguage.en);
+      addTearDown(() => setLanguage(AppLanguage.ko));
+      const n = ReleaseNote(
+        version: '0.6.0',
+        date: '2026-12-05',
+        features: [NoteItem(ko: '세션 기록', en: 'Session history', head: true)],
+      );
+      await pump(tester, WhatsNew(notes: [n], store: store = MemoryWhatsNewStore('0.5.0'), firstRun: false, current: '0.6.0'));
+      expect(find.text('Session history'), findsOneWidget);
+      expect(find.text('세션 기록'), findsNothing);
+      expect(find.text(L.whatsNewTitle), findsOneWidget);
+      expect(L.whatsNewTitle, isNot(ko.whatsNewTitle));
     });
 
     testWidgets('본 것이 없으면 카드가 없다', (tester) async {

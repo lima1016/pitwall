@@ -4,6 +4,7 @@
 
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show ChangeNotifier;
 import 'package:flutter/services.dart' show rootBundle;
 
 import '../i18n/strings.dart';
@@ -79,8 +80,8 @@ abstract interface class WhatsNewStore {
   Future<void> saveWhatsNewSeen(String version);
 }
 
-/// 업데이트 뒤 처음 켤 때 한 번 보일 새 기능.
-class WhatsNew {
+/// 업데이트 뒤 처음 켤 때 한 번 보일 새 기능. 카드와 설정 창 "업데이트" 점이 [unseen]을 듣는다.
+class WhatsNew extends ChangeNotifier {
   /// [firstRun]은 설정 파일이 아직 없던 실행(새로 설치). 그때는 카드를 띄우지 않고 지금 버전을 본 것으로 적는다.
   /// 본 버전이 없는데 설정 파일은 있으면(이 기능 전 버전에서 올라옴) 지금 버전 것만 보인다.
   WhatsNew({required this.notes, required this.store, required bool firstRun, this.current = appVersion}) {
@@ -126,6 +127,16 @@ class WhatsNew {
   /// 고친 것 수 (문장은 기록에서만).
   int get fixCount => pending.fold(0, (a, n) => a + n.fixes.length);
 
-  /// [확인]·[✕]·[모두 보기]: 다시 띄우지 않는다.
-  Future<void> dismiss() => store.saveWhatsNewSeen(current);
+  bool _seen = false;
+
+  /// 아직 보지 않은 새 기능이 있다 (카드, 업데이트 칸 점).
+  bool get unseen => pending.isNotEmpty && !_seen;
+
+  /// 카드 [확인]·[✕]·[모두 보기], 또는 설정 창 업데이트 칸을 열었을 때: 카드와 점을 없애고 다시 띄우지 않는다.
+  Future<void> dismiss() async {
+    if (!unseen) return;
+    _seen = true;
+    notifyListeners();
+    await store.saveWhatsNewSeen(current);
+  }
 }

@@ -114,6 +114,22 @@ void main() {
     expect(find.byKey(const ValueKey('topbar-update')), findsNothing);
   });
 
+  testWidgets('안 본 새 기능이 있으면 업데이트 칸 옆에 점, 업데이트 칸을 열면 점과 카드가 사라진다', (tester) async {
+    final u = make();
+    final store = MemoryWhatsNewStore('0.5.0');
+    final w = WhatsNew(notes: [note('0.6.0', features: 2)], store: store, firstRun: false, current: '0.6.0');
+    await pumpApp(tester, update: u, whatsNew: w);
+    await tester.tap(find.byKey(const ValueKey('topbar-settings')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('settings-nav-whats-new-dot')), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings-nav-update-dot')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('settings-nav-update')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('settings-nav-whats-new-dot')), findsNothing);
+    expect(find.byKey(const ValueKey('whats-new-card')), findsNothing);
+    expect(store.seen, '0.6.0');
+  });
+
   testWidgets('새 기능 카드 [모두 보기]는 설정 창 업데이트 칸의 새 기능 기록을 그 버전으로 펼쳐 연다', (tester) async {
     final u = make();
     final notes = [note('0.6.0', features: 2), note('0.5.0', features: 2), note('0.4.0', features: 2)];

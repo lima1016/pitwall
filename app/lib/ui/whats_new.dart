@@ -23,20 +23,20 @@ class WhatsNewOverlay extends StatefulWidget {
 }
 
 class _WhatsNewOverlayState extends State<WhatsNewOverlay> {
-  late bool _open = widget.whatsNew.pending.isNotEmpty;
-
-  void _close() {
-    setState(() => _open = false);
-    widget.whatsNew.dismiss();
-  }
+  void _close() => widget.whatsNew.dismiss();
 
   @override
-  Widget build(BuildContext context) {
-    if (!_open) return widget.child;
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.whatsNew,
+    builder: (context, child) => widget.whatsNew.unseen ? _withCard(context, child!) : child!,
+    child: widget.child,
+  );
+
+  Widget _withCard(BuildContext context, Widget child) {
     return Stack(
       fit: StackFit.expand,
       children: [
-        widget.child,
+        child,
         Positioned(
           right: S.s3,
           bottom: S.s3,
@@ -44,8 +44,9 @@ class _WhatsNewOverlayState extends State<WhatsNewOverlay> {
             whatsNew: widget.whatsNew,
             onClose: _close,
             onShowAll: () {
+              final versions = {for (final n in widget.whatsNew.pending) n.version};
               _close();
-              widget.onShowAll(context, {for (final n in widget.whatsNew.pending) n.version});
+              widget.onShowAll(context, versions);
             },
           ),
         ),
