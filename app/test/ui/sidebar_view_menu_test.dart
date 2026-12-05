@@ -102,9 +102,10 @@ void main() {
     expect(selected(tester, sessionsRow), isTrue);
   });
 
-  testWidgets('상단 바에는 [대시보드]·[◆ Jira] 버튼이 없다', (tester) async {
+  testWidgets('사이드바 머리(로고·칩 줄)에는 [대시보드]·[◆ Jira] 버튼이 없다', (tester) async {
     await pumpWithJira(tester, unread: 2);
-    final bar = find.byType(AppTopBar);
+    final bar = find.byType(SidebarHeader);
+    expect(bar, findsOneWidget);
     expect(find.descendant(of: bar, matching: dashboardRow), findsNothing);
     expect(find.descendant(of: bar, matching: jiraRow), findsNothing);
     expect(find.descendant(of: bar, matching: find.text(ko.viewDashboard)), findsNothing);

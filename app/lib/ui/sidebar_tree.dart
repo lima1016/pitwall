@@ -9,10 +9,28 @@ import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../theme/project_color.dart';
 import '../theme/tokens.dart';
-import 'common.dart' show UnseenDot;
+import 'common.dart' show StatusGlyph, UnseenDot;
 import 'dialog_kit.dart' show PwPressable;
 import 'context_menu.dart';
 import 'slop_draggable.dart';
+
+/// 메인 폴더 표시: 테두리만 있는 작은 알약 글자 (worktree 패널 메인 폴더 줄). 사이드바 세션 줄은 집 아이콘.
+class MainFolderBadge extends StatelessWidget {
+  const MainFolderBadge({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 5),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(R.pill),
+        border: Border.all(color: p.line),
+      ),
+      child: Text(L.mainBadge, maxLines: 1, style: F.text(size: 10, color: p.muted)),
+    );
+  }
+}
 
 /// 세션 줄의 들여쓰기 (꺾쇠 가운데에 안내선이 오게).
 const _indent = 15.0;
@@ -189,8 +207,12 @@ class SidebarSessionRow extends StatelessWidget {
     this.unseen = false,
     required this.tint,
     this.inset = 0,
+    this.mainFolder = false,
   });
   final Session session;
+
+  /// 메인 폴더(프로젝트 경로)에서 도는 세션: 이름 뒤에 집 아이콘 (2026-12-05). 이름은 서버가 붙인 서킷 이름.
+  final bool mainFolder;
 
   /// 그룹 안 세션이면 한 단계 들인다 ([SidebarGuide.inset]).
   final double inset;
@@ -212,11 +234,11 @@ class SidebarSessionRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.pal;
     final s = session;
-    final color = p.status(s.status);
     final waiting = s.status.isWaiting;
     final finished = s.status.isFinished;
-    final branch = s.branch;
-    final label = branch ?? s.name;
+    // 탭과 같은 이름 (DESIGN.md 8장). 브랜치를 그대로 보일 때만 코드 글꼴.
+    final label = s.name;
+    final isBranch = s.customName == null && label == s.branch;
     final rowBg = Color.alphaBlend(tint.withValues(alpha: 0.14), p.panel);
     final nameColor = selected ? p.fg : (open ? p.fg2 : (finished ? p.muted : p.fg2));
     final nameWeight = selected ? 590.0 : 400.0;
@@ -248,13 +270,7 @@ class SidebarSessionRow extends StatelessWidget {
             height: 12,
             alignment: Alignment.center,
             decoration: waiting ? BoxDecoration(shape: BoxShape.circle, color: p.hot.withValues(alpha: 0.18)) : null,
-            child: finished && s.status != Status.failed
-                ? Icon(Icons.check_rounded, size: 10, color: p.muted)
-                : Container(
-                    width: 6,
-                    height: 6,
-                    decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-                  ),
+            child: StatusGlyph(s.status, size: 10),
           ),
           const SizedBox(width: S.s2 - 1),
           Expanded(
@@ -262,11 +278,20 @@ class SidebarSessionRow extends StatelessWidget {
               label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: branch != null
+              style: isBranch
                   ? F.code(size: 11.5, color: nameColor).copyWith(fontWeight: selected ? FontWeight.w600 : null)
                   : F.text(size: 12.5, weight: nameWeight, color: nameColor),
             ),
           ),
+          // 대기 pill이 줄 끝을 차지하면 아이콘은 뺀다(좁은 사이드바에서 넘친다). 대기가 풀리면 다시 보인다.
+          if (mainFolder && status == null) ...[
+            const SizedBox(width: S.s1 + 2),
+            Tooltip(
+              key: ValueKey('tree-main-${s.key}'),
+              message: L.mainBadge,
+              child: Icon(Icons.home_outlined, size: 13, color: p.muted, semanticLabel: L.mainBadge),
+            ),
+          ],
           const SizedBox(width: S.s1 + 2),
           if (unseen) ...[UnseenDot(key: ValueKey('unseen-tree-${s.key}')), if (status != null) const SizedBox(width: 5)],
           ?status,

@@ -7,10 +7,12 @@
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
 import '../api/hooks_types.dart';
+import '../api/launch_types.dart' show pathKey;
 import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../pet/pet_quick.dart';
@@ -40,8 +42,11 @@ import 'slop_draggable.dart';
 import 'stop_confirm.dart';
 
 class Sidebar extends StatefulWidget {
-  const Sidebar({super.key, required this.controller, this.onOpenPanels, this.now, this.tree, this.jira});
+  const Sidebar({super.key, required this.controller, this.onOpenPanels, this.now, this.tree, this.jira, this.header});
   final BoardController controller;
+
+  /// 맨 위 머리(로고·설정·접기·세션 수 칩, DESIGN.md 8장 "상단 바 없음"). 없으면(테스트) 그리지 않는다.
+  final Widget? header;
 
   /// Jira 화면 상태. 있으면(Jira 화면) 프로젝트 목록 대신 화면 메뉴 아래 Jira 메뉴를 그린다
   /// (DESIGN.md M6.5-J3 사이드바 하나).
@@ -514,6 +519,7 @@ class _SidebarState extends State<Sidebar> {
         unseen: controller.isUnseenDone(s),
         tint: tint,
         inset: inset,
+        mainFolder: pathKey(s.workspace) == pathKey(pr.path),
         onTap: () => controller.openSession(s),
       ),
     );
@@ -659,7 +665,8 @@ class _SidebarState extends State<Sidebar> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // 로고는 상단 바(제목 표시줄)로 옮겼다.
+          // 상단 바가 없다: 로고·세션 수 칩은 사이드바 머리에 있다 (2026-12-05).
+          ?widget.header,
           Expanded(
             child: body ?? CustomScrollView(
               key: _listKey,
@@ -679,7 +686,7 @@ class _SidebarState extends State<Sidebar> {
             decoration: BoxDecoration(
               border: Border(top: BorderSide(color: p.line)),
             ),
-            // hook 미연결 줄(2026-12-01)이 붙으면 그만큼만 높아진다. 평소에는 예전과 같은 23px.
+            // 한 줄(23px). hook 미연결은 같은 줄 끝 아이콘이라 높이가 늘지 않는다.
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 23),
               child: Row(
@@ -687,7 +694,7 @@ class _SidebarState extends State<Sidebar> {
                   Expanded(
                     child: ConnectionIndicator(
                       status: controller.status,
-                      port: controller.api?.port,
+                      usage: controller.usage,
                       hooks: controller.hooks?.state,
                       onConnectHooks: () => showHooksConnectDialog(context, controller),
                     ),
@@ -1308,105 +1315,153 @@ class _Dots extends StatelessWidget {
   }
 }
 
-/// 연결 상태 점 + 라벨 한 줄. 실시간이고 포트를 알면 "실시간 · `127.0.0.1:포트`".
-/// 색만으로 구분하지 않도록 라벨을 같이 쓴다. 연결됐는데 hook이 없거나 낡았으면([hooks]) 아래에
-/// "hook 미연결 · 연결하기" 한 줄(누르면 [onConnectHooks], 보드 연결 카드와 같은 미리 보기 흐름).
+/// 사이드바 아래 한 줄. 연결돼 있으면 Claude 플랜 사용량(`5시간 42% · 주간 18%`, 받은 창만, 없으면 빈 줄),
+/// 연결 중·끊김·서버 없음이면 점 + 문구(색만으로 구분하지 않게). 사용량에 마우스를 올리면 초기화 시각.
+/// 연결됐는데 hook이 없거나 낡았으면([hooks]) 같은 줄 오른쪽 끝에 작은 아이콘(누르면 [onConnectHooks],
+/// 보드 연결 카드와 같은 미리 보기 흐름).
 class ConnectionIndicator extends StatelessWidget {
-  const ConnectionIndicator({super.key, required this.status, this.port, this.hooks, this.onConnectHooks});
+  const ConnectionIndicator({super.key, required this.status, this.usage, this.hooks, this.onConnectHooks, this.now});
   final ConnectionStatus status;
-  final int? port;
+
+  /// 마지막 플랜 사용량. 없으면(테스트) 연결됐을 때 빈 줄.
+  final ValueListenable<PlanUsage?>? usage;
   final HookState? hooks;
   final VoidCallback? onConnectHooks;
+
+  /// 초기화 시각이 오늘인지 가릴 때 쓰는 지금 시각 (테스트).
+  final DateTime Function()? now;
 
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    final (color, label) = switch (status) {
-      ConnectionStatus.connecting => (p.muted, L.connConnecting),
-      ConnectionStatus.open => (p.ok, port == null ? L.connOpen : L.connLive('127.0.0.1:$port')),
-      ConnectionStatus.reconnecting => (p.hot, L.connReconnecting),
-      ConnectionStatus.serverDown => (p.bad, L.connDown),
+    final Widget main = switch (status) {
+      ConnectionStatus.open => usage == null
+          ? const SizedBox.shrink()
+          : ValueListenableBuilder<PlanUsage?>(
+              valueListenable: usage!,
+              builder: (context, u, _) => u == null || !u.hasAny ? const SizedBox.shrink() : _UsageLine(u, now: now),
+            ),
+      ConnectionStatus.connecting => _StatusLine(p.muted, L.connConnecting),
+      ConnectionStatus.reconnecting => _StatusLine(p.hot, L.connReconnecting),
+      ConnectionStatus.serverDown => _StatusLine(p.bad, L.connDown),
     };
-    final line = Row(
+    final h = hooks;
+    final connect = onConnectHooks;
+    final showHook = status == ConnectionStatus.open && h != null && h.needsConnect && connect != null;
+    return Row(
       children: [
-        Container(
-          width: 7,
-          height: 7,
-          decoration: BoxDecoration(
-            color: color,
-            shape: BoxShape.circle,
-            boxShadow: status == ConnectionStatus.open ? [BoxShadow(color: p.okBg, spreadRadius: 3)] : null,
-          ),
-        ),
+        Expanded(child: main),
+        if (showHook) _HookIcon(text: h == HookState.outdated ? L.hooksSidebarOutdated : L.hooksSidebarMissing, onTap: connect),
+      ],
+    );
+  }
+}
+
+class _StatusLine extends StatelessWidget {
+  const _StatusLine(this.color, this.label);
+  final Color color;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Row(
+      children: [
+        Container(width: 7, height: 7, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
         const SizedBox(width: 7),
         Expanded(
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: F.text(size: 11.5, color: p.muted),
-          ),
+          child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 11.5, color: p.muted)),
         ),
       ],
     );
-    final h = hooks;
-    final connect = onConnectHooks;
-    if (status != ConnectionStatus.open || h == null || !h.needsConnect || connect == null) return line;
-    final text = h == HookState.outdated ? L.hooksSidebarOutdated : L.hooksSidebarMissing;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        line,
-        const SizedBox(height: 4),
-        Tooltip(
-          message: L.hooksCardBody,
-          waitDuration: const Duration(milliseconds: 600),
-          child: Semantics(
-            button: true,
-            label: '$text · ${L.hooksConnect}',
-            excludeSemantics: true,
-            child: MouseRegion(
-              cursor: SystemMouseCursors.click,
-              child: PwFocusable(
-                onActivate: connect,
-                builder: (context, focused) => GestureDetector(
-                  key: const ValueKey('sidebar-hooks-connect'),
-                  behavior: HitTestBehavior.opaque,
-                  onTap: connect,
-                  child: Container(
-                    foregroundDecoration: focused ? focusRing(context, R.xs) : null,
-                    child: Row(
-                      children: [
-                        Icon(Icons.power_off_outlined, size: 12, color: p.hot),
-                        const SizedBox(width: 5),
-                        Flexible(
-                          child: Text.rich(
-                            TextSpan(
-                              children: [
-                                TextSpan(
-                                  text: '$text · ',
-                                  style: F.text(size: 11.5, color: p.hot),
-                                ),
-                                TextSpan(
-                                  text: L.hooksConnect,
-                                  style: F.text(size: 11.5, weight: 590, color: p.accent),
-                                ),
-                              ],
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
+  }
+}
+
+/// `5시간 42% · 주간 18%`. 80% 이상은 hot, 100%는 bad. 툴팁은 받은 창의 초기화 시각.
+class _UsageLine extends StatelessWidget {
+  const _UsageLine(this.usage, {this.now});
+  final PlanUsage usage;
+  final DateTime Function()? now;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final today = (now ?? DateTime.now)();
+    final windows = [
+      if (usage.fiveHour case final w?) (L.usageFiveHour, w),
+      if (usage.sevenDay case final w?) (L.usageWeek, w),
+    ];
+    Color tone(int v) => v >= 100 ? p.bad : (v >= 80 ? p.hot : p.fg2);
+    final spans = <InlineSpan>[];
+    for (final (i, (label, w)) in windows.indexed) {
+      if (i > 0) spans.add(TextSpan(text: '  ·  ', style: F.text(size: 11.5, color: p.faint)));
+      spans.add(TextSpan(text: '$label '));
+      spans.add(
+        TextSpan(
+          text: '${w.usedPercent}%',
+          style: F.text(size: 11.5, weight: 600, color: tone(w.usedPercent)),
+        ),
+      );
+    }
+    final tips = [
+      for (final (label, w) in windows)
+        if (w.resetsAt case final t?)
+          L.usageResets(
+            label,
+            L.usageWhen(t, today: t.year == today.year && t.month == today.month && t.day == today.day),
+          ),
+    ];
+    final line = Text.rich(
+      TextSpan(children: spans),
+      key: const ValueKey('sidebar-usage'),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: F.text(size: 11.5, color: p.muted),
+    );
+    return tips.isEmpty
+        ? line
+        : Tooltip(message: tips.join(' · '), waitDuration: const Duration(milliseconds: 400), child: line);
+  }
+}
+
+/// hook 미연결·낡음: 사용량 줄 끝의 작은 아이콘. 툴팁에 이유, 누르면 연결 미리 보기.
+class _HookIcon extends StatelessWidget {
+  const _HookIcon({required this.text, required this.onTap});
+  final String text;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final label = '$text · ${L.hooksConnect}';
+    return Tooltip(
+      message: label,
+      waitDuration: const Duration(milliseconds: 300),
+      child: Semantics(
+        button: true,
+        label: label,
+        excludeSemantics: true,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: PwFocusable(
+            onActivate: onTap,
+            builder: (context, focused) => GestureDetector(
+              key: const ValueKey('sidebar-hooks-connect'),
+              behavior: HitTestBehavior.opaque,
+              onTap: onTap,
+              child: Container(
+                width: 22,
+                height: 22,
+                margin: const EdgeInsets.only(left: 4),
+                alignment: Alignment.center,
+                foregroundDecoration: focused ? focusRing(context, R.xs) : null,
+                decoration: BoxDecoration(color: p.hotBg, borderRadius: BorderRadius.circular(6)),
+                child: Icon(Icons.power_off_outlined, size: 13, color: p.hot),
               ),
             ),
           ),
         ),
-      ],
+      ),
     );
   }
 }
@@ -1451,7 +1506,7 @@ class _GroupableSessionRow extends StatelessWidget {
       row = SlopDraggable<SidebarSessionDrag>(
         data: SidebarSessionDrag(s),
         dragAnchorStrategy: pointerDragAnchorStrategy,
-        feedback: dragChip(context, s.branch ?? s.name),
+        feedback: dragChip(context, s.name),
         childWhenDragging: Opacity(opacity: 0.4, child: row),
         child: row,
       );

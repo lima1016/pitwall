@@ -45,7 +45,7 @@ pub fn is_within(child: &Path, parent: &Path) -> bool {
     is_within_key(&compare_key(child), &compare_key(parent))
 }
 
-fn is_within_key(child: &str, parent: &str) -> bool {
+pub(crate) fn is_within_key(child: &str, parent: &str) -> bool {
     child == parent
         || child
             .strip_prefix(parent)

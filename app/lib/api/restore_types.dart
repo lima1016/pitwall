@@ -64,3 +64,61 @@ class Resumable {
 
 List<Resumable> parseResumable(Object? json) =>
     (_as<List>(json) ?? const []).map(Resumable.fromJson).whereType<Resumable>().toList();
+
+/// `GET /api/history` 항목 (DESIGN.md M6.3-2): pitwall 밖에서 시작한 것까지 Claude 대화 기록.
+class HistoryEntry {
+  const HistoryEntry({
+    required this.sessionId,
+    required this.projectId,
+    required this.cwd,
+    required this.firstPrompt,
+    required this.resumable,
+    this.branch,
+    this.title,
+    this.lastAt,
+  });
+
+  final String sessionId;
+  final String projectId;
+
+  /// 대화를 시작한 폴더 절대 경로.
+  final String cwd;
+  final String firstPrompt;
+
+  /// `cwd`가 프로젝트 루트나 worktree와 같아 pitwall 안에서 이어서 열 수 있다.
+  final bool resumable;
+  final String? branch;
+
+  /// Claude가 붙인 제목. 없으면 null.
+  final String? title;
+  final DateTime? lastAt;
+
+  /// 줄에 보일 이름: 제목, 없으면 첫 프롬프트.
+  String get label => title ?? firstPrompt;
+
+  /// 터미널에서 이어서 여는 명령 (그 폴더에서 실행).
+  String get resumeCommand => 'claude --resume $sessionId';
+
+  static HistoryEntry? fromJson(Object? json) {
+    final m = _as<Map>(json);
+    final id = _as<String>(m?['session_id']);
+    final project = _as<String>(m?['project_id']);
+    final prompt = _as<String>(m?['first_prompt']);
+    if (m == null || id == null || id.isEmpty || project == null || prompt == null) return null;
+    final branch = _as<String>(m['branch']);
+    final title = _as<String>(m['title'])?.trim();
+    return HistoryEntry(
+      sessionId: id,
+      projectId: project,
+      cwd: _as<String>(m['cwd']) ?? '',
+      firstPrompt: prompt,
+      resumable: m['resumable'] == true,
+      branch: branch == null || branch.isEmpty ? null : branch,
+      title: title == null || title.isEmpty ? null : title,
+      lastAt: _date(m['last_at']),
+    );
+  }
+}
+
+List<HistoryEntry> parseHistory(Object? json) =>
+    (_as<List>(json) ?? const []).map(HistoryEntry.fromJson).whereType<HistoryEntry>().toList();

@@ -641,21 +641,22 @@ impl Board {
         branch: Option<String>,
         now: DateTime<Utc>,
     ) -> Session {
-        self.register_owned_with(None, tag, workspace, branch, now)
+        self.register_owned_with(None, tag, workspace, branch, None, now)
     }
 
     /// [`Board::register_owned`]와 같되, `workspace`가 아는 경로가 아니면(새 worktree)
     /// `project_id` 프로젝트의 worktree 목록만 다시 읽는다. 세션을 띄울 때마다 모든 프로젝트에
-    /// `git worktree list`를 부르지 않게 한다.
+    /// `git worktree list`를 부르지 않게 한다. `name`은 처음부터 붙일 세션 이름(메인 폴더 세션의 서킷 이름).
     pub fn register_owned_in(
         &self,
         project_id: &str,
         tag: Uuid,
         workspace: PathBuf,
         branch: Option<String>,
+        name: Option<String>,
         now: DateTime<Utc>,
     ) -> Session {
-        self.register_owned_with(Some(project_id), tag, workspace, branch, now)
+        self.register_owned_with(Some(project_id), tag, workspace, branch, name, now)
     }
 
     fn register_owned_with(
@@ -664,6 +665,7 @@ impl Board {
         tag: Uuid,
         workspace: PathBuf,
         branch: Option<String>,
+        name: Option<String>,
         now: DateTime<Utc>,
     ) -> Session {
         let mut inner = self.lock();
@@ -678,6 +680,7 @@ impl Board {
         let mut session = Session::new(id.clone(), workspace.clone(), now);
         session.origin = Origin::Owned { tag };
         session.branch = branch;
+        session.name = name;
         session.project_id = match_project(&workspace, &inner.roots).map(|p| p.id.clone());
         inner.sessions.insert(id.clone(), session.clone());
         inner.dirty.insert(id);
@@ -995,6 +998,14 @@ impl Board {
         }
     }
 
+    /// 끝나지 않은 owned 세션이 하나라도 있는가. 세션을 복제하지 않는다.
+    pub fn has_live_owned(&self) -> bool {
+        self.lock()
+            .sessions
+            .values()
+            .any(|s| matches!(s.origin, Origin::Owned { .. }) && !s.status.is_terminal())
+    }
+
     /// 세션 목록. 최근 갱신 순. `project`가 있으면 그 프로젝트만.
     pub fn sessions(&self, project: Option<&str>) -> Vec<Session> {
         let inner = self.lock();
@@ -1305,6 +1316,25 @@ mod tests {
         assert_eq!(b.flush(), 1);
         assert_eq!(b.owned_tag(&s.id), Some(tag));
         assert_eq!(b.session_id_for_tag(tag), Some(s.id));
+    }
+
+    /// 끝나지 않은 owned 세션이 있는지: 세션을 복제하지 않고 본다(#199, 빌드 결과 복사 확인을 건너뛸 때).
+    #[test]
+    fn has_live_owned_counts_only_unfinished_owned_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        assert!(!b.has_live_owned());
+        b.handle_hook(
+            HookKind::SessionStart,
+            &payload("observed-1", dir.path()),
+            Utc::now(),
+        );
+        assert!(!b.has_live_owned(), "observed는 세지 않는다");
+        let tag = Uuid::new_v4();
+        b.register_owned(tag, dir.path().to_owned(), None, Utc::now());
+        assert!(b.has_live_owned());
+        b.process_exited(tag, true, Utc::now());
+        assert!(!b.has_live_owned(), "끝난 owned는 세지 않는다");
     }
 
     /// 컨텍스트 사용률(statusLine, 4.5 "세션 컨텍스트"): owned 세션만, 정수 %로, 바뀔 때만 알린다.
@@ -2482,7 +2512,7 @@ mod tests {
         g.gate.worktrees.lock().unwrap().push(wt2.clone());
         let id = s.project_id.clone().unwrap();
         let called = g.run(move |b| {
-            b.register_owned_in(&id, Uuid::new_v4(), wt2, None, Utc::now());
+            b.register_owned_in(&id, Uuid::new_v4(), wt2, None, None, Utc::now());
         });
         assert_eq!(called, vec!["worktrees"]);
     }
@@ -2519,7 +2549,7 @@ mod tests {
         calls.lock().unwrap().clear();
 
         let tag = Uuid::new_v4();
-        let s = board.register_owned_in(&pa.id, tag, wt.clone(), None, Utc::now());
+        let s = board.register_owned_in(&pa.id, tag, wt.clone(), None, None, Utc::now());
         assert_eq!(s.project_id.as_deref(), Some(pa.id.as_str()));
         let calls = calls.lock().unwrap().clone();
         assert_eq!(calls.get(&pa.path), Some(&1), "{calls:?}");

@@ -71,6 +71,14 @@ pub fn find_worktree(project: &Path, requested: &Path) -> Result<PathBuf, FilesE
     if !requested.is_absolute() {
         return Err(FilesError::NotWorktree);
     }
+    // git 아닌 프로젝트는 그 폴더 하나가 worktree다.
+    if !git::is_repo(project) {
+        let root = paths::normalize(project);
+        return match paths::is_within(requested, &root) {
+            true => Ok(root),
+            false => Err(FilesError::NotWorktree),
+        };
+    }
     // 돌려주는 값은 요청 문자열이 아니라 정규화한 worktree 경로다.
     git::worktrees(project)?
         .into_iter()
@@ -87,14 +95,17 @@ pub fn list(root: &Path) -> Result<FileListing, FilesError> {
 }
 
 fn list_with_limit(root: &Path, limit: usize) -> Result<FileListing, FilesError> {
-    let out = git::ls_files(root)?;
-    let mut files: Vec<String> = out
-        .split('\0')
-        // 끝이 `/`인 것은 안쪽 저장소(디렉터리)다. 파일이 아니므로 뺀다.
-        .filter(|p| !p.is_empty() && !p.ends_with('/'))
-        .filter(|p| !p.split('/').any(is_git_segment))
-        .map(str::to_owned)
-        .collect();
+    let mut files: Vec<String> = if git::is_repo(root) {
+        git::ls_files(root)?
+            .split('\0')
+            // 끝이 `/`인 것은 안쪽 저장소(디렉터리)다. 파일이 아니므로 뺀다.
+            .filter(|p| !p.is_empty() && !p.ends_with('/'))
+            .filter(|p| !p.split('/').any(is_git_segment))
+            .map(str::to_owned)
+            .collect()
+    } else {
+        walk(root, limit + 1)?
+    };
     files.sort();
     files.dedup();
     let truncated = files.len() > limit;
@@ -104,6 +115,30 @@ fn list_with_limit(root: &Path, limit: usize) -> Result<FileListing, FilesError>
         files,
         truncated,
     })
+}
+
+/// git 아닌 폴더의 파일(`/` 구분 상대 경로)을 `max`개까지. `.`로 시작하는 폴더, `node_modules`, 링크는 건너뛴다.
+fn walk(root: &Path, max: usize) -> std::io::Result<Vec<String>> {
+    let mut out = Vec::new();
+    let mut dirs = vec![(root.to_path_buf(), String::new())];
+    while let Some((dir, prefix)) = dirs.pop() {
+        let mut entries: Vec<_> = std::fs::read_dir(&dir)?.filter_map(Result::ok).collect();
+        entries.sort_by_key(std::fs::DirEntry::file_name);
+        for e in entries {
+            let Ok(ty) = e.file_type() else { continue };
+            let name = e.file_name().to_string_lossy().into_owned();
+            let rel = format!("{prefix}{name}");
+            if ty.is_file() {
+                out.push(rel);
+                if out.len() >= max {
+                    return Ok(out);
+                }
+            } else if ty.is_dir() && !name.starts_with('.') && name != "node_modules" {
+                dirs.push((e.path(), format!("{rel}/")));
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// worktree `root` 안의 텍스트 파일 하나. 링크를 푼 실제 경로도 root 안, `.git` 밖이어야 하고
@@ -134,8 +169,10 @@ pub fn read(root: &Path, rel: &str) -> Result<FileContent, FilesError> {
         return Err(FilesError::NotAFile);
     }
     // 목록에 안 나오는 파일(`.env` 등)은 경로를 알아도 꺼내지 못한다. 링크면 실제 위치도 본다.
-    if git::is_ignored(&real_root, rel)?
-        || (real_rel != rel && git::is_ignored(&real_root, &real_rel)?)
+    // git 아닌 폴더에는 무시 규칙이 없다.
+    if git::is_repo(&real_root)
+        && (git::is_ignored(&real_root, rel)?
+            || (real_rel != rel && git::is_ignored(&real_root, &real_rel)?))
     {
         return Err(FilesError::Ignored);
     }
@@ -212,10 +249,54 @@ mod tests {
         assert!(l.truncated);
     }
 
-    #[test]
-    fn list_outside_git_is_git_error() {
+    /// git 아닌 `<tmp>/plain`: 파일, 하위 폴더, `.`로 시작하는 폴더, `node_modules`. 그 옆 `<tmp>/outside`.
+    fn plain() -> (tempfile::TempDir, PathBuf, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
-        assert!(matches!(list(dir.path()), Err(FilesError::Git(_))));
+        let root = dir.path().join("plain");
+        for d in ["docs", ".cache", "node_modules/m"] {
+            fs::create_dir_all(root.join(d)).unwrap();
+        }
+        fs::write(root.join("a.txt"), "a").unwrap();
+        fs::write(root.join("docs").join("b.md"), "b").unwrap();
+        fs::write(root.join(".cache").join("c"), "c").unwrap();
+        fs::write(root.join("node_modules").join("m").join("i.js"), "i").unwrap();
+        let outside = dir.path().join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        (dir, root, outside)
+    }
+
+    #[test]
+    fn list_plain_folder_walks_files_without_dot_dirs_and_node_modules() {
+        let (_d, root, _) = plain();
+        let l = list(&root).unwrap();
+        assert_eq!(l.files, vec!["a.txt", "docs/b.md"]);
+        assert!(!l.truncated);
+    }
+
+    #[test]
+    fn list_plain_folder_is_truncated_at_limit() {
+        let (_d, root, _) = plain();
+        let l = list_with_limit(&root, 1).unwrap();
+        assert_eq!(l.files.len(), 1);
+        assert!(l.truncated);
+    }
+
+    #[test]
+    fn reads_plain_folder_file() {
+        let (_d, root, _) = plain();
+        assert_eq!(
+            read(&root, "docs/b.md").unwrap().content.as_deref(),
+            Some("b")
+        );
+    }
+
+    #[test]
+    fn plain_folder_is_its_own_only_worktree() {
+        let (_d, root, outside) = plain();
+        let norm = |p: &Path| paths::compare_key(p);
+        let got = find_worktree(&root, &root.join("docs")).unwrap();
+        assert_eq!(norm(&got), norm(&root));
+        assert_eq!(find_worktree(&root, &outside), Err(FilesError::NotWorktree));
     }
 
     #[test]

@@ -59,7 +59,7 @@ void main() {
       expect(s.stale, isFalse);
       expect(s.startedAt, DateTime.utc(2026, 11, 30, 1, 2, 3));
       expect(s.key, 'abcdef1234567890');
-      expect(s.name, 'pitwall · abcdef12');
+      expect(s.name, 'main');
     });
 
     test('owned 세션의 key는 tag', () {
@@ -92,7 +92,7 @@ void main() {
       expect(s.branch, isNull);
       expect(s.origin, isA<UnknownOrigin>());
       expect(s.status, Status.unknown);
-      expect(s.name, 's1 · s1');
+      expect(s.name, 's1');
     });
 
     test('id가 없거나 문자열이 아니면 null', () {
@@ -128,17 +128,17 @@ void main() {
     });
 
     test('workspace 이름은 / 와 \\ 모두 구분자', () {
-      expect(Session.fromJson(sessionJson({'workspace': '/home/u/app-a/'}))!.name, 'app-a · abcdef12');
+      expect(Session.fromJson(sessionJson({'workspace': '/home/u/app-a/', 'branch': null}))!.name, 'app-a');
     });
 
-    test('기본 위치 worktree(<프로젝트>-<브랜치 마지막 조각>)면 폴더 대신 브랜치 이름', () {
+    test('자동 이름은 브랜치, 없으면 폴더 이름. id는 붙이지 않는다 (orca)', () {
       Session s(String ws, String? branch) => Session.fromJson(sessionJson({'workspace': ws, 'branch': branch}))!;
-      expect(s(r'C:\git\pitwall-jarama', 'jarama').name, 'jarama · abcdef12');
-      expect(s('/w/app-login', 'feat/login').name, 'feat/login · abcdef12');
-      // 메인 폴더나 직접 고른 폴더는 그대로.
-      expect(s(r'C:\git\pitwall', 'main').name, 'pitwall · abcdef12');
-      expect(s('/w/elsewhere', 'jarama').name, 'elsewhere · abcdef12');
-      expect(s('/w/app-x', null).name, 'app-x · abcdef12');
+      expect(s(r'C:\git\pitwall-jarama', 'jarama').name, 'jarama');
+      expect(s('/w/app-login', 'feat/login').name, 'feat/login');
+      expect(s(r'C:\git\pitwall', 'main').name, 'main');
+      expect(s('/w/elsewhere', 'jarama').name, 'jarama');
+      expect(s('/w/app-x', null).name, 'app-x');
+      expect(s('/w/app-x', '').name, 'app-x');
     });
   });
 
@@ -190,6 +190,20 @@ void main() {
   });
 
   group('BoardEvent.parse', () {
+    test('usage.changed: 받은 창만, 초기화 시각은 Unix 초, 키 이름', () {
+      final e = BoardEvent.parse(
+        '{"type":"usage.changed","usage":{"five_hour":{"used_percent":42,"resets_at":1765000000},'
+        '"seven_day":null,"fields":["rate_limits","session_id",3]}}',
+      );
+      final u = (e as UsageChanged).usage;
+      expect(u.fiveHour!.usedPercent, 42);
+      expect(u.fiveHour!.resetsAt, DateTime.fromMillisecondsSinceEpoch(1765000000 * 1000));
+      expect(u.sevenDay, isNull);
+      expect(u.fields, ['rate_limits', 'session_id']);
+      expect(u.hasAny, isTrue);
+      expect((BoardEvent.parse('{"type":"usage.changed"}') as UsageChanged).usage.hasAny, isFalse);
+    });
+
     test('session.upserted', () {
       final e = BoardEvent.parse(
         '{"type":"session.upserted","session":{"id":"s1","status":"idle"}}',

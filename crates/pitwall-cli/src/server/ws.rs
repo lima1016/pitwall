@@ -12,7 +12,7 @@ use axum::extract::ws::{Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
 use axum::response::Response;
 use base64::Engine;
 use pitwall_core::events::BoardEvent;
-use pitwall_core::pty::{Attachment, RING_CAPACITY, SizeMark};
+use pitwall_core::pty::{Attachment, RESYNC_BEHIND, SizeMark};
 use pitwall_core::session::registry::Board;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
@@ -25,7 +25,7 @@ use super::AppState;
 use super::auth::WS_PROTOCOL;
 
 /// attach한 터미널 출력이 소켓으로 나가기 전에 쌓이는 메시지 수. 전달 작업이 큐가 찬 동안 출력을 모으므로
-/// 작게 둔다: 메시지 하나가 링버퍼만큼 클 수 있고, 큐에 오래 머문 출력은 밀림 판단(`reset`)에 늦게 잡힌다.
+/// 작게 둔다: 메시지 하나가 그려 둔 화면(최대 1 MiB 남짓)만큼 클 수 있고, 큐에 오래 머문 출력은 밀림 판단(`reset`)에 늦게 잡힌다.
 const OUTPUT_QUEUE: usize = 8;
 /// 출력이 이어질 때 터미널 하나의 메시지 사이 최소 간격. Windows 타이머는 약 15ms로 올림된다(화면 한 프레임 정도).
 /// 쉬다가 온 첫 출력은 기다리지 않는다.
@@ -46,7 +46,7 @@ pub(crate) const MAX_CLIENT_MESSAGE: usize = 8 * 1024 * 1024;
 enum ClientMessage {
     #[serde(rename = "pty.attach")]
     Attach { session_id: String },
-    /// 그 터미널 출력 전달을 멈춘다 (DESIGN.md M6.7). 다시 attach하면 링버퍼부터 온다.
+    /// 그 터미널 출력 전달을 멈춘다 (DESIGN.md M6.7). 다시 attach하면 그려 둔 화면부터 온다.
     #[serde(rename = "pty.detach")]
     Detach { session_id: String },
     #[serde(rename = "pty.input")]
@@ -65,10 +65,10 @@ enum ClientMessage {
 struct PtyOutput<'a> {
     session_id: &'a str,
     data: String,
-    /// true면 클라이언트가 그 터미널을 지우고 `data`(링버퍼 전체)부터 다시 그린다 (DESIGN.md 6.2).
+    /// true면 클라이언트가 그 터미널을 지우고 `data`(그려 둔 화면)부터 다시 그린다 (DESIGN.md 6.2).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     reset: bool,
-    /// 다시 그릴 출력(attach 때 링버퍼, `reset`)에서 크기가 바뀐 곳. 클라이언트는 `offset` 바이트부터를
+    /// 다시 그릴 출력(attach·`reset` 때 그려 둔 화면)을 그릴 크기. 클라이언트는 `offset` 바이트부터를
     /// 그 크기로 그린 뒤 자기 크기로 돌아간다. 실시간 출력에는 없다 (DESIGN.md 6.2).
     #[serde(skip_serializing_if = "<[SizeMark]>::is_empty")]
     sizes: &'a [SizeMark],
@@ -167,6 +167,12 @@ async fn send_snapshot(socket: &mut WebSocket, st: &AppState) -> bool {
         if !send_text(socket, text).await {
             return false;
         }
+    }
+    // 플랜 사용량은 바뀔 때만 오므로 연결 직후·다시 맞출 때 마지막 값을 한 번 보낸다.
+    if let Some(usage) = st.rate_limits.get()
+        && let Ok(text) = serde_json::to_string(&BoardEvent::UsageChanged { usage })
+    {
+        return send_text(socket, text).await;
     }
     true
 }
@@ -310,8 +316,8 @@ async fn run(mut socket: WebSocket, st: AppState) {
 
 /// 터미널 출력을 연결의 보내기 큐로 넘기는 작업 (DESIGN.md 6.2 "출력 모아 보내기").
 /// 조각마다 메시지를 만들지 않고, 큐에 자리가 날 때까지 온 조각을 모아 한 메시지로 보낸다.
-/// 못 보낸 출력이 링버퍼 크기를 넘거나 실시간 채널이 밀리면(Lagged) 그것을 버리고
-/// `resync`로 링버퍼와 새 구독을 다시 받아 `reset`으로 보낸다.
+/// 못 보낸 출력이 [`RESYNC_BEHIND`]를 넘거나 실시간 채널이 밀리면(Lagged) 그것을 버리고
+/// `resync`로 그려 둔 화면과 새 구독을 다시 받아 `reset`으로 보낸다.
 fn forward(
     mut live: broadcast::Receiver<Arc<[u8]>>,
     id: watch::Receiver<String>,
@@ -346,9 +352,9 @@ fn forward(
                 chunk = live.recv() => match chunk {
                     Ok(chunk) => {
                         pending.push(&chunk);
-                        if pending.behind > RING_CAPACITY {
-                            // 링버퍼보다 많이 밀렸다. 링버퍼(놓친 것보다 작다)로 다시 맞춘다.
-                            tracing::debug!(behind = pending.behind, "pty output behind; resending ring buffer");
+                        if pending.behind > RESYNC_BEHIND {
+                            // 많이 밀렸다. 놓친 출력 대신 그려 둔 화면으로 다시 맞춘다.
+                            tracing::debug!(behind = pending.behind, "pty output behind; resending screen snapshot");
                             if !pending.resync(&resync, &mut live) {
                                 return;
                             }
@@ -356,8 +362,8 @@ fn forward(
                     }
                     Err(RecvError::Lagged(n)) => {
                         // 놓친 출력을 건너뛰면 xterm 상태(대체 화면, 커서, 색)가 어긋난다.
-                        // attach처럼 링버퍼부터 다시 보내되 클라이언트가 화면을 지우게 한다.
-                        tracing::debug!(skipped = n, "pty output lagged; resending ring buffer");
+                        // attach처럼 그려 둔 화면부터 다시 보내고 클라이언트가 화면을 지우게 한다.
+                        tracing::debug!(skipped = n, "pty output lagged; resending screen snapshot");
                         if !pending.resync(&resync, &mut live) {
                             return;
                         }
@@ -380,10 +386,10 @@ fn forward(
 #[derive(Default)]
 struct Pending {
     data: Vec<u8>,
-    /// true면 `data`는 링버퍼(+ 그 뒤 출력)이고 `reset`으로 보낸다.
+    /// true면 `data`는 그려 둔 화면(+ 그 뒤 출력)이고 `reset`으로 보낸다.
     reset: bool,
     sizes: Vec<SizeMark>,
-    /// 마지막으로 보내거나 다시 맞춘 뒤 모인 바이트 수. 링버퍼 크기를 넘으면 다시 맞춘다.
+    /// 마지막으로 보내거나 다시 맞춘 뒤 모인 바이트 수. [`RESYNC_BEHIND`]를 넘으면 다시 맞춘다.
     behind: usize,
 }
 
@@ -393,7 +399,7 @@ impl Pending {
         self.behind += chunk.len();
     }
 
-    /// 모인 출력을 버리고 링버퍼와 새 구독으로 바꾼다. PTY가 없어졌으면 false.
+    /// 모인 출력을 버리고 그려 둔 화면과 새 구독으로 바꾼다. PTY가 없어졌으면 false.
     fn resync(
         &mut self,
         resync: &impl Fn() -> Option<Attachment>,
@@ -456,10 +462,11 @@ async fn handle_client(
             attached.tasks.remove(&tag);
             // 끝난 PTY의 전달 작업은 스스로 끝난다. 목록에서도 치운다.
             attached.tasks.retain(|_, f| !f.task.is_finished());
-            // 링버퍼 먼저. 그 뒤 실시간 출력 (attach가 둘 사이를 빈틈없이 잇는다).
+            // 그려 둔 화면 먼저, `reset`으로: 다시 attach하면(화면을 다시 열 때) 클라이언트가 지우고 새로 그린다.
+            // 그 뒤 실시간 출력 (attach가 둘 사이를 빈틈없이 잇는다).
             let id = st.board.session_id_for_tag(tag).unwrap_or(session_id);
             if !backlog.is_empty()
-                && let Some(text) = output_message(&id, &backlog, false, &sizes)
+                && let Some(text) = output_message(&id, &backlog, true, &sizes)
                 && !send_text(socket, text).await
             {
                 return false;
@@ -582,7 +589,7 @@ mod tests {
         assert!(v.get("sizes").is_none());
     }
 
-    /// 실시간 출력이 밀리면(Lagged) 링버퍼를 `reset`으로 다시 보내고 새 구독으로 이어 간다.
+    /// 실시간 출력이 밀리면(Lagged) 그려 둔 화면을 `reset`으로 다시 보내고 새 구독으로 이어 간다.
     #[tokio::test]
     async fn lagged_output_is_resynced_from_ring_buffer() {
         use base64::Engine;
@@ -701,7 +708,7 @@ mod tests {
         assert_eq!(payload(&out_rx.try_recv().unwrap()).0.len(), SEND_NOW_BYTES);
     }
 
-    /// 못 보낸 출력이 링버퍼 크기를 넘으면 버리고 링버퍼를 `reset`으로 보낸다. 그 뒤 출력은 이어 붙인다.
+    /// 못 보낸 출력이 [`RESYNC_BEHIND`]를 넘으면 버리고 그려 둔 화면을 `reset`으로 보낸다. 그 뒤 출력은 이어 붙인다.
     /// 실시간 채널이 밀리기(Lagged) 전이라도 그렇다.
     #[tokio::test]
     async fn falling_behind_more_than_the_ring_resets_once() {

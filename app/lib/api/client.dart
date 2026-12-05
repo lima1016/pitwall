@@ -12,6 +12,7 @@ import 'hooks_types.dart';
 import 'jira_types.dart';
 import 'launch_types.dart';
 import 'maintenance.dart';
+import 'pr_types.dart';
 import 'project_types.dart';
 import 'restore_types.dart';
 import 'runtime.dart';
@@ -198,7 +199,24 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   /// 목록과 `sessions.json`에서만 지운다. git·폴더는 그대로. 없으면 404.
   Future<void> forgetResumable(String sessionId) => _write('DELETE', '/api/sessions/resumable/${_seg(sessionId)}');
 
+  /// 세션 기록 (M6.3-2). [projectId]가 없으면 등록된 모든 프로젝트, [path]가 있으면 그 worktree 안만.
+  Future<List<HistoryEntry>> history({String? projectId, String? path}) async => parseHistory(
+    await _json('GET', '/api/history', null, {'project_id': ?projectId, 'path': ?path}),
+  );
+
+  /// 기록의 대화를 그 폴더에서 `claude --resume <id>`로 owned로 띄운다. 201 + Session.
+  Future<Session> resumeHistory(String sessionId, String cwd) async {
+    final json = await _json('POST', '/api/history/${_seg(sessionId)}/resume', {'cwd': cwd}, null, const Duration(seconds: 60));
+    return Session.fromJson(json) ?? (throw const FormatException('session'));
+  }
+
   /// `GET /api/projects/:id/git` 본문 그대로 (git 실패는 422 [ApiException]).
+  /// 세션 브랜치의 PR·CI (M6.5-3). 없으면 null. [refresh]면 서버 1분 캐시를 건너뛴다.
+  Future<PrChip?> sessionPr(String id, {bool refresh = false}) async {
+    final json = await _json('GET', '/api/sessions/${_seg(id)}/pr', null, refresh ? {'refresh': '1'} : null, const Duration(seconds: 15));
+    return PrChip.parse(json is Map ? json['pr'] : null);
+  }
+
   Future<Object?> gitSummary(String projectId) => _getJson('/api/projects/${_seg(projectId)}/git');
 
   /// `/ws` 연결. 거절(401/403)이면 [WebSocketException], 서버가 없으면 [SocketException].

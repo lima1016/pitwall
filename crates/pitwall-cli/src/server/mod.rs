@@ -4,9 +4,11 @@ mod accounts;
 mod api;
 mod artifacts;
 pub mod auth;
+mod git_cache;
 mod instance;
 mod jira;
 mod jira_workspace;
+mod pr_chip;
 mod restore;
 mod ws;
 
@@ -100,6 +102,13 @@ pub struct AppState {
     pub jira_ws: Arc<jira_workspace::JiraWorkspace>,
     /// 지금 붙어 있는 `/ws` 연결 수. Jira 알림은 0이면 묻지 않는다.
     pub ws_clients: Arc<std::sync::atomic::AtomicUsize>,
+    /// git 패널 요약 캐시 (#199). worktree를 만들거나 지우면 비운다.
+    pub git_cache: Arc<git_cache::GitCache>,
+    /// 마지막 Claude 플랜 사용량 (statusLine). 메모리에만.
+    pub rate_limits: Arc<pitwall_core::rate_limits::Latest>,
+    /// PR·CI 칩 (M6.5-3). 테스트 빌드 기본값은 `gh`를 부르지 않는다.
+    pub gh_pr: Arc<dyn pitwall_core::pr::GhPr>,
+    pub pr_cache: Arc<pr_chip::PrCache>,
 }
 
 impl AppState {
@@ -155,6 +164,14 @@ impl AppState {
                 jira_workspace::JiraWorkspace::system()
             }),
             ws_clients: Arc::default(),
+            git_cache: Arc::default(),
+            rate_limits: Arc::default(),
+            gh_pr: if cfg!(test) {
+                Arc::new(pr_chip::NoGh)
+            } else {
+                Arc::new(pitwall_core::pr::SystemGhPr)
+            },
+            pr_cache: Arc::default(),
         }
     }
 
@@ -276,6 +293,7 @@ pub fn router(state: AppState) -> Router {
             delete(api::dismiss_session).patch(api::update_session),
         )
         .route("/api/sessions/{id}/stop", post(api::stop_session))
+        .route("/api/sessions/{id}/pr", get(pr_chip::get_session_pr))
         .route(
             "/api/sessions/{id}/permission",
             post(api::answer_permission),
@@ -290,6 +308,11 @@ pub fn router(state: AppState) -> Router {
             post(restore::resume),
         )
         .route("/api/sessions/{id}/adopt", post(restore::adopt))
+        .route("/api/history", get(restore::history))
+        .route(
+            "/api/history/{session_id}/resume",
+            post(restore::resume_history),
+        )
         .route("/api/maintenance/disk", get(api::disk_scan))
         .route("/api/maintenance/disk/clean", post(api::disk_clean))
         .route("/api/status", get(api::server_status))
@@ -910,6 +933,55 @@ mod tests {
         assert_eq!(send(&st, stop("nope")).await.0, StatusCode::NOT_FOUND);
     }
 
+    struct CountingGh(std::sync::atomic::AtomicUsize);
+
+    impl pitwall_core::pr::GhPr for CountingGh {
+        fn pr_list(&self, _dir: &std::path::Path, branch: &str) -> Option<String> {
+            assert_eq!(branch, "feat/a");
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Some(r#"[{"number":7,"title":"t","state":"OPEN","isDraft":false,"url":"https://github.com/o/r/pull/7","statusCheckRollup":[{"__typename":"CheckRun","status":"COMPLETED","conclusion":"FAILURE"}]}]"#.into())
+        }
+    }
+
+    /// PR 칩: github.com origin이면 `gh` 한 번, 1분 안엔 캐시, `refresh`면 다시. 없는 세션 404.
+    #[tokio::test]
+    async fn session_pr_chip_caches_and_refreshes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = state(dir.path());
+        let gh = Arc::new(CountingGh(Default::default()));
+        st.gh_pr = gh.clone();
+        let (repo, _) = repo_project(&st, dir.path());
+        let ok = pitwall_core::process::command("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(["remote", "add", "origin", "https://github.com/o/r.git"])
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+        let tag = uuid::Uuid::new_v4();
+        let id = st
+            .board
+            .register_owned(tag, repo, Some("feat/a".into()), chrono::Utc::now())
+            .id;
+        let calls = || gh.0.load(std::sync::atomic::Ordering::SeqCst);
+
+        let (s, _, body) = send(&st, get(&format!("/api/sessions/{id}/pr"))).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        let v = parse(&body);
+        assert_eq!(v["pr"]["number"], 7);
+        assert_eq!(v["pr"]["state"], "open");
+        assert_eq!(v["pr"]["ci"], "fail");
+        assert_eq!(v["pr"]["failed"], 1);
+        send(&st, get(&format!("/api/sessions/{id}/pr"))).await;
+        assert_eq!(calls(), 1, "1분 안엔 다시 묻지 않는다");
+        send(&st, get(&format!("/api/sessions/{id}/pr?refresh=1"))).await;
+        assert_eq!(calls(), 2);
+
+        let (s, _, _) = send(&st, get("/api/sessions/nope/pr")).await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+    }
+
     fn session_hook(st: &AppState, kind: pitwall_core::hooks::HookKind, id: &str) {
         st.board.handle_hook(
             kind,
@@ -1394,6 +1466,57 @@ mod tests {
         }
     }
 
+    /// owned 세션 statusLine의 플랜 사용량은 `usage.changed`로 오고, 새 연결은 스냅샷 뒤에 마지막 값을 받는다.
+    /// tag 없는(바깥) 세션 값은 버린다. 바뀌지 않으면 다시 보내지 않는다.
+    #[tokio::test]
+    async fn statusline_rate_limits_reach_clients_and_new_connections() {
+        use futures_util::StreamExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (st, port) = serve_on_random_port(dir.path()).await;
+        let tag = uuid::Uuid::new_v4();
+        st.board
+            .register_owned(tag, dir.path().to_owned(), None, chrono::Utc::now());
+        let mut ws = connect_ws(port).await;
+        read_snapshot(&mut ws).await;
+        // HTTP 요청 도우미는 고정 Host(7311)를 쓰므로 같은 상태를 그 포트로 본다.
+        let mut http = st.clone();
+        http.port = 7311;
+        let usage = json!({"five_hour": {"used_percent": 42, "resets_at": 1765000000},
+            "seven_day": {"used_percent": 18}, "fields": ["rate_limits", "session_id"]});
+
+        let r = statusline_req(None, json!({"session_id": "outside", "rate_limits": usage}));
+        assert_eq!(send(&http, r).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(st.rate_limits.get(), None);
+
+        for _ in 0..2 {
+            let r = statusline_req(
+                Some(&tag.to_string()),
+                json!({"session_id": "claude-1", "used_percentage": 10, "rate_limits": usage}),
+            );
+            assert_eq!(send(&http, r).await.0, StatusCode::NO_CONTENT);
+        }
+        let mut seen = Vec::new();
+        while let Ok(Some(Ok(msg))) =
+            tokio::time::timeout(Duration::from_millis(500), ws.next()).await
+        {
+            let v: serde_json::Value = serde_json::from_str(msg.to_text().unwrap()).unwrap();
+            if v["type"] == "usage.changed" {
+                seen.push(v["usage"].clone());
+            }
+        }
+        assert_eq!(seen, std::slice::from_ref(&usage));
+
+        let mut late = connect_ws(port).await;
+        read_snapshot(&mut late).await;
+        let msg = tokio::time::timeout(Duration::from_secs(5), late.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_str(msg.to_text().unwrap()).unwrap();
+        assert_eq!(v, json!({"type": "usage.changed", "usage": usage}));
+    }
+
     /// 큰 붙여넣기(한도 안)는 받고, 한도를 넘는 메시지는 그 연결을 닫는다.
     #[tokio::test]
     async fn websocket_limits_client_message_size() {
@@ -1513,7 +1636,25 @@ mod tests {
         }
     }
 
-    /// WebSocket 터미널: attach → 입력 → 출력, 새로 연결하면 링버퍼로 화면 복원.
+    /// 그 세션의 첫 `pty.output` 메시지.
+    async fn first_output(ws: &mut Ws, session_id: &str) -> serde_json::Value {
+        use futures_util::StreamExt;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        loop {
+            let msg = tokio::time::timeout_at(deadline, ws.next())
+                .await
+                .expect("timeout waiting for pty.output")
+                .unwrap()
+                .unwrap();
+            let Ok(text) = msg.to_text() else { continue };
+            let v: serde_json::Value = serde_json::from_str(text).unwrap();
+            if v["type"] == "pty.output" && v["session_id"] == session_id {
+                return v;
+            }
+        }
+    }
+
+    /// WebSocket 터미널: attach → 입력 → 출력, 새로 연결하면 그려 둔 화면으로 복원.
     #[tokio::test]
     async fn websocket_pty_attach_input_and_restore() {
         let dir = tempfile::tempdir().unwrap();
@@ -1555,10 +1696,19 @@ mod tests {
         .await;
         read_output_until(&mut ws, &id, "7234").await;
 
-        // 새로고침: 새 연결에서 attach하면 링버퍼가 먼저 온다.
+        // 새로고침: 새 연결에서 attach하면 그려 둔 화면이 먼저, `reset`으로 한 메시지에 온다.
         let mut ws2 = connect_ws(port).await;
         ws_send(&mut ws2, json!({"type": "pty.attach", "session_id": id})).await;
-        read_output_until(&mut ws2, &id, "7234").await;
+        let first = first_output(&mut ws2, &id).await;
+        assert_eq!(first["reset"], true);
+        assert_eq!(first["sizes"][0]["offset"], 0);
+        let data = {
+            use base64::Engine;
+            base64::engine::general_purpose::STANDARD
+                .decode(first["data"].as_str().unwrap())
+                .unwrap()
+        };
+        assert!(String::from_utf8_lossy(&data).contains("7234"));
 
         // 첫 hook으로 id가 바뀌어도 같은 터미널이 이어진다. 출력에는 새 id를 쓴다.
         let tag = session.origin.tag().unwrap();
@@ -1589,7 +1739,7 @@ mod tests {
     }
 
     /// 오래 켜 두기 (DESIGN.md M6.7): detach 뒤에는 그 터미널 출력이 오지 않고,
-    /// 다시 attach하면 그 사이 출력까지 링버퍼로 온다.
+    /// 다시 attach하면 그 사이 출력까지 그려 둔 화면으로 온다.
     #[tokio::test]
     async fn websocket_pty_detach_stops_output_until_attach() {
         use futures_util::StreamExt;
@@ -1670,7 +1820,7 @@ mod tests {
             "detach 뒤 출력: {after_detach:?}"
         );
 
-        // 다시 attach하면 링버퍼부터 온다.
+        // 다시 attach하면 그려 둔 화면부터 온다.
         ws_send(&mut ws, json!({"type": "pty.attach", "session_id": id})).await;
         read_output_until(&mut ws, &id, "3345").await;
 
@@ -2284,6 +2434,7 @@ mod tests {
             ("GET", format!("/api/projects/{id}/memory")),
             ("PUT", format!("/api/projects/{id}/memory")),
             ("GET", format!("/api/projects/{id}/git")),
+            ("GET", "/api/sessions/x/pr".to_owned()),
             ("GET", format!("/api/projects/{id}/worktrees/cleanable")),
         ] {
             let r = req(method, &path)
@@ -2467,12 +2618,20 @@ mod tests {
         assert_eq!(v["worktrees"].as_array().unwrap().len(), 1);
         assert!(v["worktrees"][0]["path"].is_string());
 
-        // git 저장소가 아니면 422 + git 메시지
+        // 2초 안에는 지난 요약을 준다 (#199). worktree를 지우거나 만들면 비운다.
+        std::fs::write(repo.join("new2.txt"), "x").unwrap();
+        let (_, _, body) = send(&st, get(&format!("/api/projects/{id}/git"))).await;
+        assert_eq!(parse(&body)["changed_files"], 1, "캐시된 요약");
+        st.git_cache.clear();
+        let (_, _, body) = send(&st, get(&format!("/api/projects/{id}/git"))).await;
+        assert_eq!(parse(&body)["changed_files"], 2);
+
+        // git 저장소가 아니면 422 `not_git`(앱은 오류 대신 "git 저장소 아님")
         let plain = tempfile::tempdir().unwrap();
         let other = st.board.add_project(plain.path()).unwrap().id;
         let (s, _, body) = send(&st, get(&format!("/api/projects/{other}/git"))).await;
         assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-        assert!(parse(&body)["error"].is_string());
+        assert_eq!(parse(&body)["error"], "not_git");
     }
 
     // ---- worktree 합치기·정리 ----
@@ -2554,10 +2713,15 @@ mod tests {
         // 세션 없는 worktree: 지우고, 합쳐졌으니 브랜치도 지운다.
         let other = worktree_with_commit(&repo, "other", "o.txt", "o");
         git_ok(&repo, &["merge", "-q", "--no-edit", "other"]);
+        let (_, _, body) = send(&st, get(&format!("/api/projects/{id}/git"))).await;
+        assert_eq!(parse(&body)["worktrees"].as_array().unwrap().len(), 3);
         let (s, _, body) = send(&st, worktree_req(&id, "remove", &other)).await;
         assert_eq!(s, StatusCode::OK, "{body}");
         assert_eq!(parse(&body)["branch_deleted"], true);
         assert!(!other.exists());
+        // 지운 직후 요약은 캐시가 아니라 새로 읽은 것이다 (#199).
+        let (_, _, body) = send(&st, get(&format!("/api/projects/{id}/git"))).await;
+        assert_eq!(parse(&body)["worktrees"].as_array().unwrap().len(), 2);
     }
 
     /// 정리 가능 목: 끝나지 않은 세션이 있는 worktree는 빠진다.
@@ -2717,11 +2881,13 @@ mod tests {
         let (s, _, _) = send(&st, get(&files_url("nope", &outside))).await;
         assert_eq!(s, StatusCode::NOT_FOUND);
 
-        // git 저장소가 아닌 프로젝트는 422
+        // git 저장소가 아닌 프로젝트는 폴더를 훑는다
         let plain = tempfile::tempdir().unwrap();
+        std::fs::write(plain.path().join("a.txt"), "a").unwrap();
         let other = st.board.add_project(plain.path()).unwrap().id;
         let (s, _, body) = send(&st, get(&files_url(&other, plain.path()))).await;
-        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(parse(&body)["files"], json!(["a.txt"]));
     }
 
     // ---- 프로젝트 탐색 (DESIGN.md 6.1) ----

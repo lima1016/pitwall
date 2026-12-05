@@ -9,12 +9,14 @@ import 'package:pitwall_app/api/file_types.dart';
 import 'package:pitwall_app/api/hooks_types.dart';
 import 'package:pitwall_app/api/launch_types.dart';
 import 'package:pitwall_app/api/project_types.dart' show GitSummary, WorktreeRemoved;
+import 'package:pitwall_app/api/restore_types.dart' show HistoryEntry;
 import 'package:pitwall_app/api/runtime.dart';
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/main.dart';
 import 'package:pitwall_app/server/supervisor.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
+import 'package:pitwall_app/update/release_notes.dart' show WhatsNew;
 import 'package:pitwall_app/update/update_controller.dart';
 import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/state/board_state.dart';
@@ -104,6 +106,28 @@ class FakeController extends BoardController {
     return f == null ? super.fetchFileContent(projectId, root, path) : f(root, path);
   }
 
+  /// 세션 기록(M6.3-2): (프로젝트, 폴더) 요청을 기록한다. 없으면 빈 목록.
+  final historyCalls = <(String?, String?)>[];
+  Future<List<HistoryEntry>> Function(String? projectId, String? path)? onHistory;
+
+  @override
+  Future<List<HistoryEntry>> fetchHistory({String? projectId, String? path}) {
+    historyCalls.add((projectId, path));
+    final f = onHistory;
+    return f == null ? Future.value(const []) : f(projectId, path);
+  }
+
+  /// 기록에서 [이어서]: 누른 세션 id. 있으면 이 함수의 결과(오류 문구 또는 null)를 준다.
+  final historyResumed = <String>[];
+  Future<String?> Function(HistoryEntry e)? onResumeHistory;
+
+  @override
+  Future<String?> resumeFromHistory(HistoryEntry e) {
+    historyResumed.add(e.sessionId);
+    final f = onResumeHistory;
+    return f == null ? Future.value(null) : f(e);
+  }
+
   /// 정리 가능 worktree 경로(M6.1 "정리 가능 표시"). 없으면 빈 목록.
   Future<List<String>> Function(String projectId)? onCleanable;
 
@@ -166,11 +190,14 @@ class FakeController extends BoardController {
   }
 }
 
+/// [session]의 브랜치 기본값 표시. 세션마다 다른 브랜치 `feat/<id>`가 되어 이름(= 브랜치)으로 찾을 수 있다.
+const defaultBranch = '\u0000';
+
 Session session(
   String id, {
   String? project = 'p1',
   Status status = Status.working,
-  String? branch = 'feat/x',
+  String? branch = defaultBranch,
   String? activity,
   String? prompt,
   PendingRequest? pending,
@@ -183,7 +210,7 @@ Session session(
   id: id,
   projectId: project,
   workspace: workspace,
-  branch: branch,
+  branch: branch == defaultBranch ? 'feat/$id' : branch,
   origin: tag == null ? const ObservedOrigin() : OwnedOrigin(tag),
   status: status,
   currentActivity: activity,
@@ -213,6 +240,7 @@ Future<FakeController> pumpApp(
   LanguageController? language,
   UpdateController? update,
   SidebarTree? tree,
+  WhatsNew? whatsNew,
   Size size = const Size(1400, 900),
   void Function(FakeController c)? setup,
 }) async {
@@ -232,6 +260,7 @@ Future<FakeController> pumpApp(
       language: language,
       update: update,
       tree: tree,
+      whatsNew: whatsNew,
     ),
   );
   return c;
@@ -279,9 +308,8 @@ void main() {
       ],
     );
     final card = find.byKey(const ValueKey('card-abcdef1234'));
-    expect(find.descendant(of: card, matching: find.text('app · abcdef12')), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.text('feat/abcdef1234')), findsOneWidget, reason: '이름이 브랜치면 브랜치 줄은 없다');
     expect(find.descendant(of: card, matching: find.text('app')), findsOneWidget);
-    expect(find.descendant(of: card, matching: find.text('feat/x')), findsOneWidget);
     expect(find.descendant(of: card, matching: find.text(ko.status(Status.working))), findsNothing);
     expect(find.descendant(of: card, matching: find.textContaining('cargo test')), findsNothing);
     // 2026-12-01: 마지막 지시는 카드에 글자로 보이지 않는다(툴팁에만, session_hint_test).
@@ -350,24 +378,24 @@ void main() {
       tester,
       sessions: [session('aaaa1111'), session('bbbb2222', project: 'p2', workspace: r'C:\git\web')],
     );
-    expect(find.text(ko.connOpen), findsOneWidget);
+    expect(find.byType(ConnectionIndicator), findsOneWidget);
     // 보드 제목도 "전체 세션"이라 사이드바 줄 안에서 찾는다.
     expect(find.descendant(of: find.byKey(const ValueKey('project-all')), matching: find.text(ko.projectsAll)), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('project-p2')));
     await tester.pump();
     expect(c.focused?.key, 'bbbb2222');
     expect(find.byKey(const ValueKey('focus-tab-bbbb2222')), findsOneWidget);
-    expect(find.text('app · aaaa1111'), findsNothing);
+    expect(find.text('feat/aaaa1111'), findsNothing);
     await tester.tap(find.byKey(const ValueKey('project-all')));
     await tester.pump();
-    expect(find.text('app · aaaa1111'), findsOneWidget);
-    expect(find.text('web · bbbb2222'), findsOneWidget);
+    expect(find.text('feat/aaaa1111'), findsOneWidget);
+    expect(find.text('feat/bbbb2222'), findsWidgets);
   });
 
   testWidgets('끊기면 보드는 남고 "다시 연결 중" 표시', (tester) async {
     await pumpApp(tester, status: ConnectionStatus.reconnecting, sessions: [session('aaaa1111')]);
     expect(find.text(ko.connReconnecting), findsOneWidget);
-    expect(find.text('app · aaaa1111'), findsOneWidget);
+    expect(find.text('feat/aaaa1111'), findsOneWidget);
   });
 
   testWidgets('좁은 창과 긴 값에서도 넘치지 않는다', (tester) async {
@@ -394,7 +422,7 @@ void main() {
   group('크게 보기', () {
     testWidgets('owned 세션: 터미널. id가 바뀌어도 유지, 사이드바 "전체 세션"으로 돌아온다', (tester) async {
       final c = await pumpApp(tester, sessions: [session('tag-1', tag: 'tag-1')]);
-      await tester.tap(find.text('app · tag-1'));
+      await tester.tap(find.text('feat/tag-1'));
       await tester.pump();
       expect(find.byType(TerminalView), findsOneWidget);
       expect(find.byTooltip(ko.sessionStop), findsOneWidget, reason: '탭 ×가 중지를 맡는다');
@@ -406,7 +434,7 @@ void main() {
       c.board.apply(SessionUpserted(session('claude-12345', tag: 'tag-1', status: Status.idle)));
       c.debugSet();
       await tester.pump();
-      expect(find.text('app · claude-1'), findsOneWidget, reason: '같은 프로젝트 탭 (위 머리줄은 없다)');
+      expect(find.descendant(of: find.byKey(const ValueKey('focus-tab-tag-1')), matching: find.text('feat/claude-12345')), findsOneWidget, reason: '같은 프로젝트 탭 (위 머리줄은 없다)');
 
       await tester.tap(find.byKey(const ValueKey('project-all')));
       await tester.pump();
@@ -415,7 +443,7 @@ void main() {
 
     testWidgets('끝난 owned 세션: 읽기 전용 안내, 중지 버튼 없음', (tester) async {
       await pumpApp(tester, sessions: [session('tag-2', tag: 'tag-2', status: Status.stopped)]);
-      await tester.tap(find.text('app · tag-2'));
+      await tester.tap(find.text('feat/tag-2'));
       await tester.pump();
       expect(find.text(ko.focusFinished), findsOneWidget);
       expect(find.byType(TerminalView), findsOneWidget);
@@ -455,11 +483,11 @@ void main() {
 
     testWidgets('탭 ×(세션 중지)는 확인창 없이 바로 1건 (orca처럼, 2026-12-03)', (tester) async {
       final c = await pumpApp(tester, sessions: [session('tag-3', tag: 'tag-3')]);
-      await tester.tap(find.text('app · tag-3'));
+      await tester.tap(find.text('feat/tag-3'));
       await tester.pump();
       await tester.tap(find.byTooltip(ko.sessionStop));
       await tester.pumpAndSettle();
-      expect(find.text(ko.stopConfirm('app · tag-3')), findsNothing);
+      expect(find.text(ko.stopConfirm('feat/tag-3')), findsNothing);
       expect(c.stops, ['tag-3']);
     });
   });
@@ -492,7 +520,7 @@ void main() {
       addTearDown(() => debugDefaultTargetPlatformOverride = null);
       final c = await pumpApp(tester, sessions: [session('tag-in', tag: 'tag-in', status: status)]);
       final sent = connectFakeSocket(c);
-      await tester.tap(find.text('app · tag-in'));
+      await tester.tap(find.text('feat/tag-in'));
       await tester.pump();
       await tester.pump();
       expect(find.byType(TerminalView), findsOneWidget);
@@ -565,7 +593,7 @@ void main() {
       addTearDown(() => debugDefaultTargetPlatformOverride = null);
       final c = await pumpApp(tester, status: ConnectionStatus.reconnecting, sessions: [session('tag-in', tag: 'tag-in')]);
       final sent = connectFakeSocket(c);
-      await tester.tap(find.text('app · tag-in'));
+      await tester.tap(find.text('feat/tag-in'));
       await tester.pump();
       expect(find.text(ko.focusDisconnected), findsOneWidget);
       expect(tester.testTextInput.hasAnyClients, isFalse, reason: '끊긴 동안은 입력을 받지 않는다');

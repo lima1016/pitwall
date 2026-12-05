@@ -43,11 +43,18 @@ class FakeController extends BoardController {
   Future<List<WorktreeEntry>> worktrees(ProjectSummary p) async => const [];
 }
 
-Session session(String id, {String? project = 'p1', Status status = Status.working, String? branch, int? context}) =>
-    Session(
+Session session(
+  String id, {
+  String? project = 'p1',
+  Status status = Status.working,
+  String? branch,
+  int? context,
+  String workspace = r'C:\git\app',
+  String? name,
+}) => Session(
   id: id,
   projectId: project,
-  workspace: r'C:\git\app',
+  workspace: workspace,
   branch: branch,
   origin: const ObservedOrigin(),
   status: status,
@@ -58,6 +65,7 @@ Session session(String id, {String? project = 'p1', Status status = Status.worki
   startedAt: null,
   updatedAt: null,
   contextPercent: context,
+  customName: name,
 );
 
 const projects = [
@@ -113,7 +121,7 @@ void main() {
       expect(find.descendant(of: sessionRow('aaaa1111'), matching: find.text('feat/login')), findsOneWidget);
       // 2026-12-02: 대기가 아니면 상태 글자 없이 점만.
       expect(find.descendant(of: sessionRow('aaaa1111'), matching: find.text(ko.navStatus(Status.working))), findsNothing);
-      expect(find.descendant(of: sessionRow('bbbb2222'), matching: find.text('app · bbbb2222')), findsOneWidget);
+      expect(find.descendant(of: sessionRow('bbbb2222'), matching: find.text('app')), findsOneWidget);
       expect(find.descendant(of: sessionRow('bbbb2222'), matching: find.text(ko.navStatus(Status.needsPermission))), findsOneWidget);
       // 2026-12-01: 끝난 세션은 "끝난 N개" 줄로 접혀 있다. 누르면 펴진다.
       expect(sessionRow('cccc3333'), findsNothing);
@@ -124,6 +132,31 @@ void main() {
       // 보드 순서 그대로
       expect(tester.getTopLeft(sessionRow('aaaa1111')).dy, lessThan(tester.getTopLeft(sessionRow('bbbb2222')).dy));
       expect(tester.getTopLeft(sessionRow('bbbb2222')).dy, lessThan(tester.getTopLeft(sessionRow('cccc3333')).dy));
+    });
+
+    testWidgets('메인 폴더에서 도는 세션 줄에만 집 아이콘 (글자 배지 없음)', (tester) async {
+      await pumpApp(tester, sessions: [
+        session('aaaa1111', branch: 'main', name: 'monza'),
+        session('bbbb2222', branch: 'feat/login', workspace: r'C:\git\app-login'),
+        session('cccc3333', branch: 'main', workspace: 'c:/git/app/'),
+        session('dddd4444', branch: 'main', status: Status.needsPermission),
+      ]);
+      await tapProject(tester, 'p1');
+      Finder home(String key) => find.byKey(ValueKey('tree-main-$key'));
+      expect(find.descendant(of: sessionRow('aaaa1111'), matching: home('aaaa1111')), findsOneWidget);
+      expect(tester.widget<Icon>(find.descendant(of: home('aaaa1111'), matching: find.byType(Icon))).icon, Icons.home_outlined);
+      expect(find.descendant(of: sessionRow('aaaa1111'), matching: find.text('monza')), findsOneWidget, reason: '서버가 붙인 서킷 이름');
+      expect(find.descendant(of: sessionRow('aaaa1111'), matching: find.text(ko.mainBadge)), findsNothing);
+      expect(home('bbbb2222'), findsNothing, reason: 'worktree 세션');
+      expect(home('cccc3333'), findsOneWidget, reason: '경로 표기가 달라도 같은 폴더');
+      expect(home('dddd4444'), findsNothing, reason: '대기 pill이 줄 끝을 차지한다');
+    });
+
+    testWidgets('바꾼 이름이 있으면 브랜치 대신 그 이름 (탭과 같은 이름)', (tester) async {
+      await pumpApp(tester, sessions: [session('aaaa1111', branch: 'feat/login', name: '로그인 고치기')]);
+      await tapProject(tester, 'p1');
+      expect(find.descendant(of: sessionRow('aaaa1111'), matching: find.text('로그인 고치기')), findsOneWidget);
+      expect(find.descendant(of: sessionRow('aaaa1111'), matching: find.text('feat/login')), findsNothing);
     });
 
     testWidgets('대기 세션 줄만 상태 글자(hot 색 pill). 컨텍스트 게이지는 두지 않는다', (tester) async {
@@ -211,7 +244,7 @@ void main() {
       expect(c.focused?.key, 'cccc3333');
     });
 
-    testWidgets('살아 있는 세션이 없으면 빈 화면, [바로 시작]은 메인 폴더 요청 1건 후 터미널이 열린다', (tester) async {
+    testWidgets('살아 있는 세션이 없으면 빈 화면, [바로 시작]은 새 worktree 요청 1건 후 터미널이 열린다', (tester) async {
       final c = await pumpApp(tester, sessions: [session('dddd1111', project: 'p3', status: Status.ended)]);
       await tapProject(tester, 'p3');
       expect(c.focused, isNull);
@@ -221,7 +254,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('home-quick-start')));
       await tester.pumpAndSettle();
       expect(c.creates, [
-        const CreateSessionRequest(projectId: 'p3', location: LaunchLocation.mainFolder),
+        const CreateSessionRequest(projectId: 'p3', location: LaunchLocation.newWorktree),
       ]);
       expect(c.focused?.key, 'new11111');
       expect(find.byKey(const ValueKey('project-home')), findsNothing);

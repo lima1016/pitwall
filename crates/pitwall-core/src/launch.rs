@@ -1,6 +1,7 @@
 //! owned 세션 만들기와 다루기 (DESIGN.md 4.5, 4.6).
 //! 작업 위치를 정하고(필요하면 worktree 생성) PTY로 claude를 띄운 뒤 보드에 등록한다.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -90,7 +91,7 @@ pub struct Launcher {
     program: String,
     /// 세션 hook 설정 파일 (DESIGN.md 4.5 "세션 hook"). 있으면 `claude --settings <이 파일>`로 띄운다.
     session_settings: Option<PathBuf>,
-    /// 새 worktree 이름 고르기와 `git worktree add`를 한 번에 하나씩 (DESIGN.md 4.6).
+    /// 서킷 이름 고르기부터 세션 등록까지(새 worktree면 `git worktree add`도) 한 번에 하나씩 (DESIGN.md 4.6).
     new_worktree: Mutex<()>,
 }
 
@@ -144,17 +145,20 @@ impl Launcher {
         if let Some(p) = prompt {
             check_prompt(&program, p)?;
         }
-        let (workspace, branch) = if req.location == Location::NewWorktree {
-            let _one = self.new_worktree.lock().unwrap_or_else(|e| e.into_inner());
-            resolve_workspace(&project, req)?
-        } else {
-            resolve_workspace(&project, req)?
-        };
+        // 서킷 이름을 고르는 위치(새 worktree, 메인 폴더)는 등록까지 한 번에 하나: 두 세션이 같은 이름을 갖지 않게.
+        let _one = (req.location != Location::ExistingWorktree)
+            .then(|| self.new_worktree.lock().unwrap_or_else(|e| e.into_inner()));
+        let taken = session_names(&self.board, &project.id);
+        let (workspace, branch) = resolve_workspace(&project, req, &taken)?;
+        // 메인 폴더 세션은 브랜치가 모두 같으니 서킷 이름을 세션 이름으로 붙인다 (DESIGN.md 4.6).
+        let name =
+            (req.location == Location::MainFolder).then(|| auto_branch(&project.path, &taken));
         self.spawn_owned(
             Some(&project.id),
             program,
             workspace,
             branch,
+            name,
             claude_args(prompt, req.resume),
         )
     }
@@ -165,17 +169,19 @@ impl Launcher {
         let program = pty::find_program(&self.program)
             .ok_or_else(|| LaunchError::ProgramNotFound(self.program.clone()))?;
         let branch = git::current_branch(&workspace);
-        self.spawn_owned(None, program, workspace, branch, args)
+        self.spawn_owned(None, program, workspace, branch, None, args)
     }
 
     /// 보드에 등록하고 PTY로 띄운다. 실패하면 세션을 남기지 않는다.
     /// `project_id`를 알면 새 worktree를 찾을 때 그 프로젝트의 worktree 목록만 다시 읽는다.
+    /// `name`이 있으면 등록하면서 세션 이름으로 붙인다(탭 이름 바꾸기와 같은 값). `project_id`가 있을 때만 쓴다.
     fn spawn_owned(
         &self,
         project_id: Option<&str>,
         program: PathBuf,
         workspace: PathBuf,
         branch: Option<String>,
+        name: Option<String>,
         args: Vec<String>,
     ) -> Result<Session, LaunchError> {
         let tag = Uuid::new_v4();
@@ -183,7 +189,7 @@ impl Launcher {
         let session = match project_id {
             Some(id) => self
                 .board
-                .register_owned_in(id, tag, workspace.clone(), branch, now),
+                .register_owned_in(id, tag, workspace.clone(), branch, name, now),
             None => self
                 .board
                 .register_owned(tag, workspace.clone(), branch, now),
@@ -240,7 +246,7 @@ impl Launcher {
         Ok(self.ptys.resize(tag, cols, rows)?)
     }
 
-    /// PTY 수와 링버퍼 합계 (M6.9 pitwall 상태).
+    /// PTY 수와 보관 화면 바이트 합계 (M6.9 pitwall 상태).
     pub fn pty_stats(&self) -> crate::pty::PtyStats {
         self.ptys.stats()
     }
@@ -333,24 +339,38 @@ pub(crate) fn is_cmd_special(c: char) -> bool {
     )
 }
 
-/// 쓰이지 않는 서킷 이름 (DESIGN.md 4.6): 로컬 브랜치도, `<project>-<이름>` 폴더도 없는 것.
+/// 그 프로젝트 세션이 화면에 쓰는 이름(붙인 이름, 없으면 브랜치), 소문자.
+fn session_names(board: &Board, project_id: &str) -> HashSet<String> {
+    board
+        .sessions(Some(project_id))
+        .into_iter()
+        .filter_map(|s| s.name.or(s.branch))
+        .map(|n| n.to_lowercase())
+        .collect()
+}
+
+/// 쓰이지 않는 서킷 이름 (DESIGN.md 4.6): 로컬 브랜치도, `<project>-<이름>` 폴더도, `sessions`(소문자)에도 없는 것.
 /// 브랜치 목록은 한 번만 읽는다(이름마다 git을 띄우면 쓰인 이름이 많을 때 Windows에서 수 초).
 /// 대소문자는 무시한다(Windows에서 브랜치 파일 이름이 겹친다).
-fn auto_branch(project: &Path) -> String {
+fn auto_branch(project: &Path, sessions: &HashSet<String>) -> String {
     let seed = Uuid::new_v4().as_u128() as u64;
-    let used: std::collections::HashSet<String> = git::local_branches(project)
+    let used: HashSet<String> = git::local_branches(project)
         .into_iter()
         .map(|b| b.to_lowercase())
         .collect();
     names::pick(seed, |name| {
-        used.contains(&name.to_lowercase()) || git::default_worktree_dir(project, name).exists()
+        let key = name.to_lowercase();
+        used.contains(&key)
+            || sessions.contains(&key)
+            || git::default_worktree_dir(project, name).exists()
     })
 }
 
-/// 작업 위치와 브랜치를 정한다. 새 worktree면 여기서 만든다.
+/// 작업 위치와 브랜치를 정한다. 새 worktree면 여기서 만든다. `taken`은 [`session_names`].
 fn resolve_workspace(
     project: &Project,
     req: &LaunchRequest,
+    taken: &HashSet<String>,
 ) -> Result<(PathBuf, Option<String>), LaunchError> {
     match req.location {
         Location::NewWorktree => {
@@ -364,7 +384,7 @@ fn resolve_workspace(
                     git::validate_branch(&project.path, b)?;
                     b.to_owned()
                 }
-                None => auto_branch(&project.path),
+                None => auto_branch(&project.path, taken),
             };
             let dir = git::default_worktree_dir(&project.path, &branch);
             git::add_worktree_from(&project.path, &dir, &branch, base.as_deref())?;
@@ -638,6 +658,53 @@ mod tests {
         assert_eq!(paths::compare_key(&s.workspace), paths::compare_key(&wt));
         assert_eq!(s.branch.as_deref(), Some("x"));
         f.launcher.stop(&s.id).unwrap();
+    }
+
+    /// 메인 폴더 세션도 서킷 이름을 세션 이름으로 받는다. 브랜치는 그대로, 세션끼리 겹치지 않는다.
+    #[test]
+    fn main_folder_session_gets_a_circuit_name() {
+        let f = fixture(shell());
+        let branch = git_out(&f.repo, &["symbolic-ref", "--short", "HEAD"]);
+        let a = f.launcher.launch(&req(&f, Location::MainFolder)).unwrap();
+        let b = f.launcher.launch(&req(&f, Location::MainFolder)).unwrap();
+        for s in [&a, &b] {
+            assert_eq!(s.branch.as_deref(), Some(branch.as_str()));
+            let name = s.name.as_deref().unwrap();
+            assert!(names::CIRCUITS.contains(&name), "{name}");
+            let on_board = f
+                .launcher
+                .board()
+                .sessions(None)
+                .into_iter()
+                .find(|x| x.id == s.id)
+                .unwrap();
+            assert_eq!(on_board.name, s.name);
+            f.launcher.stop(&s.id).unwrap();
+        }
+        assert_ne!(a.name, b.name);
+    }
+
+    /// 새 worktree 브랜치 이름은 메인 폴더 세션이 쓴 이름을 피한다 (사이드바에 같은 이름이 둘 보이지 않게).
+    #[test]
+    fn auto_branch_skips_names_of_sessions() {
+        let f = fixture(shell());
+        let (x, y) = (names::CIRCUITS[3], names::CIRCUITS[9]);
+        let head = git_out(&f.repo, &["rev-parse", "HEAD"]);
+        let refs: String = names::CIRCUITS
+            .iter()
+            .filter(|n| **n != x && **n != y)
+            .map(|n| format!("create refs/heads/{n} {head}\n"))
+            .collect();
+        git_stdin(&f.repo, &["update-ref", "--stdin"], &refs);
+        let main = f.launcher.launch(&req(&f, Location::MainFolder)).unwrap();
+        let main_name = main.name.clone().unwrap();
+        assert!(main_name == x || main_name == y, "{main_name}");
+        let wt = f.launcher.launch(&req(&f, Location::NewWorktree)).unwrap();
+        let wt_branch = wt.branch.clone().unwrap();
+        assert!(wt_branch == x || wt_branch == y, "{wt_branch}");
+        assert_ne!(main_name, wt_branch);
+        f.launcher.stop(&main.id).unwrap();
+        f.launcher.stop(&wt.id).unwrap();
     }
 
     #[test]

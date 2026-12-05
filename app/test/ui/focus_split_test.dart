@@ -22,9 +22,9 @@ import 'terminal_typing.dart';
 Session owned(String id, {String? project = 'p1', Status status = Status.working}) =>
     session(id, tag: id, project: project, status: status);
 
-/// 보드에서 카드를 눌러 크게 보기를 연다.
-Future<void> open(WidgetTester tester, String id) async {
-  await tester.tap(find.text('app · ${id.substring(0, 8)}').first);
+/// 보드에서 카드(끝난 세션은 목록 줄)를 이름으로 눌러 크게 보기를 연다. 이름은 기본 브랜치 `feat/<id>`.
+Future<void> open(WidgetTester tester, String id, {String? name}) async {
+  await tester.tap(find.text(name ?? 'feat/$id').first);
   await tester.pump();
   await tester.pump();
 }
@@ -124,7 +124,7 @@ void main() {
       expect(find.byKey(ValueKey('pane-new-${paneWidgets(tester)[0].paneId}')), findsNothing);
     });
 
-    testWidgets('칸 [+]: 지금 프로젝트의 메인 폴더에서 바로 시작(첫 지시 없음)', (tester) async {
+    testWidgets('칸 [+]: 지금 프로젝트의 새 worktree에서 바로 시작(첫 지시 없음)', (tester) async {
       final c = await pumpApp(tester, sessions: [session('obsa1111')]);
       c.onCreate = (req) => session('newx0000');
       await open(tester, 'obsa1111');
@@ -135,7 +135,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(c.creates, [
-        (const CreateSessionRequest(projectId: 'p1', location: LaunchLocation.mainFolder), pane),
+        (const CreateSessionRequest(projectId: 'p1', location: LaunchLocation.newWorktree), pane),
       ]);
     });
 
@@ -341,7 +341,7 @@ void main() {
       final field = find.byKey(const ValueKey('session-rename-field'));
       expect(tester.widget<EditableText>(find.descendant(of: field, matching: find.byType(EditableText))).controller.text,
           '로그인 고치기');
-      expect(find.text('app · obsa1111'), findsWidgets, reason: '자동 이름을 힌트로 보인다');
+      expect(find.text('feat/obsa1111'), findsWidgets, reason: '자동 이름을 힌트로 보인다');
       await tester.enterText(field, '  결제 화면 ');
       await tester.tap(find.byKey(const ValueKey('session-rename-save')));
       await tester.pumpAndSettle();
@@ -384,10 +384,10 @@ void main() {
       await moveToSplit(tester, 'obsb2222', ko.splitDown);
       await tester.drag(find.byType(SplitDivider), const Offset(0, -3000));
       await tester.pump();
-      expect(tester.getSize(panes.first).height, closeTo(paneMinHeight + 41, 2));
+      expect(tester.getSize(panes.first).height, closeTo(paneMinHeight + 36, 2));
       await tester.drag(find.byType(SplitDivider), const Offset(0, 3000));
       await tester.pump();
-      expect(tester.getSize(panes.last).height, closeTo(paneMinHeight + 41, 2));
+      expect(tester.getSize(panes.last).height, closeTo(paneMinHeight + 36, 2));
       expect(tester.takeException(), isNull);
     });
 
@@ -546,7 +546,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       final (req, pane) = c.creates.single;
-      expect((req.projectId, req.location, req.prompt), ('p1', LaunchLocation.mainFolder, null));
+      expect((req.projectId, req.location, req.prompt), ('p1', LaunchLocation.newWorktree, null));
       expect(pane, left);
       expect(tabsIn(tester, 0), ['taga1111', 'tagn9999']);
       expect(paneWidgets(tester)[0].active, isTrue);

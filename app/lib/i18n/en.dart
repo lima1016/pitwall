@@ -19,9 +19,23 @@ class EnStrings extends Strings {
   @override
   final connConnecting = 'Connecting…';
   @override
-  final connOpen = 'Live';
-  @override
   final connReconnecting = 'Disconnected. Reconnecting…';
+  @override
+  final usageFiveHour = '5h';
+  @override
+  final usageWeek = 'Week';
+  @override
+  String usageResets(String label, String when) => '$label resets $when';
+  @override
+  String usageWhen(DateTime t, {required bool today}) {
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    final hm = '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+    return today ? hm : '${months[t.month - 1]} ${t.day}, $hm';
+  }
+  @override
+  final diagStatusFields = 'statusLine fields';
+  @override
+  final diagStatusNone = 'None yet';
   @override
   final connDown = 'No server';
 
@@ -70,10 +84,22 @@ class EnStrings extends Strings {
   @override
   final cardNoBranch = 'no branch';
   @override
+  final prCiPending = 'CI running';
+  @override
+  final prCiPass = 'CI passed';
+  @override
+  String prCiFail(int n) => 'CI failed $n';
+  @override
+  final prMerged = 'merged';
+  @override
+  final prClosed = 'closed';
+  @override
+  final prRefresh = 'Check again';
+  @override
   final originObserved = 'Started outside pitwall';
 
   @override
-  final focusNewTab = 'New session (start now in the main folder)';
+  final focusNewTab = 'New session (start now in a new worktree)';
   @override
   final detailWorkspace = 'Workspace';
   @override
@@ -197,6 +223,26 @@ class EnStrings extends Strings {
   @override
   final rpTabFiles = 'Files';
   @override
+  final rpTabHistory = 'History';
+  @override
+  final historyScopeWorktree = 'This worktree';
+  @override
+  final historyScopeProject = 'Project';
+  @override
+  final historyScopeAll = 'All';
+  @override
+  final historySearchHint = 'Search title, prompt, branch';
+  @override
+  final historyEmpty = 'No history';
+  @override
+  String historyLoadFailed(String m) => "Couldn't read history: $m";
+  @override
+  final historyCopyId = 'Copy ID';
+  @override
+  final historyCopyCommand = 'Copy command';
+  @override
+  final historyFolderGone = 'Folder not found';
+  @override
   String filesCurrent(String name) => '$name · worktree of this tab';
   @override
   final filesNotWorktree = "This session's working folder is not a worktree of this project.";
@@ -255,6 +301,8 @@ class EnStrings extends Strings {
   final rpCleanupAll = 'Clean up all';
   @override
   final rpNoWorktrees = 'No worktrees yet.';
+  @override
+  final rpNotGit = 'Not a git repository';
   @override
   String rpCleanableCount(int n) => n == 1 ? '1 worktree safe to clean' : '$n worktrees safe to clean';
   @override
@@ -421,7 +469,7 @@ class EnStrings extends Strings {
   @override
   String projectsRemoveFailed(String m) => 'Could not remove the project: $m';
   @override
-  String projectsQuickStart(String name) => '$name: start Claude now in the main folder';
+  String projectsQuickStart(String name) => '$name: start Claude now in a new worktree';
   @override
   String projectsMore(String name) => 'More actions for $name';
   @override
@@ -486,6 +534,8 @@ class EnStrings extends Strings {
   final newLocExisting = 'Existing worktree';
   @override
   final newLocMain = 'Main folder';
+  @override
+  final mainBadge = 'Main';
   @override
   final newBranch = 'Branch';
   @override
@@ -736,7 +786,7 @@ class EnStrings extends Strings {
   @override
   final projectHomeQuickStart = 'Start now';
   @override
-  final projectHomeQuickStartTip = 'Start Claude in the main folder with no prompt';
+  final projectHomeQuickStartTip = 'Start Claude in a new worktree with no prompt';
   @override
   final projectHomeNewWorktreeTip = 'Open the new session dialog to choose the branch, location and first prompt';
 
@@ -881,8 +931,6 @@ class EnStrings extends Strings {
   @override
   final settingsNotify = 'Notifications';
   @override
-  final settingsServer = 'Server';
-  @override
   final settingsAccounts = 'Connected accounts';
   @override
   final settingsThemeHint = 'Follow Windows or pick one';
@@ -900,22 +948,6 @@ class EnStrings extends Strings {
   final settingsOff = 'Off';
   @override
   final settingsNotifyHint = 'All on by default. Changes apply from the next notification.';
-  @override
-  final settingsServerAddress = 'Address';
-  @override
-  final settingsServerVersion = 'Version';
-  @override
-  final settingsServerOnClose = 'When you close the app';
-  @override
-  final settingsServerStops = 'Server stops too';
-  @override
-  final settingsServerStopsHint = "If sessions are running, you'll be asked first";
-  @override
-  final settingsServerKeeps = 'Server keeps running';
-  @override
-  final settingsServerKeepsHint = 'Reopening the app connects to it again';
-  @override
-  final settingsNotConnected = 'Not connected';
   @override
   final settingsConnect = 'Connect';
   @override
@@ -1386,8 +1418,6 @@ class EnStrings extends Strings {
   @override
   final settingsNotifyDesc = 'When to show a Windows notification';
   @override
-  final settingsServerDesc = 'The local pitwall server this app is connected to';
-  @override
   final settingsAccountsDesc = 'Connect outside services (optional)';
   @override
   final settingsGroupAppearance = 'Appearance';
@@ -1402,9 +1432,23 @@ class EnStrings extends Strings {
   @override
   String settingsVersionFooter(String version) => 'pitwall v$version';
   @override
-  final settingsGroupNotify = 'Notify me when';
+  final settingsDeveloper = 'Developer';
   @override
-  final settingsGroupServer = 'Local server';
+  final settingsDeveloperDesc = 'Diagnostics tools';
+  @override
+  final settingsGroupDiag = 'Diagnostics';
+  @override
+  final diagHint = 'Counts only, nothing saved';
+  @override
+  final diagStart = 'Start';
+  @override
+  final diagStop = 'Stop';
+  @override
+  final diagSummaryTitle = 'Diagnostics';
+  @override
+  final diagCopy = 'Copy';
+  @override
+  final settingsGroupNotify = 'Notify me when';
   @override
   final updateCurrent = 'Current version';
   @override
@@ -1473,6 +1517,24 @@ class EnStrings extends Strings {
   @override
   final updateZipPick = 'Choose zip…';
   @override
+  final whatsNewTitle = "What's new";
+  @override
+  final whatsNewSeeAll = 'See all';
+  @override
+  final whatsNewOk = 'OK';
+  @override
+  final whatsNewClose = 'Close';
+  @override
+  final whatsNewNow = 'Current';
+  @override
+  final whatsNewOlder = 'Older versions on GitHub Releases';
+  @override
+  String whatsNewMore(int n) => '$n more';
+  @override
+  String whatsNewFixes(int n) => n == 1 ? '1 fix' : '$n fixes';
+  @override
+  String whatsNewFeatures(int n) => n == 1 ? '1 new' : '$n new';
+  @override
   final updateZipFilter = 'pitwall zip';
   @override
   String updateZipConfirmBody(String name, {required bool verified}) => verified
@@ -1491,8 +1553,6 @@ class EnStrings extends Strings {
       'Another program (such as a security scan) was using the new files. The previous version is still in use. Try again, or install from a zip file';
   @override
   String updateNotFinishedHolders(String names) => 'Still running: $names';
-  @override
-  String connLive(String address) => 'Live · $address';
   @override
   final boardAllTitle = 'All projects';
   @override

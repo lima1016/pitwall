@@ -5,7 +5,7 @@ Every session, every project, one screen. See who is working, who is done, and w
 
 <p align="center">Windows · Alpha · English / 한국어 · MIT</p>
 
-![pitwall board: sessions grouped by project, one waiting for approval](docs/images/board.png)
+![pitwall: a session asks for permission, it is approved from the board, another one finishes](docs/images/demo.gif)
 
 ## Why
 
@@ -32,6 +32,12 @@ Requires [Claude Code](https://docs.anthropic.com/en/docs/claude-code). In Power
 irm https://raw.githubusercontent.com/lima1016/pitwall/main/install.ps1 | iex
 ```
 
+If security software blocks that command, run this in Command Prompt instead (same installer, saved to a file first):
+
+```bat
+curl.exe -fsSLo install.cmd https://raw.githubusercontent.com/lima1016/pitwall/main/install.cmd && install.cmd && del install.cmd
+```
+
 Then start **pitwall** from the desktop or Start menu.
 
 **Update:** when a new release is out, pitwall shows an **Update** button (top bar, or Settings → General). One click downloads it, checks its sha256, swaps it in and restarts the app — no PowerShell involved. If the swap cannot finish, the previous version stays. If your network blocks the download, get `pitwall-windows-x64.zip` from the [releases page](https://github.com/lima1016/pitwall/releases) and use Settings → General → **Install from zip**. Running the install command again also works.
@@ -48,14 +54,11 @@ The installer connects pitwall to Claude Code by adding hooks to `~/.claude/sett
   - Connected accounts (GitHub, GitLab, Jira): only after you register one in Settings. The server then talks only to the addresses you registered, and tokens stay in Windows Credential Manager.
 - Permission requests are answered only when you click.
 
-## Code signing policy
+## Code signing
 
-Windows release binaries (`pitwall.exe`, `pitwall_app.exe`) are currently unsigned, so SmartScreen or endpoint security may warn on first run. Signing through the SignPath Foundation may be added later. Each release's notes say whether it is signed.
+Windows release binaries (`pitwall.exe`, `pitwall_app.exe`) are not code-signed, and there is no plan to sign them. On first run SmartScreen may say "Windows protected your PC": choose **More info** → **Run anyway**. If endpoint security blocks the install command, use `install.cmd` above.
 
-- When signing is enabled, only binaries built by this repository's GitHub Actions release workflow from a `v*` tag are signed. Third-party files in the zip (Flutter engine, VC++ runtime) are shipped unchanged.
-- Committers and reviewers: [lima1016](https://github.com/lima1016). Changes from other contributors are reviewed before merge.
-- Approvers: [lima1016](https://github.com/lima1016). Every signing request is approved by hand.
-- Privacy: pitwall does not send your data anywhere. Its only network traffic outside your machine is the update check to `api.github.com`, downloading a release from GitHub when you click **Update**, and requests to the GitHub, GitLab or Jira addresses you register as connected accounts (see above).
+Releases are still verified: the installer and the in-app update check each zip's sha256, and the app also checks its ed25519 signature.
 
 ## More
 

@@ -145,8 +145,9 @@ class Palette extends ThemeExtension<Palette> {
     Status.starting => ready,
     Status.needsPermission || Status.needsInput => hot,
     Status.idle || Status.ended => ok,
-    Status.failed => bad,
-    Status.stopped || Status.unknown => muted,
+    // 중지됨은 실패와 같은 빨강, 모양(■ / ✕)으로 구별한다 (2026-12-05).
+    Status.failed || Status.stopped => bad,
+    Status.unknown => muted,
   };
 
   // 테마는 두 벌을 통째로 바꾼다. 보간하지 않는다(중간 색이 의미 없다).

@@ -55,8 +55,10 @@ double clampRatio(double ratio, double total, double min) => clampSplit(ratio, t
 /// 공간이 두 최소의 합보다 작으면 두 최소의 비로 나눈다(음수 크기가 나오지 않는다).
 double clampSplit(double ratio, double total, double firstMin, double secondMin) {
   if (total <= 0 || firstMin + secondMin <= 0) return 0.5;
-  if (total < firstMin + secondMin) return firstMin / (firstMin + secondMin);
-  return ratio.clamp(firstMin / total, 1 - secondMin / total);
+  final lo = firstMin / total, hi = 1 - secondMin / total;
+  // 합과 같을 때 반올림으로 lo > hi가 될 수 있다(clamp가 던진다).
+  if (lo >= hi) return firstMin / (firstMin + secondMin);
+  return ratio.clamp(lo, hi);
 }
 
 /// 탭을 놓은 칸 안의 자리.

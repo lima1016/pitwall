@@ -196,15 +196,12 @@ class Session {
   /// 화면에 보이는 이름: 사용자가 붙인 이름, 없으면 [autoName].
   String get name => customName ?? autoName;
 
-  /// 자동 이름: workspace 마지막 조각(기본 위치 worktree면 브랜치) · id 앞 8자.
+  /// 자동 이름 (orca, DESIGN.md 8장): 브랜치, 없으면 workspace 마지막 조각. id는 붙이지 않는다.
   String get autoName {
-    final parts = workspace.split(RegExp(r'[\\/]')).where((p) => p.isNotEmpty);
-    final folder = parts.isEmpty ? id : parts.last;
-    // 기본 위치 worktree(`<프로젝트>-<브랜치 마지막 조각>`, DESIGN.md 4.6)면 폴더 대신 브랜치 이름.
     final b = branch;
-    final base = b != null && folder.endsWith('-${b.split('/').last}') ? b : folder;
-    final short = id.length > 8 ? id.substring(0, 8) : id;
-    return '$base · $short';
+    if (b != null && b.isNotEmpty) return b;
+    final parts = workspace.split(RegExp(r'[\\/]')).where((p) => p.isNotEmpty);
+    return parts.isEmpty ? id : parts.last;
   }
 }
 
@@ -327,6 +324,8 @@ sealed class BoardEvent {
                 dest: _as<String>(m['dest']) ?? '',
                 error: _as<String>(m['error']),
               );
+      case 'usage.changed':
+        return UsageChanged(PlanUsage.fromJson(m['usage']));
       case 'jira.unread':
         final c = _as<int>(m['count']);
         return c == null
@@ -344,6 +343,52 @@ class JiraNoticeEvent extends BoardEvent {
   final JiraNotice notice;
 }
 
+/// Claude 플랜 사용량 창 하나 (5시간 또는 7일).
+class RateWindow {
+  const RateWindow(this.usedPercent, {this.resetsAt});
+  final int usedPercent;
+  final DateTime? resetsAt;
+
+  static RateWindow? fromJson(Object? json) {
+    final m = _as<Map>(json);
+    final p = _as<num>(m?['used_percent']);
+    if (m == null || p == null) return null;
+    final r = _as<num>(m['resets_at']);
+    return RateWindow(
+      p.round().clamp(0, 100),
+      resetsAt: r == null ? null : DateTime.fromMillisecondsSinceEpoch(r.toInt() * 1000),
+    );
+  }
+}
+
+/// 서버가 마지막으로 받은 Claude 플랜 사용량 (owned 세션 statusLine `rate_limits`, DESIGN.md 4.x).
+/// [fields]는 진단용 statusLine 키 이름(값 없음).
+class PlanUsage {
+  const PlanUsage({this.fiveHour, this.sevenDay, this.fields = const []});
+  final RateWindow? fiveHour, sevenDay;
+  final List<String> fields;
+
+  bool get hasAny => fiveHour != null || sevenDay != null;
+
+  static PlanUsage fromJson(Object? json) {
+    final m = _as<Map>(json);
+    return PlanUsage(
+      fiveHour: RateWindow.fromJson(m?['five_hour']),
+      sevenDay: RateWindow.fromJson(m?['seven_day']),
+      fields: [
+        for (final f in _as<List>(m?['fields']) ?? const [])
+          if (f is String) f,
+      ],
+    );
+  }
+}
+
+/// 플랜 사용량이 바뀌었다. 연결 직후에도 마지막 값이 한 번 온다.
+class UsageChanged extends BoardEvent {
+  const UsageChanged(this.usage);
+  final PlanUsage usage;
+}
+
 /// 안 읽은 Jira 알림 수와 사이트 상태. 서버가 확인할 때마다·읽음 처리 때 보낸다.
 class JiraUnreadEvent extends BoardEvent {
   const JiraUnreadEvent(this.count, {this.seq = 0, this.sites = const []});
@@ -358,10 +403,10 @@ class PtyOutputEvent extends BoardEvent {
   final String sessionId;
   final String data;
 
-  /// true면 그 터미널을 지우고 [data](서버 링버퍼 전체)부터 다시 그린다. 서버가 출력을 놓쳤을 때 온다.
+  /// true면 그 터미널을 지우고 [data](서버가 그려 둔 화면)부터 다시 그린다. attach 때와 서버가 출력을 놓쳤을 때 온다.
   final bool reset;
 
-  /// 다시 그릴 출력(attach 직후 링버퍼, [reset])에서 터미널 크기가 바뀐 곳. 실시간 출력이면 비어 있다.
+  /// 다시 그릴 출력([reset])을 그릴 크기(맨 앞 하나). 예전 서버는 크기가 바뀐 곳마다 보냈다. 실시간 출력이면 비어 있다.
   final List<SizeMark> sizes;
 }
 

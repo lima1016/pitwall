@@ -7,6 +7,7 @@
 // `language`("system" | "ko" | "en", 앱이 읽고 쓴다),
 // `update_check`(bool, 기본 true, 앱이 읽고 쓴다, DESIGN.md M6.6),
 // `jira_views`(`[{ site_id, name, jql }]`, 최대 30, 앱이 읽고 쓴다, DESIGN.md M6.5-J2),
+// `jira_detail_width`(Jira 상세 칸 폭 290~720, 끌어서 정함),
 // `jira_team_boards`(`{ site_id: [board id] }`, 사이트마다 최대 5, 앱이 읽고 쓴다, M6.5-J3),
 // `jira_stalled_statuses`(`{ site_id: [status id] }`, 앱이 읽고 쓴다, M6.5-J3),
 // `notifications`(`needs_permission`/`needs_input`/`done` → bool, 사용자가 설정 창에서 바꾼 값만),
@@ -26,6 +27,7 @@ import '../state/jira_query.dart';
 import '../state/jira_team.dart';
 import '../state/jira_workspace.dart';
 import '../state/split_layout.dart';
+import '../update/release_notes.dart' show WhatsNewStore;
 
 enum ThemeChoice {
   light('light', ThemeMode.light),
@@ -76,7 +78,7 @@ File? settingsFile(Map<String, String> env) {
   return File('$appData${sep}pitwall${sep}app_settings.json');
 }
 
-class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore {
+class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore, WhatsNewStore {
   SettingsStore(this.file);
 
   /// 이 프로세스 환경의 기본 위치.
@@ -160,6 +162,17 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore 
   /// `update_check`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
   Future<void> saveUpdateCheck(bool on) => _save('update_check', on);
 
+  /// 마지막으로 본 새 기능 버전 (`whats_new_seen`, DESIGN.md M6.6 "새 기능"). 문자열이 아니면 null.
+  @override
+  String? loadWhatsNewSeen() => switch (_read()?['whats_new_seen']) {
+    final String v when v.isNotEmpty => v,
+    _ => null,
+  };
+
+  /// `whats_new_seen`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
+  @override
+  Future<void> saveWhatsNewSeen(String version) => _save('whats_new_seen', version);
+
   /// 알림 종류 이름. config.toml `[notifications]`의 키와 같다.
   static const notifyKeys = ['needs_permission', 'needs_input', 'done'];
 
@@ -183,6 +196,19 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore 
   /// pitwall에 저장한 Jira 보기 (`jira_views`, DESIGN.md M6.5-J2). 깨진 항목은 버리고 30개까지.
   @override
   List<JiraSavedView> loadJiraViews() => JiraSavedView.parseList(_read()?['jira_views']);
+
+  /// Jira 상세 칸 폭 (`jira_detail_width`, 290~720). 숫자가 아니거나 범위 밖이면 null.
+  @override
+  double? loadJiraDetailWidth() {
+    final v = _read()?['jira_detail_width'];
+    if (v is! num) return null;
+    final w = v.toDouble();
+    return w >= JiraWorkspaceController.detailMin && w <= JiraWorkspaceController.detailMax ? w : null;
+  }
+
+  /// `jira_detail_width`만 바꾼다(정수로). 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
+  @override
+  Future<void> saveJiraDetailWidth(double width) => _save('jira_detail_width', width.round());
 
   /// `jira_views`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
   @override

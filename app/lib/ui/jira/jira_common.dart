@@ -284,7 +284,7 @@ class JiraSection extends StatelessWidget {
   );
 }
 
-/// 이슈 키에서 브랜치 이름 (`issue-<KEY>-<slug>`, M6.5-2). 제목의 영문·숫자만 소문자로, 40자까지.
+/// 이슈 키에서 브랜치 이름 (`issue-<KEY>-<slug>`, M6.5-J3). 제목의 영문·숫자만 소문자로, 40자까지.
 String jiraBranchFor(String key, String summary) {
   final slug = summary
       .toLowerCase()
@@ -338,4 +338,16 @@ class _MarkPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_MarkPainter old) => old.color != color;
+}
+
+/// 안 읽었지만 새것이 아닌 알림: 키 앞 6px 파란 점 (새 알림은 왼쪽 파란 줄).
+class JiraUnreadDot extends StatelessWidget {
+  const JiraUnreadDot({super.key});
+
+  @override
+  Widget build(BuildContext context) => const SizedBox(
+    width: 6,
+    height: 6,
+    child: DecoratedBox(decoration: BoxDecoration(color: jiraBlue, shape: BoxShape.circle)),
+  );
 }

@@ -1,22 +1,27 @@
 //! 메모리 파일 변경 감시 (DESIGN.md 6.1 메모리 API 세부, 6.2 `memory.changed`).
 //!
-//! 프로젝트마다 루트(비재귀)와 `.claude/`(재귀)를 감시한다. 이벤트 경로는
-//! [`super::check_rel_path`]로 걸러서 REST와 같은 경로 규칙을 쓴다.
+//! 프로젝트마다 루트(비재귀), `.claude/`(비재귀), `.claude/` 아래 폴더들(재귀)을 감시한다.
+//! `.claude/worktrees/`는 감시하지 않는다: worktree 안 빌드 이벤트가 쏟아져 들어오지 않게 한다(#199).
+//! 이벤트 경로는 [`super::check_rel_path`]로 걸러서 REST와 같은 경로 규칙을 쓴다.
 //!
-//! `.claude/worktrees/` 아래처럼 이벤트가 쏟아지는 곳이 있어서, 이벤트 하나마다 하는 일을 줄인다:
+//! 이벤트 대기열에는 상한([`QUEUE`])이 있다. 넘치면 버린 이벤트 대신 프로젝트마다 `path`가 빈
+//! `memory.changed`를 보낸다(클라이언트는 목록을 다시 읽는다).
+//!
+//! 이벤트가 몰릴 수 있어서 이벤트 하나마다 하는 일을 줄인다:
 //! 루트는 등록할 때 한 번만 정규화하고, 이벤트 경로는 디스크를 보지 않고 조각 비교로 거른다.
 //! 감시 상태 잠금은 루트 목록(`Arc`)을 꺼낼 때만 잠깐 잡는다.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
 use notify::event::{CreateKind, RemoveKind};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
-use super::{CLAUDE_DIR, check_rel_path, eq_name};
+use super::{CLAUDE_DIR, WORKTREES_DIR, check_rel_path, eq_name};
 use crate::events::{BoardEvent, EventBus};
 use crate::project::{Project, ProjectId};
 
@@ -24,12 +29,16 @@ use crate::project::{Project, ProjectId};
 const DEBOUNCE: Duration = Duration::from_millis(200);
 /// 이벤트가 끊이지 않아도 모으기 시작한 뒤 이 시간 안에는 보낸다.
 const MAX_DELAY: Duration = Duration::from_secs(1);
+/// 처리를 기다리는 이벤트 상한. 넘치면 버리고 전체 다시 확인을 보낸다.
+const QUEUE: usize = 4096;
 
 struct Watched {
     /// 등록할 때 한 번 정규화한 루트. 이 경로로 감시를 건다.
     root: PathBuf,
-    /// `.claude/` 재귀 감시를 붙였는가.
+    /// `.claude/` 비재귀 감시를 붙였는가.
     claude: bool,
+    /// 재귀 감시를 붙인 `.claude/` 아래 폴더들 (`worktrees` 제외).
+    children: Vec<PathBuf>,
 }
 
 /// 이벤트 분류에 쓰는 루트 목록 한 줄.
@@ -47,8 +56,8 @@ struct State {
 }
 
 impl State {
-    /// `.claude`가 진짜 폴더면(링크가 아니면) 재귀 감시를 붙인다. 이미 붙어 있으면 다시 붙인다
-    /// (지웠다 다시 만든 폴더는 Linux에서 감시가 끊긴다).
+    /// `.claude`가 진짜 폴더면(링크가 아니면) 비재귀 감시를, 그 아래 진짜 폴더마다(`worktrees` 빼고)
+    /// 재귀 감시를 붙인다. 이미 붙어 있으면 다시 붙인다(지웠다 다시 만든 폴더는 Linux에서 감시가 끊긴다).
     fn watch_claude_dir(&mut self, id: &str) {
         let Some(w) = self.projects.get_mut(id) else {
             return;
@@ -58,9 +67,31 @@ impl State {
             let _ = self.watcher.unwatch(&dir);
             w.claude = false;
         }
-        let is_real_dir = std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir());
-        if is_real_dir && self.watcher.watch(&dir, RecursiveMode::Recursive).is_ok() {
-            w.claude = true;
+        for child in std::mem::take(&mut w.children) {
+            let _ = self.watcher.unwatch(&child);
+        }
+        let is_real_dir = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir());
+        if !is_real_dir(&dir)
+            || self
+                .watcher
+                .watch(&dir, RecursiveMode::NonRecursive)
+                .is_err()
+        {
+            return;
+        }
+        w.claude = true;
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let path = entry.path();
+            if eq_name(&name.to_string_lossy(), WORKTREES_DIR) || !is_real_dir(&path) {
+                continue;
+            }
+            if self.watcher.watch(&path, RecursiveMode::Recursive).is_ok() {
+                w.children.push(path);
+            }
         }
     }
 
@@ -87,10 +118,12 @@ fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
 
 impl MemoryWatcher {
     pub fn new(bus: EventBus) -> notify::Result<Self> {
-        let (tx, rx) = mpsc::channel::<notify::Event>();
+        let (tx, rx) = mpsc::sync_channel::<notify::Event>(QUEUE);
+        let overflow = Arc::new(AtomicBool::new(false));
+        let flag = overflow.clone();
         let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
             if let Ok(event) = res {
-                let _ = tx.send(event);
+                forward(&tx, &flag, event);
             }
         })?;
         let state = Arc::new(Mutex::new(State {
@@ -101,7 +134,7 @@ impl MemoryWatcher {
         let weak = Arc::downgrade(&state);
         std::thread::Builder::new()
             .name("pitwall-memory-watch".into())
-            .spawn(move || run(rx, weak, bus))
+            .spawn(move || run(rx, overflow, weak, bus))
             .map_err(notify::Error::io)?;
         Ok(MemoryWatcher { state })
     }
@@ -123,6 +156,9 @@ impl MemoryWatcher {
                 if w.claude {
                     let _ = st.watcher.unwatch(&w.root.join(CLAUDE_DIR));
                 }
+                for child in &w.children {
+                    let _ = st.watcher.unwatch(child);
+                }
             }
         }
         for p in projects {
@@ -140,6 +176,7 @@ impl MemoryWatcher {
                 Watched {
                     root,
                     claude: false,
+                    children: Vec::new(),
                 },
             );
             st.watch_claude_dir(&p.id);
@@ -171,10 +208,40 @@ impl Debounce {
     }
 }
 
+/// 감시기 콜백: 대기열에 넣는다. 차 있으면 버리고 넘쳤다고 표시한다(감시기 스레드를 막지 않는다).
+fn forward(tx: &SyncSender<notify::Event>, overflow: &AtomicBool, event: notify::Event) {
+    if let Err(TrySendError::Full(_)) = tx.try_send(event) {
+        overflow.store(true, Ordering::Relaxed);
+    }
+}
+
+/// 모은 변경을 보낸다. 넘쳤으면(`rescan`) 어떤 파일이 바뀌었는지 모르므로 프로젝트마다 `path`가 빈
+/// 이벤트 하나만 보낸다.
+fn publish(bus: &EventBus, pending: BTreeSet<(ProjectId, String)>, rescan: bool, roots: &[Root]) {
+    if rescan {
+        for r in roots {
+            bus.publish(BoardEvent::MemoryChanged {
+                project_id: r.id.clone(),
+                path: String::new(),
+            });
+        }
+        return;
+    }
+    for (project_id, path) in pending {
+        bus.publish(BoardEvent::MemoryChanged { project_id, path });
+    }
+}
+
 /// 이벤트를 모아 두었다가 보낸다. 감시기가 사라지면 끝난다.
 /// 허용되지 않는 경로의 이벤트는 모으는 시간을 늘리지 않는다.
-fn run(rx: mpsc::Receiver<notify::Event>, state: Weak<Mutex<State>>, bus: EventBus) {
+fn run(
+    rx: mpsc::Receiver<notify::Event>,
+    overflow: Arc<AtomicBool>,
+    state: Weak<Mutex<State>>,
+    bus: EventBus,
+) {
     let mut pending: BTreeSet<(ProjectId, String)> = BTreeSet::new();
+    let mut rescan = false;
     let mut debounce = Debounce::default();
     loop {
         let received = match debounce.deadline() {
@@ -187,6 +254,10 @@ fn run(rx: mpsc::Receiver<notify::Event>, state: Weak<Mutex<State>>, bus: EventB
                 if collect(&state, &event, &mut pending) {
                     debounce.touch(Instant::now());
                 }
+                if overflow.swap(false, Ordering::Relaxed) {
+                    rescan = true;
+                    debounce.touch(Instant::now());
+                }
                 if debounce.deadline().is_none_or(|at| Instant::now() < at) {
                     continue;
                 }
@@ -194,9 +265,12 @@ fn run(rx: mpsc::Receiver<notify::Event>, state: Weak<Mutex<State>>, bus: EventB
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
-        for (project_id, path) in std::mem::take(&mut pending) {
-            bus.publish(BoardEvent::MemoryChanged { project_id, path });
-        }
+        let roots = match state.upgrade() {
+            Some(s) => lock(&s).roots.clone(),
+            None => return,
+        };
+        publish(&bus, std::mem::take(&mut pending), rescan, &roots);
+        rescan = false;
         debounce.reset();
     }
 }
@@ -250,6 +324,12 @@ fn collect(
             Some((i, Hit::File(rel))) if !is_folder(&event.kind, path) => {
                 pending.insert((roots[i].id.clone(), rel));
                 added = true;
+            }
+            Some((i, Hit::File(rel)))
+                if matches!(event.kind, EventKind::Create(_)) && rel.matches('/').count() == 1 =>
+            {
+                // `.claude/` 바로 아래에 새 폴더가 생겼다: 재귀 감시를 다시 붙인다(`worktrees`는 빼고).
+                lock(state).watch_claude_dir(&roots[i].id);
             }
             _ => {}
         }
@@ -500,6 +580,93 @@ mod tests {
         settle();
         fs::write(root.join(".claude").join("settings.json"), "{}").unwrap();
         wait_for(&mut rx, &p.id, ".claude/settings.json");
+    }
+
+    /// `.claude/worktrees/`는 감시하지 않는다. 다른 `.claude/` 아래 폴더는 재귀로 감시한다 (#199).
+    #[test]
+    fn worktrees_dir_is_not_watched() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("app");
+        fs::create_dir_all(root.join(".claude").join("agents")).unwrap();
+        fs::create_dir_all(root.join(".claude").join("worktrees").join("feat")).unwrap();
+        let p = project(&root);
+        let w = MemoryWatcher::new(EventBus::default()).unwrap();
+        w.sync(std::slice::from_ref(&p));
+        let st = lock(&w.state);
+        let watched = &st.projects[&p.id];
+        assert!(watched.claude);
+        let names: Vec<String> = watched
+            .children
+            .iter()
+            .map(|c| c.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["agents"]);
+    }
+
+    /// 감시를 붙인 뒤 `.claude/` 아래에 생긴 폴더의 파일도 알린다.
+    #[test]
+    fn folder_created_later_under_claude_dir_is_watched() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("app");
+        fs::create_dir_all(root.join(".claude")).unwrap();
+        let p = project(&root);
+        let bus = EventBus::default();
+        let mut rx = bus.subscribe();
+        let w = MemoryWatcher::new(bus).unwrap();
+        w.sync(std::slice::from_ref(&p));
+        settle();
+
+        fs::create_dir(root.join(".claude").join("rules")).unwrap();
+        settle();
+        fs::write(root.join(".claude").join("rules").join("a.md"), "x").unwrap();
+        wait_for(&mut rx, &p.id, ".claude/rules/a.md");
+    }
+
+    /// 대기열이 차면 버리고 넘쳤다고 표시한다. 감시기 스레드는 막히지 않는다.
+    #[test]
+    fn full_queue_drops_and_marks_overflow() {
+        let (tx, rx) = mpsc::sync_channel(1);
+        let overflow = AtomicBool::new(false);
+        forward(&tx, &overflow, notify::Event::new(EventKind::Any));
+        assert!(!overflow.load(Ordering::Relaxed));
+        forward(&tx, &overflow, notify::Event::new(EventKind::Any));
+        assert!(overflow.load(Ordering::Relaxed));
+        assert_eq!(rx.try_iter().count(), 1);
+    }
+
+    /// 넘쳤으면 모은 경로 대신 프로젝트마다 `path`가 빈 이벤트 하나 (다시 확인).
+    #[test]
+    fn rescan_publishes_one_empty_path_per_project() {
+        let bus = EventBus::default();
+        let mut rx = bus.subscribe();
+        let roots = [
+            Root {
+                id: "a".into(),
+                root: PathBuf::from("a"),
+            },
+            Root {
+                id: "b".into(),
+                root: PathBuf::from("b"),
+            },
+        ];
+        let pending = BTreeSet::from([("a".to_string(), "CLAUDE.md".to_string())]);
+        publish(&bus, pending.clone(), true, &roots);
+        let got: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok())
+            .map(|e| match e {
+                BoardEvent::MemoryChanged { project_id, path } => (project_id, path),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [("a".into(), String::new()), ("b".into(), String::new())]
+        );
+
+        publish(&bus, pending, false, &roots);
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(BoardEvent::MemoryChanged { path, .. }) if path == "CLAUDE.md"
+        ));
     }
 
     #[test]

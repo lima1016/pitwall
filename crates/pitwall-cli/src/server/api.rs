@@ -12,6 +12,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use pitwall_core::discover;
+use pitwall_core::events::BoardEvent;
 use pitwall_core::files::{self, FilesError};
 use pitwall_core::git;
 use pitwall_core::hooks::{HookKind, HookPayload};
@@ -31,7 +32,7 @@ use uuid::Uuid;
 use super::{AppState, SOURCE_HEADER, SOURCE_SESSION, TAG_HEADER};
 use crate::init::{self, InitError};
 
-fn error(status: StatusCode, message: impl ToString) -> Response {
+pub(super) fn error(status: StatusCode, message: impl ToString) -> Response {
     (status, Json(json!({ "error": message.to_string() }))).into_response()
 }
 
@@ -280,9 +281,20 @@ pub async fn get_git(State(st): State<AppState>, Path(id): Path<String>) -> Resp
     let Some(project) = st.board.project(&id) else {
         return project_not_found();
     };
-    match blocking(move || git::summary(&project.path)).await {
-        Some(Ok(summary)) => Json(summary).into_response(),
-        Some(Err(e)) => error(StatusCode::UNPROCESSABLE_ENTITY, e),
+    // 2초 안에 다시 오면 지난 요약을 준다 (#199).
+    let now = std::time::Instant::now();
+    if let Some(summary) = st.git_cache.get(&project.path, now) {
+        return Json(summary).into_response();
+    }
+    let repo = project.path.clone();
+    match blocking(move || git::summary(&repo).map_err(|e| (git::is_repo(&repo), e))).await {
+        Some(Ok(summary)) => {
+            st.git_cache.put(project.path, summary.clone(), now);
+            Json(summary).into_response()
+        }
+        // git 아닌 폴더도 프로젝트가 된다. 앱은 오류 대신 "git 저장소 아님"을 보인다.
+        Some(Err((false, _))) => error(StatusCode::UNPROCESSABLE_ENTITY, "not_git"),
+        Some(Err((true, e))) => error(StatusCode::UNPROCESSABLE_ENTITY, e),
         None => internal(),
     }
 }
@@ -316,7 +328,9 @@ pub async fn remove_worktree(
     let live = live_workspaces(&st)
         .iter()
         .any(|w| paths::is_within(w, &body.path));
-    match blocking(move || git::remove_worktree(&project.path, &body.path, live)).await {
+    let result = blocking(move || git::remove_worktree(&project.path, &body.path, live)).await;
+    st.git_cache.clear(); // 실패했어도 일부 지웠을 수 있다.
+    match result {
         Some(Ok(removed)) => Json(removed).into_response(),
         Some(Err(e)) => worktree_error(e),
         None => internal(),
@@ -461,7 +475,9 @@ pub async fn create_session(
     Json(body): Json<LaunchRequest>,
 ) -> Response {
     let launcher = st.launcher.clone();
-    match blocking(move || launcher.launch(&body)).await {
+    let result = blocking(move || launcher.launch(&body)).await;
+    st.git_cache.clear(); // 새 worktree를 만들었을 수 있다 (#199).
+    match result {
         Some(Ok(session)) => {
             tracing::info!(session = %session.id, "owned session started");
             (StatusCode::CREATED, Json(session)).into_response()
@@ -636,9 +652,11 @@ pub async fn receive_hook(
 pub struct StatusLineReport {
     session_id: String,
     used_percentage: Option<f64>,
+    #[serde(default)]
+    rate_limits: Option<pitwall_core::rate_limits::RateLimits>,
 }
 
-/// `pitwall statusline` 전용. owned 세션의 컨텍스트 사용률만 넣는다.
+/// `pitwall statusline` 전용. owned 세션의 컨텍스트 사용률과 플랜 사용량(마지막 값 하나, 메모리만)을 넣는다.
 /// tag가 없으면(바깥 세션) 아무것도 하지 않는다. 늘 204: 상태 줄을 늦추지 않는다.
 pub async fn receive_statusline(
     State(st): State<AppState>,
@@ -652,6 +670,11 @@ pub async fn receive_statusline(
     if tag.is_some() {
         st.board
             .set_context(&body.session_id, tag, body.used_percentage);
+        if let Some(changed) = body.rate_limits.and_then(|r| st.rate_limits.set(r)) {
+            st.board
+                .events()
+                .publish(BoardEvent::UsageChanged { usage: changed });
+        }
     }
     StatusCode::NO_CONTENT.into_response()
 }

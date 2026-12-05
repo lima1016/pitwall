@@ -125,7 +125,7 @@ impl Ws {
     }
 
     /// Ping을 보내고 Pong이 올 때까지 온 메시지를 `on_event`에 넘긴다. 서버는 메시지를 차례로
-    /// 처리하므로 Pong이 오면 앞서 보낸 것(attach의 링버퍼, input 쓰기)이 끝난 것이다.
+    /// 처리하므로 Pong이 오면 앞서 보낸 것(attach의 그려 둔 화면, input 쓰기)이 끝난 것이다.
     /// Pong이 제때 안 오면 그때까지 받은 것으로 끝낸다.
     pub fn sync(&mut self, mut on_event: impl FnMut(Value)) -> CliResult {
         self.ping()?;

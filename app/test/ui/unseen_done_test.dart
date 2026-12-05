@@ -66,7 +66,7 @@ void main() {
     final glyphs = tester.widgetList<StatusGlyph>(find.byType(StatusGlyph)).map((g) => g.status).toSet();
     expect(glyphs, containsAll([Status.idle, Status.failed]));
     expect(
-      find.descendant(of: find.byKey(const ValueKey('focus-tab-obsf3333')), matching: find.byIcon(Icons.error_outline)),
+      find.descendant(of: find.byKey(const ValueKey('focus-tab-obsf3333')), matching: find.byIcon(Icons.close_rounded)),
       findsOneWidget,
     );
 
