@@ -406,6 +406,21 @@ void main() {
       expect(sent.join(), '안녕');
     });
 
+    testWidgets('엔진이 이미 보낸 글자를 바꾸면서 새 글자를 더하면, 바뀐 만큼 지우고 새로 보낸다', (tester) async {
+      await pumpLive(tester);
+      await engine(tester, '가나');
+      await engine(tester, '가다라');
+      expect(sent.join(), '가나\x7f다라');
+    });
+
+    testWidgets('엔진 버퍼가 짧아지기만 하면 아무것도 보내지 않는다 (Backspace는 키로 이미 보냈다)', (tester) async {
+      await pumpLive(tester);
+      await engine(tester, '가나');
+      await engine(tester, '가');
+      await engine(tester, '가다');
+      expect(sent.join(), '가나다');
+    });
+
     testWidgets('같은 글자를 이어 쳐도 빠뜨리지 않는다', (tester) async {
       await pumpLive(tester);
       await engine(tester, 'ㅋ');

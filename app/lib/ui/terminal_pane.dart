@@ -554,7 +554,11 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       diag.imeCommit(fresh);
       diag.composingEnd(); // 확정으로 조합 하나가 끝났다. 이어지는 조합은 새로 잰다.
     }
+    // 엔진이 보낸 글자를 바꾸면서(가나 → 가다) 새 글자도 더했다: 바뀐 만큼 지우고 보낸다.
+    // 짧아지기만 한 것은 Backspace 키로 이미 지웠으니 보내지 않는다.
+    final rewritten = fresh.isEmpty ? 0 : _sent.substring(same).runes.length;
     _sent = committed;
+    if (rewritten > 0 && !widget.readOnly) widget.hub.input(widget.tag, '\x7f' * rewritten);
     if (fresh.isNotEmpty) _terminal.textInput(fresh);
 
     if (isComposing) {
