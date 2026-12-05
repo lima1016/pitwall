@@ -216,6 +216,11 @@ fn parse_status_v2(out: &str) -> (Option<String>, usize) {
     (branch, changed)
 }
 
+/// `dir`이 git 작업 폴더 안인지. git이 없거나 실패해도 false.
+pub fn is_repo(dir: &Path) -> bool {
+    git_readonly(dir, &["rev-parse", "--is-inside-work-tree"]).is_ok_and(|s| s.trim() == "true")
+}
+
 /// `git worktree list --porcelain`. 저장소가 아니면 git 오류.
 pub fn worktrees(repo: &Path) -> Result<Vec<Worktree>, GitError> {
     git_readonly(repo, &["worktree", "list", "--porcelain"]).map(|s| parse_worktrees(&s))

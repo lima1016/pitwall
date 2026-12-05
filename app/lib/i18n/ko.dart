@@ -278,6 +278,8 @@ class KoStrings extends Strings {
   @override
   final rpNoWorktrees = '아직 worktree가 없습니다.';
   @override
+  final rpNotGit = 'git 저장소 아님';
+  @override
   String rpCleanableCount(int n) => '정리 가능 $n개';
   @override
   String rpCleanupAllConfirm(int n) => '정리 가능한 worktree $n개의 폴더와 브랜치를 지웁니다. 모두 합쳐졌거나 새 커밋이 없어 잃는 것은 없습니다.';

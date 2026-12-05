@@ -2572,12 +2572,12 @@ mod tests {
         let (_, _, body) = send(&st, get(&format!("/api/projects/{id}/git"))).await;
         assert_eq!(parse(&body)["changed_files"], 2);
 
-        // git 저장소가 아니면 422 + git 메시지
+        // git 저장소가 아니면 422 `not_git`(앱은 오류 대신 "git 저장소 아님")
         let plain = tempfile::tempdir().unwrap();
         let other = st.board.add_project(plain.path()).unwrap().id;
         let (s, _, body) = send(&st, get(&format!("/api/projects/{other}/git"))).await;
         assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-        assert!(parse(&body)["error"].is_string());
+        assert_eq!(parse(&body)["error"], "not_git");
     }
 
     // ---- worktree 합치기·정리 ----
@@ -2827,11 +2827,13 @@ mod tests {
         let (s, _, _) = send(&st, get(&files_url("nope", &outside))).await;
         assert_eq!(s, StatusCode::NOT_FOUND);
 
-        // git 저장소가 아닌 프로젝트는 422
+        // git 저장소가 아닌 프로젝트는 폴더를 훑는다
         let plain = tempfile::tempdir().unwrap();
+        std::fs::write(plain.path().join("a.txt"), "a").unwrap();
         let other = st.board.add_project(plain.path()).unwrap().id;
         let (s, _, body) = send(&st, get(&files_url(&other, plain.path()))).await;
-        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(parse(&body)["files"], json!(["a.txt"]));
     }
 
     // ---- 프로젝트 탐색 (DESIGN.md 6.1) ----

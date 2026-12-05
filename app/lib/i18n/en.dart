@@ -288,6 +288,8 @@ class EnStrings extends Strings {
   @override
   final rpNoWorktrees = 'No worktrees yet.';
   @override
+  final rpNotGit = 'Not a git repository';
+  @override
   String rpCleanableCount(int n) => n == 1 ? '1 worktree safe to clean' : '$n worktrees safe to clean';
   @override
   String rpCleanupAllConfirm(int n) =>

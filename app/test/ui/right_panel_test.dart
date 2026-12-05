@@ -797,6 +797,15 @@ void main() {
       expect(c.gitCalls, isEmpty);
     });
 
+    testWidgets('git 아닌 프로젝트는 오류 대신 "git 저장소 아님" 한 줄', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+      c.onGit = (_) async => throw const ApiException(422, 'not_git');
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      expect(find.text(ko.rpNotGit), findsOneWidget);
+      expect(find.textContaining('not_git'), findsNothing);
+    });
+
     testWidgets('읽기 실패는 오류 한 줄, [새로고침]으로 다시 읽는다', (tester) async {
       final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
       var fail = true;

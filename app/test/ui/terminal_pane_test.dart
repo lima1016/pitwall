@@ -92,6 +92,26 @@ void main() {
       expect(countLines(tester, 'b'), 1);
     });
 
+    testWidgets('넓게 그린 화면이 좁아진 뒤 ConPTY가 맨 위부터 다시 그려도 줄이 겹치지 않는다(reflow 끔)', (tester) async {
+      final (hub, _) = await pumpSized(tester);
+      final terminal = tester.widget<TerminalView>(find.byType(TerminalView)).terminal;
+      final (cols, rows) = (terminal.viewWidth, terminal.viewHeight);
+      final wide = cols + 30;
+      // 서버 스냅샷처럼 줄 끝까지 공백으로 채운 줄들.
+      final snap = [for (final l in ['a', 'b', 'c']) l.padRight(wide)].join('\r\n');
+      hub.handleOutput('t1', base64Encode(utf8.encode(snap)),
+          sizes: [SizeMark(offset: 0, cols: wide, rows: rows)]);
+      await tester.pump();
+      await tester.pump();
+      expect((terminal.viewWidth, terminal.viewHeight), (cols, rows));
+      // 크기가 바뀐 뒤 ConPTY의 다시 그리기.
+      hub.handleOutput('t1', base64Encode(utf8.encode('\x1b[Ha\x1b[K\r\nb\x1b[K\r\nc\x1b[K')));
+      await tester.pump();
+      expect(countLines(tester, 'a'), 1);
+      expect(countLines(tester, 'b'), 1);
+      expect(terminal.reflowEnabled, isFalse);
+    });
+
     testWidgets('크기 표시가 없으면(지금 크기 하나로 그리면) 겹친다: 위 테스트가 무엇을 막는지', (tester) async {
       final (hub, _) = await pumpSized(tester);
       final terminal = tester.widget<TerminalView>(find.byType(TerminalView)).terminal;
@@ -386,6 +406,21 @@ void main() {
       expect(sent.join(), '안녕');
     });
 
+    testWidgets('엔진이 이미 보낸 글자를 바꾸면서 새 글자를 더하면, 바뀐 만큼 지우고 새로 보낸다', (tester) async {
+      await pumpLive(tester);
+      await engine(tester, '가나');
+      await engine(tester, '가다라');
+      expect(sent.join(), '가나\x7f다라');
+    });
+
+    testWidgets('엔진 버퍼가 짧아지기만 하면 아무것도 보내지 않는다 (Backspace는 키로 이미 보냈다)', (tester) async {
+      await pumpLive(tester);
+      await engine(tester, '가나');
+      await engine(tester, '가');
+      await engine(tester, '가다');
+      expect(sent.join(), '가나다');
+    });
+
     testWidgets('같은 글자를 이어 쳐도 빠뜨리지 않는다', (tester) async {
       await pumpLive(tester);
       await engine(tester, 'ㅋ');
@@ -451,6 +486,26 @@ void main() {
         expect(s.chars, 2);
         expect(s.diverged, 0);
         expect(s.rowJump, 0);
+      });
+
+      testWidgets('포커스 없는 칸(분할 화면의 다른 칸)의 출력은 세지 않는다', (tester) async {
+        final hub = await pumpLive(tester);
+        FocusManager.instance.primaryFocus?.unfocus();
+        await tester.pump();
+        hub.handleOutput('t1', base64Encode(utf8.encode('\x1b[2J')));
+        await tester.pump();
+        expect(diag.stop()!.clears, 0);
+      });
+
+      testWidgets('서버와 끊긴 동안은 크기 어긋남을 세지 않는다', (tester) async {
+        addTearDown(tester.view.reset);
+        final hub = await pumpLive(tester);
+        hub.disconnected();
+        tester.view.physicalSize = const Size(500, 400);
+        tester.view.devicePixelRatio = 1;
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 600));
+        expect(diag.stop()!.sizeMismatch, 0);
       });
 
       testWidgets('엔진 버퍼가 보낸 글자 중간부터 바뀌면 어긋남으로 센다', (tester) async {

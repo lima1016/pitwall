@@ -129,7 +129,12 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   void _newTerminal() {
     _clearLink(rebuild: false); // 밑줄은 지난 터미널 버퍼의 칸을 가리킨다.
     // 서버 PTY는 Windows에서 ConPTY다. 줄 끝을 공백으로 채우고 다음 줄로 가므로 그 줄바꿈을 진짜 줄바꿈으로 본다.
-    final terminal = Terminal(maxLines: terminalScrollback, windowsPtyMode: Platform.isWindows);
+    // reflow 끔: 크기가 바뀌면 ConPTY가 맨 위부터 다시 그리는데, 앞서 줄을 다시 접어 밀어낸 줄이 스크롤백에 겹친다.
+    final terminal = Terminal(
+      maxLines: terminalScrollback,
+      windowsPtyMode: Platform.isWindows,
+      reflowEnabled: false,
+    );
     terminal.onOutput = (data) {
       if (widget.readOnly) return;
       if (data == '\x7f') diag.backspace(toPty: true);
@@ -162,7 +167,8 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   @override
   void write(Uint8List data) {
     _decoder.add(data);
-    if (!diag.active) return;
+    // 분할 화면의 다른 칸 출력은 세지 않는다(입력한 칸의 echo·화면 지우기만).
+    if (!diag.active || !_focus.hasFocus) return;
     diag.output(data, composing: _composing != null);
     if (_composing != null) _diagComposingSoon();
   }
@@ -396,7 +402,8 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     _diagSizeTimer?.cancel();
     _diagSizeTimer = Timer(const Duration(milliseconds: 500), () {
       _diagSizeTimer = null;
-      if (!mounted || _replaying) return;
+      // 끊긴 동안은 크기를 보낼 수 없으니 어긋남이 아니다.
+      if (!mounted || _replaying || !widget.hub.isConnected) return;
       if (_reported != (_terminal.viewWidth, _terminal.viewHeight)) diag.sizeMismatch();
     });
   }
@@ -549,7 +556,11 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       diag.imeCommit(fresh);
       diag.composingEnd(); // 확정으로 조합 하나가 끝났다. 이어지는 조합은 새로 잰다.
     }
+    // 엔진이 보낸 글자를 바꾸면서(가나 → 가다) 새 글자도 더했다: 바뀐 만큼 지우고 보낸다.
+    // 짧아지기만 한 것은 Backspace 키로 이미 지웠으니 보내지 않는다.
+    final rewritten = fresh.isEmpty ? 0 : _sent.substring(same).runes.length;
     _sent = committed;
+    if (rewritten > 0 && !widget.readOnly) widget.hub.input(widget.tag, '\x7f' * rewritten);
     if (fresh.isNotEmpty) _terminal.textInput(fresh);
 
     if (isComposing) {
