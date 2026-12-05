@@ -603,13 +603,13 @@ class KoStrings extends Strings {
   @override
   final diskOlderThan = '수정한 지 이보다 오래된 파일';
   @override
-  final diskPeriod = '기간';
+  final diskGroupTemp = '임시 파일';
   @override
-  final diskHistoryPeriod = '체크포인트·대화 기록';
-  @override
-  String diskDaysShort(int days) => '$days일';
+  final diskGroupHistory = '대화·되돌리기';
   @override
   String diskDays(int days) => '$days일 넘음';
+  @override
+  String diskDaysShort(int days) => '$days일';
   @override
   String diskItem(DiskItemId id) => switch (id) {
     DiskItemId.claudeCache => 'Claude Code 캐시',

@@ -620,13 +620,13 @@ class EnStrings extends Strings {
   @override
   final diskOlderThan = 'Files not modified for';
   @override
-  final diskPeriod = 'Period';
+  final diskGroupTemp = 'Temporary files';
   @override
-  final diskHistoryPeriod = 'Checkpoints · history';
-  @override
-  String diskDaysShort(int days) => '${days}d';
+  final diskGroupHistory = 'Chats · rewind';
   @override
   String diskDays(int days) => '${days}d+';
+  @override
+  String diskDaysShort(int days) => '${days}d';
   @override
   String diskItem(DiskItemId id) => switch (id) {
     DiskItemId.claudeCache => 'Claude Code cache',

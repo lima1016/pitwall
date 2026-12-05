@@ -379,10 +379,10 @@ abstract class Strings {
   String diskCleanSized(String size);
   String get diskPanel;
   String get diskOlderThan;
-  String get diskPeriod;
-  String get diskHistoryPeriod;
-  String diskDaysShort(int days);
+  String get diskGroupTemp;
+  String get diskGroupHistory;
   String diskDays(int days);
+  String diskDaysShort(int days);
   String diskItem(DiskItemId id);
   String diskItemHint(DiskItemId id);
   String diskProtected(int files);
