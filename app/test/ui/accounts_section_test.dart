@@ -297,4 +297,33 @@ void main() {
     await pumpSection(tester, api);
     expect(find.byKey(const ValueKey('account-stalled-s1')), findsNothing);
   });
+
+  testWidgets('Jira 계정을 지우면 그 사이트의 저장 값(팀 보드·멈춤 상태)도 지운다', (tester) async {
+    final api = FakeAccountsApi(
+      github: const GithubStatus(GithubState.loggedOut),
+      accounts: const [
+        ConnectedAccount(id: 's1', provider: AccountProvider.jira, baseUrl: 'https://acme.atlassian.net', status: AccountCheck.ok),
+      ],
+    );
+    final store = MemoryEasyStore(boards: {'s1': [1], 'other': [2]}, stalled: {'s1': ['3']});
+    tester.view.physicalSize = const Size(900, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: themeFor(Palette.dark),
+        home: Scaffold(
+          body: SingleChildScrollView(child: AccountsSection(api: api, jiraApi: FakeWorkspaceApi(), jiraStore: store)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(ko.accDisconnect));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+    await tester.pumpAndSettle();
+    expect(api.removed, ['s1']);
+    expect(store.boards, {'other': [2]});
+    expect(store.stalled, isEmpty);
+  });
 }

@@ -70,6 +70,36 @@ class SidebarTree extends ChangeNotifier {
     _changed();
   }
 
+  int? _seenEpoch;
+  Set<String> _seenIds = const {};
+
+  /// 연결([epoch])마다 서버가 준 프로젝트 목록. 같은 연결에서 앞 목록에 있다가 빠진 id만 펼침·순서에서 뺀다
+  /// (주인이 지워진 값). 다시 연결되면 다른 서버(다른 `PITWALL_HOME`)일 수 있어 처음 목록은 비교하지 않는다.
+  void seeProjects(int epoch, Set<String> ids) {
+    final before = _seenEpoch == epoch ? _seenIds : null;
+    _seenEpoch = epoch;
+    _seenIds = ids;
+    if (before != null) _forgetProjects(before.difference(ids));
+  }
+
+  /// 펼침·순서에서 [gone]을 뺀다. 바뀐 것이 있을 때만 쓴다.
+  void _forgetProjects(Set<String> gone) {
+    if (gone.isEmpty) return;
+    final expanded = _expanded.length;
+    _expanded.removeAll(gone);
+    final order = _order.where((id) => !gone.contains(id)).toList();
+    final orderChanged = order.length != _order.length;
+    if (expanded == _expanded.length && !orderChanged) return;
+    final saves = <Future<void>>[];
+    if (expanded != _expanded.length) saves.add(_store.saveExpandedProjects(_expanded));
+    if (orderChanged) {
+      _order = order;
+      saves.add(_store.saveProjectOrder(order));
+    }
+    notifyListeners();
+    saved = Future.wait(saves);
+  }
+
   void _changed() {
     notifyListeners();
     saved = _store.saveExpandedProjects(_expanded);

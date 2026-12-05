@@ -1,6 +1,7 @@
 // 글꼴과 M6.0 토큰.
 
 import 'dart:convert';
+import 'dart:io';
 import 'dart:ui' show Color;
 
 import 'package:flutter/services.dart' show rootBundle;
@@ -11,11 +12,11 @@ import 'package:pitwall_app/theme/tokens.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('본문은 Pretendard, 코드는 JetBrains Mono. 대체 글꼴 목록은 그대로', () {
-    expect(F.sans, 'Pretendard');
+  test('본문은 Pitwall Sans(줄인 Pretendard), 코드는 JetBrains Mono. 대체 글꼴 목록은 그대로', () {
+    expect(F.sans, 'Pitwall Sans');
     expect(F.mono, 'JetBrains Mono');
     expect(F.sansFallback, contains('Malgun Gothic'));
-    expect(F.text().fontFamily, 'Pretendard');
+    expect(F.text().fontFamily, 'Pitwall Sans');
     expect(F.code().fontFamily, 'JetBrains Mono');
   });
 
@@ -26,9 +27,17 @@ void main() {
         f['family'] as String: [for (final a in (f['fonts'] as List).cast<Map>()) a['asset'] as String],
     };
     final all = families();
-    expect(all['Pretendard'], hasLength(3));
-    expect(all['Pretendard']!.join(' '), allOf(contains('Regular'), contains('Medium'), contains('SemiBold')));
+    expect(all['Pitwall Sans'], hasLength(3));
+    expect(all['Pitwall Sans']!.join(' '), allOf(contains('Regular'), contains('Medium'), contains('SemiBold')));
     expect(all['JetBrains Mono'], hasLength(2));
+  });
+
+  // 설치 크기: 한글 11172자 전체(굵기마다 1.6MB)가 아니라 KS X 1001 2350자 + 라틴·기호만 넣는다.
+  test('본문 글꼴은 굵기마다 600KB 이하, 원본 라이선스는 그대로 있다', () {
+    for (final w in ['Regular', 'Medium', 'SemiBold']) {
+      expect(File('assets/fonts/PitwallSans-$w.otf').lengthSync(), lessThan(600 * 1024), reason: w);
+    }
+    expect(File('assets/fonts/Pretendard-OFL.txt').existsSync(), isTrue);
   });
 
   test('목업 단계 토큰(surface2, lineStrong, hotLine 등)이 두 테마에 다 있다', () {

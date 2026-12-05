@@ -288,4 +288,69 @@ void main() {
       expect(SettingsStore(file).loadSplitLayouts(), isEmpty);
     });
   });
+
+  group('읽기 캐시', () {
+    test('여러 번 불러도 파일은 한 번만 읽고, 저장한 값은 바로 보인다', () async {
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync(jsonEncode({'theme': 'dark', 'language': 'en'}));
+      final store = SettingsStore(file);
+      store.loadTheme();
+      store.loadLanguage();
+      store.loadServerExe();
+      expect(store.debugReads, 1);
+      await store.saveTheme(ThemeChoice.light);
+      expect(store.loadTheme(), ThemeChoice.light);
+      expect(store.loadLanguage(), LanguageChoice.en);
+      expect(store.debugReads, 1, reason: '자기가 쓴 값은 다시 읽지 않는다');
+    });
+
+    test('저장 직후 다른 쓰기(펫 설정)가 끼어들면 그 내용을 다시 읽어 다음 저장이 지우지 않는다', () async {
+      final store = SettingsStore(file);
+      store.debugAfterRename = () {
+        store.debugAfterRename = null;
+        file.writeAsStringSync(jsonEncode({'theme': 'dark', 'pet': {'on': true}}));
+      };
+      await store.saveTheme(ThemeChoice.dark);
+      await store.saveLanguage(LanguageChoice.en);
+      final json = jsonDecode(file.readAsStringSync()) as Map;
+      expect(json['pet'], {'on': true});
+      expect(json['language'], 'en');
+    });
+
+    test('밖에서 파일을 고치면(server_exe 직접 넣기) 다시 읽는다', () async {
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync('{}');
+      final store = SettingsStore(file);
+      expect(store.loadServerExe(), isNull);
+      file.writeAsStringSync(jsonEncode({'server_exe': r'C:\x\pitwall.exe'}));
+      expect(store.loadServerExe(), r'C:\x\pitwall.exe');
+    });
+  });
+
+  test('Jira 계정을 지우면 그 사이트의 팀 보드·멈춤 상태·저장한 보기를 뺀다', () async {
+    file.parent.createSync(recursive: true);
+    file.writeAsStringSync(jsonEncode({
+      'theme': 'dark',
+      'jira_team_boards': {'s1': [1, 2], 's2': [3]},
+      'jira_stalled_statuses': {'s1': ['10'], 's2': ['20']},
+      'jira_views': [
+        {'site_id': 's1', 'name': 'a', 'jql': 'x'},
+        {'site_id': 's2', 'name': 'b', 'jql': 'y'},
+      ],
+    }));
+    final store = SettingsStore(file);
+    await store.forgetJiraSite('s1');
+    final json = jsonDecode(SettingsStore(file).file!.readAsStringSync()) as Map;
+    expect(json['jira_team_boards'], {'s2': [3]});
+    expect(json['jira_stalled_statuses'], {'s2': ['20']});
+    expect(json['jira_views'], [
+      {'site_id': 's2', 'name': 'b', 'jql': 'y'},
+    ]);
+    expect(json['theme'], 'dark');
+    // 열려 있던 화면이 지우기 전 값을 들고 저장해도 되살아나지 않는다.
+    await store.saveJiraTeamBoards({'s1': [9], 's2': [3]});
+    await store.saveJiraStalledStatuses({'s1': ['1']});
+    expect(store.loadJiraTeamBoards(), {'s2': [3]});
+    expect(store.loadJiraStalledStatuses(), isEmpty);
+  });
 }

@@ -77,6 +77,17 @@ done = true
       expectPrefs(readNotifyPrefs(f), perm: true, input: true, done: false);
     });
 
+    test('알릴 때마다 부르지만 파일이 그대로면 다시 읽지 않고, 바뀌면 다시 읽는다', () {
+      final f = File('${dir.path}/config.toml')..writeAsStringSync('[notifications]\ndone = false\n');
+      final before = debugNotifyConfigReads;
+      expectPrefs(readNotifyPrefs(f), perm: true, input: true, done: false);
+      expectPrefs(readNotifyPrefs(f), perm: true, input: true, done: false);
+      expect(debugNotifyConfigReads - before, 1);
+      f.writeAsStringSync('[notifications]\nneeds_input = false\ndone = true\n');
+      expectPrefs(readNotifyPrefs(f), perm: true, input: false, done: true);
+      expect(debugNotifyConfigReads - before, 2);
+    });
+
     test('UTF-8이 아니어도 기본값으로 떨어진다', () {
       final f = File('${dir.path}/config.toml')..writeAsBytesSync([0xff, 0xfe, 0x00, 0xd8, 0x41]);
       expectPrefs(readNotifyPrefs(f), perm: true, input: true, done: true);
