@@ -773,6 +773,35 @@ mod tests {
         assert!(!off.uses_session_hooks());
     }
 
+    /// `pitwall hook`이 짧은 타임아웃으로 먼저 끊어도(핸들러 future가 버려져도) 이벤트는 처리된다.
+    /// 큰 본문(파싱을 blocking 스레드에서 한다)도 같다 (DESIGN.md 4.2).
+    #[tokio::test]
+    async fn hook_is_processed_even_if_the_client_hangs_up() {
+        use futures_util::FutureExt;
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let big = "x".repeat(1024 * 1024);
+        for (id, body) in [
+            ("small", json!({"session_id": "small", "cwd": dir.path()})),
+            (
+                "big",
+                json!({"session_id": "big", "cwd": dir.path(), "tool_name": "Write",
+                       "tool_input": {"file_path": "a.txt", "content": big}}),
+            ),
+        ] {
+            let r = authed("POST", "/hooks/PreToolUse")
+                .body(json_body(body))
+                .unwrap();
+            // 한 번만 돌리고 버린다: 클라이언트가 끊긴 것과 같다.
+            assert!(router(st.clone()).oneshot(r).now_or_never().is_none());
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while !st.board.sessions(None).iter().any(|s| s.id == id) {
+                assert!(std::time::Instant::now() < deadline, "{id} 처리 안 됨");
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }
+    }
+
     /// owned 세션: tag 헤더가 있는 첫 hook이 Claude session_id와 묶는다.
     #[tokio::test]
     async fn tagged_hook_binds_owned_session() {

@@ -237,8 +237,8 @@ pub fn run() {
         return;
     }
     let input = parse(&body);
-    // 강제 종료된 서버가 남긴 파일이면 보내지 않는다 (hook과 같다).
-    let rt = Runtime::read(&runtime::path()).filter(Runtime::server_process_alive);
+    // 강제 종료된 서버가 남긴 파일이거나 다른 프로그램이 그 포트를 들으면 보내지 않는다 (hook과 같다).
+    let rt = Runtime::read(&runtime::path()).filter(Runtime::server_trusted);
     let to_report = input.clone().zip(rt);
     let tag = std::env::var(pitwall_core::pty::SESSION_TAG_ENV)
         .ok()
