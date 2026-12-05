@@ -97,7 +97,7 @@ M6.3·M6.9가 쓰는 위치:
   - 끝난 뒤 같은 tag의 새 id는 다시 묶고, 살아 있는데 다른 id면(하위 claude) observed. `source: clear`는 살아 있어도 다시 묶고 옛 id hook은 버린다. `source: resume`이고 `last_prompt`가 없으면 다시 묶는다 [확인 필요].
   - 지운 tag·옛 id는 최근 64개 기억하고 그 hook은 버린다. `pty.*`는 id와 tag를 둘 다 받는다.
 - **세션 hook**: `--session` hook은 `X-Pitwall-Hook-Source: session`을 붙이고, owned tag가 있는데 이 헤더가 없는 hook은 204로 버린다. `PITWALL_SESSION_HOOKS=1` + tag면 `--session` 없는 `pitwall hook`은 접속 없이 exit 0. 파일을 못 쓰면 세션 hook을 끄고 전역 hook에 기댄다.
-- **컨텍스트·사용량**: `pitwall statusline`이 stdin(최대 1 MB)에서 `session_id`, `context_window.used_percentage`, `rate_limits`, 키 이름(진단)만 꺼내 `POST /statusline`(300 ms, 실패 무시). 사용자 원래 statusLine을 같은 stdin으로 이어 실행한다(5초). 서버 `Session.context_percent`(0~100, owned만, 모르면 `null`), 바뀔 때만 upsert, 상태 전환 아님. 사용량은 마지막 값 하나(메모리) → `usage.changed`.
+- **컨텍스트**: `pitwall statusline`이 stdin(최대 1 MB)에서 `session_id`, `context_window.used_percentage`만 꺼내 `POST /statusline`(300 ms, 실패 무시). 사용자 원래 statusLine을 같은 stdin으로 이어 실행한다(5초). 서버 `Session.context_percent`(0~100, owned만, 모르면 `null`), 바뀔 때만 upsert, 상태 전환 아님.
 
 ### 4.6 새 세션 만들기
 - 위치: 새 worktree = `git -C <project> worktree add -b <branch> -- <dir> [<base>]`, `<dir>` = `<project>-<branch 마지막 조각>`(있으면 오류). 기존 worktree = `git worktree list`에 있는 경로만. 메인 폴더 = 프로젝트 루트, 세션 이름은 서킷.
@@ -312,7 +312,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 - 알림은 `needs_permission`/`needs_input`·완료로 **바뀔 때** 한 번. 문구에 프롬프트·도구 입력·권한 요약 없음.
 - 세션 이름은 탭·사이드바·카드·알림 모두 하나: 붙인 이름 → 브랜치 → 폴더 이름(id 안 붙임). 이름을 바꾸면 모두 바뀐다.
 - 상태는 색과 라벨을 같이 쓴다. 문구는 한국어·영어(`app/lib/i18n/`), CLI는 영어만.
-- 상단 바 없음: 사이드바 맨 위에 로고·설정·접기·세션 수 한 줄(수에만 색, 대기는 주황 밑줄), 접으면 좁은 띠. 창 버튼은 가운데 위 줄. 크게 보기 한 칸은 탭 줄이 그 줄을 겸하고(창 버튼은 오른쪽 패널 위 또는 탭 줄 끝), 터미널은 카드·여백 없이 꽉, 키 안내는 아래 줄 아이콘 툴팁.
+- 상단 바 없음: 사이드바 맨 위에 로고·접기·세션 수(수에만 색, 대기는 주황 밑줄), 설정은 맨 아래 줄 펫 버튼 오른쪽, 접으면 좁은 띠. 창 버튼은 가운데 위 줄. 크게 보기는 탭 줄이 그 줄을 겸하고(나누면 오른쪽 위 칸, 창 버튼은 오른쪽 패널 위 또는 탭 줄 끝), 터미널은 꽉, 키 안내는 아래 줄 아이콘 툴팁.
 - 화면 세부는 `app/` 코드와 테스트를 본다.
 
 ---
@@ -350,7 +350,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 - **M6.9** 대시보드 개편: 디스크 정리와 pitwall 상태(토큰·비용 없음). 누를 때만, 타이머·감시 없음, 한 번에 하나(409). 재기는 파일 목록 없이 수·크기만, 항목마다 20만 개·깊이 32에서 멈추고 `approximate`, 결과는 서버에 45초(`refresh=1`·정리 뒤 다시 잼, `refresh=1`도 2초 안이면 그대로, 동시 요청은 한 번 잰 결과를 나눠 씀).
   - 항목: `claude_cache` = `~/.claude/{paste-cache, shell-snapshots, debug, image-cache, todos, statsig, logs}` 안 파일, `claude_checkpoints` = `file-history/<session_id>/` 안 파일, `claude_transcripts` = `projects/<프로젝트>/<session_id>.jsonl`과 같은 이름 폴더 안 파일(이름이 UUID 모양일 때만), `temp` = `%TEMP%` 아래, `pitwall_backups` = `settings.json.pitwall-backup-*` 최근 3개 제외. `~/.claude`는 `CLAUDE_CONFIG_DIR` 우선.
   - 공식 문서("Cleaned up automatically")가 Claude Code가 스스로 지운다고 적은 폴더만. 이름·크기·수정 시각만 보고 내용은 읽지 않는다. `memory/`, `plans/`, `tasks/`, `uploads/`, `backups/`, `cache/`, `telemetry/`, `plugins/`, `settings.json`, `history.jsonl`, 로그인 정보는 건드리지 않는다.
-  - 기간 1(기본)/3/5일. 체크포인트·대화 기록은 따로 `history_days` 1/3/5/7일(기본 7)이고 세션 묶음(`<id>.jsonl`·`projects/*/<id>/`·`file-history/<id>/`) 단위로, 가장 최근 파일이 그 기간 안이면 묶음 전체를 남기고 모두 지났을 때만 통째로 지운다. 보드의 끝나지 않은 세션과 [이어서 하기]로 열 수 있는 기록(폴더가 있고 프로젝트가 등록됨)은 늘 남긴다. worktree를 지운 기록은 보통 후보다. 실패 파일은 건너뛴다. `%TEMP%`가 드라이브 루트·홈(상위)이거나 이름이 `temp`/`tmp`(또는 그 아래 숫자 폴더)가 아니면 `root: null`. 260자 넘는 경로도 `\\?\`를 떼고 비교한다. 링크·정션은 따라가지도 지우지도 않고, 지우기 직전 루트 아래인지 다시 확인한다. 폴더 자체는 지우지 않는다.
+  - 앱은 두 묶음(임시 파일 / 대화·되돌리기), 묶음 머리마다 기간. 기간 1(기본)/3/5일. 체크포인트·대화 기록은 `history_days` 1/3/5/7일(기본 7)이고 세션 묶음(`<id>.jsonl`·`projects/*/<id>/`·`file-history/<id>/`) 단위로, 가장 최근 파일이 그 기간 안이면 묶음 전체를 남기고 모두 지났을 때만 통째로 지운다. 보드의 끝나지 않은 세션과 [이어서 하기]로 열 수 있는 기록(폴더가 있고 프로젝트가 등록됨)은 늘 남긴다. worktree를 지운 기록은 보통 후보다. `%TEMP%`가 루트·홈이거나 이름이 `temp`/`tmp`(아래 숫자 폴더 포함)가 아니면 `root: null`. 260자 넘는 경로도 `\\?\`를 떼고 비교한다. 링크·정션은 따라가지 않고, 지우기 직전 루트 아래인지 다시 본다. 폴더 자체는 지우지 않는다.
 - **M6.10** 진행 창과 PowerShell 없는 제거: `pitwall uninstall-app`은 `pitwall.exe`·`pitwall_app.exe`가 함께 있는 폴더만 지운다. `~/.pitwall`은 pitwall이 만든 이름만 지운다: `session-hooks.json`·`runtime.json`·`server.lock`, `logs/server.log(.1)`, hook 제거가 성공했을 때만 `bin/pitwall-hook.exe`(남은 `.new`·`.old` 포함). `bin/`·`logs/`는 비었을 때만 지우고, 설정·기록과 `%APPDATA%\pitwall`은 남긴다. `%TEMP%` 사본은 끝난 뒤 창 없는 `cmd`가 지우고(경로는 환경 변수로 넘김), 남았으면 다음 제거가 지운다.
 - **코드 서명**: Authenticode 없이 릴리스(계획 없음). `irm | iex`가 막히면 `install.cmd`. zip은 ed25519 서명(비밀 `UPDATE_SIGNING_KEY`, 공개 키 `app/lib/update/signature.dart`·`.github/update-signing-key.pub.pem`).
 
@@ -442,7 +442,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-05 | 서버 경량화(#199): 메모리 감시 `.claude/worktrees` 제외, 대기열 4096, 스레드 2~4 | 이벤트 폭주, 스레드 38개 |
 | 2026-12-05 | 세션 변경 보내기는 변경이 생길 때만 깨어 250ms 모음 | 쉴 때도 250ms마다 깼다 |
 | 2026-12-05 | git 요약(#199): git 4번 동시, 서버 2초 캐시 | 차례로 최대 9번 |
-| 2026-12-05 | 릴리스 빌드 `lto = "fat"`, `codegen-units = 1`, `strip`(panic은 unwind) | `pitwall.exe` 9.88MB → 9.14MB |
+| 2026-12-05 | 배포는 `dist` 프로필(fat LTO, `codegen-units = 1`), 로컬 `release`는 thin LTO. 둘 다 `strip`, panic은 unwind | 크기 10.0→9.0MB, 로컬 빌드 96s→32s |
 | 2026-12-05 | 패널 읽기 git(요약·정리 가능 목록)은 서버 전체 4개까지(누른 일·hook은 제외), 같은 저장소는 한 번만, 오류도 캐시 | `not_git` 요청마다 git 5번, 몰리면 수십 개 |
 | 2026-12-05 | 안 맞는 `cwd`는 `.git` 파일로 프로젝트를 골라 그것만 다시 읽음(모르면 30초에 한 번) | 새 세션마다 모든 프로젝트에 git, 등록 안 된 폴더 SessionStart 111~137ms |
 | 2026-12-01 | [이어서 하기]는 `--resume <id>`(fork 없음), 제목 안 남김 | 프롬프트 저장 회피 |
@@ -457,6 +457,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-05 | worktree 안(무시된 폴더 포함)에 심볼릭 링크·정션이 있으면 정리를 막는다 | `worktree remove`가 링크 너머를 지울 수 있다(#198) |
 | 2026-12-05 | 정리 가능 목록: 링크 찾기는 항목 2만 개까지(넘으면 뺌), 합쳐짐은 기준마다 `for-each-ref --merged` 한 번 | 큰 `node_modules`를 끝까지 훑고 worktree마다 merge-base 3번 |
 | 2026-12-02 | 사용량 API·`usage.rs` 삭제 | 내부 형식 읽기 축소(사용자 결정) |
+| 2026-12-05 | 플랜 사용량 표시 삭제 | 사용자 결정, 다른 곳에서 쓴 양이 늦게 반영 |
 | 2026-12-02 | `web/` 삭제, 서버는 API·hook·`/ws`만, Host·Origin·토큰 검사 유지 | 클라이언트 하나 |
 | 2026-12-02 | [이어서 하기]는 `.jsonl` 존재만 확인(못 찾으면 빼지 않음), 목록은 끊긴 세션과 `failed`만 | 사용자 결정(CLAUDE.md 예외 2), 끝내지 않은 일만 |
 | 2026-12-02 | 끝난 observed만 [가져오기] | 한 대화를 두 프로세스가 쓰지 않게 |
@@ -468,7 +469,6 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-02 | [@ 넣기]는 첫 hook 전 막음 | 신뢰 메뉴를 응답 없이 고르게 됨 |
 | 2026-12-02 | owned 환경에서 부모 세션 변수를 뺌 | 대화 기록이 저장되지 않았다 |
 | 2026-12-02 | 컨텍스트는 statusLine으로 | hook에 없고 `.jsonl` 의존 회피 |
-| 2026-12-05 | 사용량은 statusLine `rate_limits`만 | 공식 필드 |
 | 2026-12-05 | 링버퍼 대신 화면 보관(1 MiB), 앱 스크롤백 1만 줄 | 원본은 다시 그리기라 대화가 잘림 |
 | 2026-12-05 | 앱 터미널 reflow 끔 | 크기 바뀌면 줄이 겹침 |
 | 2026-12-04 | `pty.output`은 JSON + base64 유지, 서버가 모아 보냄 | 원인은 89바이트마다 보낸 서버(CPU 52초 → 15초) |

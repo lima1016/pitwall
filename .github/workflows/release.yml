@@ -60,14 +60,14 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: server build
-        run: cargo build --release -p pitwall-cli -p pitwall-hook
+        run: cargo build --profile dist -p pitwall-cli -p pitwall-hook
       - uses: actions/upload-artifact@v4
         if: github.ref != 'refs/heads/main'
         with:
           name: server
           path: |
-            target/release/pitwall.exe
-            target/release/pitwall-hook.exe
+            target/dist/pitwall.exe
+            target/dist/pitwall-hook.exe
           if-no-files-found: error
           retention-days: 1
 

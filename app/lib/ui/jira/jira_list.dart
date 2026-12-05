@@ -44,21 +44,23 @@ class JiraListPane extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
-          child: _Head(ws: ws, newChanges: newChanges, onBack: onBack),
-        ),
-        Divider(height: 1, color: p.line),
-        Expanded(child: _Body(ws: ws, onOpenAccounts: onOpenAccounts)),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-          decoration: BoxDecoration(border: Border(top: BorderSide(color: p.line))),
-          child: Text(_footer(), maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 11.5, color: p.faint)),
-        ),
-      ],
+    return JiraPaneLayout(
+      divider: true,
+      head: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+        child: _Head(ws: ws, newChanges: newChanges, onBack: onBack),
+      ),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(child: _Body(ws: ws, onOpenAccounts: onOpenAccounts)),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            decoration: BoxDecoration(border: Border(top: BorderSide(color: p.line))),
+            child: Text(_footer(), maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 11.5, color: p.faint)),
+          ),
+        ],
+      ),
     );
   }
 

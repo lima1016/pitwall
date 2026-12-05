@@ -1,5 +1,5 @@
-// 앱 대시보드 (DESIGN.md 9장 M6.9 "대시보드 개편"). 상단 바의 돌아가기 칩도 여기 둔다.
-// 머리줄([새로고침]) → 큰 숫자 타일 4개(지울 수 있음·디스크·메모리·터미널) → [디스크] 패널.
+// 앱 대시보드 (DESIGN.md 9장 M6.9 "대시보드 개편").
+// 머리 줄(창 맨 위 줄: 제목 · 돌아가기 칩 · [새로고침]) → 큰 숫자 타일 4개(지울 수 있음·디스크·메모리·터미널) → [디스크] 패널.
 // 세션 수는 상단 바, worktree는 "전체 세션" 보드의 오른쪽 패널에서 본다.
 // 토큰·비용은 앱에서 보여 주지 않고 사용량 API도 부르지 않는다 (서버 API는 그대로).
 
@@ -11,57 +11,12 @@ import '../state/maintenance_loader.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
 import 'dashboard_maintenance.dart';
+import 'top_bar.dart' show WindowTopRow;
 
 /// 목업 `.dash`/`.panel`/`.tile` 간격: 좌우 28, 패널·타일 사이 16, 패널 본문 18, 제목 줄 12×16.
 const _padX = 28.0;
 const _gap = 16.0;
 const _pad = 18.0;
-
-// ---------------------------------------------------------------------------
-// 상단 바
-// ---------------------------------------------------------------------------
-
-// [보드] [대시보드] 전환은 M6.0부터 상단 바 탭이다 (top_bar.dart).
-
-/// 대시보드일 때 상단 바 왼쪽: 제목과, 크게 보던 세션이 있으면 돌아가기 칩.
-class DashboardLeading extends StatelessWidget {
-  const DashboardLeading({super.key, required this.controller});
-  final BoardController controller;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.pal;
-    final focused = controller.focused;
-    return LayoutBuilder(
-      builder: (context, box) {
-        // 좁으면 제목을 빼고 칩에 자리를 준다 (상단 바 [대시보드] 버튼이 이미 켜져 있다).
-        final showTitle = focused == null || box.maxWidth >= 280;
-        return Row(
-          children: [
-            const SizedBox(width: S.s2),
-            if (showTitle)
-              Flexible(
-                child: Text(
-                  L.viewDashboard,
-                  maxLines: 1,
-                  softWrap: false,
-                  overflow: TextOverflow.ellipsis,
-                  style: F.text(size: 14, weight: 590, color: p.fg),
-                ),
-              ),
-            if (focused != null) ...[
-              if (showTitle) const SizedBox(width: S.s3),
-              Flexible(
-                flex: 4,
-                child: ResumeChip(name: focused.name, onTap: () => controller.setView(AppView.board)),
-              ),
-            ],
-          ],
-        );
-      },
-    );
-  }
-}
 
 /// "← 〈세션 이름〉(으)로 돌아가기". accent 반투명 pill, 이름이 길면 말줄임.
 /// [label]·[icon]을 주면 같은 모양으로 다른 문구 (크게 보기의 답한 뒤 칩).
@@ -199,44 +154,67 @@ class _DashboardState extends State<Dashboard> {
   Widget build(BuildContext context) => ListenableBuilder(listenable: _loader, builder: (context, _) => _body(context));
 
   Widget _body(BuildContext context) {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(_padX, 18, _padX, 28),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // 열 때는 서버 캐시(45초), [다시 재기]만 서버가 다시 잰다.
-          // 재거나 정리하는 중에는 끈다(서버가 409로 거절한다).
-          _DashHead(onRefresh: _loader.measuring ? null : () => _loader.refresh(force: true)),
-          const SizedBox(height: 14),
-          MaintenanceTiles(loader: _loader),
-          const SizedBox(height: _gap),
-          DiskPanel(loader: _loader),
-        ],
-      ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // 머리 줄은 창 맨 위 줄을 겸한다(제목은 여기 한 번, 2026-12-05).
+        // 열 때는 서버 캐시(45초), [새로고침]만 서버가 다시 잰다. 재거나 정리하는 중에는 끈다(서버가 409로 거절한다).
+        WindowTopRow(
+          child: _DashHead(
+            controller: widget.controller,
+            onRefresh: _loader.measuring ? null : () => _loader.refresh(force: true),
+          ),
+        ),
+        Expanded(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(_padX, 18, _padX, 28),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                MaintenanceTiles(loader: _loader),
+                const SizedBox(height: _gap),
+                DiskPanel(loader: _loader),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
 
-/// 대시보드 머리줄: 제목 + [새로고침].
+/// 대시보드 머리 줄: 제목, 크게 보던 세션이 있으면 돌아가기 칩, 오른쪽 [새로고침].
 class _DashHead extends StatelessWidget {
-  const _DashHead({required this.onRefresh});
+  const _DashHead({required this.controller, required this.onRefresh});
+  final BoardController controller;
   final VoidCallback? onRefresh;
 
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
+    final focused = controller.focused;
     return Row(
       key: const ValueKey('dash-head'),
       children: [
-        Expanded(
+        const SizedBox(width: 14),
+        Flexible(
           child: Text(
             L.dashManageTitle,
+            key: const ValueKey('dash-title'),
             maxLines: 1,
+            softWrap: false,
             overflow: TextOverflow.ellipsis,
-            style: F.text(size: 17, weight: 590, color: p.fg).copyWith(letterSpacing: -0.25),
+            style: F.text(size: 14, weight: 650, color: p.fg),
           ),
         ),
-        const SizedBox(width: S.s2),
+        if (focused != null) ...[
+          const SizedBox(width: S.s3),
+          Flexible(
+            flex: 4,
+            child: ResumeChip(name: focused.name, onTap: () => controller.setView(AppView.board)),
+          ),
+        ],
+        const Spacer(),
         PwButton(
           key: const ValueKey('dash-remeasure'),
           label: L.dashRemeasure,
@@ -244,6 +222,7 @@ class _DashHead extends StatelessWidget {
           kind: ButtonKind.secondary,
           onPressed: onRefresh,
         ),
+        const SizedBox(width: 8),
       ],
     );
   }

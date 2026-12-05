@@ -27,17 +27,32 @@ import 'permission_actions.dart';
 import 'project_home.dart';
 import 'session_card.dart';
 import 'terminal_pane.dart';
-import 'top_bar.dart' show openNewSession;
+import 'top_bar.dart' show WindowTopRow, openNewSession;
 
 bool _live(BoardController c) => c.status == ConnectionStatus.open || c.status == ConnectionStatus.reconnecting;
 
 /// Jira 화면이 열려 있다: 연결됐고, 화면이 Jira이고, Jira 계정이 있다. 셸이 이때만 [JiraScreen]을 둔다.
 bool jiraOpen(BoardController c) => _live(c) && c.view == AppView.jira && c.jira.hasJira;
 
-/// 크게 보기 한 칸이면 그 탭 줄이 창 맨 위 줄을 겸한다: 셸은 창 버튼 줄을 따로 두지 않는다 (2026-12-05).
-/// [MainArea]가 크게 보기를 고르는 조건과 같다. 나눈 화면은 칸마다 탭 줄이라 창 버튼 줄을 그대로 둔다.
-bool focusOwnsTopRow(BoardController c) =>
-    _live(c) && !jiraOpen(c) && c.view != AppView.dashboard && c.focused != null && !(c.split?.isSplit ?? false);
+/// 프로젝트 빈 화면의 프로젝트. 그 사이 등록 해제됐으면 null (보드를 보인다).
+ProjectSummary? homeProjectOf(BoardController c) {
+  final id = c.projectHome;
+  if (id == null) return null;
+  for (final pr in c.board.projects) {
+    if (pr.id == id) return pr;
+  }
+  return null;
+}
+
+/// 가운데 화면의 머리 줄(보드·대시보드 머리 줄, 크게 보기·분할의 위 칸 탭 줄, Jira 머리 줄)이 창 맨 위 줄을 겸한다:
+/// 셸은 창 버튼 줄을 따로 두지 않는다 (2026-12-05 "맨 위 줄 하나"). [MainArea]가 화면을 고르는 조건과 같다.
+/// 연결 전·프로젝트 빈 화면은 창 버튼 줄을 그대로 둔다. [jiraScreen]: 셸이 Jira 화면 상태를 두었다.
+bool mainOwnsTopRow(BoardController c, {required bool jiraScreen}) {
+  if (!_live(c)) return false;
+  if (jiraScreen && jiraOpen(c)) return true;
+  if (c.view == AppView.dashboard || c.focused != null) return true;
+  return homeProjectOf(c) == null;
+}
 
 /// Jira 화면을 열 때 셸이 만든다 ([JiraScreenScope]). 닫으면 버린다.
 JiraScreen newJiraScreen(BoardController c) => JiraScreen(
@@ -56,16 +71,6 @@ class MainArea extends StatelessWidget {
 
   /// Jira 화면 상태. Jira 화면이 열려 있을 때만 있다 ([jiraOpen]). 왼쪽 메뉴는 사이드바가 같은 상태로 그린다.
   final JiraScreen? jira;
-
-  /// 프로젝트 빈 화면의 프로젝트. 그 사이 등록 해제됐으면 null (보드를 보인다).
-  ProjectSummary? _homeProject() {
-    final id = controller.projectHome;
-    if (id == null) return null;
-    for (final pr in controller.board.projects) {
-      if (pr.id == id) return pr;
-    }
-    return null;
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -86,7 +91,8 @@ class MainArea extends StatelessWidget {
           : const Center(child: _Spinner());
     } else if (jira != null && jiraOpen(controller)) {
       // Jira 작업 공간 (DESIGN.md M6.5-J1·J2·J3). 대시보드와 같이 크게 보기보다 우선한다. 왼쪽 메뉴는 사이드바 자리.
-      leading = const SizedBox.shrink();
+      // 머리줄 없음: Jira 가운데 머리 줄이 창 맨 위 줄을 겸한다 (2026-12-05).
+      leading = null;
       body = JiraView(
         key: const ValueKey('jira-view'),
         screen: jira,
@@ -104,28 +110,37 @@ class MainArea extends StatelessWidget {
       );
     } else if (controller.view == AppView.dashboard) {
       // 대시보드가 크게 보기보다 우선한다.
-      leading = DashboardLeading(controller: controller);
+      leading = null;
       body = Dashboard(key: const ValueKey('dashboard'), controller: controller);
     } else if (focused != null) {
       leading = null;
       body = FocusScreen(controller: controller, session: focused);
-    } else if (_homeProject() case final pr?) {
+    } else if (homeProjectOf(controller) case final pr?) {
       // 살아 있는 세션이 없는 프로젝트: 터미널 자리에 빈 화면.
       leading = ProjectHomeHeader(project: pr);
       body = ProjectHome(key: ValueKey('home-${pr.id}'), controller: controller, project: pr);
     } else {
-      leading = _BoardHeader(controller: controller);
+      // 머리 줄(제목·요약·필터·보기 전환)이 창 맨 위 줄을 겸하고 창 폭 끝까지 간다 (2026-12-05 "맨 위 줄 하나").
+      leading = null;
       // hook이 없거나 경로가 낡았으면 보드(빈 상태 포함) 위에 연결 카드.
-      // 오른쪽에 worktree 패널 (13장 2026-12-01: worktree는 대시보드가 아니라 "전체 세션" 보드에서 본다).
-      body = BoardWithWorktrees(
-        controller: controller,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            HooksConnectCard(controller: controller),
-            Expanded(child: BoardGrid(controller: controller)),
-          ],
-        ),
+      // 오른쪽에 worktree 패널 (13장 2026-12-01: worktree는 대시보드가 아니라 "전체 세션" 보드에서 본다). 머리 줄 아래부터.
+      body = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          WindowTopRow(child: BoardHead(controller: controller)),
+          Expanded(
+            child: BoardWithWorktrees(
+              controller: controller,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  HooksConnectCard(controller: controller),
+                  Expanded(child: BoardGrid(controller: controller)),
+                ],
+              ),
+            ),
+          ),
+        ],
       );
     }
     final error = controller.actionError;
@@ -204,42 +219,6 @@ class ServerDownView extends StatelessWidget {
   }
 }
 
-class _BoardHeader extends StatelessWidget {
-  const _BoardHeader({required this.controller});
-  final BoardController controller;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.pal;
-    final counts = controller.board.counts(controller.filter);
-    return Row(
-      children: [
-        const SizedBox(width: S.s2),
-        // 좁은 창에서는 말줄임한다.
-        Flexible(
-          child: Text(
-            L.boardTitle,
-            maxLines: 1,
-            softWrap: false,
-            overflow: TextOverflow.ellipsis,
-            style: F.text(size: 14, weight: 590, color: p.fg),
-          ),
-        ),
-        const SizedBox(width: S.s3),
-        if (counts.waiting > 0)
-          Flexible(
-            child: Text(
-              L.waitingCount(counts.waiting),
-              maxLines: 1,
-              softWrap: false,
-              overflow: TextOverflow.ellipsis,
-              style: F.text(size: 12, weight: 590, color: p.hot),
-            ),
-          ),
-      ],
-    );
-  }
-}
 
 /// 보: 머리줄(제목·요약·필터·보기 전환) + 상태 묶음
 /// (나를 기다림 / 작업 중 / 완료). 카드 보기에서는 대기·작업 중이 카드, 완료가 목록 줄. 목록 보기는 모두 줄.
@@ -250,12 +229,6 @@ class BoardGrid extends StatelessWidget {
   static const _minCard = 330.0;
   static const _gap = 12.0;
   static const _padX = 28.0;
-
-  String _title() => switch (controller.filter) {
-    AllFilter() => L.boardAllTitle,
-    UnclassifiedFilter() => L.projectsUnclassified,
-    ProjectFilter(:final projectId) => controller.board.projectName(projectId) ?? L.boardAllTitle,
-  };
 
   @override
   Widget build(BuildContext context) {
@@ -335,18 +308,14 @@ class BoardGrid extends StatelessWidget {
         // 프로젝트별로 묶는다. 상태 필터는 먼저 적용한다.
         final projects = groupByProject(only == null ? list : groups[only]!, [for (final pr in board.projects) pr.id]);
         // 보이는 줄만 만든다(#199): 머리줄·프로젝트 머리줄·카드 한 줄·완료 목록을 각각 한 항목으로 두고 ListView가 필요한 것만 짓는다.
+        // 제목 줄은 화면 맨 위 줄([BoardHead])에 있다. 본문은 상태 탭부터.
         final items = <Widget Function()>[
           () => Padding(
             padding: const EdgeInsets.only(bottom: 14),
-            child: _BoardHead(
+            child: _BoardStatusTabs(
               controller: controller,
-              title: _title(),
-              summary: L.boardSummary(list.length, groups[StatusGroup.waiting]!.length),
               counts: {for (final g in StatusGroup.values) g: groups[g]!.length},
               total: list.length,
-              maxWidth: width,
-              // 지금 범위에 끝난 세션이 있으면 [끝난 세션 지우기] (확인 후 하나씩 기존 DELETE).
-              action: _clearFinished(context, list),
             ),
           ),
         ];
@@ -399,78 +368,60 @@ class BoardGrid extends StatelessWidget {
     );
   }
 
-  Widget? _clearFinished(BuildContext context, List<Session> scope) {
-    final finished = [for (final s in scope) if (s.status.isFinished) s];
-    if (finished.isEmpty) return null;
-    final p = context.pal;
-    return HoverSurface(
-      key: const ValueKey('clear-finished'),
-      color: const Color(0x00000000),
-      noBorder: true,
-      radius: R.sm,
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      onTap: () async {
-        final ok = await showConfirm(
-          context,
-          title: L.clearFinishedTitle,
-          body: L.clearFinishedBody(finished.length),
-          confirmLabel: L.clearFinished,
-          danger: true,
-        );
-        if (ok) await controller.dismissFinished(finished);
-      },
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.delete_sweep_outlined, size: 14, color: p.muted),
-          const SizedBox(width: 4),
-          Text(L.clearFinished, style: F.text(size: 12, color: p.muted)),
-        ],
-      ),
-    );
-  }
 }
 
-/// 보드 머리줄: 제목(범위 이름), 요약, 상태 필터와 카드/목록 전환. 좁으면 세그먼트가 아래 줄로 내려간다.
-class _BoardHead extends StatelessWidget {
-  const _BoardHead({
-    required this.controller,
-    required this.title,
-    required this.summary,
-    required this.counts,
-    required this.total,
-    required this.maxWidth,
-    this.action,
-  });
-  final BoardController controller;
-  final String title;
-  final String summary;
-  final Map<StatusGroup, int> counts;
-  final int total;
-  final double maxWidth;
+/// 지금 범위에 끝난 세션이 있으면 [끝난 세션 지우기] (확인 후 하나씩 기존 DELETE).
+Widget? _clearFinished(BuildContext context, BoardController controller, List<Session> scope) {
+  final finished = [for (final s in scope) if (s.status.isFinished) s];
+  if (finished.isEmpty) return null;
+  final p = context.pal;
+  return HoverSurface(
+    key: const ValueKey('clear-finished'),
+    // 버튼으로 보이게: worktree [모두 정리]와 같은 옅은 보라 바탕·테두리.
+    color: p.accent.withValues(alpha: 0.10),
+    hoverColor: p.accent.withValues(alpha: 0.18),
+    borderColor: p.accent.withValues(alpha: 0.35),
+    radius: R.sm,
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+    onTap: () async {
+      final ok = await showConfirm(
+        context,
+        title: L.clearFinishedTitle,
+        body: L.clearFinishedBody(finished.length),
+        confirmLabel: L.clearFinished,
+        danger: true,
+      );
+      if (ok) await controller.dismissFinished(finished);
+    },
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(Icons.delete_sweep_outlined, size: 14, color: p.accent),
+        const SizedBox(width: 4),
+        Text(L.clearFinished, style: F.text(size: 12, weight: 600, color: p.accent)),
+      ],
+    ),
+  );
+}
 
-  /// 세그먼트 뒤 동작 ([끝난 세션 지우기]). 없으면 그리지 않는다.
-  final Widget? action;
+/// 보드 머리 줄 (창 맨 위 줄, [WindowTopRow] 안, 2026-12-05 "맨 위 줄 하나"): 제목(범위 이름)·요약 +
+/// 오른쪽 [끝난 세션 지우기]·카드/목록 전환. 상태 탭은 본문 맨 위([_BoardStatusTabs]).
+class BoardHead extends StatelessWidget {
+  const BoardHead({super.key, required this.controller});
+  final BoardController controller;
+
+  String _title() => switch (controller.filter) {
+    AllFilter() => L.boardAllTitle,
+    UnclassifiedFilter() => L.projectsUnclassified,
+    ProjectFilter(:final projectId) => controller.board.projectName(projectId) ?? L.boardAllTitle,
+  };
 
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    Widget fit(Widget w) => ConstrainedBox(
-      constraints: BoxConstraints(maxWidth: maxWidth),
-      child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: w),
-    );
-    final filter = Segmented<StatusGroup?>(
-      keyPrefix: 'board-filter',
-      value: controller.boardGroup,
-      onChanged: controller.setBoardGroup,
-      options: [
-        SegmentOption(null, L.filterAll, id: 'all', count: total),
-        SegmentOption(StatusGroup.waiting, L.filterWaiting, id: 'waiting', count: counts[StatusGroup.waiting]),
-        SegmentOption(StatusGroup.working, L.groupWorking, id: 'working', count: counts[StatusGroup.working]),
-        SegmentOption(StatusGroup.ready, L.groupReady, id: 'ready', count: counts[StatusGroup.ready]),
-        SegmentOption(StatusGroup.done, L.groupDone, id: 'done', count: counts[StatusGroup.done]),
-      ],
-    );
+    final list = controller.board.filtered(controller.filter);
+    final waiting = splitByStatus(list)[StatusGroup.waiting]!.length;
+    final action = list.isEmpty ? null : _clearFinished(context, controller, list);
     final view = Segmented<bool>(
       keyPrefix: 'board-view',
       value: controller.boardList,
@@ -480,30 +431,136 @@ class _BoardHead extends StatelessWidget {
         SegmentOption(true, L.viewList, id: 'list', icon: Icons.view_list_rounded, iconOnly: true),
       ],
     );
-    return Wrap(
-      spacing: 12,
-      runSpacing: 10,
-      crossAxisAlignment: WrapCrossAlignment.center,
+    return Row(
+      key: const ValueKey('board-head'),
       children: [
-        fit(
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.baseline,
-            textBaseline: TextBaseline.alphabetic,
+        const SizedBox(width: 14),
+        Expanded(
+          child: Row(
             children: [
-              Text(
-                title,
-                key: const ValueKey('board-title'),
-                style: F.text(size: 17, weight: 590, color: p.fg).copyWith(letterSpacing: -0.25),
+              Flexible(
+                child: Text(
+                  _title(),
+                  key: const ValueKey('board-title'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: F.text(size: 14, weight: 650, color: p.fg),
+                ),
               ),
-              const SizedBox(width: 12),
-              Text(summary, style: F.text(size: 12.5, color: p.muted)),
+              const SizedBox(width: 10),
+              Flexible(
+                child: Text(
+                  L.boardSummary(list.length, waiting),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: F.text(size: 12, color: p.muted),
+                ),
+              ),
             ],
           ),
         ),
-        fit(Row(mainAxisSize: MainAxisSize.min, children: [filter, const SizedBox(width: 8), view])),
-        ?action,
+        // 좁으면 버튼이 줄어든다(넘치지 않게).
+        if (action != null) ...[
+          const SizedBox(width: 12),
+          Flexible(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerRight, child: action)),
+        ],
+        if (list.isNotEmpty) ...[const SizedBox(width: 8), view],
+        const SizedBox(width: 8),
       ],
+    );
+  }
+}
+
+/// 보드 본문 맨 위 상태 탭(색 점 · 이름 · 수, 고른 탭은 굵게 밑줄, 0개는 흐리게). 2026-12-05 사용자 선택(시안 A).
+class _BoardStatusTabs extends StatelessWidget {
+  const _BoardStatusTabs({required this.controller, required this.counts, required this.total});
+  final BoardController controller;
+  final Map<StatusGroup, int> counts;
+  final int total;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final tabs = <(StatusGroup?, String, String, int, Color?)>[
+      (null, 'all', L.filterAll, total, null),
+      (StatusGroup.waiting, 'waiting', L.filterWaiting, counts[StatusGroup.waiting] ?? 0, p.hot),
+      (StatusGroup.working, 'working', L.groupWorking, counts[StatusGroup.working] ?? 0, p.run),
+      (StatusGroup.ready, 'ready', L.groupReady, counts[StatusGroup.ready] ?? 0, p.ready),
+      (StatusGroup.done, 'done', L.groupDone, counts[StatusGroup.done] ?? 0, p.ok),
+    ];
+    return DecoratedBox(
+      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line))),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            for (final (i, (group, id, label, n, dot)) in tabs.indexed) ...[
+              if (i > 0) const SizedBox(width: 22),
+              _StatusTab(
+                key: ValueKey('board-filter-$id'),
+                label: label,
+                count: n,
+                dot: dot,
+                selected: controller.boardGroup == group,
+                onTap: () => controller.setBoardGroup(group),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 상태 탭 하나: (색 점) 이름 수. 고르면 굵게 + 밑줄, 0개면 흐리게.
+class _StatusTab extends StatelessWidget {
+  const _StatusTab({super.key, required this.label, required this.count, required this.selected, required this.onTap, this.dot});
+  final String label;
+  final int count;
+  final Color? dot;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final zero = count == 0 && !selected;
+    final fg = selected ? p.fg : (zero ? p.faint : p.muted);
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.only(top: 2, bottom: 8),
+            decoration: BoxDecoration(
+              border: Border(bottom: BorderSide(color: selected ? p.fg : const Color(0x00000000), width: 2)),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (dot case final c?) ...[
+                  Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(color: zero ? c.withValues(alpha: 0.35) : c, shape: BoxShape.circle),
+                  ),
+                  const SizedBox(width: 7),
+                ],
+                Text(label, style: F.text(size: 13, weight: selected ? 600 : 400, color: fg)),
+                const SizedBox(width: 5),
+                Text(
+                  '$count',
+                  style: tabular(F.text(size: 13, weight: 500, color: selected ? p.fg2 : p.faint)),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

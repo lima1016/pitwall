@@ -16,7 +16,6 @@ const _days = [1, 3, 5];
 /// 체크포인트·대화 기록 줄의 기간.
 const _historyDays = [1, 3, 5, 7];
 
-String _longDays(int d) => L.diskDays(d);
 
 /// 패널 안 한 줄 문구 (불러오는 중·실패).
 class _Note extends StatelessWidget {
@@ -114,36 +113,52 @@ class DiskPanel extends StatelessWidget {
     if (ok) await loader.clean();
   }
 
-  /// 기간 고르기 한 묶음: 이름 + 칸. 정리하는 동안은 잠근다.
-  /// 좁으면 이름과 칸을 두 줄로 나눈다.
-  Widget _period(
-    Palette p,
-    String label,
-    String key,
-    List<int> options,
-    int value,
-    ValueChanged<int> onChanged, {
-    String Function(int days) text = _longDays,
-  }) => Wrap(
-    crossAxisAlignment: WrapCrossAlignment.center,
-    spacing: S.s2,
-    runSpacing: S.s1,
+  /// 디스크 줄 한 묶음: 머리(이름 · 기간 칸) + 줄들. 정리하는 동안은 기간을 잠근다. 좁으면 이름과 칸을 두 줄로.
+  Widget _group(
+    Palette p, {
+    required String label,
+    required String key,
+    required List<int> options,
+    required int value,
+    required ValueChanged<int> onChanged,
+    required List<DiskItem> items,
+  }) => LayoutBuilder(
+    builder: (context, box) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      Text(label, style: F.text(size: 12.5, color: p.muted)),
-      IgnorePointer(
-        ignoring: loader.cleaning,
-        child: Opacity(
-          opacity: loader.cleaning ? 0.5 : 1,
-          child: Segmented<int>(
-            value: value,
-            keyPrefix: key,
-            semanticPrefix: L.diskOlderThan,
-            options: [for (final d in options) SegmentOption(d, text(d), id: '$d')],
-            onChanged: onChanged,
-          ),
+      Padding(
+        padding: const EdgeInsets.only(top: S.s1, bottom: S.s1),
+        child: Wrap(
+          key: ValueKey('$key-group'),
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: S.s3,
+          runSpacing: S.s1,
+          children: [
+            Text(label, style: F.text(size: 12.5, weight: 600, color: p.muted)),
+            IgnorePointer(
+              ignoring: loader.cleaning,
+              child: Opacity(
+                opacity: loader.cleaning ? 0.5 : 1,
+                child: Segmented<int>(
+                  value: value,
+                  keyPrefix: key,
+                  semanticPrefix: '$label · ${L.diskOlderThan}',
+                  // 좁은 창은 "N일"만(칸 넷이 들어가게).
+                  options: [
+                    for (final d in options)
+                      SegmentOption(d, box.maxWidth < 560 ? L.diskDaysShort(d) : L.diskDays(d), id: '$d'),
+                  ],
+                  onChanged: onChanged,
+                ),
+              ),
+            ),
+          ],
         ),
       ),
+      for (final item in items) _DiskRow(item: item, loader: loader),
     ],
+    ),
   );
 
   /// [선택 항목 정리]가 꺼진 이유. 누를 수 있으면 null.
@@ -172,36 +187,40 @@ class DiskPanel extends StatelessWidget {
           switch (disk) {
             Loading() => _Note(L.diskLoading),
             Failed(:final message) => _Note(L.diskFailed(message), bad: true),
+            // 두 묶음, 묶음마다 기간(2026-12-05 사용자 선택): 임시 파일(1/3/5일), 대화·되돌리기(1/3/5/7일, 기본 7).
             Loaded(:final value) => Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [for (final item in value.items) _DiskRow(item: item, loader: loader)],
+              children: [
+                _group(
+                  p,
+                  label: L.diskGroupTemp,
+                  key: 'disk-days',
+                  options: _days,
+                  value: loader.days,
+                  onChanged: loader.setDays,
+                  items: [for (final i in value.items) if (!i.id.usesHistory) i],
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: S.s2),
+                  child: Divider(height: 1, thickness: 1, color: p.line),
+                ),
+                _group(
+                  p,
+                  label: L.diskGroupHistory,
+                  key: 'disk-history-days',
+                  options: _historyDays,
+                  value: loader.historyDays,
+                  onChanged: loader.setHistoryDays,
+                  items: [for (final i in value.items) if (i.id.usesHistory) i],
+                ),
+              ],
             ),
           },
           const SizedBox(height: S.s3),
-          // 체크포인트·대화 기록 줄은 기간을 따로 고른다(기본 7일).
+          // 아래 줄: 결과·안내 → [선택 항목 정리].
           Align(
-            alignment: Alignment.centerLeft,
-            // 칸이 넷이라 좁은 창에서도 들어가게 짧은 글자("7일")를 쓴다.
-            child: _period(
-              p,
-              L.diskHistoryPeriod,
-              'disk-history-days',
-              _historyDays,
-              loader.historyDays,
-              loader.setHistoryDays,
-              text: L.diskDaysShort,
-            ),
-          ),
-          const SizedBox(height: S.s2),
-          // 아래 줄: 기간 고르기 → 결과·안내 → [선택 항목 정리] (고르고 바로 누르게 한 줄에).
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: S.s3,
-            runSpacing: S.s2,
-            children: [
-              _period(p, L.diskPeriod, 'disk-days', _days, loader.days, loader.setDays),
-              Wrap(
+            alignment: Alignment.centerRight,
+            child: Wrap(
                 crossAxisAlignment: WrapCrossAlignment.center,
                 spacing: S.s3,
                 runSpacing: S.s2,
@@ -251,7 +270,6 @@ class DiskPanel extends StatelessWidget {
                     ),
                 ],
               ),
-            ],
           ),
         ],
       ),
@@ -296,7 +314,7 @@ class _DiskRow extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            ColoredBox(color: p.fill),
+            ColoredBox(color: p.line), // 칸(전체)이 보여야 채운 막대가 비율로 읽힌다
             FractionallySizedBox(
               key: ValueKey('disk-bar-${item.id.wire}'),
               alignment: Alignment.centerLeft,
@@ -407,3 +425,4 @@ class _FreedChip extends StatelessWidget {
     );
   }
 }
+

@@ -513,34 +513,43 @@ class _RightPanelState extends State<RightPanel> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          // 첫 줄(36, 화면 맨 위 줄 바로 아래): 밑줄 탭 [파일 · worktree · 기록] 또는 보드의 제목, 오른쪽에 그 탭 도구.
           Container(
-            height: 38,
-            padding: const EdgeInsets.only(left: S.s3, right: S.s1),
+            key: const ValueKey('right-panel-head'),
+            height: 36,
+            padding: EdgeInsets.only(left: widget.header == null ? S.s1 : S.s3, right: S.s1),
             decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line))),
             child: Row(
               children: [
                 if (widget.header case final h?)
                   Expanded(child: h)
                 else ...[
-                  // 300px 폭에 [+]·[새로고침]·[접기]와 함께 들어가도록 아이콘 없이 글자만.
-                  // 자리가 모자라면(영어 등) 탭 묶음만 조금 줄인다. 넉넉하면 원래 크기.
+                  // 300px 폭에 [+]·[새로고침]·[접기]와 함께 들어가도록 글자만. 모자라면(영어 등) 탭 묶음만 조금 줄인다.
                   Flexible(
                     child: Align(
                       alignment: Alignment.centerLeft,
                       child: FittedBox(
                         fit: BoxFit.scaleDown,
                         alignment: Alignment.centerLeft,
-                        child: Segmented<RightPanelTab>(
-                          keyPrefix: 'right-panel-tab',
-                          value: _onHistory
-                              ? RightPanelTab.history
-                              : (_onWorktrees ? RightPanelTab.worktrees : RightPanelTab.files),
-                          onChanged: c.setRightPanelTab,
-                          options: [
-                            SegmentOption(RightPanelTab.files, L.rpTabFiles, id: 'files'),
-                            SegmentOption(RightPanelTab.worktrees, L.gitWorktrees, id: 'worktrees'),
-                            SegmentOption(RightPanelTab.history, L.rpTabHistory, id: 'history'),
-                          ],
+                        child: SizedBox(
+                          height: 35,
+                          child: UnderlineTabs<RightPanelTab>(
+                            keyPrefix: 'right-panel-tab',
+                            value: _onHistory
+                                ? RightPanelTab.history
+                                : (_onWorktrees ? RightPanelTab.worktrees : RightPanelTab.files),
+                            onChanged: c.setRightPanelTab,
+                            options: [
+                              SegmentOption(RightPanelTab.files, L.rpTabFiles, id: 'files'),
+                              SegmentOption(
+                                RightPanelTab.worktrees,
+                                L.gitWorktrees,
+                                id: 'worktrees',
+                                count: pr == null || _gits[pr.id] == null ? null : _trees(pr).length,
+                              ),
+                              SegmentOption(RightPanelTab.history, L.rpTabHistory, id: 'history'),
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -665,7 +674,7 @@ class _RightPanelState extends State<RightPanel> {
             label: L.rpCleanable,
             count: cleanable.length,
             tooltip: L.rpCleanableTip,
-            trailing: _cleanupAllLink(context),
+            trailing: _cleanupAllButton(context),
           ),
         for (final w in cleanable) _row(pr, w, dim: true),
       ],
@@ -716,22 +725,31 @@ class _RightPanelState extends State<RightPanel> {
     );
   }
 
-  /// [모두 정리] 글자 버튼. 진행 중이면 도는 표시와 함께 꺼 둔다.
-  Widget _cleanupAllLink(BuildContext context) {
+  /// [모두 정리] 버튼. 진행 중이면 도는 표시와 함께 꺼 둔다.
+  Widget _cleanupAllButton(BuildContext context) {
     final p = context.pal;
     final enabled = !_cleaningAll && _working.isEmpty;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         if (_cleaningAll) Padding(padding: const EdgeInsets.only(right: S.s1), child: RunSpinner(color: p.muted)),
+        // 글자만 있으면 버튼인지 몰랐다(2026-12-05): 보라(강조색) 옅은 바탕·테두리 + 휴지통 아이콘.
         HoverSurface(
           key: const ValueKey('wt-cleanup-all'),
           onTap: enabled ? _cleanupAll : null,
-          color: const Color(0x00000000),
-          noBorder: true,
+          color: p.accent.withValues(alpha: enabled ? 0.10 : 0.05),
+          hoverColor: p.accent.withValues(alpha: 0.18),
+          borderColor: p.accent.withValues(alpha: enabled ? 0.35 : 0.15),
           radius: R.sm,
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-          child: Text(L.rpCleanupAll, style: F.text(size: 11.5, weight: 550, color: enabled ? p.muted : p.faint)),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.delete_sweep_outlined, size: 14, color: enabled ? p.accent : p.faint),
+              const SizedBox(width: 4),
+              Text(L.rpCleanupAll, style: F.text(size: 11.5, weight: 600, color: enabled ? p.accent : p.faint)),
+            ],
+          ),
         ),
       ],
     );
@@ -836,14 +854,7 @@ class _RightPanelState extends State<RightPanel> {
                   style: F.text(size: 12, color: p.fg2),
                 ),
               ),
-              if (_cleaningAll) Padding(padding: const EdgeInsets.only(right: S.s1), child: RunSpinner(color: p.muted)),
-              PwButton(
-                key: const ValueKey('wt-cleanup-all'),
-                label: L.rpCleanupAll,
-                icon: Icons.delete_sweep_outlined,
-                kind: ButtonKind.secondary,
-                onPressed: _cleaningAll || _working.isNotEmpty ? null : _cleanupAll,
-              ),
+              _cleanupAllButton(context),
             ],
           ),
         ),

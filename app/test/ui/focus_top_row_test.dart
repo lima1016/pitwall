@@ -1,5 +1,5 @@
 // 크게 보기 한 칸: 탭 줄이 창 맨 위 줄을 겸한다(창 버튼 줄 따로 없음), 터미널은 카드·여백 없이 꽉 (2026-12-05 사용자 요청).
-// 분할·보드 화면은 그대로 창 버튼 줄.
+// 보드·대시보드·분할은 window_top_row_test.
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -41,11 +41,6 @@ void main() {
     await tester.pump();
     expect(find.byType(TerminalView), findsOneWidget);
   }
-
-  testWidgets('보드에서는 창 버튼 줄이 있다', (tester) async {
-    await pumpChrome(tester, 1600);
-    expect(find.byKey(const ValueKey('window-strip')), findsOneWidget);
-  });
 
   for (final w in const [1600.0, 900.0]) {
     testWidgets('${w.toInt()}: 한 칸 크게 보기는 창 버튼 줄이 없고 탭과 창 버튼이 맨 위 한 줄', (tester) async {

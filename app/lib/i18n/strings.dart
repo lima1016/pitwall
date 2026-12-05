@@ -42,12 +42,6 @@ abstract class Strings {
 
   String get connConnecting;
   String get connReconnecting;
-  String get usageFiveHour;
-  String get usageWeek;
-  String usageResets(String label, String when);
-  String usageWhen(DateTime t, {required bool today});
-  String get diagStatusFields;
-  String get diagStatusNone;
   String get connDown;
 
   String get serverDownTitle;
@@ -62,7 +56,6 @@ abstract class Strings {
   String get projectsAll;
   String get projectsUnclassified;
 
-  String get boardTitle;
   String get boardEmptyTitle;
   String get boardEmpty;
   String get boardEmptyFilteredTitle;
@@ -379,10 +372,10 @@ abstract class Strings {
   String diskCleanSized(String size);
   String get diskPanel;
   String get diskOlderThan;
-  String get diskPeriod;
-  String get diskHistoryPeriod;
-  String diskDaysShort(int days);
+  String get diskGroupTemp;
+  String get diskGroupHistory;
   String diskDays(int days);
+  String diskDaysShort(int days);
   String diskItem(DiskItemId id);
   String diskItemHint(DiskItemId id);
   String diskProtected(int files);

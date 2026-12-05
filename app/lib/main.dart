@@ -237,12 +237,8 @@ class PitwallApp extends StatelessWidget {
                               tree: tree,
                               jira: jira,
                               onOpenPanels: (id) => openProjectPanels(context, controller, id),
-                              header: SidebarHeader(
-                                controller: controller,
-                                chrome: chrome,
-                                onOpenSettings: () => openSettings(context),
-                                onCollapse: tree?.toggleCollapsed,
-                              ),
+                              onOpenSettings: () => openSettings(context),
+                              header: SidebarHeader(controller: controller, chrome: chrome, onCollapse: tree?.toggleCollapsed),
                             ),
                     ),
                     Expanded(
@@ -253,10 +249,10 @@ class PitwallApp extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            // 크게 보기 한 칸은 탭 줄이 맨 위 줄을 겸하므로 이 줄을 두지 않는다 (2026-12-05).
+                            // 화면 머리 줄(탭 줄)이 맨 위 줄을 겸하면 이 줄을 두지 않는다 (2026-12-05 "맨 위 줄 하나").
                             ListenableBuilder(
                               listenable: controller.content,
-                              builder: (context, _) => focusOwnsTopRow(controller)
+                              builder: (context, _) => mainOwnsTopRow(controller, jiraScreen: jira != null)
                                   ? const SizedBox.shrink()
                                   : RepaintBoundary(
                                       child: WindowStrip(controller: controller, chrome: chrome, update: update),

@@ -139,13 +139,15 @@ class _FocusScreenState extends State<FocusScreen> {
   Widget build(BuildContext context) {
     final current = widget.session;
     // 한 칸이면 탭 줄이 창 맨 위 줄을 겸한다(빈 곳을 끌면 창 이동, 창 버튼도 이 줄). 셸은 창 버튼 줄을 두지 않는다
-    // (board_view `focusOwnsTopRow`, 2026-12-05). 창 버튼은 오른쪽 패널이 펴져 있으면 패널 위, 아니면 탭 줄 끝.
+    // (board_view `mainOwnsTopRow`, 2026-12-05). 창 버튼은 오른쪽 패널이 펴져 있으면 패널 위, 아니면 탭 줄 끝.
     final scope = WindowStripScope.maybeOf(context);
     final topRow = scope != null && !_layout.isSplit;
-    _windowRow = topRow ? scope : null;
+    // 나눈 화면은 오른쪽 위 칸 탭 줄이 창 줄을 겸한다(창 버튼 줄 따로 없음, 2026-12-05).
+    final splitRow = scope != null && _layout.isSplit;
+    _windowRow = scope;
     Widget? trailing() => WindowStripTrailing.of(scope, height: _tabsHeight - 1, builder: (_, t) => t);
     Widget main(Widget? tabsTrailing) {
-      _tabsTrailing = topRow ? tabsTrailing : null;
+      _tabsTrailing = topRow || splitRow ? tabsTrailing : null;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -188,7 +190,7 @@ class _FocusScreenState extends State<FocusScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Expanded(child: main(null)),
-                if (topRow)
+                if (scope != null)
                   SizedBox(
                     width: rightPanelWidth,
                     child: Column(
@@ -238,7 +240,7 @@ class _FocusScreenState extends State<FocusScreen> {
               ],
             );
           }
-          final body = main(null);
+          final body = main(splitRow ? trailing() : null);
           return Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -250,7 +252,8 @@ class _FocusScreenState extends State<FocusScreen> {
                     // 그림자는 쓰지 않는다(8.1 테마 토큰). 겹친 층은 왼쪽 lineStrong 선으로 나눈다.
                     if (opened)
                       Positioned(
-                        top: 0,
+                        // 나눈 화면은 오른쪽 위 칸 탭 줄(창 버튼)을 가리지 않게 그 아래부터.
+                        top: splitRow ? S.s2 + _tabsHeight : 0,
                         bottom: 0,
                         right: 0,
                         child: DecoratedBox(
@@ -361,6 +364,8 @@ class _FocusScreenState extends State<FocusScreen> {
     final key = layout.activeTabOf(id);
     final project = _projectOf(layout.projectId);
     final active = id == layout.activeId;
+    // 창 줄(끌기·창 버튼)은 한 칸이면 그 칸, 나눈 화면이면 오른쪽 위 칸.
+    final owns = !layout.isSplit || id == layout.topRightPane;
     return SplitPaneView(
       key: _paneKeys.putIfAbsent(id, GlobalKey.new),
       controller: c,
@@ -372,8 +377,8 @@ class _FocusScreenState extends State<FocusScreen> {
       session: key == null ? null : c.tabSession(key),
       active: active,
       split: layout.isSplit,
-      windowRow: _windowRow,
-      tabsTrailing: _tabsTrailing,
+      windowRow: owns ? _windowRow : null,
+      tabsTrailing: owns ? _tabsTrailing : null,
       bodyInset: _bodyInset,
       isNoOpDrop: (s, edge) => layout.isNoOpDrop(s.key, id, edge),
       onActivate: () => c.activatePane(id),

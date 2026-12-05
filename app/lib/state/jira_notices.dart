@@ -97,6 +97,17 @@ class JiraNotices extends ChangeNotifier {
     }
   }
 
+  /// 설정에서 계정을 더하거나 지운 횟수. 열려 있는 Jira 화면이 바뀌면 사이트 목록을 다시 받는다
+  /// (설정 창은 Jira 화면 위에 열려 화면이 새로 만들어지지 않는다. 서버에 계정 이벤트는 없다).
+  int accountsEpoch = 0;
+
+  /// 계정을 더하거나 지웠을 때 (설정 → 연결된 계정). 알린 뒤 [reload]한다.
+  Future<void> accountsChanged(JiraApi? api) {
+    accountsEpoch++;
+    _notify();
+    return reload(api);
+  }
+
   /// 연결될 때·계정이 바뀔 때. 실패하면 조용히 그대로 둔다. 보내지 못한 읽음·숨기기를 먼저 보낸다.
   Future<void> reload(JiraApi? api) async {
     _api = api;

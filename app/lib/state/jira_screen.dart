@@ -1,6 +1,8 @@
 // Jira 화면 하나의 상태 (DESIGN.md M6.5-J2·J3, 8.1 "사이드바" 화면 메뉴). 사이드바(Jira 메뉴)와 가운데(목록·상세)가
 // 같이 본다. 앱 셸이 Jira 화면을 열 때 만들고 닫을 때 버린다 (spec 2026-12-02-jira-workspace §5.9). 타이머는 없다.
 
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../api/jira_types.dart';
@@ -19,6 +21,7 @@ class JiraScreen extends ChangeNotifier {
     Duration debounce = const Duration(milliseconds: 300),
   }) {
     _topNotice = jira.notices.firstOrNull?.key;
+    _accountsEpoch = jira.accountsEpoch;
     jira.addListener(_onJira);
     if (api == null) return;
     readStalled();
@@ -72,6 +75,7 @@ class JiraScreen extends ChangeNotifier {
   bool get newChanges => _newChanges;
   bool _newChanges = false;
   String? _topNotice;
+  int _accountsEpoch = 0;
   bool _wasLoading = false;
 
   bool _disposed = false;
@@ -109,7 +113,17 @@ class JiraScreen extends ChangeNotifier {
   /// 사이트·왼쪽 선택에 맞춰 내 할 일을 만들고 받는다. 화면이 열려 있을 때만 묻는다.
   void _sync(JiraWorkspaceController ws) {
     final site = ws.site;
-    if (site == null) return;
+    if (site == null) {
+      // 계정을 지워 사이트가 하나도 남지 않았다: 그 사이트의 내 할 일·팀을 버린다.
+      if (myWork != null || team != null) {
+        myWork?.dispose();
+        team?.dispose();
+        myWork = null;
+        team = null;
+        _person = null;
+      }
+      return;
+    }
     if (ws.nav != _lastNav) {
       _lastNav = ws.nav;
       readStalled();
@@ -220,6 +234,11 @@ class JiraScreen extends ChangeNotifier {
 
   void _onJira() {
     final ws = this.ws;
+    // 설정에서 계정을 더하거나 지웠다: 사이트 목록을 다시 받는다.
+    if (jira.accountsEpoch != _accountsEpoch) {
+      _accountsEpoch = jira.accountsEpoch;
+      if (ws != null) unawaited(ws.reloadSites());
+    }
     final top = jira.notices.firstOrNull?.key;
     if (top != _topNotice) {
       _topNotice = top;

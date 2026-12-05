@@ -21,22 +21,6 @@ class EnStrings extends Strings {
   @override
   final connReconnecting = 'Disconnected. Reconnecting…';
   @override
-  final usageFiveHour = '5h';
-  @override
-  final usageWeek = 'Week';
-  @override
-  String usageResets(String label, String when) => '$label resets $when';
-  @override
-  String usageWhen(DateTime t, {required bool today}) {
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    final hm = '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
-    return today ? hm : '${months[t.month - 1]} ${t.day}, $hm';
-  }
-  @override
-  final diagStatusFields = 'statusLine fields';
-  @override
-  final diagStatusNone = 'None yet';
-  @override
   final connDown = 'No server';
 
   @override
@@ -61,8 +45,6 @@ class EnStrings extends Strings {
   @override
   final projectsUnclassified = 'Unclassified';
 
-  @override
-  final boardTitle = 'Sessions';
   @override
   final boardEmptyTitle = 'No sessions yet';
   @override
@@ -620,13 +602,13 @@ class EnStrings extends Strings {
   @override
   final diskOlderThan = 'Files not modified for';
   @override
-  final diskPeriod = 'Period';
+  final diskGroupTemp = 'Temporary files';
   @override
-  final diskHistoryPeriod = 'Checkpoints · history';
-  @override
-  String diskDaysShort(int days) => '${days}d';
+  final diskGroupHistory = 'Chats · rewind';
   @override
   String diskDays(int days) => '${days}d+';
+  @override
+  String diskDaysShort(int days) => '${days}d';
   @override
   String diskItem(DiskItemId id) => switch (id) {
     DiskItemId.claudeCache => 'Claude Code cache',
@@ -924,7 +906,6 @@ class EnStrings extends Strings {
   @override
   final newSession = 'New session';
   @override
-  @override
   final inboxTitle = 'Waiting for you';
   @override
   String inboxWaiting(int n) => '$n waiting';
@@ -932,7 +913,6 @@ class EnStrings extends Strings {
   String contextTip(int percent) => 'Context $percent% used';
   @override
   final detailContext = 'Context';
-  @override
   @override
   String chipWorking(int n) => '$n working';
   @override
@@ -1631,7 +1611,6 @@ class EnStrings extends Strings {
   final hooksSidebarMissing = 'Hooks not connected';
   @override
   final hooksSidebarOutdated = 'Hook path outdated';
-  @override
   @override
   final projectsPastConversationMenu = 'Open past conversation';
   @override

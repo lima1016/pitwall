@@ -157,65 +157,6 @@ void main() {
     });
   });
 
-  group('아래쪽 줄: 사용량', () {
-    Future<void> pump(WidgetTester tester, ConnectionStatus status, PlanUsage? u) => tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: SizedBox(
-            width: 240,
-            child: ConnectionIndicator(
-              status: status,
-              usage: ValueNotifier(u),
-              now: () => DateTime(2026, 12, 5, 9),
-            ),
-          ),
-        ),
-      ),
-    );
-    String line(WidgetTester tester) =>
-        tester.widget<Text>(find.byKey(const ValueKey('sidebar-usage'))).textSpan!.toPlainText();
-
-    testWidgets('연결되면 받은 창만 "5시간 N% · 주간 N%", 툴팁은 초기화 시각(오늘은 시각만)', (tester) async {
-      await pump(
-        tester,
-        ConnectionStatus.open,
-        PlanUsage(
-          fiveHour: RateWindow(42, resetsAt: DateTime(2026, 12, 5, 15, 40)),
-          sevenDay: RateWindow(18, resetsAt: DateTime(2026, 12, 9, 8, 0)),
-        ),
-      );
-      expect(line(tester), '${ko.usageFiveHour} 42%  ·  ${ko.usageWeek} 18%');
-      expect(
-        find.byTooltip('${ko.usageResets(ko.usageFiveHour, '15:40')} · ${ko.usageResets(ko.usageWeek, '12월 9일 08:00')}'),
-        findsOneWidget,
-      );
-      await pump(tester, ConnectionStatus.open, const PlanUsage(sevenDay: RateWindow(63)));
-      expect(line(tester), '${ko.usageWeek} 63%');
-    });
-
-    testWidgets('80% 이상 hot, 100% bad', (tester) async {
-      await pump(tester, ConnectionStatus.open, const PlanUsage(fiveHour: RateWindow(86), sevenDay: RateWindow(100)));
-      final spans = <TextSpan>[];
-      tester.widget<Text>(find.byKey(const ValueKey('sidebar-usage'))).textSpan!.visitChildren((s) {
-        if (s is TextSpan) spans.add(s);
-        return true;
-      });
-      final pal = tester.element(find.byKey(const ValueKey('sidebar-usage'))).pal;
-      expect(spans.firstWhere((s) => s.text == '86%').style!.color, pal.hot);
-      expect(spans.firstWhere((s) => s.text == '100%').style!.color, pal.bad);
-    });
-
-    testWidgets('사용량이 없으면(API 키, 첫 응답 전) 빈 줄. 끊기면 사용량 대신 연결 상태', (tester) async {
-      await pump(tester, ConnectionStatus.open, null);
-      expect(find.byKey(const ValueKey('sidebar-usage')), findsNothing);
-      await pump(tester, ConnectionStatus.open, const PlanUsage(fields: ['session_id']));
-      expect(find.byKey(const ValueKey('sidebar-usage')), findsNothing);
-      await pump(tester, ConnectionStatus.reconnecting, const PlanUsage(fiveHour: RateWindow(10)));
-      expect(find.byKey(const ValueKey('sidebar-usage')), findsNothing);
-      expect(find.text(ko.connReconnecting), findsOneWidget);
-    });
-  });
-
   group('넘치지 않는다', () {
     for (final lang in AppLanguage.values) {
       for (final light in [false, true]) {

@@ -17,21 +17,6 @@ class KoStrings extends Strings {
   @override
   final connReconnecting = '연결 끊김. 다시 연결하는 중…';
   @override
-  final usageFiveHour = '5시간';
-  @override
-  final usageWeek = '주간';
-  @override
-  String usageResets(String label, String when) => '$label: $when 초기화';
-  @override
-  String usageWhen(DateTime t, {required bool today}) {
-    final hm = '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
-    return today ? hm : '${t.month}월 ${t.day}일 $hm';
-  }
-  @override
-  final diagStatusFields = 'statusLine 필드';
-  @override
-  final diagStatusNone = '아직 없음';
-  @override
   final connDown = '서버 없음';
 
   @override
@@ -56,8 +41,6 @@ class KoStrings extends Strings {
   @override
   final projectsUnclassified = '미분류';
 
-  @override
-  final boardTitle = '세션';
   @override
   final boardEmptyTitle = '아직 세션이 없습니다';
   @override
@@ -603,13 +586,13 @@ class KoStrings extends Strings {
   @override
   final diskOlderThan = '수정한 지 이보다 오래된 파일';
   @override
-  final diskPeriod = '기간';
+  final diskGroupTemp = '임시 파일';
   @override
-  final diskHistoryPeriod = '체크포인트·대화 기록';
-  @override
-  String diskDaysShort(int days) => '$days일';
+  final diskGroupHistory = '대화·되돌리기';
   @override
   String diskDays(int days) => '$days일 넘음';
+  @override
+  String diskDaysShort(int days) => '$days일';
   @override
   String diskItem(DiskItemId id) => switch (id) {
     DiskItemId.claudeCache => 'Claude Code 캐시',
@@ -895,7 +878,6 @@ class KoStrings extends Strings {
   @override
   final newSession = '새 세션';
   @override
-  @override
   final inboxTitle = '나를 기다림';
   @override
   String inboxWaiting(int n) => '대기 $n';
@@ -903,7 +885,6 @@ class KoStrings extends Strings {
   String contextTip(int percent) => '컨텍스트 $percent% 사용';
   @override
   final detailContext = '컨텍스트';
-  @override
   @override
   String chipWorking(int n) => '작업 $n';
   @override
@@ -1591,7 +1572,6 @@ class KoStrings extends Strings {
   final hooksSidebarMissing = 'hook 미연결';
   @override
   final hooksSidebarOutdated = 'hook 경로 낡음';
-  @override
   @override
   final projectsPastConversationMenu = '이전 대화 열기';
   @override

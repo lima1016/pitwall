@@ -65,45 +65,42 @@ class JiraTeamPane extends StatelessWidget {
       final p = context.pal;
       final id = team.boardId;
       final t = team.team;
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
-            child: Row(
-              children: [
-                const Icon(Icons.groups_outlined, size: 16, color: jiraBlue),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    id == null ? L.jiraNavTeam : teamBoardName(team, id),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: F.text(size: 15, weight: 620, color: p.fg),
-                  ),
+      return JiraPaneLayout(
+        divider: true,
+        head: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+          child: Row(
+            children: [
+              const Icon(Icons.groups_outlined, size: 16, color: jiraBlue),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  id == null ? L.jiraNavTeam : teamBoardName(team, id),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: F.text(size: 15, weight: 620, color: p.fg),
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    t == null ? '' : teamScopeLine(t.scope),
-                    key: const ValueKey('jira-team-scope'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: F.text(size: 12, color: p.muted),
-                  ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  t == null ? '' : teamScopeLine(t.scope),
+                  key: const ValueKey('jira-team-scope'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: F.text(size: 12, color: p.muted),
                 ),
-                PwIconButton(
-                  key: const ValueKey('jira-team-refresh'),
-                  icon: Icons.refresh,
-                  tooltip: L.jiraRefresh,
-                  onPressed: id == null || team.state == JiraTeamState.loading ? null : (onRefresh ?? team.refresh),
-                ),
-              ],
-            ),
+              ),
+              PwIconButton(
+                key: const ValueKey('jira-team-refresh'),
+                icon: Icons.refresh,
+                tooltip: L.jiraRefresh,
+                onPressed: id == null || team.state == JiraTeamState.loading ? null : (onRefresh ?? team.refresh),
+              ),
+            ],
           ),
-          Divider(height: 1, color: p.line),
-          Expanded(child: _body(context, p, t)),
-        ],
+        ),
+        body: _body(context, p, t),
       );
     },
   );

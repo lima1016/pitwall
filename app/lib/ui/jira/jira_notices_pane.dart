@@ -87,74 +87,69 @@ class _JiraNoticesPaneState extends State<JiraNoticesPane> {
       listenable: widget.jira,
       builder: (context, _) {
         final j = widget.jira;
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
-              // 좁은 창에서는 거르기·[모두 읽음]이 다음 줄로 내려간다.
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(L.jiraNavNotices, style: F.text(size: 15, weight: 620, color: p.fg)),
-                      const SizedBox(width: 8),
-                      Flexible(child: _NextCheck(jira: j)),
+        return JiraPaneLayout(
+          head: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+            // 좁은 창에서는 거르기·[모두 읽음]이 다음 줄로 내려간다.
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(L.jiraNavNotices, style: F.text(size: 15, weight: 620, color: p.fg)),
+                    const SizedBox(width: 8),
+                    Flexible(child: _NextCheck(jira: j)),
+                  ],
+                ),
+                // 아주 좁으면(1024 창 + 사이드바) 줄이지 않고 살짝 작게 그린다.
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Segmented<JiraNoticeFilter>(
+                    value: _filter,
+                    keyPrefix: 'jira-notice-filter',
+                    options: [
+                      SegmentOption(JiraNoticeFilter.all, L.jiraNoticeAll, id: 'all'),
+                      SegmentOption(JiraNoticeFilter.assigned, L.jiraNoticeAssigned, id: 'assigned'),
+                      SegmentOption(JiraNoticeFilter.mentioned, L.jiraNoticeMentioned, id: 'mentioned'),
                     ],
+                    onChanged: (f) => setState(() => _filter = f),
                   ),
-                  // 아주 좁으면(1024 창 + 사이드바) 줄이지 않고 살짝 작게 그린다.
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Segmented<JiraNoticeFilter>(
-                      value: _filter,
-                      keyPrefix: 'jira-notice-filter',
-                      options: [
-                        SegmentOption(JiraNoticeFilter.all, L.jiraNoticeAll, id: 'all'),
-                        SegmentOption(JiraNoticeFilter.assigned, L.jiraNoticeAssigned, id: 'assigned'),
-                        SegmentOption(JiraNoticeFilter.mentioned, L.jiraNoticeMentioned, id: 'mentioned'),
-                      ],
-                      onChanged: (f) => setState(() => _filter = f),
-                    ),
-                  ),
-                  PwButton(
-                    key: const ValueKey('jira-read-all'),
-                    kind: ButtonKind.secondary,
-                    label: L.jiraReadAll,
-                    onPressed: j.unread > 0 ? j.markRead : null,
-                  ),
-                  Builder(
-                    builder: (context) {
-                      final shown = [
-                        for (final n in jiraNoticeItems(j.notices, _filter, DateTime.now()).whereType<JiraNotice>()) n.key,
-                      ];
-                      return PwButton(
-                        key: const ValueKey('jira-clear-all'),
-                        kind: ButtonKind.secondary,
-                        label: L.jiraClearAll,
-                        onPressed: shown.isEmpty ? null : () => j.hideAll(shown),
-                      );
-                    },
-                  ),
-                ],
-              ),
+                ),
+                PwButton(
+                  key: const ValueKey('jira-read-all'),
+                  kind: ButtonKind.secondary,
+                  label: L.jiraReadAll,
+                  onPressed: j.unread > 0 ? j.markRead : null,
+                ),
+                Builder(
+                  builder: (context) {
+                    final shown = [
+                      for (final n in jiraNoticeItems(j.notices, _filter, DateTime.now()).whereType<JiraNotice>()) n.key,
+                    ];
+                    return PwButton(
+                      key: const ValueKey('jira-clear-all'),
+                      kind: ButtonKind.secondary,
+                      label: L.jiraClearAll,
+                      onPressed: shown.isEmpty ? null : () => j.hideAll(shown),
+                    );
+                  },
+                ),
+              ],
             ),
-            Expanded(
-              child: JiraNoticeFeed(
-                notices: j.notices,
-                filter: _filter,
-                isUnread: j.isUnread,
-                isNew: j.isNew,
-                selectedKey: widget.ws.selectedKey,
-                onOpen: _open,
-                onRead: (n) => j.markOne(n.key),
-                onHide: (n) => j.hide(n.key),
-              ),
-            ),
-          ],
+          ),
+          body: JiraNoticeFeed(
+            notices: j.notices,
+            filter: _filter,
+            isUnread: j.isUnread,
+            isNew: j.isNew,
+            selectedKey: widget.ws.selectedKey,
+            onOpen: _open,
+            onRead: (n) => j.markOne(n.key),
+            onHide: (n) => j.hide(n.key),
+          ),
         );
       },
     );

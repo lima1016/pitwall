@@ -7,7 +7,6 @@
 
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
@@ -42,8 +41,20 @@ import 'slop_draggable.dart';
 import 'stop_confirm.dart';
 
 class Sidebar extends StatefulWidget {
-  const Sidebar({super.key, required this.controller, this.onOpenPanels, this.now, this.tree, this.jira, this.header});
+  const Sidebar({
+    super.key,
+    required this.controller,
+    this.onOpenPanels,
+    this.now,
+    this.tree,
+    this.jira,
+    this.header,
+    this.onOpenSettings,
+  });
   final BoardController controller;
+
+  /// 아래 줄 펫 버튼 오른쪽 설정 버튼(2026-12-05, 맨 위 로고 옆에서 옮김). null이면 숨긴다.
+  final VoidCallback? onOpenSettings;
 
   /// 맨 위 머리(로고·설정·접기·세션 수 칩, DESIGN.md 8장 "상단 바 없음"). 없으면(테스트) 그리지 않는다.
   final Widget? header;
@@ -694,13 +705,19 @@ class _SidebarState extends State<Sidebar> {
                   Expanded(
                     child: ConnectionIndicator(
                       status: controller.status,
-                      usage: controller.usage,
                       hooks: controller.hooks?.state,
                       onConnectHooks: () => showHooksConnectDialog(context, controller),
                     ),
                   ),
                   // 패널은 사이드바 오른쪽 바깥에 띄운다. 사이드바 아래의 펫을 가리지 않게.
                   const PetQuickButton(besideX: Sidebar.width),
+                  if (widget.onOpenSettings case final open?)
+                    PwIconButton(
+                      key: const ValueKey('topbar-settings'),
+                      icon: Icons.settings_outlined,
+                      tooltip: L.settingsTitle,
+                      onPressed: open,
+                    ),
                 ],
               ),
             ),
@@ -1320,27 +1337,17 @@ class _Dots extends StatelessWidget {
 /// 연결됐는데 hook이 없거나 낡았으면([hooks]) 같은 줄 오른쪽 끝에 작은 아이콘(누르면 [onConnectHooks],
 /// 보드 연결 카드와 같은 미리 보기 흐름).
 class ConnectionIndicator extends StatelessWidget {
-  const ConnectionIndicator({super.key, required this.status, this.usage, this.hooks, this.onConnectHooks, this.now});
+  const ConnectionIndicator({super.key, required this.status, this.hooks, this.onConnectHooks});
   final ConnectionStatus status;
 
-  /// 마지막 플랜 사용량. 없으면(테스트) 연결됐을 때 빈 줄.
-  final ValueListenable<PlanUsage?>? usage;
   final HookState? hooks;
   final VoidCallback? onConnectHooks;
-
-  /// 초기화 시각이 오늘인지 가릴 때 쓰는 지금 시각 (테스트).
-  final DateTime Function()? now;
 
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
     final Widget main = switch (status) {
-      ConnectionStatus.open => usage == null
-          ? const SizedBox.shrink()
-          : ValueListenableBuilder<PlanUsage?>(
-              valueListenable: usage!,
-              builder: (context, u, _) => u == null || !u.hasAny ? const SizedBox.shrink() : _UsageLine(u, now: now),
-            ),
+      ConnectionStatus.open => const SizedBox.shrink(),
       ConnectionStatus.connecting => _StatusLine(p.muted, L.connConnecting),
       ConnectionStatus.reconnecting => _StatusLine(p.hot, L.connReconnecting),
       ConnectionStatus.serverDown => _StatusLine(p.bad, L.connDown),
@@ -1377,54 +1384,7 @@ class _StatusLine extends StatelessWidget {
   }
 }
 
-/// `5시간 42% · 주간 18%`. 80% 이상은 hot, 100%는 bad. 툴팁은 받은 창의 초기화 시각.
-class _UsageLine extends StatelessWidget {
-  const _UsageLine(this.usage, {this.now});
-  final PlanUsage usage;
-  final DateTime Function()? now;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.pal;
-    final today = (now ?? DateTime.now)();
-    final windows = [
-      if (usage.fiveHour case final w?) (L.usageFiveHour, w),
-      if (usage.sevenDay case final w?) (L.usageWeek, w),
-    ];
-    Color tone(int v) => v >= 100 ? p.bad : (v >= 80 ? p.hot : p.fg2);
-    final spans = <InlineSpan>[];
-    for (final (i, (label, w)) in windows.indexed) {
-      if (i > 0) spans.add(TextSpan(text: '  ·  ', style: F.text(size: 11.5, color: p.faint)));
-      spans.add(TextSpan(text: '$label '));
-      spans.add(
-        TextSpan(
-          text: '${w.usedPercent}%',
-          style: F.text(size: 11.5, weight: 600, color: tone(w.usedPercent)),
-        ),
-      );
-    }
-    final tips = [
-      for (final (label, w) in windows)
-        if (w.resetsAt case final t?)
-          L.usageResets(
-            label,
-            L.usageWhen(t, today: t.year == today.year && t.month == today.month && t.day == today.day),
-          ),
-    ];
-    final line = Text.rich(
-      TextSpan(children: spans),
-      key: const ValueKey('sidebar-usage'),
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: F.text(size: 11.5, color: p.muted),
-    );
-    return tips.isEmpty
-        ? line
-        : Tooltip(message: tips.join(' · '), waitDuration: const Duration(milliseconds: 400), child: line);
-  }
-}
-
-/// hook 미연결·낡음: 사용량 줄 끝의 작은 아이콘. 툴팁에 이유, 누르면 연결 미리 보기.
+/// hook 미연결·낡음: 아래 줄 끝의 작은 아이콘. 툴팁에 이유, 누르면 연결 미리 보기.
 class _HookIcon extends StatelessWidget {
   const _HookIcon({required this.text, required this.onTap});
   final String text;
