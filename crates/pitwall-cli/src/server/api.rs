@@ -280,8 +280,17 @@ pub async fn get_git(State(st): State<AppState>, Path(id): Path<String>) -> Resp
     let Some(project) = st.board.project(&id) else {
         return project_not_found();
     };
-    match blocking(move || git::summary(&project.path)).await {
-        Some(Ok(summary)) => Json(summary).into_response(),
+    // 2초 안에 다시 오면 지난 요약을 준다 (#199).
+    let now = std::time::Instant::now();
+    if let Some(summary) = st.git_cache.get(&project.path, now) {
+        return Json(summary).into_response();
+    }
+    let repo = project.path.clone();
+    match blocking(move || git::summary(&repo)).await {
+        Some(Ok(summary)) => {
+            st.git_cache.put(project.path, summary.clone(), now);
+            Json(summary).into_response()
+        }
         Some(Err(e)) => error(StatusCode::UNPROCESSABLE_ENTITY, e),
         None => internal(),
     }
@@ -316,7 +325,9 @@ pub async fn remove_worktree(
     let live = live_workspaces(&st)
         .iter()
         .any(|w| paths::is_within(w, &body.path));
-    match blocking(move || git::remove_worktree(&project.path, &body.path, live)).await {
+    let result = blocking(move || git::remove_worktree(&project.path, &body.path, live)).await;
+    st.git_cache.clear(); // 실패했어도 일부 지웠을 수 있다.
+    match result {
         Some(Ok(removed)) => Json(removed).into_response(),
         Some(Err(e)) => worktree_error(e),
         None => internal(),
@@ -461,7 +472,9 @@ pub async fn create_session(
     Json(body): Json<LaunchRequest>,
 ) -> Response {
     let launcher = st.launcher.clone();
-    match blocking(move || launcher.launch(&body)).await {
+    let result = blocking(move || launcher.launch(&body)).await;
+    st.git_cache.clear(); // 새 worktree를 만들었을 수 있다 (#199).
+    match result {
         Some(Ok(session)) => {
             tracing::info!(session = %session.id, "owned session started");
             (StatusCode::CREATED, Json(session)).into_response()
