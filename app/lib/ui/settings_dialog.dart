@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/client.dart' show ServerHealth;
 import '../api/jira_types.dart';
+import '../diag/diag_recorder.dart';
 import '../i18n/strings.dart';
 import '../notify/notify_prefs.dart';
 import '../notify/notify_rules.dart' show NotifyPrefs;
@@ -22,6 +23,7 @@ import '../update/update_controller.dart';
 import '../update/version.dart';
 import 'accounts_section.dart';
 import 'common.dart';
+import 'diag_controls.dart';
 import 'hooks_connect.dart';
 import 'update_dialog.dart';
 
@@ -83,6 +85,8 @@ class SettingsDialog extends StatefulWidget {
 }
 
 class _SettingsDialogState extends State<SettingsDialog> {
+  final _unlock = DiagUnlock();
+  bool _diagOpen = false;
   SettingsSection _section = SettingsSection.general;
   Future<ServerHealth>? _health;
   late final SettingsStore _store = widget.settings ?? SettingsStore(null);
@@ -200,14 +204,34 @@ class _SettingsDialogState extends State<SettingsDialog> {
                   ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
-                    child: Text(
-                      L.settingsVersionFooter(appVersion),
-                      key: const ValueKey('settings-nav-version'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: F.code(size: 11, color: p.faint),
+                    // 10번 이어 누르면 진단 기록 시작이 보인다 (개발자용, lib/ui/diag_controls.dart).
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {
+                        if (_unlock.tap(DateTime.now()) && !_diagOpen) setState(() => _diagOpen = true);
+                      },
+                      child: Text(
+                        L.settingsVersionFooter(appVersion),
+                        key: const ValueKey('settings-nav-version'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: F.code(size: 11, color: p.faint),
+                      ),
                     ),
                   ),
+                  if (_diagOpen && !diag.active)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),
+                      child: PwButton(
+                        key: const ValueKey('diag-start'),
+                        label: L.diagStart,
+                        kind: ButtonKind.secondary,
+                        onPressed: () {
+                          startDiag(context);
+                          Navigator.of(context).pop();
+                        },
+                      ),
+                    ),
                 ],
               ),
             ),

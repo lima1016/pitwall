@@ -786,6 +786,10 @@ abstract class Strings {
   String get settingsClaudeDesc;
   String get settingsGroupHooks;
   String settingsVersionFooter(String version);
+  String get diagStart;
+  String get diagStop;
+  String get diagSummaryTitle;
+  String get diagCopy;
   String get settingsGroupNotify;
   String get settingsGroupServer;
   // 앱 안 업데이트 (DESIGN.md M6.6)

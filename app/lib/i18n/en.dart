@@ -1436,6 +1436,14 @@ class EnStrings extends Strings {
   @override
   String settingsVersionFooter(String version) => 'pitwall v$version';
   @override
+  final diagStart = 'Start diagnostics';
+  @override
+  final diagStop = 'Stop';
+  @override
+  final diagSummaryTitle = 'Diagnostics';
+  @override
+  final diagCopy = 'Copy';
+  @override
   final settingsGroupNotify = 'Notify me when';
   @override
   final settingsGroupServer = 'Local server';
