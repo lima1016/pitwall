@@ -1,0 +1,90 @@
+// 끊어 그리는 움직임(작업 중 고리, 펫, "N초" 표시)이 같이 듣는 박자 하나. orca의 shared-animation-clock과 같은 생각.
+// Windows Flutter는 프레임마다 창 전체를 다시 그리므로, 시계가 따로 돌면 위상이 어긋나 시계 수만큼 더 자주 그린다
+// (2026-12-05 측정: 고리 초당 12번 + 펫 15장 → 창 전체를 초당 약 25번). 한 박자에 모두 움직이면 한 프레임으로 모인다.
+// 마우스·키보드 입력이 [Beat.idleAfter] 동안 없으면 박자가 쉬고(자리를 비운 동안 다시 그리지 않음), 입력이 오면 다시 뛴다.
+// 듣는 것이 없다가 처음 생기면(새로 작업 중이 된 세션 등) 그때부터 다시 센다.
+
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
+
+abstract final class Beat {
+  /// 초당 박자 수 (orca 고리와 같은 12).
+  static const perSecond = 12;
+  static const interval = Duration(microseconds: 1000000 ~/ perSecond);
+
+  /// 입력이 이만큼 없으면 쉰다. 펫이 쉬는 시간과 같다.
+  static const idleAfter = Duration(seconds: 30);
+  static const _idleBeats = 30 * perSecond;
+
+  static final _listeners = <void Function(int beat)>{};
+  static Timer? _timer;
+  static int _beat = 0;
+  static int _quiet = 0;
+  static bool _pointerRoute = false;
+
+  /// 박자가 뛰는 중인지(테스트용).
+  @visibleForTesting
+  static bool get debugRunning => _timer != null;
+
+  @visibleForTesting
+  static int get debugListeners => _listeners.length;
+
+  /// [listener]를 박자마다 부른다. 인자는 지금까지의 박자 수(나눠서 더 느린 간격을 만든다).
+  static void add(void Function(int beat) listener) {
+    if (_listeners.isEmpty) {
+      _quiet = 0;
+      _watchInput();
+    }
+    _listeners.add(listener);
+    _start();
+  }
+
+  static void remove(void Function(int beat) listener) {
+    _listeners.remove(listener);
+    if (_listeners.isEmpty) _stop();
+  }
+
+  /// 사용자 입력이 있었다. 쉬던 박자를 다시 뛰게 한다.
+  static void input() {
+    _quiet = 0;
+    _start();
+  }
+
+  static void _start() {
+    if (_timer != null || _listeners.isEmpty || _quiet >= _idleBeats) return;
+    _timer = Timer.periodic(interval, (_) {
+      _beat++;
+      _quiet++;
+      for (final l in [..._listeners]) {
+        if (_listeners.contains(l)) l(_beat);
+      }
+      if (_quiet >= _idleBeats) _stop();
+    });
+  }
+
+  static void _stop() {
+    _timer?.cancel();
+    _timer = null;
+  }
+
+  /// 키 처리기는 듣는 것이 처음 생길 때마다 다시 건다(같은 함수라 겹치지 않는다).
+  static void _watchInput() {
+    // 마우스 움직임(hover)도 전역 경로로 온다. 키는 소비하지 않고 보기만 한다.
+    if (!_pointerRoute) {
+      _pointerRoute = true;
+      GestureBinding.instance.pointerRouter.addGlobalRoute(_onPointer);
+    }
+    HardwareKeyboard.instance.removeHandler(_onKey);
+    HardwareKeyboard.instance.addHandler(_onKey);
+  }
+
+  static void _onPointer(PointerEvent _) => input();
+
+  static bool _onKey(KeyEvent _) {
+    input();
+    return false;
+  }
+}
