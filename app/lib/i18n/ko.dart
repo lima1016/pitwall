@@ -286,6 +286,10 @@ class KoStrings extends Strings {
   @override
   final cleanupOfferAction = '지우기';
   @override
+  final noticeLater = '나중에';
+  @override
+  final updateDownload = '받기';
+  @override
   final cleanupOfferDone = 'worktree를 정리했습니다.';
   @override
   String cleanupOfferFailed(String m) => '정리하지 못했습니다: $m';
@@ -1440,8 +1444,6 @@ class KoStrings extends Strings {
   @override
   String updatePill(String tag) => '$tag 업데이트';
   @override
-  final updatePillTip = '새 버전 내려받기';
-  @override
   final updateConfirmTitle = '업데이트';
   @override
   String updateConfirmBody(String tag) => 'pitwall을 닫고 $tag 버전으로 바꿉니다. 끝나면 pitwall이 다시 켜집니다.';
@@ -1453,8 +1455,6 @@ class KoStrings extends Strings {
   final updateReadyZip = 'zip 파일을 준비했습니다. 다시 시작하면 바뀝니다';
   @override
   final updateApply = '다시 시작해서 업데이트';
-  @override
-  final updateApplyTip = 'pitwall을 다시 시작해서 새 버전으로 바꿉니다';
   @override
   String updateDownloading(int percent) => '내려받는 중… $percent%';
   @override
