@@ -1108,8 +1108,6 @@ class _SessionRow extends StatefulWidget {
 }
 
 class _SessionRowState extends State<_SessionRow> {
-  final _menu = MenuController();
-
   /// [PwIconButton] 한 변(아이콘 15 + 안쪽 여백 4×2).
   static const _iconSlot = 23.0;
 
@@ -1213,14 +1211,6 @@ class _SessionRowState extends State<_SessionRow> {
       ),
     );
     // 오른쪽 버튼 = 메뉴. 왼쪽 버튼 누르기는 그대로 그 세션 보기.
-    return MenuAnchor(
-      controller: _menu,
-      style: pwMenuStyle(context),
-      menuChildren: _menuItems(context),
-      child: GestureDetector(
-        onSecondaryTapUp: (d) => _menu.open(position: d.localPosition),
-        child: row,
-      ),
-    );
+    return ContextMenuRegion(menuChildren: _menuItems(context), child: row);
   }
 }
