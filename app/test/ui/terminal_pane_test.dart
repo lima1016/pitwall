@@ -481,6 +481,22 @@ void main() {
         expect(diag.stop()!.rowJump, 1);
       });
 
+      testWidgets('확정과 함께 다음 조합이 시작되면 새 조합의 첫 행부터 잰다 (확정 글자 echo로 줄이 넘어간 것은 줄 튐이 아니다)', (tester) async {
+        final hub = await pumpLive(tester);
+        await engine(tester, '가', composing: 1);
+        // 같은 프레임에: '가' 확정 echo가 줄을 넘기고, 다음 조합 'ㄴ'이 시작된다.
+        hub.handleOutput('t1', base64Encode(utf8.encode('\r\n')));
+        tester.testTextInput.updateEditingValue(
+          const TextEditingValue(
+            text: '가ㄴ',
+            selection: TextSelection.collapsed(offset: 2),
+            composing: TextRange(start: 1, end: 2),
+          ),
+        );
+        await tester.pump();
+        expect(diag.stop()!.rowJump, 0);
+      });
+
       testWidgets('입력 연결이 끊긴 동안 키로 간 글자를 다시 붙은 IME가 또 보내면 두 번 보냄으로 센다', (tester) async {
         await pumpLive(tester);
         tester.testTextInput.closeConnection();

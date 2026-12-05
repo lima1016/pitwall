@@ -132,7 +132,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     final terminal = Terminal(maxLines: terminalScrollback, windowsPtyMode: Platform.isWindows);
     terminal.onOutput = (data) {
       if (widget.readOnly) return;
-      if (data == '') diag.backspace(toPty: true);
+      if (data == '\x7f') diag.backspace(toPty: true);
       widget.hub.input(widget.tag, data);
     };
     terminal.onResize = (cols, rows, _, _) {
@@ -522,6 +522,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     if (fresh.isNotEmpty) {
       if (same < _sent.length) diag.imeDiverged(_sent.length - same);
       diag.imeCommit(fresh);
+      diag.composingEnd(); // 확정으로 조합 하나가 끝났다. 이어지는 조합은 새로 잰다.
     }
     _sent = committed;
     if (fresh.isNotEmpty) _terminal.textInput(fresh);

@@ -65,9 +65,9 @@ void main() {
     expect(diag.active, isTrue);
     expect(find.byKey(const ValueKey('settings-nav-version')), findsNothing, reason: '시작하면 설정 창을 닫는다');
     expect(find.byKey(const ValueKey('diag-stop')), findsOneWidget);
-    // 경과 시간은 실제 시계라 가짜 시간을 흘려도 늘지 않는다. 모양만 본다.
+    // 경과 시간은 실제 시계라 값은 보지 않고 mm:ss 모양만 본다.
     await tester.pump(const Duration(seconds: 2));
-    expect(find.text('00:00'), findsOneWidget);
+    expect(find.textContaining(RegExp(r'^\d\d:\d\d$')), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('diag-stop')));
     await settle();

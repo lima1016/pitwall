@@ -103,8 +103,9 @@ class DiagRecorder extends ChangeNotifier {
   }
 
   void _onTimings(List<FrameTiming> timings) {
+    // build와 raster는 겹쳐 돈다. 둘 중 하나라도 16ms를 넘어야 프레임을 놓친다.
     for (final t in timings) {
-      frame(t.totalSpan);
+      frame(t.buildDuration > t.rasterDuration ? t.buildDuration : t.rasterDuration);
     }
   }
 

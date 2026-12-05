@@ -162,4 +162,32 @@ void main() {
     await tester.pump(const Duration(seconds: 10));
     expect(adds, 1);
   });
+
+  test('끝낸 뒤 다시 시작하면 지난 기록의 키 글자로 두 번 보냄을 세지 않는다', () {
+    r.start(_env);
+    r.keyText('a');
+    r.stop();
+    r.start(_env);
+    r.imeCommit('a');
+    expect(r.stop()!.doubleSend, 0);
+  });
+
+  testWidgets('느린 프레임은 build·raster 중 긴 쪽으로 잰다 (겹쳐 도는 정상 프레임을 느리다고 하지 않는다)', (tester) async {
+    TimingsCallback? cb;
+    final r = DiagRecorder(addTimings: (c) => cb = c, removeTimings: (_) {}, rss: () => 0);
+    r.start(_env);
+    cb!([
+      FrameTiming(
+        vsyncStart: 0,
+        buildStart: 0,
+        buildFinish: 5000,
+        rasterStart: 30000,
+        rasterFinish: 40000,
+        rasterFinishWallTime: 40000,
+      ),
+    ]);
+    final s = r.stop()!;
+    expect(s.slowFrames, 0);
+    expect(s.maxFrameMs, 10);
+  });
 }
