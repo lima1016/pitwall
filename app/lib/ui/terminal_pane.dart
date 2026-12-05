@@ -15,6 +15,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:xterm2/xterm.dart';
 
 import '../api/pty.dart';
+import '../diag/diag_recorder.dart';
 import '../theme/tokens.dart';
 import 'file_drop.dart';
 import 'terminal_links.dart';
@@ -130,12 +131,19 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     // 서버 PTY는 Windows에서 ConPTY다. 줄 끝을 공백으로 채우고 다음 줄로 가므로 그 줄바꿈을 진짜 줄바꿈으로 본다.
     final terminal = Terminal(maxLines: terminalScrollback, windowsPtyMode: Platform.isWindows);
     terminal.onOutput = (data) {
-      if (!widget.readOnly) widget.hub.input(widget.tag, data);
+      if (widget.readOnly) return;
+      if (data == '\x7f') diag.backspace(toPty: true);
+      diag.inputSent();
+      widget.hub.input(widget.tag, data);
     };
     terminal.onResize = (cols, rows, _, _) {
       if (_ownResize) return; // 다시 그리기용 크기 변경은 화면 크기가 아니다.
       _viewSize = (cols, rows);
       if (!_replaying) _sendSize(cols, rows);
+      if (diag.active) {
+        diag.terminalSize(cols, rows);
+        _watchSize();
+      }
     };
     _terminal = terminal;
     _viewKey = GlobalKey<TerminalViewState>();
@@ -152,7 +160,12 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   }
 
   @override
-  void write(Uint8List data) => _decoder.add(data);
+  void write(Uint8List data) {
+    _decoder.add(data);
+    if (!diag.active) return;
+    diag.output(data, composing: _composing != null);
+    if (_composing != null) _diagComposingSoon();
+  }
 
   /// 지난 출력을 그때 크기로 다시 그리는 중. 이동안 크기를 서버에 보내지 않는다.
   bool _replaying = false;
@@ -197,6 +210,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   @override
   void reset() {
     if (!mounted) return;
+    diag.terminalReset();
     setState(_newTerminal);
     // 새 터미널도 지금 크기를 서버에 알린다 (첫 레이아웃 뒤).
     WidgetsBinding.instance.addPostFrameCallback((_) => _reportSize());
@@ -266,6 +280,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_onModifier);
     _sizeTimer?.cancel();
+    _diagSizeTimer?.cancel();
     _clearLink(rebuild: false);
     terminalDropTargets.remove(this);
     _unsubscribe?.call();
@@ -327,6 +342,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       ),
     );
     _connection = connection;
+    diag.imeAttach();
     connection.show();
     connection.setEditingState(_value);
     WidgetsBinding.instance.addPostFrameCallback((_) => _updateImeRect());
@@ -335,7 +351,10 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   void _closeInput() {
     final c = _connection;
     _connection = null;
-    if (c != null && c.attached) c.close();
+    if (c != null && c.attached) {
+      diag.imeDetach();
+      c.close();
+    }
     _setComposing(null);
   }
 
@@ -343,6 +362,43 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   void _setComposing(String? text) {
     _composing = text;
     _applyComposing();
+    if (text == null) {
+      diag.composingEnd();
+    } else if (diag.active) {
+      _diagComposingSoon();
+    }
+  }
+
+  // ---- 진단 기록 (lib/diag) ----
+
+  bool _diagComposingScheduled = false;
+
+  /// 다음 프레임에 조합 글자를 그린 자리(커서 행)를 센다.
+  void _diagComposingSoon() {
+    if (_diagComposingScheduled) return;
+    _diagComposingScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _diagComposingScheduled = false;
+      if (!mounted || _composing == null) return;
+      diag.composingFrame(
+        cursorVisible: _terminal.cursorVisibleMode,
+        cursorRow: _terminal.buffer.absoluteCursorY,
+        cursorCol: _terminal.buffer.cursorX,
+        cols: _terminal.viewWidth,
+      );
+    });
+  }
+
+  Timer? _diagSizeTimer;
+
+  /// 크기를 바꾼 뒤 0.5초가 지나도 서버에 알린 크기가 화면과 다르면 센다.
+  void _watchSize() {
+    _diagSizeTimer?.cancel();
+    _diagSizeTimer = Timer(const Duration(milliseconds: 500), () {
+      _diagSizeTimer = null;
+      if (!mounted || _replaying) return;
+      if (_reported != (_terminal.viewWidth, _terminal.viewHeight)) diag.sizeMismatch();
+    });
   }
 
   void _applyComposing() {
@@ -369,14 +425,20 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   /// 글자는 텍스트 입력 한 통로로만 받는다: 텍스트 입력이 붙어 있으면 글자 키는 처리하지 않은 것으로
   /// 돌려 엔진이 텍스트 입력으로 넘기게 한다(TextField와 같은 경로). 둘 다 보내면 두 번 쳐진다.
   KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
-    if (_composing != null) return KeyEventResult.skipRemainingHandlers;
+    if (_composing != null) {
+      if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.backspace) diag.backspace(toPty: false);
+      return KeyEventResult.skipRemainingHandlers;
+    }
     if (event is KeyUpEvent) return KeyEventResult.ignored;
     final kb = HardwareKeyboard.instance;
     if (_isShiftEnter(event, kb)) {
       if (!widget.readOnly) widget.hub.input(widget.tag, newlineKey);
       return KeyEventResult.handled;
     }
-    if (_isTextKey(event, kb) && (_connection?.attached ?? false)) return KeyEventResult.skipRemainingHandlers;
+    if (_isTextKey(event, kb)) {
+      if (_connection?.attached ?? false) return KeyEventResult.skipRemainingHandlers;
+      if (!widget.readOnly) diag.keyText(event.character!);
+    }
     if (_isShiftInsert(event, kb)) {
       if (!widget.readOnly) _pasteOrImage(); // Ctrl+V와 같다 (Windows Terminal의 Shift+Insert)
       return KeyEventResult.handled;
@@ -464,6 +526,14 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     final isComposing = composing.isValid && !composing.isCollapsed && composing.end <= text.length;
     // 조합이 끝난 글자만 보낸다. 조합 중인 부분은 커서 자리에 그리기만 한다.
     final committed = isComposing ? text.replaceRange(composing.start, composing.end, '') : text;
+    if (diag.active) {
+      final sel = value.selection;
+      diag.imeValue(
+        composingMid: isComposing && composing.end != text.length,
+        composingMulti: isComposing && composing.end - composing.start > 1,
+        caretNotEnd: sel.isValid && (!sel.isCollapsed || sel.extentOffset != text.length),
+      );
+    }
     final from = _resetFrom;
     if (from != null && !committed.startsWith(from)) {
       // 엔진이 비우기를 적용했다. 이 값은 빈 버퍼부터 다시 쌓인 것이다.
@@ -473,6 +543,12 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     // 지난번 보낸 것과 같은 앞부분 뒤만 새 글자다. 엔진이 지운 것(짧아짐)은 보낼 게 없다.
     final same = _commonPrefix(_sent, committed);
     final fresh = committed.substring(same);
+    if (same < _sent.length) diag.imeShrink(_sent.length - same);
+    if (fresh.isNotEmpty) {
+      if (same < _sent.length) diag.imeDiverged(_sent.length - same);
+      diag.imeCommit(fresh);
+      diag.composingEnd(); // 확정으로 조합 하나가 끝났다. 이어지는 조합은 새로 잰다.
+    }
     _sent = committed;
     if (fresh.isNotEmpty) _terminal.textInput(fresh);
 
@@ -503,6 +579,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
 
   @override
   void connectionClosed() {
+    diag.imeDropped();
     _connection = null;
     _setComposing(null);
   }

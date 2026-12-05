@@ -7,6 +7,7 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import '../diag/diag_recorder.dart';
 import '../i18n/strings.dart';
 import '../notify/desktop_shell.dart';
 import '../state/board_controller.dart';
@@ -15,6 +16,7 @@ import '../state/inbox.dart';
 import '../theme/tokens.dart';
 import '../update/update_controller.dart';
 import 'add_project_dialog.dart';
+import 'diag_controls.dart';
 import 'new_session_dialog.dart';
 import 'title_bar.dart';
 import 'update_dialog.dart';
@@ -190,7 +192,14 @@ class WindowStrip extends StatelessWidget {
     final chrome = this.chrome;
     final u = update;
     final pill = u != null && u.canInstall ? _UpdatePillModel.of(context, u, controller) : null;
-    if (chrome == null && pill == null) return const SizedBox.shrink();
+    return ListenableBuilder(
+      listenable: diag,
+      builder: (context, _) => _build(context, chrome, pill, recording: diag.active),
+    );
+  }
+
+  Widget _build(BuildContext context, WindowChrome? chrome, _UpdatePillModel? pill, {required bool recording}) {
+    if (chrome == null && pill == null && !recording) return const SizedBox.shrink();
     return WindowDragArea(
       chrome: chrome,
       child: SizedBox(
@@ -199,6 +208,7 @@ class WindowStrip extends StatelessWidget {
         child: Row(
           children: [
             const Spacer(),
+            if (recording) ...[const DiagPill(), const SizedBox(width: 10)],
             if (pill != null) ...[
               _UpdatePill(label: pill.label, tooltip: pill.tooltip, compact: false, onPressed: pill.onPressed),
               const SizedBox(width: 6),

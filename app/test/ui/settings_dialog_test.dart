@@ -18,6 +18,7 @@ import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/common.dart' show Segmented;
+import 'package:pitwall_app/ui/diag_controls.dart' show diagUnlock;
 import 'package:pitwall_app/ui/settings_dialog.dart';
 
 import '../pet/fakes.dart' show FakeBoard;
@@ -158,7 +159,8 @@ void main() {
     await openSettings(tester);
     expect(find.byKey(const ValueKey('settings-nav-pet')), findsNothing);
     expect(SettingsSection.values.map((s) => s.name), isNot(contains('pet')));
-    for (final s in SettingsSection.values.where((s) => s != SettingsSection.update)) {
+    // 개발자 칸은 버전을 10번 눌러야 보인다 (diag_controls_test).
+    for (final s in SettingsSection.values.where((s) => s != SettingsSection.update && s != SettingsSection.developer)) {
       await section(tester, s);
       expect(find.descendant(of: find.byType(SettingsDialog), matching: find.byType(PetSettingsPane)), findsNothing);
     }
@@ -258,6 +260,8 @@ void main() {
             addTearDown(c.dispose);
             c.board.replace(projects, const []);
             c.debugSet(status: ConnectionStatus.open);
+            diagUnlock.unlocked = true; // 개발자 칸도 넘치지 않는지 본다.
+            addTearDown(() => diagUnlock.unlocked = false);
             await tester.pumpWidget(PitwallApp(controller: c, theme: t, language: lc, pet: pet));
             await openSettings(tester);
             // 업데이트 칸은 업데이트 컨트롤러가 있어야 보인다 (넘침은 update_ui_test가 본다).

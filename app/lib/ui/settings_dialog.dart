@@ -22,10 +22,11 @@ import '../update/update_controller.dart';
 import '../update/version.dart';
 import 'accounts_section.dart';
 import 'common.dart';
+import 'diag_controls.dart';
 import 'hooks_connect.dart';
 import 'update_dialog.dart';
 
-enum SettingsSection { general, claude, notify, server, accounts, update }
+enum SettingsSection { general, claude, notify, server, accounts, update, developer }
 
 Future<void> showSettingsDialog(
   BuildContext context, {
@@ -91,7 +92,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
   /// 업데이트 컨트롤러가 없으면(테스트 셸) 업데이트 칸은 없다.
   List<SettingsSection> get _sections => [
     for (final s in SettingsSection.values)
-      if (s != SettingsSection.update || widget.update != null) s,
+      if ((s != SettingsSection.update || widget.update != null) && (s != SettingsSection.developer || diagUnlock.unlocked)) s,
   ];
 
   String _label(SettingsSection s) => switch (s) {
@@ -101,6 +102,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
     SettingsSection.server => L.settingsServer,
     SettingsSection.accounts => L.settingsAccounts,
     SettingsSection.update => L.settingsUpdate,
+    SettingsSection.developer => L.settingsDeveloper,
   };
 
   IconData _icon(SettingsSection s) => switch (s) {
@@ -110,6 +112,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
     SettingsSection.server => Icons.dns_outlined,
     SettingsSection.accounts => Icons.link,
     SettingsSection.update => Icons.system_update_alt,
+    SettingsSection.developer => Icons.bug_report_outlined,
   };
 
   String _desc(SettingsSection s) => switch (s) {
@@ -119,6 +122,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
     SettingsSection.server => L.settingsServerDesc,
     SettingsSection.accounts => L.settingsAccountsDesc,
     SettingsSection.update => L.settingsUpdateDesc,
+    SettingsSection.developer => L.settingsDeveloperDesc,
   };
 
   void _select(SettingsSection s) => setState(() {
@@ -200,12 +204,20 @@ class _SettingsDialogState extends State<SettingsDialog> {
                   ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
-                    child: Text(
-                      L.settingsVersionFooter(appVersion),
-                      key: const ValueKey('settings-nav-version'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: F.code(size: 11, color: p.faint),
+                    // 10번 이어 누르면 [개발자] 탭이 생긴다 (lib/ui/diag_controls.dart).
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {
+                        final was = diagUnlock.unlocked;
+                        if (diagUnlock.tap(DateTime.now()) && !was) _select(SettingsSection.developer);
+                      },
+                      child: Text(
+                        L.settingsVersionFooter(appVersion),
+                        key: const ValueKey('settings-nav-version'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: F.code(size: 11, color: p.faint),
+                      ),
                     ),
                   ),
                 ],
@@ -247,6 +259,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
       SettingsSection.server => _server(),
       SettingsSection.accounts => _accounts(),
       SettingsSection.update => _updateSection(widget.update!),
+      SettingsSection.developer => _developer(),
     };
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [title, content]);
   }
@@ -302,6 +315,20 @@ class _SettingsDialogState extends State<SettingsDialog> {
       ),
     );
   }
+
+  Widget _developer() => _SettingGroup(
+    key: const ValueKey('settings-group-diag'),
+    title: L.settingsGroupDiag,
+    children: [
+      _SettingRow(
+        first: true,
+        icon: Icons.monitor_heart_outlined,
+        title: L.settingsGroupDiag,
+        hint: L.diagHint,
+        control: const DiagSettingsControl(),
+      ),
+    ],
+  );
 
   Widget _claude() => _SettingGroup(
     key: const ValueKey('settings-group-claude'),
