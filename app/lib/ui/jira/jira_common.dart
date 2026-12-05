@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../api/jira_types.dart';
 import '../../i18n/strings.dart';
 import '../../theme/tokens.dart';
+import '../common.dart' show RunSpinner;
 import '../jira_view.dart' show jiraBlue;
 
 /// 상태 범주 색 알약. [onTap]이 있으면 누를 수 있다(상태 바꾸기). [busy]면 진행 표시.
@@ -39,7 +40,7 @@ class JiraStatusPill extends StatelessWidget {
           ),
           if (busy) ...[
             const SizedBox(width: 4),
-            SizedBox(width: 9, height: 9, child: CircularProgressIndicator(strokeWidth: 1.5, color: fg)),
+            RunSpinner(size: 9, color: fg),
           ] else if (onTap != null) ...[
             const SizedBox(width: 2),
             Icon(Icons.arrow_drop_down, size: 14, color: fg),
