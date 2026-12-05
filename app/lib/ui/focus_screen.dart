@@ -906,16 +906,8 @@ class _TabState extends State<_Tab> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                // 작업 중이면 보드 카드처럼 도는 고리(공유 시계라 탭이 많아도 가볍다). 끝난 상태는 체크·오류·정지 모양
-                // (색만으로 구분하지 않는다).
-                if (s.status == Status.working)
-                  SizedBox.square(
-                    key: ValueKey('focus-tab-spinner-${s.key}'),
-                    dimension: 12,
-                    child: Center(child: RunSpinner(color: p.run, size: 10)),
-                  )
-                else
-                  StatusGlyph(s.status, size: 12),
+                // 상태 아이콘(움직이지 않음, 색만으로 구분하지 않는다).
+                StatusGlyph(key: ValueKey('focus-tab-status-${s.key}'), s.status, size: 12),
                 const SizedBox(width: S.s1 + 2),
                 ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 220),

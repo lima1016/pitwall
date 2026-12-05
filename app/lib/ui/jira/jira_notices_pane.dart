@@ -67,6 +67,12 @@ class JiraNoticesPane extends StatefulWidget {
 class _JiraNoticesPaneState extends State<JiraNoticesPane> {
   JiraNoticeFilter _filter = JiraNoticeFilter.all;
 
+  @override
+  void dispose() {
+    widget.jira.looked();
+    super.dispose();
+  }
+
   void _open(JiraNotice n) {
     final j = widget.jira, ws = widget.ws;
     j.markOne(n.key);
@@ -141,6 +147,7 @@ class _JiraNoticesPaneState extends State<JiraNoticesPane> {
                 notices: j.notices,
                 filter: _filter,
                 isUnread: j.isUnread,
+                isNew: j.isNew,
                 selectedKey: widget.ws.selectedKey,
                 onOpen: _open,
                 onRead: (n) => j.markOne(n.key),
@@ -182,6 +189,7 @@ class JiraNoticeFeed extends StatelessWidget {
     required this.onOpen,
     required this.onRead,
     required this.onHide,
+    this.isNew,
     this.filter = JiraNoticeFilter.all,
     this.selectedKey,
     this.now,
@@ -189,6 +197,9 @@ class JiraNoticeFeed extends StatelessWidget {
   final List<JiraNotice> notices;
   final JiraNoticeFilter filter;
   final bool Function(JiraNotice) isUnread;
+
+  /// 파란 줄을 붙일 새 알림. 없으면 안 읽은 것 모두.
+  final bool Function(JiraNotice)? isNew;
   final String? selectedKey;
   final ValueChanged<JiraNotice> onOpen;
   final ValueChanged<JiraNotice> onRead;
@@ -223,6 +234,7 @@ class JiraNoticeFeed extends StatelessWidget {
         return JiraNoticeRow(
           notice: n,
           unread: isUnread(n),
+          fresh: (isNew ?? isUnread)(n),
           selected: n.issueKey == selectedKey,
           onOpen: () => onOpen(n),
           onRead: () => onRead(n),
@@ -239,6 +251,7 @@ class JiraNoticeRow extends StatefulWidget {
     super.key,
     required this.notice,
     required this.unread,
+    this.fresh,
     required this.selected,
     required this.onOpen,
     required this.onRead,
@@ -246,6 +259,9 @@ class JiraNoticeRow extends StatefulWidget {
   });
   final JiraNotice notice;
   final bool unread;
+
+  /// 새 알림이면 왼쪽 파란 줄, 안 읽었지만 새것이 아니면 키 앞 작은 점. 없으면 [unread]와 같다.
+  final bool? fresh;
   final bool selected;
   final VoidCallback onOpen;
   final VoidCallback onRead;
@@ -264,6 +280,7 @@ class _JiraNoticeRowState extends State<JiraNoticeRow> {
     final n = widget.notice;
     final mention = n.kind == JiraNoticeKind.mentioned;
     final what = mention ? L.jiraMentionedBy(n.actor) : L.jiraAssignedBy(n.actor);
+    final fresh = widget.fresh ?? widget.unread;
     final iconColor = mention ? p.hot : jiraBlue;
     return Padding(
       padding: const EdgeInsets.only(bottom: 5),
@@ -282,10 +299,11 @@ class _JiraNoticeRowState extends State<JiraNoticeRow> {
           borderColor: widget.selected ? jiraBlue : null,
           radius: 8,
           child: Container(
+            key: fresh ? ValueKey('jira-notice-new-${n.key}') : null,
             padding: const EdgeInsets.fromLTRB(10, 9, 10, 9),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(8),
-              border: Border(left: BorderSide(color: widget.unread ? jiraBlue : const Color(0x00000000), width: 3)),
+              border: Border(left: BorderSide(color: fresh ? jiraBlue : const Color(0x00000000), width: 3)),
             ),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -304,6 +322,10 @@ class _JiraNoticeRowState extends State<JiraNoticeRow> {
                     children: [
                       Row(
                         children: [
+                          if (widget.unread && !fresh) ...[
+                            JiraUnreadDot(key: ValueKey('jira-notice-dot-${n.key}')),
+                            const SizedBox(width: 6),
+                          ],
                           Text(n.issueKey, style: F.code(size: 11.5, color: jiraBlue)),
                           const SizedBox(width: 8),
                           Flexible(

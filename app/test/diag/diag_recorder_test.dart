@@ -121,7 +121,8 @@ void main() {
       'output clear 0 (composing 0) · sync 0 (composing 0) · terminal-reset 0\n'
       'size-mismatch 0\n'
       'frames 0 · slow(>16ms) 0 · max - · stall max - (>100ms 0)\n'
-      'memory -',
+      'memory -\n'
+      'raster - · fps 0.0',
     );
   });
 
@@ -224,6 +225,16 @@ void main() {
     final lines = r.stop()!.toText().split('\n');
     expect(lines[10], 'frames 1 · slow(>16ms) 1 · max 30ms · stall max - (>100ms 0)');
     expect(lines[11], 'memory 180→260→240MB');
+  });
+
+  test('요약 글: GPU 그리기(raster) 평균·최대와 기록 동안 초당 프레임', () {
+    r.start(_env);
+    for (var i = 0; i < 12; i++) {
+      r.frame(const Duration(milliseconds: 3), raster: Duration(microseconds: i == 0 ? 9400 : 1400));
+    }
+    later(1000);
+    final lines = r.stop()!.toText().split('\n');
+    expect(lines[12], 'raster avg 2.1ms · max 9.4ms · fps 12.0');
   });
 
   testWidgets('기록 중에만 프레임 콜백과 메모리 타이머가 돈다', (tester) async {

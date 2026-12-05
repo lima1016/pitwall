@@ -1200,11 +1200,7 @@ class _SessionRowState extends State<_SessionRow> {
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
       child: Row(
         children: [
-          Container(
-            width: 6,
-            height: 6,
-            decoration: BoxDecoration(color: p.status(s.status), shape: BoxShape.circle),
-          ),
+          StatusGlyph(s.status, size: 10),
           const SizedBox(width: S.s1 + 2),
           Expanded(
             child: Text(

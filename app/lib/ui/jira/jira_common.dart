@@ -339,3 +339,15 @@ class _MarkPainter extends CustomPainter {
   @override
   bool shouldRepaint(_MarkPainter old) => old.color != color;
 }
+
+/// 안 읽었지만 새것이 아닌 알림: 키 앞 6px 파란 점 (새 알림은 왼쪽 파란 줄).
+class JiraUnreadDot extends StatelessWidget {
+  const JiraUnreadDot({super.key});
+
+  @override
+  Widget build(BuildContext context) => const SizedBox(
+    width: 6,
+    height: 6,
+    child: DecoratedBox(decoration: BoxDecoration(color: jiraBlue, shape: BoxShape.circle)),
+  );
+}

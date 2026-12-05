@@ -12,6 +12,8 @@ import 'package:pitwall_app/main.dart' show themeFor;
 import 'package:pitwall_app/state/jira_notices.dart';
 import 'package:pitwall_app/state/jira_screen.dart';
 import 'package:pitwall_app/state/jira_team.dart' show JiraEasyStore;
+import 'package:pitwall_app/state/jira_query.dart' show JiraSavedView;
+import 'package:pitwall_app/state/jira_workspace.dart' show JiraViewsStore;
 import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/jira/jira_comment_box.dart';
 import 'package:pitwall_app/ui/dialog_kit.dart' show PwTextField;
@@ -32,6 +34,7 @@ Future<(FakeWorkspaceApi, JiraNotices)> pumpJira(
   bool? mine,
   JiraSessionSource? sessions,
   JiraEasyStore? easyStore,
+  JiraViewsStore? store,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -44,7 +47,7 @@ Future<(FakeWorkspaceApi, JiraNotices)> pumpJira(
       home: Scaffold(
         // 앱 셸처럼: 사이드바 자리(240)에 Jira 메뉴, 옆에 가운데 | 상세. 같은 화면 상태를 같이 본다.
         body: JiraScreenScope(
-          create: () => JiraScreen(jira: j, api: a, easyStore: easyStore, debounce: const Duration(milliseconds: 300)),
+          create: () => JiraScreen(jira: j, api: a, store: store, easyStore: easyStore, debounce: const Duration(milliseconds: 300)),
           builder: (context, screen) => Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -85,6 +88,33 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('PW-1 설명'), findsOneWidget);
     expect(api.count('issue:PW-1'), 1);
+  });
+
+  testWidgets('상세 칸 왼쪽 가장자리를 끌어 폭을 바꾸고, 290~720 안에서 기억한다', (tester) async {
+    final store = _WidthStore();
+    await pumpJira(tester, store: store, size: const Size(1600, 900));
+    await tester.tap(find.byKey(const ValueKey('jira-row-PW-1')));
+    await tester.pumpAndSettle();
+    final pane = find.byKey(const ValueKey('jira-detail-pane'));
+    expect(tester.getSize(pane).width, 340);
+    final handle = find.byKey(const ValueKey('jira-detail-resize'));
+    await tester.drag(handle, const Offset(-120, 0), touchSlopX: 0);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(pane).width, 460);
+    expect(store.width, 460, reason: '끌기를 마치면 저장');
+    await tester.drag(handle, const Offset(-900, 0), touchSlopX: 0);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(pane).width, 720);
+    await tester.drag(handle, const Offset(900, 0), touchSlopX: 0);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(pane).width, 290);
+  });
+
+  testWidgets('저장한 폭으로 상세 칸을 연다', (tester) async {
+    await pumpJira(tester, store: _WidthStore()..width = 500, size: const Size(1600, 900));
+    await tester.tap(find.byKey(const ValueKey('jira-row-PW-1')));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(find.byKey(const ValueKey('jira-detail-pane'))).width, 500);
   });
 
   testWidgets('키보드 ↓·Enter로 상세를 연다', (tester) async {
@@ -282,4 +312,20 @@ void main() {
       }
     }
   }
+}
+
+class _WidthStore implements JiraViewsStore {
+  double? width;
+
+  @override
+  List<JiraSavedView> loadJiraViews() => const [];
+
+  @override
+  Future<void> saveJiraViews(List<JiraSavedView> views) async {}
+
+  @override
+  double? loadJiraDetailWidth() => width;
+
+  @override
+  Future<void> saveJiraDetailWidth(double w) async => width = w;
 }

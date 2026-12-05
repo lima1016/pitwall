@@ -142,6 +142,16 @@ class JiraNotices extends ChangeNotifier {
     return i >= 0 && i < unread;
   }
 
+  /// 알림 목록을 보고 나갈 때 그 목록에 있던 알림 (메모리만, 앱을 다시 켜면 비운다).
+  final _looked = <String>{};
+
+  /// 새 알림: 안 읽었고 지난번 목록을 본 뒤에 들어온 것. 파란 줄은 이것만 (2026-12-05 사용자 요청).
+  bool isNew(JiraNotice n) => isUnread(n) && !_looked.contains(n.key);
+
+  /// 알림 목록을 떠날 때: 지금 있는 알림은 더 이상 새것이 아니다. 읽음은 바꾸지 않는다.
+  /// 목록이 사라지는 중에 부르므로 알리지 않는다(다음에 그릴 때 반영).
+  void looked() => _looked.addAll(notices.map((n) => n.key));
+
   /// 그 알림만 읽음 (M6.5-J2: 누른 알림, 줄의 [읽음]). 안 읽은 것일 때만 서버에 보낸다.
   void markOne(String key) {
     final api = _api;
