@@ -12,7 +12,8 @@ use axum::extract::ws::{Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
 use axum::response::Response;
 use base64::Engine;
 use pitwall_core::events::BoardEvent;
-use pitwall_core::pty::{Attachment, RESYNC_BEHIND, SizeMark};
+use pitwall_core::launch::PtyAccessError;
+use pitwall_core::pty::{Attachment, PtyError, RESYNC_BEHIND, SizeMark};
 use pitwall_core::session::registry::Board;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
@@ -569,6 +570,11 @@ impl Pending {
     }
 }
 
+/// 입력 큐가 차서 입력을 버렸는지 (프로세스가 입력을 안 읽거나 너무 많이 붙여넣음).
+fn input_dropped(e: &PtyAccessError) -> bool {
+    matches!(e, PtyAccessError::Pty(PtyError::InputBusy))
+}
+
 /// 클라이언트 메시지 하나를 처리한다. 잘못된 메시지는 무시한다. 소켓이 끊겼으면 false.
 async fn handle_client(
     socket: &mut WebSocket,
@@ -638,8 +644,13 @@ async fn handle_client(
         ClientMessage::Input { session_id, data } => {
             // PTY마다 있는 쓰기 스레드의 큐에 넣기만 한다 (순서는 큐가 지킨다).
             // 프로세스가 입력을 안 읽어 쓰기가 막혀도 이 연결은 멈추지 않는다.
-            if let Err(e) = st.launcher.input(&session_id, data.as_bytes()) {
-                tracing::debug!("pty.input failed: {e}");
+            match st.launcher.input(&session_id, data.as_bytes()) {
+                Ok(()) => {}
+                // 입력이 버려졌다(큐가 참). 사용자가 알아챌 수 있게 info로 남긴다. 내용은 남기지 않는다.
+                Err(e) if input_dropped(&e) => {
+                    tracing::info!(bytes = data.len(), "pty.input dropped: {e}");
+                }
+                Err(e) => tracing::debug!("pty.input failed: {e}"),
             }
         }
         ClientMessage::Resize {
@@ -1120,6 +1131,14 @@ mod tests {
         let o = attach(&mut attached, other);
         assert!(attached.current(other, o));
         assert!(attached.current(tag, new));
+    }
+
+    /// 입력 큐가 차서 버린 입력만 info로 남긴다(내용 없이). 없는 세션 등은 debug.
+    #[test]
+    fn only_full_input_queue_counts_as_dropped_input() {
+        assert!(input_dropped(&PtyAccessError::Pty(PtyError::InputBusy)));
+        assert!(!input_dropped(&PtyAccessError::Pty(PtyError::Exited)));
+        assert!(!input_dropped(&PtyAccessError::NotOwned));
     }
 
     /// 출력의 현재 id는 보드 이벤트로 바뀐다 (출력 조각마다 보드를 뒤지지 않는다).
