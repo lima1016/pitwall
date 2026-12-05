@@ -70,6 +70,18 @@ class EnStrings extends Strings {
   @override
   final cardNoBranch = 'no branch';
   @override
+  final prCiPending = 'CI running';
+  @override
+  final prCiPass = 'CI passed';
+  @override
+  String prCiFail(int n) => 'CI failed $n';
+  @override
+  final prMerged = 'merged';
+  @override
+  final prClosed = 'closed';
+  @override
+  final prRefresh = 'Check again';
+  @override
   final originObserved = 'Started outside pitwall';
 
   @override

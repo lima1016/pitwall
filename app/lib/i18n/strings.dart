@@ -68,6 +68,12 @@ abstract class Strings {
   String get cardActivity;
   String get cardPermission;
   String get cardNoBranch;
+  String get prCiPending;
+  String get prCiPass;
+  String prCiFail(int n);
+  String get prMerged;
+  String get prClosed;
+  String get prRefresh;
   String get originObserved;
 
   String get focusNewTab;
