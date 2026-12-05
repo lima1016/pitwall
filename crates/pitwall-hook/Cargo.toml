@@ -1,0 +1,26 @@
+[package]
+name = "pitwall-hook"
+description = "Small client that Claude Code hooks and statusLine run (DESIGN.md 4.1)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+pitwall-core = { path = "../pitwall-core" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+ureq = { version = "3.5.1", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+# pid의 실행 파일 이름 확인(DESIGN.md 4.2). unsafe를 감싼 안전한 래퍼.
+winsafe = { version = "0.0.29", features = ["kernel"] }
+# `127.0.0.1:<port>`를 듣는 프로세스가 `runtime.json`의 pid인지(GetExtendedTcpTable). winsafe에는 이 API가 없고
+# 이 저장소는 unsafe를 금한다. Windows에서는 bitflags·thiserror만 끈다.
+netstat2 = "0.11.2"
+
+[dev-dependencies]
+tempfile = "3.27.0"

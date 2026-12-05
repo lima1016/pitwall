@@ -2230,7 +2230,7 @@ mod tests {
 
     /// 끝-끝: 실제 서버 + 실제 `pitwall hook` 전송 코드. `run`과 같은 경로로 stdout을 만든다.
     async fn hook_stdout(port: u16, session: &str, cwd: &std::path::Path) -> String {
-        let rt = crate::runtime::Runtime {
+        let rt = pitwall_hook::runtime::Runtime {
             port,
             token: TOKEN.into(),
             pid: 0,

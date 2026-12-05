@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 use pitwall_core::rate_limits::{self, RateLimits};
 use serde_json::Value;
 
+use crate::TAG_HEADER;
 use crate::runtime::{self, Runtime};
-use crate::server::TAG_HEADER;
 
 /// stdin 최대 크기. statusLine 입력은 작다.
 const MAX_INPUT: u64 = 1024 * 1024;

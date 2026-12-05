@@ -1,15 +1,14 @@
 //! `pitwall` 실행 파일. 인자가 없으면 서버를 띄운다.
 
 mod client;
-mod hook;
 mod hook_exe;
+use pitwall_hook::{hook, statusline};
 mod init;
 mod logfile;
 mod procs;
 mod progress;
 mod runtime;
 mod server;
-mod statusline;
 mod uninstall;
 mod update;
 

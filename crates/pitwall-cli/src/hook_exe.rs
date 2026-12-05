@@ -3,7 +3,7 @@
 //! Claude Code는 이벤트마다 hook 명령으로 pitwall을 실행한다. Windows는 실행 중인 exe를 덮어쓰지
 //! 못하게 하므로, hook이 서버 exe를 직접 가리키면 빌드·업데이트가 "Access is denied"로 부딪힌다.
 //! 그래서 hook은 pitwall 홈의 `bin/pitwall-hook(.exe)` 사본을 실행하고, 서버가 켜질 때 이 사본을
-//! 자기 exe와 같게 맞춘다. 새 사본(`.new`)을 옆에 쓰고 한 번의 이름 바꾸기로 덮는다. 사본이 실행
+//! 서버 exe 옆의 작은 hook exe(crate `pitwall-hook`, 없으면 서버 exe 자신)와 같게 맞춘다. 새 사본(`.new`)을 옆에 쓰고 한 번의 이름 바꾸기로 덮는다. 사본이 실행
 //! 중이라 막히면 잠깐 다시 해 보고, 그래도 안 되면 실행 중인 사본을 `.old`로 옮기고 놓는다 (DESIGN.md 4.1).
 
 use std::fs::{self, File};
@@ -128,8 +128,11 @@ fn read_full(f: &mut File, buf: &mut [u8]) -> io::Result<usize> {
 }
 
 /// hook 명령에 넣을 실행 파일: 사본을 맞추고 그 경로. 사본을 못 만들면 `exe` 그대로(예전 동작).
+/// 사본의 원본은 `exe` 옆의 작은 hook exe(`pitwall-hook.exe`, crate `pitwall-hook`), 없으면 `exe` 자신.
 pub fn for_hooks(exe: PathBuf, home: &Path) -> PathBuf {
-    match ensure(&exe, home) {
+    let small = exe.with_file_name(FILE_NAME);
+    let src = if small.is_file() { &small } else { &exe };
+    match ensure(src, home) {
         Ok(copy) => pitwall_core::paths::normalize(&copy),
         Err(e) => {
             tracing::warn!(
@@ -261,5 +264,30 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("nope.exe");
         assert_eq!(for_hooks(missing.clone(), dir.path()), missing);
+    }
+
+    /// 서버 exe 옆에 작은 hook exe(`pitwall-hook.exe`, 릴리스 zip에 함께 든다)가 있으면 그것을 사본으로.
+    #[test]
+    fn small_hook_exe_next_to_the_server_is_copied() {
+        let dir = tempfile::tempdir().unwrap();
+        let install = dir.path().join("install");
+        fs::create_dir_all(&install).unwrap();
+        let server = install.join("pitwall.exe");
+        fs::write(&server, b"big server").unwrap();
+        let home = dir.path().join("home");
+        // 옆에 없으면(개발 빌드 등) 서버 exe를 복사한다(예전 동작).
+        let copy = for_hooks(server.clone(), &home);
+        assert_eq!(fs::read(&copy).unwrap(), b"big server");
+        fs::write(install.join(FILE_NAME), b"small hook").unwrap();
+        let copy = for_hooks(server, &home);
+        assert_eq!(fs::read(&copy).unwrap(), b"small hook");
+    }
+
+    /// 작은 hook exe가 보내는 헤더 이름이 서버가 읽는 이름과 같다.
+    #[test]
+    fn hook_crate_headers_match_the_server() {
+        assert_eq!(pitwall_hook::TAG_HEADER, crate::server::TAG_HEADER);
+        assert_eq!(pitwall_hook::SOURCE_HEADER, crate::server::SOURCE_HEADER);
+        assert_eq!(pitwall_hook::SOURCE_SESSION, crate::server::SOURCE_SESSION);
     }
 }
