@@ -178,6 +178,21 @@ class SidebarRail extends StatelessWidget {
   }
 }
 
+/// 창 버튼 줄에 들어가는 것(창, 업데이트). 셸이 가운데 영역 위에 두고, 크게 보기 한 칸은 탭 줄 끝에 직접 그린다.
+class WindowStripScope extends InheritedWidget {
+  const WindowStripScope({super.key, required this.controller, this.chrome, this.update, required super.child});
+  final BoardController controller;
+  final WindowChrome? chrome;
+  final UpdateController? update;
+
+  static WindowStripScope? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<WindowStripScope>();
+
+  @override
+  bool updateShouldNotify(WindowStripScope old) =>
+      controller != old.controller || chrome != old.chrome || update != old.update;
+}
+
 /// 가운데 영역 위 줄: 업데이트 알약 · 창 버튼. 둘 다 없으면(테스트 셸) 줄이 없다.
 class WindowStrip extends StatelessWidget {
   const WindowStrip({super.key, required this.controller, this.chrome, this.update});
@@ -188,35 +203,79 @@ class WindowStrip extends StatelessWidget {
   final UpdateController? update;
 
   @override
-  Widget build(BuildContext context) {
-    final chrome = this.chrome;
-    final u = update;
-    final pill = u != null && u.canInstall ? _UpdatePillModel.of(context, u, controller) : null;
-    return ListenableBuilder(
-      listenable: diag,
-      builder: (context, _) => _build(context, chrome, pill, recording: diag.active),
-    );
-  }
-
-  Widget _build(BuildContext context, WindowChrome? chrome, _UpdatePillModel? pill, {required bool recording}) {
-    if (chrome == null && pill == null && !recording) return const SizedBox.shrink();
-    return WindowDragArea(
+  Widget build(BuildContext context) => WindowStripTrailing(
+    controller: controller,
+    chrome: chrome,
+    update: update,
+    builder: (context, trailing) => WindowDragArea(
       chrome: chrome,
       child: SizedBox(
         key: const ValueKey('window-strip'),
         height: WindowStripMetrics.height,
-        child: Row(
-          children: [
-            const Spacer(),
-            if (recording) ...[const DiagPill(), const SizedBox(width: 10)],
-            if (pill != null) ...[
-              _UpdatePill(label: pill.label, tooltip: pill.tooltip, compact: false, onPressed: pill.onPressed),
-              const SizedBox(width: 6),
-            ],
-            if (chrome != null) WindowButtons(chrome: chrome),
-          ],
-        ),
+        child: Row(children: [const Spacer(), trailing]),
       ),
+    ),
+  );
+}
+
+/// 창 버튼 줄 오른쪽 묶음: 진단 기록 알약 · 업데이트 알약 · 창 버튼. 보일 것이 없으면 [builder]를 부르지 않는다.
+class WindowStripTrailing extends StatelessWidget {
+  const WindowStripTrailing({
+    super.key,
+    required this.controller,
+    this.chrome,
+    this.update,
+    this.height = WindowStripMetrics.height,
+    required this.builder,
+  });
+  final BoardController controller;
+  final WindowChrome? chrome;
+  final UpdateController? update;
+
+  /// 창 버튼 높이 (줄 높이에 맞춘다).
+  final double height;
+  final Widget Function(BuildContext context, Widget trailing) builder;
+
+  /// [scope]에서 만든다. 없으면 null.
+  static WindowStripTrailing? of(
+    WindowStripScope? scope, {
+    double height = WindowStripMetrics.height,
+    required Widget Function(BuildContext context, Widget trailing) builder,
+  }) => scope == null
+      ? null
+      : WindowStripTrailing(
+          controller: scope.controller,
+          chrome: scope.chrome,
+          update: scope.update,
+          height: height,
+          builder: builder,
+        );
+
+  @override
+  Widget build(BuildContext context) {
+    final chrome = this.chrome;
+    final u = update;
+    return ListenableBuilder(
+      listenable: Listenable.merge([diag, ?u]),
+      builder: (context, _) {
+        final pill = u != null && u.canInstall ? _UpdatePillModel.of(context, u, controller) : null;
+        final recording = diag.active;
+        if (chrome == null && pill == null && !recording) return const SizedBox.shrink();
+        return builder(
+          context,
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (recording) ...[const DiagPill(), const SizedBox(width: 10)],
+              if (pill != null) ...[
+                _UpdatePill(label: pill.label, tooltip: pill.tooltip, compact: false, onPressed: pill.onPressed),
+                const SizedBox(width: 6),
+              ],
+              if (chrome != null) WindowButtons(chrome: chrome, height: height),
+            ],
+          ),
+        );
+      },
     );
   }
 }

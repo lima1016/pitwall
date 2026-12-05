@@ -5,6 +5,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/state/split_layout.dart';
 
 void main() {
+  test('clampSplit: 전체가 두 최소의 합과 같아 반올림으로 범위가 뒤집혀도 던지지 않는다', () {
+    // 50/346 > 1 - 296/346 (부동소수점). 탭 줄 36px에서 칸 많은 배치를 작은 창에 열 때 났다.
+    expect(clampSplit(0.5, 346, 50, 296), closeTo(50 / 346, 1e-9));
+  });
+
   test('add는 활성 칸 끝에 붙이고 중복은 무시한다', () {
     final l = SplitLayout(tabs: ['a'])
       ..add('b')

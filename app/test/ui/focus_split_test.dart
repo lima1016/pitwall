@@ -384,10 +384,10 @@ void main() {
       await moveToSplit(tester, 'obsb2222', ko.splitDown);
       await tester.drag(find.byType(SplitDivider), const Offset(0, -3000));
       await tester.pump();
-      expect(tester.getSize(panes.first).height, closeTo(paneMinHeight + 41, 2));
+      expect(tester.getSize(panes.first).height, closeTo(paneMinHeight + 36, 2));
       await tester.drag(find.byType(SplitDivider), const Offset(0, 3000));
       await tester.pump();
-      expect(tester.getSize(panes.last).height, closeTo(paneMinHeight + 41, 2));
+      expect(tester.getSize(panes.last).height, closeTo(paneMinHeight + 36, 2));
       expect(tester.takeException(), isNull);
     });
 
