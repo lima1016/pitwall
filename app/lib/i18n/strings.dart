@@ -793,6 +793,11 @@ abstract class Strings {
   String get settingsDeveloperDesc;
   String get settingsGroupDiag;
   String get diagHint;
+
+  /// 개발자 칸: 알림 말풍선 시험 (#273). 가짜 알림 세 개를 넣는다.
+  String get diagNoticeTest;
+  String get diagNoticeTestHint;
+  String get diagNoticeTestSend;
   String get diagStart;
   String get diagStop;
   String get diagSummaryTitle;
