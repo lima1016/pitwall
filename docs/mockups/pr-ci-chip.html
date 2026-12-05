@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>pitwall — PR·CI 상태 칩 목업 (#39 축소안)</title>
+<!-- #39 축소안: 크게 보기 아래 정보 줄 오른쪽 끝에 읽기 전용 PR·CI 칩 하나. 쓰기(푸시·PR 만들기·로그 보내기)와 #38은 없음.
+     색은 app/lib/theme/tokens.dart 다크 테마. 외부 글꼴을 불러오지 않는다. 노란 상자는 목업 설명이다. -->
+<style>
+:root{
+  --bg:#282A36;--panel:#21222C;--surface:#343746;--surface2:#2E303E;--hover:rgba(255,255,255,.07);
+  --fg:#F8F8F2;--fg2:#D6D7E0;--muted:#A3ABD0;--faint:#6272A4;
+  --line:rgba(255,255,255,.10);--line-strong:rgba(255,255,255,.14);
+  --ok:#50FA7B;--ok-bg:rgba(80,250,123,.12);--bad:#FF5555;--bad-bg:rgba(255,85,85,.12);
+  --run:#BD93F9;--run-bg:rgba(189,147,249,.14);--brand:#BD93F9;--term:#21222C;
+  --note:#FDE68A;--note-bg:rgba(30,28,18,.92);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:"Segoe UI","Malgun Gothic",sans-serif;font-size:13px;line-height:1.45;color:var(--fg);background:#191A21;padding:28px 32px 48px}
+.mono{font-family:Consolas,"Cascadia Mono",ui-monospace,monospace}
+h1{font-size:18px;font-weight:650;margin-bottom:4px}
+.sub{color:var(--muted);margin-bottom:22px}
+h2{font-size:13px;font-weight:650;color:var(--fg2);margin:26px 0 10px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.case{display:flex;flex-direction:column;gap:6px}
+.case .label{font-size:12px;color:var(--muted)}
+.case .label b{color:var(--fg);font-weight:600}
+
+/* 크게 보기 한 조각: 터미널 + 아래 정보 줄 (FocusFooter, 높이 28) */
+.focus{border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--bg)}
+.term{height:64px;background:var(--term);padding:8px 12px;color:var(--fg2);font-size:12px}
+.term .dim{color:var(--faint)}
+.footer{height:28px;display:flex;align-items:center;gap:16px;padding:0 12px;background:var(--panel);border-top:1px solid var(--line);font-size:11px;white-space:nowrap}
+.item{display:flex;align-items:center;gap:8px;min-width:0}
+.item .k{color:var(--faint)}
+.item .v{color:var(--fg2);overflow:hidden;text-overflow:ellipsis}
+.ctx{display:flex;align-items:center;gap:6px}
+.bar{width:64px;height:4px;border-radius:2px;background:var(--surface);overflow:hidden}
+.bar i{display:block;height:100%;width:42%;background:var(--brand)}
+.spacer{flex:1}
+
+/* PR 칩: 번호 + 상태 알약 + ↻ */
+.pr{display:flex;align-items:center;gap:6px;flex:none}
+.pr .num{color:var(--fg2);font-size:11px}
+.pill{display:inline-flex;align-items:center;gap:5px;height:18px;padding:0 7px;border-radius:9px;font-size:10.5px;font-weight:600}
+.pill .dot{width:6px;height:6px;border-radius:50%;background:currentColor}
+.pill.run{color:var(--run);background:var(--run-bg)}
+.pill.ok{color:var(--ok);background:var(--ok-bg)}
+.pill.bad{color:var(--bad);background:var(--bad-bg);box-shadow:inset 0 0 0 1px rgba(255,85,85,.35)}
+.pr .num,.pr .pill:not(.faint){cursor:pointer}
+.pill.plain{color:var(--muted);background:var(--surface2)}
+.pill.faint{color:var(--faint);background:transparent;padding:0}
+.pill.run .dot{animation:pulse 1.2s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.25}}
+.refresh{width:18px;height:18px;display:grid;place-items:center;border-radius:4px;color:var(--faint)}
+.refresh:hover{color:var(--fg);background:var(--hover)}
+svg{width:12px;height:12px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+
+/* 툴팁 모양 (마우스를 올렸을 때) */
+.tip{align-self:flex-end;margin-right:8px;background:var(--surface);border:1px solid var(--line-strong);border-radius:6px;padding:6px 9px;font-size:11.5px;color:var(--fg2);max-width:330px}
+.tip .t{color:var(--fg);font-weight:600}
+.tip .s{color:var(--faint)}
+
+.note{background:var(--note-bg);color:var(--note);border:1px solid rgba(253,230,138,.25);border-radius:6px;padding:8px 11px;font-size:12px;line-height:1.55}
+.note b{color:#fff3c4}
+.box{border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:14px 16px}
+.box h3{font-size:12.5px;font-weight:650;margin-bottom:8px}
+.box ul{padding-left:18px;color:var(--fg2);font-size:12.5px}
+.box li{margin:3px 0}
+.box li .ok{color:var(--ok)} .box li .bad{color:var(--bad)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.x{color:var(--faint);text-decoration:line-through}
+</style>
+</head>
+<body>
+
+<h1>PR·CI 상태 칩 (#39 축소안)</h1>
+<div class="sub">크게 보기 아래 정보 줄 오른쪽 끝에 읽기 전용 칩 하나만. <span class="mono">#번호</span>를 누르면 PR, 알약을 누르면 체크 화면을 브라우저로 연다. 만들기·푸시·고치기는 Claude Code가 세션에서 한다.</div>
+
+<h2>칩 상태</h2>
+<div class="grid">
+
+  <div class="case">
+    <div class="label"><b>① PR 없음 · 기본 브랜치 · 연동 안 된 저장소</b> — 칩을 그리지 않는다 (지금 화면 그대로)</div>
+    <div class="focus">
+      <div class="term mono"><span class="dim">❯</span> 로그인 화면 고쳐 줘<br><span class="dim">● Read(src/login.ts)</span></div>
+      <div class="footer">
+        <div class="ctx"><span class="item"><span class="k">컨텍스트</span></span><span class="bar"><i></i></span><span class="mono" style="color:var(--fg2)">42%</span></div>
+        <div class="item"><span class="k">작업 위치</span><span class="v mono">C:\git\shop-wt-fix-login</span></div>
+        <div class="item"><span class="k">브랜치</span><span class="v mono">fix-login</span></div>
+        <div class="spacer"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="case">
+    <div class="label"><b>② 확인 중</b> — 세션을 열었을 때 잠깐. 실패하면 칩을 지운다(오류 문구 없음)</div>
+    <div class="focus">
+      <div class="term mono"><span class="dim">❯</span> 로그인 화면 고쳐 줘<br><span class="dim">● Read(src/login.ts)</span></div>
+      <div class="footer">
+        <div class="ctx"><span class="item"><span class="k">컨텍스트</span></span><span class="bar"><i></i></span><span class="mono" style="color:var(--fg2)">42%</span></div>
+        <div class="item"><span class="k">작업 위치</span><span class="v mono">C:\git\shop-wt-fix-login</span></div>
+        <div class="item"><span class="k">브랜치</span><span class="v mono">fix-login</span></div>
+        <div class="spacer"></div>
+        <div class="pr"><span class="pill faint">PR …</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="case">
+    <div class="label"><b>③ CI 진행 중</b> — 점이 깜빡임(애니메이션 줄이기면 멈춤). 자동으로 다시 묻지 않는다, ↻만</div>
+    <div class="focus">
+      <div class="term mono"><span class="dim">❯</span> PR 올려 줘<br><span class="dim">● Bash(gh pr create --draft …)</span></div>
+      <div class="footer">
+        <div class="ctx"><span class="item"><span class="k">컨텍스트</span></span><span class="bar"><i></i></span><span class="mono" style="color:var(--fg2)">42%</span></div>
+        <div class="item"><span class="k">작업 위치</span><span class="v mono">C:\git\shop-wt-fix-login</span></div>
+        <div class="item"><span class="k">브랜치</span><span class="v mono">fix-login</span></div>
+        <div class="spacer"></div>
+        <div class="pr"><span class="num mono">#208</span><span class="pill run"><span class="dot"></span>CI 진행 중</span><span class="refresh" title="다시 확인"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="case">
+    <div class="label"><b>④ CI 통과</b></div>
+    <div class="focus">
+      <div class="term mono"><span class="dim">❯</span> PR 올려 줘<br><span class="dim">● Bash(gh pr create --draft …)</span></div>
+      <div class="footer">
+        <div class="ctx"><span class="item"><span class="k">컨텍스트</span></span><span class="bar"><i></i></span><span class="mono" style="color:var(--fg2)">42%</span></div>
+        <div class="item"><span class="k">작업 위치</span><span class="v mono">C:\git\shop-wt-fix-login</span></div>
+        <div class="item"><span class="k">브랜치</span><span class="v mono">fix-login</span></div>
+        <div class="spacer"></div>
+        <div class="pr"><span class="num mono">#208</span><span class="pill ok"><span class="dot"></span>CI 통과</span><span class="refresh"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="case">
+    <div class="label"><b>⑤ CI 실패</b> — 고치기는 세션에 "CI 고쳐 줘"</div>
+    <div class="focus">
+      <div class="term mono"><span class="dim">❯</span> PR 올려 줘<br><span class="dim">● Bash(gh pr create --draft …)</span></div>
+      <div class="footer">
+        <div class="ctx"><span class="item"><span class="k">컨텍스트</span></span><span class="bar"><i></i></span><span class="mono" style="color:var(--fg2)">42%</span></div>
+        <div class="item"><span class="k">작업 위치</span><span class="v mono">C:\git\shop-wt-fix-login</span></div>
+        <div class="item"><span class="k">브랜치</span><span class="v mono">fix-login</span></div>
+        <div class="spacer"></div>
+        <div class="pr"><span class="num mono">#208</span><span class="pill bad"><span class="dot"></span>CI 실패 2</span><span class="refresh"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></span></div>
+      </div>
+    </div>
+    <div class="tip"><div class="t">#208 로그인 화면 오류 고치기 (초안)</div><div>실패: test (windows-latest), clippy · 통과 3</div><div class="s">2분 전 확인 · 눌러서 브라우저로 열기</div></div>
+  </div>
+
+  <div class="case">
+    <div class="label"><b>⑥ CI 없음 · 합쳐짐 · 닫힘</b> — 회색 글자만</div>
+    <div class="focus">
+      <div class="term mono"><span class="dim">❯</span> 끝났어?<br><span class="dim">● 네, 합쳐졌어요.</span></div>
+      <div class="footer">
+        <div class="ctx"><span class="item"><span class="k">컨텍스트</span></span><span class="bar"><i></i></span><span class="mono" style="color:var(--fg2)">42%</span></div>
+        <div class="item"><span class="k">작업 위치</span><span class="v mono">C:\git\shop-wt-fix-login</span></div>
+        <div class="item"><span class="k">브랜치</span><span class="v mono">fix-login</span></div>
+        <div class="spacer"></div>
+        <div class="pr"><span class="num mono">#208</span><span class="pill plain">합쳐짐</span><span class="refresh"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></span></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<h2>가벼움 점검 — 이 조건을 못 지키면 만들지 않는다</h2>
+<div class="two">
+  <div class="box">
+    <h3>비용</h3>
+    <ul>
+      <li><b>요청</b>: 크게 보기에서 그 세션을 열 때(같은 세션은 1분 안에 다시 묻지 않음)와 ↻ 때만. 서버가 <span class="mono">gh pr list --head</span>를 한 번(체크 결과 포함) 띄우고 끝. 누를 때는 받아 둔 주소를 열 뿐 다시 묻지 않는다.</li>
+      <li><b>타이머·주기 확인 없음</b>. CI가 진행 중이어도 다시 묻지 않는다.</li>
+      <li><b>보드·사이드바에는 안 보인다</b> → 세션이 50개여도 요청은 지금 보는 한 세션만.</li>
+      <li><b>서버 메모리</b>: 세션마다 결과 하나(번호·상태·URL, 수백 바이트). 세션을 지우면 같이 지운다. 디스크에 안 씀.</li>
+      <li><b>앱</b>: 새 패키지 없음. 칩 위젯 하나, 정보 줄 안에서만 다시 그림.</li>
+      <li><b>GitHub만</b>(<span class="mono">gh</span>가 있고 <span class="mono">origin</span>이 github.com일 때). <span class="mono">gh</span>가 없거나 로그인 안 됐으면 칩 없음.</li>
+    </ul>
+  </div>
+  <div class="box">
+    <h3>빼는 것 (Claude Code가 세션에서 한다)</h3>
+    <ul>
+      <li class="x">#38 새 세션 창 [이슈에서] · 이슈 목록 · 첫 지시 미리보기</li>
+      <li class="x">[PR 만들기] · 초안 창 · 서버의 git push</li>
+      <li class="x">CI 실패 상자 · 로그 끝 80줄 · [세션에 보내기]</li>
+      <li class="x">GitLab MR·파이프라인 (HTTP·토큰 경로)</li>
+      <li class="x">PR 칸 자동 새로고침</li>
+    </ul>
+    <div class="note" style="margin-top:12px"><b>PR #184</b>에서는 PR 찾기 코드만 가져오고 나머지는 닫는다. 칩 하나라도 무게가 늘면(요청·메모리·다시 그리기) 이 기능은 넣지 않는다.</div>
+  </div>
+</div>
+
+</body>
+</html>

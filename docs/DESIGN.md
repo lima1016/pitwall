@@ -291,7 +291,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
   - 사이트마다 할당 검색 1번(≤50, `expand=changelog`), 멘션 후보 검색 1번(≤20), 후보가 있으면 이슈마다 댓글 1번(≤10).
   - 시간 조건은 `-<분>m`(지난 확인 이후 + 1분 겹침). 429면 그 사이트는 두 주기 건너뛴다. 재시도 루프 없음.
   - Cloud `/rest/api/2/search/jql`, Server `/rest/api/2/search`, 댓글 `/rest/api/2/issue/{key}/comment?orderBy=-created`. 멘션 표기 `[~accountid:<id>]`(Server `[~<name>]`).
-- **PR/MR·CI·이슈 (M6.5-2, M6.5-3)**: 크게 보기 탭을 열 때(같은 탭 1분 안엔 다시 안 묻음)·↻·새 세션 창 [이슈에서] 때만. 쓰기는 `git push`(사용자 git 인증, `--force` 없음)와 PR/MR 만들기뿐, 누를 때 한 번. 세부는 M6.5-3.
+- **PR·CI 칩 (M6.5-3)**: 읽기만, 크게 보기에서 열 때·↻ 때만 `gh` 한 번.
 - **Jira 작업 공간 (M6.5-J2, J3)**: 사용자가 고르거나 누를 때만, 타이머 없음.
   - 값 목록·즐겨찾기 필터·보드는 사이트별 30분 메모리 캐시.
   - 쓰기는 상태 전환(`POST /issue/{key}/transitions`), 댓글(`POST /issue/{key}/comment`), 담당자 바꾸기뿐. 누를 때 한 번, 서버·앱 모두 재시도 없음(시간 초과 `unknown_result`). 본문 64 KiB 상한.
@@ -336,7 +336,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 - **M6.3** 세션 복원: [이어서 하기] = 같은 위치에서 `claude --resume <id>`. 대상: `stopped`·`ended`가 아닌 기록과 이번 실행의 `failed` owned 중 `prompted`, 안전한 id(1~128자 `[A-Za-z0-9_-]`, 첫 글자 영문·숫자), 살아 있지 않음, 등록된 프로젝트. `.jsonl`은 있는지만 본다(못 읽으면 빼지 않음).
 - **M6.3-2** 세션 기록(예외 3): [기록] 탭. 최근 300개 `.jsonl`의 `cwd`·브랜치·제목·첫 프롬프트(앞 1 MiB·뒤 64 KiB). 등록된 프로젝트 안만, [이어서]는 `cwd`가 루트·worktree일 때만.
 - **M6.4** pitwall CLI(4.7).
-- **M6.5** 외부 작업 도구 연동(선택): 연결한 사용자는 이슈 → worktree 세션 → PR/MR 초안까지 앱 안에서. 연결하지 않으면 외부 요청 0번.
+- **M6.5** 외부 작업 도구 연동(선택). 연결하지 않으면 외부 요청 0번.
 - **M6.5-1** 연결된 계정: `gh`(Enterprise 포함), GitLab·Jira(Cloud/Server·DC, Server는 PAT만) 토큰은 자격 증명 관리자(7.3).
 - **M6.5-J1** Jira 알림: 새 할당·댓글 멘션(내 행동·설명 멘션 제외, 처음 연결 때 예전 일 제외, 2개 이상은 하나로 묶음).
 - **M6.5-J2** Jira 작업 공간: 검색·JQL·상세·상태 바꾸기·댓글(@멘션), 50개씩, 화면이 열려 있을 때만.
@@ -353,28 +353,11 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 
 남은 것:
 
-### M6.5-2 이슈에서 시작 (#38)
-- 프로젝트 저장소의 열린 이슈(GitHub `gh issue list`, GitLab `/projects/:id/issues`) → [시작] = 새 worktree + 브랜치 `issue-<번호>-<slug>`(Jira와 같은 slug 규칙), 첫 지시에 이슈 제목·본문. 프로젝트 ↔ 계정은 `origin` 호스트로 자동 연결. Jira는 Jira 화면의 [worktree에서 시작]이 있어 넣지 않는다.
-- 화면(목업 `docs/mockups/github-pr.html` ⑤): 따로 화면 없이 **새 세션 창**에 [빈 작업 | 이슈에서] 세그먼트. [이슈에서]는 `origin` 호스트에 맞는 연결된 계정이 있을 때만.
-- 거르기 칩 [나에게 할당](기본) [전체 열림], 번호·제목 찾기(받은 50개 안에서), ↻.
-- 줄: 번호, 제목, 라벨, 경과·댓글 수. 그 이슈 브랜치(`issue-<번호>-…`)의 세션이 있으면 "세션 있음".
-- 고르면 아래에 첫 지시 미리보기(고칠 수 있다): "GitHub 이슈 #<번호>를 해결해 줘: <제목>" + 본문 앞 1000자.
-- 목록은 창을 열 때와 ↻ 때만 한 페이지(최대 50개).
-
-### M6.5-3 PR/MR 초안과 CI (#39)
-- worktree의 커밋으로 PR(GitHub)·MR(GitLab) 초안(제목·본문 미리보기 후 사용자가 보냄), 실패한 CI job 로그 끝부분을 에이전트에게 보내기(누를 때만). Jira는 해당 없음.
-- 화면(목업 `docs/mockups/github-pr.html` ①~④): 크게 보기 **아래 정보 줄 오른쪽 끝**의 PR 칸. 세션 = worktree = 브랜치라 PR은 그 세션에 붙는다. `origin`이 연결된 GitHub·GitLab 계정의 호스트가 아니면 칸이 없다(요청 0번).
-- **PR 없음**: 기본 브랜치가 아니고 기본 브랜치보다 앞선 커밋이 있으면 [PR 만들기](GitLab [MR 만들기]). 커밋이 없으면 없음.
-- **초안 창**: 브랜치 → 대상 브랜치(기본 저장소 기본 브랜치, 고를 수 있음), 제목(`issue-<번호>-…`면 이슈 제목, 아니면 첫 커밋 제목), 본문(이슈 브랜치면 `Closes #<번호>` + 커밋 제목 목록), "초안으로"(기본 켬). 아래 줄 "커밋 N개 · 푸시 안 됨/됨". [푸시하고 올리기](푸시됐으면 [올리기]). 반드시 이 창을 거친다. 자동으로 만들거나 올리지 않는다.
-- **푸시**: 버튼을 눌렀을 때만 서버가 그 worktree에서 `git push -u origin <브랜치>`를 한 번. 인증은 사용자 git 설정(자격 증명 관리자·`gh` 로그인) 그대로, pitwall은 토큰을 넣지 않는다. `--force`류 없음. 거절(원격이 앞섬)·인증 실패·push hook 실패면 창 안 한 줄, PR을 만들지 않고 다시 보내지 않는다.
-- **PR 있음**: 칩 `#<번호>`, 초안이면 "초안", CI가 있으면 `CI` 상태(진행 중 / 통과 / 실패, 실패면 빨강). CI 없는 저장소(체크·파이프라인 0개)는 번호만. 닫힌·합쳐진 PR은 "합쳐짐"/"닫힘", [PR 만들기]는 다시 나오지 않는다.
-- **새로 확인**: 그 탭을 열 때(같은 탭 1분 안엔 다시 안 묻음)와 칩 옆 ↻만. 타이머·자동 새로고침 없음(CI 진행 중이어도).
-- **CI 실패 상자**: 실패 칩을 누르면 정보 줄 위에: PR 제목·번호·브랜치, ↻, [브라우저로 열기], job 목록(상태·이름·걸린 시간, 실패 먼저), 고른 실패 job의 로그 끝 80줄(4,000자까지, ANSI 제거), [세션에 보내기]. [세션에 보내기]는 그 세션 터미널에 "CI가 실패했어. 고쳐 줘 (<job 이름>)" + 로그를 붙여 넣고 Enter까지(이미지 붙여넣기와 같은 PTY 입력 경로). 누를 때만, 한 번.
-- **요청** [확인 필요: 구현 전에 `gh` 매뉴얼·GitLab API 문서로 필드 이름을 다시 본다]:
-  - GitHub은 `gh`만(7.3). PR 찾기 `gh pr list --head <브랜치> --state all --json number,title,state,isDraft,url --limit 1`, 만들기 `gh pr create --draft --base --head --title --body-file -`, 체크 `gh pr checks <번호> --json name,state,bucket,link`, 로그 `gh run view <run id> --log-failed`.
-  - GitLab은 등록된 `base_url`로만. MR 찾기 `GET /projects/:id/merge_requests?source_branch=`, 만들기 `POST /projects/:id/merge_requests`(초안은 제목 앞 `Draft: `), 파이프라인 job `GET /projects/:id/pipelines/:pid/jobs`, 로그 `GET /projects/:id/jobs/:job_id/trace`(끝부분만). 프로젝트 `:id`는 `origin` 경로를 URL 인코딩.
-- **제한**: 7.3 제한(연결 5초, 전체 10초, 256 KiB). 로그만 1 MiB까지 받아 끝 80줄만 남긴다. PR 본문·로그는 서버 로그에 남기지 않는다. 쓰기(푸시, PR/MR 만들기)는 누를 때 한 번, 재시도 없음(시간 초과면 "결과를 모름"으로 알리고 PR 찾기만 다시).
-- **완료 기준**: 가짜 `gh`·가짜 GitLab으로 PR/MR 찾기·만들기·체크·로그 끝-끝, 연결 없음·`origin`이 다른 호스트면 요청 0번, 탭을 열지 않으면 요청 0번(테스트). CI 없는 저장소에서 칩에 번호만. 사용자 저장소 하나에서 초안 PR을 실제로 한 번 올려 본다(수동).
+### M6.5-3 PR·CI 칩 (#39, 목업 `docs/mockups/pr-ci-chip.html`)
+- 크게 보기 아래 정보 줄 오른쪽 끝, 읽기 전용. `origin`이 github.com이고 `gh`가 있을 때만. PR이 없거나 확인에 실패하면 칩 없음.
+- 그 세션을 크게 볼 때(같은 세션 1분 안엔 다시 안 묻음)·↻ 때만 서버가 그 worktree에서 `gh pr list --head <브랜치> --state all --limit 1 --json number,title,state,isDraft,url,statusCheckRollup` 한 번. 타이머 없음. 결과는 세션마다 메모리에만, 세션을 지우면 지운다.
+- 칩: `#번호` + CI(진행 중 / 통과 / 실패 N, 체크 없으면 없음), 합쳐짐·닫힘은 회색. `#번호`는 PR, 알약은 `<url>/checks`를 브라우저로 연다.
+- 하지 않음: 이슈에서 시작(#38), PR 만들기·푸시, CI 로그, GitLab. Claude Code가 세션에서 한다.
 
 ### M7 이후 (범위 밖)
 - 배포 `npx pitwall-cli`, scoop, winget, Homebrew. 세션 기록 검색(공식 데이터만), macOS/Linux 앱.
@@ -481,6 +464,6 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-04 | 빌드 결과는 복사, junction 안 씀 | `worktree remove`가 메인 jar까지 지웠다 |
 | 2026-12-04 | Ctrl+클릭 경로는 탐색기로 고르기만 | 터미널 출력은 믿을 수 없다 |
 | 2026-12-04 | "이전 대화 열기"는 id 없는 `--resume` | 대화 기록 내용을 읽지 않음 |
-| 2026-12-04 | PR은 정보 줄 PR 칸, 푸시는 누를 때만, CI는 열 때·↻만 | 주기 접속 없음 |
+| 2026-12-05 | #38 없앰, #39는 읽기 전용 PR·CI 칩만(`gh` 한 번) | Claude Code가 하는 일, 가벼움 우선 |
 | 2026-12-04 | 릴리스 zip에 ed25519 서명 | `.sha256`만으로는 계정 탈취에 약함 |
 | 2026-12-04 | install.ps1은 `.sha256` 없으면 멈춤, 남의 폴더 안 지움 | 검증 없는 설치·삭제 |
