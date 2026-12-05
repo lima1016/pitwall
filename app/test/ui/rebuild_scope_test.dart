@@ -37,10 +37,11 @@ void main() {
     c.shell.addListener(() => shell++);
 
     c.debugApplyLive(SessionUpserted(session('aaaa1111', activity: 'Bash: b')));
-    expect((all, content, activity, shell), (1, 0, 1, 0));
+    // 활동 글자만: activity만 울린다. 전체 알림(펫·데스크톱 알림 등)도 울리지 않는다.
+    expect((all, content, activity, shell), (0, 0, 1, 0));
 
     c.debugApplyLive(SessionUpserted(session('aaaa1111', activity: 'Bash: b', status: Status.idle)));
-    expect((all, content, shell), (2, 1, 1));
+    expect((all, content, shell), (1, 1, 1));
 
     // hook 상태는 가운데 영역(연결 카드)만 본다: content는 울리고 shell은 울리지 않는다.
     c.debugSetHooks(null);

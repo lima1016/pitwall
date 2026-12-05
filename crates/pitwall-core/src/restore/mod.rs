@@ -652,17 +652,24 @@ impl Restore {
         let Some(dir) = self.transcripts.as_deref() else {
             return Ok(Vec::new());
         };
+        let found = history::scan(dir, &self.history);
+        // 보드가 들고 있는 worktree 목록을 쓴다. 안 맞는 cwd만 hook과 같은 규칙으로 필요한 만큼 다시 읽는다
+        // (프로젝트마다 `git worktree list`를 차례로 부르지 않는다).
+        let mut cwds: Vec<&Path> = found.iter().map(|s| s.cwd.as_path()).collect();
+        cwds.sort();
+        cwds.dedup();
+        let ids: HashSet<&str> = projects.iter().map(|p| p.id.as_str()).collect();
         // (루트 비교 키, 프로젝트 id). 깊은 루트(worktree가 프로젝트 안에 있을 때)부터 맞춘다.
-        let mut roots: Vec<(String, String)> = projects
-            .iter()
-            .flat_map(|p| {
-                let mut keys = vec![paths::compare_key(&p.path)];
-                keys.extend(
-                    git::worktree_paths(&p.path)
-                        .iter()
-                        .map(|w| paths::compare_key(w)),
-                );
-                keys.into_iter().map(|k| (k, p.id.clone()))
+        let mut roots: Vec<(String, String)> = board
+            .project_roots_for(cwds)
+            .into_iter()
+            .filter(|r| ids.contains(r.project.id.as_str()))
+            .flat_map(|r| {
+                let id = r.project.id;
+                r.roots
+                    .iter()
+                    .map(|w| (paths::compare_key(w), id.clone()))
+                    .collect::<Vec<_>>()
             })
             .collect();
         roots.sort_by_key(|r| std::cmp::Reverse(r.0.len()));
@@ -670,7 +677,7 @@ impl Restore {
         let within = within.map(paths::compare_key);
         let live = live_ids(board);
         let busy = self.lock().in_flight.clone();
-        Ok(history::scan(dir, &self.history)
+        Ok(found
             .into_iter()
             .filter(|s| !live.contains(&s.session_id) && !busy.contains(&s.session_id))
             .filter_map(|s| {

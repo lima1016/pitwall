@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/api/client.dart';
 import 'package:pitwall_app/api/runtime.dart';
@@ -385,10 +386,199 @@ void main() {
       expect(ops.killed, isEmpty);
     });
 
+    test('띄운 서버가 죽고 다른 서버가 떴으면 runtime.json의 그 서버를 끈다', () async {
+      serverWritesRuntimeOnStart();
+      final s = make();
+      expect(await s.ensure(), isTrue);
+      expect(s.ownsServer, isTrue);
+      ops.images.remove(4242);
+      server.healthPid = 5555;
+      writeRuntime(port: server.port, pid: 5555);
+      ops.images[5555] = 'pitwall.exe';
+      expect(await s.stopForUpdate(), isTrue);
+      expect(ops.killed, [5555]);
+    });
+
     test('서버가 없으면 아무것도 하지 않는다', () async {
       writeRuntime(port: await deadPort());
       expect(await make().stopForUpdate(), isFalse);
       expect(ops.killed, isEmpty);
     });
   });
+
+  group('붙었던 서버가 죽으면 다시 띄운다 (superviseConnection)', () {
+    /// 보드 연결 상태 흉내: open → down.
+    late ValueNotifier<String> conn;
+    late List<DateTime> restarts;
+    late DateTime clock;
+
+    ServerSupervisor watch({List<Duration>? delays, bool owns = true}) {
+      final s = _OwningSupervisor(
+        owns: owns,
+        loadRuntime: () => readRuntimeFile(rtFile),
+        locate: () => const ExeFound(exe, ExeSource.besideApp),
+        ops: ops,
+        restartDelays: delays ?? const [Duration(milliseconds: 5), Duration(milliseconds: 5), Duration(milliseconds: 5)],
+        restartWindow: const Duration(minutes: 5),
+        now: () => clock,
+      );
+      s.superviseConnection(
+        changes: conn,
+        up: () => conn.value == 'open',
+        down: () => conn.value == 'down',
+        restart: () {
+          restarts.add(clock);
+          conn.value = 'connecting';
+        },
+      );
+      return s;
+    }
+
+    Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 40));
+
+    setUp(() {
+      conn = ValueNotifier('connecting');
+      restarts = [];
+      clock = DateTime(2026, 12, 5, 12);
+    });
+
+    test('한 번도 붙지 않았으면 다시 띄우지 않는다 (처음 실패는 화면이 알린다)', () async {
+      final s = watch();
+      conn.value = 'down';
+      await settle();
+      expect(restarts, isEmpty);
+      expect(s.restarting, isFalse);
+    });
+
+    test('붙은 뒤 죽으면 잠시 뒤 다시 띄우고, 그동안 restarting', () async {
+      final s = watch();
+      conn.value = 'open';
+      conn.value = 'down';
+      expect(s.restarting, isTrue);
+      expect(restarts, isEmpty);
+      await settle();
+      expect(restarts, hasLength(1));
+      conn.value = 'open';
+      expect(s.restarting, isFalse);
+    });
+
+    test('다시 띄우기가 실패하면 다음 간격으로 또 하고, 짧은 시간에 3번을 넘으면 멈춘다', () async {
+      final s = watch();
+      conn.value = 'open';
+      for (var i = 0; i < 4; i++) {
+        conn.value = 'down';
+        await settle();
+      }
+      expect(restarts, hasLength(3));
+      expect(s.restarting, isFalse);
+    });
+
+    test('시간이 지나면 예전 시도는 세지 않는다', () async {
+      watch();
+      for (var i = 0; i < 3; i++) {
+        conn.value = 'open';
+        conn.value = 'down';
+        await settle();
+      }
+      expect(restarts, hasLength(3));
+      clock = clock.add(const Duration(minutes: 6));
+      conn.value = 'open';
+      conn.value = 'down';
+      await settle();
+      expect(restarts, hasLength(4));
+    });
+
+    test('앱이 띄우지 않은 서버(터미널)가 죽으면 다시 띄우지 않는다', () async {
+      final s = watch(owns: false);
+      conn.value = 'open';
+      conn.value = 'down';
+      await settle();
+      expect(restarts, isEmpty);
+      expect(s.restarting, isFalse);
+    });
+
+    test('dispose하면 보던 연결에서 리스너를 뗀다', () {
+      final changes = _CountingListenable();
+      final s = ServerSupervisor(loadRuntime: () => readRuntimeFile(rtFile), ops: ops);
+      s.superviseConnection(changes: changes, up: () => false, down: () => false, restart: () {});
+      expect(changes.listeners, 1);
+      s.dispose();
+      expect(changes.listeners, 0);
+    });
+
+    test('띄운 서버가 죽은 사이 다른 서버가 떴으면 거기 붙되 앱 소유가 아니다: 그 서버가 죽어도 다시 띄우지 않는다', () async {
+      serverWritesRuntimeOnStart();
+      final s = ServerSupervisor(
+        loadRuntime: () => readRuntimeFile(rtFile),
+        locate: () => const ExeFound(exe, ExeSource.besideApp),
+        ops: ops,
+        pollEvery: const Duration(milliseconds: 20),
+        aliveCheckEvery: const Duration(milliseconds: 40),
+        restartDelays: const [Duration(milliseconds: 5), Duration(milliseconds: 5), Duration(milliseconds: 5)],
+      );
+      addTearDown(s.dispose);
+      expect(await s.ensure(), isTrue);
+      expect(s.ownsServer, isTrue);
+      var restarts = 0;
+      s.superviseConnection(
+        changes: conn,
+        up: () => conn.value == 'open',
+        down: () => conn.value == 'down',
+        restart: () {
+          restarts++;
+          unawaited(s.ensure().then((_) => conn.value = 'open'));
+        },
+      );
+      conn.value = 'open';
+      // 앱이 띄운 서버(4242)가 죽고, 기다리는 사이 다른 서버(5555)가 runtime.json을 쓴다.
+      ops.images.remove(4242);
+      server.healthPid = 5555;
+      writeRuntime(port: server.port, pid: 5555);
+      conn.value = 'down';
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(restarts, 1);
+      expect(ops.started, hasLength(1), reason: '살아 있는 다른 서버에 붙고 새로 띄우지 않는다');
+      expect(conn.value, 'open');
+      expect(s.ownsServer, isFalse);
+      conn.value = 'down';
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(restarts, 1, reason: '남의 서버는 다시 띄우지 않는다');
+    });
+
+    test('간격은 1초, 2초, 5초 순서', () {
+      expect(ServerSupervisor.defaultRestartDelays, const [
+        Duration(seconds: 1),
+        Duration(seconds: 2),
+        Duration(seconds: 5),
+      ]);
+    });
+  });
+}
+
+/// 앱이 띄운 서버인지만 바꿔 끼운다.
+class _OwningSupervisor extends ServerSupervisor {
+  _OwningSupervisor({
+    required this.owns,
+    super.loadRuntime,
+    super.locate,
+    super.ops,
+    super.restartDelays,
+    super.restartWindow,
+    super.now,
+  });
+  final bool owns;
+
+  @override
+  bool get ownsServer => owns;
+}
+
+/// 리스너 수만 센다.
+class _CountingListenable implements Listenable {
+  int listeners = 0;
+
+  @override
+  void addListener(VoidCallback listener) => listeners++;
+
+  @override
+  void removeListener(VoidCallback listener) => listeners--;
 }
