@@ -20,15 +20,19 @@ import 'permission_actions.dart';
 String? promptSnippet(String? prompt, {int max = 80}) {
   if (prompt == null) return null;
   // 붙여 넣은 긴 지시 전체에 정규식을 돌리지 않는다: 앞부분만 보면 충분하다(빌드마다 불린다).
-  final cut = prompt.length > _snippetScan ? prompt.substring(0, _snippetScan) : prompt;
+  // 앞 공백·줄바꿈은 건너뛰고 본다(앞이 빈 줄뿐인 긴 지시도 내용이 보이게).
+  final start = prompt.indexOf(_nonSpace);
+  if (start < 0) return null;
+  final cut = prompt.length - start > _snippetScan ? prompt.substring(start, start + _snippetScan) : prompt.substring(start);
   final one = cut.replaceAll(_spaces, ' ').trim();
   if (one.isEmpty) return null;
   final chars = one.characters;
-  if (chars.length <= max) return cut.length < prompt.length ? '$one…' : one;
+  if (chars.length <= max) return start + cut.length < prompt.length ? '$one…' : one;
   return '${chars.take(max).toString()}…';
 }
 
 final _spaces = RegExp(r'\s+');
+final _nonSpace = RegExp(r'\S');
 const _snippetScan = 4096;
 
 /// 대기·작업 중 카드. 완료 묶음은 [SessionRow].
