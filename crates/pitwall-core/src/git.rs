@@ -615,19 +615,55 @@ fn merge_targets(main: &Path) -> Vec<String> {
 /// `branch`가 [`merge_targets`] 중 하나에 합쳐졌는지(새 커밋 없음 포함). 기준 브랜치 자체
 /// (`main`·`master`·`develop`, 기준 ref의 마지막 이름)는 합쳐진 것으로 보지 않는다: 정리·지우기 대상이 아니다.
 fn merged_into_base(main: &Path, branch: &str, targets: &[String]) -> bool {
-    let base_name = |t: &String| t.rsplit('/').next() == Some(branch);
-    if ["main", "master", "develop"].contains(&branch) || targets.iter().any(base_name) {
+    if is_base_branch(branch, targets) {
         return false;
     }
     let source = format!("refs/heads/{branch}");
     targets.iter().any(|t| is_ancestor(main, &source, t))
 }
 
+/// 기준 브랜치 자체(`main`·`master`·`develop`, 기준 ref의 마지막 이름). 정리·지우기 대상이 아니다.
+fn is_base_branch(branch: &str, targets: &[String]) -> bool {
+    ["main", "master", "develop"].contains(&branch)
+        || targets.iter().any(|t| t.rsplit('/').next() == Some(branch))
+}
+
+/// [`merge_targets`] 중 하나에 합쳐진 로컬 브랜치 이름들. 기준마다 `for-each-ref --merged` 한 번
+/// (worktree마다 merge-base를 부르지 않는다). 없는 기준은 건너뛴다. 기준 브랜치 자체도 들어 있으니
+/// [`is_base_branch`]로 뺀다.
+fn merged_branches(main: &Path, targets: &[String]) -> std::collections::HashSet<String> {
+    let mut out = std::collections::HashSet::new();
+    for t in targets {
+        let merged = format!("--merged={t}");
+        if let Ok(list) = git_readonly(
+            main,
+            &[
+                "for-each-ref",
+                "--format=%(refname:lstrip=2)",
+                &merged,
+                "refs/heads",
+            ],
+        ) {
+            out.extend(
+                list.lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .map(str::to_owned),
+            );
+        }
+    }
+    out
+}
+
+/// 정리 가능 목록에서 링크를 찾을 때 worktree 하나에서 볼 항목 수. 넘으면 목록에서 뺀다
+/// (지우기는 [`remove_worktree`]가 끝까지 훑어 다시 판단한다).
+const CLEANABLE_SCAN_ENTRIES: usize = 20_000;
+
 /// 지워도 잃을 게 없는 worktree 경로. 읽기만 한다.
 /// 메인 폴더·bare·detached가 아니고, `live`가 false고, 브랜치가 [`merged_into_base`]이고
 /// (합쳐졌거나 새 커밋 없음), 커밋 안 된 변경(추적 안 된 파일 포함)과 링크·정션이 없을 때.
 /// [`remove_worktree`]와 같은 판단 함수를 쓴다. 판단할 수 없는 worktree(폴더 없음 등)는 빼고,
-/// `status`는 합쳐진 것에만 부른다.
+/// `status`와 링크 훑기는 합쳐진 것에만 한다. 링크 훑기는 [`CLEANABLE_SCAN_ENTRIES`]까지.
 pub fn cleanable_worktrees(
     project: &Path,
     live: impl Fn(&Path) -> bool,
@@ -644,16 +680,18 @@ pub fn cleanable_worktrees(
         crate::paths::compare_key(project),
     ];
     let targets = merge_targets(&main);
+    let merged = merged_branches(&main, &targets);
     Ok(list
         .into_iter()
         .filter(|w| !w.bare && !main_keys.contains(&crate::paths::compare_key(&w.path)))
         .filter_map(|w| Some((w.branch?, w.path)))
         .filter(|(branch, path)| {
             !live(path)
+                && merged.contains(branch)
+                && !is_base_branch(branch, &targets)
                 && path.is_dir()
-                && merged_into_base(&main, branch, &targets)
                 && has_changes(path, true) == Ok(false)
-                && !crate::paths::contains_link(path)
+                && !crate::paths::contains_link_within(path, CLEANABLE_SCAN_ENTRIES)
         })
         .map(|(_, path)| path)
         .collect())
@@ -1446,6 +1484,43 @@ pub(crate) mod tests {
         let removed = remove_worktree(&repo, &dev, false).unwrap();
         assert!(!removed.branch_deleted);
         assert!(branch_exists(&repo, "develop"));
+    }
+
+    /// 정리 가능 목록은 worktree마다 merge-base를 부르지 않고 기준마다 한 번에 본다.
+    /// 판단은 [`merged_into_base`]와 같아야 한다.
+    #[test]
+    fn merged_branches_agree_with_single_checks() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repo_with_identity(dir.path());
+        let dev = dir.path().join("app-develop");
+        add_worktree(&repo, &dev, "develop").unwrap();
+        for (name, merge_into) in [("a", Some("main")), ("b", Some("develop")), ("c", None)] {
+            let wt = dir.path().join(format!("app-{name}"));
+            add_worktree(&repo, &wt, name).unwrap();
+            commit_file(&wt, "x.txt", name);
+            match merge_into {
+                Some("main") => run(&repo, &["merge", "-q", "--no-ff", "--no-edit", name]),
+                Some(_) => run(&dev, &["merge", "-q", "--no-ff", "--no-edit", name]),
+                None => {}
+            }
+        }
+        add_worktree(&repo, &dir.path().join("app-d"), "d").unwrap();
+        let dev_head = git(&dev, &["rev-parse", "HEAD"]).unwrap();
+        run(
+            &repo,
+            &["update-ref", "refs/remotes/origin/develop", dev_head.trim()],
+        );
+        let targets = merge_targets(&repo);
+        let merged = merged_branches(&repo, &targets);
+        for branch in ["a", "b", "c", "d", "develop", "main", "master"] {
+            assert_eq!(
+                merged.contains(branch) && !is_base_branch(branch, &targets),
+                merged_into_base(&repo, branch, &targets),
+                "{branch}"
+            );
+        }
+        assert!(merged.contains("a") && merged.contains("b") && merged.contains("d"));
+        assert!(!merged.contains("c"));
     }
 
     #[test]
