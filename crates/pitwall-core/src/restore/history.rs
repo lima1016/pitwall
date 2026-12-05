@@ -150,7 +150,8 @@ pub(crate) fn scan_file(path: &Path, modified: SystemTime) -> Option<Scanned> {
             head.take(&v);
         }
     }
-    let first_prompt = head.first_prompt?;
+    // 친 글이 없으면 슬래시 명령(`/clear`는 다른 명령이 없을 때만)을 첫 프롬프트로 (orca처럼 빼지 않는다).
+    let first_prompt = head.first_prompt.or(head.command)?;
     let cwd = head.cwd?;
     let mut tail = head.meta;
     let mut file = reader.into_inner().into_inner();
@@ -191,6 +192,8 @@ struct Head {
     /// 브랜치·제목은 앞부분에서도 모으고 뒷부분이 덮는다.
     meta: Tail,
     first_prompt: Option<String>,
+    /// 첫 슬래시 명령(`/review 123`). `/clear`는 다른 명령이 오면 바꾼다.
+    command: Option<String>,
 }
 
 impl Head {
@@ -201,8 +204,16 @@ impl Head {
             self.cwd = Some(PathBuf::from(cwd));
         }
         self.meta.take(v);
-        if self.first_prompt.is_none() {
-            self.first_prompt = user_prompt(v);
+        if self.first_prompt.is_none()
+            && let Some(text) = user_text(v)
+        {
+            if !text.starts_with('<') {
+                self.first_prompt = Some(text);
+            } else if let Some(cmd) = slash_command(&text)
+                && self.command.as_deref().is_none_or(|c| c == "/clear")
+            {
+                self.command = Some(cmd);
+            }
         }
     }
 }
@@ -243,8 +254,8 @@ fn str_field<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
         .filter(|s| !s.trim().is_empty())
 }
 
-/// 사람이 친 첫 프롬프트인가. 맞으면 한 줄로 줄인 글.
-fn user_prompt(v: &Value) -> Option<String> {
+/// 사람이 보낸 `user` 줄의 글(한 줄로 줄임). 메타·곁가지·다른 세션이 보낸 글·도구 결과는 None.
+fn user_text(v: &Value) -> Option<String> {
     if v.get("type").and_then(Value::as_str) != Some("user") {
         return None;
     }
@@ -270,8 +281,27 @@ fn user_prompt(v: &Value) -> Option<String> {
         _ => return None,
     };
     let text = one_line(&text);
-    // 명령·시스템 알림(`<command-name>`, `<local-command-stdout>` 등)은 사람이 친 글이 아니다.
-    (!text.is_empty() && !text.starts_with('<')).then_some(text)
+    (!text.is_empty()).then_some(text)
+}
+
+/// `<command-name>/x</command-name>` + `<command-args>…</command-args>` → `/x …`. 다른 `<…>` 알림은 None.
+fn slash_command(text: &str) -> Option<String> {
+    let tag = |name: &str| {
+        let open = format!("<{name}>");
+        let start = text.find(&open)? + open.len();
+        let end = text[start..].find(&format!("</{name}>"))? + start;
+        Some(text[start..end].trim())
+    };
+    let name = tag("command-name").filter(|n| !n.is_empty())?;
+    let name = if name.starts_with('/') {
+        name.to_owned()
+    } else {
+        format!("/{name}")
+    };
+    Some(match tag("command-args").filter(|a| !a.is_empty()) {
+        Some(args) => one_line(&format!("{name} {args}")),
+        None => name,
+    })
 }
 
 /// 공백을 한 칸으로 줄이고 [`PROMPT_CHARS`]자까지 자른다.
@@ -339,6 +369,42 @@ mod tests {
             Some("old"),
             "사용자 제목이 자동 제목보다 먼저"
         );
+    }
+
+    #[test]
+    fn slash_command_is_the_prompt_only_when_nothing_was_typed() {
+        let dir = tempfile::tempdir().unwrap();
+        let cmd = |name: &str, args: &str| {
+            user(json!(format!(
+                "<command-message>x</command-message>
+<command-name>{name}</command-name>
+<command-args>{args}</command-args>"
+            )))
+        };
+        let p = write(
+            dir.path(),
+            "f",
+            ID,
+            &[
+                cmd("/clear", ""),
+                cmd("/review", " 123 "),
+                user(json!("<local-command-stdout>ok</local-command-stdout>")),
+            ],
+        );
+        assert_eq!(
+            scan_file(&p, now()).unwrap().first_prompt,
+            "/review 123",
+            "친 글이 없으면 /clear 말고 첫 명령"
+        );
+        let p = write(dir.path(), "g", ID, &[cmd("/clear", "")]);
+        assert_eq!(scan_file(&p, now()).unwrap().first_prompt, "/clear");
+        let p = write(
+            dir.path(),
+            "h",
+            ID,
+            &[cmd("/review", "1"), user(json!("고쳐 줘"))],
+        );
+        assert_eq!(scan_file(&p, now()).unwrap().first_prompt, "고쳐 줘");
     }
 
     #[test]

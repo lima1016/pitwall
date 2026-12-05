@@ -86,7 +86,7 @@ void main() {
       expect(find.byKey(const ValueKey('history-s2')), findsOneWidget);
     });
 
-    testWidgets('루트·worktree 밖 폴더는 [이어서]가 꺼져 있고 명령은 복사할 수 있다', (tester) async {
+    testWidgets('폴더가 없으면 [이어서]가 꺼져 있고 명령은 복사할 수 있다', (tester) async {
       final copied = <String>[];
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
         if (call.method == 'Clipboard.setData') copied.add((call.arguments as Map)['text'] as String);
@@ -94,7 +94,7 @@ void main() {
       });
       addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
       final c = await pumpWithGit(tester, sessions: [session('obsa1111')], tab: RightPanelTab.history);
-      c.onHistory = (_, _) async => [entry('sub1', resumable: false, cwd: r'C:\git\app\src')];
+      c.onHistory = (_, _) async => [entry('sub1', resumable: false, cwd: r'C:\git\app\gone')];
       await open(tester, 'obsa1111');
       await settle(tester);
 

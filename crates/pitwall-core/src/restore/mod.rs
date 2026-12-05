@@ -681,10 +681,10 @@ impl Restore {
                 {
                     return None;
                 }
-                let (root, project_id) =
-                    roots.iter().find(|(r, _)| paths::is_within_key(&cwd, r))?;
+                let (_, project_id) = roots.iter().find(|(r, _)| paths::is_within_key(&cwd, r))?;
+                // 루트·worktree 안이면 그 폴더 그대로 이어서 연다(orca). 폴더가 없으면 명령 복사만.
                 Some(HistoryEntry {
-                    resumable: &cwd == root,
+                    resumable: s.cwd.is_dir(),
                     project_id: project_id.clone(),
                     session_id: s.session_id,
                     cwd: s.cwd,
@@ -697,7 +697,7 @@ impl Restore {
             .collect())
     }
 
-    /// 세션 기록에서 [이어서 하기]: `cwd`(프로젝트 루트나 worktree)에서 `claude --resume <id>`를 owned로.
+    /// 세션 기록에서 [이어서 하기]: `cwd`(프로젝트 루트·worktree나 그 안 폴더)에서 `claude --resume <id>`를 owned로.
     /// 대화 기록의 폴더가 `cwd`와 같아야 한다. 블로킹. (DESIGN.md 6.1 `POST /api/history/:session_id/resume`)
     pub fn resume_history(
         &self,
@@ -721,17 +721,22 @@ impl Restore {
         if live_ids(&board).contains(session_id) {
             return Err(ResumeError::Running);
         }
+        // cwd를 담은 가장 깊은 루트·worktree의 프로젝트.
         let project_id = board
             .projects()
             .into_iter()
             .map(|p| p.project)
-            .find(|p| {
-                paths::compare_key(&p.path) == key
-                    || git::worktree_paths(&p.path)
-                        .iter()
-                        .any(|w| paths::compare_key(w) == key)
+            .filter_map(|p| {
+                let depth = roots_of(&p.path)
+                    .iter()
+                    .map(|r| paths::compare_key(r))
+                    .filter(|r| paths::is_within_key(&key, r))
+                    .map(|r| r.len())
+                    .max()?;
+                Some((depth, p.id))
             })
-            .map(|p| p.id)
+            .max_by_key(|(depth, _)| *depth)
+            .map(|(_, id)| id)
             .ok_or_else(|| ResumeError::UnknownWorktree(cwd.to_path_buf()))?;
         if !self.lock().in_flight.insert(session_id.to_owned()) {
             return Err(ResumeError::Running);
@@ -763,17 +768,16 @@ fn launch_resume(
     let project = project_id
         .and_then(|id| board.project(id))
         .ok_or(ResumeError::NotFound)?;
-    // 4.6 "임의 폴더 실행 방지": 프로젝트 루트나 그 worktree에서만 띄운다.
+    // 4.6 "임의 폴더 실행 방지": 프로젝트 루트·worktree나 그 안의 있는 폴더에서만 띄운다.
+    // 비교 키는 실제 경로(링크·`..` 풀림)라 밖으로 빠져나가지 못한다.
     let key = paths::compare_key(workspace);
-    let workspace = if paths::compare_key(&project.path) == key {
-        project.path.clone()
-    } else {
-        git::worktree_paths(&project.path)
-            .into_iter()
-            .find(|p| paths::compare_key(p) == key)
-            .map(|p| paths::normalize(&p))
-            .ok_or_else(|| ResumeError::UnknownWorktree(workspace.to_path_buf()))?
-    };
+    let inside = roots_of(&project.path)
+        .iter()
+        .any(|r| paths::is_within_key(&key, &paths::compare_key(r)));
+    if !inside || !workspace.is_dir() {
+        return Err(ResumeError::UnknownWorktree(workspace.to_path_buf()));
+    }
+    let workspace = paths::normalize(workspace);
     let args = vec!["--resume".to_owned(), session_id.to_owned()];
     // Windows `.cmd` 규칙(4.5): 형식 검사로 이미 막히지만 실행 인자 전체를 한 번 더 본다.
     if args.iter().any(|a| a.chars().any(is_cmd_special)) {
@@ -788,6 +792,13 @@ fn launch_resume(
         let _ = board.dismiss(session_id);
     }
     Ok(launcher.launch_in(workspace, args)?)
+}
+
+/// 프로젝트 루트와 그 worktree들.
+fn roots_of(project: &Path) -> Vec<PathBuf> {
+    let mut roots = vec![project.to_path_buf()];
+    roots.extend(git::worktree_paths(project));
+    roots
 }
 
 /// 이어 받은 세션에 원래 이름을 붙인다. 붙이지 못하면 그대로 둔다. 그룹은 이어 받지 않는다
