@@ -297,7 +297,7 @@ void main() {
     expect(c.focused, isNull);
   });
 
-  test('quickStart: 메인 폴더, 첫 지시 없음. 보내는 중엔 그 프로젝트를 다시 보내지 않고, 끝나면 크게 보기', () async {
+  test('quickStart: 새 worktree(브랜치는 서버가 서킷 이름), 첫 지시 없음. 보내는 중엔 그 프로젝트를 다시 보내지 않고, 끝나면 크게 보기', () async {
     final c = await connected();
     server.holdWrites = Completer<void>();
     server.onWrite = (m, p, b) => (status: 201, body: owned('tag-q', 'tag-q'));
@@ -308,7 +308,7 @@ void main() {
     server.holdWrites!.complete();
     await first;
     expect(server.writes.length, 1);
-    expect(server.writes.single.body, {'project_id': 'p1', 'location': 'main_folder'});
+    expect(server.writes.single.body, {'project_id': 'p1', 'location': 'new_worktree'});
     expect(c.isQuickStarting('p1'), isFalse);
     expect(c.focused?.key, 'tag-q');
   });
@@ -477,10 +477,10 @@ void main() {
     expect(c.sidebarError, contains('boom'));
   });
 
-  test('quickRequest: 메인 폴더, 브랜치·첫 지시 없음. 여러 번 눌러도 같다', () {
+  test('quickRequest: 새 worktree, 브랜치·첫 지시 없음(서버가 서킷 이름). 여러 번 눌러도 같다', () {
     final c = BoardController(loadRuntime: () => const RuntimeMissing());
     addTearDown(c.dispose);
-    const want = CreateSessionRequest(projectId: 'p1', location: LaunchLocation.mainFolder);
+    const want = CreateSessionRequest(projectId: 'p1', location: LaunchLocation.newWorktree);
     expect(c.quickRequest('p1'), want);
     expect(c.quickRequest('p1'), want);
   });
