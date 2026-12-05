@@ -119,4 +119,54 @@ void main() {
     await pumpPill(tester, Status.working);
     expect(RunSpinner.debugClockRunning, isFalse);
   });
+
+  group('창 상태 (#199)', () {
+    void setLife(WidgetTester tester, AppLifecycleState s) => tester.binding.handleAppLifecycleStateChanged(s);
+
+    testWidgets('포커스를 잃고(inactive) 3초가 지나면 멈추고, resumed면 다시 돈다', (tester) async {
+      addTearDown(() => setLife(tester, AppLifecycleState.resumed));
+      allowAnimations(tester);
+      await pumpPill(tester, Status.working);
+      expect(RunSpinner.inactiveGrace, const Duration(seconds: 3));
+      setLife(tester, AppLifecycleState.inactive);
+      await tester.pump(const Duration(seconds: 2));
+      expect(RunSpinner.debugClockRunning, isTrue, reason: '3초 전에는 돈다');
+      await tester.pump(const Duration(seconds: 2));
+      expect(RunSpinner.debugClockRunning, isFalse);
+      final frozen = turns(tester);
+      await tester.pump(const Duration(seconds: 1));
+      expect(turns(tester), frozen);
+      expect(tester.binding.hasScheduledFrame, isFalse, reason: '뒤에 있는 창이 프레임을 요청하지 않는다');
+
+      setLife(tester, AppLifecycleState.resumed);
+      expect(RunSpinner.debugClockRunning, isTrue);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(turns(tester), isNot(frozen));
+    });
+
+    testWidgets('숨김·최소화(hidden, paused)면 바로 멈춘다', (tester) async {
+      addTearDown(() => setLife(tester, AppLifecycleState.resumed));
+      allowAnimations(tester);
+      await pumpPill(tester, Status.working);
+      setLife(tester, AppLifecycleState.inactive);
+      setLife(tester, AppLifecycleState.hidden);
+      expect(RunSpinner.debugClockRunning, isFalse);
+      setLife(tester, AppLifecycleState.paused);
+      await tester.pump(const Duration(seconds: 1));
+      expect(RunSpinner.debugClockRunning, isFalse);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+    });
+
+    testWidgets('멈춘 채 고리가 다 사라졌다가 돌아와도 창이 활성이면 돈다', (tester) async {
+      addTearDown(() => setLife(tester, AppLifecycleState.resumed));
+      allowAnimations(tester);
+      await pumpPill(tester, Status.working);
+      setLife(tester, AppLifecycleState.hidden);
+      await tester.pumpWidget(const SizedBox());
+      setLife(tester, AppLifecycleState.resumed);
+      expect(RunSpinner.debugClockRunning, isFalse, reason: '고리가 없으면 돌지 않는다');
+      await pumpPill(tester, Status.working);
+      expect(RunSpinner.debugClockRunning, isTrue);
+    });
+  });
 }
