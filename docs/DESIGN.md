@@ -235,7 +235,6 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 - `request.created` `{ session_id, request_id, tool_name, summary }` (보드에서 답할 수 있는 것만)
 - `request.resolved` `{ session_id, request_id, resolution }`: `allow`, `deny`, `cleared`, `timed_out`
 - `memory.changed` `{ project_id, path }`. `path`가 비었으면 어떤 파일인지 모른다(감시 대기열이 넘침): 목록을 다시 읽는다.
-- `artifact.copied` `{ project_id, file, dir, dest, error? }` (`dir` = `build/libs`·`target`)
 - `jira.notice` `{ notice: { site_id, kind: "assigned"|"mentioned", issue_key, summary, actor, excerpt?, url, key, at?, status? } }`. `status` = `{ name, category }`, `excerpt`는 댓글 앞 80자(로그 금지)
 - `jira.unread` `{ count }`
 - `pty.output` `{ session_id, data(base64), reset?, sizes? }`. `sizes`는 attach·`reset` 때만. `reset: true`면 화면과 보관 출력을 지우고 `data`부터 그린다.
@@ -336,7 +335,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 - **M5.1+** 서버 자동 실행·종료(7.2), 알림, 펫.
 - **M6** 에이전트 작업 흐름: 화면 읽기 판정·다른 에이전트·모바일·원격 서버는 하지 않는다.
 - **M6.0** UI 개편: 설정 창, 인박스, 글꼴 Pretendard(KS X 1001 한글로 줄인 `Pitwall Sans`)·JetBrains Mono.
-- **M6.1** 작업 = worktree: 기본 위치 새 worktree, 정리(`git::remove_worktree`, force 없음, HEAD·기본 기준·`origin/develop`에 합쳐진 브랜치만 지움, 안에 링크·정션이 있거나 다 훑지 못하면 막고 정리 가능 목록에서 뺌, 목록은 항목 2만 개까지만 훑음, 만든 뒤 커밋 없는 브랜치(reflog 한 줄)는 목록에서 뺌), 빌드 결과(`.jar`·`.war`) 메인 복사(1초 확인, 한 방향, 메인 쪽 폴더가 링크면 안 씀).
+- **M6.1** 작업 = worktree: 기본 위치 새 worktree, 정리(`git::remove_worktree`, force 없음, HEAD·기본 기준·`origin/develop`에 합쳐진 브랜치만 지움, 안에 링크·정션이 있거나 다 훑지 못하면 막고 정리 가능 목록에서 뺌, 목록은 항목 2만 개까지만 훑음, 만든 뒤 커밋 없는 브랜치(reflog 한 줄)는 목록에서 뺌).
 - **M6.2** diff 리뷰 루프: 하지 않는다.
 - **M6.3** 세션 복원: [이어서 하기] = 같은 위치에서 `claude --resume <id>`, 크게 보기 [기록] 탭 맨 위 [끊김] 줄(같은 id 기록과 한 줄). 대상: `stopped`·`ended`가 아닌 기록과 이번 실행의 `failed` owned 중 `prompted`, 안전한 id(1~128자 `[A-Za-z0-9_-]`), 살아 있지 않음, 등록된 프로젝트. `.jsonl`은 있는지만 본다(못 읽으면 빼지 않음).
 - **M6.3-2** 세션 기록(예외 3): [기록] 탭. 최근 300개 `.jsonl`의 `cwd`·브랜치·제목·첫 프롬프트(앞 1 MiB·뒤 64 KiB), 등록된 프로젝트 안만. [이어서]는 그 `cwd`에서. 친 글이 없으면 슬래시 명령.
@@ -508,8 +507,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-05 | 새 기능은 앱 안 파일, 그 전은 GitHub | 접속 없음, 안 늘어남 |
 | 2026-12-05 | 메인 폴더 세션: 왼쪽 줄 집 아이콘, worktree 패널 맨 위 메인 폴더 줄(정리 없음, 모든 프로젝트 보기는 세션 있을 때만) | 세션이 어디에도 안 보였다 |
 | 2026-12-05 | 한 번 누르기 시작은 다시 새 worktree(브랜치는 서버가 서킷 이름), 메인 폴더 세션 이름도 서킷 | orca 방식(사용자 선택), 전엔 모두 `main` |
-| 2026-12-04 | 빌드 결과는 복사, junction 안 씀 | `worktree remove`가 메인 jar까지 지웠다 |
-| 2026-12-05 | 메인 쪽 대상 폴더가 링크·정션이면 복사하지 않음, `.git`은 처음 볼 때만 | 링크를 따라 메인 밖에 썼다 |
+| 2026-12-08 | 빌드 결과는 worktree에 그대로 두고 메인으로 옮기지 않는다 | 경량화, Orca처럼 각 worktree가 제 빌드를 가진다 |
 | 2026-12-04 | Ctrl+클릭 경로는 탐색기로 고르기만 | 터미널 출력은 믿을 수 없다 |
 | 2026-12-04 | "이전 대화 열기"는 id 없는 `--resume` | 대화 기록 내용을 읽지 않음 |
 | 2026-12-05 | #38 없앰, #39는 읽기 전용 PR·CI 칩만(`gh` 한 번) | Claude Code가 하는 일, 가벼움 우선 |

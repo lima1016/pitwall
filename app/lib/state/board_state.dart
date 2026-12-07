@@ -150,7 +150,6 @@ class BoardState {
       case IgnoredEvent() ||
           PtyOutputEvent() ||
           MemoryChanged() ||
-          ArtifactCopied() ||
           JiraNoticeEvent() ||
           JiraUnreadEvent() ||
           BoardSnapshotBegin() ||

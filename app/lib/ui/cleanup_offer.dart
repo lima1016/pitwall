@@ -1,6 +1,5 @@
 // 세션 알림 (DESIGN.md M6.1). 앱 알림 목록(#273)에 넣고, 말풍선으로 보인다(펫 위 또는 사이드바 아래).
-// - 세션이 끝날 때 worktree 정리 안내: "〈브랜치〉 worktree 정리 가능 [지우기] [나중에]". 누르거나 닫을 때까지 남는다.
-// - 빌드 결과 메인으로 복사: "〈파일〉 → 메인 〈폴더〉" (실패면 오류 한 줄). 잠깐 보이고 사라진다.
+// 세션이 끝날 때 worktree 정리 안내: "〈브랜치〉 worktree 정리 가능 [지우기] [나중에]". 누르거나 닫을 때까지 남는다.
 
 import 'package:material_ui/material_ui.dart';
 
@@ -21,9 +20,6 @@ class CleanupOfferListener extends StatefulWidget {
 class _CleanupOfferListenerState extends State<CleanupOfferListener> {
   /// 이미 띄운 안내. 같은 안내를 두 번 띄우지 않는다.
   CleanupOffer? _shown;
-
-  /// 이미 띄운 빌드 결과 복사 알림.
-  ArtifactNotice? _notice;
 
   @override
   void initState() {
@@ -51,13 +47,6 @@ class _CleanupOfferListenerState extends State<CleanupOfferListener> {
     final notices = NoticeScope.read(context);
     if (notices == null) return;
     final c = widget.controller;
-    final notice = c.artifactNotice;
-    if (notice != null && !identical(notice, _notice)) {
-      _notice = notice;
-      notices.show(
-        AppNotice(id: 'artifact', title: notice.message, tone: notice.failed ? NoticeTone.bad : NoticeTone.ok),
-      );
-    }
     final offer = c.cleanupOffer;
     if (offer == null || identical(offer, _shown)) return;
     _shown = offer;
