@@ -197,7 +197,7 @@ impl Accounts {
         lock(&self.list).push(account);
     }
 
-    fn contains(&self, id: Uuid) -> bool {
+    pub(crate) fn contains(&self, id: Uuid) -> bool {
         lock(&self.list).iter().any(|a| a.id == id)
     }
 
@@ -561,6 +561,8 @@ pub async fn remove(State(st): State<AppState>, Path(id): Path<String>) -> Respo
     lock(&accounts.status).remove(&id);
     accounts.bump(id);
     accounts.persist();
+    // 목록에서 뺀 뒤에 지운다: 돌고 있던 확인이 그 사이트 기록을 다시 쓰지 않는다.
+    super::jira::forget_site(&st, id).await;
     StatusCode::NO_CONTENT.into_response()
 }
 
