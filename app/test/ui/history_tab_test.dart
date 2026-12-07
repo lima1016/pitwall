@@ -9,6 +9,7 @@ import 'package:pitwall_app/state/board_controller.dart' show RightPanelTab;
 
 import '../widget_test.dart' show session;
 import 'focus_split_test.dart' show open;
+import 'language_test.dart' show expectClean;
 import 'right_panel_test.dart' show pumpWithGit, settle;
 
 const _ko = KoStrings();
@@ -29,23 +30,56 @@ Finder historyTab() => find.byKey(const ValueKey('right-panel-tab-history'));
 
 void main() {
   group('기록 탭', () {
-    testWidgets('이 worktree 범위로 읽고, 제목이 없으면 첫 프롬프트를 보인다. 범위를 바꾸면 다시 읽는다', (tester) async {
+    testWidgets('한 번 읽고 범위는 앱에서 거른다. 범위 이름은 브랜치·프로젝트 이름, 옆에 개수', (tester) async {
       final c = await pumpWithGit(tester, sessions: [session('obsa1111')], tab: RightPanelTab.history);
-      c.onHistory = (projectId, path) async => [entry('s1', title: '로그인 고치기'), entry('s2')];
+      c.onHistory = (projectId, path) async => [
+        entry('s1', title: '로그인 고치기'),
+        entry('s2'),
+        entry('s3', title: '하위 폴더', cwd: 'C:/git/app/sub'),
+        entry('s4', title: '다른 worktree', cwd: 'C:/git/app-login'),
+        HistoryEntry(sessionId: 's5', projectId: 'p2', cwd: r'C:\git\web', firstPrompt: 'web', resumable: true, title: '다른 프로젝트'),
+      ];
       await open(tester, 'obsa1111');
       await settle(tester);
 
-      expect(c.historyCalls.last, ('p1', r'C:\git\app'));
+      expect(c.historyCalls.toSet(), {(null, null)}, reason: '범위 없이 전체를 읽는다');
+      final calls = c.historyCalls.length;
+      Finder tab(String id) => find.byKey(ValueKey('history-scope-$id'));
+      expect(find.descendant(of: tab('worktree'), matching: find.text('feat/obsa1111')), findsOneWidget, reason: '지금 세션의 브랜치');
+      expect(find.descendant(of: tab('worktree'), matching: find.text('3')), findsOneWidget, reason: '하위 폴더 포함');
+      expect(find.descendant(of: tab('project'), matching: find.text('app')), findsOneWidget, reason: '프로젝트 이름');
+      expect(find.descendant(of: tab('project'), matching: find.text('4')), findsOneWidget);
+      expect(find.descendant(of: tab('all'), matching: find.text(_ko.historyScopeAll)), findsOneWidget);
+      expect(find.descendant(of: tab('all'), matching: find.text('5')), findsOneWidget);
+      expect(find.text(_ko.historyScopeWorktree), findsNothing, reason: '"이 worktree" 말은 쓰지 않는다');
+
       expect(find.text('로그인 고치기'), findsOneWidget);
-      expect(find.text('prompt of s2'), findsOneWidget);
+      expect(find.text('prompt of s2'), findsOneWidget, reason: '제목이 없으면 첫 프롬프트');
+      expect(find.text('하위 폴더'), findsOneWidget);
+      expect(find.text('다른 worktree'), findsNothing);
 
-      await tester.tap(find.byKey(const ValueKey('history-scope-project')));
+      await tester.tap(tab('project'));
       await settle(tester);
-      expect(c.historyCalls.last, ('p1', null));
+      expect(find.text('다른 worktree'), findsOneWidget);
+      expect(find.text('다른 프로젝트'), findsNothing);
 
-      await tester.tap(find.byKey(const ValueKey('history-scope-all')));
+      await tester.tap(tab('all'));
       await settle(tester);
-      expect(c.historyCalls.last, (null, null));
+      expect(find.text('다른 프로젝트'), findsOneWidget);
+      expect(c.historyCalls.length, calls, reason: '범위를 바꿔도 다시 읽지 않는다');
+    });
+
+    testWidgets('브랜치 이름이 길어도 넘치지 않고 말줄임, 전체 이름은 툴팁', (tester) async {
+      final long = 'feat/${'a-very-long-branch-name-' * 5}';
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111', branch: long)], tab: RightPanelTab.history, size: const Size(1400, 700));
+      c.onHistory = (_, _) async => [entry('s1')];
+      await open(tester, 'obsa1111', name: long);
+      await settle(tester);
+      final tab = find.byKey(const ValueKey('history-scope-worktree'));
+      expect(find.ancestor(of: tab, matching: find.byWidgetPredicate((w) => w is Tooltip && w.message == long)), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const ValueKey('history-scope-all')), matching: find.text(_ko.historyScopeAll)), findsOneWidget,
+          reason: '전체는 줄지 않고 보인다');
+      expectClean(tester);
     });
 
     testWidgets('펼치면 제목이 없어도 첫 프롬프트를 다 보인다', (tester) async {

@@ -1,14 +1,15 @@
 // 크게 보기 오른쪽 패널의 [기록] 탭 (DESIGN.md M6.3-2, Orca "Agent Session History"식).
 //
 // pitwall 밖에서 시작한 것까지 등록된 프로젝트 안의 Claude 대화를 최근 순으로 보인다.
-// 범위: 이 worktree / 프로젝트 / 전체. 검색은 받은 목록을 앱에서 거른다(서버를 다시 부르지 않는다).
+// 범위: 지금 세션의 브랜치 / 프로젝트 / 전체. 전체를 한 번 읽고 범위·검색은 앱에서 거른다
+// (서버도 같은 파일을 훑은 뒤 거르므로 결과가 같고, 범위마다 개수를 보일 수 있다).
 // 줄을 누르면 펼쳐서 폴더·첫 프롬프트와 [이어서] · [id 복사] · [명령 복사].
 // [이어서]는 사용자가 누를 때만 서버를 부른다. 목록은 탭을 열 때, 범위를 바꿀 때, [새로고침]을 누를 때 읽는다.
 
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
-import '../api/launch_types.dart' show pathKey;
+import '../api/launch_types.dart' show lastSegment, pathKey;
 import '../api/restore_types.dart';
 import '../api/types.dart';
 import '../i18n/strings.dart';
@@ -50,8 +51,8 @@ class _HistoryTabState extends State<HistoryTab> {
   bool _loading = false;
   int _gen = 0;
 
-  /// 마지막으로 읽은 요청 (범위, 프로젝트, 폴더). 같으면 다시 읽지 않는다.
-  (HistoryScope, String?, String?)? _readFor;
+  /// 한 번 읽었다. [새로고침]을 누를 때만 다시 읽는다.
+  bool _read = false;
 
   final _search = TextEditingController();
   String _query = '';
@@ -86,11 +87,7 @@ class _HistoryTabState extends State<HistoryTab> {
   @override
   void didUpdateWidget(HistoryTab old) {
     super.didUpdateWidget(old);
-    if (old.reload != widget.reload) {
-      _load(force: true);
-    } else {
-      _load();
-    }
+    if (old.reload != widget.reload) _load(force: true);
   }
 
   @override
@@ -99,28 +96,16 @@ class _HistoryTabState extends State<HistoryTab> {
     super.dispose();
   }
 
-  (HistoryScope, String?, String?) _request() {
-    final scope = _scope;
-    return (
-      scope,
-      scope == HistoryScope.all ? null : widget.projectId,
-      scope == HistoryScope.worktree ? widget.session?.workspace : null,
-    );
-  }
-
   Future<void> _load({bool force = false}) async {
-    final req = _request();
-    final same = _readFor != null && _readFor!.$1 == req.$1 && _readFor!.$2 == req.$2 &&
-        pathKey(_readFor!.$3 ?? '') == pathKey(req.$3 ?? '');
-    if (same && !force) return;
-    _readFor = req;
+    if (_read && !force) return;
+    _read = true;
     final gen = ++_gen;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final list = await c.fetchHistory(projectId: req.$2, path: req.$3);
+      final list = await c.fetchHistory();
       if (!mounted || gen != _gen) return;
       setState(() {
         _entries = list;
@@ -136,17 +121,47 @@ class _HistoryTabState extends State<HistoryTab> {
     }
   }
 
-  void _pickScope(HistoryScope s) {
-    setState(() => _picked = s);
-    _load();
+  /// 그 범위에 드는 기록. 브랜치 범위는 세션 작업 위치 안(하위 폴더 포함).
+  bool _inScope(HistoryEntry e, HistoryScope s) {
+    switch (s) {
+      case HistoryScope.all:
+        return true;
+      case HistoryScope.project:
+        return e.projectId == widget.projectId;
+      case HistoryScope.worktree:
+        final ws = widget.session?.workspace;
+        if (ws == null || e.projectId != widget.projectId) return false;
+        final cwd = pathKey(e.cwd), root = pathKey(ws);
+        return cwd == root || cwd.startsWith('$root/');
+    }
   }
+
+  /// 범위 이름: 지금 세션의 브랜치(없으면 폴더 이름) · 프로젝트 이름 · 전체.
+  String _scopeLabel(HistoryScope s) {
+    switch (s) {
+      case HistoryScope.worktree:
+        final session = widget.session;
+        return session?.branch ?? (session == null ? L.historyScopeWorktree : lastSegment(session.workspace));
+      case HistoryScope.project:
+        for (final pr in c.board.projects) {
+          if (pr.id == widget.projectId) return pr.name;
+        }
+        return L.historyScopeProject;
+      case HistoryScope.all:
+        return L.historyScopeAll;
+    }
+  }
+
+  void _pickScope(HistoryScope s) => setState(() => _picked = s);
 
   List<HistoryEntry> get _shown {
     final q = _query.trim().toLowerCase();
-    if (q.isEmpty) return _entries;
+    final scope = _scope;
     return [
       for (final e in _entries)
-        if ([e.title ?? '', e.firstPrompt, e.branch ?? '', e.cwd].any((t) => t.toLowerCase().contains(q))) e,
+        if (_inScope(e, scope) &&
+            (q.isEmpty || [e.title ?? '', e.firstPrompt, e.branch ?? '', e.cwd].any((t) => t.toLowerCase().contains(q))))
+          e,
     ];
   }
 
@@ -176,40 +191,17 @@ class _HistoryTabState extends State<HistoryTab> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        // 범위: 글자 탭 + 밑줄(패널 위 탭과 같은 결). 이름이 길면 말줄임, 전체 이름은 툴팁.
         Padding(
-          padding: const EdgeInsets.fromLTRB(S.s2, S.s2, S.s2, S.s1 + 2),
+          padding: const EdgeInsets.fromLTRB(S.s3, S.s2 + 2, S.s2, 0),
           child: Row(
             children: [
-              Flexible(
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Segmented<HistoryScope>(
-                      keyPrefix: 'history-scope',
-                      value: _scope,
-                      onChanged: _pickScope,
-                      options: [
-                        for (final s in scopes)
-                          SegmentOption(
-                            s,
-                            switch (s) {
-                              HistoryScope.worktree => L.historyScopeWorktree,
-                              HistoryScope.project => L.historyScopeProject,
-                              HistoryScope.all => L.historyScopeAll,
-                            },
-                            id: s.name,
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
+              for (final sc in scopes) _scopeTab(context, sc),
               if (_loading) ...[const SizedBox(width: S.s1), RunSpinner(color: p.muted)],
             ],
           ),
         ),
+        Container(height: 1, color: p.lineSoft, margin: const EdgeInsets.only(bottom: S.s2)),
         _searchField(context),
         if (_error case final err?)
           _line(context, err, p.bad)
@@ -223,6 +215,60 @@ class _HistoryTabState extends State<HistoryTab> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _scopeTab(BuildContext context, HistoryScope sc) {
+    final p = context.pal;
+    final on = sc == _scope;
+    final label = _scopeLabel(sc);
+    final icon = switch (sc) {
+      HistoryScope.worktree => Icons.call_split,
+      HistoryScope.project => Icons.folder_outlined,
+      HistoryScope.all => Icons.apps,
+    };
+    final n = _entries.where((e) => _inScope(e, sc)).length;
+    // 남는 폭은 브랜치 칸이 쓴다. 프로젝트 이름은 120까지, 전체는 줄이지 않는다. 잘리면 전체 이름은 툴팁.
+    final Widget Function(Widget) fit = switch (sc) {
+      HistoryScope.worktree => (w) => Flexible(child: w),
+      HistoryScope.project => (w) => ConstrainedBox(constraints: const BoxConstraints(maxWidth: 140), child: w),
+      HistoryScope.all => (w) => w,
+    };
+    return fit(
+      Padding(
+        padding: const EdgeInsets.only(right: S.s3),
+        child: Tooltip(
+          message: label,
+          waitDuration: const Duration(milliseconds: 500),
+          child: InkWell(
+            key: ValueKey('history-scope-${sc.name}'),
+            onTap: () => _pickScope(sc),
+            child: Container(
+              padding: const EdgeInsets.only(bottom: 5),
+              decoration: BoxDecoration(
+                border: Border(bottom: BorderSide(color: on ? p.accent : const Color(0x00000000), width: 2)),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon, size: 13, color: on ? p.accent : p.faint),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: F.text(size: 12, weight: on ? 590 : 450, color: on ? p.fg : p.muted),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Text('$n', style: F.text(size: 11, color: on ? p.accent : p.faint)),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 
