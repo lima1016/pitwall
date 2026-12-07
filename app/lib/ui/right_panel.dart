@@ -23,6 +23,7 @@ import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
 import '../state/memory_editor.dart' show describeApiError;
+import '../state/notices.dart';
 import '../state/worktree_reload.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
@@ -187,10 +188,6 @@ class _RightPanelState extends State<RightPanel> {
   /// [기록] 탭을 한 번이라도 그렸다.
   bool _historyOpened = false;
 
-  /// 합치기·정리 결과 한 줄 (DESIGN.md M6.1). [_opFailed]면 오류 색.
-  String? _opMessage;
-  bool _opFailed = false;
-
   /// 합치기·정리 중인 worktree 경로 키. 그 카드 버튼을 끈다.
   final _working = <String>{};
 
@@ -258,7 +255,6 @@ class _RightPanelState extends State<RightPanel> {
       _errors = const {};
       _startError = null;
       _readKey = null;
-      _opMessage = null;
       _cleanables = const {};
       _blocked = const {};
       _reloadTimer?.cancel();
@@ -400,7 +396,7 @@ class _RightPanelState extends State<RightPanel> {
     }
   }
 
-  /// [정리]: 확인 창 → 요청 1건 → 결과 한 줄 → git 요약 다시 읽기.
+  /// [정리]: 확인 창 → 요청 1건 → 결과 말풍선 → git 요약 다시 읽기.
   /// 확인 창에서 누르지 않으면 아무것도 보내지 않는다.
   Future<void> _op(
     Worktree w, {
@@ -414,10 +410,7 @@ class _RightPanelState extends State<RightPanel> {
     if (_working.contains(k)) return;
     final ok = await showConfirm(context, title: title, body: body, confirmLabel: confirmLabel, danger: danger);
     if (!ok || !mounted) return;
-    setState(() {
-      _working.add(k);
-      _opMessage = null;
-    });
+    setState(() => _working.add(k));
     String? message;
     var failed = false;
     try {
@@ -427,12 +420,17 @@ class _RightPanelState extends State<RightPanel> {
       message = L.rpOpFailed(c.errorText(e));
     }
     if (!mounted) return;
-    setState(() {
-      _working.remove(k);
-      _opMessage = message;
-      _opFailed = failed;
-    });
+    setState(() => _working.remove(k));
+    if (message != null) _notifyOp(message, failed: failed);
     await _load();
+  }
+
+  /// 정리 결과·오류는 펫 말풍선으로 (목록 위에 줄을 끼우면 목록이 밀린다, 2026-12-07).
+  /// 같은 id라 새 결과가 앞 결과를 바꾼다.
+  void _notifyOp(String message, {bool failed = false}) {
+    NoticeScope.read(context)?.show(
+      AppNotice(id: 'worktree-op', title: message, tone: failed ? NoticeTone.bad : NoticeTone.ok),
+    );
   }
 
   Future<void> _cleanup(ProjectSummary pr, Worktree w) => _op(
@@ -465,7 +463,7 @@ class _RightPanelState extends State<RightPanel> {
     ];
   }
 
-  /// [모두 정리]: 확인 창 → 정리 API를 프로젝트·경로마다 차례로 → 결과 한 줄 → 다시 읽기.
+  /// [모두 정리]: 확인 창 → 정리 API를 프로젝트·경로마다 차례로 → 결과 말풍선 → 다시 읽기.
   /// 일괄 API는 없다: 서버가 경로마다 다시 검사한다.
   Future<void> _cleanupAll() async {
     final paths = _allCleanable();
@@ -488,7 +486,6 @@ class _RightPanelState extends State<RightPanel> {
     setState(() {
       _cleaningAll = true;
       _cleaningPaths = {for (final (_, path) in paths) pathKey(path)};
-      _opMessage = null;
     });
     var done = 0;
     String? firstError;
@@ -511,9 +508,8 @@ class _RightPanelState extends State<RightPanel> {
     setState(() {
       _cleaningAll = false;
       _cleaningPaths = const {};
-      _opMessage = failed == 0 ? L.rpCleanedAll(done) : L.rpCleanedSome(done, failed, firstError ?? '');
-      _opFailed = failed > 0;
     });
+    _notifyOp(failed == 0 ? L.rpCleanedAll(done) : L.rpCleanedSome(done, failed, firstError ?? ''), failed: failed > 0);
     await _load();
   }
 
@@ -867,7 +863,7 @@ class _RightPanelState extends State<RightPanel> {
     );
   }
 
-  /// 목록 위: 시작·정리 결과 한 줄, [모두 정리](모든 프로젝트 보기는 정리 가능 합계도).
+  /// 목록 위: 시작 오류 한 줄, [모두 정리](모든 프로젝트 보기는 정리 가능 합계도).
   /// 맨 위에 둬야 worktree가 많아도 버튼이 아래로 밀려나지 않는다 (2026-12-07).
   /// [cleanup]: 한 프로젝트 보기에서 git 저장소일 때만 버튼을 둔다.
   List<Widget> _top(BuildContext context, {bool cleanup = false}) {
@@ -875,8 +871,6 @@ class _RightPanelState extends State<RightPanel> {
     final cleanable = _allCleanable();
     return [
       if (_startError case final e?) _line(context, e, p.bad),
-      if (_opMessage case final m?)
-        KeyedSubtree(key: const ValueKey('wt-op-message'), child: _line(context, m, _opFailed ? p.bad : p.fg2)),
       // 한 프로젝트 보기는 개수를 정리 가능 묶음 머리줄이 보여 주므로 버튼만.
       if (widget.allProjects || cleanup)
         Padding(
@@ -953,10 +947,7 @@ class _RightPanelState extends State<RightPanel> {
       blocked: main ? null : _blocked[pr.id]?[k],
       onStart: () => _start(pr, w, main: main),
       onCleanup: () => _cleanup(pr, w),
-      onError: (m) => setState(() {
-        _opMessage = m;
-        _opFailed = true;
-      }),
+      onError: (m) => _notifyOp(m, failed: true),
       ),
     );
   }
