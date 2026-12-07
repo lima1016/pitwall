@@ -85,7 +85,7 @@ M6.3·M6.9가 쓰는 위치:
 - 서버 대기 `permission::WAIT_TIMEOUT` 50초. 결정이 있으면 200 + 출력 JSON, 없으면 204. `pitwall hook`은 HTTP 타임아웃 55초, 200이고 올바른 결정일 때만 `hookEventName`·`decision.behavior`·`decision.message`로 다시 만들어 쓴다.
 - 세션의 `pending` 하나가 기준. 터미널 응답·중지·종료·새 권한 요청, 같은 세션의 `UserPromptSubmit`·`Stop`, 권한을 건 에이전트와 `agent_id`가 같은(둘 다 없음 포함) `PreToolUse`·`PostToolUse`이면 정리되고 hook은 결정 없이 끝난다. 다른 에이전트의 도구 이벤트는 대기를 건드리지 않는다(`PermissionRequest`에는 `tool_use_id`가 없다).
 - 타임아웃·hook 끊김: `needs_permission`은 두고 `request_id`만 비운다(터미널에서 답함).
-- **보드가 없을 때**: `/ws` 클라이언트가 없으면 바로 204. 대기 중 마지막 `/ws`가 끊기면 모두 만료(`timed_out`, 204).
+- **보드가 없을 때**: 앱 `/ws` 연결이 없으면 바로 204. 대기 중 마지막 앱 연결이 끊기면 모두 만료(`timed_out`, 204). CLI는 `x-pitwall-client: cli` 헤더로 붙고 세지 않는다(답할 수 없다).
 - 없거나 정리된 요청에 답하면 404. 결정은 한 번만. "항상 허용" 저장 없음.
 
 ### 4.5 owned 세션 (PTY)

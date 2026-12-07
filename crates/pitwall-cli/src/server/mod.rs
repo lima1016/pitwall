@@ -98,7 +98,7 @@ pub struct AppState {
     pub jira: Arc<jira::JiraNotify>,
     /// Jira 작업 공간 API (DESIGN.md M6.5-J2). 테스트 빌드 기본값은 외부 요청 없음.
     pub jira_ws: Arc<jira_workspace::JiraWorkspace>,
-    /// 지금 붙어 있는 `/ws` 연결 수. Jira 알림은 0이면 묻지 않는다.
+    /// 지금 붙어 있는 앱(`/ws`, CLI 제외) 연결 수. 0이면 권한 요청은 기다리지 않고 Jira 알림은 묻지 않는다.
     pub ws_clients: Arc<std::sync::atomic::AtomicUsize>,
     /// git 패널 요약 캐시 (#199). worktree를 만들거나 지우면 비운다.
     pub git_cache: Arc<git_cache::GitCache>,
@@ -1983,6 +1983,70 @@ mod tests {
             .unwrap();
         assert_eq!(s, StatusCode::NO_CONTENT);
         assert!(body.is_empty(), "{body}");
+    }
+
+    /// `pitwall tail`·`wait`처럼 CLI라고 밝힌 `/ws` 연결.
+    async fn connect_ws_as_cli(port: u16) -> Ws {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        let mut request = format!("ws://127.0.0.1:{port}/ws")
+            .into_client_request()
+            .unwrap();
+        request.headers_mut().insert(
+            header::SEC_WEBSOCKET_PROTOCOL,
+            format!("pitwall, {TOKEN}").parse().unwrap(),
+        );
+        request
+            .headers_mut()
+            .insert(auth::CLIENT_HEADER, auth::CLI_CLIENT.parse().unwrap());
+        tokio_tungstenite::connect_async(request).await.unwrap().0
+    }
+
+    /// CLI 연결만 있으면 권한에 답할 앱이 없다: 기다리지 않고 바로 204 (터미널이 묻는다).
+    #[tokio::test]
+    async fn permission_with_only_a_cli_connection_returns_204_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, port) = serve_on_random_port(dir.path()).await;
+        let mut cli = connect_ws_as_cli(port).await;
+        // 스냅샷을 받았으면 서버는 이미 연결을 셌다(셌다면).
+        read_snapshot(&mut cli).await;
+        st.port = 7311;
+        let (s, _, body) = tokio::time::timeout(
+            Duration::from_secs(5),
+            send(&st, permission_hook("s1", dir.path())),
+        )
+        .await
+        .expect("CLI만 붙어 있으면 50초를 기다리지 않는다");
+        assert_eq!(s, StatusCode::NO_CONTENT);
+        assert!(body.is_empty(), "{body}");
+        drop(cli);
+    }
+
+    /// CLI 연결이 남아 있어도 마지막 앱 연결이 끊기면 기다리던 hook은 결정 없이 끝난다.
+    #[tokio::test]
+    async fn last_app_disconnect_ends_waiting_permission_even_with_cli_connected() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, port) = serve_on_random_port(dir.path()).await;
+        let mut cli = connect_ws_as_cli(port).await;
+        read_snapshot(&mut cli).await;
+        let app = connect_ws(port).await;
+        wait_for_ws_clients(&st, 1).await;
+        st.port = 7311;
+        let hook = tokio::spawn({
+            let st = st.clone();
+            let r = permission_hook("s1", dir.path());
+            async move { send(&st, r).await }
+        });
+        // 앱이 있으면 기다린다.
+        pending_request_id(&st, "s1").await;
+        assert!(!hook.is_finished());
+        drop(app);
+        let (s, _, body) = tokio::time::timeout(Duration::from_secs(5), hook)
+            .await
+            .expect("앱이 끊기면 CLI가 남아 있어도 50초를 기다리지 않는다")
+            .unwrap();
+        assert_eq!(s, StatusCode::NO_CONTENT);
+        assert!(body.is_empty(), "{body}");
+        drop(cli);
     }
 
     #[test]

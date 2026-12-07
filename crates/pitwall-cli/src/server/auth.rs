@@ -11,6 +11,11 @@ use super::AppState;
 /// (예전 브라우저 UI가 쓰던 방식. 앱과 CLI는 `Authorization: Bearer`).
 pub const WS_PROTOCOL: &str = "pitwall";
 
+/// `/ws` 연결이 CLI(`pitwall tail`·`wait`·`spawn`·`send`)임을 밝히는 헤더와 값 (DESIGN.md 4.4).
+/// CLI는 권한에 답하지 못하므로 답할 UI로 세지 않는다. 보안 경계가 아니다(토큰은 어느 클라이언트나 갖는다).
+pub const CLIENT_HEADER: &str = "x-pitwall-client";
+pub const CLI_CLIENT: &str = "cli";
+
 pub async fn guard(State(st): State<AppState>, req: Request, next: Next) -> Response {
     let headers = req.headers();
     let expected_host = format!("127.0.0.1:{}", st.port);

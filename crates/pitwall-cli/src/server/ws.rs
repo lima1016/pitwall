@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use axum::extract::State;
 use axum::extract::ws::{Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
+use axum::http::HeaderMap;
 use axum::response::Response;
 use base64::Engine;
 use pitwall_core::events::BoardEvent;
@@ -23,7 +24,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::AppState;
-use super::auth::WS_PROTOCOL;
+use super::auth::{CLI_CLIENT, CLIENT_HEADER, WS_PROTOCOL};
 
 /// attach한 터미널 출력이 소켓으로 나가기 전에 쌓이는 메시지 수. 전달 작업이 큐가 찬 동안 출력을 모으므로
 /// 작게 둔다: 메시지 하나가 그려 둔 화면(최대 1 MiB 남짓)만큼 클 수 있고, 큐에 오래 머문 출력은 밀림 판단(`reset`)에 늦게 잡힌다.
@@ -146,11 +147,23 @@ async fn relay(mut rx: broadcast::Receiver<BoardEvent>, tx: broadcast::Sender<Fe
     }
 }
 
-pub async fn handler(State(st): State<AppState>, ws: WebSocketUpgrade) -> Response {
+pub async fn handler(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> Response {
+    let ui = !is_cli(&headers);
     ws.protocols([WS_PROTOCOL])
         .max_message_size(MAX_CLIENT_MESSAGE)
         .max_frame_size(MAX_CLIENT_MESSAGE)
-        .on_upgrade(move |socket| run(socket, st))
+        .on_upgrade(move |socket| run(socket, st, ui))
+}
+
+/// CLI라고 밝힌 연결인지. 권한에 답할 수 없어 답할 UI로 세지 않는다 (DESIGN.md 4.4).
+fn is_cli(headers: &HeaderMap) -> bool {
+    headers
+        .get(CLIENT_HEADER)
+        .is_some_and(|v| v.as_bytes() == CLI_CLIENT.as_bytes())
 }
 
 /// 보드 스냅샷 앞뒤 틀 (DESIGN.md 6.2). 클라이언트는 그 사이의 `session.upserted`를 모았다가
@@ -335,7 +348,8 @@ fn set_id(tx: &watch::Sender<String>, id: &str) {
     });
 }
 
-/// `/ws` 연결 수를 센다(Jira 알림 폴러, 권한 대기가 본다). 연결이 끝나면 줄인다.
+/// 권한에 답할 수 있는 `/ws` 연결(앱) 수를 센다(Jira 알림 폴러, 권한 대기가 본다). CLI 연결은 세지 않는다.
+/// 연결이 끝나면 줄인다.
 /// 마지막 연결이 끝나면 보드에서 답을 기다리던 권한 요청을 결정 없이 만료시킨다 (DESIGN.md 4.4).
 struct ClientCount {
     count: Arc<AtomicUsize>,
@@ -360,8 +374,8 @@ impl Drop for ClientCount {
     }
 }
 
-async fn run(mut socket: WebSocket, st: AppState) {
-    let _count = ClientCount::new(&st);
+async fn run(mut socket: WebSocket, st: AppState, ui: bool) {
+    let _count = ui.then(|| ClientCount::new(&st));
     // 구독을 먼저 해야 스냅샷과 그 사이의 변경을 놓치지 않는다.
     let mut rx = st.ws_feed.subscribe(&st.board);
     if !send_snapshot(&mut socket, &st).await {

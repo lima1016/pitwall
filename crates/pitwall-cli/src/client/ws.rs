@@ -13,6 +13,7 @@ use tungstenite::{Error, Message, WebSocket};
 
 use super::http::{Conn, auth_failed, not_running};
 use super::{CliError, CliResult, Exit};
+use crate::server::auth::{CLI_CLIENT, CLIENT_HEADER};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -52,6 +53,10 @@ impl Ws {
         let mut bearer = HeaderValue::from_str(&conn.bearer()).map_err(|_| internal())?;
         bearer.set_sensitive(true);
         request.headers_mut().insert(AUTHORIZATION, bearer);
+        // 권한에 답하지 못하는 클라이언트라고 밝힌다: 서버가 답할 UI로 세지 않는다 (DESIGN.md 4.4).
+        request
+            .headers_mut()
+            .insert(CLIENT_HEADER, HeaderValue::from_static(CLI_CLIENT));
         match tungstenite::client(request, stream) {
             Ok((socket, _)) => Ok(Ws { socket }),
             Err(HandshakeError::Failure(Error::Http(resp)))

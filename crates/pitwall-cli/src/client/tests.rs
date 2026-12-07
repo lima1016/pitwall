@@ -565,3 +565,17 @@ fn send_refuses_a_session_waiting_for_a_permission_answer_without_force() {
     // 사람이 직접 판단해 --force를 붙이면 보낸다.
     assert_eq!(ok(ctx, &["send", &tag, "echo", "--force"]), "");
 }
+
+/// CLI의 `/ws` 연결은 권한에 답할 수 없다: 답할 UI(앱) 수에 들지 않는다 (DESIGN.md 4.4).
+/// 들면 앱을 닫고 `pitwall tail`만 켜 둔 동안 권한 요청이 50초씩 헛되이 기다린다.
+#[test]
+fn cli_websocket_is_not_counted_as_a_ui_client() {
+    use std::sync::atomic::Ordering;
+    let server = Server::start();
+    let conn = super::http::Conn::load(&server.ctx.runtime_path).unwrap();
+    let mut ws = super::ws::Ws::connect(&conn).unwrap();
+    // Pong이 왔으면 서버는 이 연결을 이미 다루고 있다.
+    ws.sync(|_| {}).unwrap();
+    assert_eq!(server.st.ws_clients.load(Ordering::SeqCst), 0);
+    ws.close();
+}
