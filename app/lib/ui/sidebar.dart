@@ -419,15 +419,7 @@ class _SidebarState extends State<Sidebar> {
         ],
       ),
       // 대기는 점 대신 줄 오른쪽 배지로 (8.1 "사이드바 개편").
-      dots: [
-        for (final d in dots)
-          if (!(d.kind.status?.isWaiting ?? false)) d,
-      ],
-      waitingBadge: true,
-      waitingLabel: [
-        for (final d in dots)
-          if (d.kind.status?.isWaiting ?? false) '${d.kind.label}: ${d.count}',
-      ].join(', '),
+      // 상태 점·대기 배지는 두지 않는다: 왼쪽 아래 합계 줄과 세션 줄이 같은 것을 보인다. 개수는 툴팁에.
       tooltip: dotsTitle(dots),
       onTap: () {
         tree.expand(pr.id);
@@ -980,13 +972,10 @@ class _ProjectRow extends StatefulWidget {
     this.icon,
     this.leading,
     this.emphasized = false,
-    this.dots = const [],
     this.tooltip,
     this.onQuickStart,
     this.quickStarting = false,
     this.menu,
-    this.waitingBadge = false,
-    this.waitingLabel = '',
   });
 
   final String id;
@@ -1002,7 +991,6 @@ class _ProjectRow extends StatefulWidget {
   final int waiting;
   final bool selected;
   final VoidCallback onTap;
-  final List<StatusDot> dots;
   final String? tooltip;
 
   /// 있으면 호버/포커스 때 [▶]와 [⋯]를 보인다 (개별 프로젝트 줄만).
@@ -1010,11 +998,6 @@ class _ProjectRow extends StatefulWidget {
   final bool quickStarting;
   final List<_MenuEntry>? menu;
 
-  /// 대기 세션이 있으면 줄 오른쪽에 대기 수 배지 (개별 프로젝트 줄).
-  final bool waitingBadge;
-
-  /// 대기 배지의 접근성 라벨 (종류별 "승인 대기: N, 입력 대기: N"). 숫자만 읽히지 않게.
-  final String waitingLabel;
 
   @override
   State<_ProjectRow> createState() => _ProjectRowState();
@@ -1054,38 +1037,19 @@ class _ProjectRowState extends State<_ProjectRow> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: F.text(
-                size: widget.waitingBadge ? 13.5 : 13,
+                size: widget.menu != null ? 13.5 : 13,
                 weight: widget.selected || widget.emphasized ? 590 : 400,
                 color: widget.selected || widget.emphasized ? p.fg : p.fg2,
               ),
             ),
           ),
-          // M6.0: 상태 점만 (개수 숫자·살아 있는 수 배지·대기 배지 없음, 개수는 툴팁과 접근성 라벨).
-          // "전체 세션"·"미분류"는 점 대신 살아 있는 수를 흐리게, 0이면 그리지 않는다.
+          // 프로젝트 줄은 오른쪽에 아무것도 없다(개수는 툴팁과 접근성 라벨, 2026-12-07).
+          // "전체 세션"·"미분류"는 살아 있는 수를 흐리게, 0이면 그리지 않는다.
           AnimatedOpacity(
             key: ValueKey('dots-${widget.id}'),
             opacity: active ? 0 : 1,
             duration: const Duration(milliseconds: 120),
-            child: widget.dots.isNotEmpty || (widget.waitingBadge && widget.waiting > 0)
-                ? Padding(
-                    padding: const EdgeInsets.only(right: 2),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (widget.dots.isNotEmpty) _Dots(projectId: widget.id, dots: widget.dots),
-                        if (widget.waitingBadge && widget.waiting > 0) ...[
-                          if (widget.dots.isNotEmpty) const SizedBox(width: 6),
-                          Semantics(
-                            key: ValueKey('waiting-${widget.id}'),
-                            label: widget.waitingLabel,
-                            excludeSemantics: true,
-                            child: _WaitingBadge(count: widget.waiting),
-                          ),
-                        ],
-                      ],
-                    ),
-                  )
-                : widget.menu == null && widget.live > 0
+            child: widget.menu == null && widget.live > 0
                 ? Text(
                     '${widget.live}',
                     style: F
@@ -1264,66 +1228,6 @@ class _RowIconButton extends StatelessWidget {
   }
 }
 
-/// 대기 수 배지: 옅은 `hotBg` 바탕에 `hot` 글자 (목업 A의 옅은 색).
-class _WaitingBadge extends StatelessWidget {
-  const _WaitingBadge({required this.count});
-  final int count;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.pal;
-    return Container(
-      constraints: const BoxConstraints(minWidth: 18),
-      height: 18,
-      padding: const EdgeInsets.symmetric(horizontal: 5),
-      alignment: Alignment.center,
-      decoration: BoxDecoration(color: p.hotBg, borderRadius: BorderRadius.circular(R.pill)),
-      child: Text(
-        '$count',
-        style: F
-            .text(size: 10.5, weight: 590, color: p.hot)
-            .copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
-      ),
-    );
-  }
-}
-
-/// 상태 종류별 점 하나씩 (M6.0: 숫자 없음). 대기 점은 옅은 hot 고리. 개수는 접근성 라벨(과 줄 툴팁)에 남는다.
-class _Dots extends StatelessWidget {
-  const _Dots({required this.projectId, required this.dots});
-  final String projectId;
-  final List<StatusDot> dots;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.pal;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (var i = 0; i < dots.length; i++) ...[
-          if (i > 0) const SizedBox(width: 4),
-          Semantics(
-            key: ValueKey('dot-$projectId-${dots[i].kind.name}'),
-            label: '${dots[i].kind.label}: ${dots[i].count}',
-            excludeSemantics: true,
-            child: Container(
-              width: 6,
-              height: 6,
-              margin: const EdgeInsets.symmetric(horizontal: 1),
-              decoration: BoxDecoration(
-                color: dots[i].kind == DotKind.done ? p.ok : p.status(dots[i].kind.status!),
-                shape: BoxShape.circle,
-                boxShadow: dots[i].kind.status?.isWaiting ?? false
-                    ? [BoxShadow(color: p.hotBg, spreadRadius: 3)]
-                    : null,
-              ),
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-}
 
 /// 사이드바 아래 한 줄. 연결돼 있으면 [open](없으면 빈 줄),
 /// 연결 중·끊김·서버 없음이면 점 + 문구(색만으로 구분하지 않게).

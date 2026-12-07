@@ -47,7 +47,7 @@ void main() {
     });
   });
 
-  testWidgets('탭: 끝난 세션은 체크·오류 모양, 열어 보지 않은 완료는 점. 사이드바 트리·목록 줄에도 점', (tester) async {
+  testWidgets('탭: 끝난 세션은 체크·오류 모양, 열어 보지 않은 완료는 점. 사이드바 트리 줄은 점 대신 진한 이름', (tester) async {
     final c = await pumpApp(
       tester,
       sessions: [session('obsa1111'), session('obsb2222'), session('obsf3333', status: Status.failed)],
@@ -62,7 +62,12 @@ void main() {
     expect(find.byKey(const ValueKey('unseen-tab-obsb2222')), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('tree-chevron-p1')));
     await tester.pump();
-    expect(find.byKey(const ValueKey('unseen-tree-obsb2222')), findsOneWidget, reason: '펼친 프로젝트 트리 줄');
+    // 2026-12-07: 트리 줄은 끝의 점 대신 이름을 진하게(안 읽음).
+    Text treeName(String id) => tester.widget<Text>(
+      find.descendant(of: find.byKey(ValueKey('tree-session-$id')), matching: find.byType(Text)).first,
+    );
+    expect(find.byKey(const ValueKey('unseen-tree-obsb2222')), findsNothing);
+    expect(treeName('obsb2222').style!.fontWeight, FontWeight.w600, reason: '안 본 완료');
     final glyphs = tester.widgetList<StatusGlyph>(find.byType(StatusGlyph)).map((g) => g.status).toSet();
     expect(glyphs, containsAll([Status.idle, Status.failed]));
     expect(
@@ -74,5 +79,8 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(find.byKey(const ValueKey('unseen-tab-obsb2222')), findsNothing);
+    c.openSession(c.board.byKey('obsa1111')!);
+    await tester.pump();
+    expect(treeName('obsb2222').style!.fontWeight, isNot(FontWeight.w600), reason: '열어 봤으니 보통 굵기');
   });
 }
