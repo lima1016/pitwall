@@ -439,6 +439,21 @@ done = false
     }
 
     #[test]
+    fn config_with_removed_setup_key_still_loads() {
+        // 없앤 새 worktree 준비 명령(#306)의 `setup` 키가 남은 파일도 읽는다.
+        let cfg: Config = toml::from_str(
+            r#"
+[[projects]]
+name = "web"
+path = "C:/work/web"
+setup = "npm ci"
+"#,
+        )
+        .unwrap();
+        assert_eq!(cfg.projects[0].name, "web");
+    }
+
+    #[test]
     fn broken_config_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
