@@ -22,6 +22,7 @@ import 'dart:ui' show Locale, PlatformDispatcher;
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart' show ThemeMode;
 
+import '../diag/diag_recorder.dart';
 import '../i18n/strings.dart';
 import '../state/jira_query.dart';
 import '../state/jira_team.dart';
@@ -106,7 +107,9 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore,
   }
 
   /// 파일의 JSON 객체. 없거나 깨졌거나 객체가 아니면 null. 메모장이 붙이는 BOM은 건너뛴다.
-  Map<String, Object?>? _read() {
+  Map<String, Object?>? _read() => diag.measure(DiagWork.io, _readFile);
+
+  Map<String, Object?>? _readFile() {
     final f = file;
     if (f == null) return null;
     try {

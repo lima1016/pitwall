@@ -24,6 +24,7 @@ import 'dart:ui' show AppLifecycleState;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
 
+import '../diag/diag_recorder.dart';
 import 'types.dart';
 
 /// 터미널 하나를 그리는 쪽.
@@ -147,7 +148,14 @@ class _Feed {
   void _deliver(Object item) {
     switch (item) {
       case Uint8List b:
-        view.write(b);
+        // 기록 중일 때만 잰다(멈춤 원인). 꺼져 있으면 bool 하나 보고 바로 쓴다.
+        if (diag.active) {
+          final sw = Stopwatch()..start();
+          view.write(b);
+          diag.work(DiagWork.term, sw.elapsedMicroseconds, bytes: b.length);
+        } else {
+          view.write(b);
+        }
       case SizeMark m:
         view.replaySize(m.cols, m.rows);
       default:
