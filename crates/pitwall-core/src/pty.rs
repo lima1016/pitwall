@@ -206,7 +206,7 @@ struct Pty {
     /// 쓰기 스레드([`start_writer`])로 가는 입력 큐. 살아 있는 동안만 있다.
     input: Mutex<Option<InputQueue>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
-    /// 프로세스 트리를 담은 Job Object ([`job_for`]). 중지하면 닫아 트리를 끝내고, 스스로 끝나면 풀어 둔다.
+    /// 프로세스 트리를 담은 Job Object ([`crate::job_tree`]). 중지하면 창 없는 것을 끝내고, 스스로 끝나면 닫기만 한다.
     #[cfg(windows)]
     tree: Mutex<Option<win32job::Job>>,
     /// 띄운 프로세스 id (진단·테스트용).
@@ -227,26 +227,10 @@ impl Pty {
         // 입력 큐를 닫으면 쓰기 스레드는 하던 쓰기가 끝나는 대로(콘솔이 닫혀 실패해도) 끝난다.
         let input = lock(&self.input).take();
         drop(input);
-        // 스스로 끝났다: 따로 띄운 자식(브라우저 등)은 지금처럼 남긴다. 한도를 풀고 핸들을 닫는다.
+        // 스스로 끝났다: 따로 띄운 프로세스는 남긴다. Job에 한도가 없어 닫아도 아무것도 끝나지 않는다.
         #[cfg(windows)]
-        if let Some(job) = lock(&self.tree).take() {
-            let _ = job.set_extended_limit_info(&win32job::ExtendedLimitInfo::new());
-        }
+        drop(lock(&self.tree).take());
     }
-}
-
-/// 띄운 프로세스를 새 Job Object에 넣는다 (DESIGN.md 4.5). 그 아래 프로세스는 자기 콘솔로 따로 떠도
-/// (MCP 서버, 배경 셸) 같은 Job에 든다. 핸들은 이것 하나라 닫으면(중지, 서버 종료) `KILL_ON_JOB_CLOSE`로
-/// 트리 전체가 끝난다. 띄운 뒤에 넣으므로 그 사이(첫 자식을 만들기 전)에 만든 자식은 빠질 수 있다.
-/// 넣지 못하면(바깥 Job이 막는 등) None: 지금처럼 직접 자식만 죽인다.
-#[cfg(windows)]
-fn job_for(child: &dyn portable_pty::Child) -> Option<win32job::Job> {
-    let handle = child.as_raw_handle()?;
-    let mut info = win32job::ExtendedLimitInfo::new();
-    info.limit_kill_on_job_close();
-    let job = win32job::Job::create_with_limit_info(&info).ok()?;
-    job.assign_process(handle as isize).ok()?;
-    Some(job)
 }
 
 /// [`PtyManager::stats`] 결과.
@@ -327,7 +311,7 @@ impl PtyManager {
         let cmd = command(tag, &spec);
         let mut child = pair.slave.spawn_command(cmd).map_err(|e| spawn_err(&e))?;
         #[cfg(windows)]
-        let tree = job_for(&*child);
+        let tree = crate::job_tree::job_for(&*child);
         // slave를 닫아야 프로세스가 끝났을 때 reader가 EOF를 받는다.
         drop(pair.slave);
 
@@ -477,22 +461,59 @@ impl PtyManager {
         self.get(tag).ok()?.pid
     }
 
-    /// 프로세스를 죽인다. Windows는 Job Object를 닫아 따로 띄운 자식까지 끝낸다.
+    /// 프로세스를 죽인다. Windows는 그 아래 창 없는 프로세스(MCP 서버, 셸, dev 서버)도 끝내고,
+    /// 화면에 창이 있는 프로세스(브라우저, 편집기)와 그 자식은 남긴다 (DESIGN.md 4.5).
     /// 이미 끝났으면 아무 일도 하지 않는다.
     pub fn kill(&self, tag: Uuid) -> Result<(), PtyError> {
         let pty = self.get(tag)?;
         if pty.exited() {
             return Ok(());
         }
-        // Job을 먼저 꺼낸다: 직접 자식이 먼저 끝나면 종료 처리(`close`)가 Job을 풀어 버린다.
         #[cfg(windows)]
-        let tree = lock(&pty.tree).take();
-        // 직접 자식은 실패 코드로 끝낸다(Job을 닫아 끝난 프로세스는 코드 0이라 `ended`처럼 보인다).
-        // 이미 끝나는 중이면 실패할 수 있다. 결과는 종료 콜백이 알려 준다.
-        let _ = lock(&pty.killer).kill();
-        #[cfg(windows)]
-        drop(tree);
+        {
+            let windowed = crate::job_tree::windowed_pids();
+            kill_pty(&pty, &|pid| windowed.contains(&pid));
+        }
+        #[cfg(not(windows))]
+        kill_pty(&pty);
         Ok(())
+    }
+
+    /// 살아 있는 프로세스를 모두 [`Self::kill`]처럼 끝낸다. 서버를 정상 종료할 때 부른다
+    /// (그냥 끝나면 창 없는 손자가 남는다). 창 판정은 한 번만 한다.
+    pub fn kill_all(&self) {
+        let ptys: Vec<Arc<Pty>> = lock(&self.shared.ptys)
+            .values()
+            .filter(|pty| !pty.exited())
+            .cloned()
+            .collect();
+        #[cfg(windows)]
+        let windowed = crate::job_tree::windowed_pids();
+        for pty in &ptys {
+            #[cfg(windows)]
+            kill_pty(pty, &|pid| windowed.contains(&pid));
+            #[cfg(not(windows))]
+            kill_pty(pty);
+        }
+    }
+
+    /// 테스트용: 창 판정을 바꿔 끼운 [`Self::kill`].
+    #[cfg(all(windows, test))]
+    fn kill_with(&self, tag: Uuid, windowed: &dyn Fn(u32) -> bool) {
+        kill_pty(&self.get(tag).unwrap(), windowed);
+    }
+}
+
+/// 직접 자식을 끝내고, Windows는 Job 안의 창 없는 프로세스도 끝낸다. `windowed`: 보이는 창을 가진 pid인지.
+fn kill_pty(pty: &Pty, #[cfg(windows)] windowed: &dyn Fn(u32) -> bool) {
+    // Job을 먼저 꺼낸다: 직접 자식이 먼저 끝나면 종료 처리(`close`)가 Job을 닫아 버린다.
+    #[cfg(windows)]
+    let tree = lock(&pty.tree).take();
+    // 직접 자식은 실패 코드로 끝낸다. 이미 끝나는 중이면 실패할 수 있다. 결과는 종료 콜백이 알려 준다.
+    let _ = lock(&pty.killer).kill();
+    #[cfg(windows)]
+    if let Some(job) = tree {
+        crate::job_tree::end_windowless(&job, pty.pid, windowed);
     }
 }
 
@@ -1186,7 +1207,7 @@ mod tests {
         }
     }
 
-    /// 중지는 따로 띄운(자기 콘솔, 부모 없는) 손자까지 죽인다 (Job Object, DESIGN.md 4.5).
+    /// 중지는 따로 띄운(자기 콘솔, 부모 없는) 창 없는 손자까지 죽인다 (Job Object, DESIGN.md 4.5).
     #[cfg(windows)]
     #[test]
     fn kill_takes_down_detached_grandchildren() {
@@ -1197,6 +1218,51 @@ mod tests {
 
         m.kill(tag).unwrap();
         exited.recv_timeout(WAIT).unwrap();
+        let start = Instant::now();
+        while alive(orphan) {
+            if start.elapsed() > WAIT {
+                let _ = crate::process::command("taskkill")
+                    .args(["/F", "/PID", &orphan.to_string()])
+                    .output();
+                panic!("따로 띄운 손자 프로세스 {orphan}가 살아 있다");
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    /// 중지해도 화면에 창이 있는 프로세스는 남긴다. CI에는 데스크톱이 없어 창 판정을 바꿔 끼워
+    /// 따로 띄운 ping을 "창 있음"으로 본다.
+    #[cfg(windows)]
+    #[test]
+    fn kill_keeps_windowed_processes() {
+        let dir = tempfile::tempdir().unwrap();
+        let m = PtyManager::default();
+        let (tag, exited) = spawn(&m, spec(interactive_shell(), vec![], dir.path()));
+        let windowed = spawn_detached_ping(&m, tag, 1773);
+
+        m.kill_with(tag, &|pid| pid == windowed);
+        exited.recv_timeout(WAIT).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        let survived = alive(windowed);
+        let _ = crate::process::command("taskkill")
+            .args(["/F", "/PID", &windowed.to_string()])
+            .output();
+        assert!(survived, "창 있는 프로세스까지 죽였다");
+    }
+
+    /// 서버를 정상 종료할 때: 살아 있는 세션마다 중지와 같이 끝낸다(따로 띄운 창 없는 손자 포함).
+    #[cfg(windows)]
+    #[test]
+    fn kill_all_ends_every_live_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let m = PtyManager::default();
+        let (a, a_exited) = spawn(&m, spec(interactive_shell(), vec![], dir.path()));
+        let (_b, b_exited) = spawn(&m, spec(interactive_shell(), vec![], dir.path()));
+        let orphan = spawn_detached_ping(&m, a, 1774);
+
+        m.kill_all();
+        a_exited.recv_timeout(WAIT).unwrap();
+        b_exited.recv_timeout(WAIT).unwrap();
         let start = Instant::now();
         while alive(orphan) {
             if start.elapsed() > WAIT {

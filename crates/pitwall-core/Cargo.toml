@@ -27,9 +27,10 @@ vt100 = "0.18.1"
 
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3.6.3", default-features = false, features = ["windows-native"] }
-# 세션 프로세스 트리를 Job Object로 묶어 중지 때 함께 끝낸다(DESIGN.md 4.5). 이 저장소는 unsafe를 금하고
-# winsafe에는 Job Object API가 없다.
+# 세션 프로세스 트리를 Job Object로 묶어 중지 때 창 없는 것만 끝낸다(DESIGN.md 4.5). 이 저장소는 unsafe를
+# 금하고 winsafe에는 Job Object API가 없다. 창 판정·부모 pid·pid별 종료는 winsafe.
 win32job = "2.1.0"
+winsafe = { version = "0.0.29", features = ["kernel", "user"] }
 
 [dev-dependencies]
 # 테스트용 가짜 MasterPty (portable-pty 오류 타입).

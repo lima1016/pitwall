@@ -1,0 +1,137 @@
+//! owned 세션 프로세스 트리 (Windows Job Object, DESIGN.md 4.5).
+//! 띄운 프로세스를 Job에 넣어 두고, 중지할 때 Job 안의 프로세스 중 창이 없는 것만 끝낸다.
+//! 브라우저·편집기처럼 화면에 창이 있는 프로세스(와 그 자식)는 남긴다.
+
+use std::collections::{HashMap, HashSet};
+
+use winsafe::{self as w, co};
+
+/// 띄운 프로세스를 새 Job Object에 넣는다. 그 아래 프로세스는 자기 콘솔로 따로 떠도(MCP 서버, 배경 셸)
+/// 같은 Job에 든다. 한도는 두지 않는다: 핸들을 닫아도(스스로 끝남, 서버 종료) 아무것도 끝내지 않는다.
+/// 띄운 뒤에 넣으므로 그 사이(첫 자식을 만들기 전)에 만든 자식은 빠질 수 있다.
+/// 넣지 못하면(바깥 Job이 막는 등) None: 직접 자식만 죽인다.
+pub(crate) fn job_for(child: &dyn portable_pty::Child) -> Option<win32job::Job> {
+    let handle = child.as_raw_handle()?;
+    let job = win32job::Job::create().ok()?;
+    job.assign_process(handle as isize).ok()?;
+    Some(job)
+}
+
+/// 보이는 최상위 창을 가진 프로세스 id.
+pub(crate) fn windowed_pids() -> HashSet<u32> {
+    let mut pids = HashSet::new();
+    let _ = w::EnumWindows(|hwnd: w::HWND| {
+        if hwnd.IsWindowVisible() {
+            pids.insert(hwnd.GetWindowThreadProcessId().1);
+        }
+        true
+    });
+    pids
+}
+
+/// 프로세스 id → 부모 id. 못 읽으면 빈 표(창 있는 프로세스의 자식도 창이 없으면 끝난다).
+fn parents() -> HashMap<u32, u32> {
+    let mut map = HashMap::new();
+    if let Ok(mut list) = w::HPROCESSLIST::CreateToolhelp32Snapshot(co::TH32CS::SNAPPROCESS, None) {
+        for entry in list.iter_processes().map_while(Result::ok) {
+            map.insert(entry.th32ProcessID, entry.th32ParentProcessID);
+        }
+    }
+    map
+}
+
+/// Job 안의 프로세스 중 끝낼 것. 직접 자식(`direct`, 따로 끝낸다)과, 창이 있는 프로세스와
+/// Job 안에서 그 자손인 것(브라우저의 렌더러 등)은 뺀다. 부모를 따라가는 것은 Job 안에서만, Job 크기만큼만
+/// (pid 재사용으로 고리가 생겨도 끝난다).
+pub(crate) fn to_end(
+    job: &[u32],
+    direct: Option<u32>,
+    parent: &HashMap<u32, u32>,
+    windowed: &dyn Fn(u32) -> bool,
+) -> Vec<u32> {
+    let members: HashSet<u32> = job.iter().copied().collect();
+    let keep = |pid: u32| {
+        let mut cur = pid;
+        for _ in 0..members.len() {
+            if Some(cur) == direct {
+                return false;
+            }
+            if windowed(cur) {
+                return true;
+            }
+            match parent.get(&cur) {
+                Some(&up) if members.contains(&up) => cur = up,
+                _ => return false,
+            }
+        }
+        false
+    };
+    job.iter()
+        .copied()
+        .filter(|&pid| Some(pid) != direct && !keep(pid))
+        .collect()
+}
+
+/// Job 안에서 창이 없는 프로세스를 끝낸다(직접 자식은 빼고). `windowed`는 보이는 창을 가진 pid인지.
+/// 목록을 읽은 뒤 끝내기 전 사이에 끝난 pid가 다른 프로세스에 다시 쓰일 수 있지만, 그 틈은 아주 짧다.
+pub(crate) fn end_windowless(
+    job: &win32job::Job,
+    direct: Option<u32>,
+    windowed: &dyn Fn(u32) -> bool,
+) {
+    let Ok(pids) = job.query_process_id_list() else {
+        return;
+    };
+    let pids: Vec<u32> = pids
+        .into_iter()
+        .filter_map(|p| u32::try_from(p).ok())
+        .collect();
+    for pid in to_end(&pids, direct, &parents(), windowed) {
+        if let Ok(process) = w::HPROCESS::OpenProcess(co::PROCESS::TERMINATE, false, pid) {
+            let _ = process.TerminateProcess(1);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tree(pairs: &[(u32, u32)]) -> HashMap<u32, u32> {
+        pairs.iter().copied().collect()
+    }
+
+    /// claude(10) 아래: MCP 서버(11), 숨김 ping(12), 브라우저(20, 창)와 그 렌더러(21), 렌더러 아래(22).
+    #[test]
+    fn windowless_processes_end_and_windowed_trees_stay() {
+        let parent = tree(&[(10, 1), (11, 10), (12, 11), (20, 10), (21, 20), (22, 21)]);
+        let job = [10, 11, 12, 20, 21, 22];
+        let got = to_end(&job, Some(10), &parent, &|pid| pid == 20);
+        assert_eq!(got, [11, 12]);
+    }
+
+    /// 창 있는 프로세스를 띄운 셸이 먼저 끝났어도(부모가 Job 밖·없음) 창 있는 프로세스와 그 자식은 남고,
+    /// 다른 고아는 끝난다.
+    #[test]
+    fn orphans_are_judged_by_their_own_window() {
+        let parent = tree(&[(30, 999), (31, 30), (40, 998)]);
+        let got = to_end(&[30, 31, 40], Some(10), &parent, &|pid| pid == 30);
+        assert_eq!(got, [40]);
+    }
+
+    /// 직접 자식은 창이 있어도 여기서 끝내지 않고(따로 끝낸다) 그 창이 자손을 지키지도 않는다.
+    #[test]
+    fn direct_child_is_excluded_and_does_not_protect() {
+        let parent = tree(&[(11, 10)]);
+        let got = to_end(&[10, 11], Some(10), &parent, &|pid| pid == 10);
+        assert_eq!(got, [11]);
+    }
+
+    /// pid 재사용으로 부모 고리가 생겨도 끝난다.
+    #[test]
+    fn parent_cycle_terminates() {
+        let parent = tree(&[(50, 51), (51, 50)]);
+        let got = to_end(&[50, 51], None, &parent, &|_| false);
+        assert_eq!(got, [50, 51]);
+    }
+}
