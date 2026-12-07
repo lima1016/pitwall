@@ -1416,7 +1416,7 @@ class KoStrings extends Strings {
   @override
   final diagBeat = '움직임';
   @override
-  final diagBeatHint = '고리·펫 멈춤, 비교 측정용';
+  final diagBeatHint = '펫·로딩 표시 멈춤, 비교 측정용';
   @override
   final diagBeatStop = '끄기';
   @override

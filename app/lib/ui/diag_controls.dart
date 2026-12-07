@@ -139,7 +139,7 @@ class DiagSettingsControl extends StatelessWidget {
   );
 }
 
-/// 설정 [개발자] 탭: 고리·펫이 같이 듣는 박자를 끄고 켠다. 같은 작업을 켜고·끄고 기록해 비교한다.
+/// 설정 [개발자] 탭: 펫·로딩 고리·"N초"가 같이 듣는 박자를 끄고 켠다. 같은 작업을 켜고·끄고 기록해 비교한다.
 class BeatSwitch extends StatefulWidget {
   const BeatSwitch({super.key});
 
