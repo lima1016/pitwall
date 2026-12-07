@@ -59,38 +59,41 @@ class JiraDetailPane extends StatelessWidget {
       body = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          // 머리 줄은 스크롤하지 않는다. 닫기는 불러오는 중에 뜨는 닫기와 같은 자리(위·오른쪽 6).
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 6, 6, 0),
+            child: Row(
+              children: [
+                JiraTypeSquare(type: d.row.issueType),
+                const SizedBox(width: 6),
+                Text(d.row.key, style: F.code(size: 11.5, color: jiraBlue)),
+                if (d.row.issueType?.name case final type?) ...[
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(type, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 11.5, color: p.faint)),
+                  ),
+                ],
+                const Spacer(),
+                PwIconButton(
+                  key: const ValueKey('jira-open-browser'),
+                  icon: Icons.open_in_new,
+                  tooltip: L.jiraOpenBrowser,
+                  onPressed: url.isEmpty ? null : () => openInBrowser(url),
+                ),
+                PwIconButton(
+                  key: const ValueKey('jira-detail-close'),
+                  icon: Icons.close,
+                  tooltip: L.addClose,
+                  onPressed: ws.closeDetail,
+                ),
+              ],
+            ),
+          ),
           Expanded(
             child: ListView(
               key: const ValueKey('jira-detail'),
-              padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),
+              padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
               children: [
-                Row(
-                  children: [
-                    JiraTypeSquare(type: d.row.issueType),
-                    const SizedBox(width: 6),
-                    Text(d.row.key, style: F.code(size: 11.5, color: jiraBlue)),
-                    if (d.row.issueType?.name case final type?) ...[
-                      const SizedBox(width: 6),
-                      Flexible(
-                        child: Text(type, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 11.5, color: p.faint)),
-                      ),
-                    ],
-                    const Spacer(),
-                    PwIconButton(
-                      key: const ValueKey('jira-open-browser'),
-                      icon: Icons.open_in_new,
-                      tooltip: L.jiraOpenBrowser,
-                      onPressed: url.isEmpty ? null : () => openInBrowser(url),
-                    ),
-                    PwIconButton(
-                      key: const ValueKey('jira-detail-close'),
-                      icon: Icons.close,
-                      tooltip: L.addClose,
-                      onPressed: ws.closeDetail,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
                 SelectableText(d.row.summary, style: F.text(size: 15, weight: 620, color: p.fg, height: 1.35)),
                 const SizedBox(height: 10),
                 JiraSessionBanner(issueKey: d.row.key),
