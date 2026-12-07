@@ -557,6 +557,12 @@ class EnStrings extends Strings {
   @override
   String newLastFetch(String ago) => 'Last fetch $ago';
   @override
+  String newSetup(String command) => 'Setup: $command';
+  @override
+  final setupMenu = 'Setup command';
+  @override
+  final setupTitle = 'New worktree setup command';
+  @override
   final newBranchSpaces = 'Branch names cannot contain spaces.';
   @override
   final newWorktree = 'Worktree';

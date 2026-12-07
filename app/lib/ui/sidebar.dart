@@ -36,6 +36,7 @@ import 'jira/jira_common.dart' show JiraMark;
 import 'jira_view.dart' show JiraScreenNav, UnreadBadge;
 import 'new_session_dialog.dart';
 import 'session_rename_dialog.dart';
+import 'setup_dialog.dart';
 import 'sidebar_resume.dart';
 import 'sidebar_tree.dart';
 import 'slop_draggable.dart';
@@ -436,6 +437,7 @@ class _SidebarState extends State<Sidebar> {
         ),
         _MenuEntry(L.projectsPastConversationMenu, Icons.history, () => controller.openPastConversation(pr)),
         _MenuEntry(L.groupNew, Icons.create_new_folder_outlined, () => _startNewGroup(pr, tree)),
+        _MenuEntry(L.setupMenu, Icons.construction_outlined, () => showSetupDialog(context, controller, pr)),
         _MenuEntry(L.projectsRemove, Icons.link_off, () => _confirmRemove(context, pr), danger: true),
       ],
     );

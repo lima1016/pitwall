@@ -29,6 +29,16 @@ import 'package:pitwall_app/ui/sidebar.dart';
 class FakeController extends BoardController {
   FakeController() : super(loadRuntime: () => const RuntimeMissing());
 
+  /// 준비 명령 저장 요청. 있으면 [onSetup]의 결과(오류 문구, 성공이면 null)를 준다.
+  final setups = <(String, String)>[];
+  String? Function(String command)? onSetup;
+
+  @override
+  Future<String?> setProjectSetup(String projectId, String command) async {
+    setups.add((projectId, command));
+    return onSetup?.call(command);
+  }
+
   List<DiscoverCandidate> found = const [
     DiscoverCandidate(path: r'C:\git\api', name: 'api'),
     DiscoverCandidate(path: r'C:\git\docs', name: 'docs'),
@@ -246,6 +256,34 @@ void main() {
       await openMenu(tester, 'p1');
       expect(find.text(ko.projectsRemove), findsOneWidget);
       expect(find.text('아래로 이동'), findsNothing);
+    });
+
+    testWidgets('[⋯] 준비 명령: 지금 값이 채워진 창, 저장하면 보내고 닫힌다. 실패하면 창에 오류 한 줄', (tester) async {
+      final c = await pumpSidebar(
+        tester,
+        projectList: [
+          const ProjectSummary(id: 'p1', name: 'app', path: 'C:/git/app', sessionCount: 0, waitingCount: 0, setup: 'npm ci'),
+          projects[1],
+        ],
+      );
+      await openMenu(tester, 'p1');
+      await tester.tap(find.text(ko.setupMenu));
+      await tester.pumpAndSettle();
+      final field = find.byKey(const ValueKey('setup-field'));
+      expect(tester.widget<EditableText>(find.descendant(of: field, matching: find.byType(EditableText))).controller.text, 'npm ci');
+
+      c.onSetup = (_) => 'HTTP 400';
+      await tester.enterText(field, 'pnpm i');
+      await tester.tap(find.byKey(const ValueKey('setup-save')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('HTTP 400'), findsOneWidget);
+      expect(field, findsOneWidget, reason: '실패하면 창이 남는다');
+
+      c.onSetup = null;
+      await tester.tap(find.byKey(const ValueKey('setup-save')));
+      await tester.pumpAndSettle();
+      expect(c.setups, [('p1', 'pnpm i'), ('p1', 'pnpm i')]);
+      expect(field, findsNothing);
     });
 
     /// 포인터로 [from]을 잡아 [to]까지 작은 걸음으로 옮긴다. [midway]는 놓기 전에 부른다.
@@ -738,6 +776,26 @@ void main() {
     testWidgets('마지막 fetch가 최근이거나 기록이 없으면 줄이 없다', (tester) async {
       await openNew(tester, lastFetch: DateTime.now().subtract(const Duration(hours: 2)));
       expect(find.byKey(const ValueKey('new-last-fetch')), findsNothing);
+    });
+
+    testWidgets('준비 명령이 있으면 새 worktree일 때 기준 칸 아래 그 명령 한 줄', (tester) async {
+      await pumpSidebar(
+        tester,
+        projectList: [
+          projects[0],
+          const ProjectSummary(id: 'p2', name: 'web', path: r'C:\git\web', sessionCount: 0, waitingCount: 0, setup: 'npm ci'),
+        ],
+      );
+      await openMenu(tester, 'p2');
+      await tester.tap(find.text(ko.projectsNewSessionMenu));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('new-setup')), findsOneWidget);
+      expect(find.text(ko.newSetup('npm ci')), findsOneWidget);
+    });
+
+    testWidgets('준비 명령이 없으면 그 줄도 없다', (tester) async {
+      await openNew(tester);
+      expect(find.byKey(const ValueKey('new-setup')), findsNothing);
     });
 
     testWidgets('마지막 fetch 기록이 없으면(한 번도 fetch 안 한 clone) 줄이 없다', (tester) async {

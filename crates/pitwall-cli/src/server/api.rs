@@ -610,6 +610,30 @@ pub async fn update_session(
 }
 
 #[derive(Deserialize)]
+pub struct SetupBody {
+    command: String,
+}
+
+/// `PUT /api/projects/:id/setup` — 새 worktree 준비 명령 (DESIGN.md 4.5). 비우면 지운다.
+pub async fn put_setup(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<SetupBody>,
+) -> Response {
+    let command = match pitwall_core::project::setup_command(&body.command) {
+        Ok(c) => c,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e),
+    };
+    let s = st.clone();
+    let saved = command.clone();
+    match blocking(move || s.board.set_project_setup(&id, saved)).await {
+        Some(Ok(())) => Json(serde_json::json!({ "command": command })).into_response(),
+        Some(Err(e)) => board_error(e),
+        None => internal(),
+    }
+}
+
+#[derive(Deserialize)]
 pub struct GroupName {
     name: String,
 }
