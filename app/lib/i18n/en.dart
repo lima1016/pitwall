@@ -3,6 +3,7 @@
 
 import '../api/accounts_types.dart';
 import '../api/maintenance.dart';
+import '../api/project_types.dart' show CleanBlock;
 import '../api/types.dart';
 import 'ko.dart';
 import 'strings.dart';
@@ -102,9 +103,6 @@ class EnStrings extends Strings {
   final answerInIde = 'Answer in your IDE terminal.';
   @override
   final answerInTerminal = 'Open the session and answer in its terminal.';
-  @override
-  final terminalKeysHint =
-      'New line Shift+Enter · Copy Ctrl+Shift+C · Paste Ctrl+V · Image Alt+V · Ctrl+C interrupts claude';
 
   // 크게 보기 이동과 제자리 분할
   @override
@@ -266,6 +264,8 @@ class EnStrings extends Strings {
   @override
   final rpSessionDeleteObserved = 'Sessions started from your own terminal can be deleted once they end';
   @override
+  String rpCleanupIgnored(List<String> files) => 'Files git ignores will be deleted too.\n\n${files.join('\n')}';
+  @override
   String rpCleanupConfirm(String path) =>
       'Delete the folder $path (git worktree remove). A merged branch is deleted too; an unmerged branch is kept.';
   @override
@@ -279,6 +279,29 @@ class EnStrings extends Strings {
   final rpCleanable = 'Safe to clean';
   @override
   final rpCleanableTip = 'Merged or no new commits, no changed files, and no running session. Nothing is lost.';
+  @override
+  final rpArchived = 'Archived';
+  @override
+  final rpArchivedTip = 'Branches whose worktree was removed before merging. Restoring recreates it in the same place.';
+  @override
+  final rpRestore = 'Restore';
+  @override
+  String rpRestored(String branch) => 'Restored $branch';
+  @override
+  final rpNothingToClean = 'Nothing to clean';
+  @override
+  String rpBlocked(CleanBlock why) => switch (why) {
+    CleanBlock.session => 'Session running',
+    CleanBlock.locked => 'Locked',
+    CleanBlock.base => 'Base branch',
+    CleanBlock.detached => 'No branch',
+    CleanBlock.notMerged => 'Unmerged commits',
+    CleanBlock.missing => 'Folder missing',
+    CleanBlock.noCommits => 'No commits',
+    CleanBlock.changes => 'Uncommitted changes',
+    CleanBlock.link => 'Contains a link',
+    CleanBlock.ignored => 'Has ignored files',
+  };
   @override
   final rpCleanupAll = 'Clean up all';
   @override
@@ -297,13 +320,15 @@ class EnStrings extends Strings {
   @override
   final cleanupOfferAction = 'Delete';
   @override
+  final noticeLater = 'Later';
+  @override
+  final updateDownload = 'Download';
+  @override
   final cleanupOfferDone = 'Worktree cleaned up.';
   @override
   String cleanupOfferFailed(String m) => 'Could not clean up: $m';
   @override
-  String artifactCopied(String file, String dir) => '$file → main $dir';
-  @override
-  String artifactCopyFailed(String file, String m) => 'Could not copy $file to the main folder: $m';
+  final worktreeLocked = 'Locked worktree';
   @override
   String rpCleanedSome(int done, int failed, String firstError) =>
       'Cleaned up $done; could not clean up $failed: $firstError';
@@ -377,6 +402,14 @@ class EnStrings extends Strings {
   final themeDark = 'Dark';
   @override
   final themeSystem = 'System';
+  @override
+  final paletteLabel = 'Style';
+  @override
+  final paletteBasic = 'Default';
+  @override
+  final paletteMugunghwa = 'Mugunghwa';
+  @override
+  final paletteForest = 'Forest';
 
   // 언어. 한국어 이름은 한국어 사전의 것을 그대로 쓴다.
   @override
@@ -433,6 +466,10 @@ class EnStrings extends Strings {
   @override
   final notifyDone = 'Finished';
   @override
+  final trayMute = 'Mute notifications';
+  @override
+  final trayQuit = 'Quit';
+  @override
   String notifyMany(int n) => _plural(n, '1 session needs you', '$n sessions need you');
   @override
   String notifyMore(int n) => '+$n more';
@@ -471,11 +508,13 @@ class EnStrings extends Strings {
   @override
   String adoptFailed(String error) => "Couldn't open in pitwall: $error";
   @override
-  final resumeGroup = 'Resume';
-  @override
   final resumeAction = 'Resume';
   @override
   final resumeForgetTip = 'Remove from list — git and folders stay';
+  @override
+  final resumeForget = 'Remove';
+  @override
+  final historyInterrupted = 'Interrupted';
 
   @override
   final addTitle = 'Add project';
@@ -528,6 +567,8 @@ class EnStrings extends Strings {
   final newBase = 'Base';
   @override
   final newBaseDefault = 'default branch';
+  @override
+  String newLastFetch(String ago) => 'Last fetch $ago';
   @override
   final newBranchSpaces = 'Branch names cannot contain spaces.';
   @override
@@ -848,13 +889,9 @@ class EnStrings extends Strings {
   @override
   final petSlotBase = 'Base';
   @override
-  final petSlotIdle = 'Idle';
-  @override
   final petSlotWorking = 'Working';
   @override
   final petSlotWaiting = 'Waiting';
-  @override
-  final petSlotDone = 'Done';
   @override
   final petSlotImport = 'Import…';
   @override
@@ -960,7 +997,6 @@ class EnStrings extends Strings {
   @override
   final accGhHostError = 'Sign-in expired';
   @override
-  final accGitlabHint = 'Self-hosted GitLab works too. Connect with the address and a personal access token.';
   @override
   final accJiraHint = 'Connect Jira Cloud or your company Jira (Server/Data Center).';
   @override
@@ -988,7 +1024,6 @@ class EnStrings extends Strings {
   @override
   final accDisconnectBody = 'The saved token is also removed from Credential Manager on this PC.';
   @override
-  final accAddGitlab = 'Connect GitLab';
   @override
   final accAddJira = 'Connect Jira';
   @override
@@ -1010,7 +1045,6 @@ class EnStrings extends Strings {
   @override
   final accTokenWhere = 'Create a token at';
   @override
-  final accGitlabScope = 'The read_api scope is enough.';
   @override
   final accJiraServerPat = 'Uses a personal access token (Jira 8.14 or later).';
   @override
@@ -1230,8 +1264,6 @@ class EnStrings extends Strings {
   @override
   final jiraOpenBrowser = 'Open in browser';
   @override
-  final jiraPropStatus = 'Status';
-  @override
   final jiraPropAssignee = 'Assignee';
   @override
   final jiraPropReporter = 'Reporter';
@@ -1439,6 +1471,20 @@ class EnStrings extends Strings {
   @override
   final diagHint = 'Counts only, nothing saved';
   @override
+  final diagNoticeTest = 'Notice bubble test';
+  @override
+  final diagNoticeTestHint = '3 fake notices, nothing is deleted';
+  @override
+  final diagNoticeTestSend = 'Send';
+  @override
+  final diagBeat = 'Motion';
+  @override
+  final diagBeatHint = 'Freezes pet and loading spinners, for comparison';
+  @override
+  final diagBeatStop = 'Turn off';
+  @override
+  final diagBeatStart = 'Turn on';
+  @override
   final diagStart = 'Start';
   @override
   final diagStop = 'Stop';
@@ -1446,6 +1492,16 @@ class EnStrings extends Strings {
   final diagSummaryTitle = 'Diagnostics';
   @override
   final diagCopy = 'Copy';
+  @override
+  final diagTrace = 'Terminal output';
+  @override
+  final diagTraceHint = 'When on, saves the focused terminal output to a file while recording';
+  @override
+  final diagTraceStart = 'Turn on';
+  @override
+  final diagTraceStop = 'Turn off';
+  @override
+  final diagOpenFolder = 'Open folder';
   @override
   final settingsGroupNotify = 'Notify me when';
   @override
@@ -1473,8 +1529,6 @@ class EnStrings extends Strings {
   @override
   String updatePill(String tag) => 'Update to $tag';
   @override
-  final updatePillTip = 'Download the new version';
-  @override
   final updateConfirmTitle = 'Update';
   @override
   String updateConfirmBody(String tag) =>
@@ -1487,8 +1541,6 @@ class EnStrings extends Strings {
   final updateReadyZip = 'The zip is ready. Restart to apply it';
   @override
   final updateApply = 'Restart to update';
-  @override
-  final updateApplyTip = 'Restart pitwall to switch to the new version';
   @override
   String updateDownloading(int percent) => 'Downloading… $percent%';
   @override
@@ -1540,7 +1592,7 @@ class EnStrings extends Strings {
   @override
   String updateZipConfirmBody(String name) => 'pitwall will close, switch to the version in $name, and start again.';
   @override
-  final updateZipUnverified = 'Not verified: no .sig or .sha256 file next to it';
+  final updateZipUnverified = 'Not verified: no .sig file next to it';
   @override
   String updateDone(String tag) => 'Updated to $tag';
   @override
@@ -1556,11 +1608,6 @@ class EnStrings extends Strings {
   String updateNotFinishedHolders(String names) => 'Still running: $names';
   @override
   final boardAllTitle = 'All projects';
-  @override
-  String boardSummary(int sessions, int waiting) {
-    final s = sessions == 1 ? '1 session' : '$sessions sessions';
-    return waiting > 0 ? '$s · $waiting waiting' : s;
-  }
 
   @override
   final groupWorking = 'Working';

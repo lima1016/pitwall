@@ -64,7 +64,7 @@ void main() {
     expect((await lib.importNew(src('over.svg', [...exact, 32]), maxBytes: 2 * 1024 * 1024)).slots, {PetSlot.base});
     // 상태별 칸도 같은 규칙.
     await expectLater(
-      lib.importSlot('id1', PetSlot.idle, src('over2.svg', [...exact, 32]), maxBytes: limit),
+      lib.importSlot('id1', PetSlot.working, src('over2.svg', [...exact, 32]), maxBytes: limit),
       throwsA(isA<PetSvgException>().having((e) => e.problem, 'p', PetSvgProblem.tooLarge)),
     );
   });
@@ -100,12 +100,27 @@ void main() {
     expect((await lib.load(e.id, PetSlot.base))!.contains('evil.example'), isFalse);
   });
 
+  test('예전 칸 파일(idle.svg·done.svg)을 지우고 다른 칸은 둔다', () async {
+    final e = await lib.importNew(src('a.svg', ok));
+    await lib.importSlot(e.id, PetSlot.waiting, src('w.svg', ok));
+    final dir = '${root.path}$sep${e.id}';
+    File('$dir${sep}idle.svg').writeAsStringSync(ok);
+    File('$dir${sep}done.svg').writeAsStringSync(ok);
+    await lib.removeRetiredSlots(e.id);
+    expect(File('$dir${sep}idle.svg').existsSync(), isFalse);
+    expect(File('$dir${sep}done.svg').existsSync(), isFalse);
+    expect(await lib.load(e.id, PetSlot.base), isNotNull);
+    expect(await lib.load(e.id, PetSlot.waiting), isNotNull);
+    await lib.removeRetiredSlots('../evil');
+    await lib.removeRetiredSlots('nope0');
+  });
+
   test('상태별 칸 가져오기·지우기, 펫 삭제', () async {
     final e = await lib.importNew(src('a.svg', ok));
     await lib.importSlot(e.id, PetSlot.waiting, src('w.svg', ok.replaceFirst('r="4"', 'r="3"')));
     expect((await lib.load(e.id, PetSlot.waiting))!.contains('r="3"'), isTrue);
-    await expectLater(lib.importSlot(e.id, PetSlot.done, src('bad.svg', 'nope')), throwsA(isA<PetSvgException>()));
-    expect(File('${root.path}$sep${e.id}${sep}done.svg').existsSync(), isFalse);
+    await expectLater(lib.importSlot(e.id, PetSlot.working, src('bad.svg', 'nope')), throwsA(isA<PetSvgException>()));
+    expect(File('${root.path}$sep${e.id}${sep}working.svg').existsSync(), isFalse);
 
     await lib.removeSlot(e.id, PetSlot.waiting);
     expect(await lib.load(e.id, PetSlot.waiting), isNull);

@@ -17,11 +17,13 @@ import '../api/file_types.dart';
 import '../api/hooks_types.dart';
 import '../api/jira_types.dart' show JiraWorkspaceApi;
 import '../api/launch_types.dart';
-import '../api/project_types.dart' show GitSummary, WorktreeRemoved;
+import '../api/project_types.dart' show CleanableReport, GitSummary, WorktreeRemoved;
 import '../api/pty.dart';
 import '../api/restore_types.dart';
 import '../api/runtime.dart';
 import '../api/types.dart';
+import '../api/ws_decode.dart';
+import '../diag/diag_recorder.dart';
 import '../i18n/strings.dart';
 import 'board_state.dart';
 import 'jira_notices.dart';
@@ -44,13 +46,6 @@ class CleanupOffer {
   final String projectId;
   final String path;
   final String label;
-}
-
-/// 빌드 결과 복사 알림 한 줄.
-class ArtifactNotice {
-  const ArtifactNotice(this.message, {this.failed = false});
-  final String message;
-  final bool failed;
 }
 
 /// 서버에 붙어 있지 않을 때 쓰기 동작이 던진다. 화면에는 [L.notConnected]로 보인다.
@@ -158,6 +153,7 @@ class BoardController extends ChangeNotifier {
   PitwallApi? _api;
   WebSocket? _socket;
   StreamSubscription<Object?>? _sub;
+  OrderedWsDecoder? _decoder;
   bool _refreshingProjects = false;
   final Set<String> _askedProjectIds = {};
 
@@ -576,17 +572,24 @@ class BoardController extends ChangeNotifier {
   MaintenanceBackend maintenanceBackend() => ControllerMaintenance(this);
 
   /// worktree 정리 (DESIGN.md M6.1). 패널 확인 창에서만 부른다. 연결이 없으면 [StateError].
-  /// 정리 가능 worktree 경로 (M6.1 "정리 가능 표시"). 테스트는 바꿔 끼운다.
-  Future<List<String>> fetchCleanable(String projectId) {
+  /// 정리 가능 worktree 경로와 정리 못 하는 이유 (M6.1 "정리 가능 표시"). 테스트는 바꿔 끼운다.
+  Future<CleanableReport> fetchCleanable(String projectId) {
     final api = _api;
     if (api == null) return Future.error(StateError('not connected'));
     return api.cleanableWorktrees(projectId);
   }
 
-  Future<WorktreeRemoved> removeWorktree(String projectId, String path) {
+  /// 보관된 브랜치를 worktree로 되살린다. 패널에서만 부른다. 연결이 없으면 [StateError].
+  Future<void> restoreWorktree(String projectId, String branch) {
     final api = _api;
     if (api == null) return Future.error(StateError('not connected'));
-    return api.removeWorktree(projectId, path);
+    return api.restoreWorktree(projectId, branch);
+  }
+
+  Future<WorktreeRemoved> removeWorktree(String projectId, String path, {bool ignoredOk = false}) {
+    final api = _api;
+    if (api == null) return Future.error(StateError('not connected'));
+    return api.removeWorktree(projectId, path, ignoredOk: ignoredOk);
   }
 
   // ---- 세션이 끝날 때 정리 안내 ----
@@ -618,7 +621,7 @@ class BoardController extends ChangeNotifier {
   Future<void> _checkCleanup(String projectId, Session s) async {
     final List<String> paths;
     try {
-      paths = await fetchCleanable(projectId);
+      paths = (await fetchCleanable(projectId)).paths;
     } on Object {
       return; // 판단할 수 없으면 묻지 않는다.
     }
@@ -629,19 +632,6 @@ class BoardController extends ChangeNotifier {
     final label = branch != null && branch.isNotEmpty ? branch : (parts.isEmpty ? s.workspace : parts.last);
     _cleanupOffer = CleanupOffer(projectId: projectId, path: s.workspace, label: label);
     _notify();
-  }
-
-  /// 빌드 결과 복사 알림. 올 때마다 새 값이라 스낵바가 한 번씩 띄운다.
-  ArtifactNotice? get artifactNotice => _artifactNotice;
-  ArtifactNotice? _artifactNotice;
-
-  void _onArtifactCopied(ArtifactCopied e) {
-    final error = e.error;
-    _artifactNotice = ArtifactNotice(
-      error == null ? L.artifactCopied(e.file, e.dir) : L.artifactCopyFailed(e.file, error),
-      failed: error != null,
-    );
-    _notify(shell: false, content: false);
   }
 
   /// 안내를 닫는다(스낵바가 사라졌을 때). 다른 안내로 바뀌었으면 그대로 둔다.
@@ -765,21 +755,17 @@ class BoardController extends ChangeNotifier {
     Map<String, Session>? snapshot;
     // 목록 동기화 전에 끝난 스냅샷. 그 앞의 이벤트는 이것이 대신한다.
     List<Session>? earlySnapshot;
-    _sub = ws.listen(
-      (data) {
-        if (data is! String) return;
-        final e = BoardEvent.parse(data);
-        if (e == null) return;
+    // 큰 메시지(다시 붙을 때 그려 둔 화면)는 다른 isolate에서 풀고, 받은 차례대로 넘긴다.
+    final decoder = _decoder = OrderedWsDecoder((decoded) {
+        if (gen != _generation || _disposed) return;
+        final e = decoded.event;
         // 터미널 출력과 id → tag 학습은 목록 동기화를 기다리지 않는다.
         switch (e) {
-          case PtyOutputEvent(:final sessionId, data: final out, :final reset, :final sizes):
-            pty.handleOutput(sessionId, out, reset: reset, sizes: sizes);
+          case PtyOutputEvent(:final sessionId, :final reset, :final sizes):
+            if (decoded.bytes case final bytes?) pty.handleOutputBytes(sessionId, bytes, reset: reset, sizes: sizes);
             return;
           case MemoryChanged(:final projectId):
             memory.bump(projectId);
-            return;
-          case final ArtifactCopied copied:
-            _onArtifactCopied(copied);
             return;
           case JiraNoticeEvent(:final notice):
             jira.onNotice(notice);
@@ -820,7 +806,11 @@ class BoardController extends ChangeNotifier {
         } else {
           early.add(e);
         }
-      },
+    });
+    _sub = ws.listen(
+      _timedWs((data) {
+        if (data is String) decoder.add(data);
+      }),
       onDone: () => _onClosed(gen),
       onError: (Object _) => _onClosed(gen),
       cancelOnError: true,
@@ -1087,7 +1077,11 @@ class BoardController extends ChangeNotifier {
   bool isStopping(Session s) => _stopping.contains(s.key);
   bool isDismissing(Session s) => _dismissing.contains(s.key);
 
-  String _failure(Object e) => e is ApiException ? e.toString() : L.notConnected;
+  String _failure(Object e) => switch (e) {
+    _ when isWorktreeLocked(e) => L.worktreeLocked,
+    ApiException() => e.toString(),
+    _ => L.notConnected,
+  };
 
   /// [허용] / [거부하기]. 요청 id마다 보내는 중에는 다시 보내지 않는다.
   /// 답할 수 없는 요청(request_id 없음)은 보내지 않는다. 자동으로 부르는 곳은 없다.
@@ -1270,6 +1264,12 @@ class BoardController extends ChangeNotifier {
         .whenComplete(() => _refreshingProjects = false);
   }
 
+  /// `/ws` 메시지 처리기. 진단 기록 중이면 메시지 하나를 처리하는 데 걸린 시간을 센다(멈춤 원인).
+  static void Function(dynamic) _timedWs(void Function(dynamic) handle) => (data) {
+    if (!diag.active) return handle(data);
+    diag.measure(DiagWork.ws, () => handle(data), bytes: data is String ? data.length : 0);
+  };
+
   void _onClosed(int gen) {
     if (gen != _generation || _disposed) return;
     _scheduleReconnect();
@@ -1303,6 +1303,8 @@ class BoardController extends ChangeNotifier {
     pty.disconnected();
     unawaited(_sub?.cancel());
     _sub = null;
+    _decoder?.close();
+    _decoder = null;
     unawaited(_socket?.close());
     _socket = null;
     _api?.close();
@@ -1399,10 +1401,9 @@ class BoardController extends ChangeNotifier {
 
   var _resumable = const <Resumable>[];
   final _resuming = <String>{};
-  final _resumeAutoExpand = <String>{};
-  var _resumeAutoExpandDone = false;
 
-  /// 이어서 할 수 있는 세션. 서버에 붙을 때와 이어서 하기·지우기·등록 해제 뒤에 다시 받는다.
+  /// 이어서 할 수 있는(끊긴) 세션. [기록] 탭 맨 위에 보인다.
+  /// 서버에 붙을 때와 이어서 하기·지우기·등록 해제·[새로고침] 뒤에 다시 받는다.
   List<Resumable> get resumable => _resumable;
 
   List<Resumable> resumableFor(String projectId) => [
@@ -1411,13 +1412,6 @@ class BoardController extends ChangeNotifier {
   ];
 
   bool isResuming(String sessionId) => _resuming.contains(sessionId);
-
-  /// 처음 받은 목록이 비어 있지 않으면 그 프로젝트들을 한 번 펼친다. 앱을 켠 뒤 한 번만 준다.
-  Set<String> takeResumeAutoExpand() {
-    final ids = {..._resumeAutoExpand};
-    _resumeAutoExpand.clear();
-    return ids;
-  }
 
   Timer? _resumableReload;
 
@@ -1439,19 +1433,19 @@ class BoardController extends ChangeNotifier {
     }
     if (_disposed || !identical(api, _api)) return;
     _resumable = list;
-    if (!_resumeAutoExpandDone && list.isNotEmpty) {
-      _resumeAutoExpandDone = true;
-      _resumeAutoExpand.addAll(list.map((r) => r.projectId));
-    }
     _notify();
   }
 
-  /// [이어서]: 같은 폴더에서 `claude --resume`. 성공하면 크게 보기, 실패하면 [sidebarError]. 던지지 않는다.
-  Future<void> resumeSession(Resumable r) async {
-    if (_resuming.contains(r.sessionId)) return;
+  /// [기록] 탭 [새로고침]: 끊긴 세션 목록도 다시 받는다.
+  Future<void> reloadResumable() => _loadResumable();
+
+  /// [이어서]: 같은 폴더에서 `claude --resume`. 성공하면 크게 보기하고 null, 실패하면 한 줄 오류 문구.
+  /// 보내는 중 다시 부르면 아무 일 없이 null. 던지지 않는다.
+  Future<String?> resumeSession(Resumable r) async {
+    if (_resuming.contains(r.sessionId)) return null;
     _resuming.add(r.sessionId);
-    sidebarError = null;
     _notify();
+    String? error;
     try {
       final s = await _requireApi().resumeSession(r.sessionId);
       _resumable = [
@@ -1460,12 +1454,13 @@ class BoardController extends ChangeNotifier {
       ];
       _sessionCreated(s, null);
     } on Object catch (e) {
-      sidebarError = L.resumeFailed(_failure(e));
+      error = L.resumeFailed(_failure(e));
     } finally {
       _resuming.remove(r.sessionId);
       _notify();
     }
     unawaited(_loadResumable());
+    return error;
   }
 
   final _adopting = <String>{};
@@ -1518,17 +1513,18 @@ class BoardController extends ChangeNotifier {
     }
   }
 
-  /// [×]: 목록과 `sessions.json`에서만 지운다. 404면 이미 없는 것으로 보고 조용히 뺀다.
-  Future<void> forgetResumable(Resumable r) async {
-    sidebarError = null;
+  /// [지우기]: 목록과 `sessions.json`에서만 지운다. 404면 이미 없는 것으로 보고 조용히 뺀다.
+  /// 실패하면 한 줄 오류 문구, 아니면 null. 던지지 않는다.
+  Future<String?> forgetResumable(Resumable r) async {
+    String? error;
     try {
       await _requireApi().forgetResumable(r.sessionId);
     } on ApiException catch (e) {
-      if (e.statusCode != HttpStatus.notFound) sidebarError = L.resumeFailed(_failure(e));
+      if (e.statusCode != HttpStatus.notFound) error = L.resumeFailed(_failure(e));
     } on Object catch (e) {
-      sidebarError = L.resumeFailed(_failure(e));
+      error = L.resumeFailed(_failure(e));
     }
-    if (sidebarError == null) {
+    if (error == null) {
       _resumable = [
         for (final x in _resumable)
           if (x.sessionId != r.sessionId) x,
@@ -1536,6 +1532,7 @@ class BoardController extends ChangeNotifier {
     }
     _notify();
     unawaited(_loadResumable());
+    return error;
   }
 
   /// 새 세션. 성공하면 보드에 넣고 크게 보기를 연다. 실패하면 던진다 (새 세션 창이 오류를 보여 준다).
@@ -1599,11 +1596,10 @@ class BoardController extends ChangeNotifier {
     intoPane == null ? openSession(s) : openInPane(intoPane, s);
   }
 
-  /// 위젯 테스트용: 이어서 할 세션 목록을 바꿔 끼운다. [autoExpand]면 처음 받은 목록처럼 자동 펼침을 준다.
+  /// 위젯 테스트용: 이어서 할 세션 목록을 바꿔 끼운다.
   @visibleForTesting
-  void debugSetResumable(List<Resumable> list, {bool autoExpand = false}) {
+  void debugSetResumable(List<Resumable> list) {
     _resumable = list;
-    if (autoExpand) _resumeAutoExpand.addAll(list.map((r) => r.projectId));
     _notify();
   }
 

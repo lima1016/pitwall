@@ -8,8 +8,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/file_types.dart';
 import 'package:pitwall_app/api/hooks_types.dart';
 import 'package:pitwall_app/api/launch_types.dart';
-import 'package:pitwall_app/api/project_types.dart' show GitSummary, WorktreeRemoved;
-import 'package:pitwall_app/api/restore_types.dart' show HistoryEntry;
+import 'package:pitwall_app/api/project_types.dart' show CleanableReport, GitSummary, WorktreeRemoved;
+import 'package:pitwall_app/api/restore_types.dart' show HistoryEntry, Resumable;
 import 'package:pitwall_app/api/runtime.dart';
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/i18n/ko.dart';
@@ -129,13 +129,41 @@ class FakeController extends BoardController {
     return f == null ? Future.value(null) : f(e);
   }
 
+  /// 끊긴 세션 [이어서] (M6.3): 누른 세션 id. 있으면 이 함수의 결과(오류 문구 또는 null)를 준다.
+  final resumed = <String>[];
+  Future<String?> Function(Resumable r)? onResume;
+
+  @override
+  Future<String?> resumeSession(Resumable r) {
+    resumed.add(r.sessionId);
+    final f = onResume;
+    return f == null ? Future.value(null) : f(r);
+  }
+
+  /// 끊긴 세션 [지우기]: 누른 세션 id. 목록에서 뺀다.
+  final forgotten = <String>[];
+
+  @override
+  Future<String?> forgetResumable(Resumable r) async {
+    forgotten.add(r.sessionId);
+    debugSetResumable([
+      for (final x in resumable)
+        if (x.sessionId != r.sessionId) x,
+    ]);
+    return null;
+  }
+
   /// 정리 가능 worktree 경로(M6.1 "정리 가능 표시"). 없으면 빈 목록.
   Future<List<String>> Function(String projectId)? onCleanable;
 
+  /// 정리 못 하는 이유까지 줄 때. 있으면 [onCleanable]보다 먼저 본다.
+  Future<CleanableReport> Function(String projectId)? onCleanableReport;
+
   @override
-  Future<List<String>> fetchCleanable(String projectId) {
+  Future<CleanableReport> fetchCleanable(String projectId) async {
+    if (onCleanableReport case final r?) return r(projectId);
     final f = onCleanable;
-    return f == null ? Future.value(const []) : f(projectId);
+    return CleanableReport(paths: f == null ? const [] : await f(projectId));
   }
 
   /// worktree 정리(M6.1): 요청을 기록하고, 있으면 이 함수의 결과(던지면 실패)를 준다.
@@ -145,12 +173,22 @@ class FakeController extends BoardController {
   final removeProjects = <String>[];
   Future<WorktreeRemoved> Function(String path)? onRemove;
 
+  /// 보관됨 되살리기: 요청을 기록하고, 있으면 이 함수의 결과(던지면 실패)를 준다.
+  final restores = <(String, String)>[];
+  Future<void> Function(String branch)? onRestore;
+
   @override
-  Future<WorktreeRemoved> removeWorktree(String projectId, String path) {
-    worktreeOps.add(('remove', path));
+  Future<void> restoreWorktree(String projectId, String branch) async {
+    restores.add((projectId, branch));
+    if (onRestore case final f?) await f(branch);
+  }
+
+  @override
+  Future<WorktreeRemoved> removeWorktree(String projectId, String path, {bool ignoredOk = false}) {
+    worktreeOps.add((ignoredOk ? 'remove-ignored-ok' : 'remove', path));
     removeProjects.add(projectId);
     final f = onRemove;
-    return f == null ? super.removeWorktree(projectId, path) : f(path);
+    return f == null ? super.removeWorktree(projectId, path, ignoredOk: ignoredOk) : f(path);
   }
 
   /// 있으면 새 세션 요청을 서버 대신 받는다: 요청과 칸을 기록하고, 돌려준 세션을 실제 컨트롤러처럼 연다.

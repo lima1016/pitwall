@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use pitwall_core::git::GitSummary;
+use pitwall_core::git::{CleanableReport, GitSummary};
 use tokio::sync::OnceCell;
 
 /// 요약을 다시 쓰는 시간.
@@ -31,7 +31,7 @@ pub(crate) enum Summary {
 }
 
 /// 정리 가능 목록 결과.
-pub(crate) type Cleanable = Result<Vec<PathBuf>, String>;
+pub(crate) type Cleanable = Result<CleanableReport, String>;
 
 /// 정리 가능 목록의 키: 프로젝트 경로와 그때 살아 있던 세션의 작업 폴더(정렬한 비교 키).
 pub(crate) type CleanableKey = (PathBuf, Vec<String>);
@@ -116,10 +116,13 @@ impl<K: Eq + Hash + Clone, V: Clone> Flight<K, V> {
                 }
             }
         };
-        slot.get_or_init(|| async { (Instant::now(), load().await) })
-            .await
-            .1
-            .clone()
+        slot.get_or_init(|| async {
+            let value = load().await;
+            (Instant::now(), value)
+        })
+        .await
+        .1
+        .clone()
     }
 
     fn clear(&self) {
@@ -138,6 +141,7 @@ mod tests {
         Summary::Ok(GitSummary {
             branch: Some("main".into()),
             default_base: None,
+            last_fetch: None,
             worktrees: Vec::new(),
             changed_files: changed,
             recent_commits: Vec::new(),
@@ -183,6 +187,30 @@ mod tests {
                 .await,
             ok(4)
         );
+    }
+
+    /// 다시 쓰는 시간은 읽기가 끝난 때부터 센다. 오래 걸리는 저장소도 끝난 뒤 `TTL` 동안 캐시를 쓴다.
+    #[tokio::test]
+    async fn ttl_counts_from_when_the_load_finished() {
+        let c = GitCache::default();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let t0 = Instant::now();
+        let slow = {
+            let calls = calls.clone();
+            move || async move {
+                calls.fetch_add(1, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(50));
+                ok(1)
+            }
+        };
+        assert_eq!(c.summary("repo".into(), t0, slow).await, ok(1));
+        // 읽기 시작에서 TTL이 지났지만 끝난 때에서는 아직 안 지났다.
+        const EARLY: Duration = Duration::from_millis(10);
+        let got = c
+            .summary("repo".into(), t0 + TTL + EARLY, counting(&calls, ok(2)))
+            .await;
+        assert_eq!(got, ok(1));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 
     /// git 저장소가 아니라는 결과도 담아 둔다. 요청마다 git 4번 + 1번을 띄우지 않는다.
@@ -275,15 +303,23 @@ mod tests {
         };
         let none = (PathBuf::from("p"), Vec::new());
         let one = (PathBuf::from("p"), vec!["c:/p-x".to_owned()]);
-        let a = vec![PathBuf::from("p-x")];
+        let a = CleanableReport {
+            paths: vec![PathBuf::from("p-x")],
+            blocked: Vec::new(),
+            archived: Vec::new(),
+        };
+        let empty = CleanableReport::default;
         assert_eq!(
             c.cleanable(none.clone(), t0, load(Ok(a.clone()))).await,
             Ok(a.clone())
         );
-        assert_eq!(c.cleanable(none.clone(), t0, load(Ok(vec![]))).await, Ok(a));
-        assert_eq!(c.cleanable(one, t0, load(Ok(vec![]))).await, Ok(vec![]));
+        assert_eq!(
+            c.cleanable(none.clone(), t0, load(Ok(empty()))).await,
+            Ok(a)
+        );
+        assert_eq!(c.cleanable(one, t0, load(Ok(empty()))).await, Ok(empty()));
         assert_eq!(calls.load(Ordering::SeqCst), 2);
         c.clear();
-        assert_eq!(c.cleanable(none, t0, load(Ok(vec![]))).await, Ok(vec![]));
+        assert_eq!(c.cleanable(none, t0, load(Ok(empty()))).await, Ok(empty()));
     }
 }

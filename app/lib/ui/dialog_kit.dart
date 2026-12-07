@@ -48,7 +48,7 @@ class PwDialog extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(S.s4, S.s3 + 2, S.s3, S.s3),
               child: Row(
                 children: [
-                  Expanded(child: Text(title, style: F.text(size: 15, weight: 590, color: p.fg))),
+                  Expanded(child: Text(title, style: F.title(size: 15, weight: 590, color: p.fg))),
                   if (onClose != null) PwIconButton(icon: Icons.close, tooltip: closeTooltip ?? L.addClose, onPressed: onClose),
                 ],
               ),
@@ -184,7 +184,7 @@ class PwPressable extends StatefulWidget {
     this.color = const Color(0x00000000),
     this.hoverColor,
     this.borderColor,
-    this.radius = R.sm,
+    this.radius,
     this.padding = EdgeInsets.zero,
     this.semanticLabel,
     this.selected = false,
@@ -195,7 +195,8 @@ class PwPressable extends StatefulWidget {
   final Color color;
   final Color? hoverColor;
   final Color? borderColor;
-  final double radius;
+  /// 모서리. 없으면 [R.sm].
+  final double? radius;
   final EdgeInsets padding;
   final String? semanticLabel;
   final bool selected;
@@ -253,13 +254,13 @@ class _PwPressableState extends State<PwPressable> {
             padding: widget.padding,
             decoration: BoxDecoration(
               color: bg,
-              borderRadius: BorderRadius.circular(widget.radius),
+              borderRadius: BorderRadius.circular(widget.radius ?? R.sm),
               border: border == null ? null : Border.all(color: border),
             ),
             // 키보드 포커스 표시는 레이아웃을 흔들지 않게 위에 덧그린다.
             foregroundDecoration: _focus
                 ? BoxDecoration(
-                    borderRadius: BorderRadius.circular(widget.radius),
+                    borderRadius: BorderRadius.circular(widget.radius ?? R.sm),
                     border: Border.all(color: p.ring, width: 2),
                   )
                 : null,

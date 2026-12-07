@@ -89,7 +89,7 @@ pub enum RespondError {
 struct Inner {
     config: Config,
     /// `config`의 프로젝트 목록. id는 경로를 정규화해서 만들어 디스크를 보므로 바뀔 때만 만든다.
-    /// `config`를 바꾸면 항상 [`Inner::set_config`]로 함께 바꾼다.
+    /// `config`를 바꾸면 항상 함께 바꾼다([`Board::edit_config`]).
     projects: Vec<Project>,
     roots: Vec<ProjectRoots>,
     /// 모든 프로젝트의 worktree 목록을 마지막으로 읽은 때. [`ROOTS_TTL`]이 지나야 다시 읽는다.
@@ -129,13 +129,6 @@ impl Dirty {
     }
 }
 
-impl Inner {
-    fn set_config(&mut self, config: Config) {
-        self.projects = config.projects();
-        self.config = config;
-    }
-}
-
 /// 기억하는 지운 tag 개수.
 const RETIRED_TAGS: usize = 64;
 
@@ -165,9 +158,15 @@ pub struct Board {
     /// 보드 전체 잠금. git 하위 프로세스는 이 잠금을 잡은 채로 부르지 않는다
     /// (Windows에서 한 번에 50~150ms라 그동안 hook 수신이 멈춘다).
     inner: Mutex<Inner>,
+    /// 설정을 바꾸는 쪽의 줄. 디스크 저장(fsync)은 보드 잠금 밖에서 하므로, 이 잠금으로 한 번에 하나만 바꿔
+    /// 늦게 끝난 옛 저장이 새 설정을 덮지 않게 한다. 잡는 순서는 항상 이것 → `inner`.
+    config_write: Mutex<()>,
     bus: EventBus,
     git: Git,
+    save: Box<SaveFn>,
 }
+
+type SaveFn = dyn Fn(&Config, &Path) -> Result<(), ConfigError> + Send + Sync;
 
 type BranchFn = dyn Fn(&Path) -> Option<String> + Send + Sync;
 type WorktreesFn = dyn Fn(&Path) -> Vec<PathBuf> + Send + Sync;
@@ -242,6 +241,8 @@ impl Board {
             config_path,
             config_backup,
             git,
+            save: Box::new(|config, path| config.save(path)),
+            config_write: Mutex::new(()),
             inner: Mutex::new(Inner {
                 config,
                 projects,
@@ -542,6 +543,7 @@ impl Board {
                 request_id: Some(pending),
                 tool_name,
                 summary,
+                ..
             }) = &inner.sessions.get(&id)?.pending
             && *pending == request_id
         {
@@ -1169,25 +1171,6 @@ impl Board {
         gone
     }
 
-    /// 끝나지 않은 owned 세션이 하나라도 있는가. 세션을 복제하지 않는다.
-    pub fn has_live_owned(&self) -> bool {
-        self.lock()
-            .sessions
-            .values()
-            .any(|s| matches!(s.origin, Origin::Owned { .. }) && !s.status.is_terminal())
-    }
-
-    /// 끝나지 않은 owned 세션 중 프로젝트에 속한 것의 (프로젝트 id, 작업 폴더). 세션 전체를 복제하지 않는다
-    /// (빌드 결과 복사가 1초마다 부른다).
-    pub fn live_owned_workspaces(&self) -> Vec<(crate::project::ProjectId, PathBuf)> {
-        self.lock()
-            .sessions
-            .values()
-            .filter(|s| matches!(s.origin, Origin::Owned { .. }) && !s.status.is_terminal())
-            .filter_map(|s| Some((s.project_id.clone()?, s.workspace.clone())))
-            .collect()
-    }
-
     /// 세션 목록. 최근 갱신 순. `project`가 있으면 그 프로젝트만.
     pub fn sessions(&self, project: Option<&str>) -> Vec<Session> {
         let inner = self.lock();
@@ -1225,14 +1208,9 @@ impl Board {
     }
 
     pub fn add_project(&self, path: &Path) -> Result<Project, BoardError> {
-        let project = {
-            let mut inner = self.lock();
-            let mut config = inner.config.clone();
-            let project = config.add_project(path)?;
-            config.save(&self.config_path)?;
-            inner.set_config(config);
-            project
-        };
+        let (project, inner) = self.edit_config(|c| c.add_project(path).map(Some))?;
+        let project = project.expect("add_project always edits");
+        drop(inner);
         let mut inner = self.refresh_roots();
         // 미분류 세션 중 새 프로젝트에 속하는 것을 옮긴다.
         let Inner {
@@ -1252,13 +1230,11 @@ impl Board {
 
     /// 등록 해제. 파일은 건드리지 않는다. 있었으면 true.
     pub fn remove_project(&self, id: &str) -> Result<bool, BoardError> {
-        let mut inner = self.lock();
-        let mut config = inner.config.clone();
-        if !config.remove_project(id) {
+        let (removed, mut inner) =
+            self.edit_config(|c| Ok::<_, BoardError>(c.remove_project(id).then_some(())))?;
+        if removed.is_none() {
             return Ok(false);
         }
-        config.save(&self.config_path)?;
-        inner.set_config(config);
         inner.roots.retain(|r| r.project.id != id);
         let Inner {
             sessions, dirty, ..
@@ -1279,23 +1255,36 @@ impl Board {
         self.lock().config.has_group(project_id, group_id)
     }
 
-    /// 설정을 바꿔 저장하고 나서야 메모리에 반영한다(저장 실패면 그대로).
-    fn edit_config<T>(
+    /// 설정을 바꿔 저장하고 나서야 메모리에 반영한다(저장 실패면 그대로). `f`가 `None`이면 바뀐 것이 없어
+    /// 저장하지 않는다. 반영한 뒤 보드 잠금을 돌려줘, 세션 정리까지 같은 잠금 안에서 하게 한다.
+    ///
+    /// 저장(fsync)은 보드 잠금 밖에서 한다. 디스크가 느리면 그동안 키 입력·hook이 모두 멈추기 때문이다.
+    /// 설정을 바꾸는 쪽은 `config_write`로 줄을 서므로, 읽은 설정이 반영할 때까지 그대로이고 저장 순서도 같다.
+    fn edit_config<T, E>(
         &self,
-        inner: &mut Inner,
-        f: impl FnOnce(&mut Config) -> Result<T, GroupError>,
-    ) -> Result<T, BoardError> {
-        let mut config = inner.config.clone();
-        let out = f(&mut config)?;
-        config.save(&self.config_path)?;
+        f: impl FnOnce(&mut Config) -> Result<Option<T>, E>,
+    ) -> Result<(Option<T>, MutexGuard<'_, Inner>), BoardError>
+    where
+        BoardError: From<E>,
+    {
+        let _write = self.config_write.lock().unwrap_or_else(|e| e.into_inner());
+        let mut config = self.lock().config.clone();
+        let Some(out) = f(&mut config)? else {
+            return Ok((None, self.lock()));
+        };
+        (self.save)(&config, &self.config_path)?;
+        // 프로젝트 id는 경로를 정규화해 만들어 디스크를 볼 수 있으니 잠금 밖에서 만든다.
+        let projects = config.projects();
+        let mut inner = self.lock();
+        inner.projects = projects;
         inner.config = config;
-        Ok(out)
+        Ok((Some(out), inner))
     }
 
     /// 세션 그룹 만들기 (DESIGN.md 6.1 `POST /api/projects/:id/groups`).
     pub fn create_group(&self, project_id: &str, name: &str) -> Result<SessionGroup, BoardError> {
-        let mut inner = self.lock();
-        self.edit_config(&mut inner, |c| c.create_group(project_id, name))
+        let (group, _inner) = self.edit_config(|c| c.create_group(project_id, name).map(Some))?;
+        Ok(group.expect("create_group always edits"))
     }
 
     /// 그룹 이름 바꾸기·순서 옮기기를 한 번에 (`PATCH /api/projects/:id/groups/:group_id`). 하나라도 실패하면
@@ -1307,8 +1296,7 @@ impl Board {
         name: Option<&str>,
         position: Option<usize>,
     ) -> Result<SessionGroup, BoardError> {
-        let mut inner = self.lock();
-        self.edit_config(&mut inner, |c| {
+        let (group, _inner) = self.edit_config(|c| {
             let mut group = None;
             if let Some(name) = name {
                 group = Some(c.rename_group(project_id, group_id, name)?);
@@ -1316,15 +1304,16 @@ impl Board {
             if let Some(position) = position {
                 group = Some(c.move_group(project_id, group_id, position)?);
             }
-            group.ok_or(GroupError::GroupNotFound)
-        })
+            group.ok_or(GroupError::GroupNotFound).map(Some)
+        })?;
+        Ok(group.expect("update_group always edits"))
     }
 
     /// 그룹 풀기. 그 그룹의 세션은 "그룹 없음"이 되고 바로 알린다. 세션은 멈추지 않는다.
     pub fn delete_group(&self, project_id: &str, group_id: &str) -> Result<(), BoardError> {
         let changed: Vec<Session> = {
-            let mut inner = self.lock();
-            self.edit_config(&mut inner, |c| c.delete_group(project_id, group_id))?;
+            let (_, mut inner) =
+                self.edit_config(|c| c.delete_group(project_id, group_id).map(Some))?;
             let Inner {
                 sessions, dirty, ..
             } = &mut *inner;
@@ -1517,25 +1506,6 @@ mod tests {
         assert_eq!(b.flush(), 1);
         assert_eq!(b.owned_tag(&s.id), Some(tag));
         assert_eq!(b.session_id_for_tag(tag), Some(s.id));
-    }
-
-    /// 끝나지 않은 owned 세션이 있는지: 세션을 복제하지 않고 본다(#199, 빌드 결과 복사 확인을 건너뛸 때).
-    #[test]
-    fn has_live_owned_counts_only_unfinished_owned_sessions() {
-        let dir = tempfile::tempdir().unwrap();
-        let b = board(dir.path());
-        assert!(!b.has_live_owned());
-        b.handle_hook(
-            HookKind::SessionStart,
-            &payload("observed-1", dir.path()),
-            Utc::now(),
-        );
-        assert!(!b.has_live_owned(), "observed는 세지 않는다");
-        let tag = Uuid::new_v4();
-        b.register_owned(tag, dir.path().to_owned(), None, Utc::now());
-        assert!(b.has_live_owned());
-        b.process_exited(tag, true, Utc::now());
-        assert!(!b.has_live_owned(), "끝난 owned는 세지 않는다");
     }
 
     /// 컨텍스트 사용률(statusLine, 4.5 "세션 컨텍스트"): owned 세션만, 정수 %로, 바뀔 때만 알린다.
@@ -2373,6 +2343,7 @@ mod tests {
                 request_id: Some(wait.request_id()),
                 tool_name: "Bash".into(),
                 summary: "Bash: rm -rf build".into(),
+                agent_id: None,
             })
         );
         assert_eq!(
@@ -2465,6 +2436,27 @@ mod tests {
             b.respond("s1", id, Decision::Allow, Utc::now()),
             Err(RespondError::NotFound)
         );
+    }
+
+    /// 같은 세션의 다른(하위) 에이전트 도구 이벤트는 대기 중인 권한 요청을 정리하지 않는다.
+    #[tokio::test]
+    async fn other_agent_tool_hooks_keep_waiter() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = arc_board(dir.path());
+        let wait = ask(&b, "s1", dir.path());
+        let id = wait.request_id();
+        let mut rx = b.subscribe();
+        let mut sub = payload("s1", dir.path());
+        sub.agent_id = Some("agent-b".into());
+        sub.tool_name = Some("Read".into());
+        b.handle_hook(HookKind::PreToolUse, &sub, Utc::now());
+        b.handle_hook(HookKind::PostToolUse, &sub, Utc::now());
+        let s = session(&b, "s1");
+        assert_eq!(s.status, Status::NeedsPermission);
+        assert_eq!(state::pending_request_id(&s), Some(id));
+        assert!(resolutions(&drain(&mut rx)).is_empty());
+        assert_eq!(b.respond("s1", id, Decision::Allow, Utc::now()), Ok(()));
+        assert_eq!(wait.wait(LONG).await, Some(Decision::Allow));
     }
 
     /// 터미널에서 먼저 답한 경우: 이후 hook이 대기를 정리하고 기다리던 쪽은 결정 없이 끝난다.
@@ -3027,5 +3019,96 @@ mod tests {
         std::fs::create_dir_all(&proj).unwrap();
         board(dir.path()).add_project(&proj).unwrap();
         assert_eq!(board(dir.path()).projects().len(), 1);
+    }
+
+    // ---- 설정 저장(fsync)은 보드 잠금 밖에서, 저장끼리는 차례로 ----
+
+    #[test]
+    fn config_save_runs_outside_the_lock_and_edits_stay_ordered() {
+        let dir = tempfile::tempdir().unwrap();
+        let proj = dir.path().join("app");
+        std::fs::create_dir_all(&proj).unwrap();
+        let mut b = board(dir.path());
+        let pid = b.add_project(&proj).unwrap().id;
+
+        // 저장이 불리면 저장할 그룹 이름을 알리고, 풀어 줄 때까지 멈춘다.
+        let (entered_tx, entered) = mpsc::channel::<Vec<String>>();
+        let (release, release_rx) = mpsc::channel::<()>();
+        let (entered_tx, release_rx) = (Mutex::new(entered_tx), Mutex::new(release_rx));
+        let gate_pid = pid.clone();
+        b.save = Box::new(move |config, path| {
+            let names = config
+                .groups(&gate_pid)
+                .iter()
+                .map(|g| g.name.clone())
+                .collect();
+            entered_tx.lock().unwrap().send(names).unwrap();
+            release_rx.lock().unwrap().recv().unwrap();
+            config.save(path)
+        });
+        let b = Arc::new(b);
+
+        let spawn_create = |name: &'static str| {
+            let (b, pid) = (b.clone(), pid.clone());
+            std::thread::spawn(move || b.create_group(&pid, name).unwrap())
+        };
+        let first = spawn_create("a");
+        assert_eq!(entered.recv_timeout(LONG).unwrap(), vec!["a"]);
+
+        // 저장이 멈춰 있어도 보드는 읽힌다 (키 입력의 owned_tag, hook 수신이 같은 잠금을 쓴다).
+        let (tx, rx) = mpsc::channel();
+        let reader = b.clone();
+        std::thread::spawn(move || {
+            reader.owned_tag("none");
+            reader.sessions(None);
+            let _ = tx.send(());
+        });
+        rx.recv_timeout(Duration::from_secs(2))
+            .expect("설정 저장 중에 보드 잠금을 쥐고 있다");
+
+        // 두 번째 편집은 첫 저장이 끝날 때까지 저장에 들어가지 않는다.
+        let second = spawn_create("b");
+        assert!(
+            entered.recv_timeout(Duration::from_millis(300)).is_err(),
+            "앞 저장이 끝나기 전에 다음 저장이 시작됐다"
+        );
+        release.send(()).unwrap();
+        first.join().unwrap();
+        // 두 번째는 첫 편집을 포함한 설정을 저장한다.
+        assert_eq!(entered.recv_timeout(LONG).unwrap(), vec!["a", "b"]);
+        release.send(()).unwrap();
+        second.join().unwrap();
+
+        let names = |groups: &[SessionGroup]| -> Vec<String> {
+            groups.iter().map(|g| g.name.clone()).collect()
+        };
+        let on_disk = Config::load(&dir.path().join("config.toml")).unwrap();
+        assert_eq!(names(on_disk.groups(&pid)), vec!["a", "b"]);
+        let summary = b
+            .projects()
+            .into_iter()
+            .find(|p| p.project.id == pid)
+            .unwrap();
+        assert_eq!(names(&summary.groups), vec!["a", "b"]);
+    }
+
+    #[test]
+    fn failed_config_save_leaves_memory_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let proj = dir.path().join("app");
+        std::fs::create_dir_all(&proj).unwrap();
+        let mut b = board(dir.path());
+        let pid = b.add_project(&proj).unwrap().id;
+        b.save = Box::new(|_, path| {
+            Err(ConfigError::Io {
+                path: path.to_owned(),
+                source: std::io::Error::other("disk full"),
+            })
+        });
+        assert!(b.create_group(&pid, "a").is_err());
+        assert!(b.remove_project(&pid).is_err());
+        let summary = &b.projects()[0];
+        assert_eq!(summary.project.id, pid);
+        assert!(summary.groups.is_empty());
     }
 }

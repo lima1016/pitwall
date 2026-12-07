@@ -14,6 +14,7 @@ import '../notify/notify_prefs.dart';
 import '../notify/notify_rules.dart' show NotifyPrefs;
 import '../settings/app_settings.dart';
 import '../state/board_controller.dart';
+import '../state/notices.dart';
 import '../theme/tokens.dart';
 import '../update/installer.dart';
 import '../update/release_notes.dart';
@@ -299,6 +300,21 @@ class _SettingsDialogState extends State<SettingsDialog> {
                   ],
                 ),
               ),
+              _SettingRow(
+                icon: Icons.local_florist_outlined,
+                title: L.paletteLabel,
+                control: Segmented<PaletteChoice>(
+                  keyPrefix: 'palette',
+                  semanticPrefix: L.paletteLabel,
+                  value: widget.theme.palette,
+                  onChanged: widget.theme.setPalette,
+                  options: [
+                    SegmentOption(PaletteChoice.basic, L.paletteBasic, id: 'basic'),
+                    SegmentOption(PaletteChoice.mugunghwa, L.paletteMugunghwa, id: 'mugunghwa'),
+                    SegmentOption(PaletteChoice.forest, L.paletteForest, id: 'forest'),
+                  ],
+                ),
+              ),
               if (lang != null)
                 _SettingRow(
                   icon: Icons.translate,
@@ -333,6 +349,30 @@ class _SettingsDialogState extends State<SettingsDialog> {
         title: L.settingsGroupDiag,
         hint: L.diagHint,
         control: const DiagSettingsControl(),
+      ),
+      _SettingRow(
+        icon: Icons.terminal,
+        title: L.diagTrace,
+        hint: L.diagTraceHint,
+        control: const TraceSwitch(),
+      ),
+      _SettingRow(
+        icon: Icons.animation,
+        title: L.diagBeat,
+        hint: L.diagBeatHint,
+        control: const BeatSwitch(),
+      ),
+      // 알림 말풍선 자리 확인용(#273): 버튼 있는 알림 하나, 글자만 있는 알림 둘. 실제로는 아무것도 하지 않는다.
+      _SettingRow(
+        icon: Icons.chat_bubble_outline,
+        title: L.diagNoticeTest,
+        hint: L.diagNoticeTestHint,
+        control: PwButton(
+          key: const ValueKey('diag-notice-test'),
+          label: L.diagNoticeTestSend,
+          kind: ButtonKind.secondary,
+          onPressed: () => sendTestNotices(NoticeScope.read(context)),
+        ),
       ),
     ],
   );
@@ -602,6 +642,8 @@ class _SettingsDialogState extends State<SettingsDialog> {
     jiraStore: _store,
     // Jira 계정이 생기거나 없어지면 [◆ Jira] 버튼·탭과 열려 있는 Jira 화면의 사이트 목록을 맞춘다.
     onChanged: () => widget.controller.jira.accountsChanged(widget.controller.api),
+    // 지운 사이트의 알림은 메모리에서도 뺀다(다시 읽을 때 합치지 않게).
+    onRemoved: (id) => widget.controller.jira.forgetSite(id),
   );
 }
 
@@ -619,7 +661,7 @@ class _SectionTitle extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(text, style: F.text(size: 18, weight: 590, color: p.fg)),
+          Text(text, style: F.title(size: 18, weight: 590, color: p.fg)),
           const SizedBox(height: 4),
           Text(desc, style: F.text(size: 12.5, color: p.muted, height: 1.4)),
         ],
@@ -874,4 +916,24 @@ class _NavItem extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 개발자 칸 [보내기]: 가짜 알림 세 개. 설정 창을 닫으면 펫 위(또는 사이드바 아래)에 차례로 보인다.
+void sendTestNotices(NoticeCenter? notices) {
+  if (notices == null) return;
+  notices.show(
+    AppNotice(
+      id: 'test-cleanup',
+      title: L.cleanupOfferText('feat/sample'),
+      tone: NoticeTone.ok,
+      actions: [
+        NoticeAction(L.cleanupOfferAction, id: 'accept', primary: true, () {}),
+        NoticeAction(L.noticeLater, id: 'later', () {}),
+      ],
+    ),
+  );
+  notices.show(AppNotice(id: 'test-done', title: L.updateDone('v9.9.9'), tone: NoticeTone.ok));
+  notices.show(
+    AppNotice(id: 'test-failed', title: L.updateInstallFailed(L.updateFailDownload), tone: NoticeTone.bad),
+  );
 }

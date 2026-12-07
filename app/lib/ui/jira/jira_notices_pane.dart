@@ -82,28 +82,20 @@ class _JiraNoticesPaneState extends State<JiraNoticesPane> {
 
   @override
   Widget build(BuildContext context) {
-    final p = context.pal;
     return ListenableBuilder(
       listenable: widget.jira,
       builder: (context, _) {
         final j = widget.jira;
         return JiraPaneLayout(
           head: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
-            // 좁은 창에서는 거르기·[모두 읽음]이 다음 줄로 내려간다.
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
+            padding: jiraHeadPadding,
+            // 제목·다음 확인 … 거르기 · 아이콘 두 개. 좁으면 다음 확인 글이 먼저 줄어든다.
+            child: JiraHeadLine(
               children: [
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(L.jiraNavNotices, style: F.text(size: 15, weight: 620, color: p.fg)),
-                    const SizedBox(width: 8),
-                    Flexible(child: _NextCheck(jira: j)),
-                  ],
-                ),
+                Text(L.jiraNavNotices, style: jiraHeadTitleStyle(context)),
+                const SizedBox(width: 8),
+                Expanded(child: _NextCheck(jira: j)),
+                const SizedBox(width: 8),
                 // 아주 좁으면(1024 창 + 사이드바) 줄이지 않고 살짝 작게 그린다.
                 FittedBox(
                   fit: BoxFit.scaleDown,
@@ -118,10 +110,11 @@ class _JiraNoticesPaneState extends State<JiraNoticesPane> {
                     onChanged: (f) => setState(() => _filter = f),
                   ),
                 ),
-                PwButton(
+                const SizedBox(width: 6),
+                PwIconButton(
                   key: const ValueKey('jira-read-all'),
-                  kind: ButtonKind.secondary,
-                  label: L.jiraReadAll,
+                  icon: Icons.done_all,
+                  tooltip: L.jiraReadAll,
                   onPressed: j.unread > 0 ? j.markRead : null,
                 ),
                 Builder(
@@ -129,10 +122,10 @@ class _JiraNoticesPaneState extends State<JiraNoticesPane> {
                     final shown = [
                       for (final n in jiraNoticeItems(j.notices, _filter, DateTime.now()).whereType<JiraNotice>()) n.key,
                     ];
-                    return PwButton(
+                    return PwIconButton(
                       key: const ValueKey('jira-clear-all'),
-                      kind: ButtonKind.secondary,
-                      label: L.jiraClearAll,
+                      icon: Icons.clear_all,
+                      tooltip: L.jiraClearAll,
                       onPressed: shown.isEmpty ? null : () => j.hideAll(shown),
                     );
                   },

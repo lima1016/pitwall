@@ -72,14 +72,25 @@ impl GhRunner for NoGh {
 }
 
 impl Accounts {
-    /// `accounts.json`만 읽는다.
+    /// `accounts.json`만 읽는다. 없앤 GitLab 항목이 있으면 그 토큰을 지우고 파일을 고쳐 쓴다.
     pub fn new(
         store: AccountStore,
         secrets: Arc<dyn SecretStore>,
         gh: Arc<dyn GhRunner>,
         verify: VerifyFn,
     ) -> Self {
-        let list = store.load();
+        let loaded = store.load_all();
+        let list = loaded.accounts;
+        if !loaded.dropped.is_empty() {
+            for id in &loaded.dropped {
+                if let Err(e) = secrets.delete(*id) {
+                    tracing::warn!("could not delete a removed account token: {e}");
+                }
+            }
+            if let Err(e) = store.save(&list) {
+                tracing::warn!("could not save accounts.json: {e}");
+            }
+        }
         Accounts {
             store,
             secrets,
@@ -186,7 +197,7 @@ impl Accounts {
         lock(&self.list).push(account);
     }
 
-    fn contains(&self, id: Uuid) -> bool {
+    pub(crate) fn contains(&self, id: Uuid) -> bool {
         lock(&self.list).iter().any(|a| a.id == id)
     }
 
@@ -404,7 +415,6 @@ pub async fn add(State(st): State<AppState>, Json(body): Json<NewAccount>) -> Re
     };
     let email = blank_to_none(body.email);
     let kind = match body.provider {
-        Provider::Gitlab => None,
         Provider::Jira => match body.kind {
             Some(k) => Some(k),
             None => return code_error(StatusCode::BAD_REQUEST, "invalid_input"),
@@ -551,6 +561,8 @@ pub async fn remove(State(st): State<AppState>, Path(id): Path<String>) -> Respo
     lock(&accounts.status).remove(&id);
     accounts.bump(id);
     accounts.persist();
+    // 목록에서 뺀 뒤에 지운다: 돌고 있던 확인이 그 사이트 기록을 다시 쓰지 않는다.
+    super::jira::forget_site(&st, id).await;
     StatusCode::NO_CONTENT.into_response()
 }
 
@@ -652,8 +664,38 @@ mod tests {
         (status, serde_json::from_str(&text).unwrap_or(Value::Null))
     }
 
-    fn gitlab(token: &str) -> Value {
-        json!({ "provider": "gitlab", "base_url": "https://gitlab.corp/", "token": token })
+    fn jira(token: &str) -> Value {
+        json!({ "provider": "jira", "kind": "server", "base_url": "https://jira.corp/", "token": token })
+    }
+
+    /// GitLab 연결을 없앴다(2026-12-08). 켤 때 옛 항목과 그 토큰을 지우고, Jira 계정은 그대로 둔다.
+    #[test]
+    fn old_gitlab_accounts_and_tokens_are_removed_on_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("accounts.json");
+        let (gitlab_id, jira_id) = (Uuid::new_v4(), Uuid::new_v4());
+        let file = json!([
+            { "id": gitlab_id, "provider": "gitlab", "base_url": "https://g", "allow_insecure": false },
+            { "id": jira_id, "provider": "jira", "kind": "server", "base_url": "https://j", "allow_insecure": false },
+        ]);
+        std::fs::write(&path, file.to_string()).unwrap();
+        let secrets = Arc::new(MemorySecrets::default());
+        secrets.set(gitlab_id, &Secret::new("old".into())).unwrap();
+        secrets.set(jira_id, &Secret::new("keep".into())).unwrap();
+
+        let a = Accounts::new(
+            AccountStore::new(path.clone()),
+            secrets.clone(),
+            Arc::new(NoGh),
+            Arc::new(|_, _| Err(CheckError::Unreachable)),
+        );
+
+        assert!(secrets.get(gitlab_id).unwrap().is_none());
+        assert_eq!(secrets.get(jira_id).unwrap().unwrap().expose(), "keep");
+        let ids: Vec<Uuid> = lock(&a.list).iter().map(|x| x.id).collect();
+        assert_eq!(ids, vec![jira_id]);
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(!saved.contains("gitlab"), "{saved}");
     }
 
     #[tokio::test]
@@ -673,12 +715,12 @@ mod tests {
         let f = fixture();
         let dir = tempfile::tempdir().unwrap();
         let st = app(&f, dir.path());
-        let (s, v) = call(&st, "POST", "/api/accounts", Some(gitlab("good-kim"))).await;
+        let (s, v) = call(&st, "POST", "/api/accounts", Some(jira("good-kim"))).await;
         assert_eq!(s, StatusCode::CREATED, "{v}");
         assert_eq!(v["login"], "kim");
         assert_eq!(v["display_name"], "KIM");
         assert_eq!(v["status"], "ok");
-        assert_eq!(v["base_url"], "https://gitlab.corp");
+        assert_eq!(v["base_url"], "https://jira.corp");
         assert!(v.get("token").is_none());
         let id = Uuid::parse_str(v["id"].as_str().unwrap()).unwrap();
         assert_eq!(f.secrets.get(id).unwrap().unwrap().expose(), "good-kim");
@@ -686,7 +728,7 @@ mod tests {
         assert!(!saved.contains("good-kim"));
 
         // 같은 사용자를 다시 넣으면 새 항목 없이 토큰만 바뀐다.
-        let (s, v2) = call(&st, "POST", "/api/accounts", Some(gitlab("good-kim"))).await;
+        let (s, v2) = call(&st, "POST", "/api/accounts", Some(jira("good-kim"))).await;
         assert_eq!(s, StatusCode::CREATED);
         assert_eq!(v2["id"], v["id"]);
         let (_, all) = call(&st, "GET", "/api/accounts", None).await;
@@ -698,12 +740,12 @@ mod tests {
         let f = fixture();
         let dir = tempfile::tempdir().unwrap();
         let st = app(&f, dir.path());
-        let (s, v) = call(&st, "POST", "/api/accounts", Some(gitlab("bad"))).await;
+        let (s, v) = call(&st, "POST", "/api/accounts", Some(jira("bad"))).await;
         assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(v["error"], "unauthorized");
         assert!(!f.accounts.store.path().exists());
 
-        let mut http = gitlab("good-kim");
+        let mut http = jira("good-kim");
         http["base_url"] = json!("http://git.local");
         let (s, v) = call(&st, "POST", "/api/accounts", Some(http.clone())).await;
         assert_eq!(
@@ -729,7 +771,7 @@ mod tests {
         let f = fixture();
         let dir = tempfile::tempdir().unwrap();
         let st = app(&f, dir.path());
-        let (_, v) = call(&st, "POST", "/api/accounts", Some(gitlab("good-kim"))).await;
+        let (_, v) = call(&st, "POST", "/api/accounts", Some(jira("good-kim"))).await;
         let id = v["id"].as_str().unwrap().to_owned();
         let path = format!("/api/accounts/{id}/token");
         let (s, v) = call(&st, "PUT", &path, Some(json!({ "token": "good-lee" }))).await;
@@ -748,7 +790,7 @@ mod tests {
         let f = fixture();
         let dir = tempfile::tempdir().unwrap();
         let st = app(&f, dir.path());
-        let (_, v) = call(&st, "POST", "/api/accounts", Some(gitlab("good-kim"))).await;
+        let (_, v) = call(&st, "POST", "/api/accounts", Some(jira("good-kim"))).await;
         let id = v["id"].as_str().unwrap().to_owned();
         let (s, _) = call(&st, "DELETE", &format!("/api/accounts/{id}"), None).await;
         assert_eq!(s, StatusCode::NO_CONTENT);
@@ -768,7 +810,7 @@ mod tests {
         let f = fixture();
         let dir = tempfile::tempdir().unwrap();
         let st = app(&f, dir.path());
-        let (_, v) = call(&st, "POST", "/api/accounts", Some(gitlab("good-kim"))).await;
+        let (_, v) = call(&st, "POST", "/api/accounts", Some(jira("good-kim"))).await;
         let id = v["id"].as_str().unwrap().to_owned();
         let before = f.calls.load(Ordering::SeqCst);
         let (s, v) = call(
@@ -789,7 +831,7 @@ mod tests {
         let f = fixture();
         let dir = tempfile::tempdir().unwrap();
         let st = app(&f, dir.path());
-        let (_, v) = call(&st, "POST", "/api/accounts", Some(gitlab("good-kim"))).await;
+        let (_, v) = call(&st, "POST", "/api/accounts", Some(jira("good-kim"))).await;
         let id = Uuid::parse_str(v["id"].as_str().unwrap()).unwrap();
         let before = f.calls.load(Ordering::SeqCst);
         let a = f.accounts.clone();
@@ -842,7 +884,8 @@ mod tests {
             let st = st.clone();
             jobs.push(tokio::spawn(async move {
                 let body = json!({
-                    "provider": "gitlab",
+                    "provider": "jira",
+                    "kind": "server",
                     "base_url": format!("https://g{n}.corp"),
                     "token": format!("good-u{n}"),
                 });
@@ -861,7 +904,7 @@ mod tests {
         let f = fixture();
         let dir = tempfile::tempdir().unwrap();
         let st = app(&f, dir.path());
-        let (_, v) = call(&st, "POST", "/api/accounts", Some(gitlab("good-kim"))).await;
+        let (_, v) = call(&st, "POST", "/api/accounts", Some(jira("good-kim"))).await;
         let id = Uuid::parse_str(v["id"].as_str().unwrap()).unwrap();
         // 틀린 토큰이 저장된 상태로 확인을 시작하고(50ms 걸린다), 그 사이 올바른 토큰으로 바꾼다.
         f.secrets.set(id, &Secret::new("bad".into())).unwrap();
@@ -881,7 +924,7 @@ mod tests {
         let f = fixture();
         let dir = tempfile::tempdir().unwrap();
         let st = app(&f, dir.path());
-        let (_, v) = call(&st, "POST", "/api/accounts", Some(gitlab("good-kim"))).await;
+        let (_, v) = call(&st, "POST", "/api/accounts", Some(jira("good-kim"))).await;
         let id = v["id"].as_str().unwrap().to_owned();
         let uid = Uuid::parse_str(&id).unwrap();
         let st2 = st.clone();

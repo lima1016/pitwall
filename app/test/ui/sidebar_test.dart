@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/client.dart';
 import 'package:pitwall_app/api/launch_types.dart';
 import 'package:pitwall_app/api/project_types.dart' show GitSummary;
+import 'package:pitwall_app/api/restore_types.dart' show Resumable;
 import 'package:pitwall_app/api/runtime.dart';
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/i18n/ko.dart';
@@ -78,9 +79,18 @@ class FakeController extends BoardController {
   @override
   Future<List<WorktreeEntry>> worktrees(ProjectSummary p) async => trees;
 
+  /// 서버가 준 마지막 fetch 시각 (새 세션 창 기준 칸 아래 줄).
+  DateTime? lastFetch;
+
   @override
-  Future<GitSummary> fetchGit(String projectId) async =>
-      const GitSummary(branch: 'main', defaultBase: 'origin/main', worktrees: [], changedFiles: 0, recentCommits: []);
+  Future<GitSummary> fetchGit(String projectId) async => GitSummary(
+    branch: 'main',
+    defaultBase: 'origin/main',
+    lastFetch: lastFetch,
+    worktrees: const [],
+    changedFiles: 0,
+    recentCommits: const [],
+  );
 }
 
 Session session(String id, {String? project = 'p1', Status status = Status.working, String? tag}) => Session(
@@ -198,34 +208,7 @@ void main() {
       }
     });
 
-    testWidgets('대기가 있으면 대기 수 배지, 없으면 배지 없음', (tester) async {
-      await pumpSidebar(
-        tester,
-        sessions: [
-          session('w1', status: Status.needsPermission),
-          session('w2', status: Status.needsInput),
-          session('x1', project: 'p2', status: Status.working),
-        ],
-      );
-      expect(find.descendant(of: find.byKey(const ValueKey('waiting-p1')), matching: find.text('2')), findsOneWidget);
-      expect(find.byKey(const ValueKey('dot-p1-needsInput')), findsNothing);
-      expect(find.byKey(const ValueKey('waiting-p2')), findsNothing);
-      expect(find.byKey(const ValueKey('dot-p2-working')), findsOneWidget);
-    });
 
-    testWidgets('대기 배지는 종류별 개수를 접근성 라벨로 읽힌다', (tester) async {
-      await pumpSidebar(
-        tester,
-        sessions: [
-          session('w1', status: Status.needsPermission),
-          session('w2', status: Status.needsInput),
-          session('w3', status: Status.needsInput),
-        ],
-      );
-      final label = tester.widget<Semantics>(find.byKey(const ValueKey('waiting-p1'))).properties.label!;
-      expect(label, contains('${ko.status(Status.needsPermission)}: 1'));
-      expect(label, contains('${ko.status(Status.needsInput)}: 2'));
-    });
 
     testWidgets('첫 프로젝트를 뺀 프로젝트 위에 구분선', (tester) async {
       await pumpSidebar(tester);
@@ -411,8 +394,8 @@ void main() {
       expect(add.dy, lessThan(all.dy));
     });
 
-    // M6.0: 점 옆 숫자는 없애고 개수는 접근성 라벨·툴팁에만 둔다.
-    testWidgets('프로젝트 줄: 상태 종류별 점(개수는 라벨에), 끝난 세션은 완료/실패, 툴팁은 전체 개수. 전체·미분류 줄에는 점 없음', (tester) async {
+    // 2026-12-07: 프로젝트 줄의 상태 점·대기 배지를 없앴다. 개수는 툴팁에만.
+    testWidgets('프로젝트 줄에는 상태 점·대기 배지가 없고 툴팁에 종류별 개수. 미분류 줄은 그대로', (tester) async {
       final list = [
         session('a1', status: Status.working),
         session('a2', status: Status.working),
@@ -423,21 +406,8 @@ void main() {
         session('u1', project: null, status: Status.idle),
       ];
       await pumpSidebar(tester, sessions: list);
-      expect(find.byKey(const ValueKey('dot-p1-working')), findsOneWidget);
-      // 2026-12-02 B안: 대기는 점 대신 대기 수 배지.
-      expect(find.byKey(const ValueKey('dot-p1-needsPermission')), findsNothing);
-      expect(find.descendant(of: find.byKey(const ValueKey('waiting-p1')), matching: find.text('1')), findsOneWidget);
-      expect(find.byKey(const ValueKey('dot-p1-done')), findsOneWidget);
-      expect(find.byKey(const ValueKey('dot-p1-failed')), findsOneWidget);
-      expect(find.byKey(const ValueKey('dot-p1-idle')), findsNothing);
-      String label(String key) => tester.widget<Semantics>(find.byKey(ValueKey(key))).properties.label!;
-      expect(label('dot-p1-working'), '${ko.status(Status.working)}: 2');
-      expect(label('dot-p1-done'), '${ko.projectsDone}: 2');
-      expect(find.descendant(of: find.byKey(const ValueKey('dot-p1-working')), matching: find.text('2')), findsNothing);
-      expect(find.byKey(const ValueKey('dot-p2-working')), findsNothing);
-      expect(find.byWidgetPredicate((w) => w is KeyedSubtree && '${w.key}'.contains('dot-all')), findsNothing);
+      expect(find.byWidgetPredicate((w) => '${w.key}'.contains("'dot-") || '${w.key}'.contains("'waiting-")), findsNothing);
       expect(find.byKey(const ValueKey('project-unclassified')), findsOneWidget);
-
       final title = dotsTitle(projectDots(list.where((s) => s.projectId == 'p1')))!;
       expect(find.byTooltip(title), findsOneWidget);
       expect(title, contains(ko.projectsDone));
@@ -517,12 +487,20 @@ void main() {
       await tester.pumpAndSettle();
     });
 
-    testWidgets('바로 시작 오류는 프로젝트 목록 아래에 보인다', (tester) async {
+    testWidgets('바로 시작 오류는 목록 스크롤과 상관없이 사이드바 위에 고정된다', (tester) async {
       final c = await pumpSidebar(tester);
       c.sidebarError = ko.quickStartFailed('app', 'not a git repository');
       c.debugSet();
       await tester.pump();
-      expect(find.text(ko.quickStartFailed('app', 'not a git repository')), findsOneWidget);
+      final text = find.text(ko.quickStartFailed('app', 'not a git repository'));
+      expect(text, findsOneWidget);
+      // 목록이 길거나 펫이 아래를 가려도 보이게: 스크롤 목록 안이 아니고 목록보다 위.
+      expect(find.descendant(of: find.byType(CustomScrollView), matching: text), findsNothing);
+      expect(tester.getBottomLeft(text).dy, lessThanOrEqualTo(tester.getTopLeft(find.byType(CustomScrollView)).dy));
+      await tester.tap(find.byTooltip(ko.errorClose));
+      await tester.pump();
+      expect(c.sidebarError, isNull);
+      expect(text, findsNothing);
     });
 
     testWidgets('[⋯] 메뉴: onOpenPanels가 없으면 "메모리/Git 보기"를 숨긴다', (tester) async {
@@ -692,8 +670,13 @@ void main() {
   });
 
   group('새 세션 창', () {
-    Future<FakeController> openNew(WidgetTester tester, {String id = 'p2', Palette palette = Palette.dark}) async {
-      final c = await pumpSidebar(tester, palette: palette);
+    Future<FakeController> openNew(
+      WidgetTester tester, {
+      String id = 'p2',
+      Palette palette = Palette.dark,
+      DateTime? lastFetch,
+    }) async {
+      final c = await pumpSidebar(tester, palette: palette, make: () => FakeController()..lastFetch = lastFetch);
       await openMenu(tester, id);
       await tester.tap(find.text(ko.projectsNewSessionMenu));
       await tester.pumpAndSettle();
@@ -743,6 +726,24 @@ void main() {
       await tester.tap(find.text(ko.newSubmit));
       await tester.pumpAndSettle();
       expect(c.created, [const CreateSessionRequest(projectId: 'p2', location: LaunchLocation.newWorktree)]);
+    });
+
+    testWidgets('마지막 fetch가 하루 넘게 지났으면 기준 칸 아래 흐린 한 줄, 최근이거나 모르면 없다', (tester) async {
+      final now = DateTime.now();
+      await openNew(tester, lastFetch: now.subtract(const Duration(days: 3, minutes: 1)));
+      final line = find.byKey(const ValueKey('new-last-fetch'));
+      expect(line, findsOneWidget);
+      expect(find.text(ko.newLastFetch(ko.ago(const Duration(days: 3)))), findsOneWidget);
+    });
+
+    testWidgets('마지막 fetch가 최근이거나 기록이 없으면 줄이 없다', (tester) async {
+      await openNew(tester, lastFetch: DateTime.now().subtract(const Duration(hours: 2)));
+      expect(find.byKey(const ValueKey('new-last-fetch')), findsNothing);
+    });
+
+    testWidgets('마지막 fetch 기록이 없으면(한 번도 fetch 안 한 clone) 줄이 없다', (tester) async {
+      await openNew(tester);
+      expect(find.byKey(const ValueKey('new-last-fetch')), findsNothing);
     });
 
     testWidgets('기준을 적으면 보낸다', (tester) async {
@@ -828,6 +829,17 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     });
+  });
+
+  testWidgets('끊긴 세션이 있어도 사이드바에는 [이어서 하기] 줄이 없다 (크게 보기 [기록] 탭 맨 위로 옮김)', (tester) async {
+    final c = await pumpSidebar(tester);
+    c.debugSetResumable([
+      Resumable(sessionId: 's1', projectId: 'p1', workspace: r'C:\git\app', location: 'worktree', lastStatus: 'idle', branch: 'feat/cut'),
+    ]);
+    await tester.tap(find.byKey(const ValueKey('tree-chevron-p1')));
+    await tester.pumpAndSettle();
+    expect(find.text('feat/cut'), findsNothing);
+    expect(find.byIcon(Icons.history), findsNothing);
   });
 }
 

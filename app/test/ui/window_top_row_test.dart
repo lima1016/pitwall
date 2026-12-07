@@ -60,9 +60,9 @@ void main() {
         final head = tester.getRect(find.byKey(const ValueKey('board-head')));
         expect(head.top, 0);
         expect(head.height, 35);
+        // 상태 탭은 머리 줄이 아니라 본문 맨 위에 있다(#262).
         final filter = tester.getRect(find.byKey(const ValueKey('board-filter-all')));
-        expect(filter.bottom, lessThanOrEqualTo(36));
-        expect(filter.right, lessThanOrEqualTo(tester.getRect(find.byKey(close)).left));
+        expect(filter.top, greaterThanOrEqualTo(36));
         if (w >= 1600) {
           final panel = tester.getRect(find.byKey(const ValueKey('board-right-panel')));
           expect(panel.top, 36, reason: '패널은 맨 위 줄 아래');

@@ -6,6 +6,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../diag/diag_recorder.dart';
 import 'accounts_types.dart';
 import 'file_types.dart';
 import 'hooks_types.dart';
@@ -44,6 +45,26 @@ class ApiException implements Exception {
   String toString() => serverMessage ?? 'HTTP $statusCode';
 }
 
+/// worktree 정리 응답이 "그 프로젝트의 worktree가 아님"(400): 다른 곳에서 이미 지웠다.
+bool isWorktreeGone(Object e) =>
+    e is ApiException && e.statusCode == 400 && e.serverMessage == 'not a worktree of this project';
+
+/// worktree 정리 응답이 "잠긴 worktree"(409 `locked`): 다른 도구(예: Claude Code 하위 에이전트) 것이다.
+bool isWorktreeLocked(Object e) => e is ApiException && e.statusCode == 409 && e.serverMessage == 'locked';
+
+/// worktree 정리 응답이 "git이 무시하는 파일 있음"(409 `ignored`)이면 그 경로들, 아니면 null.
+List<String>? ignoredFiles(Object e) {
+  if (e is! ApiException || e.statusCode != 409) return null;
+  final body = e.body;
+  final list = body is Map ? body['ignored'] : null;
+  if (list is! List) return null;
+  final files = [
+    for (final f in list)
+      if (f is String && f.isNotEmpty) f,
+  ];
+  return files.isEmpty ? null : files;
+}
+
 /// `/ws` ping 간격. 서버(tungstenite)는 ping에 pong을 자동으로 답한다.
 const wsPingInterval = Duration(seconds: 15);
 
@@ -68,7 +89,7 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
     final body = await res.transform(utf8.decoder).join();
     if (res.statusCode != HttpStatus.ok) throw ApiException(res.statusCode, _errorMessage(body));
     try {
-      return jsonDecode(body);
+      return _decode(body);
     } on FormatException {
       return null;
     }
@@ -100,13 +121,16 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
     if (res.statusCode >= 200 && res.statusCode < 300) {
       if (text.isEmpty) return null;
       try {
-        return jsonDecode(text);
+        return _decode(text);
       } on FormatException {
         return null;
       }
     }
     throw ApiException(res.statusCode, _errorMessage(text));
   }
+
+  /// 응답 JSON 풀기. 진단 기록 중이면 걸린 시간을 센다(멈춤 원인).
+  static Object? _decode(String text) => diag.measure(DiagWork.http, () => jsonDecode(text), bytes: text.length);
 
   /// 오류 본문 `{ error }`의 문구. JSON이 아니면 null (상태 코드만 쓴다).
   static String? _errorMessage(String text) {
@@ -259,7 +283,7 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
     final text = await res.transform(utf8.decoder).join();
     Object? json;
     try {
-      json = text.isEmpty ? null : jsonDecode(text);
+      json = text.isEmpty ? null : _decode(text);
     } on FormatException {
       json = null;
     }
@@ -295,12 +319,23 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   );
 
   /// worktree를 지우고, 합쳐진 브랜치면 브랜치도 지운다 (DESIGN.md M6.1). 살아 있는 세션·변경이 있으면 409.
-  /// 지워도 잃을 게 없는 worktree 경로 (M6.1 "정리 가능 표시"). 읽기만 한다.
-  Future<List<String>> cleanableWorktrees(String projectId) async =>
+  /// 지워도 잃을 게 없는 worktree 경로와 나머지의 정리 못 하는 이유 (M6.1 "정리 가능 표시"). 읽기만 한다.
+  Future<CleanableReport> cleanableWorktrees(String projectId) async =>
       parseCleanable(await _json('GET', '/api/projects/${_seg(projectId)}/worktrees/cleanable'));
 
-  Future<WorktreeRemoved> removeWorktree(String projectId, String path) async =>
-      WorktreeRemoved.parse(await _json('POST', '/api/projects/${_seg(projectId)}/worktrees/remove', {'path': path}));
+  /// 보관된 브랜치를 worktree로 되살린다 (DESIGN.md 6장 `worktrees/restore`). 실패하면 [ApiException].
+  Future<void> restoreWorktree(String projectId, String branch) async {
+    await _json('POST', '/api/projects/${_seg(projectId)}/worktrees/restore', {'branch': branch});
+  }
+
+  /// git이 무시하는 파일이 있으면 409([ignoredFiles]): 사용자가 확인하면 [ignoredOk]로 다시 보낸다.
+  Future<WorktreeRemoved> removeWorktree(String projectId, String path, {bool ignoredOk = false}) async =>
+      WorktreeRemoved.parse(
+        await _json('POST', '/api/projects/${_seg(projectId)}/worktrees/remove', {
+          'path': path,
+          if (ignoredOk) 'ignored_ok': true,
+        }),
+      );
 
   // ---- M6.9 관리 패널 (DESIGN.md 9장 M6.9) ----
   // 대시보드를 열 때와 [새로고침]을 누를 때만 부른다. 재기·정리가 겹치면 409.

@@ -38,44 +38,73 @@ pub fn open(path: std::path::PathBuf, projects: Option<std::path::PathBuf>) -> R
     };
     match outcome {
         LoadOutcome::Missing | LoadOutcome::Loaded => {}
+        LoadOutcome::Unreadable => {
+            tracing::warn!("sessions.json cannot be read now; left as is, will read it again later")
+        }
         LoadOutcome::Broken {
             backup: Some(backup),
         } => tracing::warn!(
             "sessions.json was unreadable; moved it to {} and started empty",
             backup.display()
         ),
-        LoadOutcome::Broken { backup: None } => tracing::warn!(
-            "sessions.json was unreadable and could not be moved; session restore will not save"
-        ),
+        LoadOutcome::Broken { backup: None } => {
+            tracing::warn!("sessions.json is broken and could not be moved; will try again later")
+        }
     }
     restore
 }
 
+/// 못 읽은 `sessions.json`을 다시 읽고 못 쓴 변경을 다시 쓰는 간격. 할 일이 없으면 파일을 건드리지 않는다.
+const FLUSH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// 보드 이벤트를 따라 owned 세션을 기록한다. 보드 코드는 건드리지 않는다.
-/// 이벤트를 놓치면(버스 지연) 보드 전체를 다시 훑는다.
+/// 이벤트를 놓치면(버스 지연) 보드 전체를 다시 훑는다. 쓰기·읽기 실패는 [`FLUSH_INTERVAL`]마다 다시 하고,
+/// 경고는 실패가 시작될 때 한 번만 남긴다.
 pub fn spawn_recorder(board: Arc<Board>, restore: Arc<Restore>) {
     let mut rx = board.subscribe();
     tokio::spawn(async move {
+        let mut retry = tokio::time::interval(FLUSH_INTERVAL);
+        retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut failing = false;
         loop {
-            let sessions = match rx.recv().await {
-                Ok(BoardEvent::SessionUpserted { session }) if session.origin.tag().is_some() => {
-                    vec![*session]
+            let result = tokio::select! {
+                item = rx.recv() => {
+                    let sessions = match item {
+                        Ok(BoardEvent::SessionUpserted { session })
+                            if session.origin.tag().is_some() =>
+                        {
+                            vec![*session]
+                        }
+                        Ok(_) => continue,
+                        Err(RecvError::Lagged(_)) => board.sessions(None),
+                        Err(RecvError::Closed) => return,
+                    };
+                    let (b, r) = (board.clone(), restore.clone());
+                    blocking(move || {
+                        sessions
+                            .iter()
+                            .map(|s| r.observe(s, &b))
+                            .find(Result::is_err)
+                            .unwrap_or(Ok(false))
+                    })
+                    .await
                 }
-                Ok(_) => continue,
-                Err(RecvError::Lagged(_)) => board.sessions(None),
-                Err(RecvError::Closed) => return,
+                _ = retry.tick() => {
+                    let r = restore.clone();
+                    let result = blocking(move || r.flush()).await;
+                    if let Some(Ok(_)) = result {
+                        if failing {
+                            tracing::info!("sessions.json is saved again");
+                        }
+                        failing = false;
+                    }
+                    result
+                }
             };
-            let (b, r) = (board.clone(), restore.clone());
-            let saved = blocking(move || {
-                sessions
-                    .iter()
-                    .map(|s| r.observe(s, &b))
-                    .find(Result::is_err)
-                    .unwrap_or(Ok(false))
-            })
-            .await;
-            if let Some(Err(e)) = saved {
-                tracing::warn!("cannot write sessions.json: {e}");
+            if let Some(Err(e)) = result
+                && !std::mem::replace(&mut failing, true)
+            {
+                tracing::warn!("cannot save sessions.json: {e}; will retry");
             }
         }
     });

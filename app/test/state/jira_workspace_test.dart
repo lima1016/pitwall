@@ -18,9 +18,15 @@ const assigned = JiraNavMine(JiraMine.assigned);
 
 void main() {
   group('JQL 만들기', () {
-    test('내 담당: 기본은 완료 제외, 정렬은 업데이트 순', () {
-      expect(buildJql(JiraBase.assigned, JiraChips.none),
-          'assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC');
+    test('내 목록: 상태 칩 할 일·진행 중으로 시작하고, 숨은 조건은 없다', () {
+      for (final b in [JiraBase.assigned, JiraBase.reported, JiraBase.watching]) {
+        expect(b.startChips.categories, {JiraStatusCategory.todo, JiraStatusCategory.inProgress});
+      }
+      expect(buildJql(JiraBase.assigned, JiraBase.assigned.startChips),
+          'assignee = currentUser() AND statusCategory in ("To Do", "In Progress") ORDER BY updated DESC');
+      expect(buildJql(JiraBase.assigned, JiraChips.none), 'assignee = currentUser() ORDER BY updated DESC',
+          reason: '상태를 다 끄면 완료도 보인다');
+      expect(const JiraBase('project = A').startChips, JiraChips.none);
     });
 
     test('칩은 AND로 묶이고 상태 칩이 있으면 완료 제외를 뺀다', () {
@@ -36,7 +42,7 @@ void main() {
 
     test('담당자 칩은 내 담당이 아닌 목록에서 assignee를 거른다', () {
       expect(buildJql(JiraBase.reported, const JiraChips(people: {'lee'}, updated: JiraUpdated.week)),
-          'reporter = currentUser() AND statusCategory != Done AND assignee in ("lee") AND updated >= -7d ORDER BY updated DESC');
+          'reporter = currentUser() AND assignee in ("lee") AND updated >= -7d ORDER BY updated DESC');
     });
 
     test('검색: 키 모양이면 key =, 아니면 따옴표·역슬래시를 이스케이프한 summary ~', () {
@@ -80,6 +86,16 @@ void main() {
       expect(c.nav, const JiraNavMine(JiraMine.assigned));
       expect(api.count('search'), 1);
       expect(c.rows.map((r) => r.key), ['PW-1', 'PW-2']);
+      expect(c.chips.categories, {JiraStatusCategory.todo, JiraStatusCategory.inProgress}, reason: '필터 창에 체크로 보인다');
+      expect(api.searches.last.$1, 'assignee = currentUser() AND statusCategory in ("To Do", "In Progress") ORDER BY updated DESC');
+    });
+
+    test('완료를 체크하면 완료도 받는다', () async {
+      await c.open(nav: assigned);
+      await settle();
+      c.setChips(c.chips.copyWith(categories: {...c.chips.categories, JiraStatusCategory.done}));
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      expect(api.searches.last.$1, 'assignee = currentUser() AND statusCategory in ("To Do", "In Progress", "Done") ORDER BY updated DESC');
     });
 
     test('팀을 고르면 목록을 받지 않고, 사이트를 바꾸면 내 할 일로 돌아간다', () async {
@@ -107,7 +123,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 350));
       expect(api.count('search'), before + 1);
       expect(api.searches.last.$1,
-          'assignee = currentUser() AND statusCategory != Done AND sprint in openSprints() AND assignee is EMPTY ORDER BY updated DESC');
+          'assignee = currentUser() AND statusCategory in ("To Do", "In Progress") AND sprint in openSprints() AND assignee is EMPTY ORDER BY updated DESC');
       c.selectNav(const JiraNavMine(JiraMine.reported));
       expect(c.quick, isEmpty);
     });
@@ -221,6 +237,55 @@ void main() {
       expect(c.transitionError?.kind, JiraErrorKind.needsScreen);
       expect(api.count('transition:'), 2);
       expect(api.count('issue:PW-1'), 2, reason: 'needs_screen은 다시 받지 않는다');
+    });
+
+    test('상세: 전환 목록을 받는 중에 다른 이슈를 골라도 상태 알약이 잠기지 않는다', () async {
+      await c.open(nav: assigned);
+      await settle();
+      await c.select('PW-1');
+      final gate = api.transitionsPending = Completer<void>();
+      final f = c.loadTransitions();
+      expect(c.transitionsLoading, isTrue);
+      await c.select('PW-2');
+      expect(c.transitionsLoading, isFalse);
+      gate.complete();
+      await f;
+      expect(c.transitions, isNull, reason: '앞 이슈의 늦은 응답은 버린다');
+      api.transitionsPending = null;
+      await c.loadTransitions();
+      expect(c.transitions?.single.id, '31');
+      expect(api.count('transitions:PW-2'), 1);
+    });
+
+    test('상세: 전환을 보내는 중에 상세를 닫아도 다음 이슈에서 상태를 바꿀 수 있다', () async {
+      await c.open(nav: assigned);
+      await settle();
+      await c.select('PW-1');
+      final gate = api.transitionPending = Completer<void>();
+      final f = c.transition(api.transitions.single);
+      expect(c.transitioning, isTrue);
+      c.closeDetail();
+      expect(c.transitioning, isFalse);
+      gate.complete();
+      await f;
+      api.transitionPending = null;
+      await c.select('PW-2');
+      await c.transition(api.transitions.single);
+      expect(api.count('transition:PW-2:31'), 1);
+      expect(c.transitioning, isFalse);
+    });
+
+    test('상세: 전환 목록을 받는 중에 같은 이슈를 다시 받아도 목록을 담고 잠금을 푼다', () async {
+      await c.open(nav: assigned);
+      await settle();
+      await c.select('PW-1');
+      final gate = api.transitionsPending = Completer<void>();
+      final f = c.loadTransitions();
+      expect(await c.sendComment([const JiraCommentPart.text('hi')]), isTrue);
+      gate.complete();
+      await f;
+      expect(c.transitionsLoading, isFalse);
+      expect(c.transitions?.single.id, '31');
     });
 
     test('댓글: 결과를 모르면 다시 보내지 않고 상세만 다시 받는다', () async {
@@ -420,6 +485,16 @@ void main() {
       expect(c.nav, assigned);
       expect(c.selectedKey, 'PW-1');
       expect((api.count('fields'), api.count('search')), (fields, searches));
+    });
+
+    test('왼쪽에서 다른 목록을 고르면 상세를 닫고, 같은 것을 다시 누르면 둔다', () async {
+      await c.open(siteId: 's1', nav: assigned);
+      await settle();
+      await c.select('PW-1');
+      c.selectNav(assigned);
+      expect(c.selectedKey, 'PW-1');
+      c.selectNav(const JiraNavNotices());
+      expect((c.selectedKey, c.detail), (null, null));
     });
 
     test('보던 사이트를 지웠으면 남은 첫 사이트로 바꾼다 (상세를 닫고 그 사이트 값 목록을 받는다)', () async {

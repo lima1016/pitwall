@@ -59,10 +59,10 @@ final mixed = [
 Finder projectHeader(String id) => find.byKey(ValueKey('board-project-$id'));
 
 void main() {
-  testWidgets('머리줄: "전체 세션", "세션 N개 · 대기 M", 필터 세그먼트 개수', (tester) async {
+  testWidgets('머리줄: "전체 세션"(세션 수 요약은 없다, 2026-12-08), 필터 세그먼트 개수', (tester) async {
     await pumpApp(tester, sessions: mixed);
     expect(tester.widget<Text>(find.byKey(const ValueKey('board-title'))).data, ko.boardAllTitle);
-    expect(find.text(ko.boardSummary(5, 2)), findsOneWidget);
+    expect(find.textContaining('세션 5개'), findsNothing);
     String seg(String id) => tester
         .widgetList<Text>(find.descendant(of: find.byKey(ValueKey('board-filter-$id')), matching: find.byType(Text)))
         .map((t) => t.data)

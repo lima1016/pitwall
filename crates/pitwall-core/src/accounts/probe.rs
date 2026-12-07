@@ -1,4 +1,4 @@
-//! GitLab·Jira 토큰 확인: "나" 조회 한 번 (DESIGN.md 7.3 표).
+//! Jira 토큰 확인: "나" 조회 한 번 (DESIGN.md 7.3 표).
 //!
 //! 블로킹이다. 서버는 `spawn_blocking`에서 부른다. 등록된 주소로만, 리디렉트 없이, 10초 안에 끝난다.
 
@@ -11,7 +11,7 @@ use super::{Account, JiraKind, Provider, Secret};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// 테스트에서는 짧게: 응답 없는 서버를 기다리는 테스트가 10초를 쓰지 않게.
-const TOTAL_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 10 });
+pub(crate) const TOTAL_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 10 });
 /// 응답 본문 상한.
 pub const MAX_BODY: u64 = 256 * 1024;
 
@@ -68,6 +68,9 @@ pub enum CheckError {
     /// 쓰기 요청을 보낸 뒤 답을 못 받았다(시간 초과·연결 끊김). 썼는지 모른다. 다시 보내지 않는다.
     #[error("no answer after the request was sent")]
     UnknownResult,
+    /// 응답 본문이 [`MAX_BODY`]를 넘었다. 코드는 `other`이고 로그에서만 구별한다.
+    #[error("the response was larger than 256 KiB")]
+    TooLarge,
 }
 
 impl CheckError {
@@ -85,6 +88,7 @@ impl CheckError {
             CheckError::Other(_) => "other",
             CheckError::BadRequest(_) => "bad_request",
             CheckError::UnknownResult => "unknown_result",
+            CheckError::TooLarge => "other",
         }
     }
 }
@@ -122,9 +126,9 @@ pub(crate) fn transport(e: ureq::Error) -> CheckError {
 /// 확인된 사용자.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Identity {
-    /// 같은 사용자인지 가르는 값. 바뀌지 않는다: GitLab `username`, Jira Cloud `accountId`, Jira Server `name`.
+    /// 같은 사용자인지 가르는 값. 바뀌지 않는다: Jira Cloud `accountId`, Jira Server `name`.
     pub login: String,
-    /// 화면에 보일 이름: Jira는 `displayName`(없으면 `login`), GitLab은 `username`.
+    /// 화면에 보일 이름: `displayName`(없으면 `login`).
     pub display: String,
 }
 
@@ -136,11 +140,6 @@ pub fn verify(account: &Account, secret: &Secret) -> Result<Identity, CheckError
     let base = &account.base_url;
     let agent = agent();
     let (url, header, value) = match (account.provider, account.kind) {
-        (Provider::Gitlab, _) => (
-            format!("{base}/api/v4/user"),
-            "PRIVATE-TOKEN",
-            secret.expose().to_owned(),
-        ),
         (Provider::Jira, Some(JiraKind::Cloud)) => {
             let user = account.email.as_deref().unwrap_or_default();
             let pair = format!("{user}:{}", secret.expose());
@@ -186,18 +185,14 @@ pub fn verify(account: &Account, secret: &Secret) -> Result<Identity, CheckError
     let json: Value = serde_json::from_str(&text).map_err(|_| CheckError::Other(status))?;
     let field = |k: &str| json.get(k).and_then(Value::as_str).map(str::to_owned);
     let login = match (account.provider, account.kind) {
-        (Provider::Gitlab, _) => field("username"),
         (Provider::Jira, Some(JiraKind::Cloud)) => field("accountId"),
         (Provider::Jira, _) => field("name"),
     }
     .filter(|l| !l.is_empty())
     .ok_or(CheckError::Other(status))?;
-    let display = match account.provider {
-        Provider::Gitlab => None,
-        Provider::Jira => field("displayName"),
-    }
-    .filter(|d| !d.is_empty())
-    .unwrap_or_else(|| login.clone());
+    let display = field("displayName")
+        .filter(|d| !d.is_empty())
+        .unwrap_or_else(|| login.clone());
     Ok(Identity { login, display })
 }
 
@@ -258,19 +253,6 @@ mod tests {
     }
 
     #[test]
-    fn gitlab_ok_returns_username() {
-        let (base, rx) = fake(reply("200 OK", r#"{"username":"kim","id":1}"#));
-        let a = insecure(account(Provider::Gitlab, &base, None));
-        assert_eq!(verify(&a, &token()).unwrap().login, "kim");
-        let req = rx.recv().unwrap();
-        assert!(req.starts_with("GET /api/v4/user "), "{req}");
-        assert!(
-            req.to_ascii_lowercase()
-                .contains("private-token: tok-secret-123")
-        );
-    }
-
-    #[test]
     fn jira_cloud_uses_basic_auth() {
         let (base, rx) = fake(reply("200 OK", r#"{"accountId":"a1","displayName":"Kim"}"#));
         let mut a = insecure(account(Provider::Jira, &format!("{base}/jira"), None));
@@ -304,7 +286,7 @@ mod tests {
             ("500 Internal Server Error", CheckError::Other(500)),
         ] {
             let (base, _rx) = fake(reply(status, "{}"));
-            let a = insecure(account(Provider::Gitlab, &base, None));
+            let a = insecure(account(Provider::Jira, &base, None));
             assert_eq!(verify(&a, &token()), Err(want), "{status}");
         }
     }
@@ -314,14 +296,14 @@ mod tests {
         let (base, _rx) = fake(Some(
             b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/login\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
         ));
-        let a = insecure(account(Provider::Gitlab, &base, None));
+        let a = insecure(account(Provider::Jira, &base, None));
         assert_eq!(verify(&a, &token()), Err(CheckError::Redirect));
     }
 
     #[test]
     fn silent_server_times_out_as_unreachable() {
         let (base, _rx) = fake(None);
-        let a = insecure(account(Provider::Gitlab, &base, None));
+        let a = insecure(account(Provider::Jira, &base, None));
         let started = Instant::now();
         assert_eq!(verify(&a, &token()), Err(CheckError::Unreachable));
         assert!(started.elapsed() < Duration::from_secs(12));
@@ -335,7 +317,7 @@ mod tests {
             .unwrap()
             .port();
         let a = insecure(account(
-            Provider::Gitlab,
+            Provider::Jira,
             &format!("http://127.0.0.1:{port}"),
             None,
         ));
@@ -344,22 +326,22 @@ mod tests {
 
     #[test]
     fn huge_body_is_other() {
-        let body = format!(r#"{{"username":"{}"}}"#, "x".repeat(300 * 1024));
+        let body = format!(r#"{{"name":"{}"}}"#, "x".repeat(300 * 1024));
         let (base, _rx) = fake(reply("200 OK", &body));
-        let a = insecure(account(Provider::Gitlab, &base, None));
+        let a = insecure(account(Provider::Jira, &base, None));
         assert_eq!(verify(&a, &token()), Err(CheckError::Other(200)));
     }
 
     #[test]
     fn http_without_permission_is_refused_before_connecting() {
-        let a = account(Provider::Gitlab, "http://127.0.0.1:1", None);
+        let a = account(Provider::Jira, "http://127.0.0.1:1", None);
         assert_eq!(verify(&a, &token()), Err(CheckError::Insecure));
     }
 
     #[test]
     fn error_text_has_no_token() {
         let (base, _rx) = fake(reply("401 Unauthorized", r#"{"message":"tok-SECRET-123"}"#));
-        let a = insecure(account(Provider::Gitlab, &base, None));
+        let a = insecure(account(Provider::Jira, &base, None));
         let e = verify(&a, &token()).unwrap_err();
         assert!(!format!("{e:?} {e}").contains("tok-SECRET-123"));
     }

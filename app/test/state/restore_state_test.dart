@@ -77,7 +77,7 @@ void main() {
       server.resumable = [item('s2', 'p2')];
       return (status: 201, body: owned('s1', 'tag-1'));
     };
-    await c.resumeSession(c.resumableFor('p1').single);
+    expect(await c.resumeSession(c.resumableFor('p1').single), isNull);
     expect(server.writes.single.path, '/api/sessions/resumable/s1/resume');
     expect(c.focused?.id, 's1');
     expect(c.resumable.map((r) => r.sessionId), ['s2'], reason: '응답을 받자마자 목록에서 뺀다');
@@ -85,11 +85,12 @@ void main() {
     expect(c.isResuming('s1'), isFalse);
   });
 
-  test('이어서 하기 실패: 서버 오류를 사이드바 오류로 보이고 세션을 열지 않는다', () async {
+  test('이어서 하기 실패: 오류 한 줄을 돌려주고 세션을 열지 않는다', () async {
     final c = await connected();
     server.onWrite = (m, p, b) => (status: 409, body: {'error': 'a session with this id is already running'});
-    await c.resumeSession(c.resumableFor('p1').single);
-    expect(c.sidebarError, contains('a session with this id is already running'));
+    final err = await c.resumeSession(c.resumableFor('p1').single);
+    expect(err, contains('a session with this id is already running'));
+    expect(c.sidebarError, isNull, reason: '사이드바가 아니라 [기록] 탭 줄에 보인다');
     expect(c.focused, isNull);
     await until(() => listGets() == 2, what: 'refetch after failure');
   });
@@ -110,32 +111,28 @@ void main() {
 
   test('지우기: DELETE 뒤 목록에서 빠진다. 404도 조용히 뺀다', () async {
     final c = await connected();
-    await c.forgetResumable(c.resumableFor('p1').single);
+    expect(await c.forgetResumable(c.resumableFor('p1').single), isNull);
     expect(server.writes.single.method, 'DELETE');
     expect(c.resumableFor('p1'), isEmpty);
     server.onWrite = (m, p, b) => (status: 404, body: {'error': 'no resumable session with this id'});
-    await c.forgetResumable(c.resumableFor('p2').single);
+    expect(await c.forgetResumable(c.resumableFor('p2').single), isNull);
     expect(c.resumableFor('p2'), isEmpty);
     expect(c.sidebarError, isNull);
   });
 
-  test('자동 펼침은 앱을 켠 뒤 한 번만: 다시 연결해도 다시 주지 않는다', () async {
+  test('지우기 실패: 오류 한 줄을 돌려주고 목록에 남긴다', () async {
     final c = await connected();
-    expect(c.takeResumeAutoExpand(), {'p1', 'p2'});
-    expect(c.takeResumeAutoExpand(), isEmpty);
-    for (final ws in List.of(server.sockets)) {
-      await ws.close();
-    }
-    server.sockets.clear();
-    await until(() => c.status != ConnectionStatus.open, what: 'drop');
-    await until(() => c.status == ConnectionStatus.open && listGets() >= 2, what: 'reconnect + refetch');
-    expect(c.takeResumeAutoExpand(), isEmpty);
+    server.onWrite = (m, p, b) => (status: 500, body: {'error': 'boom'});
+    expect(await c.forgetResumable(c.resumableFor('p1').single), contains('boom'));
+    expect(c.resumableFor('p1').map((r) => r.sessionId), ['s1']);
+    expect(c.sidebarError, isNull);
   });
 
-  test('목록이 비어 있으면 자동 펼침도 없다', () async {
-    server.resumable = [];
+  test('[새로고침]: 목록을 다시 받는다', () async {
     final c = await connected();
-    expect(c.takeResumeAutoExpand(), isEmpty);
+    server.resumable = [item('s3', 'p1')];
+    await c.reloadResumable();
+    expect(c.resumable.map((r) => r.sessionId), ['s3']);
   });
 
   test('프로젝트 등록 해제 뒤 목록을 다시 받는다', () async {

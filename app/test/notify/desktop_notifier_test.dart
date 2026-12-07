@@ -5,6 +5,7 @@ import 'package:pitwall_app/state/split_layout.dart' show DropEdge;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/api/runtime.dart';
 import 'package:pitwall_app/api/types.dart';
+import 'package:pitwall_app/i18n/strings.dart';
 import 'package:pitwall_app/notify/desktop_notifier.dart';
 import 'package:pitwall_app/notify/desktop_shell.dart';
 import 'package:pitwall_app/notify/notify_rules.dart';
@@ -31,6 +32,14 @@ class FakeShell implements DesktopShell {
   Future<void> notify(ToastSpec toast) async => toasts.add(toast);
   @override
   void setClickHandler(void Function(String? key) handler) => onClick = handler;
+
+  final menus = <(String, String, bool)>[];
+  void Function()? onMute;
+  @override
+  Future<void> setTrayMenu({required String mute, required String quit, required bool muted}) async =>
+      menus.add((mute, quit, muted));
+  @override
+  void setMuteHandler(void Function() handler) => onMute = handler;
 }
 
 /// 플랫폼 호출이 모두 실패하는 창 (창이 닫히는 중, 플러그인 오류).
@@ -120,6 +129,29 @@ void main() {
     c.debugSet();
     await settle();
   }
+
+  test('트레이 [알림 끄기]: 메뉴 글자·체크를 보내고, 켜져 있는 동안 알림·깜빡임이 없다. 제목은 그대로 (#271)', () async {
+    notifier.start();
+    await settle();
+    expect(shell.menus, [(L.trayMute, L.trayQuit, false)]);
+
+    shell.onMute!();
+    await settle();
+    expect(notifier.muted, isTrue);
+    expect(shell.menus.last, (L.trayMute, L.trayQuit, true));
+    c.board.replace(projects, [s('aaaa1111')]);
+    await upsert(s('aaaa1111', status: Status.needsPermission));
+    expect(shell.toasts, isEmpty);
+    expect(shell.flashes, 0);
+    expect(shell.titles.last, windowTitle(1));
+    expect(shell.menus.length, 2, reason: '달라지지 않으면 다시 보내지 않는다');
+
+    shell.onMute!();
+    await settle();
+    expect(shell.menus.last, (L.trayMute, L.trayQuit, false));
+    await upsert(s('bbbb2222', status: Status.needsPermission));
+    expect(shell.toasts.length, 1);
+  });
 
   test('창이 뒤에 있을 때 권한 요청: 알림 1건 + 깜빡임, 제목에 대기 수. 같은 요청 갱신은 다시 알리지 않는다', () async {
     c.board.replace(projects, [s('aaaa1111')]);
@@ -243,6 +275,30 @@ void main() {
     await upsert(s('mine1111', status: Status.needsInput));
     expect(shell.toasts.single.key, 'mine1111', reason: '대시보드에서는 세션이 화면에 없다');
     expect(shell.flashes, 0);
+  });
+
+  test('Jira 화면을 보고 있으면 크게 보던 세션·보드 세션이라도 알린다', () async {
+    shell.foreground = true;
+    c.jira.hasJira = true;
+    c.board.replace(projects, [s('mine1111'), s('board111')]);
+    c.openSession(c.board.byKey('mine1111')!);
+    c.setView(AppView.jira);
+    notifier.start();
+    await upsert(s('mine1111', status: Status.needsInput));
+    expect(shell.toasts.map((t) => t.key), ['mine1111'], reason: 'Jira 화면에서는 세션이 화면에 없다');
+    c.closeSession();
+    await upsert(s('board111', status: Status.needsInput));
+    expect(shell.toasts.map((t) => t.key), ['mine1111', 'board111']);
+  });
+
+  test('Jira 계정이 없으면 Jira 화면 대신 보드가 보이므로 보이는 세션은 알리지 않는다', () async {
+    shell.foreground = true;
+    c.board.replace(projects, [s('mine1111')]);
+    c.openSession(c.board.byKey('mine1111')!);
+    c.setView(AppView.jira);
+    notifier.start();
+    await upsert(s('mine1111', status: Status.needsInput));
+    expect(shell.toasts, isEmpty);
   });
 
   test('대시보드에서 알림 클릭: 보드로 돌아가 그 세션 크게 보기. 돌아가기 칩과 같은 focusKey/view를 쓴다', () async {

@@ -16,13 +16,14 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
-import '../api/client.dart' show ApiException;
+import '../api/client.dart' show ApiException, ignoredFiles, isWorktreeGone;
 import '../api/launch_types.dart';
 import '../api/project_types.dart';
 import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
 import '../state/memory_editor.dart' show describeApiError;
+import '../state/notices.dart';
 import '../state/worktree_reload.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
@@ -85,7 +86,7 @@ class RightPanelRail extends StatelessWidget {
         child: HoverSurface(
           key: const ValueKey('right-panel-rail'),
           onTap: onExpand,
-          color: p.panel,
+          color: p.panelFill ?? const Color(0x00000000),
           noBorder: true,
           radius: 0,
           child: Container(
@@ -187,15 +188,20 @@ class _RightPanelState extends State<RightPanel> {
   /// [기록] 탭을 한 번이라도 그렸다.
   bool _historyOpened = false;
 
-  /// 합치기·정리 결과 한 줄 (DESIGN.md M6.1). [_opFailed]면 오류 색.
-  String? _opMessage;
-  bool _opFailed = false;
-
   /// 합치기·정리 중인 worktree 경로 키. 그 카드 버튼을 끈다.
   final _working = <String>{};
 
   /// 프로젝트별 정리 가능 worktree 경로 (서버가 준 순서). 못 읽으면 비어 있다.
   Map<String, List<String>> _cleanables = const {};
+
+  /// 프로젝트별 정리 못 하는 worktree의 이유 (경로 키 → 이유). 이름 툴팁 둘째 줄.
+  Map<String, Map<String, CleanBlock>> _blocked = const {};
+
+  /// 프로젝트별 보관됨 브랜치 (worktree 없는 안 합친 브랜치, 서버가 준 순서).
+  Map<String, List<String>> _archived = const {};
+
+  /// 되살리는 중인 브랜치. 그 줄 버튼을 끈다.
+  final _restoring = <String>{};
 
   /// [모두 정리] 중. [모두 정리]와 카드 정리 버튼을 모두 끈다.
   bool _cleaningAll = false;
@@ -255,8 +261,9 @@ class _RightPanelState extends State<RightPanel> {
       _errors = const {};
       _startError = null;
       _readKey = null;
-      _opMessage = null;
       _cleanables = const {};
+      _blocked = const {};
+      _archived = const {};
       _reloadTimer?.cancel();
       _reloadIds.clear();
       if (_onWorktrees) _load();
@@ -329,15 +336,20 @@ class _RightPanelState extends State<RightPanel> {
     final gits = <String, GitSummary>{};
     final errors = <String, String>{};
     final cleanables = <String, List<String>>{};
+    final blocked = <String, Map<String, CleanBlock>>{};
+    final archived = <String, List<String>>{};
     var next = 0;
     Future<void> worker() async {
       while (next < ids.length) {
         final id = ids[next++];
         // 정리 가능 목록은 git 요약과 같이 읽는다. 못 읽으면 표시만 없다.
-        final cleanable = c.fetchCleanable(id).then<List<String>>((v) => v, onError: (Object _) => const <String>[]);
+        final cleanable = c.fetchCleanable(id).then<CleanableReport>((v) => v, onError: (Object _) => const CleanableReport());
         try {
           gits[id] = await c.fetchGit(id);
-          cleanables[id] = await cleanable;
+          final report = await cleanable;
+          cleanables[id] = report.paths;
+          blocked[id] = {for (final (path, why) in report.blocked) pathKey(path): why};
+          archived[id] = report.archived;
         } on Object catch (e) {
           // git 아닌 프로젝트는 오류가 아니다: 흐린 한 줄만.
           errors[id] = e is ApiException && e.serverMessage == 'not_git' ? L.rpNotGit : L.rpLoadFailed(describeApiError(e));
@@ -353,6 +365,8 @@ class _RightPanelState extends State<RightPanel> {
         _gits = {..._gits, ...gits};
         _errors = {..._errors}..removeWhere((id, _) => only.contains(id))..addAll(errors);
         _cleanables = {..._cleanables}..removeWhere((id, _) => only.contains(id))..addAll(cleanables);
+        _blocked = {..._blocked}..removeWhere((id, _) => only.contains(id))..addAll(blocked);
+        _archived = {..._archived}..removeWhere((id, _) => only.contains(id))..addAll(archived);
       });
       return;
     }
@@ -360,6 +374,8 @@ class _RightPanelState extends State<RightPanel> {
       _gits = gits;
       _errors = errors;
       _cleanables = cleanables;
+      _blocked = blocked;
+      _archived = archived;
       _loading = false;
     });
   }
@@ -391,7 +407,7 @@ class _RightPanelState extends State<RightPanel> {
     }
   }
 
-  /// [정리]: 확인 창 → 요청 1건 → 결과 한 줄 → git 요약 다시 읽기.
+  /// [정리]: 확인 창 → 요청 1건 → 결과 말풍선 → git 요약 다시 읽기.
   /// 확인 창에서 누르지 않으면 아무것도 보내지 않는다.
   Future<void> _op(
     Worktree w, {
@@ -399,17 +415,14 @@ class _RightPanelState extends State<RightPanel> {
     required String body,
     required String confirmLabel,
     required bool danger,
-    required Future<String> Function() run,
+    required Future<String?> Function() run,
   }) async {
     final k = pathKey(w.path);
     if (_working.contains(k)) return;
     final ok = await showConfirm(context, title: title, body: body, confirmLabel: confirmLabel, danger: danger);
     if (!ok || !mounted) return;
-    setState(() {
-      _working.add(k);
-      _opMessage = null;
-    });
-    String message;
+    setState(() => _working.add(k));
+    String? message;
     var failed = false;
     try {
       message = await run();
@@ -418,12 +431,17 @@ class _RightPanelState extends State<RightPanel> {
       message = L.rpOpFailed(c.errorText(e));
     }
     if (!mounted) return;
-    setState(() {
-      _working.remove(k);
-      _opMessage = message;
-      _opFailed = failed;
-    });
+    setState(() => _working.remove(k));
+    if (message != null) _notifyOp(message, failed: failed);
     await _load();
+  }
+
+  /// 정리 결과·오류는 펫 말풍선으로 (목록 위에 줄을 끼우면 목록이 밀린다, 2026-12-07).
+  /// 같은 id라 새 결과가 앞 결과를 바꾼다.
+  void _notifyOp(String message, {bool failed = false}) {
+    NoticeScope.read(context)?.show(
+      AppNotice(id: 'worktree-op', title: message, tone: failed ? NoticeTone.bad : NoticeTone.ok),
+    );
   }
 
   Future<void> _cleanup(ProjectSummary pr, Worktree w) => _op(
@@ -433,8 +451,25 @@ class _RightPanelState extends State<RightPanel> {
     confirmLabel: L.rpCleanup,
     danger: true,
     run: () async {
-      final r = await c.removeWorktree(pr.id, w.path);
-      return r.branchDeleted ? L.rpCleaned(r.branch) : L.rpCleanedKeptBranch(r.branch);
+      String done(WorktreeRemoved r) => r.branchDeleted ? L.rpCleaned(r.branch) : L.rpCleanedKeptBranch(r.branch);
+      try {
+        return done(await c.removeWorktree(pr.id, w.path));
+      } on Object catch (e) {
+        // 다른 곳에서 이미 지웠다: 알릴 것 없이 다시 읽는다.
+        if (isWorktreeGone(e)) return null;
+        // git이 무시하는 파일(.env 등)이 있다: 한 번 더 묻고 지운다 (#255).
+        final files = ignoredFiles(e);
+        if (files == null || !mounted) rethrow;
+        final ok = await showConfirm(
+          context,
+          title: L.rpCleanup,
+          body: L.rpCleanupIgnored(files),
+          confirmLabel: L.rpCleanup,
+          danger: true,
+        );
+        if (!ok) return null;
+        return done(await c.removeWorktree(pr.id, w.path, ignoredOk: true));
+      }
     },
   );
 
@@ -450,7 +485,7 @@ class _RightPanelState extends State<RightPanel> {
     ];
   }
 
-  /// [모두 정리]: 확인 창 → 정리 API를 프로젝트·경로마다 차례로 → 결과 한 줄 → 다시 읽기.
+  /// [모두 정리]: 확인 창 → 정리 API를 프로젝트·경로마다 차례로 → 결과 말풍선 → 다시 읽기.
   /// 일괄 API는 없다: 서버가 경로마다 다시 검사한다.
   Future<void> _cleanupAll() async {
     final paths = _allCleanable();
@@ -473,7 +508,6 @@ class _RightPanelState extends State<RightPanel> {
     setState(() {
       _cleaningAll = true;
       _cleaningPaths = {for (final (_, path) in paths) pathKey(path)};
-      _opMessage = null;
     });
     var done = 0;
     String? firstError;
@@ -483,6 +517,11 @@ class _RightPanelState extends State<RightPanel> {
         await c.removeWorktree(pr.id, path);
         done++;
       } on Object catch (e) {
+        // 목록을 읽은 뒤 다른 곳에서 이미 지웠으면 바라던 대로 된 것이다.
+        if (isWorktreeGone(e)) {
+          done++;
+          continue;
+        }
         failed++;
         firstError ??= c.errorText(e);
       }
@@ -491,9 +530,8 @@ class _RightPanelState extends State<RightPanel> {
     setState(() {
       _cleaningAll = false;
       _cleaningPaths = const {};
-      _opMessage = failed == 0 ? L.rpCleanedAll(done) : L.rpCleanedSome(done, failed, firstError ?? '');
-      _opFailed = failed > 0;
     });
+    _notifyOp(failed == 0 ? L.rpCleanedAll(done) : L.rpCleanedSome(done, failed, firstError ?? ''), failed: failed > 0);
     await _load();
   }
 
@@ -507,7 +545,7 @@ class _RightPanelState extends State<RightPanel> {
       key: const ValueKey('right-panel'),
       width: rightPanelWidth,
       decoration: BoxDecoration(
-        color: p.panel,
+        color: p.panelFill,
         border: Border(left: BorderSide(color: p.line)),
       ),
       child: Column(
@@ -659,7 +697,7 @@ class _RightPanelState extends State<RightPanel> {
     return ListView(
       padding: const EdgeInsets.all(S.s2),
       children: [
-        ..._top(context),
+        ..._top(context, cleanup: git != null),
         if (_errors[pr.id] case final e?) _line(context, e, e == L.rpNotGit ? p.muted : p.bad),
         if (mainNow) _nowBox(context, pr, main, main: true) else if (now != null) _nowBox(context, pr, now),
         if (main != null && !mainNow) _row(pr, main, main: true),
@@ -667,18 +705,48 @@ class _RightPanelState extends State<RightPanel> {
           KeyedSubtree(key: const ValueKey('wt-empty'), child: _line(context, L.rpNoWorktrees, p.muted)),
         if (active.isNotEmpty) _section(context, key: 'wt-sec-active', label: L.rpActive, count: active.length),
         for (final w in active) _row(pr, w),
-        if (cleanable.isNotEmpty)
+        // 0개여도 머리줄을 둔다. [모두 정리]는 목록 맨 위([_top])에 있다.
+        if (git != null)
           _section(
             context,
             key: 'wt-sec-cleanable',
             label: L.rpCleanable,
             count: cleanable.length,
             tooltip: L.rpCleanableTip,
-            trailing: _cleanupAllButton(context),
           ),
         for (final w in cleanable) _row(pr, w, dim: true),
+        // 보관됨: worktree를 지웠지만 합치지 않아 남은 브랜치. 없으면 묶음째 없다.
+        if (_archived[pr.id] case final branches? when branches.isNotEmpty) ...[
+          _section(context, key: 'wt-sec-archived', label: L.rpArchived, count: branches.length, tooltip: L.rpArchivedTip),
+          for (final b in branches)
+            _ArchivedRow(
+              key: ValueKey('wt-archived-$b'),
+              branch: b,
+              busy: _restoring.contains(b),
+              onRestore: () => _restore(pr, b),
+            ),
+        ],
       ],
     );
+  }
+
+  /// [되살리기]: 확인 없이(지우는 일이 아니다) 보내고, 결과는 말풍선, 그다음 다시 읽는다.
+  Future<void> _restore(ProjectSummary pr, String branch) async {
+    if (!_restoring.add(branch)) return;
+    setState(() {});
+    String message;
+    var failed = false;
+    try {
+      await c.restoreWorktree(pr.id, branch);
+      message = L.rpRestored(branch);
+    } on Object catch (e) {
+      failed = true;
+      message = L.rpOpFailed(c.errorText(e));
+    }
+    if (!mounted) return;
+    setState(() => _restoring.remove(branch));
+    _notifyOp(message, failed: failed);
+    await _load();
   }
 
   /// 지금 칸: accent 테두리·옅은 accent 바탕, 위에 "지금" 라벨.
@@ -712,7 +780,15 @@ class _RightPanelState extends State<RightPanel> {
     Widget title = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(label, style: F.text(size: 11, weight: 600, color: p.faint)),
+        // 좁은 패널에서 [trailing]과 겹치면 이름을 줄인다.
+        Flexible(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: F.text(size: 11, weight: 600, color: p.faint),
+          ),
+        ),
         const SizedBox(width: S.s1 + 2),
         Text('$count', style: F.text(size: 11, color: p.muted)),
       ],
@@ -721,15 +797,20 @@ class _RightPanelState extends State<RightPanel> {
     return Padding(
       key: ValueKey(key),
       padding: const EdgeInsets.fromLTRB(6, S.s2, 0, 2),
-      child: Row(children: [title, const Spacer(), ?trailing]),
+      child: Row(
+        children: [
+          Expanded(child: Align(alignment: Alignment.centerLeft, child: title)),
+          ?trailing,
+        ],
+      ),
     );
   }
 
-  /// [모두 정리] 버튼. 진행 중이면 도는 표시와 함께 꺼 둔다.
-  Widget _cleanupAllButton(BuildContext context) {
+  /// [모두 정리] 버튼. 늘 보인다: 정리할 것이 없거나([count] 0) 진행 중이면 흐리게 꺼 둔다.
+  Widget _cleanupAllButton(BuildContext context, int count) {
     final p = context.pal;
-    final enabled = !_cleaningAll && _working.isEmpty;
-    return Row(
+    final enabled = count > 0 && !_cleaningAll && _working.isEmpty;
+    final button = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         if (_cleaningAll) Padding(padding: const EdgeInsets.only(right: S.s1), child: RunSpinner(color: p.muted)),
@@ -738,7 +819,7 @@ class _RightPanelState extends State<RightPanel> {
           key: const ValueKey('wt-cleanup-all'),
           onTap: enabled ? _cleanupAll : null,
           color: p.accent.withValues(alpha: enabled ? 0.10 : 0.05),
-          hoverColor: p.accent.withValues(alpha: 0.18),
+          hoverColor: p.accent.withValues(alpha: enabled ? 0.18 : 0.05),
           borderColor: p.accent.withValues(alpha: enabled ? 0.35 : 0.15),
           radius: R.sm,
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -753,6 +834,8 @@ class _RightPanelState extends State<RightPanel> {
         ),
       ],
     );
+    // 정리할 것이 없으면 왜 꺼졌는지 한 줄.
+    return count > 0 ? button : Tooltip(message: L.rpNothingToClean, child: button);
   }
 
   /// 모든 프로젝트 보기: 프로젝트별 묶음. worktree가 없는 프로젝트는 묶음을 두지 않는다(읽기 실패는 머리줄과 오류).
@@ -832,29 +915,31 @@ class _RightPanelState extends State<RightPanel> {
     );
   }
 
-  /// 목록 위: 시작·정리 결과 한 줄, (모든 프로젝트 보기만) 정리 가능 합계와 [모두 정리].
-  List<Widget> _top(BuildContext context) {
+  /// 목록 위: 시작 오류 한 줄, [모두 정리](모든 프로젝트 보기는 정리 가능 합계도).
+  /// 맨 위에 둬야 worktree가 많아도 버튼이 아래로 밀려나지 않는다 (2026-12-07).
+  /// [cleanup]: 한 프로젝트 보기에서 git 저장소일 때만 버튼을 둔다.
+  List<Widget> _top(BuildContext context, {bool cleanup = false}) {
     final p = context.pal;
     final cleanable = _allCleanable();
     return [
       if (_startError case final e?) _line(context, e, p.bad),
-      if (_opMessage case final m?)
-        KeyedSubtree(key: const ValueKey('wt-op-message'), child: _line(context, m, _opFailed ? p.bad : p.fg2)),
-      // 한 프로젝트 보기에서는 정리 가능 묶음 머리줄이 [모두 정리]를 맡는다.
-      if (widget.allProjects && cleanable.isNotEmpty)
+      // 한 프로젝트 보기는 개수를 정리 가능 묶음 머리줄이 보여 주므로 버튼만.
+      if (widget.allProjects || cleanup)
         Padding(
           padding: const EdgeInsets.only(bottom: S.s2),
           child: Row(
             children: [
               Expanded(
-                child: Text(
-                  L.rpCleanableCount(cleanable.length),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: F.text(size: 12, color: p.fg2),
-                ),
+                child: widget.allProjects
+                    ? Text(
+                        L.rpCleanableCount(cleanable.length),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: F.text(size: 12, color: p.fg2),
+                      )
+                    : const SizedBox.shrink(),
               ),
-              _cleanupAllButton(context),
+              _cleanupAllButton(context, cleanable.length),
             ],
           ),
         ),
@@ -911,12 +996,10 @@ class _RightPanelState extends State<RightPanel> {
       dim: dim,
       now: now,
       main: main,
+      blocked: main ? null : _blocked[pr.id]?[k],
       onStart: () => _start(pr, w, main: main),
       onCleanup: () => _cleanup(pr, w),
-      onError: (m) => setState(() {
-        _opMessage = m;
-        _opFailed = true;
-      }),
+      onError: (m) => _notifyOp(m, failed: true),
       ),
     );
   }
@@ -938,6 +1021,7 @@ class _WorktreeRow extends StatefulWidget {
     required this.dim,
     required this.now,
     this.main = false,
+    this.blocked,
     required this.onStart,
     required this.onCleanup,
     required this.onError,
@@ -964,6 +1048,9 @@ class _WorktreeRow extends StatefulWidget {
 
   /// 지금 칸 안의 줄: 아이콘·이름을 accent로.
   final bool now;
+
+  /// 정리 못 하는 이유. 있으면 이름 툴팁 둘째 줄.
+  final CleanBlock? blocked;
 
   /// 메인 폴더 줄: 폴더 아이콘과 메인 배지.
   final bool main;
@@ -1049,19 +1136,15 @@ class _WorktreeRowState extends State<_WorktreeRow> {
     final title = w.branch ?? (head == null ? L.gitDetached : '${L.gitDetached} · ${head.length > 7 ? head.substring(0, 7) : head}');
     final k = pathKey(w.path);
     final canStart = !widget.sessions.any((s) => !s.status.isFinished);
+    // 바탕과 줄 끝 버튼은 머리 줄에 올렸을 때만: 세션 줄 위에서는 그 세션 줄만 반응한다.
     final show = _hover || _focus;
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
+    return KeyedSubtree(
       child: Focus(
         focusNode: _node,
         child: Container(
       key: ValueKey('wt-row-$k'),
       margin: const EdgeInsets.only(bottom: 2),
-      decoration: BoxDecoration(
-        color: _hover ? p.fillHover : const Color(0x00000000),
-        borderRadius: BorderRadius.circular(R.sm),
-      ),
+      decoration: BoxDecoration(borderRadius: BorderRadius.circular(R.sm)),
       foregroundDecoration: _node.hasPrimaryFocus ? focusRing(context, R.sm) : null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1069,7 +1152,15 @@ class _WorktreeRowState extends State<_WorktreeRow> {
           // 오른쪽 버튼 = worktree 메뉴. 세션 줄 위에서는 세션 메뉴가 뜬다.
           ContextMenuRegion(
             menuChildren: _menuItems(context, canStart: canStart),
-            child: Padding(
+            child: MouseRegion(
+            onEnter: (_) => setState(() => _hover = true),
+            onExit: (_) => setState(() => _hover = false),
+            child: Container(
+            key: ValueKey('wt-head-$k'),
+            decoration: BoxDecoration(
+              color: _hover ? p.fillHover : const Color(0x00000000),
+              borderRadius: BorderRadius.circular(R.sm),
+            ),
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
             child: Row(
               children: [
@@ -1084,7 +1175,10 @@ class _WorktreeRowState extends State<_WorktreeRow> {
                     children: [
                       Flexible(
                         child: Tooltip(
-                          message: w.path,
+                          message: switch (widget.blocked) {
+                            final why? => '${w.path}\n${L.rpBlocked(why)}',
+                            null => w.path,
+                          },
                           waitDuration: const Duration(milliseconds: 600),
                           child: Text(
                             title,
@@ -1109,7 +1203,8 @@ class _WorktreeRowState extends State<_WorktreeRow> {
                     tooltip: L.rpStartHere,
                     onPressed: widget.starting ? null : widget.onStart,
                   ),
-                if (show && widget.ops && !widget.busy && !widget.locked)
+                // 끝나지 않은 세션이 있으면 정리할 수 없다(서버도 막는다): 휴지통을 띄우지 않는다.
+                if (show && widget.ops && canStart && !widget.busy && !widget.locked)
                   PwIconButton(
                     key: ValueKey('wt-cleanup-$k'),
                     icon: Icons.delete_outline,
@@ -1119,12 +1214,11 @@ class _WorktreeRowState extends State<_WorktreeRow> {
               ],
             ),
             ),
-          ),
-          for (final s in widget.sessions)
-            Padding(
-              padding: const EdgeInsets.only(left: 15),
-              child: _SessionRow(key: ValueKey('wt-session-${s.key}'), controller: c, session: s, focused: s.key == widget.focusedKey),
             ),
+          ),
+          // 들여쓰기는 줄 안쪽에서: 고른 줄의 바탕이 worktree 줄과 좌우를 맞춘다.
+          for (final s in widget.sessions)
+            _SessionRow(key: ValueKey('wt-session-${s.key}'), controller: c, session: s, focused: s.key == widget.focusedKey),
         ],
       ),
         ),
@@ -1203,12 +1297,13 @@ class _SessionRowState extends State<_SessionRow> {
     final p = context.pal;
     final s = widget.session;
     final focused = widget.focused;
+    // 고른 줄: 바탕 없이 왼쪽 강조색 막대와 진한 글자(라이트·다크 모두, 지금 칸의 옅은 강조색 위에서도).
     final row = HoverSurface(
       onTap: () => c.openSession(s),
-      color: focused ? p.fill : const Color(0x00000000),
+      color: const Color(0x00000000),
       noBorder: true,
       radius: R.sm,
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      padding: const EdgeInsets.fromLTRB(21, 4, 6, 4),
       child: Row(
         children: [
           StatusGlyph(s.status, size: 10),
@@ -1218,18 +1313,16 @@ class _SessionRowState extends State<_SessionRow> {
               s.name,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: F.text(size: 12, weight: focused ? 590 : 510, color: p.fg2),
+              style: F.text(size: 12, weight: focused ? 590 : 510, color: focused ? p.fg : p.fg2),
             ),
           ),
           const SizedBox(width: S.s1),
           if (s.contextPercent != null) ...[ContextChip(session: s, controller: c), const SizedBox(width: S.s1 + 2)],
-          Flexible(
-            child: Text(
-              L.status(s.status),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: F.text(size: 11, color: s.status.isWaiting ? p.hot : p.muted),
-            ),
+          // 상태 글자는 제 폭만: Flexible이면 이름과 남는 폭을 반씩 나눠 이름이 일찍 잘리고 오른쪽이 빈다.
+          Text(
+            L.status(s.status),
+            maxLines: 1,
+            style: F.text(size: 11, color: s.status.isWaiting ? p.hot : p.muted),
           ),
           // [중지]: 분할 칸 머리줄과 같은 확인창을 거친다. 확인 없이 끄는 길은 없다.
           if (s.canStop)
@@ -1245,6 +1338,73 @@ class _SessionRowState extends State<_SessionRow> {
       ),
     );
     // 오른쪽 버튼 = 메뉴. 왼쪽 버튼 누르기는 그대로 그 세션 보기.
-    return ContextMenuRegion(menuChildren: _menuItems(context), child: row);
+    final marked = focused
+        ? Stack(children: [
+            row,
+            Positioned(
+              key: const ValueKey('wt-session-mark'),
+              left: 10,
+              top: 5,
+              bottom: 5,
+              child: Container(width: 2.5, decoration: BoxDecoration(color: p.accent, borderRadius: BorderRadius.circular(2))),
+            ),
+          ])
+        : row;
+    return ContextMenuRegion(menuChildren: _menuItems(context), child: marked);
+  }
+}
+
+/// 보관됨 줄: 흐린 브랜치 아이콘·이름, 마우스를 올리면 오른쪽 끝 [되살리기].
+class _ArchivedRow extends StatefulWidget {
+  const _ArchivedRow({super.key, required this.branch, required this.busy, required this.onRestore});
+  final String branch;
+
+  /// 되살리는 중: 버튼 대신 도는 표시.
+  final bool busy;
+  final VoidCallback onRestore;
+
+  @override
+  State<_ArchivedRow> createState() => _ArchivedRowState();
+}
+
+class _ArchivedRowState extends State<_ArchivedRow> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(6, 2, 0, 2),
+        child: SizedBox(
+          height: 23,
+          child: Row(
+            children: [
+              Icon(Icons.inventory_2_outlined, size: 13, color: p.faint),
+              const SizedBox(width: S.s1 + 2),
+              Expanded(
+                child: Text(
+                  widget.branch,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: F.text(size: 12.5, weight: 500, color: p.muted),
+                ),
+              ),
+              if (widget.busy)
+                SizedBox(width: 23, child: Center(child: RunSpinner(color: p.muted)))
+              else if (_hover)
+                PwIconButton(
+                  key: ValueKey('wt-restore-${widget.branch}'),
+                  icon: Icons.restore,
+                  tooltip: L.rpRestore,
+                  onPressed: widget.onRestore,
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }

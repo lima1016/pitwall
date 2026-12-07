@@ -1,6 +1,9 @@
 // 디자인 토큰. 다크는 Dracula 색이고(8.1 "다크 = Dracula", 웹과 다르다),
 // 라이트는 같은 이름의 두 번째 세트다(Linear 라이트 톤, 글자 대비 4.5:1 이상).
+// 무궁화 테마는 다크·라이트 한 쌍을 더 둔다(dancheong.nvim 색 + 무궁화 바탕 그림).
+// 숲 테마도 한 쌍이다(sainnhe/everforest medium 색 + 둥근 모양 + 창 아래 풍경, [Look.forest]).
 // 위젯은 상수 대신 `context.pal`로 지금 테마의 값을 읽는다. 그림자는 쓰지 않는다.
+// 모서리([R])와 제목 글꼴([F.title])은 테마 묶음마다 다르다: [Look.current]가 지금 값이다.
 
 import 'package:material_ui/material_ui.dart';
 import 'package:xterm2/xterm.dart' show TerminalTheme;
@@ -43,6 +46,8 @@ class Palette extends ThemeExtension<Palette> {
     required this.termBg,
     required this.ready,
     required this.readyBg,
+    this.art,
+    this.look = Look.basic,
   });
 
   final Brightness brightness;
@@ -64,6 +69,21 @@ class Palette extends ThemeExtension<Palette> {
 
   // 준비됨(`starting`, 첫 지시를 기다림). 작업 중(`run`)과 구별되는 색과 pill 바탕.
   final Color ready, readyBg;
+
+  /// 창 왼쪽 아래에 옅게 까는 바탕 그림(한 가지 색 + 알파 PNG, `fg`로 물들인다). 없으면 그리지 않는다.
+  final String? art;
+
+  /// 모양·글꼴·풍경. 한 묶음의 라이트·다크는 같은 값을 쓴다.
+  final Look look;
+
+  /// 펼친 사이드바 바탕. 바탕 층(무궁화 그림, 숲 풍경)이 있으면 그 층이 칠하므로 칠하지 않는다.
+  Color? get sidebarFill => art != null || look.scenery ? null : panel;
+
+  /// 접힌 띠·오른쪽 패널 바탕. 무궁화 그림은 여기에 그리지 않으므로 숲만 비운다.
+  Color? get panelFill => look.scenery ? null : panel;
+
+  /// 가운데 화면(Jira 화면 등) 바탕. 숲은 풍경이 보이게 비운다.
+  Color? get mainFill => look.scenery ? null : bg;
 
   /// Dracula (https://draculatheme.com/contribute 색표). 반투명 흰색 선·바탕은 알파 값으로 쓴다.
   static const dark = Palette(
@@ -139,6 +159,164 @@ class Palette extends ThemeExtension<Palette> {
     readyBg: Color(0x140E7490),
   );
 
+  /// 무궁화 다크. 바탕·글자·터미널은 dancheong.nvim night(MIT) 원본 값,
+  /// 앱 전용 색은 그 팔레트 안에서 골랐다(bad만 카드 위 대비 때문에 bright red).
+  static const mugunghwaDark = Palette(
+    brightness: Brightness.dark,
+    bg: Color(0xFF16181F),
+    panel: Color(0xFF1C1F28),
+    surface: Color(0xFF232733),
+    surfaceHover: Color(0xFF2B3040),
+    fg: Color(0xFFD8DAE5),
+    fg2: Color(0xFFBEC2D2),
+    muted: Color(0xFFA3A9BD),
+    faint: Color(0xFF7B839C),
+    brand: Color(0xFF4FB5AD),
+    onBrand: Color(0xFF10201F),
+    accent: Color(0xFF4FB5AD),
+    accentHover: Color(0xFF74CCC5),
+    ring: Color(0x804FB5AD),
+    line: Color(0x1AFFFFFF),
+    lineSoft: Color(0x0FFFFFFF),
+    fill: Color(0x08FFFFFF),
+    fillHover: Color(0x12FFFFFF),
+    hot: Color(0xFFE5B567),
+    hotBg: Color(0x1FE5B567),
+    ok: Color(0xFF5FB573),
+    bad: Color(0xFFEB7F75),
+    badBg: Color(0x1FEB7F75),
+    terminal: _mugunghwaDarkTerminal,
+    surface2: Color(0xFF1F222C),
+    lineStrong: Color(0x24FFFFFF),
+    hotLine: Color(0x52E5B567),
+    okBg: Color(0x1F5FB573),
+    run: Color(0xFF4FB5AD),
+    runBg: Color(0x244FB5AD),
+    termBg: Color(0xFF1C1F28),
+    ready: Color(0xFF5C9CD6),
+    readyBg: Color(0x215C9CD6),
+    art: 'assets/theme/mugunghwa.png',
+    look: Look.mugunghwa,
+  );
+
+  /// 무궁화 라이트. 바탕·글자·터미널은 dancheong.nvim dawn 원본 값. 상태 색은 원본 색상 그대로
+  /// 밝기만 한 단계 내렸다(사이드바 panel 위에서도 4.5:1).
+  static const mugunghwaLight = Palette(
+    brightness: Brightness.light,
+    bg: Color(0xFFF6F3EA),
+    panel: Color(0xFFEEEADD),
+    surface: Color(0xFFFDFCF8),
+    surfaceHover: Color(0xFFE6E1D0),
+    fg: Color(0xFF393D56),
+    fg2: Color(0xFF4A4F68),
+    muted: Color(0xFF5A6075),
+    faint: Color(0xFF656E89),
+    brand: Color(0xFF2E6C67),
+    onBrand: Color(0xFFFFFFFF),
+    accent: Color(0xFF2E6C67),
+    accentHover: Color(0xFF255A56),
+    ring: Color(0x802E6C67),
+    line: Color(0x1A393D56),
+    lineSoft: Color(0x0F393D56),
+    fill: Color(0xFFFDFCF8),
+    fillHover: Color(0x0A393D56),
+    hot: Color(0xFF86591A),
+    hotBg: Color(0x1A86591A),
+    ok: Color(0xFF336E42),
+    bad: Color(0xFFB42A1E),
+    badBg: Color(0x14B42A1E),
+    terminal: _mugunghwaLightTerminal,
+    surface2: Color(0xFFF1EDE2),
+    lineStrong: Color(0x24393D56),
+    hotLine: Color(0x4786591A),
+    okBg: Color(0x14336E42),
+    run: Color(0xFF2E6C67),
+    runBg: Color(0x142E6C67),
+    termBg: Color(0xFFFDFCF8),
+    ready: Color(0xFF27669F),
+    readyBg: Color(0x1427669F),
+    art: 'assets/theme/mugunghwa.png',
+    look: Look.mugunghwa,
+  );
+
+  /// Everforest 다크. 바탕·글자·상태 색은 sainnhe/everforest(MIT) dark medium 원본 값.
+  /// bad만 카드 위 대비 때문에 한 단계 밝고, muted는 원본 회색보다 밝은 회색이다.
+  static const forestDark = Palette(
+    brightness: Brightness.dark,
+    bg: Color(0xFF2D353B),
+    panel: Color(0xFF232A2E),
+    surface: Color(0xFF343F44),
+    surfaceHover: Color(0xFF3D484D),
+    fg: Color(0xFFD3C6AA),
+    fg2: Color(0xFFC5B99F),
+    muted: Color(0xFFA6B0A0),
+    faint: Color(0xFF859289),
+    brand: Color(0xFF7FBBB3),
+    onBrand: Color(0xFF232A2E),
+    accent: Color(0xFF7FBBB3),
+    accentHover: Color(0xFF9BCBC4),
+    ring: Color(0x807FBBB3),
+    line: Color(0x1AFFFFFF),
+    lineSoft: Color(0x0FFFFFFF),
+    fill: Color(0x08FFFFFF),
+    fillHover: Color(0x12FFFFFF),
+    hot: Color(0xFFE69875),
+    hotBg: Color(0x1FE69875),
+    ok: Color(0xFFA7C080),
+    bad: Color(0xFFEC8E90),
+    badBg: Color(0x1FEC8E90),
+    terminal: _everforestDarkTerminal,
+    surface2: Color(0xFF30393F),
+    lineStrong: Color(0x24FFFFFF),
+    hotLine: Color(0x52E69875),
+    okBg: Color(0x1FA7C080),
+    run: Color(0xFF7FBBB3),
+    runBg: Color(0x247FBBB3),
+    termBg: Color(0xFF232A2E),
+    look: Look.forest,
+    ready: Color(0xFFD699B6),
+    readyBg: Color(0x21D699B6),
+  );
+
+  /// Everforest 라이트. 바탕은 light medium 원본 값. 원본은 글자 대비가 낮아서
+  /// 글자와 상태 색은 원본 색상 그대로 밝기만 내렸다(사이드바 panel 위에서도 4.5:1).
+  static const forestLight = Palette(
+    brightness: Brightness.light,
+    bg: Color(0xFFFDF6E3),
+    panel: Color(0xFFEFEBD4),
+    surface: Color(0xFFFFFBEF),
+    surfaceHover: Color(0xFFE6E2CC),
+    fg: Color(0xFF485359),
+    fg2: Color(0xFF5C6A72),
+    muted: Color(0xFF5F6C64),
+    faint: Color(0xFF7A887B),
+    brand: Color(0xFF26688C),
+    onBrand: Color(0xFFFFFFFF),
+    accent: Color(0xFF26688C),
+    accentHover: Color(0xFF1F5878),
+    ring: Color(0x8026688C),
+    line: Color(0x1A485359),
+    lineSoft: Color(0x0F485359),
+    fill: Color(0xFFFFFBEF),
+    fillHover: Color(0x0A485359),
+    hot: Color(0xFF9C4A0B),
+    hotBg: Color(0x1A9C4A0B),
+    ok: Color(0xFF5C6A00),
+    bad: Color(0xFFC02B28),
+    badBg: Color(0x14C02B28),
+    terminal: _everforestLightTerminal,
+    surface2: Color(0xFFF4F0D9),
+    lineStrong: Color(0x24485359),
+    hotLine: Color(0x479C4A0B),
+    okBg: Color(0x145C6A00),
+    run: Color(0xFF26688C),
+    runBg: Color(0x1426688C),
+    termBg: Color(0xFFFFFBEF),
+    look: Look.forest,
+    ready: Color(0xFFA23F83),
+    readyBg: Color(0x14A23F83),
+  );
+
   /// 웹 `.badge-*`와 같은 상태 색. 모르는 상태는 muted.
   Color status(Status s) => switch (s) {
     Status.working => run,
@@ -212,17 +390,175 @@ const _lightTerminal = TerminalTheme(
   searchHitForeground: Color(0xFF1A1B1E),
 );
 
+/// dancheong.nvim night ANSI 16색 (MIT, art220).
+const _mugunghwaDarkTerminal = TerminalTheme(
+  cursor: Color(0xFFD8DAE5),
+  selection: Color(0xFF2E3951),
+  foreground: Color(0xFFD8DAE5),
+  background: Color(0xFF16181F),
+  black: Color(0xFF232733),
+  red: Color(0xFFE05A4E),
+  green: Color(0xFF5FB573),
+  yellow: Color(0xFFE5B567),
+  blue: Color(0xFF5C9CD6),
+  magenta: Color(0xFFA582D0),
+  cyan: Color(0xFF4FB5AD),
+  white: Color(0xFFD8DAE5),
+  brightBlack: Color(0xFF5E657B),
+  brightRed: Color(0xFFEB7F75),
+  brightGreen: Color(0xFF7FCC92),
+  brightYellow: Color(0xFFF0CC8F),
+  brightBlue: Color(0xFF82B5E5),
+  brightMagenta: Color(0xFFBDA0DD),
+  brightCyan: Color(0xFF74CCC5),
+  brightWhite: Color(0xFFF0F1F7),
+  searchHitBackground: Color(0xFFE5B567),
+  searchHitBackgroundCurrent: Color(0xFF4FB5AD),
+  searchHitForeground: Color(0xFF16181F),
+);
+
+/// dancheong.nvim dawn ANSI 16색 (MIT, art220).
+const _mugunghwaLightTerminal = TerminalTheme(
+  cursor: Color(0xFF393D56),
+  selection: Color(0xFFC8D3E6),
+  foreground: Color(0xFF393D56),
+  background: Color(0xFFFDFCF8),
+  black: Color(0xFF393D56),
+  red: Color(0xFFCE3224),
+  green: Color(0xFF397B49),
+  yellow: Color(0xFF936419),
+  blue: Color(0xFF2C71B0),
+  magenta: Color(0xFF8656C0),
+  cyan: Color(0xFF337873),
+  white: Color(0xFFDBD5C1),
+  brightBlack: Color(0xFF5A6075),
+  brightRed: Color(0xFFDE4D41),
+  brightGreen: Color(0xFF428E54),
+  brightYellow: Color(0xFFAA741D),
+  brightBlue: Color(0xFF3383CB),
+  brightMagenta: Color(0xFF956CC8),
+  brightCyan: Color(0xFF3B8B85),
+  brightWhite: Color(0xFFEEEADD),
+  searchHitBackground: Color(0xFFF0CC8F),
+  searchHitBackgroundCurrent: Color(0xFFC8D3E6),
+  searchHitForeground: Color(0xFF393D56),
+);
+
+/// everforest dark medium ANSI 16색 (MIT, sainnhe). 원본에 밝은 색 단계가 없어 같은 값을 쓴다.
+const _everforestDarkTerminal = TerminalTheme(
+  cursor: Color(0xFFD3C6AA),
+  selection: Color(0xFF543A48),
+  foreground: Color(0xFFD3C6AA),
+  background: Color(0xFF2D353B),
+  black: Color(0xFF475258),
+  red: Color(0xFFE67E80),
+  green: Color(0xFFA7C080),
+  yellow: Color(0xFFDBBC7F),
+  blue: Color(0xFF7FBBB3),
+  magenta: Color(0xFFD699B6),
+  cyan: Color(0xFF83C092),
+  white: Color(0xFFD3C6AA),
+  brightBlack: Color(0xFF9DA9A0),
+  brightRed: Color(0xFFE67E80),
+  brightGreen: Color(0xFFA7C080),
+  brightYellow: Color(0xFFDBBC7F),
+  brightBlue: Color(0xFF7FBBB3),
+  brightMagenta: Color(0xFFD699B6),
+  brightCyan: Color(0xFF83C092),
+  brightWhite: Color(0xFFD3C6AA),
+  searchHitBackground: Color(0xFFDBBC7F),
+  searchHitBackgroundCurrent: Color(0xFF7FBBB3),
+  searchHitForeground: Color(0xFF2D353B),
+);
+
+/// everforest light medium 색상을 밝은 바탕에서 읽히게 어둡게 한 ANSI 16색. 글자색(foreground)은 원본 값.
+const _everforestLightTerminal = TerminalTheme(
+  cursor: Color(0xFF5C6A72),
+  selection: Color(0xFFE0DCC7),
+  foreground: Color(0xFF5C6A72),
+  background: Color(0xFFFFFBEF),
+  black: Color(0xFF5C6A72),
+  red: Color(0xFFC02B28),
+  green: Color(0xFF5C6A00),
+  yellow: Color(0xFF8F6600),
+  blue: Color(0xFF26688C),
+  magenta: Color(0xFFA23F83),
+  cyan: Color(0xFF1F7A58),
+  white: Color(0xFF5F6C64),
+  brightBlack: Color(0xFF6F7D74),
+  brightRed: Color(0xFFD1332F),
+  brightGreen: Color(0xFF6A7A00),
+  brightYellow: Color(0xFFA07400),
+  brightBlue: Color(0xFF2F7FA8),
+  brightMagenta: Color(0xFFB0478F),
+  brightCyan: Color(0xFF258A64),
+  brightWhite: Color(0xFF829181),
+  searchHitBackground: Color(0xFFEFD08A),
+  searchHitBackgroundCurrent: Color(0xFFBDC3AF),
+  searchHitForeground: Color(0xFF485359),
+);
+
 extension PaletteContext on BuildContext {
   /// 지금 테마의 토큰. 테마에 없으면 다크.
   Palette get pal => Theme.of(this).extension<Palette>() ?? Palette.dark;
 }
 
-/// radius (--r-*)
+/// 로고 모양: 기본 막대 3줄, 무궁화 태극, 숲 나무.
+enum BrandMarkStyle { bars, taegeuk, tree }
+
+/// 테마 묶음마다 다른 모양과 글꼴. 색은 [Palette]에 있다.
+@immutable
+class Look {
+  const Look({
+    required this.xs,
+    required this.sm,
+    required this.md,
+    required this.lg,
+    required this.button,
+    this.family,
+    this.scenery = false,
+    this.mark = BrandMarkStyle.bars,
+  });
+
+  /// 모서리: 작은 칩 → 버튼·입력칸 → 카드 → 큰 상자.
+  final double xs, sm, md, lg;
+
+  /// 버튼 모서리. 숲은 알약.
+  final double button;
+
+  /// 화면 글꼴(코드·터미널 제외). 없으면 본문 글꼴(Pitwall Sans).
+  final String? family;
+
+  /// 창 아래 풍경(산·숲)과 시간대 하늘을 그린다. 그러면 사이드바·가운데는 바탕을 칠하지 않는다.
+  final bool scenery;
+
+  /// 사이드바 머리 로고 모양.
+  final BrandMarkStyle mark;
+
+  static const basic = Look(xs: 4, sm: 6, md: 8, lg: 12, button: 6);
+  static const mugunghwa = Look(xs: 4, sm: 6, md: 8, lg: 12, button: 6, mark: BrandMarkStyle.taegeuk);
+  static const forest = Look(
+    xs: 6,
+    sm: 10,
+    md: 14,
+    lg: 16,
+    button: 9999,
+    family: 'Gowun Dodum',
+    scenery: true,
+    mark: BrandMarkStyle.tree,
+  );
+
+  /// 지금 테마 묶음의 값. 앱이 테마를 바꿀 때 [PitwallApp]이 바꾸고 화면 전체를 다시 빌드한다.
+  static Look current = basic;
+}
+
+/// radius (--r-*). 지금 테마 묶음([Look.current])의 값이다.
 abstract final class R {
-  static const xs = 4.0;
-  static const sm = 6.0;
-  static const md = 8.0;
-  static const lg = 12.0;
+  static double get xs => Look.current.xs;
+  static double get sm => Look.current.sm;
+  static double get md => Look.current.md;
+  static double get lg => Look.current.lg;
+  static double get button => Look.current.button;
   static const pill = 9999.0;
 }
 
@@ -250,14 +586,30 @@ abstract final class F {
     fontVariations: [FontVariation('wght', weight)],
   );
 
-  static TextStyle text({double size = 14, double weight = 400, Color? color, double? height}) =>
-      w(weight).copyWith(
-        fontFamily: sans,
-        fontFamilyFallback: sansFallback,
-        fontSize: size,
-        color: color,
-        height: height,
-      );
+  /// 테마 묶음에 글꼴([Look.family])이 있으면 그 글꼴, 없는 글자는 본문 글꼴이 그린다.
+  static TextStyle text({double size = 14, double weight = 400, Color? color, double? height}) {
+    final family = Look.current.family;
+    return w(weight).copyWith(
+      fontFamily: family ?? sans,
+      fontFamilyFallback: family == null ? sansFallback : const [sans, ...sansFallback],
+      fontSize: size,
+      color: color,
+      height: height,
+    );
+  }
+
+  /// 제목. 글꼴이 있는 묶음은 한 단계 크게(굵기 하나뿐인 글꼴이라 크기로 구분).
+  static TextStyle title({double size = 15, double weight = 590, Color? color, double? height}) {
+    final family = Look.current.family;
+    if (family == null) return text(size: size, weight: weight, color: color, height: height);
+    return TextStyle(
+      fontFamily: family,
+      fontFamilyFallback: const [sans, ...sansFallback],
+      fontSize: size + 1,
+      color: color,
+      height: height,
+    );
+  }
 
   static TextStyle code({double size = 12, double weight = 400, Color? color}) => w(weight).copyWith(
     fontFamily: mono,

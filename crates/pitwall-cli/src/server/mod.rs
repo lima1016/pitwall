@@ -2,7 +2,6 @@
 
 mod accounts;
 mod api;
-mod artifacts;
 pub mod auth;
 mod git_cache;
 mod instance;
@@ -10,6 +9,7 @@ mod jira;
 mod jira_workspace;
 mod pr_chip;
 mod restore;
+pub(crate) mod stop;
 mod ws;
 
 use std::net::{Ipv4Addr, SocketAddr};
@@ -98,7 +98,7 @@ pub struct AppState {
     pub jira: Arc<jira::JiraNotify>,
     /// Jira 작업 공간 API (DESIGN.md M6.5-J2). 테스트 빌드 기본값은 외부 요청 없음.
     pub jira_ws: Arc<jira_workspace::JiraWorkspace>,
-    /// 지금 붙어 있는 `/ws` 연결 수. Jira 알림은 0이면 묻지 않는다.
+    /// 지금 붙어 있는 앱(`/ws`, CLI 제외) 연결 수. 0이면 권한 요청은 기다리지 않고 Jira 알림은 묻지 않는다.
     pub ws_clients: Arc<std::sync::atomic::AtomicUsize>,
     /// git 패널 요약 캐시 (#199). worktree를 만들거나 지우면 비운다.
     pub git_cache: Arc<git_cache::GitCache>,
@@ -272,6 +272,10 @@ pub fn router(state: AppState) -> Router {
             post(api::remove_worktree),
         )
         .route(
+            "/api/projects/{id}/worktrees/restore",
+            post(api::restore_worktree),
+        )
+        .route(
             "/api/projects/{id}/worktrees/cleanable",
             get(api::cleanable_worktrees),
         )
@@ -430,11 +434,18 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
     restore::spawn_recorder(board.clone(), restore.clone());
     state.restore = Some(restore);
     state.jira.clone().spawn(state.clone());
-    // worktree 빌드 결과를 메인 폴더로 복사 (M6.1 "빌드 결과 메인으로 복사").
-    artifacts::spawn(board.clone());
+    // 신호가 오면 로그 → runtime.json 지우기 → 세션 프로세스 끝내기를 먼저 하고 연결 정리는 그 뒤
+    // (콘솔 닫기는 약 5초만 준다).
+    let launcher = state.launcher.clone();
+    let stopped = stop::on_stop(
+        stop::signal(),
+        runtime_path.clone(),
+        std::process::id(),
+        move || launcher.end_all(),
+    );
     let result = axum::serve(listener, router(state))
         .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
+            stopped.await;
         })
         .await;
     remove_runtime_if_ours(&runtime_path, std::process::id());
@@ -1974,6 +1985,70 @@ mod tests {
         assert!(body.is_empty(), "{body}");
     }
 
+    /// `pitwall tail`·`wait`처럼 CLI라고 밝힌 `/ws` 연결.
+    async fn connect_ws_as_cli(port: u16) -> Ws {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        let mut request = format!("ws://127.0.0.1:{port}/ws")
+            .into_client_request()
+            .unwrap();
+        request.headers_mut().insert(
+            header::SEC_WEBSOCKET_PROTOCOL,
+            format!("pitwall, {TOKEN}").parse().unwrap(),
+        );
+        request
+            .headers_mut()
+            .insert(auth::CLIENT_HEADER, auth::CLI_CLIENT.parse().unwrap());
+        tokio_tungstenite::connect_async(request).await.unwrap().0
+    }
+
+    /// CLI 연결만 있으면 권한에 답할 앱이 없다: 기다리지 않고 바로 204 (터미널이 묻는다).
+    #[tokio::test]
+    async fn permission_with_only_a_cli_connection_returns_204_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, port) = serve_on_random_port(dir.path()).await;
+        let mut cli = connect_ws_as_cli(port).await;
+        // 스냅샷을 받았으면 서버는 이미 연결을 셌다(셌다면).
+        read_snapshot(&mut cli).await;
+        st.port = 7311;
+        let (s, _, body) = tokio::time::timeout(
+            Duration::from_secs(5),
+            send(&st, permission_hook("s1", dir.path())),
+        )
+        .await
+        .expect("CLI만 붙어 있으면 50초를 기다리지 않는다");
+        assert_eq!(s, StatusCode::NO_CONTENT);
+        assert!(body.is_empty(), "{body}");
+        drop(cli);
+    }
+
+    /// CLI 연결이 남아 있어도 마지막 앱 연결이 끊기면 기다리던 hook은 결정 없이 끝난다.
+    #[tokio::test]
+    async fn last_app_disconnect_ends_waiting_permission_even_with_cli_connected() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, port) = serve_on_random_port(dir.path()).await;
+        let mut cli = connect_ws_as_cli(port).await;
+        read_snapshot(&mut cli).await;
+        let app = connect_ws(port).await;
+        wait_for_ws_clients(&st, 1).await;
+        st.port = 7311;
+        let hook = tokio::spawn({
+            let st = st.clone();
+            let r = permission_hook("s1", dir.path());
+            async move { send(&st, r).await }
+        });
+        // 앱이 있으면 기다린다.
+        pending_request_id(&st, "s1").await;
+        assert!(!hook.is_finished());
+        drop(app);
+        let (s, _, body) = tokio::time::timeout(Duration::from_secs(5), hook)
+            .await
+            .expect("앱이 끊기면 CLI가 남아 있어도 50초를 기다리지 않는다")
+            .unwrap();
+        assert_eq!(s, StatusCode::NO_CONTENT);
+        assert!(body.is_empty(), "{body}");
+        drop(cli);
+    }
+
     #[test]
     fn default_permission_timeout_is_fifty_seconds() {
         let dir = tempfile::tempdir().unwrap();
@@ -2686,6 +2761,27 @@ mod tests {
         assert_eq!(s, StatusCode::CONFLICT, "{body}");
         assert!(done.is_dir());
 
+        // git이 무시하는 파일이 있으면 409와 경로, `ignored_ok`를 보내면 지운다 (#255).
+        std::fs::write(
+            repo.join(".git/info/exclude"),
+            ".env
+",
+        )
+        .unwrap();
+        let env = worktree_with_commit(&repo, "env", "e.txt", "e");
+        std::fs::write(env.join(".env"), "KEY=1").unwrap();
+        let (s, _, body) = send(&st, worktree_req(&id, "remove", &env)).await;
+        assert_eq!(s, StatusCode::CONFLICT, "{body}");
+        assert_eq!(parse(&body)["ignored"], json!([".env"]));
+        assert!(env.join(".env").exists());
+        let r = authed("POST", &format!("/api/projects/{id}/worktrees/remove"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(json_body(json!({ "path": env, "ignored_ok": true })))
+            .unwrap();
+        let (s, _, body) = send(&st, r).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert!(!env.exists());
+
         // 세션 없는 worktree: 지우고, 합쳐졌으니 브랜치도 지운다.
         let other = worktree_with_commit(&repo, "other", "o.txt", "o");
         git_ok(&repo, &["merge", "-q", "--no-edit", "other"]);
@@ -2701,6 +2797,76 @@ mod tests {
     }
 
     /// 정리 가능 목: 끝나지 않은 세션이 있는 worktree는 빠진다.
+    /// 보관됨 되살리기: 합치지 않아 남은 브랜치가 cleanable의 `archived`에 오고, restore로 다시 만든다.
+    #[tokio::test]
+    async fn worktree_restore_route() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (repo, id) = repo_project(&st, dir.path());
+        git_ok(&repo, &["config", "user.name", "t"]);
+        git_ok(&repo, &["config", "user.email", "t@example.com"]);
+        git_ok(&repo, &["config", "commit.gpgsign", "false"]);
+        let wip = worktree_with_commit(&repo, "wip", "w.txt", "w");
+        let (s, _, body) = send(&st, worktree_req(&id, "remove", &wip)).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(parse(&body)["branch_deleted"], false);
+
+        let url = format!("/api/projects/{id}/worktrees/cleanable");
+        let (_, _, body) = send(&st, get(&url)).await;
+        assert_eq!(parse(&body)["archived"][0]["branch"], "wip");
+
+        let restore = |branch: &str| {
+            authed("POST", &format!("/api/projects/{id}/worktrees/restore"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(json_body(json!({ "branch": branch })))
+                .unwrap()
+        };
+        let (s, _, body) = send(&st, restore("wip")).await;
+        assert_eq!(s, StatusCode::CREATED, "{body}");
+        assert_eq!(parse(&body)["branch"], "wip");
+        assert!(wip.join("w.txt").is_file());
+        // 되살린 직후 목록은 캐시가 아니라 새로 읽은 것이다.
+        let (_, _, body) = send(&st, get(&url)).await;
+        assert!(
+            parse(&body)["archived"].as_array().unwrap().is_empty(),
+            "{body}"
+        );
+
+        assert_eq!(send(&st, restore("wip")).await.0, StatusCode::CONFLICT);
+        assert_eq!(send(&st, restore("nope")).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            send(&st, restore("--force")).await.0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+
+    /// 잠긴 worktree는 409 `locked`(git 출력 없음)이고 그대로 남는다.
+    #[tokio::test]
+    async fn remove_locked_worktree_is_conflict_with_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (repo, id) = repo_project(&st, dir.path());
+        git_ok(&repo, &["config", "user.name", "t"]);
+        git_ok(&repo, &["config", "user.email", "t@example.com"]);
+        git_ok(&repo, &["config", "commit.gpgsign", "false"]);
+        let held = worktree_with_commit(&repo, "held", "h.txt", "h");
+        git_ok(&repo, &["merge", "-q", "--no-edit", "held"]);
+        git_ok(
+            &repo,
+            &[
+                "worktree",
+                "lock",
+                "--reason",
+                "agent",
+                held.to_str().unwrap(),
+            ],
+        );
+        let (s, _, body) = send(&st, worktree_req(&id, "remove", &held)).await;
+        assert_eq!(s, StatusCode::CONFLICT, "{body}");
+        assert_eq!(parse(&body)["error"], "locked");
+        assert!(held.is_dir());
+    }
+
     #[tokio::test]
     async fn worktree_cleanable_route() {
         let dir = tempfile::tempdir().unwrap();
@@ -2727,6 +2893,32 @@ mod tests {
             .map(|p| pitwall_core::paths::compare_key(std::path::Path::new(p.as_str().unwrap())))
             .collect();
         assert_eq!(keys, vec![pitwall_core::paths::compare_key(&merged)]);
+        // 정리 못 하는 것은 첫 이유와 함께 `blocked`에 온다.
+        let mut why: Vec<(String, String)> = parse(&body)["blocked"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| {
+                let path = std::path::Path::new(b["path"].as_str().unwrap());
+                (
+                    pitwall_core::paths::compare_key(path),
+                    b["reason"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect();
+        why.sort();
+        let mut want = vec![
+            (
+                pitwall_core::paths::compare_key(&busy),
+                "session".to_owned(),
+            ),
+            (
+                pitwall_core::paths::compare_key(&wip),
+                "not_merged".to_owned(),
+            ),
+        ];
+        want.sort();
+        assert_eq!(why, want);
         assert!(busy.is_dir() && wip.is_dir(), "읽기만 한다");
 
         assert_eq!(
@@ -3119,8 +3311,12 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, b"0123456789").unwrap();
         let f = std::fs::OpenOptions::new().write(true).open(path).unwrap();
-        f.set_modified(std::time::SystemTime::now() - Duration::from_secs(40 * 86_400))
-            .unwrap();
+        let at = std::time::SystemTime::now() - Duration::from_secs(40 * 86_400);
+        // 정리는 수정 시각과 만든 시각(Windows)이 모두 지나야 지운다.
+        let times = std::fs::FileTimes::new().set_modified(at);
+        #[cfg(windows)]
+        let times = std::os::windows::fs::FileTimesExt::set_created(times, at);
+        f.set_times(times).unwrap();
     }
 
     /// 디스크 정리(M6.9)는 [이어서 하기](M6.3) 기록에 있는 대화를 지우지 않는다.
@@ -3361,7 +3557,8 @@ mod tests {
     async fn disk_clean_removes_and_protects_live_sessions() {
         let dir = tempfile::tempdir().unwrap();
         let (st, home, temp) = maint_state(dir.path());
-        let tmp_file = temp.join("x").join("old.tmp");
+        // 새로 만든 하위 폴더는 통째로 남으므로(쓰는 중일 수 있다) 루트 바로 아래에 둔다.
+        let tmp_file = temp.join("old.tmp");
         const LIVE: &str = "11111111-aaaa-4bbb-8ccc-00000000000a";
         const GONE: &str = "11111111-aaaa-4bbb-8ccc-00000000000b";
         let live = home

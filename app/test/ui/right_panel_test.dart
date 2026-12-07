@@ -16,7 +16,8 @@ import 'package:pitwall_app/i18n/strings.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_controller.dart' show RightPanelTab;
 import 'package:pitwall_app/state/board_state.dart' show ProjectFilter;
-import 'package:pitwall_app/ui/common.dart' show PwButton, RunSpinner;
+import 'package:pitwall_app/theme/tokens.dart' show Palette;
+import 'package:pitwall_app/ui/common.dart' show HoverSurface, PwButton, RunSpinner;
 import 'package:pitwall_app/ui/focus_screen.dart' show SplitPaneView;
 import 'package:pitwall_app/ui/right_panel.dart' show openInExplorer;
 
@@ -51,6 +52,9 @@ void expectRailArrow(WidgetTester tester, IconData icon) {
   expect(find.descendant(of: rail, matching: find.byIcon(icon)), findsOneWidget);
 }
 Finder card(String path) => find.byKey(ValueKey('wt-${pathKey(path)}'));
+
+/// worktree 카드의 머리 줄(이름·버튼). 줄 끝 버튼은 여기에 올렸을 때만 보인다.
+Finder head(String path) => find.byKey(ValueKey('wt-head-${pathKey(path)}'));
 Finder startIn(String path) => find.byKey(ValueKey('wt-start-${pathKey(path)}'));
 
 Future<void> settle(WidgetTester tester) async {
@@ -158,7 +162,10 @@ void main() {
       expect(y(card('C:/git/app-x')), lessThan(y(cleanable)));
       expect(y(cleanable), lessThan(y(card('C:/git/app-api'))));
       expect(find.descendant(of: active, matching: find.text('1')), findsOneWidget, reason: 'app-x 하나');
-      expect(find.descendant(of: cleanable, matching: find.byKey(const ValueKey('wt-cleanup-all'))), findsOneWidget);
+      // [모두 정리]는 목록 맨 위: worktree가 많아도 내려가지 않는다 (2026-12-07).
+      final all = find.byKey(const ValueKey('wt-cleanup-all'));
+      expect(find.descendant(of: cleanable, matching: all), findsNothing);
+      expect(y(all), lessThan(y(now)));
     });
 
     testWidgets('지금 세션이 메인 폴더면 메인 폴더 줄이 지금 칸, 다른 줄은 그대로', (tester) async {
@@ -181,8 +188,27 @@ void main() {
       await settle(tester);
       expect(card('C:/git/app-api'), findsOneWidget);
       expect(find.descendant(of: find.byKey(const ValueKey('wt-now')), matching: card('C:/git/app-api')), findsOneWidget);
-      expect(find.byKey(const ValueKey('wt-sec-cleanable')), findsNothing, reason: '남는 정리 가능이 없다');
+      // 남는 정리 가능이 없어도 머리줄과 [모두 정리]는 그대로(흐리게): 버튼이 나왔다 사라졌다 하지 않는다.
+      expect(find.byKey(const ValueKey('wt-sec-cleanable')), findsOneWidget);
+      expect(find.byKey(const ValueKey('wt-cleanup-all')), findsOneWidget);
     });
+
+    testWidgets('정리 가능이 0개면 [모두 정리]는 흐리게 남고, 눌러도 아무것도 안 하며 툴팁에 이유', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      final button = find.byKey(const ValueKey('wt-cleanup-all'));
+      expect(button, findsOneWidget);
+      expect(
+        find.ancestor(of: button, matching: find.byWidgetPredicate((w) => w is Tooltip && w.message == ko.rpNothingToClean)),
+        findsOneWidget,
+      );
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('confirm-ok')), findsNothing, reason: '확인 창이 뜨지 않는다');
+      expect(c.worktreeOps, isEmpty);
+    });
+
 
     testWidgets('줄에는 경로 글자·배지가 없고 경로는 이름 툴팁', (tester) async {
       await pumpWithGit(tester, sessions: [session('obsa1111')]);
@@ -193,6 +219,62 @@ void main() {
         find.descendant(of: card('C:/git/app-api'), matching: find.byWidgetPredicate((w) => w is Tooltip && w.message == 'C:/git/app-api')),
         findsOneWidget,
       );
+    });
+
+    testWidgets('보관됨: worktree 없는 안 합친 브랜치가 맨 아래 묶음에, [되살리기]를 누르면 되살리고 다시 읽는다', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+      c.onCleanableReport = (_) async => const CleanableReport(archived: ['feat/wip']);
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      final section = find.byKey(const ValueKey('wt-sec-archived'));
+      expect(section, findsOneWidget);
+      final row = find.byKey(const ValueKey('wt-archived-feat/wip'));
+      expect(tester.getTopLeft(find.byKey(const ValueKey('wt-sec-cleanable'))).dy, lessThan(tester.getTopLeft(section).dy));
+      expect(tester.getTopLeft(section).dy, lessThan(tester.getTopLeft(row).dy));
+      final calls = c.gitCalls.length;
+      await hover(tester, row);
+      await tester.tap(find.byKey(const ValueKey('wt-restore-feat/wip')));
+      await settle(tester);
+      expect(c.restores, [('p1', 'feat/wip')]);
+      expect(c.gitCalls.length, greaterThan(calls), reason: '되살린 뒤 다시 읽는다');
+    });
+
+    testWidgets('보관됨 되살리기가 실패하면 말풍선에 오류', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+      c.onCleanableReport = (_) async => const CleanableReport(archived: ['wip']);
+      c.onRestore = (_) async => throw const ApiException(409, "'C:/git/app-wip' already exists.");
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      await hover(tester, find.byKey(const ValueKey('wt-archived-wip')));
+      await tester.tap(find.byKey(const ValueKey('wt-restore-wip')));
+      await settle(tester);
+      expect(find.byKey(const ValueKey('notice-worktree-op')), findsOneWidget); // 펫 말풍선
+      expect(find.textContaining('already exists'), findsOneWidget);
+    });
+
+    testWidgets('보관됨이 없으면 묶음도 없다', (tester) async {
+      await pumpWithGit(tester, sessions: [session('obsa1111')]);
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      expect(find.byKey(const ValueKey('wt-sec-archived')), findsNothing);
+    });
+
+    testWidgets('정리 못 하는 worktree는 이름 툴팁 둘째 줄에 이유, 정리 가능·이유 없는 줄은 경로만', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+      c.onCleanableReport = (_) async => const CleanableReport(
+        paths: ['C:/git/app-api'],
+        blocked: [(r'C:\git\app-x', CleanBlock.notMerged)],
+      );
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      Finder tip(String path, String message) => find.descendant(
+        of: card(path),
+        matching: find.byWidgetPredicate((w) => w is Tooltip && w.message == message),
+      );
+      expect(tip('C:/git/app-x', 'C:/git/app-x\n${ko.rpBlocked(CleanBlock.notMerged)}'), findsOneWidget);
+      expect(tip('C:/git/app-api', 'C:/git/app-api'), findsOneWidget);
+      expect(tip('C:/git/app-login', 'C:/git/app-login'), findsOneWidget);
+      expect(find.text(ko.rpBlocked(CleanBlock.notMerged)), findsNothing, reason: '줄에는 글자를 더하지 않는다');
     });
 
     testWidgets('줄 아이콘은 마우스를 올렸을 때만. 세션이 없으면 그 자리에 "세션 없음"', (tester) async {
@@ -236,6 +318,42 @@ void main() {
       expect(find.descendant(of: card('C:/git/app-api'), matching: find.byElementPredicate((e) => e == ctx)), findsOneWidget,
           reason: '포커스는 아직 그 줄의 아이콘');
       expect(ring('C:/git/app-api'), isFalse, reason: '테두리는 아이콘에만');
+    });
+
+    for (final choice in [ThemeChoice.light, ThemeChoice.dark]) {
+      testWidgets('지금 칸의 선택한 세션 줄은 바탕 없이 왼쪽 강조색 막대 ${choice.name}', (tester) async {
+        final theme = ThemeController(SettingsStore(null));
+        await theme.setChoice(choice);
+        await pumpWithGit(tester, theme: theme, sessions: [
+          session('obsa1111', workspace: 'C:/git/app-api'),
+          session('obsb2222', workspace: 'C:/git/app-api'),
+        ]);
+        await open(tester, 'obsb2222');
+        await settle(tester);
+        final p = choice == ThemeChoice.light ? Palette.light : Palette.dark;
+        HoverSurface surf(String id) =>
+            tester.widget<HoverSurface>(find.descendant(of: find.byKey(ValueKey('wt-session-$id')), matching: find.byType(HoverSurface)).first);
+        expect(surf('obsb2222').color!.a, 0, reason: '고른 줄도 바탕은 없다');
+        final mark = find.byKey(const ValueKey('wt-session-mark'));
+        expect(find.descendant(of: find.byKey(const ValueKey('wt-session-obsb2222')), matching: mark), findsOneWidget);
+        expect(find.descendant(of: find.byKey(const ValueKey('wt-session-obsa1111')), matching: mark), findsNothing);
+        final bar = tester.widget<Container>(find.descendant(of: mark, matching: find.byType(Container)));
+        expect((bar.decoration! as BoxDecoration).color, p.accent);
+      });
+    }
+
+    testWidgets('세션 이름이 길면 상태 글자 바로 앞까지 쓰고, 상태 글자는 줄 오른쪽에 붙는다', (tester) async {
+      final long = 'feat/${'a-very-long-session-name-' * 4}';
+      await pumpWithGit(tester, sessions: [
+        session('obsa1111', workspace: 'C:/git/app-api', branch: long),
+      ]);
+      await open(tester, 'obsa1111', name: long);
+      await settle(tester);
+      final row = find.byKey(const ValueKey('wt-session-obsa1111'));
+      final status = tester.getRect(find.descendant(of: row, matching: find.text(ko.status(Status.working))));
+      final name = tester.getRect(find.descendant(of: row, matching: find.textContaining('a-very-long')));
+      expect(status.left - name.right, lessThan(12), reason: '이름과 상태 사이에 빈 자리가 없다');
+      expect(tester.getRect(row).right - status.right, lessThan(40), reason: '상태는 오른쪽 끝([중지] 자리 앞)');
     });
 
     testWidgets('줄이 지금 칸으로 옮겨 가도 같은 줄(상태)을 쓴다', (tester) async {
@@ -324,7 +442,7 @@ void main() {
       await open(tester, 'obsa1111');
       await settle(tester);
       expect(startIn(r'C:\git\app'), findsNothing, reason: '메인 폴더에 도는 세션이 있다');
-      await hover(tester, card('C:/git/app-login'));
+      await hover(tester, head('C:/git/app-login'));
       expect(startIn('C:/git/app-login'), findsOneWidget, reason: '끝난 세션뿐');
       await hover(tester, card('C:/git/app-api'));
       expect(startIn('C:/git/app-api'), findsOneWidget, reason: '세션 없음');
@@ -388,6 +506,7 @@ void main() {
         git: summary(trees: const [
           Worktree(path: 'C:/git/app', branch: 'main'),
           Worktree(path: 'C:/git/app-a', branch: 'a'),
+          Worktree(path: 'C:/git/app-b', branch: 'b'),
           Worktree(path: 'C:/git/app-long', branch: 'feat/a-much-longer-branch-name'),
         ]),
       );
@@ -395,12 +514,13 @@ void main() {
       await open(tester, 'obsa1111');
       await settle(tester);
       double right(String key) => tester.getRect(find.byKey(ValueKey(key))).right;
-      final short = pathKey('C:/git/app-a'), long = pathKey('C:/git/app-long');
-      await hover(tester, card('C:/git/app-a'));
+      // 정리 아이콘은 끝나지 않은 세션이 없는 카드에만 있다(app-a에는 없다).
+      final short = pathKey('C:/git/app-b'), long = pathKey('C:/git/app-long');
+      await hover(tester, head('C:/git/app-b'));
       final shortRight = right('wt-cleanup-$short');
-      await hover(tester, card('C:/git/app-long'));
+      await hover(tester, head('C:/git/app-long'));
       expect(shortRight, right('wt-cleanup-$long'));
-      final cardRight = tester.getRect(card('C:/git/app-a')).right;
+      final cardRight = tester.getRect(card('C:/git/app-b')).right;
       expect(cardRight - shortRight, lessThan(16), reason: '줄 오른쪽 끝에 붙는다');
 
       // 같은 카드(app-a)의 observed 줄(중지 없음)과 owned 줄(중지 있음)의 상태 글자 오른쪽 끝이 같다.
@@ -597,7 +717,18 @@ void main() {
     group('정리 (M6.1, 합치기는 2026-12-02에 없앰)', () {
       Finder mergeOf(String path) => find.byKey(ValueKey('wt-merge-${pathKey(path)}'));
       Finder cleanupOf(String path) => find.byKey(ValueKey('wt-cleanup-${pathKey(path)}'));
-      final message = find.byKey(const ValueKey('wt-op-message'));
+      final message = find.byKey(const ValueKey('notice-worktree-op')); // 펫 말풍선 (2026-12-07)
+
+      testWidgets('끝나지 않은 세션이 있는 worktree에는 [정리]가 없고, 세션 줄에 올려도 머리 줄은 반응하지 않는다', (tester) async {
+        await pumpWithGit(tester, sessions: [session('obsa1111', workspace: 'C:/git/app-api')]);
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await hover(tester, head('C:/git/app-api'));
+        expect(cleanupOf('C:/git/app-api'), findsNothing, reason: '살아 있는 세션: 휴지통 없음');
+        await hover(tester, find.byKey(const ValueKey('wt-session-obsa1111')));
+        expect(startIn('C:/git/app-api'), findsNothing);
+        expect(cleanupOf('C:/git/app-api'), findsNothing);
+      });
 
       testWidgets('[정리]는 브랜치 worktree 카드에만 있다. [합치기]는 어디에도 없다', (tester) async {
         await pumpWithGit(tester, sessions: [session('obsa1111')]);
@@ -636,19 +767,55 @@ void main() {
         expect(message, findsOneWidget);
         expect(find.textContaining('a session is still running'), findsOneWidget);
       });
+
+      testWidgets('[정리]: git이 무시하는 파일이 있으면(409 ignored) 한 번 더 묻고, 누르면 ignored_ok로 다시 보낸다', (tester) async {
+        final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+        var calls = 0;
+        c.onRemove = (path) => calls++ == 0
+            ? Future.error(const ApiException(409, 'ignored', {'error': 'ignored', 'ignored': ['.env', 'secrets/']}))
+            : Future.value(const WorktreeRemoved(branch: 'feat/api', branchDeleted: true));
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await hover(tester, card('C:/git/app-api'));
+        await tester.tap(cleanupOf('C:/git/app-api'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pumpAndSettle();
+        expect(find.text(ko.rpCleanupIgnored(['.env', 'secrets/'])), findsOneWidget);
+        expect(c.worktreeOps, [('remove', 'C:/git/app-api')]);
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pumpAndSettle();
+        expect(c.worktreeOps, [('remove', 'C:/git/app-api'), ('remove-ignored-ok', 'C:/git/app-api')]);
+        expect(find.text(ko.rpCleaned('feat/api')), findsOneWidget);
+      });
+
+      testWidgets('[정리]: 다른 곳에서 이미 지운 worktree(400 not a worktree)면 오류 없이 다시 읽는다', (tester) async {
+        final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+        c.onRemove = (_) => Future.error(const ApiException(400, 'not a worktree of this project'));
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await hover(tester, card('C:/git/app-api'));
+        await tester.tap(cleanupOf('C:/git/app-api'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pumpAndSettle();
+        expect(c.worktreeOps, [('remove', 'C:/git/app-api')]);
+        expect(message, findsNothing);
+      });
     });
 
     group('정리 가능 표시 (M6.1, 2026-12-02)', () {
       final section = find.byKey(const ValueKey('wt-sec-cleanable'));
       final all = find.byKey(const ValueKey('wt-cleanup-all'));
-      final message = find.byKey(const ValueKey('wt-op-message'));
+      final message = find.byKey(const ValueKey('notice-worktree-op')); // 펫 말풍선 (2026-12-07)
 
-      testWidgets('정리 가능이 없으면 정리 가능 묶음도 [모두 정리]도 없다', (tester) async {
+      testWidgets('정리 가능이 없어도 정리 가능 묶음 머리줄(0)과 [모두 정리]는 남는다', (tester) async {
         await pumpWithGit(tester, sessions: [session('obsa1111')]);
         await open(tester, 'obsa1111');
         await settle(tester);
-        expect(section, findsNothing);
-        expect(all, findsNothing);
+        expect(section, findsOneWidget);
+        expect(find.descendant(of: section, matching: find.text('0')), findsOneWidget);
+        expect(all, findsOneWidget);
       });
 
       testWidgets('서버가 준 경로의 줄만 정리 가능 묶음에. 경로 표기가 달라도 맞춘다', (tester) async {
@@ -707,14 +874,51 @@ void main() {
         await tester.pumpAndSettle();
         expect(c.worktreeOps, isEmpty, reason: '취소하면 아무것도 보내지 않는다');
 
+        final before = tester.getTopLeft(all).dy;
         await tester.tap(all);
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('confirm-ok')));
         await tester.pumpAndSettle();
         expect(c.worktreeOps, [('remove', 'C:/git/app-api'), ('remove', 'C:/git/app-login')]);
         expect(message, findsOneWidget);
+        // 결과는 말풍선이라 목록 위에 줄이 끼지 않는다: 버튼이 제자리.
+        expect(tester.getTopLeft(all).dy, before);
         expect(find.textContaining(ko.rpCleanedSome(1, 1, '')), findsOneWidget);
         expect(find.textContaining('has uncommitted changes'), findsOneWidget);
+      });
+
+      testWidgets('[모두 정리]: 그사이 잠긴 worktree(409 locked)는 git 출력 없이 짧은 문구로', (tester) async {
+        final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+        c.onCleanable = (_) async => ['C:/git/app-api'];
+        c.onRemove = (_) => Future.error(const ApiException(409, 'locked', {'error': 'locked'}));
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await tester.tap(find.byKey(const ValueKey('right-panel-refresh')));
+        await settle(tester);
+
+        await tester.tap(all);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pumpAndSettle();
+        expect(find.text(ko.rpCleanedSome(0, 1, ko.worktreeLocked)), findsOneWidget);
+      });
+
+      testWidgets('[모두 정리]: 그사이 이미 지워진 worktree(400 not a worktree)는 실패로 세지 않는다', (tester) async {
+        final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+        c.onCleanable = (_) async => ['C:/git/app-api', 'C:/git/app-login'];
+        c.onRemove = (path) => path.endsWith('login')
+            ? Future.error(const ApiException(400, 'not a worktree of this project'))
+            : Future.value(const WorktreeRemoved(branch: 'feat/api', branchDeleted: true));
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await tester.tap(find.byKey(const ValueKey('right-panel-refresh')));
+        await settle(tester);
+        await tester.tap(all);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pumpAndSettle();
+        expect(c.worktreeOps, [('remove', 'C:/git/app-api'), ('remove', 'C:/git/app-login')]);
+        expect(find.text(ko.rpCleanedAll(2)), findsOneWidget);
       });
     });
 
@@ -1128,6 +1332,13 @@ void main() {
       expect(find.text(ko.rpCleanableCount(1)), findsOneWidget);
       expect(find.byKey(const ValueKey('wt-cleanup-all')), findsOneWidget);
       expect(find.byKey(const ValueKey('right-panel-new-worktree')), findsOneWidget, reason: '보드에서도 [+]');
+    });
+
+    testWidgets('모든 프로젝트: 정리 가능이 0개여도 윗줄 합계와 [모두 정리]가 남는다', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('a1')]);
+      await perProject(tester, c);
+      expect(find.text(ko.rpCleanableCount(0)), findsOneWidget);
+      expect(find.byKey(const ValueKey('wt-cleanup-all')), findsOneWidget);
     });
 
     testWidgets('메인 폴더 말고 worktree가 없는 프로젝트는 묶음이 없다', (tester) async {

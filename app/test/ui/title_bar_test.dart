@@ -39,16 +39,19 @@ void main() {
     return (calls, chrome);
   }
 
-  testWidgets('상단 바가 없다: 사이드바는 창 맨 위부터, 창 버튼 줄(32px)은 가운데 영역 위만', (tester) async {
+  testWidgets('상단 바가 없다: 사이드바는 창 맨 위부터, 보드 머리 줄이 가운데 영역 맨 위 줄과 창 버튼을 겸한다', (tester) async {
     await pump(tester);
     final side = tester.getRect(find.byType(Sidebar));
     expect(side.topLeft, Offset.zero);
     expect(side.height, 900);
-    final strip = tester.getRect(find.byKey(const ValueKey('window-strip')));
-    expect(strip.top, 0);
-    expect(strip.left, side.right);
-    expect(strip.right, 1400);
-    expect(strip.height, WindowStripMetrics.height);
+    // 보드는 머리 줄이 창 맨 위 줄을 겸하므로 따로 된 창 버튼 줄이 없다 (2026-12-05 "맨 위 줄 하나").
+    expect(find.byKey(const ValueKey('window-strip')), findsNothing);
+    final head = tester.getRect(find.byKey(const ValueKey('board-head')));
+    expect(head.top, 0);
+    expect(head.left, side.right);
+    final close = tester.getRect(find.byKey(const ValueKey('window-close')));
+    expect(close.top, 0);
+    expect(close.right, 1400);
     expect(WindowStripMetrics.height, 32);
     // 로고는 사이드바 머리에 있다.
     expect(side.contains(tester.getCenter(find.byKey(const ValueKey('titlebar-brand')))), isTrue);

@@ -121,6 +121,47 @@ void main() {
     expect(paletteOf(tester), same(Palette.light));
   });
 
+  testWidgets('일반: 스타일 [기본] [무궁화]를 누르면 색과 바탕 그림이 바로 바뀐다', (tester) async {
+    final theme = ThemeController(SettingsStore(null));
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+    addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+    await pumpApp(tester, theme: theme);
+    expect(find.byKey(const ValueKey('mugunghwa-art')), findsNothing);
+    await openSettings(tester);
+    await tester.tap(find.byKey(const ValueKey('palette-mugunghwa')));
+    await tester.pumpAndSettle();
+    expect(theme.palette, PaletteChoice.mugunghwa);
+    expect(paletteOf(tester), same(Palette.mugunghwaDark));
+    expect(find.byKey(const ValueKey('mugunghwa-art')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('theme-light')));
+    await tester.pumpAndSettle();
+    expect(paletteOf(tester), same(Palette.mugunghwaLight));
+    await tester.tap(find.byKey(const ValueKey('palette-basic')));
+    await tester.pumpAndSettle();
+    expect(paletteOf(tester), same(Palette.light));
+    expect(find.byKey(const ValueKey('mugunghwa-art')), findsNothing);
+  });
+
+  testWidgets('일반: 스타일 [숲]을 누르면 색·모양이 바로 바뀌고, [기본]으로 돌아오면 모양도 돌아온다', (tester) async {
+    final theme = ThemeController(SettingsStore(null));
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+    addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+    await pumpApp(tester, theme: theme);
+    await openSettings(tester);
+    await tester.tap(find.byKey(const ValueKey('palette-forest')));
+    await tester.pumpAndSettle();
+    expect(theme.palette, PaletteChoice.forest);
+    expect(paletteOf(tester), same(Palette.forestDark));
+    expect(find.byKey(const ValueKey('mugunghwa-art')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('theme-light')));
+    await tester.pumpAndSettle();
+    expect(paletteOf(tester), same(Palette.forestLight));
+    expect(Look.current, same(Look.forest));
+    await tester.tap(find.byKey(const ValueKey('palette-basic')));
+    await tester.pumpAndSettle();
+    expect(Look.current, same(Look.basic));
+  });
+
   testWidgets('일반: 언어를 바꾸면 열린 설정 창과 앱 전체가 바로 영어', (tester) async {
     final file = File('${dir.path}${Platform.pathSeparator}app_settings.json');
     final lang = LanguageController(SettingsStore(file), systemLocale: () => const Locale('ko'));

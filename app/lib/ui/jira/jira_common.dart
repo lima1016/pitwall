@@ -14,6 +14,24 @@ import '../title_bar.dart' show WindowDragArea;
 /// Jira 화면 맨 위 줄의 창 버튼 높이. 크게 보기 탭 줄과 같다.
 const jiraTopRowHeight = 36.0;
 
+/// 가운데 칸 머리 줄 여백. 대시보드 머리 줄과 맞춘다: 끝 버튼이 창 버튼 바로 왼쪽 8px.
+const jiraHeadPadding = EdgeInsets.fromLTRB(14, 0, 8, 8);
+
+/// 머리 줄 첫 줄: 창 버튼 줄 높이 안에서 세로 가운데 (대시보드 머리 줄과 같다). 더 큰 것이 있으면 늘어난다.
+class JiraHeadLine extends StatelessWidget {
+  const JiraHeadLine({super.key, required this.children});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: const BoxConstraints(minHeight: jiraTopRowHeight),
+    child: Row(children: children),
+  );
+}
+
+/// 머리 줄 제목 글씨 (대시보드 제목과 같다).
+TextStyle jiraHeadTitleStyle(BuildContext context) => F.text(size: 14, weight: 650, color: context.pal.fg);
+
 /// [JiraView]가 가운데 칸에 넘기는 틀: 오른쪽 칸(상세·팀원 요약)과 창 줄.
 /// 가운데 칸의 머리 줄은 창 폭 끝까지 가고(오른쪽 칸 위까지), 오른쪽 칸은 그 아래부터다 (2026-12-05 사용자 결정).
 class JiraPaneFrame extends InheritedWidget {
@@ -362,14 +380,14 @@ String jiraBranchFor(String key, String summary) {
   return cut.isEmpty ? 'issue-$key' : 'issue-$key-$cut';
 }
 
-/// [worktree에서 시작]의 첫 지시: 키·제목·설명 앞 1000자.
+/// [worktree에서 시작]의 첫 지시: 키·제목·설명 앞 1000자를 한 줄로.
+/// `claude.cmd`로 띄우면 서버가 줄바꿈과 cmd.exe 특수 문자가 든 첫 지시를 거부하므로(DESIGN.md 4.5) 빈칸으로 바꾼다.
 String jiraFirstPrompt(JiraIssueDetail d) {
   final desc = d.description.length > 1000 ? d.description.substring(0, 1000) : d.description;
-  return [
-    '${d.row.key} ${d.row.summary}',
-    if (desc.trim().isNotEmpty) desc.trim(),
-  ].join('\n\n');
+  return '${d.row.key} ${d.row.summary} $desc'.replaceAll(_cmdSpecial, ' ').trim();
 }
+
+final _cmdSpecial = RegExp(r'["%^&|<>!()\s]+');
 
 /// Jira 표시: 파란 둥근 마름모 (로고가 아니다, spec 2026-12-02-jira-easy §2 비목표). 가운데는 뚫려 있다.
 class JiraMark extends StatelessWidget {

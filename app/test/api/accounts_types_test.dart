@@ -10,8 +10,9 @@ void main() {
       'accounts': [
         {
           'id': 'a1',
-          'provider': 'gitlab',
-          'base_url': 'https://gitlab.corp',
+          'provider': 'jira',
+          'kind': 'server',
+          'base_url': 'https://jira.corp',
           'allow_insecure': false,
           'login': 'kim',
           'status': 'ok',
@@ -29,12 +30,14 @@ void main() {
           'status': null,
         },
         {'id': 'bad'},
+        // GitLab 연결은 없앴다: 옛 서버가 보내도 버린다.
+        {'id': 'g1', 'provider': 'gitlab', 'base_url': 'https://g', 'allow_insecure': false},
       ],
     })!;
     expect(o.github, isNull);
     expect(o.accounts, hasLength(2));
     expect(o.accounts[0].status, AccountCheck.ok);
-    expect(o.accounts[0].title, 'gitlab.corp');
+    expect(o.accounts[0].title, 'jira.corp');
     expect(o.accounts[1].kind, JiraKind.cloud);
     expect(o.accounts[1].status, isNull);
     expect(o.accounts[1].who, 'Kim');

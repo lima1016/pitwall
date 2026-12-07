@@ -1,22 +1,17 @@
-// 창 아래 한 줄 알림 (DESIGN.md M6.1).
-// - 세션이 끝날 때 worktree 정리 안내: "〈브랜치〉 worktree 정리 가능 [지우기]".
-// - 빌드 결과 메인으로 복사: "〈파일〉 → 메인 〈폴더〉" (실패면 오류 한 줄).
+// 세션 알림 (DESIGN.md M6.1). 앱 알림 목록(#273)에 넣고, 말풍선으로 보인다(펫 위 또는 사이드바 아래).
+// 세션이 끝날 때 worktree 정리 안내: "〈브랜치〉 worktree 정리 가능 [지우기] [나중에]". 누르거나 닫을 때까지 남는다.
 
 import 'package:material_ui/material_ui.dart';
 
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
+import '../state/notices.dart';
 
 class CleanupOfferListener extends StatefulWidget {
   const CleanupOfferListener({super.key, required this.controller, required this.child});
 
   final BoardController controller;
   final Widget child;
-
-  static const duration = Duration(seconds: 10);
-
-  /// 빌드 결과 복사 알림이 보이는 시간.
-  static const noticeDuration = Duration(seconds: 6);
 
   @override
   State<CleanupOfferListener> createState() => _CleanupOfferListenerState();
@@ -25,9 +20,6 @@ class CleanupOfferListener extends StatefulWidget {
 class _CleanupOfferListenerState extends State<CleanupOfferListener> {
   /// 이미 띄운 안내. 같은 안내를 두 번 띄우지 않는다.
   CleanupOffer? _shown;
-
-  /// 이미 띄운 빌드 결과 복사 알림.
-  ArtifactNotice? _notice;
 
   @override
   void initState() {
@@ -52,43 +44,30 @@ class _CleanupOfferListenerState extends State<CleanupOfferListener> {
 
   void _onChange() {
     if (!mounted) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    if (messenger == null) return;
+    final notices = NoticeScope.read(context);
+    if (notices == null) return;
     final c = widget.controller;
-    final notice = c.artifactNotice;
-    if (notice != null && !identical(notice, _notice)) {
-      _notice = notice;
-      messenger.showSnackBar(
-        SnackBar(
-          key: const ValueKey('artifact-notice'),
-          content: Text(notice.message),
-          duration: CleanupOfferListener.noticeDuration,
-        ),
-      );
-    }
     final offer = c.cleanupOffer;
     if (offer == null || identical(offer, _shown)) return;
     _shown = offer;
-    messenger
-        .showSnackBar(
-          SnackBar(
-            key: const ValueKey('cleanup-offer'),
-            content: Text(L.cleanupOfferText(offer.label)),
-            duration: CleanupOfferListener.duration,
-            // 버튼이 있는 스낵바도 시간이 지나면 사라지게 한다(안 누르면 묻지 않은 것으로 본다).
-            persist: false,
-            action: SnackBarAction(
-              label: L.cleanupOfferAction,
-              onPressed: () async {
-                final r = await c.acceptCleanup(offer);
-                if (!messenger.mounted) return; // 기다리는 사이 앱 화면이 닫혔다.
-                messenger.showSnackBar(SnackBar(content: Text(r.message), duration: const Duration(seconds: 6)));
-              },
-            ),
-          ),
-        )
-        .closed
-        .then((_) => c.dismissCleanupOffer(offer));
+    notices.show(
+      AppNotice(
+        id: 'cleanup-offer',
+        title: L.cleanupOfferText(offer.label),
+        tone: NoticeTone.ok,
+        actions: [
+          NoticeAction(L.cleanupOfferAction, id: 'accept', primary: true, () async {
+            final r = await c.acceptCleanup(offer);
+            notices.show(
+              AppNotice(id: 'cleanup-result', title: r.message, tone: r.done ? NoticeTone.ok : NoticeTone.bad),
+            );
+          }),
+          NoticeAction(L.noticeLater, id: 'later', () {}),
+        ],
+        // 어떻게 닫혀도(지우기·나중에·✕) 이 안내는 끝난다. 지우기를 안 눌렀으면 묻지 않은 것으로 본다.
+        onClosed: () => c.dismissCleanupOffer(offer),
+      ),
+    );
   }
 
   @override

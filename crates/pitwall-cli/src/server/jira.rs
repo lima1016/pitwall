@@ -182,6 +182,8 @@ pub struct JiraNotify {
     http: Arc<dyn JiraHttp>,
     settings: Mutex<NotifySettings>,
     inner: Mutex<Inner>,
+    /// `jira_seen.json` 쓰기를 한 번에 하나씩. 계정을 지우는 쪽과 확인이 같은 파일을 번갈아 덮지 않게.
+    save_lock: Arc<Mutex<()>>,
     wake: Notify,
 }
 
@@ -210,6 +212,7 @@ impl JiraNotify {
             http,
             settings: Mutex::new(settings),
             inner: Mutex::new(Inner::default()),
+            save_lock: Arc::new(Mutex::new(())),
             wake: Notify::new(),
         }
     }
@@ -275,6 +278,8 @@ impl JiraNotify {
         let mut states: HashMap<Uuid, SiteState> = lock(&self.inner).sites.clone();
         let http = self.http.clone();
         let store = self.seen_store.clone();
+        let save_lock = self.save_lock.clone();
+        let accounts = st.accounts.clone();
         // 사이트가 여럿이면 알림 앞에 붙일 이름 (이름이 있으면 이름, 없으면 호스트).
         let label = |a: &Account| -> Option<String> {
             (sites.len() > 1).then(|| {
@@ -326,27 +331,40 @@ impl JiraNotify {
                         }
                         state.failures += 1;
                         state.error = Some(e.code());
-                        tracing::info!(error = e.code(), "jira notify check failed");
+                        // 응답이 256 KiB를 넘은 것은 코드가 `other`라 따로 남긴다(내용 없음).
+                        let too_large = e == CheckError::TooLarge;
+                        tracing::info!(error = e.code(), too_large, "jira notify check failed");
                     }
                 }
             }
             let mut saved = saved;
-            if seen_needs_save(saved.as_ref(), &seen) {
-                match store.save(&seen) {
-                    Ok(()) => saved = Some(seen.clone()),
-                    Err(e) => tracing::warn!("could not save jira_seen.json: {e}"),
+            {
+                let _save = lock(&save_lock);
+                // 확인하는 사이 지운 계정(과 전에 남은 주인 없는 기록)은 다시 쓰지 않는다.
+                seen.sites.retain(|id, _| accounts.contains(*id));
+                if seen_needs_save(saved.as_ref(), &seen) {
+                    match store.save(&seen) {
+                        Ok(()) => saved = Some(seen.clone()),
+                        Err(e) => tracing::warn!("could not save jira_seen.json: {e}"),
+                    }
                 }
             }
             (seen, saved, states, fresh, asked)
         })
         .await;
         // 확인 작업이 패닉하면 기록을 비우지 않는다(이전 기록 그대로, 저장도 하지 않았다).
-        let Ok((seen, saved, states, fresh, asked)) = joined else {
+        let Ok((mut seen, saved, mut states, mut fresh, asked)) = joined else {
             lock(&self.inner).seen = previous;
             return 0;
         };
         let (unread, seq, sites) = {
             let mut inner = lock(&self.inner);
+            // 확인하는 사이 지운 계정 것은 들이지 않는다. 지우기는 목록에서 뺀 뒤 이 잠금을 잡고 지우므로
+            // 여기서 아직 있으면 지우기가 뒤에 와서 치운다.
+            let live = |id: &Uuid| st.accounts.contains(*id);
+            seen.sites.retain(|id, _| live(id));
+            states.retain(|id, _| live(id));
+            fresh.retain(|n| live(&n.site_id));
             inner.seen = Some(seen);
             inner.saved_seen = saved;
             inner.sites = states;
@@ -379,6 +397,45 @@ impl JiraNotify {
     fn overview(&self) -> Value {
         let inner = lock(&self.inner);
         json!({ "notices": inner.notices_json(), "unread": inner.unread(), "seq": inner.received, "sites": inner.sites_json() })
+    }
+
+    /// 계정을 지웠다: 그 사이트의 본 것 기록(`jira_seen.json`)·확인 상태·알림을 지운다.
+    /// 사이트가 남지 않으면 파일도 지운다. 바뀌었으면 (안 읽은 수, 번호, 사이트 상태).
+    fn forget_site(&self, id: Uuid) -> Option<(u64, u64, Value)> {
+        let _save = lock(&self.save_lock);
+        let changed = {
+            let mut inner = lock(&self.inner);
+            let mut changed = inner.sites.remove(&id).is_some();
+            let gone: Vec<u64> = inner
+                .notices
+                .iter()
+                .filter(|s| s.notice.site_id == id)
+                .map(|s| s.seq)
+                .collect();
+            for seq in gone {
+                // 숨기기와 같이: 안 읽은 수에서 빼고 목록에서 뺀다.
+                if !inner.is_read(seq) {
+                    inner.read_one.insert(seq);
+                }
+                changed = true;
+            }
+            inner.notices.retain(|s| s.notice.site_id != id);
+            if let Some(seen) = inner.seen.as_mut() {
+                seen.sites.remove(&id);
+            }
+            if let Some(saved) = inner.saved_seen.as_mut() {
+                saved.sites.remove(&id);
+            }
+            changed.then(|| (inner.unread(), inner.received, inner.sites_json()))
+        };
+        // 파일은 마지막으로 쓴 내용에서 그 사이트만 뺀다.
+        let mut file = self.seen_store.load();
+        if file.sites.remove(&id).is_some()
+            && let Err(e) = self.seen_store.save(&file)
+        {
+            tracing::warn!("could not save jira_seen.json: {e}");
+        }
+        changed
     }
 
     /// `upto`번까지 읽음. 없으면 전부. 바뀌었으면 (안 읽은 수, 번호, 사이트 상태).
@@ -420,6 +477,14 @@ impl JiraNotify {
 pub const MAX_KEYS: usize = 500;
 
 // ---- 핸들러 ----
+
+/// 계정을 지울 때 부른다(목록에서 뺀 뒤). 그 사이트의 기록을 지우고 안 읽은 수가 바뀌면 알린다.
+pub(crate) async fn forget_site(st: &AppState, id: Uuid) {
+    let jira = st.jira.clone();
+    if let Ok(changed) = tokio::task::spawn_blocking(move || jira.forget_site(id)).await {
+        publish_unread(st, changed);
+    }
+}
 
 pub async fn notices(State(st): State<AppState>) -> Response {
     Json(st.jira.overview()).into_response()
@@ -547,26 +612,42 @@ mod tests {
     }
 
     async fn fixture() -> Fixture {
+        let script = Arc::new(Script {
+            calls: AtomicUsize::new(0),
+            reply: Mutex::new(Ok(json!({ "issues": [] }))),
+        });
+        let (st, dir) = app_with(script.clone());
+        add_site(&st, "https://jira.corp");
+        Fixture {
+            st,
+            script,
+            _dir: dir,
+        }
+    }
+
+    /// 임시 폴더에 `jira_seen.json`을 두는 서버 상태. 계정은 없다.
+    fn app_with(http: Arc<dyn JiraHttp>) -> (AppState, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
         let board = Arc::new(
             pitwall_core::session::registry::Board::load(dir.path().join("config.toml")).unwrap(),
         );
         let launcher = pitwall_core::launch::Launcher::with_program(board.clone(), "cmd");
         let mut st = AppState::new(board, launcher, "t".into(), 7311);
-        let script = Arc::new(Script {
-            calls: AtomicUsize::new(0),
-            reply: Mutex::new(Ok(json!({ "issues": [] }))),
-        });
         st.jira = Arc::new(JiraNotify::new(
             SeenStore::new(dir.path().join("jira_seen.json")),
             dir.path().join("jira_notify.json"),
-            script.clone(),
+            http,
         ));
+        (st, dir)
+    }
+
+    /// 확인된 Jira 계정을 하나 더한다.
+    fn add_site(st: &AppState, base_url: &str) -> Uuid {
         let account = Account {
             id: Uuid::new_v4(),
             provider: Provider::Jira,
             kind: Some(JiraKind::Server),
-            base_url: "https://jira.corp".into(),
+            base_url: base_url.into(),
             email: None,
             label: None,
             allow_insecure: false,
@@ -574,13 +655,16 @@ mod tests {
             display_name: None,
             verified_at: None,
         };
+        let id = account.id;
         st.accounts
             .insert_for_tests(account, Secret::new("t".into()));
-        Fixture {
-            st,
-            script,
-            _dir: dir,
-        }
+        id
+    }
+
+    async fn remove_account(st: &AppState, id: Uuid) -> StatusCode {
+        super::super::accounts::remove(State(st.clone()), axum::extract::Path(id.to_string()))
+            .await
+            .status()
     }
 
     fn connect(f: &Fixture) {
@@ -950,5 +1034,91 @@ mod tests {
         ));
         assert!(seen_needs_save(Some(&saved), &file(now, &["a", "b"])));
         assert!(seen_needs_save(Some(&saved), &SeenFile::default()));
+    }
+
+    /// 계정을 지우면 그 사이트의 본 것 기록·확인 상태·알림만 지운다. 마지막 사이트면 파일도 지운다.
+    #[tokio::test]
+    async fn removing_account_forgets_only_its_site() {
+        let f = fixture().await;
+        let a = f.st.accounts.jira_accounts()[0].id;
+        let b = add_site(&f.st, "https://jira2.corp");
+        let path = f._dir.path().join("jira_seen.json");
+        let store = SeenStore::new(path.clone());
+        connect(&f);
+        f.st.jira.tick(&f.st).await; // 기준
+        *lock(&f.script.reply) = Ok(assigned("PW-1"));
+        f.st.jira.tick(&f.st).await;
+        assert_eq!(f.st.jira.overview()["unread"], 2);
+        assert_eq!(store.load().sites.len(), 2);
+
+        assert_eq!(remove_account(&f.st, a).await, StatusCode::NO_CONTENT);
+        let on_disk: Vec<Uuid> = store.load().sites.keys().copied().collect();
+        assert_eq!(on_disk, vec![b]);
+        let v = f.st.jira.overview();
+        assert_eq!(v["unread"], 1);
+        let notices = v["notices"].as_array().unwrap();
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0]["site_id"], b.to_string());
+        let sites = v["sites"].as_array().unwrap();
+        assert_eq!(sites.len(), 1);
+        assert_eq!(sites[0]["site_id"], b.to_string());
+        {
+            let inner = lock(&f.st.jira.inner);
+            assert!(!inner.seen.as_ref().unwrap().sites.contains_key(&a));
+            assert!(!inner.saved_seen.as_ref().unwrap().sites.contains_key(&a));
+        }
+        // 다음 확인도 지운 사이트를 되살리지 않는다.
+        f.st.jira.tick(&f.st).await;
+        assert!(!store.load().sites.contains_key(&a));
+
+        assert_eq!(remove_account(&f.st, b).await, StatusCode::NO_CONTENT);
+        assert!(!path.exists());
+        assert_eq!(f.st.jira.overview()["unread"], 0);
+    }
+
+    /// 확인하는 도중에 계정을 지워도 그 확인이 지운 사이트 기록·알림을 다시 쓰지 않는다.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn removal_during_check_is_not_written_back() {
+        /// 처음 묻는 순간 그 계정을 지우고, 새 알림을 돌려준다.
+        struct RemoveDuring {
+            st: std::sync::OnceLock<AppState>,
+            armed: std::sync::atomic::AtomicBool,
+        }
+        impl JiraHttp for RemoveDuring {
+            fn get(&self, account: &Account, _: &Secret, path: &str) -> Result<Value, CheckError> {
+                if self.armed.swap(false, Ordering::SeqCst) {
+                    let st = self.st.get().unwrap().clone();
+                    let id = account.id;
+                    tokio::runtime::Handle::current()
+                        .block_on(async move { remove_account(&st, id).await });
+                }
+                if path.contains("assignee%20CHANGED") {
+                    Ok(assigned("PW-9"))
+                } else {
+                    Ok(json!({ "issues": [] }))
+                }
+            }
+        }
+        let http = Arc::new(RemoveDuring {
+            st: std::sync::OnceLock::new(),
+            armed: std::sync::atomic::AtomicBool::new(false),
+        });
+        let (st, dir) = app_with(http.clone());
+        let _ = http.st.set(st.clone());
+        let a = add_site(&st, "https://jira.corp");
+        let path = dir.path().join("jira_seen.json");
+        st.ws_clients.fetch_add(1, Ordering::SeqCst);
+        st.jira.tick(&st).await; // 기준: 파일에 a가 생긴다
+        assert!(SeenStore::new(path.clone()).load().sites.contains_key(&a));
+
+        http.armed.store(true, Ordering::SeqCst);
+        st.jira.tick(&st).await;
+        assert!(!st.accounts.contains(a));
+        assert!(!path.exists(), "removed site was written back");
+        let v = st.jira.overview();
+        assert_eq!(v["unread"], 0);
+        assert!(v["notices"].as_array().unwrap().is_empty());
+        assert!(v["sites"].as_array().unwrap().is_empty());
+        assert!(lock(&st.jira.inner).seen.as_ref().unwrap().sites.is_empty());
     }
 }

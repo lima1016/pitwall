@@ -3,12 +3,16 @@
 // (2026-12-05 측정: 고리 초당 12번 + 펫 15장 → 창 전체를 초당 약 25번). 한 박자에 모두 움직이면 한 프레임으로 모인다.
 // 마우스·키보드 입력이 [Beat.idleAfter] 동안 없으면 박자가 쉬고(자리를 비운 동안 다시 그리지 않음), 입력이 오면 다시 뛴다.
 // 듣는 것이 없다가 처음 생기면(새로 작업 중이 된 세션 등) 그때부터 다시 센다.
+// 세션 상태는 돌지 않는 아이콘이라(#236) 사용 중 박자를 계속 쓰는 것은 사실상 펫이다.
+// 개발자 탭에서 끌 수 있다([Beat.off]): 같은 작업을 켜고·끄고 진단 기록해 박자가 그리기에 드는 몫을 잰다. 저장하지 않는다.
 
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
+
+import '../diag/diag_recorder.dart';
 
 abstract final class Beat {
   /// 초당 박자 수 (orca 고리와 같은 12).
@@ -24,6 +28,19 @@ abstract final class Beat {
   static int _beat = 0;
   static int _quiet = 0;
   static bool _pointerRoute = false;
+  static bool _off = false;
+
+  /// 꺼져 있으면 듣는 것이 있어도 뛰지 않는다(고리·펫이 그 자리에 멈춤).
+  static bool get off => _off;
+  static set off(bool value) {
+    if (_off == value) return;
+    _off = value;
+    if (value) {
+      _stop();
+    } else {
+      input();
+    }
+  }
 
   /// 박자가 뛰는 중인지(테스트용).
   @visibleForTesting
@@ -54,10 +71,11 @@ abstract final class Beat {
   }
 
   static void _start() {
-    if (_timer != null || _listeners.isEmpty || _quiet >= _idleBeats) return;
+    if (_off || _timer != null || _listeners.isEmpty || _quiet >= _idleBeats) return;
     _timer = Timer.periodic(interval, (_) {
       _beat++;
       _quiet++;
+      diag.beat();
       for (final l in [..._listeners]) {
         if (_listeners.contains(l)) l(_beat);
       }

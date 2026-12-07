@@ -16,8 +16,10 @@ import 'package:xterm2/xterm.dart';
 
 import '../api/pty.dart';
 import '../diag/diag_recorder.dart';
+import '../diag/terminal_trace.dart';
 import '../theme/tokens.dart';
 import 'file_drop.dart';
+import 'terminal_faint.dart';
 import 'terminal_links.dart';
 
 /// 터미널 키 (DESIGN.md 13장).
@@ -128,9 +130,11 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   /// 새 터미널과 UTF-8 스트리밍 디코더. 조각 경계에서 잘린 멀티바이트 문자(한글)를 이어 붙인다.
   void _newTerminal() {
     _clearLink(rebuild: false); // 밑줄은 지난 터미널 버퍼의 칸을 가리킨다.
+    _hoverCell = null;
     // 서버 PTY는 Windows에서 ConPTY다. 줄 끝을 공백으로 채우고 다음 줄로 가므로 그 줄바꿈을 진짜 줄바꿈으로 본다.
     // reflow 끔: 크기가 바뀌면 ConPTY가 맨 위부터 다시 그리는데, 앞서 줄을 다시 접어 밀어낸 줄이 스크롤백에 겹친다.
-    final terminal = Terminal(
+    // 흐린 글자(추천 문구)는 테마에서 보이는 색으로 (terminal_faint.dart).
+    final terminal = FaintTerminal(
       maxLines: terminalScrollback,
       windowsPtyMode: Platform.isWindows,
       reflowEnabled: false,
@@ -144,6 +148,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     terminal.onResize = (cols, rows, _, _) {
       if (_ownResize) return; // 다시 그리기용 크기 변경은 화면 크기가 아니다.
       _viewSize = (cols, rows);
+      _trace?.size(_tracePane, 'view', cols, rows);
       if (!_replaying) _sendSize(cols, rows);
       if (diag.active) {
         diag.terminalSize(cols, rows);
@@ -164,8 +169,33 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     ).startChunkedConversion(StringConversionSink.from(_TerminalSink(terminal)));
   }
 
+  /// 진단 기록의 터미널 출력 기록과 그 안에서 이 칸의 번호 (DESIGN.md 7장 10).
+  TerminalTrace? _tracing;
+  int _tracePane = 0;
+
+  /// 터미널 출력을 기록 중이고 이 칸이 포커스면 그 기록. 이 기록에서 처음이면 지금 화면부터 남긴다.
+  TerminalTrace? get _trace {
+    final t = diag.trace;
+    if (t == null || !_focus.hasFocus) return null;
+    if (!identical(t, _tracing)) {
+      _tracing = t;
+      final b = _terminal.buffer;
+      final top = b.lines.length - b.viewHeight;
+      _tracePane = t.begin(
+        cols: _terminal.viewWidth,
+        rows: _terminal.viewHeight,
+        cursorX: b.cursorX,
+        cursorY: b.cursorY,
+        sent: _reported,
+        screen: [for (var i = top < 0 ? 0 : top; i < b.lines.length; i++) b.lines[i].toString().trimRight()],
+      );
+    }
+    return t;
+  }
+
   @override
   void write(Uint8List data) {
+    _trace?.output(_tracePane, data);
     _decoder.add(data);
     // 분할 화면의 다른 칸 출력은 세지 않는다(입력한 칸의 echo·화면 지우기만).
     if (!diag.active || !_focus.hasFocus) return;
@@ -197,6 +227,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   void replaySize(int cols, int rows) {
     if (!mounted || cols <= 0 || rows <= 0) return;
     _replaying = true;
+    _trace?.size(_tracePane, 'replay', cols, rows);
     _resizeQuietly(cols, rows);
   }
 
@@ -208,6 +239,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     _replaying = false;
     final view = _viewSize;
     if (view == null || !mounted) return;
+    _trace?.size(_tracePane, 'replay-done', view.$1, view.$2);
     _resizeQuietly(view.$1, view.$2);
     _sendSize(view.$1, view.$2);
   }
@@ -217,6 +249,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   void reset() {
     if (!mounted) return;
     diag.terminalReset();
+    _trace?.mark(_tracePane, 'reset');
     setState(_newTerminal);
     // 새 터미널도 지금 크기를 서버에 알린다 (첫 레이아웃 뒤).
     WidgetsBinding.instance.addPostFrameCallback((_) => _reportSize());
@@ -257,7 +290,10 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     _sizeTimer = null;
     _pendingSize = null;
     if (_reported == (cols, rows)) return;
-    if (widget.hub.resize(widget.tag, cols, rows)) _reported = (cols, rows);
+    if (widget.hub.resize(widget.tag, cols, rows)) {
+      _reported = (cols, rows);
+      _trace?.size(_tracePane, 'sent', cols, rows);
+    }
   }
 
   void _reportSize() {
@@ -291,7 +327,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     terminalDropTargets.remove(this);
     _unsubscribe?.call();
     _focus.removeListener(_syncInput);
-    _closeInput();
+    _closeInput(rebuild: false);
     _focus.dispose();
     _controller.dispose();
     super.dispose();
@@ -354,19 +390,23 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     WidgetsBinding.instance.addPostFrameCallback((_) => _updateImeRect());
   }
 
-  void _closeInput() {
+  void _closeInput({bool rebuild = true}) {
     final c = _connection;
     _connection = null;
     if (c != null && c.attached) {
       diag.imeDetach();
       c.close();
     }
-    _setComposing(null);
+    _setComposing(null, rebuild: rebuild);
   }
 
   /// 조합 글자를 xterm 렌더러에 넘긴다. TerminalView가 다시 빌드되면 지워지므로 빌드 뒤에도 다시 넣는다.
-  void _setComposing(String? text) {
+  /// 조합이 시작·끝날 때만 다시 빌드한다(커서 모양, [_cursorType]). 조합 중 글자가 바뀔 때는 빌드하지 않는다.
+  void _setComposing(String? text, {bool rebuild = true}) {
+    final toggled = (text == null) != (_composing == null);
+    if (toggled) _trace?.mark(_tracePane, text == null ? 'composing-end' : 'composing');
     _composing = text;
+    if (toggled && rebuild && mounted) setState(() {});
     _applyComposing();
     if (text == null) {
       diag.composingEnd();
@@ -408,6 +448,10 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     });
   }
 
+  /// 조합 중에는 밑줄 커서. xterm2는 조합 중 커서를 늘 그리는데, 블록이면 칸 높이만 한 커서가
+  /// 조합 글자 배경 둘레로 삐져나와 네모 테두리처럼 보인다.
+  TerminalCursorType get _cursorType => _composing == null ? TerminalCursorType.block : TerminalCursorType.underline;
+
   void _applyComposing() {
     final view = _viewKey.currentState;
     if (view == null || !view.mounted) return;
@@ -432,6 +476,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   /// 글자는 텍스트 입력 한 통로로만 받는다: 텍스트 입력이 붙어 있으면 글자 키는 처리하지 않은 것으로
   /// 돌려 엔진이 텍스트 입력으로 넘기게 한다(TextField와 같은 경로). 둘 다 보내면 두 번 쳐진다.
   KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyUpEvent) _traceKey(event);
     if (_composing != null) {
       if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.backspace) diag.backspace(toPty: false);
       return KeyEventResult.skipRemainingHandlers;
@@ -460,6 +505,37 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     }
     return KeyEventResult.handled;
   }
+
+  /// 터미널 출력 기록에 키 이름만 남긴다. 글자 키는 남기지 않는다(확정 글자 수는 텍스트 입력에서 센다).
+  void _traceKey(KeyEvent event) {
+    final t = _trace;
+    if (t == null) return;
+    final kb = HardwareKeyboard.instance;
+    final k = event.logicalKey;
+    final name = _tracedKeys[k];
+    if (name != null) {
+      t.key(_tracePane, '${kb.isControlPressed ? 'ctrl+' : ''}${kb.isShiftPressed ? 'shift+' : ''}$name');
+    } else if (kb.isControlPressed && !kb.isAltPressed && k.keyLabel.length == 1) {
+      t.key(_tracePane, 'ctrl+${k.keyLabel.toLowerCase()}'); // Ctrl+U 같은 명령 키
+    }
+  }
+
+  static final _tracedKeys = {
+    LogicalKeyboardKey.backspace: 'backspace',
+    LogicalKeyboardKey.delete: 'delete',
+    LogicalKeyboardKey.enter: 'enter',
+    LogicalKeyboardKey.numpadEnter: 'enter',
+    LogicalKeyboardKey.escape: 'escape',
+    LogicalKeyboardKey.tab: 'tab',
+    LogicalKeyboardKey.arrowLeft: 'left',
+    LogicalKeyboardKey.arrowRight: 'right',
+    LogicalKeyboardKey.arrowUp: 'up',
+    LogicalKeyboardKey.arrowDown: 'down',
+    LogicalKeyboardKey.home: 'home',
+    LogicalKeyboardKey.end: 'end',
+    LogicalKeyboardKey.lang1: 'hangul',
+    LogicalKeyboardKey.hangulMode: 'hangul',
+  };
 
   /// Shift만 누른 Insert. 없으면 xterm이 Insert 키 코드(`ESC [2;2~`)를 PTY로 보내 아무 일도 없었다.
   static bool _isShiftInsert(KeyEvent event, HardwareKeyboard kb) =>
@@ -561,7 +637,11 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     final rewritten = fresh.isEmpty ? 0 : _sent.substring(same).runes.length;
     _sent = committed;
     if (rewritten > 0 && !widget.readOnly) widget.hub.input(widget.tag, '\x7f' * rewritten);
-    if (fresh.isNotEmpty) _terminal.textInput(fresh);
+    if (rewritten > 0) _trace?.key(_tracePane, 'ime-rewrite×$rewritten');
+    if (fresh.isNotEmpty) {
+      _trace?.text(_tracePane, fresh.runes.length);
+      _terminal.textInput(fresh);
+    }
 
     if (isComposing) {
       _setComposing(composing.textInside(text));
@@ -628,14 +708,25 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     return false;
   }
 
-  /// [global] 자리 글자의 경로와 그 칸. 경로가 아니거나 없으면 null.
-  (TerminalPath, ({int y, int x1, int x2}))? _linkAt(Offset global) {
+  /// 경로 종류를 잠깐 기억한다. 디스크는 비동기로 본다(네트워크 드라이브에서 UI가 멈추지 않게).
+  final _paths = TerminalPathCache();
+
+  /// 마지막으로 경로를 찾아 본 칸. 같은 칸 안에서 움직이면 다시 찾지 않는다.
+  ({int x, int y})? _hoverCell;
+
+  /// [global] 자리의 칸. 터미널 밖이면 null.
+  ({int x, int y})? _cellAt(Offset global) {
     final view = _viewKey.currentState;
     if (view == null) return null;
     final rt = view.renderTerminal;
     final local = rt.globalToLocal(global);
     if (!(Offset.zero & rt.size).contains(local)) return null;
-    final cell = rt.getCellOffset(local);
+    final c = rt.getCellOffset(local);
+    return (x: c.x, y: c.y);
+  }
+
+  /// [cell] 글자의 경로 후보(절대 경로, 디스크는 보지 않는다)와 그 칸. 경로가 아니면 null.
+  (String, ({int y, int x1, int x2}))? _candidateAt(({int x, int y}) cell) {
     final lines = _terminal.buffer.lines;
     if (cell.y < 0 || cell.y >= lines.length) return null;
     final line = lines[cell.y];
@@ -659,22 +750,45 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     if (cell.x >= line.length) return null;
     final found = pathCandidateAt(text.toString(), indexOfCell[cell.x]);
     if (found == null) return null;
-    final target = resolveTerminalPath(found.path, widget.workspace);
-    if (target == null) return null;
+    final path = terminalAbsolutePath(found.path, widget.workspace);
+    if (path == null) return null;
     final last = cellOfIndex[found.end - 1];
     final x2 = last + (line.getWidth(last) == 2 ? 2 : 1);
-    return (target, (y: cell.y, x1: cellOfIndex[found.start], x2: x2));
+    return (path, (y: cell.y, x1: cellOfIndex[found.start], x2: x2));
   }
 
-  void _refreshLink() {
+  /// [force]가 아니면 같은 칸에서는 다시 찾지 않는다. 모르는 경로는 디스크를 비동기로 보고 끝나면 다시 부른다.
+  void _refreshLink({bool force = false}) {
     if (!mounted) return;
     final at = _hoverAt;
-    final hit = at != null && _ctrl ? _linkAt(at) : null;
-    if (hit == null) {
+    final cell = at != null && _ctrl ? _cellAt(at) : null;
+    if (cell == null) {
+      _hoverCell = null;
       _clearLink();
       return;
     }
-    final cells = hit.$2;
+    if (!force && cell == _hoverCell) return;
+    _hoverCell = cell;
+    final found = _candidateAt(cell);
+    if (found == null) {
+      _clearLink();
+      return;
+    }
+    final (path, cells) = found;
+    final type = _paths.known(path);
+    if (type == null) {
+      unawaited(
+        _paths.lookup(path).then((_) {
+          if (mounted && _hoverCell == cell) _refreshLink(force: true);
+        }),
+      );
+      if (cells != _linkCells) _clearLink();
+      return;
+    }
+    if (terminalPathOf(path, type) == null) {
+      _clearLink();
+      return;
+    }
     if (cells == _linkCells) return;
     _underline?.dispose();
     _underline = _controller.underline(
@@ -700,8 +814,15 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     final down = _downAt;
     _downAt = null;
     if (down == null || !_ctrl || (e.position - down).distance > _clickSlop) return;
-    final hit = _linkAt(e.position);
-    if (hit != null) explorerLauncher(explorerArgs(hit.$1));
+    final cell = _cellAt(e.position);
+    final found = cell == null ? null : _candidateAt(cell);
+    if (found == null) return;
+    final path = found.$1;
+    unawaited(
+      _paths.lookup(path).then((type) {
+        if (terminalPathOf(path, type) case final target?) explorerLauncher(explorerArgs(target));
+      }),
+    );
   }
 
   @override
@@ -722,6 +843,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
         return MouseRegion(
           onExit: (_) {
             _hoverAt = null;
+            _hoverCell = null;
             _clearLink();
           },
           child: Listener(
@@ -752,7 +874,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
               hardwareKeyboardOnly: true,
               onKeyEvent: _onKeyEvent,
               keyboardAppearance: p.brightness,
-              cursorType: TerminalCursorType.block,
+              cursorType: _cursorType,
               // 프로그램이 깜박임을 요청해도 깜박이지 않는다. 깜박일 때마다 터미널을 다시 그린다.
               cursorBlink: false,
               shortcuts: terminalShortcuts,

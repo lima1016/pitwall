@@ -53,8 +53,8 @@ class FakeJiraApi implements JiraApi {
   Future<JiraNotifySettings> putJiraSettings(JiraNotifySettings s) async => settings = s;
 }
 
-JiraNotice notice(String key, {JiraNoticeKind kind = JiraNoticeKind.assigned}) => JiraNotice(
-  siteId: 's1',
+JiraNotice notice(String key, {JiraNoticeKind kind = JiraNoticeKind.assigned, String siteId = 's1'}) => JiraNotice(
+  siteId: siteId,
   kind: kind,
   issueKey: key,
   summary: '$key 제목',
@@ -262,5 +262,27 @@ void main() {
     await j.reload(api);
     expect(j.notices.map((n) => n.issueKey), ['PW-2', 'PW-1']);
     expect((j.unread, j.seq), (2, 2));
+  });
+
+  test('Jira 계정을 지우면 그 사이트의 알림·상태만 메모리에서 뺀다 (다시 읽어도 돌아오지 않는다)', () async {
+    final api = FakeJiraApi(
+      overview: JiraOverview(notices: [notice('PW-2', siteId: 's2')], unread: 1, sites: const [], seq: 3),
+    );
+    final j = JiraNotices();
+    j.onNotice(notice('PW-1'));
+    j.onNotice(notice('PW-2', siteId: 's2'));
+    j.onNotice(notice('PW-3'));
+    j.onUnread(3, seq: 3, sites: const [
+      JiraSiteStatus(siteId: 's1', state: JiraSiteState.ok),
+      JiraSiteStatus(siteId: 's2', state: JiraSiteState.ok),
+    ]);
+    j.requestOpen(const JiraOpenRequest(siteId: 's1', issueKey: 'PW-1'));
+    j.forgetSite('s1');
+    expect(j.notices.map((n) => n.issueKey), ['PW-2']);
+    expect(j.unread, 1);
+    expect(j.sites.map((s) => s.siteId), ['s2']);
+    expect(j.openRequest, isNull);
+    await j.accountsChanged(api);
+    expect(j.notices.map((n) => n.issueKey), ['PW-2']);
   });
 }

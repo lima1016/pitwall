@@ -420,7 +420,6 @@ class BoardHead extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.pal;
     final list = controller.board.filtered(controller.filter);
-    final waiting = splitByStatus(list)[StatusGroup.waiting]!.length;
     final action = list.isEmpty ? null : _clearFinished(context, controller, list);
     final view = Segmented<bool>(
       keyPrefix: 'board-view',
@@ -446,16 +445,7 @@ class BoardHead extends StatelessWidget {
                     key: const ValueKey('board-title'),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: F.text(size: 14, weight: 650, color: p.fg),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Flexible(
-                  child: Text(
-                    L.boardSummary(list.length, waiting),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: F.text(size: 12, color: p.muted),
+                    style: F.title(size: 14, weight: 650, color: p.fg),
                   ),
                 ),
               ],
@@ -600,7 +590,7 @@ class _ProjectHeader extends StatelessWidget {
         const SizedBox(width: 8),
         Flexible(
           flex: 0,
-          child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 12.5, weight: 590, color: p.fg2)),
+          child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.title(size: 12.5, weight: 590, color: p.fg2)),
         ),
         const SizedBox(width: 8),
         Text('$count', style: F.text(size: 12.5, weight: 500, color: p.faint)),

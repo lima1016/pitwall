@@ -16,16 +16,21 @@ import 'server/supervisor.dart';
 import 'settings/app_settings.dart';
 import 'settings/error_log.dart';
 import 'state/board_controller.dart';
+import 'state/notices.dart';
 import 'state/sidebar_tree.dart';
+import 'theme/day_phase.dart';
 import 'theme/tokens.dart';
+import 'ui/theme_art.dart';
 import 'ui/board_view.dart';
 import 'ui/cleanup_offer.dart';
 import 'ui/file_drop.dart';
 import 'ui/jira_view.dart' show JiraScreenScope;
 import 'ui/language_switcher.dart';
+import 'ui/notice_bubble.dart';
 import 'ui/project_panels.dart';
 import 'ui/server_launch.dart';
 import 'ui/sidebar.dart';
+import 'ui/frame_cost.dart';
 import 'ui/settings_dialog.dart';
 import 'ui/top_bar.dart';
 import 'ui/update_dialog.dart';
@@ -35,6 +40,8 @@ import 'update/update_controller.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // 그리기가 무거운 PC를 알아 두고 펫 장 수를 줄인다(lib/ui/frame_cost.dart).
+  FrameCost.start();
   // 잡은 오류를 %APPDATA%\pitwall\logs\app.log에 남긴다 (DESIGN.md M6.7). 기존 처리도 그대로 한다.
   ErrorLog(errorLogFile(Platform.environment)).install();
   final settings = SettingsStore.forEnvironment();
@@ -67,7 +74,7 @@ Future<void> main() async {
     tree.seeProjects(controller.connectionEpoch, {for (final p in projects) p.id});
   });
   // 펫. 설정은 같은 app_settings.json의 `pet`.
-  final pet = PetController(board: controller, store: PetSettingsStore(settings.file), builtin: loadBuiltinPetAsset);
+  final pet = PetController(board: controller, store: PetSettingsStore.shared(settings), builtin: loadBuiltinPetAsset);
   // 커스텀 제목 표시줄의 창 명령.
   // 창에 파일을 끌어다 놓으면 놓은 자리의 터미널 칸에 경로를 넣는다 (DESIGN.md M6.6 "파일 끌어다 놓기").
   final chrome = WindowChrome()..onFilesDropped = (paths, at) => terminalDropTargets.dropPhysical(paths, at);
@@ -108,6 +115,28 @@ void openProjectPanels(BuildContext context, BoardController controller, String 
   }
 }
 
+/// 테마 묶음의 (라이트, 다크) 팔레트.
+(Palette, Palette) palettesOf(PaletteChoice c) => switch (c) {
+  PaletteChoice.basic => (Palette.light, Palette.dark),
+  PaletteChoice.mugunghwa => (Palette.mugunghwaLight, Palette.mugunghwaDark),
+  PaletteChoice.forest => (Palette.forestLight, Palette.forestDark),
+};
+
+/// 모양·글꼴 묶음을 바꾼다. 모서리([R])·제목 글꼴([F.title])은 빌드할 때 [Look.current]를 읽으므로,
+/// 바뀌면 다음 프레임에 화면 전체를 다시 빌드한다(테마를 바꿀 때만, 드물다). 상태는 그대로 남는다.
+void applyLook(Look look) {
+  if (identical(Look.current, look)) return;
+  Look.current = look;
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    void mark(Element e) {
+      e.markNeedsBuild();
+      e.visitChildren(mark);
+    }
+
+    WidgetsBinding.instance.rootElement?.visitChildren(mark);
+  });
+}
+
 /// 팔레트 하나로 Material 테마를 만든다. 위젯은 `context.pal`로 같은 값을 읽는다.
 ThemeData themeFor(Palette p) {
   final base = ThemeData(brightness: p.brightness, useMaterial3: true);
@@ -117,8 +146,8 @@ ThemeData themeFor(Palette p) {
     canvasColor: p.bg,
     colorScheme: base.colorScheme.copyWith(primary: p.brand, surface: p.panel, onSurface: p.fg, error: p.bad),
     textTheme: base.textTheme.apply(
-      fontFamily: F.sans,
-      fontFamilyFallback: F.sansFallback,
+      fontFamily: p.look.family ?? F.sans,
+      fontFamilyFallback: p.look.family == null ? F.sansFallback : const [F.sans, ...F.sansFallback],
       bodyColor: p.fg,
       displayColor: p.fg,
     ),
@@ -149,6 +178,7 @@ class PitwallApp extends StatelessWidget {
     this.update,
     this.settings,
     this.whatsNew,
+    this.dayClock,
   });
   final BoardController controller;
 
@@ -177,6 +207,9 @@ class PitwallApp extends StatelessWidget {
   /// 새 기능 카드와 설정 창 기록. 없으면(테스트) 둘 다 없다.
   final WhatsNew? whatsNew;
 
+  /// 숲 풍경의 시간대. 없으면 PC 시계를 본다.
+  final DayClock? dayClock;
+
   @override
   Widget build(BuildContext context) {
     final sup = supervisor;
@@ -201,6 +234,9 @@ class PitwallApp extends StatelessWidget {
               section: section,
               expandVersions: expand,
             );
+        // ⚙에 업데이트 점이 있으면(#273 U2) 설정 [업데이트] 칸을 바로 연다.
+        void openSettingsOrUpdate(BuildContext context) =>
+            openSettings(context, section: updatePending(update) ? SettingsSection.update : null);
         final tree = this.tree;
         Widget body = ListenableBuilder(
           listenable: Listenable.merge([controller.shell, ?tree]),
@@ -210,6 +246,7 @@ class PitwallApp extends StatelessWidget {
             // Jira 화면이 열려 있는 동안만 Jira 화면 상태를 두고 사이드바(Jira 메뉴)와 가운데에 같이 준다
             // (DESIGN.md M6.5-J3 사이드바 하나).
             return JiraScreenScope(
+              api: controller.jiraWorkspaceApi,
               create: jiraOpen(controller) ? () => newJiraScreen(controller) : null,
               builder: (context, jira) {
                 final main = RepaintBoundary(
@@ -218,10 +255,10 @@ class PitwallApp extends StatelessWidget {
                     builder: (context, _) => MainArea(controller: controller, jira: jira),
                   ),
                 );
-                // 상단 바가 없다 (8장 "상단 바 없음", 2026-12-05): 사이드바가 창 높이 전체를 쓰고 맨 위에 로고·세션 수 칩,
-                // 접으면 좁은 띠. 창 버튼·업데이트 알약은 가운데 영역 위 줄.
+                // 상단 바가 없다 (8장 "상단 바 없음", 2026-12-05): 사이드바가 창 높이 전체를 쓰고 맨 위에 로고,
+                // 맨 아래 세션 수 줄. 접으면 좁은 띠. 창 버튼은 가운데 영역 위 줄.
                 final collapsed = tree?.collapsed ?? false;
-                return Row(
+                final row = Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     RepaintBoundary(
@@ -229,7 +266,8 @@ class PitwallApp extends StatelessWidget {
                           ? SidebarRail(
                               controller: controller,
                               chrome: chrome,
-                              onOpenSettings: () => openSettings(context),
+                              update: update,
+                              onOpenSettings: () => openSettingsOrUpdate(context),
                               onExpand: tree?.toggleCollapsed,
                             )
                           : Sidebar(
@@ -237,7 +275,8 @@ class PitwallApp extends StatelessWidget {
                               tree: tree,
                               jira: jira,
                               onOpenPanels: (id) => openProjectPanels(context, controller, id),
-                              onOpenSettings: () => openSettings(context),
+                              update: update,
+                              onOpenSettings: () => openSettingsOrUpdate(context),
                               header: SidebarHeader(controller: controller, chrome: chrome, onCollapse: tree?.toggleCollapsed),
                             ),
                     ),
@@ -245,7 +284,6 @@ class PitwallApp extends StatelessWidget {
                       child: WindowStripScope(
                         controller: controller,
                         chrome: chrome,
-                        update: update,
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
@@ -255,7 +293,7 @@ class PitwallApp extends StatelessWidget {
                               builder: (context, _) => mainOwnsTopRow(controller, jiraScreen: jira != null)
                                   ? const SizedBox.shrink()
                                   : RepaintBoundary(
-                                      child: WindowStrip(controller: controller, chrome: chrome, update: update),
+                                      child: WindowStrip(controller: controller, chrome: chrome),
                                     ),
                             ),
                             Expanded(
@@ -265,6 +303,32 @@ class PitwallApp extends StatelessWidget {
                         ),
                       ),
                     ),
+                  ],
+                );
+                // 펫이 없거나 꺼져 있으면 알림 말풍선은 사이드바 아래 펫 아이콘 위(접힌 띠면 띠 옆)에 뜬다 (#273).
+                // 펫이 켜져 있으면 펫 오버레이가 펫 머리 위에 그린다.
+                return Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    // 바탕 층: 무궁화 그림(펼쳤을 때만), 숲 풍경(창 전체).
+                    ThemeArt(
+                      sidebarWidth: collapsed ? SidebarRail.width : Sidebar.width,
+                      collapsed: collapsed,
+                      clock: dayClock,
+                    ),
+                    row,
+                    collapsed
+                        ? Positioned(
+                            left: SidebarRail.width + 8,
+                            bottom: 10,
+                            child: NoticeDock(pet: this.pet, collapsed: true),
+                          )
+                        : Positioned(
+                            left: 8,
+                            width: Sidebar.width - 16,
+                            bottom: 42,
+                            child: NoticeDock(pet: this.pet, collapsed: false, width: Sidebar.width - 16),
+                          ),
                   ],
                 );
               },
@@ -295,18 +359,27 @@ class PitwallApp extends StatelessWidget {
           );
         }
         if (sup != null) body = ExitGuard(supervisor: sup, child: body);
+        final (light, dark) = palettesOf(theme.palette);
+        applyLook(light.look);
         return MaterialApp(
           title: L.appName,
           debugShowCheckedModeBanner: false,
-          theme: themeFor(Palette.light),
-          darkTheme: themeFor(Palette.dark),
+          theme: themeFor(light),
+          darkTheme: themeFor(dark),
           themeMode: theme.choice.mode,
           // 테마 전환은 즉시 바꾼다 (보간된 중간 색은 의미가 없다).
           themeAnimationDuration: Duration.zero,
+          // 알림 목록은 Navigator 위에 둔다: 설정 창 같은 대화상자에서도 같은 목록에 넣는다 (#273).
+          builder: (context, child) => NoticeHost(child: child!),
           home: Scaffold(
             body: CleanupOfferListener(
               controller: controller,
-              child: update == null ? body : RecoveredUpdateNotice(update: update!, child: body),
+              child: update == null
+                  ? body
+                  : RecoveredUpdateNotice(
+                      update: update!,
+                      child: UpdateAvailableNotice(update: update!, board: controller, child: body),
+                    ),
             ),
           ),
         );

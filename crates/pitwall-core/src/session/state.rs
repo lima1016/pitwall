@@ -46,7 +46,7 @@ pub fn transition(current: Status, event: &SessionEvent) -> Status {
         E::Started => Status::Starting,
         E::PromptSubmitted { .. }
         | E::ToolStarting { .. }
-        | E::ToolFinished
+        | E::ToolFinished { .. }
         | E::PermissionAnswered { .. }
         | E::WaitingOnBackground { .. } => Status::Working,
         // 터미널이 계속 묻고 있다. 상태는 그대로.
@@ -78,6 +78,19 @@ pub fn apply(session: &mut Session, event: &SessionEvent, now: DateTime<Utc>) {
     {
         return;
     }
+    // 권한을 건 에이전트가 아닌 쪽(병렬 하위 에이전트, 메인)의 도구 이벤트: 그 권한은 아직 터미널에서
+    // 묻고 있으니 상태와 대기 요청을 그대로 둔다. 메인은 `agent_id`가 없다(None끼리 같은 에이전트).
+    if let E::ToolStarting { agent_id, .. } | E::ToolFinished { agent_id } = event
+        && let Some(PendingRequest::Permission {
+            agent_id: asker, ..
+        }) = &session.pending
+        && asker != agent_id
+        && !session.status.is_terminal()
+    {
+        session.updated_at = now;
+        session.stale = false;
+        return;
+    }
     let next = transition(session.status, event);
     let changed = next != session.status || !session.status.is_terminal();
     session.status = next;
@@ -97,13 +110,13 @@ pub fn apply(session: &mut Session, event: &SessionEvent, now: DateTime<Utc>) {
             session.pending = None;
             session.current_activity = None;
         }
-        E::ToolStarting { activity } => {
+        E::ToolStarting { activity, .. } => {
             session.current_activity = Some(activity.clone());
             session.pending = None;
         }
         // 터미널에서 먼저 답한 경우를 포함해, 도구가 끝났으면 대기 요청은 끝난 것이다.
         // 활동 로그는 쌓지 않고 현재 작업 표시만 지운다 (DESIGN.md 4.3, 13장).
-        E::ToolFinished => {
+        E::ToolFinished { .. } => {
             session.pending = None;
             session.current_activity = None;
         }
@@ -111,11 +124,13 @@ pub fn apply(session: &mut Session, event: &SessionEvent, now: DateTime<Utc>) {
             request_id,
             tool_name,
             summary,
+            agent_id,
         } => {
             session.pending = Some(PendingRequest::Permission {
                 request_id: *request_id,
                 tool_name: tool_name.clone(),
                 summary: summary.clone(),
+                agent_id: agent_id.clone(),
             });
         }
         E::PermissionAnswered { .. } => {
@@ -126,13 +141,14 @@ pub fn apply(session: &mut Session, event: &SessionEvent, now: DateTime<Utc>) {
                 *request_id = None;
             }
         }
-        E::PermissionPrompt { message } => {
+        E::PermissionPrompt { message, agent_id } => {
             // PermissionRequest가 먼저 왔으면 그 상세 내용(과 request_id)을 유지한다.
             if !matches!(session.pending, Some(PendingRequest::Permission { .. })) {
                 session.pending = Some(PendingRequest::Permission {
                     request_id: None,
                     tool_name: String::new(),
                     summary: message.clone(),
+                    agent_id: agent_id.clone(),
                 });
             }
         }
@@ -196,6 +212,7 @@ mod tests {
     fn ev_tool() -> SessionEvent {
         SessionEvent::ToolStarting {
             activity: "Bash: ls".into(),
+            agent_id: None,
         }
     }
     fn ev_perm() -> SessionEvent {
@@ -203,11 +220,13 @@ mod tests {
             request_id: None,
             tool_name: "Bash".into(),
             summary: "Bash: rm x".into(),
+            agent_id: None,
         }
     }
     fn ev_perm_prompt() -> SessionEvent {
         SessionEvent::PermissionPrompt {
             message: "needs permission".into(),
+            agent_id: None,
         }
     }
     fn ev_input() -> SessionEvent {
@@ -224,7 +243,11 @@ mod tests {
             assert_eq!(transition(s, &SessionEvent::Started), Starting, "{s:?}");
             assert_eq!(transition(s, &ev_prompt()), Working, "{s:?}");
             assert_eq!(transition(s, &ev_tool()), Working, "{s:?}");
-            assert_eq!(transition(s, &SessionEvent::ToolFinished), Working, "{s:?}");
+            assert_eq!(
+                transition(s, &SessionEvent::ToolFinished { agent_id: None }),
+                Working,
+                "{s:?}"
+            );
             assert_eq!(transition(s, &ev_perm()), NeedsPermission, "{s:?}");
             assert_eq!(transition(s, &ev_perm_prompt()), NeedsPermission, "{s:?}");
             assert_eq!(transition(s, &ev_input()), NeedsInput, "{s:?}");
@@ -273,12 +296,13 @@ mod tests {
             Some(PendingRequest::Permission {
                 request_id: None,
                 tool_name: "Bash".into(),
-                summary: "Bash: rm x".into()
+                summary: "Bash: rm x".into(),
+                agent_id: None,
             })
         );
 
         // 터미널에서 먼저 답한 경우: PostToolUse가 오면 대기 요청을 정리한다.
-        apply(&mut s, &SessionEvent::ToolFinished, now);
+        apply(&mut s, &SessionEvent::ToolFinished { agent_id: None }, now);
         assert_eq!(s.status, Working);
         assert_eq!(s.pending, None);
         assert_eq!(s.current_activity, None);
@@ -296,7 +320,7 @@ mod tests {
         apply(&mut s, &ev_tool(), now);
         assert_eq!(s.current_activity.as_deref(), Some("Bash: ls"));
 
-        apply(&mut s, &SessionEvent::ToolFinished, now);
+        apply(&mut s, &SessionEvent::ToolFinished { agent_id: None }, now);
         assert_eq!(s.status, Working);
         assert_eq!(s.current_activity, None);
     }
@@ -423,6 +447,7 @@ mod tests {
             request_id: Some(id),
             tool_name: "Bash".into(),
             summary: "Bash: rm x".into(),
+            agent_id: None,
         }
     }
 
@@ -501,7 +526,8 @@ mod tests {
             Some(PendingRequest::Permission {
                 request_id: None,
                 tool_name: "Bash".into(),
-                summary: "Bash: rm x".into()
+                summary: "Bash: rm x".into(),
+                agent_id: None,
             })
         );
     }
@@ -511,7 +537,7 @@ mod tests {
     fn terminal_answer_clears_answerable_request() {
         let now = Utc::now();
         for e in [
-            SessionEvent::ToolFinished,
+            SessionEvent::ToolFinished { agent_id: None },
             ev_prompt(),
             SessionEvent::Stopped,
         ] {
@@ -519,6 +545,74 @@ mod tests {
             apply(&mut s, &ev_perm_id(uuid::Uuid::new_v4()), now);
             apply(&mut s, &e, now);
             assert_eq!(s.pending, None, "{e:?}");
+        }
+    }
+
+    fn ev_tool_by(agent: Option<&str>) -> SessionEvent {
+        SessionEvent::ToolStarting {
+            activity: "Read: a.rs".into(),
+            agent_id: agent.map(Into::into),
+        }
+    }
+    fn ev_done_by(agent: Option<&str>) -> SessionEvent {
+        SessionEvent::ToolFinished {
+            agent_id: agent.map(Into::into),
+        }
+    }
+    fn ev_perm_by(id: uuid::Uuid, agent: Option<&str>) -> SessionEvent {
+        SessionEvent::PermissionRequested {
+            request_id: Some(id),
+            tool_name: "Bash".into(),
+            summary: "Bash: rm x".into(),
+            agent_id: agent.map(Into::into),
+        }
+    }
+
+    /// 병렬 하위 에이전트: 권한을 건 에이전트가 아닌 쪽의 도구 이벤트는 대기를 지우지 않는다.
+    /// 메인(None)이 기다릴 때 하위 B, 하위 A가 기다릴 때 메인과 하위 B 모두 같다.
+    #[test]
+    fn other_agent_tool_events_keep_pending() {
+        let now = Utc::now();
+        for (asker, other) in [(None, Some("b")), (Some("a"), None), (Some("a"), Some("b"))] {
+            let id = uuid::Uuid::new_v4();
+            let mut s = session();
+            apply(&mut s, &ev_perm_by(id, asker), now);
+            for e in [ev_tool_by(other), ev_done_by(other)] {
+                apply(&mut s, &e, now);
+                assert_eq!(s.status, NeedsPermission, "{asker:?} {e:?}");
+                assert_eq!(pending_id(&s), Some(id), "{asker:?} {e:?}");
+            }
+            // 권한을 건 에이전트의 도구가 끝나면(터미널에서 먼저 답함) 정리한다. None끼리도 같은 에이전트.
+            apply(&mut s, &ev_done_by(asker), now);
+            assert_eq!(s.status, Working, "{asker:?}");
+            assert_eq!(s.pending, None, "{asker:?}");
+        }
+    }
+
+    /// 같은 에이전트(메인 None 포함)의 PreToolUse도 지금처럼 대기를 정리한다.
+    #[test]
+    fn same_agent_tool_start_clears_pending() {
+        let now = Utc::now();
+        for agent in [None, Some("a")] {
+            let mut s = session();
+            apply(&mut s, &ev_perm_by(uuid::Uuid::new_v4(), agent), now);
+            apply(&mut s, &ev_tool_by(agent), now);
+            assert_eq!(s.status, Working, "{agent:?}");
+            assert_eq!(s.pending, None, "{agent:?}");
+        }
+    }
+
+    /// 지시 입력과 Stop은 누가 권한을 걸었든 대기를 정리한다(터미널에서 거절하면 PostToolUse가 없다).
+    #[test]
+    fn prompt_and_stop_clear_pending_of_any_agent() {
+        let now = Utc::now();
+        for agent in [None, Some("a")] {
+            for e in [ev_prompt(), SessionEvent::Stopped] {
+                let mut s = session();
+                apply(&mut s, &ev_perm_by(uuid::Uuid::new_v4(), agent), now);
+                apply(&mut s, &e, now);
+                assert_eq!(s.pending, None, "{agent:?} {e:?}");
+            }
         }
     }
 

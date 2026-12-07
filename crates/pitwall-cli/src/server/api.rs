@@ -268,7 +268,7 @@ pub async fn put_memory(
         blocking(move || memory::write(&project.path, &rel, &content, base_hash.as_deref())).await;
     match result {
         Some(Ok(hash)) => {
-            tracing::info!(project = %id, path = %path, "memory file saved");
+            tracing::info!(project = %id, "memory file saved");
             Json(json!({ "path": path, "hash": hash })).into_response()
         }
         Some(Err(e)) => memory_error(e),
@@ -311,13 +311,25 @@ pub async fn get_git(State(st): State<AppState>, Path(id): Path<String>) -> Resp
 #[derive(Deserialize)]
 pub struct WorktreeTarget {
     path: PathBuf,
+    /// git이 무시하는 파일도 지워도 된다고 사용자가 확인했다 (DESIGN.md 6장 `worktrees/remove`).
+    #[serde(default)]
+    ignored_ok: bool,
 }
 
 fn worktree_error(e: git::WorktreeOpError) -> Response {
     use git::WorktreeOpError as E;
     match e {
         e @ E::Blocked(_) => error(StatusCode::CONFLICT, e),
-        e @ (E::NotWorktree | E::MainFolder | E::NoBranch) => error(StatusCode::BAD_REQUEST, e),
+        // 앱이 코드로 알아보고 자기 말로 보인다(git 출력은 보이지 않는다).
+        E::Locked => error(StatusCode::CONFLICT, "locked"),
+        E::Ignored(files) => (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": E::Ignored(files.clone()).to_string(), "ignored": files })),
+        )
+            .into_response(),
+        e @ (E::NotWorktree | E::MainFolder | E::NoBranch | E::NoSuchBranch) => {
+            error(StatusCode::BAD_REQUEST, e)
+        }
         e @ E::Git(_) => error(StatusCode::UNPROCESSABLE_ENTITY, e),
     }
 }
@@ -336,7 +348,7 @@ pub async fn remove_worktree(
         .any(|w| paths::is_within(w, &body.path));
     let board = st.board.clone();
     let result = blocking(move || {
-        let r = git::remove_worktree(&project.path, &body.path, live);
+        let r = git::remove_worktree(&project.path, &body.path, live, body.ignored_ok);
         // 실패했어도 일부 지웠을 수 있다. 보드의 worktree 목록(cwd 매칭)도 그 프로젝트만 다시 읽는다.
         board.refresh_project(&project.id);
         r
@@ -350,6 +362,50 @@ pub async fn remove_worktree(
     }
 }
 
+#[derive(Deserialize)]
+pub struct RestoreTarget {
+    branch: String,
+}
+
+#[derive(Serialize)]
+struct Restored {
+    path: PathBuf,
+    branch: String,
+}
+
+/// 보관된 브랜치를 worktree로 되살린다 (DESIGN.md 6장 `worktrees/restore`).
+pub async fn restore_worktree(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<RestoreTarget>,
+) -> Response {
+    let Some(project) = st.board.project(&id) else {
+        return project_not_found();
+    };
+    let board = st.board.clone();
+    let branch = body.branch.clone();
+    let result = blocking(move || {
+        let r = git::restore_worktree(&project.path, &branch);
+        // 보드의 worktree 목록(cwd 매칭)도 그 프로젝트만 다시 읽는다.
+        board.refresh_project(&project.id);
+        r
+    })
+    .await;
+    st.git_cache.clear();
+    match result {
+        Some(Ok(path)) => (
+            StatusCode::CREATED,
+            Json(Restored {
+                path,
+                branch: body.branch,
+            }),
+        )
+            .into_response(),
+        Some(Err(e)) => worktree_error(e),
+        None => internal(),
+    }
+}
+
 /// 끝나지 않은 세션의 작업 폴더. 정리와 정리 가능 판단이 같은 기준을 쓴다.
 fn live_workspaces(st: &AppState) -> Vec<PathBuf> {
     st.board
@@ -358,11 +414,6 @@ fn live_workspaces(st: &AppState) -> Vec<PathBuf> {
         .filter(|s| !s.status.is_terminal())
         .map(|s| s.workspace)
         .collect()
-}
-
-#[derive(Serialize)]
-struct Cleanable {
-    paths: Vec<PathBuf>,
 }
 
 /// 지워도 잃을 게 없는 worktree 경로. 읽기만 한다.
@@ -388,7 +439,7 @@ pub async fn cleanable_worktrees(State(st): State<AppState>, Path(id): Path<Stri
         .cleanable((project.path, live_keys), std::time::Instant::now(), load)
         .await;
     match found {
-        Ok(paths) => Json(Cleanable { paths }).into_response(),
+        Ok(report) => Json(report).into_response(),
         Err(e) if e.is_empty() => internal(),
         Err(e) => error(StatusCode::UNPROCESSABLE_ENTITY, e),
     }
@@ -861,7 +912,7 @@ fn disk_roots(st: &AppState) -> maintenance::DiskRoots {
     }
 }
 
-/// 기간과 상관없이 남길 세션 id: 보드에서 끝나지 않은 세션.
+/// 기간과 상관없이 남길 세션 id: 보드에서 끝나지 않은 세션. 블로킹(기록의 폴더를 확인한다).
 pub(crate) fn protected_sessions(st: &AppState) -> HashSet<String> {
     let mut keep: HashSet<String> = st
         .board
@@ -985,7 +1036,10 @@ pub async fn disk_scan(State(st): State<AppState>, Query(q): Query<DiskQuery>) -
     };
     let asked = Instant::now();
     let roots = disk_roots(&st);
-    let keep = protected_sessions(&st);
+    let s = st.clone();
+    let Some(keep) = blocking(move || protected_sessions(&s)).await else {
+        return internal();
+    };
     let key = disk_key(&roots, &keep);
     let fresh_for = if q.refresh == Some(1) {
         DISK_REFRESH_MIN
@@ -1038,10 +1092,10 @@ pub async fn disk_clean(State(st): State<AppState>, Json(body): Json<DiskClean>)
         return busy();
     };
     let roots = disk_roots(&st);
-    let keep = protected_sessions(&st);
     let cache = st.disk_cache.clone();
     let report = blocking(move || {
         let _guard = guard;
+        let keep = protected_sessions(&st);
         let now = SystemTime::now();
         let report = maintenance::clean(&roots, &body.ids, days, history_days, &keep, now);
         // 잠금을 쥔 채 비운다: 그 사이 재기가 옛 값을 저장하지 못한다.

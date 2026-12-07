@@ -76,13 +76,16 @@ impl SeenStore {
             .unwrap_or_default()
     }
 
+    /// 임시 파일에 쓰고 바꿔 끼운다. 사이트가 없으면 파일을 지운다(Jira 계정이 없으면 파일도 없다).
     pub fn save(&self, file: &SeenFile) -> io::Result<()> {
-        if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir)?;
+        if file.sites.is_empty() {
+            return match std::fs::remove_file(&self.path) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            };
         }
-        let tmp = self.path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_string(file).map_err(io::Error::other)?)?;
-        std::fs::rename(&tmp, &self.path)
+        let text = serde_json::to_string(file).map_err(io::Error::other)?;
+        crate::atomic_file::write_atomic(&self.path, text.as_bytes())
     }
 }
 
@@ -155,5 +158,33 @@ mod tests {
         );
         store.save(&f).unwrap();
         assert_eq!(store.load(), f);
+    }
+
+    /// 바꿔 끼우지 못해도 임시 파일이 남지 않는다.
+    #[test]
+    fn failed_save_leaves_no_temp_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("jira_seen.json");
+        // 대상 자리에 폴더가 있으면 이름 바꾸기가 실패한다.
+        std::fs::create_dir(&path).unwrap();
+        let mut f = SeenFile::default();
+        f.sites.insert(Uuid::nil(), SiteSeen::default());
+        assert!(SeenStore::new(path).save(&f).is_err());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    /// 사이트가 하나도 없으면 파일을 지운다(없으면 그대로 성공).
+    #[test]
+    fn empty_save_removes_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("jira_seen.json");
+        let store = SeenStore::new(path.clone());
+        let mut f = SeenFile::default();
+        f.sites.insert(Uuid::nil(), SiteSeen::default());
+        store.save(&f).unwrap();
+        assert!(path.exists());
+        store.save(&SeenFile::default()).unwrap();
+        assert!(!path.exists());
+        store.save(&SeenFile::default()).unwrap();
     }
 }

@@ -89,7 +89,7 @@ class SessionCard extends StatelessWidget {
                     key: ValueKey('card-name-${s.key}'),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: F.text(size: 13.5, weight: 590, color: p.fg),
+                    style: F.title(size: 13.5, weight: 590, color: p.fg),
                   ),
                 ),
               ],

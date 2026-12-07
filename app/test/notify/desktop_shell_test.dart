@@ -46,6 +46,28 @@ void main() {
     await shell.flash();
   });
 
+  test('트레이 메뉴: 글자·체크를 보내고, 런너가 보낸 trayMuteToggled를 넘긴다. 알림 클릭 처리기와 같이 산다 (#271)', () async {
+    final calls = mockRunner();
+    final shell = ChannelDesktopShell();
+    await shell.setTrayMenu(mute: '알림 끄기', quit: '종료', muted: true);
+    expect(calls.single.method, 'setTrayMenu');
+    expect(calls.single.arguments, {'mute': '알림 끄기', 'quit': '종료', 'muted': true});
+
+    var toggled = 0;
+    final clicked = <String?>[];
+    shell.setClickHandler(clicked.add);
+    shell.setMuteHandler(() => toggled++);
+    Future<void> send(String method, [Object? args]) => messenger.handlePlatformMessage(
+      ChannelDesktopShell.channelName,
+      const StandardMethodCodec().encodeMethodCall(MethodCall(method, args)),
+      (_) {},
+    );
+    await send('trayMuteToggled');
+    await send('notificationClicked', {'key': 'tag-1'});
+    expect(toggled, 1);
+    expect(clicked, ['tag-1']);
+  });
+
   test('런너가 보낸 notificationClicked를 key와 함께 넘긴다. key가 없거나 비면 null', () async {
     final shell = ChannelDesktopShell();
     final clicked = <String?>[];

@@ -106,7 +106,7 @@ Future<bool> _confirmDiscard(BuildContext context, String message) async {
       backgroundColor: p.surface,
       surfaceTintColor: const Color(0x00000000),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(R.lg), side: BorderSide(color: p.line)),
-      title: Text(L.memoryDiscardTitle, style: F.text(size: 15, weight: 590, color: p.fg)),
+      title: Text(L.memoryDiscardTitle, style: F.title(size: 15, weight: 590, color: p.fg)),
       content: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 420),
         child: Text(message, style: F.text(size: 13, color: p.fg2, height: 1.5)),
@@ -289,7 +289,7 @@ class _Header extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(project.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 15, weight: 590, color: p.fg)),
+                Text(project.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.title(size: 15, weight: 590, color: p.fg)),
                 const SizedBox(height: 2),
                 Tooltip(
                   message: project.path,

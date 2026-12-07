@@ -184,7 +184,7 @@ class _HooksPreviewDialogState extends State<HooksPreviewDialog> {
       surfaceTintColor: const Color(0x00000000),
       insetPadding: const EdgeInsets.all(16),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(R.lg), side: BorderSide(color: p.line)),
-      title: Text(L.hooksPreviewTitle, style: F.text(size: 15, weight: 590, color: p.fg)),
+      title: Text(L.hooksPreviewTitle, style: F.title(size: 15, weight: 590, color: p.fg)),
       content: SizedBox(
         width: (screen.width - 120).clamp(240.0, 520.0),
         child: FutureBuilder<HookPreview>(
@@ -316,7 +316,7 @@ class _HooksSettingsSectionState extends State<HooksSettingsSection> {
         backgroundColor: p.surface,
         surfaceTintColor: const Color(0x00000000),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(R.lg), side: BorderSide(color: p.line)),
-        title: Text(L.hooksDisconnect, style: F.text(size: 15, weight: 590, color: p.fg)),
+        title: Text(L.hooksDisconnect, style: F.title(size: 15, weight: 590, color: p.fg)),
         content: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 420),
           child: Text(L.hooksDisconnectConfirm, style: F.text(size: 13, color: p.fg2, height: 1.5)),

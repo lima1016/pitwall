@@ -16,12 +16,12 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use pitwall_core::accounts::probe::CheckError;
 use pitwall_core::accounts::{Account, JiraKind, Secret, SecretError};
-use pitwall_core::jira::JiraHttp;
 use pitwall_core::jira::workspace::ops::{
     self, FIELDS_TTL, FieldsCache, OpError, TeamRequest, TtlCache,
 };
 use pitwall_core::jira::workspace::team::{Board, StalledRule, check_status_ids};
 use pitwall_core::jira::workspace::{Filter, Part, is_issue_key};
+use pitwall_core::jira::{Deadline, JiraHttp};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -70,22 +70,32 @@ impl JiraWorkspace {
         JiraWorkspace::new(Arc::new(NoJira))
     }
 
-    /// 내 id들(캐시, 없으면 `/myself` 한 번). 블로킹.
-    fn my_ids(&self, account: &Account, secret: &Secret) -> Result<Vec<String>, OpError> {
+    /// 내 id들(캐시, 없으면 `http`로 `/myself` 한 번). 블로킹.
+    fn my_ids(
+        &self,
+        http: &dyn JiraHttp,
+        account: &Account,
+        secret: &Secret,
+    ) -> Result<Vec<String>, OpError> {
         if let Some(ids) = self.me.get(account.id, Instant::now()) {
             return Ok(ids);
         }
-        let ids = ops::my_ids(self.http.as_ref(), account, secret)?;
+        let ids = ops::my_ids(http, account, secret)?;
         self.me.put(account.id, ids.clone(), Instant::now());
         Ok(ids)
     }
 
-    /// "Flagged" 필드 id(캐시, 없으면 `/field` 한 번). 블로킹.
-    fn flagged_field(&self, account: &Account, secret: &Secret) -> Result<Option<String>, OpError> {
+    /// "Flagged" 필드 id(캐시, 없으면 `http`로 `/field` 한 번). 블로킹.
+    fn flagged_field(
+        &self,
+        http: &dyn JiraHttp,
+        account: &Account,
+        secret: &Secret,
+    ) -> Result<Option<String>, OpError> {
         if let Some(id) = self.flagged.get(account.id, Instant::now()) {
             return Ok(id);
         }
-        let id = ops::flagged_field(self.http.as_ref(), account, secret)?;
+        let id = ops::flagged_field(http, account, secret)?;
         self.flagged.put(account.id, id.clone(), Instant::now());
         Ok(id)
     }
@@ -99,7 +109,13 @@ fn error(status: StatusCode, code: &str) -> Response {
 
 fn op_error(route: &'static str, e: OpError) -> Response {
     // 경로 이름과 코드만 남긴다(JQL·본문·키 없음).
-    tracing::info!(route, error = e.code(), "jira workspace request failed");
+    let too_large = e == OpError::Jira(CheckError::TooLarge);
+    tracing::info!(
+        route,
+        error = e.code(),
+        too_large,
+        "jira workspace request failed"
+    );
     match e {
         OpError::Invalid(code) => error(StatusCode::BAD_REQUEST, code),
         OpError::Jql(msg) if msg.as_str().is_empty() => error(StatusCode::BAD_REQUEST, "jql"),
@@ -256,8 +272,10 @@ pub async fn counts(State(st): State<AppState>, Path(site): Path<String>) -> Res
 /// `GET /api/jira/{site}/mentions`: "나를 멘션" 목록(최대 20).
 pub async fn mentions(State(st): State<AppState>, Path(site): Path<String>) -> Response {
     let r = run(&st, "mentions", &site, None, |ws, a, s| {
-        let me = ws.my_ids(a, s)?;
-        ops::mentions(ws.http.as_ref(), a, s, &me)
+        // 내 id 조회까지 한 마감 안에 (앱은 15초에 포기한다).
+        let http = &Deadline::after(ws.http.as_ref(), ops::OP_DEADLINE);
+        let me = ws.my_ids(http, a, s)?;
+        ops::mentions(http, a, s, &me)
     })
     .await;
     ok_json(r.map(|issues| json!({ "issues": issues })))
@@ -307,8 +325,9 @@ pub async fn issue(
 ) -> Response {
     let k = key.clone();
     let r = run(&st, "issue", &site, Some(&key), move |ws, a, s| {
-        let me = ws.my_ids(a, s)?;
-        ops::issue_detail(ws.http.as_ref(), a, s, &k, &me)
+        let http = &Deadline::after(ws.http.as_ref(), ops::OP_DEADLINE);
+        let me = ws.my_ids(http, a, s)?;
+        ops::issue_detail(http, a, s, &k, &me)
     })
     .await;
     ok_json(r)
@@ -418,7 +437,7 @@ pub async fn boards(State(st): State<AppState>, Path(site): Path<String>) -> Res
 /// `GET /api/jira/{site}/flagged-field`: `{ id }` 또는 `{}`(30분 캐시).
 pub async fn flagged_field(State(st): State<AppState>, Path(site): Path<String>) -> Response {
     let r = run(&st, "flagged_field", &site, None, |ws, a, s| {
-        ws.flagged_field(a, s)
+        ws.flagged_field(ws.http.as_ref(), a, s)
     })
     .await;
     ok_json(r.map(|id| match id {
@@ -444,16 +463,18 @@ pub async fn team(
         return error(StatusCode::BAD_REQUEST, "bad_request");
     }
     let r = run(&st, "team", &site, None, move |ws, a, s| {
+        // 플래그 필드·우선순위 조회까지 한 마감 안에 (앱은 15초에 포기한다).
+        let http = &Deadline::after(ws.http.as_ref(), ops::OP_DEADLINE);
         let now = Instant::now();
         let board = ws
             .boards
             .get(a.id, now)
             .and_then(|bs| bs.into_iter().find(|b| b.id == body.board_id));
         // 플래그 필드·우선순위 순서는 없어도 센다(멈춤은 상태만, 담당자 없음은 이름순).
-        let flag_field = ws.flagged_field(a, s).unwrap_or(None);
+        let flag_field = ws.flagged_field(http, a, s).unwrap_or(None);
         let priorities = match ws.fields.get(a.id, now) {
             Some(f) => f.priorities,
-            None => ops::priorities(ws.http.as_ref(), a, s).unwrap_or_default(),
+            None => ops::priorities(http, a, s).unwrap_or_default(),
         };
         let req = TeamRequest {
             board_id: body.board_id,
@@ -466,7 +487,7 @@ pub async fn team(
             today: chrono::Local::now().date_naive(),
             now: chrono::Utc::now(),
         };
-        ops::team(ws.http.as_ref(), a, s, &req)
+        ops::team(http, a, s, &req)
     })
     .await;
     ok_json(r)

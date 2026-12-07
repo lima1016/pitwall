@@ -11,6 +11,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../api/runtime.dart';
+import '../diag/diag_recorder.dart';
 import '../settings/app_settings.dart';
 import 'notify_rules.dart';
 
@@ -47,7 +48,9 @@ NotifyPrefs effectiveNotifyPrefs(SettingsStore store, File? config) {
 @visibleForTesting
 int debugNotifyConfigReads = 0;
 
-NotifyPrefs readNotifyPrefs(File? file) {
+NotifyPrefs readNotifyPrefs(File? file) => diag.measure(DiagWork.io, () => _readNotifyPrefs(file));
+
+NotifyPrefs _readNotifyPrefs(File? file) {
   if (file == null) return NotifyPrefs.defaults;
   try {
     final st = file.statSync();

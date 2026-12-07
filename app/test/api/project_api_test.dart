@@ -129,6 +129,7 @@ void main() {
       final g = GitSummary.parse({
         'branch': null,
         'default_base': 'origin/main',
+        'last_fetch': '2026-12-04T01:02:03Z',
         'changed_files': 3,
         'worktrees': [
           {'path': r'C:\git\app', 'head': 'abc', 'branch': 'main', 'detached': false, 'bare': false},
@@ -142,6 +143,7 @@ void main() {
       });
       expect(g.branch, isNull);
       expect(g.defaultBase, 'origin/main');
+      expect(g.lastFetch, DateTime.utc(2026, 12, 4, 1, 2, 3));
       expect(g.changedFiles, 3);
       expect(g.worktrees.length, 2);
       expect(g.worktrees[0].branch, 'main');
@@ -155,6 +157,7 @@ void main() {
       final g = GitSummary.parse({'branch': 'main'});
       expect(g.branch, 'main');
       expect(g.defaultBase, isNull);
+      expect(g.lastFetch, isNull);
       expect(g.changedFiles, 0);
       expect(g.worktrees, isEmpty);
       expect(g.recentCommits, isEmpty);
@@ -170,18 +173,11 @@ void main() {
       expect(BoardEvent.parse(jsonEncode({'type': 'memory.changed'})), isNull, reason: 'project_id 없음');
     });
 
-    test('artifact.copied 이벤트 (M6.1 빌드 결과 복사)', () {
-      final ok = BoardEvent.parse(
+    test('없앤 artifact.copied는 모르는 이벤트로 무시한다 (예전 서버)', () {
+      final e = BoardEvent.parse(
         jsonEncode({'type': 'artifact.copied', 'project_id': 'p1', 'file': 'a.jar', 'dir': 'build/libs', 'dest': 'C:/x/a.jar'}),
       );
-      expect(ok, isA<ArtifactCopied>());
-      final a = ok! as ArtifactCopied;
-      expect((a.projectId, a.file, a.dir, a.dest, a.error), ('p1', 'a.jar', 'build/libs', 'C:/x/a.jar', null));
-      final failed = BoardEvent.parse(
-        jsonEncode({'type': 'artifact.copied', 'project_id': 'p1', 'file': 'a.jar', 'error': 'in use'}),
-      );
-      expect((failed! as ArtifactCopied).error, 'in use');
-      expect(BoardEvent.parse(jsonEncode({'type': 'artifact.copied', 'project_id': 'p1'})), isNull, reason: 'file 없음');
+      expect(e, isA<IgnoredEvent>());
     });
   });
 
@@ -253,15 +249,36 @@ void main() {
       expect(err.toString(), 'fatal: not a git repository');
     });
 
-    test('GET worktrees/cleanable: 경로 목록. 이상한 값은 건너뛴다 (M6.1 정리 가능)', () async {
+    test('GET worktrees/cleanable: 경로 목록과 정리 못 하는 이유. 이상한 값은 건너뛴다 (M6.1 정리 가능)', () async {
       server.body = {
         'paths': ['C:/git/app-a', '', 3, 'C:/git/app-b'],
+        'blocked': [
+          {'path': 'C:/git/app-x', 'reason': 'not_merged'},
+          {'path': 'C:/git/app-y', 'reason': 'no_commits'},
+          {'path': 'C:/git/app-l', 'reason': 'locked'},
+          {'path': 'C:/git/app-z', 'reason': 'someday'},
+          {'path': '', 'reason': 'link'},
+          'junk',
+        ],
+        'archived': [
+          {'branch': 'wip', 'date': '2026-12-01T10:00:00+09:00'},
+          {'branch': ''},
+          7,
+        ],
       };
-      expect(await api.cleanableWorktrees('p 1'), ['C:/git/app-a', 'C:/git/app-b']);
+      final r = await api.cleanableWorktrees('p 1');
+      expect(r.paths, ['C:/git/app-a', 'C:/git/app-b']);
+      expect(r.blocked, [
+        ('C:/git/app-x', CleanBlock.notMerged),
+        ('C:/git/app-y', CleanBlock.noCommits),
+        ('C:/git/app-l', CleanBlock.locked),
+      ]);
+      expect(r.archived, ['wip']);
       expect(server.requests.single.method, 'GET');
       expect(server.requests.single.path, '/api/projects/p%201/worktrees/cleanable');
-      expect(parseCleanable('x'), isEmpty);
-      expect(parseCleanable({'paths': 'C:/x'}), isEmpty);
+      expect(parseCleanable('x').paths, isEmpty);
+      expect(parseCleanable({'paths': 'C:/x'}).paths, isEmpty);
+      expect(parseCleanable({'paths': <String>[]}).blocked, isEmpty, reason: '옛 서버는 blocked가 없다');
     });
   });
 

@@ -4,6 +4,7 @@
 
 import '../api/accounts_types.dart';
 import '../api/maintenance.dart';
+import '../api/project_types.dart' show CleanBlock;
 import '../api/types.dart';
 import 'en.dart';
 import 'ko.dart';
@@ -86,7 +87,6 @@ abstract class Strings {
   String get focusFinished;
   String get answerInIde;
   String get answerInTerminal;
-  String get terminalKeysHint;
 
   // 크게 보기 이동과 제자리 분할
   String get moveToSplit;
@@ -191,6 +191,7 @@ abstract class Strings {
   String get rpSessionDelete;
   String get rpSessionDeleteObserved;
   String rpCleanupConfirm(String path);
+  String rpCleanupIgnored(List<String> files);
   String rpCleaned(String branch);
   String rpCleanedKeptBranch(String branch);
   String rpOpFailed(String m);
@@ -198,6 +199,16 @@ abstract class Strings {
   /// 정리 가능 표시와 [모두 정리].
   String get rpCleanable;
   String get rpCleanableTip;
+
+  /// 보관됨 묶음(worktree 없는 안 합친 브랜치)과 그 툴팁, 줄의 [되살리기].
+  String get rpArchived;
+  String get rpArchivedTip;
+  String get rpRestore;
+  String rpRestored(String branch);
+  String get rpNothingToClean;
+
+  /// worktree 이름 툴팁 둘째 줄: 정리 못 하는 이유 (짧게).
+  String rpBlocked(CleanBlock why);
   String get rpCleanupAll;
 
   /// 메인 폴더 말고 worktree가 없을 때 (메인 폴더 카드는 두지 않는다, 2026-12-02).
@@ -208,11 +219,18 @@ abstract class Strings {
   String rpCleanedAll(int n);
   String cleanupOfferText(String label);
   String get cleanupOfferAction;
+
+  /// 알림 말풍선의 [나중에] (#273).
+  String get noticeLater;
+
+  /// 새 버전 알림 말풍선의 [받기].
+  String get updateDownload;
   String get cleanupOfferDone;
   String cleanupOfferFailed(String m);
-  String artifactCopied(String file, String dir);
-  String artifactCopyFailed(String file, String m);
   String rpCleanedSome(int done, int failed, String firstError);
+
+  /// worktree 정리 409 `locked`(`git worktree lock`, 다른 도구 것).
+  String get worktreeLocked;
 
   // Claude Code hook 연결 (#40)
   String get hooksCardTitle;
@@ -249,6 +267,10 @@ abstract class Strings {
   String get themeLight;
   String get themeDark;
   String get themeSystem;
+  String get paletteLabel;
+  String get paletteBasic;
+  String get paletteMugunghwa;
+  String get paletteForest;
 
   // 언어. 언어 이름은 어느 사전에서나 그 언어 자신의 말로 쓴다(못 읽는 언어로 바뀌어도 되돌릴 수 있게).
   // 한글은 ko.dart에만 두므로 영어 사전은 `languageKo`를 한국어 사전에서 빌린다.
@@ -280,6 +302,8 @@ abstract class Strings {
   String get notifyPermission;
   String get notifyInput;
   String get notifyDone;
+  String get trayMute;
+  String get trayQuit;
   String notifyMany(int n);
   String notifyMore(int n);
 
@@ -303,9 +327,12 @@ abstract class Strings {
   /// 끝난 observed 세션을 pitwall 안에서 이어서 열기 (DESIGN.md 6.1 adopt).
   String get adopt;
   String adoptFailed(String error);
-  String get resumeGroup;
   String get resumeAction;
   String get resumeForgetTip;
+  String get resumeForget;
+
+  /// [기록] 탭 맨 위 끊긴 세션 표시 (서버가 다시 켜지기 전에 끝나지 않은 pitwall 세션).
+  String get historyInterrupted;
 
   String get addTitle;
   String get addClose;
@@ -335,6 +362,9 @@ abstract class Strings {
   String get newBranchPlaceholder;
   String get newBase;
   String get newBaseDefault;
+
+  /// 새 세션 창 기준 칸 아래: 오래 fetch하지 않았다. [ago]는 [Strings.ago] 결과.
+  String newLastFetch(String ago);
   String get newBranchSpaces;
   String get newWorktree;
   String get newWorktreePlaceholder;
@@ -489,10 +519,8 @@ abstract class Strings {
   String petDeleteConfirm(String name);
   String get petSlots;
   String get petSlotBase;
-  String get petSlotIdle;
   String get petSlotWorking;
   String get petSlotWaiting;
-  String get petSlotDone;
   String get petSlotImport;
   String get petSlotClear;
   String get petSlotNone;
@@ -547,14 +575,12 @@ abstract class Strings {
   final settingsGithub = 'GitHub';
   String get settingsConnect;
   // 연결된 계정 (DESIGN.md M6.5)
-  final accGitlab = 'GitLab';
   final accJira = 'Jira';
   String get accGithubHint;
   String get accGhMissing;
   String get accGhLoggedOut;
   String get accGhEnterprise;
   String get accGhHostError;
-  String get accGitlabHint;
   String get accJiraHint;
   String get accAdd;
   String get accRecheck;
@@ -568,7 +594,6 @@ abstract class Strings {
   String get accLoadFailed;
   String accDisconnectTitle(String name);
   String get accDisconnectBody;
-  String get accAddGitlab;
   String get accAddJira;
   String accReplaceTitle(String name);
   String get accUrl;
@@ -579,7 +604,6 @@ abstract class Strings {
   String get accJiraServer;
   String get accAllowInsecure;
   String get accTokenWhere;
-  String get accGitlabScope;
   String get accJiraServerPat;
   String get accTokenStored;
   String accCheckMessage(AccountCheck c);
@@ -684,7 +708,6 @@ abstract class Strings {
   String get jiraSelectIssue;
   String get jiraStartWorktree;
   String get jiraOpenBrowser;
-  String get jiraPropStatus;
   String get jiraPropAssignee;
   String get jiraPropReporter;
   String get jiraPropPriority;
@@ -788,10 +811,28 @@ abstract class Strings {
   String get settingsDeveloperDesc;
   String get settingsGroupDiag;
   String get diagHint;
+
+  /// 개발자 칸: 알림 말풍선 시험 (#273). 가짜 알림 세 개를 넣는다.
+  String get diagNoticeTest;
+  String get diagNoticeTestHint;
+  String get diagNoticeTestSend;
+
+  /// 개발자 칸: 펫·로딩 고리·"N초"가 듣는 박자 끄기 (비교 측정).
+  String get diagBeat;
+  String get diagBeatHint;
+  String get diagBeatStop;
+  String get diagBeatStart;
   String get diagStart;
   String get diagStop;
   String get diagSummaryTitle;
   String get diagCopy;
+
+  /// 개발자 칸: 다음 진단 기록에 터미널 출력도 파일로 남김 (DESIGN.md 7장 10).
+  String get diagTrace;
+  String get diagTraceHint;
+  String get diagTraceStart;
+  String get diagTraceStop;
+  String get diagOpenFolder;
   String get settingsGroupNotify;
   // 앱 안 업데이트 (DESIGN.md M6.6)
   String get updateCurrent;
@@ -806,7 +847,6 @@ abstract class Strings {
   String get updateInstall;
   String get updateNotInstallable;
   String updatePill(String tag);
-  String get updatePillTip;
   String get updateConfirmTitle;
   String updateConfirmBody(String tag);
   String updateSessionsEnd(int n);
@@ -814,7 +854,6 @@ abstract class Strings {
   String updateReady(String tag);
   String get updateReadyZip;
   String get updateApply;
-  String get updateApplyTip;
   // 업데이트 준비·zip 설치·지난 결과 (DESIGN.md M6.8)
   String updateDownloading(int percent);
   String get updatePreparing;
@@ -851,7 +890,6 @@ abstract class Strings {
   // 사이드바
   // 보드
   String get boardAllTitle;
-  String boardSummary(int sessions, int waiting);
   String get groupWorking;
   String get groupReady;
   String get groupDone;

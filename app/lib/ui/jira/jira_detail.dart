@@ -28,6 +28,8 @@ class JiraDetailPane extends StatelessWidget {
     final d = ws.detail;
     final site = ws.site;
     Widget body;
+    // 상세를 그리면 닫기는 머리 줄에 있다. 아니면(안내·불러오는 중·오류) 오른쪽 위에 띄운다.
+    var closeInHead = false;
     if (ws.selectedKey == null) {
       body = Center(
         child: Padding(
@@ -50,82 +52,83 @@ class JiraDetailPane extends StatelessWidget {
               ),
       );
     } else {
+      closeInHead = true;
       final url = site?.browseUrl(d.row.key) ?? '';
       final shown = d.comments.length;
       final older = d.commentTotal - shown;
       body = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          // 머리 줄은 스크롤하지 않는다. 닫기는 불러오는 중에 뜨는 닫기와 같은 자리(위·오른쪽 6).
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 6, 6, 0),
+            child: Row(
+              children: [
+                JiraTypeSquare(type: d.row.issueType),
+                const SizedBox(width: 6),
+                Text(d.row.key, style: F.code(size: 11.5, color: jiraBlue)),
+                if (d.row.issueType?.name case final type?) ...[
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(type, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 11.5, color: p.faint)),
+                  ),
+                ],
+                const Spacer(),
+                PwIconButton(
+                  key: const ValueKey('jira-open-browser'),
+                  icon: Icons.open_in_new,
+                  tooltip: L.jiraOpenBrowser,
+                  onPressed: url.isEmpty ? null : () => openInBrowser(url),
+                ),
+                PwIconButton(
+                  key: const ValueKey('jira-detail-close'),
+                  icon: Icons.close,
+                  tooltip: L.addClose,
+                  onPressed: ws.closeDetail,
+                ),
+              ],
+            ),
+          ),
           Expanded(
             child: ListView(
               key: const ValueKey('jira-detail'),
-              padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),
+              padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
               children: [
-                Row(
-                  children: [
-                    JiraTypeSquare(type: d.row.issueType),
-                    const SizedBox(width: 6),
-                    Flexible(
-                      child: Text(
-                        [d.row.key, ?d.row.issueType?.name].join(' · '),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: F.code(size: 11.5, color: jiraBlue),
-                      ),
-                    ),
-                    // 오른쪽 위 닫기 버튼 자리.
-                    const SizedBox(width: 28),
-                  ],
-                ),
-                const SizedBox(height: 4),
                 SelectableText(d.row.summary, style: F.text(size: 15, weight: 620, color: p.fg, height: 1.35)),
                 const SizedBox(height: 10),
                 JiraSessionBanner(issueKey: d.row.key),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    if (onStartWorktree != null)
-                      PwButton(
-                        key: const ValueKey('jira-start-worktree'),
-                        icon: Icons.call_split,
-                        label: L.jiraStartWorktree,
-                        onPressed: () => onStartWorktree!(d),
-                      ),
-                    PwButton(
-                      key: const ValueKey('jira-open-browser'),
-                      kind: ButtonKind.secondary,
-                      label: L.jiraOpenBrowser,
-                      icon: Icons.open_in_new,
-                      onPressed: url.isEmpty ? null : () => openInBrowser(url),
-                    ),
-                  ],
-                ),
+                _StatusRow(ws: ws, detail: d, url: url, onStartWorktree: onStartWorktree),
                 const SizedBox(height: 14),
-                _Props(ws: ws, detail: d, url: url),
+                _Props(ws: ws, detail: d),
+                const SizedBox(height: 14),
+                Container(height: 1, color: p.line),
+                const SizedBox(height: 14),
                 if (d.description.trim().isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  SelectableText(d.description, style: F.text(size: 12.5, color: p.fg2, height: 1.55)),
+                  JiraDescription(text: d.description),
                   if (d.description.length >= 4000)
                     Align(
                       alignment: Alignment.centerLeft,
                       child: TextButton(onPressed: () => openInBrowser(url), child: Text(L.jiraMoreInBrowser)),
                     ),
+                  const SizedBox(height: 16),
                 ],
-                const SizedBox(height: 14),
-                Text(L.jiraComments(d.commentTotal), style: F.text(size: 11, color: p.faint)),
-                const SizedBox(height: 6),
+                _CommentsHead(total: d.commentTotal),
+                const SizedBox(height: 8),
                 if (older > 0)
                   Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
+                    padding: const EdgeInsets.only(bottom: 8),
                     child: InkWell(
                       onTap: () => openInBrowser(url),
                       child: Text(L.jiraOlderComments(older), style: F.text(size: 12, color: jiraBlue)),
                     ),
                   ),
-                if (d.comments.isEmpty) Text(L.jiraNoComments, style: F.text(size: 12, color: p.faint)),
-                for (final c in d.comments)
-                  _CommentCard(comment: c, highlight: c.mentionsMe || c.id == ws.highlightCommentId),
+                if (d.comments.isEmpty)
+                  Text(L.jiraNoComments, style: F.text(size: 12, color: p.faint))
+                else
+                  _CommentTimeline(
+                    comments: d.comments,
+                    highlighted: (c) => c.mentionsMe || c.id == ws.highlightCommentId,
+                  ),
               ],
             ),
           ),
@@ -139,91 +142,96 @@ class JiraDetailPane extends StatelessWidget {
     }
     return Container(
       decoration: BoxDecoration(color: p.panel, border: Border(left: BorderSide(color: p.line))),
-      child: Stack(
-        children: [
-          Positioned.fill(child: body),
-          Positioned(
-            top: 6,
-            right: 6,
-            child: PwIconButton(
-              key: const ValueKey('jira-detail-close'),
-              icon: Icons.close,
-              tooltip: L.addClose,
-              onPressed: ws.closeDetail,
+      child: closeInHead
+          ? body
+          : Stack(
+              children: [
+                Positioned.fill(child: body),
+                Positioned(
+                  top: 6,
+                  right: 6,
+                  child: PwIconButton(
+                    key: const ValueKey('jira-detail-close'),
+                    icon: Icons.close,
+                    tooltip: L.addClose,
+                    onPressed: ws.closeDetail,
+                  ),
+                ),
+              ],
             ),
-          ),
-        ],
-      ),
     );
   }
 }
 
-class _Props extends StatelessWidget {
-  const _Props({required this.ws, required this.detail, required this.url});
+/// 상태 알약(누르면 전환 메뉴) … [worktree에서 시작]. 전환 오류는 바로 아래.
+class _StatusRow extends StatelessWidget {
+  const _StatusRow({required this.ws, required this.detail, required this.url, required this.onStartWorktree});
   final JiraWorkspaceController ws;
   final JiraIssueDetail detail;
   final String url;
+  final void Function(JiraIssueDetail detail)? onStartWorktree;
 
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    final r = detail.row;
-    final now = DateTime.now();
-    Widget kv(String k, Widget v) => Padding(
-      padding: const EdgeInsets.only(bottom: 5),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(width: 70, child: Text(k, style: F.text(size: 12, color: p.faint))),
-          Expanded(child: Align(alignment: Alignment.centerLeft, child: v)),
-        ],
-      ),
-    );
     final err = ws.transitionError;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        kv(
-          L.jiraPropStatus,
-          Builder(
-            builder: (anchor) => JiraStatusPill(
-              key: const ValueKey('jira-status-pill'),
-              status: r.status,
-              busy: ws.transitioning || ws.transitionsLoading,
-              onTap: () async {
-                await ws.loadTransitions();
-                final list = ws.transitions;
-                if (list == null || !anchor.mounted) return;
-                final picked = await showJiraPopup<JiraTransition>(
-                  anchor,
-                  width: 240,
-                  builder: (ctx) => Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (list.isEmpty)
-                        Padding(
-                          padding: const EdgeInsets.all(6),
-                          child: Text(L.jiraNoTransitions, style: F.text(size: 12, color: p.faint)),
-                        ),
-                      for (final t in list)
-                        JiraPopupRow(
-                          key: ValueKey('jira-transition-${t.id}'),
-                          label: t.name,
-                          trailing: JiraStatusPill(status: t.to),
-                          onTap: () => Navigator.of(ctx).pop(t),
-                        ),
-                    ],
-                  ),
-                );
-                if (picked != null) await ws.transition(picked);
-              },
+        // 한 줄에 안 들어가면 [worktree에서 시작]이 다음 줄로 내려간다.
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            Builder(
+              builder: (anchor) => JiraStatusPill(
+                key: const ValueKey('jira-status-pill'),
+                status: detail.row.status,
+                busy: ws.transitioning || ws.transitionsLoading,
+                onTap: () async {
+                  await ws.loadTransitions();
+                  final list = ws.transitions;
+                  if (list == null || !anchor.mounted) return;
+                  final picked = await showJiraPopup<JiraTransition>(
+                    anchor,
+                    width: 240,
+                    builder: (ctx) => Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (list.isEmpty)
+                          Padding(
+                            padding: const EdgeInsets.all(6),
+                            child: Text(L.jiraNoTransitions, style: F.text(size: 12, color: p.faint)),
+                          ),
+                        for (final t in list)
+                          JiraPopupRow(
+                            key: ValueKey('jira-transition-${t.id}'),
+                            label: t.name,
+                            trailing: JiraStatusPill(status: t.to),
+                            onTap: () => Navigator.of(ctx).pop(t),
+                          ),
+                      ],
+                    ),
+                  );
+                  if (picked != null) await ws.transition(picked);
+                },
+              ),
             ),
-          ),
+            if (onStartWorktree case final start?)
+              PwButton(
+                key: const ValueKey('jira-start-worktree'),
+                icon: Icons.call_split,
+                label: L.jiraStartWorktree,
+                onPressed: () => start(detail),
+              ),
+          ],
         ),
         if (err != null)
           Padding(
-            padding: const EdgeInsets.only(left: 70, bottom: 6),
+            padding: const EdgeInsets.only(top: 6),
             child: Wrap(
               crossAxisAlignment: WrapCrossAlignment.center,
               spacing: 6,
@@ -237,10 +245,83 @@ class _Props extends StatelessWidget {
               ],
             ),
           ),
-        kv(L.jiraPropAssignee, _AssigneeField(ws: ws, user: r.assignee)),
+      ],
+    );
+  }
+}
+
+/// 속성: 테두리 없는 2열. 칸마다 작은 회색 라벨 위, 값 아래. 값이 없는 칸은 빼고 앞으로 당긴다. 에픽은 한 줄 전체.
+class _Props extends StatelessWidget {
+  const _Props({required this.ws, required this.detail});
+  final JiraWorkspaceController ws;
+  final JiraIssueDetail detail;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final r = detail.row;
+    final now = DateTime.now();
+    Widget cell(String k, Widget v, {Key? key}) => Column(
+      key: key,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(k, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 10.5, color: p.faint)),
+        const SizedBox(height: 1),
+        v,
+      ],
+    );
+    Widget value(String s, {Color? color}) =>
+        Text(s, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 12.5, color: color ?? p.fg));
+    final cells = <Widget>[
+      cell(L.jiraPropAssignee, _AssigneeField(ws: ws, user: r.assignee)),
+      if (r.reporter case final u?) cell(L.jiraPropReporter, value(u.name), key: const ValueKey('jira-prop-reporter')),
+      if (r.priority != null)
+        cell(L.jiraPropPriority, JiraPriority(priority: r.priority, withName: true), key: const ValueKey('jira-prop-priority')),
+      if (r.due case final due?)
+        cell(
+          L.jiraPropDue,
+          value(
+            L.jiraDue(due, due.difference(DateTime(now.year, now.month, now.day)).inDays),
+            color: r.overdue(now) ? p.bad : null,
+          ),
+          key: const ValueKey('jira-prop-due'),
+        ),
+    ];
+    final epic = detail.parent;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var i = 0; i < cells.length; i += 2) ...[
+          if (i > 0) const SizedBox(height: 10),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: cells[i]),
+              const SizedBox(width: 14),
+              Expanded(child: i + 1 < cells.length ? cells[i + 1] : const SizedBox.shrink()),
+            ],
+          ),
+        ],
+        if (epic != null) ...[
+          const SizedBox(height: 10),
+          cell(
+            L.jiraPropEpic,
+            Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(text: epic.key, style: F.code(size: 11.5, color: jiraBlue)),
+                  TextSpan(text: ' ${epic.summary}', style: F.text(size: 12.5, color: p.fg)),
+                ],
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            key: const ValueKey('jira-prop-epic'),
+          ),
+        ],
         if (ws.assignError case final e?)
           Padding(
-            padding: const EdgeInsets.only(left: 70, bottom: 6),
+            padding: const EdgeInsets.only(top: 6),
             child: Text(
               switch (e.kind) {
                 JiraErrorKind.unauthorized => L.jiraAssignNoPerm,
@@ -251,19 +332,6 @@ class _Props extends StatelessWidget {
               style: F.text(size: 11.5, color: p.bad),
             ),
           ),
-        kv(L.jiraPropReporter, JiraPerson(user: r.reporter)),
-        if (r.priority != null) kv(L.jiraPropPriority, JiraPriority(priority: r.priority, withName: true)),
-        if (detail.parent case final par?)
-          kv(L.jiraPropEpic, Text('${par.key} ${par.summary}', maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 12, color: p.fg2))),
-        if (r.due case final due?)
-          kv(
-            L.jiraPropDue,
-            Text(
-              L.jiraDue(due, due.difference(DateTime(now.year, now.month, now.day)).inDays),
-              style: F.text(size: 12, color: r.overdue(now) ? p.bad : p.fg2),
-            ),
-          ),
-        const SizedBox(height: 8),
       ],
     );
   }
@@ -283,7 +351,14 @@ class _AssigneeField extends StatelessWidget {
     final value = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Flexible(child: JiraPerson(user: user)),
+        Flexible(
+          child: Text(
+            user?.name ?? L.jiraUnassigned,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: F.text(size: 12.5, color: user == null ? p.faint : p.fg),
+          ),
+        ),
         const SizedBox(width: 3),
         if (busy)
           const RunSpinner(key: ValueKey('jira-assign-busy'), size: 10)
@@ -298,6 +373,7 @@ class _AssigneeField extends StatelessWidget {
           cursor: busy ? SystemMouseCursors.basic : SystemMouseCursors.click,
           child: GestureDetector(
             key: const ValueKey('jira-assignee'),
+            behavior: HitTestBehavior.opaque,
             onTap: busy
                 ? null
                 : () async {
@@ -422,32 +498,158 @@ class _JiraAssigneePickerState extends State<JiraAssigneePicker> {
   }
 }
 
-class _CommentCard extends StatelessWidget {
-  const _CommentCard({required this.comment, required this.highlight});
+/// 설명: 표면색 둥근 상자. `## `로 시작하는 줄은 굵은 제목, `• `·`- `로 시작하는 줄은 글머리 줄, 빈 줄은 틈.
+class JiraDescription extends StatelessWidget {
+  const JiraDescription({super.key, required this.text});
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final body = F.text(size: 12.5, color: p.fg2, height: 1.6);
+    final children = <Widget>[];
+    var gap = false;
+    for (final raw in text.trim().split('\n')) {
+      final line = raw.trimRight();
+      if (line.trim().isEmpty) {
+        gap = true;
+        continue;
+      }
+      if (children.isNotEmpty && gap) children.add(const SizedBox(height: 6));
+      gap = false;
+      if (line.startsWith('## ')) {
+        children.add(Text(line.substring(3), style: F.text(size: 12.5, weight: 650, color: p.fg, height: 1.6)));
+      } else if (line.startsWith('• ') || line.startsWith('- ')) {
+        children.add(
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(width: 14, child: Text('•', style: body)),
+              Expanded(child: Text(line.substring(2), style: body)),
+            ],
+          ),
+        );
+      } else {
+        children.add(Text(line, style: body));
+      }
+    }
+    return Container(
+      key: const ValueKey('jira-description'),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(7),
+        border: Border.all(color: p.line),
+      ),
+      child: SelectionArea(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+      ),
+    );
+  }
+}
+
+/// "댓글 N": 글은 muted, 수는 faint.
+class _CommentsHead extends StatelessWidget {
+  const _CommentsHead({required this.total});
+  final int total;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final full = L.jiraComments(total);
+    final n = '$total';
+    final label = full.endsWith(n) ? full.substring(0, full.length - n.length).trimRight() : full;
+    return Text.rich(
+      TextSpan(
+        children: [
+          TextSpan(text: label, style: F.text(size: 11.5, weight: 600, color: p.muted)),
+          if (label != full) TextSpan(text: ' $n', style: F.text(size: 11.5, weight: 500, color: p.faint)),
+        ],
+      ),
+    );
+  }
+}
+
+/// 댓글 시간선: 왼쪽 세로 선 하나, 댓글마다 선 위의 작은 점. 나를 부른(강조한) 댓글은 파란 점 + 옅은 파란 바탕.
+class _CommentTimeline extends StatelessWidget {
+  const _CommentTimeline({required this.comments, required this.highlighted});
+  final List<JiraComment> comments;
+  final bool Function(JiraComment c) highlighted;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Stack(
+      children: [
+        Positioned(left: 3, top: 7, bottom: 7, child: Container(width: 1, color: p.line)),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [for (final c in comments) _CommentItem(comment: c, highlight: highlighted(c))],
+        ),
+      ],
+    );
+  }
+}
+
+class _CommentItem extends StatelessWidget {
+  const _CommentItem({required this.comment, required this.highlight});
   final JiraComment comment;
   final bool highlight;
 
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    return Container(
+    final text = SelectableText(comment.text, style: F.text(size: 12, color: p.fg, height: 1.5));
+    return Padding(
       key: ValueKey('jira-comment-${comment.id}${highlight ? '-hl' : ''}'),
-      margin: const EdgeInsets.only(bottom: 6),
-      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-      decoration: BoxDecoration(
-        color: p.surface2,
-        borderRadius: BorderRadius.circular(7),
-        border: Border(left: BorderSide(color: highlight ? jiraBlue : const Color(0x00000000), width: 3)),
-      ),
-      child: Column(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            [comment.author.name, if (comment.created != null) jiraAgo(comment.created)].join(' · '),
-            style: F.text(size: 11.5, color: p.muted),
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Container(
+              width: 7,
+              height: 7,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: highlight ? jiraBlue : p.surface,
+                border: Border.all(color: highlight ? jiraBlue : p.faint),
+              ),
+            ),
           ),
-          const SizedBox(height: 3),
-          SelectableText(comment.text, style: F.text(size: 12, color: p.fg, height: 1.45)),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text.rich(
+                  TextSpan(
+                    children: [
+                      TextSpan(text: comment.author.name, style: F.text(size: 11.5, weight: 600, color: p.fg)),
+                      if (comment.created != null) TextSpan(text: ' · ${jiraAgo(comment.created)}'),
+                    ],
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: F.text(size: 11.5, color: p.faint),
+                ),
+                const SizedBox(height: 2),
+                if (highlight)
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: jiraBlue.withValues(alpha: 0.10),
+                      borderRadius: BorderRadius.circular(5),
+                    ),
+                    child: text,
+                  )
+                else
+                  text,
+              ],
+            ),
+          ),
         ],
       ),
     );

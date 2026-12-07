@@ -17,6 +17,7 @@ import 'package:pitwall_app/pet/pet_menu.dart';
 import 'package:pitwall_app/pet/pet_mood.dart';
 import 'package:pitwall_app/pet/pet_overlay.dart';
 import 'package:pitwall_app/pet/pet_settings.dart';
+import 'package:pitwall_app/state/notices.dart';
 import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/dialog_kit.dart';
 
@@ -52,6 +53,7 @@ Future<Harness> pumpLayer(
   PetSettings settings = const PetSettings(),
   Palette palette = Palette.dark,
   PetController Function(FakeBoard board, MemoryStore store)? make,
+  NoticeCenter? notices,
 }) async {
   tester.view.physicalSize = screen;
   tester.view.devicePixelRatio = 1;
@@ -68,6 +70,7 @@ Future<Harness> pumpLayer(
   await tester.pumpWidget(
     MaterialApp(
       theme: themeFor(palette),
+      builder: notices == null ? null : (context, child) => NoticeScope(notices: notices, child: child!),
       home: Scaffold(
         body: PetScope(
           controller: pet,
@@ -519,8 +522,11 @@ void main() {
       );
       expect(find.text('고양이'), findsOneWidget);
       expect(find.text(ko.petInUse), findsOneWidget);
-      for (final slot in ['idle', 'working', 'waiting', 'done']) {
+      for (final slot in ['working', 'waiting']) {
         expect(find.byKey(ValueKey('pet-slot-$slot')), findsOneWidget);
+      }
+      for (final slot in ['base', 'idle', 'done']) {
+        expect(find.byKey(ValueKey('pet-slot-$slot')), findsNothing);
       }
       expect(find.byTooltip('waiting.svg'), findsOneWidget, reason: '파일 이름은 표시 아이콘 툴팁');
 

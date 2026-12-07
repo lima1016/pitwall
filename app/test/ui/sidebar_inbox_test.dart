@@ -116,17 +116,12 @@ void main() {
     });
 
     // 2026-12-02 B안: 대기는 점 대신 대기 수 배지 (8.1 "사이드바 개편"). 살아 있는 수 숫자는 여전히 없다.
-    testWidgets('프로젝트 줄: 상태 점 + 대기 수 배지. 살아 있는 수는 툴팁·접근성 라벨에', (tester) async {
+    testWidgets('프로젝트 줄 오른쪽에는 점·대기 배지가 없다(합계는 왼쪽 아래 줄). 개수는 툴팁에', (tester) async {
       await pumpSidebar(tester, sessions: [working('a'), working('b'), waiting('c', Status.needsInput, Duration.zero)]);
       expect(find.descendant(of: row('p1'), matching: find.text('2')), findsNothing);
-      expect(find.descendant(of: row('p1'), matching: find.text('3')), findsNothing);
-      expect(find.byKey(const ValueKey('dot-p1-working')), findsOneWidget);
-      expect(find.byKey(const ValueKey('dot-p1-needsInput')), findsNothing);
-      expect(find.descendant(of: find.byKey(const ValueKey('waiting-p1')), matching: find.text('1')), findsOneWidget);
-      expect(
-        tester.widget<Semantics>(find.byKey(const ValueKey('dot-p1-working'))).properties.label,
-        '${ko.status(Status.working)}: 2',
-      );
+      expect(find.descendant(of: row('p1'), matching: find.text('1')), findsNothing);
+      expect(find.byWidgetPredicate((w) => '${w.key}'.contains("'dot-p1") || '${w.key}'.contains("'waiting-p1")), findsNothing);
+      expect(find.descendant(of: row('p1'), matching: find.byWidgetPredicate((w) => w is Tooltip && (w.message ?? '').contains(ko.status(Status.working)))), findsOneWidget);
     });
 
     testWidgets('"전체 세션" 숫자는 0이면 그리지 않는다', (tester) async {

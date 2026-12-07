@@ -1314,3 +1314,204 @@ fn resume_history_errors() {
         Err(ResumeError::Running)
     ));
 }
+
+// ---- 서버 정상 종료(kill_all) ----
+
+/// 끝나지 않는(서버가 끝낼 때까지 도는) 가짜 claude. 인자는 무시한다.
+fn lasting_claude(dir: &Path) -> PathBuf {
+    if cfg!(windows) {
+        let p = dir.join("lasting-claude.cmd");
+        std::fs::write(&p, "@ping -n 120 127.0.0.1 > nul\r\n").unwrap();
+        p
+    } else {
+        let p = dir.join("lasting-claude");
+        std::fs::write(&p, "#!/bin/sh\nexec sleep 120\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        p
+    }
+}
+
+const RESUMED_NO_HOOK: &str = "1c7d6e6f-7e4b-4d1c-8b62-4a2a1d3e0f8b";
+const RESUMED_HOOKED: &str = "2d8e7f70-8f5c-4e2d-9c73-5b3b2e4f1a9c";
+
+/// 세 세션(일반, 첫 hook 전에 [이어서 하기]로 다시 띄운 것, 이어서 띄운 뒤 hook을 받은 것)이 살아 있을 때
+/// 서버가 끝나고 다시 켜진 뒤의 [이어서 하기] 목록. `graceful`이면 정상 종료 경로(`end_all`)를 지나고,
+/// 아니면 예전처럼 서버가 먼저 죽어 종료 콜백이 돌지 않은 경우다.
+fn resumable_after_shutdown(graceful: bool) -> Vec<String> {
+    let f = fixture();
+    seed(
+        &f,
+        &[
+            SessionRecord {
+                prompted: true,
+                ..rec_for(&f, Some(RESUMED_NO_HOOK), 1)
+            },
+            SessionRecord {
+                prompted: true,
+                ..rec_for(&f, Some(RESUMED_HOOKED), 2)
+            },
+        ],
+    );
+    let (r, _) = Restore::open(f.root.join(FILE_NAME));
+    let launcher =
+        Launcher::with_program(f.board.clone(), lasting_claude(&f.root).to_string_lossy());
+
+    let plain = launcher.launch_in(f.repo.clone(), Vec::new()).unwrap();
+    let plain_tag = plain.origin.tag().unwrap();
+    hook(
+        &f.board,
+        HookKind::SessionStart,
+        serde_json::json!({"session_id": "plain", "cwd": f.repo}),
+        Some(plain_tag),
+    );
+    prompt(&f, "plain", plain_tag);
+    r.resume(&launcher, RESUMED_NO_HOOK).unwrap();
+    let hooked = r.resume(&launcher, RESUMED_HOOKED).unwrap();
+    hook(
+        &f.board,
+        HookKind::SessionStart,
+        serde_json::json!({"session_id": RESUMED_HOOKED, "cwd": f.repo, "source": "resume"}),
+        hooked.origin.tag(),
+    );
+    observe_all(&r, &f.board);
+    assert_eq!(launcher.pty_stats().live, 3);
+
+    if graceful {
+        launcher.end_all();
+        let start = Instant::now();
+        while launcher.pty_stats().live > 0 {
+            assert!(
+                start.elapsed() < Duration::from_secs(15),
+                "세션이 끝나지 않았다"
+            );
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        // 종료 콜백이 끝날 시간을 주고, 기록기(spawn_recorder)처럼 보드를 기록에 반영한다.
+        std::thread::sleep(Duration::from_millis(200));
+        observe_all(&r, &f.board);
+    }
+
+    // 다시 켜기: 파일과 설정만 다시 읽는다.
+    let board = Board::load(f.root.join("config.toml")).unwrap();
+    let (again, _) = Restore::open(f.root.join(FILE_NAME));
+    let mut got = ids(&again.list(&board));
+    got.sort();
+    if !graceful {
+        launcher.end_all();
+    }
+    got
+}
+
+/// 서버 정상 종료가 세션 프로세스를 끝내도(DESIGN.md 4.5) 다시 켠 뒤 [이어서 하기] 목록은
+/// 서버가 그냥 죽었을 때와 같다: 끊긴 세션이 모두 나온다.
+#[test]
+fn graceful_shutdown_keeps_the_resume_list() {
+    let mut want = vec![
+        "plain".to_owned(),
+        RESUMED_NO_HOOK.to_owned(),
+        RESUMED_HOOKED.to_owned(),
+    ];
+    want.sort();
+    assert_eq!(resumable_after_shutdown(false), want, "예전 동작");
+    assert_eq!(resumable_after_shutdown(true), want);
+}
+
+// ---- 못 쓰거나 못 읽을 때 (디스크 가득, 백신 잠금) ----
+
+fn file_text(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap()
+}
+
+/// 한 번 못 쓴 변경은 다음 변경을 기다리지 않고 `flush`가 다시 쓴다. 할 일이 없으면 쓰지 않는다.
+#[test]
+fn failed_save_is_written_by_a_later_flush() {
+    let f = fixture();
+    let path = f.root.join(FILE_NAME);
+    let (r, _) = Restore::open(path.clone());
+    assert!(!r.flush().unwrap(), "할 일이 없으면 쓰지 않는다");
+    assert!(!path.exists());
+    let (_, s) = owned(&f, "a");
+    // 그 이름에 폴더가 있으면 바꿔 끼우기가 실패한다.
+    std::fs::create_dir(&path).unwrap();
+    assert!(r.observe(&s, &f.board).is_err());
+    assert!(r.flush().is_err(), "아직 막혀 있다");
+    std::fs::remove_dir(&path).unwrap();
+    // 바뀐 것이 없어 observe는 다시 쓰지 않는다. flush가 쓴다.
+    assert!(!r.observe(&s, &f.board).unwrap());
+    assert!(r.flush().unwrap());
+    assert!(file_text(&path).contains("\"a\""));
+    assert!(!r.flush().unwrap(), "한 번 쓰면 끝");
+}
+
+/// 시작 때 읽지 못한 파일(깨졌는지 모름)은 옮기거나 덮어쓰지 않는다. 나중에 읽히면 그 기록과
+/// 그동안 모은 기록을 합쳐 쓰고, 파일의 기록은 [이어서 하기] 목록에 나온다.
+#[test]
+fn unreadable_file_at_start_is_left_alone_and_read_later() {
+    let f = fixture();
+    let path = f.root.join(FILE_NAME);
+    // 읽기가 실패하는 경우: 그 이름이 폴더다.
+    std::fs::create_dir(&path).unwrap();
+    let (r, outcome) = Restore::open(path.clone());
+    assert_eq!(outcome, LoadOutcome::Unreadable);
+    assert!(path.is_dir(), "옮기지 않는다");
+    let (_, s) = owned(&f, "new");
+    assert!(r.observe(&s, &f.board).is_ok());
+    assert!(r.flush().is_err());
+    assert!(path.is_dir(), "못 읽은 동안 쓰지 않는다");
+    let broken = std::fs::read_dir(&f.root)
+        .unwrap()
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("sessions.broken-")
+        })
+        .count();
+    assert_eq!(broken, 0, "깨진 파일로 보지 않는다");
+
+    std::fs::remove_dir(&path).unwrap();
+    seed(&f, &[rec_for(&f, Some("keep"), 1)]);
+    assert!(r.list(&f.board).is_empty());
+    assert!(r.flush().unwrap());
+    let text = file_text(&path);
+    assert!(
+        text.contains("\"keep\"") && text.contains("\"new\""),
+        "{text}"
+    );
+    assert_eq!(ids(&r.list(&f.board)), vec!["keep"]);
+    assert!(!r.flush().unwrap());
+}
+
+/// 다른 프로그램(백신 등)이 잠근 파일: 시작 때 못 읽어도 내용을 잃지 않고, 풀리면 읽는다.
+#[cfg(windows)]
+#[test]
+fn locked_file_at_start_is_kept_and_read_after_unlock() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let f = fixture();
+    let path = f.root.join(FILE_NAME);
+    seed(&f, &[rec_for(&f, Some("keep"), 1)]);
+    let before = file_text(&path);
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&path)
+        .unwrap();
+    let (r, outcome) = Restore::open(path.clone());
+    assert_eq!(outcome, LoadOutcome::Unreadable);
+    let (_, s) = owned(&f, "new");
+    assert!(r.observe(&s, &f.board).is_ok());
+    assert!(r.flush().is_err());
+    drop(lock);
+    assert_eq!(file_text(&path), before, "잠긴 동안 건드리지 않았다");
+    assert!(r.flush().unwrap());
+    let text = file_text(&path);
+    assert!(
+        text.contains("\"keep\"") && text.contains("\"new\""),
+        "{text}"
+    );
+    assert_eq!(ids(&r.list(&f.board)), vec!["keep"]);
+}

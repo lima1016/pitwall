@@ -87,6 +87,12 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
   /// 프로젝트별 기본 기준 (`GET /api/projects/:id/git`의 `default_base`). 기준 칸 안내 글자.
   final _defaultBases = <String, String?>{};
 
+  /// 프로젝트별 마지막 fetch 시각 (`last_fetch`). 오래됐으면 기준 칸 아래 한 줄.
+  final _lastFetch = <String, DateTime?>{};
+
+  /// 이보다 오래 fetch하지 않았으면 알린다.
+  static const _staleFetch = Duration(days: 1);
+
   List<ProjectSummary> get _projects => widget.controller.board.projects;
 
   ProjectSummary? get _project {
@@ -140,10 +146,24 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
     _defaultBases[id] = null;
     widget.controller.fetchGit(id).then(
       (g) {
-        if (mounted) setState(() => _defaultBases[id] = g.defaultBase);
+        if (mounted) {
+          setState(() {
+            _defaultBases[id] = g.defaultBase;
+            _lastFetch[id] = g.lastFetch;
+          });
+        }
       },
       onError: (Object _) {},
     );
+  }
+
+  /// 기본 기준이 원격(`origin/…`)이고 마지막 fetch가 [_staleFetch]보다 오래면 그 경과 시간.
+  Duration? _staleFetchAge() {
+    final at = _lastFetch[_projectId];
+    final base = _defaultBases[_projectId];
+    if (at == null || base == null || !base.startsWith('origin/')) return null;
+    final age = DateTime.now().difference(at);
+    return age >= _staleFetch ? age : null;
   }
 
   void _loadTrees() {
@@ -291,6 +311,15 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
             onChanged: (_) => _changed(),
             onSubmitted: (_) => _submit(),
           ),
+          // 원격 기준인데 오래 fetch하지 않았으면 흐린 한 줄 (pitwall은 fetch하지 않는다).
+          if (_staleFetchAge() case final age?) ...[
+            const SizedBox(height: S.s1),
+            Text(
+              L.newLastFetch(L.ago(age)),
+              key: const ValueKey('new-last-fetch'),
+              style: F.text(size: 11, color: p.muted),
+            ),
+          ],
           gap,
         ];
       case LaunchLocation.mainFolder:

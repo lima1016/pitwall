@@ -1,7 +1,7 @@
 // 창 틀 (DESIGN.md 8장 "상단 바 없음", 2026-12-05 상단 바 없앰, 목업 안 B).
 // - 사이드바 머리([SidebarHeader]): 로고 · 설정 · 사이드바 접기. 세션 수 줄([SidebarSessionCounts])은 사이드바 맨 아래.
 // - 접힌 띠([SidebarRail]): 펴기 · 세로 칩(수만) · 맨 아래 설정.
-// - 창 버튼 줄([WindowStrip]): 가운데 영역 위 32px, 업데이트 알약(M6.6) · 창 버튼.
+// - 창 버튼 줄([WindowStrip]): 가운데 영역 위 32px, 진단 기록 알약 · 창 버튼. 업데이트는 알림 말풍선과 ⚙의 점(#273).
 // 화면 전환([대시보드]·[◆ Jira])은 사이드바 화면 메뉴에 있다(M6.5-J3). 찾기 자리·[+ 새 세션]·앱 단축키는 없다(13장).
 // 빈 곳은 창 끌기 영역이다(WindowDragArea). 세션 수 칩은 사용자가 누를 때만 동작하고, 권한 응답은 하지 않는다.
 
@@ -16,6 +16,7 @@ import '../state/inbox.dart';
 import '../theme/tokens.dart';
 import '../update/update_controller.dart';
 import 'add_project_dialog.dart';
+import 'common.dart' show PwIconButton;
 import 'diag_controls.dart';
 import 'new_session_dialog.dart';
 import 'title_bar.dart';
@@ -71,7 +72,7 @@ class SidebarHeader extends StatelessWidget {
                           Text(
                             L.appName,
                             maxLines: 1,
-                            style: F.text(size: 13.5, weight: 590, color: p.fg).copyWith(letterSpacing: -0.13),
+                            style: F.title(size: 13.5, weight: 590, color: p.fg).copyWith(letterSpacing: -0.13),
                           ),
                         ],
                       ),
@@ -123,11 +124,14 @@ class SidebarSessionCounts extends StatelessWidget {
 
 /// 접힌 사이드바 자리의 좁은 띠: 펴기, 세로로 놓은 세션 수 칩(수만), 맨 아래 설정.
 class SidebarRail extends StatelessWidget {
-  const SidebarRail({super.key, required this.controller, this.chrome, this.onOpenSettings, this.onExpand});
+  const SidebarRail({super.key, required this.controller, this.chrome, this.onOpenSettings, this.onExpand, this.update});
   final BoardController controller;
   final WindowChrome? chrome;
   final VoidCallback? onOpenSettings;
   final VoidCallback? onExpand;
+
+  /// 업데이트를 기다리면 ⚙에 점 (#273 U2).
+  final UpdateController? update;
 
   static const width = 56.0;
 
@@ -140,7 +144,7 @@ class SidebarRail extends StatelessWidget {
       key: const ValueKey('sidebar-rail'),
       width: width,
       decoration: BoxDecoration(
-        color: p.panel,
+        color: p.panelFill,
         border: Border(right: BorderSide(color: p.line)),
       ),
       child: WindowDragArea(
@@ -172,12 +176,7 @@ class SidebarRail extends StatelessWidget {
             if (settings != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 10),
-                child: TopBarIconButton(
-                  key: const ValueKey('topbar-settings'),
-                  icon: Icons.settings_outlined,
-                  tooltip: L.settingsTitle,
-                  onPressed: settings,
-                ),
+                child: SettingsButton(update: update, onPressed: settings, rail: true),
               ),
           ],
         ),
@@ -186,19 +185,18 @@ class SidebarRail extends StatelessWidget {
   }
 }
 
-/// 창 버튼 줄에 들어가는 것(창, 업데이트). 셸이 가운데 영역 위에 두고, 크게 보기 한 칸은 탭 줄 끝에 직접 그린다.
+/// 창 버튼 줄에 들어가는 것(창, 진단 기록). 셸이 가운데 영역 위에 두고, 크게 보기 한 칸은 탭 줄 끝에 직접 그린다.
 class WindowStripScope extends InheritedWidget {
-  const WindowStripScope({super.key, required this.controller, this.chrome, this.update, required super.child});
+  const WindowStripScope({super.key, required this.controller, this.chrome, required super.child});
   final BoardController controller;
   final WindowChrome? chrome;
-  final UpdateController? update;
 
   static WindowStripScope? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<WindowStripScope>();
 
   @override
   bool updateShouldNotify(WindowStripScope old) =>
-      controller != old.controller || chrome != old.chrome || update != old.update;
+      controller != old.controller || chrome != old.chrome;
 }
 
 /// 화면 맨 위 줄 높이 (보드·대시보드 머리 줄, 크게 보기 탭 줄과 같다).
@@ -236,20 +234,16 @@ class WindowTopRow extends StatelessWidget {
   }
 }
 
-/// 가운데 영역 위 줄: 업데이트 알약 · 창 버튼. 둘 다 없으면(테스트 셸) 줄이 없다.
+/// 가운데 영역 위 줄: 진단 기록 알약 · 창 버튼. 둘 다 없으면(테스트 셸) 줄이 없다.
 class WindowStrip extends StatelessWidget {
-  const WindowStrip({super.key, required this.controller, this.chrome, this.update});
+  const WindowStrip({super.key, required this.controller, this.chrome});
   final BoardController controller;
   final WindowChrome? chrome;
-
-  /// 앱 안 업데이트 (DESIGN.md M6.6). 새 버전이 있으면 창 버튼 왼쪽에 알약.
-  final UpdateController? update;
 
   @override
   Widget build(BuildContext context) => WindowStripTrailing(
     controller: controller,
     chrome: chrome,
-    update: update,
     builder: (context, trailing) => WindowDragArea(
       chrome: chrome,
       child: SizedBox(
@@ -261,19 +255,18 @@ class WindowStrip extends StatelessWidget {
   );
 }
 
-/// 창 버튼 줄 오른쪽 묶음: 진단 기록 알약 · 업데이트 알약 · 창 버튼. 보일 것이 없으면 [builder]를 부르지 않는다.
+/// 창 버튼 줄 오른쪽 묶음: 진단 기록 알약 · 창 버튼. 보일 것이 없으면 [builder]를 부르지 않는다.
+/// 업데이트는 여기 두지 않는다(#273 U2: 머리 줄 아이콘을 밀어냈다). 알림 말풍선과 사이드바 ⚙의 점으로 알린다.
 class WindowStripTrailing extends StatelessWidget {
   const WindowStripTrailing({
     super.key,
     required this.controller,
     this.chrome,
-    this.update,
     this.height = WindowStripMetrics.height,
     required this.builder,
   });
   final BoardController controller;
   final WindowChrome? chrome;
-  final UpdateController? update;
 
   /// 창 버튼 높이 (줄 높이에 맞춘다).
   final double height;
@@ -289,7 +282,6 @@ class WindowStripTrailing extends StatelessWidget {
       : WindowStripTrailing(
           controller: scope.controller,
           chrome: scope.chrome,
-          update: scope.update,
           height: height,
           builder: builder,
         );
@@ -297,23 +289,17 @@ class WindowStripTrailing extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final chrome = this.chrome;
-    final u = update;
     return ListenableBuilder(
-      listenable: Listenable.merge([diag, ?u]),
+      listenable: diag,
       builder: (context, _) {
-        final pill = u != null && u.canInstall ? _UpdatePillModel.of(context, u, controller) : null;
         final recording = diag.active;
-        if (chrome == null && pill == null && !recording) return const SizedBox.shrink();
+        if (chrome == null && !recording) return const SizedBox.shrink();
         return builder(
           context,
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               if (recording) ...[const DiagPill(), const SizedBox(width: 10)],
-              if (pill != null) ...[
-                _UpdatePill(label: pill.label, tooltip: pill.tooltip, compact: false, onPressed: pill.onPressed),
-                const SizedBox(width: 6),
-              ],
               if (chrome != null) WindowButtons(chrome: chrome, height: height),
             ],
           ),
@@ -669,83 +655,56 @@ class _TopBarIconButtonState extends State<TopBarIconButton> {
   }
 }
 
-/// 새 버전 알림 알약 (DESIGN.md M6.6 "화면"): `brand` 바탕. 누르면 업데이트 확인창. 좁으면 아이콘만.
-/// 업데이트 알약 내: 새 버전 있음 = 내려받기, 준비 중 = 진행(눌러도 아무것도
-/// 안 함), 준비됨 = [다시 시작해서 업데이트](적용 확인창). 그 밖에는 알약이 없다.
-class _UpdatePillModel {
-  const _UpdatePillModel(this.label, this.tooltip, this.onPressed);
-  final String label;
-  final String tooltip;
-  final VoidCallback? onPressed;
-
-  static _UpdatePillModel? of(BuildContext context, UpdateController u, BoardController controller) {
-    if (u.staged != null) return _UpdatePillModel(L.updateApply, L.updateApplyTip, () => confirmApply(context, u, controller));
-    if (u.phase == UpdatePhase.preparing) {
-      final p = u.progress;
-      return _UpdatePillModel(p == null ? L.updatePreparing : L.updateDownloading((p * 100).round()), L.updatePillTip, null);
-    }
-    final v = u.available;
-    if (v != null) return _UpdatePillModel(L.updatePill(v.tag), L.updatePillTip, () => startUpdate(context, u));
-    return null;
-  }
-}
-
-class _UpdatePill extends StatefulWidget {
-  const _UpdatePill({required this.label, required this.tooltip, required this.compact, required this.onPressed});
-  final String label;
-  final String tooltip;
-  final bool compact;
-
-  /// null이면 내려받는 중이라 눌러도 아무것도 하지 않는다.
-  final VoidCallback? onPressed;
-
-  static final style = F.text(size: 12, weight: 590);
-
-  @override
-  State<_UpdatePill> createState() => _UpdatePillState();
-}
-
-class _UpdatePillState extends State<_UpdatePill> {
-  bool _hover = false;
+/// 설정(⚙). 업데이트를 기다리면(새 버전이 있거나 받아 둠) 오른쪽 위에 점 (#273 U2: 머리 줄 알약 대신).
+/// 점이 있을 때 누르면 셸이 설정 [업데이트] 칸을 연다. [rail]이면 접힌 띠의 30px 버튼, 아니면 사이드바 아래 줄 버튼.
+class SettingsButton extends StatelessWidget {
+  const SettingsButton({super.key, required this.onPressed, this.update, this.rail = false});
+  final VoidCallback onPressed;
+  final UpdateController? update;
+  final bool rail;
 
   @override
   Widget build(BuildContext context) {
-    final p = context.pal;
-    final enabled = widget.onPressed != null;
-    return Tooltip(
-      message: widget.tooltip,
-      child: Semantics(
-        button: true,
-        enabled: enabled,
-        label: widget.label,
-        child: MouseRegion(
-          cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
-          onEnter: (_) => setState(() => _hover = true),
-          onExit: (_) => setState(() => _hover = false),
-          child: GestureDetector(
-            key: const ValueKey('topbar-update'),
-            onTap: widget.onPressed,
-            child: Container(
-              height: 26,
-              padding: EdgeInsets.symmetric(horizontal: widget.compact ? 7 : 10),
-              decoration: BoxDecoration(
-                color: _hover && enabled ? p.accentHover : p.brand,
-                borderRadius: BorderRadius.circular(R.pill),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.system_update_alt, size: 13, color: p.onBrand),
-                  if (!widget.compact) ...[
-                    const SizedBox(width: 5),
-                    Text(widget.label, maxLines: 1, style: _UpdatePill.style.copyWith(color: p.onBrand)),
-                  ],
-                ],
+    final u = update;
+    return ListenableBuilder(
+      listenable: Listenable.merge([?u]),
+      builder: (context, _) {
+        final p = context.pal;
+        final pending = updatePending(u);
+        final tag = u?.staged?.version?.tag ?? u?.available?.tag;
+        final tip = pending && tag != null ? '${L.settingsTitle} · ${L.updatePill(tag)}' : L.settingsTitle;
+        final button = rail
+            ? TopBarIconButton(
+                key: const ValueKey('topbar-settings'),
+                icon: Icons.settings_outlined,
+                tooltip: tip,
+                onPressed: onPressed,
+              )
+            : PwIconButton(key: const ValueKey('topbar-settings'), icon: Icons.settings_outlined, tooltip: tip, onPressed: onPressed);
+        if (!pending) return button;
+        return Stack(
+          clipBehavior: Clip.none,
+          children: [
+            button,
+            Positioned(
+              top: 3,
+              right: 3,
+              child: IgnorePointer(
+                child: Container(
+                  key: const ValueKey('settings-update-dot'),
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    color: p.brand,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: p.panel, width: 1.5),
+                  ),
+                ),
               ),
             ),
-          ),
-        ),
-      ),
+          ],
+        );
+      },
     );
   }
 }

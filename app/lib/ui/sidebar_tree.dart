@@ -9,7 +9,7 @@ import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../theme/project_color.dart';
 import '../theme/tokens.dart';
-import 'common.dart' show StatusGlyph, UnseenDot;
+import 'common.dart' show StatusGlyph;
 import 'dialog_kit.dart' show PwPressable;
 import 'context_menu.dart';
 import 'slop_draggable.dart';
@@ -105,7 +105,7 @@ class ProjectAvatar extends StatelessWidget {
   }
 }
 
-/// 세션 줄 왼쪽의 세로 안내선(1.5px, 프로젝트 색) + 들여쓰기. 트리 줄과 "이어서 하기" 줄(sidebar_resume.dart)이 같이 쓴다.
+/// 세션 줄 왼쪽의 세로 안내선(1.5px, 프로젝트 색) + 들여쓰기. 트리 줄이 쓴다.
 class SidebarGuide extends StatelessWidget {
   const SidebarGuide({super.key, required this.child, required this.color, this.inset = 0});
   final Widget child;
@@ -240,8 +240,9 @@ class SidebarSessionRow extends StatelessWidget {
     final label = s.name;
     final isBranch = s.customName == null && label == s.branch;
     final rowBg = Color.alphaBlend(tint.withValues(alpha: 0.14), p.panel);
-    final nameColor = selected ? p.fg : (open ? p.fg2 : (finished ? p.muted : p.fg2));
-    final nameWeight = selected ? 590.0 : 400.0;
+    // 끝났는데 안 본 세션: 뒤 점 대신 진한 이름(안 읽은 편지처럼).
+    final nameColor = selected || unseen ? p.fg : (open ? p.fg2 : (finished ? p.muted : p.fg2));
+    final nameWeight = selected || unseen ? 590.0 : 400.0;
 
     // 2026-12-02: 상태 글자는 대기 pill만. 그 밖의 상태는 점·체크로 본다.
     final Widget? status = waiting
@@ -279,22 +280,11 @@ class SidebarSessionRow extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: isBranch
-                  ? F.code(size: 11.5, color: nameColor).copyWith(fontWeight: selected ? FontWeight.w600 : null)
+                  ? F.code(size: 11.5, color: nameColor).copyWith(fontWeight: selected || unseen ? FontWeight.w600 : null)
                   : F.text(size: 12.5, weight: nameWeight, color: nameColor),
             ),
           ),
-          // 대기 pill이 줄 끝을 차지하면 아이콘은 뺀다(좁은 사이드바에서 넘친다). 대기가 풀리면 다시 보인다.
-          if (mainFolder && status == null) ...[
-            const SizedBox(width: S.s1 + 2),
-            Tooltip(
-              key: ValueKey('tree-main-${s.key}'),
-              message: L.mainBadge,
-              child: Icon(Icons.home_outlined, size: 13, color: p.muted, semanticLabel: L.mainBadge),
-            ),
-          ],
-          const SizedBox(width: S.s1 + 2),
-          if (unseen) ...[UnseenDot(key: ValueKey('unseen-tree-${s.key}')), if (status != null) const SizedBox(width: 5)],
-          ?status,
+          if (status != null) ...[const SizedBox(width: S.s1 + 2), status],
         ],
       ),
     );
@@ -320,7 +310,7 @@ class SidebarSessionRow extends StatelessWidget {
         color: tint.withValues(alpha: 0.45),
         inset: inset,
         child: Tooltip(
-          message: '${s.name} · ${L.status(s.status)}',
+          message: [s.name, L.status(s.status), if (mainFolder) L.mainBadge].join(' · '),
           waitDuration: const Duration(milliseconds: 500),
           child: row,
         ),

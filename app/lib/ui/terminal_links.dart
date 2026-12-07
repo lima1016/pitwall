@@ -54,13 +54,9 @@ enum TerminalPathKind { file, directory }
 
 typedef TerminalPath = ({String path, TerminalPathKind kind});
 
-/// [candidate]를 실제로 있는 경로로 푼다. 드라이브 절대 경로가 아니면 [workspace] 기준 상대 경로로 본다.
-/// UNC·`/`·`\`·`~`로 시작하면, 너무 길면, 없으면 null.
-TerminalPath? resolveTerminalPath(
-  String candidate,
-  String? workspace, {
-  FileSystemEntityType Function(String path)? typeOf,
-}) {
+/// [candidate]를 절대 경로로 바꾼다(디스크는 보지 않는다). 드라이브 절대 경로가 아니면 [workspace] 기준 상대 경로로 본다.
+/// UNC·`/`·`\`·`~`로 시작하면, 너무 길면 null.
+String? terminalAbsolutePath(String candidate, String? workspace) {
   if (candidate.isEmpty || candidate.length > _maxLength) return null;
   final String joined;
   if (_drive.hasMatch(candidate)) {
@@ -71,14 +67,73 @@ TerminalPath? resolveTerminalPath(
     if (workspace == null || workspace.isEmpty || !_drive.hasMatch(workspace)) return null;
     joined = '$workspace\\$candidate';
   }
-  final path = _normalize(joined);
-  if (path == null) return null;
-  final type = (typeOf ?? terminalPathType)(path);
-  return switch (type) {
-    FileSystemEntityType.file => (path: path, kind: TerminalPathKind.file),
-    FileSystemEntityType.directory => (path: path, kind: TerminalPathKind.directory),
-    _ => null,
-  };
+  return _normalize(joined);
+}
+
+/// 파일·폴더면 [TerminalPath], 아니면(없음 포함) null.
+TerminalPath? terminalPathOf(String path, FileSystemEntityType type) => switch (type) {
+  FileSystemEntityType.file => (path: path, kind: TerminalPathKind.file),
+  FileSystemEntityType.directory => (path: path, kind: TerminalPathKind.directory),
+  _ => null,
+};
+
+/// [terminalAbsolutePath]로 바꾸고 [typeOf]로 있는지 본다. 없으면 null.
+TerminalPath? resolveTerminalPath(
+  String candidate,
+  String? workspace, {
+  required FileSystemEntityType Function(String path) typeOf,
+}) {
+  final path = terminalAbsolutePath(candidate, workspace);
+  return path == null ? null : terminalPathOf(path, typeOf(path));
+}
+
+/// 경로 종류를 [terminalPathType]으로 비동기로 보고 [ttl] 동안 기억한다(없음도). Ctrl을 누른 채 마우스를 움직일
+/// 때마다 디스크를 보면 네트워크 드라이브에서 UI가 멈춘다. 같은 경로를 동시에 물으면 한 번만 본다.
+class TerminalPathCache {
+  TerminalPathCache({
+    this.ttl = const Duration(seconds: 3),
+    DateTime Function()? now,
+    this.typeOf,
+  }) : _now = now ?? DateTime.now;
+
+  final Duration ttl;
+  final DateTime Function() _now;
+
+  /// 없으면 [terminalPathType].
+  final Future<FileSystemEntityType> Function(String path)? typeOf;
+
+  /// 이만큼 차면 비운다(기억은 잠깐이다).
+  static const maxEntries = 256;
+  final _known = <String, ({FileSystemEntityType type, DateTime at})>{};
+  final _pending = <String, Future<FileSystemEntityType>>{};
+
+  /// 기억해 둔 종류. 모르거나 [ttl]이 지났으면 null.
+  FileSystemEntityType? known(String path) {
+    final k = _known[path];
+    if (k == null) return null;
+    if (_now().difference(k.at) > ttl) {
+      _known.remove(path);
+      return null;
+    }
+    return k.type;
+  }
+
+  /// 종류를 본다. 실패하면 없음.
+  Future<FileSystemEntityType> lookup(String path) {
+    if (known(path) case final t?) return Future.value(t);
+    return _pending[path] ??= () async {
+      FileSystemEntityType t;
+      try {
+        t = await (typeOf ?? terminalPathType)(path);
+      } catch (_) {
+        t = FileSystemEntityType.notFound;
+      }
+      _pending.remove(path);
+      if (_known.length >= maxEntries) _known.clear();
+      _known[path] = (type: t, at: _now());
+      return t;
+    }();
+  }
 }
 
 /// `C:\a\.\b\..\c` → `C:\a\c`. 구분자는 `\`. 드라이브 위로 올라가면 null.
@@ -102,8 +157,8 @@ String? _normalize(String path) {
 List<String> explorerArgs(TerminalPath target) =>
     target.kind == TerminalPathKind.directory ? [target.path] : ['/select,', target.path];
 
-/// 터미널이 경로가 있는지 볼 때 쓰는 함수. 테스트에서 바꿔 끼운다.
-FileSystemEntityType Function(String path) terminalPathType = FileSystemEntity.typeSync;
+/// 터미널이 경로가 있는지 볼 때 쓰는 함수. UI를 막지 않게 비동기다. 테스트에서 바꿔 끼운다.
+Future<FileSystemEntityType> Function(String path) terminalPathType = FileSystemEntity.type;
 
 /// 탐색기를 띄우는 한 곳. 테스트에서 바꿔 끼운다. Windows가 아니면 아무 일 없음.
 void Function(List<String> args) explorerLauncher = _launchExplorer;

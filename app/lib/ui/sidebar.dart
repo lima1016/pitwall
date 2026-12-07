@@ -26,6 +26,7 @@ import '../state/session_groups.dart';
 import '../state/sidebar_tree.dart';
 import '../theme/project_color.dart';
 import '../theme/tokens.dart';
+import '../update/update_controller.dart';
 import 'add_project_dialog.dart';
 import 'common.dart';
 import 'dialog_kit.dart';
@@ -35,11 +36,10 @@ import 'jira/jira_common.dart' show JiraMark;
 import 'jira_view.dart' show JiraScreenNav, UnreadBadge;
 import 'new_session_dialog.dart';
 import 'session_rename_dialog.dart';
-import 'sidebar_resume.dart';
 import 'sidebar_tree.dart';
 import 'slop_draggable.dart';
 import 'stop_confirm.dart';
-import 'top_bar.dart' show SidebarSessionCounts;
+import 'top_bar.dart' show SettingsButton, SidebarSessionCounts;
 
 class Sidebar extends StatefulWidget {
   const Sidebar({
@@ -51,8 +51,12 @@ class Sidebar extends StatefulWidget {
     this.jira,
     this.header,
     this.onOpenSettings,
+    this.update,
   });
   final BoardController controller;
+
+  /// 업데이트를 기다리면 아래 줄 ⚙에 점 (#273 U2).
+  final UpdateController? update;
 
   /// 아래 줄 펫 버튼 오른쪽 설정 버튼(2026-12-05, 맨 위 로고 옆에서 옮김). null이면 숨긴다.
   final VoidCallback? onOpenSettings;
@@ -176,28 +180,12 @@ class _SidebarState extends State<Sidebar> {
   // 인박스 경과 시간은 줄마다 `AgoText`가 자기 경계에 맞춰 스스로 다시 그린다.
   // 사이드바 전체를 1초마다 다시 빌드하지 않는다 (DESIGN.md M6.7).
 
-  /// "이어서 하기"를 편 프로젝트 (M6.3). 저장하지 않는다.
-  final _resumeOpen = <String>{};
-
   /// 접은 세션 그룹 `프로젝트 id/그룹 id`. 저장하지 않는다(기본 펼침).
   final _groupClosed = <String>{};
 
   /// 줄 안 입력칸으로 이름을 받는 중인 그룹. [groupId]가 null이면
   /// 새 그룹(그룹들 맨 아래 입력칸 줄), [move]는 만든 뒤 넣을 세션. 저장하지 않는다.
   ({String projectId, String? groupId, Session? move})? _editing;
-
-  /// 처음 받은 이어서 할 세션 목록이면 그 프로젝트와 "이어서 하기"를 한 번 펼친다. 빌드 뒤에 바꾼다.
-  void _consumeResumeAutoExpand(SidebarTree tree) {
-    final ids = controller.takeResumeAutoExpand();
-    if (ids.isEmpty) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      setState(() => _resumeOpen.addAll(ids));
-      for (final id in ids) {
-        tree.expand(id);
-      }
-    });
-  }
 
   DateTime _now() => (widget.now ?? DateTime.now)();
 
@@ -253,7 +241,6 @@ class _SidebarState extends State<Sidebar> {
     final openKeys = layout == null ? const <String>{} : {...layout.visibleKeys};
     final inbox = inboxSessions(board.sessions);
     final now = _now();
-    _consumeResumeAutoExpand(tree);
 
     Widget item(String key, String name, BoardFilter f, {IconData? icon}) {
       final counts = board.counts(f);
@@ -343,17 +330,6 @@ class _SidebarState extends State<Sidebar> {
         children: [
           if (board.hasUnclassified)
             item('unclassified', L.projectsUnclassified, const UnclassifiedFilter(), icon: Icons.inbox_outlined),
-          if (error != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(S.s2, S.s2, 0, 0),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(child: InlineError(error)),
-                  PwIconButton(icon: Icons.close, tooltip: L.errorClose, onPressed: controller.clearSidebarError),
-                ],
-              ),
-            ),
           // "나를 기다리는 세션" 인박스: 2026-12-02부터 프로젝트 목록 아래 (8.1 "사이드바 개편"). 대기가 없으면 섹션째 없다.
           if (inbox.isNotEmpty) ...[
             _SectionHeader(
@@ -375,7 +351,7 @@ class _SidebarState extends State<Sidebar> {
           ],
         ],
       ),
-    ]);
+    ], top: error == null ? null : _SidebarError(error: error, onClose: controller.clearSidebarError));
   }
 
   /// 프로젝트 줄 + 펼쳤으면 그 세션 줄들.
@@ -425,15 +401,7 @@ class _SidebarState extends State<Sidebar> {
         ],
       ),
       // 대기는 점 대신 줄 오른쪽 배지로 (8.1 "사이드바 개편").
-      dots: [
-        for (final d in dots)
-          if (!(d.kind.status?.isWaiting ?? false)) d,
-      ],
-      waitingBadge: true,
-      waitingLabel: [
-        for (final d in dots)
-          if (d.kind.status?.isWaiting ?? false) '${d.kind.label}: ${d.count}',
-      ].join(', '),
+      // 상태 점·대기 배지는 두지 않는다: 왼쪽 아래 합계 줄과 세션 줄이 같은 것을 보인다. 개수는 툴팁에.
       tooltip: dotsTitle(dots),
       onTap: () {
         tree.expand(pr.id);
@@ -478,33 +446,9 @@ class _SidebarState extends State<Sidebar> {
     );
     if (!expanded) return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [row]);
     final list = projectSessions(board.sessions, pr.id);
-    // 이어서 할 세션 (M6.3): 세션 줄들 아래 "이어서 하기 N", 펴면 그 줄들.
-    final resumable = controller.resumableFor(pr.id);
-    final resumeOpen = _resumeOpen.contains(pr.id);
-    final resume = [
-      if (resumable.isNotEmpty)
-        ResumeGroupHeader(
-          key: ValueKey('resume-head-${pr.id}'),
-          count: resumable.length,
-          open: resumeOpen,
-          guideColor: guide,
-          onToggle: () => setState(() => resumeOpen ? _resumeOpen.remove(pr.id) : _resumeOpen.add(pr.id)),
-        ),
-      if (resumeOpen)
-        for (final r in resumable)
-          ResumeRow(
-            key: ValueKey('resume-${r.sessionId}'),
-            item: r,
-            now: now,
-            busy: controller.isResuming(r.sessionId),
-            onResume: () => controller.resumeSession(r),
-            onForget: () => controller.forgetResumable(r),
-            guideColor: guide,
-          ),
-    ];
     final editing = _editing?.projectId == pr.id ? _editing : null;
     // 세션이 없으면 줄만 (M6.0: "세션 없음 · ▶ 시작" 줄은 없앴다. 줄의 [▶]로 시작한다).
-    if (list.isEmpty && resume.isEmpty && pr.groups.isEmpty && editing == null) {
+    if (list.isEmpty && pr.groups.isEmpty && editing == null) {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [row]);
     }
     // 끝난 세션은 "끝난 N개" 줄 하나로 접는다(펼치면 보인다). 지금 보거나 칸에 열린 끝난 세션은 접혀도 보인다.
@@ -653,7 +597,6 @@ class _SidebarState extends State<Sidebar> {
             guideColor: guide,
             onPressed: () => setState(() => showFinished ? _endedOpen.remove(pr.id) : _endedOpen.add(pr.id)),
           ),
-        ...resume,
         const SizedBox(height: S.s1),
       ],
     );
@@ -666,12 +609,14 @@ class _SidebarState extends State<Sidebar> {
   }
 
   /// 사이드바 틀: 스크롤되는 목록(sliver들, [body]가 있으면 그것) + 아래쪽 연결 상태 줄.
-  Widget _frame(BuildContext context, List<Widget> slivers, {Widget? body}) {
+  /// [top]: 스크롤 목록 위에 고정하는 줄 (사이드바 오류). 목록이 길거나 펫이 아래를 가려도 보인다.
+  Widget _frame(BuildContext context, List<Widget> slivers, {Widget? body, Widget? top}) {
     final p = context.pal;
     return Container(
       width: Sidebar.width,
       decoration: BoxDecoration(
-        color: p.panel,
+        // 바탕 층이 있는 테마는 창 맨 아래 층(ThemeArt)이 panel을 칠한다: 그림·풍경이 사이드바 위에 보인다.
+        color: p.sidebarFill,
         border: Border(right: BorderSide(color: p.line)),
       ),
       child: Column(
@@ -679,6 +624,7 @@ class _SidebarState extends State<Sidebar> {
         children: [
           // 상단 바가 없다: 로고는 사이드바 머리, 세션 수 줄은 맨 아래에 있다 (2026-12-05).
           ?widget.header,
+          ?top,
           Expanded(
             child: body ?? CustomScrollView(
               key: _listKey,
@@ -714,13 +660,7 @@ class _SidebarState extends State<Sidebar> {
                   ),
                   // 패널은 사이드바 오른쪽 바깥에 띄운다. 사이드바 아래의 펫을 가리지 않게.
                   const PetQuickButton(besideX: Sidebar.width),
-                  if (widget.onOpenSettings case final open?)
-                    PwIconButton(
-                      key: const ValueKey('topbar-settings'),
-                      icon: Icons.settings_outlined,
-                      tooltip: L.settingsTitle,
-                      onPressed: open,
-                    ),
+                  if (widget.onOpenSettings case final open?) SettingsButton(update: widget.update, onPressed: open),
                 ],
               ),
             ),
@@ -990,13 +930,10 @@ class _ProjectRow extends StatefulWidget {
     this.icon,
     this.leading,
     this.emphasized = false,
-    this.dots = const [],
     this.tooltip,
     this.onQuickStart,
     this.quickStarting = false,
     this.menu,
-    this.waitingBadge = false,
-    this.waitingLabel = '',
   });
 
   final String id;
@@ -1012,7 +949,6 @@ class _ProjectRow extends StatefulWidget {
   final int waiting;
   final bool selected;
   final VoidCallback onTap;
-  final List<StatusDot> dots;
   final String? tooltip;
 
   /// 있으면 호버/포커스 때 [▶]와 [⋯]를 보인다 (개별 프로젝트 줄만).
@@ -1020,11 +956,6 @@ class _ProjectRow extends StatefulWidget {
   final bool quickStarting;
   final List<_MenuEntry>? menu;
 
-  /// 대기 세션이 있으면 줄 오른쪽에 대기 수 배지 (개별 프로젝트 줄).
-  final bool waitingBadge;
-
-  /// 대기 배지의 접근성 라벨 (종류별 "승인 대기: N, 입력 대기: N"). 숫자만 읽히지 않게.
-  final String waitingLabel;
 
   @override
   State<_ProjectRow> createState() => _ProjectRowState();
@@ -1064,38 +995,19 @@ class _ProjectRowState extends State<_ProjectRow> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: F.text(
-                size: widget.waitingBadge ? 13.5 : 13,
+                size: widget.menu != null ? 13.5 : 13,
                 weight: widget.selected || widget.emphasized ? 590 : 400,
                 color: widget.selected || widget.emphasized ? p.fg : p.fg2,
               ),
             ),
           ),
-          // M6.0: 상태 점만 (개수 숫자·살아 있는 수 배지·대기 배지 없음, 개수는 툴팁과 접근성 라벨).
-          // "전체 세션"·"미분류"는 점 대신 살아 있는 수를 흐리게, 0이면 그리지 않는다.
+          // 프로젝트 줄은 오른쪽에 아무것도 없다(개수는 툴팁과 접근성 라벨, 2026-12-07).
+          // "전체 세션"·"미분류"는 살아 있는 수를 흐리게, 0이면 그리지 않는다.
           AnimatedOpacity(
             key: ValueKey('dots-${widget.id}'),
             opacity: active ? 0 : 1,
             duration: const Duration(milliseconds: 120),
-            child: widget.dots.isNotEmpty || (widget.waitingBadge && widget.waiting > 0)
-                ? Padding(
-                    padding: const EdgeInsets.only(right: 2),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (widget.dots.isNotEmpty) _Dots(projectId: widget.id, dots: widget.dots),
-                        if (widget.waitingBadge && widget.waiting > 0) ...[
-                          if (widget.dots.isNotEmpty) const SizedBox(width: 6),
-                          Semantics(
-                            key: ValueKey('waiting-${widget.id}'),
-                            label: widget.waitingLabel,
-                            excludeSemantics: true,
-                            child: _WaitingBadge(count: widget.waiting),
-                          ),
-                        ],
-                      ],
-                    ),
-                  )
-                : widget.menu == null && widget.live > 0
+            child: widget.menu == null && widget.live > 0
                 ? Text(
                     '${widget.live}',
                     style: F
@@ -1274,69 +1186,9 @@ class _RowIconButton extends StatelessWidget {
   }
 }
 
-/// 대기 수 배지: 옅은 `hotBg` 바탕에 `hot` 글자 (목업 A의 옅은 색).
-class _WaitingBadge extends StatelessWidget {
-  const _WaitingBadge({required this.count});
-  final int count;
 
-  @override
-  Widget build(BuildContext context) {
-    final p = context.pal;
-    return Container(
-      constraints: const BoxConstraints(minWidth: 18),
-      height: 18,
-      padding: const EdgeInsets.symmetric(horizontal: 5),
-      alignment: Alignment.center,
-      decoration: BoxDecoration(color: p.hotBg, borderRadius: BorderRadius.circular(R.pill)),
-      child: Text(
-        '$count',
-        style: F
-            .text(size: 10.5, weight: 590, color: p.hot)
-            .copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
-      ),
-    );
-  }
-}
-
-/// 상태 종류별 점 하나씩 (M6.0: 숫자 없음). 대기 점은 옅은 hot 고리. 개수는 접근성 라벨(과 줄 툴팁)에 남는다.
-class _Dots extends StatelessWidget {
-  const _Dots({required this.projectId, required this.dots});
-  final String projectId;
-  final List<StatusDot> dots;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.pal;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (var i = 0; i < dots.length; i++) ...[
-          if (i > 0) const SizedBox(width: 4),
-          Semantics(
-            key: ValueKey('dot-$projectId-${dots[i].kind.name}'),
-            label: '${dots[i].kind.label}: ${dots[i].count}',
-            excludeSemantics: true,
-            child: Container(
-              width: 6,
-              height: 6,
-              margin: const EdgeInsets.symmetric(horizontal: 1),
-              decoration: BoxDecoration(
-                color: dots[i].kind == DotKind.done ? p.ok : p.status(dots[i].kind.status!),
-                shape: BoxShape.circle,
-                boxShadow: dots[i].kind.status?.isWaiting ?? false
-                    ? [BoxShadow(color: p.hotBg, spreadRadius: 3)]
-                    : null,
-              ),
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-}
-
-/// 사이드바 아래 한 줄. 연결돼 있으면 Claude 플랜 사용량(`5시간 42% · 주간 18%`, 받은 창만, 없으면 빈 줄),
-/// 연결 중·끊김·서버 없음이면 점 + 문구(색만으로 구분하지 않게). 사용량에 마우스를 올리면 초기화 시각.
+/// 사이드바 아래 한 줄. 연결돼 있으면 [open](없으면 빈 줄),
+/// 연결 중·끊김·서버 없음이면 점 + 문구(색만으로 구분하지 않게).
 /// 연결됐는데 hook이 없거나 낡았으면([hooks]) 같은 줄 오른쪽 끝에 작은 아이콘(누르면 [onConnectHooks],
 /// 보드 연결 카드와 같은 미리 보기 흐름).
 class ConnectionIndicator extends StatelessWidget {
@@ -1522,4 +1374,25 @@ class _GroupableSessionRow extends StatelessWidget {
       child: row,
     );
   }
+}
+
+/// 사이드바 오류 한 줄(바로 시작·이어서 하기·등록 해제 실패). 스크롤 목록 위에 고정, [×]로 닫는다.
+class _SidebarError extends StatelessWidget {
+  const _SidebarError({required this.error, required this.onClose});
+  final String error;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    key: const ValueKey('sidebar-error'),
+    padding: const EdgeInsets.fromLTRB(S.s2, S.s2, 0, S.s2),
+    decoration: BoxDecoration(border: Border(bottom: BorderSide(color: context.pal.line))),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(child: InlineError(error)),
+        PwIconButton(icon: Icons.close, tooltip: L.errorClose, onPressed: onClose),
+      ],
+    ),
+  );
 }

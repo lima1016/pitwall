@@ -104,15 +104,32 @@ pub fn pitwall_home() -> PathBuf {
 
 /// Claude Code 사용자 폴더. `CLAUDE_CONFIG_DIR`가 있고 비어 있지 않으면 그 폴더, 아니면 `~/.claude`.
 pub fn claude_home() -> Option<PathBuf> {
-    match std::env::var_os("CLAUDE_CONFIG_DIR") {
-        Some(dir) if !dir.is_empty() => Some(PathBuf::from(dir)),
-        _ => home_dir().map(|h| h.join(".claude")),
+    claude_home_from(std::env::var_os("CLAUDE_CONFIG_DIR"), home_dir())
+}
+
+/// [`claude_home`] 계산 (환경을 직접 읽지 않는 순수 함수).
+pub fn claude_home_from(
+    config_dir: Option<std::ffi::OsString>,
+    home: Option<PathBuf>,
+) -> Option<PathBuf> {
+    match config_dir.filter(|d| !d.is_empty()) {
+        Some(dir) => Some(PathBuf::from(dir)),
+        None => home.map(|h| h.join(".claude")),
     }
 }
 
-/// Claude Code 사용자 전역 설정 파일 위치.
+/// Claude Code 사용자 전역 설정 파일 위치: [`claude_home`] 아래 `settings.json`.
+/// `CLAUDE_CONFIG_DIR`를 쓰면 Claude Code는 `~/.claude/settings.json`이 아니라 그 폴더의 것을 읽는다.
 pub fn claude_user_settings() -> Option<PathBuf> {
-    home_dir().map(|h| h.join(".claude").join("settings.json"))
+    claude_user_settings_from(std::env::var_os("CLAUDE_CONFIG_DIR"), home_dir())
+}
+
+/// [`claude_user_settings`] 계산 (환경을 직접 읽지 않는 순수 함수).
+pub fn claude_user_settings_from(
+    config_dir: Option<std::ffi::OsString>,
+    home: Option<PathBuf>,
+) -> Option<PathBuf> {
+    claude_home_from(config_dir, home).map(|h| h.join("settings.json"))
 }
 
 /// 표시용 이름: 경로의 마지막 조각.
@@ -129,10 +146,7 @@ pub fn projects_dir_from(
     config_dir: Option<std::ffi::OsString>,
     home: Option<PathBuf>,
 ) -> Option<PathBuf> {
-    match config_dir.filter(|d| !d.is_empty()) {
-        Some(dir) => Some(PathBuf::from(dir).join("projects")),
-        None => home.map(|h| h.join(".claude").join("projects")),
-    }
+    claude_home_from(config_dir, home).map(|h| h.join("projects"))
 }
 
 /// 이 PC의 트랜스크립트 홈: `CLAUDE_CONFIG_DIR/projects` 또는 `~/.claude/projects`.
@@ -159,39 +173,58 @@ fn is_reparse_point(_md: &std::fs::Metadata) -> bool {
     false
 }
 
-/// `dir` 아래(자신 제외)에 링크·재분석 지점이 하나라도 있는지. 링크를 따라가지 않고 찾으면 바로
-/// 멈춘다. 다 훑지 못하면(읽을 수 없는 폴더·항목) 있다고 보고 `true`.
-pub fn contains_link(dir: &Path) -> bool {
-    contains_link_within(dir, usize::MAX)
+/// [`find_link`]가 멈춘 곳. 어느 쪽이든 폴더를 지우면 안 된다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkHit {
+    /// 링크·재분석 지점 자체.
+    Link(PathBuf),
+    /// 읽지 못해 안을 확인하지 못한 폴더·항목.
+    Unreadable(PathBuf),
+    /// 정한 항목 수를 넘겨 다 훑지 못했다.
+    TooMany,
 }
 
-/// [`contains_link`]와 같되 항목을 `budget`개까지만 본다. 넘으면 다 훑지 못한 것으로 보고 `true`
-/// (목록을 그릴 때 `node_modules` 같은 큰 폴더를 끝까지 훑지 않게, 판단은 막는 쪽으로).
-pub fn contains_link_within(dir: &Path, budget: usize) -> bool {
-    let mut left = budget;
+/// `dir` 아래(자신 제외)에서 처음 만난 링크·재분석 지점을 찾는다. 링크를 따라가지 않고 찾으면 바로
+/// 멈춘다. 다 훑지 못하면(읽을 수 없는 폴더·항목) 그곳을 [`LinkHit::Unreadable`]로 돌려준다.
+pub fn find_link(dir: &Path) -> Option<LinkHit> {
+    let mut left = usize::MAX;
     link_walk(dir, &mut left)
 }
 
-fn link_walk(dir: &Path, left: &mut usize) -> bool {
+/// [`find_link`]와 같되 항목을 `budget`개까지만 본다. 넘으면 다 훑지 못한 것으로 보고 `true`
+/// (목록을 그릴 때 `node_modules` 같은 큰 폴더를 끝까지 훑지 않게, 판단은 막는 쪽으로).
+pub fn contains_link_within(dir: &Path, budget: usize) -> bool {
+    let mut left = budget;
+    link_walk(dir, &mut left).is_some()
+}
+
+fn link_walk(dir: &Path, left: &mut usize) -> Option<LinkHit> {
+    let unreadable = || Some(LinkHit::Unreadable(dir.to_path_buf()));
     let Ok(entries) = std::fs::read_dir(dir) else {
-        return true;
+        return unreadable();
     };
     for entry in entries {
         let Some(rest) = left.checked_sub(1) else {
-            return true;
+            return Some(LinkHit::TooMany);
         };
         *left = rest;
         let Ok(entry) = entry else {
-            return true;
+            return unreadable();
         };
+        let path = entry.path();
         let Ok(md) = entry.metadata() else {
-            return true;
+            return Some(LinkHit::Unreadable(path));
         };
-        if is_link(&md) || (md.is_dir() && link_walk(&entry.path(), left)) {
-            return true;
+        if is_link(&md) {
+            return Some(LinkHit::Link(path));
+        }
+        if md.is_dir()
+            && let Some(hit) = link_walk(&path, left)
+        {
+            return Some(hit);
         }
     }
-    false
+    None
 }
 
 /// 테스트용 링크: unix는 심볼릭 링크, Windows는 정션(`mklink /J`, 권한 필요 없음).
@@ -226,7 +259,7 @@ mod tests {
         for i in 0..10 {
             std::fs::write(deep.join(format!("f{i}.js")), "x").unwrap();
         }
-        assert!(!contains_link(dir.path()));
+        assert_eq!(find_link(dir.path()), None);
         assert!(!contains_link_within(dir.path(), 12));
         assert!(
             contains_link_within(dir.path(), 11),
@@ -234,8 +267,17 @@ mod tests {
         );
 
         let outside = tempfile::tempdir().unwrap();
-        make_link(outside.path(), &dir.path().join("node_modules").join("dep"));
+        let link = dir.path().join("node_modules").join("dep");
+        make_link(outside.path(), &link);
         assert!(contains_link_within(dir.path(), 1000));
+        assert_eq!(find_link(dir.path()), Some(LinkHit::Link(link)));
+    }
+
+    /// 읽지 못한 폴더는 링크와 구별해 알려 준다(막는 것은 같다).
+    #[test]
+    fn unreadable_dir_is_reported_apart_from_links() {
+        let gone = tempfile::tempdir().unwrap().path().join("missing");
+        assert_eq!(find_link(&gone), Some(LinkHit::Unreadable(gone.clone())));
     }
 
     #[test]
@@ -348,5 +390,33 @@ mod tests {
             Some(PathBuf::from("/home/u").join(".claude").join("projects"))
         );
         assert_eq!(projects_dir_from(None, None), None);
+    }
+
+    /// 사용자 설정 파일은 `CLAUDE_CONFIG_DIR`가 있으면 그 폴더, 없으면 `~/.claude` 아래 `settings.json`.
+    #[test]
+    fn claude_home_prefers_config_dir_env() {
+        assert_eq!(
+            claude_home_from(Some("/cfg".into()), Some("/home/u".into())),
+            Some(PathBuf::from("/cfg"))
+        );
+        assert_eq!(
+            claude_home_from(Some("".into()), Some("/home/u".into())),
+            Some(PathBuf::from("/home/u").join(".claude"))
+        );
+        assert_eq!(claude_home_from(None, None), None);
+        // hook을 Claude Code가 읽지 않는 `~/.claude/settings.json`에 넣지 않는다.
+        assert_eq!(
+            claude_user_settings_from(Some("/cfg".into()), Some("/home/u".into())),
+            Some(PathBuf::from("/cfg").join("settings.json"))
+        );
+        assert_eq!(
+            claude_user_settings_from(None, Some("/home/u".into())),
+            Some(
+                PathBuf::from("/home/u")
+                    .join(".claude")
+                    .join("settings.json")
+            )
+        );
+        assert_eq!(claude_user_settings_from(None, None), None);
     }
 }

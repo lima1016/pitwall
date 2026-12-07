@@ -36,7 +36,7 @@ void main() {
     test('켠 칩을 AND로 붙이고 정렬은 맨 뒤에 둔다', () {
       final base = buildJql(JiraBase.assigned, JiraChips.none);
       expect(withQuick(base, {JiraQuick.unassigned, JiraQuick.overdue}),
-          'assignee = currentUser() AND statusCategory != Done AND duedate < now() AND statusCategory != Done '
+          'assignee = currentUser() AND duedate < now() AND statusCategory != Done '
           'AND assignee is EMPTY ORDER BY updated DESC');
     });
 

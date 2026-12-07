@@ -3,6 +3,7 @@
 
 import '../api/accounts_types.dart';
 import '../api/maintenance.dart';
+import '../api/project_types.dart' show CleanBlock;
 import '../api/types.dart';
 import 'strings.dart';
 
@@ -97,8 +98,6 @@ class KoStrings extends Strings {
   final answerInIde = 'IDE 터미널에서 답하세요.';
   @override
   final answerInTerminal = '세션을 열어 터미널에서 답하세요.';
-  @override
-  final terminalKeysHint = '줄바꿈 Shift+Enter · 복사 Ctrl+Shift+C · 붙여넣기 Ctrl+V · 이미지 Alt+V · Ctrl+C는 claude 중단 키';
 
   // 크게 보기 이동과 제자리 분할
   @override
@@ -258,6 +257,8 @@ class KoStrings extends Strings {
   @override
   final rpSessionDeleteObserved = '터미널에서 직접 띄운 세션은 끝난 뒤에 지울 수 있습니다';
   @override
+  String rpCleanupIgnored(List<String> files) => 'git이 무시하는 파일도 지워집니다.\n\n${files.join('\n')}';
+  @override
   String rpCleanupConfirm(String path) => '$path 폴더를 지웁니다(git worktree remove). 합쳐진 브랜치면 브랜치도 지우고, 아니면 브랜치는 남깁니다.';
   @override
   String rpCleaned(String branch) => 'worktree와 $branch 브랜치를 지웠습니다.';
@@ -269,6 +270,29 @@ class KoStrings extends Strings {
   final rpCleanable = '정리 가능';
   @override
   final rpCleanableTip = '합쳐졌거나 새 커밋이 없고, 바뀐 파일과 도는 세션이 없습니다. 지워도 잃는 것이 없습니다.';
+  @override
+  final rpArchived = '보관됨';
+  @override
+  final rpArchivedTip = 'worktree를 지웠지만 합치지 않아 남은 브랜치. 되살리면 같은 자리에 다시 만듭니다.';
+  @override
+  final rpRestore = '되살리기';
+  @override
+  String rpRestored(String branch) => '$branch 되살림';
+  @override
+  final rpNothingToClean = '정리할 worktree 없음';
+  @override
+  String rpBlocked(CleanBlock why) => switch (why) {
+    CleanBlock.session => '세션 실행 중',
+    CleanBlock.locked => '잠김',
+    CleanBlock.base => '기준 브랜치',
+    CleanBlock.detached => '브랜치 없음',
+    CleanBlock.notMerged => '합치지 않은 커밋',
+    CleanBlock.missing => '폴더 없음',
+    CleanBlock.noCommits => '커밋 없음',
+    CleanBlock.changes => '커밋 안 한 변경',
+    CleanBlock.link => '링크 있음',
+    CleanBlock.ignored => '무시된 파일 있음',
+  };
   @override
   final rpCleanupAll = '모두 정리';
   @override
@@ -286,13 +310,15 @@ class KoStrings extends Strings {
   @override
   final cleanupOfferAction = '지우기';
   @override
+  final noticeLater = '나중에';
+  @override
+  final updateDownload = '받기';
+  @override
   final cleanupOfferDone = 'worktree를 정리했습니다.';
   @override
   String cleanupOfferFailed(String m) => '정리하지 못했습니다: $m';
   @override
-  String artifactCopied(String file, String dir) => '$file → 메인 $dir';
-  @override
-  String artifactCopyFailed(String file, String m) => '$file을 메인으로 복사하지 못했습니다: $m';
+  final worktreeLocked = '잠긴 worktree';
   @override
   String rpCleanedSome(int done, int failed, String firstError) =>
       'worktree $done개를 정리했고 $failed개는 못 했습니다: $firstError';
@@ -364,6 +390,14 @@ class KoStrings extends Strings {
   final themeDark = '다크';
   @override
   final themeSystem = '시스템';
+  @override
+  final paletteLabel = '스타일';
+  @override
+  final paletteBasic = '기본';
+  @override
+  final paletteMugunghwa = '무궁화';
+  @override
+  final paletteForest = '숲';
 
   // 언어
   @override
@@ -418,6 +452,10 @@ class KoStrings extends Strings {
   @override
   final notifyDone = '작업을 마쳤습니다';
   @override
+  final trayMute = '알림 끄기';
+  @override
+  final trayQuit = '종료';
+  @override
   String notifyMany(int n) => '세션 $n개를 확인하세요';
   @override
   String notifyMore(int n) => '외 $n개';
@@ -456,11 +494,13 @@ class KoStrings extends Strings {
   @override
   String adoptFailed(String error) => '가져오지 못했습니다: $error';
   @override
-  final resumeGroup = '이어서 하기';
-  @override
   final resumeAction = '이어서';
   @override
   final resumeForgetTip = '목록에서 지우기 — git·폴더는 그대로';
+  @override
+  final resumeForget = '지우기';
+  @override
+  final historyInterrupted = '끊김';
 
   @override
   final addTitle = '프로젝트 추가';
@@ -513,6 +553,8 @@ class KoStrings extends Strings {
   final newBase = '기준';
   @override
   final newBaseDefault = '기본 브랜치';
+  @override
+  String newLastFetch(String ago) => '마지막 fetch $ago';
   @override
   final newBranchSpaces = '브랜치 이름에는 공백을 넣을 수 없습니다.';
   @override
@@ -820,13 +862,9 @@ class KoStrings extends Strings {
   @override
   final petSlotBase = '기본';
   @override
-  final petSlotIdle = '쉬는 중';
-  @override
   final petSlotWorking = '작업 중';
   @override
   final petSlotWaiting = '대기';
-  @override
-  final petSlotDone = '완료';
   @override
   final petSlotImport = '가져오기…';
   @override
@@ -930,7 +968,6 @@ class KoStrings extends Strings {
   @override
   final accGhHostError = '로그인이 만료됐습니다';
   @override
-  final accGitlabHint = '회사 GitLab도 됩니다. 주소와 개인 액세스 토큰으로 연결합니다.';
   @override
   final accJiraHint = 'Jira Cloud와 회사 Jira(Server/Data Center)를 연결합니다.';
   @override
@@ -958,7 +995,6 @@ class KoStrings extends Strings {
   @override
   final accDisconnectBody = '저장된 토큰도 이 PC의 자격 증명 관리자에서 지웁니다.';
   @override
-  final accAddGitlab = 'GitLab 연결';
   @override
   final accAddJira = 'Jira 연결';
   @override
@@ -980,7 +1016,6 @@ class KoStrings extends Strings {
   @override
   final accTokenWhere = '토큰 만드는 곳';
   @override
-  final accGitlabScope = '권한은 read_api면 됩니다.';
   @override
   final accJiraServerPat = 'Jira 8.14 이상의 개인 액세스 토큰(PAT)을 씁니다.';
   @override
@@ -1200,8 +1235,6 @@ class KoStrings extends Strings {
   @override
   final jiraOpenBrowser = '브라우저로 열기';
   @override
-  final jiraPropStatus = '상태';
-  @override
   final jiraPropAssignee = '담당자';
   @override
   final jiraPropReporter = '보고자';
@@ -1406,6 +1439,20 @@ class KoStrings extends Strings {
   @override
   final diagHint = '숫자만 모으고 파일은 남기지 않음';
   @override
+  final diagNoticeTest = '알림 말풍선 시험';
+  @override
+  final diagNoticeTestHint = '가짜 알림 3개, 아무것도 지우지 않음';
+  @override
+  final diagNoticeTestSend = '보내기';
+  @override
+  final diagBeat = '움직임';
+  @override
+  final diagBeatHint = '펫·로딩 표시 멈춤, 비교 측정용';
+  @override
+  final diagBeatStop = '끄기';
+  @override
+  final diagBeatStart = '켜기';
+  @override
   final diagStart = '시작';
   @override
   final diagStop = '끝내기';
@@ -1413,6 +1460,16 @@ class KoStrings extends Strings {
   final diagSummaryTitle = '진단 요약';
   @override
   final diagCopy = '복사';
+  @override
+  final diagTrace = '터미널 출력';
+  @override
+  final diagTraceHint = '켜면 기록 중 보고 있는 터미널 출력을 파일로 남김';
+  @override
+  final diagTraceStart = '켜기';
+  @override
+  final diagTraceStop = '끄기';
+  @override
+  final diagOpenFolder = '폴더 열기';
   @override
   final settingsGroupNotify = '알림 받을 상황';
   @override
@@ -1440,8 +1497,6 @@ class KoStrings extends Strings {
   @override
   String updatePill(String tag) => '$tag 업데이트';
   @override
-  final updatePillTip = '새 버전 내려받기';
-  @override
   final updateConfirmTitle = '업데이트';
   @override
   String updateConfirmBody(String tag) => 'pitwall을 닫고 $tag 버전으로 바꿉니다. 끝나면 pitwall이 다시 켜집니다.';
@@ -1453,8 +1508,6 @@ class KoStrings extends Strings {
   final updateReadyZip = 'zip 파일을 준비했습니다. 다시 시작하면 바뀝니다';
   @override
   final updateApply = '다시 시작해서 업데이트';
-  @override
-  final updateApplyTip = 'pitwall을 다시 시작해서 새 버전으로 바꿉니다';
   @override
   String updateDownloading(int percent) => '내려받는 중… $percent%';
   @override
@@ -1506,7 +1559,7 @@ class KoStrings extends Strings {
   @override
   String updateZipConfirmBody(String name) => 'pitwall을 닫고 $name 파일의 버전으로 바꾼 뒤 다시 켭니다.';
   @override
-  final updateZipUnverified = '확인 안 됨: 옆에 .sig·.sha256 파일이 없습니다';
+  final updateZipUnverified = '확인 안 됨: 옆에 .sig 파일이 없습니다';
   @override
   String updateDone(String tag) => '$tag 버전으로 업데이트했습니다';
   @override
@@ -1521,8 +1574,6 @@ class KoStrings extends Strings {
   String updateNotFinishedHolders(String names) => '아직 떠 있던 프로그램: $names';
   @override
   final boardAllTitle = '전체 세션';
-  @override
-  String boardSummary(int sessions, int waiting) => waiting > 0 ? '세션 $sessions개 · 대기 $waiting' : '세션 $sessions개';
   @override
   final groupWorking = '작업 중';
   @override

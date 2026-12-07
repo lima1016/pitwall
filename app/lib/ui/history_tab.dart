@@ -1,14 +1,19 @@
 // 크게 보기 오른쪽 패널의 [기록] 탭 (DESIGN.md M6.3-2, Orca "Agent Session History"식).
 //
 // pitwall 밖에서 시작한 것까지 등록된 프로젝트 안의 Claude 대화를 최근 순으로 보인다.
-// 범위: 이 worktree / 프로젝트 / 전체. 검색은 받은 목록을 앱에서 거른다(서버를 다시 부르지 않는다).
+// 범위: 지금 세션의 브랜치 / 프로젝트 / 전체. 전체를 한 번 읽고 범위·검색은 앱에서 거른다
+// (서버도 같은 파일을 훑은 뒤 거르므로 결과가 같고, 범위마다 개수를 보일 수 있다).
 // 줄을 누르면 펼쳐서 폴더·첫 프롬프트와 [이어서] · [id 복사] · [명령 복사].
 // [이어서]는 사용자가 누를 때만 서버를 부른다. 목록은 탭을 열 때, 범위를 바꿀 때, [새로고침]을 누를 때 읽는다.
+// 맨 위에는 끊긴 pitwall 세션(M6.3 `GET /api/sessions/resumable`, 예전 사이드바 "이어서 하기")을 [끊김] 표시로 둔다.
+// 기록에 같은 id가 있으면 한 줄로 합치고, [이어서]는 같은 위치 복원(`…/resumable/:id/resume`), [지우기]는 목록에서만 뺀다.
+
+import 'dart:async' show unawaited;
 
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
-import '../api/launch_types.dart' show pathKey;
+import '../api/launch_types.dart' show lastSegment, pathKey;
 import '../api/restore_types.dart';
 import '../api/types.dart';
 import '../i18n/strings.dart';
@@ -19,6 +24,22 @@ import 'common.dart';
 
 /// 기록을 볼 범위.
 enum HistoryScope { worktree, project, all }
+
+/// 한 줄: 기록 항목, 끊긴 세션, 또는 둘 다(같은 id).
+class _Row {
+  const _Row({this.entry, this.cut});
+  final HistoryEntry? entry;
+  final Resumable? cut;
+
+  String get id => cut?.sessionId ?? entry!.sessionId;
+  String get projectId => cut?.projectId ?? entry!.projectId;
+
+  /// 범위를 가르는 폴더: 끊긴 세션은 작업 위치, 기록은 대화를 시작한 폴더.
+  String get dir => cut?.workspace ?? entry!.cwd;
+  String get label => entry?.label ?? cut!.label;
+  String? get branch => cut?.branch ?? entry?.branch;
+  DateTime? get lastAt => cut?.lastAt ?? entry?.lastAt;
+}
 
 class HistoryTab extends StatefulWidget {
   const HistoryTab({
@@ -50,8 +71,8 @@ class _HistoryTabState extends State<HistoryTab> {
   bool _loading = false;
   int _gen = 0;
 
-  /// 마지막으로 읽은 요청 (범위, 프로젝트, 폴더). 같으면 다시 읽지 않는다.
-  (HistoryScope, String?, String?)? _readFor;
+  /// 한 번 읽었다. [새로고침]을 누를 때만 다시 읽는다.
+  bool _read = false;
 
   final _search = TextEditingController();
   String _query = '';
@@ -62,6 +83,9 @@ class _HistoryTabState extends State<HistoryTab> {
   /// [이어서] 중인 세션 id와 그 줄의 실패 문구.
   final _resuming = <String>{};
   final _failed = <String, String>{};
+
+  /// 마지막으로 그린 끊긴 세션 목록. 바뀔 때만 다시 그린다.
+  List<Resumable> _cuts = const [];
 
   BoardController get c => widget.controller;
 
@@ -80,47 +104,47 @@ class _HistoryTabState extends State<HistoryTab> {
   @override
   void initState() {
     super.initState();
+    _cuts = c.resumable;
+    c.addListener(_onController);
     _load();
   }
 
   @override
   void didUpdateWidget(HistoryTab old) {
     super.didUpdateWidget(old);
+    if (!identical(old.controller, widget.controller)) {
+      old.controller.removeListener(_onController);
+      widget.controller.addListener(_onController);
+      _onController();
+    }
     if (old.reload != widget.reload) {
       _load(force: true);
-    } else {
-      _load();
+      unawaited(c.reloadResumable());
     }
   }
 
   @override
   void dispose() {
+    c.removeListener(_onController);
     _search.dispose();
     super.dispose();
   }
 
-  (HistoryScope, String?, String?) _request() {
-    final scope = _scope;
-    return (
-      scope,
-      scope == HistoryScope.all ? null : widget.projectId,
-      scope == HistoryScope.worktree ? widget.session?.workspace : null,
-    );
+  void _onController() {
+    if (identical(c.resumable, _cuts)) return;
+    setState(() => _cuts = c.resumable);
   }
 
   Future<void> _load({bool force = false}) async {
-    final req = _request();
-    final same = _readFor != null && _readFor!.$1 == req.$1 && _readFor!.$2 == req.$2 &&
-        pathKey(_readFor!.$3 ?? '') == pathKey(req.$3 ?? '');
-    if (same && !force) return;
-    _readFor = req;
+    if (_read && !force) return;
+    _read = true;
     final gen = ++_gen;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final list = await c.fetchHistory(projectId: req.$2, path: req.$3);
+      final list = await c.fetchHistory();
       if (!mounted || gen != _gen) return;
       setState(() {
         _entries = list;
@@ -136,80 +160,115 @@ class _HistoryTabState extends State<HistoryTab> {
     }
   }
 
-  void _pickScope(HistoryScope s) {
-    setState(() => _picked = s);
-    _load();
-  }
-
-  List<HistoryEntry> get _shown {
-    final q = _query.trim().toLowerCase();
-    if (q.isEmpty) return _entries;
+  /// 끊긴 세션이 맨 위, 그다음 기록(같은 id는 끊긴 줄에 합친다).
+  List<_Row> get _rows {
+    final byId = {for (final e in _entries) e.sessionId: e};
+    final cutIds = {for (final r in _cuts) r.sessionId};
     return [
+      for (final r in _cuts) _Row(cut: r, entry: byId[r.sessionId]),
       for (final e in _entries)
-        if ([e.title ?? '', e.firstPrompt, e.branch ?? '', e.cwd].any((t) => t.toLowerCase().contains(q))) e,
+        if (!cutIds.contains(e.sessionId)) _Row(entry: e),
     ];
   }
 
-  Future<void> _resume(HistoryEntry e) async {
-    if (!_resuming.add(e.sessionId)) return;
-    setState(() => _failed.remove(e.sessionId));
-    final err = await c.resumeFromHistory(e);
+  /// 그 범위에 드는 줄. 브랜치 범위는 세션 작업 위치 안(하위 폴더 포함).
+  bool _inScope(_Row e, HistoryScope s) {
+    switch (s) {
+      case HistoryScope.all:
+        return true;
+      case HistoryScope.project:
+        return e.projectId == widget.projectId;
+      case HistoryScope.worktree:
+        final ws = widget.session?.workspace;
+        if (ws == null || e.projectId != widget.projectId) return false;
+        final cwd = pathKey(e.dir), root = pathKey(ws);
+        return cwd == root || cwd.startsWith('$root/');
+    }
+  }
+
+  /// 범위 이름: 지금 세션의 브랜치(없으면 폴더 이름) · 프로젝트 이름 · 전체.
+  String _scopeLabel(HistoryScope s) {
+    switch (s) {
+      case HistoryScope.worktree:
+        final session = widget.session;
+        return session?.branch ?? (session == null ? L.historyScopeWorktree : lastSegment(session.workspace));
+      case HistoryScope.project:
+        for (final pr in c.board.projects) {
+          if (pr.id == widget.projectId) return pr.name;
+        }
+        return L.historyScopeProject;
+      case HistoryScope.all:
+        return L.historyScopeAll;
+    }
+  }
+
+  void _pickScope(HistoryScope s) => setState(() => _picked = s);
+
+  List<_Row> _shown(List<_Row> rows) {
+    final q = _query.trim().toLowerCase();
+    final scope = _scope;
+    bool hit(_Row r) => [
+      r.label,
+      r.entry?.firstPrompt ?? '',
+      r.branch ?? '',
+      r.dir,
+      r.cut?.name ?? '',
+    ].any((t) => t.toLowerCase().contains(q));
+    return [
+      for (final r in rows)
+        if (_inScope(r, scope) && (q.isEmpty || hit(r))) r,
+    ];
+  }
+
+  /// [이어서]: 끊긴 세션은 같은 위치 복원, 기록은 그 폴더에서. 성공하면 줄을 뺀다.
+  Future<void> _resume(_Row r) async {
+    final id = r.id;
+    if (!_resuming.add(id)) return;
+    setState(() => _failed.remove(id));
+    final cut = r.cut;
+    final err = cut != null ? await c.resumeSession(cut) : await c.resumeFromHistory(r.entry!);
     if (!mounted) return;
     setState(() {
-      _resuming.remove(e.sessionId);
+      _resuming.remove(id);
       if (err == null) {
         _entries = [
           for (final x in _entries)
-            if (x.sessionId != e.sessionId) x,
+            if (x.sessionId != id) x,
         ];
       } else {
-        _failed[e.sessionId] = err;
+        _failed[id] = err;
       }
     });
+  }
+
+  /// [지우기]: 끊긴 세션 목록에서만 뺀다(git·폴더·대화 기록은 그대로).
+  Future<void> _forget(Resumable r) async {
+    setState(() => _failed.remove(r.sessionId));
+    final err = await c.forgetResumable(r);
+    if (!mounted || err == null) return;
+    setState(() => _failed[r.sessionId] = err);
   }
 
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
     final scopes = _scopes;
-    final shown = _shown;
+    final rows = _rows;
+    final shown = _shown(rows);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        // 범위: 글자 탭 + 밑줄(패널 위 탭과 같은 결). 이름이 길면 말줄임, 전체 이름은 툴팁.
         Padding(
-          padding: const EdgeInsets.fromLTRB(S.s2, S.s2, S.s2, S.s1 + 2),
+          padding: const EdgeInsets.fromLTRB(S.s3, S.s2 + 2, S.s2, 0),
           child: Row(
             children: [
-              Flexible(
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Segmented<HistoryScope>(
-                      keyPrefix: 'history-scope',
-                      value: _scope,
-                      onChanged: _pickScope,
-                      options: [
-                        for (final s in scopes)
-                          SegmentOption(
-                            s,
-                            switch (s) {
-                              HistoryScope.worktree => L.historyScopeWorktree,
-                              HistoryScope.project => L.historyScopeProject,
-                              HistoryScope.all => L.historyScopeAll,
-                            },
-                            id: s.name,
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
+              for (final sc in scopes) _scopeTab(context, sc, rows),
               if (_loading) ...[const SizedBox(width: S.s1), RunSpinner(color: p.muted)],
             ],
           ),
         ),
+        Container(height: 1, color: p.lineSoft, margin: const EdgeInsets.only(bottom: S.s2)),
         _searchField(context),
         if (_error case final err?)
           _line(context, err, p.bad)
@@ -226,44 +285,119 @@ class _HistoryTabState extends State<HistoryTab> {
     );
   }
 
+  Widget _scopeTab(BuildContext context, HistoryScope sc, List<_Row> rows) {
+    final p = context.pal;
+    final on = sc == _scope;
+    final label = _scopeLabel(sc);
+    final icon = switch (sc) {
+      HistoryScope.worktree => Icons.call_split,
+      HistoryScope.project => Icons.folder_outlined,
+      HistoryScope.all => Icons.apps,
+    };
+    final n = rows.where((e) => _inScope(e, sc)).length;
+    // 남는 폭은 브랜치 칸이 쓴다. 프로젝트 이름은 120까지, 전체는 줄이지 않는다. 잘리면 전체 이름은 툴팁.
+    final Widget Function(Widget) fit = switch (sc) {
+      HistoryScope.worktree => (w) => Flexible(child: w),
+      HistoryScope.project => (w) => ConstrainedBox(constraints: const BoxConstraints(maxWidth: 140), child: w),
+      HistoryScope.all => (w) => w,
+    };
+    return fit(
+      Padding(
+        padding: const EdgeInsets.only(right: S.s3),
+        child: Tooltip(
+          message: label,
+          waitDuration: const Duration(milliseconds: 500),
+          child: InkWell(
+            key: ValueKey('history-scope-${sc.name}'),
+            onTap: () => _pickScope(sc),
+            child: Container(
+              padding: const EdgeInsets.only(bottom: 5),
+              decoration: BoxDecoration(
+                border: Border(bottom: BorderSide(color: on ? p.accent : const Color(0x00000000), width: 2)),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon, size: 13, color: on ? p.accent : p.faint),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: F.text(size: 12, weight: on ? 590 : 450, color: on ? p.fg : p.muted),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Text('$n', style: F.text(size: 11, color: on ? p.accent : p.faint)),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _line(BuildContext context, String text, Color color) => Padding(
     padding: const EdgeInsets.symmetric(horizontal: S.s3, vertical: S.s1),
     child: Text(text, style: F.text(size: 12, color: color)),
   );
 
-  Widget _row(BuildContext context, HistoryEntry e) {
+  Widget _row(BuildContext context, _Row r) {
     final p = context.pal;
-    final open = _open == e.sessionId;
-    final busy = _resuming.contains(e.sessionId);
-    final at = e.lastAt;
+    final id = r.id;
+    final e = r.entry;
+    final cut = r.cut;
+    final open = _open == id;
+    final busy = _resuming.contains(id) || (cut != null && c.isResuming(id));
+    final at = r.lastAt;
     final meta = [
       if (at != null) L.ago(DateTime.now().toUtc().difference(at)),
-      ?e.branch,
+      ?r.branch,
     ].join(' · ');
-    final failed = _failed[e.sessionId];
+    final failed = _failed[id];
+    // 끊긴 세션은 늘 같은 위치로 이어서 열 수 있다(서버가 폴더를 다시 본다). 기록은 폴더가 있어야.
+    final canResume = cut != null || e!.resumable;
+    final command = e?.resumeCommand ?? 'claude --resume $id';
     return Container(
-      key: ValueKey('history-${e.sessionId}'),
+      key: ValueKey('history-$id'),
       decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.lineSoft))),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           InkWell(
-            key: ValueKey('history-row-${e.sessionId}'),
-            onTap: () => setState(() => _open = open ? null : e.sessionId),
+            key: ValueKey('history-row-$id'),
+            onTap: () => setState(() => _open = open ? null : id),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: S.s3, vertical: S.s2),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    e.label,
+                    r.label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: F.text(size: 12.5, weight: 510, color: p.fg),
                   ),
-                  if (meta.isNotEmpty) ...[
+                  if (meta.isNotEmpty || cut != null) ...[
                     const SizedBox(height: 2),
-                    Text(meta, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 11.5, color: p.muted)),
+                    Row(
+                      children: [
+                        if (cut != null) ...[
+                          Text(L.historyInterrupted, style: F.text(size: 11.5, weight: 590, color: p.hot)),
+                          if (meta.isNotEmpty) Text(' · ', style: F.text(size: 11.5, color: p.muted)),
+                        ],
+                        Flexible(
+                          child: Text(
+                            meta,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: F.text(size: 11.5, color: p.muted),
+                          ),
+                        ),
+                      ],
+                    ),
                   ],
                 ],
               ),
@@ -275,8 +409,8 @@ class _HistoryTabState extends State<HistoryTab> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  SelectableText(e.cwd, style: F.code(size: 11, color: p.muted)),
-                  if (e.title != null) ...[
+                  SelectableText(r.dir, style: F.code(size: 11, color: p.muted)),
+                  if (e != null) ...[
                     const SizedBox(height: S.s1),
                     SelectableText(e.firstPrompt, style: F.text(size: 12, color: p.fg2)),
                   ],
@@ -287,25 +421,35 @@ class _HistoryTabState extends State<HistoryTab> {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Tooltip(
-                        message: e.resumable ? '' : L.historyFolderGone,
+                        message: canResume ? '' : L.historyFolderGone,
                         child: PwButton(
-                          key: ValueKey('history-resume-${e.sessionId}'),
+                          key: ValueKey('history-resume-$id'),
                           label: L.resumeAction,
                           icon: Icons.play_arrow,
-                          onPressed: e.resumable && !busy ? () => _resume(e) : null,
+                          onPressed: canResume && !busy ? () => _resume(r) : null,
                         ),
                       ),
+                      if (cut != null)
+                        Tooltip(
+                          message: L.resumeForgetTip,
+                          child: PwButton(
+                            key: ValueKey('history-forget-$id'),
+                            label: L.resumeForget,
+                            kind: ButtonKind.secondary,
+                            onPressed: busy ? null : () => _forget(cut),
+                          ),
+                        ),
                       PwButton(
-                        key: ValueKey('history-copy-id-${e.sessionId}'),
+                        key: ValueKey('history-copy-id-$id'),
                         label: L.historyCopyId,
                         kind: ButtonKind.secondary,
-                        onPressed: () => Clipboard.setData(ClipboardData(text: e.sessionId)),
+                        onPressed: () => Clipboard.setData(ClipboardData(text: id)),
                       ),
                       PwButton(
-                        key: ValueKey('history-copy-command-${e.sessionId}'),
+                        key: ValueKey('history-copy-command-$id'),
                         label: L.historyCopyCommand,
                         kind: ButtonKind.secondary,
-                        onPressed: () => Clipboard.setData(ClipboardData(text: e.resumeCommand)),
+                        onPressed: () => Clipboard.setData(ClipboardData(text: command)),
                       ),
                       if (busy) RunSpinner(color: p.muted),
                     ],

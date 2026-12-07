@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
@@ -93,6 +94,8 @@ pub struct Launcher {
     session_settings: Option<PathBuf>,
     /// 서킷 이름 고르기부터 세션 등록까지(새 worktree면 `git worktree add`도) 한 번에 하나씩 (DESIGN.md 4.6).
     new_worktree: Mutex<()>,
+    /// 서버 정상 종료 중([`Launcher::end_all`]). 그 뒤 끝난 세션은 보드에 알리지 않는다.
+    shutting_down: Arc<AtomicBool>,
 }
 
 impl Launcher {
@@ -107,6 +110,7 @@ impl Launcher {
             program: program.into(),
             session_settings: None,
             new_worktree: Mutex::new(()),
+            shutting_down: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -125,6 +129,13 @@ impl Launcher {
         self.session_settings.is_some()
     }
 
+    /// 띄울 claude. npm 심(`claude.cmd`)이면 안의 exe를 바로 띄운다 (DESIGN.md 4.5).
+    fn find_program(&self) -> Result<PathBuf, LaunchError> {
+        pty::find_program(&self.program)
+            .map(pty::unwrap_npm_shim)
+            .ok_or_else(|| LaunchError::ProgramNotFound(self.program.clone()))
+    }
+
     /// 세션을 만든다. 실패하면 세션을 남기지 않는다. 블로킹(git, 프로세스 실행).
     pub fn launch(&self, req: &LaunchRequest) -> Result<Session, LaunchError> {
         let project = self
@@ -132,8 +143,7 @@ impl Launcher {
             .project(&req.project_id)
             .ok_or(LaunchError::ProjectNotFound)?;
         // worktree를 만들기 전에 실패할 수 있는 것을 먼저 검사한다.
-        let program = pty::find_program(&self.program)
-            .ok_or_else(|| LaunchError::ProgramNotFound(self.program.clone()))?;
+        let program = self.find_program()?;
         let prompt = req
             .prompt
             .as_deref()
@@ -142,17 +152,24 @@ impl Launcher {
         if req.resume && (prompt.is_some() || req.location == Location::NewWorktree) {
             return Err(LaunchError::InvalidResume);
         }
+        // 프로젝트가 git 맨 위 폴더가 아니면(저장소 아님, 더 큰 저장소의 하위 폴더) worktree를 만들지 않고
+        // 메인 폴더에서 띄운다 (DESIGN.md 4.6).
+        let location = if req.location == Location::NewWorktree && !git::is_repo_root(&project.path)
+        {
+            Location::MainFolder
+        } else {
+            req.location
+        };
         if let Some(p) = prompt {
             check_prompt(&program, p)?;
         }
         // 서킷 이름을 고르는 위치(새 worktree, 메인 폴더)는 등록까지 한 번에 하나: 두 세션이 같은 이름을 갖지 않게.
-        let _one = (req.location != Location::ExistingWorktree)
+        let _one = (location != Location::ExistingWorktree)
             .then(|| self.new_worktree.lock().unwrap_or_else(|e| e.into_inner()));
         let taken = session_names(&self.board, &project.id);
-        let (workspace, branch) = resolve_workspace(&project, req, &taken)?;
+        let (workspace, branch) = resolve_workspace(&project, location, req, &taken)?;
         // 메인 폴더 세션은 브랜치가 모두 같으니 서킷 이름을 세션 이름으로 붙인다 (DESIGN.md 4.6).
-        let name =
-            (req.location == Location::MainFolder).then(|| auto_branch(&project.path, &taken));
+        let name = (location == Location::MainFolder).then(|| auto_branch(&project.path, &taken));
         self.spawn_owned(
             Some(&project.id),
             program,
@@ -166,8 +183,7 @@ impl Launcher {
     /// 이미 정해진 작업 폴더에서 주어진 인자로 claude를 owned로 띄운다 (M6.3 세션 복원).
     /// 폴더 검사와 인자 검사는 호출한 쪽이 한다. 브랜치는 그 폴더의 지금 브랜치. 블로킹.
     pub fn launch_in(&self, workspace: PathBuf, args: Vec<String>) -> Result<Session, LaunchError> {
-        let program = pty::find_program(&self.program)
-            .ok_or_else(|| LaunchError::ProgramNotFound(self.program.clone()))?;
+        let program = self.find_program()?;
         let branch = git::current_branch(&workspace);
         self.spawn_owned(None, program, workspace, branch, None, args)
     }
@@ -195,11 +211,18 @@ impl Launcher {
                 .register_owned(tag, workspace.clone(), branch, now),
         };
         let board = self.board.clone();
+        let shutting_down = self.shutting_down.clone();
         let spec = owned_spec(program, workspace, self.session_settings.as_deref(), args);
         let spawned = self.ptys.spawn(
             tag,
             spec,
-            Box::new(move |success| board.process_exited(tag, success, Utc::now())),
+            Box::new(move |success| {
+                // 서버가 끝내서 끝난 세션은 서버가 그냥 죽었을 때처럼 상태를 두어 다음 실행의
+                // [이어서 하기]에 끊긴 세션으로 나오게 한다(`failed`면 기록이 지워질 수 있다).
+                if !shutting_down.load(Ordering::SeqCst) {
+                    board.process_exited(tag, success, Utc::now());
+                }
+            }),
         );
         if let Err(e) = spawned {
             self.board.discard_owned(tag);
@@ -214,6 +237,14 @@ impl Launcher {
         // PTY가 없거나 이미 끝났으면 죽일 것이 없다. 종료 결과는 종료 콜백이 반영한다.
         let _ = self.ptys.kill(tag);
         Ok(())
+    }
+
+    /// 서버를 정상 종료할 때: 살아 있는 세션 프로세스를 [`PtyManager::kill_all`]로 끝낸다.
+    /// 상태는 바꾸지 않고, 끝난 세션의 종료도 보드에 알리지 않는다. 서버가 그냥 죽었을 때와 같이
+    /// 다음 실행의 [이어서 하기]에 끊긴 세션으로 나온다(`stopped`·`failed`로 바꾸면 빠지거나 지워진다).
+    pub fn end_all(&self) {
+        self.shutting_down.store(true, Ordering::SeqCst);
+        self.ptys.kill_all();
     }
 
     /// 끝난 세션을 보드에서 지운다. owned면 마지막 화면용 PTY도 같이 지운다 (DESIGN.md M6.7).
@@ -367,12 +398,14 @@ fn auto_branch(project: &Path, sessions: &HashSet<String>) -> String {
 }
 
 /// 작업 위치와 브랜치를 정한다. 새 worktree면 여기서 만든다. `taken`은 [`session_names`].
+/// `location`은 [`Launcher::launch`]가 고른 실제 위치(`req.location`과 다를 수 있다).
 fn resolve_workspace(
     project: &Project,
+    location: Location,
     req: &LaunchRequest,
     taken: &HashSet<String>,
 ) -> Result<(PathBuf, Option<String>), LaunchError> {
-    match req.location {
+    match location {
         Location::NewWorktree => {
             let base = match req.base.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
                 Some(b) if git::validate_base(&project.path, b) => Some(b.to_owned()),
@@ -684,6 +717,70 @@ mod tests {
         assert_ne!(a.name, b.name);
     }
 
+    /// git 저장소가 아닌 프로젝트는 새 worktree를 만들 수 없으니 메인 폴더에서 띄운다 (DESIGN.md 4.6).
+    #[test]
+    fn new_worktree_in_non_git_project_runs_in_main_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = paths::normalize(dir.path());
+        let plain = root.join("plain");
+        std::fs::create_dir(&plain).unwrap();
+        let board = Arc::new(Board::load(root.join("config.toml")).unwrap());
+        let project = board.add_project(&plain).unwrap();
+        let launcher = Launcher::with_program(board, shell());
+        let r = LaunchRequest {
+            project_id: project.id.clone(),
+            location: Location::NewWorktree,
+            branch: None,
+            base: None,
+            worktree: None,
+            prompt: None,
+            resume: false,
+        };
+        let s = launcher.launch(&r).unwrap();
+        assert_eq!(
+            paths::compare_key(&s.workspace),
+            paths::compare_key(&project.path)
+        );
+        assert_eq!(s.branch, None);
+        assert!(names::CIRCUITS.contains(&s.name.as_deref().unwrap()));
+        launcher.stop(&s.id).unwrap();
+    }
+
+    /// 더 큰 저장소의 하위 폴더인 프로젝트도 새 worktree 대신 그 폴더에서 띄운다 (DESIGN.md 4.6).
+    /// worktree를 만들면 저장소 안쪽에 저장소 전체 복사본이 생기고 등록한 폴더가 아닌 곳에서 뜬다.
+    #[test]
+    fn new_worktree_in_subfolder_project_runs_in_that_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = paths::normalize(dir.path());
+        let repo = git::tests::init_repo(&root);
+        let sub = repo.join("web");
+        std::fs::create_dir(&sub).unwrap();
+        let board = Arc::new(Board::load(root.join("config.toml")).unwrap());
+        let project = board.add_project(&sub).unwrap();
+        let launcher = Launcher::with_program(board, shell());
+        let r = LaunchRequest {
+            project_id: project.id.clone(),
+            location: Location::NewWorktree,
+            branch: None,
+            base: None,
+            worktree: None,
+            prompt: None,
+            resume: false,
+        };
+        let s = launcher.launch(&r).unwrap();
+        assert_eq!(
+            paths::compare_key(&s.workspace),
+            paths::compare_key(&project.path)
+        );
+        assert_eq!(
+            git::worktree_paths(&repo).len(),
+            1,
+            "worktree를 만들지 않는다"
+        );
+        assert!(names::CIRCUITS.contains(&s.name.as_deref().unwrap()));
+        launcher.stop(&s.id).unwrap();
+    }
+
     /// 새 worktree 브랜치 이름은 메인 폴더 세션이 쓴 이름을 피한다 (사이드바에 같은 이름이 둘 보이지 않게).
     #[test]
     fn auto_branch_skips_names_of_sessions() {
@@ -861,6 +958,107 @@ mod tests {
         let bad = Launcher::with_program(board, shell())
             .with_session_settings(f.root.join("a&b").join("session-hooks.json"));
         assert!(!bad.uses_session_hooks());
+    }
+
+    /// `examples/argv_echo.rs`(받은 인자를 16진수로 찍는다)의 exe. 위치는 cargo 버전마다 달라서
+    /// cargo에 빌드를 맡기고 경로를 받는다(이미 빌드돼 있으면 바로 끝난다).
+    #[cfg(windows)]
+    fn argv_echo_exe() -> PathBuf {
+        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+        let out = crate::process::command(cargo)
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .args(["build", "-q", "--example", "argv_echo"])
+            .arg("--message-format=json")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+            .filter(|m| m["target"]["name"] == "argv_echo")
+            .find_map(|m| m["executable"].as_str().map(PathBuf::from))
+            .expect("argv_echo exe")
+    }
+
+    /// 화면 출력에서 argv_echo가 찍은 인자들을 되살린다. `ARGS-END`가 나올 때까지 기다린다.
+    #[cfg(windows)]
+    fn echoed_args(launcher: &Launcher, id: &str) -> Vec<String> {
+        let (_, mut att) = launcher.attach(id).unwrap();
+        let start = Instant::now();
+        let mut seen = att.backlog.clone();
+        let text = loop {
+            let text = String::from_utf8_lossy(&seen).into_owned();
+            if text.contains("ARGS-END") {
+                break text;
+            }
+            assert!(start.elapsed() < Duration::from_secs(15), "{text:?}");
+            match att.live.try_recv() {
+                Ok(chunk) => seen.extend_from_slice(&chunk),
+                Err(_) => std::thread::sleep(Duration::from_millis(20)),
+            }
+        };
+        text.split("ARG:")
+            .skip(1)
+            .map(|s| {
+                let hex: String = s.chars().take_while(char::is_ascii_hexdigit).collect();
+                let bytes: Vec<u8> = (0..hex.len())
+                    .step_by(2)
+                    .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+                    .collect();
+                String::from_utf8(bytes).unwrap()
+            })
+            .collect()
+    }
+
+    /// npm 심(`claude.cmd`)이면 안의 exe를 바로 띄워서, cmd 특수 문자·줄바꿈이 든 첫 지시가
+    /// 한 글자도 바뀌지 않고 그대로 넘어간다 (DESIGN.md 4.5, 2026-12-07).
+    #[cfg(windows)]
+    #[test]
+    fn npm_shim_runs_the_exe_and_passes_the_prompt_unchanged() {
+        let bin = tempfile::tempdir().unwrap();
+        let shim = bin.path().join("claude.cmd");
+        let exe = bin
+            .path()
+            .join(r"node_modules\@anthropic-ai\claude-code\bin\claude.exe");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::copy(argv_echo_exe(), &exe).unwrap();
+        std::fs::write(
+            &shim,
+            "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe\"   %*\r\n",
+        )
+        .unwrap();
+        let f = fixture(shim.to_str().unwrap());
+
+        let prompts = [
+            "로그인 버튼(헤더) \"Save\" 100% 멈춤 & a|b <x> ^!",
+            "첫 줄\n둘째 줄\r\n셋째 %PATH% !X!",
+            r#"끝 역슬래시 \ 와 \"따옴표\" C:\dir\"#,
+            "-p --dangerously-skip-permissions",
+        ];
+        for p in prompts {
+            let mut r = req(&f, Location::MainFolder);
+            r.prompt = Some(p.into());
+            let s = f.launcher.launch(&r).unwrap();
+            assert_eq!(
+                echoed_args(&f.launcher, &s.id),
+                vec!["--".to_owned(), p.to_owned()],
+                "{p:?}"
+            );
+            f.launcher.stop(&s.id).unwrap();
+        }
+
+        // 모르는 모양의 심은 지금처럼 cmd를 거치므로 특수 문자를 거부한다.
+        std::fs::write(&shim, "@echo off\r\n\"%~dp0\\other.exe\" %*\r\n").unwrap();
+        let mut r = req(&f, Location::MainFolder);
+        r.prompt = Some("a & b".into());
+        assert!(matches!(
+            f.launcher.launch(&r),
+            Err(LaunchError::UnsafePrompt)
+        ));
     }
 
     #[test]

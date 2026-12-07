@@ -27,6 +27,8 @@ pub enum Status {
     Updated { to: String },
     /// 새 파일을 다른 프로그램이 쓰고 있었다 · vA로 되돌림.
     RolledBack { from: String },
+    /// 옛 버전으로 되돌리지 못했다 · 다시 시도.
+    NotRestored,
     /// 설치 폴더를 다른 프로그램이 쓰고 있었다 · 바꾸지 않음.
     NotChanged,
     /// pitwall을 제거했습니다.
@@ -41,7 +43,10 @@ impl Status {
         match self {
             Status::Waiting => Tone::Warn,
             Status::Updated { .. } | Status::Removed => Tone::Ok,
-            Status::RolledBack { .. } | Status::NotChanged | Status::FilesLeft { .. } => Tone::Bad,
+            Status::RolledBack { .. }
+            | Status::NotRestored
+            | Status::NotChanged
+            | Status::FilesLeft { .. } => Tone::Bad,
         }
     }
 }

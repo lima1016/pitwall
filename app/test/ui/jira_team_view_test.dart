@@ -9,8 +9,10 @@ import 'package:pitwall_app/api/client.dart';
 import 'package:pitwall_app/api/jira_types.dart';
 import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/i18n/strings.dart';
+import 'package:pitwall_app/ui/jira/jira_team.dart';
 
 import '../state/jira_fake.dart';
+import 'jira_list_header_test.dart' show expectHeadEnd;
 import 'jira_workspace_view_test.dart' show pumpJira;
 import 'language_test.dart' show expectClean;
 
@@ -174,6 +176,11 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('jira-team-refresh')));
     await tester.pumpAndSettle();
     expect(api.count('team'), 2, reason: '↻');
+  });
+
+  testWidgets('↻는 대시보드처럼 첫 줄 세로 가운데, 오른쪽 끝에서 8px', (tester) async {
+    await openTeam(tester);
+    expectHeadEnd(tester, find.byType(JiraTeamPane), 'jira-team-refresh');
   });
 
   testWidgets('↻는 설정의 멈춤 상태를 다시 읽고 센다', (tester) async {

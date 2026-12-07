@@ -26,7 +26,7 @@ void main() {
   group('내장 펫 "피트" (가져온 펫이 없을 때 상태별 그림)', () {
     String file(PetSlot s) => File(builtinPetAssets[s]!).readAsStringSync();
 
-    test('기본·작업 중·기다림·끝남 4장을 불러 상태마다 고른다. 쉼은 기본 그림', () async {
+    test('기본·작업 중·기다림 3장을 불러 상태마다 고른다. 쉼·끝남은 기본 그림', () async {
       final board = FakeBoard();
       final pet = PetController(board: board, store: PetSettingsStore(null), builtin: (s) async => file(s));
       addTearDown(() {
@@ -37,7 +37,7 @@ void main() {
       expect(pet.svgFor(PetMood.idle), file(PetSlot.base));
       expect(pet.svgFor(PetMood.working), file(PetSlot.working));
       expect(pet.svgFor(PetMood.waiting), file(PetSlot.waiting));
-      expect(pet.svgFor(PetMood.done), file(PetSlot.done));
+      expect(pet.svgFor(PetMood.done), file(PetSlot.base));
       expect(pet.artFor(PetMood.working)!.animated, isTrue);
       expect(pet.artFor(PetMood.idle)!.animated, isFalse);
     });
@@ -211,6 +211,21 @@ void main() {
       expect(again.settings.selected, entry.id);
       expect(again.svgFor(PetMood.idle), svg(4));
       expect(jsonDecode(settingsFile.readAsStringSync())['theme'], 'dark');
+    });
+
+    test('시작할 때 예전 칸 파일(쉬는 중·완료)을 지운다', () async {
+      picked = write('Cat.svg', svg(4)).path;
+      await pet.importNew();
+      await pet.saved;
+      final dir = '${pet.library!.root.path}${Platform.pathSeparator}${pet.settings.pets.single.id}';
+      final idle = File('$dir${Platform.pathSeparator}idle.svg')..writeAsStringSync(svg(2));
+      final done = File('$dir${Platform.pathSeparator}done.svg')..writeAsStringSync(svg(2));
+      final again = make();
+      addTearDown(again.dispose);
+      await again.ready;
+      expect(idle.existsSync(), isFalse);
+      expect(done.existsSync(), isFalse);
+      expect(again.svgFor(PetMood.done), svg(4));
     });
 
     test('펫을 꺼 두면 그림을 메모리에 들고 있지 않고, 켜면 다시 불러온다', () async {

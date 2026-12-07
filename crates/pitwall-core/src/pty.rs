@@ -26,6 +26,15 @@ pub const SESSION_HOOKS_ENV: &str = "PITWALL_SESSION_HOOKS";
 pub const RESYNC_BEHIND: usize = 256 * 1024;
 /// 끝난 PTY(마지막 화면)를 몇 개까지 남길지 (DESIGN.md M6.7). 오래된 것부터 지운다.
 pub const KEEP_EXITED: usize = 16;
+/// 터미널 크기 상한 (DESIGN.md 4.5). 8K 화면(7680×4320)을 8×9 px 글자로 채워도 960×480이다.
+/// 넘는 크기는 앱 버그다. 그대로 받으면 화면 칸(cols × rows)을 잡다가 할당 실패로 서버가 죽는다.
+pub const MAX_COLS: u16 = 1000;
+pub const MAX_ROWS: u16 = 500;
+
+/// 크기를 1..=상한으로 맞춘다.
+fn capped(cols: u16, rows: u16) -> (u16, u16) {
+    (cols.clamp(1, MAX_COLS), rows.clamp(1, MAX_ROWS))
+}
 /// 실시간 출력 채널 크기 (조각 수). 이보다 밀린 구독자는 중간 출력을 놓친다.
 const LIVE_CAPACITY: usize = 1024;
 const READ_CHUNK: usize = 8 * 1024;
@@ -197,6 +206,9 @@ struct Pty {
     /// 쓰기 스레드([`start_writer`])로 가는 입력 큐. 살아 있는 동안만 있다.
     input: Mutex<Option<InputQueue>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
+    /// 프로세스 트리를 담은 Job Object ([`crate::job_tree`]). 중지하면 창 없는 것을 끝내고, 스스로 끝나면 닫기만 한다.
+    #[cfg(windows)]
+    tree: Mutex<Option<win32job::Job>>,
     /// 띄운 프로세스 id (진단·테스트용).
     pid: Option<u32>,
 }
@@ -215,6 +227,9 @@ impl Pty {
         // 입력 큐를 닫으면 쓰기 스레드는 하던 쓰기가 끝나는 대로(콘솔이 닫혀 실패해도) 끝난다.
         let input = lock(&self.input).take();
         drop(input);
+        // 스스로 끝났다: 따로 띄운 프로세스는 남긴다. Job에 한도가 없어 닫아도 아무것도 끝나지 않는다.
+        #[cfg(windows)]
+        drop(lock(&self.tree).take());
     }
 }
 
@@ -283,10 +298,11 @@ impl PtyManager {
     /// 그 밖의 환경은 서버 것을 물려준다.
     pub fn spawn(&self, tag: Uuid, spec: SpawnSpec, on_exit: ExitCallback) -> Result<(), PtyError> {
         let spawn_err = |e: &dyn std::fmt::Display| PtyError::Spawn(e.to_string());
+        let (cols, rows) = capped(spec.cols, spec.rows);
         let pair = native_pty_system()
             .openpty(PtySize {
-                rows: spec.rows,
-                cols: spec.cols,
+                rows,
+                cols,
                 pixel_width: 0,
                 pixel_height: 0,
             })
@@ -294,6 +310,8 @@ impl PtyManager {
 
         let cmd = command(tag, &spec);
         let mut child = pair.slave.spawn_command(cmd).map_err(|e| spawn_err(&e))?;
+        #[cfg(windows)]
+        let tree = crate::job_tree::job_for(&*child);
         // slave를 닫아야 프로세스가 끝났을 때 reader가 EOF를 받는다.
         drop(pair.slave);
 
@@ -310,7 +328,7 @@ impl PtyManager {
             }
         };
         let (tx, _) = broadcast::channel(LIVE_CAPACITY);
-        let screen = Screen::Live(Box::new(TermScreen::new(spec.cols, spec.rows)));
+        let screen = Screen::Live(Box::new(TermScreen::new(cols, rows)));
         let pty = Arc::new(Pty {
             output: Mutex::new(Output {
                 screen,
@@ -319,6 +337,8 @@ impl PtyManager {
             master: Mutex::new(Some(pair.master)),
             input: Mutex::new(Some(start_writer(writer))),
             killer: Mutex::new(child.clone_killer()),
+            #[cfg(windows)]
+            tree: Mutex::new(tree),
             pid: child.process_id(),
         });
         lock(&self.shared.ptys).insert(tag, pty.clone());
@@ -412,8 +432,9 @@ impl PtyManager {
     }
 
     /// 터미널 크기를 바꾼다. 쓰기와 잠금을 나눠 막힌 입력을 기다리지 않는다.
-    /// 서버가 그려 둔 화면도 같은 크기로 바꾼다.
+    /// 서버가 그려 둔 화면도 같은 크기로 바꾼다. 크기는 [`MAX_COLS`]×[`MAX_ROWS`]까지만.
     pub fn resize(&self, tag: Uuid, cols: u16, rows: u16) -> Result<(), PtyError> {
+        let (cols, rows) = capped(cols, rows);
         let pty = self.get(tag)?;
         {
             let master = lock(&pty.master);
@@ -440,15 +461,58 @@ impl PtyManager {
         self.get(tag).ok()?.pid
     }
 
-    /// 프로세스를 죽인다. 이미 끝났으면 아무 일도 하지 않는다.
+    /// 프로세스를 죽인다. Windows는 그 아래 창 없는 프로세스(MCP 서버, 셸, dev 서버)도 끝내고,
+    /// 화면에 창이 있는 프로세스(브라우저, 편집기)와 그 자식은 남긴다 (DESIGN.md 4.5).
+    /// 이미 끝났으면 아무 일도 하지 않는다.
     pub fn kill(&self, tag: Uuid) -> Result<(), PtyError> {
         let pty = self.get(tag)?;
         if pty.exited() {
             return Ok(());
         }
-        // 이미 끝나는 중이면 실패할 수 있다. 결과는 종료 콜백이 알려 준다.
-        let _ = lock(&pty.killer).kill();
+        #[cfg(windows)]
+        {
+            kill_pty(&pty, &crate::job_tree::Desktop::now());
+        }
+        #[cfg(not(windows))]
+        kill_pty(&pty);
         Ok(())
+    }
+
+    /// 살아 있는 프로세스를 모두 [`Self::kill`]처럼 끝낸다. 서버를 정상 종료할 때 부른다
+    /// (그냥 끝나면 창 없는 손자가 남는다). 창·부모 판정은 세션 수와 상관없이 한 번만 한다.
+    pub fn kill_all(&self) {
+        let ptys: Vec<Arc<Pty>> = lock(&self.shared.ptys)
+            .values()
+            .filter(|pty| !pty.exited())
+            .cloned()
+            .collect();
+        #[cfg(windows)]
+        let desk = crate::job_tree::Desktop::now();
+        for pty in &ptys {
+            #[cfg(windows)]
+            kill_pty(pty, &desk);
+            #[cfg(not(windows))]
+            kill_pty(pty);
+        }
+    }
+
+    /// 테스트용: 화면 상태(창 판정)를 바꿔 끼운 [`Self::kill`].
+    #[cfg(all(windows, test))]
+    fn kill_with(&self, tag: Uuid, desk: &crate::job_tree::Desktop) {
+        kill_pty(&self.get(tag).unwrap(), desk);
+    }
+}
+
+/// 직접 자식을 끝내고, Windows는 Job 안의 창 없는 프로세스도 끝낸다. `windowed`: 보이는 창을 가진 pid인지.
+fn kill_pty(pty: &Pty, #[cfg(windows)] desk: &crate::job_tree::Desktop) {
+    // Job을 먼저 꺼낸다: 직접 자식이 먼저 끝나면 종료 처리(`close`)가 Job을 닫아 버린다.
+    #[cfg(windows)]
+    let tree = lock(&pty.tree).take();
+    // 직접 자식은 실패 코드로 끝낸다. 이미 끝나는 중이면 실패할 수 있다. 결과는 종료 콜백이 알려 준다.
+    let _ = lock(&pty.killer).kill();
+    #[cfg(windows)]
+    if let Some(job) = tree {
+        crate::job_tree::end_windowless(&job, pty.pid, desk);
     }
 }
 
@@ -565,6 +629,78 @@ pub fn find_program(name: &str) -> Option<PathBuf> {
         vec![String::new()]
     };
     find_in(name, &path, &exts)
+}
+
+/// npm 한 줄 심(`claude.cmd`)이면 그 안의 exe, 아니면 `program` 그대로 (DESIGN.md 4.5).
+/// `.cmd`는 cmd.exe가 인자를 다시 읽으므로 첫 지시에 특수 문자를 못 쓴다. exe를 바로 띄우면 그대로 넘어간다.
+/// 아는 줄만 있는 심일 때만 바꾼다. 모르는 모양이면 지금처럼 `.cmd`로 띄운다.
+pub fn unwrap_npm_shim(program: PathBuf) -> PathBuf {
+    let is_cmd = program
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("cmd"));
+    if !cfg!(windows) || !is_cmd {
+        return program;
+    }
+    npm_shim_exe(&program).unwrap_or(program)
+}
+
+/// npm 심은 수백 바이트다. 이보다 크면 심이 아니다.
+const SHIM_MAX_BYTES: u64 = 4096;
+
+fn npm_shim_exe(shim: &Path) -> Option<PathBuf> {
+    if std::fs::metadata(shim).ok()?.len() > SHIM_MAX_BYTES {
+        return None;
+    }
+    let rel = npm_shim_target(&std::fs::read_to_string(shim).ok()?)?;
+    let exe = shim.parent()?.join(rel);
+    exe.is_file().then_some(exe)
+}
+
+/// 아는 줄과 실행 줄(`"%dp0%\<상대 경로>.exe" %*`) 하나로만 된 심이면 그 상대 경로.
+fn npm_shim_target(text: &str) -> Option<PathBuf> {
+    const KNOWN: [&str; 8] = [
+        "@echo off",
+        "goto start",
+        ":find_dp0",
+        "set dp0=%~dp0",
+        "exit /b",
+        ":start",
+        "setlocal",
+        "call :find_dp0",
+    ];
+    let mut target = None;
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        if KNOWN.iter().any(|k| line.eq_ignore_ascii_case(k)) {
+            continue;
+        }
+        let rel = shim_exec_target(line)?;
+        if target.replace(rel).is_some() {
+            return None;
+        }
+    }
+    target
+}
+
+/// 심 폴더 안쪽의 `.exe`만 받는다: `..`·드라이브·cmd 특수 문자가 든 경로는 버린다.
+fn shim_exec_target(line: &str) -> Option<PathBuf> {
+    let rest = line.strip_prefix("\"%dp0%\\")?;
+    let (rel, tail) = rest.split_once('"')?;
+    if tail.trim() != "%*" {
+        return None;
+    }
+    let bad = |c: char| c.is_control() || "\"%!^&|<>():*?/".contains(c);
+    if !rel.to_ascii_lowercase().ends_with(".exe") || rel.chars().any(bad) {
+        return None;
+    }
+    let mut path = PathBuf::new();
+    for part in rel.split('\\') {
+        if part.is_empty() || part == "." || part == ".." {
+            return None;
+        }
+        path.push(part);
+    }
+    Some(path)
 }
 
 fn find_in(name: &str, path: &OsStr, exts: &[String]) -> Option<PathBuf> {
@@ -851,9 +987,7 @@ mod tests {
     fn stuck_write_does_not_block_resize_kill_or_exit() {
         let dir = tempfile::tempdir().unwrap();
         let m = Arc::new(PtyManager::default());
-        // Unix에서는 원래 writer를 바꿔 끼우면 portable-pty가 writer를 닫으며 EOF(VEOF)를 보내
-        // 대화형 셸이 resize·kill 전에 끝날 수 있다. 입력을 읽지 않고 EOF로 끝나지 않는
-        // `sleep`을 띄워 resize·kill이 살아 있는 프로세스를 상대하게 한다. Windows는 EOF를 보내지 않는다.
+        // 대화형 셸은 입력이 EOF면 끝나므로 Unix는 입력을 읽지 않는 `sleep`을 띄운다.
         let (program, args) = if cfg!(windows) {
             (interactive_shell(), vec![])
         } else {
@@ -863,7 +997,10 @@ mod tests {
         let (entered_tx, entered) = mpsc::channel();
         let (release, release_rx) = mpsc::channel::<()>();
         let pty = m.get(tag).unwrap();
-        *lock(&pty.input) = Some(start_writer(Box::new(StuckWriter {
+        // 원래 입력 큐는 끝까지 쥐고 있는다. 버리면 쓰기 스레드가 원래 writer를 닫아 입력이 끊기고
+        // (Unix는 VEOF, Windows는 ConPTY 입력 파이프가 닫혀 의사 콘솔째 끝남) 프로세스가 resize·kill
+        // 전에 끝나 CI에서 가끔 `Exited`가 났다.
+        let original = lock(&pty.input).replace(start_writer(Box::new(StuckWriter {
             entered: entered_tx,
             release: release_rx,
         })));
@@ -895,6 +1032,7 @@ mod tests {
             .expect("종료 처리가 막힌 쓰기를 기다렸다");
         assert!(matches!(m.write(tag, b"x"), Err(PtyError::Exited)));
         drop(release);
+        drop(original);
     }
 
     /// attach(그리고 다시 맞추기, 같은 함수)의 화면에는 많은 출력 뒤에도 앞서 밀려난 줄이 남아 있다.
@@ -1030,6 +1168,210 @@ mod tests {
         }
     }
 
+    /// 명령줄에 `needle`이 든 PING.EXE의 프로세스 id (PowerShell CIM 조회).
+    #[cfg(windows)]
+    fn ping_pid(needle: &str) -> Option<u32> {
+        let script = format!(
+            "(Get-CimInstance Win32_Process -Filter \"Name='PING.EXE' and CommandLine like '%{needle}%'\").ProcessId"
+        );
+        let out = crate::process::command("powershell")
+            .args(["-NoProfile", "-Command", &script])
+            .output()
+            .ok()?;
+        String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .lines()
+            .next()?
+            .trim()
+            .parse()
+            .ok()
+    }
+
+    /// 세션 안에서 자기 콘솔로 따로 띄운(부모가 먼저 끝나 고아가 된) ping을 띄우고 pid를 돌려준다.
+    /// `-w <wait>`는 이 ping을 찾는 표시다.
+    #[cfg(windows)]
+    fn spawn_detached_ping(m: &PtyManager, tag: Uuid, wait: u32) -> u32 {
+        let line = format!(
+            "powershell -NoProfile -Command \"Start-Process -WindowStyle Hidden ping -ArgumentList '-n','120','-w','{wait}','127.0.0.1'\"\r\n"
+        );
+        m.write(tag, line.as_bytes()).unwrap();
+        let needle = format!("-w {wait}");
+        let start = Instant::now();
+        loop {
+            if let Some(pid) = ping_pid(&needle) {
+                return pid;
+            }
+            assert!(start.elapsed() < WAIT * 2, "따로 띄운 ping이 뜨지 않았다");
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    }
+
+    /// 중지는 따로 띄운(자기 콘솔, 부모 없는) 창 없는 손자까지 죽인다 (Job Object, DESIGN.md 4.5).
+    #[cfg(windows)]
+    #[test]
+    fn kill_takes_down_detached_grandchildren() {
+        let dir = tempfile::tempdir().unwrap();
+        let m = PtyManager::default();
+        let (tag, exited) = spawn(&m, spec(interactive_shell(), vec![], dir.path()));
+        let orphan = spawn_detached_ping(&m, tag, 1771);
+
+        m.kill(tag).unwrap();
+        exited.recv_timeout(WAIT).unwrap();
+        let start = Instant::now();
+        while alive(orphan) {
+            if start.elapsed() > WAIT {
+                let _ = crate::process::command("taskkill")
+                    .args(["/F", "/PID", &orphan.to_string()])
+                    .output();
+                panic!("따로 띄운 손자 프로세스 {orphan}가 살아 있다");
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    /// 중지해도 화면에 창이 있는 프로세스는 남긴다. CI에는 데스크톱이 없어 창 판정을 바꿔 끼워
+    /// 따로 띄운 ping을 "창 있음"으로 본다.
+    #[cfg(windows)]
+    #[test]
+    fn kill_keeps_windowed_processes() {
+        let dir = tempfile::tempdir().unwrap();
+        let m = PtyManager::default();
+        let (tag, exited) = spawn(&m, spec(interactive_shell(), vec![], dir.path()));
+        let windowed = spawn_detached_ping(&m, tag, 1773);
+
+        let desk = crate::job_tree::Desktop {
+            windowed: [windowed].into(),
+            parent: crate::job_tree::parents(),
+        };
+        m.kill_with(tag, &desk);
+        exited.recv_timeout(WAIT).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        let survived = alive(windowed);
+        let _ = crate::process::command("taskkill")
+            .args(["/F", "/PID", &windowed.to_string()])
+            .output();
+        assert!(survived, "창 있는 프로세스까지 죽였다");
+    }
+
+    /// 서버를 정상 종료할 때: 살아 있는 세션마다 중지와 같이 끝낸다(따로 띄운 창 없는 손자 포함).
+    #[cfg(windows)]
+    #[test]
+    fn kill_all_ends_every_live_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let m = PtyManager::default();
+        let (a, a_exited) = spawn(&m, spec(interactive_shell(), vec![], dir.path()));
+        let (_b, b_exited) = spawn(&m, spec(interactive_shell(), vec![], dir.path()));
+        let orphan = spawn_detached_ping(&m, a, 1774);
+
+        m.kill_all();
+        a_exited.recv_timeout(WAIT).unwrap();
+        b_exited.recv_timeout(WAIT).unwrap();
+        let start = Instant::now();
+        while alive(orphan) {
+            if start.elapsed() > WAIT {
+                let _ = crate::process::command("taskkill")
+                    .args(["/F", "/PID", &orphan.to_string()])
+                    .output();
+                panic!("따로 띄운 손자 프로세스 {orphan}가 살아 있다");
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    /// 스스로 끝난 세션이 따로 띄운 프로세스는 지금처럼 남는다(중지할 때만 트리를 죽인다).
+    #[cfg(windows)]
+    #[test]
+    fn natural_exit_leaves_detached_processes_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let m = PtyManager::default();
+        let (tag, exited) = spawn(&m, spec(interactive_shell(), vec![], dir.path()));
+        let orphan = spawn_detached_ping(&m, tag, 1772);
+
+        m.write(tag, b"exit\r\n").unwrap();
+        exited.recv_timeout(WAIT).unwrap();
+        // 끝난 PTY를 지워도(핸들이 닫혀도) 남는다.
+        assert!(m.remove(tag));
+        std::thread::sleep(Duration::from_millis(500));
+        let survived = alive(orphan);
+        let _ = crate::process::command("taskkill")
+            .args(["/F", "/PID", &orphan.to_string()])
+            .output();
+        assert!(survived, "스스로 끝난 세션의 따로 띄운 프로세스까지 죽였다");
+    }
+
+    /// resize에 받은 크기를 남기는 master.
+    struct SizeMaster(Arc<Mutex<Vec<(u16, u16)>>>);
+
+    impl MasterPty for SizeMaster {
+        fn resize(&self, size: PtySize) -> anyhow::Result<()> {
+            lock(&self.0).push((size.cols, size.rows));
+            Ok(())
+        }
+        fn get_size(&self) -> anyhow::Result<PtySize> {
+            Ok(PtySize::default())
+        }
+        fn try_clone_reader(&self) -> anyhow::Result<Box<dyn Read + Send>> {
+            anyhow::bail!("fake")
+        }
+        fn take_writer(&self) -> anyhow::Result<Box<dyn Write + Send>> {
+            anyhow::bail!("fake")
+        }
+        #[cfg(unix)]
+        fn process_group_leader(&self) -> Option<i32> {
+            None
+        }
+        #[cfg(unix)]
+        fn as_raw_fd(&self) -> Option<i32> {
+            None
+        }
+        #[cfg(unix)]
+        fn tty_name(&self) -> Option<PathBuf> {
+            None
+        }
+    }
+
+    /// 앱 버그로 터무니없는 크기가 와도 콘솔과 서버 화면은 상한까지만 키운다.
+    /// 그대로 두면 화면 칸(cols × rows)을 잡다가 메모리 할당 실패로 서버가 통째로 죽는다.
+    #[test]
+    fn resize_is_capped() {
+        let m = PtyManager::default();
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let (tag, pty) = fake_pty(&m, Box::new(SizeMaster(got.clone())));
+        m.resize(tag, u16::MAX, u16::MAX).unwrap();
+        m.resize(tag, 120, 40).unwrap();
+        m.resize(tag, MAX_COLS + 1, 7).unwrap();
+        assert_eq!(
+            *lock(&got),
+            [(MAX_COLS, MAX_ROWS), (120, 40), (MAX_COLS, 7)]
+        );
+        let Screen::Live(screen) = &lock(&pty.output).screen else {
+            panic!("살아 있는 화면");
+        };
+        assert_eq!(screen.size(), (MAX_COLS, 7));
+    }
+
+    /// 띄울 때 크기도 같은 상한을 따른다.
+    #[test]
+    fn spawn_size_is_capped() {
+        let dir = tempfile::tempdir().unwrap();
+        let m = PtyManager::default();
+        let mut s = spec(interactive_shell(), vec![], dir.path());
+        s.cols = u16::MAX;
+        s.rows = u16::MAX;
+        let (tag, exited) = spawn(&m, s);
+        let att = m.attach(tag).unwrap();
+        assert_eq!(
+            att.sizes.first(),
+            Some(&SizeMark {
+                offset: 0,
+                cols: MAX_COLS,
+                rows: MAX_ROWS
+            })
+        );
+        m.kill(tag).unwrap();
+        let _ = exited.recv_timeout(WAIT);
+    }
+
     /// 버릴 때 `release`가 닫힐 때까지 막히는 master (Windows 24H2 전 ClosePseudoConsole처럼).
     struct SlowCloseMaster {
         entered: mpsc::Sender<()>,
@@ -1094,6 +1436,8 @@ mod tests {
             master: Mutex::new(Some(master)),
             input: Mutex::new(None),
             killer: Mutex::new(Box::new(NoopKiller)),
+            #[cfg(windows)]
+            tree: Mutex::new(None),
             pid: None,
         });
         lock(&m.shared.ptys).insert(tag, pty.clone());
@@ -1254,5 +1598,81 @@ mod tests {
         assert_eq!(find_in("nope", &path, &exts), None);
         let full = bin.join("tool.cmd");
         assert_eq!(find_in(full.to_str().unwrap(), &path, &[]), Some(full));
+    }
+
+    /// npm이 `claude.cmd`로 쓰는 그대로 (2026-12-07, @anthropic-ai/claude-code 2.1.337).
+    const NPM_SHIM: &str = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe\"   %*\r\n";
+
+    fn npm_exe_rel() -> PathBuf {
+        [
+            "node_modules",
+            "@anthropic-ai",
+            "claude-code",
+            "bin",
+            "claude.exe",
+        ]
+        .iter()
+        .collect()
+    }
+
+    #[test]
+    fn npm_shim_target_reads_the_exe_line() {
+        assert_eq!(npm_shim_target(NPM_SHIM), Some(npm_exe_rel()));
+        // 줄바꿈 LF만, 대소문자 달라도 같다.
+        let lf = NPM_SHIM.replace("\r\n", "\n").to_lowercase();
+        assert_eq!(npm_shim_target(&lf), Some(npm_exe_rel()));
+    }
+
+    /// 모르는 모양은 모두 None: 지금처럼 `.cmd`로 띄운다.
+    #[test]
+    fn npm_shim_target_rejects_anything_unknown() {
+        let exec = "\"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe\"   %*";
+        let swap = |line: &str| NPM_SHIM.replace(exec, line);
+        let cases = [
+            // node로 js를 띄우는 옛 심
+            swap("\"%_prog%\"  \"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\cli.js\" %*"),
+            // 폴더 밖, 절대 경로, exe 아님, 인자 더 붙음, 인자 없음, 따옴표 없음
+            swap("\"%dp0%\\..\\evil\\claude.exe\" %*"),
+            swap("\"%dp0%\\C:\\evil\\claude.exe\" %*"),
+            swap("\"%dp0%\\node_modules\\x\\claude.cmd\" %*"),
+            swap("\"%dp0%\\bin\\claude.exe\" --flag %*"),
+            swap("\"%dp0%\\bin\\claude.exe\""),
+            swap("%dp0%\\bin\\claude.exe %*"),
+            // 경로에 cmd 특수 문자, 빈 조각, 슬래시
+            swap("\"%dp0%\\b&in\\claude.exe\" %*"),
+            swap("\"%dp0%\\%X%\\claude.exe\" %*"),
+            swap("\"%dp0%\\bin\\\\claude.exe\" %*"),
+            swap("\"%dp0%\\bin/claude.exe\" %*"),
+            // 실행 줄이 둘, 모르는 줄이 하나 더, 실행 줄 없음
+            format!("{NPM_SHIM}{exec}\r\n"),
+            format!("SET NODE_PATH=x\r\n{NPM_SHIM}"),
+            swap(""),
+            String::new(),
+        ];
+        for text in cases {
+            assert_eq!(npm_shim_target(&text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn unwrap_npm_shim_uses_the_exe_only_when_it_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        let shim = dir.path().join("claude.cmd");
+        std::fs::write(&shim, NPM_SHIM).unwrap();
+        let exe = dir.path().join(npm_exe_rel());
+        // exe가 없으면 심 그대로.
+        assert_eq!(unwrap_npm_shim(shim.clone()), shim);
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, "").unwrap();
+        let want = if cfg!(windows) { exe } else { shim.clone() };
+        assert_eq!(unwrap_npm_shim(shim.clone()), want);
+        // .cmd가 아니거나 너무 크면 손대지 않는다.
+        let other = dir.path().join("claude.bat");
+        std::fs::write(&other, NPM_SHIM).unwrap();
+        assert_eq!(unwrap_npm_shim(other.clone()), other);
+        let big = dir.path().join("big.cmd");
+        let padded = format!("{NPM_SHIM}{}", "\r\n".repeat(SHIM_MAX_BYTES as usize));
+        std::fs::write(&big, padded).unwrap();
+        assert_eq!(unwrap_npm_shim(big.clone()), big);
     }
 }

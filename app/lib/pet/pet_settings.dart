@@ -1,20 +1,19 @@
 // 펫 설정. `app_settings.json`의 `pet` 객체 하나.
 // 다른 필드(theme, server_exe, 모르는 필드)는 그대로 둔다. 토큰·포트 같은 값은 넣지 않는다.
 
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
 import '../i18n/strings.dart';
+import '../settings/app_settings.dart';
 
-/// 펫 그림 칸. `base`는 필수, 나머지는 상태별 선택.
+/// 펫 그림 칸. `base`는 필수(쉬는 중·완료도 이 그림), 나머지는 상태별 선택.
+/// 예전 칸 `idle`·`done`은 읽을 때 버리고 파일은 시작할 때 지운다([retiredPetSlotFiles]).
 enum PetSlot {
   base('base'),
-  idle('idle'),
   working('working'),
-  waiting('waiting'),
-  done('done');
+  waiting('waiting');
 
   const PetSlot(this.wire);
   final String wire;
@@ -28,6 +27,9 @@ enum PetSlot {
     return null;
   }
 }
+
+/// 없앤 칸의 파일 이름 (2026-12-07).
+const retiredPetSlotFiles = ['idle.svg', 'done.svg'];
 
 const minPetSize = 48;
 /// 설정 값의 상한. 보이는 크기는 창 크기에 따라 더 작을 수 있다(`petDisplaySize`).
@@ -203,10 +205,15 @@ double clampPetFade(double v) => v.isNaN ? 0 : ((v * 20).round() / 20).clamp(0.0
 /// 자유 위치 비율은 0~1.
 double clampPetFraction(double v) => v.isNaN ? 0 : v.clamp(0.0, 1.0).toDouble();
 
-/// `app_settings.json` 안의 `pet`만 읽고 쓴다. 파일 위치는 `SettingsStore`와 같다.
+/// `app_settings.json` 안의 `pet`만 읽고 쓴다. 읽기·쓰기는 [SettingsStore]를 거쳐
+/// 다른 설정 저장과 같은 차례를 탄다(따로 쓰면 서로의 값을 지운다).
 class PetSettingsStore {
-  PetSettingsStore(this.file);
-  final File? file;
+  /// 앱에서는 [PetSettingsStore.shared]로 앱 설정과 같은 [SettingsStore]를 쓴다.
+  PetSettingsStore(File? file) : this.shared(SettingsStore(file));
+  PetSettingsStore.shared(this._settings);
+
+  final SettingsStore _settings;
+  File? get file => _settings.file;
 
   /// 가져온 펫 파일 폴더: 설정 파일 옆 `pets` (`%APPDATA%\pitwall\pets`).
   Directory? get petsRoot {
@@ -214,34 +221,8 @@ class PetSettingsStore {
     return f == null ? null : Directory('${f.parent.path}${Platform.pathSeparator}pets');
   }
 
-  Map<String, Object?>? _read() {
-    final f = file;
-    if (f == null) return null;
-    try {
-      if (!f.existsSync()) return null;
-      var text = f.readAsStringSync();
-      if (text.startsWith('﻿')) text = text.substring(1);
-      final json = jsonDecode(text);
-      return json is Map ? json.cast<String, Object?>() : null;
-    } on Object {
-      return null;
-    }
-  }
+  PetSettings load() => PetSettings.fromJson(_settings.loadPet());
 
-  PetSettings load() => PetSettings.fromJson(_read()?['pet']);
-
-  /// `pet`만 바꾸고 나머지 필드는 그대로. 임시 파일에 쓴 뒤 바꿔 넣는다. 실패는 조용히 넘긴다.
-  Future<void> save(PetSettings s) async {
-    final f = file;
-    if (f == null) return;
-    final json = {...?_read(), 'pet': s.toJson()};
-    try {
-      await f.parent.create(recursive: true);
-      final tmp = File('${f.path}.pet.tmp');
-      await tmp.writeAsString(const JsonEncoder.withIndent('  ').convert(json), flush: true);
-      await tmp.rename(f.path);
-    } on FileSystemException {
-      // 저장 실패는 조용히 넘어간다 (다음 실행에 이전 값).
-    }
-  }
+  /// `pet`만 바꾸고 나머지 필드는 그대로. 실패는 조용히 넘긴다(다음 실행에 이전 값).
+  Future<void> save(PetSettings s) => _settings.savePet(s.toJson());
 }

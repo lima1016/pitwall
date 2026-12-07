@@ -396,12 +396,13 @@ void main() {
       expect(quits, 1);
     });
 
-    test('.sha256이 맞으면 준비, 다르면 거부', () async {
+    test('.sha256이 맞으면 준비(서명이 없어 검증 안 됨), 다르면 거부', () async {
       File('$zipPath.sha256').writeAsStringSync(sum);
       final ok = make();
       await ok.prepareZip(zipPath);
       expect(ok.phase, UpdatePhase.ready);
-      expect(ok.staged?.verified, isTrue);
+      expect(ok.staged?.verified, isFalse, reason: '같은 곳의 .sha256은 무결성만 확인한다');
+      Directory('$install.update').deleteSync(recursive: true);
 
       File('$zipPath.sha256').writeAsStringSync('${'1' * 64}  x');
       final c = make();
@@ -427,6 +428,15 @@ void main() {
         expect(c.staged, isNull);
         expect(Directory('$install.update').existsSync(), isFalse);
       }
+    });
+
+    test('.sha256과 .sig가 모두 맞으면 검증됨', () async {
+      File('$zipPath.sha256').writeAsStringSync(sum);
+      File('$zipPath.sig').writeAsStringSync(sig);
+      final c = make();
+      await c.prepareZip(zipPath);
+      expect(c.phase, UpdatePhase.ready);
+      expect(c.staged?.verified, isTrue);
     });
 
     test('.sha256이 맞아도 .sig가 틀리면 거부', () async {

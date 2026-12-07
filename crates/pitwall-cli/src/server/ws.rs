@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use axum::extract::State;
 use axum::extract::ws::{Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
+use axum::http::HeaderMap;
 use axum::response::Response;
 use base64::Engine;
 use pitwall_core::events::BoardEvent;
@@ -23,7 +24,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::AppState;
-use super::auth::WS_PROTOCOL;
+use super::auth::{CLI_CLIENT, CLIENT_HEADER, WS_PROTOCOL};
 
 /// attach한 터미널 출력이 소켓으로 나가기 전에 쌓이는 메시지 수. 전달 작업이 큐가 찬 동안 출력을 모으므로
 /// 작게 둔다: 메시지 하나가 그려 둔 화면(최대 1 MiB 남짓)만큼 클 수 있고, 큐에 오래 머문 출력은 밀림 판단(`reset`)에 늦게 잡힌다.
@@ -146,11 +147,23 @@ async fn relay(mut rx: broadcast::Receiver<BoardEvent>, tx: broadcast::Sender<Fe
     }
 }
 
-pub async fn handler(State(st): State<AppState>, ws: WebSocketUpgrade) -> Response {
+pub async fn handler(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> Response {
+    let ui = !is_cli(&headers);
     ws.protocols([WS_PROTOCOL])
         .max_message_size(MAX_CLIENT_MESSAGE)
         .max_frame_size(MAX_CLIENT_MESSAGE)
-        .on_upgrade(move |socket| run(socket, st))
+        .on_upgrade(move |socket| run(socket, st, ui))
+}
+
+/// CLI라고 밝힌 연결인지. 권한에 답할 수 없어 답할 UI로 세지 않는다 (DESIGN.md 4.4).
+fn is_cli(headers: &HeaderMap) -> bool {
+    headers
+        .get(CLIENT_HEADER)
+        .is_some_and(|v| v.as_bytes() == CLI_CLIENT.as_bytes())
 }
 
 /// 보드 스냅샷 앞뒤 틀 (DESIGN.md 6.2). 클라이언트는 그 사이의 `session.upserted`를 모았다가
@@ -335,7 +348,8 @@ fn set_id(tx: &watch::Sender<String>, id: &str) {
     });
 }
 
-/// `/ws` 연결 수를 센다(Jira 알림 폴러, 권한 대기가 본다). 연결이 끝나면 줄인다.
+/// 권한에 답할 수 있는 `/ws` 연결(앱) 수를 센다(Jira 알림 폴러, 권한 대기가 본다). CLI 연결은 세지 않는다.
+/// 연결이 끝나면 줄인다.
 /// 마지막 연결이 끝나면 보드에서 답을 기다리던 권한 요청을 결정 없이 만료시킨다 (DESIGN.md 4.4).
 struct ClientCount {
     count: Arc<AtomicUsize>,
@@ -360,8 +374,8 @@ impl Drop for ClientCount {
     }
 }
 
-async fn run(mut socket: WebSocket, st: AppState) {
-    let _count = ClientCount::new(&st);
+async fn run(mut socket: WebSocket, st: AppState, ui: bool) {
+    let _count = ui.then(|| ClientCount::new(&st));
     // 구독을 먼저 해야 스냅샷과 그 사이의 변경을 놓치지 않는다.
     let mut rx = st.ws_feed.subscribe(&st.board);
     if !send_snapshot(&mut socket, &st).await {
@@ -425,10 +439,12 @@ async fn run(mut socket: WebSocket, st: AppState) {
 /// 조각마다 메시지를 만들지 않고, 큐에 자리가 날 때까지 온 조각을 모아 한 메시지로 보낸다.
 /// 못 보낸 출력이 [`RESYNC_BEHIND`]를 넘거나 실시간 채널이 밀리면(Lagged) 그것을 버리고, 큐에 자리가 날 때
 /// `resync`로 그려 둔 화면과 새 구독을 한 번 받아 `reset`으로 보낸다. 그때까지 온 출력은 버린다.
+/// 밀린 동안은 옛 구독을 놓는다. 쥐고 있으면 실시간 채널이 읽지 않은 출력(최대 1024조각 × 8KB)을 세션마다
+/// 들고 있는다. 화면과 새 구독은 `resync`가 출력 잠금 안에서 함께 만드므로 빠지거나 겹치는 출력이 없다.
 /// 다시 맞추기는 터미널마다 [`RESYNC_MIN_INTERVAL`]에 한 번까지다 (느린 연결에 화면을 거듭 만들어 쌓지 않게).
 /// `stamp`는 보낼 메시지를 큐 항목으로 감싼다(전달 작업 번호를 붙인다).
 fn forward<T: Send + 'static>(
-    mut live: broadcast::Receiver<Arc<[u8]>>,
+    live: broadcast::Receiver<Arc<[u8]>>,
     id: watch::Receiver<String>,
     out: mpsc::Sender<T>,
     stamp: impl Fn(String) -> T + Send + 'static,
@@ -439,10 +455,11 @@ fn forward<T: Send + 'static>(
         let mut pending = Pending::default();
         // 마지막 메시지를 보낸 때. 쉬다가 온 출력(키 입력 되울림)은 바로 보낸다.
         let mut sent_at: Option<Instant> = None;
-        // true면 많이 밀려 그려 둔 화면으로 다시 맞춰야 한다. 그동안은 출력을 받지 않는다.
-        let mut stale = false;
+        // None이면 많이 밀려 그려 둔 화면으로 다시 맞춰야 한다. 그동안은 구독 없이 출력을 받지 않는다.
+        let mut live = Some(live);
         let mut resynced_at: Option<Instant> = None;
         loop {
+            let stale = live.is_none();
             let wait = if stale {
                 resynced_at.map(|t| t + RESYNC_MIN_INTERVAL)
             } else {
@@ -468,8 +485,7 @@ fn forward<T: Send + 'static>(
                         let Some((text, fresh)) = snapshot_message(&resync, current).await else {
                             return;
                         };
-                        live = fresh;
-                        stale = false;
+                        live = Some(fresh);
                         resynced_at = Some(Instant::now());
                         text
                     } else {
@@ -480,14 +496,14 @@ fn forward<T: Send + 'static>(
                         sent_at = Some(Instant::now());
                     }
                 }
-                chunk = live.recv(), if !stale => match chunk {
+                chunk = recv_live(&mut live), if !stale => match chunk {
                     Ok(chunk) => {
                         pending.push(&chunk);
                         if pending.behind > RESYNC_BEHIND {
                             // 많이 밀렸다. 놓친 출력 대신 그려 둔 화면으로 다시 맞춘다.
                             tracing::debug!(behind = pending.behind, "pty output behind; resending screen snapshot");
                             pending = Pending::default();
-                            stale = true;
+                            live = None;
                         }
                     }
                     Err(RecvError::Lagged(n)) => {
@@ -495,7 +511,7 @@ fn forward<T: Send + 'static>(
                         // attach처럼 그려 둔 화면부터 다시 보내고 클라이언트가 화면을 지우게 한다.
                         tracing::debug!(skipped = n, "pty output lagged; resending screen snapshot");
                         pending = Pending::default();
-                        stale = true;
+                        live = None;
                     }
                     Err(RecvError::Closed) => {
                         // PTY가 끝났다. 모인 것은 보내고 끝낸다.
@@ -509,6 +525,16 @@ fn forward<T: Send + 'static>(
             }
         }
     })
+}
+
+/// 구독이 있으면 다음 출력. 없으면(다시 맞추기를 기다리는 중) 오지 않는다.
+async fn recv_live(
+    live: &mut Option<broadcast::Receiver<Arc<[u8]>>>,
+) -> Result<Arc<[u8]>, RecvError> {
+    match live {
+        Some(rx) => rx.recv().await,
+        None => std::future::pending().await,
+    }
 }
 
 /// 그려 둔 화면을 다시 받아 `reset` 메시지와 새 구독으로 만든다. PTY가 없어졌으면 None.
@@ -896,6 +922,42 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 1, "reset은 한 번");
     }
 
+    /// 밀려서 다시 맞추기를 기다리는 동안은 옛 구독을 놓는다 (실시간 채널이 읽지 않은 출력을 쥐지 않게).
+    #[tokio::test]
+    async fn stale_forward_drops_its_live_receiver_until_resync() {
+        let (tx, live) = broadcast::channel::<Arc<[u8]>>(64);
+        let (tx2, live2) = broadcast::channel::<Arc<[u8]>>(64);
+        let fresh = std::sync::Mutex::new(Some(live2));
+        let (_id_tx, id) = watch::channel("s1".to_owned());
+        let (out, mut out_rx) = mpsc::channel(1);
+        let _task = forward(live, id, out, std::convert::identity, move || {
+            Some(Attachment {
+                backlog: b"SNAP".to_vec(),
+                sizes: vec![],
+                live: fresh.lock().unwrap().take()?,
+            })
+        });
+        tx.send(Arc::from(&b"a"[..])).unwrap();
+        settle().await;
+        let big: Arc<[u8]> = Arc::from(vec![b'x'; 100 * 1024]);
+        for _ in 0..3 {
+            tx.send(big.clone()).unwrap();
+        }
+        settle().await;
+        assert_eq!(tx.receiver_count(), 0, "밀린 동안 옛 구독을 놓는다");
+        assert!(tx.send(big.clone()).is_err(), "채널이 출력을 쥐지 않는다");
+
+        assert_eq!(next_out(&mut out_rx).await, (b"a".to_vec(), false));
+        assert_eq!(next_out(&mut out_rx).await, (b"SNAP".to_vec(), true));
+        tx2.send(Arc::from(&b"after"[..])).unwrap();
+        assert_eq!(next_out(&mut out_rx).await, (b"after".to_vec(), false));
+        assert_eq!(
+            tx2.receiver_count(),
+            1,
+            "다시 맞춘 뒤엔 새 구독으로 이어 간다"
+        );
+    }
+
     /// 보내기 큐가 막힌 동안 계속 밀려도 화면은 다시 만들지 않는다. 자리가 날 때 한 번만 만들고,
     /// 다음 다시 맞추기는 [`RESYNC_MIN_INTERVAL`]이 지나야 한다 (느린 연결에 화면을 거듭 쌓지 않게).
     #[tokio::test]
@@ -922,7 +984,8 @@ mod tests {
         settle().await;
         let big: Arc<[u8]> = Arc::from(vec![b'x'; 100 * 1024]);
         for _ in 0..20 {
-            tx.send(big.clone()).unwrap();
+            // 밀리면 옛 구독을 놓으므로 받는 쪽이 없을 수 있다.
+            let _ = tx.send(big.clone());
             settle().await;
         }
         assert_eq!(
