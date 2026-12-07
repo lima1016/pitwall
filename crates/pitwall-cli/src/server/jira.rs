@@ -326,7 +326,9 @@ impl JiraNotify {
                         }
                         state.failures += 1;
                         state.error = Some(e.code());
-                        tracing::info!(error = e.code(), "jira notify check failed");
+                        // 응답이 256 KiB를 넘은 것은 코드가 `other`라 따로 남긴다(내용 없음).
+                        let too_large = e == CheckError::TooLarge;
+                        tracing::info!(error = e.code(), too_large, "jira notify check failed");
                     }
                 }
             }

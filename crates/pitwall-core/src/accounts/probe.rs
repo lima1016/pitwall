@@ -11,7 +11,7 @@ use super::{Account, JiraKind, Provider, Secret};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// 테스트에서는 짧게: 응답 없는 서버를 기다리는 테스트가 10초를 쓰지 않게.
-const TOTAL_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 10 });
+pub(crate) const TOTAL_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 10 });
 /// 응답 본문 상한.
 pub const MAX_BODY: u64 = 256 * 1024;
 
@@ -68,6 +68,9 @@ pub enum CheckError {
     /// 쓰기 요청을 보낸 뒤 답을 못 받았다(시간 초과·연결 끊김). 썼는지 모른다. 다시 보내지 않는다.
     #[error("no answer after the request was sent")]
     UnknownResult,
+    /// 응답 본문이 [`MAX_BODY`]를 넘었다. 코드는 `other`이고 로그에서만 구별한다.
+    #[error("the response was larger than 256 KiB")]
+    TooLarge,
 }
 
 impl CheckError {
@@ -85,6 +88,7 @@ impl CheckError {
             CheckError::Other(_) => "other",
             CheckError::BadRequest(_) => "bad_request",
             CheckError::UnknownResult => "unknown_result",
+            CheckError::TooLarge => "other",
         }
     }
 }

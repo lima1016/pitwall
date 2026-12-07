@@ -13,14 +13,17 @@ use uuid::Uuid;
 
 use crate::accounts::probe::CheckError;
 use crate::accounts::{Account, JiraKind, Secret};
-pub use client::{JiraHttp, UreqJira};
+pub use client::{Deadline, JiraHttp, UreqJira};
 
-/// 한 번에 받는 할당 이슈 수.
-pub const MAX_ASSIGNED: u32 = 50;
+/// 한 번에 받는 할당 이슈 수. 이슈마다 변경 이력(`expand=changelog`)이 붙어 응답이 크므로
+/// 256 KiB 상한 안에 들도록 작게 둔다.
+pub const MAX_ASSIGNED: u32 = 20;
 /// 멘션 후보 이슈 수.
 pub const MAX_MENTION_CANDIDATES: u32 = 20;
 /// 후보마다 읽는 최신 댓글 수.
 pub const MAX_COMMENTS: u32 = 10;
+/// 한 사이트 확인([`check_once`]) 전체 시간. 넘으면 남은 요청을 보내지 않는다.
+pub const CHECK_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
 /// 알림에 붙이는 댓글 앞부분 길이(글자).
 pub const EXCERPT_CHARS: usize = 80;
 
@@ -198,12 +201,24 @@ pub(crate) fn is_me(user: &Value, ids: &[String]) -> bool {
 }
 
 /// 한 사이트에 최근 `since_minutes`분 동안의 할당·멘션을 묻는다. 중복 거르기는 하지 않는다.
+/// [`CHECK_DEADLINE`] 안에 끝낸다: 검색 전에 넘으면 `unreachable`, 댓글을 읽다 넘으면 읽은 데까지(`complete: false`).
 pub fn check_once(
     http: &dyn JiraHttp,
     account: &Account,
     secret: &Secret,
     since_minutes: u32,
 ) -> Result<CheckResult, CheckError> {
+    check_until(http, account, secret, since_minutes, CHECK_DEADLINE)
+}
+
+fn check_until(
+    http: &dyn JiraHttp,
+    account: &Account,
+    secret: &Secret,
+    since_minutes: u32,
+    limit: std::time::Duration,
+) -> Result<CheckResult, CheckError> {
+    let http = &Deadline::after(http, limit);
     let cloud = is_cloud(account);
     let ids = my_ids(http, account, secret)?;
     let n = since_minutes.clamp(2, 1440);
@@ -232,7 +247,12 @@ pub fn check_once(
         .into_iter()
         .flatten()
     {
-        let Some(key) = issue.get("key").and_then(Value::as_str) else {
+        // 키는 경로·링크에 그대로 들어간다. 모양이 다르면 건너뛴다.
+        let Some(key) = issue
+            .get("key")
+            .and_then(Value::as_str)
+            .filter(|k| workspace::is_issue_key(k))
+        else {
             continue;
         };
         let fields = issue.get("fields").cloned().unwrap_or(Value::Null);
@@ -314,7 +334,12 @@ pub fn check_once(
         .into_iter()
         .flatten()
     {
-        let Some(key) = issue.get("key").and_then(Value::as_str) else {
+        // 키는 경로·링크에 그대로 들어간다. 모양이 다르면 건너뛴다.
+        let Some(key) = issue
+            .get("key")
+            .and_then(Value::as_str)
+            .filter(|k| workspace::is_issue_key(k))
+        else {
             continue;
         };
         let summary = str_field(issue, &["fields", "summary"])
@@ -396,6 +421,35 @@ pub(crate) mod tests {
                 }
             }
             Ok(json!({ "issues": [], "comments": [] }))
+        }
+    }
+
+    /// 요청마다 `delay`만큼 늦게 답하는 가짜(마감 테스트용). 받은 경로 수를 센다.
+    pub(crate) struct Slow<'a> {
+        pub inner: &'a dyn JiraHttp,
+        pub delay: std::time::Duration,
+        pub calls: std::sync::atomic::AtomicUsize,
+    }
+
+    impl<'a> Slow<'a> {
+        pub(crate) fn new(inner: &'a dyn JiraHttp, delay_ms: u64) -> Self {
+            Slow {
+                inner,
+                delay: std::time::Duration::from_millis(delay_ms),
+                calls: Default::default(),
+            }
+        }
+
+        pub(crate) fn count(&self) -> usize {
+            self.calls.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    impl JiraHttp for Slow<'_> {
+        fn get(&self, a: &Account, s: &Secret, path: &str) -> Result<Value, CheckError> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            std::thread::sleep(self.delay);
+            self.inner.get(a, s, path)
         }
     }
 
@@ -705,5 +759,82 @@ pub(crate) mod tests {
         };
         let r = check_once(&f, &jira(JiraKind::Server, "me"), &secret(), 6).unwrap();
         assert!(r.notices.is_empty());
+    }
+
+    #[test]
+    fn check_stops_asking_after_the_deadline() {
+        // 후보 20개, 요청마다 30ms. 마감 250ms면 댓글을 다 읽기 전에 멈추고, 기준 시각은 넘기지 않는다.
+        let candidates: Vec<Value> = (1..=20)
+            .map(|i| json!({ "key": format!("PW-{i}"), "fields": { "summary": "s" } }))
+            .collect();
+        let f = FakeJira {
+            routes: vec![("comment%20~", json!({ "issues": candidates }))],
+            calls: Mutex::default(),
+        };
+        let slow = Slow::new(&f, 30);
+        let started = std::time::Instant::now();
+        let r = check_until(
+            &slow,
+            &jira(JiraKind::Server, "me"),
+            &secret(),
+            6,
+            std::time::Duration::from_millis(250),
+        )
+        .unwrap();
+        assert!(!r.complete, "다 읽지 못했다");
+        assert!(slow.count() < 23, "{} 요청", slow.count());
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    }
+
+    #[test]
+    fn check_past_deadline_is_unreachable() {
+        let f = FakeJira {
+            routes: vec![],
+            calls: Mutex::default(),
+        };
+        let r = check_until(
+            &f,
+            &jira(JiraKind::Server, "me"),
+            &secret(),
+            6,
+            std::time::Duration::ZERO,
+        );
+        assert_eq!(r, Err(CheckError::Unreachable));
+        assert!(f.calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn invalid_issue_keys_are_skipped() {
+        let comment_at = chrono::Utc::now() - chrono::Duration::minutes(1);
+        let f = FakeJira {
+            routes: vec![
+                (
+                    "assignee%20CHANGED",
+                    json!({ "issues": [assigned_issue("../x", "kim", "me"), assigned_issue("PW-1/../2", "kim", "me"), assigned_issue("PW-45", "kim", "me")] }),
+                ),
+                (
+                    "comment%20~",
+                    json!({ "issues": [ { "key": "pw-12", "fields": { "summary": "s" } }, { "key": "PW-12?x", "fields": {} } ] }),
+                ),
+                (
+                    "/comment?",
+                    json!({ "comments": [ { "id": "77", "created": comment_at.format("%Y-%m-%dT%H:%M:%S%.3f+0000").to_string(), "author": { "name": "lee" }, "body": "[~me]" } ] }),
+                ),
+            ],
+            calls: Mutex::default(),
+        };
+        let n = check_once(&f, &jira(JiraKind::Server, "me"), &secret(), 6)
+            .unwrap()
+            .notices;
+        assert_eq!(n.len(), 1, "{n:?}");
+        assert_eq!(n[0].issue_key, "PW-45");
+        assert!(
+            !f.calls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|c| c.contains("/issue/")),
+            "잘못된 키로 댓글을 묻지 않는다"
+        );
     }
 }

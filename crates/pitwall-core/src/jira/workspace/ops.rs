@@ -25,7 +25,7 @@ use super::{
 };
 use crate::accounts::probe::{CheckError, ErrorText};
 use crate::accounts::{Account, Secret};
-use crate::jira::{JiraHttp, encode, is_cloud, is_me, mentions_me};
+use crate::jira::{Deadline, JiraHttp, encode, is_cloud, is_me, mentions_me};
 
 /// 목록 줄에 받는 필드.
 pub const ROW_FIELDS: &str =
@@ -40,6 +40,9 @@ pub const MAX_PROJECTS: usize = 1000;
 /// "나를 멘션" 후보 이슈 수와 이슈마다 읽는 댓글 수.
 pub const MENTION_CANDIDATES: u32 = 20;
 pub const MENTION_COMMENTS: u32 = 10;
+/// 요청을 여러 번 잇는 읽기 작업(상세·값 목록·개수·멘션·팀 현황) 하나의 전체 시간.
+/// 앱이 15초에 포기하므로 그 안에 끝낸다. 넘으면 남은 요청을 보내지 않는다.
+pub const OP_DEADLINE: Duration = Duration::from_secs(12);
 /// 사람 검색어 최대 글자 수.
 pub const MAX_USER_QUERY: usize = 100;
 
@@ -189,6 +192,7 @@ pub fn issue_detail(
     me: &[String],
 ) -> Result<IssueDetail, OpError> {
     check_key(key)?;
+    let http = &Deadline::after(http, OP_DEADLINE);
     let cloud = is_cloud(account);
     let issue = http.get(
         account,
@@ -347,6 +351,7 @@ fn cloud_paged(
 /// 필터 칩 값 목록. Cloud `/project/search`(100개씩, 1000까지)·`/priority/search`,
 /// Server/DC `/project`·`/priority`, 둘 다 `/status`·`/issuetype`.
 pub fn fields(http: &dyn JiraHttp, account: &Account, secret: &Secret) -> Result<Fields, OpError> {
+    let http = &Deadline::after(http, OP_DEADLINE);
     let projects = if is_cloud(account) {
         Value::Array(cloud_paged(
             http,
@@ -435,9 +440,21 @@ pub fn team(
     secret: &Secret,
     req: &TeamRequest<'_>,
 ) -> Result<Team, OpError> {
+    team_until(http, account, secret, req, OP_DEADLINE)
+}
+
+/// [`team`] 본체. `limit`을 넘기면 남은 요청을 보내지 않고 `unreachable`(일부만 센 결과는 내지 않는다).
+fn team_until(
+    http: &dyn JiraHttp,
+    account: &Account,
+    secret: &Secret,
+    req: &TeamRequest<'_>,
+    limit: Duration,
+) -> Result<Team, OpError> {
     if !check_status_ids(&req.rule.statuses) {
         return Err(OpError::Invalid("bad_request"));
     }
+    let http = &Deadline::after(http, limit);
     let board = match &req.board {
         Some(b) => b.clone(),
         None => {
@@ -579,6 +596,7 @@ pub fn counts(http: &dyn JiraHttp, account: &Account, secret: &Secret) -> Result
     if is_cloud(account) {
         return Ok(Counts::default());
     }
+    let http = &Deadline::after(http, OP_DEADLINE);
     let count = |jql: &str| -> Result<Option<u64>, OpError> {
         match http.get(
             account,
@@ -602,12 +620,24 @@ pub fn counts(http: &dyn JiraHttp, account: &Account, secret: &Secret) -> Result
 
 /// "나를 멘션" 목록(최대 20). 최근 14일 후보의 최신 댓글 10개 중 남이 쓴 댓글에
 /// 내 멘션 표시가 있는 이슈만(1단계 판별과 같다). 이슈 하나의 댓글을 못 읽으면 그 이슈는 뺀다.
+/// [`OP_DEADLINE`]을 넘기면 남은 후보는 묻지 않고 읽은 데까지 돌려준다.
 pub fn mentions(
     http: &dyn JiraHttp,
     account: &Account,
     secret: &Secret,
     me: &[String],
 ) -> Result<Vec<IssueRow>, OpError> {
+    mentions_until(http, account, secret, me, OP_DEADLINE)
+}
+
+fn mentions_until(
+    http: &dyn JiraHttp,
+    account: &Account,
+    secret: &Secret,
+    me: &[String],
+    limit: Duration,
+) -> Result<Vec<IssueRow>, OpError> {
+    let http = &Deadline::after(http, limit);
     let cloud = is_cloud(account);
     let mut path = format!(
         "{}?jql={}&fields={}&maxResults={MENTION_CANDIDATES}",
@@ -1052,6 +1082,39 @@ mod tests {
     }
 
     #[test]
+    fn mentions_stop_asking_after_the_deadline() {
+        // 후보 20개, 요청마다 30ms, 마감 250ms: 남은 후보는 묻지 않고 읽은 데까지 돌려준다.
+        let rows: Vec<Value> = (1..=20).map(|i| issue(&format!("PW-{i}"))).collect();
+        let f = Fake::new(vec![
+            ("/search/jql", Ok(json!({ "issues": rows }))),
+            (
+                "/comment?",
+                Ok(
+                    json!({ "comments": [ { "author": { "accountId": "acc-lee" }, "body": "[~accountid:acc-me]" } ] }),
+                ),
+            ),
+        ]);
+        let slow = crate::jira::tests::Slow::new(&f, 30);
+        let started = std::time::Instant::now();
+        let got = mentions_until(
+            &slow,
+            &cloud(),
+            &sec(),
+            &["acc-me".into()],
+            Duration::from_millis(250),
+        )
+        .unwrap();
+        assert!(!got.is_empty() && got.len() < 20, "{}", got.len());
+        assert!(slow.count() < 21, "{} 요청", slow.count());
+        assert!(started.elapsed() < Duration::from_secs(1));
+        // 검색 전에 마감이 지나면 unreachable.
+        assert_eq!(
+            mentions_until(&f, &cloud(), &sec(), &["acc-me".into()], Duration::ZERO),
+            Err(OpError::Jira(CheckError::Unreachable))
+        );
+    }
+
+    #[test]
     fn mentions_keep_only_real_mentions_from_others() {
         let f = Fake::new(vec![
             (
@@ -1224,6 +1287,36 @@ mod tests {
         );
         assert!(c[1].ends_with("&maxResults=100&startAt=0"), "{}", c[1]);
         assert_eq!(c.len(), 2, "캐시에 보드가 있으면 보드를 묻지 않는다");
+    }
+
+    #[test]
+    fn team_stops_paging_after_the_deadline() {
+        // 페이지가 끝나지 않고 요청마다 40ms, 마감 150ms: 5페이지를 다 묻지 않고 unreachable.
+        let f = Fake::new(vec![
+            ("/configuration", Ok(json!({ "filter": { "id": "10100" } }))),
+            (
+                "/search/jql?",
+                Ok(json!({ "issues": [issue("PW-1")], "nextPageToken": "t", "isLast": false })),
+            ),
+        ]);
+        let board = Board {
+            id: 5,
+            name: "Ops".into(),
+            kind: "kanban".into(),
+            project_key: None,
+        };
+        let slow = crate::jira::tests::Slow::new(&f, 40);
+        let started = std::time::Instant::now();
+        let r = team_until(
+            &slow,
+            &cloud(),
+            &sec(),
+            &team_req(Some(board), &[]),
+            Duration::from_millis(150),
+        );
+        assert_eq!(r, Err(OpError::Jira(CheckError::Unreachable)));
+        assert!(slow.count() < 1 + TEAM_PAGES, "{} 요청", slow.count());
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 
     #[test]

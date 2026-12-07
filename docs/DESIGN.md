@@ -280,7 +280,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 - **어디로**: 등록된 `base_url`의 호스트·포트뿐. 리디렉트를 따르지 않는다(`redirect`). `base_url`은 경로 허용, 끝 `/` 제거, 쿼리·프래그먼트 거절.
 - **http**: 기본 거절(`http_insecure`). "암호화 안 된 연결 허용(사내망 전용)"을 체크했을 때만 저장하고 경고를 보인다.
 - **TLS·프록시**: native-tls(SChannel, 시스템 인증서). `HTTPS_PROXY`/`HTTP_PROXY`/`NO_PROXY`. Windows 시스템 프록시는 읽지 않는다.
-- **제한**: 연결 5초, 전체 10초, 응답 256 KiB, 동시 확인 4개, 같은 계정 확인은 합친다. 토큰을 바꾸면 그 전 결과는 버린다. 앱은 45초까지 기다린다.
+- **제한**: 연결 5초, 전체 10초, 응답 256 KiB, 동시 확인 4개, 같은 계정 확인은 합친다. Jira에 요청을 잇는 작업은 전체 마감이 있다(작업 공간 12초, 알림 확인 사이트마다 30초). 넘으면 남은 요청을 보내지 않고 `unreachable`, 멘션 목록·알림 댓글은 읽은 데까지. 토큰을 바꾸면 그 전 결과는 버린다. 앱은 45초까지 기다린다.
 - **토큰**: 요청 본문으로 한 번 받아 확인 → 자격 증명 관리자에 먼저 쓰고 성공하면 `accounts.json`에 넣는다. 확인할 때마다 읽어 요청 하나에만 쓴다. 로그·tracing·응답·오류에 넣지 않는다(`Secret`의 `Debug`는 `***`). 바꾸는 중 해제됐으면 방금 쓴 토큰을 지운다. 같은 계정은 `login`으로 판단. Windows가 아니면 `unsupported_os`.
 - **확인 시점**: 계정 화면을 열 때(10분보다 오래된 것만), [다시 확인]·[추가]·[토큰 바꾸기]만. 시작·타이머·백그라운드 없음.
 
@@ -293,7 +293,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 
 - **오류 코드**: `unauthorized`(401/403), `unreachable`, `tls`, `not_found`(404), `redirect`, `http_insecure`, `unsupported_os`, `login_mismatch`, `other`. Jira는 `bad_request`(400), `jql`(400, `message` 200자), `needs_screen`(422), `unknown_result`(504), `too_many`(422), `no_active_sprint`(404). 없는 `:site` 404 `not_found`, Jira 401·403은 401, 그 밖 Jira·연결 오류 502.
 - **주기 확인 예외** (Jira 알림, 유일한 주기 접속): Jira 계정 ≥1, 알림 켬, `/ws` 클라이언트 ≥1일 때만. 간격 1·5·15분(기본 5).
-  - 사이트마다 할당 검색 1번(≤50, `expand=changelog`), 멘션 후보 검색 1번(≤20), 후보가 있으면 이슈마다 댓글 1번(≤10).
+  - 사이트마다 할당 검색 1번(≤20, `expand=changelog`), 멘션 후보 검색 1번(≤20), 후보가 있으면 이슈마다 댓글 1번(≤10).
   - 시간 조건은 `-<분>m`(지난 확인 이후 + 1분 겹침). 429면 그 사이트는 두 주기 건너뛴다. 재시도 루프 없음.
   - Cloud `/rest/api/2/search/jql`, Server `/rest/api/2/search`, 댓글 `/rest/api/2/issue/{key}/comment?orderBy=-created`. 멘션 표기 `[~accountid:<id>]`(Server `[~<name>]`).
 - **PR·CI 칩 (M6.5-3)**: 읽기만, 크게 보기에서 열 때·↻ 때만 `gh` 한 번.
