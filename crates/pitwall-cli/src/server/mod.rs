@@ -9,6 +9,7 @@ mod jira;
 mod jira_workspace;
 mod pr_chip;
 mod restore;
+pub(crate) mod stop;
 mod ws;
 
 use std::net::{Ipv4Addr, SocketAddr};
@@ -433,9 +434,11 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
     restore::spawn_recorder(board.clone(), restore.clone());
     state.restore = Some(restore);
     state.jira.clone().spawn(state.clone());
+    // 신호가 오면 로그 → runtime.json 지우기를 먼저 하고 연결 정리는 그 뒤(콘솔 닫기는 약 5초만 준다).
+    let stopped = stop::on_stop(stop::signal(), runtime_path.clone(), std::process::id());
     let result = axum::serve(listener, router(state))
         .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
+            stopped.await;
         })
         .await;
     remove_runtime_if_ours(&runtime_path, std::process::id());
