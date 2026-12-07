@@ -28,8 +28,6 @@ pub struct ProjectSummary {
     pub waiting_count: usize,
     /// 세션 그룹. 만든 순서.
     pub groups: Vec<SessionGroup>,
-    /// 새 worktree 준비 명령 (DESIGN.md 4.5).
-    pub setup: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -1220,7 +1218,6 @@ impl Board {
                     session_count: mine().filter(|s| !s.status.is_terminal()).count(),
                     waiting_count: mine().filter(|s| s.status.is_waiting()).count(),
                     groups: inner.config.groups(&project.id).to_vec(),
-                    setup: inner.config.setup(&project.id).map(str::to_owned),
                     project,
                 }
             })
@@ -1293,21 +1290,6 @@ impl Board {
         config.save(&self.config_path)?;
         inner.config = config;
         Ok(out)
-    }
-
-    /// 준비 명령 바꾸기 (DESIGN.md 6.1 `PUT /api/projects/:id/setup`). `command`는 검사한 값.
-    pub fn set_project_setup(
-        &self,
-        project_id: &str,
-        command: Option<String>,
-    ) -> Result<(), BoardError> {
-        let mut inner = self.lock();
-        self.edit_config(&mut inner, |c| c.set_setup(project_id, command))
-    }
-
-    /// 그 프로젝트의 준비 명령.
-    pub fn project_setup(&self, project_id: &str) -> Option<String> {
-        self.lock().config.setup(project_id).map(str::to_owned)
     }
 
     /// 세션 그룹 만들기 (DESIGN.md 6.1 `POST /api/projects/:id/groups`).

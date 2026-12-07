@@ -60,9 +60,6 @@ impl Default for Config {
 pub struct ProjectEntry {
     pub name: String,
     pub path: PathBuf,
-    /// 새 worktree 준비 명령 (DESIGN.md 4.5). 없으면 파일에 쓰지 않는다.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub setup: Option<String>,
     /// 세션 그룹. 비었으면 파일에 쓰지 않는다.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<SessionGroup>,
@@ -96,32 +93,6 @@ pub enum GroupError {
     Duplicate,
     #[error("a project can have at most 20 groups")]
     TooMany,
-}
-
-/// 준비 명령 글자 수 상한.
-pub const SETUP_MAX_CHARS: usize = 1000;
-
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum SetupError {
-    #[error("setup command must be one line without control characters")]
-    Invalid,
-    #[error("setup command is longer than 1000 characters")]
-    TooLong,
-}
-
-/// 앞뒤 공백을 자르고 검사한 준비 명령. 비면 None(지움).
-pub fn setup_command(text: &str) -> Result<Option<String>, SetupError> {
-    let text = text.trim();
-    if text.is_empty() {
-        return Ok(None);
-    }
-    if text.chars().any(char::is_control) {
-        return Err(SetupError::Invalid);
-    }
-    if text.chars().count() > SETUP_MAX_CHARS {
-        return Err(SetupError::TooLong);
-    }
-    Ok(Some(text.to_owned()))
 }
 
 /// 앞뒤 공백을 자르고 검사한 그룹 이름.
@@ -286,7 +257,6 @@ impl Config {
         let entry = ProjectEntry {
             name: paths::display_name(&path),
             path,
-            setup: None,
             groups: Vec::new(),
         };
         self.projects.push(entry.clone());
@@ -307,24 +277,6 @@ impl Config {
             .iter_mut()
             .find(|p| project_id_of(p) == project_id)
             .ok_or(GroupError::ProjectNotFound)
-    }
-
-    /// 그 프로젝트의 준비 명령. 없는 프로젝트면 None.
-    pub fn setup(&self, project_id: &str) -> Option<&str> {
-        self.projects
-            .iter()
-            .find(|p| project_id_of(p) == project_id)
-            .and_then(|p| p.setup.as_deref())
-    }
-
-    /// 준비 명령을 바꾼다. `command`는 [`setup_command`]로 검사한 값.
-    pub fn set_setup(
-        &mut self,
-        project_id: &str,
-        command: Option<String>,
-    ) -> Result<(), GroupError> {
-        self.entry_mut(project_id)?.setup = command;
-        Ok(())
     }
 
     /// 그 프로젝트의 그룹(만든 순서). 없는 프로젝트면 빈 목록.
@@ -450,38 +402,6 @@ pub fn match_project<'a>(cwd: &Path, candidates: &'a [ProjectRoots]) -> Option<&
 
 #[cfg(test)]
 mod tests {
-    /// 준비 명령: 한 줄·제어 문자 없음·1000자 이하. 비면 지운다. 없으면 config.toml에 키도 없다.
-    #[test]
-    fn setup_command_is_checked_and_stored_only_when_set() {
-        assert_eq!(
-            super::setup_command("  npm ci  "),
-            Ok(Some("npm ci".into()))
-        );
-        assert_eq!(super::setup_command("   "), Ok(None));
-        assert_eq!(
-            super::setup_command("a\nb"),
-            Err(super::SetupError::Invalid)
-        );
-        assert_eq!(
-            super::setup_command(&"x".repeat(1001)),
-            Err(super::SetupError::TooLong)
-        );
-        assert!(super::setup_command(&"가".repeat(1000)).is_ok());
-
-        let dir = tempfile::tempdir().unwrap();
-        let mut c = super::Config::default();
-        let p = c.add_project(dir.path()).unwrap();
-        assert!(!toml::to_string(&c).unwrap().contains("setup"));
-        c.set_setup(&p.id, Some(r"copy ..\app\.env .env".into()))
-            .unwrap();
-        let text = toml::to_string(&c).unwrap();
-        let back: super::Config = toml::from_str(&text).unwrap();
-        assert_eq!(back.setup(&p.id), Some(r"copy ..\app\.env .env"));
-        c.set_setup(&p.id, None).unwrap();
-        assert_eq!(c.setup(&p.id), None);
-        assert!(c.set_setup("nope", None).is_err());
-    }
-
     use super::*;
 
     #[test]
@@ -516,6 +436,21 @@ done = false
         )
         .unwrap();
         assert_eq!(cfg.projects[0].name, "cdp-backend");
+    }
+
+    #[test]
+    fn config_with_removed_setup_key_still_loads() {
+        // 없앤 새 worktree 준비 명령(#306)의 `setup` 키가 남은 파일도 읽는다.
+        let cfg: Config = toml::from_str(
+            r#"
+[[projects]]
+name = "web"
+path = "C:/work/web"
+setup = "npm ci"
+"#,
+        )
+        .unwrap();
+        assert_eq!(cfg.projects[0].name, "web");
     }
 
     #[test]

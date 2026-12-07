@@ -163,10 +163,6 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
       _write('PATCH', '/api/sessions/${_seg(id)}', {'group': group});
 
   /// 세션 그룹 만들기. 만든 그룹을 돌려준다(응답이 이상하면 [ApiException]).
-  /// 새 worktree 준비 명령을 바꾼다 (DESIGN.md 6.1). 비우면 지운다.
-  Future<void> putSetup(String projectId, String command) =>
-      _write('PUT', '/api/projects/${_seg(projectId)}/setup', {'command': command});
-
   Future<SessionGroup> createGroup(String projectId, String name) async {
     final group = SessionGroup.fromJson(await _send('POST', '/api/projects/${_seg(projectId)}/groups', {'name': name}));
     if (group == null) throw const ApiException(500, null);

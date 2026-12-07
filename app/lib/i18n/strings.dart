@@ -361,11 +361,6 @@ abstract class Strings {
 
   /// 새 세션 창 기준 칸 아래: 오래 fetch하지 않았다. [ago]는 [Strings.ago] 결과.
   String newLastFetch(String ago);
-
-  /// 새 worktree 준비 명령: 새 세션 창의 한 줄, 프로젝트 메뉴 항목과 그 창.
-  String newSetup(String command);
-  String get setupMenu;
-  String get setupTitle;
   String get newBranchSpaces;
   String get newWorktree;
   String get newWorktreePlaceholder;

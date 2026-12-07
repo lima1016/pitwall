@@ -92,7 +92,6 @@ M6.3·M6.9가 쓰는 위치:
 - 환경: 서버 환경을 물려주되 부모 Claude 세션 변수(`pty::PARENT_SESSION_ENV`)를 뺀다. 넣는 것: `PITWALL_SESSION_TAG=<uuid>`, 세션 hook이면 `PITWALL_SESSION_HOOKS=1`.
 - 첫 출력 `ESC[6n`은 서버가 떼고 `ESC[1;1R`로 답한다. 상태는 owned도 hook으로만.
 - **출력**: 바이트 그대로 `pty.output`. 서버가 화면을 그려 두고(`term_screen`, 밀려난 줄 1 MiB) attach 때 `reset`으로 보낸다. **입력**: PTY마다 큐 256조각·16 MiB, 차면 버린다.
-- **준비 명령**: 프로젝트에 `setup`이 있고 새 worktree를 만들어 띄울 때만, 같은 PTY에서 먼저 셸로 돌린다(Windows `%ComSpec% /d /c %PITWALL_SETUP%`, 명령은 환경 변수로 넘기고 그 안의 `%이름%`은 서버가 미리 펼침; 그 밖 `sh -c`). 끝나면(실패·Ctrl+C 포함) claude를 위 실행 방식 그대로 따로 띄운다(셸로 묶지 않음). 준비 중 중지면 claude를 띄우지 않는다. 앱 API로만 정하고 저장소 파일은 읽지 않는다.
 - **종료**: 중지는 `stopped`로 바꾼 뒤 직접 자식을 죽인다. 끝난 PTY는 최근 16개. 세션을 지우면 PTY도 지운다.
 - **묶기**: `pitwall hook`은 tag를 헤더 `X-Pitwall-Session-Tag`로 보낸다(uuid 아님·모르는 tag는 observed). 첫 hook 전 id는 tag 문자열, 첫 hook에서 `session.removed`(옛 id) + `session.upserted`(새 id). 클라이언트는 `origin.tag`로 잇는다.
   - 끝난 뒤 같은 tag의 새 id는 다시 묶고, 살아 있는데 다른 id면(하위 claude) observed. `source: clear`는 살아 있어도 다시 묶고 옛 id hook은 버린다. `source: resume`이고 `last_prompt`가 없으면 다시 묶는다 [확인 필요].
@@ -119,7 +118,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 
 | 파일 | 내용 |
 |---|---|
-| `config.toml` | `port`(기본 7311), `[[projects]]`(`name`, `path`, `setup`, `[[projects.groups]]` `{ id, name }`, 없으면 키를 쓰지 않음), `[notifications]` `needs_permission`/`needs_input`/`done` |
+| `config.toml` | `port`(기본 7311), `[[projects]]`(`name`, `path`, `[[projects.groups]]` `{ id, name }`, 없으면 키를 쓰지 않음), `[notifications]` `needs_permission`/`needs_input`/`done` |
 | `runtime.json` | `{ port, token, pid }`. Unix 0600, Windows 프로필 기본 ACL(프로필 밖이면 사용자·SYSTEM·Administrators만, 못 걸면 경고만) |
 | `server.lock` | 서버 한 개 잠금, 내용 없음 |
 | `sessions.json` | owned 세션 기록(아래) |
@@ -152,10 +151,9 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 
 | | 경로 | 요청 → 응답 |
 |---|---|---|
-| GET | `/api/projects` | 목록, 세션 수, 대기 수, `groups: [{ id, name }]`, `setup`(없으면 `null`) |
+| GET | `/api/projects` | 목록, 세션 수, 대기 수, `groups: [{ id, name }]` |
 | POST | `/api/projects` | `{ path }` |
 | DELETE | `/api/projects/:id` | 해제(파일 그대로). 그룹과 세션 `group`도 지움 |
-| PUT | `/api/projects/:id/setup` | `{ command }` → 200 `{ command }`: 새 worktree 준비 명령(4.5). 앞뒤 공백을 떼고 비면 지움(`null`). 한 줄, 제어 문자 없음, 1000자 이하(아니면 400), 404 |
 | GET | `/api/discover` | `[{ path, name }]`. 서버가 정한 홈 아래 루트에서 깊이 2, `.git` 디렉터리, 등록된 것 제외, 최대 100 |
 | POST | `/api/projects/:id/groups` | `{ name }` 1~40자 → 201 `{ id, name }`(16진 8자). 제어 문자·중복·20개 초과 400, 404 |
 | PATCH | `/api/projects/:id/groups/:group_id` | `{ name?, position? }`(둘 다 없으면 400) → 200 `{ id, name }`, 404 |
@@ -396,6 +394,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-11-14 | 첫 지시는 `claude "<prompt>"` 인자 | PTY 입력 타이밍이 깨지기 쉽다 |
 | 2026-12-04 | 첫 지시 앞에 `--` | `-`로 시작하는 지시가 옵션으로 읽혔다 |
 | 2026-12-07 | npm `claude.cmd`는 안의 exe를 바로 띄운다 | cmd를 거치면 첫 지시에 흔한 문자(괄호·따옴표·줄바꿈)를 못 쓴다 |
+| 2026-12-08 | 새 worktree 준비 명령은 두지 않는다(#306 되돌림) | claude를 바로 띄우려면 따로 돌릴 칸이 필요하고, 없어도 Claude가 스스로 설치한다(사용자 결정) |
 | 2026-11-14 | 살아 있는 tag에 다른 id면 observed | 하위 claude가 카드를 가로채지 않게 |
 | 2026-11-14 | 배치 `claude`에 cmd 특수 문자 인자 거부 | 명령 주입(BatBadBut) |
 | 2026-11-14 | 기존 worktree는 `git worktree list` 경로만 | 임의 폴더 실행 방지 |
@@ -429,7 +428,6 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-06 | 앱 알림은 화면 아래 스낵바 대신 말풍선(펫 위, 펫이 없으면 사이드바 아래), 업데이트는 머리 줄 알약 대신 말풍선 한 번과 ⚙ 점 | 아래 줄·패널을 가리고 머리 줄 아이콘을 밀었음(사용자 결정) |
 | 2026-12-01 | 외부 연동은 서버만, 등록 주소만, 열거나 누를 때만 | 연동 없이도 핵심 동작, 주기 작업 없음 |
 | 2026-12-01 | owned는 `--settings session-hooks.json`, 전역 hook 중복은 버림 | 전역 설정 안 바꾸고 권한 중복 방지 |
-| 2026-12-07 | 준비 명령은 같은 PTY에 먼저 띄우고 끝나면 claude를 따로 띄움 | 셸 한 줄로 묶으면 첫 지시가 cmd를 거치고, 중지가 셸만 죽여 claude가 남는다 |
 | 2026-12-01 | hook은 `bin/pitwall-hook.exe` 사본 실행 | 실행 중 exe 교체 충돌 |
 | 2026-12-05 | hook 사본은 이름 바꾸기 한 번으로 교체, 계속 실행 중이면 `.old`로 옮긴 뒤 | 두 번 바꾸는 사이 hook이 파일을 못 찾았다, 옛 사본이 남으면 고친 hook이 안 쓰인다 |
 | 2026-12-05 | hook 사본은 전용 작은 exe(`pitwall-hook`, 9.5 → 1.1 MB) | 이벤트마다 서버 exe 전체를 띄워 첫 실행 544 ms → 118 ms |
