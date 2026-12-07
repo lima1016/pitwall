@@ -830,10 +830,30 @@ pub fn remove_worktree(
     }
     // git status는 무시된 폴더 안의 링크를 보지 않는다. 링크 너머를 지우지 않게 막는다 (#198).
     // 폴더가 이미 없으면 git은 기록만 지우므로 따라갈 링크도 없다.
-    if t.path.exists() && crate::paths::contains_link(&t.path) {
-        return Err(WorktreeOpError::Blocked(
-            "this worktree contains a symbolic link or junction. Remove it yourself first.".into(),
-        ));
+    // 어디서 막혔는지 worktree 기준 경로로 적어, 사용자가 무엇을 지울지 바로 알게 한다.
+    let hit = t
+        .path
+        .exists()
+        .then(|| crate::paths::find_link(&t.path))
+        .flatten();
+    if let Some(hit) = hit {
+        let shown = |p: &Path| match p.strip_prefix(&t.path) {
+            Ok(rel) if !rel.as_os_str().is_empty() => rel.display().to_string(),
+            _ => p.display().to_string(),
+        };
+        return Err(WorktreeOpError::Blocked(match hit {
+            crate::paths::LinkHit::Link(p) => format!(
+                "this worktree contains a link or junction: '{}'. Remove it yourself first.",
+                shown(&p)
+            ),
+            crate::paths::LinkHit::Unreadable(p) => format!(
+                "couldn't read '{}' to check for links. Close programs using it and try again.",
+                shown(&p)
+            ),
+            crate::paths::LinkHit::TooMany => {
+                "couldn't finish checking this worktree for links.".into()
+            }
+        }));
     }
     git_checked(
         &t.main,
@@ -1581,10 +1601,14 @@ pub(crate) mod tests {
         assert_eq!(has_changes(&wt, true), Ok(false), "git ignores the link");
 
         assert!(cleanable_worktrees(&repo, |_| false).unwrap().is_empty());
-        assert!(matches!(
-            remove_worktree(&repo, &wt, false),
-            Err(WorktreeOpError::Blocked(_))
-        ));
+        let Err(WorktreeOpError::Blocked(why)) = remove_worktree(&repo, &wt, false) else {
+            panic!("a linked worktree must be blocked");
+        };
+        let shown = Path::new("node_modules").join("dep");
+        assert!(
+            why.contains(&*shown.to_string_lossy()),
+            "names the link: {why}"
+        );
         assert!(wt.exists());
         assert!(kept.exists());
         assert!(branch_exists(&repo, "linked"));
