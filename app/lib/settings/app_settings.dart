@@ -1,5 +1,5 @@
 // 앱 설정 (DESIGN.md 7.2). `%APPDATA%\pitwall\app_settings.json` 한 파일.
-// 필드: `theme`(앱이 읽고 쓴다), `server_exe`(사용자가 직접 넣고 앱은 읽기만 한다),
+// 필드: `theme`(앱이 읽고 쓴다), `palette`("basic" | "mugunghwa", 색 묶음과 바탕 그림, 앱이 읽고 쓴다), `server_exe`(사용자가 직접 넣고 앱은 읽기만 한다),
 // `sidebar_expanded`(사이드바 트리에서 펼친 프로젝트 id 배열, 앱이 읽고 쓴다),
 // `sidebar_collapsed`(bool, 기본 false, 사이드바 전체 접기, 앱이 읽고 쓴다),
 // `project_order`(사이드바 프로젝트 순서, 앱이 읽고 쓴다),
@@ -44,6 +44,22 @@ enum ThemeChoice {
       if (c.wire == v) return c;
     }
     return system;
+  }
+}
+
+/// 색 묶음(스타일). 밝기(ThemeChoice)와 따로 고른다: 묶음마다 라이트·다크 한 쌍이 있다.
+enum PaletteChoice {
+  basic('basic'),
+  mugunghwa('mugunghwa');
+
+  const PaletteChoice(this.wire);
+  final String wire;
+
+  static PaletteChoice parse(Object? v) {
+    for (final c in values) {
+      if (c.wire == v) return c;
+    }
+    return basic;
   }
 }
 
@@ -131,6 +147,12 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore,
 
   /// 없거나 깨졌거나 모르는 값이면 시스템.
   ThemeChoice loadTheme() => ThemeChoice.parse(_read()?['theme']);
+
+  /// `palette`. 없거나 깨졌거나 모르는 값이면 기본.
+  PaletteChoice loadPalette() => PaletteChoice.parse(_read()?['palette']);
+
+  /// `palette`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
+  Future<void> savePalette(PaletteChoice choice) => _save('palette', choice.wire);
 
   /// `server_exe` 문자열(앞뒤 공백 제거). 없거나 문자열이 아니거나 비었으면 null. 경로 검증은 locate가 한다.
   String? loadServerExe() {
@@ -359,11 +381,20 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore,
 
 /// 테마 선택 상태. 바꾸면 화면에 알리고 설정 파일에 저장한다.
 class ThemeController extends ChangeNotifier {
-  ThemeController(this._store) : _choice = _store.loadTheme();
+  ThemeController(this._store) : _choice = _store.loadTheme(), _palette = _store.loadPalette();
 
   final SettingsStore _store;
   ThemeChoice _choice;
   ThemeChoice get choice => _choice;
+  PaletteChoice _palette;
+  PaletteChoice get palette => _palette;
+
+  Future<void> setPalette(PaletteChoice c) async {
+    if (c == _palette) return;
+    _palette = c;
+    notifyListeners();
+    await _store.savePalette(c);
+  }
 
   Future<void> setChoice(ThemeChoice c) async {
     if (c == _choice) return;

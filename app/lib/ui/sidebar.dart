@@ -660,7 +660,8 @@ class _SidebarState extends State<Sidebar> {
     return Container(
       width: Sidebar.width,
       decoration: BoxDecoration(
-        color: p.panel,
+        // 바탕 그림이 있는 테마는 창 맨 아래 층(ThemeArt)이 panel을 칠한다: 그림이 사이드바 위에 보인다.
+        color: p.art == null ? p.panel : null,
         border: Border(right: BorderSide(color: p.line)),
       ),
       child: Column(

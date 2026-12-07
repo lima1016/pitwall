@@ -25,6 +25,8 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
+    # 테마 바탕 그림 (출처는 같은 폴더 SOURCES.md)
+    - assets/theme/mugunghwa.png
     - assets/release_notes.json
     - assets/pets/default.svg
     - assets/pets/default-working.svg

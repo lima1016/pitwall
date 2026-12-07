@@ -390,6 +390,12 @@ class KoStrings extends Strings {
   final themeDark = '다크';
   @override
   final themeSystem = '시스템';
+  @override
+  final paletteLabel = '스타일';
+  @override
+  final paletteBasic = '기본';
+  @override
+  final paletteMugunghwa = '무궁화';
 
   // 언어
   @override

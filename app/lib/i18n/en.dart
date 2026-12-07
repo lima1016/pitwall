@@ -403,6 +403,12 @@ class EnStrings extends Strings {
   final themeDark = 'Dark';
   @override
   final themeSystem = 'System';
+  @override
+  final paletteLabel = 'Style';
+  @override
+  final paletteBasic = 'Default';
+  @override
+  final paletteMugunghwa = 'Mugunghwa';
 
   // 언어. 한국어 이름은 한국어 사전의 것을 그대로 쓴다.
   @override
