@@ -10,6 +10,7 @@ use crate::procs::{self, Holder};
 use crate::progress::model::{Action, Event, FAIL_ACTIONS, LaneState, Report, Status};
 use crate::progress::text::{Job, Lang};
 use crate::progress::{self, Control};
+use crate::release_files::{self, DATA_DIR};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -21,25 +22,6 @@ pub const RETRIES: u32 = 20;
 
 /// 앱이 있어야 하는 파일. 둘 다 없으면 pitwall 설치 폴더가 아니라고 보고 지우지 않는다.
 pub const REQUIRED: [&str; 2] = ["pitwall.exe", "pitwall_app.exe"];
-
-/// 릴리스 zip이 설치 폴더 맨 위에 넣는 파일(+ install.ps1이 쓰는 `uninstall.ps1`). 제거는 이 이름과
-/// [`RELEASE_DIR`]만 지운다: zip에 맨 위 폴더가 없어 다운로드 폴더 같은 곳에 풀었을 수 있다.
-/// 바꾸면 install.ps1·release.yml 목록도 같이 바꾼다.
-pub const RELEASE_FILES: [&str; 9] = [
-    "pitwall.exe",
-    "pitwall_app.exe",
-    "pitwall-hook.exe",
-    "flutter_windows.dll",
-    "msvcp140.dll",
-    "vcruntime140.dll",
-    "vcruntime140_1.dll",
-    "LICENSE",
-    "uninstall.ps1",
-];
-/// 통째로 pitwall 것인 폴더(Flutter `data`).
-pub const RELEASE_DIR: &str = "data";
-/// 제거 전에 끄는 실행 파일. 설치 폴더 아래 다른 프로그램은 건드리지 않는다.
-const OWN_EXES: [&str; 3] = ["pitwall.exe", "pitwall_app.exe", "pitwall-hook.exe"];
 
 /// 제거 등록 키 (`HKCU\` 아래).
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -360,7 +342,7 @@ pub fn uninstall(target: &Path, ops: &mut impl Ops, report: &dyn Report) -> u32 
     let running: Vec<Holder> = ops
         .running(target)
         .into_iter()
-        .filter(|h| OWN_EXES.iter().any(|e| h.name.eq_ignore_ascii_case(e)))
+        .filter(|h| release_files::is_own_exe(&h.name))
         .collect();
     for p in &running {
         ops.kill(p.pid);
@@ -399,7 +381,7 @@ pub fn uninstall(target: &Path, ops: &mut impl Ops, report: &dyn Report) -> u32 
     lane(report, STEP_LINKS, LaneState::Done, "");
 
     // 4. 설치 폴더: 릴리스 파일을 하나씩 지우며 막대를 채운다. 남은 파일은 다시 해 본다.
-    let files = release_files(target);
+    let files = install_files(target);
     let total = files.len() as u32;
     let mut left: Vec<PathBuf> = Vec::new();
     for (i, f) in files.iter().enumerate() {
@@ -428,7 +410,7 @@ pub fn uninstall(target: &Path, ops: &mut impl Ops, report: &dyn Report) -> u32 
         ops.sleep(RETRY_EVERY);
         left.retain(|f| ops.remove_file(f).is_err());
     }
-    remove_empty_dirs(&target.join(RELEASE_DIR));
+    remove_empty_dirs(&target.join(DATA_DIR));
     // 남의 파일이 남았으면 실패하고 폴더는 남는다.
     let _ = fs::remove_dir(target);
     if let Some(home) = ops.pitwall_home() {
@@ -513,16 +495,21 @@ fn is_hook_leftover(name: &str) -> bool {
     stamp.is_some_and(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit() || c == b'.'))
 }
 
-/// 설치 폴더에서 지울 파일: 있는 [`RELEASE_FILES`]와 [`RELEASE_DIR`] 아래 전부. 링크는 링크 자체만.
-fn release_files(target: &Path) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = RELEASE_FILES
-        .iter()
-        .map(|f| target.join(f))
-        .filter(|p| fs::symlink_metadata(p).is_ok_and(|m| !m.is_dir()))
-        .collect();
-    let data = target.join(RELEASE_DIR);
-    if fs::symlink_metadata(&data).is_ok_and(|m| m.is_dir()) {
-        out.extend(list_files(&data));
+/// 설치 폴더에서 지울 파일: 릴리스 이름(`release_files::NAMES`) 중 있는 파일과 `data` 아래 전부.
+/// 다른 파일·폴더는 남긴다. 링크는 링크 자체만.
+fn install_files(target: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for name in release_files::NAMES {
+        let p = target.join(name);
+        match fs::symlink_metadata(&p) {
+            Ok(m) if m.is_dir() => {
+                if name == DATA_DIR {
+                    out.extend(list_files(&p));
+                }
+            }
+            Ok(_) => out.push(p),
+            Err(_) => {}
+        }
     }
     out.sort();
     out

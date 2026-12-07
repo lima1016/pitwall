@@ -7,6 +7,7 @@ mod init;
 mod logfile;
 mod procs;
 mod progress;
+mod release_files;
 mod runtime;
 mod server;
 mod uninstall;

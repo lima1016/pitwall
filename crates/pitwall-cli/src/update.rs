@@ -1,7 +1,10 @@
 //! `pitwall update-apply` (DESIGN.md M6.10 "진행 창").
 //!
 //! 앱이 `<target>.update\new`에 새 버전을 풀어 두고, 설치된 `pitwall.exe`를 `<target>.update\apply.exe`로
-//! 복사해 이 명령을 띄운 뒤 끝난다. 여기서는 폴더 이름 바꾸기 두 번으로 교체하고, 실패하면 되돌린다.
+//! 복사해 이 명령을 띄운 뒤 끝난다. 여기서는 릴리스 이름(`release_files::NAMES`)만 하나씩 옮겨 교체하고
+//! (옛 것 → `old`, `new` → 설치 폴더), 실패하면 되돌린다. 설치 폴더의 다른 파일은 그 자리에 둔다.
+//! `pitwall_app.exe`는 처음에 빼고 마지막에 넣는다: 그 파일이 있으면 설치 폴더는 한 버전으로 맞다.
+//! 어디까지 했는지는 작업 폴더의 `moving`에 적어, 끊기면 다음 실행이 이어서 한다.
 //! 작업 폴더는 늘 `<target>.update`이고 다른 경로는 받지 않는다.
 //! 진행 창에 단계마다 알리고, `apply.log`와 `%APPDATA%\pitwall\logs\update.log`에 한 줄씩 남긴다.
 //! 기록에는 경로·프롬프트·토큰을 넣지 않는다.
@@ -9,6 +12,8 @@
 use crate::progress::model::{Action, Event, FAIL_ACTIONS, LaneState, Report, Status};
 use crate::progress::text::{Job, Lang};
 use crate::progress::{self, Control};
+pub use crate::release_files::APP_EXE;
+use crate::release_files::{self, NAMES};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -25,9 +30,6 @@ pub const EXIT_WAIT: Duration = Duration::from_secs(10);
 /// 성공한 뒤 창을 닫기까지.
 pub const CLOSE_AFTER: Duration = Duration::from_millis(1500);
 
-/// 교체 뒤 띄우는 앱.
-pub const APP_EXE: &str = "pitwall_app.exe";
-
 /// `result.json`·기록에 남기는 쥔 프로세스 수.
 pub const MAX_HOLDERS: usize = 5;
 
@@ -39,6 +41,61 @@ const STEP_CLOSE: usize = 0;
 const STEP_OLD: usize = 1;
 const STEP_NEW: usize = 2;
 const STEP_LAUNCH: usize = 3;
+
+/// 작업 폴더의 진행 표시 파일. 없으면 교체 중이 아니다.
+const MOVING: &str = "moving";
+
+/// 교체가 어디까지 왔는지(`moving` 내용).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    /// 설치 폴더의 릴리스 이름은 옛 것이고, 이미 뺀 옛 것은 `old`에, 새 것은 모두 `new`에 있다.
+    Old,
+    /// 옛 것은 모두 `old`에 있고, 설치 폴더의 릴리스 이름은 새 것, 아직 안 넣은 새 것은 `new`에 있다.
+    New,
+}
+
+fn read_phase(work: &Path) -> Option<Phase> {
+    match fs::read_to_string(work.join(MOVING)).ok()?.trim() {
+        "old" => Some(Phase::Old),
+        "new" => Some(Phase::New),
+        _ => None,
+    }
+}
+
+/// 진행 표시를 쓴다. `None`이면 지운다(교체가 끝났다).
+fn write_phase(work: &Path, phase: Option<Phase>) -> io::Result<()> {
+    let path = work.join(MOVING);
+    match phase {
+        Some(Phase::Old) => fs::write(path, "old"),
+        Some(Phase::New) => fs::write(path, "new"),
+        None => match fs::remove_file(path) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        },
+    }
+}
+
+/// 옮길 것: `names` 차례로 `from`에 있는 이름만 `from\이름` → `to\이름`.
+fn moves<'a>(
+    names: impl Iterator<Item = &'a &'a str>,
+    from: &Path,
+    to: &Path,
+) -> Vec<(PathBuf, PathBuf)> {
+    names
+        .filter(|n| fs::symlink_metadata(from.join(n)).is_ok())
+        .map(|n| (from.join(n), to.join(n)))
+        .collect()
+}
+
+/// 빼는 차례(앱 먼저).
+fn out_order() -> impl Iterator<Item = &'static &'static str> {
+    NAMES.iter()
+}
+
+/// 넣는 차례(앱 마지막).
+fn in_order() -> impl Iterator<Item = &'static &'static str> {
+    NAMES.iter().rev()
+}
 
 /// `<target>.update`. 이름이 없는 경로(루트 등)면 None.
 pub fn work_dir(target: &Path) -> Option<PathBuf> {
@@ -268,26 +325,45 @@ pub fn apply(
     let old = work.join("old");
     let mut failure = Failure::default();
 
-    let outcome = if target.is_dir() && new.join(APP_EXE).is_file() {
-        wait_for_exit(target, ops, report, &mut log);
-        // 지난번에 지우지 못한 옛 버전. 설치 폴더가 있으니 버려도 된다.
-        if old.exists() {
-            let _ = fs::remove_dir_all(&old);
+    let dirs = Dirs {
+        target,
+        work: &work,
+        new: &new,
+        old: &old,
+    };
+    let outcome = match read_phase(&work) {
+        _ if !target.is_dir() => Outcome::NothingToDo,
+        None if new.join(APP_EXE).is_file() => {
+            wait_for_exit(target, ops, report, &mut log);
+            // 지난번에 지우지 못한 옛 버전. 교체 중이 아니니 버려도 된다.
+            if old.exists() {
+                let _ = fs::remove_dir_all(&old);
+            }
+            swap(&dirs, ops, report, &mut log, &mut failure)
         }
-        swap(target, &new, &old, ops, report, &mut log, &mut failure)
-    } else if !target.exists() && old.join(APP_EXE).is_file() {
-        // 앞 실행이 옛 버전을 옮긴 뒤 끊겼다. 새 버전이 있으면 마저 넣고, 없으면 되돌린다.
-        lane(report, STEP_CLOSE, LaneState::Done, "");
-        lane(report, STEP_OLD, LaneState::Done, "");
-        if new.join(APP_EXE).is_file() {
+        // 앞 실행이 옛 것을 빼다가 끊겼다. 새 버전이 있으면 마저 바꾸고, 없으면 되돌린다.
+        Some(Phase::Old) => {
+            wait_for_exit(target, ops, report, &mut log);
+            if new.join(APP_EXE).is_file() {
+                log.line("resume move-old");
+                swap(&dirs, ops, report, &mut log, &mut failure)
+            } else {
+                log.line("resume rollback");
+                if restore(&dirs, ops, &mut log) {
+                    Outcome::Swap
+                } else {
+                    Outcome::RollbackFailed
+                }
+            }
+        }
+        // 앞 실행이 새 것을 넣다가 끊겼다. 마저 넣는다.
+        Some(Phase::New) => {
+            lane(report, STEP_CLOSE, LaneState::Done, "");
+            lane(report, STEP_OLD, LaneState::Done, "");
             log.line("resume move-new");
-            put_new(target, &new, &old, ops, report, &mut log, &mut failure)
-        } else {
-            log.line("resume rollback");
-            roll_back(target, &old, ops, &mut log)
+            put_new(&dirs, ops, report, &mut log, &mut failure)
         }
-    } else {
-        Outcome::NothingToDo
+        None => Outcome::NothingToDo,
     };
 
     for h in failure.holders.iter().take(MAX_HOLDERS) {
@@ -298,7 +374,9 @@ pub fn apply(
         Some(r) => log.line(&format!("result failed {r}")),
     }
     if outcome == Outcome::Ok {
+        let _ = write_phase(&work, None);
         let _ = fs::remove_dir_all(&old);
+        let _ = fs::remove_dir_all(&new);
         let app = target.join(APP_EXE);
         lane(report, STEP_LAUNCH, LaneState::Run, "");
         if app.is_file() {
@@ -366,7 +444,9 @@ fn wait_for_exit(target: &Path, ops: &mut impl Ops, report: &dyn Report, log: &m
     let tries = (EXIT_WAIT.as_millis() / EXIT_POLL.as_millis()) as u32;
     let roots = [target.to_path_buf()];
     for i in 0..=tries {
-        let left = ops.holders(&roots);
+        // 설치 폴더가 공용 폴더일 수 있다. pitwall 실행 파일만 기다린다.
+        let mut left = ops.holders(&roots);
+        left.retain(|h| release_files::is_own_exe(&h.name));
         if left.is_empty() {
             log.line(&format!("closed waits={i}"));
             lane(report, STEP_CLOSE, LaneState::Done, "");
@@ -381,12 +461,10 @@ fn wait_for_exit(target: &Path, ops: &mut impl Ops, report: &dyn Report, log: &m
     lane(report, STEP_CLOSE, LaneState::Done, "");
 }
 
-/// `from` → `to`를 [`RETRY_FOR`] 동안 [`RETRY_EVERY`]마다 해 본다. 성공하면 true.
-/// 막히면 진행 창에 기다리는 중(`n/61`)을 보이고, 첫 실패와 결과를 `step` 이름으로 기록한다.
-#[allow(clippy::too_many_arguments)]
-fn rename_with_retry(
-    from: &Path,
-    to: &Path,
+/// `moves`를 차례로 옮긴다. 막히면 남은 것을 [`RETRY_FOR`] 동안 [`RETRY_EVERY`]마다 다시 해 본다.
+/// 다 옮기면 true. 막히면 진행 창에 기다리는 중(`n/61`)을 보이고, 첫 실패와 결과를 `step` 이름으로 기록한다.
+fn move_with_retry(
+    moves: &mut Vec<(PathBuf, PathBuf)>,
     index: usize,
     step: &str,
     ops: &mut impl Ops,
@@ -397,7 +475,7 @@ fn rename_with_retry(
     lane(report, index, LaneState::Run, "");
     let tries = (RETRY_FOR.as_millis() / RETRY_EVERY.as_millis()) as u32;
     for i in 0..=tries {
-        match ops.rename(from, to) {
+        match move_all(moves, ops) {
             Ok(()) => {
                 log.line(&format!("{step} ok tries={}", i + 1));
                 if i > 0 {
@@ -445,50 +523,114 @@ fn os_error_text(code: Option<i32>) -> String {
     code.map_or_else(|| "-".to_owned(), |c| c.to_string())
 }
 
+/// 차례대로 옮기고, 옮긴 것은 `moves`에서 뺀다. 처음 막힌 곳에서 멈춘다.
+fn move_all(moves: &mut Vec<(PathBuf, PathBuf)>, ops: &mut impl Ops) -> io::Result<()> {
+    while let Some((from, to)) = moves.first() {
+        ops.rename(from, to)?;
+        moves.remove(0);
+    }
+    Ok(())
+}
+
+/// 교체에 쓰는 폴더들.
+struct Dirs<'a> {
+    target: &'a Path,
+    work: &'a Path,
+    new: &'a Path,
+    old: &'a Path,
+}
+
+/// 1단계: 설치 폴더의 옛 릴리스 이름을 `old`로 뺀다(앱 먼저). 막히면 뺀 것을 되돌린다.
 fn swap(
-    target: &Path,
-    new: &Path,
-    old: &Path,
+    d: &Dirs<'_>,
     ops: &mut impl Ops,
     report: &dyn Report,
     log: &mut Log<'_>,
     failure: &mut Failure,
 ) -> Outcome {
-    if !rename_with_retry(target, old, STEP_OLD, "move-old", ops, report, log, failure) {
-        failure.holders = ops.holders(&[target.to_path_buf()]);
+    if let Err(e) = write_phase(d.work, Some(Phase::Old)).and_then(|()| fs::create_dir_all(d.old)) {
+        failure.os_error = e.raw_os_error();
+        log.line(&format!(
+            "mark failed os_error={}",
+            os_error_text(failure.os_error)
+        ));
         return Outcome::InUse;
     }
-    put_new(target, new, old, ops, report, log, failure)
+    let mut out = moves(out_order(), d.target, d.old);
+    if !move_with_retry(&mut out, STEP_OLD, "move-old", ops, report, log, failure) {
+        failure.holders = ops.holders(&[d.target.to_path_buf()]);
+        return if restore(d, ops, log) {
+            Outcome::InUse
+        } else {
+            Outcome::RollbackFailed
+        };
+    }
+    if let Err(e) = write_phase(d.work, Some(Phase::New)) {
+        failure.os_error = e.raw_os_error();
+        log.line("mark failed");
+        return if restore(d, ops, log) {
+            Outcome::Swap
+        } else {
+            Outcome::RollbackFailed
+        };
+    }
+    put_new(d, ops, report, log, failure)
 }
 
-/// 2단계: 새 버전을 설치 폴더 자리에 넣는다. 안 되면 옛 버전을 되돌린다.
+/// 2단계: `new`의 릴리스 이름을 설치 폴더에 넣는다(앱 마지막). 안 되면 옛 버전을 되돌린다.
 fn put_new(
-    target: &Path,
-    new: &Path,
-    old: &Path,
+    d: &Dirs<'_>,
     ops: &mut impl Ops,
     report: &dyn Report,
     log: &mut Log<'_>,
     failure: &mut Failure,
 ) -> Outcome {
-    if rename_with_retry(new, target, STEP_NEW, "move-new", ops, report, log, failure) {
+    let mut put = moves(in_order(), d.new, d.target);
+    if move_with_retry(&mut put, STEP_NEW, "move-new", ops, report, log, failure) {
         return Outcome::Ok;
     }
-    failure.holders = ops.holders(&[new.to_path_buf()]);
-    roll_back(target, old, ops, log)
+    failure.holders = ops.holders(&[d.new.to_path_buf()]);
+    roll_back(d, ops, log)
 }
 
-/// 옛 버전을 설치 폴더 자리로 되돌린다. 실패해도 `old`는 남아 [다시 시도]나 다음 실행이 다시 해 본다.
-fn roll_back(target: &Path, old: &Path, ops: &mut impl Ops, log: &mut Log<'_>) -> Outcome {
-    for _ in 0..10 {
-        if ops.rename(old, target).is_ok() {
-            log.line("rollback ok");
-            return Outcome::Swap;
-        }
-        ops.sleep(RETRY_EVERY);
+/// 넣은 새 것을 `new`로 돌려보내고(앱 먼저) 옛 버전을 되돌린다. 실패해도 `old`·`moving`이 남아
+/// [다시 시도]나 다음 실행이 다시 해 본다.
+fn roll_back(d: &Dirs<'_>, ops: &mut impl Ops, log: &mut Log<'_>) -> Outcome {
+    let mut back = moves(out_order(), d.target, d.new);
+    if !retry_quietly(&mut back, ops) || write_phase(d.work, Some(Phase::Old)).is_err() {
+        log.line("rollback failed");
+        return Outcome::RollbackFailed;
     }
-    log.line("rollback failed");
-    Outcome::RollbackFailed
+    if restore(d, ops, log) {
+        Outcome::Swap
+    } else {
+        Outcome::RollbackFailed
+    }
+}
+
+/// `old`의 옛 것을 설치 폴더로 되돌린다(앱 마지막). 다 되면 진행 표시를 지운다.
+fn restore(d: &Dirs<'_>, ops: &mut impl Ops, log: &mut Log<'_>) -> bool {
+    let mut back = moves(in_order(), d.old, d.target);
+    if retry_quietly(&mut back, ops) && write_phase(d.work, None).is_ok() {
+        log.line("rollback ok");
+        true
+    } else {
+        log.line("rollback failed");
+        false
+    }
+}
+
+/// 되돌리기용: 10번까지 다시 해 본다(진행 창에는 따로 알리지 않는다).
+fn retry_quietly(moves: &mut Vec<(PathBuf, PathBuf)>, ops: &mut impl Ops) -> bool {
+    for i in 0..10 {
+        if move_all(moves, ops).is_ok() {
+            return true;
+        }
+        if i < 9 {
+            ops.sleep(RETRY_EVERY);
+        }
+    }
+    false
 }
 
 fn result_json(outcome: Outcome, version: Option<&str>, failure: &Failure, logged: bool) -> String {
@@ -542,6 +684,8 @@ mod tests {
         new: PathBuf,
         /// `old` → `<target>`(되돌리기)를 실패시킨다.
         fail_restore: bool,
+        /// `new\pitwall_app.exe` 넣기를 늘 실패시킨다(다른 새 것은 들어간다).
+        stuck_new_app: bool,
         holders: Vec<Holder>,
         /// 1단계에서 이 횟수만큼 "아직 떠 있음"을 돌려준다.
         running_polls: u32,
@@ -560,6 +704,7 @@ mod tests {
                 launched: Vec::new(),
                 new: work.join("new"),
                 fail_restore: false,
+                stuck_new_app: false,
                 holders: Vec::new(),
                 running_polls: 0,
                 asked_holders: Vec::new(),
@@ -574,13 +719,16 @@ mod tests {
             if self.renames <= self.fail_first {
                 return Err(io::Error::from_raw_os_error(5));
             }
-            if from == self.new {
+            if from.starts_with(&self.new) {
                 self.new_tries += 1;
                 if self.new_tries <= self.fail_new {
                     return Err(io::Error::from_raw_os_error(5));
                 }
             }
-            if self.fail_restore && from.ends_with("old") {
+            if self.stuck_new_app && from == self.new.join(APP_EXE) {
+                return Err(io::Error::from_raw_os_error(32));
+            }
+            if self.fail_restore && from.parent().is_some_and(|p| p.ends_with("old")) {
                 return Err(io::Error::from_raw_os_error(5));
             }
             fs::rename(from, to)
@@ -748,44 +896,149 @@ mod tests {
         );
     }
 
-    /// 앞 실행이 옛 버전을 옮긴 뒤 끊겨 설치 폴더가 없으면, 다음 실행이 새 버전을 마저 넣는다.
+    /// 공용 폴더 흉내: 옛 릴리스(앱·서버·hook·LICENSE·data)와 사용자 파일·폴더. 새 버전에는 hook이 없다.
+    fn mixed() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let (tmp, target, work) = setup();
+        for f in ["pitwall.exe", "pitwall-hook.exe", "LICENSE"] {
+            fs::write(target.join(f), "old").unwrap();
+        }
+        fs::create_dir_all(target.join("tools")).unwrap();
+        fs::write(target.join("tools").join("x.exe"), "user").unwrap();
+        fs::write(target.join("notes.txt"), "user").unwrap();
+        let new = work.join("new");
+        fs::create_dir_all(new.join("data")).unwrap();
+        fs::write(new.join("data").join("app.so"), "new").unwrap();
+        for f in ["pitwall.exe", "LICENSE"] {
+            fs::write(new.join(f), "new").unwrap();
+        }
+        (tmp, target, work)
+    }
+
+    /// 릴리스 이름만 바뀌고, 사용자 파일·폴더는 그 자리에 그대로 남는다. 새 버전에 없는 옛 파일은 사라진다.
+    fn assert_updated_and_user_files_kept(target: &Path, work: &Path) {
+        for f in [APP_EXE, "pitwall.exe", "LICENSE"] {
+            assert_eq!(read(&target.join(f)), "new", "{f}");
+        }
+        assert_eq!(read(&target.join("data").join("app.so")), "new");
+        assert!(!target.join("pitwall-hook.exe").exists());
+        assert_eq!(read(&target.join("notes.txt")), "user");
+        assert_eq!(read(&target.join("tools").join("x.exe")), "user");
+        assert!(!work.join("old").exists());
+        assert!(!work.join("new").exists());
+        assert!(!work.join(MOVING).exists());
+    }
+
+    fn assert_old_and_user_files_kept(target: &Path, work: &Path) {
+        for f in [APP_EXE, "pitwall.exe", "pitwall-hook.exe", "LICENSE"] {
+            assert_eq!(read(&target.join(f)), "old", "{f}");
+        }
+        assert_eq!(read(&target.join("data").join("app.so")), "old");
+        assert_eq!(read(&target.join("notes.txt")), "user");
+        assert_eq!(read(&target.join("tools").join("x.exe")), "user");
+        assert!(!work.join(MOVING).exists());
+        assert_eq!(
+            read(&work.join("new").join("data").join("app.so")),
+            "new",
+            "새 버전은 [다시 시도]를 위해 new에 돌아간다"
+        );
+    }
+
     #[test]
-    fn resumes_when_interrupted_after_moving_old() {
-        let (_tmp, target, work) = setup();
-        fs::rename(&target, work.join("old")).unwrap();
+    fn update_moves_only_release_names_and_keeps_user_files() {
+        let (_tmp, target, work) = mixed();
+        let mut ops = FakeOps::new(&work);
+        ops.holders = vec![holder("x.exe", 9)];
+        assert_eq!(apply(&target, None, &mut ops, &Rec::default()), Outcome::Ok);
+        assert_updated_and_user_files_kept(&target, &work);
+        assert_eq!(ops.sleeps, 0, "사용자 프로그램은 기다리지 않는다");
+    }
+
+    #[test]
+    fn rollback_keeps_user_files() {
+        let (_tmp, target, work) = mixed();
+        let mut ops = FakeOps::new(&work);
+        // 앱(마지막)을 넣다가 막힌다: 그 전에 넣은 새 것도 new로 돌아가야 한다.
+        ops.stuck_new_app = true;
+        assert_eq!(
+            apply(&target, None, &mut ops, &Rec::default()),
+            Outcome::Swap
+        );
+        assert_old_and_user_files_kept(&target, &work);
+    }
+
+    /// 옛 것을 빼다가(앱만 뺀 뒤) 끊겼으면, 다음 실행이 마저 바꾼다.
+    #[test]
+    fn resumes_when_interrupted_while_moving_old() {
+        let (_tmp, target, work) = mixed();
+        fs::create_dir_all(work.join("old")).unwrap();
+        fs::rename(target.join(APP_EXE), work.join("old").join(APP_EXE)).unwrap();
+        fs::write(work.join(MOVING), "old").unwrap();
         let mut ops = FakeOps::new(&work);
         let rec = Rec::default();
         assert_eq!(apply(&target, Some("0.3.3"), &mut ops, &rec), Outcome::Ok);
-        assert_eq!(read(&target.join(APP_EXE)), "new");
-        assert!(!work.join("new").exists());
-        assert!(!work.join("old").exists());
+        assert_updated_and_user_files_kept(&target, &work);
         assert_eq!(ops.launched, vec![target.join(APP_EXE)]);
-        assert!(read(&work.join("apply.log")).contains("resume"));
+        assert!(read(&work.join("apply.log")).contains("resume move-old"));
     }
 
-    /// 이어서 넣기도 실패하면 옛 버전을 되돌려 놓는다.
+    /// 새 것을 넣다가(앱은 아직) 끊겼으면, 다음 실행이 마저 넣는다.
+    fn interrupted_while_moving_new() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let (tmp, target, work) = mixed();
+        let old = work.join("old");
+        fs::create_dir_all(&old).unwrap();
+        for n in NAMES {
+            if target.join(n).exists() {
+                fs::rename(target.join(n), old.join(n)).unwrap();
+            }
+        }
+        for n in ["data", "LICENSE"] {
+            fs::rename(work.join("new").join(n), target.join(n)).unwrap();
+        }
+        fs::write(work.join(MOVING), "new").unwrap();
+        (tmp, target, work)
+    }
+
+    #[test]
+    fn resumes_when_interrupted_while_moving_new() {
+        let (_tmp, target, work) = interrupted_while_moving_new();
+        let mut ops = FakeOps::new(&work);
+        assert_eq!(
+            apply(&target, Some("0.3.3"), &mut ops, &Rec::default()),
+            Outcome::Ok
+        );
+        assert_updated_and_user_files_kept(&target, &work);
+        assert!(read(&work.join("apply.log")).contains("resume move-new"));
+    }
+
+    /// 이어서 넣기도 실패하면 넣은 새 것을 빼고 옛 버전을 되돌린다.
     #[test]
     fn resume_rolls_back_when_new_cannot_move() {
-        let (_tmp, target, work) = setup();
-        fs::rename(&target, work.join("old")).unwrap();
+        let (_tmp, target, work) = interrupted_while_moving_new();
         let mut ops = FakeOps::new(&work);
         ops.fail_new = u32::MAX;
-        let rec = Rec::default();
-        assert_eq!(apply(&target, None, &mut ops, &rec), Outcome::Swap);
-        assert_eq!(read(&target.join(APP_EXE)), "old");
-        assert!(!work.join("old").exists());
+        assert_eq!(
+            apply(&target, None, &mut ops, &Rec::default()),
+            Outcome::Swap
+        );
+        assert_old_and_user_files_kept(&target, &work);
     }
 
-    /// 새 버전도 설치 폴더도 없고 옛 버전만 남았으면 되돌린다.
+    /// 옛 것을 빼다가 끊겼는데 새 버전이 없으면 되돌린다.
     #[test]
-    fn restores_old_when_only_old_is_left() {
-        let (_tmp, target, work) = setup();
+    fn restores_old_when_new_is_gone() {
+        let (_tmp, target, work) = mixed();
+        fs::create_dir_all(work.join("old")).unwrap();
+        fs::rename(target.join(APP_EXE), work.join("old").join(APP_EXE)).unwrap();
+        fs::write(work.join(MOVING), "old").unwrap();
         fs::remove_dir_all(work.join("new")).unwrap();
-        fs::rename(&target, work.join("old")).unwrap();
         let mut ops = FakeOps::new(&work);
-        let rec = Rec::default();
-        assert_eq!(apply(&target, None, &mut ops, &rec), Outcome::Swap);
+        assert_eq!(
+            apply(&target, None, &mut ops, &Rec::default()),
+            Outcome::Swap
+        );
         assert_eq!(read(&target.join(APP_EXE)), "old");
+        assert_eq!(read(&target.join("notes.txt")), "user");
+        assert!(!work.join(MOVING).exists());
     }
 
     #[test]
@@ -906,7 +1159,7 @@ mod tests {
             apply(&target, None, &mut ops, &rec),
             Outcome::RollbackFailed
         );
-        assert!(!target.exists());
+        assert!(!target.join(APP_EXE).exists());
         assert_eq!(read(&work.join("old").join(APP_EXE)), "old");
         assert_eq!(result(&work)["reason"], "rollback_failed");
         assert_eq!(rec.statuses().last(), Some(&Some(Status::NotRestored)));
