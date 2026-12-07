@@ -307,6 +307,11 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   Future<CleanableReport> cleanableWorktrees(String projectId) async =>
       parseCleanable(await _json('GET', '/api/projects/${_seg(projectId)}/worktrees/cleanable'));
 
+  /// 보관된 브랜치를 worktree로 되살린다 (DESIGN.md 6장 `worktrees/restore`). 실패하면 [ApiException].
+  Future<void> restoreWorktree(String projectId, String branch) async {
+    await _json('POST', '/api/projects/${_seg(projectId)}/worktrees/restore', {'branch': branch});
+  }
+
   Future<WorktreeRemoved> removeWorktree(String projectId, String path) async =>
       WorktreeRemoved.parse(await _json('POST', '/api/projects/${_seg(projectId)}/worktrees/remove', {'path': path}));
 
