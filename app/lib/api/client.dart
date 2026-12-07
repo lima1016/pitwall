@@ -45,6 +45,10 @@ class ApiException implements Exception {
   String toString() => serverMessage ?? 'HTTP $statusCode';
 }
 
+/// worktree 정리 응답이 "그 프로젝트의 worktree가 아님"(400): 다른 곳에서 이미 지웠다.
+bool isWorktreeGone(Object e) =>
+    e is ApiException && e.statusCode == 400 && e.serverMessage == 'not a worktree of this project';
+
 /// `/ws` ping 간격. 서버(tungstenite)는 ping에 pong을 자동으로 답한다.
 const wsPingInterval = Duration(seconds: 15);
 

@@ -636,6 +636,20 @@ void main() {
         expect(message, findsOneWidget);
         expect(find.textContaining('a session is still running'), findsOneWidget);
       });
+
+      testWidgets('[정리]: 다른 곳에서 이미 지운 worktree(400 not a worktree)면 오류 없이 다시 읽는다', (tester) async {
+        final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+        c.onRemove = (_) => Future.error(const ApiException(400, 'not a worktree of this project'));
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await hover(tester, card('C:/git/app-api'));
+        await tester.tap(cleanupOf('C:/git/app-api'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pumpAndSettle();
+        expect(c.worktreeOps, [('remove', 'C:/git/app-api')]);
+        expect(message, findsNothing);
+      });
     });
 
     group('정리 가능 표시 (M6.1, 2026-12-02)', () {
@@ -715,6 +729,24 @@ void main() {
         expect(message, findsOneWidget);
         expect(find.textContaining(ko.rpCleanedSome(1, 1, '')), findsOneWidget);
         expect(find.textContaining('has uncommitted changes'), findsOneWidget);
+      });
+
+      testWidgets('[모두 정리]: 그사이 이미 지워진 worktree(400 not a worktree)는 실패로 세지 않는다', (tester) async {
+        final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+        c.onCleanable = (_) async => ['C:/git/app-api', 'C:/git/app-login'];
+        c.onRemove = (path) => path.endsWith('login')
+            ? Future.error(const ApiException(400, 'not a worktree of this project'))
+            : Future.value(const WorktreeRemoved(branch: 'feat/api', branchDeleted: true));
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await tester.tap(find.byKey(const ValueKey('right-panel-refresh')));
+        await settle(tester);
+        await tester.tap(all);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pumpAndSettle();
+        expect(c.worktreeOps, [('remove', 'C:/git/app-api'), ('remove', 'C:/git/app-login')]);
+        expect(find.text(ko.rpCleanedAll(2)), findsOneWidget);
       });
     });
 

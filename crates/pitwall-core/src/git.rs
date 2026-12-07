@@ -771,7 +771,7 @@ const CLEANABLE_SCAN_ENTRIES: usize = 20_000;
 
 /// 지워도 잃을 게 없는 worktree 경로. 읽기만 한다.
 /// 메인 폴더·bare·detached가 아니고, `live`가 false고, 브랜치가 [`merged_into_base`]이고
-/// (합쳐졌거나 새 커밋 없음), 커밋 안 된 변경(추적 안 된 파일 포함)과 링크·정션이 없을 때.
+/// (합쳐졌거나 새 커밋 없음), 만든 뒤 커밋한 적이 있고([`never_committed`]), 커밋 안 된 변경(추적 안 된 파일 포함)과 링크·정션이 없을 때.
 /// [`remove_worktree`]와 같은 판단 함수를 쓴다. 판단할 수 없는 worktree(폴더 없음 등)는 빼고,
 /// `status`와 링크 훑기는 합쳐진 것에만 한다. 링크 훑기는 [`CLEANABLE_SCAN_ENTRIES`]까지.
 pub fn cleanable_worktrees(
@@ -804,11 +804,26 @@ fn cleanable_in(project: &Path, live: impl Fn(&Path) -> bool) -> Result<Vec<Path
                 && merged.contains(branch)
                 && !is_base_branch(branch, &targets)
                 && path.is_dir()
+                && !never_committed(&main, branch)
                 && has_changes(path, true) == Ok(false)
                 && !crate::paths::contains_link_within(path, CLEANABLE_SCAN_ENTRIES)
         })
         .map(|(_, path)| path)
         .collect())
+}
+
+/// 만든 뒤 커밋한 적 없는 브랜치: reflog가 만든 기록 한 줄뿐. 다른 세션이 막 만들어 아직
+/// 커밋 전일 수 있어 정리 가능 목록에서 뺀다. reflog를 못 읽으면 false(예전처럼 본다).
+fn never_committed(main: &Path, branch: &str) -> bool {
+    let name = format!("refs/heads/{branch}");
+    let Ok(log) = git_readonly(main, &["reflog", "show", "--format=%gs", &name, "--"]) else {
+        return false;
+    };
+    let mut lines = log.lines().filter(|l| !l.trim().is_empty());
+    matches!(
+        (lines.next(), lines.next()),
+        (Some(only), None) if only.starts_with("branch: Created from")
+    )
 }
 
 /// [`remove_worktree`] 결과.
@@ -1541,7 +1556,7 @@ pub(crate) mod tests {
         let repo = repo_with_identity(dir.path());
         let key = |p: &Path| crate::paths::compare_key(p);
 
-        // 새 커밋 없음 → 가능.
+        // 만든 뒤 커밋한 적 없음 → 불가(다른 세션이 막 만들어 작업 중일 수 있다). 직접 정리는 된다.
         let empty = dir.path().join("app-empty");
         add_worktree(&repo, &empty, "empty").unwrap();
         // 커밋했고 합쳐짐 → 가능.
@@ -1583,11 +1598,12 @@ pub(crate) mod tests {
             .iter()
             .map(|p| key(p))
             .collect();
-        let mut want = vec![key(&empty), key(&merged)];
-        want.sort();
-        let mut got = got;
-        got.sort();
-        assert_eq!(got, want);
+        assert_eq!(got, vec![key(&merged)]);
+        assert!(
+            remove_worktree(&repo, &empty, false)
+                .unwrap()
+                .branch_deleted
+        );
     }
 
     /// 무시된 폴더 안의 링크(정션)는 `git status`에 안 보인다. 정리하면 링크 너머가 지워질 수
