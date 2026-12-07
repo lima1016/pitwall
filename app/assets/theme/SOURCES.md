@@ -5,3 +5,4 @@
   판 번호를 지우고 종이를 투명하게 한 한 가지 색 + 알파 그림. 앱이 글자 색으로 물들여 옅게 깐다.
 - 무궁화 테마 색: dancheong.nvim (MIT, art220) night·dawn 팔레트.
 - Everforest 테마 색: sainnhe/everforest (MIT, Copyright (c) 2019 sainnhe) dark·light medium 팔레트.
+- 숲 테마 제목 글꼴: 고운돋움 (SIL OFL 1.1, Copyright 2021 The Gowun Dodum Project Authors). 줄인 파일과 라이선스는 `assets/fonts/GowunDodum-*`.

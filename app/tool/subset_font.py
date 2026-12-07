@@ -15,6 +15,11 @@
 # 원본 OTF는 https://github.com/orioncactus/pretendard/releases/tag/v1.3.9 의 Pretendard-1.3.9.zip
 # public/static/Pretendard-{Regular,Medium,SemiBold}.otf (또는 이 저장소 기록의 app/assets/fonts/Pretendard-*.otf).
 #
+# 숲 테마 제목 글꼴(고운돋움)도 같은 글자 기준으로 줄인다(예약 이름 없음, 이름 그대로):
+#   %TEMP%\ft\Scripts\python -I app/tool/subset_font.py --gowun <GowunDodum-Regular.ttf>
+# 원본은 https://github.com/google/fonts/tree/main/ofl/gowundodum (OFL.txt는 assets/fonts/GowunDodum-OFL.txt).
+# 제목에만 쓰므로 힌팅은 뺀다. 원본에 없는 글자는 본문 글꼴이 그린다(목록에 적지 않는다).
+#
 # 줄이는 명령 (굵기마다 같다):
 #   pyftsubset <src>/Pretendard-<W>.otf --unicodes-file=<글자 목록> --layout-features='*' --name-IDs='*'
 #     --name-languages='*' --notdef-outline --output-file=<임시>.otf
@@ -95,5 +100,23 @@ def main(src):
     print('missing in Pretendard:', len(missing))
 
 
+def gowun(src):
+    wanted = ksx1001_hangul() | app_chars()
+    for a, b in RANGES:
+        wanted.update(range(a, b + 1))
+    wanted &= set(TTFont(src).getBestCmap())
+    dest = APP / 'assets' / 'fonts' / 'GowunDodum-Regular.ttf'
+    with tempfile.TemporaryDirectory() as tmp:
+        unicodes = pathlib.Path(tmp) / 'unicodes.txt'
+        unicodes.write_text(','.join(f'U+{c:04X}' for c in sorted(wanted)), encoding='ascii')
+        subprocess.run([sys.executable, '-m', 'fontTools.subset', str(src), f'--unicodes-file={unicodes}',
+                        '--layout-features=*', '--name-IDs=*', '--name-languages=*', '--notdef-outline',
+                        '--no-hinting', '--desubroutinize', f'--output-file={dest}'], check=True)
+    print(dest.name, dest.stat().st_size)
+
+
 if __name__ == '__main__':
-    main(sys.argv[1])
+    if sys.argv[1] == '--gowun':
+        gowun(sys.argv[2])
+    else:
+        main(sys.argv[1])

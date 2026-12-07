@@ -69,4 +69,15 @@ void main() {
       expect(lost, isEmpty, reason: '$w: tool/subset_font.py를 다시 돌린다');
     }
   });
+
+  // 숲 테마 제목 글꼴. 제목에만 쓰므로 앱 문구 글자는 원본에 있는 것만 넣고, 없는 글자는 본문 글꼴이 그린다.
+  test('숲 제목 글꼴(줄인 고운돋움): KS X 1001 한글, 1.3MB 이하, 라이선스, pubspec 등록', () {
+    final f = File('assets/fonts/GowunDodum-Regular.ttf');
+    final cmap = cmapCodePoints(f.readAsBytesSync());
+    expect(cmap.where((c) => c >= 0xAC00 && c <= 0xD7A3).length, greaterThanOrEqualTo(2350));
+    expect(cmap.containsAll('pitwall 숲 세션 0123456789'.runes), isTrue);
+    expect(f.lengthSync(), lessThan(1300 * 1024));
+    expect(File('assets/fonts/GowunDodum-OFL.txt').existsSync(), isTrue);
+    expect(File('pubspec.yaml').readAsStringSync(), contains('- family: Gowun Dodum'));
+  });
 }
