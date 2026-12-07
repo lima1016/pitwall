@@ -37,8 +37,8 @@ const STEP_FILES: usize = 3;
 
 /// 제거가 하는 바깥일. 테스트는 임시 폴더와 가짜를 쓴다.
 pub trait Ops {
-    /// 실행 파일이 `root` 아래인 프로세스.
-    fn running(&mut self, root: &Path) -> Vec<Holder>;
+    /// 실행 파일이 `dir` 바로 안에 있는 프로세스(하위 폴더의 다른 pitwall은 빼낸다).
+    fn running(&mut self, dir: &Path) -> Vec<Holder>;
     fn kill(&mut self, pid: u32);
     /// Claude Code 설정에서 pitwall 항목만 지운다. 바꿨으면 Ok(true).
     fn remove_hooks(&mut self, exe: &Path) -> Result<bool, String>;
@@ -72,8 +72,8 @@ const COPY_PREFIX: &str = "pitwall-uninstall-";
 struct SystemOps;
 
 impl Ops for SystemOps {
-    fn running(&mut self, root: &Path) -> Vec<Holder> {
-        procs::running_under(&[root.to_path_buf()])
+    fn running(&mut self, dir: &Path) -> Vec<Holder> {
+        procs::running_in(dir)
     }
     fn kill(&mut self, pid: u32) {
         procs::kill(pid);

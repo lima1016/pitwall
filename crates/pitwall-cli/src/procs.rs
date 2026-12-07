@@ -27,6 +27,20 @@ pub fn running_under(roots: &[PathBuf]) -> Vec<Holder> {
         .collect()
 }
 
+/// 실행 파일이 `dir` 바로 안에 있는 프로세스(하위 폴더 제외). 이 프로세스 자신은 빼고, 모르면 빈 목록.
+pub fn running_in(dir: &Path) -> Vec<Holder> {
+    imp::processes()
+        .into_iter()
+        .filter(|(pid, _, path)| {
+            *pid != std::process::id()
+                && Path::new(path).parent().is_some_and(|p| {
+                    is_under(&p.to_string_lossy(), dir) && is_under(&dir.to_string_lossy(), p)
+                })
+        })
+        .map(|(pid, name, _)| Holder { name, pid })
+        .collect()
+}
+
 /// 프로세스를 끈다. 실패해도 조용히 넘어간다(이미 끝났을 수 있다).
 pub fn kill(pid: u32) -> bool {
     imp::kill(pid)
@@ -105,6 +119,35 @@ mod tests {
             "다른 설치본"
         );
         assert!(!is_under(r"C:\x.exe", Path::new("")));
+    }
+
+    /// 설치 폴더 바로 안의 프로세스만. 하위 폴더·다른 폴더의 같은 이름은 빼낸다(진짜 프로세스).
+    #[cfg(windows)]
+    #[test]
+    fn running_in_is_only_the_folder_itself() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path().join("Downloads");
+        let spawn = |exe: PathBuf| {
+            std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+            std::fs::copy(r"C:\Windows\System32\PING.EXE", &exe).unwrap();
+            std::process::Command::new(&exe)
+                .args(["-n", "30", "127.0.0.1"])
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap()
+        };
+        let mut kids = [
+            spawn(dest.join("pitwall.exe")),
+            spawn(dest.join("sub").join("pitwall.exe")),
+            spawn(tmp.path().join("other").join("pitwall.exe")),
+        ];
+        let found = running_in(&dest);
+        let pids: Vec<u32> = found.iter().map(|h| h.pid).collect();
+        for k in &mut kids {
+            let _ = k.kill();
+            let _ = k.wait();
+        }
+        assert_eq!(pids, vec![kids[0].id()]);
     }
 
     #[test]
