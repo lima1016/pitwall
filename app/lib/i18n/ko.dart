@@ -283,6 +283,7 @@ class KoStrings extends Strings {
   @override
   String rpBlocked(CleanBlock why) => switch (why) {
     CleanBlock.session => '세션 실행 중',
+    CleanBlock.locked => '잠김',
     CleanBlock.base => '기준 브랜치',
     CleanBlock.detached => '브랜치 없음',
     CleanBlock.notMerged => '합치지 않은 커밋',
@@ -316,6 +317,8 @@ class KoStrings extends Strings {
   final cleanupOfferDone = 'worktree를 정리했습니다.';
   @override
   String cleanupOfferFailed(String m) => '정리하지 못했습니다: $m';
+  @override
+  final worktreeLocked = '잠긴 worktree';
   @override
   String rpCleanedSome(int done, int failed, String firstError) =>
       'worktree $done개를 정리했고 $failed개는 못 했습니다: $firstError';

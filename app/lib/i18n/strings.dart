@@ -229,6 +229,9 @@ abstract class Strings {
   String cleanupOfferFailed(String m);
   String rpCleanedSome(int done, int failed, String firstError);
 
+  /// worktree 정리 409 `locked`(`git worktree lock`, 다른 도구 것).
+  String get worktreeLocked;
+
   // Claude Code hook 연결 (#40)
   String get hooksCardTitle;
   String get hooksCardTitleOutdated;

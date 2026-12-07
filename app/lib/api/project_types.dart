@@ -182,6 +182,7 @@ class GitSummary {
 /// worktree를 정리하지 못하는 첫 이유 (DESIGN.md 6장 `cleanable`의 `blocked`).
 enum CleanBlock {
   session('session'),
+  locked('locked'),
   base('base'),
   detached('detached'),
   notMerged('not_merged'),

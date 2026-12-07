@@ -2776,6 +2776,33 @@ mod tests {
         );
     }
 
+    /// 잠긴 worktree는 409 `locked`(git 출력 없음)이고 그대로 남는다.
+    #[tokio::test]
+    async fn remove_locked_worktree_is_conflict_with_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (repo, id) = repo_project(&st, dir.path());
+        git_ok(&repo, &["config", "user.name", "t"]);
+        git_ok(&repo, &["config", "user.email", "t@example.com"]);
+        git_ok(&repo, &["config", "commit.gpgsign", "false"]);
+        let held = worktree_with_commit(&repo, "held", "h.txt", "h");
+        git_ok(&repo, &["merge", "-q", "--no-edit", "held"]);
+        git_ok(
+            &repo,
+            &[
+                "worktree",
+                "lock",
+                "--reason",
+                "agent",
+                held.to_str().unwrap(),
+            ],
+        );
+        let (s, _, body) = send(&st, worktree_req(&id, "remove", &held)).await;
+        assert_eq!(s, StatusCode::CONFLICT, "{body}");
+        assert_eq!(parse(&body)["error"], "locked");
+        assert!(held.is_dir());
+    }
+
     #[tokio::test]
     async fn worktree_cleanable_route() {
         let dir = tempfile::tempdir().unwrap();

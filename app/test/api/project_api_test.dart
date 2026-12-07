@@ -255,6 +255,7 @@ void main() {
         'blocked': [
           {'path': 'C:/git/app-x', 'reason': 'not_merged'},
           {'path': 'C:/git/app-y', 'reason': 'no_commits'},
+          {'path': 'C:/git/app-l', 'reason': 'locked'},
           {'path': 'C:/git/app-z', 'reason': 'someday'},
           {'path': '', 'reason': 'link'},
           'junk',
@@ -267,7 +268,11 @@ void main() {
       };
       final r = await api.cleanableWorktrees('p 1');
       expect(r.paths, ['C:/git/app-a', 'C:/git/app-b']);
-      expect(r.blocked, [('C:/git/app-x', CleanBlock.notMerged), ('C:/git/app-y', CleanBlock.noCommits)]);
+      expect(r.blocked, [
+        ('C:/git/app-x', CleanBlock.notMerged),
+        ('C:/git/app-y', CleanBlock.noCommits),
+        ('C:/git/app-l', CleanBlock.locked),
+      ]);
       expect(r.archived, ['wip']);
       expect(server.requests.single.method, 'GET');
       expect(server.requests.single.path, '/api/projects/p%201/worktrees/cleanable');

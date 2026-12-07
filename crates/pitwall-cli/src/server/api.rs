@@ -320,6 +320,8 @@ fn worktree_error(e: git::WorktreeOpError) -> Response {
     use git::WorktreeOpError as E;
     match e {
         e @ E::Blocked(_) => error(StatusCode::CONFLICT, e),
+        // 앱이 코드로 알아보고 자기 말로 보인다(git 출력은 보이지 않는다).
+        E::Locked => error(StatusCode::CONFLICT, "locked"),
         E::Ignored(files) => (
             StatusCode::CONFLICT,
             Json(json!({ "error": E::Ignored(files.clone()).to_string(), "ignored": files })),
