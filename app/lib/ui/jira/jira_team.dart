@@ -73,22 +73,29 @@ class JiraTeamPane extends StatelessWidget {
             children: [
               const Icon(Icons.groups_outlined, size: 16, color: jiraBlue),
               const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  id == null ? L.jiraNavTeam : teamBoardName(team, id),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: F.text(size: 15, weight: 620, color: p.fg),
-                ),
-              ),
-              const SizedBox(width: 8),
+              // 제목·범위를 한 칸에 묶는다. 따로 Flexible·Expanded면 폭을 반씩 나눠 ↻가 가운데로 간다.
               Expanded(
-                child: Text(
-                  t == null ? '' : teamScopeLine(t.scope),
-                  key: const ValueKey('jira-team-scope'),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: F.text(size: 12, color: p.muted),
+                child: Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        id == null ? L.jiraNavTeam : teamBoardName(team, id),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: F.text(size: 15, weight: 620, color: p.fg),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        t == null ? '' : teamScopeLine(t.scope),
+                        key: const ValueKey('jira-team-scope'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: F.text(size: 12, color: p.muted),
+                      ),
+                    ),
+                  ],
                 ),
               ),
               PwIconButton(
