@@ -103,9 +103,6 @@ class EnStrings extends Strings {
   final answerInIde = 'Answer in your IDE terminal.';
   @override
   final answerInTerminal = 'Open the session and answer in its terminal.';
-  @override
-  final terminalKeysHint =
-      'New line Shift+Enter · Copy Ctrl+Shift+C · Paste Ctrl+V · Image Alt+V · Ctrl+C interrupts claude';
 
   // 크게 보기 이동과 제자리 분할
   @override
