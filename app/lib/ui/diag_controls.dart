@@ -1,4 +1,4 @@
-// 진단 기록 화면 조각: 숨은 열기(설정 버전 10번), 기록 중 알약([끝내기]), 요약 창([복사]).
+// 진단 기록 화면 조각: 숨은 열기(설정 버전 10번), 기록 중 알약([끝내기]), 요약 창([복사]), 박자 끄기·켜기.
 // 개발자용이라 요약 본문은 번역하지 않는다 (lib/diag/diag_recorder.dart).
 
 import 'dart:async';
@@ -11,6 +11,7 @@ import '../diag/diag_recorder.dart';
 import '../i18n/strings.dart';
 import '../theme/tokens.dart';
 import '../update/version.dart';
+import 'beat.dart';
 import 'common.dart';
 import 'dialog_kit.dart';
 
@@ -135,5 +136,23 @@ class DiagSettingsControl extends StatelessWidget {
             kind: ButtonKind.secondary,
             onPressed: () => startDiag(context),
           ),
+  );
+}
+
+/// 설정 [개발자] 탭: 고리·펫이 같이 듣는 박자를 끄고 켠다. 같은 작업을 켜고·끄고 기록해 비교한다.
+class BeatSwitch extends StatefulWidget {
+  const BeatSwitch({super.key});
+
+  @override
+  State<BeatSwitch> createState() => _BeatSwitchState();
+}
+
+class _BeatSwitchState extends State<BeatSwitch> {
+  @override
+  Widget build(BuildContext context) => PwButton(
+    key: const ValueKey('diag-beat'),
+    label: Beat.off ? L.diagBeatStart : L.diagBeatStop,
+    kind: ButtonKind.secondary,
+    onPressed: () => setState(() => Beat.off = !Beat.off),
   );
 }

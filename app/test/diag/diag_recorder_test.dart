@@ -122,7 +122,7 @@ void main() {
       'size-mismatch 0\n'
       'frames 0 · slow(>16ms) 0 · max - · stall max - (>100ms 0)\n'
       'memory -\n'
-      'raster - · fps 0.0',
+      'raster - · build - · fps 0.0 · beats 0',
     );
   });
 
@@ -227,14 +227,26 @@ void main() {
     expect(lines[11], 'memory 180→260→240MB');
   });
 
-  test('요약 글: GPU 그리기(raster) 평균·최대와 기록 동안 초당 프레임', () {
+  test('요약 글: GPU 그리기(raster)·UI 스레드(build) 평균·최대, 기록 동안 초당 프레임과 박자 수', () {
     r.start(_env);
     for (var i = 0; i < 12; i++) {
-      r.frame(const Duration(milliseconds: 3), raster: Duration(microseconds: i == 0 ? 9400 : 1400));
+      r.frame(
+        const Duration(milliseconds: 3),
+        raster: Duration(microseconds: i == 0 ? 9400 : 1400),
+        build: Duration(microseconds: i == 0 ? 6000 : 600),
+      );
+      r.beat();
     }
     later(1000);
     final lines = r.stop()!.toText().split('\n');
-    expect(lines[12], 'raster avg 2.1ms · max 9.4ms · fps 12.0');
+    expect(lines[12], 'raster avg 2.1ms · max 9.4ms · build avg 1.1ms · max 6.0ms · fps 12.0 · beats 12');
+  });
+
+  test('기록 중이 아닐 때 박자는 세지 않는다', () {
+    r.beat();
+    r.start(_env);
+    r.beat();
+    expect(r.stop()!.beats, 1);
   });
 
   testWidgets('기록 중에만 프레임 콜백과 메모리 타이머가 돈다', (tester) async {

@@ -1447,6 +1447,14 @@ class EnStrings extends Strings {
   @override
   final diagNoticeTestSend = 'Send';
   @override
+  final diagBeat = 'Motion';
+  @override
+  final diagBeatHint = 'Freezes spinners and pet, for comparison';
+  @override
+  final diagBeatStop = 'Turn off';
+  @override
+  final diagBeatStart = 'Turn on';
+  @override
   final diagStart = 'Start';
   @override
   final diagStop = 'Stop';

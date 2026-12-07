@@ -335,6 +335,12 @@ class _SettingsDialogState extends State<SettingsDialog> {
         hint: L.diagHint,
         control: const DiagSettingsControl(),
       ),
+      _SettingRow(
+        icon: Icons.animation,
+        title: L.diagBeat,
+        hint: L.diagBeatHint,
+        control: const BeatSwitch(),
+      ),
       // 알림 말풍선 자리 확인용(#273): 버튼 있는 알림 하나, 글자만 있는 알림 둘. 실제로는 아무것도 하지 않는다.
       _SettingRow(
         icon: Icons.chat_bubble_outline,

@@ -1414,6 +1414,14 @@ class KoStrings extends Strings {
   @override
   final diagNoticeTestSend = '보내기';
   @override
+  final diagBeat = '움직임';
+  @override
+  final diagBeatHint = '고리·펫 멈춤, 비교 측정용';
+  @override
+  final diagBeatStop = '끄기';
+  @override
+  final diagBeatStart = '켜기';
+  @override
   final diagStart = '시작';
   @override
   final diagStop = '끝내기';

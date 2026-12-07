@@ -5,6 +5,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/diag/diag_recorder.dart';
 import 'package:pitwall_app/i18n/ko.dart';
+import 'package:pitwall_app/main.dart' show themeFor;
+import 'package:pitwall_app/theme/tokens.dart';
+import 'package:pitwall_app/ui/beat.dart';
 import 'package:pitwall_app/ui/diag_controls.dart';
 
 import '../widget_test.dart' show pumpApp;
@@ -100,5 +103,19 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.byKey(const ValueKey('settings-nav-developer')), findsNothing);
     expect(find.byKey(const ValueKey('diag-start')), findsNothing);
+  });
+
+  testWidgets('[움직임] 버튼이 박자를 끄고 켠다 (같은 작업을 켜고·끄고 재서 비교)', (tester) async {
+    addTearDown(() => Beat.off = false);
+    await tester.pumpWidget(MaterialApp(theme: themeFor(Palette.dark), home: const Material(child: BeatSwitch())));
+    const ko = KoStrings();
+    expect(find.text(ko.diagBeatStop), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('diag-beat')));
+    await tester.pump();
+    expect(Beat.off, isTrue);
+    expect(find.text(ko.diagBeatStart), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('diag-beat')));
+    await tester.pump();
+    expect(Beat.off, isFalse);
   });
 }
