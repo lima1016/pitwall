@@ -2,11 +2,15 @@
 //!
 //! 쓰기(POST·PUT)는 부른 쪽이 한 번만 부른다. 이 모듈도 다시 보내지 않는다. 보낸 뒤 답을 못 받으면
 //! [`CheckError::UnknownResult`]다.
+//!
+//! 요청을 여러 번 잇는 읽기 작업은 [`Deadline`]으로 감싸 작업 전체 시간을 묶는다.
+
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use serde_json::Value;
 
-use crate::accounts::probe::{CheckError, ErrorText, MAX_BODY, agent, transport};
+use crate::accounts::probe::{CheckError, ErrorText, MAX_BODY, TOTAL_TIMEOUT, agent, transport};
 use crate::accounts::{Account, JiraKind, Secret};
 
 pub trait JiraHttp: Send + Sync {
@@ -18,6 +22,19 @@ pub trait JiraHttp: Send + Sync {
         secret: &Secret,
         path_and_query: &str,
     ) -> Result<Value, CheckError>;
+
+    /// [`JiraHttp::get`]과 같지만 이 요청을 `limit` 안에 끝낸다(요청마다의 10초보다 짧을 때만 의미가 있다).
+    /// 기본 구현은 `limit`을 무시한다(테스트용 가짜).
+    fn get_within(
+        &self,
+        account: &Account,
+        secret: &Secret,
+        path_and_query: &str,
+        limit: Duration,
+    ) -> Result<Value, CheckError> {
+        let _ = limit;
+        self.get(account, secret, path_and_query)
+    }
 
     /// JSON 본문 POST. 2xx면 (상태, 본문). 본문이 없으면(204) `Value::Null`.
     /// 보낸 뒤 시간 초과·연결 끊김이면 [`CheckError::UnknownResult`]. 다시 보내지 않는다.
@@ -41,6 +58,74 @@ pub trait JiraHttp: Send + Sync {
         _body: &Value,
     ) -> Result<(u16, Value), CheckError> {
         Err(CheckError::Other(0))
+    }
+}
+
+/// 읽기 작업 하나(요청 여러 개)의 마감. 감싼 `http`로 GET을 보내되, 마감이 지났으면 보내지 않고
+/// [`CheckError::Unreachable`]을 돌려주고, 보내는 요청도 남은 시간 안에 끊는다.
+/// 쓰기(POST·PUT)는 그대로 넘긴다(한 번만 보내는 규칙이 우선이다).
+pub struct Deadline<'a> {
+    http: &'a dyn JiraHttp,
+    until: Instant,
+}
+
+impl<'a> Deadline<'a> {
+    pub fn after(http: &'a dyn JiraHttp, limit: Duration) -> Self {
+        Deadline {
+            http,
+            until: Instant::now() + limit,
+        }
+    }
+
+    /// 남은 시간. 지났으면 `None`.
+    fn left(&self) -> Option<Duration> {
+        self.until
+            .checked_duration_since(Instant::now())
+            .filter(|d| !d.is_zero())
+    }
+}
+
+impl JiraHttp for Deadline<'_> {
+    fn get(
+        &self,
+        account: &Account,
+        secret: &Secret,
+        path_and_query: &str,
+    ) -> Result<Value, CheckError> {
+        let left = self.left().ok_or(CheckError::Unreachable)?;
+        self.http.get_within(account, secret, path_and_query, left)
+    }
+
+    fn get_within(
+        &self,
+        account: &Account,
+        secret: &Secret,
+        path_and_query: &str,
+        limit: Duration,
+    ) -> Result<Value, CheckError> {
+        let left = self.left().ok_or(CheckError::Unreachable)?;
+        self.http
+            .get_within(account, secret, path_and_query, left.min(limit))
+    }
+
+    fn post(
+        &self,
+        account: &Account,
+        secret: &Secret,
+        path_and_query: &str,
+        body: &Value,
+    ) -> Result<(u16, Value), CheckError> {
+        self.http.post(account, secret, path_and_query, body)
+    }
+
+    fn put(
+        &self,
+        account: &Account,
+        secret: &Secret,
+        path_and_query: &str,
+        body: &Value,
+    ) -> Result<(u16, Value), CheckError> {
+        self.http.put(account, secret, path_and_query, body)
     }
 }
 
@@ -128,6 +213,7 @@ impl UreqJira {
         secret: &Secret,
         path_and_query: &str,
         body: Option<(WriteMethod, &Value)>,
+        limit: Option<Duration>,
     ) -> Result<(u16, Value), CheckError> {
         if account.base_url.starts_with("http://") && !account.allow_insecure {
             return Err(CheckError::Insecure);
@@ -142,6 +228,9 @@ impl UreqJira {
         let sent = match body {
             None => agent
                 .get(&url)
+                .config()
+                .timeout_global(Some(limit.map_or(TOTAL_TIMEOUT, |l| l.min(TOTAL_TIMEOUT))))
+                .build()
                 .header("Authorization", &auth)
                 .header("Accept", "application/json")
                 .call()
@@ -179,7 +268,7 @@ impl UreqJira {
             Ok(t) => t,
             // 쓰기는 2xx를 받았으면 이미 쓰였다. 본문을 못 읽어도 성공으로 둔다.
             Err(_) if body.is_some() => return Ok((status, Value::Null)),
-            Err(ureq::Error::BodyExceedsLimit(_)) => return Err(CheckError::Other(status)),
+            Err(ureq::Error::BodyExceedsLimit(_)) => return Err(CheckError::TooLarge),
             Err(e) => return Err(transport(e)),
         };
         if text.trim().is_empty() {
@@ -200,7 +289,18 @@ impl JiraHttp for UreqJira {
         secret: &Secret,
         path_and_query: &str,
     ) -> Result<Value, CheckError> {
-        self.send(account, secret, path_and_query, None)
+        self.send(account, secret, path_and_query, None, None)
+            .map(|(_, v)| v)
+    }
+
+    fn get_within(
+        &self,
+        account: &Account,
+        secret: &Secret,
+        path_and_query: &str,
+        limit: Duration,
+    ) -> Result<Value, CheckError> {
+        self.send(account, secret, path_and_query, None, Some(limit))
             .map(|(_, v)| v)
     }
 
@@ -216,6 +316,7 @@ impl JiraHttp for UreqJira {
             secret,
             path_and_query,
             Some((WriteMethod::Post, body)),
+            None,
         )
     }
 
@@ -231,6 +332,7 @@ impl JiraHttp for UreqJira {
             secret,
             path_and_query,
             Some((WriteMethod::Put, body)),
+            None,
         )
     }
 }
@@ -542,5 +644,58 @@ mod tests {
             ),
             Err(CheckError::Unreachable)
         );
+    }
+
+    #[test]
+    fn deadline_cuts_a_get_that_never_answers() {
+        // 연결은 받고 답하지 않는다.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            read_request(&mut s);
+            std::thread::sleep(Duration::from_secs(5));
+        });
+        let started = Instant::now();
+        let r = Deadline::after(&UreqJira, Duration::from_millis(300)).get(
+            &local(base),
+            &pat(),
+            "/rest/api/2/myself",
+        );
+        assert_eq!(r, Err(CheckError::Unreachable));
+        // 요청마다의 시간(테스트 3초)이 아니라 마감에 끊긴다.
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn deadline_passed_sends_nothing() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        listener.set_nonblocking(true).unwrap();
+        let r = Deadline::after(&UreqJira, Duration::ZERO).get(
+            &local(base),
+            &pat(),
+            "/rest/api/2/myself",
+        );
+        assert_eq!(r, Err(CheckError::Unreachable));
+        assert!(listener.accept().is_err(), "연결하지 않았다");
+    }
+
+    #[test]
+    fn body_over_limit_is_too_large_with_code_other() {
+        let big = format!(
+            r#"{{"issues":[],"pad":"{}"}}"#,
+            "x".repeat(MAX_BODY as usize)
+        );
+        let (base, _rx) = serve_once("200 OK", big);
+        let err = UreqJira
+            .get(&local(base), &pat(), "/rest/api/2/search?jql=x")
+            .unwrap_err();
+        assert_eq!(err, CheckError::TooLarge);
+        assert_eq!(err.code(), "other");
     }
 }
