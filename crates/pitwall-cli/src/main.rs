@@ -7,6 +7,7 @@ mod init;
 mod logfile;
 mod procs;
 mod progress;
+mod release_files;
 mod runtime;
 mod server;
 mod uninstall;
@@ -74,6 +75,9 @@ enum Command {
         /// Language of the progress window (ko, en). Default: the app's language setting
         #[arg(long)]
         lang: Option<String>,
+        /// Only finish a swap that was cut off (`moving`); never start a new one. Run by the server at start
+        #[arg(long)]
+        resume: bool,
     },
     /// Remove pitwall (Settings > Apps > pitwall > Uninstall runs this). DESIGN.md M6.10
     #[command(hide = true, name = "uninstall-app")]
@@ -141,12 +145,19 @@ fn main() -> ExitCode {
             uninstall,
             settings,
         } => run_init(yes, uninstall, settings),
-        Command::Serve { port, no_open: _ } => run_serve(port),
+        Command::Serve { port, no_open: _ } => {
+            // 설치본에서 업데이트가 끊겼으면 서버 대신 이어받기를 띄우고 끝난다(DESIGN.md M6.8).
+            if update::resume_on_start() {
+                return ExitCode::SUCCESS;
+            }
+            run_serve(port)
+        }
         Command::UpdateApply {
             target,
             version,
             lang,
-        } => update::run(&target, version.as_deref(), lang.as_deref()),
+            resume,
+        } => update::run(&target, version.as_deref(), lang.as_deref(), resume),
         Command::UninstallApp { target } => uninstall::run(target.as_deref()),
         Command::Client(command) => client::run(command),
     }
