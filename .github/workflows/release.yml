@@ -120,6 +120,11 @@ jobs:
             Copy-Item -Force "$env:SystemRoot\System32\$dll" $out
           }
           Copy-Item LICENSE $out
+          # 제거는 이 이름만 지운다(DESIGN.md M6.10). 새 이름은 uninstall.rs·install.ps1 목록에 넣은 뒤 여기에 넣는다.
+          $known = 'pitwall.exe','pitwall_app.exe','pitwall-hook.exe','flutter_windows.dll','msvcp140.dll',
+            'vcruntime140.dll','vcruntime140_1.dll','LICENSE','data'
+          $extra = Get-ChildItem -Force $out | Where-Object { $known -notcontains $_.Name } | ForEach-Object Name
+          if ($extra) { throw "not in the uninstall list: $($extra -join ', ')" }
 
       - name: upload unsigned files for signing
         id: unsigned

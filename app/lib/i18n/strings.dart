@@ -87,7 +87,6 @@ abstract class Strings {
   String get focusFinished;
   String get answerInIde;
   String get answerInTerminal;
-  String get terminalKeysHint;
 
   // 크게 보기 이동과 제자리 분할
   String get moveToSplit;

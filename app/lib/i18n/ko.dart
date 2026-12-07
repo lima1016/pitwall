@@ -98,8 +98,6 @@ class KoStrings extends Strings {
   final answerInIde = 'IDE 터미널에서 답하세요.';
   @override
   final answerInTerminal = '세션을 열어 터미널에서 답하세요.';
-  @override
-  final terminalKeysHint = '줄바꿈 Shift+Enter · 복사 Ctrl+Shift+C · 붙여넣기 Ctrl+V · 이미지 Alt+V · Ctrl+C는 claude 중단 키';
 
   // 크게 보기 이동과 제자리 분할
   @override
