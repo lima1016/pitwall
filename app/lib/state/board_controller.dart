@@ -22,6 +22,7 @@ import '../api/pty.dart';
 import '../api/restore_types.dart';
 import '../api/runtime.dart';
 import '../api/types.dart';
+import '../api/ws_decode.dart';
 import '../diag/diag_recorder.dart';
 import '../i18n/strings.dart';
 import 'board_state.dart';
@@ -159,6 +160,7 @@ class BoardController extends ChangeNotifier {
   PitwallApi? _api;
   WebSocket? _socket;
   StreamSubscription<Object?>? _sub;
+  OrderedWsDecoder? _decoder;
   bool _refreshingProjects = false;
   final Set<String> _askedProjectIds = {};
 
@@ -773,15 +775,14 @@ class BoardController extends ChangeNotifier {
     Map<String, Session>? snapshot;
     // 목록 동기화 전에 끝난 스냅샷. 그 앞의 이벤트는 이것이 대신한다.
     List<Session>? earlySnapshot;
-    _sub = ws.listen(
-      _timedWs((data) {
-        if (data is! String) return;
-        final e = BoardEvent.parse(data);
-        if (e == null) return;
+    // 큰 메시지(다시 붙을 때 그려 둔 화면)는 다른 isolate에서 풀고, 받은 차례대로 넘긴다.
+    final decoder = _decoder = OrderedWsDecoder((decoded) {
+        if (gen != _generation || _disposed) return;
+        final e = decoded.event;
         // 터미널 출력과 id → tag 학습은 목록 동기화를 기다리지 않는다.
         switch (e) {
-          case PtyOutputEvent(:final sessionId, data: final out, :final reset, :final sizes):
-            pty.handleOutput(sessionId, out, reset: reset, sizes: sizes);
+          case PtyOutputEvent(:final sessionId, :final reset, :final sizes):
+            if (decoded.bytes case final bytes?) pty.handleOutputBytes(sessionId, bytes, reset: reset, sizes: sizes);
             return;
           case MemoryChanged(:final projectId):
             memory.bump(projectId);
@@ -828,6 +829,10 @@ class BoardController extends ChangeNotifier {
         } else {
           early.add(e);
         }
+    });
+    _sub = ws.listen(
+      _timedWs((data) {
+        if (data is String) decoder.add(data);
       }),
       onDone: () => _onClosed(gen),
       onError: (Object _) => _onClosed(gen),
@@ -1317,6 +1322,8 @@ class BoardController extends ChangeNotifier {
     pty.disconnected();
     unawaited(_sub?.cancel());
     _sub = null;
+    _decoder?.close();
+    _decoder = null;
     unawaited(_socket?.close());
     _socket = null;
     _api?.close();
