@@ -1,5 +1,6 @@
 //! 디스크 정리 (M6.9). Claude Code가 스스로 지우는 폴더와 `%TEMP%`에서 기간이 지난 파일을 재고
-//! 지운다. 파일 이름·크기·수정 시각만 보고 내용은 읽지 않는다 (CLAUDE.md 예외 목록).
+//! 지운다. 파일 이름·크기·수정 시각(Windows는 만든 시각도)만 보고 내용은 읽지 않는다
+//! (CLAUDE.md 예외 목록).
 //! 폴더가 없거나 구조가 바뀌면 조용히 0이다. 링크·정션·재분석 지점은 따라가지도, 세지도, 지우지도 않는다.
 //! 폴더는 지우지 않는다. 예외는 `temp` 아래에서 비게 된 오래된 하위 폴더뿐이고 루트는 남긴다.
 
@@ -218,7 +219,7 @@ impl Sink for Tally {
         self.total_files += 1;
         self.total_bytes += f.bytes;
         for (cutoff, p) in &mut self.periods {
-            match rule.class(f.modified, *cutoff) {
+            match rule.class(f.stamp, *cutoff) {
                 Class::Removable => {
                     p.removable_bytes += f.bytes;
                     p.removable_files += 1;
@@ -273,16 +274,16 @@ impl Sink for Cleaner {
             Rule::Session { .. } => self.history,
             _ => self.cutoff,
         };
-        match rule.class(f.modified, cutoff) {
+        match rule.class(f.stamp, cutoff) {
             Class::Removable => remove_counted(&f.path, root, &mut self.report),
             Class::Protected => self.report.skipped_protected += 1,
             Class::Kept => {}
         }
     }
 
-    /// 자식을 다 본 뒤에 온다. 수정 시각은 그 안 파일을 지우기 전에 잰 값이다.
+    /// 자식을 다 본 뒤에 온다. 시각은 그 안 파일을 지우기 전에 잰 값이다(`walk_at`의 폴더 시각).
     fn dir(&mut self, d: Found, root: &Path) {
-        if self.cutoff.is_old(d.modified) {
+        if self.cutoff.is_old(d.stamp) {
             remove_empty_dir(&d.path, root);
         }
     }
@@ -314,7 +315,7 @@ enum Class {
 /// 후보 파일을 어떻게 분류하는지. 기간은 분류할 때 받는다(한 번 돌고 여러 기간으로 센다).
 #[derive(Clone, Copy)]
 enum Rule {
-    /// 캐시·임시 파일: 기간이 지나면 `Removable`, 아니면 `Kept`.
+    /// 캐시·임시 파일: `Found::stamp`가 기간을 지났으면 `Removable`, 아니면 `Kept`.
     Age,
     /// 체크포인트·대화 기록: 세션 하나(`<id>.jsonl`, `projects/*/<id>/`, `file-history/<id>/`)를 한
     /// 덩어리로 본다. 보호된 세션이면 늘 `Protected`. 아니면 덩어리에서 가장 최근 수정 시각
@@ -330,9 +331,9 @@ enum Rule {
 }
 
 impl Rule {
-    fn class(self, modified: Option<SystemTime>, cutoff: Cutoff) -> Class {
+    fn class(self, stamp: Option<SystemTime>, cutoff: Cutoff) -> Class {
         match self {
-            Rule::Age => cutoff.class(modified, Class::Kept),
+            Rule::Age => cutoff.class(stamp, Class::Kept),
             Rule::Session { kept: true, .. } => Class::Protected,
             // 덩어리의 가장 최근 시각이 지났으면 그 안 파일도 모두 지났다(파일 시각 ≤ 덩어리 시각).
             Rule::Session {
@@ -348,7 +349,12 @@ impl Rule {
 struct Found {
     path: PathBuf,
     bytes: u64,
+    /// 수정 시각. 세션 덩어리 시각(`Fold`)에 쓴다.
     modified: Option<SystemTime>,
+    /// 기간을 재는 시각(`Rule::Age`, `temp` 폴더): 수정 시각과 만든 시각(Windows) 중 늦은 쪽.
+    /// 압축에서 풀린 파일은 수정 시각이 옛날이어도 만든 시각이 지금이다. `temp`에서는 감싼 폴더의
+    /// 시각(`walk_at`)도 접는다. 모르면 None(기간이 지나지 않은 것으로 본다).
+    stamp: Option<SystemTime>,
 }
 
 impl Found {
@@ -357,8 +363,25 @@ impl Found {
             path,
             bytes: md.len(),
             modified: md.modified().ok(),
+            stamp: stamp(md),
         }
     }
+}
+
+/// 수정 시각과, Windows에서는 만든 시각 중 늦은 쪽. 하나라도 모르면 None.
+/// Unix의 만든 시각은 파일 시스템마다 달라 보지 않는다.
+fn stamp(md: &fs::Metadata) -> Option<SystemTime> {
+    let modified = md.modified().ok();
+    if cfg!(windows) {
+        later(modified, md.created().ok())
+    } else {
+        modified
+    }
+}
+
+/// 두 시각 중 늦은 쪽. 하나라도 모르면(None) None.
+fn later(a: Option<SystemTime>, b: Option<SystemTime>) -> Option<SystemTime> {
+    Some(a?.max(b?))
 }
 
 /// 수정 시각이 이 시각보다 이르면 기간이 지난 것이다. 계산할 수 없으면(시계 이상) 아무것도 지나지 않았다.
@@ -456,10 +479,7 @@ impl Fold {
             .newest
             .entry(self.sid.clone())
             .or_insert(Some(SystemTime::UNIX_EPOCH));
-        *slot = match (*slot, modified) {
-            (Some(a), Some(b)) => Some(a.max(b)),
-            _ => None,
-        };
+        *slot = later(*slot, modified);
     }
 }
 
@@ -651,16 +671,28 @@ fn sub_dirs(dir: &Path) -> Vec<(String, PathBuf)> {
     out
 }
 
-/// `dir` 아래를 `MAX_DEPTH`까지 돌며 파일을 `sink`에 넘긴다. `dirs`면 하위 폴더도 넘긴다(자식 먼저).
+/// `dir` 아래를 `MAX_DEPTH`까지 돌며 파일을 `sink`에 넘긴다. `dirs`면(`temp`) 하위 폴더도 넘긴다(자식 먼저).
+/// `dirs`면 하위 폴더를 한 덩어리로 본다: 폴더 자신과 바로 아래 항목의 시각 중 가장 늦은 것을
+/// 그 안 모든 파일·폴더의 시각에 접는다. 막 풀었거나 쓰는 중인 폴더는 안의 오래된 파일까지 남겨
+/// 반쯤 지워진 폴더를 만들지 않는다. 그래서 폴더마다 바로 아래 목록을 한 번 더 읽는다.
 /// 링크·재분석 지점은 세지도 들어가지도 않는다. 읽을 수 없는 것은 건너뛴다. `sink`가 차면 멈춘다.
 /// 크기·수정 시각·속성은 `DirEntry::metadata`로 얻는다. 링크를 따라가지 않고, Windows에서는 폴더
 /// 목록에 함께 온 값이라 파일을 따로 열지 않는다(파일마다 `symlink_metadata`를 부르면 그 수만큼 연다).
 /// 쓰는 중인 파일은 크기가 조금 늦게 보일 수 있지만, 지울 때는 그 자리에서 다시 잰다.
 fn walk(dir: &Path, root: &Path, rule: Rule, dirs: bool, sink: &mut dyn Sink) {
-    walk_at(dir, root, rule, dirs, 0, sink);
+    let walk = Walk { root, rule, dirs };
+    walk_at(&walk, dir, 0, Some(SystemTime::UNIX_EPOCH), sink);
 }
 
-fn walk_at(dir: &Path, root: &Path, rule: Rule, dirs: bool, depth: usize, sink: &mut dyn Sink) {
+/// `walk_at`이 내내 같은 값으로 넘기는 것.
+struct Walk<'a> {
+    root: &'a Path,
+    rule: Rule,
+    dirs: bool,
+}
+
+/// `floor`: 감싼 폴더들의 가장 늦은 시각(`dirs`일 때만 올라간다). 모르면 None.
+fn walk_at(w: &Walk, dir: &Path, depth: usize, floor: Option<SystemTime>, sink: &mut dyn Sink) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -679,14 +711,36 @@ fn walk_at(dir: &Path, root: &Path, rule: Rule, dirs: bool, depth: usize, sink: 
                 continue;
             }
             let path = entry.path();
-            walk_at(&path, root, rule, dirs, depth + 1, sink);
-            if dirs {
-                sink.dir(Found::new(path, &md), root);
+            if !w.dirs {
+                walk_at(w, &path, depth + 1, floor, sink);
+                continue;
             }
+            let inner = later(floor, dir_stamp(&path, &md));
+            walk_at(w, &path, depth + 1, inner, sink);
+            let mut d = Found::new(path, &md);
+            d.stamp = inner;
+            sink.dir(d, w.root);
         } else if md.is_file() {
-            sink.file(Found::new(entry.path(), &md), root, rule);
+            let mut f = Found::new(entry.path(), &md);
+            f.stamp = later(f.stamp, floor);
+            sink.file(f, w.root, w.rule);
         }
     }
+}
+
+/// 폴더 자신과 바로 아래 항목(파일·폴더·링크) 중 가장 늦은 시각. 하나라도 모르면 None.
+/// 폴더 목록에 함께 온 값만 본다(파일을 열지 않는다).
+fn dir_stamp(dir: &Path, md: &fs::Metadata) -> Option<SystemTime> {
+    let mut newest = stamp(md);
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            if newest.is_none() {
+                break;
+            }
+            newest = later(newest, entry.metadata().ok().as_ref().and_then(stamp));
+        }
+    }
+    newest
 }
 
 /// 링크가 아닌 실제 폴더면 true.
@@ -835,17 +889,31 @@ mod tests {
         HashSet::new()
     }
 
-    /// 10바이트 파일을 만들고 수정 시각을 `mtime`으로 맞춘다.
+    /// 10바이트 파일을 만들고 수정 시각(Windows는 만든 시각도)을 `mtime`으로 맞춘다.
     fn put(path: &Path, mtime: SystemTime) {
+        put_extracted(path, mtime);
+        let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_times(times(mtime)).unwrap();
+    }
+
+    /// 압축을 막 푼 파일처럼: 수정 시각만 `mtime`이고 만든 시각은 지금이다.
+    fn put_extracted(path: &Path, mtime: SystemTime) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, b"0123456789").unwrap();
         let file = fs::OpenOptions::new().write(true).open(path).unwrap();
         file.set_modified(mtime).unwrap();
     }
 
-    /// 폴더의 수정 시각을 `mtime`으로 맞춘다.
+    /// 폴더의 수정 시각(Windows는 만든 시각도)을 `mtime`으로 맞춘다.
     fn set_dir_mtime(dir: &Path, mtime: SystemTime) {
-        open_dir(dir).set_modified(mtime).unwrap();
+        open_dir(dir).set_times(times(mtime)).unwrap();
+    }
+
+    fn times(at: SystemTime) -> fs::FileTimes {
+        let t = fs::FileTimes::new().set_modified(at);
+        #[cfg(windows)]
+        let t = std::os::windows::fs::FileTimesExt::set_created(t, at);
+        t
     }
 
     #[cfg(windows)]
@@ -1025,6 +1093,52 @@ mod tests {
         assert!(!dir.exists());
         assert!(young.is_dir());
         assert!(fx.temp.is_dir());
+    }
+
+    /// 압축에서 막 풀린 파일은 수정 시각이 옛날이어도 만든 시각이 최근이라 남긴다.
+    #[cfg(windows)]
+    #[test]
+    fn temp_keeps_old_mtime_file_created_recently() {
+        let fx = Fixture::new();
+        let file = fx.temp.join("extracted.dll");
+        put_extracted(&file, old());
+        let items = scan_now(&fx, &none());
+        assert_eq!(row(&items, DiskItemId::Temp).removable_files, 0);
+        let report = clean_now(&fx, &[DiskItemId::Temp], &none());
+        assert_eq!(report.removed_files, 0);
+        assert!(file.exists());
+    }
+
+    /// 수정·만든 시각이 모두 오래된 파일은 지운다.
+    #[test]
+    fn temp_removes_truly_old_file() {
+        let fx = Fixture::new();
+        let file = fx.temp.join("old.tmp");
+        put(&file, old());
+        let items = scan_now(&fx, &none());
+        assert_eq!(row(&items, DiskItemId::Temp).removable_files, 1);
+        let report = clean_now(&fx, &[DiskItemId::Temp], &none());
+        assert_eq!(report.removed_files, 1);
+        assert!(!file.exists());
+    }
+
+    /// 하위 폴더 안에 최근 파일이 하나라도 있으면 쓰는 중으로 보고 폴더 안 오래된 파일도 남긴다.
+    #[test]
+    fn temp_folder_with_recent_child_is_kept() {
+        let fx = Fixture::new();
+        let dir = fx.temp.join("tool");
+        let stale = dir.join("lib").join("old.bin");
+        put(&stale, old());
+        set_dir_mtime(&dir.join("lib"), old());
+        put(&dir.join("old.cfg"), old());
+        put(&dir.join("now.lock"), SystemTime::now());
+        set_dir_mtime(&dir, old());
+        let items = scan_now(&fx, &none());
+        let t = row(&items, DiskItemId::Temp);
+        assert_eq!((t.total_files, t.removable_files), (3, 0));
+        let report = clean_now(&fx, &[DiskItemId::Temp], &none());
+        assert_eq!(report.removed_files, 0);
+        assert!(stale.exists() && dir.join("old.cfg").exists());
     }
 
     #[test]
@@ -1345,6 +1459,12 @@ mod tests {
         }
         let file = dir.join("old.tmp");
         put(&file, old());
+        // 폴더도 오래된 것이어야 그 안 파일이 후보다(안쪽부터 맞춘다).
+        let mut d = dir.as_path();
+        while d != fx.temp {
+            set_dir_mtime(d, old());
+            d = d.parent().unwrap();
+        }
         let report = clean_now(&fx, &[DiskItemId::Temp], &none());
         assert_eq!(report.removed_files, 1, "{report:?}");
         assert!(!file.exists());
