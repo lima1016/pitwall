@@ -266,10 +266,16 @@ void main() {
           {'path': '', 'reason': 'link'},
           'junk',
         ],
+        'archived': [
+          {'branch': 'wip', 'date': '2026-12-01T10:00:00+09:00'},
+          {'branch': ''},
+          7,
+        ],
       };
       final r = await api.cleanableWorktrees('p 1');
       expect(r.paths, ['C:/git/app-a', 'C:/git/app-b']);
       expect(r.blocked, [('C:/git/app-x', CleanBlock.notMerged), ('C:/git/app-y', CleanBlock.noCommits)]);
+      expect(r.archived, ['wip']);
       expect(server.requests.single.method, 'GET');
       expect(server.requests.single.path, '/api/projects/p%201/worktrees/cleanable');
       expect(parseCleanable('x').paths, isEmpty);
