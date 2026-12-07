@@ -78,9 +78,18 @@ class FakeController extends BoardController {
   @override
   Future<List<WorktreeEntry>> worktrees(ProjectSummary p) async => trees;
 
+  /// 서버가 준 마지막 fetch 시각 (새 세션 창 기준 칸 아래 줄).
+  DateTime? lastFetch;
+
   @override
-  Future<GitSummary> fetchGit(String projectId) async =>
-      const GitSummary(branch: 'main', defaultBase: 'origin/main', worktrees: [], changedFiles: 0, recentCommits: []);
+  Future<GitSummary> fetchGit(String projectId) async => GitSummary(
+    branch: 'main',
+    defaultBase: 'origin/main',
+    lastFetch: lastFetch,
+    worktrees: const [],
+    changedFiles: 0,
+    recentCommits: const [],
+  );
 }
 
 Session session(String id, {String? project = 'p1', Status status = Status.working, String? tag}) => Session(
@@ -700,8 +709,13 @@ void main() {
   });
 
   group('새 세션 창', () {
-    Future<FakeController> openNew(WidgetTester tester, {String id = 'p2', Palette palette = Palette.dark}) async {
-      final c = await pumpSidebar(tester, palette: palette);
+    Future<FakeController> openNew(
+      WidgetTester tester, {
+      String id = 'p2',
+      Palette palette = Palette.dark,
+      DateTime? lastFetch,
+    }) async {
+      final c = await pumpSidebar(tester, palette: palette, make: () => FakeController()..lastFetch = lastFetch);
       await openMenu(tester, id);
       await tester.tap(find.text(ko.projectsNewSessionMenu));
       await tester.pumpAndSettle();
@@ -751,6 +765,24 @@ void main() {
       await tester.tap(find.text(ko.newSubmit));
       await tester.pumpAndSettle();
       expect(c.created, [const CreateSessionRequest(projectId: 'p2', location: LaunchLocation.newWorktree)]);
+    });
+
+    testWidgets('마지막 fetch가 하루 넘게 지났으면 기준 칸 아래 흐린 한 줄, 최근이거나 모르면 없다', (tester) async {
+      final now = DateTime.now();
+      await openNew(tester, lastFetch: now.subtract(const Duration(days: 3, minutes: 1)));
+      final line = find.byKey(const ValueKey('new-last-fetch'));
+      expect(line, findsOneWidget);
+      expect(find.text(ko.newLastFetch(ko.ago(const Duration(days: 3)))), findsOneWidget);
+    });
+
+    testWidgets('마지막 fetch가 최근이거나 기록이 없으면 줄이 없다', (tester) async {
+      await openNew(tester, lastFetch: DateTime.now().subtract(const Duration(hours: 2)));
+      expect(find.byKey(const ValueKey('new-last-fetch')), findsNothing);
+    });
+
+    testWidgets('마지막 fetch 기록이 없으면(한 번도 fetch 안 한 clone) 줄이 없다', (tester) async {
+      await openNew(tester);
+      expect(find.byKey(const ValueKey('new-last-fetch')), findsNothing);
     });
 
     testWidgets('기준을 적으면 보낸다', (tester) async {

@@ -346,6 +346,9 @@ abstract class Strings {
   String get newBranchPlaceholder;
   String get newBase;
   String get newBaseDefault;
+
+  /// 새 세션 창 기준 칸 아래: 오래 fetch하지 않았다. [ago]는 [Strings.ago] 결과.
+  String newLastFetch(String ago);
   String get newBranchSpaces;
   String get newWorktree;
   String get newWorktreePlaceholder;

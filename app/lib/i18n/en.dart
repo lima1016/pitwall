@@ -547,6 +547,8 @@ class EnStrings extends Strings {
   @override
   final newBaseDefault = 'default branch';
   @override
+  String newLastFetch(String ago) => 'Last fetch $ago';
+  @override
   final newBranchSpaces = 'Branch names cannot contain spaces.';
   @override
   final newWorktree = 'Worktree';

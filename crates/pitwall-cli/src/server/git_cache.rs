@@ -138,6 +138,7 @@ mod tests {
         Summary::Ok(GitSummary {
             branch: Some("main".into()),
             default_base: None,
+            last_fetch: None,
             worktrees: Vec::new(),
             changed_files: changed,
             recent_commits: Vec::new(),

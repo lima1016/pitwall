@@ -219,6 +219,8 @@ pub struct GitSummary {
     pub branch: Option<String>,
     /// 새 worktree 기본 기준 ([`default_base`]). 없으면 메인 폴더 HEAD.
     pub default_base: Option<String>,
+    /// 마지막 fetch 시각 ([`last_fetch`]). 모르면 없음.
+    pub last_fetch: Option<chrono::DateTime<chrono::Utc>>,
     pub worktrees: Vec<Worktree>,
     /// `git status --porcelain` 줄 수 (추적 안 된 파일 포함).
     pub changed_files: usize,
@@ -340,6 +342,7 @@ pub fn summary(repo: &Path) -> Result<GitSummary, GitError> {
     Ok(GitSummary {
         branch,
         default_base: refs.ok().and_then(|r| pick_default_base(&r)),
+        last_fetch: last_fetch(repo),
         worktrees: parse_worktrees(&worktrees?),
         changed_files,
         // 커밋이 없는 저장소에서는 log가 실패한다. 빈 목록으로 본다.
@@ -363,6 +366,26 @@ fn parse_status_v2(out: &str) -> (Option<String>, usize) {
         }
     }
     (branch, changed)
+}
+
+/// 마지막 fetch 시각: `dir/.git`(연결된 worktree면 그 `commondir`)의 `FETCH_HEAD` 수정 시각.
+/// git을 띄우지 않고 fetch도 하지 않는다 (DESIGN.md 6장 `/git`). 못 찾으면 None
+/// (한 번도 fetch하지 않은 clone도 None: 오래됐다고 잘못 알리지 않는다).
+pub fn last_fetch(dir: &Path) -> Option<chrono::DateTime<chrono::Utc>> {
+    let dot = dir.join(".git");
+    let git_dir = if std::fs::symlink_metadata(&dot).ok()?.is_dir() {
+        dot
+    } else {
+        // 연결된 worktree: `.git` 파일 → `<common>/worktrees/<name>`, 그 안의 `commondir`이 공통 폴더.
+        let own = gitdir_file_target(dir)?;
+        let common = std::fs::read_to_string(own.join("commondir")).ok()?;
+        own.join(common.lines().next()?.trim())
+    };
+    let modified = std::fs::metadata(git_dir.join("FETCH_HEAD"))
+        .ok()?
+        .modified()
+        .ok()?;
+    Some(modified.into())
 }
 
 /// `dir`이 git 작업 폴더 안인지. git이 없거나 실패해도 false.
@@ -1437,6 +1460,27 @@ pub(crate) mod tests {
 
         // worktree에서 보면 그 브랜치가 현재 브랜치다.
         assert_eq!(summary(&wt).unwrap().branch.as_deref(), Some("feat"));
+    }
+
+    /// 마지막 fetch: `FETCH_HEAD` 수정 시각만 본다(git을 띄우지 않는다). 없으면 None.
+    /// 연결된 worktree에서 물어도 공통 `.git`의 것을 본다.
+    #[test]
+    fn last_fetch_reads_fetch_head_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = init_repo(dir.path());
+        assert_eq!(last_fetch(&repo), None);
+        assert_eq!(summary(&repo).unwrap().last_fetch, None);
+
+        std::fs::write(repo.join(".git").join("FETCH_HEAD"), "x").unwrap();
+        let at = last_fetch(&repo).expect("FETCH_HEAD가 있다");
+        let age = chrono::Utc::now() - at;
+        assert!(age.num_seconds().abs() < 120, "{age:?}");
+        assert_eq!(summary(&repo).unwrap().last_fetch, Some(at));
+
+        let wt = dir.path().join("app-wt");
+        add_worktree(&repo, &wt, "wt").unwrap();
+        assert_eq!(last_fetch(&wt), Some(at), "worktree는 공통 폴더를 본다");
+        assert_eq!(last_fetch(dir.path()), None, "저장소 아님");
     }
 
     #[test]
