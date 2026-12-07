@@ -82,18 +82,17 @@ class _JiraNoticesPaneState extends State<JiraNoticesPane> {
 
   @override
   Widget build(BuildContext context) {
-    final p = context.pal;
     return ListenableBuilder(
       listenable: widget.jira,
       builder: (context, _) {
         final j = widget.jira;
         return JiraPaneLayout(
           head: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+            padding: jiraHeadPadding,
             // 제목·다음 확인 … 거르기 · 아이콘 두 개. 좁으면 다음 확인 글이 먼저 줄어든다.
-            child: Row(
+            child: JiraHeadLine(
               children: [
-                Text(L.jiraNavNotices, style: F.text(size: 15, weight: 620, color: p.fg)),
+                Text(L.jiraNavNotices, style: jiraHeadTitleStyle(context)),
                 const SizedBox(width: 8),
                 Expanded(child: _NextCheck(jira: j)),
                 const SizedBox(width: 8),

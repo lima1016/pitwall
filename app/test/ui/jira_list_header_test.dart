@@ -6,6 +6,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/jira_types.dart';
 import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/i18n/strings.dart';
+import 'package:pitwall_app/ui/jira/jira_common.dart' show jiraTopRowHeight;
+import 'package:pitwall_app/ui/jira/jira_list.dart' show JiraListPane;
+import 'package:pitwall_app/ui/jira/jira_notices_pane.dart' show JiraNoticesPane;
 
 import '../state/jira_fake.dart';
 import 'jira_workspace_view_test.dart' show pumpJira;
@@ -27,6 +30,14 @@ Future<void> closePopups(WidgetTester tester) async {
 
 double _midY(WidgetTester tester, String key) => tester.getCenter(find.byKey(ValueKey(key))).dy;
 
+/// 머리 줄 오른쪽 끝 버튼 [key]가 대시보드 머리 줄과 같은 자리인지: 창 버튼 줄(36px) 세로 가운데, 칸 오른쪽 끝에서 8px.
+void expectHeadEnd(WidgetTester tester, Finder pane, String key) {
+  final box = tester.getRect(pane);
+  final b = tester.getRect(find.byKey(ValueKey(key)));
+  expect(b.center.dy - box.top, moreOrLessEquals(jiraTopRowHeight / 2, epsilon: 0.5), reason: '$key 세로 가운데');
+  expect(box.right - b.right, moreOrLessEquals(8, epsilon: 0.5), reason: '$key 오른쪽 여백');
+}
+
 void main() {
   tearDown(() => setLanguage(AppLanguage.ko));
 
@@ -41,6 +52,14 @@ void main() {
     expect(find.byKey(const ValueKey('jira-quick-overdue')), findsNothing, reason: '빠른 보기는 필터 창 안');
     expect(find.byKey(const ValueKey('jira-chip-project')), findsNothing, reason: '조건도 필터 창 안');
     expect(find.text('기본'), findsNothing);
+  });
+
+  testWidgets('↻·알림 버튼은 대시보드처럼 첫 줄 세로 가운데, 오른쪽 끝에서 8px', (tester) async {
+    await pumpJira(tester);
+    expectHeadEnd(tester, find.byType(JiraListPane), 'jira-refresh');
+    await tester.tap(find.byKey(const ValueKey('jira-nav-notices')));
+    await tester.pumpAndSettle();
+    expectHeadEnd(tester, find.byType(JiraNoticesPane), 'jira-clear-all');
   });
 
   testWidgets('내 목록: 필터 창 상태는 할 일·진행 중 체크, 완료를 체크하면 완료도 받고 모두 지우기는 처음으로', (tester) async {

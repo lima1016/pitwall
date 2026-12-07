@@ -14,6 +14,7 @@ import 'package:pitwall_app/ui/jira/jira_my_work.dart';
 import 'package:pitwall_app/ui/jira/jira_session_chip.dart';
 
 import '../state/jira_fake.dart';
+import 'jira_list_header_test.dart' show expectHeadEnd;
 import 'jira_workspace_view_test.dart' show pumpJira;
 import 'language_test.dart' show expectClean;
 
@@ -97,11 +98,9 @@ void main() {
     expect(api.count('search'), 2);
   });
 
-  testWidgets('↻는 머리 줄 오른쪽 끝에 붙는다', (tester) async {
+  testWidgets('↻는 대시보드처럼 첫 줄 세로 가운데, 오른쪽 끝에서 8px', (tester) async {
     await pumpJira(tester, api: myWorkApi(), size: wide, mine: false);
-    final pane = tester.getRect(find.byType(JiraMyWorkPane));
-    final refresh = tester.getRect(find.byKey(const ValueKey('jira-mywork-refresh')));
-    expect(refresh.right, greaterThan(pane.right - 20));
+    expectHeadEnd(tester, find.byType(JiraMyWorkPane), 'jira-mywork-refresh');
   });
 
   testWidgets('카드를 누르면 오른쪽에 상세', (tester) async {
