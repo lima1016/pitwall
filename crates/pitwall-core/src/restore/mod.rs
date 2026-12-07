@@ -478,11 +478,17 @@ impl Restore {
         let mine: HashSet<Uuid> = inner.store.records().iter().map(|r| r.tag).collect();
         let result = inner.store.flush();
         if inner.store.is_loaded() {
+            let listed: HashSet<&str> = inner
+                .candidates
+                .iter()
+                .filter_map(|r| r.session_id.as_deref())
+                .collect();
             let from_file: Vec<SessionRecord> = inner
                 .store
                 .records()
                 .iter()
                 .filter(|r| !mine.contains(&r.tag) && is_candidate(r))
+                .filter(|r| r.session_id.as_deref().is_none_or(|s| !listed.contains(s)))
                 .cloned()
                 .collect();
             inner.candidates.extend(from_file);
