@@ -348,7 +348,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 - **M6.5-J3** Jira 쉽게 쓰기: 내 할 일·빠른 보기·`issue-<KEY>-…` 세션 연결·팀 현황(최대 500개, 5페이지)·담당자 바꾸기.
 - **M6.6** 앱 안 업데이트와 이미지 붙여넣기: `Alt+V` → `\x1bv`, 파일 끌어다 놓기, 경로 Ctrl+클릭(고르기만). 버전 세 곳(`appVersion`, `app/pubspec.yaml`, `Cargo.toml`) 같음(테스트). 새 기능: `release_notes.json` 최근 5개(맨 위=앱 버전, 테스트) → 첫 실행 카드 한 번(`whats_new_seen`)·업데이트 칸·릴리스 본문.
 - **M6.7** 오래 켜 두기: 끝난 PTY 16개, 안 보이는 터미널 5초 뒤 `pty.detach`, 로그 회전.
-- **M6.8** 회사 PC에서도 끝나는 업데이트: PowerShell 없음. 준비(zip 300MB 상한, 서명 확인, `..`·절대 경로 거부, 푼 `pitwall_app.exe` 버전 리소스 = 태그 > 지금 버전)와 적용(`apply.exe update-apply`) 분리. 적용은 설치 폴더 자체를 옮기지 않고 릴리스 이름(M6.10)만 하나씩 옮긴다: 옛 것을 `.update\old`로, 새 것을 `.update\new`에서. 다른 파일은 그 자리에 둔다. `pitwall_app.exe`는 처음에 빼고 마지막에 넣어, 그 파일이 있으면 설치가 한 버전으로 맞다. 어디까지 했는지는 작업 폴더 `moving`(`old`/`new`)에 적고, 끊기면 다음 실행이 그 지점부터 마저 넣는다. 실패하면 되돌린다. 기록에 경로·프롬프트·토큰 없음. install.ps1은 `.sha256`이 없으면 멈추고, 바꾸거나 지울 폴더는 비었거나 `pitwall.exe`·`pitwall_app.exe`가 함께 있고 릴리스 이름(M6.10)만 든 폴더여야 한다.
+- **M6.8** 회사 PC에서도 끝나는 업데이트: PowerShell 없음. 준비(zip 300MB 상한, 서명 확인, `..`·절대 경로 거부, 푼 `pitwall_app.exe` 버전 리소스 = 태그 > 지금 버전)와 적용(`apply.exe update-apply`) 분리. 적용은 설치 폴더 자체를 옮기지 않고 릴리스 이름(M6.10)과 `new` 맨 위 이름만 하나씩 옮긴다: 옛 것을 `.update\old`로, 새 것을 `.update\new`에서(적용하는 exe는 옛 버전이라 새 릴리스가 더한 이름을 모른다). 다른 파일은 그 자리에 둔다. `pitwall_app.exe`는 처음에 빼고 마지막에 넣어, 그 파일이 있으면 설치가 한 버전으로 맞다. 어디까지 했는지는 작업 폴더 `moving`(첫 줄 `old`/`new`, 다음 줄부터 목록 밖 이름)에 바꿔치기로 적고(못 읽으면 `old`로 본다), 끊기면 다음 실행이 그 지점부터 마저 넣는다. 실패하면 되돌린다. 기록에 경로·프롬프트·토큰 없음. install.ps1은 `.sha256`이 없으면 멈추고, 바꾸거나 지울 폴더는 비었거나 `pitwall.exe`·`pitwall_app.exe`가 함께 있고 릴리스 이름(M6.10)만 든 폴더여야 한다.
 - **M6.9** 대시보드 개편: 디스크 정리와 pitwall 상태(토큰·비용 없음). 누를 때만, 타이머·감시 없음, 한 번에 하나(409). 재기는 파일 목록 없이 수·크기만, 항목마다 20만 개·깊이 32에서 멈추고 `approximate`, 결과는 서버에 45초(`refresh=1`·정리 뒤 다시 잼, `refresh=1`도 2초 안이면 그대로, 동시 요청은 한 번 잰 결과를 나눠 씀).
   - 항목: `claude_cache` = `~/.claude/{paste-cache, shell-snapshots, debug, image-cache, todos, statsig, logs}` 안 파일, `claude_checkpoints` = `file-history/<session_id>/` 안 파일, `claude_transcripts` = `projects/<프로젝트>/<session_id>.jsonl`과 같은 이름 폴더 안 파일(이름이 UUID 모양일 때만), `temp` = `%TEMP%` 아래, `pitwall_backups` = `settings.json.pitwall-backup-*` 최근 3개 제외. `~/.claude`는 `CLAUDE_CONFIG_DIR` 우선.
   - 공식 문서("Cleaned up automatically")가 Claude Code가 스스로 지운다고 적은 폴더만. 이름·크기·수정 시각(Windows는 만든 시각도)만 보고 내용은 읽지 않는다. `memory/`, `plans/`, `tasks/`, `uploads/`, `backups/`, `cache/`, `telemetry/`, `plugins/`, `settings.json`, `history.jsonl`, 로그인 정보는 건드리지 않는다.
@@ -453,7 +453,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-01 | 디스크 정리는 Claude Code가 지우는 폴더·%TEMP%·init 백업만, 세션 보호 | `claude purge`는 `memory/`까지 지움 |
 | 2026-12-05 | 디스크 정리: 체크포인트·대화 기록은 세션 묶음 단위, 기본 7일(1/3/5로 줄일 수 있음), 열 수 없는 [이어서 하기] 기록은 보호 안 함, UUID 이름만, `%TEMP%` 이름 일치, 재기 상한·45초 캐시 | 파일 단위면 되감기 앞쪽이 지워짐, 1일 기본이면 pitwall 밖 세션 `--resume`이 깨짐(사용자 결정), `Templates` 통과, 열 때마다 `%TEMP%` 전체 |
 | 2026-12-01 | 업데이트는 sha256 검증 후 이름 바꾸기로 교체, 실패하면 되돌림 | EDR, 중간 끊김 |
-| 2026-12-08 | 업데이트는 폴더 대신 릴리스 이름만 옮기고, 진행 단계를 `moving`에 적어 이어서 함 | 공용 폴더에 설치하면 사용자 파일까지 옮겨 지웠다, 끊긴 교체를 이어야 한다 |
+| 2026-12-08 | 업데이트는 폴더 대신 릴리스 이름과 `new` 맨 위 이름만 옮기고, 진행 단계를 `moving`에 적어 이어서 함 | 공용 폴더에 설치하면 사용자 파일까지 옮겨 지웠다, 적용 exe는 옛 버전이라 새 이름을 모른다, 끊긴 교체를 이어야 한다 |
 | 2026-12-05 | 제거는 hook 사본·로그·`%TEMP%` 사본도 지움, 설정·기록은 남김 | 제거마다 7MB가 `%TEMP%`에 쌓였다 |
 | 2026-12-01 | 코드 서명 없이 릴리스(12-05 유지, 막히면 `install.cmd`) | SignPath 거절, 유료는 매년 비용 |
 | 2026-12-01 | [파일] 탭 읽기 전용, `git ls-files`, [@ 넣기]는 Enter 없이 | 확인 없이 세션에 보내지 않음 |

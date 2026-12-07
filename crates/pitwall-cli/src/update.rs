@@ -54,30 +54,80 @@ enum Phase {
     New,
 }
 
-fn read_phase(work: &Path) -> Option<Phase> {
-    match fs::read_to_string(work.join(MOVING)).ok()?.trim() {
-        "old" => Some(Phase::Old),
-        "new" => Some(Phase::New),
-        _ => None,
-    }
+/// 진행 표시와 목록 밖 이름(`moving` 첫 줄과 나머지 줄). 없으면 교체 중이 아니다. 있는데 못 읽거나
+/// 첫 줄을 모르면 `old`로 본다: 그래야 옛 버전을 버리지 않고 마저 바꾸거나 되돌린다.
+fn read_phase(work: &Path) -> Option<(Phase, Vec<String>)> {
+    let text = match fs::read_to_string(work.join(MOVING)) {
+        Ok(t) => t,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
+        Err(_) => return Some((Phase::Old, Vec::new())),
+    };
+    let mut lines = text.lines().map(str::trim);
+    let phase = match lines.next() {
+        Some("new") => Phase::New,
+        _ => Phase::Old,
+    };
+    let extra = lines
+        .filter(|n| is_extra_name(n))
+        .map(str::to_owned)
+        .collect();
+    Some((phase, extra))
 }
 
-/// 진행 표시를 쓴다. `None`이면 지운다(교체가 끝났다).
-fn write_phase(work: &Path, phase: Option<Phase>) -> io::Result<()> {
+/// 진행 표시를 쓴다. 다른 이름에 다 쓴 뒤 바꿔치기한다(끊겨도 반쯤 쓴 파일이 남지 않는다).
+/// `None`이면 지운다(교체가 끝났다).
+fn write_phase(work: &Path, phase: Option<Phase>, extra: &[String]) -> io::Result<()> {
     let path = work.join(MOVING);
-    match phase {
-        Some(Phase::Old) => fs::write(path, "old"),
-        Some(Phase::New) => fs::write(path, "new"),
-        None => match fs::remove_file(path) {
+    let Some(phase) = phase else {
+        return match fs::remove_file(path) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
-        },
+        };
+    };
+    let mut text = String::from(match phase {
+        Phase::Old => "old",
+        Phase::New => "new",
+    });
+    for n in extra {
+        text.push('\n');
+        text.push_str(n);
     }
+    let tmp = work.join(format!("{MOVING}.tmp"));
+    let mut f = fs::File::create(&tmp)?;
+    f.write_all(text.as_bytes())?;
+    f.sync_all()?;
+    drop(f);
+    fs::rename(tmp, path)
+}
+
+/// 릴리스 목록(`NAMES`)에 없고 한 조각짜리인 파일 이름.
+fn is_extra_name(n: &str) -> bool {
+    !n.is_empty()
+        && n.len() <= 255
+        && n != "."
+        && n != ".."
+        && !n.chars().any(|c| {
+            c.is_control() || matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+        })
+        && !NAMES.iter().any(|k| k.eq_ignore_ascii_case(n))
+}
+
+/// `new` 맨 위의 목록 밖 이름. 적용하는 exe는 옛 버전이라 새 릴리스가 더한 이름을 모른다.
+fn extra_names(new: &Path) -> Vec<String> {
+    let mut out: Vec<String> = fs::read_dir(new)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str().map(str::to_owned))
+        .filter(|n| is_extra_name(n))
+        .collect();
+    out.sort();
+    out
 }
 
 /// 옮길 것: `names` 차례로 `from`에 있는 이름만 `from\이름` → `to\이름`.
 fn moves<'a>(
-    names: impl Iterator<Item = &'a &'a str>,
+    names: impl Iterator<Item = &'a str>,
     from: &Path,
     to: &Path,
 ) -> Vec<(PathBuf, PathBuf)> {
@@ -85,16 +135,6 @@ fn moves<'a>(
         .filter(|n| fs::symlink_metadata(from.join(n)).is_ok())
         .map(|n| (from.join(n), to.join(n)))
         .collect()
-}
-
-/// 빼는 차례(앱 먼저).
-fn out_order() -> impl Iterator<Item = &'static &'static str> {
-    NAMES.iter()
-}
-
-/// 넣는 차례(앱 마지막).
-fn in_order() -> impl Iterator<Item = &'static &'static str> {
-    NAMES.iter().rev()
 }
 
 /// `<target>.update`. 이름이 없는 경로(루트 등)면 None.
@@ -325,13 +365,20 @@ pub fn apply(
     let old = work.join("old");
     let mut failure = Failure::default();
 
+    let phase = read_phase(&work);
+    // 교체 중이면 처음에 적어 둔 이름을 쓴다(`new`는 이미 반쯤 비었을 수 있다).
+    let extra = match &phase {
+        Some((_, extra)) => extra.clone(),
+        None => extra_names(&new),
+    };
     let dirs = Dirs {
         target,
         work: &work,
         new: &new,
         old: &old,
+        extra: &extra,
     };
-    let outcome = match read_phase(&work) {
+    let outcome = match phase.map(|(p, _)| p) {
         _ if !target.is_dir() => Outcome::NothingToDo,
         None if new.join(APP_EXE).is_file() => {
             wait_for_exit(target, ops, report, &mut log);
@@ -374,7 +421,7 @@ pub fn apply(
         Some(r) => log.line(&format!("result failed {r}")),
     }
     if outcome == Outcome::Ok {
-        let _ = write_phase(&work, None);
+        let _ = write_phase(&work, None, &[]);
         let _ = fs::remove_dir_all(&old);
         let _ = fs::remove_dir_all(&new);
         let app = target.join(APP_EXE);
@@ -538,6 +585,27 @@ struct Dirs<'a> {
     work: &'a Path,
     new: &'a Path,
     old: &'a Path,
+    /// 목록(`NAMES`) 밖 새 릴리스 이름.
+    extra: &'a [String],
+}
+
+impl Dirs<'_> {
+    /// 빼는 차례(앱 먼저).
+    fn out_order(&self) -> impl Iterator<Item = &str> {
+        NAMES
+            .iter()
+            .copied()
+            .chain(self.extra.iter().map(String::as_str))
+    }
+
+    /// 넣는 차례(앱 마지막).
+    fn in_order(&self) -> impl Iterator<Item = &str> {
+        self.out_order().collect::<Vec<_>>().into_iter().rev()
+    }
+
+    fn mark(&self, phase: Option<Phase>) -> io::Result<()> {
+        write_phase(self.work, phase, self.extra)
+    }
 }
 
 /// 1단계: 설치 폴더의 옛 릴리스 이름을 `old`로 뺀다(앱 먼저). 막히면 뺀 것을 되돌린다.
@@ -548,7 +616,10 @@ fn swap(
     log: &mut Log<'_>,
     failure: &mut Failure,
 ) -> Outcome {
-    if let Err(e) = write_phase(d.work, Some(Phase::Old)).and_then(|()| fs::create_dir_all(d.old)) {
+    if let Err(e) = d
+        .mark(Some(Phase::Old))
+        .and_then(|()| fs::create_dir_all(d.old))
+    {
         failure.os_error = e.raw_os_error();
         log.line(&format!(
             "mark failed os_error={}",
@@ -556,7 +627,7 @@ fn swap(
         ));
         return Outcome::InUse;
     }
-    let mut out = moves(out_order(), d.target, d.old);
+    let mut out = moves(d.out_order(), d.target, d.old);
     if !move_with_retry(&mut out, STEP_OLD, "move-old", ops, report, log, failure) {
         failure.holders = ops.holders(&[d.target.to_path_buf()]);
         return if restore(d, ops, log) {
@@ -565,7 +636,7 @@ fn swap(
             Outcome::RollbackFailed
         };
     }
-    if let Err(e) = write_phase(d.work, Some(Phase::New)) {
+    if let Err(e) = d.mark(Some(Phase::New)) {
         failure.os_error = e.raw_os_error();
         log.line("mark failed");
         return if restore(d, ops, log) {
@@ -585,7 +656,7 @@ fn put_new(
     log: &mut Log<'_>,
     failure: &mut Failure,
 ) -> Outcome {
-    let mut put = moves(in_order(), d.new, d.target);
+    let mut put = moves(d.in_order(), d.new, d.target);
     if move_with_retry(&mut put, STEP_NEW, "move-new", ops, report, log, failure) {
         return Outcome::Ok;
     }
@@ -596,8 +667,8 @@ fn put_new(
 /// 넣은 새 것을 `new`로 돌려보내고(앱 먼저) 옛 버전을 되돌린다. 실패해도 `old`·`moving`이 남아
 /// [다시 시도]나 다음 실행이 다시 해 본다.
 fn roll_back(d: &Dirs<'_>, ops: &mut impl Ops, log: &mut Log<'_>) -> Outcome {
-    let mut back = moves(out_order(), d.target, d.new);
-    if !retry_quietly(&mut back, ops) || write_phase(d.work, Some(Phase::Old)).is_err() {
+    let mut back = moves(d.out_order(), d.target, d.new);
+    if !retry_quietly(&mut back, ops) || d.mark(Some(Phase::Old)).is_err() {
         log.line("rollback failed");
         return Outcome::RollbackFailed;
     }
@@ -610,8 +681,8 @@ fn roll_back(d: &Dirs<'_>, ops: &mut impl Ops, log: &mut Log<'_>) -> Outcome {
 
 /// `old`의 옛 것을 설치 폴더로 되돌린다(앱 마지막). 다 되면 진행 표시를 지운다.
 fn restore(d: &Dirs<'_>, ops: &mut impl Ops, log: &mut Log<'_>) -> bool {
-    let mut back = moves(in_order(), d.old, d.target);
-    if retry_quietly(&mut back, ops) && write_phase(d.work, None).is_ok() {
+    let mut back = moves(d.in_order(), d.old, d.target);
+    if retry_quietly(&mut back, ops) && d.mark(None).is_ok() {
         log.line("rollback ok");
         true
     } else {
@@ -691,6 +762,9 @@ mod tests {
         running_polls: u32,
         asked_holders: Vec<Vec<PathBuf>>,
         log_dir: Option<PathBuf>,
+        /// 이만큼 옮긴 직후 프로세스가 죽은 것처럼 멈춘다(패닉).
+        crash_after: Option<u32>,
+        moved: u32,
     }
 
     impl FakeOps {
@@ -709,6 +783,8 @@ mod tests {
                 running_polls: 0,
                 asked_holders: Vec::new(),
                 log_dir: None,
+                crash_after: None,
+                moved: 0,
             }
         }
     }
@@ -731,7 +807,12 @@ mod tests {
             if self.fail_restore && from.parent().is_some_and(|p| p.ends_with("old")) {
                 return Err(io::Error::from_raw_os_error(5));
             }
-            fs::rename(from, to)
+            fs::rename(from, to)?;
+            self.moved += 1;
+            if self.crash_after == Some(self.moved) {
+                panic!("crash");
+            }
+            Ok(())
         }
         fn sleep(&mut self, _d: Duration) {
             self.sleeps += 1;
@@ -1313,5 +1394,111 @@ mod tests {
         let mut ops = FakeOps::new(&work);
         assert_eq!(apply(&target, None, &mut ops, &Rec::default()), Outcome::Ok);
         assert!(!work.join("old").exists());
+    }
+
+    /// `mixed`에 새 릴리스만 더한 맨 위 이름(목록 밖)과, 같은 이름의 사용자 파일을 둔다.
+    fn with_new_name() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let (tmp, target, work) = mixed();
+        fs::write(work.join("new").join("sqlite3.dll"), "new").unwrap();
+        fs::write(target.join("sqlite3.dll"), "user").unwrap();
+        (tmp, target, work)
+    }
+
+    /// 적용하는 exe는 옛 버전이라 새 릴리스가 더한 이름을 모른다. `new`에 든 이름은 다 넣는다.
+    #[test]
+    fn new_top_level_names_are_moved_in() {
+        let (_tmp, target, work) = with_new_name();
+        let mut ops = FakeOps::new(&work);
+        assert_eq!(apply(&target, None, &mut ops, &Rec::default()), Outcome::Ok);
+        assert_updated_and_user_files_kept(&target, &work);
+        assert_eq!(read(&target.join("sqlite3.dll")), "new");
+    }
+
+    /// 되돌리면 새로 더한 이름도 `new`로 돌아가고, 같은 이름이던 사용자 파일은 제자리로 온다.
+    #[test]
+    fn rollback_returns_new_top_level_names() {
+        let (_tmp, target, work) = with_new_name();
+        let mut ops = FakeOps::new(&work);
+        ops.stuck_new_app = true;
+        assert_eq!(
+            apply(&target, None, &mut ops, &Rec::default()),
+            Outcome::Swap
+        );
+        assert_old_and_user_files_kept(&target, &work);
+        assert_eq!(read(&target.join("sqlite3.dll")), "user");
+        assert_eq!(read(&work.join("new").join("sqlite3.dll")), "new");
+    }
+
+    /// 어느 이름 바꾸기 뒤에 프로세스가 죽어도, 다음 실행 뒤 설치는 한 버전이고 사용자 파일은 그대로다.
+    /// 다음 실행이 새 앱을 못 넣으면 옛 버전으로 돌아간다.
+    #[test]
+    fn every_interruption_point_ends_in_one_version() {
+        for stuck in [false, true] {
+            for k in 1.. {
+                let (_tmp, target, work) = with_new_name();
+                let mut ops = FakeOps::new(&work);
+                ops.crash_after = Some(k);
+                let crashed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    apply(&target, None, &mut ops, &Rec::default())
+                }))
+                .is_err();
+                if !crashed {
+                    assert!(k > 10, "이름마다 한 번씩 옮긴다");
+                    break;
+                }
+                // 마지막(앱 넣기) 뒤에 끊겼으면 교체는 이미 끝났다.
+                let done = fs::read_to_string(target.join(APP_EXE)).is_ok_and(|s| s == "new");
+                let mut ops = FakeOps::new(&work);
+                ops.stuck_new_app = stuck;
+                let out = apply(&target, None, &mut ops, &Rec::default());
+                if stuck && !done {
+                    assert_eq!(out, Outcome::Swap, "k={k}");
+                    assert_old_and_user_files_kept(&target, &work);
+                    assert_eq!(read(&target.join("sqlite3.dll")), "user", "k={k}");
+                } else {
+                    assert_eq!(out, Outcome::Ok, "k={k}");
+                    assert_updated_and_user_files_kept(&target, &work);
+                    assert_eq!(read(&target.join("sqlite3.dll")), "new", "k={k}");
+                }
+            }
+        }
+    }
+
+    /// `moving`을 못 읽으면 `old`로 본다: 옛 버전을 버리지 않고, 새 앱을 못 넣으면 되돌린다.
+    #[test]
+    fn unreadable_moving_is_treated_as_old() {
+        let (_tmp, target, work) = mixed();
+        let old = work.join("old");
+        fs::create_dir_all(&old).unwrap();
+        for n in NAMES {
+            if target.join(n).exists() {
+                fs::rename(target.join(n), old.join(n)).unwrap();
+            }
+        }
+        fs::write(work.join(MOVING), "").unwrap();
+        let mut ops = FakeOps::new(&work);
+        ops.stuck_new_app = true;
+        assert_eq!(
+            apply(&target, None, &mut ops, &Rec::default()),
+            Outcome::Swap
+        );
+        assert_old_and_user_files_kept(&target, &work);
+    }
+
+    /// 진행 표시는 다른 이름에 쓴 뒤 바꿔치기한다(쓰다 끊겨 빈 파일이 남지 않게).
+    #[test]
+    fn phase_is_written_whole() {
+        let tmp = tempfile::tempdir().unwrap();
+        let extra = vec!["sqlite3.dll".to_owned()];
+        write_phase(tmp.path(), Some(Phase::Old), &extra).unwrap();
+        write_phase(tmp.path(), Some(Phase::New), &extra).unwrap();
+        assert_eq!(read_phase(tmp.path()), Some((Phase::New, extra)));
+        assert_eq!(
+            fs::read_dir(tmp.path()).unwrap().count(),
+            1,
+            "남은 임시 파일 없음"
+        );
+        write_phase(tmp.path(), None, &[]).unwrap();
+        assert_eq!(read_phase(tmp.path()), None);
     }
 }
