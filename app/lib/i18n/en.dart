@@ -3,6 +3,7 @@
 
 import '../api/accounts_types.dart';
 import '../api/maintenance.dart';
+import '../api/project_types.dart' show CleanBlock;
 import '../api/types.dart';
 import 'ko.dart';
 import 'strings.dart';
@@ -279,6 +280,17 @@ class EnStrings extends Strings {
   final rpCleanable = 'Safe to clean';
   @override
   final rpCleanableTip = 'Merged or no new commits, no changed files, and no running session. Nothing is lost.';
+  @override
+  String rpBlocked(CleanBlock why) => switch (why) {
+    CleanBlock.session => 'Session running',
+    CleanBlock.base => 'Base branch',
+    CleanBlock.detached => 'No branch',
+    CleanBlock.notMerged => 'Unmerged commits',
+    CleanBlock.missing => 'Folder missing',
+    CleanBlock.noCommits => 'No commits',
+    CleanBlock.changes => 'Uncommitted changes',
+    CleanBlock.link => 'Contains a link',
+  };
   @override
   final rpCleanupAll = 'Clean up all';
   @override

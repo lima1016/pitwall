@@ -24,7 +24,7 @@ use pitwall_core::project::{AddProjectError, GroupError};
 use pitwall_core::session::registry::{
     BoardError, DismissError, RenameError, RespondError, SessionPatch, StopError,
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -360,11 +360,6 @@ fn live_workspaces(st: &AppState) -> Vec<PathBuf> {
         .collect()
 }
 
-#[derive(Serialize)]
-struct Cleanable {
-    paths: Vec<PathBuf>,
-}
-
 /// 지워도 잃을 게 없는 worktree 경로. 읽기만 한다.
 pub async fn cleanable_worktrees(State(st): State<AppState>, Path(id): Path<String>) -> Response {
     let Some(project) = st.board.project(&id) else {
@@ -388,7 +383,7 @@ pub async fn cleanable_worktrees(State(st): State<AppState>, Path(id): Path<Stri
         .cleanable((project.path, live_keys), std::time::Instant::now(), load)
         .await;
     match found {
-        Ok(paths) => Json(Cleanable { paths }).into_response(),
+        Ok(report) => Json(report).into_response(),
         Err(e) if e.is_empty() => internal(),
         Err(e) => error(StatusCode::UNPROCESSABLE_ENTITY, e),
     }

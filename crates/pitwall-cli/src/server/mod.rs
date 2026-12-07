@@ -2727,6 +2727,32 @@ mod tests {
             .map(|p| pitwall_core::paths::compare_key(std::path::Path::new(p.as_str().unwrap())))
             .collect();
         assert_eq!(keys, vec![pitwall_core::paths::compare_key(&merged)]);
+        // 정리 못 하는 것은 첫 이유와 함께 `blocked`에 온다.
+        let mut why: Vec<(String, String)> = parse(&body)["blocked"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| {
+                let path = std::path::Path::new(b["path"].as_str().unwrap());
+                (
+                    pitwall_core::paths::compare_key(path),
+                    b["reason"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect();
+        why.sort();
+        let mut want = vec![
+            (
+                pitwall_core::paths::compare_key(&busy),
+                "session".to_owned(),
+            ),
+            (
+                pitwall_core::paths::compare_key(&wip),
+                "not_merged".to_owned(),
+            ),
+        ];
+        want.sort();
+        assert_eq!(why, want);
         assert!(busy.is_dir() && wip.is_dir(), "읽기만 한다");
 
         assert_eq!(

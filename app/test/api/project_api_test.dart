@@ -253,15 +253,25 @@ void main() {
       expect(err.toString(), 'fatal: not a git repository');
     });
 
-    test('GET worktrees/cleanable: 경로 목록. 이상한 값은 건너뛴다 (M6.1 정리 가능)', () async {
+    test('GET worktrees/cleanable: 경로 목록과 정리 못 하는 이유. 이상한 값은 건너뛴다 (M6.1 정리 가능)', () async {
       server.body = {
         'paths': ['C:/git/app-a', '', 3, 'C:/git/app-b'],
+        'blocked': [
+          {'path': 'C:/git/app-x', 'reason': 'not_merged'},
+          {'path': 'C:/git/app-y', 'reason': 'no_commits'},
+          {'path': 'C:/git/app-z', 'reason': 'someday'},
+          {'path': '', 'reason': 'link'},
+          'junk',
+        ],
       };
-      expect(await api.cleanableWorktrees('p 1'), ['C:/git/app-a', 'C:/git/app-b']);
+      final r = await api.cleanableWorktrees('p 1');
+      expect(r.paths, ['C:/git/app-a', 'C:/git/app-b']);
+      expect(r.blocked, [('C:/git/app-x', CleanBlock.notMerged), ('C:/git/app-y', CleanBlock.noCommits)]);
       expect(server.requests.single.method, 'GET');
       expect(server.requests.single.path, '/api/projects/p%201/worktrees/cleanable');
-      expect(parseCleanable('x'), isEmpty);
-      expect(parseCleanable({'paths': 'C:/x'}), isEmpty);
+      expect(parseCleanable('x').paths, isEmpty);
+      expect(parseCleanable({'paths': 'C:/x'}).paths, isEmpty);
+      expect(parseCleanable({'paths': <String>[]}).blocked, isEmpty, reason: '옛 서버는 blocked가 없다');
     });
   });
 

@@ -197,6 +197,9 @@ class _RightPanelState extends State<RightPanel> {
   /// 프로젝트별 정리 가능 worktree 경로 (서버가 준 순서). 못 읽으면 비어 있다.
   Map<String, List<String>> _cleanables = const {};
 
+  /// 프로젝트별 정리 못 하는 worktree의 이유 (경로 키 → 이유). 이름 툴팁 둘째 줄.
+  Map<String, Map<String, CleanBlock>> _blocked = const {};
+
   /// [모두 정리] 중. [모두 정리]와 카드 정리 버튼을 모두 끈다.
   bool _cleaningAll = false;
 
@@ -257,6 +260,7 @@ class _RightPanelState extends State<RightPanel> {
       _readKey = null;
       _opMessage = null;
       _cleanables = const {};
+      _blocked = const {};
       _reloadTimer?.cancel();
       _reloadIds.clear();
       if (_onWorktrees) _load();
@@ -329,15 +333,18 @@ class _RightPanelState extends State<RightPanel> {
     final gits = <String, GitSummary>{};
     final errors = <String, String>{};
     final cleanables = <String, List<String>>{};
+    final blocked = <String, Map<String, CleanBlock>>{};
     var next = 0;
     Future<void> worker() async {
       while (next < ids.length) {
         final id = ids[next++];
         // 정리 가능 목록은 git 요약과 같이 읽는다. 못 읽으면 표시만 없다.
-        final cleanable = c.fetchCleanable(id).then<List<String>>((v) => v, onError: (Object _) => const <String>[]);
+        final cleanable = c.fetchCleanable(id).then<CleanableReport>((v) => v, onError: (Object _) => const CleanableReport());
         try {
           gits[id] = await c.fetchGit(id);
-          cleanables[id] = await cleanable;
+          final report = await cleanable;
+          cleanables[id] = report.paths;
+          blocked[id] = {for (final (path, why) in report.blocked) pathKey(path): why};
         } on Object catch (e) {
           // git 아닌 프로젝트는 오류가 아니다: 흐린 한 줄만.
           errors[id] = e is ApiException && e.serverMessage == 'not_git' ? L.rpNotGit : L.rpLoadFailed(describeApiError(e));
@@ -353,6 +360,7 @@ class _RightPanelState extends State<RightPanel> {
         _gits = {..._gits, ...gits};
         _errors = {..._errors}..removeWhere((id, _) => only.contains(id))..addAll(errors);
         _cleanables = {..._cleanables}..removeWhere((id, _) => only.contains(id))..addAll(cleanables);
+        _blocked = {..._blocked}..removeWhere((id, _) => only.contains(id))..addAll(blocked);
       });
       return;
     }
@@ -360,6 +368,7 @@ class _RightPanelState extends State<RightPanel> {
       _gits = gits;
       _errors = errors;
       _cleanables = cleanables;
+      _blocked = blocked;
       _loading = false;
     });
   }
@@ -922,6 +931,7 @@ class _RightPanelState extends State<RightPanel> {
       dim: dim,
       now: now,
       main: main,
+      blocked: main ? null : _blocked[pr.id]?[k],
       onStart: () => _start(pr, w, main: main),
       onCleanup: () => _cleanup(pr, w),
       onError: (m) => setState(() {
@@ -949,6 +959,7 @@ class _WorktreeRow extends StatefulWidget {
     required this.dim,
     required this.now,
     this.main = false,
+    this.blocked,
     required this.onStart,
     required this.onCleanup,
     required this.onError,
@@ -975,6 +986,9 @@ class _WorktreeRow extends StatefulWidget {
 
   /// 지금 칸 안의 줄: 아이콘·이름을 accent로.
   final bool now;
+
+  /// 정리 못 하는 이유. 있으면 이름 툴팁 둘째 줄.
+  final CleanBlock? blocked;
 
   /// 메인 폴더 줄: 폴더 아이콘과 메인 배지.
   final bool main;
@@ -1095,7 +1109,10 @@ class _WorktreeRowState extends State<_WorktreeRow> {
                     children: [
                       Flexible(
                         child: Tooltip(
-                          message: w.path,
+                          message: switch (widget.blocked) {
+                            final why? => '${w.path}\n${L.rpBlocked(why)}',
+                            null => w.path,
+                          },
                           waitDuration: const Duration(milliseconds: 600),
                           child: Text(
                             title,

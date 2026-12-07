@@ -3,6 +3,7 @@
 
 import '../api/accounts_types.dart';
 import '../api/maintenance.dart';
+import '../api/project_types.dart' show CleanBlock;
 import '../api/types.dart';
 import 'strings.dart';
 
@@ -269,6 +270,17 @@ class KoStrings extends Strings {
   final rpCleanable = '정리 가능';
   @override
   final rpCleanableTip = '합쳐졌거나 새 커밋이 없고, 바뀐 파일과 도는 세션이 없습니다. 지워도 잃는 것이 없습니다.';
+  @override
+  String rpBlocked(CleanBlock why) => switch (why) {
+    CleanBlock.session => '세션 실행 중',
+    CleanBlock.base => '기준 브랜치',
+    CleanBlock.detached => '브랜치 없음',
+    CleanBlock.notMerged => '합치지 않은 커밋',
+    CleanBlock.missing => '폴더 없음',
+    CleanBlock.noCommits => '커밋 없음',
+    CleanBlock.changes => '커밋 안 한 변경',
+    CleanBlock.link => '링크 있음',
+  };
   @override
   final rpCleanupAll = '모두 정리';
   @override

@@ -195,6 +195,24 @@ void main() {
       );
     });
 
+    testWidgets('정리 못 하는 worktree는 이름 툴팁 둘째 줄에 이유, 정리 가능·이유 없는 줄은 경로만', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+      c.onCleanableReport = (_) async => const CleanableReport(
+        paths: ['C:/git/app-api'],
+        blocked: [(r'C:\git\app-x', CleanBlock.notMerged)],
+      );
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      Finder tip(String path, String message) => find.descendant(
+        of: card(path),
+        matching: find.byWidgetPredicate((w) => w is Tooltip && w.message == message),
+      );
+      expect(tip('C:/git/app-x', 'C:/git/app-x\n${ko.rpBlocked(CleanBlock.notMerged)}'), findsOneWidget);
+      expect(tip('C:/git/app-api', 'C:/git/app-api'), findsOneWidget);
+      expect(tip('C:/git/app-login', 'C:/git/app-login'), findsOneWidget);
+      expect(find.text(ko.rpBlocked(CleanBlock.notMerged)), findsNothing, reason: '줄에는 글자를 더하지 않는다');
+    });
+
     testWidgets('줄 아이콘은 마우스를 올렸을 때만. 세션이 없으면 그 자리에 "세션 없음"', (tester) async {
       await pumpWithGit(tester, sessions: [session('obsa1111')]);
       await open(tester, 'obsa1111');
