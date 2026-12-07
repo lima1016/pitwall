@@ -967,9 +967,7 @@ mod tests {
     fn stuck_write_does_not_block_resize_kill_or_exit() {
         let dir = tempfile::tempdir().unwrap();
         let m = Arc::new(PtyManager::default());
-        // Unix에서는 원래 writer를 바꿔 끼우면 portable-pty가 writer를 닫으며 EOF(VEOF)를 보내
-        // 대화형 셸이 resize·kill 전에 끝날 수 있다. 입력을 읽지 않고 EOF로 끝나지 않는
-        // `sleep`을 띄워 resize·kill이 살아 있는 프로세스를 상대하게 한다. Windows는 EOF를 보내지 않는다.
+        // 대화형 셸은 입력이 EOF면 끝나므로 Unix는 입력을 읽지 않는 `sleep`을 띄운다.
         let (program, args) = if cfg!(windows) {
             (interactive_shell(), vec![])
         } else {
@@ -979,7 +977,10 @@ mod tests {
         let (entered_tx, entered) = mpsc::channel();
         let (release, release_rx) = mpsc::channel::<()>();
         let pty = m.get(tag).unwrap();
-        *lock(&pty.input) = Some(start_writer(Box::new(StuckWriter {
+        // 원래 입력 큐는 끝까지 쥐고 있는다. 버리면 쓰기 스레드가 원래 writer를 닫아 입력이 끊기고
+        // (Unix는 VEOF, Windows는 ConPTY 입력 파이프가 닫혀 의사 콘솔째 끝남) 프로세스가 resize·kill
+        // 전에 끝나 CI에서 가끔 `Exited`가 났다.
+        let original = lock(&pty.input).replace(start_writer(Box::new(StuckWriter {
             entered: entered_tx,
             release: release_rx,
         })));
@@ -1011,6 +1012,7 @@ mod tests {
             .expect("종료 처리가 막힌 쓰기를 기다렸다");
         assert!(matches!(m.write(tag, b"x"), Err(PtyError::Exited)));
         drop(release);
+        drop(original);
     }
 
     /// attach(그리고 다시 맞추기, 같은 함수)의 화면에는 많은 출력 뒤에도 앞서 밀려난 줄이 남아 있다.
