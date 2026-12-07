@@ -420,7 +420,6 @@ class BoardHead extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.pal;
     final list = controller.board.filtered(controller.filter);
-    final waiting = splitByStatus(list)[StatusGroup.waiting]!.length;
     final action = list.isEmpty ? null : _clearFinished(context, controller, list);
     final view = Segmented<bool>(
       keyPrefix: 'board-view',
@@ -447,15 +446,6 @@ class BoardHead extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: F.title(size: 14, weight: 650, color: p.fg),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Flexible(
-                  child: Text(
-                    L.boardSummary(list.length, waiting),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: F.text(size: 12, color: p.muted),
                   ),
                 ),
               ],

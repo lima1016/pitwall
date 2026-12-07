@@ -887,7 +887,6 @@ abstract class Strings {
   // 사이드바
   // 보드
   String get boardAllTitle;
-  String boardSummary(int sessions, int waiting);
   String get groupWorking;
   String get groupReady;
   String get groupDone;

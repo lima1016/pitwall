@@ -1572,8 +1572,6 @@ class KoStrings extends Strings {
   @override
   final boardAllTitle = '전체 세션';
   @override
-  String boardSummary(int sessions, int waiting) => waiting > 0 ? '세션 $sessions개 · 대기 $waiting' : '세션 $sessions개';
-  @override
   final groupWorking = '작업 중';
   @override
   final groupReady = '준비됨';

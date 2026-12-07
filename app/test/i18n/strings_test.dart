@@ -116,10 +116,4 @@ void main() {
     expect(en.elapsedFor(const Duration(hours: 2)), 'for 2h');
   });
 
-  test('M6.0 보드 요약: 대기 0이면 뒤 조각 없음. 영어는 단수·복수', () {
-    expect(ko.boardSummary(7, 2), '세션 7개 · 대기 2');
-    expect(ko.boardSummary(3, 0), '세션 3개');
-    expect(en.boardSummary(1, 0), '1 session');
-    expect(en.boardSummary(7, 2), '7 sessions · 2 waiting');
-  });
 }
