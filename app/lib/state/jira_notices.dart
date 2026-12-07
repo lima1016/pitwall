@@ -108,6 +108,22 @@ class JiraNotices extends ChangeNotifier {
     return reload(api);
   }
 
+  /// 그 Jira 계정(사이트)을 지웠다: 그 사이트의 알림·확인 상태·열기 요청을 뺀다. 서버도 같이 지운다.
+  void forgetSite(String siteId) {
+    final gone = notices.where((n) => n.siteId == siteId).toList();
+    final wasUnread = gone.where(isUnread).length;
+    notices = [
+      for (final x in notices)
+        if (x.siteId != siteId) _fix(x),
+    ];
+    unread = (unread - wasUnread).clamp(0, unread);
+    sites = [for (final s in sites) if (s.siteId != siteId) s];
+    _batch.removeWhere((n) => n.siteId == siteId);
+    _looked.removeAll(gone.map((n) => n.key));
+    if (openRequest?.siteId == siteId) openRequest = null;
+    _notify();
+  }
+
   /// 연결될 때·계정이 바뀔 때. 실패하면 조용히 그대로 둔다. 보내지 못한 읽음·숨기기를 먼저 보낸다.
   Future<void> reload(JiraApi? api) async {
     _api = api;

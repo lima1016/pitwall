@@ -306,6 +306,7 @@ void main() {
       ],
     );
     final store = MemoryEasyStore(boards: {'s1': [1], 'other': [2]}, stalled: {'s1': ['3']});
+    final removed = <String>[];
     tester.view.physicalSize = const Size(900, 1400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -313,7 +314,14 @@ void main() {
       MaterialApp(
         theme: themeFor(Palette.dark),
         home: Scaffold(
-          body: SingleChildScrollView(child: AccountsSection(api: api, jiraApi: FakeWorkspaceApi(), jiraStore: store)),
+          body: SingleChildScrollView(
+            child: AccountsSection(
+              api: api,
+              jiraApi: FakeWorkspaceApi(),
+              jiraStore: store,
+              onRemoved: removed.add,
+            ),
+          ),
         ),
       ),
     );
@@ -325,5 +333,6 @@ void main() {
     expect(api.removed, ['s1']);
     expect(store.boards, {'other': [2]});
     expect(store.stalled, isEmpty);
+    expect(removed, ['s1']);
   });
 }

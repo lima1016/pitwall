@@ -15,7 +15,14 @@ import 'dialog_kit.dart';
 import 'jira/jira_common.dart' show JiraPopupRow;
 
 class AccountsSection extends StatefulWidget {
-  const AccountsSection({super.key, required this.api, this.onChanged, this.jiraApi, this.jiraStore});
+  const AccountsSection({
+    super.key,
+    required this.api,
+    this.onChanged,
+    this.onRemoved,
+    this.jiraApi,
+    this.jiraStore,
+  });
 
   /// 서버에 연결되지 않았으면 null.
   final AccountsApi? api;
@@ -28,6 +35,9 @@ class AccountsSection extends StatefulWidget {
 
   /// 계정을 더하거나 지웠을 때 (Jira 버튼·탭을 맞춘다).
   final VoidCallback? onChanged;
+
+  /// 계정을 지웠다 (그 id). 메모리에 든 그 사이트 값을 비운다.
+  final void Function(String id)? onRemoved;
 
   @override
   State<AccountsSection> createState() => _AccountsSectionState();
@@ -50,7 +60,10 @@ class _AccountsSectionState extends State<AccountsSection> {
             api,
             onChanged: widget.onChanged,
             // 지운 Jira 사이트의 팀 보드·멈춤 상태·저장한 보기도 지운다.
-            onRemoved: (id) => widget.jiraStore?.forgetJiraSite(id),
+            onRemoved: (id) {
+              widget.jiraStore?.forgetJiraSite(id);
+              widget.onRemoved?.call(id);
+            },
           )..load());
   }
 
