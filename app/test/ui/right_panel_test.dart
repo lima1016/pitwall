@@ -887,6 +887,22 @@ void main() {
         expect(find.textContaining('has uncommitted changes'), findsOneWidget);
       });
 
+      testWidgets('[모두 정리]: 그사이 잠긴 worktree(409 locked)는 git 출력 없이 짧은 문구로', (tester) async {
+        final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+        c.onCleanable = (_) async => ['C:/git/app-api'];
+        c.onRemove = (_) => Future.error(const ApiException(409, 'locked', {'error': 'locked'}));
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await tester.tap(find.byKey(const ValueKey('right-panel-refresh')));
+        await settle(tester);
+
+        await tester.tap(all);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pumpAndSettle();
+        expect(find.text(ko.rpCleanedSome(0, 1, ko.worktreeLocked)), findsOneWidget);
+      });
+
       testWidgets('[모두 정리]: 그사이 이미 지워진 worktree(400 not a worktree)는 실패로 세지 않는다', (tester) async {
         final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
         c.onCleanable = (_) async => ['C:/git/app-api', 'C:/git/app-login'];

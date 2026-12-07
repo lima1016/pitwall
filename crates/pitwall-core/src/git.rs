@@ -172,6 +172,9 @@ pub struct Worktree {
     pub branch: Option<String>,
     pub detached: bool,
     pub bare: bool,
+    /// `git worktree lock`으로 잠겼다(이유 있음·없음). 잠근 쪽(예: Claude Code 하위 에이전트) 것이라 정리하지 않는다.
+    #[serde(skip)]
+    pub locked: bool,
 }
 
 fn parse_worktrees(porcelain: &str) -> Vec<Worktree> {
@@ -184,6 +187,7 @@ fn parse_worktrees(porcelain: &str) -> Vec<Worktree> {
                 branch: None,
                 detached: false,
                 bare: false,
+                locked: false,
             });
             continue;
         }
@@ -196,6 +200,8 @@ fn parse_worktrees(porcelain: &str) -> Vec<Worktree> {
             w.detached = true;
         } else if line == "bare" {
             w.bare = true;
+        } else if line == "locked" || line.starts_with("locked ") {
+            w.locked = true;
         }
     }
     out
@@ -679,6 +685,9 @@ pub enum WorktreeOpError {
     /// 되살릴 로컬 브랜치가 없다.
     #[error("no such local branch")]
     NoSuchBranch,
+    /// `git worktree lock`으로 잠겼다. 풀거나 강제로 지우지 않는다. 아무것도 바꾸지 않았다.
+    #[error("locked")]
+    Locked,
     /// 지금 상태로는 할 수 없다(커밋 안 된 변경, 살아 있는 세션 등). 아무것도 바꾸지 않았다.
     #[error("{0}")]
     Blocked(String),
@@ -715,6 +724,9 @@ fn target(project: &Path, path: &Path) -> Result<Target, WorktreeOpError> {
         .into_iter()
         .find(|w| crate::paths::compare_key(&w.path) == key)
         .ok_or(WorktreeOpError::NotWorktree)?;
+    if w.locked {
+        return Err(WorktreeOpError::Locked);
+    }
     match (w.bare, w.branch) {
         (false, Some(branch)) => Ok(Target {
             main,
@@ -868,6 +880,8 @@ pub fn cleanable_worktrees(
 pub enum Blocked {
     /// 끝나지 않은 세션이 그 안에서 돈다.
     Session,
+    /// `git worktree lock`으로 잠겼다(다른 도구 것).
+    Locked,
     /// 기준 브랜치 자체(`main`·`develop` 등).
     Base,
     /// 브랜치 없음(detached HEAD).
@@ -938,6 +952,8 @@ fn cleanable_in(project: &Path, live: impl Fn(&Path) -> bool) -> Result<Cleanabl
         // 싼 검사부터: `status`와 링크 훑기는 합쳐진 것에만 한다.
         let reason = if live(&w.path) {
             Some(Blocked::Session)
+        } else if w.locked {
+            Some(Blocked::Locked)
         } else {
             match w.branch.as_deref() {
                 None => Some(Blocked::Detached),
@@ -1122,10 +1138,17 @@ pub fn remove_worktree(
     if !ignored_ok && !dirt.ignored.is_empty() {
         return Err(WorktreeOpError::Ignored(dirt.ignored));
     }
-    git_checked(
+    // 확인한 뒤에 잠겼으면 git이 거절한다: 같은 오류로 돌려준다.
+    if let Err(GitError(why)) = git_checked(
         &t.main,
         &["worktree".as_ref(), "remove".as_ref(), t.path.as_os_str()],
-    )?;
+    ) {
+        return Err(if why.contains("locked working tree") {
+            WorktreeOpError::Locked
+        } else {
+            WorktreeOpError::Git(GitError(why))
+        });
+    }
     let source = format!("refs/heads/{}", t.branch);
     let merged = merged_into_base(&t.main, &t.branch, &merge_targets(&t.main));
     // 합쳐진 브랜치를 못 지웠으면 "안 합쳐서 남김"과 섞지 않고 오류로 알린다. worktree는 이미 지워졌다.
@@ -1548,6 +1571,7 @@ pub(crate) mod tests {
         );
         assert!(!w[1].detached);
         assert!(w[2].detached && w[2].branch.is_none());
+        assert!(w[2].locked && !w[1].locked);
         assert_eq!(w[3].head, None, "커밋 없는 브랜치");
         assert_eq!(w[3].branch.as_deref(), Some("fresh"));
     }
@@ -1759,6 +1783,57 @@ pub(crate) mod tests {
         ));
         assert!(wt.join("scratch.txt").exists());
         assert!(branch_exists(&repo, "feat"));
+    }
+
+    /// 잠긴 worktree(`git worktree lock`, 이유 있음·없음)는 다른 쪽 것이다: 정리 대상이 아니고 지우지도 않는다.
+    #[test]
+    fn locked_worktree_is_not_cleaned() {
+        let out = "worktree /r/app\nHEAD 1111111111111111111111111111111111111111\nbranch refs/heads/main\n\n\
+                   worktree /r/a\nHEAD 1111111111111111111111111111111111111111\nbranch refs/heads/a\nlocked\n\n\
+                   worktree /r/b\nHEAD 1111111111111111111111111111111111111111\nbranch refs/heads/b\nlocked claude agent agent-1 (pid 42)\n";
+        let w = parse_worktrees(out);
+        assert_eq!(
+            w.iter().map(|w| w.locked).collect::<Vec<_>>(),
+            [false, true, true]
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repo_with_identity(dir.path());
+        let free = dir.path().join("app-free");
+        let held = dir.path().join("app-held");
+        add_worktree(&repo, &free, "free").unwrap();
+        add_worktree(&repo, &held, "held").unwrap();
+        for (wt, b) in [(&free, "free"), (&held, "held")] {
+            commit_file(wt, &format!("{b}.txt"), b);
+            run(&repo, &["merge", "-q", "--no-ff", "--no-edit", b]);
+        }
+        run(
+            &repo,
+            &[
+                "worktree",
+                "lock",
+                "--reason",
+                "claude agent agent-1 (pid 42)",
+                held.to_str().unwrap(),
+            ],
+        );
+
+        let report = cleanable_worktrees(&repo, |_| false).unwrap();
+        let key = |p: &Path| crate::paths::compare_key(p);
+        assert_eq!(
+            report.paths.iter().map(|p| key(p)).collect::<Vec<_>>(),
+            [key(&free)]
+        );
+        assert_eq!(report.blocked.len(), 1);
+        assert_eq!(key(&report.blocked[0].path), key(&held));
+        assert_eq!(report.blocked[0].reason, Blocked::Locked);
+
+        assert_eq!(
+            remove_worktree(&repo, &held, false, false).unwrap_err(),
+            WorktreeOpError::Locked
+        );
+        assert!(held.is_dir());
+        assert!(branch_exists(&repo, "held"));
     }
 
     /// 폴더가 이미 사라진 worktree도 목록에서 지울 수 있다. 잃을 변경이 없으니 막지 않는다.

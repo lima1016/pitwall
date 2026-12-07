@@ -49,6 +49,9 @@ class ApiException implements Exception {
 bool isWorktreeGone(Object e) =>
     e is ApiException && e.statusCode == 400 && e.serverMessage == 'not a worktree of this project';
 
+/// worktree 정리 응답이 "잠긴 worktree"(409 `locked`): 다른 도구(예: Claude Code 하위 에이전트) 것이다.
+bool isWorktreeLocked(Object e) => e is ApiException && e.statusCode == 409 && e.serverMessage == 'locked';
+
 /// worktree 정리 응답이 "git이 무시하는 파일 있음"(409 `ignored`)이면 그 경로들, 아니면 null.
 List<String>? ignoredFiles(Object e) {
   if (e is! ApiException || e.statusCode != 409) return null;

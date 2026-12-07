@@ -292,6 +292,7 @@ class EnStrings extends Strings {
   @override
   String rpBlocked(CleanBlock why) => switch (why) {
     CleanBlock.session => 'Session running',
+    CleanBlock.locked => 'Locked',
     CleanBlock.base => 'Base branch',
     CleanBlock.detached => 'No branch',
     CleanBlock.notMerged => 'Unmerged commits',
@@ -326,6 +327,8 @@ class EnStrings extends Strings {
   final cleanupOfferDone = 'Worktree cleaned up.';
   @override
   String cleanupOfferFailed(String m) => 'Could not clean up: $m';
+  @override
+  final worktreeLocked = 'Locked worktree';
   @override
   String rpCleanedSome(int done, int failed, String firstError) =>
       'Cleaned up $done; could not clean up $failed: $firstError';
