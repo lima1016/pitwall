@@ -941,21 +941,28 @@ mod tests {
         assert!(!bad.uses_session_hooks());
     }
 
-    /// `cargo test`가 함께 빌드하는 `examples/argv_echo.rs` (받은 인자를 16진수로 찍는다).
+    /// `examples/argv_echo.rs`(받은 인자를 16진수로 찍는다)의 exe. 위치는 cargo 버전마다 달라서
+    /// cargo에 빌드를 맡기고 경로를 받는다(이미 빌드돼 있으면 바로 끝난다).
     #[cfg(windows)]
     fn argv_echo_exe() -> PathBuf {
-        let exe = std::env::current_exe().unwrap();
-        let path = exe
-            .parent()
-            .and_then(Path::parent)
-            .unwrap()
-            .join("examples")
-            .join("argv_echo.exe");
+        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+        let out = crate::process::command(cargo)
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .args(["build", "-q", "--example", "argv_echo"])
+            .arg("--message-format=json")
+            .output()
+            .unwrap();
         assert!(
-            path.is_file(),
-            "examples가 빌드되지 않았다(`--lib` 없이 `cargo test` 또는 `cargo build --example argv_echo`): {path:?}"
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
         );
-        path
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+            .filter(|m| m["target"]["name"] == "argv_echo")
+            .find_map(|m| m["executable"].as_str().map(PathBuf::from))
+            .expect("argv_echo exe")
     }
 
     /// 화면 출력에서 argv_echo가 찍은 인자들을 되살린다. `ARGS-END`가 나올 때까지 기다린다.
