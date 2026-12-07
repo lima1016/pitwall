@@ -542,6 +542,7 @@ impl Board {
                 request_id: Some(pending),
                 tool_name,
                 summary,
+                ..
             }) = &inner.sessions.get(&id)?.pending
             && *pending == request_id
         {
@@ -2335,6 +2336,7 @@ mod tests {
                 request_id: Some(wait.request_id()),
                 tool_name: "Bash".into(),
                 summary: "Bash: rm -rf build".into(),
+                agent_id: None,
             })
         );
         assert_eq!(
@@ -2427,6 +2429,27 @@ mod tests {
             b.respond("s1", id, Decision::Allow, Utc::now()),
             Err(RespondError::NotFound)
         );
+    }
+
+    /// 같은 세션의 다른(하위) 에이전트 도구 이벤트는 대기 중인 권한 요청을 정리하지 않는다.
+    #[tokio::test]
+    async fn other_agent_tool_hooks_keep_waiter() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = arc_board(dir.path());
+        let wait = ask(&b, "s1", dir.path());
+        let id = wait.request_id();
+        let mut rx = b.subscribe();
+        let mut sub = payload("s1", dir.path());
+        sub.agent_id = Some("agent-b".into());
+        sub.tool_name = Some("Read".into());
+        b.handle_hook(HookKind::PreToolUse, &sub, Utc::now());
+        b.handle_hook(HookKind::PostToolUse, &sub, Utc::now());
+        let s = session(&b, "s1");
+        assert_eq!(s.status, Status::NeedsPermission);
+        assert_eq!(state::pending_request_id(&s), Some(id));
+        assert!(resolutions(&drain(&mut rx)).is_empty());
+        assert_eq!(b.respond("s1", id, Decision::Allow, Utc::now()), Ok(()));
+        assert_eq!(wait.wait(LONG).await, Some(Decision::Allow));
     }
 
     /// 터미널에서 먼저 답한 경우: 이후 hook이 대기를 정리하고 기다리던 쪽은 결정 없이 끝난다.

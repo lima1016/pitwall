@@ -319,6 +319,8 @@ fn collect(
                 let watching = st.projects.get(id).is_some_and(|w| w.claude);
                 if matches!(event.kind, EventKind::Create(_)) || !watching {
                     st.watch_claude_dir(id);
+                    drop(st);
+                    added |= scan_new_dir(&roots[i], path, pending);
                 }
             }
             Some((i, Hit::File(rel))) if !is_folder(&event.kind, path) => {
@@ -330,8 +332,49 @@ fn collect(
             {
                 // `.claude/` 바로 아래에 새 폴더가 생겼다: 재귀 감시를 다시 붙인다(`worktrees`는 빼고).
                 lock(state).watch_claude_dir(&roots[i].id);
+                added |= scan_new_dir(&roots[i], path, pending);
             }
             _ => {}
+        }
+    }
+    added
+}
+
+/// 새 폴더를 한 번 훑을 때 볼 항목 상한. 넘으면 그만 본다.
+const SCAN_MAX: usize = 1000;
+
+/// 감시를 새로 붙인 폴더를 한 번 훑어 메모리 파일을 `pending`에 넣는다. 감시가 붙기 전에
+/// 쓴 파일은 이벤트가 오지 않기 때문이다. 링크와 `worktrees`는 따라가지 않는다. 하나라도 넣었으면 true.
+fn scan_new_dir(root: &Root, dir: &Path, pending: &mut BTreeSet<(ProjectId, String)>) -> bool {
+    let mut added = false;
+    let mut stack = vec![dir.to_path_buf()];
+    let mut seen = 0;
+    while let Some(d) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            seen += 1;
+            if seen > SCAN_MAX {
+                return added;
+            }
+            let path = entry.path();
+            let Some(rel) = crate::paths::relative_to_lexical(&path, &root.root) else {
+                continue;
+            };
+            let Ok(ft) = entry.file_type() else { continue };
+            if ft.is_dir() {
+                let worktrees = rel
+                    .split('/')
+                    .nth(1)
+                    .is_some_and(|n| eq_name(n, WORKTREES_DIR));
+                if !worktrees {
+                    stack.push(path);
+                }
+            } else if ft.is_file() && check_rel_path(&rel).is_ok() {
+                pending.insert((root.id.clone(), rel));
+                added = true;
+            }
         }
     }
     added
@@ -620,6 +663,44 @@ mod tests {
         settle();
         fs::write(root.join(".claude").join("rules").join("a.md"), "x").unwrap();
         wait_for(&mut rx, &p.id, ".claude/rules/a.md");
+    }
+
+    /// 새 폴더를 만들자마자 쓴 파일도 놓치지 않는다(감시가 붙기 전에 쓴 파일).
+    #[test]
+    fn file_written_right_after_new_folder_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("app");
+        fs::create_dir_all(root.join(".claude")).unwrap();
+        let p = project(&root);
+        let bus = EventBus::default();
+        let mut rx = bus.subscribe();
+        let w = MemoryWatcher::new(bus).unwrap();
+        w.sync(std::slice::from_ref(&p));
+        settle();
+
+        let rules = root.join(".claude").join("rules");
+        fs::create_dir(&rules).unwrap();
+        fs::write(rules.join("a.md"), "x").unwrap();
+        wait_for(&mut rx, &p.id, ".claude/rules/a.md");
+    }
+
+    /// `.claude`와 그 아래 폴더를 한꺼번에 만들고 바로 쓴 파일도 알린다.
+    #[test]
+    fn file_written_right_after_new_claude_dir_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("app");
+        fs::create_dir_all(&root).unwrap();
+        let p = project(&root);
+        let bus = EventBus::default();
+        let mut rx = bus.subscribe();
+        let w = MemoryWatcher::new(bus).unwrap();
+        w.sync(std::slice::from_ref(&p));
+        settle();
+
+        let agents = root.join(".claude").join("agents");
+        fs::create_dir_all(&agents).unwrap();
+        fs::write(agents.join("a.md"), "x").unwrap();
+        wait_for(&mut rx, &p.id, ".claude/agents/a.md");
     }
 
     /// 대기열이 차면 버리고 넘쳤다고 표시한다. 감시기 스레드는 막히지 않는다.

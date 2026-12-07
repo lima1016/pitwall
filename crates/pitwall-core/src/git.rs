@@ -760,8 +760,18 @@ struct Dirt {
 
 /// `git status` 한 번으로 [`Dirt`]를 본다. `matching`: 무시 규칙에 걸린 폴더는 안을 훑지 않고 폴더 한 줄로,
 /// 안이 전부 무시된 폴더는 걸린 항목으로 준다(폴더째 뭉치면 빌드 결과를 못 가린다).
+/// `--untracked-files=normal`을 같이 준다: 사용자 설정 `status.showUntrackedFiles=no`면 `matching`이 실패한다.
 fn dirt(dir: &Path) -> Result<Dirt, GitError> {
-    let out = git_readonly(dir, &["status", "--porcelain", "-z", "--ignored=matching"])?;
+    let out = git_readonly(
+        dir,
+        &[
+            "status",
+            "--porcelain",
+            "-z",
+            "--untracked-files=normal",
+            "--ignored=matching",
+        ],
+    )?;
     let mut dirt = Dirt::default();
     for entry in out.split('\0').filter(|e| !e.is_empty()) {
         let Some(path) = entry.strip_prefix("!! ") else {
@@ -2001,6 +2011,22 @@ pub(crate) mod tests {
         let d = dirt(&repo).unwrap();
         assert!(!d.changes);
         assert_eq!(d.ignored.len(), IGNORED_SHOWN);
+        std::fs::write(repo.join("new.txt"), "n").unwrap();
+        assert!(dirt(&repo).unwrap().changes);
+    }
+
+    /// 사용자가 `status.showUntrackedFiles=no`를 써도 `--ignored=matching`이 실패하지 않고,
+    /// 추적 안 하는 파일·무시된 파일을 그대로 본다.
+    #[test]
+    fn dirt_ignores_show_untracked_files_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repo_with_identity(dir.path());
+        run(&repo, &["config", "status.showUntrackedFiles", "no"]);
+        std::fs::write(repo.join(".git/info/exclude"), "*.local\n").unwrap();
+        std::fs::write(repo.join("a.local"), "x").unwrap();
+        let d = dirt(&repo).unwrap();
+        assert!(!d.changes);
+        assert_eq!(d.ignored, vec!["a.local".to_owned()]);
         std::fs::write(repo.join("new.txt"), "n").unwrap();
         assert!(dirt(&repo).unwrap().changes);
     }
