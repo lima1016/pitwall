@@ -277,6 +277,30 @@ void main() {
     expect(shell.flashes, 0);
   });
 
+  test('Jira 화면을 보고 있으면 크게 보던 세션·보드 세션이라도 알린다', () async {
+    shell.foreground = true;
+    c.jira.hasJira = true;
+    c.board.replace(projects, [s('mine1111'), s('board111')]);
+    c.openSession(c.board.byKey('mine1111')!);
+    c.setView(AppView.jira);
+    notifier.start();
+    await upsert(s('mine1111', status: Status.needsInput));
+    expect(shell.toasts.map((t) => t.key), ['mine1111'], reason: 'Jira 화면에서는 세션이 화면에 없다');
+    c.closeSession();
+    await upsert(s('board111', status: Status.needsInput));
+    expect(shell.toasts.map((t) => t.key), ['mine1111', 'board111']);
+  });
+
+  test('Jira 계정이 없으면 Jira 화면 대신 보드가 보이므로 보이는 세션은 알리지 않는다', () async {
+    shell.foreground = true;
+    c.board.replace(projects, [s('mine1111')]);
+    c.openSession(c.board.byKey('mine1111')!);
+    c.setView(AppView.jira);
+    notifier.start();
+    await upsert(s('mine1111', status: Status.needsInput));
+    expect(shell.toasts, isEmpty);
+  });
+
   test('대시보드에서 알림 클릭: 보드로 돌아가 그 세션 크게 보기. 돌아가기 칩과 같은 focusKey/view를 쓴다', () async {
     c.board.replace(projects, [s('old11111'), s('claude-1', tag: 'tag-1', status: Status.needsInput)]);
     c.openSession(c.board.byKey('old11111')!);
