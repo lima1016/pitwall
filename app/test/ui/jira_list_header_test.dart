@@ -43,6 +43,31 @@ void main() {
     expect(find.text('기본'), findsNothing);
   });
 
+  testWidgets('내 목록: 필터 창 상태는 할 일·진행 중 체크, 완료를 체크하면 완료도 받고 모두 지우기는 처음으로', (tester) async {
+    final (api, _) = await pumpJira(tester);
+    expect(api.searches.last.$1, contains('statusCategory in ("To Do", "In Progress")'));
+    await openFilter(tester);
+    expect(
+      find.descendant(of: find.byKey(const ValueKey('jira-chip-status')), matching: find.text('${ko.jiraCatTodo}, ${ko.jiraCatProgress}')),
+      findsOneWidget,
+      reason: '숨은 조건 없이 필터 창에 보인다',
+    );
+    await tester.tap(find.byKey(const ValueKey('jira-chip-status')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('jira-opt-cat:done')));
+    await tester.pumpAndSettle();
+    await closePopups(tester);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(api.searches.last.$1, contains('statusCategory in ("To Do", "In Progress", "Done")'));
+    expect(find.descendant(of: find.byKey(const ValueKey('jira-filter-count')), matching: find.text('1')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('jira-clear-all')));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('jira-filter-count')), findsNothing);
+    expect(api.searches.last.$1, contains('statusCategory in ("To Do", "In Progress")'));
+    expect(api.searches.last.$1, isNot(contains('Done')));
+  });
+
   testWidgets('필터 창: 빠른 보기 칩과 조건 여섯 줄', (tester) async {
     await pumpJira(tester);
     await openFilter(tester);
@@ -70,7 +95,7 @@ void main() {
     expect(find.byKey(const ValueKey('jira-chip-status')), findsOneWidget, reason: '필터 창은 그대로');
     await tester.tap(find.byKey(const ValueKey('jira-chip-status')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('jira-opt-cat:in_progress')));
+    await tester.tap(find.byKey(const ValueKey('jira-opt-cat:done')));
     await tester.pumpAndSettle();
     await closePopups(tester);
     await tester.pump(const Duration(milliseconds: 400));
@@ -82,7 +107,7 @@ void main() {
     expect(find.byKey(const ValueKey('jira-active-row')), findsOneWidget);
     expect(find.byKey(const ValueKey('jira-active-quick-overdue')), findsOneWidget);
     expect(find.text('${ko.jiraChipProject}: PW'), findsOneWidget);
-    expect(find.text('${ko.jiraChipStatus}: ${ko.jiraCatProgress}'), findsOneWidget);
+    expect(find.text('${ko.jiraChipStatus}: ${ko.jiraCatTodo}, ${ko.jiraCatProgress}, ${ko.jiraCatDone}'), findsOneWidget);
     expect(_midY(tester, 'jira-active-row') > _midY(tester, 'jira-filter'), isTrue);
 
     await tester.tap(find.byKey(const ValueKey('jira-active-project-clear')));
@@ -110,7 +135,7 @@ void main() {
     expect(find.byKey(const ValueKey('jira-filter')), findsNothing);
     expect((_midY(tester, 'jira-jql') - _midY(tester, 'jira-refresh')).abs() < 6, isTrue, reason: '같은 줄');
     final field = tester.widget<TextField>(find.descendant(of: find.byKey(const ValueKey('jira-jql')), matching: find.byType(TextField)));
-    expect(field.controller!.text, 'assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC');
+    expect(field.controller!.text, 'assignee = currentUser() AND statusCategory in ("To Do", "In Progress") ORDER BY updated DESC');
     await tester.tap(find.byKey(const ValueKey('jira-jql-toggle')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('jira-jql')), findsNothing);

@@ -119,10 +119,23 @@ class JiraQuickChips extends StatelessWidget {
 
 /// 조건 하나 (프로젝트·상태·유형·우선순위·사람·업데이트). [value]가 null이면 꺼져 있다.
 class JiraCond {
-  const JiraCond({required this.id, required this.label, required this.value, required this.clear, required this.popup});
+  const JiraCond({
+    required this.id,
+    required this.label,
+    required this.value,
+    required this.clear,
+    required this.popup,
+    this.isDefault = false,
+  });
   final String id;
   final String label;
   final String? value;
+
+  /// 목록의 시작 값 그대로다 (내 목록의 상태 할 일·진행 중). 필터 창에는 보이고 배지·둘째 줄·저장에는 세지 않는다.
+  final bool isDefault;
+
+  /// 시작 값과 달라서 배지·둘째 줄에 센다.
+  bool get changed => value != null && !isDefault;
   final VoidCallback clear;
   final WidgetBuilder popup;
 }
@@ -149,7 +162,8 @@ List<JiraCond> jiraConditions(JiraWorkspaceController ws) {
       id: 'status',
       label: L.jiraChipStatus,
       value: statusValue.isEmpty ? null : names(statusValue),
-      clear: () => ws.setChips(ws.chips.copyWith(categories: {}, statuses: {})),
+      isDefault: c.sameStatus(ws.base.startChips),
+      clear: () => ws.setChips(ws.chips.withStatusOf(ws.base.startChips)),
       popup: (ctx) => _CheckList(
         groups: [
           (
@@ -230,9 +244,9 @@ List<JiraCond> jiraConditions(JiraWorkspaceController ws) {
   ];
 }
 
-/// [필터] 배지 수: 켠 빠른 보기 + 켠 조건.
+/// [필터] 배지 수: 켠 빠른 보기 + 시작 값과 다른 조건.
 int jiraActiveCount(JiraWorkspaceController ws) =>
-    ws.quick.length + jiraConditions(ws).where((c) => c.value != null).length;
+    ws.quick.length + jiraConditions(ws).where((c) => c.changed).length;
 
 void _openCond(BuildContext anchor, JiraCond c) => showJiraPopup<void>(anchor, builder: c.popup, width: 230);
 
@@ -291,13 +305,13 @@ class JiraFilterButton extends StatelessWidget {
   }
 }
 
-/// 저장할 때 미리 채우는 이름: 목록 이름 · 켠 빠른 보기 · 켠 조건(이름: 값).
+/// 저장할 때 미리 채우는 이름: 목록 이름 · 켠 빠른 보기 · 시작 값과 다른 조건(이름: 값).
 String jiraViewDefaultName(JiraWorkspaceController ws) => [
   jiraNavTitle(ws.nav),
   for (final q in JiraQuick.values)
     if (ws.quick.contains(q)) quickLabel(q),
   for (final c in jiraConditions(ws))
-    if (c.value case final v?) '${c.label}: $v',
+    if (c.changed) '${c.label}: ${c.value}',
 ].join(' · ');
 
 /// [필터] 창 (2026-12-04): 맨 위 저장한 필터, 빠른 보기, 조건, 맨 아래 [＋ 지금 조건 저장].
@@ -536,7 +550,7 @@ class JiraActiveChips extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final conds = jiraConditions(ws).where((c) => c.value != null).toList();
+    final conds = jiraConditions(ws).where((c) => c.changed).toList();
     final quick = [
       for (final q in JiraQuick.values)
         if (ws.quick.contains(q)) q,
@@ -571,7 +585,7 @@ class JiraActiveChips extends StatelessWidget {
             child: GestureDetector(
               key: const ValueKey('jira-clear-all'),
               onTap: () {
-                ws.setChips(JiraChips(text: ws.chips.text));
+                ws.setChips(ws.base.startChips.copyWith(text: ws.chips.text));
                 ws.setQuick(const {});
               },
               child: Padding(
