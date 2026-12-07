@@ -4,7 +4,7 @@
 //! - 요청 경로: 프로젝트 루트 기준 상대 경로, `/` 구분. [`check_rel_path`]
 //! - 실제 경로: 링크를 푼 경로도 프로젝트 안의 허용된 경로여야 한다. [`resolve`]
 
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -360,6 +360,14 @@ fn open_checked(real: &Path) -> Result<std::fs::File, MemoryError> {
     Ok(file)
 }
 
+/// 검사를 통과한 실제 파일을 [`open_checked`]로 열어 내용 해시를 낸다. 핸들은 돌려주기 전에 닫는다
+/// (열린 핸들이 있으면 Windows에서 바꿔 넣기가 막힐 수 있다).
+fn checked_hash(real: &Path) -> Result<String, MemoryError> {
+    let mut file = open_checked(real)?;
+    let current = read_text_from(&mut file)?.map_err(MemoryError::NotText)?;
+    Ok(content_hash(current.as_bytes()))
+}
+
 /// 메모리 파일을 쓴다. 새 해시를 돌려준다.
 /// - `base_hash`가 현재 내용 해시와 다르면 `Conflict`.
 /// - `base_hash`가 None이면 새 파일 만들기. 이미 있으면 `Conflict`. 부모 폴더는 만들지 않는다.
@@ -369,16 +377,18 @@ pub fn write(
     content: &str,
     base_hash: Option<&str>,
 ) -> Result<String, MemoryError> {
-    write_with(root, rel, content, base_hash, |_| {})
+    write_with(root, rel, content, base_hash, |_| {}, |_| {})
 }
 
-/// [`write`] 본체. `after_check`는 검사를 마친 뒤 파일을 열기 전에 불린다 (테스트가 그 사이에 파일을 바꿔 본다).
+/// [`write`] 본체. `after_check`는 검사를 마친 뒤 파일을 열기 전에, `before_replace`는 임시 파일을 쓴 뒤
+/// 바꿔 넣기 전 확인 바로 앞에 불린다 (테스트가 그 사이에 파일을 바꿔 본다).
 fn write_with(
     root: &Path,
     rel: &str,
     content: &str,
     base_hash: Option<&str>,
     after_check: impl FnOnce(&Path),
+    before_replace: impl FnOnce(&Path),
 ) -> Result<String, MemoryError> {
     if content.len() as u64 > MAX_FILE_BYTES {
         return Err(MemoryError::TooLarge);
@@ -387,18 +397,37 @@ fn write_with(
     let target = resolve(root, rel)?;
     after_check(&target.real);
     if target.exists {
-        // 해시 비교와 쓰기를 검사한 같은 핸들로 한다. 경로로 다시 열면 그 사이 바뀐 링크를 따라간다.
-        let mut file = open_checked(&target.real)?;
-        let current = read_text_from(&mut file)?.map_err(MemoryError::NotText)?;
-        let current_hash = content_hash(current.as_bytes());
+        // 해시 비교는 검사한 핸들로 한다. 경로로 다시 열면 그 사이 바뀐 링크를 따라간다.
+        let current_hash = checked_hash(&target.real)?;
         if base_hash != Some(current_hash.as_str()) {
             return Err(MemoryError::Conflict {
                 current_hash: Some(current_hash),
             });
         }
-        file.set_len(0)?;
-        file.seek(SeekFrom::Start(0))?;
-        file.write_all(content.as_bytes())?;
+        // 같은 폴더의 임시 파일에 쓰고 디스크에 내린 뒤 이름을 바꿔 넣는다: 쓰다 끊겨도 원래 파일이 남는다.
+        // 바꿔 넣기 바로 전에 같은 검사를 다시 해서, 그 사이 링크로 바뀌었거나 내용이 바뀌었으면 넣지 않는다.
+        // 이름 바꾸기는 그 자리의 링크를 따라가지 않고 링크 자체를 바꾼다.
+        let mut recheck: Option<MemoryError> = None;
+        let result =
+            crate::atomic_file::write_atomic_checked(&target.real, content.as_bytes(), || {
+                before_replace(&target.real);
+                match checked_hash(&target.real) {
+                    Ok(h) if h == current_hash => Ok(()),
+                    Ok(h) => {
+                        recheck = Some(MemoryError::Conflict {
+                            current_hash: Some(h),
+                        });
+                        Err(std::io::Error::other("changed"))
+                    }
+                    Err(e) => {
+                        recheck = Some(e);
+                        Err(std::io::Error::other("changed"))
+                    }
+                }
+            });
+        if let Err(e) = result {
+            return Err(recheck.unwrap_or_else(|| e.into()));
+        }
     } else {
         if base_hash.is_some() {
             return Err(MemoryError::Conflict { current_hash: None });
@@ -962,6 +991,7 @@ pub(crate) mod tests {
                 fs::remove_file(real).unwrap();
                 file_link(&outside.join("secret.md"), real).unwrap();
             },
+            |_| {},
         );
         assert_eq!(r, Err(PathError::Escapes.into()));
         assert_eq!(
@@ -988,11 +1018,136 @@ pub(crate) mod tests {
                 fs::rename(&sub, &moved).unwrap();
                 dir_link(&outside, &sub);
             },
+            |_| {},
         );
         assert_eq!(r, Err(PathError::Escapes.into()));
         assert_eq!(
             fs::read_to_string(outside.join("a.md")).unwrap(),
             "top secret"
+        );
+        assert_eq!(
+            fs::read_to_string(moved.join("a.md")).unwrap(),
+            "top secret"
+        );
+    }
+
+    /// 폴더 안 파일 이름들 (임시 파일이 남았는지 본다).
+    fn names(dir: &Path) -> Vec<String> {
+        let mut v: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    }
+
+    /// 덮어쓰기는 임시 파일을 거쳐 바꿔 넣는다: 내용은 새것이고 임시 파일이 남지 않는다.
+    #[test]
+    fn overwrite_leaves_no_temp_files() {
+        let (_d, root, _) = setup();
+        fs::write(root.join(".claude").join("a.md"), "old").unwrap();
+        let before = names(&root.join(".claude"));
+        assert_eq!(
+            write(&root, ".claude/a.md", "new", Some(&hash("old"))),
+            Ok(hash("new"))
+        );
+        assert_eq!(
+            fs::read_to_string(root.join(".claude").join("a.md")).unwrap(),
+            "new"
+        );
+        assert_eq!(names(&root.join(".claude")), before);
+    }
+
+    /// 임시 파일을 쓴 뒤 바꿔 넣기 전에 다른 프로그램이 고치면 넣지 않는다: 그 내용이 남고 임시 파일도 지운다.
+    #[test]
+    fn edit_before_replace_is_conflict_and_cleans_temp() {
+        let (_d, root, _) = setup();
+        let file = root.join(".claude").join("a.md");
+        fs::write(&file, "old").unwrap();
+        let before = names(&root.join(".claude"));
+        let r = write_with(
+            &root,
+            ".claude/a.md",
+            "mine",
+            Some(&hash("old")),
+            |_| {},
+            |real| fs::write(real, "theirs").unwrap(),
+        );
+        assert_eq!(
+            r,
+            Err(MemoryError::Conflict {
+                current_hash: Some(hash("theirs"))
+            })
+        );
+        assert_eq!(fs::read_to_string(&file).unwrap(), "theirs");
+        assert_eq!(names(&root.join(".claude")), before);
+    }
+
+    /// 바꿔 넣기 전에 파일이 밖을 가리키는 링크로 바뀌면 넣지 않고, 링크 너머도 그대로다.
+    #[test]
+    fn file_swapped_for_link_before_replace_is_refused() {
+        let (_d, root, outside) = setup();
+        let probe = root.join(".claude").join("probe.md");
+        if file_link(&outside.join("secret.md"), &probe).is_none() {
+            return;
+        }
+        fs::remove_file(&probe).unwrap();
+        let file = root.join(".claude").join("a.md");
+        fs::write(&file, "top secret").unwrap();
+        let r = write_with(
+            &root,
+            ".claude/a.md",
+            "pwned",
+            Some(&hash("top secret")),
+            |_| {},
+            |real| {
+                fs::remove_file(real).unwrap();
+                file_link(&outside.join("secret.md"), real).unwrap();
+            },
+        );
+        assert_eq!(r, Err(PathError::Escapes.into()));
+        assert_eq!(
+            fs::read_to_string(outside.join("secret.md")).unwrap(),
+            "top secret"
+        );
+        assert!(
+            fs::symlink_metadata(&file)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(names(&root.join(".claude")), vec!["a.md".to_owned()]);
+    }
+
+    /// 바꿔 넣기 전에 부모 폴더가 밖을 가리키는 링크로 바뀌어도 넣지 않는다.
+    #[test]
+    fn parent_swapped_for_dir_link_before_replace_is_refused() {
+        let (_d, root, outside) = setup();
+        let sub = root.join(".claude").join("sub");
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(sub.join("a.md"), "top secret").unwrap();
+        fs::write(outside.join("a.md"), "top secret").unwrap();
+        let moved = root.join("moved");
+        let r = write_with(
+            &root,
+            ".claude/sub/a.md",
+            "pwned",
+            Some(&hash("top secret")),
+            |_| {},
+            |_| {
+                fs::rename(&sub, &moved).unwrap();
+                dir_link(&outside, &sub);
+            },
+        );
+        assert_eq!(r, Err(PathError::Escapes.into()));
+        assert_eq!(
+            fs::read_to_string(outside.join("a.md")).unwrap(),
+            "top secret"
+        );
+        assert_eq!(
+            names(&outside),
+            vec!["a.md".to_owned(), "secret.md".to_owned()]
         );
         assert_eq!(
             fs::read_to_string(moved.join("a.md")).unwrap(),
