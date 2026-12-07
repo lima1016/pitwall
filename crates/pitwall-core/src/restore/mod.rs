@@ -130,7 +130,9 @@ impl SessionRecord {
 pub enum LoadOutcome {
     Missing,
     Loaded,
-    /// 깨진 파일. 덮어쓰지 않고 이름을 바꿔 두었다. 이름을 못 바꿨으면 None이고 쓰지 않는다.
+    /// 지금은 읽을 수 없다(다른 프로그램이 잠금 등). 파일은 그대로 두고 쓰지 않는다. [`Restore::flush`]가 다시 읽는다.
+    Unreadable,
+    /// 깨진 파일. 덮어쓰지 않고 이름을 바꿔 두었다. 이름을 못 바꿨으면 None이고, 옮길 때까지 쓰지 않는다.
     Broken {
         backup: Option<PathBuf>,
     },
@@ -147,8 +149,38 @@ struct FileOut<'a> {
 pub struct SessionStore {
     path: PathBuf,
     records: Vec<SessionRecord>,
-    /// 깨진 파일을 옮기지 못했다. 덮어쓰지 않으려고 저장하지 않는다.
-    read_only: bool,
+    /// 파일을 읽었다(없었거나 깨진 것은 옮겼다). 거짓이면 덮어쓰지 않으려고 저장하지 않는다.
+    loaded: bool,
+    /// 파일에 아직 쓰지 못한 변경이 있다.
+    dirty: bool,
+}
+
+/// 파일을 한 번 읽은 결과.
+enum ReadResult {
+    Missing,
+    Records(Vec<SessionRecord>),
+    /// 읽기 실패(잠김, 권한 등). 내용이 깨졌는지 모른다.
+    Unreadable,
+    /// 읽었지만 형식이 틀렸다.
+    Corrupt,
+}
+
+fn read_file(path: &Path) -> ReadResult {
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return ReadResult::Missing,
+        Err(_) => return ReadResult::Unreadable,
+    };
+    let Some(entries) = std::str::from_utf8(&bytes).ok().and_then(parse_entries) else {
+        return ReadResult::Corrupt;
+    };
+    // 기록 하나가 깨졌으면 그 기록만 건너뛴다.
+    ReadResult::Records(
+        entries
+            .into_iter()
+            .filter_map(|e| serde_json::from_value::<SessionRecord>(e).ok())
+            .collect(),
+    )
 }
 
 impl SessionStore {
@@ -157,32 +189,71 @@ impl SessionStore {
         let mut store = SessionStore {
             path,
             records: Vec::new(),
-            read_only: false,
+            loaded: false,
+            dirty: false,
         };
-        let text = match std::fs::read_to_string(&store.path) {
-            Ok(t) => t,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return (store, LoadOutcome::Missing),
-            Err(_) => {
-                let backup = store.back_up_broken();
-                return (store, LoadOutcome::Broken { backup });
+        let outcome = store.try_load();
+        (store, outcome)
+    }
+
+    /// 파일을 읽는다. 지금까지 모은 기록은 읽은 기록 위에 다시 넣는다(같은 tag면 지금 것).
+    /// 못 읽었거나(`Unreadable`) 깨진 파일을 못 옮겼으면(`Broken { backup: None }`) 파일은 건드리지 않고
+    /// 읽지 않은 채로 둔다.
+    fn try_load(&mut self) -> LoadOutcome {
+        let outcome = match read_file(&self.path) {
+            ReadResult::Missing => LoadOutcome::Missing,
+            ReadResult::Records(records) => {
+                let mine = std::mem::replace(&mut self.records, records);
+                self.normalize();
+                for r in mine {
+                    self.upsert(r);
+                    self.dirty = true;
+                }
+                LoadOutcome::Loaded
+            }
+            ReadResult::Unreadable => return LoadOutcome::Unreadable,
+            ReadResult::Corrupt => {
+                let Some(backup) = self.back_up_broken() else {
+                    return LoadOutcome::Broken { backup: None };
+                };
+                LoadOutcome::Broken {
+                    backup: Some(backup),
+                }
             }
         };
-        let Some(entries) = parse_entries(&text) else {
-            let backup = store.back_up_broken();
-            return (store, LoadOutcome::Broken { backup });
-        };
-        for entry in entries {
-            // 기록 하나가 깨졌으면 그 기록만 건너뛴다.
-            if let Ok(r) = serde_json::from_value::<SessionRecord>(entry) {
-                store.records.push(r);
+        self.loaded = true;
+        outcome
+    }
+
+    /// 못 읽었던 파일을 다시 읽고, 못 쓴 변경을 다시 쓴다. 썼으면 true. 할 일이 없으면 파일을 건드리지 않는다.
+    pub fn flush(&mut self) -> io::Result<bool> {
+        if !self.loaded {
+            match self.try_load() {
+                LoadOutcome::Unreadable => {
+                    return Err(io::Error::other("sessions.json cannot be read now"));
+                }
+                LoadOutcome::Broken { backup: None } => {
+                    return Err(io::Error::other(
+                        "sessions.json is broken and cannot be moved aside",
+                    ));
+                }
+                _ => {}
             }
         }
-        store.normalize();
-        (store, LoadOutcome::Loaded)
+        if !self.dirty {
+            return Ok(false);
+        }
+        self.save()?;
+        Ok(true)
+    }
+
+    /// 파일을 읽었는가(못 읽었으면 쓰지 않는다).
+    pub fn is_loaded(&self) -> bool {
+        self.loaded
     }
 
     /// 깨진 파일을 `sessions.broken-<UTC 시각>.json`으로 옮긴다. 이런 백업은 최근 3개만 남긴다.
-    fn back_up_broken(&mut self) -> Option<PathBuf> {
+    fn back_up_broken(&self) -> Option<PathBuf> {
         let stamp = Utc::now().format("%Y%m%dT%H%M%S%.3fZ");
         let dir = self
             .path
@@ -200,10 +271,7 @@ impl SessionStore {
                 prune_broken(&dir);
                 Some(backup)
             }
-            Err(_) => {
-                self.read_only = true;
-                None
-            }
+            Err(_) => None,
         }
     }
 
@@ -274,8 +342,10 @@ impl SessionStore {
     }
 
     /// 같은 폴더의 임시 파일에 쓰고 이름을 바꿔 끼운다(원자적). 폴더가 없으면 만든다.
-    pub fn save(&self) -> io::Result<()> {
-        if self.read_only {
+    /// 파일을 아직 못 읽었으면 쓰지 않고 남겨 둔다. 실패해도 남겨 두고 [`SessionStore::flush`]가 다시 쓴다.
+    pub fn save(&mut self) -> io::Result<()> {
+        self.dirty = true;
+        if !self.loaded {
             return Ok(());
         }
         let body = serde_json::to_vec_pretty(&FileOut {
@@ -283,7 +353,9 @@ impl SessionStore {
             sessions: &self.records,
         })
         .map_err(io::Error::other)?;
-        crate::atomic_file::write_atomic(&self.path, &body)
+        crate::atomic_file::write_atomic(&self.path, &body)?;
+        self.dirty = false;
+        Ok(())
     }
 }
 
@@ -363,7 +435,7 @@ impl Restore {
         let candidates = store
             .records()
             .iter()
-            .filter(|r| r.session_id.is_some() && r.prompted && !ended_by_user(&r.last_status))
+            .filter(|r| is_candidate(r))
             .cloned()
             .collect();
         let restore = Restore {
@@ -396,7 +468,29 @@ impl Restore {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// 보드 세션 하나를 기록에 반영한다. owned만. 파일을 썼으면 true. 블로킹.
+    /// 시작 때 못 읽은 파일을 다시 읽고(읽으면 그 기록도 목록 후보가 된다), 못 쓴 변경을 다시 쓴다.
+    /// 썼으면 true. 할 일이 없으면 파일을 건드리지 않는다. 서버가 주기적으로 부른다. 블로킹.
+    pub fn flush(&self) -> io::Result<bool> {
+        let mut inner = self.lock();
+        if inner.store.is_loaded() {
+            return inner.store.flush();
+        }
+        let mine: HashSet<Uuid> = inner.store.records().iter().map(|r| r.tag).collect();
+        let result = inner.store.flush();
+        if inner.store.is_loaded() {
+            let from_file: Vec<SessionRecord> = inner
+                .store
+                .records()
+                .iter()
+                .filter(|r| !mine.contains(&r.tag) && is_candidate(r))
+                .cloned()
+                .collect();
+            inner.candidates.extend(from_file);
+        }
+        result
+    }
+
+    /// 보드 세션 하나를 기록에 반영한다. owned만. 파일에 쓸 변화였으면 true. 블로킹.
     pub fn observe(&self, session: &Session, board: &Board) -> io::Result<bool> {
         let Some(tag) = session.origin.tag() else {
             return Ok(false);
@@ -878,6 +972,11 @@ fn record_of(
 
 /// 사용자가 끝낸 세션의 마지막 상태: pitwall UI로 중지(`stopped`) 또는 Claude 정상 종료(`ended`).
 /// 끝난 작업이라 [이어서 하기]에 넣지 않는다 (2026-12-02 사용자 결정).
+/// 서버가 켜질 때(또는 늦게 읽은) 파일 기록 중 [이어서 하기] 후보.
+fn is_candidate(r: &SessionRecord) -> bool {
+    r.session_id.is_some() && r.prompted && !ended_by_user(&r.last_status)
+}
+
 fn ended_by_user(last_status: &str) -> bool {
     last_status == status_name(Status::Stopped) || last_status == status_name(Status::Ended)
 }
