@@ -260,7 +260,8 @@ jobs:
             dist\pitwall-windows-x64.zip.sig
 
   macos:
-    needs: [windows]
+    # server의 "tag is on main" 확인을 거친 태그만 올린다. windows가 릴리스를 만든 뒤에 더한다.
+    needs: [server, windows]
     if: github.ref != 'refs/heads/main'
     runs-on: macos-latest
     steps:
