@@ -29,21 +29,27 @@ $tmp   = Join-Path ([IO.Path]::GetTempPath()) ("pitwall-install-" + [Guid]::NewG
 $staged = "$dest.new"
 $old    = "$dest.old"
 $tagName = $null
-# Folders this script may replace or delete: missing, empty, or a pitwall install.
-# PITWALL_INSTALL_DIR could point at an existing folder of the user's (e.g. Documents);
-# that folder (and its .new/.old siblings) must never be renamed away or deleted.
+# Top-level names a release puts in the install folder (plus uninstall.ps1 written below).
+# Same list as crates/pitwall-cli/src/uninstall.rs and .github/workflows/release.yml (DESIGN.md M6.10).
+$releaseNames = @('pitwall.exe', 'pitwall_app.exe', 'pitwall-hook.exe', 'flutter_windows.dll', 'msvcp140.dll',
+    'vcruntime140.dll', 'vcruntime140_1.dll', 'LICENSE', 'uninstall.ps1', 'data')
+# Folders this script may replace or delete: missing, empty, or a pitwall install holding nothing else.
+# PITWALL_INSTALL_DIR could point at an existing folder of the user's (e.g. Documents, or Downloads with
+# the zip unpacked into it); that folder (and its .new/.old siblings) must never be renamed away or deleted.
 function Test-PitwallFolder($path) {
     if (-not (Test-Path -LiteralPath $path)) { return $true }
     if (-not (Test-Path -LiteralPath $path -PathType Container)) { return $false }
-    if (-not (Get-ChildItem -LiteralPath $path -Force | Select-Object -First 1)) { return $true }
+    $items = @(Get-ChildItem -LiteralPath $path -Force)
+    if ($items.Count -eq 0) { return $true }
     foreach ($marker in 'pitwall.exe', 'pitwall_app.exe') {
-        if (Test-Path -LiteralPath (Join-Path $path $marker) -PathType Leaf) { return $true }
+        if (-not (Test-Path -LiteralPath (Join-Path $path $marker) -PathType Leaf)) { return $false }
     }
-    return $false
+    foreach ($i in $items) { if ($releaseNames -notcontains $i.Name) { return $false } }
+    return $true
 }
 foreach ($d in $dest, $staged, $old) {
     if (-not (Test-PitwallFolder $d)) {
-        throw "$d already exists and is not a pitwall install; refusing to replace it. Set PITWALL_INSTALL_DIR to an empty or new folder."
+        throw "$d already exists and is not a pitwall install (or holds other files); refusing to replace it. Set PITWALL_INSTALL_DIR to an empty or new folder."
     }
 }
 New-Item -ItemType Directory -Force $tmp | Out-Null
@@ -159,10 +165,15 @@ foreach ($l in @(
     Remove-Item $l -Force -ErrorAction SilentlyContinue
 }
 Remove-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\pitwall' -Recurse -Force -ErrorAction SilentlyContinue
-# This script lives inside $dest, so delete the folder after it exits.
-# Only if it really is the pitwall install folder: never delete a folder without pitwall's exes.
-if ((Test-Path -LiteralPath (Join-Path $dest 'pitwall.exe')) -or (Test-Path -LiteralPath (Join-Path $dest 'pitwall_app.exe'))) {
-    Start-Process -WindowStyle Hidden cmd.exe -ArgumentList '/c', "ping -n 3 127.0.0.1 >nul & rmdir /s /q `"$dest`""
+# This script lives inside $dest, so delete pitwall's files after it exits. Only in a pitwall install
+# folder, and only the names a release puts there: other files stay, the folder goes only if then empty.
+if ((Test-Path -LiteralPath (Join-Path $dest 'pitwall.exe')) -and (Test-Path -LiteralPath (Join-Path $dest 'pitwall_app.exe'))) {
+    $files = 'pitwall.exe', 'pitwall_app.exe', 'pitwall-hook.exe', 'flutter_windows.dll', 'msvcp140.dll',
+        'vcruntime140.dll', 'vcruntime140_1.dll', 'LICENSE', 'uninstall.ps1'
+    # The folder goes through an environment variable so cmd does not expand a % in the path.
+    $env:PITWALL_DEST = $dest
+    $del = ($files | ForEach-Object { "del /f /q `"%PITWALL_DEST%\$_`" 2>nul" }) -join ' & '
+    Start-Process -WindowStyle Hidden cmd.exe -ArgumentList '/d', '/v:off', '/c', "ping -n 3 127.0.0.1 >nul & $del & rmdir /s /q `"%PITWALL_DEST%\data`" 2>nul & rmdir `"%PITWALL_DEST%`" 2>nul"
     Write-Host "pitwall: removed. Your settings are kept in $env:USERPROFILE\.pitwall"
 } else {
     Write-Host "pitwall: $dest does not look like a pitwall install; leaving the folder in place"

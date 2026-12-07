@@ -22,6 +22,25 @@ pub const RETRIES: u32 = 20;
 /// 앱이 있어야 하는 파일. 둘 다 없으면 pitwall 설치 폴더가 아니라고 보고 지우지 않는다.
 pub const REQUIRED: [&str; 2] = ["pitwall.exe", "pitwall_app.exe"];
 
+/// 릴리스 zip이 설치 폴더 맨 위에 넣는 파일(+ install.ps1이 쓰는 `uninstall.ps1`). 제거는 이 이름과
+/// [`RELEASE_DIR`]만 지운다: zip에 맨 위 폴더가 없어 다운로드 폴더 같은 곳에 풀었을 수 있다.
+/// 바꾸면 install.ps1·release.yml 목록도 같이 바꾼다.
+pub const RELEASE_FILES: [&str; 9] = [
+    "pitwall.exe",
+    "pitwall_app.exe",
+    "pitwall-hook.exe",
+    "flutter_windows.dll",
+    "msvcp140.dll",
+    "vcruntime140.dll",
+    "vcruntime140_1.dll",
+    "LICENSE",
+    "uninstall.ps1",
+];
+/// 통째로 pitwall 것인 폴더(Flutter `data`).
+pub const RELEASE_DIR: &str = "data";
+/// 제거 전에 끄는 실행 파일. 설치 폴더 아래 다른 프로그램은 건드리지 않는다.
+const OWN_EXES: [&str; 3] = ["pitwall.exe", "pitwall_app.exe", "pitwall-hook.exe"];
+
 /// 제거 등록 키 (`HKCU\` 아래).
 #[cfg_attr(not(windows), allow(dead_code))]
 pub const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\pitwall";
@@ -338,7 +357,11 @@ pub fn uninstall(target: &Path, ops: &mut impl Ops, report: &dyn Report) -> u32 
 
     // 1. pitwall 끄기.
     lane(report, STEP_CLOSE, LaneState::Run, "");
-    let running = ops.running(target);
+    let running: Vec<Holder> = ops
+        .running(target)
+        .into_iter()
+        .filter(|h| OWN_EXES.iter().any(|e| h.name.eq_ignore_ascii_case(e)))
+        .collect();
     for p in &running {
         ops.kill(p.pid);
     }
@@ -375,8 +398,8 @@ pub fn uninstall(target: &Path, ops: &mut impl Ops, report: &dyn Report) -> u32 
     log.line(&format!("shortcuts removed={links} registration={reg}"));
     lane(report, STEP_LINKS, LaneState::Done, "");
 
-    // 4. 설치 폴더: 파일을 하나씩 지우며 막대를 채운다. 남은 파일은 다시 해 본다.
-    let files = list_files(target);
+    // 4. 설치 폴더: 릴리스 파일을 하나씩 지우며 막대를 채운다. 남은 파일은 다시 해 본다.
+    let files = release_files(target);
     let total = files.len() as u32;
     let mut left: Vec<PathBuf> = Vec::new();
     for (i, f) in files.iter().enumerate() {
@@ -405,7 +428,9 @@ pub fn uninstall(target: &Path, ops: &mut impl Ops, report: &dyn Report) -> u32 
         ops.sleep(RETRY_EVERY);
         left.retain(|f| ops.remove_file(f).is_err());
     }
-    remove_empty_dirs(target);
+    remove_empty_dirs(&target.join(RELEASE_DIR));
+    // 남의 파일이 남았으면 실패하고 폴더는 남는다.
+    let _ = fs::remove_dir(target);
     if let Some(home) = ops.pitwall_home() {
         let removed = clean_home(&home, hooks_gone, ops);
         log.line(&format!("home removed={removed}"));
@@ -486,6 +511,21 @@ fn is_hook_leftover(name: &str) -> bool {
         .strip_suffix(".new")
         .or_else(|| rest.strip_suffix(".old"));
     stamp.is_some_and(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit() || c == b'.'))
+}
+
+/// 설치 폴더에서 지울 파일: 있는 [`RELEASE_FILES`]와 [`RELEASE_DIR`] 아래 전부. 링크는 링크 자체만.
+fn release_files(target: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = RELEASE_FILES
+        .iter()
+        .map(|f| target.join(f))
+        .filter(|p| fs::symlink_metadata(p).is_ok_and(|m| !m.is_dir()))
+        .collect();
+    let data = target.join(RELEASE_DIR);
+    if fs::symlink_metadata(&data).is_ok_and(|m| m.is_dir()) {
+        out.extend(list_files(&data));
+    }
+    out.sort();
+    out
 }
 
 /// `dir` 아래 파일 전부(깊은 것부터 순서는 상관없다). 링크는 따라가지 않고 링크 자체를 지운다.
@@ -675,6 +715,60 @@ mod tests {
             state: LaneState::Done,
             meta: "5/5".into()
         }));
+    }
+
+    /// zip을 다운로드 폴더에 풀었거나 `PITWALL_INSTALL_DIR`이 넓은 폴더면 남의 파일이 섞여 있다.
+    /// 릴리스 이름만 지우고, 남의 파일·폴더(빈 폴더 포함)와 설치 폴더는 남긴다.
+    #[test]
+    fn removes_only_release_files_and_keeps_user_files() {
+        let (_tmp, dest) = install();
+        let ours = [
+            dest.join("pitwall-hook.exe"),
+            dest.join("flutter_windows.dll"),
+            dest.join("msvcp140.dll"),
+            dest.join("vcruntime140.dll"),
+            dest.join("vcruntime140_1.dll"),
+            dest.join("LICENSE"),
+            dest.join("uninstall.ps1"),
+        ];
+        let theirs = [
+            dest.join("report.docx"),
+            dest.join("other.dll"),
+            dest.join("photos").join("a.jpg"),
+            dest.join("data-backup").join("b.txt"),
+        ];
+        for f in ours.iter().chain(&theirs) {
+            fs::create_dir_all(f.parent().unwrap()).unwrap();
+            fs::write(f, "x").unwrap();
+        }
+        let empty = dest.join("empty");
+        fs::create_dir_all(&empty).unwrap();
+        let mut ops = FakeOps::new();
+        ops.running = vec![
+            Holder {
+                name: "pitwall_app.exe".into(),
+                pid: 41,
+            },
+            Holder {
+                name: "PITWALL.EXE".into(),
+                pid: 42,
+            },
+            Holder {
+                name: "tool.exe".into(),
+                pid: 7,
+            },
+        ];
+        assert_eq!(uninstall(&dest, &mut ops, &Rec::default()), 0);
+        for f in ours.iter().chain(REQUIRED.map(|f| dest.join(f)).iter()) {
+            assert!(!f.exists(), "{}", f.display());
+        }
+        assert!(!dest.join("data").exists());
+        for f in &theirs {
+            assert!(f.exists(), "{}", f.display());
+        }
+        assert!(empty.is_dir(), "남의 빈 폴더도 남긴다");
+        assert!(dest.is_dir(), "남은 것이 있으면 폴더도 남긴다");
+        assert_eq!(ops.killed, vec![41, 42], "pitwall exe만 끈다");
     }
 
     #[test]
