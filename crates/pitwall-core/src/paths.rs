@@ -104,15 +104,32 @@ pub fn pitwall_home() -> PathBuf {
 
 /// Claude Code 사용자 폴더. `CLAUDE_CONFIG_DIR`가 있고 비어 있지 않으면 그 폴더, 아니면 `~/.claude`.
 pub fn claude_home() -> Option<PathBuf> {
-    match std::env::var_os("CLAUDE_CONFIG_DIR") {
-        Some(dir) if !dir.is_empty() => Some(PathBuf::from(dir)),
-        _ => home_dir().map(|h| h.join(".claude")),
+    claude_home_from(std::env::var_os("CLAUDE_CONFIG_DIR"), home_dir())
+}
+
+/// [`claude_home`] 계산 (환경을 직접 읽지 않는 순수 함수).
+pub fn claude_home_from(
+    config_dir: Option<std::ffi::OsString>,
+    home: Option<PathBuf>,
+) -> Option<PathBuf> {
+    match config_dir.filter(|d| !d.is_empty()) {
+        Some(dir) => Some(PathBuf::from(dir)),
+        None => home.map(|h| h.join(".claude")),
     }
 }
 
-/// Claude Code 사용자 전역 설정 파일 위치.
+/// Claude Code 사용자 전역 설정 파일 위치: [`claude_home`] 아래 `settings.json`.
+/// `CLAUDE_CONFIG_DIR`를 쓰면 Claude Code는 `~/.claude/settings.json`이 아니라 그 폴더의 것을 읽는다.
 pub fn claude_user_settings() -> Option<PathBuf> {
-    home_dir().map(|h| h.join(".claude").join("settings.json"))
+    claude_user_settings_from(std::env::var_os("CLAUDE_CONFIG_DIR"), home_dir())
+}
+
+/// [`claude_user_settings`] 계산 (환경을 직접 읽지 않는 순수 함수).
+pub fn claude_user_settings_from(
+    config_dir: Option<std::ffi::OsString>,
+    home: Option<PathBuf>,
+) -> Option<PathBuf> {
+    claude_home_from(config_dir, home).map(|h| h.join("settings.json"))
 }
 
 /// 표시용 이름: 경로의 마지막 조각.
@@ -129,10 +146,7 @@ pub fn projects_dir_from(
     config_dir: Option<std::ffi::OsString>,
     home: Option<PathBuf>,
 ) -> Option<PathBuf> {
-    match config_dir.filter(|d| !d.is_empty()) {
-        Some(dir) => Some(PathBuf::from(dir).join("projects")),
-        None => home.map(|h| h.join(".claude").join("projects")),
-    }
+    claude_home_from(config_dir, home).map(|h| h.join("projects"))
 }
 
 /// 이 PC의 트랜스크립트 홈: `CLAUDE_CONFIG_DIR/projects` 또는 `~/.claude/projects`.
@@ -376,5 +390,33 @@ mod tests {
             Some(PathBuf::from("/home/u").join(".claude").join("projects"))
         );
         assert_eq!(projects_dir_from(None, None), None);
+    }
+
+    /// 사용자 설정 파일은 `CLAUDE_CONFIG_DIR`가 있으면 그 폴더, 없으면 `~/.claude` 아래 `settings.json`.
+    #[test]
+    fn claude_home_prefers_config_dir_env() {
+        assert_eq!(
+            claude_home_from(Some("/cfg".into()), Some("/home/u".into())),
+            Some(PathBuf::from("/cfg"))
+        );
+        assert_eq!(
+            claude_home_from(Some("".into()), Some("/home/u".into())),
+            Some(PathBuf::from("/home/u").join(".claude"))
+        );
+        assert_eq!(claude_home_from(None, None), None);
+        // hook을 Claude Code가 읽지 않는 `~/.claude/settings.json`에 넣지 않는다.
+        assert_eq!(
+            claude_user_settings_from(Some("/cfg".into()), Some("/home/u".into())),
+            Some(PathBuf::from("/cfg").join("settings.json"))
+        );
+        assert_eq!(
+            claude_user_settings_from(None, Some("/home/u".into())),
+            Some(
+                PathBuf::from("/home/u")
+                    .join(".claude")
+                    .join("settings.json")
+            )
+        );
+        assert_eq!(claude_user_settings_from(None, None), None);
     }
 }
