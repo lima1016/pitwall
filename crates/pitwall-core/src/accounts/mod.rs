@@ -1,4 +1,4 @@
-//! 연결된 계정: GitHub(`gh`)·GitLab·Jira (DESIGN.md M6.5, 7.3).
+//! 연결된 계정: GitHub(`gh`)·Jira (DESIGN.md M6.5, 7.3).
 //!
 //! - 비밀이 아닌 정보는 `accounts.json`([`store`]), 토큰은 Windows 자격 증명 관리자([`secret`]).
 //! - 외부 확인은 사용자가 화면을 열거나 누를 때만 부른다. 이 모듈은 스스로 접속하지 않는다.
@@ -20,7 +20,6 @@ pub use store::{AccountStore, accounts_path};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Provider {
-    Gitlab,
     Jira,
 }
 
@@ -174,8 +173,8 @@ pub(crate) mod tests {
             "https://corp/jira"
         );
         assert_eq!(
-            normalize_base_url("  HTTPS://gitlab.corp:8443  ", false).unwrap(),
-            "https://gitlab.corp:8443"
+            normalize_base_url("  HTTPS://jira.corp:8443  ", false).unwrap(),
+            "https://jira.corp:8443"
         );
         assert_eq!(normalize_base_url("corp", false), Err(UrlError::Invalid));
         assert_eq!(
@@ -211,15 +210,15 @@ pub(crate) mod tests {
 
     #[test]
     fn same_account_updates_in_place() {
-        let mut list = vec![account(Provider::Gitlab, "https://g", Some("kim"))];
+        let mut list = vec![account(Provider::Jira, "https://g", Some("kim"))];
         let first = list[0].id;
-        let mut again = account(Provider::Gitlab, "https://g", Some("kim"));
+        let mut again = account(Provider::Jira, "https://g", Some("kim"));
         again.label = Some("work".into());
         assert_eq!(upsert(&mut list, again), first);
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].label.as_deref(), Some("work"));
 
-        let other = account(Provider::Gitlab, "https://g", Some("lee"));
+        let other = account(Provider::Jira, "https://g", Some("lee"));
         let other_id = other.id;
         assert_eq!(upsert(&mut list, other), other_id);
         assert_eq!(list.len(), 2);
