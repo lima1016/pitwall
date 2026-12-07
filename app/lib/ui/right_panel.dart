@@ -1125,19 +1125,15 @@ class _WorktreeRowState extends State<_WorktreeRow> {
     final title = w.branch ?? (head == null ? L.gitDetached : '${L.gitDetached} · ${head.length > 7 ? head.substring(0, 7) : head}');
     final k = pathKey(w.path);
     final canStart = !widget.sessions.any((s) => !s.status.isFinished);
+    // 바탕과 줄 끝 버튼은 머리 줄에 올렸을 때만: 세션 줄 위에서는 그 세션 줄만 반응한다.
     final show = _hover || _focus;
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
+    return KeyedSubtree(
       child: Focus(
         focusNode: _node,
         child: Container(
       key: ValueKey('wt-row-$k'),
       margin: const EdgeInsets.only(bottom: 2),
-      decoration: BoxDecoration(
-        color: _hover ? p.fillHover : const Color(0x00000000),
-        borderRadius: BorderRadius.circular(R.sm),
-      ),
+      decoration: BoxDecoration(borderRadius: BorderRadius.circular(R.sm)),
       foregroundDecoration: _node.hasPrimaryFocus ? focusRing(context, R.sm) : null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1145,7 +1141,15 @@ class _WorktreeRowState extends State<_WorktreeRow> {
           // 오른쪽 버튼 = worktree 메뉴. 세션 줄 위에서는 세션 메뉴가 뜬다.
           ContextMenuRegion(
             menuChildren: _menuItems(context, canStart: canStart),
-            child: Padding(
+            child: MouseRegion(
+            onEnter: (_) => setState(() => _hover = true),
+            onExit: (_) => setState(() => _hover = false),
+            child: Container(
+            key: ValueKey('wt-head-$k'),
+            decoration: BoxDecoration(
+              color: _hover ? p.fillHover : const Color(0x00000000),
+              borderRadius: BorderRadius.circular(R.sm),
+            ),
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
             child: Row(
               children: [
@@ -1188,7 +1192,8 @@ class _WorktreeRowState extends State<_WorktreeRow> {
                     tooltip: L.rpStartHere,
                     onPressed: widget.starting ? null : widget.onStart,
                   ),
-                if (show && widget.ops && !widget.busy && !widget.locked)
+                // 끝나지 않은 세션이 있으면 정리할 수 없다(서버도 막는다): 휴지통을 띄우지 않는다.
+                if (show && widget.ops && canStart && !widget.busy && !widget.locked)
                   PwIconButton(
                     key: ValueKey('wt-cleanup-$k'),
                     icon: Icons.delete_outline,
@@ -1196,6 +1201,7 @@ class _WorktreeRowState extends State<_WorktreeRow> {
                     onPressed: widget.onCleanup,
                   ),
               ],
+            ),
             ),
             ),
           ),
@@ -1280,11 +1286,10 @@ class _SessionRowState extends State<_SessionRow> {
     final p = context.pal;
     final s = widget.session;
     final focused = widget.focused;
-    // 고른 줄: 강조색 바탕. 지금 칸(옅은 강조색) 위에서도, 라이트·다크 모두 보이게.
+    // 고른 줄: 바탕 없이 왼쪽 강조색 막대와 진한 글자(라이트·다크 모두, 지금 칸의 옅은 강조색 위에서도).
     final row = HoverSurface(
       onTap: () => c.openSession(s),
-      color: focused ? p.accent.withValues(alpha: 0.16) : const Color(0x00000000),
-      hoverColor: focused ? p.accent.withValues(alpha: 0.22) : null,
+      color: const Color(0x00000000),
       noBorder: true,
       radius: R.sm,
       padding: const EdgeInsets.fromLTRB(21, 4, 6, 4),
@@ -1324,7 +1329,19 @@ class _SessionRowState extends State<_SessionRow> {
       ),
     );
     // 오른쪽 버튼 = 메뉴. 왼쪽 버튼 누르기는 그대로 그 세션 보기.
-    return ContextMenuRegion(menuChildren: _menuItems(context), child: row);
+    final marked = focused
+        ? Stack(children: [
+            row,
+            Positioned(
+              key: const ValueKey('wt-session-mark'),
+              left: 10,
+              top: 5,
+              bottom: 5,
+              child: Container(width: 2.5, decoration: BoxDecoration(color: p.accent, borderRadius: BorderRadius.circular(2))),
+            ),
+          ])
+        : row;
+    return ContextMenuRegion(menuChildren: _menuItems(context), child: marked);
   }
 }
 

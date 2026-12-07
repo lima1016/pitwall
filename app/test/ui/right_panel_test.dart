@@ -52,6 +52,9 @@ void expectRailArrow(WidgetTester tester, IconData icon) {
   expect(find.descendant(of: rail, matching: find.byIcon(icon)), findsOneWidget);
 }
 Finder card(String path) => find.byKey(ValueKey('wt-${pathKey(path)}'));
+
+/// worktree 카드의 머리 줄(이름·버튼). 줄 끝 버튼은 여기에 올렸을 때만 보인다.
+Finder head(String path) => find.byKey(ValueKey('wt-head-${pathKey(path)}'));
 Finder startIn(String path) => find.byKey(ValueKey('wt-start-${pathKey(path)}'));
 
 Future<void> settle(WidgetTester tester) async {
@@ -318,7 +321,7 @@ void main() {
     });
 
     for (final choice in [ThemeChoice.light, ThemeChoice.dark]) {
-      testWidgets('지금 칸의 선택한 세션 줄은 강조색으로 칠하고 좌우가 맞는다 ${choice.name}', (tester) async {
+      testWidgets('지금 칸의 선택한 세션 줄은 바탕 없이 왼쪽 강조색 막대 ${choice.name}', (tester) async {
         final theme = ThemeController(SettingsStore(null));
         await theme.setChoice(choice);
         await pumpWithGit(tester, theme: theme, sessions: [
@@ -330,13 +333,12 @@ void main() {
         final p = choice == ThemeChoice.light ? Palette.light : Palette.dark;
         HoverSurface surf(String id) =>
             tester.widget<HoverSurface>(find.descendant(of: find.byKey(ValueKey('wt-session-$id')), matching: find.byType(HoverSurface)).first);
-        final on = surf('obsb2222').color!, off = surf('obsa1111').color!;
-        expect(off.a, 0, reason: '고르지 않은 줄은 바탕 없음');
-        expect(on, p.accent.withValues(alpha: on.a), reason: '고른 줄은 강조색 바탕');
-        expect(on.a, greaterThanOrEqualTo(0.14), reason: '지금 칸의 옅은 강조색 위에서도 보인다');
-        final row = tester.getRect(find.byKey(ValueKey('wt-row-${pathKey('C:/git/app-api')}')));
-        final sel = tester.getRect(find.byKey(const ValueKey('wt-session-obsb2222')));
-        expect(sel.left - row.left, closeTo(row.right - sel.right, 0.5), reason: '좌우 여백이 같다');
+        expect(surf('obsb2222').color!.a, 0, reason: '고른 줄도 바탕은 없다');
+        final mark = find.byKey(const ValueKey('wt-session-mark'));
+        expect(find.descendant(of: find.byKey(const ValueKey('wt-session-obsb2222')), matching: mark), findsOneWidget);
+        expect(find.descendant(of: find.byKey(const ValueKey('wt-session-obsa1111')), matching: mark), findsNothing);
+        final bar = tester.widget<Container>(find.descendant(of: mark, matching: find.byType(Container)));
+        expect((bar.decoration! as BoxDecoration).color, p.accent);
       });
     }
 
@@ -426,7 +428,7 @@ void main() {
       await open(tester, 'obsa1111');
       await settle(tester);
       expect(startIn(r'C:\git\app'), findsNothing, reason: '메인 폴더에 도는 세션이 있다');
-      await hover(tester, card('C:/git/app-login'));
+      await hover(tester, head('C:/git/app-login'));
       expect(startIn('C:/git/app-login'), findsOneWidget, reason: '끝난 세션뿐');
       await hover(tester, card('C:/git/app-api'));
       expect(startIn('C:/git/app-api'), findsOneWidget, reason: '세션 없음');
@@ -490,6 +492,7 @@ void main() {
         git: summary(trees: const [
           Worktree(path: 'C:/git/app', branch: 'main'),
           Worktree(path: 'C:/git/app-a', branch: 'a'),
+          Worktree(path: 'C:/git/app-b', branch: 'b'),
           Worktree(path: 'C:/git/app-long', branch: 'feat/a-much-longer-branch-name'),
         ]),
       );
@@ -497,12 +500,13 @@ void main() {
       await open(tester, 'obsa1111');
       await settle(tester);
       double right(String key) => tester.getRect(find.byKey(ValueKey(key))).right;
-      final short = pathKey('C:/git/app-a'), long = pathKey('C:/git/app-long');
-      await hover(tester, card('C:/git/app-a'));
+      // 정리 아이콘은 끝나지 않은 세션이 없는 카드에만 있다(app-a에는 없다).
+      final short = pathKey('C:/git/app-b'), long = pathKey('C:/git/app-long');
+      await hover(tester, head('C:/git/app-b'));
       final shortRight = right('wt-cleanup-$short');
-      await hover(tester, card('C:/git/app-long'));
+      await hover(tester, head('C:/git/app-long'));
       expect(shortRight, right('wt-cleanup-$long'));
-      final cardRight = tester.getRect(card('C:/git/app-a')).right;
+      final cardRight = tester.getRect(card('C:/git/app-b')).right;
       expect(cardRight - shortRight, lessThan(16), reason: '줄 오른쪽 끝에 붙는다');
 
       // 같은 카드(app-a)의 observed 줄(중지 없음)과 owned 줄(중지 있음)의 상태 글자 오른쪽 끝이 같다.
@@ -700,6 +704,17 @@ void main() {
       Finder mergeOf(String path) => find.byKey(ValueKey('wt-merge-${pathKey(path)}'));
       Finder cleanupOf(String path) => find.byKey(ValueKey('wt-cleanup-${pathKey(path)}'));
       final message = find.byKey(const ValueKey('notice-worktree-op')); // 펫 말풍선 (2026-12-07)
+
+      testWidgets('끝나지 않은 세션이 있는 worktree에는 [정리]가 없고, 세션 줄에 올려도 머리 줄은 반응하지 않는다', (tester) async {
+        await pumpWithGit(tester, sessions: [session('obsa1111', workspace: 'C:/git/app-api')]);
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await hover(tester, head('C:/git/app-api'));
+        expect(cleanupOf('C:/git/app-api'), findsNothing, reason: '살아 있는 세션: 휴지통 없음');
+        await hover(tester, find.byKey(const ValueKey('wt-session-obsa1111')));
+        expect(startIn('C:/git/app-api'), findsNothing);
+        expect(cleanupOf('C:/git/app-api'), findsNothing);
+      });
 
       testWidgets('[정리]는 브랜치 worktree 카드에만 있다. [합치기]는 어디에도 없다', (tester) async {
         await pumpWithGit(tester, sessions: [session('obsa1111')]);
