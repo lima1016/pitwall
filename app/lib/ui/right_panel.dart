@@ -679,7 +679,7 @@ class _RightPanelState extends State<RightPanel> {
     return ListView(
       padding: const EdgeInsets.all(S.s2),
       children: [
-        ..._top(context),
+        ..._top(context, cleanup: git != null),
         if (_errors[pr.id] case final e?) _line(context, e, e == L.rpNotGit ? p.muted : p.bad),
         if (mainNow) _nowBox(context, pr, main, main: true) else if (now != null) _nowBox(context, pr, now),
         if (main != null && !mainNow) _row(pr, main, main: true),
@@ -687,7 +687,7 @@ class _RightPanelState extends State<RightPanel> {
           KeyedSubtree(key: const ValueKey('wt-empty'), child: _line(context, L.rpNoWorktrees, p.muted)),
         if (active.isNotEmpty) _section(context, key: 'wt-sec-active', label: L.rpActive, count: active.length),
         for (final w in active) _row(pr, w),
-        // 0개여도 머리줄과 [모두 정리](흐리게)를 둔다: 버튼이 나왔다 사라졌다 하지 않게.
+        // 0개여도 머리줄을 둔다. [모두 정리]는 목록 맨 위([_top])에 있다.
         if (git != null)
           _section(
             context,
@@ -695,7 +695,6 @@ class _RightPanelState extends State<RightPanel> {
             label: L.rpCleanable,
             count: cleanable.length,
             tooltip: L.rpCleanableTip,
-            trailing: _cleanupAllButton(context, cleanable.length),
           ),
         for (final w in cleanable) _row(pr, w, dim: true),
       ],
@@ -868,27 +867,31 @@ class _RightPanelState extends State<RightPanel> {
     );
   }
 
-  /// 목록 위: 시작·정리 결과 한 줄, (모든 프로젝트 보기만) 정리 가능 합계와 [모두 정리].
-  List<Widget> _top(BuildContext context) {
+  /// 목록 위: 시작·정리 결과 한 줄, [모두 정리](모든 프로젝트 보기는 정리 가능 합계도).
+  /// 맨 위에 둬야 worktree가 많아도 버튼이 아래로 밀려나지 않는다 (2026-12-07).
+  /// [cleanup]: 한 프로젝트 보기에서 git 저장소일 때만 버튼을 둔다.
+  List<Widget> _top(BuildContext context, {bool cleanup = false}) {
     final p = context.pal;
     final cleanable = _allCleanable();
     return [
       if (_startError case final e?) _line(context, e, p.bad),
       if (_opMessage case final m?)
         KeyedSubtree(key: const ValueKey('wt-op-message'), child: _line(context, m, _opFailed ? p.bad : p.fg2)),
-      // 한 프로젝트 보기에서는 정리 가능 묶음 머리줄이 [모두 정리]를 맡는다.
-      if (widget.allProjects)
+      // 한 프로젝트 보기는 개수를 정리 가능 묶음 머리줄이 보여 주므로 버튼만.
+      if (widget.allProjects || cleanup)
         Padding(
           padding: const EdgeInsets.only(bottom: S.s2),
           child: Row(
             children: [
               Expanded(
-                child: Text(
-                  L.rpCleanableCount(cleanable.length),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: F.text(size: 12, color: p.fg2),
-                ),
+                child: widget.allProjects
+                    ? Text(
+                        L.rpCleanableCount(cleanable.length),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: F.text(size: 12, color: p.fg2),
+                      )
+                    : const SizedBox.shrink(),
               ),
               _cleanupAllButton(context, cleanable.length),
             ],
