@@ -188,7 +188,8 @@ enum CleanBlock {
   missing('missing'),
   noCommits('no_commits'),
   changes('changes'),
-  link('link');
+  link('link'),
+  ignored('ignored');
 
   const CleanBlock(this.wire);
   final String wire;

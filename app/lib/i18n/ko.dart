@@ -259,6 +259,8 @@ class KoStrings extends Strings {
   @override
   final rpSessionDeleteObserved = '터미널에서 직접 띄운 세션은 끝난 뒤에 지울 수 있습니다';
   @override
+  String rpCleanupIgnored(List<String> files) => 'git이 무시하는 파일도 지워집니다.\n\n${files.join('\n')}';
+  @override
   String rpCleanupConfirm(String path) => '$path 폴더를 지웁니다(git worktree remove). 합쳐진 브랜치면 브랜치도 지우고, 아니면 브랜치는 남깁니다.';
   @override
   String rpCleaned(String branch) => 'worktree와 $branch 브랜치를 지웠습니다.';
@@ -290,6 +292,7 @@ class KoStrings extends Strings {
     CleanBlock.noCommits => '커밋 없음',
     CleanBlock.changes => '커밋 안 한 변경',
     CleanBlock.link => '링크 있음',
+    CleanBlock.ignored => '무시된 파일 있음',
   };
   @override
   final rpCleanupAll = '모두 정리';

@@ -682,6 +682,9 @@ pub enum WorktreeOpError {
     /// 지금 상태로는 할 수 없다(커밋 안 된 변경, 살아 있는 세션 등). 아무것도 바꾸지 않았다.
     #[error("{0}")]
     Blocked(String),
+    /// git이 무시하는 파일이 있다(경로 몇 개). 확인을 받고 다시 부르면 지운다. 아무것도 바꾸지 않았다.
+    #[error("this worktree has files git ignores: {}", .0.join(", "))]
+    Ignored(Vec<String>),
     #[error(transparent)]
     Git(#[from] GitError),
 }
@@ -722,16 +725,58 @@ fn target(project: &Path, path: &Path) -> Result<Target, WorktreeOpError> {
     }
 }
 
-/// 커밋 안 된 변경이 있는지. `untracked`면 추적 안 된 파일도 센다.
-fn has_changes(dir: &Path, untracked: bool) -> Result<bool, GitError> {
-    let flag = if untracked {
-        "--untracked-files=normal"
-    } else {
-        "--untracked-files=no"
-    };
-    Ok(git_readonly(dir, &["status", "--porcelain", flag])?
-        .lines()
-        .any(|l| !l.trim().is_empty()))
+/// 지워도 다시 생겨 정리할 때 알리지 않는 무시된 항목 이름 (빌드 결과·캐시·IDE 폴더).
+const REBUILDABLE: &[&str] = &[
+    "target",
+    "build",
+    "node_modules",
+    "dist",
+    "out",
+    "ephemeral",
+    ".dart_tool",
+    ".gradle",
+    ".next",
+    ".cache",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".idea",
+    ".DS_Store",
+    "Thumbs.db",
+];
+
+/// 알릴 무시된 파일을 이만큼만 센다.
+const IGNORED_SHOWN: usize = 5;
+
+/// worktree를 지우면 잃는 것: 커밋 안 된 변경과, git이 무시하는 파일([`REBUILDABLE`] 제외, #255).
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Dirt {
+    changes: bool,
+    /// worktree 기준 경로(폴더는 `/`로 끝남), [`IGNORED_SHOWN`]개까지.
+    ignored: Vec<String>,
+}
+
+/// `git status` 한 번으로 [`Dirt`]를 본다. `matching`: 무시 규칙에 걸린 폴더는 안을 훑지 않고 폴더 한 줄로,
+/// 안이 전부 무시된 폴더는 걸린 항목으로 준다(폴더째 뭉치면 빌드 결과를 못 가린다).
+fn dirt(dir: &Path) -> Result<Dirt, GitError> {
+    let out = git_readonly(dir, &["status", "--porcelain", "-z", "--ignored=matching"])?;
+    let mut dirt = Dirt::default();
+    for entry in out.split('\0').filter(|e| !e.is_empty()) {
+        let Some(path) = entry.strip_prefix("!! ") else {
+            dirt.changes = true;
+            continue;
+        };
+        let name = path.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+        if !REBUILDABLE.contains(&name)
+            && !name.ends_with(".iml")
+            && dirt.ignored.len() < IGNORED_SHOWN
+        {
+            dirt.ignored.push(path.to_owned());
+        }
+    }
+    Ok(dirt)
 }
 
 /// `a`가 `b`의 조상(또는 같음)인지. 판단할 수 없으면 false.
@@ -797,7 +842,7 @@ const CLEANABLE_SCAN_ENTRIES: usize = 20_000;
 
 /// 지워도 잃을 게 없는 worktree 경로. 읽기만 한다.
 /// 메인 폴더·bare·detached가 아니고, `live`가 false고, 브랜치가 [`merged_into_base`]이고
-/// (합쳐졌거나 새 커밋 없음), 만든 뒤 커밋한 적이 있고([`never_committed`]), 커밋 안 된 변경(추적 안 된 파일 포함)과 링크·정션이 없을 때.
+/// (합쳐졌거나 새 커밋 없음), 만든 뒤 커밋한 적이 있고([`never_committed`]), 커밋 안 된 변경(추적 안 된 파일 포함)과 링크·정션, 알릴 무시된 파일([`Dirt`])이 없을 때.
 /// [`remove_worktree`]와 같은 판단 함수를 쓴다. 판단할 수 없는 worktree(폴더 없음 등)는 빼고,
 /// `status`와 링크 훑기는 합쳐진 것에만 한다. 링크 훑기는 [`CLEANABLE_SCAN_ENTRIES`]까지.
 pub fn cleanable_worktrees(
@@ -827,6 +872,8 @@ pub enum Blocked {
     Changes,
     /// 링크·정션이 있거나 다 훑지 못했다.
     Link,
+    /// git이 무시하는 파일이 있다([`Dirt`]). 하나씩 지울 때는 확인을 한 번 더 받는다.
+    Ignored,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -888,15 +935,16 @@ fn cleanable_in(project: &Path, live: impl Fn(&Path) -> bool) -> Result<Cleanabl
                 Some(b) if !merged.contains(b) => Some(Blocked::NotMerged),
                 Some(_) if !w.path.is_dir() => Some(Blocked::Missing),
                 Some(b) if never_committed(&main, b) => Some(Blocked::NoCommits),
-                Some(_) => match has_changes(&w.path, true) {
+                Some(_) => match dirt(&w.path) {
                     Err(_) => Some(Blocked::Missing),
-                    Ok(true) => Some(Blocked::Changes),
-                    Ok(false)
+                    Ok(d) if d.changes => Some(Blocked::Changes),
+                    Ok(_)
                         if crate::paths::contains_link_within(&w.path, CLEANABLE_SCAN_ENTRIES) =>
                     {
                         Some(Blocked::Link)
                     }
-                    Ok(false) => None,
+                    Ok(d) if !d.ignored.is_empty() => Some(Blocked::Ignored),
+                    Ok(_) => None,
                 },
             }
         };
@@ -1009,10 +1057,12 @@ pub struct Removed {
 /// 메인 폴더 HEAD에 합쳐졌으면 `branch -d`, 다른 기준에만 합쳐졌으면 그 확인을 믿고 `branch -D`
 /// (`-d`는 HEAD·upstream만 보아 develop에 합쳐진 브랜치를 거절한다).
 /// `live_session`이면(그 경로에서 끝나지 않은 세션이 있음) 막는다. 확인은 부르는 쪽이 받는다.
+/// git이 무시하는 파일([`Dirt`])이 있으면 `ignored_ok`일 때만 지운다: `git worktree remove`는 묻지 않고 지운다 (#255).
 pub fn remove_worktree(
     project: &Path,
     path: &Path,
     live_session: bool,
+    ignored_ok: bool,
 ) -> Result<Removed, WorktreeOpError> {
     let t = target(project, path)?;
     if live_session {
@@ -1021,7 +1071,12 @@ pub fn remove_worktree(
         ));
     }
     // 폴더가 이미 사라졌으면 잃을 변경이 없다. `git -C`가 실패하니 검사를 건너뛴다.
-    if t.path.exists() && has_changes(&t.path, true)? {
+    let dirt = if t.path.exists() {
+        dirt(&t.path)?
+    } else {
+        Dirt::default()
+    };
+    if dirt.changes {
         return Err(WorktreeOpError::Blocked(format!(
             "'{}' has uncommitted changes. Commit or discard them first.",
             t.branch
@@ -1053,6 +1108,9 @@ pub fn remove_worktree(
                 "couldn't finish checking this worktree for links.".into()
             }
         }));
+    }
+    if !ignored_ok && !dirt.ignored.is_empty() {
+        return Err(WorktreeOpError::Ignored(dirt.ignored));
     }
     git_checked(
         &t.main,
@@ -1174,7 +1232,7 @@ pub(crate) mod tests {
             .success();
         assert!(ok);
         summary(&repo).unwrap();
-        assert!(!has_changes(&repo, true).unwrap());
+        assert!(!dirt(&repo).unwrap().changes);
         assert!(is_repo(&repo));
         worktree_paths(&repo);
         current_branch(&repo);
@@ -1194,7 +1252,7 @@ pub(crate) mod tests {
             marker.to_string_lossy().replace('\\', "/")
         );
         run(&repo, &["config", "core.fsmonitor", &cmd]);
-        remove_worktree(&repo, &wt, false).unwrap();
+        remove_worktree(&repo, &wt, false, false).unwrap();
         assert!(!wt.exists());
         assert!(!marker.exists(), "fsmonitor 명령이 돌았다");
     }
@@ -1210,7 +1268,7 @@ pub(crate) mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let r = repo.clone();
         std::thread::spawn(move || {
-            let _ = has_changes(&r, true);
+            let _ = dirt(&r);
             let _ = local_branches(&r);
             let _ = default_base(&r);
             tx.send(()).unwrap();
@@ -1646,13 +1704,13 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let repo = repo_with_identity(dir.path());
         assert_eq!(
-            remove_worktree(&repo, &repo, false).unwrap_err(),
+            remove_worktree(&repo, &repo, false, false).unwrap_err(),
             WorktreeOpError::MainFolder
         );
         let elsewhere = dir.path().join("not-a-worktree");
         std::fs::create_dir(&elsewhere).unwrap();
         assert_eq!(
-            remove_worktree(&repo, &elsewhere, false).unwrap_err(),
+            remove_worktree(&repo, &elsewhere, false, false).unwrap_err(),
             WorktreeOpError::NotWorktree
         );
         let detached = dir.path().join("app-detached");
@@ -1667,7 +1725,7 @@ pub(crate) mod tests {
             ],
         );
         assert_eq!(
-            remove_worktree(&repo, &detached, false).unwrap_err(),
+            remove_worktree(&repo, &detached, false, false).unwrap_err(),
             WorktreeOpError::NoBranch
         );
         assert!(detached.is_dir());
@@ -1681,12 +1739,12 @@ pub(crate) mod tests {
         add_worktree(&repo, &wt, "feat").unwrap();
 
         assert!(matches!(
-            remove_worktree(&repo, &wt, true),
+            remove_worktree(&repo, &wt, true, false),
             Err(WorktreeOpError::Blocked(_))
         ));
         std::fs::write(wt.join("scratch.txt"), "s").unwrap();
         assert!(matches!(
-            remove_worktree(&repo, &wt, false),
+            remove_worktree(&repo, &wt, false, false),
             Err(WorktreeOpError::Blocked(_))
         ));
         assert!(wt.join("scratch.txt").exists());
@@ -1702,7 +1760,7 @@ pub(crate) mod tests {
         add_worktree(&repo, &gone, "gone").unwrap();
         std::fs::remove_dir_all(&gone).unwrap();
 
-        let r = remove_worktree(&repo, &gone, false).unwrap();
+        let r = remove_worktree(&repo, &gone, false, false).unwrap();
         assert_eq!(r.branch, "gone");
         assert!(
             worktrees(&repo)
@@ -1721,7 +1779,7 @@ pub(crate) mod tests {
         add_worktree(&repo, &done, "done").unwrap();
         commit_file(&done, "d.txt", "d");
         run(&repo, &["merge", "-q", "--no-ff", "--no-edit", "done"]);
-        let r = remove_worktree(&repo, &done, false).unwrap();
+        let r = remove_worktree(&repo, &done, false, false).unwrap();
         assert_eq!(
             r,
             Removed {
@@ -1735,7 +1793,7 @@ pub(crate) mod tests {
         let wip = dir.path().join("app-wip");
         add_worktree(&repo, &wip, "wip").unwrap();
         commit_file(&wip, "w.txt", "w");
-        let r = remove_worktree(&repo, &wip, false).unwrap();
+        let r = remove_worktree(&repo, &wip, false, false).unwrap();
         assert!(!r.branch_deleted, "unmerged branch is kept");
         assert!(!wip.exists());
         assert!(branch_exists(&repo, "wip"));
@@ -1813,7 +1871,7 @@ pub(crate) mod tests {
         want.sort();
         assert_eq!(why, want);
         assert!(
-            remove_worktree(&repo, &empty, false)
+            remove_worktree(&repo, &empty, false, false)
                 .unwrap()
                 .branch_deleted
         );
@@ -1843,13 +1901,13 @@ pub(crate) mod tests {
         run(&repo, &["merge", "-q", "--no-ff", "--no-edit", "linked"]);
         std::fs::create_dir_all(wt.join("node_modules")).unwrap();
         crate::paths::make_link(&outside, &wt.join("node_modules").join("dep"));
-        assert_eq!(has_changes(&wt, true), Ok(false), "git ignores the link");
+        assert!(!dirt(&wt).unwrap().changes, "git ignores the link");
 
         let report = cleanable_worktrees(&repo, |_| false).unwrap();
         assert!(report.paths.is_empty());
         assert_eq!(report.blocked.len(), 1);
         assert_eq!(report.blocked[0].reason, Blocked::Link);
-        let Err(WorktreeOpError::Blocked(why)) = remove_worktree(&repo, &wt, false) else {
+        let Err(WorktreeOpError::Blocked(why)) = remove_worktree(&repo, &wt, false, false) else {
             panic!("a linked worktree must be blocked");
         };
         let shown = Path::new("node_modules").join("dep");
@@ -1860,6 +1918,91 @@ pub(crate) mod tests {
         assert!(wt.exists());
         assert!(kept.exists());
         assert!(branch_exists(&repo, "linked"));
+    }
+
+    /// git이 무시하는 파일(.env 등)은 `git worktree remove`가 묻지 않고 지운다. 정리 가능에서 빼고,
+    /// 하나씩 지울 때는 `ignored_ok`를 받아야 지운다. 빌드 결과는 세지 않는다 (#255).
+    #[test]
+    fn worktree_with_ignored_files_needs_confirmation() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repo_with_identity(dir.path());
+        std::fs::write(
+            repo.join(".git/info/exclude"),
+            ".env\ntarget\nsecrets/\n*.iml\n",
+        )
+        .unwrap();
+        let merged = |name: &str| {
+            let wt = dir.path().join(format!("app-{name}"));
+            add_worktree(&repo, &wt, name).unwrap();
+            commit_file(&wt, &format!("{name}.txt"), name);
+            run(&repo, &["merge", "-q", "--no-ff", "--no-edit", name]);
+            wt
+        };
+        // 빌드 결과·IDE 파일만 있으면 예전처럼 정리 가능.
+        let built = merged("built");
+        std::fs::create_dir_all(built.join("sub/target")).unwrap();
+        std::fs::write(built.join("sub/target/a.o"), "o").unwrap();
+        std::fs::write(built.join("app.iml"), "i").unwrap();
+        let env = merged("env");
+        std::fs::write(env.join(".env"), "KEY=1").unwrap();
+        std::fs::create_dir_all(env.join("secrets")).unwrap();
+        std::fs::write(env.join("secrets/k"), "k").unwrap();
+        std::fs::create_dir_all(env.join("target")).unwrap();
+        std::fs::write(env.join("target/a.o"), "o").unwrap();
+
+        assert_eq!(dirt(&built), Ok(Dirt::default()));
+        assert_eq!(
+            dirt(&env),
+            Ok(Dirt {
+                changes: false,
+                ignored: vec![".env".into(), "secrets/".into()],
+            })
+        );
+        let report = cleanable_worktrees(&repo, |_| false).unwrap();
+        let key = crate::paths::compare_key;
+        assert_eq!(
+            report.paths.iter().map(|p| key(p)).collect::<Vec<_>>(),
+            vec![key(&built)]
+        );
+        assert_eq!(report.blocked.len(), 1);
+        assert_eq!(report.blocked[0].reason, Blocked::Ignored);
+
+        assert_eq!(
+            remove_worktree(&repo, &env, false, false),
+            Err(WorktreeOpError::Ignored(vec![
+                ".env".into(),
+                "secrets/".into()
+            ]))
+        );
+        assert!(env.join(".env").exists());
+        assert!(branch_exists(&repo, "env"));
+        assert!(
+            remove_worktree(&repo, &env, false, true)
+                .unwrap()
+                .branch_deleted
+        );
+        assert!(!env.exists());
+        assert!(
+            remove_worktree(&repo, &built, false, false)
+                .unwrap()
+                .branch_deleted
+        );
+    }
+
+    /// 알릴 무시된 파일은 [`IGNORED_SHOWN`]개까지만 센다. 커밋 안 된 변경은 따로 본다.
+    #[test]
+    fn dirt_caps_ignored_and_sees_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repo_with_identity(dir.path());
+        std::fs::write(repo.join(".git/info/exclude"), "*.local\n").unwrap();
+        for i in 0..IGNORED_SHOWN + 3 {
+            std::fs::write(repo.join(format!("{i}.local")), "x").unwrap();
+        }
+        let d = dirt(&repo).unwrap();
+        assert!(!d.changes);
+        assert_eq!(d.ignored.len(), IGNORED_SHOWN);
+        std::fs::write(repo.join("new.txt"), "n").unwrap();
+        assert!(dirt(&repo).unwrap().changes);
     }
 
     /// develop 흐름: 메인 폴더 HEAD(main)에 없어도 `origin/develop`에 합쳐졌으면 정리 가능이고 브랜치도 지운다.
@@ -1893,10 +2036,10 @@ pub(crate) mod tests {
                 .any(|b| key(&b.path) == key(&dev) && b.reason == Blocked::Base)
         );
 
-        let removed = remove_worktree(&repo, &feat, false).unwrap();
+        let removed = remove_worktree(&repo, &feat, false, false).unwrap();
         assert!(removed.branch_deleted);
         assert!(!branch_exists(&repo, "feat"));
-        let removed = remove_worktree(&repo, &dev, false).unwrap();
+        let removed = remove_worktree(&repo, &dev, false, false).unwrap();
         assert!(!removed.branch_deleted);
         assert!(branch_exists(&repo, "develop"));
     }
@@ -2002,7 +2145,11 @@ pub(crate) mod tests {
         let wip = default_worktree_dir(&repo, "wip");
         add_worktree(&repo, &wip, "wip").unwrap();
         commit_file(&wip, "w.txt", "w");
-        assert!(!remove_worktree(&repo, &wip, false).unwrap().branch_deleted);
+        assert!(
+            !remove_worktree(&repo, &wip, false, false)
+                .unwrap()
+                .branch_deleted
+        );
         // 합친 브랜치·worktree가 있는 브랜치·기준 브랜치는 보관됨이 아니다.
         let merged = dir.path().join("app-merged");
         add_worktree(&repo, &merged, "merged").unwrap();

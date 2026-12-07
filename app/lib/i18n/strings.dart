@@ -192,6 +192,7 @@ abstract class Strings {
   String get rpSessionDelete;
   String get rpSessionDeleteObserved;
   String rpCleanupConfirm(String path);
+  String rpCleanupIgnored(List<String> files);
   String rpCleaned(String branch);
   String rpCleanedKeptBranch(String branch);
   String rpOpFailed(String m);

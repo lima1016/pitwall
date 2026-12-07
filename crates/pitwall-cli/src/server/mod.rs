@@ -2737,6 +2737,27 @@ mod tests {
         assert_eq!(s, StatusCode::CONFLICT, "{body}");
         assert!(done.is_dir());
 
+        // git이 무시하는 파일이 있으면 409와 경로, `ignored_ok`를 보내면 지운다 (#255).
+        std::fs::write(
+            repo.join(".git/info/exclude"),
+            ".env
+",
+        )
+        .unwrap();
+        let env = worktree_with_commit(&repo, "env", "e.txt", "e");
+        std::fs::write(env.join(".env"), "KEY=1").unwrap();
+        let (s, _, body) = send(&st, worktree_req(&id, "remove", &env)).await;
+        assert_eq!(s, StatusCode::CONFLICT, "{body}");
+        assert_eq!(parse(&body)["ignored"], json!([".env"]));
+        assert!(env.join(".env").exists());
+        let r = authed("POST", &format!("/api/projects/{id}/worktrees/remove"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(json_body(json!({ "path": env, "ignored_ok": true })))
+            .unwrap();
+        let (s, _, body) = send(&st, r).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert!(!env.exists());
+
         // 세션 없는 worktree: 지우고, 합쳐졌으니 브랜치도 지운다.
         let other = worktree_with_commit(&repo, "other", "o.txt", "o");
         git_ok(&repo, &["merge", "-q", "--no-edit", "other"]);
