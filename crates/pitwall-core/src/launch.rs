@@ -142,8 +142,10 @@ impl Launcher {
         if req.resume && (prompt.is_some() || req.location == Location::NewWorktree) {
             return Err(LaunchError::InvalidResume);
         }
-        // git 저장소가 아니면 worktree를 만들 수 없다: 메인 폴더에서 띄운다 (DESIGN.md 4.6).
-        let location = if req.location == Location::NewWorktree && !git::is_repo(&project.path) {
+        // 프로젝트가 git 맨 위 폴더가 아니면(저장소 아님, 더 큰 저장소의 하위 폴더) worktree를 만들지 않고
+        // 메인 폴더에서 띄운다 (DESIGN.md 4.6).
+        let location = if req.location == Location::NewWorktree && !git::is_repo_root(&project.path)
+        {
             Location::MainFolder
         } else {
             req.location
@@ -716,6 +718,41 @@ mod tests {
             paths::compare_key(&project.path)
         );
         assert_eq!(s.branch, None);
+        assert!(names::CIRCUITS.contains(&s.name.as_deref().unwrap()));
+        launcher.stop(&s.id).unwrap();
+    }
+
+    /// 더 큰 저장소의 하위 폴더인 프로젝트도 새 worktree 대신 그 폴더에서 띄운다 (DESIGN.md 4.6).
+    /// worktree를 만들면 저장소 안쪽에 저장소 전체 복사본이 생기고 등록한 폴더가 아닌 곳에서 뜬다.
+    #[test]
+    fn new_worktree_in_subfolder_project_runs_in_that_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = paths::normalize(dir.path());
+        let repo = git::tests::init_repo(&root);
+        let sub = repo.join("web");
+        std::fs::create_dir(&sub).unwrap();
+        let board = Arc::new(Board::load(root.join("config.toml")).unwrap());
+        let project = board.add_project(&sub).unwrap();
+        let launcher = Launcher::with_program(board, shell());
+        let r = LaunchRequest {
+            project_id: project.id.clone(),
+            location: Location::NewWorktree,
+            branch: None,
+            base: None,
+            worktree: None,
+            prompt: None,
+            resume: false,
+        };
+        let s = launcher.launch(&r).unwrap();
+        assert_eq!(
+            paths::compare_key(&s.workspace),
+            paths::compare_key(&project.path)
+        );
+        assert_eq!(
+            git::worktree_paths(&repo).len(),
+            1,
+            "worktree를 만들지 않는다"
+        );
         assert!(names::CIRCUITS.contains(&s.name.as_deref().unwrap()));
         launcher.stop(&s.id).unwrap();
     }
