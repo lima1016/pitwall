@@ -4,7 +4,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/main.dart';
 import 'package:pitwall_app/notify/desktop_shell.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
@@ -66,7 +65,7 @@ void main() {
     expect(term.top, tabs.bottom);
     expect(tabs.height, 36, reason: '탭 줄은 탭(28) 위아래 4씩');
     expect(term.right, 1600 - rightPanelWidth);
-    expect(find.text(ko.terminalKeysHint), findsNothing, reason: '안내는 아래 줄 아이콘 툴팁');
-    expect(find.byTooltip(ko.terminalKeysHint), findsOneWidget);
+    // 키 안내 아이콘·문구는 없다 (2026-12-08 사용자 결정).
+    expect(find.byKey(const ValueKey('footer-keys')), findsNothing);
   });
 }
