@@ -1,6 +1,7 @@
 // 터미널 경로 Ctrl+클릭의 경로 찾기.
 
-import 'dart:io' show FileSystemEntityType;
+import 'dart:async';
+import 'dart:io' show FileSystemEntityType, FileSystemException;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/ui/terminal_links.dart';
@@ -90,5 +91,55 @@ void main() {
   test('explorerArgs: 폴더는 그 폴더, 파일은 /select, 로 고르기만', () {
     expect(explorerArgs((path: r'C:\git\app', kind: TerminalPathKind.directory)), [r'C:\git\app']);
     expect(explorerArgs((path: r'C:\git\app\a.jar', kind: TerminalPathKind.file)), ['/select,', r'C:\git\app\a.jar']);
+  });
+
+  group('TerminalPathCache', () {
+    late List<String> looked;
+    late DateTime now;
+    late Completer<FileSystemEntityType> gate;
+    TerminalPathCache make() => TerminalPathCache(
+      now: () => now,
+      typeOf: (p) {
+        looked.add(p);
+        return gate.future;
+      },
+    );
+
+    setUp(() {
+      looked = [];
+      now = DateTime(2026, 12, 8);
+      gate = Completer();
+    });
+
+    test('모르면 null, 같은 경로를 동시에 물으면 한 번만 본다', () async {
+      final c = make();
+      expect(c.known(r'C:\a'), isNull);
+      final f1 = c.lookup(r'C:\a');
+      final f2 = c.lookup(r'C:\a');
+      gate.complete(FileSystemEntityType.file);
+      expect(await f1, FileSystemEntityType.file);
+      expect(await f2, FileSystemEntityType.file);
+      expect(looked, [r'C:\a']);
+      expect(c.known(r'C:\a'), FileSystemEntityType.file);
+      expect(await c.lookup(r'C:\a'), FileSystemEntityType.file);
+      expect(looked, hasLength(1));
+    });
+
+    test('잠깐 지나면 다시 본다', () async {
+      final c = make();
+      gate.complete(FileSystemEntityType.notFound);
+      await c.lookup(r'C:\a');
+      expect(c.known(r'C:\a'), FileSystemEntityType.notFound, reason: '없음도 기억한다');
+      now = now.add(c.ttl + const Duration(milliseconds: 1));
+      expect(c.known(r'C:\a'), isNull);
+      await c.lookup(r'C:\a');
+      expect(looked, hasLength(2));
+    });
+
+    test('보다가 실패하면 없음으로 본다', () async {
+      final c = make();
+      gate.completeError(const FileSystemException('x'));
+      expect(await c.lookup(r'C:\a'), FileSystemEntityType.notFound);
+    });
   });
 }

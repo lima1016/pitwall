@@ -416,6 +416,11 @@ class PtyHub {
     } on FormatException {
       return;
     }
+    handleOutputBytes(sessionId, bytes, reset: reset, sizes: sizes);
+  }
+
+  /// [handleOutput]과 같고, base64를 이미 푼 바이트를 받는다(큰 메시지는 다른 isolate에서 푼다, `ws_decode.dart`).
+  void handleOutputBytes(String sessionId, Uint8List bytes, {bool reset = false, List<SizeMark> sizes = const []}) {
     final marks = [
       for (final m in sizes)
         if (m.offset <= bytes.length) m,

@@ -327,8 +327,8 @@ class UpdateController extends ChangeNotifier {
     });
   }
 
-  /// 사용자가 고른 zip을 준비한다. 옆에 `.sha256`·`.sig`가 있으면 검증하고 맞지 않으면 거부한다.
-  /// 둘 다 없으면 검증 없이 준비한다(사용자가 직접 고른 파일이다).
+  /// 사용자가 고른 zip을 준비한다. 옆에 `.sha256`·`.sig`가 있으면 확인하고 맞지 않으면 거부한다.
+  /// 검증됨은 `.sig`가 맞을 때뿐이다. 같은 곳의 `.sha256`은 무결성만 보여 주고 출처는 보여 주지 못한다.
   Future<void> prepareZip(String path) async {
     if (!canInstall || _phase == UpdatePhase.preparing) return;
     final name = path.split(RegExp(r'[\\/]')).last;
@@ -346,7 +346,6 @@ class UpdateController extends ChangeNotifier {
       if (sumText != null) {
         final want = parseSha256(sumText);
         if (want == null || await _sha256(zip) != want) throw const UpdateFailure(UpdateFailReason.checksum);
-        verified = true;
       }
       final sigText = await _readSig(path);
       if (sigText != null) {
