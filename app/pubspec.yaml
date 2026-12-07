@@ -49,7 +49,7 @@ flutter:
           weight: 400
         - asset: assets/fonts/JetBrainsMono-Medium.ttf
           weight: 500
-    # 숲 테마 제목 글꼴. 고운돋움을 같은 글자 기준으로 줄인 것(tool/subset_font.py --gowun).
+    # 숲 테마 화면 글꼴(코드·터미널 제외). 고운돋움을 같은 글자 기준으로 줄인 것(tool/subset_font.py --gowun).
     - family: Gowun Dodum
       fonts:
         - asset: assets/fonts/GowunDodum-Regular.ttf

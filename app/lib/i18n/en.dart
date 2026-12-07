@@ -1605,11 +1605,6 @@ class EnStrings extends Strings {
   String updateNotFinishedHolders(String names) => 'Still running: $names';
   @override
   final boardAllTitle = 'All projects';
-  @override
-  String boardSummary(int sessions, int waiting) {
-    final s = sessions == 1 ? '1 session' : '$sessions sessions';
-    return waiting > 0 ? '$s · $waiting waiting' : s;
-  }
 
   @override
   final groupWorking = 'Working';
