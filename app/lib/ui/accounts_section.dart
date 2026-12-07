@@ -1,4 +1,4 @@
-// 설정 → 연결된 계정 (DESIGN.md M6.5, spec 6장). GitHub(gh) 카드, GitLab·Jira 목록.
+// 설정 → 연결된 계정 (DESIGN.md M6.5, spec 6장). GitHub(gh) 카드, Jira 목록.
 // 상태는 이 위젯이 살아 있는 동안만 든다(AccountsController). 열 때 한 번 읽고, 확인은 누를 때만.
 
 import 'package:material_ui/material_ui.dart';
@@ -83,8 +83,6 @@ class _AccountsSectionState extends State<AccountsSection> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _GithubCard(c: c),
-            const SizedBox(height: S.s3),
-            _ProviderCard(c: c, provider: AccountProvider.gitlab),
             const SizedBox(height: S.s3),
             _ProviderCard(c: c, provider: AccountProvider.jira, jiraApi: widget.jiraApi, jiraStore: widget.jiraStore),
           ],
@@ -265,14 +263,13 @@ class _ProviderCardState extends State<_ProviderCard> {
 
   @override
   Widget build(BuildContext context) {
-    final gitlab = provider == AccountProvider.gitlab;
     final list = c.accounts.where((a) => a.provider == provider).toList();
-    final stalledOn = !gitlab && widget.jiraApi != null && widget.jiraStore != null;
+    final stalledOn = widget.jiraApi != null && widget.jiraStore != null;
     final stalled = stalledOn ? widget.jiraStore!.loadJiraStalledStatuses() : const <String, List<String>>{};
     return _Card(
-      icon: gitlab ? Icons.merge_type : Icons.task_alt,
-      title: gitlab ? L.accGitlab : L.accJira,
-      hint: gitlab ? L.accGitlabHint : L.accJiraHint,
+      icon: Icons.task_alt,
+      title: L.accJira,
+      hint: L.accJiraHint,
       action: PwButton(
         key: ValueKey('account-add-${provider.wire}'),
         label: L.accAdd,

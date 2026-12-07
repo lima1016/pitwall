@@ -121,26 +121,26 @@ void main() {
   testWidgets('추가 실패: 문구를 보이고 토큰 칸을 비운다', (tester) async {
     final api = FakeAccountsApi(github: const GithubStatus(GithubState.loggedOut), addError: 'unreachable');
     await pumpSection(tester, api);
-    await tester.tap(find.byKey(const ValueKey('account-add-gitlab')));
+    await tester.tap(find.byKey(const ValueKey('account-add-jira')));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const ValueKey('account-url')), 'https://gitlab.corp');
-    await tester.enterText(find.byKey(const ValueKey('account-token')), 'glpat-secret');
+    await tester.enterText(find.byKey(const ValueKey('account-url')), 'https://jira.corp');
+    await tester.enterText(find.byKey(const ValueKey('account-token')), 'pat-secret');
     await tester.tap(find.byKey(const ValueKey('account-connect')));
     await tester.pumpAndSettle();
-    expect(api.lastToken, 'glpat-secret');
+    expect(api.lastToken, 'pat-secret');
     expect(find.text(ko.accCheckMessage(AccountCheck.unreachable)), findsOneWidget);
     final field = tester.widget<TextField>(
       find.descendant(of: find.byKey(const ValueKey('account-token')), matching: find.byType(TextField)),
     );
     expect(field.controller!.text, isEmpty);
     expect(field.obscureText, isTrue);
-    expect(find.text('glpat-secret'), findsNothing);
+    expect(find.text('pat-secret'), findsNothing);
   });
 
   testWidgets('추가 성공: 창이 닫히고 목록에 보인다', (tester) async {
     final api = FakeAccountsApi(github: const GithubStatus(GithubState.loggedOut));
     await pumpSection(tester, api);
-    expect(find.text(ko.accNone), findsNWidgets(2));
+    expect(find.text(ko.accNone), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('account-add-jira')));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const ValueKey('account-url')), 'https://jira.corp');
@@ -154,12 +154,12 @@ void main() {
   testWidgets('http 주소일 때만 "암호화 안 된 연결 허용"이 보인다', (tester) async {
     final api = FakeAccountsApi(github: const GithubStatus(GithubState.loggedOut));
     await pumpSection(tester, api);
-    await tester.tap(find.byKey(const ValueKey('account-add-gitlab')));
+    await tester.tap(find.byKey(const ValueKey('account-add-jira')));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const ValueKey('account-url')), 'https://git.local');
+    await tester.enterText(find.byKey(const ValueKey('account-url')), 'https://jira.local');
     await tester.pump();
     expect(find.byKey(const ValueKey('account-insecure')), findsNothing);
-    await tester.enterText(find.byKey(const ValueKey('account-url')), 'http://git.local');
+    await tester.enterText(find.byKey(const ValueKey('account-url')), 'http://jira.local');
     await tester.pump();
     expect(find.byKey(const ValueKey('account-insecure')), findsOneWidget);
   });
@@ -170,8 +170,8 @@ void main() {
       accounts: [
         const ConnectedAccount(
           id: 'g1',
-          provider: AccountProvider.gitlab,
-          baseUrl: 'https://gitlab.corp',
+          provider: AccountProvider.jira,
+          baseUrl: 'https://jira.corp',
           login: 'kim',
           status: AccountCheck.ok,
         ),
@@ -184,17 +184,17 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('confirm-ok')));
     await tester.pumpAndSettle();
     expect(api.removed, ['g1']);
-    expect(find.text(ko.accNone), findsNWidgets(2));
+    expect(find.text(ko.accNone), findsOneWidget);
   });
 
   testWidgets('토큰이 만료된 계정에만 [토큰 바꾸기]', (tester) async {
     final api = FakeAccountsApi(
       github: const GithubStatus(GithubState.loggedOut),
       accounts: [
-        const ConnectedAccount(id: 'g1', provider: AccountProvider.gitlab, baseUrl: 'https://a', status: AccountCheck.ok),
+        const ConnectedAccount(id: 'g1', provider: AccountProvider.jira, baseUrl: 'https://a', status: AccountCheck.ok),
         const ConnectedAccount(
           id: 'g2',
-          provider: AccountProvider.gitlab,
+          provider: AccountProvider.jira,
           baseUrl: 'https://b',
           status: AccountCheck.unauthorized,
         ),
