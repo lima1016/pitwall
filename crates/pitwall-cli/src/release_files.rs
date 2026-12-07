@@ -29,3 +29,51 @@ const OWN_EXES: [&str; 3] = ["pitwall.exe", APP_EXE, "pitwall-hook.exe"];
 pub fn is_own_exe(name: &str) -> bool {
     OWN_EXES.iter().any(|e| name.eq_ignore_ascii_case(e))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    /// `text`에서 `start`로 시작하는 문장(줄 끝 `,`이면 다음 줄로 이어짐)의 작은따옴표 이름들.
+    fn quoted_after(text: &str, start: &str) -> BTreeSet<String> {
+        let at = text.find(start).unwrap_or_else(|| panic!("{start} 없음"));
+        let mut out = BTreeSet::new();
+        for line in text[at..].lines() {
+            out.extend(line.split('\'').skip(1).step_by(2).map(str::to_owned));
+            if !line.trim_end().ends_with(',') {
+                break;
+            }
+        }
+        out
+    }
+
+    fn names_without(skip: &str) -> BTreeSet<String> {
+        NAMES
+            .iter()
+            .filter(|n| **n != skip)
+            .map(|n| n.to_string())
+            .collect()
+    }
+
+    /// 제거·업데이트(여기), install.ps1(설치 검사·옛 제거 스크립트), release.yml(릴리스 검사) 목록이 같다.
+    #[test]
+    fn lists_in_install_ps1_and_release_yml_match() {
+        let install = include_str!("../../../install.ps1");
+        let release = include_str!("../../../.github/workflows/release.yml");
+        assert_eq!(
+            quoted_after(install, "$releaseNames = @("),
+            names_without("")
+        );
+        assert_eq!(
+            quoted_after(install, "$files = "),
+            names_without(DATA_DIR),
+            "옛 제거 스크립트는 data를 따로 지운다"
+        );
+        assert_eq!(
+            quoted_after(release, "$known = "),
+            names_without("uninstall.ps1"),
+            "uninstall.ps1은 zip에 없다"
+        );
+    }
+}
