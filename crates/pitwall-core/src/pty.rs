@@ -76,6 +76,11 @@ fn command(tag: Uuid, spec: &SpawnSpec) -> CommandBuilder {
     cmd.env(SESSION_TAG_ENV, tag.to_string());
     // 클라이언트(앱) 터미널은 xterm2다.
     cmd.env("TERM", "xterm-256color");
+    // macOS: Finder로 띄운 서버의 짧은 PATH 대신 로그인 셸 PATH (claude 안의 Bash 도구도 이것을 쓴다).
+    #[cfg(target_os = "macos")]
+    if let Some(path) = crate::process::search_path() {
+        cmd.env("PATH", path);
+    }
     for (k, v) in &spec.env {
         cmd.env(k, v);
     }
@@ -624,9 +629,9 @@ fn start_writer(mut writer: Box<dyn Write + Send>) -> InputQueue {
     InputQueue { tx, queued }
 }
 
-/// `PATH`에서 실행 파일을 찾는다. Windows는 `PATHEXT` 확장자를 붙여 본다.
+/// `PATH`([`crate::process::search_path`])에서 실행 파일을 찾는다. Windows는 `PATHEXT` 확장자를 붙여 본다.
 pub fn find_program(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
+    let path = crate::process::search_path()?;
     let exts = if cfg!(windows) {
         std::env::var("PATHEXT")
             .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into())
