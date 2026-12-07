@@ -661,7 +661,7 @@ class _SectionTitle extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(text, style: F.text(size: 18, weight: 590, color: p.fg)),
+          Text(text, style: F.title(size: 18, weight: 590, color: p.fg)),
           const SizedBox(height: 4),
           Text(desc, style: F.text(size: 12.5, color: p.muted, height: 1.4)),
         ],

@@ -336,7 +336,7 @@ class _NoticesOnly extends StatelessWidget {
             children: [
               const JiraMark(size: 16),
               const SizedBox(width: S.s2),
-              Text(L.jiraNotices, style: F.text(size: 15, weight: 590, color: p.fg)),
+              Text(L.jiraNotices, style: F.title(size: 15, weight: 590, color: p.fg)),
               const Spacer(),
               _SiteStatus(jira: jira),
             ],

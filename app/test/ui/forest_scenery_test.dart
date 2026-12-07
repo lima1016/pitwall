@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/main.dart' show themeFor;
 import 'package:pitwall_app/theme/day_phase.dart';
 import 'package:pitwall_app/theme/tokens.dart';
+import 'package:pitwall_app/api/types.dart';
+import 'package:pitwall_app/ui/common.dart' show StatusGlyph;
 import 'package:pitwall_app/ui/theme_art.dart';
 
 void main() {
@@ -83,5 +85,21 @@ void main() {
     await pump(tester, Palette.forestDark, sidebar: 56);
     expect(tester.getSize(find.byKey(const ValueKey('theme-art-panel'))).width, 56);
     expect(find.byKey(const ValueKey('forest-scenery')), findsOneWidget);
+  });
+
+  test('숲 상태 아이콘: 준비됨 새싹, 응답 완료 잎사귀. 나머지와 다른 테마는 그대로', () {
+    addTearDown(() => Look.current = Look.basic);
+    final basic = {for (final st in Status.values) st: StatusGlyph.iconOf(st)};
+    expect(basic[Status.starting], Icons.play_arrow_rounded);
+    expect(basic[Status.idle], Icons.check_rounded);
+    Look.current = Look.forest;
+    expect(StatusGlyph.iconOf(Status.starting), Icons.grass_rounded);
+    expect(StatusGlyph.iconOf(Status.idle), Icons.eco_outlined);
+    for (final st in Status.values.where((s) => s != Status.starting && s != Status.idle)) {
+      expect(StatusGlyph.iconOf(st), basic[st], reason: '$st');
+    }
+    // 모든 상태 모양이 서로 다르다.
+    final icons = Status.values.map(StatusGlyph.iconOf).whereType<IconData>().toList();
+    expect(icons.toSet().length, icons.length);
   });
 }

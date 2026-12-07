@@ -72,7 +72,7 @@ class SidebarHeader extends StatelessWidget {
                           Text(
                             L.appName,
                             maxLines: 1,
-                            style: F.text(size: 13.5, weight: 590, color: p.fg).copyWith(letterSpacing: -0.13),
+                            style: F.title(size: 13.5, weight: 590, color: p.fg).copyWith(letterSpacing: -0.13),
                           ),
                         ],
                       ),

@@ -118,7 +118,7 @@ class UpdateConfirmDialog extends StatelessWidget {
         borderRadius: BorderRadius.circular(R.lg),
         side: BorderSide(color: p.line),
       ),
-      title: Text(L.updateConfirmTitle, style: F.text(size: 15, weight: 590, color: p.fg)),
+      title: Text(L.updateConfirmTitle, style: F.title(size: 15, weight: 590, color: p.fg)),
       content: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 420),
         child: Column(

@@ -48,7 +48,7 @@ class PwDialog extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(S.s4, S.s3 + 2, S.s3, S.s3),
               child: Row(
                 children: [
-                  Expanded(child: Text(title, style: F.text(size: 15, weight: 590, color: p.fg))),
+                  Expanded(child: Text(title, style: F.title(size: 15, weight: 590, color: p.fg))),
                   if (onClose != null) PwIconButton(icon: Icons.close, tooltip: closeTooltip ?? L.addClose, onPressed: onClose),
                 ],
               ),
