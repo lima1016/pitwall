@@ -16,6 +16,7 @@ import 'package:pitwall_app/update/registry.dart';
 import 'package:pitwall_app/update/release.dart';
 import 'package:pitwall_app/update/release_notes.dart' show WhatsNew;
 import 'package:pitwall_app/update/update_controller.dart';
+import 'package:pitwall_app/update/update_log.dart';
 import 'package:pitwall_app/update/version.dart';
 import 'package:pitwall_app/ui/update_dialog.dart';
 
@@ -27,6 +28,7 @@ void main() {
   const ko = KoStrings();
   late Directory dir;
   late File file;
+  late File logFile;
   late List<UpdateLaunch> launched;
   late int quits;
   late String tag;
@@ -40,6 +42,8 @@ void main() {
   setUp(() {
     dir = Directory.systemTemp.createTempSync('pitwall-update-ui-');
     file = File('${dir.path}${Platform.pathSeparator}app_settings.json');
+    // 실제 %APPDATA%\pitwall\logs\update.log에 쓰지 않는다.
+    logFile = File('${dir.path}${Platform.pathSeparator}update.log');
     launched = [];
     quits = 0;
     tag = 'v0.3.0';
@@ -77,6 +81,7 @@ void main() {
       },
       // 서명 확인 자체는 signature_test·update_controller_test가 본다.
       verifySignature: (_, _) async => true,
+      log: UpdateLog(logFile),
       readZip: (_) async => Uint8List.fromList([1, 2, 3]),
       readSum: (_) async => sumBeside,
       readSig: (_) async => sigBeside,
@@ -358,6 +363,7 @@ void main() {
     await openSettings(tester);
     expect(find.text(ko.updateInstallFailed(ko.updateFailDownload)), findsWidgets);
     expect(find.text(ko.updateFailZipHint), findsOneWidget);
+    expect(logFile.readAsStringSync(), contains('prepare failed reason=download'), reason: '임시 폴더 기록에만 쓴다');
   });
 
   testWidgets('zip 파일로 설치: 고르면 준비만 하고, 적용 확인창에 서명이 없다는 사실을 알린다', (tester) async {
