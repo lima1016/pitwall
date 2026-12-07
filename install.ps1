@@ -41,11 +41,13 @@ function Test-PitwallFolder($path) {
     if (-not (Test-Path -LiteralPath $path -PathType Container)) { return $false }
     $items = @(Get-ChildItem -LiteralPath $path -Force)
     if ($items.Count -eq 0) { return $true }
-    foreach ($marker in 'pitwall.exe', 'pitwall_app.exe') {
-        if (-not (Test-Path -LiteralPath (Join-Path $path $marker) -PathType Leaf)) { return $false }
-    }
     foreach ($i in $items) { if ($releaseNames -notcontains $i.Name) { return $false } }
-    return $true
+    # An in-app update that was cut off takes pitwall_app.exe out first (and may have taken more):
+    # reinstalling is how that gets fixed, so one exe or a cut-off update (<path>.update\moving) is enough.
+    foreach ($marker in 'pitwall.exe', 'pitwall_app.exe') {
+        if (Test-Path -LiteralPath (Join-Path $path $marker) -PathType Leaf) { return $true }
+    }
+    return (Test-Path -LiteralPath (Join-Path "$path.update" 'moving') -PathType Leaf)
 }
 foreach ($d in $dest, $staged, $old) {
     if (-not (Test-PitwallFolder $d)) {
@@ -172,7 +174,8 @@ if ((Test-Path -LiteralPath (Join-Path $dest 'pitwall.exe')) -and (Test-Path -Li
         'vcruntime140.dll', 'vcruntime140_1.dll', 'LICENSE', 'uninstall.ps1'
     # The folder goes through an environment variable so cmd does not expand a % in the path.
     $env:PITWALL_DEST = $dest
-    $del = ($files | ForEach-Object { "del /f /q `"%PITWALL_DEST%\$_`" 2>nul" }) -join ' & '
+    # `del` on a folder empties it: skip a user's folder that has one of these names.
+    $del = ($files | ForEach-Object { "if not exist `"%PITWALL_DEST%\$_\`" del /f /q `"%PITWALL_DEST%\$_`" 2>nul" }) -join ' & '
     Start-Process -WindowStyle Hidden cmd.exe -ArgumentList '/d', '/v:off', '/c', "ping -n 3 127.0.0.1 >nul & $del & rmdir /s /q `"%PITWALL_DEST%\data`" 2>nul & rmdir `"%PITWALL_DEST%`" 2>nul"
     Write-Host "pitwall: removed. Your settings are kept in $env:USERPROFILE\.pitwall"
 } else {
