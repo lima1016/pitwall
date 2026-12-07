@@ -228,6 +228,12 @@ impl Launcher {
         Ok(())
     }
 
+    /// 서버를 정상 종료할 때: 살아 있는 세션 프로세스를 [`PtyManager::kill_all`]로 끝낸다.
+    /// 상태는 바꾸지 않는다(`stopped`로 바꾸면 다음 실행의 [이어서 하기]에서 빠진다).
+    pub fn end_all(&self) {
+        self.ptys.kill_all();
+    }
+
     /// 끝난 세션을 보드에서 지운다. owned면 마지막 화면용 PTY도 같이 지운다 (DESIGN.md M6.7).
     pub fn dismiss(&self, id: &str) -> Result<(), DismissError> {
         let tag = self.board.owned_tag(id);
