@@ -342,7 +342,19 @@ void main() {
     expect(got?.row.key, 'PW-1');
     expect(jiraBranchFor('PW-45', '로그인 Login bug: empty list!'), 'issue-PW-45-login-bug-empty-list');
     expect(jiraBranchFor('PW-1', '한글만'), 'issue-PW-1');
-    expect(jiraFirstPrompt(detailOf('PW-1')), 'PW-1 PW-1 제목\n\nPW-1 설명');
+    expect(jiraFirstPrompt(detailOf('PW-1')), 'PW-1 PW-1 제목 PW-1 설명');
+  });
+
+  test('첫 지시는 한 줄이고 cmd.exe가 해석하는 문자가 없다 (claude.cmd로 띄워도 시작된다)', () {
+    final d = JiraIssueDetail(
+      row: row('PW-2'),
+      description: '1. "로그인" 버튼(위)\r\n2. 100% & a|b <x> ^!\n\n끝',
+      comments: const [],
+      commentTotal: 0,
+    );
+    final p = jiraFirstPrompt(d);
+    expect(p, 'PW-2 PW-2 제목 1. 로그인 버튼 위 2. 100 a b x 끝');
+    expect(RegExp('["%^&|<>!()\r\n]').hasMatch(p), isFalse);
   });
 
   testWidgets('화면을 닫으면 그 뒤 요청이 0번이다', (tester) async {
