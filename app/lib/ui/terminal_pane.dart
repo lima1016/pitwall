@@ -18,6 +18,7 @@ import '../api/pty.dart';
 import '../diag/diag_recorder.dart';
 import '../theme/tokens.dart';
 import 'file_drop.dart';
+import 'terminal_faint.dart';
 import 'terminal_links.dart';
 
 /// 터미널 키 (DESIGN.md 13장).
@@ -130,7 +131,8 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     _clearLink(rebuild: false); // 밑줄은 지난 터미널 버퍼의 칸을 가리킨다.
     // 서버 PTY는 Windows에서 ConPTY다. 줄 끝을 공백으로 채우고 다음 줄로 가므로 그 줄바꿈을 진짜 줄바꿈으로 본다.
     // reflow 끔: 크기가 바뀌면 ConPTY가 맨 위부터 다시 그리는데, 앞서 줄을 다시 접어 밀어낸 줄이 스크롤백에 겹친다.
-    final terminal = Terminal(
+    // 흐린 글자(추천 문구)는 테마에서 보이는 색으로 (terminal_faint.dart).
+    final terminal = FaintTerminal(
       maxLines: terminalScrollback,
       windowsPtyMode: Platform.isWindows,
       reflowEnabled: false,
