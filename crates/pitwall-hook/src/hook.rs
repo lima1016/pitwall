@@ -472,16 +472,17 @@ mod tests {
             let mut got = 0usize;
             let mut buf = vec![0u8; 64 * 1024];
             // 헤더 포함 본문 끝까지 64 KiB마다 쉬며 읽는다(약 0.5초). 끊기면(잘린 업로드) 멈춘다.
-            // `read` 한 번이 돌려주는 양은 OS마다 다르다(macOS 루프백은 64 KiB보다 훨씬 작다): 읽은 양으로 쉰다.
-            let mut rested = 0usize;
+            // `read` 한 번이 돌려주는 양은 OS마다 다르고(macOS 루프백은 64 KiB보다 훨씬 작다) `sleep`은 늦게 깰 수
+            // 있다(macOS CI). 그래서 읽은 양으로 정한 목표 시각까지만 쉰다: 늦게 깬 만큼 다음에 덜 쉰다.
+            let start = std::time::Instant::now();
             while got < len {
                 match sock.read(&mut buf) {
                     Ok(0) | Err(_) => break,
                     Ok(n) => got += n,
                 }
-                while rested + buf.len() <= got {
-                    rested += buf.len();
-                    std::thread::sleep(Duration::from_millis(10));
+                let due = start + Duration::from_millis(10) * (got / buf.len()) as u32;
+                if let Some(wait) = due.checked_duration_since(std::time::Instant::now()) {
+                    std::thread::sleep(wait);
                 }
             }
             let _ = sock.write_all(no_content().as_bytes());
