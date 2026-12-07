@@ -370,6 +370,19 @@ pub fn is_repo(dir: &Path) -> bool {
     git_readonly(dir, &["rev-parse", "--is-inside-work-tree"]).is_ok_and(|s| s.trim() == "true")
 }
 
+/// `dir`이 git 작업 폴더의 맨 위 폴더인지(하위 폴더면 false). git이 없거나 실패해도 false.
+/// 경로를 비교하지 않고 `--show-prefix`(맨 위면 빈 줄)를 본다: 8.3 이름·링크 차이를 피한다.
+pub fn is_repo_root(dir: &Path) -> bool {
+    git_readonly(
+        dir,
+        &["rev-parse", "--is-inside-work-tree", "--show-prefix"],
+    )
+    .is_ok_and(|s| {
+        let mut lines = s.lines();
+        lines.next().map(str::trim) == Some("true") && lines.next().unwrap_or("").trim().is_empty()
+    })
+}
+
 /// `git worktree list --porcelain`. 저장소가 아니면 git 오류.
 pub fn worktrees(repo: &Path) -> Result<Vec<Worktree>, GitError> {
     git_readonly(repo, &["worktree", "list", "--porcelain"]).map(|s| parse_worktrees(&s))
@@ -1727,6 +1740,18 @@ pub(crate) mod tests {
     fn cleanable_of_non_repo_is_git_error() {
         let dir = tempfile::tempdir().unwrap();
         assert!(cleanable_worktrees(dir.path(), |_| false).is_err());
+    }
+
+    #[test]
+    fn is_repo_root_only_for_the_top_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = init_repo(dir.path());
+        let sub = repo.join("web");
+        std::fs::create_dir(&sub).unwrap();
+        assert!(is_repo_root(&repo));
+        assert!(!is_repo_root(&sub));
+        assert!(is_repo(&sub));
+        assert!(!is_repo_root(dir.path()));
     }
 
     #[test]
