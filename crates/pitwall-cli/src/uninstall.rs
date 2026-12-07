@@ -99,7 +99,7 @@ impl Ops for SystemOps {
         sys::remove_registration()
     }
     fn remove_file(&mut self, path: &Path) -> io::Result<()> {
-        fs::remove_file(path)
+        remove_entry(path)
     }
     fn sleep(&mut self, d: Duration) {
         std::thread::sleep(d);
@@ -535,8 +535,22 @@ fn list_files(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// 빈 폴더를 아래부터 지운다(파일이 남은 폴더는 그대로 둔다).
+/// 파일이나 링크를 지운다. 폴더 링크(정션)는 `remove_file`로 안 지워져 링크 자체만 `remove_dir`로 지운다.
+fn remove_entry(path: &Path) -> io::Result<()> {
+    fs::remove_file(path).or_else(|e| {
+        if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+            fs::remove_dir(path).map_err(|_| e)
+        } else {
+            Err(e)
+        }
+    })
+}
+
+/// 빈 폴더를 아래부터 지운다(파일이 남은 폴더는 그대로 둔다). 링크(정션)는 따라 들어가지 않는다.
 fn remove_empty_dirs(dir: &Path) {
+    if !fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()) {
+        return;
+    }
     if let Ok(entries) = fs::read_dir(dir) {
         for e in entries.flatten() {
             if e.file_type().is_ok_and(|t| t.is_dir()) {
@@ -607,7 +621,7 @@ mod tests {
                 *n -= 1;
                 return Err(io::Error::from_raw_os_error(32));
             }
-            fs::remove_file(path)
+            remove_entry(path)
         }
         fn sleep(&mut self, _d: Duration) {
             self.sleeps += 1;
@@ -968,6 +982,51 @@ mod tests {
         for f in &theirs {
             assert!(f.exists(), "{}", f.display());
         }
+    }
+
+    #[cfg(windows)]
+    fn junction(link: &Path, to: &Path) {
+        let ok = std::process::Command::new("cmd")
+            .arg("/c")
+            .arg("mklink")
+            .arg("/J")
+            .arg(link)
+            .arg(to)
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+    }
+
+    /// 릴리스 이름(`data` 포함)이나 `data` 안의 것이 폴더 정션이면 링크만 지운다. 너머의 파일과
+    /// 빈 폴더는 그대로 두고, 링크를 지웠으면 남은 수에 넣지 않는다.
+    #[cfg(windows)]
+    #[test]
+    fn junctions_are_removed_without_touching_what_they_point_to() {
+        let (tmp, dest) = install();
+        let outside = tmp.path().join("outside");
+        fs::create_dir_all(outside.join("empty").join("inner")).unwrap();
+        fs::write(outside.join("keep.txt"), "k").unwrap();
+        fs::remove_dir_all(dest.join("data")).unwrap();
+        junction(&dest.join("data"), &outside);
+        let other = tmp.path().join("other");
+        fs::create_dir_all(other.join("empty")).unwrap();
+        junction(&dest.join("LICENSE"), &other);
+        let rec = Rec::default();
+        assert_eq!(uninstall(&dest, &mut FakeOps::new(), &rec), 0);
+        assert!(outside.join("keep.txt").is_file());
+        assert!(outside.join("empty").join("inner").is_dir(), "너머 빈 폴더");
+        assert!(other.join("empty").is_dir());
+        assert!(!dest.exists());
+
+        let (tmp, dest) = install();
+        let outside = tmp.path().join("outside");
+        fs::create_dir_all(outside.join("empty")).unwrap();
+        junction(&dest.join("data").join("link"), &outside);
+        assert_eq!(uninstall(&dest, &mut FakeOps::new(), &rec), 0);
+        assert!(outside.join("empty").is_dir());
+        assert!(!dest.exists());
     }
 
     /// `%`·`&`·`^`가 든 경로도 그대로 지운다(cmd가 변수로 펼치지 않는다). 옆 파일은 남는다.
