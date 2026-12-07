@@ -300,6 +300,20 @@ class _SettingsDialogState extends State<SettingsDialog> {
                   ],
                 ),
               ),
+              _SettingRow(
+                icon: Icons.local_florist_outlined,
+                title: L.paletteLabel,
+                control: Segmented<PaletteChoice>(
+                  keyPrefix: 'palette',
+                  semanticPrefix: L.paletteLabel,
+                  value: widget.theme.palette,
+                  onChanged: widget.theme.setPalette,
+                  options: [
+                    SegmentOption(PaletteChoice.basic, L.paletteBasic, id: 'basic'),
+                    SegmentOption(PaletteChoice.mugunghwa, L.paletteMugunghwa, id: 'mugunghwa'),
+                  ],
+                ),
+              ),
               if (lang != null)
                 _SettingRow(
                   icon: Icons.translate,

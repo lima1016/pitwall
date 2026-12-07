@@ -19,6 +19,7 @@ import 'state/board_controller.dart';
 import 'state/notices.dart';
 import 'state/sidebar_tree.dart';
 import 'theme/tokens.dart';
+import 'ui/theme_art.dart';
 import 'ui/board_view.dart';
 import 'ui/cleanup_offer.dart';
 import 'ui/file_drop.dart';
@@ -281,6 +282,8 @@ class PitwallApp extends StatelessWidget {
                 return Stack(
                   fit: StackFit.expand,
                   children: [
+                    // 바탕 그림(무궁화 테마). 접힌 띠에서는 그리지 않는다.
+                    if (!collapsed) const ThemeArt(sidebarWidth: Sidebar.width),
                     row,
                     collapsed
                         ? Positioned(
@@ -327,8 +330,8 @@ class PitwallApp extends StatelessWidget {
         return MaterialApp(
           title: L.appName,
           debugShowCheckedModeBanner: false,
-          theme: themeFor(Palette.light),
-          darkTheme: themeFor(Palette.dark),
+          theme: themeFor(theme.palette == PaletteChoice.mugunghwa ? Palette.mugunghwaLight : Palette.light),
+          darkTheme: themeFor(theme.palette == PaletteChoice.mugunghwa ? Palette.mugunghwaDark : Palette.dark),
           themeMode: theme.choice.mode,
           // 테마 전환은 즉시 바꾼다 (보간된 중간 색은 의미가 없다).
           themeAnimationDuration: Duration.zero,

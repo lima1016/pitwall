@@ -51,6 +51,37 @@ void main() {
     expect(json['theme'], 'system');
   });
 
+  group('palette (기본·무궁화)', () {
+    test('없거나 모르는 값이면 기본', () {
+      expect(SettingsStore(null).loadPalette(), PaletteChoice.basic);
+      file.parent.createSync(recursive: true);
+      for (final body in ['{}', '{"palette": "sepia"}', '{"palette": 1}']) {
+        file.writeAsStringSync(body);
+        expect(SettingsStore(file).loadPalette(), PaletteChoice.basic, reason: body);
+      }
+    });
+
+    test('palette만 바꾸고 다른 필드는 그대로 둔다', () async {
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync('{"theme": "dark", "server_exe": "x.exe"}');
+      await SettingsStore(file).savePalette(PaletteChoice.mugunghwa);
+      expect(SettingsStore(file).loadPalette(), PaletteChoice.mugunghwa);
+      final json = jsonDecode(file.readAsStringSync()) as Map<String, Object?>;
+      expect(json, {'theme': 'dark', 'server_exe': 'x.exe', 'palette': 'mugunghwa'});
+    });
+
+    test('ThemeController가 palette를 기억하고 바꾸면 알린다', () async {
+      final t = ThemeController(SettingsStore(file));
+      expect(t.palette, PaletteChoice.basic);
+      var told = 0;
+      t.addListener(() => told++);
+      await t.setPalette(PaletteChoice.mugunghwa);
+      expect(t.palette, PaletteChoice.mugunghwa);
+      expect(told, 1);
+      expect(ThemeController(SettingsStore(file)).palette, PaletteChoice.mugunghwa);
+    });
+  });
+
   test('파일 경로가 없으면 저장은 아무것도 하지 않는다', () async {
     await SettingsStore(null).saveTheme(ThemeChoice.light);
   });

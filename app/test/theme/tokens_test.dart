@@ -2,7 +2,8 @@
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' show Color;
+import 'dart:math' as math;
+import 'dart:ui' show Brightness, Color;
 
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_test/flutter_test.dart';
@@ -76,5 +77,63 @@ void main() {
       expect(p.ready, isNot(p.ok));
       expect(p.readyBg.a, lessThan(0.2));
     }
+  });
+
+  group('무궁화 테마 (색은 dancheong.nvim)', () {
+    double lum(Color c) {
+      double f(double v) => v <= 0.03928 ? v / 12.92 : math.pow((v + 0.055) / 1.055, 2.4).toDouble();
+      return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b);
+    }
+
+    double contrast(Color a, Color b) {
+      final x = lum(a), y = lum(b);
+      return (math.max(x, y) + 0.05) / (math.min(x, y) + 0.05);
+    }
+
+    test('배경·글자·터미널은 dancheong night/dawn 원본 값', () {
+      const d = Palette.mugunghwaDark, l = Palette.mugunghwaLight;
+      expect(d.brightness, Brightness.dark);
+      expect(l.brightness, Brightness.light);
+      expect(d.bg, const Color(0xFF16181F));
+      expect(d.fg, const Color(0xFFD8DAE5));
+      expect(d.terminal.red, const Color(0xFFE05A4E));
+      expect(d.terminal.brightWhite, const Color(0xFFF0F1F7));
+      expect(l.bg, const Color(0xFFF6F3EA));
+      expect(l.fg, const Color(0xFF393D56));
+      expect(l.terminal.blue, const Color(0xFF2C71B0));
+      expect(l.terminal.red, const Color(0xFFCE3224));
+    });
+
+    test('글자와 상태 색은 배경·사이드바·카드 위에서 4.5:1 이상', () {
+      for (final p in [Palette.mugunghwaDark, Palette.mugunghwaLight]) {
+        for (final (name, c) in [
+          ('fg', p.fg), ('muted', p.muted), ('brand', p.brand), ('ready', p.ready),
+          ('hot', p.hot), ('ok', p.ok), ('bad', p.bad),
+        ]) {
+          for (final (where, bg) in [('bg', p.bg), ('panel', p.panel), ('surface', p.surface)]) {
+            expect(contrast(c, bg), greaterThanOrEqualTo(4.5), reason: '${p.brightness} $name on $where');
+          }
+        }
+        expect(contrast(p.onBrand, p.brand), greaterThanOrEqualTo(4.5), reason: '${p.brightness} onBrand');
+      }
+    });
+
+    test('작업 중·준비됨·완료는 서로 다른 색, 목업 단계 토큰 규칙도 같다', () {
+      for (final p in [Palette.mugunghwaDark, Palette.mugunghwaLight]) {
+        expect(p.run, p.accent);
+        expect(p.ready, isNot(p.run));
+        expect(p.ready, isNot(p.ok));
+        expect(p.surface2, isNot(p.surface));
+        expect(p.lineStrong.a, greaterThan(p.line.a));
+        expect(p.hotLine.a, greaterThan(p.hotBg.a));
+      }
+    });
+
+    test('무궁화만 바탕 그림이 있다', () {
+      expect(Palette.dark.art, isNull);
+      expect(Palette.light.art, isNull);
+      expect(Palette.mugunghwaDark.art, 'assets/theme/mugunghwa.png');
+      expect(Palette.mugunghwaLight.art, 'assets/theme/mugunghwa.png');
+    });
   });
 }

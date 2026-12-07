@@ -1,5 +1,6 @@
 // 디자인 토큰. 다크는 Dracula 색이고(8.1 "다크 = Dracula", 웹과 다르다),
 // 라이트는 같은 이름의 두 번째 세트다(Linear 라이트 톤, 글자 대비 4.5:1 이상).
+// 무궁화 테마는 다크·라이트 한 쌍을 더 둔다(dancheong.nvim 색 + 무궁화 바탕 그림).
 // 위젯은 상수 대신 `context.pal`로 지금 테마의 값을 읽는다. 그림자는 쓰지 않는다.
 
 import 'package:material_ui/material_ui.dart';
@@ -43,6 +44,7 @@ class Palette extends ThemeExtension<Palette> {
     required this.termBg,
     required this.ready,
     required this.readyBg,
+    this.art,
   });
 
   final Brightness brightness;
@@ -64,6 +66,9 @@ class Palette extends ThemeExtension<Palette> {
 
   // 준비됨(`starting`, 첫 지시를 기다림). 작업 중(`run`)과 구별되는 색과 pill 바탕.
   final Color ready, readyBg;
+
+  /// 창 왼쪽 아래에 옅게 까는 바탕 그림(한 가지 색 + 알파 PNG, `fg`로 물들인다). 없으면 그리지 않는다.
+  final String? art;
 
   /// Dracula (https://draculatheme.com/contribute 색표). 반투명 흰색 선·바탕은 알파 값으로 쓴다.
   static const dark = Palette(
@@ -139,6 +144,84 @@ class Palette extends ThemeExtension<Palette> {
     readyBg: Color(0x140E7490),
   );
 
+  /// 무궁화 다크. 바탕·글자·터미널은 dancheong.nvim night(MIT) 원본 값,
+  /// 앱 전용 색은 그 팔레트 안에서 골랐다(bad만 카드 위 대비 때문에 bright red).
+  static const mugunghwaDark = Palette(
+    brightness: Brightness.dark,
+    bg: Color(0xFF16181F),
+    panel: Color(0xFF1C1F28),
+    surface: Color(0xFF232733),
+    surfaceHover: Color(0xFF2B3040),
+    fg: Color(0xFFD8DAE5),
+    fg2: Color(0xFFBEC2D2),
+    muted: Color(0xFFA3A9BD),
+    faint: Color(0xFF7B839C),
+    brand: Color(0xFF4FB5AD),
+    onBrand: Color(0xFF10201F),
+    accent: Color(0xFF4FB5AD),
+    accentHover: Color(0xFF74CCC5),
+    ring: Color(0x804FB5AD),
+    line: Color(0x1AFFFFFF),
+    lineSoft: Color(0x0FFFFFFF),
+    fill: Color(0x08FFFFFF),
+    fillHover: Color(0x12FFFFFF),
+    hot: Color(0xFFE5B567),
+    hotBg: Color(0x1FE5B567),
+    ok: Color(0xFF5FB573),
+    bad: Color(0xFFEB7F75),
+    badBg: Color(0x1FEB7F75),
+    terminal: _mugunghwaDarkTerminal,
+    surface2: Color(0xFF1F222C),
+    lineStrong: Color(0x24FFFFFF),
+    hotLine: Color(0x52E5B567),
+    okBg: Color(0x1F5FB573),
+    run: Color(0xFF4FB5AD),
+    runBg: Color(0x244FB5AD),
+    termBg: Color(0xFF1C1F28),
+    ready: Color(0xFF5C9CD6),
+    readyBg: Color(0x215C9CD6),
+    art: 'assets/theme/mugunghwa.png',
+  );
+
+  /// 무궁화 라이트. 바탕·글자·터미널은 dancheong.nvim dawn 원본 값. 상태 색은 원본 색상 그대로
+  /// 밝기만 한 단계 내렸다(사이드바 panel 위에서도 4.5:1).
+  static const mugunghwaLight = Palette(
+    brightness: Brightness.light,
+    bg: Color(0xFFF6F3EA),
+    panel: Color(0xFFEEEADD),
+    surface: Color(0xFFFDFCF8),
+    surfaceHover: Color(0xFFE6E1D0),
+    fg: Color(0xFF393D56),
+    fg2: Color(0xFF4A4F68),
+    muted: Color(0xFF5A6075),
+    faint: Color(0xFF656E89),
+    brand: Color(0xFF2E6C67),
+    onBrand: Color(0xFFFFFFFF),
+    accent: Color(0xFF2E6C67),
+    accentHover: Color(0xFF255A56),
+    ring: Color(0x802E6C67),
+    line: Color(0x1A393D56),
+    lineSoft: Color(0x0F393D56),
+    fill: Color(0xFFFDFCF8),
+    fillHover: Color(0x0A393D56),
+    hot: Color(0xFF86591A),
+    hotBg: Color(0x1A86591A),
+    ok: Color(0xFF336E42),
+    bad: Color(0xFFB42A1E),
+    badBg: Color(0x14B42A1E),
+    terminal: _mugunghwaLightTerminal,
+    surface2: Color(0xFFF1EDE2),
+    lineStrong: Color(0x24393D56),
+    hotLine: Color(0x4786591A),
+    okBg: Color(0x14336E42),
+    run: Color(0xFF2E6C67),
+    runBg: Color(0x142E6C67),
+    termBg: Color(0xFFFDFCF8),
+    ready: Color(0xFF27669F),
+    readyBg: Color(0x1427669F),
+    art: 'assets/theme/mugunghwa.png',
+  );
+
   /// 웹 `.badge-*`와 같은 상태 색. 모르는 상태는 muted.
   Color status(Status s) => switch (s) {
     Status.working => run,
@@ -210,6 +293,60 @@ const _lightTerminal = TerminalTheme(
   searchHitBackground: Color(0xFFFDE68A),
   searchHitBackgroundCurrent: Color(0xFFA5B4FC),
   searchHitForeground: Color(0xFF1A1B1E),
+);
+
+/// dancheong.nvim night ANSI 16색 (MIT, art220).
+const _mugunghwaDarkTerminal = TerminalTheme(
+  cursor: Color(0xFFD8DAE5),
+  selection: Color(0xFF2E3951),
+  foreground: Color(0xFFD8DAE5),
+  background: Color(0xFF16181F),
+  black: Color(0xFF232733),
+  red: Color(0xFFE05A4E),
+  green: Color(0xFF5FB573),
+  yellow: Color(0xFFE5B567),
+  blue: Color(0xFF5C9CD6),
+  magenta: Color(0xFFA582D0),
+  cyan: Color(0xFF4FB5AD),
+  white: Color(0xFFD8DAE5),
+  brightBlack: Color(0xFF5E657B),
+  brightRed: Color(0xFFEB7F75),
+  brightGreen: Color(0xFF7FCC92),
+  brightYellow: Color(0xFFF0CC8F),
+  brightBlue: Color(0xFF82B5E5),
+  brightMagenta: Color(0xFFBDA0DD),
+  brightCyan: Color(0xFF74CCC5),
+  brightWhite: Color(0xFFF0F1F7),
+  searchHitBackground: Color(0xFFE5B567),
+  searchHitBackgroundCurrent: Color(0xFF4FB5AD),
+  searchHitForeground: Color(0xFF16181F),
+);
+
+/// dancheong.nvim dawn ANSI 16색 (MIT, art220).
+const _mugunghwaLightTerminal = TerminalTheme(
+  cursor: Color(0xFF393D56),
+  selection: Color(0xFFC8D3E6),
+  foreground: Color(0xFF393D56),
+  background: Color(0xFFFDFCF8),
+  black: Color(0xFF393D56),
+  red: Color(0xFFCE3224),
+  green: Color(0xFF397B49),
+  yellow: Color(0xFF936419),
+  blue: Color(0xFF2C71B0),
+  magenta: Color(0xFF8656C0),
+  cyan: Color(0xFF337873),
+  white: Color(0xFFDBD5C1),
+  brightBlack: Color(0xFF5A6075),
+  brightRed: Color(0xFFDE4D41),
+  brightGreen: Color(0xFF428E54),
+  brightYellow: Color(0xFFAA741D),
+  brightBlue: Color(0xFF3383CB),
+  brightMagenta: Color(0xFF956CC8),
+  brightCyan: Color(0xFF3B8B85),
+  brightWhite: Color(0xFFEEEADD),
+  searchHitBackground: Color(0xFFF0CC8F),
+  searchHitBackgroundCurrent: Color(0xFFC8D3E6),
+  searchHitForeground: Color(0xFF393D56),
 );
 
 extension PaletteContext on BuildContext {
