@@ -1449,7 +1449,7 @@ class EnStrings extends Strings {
   @override
   final diagBeat = 'Motion';
   @override
-  final diagBeatHint = 'Freezes spinners and pet, for comparison';
+  final diagBeatHint = 'Freezes pet and loading spinners, for comparison';
   @override
   final diagBeatStop = 'Turn off';
   @override

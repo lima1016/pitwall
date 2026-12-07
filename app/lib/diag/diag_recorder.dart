@@ -68,7 +68,7 @@ class DiagSummary {
   int buildUs = 0;
   int maxBuildUs = 0;
 
-  /// 고리·펫이 같이 듣는 박자([Beat])가 뛴 수. 박자마다 창 전체를 한 번 그린다.
+  /// 펫·로딩 고리·"N초"가 같이 듣는 박자([Beat])가 뛴 수. 듣는 쪽이 다시 그리면 창 전체를 한 번 그린다.
   int beats = 0;
   int? memStartMb;
   int? memMaxMb;
