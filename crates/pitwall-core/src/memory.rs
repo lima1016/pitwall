@@ -1095,6 +1095,7 @@ pub(crate) mod tests {
         fs::remove_file(&probe).unwrap();
         let file = root.join(".claude").join("a.md");
         fs::write(&file, "top secret").unwrap();
+        let before = names(&root.join(".claude"));
         let r = write_with(
             &root,
             ".claude/a.md",
@@ -1117,7 +1118,37 @@ pub(crate) mod tests {
                 .file_type()
                 .is_symlink()
         );
-        assert_eq!(names(&root.join(".claude")), vec!["a.md".to_owned()]);
+        // 임시 파일은 지워지고 원래 있던 것만 남는다.
+        assert_eq!(names(&root.join(".claude")), before);
+    }
+
+    /// 바꿔 넣기 전에 파일 자리가 밖 폴더를 가리키는 링크(Windows는 junction)로 바뀌어도 넣지 않는다.
+    /// 파일 링크를 못 만드는 Windows에서도 도는 같은 시나리오.
+    #[test]
+    fn file_swapped_for_dir_link_before_replace_is_refused() {
+        let (_d, root, outside) = setup();
+        let file = root.join(".claude").join("a.md");
+        fs::write(&file, "top secret").unwrap();
+        let before = names(&root.join(".claude"));
+        let r = write_with(
+            &root,
+            ".claude/a.md",
+            "pwned",
+            Some(&hash("top secret")),
+            |_| {},
+            |real| {
+                fs::remove_file(real).unwrap();
+                dir_link(&outside, real);
+            },
+        );
+        // Unix는 `Escapes`, Windows는 junction을 파일로 열 수 없어 `Io`(접근 거부). 어느 쪽이든 쓰지 않는다.
+        assert!(r.is_err(), "{r:?}");
+        assert_eq!(names(&outside), vec!["secret.md".to_owned()]);
+        assert_eq!(
+            fs::read_to_string(outside.join("secret.md")).unwrap(),
+            "top secret"
+        );
+        assert_eq!(names(&root.join(".claude")), before);
     }
 
     /// 바꿔 넣기 전에 부모 폴더가 밖을 가리키는 링크로 바뀌어도 넣지 않는다.
