@@ -334,7 +334,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 - **M5.1+** 서버 자동 실행·종료(7.2), 알림, 펫.
 - **M6** 에이전트 작업 흐름: 화면 읽기 판정·다른 에이전트·모바일·원격 서버는 하지 않는다.
 - **M6.0** UI 개편: 설정 창, 인박스, 글꼴 Pretendard(KS X 1001 한글로 줄인 `Pitwall Sans`)·JetBrains Mono.
-- **M6.1** 작업 = worktree: 기본 위치 새 worktree, 정리(`git::remove_worktree`, force 없음, HEAD·기본 기준·`origin/develop`에 합쳐진 브랜치만 지움, 안에 링크·정션이 있거나 다 훑지 못하면 막고 정리 가능 목록에서 뺌, 목록은 항목 2만 개까지만 훑음), 빌드 결과(`.jar`·`.war`) 메인 복사(1초 확인, 한 방향, 메인 쪽 폴더가 링크면 안 씀).
+- **M6.1** 작업 = worktree: 기본 위치 새 worktree, 정리(`git::remove_worktree`, force 없음, HEAD·기본 기준·`origin/develop`에 합쳐진 브랜치만 지움, 안에 링크·정션이 있거나 다 훑지 못하면 막고 정리 가능 목록에서 뺌, 목록은 항목 2만 개까지만 훑음, 만든 뒤 커밋 없는 브랜치(reflog 한 줄)는 목록에서 뺌), 빌드 결과(`.jar`·`.war`) 메인 복사(1초 확인, 한 방향, 메인 쪽 폴더가 링크면 안 씀).
 - **M6.2** diff 리뷰 루프: 하지 않는다.
 - **M6.3** 세션 복원: [이어서 하기] = 같은 위치에서 `claude --resume <id>`. 대상: `stopped`·`ended`가 아닌 기록과 이번 실행의 `failed` owned 중 `prompted`, 안전한 id(1~128자 `[A-Za-z0-9_-]`), 살아 있지 않음, 등록된 프로젝트. `.jsonl`은 있는지만 본다(못 읽으면 빼지 않음).
 - **M6.3-2** 세션 기록(예외 3): [기록] 탭. 최근 300개 `.jsonl`의 `cwd`·브랜치·제목·첫 프롬프트(앞 1 MiB·뒤 64 KiB), 등록된 프로젝트 안만. [이어서]는 그 `cwd`에서. 친 글이 없으면 슬래시 명령.
@@ -458,6 +458,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-01 | worktree 정리는 `remove_worktree` 하나, 합쳐진 브랜치만 지움 | 커밋 보호 |
 | 2026-12-05 | worktree 안(무시된 폴더 포함)에 심볼릭 링크·정션이 있으면 정리를 막는다 | `worktree remove`가 링크 너머를 지울 수 있다(#198) |
 | 2026-12-05 | 정리 가능 목록: 링크 찾기는 항목 2만 개까지(넘으면 뺌), 합쳐짐은 기준마다 `for-each-ref --merged` 한 번 | 큰 `node_modules`를 끝까지 훑고 worktree마다 merge-base 3번 |
+| 2026-12-07 | 정리 가능 목록에서 만든 뒤 커밋한 적 없는 브랜치는 뺀다(직접 정리는 됨), 이미 없는 worktree 정리는 실패로 안 셈 | 다른 세션이 막 만든 worktree가 [모두 정리]에 들어감 |
 | 2026-12-02 | 사용량 API·`usage.rs` 삭제 | 내부 형식 읽기 축소(사용자 결정) |
 | 2026-12-05 | 플랜 사용량 표시 삭제 | 사용자 결정, 다른 곳에서 쓴 양이 늦게 반영 |
 | 2026-12-02 | `web/` 삭제, 서버는 API·hook·`/ws`만, Host·Origin·토큰 검사 유지 | 클라이언트 하나 |
