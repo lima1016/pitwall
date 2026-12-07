@@ -341,6 +341,29 @@ void main() {
     expect(api.count('comment:PW-1'), 1);
   });
 
+  testWidgets('댓글: 사람 목록이 줄어든 뒤 Enter를 눌러도 깨지지 않는다', (tester) async {
+    final (api, _) = await pumpJira(tester);
+    await tester.tap(find.byKey(const ValueKey('jira-row-PW-1')));
+    await tester.pumpAndSettle();
+    final box = find.byKey(const ValueKey('jira-comment'));
+    api.users = const [JiraUser(id: 'acc:1', name: 'Kim'), JiraUser(id: 'acc:2', name: 'Kang')];
+    await tester.enterText(box, '@k');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('jira-mention-acc:2')), findsOneWidget);
+    // 새 글자를 친 뒤 결과가 오기 전에 옛 목록에서 두 번째를 고른다. 새 결과는 한 명.
+    api.users = const [JiraUser(id: 'acc:1', name: 'Kim')];
+    await tester.enterText(box, '@ki');
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(tester.widget<TextField>(box).controller!.text, '@Kim ');
+  });
+
   testWidgets('저장한 필터는 [필터] 창 안: 조건이 없으면 저장할 수 없고, 켜면 이름을 미리 채워 저장한다', (tester) async {
     final (api, _) = await pumpJira(tester);
     expect(find.text(ko.jiraSavedViews.toUpperCase()), findsNothing, reason: '왼쪽 메뉴에는 없다');

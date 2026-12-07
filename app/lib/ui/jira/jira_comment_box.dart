@@ -187,7 +187,13 @@ class _JiraCommentBoxState extends State<JiraCommentBox> {
     if (q == null || q.$2.isEmpty) return;
     _timer = Timer(const Duration(milliseconds: 250), () async {
       final list = await widget.ws.searchUsers(q.$2);
-      if (mounted && gen == _gen) setState(() => _found = list);
+      if (mounted && gen == _gen) {
+        setState(() {
+          _found = list;
+          // 옛 목록에서 고른 자리가 새 목록 밖이면 처음으로.
+          if (_pick >= list.length) _pick = 0;
+        });
+      }
     });
   }
 
@@ -243,7 +249,7 @@ class _JiraCommentBoxState extends State<JiraCommentBox> {
         return KeyEventResult.handled;
       }
       if (e.logicalKey == LogicalKeyboardKey.enter) {
-        _choose(_found[_pick]);
+        _choose(_found[_pick.clamp(0, _found.length - 1)]);
         return KeyEventResult.handled;
       }
       if (e.logicalKey == LogicalKeyboardKey.escape) {
