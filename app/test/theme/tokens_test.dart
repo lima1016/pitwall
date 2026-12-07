@@ -79,17 +79,17 @@ void main() {
     }
   });
 
+  double lum(Color c) {
+    double f(double v) => v <= 0.03928 ? v / 12.92 : math.pow((v + 0.055) / 1.055, 2.4).toDouble();
+    return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b);
+  }
+
+  double contrast(Color a, Color b) {
+    final x = lum(a), y = lum(b);
+    return (math.max(x, y) + 0.05) / (math.min(x, y) + 0.05);
+  }
+
   group('무궁화 테마 (색은 dancheong.nvim)', () {
-    double lum(Color c) {
-      double f(double v) => v <= 0.03928 ? v / 12.92 : math.pow((v + 0.055) / 1.055, 2.4).toDouble();
-      return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b);
-    }
-
-    double contrast(Color a, Color b) {
-      final x = lum(a), y = lum(b);
-      return (math.max(x, y) + 0.05) / (math.min(x, y) + 0.05);
-    }
-
     test('배경·글자·터미널은 dancheong night/dawn 원본 값', () {
       const d = Palette.mugunghwaDark, l = Palette.mugunghwaLight;
       expect(d.brightness, Brightness.dark);
@@ -132,8 +132,69 @@ void main() {
     test('무궁화만 바탕 그림이 있다', () {
       expect(Palette.dark.art, isNull);
       expect(Palette.light.art, isNull);
+      expect(Palette.everforestDark.art, isNull);
+      expect(Palette.everforestLight.art, isNull);
       expect(Palette.mugunghwaDark.art, 'assets/theme/mugunghwa.png');
       expect(Palette.mugunghwaLight.art, 'assets/theme/mugunghwa.png');
+    });
+  });
+
+  group('Everforest 테마 (색은 sainnhe/everforest medium)', () {
+    test('다크 바탕·글자·터미널은 원본 값, 라이트는 바탕과 터미널 글자가 원본 값', () {
+      const d = Palette.everforestDark, l = Palette.everforestLight;
+      expect(d.brightness, Brightness.dark);
+      expect(l.brightness, Brightness.light);
+      expect(d.bg, const Color(0xFF2D353B));
+      expect(d.panel, const Color(0xFF232A2E));
+      expect(d.fg, const Color(0xFFD3C6AA));
+      expect(d.ok, const Color(0xFFA7C080));
+      expect(d.terminal.background, const Color(0xFF2D353B));
+      expect(d.terminal.red, const Color(0xFFE67E80));
+      expect(d.terminal.cyan, const Color(0xFF83C092));
+      expect(l.bg, const Color(0xFFFDF6E3));
+      expect(l.panel, const Color(0xFFEFEBD4));
+      expect(l.terminal.foreground, const Color(0xFF5C6A72));
+    });
+
+    test('글자와 상태 색은 배경·사이드바·카드 위에서 4.5:1 이상', () {
+      for (final p in [Palette.everforestDark, Palette.everforestLight]) {
+        for (final (name, c) in [
+          ('fg', p.fg), ('muted', p.muted), ('brand', p.brand), ('ready', p.ready),
+          ('hot', p.hot), ('ok', p.ok), ('bad', p.bad),
+        ]) {
+          for (final (where, bg) in [('bg', p.bg), ('panel', p.panel), ('surface', p.surface)]) {
+            expect(contrast(c, bg), greaterThanOrEqualTo(4.5), reason: '${p.brightness} $name on $where');
+          }
+        }
+        expect(contrast(p.onBrand, p.brand), greaterThanOrEqualTo(4.5), reason: '${p.brightness} onBrand');
+      }
+    });
+
+    test('터미널 글자 색은 터미널 바탕 위에서 4.5:1 이상 (흐린 글자는 4:1)', () {
+      for (final p in [Palette.everforestDark, Palette.everforestLight]) {
+        final t = p.terminal;
+        for (final (name, c) in [
+          ('foreground', t.foreground), ('red', t.red), ('green', t.green), ('yellow', t.yellow),
+          ('blue', t.blue), ('magenta', t.magenta), ('cyan', t.cyan),
+        ]) {
+          expect(contrast(c, t.background), greaterThanOrEqualTo(4.5), reason: '${p.brightness} $name');
+        }
+        expect(contrast(t.brightBlack, t.background), greaterThanOrEqualTo(4.0), reason: '${p.brightness} brightBlack');
+      }
+    });
+
+    test('작업 중·준비됨·완료는 서로 다른 색, 목업 단계 토큰 규칙도 같다', () {
+      for (final p in [Palette.everforestDark, Palette.everforestLight]) {
+        expect(p.run, p.accent);
+        expect(p.ready, isNot(p.run));
+        expect(p.ready, isNot(p.ok));
+        expect(p.ok, isNot(p.run));
+        expect(p.surface2, isNot(p.surface));
+        expect(p.lineStrong.a, greaterThan(p.line.a));
+        expect(p.hotLine.a, greaterThan(p.hotBg.a));
+        expect(p.status(Status.working), p.run);
+        expect(p.status(Status.starting), p.ready);
+      }
     });
   });
 }

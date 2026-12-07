@@ -79,6 +79,9 @@ void main() {
       expect(t.palette, PaletteChoice.mugunghwa);
       expect(told, 1);
       expect(ThemeController(SettingsStore(file)).palette, PaletteChoice.mugunghwa);
+      await t.setPalette(PaletteChoice.everforest);
+      expect(jsonDecode(file.readAsStringSync())['palette'], 'everforest');
+      expect(SettingsStore(file).loadPalette(), PaletteChoice.everforest);
     });
   });
 

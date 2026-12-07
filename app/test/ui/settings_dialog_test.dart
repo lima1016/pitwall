@@ -142,6 +142,22 @@ void main() {
     expect(find.byKey(const ValueKey('mugunghwa-art')), findsNothing);
   });
 
+  testWidgets('일반: 스타일 [Everforest]를 누르면 색이 바로 바뀌고 바탕 그림은 없다', (tester) async {
+    final theme = ThemeController(SettingsStore(null));
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+    addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+    await pumpApp(tester, theme: theme);
+    await openSettings(tester);
+    await tester.tap(find.byKey(const ValueKey('palette-everforest')));
+    await tester.pumpAndSettle();
+    expect(theme.palette, PaletteChoice.everforest);
+    expect(paletteOf(tester), same(Palette.everforestDark));
+    expect(find.byKey(const ValueKey('mugunghwa-art')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('theme-light')));
+    await tester.pumpAndSettle();
+    expect(paletteOf(tester), same(Palette.everforestLight));
+  });
+
   testWidgets('일반: 언어를 바꾸면 열린 설정 창과 앱 전체가 바로 영어', (tester) async {
     final file = File('${dir.path}${Platform.pathSeparator}app_settings.json');
     final lang = LanguageController(SettingsStore(file), systemLocale: () => const Locale('ko'));

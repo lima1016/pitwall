@@ -1,5 +1,5 @@
 // 앱 설정 (DESIGN.md 7.2). `%APPDATA%\pitwall\app_settings.json` 한 파일.
-// 필드: `theme`(앱이 읽고 쓴다), `palette`("basic" | "mugunghwa", 색 묶음과 바탕 그림, 앱이 읽고 쓴다), `server_exe`(사용자가 직접 넣고 앱은 읽기만 한다),
+// 필드: `theme`(앱이 읽고 쓴다), `palette`("basic" | "mugunghwa" | "everforest", 색 묶음과 바탕 그림, 앱이 읽고 쓴다), `server_exe`(사용자가 직접 넣고 앱은 읽기만 한다),
 // `sidebar_expanded`(사이드바 트리에서 펼친 프로젝트 id 배열, 앱이 읽고 쓴다),
 // `sidebar_collapsed`(bool, 기본 false, 사이드바 전체 접기, 앱이 읽고 쓴다),
 // `project_order`(사이드바 프로젝트 순서, 앱이 읽고 쓴다),
@@ -50,7 +50,8 @@ enum ThemeChoice {
 /// 색 묶음(스타일). 밝기(ThemeChoice)와 따로 고른다: 묶음마다 라이트·다크 한 쌍이 있다.
 enum PaletteChoice {
   basic('basic'),
-  mugunghwa('mugunghwa');
+  mugunghwa('mugunghwa'),
+  everforest('everforest');
 
   const PaletteChoice(this.wire);
   final String wire;

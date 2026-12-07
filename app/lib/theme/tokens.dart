@@ -1,6 +1,7 @@
 // 디자인 토큰. 다크는 Dracula 색이고(8.1 "다크 = Dracula", 웹과 다르다),
 // 라이트는 같은 이름의 두 번째 세트다(Linear 라이트 톤, 글자 대비 4.5:1 이상).
 // 무궁화 테마는 다크·라이트 한 쌍을 더 둔다(dancheong.nvim 색 + 무궁화 바탕 그림).
+// Everforest 테마도 한 쌍이다(sainnhe/everforest medium 색, 바탕 그림 없음).
 // 위젯은 상수 대신 `context.pal`로 지금 테마의 값을 읽는다. 그림자는 쓰지 않는다.
 
 import 'package:material_ui/material_ui.dart';
@@ -222,6 +223,82 @@ class Palette extends ThemeExtension<Palette> {
     art: 'assets/theme/mugunghwa.png',
   );
 
+  /// Everforest 다크. 바탕·글자·상태 색은 sainnhe/everforest(MIT) dark medium 원본 값.
+  /// bad만 카드 위 대비 때문에 한 단계 밝고, muted는 원본 회색보다 밝은 회색이다.
+  static const everforestDark = Palette(
+    brightness: Brightness.dark,
+    bg: Color(0xFF2D353B),
+    panel: Color(0xFF232A2E),
+    surface: Color(0xFF343F44),
+    surfaceHover: Color(0xFF3D484D),
+    fg: Color(0xFFD3C6AA),
+    fg2: Color(0xFFC5B99F),
+    muted: Color(0xFFA6B0A0),
+    faint: Color(0xFF859289),
+    brand: Color(0xFF7FBBB3),
+    onBrand: Color(0xFF232A2E),
+    accent: Color(0xFF7FBBB3),
+    accentHover: Color(0xFF9BCBC4),
+    ring: Color(0x807FBBB3),
+    line: Color(0x1AFFFFFF),
+    lineSoft: Color(0x0FFFFFFF),
+    fill: Color(0x08FFFFFF),
+    fillHover: Color(0x12FFFFFF),
+    hot: Color(0xFFE69875),
+    hotBg: Color(0x1FE69875),
+    ok: Color(0xFFA7C080),
+    bad: Color(0xFFEC8E90),
+    badBg: Color(0x1FEC8E90),
+    terminal: _everforestDarkTerminal,
+    surface2: Color(0xFF30393F),
+    lineStrong: Color(0x24FFFFFF),
+    hotLine: Color(0x52E69875),
+    okBg: Color(0x1FA7C080),
+    run: Color(0xFF7FBBB3),
+    runBg: Color(0x247FBBB3),
+    termBg: Color(0xFF232A2E),
+    ready: Color(0xFFD699B6),
+    readyBg: Color(0x21D699B6),
+  );
+
+  /// Everforest 라이트. 바탕은 light medium 원본 값. 원본은 글자 대비가 낮아서
+  /// 글자와 상태 색은 원본 색상 그대로 밝기만 내렸다(사이드바 panel 위에서도 4.5:1).
+  static const everforestLight = Palette(
+    brightness: Brightness.light,
+    bg: Color(0xFFFDF6E3),
+    panel: Color(0xFFEFEBD4),
+    surface: Color(0xFFFFFBEF),
+    surfaceHover: Color(0xFFE6E2CC),
+    fg: Color(0xFF485359),
+    fg2: Color(0xFF5C6A72),
+    muted: Color(0xFF5F6C64),
+    faint: Color(0xFF7A887B),
+    brand: Color(0xFF26688C),
+    onBrand: Color(0xFFFFFFFF),
+    accent: Color(0xFF26688C),
+    accentHover: Color(0xFF1F5878),
+    ring: Color(0x8026688C),
+    line: Color(0x1A485359),
+    lineSoft: Color(0x0F485359),
+    fill: Color(0xFFFFFBEF),
+    fillHover: Color(0x0A485359),
+    hot: Color(0xFF9C4A0B),
+    hotBg: Color(0x1A9C4A0B),
+    ok: Color(0xFF5C6A00),
+    bad: Color(0xFFC02B28),
+    badBg: Color(0x14C02B28),
+    terminal: _everforestLightTerminal,
+    surface2: Color(0xFFF4F0D9),
+    lineStrong: Color(0x24485359),
+    hotLine: Color(0x479C4A0B),
+    okBg: Color(0x145C6A00),
+    run: Color(0xFF26688C),
+    runBg: Color(0x1426688C),
+    termBg: Color(0xFFFFFBEF),
+    ready: Color(0xFFA23F83),
+    readyBg: Color(0x14A23F83),
+  );
+
   /// 웹 `.badge-*`와 같은 상태 색. 모르는 상태는 muted.
   Color status(Status s) => switch (s) {
     Status.working => run,
@@ -347,6 +424,60 @@ const _mugunghwaLightTerminal = TerminalTheme(
   searchHitBackground: Color(0xFFF0CC8F),
   searchHitBackgroundCurrent: Color(0xFFC8D3E6),
   searchHitForeground: Color(0xFF393D56),
+);
+
+/// everforest dark medium ANSI 16색 (MIT, sainnhe). 원본에 밝은 색 단계가 없어 같은 값을 쓴다.
+const _everforestDarkTerminal = TerminalTheme(
+  cursor: Color(0xFFD3C6AA),
+  selection: Color(0xFF543A48),
+  foreground: Color(0xFFD3C6AA),
+  background: Color(0xFF2D353B),
+  black: Color(0xFF475258),
+  red: Color(0xFFE67E80),
+  green: Color(0xFFA7C080),
+  yellow: Color(0xFFDBBC7F),
+  blue: Color(0xFF7FBBB3),
+  magenta: Color(0xFFD699B6),
+  cyan: Color(0xFF83C092),
+  white: Color(0xFFD3C6AA),
+  brightBlack: Color(0xFF9DA9A0),
+  brightRed: Color(0xFFE67E80),
+  brightGreen: Color(0xFFA7C080),
+  brightYellow: Color(0xFFDBBC7F),
+  brightBlue: Color(0xFF7FBBB3),
+  brightMagenta: Color(0xFFD699B6),
+  brightCyan: Color(0xFF83C092),
+  brightWhite: Color(0xFFD3C6AA),
+  searchHitBackground: Color(0xFFDBBC7F),
+  searchHitBackgroundCurrent: Color(0xFF7FBBB3),
+  searchHitForeground: Color(0xFF2D353B),
+);
+
+/// everforest light medium 색상을 밝은 바탕에서 읽히게 어둡게 한 ANSI 16색. 글자색(foreground)은 원본 값.
+const _everforestLightTerminal = TerminalTheme(
+  cursor: Color(0xFF5C6A72),
+  selection: Color(0xFFE0DCC7),
+  foreground: Color(0xFF5C6A72),
+  background: Color(0xFFFFFBEF),
+  black: Color(0xFF5C6A72),
+  red: Color(0xFFC02B28),
+  green: Color(0xFF5C6A00),
+  yellow: Color(0xFF8F6600),
+  blue: Color(0xFF26688C),
+  magenta: Color(0xFFA23F83),
+  cyan: Color(0xFF1F7A58),
+  white: Color(0xFF5F6C64),
+  brightBlack: Color(0xFF6F7D74),
+  brightRed: Color(0xFFD1332F),
+  brightGreen: Color(0xFF6A7A00),
+  brightYellow: Color(0xFFA07400),
+  brightBlue: Color(0xFF2F7FA8),
+  brightMagenta: Color(0xFFB0478F),
+  brightCyan: Color(0xFF258A64),
+  brightWhite: Color(0xFF829181),
+  searchHitBackground: Color(0xFFEFD08A),
+  searchHitBackgroundCurrent: Color(0xFFBDC3AF),
+  searchHitForeground: Color(0xFF485359),
 );
 
 extension PaletteContext on BuildContext {

@@ -330,8 +330,16 @@ class PitwallApp extends StatelessWidget {
         return MaterialApp(
           title: L.appName,
           debugShowCheckedModeBanner: false,
-          theme: themeFor(theme.palette == PaletteChoice.mugunghwa ? Palette.mugunghwaLight : Palette.light),
-          darkTheme: themeFor(theme.palette == PaletteChoice.mugunghwa ? Palette.mugunghwaDark : Palette.dark),
+          theme: themeFor(switch (theme.palette) {
+            PaletteChoice.basic => Palette.light,
+            PaletteChoice.mugunghwa => Palette.mugunghwaLight,
+            PaletteChoice.everforest => Palette.everforestLight,
+          }),
+          darkTheme: themeFor(switch (theme.palette) {
+            PaletteChoice.basic => Palette.dark,
+            PaletteChoice.mugunghwa => Palette.mugunghwaDark,
+            PaletteChoice.everforest => Palette.everforestDark,
+          }),
           themeMode: theme.choice.mode,
           // 테마 전환은 즉시 바꾼다 (보간된 중간 색은 의미가 없다).
           themeAnimationDuration: Duration.zero,

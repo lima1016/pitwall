@@ -408,6 +408,8 @@ class EnStrings extends Strings {
   final paletteBasic = 'Default';
   @override
   final paletteMugunghwa = 'Mugunghwa';
+  @override
+  final paletteEverforest = 'Everforest';
 
   // 언어. 한국어 이름은 한국어 사전의 것을 그대로 쓴다.
   @override
