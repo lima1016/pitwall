@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
@@ -93,6 +94,8 @@ pub struct Launcher {
     session_settings: Option<PathBuf>,
     /// 서킷 이름 고르기부터 세션 등록까지(새 worktree면 `git worktree add`도) 한 번에 하나씩 (DESIGN.md 4.6).
     new_worktree: Mutex<()>,
+    /// 서버 정상 종료 중([`Launcher::end_all`]). 그 뒤 끝난 세션은 보드에 알리지 않는다.
+    shutting_down: Arc<AtomicBool>,
 }
 
 impl Launcher {
@@ -107,6 +110,7 @@ impl Launcher {
             program: program.into(),
             session_settings: None,
             new_worktree: Mutex::new(()),
+            shutting_down: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -207,11 +211,18 @@ impl Launcher {
                 .register_owned(tag, workspace.clone(), branch, now),
         };
         let board = self.board.clone();
+        let shutting_down = self.shutting_down.clone();
         let spec = owned_spec(program, workspace, self.session_settings.as_deref(), args);
         let spawned = self.ptys.spawn(
             tag,
             spec,
-            Box::new(move |success| board.process_exited(tag, success, Utc::now())),
+            Box::new(move |success| {
+                // 서버가 끝내서 끝난 세션은 서버가 그냥 죽었을 때처럼 상태를 두어 다음 실행의
+                // [이어서 하기]에 끊긴 세션으로 나오게 한다(`failed`면 기록이 지워질 수 있다).
+                if !shutting_down.load(Ordering::SeqCst) {
+                    board.process_exited(tag, success, Utc::now());
+                }
+            }),
         );
         if let Err(e) = spawned {
             self.board.discard_owned(tag);
@@ -226,6 +237,14 @@ impl Launcher {
         // PTY가 없거나 이미 끝났으면 죽일 것이 없다. 종료 결과는 종료 콜백이 반영한다.
         let _ = self.ptys.kill(tag);
         Ok(())
+    }
+
+    /// 서버를 정상 종료할 때: 살아 있는 세션 프로세스를 [`PtyManager::kill_all`]로 끝낸다.
+    /// 상태는 바꾸지 않고, 끝난 세션의 종료도 보드에 알리지 않는다. 서버가 그냥 죽었을 때와 같이
+    /// 다음 실행의 [이어서 하기]에 끊긴 세션으로 나온다(`stopped`·`failed`로 바꾸면 빠지거나 지워진다).
+    pub fn end_all(&self) {
+        self.shutting_down.store(true, Ordering::SeqCst);
+        self.ptys.kill_all();
     }
 
     /// 끝난 세션을 보드에서 지운다. owned면 마지막 화면용 PTY도 같이 지운다 (DESIGN.md M6.7).

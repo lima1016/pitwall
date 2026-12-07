@@ -2,7 +2,7 @@
 //!
 //! Windows 콘솔 닫기·로그오프·시스템 종료는 처리하지 않으면 기본 처리기가 곧바로 프로세스를 끝내
 //! 로그도 남지 않고 `runtime.json`도 남는다. 이 신호들은 처리기가 돌아온 뒤 약 5초면 OS가 끝내므로
-//! 로그 한 줄 → `runtime.json` 지우기만 먼저 하고, 느린 정리는 하지 않는다.
+//! 로그 한 줄 → `runtime.json` 지우기 → 세션 프로세스 끝내기만 먼저 하고, 느린 정리는 하지 않는다.
 
 use std::future::Future;
 use std::path::PathBuf;
@@ -96,15 +96,18 @@ pub(super) async fn signal() -> StopReason {
     }
 }
 
-/// 신호가 오면 먼저 로그를 쓰고 그다음 자기 `runtime.json`을 지운다. 연결 정리는 그 뒤에 axum이 한다.
+/// 신호가 오면 먼저 로그를 쓰고, 자기 `runtime.json`을 지우고, 세션 프로세스를 끝낸다(`end_sessions`,
+/// 창 없는 손자가 남지 않게, DESIGN.md 4.5). 연결 정리는 그 뒤에 axum이 한다.
 pub(super) async fn on_stop(
     signal: impl Future<Output = StopReason>,
     runtime_path: PathBuf,
     pid: u32,
+    end_sessions: impl FnOnce(),
 ) -> StopReason {
     let reason = signal.await;
     tracing::info!("{}", stop_line(reason));
     remove_runtime_if_ours(&runtime_path, pid);
+    end_sessions();
     reason
 }
 
@@ -143,9 +146,16 @@ mod tests {
         }
         .write(&path)
         .unwrap();
-        let got = on_stop(async { StopReason::ConsoleClose }, path.clone(), 42).await;
+        let ended = std::cell::Cell::new(false);
+        let got = on_stop(async { StopReason::ConsoleClose }, path.clone(), 42, || {
+            // 세션 끝내기는 runtime.json을 지운 뒤에 한다(콘솔 닫기는 약 5초만 준다).
+            assert!(!path.exists());
+            ended.set(true);
+        })
+        .await;
         assert_eq!(got, StopReason::ConsoleClose);
         assert!(!path.exists());
+        assert!(ended.get(), "세션을 끝내야 한다");
     }
 
     /// 다른 서버(다른 pid)의 runtime.json은 남긴다.
@@ -160,7 +170,7 @@ mod tests {
         }
         .write(&path)
         .unwrap();
-        on_stop(async { StopReason::Logoff }, path.clone(), 7).await;
+        on_stop(async { StopReason::Logoff }, path.clone(), 7, || {}).await;
         assert!(path.exists());
     }
 }
