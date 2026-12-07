@@ -177,13 +177,6 @@ void main() {
       expect(ProjectSummary.fromJson({'name': 'x'}), isNull);
     });
 
-    test('준비 명령: 있으면 그 값, 없거나 비면 null', () {
-      expect(ProjectSummary.fromJson({'id': 'p1', 'setup': 'npm ci'})!.setup, 'npm ci');
-      expect(ProjectSummary.fromJson({'id': 'p1', 'setup': ''})!.setup, isNull);
-      expect(ProjectSummary.fromJson({'id': 'p1', 'setup': 3})!.setup, isNull);
-      expect(ProjectSummary.fromJson({'id': 'p1'})!.setup, isNull);
-    });
-
     test('목록 파싱은 못 읽는 항목만 건너뛴다', () {
       final list = parseProjects([
         {'id': 'p1', 'name': 'a'},

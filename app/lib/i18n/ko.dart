@@ -551,12 +551,6 @@ class KoStrings extends Strings {
   @override
   String newLastFetch(String ago) => '마지막 fetch $ago';
   @override
-  String newSetup(String command) => '준비: $command';
-  @override
-  final setupMenu = '준비 명령';
-  @override
-  final setupTitle = '새 worktree 준비 명령';
-  @override
   final newBranchSpaces = '브랜치 이름에는 공백을 넣을 수 없습니다.';
   @override
   final newWorktree = 'worktree';

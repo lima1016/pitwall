@@ -6,7 +6,7 @@ use std::collections::{HashMap, VecDeque};
 use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -154,16 +154,6 @@ pub struct SpawnSpec {
     pub rows: u16,
     /// 더 넣을 환경 변수 (예: [`SESSION_HOOKS_ENV`]).
     pub env: Vec<(String, String)>,
-    /// 있으면 같은 PTY에서 먼저 돌리고, 끝나면 `program`을 띄운다 (DESIGN.md 4.5 "준비 명령").
-    pub setup: Option<SetupCommand>,
-}
-
-/// 준비 명령. 작업 폴더·크기·환경은 [`SpawnSpec`] 것을 쓰고 `env`를 더한다.
-#[derive(Debug, Clone)]
-pub struct SetupCommand {
-    pub program: PathBuf,
-    pub args: Vec<String>,
-    pub env: Vec<(String, String)>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -206,38 +196,14 @@ struct Pty {
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
     /// 쓰기 스레드([`start_writer`])로 가는 입력 큐. 살아 있는 동안만 있다.
     input: Mutex<Option<InputQueue>>,
-    /// 지금 돌고 있는 프로세스(준비 명령, 그다음 본 프로그램)를 죽인다.
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
-    /// 중지를 눌렀다. 준비 명령 뒤 본 프로그램을 띄우지 않는다. `killer` 잠금 안에서 본다.
-    stopping: AtomicBool,
-    /// 띄운 프로세스 id, 없으면 0 (진단·테스트용). 준비 명령 뒤에는 본 프로그램 것.
-    pid: AtomicU32,
+    /// 띄운 프로세스 id (진단·테스트용).
+    pid: Option<u32>,
 }
 
 impl Pty {
     fn exited(&self) -> bool {
         lock(&self.master).is_none()
-    }
-
-    /// 준비 명령이 끝났다: 중지 중이 아니면 같은 콘솔에 본 프로그램을 띄우고 끝날 때까지 기다린다.
-    /// 확인·띄우기·`killer` 바꾸기를 `killer` 잠금 하나 안에서 해서, 그 사이 중지가 새 프로세스를 놓치지 않는다.
-    /// 본 프로그램의 성공 여부를 돌려준다(띄우지 않았으면 false).
-    fn run_after_setup(&self, slave: &dyn portable_pty::SlavePty, cmd: CommandBuilder) -> bool {
-        let child = {
-            let mut killer = lock(&self.killer);
-            if self.stopping.load(Ordering::SeqCst) {
-                return false;
-            }
-            let Ok(child) = slave.spawn_command(cmd) else {
-                return false;
-            };
-            *killer = child.clone_killer();
-            self.pid
-                .store(child.process_id().unwrap_or(0), Ordering::SeqCst);
-            child
-        };
-        let mut child = child;
-        child.wait().map(|s| s.success()).unwrap_or(false)
     }
 
     /// 프로세스가 끝났다: 의사 콘솔과 입력 큐를 닫는다. Windows ConPTY는 콘솔을 닫아야 reader가 끝난다.
@@ -326,26 +292,10 @@ impl PtyManager {
             })
             .map_err(|e| spawn_err(&e))?;
 
-        // 준비 명령이 있으면 그것을 먼저 띄우고, 본 프로그램은 끝난 뒤 같은 slave로 띄운다.
-        let (first, then) = match &spec.setup {
-            Some(setup) => {
-                let mut s = spec.clone();
-                s.program.clone_from(&setup.program);
-                s.args.clone_from(&setup.args);
-                s.env.extend(setup.env.iter().cloned());
-                (command(tag, &s), Some(command(tag, &spec)))
-            }
-            None => (command(tag, &spec), None),
-        };
-        let mut child = pair.slave.spawn_command(first).map_err(|e| spawn_err(&e))?;
-        // slave를 닫아야 프로세스가 끝났을 때 reader가 EOF를 받는다. 본 프로그램이 남았으면 그 뒤에 닫는다.
-        let slave = match then {
-            Some(cmd) => Some((pair.slave, cmd)),
-            None => {
-                drop(pair.slave);
-                None
-            }
-        };
+        let cmd = command(tag, &spec);
+        let mut child = pair.slave.spawn_command(cmd).map_err(|e| spawn_err(&e))?;
+        // slave를 닫아야 프로세스가 끝났을 때 reader가 EOF를 받는다.
+        drop(pair.slave);
 
         let handles = pair
             .master
@@ -369,8 +319,7 @@ impl PtyManager {
             master: Mutex::new(Some(pair.master)),
             input: Mutex::new(Some(start_writer(writer))),
             killer: Mutex::new(child.clone_killer()),
-            stopping: AtomicBool::new(false),
-            pid: AtomicU32::new(child.process_id().unwrap_or(0)),
+            pid: child.process_id(),
         });
         lock(&self.shared.ptys).insert(tag, pty.clone());
 
@@ -378,11 +327,7 @@ impl PtyManager {
         let shared = self.shared.clone();
         std::thread::spawn(move || pump_output(reader, &out));
         std::thread::spawn(move || {
-            let mut success = child.wait().map(|s| s.success()).unwrap_or(false);
-            if let Some((slave, cmd)) = slave {
-                success = pty.run_after_setup(&*slave, cmd);
-                drop(slave);
-            }
+            let success = child.wait().map(|s| s.success()).unwrap_or(false);
             pty.close();
             drop(pty);
             shared.note_exited(tag);
@@ -492,8 +437,7 @@ impl PtyManager {
 
     /// 띄운 프로세스 id.
     pub fn pid(&self, tag: Uuid) -> Option<u32> {
-        let pid = self.get(tag).ok()?.pid.load(Ordering::SeqCst);
-        (pid != 0).then_some(pid)
+        self.get(tag).ok()?.pid
     }
 
     /// 프로세스를 죽인다. 이미 끝났으면 아무 일도 하지 않는다.
@@ -502,8 +446,6 @@ impl PtyManager {
         if pty.exited() {
             return Ok(());
         }
-        // 준비 명령 중이면 본 프로그램도 띄우지 않게 먼저 표시한다.
-        pty.stopping.store(true, Ordering::SeqCst);
         // 이미 끝나는 중이면 실패할 수 있다. 결과는 종료 콜백이 알려 준다.
         let _ = lock(&pty.killer).kill();
         Ok(())
@@ -761,65 +703,7 @@ mod tests {
             cols: 100,
             rows: 30,
             env: Vec::new(),
-            setup: None,
         }
-    }
-
-    fn with_setup(mut s: SpawnSpec, script: &str) -> SpawnSpec {
-        let (program, args) = shell(script);
-        s.setup = Some(SetupCommand {
-            program,
-            args,
-            env: vec![("PITWALL_TEST_SETUP".into(), "on".into())],
-        });
-        s
-    }
-
-    /// 준비 명령: 같은 터미널에서 먼저 돌고, 실패해도 끝나면 본 프로그램이 이어서 뜬다 (DESIGN.md 4.5).
-    /// 종료 결과는 본 프로그램 것이다.
-    #[test]
-    fn setup_runs_first_in_the_same_terminal_then_the_program() {
-        let dir = tempfile::tempdir().unwrap();
-        let m = PtyManager::default();
-        let (setup, main) = if cfg!(windows) {
-            (
-                "echo SETUP-%PITWALL_TEST_SETUP%& exit /b 3",
-                "echo MAIN-OUT",
-            )
-        } else {
-            ("echo SETUP-$PITWALL_TEST_SETUP; exit 3", "echo MAIN-OUT")
-        };
-        let (program, args) = shell(main);
-        let (tag, exited) = spawn(&m, with_setup(spec(program, args, dir.path()), setup));
-        let mut att = m.attach(tag).unwrap();
-        let text = wait_for_output(&mut att, "MAIN-OUT");
-        let (a, b) = (
-            text.find("SETUP-on").expect(&text),
-            text.find("MAIN-OUT").unwrap(),
-        );
-        assert!(a < b, "{text:?}");
-        assert!(exited.recv_timeout(WAIT).unwrap(), "본 프로그램이 성공했다");
-    }
-
-    /// 준비 명령 중에 중지하면 본 프로그램을 띄우지 않는다.
-    #[test]
-    fn kill_during_setup_does_not_start_the_program() {
-        let dir = tempfile::tempdir().unwrap();
-        let m = PtyManager::default();
-        let setup = if cfg!(windows) {
-            "echo SETUP-START& ping -n 30 127.0.0.1 >nul"
-        } else {
-            "echo SETUP-START; sleep 30"
-        };
-        let (program, args) = shell("echo MAIN-OUT");
-        let (tag, exited) = spawn(&m, with_setup(spec(program, args, dir.path()), setup));
-        let mut att = m.attach(tag).unwrap();
-        wait_for_output(&mut att, "SETUP-START");
-        m.kill(tag).unwrap();
-        assert!(!exited.recv_timeout(WAIT).unwrap());
-        let (screen, _) = lock(&m.get(tag).unwrap().output).screen.snapshot();
-        let text = String::from_utf8_lossy(&screen);
-        assert!(!text.contains("MAIN-OUT"), "{text:?}");
     }
 
     fn spawn(m: &PtyManager, s: SpawnSpec) -> (Uuid, mpsc::Receiver<bool>) {
@@ -1282,8 +1166,7 @@ mod tests {
             master: Mutex::new(Some(master)),
             input: Mutex::new(None),
             killer: Mutex::new(Box::new(NoopKiller)),
-            stopping: AtomicBool::new(false),
-            pid: AtomicU32::new(0),
+            pid: None,
         });
         lock(&m.shared.ptys).insert(tag, pty.clone());
         (tag, pty)

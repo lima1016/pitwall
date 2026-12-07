@@ -13,7 +13,7 @@ use crate::git::{self, BranchError, GitError};
 use crate::names;
 use crate::paths;
 use crate::project::Project;
-use crate::pty::{self, Attachment, PtyError, PtyManager, SetupCommand, SpawnSpec};
+use crate::pty::{self, Attachment, PtyError, PtyManager, SpawnSpec};
 use crate::session::Session;
 use crate::session::registry::{Board, DismissError, StopError};
 
@@ -166,11 +166,6 @@ impl Launcher {
         let (workspace, branch) = resolve_workspace(&project, location, req, &taken)?;
         // 메인 폴더 세션은 브랜치가 모두 같으니 서킷 이름을 세션 이름으로 붙인다 (DESIGN.md 4.6).
         let name = (location == Location::MainFolder).then(|| auto_branch(&project.path, &taken));
-        // 준비 명령은 방금 만든 worktree에서만 (DESIGN.md 4.5).
-        let setup = (location == Location::NewWorktree)
-            .then(|| self.board.project_setup(&project.id))
-            .flatten()
-            .map(|text| setup_spec(&text));
         self.spawn_owned(
             Some(&project.id),
             program,
@@ -178,7 +173,6 @@ impl Launcher {
             branch,
             name,
             claude_args(prompt, req.resume),
-            setup,
         )
     }
 
@@ -187,14 +181,12 @@ impl Launcher {
     pub fn launch_in(&self, workspace: PathBuf, args: Vec<String>) -> Result<Session, LaunchError> {
         let program = self.find_program()?;
         let branch = git::current_branch(&workspace);
-        self.spawn_owned(None, program, workspace, branch, None, args, None)
+        self.spawn_owned(None, program, workspace, branch, None, args)
     }
 
     /// 보드에 등록하고 PTY로 띄운다. 실패하면 세션을 남기지 않는다.
     /// `project_id`를 알면 새 worktree를 찾을 때 그 프로젝트의 worktree 목록만 다시 읽는다.
     /// `name`이 있으면 등록하면서 세션 이름으로 붙인다(탭 이름 바꾸기와 같은 값). `project_id`가 있을 때만 쓴다.
-    /// `setup`이 있으면 claude보다 먼저 같은 PTY에서 돌린다 (DESIGN.md 4.5).
-    #[allow(clippy::too_many_arguments)]
     fn spawn_owned(
         &self,
         project_id: Option<&str>,
@@ -203,7 +195,6 @@ impl Launcher {
         branch: Option<String>,
         name: Option<String>,
         args: Vec<String>,
-        setup: Option<SetupCommand>,
     ) -> Result<Session, LaunchError> {
         let tag = Uuid::new_v4();
         let now = Utc::now();
@@ -216,8 +207,7 @@ impl Launcher {
                 .register_owned(tag, workspace.clone(), branch, now),
         };
         let board = self.board.clone();
-        let mut spec = owned_spec(program, workspace, self.session_settings.as_deref(), args);
-        spec.setup = setup;
+        let spec = owned_spec(program, workspace, self.session_settings.as_deref(), args);
         let spawned = self.ptys.spawn(
             tag,
             spec,
@@ -324,7 +314,6 @@ fn owned_spec(
         cols: INITIAL_COLS,
         rows: INITIAL_ROWS,
         env,
-        setup: None,
     }
 }
 
@@ -337,54 +326,6 @@ fn spawn_spec(
 ) -> SpawnSpec {
     // 첫 지시는 `claude -- "<prompt>"` 실행 인자로 넘긴다 (13장).
     owned_spec(program, cwd, settings, claude_args(prompt, false))
-}
-
-/// 준비 명령을 띄울 셸 (DESIGN.md 4.5). Windows는 명령을 환경 변수로 넘겨 인자 따옴표 처리를 피하고,
-/// 그 한 번 펼치기에서는 안쪽 `%이름%`이 다시 펼쳐지지 않으므로 서버 환경으로 미리 펼친다.
-fn setup_spec(text: &str) -> SetupCommand {
-    if cfg!(windows) {
-        let shell =
-            std::env::var_os("ComSpec").map_or_else(|| PathBuf::from("cmd.exe"), PathBuf::from);
-        SetupCommand {
-            program: shell,
-            args: vec!["/d".into(), "/c".into(), format!("%{SETUP_ENV}%")],
-            env: vec![(
-                SETUP_ENV.to_owned(),
-                expand_cmd_vars(text, |n| std::env::var(n).ok()),
-            )],
-        }
-    } else {
-        SetupCommand {
-            program: "sh".into(),
-            args: vec!["-c".into(), text.to_owned()],
-            env: Vec::new(),
-        }
-    }
-}
-
-/// Windows 준비 명령을 담는 환경 변수.
-const SETUP_ENV: &str = "PITWALL_SETUP";
-
-/// cmd 프롬프트처럼 `%이름%`을 값으로 바꾼다. 없는 이름은 그대로 둔다.
-fn expand_cmd_vars(text: &str, var: impl Fn(&str) -> Option<String>) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(i) = rest.find('%') {
-        out.push_str(&rest[..i]);
-        let after = &rest[i + 1..];
-        if let Some(j) = after.find('%')
-            && j > 0
-            && let Some(v) = var(&after[..j])
-        {
-            out.push_str(&v);
-            rest = &after[j + 1..];
-            continue;
-        }
-        out.push('%');
-        rest = after;
-    }
-    out.push_str(rest);
-    out
 }
 
 /// Windows 배치 파일은 인자를 cmd.exe가 다시 해석한다 (DESIGN.md 4.5, 13장).
@@ -1099,73 +1040,6 @@ mod tests {
             f.launcher.launch(&r),
             Err(LaunchError::UnsafePrompt)
         ));
-    }
-
-    /// 준비 명령은 새 worktree에서만 claude보다 먼저 돈다. `%이름%`은 cmd 프롬프트처럼 펼치고,
-    /// 실패해도 claude는 뜨며 첫 지시는 cmd를 거치지 않아 그대로 넘어간다 (DESIGN.md 4.5).
-    #[cfg(windows)]
-    #[test]
-    fn setup_runs_only_for_new_worktree_and_keeps_the_prompt() {
-        let f = fixture(argv_echo_exe().to_str().unwrap());
-        let board = f.launcher.board();
-        board
-            .set_project_setup(
-                &f.project.id,
-                Some(r#"echo SETUP-RAN %OS% "q" %NOPE_X%& exit /b 1"#.into()),
-            )
-            .unwrap();
-        let prompt = r#"a & b "c" 100% <x>"#;
-        let mut r = req(&f, Location::NewWorktree);
-        r.prompt = Some(prompt.into());
-        let s = f.launcher.launch(&r).unwrap();
-        let text = screen_until(&f.launcher, &s.id, "ARGS-END");
-        let at = text
-            .find(r#"SETUP-RAN Windows_NT "q" %NOPE_X%"#)
-            .expect(&text);
-        assert!(at < text.find("ARG:").unwrap(), "{text:?}");
-        assert_eq!(
-            echoed_args(&f.launcher, &s.id),
-            vec!["--".to_owned(), prompt.to_owned()]
-        );
-        f.launcher.stop(&s.id).unwrap();
-
-        let s = f.launcher.launch(&req(&f, Location::MainFolder)).unwrap();
-        let text = screen_until(&f.launcher, &s.id, "ARGS-END");
-        assert!(!text.contains("SETUP-RAN"), "{text:?}");
-        f.launcher.stop(&s.id).unwrap();
-    }
-
-    #[test]
-    fn cmd_vars_expand_like_the_prompt() {
-        let var = |n: &str| (n == "HOME").then(|| r"C:\u".to_owned());
-        assert_eq!(
-            expand_cmd_vars(r"copy %HOME%\.env .", var),
-            r"copy C:\u\.env ."
-        );
-        assert_eq!(
-            expand_cmd_vars("%NOPE% 100% %% x%HOME%", var),
-            r"%NOPE% 100% %% xC:\u"
-        );
-        assert_eq!(expand_cmd_vars("%", var), "%");
-    }
-
-    /// `needle`이 나올 때까지 그 세션 화면 출력을 모은다.
-    #[cfg(windows)]
-    fn screen_until(launcher: &Launcher, id: &str, needle: &str) -> String {
-        let (_, mut att) = launcher.attach(id).unwrap();
-        let start = Instant::now();
-        let mut seen = att.backlog.clone();
-        loop {
-            let text = String::from_utf8_lossy(&seen).into_owned();
-            if text.contains(needle) {
-                return text;
-            }
-            assert!(start.elapsed() < Duration::from_secs(15), "{text:?}");
-            match att.live.try_recv() {
-                Ok(chunk) => seen.extend_from_slice(&chunk),
-                Err(_) => std::thread::sleep(Duration::from_millis(20)),
-            }
-        }
     }
 
     #[test]

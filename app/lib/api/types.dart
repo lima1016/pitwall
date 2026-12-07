@@ -239,15 +239,11 @@ class ProjectSummary {
     required this.sessionCount,
     required this.waitingCount,
     this.groups = const [],
-    this.setup,
   });
 
   final String id;
   final String name;
   final String path;
-
-  /// 새 worktree 준비 명령 (DESIGN.md 4.5). 없으면 null.
-  final String? setup;
   final int sessionCount;
   final int waitingCount;
 
@@ -266,10 +262,6 @@ class ProjectSummary {
       sessionCount: _as<int>(m['session_count']) ?? 0,
       waitingCount: _as<int>(m['waiting_count']) ?? 0,
       groups: (_as<List>(m['groups']) ?? const []).map(SessionGroup.fromJson).whereType<SessionGroup>().toList(),
-      setup: switch (_as<String>(m['setup'])) {
-        final s? when s.isNotEmpty => s,
-        _ => null,
-      },
     );
   }
 }

@@ -320,17 +320,6 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
               style: F.text(size: 11, color: p.muted),
             ),
           ],
-          // 준비 명령이 있으면 무엇이 먼저 도는지 흐린 한 줄 (DESIGN.md 4.5).
-          if (_project?.setup case final setup?) ...[
-            const SizedBox(height: S.s1),
-            Text(
-              L.newSetup(setup),
-              key: const ValueKey('new-setup'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: F.code(size: 11, color: p.muted),
-            ),
-          ],
           gap,
         ];
       case LaunchLocation.mainFolder:
