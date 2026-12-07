@@ -206,6 +206,9 @@ struct Pty {
     /// 쓰기 스레드([`start_writer`])로 가는 입력 큐. 살아 있는 동안만 있다.
     input: Mutex<Option<InputQueue>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
+    /// 프로세스 트리를 담은 Job Object ([`job_for`]). 중지하면 닫아 트리를 끝내고, 스스로 끝나면 풀어 둔다.
+    #[cfg(windows)]
+    tree: Mutex<Option<win32job::Job>>,
     /// 띄운 프로세스 id (진단·테스트용).
     pid: Option<u32>,
 }
@@ -224,7 +227,26 @@ impl Pty {
         // 입력 큐를 닫으면 쓰기 스레드는 하던 쓰기가 끝나는 대로(콘솔이 닫혀 실패해도) 끝난다.
         let input = lock(&self.input).take();
         drop(input);
+        // 스스로 끝났다: 따로 띄운 자식(브라우저 등)은 지금처럼 남긴다. 한도를 풀고 핸들을 닫는다.
+        #[cfg(windows)]
+        if let Some(job) = lock(&self.tree).take() {
+            let _ = job.set_extended_limit_info(&win32job::ExtendedLimitInfo::new());
+        }
     }
+}
+
+/// 띄운 프로세스를 새 Job Object에 넣는다 (DESIGN.md 4.5). 그 아래 프로세스는 자기 콘솔로 따로 떠도
+/// (MCP 서버, 배경 셸) 같은 Job에 든다. 핸들은 이것 하나라 닫으면(중지, 서버 종료) `KILL_ON_JOB_CLOSE`로
+/// 트리 전체가 끝난다. 띄운 뒤에 넣으므로 그 사이(첫 자식을 만들기 전)에 만든 자식은 빠질 수 있다.
+/// 넣지 못하면(바깥 Job이 막는 등) None: 지금처럼 직접 자식만 죽인다.
+#[cfg(windows)]
+fn job_for(child: &dyn portable_pty::Child) -> Option<win32job::Job> {
+    let handle = child.as_raw_handle()?;
+    let mut info = win32job::ExtendedLimitInfo::new();
+    info.limit_kill_on_job_close();
+    let job = win32job::Job::create_with_limit_info(&info).ok()?;
+    job.assign_process(handle as isize).ok()?;
+    Some(job)
 }
 
 /// [`PtyManager::stats`] 결과.
@@ -304,6 +326,8 @@ impl PtyManager {
 
         let cmd = command(tag, &spec);
         let mut child = pair.slave.spawn_command(cmd).map_err(|e| spawn_err(&e))?;
+        #[cfg(windows)]
+        let tree = job_for(&*child);
         // slave를 닫아야 프로세스가 끝났을 때 reader가 EOF를 받는다.
         drop(pair.slave);
 
@@ -329,6 +353,8 @@ impl PtyManager {
             master: Mutex::new(Some(pair.master)),
             input: Mutex::new(Some(start_writer(writer))),
             killer: Mutex::new(child.clone_killer()),
+            #[cfg(windows)]
+            tree: Mutex::new(tree),
             pid: child.process_id(),
         });
         lock(&self.shared.ptys).insert(tag, pty.clone());
@@ -451,14 +477,21 @@ impl PtyManager {
         self.get(tag).ok()?.pid
     }
 
-    /// 프로세스를 죽인다. 이미 끝났으면 아무 일도 하지 않는다.
+    /// 프로세스를 죽인다. Windows는 Job Object를 닫아 따로 띄운 자식까지 끝낸다.
+    /// 이미 끝났으면 아무 일도 하지 않는다.
     pub fn kill(&self, tag: Uuid) -> Result<(), PtyError> {
         let pty = self.get(tag)?;
         if pty.exited() {
             return Ok(());
         }
+        // Job을 먼저 꺼낸다: 직접 자식이 먼저 끝나면 종료 처리(`close`)가 Job을 풀어 버린다.
+        #[cfg(windows)]
+        let tree = lock(&pty.tree).take();
+        // 직접 자식은 실패 코드로 끝낸다(Job을 닫아 끝난 프로세스는 코드 0이라 `ended`처럼 보인다).
         // 이미 끝나는 중이면 실패할 수 있다. 결과는 종료 콜백이 알려 준다.
         let _ = lock(&pty.killer).kill();
+        #[cfg(windows)]
+        drop(tree);
         Ok(())
     }
 }
@@ -1113,6 +1146,88 @@ mod tests {
         }
     }
 
+    /// 명령줄에 `needle`이 든 PING.EXE의 프로세스 id (PowerShell CIM 조회).
+    #[cfg(windows)]
+    fn ping_pid(needle: &str) -> Option<u32> {
+        let script = format!(
+            "(Get-CimInstance Win32_Process -Filter \"Name='PING.EXE' and CommandLine like '%{needle}%'\").ProcessId"
+        );
+        let out = crate::process::command("powershell")
+            .args(["-NoProfile", "-Command", &script])
+            .output()
+            .ok()?;
+        String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .lines()
+            .next()?
+            .trim()
+            .parse()
+            .ok()
+    }
+
+    /// 세션 안에서 자기 콘솔로 따로 띄운(부모가 먼저 끝나 고아가 된) ping을 띄우고 pid를 돌려준다.
+    /// `-w <wait>`는 이 ping을 찾는 표시다.
+    #[cfg(windows)]
+    fn spawn_detached_ping(m: &PtyManager, tag: Uuid, wait: u32) -> u32 {
+        let line = format!(
+            "powershell -NoProfile -Command \"Start-Process -WindowStyle Hidden ping -ArgumentList '-n','120','-w','{wait}','127.0.0.1'\"\r\n"
+        );
+        m.write(tag, line.as_bytes()).unwrap();
+        let needle = format!("-w {wait}");
+        let start = Instant::now();
+        loop {
+            if let Some(pid) = ping_pid(&needle) {
+                return pid;
+            }
+            assert!(start.elapsed() < WAIT * 2, "따로 띄운 ping이 뜨지 않았다");
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    }
+
+    /// 중지는 따로 띄운(자기 콘솔, 부모 없는) 손자까지 죽인다 (Job Object, DESIGN.md 4.5).
+    #[cfg(windows)]
+    #[test]
+    fn kill_takes_down_detached_grandchildren() {
+        let dir = tempfile::tempdir().unwrap();
+        let m = PtyManager::default();
+        let (tag, exited) = spawn(&m, spec(interactive_shell(), vec![], dir.path()));
+        let orphan = spawn_detached_ping(&m, tag, 1771);
+
+        m.kill(tag).unwrap();
+        exited.recv_timeout(WAIT).unwrap();
+        let start = Instant::now();
+        while alive(orphan) {
+            if start.elapsed() > WAIT {
+                let _ = crate::process::command("taskkill")
+                    .args(["/F", "/PID", &orphan.to_string()])
+                    .output();
+                panic!("따로 띄운 손자 프로세스 {orphan}가 살아 있다");
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    /// 스스로 끝난 세션이 따로 띄운 프로세스는 지금처럼 남는다(중지할 때만 트리를 죽인다).
+    #[cfg(windows)]
+    #[test]
+    fn natural_exit_leaves_detached_processes_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let m = PtyManager::default();
+        let (tag, exited) = spawn(&m, spec(interactive_shell(), vec![], dir.path()));
+        let orphan = spawn_detached_ping(&m, tag, 1772);
+
+        m.write(tag, b"exit\r\n").unwrap();
+        exited.recv_timeout(WAIT).unwrap();
+        // 끝난 PTY를 지워도(핸들이 닫혀도) 남는다.
+        assert!(m.remove(tag));
+        std::thread::sleep(Duration::from_millis(500));
+        let survived = alive(orphan);
+        let _ = crate::process::command("taskkill")
+            .args(["/F", "/PID", &orphan.to_string()])
+            .output();
+        assert!(survived, "스스로 끝난 세션의 따로 띄운 프로세스까지 죽였다");
+    }
+
     /// resize에 받은 크기를 남기는 master.
     struct SizeMaster(Arc<Mutex<Vec<(u16, u16)>>>);
 
@@ -1250,6 +1365,8 @@ mod tests {
             master: Mutex::new(Some(master)),
             input: Mutex::new(None),
             killer: Mutex::new(Box::new(NoopKiller)),
+            #[cfg(windows)]
+            tree: Mutex::new(None),
             pid: None,
         });
         lock(&m.shared.ptys).insert(tag, pty.clone());
