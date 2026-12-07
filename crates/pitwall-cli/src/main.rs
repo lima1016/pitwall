@@ -46,7 +46,7 @@ enum Command {
         /// Remove only the hooks pitwall added
         #[arg(long)]
         uninstall: bool,
-        /// Target settings.json (default: ~/.claude/settings.json)
+        /// Target settings.json (default: $CLAUDE_CONFIG_DIR/settings.json, else ~/.claude/settings.json)
         #[arg(long, value_name = "PATH")]
         settings: Option<PathBuf>,
     },
