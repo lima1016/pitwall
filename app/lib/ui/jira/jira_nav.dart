@@ -57,8 +57,8 @@ class JiraNavPane extends StatelessWidget {
       on: ws.nav == JiraNavMine(m),
       onTap: () => ws.selectNav(JiraNavMine(m)),
     );
-    return Container(
-      color: p.panel,
+    // 바탕은 사이드바 틀(무궁화 테마면 ThemeArt 층)이 칠한다. 여기서 칠하면 그림이 가려진다.
+    return SizedBox.expand(
       child: ListView(
         padding: padding,
         children: [
