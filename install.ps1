@@ -29,10 +29,10 @@ $tmp   = Join-Path ([IO.Path]::GetTempPath()) ("pitwall-install-" + [Guid]::NewG
 $staged = "$dest.new"
 $old    = "$dest.old"
 $tagName = $null
-# Top-level names a release puts in the install folder (plus uninstall.ps1 written below).
-# Same list as crates/pitwall-cli/src/uninstall.rs and .github/workflows/release.yml (DESIGN.md M6.10).
+# Top-level names a release puts in the install folder (plus uninstall.ps1 and pitwall-files.txt written below).
+# Same list as crates/pitwall-cli/src/release_files.rs and .github/workflows/release.yml (DESIGN.md M6.10).
 $releaseNames = @('pitwall.exe', 'pitwall_app.exe', 'pitwall-hook.exe', 'flutter_windows.dll', 'msvcp140.dll',
-    'vcruntime140.dll', 'vcruntime140_1.dll', 'LICENSE', 'uninstall.ps1', 'data')
+    'vcruntime140.dll', 'vcruntime140_1.dll', 'LICENSE', 'uninstall.ps1', 'data', 'pitwall-files.txt')
 # Folders this script may replace or delete: missing, empty, or a pitwall install holding nothing else.
 # PITWALL_INSTALL_DIR could point at an existing folder of the user's (e.g. Documents, or Downloads with
 # the zip unpacked into it); that folder (and its .new/.old siblings) must never be renamed away or deleted.
@@ -171,7 +171,7 @@ Remove-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\pitwall' 
 # folder, and only the names a release puts there: other files stay, the folder goes only if then empty.
 if ((Test-Path -LiteralPath (Join-Path $dest 'pitwall.exe')) -and (Test-Path -LiteralPath (Join-Path $dest 'pitwall_app.exe'))) {
     $files = 'pitwall.exe', 'pitwall_app.exe', 'pitwall-hook.exe', 'flutter_windows.dll', 'msvcp140.dll',
-        'vcruntime140.dll', 'vcruntime140_1.dll', 'LICENSE', 'uninstall.ps1'
+        'vcruntime140.dll', 'vcruntime140_1.dll', 'LICENSE', 'uninstall.ps1', 'pitwall-files.txt'
     # The folder goes through an environment variable so cmd does not expand a % in the path.
     $env:PITWALL_DEST = $dest
     # `del` on a folder empties it: skip a user's folder that has one of these names.
@@ -182,6 +182,11 @@ if ((Test-Path -LiteralPath (Join-Path $dest 'pitwall.exe')) -and (Test-Path -Li
     Write-Host "pitwall: $dest does not look like a pitwall install; leaving the folder in place"
 }
 '@ | Set-Content -Encoding UTF8 $uninstall
+
+    # Install list (DESIGN.md M6.10): the top-level names pitwall put here, so uninstall and updates leave
+    # everything else alone. The folder was just swapped in, so every release name in it is ours.
+    $ours = @(Get-ChildItem -LiteralPath $dest -Force | ForEach-Object Name | Where-Object { $releaseNames -contains $_ }) + 'pitwall-files.txt'
+    [IO.File]::WriteAllLines((Join-Path $dest 'pitwall-files.txt'), [string[]]($ours | Select-Object -Unique))
 
     # Register under Settings > Apps (per-user)
     # Version from the release tag; run the new exe only for a local zip.

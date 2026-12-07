@@ -234,7 +234,13 @@ fn self_delete_command(path: &Path, pings: u32) -> std::process::Command {
 pub fn target_is_safe(me: &Path, temp: &Path, target: &Path) -> bool {
     procs::is_under(&me.to_string_lossy(), temp)
         && !procs::is_under(&target.to_string_lossy(), temp)
-        && REQUIRED.iter().all(|f| target.join(f).is_file())
+        && (REQUIRED.iter().all(|f| target.join(f).is_file())
+            || (update_was_cut(target) && REQUIRED.iter().any(|f| target.join(f).is_file())))
+}
+
+/// 업데이트가 끊긴 폴더(`<target>.update\moving`). 앱이 먼저 빠져 있을 수 있다.
+fn update_was_cut(target: &Path) -> bool {
+    crate::update::work_dir(target).is_some_and(|w| w.join(crate::update::MOVING).is_file())
 }
 
 fn run_copy(target: &Path) -> bool {
@@ -381,6 +387,7 @@ pub fn uninstall(target: &Path, ops: &mut impl Ops, report: &dyn Report) -> u32 
     lane(report, STEP_LINKS, LaneState::Done, "");
 
     // 4. 설치 폴더: 릴리스 파일을 하나씩 지우며 막대를 채운다. 남은 파일은 다시 해 본다.
+    let owned_data = release_files::owned(target).contains(&DATA_DIR);
     let files = install_files(target);
     let total = files.len() as u32;
     let mut left: Vec<PathBuf> = Vec::new();
@@ -410,7 +417,10 @@ pub fn uninstall(target: &Path, ops: &mut impl Ops, report: &dyn Report) -> u32 
         ops.sleep(RETRY_EVERY);
         left.retain(|f| ops.remove_file(f).is_err());
     }
-    remove_empty_dirs(&target.join(DATA_DIR));
+    if owned_data {
+        remove_empty_dirs(&target.join(DATA_DIR));
+    }
+    remove_work_dir(target);
     // 남의 파일이 남았으면 실패하고 폴더는 남는다.
     let _ = fs::remove_dir(target);
     if let Some(home) = ops.pitwall_home() {
@@ -495,11 +505,12 @@ fn is_hook_leftover(name: &str) -> bool {
     stamp.is_some_and(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit() || c == b'.'))
 }
 
-/// 설치 폴더에서 지울 파일: 릴리스 이름(`release_files::NAMES`) 중 있는 파일과 `data` 아래 전부.
+/// 설치 폴더에서 지울 파일: pitwall 것(`release_files::owned`: 설치 목록 ∩ 릴리스 이름) 중 있는 파일과
+/// (pitwall 것이면) `data` 아래 전부.
 /// 다른 파일·폴더는 남긴다. 링크는 링크 자체만.
 fn install_files(target: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    for name in release_files::NAMES {
+    for name in release_files::owned(target) {
         let p = target.join(name);
         match fs::symlink_metadata(&p) {
             Ok(m) if m.is_dir() => {
@@ -513,6 +524,21 @@ fn install_files(target: &Path) -> Vec<PathBuf> {
     }
     out.sort();
     out
+}
+
+/// 업데이트 작업 폴더 `<target>.update`를 지운다. pitwall이 만든 것(`moving`·`apply.exe`·`pending.json`)일 때만.
+/// 링크는 따라가지 않는다(`remove_dir_all`은 링크 자체만 지운다).
+fn remove_work_dir(target: &Path) {
+    let Some(work) = crate::update::work_dir(target) else {
+        return;
+    };
+    let ours = fs::symlink_metadata(&work).is_ok_and(|m| m.is_dir())
+        && [crate::update::MOVING, "apply.exe", "pending.json"]
+            .iter()
+            .any(|f| work.join(f).exists());
+    if ours {
+        let _ = fs::remove_dir_all(&work);
+    }
 }
 
 /// `dir` 아래 파일 전부(깊은 것부터 순서는 상관없다). 링크는 따라가지 않고 링크 자체를 지운다.
@@ -982,6 +1008,90 @@ mod tests {
         for f in &theirs {
             assert!(f.exists(), "{}", f.display());
         }
+    }
+
+    /// 설치 목록이 있으면 거기 적힌 릴리스 이름만 지운다. 목록에 없는 `data`·`LICENSE`(사용자 것)는 남는다.
+    #[test]
+    fn manifest_keeps_unlisted_release_names() {
+        let (_tmp, dest) = install();
+        fs::write(dest.join("data").join("my-notes.txt"), "user").unwrap();
+        fs::write(dest.join("LICENSE"), "user").unwrap();
+        fs::write(dest.join("vcruntime140.dll"), "x").unwrap();
+        fs::write(
+            dest.join(release_files::MANIFEST),
+            "pitwall.exe\r\npitwall_app.exe\r\nvcruntime140.dll\r\nnotes.txt\r\npitwall-files.txt\r\n",
+        )
+        .unwrap();
+        fs::write(dest.join("notes.txt"), "user").unwrap();
+        let rec = Rec::default();
+        assert_eq!(uninstall(&dest, &mut FakeOps::new(), &rec), 0);
+        for f in [
+            "pitwall.exe",
+            "pitwall_app.exe",
+            "vcruntime140.dll",
+            release_files::MANIFEST,
+        ] {
+            assert!(!dest.join(f).exists(), "{f}");
+        }
+        assert_eq!(fs::read_to_string(dest.join("LICENSE")).unwrap(), "user");
+        assert_eq!(
+            fs::read_to_string(dest.join("data").join("my-notes.txt")).unwrap(),
+            "user"
+        );
+        assert!(
+            dest.join("data").join("app.so").exists(),
+            "목록에 없는 data는 통째로 남는다"
+        );
+        assert!(
+            dest.join("notes.txt").exists(),
+            "목록에 적혀도 릴리스 이름이 아니면 남는다"
+        );
+        assert!(rec.events().contains(&Event::Lane {
+            index: STEP_FILES,
+            state: LaneState::Done,
+            meta: "4/4".into()
+        }));
+    }
+
+    /// 업데이트가 끊겨 앱이 빠진 폴더도 제거를 받아들이고, `.update` 작업 폴더(옛·새 버전)도 지운다.
+    #[test]
+    fn cut_update_is_accepted_and_work_dir_removed() {
+        let (tmp, dest) = install();
+        let temp = tmp.path().join("Temp");
+        fs::create_dir_all(&temp).unwrap();
+        let copy = temp.join("pitwall-uninstall-1.exe");
+        let work = tmp.path().join("Programs").join("pitwall.update");
+        fs::create_dir_all(work.join("old")).unwrap();
+        fs::rename(
+            dest.join(release_files::APP_EXE),
+            work.join("old").join(release_files::APP_EXE),
+        )
+        .unwrap();
+        fs::create_dir_all(work.join("new").join("data")).unwrap();
+        fs::write(work.join("new").join(release_files::APP_EXE), "new").unwrap();
+        assert!(!target_is_safe(&copy, &temp, &dest), "moving이 없으면 거부");
+        fs::write(work.join(crate::update::MOVING), "old").unwrap();
+        assert!(target_is_safe(&copy, &temp, &dest));
+        fs::remove_file(dest.join("pitwall.exe")).unwrap();
+        assert!(
+            !target_is_safe(&copy, &temp, &dest),
+            "exe가 하나도 없으면 거부"
+        );
+        fs::write(dest.join("pitwall.exe"), "x").unwrap();
+        assert_eq!(uninstall(&dest, &mut FakeOps::new(), &Rec::default()), 0);
+        assert!(!dest.exists());
+        assert!(!work.exists());
+    }
+
+    /// 작업 폴더 이름이 같아도 pitwall이 만든 것이 아니면 남긴다.
+    #[test]
+    fn unrelated_update_folder_is_kept() {
+        let (tmp, dest) = install();
+        let work = tmp.path().join("Programs").join("pitwall.update");
+        fs::create_dir_all(&work).unwrap();
+        fs::write(work.join("mine.txt"), "user").unwrap();
+        uninstall(&dest, &mut FakeOps::new(), &Rec::default());
+        assert!(work.join("mine.txt").exists());
     }
 
     #[cfg(windows)]
