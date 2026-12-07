@@ -109,12 +109,18 @@ class FakeWorkspaceApi implements JiraWorkspaceApi {
   @override
   Future<List<JiraTransition>> jiraTransitions(String site, String key) async {
     calls.add('transitions:$key');
+    if (transitionsPending case final p?) await p.future;
     return transitions;
   }
+
+  /// 있으면 전환 목록·전환 보내기가 이것을 기다린다.
+  Completer<void>? transitionsPending;
+  Completer<void>? transitionPending;
 
   @override
   Future<void> jiraTransition(String site, String key, String transitionId) async {
     calls.add('transition:$key:$transitionId');
+    if (transitionPending case final p?) await p.future;
     if (transitionError case final e?) throw e;
   }
 
