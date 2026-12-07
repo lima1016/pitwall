@@ -517,12 +517,20 @@ void main() {
       await tester.pumpAndSettle();
     });
 
-    testWidgets('바로 시작 오류는 프로젝트 목록 아래에 보인다', (tester) async {
+    testWidgets('바로 시작 오류는 목록 스크롤과 상관없이 사이드바 위에 고정된다', (tester) async {
       final c = await pumpSidebar(tester);
       c.sidebarError = ko.quickStartFailed('app', 'not a git repository');
       c.debugSet();
       await tester.pump();
-      expect(find.text(ko.quickStartFailed('app', 'not a git repository')), findsOneWidget);
+      final text = find.text(ko.quickStartFailed('app', 'not a git repository'));
+      expect(text, findsOneWidget);
+      // 목록이 길거나 펫이 아래를 가려도 보이게: 스크롤 목록 안이 아니고 목록보다 위.
+      expect(find.descendant(of: find.byType(CustomScrollView), matching: text), findsNothing);
+      expect(tester.getBottomLeft(text).dy, lessThanOrEqualTo(tester.getTopLeft(find.byType(CustomScrollView)).dy));
+      await tester.tap(find.byTooltip(ko.errorClose));
+      await tester.pump();
+      expect(c.sidebarError, isNull);
+      expect(text, findsNothing);
     });
 
     testWidgets('[⋯] 메뉴: onOpenPanels가 없으면 "메모리/Git 보기"를 숨긴다', (tester) async {

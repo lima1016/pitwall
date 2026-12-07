@@ -348,17 +348,6 @@ class _SidebarState extends State<Sidebar> {
         children: [
           if (board.hasUnclassified)
             item('unclassified', L.projectsUnclassified, const UnclassifiedFilter(), icon: Icons.inbox_outlined),
-          if (error != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(S.s2, S.s2, 0, 0),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(child: InlineError(error)),
-                  PwIconButton(icon: Icons.close, tooltip: L.errorClose, onPressed: controller.clearSidebarError),
-                ],
-              ),
-            ),
           // "나를 기다리는 세션" 인박스: 2026-12-02부터 프로젝트 목록 아래 (8.1 "사이드바 개편"). 대기가 없으면 섹션째 없다.
           if (inbox.isNotEmpty) ...[
             _SectionHeader(
@@ -380,7 +369,7 @@ class _SidebarState extends State<Sidebar> {
           ],
         ],
       ),
-    ]);
+    ], top: error == null ? null : _SidebarError(error: error, onClose: controller.clearSidebarError));
   }
 
   /// 프로젝트 줄 + 펼쳤으면 그 세션 줄들.
@@ -671,7 +660,8 @@ class _SidebarState extends State<Sidebar> {
   }
 
   /// 사이드바 틀: 스크롤되는 목록(sliver들, [body]가 있으면 그것) + 아래쪽 연결 상태 줄.
-  Widget _frame(BuildContext context, List<Widget> slivers, {Widget? body}) {
+  /// [top]: 스크롤 목록 위에 고정하는 줄 (사이드바 오류). 목록이 길거나 펫이 아래를 가려도 보인다.
+  Widget _frame(BuildContext context, List<Widget> slivers, {Widget? body, Widget? top}) {
     final p = context.pal;
     return Container(
       width: Sidebar.width,
@@ -684,6 +674,7 @@ class _SidebarState extends State<Sidebar> {
         children: [
           // 상단 바가 없다: 로고는 사이드바 머리, 세션 수 줄은 맨 아래에 있다 (2026-12-05).
           ?widget.header,
+          ?top,
           Expanded(
             child: body ?? CustomScrollView(
               key: _listKey,
@@ -1521,4 +1512,25 @@ class _GroupableSessionRow extends StatelessWidget {
       child: row,
     );
   }
+}
+
+/// 사이드바 오류 한 줄(바로 시작·이어서 하기·등록 해제 실패). 스크롤 목록 위에 고정, [×]로 닫는다.
+class _SidebarError extends StatelessWidget {
+  const _SidebarError({required this.error, required this.onClose});
+  final String error;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    key: const ValueKey('sidebar-error'),
+    padding: const EdgeInsets.fromLTRB(S.s2, S.s2, 0, S.s2),
+    decoration: BoxDecoration(border: Border(bottom: BorderSide(color: context.pal.line))),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(child: InlineError(error)),
+        PwIconButton(icon: Icons.close, tooltip: L.errorClose, onPressed: onClose),
+      ],
+    ),
+  );
 }

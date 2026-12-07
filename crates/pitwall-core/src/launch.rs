@@ -142,17 +142,22 @@ impl Launcher {
         if req.resume && (prompt.is_some() || req.location == Location::NewWorktree) {
             return Err(LaunchError::InvalidResume);
         }
+        // git 저장소가 아니면 worktree를 만들 수 없다: 메인 폴더에서 띄운다 (DESIGN.md 4.6).
+        let location = if req.location == Location::NewWorktree && !git::is_repo(&project.path) {
+            Location::MainFolder
+        } else {
+            req.location
+        };
         if let Some(p) = prompt {
             check_prompt(&program, p)?;
         }
         // 서킷 이름을 고르는 위치(새 worktree, 메인 폴더)는 등록까지 한 번에 하나: 두 세션이 같은 이름을 갖지 않게.
-        let _one = (req.location != Location::ExistingWorktree)
+        let _one = (location != Location::ExistingWorktree)
             .then(|| self.new_worktree.lock().unwrap_or_else(|e| e.into_inner()));
         let taken = session_names(&self.board, &project.id);
-        let (workspace, branch) = resolve_workspace(&project, req, &taken)?;
+        let (workspace, branch) = resolve_workspace(&project, location, req, &taken)?;
         // 메인 폴더 세션은 브랜치가 모두 같으니 서킷 이름을 세션 이름으로 붙인다 (DESIGN.md 4.6).
-        let name =
-            (req.location == Location::MainFolder).then(|| auto_branch(&project.path, &taken));
+        let name = (location == Location::MainFolder).then(|| auto_branch(&project.path, &taken));
         self.spawn_owned(
             Some(&project.id),
             program,
@@ -367,12 +372,14 @@ fn auto_branch(project: &Path, sessions: &HashSet<String>) -> String {
 }
 
 /// 작업 위치와 브랜치를 정한다. 새 worktree면 여기서 만든다. `taken`은 [`session_names`].
+/// `location`은 [`Launcher::launch`]가 고른 실제 위치(`req.location`과 다를 수 있다).
 fn resolve_workspace(
     project: &Project,
+    location: Location,
     req: &LaunchRequest,
     taken: &HashSet<String>,
 ) -> Result<(PathBuf, Option<String>), LaunchError> {
-    match req.location {
+    match location {
         Location::NewWorktree => {
             let base = match req.base.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
                 Some(b) if git::validate_base(&project.path, b) => Some(b.to_owned()),
@@ -682,6 +689,35 @@ mod tests {
             f.launcher.stop(&s.id).unwrap();
         }
         assert_ne!(a.name, b.name);
+    }
+
+    /// git 저장소가 아닌 프로젝트는 새 worktree를 만들 수 없으니 메인 폴더에서 띄운다 (DESIGN.md 4.6).
+    #[test]
+    fn new_worktree_in_non_git_project_runs_in_main_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = paths::normalize(dir.path());
+        let plain = root.join("plain");
+        std::fs::create_dir(&plain).unwrap();
+        let board = Arc::new(Board::load(root.join("config.toml")).unwrap());
+        let project = board.add_project(&plain).unwrap();
+        let launcher = Launcher::with_program(board, shell());
+        let r = LaunchRequest {
+            project_id: project.id.clone(),
+            location: Location::NewWorktree,
+            branch: None,
+            base: None,
+            worktree: None,
+            prompt: None,
+            resume: false,
+        };
+        let s = launcher.launch(&r).unwrap();
+        assert_eq!(
+            paths::compare_key(&s.workspace),
+            paths::compare_key(&project.path)
+        );
+        assert_eq!(s.branch, None);
+        assert!(names::CIRCUITS.contains(&s.name.as_deref().unwrap()));
+        launcher.stop(&s.id).unwrap();
     }
 
     /// 새 worktree 브랜치 이름은 메인 폴더 세션이 쓴 이름을 피한다 (사이드바에 같은 이름이 둘 보이지 않게).
