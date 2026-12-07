@@ -798,6 +798,12 @@ abstract class Strings {
   String get diagNoticeTest;
   String get diagNoticeTestHint;
   String get diagNoticeTestSend;
+
+  /// 개발자 칸: 고리·펫 박자 끄기 (비교 측정).
+  String get diagBeat;
+  String get diagBeatHint;
+  String get diagBeatStop;
+  String get diagBeatStart;
   String get diagStart;
   String get diagStop;
   String get diagSummaryTitle;

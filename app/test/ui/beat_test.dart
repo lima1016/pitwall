@@ -84,4 +84,23 @@ void main() {
     expect(Beat.debugRunning, isTrue);
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets('박자를 끄면(개발자 비교 측정) 듣는 것이 있어도 멈추고 입력에도 뛰지 않는다. 켜면 다시 뛴다', (tester) async {
+    addTearDown(() => Beat.off = false);
+    await pumpBoth(tester);
+    Beat.off = true;
+    expect(Beat.debugRunning, isFalse);
+    final frozen = turns(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pump(const Duration(seconds: 1));
+    expect(Beat.debugRunning, isFalse);
+    expect(turns(tester), frozen);
+    expect(tester.binding.hasScheduledFrame, isFalse);
+
+    Beat.off = false;
+    expect(Beat.debugRunning, isTrue);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(turns(tester), isNot(frozen));
+    await tester.pumpWidget(const SizedBox());
+  });
 }

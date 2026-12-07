@@ -63,6 +63,13 @@ class DiagSummary {
   /// GPU 쪽 그리기(raster) 시간 합. 사양이 낮은 PC에서 작업 중 고리 같은 상시 그리기가 얼마나 무거운지 본다.
   int rasterUs = 0;
   int maxRasterUs = 0;
+
+  /// UI 스레드(build·layout·paint) 시간 합. raster가 아니라 이쪽이 길면 GPU가 아니라 앱 일이 무겁다.
+  int buildUs = 0;
+  int maxBuildUs = 0;
+
+  /// 고리·펫이 같이 듣는 박자([Beat])가 뛴 수. 박자마다 창 전체를 한 번 그린다.
+  int beats = 0;
   int? memStartMb;
   int? memMaxMb;
   int? memEndMb;
@@ -87,14 +94,17 @@ class DiagSummary {
       'size-mismatch $sizeMismatch',
       'frames $frames · slow(>16ms) $slowFrames · max $max · stall max $stall (>100ms $stalls)',
       'memory $mem',
-      'raster ${_raster()} · fps ${_fps()}',
+      'raster ${_raster()} · build ${_build()} · fps ${_fps()} · beats $beats',
     ].join('\n');
   }
 
-  String _raster() {
+  String _raster() => _avgMax(rasterUs, maxRasterUs);
+  String _build() => _avgMax(buildUs, maxBuildUs);
+
+  String _avgMax(int sumUs, int maxUs) {
     if (frames == 0) return '-';
     String ms(int us) => (us / 1000).toStringAsFixed(1);
-    return 'avg ${ms(rasterUs ~/ frames)}ms · max ${ms(maxRasterUs)}ms';
+    return 'avg ${ms(sumUs ~/ frames)}ms · max ${ms(maxUs)}ms';
   }
 
   /// 기록한 동안의 평균 초당 프레임. 가만히 둔 창이면 상시 그리기(고리·펫) 박자가 보인다.
@@ -205,7 +215,11 @@ class DiagRecorder extends ChangeNotifier {
   void _onTimings(List<FrameTiming> timings) {
     // build와 raster는 겹쳐 돈다. 둘 중 하나라도 16ms를 넘어야 프레임을 놓친다.
     for (final t in timings) {
-      frame(t.buildDuration > t.rasterDuration ? t.buildDuration : t.rasterDuration, raster: t.rasterDuration);
+      frame(
+        t.buildDuration > t.rasterDuration ? t.buildDuration : t.rasterDuration,
+        raster: t.rasterDuration,
+        build: t.buildDuration,
+      );
     }
   }
 
@@ -340,6 +354,9 @@ class DiagRecorder extends ChangeNotifier {
     return n;
   }
 
+  /// 공용 박자가 한 번 뛰었다.
+  void beat() => _s?.beats++;
+
   /// 터미널을 지우고 새로 받았다(다시 연결 등).
   void terminalReset() => _s?.terminalResets++;
 
@@ -351,12 +368,14 @@ class DiagRecorder extends ChangeNotifier {
     s.term = '${cols}x$rows';
   }
 
-  void frame(Duration total, {Duration raster = Duration.zero}) {
+  void frame(Duration total, {Duration raster = Duration.zero, Duration build = Duration.zero}) {
     final s = _s;
     if (s == null) return;
     s.frames++;
     s.rasterUs += raster.inMicroseconds;
     if (raster.inMicroseconds > s.maxRasterUs) s.maxRasterUs = raster.inMicroseconds;
+    s.buildUs += build.inMicroseconds;
+    if (build.inMicroseconds > s.maxBuildUs) s.maxBuildUs = build.inMicroseconds;
     if (total > _slowFrame) s.slowFrames++;
     final ms = total.inMilliseconds;
     if (ms > s.maxFrameMs) s.maxFrameMs = ms;
