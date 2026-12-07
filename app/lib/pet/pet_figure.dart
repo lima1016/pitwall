@@ -22,6 +22,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../theme/tokens.dart';
 import '../ui/beat.dart';
+import '../ui/frame_cost.dart';
 import 'pet_affine.dart';
 import 'pet_anim.dart';
 import 'pet_mood.dart';
@@ -53,10 +54,12 @@ Widget petPicture(String? svg, double size) {
 /// 펫을 한 장씩 그리는 박자 간격. 움직이는 SVG가 있거나 idle이 아니면 매 박자(초당 12장),
 /// 움직이는 SVG 없는 idle은 3박자마다(초당 4장). 처음의 8장·2장(Orca 스프라이트)은 버벅여 보였다(13장 2026-12-02).
 /// 초당 15장은 고리와 박자가 어긋나 창을 두 배로 그렸다(2026-12-05).
-int petFrameBeats(PetMood mood, {required bool animatedSvg}) => animatedSvg || mood != PetMood.idle ? 1 : 3;
+/// 창 한 장 그리기가 무거운 PC([FrameCost.heavy])면 움직이는 장도 2박자마다(초당 6장).
+int petFrameBeats(PetMood mood, {required bool animatedSvg, bool heavy = false}) =>
+    animatedSvg || mood != PetMood.idle ? (heavy ? 2 : 1) : 3;
 
-Duration petFrameInterval(PetMood mood, {required bool animatedSvg}) =>
-    Beat.interval * petFrameBeats(mood, animatedSvg: animatedSvg);
+Duration petFrameInterval(PetMood mood, {required bool animatedSvg, bool heavy = false}) =>
+    Beat.interval * petFrameBeats(mood, animatedSvg: animatedSvg, heavy: heavy);
 
 /// 지금 돌고 있는 펫 시계 수. 테스트가 "멈췄다(프레임을 요청하지 않는다)"를 확인하는 데 쓴다.
 @visibleForTesting
@@ -458,7 +461,7 @@ class _PetFigureState extends State<PetFigure> {
   }
 
   void _beatTick(int beat) {
-    if (beat % petFrameBeats(widget.mood, animatedSvg: _layered) == 0) _requestFrame();
+    if (beat % petFrameBeats(widget.mood, animatedSvg: _layered, heavy: FrameCost.heavy) == 0) _requestFrame();
   }
 
   @override

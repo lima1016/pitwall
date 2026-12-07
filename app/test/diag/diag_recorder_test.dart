@@ -122,7 +122,7 @@ void main() {
       'size-mismatch 0\n'
       'frames 0 · slow(>16ms) 0 · max - · stall max - (>100ms 0)\n'
       'memory -\n'
-      'raster - · build - · fps 0.0 · beats 0',
+      'raster - · build - · fps 0.0 · beats 0 · heavy -',
     );
   });
 
@@ -239,7 +239,16 @@ void main() {
     }
     later(1000);
     final lines = r.stop()!.toText().split('\n');
-    expect(lines[12], 'raster avg 2.1ms · max 9.4ms · build avg 1.1ms · max 6.0ms · fps 12.0 · beats 12');
+    expect(lines[12], 'raster avg 2.1ms · max 9.4ms · build avg 1.1ms · max 6.0ms · fps 12.0 · beats 12 · heavy 0%');
+  });
+
+  test('무거운 PC로 본(펫 장 수를 줄인) 프레임 비율', () {
+    r.start(_env);
+    for (var i = 0; i < 4; i++) {
+      r.frame(const Duration(milliseconds: 3), heavy: i > 0);
+    }
+    final lines = r.stop()!.toText().split('\n');
+    expect(lines[12], endsWith('· heavy 75%'));
   });
 
   test('기록 중이 아닐 때 박자는 세지 않는다', () {

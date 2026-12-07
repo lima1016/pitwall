@@ -8,6 +8,7 @@ import 'dart:io' show ProcessInfo;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 
+import '../ui/frame_cost.dart';
 import 'keyboard_layout.dart';
 
 /// 요약 첫 줄의 환경.
@@ -70,6 +71,9 @@ class DiagSummary {
 
   /// 펫·로딩 고리·"N초"가 같이 듣는 박자([Beat])가 뛴 수. 듣는 쪽이 다시 그리면 창 전체를 한 번 그린다.
   int beats = 0;
+
+  /// 그리기가 무거운 PC로 보고 펫 장 수를 줄인 동안 그린 프레임 수([FrameCost]).
+  int heavyFrames = 0;
   int? memStartMb;
   int? memMaxMb;
   int? memEndMb;
@@ -94,10 +98,11 @@ class DiagSummary {
       'size-mismatch $sizeMismatch',
       'frames $frames · slow(>16ms) $slowFrames · max $max · stall max $stall (>100ms $stalls)',
       'memory $mem',
-      'raster ${_raster()} · build ${_build()} · fps ${_fps()} · beats $beats',
+      'raster ${_raster()} · build ${_build()} · fps ${_fps()} · beats $beats · heavy ${_heavy()}',
     ].join('\n');
   }
 
+  String _heavy() => frames == 0 ? '-' : '${heavyFrames * 100 ~/ frames}%';
   String _raster() => _avgMax(rasterUs, maxRasterUs);
   String _build() => _avgMax(buildUs, maxBuildUs);
 
@@ -219,6 +224,7 @@ class DiagRecorder extends ChangeNotifier {
         t.buildDuration > t.rasterDuration ? t.buildDuration : t.rasterDuration,
         raster: t.rasterDuration,
         build: t.buildDuration,
+        heavy: FrameCost.heavy,
       );
     }
   }
@@ -368,10 +374,11 @@ class DiagRecorder extends ChangeNotifier {
     s.term = '${cols}x$rows';
   }
 
-  void frame(Duration total, {Duration raster = Duration.zero, Duration build = Duration.zero}) {
+  void frame(Duration total, {Duration raster = Duration.zero, Duration build = Duration.zero, bool heavy = false}) {
     final s = _s;
     if (s == null) return;
     s.frames++;
+    if (heavy) s.heavyFrames++;
     s.rasterUs += raster.inMicroseconds;
     if (raster.inMicroseconds > s.maxRasterUs) s.maxRasterUs = raster.inMicroseconds;
     s.buildUs += build.inMicroseconds;
