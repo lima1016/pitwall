@@ -661,7 +661,7 @@ void main() {
     group('정리 (M6.1, 합치기는 2026-12-02에 없앰)', () {
       Finder mergeOf(String path) => find.byKey(ValueKey('wt-merge-${pathKey(path)}'));
       Finder cleanupOf(String path) => find.byKey(ValueKey('wt-cleanup-${pathKey(path)}'));
-      final message = find.byKey(const ValueKey('wt-op-message'));
+      final message = find.byKey(const ValueKey('notice-worktree-op')); // 펫 말풍선 (2026-12-07)
 
       testWidgets('[정리]는 브랜치 worktree 카드에만 있다. [합치기]는 어디에도 없다', (tester) async {
         await pumpWithGit(tester, sessions: [session('obsa1111')]);
@@ -719,7 +719,7 @@ void main() {
     group('정리 가능 표시 (M6.1, 2026-12-02)', () {
       final section = find.byKey(const ValueKey('wt-sec-cleanable'));
       final all = find.byKey(const ValueKey('wt-cleanup-all'));
-      final message = find.byKey(const ValueKey('wt-op-message'));
+      final message = find.byKey(const ValueKey('notice-worktree-op')); // 펫 말풍선 (2026-12-07)
 
       testWidgets('정리 가능이 없어도 정리 가능 묶음 머리줄(0)과 [모두 정리]는 남는다', (tester) async {
         await pumpWithGit(tester, sessions: [session('obsa1111')]);
@@ -786,12 +786,15 @@ void main() {
         await tester.pumpAndSettle();
         expect(c.worktreeOps, isEmpty, reason: '취소하면 아무것도 보내지 않는다');
 
+        final before = tester.getTopLeft(all).dy;
         await tester.tap(all);
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('confirm-ok')));
         await tester.pumpAndSettle();
         expect(c.worktreeOps, [('remove', 'C:/git/app-api'), ('remove', 'C:/git/app-login')]);
         expect(message, findsOneWidget);
+        // 결과는 말풍선이라 목록 위에 줄이 끼지 않는다: 버튼이 제자리.
+        expect(tester.getTopLeft(all).dy, before);
         expect(find.textContaining(ko.rpCleanedSome(1, 1, '')), findsOneWidget);
         expect(find.textContaining('has uncommitted changes'), findsOneWidget);
       });
