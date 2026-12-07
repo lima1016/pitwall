@@ -47,7 +47,7 @@ class JiraListPane extends StatelessWidget {
     return JiraPaneLayout(
       divider: true,
       head: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+        padding: jiraHeadPadding,
         child: _Head(ws: ws, newChanges: newChanges, onBack: onBack),
       ),
       body: Column(
@@ -93,7 +93,7 @@ class _Head extends StatelessWidget {
       jiraNavTitle(ws.nav),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: F.text(size: 15, weight: 620, color: p.fg),
+      style: jiraHeadTitleStyle(context),
     );
     final trail = [
       if (ws.searchable) ...[_JqlToggle(ws: ws), const SizedBox(width: 2)],
@@ -123,7 +123,7 @@ class _Head extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         LayoutBuilder(
-          builder: (context, box) => Row(
+          builder: (context, box) => JiraHeadLine(
             children: [
               ...lead,
               Expanded(
@@ -235,7 +235,7 @@ class _JqlRowState extends State<_JqlRow> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Row(
+        JiraHeadLine(
           children: [
             ...lead.take(lead.length - 1),
             ConstrainedBox(constraints: const BoxConstraints(maxWidth: 160), child: lead.last),

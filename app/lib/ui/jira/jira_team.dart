@@ -68,8 +68,8 @@ class JiraTeamPane extends StatelessWidget {
       return JiraPaneLayout(
         divider: true,
         head: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
-          child: Row(
+          padding: jiraHeadPadding,
+          child: JiraHeadLine(
             children: [
               const Icon(Icons.groups_outlined, size: 16, color: jiraBlue),
               const SizedBox(width: 6),
@@ -82,7 +82,7 @@ class JiraTeamPane extends StatelessWidget {
                         id == null ? L.jiraNavTeam : teamBoardName(team, id),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: F.text(size: 15, weight: 620, color: p.fg),
+                        style: jiraHeadTitleStyle(context),
                       ),
                     ),
                     const SizedBox(width: 8),

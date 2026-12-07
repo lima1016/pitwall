@@ -54,8 +54,8 @@ class _JiraMyWorkPaneState extends State<JiraMyWorkPane> {
       final loading = JiraMyWorkColumn.values.any((c) => mw.column(c).loading);
       return JiraPaneLayout(
         head: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
-          child: Row(
+          padding: jiraHeadPadding,
+          child: JiraHeadLine(
             children: [
               // 제목·설명을 한 칸에 묶는다. 따로 Flexible·Expanded면 폭을 반씩 나눠 ↻가 가운데로 간다.
               Expanded(
@@ -66,7 +66,7 @@ class _JiraMyWorkPaneState extends State<JiraMyWorkPane> {
                         L.jiraNavMyWork,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: F.text(size: 15, weight: 620, color: p.fg),
+                        style: jiraHeadTitleStyle(context),
                       ),
                     ),
                     const SizedBox(width: 8),

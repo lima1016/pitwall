@@ -12,6 +12,7 @@ import 'package:pitwall_app/i18n/strings.dart';
 import 'package:pitwall_app/ui/jira/jira_team.dart';
 
 import '../state/jira_fake.dart';
+import 'jira_list_header_test.dart' show expectHeadEnd;
 import 'jira_workspace_view_test.dart' show pumpJira;
 import 'language_test.dart' show expectClean;
 
@@ -177,11 +178,9 @@ void main() {
     expect(api.count('team'), 2, reason: '↻');
   });
 
-  testWidgets('↻는 머리 줄 오른쪽 끝에 붙는다', (tester) async {
+  testWidgets('↻는 대시보드처럼 첫 줄 세로 가운데, 오른쪽 끝에서 8px', (tester) async {
     await openTeam(tester);
-    final pane = tester.getRect(find.byType(JiraTeamPane));
-    final refresh = tester.getRect(find.byKey(const ValueKey('jira-team-refresh')));
-    expect(refresh.right, greaterThan(pane.right - 20));
+    expectHeadEnd(tester, find.byType(JiraTeamPane), 'jira-team-refresh');
   });
 
   testWidgets('↻는 설정의 멈춤 상태를 다시 읽고 센다', (tester) async {

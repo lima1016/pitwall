@@ -14,6 +14,24 @@ import '../title_bar.dart' show WindowDragArea;
 /// Jira 화면 맨 위 줄의 창 버튼 높이. 크게 보기 탭 줄과 같다.
 const jiraTopRowHeight = 36.0;
 
+/// 가운데 칸 머리 줄 여백. 대시보드 머리 줄과 맞춘다: 끝 버튼이 창 버튼 바로 왼쪽 8px.
+const jiraHeadPadding = EdgeInsets.fromLTRB(14, 0, 8, 8);
+
+/// 머리 줄 첫 줄: 창 버튼 줄 높이 안에서 세로 가운데 (대시보드 머리 줄과 같다). 더 큰 것이 있으면 늘어난다.
+class JiraHeadLine extends StatelessWidget {
+  const JiraHeadLine({super.key, required this.children});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: const BoxConstraints(minHeight: jiraTopRowHeight),
+    child: Row(children: children),
+  );
+}
+
+/// 머리 줄 제목 글씨 (대시보드 제목과 같다).
+TextStyle jiraHeadTitleStyle(BuildContext context) => F.text(size: 14, weight: 650, color: context.pal.fg);
+
 /// [JiraView]가 가운데 칸에 넘기는 틀: 오른쪽 칸(상세·팀원 요약)과 창 줄.
 /// 가운데 칸의 머리 줄은 창 폭 끝까지 가고(오른쪽 칸 위까지), 오른쪽 칸은 그 아래부터다 (2026-12-05 사용자 결정).
 class JiraPaneFrame extends InheritedWidget {
