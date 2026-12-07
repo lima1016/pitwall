@@ -170,4 +170,92 @@ void main() {
       expect(historyTab(), findsOneWidget);
     });
   });
+
+  group('끊긴 세션 (M6.3, 사이드바 [이어서 하기]를 옮김)', () {
+    Resumable cut(String id, {String project = 'p1', String workspace = r'C:\git\app', String? branch = 'feat/cut'}) => Resumable(
+      sessionId: id,
+      projectId: project,
+      workspace: workspace,
+      location: 'worktree',
+      lastStatus: 'idle',
+      branch: branch,
+      lastAt: DateTime.now().toUtc().subtract(const Duration(hours: 3)),
+    );
+
+    testWidgets('맨 위에 [끊김] 표시로 보인다. 기록에 같은 id가 있으면 한 줄로, 제목은 기록 것', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111')], tab: RightPanelTab.history);
+      c.onHistory = (_, _) async => [entry('s1', title: '새 기록'), entry('cut2', title: '끊긴 대화')];
+      c.debugSetResumable([cut('cut1'), cut('cut2')]);
+      await open(tester, 'obsa1111');
+      await settle(tester);
+
+      final rows = tester.widgetList<Container>(find.byWidgetPredicate((w) => w is Container && w.key is ValueKey<String> &&
+          RegExp(r'^history-[^-]+$').hasMatch((w.key! as ValueKey<String>).value)));
+      expect(rows.map((w) => (w.key! as ValueKey<String>).value).toList(), ['history-cut1', 'history-cut2', 'history-s1'],
+          reason: '끊긴 세션이 맨 위, 같은 id는 한 줄');
+      expect(find.text('끊긴 대화'), findsOneWidget);
+      expect(find.text('feat/cut'), findsWidgets, reason: '기록에 없으면 브랜치 이름');
+      expect(find.descendant(of: find.byKey(const ValueKey('history-cut1')), matching: find.text(_ko.historyInterrupted)), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const ValueKey('history-s1')), matching: find.text(_ko.historyInterrupted)), findsNothing);
+      expect(find.descendant(of: find.byKey(const ValueKey('history-scope-worktree')), matching: find.text('3')), findsOneWidget,
+          reason: '개수에 끊긴 세션도 든다');
+    });
+
+    testWidgets('[이어서]는 같은 위치 복원 API, 실패하면 한 줄. [지우기]는 목록에서만 뺀다', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111')], tab: RightPanelTab.history);
+      c.debugSetResumable([cut('cut1'), cut('cut2')]);
+      var fail = true;
+      c.onResume = (r) async => fail ? '이어서 열지 못했습니다: boom' : null;
+      await open(tester, 'obsa1111');
+      await settle(tester);
+
+      await tester.tap(find.byKey(const ValueKey('history-row-cut1')));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('history-resume-cut1')));
+      await settle(tester);
+      expect(c.resumed, ['cut1']);
+      expect(c.historyResumed, isEmpty, reason: '기록 복원(cwd)이 아니라 끊긴 세션 복원');
+      expect(find.text('이어서 열지 못했습니다: boom'), findsOneWidget);
+
+      fail = false;
+      await tester.tap(find.byKey(const ValueKey('history-resume-cut1')));
+      await settle(tester);
+      expect(c.resumed, ['cut1', 'cut1']);
+
+      await tester.tap(find.byKey(const ValueKey('history-row-cut2')));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('history-forget-cut2')));
+      await settle(tester);
+      expect(c.forgotten, ['cut2']);
+      expect(find.byKey(const ValueKey('history-cut2')), findsNothing);
+    });
+
+    testWidgets('범위·검색이 끊긴 줄에도 같다', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111')], tab: RightPanelTab.history);
+      c.debugSetResumable([
+        cut('here'),
+        cut('other-wt', workspace: r'C:\git\app-login', branch: 'feat/login'),
+        cut('other-pr', project: 'p2', workspace: r'C:\git\web'),
+      ]);
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      Finder row(String id) => find.byKey(ValueKey('history-$id'));
+      expect(row('here'), findsOneWidget);
+      expect(row('other-wt'), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('history-scope-project')));
+      await settle(tester);
+      expect(row('other-wt'), findsOneWidget);
+      expect(row('other-pr'), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('history-scope-all')));
+      await settle(tester);
+      expect(row('other-pr'), findsOneWidget);
+
+      await tester.enterText(find.byKey(const ValueKey('history-search')), 'login');
+      await tester.pump();
+      expect(row('other-wt'), findsOneWidget);
+      expect(row('here'), findsNothing);
+    });
+  });
 }

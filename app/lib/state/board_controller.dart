@@ -1413,10 +1413,9 @@ class BoardController extends ChangeNotifier {
 
   var _resumable = const <Resumable>[];
   final _resuming = <String>{};
-  final _resumeAutoExpand = <String>{};
-  var _resumeAutoExpandDone = false;
 
-  /// 이어서 할 수 있는 세션. 서버에 붙을 때와 이어서 하기·지우기·등록 해제 뒤에 다시 받는다.
+  /// 이어서 할 수 있는(끊긴) 세션. [기록] 탭 맨 위에 보인다.
+  /// 서버에 붙을 때와 이어서 하기·지우기·등록 해제·[새로고침] 뒤에 다시 받는다.
   List<Resumable> get resumable => _resumable;
 
   List<Resumable> resumableFor(String projectId) => [
@@ -1425,13 +1424,6 @@ class BoardController extends ChangeNotifier {
   ];
 
   bool isResuming(String sessionId) => _resuming.contains(sessionId);
-
-  /// 처음 받은 목록이 비어 있지 않으면 그 프로젝트들을 한 번 펼친다. 앱을 켠 뒤 한 번만 준다.
-  Set<String> takeResumeAutoExpand() {
-    final ids = {..._resumeAutoExpand};
-    _resumeAutoExpand.clear();
-    return ids;
-  }
 
   Timer? _resumableReload;
 
@@ -1453,19 +1445,19 @@ class BoardController extends ChangeNotifier {
     }
     if (_disposed || !identical(api, _api)) return;
     _resumable = list;
-    if (!_resumeAutoExpandDone && list.isNotEmpty) {
-      _resumeAutoExpandDone = true;
-      _resumeAutoExpand.addAll(list.map((r) => r.projectId));
-    }
     _notify();
   }
 
-  /// [이어서]: 같은 폴더에서 `claude --resume`. 성공하면 크게 보기, 실패하면 [sidebarError]. 던지지 않는다.
-  Future<void> resumeSession(Resumable r) async {
-    if (_resuming.contains(r.sessionId)) return;
+  /// [기록] 탭 [새로고침]: 끊긴 세션 목록도 다시 받는다.
+  Future<void> reloadResumable() => _loadResumable();
+
+  /// [이어서]: 같은 폴더에서 `claude --resume`. 성공하면 크게 보기하고 null, 실패하면 한 줄 오류 문구.
+  /// 보내는 중 다시 부르면 아무 일 없이 null. 던지지 않는다.
+  Future<String?> resumeSession(Resumable r) async {
+    if (_resuming.contains(r.sessionId)) return null;
     _resuming.add(r.sessionId);
-    sidebarError = null;
     _notify();
+    String? error;
     try {
       final s = await _requireApi().resumeSession(r.sessionId);
       _resumable = [
@@ -1474,12 +1466,13 @@ class BoardController extends ChangeNotifier {
       ];
       _sessionCreated(s, null);
     } on Object catch (e) {
-      sidebarError = L.resumeFailed(_failure(e));
+      error = L.resumeFailed(_failure(e));
     } finally {
       _resuming.remove(r.sessionId);
       _notify();
     }
     unawaited(_loadResumable());
+    return error;
   }
 
   final _adopting = <String>{};
@@ -1532,17 +1525,18 @@ class BoardController extends ChangeNotifier {
     }
   }
 
-  /// [×]: 목록과 `sessions.json`에서만 지운다. 404면 이미 없는 것으로 보고 조용히 뺀다.
-  Future<void> forgetResumable(Resumable r) async {
-    sidebarError = null;
+  /// [지우기]: 목록과 `sessions.json`에서만 지운다. 404면 이미 없는 것으로 보고 조용히 뺀다.
+  /// 실패하면 한 줄 오류 문구, 아니면 null. 던지지 않는다.
+  Future<String?> forgetResumable(Resumable r) async {
+    String? error;
     try {
       await _requireApi().forgetResumable(r.sessionId);
     } on ApiException catch (e) {
-      if (e.statusCode != HttpStatus.notFound) sidebarError = L.resumeFailed(_failure(e));
+      if (e.statusCode != HttpStatus.notFound) error = L.resumeFailed(_failure(e));
     } on Object catch (e) {
-      sidebarError = L.resumeFailed(_failure(e));
+      error = L.resumeFailed(_failure(e));
     }
-    if (sidebarError == null) {
+    if (error == null) {
       _resumable = [
         for (final x in _resumable)
           if (x.sessionId != r.sessionId) x,
@@ -1550,6 +1544,7 @@ class BoardController extends ChangeNotifier {
     }
     _notify();
     unawaited(_loadResumable());
+    return error;
   }
 
   /// 새 세션. 성공하면 보드에 넣고 크게 보기를 연다. 실패하면 던진다 (새 세션 창이 오류를 보여 준다).
@@ -1613,11 +1608,10 @@ class BoardController extends ChangeNotifier {
     intoPane == null ? openSession(s) : openInPane(intoPane, s);
   }
 
-  /// 위젯 테스트용: 이어서 할 세션 목록을 바꿔 끼운다. [autoExpand]면 처음 받은 목록처럼 자동 펼침을 준다.
+  /// 위젯 테스트용: 이어서 할 세션 목록을 바꿔 끼운다.
   @visibleForTesting
-  void debugSetResumable(List<Resumable> list, {bool autoExpand = false}) {
+  void debugSetResumable(List<Resumable> list) {
     _resumable = list;
-    if (autoExpand) _resumeAutoExpand.addAll(list.map((r) => r.projectId));
     _notify();
   }
 

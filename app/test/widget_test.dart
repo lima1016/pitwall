@@ -9,7 +9,7 @@ import 'package:pitwall_app/api/file_types.dart';
 import 'package:pitwall_app/api/hooks_types.dart';
 import 'package:pitwall_app/api/launch_types.dart';
 import 'package:pitwall_app/api/project_types.dart' show CleanableReport, GitSummary, WorktreeRemoved;
-import 'package:pitwall_app/api/restore_types.dart' show HistoryEntry;
+import 'package:pitwall_app/api/restore_types.dart' show HistoryEntry, Resumable;
 import 'package:pitwall_app/api/runtime.dart';
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/i18n/ko.dart';
@@ -127,6 +127,30 @@ class FakeController extends BoardController {
     historyResumed.add(e.sessionId);
     final f = onResumeHistory;
     return f == null ? Future.value(null) : f(e);
+  }
+
+  /// 끊긴 세션 [이어서] (M6.3): 누른 세션 id. 있으면 이 함수의 결과(오류 문구 또는 null)를 준다.
+  final resumed = <String>[];
+  Future<String?> Function(Resumable r)? onResume;
+
+  @override
+  Future<String?> resumeSession(Resumable r) {
+    resumed.add(r.sessionId);
+    final f = onResume;
+    return f == null ? Future.value(null) : f(r);
+  }
+
+  /// 끊긴 세션 [지우기]: 누른 세션 id. 목록에서 뺀다.
+  final forgotten = <String>[];
+
+  @override
+  Future<String?> forgetResumable(Resumable r) async {
+    forgotten.add(r.sessionId);
+    debugSetResumable([
+      for (final x in resumable)
+        if (x.sessionId != r.sessionId) x,
+    ]);
+    return null;
   }
 
   /// 정리 가능 worktree 경로(M6.1 "정리 가능 표시"). 없으면 빈 목록.

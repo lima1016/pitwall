@@ -495,11 +495,13 @@ class KoStrings extends Strings {
   @override
   String adoptFailed(String error) => '가져오지 못했습니다: $error';
   @override
-  final resumeGroup = '이어서 하기';
-  @override
   final resumeAction = '이어서';
   @override
   final resumeForgetTip = '목록에서 지우기 — git·폴더는 그대로';
+  @override
+  final resumeForget = '지우기';
+  @override
+  final historyInterrupted = '끊김';
 
   @override
   final addTitle = '프로젝트 추가';
