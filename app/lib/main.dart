@@ -114,6 +114,28 @@ void openProjectPanels(BuildContext context, BoardController controller, String 
   }
 }
 
+/// 테마 묶음의 (라이트, 다크) 팔레트.
+(Palette, Palette) palettesOf(PaletteChoice c) => switch (c) {
+  PaletteChoice.basic => (Palette.light, Palette.dark),
+  PaletteChoice.mugunghwa => (Palette.mugunghwaLight, Palette.mugunghwaDark),
+  PaletteChoice.forest => (Palette.forestLight, Palette.forestDark),
+};
+
+/// 모양·글꼴 묶음을 바꾼다. 모서리([R])·제목 글꼴([F.title])은 빌드할 때 [Look.current]를 읽으므로,
+/// 바뀌면 다음 프레임에 화면 전체를 다시 빌드한다(테마를 바꿀 때만, 드물다). 상태는 그대로 남는다.
+void applyLook(Look look) {
+  if (identical(Look.current, look)) return;
+  Look.current = look;
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    void mark(Element e) {
+      e.markNeedsBuild();
+      e.visitChildren(mark);
+    }
+
+    WidgetsBinding.instance.rootElement?.visitChildren(mark);
+  });
+}
+
 /// 팔레트 하나로 Material 테마를 만든다. 위젯은 `context.pal`로 같은 값을 읽는다.
 ThemeData themeFor(Palette p) {
   final base = ThemeData(brightness: p.brightness, useMaterial3: true);
@@ -328,19 +350,13 @@ class PitwallApp extends StatelessWidget {
           );
         }
         if (sup != null) body = ExitGuard(supervisor: sup, child: body);
+        final (light, dark) = palettesOf(theme.palette);
+        applyLook(light.look);
         return MaterialApp(
           title: L.appName,
           debugShowCheckedModeBanner: false,
-          theme: themeFor(switch (theme.palette) {
-            PaletteChoice.basic => Palette.light,
-            PaletteChoice.mugunghwa => Palette.mugunghwaLight,
-            PaletteChoice.everforest => Palette.everforestLight,
-          }),
-          darkTheme: themeFor(switch (theme.palette) {
-            PaletteChoice.basic => Palette.dark,
-            PaletteChoice.mugunghwa => Palette.mugunghwaDark,
-            PaletteChoice.everforest => Palette.everforestDark,
-          }),
+          theme: themeFor(light),
+          darkTheme: themeFor(dark),
           themeMode: theme.choice.mode,
           // 테마 전환은 즉시 바꾼다 (보간된 중간 색은 의미가 없다).
           themeAnimationDuration: Duration.zero,

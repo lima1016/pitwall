@@ -452,7 +452,7 @@ class HoverSurface extends StatefulWidget {
     this.hoverColor,
     this.borderColor,
     this.noBorder = false,
-    this.radius = R.md,
+    this.radius,
     this.padding = EdgeInsets.zero,
   });
   final Widget child;
@@ -461,7 +461,8 @@ class HoverSurface extends StatefulWidget {
   final Color? hoverColor;
   final Color? borderColor;
   final bool noBorder;
-  final double radius;
+  /// 모서리. 없으면 [R.md].
+  final double? radius;
   final EdgeInsets padding;
 
   @override
@@ -508,10 +509,10 @@ class _HoverSurfaceState extends State<HoverSurface> {
             decoration: BoxDecoration(
               // 호버색이 반투명이면 바탕 위에 겹쳐 칠한다 (라이트의 흰 카드 위 4% 검정).
               color: _hover && tappable ? Color.alphaBlend(hover, base) : base,
-              borderRadius: BorderRadius.circular(widget.radius),
+              borderRadius: BorderRadius.circular(widget.radius ?? R.md),
               border: widget.noBorder ? null : Border.all(color: widget.borderColor ?? p.line),
             ),
-            foregroundDecoration: focused ? focusRing(context, widget.radius) : null,
+            foregroundDecoration: focused ? focusRing(context, widget.radius ?? R.md) : null,
             child: widget.child,
           ),
         ),
@@ -554,7 +555,7 @@ class PwButton extends StatelessWidget {
           hoverColor: hover,
           borderColor: border,
           noBorder: border == null,
-          radius: R.sm,
+          radius: R.button,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
           child: Row(
             mainAxisSize: MainAxisSize.min,

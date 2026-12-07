@@ -311,7 +311,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                   options: [
                     SegmentOption(PaletteChoice.basic, L.paletteBasic, id: 'basic'),
                     SegmentOption(PaletteChoice.mugunghwa, L.paletteMugunghwa, id: 'mugunghwa'),
-                    SegmentOption(PaletteChoice.everforest, L.paletteEverforest, id: 'everforest'),
+                    SegmentOption(PaletteChoice.forest, L.paletteForest, id: 'forest'),
                   ],
                 ),
               ),

@@ -132,16 +132,60 @@ void main() {
     test('무궁화만 바탕 그림이 있다', () {
       expect(Palette.dark.art, isNull);
       expect(Palette.light.art, isNull);
-      expect(Palette.everforestDark.art, isNull);
-      expect(Palette.everforestLight.art, isNull);
+      expect(Palette.forestDark.art, isNull);
+      expect(Palette.forestLight.art, isNull);
       expect(Palette.mugunghwaDark.art, 'assets/theme/mugunghwa.png');
       expect(Palette.mugunghwaLight.art, 'assets/theme/mugunghwa.png');
     });
   });
 
-  group('Everforest 테마 (색은 sainnhe/everforest medium)', () {
+  group('테마 묶음의 모양·글꼴·로고 (Look)', () {
+    tearDown(() => Look.current = Look.basic);
+
+    test('묶음마다 라이트·다크가 같은 Look을 쓴다', () {
+      for (final p in [Palette.dark, Palette.light]) {
+        expect(p.look, same(Look.basic));
+      }
+      for (final p in [Palette.mugunghwaDark, Palette.mugunghwaLight]) {
+        expect(p.look, same(Look.mugunghwa));
+      }
+      for (final p in [Palette.forestDark, Palette.forestLight]) {
+        expect(p.look, same(Look.forest));
+      }
+    });
+
+    test('숲은 더 둥글고 버튼은 알약, 제목은 고운돋움, 풍경을 그린다. 나머지는 지금 모양 그대로', () {
+      expect(Look.forest.md, greaterThan(Look.basic.md));
+      expect(Look.forest.button, R.pill);
+      expect(Look.forest.titleFamily, 'Gowun Dodum');
+      expect(Look.forest.scenery, isTrue);
+      for (final l in [Look.basic, Look.mugunghwa]) {
+        expect(l.scenery, isFalse);
+        expect(l.titleFamily, isNull);
+        expect((l.xs, l.sm, l.md, l.lg, l.button), (4.0, 6.0, 8.0, 12.0, 6.0));
+      }
+    });
+
+    test('로고: 기본 막대, 무궁화 태극, 숲 나무', () {
+      expect(Look.basic.mark, BrandMarkStyle.bars);
+      expect(Look.mugunghwa.mark, BrandMarkStyle.taegeuk);
+      expect(Look.forest.mark, BrandMarkStyle.tree);
+    });
+
+    test('R과 F.title은 지금 묶음 값을 읽는다', () {
+      expect(R.md, 8);
+      expect(F.title().fontFamily, F.sans);
+      Look.current = Look.forest;
+      expect(R.md, Look.forest.md);
+      expect(R.button, R.pill);
+      expect(F.title().fontFamily, 'Gowun Dodum');
+      expect(F.title().fontFamilyFallback, contains(F.sans));
+    });
+  });
+
+  group('숲 테마 (색은 sainnhe/everforest medium)', () {
     test('다크 바탕·글자·터미널은 원본 값, 라이트는 바탕과 터미널 글자가 원본 값', () {
-      const d = Palette.everforestDark, l = Palette.everforestLight;
+      const d = Palette.forestDark, l = Palette.forestLight;
       expect(d.brightness, Brightness.dark);
       expect(l.brightness, Brightness.light);
       expect(d.bg, const Color(0xFF2D353B));
@@ -157,7 +201,7 @@ void main() {
     });
 
     test('글자와 상태 색은 배경·사이드바·카드 위에서 4.5:1 이상', () {
-      for (final p in [Palette.everforestDark, Palette.everforestLight]) {
+      for (final p in [Palette.forestDark, Palette.forestLight]) {
         for (final (name, c) in [
           ('fg', p.fg), ('muted', p.muted), ('brand', p.brand), ('ready', p.ready),
           ('hot', p.hot), ('ok', p.ok), ('bad', p.bad),
@@ -171,7 +215,7 @@ void main() {
     });
 
     test('터미널 글자 색은 터미널 바탕 위에서 4.5:1 이상 (흐린 글자는 4:1)', () {
-      for (final p in [Palette.everforestDark, Palette.everforestLight]) {
+      for (final p in [Palette.forestDark, Palette.forestLight]) {
         final t = p.terminal;
         for (final (name, c) in [
           ('foreground', t.foreground), ('red', t.red), ('green', t.green), ('yellow', t.yellow),
@@ -184,7 +228,7 @@ void main() {
     });
 
     test('작업 중·준비됨·완료는 서로 다른 색, 목업 단계 토큰 규칙도 같다', () {
-      for (final p in [Palette.everforestDark, Palette.everforestLight]) {
+      for (final p in [Palette.forestDark, Palette.forestLight]) {
         expect(p.run, p.accent);
         expect(p.ready, isNot(p.run));
         expect(p.ready, isNot(p.ok));
