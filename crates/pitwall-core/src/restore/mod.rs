@@ -491,11 +491,11 @@ impl Restore {
     }
 
     /// 기록 중 아직 이어서 열 수 있는(`resumable`: 폴더가 있고 프로젝트가 등록됨) `session_id`.
-    /// 디스크 정리(M6.9)가 이 대화를 지우지 않게 쓴다. worktree를 지운 기록은 보통 후보가 된다.
+    /// 디스크 정리(M6.9)가 이 대화를 지우지 않게 쓴다. worktree를 지운 기록은 보통 후보가 된다. 블로킹(폴더 확인).
+    /// 폴더 확인(네트워크 드라이브면 느리다)은 기록을 복사해 잠금을 놓은 뒤에 한다(기록하기가 멈추지 않게).
     pub fn resumable_session_ids(&self, board: &Board) -> HashSet<String> {
-        self.lock()
-            .store
-            .records()
+        let records = self.lock().store.records().to_vec();
+        records
             .iter()
             .filter_map(|r| resumable(r, board).map(|x| x.session_id))
             .collect()

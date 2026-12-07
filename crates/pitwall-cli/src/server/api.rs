@@ -910,7 +910,7 @@ fn disk_roots(st: &AppState) -> maintenance::DiskRoots {
     }
 }
 
-/// 기간과 상관없이 남길 세션 id: 보드에서 끝나지 않은 세션.
+/// 기간과 상관없이 남길 세션 id: 보드에서 끝나지 않은 세션. 블로킹(기록의 폴더를 확인한다).
 pub(crate) fn protected_sessions(st: &AppState) -> HashSet<String> {
     let mut keep: HashSet<String> = st
         .board
@@ -1034,7 +1034,10 @@ pub async fn disk_scan(State(st): State<AppState>, Query(q): Query<DiskQuery>) -
     };
     let asked = Instant::now();
     let roots = disk_roots(&st);
-    let keep = protected_sessions(&st);
+    let s = st.clone();
+    let Some(keep) = blocking(move || protected_sessions(&s)).await else {
+        return internal();
+    };
     let key = disk_key(&roots, &keep);
     let fresh_for = if q.refresh == Some(1) {
         DISK_REFRESH_MIN
@@ -1087,10 +1090,10 @@ pub async fn disk_clean(State(st): State<AppState>, Json(body): Json<DiskClean>)
         return busy();
     };
     let roots = disk_roots(&st);
-    let keep = protected_sessions(&st);
     let cache = st.disk_cache.clone();
     let report = blocking(move || {
         let _guard = guard;
+        let keep = protected_sessions(&st);
         let now = SystemTime::now();
         let report = maintenance::clean(&roots, &body.ids, days, history_days, &keep, now);
         // 잠금을 쥔 채 비운다: 그 사이 재기가 옛 값을 저장하지 못한다.
