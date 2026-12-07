@@ -22,6 +22,7 @@ import '../api/pty.dart';
 import '../api/restore_types.dart';
 import '../api/runtime.dart';
 import '../api/types.dart';
+import '../diag/diag_recorder.dart';
 import '../i18n/strings.dart';
 import 'board_state.dart';
 import 'jira_notices.dart';
@@ -766,7 +767,7 @@ class BoardController extends ChangeNotifier {
     // 목록 동기화 전에 끝난 스냅샷. 그 앞의 이벤트는 이것이 대신한다.
     List<Session>? earlySnapshot;
     _sub = ws.listen(
-      (data) {
+      _timedWs((data) {
         if (data is! String) return;
         final e = BoardEvent.parse(data);
         if (e == null) return;
@@ -820,7 +821,7 @@ class BoardController extends ChangeNotifier {
         } else {
           early.add(e);
         }
-      },
+      }),
       onDone: () => _onClosed(gen),
       onError: (Object _) => _onClosed(gen),
       cancelOnError: true,
@@ -1269,6 +1270,12 @@ class BoardController extends ChangeNotifier {
         }, onError: (Object _) {})
         .whenComplete(() => _refreshingProjects = false);
   }
+
+  /// `/ws` 메시지 처리기. 진단 기록 중이면 메시지 하나를 처리하는 데 걸린 시간을 센다(멈춤 원인).
+  static void Function(dynamic) _timedWs(void Function(dynamic) handle) => (data) {
+    if (!diag.active) return handle(data);
+    diag.measure(DiagWork.ws, () => handle(data), bytes: data is String ? data.length : 0);
+  };
 
   void _onClosed(int gen) {
     if (gen != _generation || _disposed) return;

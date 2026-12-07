@@ -5,6 +5,7 @@
 import 'package:flutter/foundation.dart' show ChangeNotifier;
 import 'package:flutter/services.dart';
 
+import '../diag/diag_recorder.dart';
 import 'notify_rules.dart';
 
 /// 커스텀 제목 표시줄의 창 명령.
@@ -67,10 +68,16 @@ class WindowChrome extends ChangeNotifier {
   }
 
   /// 창 끌기 시작 (누른 채 움직이는 동안 시스템이 옮긴다).
-  Future<void> drag() => _call<void>('drag');
+  Future<void> drag() {
+    diag.event(DiagEvent.drag);
+    return _call<void>('drag');
+  }
 
   /// 위쪽 가장자리 크기 조절 시작.
-  Future<void> resizeTop() => _call<void>('resizeTop');
+  Future<void> resizeTop() {
+    diag.event(DiagEvent.drag);
+    return _call<void>('resizeTop');
+  }
 
   Future<void> minimize() => _call<void>('minimize');
 

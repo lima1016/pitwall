@@ -6,6 +6,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../diag/diag_recorder.dart';
 import 'accounts_types.dart';
 import 'file_types.dart';
 import 'hooks_types.dart';
@@ -68,7 +69,7 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
     final body = await res.transform(utf8.decoder).join();
     if (res.statusCode != HttpStatus.ok) throw ApiException(res.statusCode, _errorMessage(body));
     try {
-      return jsonDecode(body);
+      return _decode(body);
     } on FormatException {
       return null;
     }
@@ -100,13 +101,16 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
     if (res.statusCode >= 200 && res.statusCode < 300) {
       if (text.isEmpty) return null;
       try {
-        return jsonDecode(text);
+        return _decode(text);
       } on FormatException {
         return null;
       }
     }
     throw ApiException(res.statusCode, _errorMessage(text));
   }
+
+  /// 응답 JSON 풀기. 진단 기록 중이면 걸린 시간을 센다(멈춤 원인).
+  static Object? _decode(String text) => diag.measure(DiagWork.http, () => jsonDecode(text), bytes: text.length);
 
   /// 오류 본문 `{ error }`의 문구. JSON이 아니면 null (상태 코드만 쓴다).
   static String? _errorMessage(String text) {
@@ -259,7 +263,7 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
     final text = await res.transform(utf8.decoder).join();
     Object? json;
     try {
-      json = text.isEmpty ? null : jsonDecode(text);
+      json = text.isEmpty ? null : _decode(text);
     } on FormatException {
       json = null;
     }

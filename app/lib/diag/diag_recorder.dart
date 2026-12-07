@@ -1,12 +1,15 @@
 // 진단 기록: 회사 PC처럼 여기서 재현되지 않는 터미널 문제를 숫자로만 잡는다.
 // 메모리에만 세고 파일에 쓰지 않는다. 글자·출력 내용·경로·이름은 담지 않는다.
 // 기록 중이 아니면 훅은 바로 돌아간다.
+// 멈춤(250ms 타이머가 100ms 넘게 늦음)마다 그 창 안에서 UI 스레드가 한 일([DiagWork])의 시간·횟수·바이트와
+// 창 사건([DiagEvent]), 메모리 변화를 붙여 남긴다. 무엇을 하다 멈췄는지 회사 PC에서 묻지 않고 알기 위해서다.
 
 import 'dart:async';
 import 'dart:io' show ProcessInfo;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding, WidgetsBindingObserver;
 
 import '../ui/frame_cost.dart';
 import 'keyboard_layout.dart';
@@ -18,6 +21,115 @@ class DiagEnv {
   final String os;
   final String locale;
   final double dpr;
+}
+
+/// 멈춤 동안 UI 스레드가 한 일. 잰 곳에서 [DiagRecorder.work]로 알린다.
+enum DiagWork {
+  /// 프레임 하나(build·layout·paint).
+  frame,
+
+  /// 서버 `/ws` 메시지 하나 처리(JSON 풀기와 그 처리. 바로 넘긴 터미널 쓰기도 들어 있다).
+  ws,
+
+  /// 터미널에 출력 쓰기(xterm이 글자를 푸는 일).
+  term,
+
+  /// 서버 REST 응답 JSON 풀기.
+  http,
+
+  /// 설정 파일처럼 UI 스레드에서 바로 읽는 파일.
+  io;
+
+  String get label => name;
+}
+
+/// 멈춤 창 안에서 센 사건(횟수만).
+enum DiagEvent {
+  /// 위 줄을 끌어 창 옮기기·위 가장자리 크기 바꾸기 시작(Windows가 그동안 메시지 루프를 잡는다).
+  drag,
+
+  /// 창 크기·배율 바뀜.
+  resize,
+
+  /// 포커스·보임 바뀜.
+  lifecycle,
+
+  /// 터미널을 지우고 다시 받음(세션 바꾸기·다시 연결).
+  reset;
+
+  String get label => this == lifecycle ? 'focus' : name;
+}
+
+/// 멈춤 하나. [atMs]는 기록 시작부터 멈춘 창이 시작된 때.
+class DiagStall {
+  DiagStall._(this.atMs, this.lagMs, this.us, this.count, this.bytes, this.events, this.memDeltaMb);
+  final int atMs;
+  final int lagMs;
+  final List<int> us;
+  final List<int> count;
+  final List<int> bytes;
+  final List<int> events;
+  final int? memDeltaMb;
+
+  int get otherMs {
+    final measured = us.fold<int>(0, (a, b) => a + b) ~/ 1000;
+    return lagMs > measured ? lagMs - measured : 0;
+  }
+
+  String toText() {
+    String two(int n) => n.toString().padLeft(2, '0');
+    final at = Duration(milliseconds: atMs);
+    final parts = ['stall ${lagMs}ms @${two(at.inMinutes)}:${two(at.inSeconds % 60)}'];
+    for (final k in DiagWork.values) {
+      final n = count[k.index];
+      if (n == 0) continue;
+      final b = bytes[k.index];
+      parts.add('${k.label} ${us[k.index] ~/ 1000}ms${b > 0 ? ' ($n, ${_size(b)})' : ''}');
+    }
+    for (final e in DiagEvent.values) {
+      final n = events[e.index];
+      if (n > 0) parts.add('${e.label} $n');
+    }
+    parts.add('other ${otherMs}ms');
+    final mem = memDeltaMb;
+    if (mem != null && mem != 0) parts.add('mem ${mem > 0 ? '+' : ''}${mem}MB');
+    return parts.join(' · ');
+  }
+
+  static String _size(int b) {
+    if (b < 1024) return '${b}B';
+    if (b < 1024 * 1024) return '${b ~/ 1024}KB';
+    return '${(b / (1024 * 1024)).toStringAsFixed(1)}MB';
+  }
+}
+
+/// 멈춘 창 하나에 쌓는 값.
+class _Window {
+  final us = List.filled(DiagWork.values.length, 0);
+  final count = List.filled(DiagWork.values.length, 0);
+  final bytes = List.filled(DiagWork.values.length, 0);
+  final events = List.filled(DiagEvent.values.length, 0);
+  int? rssMb;
+
+  void clear(int? rss) {
+    us.fillRange(0, us.length, 0);
+    count.fillRange(0, count.length, 0);
+    bytes.fillRange(0, bytes.length, 0);
+    events.fillRange(0, events.length, 0);
+    rssMb = rss;
+  }
+}
+
+/// 앱 창 사건을 본다(포커스·보임, 크기·배율).
+class _WindowWatch with WidgetsBindingObserver {
+  _WindowWatch(this.on);
+  final void Function(DiagEvent) on;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) => on(DiagEvent.lifecycle);
+
+  @override
+  void didChangeMetrics() => on(DiagEvent.resize);
 }
 
 /// [끝내기] 때 보여 줄 숫자 묶음.
@@ -78,6 +190,25 @@ class DiagSummary {
   int? memMaxMb;
   int? memEndMb;
 
+  /// 100ms 넘은 멈춤 전부에서 종류별로 잰 일의 합(µs)과 못 잰 몫(ms).
+  final stallWorkUs = List.filled(DiagWork.values.length, 0);
+  int stallOtherMs = 0;
+
+  /// 가장 긴 멈춤 [keepStalls]개, 긴 순서.
+  final stallLog = <DiagStall>[];
+  static const keepStalls = 10;
+
+  void addStall(DiagStall st) {
+    for (final k in DiagWork.values) {
+      stallWorkUs[k.index] += st.us[k.index];
+    }
+    stallOtherMs += st.otherMs;
+    stallLog
+      ..add(st)
+      ..sort((a, b) => b.lagMs.compareTo(a.lagMs));
+    if (stallLog.length > keepStalls) stallLog.removeLast();
+  }
+
   String toText() {
     String two(int n) => n.toString().padLeft(2, '0');
     final t = '${two(elapsed.inMinutes)}:${two(elapsed.inSeconds % 60)}';
@@ -99,7 +230,17 @@ class DiagSummary {
       'frames $frames · slow(>16ms) $slowFrames · max $max · stall max $stall (>100ms $stalls)',
       'memory $mem',
       'raster ${_raster()} · build ${_build()} · fps ${_fps()} · beats $beats · heavy ${_heavy()}',
+      'stall work ${_stallWork()}',
+      for (final st in stallLog) st.toText(),
     ].join('\n');
+  }
+
+  String _stallWork() {
+    if (stalls == 0) return '-';
+    return [
+      for (final k in DiagWork.values) '${k.label} ${stallWorkUs[k.index] ~/ 1000}ms',
+      'other ${stallOtherMs}ms',
+    ].join(' · ');
   }
 
   String _heavy() => frames == 0 ? '-' : '${heavyFrames * 100 ~/ frames}%';
@@ -132,8 +273,12 @@ class DiagRecorder extends ChangeNotifier {
     String Function()? keyboard,
     int Function()? displays,
     double Function()? viewDpr,
+    VoidCallback Function(void Function(int us) onFrame)? hookFrames,
+    VoidCallback Function(void Function(DiagEvent) on)? watchWindow,
     this.memoryEvery = const Duration(seconds: 5),
-  }) : _clock = clock ?? DateTime.now,
+  }) : _hookFrames = hookFrames ?? _hookDispatcherFrames,
+       _watchWindow = watchWindow ?? _watchBinding,
+       _clock = clock ?? DateTime.now,
        _keyboard = keyboard ?? keyboardLayout,
        _displays = displays ?? (() => PlatformDispatcher.instance.displays.length),
        _viewDpr = viewDpr ?? (() => PlatformDispatcher.instance.views.firstOrNull?.devicePixelRatio ?? 0),
@@ -149,6 +294,11 @@ class DiagRecorder extends ChangeNotifier {
   final int Function() _displays;
   final double Function() _viewDpr;
   final Duration memoryEvery;
+  final VoidCallback Function(void Function(int us) onFrame) _hookFrames;
+  final VoidCallback Function(void Function(DiagEvent) on) _watchWindow;
+  VoidCallback? _unhookFrames;
+  VoidCallback? _unwatchWindow;
+  final _win = _Window();
   Timer? _memTimer;
   Timer? _stallTimer;
   DateTime? _lastTick;
@@ -188,9 +338,86 @@ class DiagRecorder extends ChangeNotifier {
     _sample();
     _memTimer = Timer.periodic(memoryEvery, (_) => _sample());
     _lastTick = _clock();
+    _win.clear(_rssMb());
     _stallTimer = Timer.periodic(_stallEvery, (_) => _tick());
+    _unhookFrames = _hookFrames((us) => work(DiagWork.frame, us));
+    _unwatchWindow = _watchWindow(event);
     notifyListeners();
   }
+
+  /// 엔진이 부르는 프레임 시작·끝을 감싸 그 사이 시간을 잰다. 기록을 끝내면 원래대로 돌린다.
+  static VoidCallback _hookDispatcherFrames(void Function(int us) onFrame) {
+    final pd = PlatformDispatcher.instance;
+    final begin = pd.onBeginFrame;
+    final draw = pd.onDrawFrame;
+    if (begin == null || draw == null) return () {};
+    final sw = Stopwatch();
+    void wrappedBegin(Duration t) {
+      sw
+        ..reset()
+        ..start();
+      begin(t);
+    }
+
+    void wrappedDraw() {
+      draw();
+      onFrame(sw.elapsedMicroseconds);
+    }
+
+    pd
+      ..onBeginFrame = wrappedBegin
+      ..onDrawFrame = wrappedDraw;
+    return () {
+      if (pd.onBeginFrame == wrappedBegin) pd.onBeginFrame = begin;
+      if (pd.onDrawFrame == wrappedDraw) pd.onDrawFrame = draw;
+    };
+  }
+
+  static VoidCallback _watchBinding(void Function(DiagEvent) on) {
+    final w = _WindowWatch(on);
+    WidgetsBinding.instance.addObserver(w);
+    return () => WidgetsBinding.instance.removeObserver(w);
+  }
+
+  int? _rssMb() {
+    final b = _rss();
+    return b <= 0 ? null : (b / (1024 * 1024)).round();
+  }
+
+  /// UI 스레드가 한 일 하나를 알린다. 기록 중이 아니면 아무것도 하지 않는다.
+  void work(DiagWork kind, int us, {int bytes = 0}) {
+    if (_s == null) return;
+    final i = kind.index;
+    _win.us[i] += us;
+    _win.count[i]++;
+    _win.bytes[i] += bytes;
+  }
+
+  /// [f]를 부르고, 기록 중이면 걸린 시간을 [kind]로 알린다.
+  T measure<T>(DiagWork kind, T Function() f, {int bytes = 0}) {
+    if (_s == null) return f();
+    final sw = Stopwatch()..start();
+    try {
+      return f();
+    } finally {
+      work(kind, sw.elapsedMicroseconds, bytes: bytes);
+    }
+  }
+
+  void event(DiagEvent e) {
+    if (_s == null) return;
+    _win.events[e.index]++;
+  }
+
+  @visibleForTesting
+  void debugTick() => _tick();
+
+  /// 지금 창에 쌓인 [kind] 횟수(테스트: 잰 곳이 이어졌는지).
+  @visibleForTesting
+  int debugWorkCount(DiagWork kind) => _win.count[kind.index];
+
+  @visibleForTesting
+  int debugEventCount(DiagEvent e) => _win.events[e.index];
 
   /// 몇 초마다: 메모리, 키보드 배열, 배율.
   void _sample() {
@@ -213,8 +440,24 @@ class DiagRecorder extends ChangeNotifier {
     _lastTick = now;
     if (s == null || last == null) return;
     final lag = now.difference(last).inMilliseconds - _stallEvery.inMilliseconds;
-    if (lag > _stallOver) s.stalls++;
+    final rss = _rssMb();
+    if (lag > _stallOver) {
+      s.stalls++;
+      final before = _win.rssMb;
+      s.addStall(
+        DiagStall._(
+          last.difference(_startedAt!).inMilliseconds,
+          lag,
+          [..._win.us],
+          [..._win.count],
+          [..._win.bytes],
+          [..._win.events],
+          before == null || rss == null ? null : rss - before,
+        ),
+      );
+    }
     if (lag > (s.maxStallMs ?? -1)) s.maxStallMs = lag < 0 ? 0 : lag;
+    _win.clear(rss);
   }
 
   void _onTimings(List<FrameTiming> timings) {
@@ -237,6 +480,10 @@ class DiagRecorder extends ChangeNotifier {
     _memTimer = null;
     _stallTimer?.cancel();
     _stallTimer = null;
+    _unhookFrames?.call();
+    _unhookFrames = null;
+    _unwatchWindow?.call();
+    _unwatchWindow = null;
     _sample();
     s.elapsed = elapsed;
     _s = null;
@@ -364,7 +611,12 @@ class DiagRecorder extends ChangeNotifier {
   void beat() => _s?.beats++;
 
   /// 터미널을 지우고 새로 받았다(다시 연결 등).
-  void terminalReset() => _s?.terminalResets++;
+  void terminalReset() {
+    final s = _s;
+    if (s == null) return;
+    s.terminalResets++;
+    event(DiagEvent.reset);
+  }
 
   /// 화면이 정한 터미널 크기.
   void terminalSize(int cols, int rows) {

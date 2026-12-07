@@ -22,6 +22,8 @@ void main() {
       keyboard: () => '',
       displays: () => 1,
       viewDpr: () => 1.5,
+      hookFrames: (_) => () {},
+      watchWindow: (_) => () {},
     );
   });
 
@@ -122,7 +124,8 @@ void main() {
       'size-mismatch 0\n'
       'frames 0 · slow(>16ms) 0 · max - · stall max - (>100ms 0)\n'
       'memory -\n'
-      'raster - · build - · fps 0.0 · beats 0 · heavy -',
+      'raster - · build - · fps 0.0 · beats 0 · heavy -\n'
+      'stall work -',
     );
   });
 
@@ -326,5 +329,133 @@ void main() {
     final s = r.stop()!;
     expect(s.slowFrames, 0);
     expect(s.maxFrameMs, 10);
+  });
+
+  group('멈춤 원인: 멈춘 250ms 창 안에서 UI 스레드가 한 일', () {
+    const ms = 1000;
+
+    test('멈춤 하나에 그 창 안의 일·사건·메모리 변화를 붙인다 (내용 없이 시간·횟수·바이트만)', () {
+      var rss = 300 * 1024 * 1024;
+      r = DiagRecorder(
+        clock: () => now,
+        addTimings: (_) {},
+        removeTimings: (_) {},
+        rss: () => rss,
+        keyboard: () => '',
+        displays: () => 1,
+        viewDpr: () => 1.5,
+        hookFrames: (_) => () {},
+        watchWindow: (_) => () {},
+      );
+      r.start(_env);
+      for (var i = 0; i < 4; i++) {
+        later(250);
+        r.debugTick();
+      }
+      r.work(DiagWork.io, 5 * ms); // 평범한 창의 일은 멈춤에 붙지 않는다
+      later(250);
+      r.debugTick();
+      r.work(DiagWork.frame, 300 * ms);
+      r.work(DiagWork.term, 50 * ms, bytes: 2 * 1024 * 1024);
+      r.work(DiagWork.ws, 10 * ms, bytes: 2048);
+      r.work(DiagWork.ws, 5 * ms, bytes: 1024);
+      r.event(DiagEvent.drag);
+      r.event(DiagEvent.lifecycle);
+      rss += 40 * 1024 * 1024;
+      later(650); // 400ms 늦게 깼다
+      r.debugTick();
+      final s = r.stop()!;
+      expect(s.stalls, 1);
+      final lines = s.toText().split('\n');
+      expect(lines[13], 'stall work frame 300ms · ws 15ms · term 50ms · http 0ms · io 0ms · other 35ms');
+      expect(lines[14], 'stall 400ms @00:01 · frame 300ms · ws 15ms (2, 3KB) · term 50ms (1, 2.0MB) · drag 1 · focus 1 · other 35ms · mem +40MB');
+      expect(lines.length, 15);
+    });
+
+    test('잰 일이 멈춤보다 길면 other는 0', () {
+      r.start(_env);
+      r.debugTick();
+      r.work(DiagWork.http, 900 * ms, bytes: 10);
+      later(750);
+      r.debugTick();
+      final lines = r.stop()!.toText().split('\n');
+      expect(lines[14], 'stall 500ms @00:00 · http 900ms (1, 10B) · other 0ms');
+    });
+
+    test('아무것도 못 잰 멈춤은 other만 (GC·OS·잰 적 없는 곳)', () {
+      r.start(_env);
+      r.debugTick();
+      r.event(DiagEvent.resize);
+      r.event(DiagEvent.reset);
+      later(400);
+      r.debugTick();
+      final lines = r.stop()!.toText().split('\n');
+      expect(lines[14], 'stall 150ms @00:00 · resize 1 · reset 1 · other 150ms');
+    });
+
+    test('하나하나는 가장 긴 10개만, 긴 순서로 남기고 합계는 모두 더한다', () {
+      r.start(_env);
+      r.debugTick();
+      for (var i = 1; i <= 12; i++) {
+        r.work(DiagWork.frame, 200 * ms);
+        later(250 + 100 + i * 10);
+        r.debugTick();
+      }
+      final s = r.stop()!;
+      expect(s.stalls, 12);
+      final lines = s.toText().split('\n');
+      expect(lines[13], startsWith('stall work frame 2400ms · '));
+      expect(lines.length, 14 + 10);
+      expect(lines[14], startsWith('stall 220ms '));
+      expect(lines[23], startsWith('stall 130ms '));
+    });
+
+    test('기록 중이 아니면 일·사건을 세지 않고, measure는 그냥 부른다', () {
+      r.work(DiagWork.frame, 999 * ms);
+      r.event(DiagEvent.drag);
+      expect(r.measure(DiagWork.io, () => 7), 7);
+      r.start(_env);
+      r.debugTick();
+      expect(r.measure(DiagWork.io, () => 8), 8);
+      later(500);
+      r.debugTick();
+      final lines = r.stop()!.toText().split('\n');
+      expect(lines[14], startsWith('stall 250ms @00:00 · io '));
+      expect(lines[14], isNot(contains('frame')));
+      expect(lines[14], isNot(contains('drag')));
+    });
+
+    test('기록 중에만 프레임·창 훅을 건다', () {
+      void Function(int us)? onFrame;
+      void Function(DiagEvent e)? onWindow;
+      var unhooked = 0;
+      r = DiagRecorder(
+        clock: () => now,
+        addTimings: (_) {},
+        removeTimings: (_) {},
+        rss: () => 0,
+        keyboard: () => '',
+        displays: () => 1,
+        viewDpr: () => 1.5,
+        hookFrames: (cb) {
+          onFrame = cb;
+          return () => unhooked++;
+        },
+        watchWindow: (cb) {
+          onWindow = cb;
+          return () => unhooked++;
+        },
+      );
+      expect(onFrame, isNull);
+      r.start(_env);
+      r.debugTick();
+      onFrame!(120 * ms);
+      onWindow!(DiagEvent.resize);
+      later(500);
+      r.debugTick();
+      final lines = r.stop()!.toText().split('\n');
+      expect(unhooked, 2);
+      expect(lines[14], 'stall 250ms @00:00 · frame 120ms · resize 1 · other 130ms');
+    });
   });
 }

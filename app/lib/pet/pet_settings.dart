@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../diag/diag_recorder.dart';
 import '../i18n/strings.dart';
 
 /// 펫 그림 칸. `base`는 필수, 나머지는 상태별 선택.
@@ -214,7 +215,9 @@ class PetSettingsStore {
     return f == null ? null : Directory('${f.parent.path}${Platform.pathSeparator}pets');
   }
 
-  Map<String, Object?>? _read() {
+  Map<String, Object?>? _read() => diag.measure(DiagWork.io, _readFile);
+
+  Map<String, Object?>? _readFile() {
     final f = file;
     if (f == null) return null;
     try {
