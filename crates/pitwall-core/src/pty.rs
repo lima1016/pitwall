@@ -471,8 +471,7 @@ impl PtyManager {
         }
         #[cfg(windows)]
         {
-            let windowed = crate::job_tree::windowed_pids();
-            kill_pty(&pty, &|pid| windowed.contains(&pid));
+            kill_pty(&pty, &crate::job_tree::Desktop::now());
         }
         #[cfg(not(windows))]
         kill_pty(&pty);
@@ -480,7 +479,7 @@ impl PtyManager {
     }
 
     /// 살아 있는 프로세스를 모두 [`Self::kill`]처럼 끝낸다. 서버를 정상 종료할 때 부른다
-    /// (그냥 끝나면 창 없는 손자가 남는다). 창 판정은 한 번만 한다.
+    /// (그냥 끝나면 창 없는 손자가 남는다). 창·부모 판정은 세션 수와 상관없이 한 번만 한다.
     pub fn kill_all(&self) {
         let ptys: Vec<Arc<Pty>> = lock(&self.shared.ptys)
             .values()
@@ -488,24 +487,24 @@ impl PtyManager {
             .cloned()
             .collect();
         #[cfg(windows)]
-        let windowed = crate::job_tree::windowed_pids();
+        let desk = crate::job_tree::Desktop::now();
         for pty in &ptys {
             #[cfg(windows)]
-            kill_pty(pty, &|pid| windowed.contains(&pid));
+            kill_pty(pty, &desk);
             #[cfg(not(windows))]
             kill_pty(pty);
         }
     }
 
-    /// 테스트용: 창 판정을 바꿔 끼운 [`Self::kill`].
+    /// 테스트용: 화면 상태(창 판정)를 바꿔 끼운 [`Self::kill`].
     #[cfg(all(windows, test))]
-    fn kill_with(&self, tag: Uuid, windowed: &dyn Fn(u32) -> bool) {
-        kill_pty(&self.get(tag).unwrap(), windowed);
+    fn kill_with(&self, tag: Uuid, desk: &crate::job_tree::Desktop) {
+        kill_pty(&self.get(tag).unwrap(), desk);
     }
 }
 
 /// 직접 자식을 끝내고, Windows는 Job 안의 창 없는 프로세스도 끝낸다. `windowed`: 보이는 창을 가진 pid인지.
-fn kill_pty(pty: &Pty, #[cfg(windows)] windowed: &dyn Fn(u32) -> bool) {
+fn kill_pty(pty: &Pty, #[cfg(windows)] desk: &crate::job_tree::Desktop) {
     // Job을 먼저 꺼낸다: 직접 자식이 먼저 끝나면 종료 처리(`close`)가 Job을 닫아 버린다.
     #[cfg(windows)]
     let tree = lock(&pty.tree).take();
@@ -513,7 +512,7 @@ fn kill_pty(pty: &Pty, #[cfg(windows)] windowed: &dyn Fn(u32) -> bool) {
     let _ = lock(&pty.killer).kill();
     #[cfg(windows)]
     if let Some(job) = tree {
-        crate::job_tree::end_windowless(&job, pty.pid, windowed);
+        crate::job_tree::end_windowless(&job, pty.pid, desk);
     }
 }
 
@@ -1240,7 +1239,11 @@ mod tests {
         let (tag, exited) = spawn(&m, spec(interactive_shell(), vec![], dir.path()));
         let windowed = spawn_detached_ping(&m, tag, 1773);
 
-        m.kill_with(tag, &|pid| pid == windowed);
+        let desk = crate::job_tree::Desktop {
+            windowed: [windowed].into(),
+            parent: crate::job_tree::parents(),
+        };
+        m.kill_with(tag, &desk);
         exited.recv_timeout(WAIT).unwrap();
         std::thread::sleep(Duration::from_millis(500));
         let survived = alive(windowed);
