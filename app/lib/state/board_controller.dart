@@ -1171,6 +1171,19 @@ class BoardController extends ChangeNotifier {
     }
   }
 
+  /// 준비 명령 저장. 성공하면 null(프로젝트 목록을 다시 읽는다), 실패하면 창에 보일 오류 한 줄.
+  Future<String?> setProjectSetup(String projectId, String command) async {
+    final api = _api;
+    if (api == null) return L.notConnected;
+    try {
+      await api.putSetup(projectId, command);
+      await _reloadProjects(api);
+      return null;
+    } on Object catch (e) {
+      return _failure(e);
+    }
+  }
+
   // ---- 세션 그룹. 사용자가 누른 메뉴·끌어 놓기에서만 부른다. ----
 
   /// 그룹 요청 하나. 실패하면 [actionError]에 알리고 false. 그룹 목록은 끝나면 다시 읽는다.
