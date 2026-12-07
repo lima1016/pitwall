@@ -10,6 +10,7 @@ import 'package:pitwall_app/i18n/en.dart';
 import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/i18n/strings.dart';
 import 'package:pitwall_app/state/jira_notices.dart';
+import 'package:pitwall_app/ui/jira/jira_my_work.dart';
 import 'package:pitwall_app/ui/jira/jira_session_chip.dart';
 
 import '../state/jira_fake.dart';
@@ -94,6 +95,13 @@ void main() {
     expect(find.byKey(const ValueKey('jira-card-PW-7')), findsOneWidget);
     expect(find.textContaining(ko.jiraMentionedBy('Kim')), findsOneWidget);
     expect(api.count('search'), 2);
+  });
+
+  testWidgets('↻는 머리 줄 오른쪽 끝에 붙는다', (tester) async {
+    await pumpJira(tester, api: myWorkApi(), size: wide, mine: false);
+    final pane = tester.getRect(find.byType(JiraMyWorkPane));
+    final refresh = tester.getRect(find.byKey(const ValueKey('jira-mywork-refresh')));
+    expect(refresh.right, greaterThan(pane.right - 20));
   });
 
   testWidgets('카드를 누르면 오른쪽에 상세', (tester) async {
