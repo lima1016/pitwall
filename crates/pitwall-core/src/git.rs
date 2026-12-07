@@ -676,6 +676,9 @@ pub enum WorktreeOpError {
     /// detached HEAD나 bare worktree.
     #[error("this worktree has no branch")]
     NoBranch,
+    /// 되살릴 로컬 브랜치가 없다.
+    #[error("no such local branch")]
+    NoSuchBranch,
     /// 지금 상태로는 할 수 없다(커밋 안 된 변경, 살아 있는 세션 등). 아무것도 바꾸지 않았다.
     #[error("{0}")]
     Blocked(String),
@@ -832,11 +835,23 @@ pub struct BlockedWorktree {
     pub reason: Blocked,
 }
 
-/// [`cleanable_worktrees`] 결과: 정리 가능 경로와, 나머지(메인 폴더·bare 제외)의 첫 이유.
+/// 보관됨: 어느 worktree에도 없고 기준에 합쳐지지 않은 로컬 브랜치 (DESIGN.md 6장 `cleanable`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ArchivedBranch {
+    pub branch: String,
+    /// 마지막 커밋 시각 (RFC 3339).
+    pub date: String,
+}
+
+/// 보관됨은 최근 커밋 순으로 이만큼만.
+const ARCHIVED_MAX: usize = 20;
+
+/// [`cleanable_worktrees`] 결과: 정리 가능 경로와, 나머지(메인 폴더·bare 제외)의 첫 이유, 보관됨.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct CleanableReport {
     pub paths: Vec<PathBuf>,
     pub blocked: Vec<BlockedWorktree>,
+    pub archived: Vec<ArchivedBranch>,
 }
 
 fn cleanable_in(project: &Path, live: impl Fn(&Path) -> bool) -> Result<CleanableReport, GitError> {
@@ -853,7 +868,12 @@ fn cleanable_in(project: &Path, live: impl Fn(&Path) -> bool) -> Result<Cleanabl
     ];
     let targets = merge_targets(&main);
     let merged = merged_branches(&main, &targets);
-    let mut report = CleanableReport::default();
+    let checked_out: std::collections::HashSet<String> =
+        list.iter().filter_map(|w| w.branch.clone()).collect();
+    let mut report = CleanableReport {
+        archived: archived_branches(&main, &targets, &merged, &checked_out),
+        ..CleanableReport::default()
+    };
     for w in list
         .into_iter()
         .filter(|w| !w.bare && !main_keys.contains(&crate::paths::compare_key(&w.path)))
@@ -889,6 +909,78 @@ fn cleanable_in(project: &Path, live: impl Fn(&Path) -> bool) -> Result<Cleanabl
         }
     }
     Ok(report)
+}
+
+/// 보관됨 목록: 로컬 브랜치를 최근 커밋 순으로 한 번 읽고(`for-each-ref`), 체크아웃된 것·합쳐진 것·기준 브랜치를 뺀다.
+/// 읽지 못하면 빈 목록.
+fn archived_branches(
+    main: &Path,
+    targets: &[String],
+    merged: &std::collections::HashSet<String>,
+    checked_out: &std::collections::HashSet<String>,
+) -> Vec<ArchivedBranch> {
+    let format = format!("--format=%(refname:lstrip=2){SEP}%(committerdate:iso-strict)");
+    let Ok(out) = git_readonly(
+        main,
+        &[
+            "for-each-ref",
+            "--sort=-committerdate",
+            &format,
+            "refs/heads",
+        ],
+    ) else {
+        return Vec::new();
+    };
+    out.lines()
+        .filter_map(|l| l.split_once(SEP))
+        .filter(|(b, _)| {
+            !b.is_empty()
+                && !checked_out.contains(*b)
+                && !merged.contains(*b)
+                && !is_base_branch(b, targets)
+        })
+        .take(ARCHIVED_MAX)
+        .map(|(b, d)| ArchivedBranch {
+            branch: b.to_owned(),
+            date: d.trim().to_owned(),
+        })
+        .collect()
+}
+
+/// 보관된 브랜치를 되살린다: `<project>-<branch 마지막 조각>`에 `git worktree add -- <dir> <branch>`.
+/// 새 브랜치를 만들지 않는다(`-b` 없음). 만든 폴더를 돌려준다. 블로킹.
+pub fn restore_worktree(project: &Path, branch: &str) -> Result<PathBuf, WorktreeOpError> {
+    // `-`로 시작하는 이름은 git 옵션으로 읽힐 수 있다. 그런 로컬 브랜치는 만들 수도 없다.
+    if branch.is_empty() || branch.starts_with('-') || !branch_exists(project, branch) {
+        return Err(WorktreeOpError::NoSuchBranch);
+    }
+    let list = parse_worktrees(&git_readonly(
+        project,
+        &["worktree", "list", "--porcelain"],
+    )?);
+    if list.iter().any(|w| w.branch.as_deref() == Some(branch)) {
+        return Err(WorktreeOpError::Blocked(format!(
+            "'{branch}' already has a worktree."
+        )));
+    }
+    let dir = default_worktree_dir(project, branch);
+    if dir.exists() {
+        return Err(WorktreeOpError::Blocked(format!(
+            "'{}' already exists.",
+            dir.display()
+        )));
+    }
+    git_checked(
+        project,
+        &[
+            "worktree".as_ref(),
+            "add".as_ref(),
+            "--".as_ref(),
+            dir.as_os_str(),
+            branch.as_ref(),
+        ],
+    )?;
+    Ok(crate::paths::normalize(&dir))
 }
 
 /// 만든 뒤 커밋한 적 없는 브랜치: reflog가 만든 기록 한 줄뿐. 다른 세션이 막 만들어 아직
@@ -1898,6 +1990,68 @@ pub(crate) mod tests {
         assert!(!is_repo_root(&sub));
         assert!(is_repo(&sub));
         assert!(!is_repo_root(dir.path()));
+    }
+
+    /// 보관됨: worktree를 지웠지만 합치지 않아 남은 브랜치. [되살리기]로 같은 자리에 다시 만든다.
+    #[test]
+    fn archived_branches_and_restore() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repo_with_identity(dir.path());
+        let key = |p: &Path| crate::paths::compare_key(p);
+        // 합치지 않은 커밋이 있는 worktree를 지운다 → 브랜치가 남아 보관됨.
+        let wip = default_worktree_dir(&repo, "wip");
+        add_worktree(&repo, &wip, "wip").unwrap();
+        commit_file(&wip, "w.txt", "w");
+        assert!(!remove_worktree(&repo, &wip, false).unwrap().branch_deleted);
+        // 합친 브랜치·worktree가 있는 브랜치·기준 브랜치는 보관됨이 아니다.
+        let merged = dir.path().join("app-merged");
+        add_worktree(&repo, &merged, "merged").unwrap();
+        commit_file(&merged, "m.txt", "m");
+        run(&repo, &["merge", "-q", "--no-ff", "--no-edit", "merged"]);
+        run(&repo, &["worktree", "remove", merged.to_str().unwrap()]);
+        let busy = dir.path().join("app-busy");
+        add_worktree(&repo, &busy, "busy").unwrap();
+        commit_file(&busy, "b.txt", "b");
+        run(&repo, &["branch", "develop"]);
+
+        let report = cleanable_worktrees(&repo, |_| false).unwrap();
+        let names: Vec<&str> = report.archived.iter().map(|a| a.branch.as_str()).collect();
+        assert_eq!(names, vec!["wip"]);
+        assert!(!report.archived[0].date.is_empty());
+
+        // 되살리기: 같은 자리에 그 브랜치로 다시 만든다. 커밋은 그대로.
+        let path = restore_worktree(&repo, "wip").unwrap();
+        assert_eq!(key(&path), key(&wip));
+        assert!(wip.join("w.txt").is_file());
+        assert_eq!(current_branch(&wip).as_deref(), Some("wip"));
+        assert!(
+            cleanable_worktrees(&repo, |_| false)
+                .unwrap()
+                .archived
+                .is_empty()
+        );
+
+        // 이미 worktree가 있는 브랜치·없는 브랜치·옵션처럼 보이는 이름은 거절, 아무것도 만들지 않는다.
+        assert!(matches!(
+            restore_worktree(&repo, "wip"),
+            Err(WorktreeOpError::Blocked(_))
+        ));
+        assert!(matches!(
+            restore_worktree(&repo, "nope"),
+            Err(WorktreeOpError::NoSuchBranch)
+        ));
+        assert!(matches!(
+            restore_worktree(&repo, "-b"),
+            Err(WorktreeOpError::NoSuchBranch)
+        ));
+        // 자리에 다른 폴더가 있으면 막는다.
+        commit_file(&repo, "s.txt", "s");
+        run(&repo, &["branch", "spare", "HEAD~1"]);
+        std::fs::create_dir_all(default_worktree_dir(&repo, "spare")).unwrap();
+        assert!(matches!(
+            restore_worktree(&repo, "spare"),
+            Err(WorktreeOpError::Blocked(_))
+        ));
     }
 
     #[test]

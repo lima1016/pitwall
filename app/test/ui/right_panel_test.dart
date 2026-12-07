@@ -218,6 +218,44 @@ void main() {
       );
     });
 
+    testWidgets('보관됨: worktree 없는 안 합친 브랜치가 맨 아래 묶음에, [되살리기]를 누르면 되살리고 다시 읽는다', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+      c.onCleanableReport = (_) async => const CleanableReport(archived: ['feat/wip']);
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      final section = find.byKey(const ValueKey('wt-sec-archived'));
+      expect(section, findsOneWidget);
+      final row = find.byKey(const ValueKey('wt-archived-feat/wip'));
+      expect(tester.getTopLeft(find.byKey(const ValueKey('wt-sec-cleanable'))).dy, lessThan(tester.getTopLeft(section).dy));
+      expect(tester.getTopLeft(section).dy, lessThan(tester.getTopLeft(row).dy));
+      final calls = c.gitCalls.length;
+      await hover(tester, row);
+      await tester.tap(find.byKey(const ValueKey('wt-restore-feat/wip')));
+      await settle(tester);
+      expect(c.restores, [('p1', 'feat/wip')]);
+      expect(c.gitCalls.length, greaterThan(calls), reason: '되살린 뒤 다시 읽는다');
+    });
+
+    testWidgets('보관됨 되살리기가 실패하면 말풍선에 오류', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+      c.onCleanableReport = (_) async => const CleanableReport(archived: ['wip']);
+      c.onRestore = (_) async => throw const ApiException(409, "'C:/git/app-wip' already exists.");
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      await hover(tester, find.byKey(const ValueKey('wt-archived-wip')));
+      await tester.tap(find.byKey(const ValueKey('wt-restore-wip')));
+      await settle(tester);
+      expect(find.byKey(const ValueKey('notice-worktree-op')), findsOneWidget); // 펫 말풍선
+      expect(find.textContaining('already exists'), findsOneWidget);
+    });
+
+    testWidgets('보관됨이 없으면 묶음도 없다', (tester) async {
+      await pumpWithGit(tester, sessions: [session('obsa1111')]);
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      expect(find.byKey(const ValueKey('wt-sec-archived')), findsNothing);
+    });
+
     testWidgets('정리 못 하는 worktree는 이름 툴팁 둘째 줄에 이유, 정리 가능·이유 없는 줄은 경로만', (tester) async {
       final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
       c.onCleanableReport = (_) async => const CleanableReport(

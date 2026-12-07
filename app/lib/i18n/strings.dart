@@ -199,6 +199,12 @@ abstract class Strings {
   /// 정리 가능 표시와 [모두 정리].
   String get rpCleanable;
   String get rpCleanableTip;
+
+  /// 보관됨 묶음(worktree 없는 안 합친 브랜치)과 그 툴팁, 줄의 [되살리기].
+  String get rpArchived;
+  String get rpArchivedTip;
+  String get rpRestore;
+  String rpRestored(String branch);
   String get rpNothingToClean;
 
   /// worktree 이름 툴팁 둘째 줄: 정리 못 하는 이유 (짧게).

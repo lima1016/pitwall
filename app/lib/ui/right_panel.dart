@@ -197,6 +197,12 @@ class _RightPanelState extends State<RightPanel> {
   /// 프로젝트별 정리 못 하는 worktree의 이유 (경로 키 → 이유). 이름 툴팁 둘째 줄.
   Map<String, Map<String, CleanBlock>> _blocked = const {};
 
+  /// 프로젝트별 보관됨 브랜치 (worktree 없는 안 합친 브랜치, 서버가 준 순서).
+  Map<String, List<String>> _archived = const {};
+
+  /// 되살리는 중인 브랜치. 그 줄 버튼을 끈다.
+  final _restoring = <String>{};
+
   /// [모두 정리] 중. [모두 정리]와 카드 정리 버튼을 모두 끈다.
   bool _cleaningAll = false;
 
@@ -257,6 +263,7 @@ class _RightPanelState extends State<RightPanel> {
       _readKey = null;
       _cleanables = const {};
       _blocked = const {};
+      _archived = const {};
       _reloadTimer?.cancel();
       _reloadIds.clear();
       if (_onWorktrees) _load();
@@ -330,6 +337,7 @@ class _RightPanelState extends State<RightPanel> {
     final errors = <String, String>{};
     final cleanables = <String, List<String>>{};
     final blocked = <String, Map<String, CleanBlock>>{};
+    final archived = <String, List<String>>{};
     var next = 0;
     Future<void> worker() async {
       while (next < ids.length) {
@@ -341,6 +349,7 @@ class _RightPanelState extends State<RightPanel> {
           final report = await cleanable;
           cleanables[id] = report.paths;
           blocked[id] = {for (final (path, why) in report.blocked) pathKey(path): why};
+          archived[id] = report.archived;
         } on Object catch (e) {
           // git 아닌 프로젝트는 오류가 아니다: 흐린 한 줄만.
           errors[id] = e is ApiException && e.serverMessage == 'not_git' ? L.rpNotGit : L.rpLoadFailed(describeApiError(e));
@@ -357,6 +366,7 @@ class _RightPanelState extends State<RightPanel> {
         _errors = {..._errors}..removeWhere((id, _) => only.contains(id))..addAll(errors);
         _cleanables = {..._cleanables}..removeWhere((id, _) => only.contains(id))..addAll(cleanables);
         _blocked = {..._blocked}..removeWhere((id, _) => only.contains(id))..addAll(blocked);
+        _archived = {..._archived}..removeWhere((id, _) => only.contains(id))..addAll(archived);
       });
       return;
     }
@@ -365,6 +375,7 @@ class _RightPanelState extends State<RightPanel> {
       _errors = errors;
       _cleanables = cleanables;
       _blocked = blocked;
+      _archived = archived;
       _loading = false;
     });
   }
@@ -693,8 +704,38 @@ class _RightPanelState extends State<RightPanel> {
             tooltip: L.rpCleanableTip,
           ),
         for (final w in cleanable) _row(pr, w, dim: true),
+        // 보관됨: worktree를 지웠지만 합치지 않아 남은 브랜치. 없으면 묶음째 없다.
+        if (_archived[pr.id] case final branches? when branches.isNotEmpty) ...[
+          _section(context, key: 'wt-sec-archived', label: L.rpArchived, count: branches.length, tooltip: L.rpArchivedTip),
+          for (final b in branches)
+            _ArchivedRow(
+              key: ValueKey('wt-archived-$b'),
+              branch: b,
+              busy: _restoring.contains(b),
+              onRestore: () => _restore(pr, b),
+            ),
+        ],
       ],
     );
+  }
+
+  /// [되살리기]: 확인 없이(지우는 일이 아니다) 보내고, 결과는 말풍선, 그다음 다시 읽는다.
+  Future<void> _restore(ProjectSummary pr, String branch) async {
+    if (!_restoring.add(branch)) return;
+    setState(() {});
+    String message;
+    var failed = false;
+    try {
+      await c.restoreWorktree(pr.id, branch);
+      message = L.rpRestored(branch);
+    } on Object catch (e) {
+      failed = true;
+      message = L.rpOpFailed(c.errorText(e));
+    }
+    if (!mounted) return;
+    setState(() => _restoring.remove(branch));
+    _notifyOp(message, failed: failed);
+    await _load();
   }
 
   /// 지금 칸: accent 테두리·옅은 accent 바탕, 위에 "지금" 라벨.
@@ -1284,5 +1325,60 @@ class _SessionRowState extends State<_SessionRow> {
     );
     // 오른쪽 버튼 = 메뉴. 왼쪽 버튼 누르기는 그대로 그 세션 보기.
     return ContextMenuRegion(menuChildren: _menuItems(context), child: row);
+  }
+}
+
+/// 보관됨 줄: 흐린 브랜치 아이콘·이름, 마우스를 올리면 오른쪽 끝 [되살리기].
+class _ArchivedRow extends StatefulWidget {
+  const _ArchivedRow({super.key, required this.branch, required this.busy, required this.onRestore});
+  final String branch;
+
+  /// 되살리는 중: 버튼 대신 도는 표시.
+  final bool busy;
+  final VoidCallback onRestore;
+
+  @override
+  State<_ArchivedRow> createState() => _ArchivedRowState();
+}
+
+class _ArchivedRowState extends State<_ArchivedRow> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(6, 2, 0, 2),
+        child: SizedBox(
+          height: 23,
+          child: Row(
+            children: [
+              Icon(Icons.inventory_2_outlined, size: 13, color: p.faint),
+              const SizedBox(width: S.s1 + 2),
+              Expanded(
+                child: Text(
+                  widget.branch,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: F.text(size: 12.5, weight: 500, color: p.muted),
+                ),
+              ),
+              if (widget.busy)
+                SizedBox(width: 23, child: Center(child: RunSpinner(color: p.muted)))
+              else if (_hover)
+                PwIconButton(
+                  key: ValueKey('wt-restore-${widget.branch}'),
+                  icon: Icons.restore,
+                  tooltip: L.rpRestore,
+                  onPressed: widget.onRestore,
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }

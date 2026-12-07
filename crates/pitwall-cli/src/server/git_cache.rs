@@ -279,6 +279,7 @@ mod tests {
         let a = CleanableReport {
             paths: vec![PathBuf::from("p-x")],
             blocked: Vec::new(),
+            archived: Vec::new(),
         };
         let empty = CleanableReport::default;
         assert_eq!(

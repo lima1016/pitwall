@@ -272,6 +272,10 @@ pub fn router(state: AppState) -> Router {
             post(api::remove_worktree),
         )
         .route(
+            "/api/projects/{id}/worktrees/restore",
+            post(api::restore_worktree),
+        )
+        .route(
             "/api/projects/{id}/worktrees/cleanable",
             get(api::cleanable_worktrees),
         )
@@ -2701,6 +2705,49 @@ mod tests {
     }
 
     /// 정리 가능 목: 끝나지 않은 세션이 있는 worktree는 빠진다.
+    /// 보관됨 되살리기: 합치지 않아 남은 브랜치가 cleanable의 `archived`에 오고, restore로 다시 만든다.
+    #[tokio::test]
+    async fn worktree_restore_route() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (repo, id) = repo_project(&st, dir.path());
+        git_ok(&repo, &["config", "user.name", "t"]);
+        git_ok(&repo, &["config", "user.email", "t@example.com"]);
+        git_ok(&repo, &["config", "commit.gpgsign", "false"]);
+        let wip = worktree_with_commit(&repo, "wip", "w.txt", "w");
+        let (s, _, body) = send(&st, worktree_req(&id, "remove", &wip)).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(parse(&body)["branch_deleted"], false);
+
+        let url = format!("/api/projects/{id}/worktrees/cleanable");
+        let (_, _, body) = send(&st, get(&url)).await;
+        assert_eq!(parse(&body)["archived"][0]["branch"], "wip");
+
+        let restore = |branch: &str| {
+            authed("POST", &format!("/api/projects/{id}/worktrees/restore"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(json_body(json!({ "branch": branch })))
+                .unwrap()
+        };
+        let (s, _, body) = send(&st, restore("wip")).await;
+        assert_eq!(s, StatusCode::CREATED, "{body}");
+        assert_eq!(parse(&body)["branch"], "wip");
+        assert!(wip.join("w.txt").is_file());
+        // 되살린 직후 목록은 캐시가 아니라 새로 읽은 것이다.
+        let (_, _, body) = send(&st, get(&url)).await;
+        assert!(
+            parse(&body)["archived"].as_array().unwrap().is_empty(),
+            "{body}"
+        );
+
+        assert_eq!(send(&st, restore("wip")).await.0, StatusCode::CONFLICT);
+        assert_eq!(send(&st, restore("nope")).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            send(&st, restore("--force")).await.0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+
     #[tokio::test]
     async fn worktree_cleanable_route() {
         let dir = tempfile::tempdir().unwrap();

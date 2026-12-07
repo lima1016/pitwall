@@ -271,6 +271,14 @@ class KoStrings extends Strings {
   @override
   final rpCleanableTip = '합쳐졌거나 새 커밋이 없고, 바뀐 파일과 도는 세션이 없습니다. 지워도 잃는 것이 없습니다.';
   @override
+  final rpArchived = '보관됨';
+  @override
+  final rpArchivedTip = 'worktree를 지웠지만 합치지 않아 남은 브랜치. 되살리면 같은 자리에 다시 만듭니다.';
+  @override
+  final rpRestore = '되살리기';
+  @override
+  String rpRestored(String branch) => '$branch 되살림';
+  @override
   final rpNothingToClean = '정리할 worktree 없음';
   @override
   String rpBlocked(CleanBlock why) => switch (why) {

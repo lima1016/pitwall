@@ -584,6 +584,13 @@ class BoardController extends ChangeNotifier {
     return api.cleanableWorktrees(projectId);
   }
 
+  /// 보관된 브랜치를 worktree로 되살린다. 패널에서만 부른다. 연결이 없으면 [StateError].
+  Future<void> restoreWorktree(String projectId, String branch) {
+    final api = _api;
+    if (api == null) return Future.error(StateError('not connected'));
+    return api.restoreWorktree(projectId, branch);
+  }
+
   Future<WorktreeRemoved> removeWorktree(String projectId, String path) {
     final api = _api;
     if (api == null) return Future.error(StateError('not connected'));

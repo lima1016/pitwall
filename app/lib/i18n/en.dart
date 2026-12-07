@@ -281,6 +281,14 @@ class EnStrings extends Strings {
   @override
   final rpCleanableTip = 'Merged or no new commits, no changed files, and no running session. Nothing is lost.';
   @override
+  final rpArchived = 'Archived';
+  @override
+  final rpArchivedTip = 'Branches whose worktree was removed before merging. Restoring recreates it in the same place.';
+  @override
+  final rpRestore = 'Restore';
+  @override
+  String rpRestored(String branch) => 'Restored $branch';
+  @override
   final rpNothingToClean = 'Nothing to clean';
   @override
   String rpBlocked(CleanBlock why) => switch (why) {

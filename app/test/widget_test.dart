@@ -149,6 +149,16 @@ class FakeController extends BoardController {
   final removeProjects = <String>[];
   Future<WorktreeRemoved> Function(String path)? onRemove;
 
+  /// 보관됨 되살리기: 요청을 기록하고, 있으면 이 함수의 결과(던지면 실패)를 준다.
+  final restores = <(String, String)>[];
+  Future<void> Function(String branch)? onRestore;
+
+  @override
+  Future<void> restoreWorktree(String projectId, String branch) async {
+    restores.add((projectId, branch));
+    if (onRestore case final f?) await f(branch);
+  }
+
   @override
   Future<WorktreeRemoved> removeWorktree(String projectId, String path) {
     worktreeOps.add(('remove', path));
