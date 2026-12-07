@@ -18,9 +18,15 @@ const assigned = JiraNavMine(JiraMine.assigned);
 
 void main() {
   group('JQL 만들기', () {
-    test('내 담당: 기본은 완료 제외, 정렬은 업데이트 순', () {
-      expect(buildJql(JiraBase.assigned, JiraChips.none),
-          'assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC');
+    test('내 목록: 상태 칩 할 일·진행 중으로 시작하고, 숨은 조건은 없다', () {
+      for (final b in [JiraBase.assigned, JiraBase.reported, JiraBase.watching]) {
+        expect(b.startChips.categories, {JiraStatusCategory.todo, JiraStatusCategory.inProgress});
+      }
+      expect(buildJql(JiraBase.assigned, JiraBase.assigned.startChips),
+          'assignee = currentUser() AND statusCategory in ("To Do", "In Progress") ORDER BY updated DESC');
+      expect(buildJql(JiraBase.assigned, JiraChips.none), 'assignee = currentUser() ORDER BY updated DESC',
+          reason: '상태를 다 끄면 완료도 보인다');
+      expect(const JiraBase('project = A').startChips, JiraChips.none);
     });
 
     test('칩은 AND로 묶이고 상태 칩이 있으면 완료 제외를 뺀다', () {
@@ -36,7 +42,7 @@ void main() {
 
     test('담당자 칩은 내 담당이 아닌 목록에서 assignee를 거른다', () {
       expect(buildJql(JiraBase.reported, const JiraChips(people: {'lee'}, updated: JiraUpdated.week)),
-          'reporter = currentUser() AND statusCategory != Done AND assignee in ("lee") AND updated >= -7d ORDER BY updated DESC');
+          'reporter = currentUser() AND assignee in ("lee") AND updated >= -7d ORDER BY updated DESC');
     });
 
     test('검색: 키 모양이면 key =, 아니면 따옴표·역슬래시를 이스케이프한 summary ~', () {
@@ -80,6 +86,16 @@ void main() {
       expect(c.nav, const JiraNavMine(JiraMine.assigned));
       expect(api.count('search'), 1);
       expect(c.rows.map((r) => r.key), ['PW-1', 'PW-2']);
+      expect(c.chips.categories, {JiraStatusCategory.todo, JiraStatusCategory.inProgress}, reason: '필터 창에 체크로 보인다');
+      expect(api.searches.last.$1, 'assignee = currentUser() AND statusCategory in ("To Do", "In Progress") ORDER BY updated DESC');
+    });
+
+    test('완료를 체크하면 완료도 받는다', () async {
+      await c.open(nav: assigned);
+      await settle();
+      c.setChips(c.chips.copyWith(categories: {...c.chips.categories, JiraStatusCategory.done}));
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      expect(api.searches.last.$1, 'assignee = currentUser() AND statusCategory in ("To Do", "In Progress", "Done") ORDER BY updated DESC');
     });
 
     test('팀을 고르면 목록을 받지 않고, 사이트를 바꾸면 내 할 일로 돌아간다', () async {
@@ -107,7 +123,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 350));
       expect(api.count('search'), before + 1);
       expect(api.searches.last.$1,
-          'assignee = currentUser() AND statusCategory != Done AND sprint in openSprints() AND assignee is EMPTY ORDER BY updated DESC');
+          'assignee = currentUser() AND statusCategory in ("To Do", "In Progress") AND sprint in openSprints() AND assignee is EMPTY ORDER BY updated DESC');
       c.selectNav(const JiraNavMine(JiraMine.reported));
       expect(c.quick, isEmpty);
     });

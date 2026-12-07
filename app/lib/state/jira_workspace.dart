@@ -363,10 +363,10 @@ class JiraWorkspaceController extends ChangeNotifier {
     }
   }
 
-  /// 왼쪽에서 고른다. 칩·JQL을 비우고 바로 목록을 받는다(디바운스 없음).
+  /// 왼쪽에서 고른다. 칩은 그 목록의 시작 칩으로, JQL은 비우고 바로 목록을 받는다(디바운스 없음).
   void selectNav(JiraNav next) {
     nav = next;
-    chips = JiraChips.none;
+    chips = base.startChips;
     quick = const {};
     epicGroups = false;
     jqlMode = false;

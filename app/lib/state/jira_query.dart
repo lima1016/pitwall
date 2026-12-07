@@ -52,6 +52,14 @@ class JiraChips {
 
   bool get hasStatus => categories.isNotEmpty || statuses.isNotEmpty;
 
+  /// 상태 조건(범주·이름)이 [o]와 같다.
+  bool sameStatus(JiraChips o) => _same(categories, o.categories) && _same(statuses, o.statuses);
+
+  static bool _same<T>(Set<T> a, Set<T> b) => a.length == b.length && a.containsAll(b);
+
+  /// 상태 조건만 [o]의 것으로 바꾼다.
+  JiraChips withStatusOf(JiraChips o) => copyWith(categories: o.categories, statuses: o.statuses);
+
   bool get isEmpty =>
       projects.isEmpty &&
       !hasStatus &&
@@ -84,20 +92,22 @@ class JiraChips {
 
 /// 왼쪽에서 고른 목록의 기본 조건.
 class JiraBase {
-  const JiraBase(this.jql, {this.openOnly = false, this.peopleField = 'assignee'});
+  const JiraBase(this.jql, {this.startChips = JiraChips.none, this.peopleField = 'assignee'});
 
   /// `ORDER BY`가 붙어 있을 수 있다 (즐겨찾기 필터·저장한 보기).
   final String jql;
 
-  /// 상태 칩이 없을 때 `statusCategory != Done`을 붙인다 (내 이슈 목록).
-  final bool openOnly;
+  /// 이 목록을 고르면 켜지는 칩. 내 이슈 목록은 할 일·진행 중 (완료는 사용자가 체크하면 보인다).
+  final JiraChips startChips;
+
+  static const _open = JiraChips(categories: {JiraStatusCategory.todo, JiraStatusCategory.inProgress});
 
   /// 사람 칩이 거르는 필드: 내 담당 목록은 보고자, 그 밖은 담당자.
   final String peopleField;
 
-  static const assigned = JiraBase('assignee = currentUser()', openOnly: true, peopleField: 'reporter');
-  static const reported = JiraBase('reporter = currentUser()', openOnly: true);
-  static const watching = JiraBase('watcher = currentUser()', openOnly: true);
+  static const assigned = JiraBase('assignee = currentUser()', startChips: _open, peopleField: 'reporter');
+  static const reported = JiraBase('reporter = currentUser()', startChips: _open);
+  static const watching = JiraBase('watcher = currentUser()', startChips: _open);
 }
 
 final _orderBy = RegExp(r'\s+ORDER\s+BY\s+.*$', caseSensitive: false, dotAll: true);
@@ -119,7 +129,6 @@ String buildJql(JiraBase base, JiraChips chips) {
   final order = _orderBy.firstMatch(base.jql)?.group(0)?.trim() ?? 'ORDER BY updated DESC';
   final core = base.jql.replaceFirst(_orderBy, '').trim();
   final extra = <String>[
-    if (base.openOnly && !chips.hasStatus) 'statusCategory != Done',
     if (chips.projects.isNotEmpty) _in('project', chips.projects),
     if (chips.hasStatus) _status(chips),
     if (chips.issueTypes.isNotEmpty) _in('issuetype', chips.issueTypes),
