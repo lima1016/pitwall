@@ -1,4 +1,4 @@
-// GitLab·Jira 연결 / 토큰 바꾸기 대화상자 (DESIGN.md M6.5, spec 6장).
+// Jira 연결 / 토큰 바꾸기 대화상자 (DESIGN.md M6.5, spec 6장).
 // 토큰 칸은 가리고, [연결]을 누르면 성공·실패와 상관없이 비운다.
 
 import 'package:material_ui/material_ui.dart';
@@ -21,7 +21,6 @@ String? tokenPage(AccountProvider provider, JiraKind kind, String base) {
   final b = base.trim().replaceFirst(RegExp(r'/+$'), '');
   final hasHost = RegExp(r'^https?://[^/\s]+').hasMatch(b);
   return switch (provider) {
-    AccountProvider.gitlab => hasHost ? '$b/-/user_settings/personal_access_tokens' : null,
     AccountProvider.jira =>
       kind == JiraKind.cloud
           ? 'https://id.atlassian.com/manage-profile/security/api-tokens'
@@ -48,7 +47,6 @@ class _AddAccountDialogState extends State<AddAccountDialog> {
   bool _busy = false;
   AccountCheck? _error;
 
-  bool get _jira => widget.provider == AccountProvider.jira;
   bool get _http => _url.text.trim().toLowerCase().startsWith('http://');
 
   @override
@@ -69,9 +67,9 @@ class _AddAccountDialogState extends State<AddAccountDialog> {
     });
     final err = await widget.controller.add(
       provider: widget.provider,
-      kind: _jira ? _kind : null,
+      kind: _kind,
       baseUrl: _url.text.trim(),
-      email: _jira && _kind == JiraKind.cloud ? _email.text.trim() : null,
+      email: _kind == JiraKind.cloud ? _email.text.trim() : null,
       token: token,
       label: _label.text.trim().isEmpty ? null : _label.text.trim(),
       allowInsecure: _http && _allowInsecure,
@@ -92,7 +90,7 @@ class _AddAccountDialogState extends State<AddAccountDialog> {
     final p = context.pal;
     final page = tokenPage(widget.provider, _kind, _url.text);
     return PwDialog(
-      title: _jira ? L.accAddJira : L.accAddGitlab,
+      title: L.accAddJira,
       width: 480,
       onClose: () => Navigator.of(context).pop(),
       actions: [
@@ -102,7 +100,7 @@ class _AddAccountDialogState extends State<AddAccountDialog> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (_jira) ...[
+          ...[
             Segmented<JiraKind>(
               value: _kind,
               keyPrefix: 'jira-kind',
@@ -120,7 +118,7 @@ class _AddAccountDialogState extends State<AddAccountDialog> {
             controller: _url,
             mono: true,
             autofocus: true,
-            hint: _jira ? 'https://jira.example.com' : 'https://gitlab.example.com',
+            hint: 'https://jira.example.com',
             onChanged: (_) => setState(() {}),
           ),
           if (_http) ...[
@@ -132,7 +130,7 @@ class _AddAccountDialogState extends State<AddAccountDialog> {
               onChanged: (v) => setState(() => _allowInsecure = v),
             ),
           ],
-          if (_jira && _kind == JiraKind.cloud) ...[
+          if (_kind == JiraKind.cloud) ...[
             const SizedBox(height: S.s3),
             FieldLabel(L.accEmail),
             PwTextField(key: const ValueKey('account-email'), controller: _email),
@@ -143,8 +141,7 @@ class _AddAccountDialogState extends State<AddAccountDialog> {
           const SizedBox(height: S.s1 + 2),
           Text(
             [
-              if (widget.provider == AccountProvider.gitlab) L.accGitlabScope,
-              if (_jira && _kind == JiraKind.server) L.accJiraServerPat,
+              if (_kind == JiraKind.server) L.accJiraServerPat,
               L.accTokenStored,
             ].join(' '),
             style: F.text(size: 12, color: p.muted, height: 1.45),

@@ -44,6 +44,9 @@ pub enum PendingRequest {
         request_id: Option<Uuid>,
         tool_name: String,
         summary: String,
+        /// 요청을 건 하위 에이전트(hook `agent_id`, 메인은 None). 서버 안에서만 쓴다 (DESIGN.md 4.4).
+        #[serde(skip)]
+        agent_id: Option<String>,
     },
     Input {
         message: String,
@@ -105,15 +108,20 @@ pub enum SessionEvent {
     PromptSubmitted {
         prompt: String,
     },
+    /// `agent_id`: 하위 에이전트에서 났으면 그 id(hook `agent_id`), 메인이면 None.
     ToolStarting {
         activity: String,
+        agent_id: Option<String>,
     },
-    ToolFinished,
+    ToolFinished {
+        agent_id: Option<String>,
+    },
     /// `request_id`는 보드가 응답을 기다릴 때만 있다.
     PermissionRequested {
         request_id: Option<Uuid>,
         tool_name: String,
         summary: String,
+        agent_id: Option<String>,
     },
     /// 사용자가 보드에서 허용 또는 거부했다.
     PermissionAnswered {
@@ -126,6 +134,7 @@ pub enum SessionEvent {
     /// Notification(permission_prompt). PermissionRequest의 보조 신호.
     PermissionPrompt {
         message: String,
+        agent_id: Option<String>,
     },
     /// Notification(elicitation_dialog, agent_needs_input).
     InputRequested {

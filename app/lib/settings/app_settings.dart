@@ -126,6 +126,12 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore,
   /// 파일의 JSON 객체. 없거나 깨졌거나 객체가 아니면 null. 메모장이 붙이는 BOM은 건너뛴다.
   Map<String, Object?>? _read() => diag.measure(DiagWork.io, _readFile);
 
+  /// 파일은 있는데 JSON 객체가 아니다(깨짐). 저장할 때 `.bad`로 남기고 기본값에서 시작한다.
+  bool _broken = false;
+
+  /// 파일을 읽지 못했다(잠김 등). 이때 저장하면 다른 필드를 잃으니 쓰지 않는다.
+  bool _unreadable = false;
+
   Map<String, Object?>? _readFile() {
     final f = file;
     if (f == null) return null;
@@ -135,13 +141,22 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore,
       _cached = true;
       _cacheStamp = stamp;
       _cache = null;
+      _broken = false;
+      _unreadable = false;
       if (stamp == null) return null;
       debugReads++;
       var text = f.readAsStringSync();
       if (text.startsWith('﻿')) text = text.substring(1);
       final json = jsonDecode(text);
+      _broken = json is! Map;
       return _cache = json is Map ? Map.unmodifiable(json.cast<String, Object?>()) : null;
+    } on FormatException {
+      _broken = true;
+      return null;
     } on Object {
+      // 다음에 다시 읽어 본다.
+      _cached = false;
+      _unreadable = true;
       return null;
     }
   }
@@ -322,6 +337,12 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore,
   @override
   Future<void> saveSplitLayouts(Map<String, Object?> byProject) => _save('split_layouts', byProject);
 
+  /// `pet` 객체 그대로. 모양은 `PetSettings.fromJson`이 본다.
+  Object? loadPet() => _read()?['pet'];
+
+  /// `pet`만 바꾼다. 같은 저장 차례를 타서 다른 저장과 엇갈리지 않는다.
+  Future<void> savePet(Map<String, Object?> pet) => _save('pet', pet);
+
   /// 저장은 한 번에 하나씩 차례로 한다 (같은 임시 파일을 두 저장이 동시에 쓰지 않게, 앞 저장의 값을 지우지 않게).
   Future<void> _queue = Future.value();
 
@@ -357,8 +378,12 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore,
     final f = file;
     if (f == null) return Future.value();
     final next = _queue.then((_) async {
-      final json = change(_read());
+      final old = _read();
+      if (_unreadable) return;
+      final json = change(old);
       try {
+        // 깨진 파일은 덮어쓰기 전에 `.bad` 하나로 남긴다(사용자가 손으로 되살릴 수 있게). 못 남기면 쓰지 않는다.
+        if (_broken) await f.copy('${f.path}.bad');
         await f.parent.create(recursive: true);
         final tmp = File('${f.path}.tmp');
         await tmp.writeAsString(const JsonEncoder.withIndent('  ').convert(json), flush: true);
@@ -370,6 +395,7 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore,
         _cache = Map.unmodifiable(json);
         _cacheStamp = stamp;
         _cached = true;
+        _broken = false;
       } on FileSystemException {
         // 저장 실패는 조용히 넘어간다.
       }

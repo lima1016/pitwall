@@ -1,4 +1,4 @@
-// 설정 → 연결된 계정 (DESIGN.md M6.5, spec 6장). GitHub(gh) 카드, GitLab·Jira 목록.
+// 설정 → 연결된 계정 (DESIGN.md M6.5, spec 6장). GitHub(gh) 카드, Jira 목록.
 // 상태는 이 위젯이 살아 있는 동안만 든다(AccountsController). 열 때 한 번 읽고, 확인은 누를 때만.
 
 import 'package:material_ui/material_ui.dart';
@@ -15,7 +15,14 @@ import 'dialog_kit.dart';
 import 'jira/jira_common.dart' show JiraPopupRow;
 
 class AccountsSection extends StatefulWidget {
-  const AccountsSection({super.key, required this.api, this.onChanged, this.jiraApi, this.jiraStore});
+  const AccountsSection({
+    super.key,
+    required this.api,
+    this.onChanged,
+    this.onRemoved,
+    this.jiraApi,
+    this.jiraStore,
+  });
 
   /// 서버에 연결되지 않았으면 null.
   final AccountsApi? api;
@@ -28,6 +35,9 @@ class AccountsSection extends StatefulWidget {
 
   /// 계정을 더하거나 지웠을 때 (Jira 버튼·탭을 맞춘다).
   final VoidCallback? onChanged;
+
+  /// 계정을 지웠다 (그 id). 메모리에 든 그 사이트 값을 비운다.
+  final void Function(String id)? onRemoved;
 
   @override
   State<AccountsSection> createState() => _AccountsSectionState();
@@ -50,7 +60,10 @@ class _AccountsSectionState extends State<AccountsSection> {
             api,
             onChanged: widget.onChanged,
             // 지운 Jira 사이트의 팀 보드·멈춤 상태·저장한 보기도 지운다.
-            onRemoved: (id) => widget.jiraStore?.forgetJiraSite(id),
+            onRemoved: (id) {
+              widget.jiraStore?.forgetJiraSite(id);
+              widget.onRemoved?.call(id);
+            },
           )..load());
   }
 
@@ -83,8 +96,6 @@ class _AccountsSectionState extends State<AccountsSection> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _GithubCard(c: c),
-            const SizedBox(height: S.s3),
-            _ProviderCard(c: c, provider: AccountProvider.gitlab),
             const SizedBox(height: S.s3),
             _ProviderCard(c: c, provider: AccountProvider.jira, jiraApi: widget.jiraApi, jiraStore: widget.jiraStore),
           ],
@@ -265,14 +276,13 @@ class _ProviderCardState extends State<_ProviderCard> {
 
   @override
   Widget build(BuildContext context) {
-    final gitlab = provider == AccountProvider.gitlab;
     final list = c.accounts.where((a) => a.provider == provider).toList();
-    final stalledOn = !gitlab && widget.jiraApi != null && widget.jiraStore != null;
+    final stalledOn = widget.jiraApi != null && widget.jiraStore != null;
     final stalled = stalledOn ? widget.jiraStore!.loadJiraStalledStatuses() : const <String, List<String>>{};
     return _Card(
-      icon: gitlab ? Icons.merge_type : Icons.task_alt,
-      title: gitlab ? L.accGitlab : L.accJira,
-      hint: gitlab ? L.accGitlabHint : L.accJiraHint,
+      icon: Icons.task_alt,
+      title: L.accJira,
+      hint: L.accJiraHint,
       action: PwButton(
         key: ValueKey('account-add-${provider.wire}'),
         label: L.accAdd,

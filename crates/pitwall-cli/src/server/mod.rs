@@ -9,6 +9,7 @@ mod jira;
 mod jira_workspace;
 mod pr_chip;
 mod restore;
+pub(crate) mod stop;
 mod ws;
 
 use std::net::{Ipv4Addr, SocketAddr};
@@ -433,9 +434,18 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
     restore::spawn_recorder(board.clone(), restore.clone());
     state.restore = Some(restore);
     state.jira.clone().spawn(state.clone());
+    // 신호가 오면 로그 → runtime.json 지우기 → 세션 프로세스 끝내기를 먼저 하고 연결 정리는 그 뒤
+    // (콘솔 닫기는 약 5초만 준다).
+    let launcher = state.launcher.clone();
+    let stopped = stop::on_stop(
+        stop::signal(),
+        runtime_path.clone(),
+        std::process::id(),
+        move || launcher.end_all(),
+    );
     let result = axum::serve(listener, router(state))
         .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
+            stopped.await;
         })
         .await;
     remove_runtime_if_ours(&runtime_path, std::process::id());
@@ -3210,8 +3220,12 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, b"0123456789").unwrap();
         let f = std::fs::OpenOptions::new().write(true).open(path).unwrap();
-        f.set_modified(std::time::SystemTime::now() - Duration::from_secs(40 * 86_400))
-            .unwrap();
+        let at = std::time::SystemTime::now() - Duration::from_secs(40 * 86_400);
+        // 정리는 수정 시각과 만든 시각(Windows)이 모두 지나야 지운다.
+        let times = std::fs::FileTimes::new().set_modified(at);
+        #[cfg(windows)]
+        let times = std::os::windows::fs::FileTimesExt::set_created(times, at);
+        f.set_times(times).unwrap();
     }
 
     /// 디스크 정리(M6.9)는 [이어서 하기](M6.3) 기록에 있는 대화를 지우지 않는다.
@@ -3452,7 +3466,8 @@ mod tests {
     async fn disk_clean_removes_and_protects_live_sessions() {
         let dir = tempfile::tempdir().unwrap();
         let (st, home, temp) = maint_state(dir.path());
-        let tmp_file = temp.join("x").join("old.tmp");
+        // 새로 만든 하위 폴더는 통째로 남으므로(쓰는 중일 수 있다) 루트 바로 아래에 둔다.
+        let tmp_file = temp.join("old.tmp");
         const LIVE: &str = "11111111-aaaa-4bbb-8ccc-00000000000a";
         const GONE: &str = "11111111-aaaa-4bbb-8ccc-00000000000b";
         let live = home

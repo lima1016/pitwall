@@ -324,13 +324,16 @@ PetSample samplePetAnimation(PetAnimation anim, PetKeyframes keys, double t) {
   if (local < 0) return _rest; // 시작 전 (fill-mode는 지원하지 않는다: none)
   if (anim.iterations.isFinite && local >= anim.iterations * dur) return _rest;
   final cycles = local / dur;
-  final iter = cycles.floor();
+  // 아주 짧은 시간(1e-320s)이면 반복 수가 무한대: 셀 수 없으니 정지. 정수로 바꾸지 않아 큰 값에도 던지지 않는다.
+  if (!cycles.isFinite) return _rest;
+  final iter = cycles.floorToDouble();
   var p = cycles - iter;
+  final odd = iter % 2 == 1;
   final reversed = switch (anim.direction) {
     PetDirection.normal => false,
     PetDirection.reverse => true,
-    PetDirection.alternate => iter.isOdd,
-    PetDirection.alternateReverse => iter.isEven,
+    PetDirection.alternate => odd,
+    PetDirection.alternateReverse => !odd,
   };
   if (reversed) p = 1 - p;
 

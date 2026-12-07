@@ -80,6 +80,8 @@ pub struct HookPayload {
     pub last_assistant_message: Option<String>,
     /// Stop: 아직 도는 백그라운드 작업. 항목 내용은 정해져 있지 않아 개수만 쓴다 (DESIGN.md 4.3).
     pub background_tasks: Option<Vec<serde_json::Value>>,
+    /// 공통 필드: 하위 에이전트 안에서 난 이벤트에만 있다. 메인 에이전트면 없다 (DESIGN.md 4.3).
+    pub agent_id: Option<String>,
 }
 
 impl HookPayload {
@@ -98,13 +100,17 @@ impl HookPayload {
             },
             HookKind::PreToolUse => SessionEvent::ToolStarting {
                 activity: tool_summary(&tool(), self.tool_input.as_ref()),
+                agent_id: self.agent_id.clone(),
             },
-            HookKind::PostToolUse => SessionEvent::ToolFinished,
+            HookKind::PostToolUse => SessionEvent::ToolFinished {
+                agent_id: self.agent_id.clone(),
+            },
             // request_id는 응답을 기다리는 쪽(Board::request_permission)이 채운다.
             HookKind::PermissionRequest => SessionEvent::PermissionRequested {
                 request_id: None,
                 tool_name: tool(),
                 summary: tool_summary(&tool(), self.tool_input.as_ref()),
+                agent_id: self.agent_id.clone(),
             },
             HookKind::Stop => match self.background_tasks.as_ref().map_or(0, Vec::len) {
                 0 => SessionEvent::Stopped,
@@ -116,7 +122,10 @@ impl HookPayload {
                     Some("elicitation_dialog" | "agent_needs_input") => {
                         SessionEvent::InputRequested { message }
                     }
-                    Some("permission_prompt") => SessionEvent::PermissionPrompt { message },
+                    Some("permission_prompt") => SessionEvent::PermissionPrompt {
+                        message,
+                        agent_id: self.agent_id.clone(),
+                    },
                     _ => return None,
                 }
             }
@@ -225,7 +234,8 @@ mod tests {
         assert_eq!(
             e,
             Some(SessionEvent::ToolStarting {
-                activity: "Bash: npm test".into()
+                activity: "Bash: npm test".into(),
+                agent_id: None,
             })
         );
     }
@@ -238,8 +248,37 @@ mod tests {
             Some(SessionEvent::PermissionRequested {
                 request_id: None,
                 tool_name: "Bash".into(),
-                summary: "Bash: rm -rf node_modules".into()
+                summary: "Bash: rm -rf node_modules".into(),
+                agent_id: None,
             })
+        );
+    }
+
+    /// 공통 필드 `agent_id`: 하위 에이전트 이벤트에만 있고, 없으면 None (메인 에이전트).
+    #[test]
+    fn agent_id_is_carried_into_events() {
+        let p = HookPayload::parse(
+            br#"{"session_id":"x","agent_id":"a1","agent_type":"Explore","tool_name":"Read"}"#,
+        )
+        .unwrap();
+        let a1 = Some("a1".to_owned());
+        assert_eq!(
+            p.to_event(HookKind::PostToolUse),
+            Some(SessionEvent::ToolFinished {
+                agent_id: a1.clone()
+            })
+        );
+        assert!(matches!(
+            p.to_event(HookKind::PreToolUse),
+            Some(SessionEvent::ToolStarting { agent_id, .. }) if agent_id == a1
+        ));
+        assert!(matches!(
+            p.to_event(HookKind::PermissionRequest),
+            Some(SessionEvent::PermissionRequested { agent_id, .. }) if agent_id == a1
+        ));
+        assert_eq!(
+            fixture("PostToolUse").to_event(HookKind::PostToolUse),
+            Some(SessionEvent::ToolFinished { agent_id: None })
         );
     }
 

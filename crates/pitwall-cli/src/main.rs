@@ -46,7 +46,7 @@ enum Command {
         /// Remove only the hooks pitwall added
         #[arg(long)]
         uninstall: bool,
-        /// Target settings.json (default: ~/.claude/settings.json)
+        /// Target settings.json (default: $CLAUDE_CONFIG_DIR/settings.json, else ~/.claude/settings.json)
         #[arg(long, value_name = "PATH")]
         settings: Option<PathBuf>,
     },
@@ -178,7 +178,10 @@ fn run_serve(port: Option<u16>) -> ExitCode {
     match runtime.block_on(server::serve(opts)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            tracing::error!("server stopped: {e:#}");
+            tracing::error!(
+                "{}: {e:#}",
+                server::stop::stop_line(server::stop::StopReason::Error)
+            );
             eprintln!("pitwall: {e:#}");
             ExitCode::FAILURE
         }

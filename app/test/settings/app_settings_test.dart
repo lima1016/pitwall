@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/i18n/strings.dart';
+import 'package:pitwall_app/pet/pet_settings.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 
 void main() {
@@ -386,5 +387,60 @@ void main() {
     await store.saveJiraStalledStatuses({'s1': ['1']});
     expect(store.loadJiraTeamBoards(), {'s2': [3]});
     expect(store.loadJiraStalledStatuses(), isEmpty);
+  });
+
+  group('깨진 파일', () {
+    test('저장하면 깨진 파일을 .bad로 남기고 기본값에서 시작한다', () async {
+      file.parent.createSync(recursive: true);
+      const broken = '{"theme": "dark", "update_check": false,';
+      file.writeAsStringSync(broken);
+      final store = SettingsStore(file);
+      expect(store.loadTheme(), ThemeChoice.system);
+      await store.saveLanguage(LanguageChoice.en);
+      expect(File('${file.path}.bad').readAsStringSync(), broken);
+      expect(jsonDecode(file.readAsStringSync()), {'language': 'en'});
+      // 다음 저장은 새 파일에 이어 쓰고 .bad는 그대로 둔다.
+      await store.saveTheme(ThemeChoice.light);
+      expect(jsonDecode(file.readAsStringSync()), {'language': 'en', 'theme': 'light'});
+      expect(File('${file.path}.bad').readAsStringSync(), broken);
+    });
+
+    test('.bad는 하나만: 다시 깨지면 덮어쓴다', () async {
+      file.parent.createSync(recursive: true);
+      File('${file.path}.bad').writeAsStringSync('old');
+      file.writeAsStringSync('[1]');
+      await SettingsStore(file).saveTheme(ThemeChoice.dark);
+      expect(File('${file.path}.bad').readAsStringSync(), '[1]');
+      expect(dir.listSync(recursive: true).whereType<File>().length, 2);
+    });
+
+    test('읽지 못한 파일(깨짐이 아니라 읽기 실패)은 덮어쓰지 않는다', () async {
+      Directory(file.path).createSync(recursive: true);
+      await SettingsStore(file).saveTheme(ThemeChoice.dark);
+      expect(File('${file.path}.tmp').existsSync(), isFalse);
+      expect(File('${file.path}.bad').existsSync(), isFalse);
+    });
+
+    test('정상 파일은 .bad를 만들지 않는다', () async {
+      await SettingsStore(file).saveTheme(ThemeChoice.dark);
+      await SettingsStore(file).saveTheme(ThemeChoice.light);
+      expect(File('${file.path}.bad').existsSync(), isFalse);
+    });
+  });
+
+  test('펫 설정도 같은 저장 차례를 탄다: 동시에 저장해도 서로 지우지 않는다', () async {
+    final store = SettingsStore(file);
+    final pet = PetSettingsStore.shared(store);
+    await Future.wait([
+      store.saveTheme(ThemeChoice.dark),
+      pet.save(const PetSettings(size: 96)),
+      store.saveLanguage(LanguageChoice.en),
+    ]);
+    final json = jsonDecode(file.readAsStringSync()) as Map;
+    expect(json['theme'], 'dark');
+    expect(json['language'], 'en');
+    expect((json['pet'] as Map)['size'], 96);
+    expect(pet.load().size, 96);
+    expect(identical(pet.file, store.file), isTrue);
   });
 }

@@ -42,7 +42,7 @@ Then start **pitwall** from the desktop or Start menu.
 
 **Update:** when a new release is out, pitwall shows an **Update** button (top bar, or Settings → General). One click downloads it, checks its sha256, swaps it in and restarts the app — no PowerShell involved. If the swap cannot finish, the previous version stays. If your network blocks the download, get `pitwall-windows-x64.zip` from the [releases page](https://github.com/lima1016/pitwall/releases) and use Settings → General → **Install from zip**. Running the install command again also works.
 
-The installer connects pitwall to Claude Code by adding hooks to `~/.claude/settings.json`. It shows you the change and asks first, keeps a backup, and leaves your other settings alone.
+The installer connects pitwall to Claude Code by adding hooks to `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json` if you set it). It shows you the change and asks first, keeps a backup, and leaves your other settings alone.
 
 **Uninstall:** Settings → Apps → pitwall → Uninstall.
 
@@ -51,7 +51,7 @@ The installer connects pitwall to Claude Code by adding hooks to `~/.claude/sett
 - Runs only on your machine (`127.0.0.1`), protected by a random token. No telemetry.
 - The only outside connections are for updates and for accounts you connect:
   - Updates: at startup and then every 6 hours, the app asks GitHub for the latest release (no token or personal data), and when you click **Update** it downloads that release's zip and `.sha256`. Turn the check off in Settings → General.
-  - Connected accounts (GitHub, GitLab, Jira): only after you register one in Settings. The server then talks only to the addresses you registered, and tokens stay in Windows Credential Manager.
+  - Connected accounts (GitHub, Jira): only after you register one in Settings. The server then talks only to the addresses you registered, and tokens stay in Windows Credential Manager.
 - Permission requests are answered only when you click.
 
 ## Code signing

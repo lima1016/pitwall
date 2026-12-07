@@ -997,7 +997,6 @@ class EnStrings extends Strings {
   @override
   final accGhHostError = 'Sign-in expired';
   @override
-  final accGitlabHint = 'Self-hosted GitLab works too. Connect with the address and a personal access token.';
   @override
   final accJiraHint = 'Connect Jira Cloud or your company Jira (Server/Data Center).';
   @override
@@ -1025,7 +1024,6 @@ class EnStrings extends Strings {
   @override
   final accDisconnectBody = 'The saved token is also removed from Credential Manager on this PC.';
   @override
-  final accAddGitlab = 'Connect GitLab';
   @override
   final accAddJira = 'Connect Jira';
   @override
@@ -1047,7 +1045,6 @@ class EnStrings extends Strings {
   @override
   final accTokenWhere = 'Create a token at';
   @override
-  final accGitlabScope = 'The read_api scope is enough.';
   @override
   final accJiraServerPat = 'Uses a personal access token (Jira 8.14 or later).';
   @override
@@ -1595,7 +1592,7 @@ class EnStrings extends Strings {
   @override
   String updateZipConfirmBody(String name) => 'pitwall will close, switch to the version in $name, and start again.';
   @override
-  final updateZipUnverified = 'Not verified: no .sig or .sha256 file next to it';
+  final updateZipUnverified = 'Not verified: no .sig file next to it';
   @override
   String updateDone(String tag) => 'Updated to $tag';
   @override

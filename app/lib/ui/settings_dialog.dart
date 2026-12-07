@@ -642,6 +642,8 @@ class _SettingsDialogState extends State<SettingsDialog> {
     jiraStore: _store,
     // Jira 계정이 생기거나 없어지면 [◆ Jira] 버튼·탭과 열려 있는 Jira 화면의 사이트 목록을 맞춘다.
     onChanged: () => widget.controller.jira.accountsChanged(widget.controller.api),
+    // 지운 사이트의 알림은 메모리에서도 뺀다(다시 읽을 때 합치지 않게).
+    onRemoved: (id) => widget.controller.jira.forgetSite(id),
   );
 }
 

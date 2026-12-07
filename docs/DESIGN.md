@@ -46,7 +46,7 @@ M6.3·M6.9가 쓰는 위치:
 > 이벤트 이름, 입력 필드, 출력 형식, 타임아웃은 공식 hooks 문서(https://code.claude.com/docs)로 확인한다.
 
 ### 4.1 hook 설치 (`pitwall init`)
-- 대상은 전역 `~/.claude/settings.json`만. `settings.json.pitwall-backup-<timestamp>` 백업(최근 3개) → **병합**(기존 hook은 지우거나 바꾸지 않음) → diff 확인(y/N, `--yes`) → 다시 읽어 바뀌었으면 멈춤 → 원자적 쓰기. 앞 BOM은 읽고 그대로 두고, 링크면 가리키는 파일에 쓴다.
+- 대상은 전역 `settings.json`만(`CLAUDE_CONFIG_DIR`가 있으면 그 아래, 없으면 `~/.claude/`). `settings.json.pitwall-backup-<timestamp>` 백업(최근 3개) → **병합**(기존 hook은 지우거나 바꾸지 않음) → diff 확인(y/N, `--yes`) → 다시 읽어 바뀌었으면 멈춤 → 원자적 쓰기. 앞 BOM은 읽고 그대로 두고, 링크면 가리키는 파일에 쓴다.
 - 이벤트 8개, matcher 없음: `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Notification`, `Stop`, `PermissionRequest`. 명령 `"<hook exe 절대 경로>" hook <EventName>`(PATH 의존 없음).
 - `--uninstall`: 명령에 `pitwall`/`pitwall.exe`/`pitwall-hook`/`pitwall-hook.exe`와 ` hook `이 함께 든 항목만 지운다(`is_pitwall_command`).
 - hook exe는 pitwall 홈의 사본 `bin/pitwall-hook.exe`(Windows 밖 `pitwall-hook`). 원본은 서버 exe 옆 `pitwall-hook.exe`(릴리스 zip에 함께)가 같은 빌드 표시(`BUILD_MARKER`, 소스 해시)를 가질 때, 아니면 서버 exe. 서버 시작·`init` 때 다르면 `.new`를 쓰고 이름 바꾸기 한 번으로 덮는다(빈 순간 없음). 사본이 실행 중이라 0.3초 안에 안 되면 실행 중인 사본을 `.old`로 옮기고 놓는다(`.old`는 다음 시작 때 지움). 못 만들면 서버 exe 경로.
@@ -73,6 +73,7 @@ M6.3·M6.9가 쓰는 위치:
 | `Stop` | `last_assistant_message`, `background_tasks` | `idle`. `background_tasks`가 있으면 `working` + `background: N task(s)` |
 | `SessionEnd` | `reason` | `ended` |
 
+- 공통 필드 `agent_id`?: 하위 에이전트 안에서 난 이벤트에만 있다(메인은 없음, [hooks](https://code.claude.com/docs/en/hooks)). 권한 대기를 누가 걸었는지 가리는 데만 쓴다(4.4).
 - `transcript_path`는 읽지 않는다. 모르는 필드는 허용. `cwd`가 프로젝트나 그 worktree 아래면 그 프로젝트, 아니면 미분류(정규화 후 비교).
 - owned exit 0 → `ended`, 그 밖 → `failed`, 중지 API → `stopped`. 전환은 `session/state.rs` 한 곳, 전환표는 테스트로 고정.
 - observed에 hook이 30분 없으면 `stale` 표시(상태 그대로). 보드에서 지우기는 상태 전환이 아니다(끝난 세션·`stale` observed만). 끝난 observed는 최근 30개만. 끝나지 않은 observed는 hook이 6시간 없으면 빼고 100개까지(오래 조용한 것부터 뺌, 다음 hook이 다시 잡음).
@@ -82,7 +83,7 @@ M6.3·M6.9가 쓰는 위치:
 - 출력: `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}`. 거부는 `"deny"` + `"message"`(기본 `"Denied by the user in pitwall."`). `interrupt`, `updatedInput`, `updatedPermissions`는 쓰지 않는다.
 - **결정 없이 exit 0 하면 Claude Code가 터미널에서 묻는다. pitwall은 사용자 응답 없이 절대 허용하지 않는다.**
 - 서버 대기 `permission::WAIT_TIMEOUT` 50초. 결정이 있으면 200 + 출력 JSON, 없으면 204. `pitwall hook`은 HTTP 타임아웃 55초, 200이고 올바른 결정일 때만 `hookEventName`·`decision.behavior`·`decision.message`로 다시 만들어 쓴다.
-- 세션의 `pending` 하나가 기준. 터미널 응답·중지·종료·새 권한 요청, 같은 세션의 `PostToolUse`·`UserPromptSubmit`·`Stop`이면 정리되고 hook은 결정 없이 끝난다.
+- 세션의 `pending` 하나가 기준. 터미널 응답·중지·종료·새 권한 요청, 같은 세션의 `UserPromptSubmit`·`Stop`, 권한을 건 에이전트와 `agent_id`가 같은(둘 다 없음 포함) `PreToolUse`·`PostToolUse`이면 정리되고 hook은 결정 없이 끝난다. 다른 에이전트의 도구 이벤트는 대기를 건드리지 않는다(`PermissionRequest`에는 `tool_use_id`가 없다).
 - 타임아웃·hook 끊김: `needs_permission`은 두고 `request_id`만 비운다(터미널에서 답함).
 - **보드가 없을 때**: `/ws` 클라이언트가 없으면 바로 204. 대기 중 마지막 `/ws`가 끊기면 모두 만료(`timed_out`, 204).
 - 없거나 정리된 요청에 답하면 404. 결정은 한 번만. "항상 허용" 저장 없음.
@@ -92,7 +93,7 @@ M6.3·M6.9가 쓰는 위치:
 - 환경: 서버 환경을 물려주되 부모 Claude 세션 변수(`pty::PARENT_SESSION_ENV`)를 뺀다. 넣는 것: `PITWALL_SESSION_TAG=<uuid>`, 세션 hook이면 `PITWALL_SESSION_HOOKS=1`.
 - 첫 출력 `ESC[6n`은 서버가 떼고 `ESC[1;1R`로 답한다. 상태는 owned도 hook으로만.
 - **출력**: 바이트 그대로 `pty.output`. 서버가 화면을 그려 두고(`term_screen`, 밀려난 줄 1 MiB) attach 때 `reset`으로 보낸다. **입력**: PTY마다 큐 256조각·16 MiB, 차면 버린다.
-- **종료**: 중지는 `stopped`로 바꾼 뒤 직접 자식을 죽인다. 끝난 PTY는 최근 16개. 세션을 지우면 PTY도 지운다.
+- **종료**: 중지는 `stopped`로 바꾼 뒤 직접 자식과, Windows는 띄울 때 넣은 Job Object(`BREAKAWAY_OK`만, 빠져나간 프로세스는 안 끝냄) 안의 창 없는 프로세스를 끝낸다. 보이는 최상위 창이 있는 프로세스와 그 자식은 남긴다. 서버 정상 종료는 세션마다 같은 종료(`Launcher::end_all`, 상태도 종료도 보드에 안 알려 다음 실행 [이어서 하기]는 그냥 죽었을 때와 같음), 크래시면 창 없는 손자도 남는다. 스스로 끝나면 아무것도 더 끝내지 않는다. 끝난 PTY는 최근 16개. 세션을 지우면 PTY도 지운다.
 - **묶기**: `pitwall hook`은 tag를 헤더 `X-Pitwall-Session-Tag`로 보낸다(uuid 아님·모르는 tag는 observed). 첫 hook 전 id는 tag 문자열, 첫 hook에서 `session.removed`(옛 id) + `session.upserted`(새 id). 클라이언트는 `origin.tag`로 잇는다.
   - 끝난 뒤 같은 tag의 새 id는 다시 묶고, 살아 있는데 다른 id면(하위 claude) observed. `source: clear`는 살아 있어도 다시 묶고 옛 id hook은 버린다. `source: resume`이고 `last_prompt`가 없으면 다시 묶는다 [확인 필요].
   - 지운 tag·옛 id는 최근 64개 기억하고 그 hook은 버린다. `pty.*`는 id와 tag를 둘 다 받는다.
@@ -125,19 +126,19 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | `session-hooks.json` | 세션 hook 설정(아래) |
 | `bin/pitwall-hook.exe` | hook 사본(4.1) |
 | `accounts.json` | 연결된 계정의 비밀 아닌 정보. 계정이 없으면 파일도 없다. 토큰은 Windows 자격 증명 관리자 `pitwall:account:<id>` |
-| `jira_seen.json` | 사이트별 마지막 확인 시각, 알린 키 최근 500개. 키가 바뀌었거나 시각이 1시간 넘게 지났을 때만 쓴다 |
+| `jira_seen.json` | 사이트별 마지막 확인 시각, 알린 키 최근 500개. 키가 바뀌었거나 시각이 1시간 넘게 지났을 때만 쓴다. Jira 계정을 지우면 그 사이트 항목을 빼고, 사이트가 없으면 파일도 없다 |
 | `jira_notify.json` | `{ enabled, interval_minutes }`(기본 켬, 5분) |
 | `logs/server.log` | 5MB, `server.log.1` 하나. 기본 `info`, `RUST_LOG` |
 
 - `config.toml`·`session-hooks.json`은 `<이름>.<pid>-<n>.tmp` → fsync → `rename`으로 쓴다(1분 넘은 남은 임시 파일은 다음 쓰기가 지움). `config.toml`이 깨졌으면 `.bak`(`.bak.N`, 최근 3개)로 옮기고 기본값.
-- 서버는 먼저 `server.lock`을 독점으로 연다(Windows: 쓰기로 열고 읽기만 공유, 공유 위반은 50ms × 5 다시). 못 열거나 기존 서버가 health 200이면 "이미 실행 중"(exit 1). `runtime.json`은 시작 때 덮어쓰고(`port`는 실제 포트) 종료 때 `pid`가 자기 것일 때만 지운다. 남은 파일은 읽는 쪽이 지우지 않는다(hook은 pid, 앱은 health로 판정).
+- 서버는 먼저 `server.lock`을 독점으로 연다(Windows: 쓰기로 열고 읽기만 공유, 공유 위반은 50ms × 5 다시). 못 열거나 기존 서버가 health 200이면 "이미 실행 중"(exit 1). `runtime.json`은 시작 때 덮어쓰고(`port`는 실제 포트) 종료 때 `pid`가 자기 것일 때만 지운다. 끝날 때는 `server stopped reason=ctrl_c|ctrl_break|console_close|logoff|shutdown|error`를 먼저 로그에 쓰고 그다음 지우고 세션 프로세스를 끝낸다(4.5, Windows 콘솔 닫기·로그오프·종료도 같은 길, 약 5초 안). 남은 파일은 읽는 쪽이 지우지 않는다(hook은 pid, 앱은 health로 판정).
 - **`sessions.json`** (서버만): `{ "version": 1, "sessions": [{ tag, session_id, project_id, workspace, location, branch, started_at, last_at, last_status, resumed_from, prompted, name }] }`.
   - `session_id`는 묶이기 전 `null`. `location` = `main_folder`|`worktree`. 시각 RFC 3339. `resumed_from` = 이어서 띄운 원래 id. `prompted` = 지시를 받았는가. 그룹은 두지 않는다(옛 `group` 키는 무시).
   - 제목·지시·프롬프트·활동·대기 요청·출력은 **남기지 않는다**.
   - 바뀔 때 원자적으로 쓴다. 상한 50개(`last_at` 오래된 것부터), 같은 `session_id`는 최근 하나.
   - 깨졌거나 `version` ≠ 1이면 `sessions.broken-<UTC 시각>.json`(최근 3개)으로 옮기고 빈 목록. 모르는 필드는 무시.
 - **`session-hooks.json`**: 서버 시작 때 쓴다. `{"hooks": {<각 이벤트>: [{"hooks":[{"type":"command","command":"\"<hook exe>\" hook <이벤트> --session"}]}]}, "statusLine": {"type":"command","command":"\"<hook exe>\" statusline","padding":0}}`.
-- **앱 쪽 파일** (`%APPDATA%\pitwall\`): `app_settings.json`은 화면 설정만(토큰·포트 없음, 모르는 필드 보존). 예외 `server_exe`는 사용자가 넣고 앱은 읽기만(7.2). 그 밖 `pets/`, `logs/app.log`(1MB), `logs/update.log`·`uninstall.log`(256KB), 각 `.1` 하나. 앱은 `config.toml`의 `[notifications]`만 읽는다.
+- **앱 쪽 파일** (`%APPDATA%\pitwall\`): `app_settings.json`은 화면 설정만(토큰·포트 없음, 모르는 필드 보존). 깨졌으면 저장할 때 `app_settings.json.bad` 하나로 남기고 기본값에서 시작. 예외 `server_exe`는 사용자가 넣고 앱은 읽기만(7.2). 그 밖 `pets/`, `logs/app.log`(1MB), `logs/update.log`·`uninstall.log`(256KB), 각 `.1` 하나. 앱은 `config.toml`의 `[notifications]`만 읽는다.
 
 ---
 
@@ -209,7 +210,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 |---|---|---|
 | GET | `/api/accounts` | `{ github: null\|{ state: "not_installed"\|"logged_out"\|"hosts", hosts: [{host, login, ok}] }, accounts: [{ id, provider, kind?, base_url, email?, label?, allow_insecure, login?, verified_at?, status?, checked_at? }] }`. 캐시만, 토큰 없음 |
 | POST | `/api/accounts/github/check` | `gh auth status --json hosts --active`(5초) |
-| POST | `/api/accounts` | `{ provider: "gitlab"\|"jira", kind?: "cloud"\|"server", base_url, email?, token, label?, allow_insecure? }` → 201. 확인 실패 422 `{ error }`(저장 안 함), 주소 400 `invalid_url`\|`http_insecure` |
+| POST | `/api/accounts` | `{ provider: "jira", kind: "cloud"\|"server", base_url, email?, token, label?, allow_insecure? }` → 201. 확인 실패 422 `{ error }`(저장 안 함), 주소 400 `invalid_url`\|`http_insecure` |
 | POST | `/api/accounts/:id/check` | `?if_stale=1`이면 10분 안 결과 그대로 |
 | PUT | `/api/accounts/:id/token` | `{ token }`. 다른 사용자 422 `login_mismatch` |
 | DELETE | `/api/accounts/:id` | 204 |
@@ -240,7 +241,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 - `pty.output` `{ session_id, data(base64), reset?, sizes? }`. `sizes`는 attach·`reset` 때만. `reset: true`면 화면과 보관 출력을 지우고 `data`부터 그린다.
 - 출력 모아 보내기: 서버는 연결·터미널마다 못 보낸 출력을 모아, 그 연결의 보내기 큐(8개)에 자리가 날 때 메시지 하나로 보낸다. 이어지는 출력은 터미널마다 5ms에 한 번, 16KB를 넘으면 바로. 쉬다 온 첫 출력은 바로 보낸다. 못 보낸 출력이 256KB를 넘으면 버리고, 자리가 날 때 화면을 한 번 만들어 `reset`으로 보낸다(터미널마다 0.5초에 한 번까지).
 
-클라이언트 → 서버: `pty.input` `{ session_id, data }`, `pty.resize` `{ session_id, cols, rows }`, `pty.attach` `{ session_id }`, `pty.detach` `{ session_id }`(그 연결 출력 멈춤). 메시지 최대 8 MiB, 넘으면 연결을 닫는다. 서버는 15초마다 Ping을 보내고, Ping 뒤 30초 동안 아무것도(Pong 포함) 안 오거나(절전 등으로 틱이 크게 벌어지면 다시 잰다) 보내기 하나가 10초를 넘으면 연결을 닫는다.
+클라이언트 → 서버: `pty.input` `{ session_id, data }`, `pty.resize` `{ session_id, cols, rows }`(1000×500까지로 자름), `pty.attach` `{ session_id }`, `pty.detach` `{ session_id }`(그 연결 출력 멈춤). 메시지 최대 8 MiB, 넘으면 연결을 닫는다. 서버는 15초마다 Ping을 보내고, Ping 뒤 30초 동안 아무것도(Pong 포함) 안 오거나(절전 등으로 틱이 크게 벌어지면 다시 잰다) 보내기 하나가 10초를 넘으면 연결을 닫는다.
 
 세션 객체(`Session`): `id`, `project_id`(null = 미분류), `workspace`, `branch`, `origin`(observed | owned `{ tag }`), `status`, `current_activity`, `last_prompt`, `pending`(Permission `{ request_id?, tool_name, summary }` | Input `{ message }`), `name`, `group`, `context_percent`, `started_at`, `updated_at`. 모르는 필드·상태값에 크래시하지 않는다.
 
@@ -275,7 +276,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 - **자식 프로세스 창**: 서버·CLI는 자식 프로세스를 `pitwall_core::process::command`로만 만든다(Windows `CREATE_NO_WINDOW`). 앱은 콘솔 프로그램을 실행하지 않는다.
 
 ### 7.3 연결된 계정의 외부 접속 (M6.5, #37)
-- **누가**: 서버(`pitwall-core::accounts`)만. GitHub은 `gh` CLI가 접속하고 pitwall은 GitHub 토큰을 갖지 않는다. GitLab·Jira는 ureq.
+- **누가**: 서버(`pitwall-core::accounts`)만. GitHub은 `gh` CLI가 접속하고 pitwall은 GitHub 토큰을 갖지 않는다. Jira는 ureq.
 - **어디로**: 등록된 `base_url`의 호스트·포트뿐. 리디렉트를 따르지 않는다(`redirect`). `base_url`은 경로 허용, 끝 `/` 제거, 쿼리·프래그먼트 거절.
 - **http**: 기본 거절(`http_insecure`). "암호화 안 된 연결 허용(사내망 전용)"을 체크했을 때만 저장하고 경고를 보인다.
 - **TLS·프록시**: native-tls(SChannel, 시스템 인증서). `HTTPS_PROXY`/`HTTP_PROXY`/`NO_PROXY`. Windows 시스템 프록시는 읽지 않는다.
@@ -285,7 +286,6 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 
 | provider | 요청 | 인증 | `login` / 표시 이름 |
 |---|---|---|---|
-| GitLab | `GET <base>/api/v4/user` | `PRIVATE-TOKEN: <token>` | `username` / 같음 |
 | Jira Cloud | `GET <base>/rest/api/3/myself` | Basic `email:API 토큰` | `accountId` / `displayName` |
 | Jira Server/DC | `GET <base>/rest/api/2/myself` | `Bearer <PAT>` (8.14+) | `name` / `displayName` |
 | GitHub | `gh auth status --json hosts --active` (`--show-token` 절대 없음) | `gh` 로그인 | 호스트별 `login` |
@@ -341,27 +341,22 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 - **M6.3-2** 세션 기록(예외 3): [기록] 탭. 최근 300개 `.jsonl`의 `cwd`·브랜치·제목·첫 프롬프트(앞 1 MiB·뒤 64 KiB), 등록된 프로젝트 안만. [이어서]는 그 `cwd`에서. 친 글이 없으면 슬래시 명령.
 - **M6.4** pitwall CLI(4.7).
 - **M6.5** 외부 작업 도구 연동(선택). 연결하지 않으면 외부 요청 0번.
-- **M6.5-1** 연결된 계정: `gh`(Enterprise 포함), GitLab·Jira(Cloud/Server·DC, Server는 PAT만) 토큰은 자격 증명 관리자(7.3).
+- **M6.5-1** 연결된 계정: `gh`(Enterprise 포함), Jira(Cloud/Server·DC, Server는 PAT만) 토큰은 자격 증명 관리자(7.3). `accounts.json`에 남은 옛 `gitlab` 항목은 서버가 켤 때 토큰과 함께 지운다.
 - **M6.5-J1** Jira 알림: 새 할당·댓글 멘션(내 행동·설명 멘션 제외, 처음 연결 때 예전 일 제외, 2개 이상은 하나로 묶음).
 - **M6.5-J2** Jira 작업 공간: 검색·JQL·상세·상태 바꾸기·댓글(@멘션), 50개씩, 화면이 열려 있을 때만.
+- **M6.5-3** PR·CI 칩: 크게 보기 정보 줄에 읽기 전용 `#번호`·CI, `origin`이 github.com이고 `gh`가 있을 때만, 열 때·↻ 때 `gh pr list` 한 번(세션마다 1분). PR 만들기·푸시·CI 로그·GitLab은 하지 않는다.
 - **M6.5-J3** Jira 쉽게 쓰기: 내 할 일·빠른 보기·`issue-<KEY>-…` 세션 연결·팀 현황(최대 500개, 5페이지)·담당자 바꾸기.
 - **M6.6** 앱 안 업데이트와 이미지 붙여넣기: `Alt+V` → `\x1bv`, 파일 끌어다 놓기, 경로 Ctrl+클릭(고르기만). 버전 세 곳(`appVersion`, `app/pubspec.yaml`, `Cargo.toml`) 같음(테스트). 새 기능: `release_notes.json` 최근 5개(맨 위=앱 버전, 테스트) → 첫 실행 카드 한 번(`whats_new_seen`)·업데이트 칸·릴리스 본문.
 - **M6.7** 오래 켜 두기: 끝난 PTY 16개, 안 보이는 터미널 5초 뒤 `pty.detach`, 로그 회전.
 - **M6.8** 회사 PC에서도 끝나는 업데이트: PowerShell 없음. 준비(zip 300MB 상한, 서명 확인, `..`·절대 경로 거부, 푼 `pitwall_app.exe` 버전 리소스 = 태그 > 지금 버전)와 적용(`apply.exe update-apply`, 실패하면 되돌림, 옛 버전을 옮긴 뒤 끊겼으면 다음 실행이 마저 넣거나 되돌림) 분리. 기록에 경로·프롬프트·토큰 없음. install.ps1은 `.sha256`이 없으면 멈추고 pitwall 설치가 아닌 폴더는 건드리지 않는다.
 - **M6.9** 대시보드 개편: 디스크 정리와 pitwall 상태(토큰·비용 없음). 누를 때만, 타이머·감시 없음, 한 번에 하나(409). 재기는 파일 목록 없이 수·크기만, 항목마다 20만 개·깊이 32에서 멈추고 `approximate`, 결과는 서버에 45초(`refresh=1`·정리 뒤 다시 잼, `refresh=1`도 2초 안이면 그대로, 동시 요청은 한 번 잰 결과를 나눠 씀).
   - 항목: `claude_cache` = `~/.claude/{paste-cache, shell-snapshots, debug, image-cache, todos, statsig, logs}` 안 파일, `claude_checkpoints` = `file-history/<session_id>/` 안 파일, `claude_transcripts` = `projects/<프로젝트>/<session_id>.jsonl`과 같은 이름 폴더 안 파일(이름이 UUID 모양일 때만), `temp` = `%TEMP%` 아래, `pitwall_backups` = `settings.json.pitwall-backup-*` 최근 3개 제외. `~/.claude`는 `CLAUDE_CONFIG_DIR` 우선.
-  - 공식 문서("Cleaned up automatically")가 Claude Code가 스스로 지운다고 적은 폴더만. 이름·크기·수정 시각만 보고 내용은 읽지 않는다. `memory/`, `plans/`, `tasks/`, `uploads/`, `backups/`, `cache/`, `telemetry/`, `plugins/`, `settings.json`, `history.jsonl`, 로그인 정보는 건드리지 않는다.
-  - 앱은 두 묶음(임시 파일 / 대화·되돌리기), 묶음 머리마다 기간. 기간 1(기본)/3/5일. 체크포인트·대화 기록은 `history_days` 1/3/5/7일(기본 7)이고 세션 묶음(`<id>.jsonl`·`projects/*/<id>/`·`file-history/<id>/`) 단위로, 가장 최근 파일이 그 기간 안이면 묶음 전체를 남기고 모두 지났을 때만 통째로 지운다. 보드의 끝나지 않은 세션과 [이어서 하기]로 열 수 있는 기록(폴더가 있고 프로젝트가 등록됨)은 늘 남긴다. worktree를 지운 기록은 보통 후보다. `%TEMP%`가 루트·홈이거나 이름이 `temp`/`tmp`(아래 숫자 폴더 포함)가 아니면 `root: null`. 260자 넘는 경로도 `\\?\`를 떼고 비교한다. 링크·정션은 따라가지 않고, 지우기 직전 루트 아래인지 다시 본다. 폴더 자체는 지우지 않는다.
+  - 공식 문서("Cleaned up automatically")가 Claude Code가 스스로 지운다고 적은 폴더만. 이름·크기·수정 시각(Windows는 만든 시각도)만 보고 내용은 읽지 않는다. `memory/`, `plans/`, `tasks/`, `uploads/`, `backups/`, `cache/`, `telemetry/`, `plugins/`, `settings.json`, `history.jsonl`, 로그인 정보는 건드리지 않는다.
+  - 앱은 두 묶음(임시 파일 / 대화·되돌리기), 묶음 머리마다 기간. 기간 1(기본)/3/5일. 체크포인트·대화 기록은 `history_days` 1/3/5/7일(기본 7)이고 세션 묶음(`<id>.jsonl`·`projects/*/<id>/`·`file-history/<id>/`) 단위로, 가장 최근 파일이 그 기간 안이면 묶음 전체를 남기고 모두 지났을 때만 통째로 지운다. 보드의 끝나지 않은 세션과 [이어서 하기]로 열 수 있는 기록(폴더가 있고 프로젝트가 등록됨)은 늘 남긴다. worktree를 지운 기록은 보통 후보다. `temp`는 수정·만든 시각이 모두 지나야 후보이고, 하위 폴더는 폴더 자신과 바로 아래 항목 중 하나라도 기간 안이면 통째로 남긴다(막 푼 압축·쓰는 중인 폴더). `%TEMP%`가 루트·홈이거나 이름이 `temp`/`tmp`(아래 숫자 폴더 포함)가 아니면 `root: null`. 260자 넘는 경로도 `\\?\`를 떼고 비교한다. 링크·정션은 따라가지 않고, 지우기 직전 루트 아래인지 다시 본다. 폴더 자체는 지우지 않는다.
 - **M6.10** 진행 창과 PowerShell 없는 제거: `pitwall uninstall-app`은 `pitwall.exe`·`pitwall_app.exe`가 함께 있는 폴더만 지운다. `~/.pitwall`은 pitwall이 만든 이름만 지운다: `session-hooks.json`·`runtime.json`·`server.lock`, `logs/server.log(.1)`, hook 제거가 성공했을 때만 `bin/pitwall-hook.exe`(남은 `.new`·`.old` 포함). `bin/`·`logs/`는 비었을 때만 지우고, 설정·기록과 `%APPDATA%\pitwall`은 남긴다. `%TEMP%` 사본은 끝난 뒤 창 없는 `cmd`가 지우고(경로는 환경 변수로 넘김), 남았으면 다음 제거가 지운다.
 - **코드 서명**: Authenticode 없이 릴리스(계획 없음). `irm | iex`가 막히면 `install.cmd`. zip은 ed25519 서명(비밀 `UPDATE_SIGNING_KEY`, 공개 키 `app/lib/update/signature.dart`·`.github/update-signing-key.pub.pem`).
 
 남은 것:
-
-### M6.5-3 PR·CI 칩 (#39, 목업 `docs/mockups/pr-ci-chip.html`)
-- 크게 보기 아래 정보 줄 오른쪽 끝, 읽기 전용. `origin`이 github.com이고 `gh`가 있을 때만. PR이 없거나 확인에 실패하면 칩 없음.
-- `GET /api/sessions/{id}/pr`: 크게 볼 때·↻(`?refresh=1`) 때만 그 worktree에서 `gh pr list --head <브랜치> --state all --limit 1 --json number,title,state,isDraft,url,statusCheckRollup` 한 번. 결과는 세션마다 메모리 1분, 지운 세션 것은 버린다.
-- 칩: `#번호` + CI(진행 중 / 통과 / 실패 N, 체크 없으면 없음), 합쳐짐·닫힘은 회색. `#번호`는 PR, 알약은 `<url>/checks`를 브라우저로 연다.
-- 하지 않음: 이슈에서 시작(#38), PR 만들기·푸시, CI 로그, GitLab. Claude Code가 세션에서 한다.
 
 ### M7 이후 (범위 밖)
 - 배포 `npx pitwall-cli`, scoop, winget, Homebrew. 세션 기록 검색(공식 데이터만), macOS/Linux 앱.
@@ -435,6 +430,9 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-01 | `last_prompt` 300자, 툴팁에만 | upsert 크기 |
 | 2026-12-01 | PTY 입력 큐 256, 차면 버림 | 막힌 쓰기가 연결 전체를 멈춤 |
 | 2026-12-05 | PTY 입력 큐에 바이트 상한 16 MiB | 256조각 × 8 MiB = 2 GiB까지 쌓였다 |
+| 2026-12-08 | PTY 크기는 1000×500까지로 자름 | 큰 크기가 화면 할당 실패로 서버를 죽였다 |
+| 2026-12-08 | 중지는 Job 안의 창 없는 프로세스만 끝냄(창 있는 것·그 자식은 남김, `KILL_ON_JOB_CLOSE` 안 씀) | 자기 콘솔로 뜬 손자(MCP·배경 셸)가 고아로 남았고, 세션에서 연 브라우저·편집기는 지켜야 함(사용자 결정) |
+| 2026-12-08 | 세션 Job에 `BREAKAWAY_OK` | 없으면 `CREATE_BREAKAWAY_FROM_JOB`을 쓰는 런타임·자식의 `CreateProcess`가 ACCESS_DENIED로 실패 |
 | 2026-12-01 | 오래 켜 두기 상한(PTY 16, observed 30, 5초 detach, 로그 1개 회전) | 끝없이 쌓임 |
 | 2026-12-05 | SessionEnd 없는 observed는 6시간 뒤 빼고 100개까지, 상태는 안 바꿈 | 창을 닫으면 끝없이 남았다. `ended`로 바꾸면 살아 있던 세션의 다음 hook을 못 받음 |
 | 2026-12-01 | 앱 성능 2차: `RepaintBoundary`, 펫 비트맵 굽기 | 펫이 터미널을 칠함 |
@@ -511,6 +509,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-04 | Ctrl+클릭 경로는 탐색기로 고르기만 | 터미널 출력은 믿을 수 없다 |
 | 2026-12-04 | "이전 대화 열기"는 id 없는 `--resume` | 대화 기록 내용을 읽지 않음 |
 | 2026-12-05 | #38 없앰, #39는 읽기 전용 PR·CI 칩만(`gh` 한 번) | Claude Code가 하는 일, 가벼움 우선 |
+| 2026-12-08 | GitLab 계정 연결 없앰(옛 항목은 시작 때 토큰과 함께 지움) | 저장·확인만 하고 쓰는 기능이 없었음 |
 | 2026-12-04 | 릴리스 zip에 ed25519 서명 | `.sha256`만으로는 계정 탈취에 약함 |
 | 2026-12-05 | 푼 앱 exe 버전 = 태그 확인 | 서명은 zip만 덮어 옛 zip 되올리기 가능 |
 | 2026-12-04 | install.ps1은 `.sha256` 없으면 멈춤, 남의 폴더 안 지움 | 검증 없는 설치·삭제 |

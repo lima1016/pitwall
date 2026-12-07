@@ -72,7 +72,7 @@ class ScreenView {
     this.focusKey,
     this.paneKeys = const {},
     this.filter = const AllFilter(),
-    this.dashboard = false,
+    this.sessionsHidden = false,
   });
 
   final bool foreground;
@@ -86,12 +86,12 @@ class ScreenView {
   /// 보드에서 거른 범위.
   final BoardFilter filter;
 
-  /// 대시보드를 보고 있다 (`BoardController.view`). 세션 카드도 크게 보기도 화면에 없다.
-  /// 대시보드에서도 [focusKey]는 돌아가기 칩을 위해 남아 있으므로 먼저 본다.
-  final bool dashboard;
+  /// 대시보드·Jira 화면을 보고 있다 (`BoardController.view`). 세션 카드도 크게 보기도 화면에 없다.
+  /// 이때도 [focusKey]는 돌아가기 칩을 위해 남아 있으므로 먼저 본다.
+  final bool sessionsHidden;
 
   bool shows(Session s) {
-    if (!foreground || dashboard) return false;
+    if (!foreground || sessionsHidden) return false;
     final focus = focusKey;
     return focus != null ? focus == s.key || paneKeys.contains(s.key) : filter.matches(s);
   }

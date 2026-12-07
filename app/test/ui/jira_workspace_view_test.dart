@@ -1,6 +1,8 @@
 // Jira 작업 공간 화면 (DESIGN.md M6.5-J2, spec §6 app): 목록·칩·JQL·상세·상태 바꾸기·댓글·멘션·저장한 보기,
 // 화면을 닫으면 요청 0번, 라이트/다크·한/영·좁은 창에서 넘치지 않음.
 
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -71,6 +73,43 @@ Future<(FakeWorkspaceApi, JiraNotices)> pumpJira(
 }
 
 void main() {
+  testWidgets('서버에 다시 붙어 API가 바뀌면 Jira 화면 상태를 새 API로 다시 만든다', (tester) async {
+    final j = JiraNotices()..hasJira = true;
+    final first = FakeWorkspaceApi(), second = FakeWorkspaceApi();
+    JiraWorkspaceApi? api = first;
+    late StateSetter setApi;
+    final seen = <JiraScreen?>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StatefulBuilder(
+          builder: (context, setState) {
+            setApi = setState;
+            final now = api;
+            return JiraScreenScope(
+              api: now,
+              create: () => JiraScreen(jira: j, api: now),
+              builder: (context, screen) {
+                seen.add(screen);
+                return const SizedBox();
+              },
+            );
+          },
+        ),
+      ),
+    );
+    final old = seen.last!;
+    expect(old.ws!.api, same(first));
+    // 다시 연결하는 동안(API 없음)은 보던 화면을 그대로 둔다.
+    setApi(() => api = null);
+    await tester.pump();
+    expect(seen.last, same(old));
+    setApi(() => api = second);
+    await tester.pump();
+    expect(seen.last!.ws!.api, same(second));
+    await tester.pump();
+    expect(old.disposed, isTrue);
+  });
+
   testWidgets('안 읽은 알림이 없으면 기본은 내 할 일이고 J2 목록은 받지 않는다', (tester) async {
     final (api, _) = await pumpJira(tester, mine: false);
     expect(api.count('search'), 2, reason: '내 할 일 두 칸만 (멈춤 조건이 없다)');
@@ -274,6 +313,55 @@ void main() {
     await tester.pumpAndSettle();
     expect(api.count('comment:PW-1'), 2);
     expect(ctl.text, '', reason: '성공하면 비운다');
+  });
+
+  testWidgets('댓글: 보낸 뒤 상세를 다시 받는 동안 다시 눌러도(버튼·Ctrl+Enter) 한 번만 보낸다', (tester) async {
+    final (api, _) = await pumpJira(tester);
+    await tester.tap(find.byKey(const ValueKey('jira-row-PW-1')));
+    await tester.pumpAndSettle();
+    final box = find.byKey(const ValueKey('jira-comment'));
+    await tester.enterText(box, '확인');
+    await tester.pump();
+    final reload = api.issuePending = Completer<void>();
+    await tester.tap(find.byKey(const ValueKey('jira-comment-send')));
+    await tester.pump();
+    await tester.pump();
+    expect(api.count('comment:PW-1'), 1);
+    await tester.tap(find.byKey(const ValueKey('jira-comment-send')));
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    expect(api.count('comment:PW-1'), 1, reason: '보내는 중에는 다시 보내지 않는다');
+    api.issuePending = null;
+    reload.complete();
+    await tester.pumpAndSettle();
+    final ctl = tester.widget<TextField>(box).controller!;
+    expect(ctl.text, '');
+    expect(api.count('comment:PW-1'), 1);
+  });
+
+  testWidgets('댓글: 사람 목록이 줄어든 뒤 Enter를 눌러도 깨지지 않는다', (tester) async {
+    final (api, _) = await pumpJira(tester);
+    await tester.tap(find.byKey(const ValueKey('jira-row-PW-1')));
+    await tester.pumpAndSettle();
+    final box = find.byKey(const ValueKey('jira-comment'));
+    api.users = const [JiraUser(id: 'acc:1', name: 'Kim'), JiraUser(id: 'acc:2', name: 'Kang')];
+    await tester.enterText(box, '@k');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('jira-mention-acc:2')), findsOneWidget);
+    // 새 글자를 친 뒤 결과가 오기 전에 옛 목록에서 두 번째를 고른다. 새 결과는 한 명.
+    api.users = const [JiraUser(id: 'acc:1', name: 'Kim')];
+    await tester.enterText(box, '@ki');
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(tester.widget<TextField>(box).controller!.text, '@Kim ');
   });
 
   testWidgets('저장한 필터는 [필터] 창 안: 조건이 없으면 저장할 수 없고, 켜면 이름을 미리 채워 저장한다', (tester) async {

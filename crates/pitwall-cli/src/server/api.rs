@@ -268,7 +268,7 @@ pub async fn put_memory(
         blocking(move || memory::write(&project.path, &rel, &content, base_hash.as_deref())).await;
     match result {
         Some(Ok(hash)) => {
-            tracing::info!(project = %id, path = %path, "memory file saved");
+            tracing::info!(project = %id, "memory file saved");
             Json(json!({ "path": path, "hash": hash })).into_response()
         }
         Some(Err(e)) => memory_error(e),

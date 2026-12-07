@@ -2,13 +2,11 @@
 // 토큰은 요청 인자로만 보내고 어떤 타입에도 담지 않는다.
 
 enum AccountProvider {
-  gitlab,
   jira;
 
   String get wire => name;
 
   static AccountProvider? parse(Object? v) => switch (v) {
-    'gitlab' => AccountProvider.gitlab,
     'jira' => AccountProvider.jira,
     _ => null,
   };

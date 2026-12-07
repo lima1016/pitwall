@@ -967,7 +967,6 @@ class KoStrings extends Strings {
   @override
   final accGhHostError = '로그인이 만료됐습니다';
   @override
-  final accGitlabHint = '회사 GitLab도 됩니다. 주소와 개인 액세스 토큰으로 연결합니다.';
   @override
   final accJiraHint = 'Jira Cloud와 회사 Jira(Server/Data Center)를 연결합니다.';
   @override
@@ -995,7 +994,6 @@ class KoStrings extends Strings {
   @override
   final accDisconnectBody = '저장된 토큰도 이 PC의 자격 증명 관리자에서 지웁니다.';
   @override
-  final accAddGitlab = 'GitLab 연결';
   @override
   final accAddJira = 'Jira 연결';
   @override
@@ -1017,7 +1015,6 @@ class KoStrings extends Strings {
   @override
   final accTokenWhere = '토큰 만드는 곳';
   @override
-  final accGitlabScope = '권한은 read_api면 됩니다.';
   @override
   final accJiraServerPat = 'Jira 8.14 이상의 개인 액세스 토큰(PAT)을 씁니다.';
   @override
@@ -1561,7 +1558,7 @@ class KoStrings extends Strings {
   @override
   String updateZipConfirmBody(String name) => 'pitwall을 닫고 $name 파일의 버전으로 바꾼 뒤 다시 켭니다.';
   @override
-  final updateZipUnverified = '확인 안 됨: 옆에 .sig·.sha256 파일이 없습니다';
+  final updateZipUnverified = '확인 안 됨: 옆에 .sig 파일이 없습니다';
   @override
   String updateDone(String tag) => '$tag 버전으로 업데이트했습니다';
   @override
