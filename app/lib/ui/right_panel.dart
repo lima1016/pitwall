@@ -16,7 +16,7 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
-import '../api/client.dart' show ApiException;
+import '../api/client.dart' show ApiException, isWorktreeGone;
 import '../api/launch_types.dart';
 import '../api/project_types.dart';
 import '../api/types.dart';
@@ -399,7 +399,7 @@ class _RightPanelState extends State<RightPanel> {
     required String body,
     required String confirmLabel,
     required bool danger,
-    required Future<String> Function() run,
+    required Future<String?> Function() run,
   }) async {
     final k = pathKey(w.path);
     if (_working.contains(k)) return;
@@ -409,7 +409,7 @@ class _RightPanelState extends State<RightPanel> {
       _working.add(k);
       _opMessage = null;
     });
-    String message;
+    String? message;
     var failed = false;
     try {
       message = await run();
@@ -433,8 +433,14 @@ class _RightPanelState extends State<RightPanel> {
     confirmLabel: L.rpCleanup,
     danger: true,
     run: () async {
-      final r = await c.removeWorktree(pr.id, w.path);
-      return r.branchDeleted ? L.rpCleaned(r.branch) : L.rpCleanedKeptBranch(r.branch);
+      try {
+        final r = await c.removeWorktree(pr.id, w.path);
+        return r.branchDeleted ? L.rpCleaned(r.branch) : L.rpCleanedKeptBranch(r.branch);
+      } on Object catch (e) {
+        // 다른 곳에서 이미 지웠다: 알릴 것 없이 다시 읽는다.
+        if (isWorktreeGone(e)) return null;
+        rethrow;
+      }
     },
   );
 
@@ -483,6 +489,11 @@ class _RightPanelState extends State<RightPanel> {
         await c.removeWorktree(pr.id, path);
         done++;
       } on Object catch (e) {
+        // 목록을 읽은 뒤 다른 곳에서 이미 지웠으면 바라던 대로 된 것이다.
+        if (isWorktreeGone(e)) {
+          done++;
+          continue;
+        }
         failed++;
         firstError ??= c.errorText(e);
       }
