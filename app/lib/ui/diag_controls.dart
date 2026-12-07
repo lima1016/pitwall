@@ -1,12 +1,14 @@
-// 진단 기록 화면 조각: 숨은 열기(설정 버전 10번), 기록 중 알약([끝내기]), 요약 창([복사]), 박자 끄기·켜기.
+// 진단 기록 화면 조각: 숨은 열기(설정 버전 10번), 기록 중 알약([끝내기]), 요약 창([복사]), 박자 끄기·켜기,
+// 터미널 출력 기록 켜기·끄기와 저장([폴더 열기], DESIGN.md 7장 10).
 // 개발자용이라 요약 본문은 번역하지 않는다 (lib/diag/diag_recorder.dart).
 
 import 'dart:async';
-import 'dart:io' show Platform;
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../api/runtime.dart' show runtimeFile;
 import '../diag/diag_recorder.dart';
 import '../i18n/strings.dart';
 import '../theme/tokens.dart';
@@ -78,9 +80,13 @@ class _DiagPillState extends State<DiagPill> {
     super.dispose();
   }
 
-  void _stop() {
+  Future<void> _stop() async {
+    // 끝내면 이 알약은 사라진다. 저장을 기다린 뒤에도 요약을 띄울 수 있게 창 쪽 context를 잡아 둔다.
+    final host = Navigator.of(context, rootNavigator: true).context;
     final s = diag.stop();
-    if (s != null) unawaited(showDiagSummary(context, s));
+    if (s == null) return;
+    await saveTerminalTrace(s);
+    if (host.mounted) unawaited(showDiagSummary(host, s));
   }
 
   @override
@@ -110,6 +116,13 @@ Future<void> showDiagSummary(BuildContext context, DiagSummary summary) {
       width: 620,
       onClose: () => Navigator.of(context).pop(),
       actions: [
+        if (summary.tracePath case final path?)
+          PwButton(
+            key: const ValueKey('diag-open-folder'),
+            label: L.diagOpenFolder,
+            kind: ButtonKind.secondary,
+            onPressed: () => unawaited(Process.start('explorer.exe', ['/select,$path'])),
+          ),
         PwButton(
           key: const ValueKey('diag-copy'),
           label: L.diagCopy,
@@ -154,5 +167,52 @@ class _BeatSwitchState extends State<BeatSwitch> {
     label: Beat.off ? L.diagBeatStart : L.diagBeatStop,
     kind: ButtonKind.secondary,
     onPressed: () => setState(() => Beat.off = !Beat.off),
+  );
+}
+
+/// 터미널 출력 기록 파일: `<PITWALL_HOME>/diag/terminal.jsonl` 하나. 새로 기록하면 덮어쓴다.
+File? defaultTraceFile() {
+  final runtime = runtimeFile(Platform.environment);
+  if (runtime == null) return null;
+  final sep = Platform.pathSeparator;
+  return File('${runtime.parent.path}${sep}diag${sep}terminal.jsonl');
+}
+
+@visibleForTesting
+File? Function() traceFile = defaultTraceFile;
+
+/// 기록을 끝낼 때: 터미널 출력 기록이 있으면 파일에 덮어쓰고 요약에 경로·크기(또는 실패)를 적는다.
+Future<void> saveTerminalTrace(DiagSummary s) async {
+  final trace = s.trace;
+  if (trace == null) return;
+  final file = traceFile();
+  if (file == null) {
+    s.traceNote = 'terminal trace: no pitwall folder';
+    return;
+  }
+  try {
+    await file.parent.create(recursive: true);
+    await file.writeAsString(trace.toJsonl(), flush: true);
+    s.tracePath = file.path;
+    final kb = (trace.bytes + 1023) ~/ 1024;
+    s.traceNote = 'terminal trace: ${file.path} (${kb}KB${trace.full ? ', full' : ''})';
+  } on FileSystemException catch (e) {
+    s.traceNote = 'terminal trace: save failed (${e.osError?.message ?? e.message})';
+  }
+}
+
+/// 설정 [개발자] 탭: 다음 진단 기록에 포커스된 터미널 출력도 남길지. 기록 중에는 바꾸지 않는다.
+class TraceSwitch extends StatelessWidget {
+  const TraceSwitch({super.key});
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: diag,
+    builder: (context, _) => PwButton(
+      key: const ValueKey('diag-trace'),
+      label: diag.traceTerminal ? L.diagTraceStop : L.diagTraceStart,
+      kind: ButtonKind.secondary,
+      onPressed: diag.active ? null : () => diag.traceTerminal = !diag.traceTerminal,
+    ),
   );
 }

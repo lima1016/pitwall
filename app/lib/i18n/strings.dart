@@ -808,6 +808,13 @@ abstract class Strings {
   String get diagStop;
   String get diagSummaryTitle;
   String get diagCopy;
+
+  /// 개발자 칸: 다음 진단 기록에 터미널 출력도 파일로 남김 (DESIGN.md 7장 10).
+  String get diagTrace;
+  String get diagTraceHint;
+  String get diagTraceStart;
+  String get diagTraceStop;
+  String get diagOpenFolder;
   String get settingsGroupNotify;
   // 앱 안 업데이트 (DESIGN.md M6.6)
   String get updateCurrent;

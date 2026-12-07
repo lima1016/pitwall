@@ -1,9 +1,13 @@
 // 진단 기록: 설정 버전 글자를 10번 눌러야 시작 버튼이 보이고, 기록 중에는 위 줄에 [끝내기], 끝내면 요약.
 
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/diag/diag_recorder.dart';
+import 'package:pitwall_app/diag/terminal_trace.dart';
 import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/main.dart' show themeFor;
 import 'package:pitwall_app/theme/tokens.dart';
@@ -117,5 +121,117 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('diag-beat')));
     await tester.pump();
     expect(Beat.off, isFalse);
+  });
+  testWidgets('[터미널 출력] 버튼이 다음 기록의 터미널 출력 기록을 켜고 끈다. 기록 중에는 못 바꾼다', (tester) async {
+    addTearDown(() {
+      diag.stop();
+      diag.traceTerminal = false;
+    });
+    await tester.pumpWidget(MaterialApp(theme: themeFor(Palette.dark), home: const Material(child: TraceSwitch())));
+    const ko = KoStrings();
+    expect(find.text(ko.diagTraceStart), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('diag-trace')));
+    await tester.pump();
+    expect(diag.traceTerminal, isTrue);
+    expect(find.text(ko.diagTraceStop), findsOneWidget);
+
+    diag.start(const DiagEnv(appVersion: 't', os: 't', locale: 't', dpr: 1));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('diag-trace')));
+    await tester.pump();
+    expect(diag.traceTerminal, isTrue, reason: '기록 중에는 바뀌지 않는다');
+  });
+
+  group('터미널 출력 기록 저장', () {
+    late Directory dir;
+    setUp(() async {
+      dir = await Directory.systemTemp.createTemp('pitwall-trace-');
+      traceFile = () => File('${dir.path}${Platform.pathSeparator}diag${Platform.pathSeparator}terminal.jsonl');
+    });
+    tearDown(() async {
+      traceFile = defaultTraceFile;
+      await dir.delete(recursive: true);
+    });
+
+    DiagSummary summaryWith(String out) {
+      final r = DiagRecorder(
+        addTimings: (_) {},
+        removeTimings: (_) {},
+        rss: () => 0,
+        keyboard: () => '',
+        displays: () => 1,
+        viewDpr: () => 1,
+        hookFrames: (_) => () {},
+        watchWindow: (_) => () {},
+      )..traceTerminal = true;
+      r.start(const DiagEnv(appVersion: 't', os: 'Windows', locale: 'ko', dpr: 1));
+      final p = r.trace!.begin(cols: 1, rows: 1, cursorX: 0, cursorY: 0, screen: const []);
+      r.trace!.output(p, out.codeUnits);
+      return r.stop()!;
+    }
+
+    test('diag 폴더에 파일 하나로 덮어쓰고 요약에 경로와 크기를 적는다', () async {
+      await saveTerminalTrace(summaryWith('first'));
+      final s = summaryWith('second');
+      await saveTerminalTrace(s);
+      final f = traceFile()!;
+      expect(s.tracePath, f.path);
+      expect(s.traceNote, startsWith('terminal trace: ${f.path} ('));
+      expect(dir.listSync(recursive: true).whereType<File>(), hasLength(1));
+      final text = f.readAsStringSync();
+      expect(text, startsWith('{"k":"env"'));
+      expect(text, contains('c2Vjb25k')); // base64("second")
+      expect(text, isNot(contains('Zmlyc3Q'))); // base64("first")
+    });
+
+    test('기록을 켜지 않았으면 아무것도 쓰지 않는다', () async {
+      final s = DiagRecorder(
+        addTimings: (_) {},
+        removeTimings: (_) {},
+        rss: () => 0,
+        keyboard: () => '',
+        displays: () => 1,
+        viewDpr: () => 1,
+        hookFrames: (_) => () {},
+        watchWindow: (_) => () {},
+      );
+      s.start(const DiagEnv(appVersion: 't', os: 't', locale: 't', dpr: 1));
+      final summary = s.stop()!;
+      await saveTerminalTrace(summary);
+      expect(summary.traceNote, isNull);
+      expect(dir.listSync(), isEmpty);
+    });
+  });
+
+  testWidgets('요약 창: 터미널 기록을 저장했으면 [폴더 열기]', (tester) async {
+    final r = DiagRecorder(
+      addTimings: (_) {},
+      removeTimings: (_) {},
+      rss: () => 0,
+      keyboard: () => '',
+      displays: () => 1,
+      viewDpr: () => 1,
+      hookFrames: (_) => () {},
+      watchWindow: (_) => () {},
+    );
+    r.start(const DiagEnv(appVersion: 't', os: 't', locale: 't', dpr: 1));
+    final plain = r.stop()!;
+    final saved = (r..start(const DiagEnv(appVersion: 't', os: 't', locale: 't', dpr: 1))).stop()!
+      ..trace = TerminalTrace(header: const {})
+      ..tracePath = r'C:\x\diag\terminal.jsonl'
+      ..traceNote = r'terminal trace: C:\x\diag\terminal.jsonl (1KB)';
+    await tester.pumpWidget(MaterialApp(theme: themeFor(Palette.dark), home: const Material(child: SizedBox())));
+    final context = tester.element(find.byType(SizedBox));
+
+    unawaited(showDiagSummary(context, plain));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('diag-open-folder')), findsNothing);
+    Navigator.of(context).pop();
+    await tester.pumpAndSettle();
+
+    unawaited(showDiagSummary(context, saved));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('diag-open-folder')), findsOneWidget);
+    expect(find.textContaining('terminal trace: '), findsOneWidget);
   });
 }

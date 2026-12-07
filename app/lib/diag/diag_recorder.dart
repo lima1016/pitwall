@@ -1,5 +1,6 @@
 // 진단 기록: 회사 PC처럼 여기서 재현되지 않는 터미널 문제를 숫자로만 잡는다.
 // 메모리에만 세고 파일에 쓰지 않는다. 글자·출력 내용·경로·이름은 담지 않는다.
+// 예외: [DiagRecorder.traceTerminal]을 켜고 기록하면 포커스된 터미널 출력도 [TerminalTrace]에 모은다(DESIGN.md 7장 10).
 // 기록 중이 아니면 훅은 바로 돌아간다.
 // 멈춤(250ms 타이머가 100ms 넘게 늦음)마다 그 창 안에서 UI 스레드가 한 일([DiagWork])의 시간·횟수·바이트와
 // 창 사건([DiagEvent]), 메모리 변화를 붙여 남긴다. 무엇을 하다 멈췄는지 회사 PC에서 묻지 않고 알기 위해서다.
@@ -13,6 +14,7 @@ import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding, Wi
 
 import '../ui/frame_cost.dart';
 import 'keyboard_layout.dart';
+import 'terminal_trace.dart';
 
 /// 요약 첫 줄의 환경.
 class DiagEnv {
@@ -198,6 +200,13 @@ class DiagSummary {
   final stallLog = <DiagStall>[];
   static const keepStalls = 10;
 
+  /// 터미널 출력 기록([DiagRecorder.traceTerminal]을 켰을 때). 파일 저장은 화면 쪽이 하고 결과를 [traceNote]에 적는다.
+  TerminalTrace? trace;
+  String? traceNote;
+
+  /// 저장한 파일 경로. 저장하지 못했으면 null.
+  String? tracePath;
+
   void addStall(DiagStall st) {
     for (final k in DiagWork.values) {
       stallWorkUs[k.index] += st.us[k.index];
@@ -232,6 +241,7 @@ class DiagSummary {
       'raster ${_raster()} · build ${_build()} · fps ${_fps()} · beats $beats · heavy ${_heavy()}',
       'stall work ${_stallWork()}',
       for (final st in stallLog) st.toText(),
+      ?traceNote,
     ].join('\n');
   }
 
@@ -319,6 +329,19 @@ class DiagRecorder extends ChangeNotifier {
 
   bool get active => _s != null;
 
+  /// 다음 기록부터 포커스된 터미널 출력도 남길지(개발자 칸 [터미널 출력]). 앱이 켜져 있는 동안만 기억한다.
+  bool get traceTerminal => _traceTerminal;
+  bool _traceTerminal = false;
+  set traceTerminal(bool on) {
+    if (_traceTerminal == on) return;
+    _traceTerminal = on;
+    notifyListeners();
+  }
+
+  /// 기록 중인 터미널 출력. 꺼져 있거나 기록 중이 아니면 null.
+  TerminalTrace? get trace => _trace;
+  TerminalTrace? _trace;
+
   Duration get elapsed {
     final at = _startedAt;
     return at == null ? Duration.zero : _clock().difference(at);
@@ -328,6 +351,12 @@ class DiagRecorder extends ChangeNotifier {
     if (active) return;
     _startedAt = _clock();
     _s = DiagSummary._(env);
+    if (_traceTerminal) {
+      _trace = TerminalTrace(
+        header: {'app': env.appVersion, 'os': env.os, 'locale': env.locale, 'dpr': env.dpr},
+        clock: _clock,
+      );
+    }
     _lastKey = null;
     _lastKeyAt = null;
     _composingRow = null;
@@ -486,6 +515,8 @@ class DiagRecorder extends ChangeNotifier {
     _unwatchWindow = null;
     _sample();
     s.elapsed = elapsed;
+    s.trace = _trace;
+    _trace = null;
     _s = null;
     _startedAt = null;
     notifyListeners();
