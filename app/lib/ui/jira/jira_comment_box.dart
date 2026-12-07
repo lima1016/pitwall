@@ -204,15 +204,26 @@ class _JiraCommentBoxState extends State<JiraCommentBox> {
     _focus.requestFocus();
   }
 
+  /// 보내기부터 상세를 다시 받을 때까지. 그 사이 다시 누르면 같은 댓글이 또 간다.
+  bool _sending = false;
+
   bool get _canSend {
     final t = _text.text.trim();
-    return t.isNotEmpty && _text.text.length <= JiraWorkspaceController.maxComment && widget.ws.commentState != JiraCommentState.sending;
+    return !_sending &&
+        t.isNotEmpty &&
+        _text.text.length <= JiraWorkspaceController.maxComment &&
+        widget.ws.commentState != JiraCommentState.sending;
   }
 
   Future<void> _send() async {
     if (!_canSend) return;
-    final ok = await widget.ws.sendComment(_text.toParts());
-    if (ok && mounted) _text.reset();
+    setState(() => _sending = true);
+    try {
+      final ok = await widget.ws.sendComment(_text.toParts());
+      if (ok && mounted) _text.reset();
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
   }
 
   KeyEventResult _key(FocusNode _, KeyEvent e) {

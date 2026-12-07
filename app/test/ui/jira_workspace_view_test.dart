@@ -1,6 +1,8 @@
 // Jira 작업 공간 화면 (DESIGN.md M6.5-J2, spec §6 app): 목록·칩·JQL·상세·상태 바꾸기·댓글·멘션·저장한 보기,
 // 화면을 닫으면 요청 0번, 라이트/다크·한/영·좁은 창에서 넘치지 않음.
 
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -311,6 +313,32 @@ void main() {
     await tester.pumpAndSettle();
     expect(api.count('comment:PW-1'), 2);
     expect(ctl.text, '', reason: '성공하면 비운다');
+  });
+
+  testWidgets('댓글: 보낸 뒤 상세를 다시 받는 동안 다시 눌러도(버튼·Ctrl+Enter) 한 번만 보낸다', (tester) async {
+    final (api, _) = await pumpJira(tester);
+    await tester.tap(find.byKey(const ValueKey('jira-row-PW-1')));
+    await tester.pumpAndSettle();
+    final box = find.byKey(const ValueKey('jira-comment'));
+    await tester.enterText(box, '확인');
+    await tester.pump();
+    final reload = api.issuePending = Completer<void>();
+    await tester.tap(find.byKey(const ValueKey('jira-comment-send')));
+    await tester.pump();
+    await tester.pump();
+    expect(api.count('comment:PW-1'), 1);
+    await tester.tap(find.byKey(const ValueKey('jira-comment-send')));
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    expect(api.count('comment:PW-1'), 1, reason: '보내는 중에는 다시 보내지 않는다');
+    api.issuePending = null;
+    reload.complete();
+    await tester.pumpAndSettle();
+    final ctl = tester.widget<TextField>(box).controller!;
+    expect(ctl.text, '');
+    expect(api.count('comment:PW-1'), 1);
   });
 
   testWidgets('저장한 필터는 [필터] 창 안: 조건이 없으면 저장할 수 없고, 켜면 이름을 미리 채워 저장한다', (tester) async {
