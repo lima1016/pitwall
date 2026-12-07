@@ -1561,7 +1561,7 @@ class KoStrings extends Strings {
   @override
   String updateZipConfirmBody(String name) => 'pitwall을 닫고 $name 파일의 버전으로 바꾼 뒤 다시 켭니다.';
   @override
-  final updateZipUnverified = '확인 안 됨: 옆에 .sig·.sha256 파일이 없습니다';
+  final updateZipUnverified = '확인 안 됨: 옆에 .sig 파일이 없습니다';
   @override
   String updateDone(String tag) => '$tag 버전으로 업데이트했습니다';
   @override

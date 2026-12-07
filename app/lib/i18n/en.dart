@@ -1595,7 +1595,7 @@ class EnStrings extends Strings {
   @override
   String updateZipConfirmBody(String name) => 'pitwall will close, switch to the version in $name, and start again.';
   @override
-  final updateZipUnverified = 'Not verified: no .sig or .sha256 file next to it';
+  final updateZipUnverified = 'Not verified: no .sig file next to it';
   @override
   String updateDone(String tag) => 'Updated to $tag';
   @override

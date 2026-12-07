@@ -34,6 +34,7 @@ void main() {
   late bool failDownload;
   late String? picked;
   late String? sumBeside;
+  late String? sigBeside;
   late Completer<void>? gate;
 
   setUp(() {
@@ -46,6 +47,7 @@ void main() {
     failDownload = false;
     picked = null;
     sumBeside = null;
+    sigBeside = null;
     gate = null;
   });
   tearDown(() => dir.deleteSync(recursive: true));
@@ -77,7 +79,7 @@ void main() {
       verifySignature: (_, _) async => true,
       readZip: (_) async => Uint8List.fromList([1, 2, 3]),
       readSum: (_) async => sumBeside,
-      readSig: (_) async => null,
+      readSig: (_) async => sigBeside,
       stage: ({required installDir, required zip, version, current}) async => staged.add(version?.tag ?? 'zip'),
       pickZip: () async => picked,
       launch: (l) async => launched.add(l),
@@ -358,7 +360,7 @@ void main() {
     expect(find.text(ko.updateFailZipHint), findsOneWidget);
   });
 
-  testWidgets('zip 파일로 설치: 고르면 준비만 하고, 적용 확인창에 .sha256이 없다는 사실을 알린다', (tester) async {
+  testWidgets('zip 파일로 설치: 고르면 준비만 하고, 적용 확인창에 서명이 없다는 사실을 알린다', (tester) async {
     final u = make();
     picked = r'C:\Downloads\pitwall-windows-x64.zip';
     await pumpApp(tester, update: u);
@@ -380,6 +382,35 @@ void main() {
     await tester.pumpAndSettle();
     expect(launched.single.args, ['update-apply', '--target', r'C:\pitwall', '--lang', 'ko']);
     expect(quits, 1);
+  });
+
+  Future<void> pickZipAndOpenConfirm(WidgetTester tester, UpdateController u) async {
+    picked = r'C:\Downloads\pitwall-windows-x64.zip';
+    await pumpApp(tester, update: u);
+    await openSettings(tester);
+    await tester.ensureVisible(find.byKey(const ValueKey('update-zip-pick')));
+    await tester.tap(find.byKey(const ValueKey('update-zip-pick')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const ValueKey('update-apply')));
+    await tester.tap(find.byKey(const ValueKey('update-apply')));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('zip 옆에 .sha256만 있으면 무결성만 확인하고 경고는 남긴다', (tester) async {
+    sumBeside = sha256Hex(Uint8List.fromList([1, 2, 3]));
+    final u = make();
+    await pickZipAndOpenConfirm(tester, u);
+    expect(u.staged?.verified, isFalse);
+    expect(find.text(ko.updateZipUnverified), findsOneWidget);
+  });
+
+  testWidgets('zip 옆 .sig가 맞으면 경고가 없다', (tester) async {
+    sigBeside = base64.encode(List.filled(64, 0));
+    final u = make();
+    await pickZipAndOpenConfirm(tester, u);
+    expect(u.staged?.verified, isTrue);
+    expect(find.byType(UpdateConfirmDialog), findsOneWidget);
+    expect(find.text(ko.updateZipUnverified), findsNothing);
   });
 
   testWidgets('zip 고르기를 취소하면 아무것도 하지 않는다', (tester) async {
