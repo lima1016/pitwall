@@ -438,6 +438,16 @@ void main() {
       expect((api.count('fields'), api.count('search')), (fields, searches));
     });
 
+    test('왼쪽에서 다른 목록을 고르면 상세를 닫고, 같은 것을 다시 누르면 둔다', () async {
+      await c.open(siteId: 's1', nav: assigned);
+      await settle();
+      await c.select('PW-1');
+      c.selectNav(assigned);
+      expect(c.selectedKey, 'PW-1');
+      c.selectNav(const JiraNavNotices());
+      expect((c.selectedKey, c.detail), (null, null));
+    });
+
     test('보던 사이트를 지웠으면 남은 첫 사이트로 바꾼다 (상세를 닫고 그 사이트 값 목록을 받는다)', () async {
       await c.open(siteId: 's1', nav: assigned);
       await settle();
