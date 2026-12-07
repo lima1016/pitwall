@@ -7,7 +7,7 @@ import 'package:pitwall_app/api/jira_types.dart';
 import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/i18n/strings.dart';
 import 'package:pitwall_app/state/jira_notices.dart';
-import 'package:pitwall_app/ui/common.dart' show PwButton;
+import 'package:pitwall_app/ui/common.dart' show PwIconButton;
 import 'package:pitwall_app/ui/jira/jira_notices_pane.dart';
 
 import '../state/jira_notices_test.dart' show FakeJiraApi;
@@ -160,7 +160,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('jira-read-all')));
       await tester.pumpAndSettle();
       expect((api.reads, j.unread), (1, 0));
-      expect(find.text(ko.jiraReadAll), findsOneWidget);
+      expect(find.byTooltip(ko.jiraReadAll), findsOneWidget);
     });
 
     testWidgets('[모두 지우기]는 지금 보이는 알림을 한 번에 뺀다', (tester) async {
@@ -179,7 +179,7 @@ void main() {
       expect(api.hidden.last, unorderedEquals(['assigned:OPS-212:t', 'assigned:PW-38:t']));
       expect((j.unread, j.notices.length), (0, 0));
       expect(find.text(ko.jiraNoNotices), findsOneWidget);
-      final b = tester.widget<PwButton>(find.byKey(const ValueKey('jira-clear-all')));
+      final b = tester.widget<PwIconButton>(find.byKey(const ValueKey('jira-clear-all')));
       expect(b.onPressed, isNull, reason: '지울 게 없으면 누를 수 없다');
     });
 

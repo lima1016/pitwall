@@ -365,6 +365,8 @@ class JiraWorkspaceController extends ChangeNotifier {
 
   /// 왼쪽에서 고른다. 칩은 그 목록의 시작 칩으로, JQL은 비우고 바로 목록을 받는다(디바운스 없음).
   void selectNav(JiraNav next) {
+    // 다른 목록으로 가면 상세를 닫는다(새 목록에 없는 이슈가 남지 않게). 같은 것을 다시 누르면 둔다.
+    if (next != nav) _clearDetail();
     nav = next;
     chips = base.startChips;
     quick = const {};
