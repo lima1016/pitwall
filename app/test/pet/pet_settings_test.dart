@@ -108,6 +108,16 @@ void main() {
       expect(PetSettings.fromJson(const PetSettings(size: 320).toJson()).size, 320);
     });
 
+    test('예전 칸(쉬는 중·완료)은 읽을 때 버린다', () {
+      final s = PetSettings.fromJson({
+        'pets': [
+          {'id': 'abc123', 'name': '고양이', 'slots': ['base', 'idle', 'working', 'done']},
+        ],
+      });
+      expect(s.pets.single.slots, {PetSlot.base, PetSlot.working});
+      expect(PetSlot.values.map((s) => s.wire), ['base', 'working', 'waiting']);
+    });
+
     test('형식이 아닌 id(경로 탈출 등)와 중복 id는 버리고, 없는 펫을 고른 상태면 내장 펫', () {
       final s = PetSettings.fromJson({
         'selected': 'gone',
@@ -177,7 +187,7 @@ void main() {
         bubble: false,
         selected: 'abc',
         pets: [
-          PetEntry(id: 'abc', name: '고양이', slots: {PetSlot.base, PetSlot.done}),
+          PetEntry(id: 'abc', name: '고양이', slots: {PetSlot.base, PetSlot.waiting}),
         ],
       );
       await store.save(settings);
@@ -197,7 +207,7 @@ void main() {
       expect((json['pet'] as Map).containsKey('max_svg_kb'), isFalse);
       expect(back.selected, 'abc');
       expect(back.pets.single.name, '고양이');
-      expect(back.pets.single.slots, {PetSlot.base, PetSlot.done});
+      expect(back.pets.single.slots, {PetSlot.base, PetSlot.waiting});
 
       // 테마 저장도 pet을 지우지 않는다(같은 파일의 모르는 필드 보존 규칙).
       await SettingsStore(file).saveTheme(ThemeChoice.dark);

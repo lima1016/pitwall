@@ -876,13 +876,9 @@ class EnStrings extends Strings {
   @override
   final petSlotBase = 'Base';
   @override
-  final petSlotIdle = 'Idle';
-  @override
   final petSlotWorking = 'Working';
   @override
   final petSlotWaiting = 'Waiting';
-  @override
-  final petSlotDone = 'Done';
   @override
   final petSlotImport = 'Import…';
   @override

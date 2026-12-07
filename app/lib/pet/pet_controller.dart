@@ -18,19 +18,18 @@ import 'pet_mood.dart';
 import 'pet_settings.dart';
 import 'pet_svg.dart';
 
+/// 쉬는 중·완료는 기본 그림.
 PetSlot slotFor(PetMood mood) => switch (mood) {
-  PetMood.idle => PetSlot.idle,
+  PetMood.idle || PetMood.done => PetSlot.base,
   PetMood.working => PetSlot.working,
   PetMood.waiting => PetSlot.waiting,
-  PetMood.done => PetSlot.done,
 };
 
-/// 내장 펫 "피트"의 칸별 그림. 쉼은 기본 그림을 쓴다.
+/// 내장 펫 "피트"의 칸별 그림.
 const builtinPetAssets = {
   PetSlot.base: 'assets/pets/default.svg',
   PetSlot.working: 'assets/pets/default-working.svg',
   PetSlot.waiting: 'assets/pets/default-waiting.svg',
-  PetSlot.done: 'assets/pets/default-done.svg',
 };
 
 /// 내장 펫 칸 그림을 읽는다. 없으면 null.
@@ -57,7 +56,7 @@ class PetController extends ChangeNotifier {
        _settings = store.load() {
     board.addListener(_onBoard);
     _recompute();
-    ready = _loaded = _loadSvgs();
+    ready = _loaded = _start();
   }
 
   /// 처음 고른 펫 파일을 다 읽으면 끝난다 (그 전에는 내장 펫을 그린다). 펫이 꺼져 있으면 읽지 않는다.
@@ -205,6 +204,16 @@ class PetController extends ChangeNotifier {
     if (id != null && !_settings.pets.any((p) => p.id == id)) return;
     _update(_settings.copyWith(selected: () => id));
     await (_loaded = _loadSvgs());
+  }
+
+  Future<void> _start() async {
+    final lib = library;
+    if (lib != null) {
+      for (final p in _settings.pets) {
+        await lib.removeRetiredSlots(p.id);
+      }
+    }
+    await _loadSvgs();
   }
 
   Future<void> _loadSvgs() async {

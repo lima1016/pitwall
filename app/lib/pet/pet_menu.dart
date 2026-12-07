@@ -18,10 +18,8 @@ const _thumbSize = 28.0;
 
 String petSlotLabel(PetSlot s) => switch (s) {
   PetSlot.base => L.petSlotBase,
-  PetSlot.idle => L.petSlotIdle,
   PetSlot.working => L.petSlotWorking,
   PetSlot.waiting => L.petSlotWaiting,
-  PetSlot.done => L.petSlotDone,
 };
 
 /// 펫 빠른 패널의 내용. 스크롤은 감싸는 쪽(빠른 패널)이 한다.
