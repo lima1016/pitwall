@@ -768,6 +768,27 @@ void main() {
         expect(find.textContaining('a session is still running'), findsOneWidget);
       });
 
+      testWidgets('[정리]: git이 무시하는 파일이 있으면(409 ignored) 한 번 더 묻고, 누르면 ignored_ok로 다시 보낸다', (tester) async {
+        final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+        var calls = 0;
+        c.onRemove = (path) => calls++ == 0
+            ? Future.error(const ApiException(409, 'ignored', {'error': 'ignored', 'ignored': ['.env', 'secrets/']}))
+            : Future.value(const WorktreeRemoved(branch: 'feat/api', branchDeleted: true));
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await hover(tester, card('C:/git/app-api'));
+        await tester.tap(cleanupOf('C:/git/app-api'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pumpAndSettle();
+        expect(find.text(ko.rpCleanupIgnored(['.env', 'secrets/'])), findsOneWidget);
+        expect(c.worktreeOps, [('remove', 'C:/git/app-api')]);
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pumpAndSettle();
+        expect(c.worktreeOps, [('remove', 'C:/git/app-api'), ('remove-ignored-ok', 'C:/git/app-api')]);
+        expect(find.text(ko.rpCleaned('feat/api')), findsOneWidget);
+      });
+
       testWidgets('[정리]: 다른 곳에서 이미 지운 worktree(400 not a worktree)면 오류 없이 다시 읽는다', (tester) async {
         final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
         c.onRemove = (_) => Future.error(const ApiException(400, 'not a worktree of this project'));

@@ -267,6 +267,8 @@ class EnStrings extends Strings {
   @override
   final rpSessionDeleteObserved = 'Sessions started from your own terminal can be deleted once they end';
   @override
+  String rpCleanupIgnored(List<String> files) => 'Files git ignores will be deleted too.\n\n${files.join('\n')}';
+  @override
   String rpCleanupConfirm(String path) =>
       'Delete the folder $path (git worktree remove). A merged branch is deleted too; an unmerged branch is kept.';
   @override
@@ -300,6 +302,7 @@ class EnStrings extends Strings {
     CleanBlock.noCommits => 'No commits',
     CleanBlock.changes => 'Uncommitted changes',
     CleanBlock.link => 'Contains a link',
+    CleanBlock.ignored => 'Has ignored files',
   };
   @override
   final rpCleanupAll = 'Clean up all';

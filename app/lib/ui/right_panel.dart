@@ -16,7 +16,7 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
-import '../api/client.dart' show ApiException, isWorktreeGone;
+import '../api/client.dart' show ApiException, ignoredFiles, isWorktreeGone;
 import '../api/launch_types.dart';
 import '../api/project_types.dart';
 import '../api/types.dart';
@@ -451,13 +451,24 @@ class _RightPanelState extends State<RightPanel> {
     confirmLabel: L.rpCleanup,
     danger: true,
     run: () async {
+      String done(WorktreeRemoved r) => r.branchDeleted ? L.rpCleaned(r.branch) : L.rpCleanedKeptBranch(r.branch);
       try {
-        final r = await c.removeWorktree(pr.id, w.path);
-        return r.branchDeleted ? L.rpCleaned(r.branch) : L.rpCleanedKeptBranch(r.branch);
+        return done(await c.removeWorktree(pr.id, w.path));
       } on Object catch (e) {
         // 다른 곳에서 이미 지웠다: 알릴 것 없이 다시 읽는다.
         if (isWorktreeGone(e)) return null;
-        rethrow;
+        // git이 무시하는 파일(.env 등)이 있다: 한 번 더 묻고 지운다 (#255).
+        final files = ignoredFiles(e);
+        if (files == null || !mounted) rethrow;
+        final ok = await showConfirm(
+          context,
+          title: L.rpCleanup,
+          body: L.rpCleanupIgnored(files),
+          confirmLabel: L.rpCleanup,
+          danger: true,
+        );
+        if (!ok) return null;
+        return done(await c.removeWorktree(pr.id, w.path, ignoredOk: true));
       }
     },
   );

@@ -49,6 +49,19 @@ class ApiException implements Exception {
 bool isWorktreeGone(Object e) =>
     e is ApiException && e.statusCode == 400 && e.serverMessage == 'not a worktree of this project';
 
+/// worktree 정리 응답이 "git이 무시하는 파일 있음"(409 `ignored`)이면 그 경로들, 아니면 null.
+List<String>? ignoredFiles(Object e) {
+  if (e is! ApiException || e.statusCode != 409) return null;
+  final body = e.body;
+  final list = body is Map ? body['ignored'] : null;
+  if (list is! List) return null;
+  final files = [
+    for (final f in list)
+      if (f is String && f.isNotEmpty) f,
+  ];
+  return files.isEmpty ? null : files;
+}
+
 /// `/ws` ping 간격. 서버(tungstenite)는 ping에 pong을 자동으로 답한다.
 const wsPingInterval = Duration(seconds: 15);
 
@@ -316,8 +329,14 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
     await _json('POST', '/api/projects/${_seg(projectId)}/worktrees/restore', {'branch': branch});
   }
 
-  Future<WorktreeRemoved> removeWorktree(String projectId, String path) async =>
-      WorktreeRemoved.parse(await _json('POST', '/api/projects/${_seg(projectId)}/worktrees/remove', {'path': path}));
+  /// git이 무시하는 파일이 있으면 409([ignoredFiles]): 사용자가 확인하면 [ignoredOk]로 다시 보낸다.
+  Future<WorktreeRemoved> removeWorktree(String projectId, String path, {bool ignoredOk = false}) async =>
+      WorktreeRemoved.parse(
+        await _json('POST', '/api/projects/${_seg(projectId)}/worktrees/remove', {
+          'path': path,
+          if (ignoredOk) 'ignored_ok': true,
+        }),
+      );
 
   // ---- M6.9 관리 패널 (DESIGN.md 9장 M6.9) ----
   // 대시보드를 열 때와 [새로고침]을 누를 때만 부른다. 재기·정리가 겹치면 409.
