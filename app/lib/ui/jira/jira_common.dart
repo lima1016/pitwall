@@ -362,14 +362,14 @@ String jiraBranchFor(String key, String summary) {
   return cut.isEmpty ? 'issue-$key' : 'issue-$key-$cut';
 }
 
-/// [worktree에서 시작]의 첫 지시: 키·제목·설명 앞 1000자.
+/// [worktree에서 시작]의 첫 지시: 키·제목·설명 앞 1000자를 한 줄로.
+/// `claude.cmd`로 띄우면 서버가 줄바꿈과 cmd.exe 특수 문자가 든 첫 지시를 거부하므로(DESIGN.md 4.5) 빈칸으로 바꾼다.
 String jiraFirstPrompt(JiraIssueDetail d) {
   final desc = d.description.length > 1000 ? d.description.substring(0, 1000) : d.description;
-  return [
-    '${d.row.key} ${d.row.summary}',
-    if (desc.trim().isNotEmpty) desc.trim(),
-  ].join('\n\n');
+  return '${d.row.key} ${d.row.summary} $desc'.replaceAll(_cmdSpecial, ' ').trim();
 }
+
+final _cmdSpecial = RegExp(r'["%^&|<>!()\s]+');
 
 /// Jira 표시: 파란 둥근 마름모 (로고가 아니다, spec 2026-12-02-jira-easy §2 비목표). 가운데는 뚫려 있다.
 class JiraMark extends StatelessWidget {
