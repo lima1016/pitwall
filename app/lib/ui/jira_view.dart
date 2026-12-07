@@ -205,7 +205,7 @@ class _JiraViewState extends State<JiraView> {
             scope,
             trailing(),
             Container(
-              color: p.bg,
+              color: p.mainFill,
               alignment: Alignment.center,
               child: ws.loadingSites
                   ? const RunSpinner(size: 18)
@@ -258,7 +258,7 @@ class _JiraViewState extends State<JiraView> {
                     ],
                   );
             return Container(
-              color: p.bg,
+              color: p.mainFill,
               child: JiraPaneFrame(
                 side: side,
                 windowRow: scope != null,
@@ -327,7 +327,7 @@ class _NoticesOnly extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.pal;
     return Container(
-      color: p.bg,
+      color: p.mainFill,
       padding: const EdgeInsets.fromLTRB(S.s4, S.s3, S.s4, S.s3),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -336,7 +336,7 @@ class _NoticesOnly extends StatelessWidget {
             children: [
               const JiraMark(size: 16),
               const SizedBox(width: S.s2),
-              Text(L.jiraNotices, style: F.text(size: 15, weight: 590, color: p.fg)),
+              Text(L.jiraNotices, style: F.title(size: 15, weight: 590, color: p.fg)),
               const Spacer(),
               _SiteStatus(jira: jira),
             ],

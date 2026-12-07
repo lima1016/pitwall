@@ -21,7 +21,7 @@ Future<bool> confirmStopSession(BuildContext context, BoardController controller
         borderRadius: BorderRadius.circular(R.lg),
         side: BorderSide(color: p.line),
       ),
-      title: Text(L.sessionStop, style: F.text(size: 15, weight: 590, color: p.fg)),
+      title: Text(L.sessionStop, style: F.title(size: 15, weight: 590, color: p.fg)),
       content: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 420),
         child: Text(L.stopConfirm(session.name), style: F.text(size: 13, color: p.fg2, height: 1.5)),

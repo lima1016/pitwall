@@ -18,6 +18,7 @@ import 'settings/error_log.dart';
 import 'state/board_controller.dart';
 import 'state/notices.dart';
 import 'state/sidebar_tree.dart';
+import 'theme/day_phase.dart';
 import 'theme/tokens.dart';
 import 'ui/theme_art.dart';
 import 'ui/board_view.dart';
@@ -114,6 +115,28 @@ void openProjectPanels(BuildContext context, BoardController controller, String 
   }
 }
 
+/// 테마 묶음의 (라이트, 다크) 팔레트.
+(Palette, Palette) palettesOf(PaletteChoice c) => switch (c) {
+  PaletteChoice.basic => (Palette.light, Palette.dark),
+  PaletteChoice.mugunghwa => (Palette.mugunghwaLight, Palette.mugunghwaDark),
+  PaletteChoice.forest => (Palette.forestLight, Palette.forestDark),
+};
+
+/// 모양·글꼴 묶음을 바꾼다. 모서리([R])·제목 글꼴([F.title])은 빌드할 때 [Look.current]를 읽으므로,
+/// 바뀌면 다음 프레임에 화면 전체를 다시 빌드한다(테마를 바꿀 때만, 드물다). 상태는 그대로 남는다.
+void applyLook(Look look) {
+  if (identical(Look.current, look)) return;
+  Look.current = look;
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    void mark(Element e) {
+      e.markNeedsBuild();
+      e.visitChildren(mark);
+    }
+
+    WidgetsBinding.instance.rootElement?.visitChildren(mark);
+  });
+}
+
 /// 팔레트 하나로 Material 테마를 만든다. 위젯은 `context.pal`로 같은 값을 읽는다.
 ThemeData themeFor(Palette p) {
   final base = ThemeData(brightness: p.brightness, useMaterial3: true);
@@ -155,6 +178,7 @@ class PitwallApp extends StatelessWidget {
     this.update,
     this.settings,
     this.whatsNew,
+    this.dayClock,
   });
   final BoardController controller;
 
@@ -182,6 +206,9 @@ class PitwallApp extends StatelessWidget {
 
   /// 새 기능 카드와 설정 창 기록. 없으면(테스트) 둘 다 없다.
   final WhatsNew? whatsNew;
+
+  /// 숲 풍경의 시간대. 없으면 PC 시계를 본다.
+  final DayClock? dayClock;
 
   @override
   Widget build(BuildContext context) {
@@ -283,8 +310,12 @@ class PitwallApp extends StatelessWidget {
                 return Stack(
                   fit: StackFit.expand,
                   children: [
-                    // 바탕 그림(무궁화 테마). 접힌 띠에서는 그리지 않는다.
-                    if (!collapsed) const ThemeArt(sidebarWidth: Sidebar.width),
+                    // 바탕 층: 무궁화 그림(펼쳤을 때만), 숲 풍경(창 전체).
+                    ThemeArt(
+                      sidebarWidth: collapsed ? SidebarRail.width : Sidebar.width,
+                      collapsed: collapsed,
+                      clock: dayClock,
+                    ),
                     row,
                     collapsed
                         ? Positioned(
@@ -328,11 +359,13 @@ class PitwallApp extends StatelessWidget {
           );
         }
         if (sup != null) body = ExitGuard(supervisor: sup, child: body);
+        final (light, dark) = palettesOf(theme.palette);
+        applyLook(light.look);
         return MaterialApp(
           title: L.appName,
           debugShowCheckedModeBanner: false,
-          theme: themeFor(theme.palette == PaletteChoice.mugunghwa ? Palette.mugunghwaLight : Palette.light),
-          darkTheme: themeFor(theme.palette == PaletteChoice.mugunghwa ? Palette.mugunghwaDark : Palette.dark),
+          theme: themeFor(light),
+          darkTheme: themeFor(dark),
           themeMode: theme.choice.mode,
           // 테마 전환은 즉시 바꾼다 (보간된 중간 색은 의미가 없다).
           themeAnimationDuration: Duration.zero,

@@ -80,6 +80,9 @@ void main() {
       expect(t.palette, PaletteChoice.mugunghwa);
       expect(told, 1);
       expect(ThemeController(SettingsStore(file)).palette, PaletteChoice.mugunghwa);
+      await t.setPalette(PaletteChoice.forest);
+      expect(jsonDecode(file.readAsStringSync())['palette'], 'forest');
+      expect(SettingsStore(file).loadPalette(), PaletteChoice.forest);
     });
   });
 

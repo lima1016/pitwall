@@ -208,7 +208,10 @@ class StatusGlyph extends StatelessWidget {
 
   /// 상태마다 모양이 다른 정지 아이콘 (2026-12-05 사용자 결정: 돌지 않고 모양으로 알아본다).
   /// 준비됨 ▶, 작업 중 번개, 승인 대기 방패, 입력 대기 말풍선, 응답 완료 체크, 종료됨 결승 깃발, 실패 ✕, 중지됨 ■.
+  /// 숲 테마는 준비됨 새싹, 응답 완료 잎사귀.
   static IconData? iconOf(Status s) => switch (s) {
+    Status.starting when Look.current.scenery => Icons.grass_rounded,
+    Status.idle when Look.current.scenery => Icons.eco_outlined,
     Status.starting => Icons.play_arrow_rounded,
     Status.working => Icons.bolt_rounded,
     Status.needsPermission => Icons.shield_outlined,
@@ -332,7 +335,7 @@ class EmptyStateBody extends StatelessWidget {
             textAlign: TextAlign.center,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: F.text(size: 15, weight: 590, color: p.fg),
+            style: F.title(size: 15, weight: 590, color: p.fg),
           ),
         ],
         if (caption != null) ...[
@@ -452,7 +455,7 @@ class HoverSurface extends StatefulWidget {
     this.hoverColor,
     this.borderColor,
     this.noBorder = false,
-    this.radius = R.md,
+    this.radius,
     this.padding = EdgeInsets.zero,
   });
   final Widget child;
@@ -461,7 +464,8 @@ class HoverSurface extends StatefulWidget {
   final Color? hoverColor;
   final Color? borderColor;
   final bool noBorder;
-  final double radius;
+  /// 모서리. 없으면 [R.md].
+  final double? radius;
   final EdgeInsets padding;
 
   @override
@@ -508,10 +512,10 @@ class _HoverSurfaceState extends State<HoverSurface> {
             decoration: BoxDecoration(
               // 호버색이 반투명이면 바탕 위에 겹쳐 칠한다 (라이트의 흰 카드 위 4% 검정).
               color: _hover && tappable ? Color.alphaBlend(hover, base) : base,
-              borderRadius: BorderRadius.circular(widget.radius),
+              borderRadius: BorderRadius.circular(widget.radius ?? R.md),
               border: widget.noBorder ? null : Border.all(color: widget.borderColor ?? p.line),
             ),
-            foregroundDecoration: focused ? focusRing(context, widget.radius) : null,
+            foregroundDecoration: focused ? focusRing(context, widget.radius ?? R.md) : null,
             child: widget.child,
           ),
         ),
@@ -554,7 +558,7 @@ class PwButton extends StatelessWidget {
           hoverColor: hover,
           borderColor: border,
           noBorder: border == null,
-          radius: R.sm,
+          radius: R.button,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
           child: Row(
             mainAxisSize: MainAxisSize.min,

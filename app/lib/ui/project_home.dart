@@ -31,7 +31,7 @@ class ProjectHomeHeader extends StatelessWidget {
             maxLines: 1,
             softWrap: false,
             overflow: TextOverflow.ellipsis,
-            style: F.text(size: 14, weight: 590, color: p.fg),
+            style: F.title(size: 14, weight: 590, color: p.fg),
           ),
         ),
       ],

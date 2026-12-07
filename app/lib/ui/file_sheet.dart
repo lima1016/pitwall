@@ -163,7 +163,7 @@ class _FileSheetState extends State<FileSheet> {
                   lastSegment(widget.path),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: F.text(size: 14, weight: 590, color: p.fg),
+                  style: F.title(size: 14, weight: 590, color: p.fg),
                 ),
                 const SizedBox(height: 2),
                 Tooltip(

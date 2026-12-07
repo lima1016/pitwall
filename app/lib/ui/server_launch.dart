@@ -134,7 +134,7 @@ class ExitDialog extends StatelessWidget {
         borderRadius: BorderRadius.circular(R.lg),
         side: BorderSide(color: p.line),
       ),
-      title: Text(L.exitTitle(count), style: F.text(size: 16, weight: 590, color: p.fg)),
+      title: Text(L.exitTitle(count), style: F.title(size: 16, weight: 590, color: p.fg)),
       content: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 440),
         child: Text(L.exitBody, style: F.text(size: 13, color: p.fg2, height: 1.5)),

@@ -3,6 +3,8 @@
 // 빈 곳(로고, 버튼 사이 여백)을 끌면 창이 움직이고 두 번 누르면 최대화/복원. 맨 위 4px는 위쪽 크기 조절.
 // 창 명령은 `WindowChrome`(런너 채널) 하나로만 보낸다. 실제 창 동작은 수동으로 확인한다.
 
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../i18n/strings.dart';
@@ -55,21 +57,43 @@ class WindowDragArea extends StatelessWidget {
   }
 }
 
-/// 임시 로고: 둥근 `fg` 사각 안 막대 3줄, 마지막 줄 `hot` (목업 `.brand .mark`).
+/// 로고. 모양은 테마 묶음([Look.mark])이 정한다.
+/// 기본: 둥근 `fg` 사각 안 막대 3줄, 마지막 줄 `hot` (목업 `.brand .mark`). 무궁화: 태극. 숲: 둥근 `accent` 안 전나무.
 class BrandMark extends StatelessWidget {
   const BrandMark({super.key, this.size = 20});
   final double size;
 
   @override
-  Widget build(BuildContext context) => CustomPaint(size: Size.square(size), painter: _MarkPainter(context.pal));
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return CustomPaint(
+      key: ValueKey('brand-mark-${p.look.mark.name}'),
+      size: Size.square(size),
+      painter: _MarkPainter(p),
+    );
+  }
 }
 
 class _MarkPainter extends CustomPainter {
   _MarkPainter(this.p);
   final Palette p;
 
+  /// 태극기 색 (빨강 C60C30, 파랑 003478).
+  static const _red = Color(0xFFC60C30), _blue = Color(0xFF003478);
+
   @override
   void paint(Canvas canvas, Size size) {
+    switch (p.look.mark) {
+      case BrandMarkStyle.bars:
+        _bars(canvas, size);
+      case BrandMarkStyle.taegeuk:
+        _taegeuk(canvas, size);
+      case BrandMarkStyle.tree:
+        _tree(canvas, size);
+    }
+  }
+
+  void _bars(Canvas canvas, Size size) {
     final k = size.width / 20;
     canvas.drawRRect(
       RRect.fromRectAndRadius(Offset.zero & size, Radius.circular(5 * k)),
@@ -82,6 +106,37 @@ class _MarkPainter extends CustomPainter {
     bar(4.5, 5, 11, p.panel);
     bar(4.5, 8.9, 7.5, p.panel);
     bar(4.5, 12.8, 4.5, p.hot);
+  }
+
+  /// 태극: 위 빨강·아래 파랑이 S자로 맞물린 원. 태극기처럼 기울인다(가로세로 3:2 대각선).
+  void _taegeuk(Canvas canvas, Size size) {
+    final r = size.width / 2;
+    canvas.save();
+    canvas.translate(r, r);
+    canvas.rotate(math.atan2(2, 3));
+    final whole = Rect.fromCircle(center: Offset.zero, radius: r);
+    canvas.drawCircle(Offset.zero, r, Paint()..color = _blue);
+    canvas.drawArc(whole, math.pi, math.pi, true, Paint()..color = _red);
+    canvas.drawCircle(Offset(-r / 2, 0), r / 2, Paint()..color = _red);
+    canvas.drawCircle(Offset(r / 2, 0), r / 2, Paint()..color = _blue);
+    canvas.restore();
+  }
+
+  /// 숲: `accent` 원 안에 바탕색 전나무 (목업 로고).
+  void _tree(Canvas canvas, Size size) {
+    final k = size.width / 24;
+    canvas.drawCircle(Offset(12 * k, 12 * k), 12 * k, Paint()..color = p.accent);
+    final tree = Path()
+      ..moveTo(12 * k, 5 * k)
+      ..lineTo(16.2 * k, 11.6 * k)
+      ..lineTo(13.9 * k, 11.6 * k)
+      ..lineTo(17.2 * k, 16.6 * k)
+      ..lineTo(6.8 * k, 16.6 * k)
+      ..lineTo(10.1 * k, 11.6 * k)
+      ..lineTo(7.8 * k, 11.6 * k)
+      ..close()
+      ..addRect(Rect.fromLTWH(11.1 * k, 16.4 * k, 1.8 * k, 2.4 * k));
+    canvas.drawPath(tree, Paint()..color = p.panel);
   }
 
   @override
