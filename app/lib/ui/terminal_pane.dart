@@ -130,6 +130,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   /// 새 터미널과 UTF-8 스트리밍 디코더. 조각 경계에서 잘린 멀티바이트 문자(한글)를 이어 붙인다.
   void _newTerminal() {
     _clearLink(rebuild: false); // 밑줄은 지난 터미널 버퍼의 칸을 가리킨다.
+    _hoverCell = null;
     // 서버 PTY는 Windows에서 ConPTY다. 줄 끝을 공백으로 채우고 다음 줄로 가므로 그 줄바꿈을 진짜 줄바꿈으로 본다.
     // reflow 끔: 크기가 바뀌면 ConPTY가 맨 위부터 다시 그리는데, 앞서 줄을 다시 접어 밀어낸 줄이 스크롤백에 겹친다.
     // 흐린 글자(추천 문구)는 테마에서 보이는 색으로 (terminal_faint.dart).
@@ -707,14 +708,25 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     return false;
   }
 
-  /// [global] 자리 글자의 경로와 그 칸. 경로가 아니거나 없으면 null.
-  (TerminalPath, ({int y, int x1, int x2}))? _linkAt(Offset global) {
+  /// 경로 종류를 잠깐 기억한다. 디스크는 비동기로 본다(네트워크 드라이브에서 UI가 멈추지 않게).
+  final _paths = TerminalPathCache();
+
+  /// 마지막으로 경로를 찾아 본 칸. 같은 칸 안에서 움직이면 다시 찾지 않는다.
+  ({int x, int y})? _hoverCell;
+
+  /// [global] 자리의 칸. 터미널 밖이면 null.
+  ({int x, int y})? _cellAt(Offset global) {
     final view = _viewKey.currentState;
     if (view == null) return null;
     final rt = view.renderTerminal;
     final local = rt.globalToLocal(global);
     if (!(Offset.zero & rt.size).contains(local)) return null;
-    final cell = rt.getCellOffset(local);
+    final c = rt.getCellOffset(local);
+    return (x: c.x, y: c.y);
+  }
+
+  /// [cell] 글자의 경로 후보(절대 경로, 디스크는 보지 않는다)와 그 칸. 경로가 아니면 null.
+  (String, ({int y, int x1, int x2}))? _candidateAt(({int x, int y}) cell) {
     final lines = _terminal.buffer.lines;
     if (cell.y < 0 || cell.y >= lines.length) return null;
     final line = lines[cell.y];
@@ -738,22 +750,45 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     if (cell.x >= line.length) return null;
     final found = pathCandidateAt(text.toString(), indexOfCell[cell.x]);
     if (found == null) return null;
-    final target = resolveTerminalPath(found.path, widget.workspace);
-    if (target == null) return null;
+    final path = terminalAbsolutePath(found.path, widget.workspace);
+    if (path == null) return null;
     final last = cellOfIndex[found.end - 1];
     final x2 = last + (line.getWidth(last) == 2 ? 2 : 1);
-    return (target, (y: cell.y, x1: cellOfIndex[found.start], x2: x2));
+    return (path, (y: cell.y, x1: cellOfIndex[found.start], x2: x2));
   }
 
-  void _refreshLink() {
+  /// [force]가 아니면 같은 칸에서는 다시 찾지 않는다. 모르는 경로는 디스크를 비동기로 보고 끝나면 다시 부른다.
+  void _refreshLink({bool force = false}) {
     if (!mounted) return;
     final at = _hoverAt;
-    final hit = at != null && _ctrl ? _linkAt(at) : null;
-    if (hit == null) {
+    final cell = at != null && _ctrl ? _cellAt(at) : null;
+    if (cell == null) {
+      _hoverCell = null;
       _clearLink();
       return;
     }
-    final cells = hit.$2;
+    if (!force && cell == _hoverCell) return;
+    _hoverCell = cell;
+    final found = _candidateAt(cell);
+    if (found == null) {
+      _clearLink();
+      return;
+    }
+    final (path, cells) = found;
+    final type = _paths.known(path);
+    if (type == null) {
+      unawaited(
+        _paths.lookup(path).then((_) {
+          if (mounted && _hoverCell == cell) _refreshLink(force: true);
+        }),
+      );
+      if (cells != _linkCells) _clearLink();
+      return;
+    }
+    if (terminalPathOf(path, type) == null) {
+      _clearLink();
+      return;
+    }
     if (cells == _linkCells) return;
     _underline?.dispose();
     _underline = _controller.underline(
@@ -779,8 +814,15 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     final down = _downAt;
     _downAt = null;
     if (down == null || !_ctrl || (e.position - down).distance > _clickSlop) return;
-    final hit = _linkAt(e.position);
-    if (hit != null) explorerLauncher(explorerArgs(hit.$1));
+    final cell = _cellAt(e.position);
+    final found = cell == null ? null : _candidateAt(cell);
+    if (found == null) return;
+    final path = found.$1;
+    unawaited(
+      _paths.lookup(path).then((type) {
+        if (terminalPathOf(path, type) case final target?) explorerLauncher(explorerArgs(target));
+      }),
+    );
   }
 
   @override
@@ -801,6 +843,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
         return MouseRegion(
           onExit: (_) {
             _hoverAt = null;
+            _hoverCell = null;
             _clearLink();
           },
           child: Listener(

@@ -16,17 +16,22 @@ import 'package:xterm2/xterm.dart';
 void main() {
   final launched = <List<String>>[];
   late void Function(List<String>) savedLauncher;
-  late FileSystemEntityType Function(String) savedType;
+  late Future<FileSystemEntityType> Function(String) savedType;
+  final looked = <String>[];
 
   setUp(() {
     launched.clear();
+    looked.clear();
     savedLauncher = explorerLauncher;
     savedType = terminalPathType;
     explorerLauncher = launched.add;
-    terminalPathType = (p) => switch (p) {
-      r'C:\work\app\src\main.dart' => FileSystemEntityType.file,
-      r'C:\work\app\build\libs' => FileSystemEntityType.directory,
-      _ => FileSystemEntityType.notFound,
+    terminalPathType = (p) async {
+      looked.add(p);
+      return switch (p) {
+        r'C:\work\app\src\main.dart' => FileSystemEntityType.file,
+        r'C:\work\app\build\libs' => FileSystemEntityType.directory,
+        _ => FileSystemEntityType.notFound,
+      };
     };
   });
 
@@ -109,5 +114,24 @@ void main() {
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await tester.pump();
     expect(underlines(tester), isEmpty);
+  });
+
+  testWidgets('Ctrl을 누른 채 움직여도 같은 경로는 디스크를 한 번만 본다', (tester) async {
+    await pump(tester, 'see src/main.dart:12 ok');
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: cell(tester, 6));
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    for (final col in [6, 7, 8, 1, 9, 10, 6]) {
+      await mouse.moveTo(cell(tester, col));
+      await tester.pump();
+    }
+    expect(underlines(tester), hasLength(1));
+    await tester.tapAt(cell(tester, 8));
+    await tester.pump();
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    expect(looked, [r'C:\work\app\src\main.dart', r'C:\work\app\see'], reason: '경로마다 한 번, 잠깐 기억해 둔다');
+    expect(launched, hasLength(1));
   });
 }
