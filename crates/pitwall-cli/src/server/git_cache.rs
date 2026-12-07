@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use pitwall_core::git::GitSummary;
+use pitwall_core::git::{CleanableReport, GitSummary};
 use tokio::sync::OnceCell;
 
 /// 요약을 다시 쓰는 시간.
@@ -31,7 +31,7 @@ pub(crate) enum Summary {
 }
 
 /// 정리 가능 목록 결과.
-pub(crate) type Cleanable = Result<Vec<PathBuf>, String>;
+pub(crate) type Cleanable = Result<CleanableReport, String>;
 
 /// 정리 가능 목록의 키: 프로젝트 경로와 그때 살아 있던 세션의 작업 폴더(정렬한 비교 키).
 pub(crate) type CleanableKey = (PathBuf, Vec<String>);
@@ -275,15 +275,22 @@ mod tests {
         };
         let none = (PathBuf::from("p"), Vec::new());
         let one = (PathBuf::from("p"), vec!["c:/p-x".to_owned()]);
-        let a = vec![PathBuf::from("p-x")];
+        let a = CleanableReport {
+            paths: vec![PathBuf::from("p-x")],
+            blocked: Vec::new(),
+        };
+        let empty = CleanableReport::default;
         assert_eq!(
             c.cleanable(none.clone(), t0, load(Ok(a.clone()))).await,
             Ok(a.clone())
         );
-        assert_eq!(c.cleanable(none.clone(), t0, load(Ok(vec![]))).await, Ok(a));
-        assert_eq!(c.cleanable(one, t0, load(Ok(vec![]))).await, Ok(vec![]));
+        assert_eq!(
+            c.cleanable(none.clone(), t0, load(Ok(empty()))).await,
+            Ok(a)
+        );
+        assert_eq!(c.cleanable(one, t0, load(Ok(empty()))).await, Ok(empty()));
         assert_eq!(calls.load(Ordering::SeqCst), 2);
         c.clear();
-        assert_eq!(c.cleanable(none, t0, load(Ok(vec![]))).await, Ok(vec![]));
+        assert_eq!(c.cleanable(none, t0, load(Ok(empty()))).await, Ok(empty()));
     }
 }

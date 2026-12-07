@@ -8,7 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/file_types.dart';
 import 'package:pitwall_app/api/hooks_types.dart';
 import 'package:pitwall_app/api/launch_types.dart';
-import 'package:pitwall_app/api/project_types.dart' show GitSummary, WorktreeRemoved;
+import 'package:pitwall_app/api/project_types.dart' show CleanableReport, GitSummary, WorktreeRemoved;
 import 'package:pitwall_app/api/restore_types.dart' show HistoryEntry;
 import 'package:pitwall_app/api/runtime.dart';
 import 'package:pitwall_app/api/types.dart';
@@ -132,10 +132,14 @@ class FakeController extends BoardController {
   /// 정리 가능 worktree 경로(M6.1 "정리 가능 표시"). 없으면 빈 목록.
   Future<List<String>> Function(String projectId)? onCleanable;
 
+  /// 정리 못 하는 이유까지 줄 때. 있으면 [onCleanable]보다 먼저 본다.
+  Future<CleanableReport> Function(String projectId)? onCleanableReport;
+
   @override
-  Future<List<String>> fetchCleanable(String projectId) {
+  Future<CleanableReport> fetchCleanable(String projectId) async {
+    if (onCleanableReport case final r?) return r(projectId);
     final f = onCleanable;
-    return f == null ? Future.value(const []) : f(projectId);
+    return CleanableReport(paths: f == null ? const [] : await f(projectId));
   }
 
   /// worktree 정리(M6.1): 요청을 기록하고, 있으면 이 함수의 결과(던지면 실패)를 준다.

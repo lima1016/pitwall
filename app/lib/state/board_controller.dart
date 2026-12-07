@@ -17,7 +17,7 @@ import '../api/file_types.dart';
 import '../api/hooks_types.dart';
 import '../api/jira_types.dart' show JiraWorkspaceApi;
 import '../api/launch_types.dart';
-import '../api/project_types.dart' show GitSummary, WorktreeRemoved;
+import '../api/project_types.dart' show CleanableReport, GitSummary, WorktreeRemoved;
 import '../api/pty.dart';
 import '../api/restore_types.dart';
 import '../api/runtime.dart';
@@ -577,8 +577,8 @@ class BoardController extends ChangeNotifier {
   MaintenanceBackend maintenanceBackend() => ControllerMaintenance(this);
 
   /// worktree 정리 (DESIGN.md M6.1). 패널 확인 창에서만 부른다. 연결이 없으면 [StateError].
-  /// 정리 가능 worktree 경로 (M6.1 "정리 가능 표시"). 테스트는 바꿔 끼운다.
-  Future<List<String>> fetchCleanable(String projectId) {
+  /// 정리 가능 worktree 경로와 정리 못 하는 이유 (M6.1 "정리 가능 표시"). 테스트는 바꿔 끼운다.
+  Future<CleanableReport> fetchCleanable(String projectId) {
     final api = _api;
     if (api == null) return Future.error(StateError('not connected'));
     return api.cleanableWorktrees(projectId);
@@ -619,7 +619,7 @@ class BoardController extends ChangeNotifier {
   Future<void> _checkCleanup(String projectId, Session s) async {
     final List<String> paths;
     try {
-      paths = await fetchCleanable(projectId);
+      paths = (await fetchCleanable(projectId)).paths;
     } on Object {
       return; // 판단할 수 없으면 묻지 않는다.
     }

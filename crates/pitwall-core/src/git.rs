@@ -777,17 +777,52 @@ const CLEANABLE_SCAN_ENTRIES: usize = 20_000;
 pub fn cleanable_worktrees(
     project: &Path,
     live: impl Fn(&Path) -> bool,
-) -> Result<Vec<PathBuf>, GitError> {
+) -> Result<CleanableReport, GitError> {
     in_panel(|| cleanable_in(project, live))
 }
 
-fn cleanable_in(project: &Path, live: impl Fn(&Path) -> bool) -> Result<Vec<PathBuf>, GitError> {
+/// worktree를 정리하지 못하는 첫 이유 (DESIGN.md 6장 `cleanable`). 순서대로 보고 앞에서 걸리면 멈춘다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Blocked {
+    /// 끝나지 않은 세션이 그 안에서 돈다.
+    Session,
+    /// 기준 브랜치 자체(`main`·`develop` 등).
+    Base,
+    /// 브랜치 없음(detached HEAD).
+    Detached,
+    /// 기준에 합쳐지지 않은 커밋이 있다.
+    NotMerged,
+    /// 폴더가 없거나 읽을 수 없다.
+    Missing,
+    /// 만든 뒤 커밋한 적이 없다([`never_committed`]).
+    NoCommits,
+    /// 커밋 안 된 변경(추적 안 된 파일 포함).
+    Changes,
+    /// 링크·정션이 있거나 다 훑지 못했다.
+    Link,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BlockedWorktree {
+    pub path: PathBuf,
+    pub reason: Blocked,
+}
+
+/// [`cleanable_worktrees`] 결과: 정리 가능 경로와, 나머지(메인 폴더·bare 제외)의 첫 이유.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct CleanableReport {
+    pub paths: Vec<PathBuf>,
+    pub blocked: Vec<BlockedWorktree>,
+}
+
+fn cleanable_in(project: &Path, live: impl Fn(&Path) -> bool) -> Result<CleanableReport, GitError> {
     let list = parse_worktrees(&git_readonly(
         project,
         &["worktree", "list", "--porcelain"],
     )?);
     let Some(main) = list.iter().find(|w| !w.bare).map(|w| w.path.clone()) else {
-        return Ok(Vec::new());
+        return Ok(CleanableReport::default());
     };
     let main_keys = [
         crate::paths::compare_key(&main),
@@ -795,21 +830,42 @@ fn cleanable_in(project: &Path, live: impl Fn(&Path) -> bool) -> Result<Vec<Path
     ];
     let targets = merge_targets(&main);
     let merged = merged_branches(&main, &targets);
-    Ok(list
+    let mut report = CleanableReport::default();
+    for w in list
         .into_iter()
         .filter(|w| !w.bare && !main_keys.contains(&crate::paths::compare_key(&w.path)))
-        .filter_map(|w| Some((w.branch?, w.path)))
-        .filter(|(branch, path)| {
-            !live(path)
-                && merged.contains(branch)
-                && !is_base_branch(branch, &targets)
-                && path.is_dir()
-                && !never_committed(&main, branch)
-                && has_changes(path, true) == Ok(false)
-                && !crate::paths::contains_link_within(path, CLEANABLE_SCAN_ENTRIES)
-        })
-        .map(|(_, path)| path)
-        .collect())
+    {
+        // 싼 검사부터: `status`와 링크 훑기는 합쳐진 것에만 한다.
+        let reason = if live(&w.path) {
+            Some(Blocked::Session)
+        } else {
+            match w.branch.as_deref() {
+                None => Some(Blocked::Detached),
+                Some(b) if is_base_branch(b, &targets) => Some(Blocked::Base),
+                Some(b) if !merged.contains(b) => Some(Blocked::NotMerged),
+                Some(_) if !w.path.is_dir() => Some(Blocked::Missing),
+                Some(b) if never_committed(&main, b) => Some(Blocked::NoCommits),
+                Some(_) => match has_changes(&w.path, true) {
+                    Err(_) => Some(Blocked::Missing),
+                    Ok(true) => Some(Blocked::Changes),
+                    Ok(false)
+                        if crate::paths::contains_link_within(&w.path, CLEANABLE_SCAN_ENTRIES) =>
+                    {
+                        Some(Blocked::Link)
+                    }
+                    Ok(false) => None,
+                },
+            }
+        };
+        match reason {
+            None => report.paths.push(w.path),
+            Some(reason) => report.blocked.push(BlockedWorktree {
+                path: w.path,
+                reason,
+            }),
+        }
+    }
+    Ok(report)
 }
 
 /// 만든 뒤 커밋한 적 없는 브랜치: reflog가 만든 기록 한 줄뿐. 다른 세션이 막 만들어 아직
@@ -1572,6 +1628,12 @@ pub(crate) mod tests {
         let dirty = dir.path().join("app-dirty");
         add_worktree(&repo, &dirty, "dirty").unwrap();
         std::fs::write(dirty.join("scratch.txt"), "s").unwrap();
+        // 커밋했고 합쳐졌지만 추적 안 된 파일 → 불가(이유: 변경).
+        let edited = dir.path().join("app-edited");
+        add_worktree(&repo, &edited, "edited").unwrap();
+        commit_file(&edited, "e.txt", "e");
+        run(&repo, &["merge", "-q", "--no-ff", "--no-edit", "edited"]);
+        std::fs::write(edited.join("scratch.txt"), "s").unwrap();
         // 끝나지 않은 세션 → 불가.
         let live = dir.path().join("app-live");
         add_worktree(&repo, &live, "live").unwrap();
@@ -1593,12 +1655,27 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(&gone).unwrap();
 
         let live_key = key(&live);
-        let got: Vec<String> = cleanable_worktrees(&repo, |p| key(p) == live_key)
-            .unwrap()
-            .iter()
-            .map(|p| key(p))
-            .collect();
+        let report = cleanable_worktrees(&repo, |p| key(p) == live_key).unwrap();
+        let got: Vec<String> = report.paths.iter().map(|p| key(p)).collect();
         assert_eq!(got, vec![key(&merged)]);
+        // 정리 못 하는 것마다 첫 이유 하나 (메인 폴더는 빠진다).
+        let mut why: Vec<(String, Blocked)> = report
+            .blocked
+            .iter()
+            .map(|b| (key(&b.path), b.reason))
+            .collect();
+        why.sort();
+        let mut want = vec![
+            (key(&empty), Blocked::NoCommits),
+            (key(&wip), Blocked::NotMerged),
+            (key(&dirty), Blocked::NoCommits),
+            (key(&edited), Blocked::Changes),
+            (key(&live), Blocked::Session),
+            (key(&detached), Blocked::Detached),
+            (key(&gone), Blocked::Missing),
+        ];
+        want.sort();
+        assert_eq!(why, want);
         assert!(
             remove_worktree(&repo, &empty, false)
                 .unwrap()
@@ -1625,11 +1702,17 @@ pub(crate) mod tests {
 
         let wt = dir.path().join("app-linked");
         add_worktree(&repo, &wt, "linked").unwrap();
+        // 커밋하고 합쳐 두어 링크가 첫 이유가 되게 한다.
+        commit_file(&wt, "l.txt", "l");
+        run(&repo, &["merge", "-q", "--no-ff", "--no-edit", "linked"]);
         std::fs::create_dir_all(wt.join("node_modules")).unwrap();
         crate::paths::make_link(&outside, &wt.join("node_modules").join("dep"));
         assert_eq!(has_changes(&wt, true), Ok(false), "git ignores the link");
 
-        assert!(cleanable_worktrees(&repo, |_| false).unwrap().is_empty());
+        let report = cleanable_worktrees(&repo, |_| false).unwrap();
+        assert!(report.paths.is_empty());
+        assert_eq!(report.blocked.len(), 1);
+        assert_eq!(report.blocked[0].reason, Blocked::Link);
         let Err(WorktreeOpError::Blocked(why)) = remove_worktree(&repo, &wt, false) else {
             panic!("a linked worktree must be blocked");
         };
@@ -1663,13 +1746,16 @@ pub(crate) mod tests {
         );
         assert!(!is_ancestor(&repo, "refs/heads/feat", "HEAD"));
 
-        let got: Vec<String> = cleanable_worktrees(&repo, |_| false)
-            .unwrap()
-            .iter()
-            .map(|p| key(p))
-            .collect();
+        let report = cleanable_worktrees(&repo, |_| false).unwrap();
+        let got: Vec<String> = report.paths.iter().map(|p| key(p)).collect();
         assert!(got.contains(&key(&feat)), "{got:?}");
         assert!(!got.contains(&key(&dev)), "{got:?}");
+        assert!(
+            report
+                .blocked
+                .iter()
+                .any(|b| key(&b.path) == key(&dev) && b.reason == Blocked::Base)
+        );
 
         let removed = remove_worktree(&repo, &feat, false).unwrap();
         assert!(removed.branch_deleted);

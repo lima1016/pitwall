@@ -171,11 +171,55 @@ class GitSummary {
 
 // ---- worktree 정리 ----
 
-/// `GET /api/projects/:id/worktrees/cleanable`의 `paths` (M6.1 "정리 가능 표시"). 이상한 값은 건너뛴다.
-List<String> parseCleanable(Object? json) => [
-  for (final p in _as<List>(_as<Map>(json)?['paths']) ?? const [])
-    if (p is String && p.isNotEmpty) p,
-];
+/// worktree를 정리하지 못하는 첫 이유 (DESIGN.md 6장 `cleanable`의 `blocked`).
+enum CleanBlock {
+  session('session'),
+  base('base'),
+  detached('detached'),
+  notMerged('not_merged'),
+  missing('missing'),
+  noCommits('no_commits'),
+  changes('changes'),
+  link('link');
+
+  const CleanBlock(this.wire);
+  final String wire;
+
+  static CleanBlock? parse(Object? v) {
+    for (final b in values) {
+      if (b.wire == v) return b;
+    }
+    return null;
+  }
+}
+
+/// `GET /api/projects/:id/worktrees/cleanable` (M6.1 "정리 가능 표시").
+class CleanableReport {
+  const CleanableReport({this.paths = const [], this.blocked = const []});
+
+  /// 지워도 잃을 게 없는 worktree 경로.
+  final List<String> paths;
+
+  /// 정리 못 하는 worktree와 첫 이유. 옛 서버는 비어 있다.
+  final List<(String, CleanBlock)> blocked;
+}
+
+/// [CleanableReport]. 이상한 값과 모르는 이유는 건너뛴다.
+CleanableReport parseCleanable(Object? json) {
+  final m = _as<Map>(json);
+  return CleanableReport(
+    paths: [
+      for (final p in _as<List>(m?['paths']) ?? const [])
+        if (p is String && p.isNotEmpty) p,
+    ],
+    blocked: [
+      for (final b in _as<List>(m?['blocked']) ?? const [])
+        if (_as<Map>(b) case final e?)
+          if ((_as<String>(e['path']), CleanBlock.parse(e['reason'])) case (final path?, final why?))
+            if (path.isNotEmpty) (path, why),
+    ],
+  );
+}
 
 /// `POST /api/projects/:id/worktrees/remove` 성공.
 class WorktreeRemoved {

@@ -4,6 +4,7 @@
 
 import '../api/accounts_types.dart';
 import '../api/maintenance.dart';
+import '../api/project_types.dart' show CleanBlock;
 import '../api/types.dart';
 import 'en.dart';
 import 'ko.dart';
@@ -198,6 +199,10 @@ abstract class Strings {
   /// 정리 가능 표시와 [모두 정리].
   String get rpCleanable;
   String get rpCleanableTip;
+  String get rpNothingToClean;
+
+  /// worktree 이름 툴팁 둘째 줄: 정리 못 하는 이유 (짧게).
+  String rpBlocked(CleanBlock why);
   String get rpCleanupAll;
 
   /// 메인 폴더 말고 worktree가 없을 때 (메인 폴더 카드는 두지 않는다, 2026-12-02).
