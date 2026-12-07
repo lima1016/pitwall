@@ -158,7 +158,10 @@ void main() {
       expect(y(card('C:/git/app-x')), lessThan(y(cleanable)));
       expect(y(cleanable), lessThan(y(card('C:/git/app-api'))));
       expect(find.descendant(of: active, matching: find.text('1')), findsOneWidget, reason: 'app-x 하나');
-      expect(find.descendant(of: cleanable, matching: find.byKey(const ValueKey('wt-cleanup-all'))), findsOneWidget);
+      // [모두 정리]는 목록 맨 위: worktree가 많아도 내려가지 않는다 (2026-12-07).
+      final all = find.byKey(const ValueKey('wt-cleanup-all'));
+      expect(find.descendant(of: cleanable, matching: all), findsNothing);
+      expect(y(all), lessThan(y(now)));
     });
 
     testWidgets('지금 세션이 메인 폴더면 메인 폴더 줄이 지금 칸, 다른 줄은 그대로', (tester) async {
