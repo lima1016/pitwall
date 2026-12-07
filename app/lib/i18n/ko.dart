@@ -1430,6 +1430,16 @@ class KoStrings extends Strings {
   @override
   final diagCopy = '복사';
   @override
+  final diagTrace = '터미널 출력';
+  @override
+  final diagTraceHint = '켜면 기록 중 보고 있는 터미널 출력을 파일로 남김';
+  @override
+  final diagTraceStart = '켜기';
+  @override
+  final diagTraceStop = '끄기';
+  @override
+  final diagOpenFolder = '폴더 열기';
+  @override
   final settingsGroupNotify = '알림 받을 상황';
   @override
   final updateCurrent = '현재 버전';

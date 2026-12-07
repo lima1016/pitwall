@@ -16,6 +16,7 @@ import 'package:xterm2/xterm.dart';
 
 import '../api/pty.dart';
 import '../diag/diag_recorder.dart';
+import '../diag/terminal_trace.dart';
 import '../theme/tokens.dart';
 import 'file_drop.dart';
 import 'terminal_faint.dart';
@@ -146,6 +147,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     terminal.onResize = (cols, rows, _, _) {
       if (_ownResize) return; // 다시 그리기용 크기 변경은 화면 크기가 아니다.
       _viewSize = (cols, rows);
+      _trace?.size(_tracePane, 'view', cols, rows);
       if (!_replaying) _sendSize(cols, rows);
       if (diag.active) {
         diag.terminalSize(cols, rows);
@@ -166,8 +168,33 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     ).startChunkedConversion(StringConversionSink.from(_TerminalSink(terminal)));
   }
 
+  /// 진단 기록의 터미널 출력 기록과 그 안에서 이 칸의 번호 (DESIGN.md 7장 10).
+  TerminalTrace? _tracing;
+  int _tracePane = 0;
+
+  /// 터미널 출력을 기록 중이고 이 칸이 포커스면 그 기록. 이 기록에서 처음이면 지금 화면부터 남긴다.
+  TerminalTrace? get _trace {
+    final t = diag.trace;
+    if (t == null || !_focus.hasFocus) return null;
+    if (!identical(t, _tracing)) {
+      _tracing = t;
+      final b = _terminal.buffer;
+      final top = b.lines.length - b.viewHeight;
+      _tracePane = t.begin(
+        cols: _terminal.viewWidth,
+        rows: _terminal.viewHeight,
+        cursorX: b.cursorX,
+        cursorY: b.cursorY,
+        sent: _reported,
+        screen: [for (var i = top < 0 ? 0 : top; i < b.lines.length; i++) b.lines[i].toString().trimRight()],
+      );
+    }
+    return t;
+  }
+
   @override
   void write(Uint8List data) {
+    _trace?.output(_tracePane, data);
     _decoder.add(data);
     // 분할 화면의 다른 칸 출력은 세지 않는다(입력한 칸의 echo·화면 지우기만).
     if (!diag.active || !_focus.hasFocus) return;
@@ -199,6 +226,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   void replaySize(int cols, int rows) {
     if (!mounted || cols <= 0 || rows <= 0) return;
     _replaying = true;
+    _trace?.size(_tracePane, 'replay', cols, rows);
     _resizeQuietly(cols, rows);
   }
 
@@ -210,6 +238,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     _replaying = false;
     final view = _viewSize;
     if (view == null || !mounted) return;
+    _trace?.size(_tracePane, 'replay-done', view.$1, view.$2);
     _resizeQuietly(view.$1, view.$2);
     _sendSize(view.$1, view.$2);
   }
@@ -219,6 +248,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   void reset() {
     if (!mounted) return;
     diag.terminalReset();
+    _trace?.mark(_tracePane, 'reset');
     setState(_newTerminal);
     // 새 터미널도 지금 크기를 서버에 알린다 (첫 레이아웃 뒤).
     WidgetsBinding.instance.addPostFrameCallback((_) => _reportSize());
@@ -259,7 +289,10 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     _sizeTimer = null;
     _pendingSize = null;
     if (_reported == (cols, rows)) return;
-    if (widget.hub.resize(widget.tag, cols, rows)) _reported = (cols, rows);
+    if (widget.hub.resize(widget.tag, cols, rows)) {
+      _reported = (cols, rows);
+      _trace?.size(_tracePane, 'sent', cols, rows);
+    }
   }
 
   void _reportSize() {
@@ -368,6 +401,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
 
   /// 조합 글자를 xterm 렌더러에 넘긴다. TerminalView가 다시 빌드되면 지워지므로 빌드 뒤에도 다시 넣는다.
   void _setComposing(String? text) {
+    if ((text == null) != (_composing == null)) _trace?.mark(_tracePane, text == null ? 'composing-end' : 'composing');
     _composing = text;
     _applyComposing();
     if (text == null) {
@@ -434,6 +468,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   /// 글자는 텍스트 입력 한 통로로만 받는다: 텍스트 입력이 붙어 있으면 글자 키는 처리하지 않은 것으로
   /// 돌려 엔진이 텍스트 입력으로 넘기게 한다(TextField와 같은 경로). 둘 다 보내면 두 번 쳐진다.
   KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyUpEvent) _traceKey(event);
     if (_composing != null) {
       if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.backspace) diag.backspace(toPty: false);
       return KeyEventResult.skipRemainingHandlers;
@@ -462,6 +497,37 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     }
     return KeyEventResult.handled;
   }
+
+  /// 터미널 출력 기록에 키 이름만 남긴다. 글자 키는 남기지 않는다(확정 글자 수는 텍스트 입력에서 센다).
+  void _traceKey(KeyEvent event) {
+    final t = _trace;
+    if (t == null) return;
+    final kb = HardwareKeyboard.instance;
+    final k = event.logicalKey;
+    final name = _tracedKeys[k];
+    if (name != null) {
+      t.key(_tracePane, '${kb.isControlPressed ? 'ctrl+' : ''}${kb.isShiftPressed ? 'shift+' : ''}$name');
+    } else if (kb.isControlPressed && !kb.isAltPressed && k.keyLabel.length == 1) {
+      t.key(_tracePane, 'ctrl+${k.keyLabel.toLowerCase()}'); // Ctrl+U 같은 명령 키
+    }
+  }
+
+  static final _tracedKeys = {
+    LogicalKeyboardKey.backspace: 'backspace',
+    LogicalKeyboardKey.delete: 'delete',
+    LogicalKeyboardKey.enter: 'enter',
+    LogicalKeyboardKey.numpadEnter: 'enter',
+    LogicalKeyboardKey.escape: 'escape',
+    LogicalKeyboardKey.tab: 'tab',
+    LogicalKeyboardKey.arrowLeft: 'left',
+    LogicalKeyboardKey.arrowRight: 'right',
+    LogicalKeyboardKey.arrowUp: 'up',
+    LogicalKeyboardKey.arrowDown: 'down',
+    LogicalKeyboardKey.home: 'home',
+    LogicalKeyboardKey.end: 'end',
+    LogicalKeyboardKey.lang1: 'hangul',
+    LogicalKeyboardKey.hangulMode: 'hangul',
+  };
 
   /// Shift만 누른 Insert. 없으면 xterm이 Insert 키 코드(`ESC [2;2~`)를 PTY로 보내 아무 일도 없었다.
   static bool _isShiftInsert(KeyEvent event, HardwareKeyboard kb) =>
@@ -563,7 +629,11 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     final rewritten = fresh.isEmpty ? 0 : _sent.substring(same).runes.length;
     _sent = committed;
     if (rewritten > 0 && !widget.readOnly) widget.hub.input(widget.tag, '\x7f' * rewritten);
-    if (fresh.isNotEmpty) _terminal.textInput(fresh);
+    if (rewritten > 0) _trace?.key(_tracePane, 'ime-rewrite×$rewritten');
+    if (fresh.isNotEmpty) {
+      _trace?.text(_tracePane, fresh.runes.length);
+      _terminal.textInput(fresh);
+    }
 
     if (isComposing) {
       _setComposing(composing.textInside(text));

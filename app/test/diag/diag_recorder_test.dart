@@ -29,6 +29,31 @@ void main() {
 
   void later(int ms) => now = now.add(Duration(milliseconds: ms));
 
+  group('터미널 출력 기록', () {
+    test('끈 채로 시작하면 만들지 않는다', () {
+      r.start(_env);
+      expect(r.trace, isNull);
+      expect(r.stop()!.trace, isNull);
+    });
+
+    test('켜고 시작하면 환경을 첫 줄로 만들고, 끝내면 요약에 넘기고 놓는다', () {
+      r.traceTerminal = true;
+      r.start(_env);
+      final t = r.trace!;
+      expect(t.toJsonl(), startsWith('{"k":"env","app":"0.5.0","os":"windows","locale":"ko_KR","dpr":1.5}'));
+      final s = r.stop()!;
+      expect(s.trace, same(t));
+      expect(r.trace, isNull);
+    });
+
+    test('요약 글에 저장한 곳을 한 줄 붙인다', () {
+      r.traceTerminal = true;
+      r.start(_env);
+      final s = r.stop()!..traceNote = 'terminal trace: C:/x/terminal.jsonl (1KB)';
+      expect(s.toText().split('\n').last,'terminal trace: C:/x/terminal.jsonl (1KB)');
+    });
+  });
+
   test('기록 중이 아니면 훅이 아무것도 세지 않는다', () {
     r.imeCommit('가');
     r.backspace(toPty: true);

@@ -1463,6 +1463,16 @@ class EnStrings extends Strings {
   @override
   final diagCopy = 'Copy';
   @override
+  final diagTrace = 'Terminal output';
+  @override
+  final diagTraceHint = 'When on, saves the focused terminal output to a file while recording';
+  @override
+  final diagTraceStart = 'Turn on';
+  @override
+  final diagTraceStop = 'Turn off';
+  @override
+  final diagOpenFolder = 'Open folder';
+  @override
   final settingsGroupNotify = 'Notify me when';
   @override
   final updateCurrent = 'Current version';

@@ -336,6 +336,12 @@ class _SettingsDialogState extends State<SettingsDialog> {
         control: const DiagSettingsControl(),
       ),
       _SettingRow(
+        icon: Icons.terminal,
+        title: L.diagTrace,
+        hint: L.diagTraceHint,
+        control: const TraceSwitch(),
+      ),
+      _SettingRow(
         icon: Icons.animation,
         title: L.diagBeat,
         hint: L.diagBeatHint,

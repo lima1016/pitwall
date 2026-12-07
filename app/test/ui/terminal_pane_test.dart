@@ -470,6 +470,54 @@ void main() {
       expect(sent, ['\r', '\x1b[A', '\x03']);
     });
 
+    group('터미널 출력 기록 (DESIGN.md 7장 10)', () {
+      const env = DiagEnv(appVersion: 't', os: 't', locale: 't', dpr: 1);
+      setUp(() {
+        diag.traceTerminal = true;
+        diag.start(env);
+      });
+      tearDown(() {
+        diag.stop();
+        diag.traceTerminal = false;
+      });
+
+      List<Map<String, dynamic>> traced() => [
+        for (final l in const LineSplitter().convert(diag.stop()!.trace!.toJsonl()))
+          jsonDecode(l) as Map<String, dynamic>,
+      ];
+
+      testWidgets('포커스된 칸은 화면부터 남기고, 출력·보낸 크기·키 이름·확정 글자 수를 남긴다', (tester) async {
+        final hub = await pumpLive(tester);
+        hub.handleOutput('t1', base64Encode(utf8.encode('a\x08\x1b[K')));
+        await tester.pump();
+        await engine(tester, 'apple');
+        await tester.sendKeyEvent(LogicalKeyboardKey.backspace, platform: 'windows');
+        await tester.pump();
+
+        final l = traced();
+        final kinds = [for (final e in l) e['k']];
+        expect(kinds.first, 'env');
+        expect(kinds.indexOf('begin'), lessThan(kinds.indexOf('out')));
+        final begin = l.firstWhere((e) => e['k'] == 'begin');
+        expect(begin['sent'], [begin['cols'], begin['rows']]);
+        final out = l.firstWhere((e) => e['k'] == 'out');
+        expect(utf8.decode(base64Decode(out['d'] as String)), 'a\x08\x1b[K');
+        expect(l.where((e) => e['k'] == 'text').single['n'], 5);
+        expect(l.where((e) => e['k'] == 'key').single['name'], 'backspace');
+        // 친 글자 내용은 남기지 않는다.
+        expect(l.any((e) => jsonEncode(e).contains('apple')), isFalse);
+      });
+
+      testWidgets('포커스 없는 칸(분할 화면의 다른 칸)의 출력은 남기지 않는다', (tester) async {
+        final hub = await pumpLive(tester);
+        FocusManager.instance.primaryFocus?.unfocus();
+        await tester.pump();
+        hub.handleOutput('t1', base64Encode(utf8.encode('x')));
+        await tester.pump();
+        expect(traced().any((e) => e['k'] == 'out'), isFalse);
+      });
+    });
+
     group('진단 기록 훅', () {
       const env = DiagEnv(appVersion: 't', os: 't', locale: 't', dpr: 1);
       setUp(() => diag.start(env));
