@@ -207,34 +207,7 @@ void main() {
       }
     });
 
-    testWidgets('대기가 있으면 대기 수 배지, 없으면 배지 없음', (tester) async {
-      await pumpSidebar(
-        tester,
-        sessions: [
-          session('w1', status: Status.needsPermission),
-          session('w2', status: Status.needsInput),
-          session('x1', project: 'p2', status: Status.working),
-        ],
-      );
-      expect(find.descendant(of: find.byKey(const ValueKey('waiting-p1')), matching: find.text('2')), findsOneWidget);
-      expect(find.byKey(const ValueKey('dot-p1-needsInput')), findsNothing);
-      expect(find.byKey(const ValueKey('waiting-p2')), findsNothing);
-      expect(find.byKey(const ValueKey('dot-p2-working')), findsOneWidget);
-    });
 
-    testWidgets('대기 배지는 종류별 개수를 접근성 라벨로 읽힌다', (tester) async {
-      await pumpSidebar(
-        tester,
-        sessions: [
-          session('w1', status: Status.needsPermission),
-          session('w2', status: Status.needsInput),
-          session('w3', status: Status.needsInput),
-        ],
-      );
-      final label = tester.widget<Semantics>(find.byKey(const ValueKey('waiting-p1'))).properties.label!;
-      expect(label, contains('${ko.status(Status.needsPermission)}: 1'));
-      expect(label, contains('${ko.status(Status.needsInput)}: 2'));
-    });
 
     testWidgets('첫 프로젝트를 뺀 프로젝트 위에 구분선', (tester) async {
       await pumpSidebar(tester);
@@ -420,8 +393,8 @@ void main() {
       expect(add.dy, lessThan(all.dy));
     });
 
-    // M6.0: 점 옆 숫자는 없애고 개수는 접근성 라벨·툴팁에만 둔다.
-    testWidgets('프로젝트 줄: 상태 종류별 점(개수는 라벨에), 끝난 세션은 완료/실패, 툴팁은 전체 개수. 전체·미분류 줄에는 점 없음', (tester) async {
+    // 2026-12-07: 프로젝트 줄의 상태 점·대기 배지를 없앴다. 개수는 툴팁에만.
+    testWidgets('프로젝트 줄에는 상태 점·대기 배지가 없고 툴팁에 종류별 개수. 미분류 줄은 그대로', (tester) async {
       final list = [
         session('a1', status: Status.working),
         session('a2', status: Status.working),
@@ -432,21 +405,8 @@ void main() {
         session('u1', project: null, status: Status.idle),
       ];
       await pumpSidebar(tester, sessions: list);
-      expect(find.byKey(const ValueKey('dot-p1-working')), findsOneWidget);
-      // 2026-12-02 B안: 대기는 점 대신 대기 수 배지.
-      expect(find.byKey(const ValueKey('dot-p1-needsPermission')), findsNothing);
-      expect(find.descendant(of: find.byKey(const ValueKey('waiting-p1')), matching: find.text('1')), findsOneWidget);
-      expect(find.byKey(const ValueKey('dot-p1-done')), findsOneWidget);
-      expect(find.byKey(const ValueKey('dot-p1-failed')), findsOneWidget);
-      expect(find.byKey(const ValueKey('dot-p1-idle')), findsNothing);
-      String label(String key) => tester.widget<Semantics>(find.byKey(ValueKey(key))).properties.label!;
-      expect(label('dot-p1-working'), '${ko.status(Status.working)}: 2');
-      expect(label('dot-p1-done'), '${ko.projectsDone}: 2');
-      expect(find.descendant(of: find.byKey(const ValueKey('dot-p1-working')), matching: find.text('2')), findsNothing);
-      expect(find.byKey(const ValueKey('dot-p2-working')), findsNothing);
-      expect(find.byWidgetPredicate((w) => w is KeyedSubtree && '${w.key}'.contains('dot-all')), findsNothing);
+      expect(find.byWidgetPredicate((w) => '${w.key}'.contains("'dot-") || '${w.key}'.contains("'waiting-")), findsNothing);
       expect(find.byKey(const ValueKey('project-unclassified')), findsOneWidget);
-
       final title = dotsTitle(projectDots(list.where((s) => s.projectId == 'p1')))!;
       expect(find.byTooltip(title), findsOneWidget);
       expect(title, contains(ko.projectsDone));
