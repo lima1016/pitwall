@@ -1325,8 +1325,8 @@ class _Dots extends StatelessWidget {
   }
 }
 
-/// 사이드바 아래 한 줄. 연결돼 있으면 Claude 플랜 사용량(`5시간 42% · 주간 18%`, 받은 창만, 없으면 빈 줄),
-/// 연결 중·끊김·서버 없음이면 점 + 문구(색만으로 구분하지 않게). 사용량에 마우스를 올리면 초기화 시각.
+/// 사이드바 아래 한 줄. 연결돼 있으면 [open](없으면 빈 줄),
+/// 연결 중·끊김·서버 없음이면 점 + 문구(색만으로 구분하지 않게).
 /// 연결됐는데 hook이 없거나 낡았으면([hooks]) 같은 줄 오른쪽 끝에 작은 아이콘(누르면 [onConnectHooks],
 /// 보드 연결 카드와 같은 미리 보기 흐름).
 class ConnectionIndicator extends StatelessWidget {
