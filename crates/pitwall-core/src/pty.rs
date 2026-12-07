@@ -26,6 +26,15 @@ pub const SESSION_HOOKS_ENV: &str = "PITWALL_SESSION_HOOKS";
 pub const RESYNC_BEHIND: usize = 256 * 1024;
 /// 끝난 PTY(마지막 화면)를 몇 개까지 남길지 (DESIGN.md M6.7). 오래된 것부터 지운다.
 pub const KEEP_EXITED: usize = 16;
+/// 터미널 크기 상한 (DESIGN.md 4.5). 8K 화면(7680×4320)을 8×9 px 글자로 채워도 960×480이다.
+/// 넘는 크기는 앱 버그다. 그대로 받으면 화면 칸(cols × rows)을 잡다가 할당 실패로 서버가 죽는다.
+pub const MAX_COLS: u16 = 1000;
+pub const MAX_ROWS: u16 = 500;
+
+/// 크기를 1..=상한으로 맞춘다.
+fn capped(cols: u16, rows: u16) -> (u16, u16) {
+    (cols.clamp(1, MAX_COLS), rows.clamp(1, MAX_ROWS))
+}
 /// 실시간 출력 채널 크기 (조각 수). 이보다 밀린 구독자는 중간 출력을 놓친다.
 const LIVE_CAPACITY: usize = 1024;
 const READ_CHUNK: usize = 8 * 1024;
@@ -283,10 +292,11 @@ impl PtyManager {
     /// 그 밖의 환경은 서버 것을 물려준다.
     pub fn spawn(&self, tag: Uuid, spec: SpawnSpec, on_exit: ExitCallback) -> Result<(), PtyError> {
         let spawn_err = |e: &dyn std::fmt::Display| PtyError::Spawn(e.to_string());
+        let (cols, rows) = capped(spec.cols, spec.rows);
         let pair = native_pty_system()
             .openpty(PtySize {
-                rows: spec.rows,
-                cols: spec.cols,
+                rows,
+                cols,
                 pixel_width: 0,
                 pixel_height: 0,
             })
@@ -310,7 +320,7 @@ impl PtyManager {
             }
         };
         let (tx, _) = broadcast::channel(LIVE_CAPACITY);
-        let screen = Screen::Live(Box::new(TermScreen::new(spec.cols, spec.rows)));
+        let screen = Screen::Live(Box::new(TermScreen::new(cols, rows)));
         let pty = Arc::new(Pty {
             output: Mutex::new(Output {
                 screen,
@@ -412,8 +422,9 @@ impl PtyManager {
     }
 
     /// 터미널 크기를 바꾼다. 쓰기와 잠금을 나눠 막힌 입력을 기다리지 않는다.
-    /// 서버가 그려 둔 화면도 같은 크기로 바꾼다.
+    /// 서버가 그려 둔 화면도 같은 크기로 바꾼다. 크기는 [`MAX_COLS`]×[`MAX_ROWS`]까지만.
     pub fn resize(&self, tag: Uuid, cols: u16, rows: u16) -> Result<(), PtyError> {
+        let (cols, rows) = capped(cols, rows);
         let pty = self.get(tag)?;
         {
             let master = lock(&pty.master);
@@ -1100,6 +1111,79 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(200));
         }
+    }
+
+    /// resize에 받은 크기를 남기는 master.
+    struct SizeMaster(Arc<Mutex<Vec<(u16, u16)>>>);
+
+    impl MasterPty for SizeMaster {
+        fn resize(&self, size: PtySize) -> anyhow::Result<()> {
+            lock(&self.0).push((size.cols, size.rows));
+            Ok(())
+        }
+        fn get_size(&self) -> anyhow::Result<PtySize> {
+            Ok(PtySize::default())
+        }
+        fn try_clone_reader(&self) -> anyhow::Result<Box<dyn Read + Send>> {
+            anyhow::bail!("fake")
+        }
+        fn take_writer(&self) -> anyhow::Result<Box<dyn Write + Send>> {
+            anyhow::bail!("fake")
+        }
+        #[cfg(unix)]
+        fn process_group_leader(&self) -> Option<i32> {
+            None
+        }
+        #[cfg(unix)]
+        fn as_raw_fd(&self) -> Option<i32> {
+            None
+        }
+        #[cfg(unix)]
+        fn tty_name(&self) -> Option<PathBuf> {
+            None
+        }
+    }
+
+    /// 앱 버그로 터무니없는 크기가 와도 콘솔과 서버 화면은 상한까지만 키운다.
+    /// 그대로 두면 화면 칸(cols × rows)을 잡다가 메모리 할당 실패로 서버가 통째로 죽는다.
+    #[test]
+    fn resize_is_capped() {
+        let m = PtyManager::default();
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let (tag, pty) = fake_pty(&m, Box::new(SizeMaster(got.clone())));
+        m.resize(tag, u16::MAX, u16::MAX).unwrap();
+        m.resize(tag, 120, 40).unwrap();
+        m.resize(tag, MAX_COLS + 1, 7).unwrap();
+        assert_eq!(
+            *lock(&got),
+            [(MAX_COLS, MAX_ROWS), (120, 40), (MAX_COLS, 7)]
+        );
+        let Screen::Live(screen) = &lock(&pty.output).screen else {
+            panic!("살아 있는 화면");
+        };
+        assert_eq!(screen.size(), (MAX_COLS, 7));
+    }
+
+    /// 띄울 때 크기도 같은 상한을 따른다.
+    #[test]
+    fn spawn_size_is_capped() {
+        let dir = tempfile::tempdir().unwrap();
+        let m = PtyManager::default();
+        let mut s = spec(interactive_shell(), vec![], dir.path());
+        s.cols = u16::MAX;
+        s.rows = u16::MAX;
+        let (tag, exited) = spawn(&m, s);
+        let att = m.attach(tag).unwrap();
+        assert_eq!(
+            att.sizes.first(),
+            Some(&SizeMark {
+                offset: 0,
+                cols: MAX_COLS,
+                rows: MAX_ROWS
+            })
+        );
+        m.kill(tag).unwrap();
+        let _ = exited.recv_timeout(WAIT);
     }
 
     /// 버릴 때 `release`가 닫힐 때까지 막히는 master (Windows 24H2 전 ClosePseudoConsole처럼).
