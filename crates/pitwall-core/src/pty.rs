@@ -567,6 +567,78 @@ pub fn find_program(name: &str) -> Option<PathBuf> {
     find_in(name, &path, &exts)
 }
 
+/// npm 한 줄 심(`claude.cmd`)이면 그 안의 exe, 아니면 `program` 그대로 (DESIGN.md 4.5).
+/// `.cmd`는 cmd.exe가 인자를 다시 읽으므로 첫 지시에 특수 문자를 못 쓴다. exe를 바로 띄우면 그대로 넘어간다.
+/// 아는 줄만 있는 심일 때만 바꾼다. 모르는 모양이면 지금처럼 `.cmd`로 띄운다.
+pub fn unwrap_npm_shim(program: PathBuf) -> PathBuf {
+    let is_cmd = program
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("cmd"));
+    if !cfg!(windows) || !is_cmd {
+        return program;
+    }
+    npm_shim_exe(&program).unwrap_or(program)
+}
+
+/// npm 심은 수백 바이트다. 이보다 크면 심이 아니다.
+const SHIM_MAX_BYTES: u64 = 4096;
+
+fn npm_shim_exe(shim: &Path) -> Option<PathBuf> {
+    if std::fs::metadata(shim).ok()?.len() > SHIM_MAX_BYTES {
+        return None;
+    }
+    let rel = npm_shim_target(&std::fs::read_to_string(shim).ok()?)?;
+    let exe = shim.parent()?.join(rel);
+    exe.is_file().then_some(exe)
+}
+
+/// 아는 줄과 실행 줄(`"%dp0%\<상대 경로>.exe" %*`) 하나로만 된 심이면 그 상대 경로.
+fn npm_shim_target(text: &str) -> Option<PathBuf> {
+    const KNOWN: [&str; 8] = [
+        "@echo off",
+        "goto start",
+        ":find_dp0",
+        "set dp0=%~dp0",
+        "exit /b",
+        ":start",
+        "setlocal",
+        "call :find_dp0",
+    ];
+    let mut target = None;
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        if KNOWN.iter().any(|k| line.eq_ignore_ascii_case(k)) {
+            continue;
+        }
+        let rel = shim_exec_target(line)?;
+        if target.replace(rel).is_some() {
+            return None;
+        }
+    }
+    target
+}
+
+/// 심 폴더 안쪽의 `.exe`만 받는다: `..`·드라이브·cmd 특수 문자가 든 경로는 버린다.
+fn shim_exec_target(line: &str) -> Option<PathBuf> {
+    let rest = line.strip_prefix("\"%dp0%\\")?;
+    let (rel, tail) = rest.split_once('"')?;
+    if tail.trim() != "%*" {
+        return None;
+    }
+    let bad = |c: char| c.is_control() || "\"%!^&|<>():*?/".contains(c);
+    if !rel.to_ascii_lowercase().ends_with(".exe") || rel.chars().any(bad) {
+        return None;
+    }
+    let mut path = PathBuf::new();
+    for part in rel.split('\\') {
+        if part.is_empty() || part == "." || part == ".." {
+            return None;
+        }
+        path.push(part);
+    }
+    Some(path)
+}
+
 fn find_in(name: &str, path: &OsStr, exts: &[String]) -> Option<PathBuf> {
     if Path::new(name).components().count() > 1 {
         return Path::new(name).is_file().then(|| PathBuf::from(name));
@@ -1254,5 +1326,81 @@ mod tests {
         assert_eq!(find_in("nope", &path, &exts), None);
         let full = bin.join("tool.cmd");
         assert_eq!(find_in(full.to_str().unwrap(), &path, &[]), Some(full));
+    }
+
+    /// npm이 `claude.cmd`로 쓰는 그대로 (2026-12-07, @anthropic-ai/claude-code 2.1.337).
+    const NPM_SHIM: &str = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe\"   %*\r\n";
+
+    fn npm_exe_rel() -> PathBuf {
+        [
+            "node_modules",
+            "@anthropic-ai",
+            "claude-code",
+            "bin",
+            "claude.exe",
+        ]
+        .iter()
+        .collect()
+    }
+
+    #[test]
+    fn npm_shim_target_reads_the_exe_line() {
+        assert_eq!(npm_shim_target(NPM_SHIM), Some(npm_exe_rel()));
+        // 줄바꿈 LF만, 대소문자 달라도 같다.
+        let lf = NPM_SHIM.replace("\r\n", "\n").to_lowercase();
+        assert_eq!(npm_shim_target(&lf), Some(npm_exe_rel()));
+    }
+
+    /// 모르는 모양은 모두 None: 지금처럼 `.cmd`로 띄운다.
+    #[test]
+    fn npm_shim_target_rejects_anything_unknown() {
+        let exec = "\"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe\"   %*";
+        let swap = |line: &str| NPM_SHIM.replace(exec, line);
+        let cases = [
+            // node로 js를 띄우는 옛 심
+            swap("\"%_prog%\"  \"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\cli.js\" %*"),
+            // 폴더 밖, 절대 경로, exe 아님, 인자 더 붙음, 인자 없음, 따옴표 없음
+            swap("\"%dp0%\\..\\evil\\claude.exe\" %*"),
+            swap("\"%dp0%\\C:\\evil\\claude.exe\" %*"),
+            swap("\"%dp0%\\node_modules\\x\\claude.cmd\" %*"),
+            swap("\"%dp0%\\bin\\claude.exe\" --flag %*"),
+            swap("\"%dp0%\\bin\\claude.exe\""),
+            swap("%dp0%\\bin\\claude.exe %*"),
+            // 경로에 cmd 특수 문자, 빈 조각, 슬래시
+            swap("\"%dp0%\\b&in\\claude.exe\" %*"),
+            swap("\"%dp0%\\%X%\\claude.exe\" %*"),
+            swap("\"%dp0%\\bin\\\\claude.exe\" %*"),
+            swap("\"%dp0%\\bin/claude.exe\" %*"),
+            // 실행 줄이 둘, 모르는 줄이 하나 더, 실행 줄 없음
+            format!("{NPM_SHIM}{exec}\r\n"),
+            format!("SET NODE_PATH=x\r\n{NPM_SHIM}"),
+            swap(""),
+            String::new(),
+        ];
+        for text in cases {
+            assert_eq!(npm_shim_target(&text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn unwrap_npm_shim_uses_the_exe_only_when_it_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        let shim = dir.path().join("claude.cmd");
+        std::fs::write(&shim, NPM_SHIM).unwrap();
+        let exe = dir.path().join(npm_exe_rel());
+        // exe가 없으면 심 그대로.
+        assert_eq!(unwrap_npm_shim(shim.clone()), shim);
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, "").unwrap();
+        let want = if cfg!(windows) { exe } else { shim.clone() };
+        assert_eq!(unwrap_npm_shim(shim.clone()), want);
+        // .cmd가 아니거나 너무 크면 손대지 않는다.
+        let other = dir.path().join("claude.bat");
+        std::fs::write(&other, NPM_SHIM).unwrap();
+        assert_eq!(unwrap_npm_shim(other.clone()), other);
+        let big = dir.path().join("big.cmd");
+        let padded = format!("{NPM_SHIM}{}", "\r\n".repeat(SHIM_MAX_BYTES as usize));
+        std::fs::write(&big, padded).unwrap();
+        assert_eq!(unwrap_npm_shim(big.clone()), big);
     }
 }
