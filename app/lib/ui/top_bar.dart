@@ -144,7 +144,7 @@ class SidebarRail extends StatelessWidget {
       key: const ValueKey('sidebar-rail'),
       width: width,
       decoration: BoxDecoration(
-        color: p.railFill,
+        color: p.panelFill,
         border: Border(right: BorderSide(color: p.line)),
       ),
       child: WindowDragArea(

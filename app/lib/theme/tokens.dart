@@ -79,8 +79,8 @@ class Palette extends ThemeExtension<Palette> {
   /// 펼친 사이드바 바탕. 바탕 층(무궁화 그림, 숲 풍경)이 있으면 그 층이 칠하므로 칠하지 않는다.
   Color? get sidebarFill => art != null || look.scenery ? null : panel;
 
-  /// 접힌 띠 바탕. 무궁화 그림은 접힌 띠에 그리지 않으므로 숲만 비운다.
-  Color? get railFill => look.scenery ? null : panel;
+  /// 접힌 띠·오른쪽 패널 바탕. 무궁화 그림은 여기에 그리지 않으므로 숲만 비운다.
+  Color? get panelFill => look.scenery ? null : panel;
 
   /// 가운데 화면(Jira 화면 등) 바탕. 숲은 풍경이 보이게 비운다.
   Color? get mainFill => look.scenery ? null : bg;

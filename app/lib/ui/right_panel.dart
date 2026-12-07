@@ -86,7 +86,7 @@ class RightPanelRail extends StatelessWidget {
         child: HoverSurface(
           key: const ValueKey('right-panel-rail'),
           onTap: onExpand,
-          color: p.panel,
+          color: p.panelFill ?? const Color(0x00000000),
           noBorder: true,
           radius: 0,
           child: Container(
@@ -545,7 +545,7 @@ class _RightPanelState extends State<RightPanel> {
       key: const ValueKey('right-panel'),
       width: rightPanelWidth,
       decoration: BoxDecoration(
-        color: p.panel,
+        color: p.panelFill,
         border: Border(left: BorderSide(color: p.line)),
       ),
       child: Column(

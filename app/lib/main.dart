@@ -18,6 +18,7 @@ import 'settings/error_log.dart';
 import 'state/board_controller.dart';
 import 'state/notices.dart';
 import 'state/sidebar_tree.dart';
+import 'theme/day_phase.dart';
 import 'theme/tokens.dart';
 import 'ui/theme_art.dart';
 import 'ui/board_view.dart';
@@ -177,6 +178,7 @@ class PitwallApp extends StatelessWidget {
     this.update,
     this.settings,
     this.whatsNew,
+    this.dayClock,
   });
   final BoardController controller;
 
@@ -204,6 +206,9 @@ class PitwallApp extends StatelessWidget {
 
   /// 새 기능 카드와 설정 창 기록. 없으면(테스트) 둘 다 없다.
   final WhatsNew? whatsNew;
+
+  /// 숲 풍경의 시간대. 없으면 PC 시계를 본다.
+  final DayClock? dayClock;
 
   @override
   Widget build(BuildContext context) {
@@ -306,7 +311,11 @@ class PitwallApp extends StatelessWidget {
                   fit: StackFit.expand,
                   children: [
                     // 바탕 층: 무궁화 그림(펼쳤을 때만), 숲 풍경(창 전체).
-                    ThemeArt(sidebarWidth: collapsed ? SidebarRail.width : Sidebar.width, collapsed: collapsed),
+                    ThemeArt(
+                      sidebarWidth: collapsed ? SidebarRail.width : Sidebar.width,
+                      collapsed: collapsed,
+                      clock: dayClock,
+                    ),
                     row,
                     collapsed
                         ? Positioned(
