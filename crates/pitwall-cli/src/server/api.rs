@@ -24,7 +24,7 @@ use pitwall_core::project::{AddProjectError, GroupError};
 use pitwall_core::session::registry::{
     BoardError, DismissError, RenameError, RespondError, SessionPatch, StopError,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -317,7 +317,9 @@ fn worktree_error(e: git::WorktreeOpError) -> Response {
     use git::WorktreeOpError as E;
     match e {
         e @ E::Blocked(_) => error(StatusCode::CONFLICT, e),
-        e @ (E::NotWorktree | E::MainFolder | E::NoBranch) => error(StatusCode::BAD_REQUEST, e),
+        e @ (E::NotWorktree | E::MainFolder | E::NoBranch | E::NoSuchBranch) => {
+            error(StatusCode::BAD_REQUEST, e)
+        }
         e @ E::Git(_) => error(StatusCode::UNPROCESSABLE_ENTITY, e),
     }
 }
@@ -345,6 +347,50 @@ pub async fn remove_worktree(
     st.git_cache.clear();
     match result {
         Some(Ok(removed)) => Json(removed).into_response(),
+        Some(Err(e)) => worktree_error(e),
+        None => internal(),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct RestoreTarget {
+    branch: String,
+}
+
+#[derive(Serialize)]
+struct Restored {
+    path: PathBuf,
+    branch: String,
+}
+
+/// 보관된 브랜치를 worktree로 되살린다 (DESIGN.md 6장 `worktrees/restore`).
+pub async fn restore_worktree(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<RestoreTarget>,
+) -> Response {
+    let Some(project) = st.board.project(&id) else {
+        return project_not_found();
+    };
+    let board = st.board.clone();
+    let branch = body.branch.clone();
+    let result = blocking(move || {
+        let r = git::restore_worktree(&project.path, &branch);
+        // 보드의 worktree 목록(cwd 매칭)도 그 프로젝트만 다시 읽는다.
+        board.refresh_project(&project.id);
+        r
+    })
+    .await;
+    st.git_cache.clear();
+    match result {
+        Some(Ok(path)) => (
+            StatusCode::CREATED,
+            Json(Restored {
+                path,
+                branch: body.branch,
+            }),
+        )
+            .into_response(),
         Some(Err(e)) => worktree_error(e),
         None => internal(),
     }
