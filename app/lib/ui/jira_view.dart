@@ -35,6 +35,10 @@ Future<void> Function(String url) openInBrowser = _systemOpen;
 Future<void> _systemOpen(String url) async {
   final u = Uri.tryParse(url);
   if (u == null || !(u.isScheme('https') || u.isScheme('http'))) return;
+  if (Platform.isMacOS) {
+    await Process.start('/usr/bin/open', [u.toString()], mode: ProcessStartMode.detached);
+    return;
+  }
   if (!Platform.isWindows) return;
   await Process.start('rundll32', ['url.dll,FileProtocolHandler', u.toString()], mode: ProcessStartMode.detached);
 }

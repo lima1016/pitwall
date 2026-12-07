@@ -10,7 +10,7 @@
 import 'dart:async';
 
 import 'dart:ffi';
-import 'dart:io' show Platform;
+import 'dart:io' show Platform, Process;
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
@@ -44,6 +44,11 @@ Future<void> Function(String path) openInExplorer = _systemExplorer;
 /// explorer.exe에 명령줄 인자로 넘기면 쉼표를 스위치 구분으로 읽어 `C:,b`를 잘못 연다.
 /// 셸에 경로 문자열을 그대로 넘긴다(ShellExecuteW "explore").
 Future<void> _systemExplorer(String path) async {
+  if (Platform.isMacOS) {
+    final r = await Process.run('/usr/bin/open', ['--', path]);
+    if (r.exitCode != 0) throw StateError('open ${r.exitCode}');
+    return;
+  }
   if (!Platform.isWindows) return;
   final heap = Win32Heap();
   try {
@@ -1075,7 +1080,8 @@ class _WorktreeRowState extends State<_WorktreeRow> {
   Future<void> _openExplorer() async {
     try {
       // git은 `C:/git/x`처럼 `/`로 주는데 explorer.exe는 그 경로를 받지 못하고 기본 폴더를 연다.
-      await openInExplorer(widget.worktree.path.replaceAll('/', '\\'));
+      final path = widget.worktree.path;
+      await openInExplorer(Platform.isWindows ? path.replaceAll('/', '\\') : path);
     } on Object catch (e) {
       widget.onError(L.rpExplorerFailed('$e'));
     }

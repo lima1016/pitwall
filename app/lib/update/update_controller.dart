@@ -11,7 +11,7 @@ import 'dart:isolate';
 import 'package:flutter/foundation.dart';
 
 import '../i18n/strings.dart';
-import '../pet/pet_file_picker.dart' show pickFileWin32;
+import '../pet/pet_file_picker.dart' show pickFileNative;
 import '../settings/app_settings.dart';
 import 'installer.dart';
 import 'registry.dart';
@@ -55,7 +55,7 @@ typedef SumReader = Future<String?> Function(String zipPath);
 /// zip 바이트 전체에 대한 서명이 릴리스 키로 맞는지. 테스트는 키를 바꾼다.
 typedef SignatureCheck = Future<bool> Function(Uint8List zip, Uint8List signature);
 
-Future<String?> pickUpdateZip() => pickFileWin32(L.updateZipFilter, '*.zip');
+Future<String?> pickUpdateZip() => pickFileNative(L.updateZipFilter, '*.zip');
 
 Future<Uint8List> readZipFile(String path) async {
   final f = File(path);

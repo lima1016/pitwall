@@ -121,7 +121,11 @@ Future<void> showDiagSummary(BuildContext context, DiagSummary summary) {
             key: const ValueKey('diag-open-folder'),
             label: L.diagOpenFolder,
             kind: ButtonKind.secondary,
-            onPressed: () => unawaited(Process.start('explorer.exe', ['/select,$path'])),
+            onPressed: () => unawaited(
+              Platform.isMacOS
+                  ? Process.start('/usr/bin/open', ['-R', '--', path])
+                  : Process.start('explorer.exe', ['/select,$path']),
+            ),
           ),
         PwButton(
           key: const ValueKey('diag-copy'),

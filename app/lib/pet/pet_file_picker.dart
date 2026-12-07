@@ -9,15 +9,18 @@ import 'dart:io';
 import 'dart:isolate';
 
 import '../i18n/strings.dart';
+import '../notify/desktop_shell.dart' show runnerPick;
 
 /// 고른 파일 경로. 취소하면 null. 창을 못 열면 예외.
 typedef PickSvgFile = Future<String?> Function();
 
-/// Windows가 아니면 아무것도 열지 않는다(null).
-Future<String?> pickSvgFileWin32() => pickFileWin32(L.petPickerFilter, '*.svg');
+/// Windows·macOS가 아니면 아무것도 열지 않는다(null).
+Future<String?> pickSvgFile() => pickFileNative(L.petPickerFilter, '*.svg');
 
-/// 파일 하나를 고르는 Windows 대화상자. [label]은 형식 이름, [pattern]은 `*.zip` 꼴. 업데이트 zip 고르기도 쓴다.
-Future<String?> pickFileWin32(String label, String pattern) async {
+/// 파일 하나를 고르는 OS 대화상자. [label]은 형식 이름, [pattern]은 `*.zip` 꼴. 업데이트 zip 고르기도 쓴다.
+/// macOS는 런너의 NSOpenPanel([runnerPick]).
+Future<String?> pickFileNative(String label, String pattern) async {
+  if (Platform.isMacOS) return runnerPick('pickFile', {'extension': pattern.replaceFirst('*.', '')});
   if (!Platform.isWindows) return null;
   final owner = appOwnerWindow();
   final filter = '$label\u0000$pattern\u0000\u0000';

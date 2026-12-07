@@ -576,9 +576,9 @@ abstract final class S {
 /// 색을 주지 않으면 DefaultTextStyle(테마의 fg)을 따른다.
 abstract final class F {
   static const sans = 'Pitwall Sans';
-  static const sansFallback = ['Segoe UI', 'Malgun Gothic'];
+  static const sansFallback = ['Segoe UI', 'Malgun Gothic', 'Apple SD Gothic Neo'];
   static const mono = 'JetBrains Mono';
-  static const monoFallback = ['Cascadia Code', 'Consolas', 'Malgun Gothic'];
+  static const monoFallback = ['Cascadia Code', 'Consolas', 'Malgun Gothic', 'Menlo', 'Apple SD Gothic Neo'];
 
   /// 본문 400, 강조 510, 제목·활성 590 (700 금지). 가변 폰트는 wght 축으로 정확한 값을 낸다.
   static TextStyle w(double weight) => TextStyle(

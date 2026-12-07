@@ -51,7 +51,7 @@ class PetController extends ChangeNotifier {
     this.builtin,
   }) : _store = store,
        library = library ?? (store.petsRoot == null ? null : PetLibrary(store.petsRoot!)),
-       _pick = pickFile ?? pickSvgFileWin32,
+       _pick = pickFile ?? pickSvgFile,
        _now = now ?? DateTime.now,
        _settings = store.load() {
     board.addListener(_onBoard);

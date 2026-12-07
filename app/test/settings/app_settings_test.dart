@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/i18n/strings.dart';
 import 'package:pitwall_app/pet/pet_settings.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
+import 'package:pitwall_app/settings/error_log.dart';
 
 void main() {
   late Directory dir;
@@ -22,6 +23,14 @@ void main() {
         r'C:\Users\u\AppData\Roaming\pitwall\app_settings.json');
     expect(settingsFile({}), isNull);
     expect(settingsFile({'APPDATA': ''}), isNull);
+  });
+
+  test('macOS는 ~/Library/Application Support/pitwall, HOME이 없으면 null', () {
+    expect(settingsFile({'HOME': '/Users/u', 'APPDATA': 'x'}, macos: true)!.path,
+        '/Users/u/Library/Application Support/pitwall/app_settings.json');
+    expect(errorLogFile({'HOME': '/Users/u'}, macos: true)!.path,
+        '/Users/u/Library/Application Support/pitwall/logs/app.log');
+    expect(settingsFile({}, macos: true), isNull);
   });
 
   test('파일이 없으면 시스템', () {

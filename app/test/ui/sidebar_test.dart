@@ -592,7 +592,7 @@ void main() {
         return picks.isEmpty ? null : picks.removeAt(0);
       };
     });
-    tearDown(() => AddProjectDialog.pickFolder = pickFolderWin32);
+    tearDown(() => AddProjectDialog.pickFolder = pickFolderNative);
 
     testWidgets('직접 입력칸은 없고 [폴더 선택…]이 있다', (tester) async {
       await pumpSidebar(tester);

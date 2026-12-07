@@ -8,12 +8,14 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
-/// 기본 위치. APPDATA를 모르면 null(기록하지 않는다).
-File? errorLogFile(Map<String, String> env) {
-  final appData = env['APPDATA'];
-  if (appData == null || appData.isEmpty) return null;
-  final sep = Platform.isWindows ? r'\' : '/';
-  return File('$appData${sep}pitwall${sep}logs${sep}app.log');
+import 'app_dir.dart';
+
+/// 기본 위치 `<앱 폴더>/logs/app.log` ([appDataDir]). 폴더를 모르면 null(기록하지 않는다).
+File? errorLogFile(Map<String, String> env, {bool? macos}) {
+  final dir = appDataDir(env, macos: macos);
+  if (dir == null) return null;
+  final sep = appDataSep(macos: macos);
+  return File('$dir${sep}logs${sep}app.log');
 }
 
 class ErrorLog {

@@ -88,6 +88,12 @@ void main() {
     });
   });
 
+  test('finderArgs: macOS open은 파일을 -R로 고르기만, 경로는 -- 뒤', () {
+    expect(finderArgs(['/select,', '/Users/me/a.jar']), ['-R', '--', '/Users/me/a.jar']);
+    expect(finderArgs(['/Users/me/app']), ['--', '/Users/me/app']);
+    expect(finderArgs(['-rf']), ['--', '-rf']);
+  });
+
   test('explorerArgs: 폴더는 그 폴더, 파일은 /select, 로 고르기만', () {
     expect(explorerArgs((path: r'C:\git\app', kind: TerminalPathKind.directory)), [r'C:\git\app']);
     expect(explorerArgs((path: r'C:\git\app\a.jar', kind: TerminalPathKind.file)), ['/select,', r'C:\git\app\a.jar']);
