@@ -77,12 +77,8 @@ impl SeenStore {
     }
 
     pub fn save(&self, file: &SeenFile) -> io::Result<()> {
-        if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let tmp = self.path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_string(file).map_err(io::Error::other)?)?;
-        std::fs::rename(&tmp, &self.path)
+        let text = serde_json::to_string(file).map_err(io::Error::other)?;
+        crate::atomic_file::write_atomic(&self.path, text.as_bytes())
     }
 }
 
@@ -155,5 +151,16 @@ mod tests {
         );
         store.save(&f).unwrap();
         assert_eq!(store.load(), f);
+    }
+
+    /// 바꿔 끼우지 못해도 임시 파일이 남지 않는다.
+    #[test]
+    fn failed_save_leaves_no_temp_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("jira_seen.json");
+        // 대상 자리에 폴더가 있으면 이름 바꾸기가 실패한다.
+        std::fs::create_dir(&path).unwrap();
+        assert!(SeenStore::new(path).save(&SeenFile::default()).is_err());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 }

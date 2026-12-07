@@ -543,13 +543,14 @@ impl Restore {
         };
         // resume_record가 패닉해도 진행 중 표시는 풀린다.
         let guard = InFlight(self, session_id);
-        let result = self.resume_record(launcher, &board, &record, session_id);
-        drop(guard);
-        let session = carry_name(&board, result?, record.name.as_deref());
-        let mut inner = self.lock();
-        inner
+        let session = self.resume_record(launcher, &board, &record, session_id)?;
+        // 후보에서 먼저 뺀 뒤 진행 중 표시를 푼다. 그 사이에 온 같은 요청이 한 번 더 띄우지 못한다.
+        self.lock()
             .candidates
             .retain(|r| r.session_id.as_deref() != Some(session_id));
+        drop(guard);
+        let session = carry_name(&board, session, record.name.as_deref());
+        let mut inner = self.lock();
         if let Some(tag) = session.origin.tag() {
             let location = location_of(session.project_id.as_deref(), &session.workspace, &board);
             let record = record_of(

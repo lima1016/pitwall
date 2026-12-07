@@ -48,6 +48,18 @@ void main() {
       expect(c.historyCalls.last, (null, null));
     });
 
+    testWidgets('펼치면 제목이 없어도 첫 프롬프트를 다 보인다', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111')], tab: RightPanelTab.history);
+      c.onHistory = (_, _) async => [entry('s2')];
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      expect(find.text('prompt of s2'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('history-row-s2')));
+      await tester.pump();
+      expect(find.text('prompt of s2'), findsNWidgets(2), reason: '줄(한 줄로 잘림)과 펼친 칸(전문)');
+    });
+
     testWidgets('검색은 받은 목록을 거른다 (서버를 다시 부르지 않는다)', (tester) async {
       final c = await pumpWithGit(tester, sessions: [session('obsa1111')], tab: RightPanelTab.history);
       c.onHistory = (_, _) async => [entry('s1', title: '로그인 고치기'), entry('s2', branch: 'feat/api')];

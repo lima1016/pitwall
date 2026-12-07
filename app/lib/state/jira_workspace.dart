@@ -204,6 +204,9 @@ class JiraWorkspaceController extends ChangeNotifier {
   bool detailLoading = false;
   JiraError? detailError;
   int _detailGen = 0;
+  /// 고른 이슈가 바뀔 때만 오른다. 상태·댓글·담당자 쓰기는 이것으로 늦은 응답을 가린다
+  /// (같은 이슈를 다시 받는 [reloadDetail]로는 버리지 않는다).
+  int _selectGen = 0;
   List<JiraTransition>? transitions;
   bool transitionsLoading = false;
   bool transitioning = false;
@@ -523,12 +526,15 @@ class JiraWorkspaceController extends ChangeNotifier {
 
   void _clearDetail() {
     _detailGen++;
+    _selectGen++;
     selectedKey = null;
     highlightCommentId = null;
     detail = null;
     detailError = null;
     detailLoading = false;
     transitions = null;
+    transitionsLoading = false;
+    transitioning = false;
     transitionError = null;
     commentState = JiraCommentState.idle;
     commentError = null;
@@ -577,16 +583,16 @@ class JiraWorkspaceController extends ChangeNotifier {
   Future<void> loadTransitions() async {
     final s = site, key = selectedKey;
     if (s == null || key == null || transitionsLoading) return;
-    final gen = _detailGen;
+    final gen = _selectGen;
     transitionsLoading = true;
     transitionError = null;
     _notify();
     try {
       final list = await api.jiraTransitions(s.siteId, key);
-      if (_disposed || gen != _detailGen) return;
+      if (_disposed || gen != _selectGen) return;
       transitions = list;
     } catch (e) {
-      if (_disposed || gen != _detailGen) return;
+      if (_disposed || gen != _selectGen) return;
       transitionError = JiraError.of(e);
     }
     transitionsLoading = false;
@@ -597,7 +603,7 @@ class JiraWorkspaceController extends ChangeNotifier {
   Future<void> transition(JiraTransition t) async {
     final s = site, key = selectedKey;
     if (s == null || key == null || transitioning) return;
-    final gen = _detailGen;
+    final gen = _selectGen;
     transitioning = true;
     transitionError = null;
     transitions = null;
@@ -605,10 +611,10 @@ class JiraWorkspaceController extends ChangeNotifier {
     try {
       await api.jiraTransition(s.siteId, key, t.id);
     } catch (e) {
-      if (_disposed || gen != _detailGen) return;
+      if (_disposed || gen != _selectGen) return;
       transitionError = JiraError.of(e);
     }
-    if (_disposed || gen != _detailGen) return;
+    if (_disposed || gen != _selectGen) return;
     transitioning = false;
     _notify();
     if (transitionError?.kind != JiraErrorKind.needsScreen) await reloadDetail();
@@ -618,14 +624,14 @@ class JiraWorkspaceController extends ChangeNotifier {
   Future<bool> sendComment(List<JiraCommentPart> parts) async {
     final s = site, key = selectedKey;
     if (s == null || key == null || commentState == JiraCommentState.sending) return false;
-    final gen = _detailGen;
+    final gen = _selectGen;
     commentState = JiraCommentState.sending;
     commentError = null;
     _notify();
     try {
       await api.jiraComment(s.siteId, key, parts);
     } catch (e) {
-      if (_disposed || gen != _detailGen) return false;
+      if (_disposed || gen != _selectGen) return false;
       final err = JiraError.of(e);
       commentError = err;
       commentState = err.kind == JiraErrorKind.unknownResult ? JiraCommentState.unknownResult : JiraCommentState.error;
@@ -633,7 +639,7 @@ class JiraWorkspaceController extends ChangeNotifier {
       if (err.kind == JiraErrorKind.unknownResult) await reloadDetail();
       return false;
     }
-    if (_disposed || gen != _detailGen) return true;
+    if (_disposed || gen != _selectGen) return true;
     commentState = JiraCommentState.idle;
     _notify();
     await reloadDetail();
@@ -661,17 +667,17 @@ class JiraWorkspaceController extends ChangeNotifier {
   Future<void> assign(JiraUser user) async {
     final s = site, key = selectedKey;
     if (s == null || key == null || assigning) return;
-    final gen = _detailGen;
+    final gen = _selectGen;
     assigning = true;
     assignError = null;
     _notify();
     try {
       await api.jiraAssign(s.siteId, key, user.id);
     } catch (e) {
-      if (_disposed || gen != _detailGen) return;
+      if (_disposed || gen != _selectGen) return;
       assignError = JiraError.of(e);
     }
-    if (_disposed || gen != _detailGen) return;
+    if (_disposed || gen != _selectGen) return;
     assigning = false;
     _notify();
     final err = assignError;

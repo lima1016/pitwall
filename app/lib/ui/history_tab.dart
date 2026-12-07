@@ -276,10 +276,8 @@ class _HistoryTabState extends State<HistoryTab> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   SelectableText(e.cwd, style: F.code(size: 11, color: p.muted)),
-                  if (e.title != null) ...[
-                    const SizedBox(height: S.s1),
-                    SelectableText(e.firstPrompt, style: F.text(size: 12, color: p.fg2)),
-                  ],
+                  const SizedBox(height: S.s1),
+                  SelectableText(e.firstPrompt, style: F.text(size: 12, color: p.fg2)),
                   const SizedBox(height: S.s2),
                   Wrap(
                     spacing: S.s1,

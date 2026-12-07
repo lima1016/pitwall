@@ -239,6 +239,55 @@ void main() {
       expect(api.count('issue:PW-1'), 2, reason: 'needs_screen은 다시 받지 않는다');
     });
 
+    test('상세: 전환 목록을 받는 중에 다른 이슈를 골라도 상태 알약이 잠기지 않는다', () async {
+      await c.open(nav: assigned);
+      await settle();
+      await c.select('PW-1');
+      final gate = api.transitionsPending = Completer<void>();
+      final f = c.loadTransitions();
+      expect(c.transitionsLoading, isTrue);
+      await c.select('PW-2');
+      expect(c.transitionsLoading, isFalse);
+      gate.complete();
+      await f;
+      expect(c.transitions, isNull, reason: '앞 이슈의 늦은 응답은 버린다');
+      api.transitionsPending = null;
+      await c.loadTransitions();
+      expect(c.transitions?.single.id, '31');
+      expect(api.count('transitions:PW-2'), 1);
+    });
+
+    test('상세: 전환을 보내는 중에 상세를 닫아도 다음 이슈에서 상태를 바꿀 수 있다', () async {
+      await c.open(nav: assigned);
+      await settle();
+      await c.select('PW-1');
+      final gate = api.transitionPending = Completer<void>();
+      final f = c.transition(api.transitions.single);
+      expect(c.transitioning, isTrue);
+      c.closeDetail();
+      expect(c.transitioning, isFalse);
+      gate.complete();
+      await f;
+      api.transitionPending = null;
+      await c.select('PW-2');
+      await c.transition(api.transitions.single);
+      expect(api.count('transition:PW-2:31'), 1);
+      expect(c.transitioning, isFalse);
+    });
+
+    test('상세: 전환 목록을 받는 중에 같은 이슈를 다시 받아도 목록을 담고 잠금을 푼다', () async {
+      await c.open(nav: assigned);
+      await settle();
+      await c.select('PW-1');
+      final gate = api.transitionsPending = Completer<void>();
+      final f = c.loadTransitions();
+      expect(await c.sendComment([const JiraCommentPart.text('hi')]), isTrue);
+      gate.complete();
+      await f;
+      expect(c.transitionsLoading, isFalse);
+      expect(c.transitions?.single.id, '31');
+    });
+
     test('댓글: 결과를 모르면 다시 보내지 않고 상세만 다시 받는다', () async {
       await c.open(nav: assigned);
       await settle();

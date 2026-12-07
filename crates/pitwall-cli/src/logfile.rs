@@ -51,10 +51,24 @@ impl RotatingFile {
         // 옮기지 못했어도 다시 상한만큼 쓴 뒤에 시도한다 (쓸 때마다 시도하지 않게).
         self.len = 0;
     }
+
+    /// 닫혀 있는 파일을 다시 연다(폴더가 없어졌으면 만든다). 못 열면 그대로 둔다.
+    fn reopen(&mut self) {
+        if let Some(dir) = self.path.parent() {
+            let _ = fs::create_dir_all(dir);
+        }
+        if let Ok(file) = append(&self.path) {
+            self.len = file.metadata().map(|m| m.len()).unwrap_or(0);
+            self.file = Some(file);
+        }
+    }
 }
 
 impl Write for RotatingFile {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.file.is_none() {
+            self.reopen();
+        }
         if self.len > 0 && self.len + buf.len() as u64 > self.max {
             self.rotate();
         }
@@ -122,6 +136,32 @@ mod tests {
         f.flush().unwrap();
         assert_eq!(read(&path), "xyz", "이미 있던 크기도 센다");
         assert_eq!(read(&rotated(&path)), "0123456789");
+    }
+
+    /// 돌리다가 새 파일을 못 열었어도 다음 쓰기에서 다시 연다 (재시작까지 로그를 버리지 않는다).
+    #[test]
+    fn reopens_after_a_failed_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("logs").join("server.log");
+        let mut f = RotatingFile::open(path.clone(), 100).unwrap();
+        f.write_all(
+            b"one
+",
+        )
+        .unwrap();
+        f.file = None;
+        fs::remove_dir_all(dir.path().join("logs")).unwrap();
+        f.write_all(
+            b"two
+",
+        )
+        .unwrap();
+        f.flush().unwrap();
+        assert_eq!(
+            read(&path),
+            "two
+"
+        );
     }
 
     #[test]
