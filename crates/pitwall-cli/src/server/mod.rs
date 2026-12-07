@@ -258,6 +258,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/discover", get(api::discover_projects))
         .route("/api/projects/{id}", delete(api::remove_project))
         .route("/api/projects/{id}/groups", post(api::create_group))
+        .route("/api/projects/{id}/setup", put(api::put_setup))
         .route(
             "/api/projects/{id}/groups/{group}",
             patch(api::update_group).delete(api::delete_group),
@@ -1117,6 +1118,52 @@ mod tests {
 
     /// 세션 그: 만들기·이름 바꾸기·풀기, PATCH로 옮기기(이름은 그대로),
     /// 풀면 그 그룹의 세션은 "그룹 없음"이 된다. 토큰 필요.
+    /// 준비 명령: 저장하면 목록에 나오고, 비우면 지운다. 여러 줄·너무 긴 값 400, 없는 프로젝트 404.
+    #[tokio::test]
+    async fn project_setup_api() {
+        let dir = tempfile::tempdir().unwrap();
+        let proj = dir.path().join("app");
+        std::fs::create_dir_all(&proj).unwrap();
+        let st = state(dir.path());
+        let id = st.board.add_project(&proj).unwrap().id;
+        let url = format!("/api/projects/{id}/setup");
+        let setup_of = |body: &str| {
+            parse(body)
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["id"] == id.as_str())
+                .unwrap()["setup"]
+                .clone()
+        };
+
+        let (_, _, body) = send(&st, get("/api/projects")).await;
+        assert!(setup_of(&body).is_null());
+        let (s, _, body) = send(&st, json_req("PUT", &url, json!({"command": "  npm ci  "}))).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(parse(&body)["command"], "npm ci");
+        let (_, _, body) = send(&st, get("/api/projects")).await;
+        assert_eq!(setup_of(&body), "npm ci");
+
+        for bad in [
+            json!({"command": "a\nb"}),
+            json!({"command": "x".repeat(1001)}),
+        ] {
+            assert_eq!(
+                send(&st, json_req("PUT", &url, bad)).await.0,
+                StatusCode::BAD_REQUEST
+            );
+        }
+        let nope = json_req("PUT", "/api/projects/nope/setup", json!({"command": "x"}));
+        assert_eq!(send(&st, nope).await.0, StatusCode::NOT_FOUND);
+
+        let (s, _, body) = send(&st, json_req("PUT", &url, json!({"command": ""}))).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert!(parse(&body)["command"].is_null());
+        let (_, _, body) = send(&st, get("/api/projects")).await;
+        assert!(setup_of(&body).is_null());
+    }
+
     #[tokio::test]
     async fn session_groups_api() {
         let dir = tempfile::tempdir().unwrap();
