@@ -15,10 +15,10 @@
 # 원본 OTF는 https://github.com/orioncactus/pretendard/releases/tag/v1.3.9 의 Pretendard-1.3.9.zip
 # public/static/Pretendard-{Regular,Medium,SemiBold}.otf (또는 이 저장소 기록의 app/assets/fonts/Pretendard-*.otf).
 #
-# 숲 테마 제목 글꼴(고운돋움)도 같은 글자 기준으로 줄인다(예약 이름 없음, 이름 그대로):
+# 숲 테마 화면 글꼴(고운돋움)도 같은 글자 기준으로 줄인다(예약 이름 없음, 이름 그대로):
 #   %TEMP%\ft\Scripts\python -I app/tool/subset_font.py --gowun <GowunDodum-Regular.ttf>
 # 원본은 https://github.com/google/fonts/tree/main/ofl/gowundodum (OFL.txt는 assets/fonts/GowunDodum-OFL.txt).
-# 제목에만 쓰므로 힌팅은 뺀다. 원본에 없는 글자는 본문 글꼴이 그린다(목록에 적지 않는다).
+# 원본에 힌팅이 없다(--no-hinting은 그대로 둔다). 원본에 없는 글자는 본문 글꼴이 그린다(목록에 적지 않는다).
 #
 # 줄이는 명령 (굵기마다 같다):
 #   pyftsubset <src>/Pretendard-<W>.otf --unicodes-file=<글자 목록> --layout-features='*' --name-IDs='*'

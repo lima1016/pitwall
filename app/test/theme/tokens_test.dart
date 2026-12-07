@@ -8,6 +8,7 @@ import 'dart:ui' show Brightness, Color;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/api/types.dart';
+import 'package:pitwall_app/main.dart' show themeFor;
 import 'package:pitwall_app/theme/tokens.dart';
 
 void main() {
@@ -154,14 +155,14 @@ void main() {
       }
     });
 
-    test('숲은 더 둥글고 버튼은 알약, 제목은 고운돋움, 풍경을 그린다. 나머지는 지금 모양 그대로', () {
+    test('숲은 더 둥글고 버튼은 알약, 글꼴은 고운돋움, 풍경을 그린다. 나머지는 지금 모양 그대로', () {
       expect(Look.forest.md, greaterThan(Look.basic.md));
       expect(Look.forest.button, R.pill);
-      expect(Look.forest.titleFamily, 'Gowun Dodum');
+      expect(Look.forest.family, 'Gowun Dodum');
       expect(Look.forest.scenery, isTrue);
       for (final l in [Look.basic, Look.mugunghwa]) {
         expect(l.scenery, isFalse);
-        expect(l.titleFamily, isNull);
+        expect(l.family, isNull);
         expect((l.xs, l.sm, l.md, l.lg, l.button), (4.0, 6.0, 8.0, 12.0, 6.0));
       }
     });
@@ -186,14 +187,24 @@ void main() {
       expect(Look.forest.mark, BrandMarkStyle.tree);
     });
 
-    test('R과 F.title은 지금 묶음 값을 읽는다', () {
+    test('R과 F.title·F.text는 지금 묶음 값을 읽는다. 코드 글꼴은 그대로', () {
       expect(R.md, 8);
       expect(F.title().fontFamily, F.sans);
+      expect(F.text().fontFamily, F.sans);
       Look.current = Look.forest;
       expect(R.md, Look.forest.md);
       expect(R.button, R.pill);
-      expect(F.title().fontFamily, 'Gowun Dodum');
-      expect(F.title().fontFamilyFallback, contains(F.sans));
+      // 숲은 한국어·영어 모든 글자가 고운돋움. 고운돋움에 없는 글자는 본문 글꼴이 그린다.
+      for (final s in [F.title(), F.text(), F.text(size: 12, weight: 590)]) {
+        expect(s.fontFamily, 'Gowun Dodum');
+        expect(s.fontFamilyFallback, contains(F.sans));
+      }
+      expect(F.code().fontFamily, F.mono);
+    });
+
+    test('앱 기본 글자 테마(입력칸·메뉴 등)도 숲이면 고운돋움', () {
+      expect(themeFor(Palette.forestDark).textTheme.bodyMedium!.fontFamily, 'Gowun Dodum');
+      expect(themeFor(Palette.dark).textTheme.bodyMedium!.fontFamily, F.sans);
     });
   });
 

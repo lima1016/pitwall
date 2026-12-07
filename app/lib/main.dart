@@ -146,8 +146,8 @@ ThemeData themeFor(Palette p) {
     canvasColor: p.bg,
     colorScheme: base.colorScheme.copyWith(primary: p.brand, surface: p.panel, onSurface: p.fg, error: p.bad),
     textTheme: base.textTheme.apply(
-      fontFamily: F.sans,
-      fontFamilyFallback: F.sansFallback,
+      fontFamily: p.look.family ?? F.sans,
+      fontFamilyFallback: p.look.family == null ? F.sansFallback : const [F.sans, ...F.sansFallback],
       bodyColor: p.fg,
       displayColor: p.fg,
     ),

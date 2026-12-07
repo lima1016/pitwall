@@ -515,7 +515,7 @@ class Look {
     required this.md,
     required this.lg,
     required this.button,
-    this.titleFamily,
+    this.family,
     this.scenery = false,
     this.mark = BrandMarkStyle.bars,
   });
@@ -526,8 +526,8 @@ class Look {
   /// 버튼 모서리. 숲은 알약.
   final double button;
 
-  /// 제목(카드·그룹·대화상자 제목) 글꼴. 없으면 본문 글꼴.
-  final String? titleFamily;
+  /// 화면 글꼴(코드·터미널 제외). 없으면 본문 글꼴(Pitwall Sans).
+  final String? family;
 
   /// 창 아래 풍경(산·숲)과 시간대 하늘을 그린다. 그러면 사이드바·가운데는 바탕을 칠하지 않는다.
   final bool scenery;
@@ -543,7 +543,7 @@ class Look {
     md: 14,
     lg: 16,
     button: 9999,
-    titleFamily: 'Gowun Dodum',
+    family: 'Gowun Dodum',
     scenery: true,
     mark: BrandMarkStyle.tree,
   );
@@ -586,18 +586,21 @@ abstract final class F {
     fontVariations: [FontVariation('wght', weight)],
   );
 
-  static TextStyle text({double size = 14, double weight = 400, Color? color, double? height}) =>
-      w(weight).copyWith(
-        fontFamily: sans,
-        fontFamilyFallback: sansFallback,
-        fontSize: size,
-        color: color,
-        height: height,
-      );
+  /// 테마 묶음에 글꼴([Look.family])이 있으면 그 글꼴, 없는 글자는 본문 글꼴이 그린다.
+  static TextStyle text({double size = 14, double weight = 400, Color? color, double? height}) {
+    final family = Look.current.family;
+    return w(weight).copyWith(
+      fontFamily: family ?? sans,
+      fontFamilyFallback: family == null ? sansFallback : const [sans, ...sansFallback],
+      fontSize: size,
+      color: color,
+      height: height,
+    );
+  }
 
-  /// 제목 글꼴(테마 묶음의 [Look.titleFamily], 없으면 본문). 굵기 축이 없는 글꼴이라 weight는 본문일 때만 쓴다.
+  /// 제목. 글꼴이 있는 묶음은 한 단계 크게(굵기 하나뿐인 글꼴이라 크기로 구분).
   static TextStyle title({double size = 15, double weight = 590, Color? color, double? height}) {
-    final family = Look.current.titleFamily;
+    final family = Look.current.family;
     if (family == null) return text(size: size, weight: weight, color: color, height: height);
     return TextStyle(
       fontFamily: family,
