@@ -168,7 +168,7 @@ void main() {
     });
   });
 
-  test('내장 펫 SVG(기본·상태별 4장)는 검사를 통과한다', () async {
+  test('내장 펫 SVG(기본·상태별 3장)는 검사를 통과한다', () async {
     for (final f in builtinPetAssets.values) {
       final bytes = File(f).readAsBytesSync();
       expect(bytes.length, lessThan(8 * 1024), reason: f);
@@ -176,10 +176,10 @@ void main() {
     }
   });
 
-  test('내장 펫: 기본(쉼)은 SVG 자체 움직임이 없고, 상태별 3장은 움직인다', () {
+  test('내장 펫: 기본(쉼)은 SVG 자체 움직임이 없고, 상태별 2장은 움직인다', () {
     String read(PetSlot s) => File(builtinPetAssets[s]!).readAsStringSync();
     expect(buildPetArt(read(PetSlot.base)).animated, isFalse, reason: '쉬는 동안 펫 시계가 초당 4장에 머물게');
-    for (final s in [PetSlot.working, PetSlot.waiting, PetSlot.done]) {
+    for (final s in [PetSlot.working, PetSlot.waiting]) {
       final art = buildPetArt(read(s));
       expect(art.animated, isTrue, reason: '$s');
       expect(art.layers.where((l) => l.chain.isNotEmpty), isNotEmpty, reason: '$s');

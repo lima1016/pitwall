@@ -88,6 +88,19 @@ class PetLibrary {
 
   Future<void> delete(String id) async => _tryDelete(_dir(id));
 
+  /// 없앤 칸 파일([retiredPetSlotFiles])을 지운다. 형식이 아닌 id·실패는 조용히 넘긴다.
+  Future<void> removeRetiredSlots(String id) async {
+    if (!isValidPetId(id)) return;
+    for (final name in retiredPetSlotFiles) {
+      try {
+        final f = File('${_dir(id).path}${_sep()}$name');
+        if (await f.exists()) await f.delete();
+      } on FileSystemException {
+        // 다음 시작 때 다시 해 본다.
+      }
+    }
+  }
+
   Future<void> _tryDelete(Directory d) async {
     if (await d.exists()) await d.delete(recursive: true);
   }

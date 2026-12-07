@@ -522,8 +522,11 @@ void main() {
       );
       expect(find.text('고양이'), findsOneWidget);
       expect(find.text(ko.petInUse), findsOneWidget);
-      for (final slot in ['idle', 'working', 'waiting', 'done']) {
+      for (final slot in ['working', 'waiting']) {
         expect(find.byKey(ValueKey('pet-slot-$slot')), findsOneWidget);
+      }
+      for (final slot in ['base', 'idle', 'done']) {
+        expect(find.byKey(ValueKey('pet-slot-$slot')), findsNothing);
       }
       expect(find.byTooltip('waiting.svg'), findsOneWidget, reason: '파일 이름은 표시 아이콘 툴팁');
 

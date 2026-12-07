@@ -509,10 +509,8 @@ abstract class Strings {
   String petDeleteConfirm(String name);
   String get petSlots;
   String get petSlotBase;
-  String get petSlotIdle;
   String get petSlotWorking;
   String get petSlotWaiting;
-  String get petSlotDone;
   String get petSlotImport;
   String get petSlotClear;
   String get petSlotNone;

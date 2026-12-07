@@ -848,13 +848,9 @@ class KoStrings extends Strings {
   @override
   final petSlotBase = '기본';
   @override
-  final petSlotIdle = '쉬는 중';
-  @override
   final petSlotWorking = '작업 중';
   @override
   final petSlotWaiting = '대기';
-  @override
-  final petSlotDone = '완료';
   @override
   final petSlotImport = '가져오기…';
   @override

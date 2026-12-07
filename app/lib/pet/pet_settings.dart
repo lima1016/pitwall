@@ -9,13 +9,12 @@ import 'package:flutter/foundation.dart';
 import '../diag/diag_recorder.dart';
 import '../i18n/strings.dart';
 
-/// 펫 그림 칸. `base`는 필수, 나머지는 상태별 선택.
+/// 펫 그림 칸. `base`는 필수(쉬는 중·완료도 이 그림), 나머지는 상태별 선택.
+/// 예전 칸 `idle`·`done`은 읽을 때 버리고 파일은 시작할 때 지운다([retiredPetSlotFiles]).
 enum PetSlot {
   base('base'),
-  idle('idle'),
   working('working'),
-  waiting('waiting'),
-  done('done');
+  waiting('waiting');
 
   const PetSlot(this.wire);
   final String wire;
@@ -29,6 +28,9 @@ enum PetSlot {
     return null;
   }
 }
+
+/// 없앤 칸의 파일 이름 (2026-12-07).
+const retiredPetSlotFiles = ['idle.svg', 'done.svg'];
 
 const minPetSize = 48;
 /// 설정 값의 상한. 보이는 크기는 창 크기에 따라 더 작을 수 있다(`petDisplaySize`).

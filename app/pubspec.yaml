@@ -29,7 +29,6 @@ flutter:
     - assets/pets/default.svg
     - assets/pets/default-working.svg
     - assets/pets/default-waiting.svg
-    - assets/pets/default-done.svg
   # 글꼴 (SIL OFL, 라이선스는 같은 폴더의 *-OFL.txt).
   # Pitwall Sans = Pretendard 1.3.9를 KS X 1001 한글 2350자 + 라틴·기호 + 앱 문구 글자로 줄인 것(pyftsubset).
   # OFL 예약 이름 때문에 이름을 바꿨다. 없는 한글은 Malgun Gothic으로 그린다.
