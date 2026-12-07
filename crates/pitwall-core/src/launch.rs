@@ -125,6 +125,13 @@ impl Launcher {
         self.session_settings.is_some()
     }
 
+    /// 띄울 claude. npm 심(`claude.cmd`)이면 안의 exe를 바로 띄운다 (DESIGN.md 4.5).
+    fn find_program(&self) -> Result<PathBuf, LaunchError> {
+        pty::find_program(&self.program)
+            .map(pty::unwrap_npm_shim)
+            .ok_or_else(|| LaunchError::ProgramNotFound(self.program.clone()))
+    }
+
     /// 세션을 만든다. 실패하면 세션을 남기지 않는다. 블로킹(git, 프로세스 실행).
     pub fn launch(&self, req: &LaunchRequest) -> Result<Session, LaunchError> {
         let project = self
@@ -132,8 +139,7 @@ impl Launcher {
             .project(&req.project_id)
             .ok_or(LaunchError::ProjectNotFound)?;
         // worktree를 만들기 전에 실패할 수 있는 것을 먼저 검사한다.
-        let program = pty::find_program(&self.program)
-            .ok_or_else(|| LaunchError::ProgramNotFound(self.program.clone()))?;
+        let program = self.find_program()?;
         let prompt = req
             .prompt
             .as_deref()
@@ -173,8 +179,7 @@ impl Launcher {
     /// 이미 정해진 작업 폴더에서 주어진 인자로 claude를 owned로 띄운다 (M6.3 세션 복원).
     /// 폴더 검사와 인자 검사는 호출한 쪽이 한다. 브랜치는 그 폴더의 지금 브랜치. 블로킹.
     pub fn launch_in(&self, workspace: PathBuf, args: Vec<String>) -> Result<Session, LaunchError> {
-        let program = pty::find_program(&self.program)
-            .ok_or_else(|| LaunchError::ProgramNotFound(self.program.clone()))?;
+        let program = self.find_program()?;
         let branch = git::current_branch(&workspace);
         self.spawn_owned(None, program, workspace, branch, None, args)
     }
@@ -934,6 +939,100 @@ mod tests {
         let bad = Launcher::with_program(board, shell())
             .with_session_settings(f.root.join("a&b").join("session-hooks.json"));
         assert!(!bad.uses_session_hooks());
+    }
+
+    /// `cargo test`가 함께 빌드하는 `examples/argv_echo.rs` (받은 인자를 16진수로 찍는다).
+    #[cfg(windows)]
+    fn argv_echo_exe() -> PathBuf {
+        let exe = std::env::current_exe().unwrap();
+        let path = exe
+            .parent()
+            .and_then(Path::parent)
+            .unwrap()
+            .join("examples")
+            .join("argv_echo.exe");
+        assert!(
+            path.is_file(),
+            "examples가 빌드되지 않았다(`--lib` 없이 `cargo test` 또는 `cargo build --example argv_echo`): {path:?}"
+        );
+        path
+    }
+
+    /// 화면 출력에서 argv_echo가 찍은 인자들을 되살린다. `ARGS-END`가 나올 때까지 기다린다.
+    #[cfg(windows)]
+    fn echoed_args(launcher: &Launcher, id: &str) -> Vec<String> {
+        let (_, mut att) = launcher.attach(id).unwrap();
+        let start = Instant::now();
+        let mut seen = att.backlog.clone();
+        let text = loop {
+            let text = String::from_utf8_lossy(&seen).into_owned();
+            if text.contains("ARGS-END") {
+                break text;
+            }
+            assert!(start.elapsed() < Duration::from_secs(15), "{text:?}");
+            match att.live.try_recv() {
+                Ok(chunk) => seen.extend_from_slice(&chunk),
+                Err(_) => std::thread::sleep(Duration::from_millis(20)),
+            }
+        };
+        text.split("ARG:")
+            .skip(1)
+            .map(|s| {
+                let hex: String = s.chars().take_while(char::is_ascii_hexdigit).collect();
+                let bytes: Vec<u8> = (0..hex.len())
+                    .step_by(2)
+                    .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+                    .collect();
+                String::from_utf8(bytes).unwrap()
+            })
+            .collect()
+    }
+
+    /// npm 심(`claude.cmd`)이면 안의 exe를 바로 띄워서, cmd 특수 문자·줄바꿈이 든 첫 지시가
+    /// 한 글자도 바뀌지 않고 그대로 넘어간다 (DESIGN.md 4.5, 2026-12-07).
+    #[cfg(windows)]
+    #[test]
+    fn npm_shim_runs_the_exe_and_passes_the_prompt_unchanged() {
+        let bin = tempfile::tempdir().unwrap();
+        let shim = bin.path().join("claude.cmd");
+        let exe = bin
+            .path()
+            .join(r"node_modules\@anthropic-ai\claude-code\bin\claude.exe");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::copy(argv_echo_exe(), &exe).unwrap();
+        std::fs::write(
+            &shim,
+            "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe\"   %*\r\n",
+        )
+        .unwrap();
+        let f = fixture(shim.to_str().unwrap());
+
+        let prompts = [
+            "로그인 버튼(헤더) \"Save\" 100% 멈춤 & a|b <x> ^!",
+            "첫 줄\n둘째 줄\r\n셋째 %PATH% !X!",
+            r#"끝 역슬래시 \ 와 \"따옴표\" C:\dir\"#,
+            "-p --dangerously-skip-permissions",
+        ];
+        for p in prompts {
+            let mut r = req(&f, Location::MainFolder);
+            r.prompt = Some(p.into());
+            let s = f.launcher.launch(&r).unwrap();
+            assert_eq!(
+                echoed_args(&f.launcher, &s.id),
+                vec!["--".to_owned(), p.to_owned()],
+                "{p:?}"
+            );
+            f.launcher.stop(&s.id).unwrap();
+        }
+
+        // 모르는 모양의 심은 지금처럼 cmd를 거치므로 특수 문자를 거부한다.
+        std::fs::write(&shim, "@echo off\r\n\"%~dp0\\other.exe\" %*\r\n").unwrap();
+        let mut r = req(&f, Location::MainFolder);
+        r.prompt = Some("a & b".into());
+        assert!(matches!(
+            f.launcher.launch(&r),
+            Err(LaunchError::UnsafePrompt)
+        ));
     }
 
     #[test]
