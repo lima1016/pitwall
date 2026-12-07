@@ -319,10 +319,6 @@ class KoStrings extends Strings {
   @override
   String cleanupOfferFailed(String m) => '정리하지 못했습니다: $m';
   @override
-  String artifactCopied(String file, String dir) => '$file → 메인 $dir';
-  @override
-  String artifactCopyFailed(String file, String m) => '$file을 메인으로 복사하지 못했습니다: $m';
-  @override
   String rpCleanedSome(int done, int failed, String firstError) =>
       'worktree $done개를 정리했고 $failed개는 못 했습니다: $firstError';
   @override

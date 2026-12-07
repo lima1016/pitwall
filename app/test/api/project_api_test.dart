@@ -173,18 +173,11 @@ void main() {
       expect(BoardEvent.parse(jsonEncode({'type': 'memory.changed'})), isNull, reason: 'project_id 없음');
     });
 
-    test('artifact.copied 이벤트 (M6.1 빌드 결과 복사)', () {
-      final ok = BoardEvent.parse(
+    test('없앤 artifact.copied는 모르는 이벤트로 무시한다 (예전 서버)', () {
+      final e = BoardEvent.parse(
         jsonEncode({'type': 'artifact.copied', 'project_id': 'p1', 'file': 'a.jar', 'dir': 'build/libs', 'dest': 'C:/x/a.jar'}),
       );
-      expect(ok, isA<ArtifactCopied>());
-      final a = ok! as ArtifactCopied;
-      expect((a.projectId, a.file, a.dir, a.dest, a.error), ('p1', 'a.jar', 'build/libs', 'C:/x/a.jar', null));
-      final failed = BoardEvent.parse(
-        jsonEncode({'type': 'artifact.copied', 'project_id': 'p1', 'file': 'a.jar', 'error': 'in use'}),
-      );
-      expect((failed! as ArtifactCopied).error, 'in use');
-      expect(BoardEvent.parse(jsonEncode({'type': 'artifact.copied', 'project_id': 'p1'})), isNull, reason: 'file 없음');
+      expect(e, isA<IgnoredEvent>());
     });
   });
 

@@ -228,8 +228,6 @@ abstract class Strings {
   String get updateDownload;
   String get cleanupOfferDone;
   String cleanupOfferFailed(String m);
-  String artifactCopied(String file, String dir);
-  String artifactCopyFailed(String file, String m);
   String rpCleanedSome(int done, int failed, String firstError);
 
   // Claude Code hook 연결 (#40)
