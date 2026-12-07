@@ -51,7 +51,7 @@ The installer connects pitwall to Claude Code by adding hooks to `~/.claude/sett
 - Runs only on your machine (`127.0.0.1`), protected by a random token. No telemetry.
 - The only outside connections are for updates and for accounts you connect:
   - Updates: at startup and then every 6 hours, the app asks GitHub for the latest release (no token or personal data), and when you click **Update** it downloads that release's zip and `.sha256`. Turn the check off in Settings → General.
-  - Connected accounts (GitHub, GitLab, Jira): only after you register one in Settings. The server then talks only to the addresses you registered, and tokens stay in Windows Credential Manager.
+  - Connected accounts (GitHub, Jira): only after you register one in Settings. The server then talks only to the addresses you registered, and tokens stay in Windows Credential Manager.
 - Permission requests are answered only when you click.
 
 ## Code signing

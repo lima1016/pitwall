@@ -22,7 +22,7 @@ pitwall: Claude Code 세션 여러 개를 한 화면에서 관리하는 로컬 �
 - `crates/pitwall-core`: 도메인 로직. axum, HTTP 타입에 의존하지 않는다.
 - `crates/pitwall-cli`: 실행 파일, 서버, CLI 명령.
 - `app/`: Flutter 데스크톱 앱, 유일한 UI. 서버 API의 클라이언트일 뿐이고 Rust 코어를 직접 쓰지 않는다. API 타입·REST·WebSocket·`runtime.json` 읽기는 `app/lib/api/` 한 곳에.
-- 앱은 `127.0.0.1`에만 접속하고 토큰은 메모리에만 둔다(로그·화면 출력 금지, DESIGN.md 7.1). 예외는 업데이트(`app/lib/update/`, 7장 7) 하나. 연결된 계정(GitHub·GitLab·Jira)의 외부 접속은 서버가 등록된 주소로만 하고, 그 토큰은 Windows 자격 증명 관리자에만 둔다(7.3).
+- 앱은 `127.0.0.1`에만 접속하고 토큰은 메모리에만 둔다(로그·화면 출력 금지, DESIGN.md 7.1). 예외는 업데이트(`app/lib/update/`, 7장 7) 하나. 연결된 계정(GitHub·Jira)의 외부 접속은 서버가 등록된 주소로만 하고, 그 토큰은 Windows 자격 증명 관리자에만 둔다(7.3).
 - 세션 상태 전환은 `pitwall-core/src/session/state.rs` 한 곳에서만 한다.
 - 경로 처리는 `pitwall-core`의 경로 유틸을 거친다. Windows를 항상 고려한다.
 
