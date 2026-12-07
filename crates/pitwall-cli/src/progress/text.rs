@@ -126,6 +126,8 @@ pub fn status(s: &Status, lang: Lang) -> String {
                 tag(from)
             )
         }
+        (Status::NotRestored, Lang::Ko) => "옛 버전으로 되돌리지 못했습니다 · 다시 시도".into(),
+        (Status::NotRestored, Lang::En) => "Could not roll back · retry".into(),
         (Status::NotChanged, Lang::Ko) => {
             "다른 프로그램이 설치 폴더를 쓰고 있었습니다 · 바꾸지 않음".into()
         }

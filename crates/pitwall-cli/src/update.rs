@@ -55,6 +55,8 @@ pub enum Outcome {
     InUse,
     /// 새 버전을 넣지 못해 옛 버전으로 되돌렸다.
     Swap,
+    /// 새 버전을 넣지 못했고 옛 버전도 되돌리지 못했다. 설치 폴더가 없고 옛 버전은 작업 폴더 `old`에 있다.
+    RollbackFailed,
     /// 교체할 것이 없다(작업 폴더에 새 버전이 없거나 설치 폴더가 없다).
     NothingToDo,
 }
@@ -65,6 +67,7 @@ impl Outcome {
             Outcome::Ok => None,
             Outcome::InUse => Some("in_use"),
             Outcome::Swap => Some("swap"),
+            Outcome::RollbackFailed => Some("rollback_failed"),
             Outcome::NothingToDo => Some("nothing"),
         }
     }
@@ -338,6 +341,13 @@ pub fn apply(
                 close_after: None,
             });
         }
+        Outcome::RollbackFailed => {
+            report.send(Event::Status(Some(Status::NotRestored)));
+            report.send(Event::Finish {
+                actions: FAIL_ACTIONS.to_vec(),
+                close_after: None,
+            });
+        }
         Outcome::NothingToDo => {
             report.send(Event::Status(Some(Status::NotChanged)));
             report.send(Event::Finish {
@@ -468,7 +478,7 @@ fn put_new(
     roll_back(target, old, ops, log)
 }
 
-/// 옛 버전을 설치 폴더 자리로 되돌린다. 실패해도 `old`는 남아 다음 실행이 다시 해 본다.
+/// 옛 버전을 설치 폴더 자리로 되돌린다. 실패해도 `old`는 남아 [다시 시도]나 다음 실행이 다시 해 본다.
 fn roll_back(target: &Path, old: &Path, ops: &mut impl Ops, log: &mut Log<'_>) -> Outcome {
     for _ in 0..10 {
         if ops.rename(old, target).is_ok() {
@@ -478,7 +488,7 @@ fn roll_back(target: &Path, old: &Path, ops: &mut impl Ops, log: &mut Log<'_>) -
         ops.sleep(RETRY_EVERY);
     }
     log.line("rollback failed");
-    Outcome::Swap
+    Outcome::RollbackFailed
 }
 
 fn result_json(outcome: Outcome, version: Option<&str>, failure: &Failure, logged: bool) -> String {
@@ -530,6 +540,8 @@ mod tests {
         sleeps: u32,
         launched: Vec<PathBuf>,
         new: PathBuf,
+        /// `old` → `<target>`(되돌리기)를 실패시킨다.
+        fail_restore: bool,
         holders: Vec<Holder>,
         /// 1단계에서 이 횟수만큼 "아직 떠 있음"을 돌려준다.
         running_polls: u32,
@@ -547,6 +559,7 @@ mod tests {
                 sleeps: 0,
                 launched: Vec::new(),
                 new: work.join("new"),
+                fail_restore: false,
                 holders: Vec::new(),
                 running_polls: 0,
                 asked_holders: Vec::new(),
@@ -566,6 +579,9 @@ mod tests {
                 if self.new_tries <= self.fail_new {
                     return Err(io::Error::from_raw_os_error(5));
                 }
+            }
+            if self.fail_restore && from.ends_with("old") {
+                return Err(io::Error::from_raw_os_error(5));
             }
             fs::rename(from, to)
         }
@@ -876,6 +892,29 @@ mod tests {
                 from: env!("CARGO_PKG_VERSION").into()
             }))
         );
+    }
+
+    /// 되돌리기까지 실패하면 되돌렸다고 하지 않는다. 옛 버전은 작업 폴더에 남고 [다시 시도]가 되돌린다.
+    #[test]
+    fn failed_rollback_is_reported_and_retry_restores() {
+        let (_tmp, target, work) = setup();
+        let mut ops = FakeOps::new(&work);
+        ops.fail_new = u32::MAX;
+        ops.fail_restore = true;
+        let rec = Rec::default();
+        assert_eq!(
+            apply(&target, None, &mut ops, &rec),
+            Outcome::RollbackFailed
+        );
+        assert!(!target.exists());
+        assert_eq!(read(&work.join("old").join(APP_EXE)), "old");
+        assert_eq!(result(&work)["reason"], "rollback_failed");
+        assert_eq!(rec.statuses().last(), Some(&Some(Status::NotRestored)));
+        assert_eq!(rec.finish(), Some((FAIL_ACTIONS.to_vec(), None)));
+
+        ops.fail_restore = false;
+        assert_eq!(apply(&target, None, &mut ops, &rec), Outcome::Swap);
+        assert_eq!(read(&target.join(APP_EXE)), "old");
     }
 
     #[test]
