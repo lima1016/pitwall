@@ -28,6 +28,7 @@ import 'ui/notice_bubble.dart';
 import 'ui/project_panels.dart';
 import 'ui/server_launch.dart';
 import 'ui/sidebar.dart';
+import 'ui/frame_cost.dart';
 import 'ui/settings_dialog.dart';
 import 'ui/top_bar.dart';
 import 'ui/update_dialog.dart';
@@ -37,6 +38,8 @@ import 'update/update_controller.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // 그리기가 무거운 PC를 알아 두고 펫 장 수를 줄인다(lib/ui/frame_cost.dart).
+  FrameCost.start();
   // 잡은 오류를 %APPDATA%\pitwall\logs\app.log에 남긴다 (DESIGN.md M6.7). 기존 처리도 그대로 한다.
   ErrorLog(errorLogFile(Platform.environment)).install();
   final settings = SettingsStore.forEnvironment();

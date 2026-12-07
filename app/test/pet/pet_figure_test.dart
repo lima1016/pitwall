@@ -274,6 +274,15 @@ void main() {
       expect(petFrameInterval(PetMood.idle, animatedSvg: false), beat * 3);
     });
 
+    test('그리기가 무거운 PC면 움직이는 장은 2박자마다(초당 6장), 정지 idle은 그대로 3박자', () {
+      const beat = Duration(microseconds: 83333);
+      for (final m in PetMood.values) {
+        expect(petFrameInterval(m, animatedSvg: true, heavy: true), beat * 2, reason: '$m');
+      }
+      expect(petFrameInterval(PetMood.working, animatedSvg: false, heavy: true), beat * 2);
+      expect(petFrameInterval(PetMood.idle, animatedSvg: false, heavy: true), beat * 3);
+    });
+
     /// vsync(60Hz)마다 한 번씩 [total] 동안 그려 보고, 펫 자세가 바뀐 장 수를 센다.
     Future<int> framesOver(WidgetTester tester, Duration total) async {
       var frames = 0;
