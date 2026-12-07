@@ -301,6 +301,8 @@ abstract class Strings {
   String get notifyPermission;
   String get notifyInput;
   String get notifyDone;
+  String get trayMute;
+  String get trayQuit;
   String notifyMany(int n);
   String notifyMore(int n);
 

@@ -3,6 +3,7 @@
 #include <flutter/standard_method_codec.h>
 #include <psapi.h>
 #include <shellapi.h>
+#include <windowsx.h>
 
 #include <cstdint>
 #include <iterator>
@@ -15,6 +16,8 @@ namespace {
 
 constexpr UINT kTrayCallback = WM_APP + 0x51;
 constexpr UINT kTrayId = 1;
+constexpr UINT kMenuMute = 1;
+constexpr UINT kMenuQuit = 2;
 
 using flutter::EncodableMap;
 using flutter::EncodableValue;
@@ -111,6 +114,9 @@ DesktopChannel::~DesktopChannel() {
   channel_->SetMethodCallHandler(nullptr);
   window_channel_->SetMethodCallHandler(nullptr);
   RemoveTrayIcon();
+  if (menu_owner_ != nullptr) {
+    ::DestroyWindow(menu_owner_);
+  }
 }
 
 void DesktopChannel::HandleWindowCall(
@@ -265,6 +271,24 @@ void DesktopChannel::HandleMethodCall(
     }
     result->Success(EncodableValue(
         Notify(Utf16FromUtf8(*title), Utf16FromUtf8(*body), std::move(key))));
+  } else if (method == "setTrayMenu") {
+    const auto mute = StringArg(call, "mute");
+    const auto quit = StringArg(call, "quit");
+    if (!mute || !quit) {
+      result->Error("bad_args", "mute and quit are required");
+      return;
+    }
+    menu_mute_ = Utf16FromUtf8(*mute);
+    menu_quit_ = Utf16FromUtf8(*quit);
+    muted_ = false;
+    if (const auto* map = std::get_if<EncodableMap>(call.arguments())) {
+      const auto it = map->find(EncodableValue("muted"));
+      if (it != map->end()) {
+        const auto* b = std::get_if<bool>(&it->second);
+        muted_ = b != nullptr && *b;
+      }
+    }
+    result->Success(EncodableValue(EnsureTrayIcon()));
   } else if (method == "processImageName") {
     const auto* map = std::get_if<EncodableMap>(call.arguments());
     const EncodableValue* pid = nullptr;
@@ -398,10 +422,50 @@ bool DesktopChannel::HandleMessage(UINT message, WPARAM wparam,
     case WM_LBUTTONUP:
       BringToFront();
       break;
+    case WM_CONTEXTMENU:
+      // NOTIFYICON_VERSION_4: wparam에 화면 좌표가 온다.
+      ShowTrayMenu(GET_X_LPARAM(wparam), GET_Y_LPARAM(wparam));
+      break;
     default:
       break;
   }
   return true;
+}
+
+void DesktopChannel::ShowTrayMenu(int x, int y) {
+  if (menu_mute_.empty() || menu_quit_.empty()) {
+    return;
+  }
+  if (menu_owner_ == nullptr) {
+    menu_owner_ = ::CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP,
+                                    0, 0, 0, 0, nullptr, nullptr,
+                                    ::GetModuleHandleW(nullptr), nullptr);
+    if (menu_owner_ == nullptr) {
+      return;
+    }
+  }
+  HMENU menu = ::CreatePopupMenu();
+  if (menu == nullptr) {
+    return;
+  }
+  ::AppendMenuW(menu, MF_STRING | (muted_ ? MF_CHECKED : MF_UNCHECKED),
+                kMenuMute, menu_mute_.c_str());
+  ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  ::AppendMenuW(menu, MF_STRING, kMenuQuit, menu_quit_.c_str());
+  // 주인 창이 앞에 있어야 메뉴 밖을 누를 때 닫힌다.
+  ::SetForegroundWindow(menu_owner_);
+  const UINT cmd = static_cast<UINT>(::TrackPopupMenu(
+      menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, x, y, 0,
+      menu_owner_, nullptr));
+  ::PostMessageW(menu_owner_, WM_NULL, 0, 0);
+  ::DestroyMenu(menu);
+  if (cmd == kMenuMute) {
+    channel_->InvokeMethod("trayMuteToggled", nullptr);
+  } else if (cmd == kMenuQuit) {
+    // 창 X와 같은 길: 종료 확인(ExitGuard)이 뜰 수 있으니 창을 앞으로 가져온다.
+    BringToFront();
+    ::PostMessageW(window_, WM_CLOSE, 0, 0);
+  }
 }
 
 bool DesktopChannel::IsForeground() const {

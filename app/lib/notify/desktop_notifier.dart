@@ -30,13 +30,35 @@ class DesktopNotifier {
     if (_started || _disposed) return;
     _started = true;
     shell.setClickHandler(_onClick);
+    shell.setMuteHandler(_toggleMute);
     controller.addListener(_onChange);
     controller.jira.onNew = (batch) => unawaited(_quiet(_deliverJira(batch)));
     _onChange();
   }
 
+  /// 트레이 메뉴 [알림 끄기] (#271). 저장하지 않는다: 앱을 다시 켜면 풀린다.
+  /// 켜져 있으면 알림·깜빡임을 내지 않는다. 창 제목의 대기 수는 그대로 둔다.
+  bool get muted => _muted;
+  bool _muted = false;
+  (String, String, bool)? _menu;
+
+  void _toggleMute() {
+    if (_disposed) return;
+    _muted = !_muted;
+    _syncMenu();
+  }
+
+  /// 메뉴 글자(언어)나 체크가 달라졌을 때만 런너에 보낸다.
+  void _syncMenu() {
+    final menu = (L.trayMute, L.trayQuit, _muted);
+    if (menu == _menu) return;
+    _menu = menu;
+    unawaited(_quiet(shell.setTrayMenu(mute: menu.$1, quit: menu.$2, muted: menu.$3)));
+  }
+
   void _onChange() {
     if (_disposed) return;
+    _syncMenu();
     final sessions = controller.board.sessions;
     final waiting = sessions.where((s) => s.status.isWaiting).length;
     if (waiting != _lastWaiting) {
@@ -44,7 +66,7 @@ class DesktopNotifier {
       unawaited(_quiet(shell.setTitle(windowTitle(waiting))));
     }
     final entered = _tracker.track(sessions);
-    if (entered.isEmpty) return;
+    if (entered.isEmpty || _muted) return;
     // 화면 상태는 지금 값을 잡아 둔다 (창이 앞에 있는지는 비동기로 묻는다).
     final focusKey = controller.focused?.key;
     final layout = controller.split;
@@ -99,7 +121,7 @@ class DesktopNotifier {
   /// Jira 알림 (DESIGN.md M6.5-J1). 한 번 확인에서 온 묶음이 2개 이상이면 하나로 묶는다.
   /// Jira 화면을 앞에서 보고 있으면 띄우지 않는다.
   Future<void> _deliverJira(List<JiraNotice> batch) async {
-    if (_disposed || batch.isEmpty) return;
+    if (_disposed || _muted || batch.isEmpty) return;
     // Jira 화면을 보고 있으면 목록이 바로 보인다.
     if (controller.view == AppView.jira && await shell.isForeground()) return;
     if (_disposed) return;

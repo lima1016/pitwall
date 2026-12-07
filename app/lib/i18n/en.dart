@@ -468,6 +468,10 @@ class EnStrings extends Strings {
   @override
   final notifyDone = 'Finished';
   @override
+  final trayMute = 'Mute notifications';
+  @override
+  final trayQuit = 'Quit';
+  @override
   String notifyMany(int n) => _plural(n, '1 session needs you', '$n sessions need you');
   @override
   String notifyMore(int n) => '+$n more';

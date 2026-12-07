@@ -453,6 +453,10 @@ class KoStrings extends Strings {
   @override
   final notifyDone = '작업을 마쳤습니다';
   @override
+  final trayMute = '알림 끄기';
+  @override
+  final trayQuit = '종료';
+  @override
   String notifyMany(int n) => '세션 $n개를 확인하세요';
   @override
   String notifyMore(int n) => '외 $n개';

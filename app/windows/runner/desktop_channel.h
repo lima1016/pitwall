@@ -61,6 +61,8 @@ class DesktopChannel {
   bool EnsureTrayIcon();
   void RemoveTrayIcon();
   void SendClicked();
+  // 트레이 아이콘 오른쪽 클릭 메뉴 (#271): [알림 끄기](체크) · [종료]. 글자는 앱이 준다(setTrayMenu).
+  void ShowTrayMenu(int x, int y);
   // 살아 있는 pid의 실행 파일 이름(예: pitwall.exe, UTF-8). 없거나 끝났으면 nullopt.
   static std::optional<std::string> ProcessImageName(int64_t pid);
   // pid의 working set 바이트. 못 열거나 못 읽으면 nullopt.
@@ -92,6 +94,12 @@ class DesktopChannel {
   UINT taskbar_created_;
   bool tray_added_ = false;
   std::wstring tip_ = L"pitwall";
+  // 메뉴 글자와 [알림 끄기] 체크. 글자를 받기 전에는 메뉴를 띄우지 않는다.
+  std::wstring menu_mute_;
+  std::wstring menu_quit_;
+  bool muted_ = false;
+  // 메뉴 주인으로 쓰는 숨은 창: 메뉴를 띄울 때 앱 창이 앞으로 나오지 않게 한다.
+  HWND menu_owner_ = nullptr;
   // 마지막 알림의 세션 key. 풍선은 알림마다 값을 실을 수 없어 마지막 것을 연다.
   std::optional<std::string> last_key_;
 };
