@@ -342,6 +342,20 @@ void main() {
       });
     }
 
+    testWidgets('세션 이름이 길면 상태 글자 바로 앞까지 쓰고, 상태 글자는 줄 오른쪽에 붙는다', (tester) async {
+      final long = 'feat/${'a-very-long-session-name-' * 4}';
+      await pumpWithGit(tester, sessions: [
+        session('obsa1111', workspace: 'C:/git/app-api', branch: long),
+      ]);
+      await open(tester, 'obsa1111', name: long);
+      await settle(tester);
+      final row = find.byKey(const ValueKey('wt-session-obsa1111'));
+      final status = tester.getRect(find.descendant(of: row, matching: find.text(ko.status(Status.working))));
+      final name = tester.getRect(find.descendant(of: row, matching: find.textContaining('a-very-long')));
+      expect(status.left - name.right, lessThan(12), reason: '이름과 상태 사이에 빈 자리가 없다');
+      expect(tester.getRect(row).right - status.right, lessThan(40), reason: '상태는 오른쪽 끝([중지] 자리 앞)');
+    });
+
     testWidgets('줄이 지금 칸으로 옮겨 가도 같은 줄(상태)을 쓴다', (tester) async {
       await pumpWithGit(tester, sessions: [session('obsa1111'), session('obsb2222', workspace: 'C:/git/app-api')]);
       await open(tester, 'obsa1111');

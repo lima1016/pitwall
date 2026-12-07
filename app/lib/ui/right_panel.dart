@@ -1307,13 +1307,11 @@ class _SessionRowState extends State<_SessionRow> {
           ),
           const SizedBox(width: S.s1),
           if (s.contextPercent != null) ...[ContextChip(session: s, controller: c), const SizedBox(width: S.s1 + 2)],
-          Flexible(
-            child: Text(
-              L.status(s.status),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: F.text(size: 11, color: s.status.isWaiting ? p.hot : p.muted),
-            ),
+          // 상태 글자는 제 폭만: Flexible이면 이름과 남는 폭을 반씩 나눠 이름이 일찍 잘리고 오른쪽이 빈다.
+          Text(
+            L.status(s.status),
+            maxLines: 1,
+            style: F.text(size: 11, color: s.status.isWaiting ? p.hot : p.muted),
           ),
           // [중지]: 분할 칸 머리줄과 같은 확인창을 거친다. 확인 없이 끄는 길은 없다.
           if (s.canStop)
