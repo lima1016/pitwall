@@ -532,6 +532,8 @@ class KoStrings extends Strings {
   @override
   final newBaseDefault = '기본 브랜치';
   @override
+  String newLastFetch(String ago) => '마지막 fetch $ago';
+  @override
   final newBranchSpaces = '브랜치 이름에는 공백을 넣을 수 없습니다.';
   @override
   final newWorktree = 'worktree';

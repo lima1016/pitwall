@@ -139,6 +139,7 @@ class GitSummary {
   const GitSummary({
     required this.branch,
     this.defaultBase,
+    this.lastFetch,
     required this.worktrees,
     required this.changedFiles,
     required this.recentCommits,
@@ -149,6 +150,9 @@ class GitSummary {
 
   /// 새 worktree 기본 기준 (DESIGN.md 4.6). null이면 메인 폴더 HEAD.
   final String? defaultBase;
+
+  /// 마지막 fetch 시각 (`FETCH_HEAD` 수정 시각). 모르면 null.
+  final DateTime? lastFetch;
   final List<Worktree> worktrees;
 
   /// `git status --porcelain` 줄 수
@@ -162,6 +166,10 @@ class GitSummary {
     return GitSummary(
       branch: _as<String>(m?['branch']),
       defaultBase: _as<String>(m?['default_base']),
+      lastFetch: switch (_as<String>(m?['last_fetch'])) {
+        final v? => DateTime.tryParse(v),
+        null => null,
+      },
       worktrees: _list(m?['worktrees'], Worktree.fromJson),
       changedFiles: _as<int>(m?['changed_files']) ?? 0,
       recentCommits: _list(m?['recent_commits'], Commit.fromJson),

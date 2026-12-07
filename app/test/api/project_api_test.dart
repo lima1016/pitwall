@@ -129,6 +129,7 @@ void main() {
       final g = GitSummary.parse({
         'branch': null,
         'default_base': 'origin/main',
+        'last_fetch': '2026-12-04T01:02:03Z',
         'changed_files': 3,
         'worktrees': [
           {'path': r'C:\git\app', 'head': 'abc', 'branch': 'main', 'detached': false, 'bare': false},
@@ -142,6 +143,7 @@ void main() {
       });
       expect(g.branch, isNull);
       expect(g.defaultBase, 'origin/main');
+      expect(g.lastFetch, DateTime.utc(2026, 12, 4, 1, 2, 3));
       expect(g.changedFiles, 3);
       expect(g.worktrees.length, 2);
       expect(g.worktrees[0].branch, 'main');
@@ -155,6 +157,7 @@ void main() {
       final g = GitSummary.parse({'branch': 'main'});
       expect(g.branch, 'main');
       expect(g.defaultBase, isNull);
+      expect(g.lastFetch, isNull);
       expect(g.changedFiles, 0);
       expect(g.worktrees, isEmpty);
       expect(g.recentCommits, isEmpty);
