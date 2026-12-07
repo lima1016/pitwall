@@ -70,19 +70,32 @@ pub fn write_session_settings(path: &Path, exe: &Path) -> Result<(), InitError> 
     })
 }
 
-/// pitwall이 추가한 명령인지. 실행 파일 이름(`pitwall`, `pitwall.exe`, hook 사본 `pitwall-hook(.exe)`)과
-/// ` hook `이 함께 있어야 한다.
+/// pitwall이 추가한 명령인지. 프로그램(따옴표로 감쌌으면 따옴표 안 전체)의 파일 이름이 `pitwall`, `pitwall.exe`,
+/// hook 사본 `pitwall-hook(.exe)`이고 첫 인자가 `hook`이어야 한다. 설치 경로에 ` hook `이 들어 있어도 된다.
 pub fn is_pitwall_command(cmd: &str) -> bool {
-    let lower = cmd.to_ascii_lowercase();
-    let Some((program, _)) = lower.split_once(" hook ") else {
-        return false;
+    let cmd = cmd.trim_start();
+    let (program, rest) = match cmd.strip_prefix('"') {
+        Some(quoted) => match quoted.split_once('"') {
+            Some(split) => split,
+            None => return false,
+        },
+        None => cmd.split_at(cmd.find(char::is_whitespace).unwrap_or(cmd.len())),
     };
-    let program = program.trim().trim_matches('"');
+    // 따옴표 바로 뒤에 붙은 인자(`"…"hook`)는 셸에서 프로그램 이름의 일부가 된다.
+    if !rest.starts_with(char::is_whitespace) {
+        return false;
+    }
+    if !rest
+        .split_whitespace()
+        .next()
+        .is_some_and(|a| a.eq_ignore_ascii_case("hook"))
+    {
+        return false;
+    }
     let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
-    matches!(
-        name,
-        "pitwall" | "pitwall.exe" | "pitwall-hook" | "pitwall-hook.exe"
-    )
+    ["pitwall", "pitwall.exe", "pitwall-hook", "pitwall-hook.exe"]
+        .iter()
+        .any(|n| name.eq_ignore_ascii_case(n))
 }
 
 fn shape(msg: &str) -> InitError {
@@ -640,6 +653,32 @@ mod tests {
         assert!(!is_pitwall_command("my-pitwall-helper hook Stop"));
         assert!(!is_pitwall_command("echo pitwall"));
         assert!(!is_pitwall_command("notify.sh"));
+    }
+
+    /// 설치 경로에 ` hook `이 들어 있어도 자기 명령을 알아보고, 다시 설치해도 겹치지 않는다.
+    #[test]
+    fn install_path_containing_hook_word() {
+        let odd = PathBuf::from(r"C:\my hook tools\pitwall.exe");
+        let c = hook_command(&odd, HookKind::Stop);
+        assert!(is_pitwall_command(&c), "{c}");
+        assert!(is_pitwall_command(&format!("{c} {SESSION_FLAG}")));
+        // 같은 폴더의 다른 프로그램, 따옴표 안에서 끝나는 이름은 pitwall 것이 아니다.
+        assert!(!is_pitwall_command(
+            r#""C:/my hook tools/notify.exe" hook Stop"#
+        ));
+        assert!(!is_pitwall_command(r#""C:/pitwall hook x/run.exe" go"#));
+        assert!(!is_pitwall_command(r#""C:/tools/pitwall.exe" statusline"#));
+        assert!(!is_pitwall_command(r#""C:/tools/pitwall.exe"hook Stop"#));
+
+        let mut v = json!({});
+        install(&mut v, &odd).unwrap();
+        install(&mut v, &odd).unwrap();
+        for k in HookKind::ALL {
+            assert_eq!(v["hooks"][k.as_str()].as_array().unwrap().len(), 1, "{k:?}");
+        }
+        assert_eq!(state_of(&v, &odd), HookState::Installed);
+        uninstall(&mut v).unwrap();
+        assert_eq!(v, json!({}));
     }
 
     #[test]
