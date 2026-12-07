@@ -33,17 +33,6 @@ pub enum BoardEvent {
     /// 허용된 메모리 파일이 바뀌었다 (만들기, 고치기, 지우기). 경로는 프로젝트 기준 `/` 구분.
     #[serde(rename = "memory.changed")]
     MemoryChanged { project_id: ProjectId, path: String },
-    /// worktree 빌드 결과를 메인 폴더로 복사했다(또는 못 했다).
-    #[serde(rename = "artifact.copied")]
-    ArtifactCopied {
-        project_id: ProjectId,
-        file: String,
-        /// 프로젝트 기준 폴더 (`build/libs`, `target`).
-        dir: String,
-        dest: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        error: Option<String>,
-    },
     /// Jira 알림 하나 (DESIGN.md M6.5-J1).
     #[serde(rename = "jira.notice")]
     JiraNotice { notice: Box<crate::jira::Notice> },
