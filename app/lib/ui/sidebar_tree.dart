@@ -105,7 +105,7 @@ class ProjectAvatar extends StatelessWidget {
   }
 }
 
-/// 세션 줄 왼쪽의 세로 안내선(1.5px, 프로젝트 색) + 들여쓰기. 트리 줄과 "이어서 하기" 줄(sidebar_resume.dart)이 같이 쓴다.
+/// 세션 줄 왼쪽의 세로 안내선(1.5px, 프로젝트 색) + 들여쓰기. 트리 줄이 쓴다.
 class SidebarGuide extends StatelessWidget {
   const SidebarGuide({super.key, required this.child, required this.color, this.inset = 0});
   final Widget child;

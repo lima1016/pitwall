@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pitwall_app/api/client.dart';
 import 'package:pitwall_app/api/launch_types.dart';
 import 'package:pitwall_app/api/project_types.dart' show GitSummary;
+import 'package:pitwall_app/api/restore_types.dart' show Resumable;
 import 'package:pitwall_app/api/runtime.dart';
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/i18n/ko.dart';
@@ -828,6 +829,17 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     });
+  });
+
+  testWidgets('끊긴 세션이 있어도 사이드바에는 [이어서 하기] 줄이 없다 (크게 보기 [기록] 탭 맨 위로 옮김)', (tester) async {
+    final c = await pumpSidebar(tester);
+    c.debugSetResumable([
+      Resumable(sessionId: 's1', projectId: 'p1', workspace: r'C:\git\app', location: 'worktree', lastStatus: 'idle', branch: 'feat/cut'),
+    ]);
+    await tester.tap(find.byKey(const ValueKey('tree-chevron-p1')));
+    await tester.pumpAndSettle();
+    expect(find.text('feat/cut'), findsNothing);
+    expect(find.byIcon(Icons.history), findsNothing);
   });
 }
 

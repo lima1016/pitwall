@@ -510,11 +510,13 @@ class EnStrings extends Strings {
   @override
   String adoptFailed(String error) => "Couldn't open in pitwall: $error";
   @override
-  final resumeGroup = 'Resume';
-  @override
   final resumeAction = 'Resume';
   @override
   final resumeForgetTip = 'Remove from list — git and folders stay';
+  @override
+  final resumeForget = 'Remove';
+  @override
+  final historyInterrupted = 'Interrupted';
 
   @override
   final addTitle = 'Add project';

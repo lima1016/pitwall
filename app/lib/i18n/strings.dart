@@ -326,9 +326,12 @@ abstract class Strings {
   /// 끝난 observed 세션을 pitwall 안에서 이어서 열기 (DESIGN.md 6.1 adopt).
   String get adopt;
   String adoptFailed(String error);
-  String get resumeGroup;
   String get resumeAction;
   String get resumeForgetTip;
+  String get resumeForget;
+
+  /// [기록] 탭 맨 위 끊긴 세션 표시 (서버가 다시 켜지기 전에 끝나지 않은 pitwall 세션).
+  String get historyInterrupted;
 
   String get addTitle;
   String get addClose;
