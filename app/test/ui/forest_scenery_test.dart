@@ -1,0 +1,87 @@
+// 숲 테마의 창 바탕: 사이드바 바탕 띠 + 창 아래 전체 산·숲 + 시간대 하늘(낮 밝음, 밤 별).
+// 글자 위에는 그리지 않는다(맨 아래 층). 시간대가 바뀔 때만 다시 그린다.
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:pitwall_app/main.dart' show themeFor;
+import 'package:pitwall_app/theme/day_phase.dart';
+import 'package:pitwall_app/theme/tokens.dart';
+import 'package:pitwall_app/ui/theme_art.dart';
+
+void main() {
+  Future<DayClock> pump(WidgetTester tester, Palette p, {DayPhase phase = DayPhase.day, double sidebar = 248}) async {
+    tester.view.physicalSize = const Size(1200, 760);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final clock = DayClock.fixed(phase);
+    addTearDown(clock.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: themeFor(p),
+        home: Scaffold(
+          body: ThemeArt(sidebarWidth: sidebar, clock: clock),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    return clock;
+  }
+
+  ForestScenePainter painter(WidgetTester tester) => tester
+      .widgetList<CustomPaint>(
+        find.descendant(of: find.byKey(const ValueKey('forest-scenery')), matching: find.byType(CustomPaint)),
+      )
+      .map((c) => c.painter)
+      .whereType<ForestScenePainter>()
+      .last;
+
+  testWidgets('기본·무궁화 테마에는 풍경이 없다', (tester) async {
+    for (final p in [Palette.dark, Palette.light, Palette.mugunghwaDark]) {
+      await pump(tester, p);
+      expect(find.byKey(const ValueKey('forest-scenery')), findsNothing, reason: '$p');
+    }
+  });
+
+  testWidgets('숲: 사이드바 폭만큼 panel 띠, 풍경은 창 전체 폭, 맨 아래 층에서 따로 칠한다', (tester) async {
+    await pump(tester, Palette.forestDark);
+    final strip = find.byKey(const ValueKey('theme-art-panel'));
+    expect(tester.widget<ColoredBox>(strip).color, Palette.forestDark.panel);
+    expect(tester.getSize(strip).width, 248);
+    final scene = find.byKey(const ValueKey('forest-scenery'));
+    expect(tester.getSize(scene), const Size(1200, 760));
+    expect(find.ancestor(of: scene, matching: find.byType(RepaintBoundary)), findsWidgets);
+    expect(tester.widget(scene), isA<IgnorePointer>());
+    expect(painter(tester).phase, DayPhase.day);
+    expect(painter(tester).dark, isTrue);
+  });
+
+  testWidgets('시간대가 바뀌면 그 시간대로 다시 그린다', (tester) async {
+    final clock = await pump(tester, Palette.forestLight);
+    expect(painter(tester).phase, DayPhase.day);
+    expect(painter(tester).dark, isFalse);
+    clock.set(DayPhase.night);
+    await tester.pumpAndSettle();
+    expect(painter(tester).phase, DayPhase.night);
+  });
+
+  test('하늘: 낮은 위가 밝아지고, 밤은 별(라이트는 위가 어두워짐), 저녁은 옅은 별, 새벽은 별 없음', () {
+    final dayDark = SkyLook.of(DayPhase.day, dark: true), dayLight = SkyLook.of(DayPhase.day, dark: false);
+    expect(dayDark.lift, isNotNull);
+    expect(dayLight.lift, isNotNull);
+    expect(dayDark.stars, 0);
+    final nightDark = SkyLook.of(DayPhase.night, dark: true), nightLight = SkyLook.of(DayPhase.night, dark: false);
+    expect(nightDark.stars, greaterThan(100));
+    expect(nightDark.lift, isNull);
+    expect(nightLight.lift, isNotNull);
+    expect(nightLight.lift!.computeLuminance(), lessThan(0.1), reason: '라이트 밤은 어두운 색으로 덮는다');
+    final dusk = SkyLook.of(DayPhase.dusk, dark: true);
+    expect(dusk.stars, inExclusiveRange(1, nightDark.stars));
+    expect(SkyLook.of(DayPhase.dawn, dark: true).stars, 0);
+  });
+
+  testWidgets('접힌 띠: panel 띠는 띠 폭, 풍경은 그대로', (tester) async {
+    await pump(tester, Palette.forestDark, sidebar: 56);
+    expect(tester.getSize(find.byKey(const ValueKey('theme-art-panel'))).width, 56);
+    expect(find.byKey(const ValueKey('forest-scenery')), findsOneWidget);
+  });
+}

@@ -305,8 +305,8 @@ class PitwallApp extends StatelessWidget {
                 return Stack(
                   fit: StackFit.expand,
                   children: [
-                    // 바탕 그림(무궁화 테마). 접힌 띠에서는 그리지 않는다.
-                    if (!collapsed) const ThemeArt(sidebarWidth: Sidebar.width),
+                    // 바탕 층: 무궁화 그림(펼쳤을 때만), 숲 풍경(창 전체).
+                    ThemeArt(sidebarWidth: collapsed ? SidebarRail.width : Sidebar.width, collapsed: collapsed),
                     row,
                     collapsed
                         ? Positioned(

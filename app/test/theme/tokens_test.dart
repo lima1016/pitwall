@@ -166,6 +166,20 @@ void main() {
       }
     });
 
+    test('바탕 층이 있으면 사이드바·띠·가운데가 바탕을 칠하지 않는다', () {
+      for (final p in [Palette.dark, Palette.light]) {
+        expect((p.sidebarFill, p.railFill, p.mainFill), (p.panel, p.panel, p.bg));
+      }
+      // 무궁화 그림은 펼친 사이드바에만 있다: 접힌 띠와 가운데는 그대로 칠한다.
+      for (final p in [Palette.mugunghwaDark, Palette.mugunghwaLight]) {
+        expect((p.sidebarFill, p.railFill, p.mainFill), (null, p.panel, p.bg));
+      }
+      // 숲 풍경은 창 전체에 깔린다(Jira 화면 포함).
+      for (final p in [Palette.forestDark, Palette.forestLight]) {
+        expect((p.sidebarFill, p.railFill, p.mainFill), (null, null, null));
+      }
+    });
+
     test('로고: 기본 막대, 무궁화 태극, 숲 나무', () {
       expect(Look.basic.mark, BrandMarkStyle.bars);
       expect(Look.mugunghwa.mark, BrandMarkStyle.taegeuk);
