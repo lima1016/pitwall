@@ -725,18 +725,6 @@ fn target(project: &Path, path: &Path) -> Result<Target, WorktreeOpError> {
     }
 }
 
-/// 커밋 안 된 변경이 있는지. `untracked`면 추적 안 된 파일도 센다.
-fn has_changes(dir: &Path, untracked: bool) -> Result<bool, GitError> {
-    let flag = if untracked {
-        "--untracked-files=normal"
-    } else {
-        "--untracked-files=no"
-    };
-    Ok(git_readonly(dir, &["status", "--porcelain", flag])?
-        .lines()
-        .any(|l| !l.trim().is_empty()))
-}
-
 /// 지워도 다시 생겨 정리할 때 알리지 않는 무시된 항목 이름 (빌드 결과·캐시·IDE 폴더).
 const REBUILDABLE: &[&str] = &[
     "target",
@@ -1244,7 +1232,7 @@ pub(crate) mod tests {
             .success();
         assert!(ok);
         summary(&repo).unwrap();
-        assert!(!has_changes(&repo, true).unwrap());
+        assert!(!dirt(&repo).unwrap().changes);
         assert!(is_repo(&repo));
         worktree_paths(&repo);
         current_branch(&repo);
@@ -1280,7 +1268,7 @@ pub(crate) mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let r = repo.clone();
         std::thread::spawn(move || {
-            let _ = has_changes(&r, true);
+            let _ = dirt(&r);
             let _ = local_branches(&r);
             let _ = default_base(&r);
             tx.send(()).unwrap();
@@ -1913,7 +1901,7 @@ pub(crate) mod tests {
         run(&repo, &["merge", "-q", "--no-ff", "--no-edit", "linked"]);
         std::fs::create_dir_all(wt.join("node_modules")).unwrap();
         crate::paths::make_link(&outside, &wt.join("node_modules").join("dep"));
-        assert_eq!(has_changes(&wt, true), Ok(false), "git ignores the link");
+        assert!(!dirt(&wt).unwrap().changes, "git ignores the link");
 
         let report = cleanable_worktrees(&repo, |_| false).unwrap();
         assert!(report.paths.is_empty());
