@@ -110,6 +110,13 @@ abstract interface class DesktopShell {
 
   /// 사용자가 알림을 눌렀을 때. key는 [ToastSpec.key] (묶음이면 null).
   void setClickHandler(void Function(String? key) handler);
+
+  /// 트레이 아이콘 오른쪽 클릭 메뉴의 글자와 [알림 끄기] 체크 (#271). 부르면 아이콘이 없어도 붙인다.
+  /// [종료]는 런너가 창 X와 같은 길로 처리한다.
+  Future<void> setTrayMenu({required String mute, required String quit, required bool muted});
+
+  /// 메뉴에서 [알림 끄기]를 눌렀을 때.
+  void setMuteHandler(void Function() handler);
 }
 
 /// 런너의 메서드 채널. 채널이 없거나(테스트, 다른 OS) 오류가 나도 던지지 않는다.
@@ -146,14 +153,40 @@ class ChannelDesktopShell implements DesktopShell {
   Future<void> notify(ToastSpec toast) =>
       _call<void>('notify', {'key': toast.key, 'title': toast.title, 'body': toast.body});
 
-  @override
-  void setClickHandler(void Function(String? key) handler) {
+  void Function(String? key)? _onClick;
+  void Function()? _onMute;
+  bool _listening = false;
+
+  /// 런너가 부르는 메서드는 채널 하나에 처리기 하나라 여기서 나눈다.
+  void _listen() {
+    if (_listening) return;
+    _listening = true;
     _channel.setMethodCallHandler((call) async {
-      if (call.method != 'notificationClicked') return null;
-      final args = call.arguments;
-      final key = args is Map ? args['key'] : null;
-      handler(key is String && key.isNotEmpty ? key : null);
+      switch (call.method) {
+        case 'notificationClicked':
+          final args = call.arguments;
+          final key = args is Map ? args['key'] : null;
+          _onClick?.call(key is String && key.isNotEmpty ? key : null);
+        case 'trayMuteToggled':
+          _onMute?.call();
+      }
       return null;
     });
+  }
+
+  @override
+  void setClickHandler(void Function(String? key) handler) {
+    _onClick = handler;
+    _listen();
+  }
+
+  @override
+  Future<void> setTrayMenu({required String mute, required String quit, required bool muted}) =>
+      _call<void>('setTrayMenu', {'mute': mute, 'quit': quit, 'muted': muted});
+
+  @override
+  void setMuteHandler(void Function() handler) {
+    _onMute = handler;
+    _listen();
   }
 }
