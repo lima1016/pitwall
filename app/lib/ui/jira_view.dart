@@ -42,10 +42,13 @@ Future<void> _systemOpen(String url) async {
 /// Jira 화면 상태([JiraScreen])를 Jira 화면이 열려 있는 동안만 둔다 (spec §5.9: 열 때 만들고 닫을 때 버린다).
 /// [create]가 있으면 만들고(이미 있으면 그대로), null이 되면 버린다. 사이드바(Jira 메뉴)와 가운데([JiraView])가
 /// [builder]로 같은 상태를 받는다. 위젯 구조는 열고 닫아도 같아서 사이드바·가운데 상태는 남는다.
+/// [api]는 [create]가 쓰는 클라이언트: 서버에 다시 붙어 새 클라이언트가 오면 상태를 다시 만든다
+/// (닫힌 옛 클라이언트를 계속 쓰지 않게). 다시 붙는 중(null)에는 보던 상태를 그대로 둔다.
 class JiraScreenScope extends StatefulWidget {
-  const JiraScreenScope({super.key, required this.create, required this.builder});
+  const JiraScreenScope({super.key, required this.create, required this.builder, this.api});
   final JiraScreen Function()? create;
   final Widget Function(BuildContext context, JiraScreen? screen) builder;
+  final JiraWorkspaceApi? api;
 
   @override
   State<JiraScreenScope> createState() => _JiraScreenScopeState();
@@ -54,24 +57,38 @@ class JiraScreenScope extends StatefulWidget {
 class _JiraScreenScopeState extends State<JiraScreenScope> {
   JiraScreen? _screen;
 
+  /// [_screen]을 만들 때의 [JiraScreenScope.api].
+  JiraWorkspaceApi? _api;
+
   @override
   void initState() {
     super.initState();
     _screen = widget.create?.call();
+    _api = widget.api;
   }
 
   @override
   void didUpdateWidget(JiraScreenScope old) {
     super.didUpdateWidget(old);
     final create = widget.create;
+    final api = widget.api;
     if (create == null) {
-      final gone = _screen;
-      _screen = null;
-      // 이번 프레임에 Jira 화면 위젯들이 듣기를 멈춘 뒤 버린다.
-      if (gone != null) WidgetsBinding.instance.addPostFrameCallback((_) => gone.dispose());
-    } else {
-      _screen ??= create();
+      _drop();
+    } else if (_screen != null && api != null && !identical(api, _api)) {
+      _drop();
+      _screen = create();
+      _api = api;
+    } else if (_screen == null) {
+      _screen = create();
+      _api = api;
     }
+  }
+
+  void _drop() {
+    final gone = _screen;
+    _screen = null;
+    // 이번 프레임에 Jira 화면 위젯들이 듣기를 멈춘 뒤 버린다.
+    if (gone != null) WidgetsBinding.instance.addPostFrameCallback((_) => gone.dispose());
   }
 
   @override

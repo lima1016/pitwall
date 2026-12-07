@@ -71,6 +71,43 @@ Future<(FakeWorkspaceApi, JiraNotices)> pumpJira(
 }
 
 void main() {
+  testWidgets('서버에 다시 붙어 API가 바뀌면 Jira 화면 상태를 새 API로 다시 만든다', (tester) async {
+    final j = JiraNotices()..hasJira = true;
+    final first = FakeWorkspaceApi(), second = FakeWorkspaceApi();
+    JiraWorkspaceApi? api = first;
+    late StateSetter setApi;
+    final seen = <JiraScreen?>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StatefulBuilder(
+          builder: (context, setState) {
+            setApi = setState;
+            final now = api;
+            return JiraScreenScope(
+              api: now,
+              create: () => JiraScreen(jira: j, api: now),
+              builder: (context, screen) {
+                seen.add(screen);
+                return const SizedBox();
+              },
+            );
+          },
+        ),
+      ),
+    );
+    final old = seen.last!;
+    expect(old.ws!.api, same(first));
+    // 다시 연결하는 동안(API 없음)은 보던 화면을 그대로 둔다.
+    setApi(() => api = null);
+    await tester.pump();
+    expect(seen.last, same(old));
+    setApi(() => api = second);
+    await tester.pump();
+    expect(seen.last!.ws!.api, same(second));
+    await tester.pump();
+    expect(old.disposed, isTrue);
+  });
+
   testWidgets('안 읽은 알림이 없으면 기본은 내 할 일이고 J2 목록은 받지 않는다', (tester) async {
     final (api, _) = await pumpJira(tester, mine: false);
     expect(api.count('search'), 2, reason: '내 할 일 두 칸만 (멈춤 조건이 없다)');

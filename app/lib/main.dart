@@ -219,6 +219,7 @@ class PitwallApp extends StatelessWidget {
             // Jira 화면이 열려 있는 동안만 Jira 화면 상태를 두고 사이드바(Jira 메뉴)와 가운데에 같이 준다
             // (DESIGN.md M6.5-J3 사이드바 하나).
             return JiraScreenScope(
+              api: controller.jiraWorkspaceApi,
               create: jiraOpen(controller) ? () => newJiraScreen(controller) : null,
               builder: (context, jira) {
                 final main = RepaintBoundary(
