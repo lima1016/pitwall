@@ -10,7 +10,9 @@ use std::path::PathBuf;
 use super::remove_runtime_if_ours;
 
 /// 서버가 끝난 이유. 로그에는 [`StopReason::as_str`]로 쓴다.
+/// Windows 밖에서는 Ctrl+Break·콘솔 닫기·로그오프가 오지 않는다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) enum StopReason {
     CtrlC,
     CtrlBreak,
@@ -70,7 +72,25 @@ pub(super) async fn signal() -> StopReason {
             r = wait!(w::ctrl_shutdown(), StopReason::Shutdown) => r,
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        // SIGTERM(`kill`, 시스템 종료)은 Windows의 시스템 종료와 같은 이유로 남긴다.
+        let term = async {
+            match signal(SignalKind::terminate()) {
+                Ok(mut s) => {
+                    s.recv().await;
+                    StopReason::Shutdown
+                }
+                Err(_) => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            r = ctrl_c => r,
+            r = term => r,
+        }
+    }
+    #[cfg(not(any(windows, unix)))]
     {
         ctrl_c.await
     }
