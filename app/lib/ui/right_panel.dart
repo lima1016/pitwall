@@ -687,14 +687,15 @@ class _RightPanelState extends State<RightPanel> {
           KeyedSubtree(key: const ValueKey('wt-empty'), child: _line(context, L.rpNoWorktrees, p.muted)),
         if (active.isNotEmpty) _section(context, key: 'wt-sec-active', label: L.rpActive, count: active.length),
         for (final w in active) _row(pr, w),
-        if (cleanable.isNotEmpty)
+        // 0개여도 머리줄과 [모두 정리](흐리게)를 둔다: 버튼이 나왔다 사라졌다 하지 않게.
+        if (git != null)
           _section(
             context,
             key: 'wt-sec-cleanable',
             label: L.rpCleanable,
             count: cleanable.length,
             tooltip: L.rpCleanableTip,
-            trailing: _cleanupAllButton(context),
+            trailing: _cleanupAllButton(context, cleanable.length),
           ),
         for (final w in cleanable) _row(pr, w, dim: true),
       ],
@@ -732,7 +733,15 @@ class _RightPanelState extends State<RightPanel> {
     Widget title = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(label, style: F.text(size: 11, weight: 600, color: p.faint)),
+        // 좁은 패널에서 [trailing]과 겹치면 이름을 줄인다.
+        Flexible(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: F.text(size: 11, weight: 600, color: p.faint),
+          ),
+        ),
         const SizedBox(width: S.s1 + 2),
         Text('$count', style: F.text(size: 11, color: p.muted)),
       ],
@@ -741,15 +750,20 @@ class _RightPanelState extends State<RightPanel> {
     return Padding(
       key: ValueKey(key),
       padding: const EdgeInsets.fromLTRB(6, S.s2, 0, 2),
-      child: Row(children: [title, const Spacer(), ?trailing]),
+      child: Row(
+        children: [
+          Expanded(child: Align(alignment: Alignment.centerLeft, child: title)),
+          ?trailing,
+        ],
+      ),
     );
   }
 
-  /// [모두 정리] 버튼. 진행 중이면 도는 표시와 함께 꺼 둔다.
-  Widget _cleanupAllButton(BuildContext context) {
+  /// [모두 정리] 버튼. 늘 보인다: 정리할 것이 없거나([count] 0) 진행 중이면 흐리게 꺼 둔다.
+  Widget _cleanupAllButton(BuildContext context, int count) {
     final p = context.pal;
-    final enabled = !_cleaningAll && _working.isEmpty;
-    return Row(
+    final enabled = count > 0 && !_cleaningAll && _working.isEmpty;
+    final button = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         if (_cleaningAll) Padding(padding: const EdgeInsets.only(right: S.s1), child: RunSpinner(color: p.muted)),
@@ -758,7 +772,7 @@ class _RightPanelState extends State<RightPanel> {
           key: const ValueKey('wt-cleanup-all'),
           onTap: enabled ? _cleanupAll : null,
           color: p.accent.withValues(alpha: enabled ? 0.10 : 0.05),
-          hoverColor: p.accent.withValues(alpha: 0.18),
+          hoverColor: p.accent.withValues(alpha: enabled ? 0.18 : 0.05),
           borderColor: p.accent.withValues(alpha: enabled ? 0.35 : 0.15),
           radius: R.sm,
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -773,6 +787,8 @@ class _RightPanelState extends State<RightPanel> {
         ),
       ],
     );
+    // 정리할 것이 없으면 왜 꺼졌는지 한 줄.
+    return count > 0 ? button : Tooltip(message: L.rpNothingToClean, child: button);
   }
 
   /// 모든 프로젝트 보기: 프로젝트별 묶음. worktree가 없는 프로젝트는 묶음을 두지 않는다(읽기 실패는 머리줄과 오류).
@@ -861,7 +877,7 @@ class _RightPanelState extends State<RightPanel> {
       if (_opMessage case final m?)
         KeyedSubtree(key: const ValueKey('wt-op-message'), child: _line(context, m, _opFailed ? p.bad : p.fg2)),
       // 한 프로젝트 보기에서는 정리 가능 묶음 머리줄이 [모두 정리]를 맡는다.
-      if (widget.allProjects && cleanable.isNotEmpty)
+      if (widget.allProjects)
         Padding(
           padding: const EdgeInsets.only(bottom: S.s2),
           child: Row(
@@ -874,7 +890,7 @@ class _RightPanelState extends State<RightPanel> {
                   style: F.text(size: 12, color: p.fg2),
                 ),
               ),
-              _cleanupAllButton(context),
+              _cleanupAllButton(context, cleanable.length),
             ],
           ),
         ),

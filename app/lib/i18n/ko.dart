@@ -271,6 +271,8 @@ class KoStrings extends Strings {
   @override
   final rpCleanableTip = '합쳐졌거나 새 커밋이 없고, 바뀐 파일과 도는 세션이 없습니다. 지워도 잃는 것이 없습니다.';
   @override
+  final rpNothingToClean = '정리할 worktree 없음';
+  @override
   String rpBlocked(CleanBlock why) => switch (why) {
     CleanBlock.session => '세션 실행 중',
     CleanBlock.base => '기준 브랜치',

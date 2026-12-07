@@ -281,6 +281,8 @@ class EnStrings extends Strings {
   @override
   final rpCleanableTip = 'Merged or no new commits, no changed files, and no running session. Nothing is lost.';
   @override
+  final rpNothingToClean = 'Nothing to clean';
+  @override
   String rpBlocked(CleanBlock why) => switch (why) {
     CleanBlock.session => 'Session running',
     CleanBlock.base => 'Base branch',

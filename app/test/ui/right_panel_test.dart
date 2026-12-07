@@ -181,8 +181,27 @@ void main() {
       await settle(tester);
       expect(card('C:/git/app-api'), findsOneWidget);
       expect(find.descendant(of: find.byKey(const ValueKey('wt-now')), matching: card('C:/git/app-api')), findsOneWidget);
-      expect(find.byKey(const ValueKey('wt-sec-cleanable')), findsNothing, reason: '남는 정리 가능이 없다');
+      // 남는 정리 가능이 없어도 머리줄과 [모두 정리]는 그대로(흐리게): 버튼이 나왔다 사라졌다 하지 않는다.
+      expect(find.byKey(const ValueKey('wt-sec-cleanable')), findsOneWidget);
+      expect(find.byKey(const ValueKey('wt-cleanup-all')), findsOneWidget);
     });
+
+    testWidgets('정리 가능이 0개면 [모두 정리]는 흐리게 남고, 눌러도 아무것도 안 하며 툴팁에 이유', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      final button = find.byKey(const ValueKey('wt-cleanup-all'));
+      expect(button, findsOneWidget);
+      expect(
+        find.ancestor(of: button, matching: find.byWidgetPredicate((w) => w is Tooltip && w.message == ko.rpNothingToClean)),
+        findsOneWidget,
+      );
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('confirm-ok')), findsNothing, reason: '확인 창이 뜨지 않는다');
+      expect(c.worktreeOps, isEmpty);
+    });
+
 
     testWidgets('줄에는 경로 글자·배지가 없고 경로는 이름 툴팁', (tester) async {
       await pumpWithGit(tester, sessions: [session('obsa1111')]);
@@ -675,12 +694,13 @@ void main() {
       final all = find.byKey(const ValueKey('wt-cleanup-all'));
       final message = find.byKey(const ValueKey('wt-op-message'));
 
-      testWidgets('정리 가능이 없으면 정리 가능 묶음도 [모두 정리]도 없다', (tester) async {
+      testWidgets('정리 가능이 없어도 정리 가능 묶음 머리줄(0)과 [모두 정리]는 남는다', (tester) async {
         await pumpWithGit(tester, sessions: [session('obsa1111')]);
         await open(tester, 'obsa1111');
         await settle(tester);
-        expect(section, findsNothing);
-        expect(all, findsNothing);
+        expect(section, findsOneWidget);
+        expect(find.descendant(of: section, matching: find.text('0')), findsOneWidget);
+        expect(all, findsOneWidget);
       });
 
       testWidgets('서버가 준 경로의 줄만 정리 가능 묶음에. 경로 표기가 달라도 맞춘다', (tester) async {
@@ -1178,6 +1198,13 @@ void main() {
       expect(find.text(ko.rpCleanableCount(1)), findsOneWidget);
       expect(find.byKey(const ValueKey('wt-cleanup-all')), findsOneWidget);
       expect(find.byKey(const ValueKey('right-panel-new-worktree')), findsOneWidget, reason: '보드에서도 [+]');
+    });
+
+    testWidgets('모든 프로젝트: 정리 가능이 0개여도 윗줄 합계와 [모두 정리]가 남는다', (tester) async {
+      final c = await pumpWithGit(tester, sessions: [session('a1')]);
+      await perProject(tester, c);
+      expect(find.text(ko.rpCleanableCount(0)), findsOneWidget);
+      expect(find.byKey(const ValueKey('wt-cleanup-all')), findsOneWidget);
     });
 
     testWidgets('메인 폴더 말고 worktree가 없는 프로젝트는 묶음이 없다', (tester) async {
