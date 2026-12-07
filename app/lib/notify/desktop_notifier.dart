@@ -74,7 +74,9 @@ class DesktopNotifier {
       focusKey: focusKey,
       paneKeys: focusKey == null || layout == null ? const <String>{} : {...layout.visibleKeys},
       filter: controller.filter,
-      dashboard: controller.view == AppView.dashboard,
+      // Jira 화면은 Jira 계정이 있을 때만 보드 대신 나온다(`jiraOpen`).
+      sessionsHidden:
+          controller.view == AppView.dashboard || (controller.view == AppView.jira && controller.jira.hasJira),
     );
     unawaited(_quiet(_deliver(entered, screen)));
   }
@@ -85,7 +87,7 @@ class DesktopNotifier {
 
   Future<void> _deliver(
     List<NotifyEntry> entered,
-    ({String? focusKey, Set<String> paneKeys, BoardFilter filter, bool dashboard}) screen,
+    ({String? focusKey, Set<String> paneKeys, BoardFilter filter, bool sessionsHidden}) screen,
   ) async {
     NotifyPrefs prefs;
     try {
@@ -104,7 +106,7 @@ class DesktopNotifier {
         focusKey: screen.focusKey,
         paneKeys: screen.paneKeys,
         filter: screen.filter,
-        dashboard: screen.dashboard,
+        sessionsHidden: screen.sessionsHidden,
       ),
     );
     if (plan.flash) await shell.flash();

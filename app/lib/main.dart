@@ -73,7 +73,7 @@ Future<void> main() async {
     tree.seeProjects(controller.connectionEpoch, {for (final p in projects) p.id});
   });
   // 펫. 설정은 같은 app_settings.json의 `pet`.
-  final pet = PetController(board: controller, store: PetSettingsStore(settings.file), builtin: loadBuiltinPetAsset);
+  final pet = PetController(board: controller, store: PetSettingsStore.shared(settings), builtin: loadBuiltinPetAsset);
   // 커스텀 제목 표시줄의 창 명령.
   // 창에 파일을 끌어다 놓으면 놓은 자리의 터미널 칸에 경로를 넣는다 (DESIGN.md M6.6 "파일 끌어다 놓기").
   final chrome = WindowChrome()..onFilesDropped = (paths, at) => terminalDropTargets.dropPhysical(paths, at);
@@ -219,6 +219,7 @@ class PitwallApp extends StatelessWidget {
             // Jira 화면이 열려 있는 동안만 Jira 화면 상태를 두고 사이드바(Jira 메뉴)와 가운데에 같이 준다
             // (DESIGN.md M6.5-J3 사이드바 하나).
             return JiraScreenScope(
+              api: controller.jiraWorkspaceApi,
               create: jiraOpen(controller) ? () => newJiraScreen(controller) : null,
               builder: (context, jira) {
                 final main = RepaintBoundary(

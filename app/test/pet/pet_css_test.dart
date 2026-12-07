@@ -223,6 +223,18 @@ void main() {
       expect(samplePetAnimation(a, k, 20).transform!.rotationDeg.abs(), near(180));
     });
 
+    test('아주 짧은 시간(1e-320s 등)이나 아주 긴 경과 시간에도 던지지 않는다. 반복을 셀 수 없으면 정지', () {
+      final k = sheet.keyframes['fsway']!;
+      for (final (dur, t) in [(1e-320, 1.0), (5e-324, 0.5), (1e-300, 1e10), (1e-10, 1e10)]) {
+        for (final dir in PetDirection.values) {
+          final a = anim('fsway', dur, direction: dir);
+          expect(() => samplePetAnimation(a, k, t), returnsNormally, reason: '$dur $t $dir');
+        }
+      }
+      expect(samplePetAnimation(anim('fsway', 1e-320), k, 1).transform, isNull);
+      expect(samplePetAnimation(anim('fsway', 1e-320, iterations: 3), k, 1).transform, isNull);
+    });
+
     test('opacity와 translate를 같이', () {
       final k = sheet.keyframes['mote']!;
       final s = samplePetAnimation(anim('mote', 2), k, 0.5); // 25% → 0%과 50% 사이 절반
