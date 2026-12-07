@@ -16,7 +16,8 @@ import 'package:pitwall_app/i18n/strings.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_controller.dart' show RightPanelTab;
 import 'package:pitwall_app/state/board_state.dart' show ProjectFilter;
-import 'package:pitwall_app/ui/common.dart' show PwButton, RunSpinner;
+import 'package:pitwall_app/theme/tokens.dart' show Palette;
+import 'package:pitwall_app/ui/common.dart' show HoverSurface, PwButton, RunSpinner;
 import 'package:pitwall_app/ui/focus_screen.dart' show SplitPaneView;
 import 'package:pitwall_app/ui/right_panel.dart' show openInExplorer;
 
@@ -277,6 +278,29 @@ void main() {
           reason: '포커스는 아직 그 줄의 아이콘');
       expect(ring('C:/git/app-api'), isFalse, reason: '테두리는 아이콘에만');
     });
+
+    for (final choice in [ThemeChoice.light, ThemeChoice.dark]) {
+      testWidgets('지금 칸의 선택한 세션 줄은 강조색으로 칠하고 좌우가 맞는다 ${choice.name}', (tester) async {
+        final theme = ThemeController(SettingsStore(null));
+        await theme.setChoice(choice);
+        await pumpWithGit(tester, theme: theme, sessions: [
+          session('obsa1111', workspace: 'C:/git/app-api'),
+          session('obsb2222', workspace: 'C:/git/app-api'),
+        ]);
+        await open(tester, 'obsb2222');
+        await settle(tester);
+        final p = choice == ThemeChoice.light ? Palette.light : Palette.dark;
+        HoverSurface surf(String id) =>
+            tester.widget<HoverSurface>(find.descendant(of: find.byKey(ValueKey('wt-session-$id')), matching: find.byType(HoverSurface)).first);
+        final on = surf('obsb2222').color!, off = surf('obsa1111').color!;
+        expect(off.a, 0, reason: '고르지 않은 줄은 바탕 없음');
+        expect(on, p.accent.withValues(alpha: on.a), reason: '고른 줄은 강조색 바탕');
+        expect(on.a, greaterThanOrEqualTo(0.14), reason: '지금 칸의 옅은 강조색 위에서도 보인다');
+        final row = tester.getRect(find.byKey(ValueKey('wt-row-${pathKey('C:/git/app-api')}')));
+        final sel = tester.getRect(find.byKey(const ValueKey('wt-session-obsb2222')));
+        expect(sel.left - row.left, closeTo(row.right - sel.right, 0.5), reason: '좌우 여백이 같다');
+      });
+    }
 
     testWidgets('줄이 지금 칸으로 옮겨 가도 같은 줄(상태)을 쓴다', (tester) async {
       await pumpWithGit(tester, sessions: [session('obsa1111'), session('obsb2222', workspace: 'C:/git/app-api')]);

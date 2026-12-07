@@ -1167,11 +1167,9 @@ class _WorktreeRowState extends State<_WorktreeRow> {
             ),
             ),
           ),
+          // 들여쓰기는 줄 안쪽에서: 고른 줄의 바탕이 worktree 줄과 좌우를 맞춘다.
           for (final s in widget.sessions)
-            Padding(
-              padding: const EdgeInsets.only(left: 15),
-              child: _SessionRow(key: ValueKey('wt-session-${s.key}'), controller: c, session: s, focused: s.key == widget.focusedKey),
-            ),
+            _SessionRow(key: ValueKey('wt-session-${s.key}'), controller: c, session: s, focused: s.key == widget.focusedKey),
         ],
       ),
         ),
@@ -1250,12 +1248,14 @@ class _SessionRowState extends State<_SessionRow> {
     final p = context.pal;
     final s = widget.session;
     final focused = widget.focused;
+    // 고른 줄: 강조색 바탕. 지금 칸(옅은 강조색) 위에서도, 라이트·다크 모두 보이게.
     final row = HoverSurface(
       onTap: () => c.openSession(s),
-      color: focused ? p.fill : const Color(0x00000000),
+      color: focused ? p.accent.withValues(alpha: 0.16) : const Color(0x00000000),
+      hoverColor: focused ? p.accent.withValues(alpha: 0.22) : null,
       noBorder: true,
       radius: R.sm,
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      padding: const EdgeInsets.fromLTRB(21, 4, 6, 4),
       child: Row(
         children: [
           StatusGlyph(s.status, size: 10),
@@ -1265,7 +1265,7 @@ class _SessionRowState extends State<_SessionRow> {
               s.name,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: F.text(size: 12, weight: focused ? 590 : 510, color: p.fg2),
+              style: F.text(size: 12, weight: focused ? 590 : 510, color: focused ? p.fg : p.fg2),
             ),
           ),
           const SizedBox(width: S.s1),
