@@ -406,6 +406,21 @@ void main() {
       expect(sent.join(), '안녕');
     });
 
+    testWidgets('조합 중에는 밑줄 커서다 (블록이면 조합 글자 둘레에 네모 테두리가 보였다)', (tester) async {
+      await pumpLive(tester);
+      TerminalCursorType cursor() => tester.widget<TerminalView>(find.byType(TerminalView)).cursorType;
+      expect(cursor(), TerminalCursorType.block);
+      await engine(tester, 'ㅅ', composing: 1);
+      expect(cursor(), TerminalCursorType.underline);
+      // 조합 글자만 바뀔 때도, 앞 글자가 확정되며 다음 조합이 이어질 때도 밑줄 그대로.
+      await engine(tester, '스', composing: 1);
+      await engine(tester, '스ㅌ', composing: 1);
+      expect(cursor(), TerminalCursorType.underline);
+      await engine(tester, '스트');
+      expect(cursor(), TerminalCursorType.block);
+      expect(sent.join(), '스트');
+    });
+
     testWidgets('엔진이 이미 보낸 글자를 바꾸면서 새 글자를 더하면, 바뀐 만큼 지우고 새로 보낸다', (tester) async {
       await pumpLive(tester);
       await engine(tester, '가나');

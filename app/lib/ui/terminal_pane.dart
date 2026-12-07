@@ -326,7 +326,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     terminalDropTargets.remove(this);
     _unsubscribe?.call();
     _focus.removeListener(_syncInput);
-    _closeInput();
+    _closeInput(rebuild: false);
     _focus.dispose();
     _controller.dispose();
     super.dispose();
@@ -389,20 +389,23 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     WidgetsBinding.instance.addPostFrameCallback((_) => _updateImeRect());
   }
 
-  void _closeInput() {
+  void _closeInput({bool rebuild = true}) {
     final c = _connection;
     _connection = null;
     if (c != null && c.attached) {
       diag.imeDetach();
       c.close();
     }
-    _setComposing(null);
+    _setComposing(null, rebuild: rebuild);
   }
 
   /// 조합 글자를 xterm 렌더러에 넘긴다. TerminalView가 다시 빌드되면 지워지므로 빌드 뒤에도 다시 넣는다.
-  void _setComposing(String? text) {
-    if ((text == null) != (_composing == null)) _trace?.mark(_tracePane, text == null ? 'composing-end' : 'composing');
+  /// 조합이 시작·끝날 때만 다시 빌드한다(커서 모양, [_cursorType]). 조합 중 글자가 바뀔 때는 빌드하지 않는다.
+  void _setComposing(String? text, {bool rebuild = true}) {
+    final toggled = (text == null) != (_composing == null);
+    if (toggled) _trace?.mark(_tracePane, text == null ? 'composing-end' : 'composing');
     _composing = text;
+    if (toggled && rebuild && mounted) setState(() {});
     _applyComposing();
     if (text == null) {
       diag.composingEnd();
@@ -443,6 +446,10 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       if (_reported != (_terminal.viewWidth, _terminal.viewHeight)) diag.sizeMismatch();
     });
   }
+
+  /// 조합 중에는 밑줄 커서. xterm2는 조합 중 커서를 늘 그리는데, 블록이면 칸 높이만 한 커서가
+  /// 조합 글자 배경 둘레로 삐져나와 네모 테두리처럼 보인다.
+  TerminalCursorType get _cursorType => _composing == null ? TerminalCursorType.block : TerminalCursorType.underline;
 
   void _applyComposing() {
     final view = _viewKey.currentState;
@@ -824,7 +831,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
               hardwareKeyboardOnly: true,
               onKeyEvent: _onKeyEvent,
               keyboardAppearance: p.brightness,
-              cursorType: TerminalCursorType.block,
+              cursorType: _cursorType,
               // 프로그램이 깜박임을 요청해도 깜박이지 않는다. 깜박일 때마다 터미널을 다시 그린다.
               cursorBlink: false,
               shortcuts: terminalShortcuts,
