@@ -85,7 +85,7 @@ M6.3·M6.9가 쓰는 위치:
 - 서버 대기 `permission::WAIT_TIMEOUT` 50초. 결정이 있으면 200 + 출력 JSON, 없으면 204. `pitwall hook`은 HTTP 타임아웃 55초, 200이고 올바른 결정일 때만 `hookEventName`·`decision.behavior`·`decision.message`로 다시 만들어 쓴다.
 - 세션의 `pending` 하나가 기준. 터미널 응답·중지·종료·새 권한 요청, 같은 세션의 `UserPromptSubmit`·`Stop`, 권한을 건 에이전트와 `agent_id`가 같은(둘 다 없음 포함) `PreToolUse`·`PostToolUse`이면 정리되고 hook은 결정 없이 끝난다. 다른 에이전트의 도구 이벤트는 대기를 건드리지 않는다(`PermissionRequest`에는 `tool_use_id`가 없다).
 - 타임아웃·hook 끊김: `needs_permission`은 두고 `request_id`만 비운다(터미널에서 답함).
-- **보드가 없을 때**: `/ws` 클라이언트가 없으면 바로 204. 대기 중 마지막 `/ws`가 끊기면 모두 만료(`timed_out`, 204).
+- **보드가 없을 때**: 앱 `/ws` 연결이 없으면 바로 204. 대기 중 마지막 앱 연결이 끊기면 모두 만료(`timed_out`, 204). CLI는 `x-pitwall-client: cli` 헤더로 붙고 세지 않는다(답할 수 없다).
 - 없거나 정리된 요청에 답하면 404. 결정은 한 번만. "항상 허용" 저장 없음.
 
 ### 4.5 owned 세션 (PTY)
@@ -135,8 +135,9 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 - **`sessions.json`** (서버만): `{ "version": 1, "sessions": [{ tag, session_id, project_id, workspace, location, branch, started_at, last_at, last_status, resumed_from, prompted, name }] }`.
   - `session_id`는 묶이기 전 `null`. `location` = `main_folder`|`worktree`. 시각 RFC 3339. `resumed_from` = 이어서 띄운 원래 id. `prompted` = 지시를 받았는가. 그룹은 두지 않는다(옛 `group` 키는 무시).
   - 제목·지시·프롬프트·활동·대기 요청·출력은 **남기지 않는다**.
-  - 바뀔 때 원자적으로 쓴다. 상한 50개(`last_at` 오래된 것부터), 같은 `session_id`는 최근 하나.
+  - 바뀔 때 원자적으로 쓴다. 상한 50개(`last_at` 오래된 것부터), 같은 `session_id`는 최근 하나. 쓰기에 실패하면 30초마다 다시 쓴다(경고는 한 번).
   - 깨졌거나 `version` ≠ 1이면 `sessions.broken-<UTC 시각>.json`(최근 3개)으로 옮기고 빈 목록. 모르는 필드는 무시.
+  - 읽기 자체가 실패하면(잠김 등) 옮기거나 덮어쓰지 않고, 30초마다 다시 읽어 그동안 모은 기록과 합쳐 쓴다.
 - **`session-hooks.json`**: 서버 시작 때 쓴다. `{"hooks": {<각 이벤트>: [{"hooks":[{"type":"command","command":"\"<hook exe>\" hook <이벤트> --session"}]}]}, "statusLine": {"type":"command","command":"\"<hook exe>\" statusline","padding":0}}`.
 - **앱 쪽 파일** (`%APPDATA%\pitwall\`): `app_settings.json`은 화면 설정만(토큰·포트 없음, 모르는 필드 보존). 깨졌으면 저장할 때 `app_settings.json.bad` 하나로 남기고 기본값에서 시작. 예외 `server_exe`는 사용자가 넣고 앱은 읽기만(7.2). 그 밖 `pets/`, `logs/app.log`(1MB), `logs/update.log`·`uninstall.log`(256KB), 각 `.1` 하나. 앱은 `config.toml`의 `[notifications]`만 읽는다.
 

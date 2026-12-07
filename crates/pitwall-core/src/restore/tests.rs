@@ -1419,3 +1419,99 @@ fn graceful_shutdown_keeps_the_resume_list() {
     assert_eq!(resumable_after_shutdown(false), want, "예전 동작");
     assert_eq!(resumable_after_shutdown(true), want);
 }
+
+// ---- 못 쓰거나 못 읽을 때 (디스크 가득, 백신 잠금) ----
+
+fn file_text(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap()
+}
+
+/// 한 번 못 쓴 변경은 다음 변경을 기다리지 않고 `flush`가 다시 쓴다. 할 일이 없으면 쓰지 않는다.
+#[test]
+fn failed_save_is_written_by_a_later_flush() {
+    let f = fixture();
+    let path = f.root.join(FILE_NAME);
+    let (r, _) = Restore::open(path.clone());
+    assert!(!r.flush().unwrap(), "할 일이 없으면 쓰지 않는다");
+    assert!(!path.exists());
+    let (_, s) = owned(&f, "a");
+    // 그 이름에 폴더가 있으면 바꿔 끼우기가 실패한다.
+    std::fs::create_dir(&path).unwrap();
+    assert!(r.observe(&s, &f.board).is_err());
+    assert!(r.flush().is_err(), "아직 막혀 있다");
+    std::fs::remove_dir(&path).unwrap();
+    // 바뀐 것이 없어 observe는 다시 쓰지 않는다. flush가 쓴다.
+    assert!(!r.observe(&s, &f.board).unwrap());
+    assert!(r.flush().unwrap());
+    assert!(file_text(&path).contains("\"a\""));
+    assert!(!r.flush().unwrap(), "한 번 쓰면 끝");
+}
+
+/// 시작 때 읽지 못한 파일(깨졌는지 모름)은 옮기거나 덮어쓰지 않는다. 나중에 읽히면 그 기록과
+/// 그동안 모은 기록을 합쳐 쓰고, 파일의 기록은 [이어서 하기] 목록에 나온다.
+#[test]
+fn unreadable_file_at_start_is_left_alone_and_read_later() {
+    let f = fixture();
+    let path = f.root.join(FILE_NAME);
+    // 읽기가 실패하는 경우: 그 이름이 폴더다.
+    std::fs::create_dir(&path).unwrap();
+    let (r, outcome) = Restore::open(path.clone());
+    assert_eq!(outcome, LoadOutcome::Unreadable);
+    assert!(path.is_dir(), "옮기지 않는다");
+    let (_, s) = owned(&f, "new");
+    assert!(r.observe(&s, &f.board).is_ok());
+    assert!(r.flush().is_err());
+    assert!(path.is_dir(), "못 읽은 동안 쓰지 않는다");
+    let broken = std::fs::read_dir(&f.root)
+        .unwrap()
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("sessions.broken-")
+        })
+        .count();
+    assert_eq!(broken, 0, "깨진 파일로 보지 않는다");
+
+    std::fs::remove_dir(&path).unwrap();
+    seed(&f, &[rec_for(&f, Some("keep"), 1)]);
+    assert!(r.list(&f.board).is_empty());
+    assert!(r.flush().unwrap());
+    let text = file_text(&path);
+    assert!(
+        text.contains("\"keep\"") && text.contains("\"new\""),
+        "{text}"
+    );
+    assert_eq!(ids(&r.list(&f.board)), vec!["keep"]);
+    assert!(!r.flush().unwrap());
+}
+
+/// 다른 프로그램(백신 등)이 잠근 파일: 시작 때 못 읽어도 내용을 잃지 않고, 풀리면 읽는다.
+#[cfg(windows)]
+#[test]
+fn locked_file_at_start_is_kept_and_read_after_unlock() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let f = fixture();
+    let path = f.root.join(FILE_NAME);
+    seed(&f, &[rec_for(&f, Some("keep"), 1)]);
+    let before = file_text(&path);
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&path)
+        .unwrap();
+    let (r, outcome) = Restore::open(path.clone());
+    assert_eq!(outcome, LoadOutcome::Unreadable);
+    let (_, s) = owned(&f, "new");
+    assert!(r.observe(&s, &f.board).is_ok());
+    assert!(r.flush().is_err());
+    drop(lock);
+    assert_eq!(file_text(&path), before, "잠긴 동안 건드리지 않았다");
+    assert!(r.flush().unwrap());
+    let text = file_text(&path);
+    assert!(
+        text.contains("\"keep\"") && text.contains("\"new\""),
+        "{text}"
+    );
+    assert_eq!(ids(&r.list(&f.board)), vec!["keep"]);
+}
