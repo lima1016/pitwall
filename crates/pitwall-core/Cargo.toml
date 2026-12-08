@@ -21,6 +21,8 @@ sha2 = "0.11.1"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["sync", "time"] }
 toml = "1.2.1"
+# 세션 시작 단계별 시간 로그(숫자만). 서버(pitwall-cli)의 구독자가 받는다.
+tracing = "0.1.44"
 ureq = { version = "3.5.1", default-features = false, features = ["native-tls-no-default"] }
 uuid = { version = "1.29.2", features = ["v4", "serde"] }
 vt100 = "0.18.1"
@@ -31,6 +33,10 @@ keyring = { version = "3.6.3", default-features = false, features = ["windows-na
 # 금하고 winsafe에는 Job Object API가 없다. 창 판정·부모 pid·pid별 종료는 winsafe.
 win32job = "2.1.0"
 winsafe = { version = "0.0.29", features = ["kernel", "user"] }
+
+# 연결된 계정 토큰은 로그인 키체인에 (DESIGN.md 7.3).
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6.3", default-features = false, features = ["apple-native"] }
 
 [dev-dependencies]
 # 테스트용 가짜 MasterPty (portable-pty 오류 타입).

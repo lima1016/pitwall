@@ -160,10 +160,19 @@ List<String> explorerArgs(TerminalPath target) =>
 /// 터미널이 경로가 있는지 볼 때 쓰는 함수. UI를 막지 않게 비동기다. 테스트에서 바꿔 끼운다.
 Future<FileSystemEntityType> Function(String path) terminalPathType = FileSystemEntity.type;
 
-/// 탐색기를 띄우는 한 곳. 테스트에서 바꿔 끼운다. Windows가 아니면 아무 일 없음.
+/// 탐색기를 띄우는 한 곳. 테스트에서 바꿔 끼운다. macOS는 Finder(`open`), 그 밖의 OS는 아무 일 없음.
 void Function(List<String> args) explorerLauncher = _launchExplorer;
 
 void _launchExplorer(List<String> args) {
+  if (Platform.isMacOS) {
+    Process.start('/usr/bin/open', finderArgs(args)).ignore();
+    return;
+  }
   if (!Platform.isWindows) return;
   Process.start('explorer.exe', args).ignore();
 }
+
+/// [explorerArgs]를 macOS `open` 인자로: 파일은 Finder에서 고르기만(`-R`), 폴더는 연다. 실행하지 않는다.
+/// `--` 뒤에 두어 `-`로 시작하는 경로를 옵션으로 읽지 않게 한다.
+List<String> finderArgs(List<String> explorer) =>
+    explorer.length == 2 && explorer.first == '/select,' ? ['-R', '--', explorer[1]] : ['--', ...explorer];

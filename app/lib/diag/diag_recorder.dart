@@ -7,12 +7,14 @@
 
 import 'dart:async';
 import 'dart:io' show ProcessInfo;
+import 'dart:ui' show KeyData, PointerDataPacket;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding, WidgetsBindingObserver;
 
 import '../ui/frame_cost.dart';
+import 'isolate_beat.dart';
 import 'keyboard_layout.dart';
 import 'terminal_trace.dart';
 
@@ -40,7 +42,10 @@ enum DiagWork {
   http,
 
   /// 설정 파일처럼 UI 스레드에서 바로 읽는 파일.
-  io;
+  io,
+
+  /// 마우스·키 이벤트와 IME 값 처리(프레임 밖에서 도는 입력).
+  input;
 
   String get label => name;
 }
@@ -57,7 +62,10 @@ enum DiagEvent {
   lifecycle,
 
   /// 터미널을 지우고 다시 받음(세션 바꾸기·다시 연결).
-  reset;
+  reset,
+
+  /// 서버 연결이 다시 열려 보던 터미널을 모두 다시 받음.
+  reconnect;
 
   String get label => this == lifecycle ? 'focus' : name;
 }
@@ -72,6 +80,9 @@ class DiagStall {
   final List<int> bytes;
   final List<int> events;
   final int? memDeltaMb;
+
+  /// 이 멈춤과 겹친 보조 isolate 박자의 가장 긴 지연(ms). 기록을 끝낼 때 채운다.
+  int isoMs = 0;
 
   int get otherMs {
     final measured = us.fold<int>(0, (a, b) => a + b) ~/ 1000;
@@ -92,6 +103,7 @@ class DiagStall {
       final n = events[e.index];
       if (n > 0) parts.add('${e.label} $n');
     }
+    if (isoMs > 0) parts.add('iso ${isoMs}ms');
     parts.add('other ${otherMs}ms');
     final mem = memDeltaMb;
     if (mem != null && mem != 0) parts.add('mem ${mem > 0 ? '+' : ''}${mem}MB');
@@ -169,6 +181,9 @@ class DiagSummary {
   int syncs = 0;
   int syncsComposing = 0;
   int terminalResets = 0;
+
+  /// 서버 연결이 다시 열린 횟수(보던 터미널이 있을 때만). [terminalResets] 중 이 때문인 것을 가른다.
+  int reconnects = 0;
   int stalls = 0;
   int? maxStallMs;
   int frames = 0;
@@ -195,6 +210,10 @@ class DiagSummary {
   /// 100ms 넘은 멈춤 전부에서 종류별로 잰 일의 합(µs)과 못 잰 몫(ms).
   final stallWorkUs = List.filled(DiagWork.values.length, 0);
   int stallOtherMs = 0;
+
+  /// 보조 isolate 박자의 가장 긴 지연과 100ms 넘은 횟수. 박자를 돌리지 않았으면 null.
+  int? isoMaxMs;
+  int isoOver = 0;
 
   /// 가장 긴 멈춤 [keepStalls]개, 긴 순서.
   final stallLog = <DiagStall>[];
@@ -234,7 +253,7 @@ class DiagSummary {
       'backspace pty $bsPty · ime $bsIme',
       'composing row-jump $rowJump · cursor-hidden $cursorHidden · at-edge $atEdge',
       'echo ${_echo()} (n ${echoMs.length})',
-      'output clear $clears (composing $clearsComposing) · sync $syncs (composing $syncsComposing) · terminal-reset $terminalResets',
+      'output clear $clears (composing $clearsComposing) · sync $syncs (composing $syncsComposing) · terminal-reset $terminalResets (reconnect $reconnects)',
       'size-mismatch $sizeMismatch',
       'frames $frames · slow(>16ms) $slowFrames · max $max · stall max $stall (>100ms $stalls)',
       'memory $mem',
@@ -250,6 +269,7 @@ class DiagSummary {
     return [
       for (final k in DiagWork.values) '${k.label} ${stallWorkUs[k.index] ~/ 1000}ms',
       'other ${stallOtherMs}ms',
+      if (isoMaxMs != null) 'iso max ${isoMaxMs}ms (>100ms $isoOver)',
     ].join(' · ');
   }
 
@@ -285,8 +305,12 @@ class DiagRecorder extends ChangeNotifier {
     double Function()? viewDpr,
     VoidCallback Function(void Function(int us) onFrame)? hookFrames,
     VoidCallback Function(void Function(DiagEvent) on)? watchWindow,
+    VoidCallback Function(void Function(int us) onInput)? hookInput,
+    VoidCallback Function(void Function(int epochMs, int lagMs) onLag)? isolateBeat,
     this.memoryEvery = const Duration(seconds: 5),
   }) : _hookFrames = hookFrames ?? _hookDispatcherFrames,
+       _hookInput = hookInput ?? _hookDispatcherInput,
+       _isolateBeat = isolateBeat ?? startIsolateBeat,
        _watchWindow = watchWindow ?? _watchBinding,
        _clock = clock ?? DateTime.now,
        _keyboard = keyboard ?? keyboardLayout,
@@ -306,6 +330,16 @@ class DiagRecorder extends ChangeNotifier {
   final Duration memoryEvery;
   final VoidCallback Function(void Function(int us) onFrame) _hookFrames;
   final VoidCallback Function(void Function(DiagEvent) on) _watchWindow;
+  final VoidCallback Function(void Function(int us) onInput) _hookInput;
+  final VoidCallback Function(void Function(int epochMs, int lagMs) onLag) _isolateBeat;
+  VoidCallback? _unhookInput;
+  VoidCallback? _stopIsolateBeat;
+
+  /// 보조 박자가 늦은 때(기록 시작부터 ms)와 늦은 ms. 오래 켜 두어도 [_keepIsoLags]개까지만.
+  final _isoLags = <(int, int)>[];
+  int _isoMaxMs = 0;
+  int _isoOver = 0;
+  static const _keepIsoLags = 5000;
   VoidCallback? _unhookFrames;
   VoidCallback? _unwatchWindow;
   final _win = _Window();
@@ -371,6 +405,17 @@ class DiagRecorder extends ChangeNotifier {
     _stallTimer = Timer.periodic(_stallEvery, (_) => _tick());
     _unhookFrames = _hookFrames((us) => work(DiagWork.frame, us));
     _unwatchWindow = _watchWindow(event);
+    _unhookInput = _hookInput((us) => work(DiagWork.input, us));
+    _isoLags.clear();
+    _isoMaxMs = 0;
+    _isoOver = 0;
+    final startEpoch = _startedAt!.millisecondsSinceEpoch;
+    _stopIsolateBeat = _isolateBeat((epochMs, lag) {
+      if (_s == null) return;
+      if (lag > _isoMaxMs) _isoMaxMs = lag;
+      if (lag > _stallOver) _isoOver++;
+      if (_isoLags.length < _keepIsoLags) _isoLags.add((epochMs - startEpoch, lag));
+    });
     notifyListeners();
   }
 
@@ -399,6 +444,32 @@ class DiagRecorder extends ChangeNotifier {
     return () {
       if (pd.onBeginFrame == wrappedBegin) pd.onBeginFrame = begin;
       if (pd.onDrawFrame == wrappedDraw) pd.onDrawFrame = draw;
+    };
+  }
+
+  /// 엔진이 넘기는 마우스·키 이벤트 처리를 감싸 그 시간을 잰다. 기록을 끝내면 원래대로 돌린다.
+  static VoidCallback _hookDispatcherInput(void Function(int us) onInput) {
+    final pd = PlatformDispatcher.instance;
+    final pointer = pd.onPointerDataPacket;
+    final key = pd.onKeyData;
+    void wrappedPointer(PointerDataPacket p) {
+      final sw = Stopwatch()..start();
+      pointer?.call(p);
+      onInput(sw.elapsedMicroseconds);
+    }
+
+    bool wrappedKey(KeyData d) {
+      final sw = Stopwatch()..start();
+      final handled = key?.call(d) ?? false;
+      onInput(sw.elapsedMicroseconds);
+      return handled;
+    }
+
+    if (pointer != null) pd.onPointerDataPacket = wrappedPointer;
+    if (key != null) pd.onKeyData = wrappedKey;
+    return () {
+      if (pd.onPointerDataPacket == wrappedPointer) pd.onPointerDataPacket = pointer;
+      if (pd.onKeyData == wrappedKey) pd.onKeyData = key;
     };
   }
 
@@ -513,6 +584,19 @@ class DiagRecorder extends ChangeNotifier {
     _unhookFrames = null;
     _unwatchWindow?.call();
     _unwatchWindow = null;
+    _unhookInput?.call();
+    _unhookInput = null;
+    _stopIsolateBeat?.call();
+    _stopIsolateBeat = null;
+    s.isoMaxMs = _isoMaxMs;
+    s.isoOver = _isoOver;
+    // 멈춘 창 [at, at + 박자 + 지연]과 겹친 보조 박자 지연을 붙인다.
+    for (final st in s.stallLog) {
+      final end = st.atMs + _stallEvery.inMilliseconds + st.lagMs;
+      for (final (at, lag) in _isoLags) {
+        if (at <= end && at + lag >= st.atMs && lag > st.isoMs) st.isoMs = lag;
+      }
+    }
     _sample();
     s.elapsed = elapsed;
     s.trace = _trace;
@@ -647,6 +731,14 @@ class DiagRecorder extends ChangeNotifier {
     if (s == null) return;
     s.terminalResets++;
     event(DiagEvent.reset);
+  }
+
+  /// 서버 연결이 다시 열려 보던 터미널을 다시 받는다.
+  void ptyReconnect() {
+    final s = _s;
+    if (s == null) return;
+    s.reconnects++;
+    event(DiagEvent.reconnect);
   }
 
   /// 화면이 정한 터미널 크기.

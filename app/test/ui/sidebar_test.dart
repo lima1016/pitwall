@@ -1,6 +1,4 @@
-// M5.3 사이드바: [프로젝트 추가] 창, 프로젝트 줄 상태 점, [▶] 바로 시작, [⋯] 메뉴, 등록 해제 확인, 새 세션 창.
-
-import 'dart:async';
+// M5.3 사이드바: [프로젝트 추가] 창, 프로젝트 줄 상태 점, [⋯] 메뉴, 등록 해제 확인, 새 세션 창.
 
 import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryMouseButton;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
@@ -67,7 +65,7 @@ class FakeController extends BoardController {
   Future<void> quickStart(ProjectSummary p) async => quick.add(p.id);
 
   @override
-  Future<void> openPastConversation(ProjectSummary p) async => pastConversation.add(p.id);
+  Future<void> openPastConversation(ProjectSummary p, {int? intoPane}) async => pastConversation.add(p.id);
 
   @override
   Future<Session> createSession(CreateSessionRequest req, {int? intoPane}) async {
@@ -428,24 +426,21 @@ void main() {
     });
   });
 
-  group('[▶] [⋯]', () {
-    testWidgets('기본은 숨김, 마우스를 올리면 보인다. [▶]는 창 없이 바로 시작 1건', (tester) async {
-      final c = await pumpSidebar(tester);
+  group('[⋯]', () {
+    testWidgets('기본은 숨김, 마우스를 올리면 [⋯]만 보인다. [▶]는 없다(새 세션은 탭 줄 [+], 2026-12-08)', (tester) async {
+      await pumpSidebar(tester);
       expect(opacityOf(tester, 'p1'), 0);
       await hover(tester, row('p1'));
       expect(opacityOf(tester, 'p1'), 1);
       expect(opacityOf(tester, 'p2'), 0);
-      await tester.tap(find.byKey(const ValueKey('quick-p1')));
-      await tester.pumpAndSettle();
-      expect(c.quick, ['p1']);
-      expect(find.text(ko.newTitle), findsNothing, reason: '바로 시작은 창을 띄우지 않는다');
-      expect(c.filter, const AllFilter(), reason: '[▶]는 거르기를 바꾸지 않는다');
+      expect(find.byKey(const ValueKey('more-p1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('quick-p1')), findsNothing);
     });
 
     testWidgets('키보드 포커스가 줄 안에 오면 보인다', (tester) async {
       await pumpSidebar(tester);
-      // 버튼 안 아이콘의 가장 가까운 Focus = [▶] 버튼 자신의 포커스.
-      final icon = find.descendant(of: find.byKey(const ValueKey('quick-p1')), matching: find.byType(Icon));
+      // 버튼 안 아이콘의 가장 가까운 Focus = [⋯] 버튼 자신의 포커스.
+      final icon = find.descendant(of: find.byKey(const ValueKey('more-p1')), matching: find.byType(Icon));
       final focus = Focus.of(tester.element(icon));
       focus.requestFocus();
       await tester.pumpAndSettle();
@@ -472,19 +467,6 @@ void main() {
       await tester.pumpAndSettle();
       expect(c.pastConversation, ['p1']);
       expect(c.quick, isEmpty);
-    });
-
-    testWidgets('보내는 중인 프로젝트의 [▶]는 막힌다', (tester) async {
-      final gate = Completer<void>();
-      final slow = await pumpSidebar(tester, make: () => _SlowQuick(gate)) as _SlowQuick;
-      await hover(tester, row('p1'));
-      await tester.tap(find.byKey(const ValueKey('quick-p1')));
-      await tester.pump();
-      await tester.tap(find.byKey(const ValueKey('quick-p1')));
-      await tester.pump();
-      expect(slow.calls, 1);
-      gate.complete();
-      await tester.pumpAndSettle();
     });
 
     testWidgets('바로 시작 오류는 목록 스크롤과 상관없이 사이드바 위에 고정된다', (tester) async {
@@ -592,7 +574,7 @@ void main() {
         return picks.isEmpty ? null : picks.removeAt(0);
       };
     });
-    tearDown(() => AddProjectDialog.pickFolder = pickFolderWin32);
+    tearDown(() => AddProjectDialog.pickFolder = pickFolderNative);
 
     testWidgets('직접 입력칸은 없고 [폴더 선택…]이 있다', (tester) async {
       await pumpSidebar(tester);
@@ -675,14 +657,27 @@ void main() {
       String id = 'p2',
       Palette palette = Palette.dark,
       DateTime? lastFetch,
+      bool newTree = true,
     }) async {
       final c = await pumpSidebar(tester, palette: palette, make: () => FakeController()..lastFetch = lastFetch);
       await openMenu(tester, id);
       await tester.tap(find.text(ko.projectsNewSessionMenu));
       await tester.pumpAndSettle();
       expect(find.text(ko.newTitle), findsOneWidget);
+      if (newTree) {
+        await tester.tap(find.text(ko.newLocNew));
+        await tester.pumpAndSettle();
+      }
       return c;
     }
+
+    testWidgets('기본 위치는 메인 폴더: 그대로 [시작]하면 메인 폴더 요청', (tester) async {
+      final c = await openNew(tester, newTree: false);
+      expect(find.byKey(const ValueKey('new-branch')), findsNothing, reason: '브랜치 칸은 새 worktree에만');
+      await tester.tap(find.text(ko.newSubmit));
+      await tester.pumpAndSettle();
+      expect(c.created, [const CreateSessionRequest(projectId: 'p2', location: LaunchLocation.mainFolder)]);
+    });
 
     EditableText field(WidgetTester tester, String key) => tester.widget<EditableText>(
       find.descendant(of: find.byKey(ValueKey(key)), matching: find.byType(EditableText)),
@@ -843,23 +838,3 @@ void main() {
   });
 }
 
-class _SlowQuick extends FakeController {
-  _SlowQuick(this.gate);
-  final Completer<void> gate;
-  int calls = 0;
-  final _busy = <String>{};
-
-  @override
-  bool isQuickStarting(String projectId) => _busy.contains(projectId);
-
-  @override
-  Future<void> quickStart(ProjectSummary p) async {
-    calls++; // 화면이 막았는지 보려고 중복 검사 전에 센다.
-    if (_busy.contains(p.id)) return;
-    _busy.add(p.id);
-    debugSet();
-    await gate.future;
-    _busy.remove(p.id);
-    debugSet();
-  }
-}

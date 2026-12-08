@@ -24,6 +24,8 @@ void main() {
       viewDpr: () => 1.5,
       hookFrames: (_) => () {},
       watchWindow: (_) => () {},
+      hookInput: (_) => () {},
+      isolateBeat: (_) => () {},
     );
   });
 
@@ -145,7 +147,7 @@ void main() {
       'backspace pty 0 · ime 0\n'
       'composing row-jump 0 · cursor-hidden 0 · at-edge 0\n'
       'echo - (n 0)\n'
-      'output clear 0 (composing 0) · sync 0 (composing 0) · terminal-reset 0\n'
+      'output clear 0 (composing 0) · sync 0 (composing 0) · terminal-reset 0 (reconnect 0)\n'
       'size-mismatch 0\n'
       'frames 0 · slow(>16ms) 0 · max - · stall max - (>100ms 0)\n'
       'memory -\n'
@@ -219,7 +221,7 @@ void main() {
     r.terminalReset();
     expect(
       r.stop()!.toText().split('\n')[8],
-      'output clear 2 (composing 1) · sync 1 (composing 1) · terminal-reset 1',
+      'output clear 2 (composing 1) · sync 1 (composing 1) · terminal-reset 1 (reconnect 0)',
     );
   });
 
@@ -371,6 +373,8 @@ void main() {
         viewDpr: () => 1.5,
         hookFrames: (_) => () {},
         watchWindow: (_) => () {},
+        hookInput: (_) => () {},
+        isolateBeat: (_) => () {},
       );
       r.start(_env);
       for (var i = 0; i < 4; i++) {
@@ -392,7 +396,7 @@ void main() {
       final s = r.stop()!;
       expect(s.stalls, 1);
       final lines = s.toText().split('\n');
-      expect(lines[13], 'stall work frame 300ms · ws 15ms · term 50ms · http 0ms · io 0ms · other 35ms');
+      expect(lines[13], 'stall work frame 300ms · ws 15ms · term 50ms · http 0ms · io 0ms · input 0ms · other 35ms · iso max 0ms (>100ms 0)');
       expect(lines[14], 'stall 400ms @00:01 · frame 300ms · ws 15ms (2, 3KB) · term 50ms (1, 2.0MB) · drag 1 · focus 1 · other 35ms · mem +40MB');
       expect(lines.length, 15);
     });
@@ -482,5 +486,101 @@ void main() {
       expect(unhooked, 2);
       expect(lines[14], 'stall 250ms @00:00 · frame 120ms · resize 1 · other 130ms');
     });
+
+    test('기록 중에만 입력(마우스·키) 훅을 걸고, 그 처리 시간을 input으로 붙인다', () {
+      void Function(int us)? onInput;
+      var unhooked = 0;
+      r = DiagRecorder(
+        clock: () => now,
+        addTimings: (_) {},
+        removeTimings: (_) {},
+        rss: () => 0,
+        keyboard: () => '',
+        displays: () => 1,
+        viewDpr: () => 1.5,
+        hookFrames: (_) => () {},
+        watchWindow: (_) => () {},
+        hookInput: (cb) {
+          onInput = cb;
+          return () => unhooked++;
+        },
+      );
+      expect(onInput, isNull);
+      r.start(_env);
+      r.debugTick();
+      onInput!(80 * ms);
+      onInput!(20 * ms);
+      later(500);
+      r.debugTick();
+      final lines = r.stop()!.toText().split('\n');
+      expect(unhooked, 1);
+      expect(lines[13], contains('input 100ms'));
+      expect(lines[14], 'stall 250ms @00:00 · input 100ms · other 150ms');
+    });
+  });
+
+  group('보조 isolate 박자: 같이 늦었으면 GC·프로세스 전체, 아니면 UI 스레드·Windows', () {
+    const ms = 1000;
+    late void Function(int epochMs, int lagMs) onLag;
+    var stopped = 0;
+
+    setUp(() {
+      stopped = 0;
+      r = DiagRecorder(
+        clock: () => now,
+        addTimings: (_) {},
+        removeTimings: (_) {},
+        rss: () => 0,
+        keyboard: () => '',
+        displays: () => 1,
+        viewDpr: () => 1.5,
+        hookFrames: (_) => () {},
+        watchWindow: (_) => () {},
+        hookInput: (_) => () {},
+        isolateBeat: (cb) {
+          onLag = cb;
+          return () => stopped++;
+        },
+      );
+    });
+
+    test('멈춘 창과 겹친 보조 박자 지연을 그 멈춤에 붙이고, 겹치지 않은 것은 붙이지 않는다', () {
+      r.start(_env);
+      final t0 = now.millisecondsSinceEpoch;
+      r.debugTick();
+      r.work(DiagWork.frame, 10 * ms);
+      later(450); // 200ms 멈춤: t0 ~ t0+450
+      r.debugTick();
+      onLag(t0 + 100, 180); // 겹침
+      onLag(t0 + 5000, 300); // 멈춤 밖
+      final s = r.stop()!;
+      expect(stopped, 1);
+      final lines = s.toText().split('\n');
+      expect(lines[13], endsWith('other 190ms · iso max 300ms (>100ms 2)'));
+      expect(lines[14], 'stall 200ms @00:00 · frame 10ms · iso 180ms · other 190ms');
+    });
+
+    test('보조 박자가 한 번도 늦지 않으면 iso max 0으로 적는다(UI 스레드·Windows 쪽 멈춤)', () {
+      r.start(_env);
+      r.debugTick();
+      later(450);
+      r.debugTick();
+      final lines = r.stop()!.toText().split('\n');
+      expect(lines[13], endsWith('other 200ms · iso max 0ms (>100ms 0)'));
+      expect(lines[14], 'stall 200ms @00:00 · other 200ms');
+    });
+  });
+
+  test('다시 연결로 지운 터미널을 따로 센다', () {
+    r.start(_env);
+    r.debugTick();
+    r.ptyReconnect();
+    r.terminalReset();
+    r.terminalReset();
+    later(400);
+    r.debugTick();
+    final lines = r.stop()!.toText().split('\n');
+    expect(lines[8], endsWith('terminal-reset 2 (reconnect 1)'));
+    expect(lines[14], 'stall 150ms @00:00 · reset 2 · reconnect 1 · other 150ms');
   });
 }

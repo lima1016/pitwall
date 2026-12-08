@@ -121,7 +121,11 @@ Future<void> showDiagSummary(BuildContext context, DiagSummary summary) {
             key: const ValueKey('diag-open-folder'),
             label: L.diagOpenFolder,
             kind: ButtonKind.secondary,
-            onPressed: () => unawaited(Process.start('explorer.exe', ['/select,$path'])),
+            onPressed: () => unawaited(
+              Platform.isMacOS
+                  ? Process.start('/usr/bin/open', ['-R', '--', path])
+                  : Process.start('explorer.exe', ['/select,$path']),
+            ),
           ),
         PwButton(
           key: const ValueKey('diag-copy'),
@@ -168,6 +172,58 @@ class _BeatSwitchState extends State<BeatSwitch> {
     kind: ButtonKind.secondary,
     onPressed: () => setState(() => Beat.off = !Beat.off),
   );
+}
+
+/// 세션 시작 단계별 시간을 서버 로그에 남기는지. 서버에 묻고 바꾼다(서버 메모리만).
+/// 서버에 못 닿으면 버튼이 눌리지 않는다.
+class LaunchTimingSwitch extends StatefulWidget {
+  const LaunchTimingSwitch({super.key, required this.load, required this.set});
+
+  final Future<bool> Function()? load;
+  final Future<bool> Function(bool on)? set;
+
+  @override
+  State<LaunchTimingSwitch> createState() => _LaunchTimingSwitchState();
+}
+
+class _LaunchTimingSwitchState extends State<LaunchTimingSwitch> {
+  /// 모르면(읽는 중·실패) null.
+  bool? _on;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_run(widget.load));
+  }
+
+  Future<void> _run(Future<bool> Function()? call) async {
+    if (call == null) return;
+    setState(() => _busy = true);
+    bool? on;
+    try {
+      on = await call();
+    } catch (_) {
+      on = null;
+    }
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      if (on != null) _on = on;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final on = _on;
+    final set = widget.set;
+    return PwButton(
+      key: const ValueKey('diag-launch-timing'),
+      label: on == true ? L.diagBeatStop : L.diagBeatStart,
+      kind: ButtonKind.secondary,
+      onPressed: on == null || _busy || set == null ? null : () => _run(() => set(!on)),
+    );
+  }
 }
 
 /// 터미널 출력 기록 파일: `<PITWALL_HOME>/diag/terminal.jsonl` 하나. 새로 기록하면 덮어쓴다.

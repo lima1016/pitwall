@@ -184,11 +184,11 @@ class FakeController extends BoardController {
   }
 
   @override
-  Future<WorktreeRemoved> removeWorktree(String projectId, String path, {bool ignoredOk = false}) {
-    worktreeOps.add((ignoredOk ? 'remove-ignored-ok' : 'remove', path));
+  Future<WorktreeRemoved> removeWorktree(String projectId, String path, {bool ignoredOk = false, bool linksOk = false}) {
+    worktreeOps.add((['remove', if (ignoredOk) 'ignored-ok', if (linksOk) 'links-ok'].join('-'), path));
     removeProjects.add(projectId);
     final f = onRemove;
-    return f == null ? super.removeWorktree(projectId, path, ignoredOk: ignoredOk) : f(path);
+    return f == null ? super.removeWorktree(projectId, path, ignoredOk: ignoredOk, linksOk: linksOk) : f(path);
   }
 
   /// 있으면 새 세션 요청을 서버 대신 받는다: 요청과 칸을 기록하고, 돌려준 세션을 실제 컨트롤러처럼 연다.
@@ -491,6 +491,24 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('project-all')));
       await tester.pump();
       expect(find.byType(TerminalView), findsNothing);
+    });
+
+    testWidgets('권한 요청·안내는 터미널 위에 겹쳐 뜨고 터미널 크기는 그대로다', (tester) async {
+      final c = await pumpApp(tester, sessions: [session('tag-p', tag: 'tag-p')]);
+      await tester.tap(find.text('feat/tag-p'));
+      await tester.pump();
+      final before = tester.getSize(find.byType(TerminalView));
+
+      c.board.apply(SessionUpserted(session('tag-p', tag: 'tag-p', status: Status.needsPermission, pending: answerable)));
+      c.debugSet(status: ConnectionStatus.reconnecting);
+      await tester.pump();
+      expect(find.text(ko.permAllow), findsOneWidget);
+      expect(find.text(ko.focusDisconnected), findsOneWidget);
+      expect(tester.getSize(find.byType(TerminalView)), before, reason: '칸이 터미널을 줄이지 않는다');
+      final card = tester.getRect(find.byKey(const ValueKey('focus-overlay')));
+      final term = tester.getRect(find.byType(TerminalView));
+      expect(term.contains(card.topLeft) && term.contains(card.bottomRight), isTrue, reason: '터미널 안 오른쪽 위');
+      expect(card.right, greaterThan(term.center.dx));
     });
 
     testWidgets('끝난 owned 세션: 읽기 전용 안내, 중지 버튼 없음', (tester) async {

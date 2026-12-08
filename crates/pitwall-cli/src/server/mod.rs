@@ -316,6 +316,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/maintenance/disk", get(api::disk_scan))
         .route("/api/maintenance/disk/clean", post(api::disk_clean))
         .route("/api/status", get(api::server_status))
+        .route(
+            "/api/diag/launch-timing",
+            get(api::get_launch_timing).put(api::put_launch_timing),
+        )
         .route("/api/accounts", get(accounts::list).post(accounts::add))
         .route("/api/accounts/github/check", post(accounts::check_github))
         .route("/api/accounts/{id}", delete(accounts::remove))
@@ -362,6 +366,8 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
 
     let config_path = opts.config_path.clone();
     let board = tokio::task::spawn_blocking(move || Board::load(config_path)).await??;
+    // macOS는 로그인 셸에 PATH를 묻는다(최대 3초). 첫 세션을 띄울 때 기다리지 않게 미리 해 둔다.
+    tokio::task::spawn_blocking(pitwall_core::process::search_path);
     let board = Arc::new(board);
     if let Some(backup) = board.config_backup() {
         // 내용은 찍지 않는다. 옮긴 위치만 알린다.
@@ -2130,6 +2136,8 @@ mod tests {
             async move { send(&st, r).await }
         });
         let id = pending_request_id(&st, "s1").await;
+        // 요청 1초 안의 도구 이벤트는 앞 도구의 늦은 async 이벤트로 본다(state.rs `LATE_TOOL_EVENT`).
+        tokio::time::sleep(Duration::from_millis(1100)).await;
         let r = authed("POST", "/hooks/PostToolUse")
             .body(json_body(json!({"session_id": "s1", "cwd": dir.path()})))
             .unwrap();
@@ -2782,6 +2790,40 @@ mod tests {
         assert_eq!(s, StatusCode::OK, "{body}");
         assert!(!env.exists());
 
+        // 안에 링크·정션이 있으면 409와 경로, `links_ok`를 보내면 링크만 지우고 정리한다 (#198).
+        let outside = dir.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("keep.txt"), "k").unwrap();
+        let linked = worktree_with_commit(&repo, "linked", "l.txt", "l");
+        #[cfg(windows)]
+        assert!(
+            std::process::Command::new("cmd")
+                .arg("/C")
+                .arg("mklink")
+                .arg("/J")
+                .arg(linked.join("dep"))
+                .arg(&outside)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, linked.join("dep")).unwrap();
+        std::fs::write(repo.join(".git/info/exclude"), "dep\n").unwrap();
+        let (s, _, body) = send(&st, worktree_req(&id, "remove", &linked)).await;
+        assert_eq!(s, StatusCode::CONFLICT, "{body}");
+        assert_eq!(parse(&body)["links"], json!(["dep"]));
+        assert!(linked.join("dep").exists());
+        let r = authed("POST", &format!("/api/projects/{id}/worktrees/remove"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(json_body(json!({ "path": linked, "links_ok": true })))
+            .unwrap();
+        let (s, _, body) = send(&st, r).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert!(!linked.exists());
+        assert!(outside.join("keep.txt").exists());
+
         // 세션 없는 worktree: 지우고, 합쳐졌으니 브랜치도 지운다.
         let other = worktree_with_commit(&repo, "other", "o.txt", "o");
         git_ok(&repo, &["merge", "-q", "--no-edit", "other"]);
@@ -3372,6 +3414,8 @@ mod tests {
             ("GET", "/api/maintenance/disk"),
             ("POST", "/api/maintenance/disk/clean"),
             ("GET", "/api/status"),
+            ("GET", "/api/diag/launch-timing"),
+            ("PUT", "/api/diag/launch-timing"),
         ] {
             let r = req(method, path).body(Body::empty()).unwrap();
             assert_eq!(send(&st, r).await.0, StatusCode::UNAUTHORIZED, "{path}");
@@ -3611,6 +3655,33 @@ mod tests {
                 .load(std::sync::atomic::Ordering::SeqCst),
             "끝나면 풀린다"
         );
+    }
+
+    #[tokio::test]
+    async fn launch_timing_log_is_off_until_turned_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let get = || {
+            authed("GET", "/api/diag/launch-timing")
+                .body(Body::empty())
+                .unwrap()
+        };
+        let put = |on: bool| {
+            authed("PUT", "/api/diag/launch-timing")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "on": on }).to_string()))
+                .unwrap()
+        };
+        let (status, _, body) = send(&st, get()).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body, r#"{"on":false}"#);
+
+        let (status, _, body) = send(&st, put(true)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(send(&st, get()).await.2, r#"{"on":true}"#);
+
+        send(&st, put(false)).await;
+        assert!(!pitwall_core::launch::timing_log());
     }
 
     #[tokio::test]

@@ -10,13 +10,13 @@
 import 'dart:async';
 
 import 'dart:ffi';
-import 'dart:io' show Platform;
+import 'dart:io' show Platform, Process;
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
-import '../api/client.dart' show ApiException, ignoredFiles, isWorktreeGone;
+import '../api/client.dart' show ApiException, ignoredFiles, isWorktreeGone, linkPaths;
 import '../api/launch_types.dart';
 import '../api/project_types.dart';
 import '../api/types.dart';
@@ -44,6 +44,11 @@ Future<void> Function(String path) openInExplorer = _systemExplorer;
 /// explorer.exe에 명령줄 인자로 넘기면 쉼표를 스위치 구분으로 읽어 `C:,b`를 잘못 연다.
 /// 셸에 경로 문자열을 그대로 넘긴다(ShellExecuteW "explore").
 Future<void> _systemExplorer(String path) async {
+  if (Platform.isMacOS) {
+    final r = await Process.run('/usr/bin/open', ['--', path]);
+    if (r.exitCode != 0) throw StateError('open ${r.exitCode}');
+    return;
+  }
   if (!Platform.isWindows) return;
   final heap = Win32Heap();
   try {
@@ -407,15 +412,17 @@ class _RightPanelState extends State<RightPanel> {
     }
   }
 
-  /// [정리]: 확인 창 → 요청 1건 → 결과 말풍선 → git 요약 다시 읽기.
+  /// [정리]: 확인 창 → 요청 1건 → 결과 말풍선 → 그 프로젝트의 git 요약 다시 읽기.
   /// 확인 창에서 누르지 않으면 아무것도 보내지 않는다.
   Future<void> _op(
+    ProjectSummary pr,
     Worktree w, {
     required String title,
     required String body,
     required String confirmLabel,
     required bool danger,
-    required Future<String?> Function() run,
+    /// (알릴 말, 지워졌는지). 지워졌으면 다시 읽기 전에 줄을 뺀다.
+    required Future<(String?, bool)> Function() run,
   }) async {
     final k = pathKey(w.path);
     if (_working.contains(k)) return;
@@ -424,16 +431,40 @@ class _RightPanelState extends State<RightPanel> {
     setState(() => _working.add(k));
     String? message;
     var failed = false;
+    var removed = false;
     try {
-      message = await run();
+      (message, removed) = await run();
     } on Object catch (e) {
       failed = true;
       message = L.rpOpFailed(c.errorText(e));
     }
     if (!mounted) return;
-    setState(() => _working.remove(k));
+    setState(() {
+      _working.remove(k);
+      if (removed) _drop(pr.id, k);
+    });
     if (message != null) _notifyOp(message, failed: failed);
-    await _load();
+    await _load(only: {pr.id});
+  }
+
+  /// 지운 worktree 줄을 다시 읽기 전에 뺀다: 다시 읽기(git 요약·링크 훑기)가 끝날 때까지 남아 있지 않게.
+  void _drop(String projectId, String key) {
+    final git = _gits[projectId];
+    if (git == null) return;
+    _gits = {
+      ..._gits,
+      projectId: GitSummary(
+        branch: git.branch,
+        defaultBase: git.defaultBase,
+        lastFetch: git.lastFetch,
+        worktrees: [for (final t in git.worktrees) if (pathKey(t.path) != key) t],
+        changedFiles: git.changedFiles,
+        recentCommits: git.recentCommits,
+      ),
+    };
+    if (_cleanables[projectId] case final paths?) {
+      _cleanables = {..._cleanables, projectId: [for (final p in paths) if (pathKey(p) != key) p]};
+    }
   }
 
   /// 정리 결과·오류는 펫 말풍선으로 (목록 위에 줄을 끼우면 목록이 밀린다, 2026-12-07).
@@ -445,30 +476,39 @@ class _RightPanelState extends State<RightPanel> {
   }
 
   Future<void> _cleanup(ProjectSummary pr, Worktree w) => _op(
+    pr,
     w,
     title: L.rpCleanup,
     body: L.rpCleanupConfirm(w.path),
     confirmLabel: L.rpCleanup,
     danger: true,
     run: () async {
-      String done(WorktreeRemoved r) => r.branchDeleted ? L.rpCleaned(r.branch) : L.rpCleanedKeptBranch(r.branch);
-      try {
-        return done(await c.removeWorktree(pr.id, w.path));
-      } on Object catch (e) {
-        // 다른 곳에서 이미 지웠다: 알릴 것 없이 다시 읽는다.
-        if (isWorktreeGone(e)) return null;
-        // git이 무시하는 파일(.env 등)이 있다: 한 번 더 묻고 지운다 (#255).
-        final files = ignoredFiles(e);
-        if (files == null || !mounted) rethrow;
-        final ok = await showConfirm(
-          context,
-          title: L.rpCleanup,
-          body: L.rpCleanupIgnored(files),
-          confirmLabel: L.rpCleanup,
-          danger: true,
-        );
-        if (!ok) return null;
-        return done(await c.removeWorktree(pr.id, w.path, ignoredOk: true));
+      Future<bool> ask(String body) =>
+          showConfirm(context, title: L.rpCleanup, body: body, confirmLabel: L.rpCleanup, danger: true);
+      var ignoredOk = false;
+      var linksOk = false;
+      while (true) {
+        try {
+          final r = await c.removeWorktree(pr.id, w.path, ignoredOk: ignoredOk, linksOk: linksOk);
+          return (r.branchDeleted ? L.rpCleaned(r.branch) : L.rpCleanedKeptBranch(r.branch), true);
+        } on Object catch (e) {
+          // 다른 곳에서 이미 지웠다: 알릴 것 없이 다시 읽는다.
+          if (isWorktreeGone(e)) return (null, true);
+          if (!mounted) rethrow;
+          // 링크·정션(node_modules 등)이 있다: 링크만 지워도 되는지 묻는다 (#198).
+          final links = linkPaths(e);
+          // git이 무시하는 파일(.env 등)이 있다: 한 번 더 묻고 지운다 (#255).
+          final files = ignoredFiles(e);
+          if (!linksOk && links != null) {
+            if (!await ask(L.rpCleanupLinks(links))) return (null, false);
+            linksOk = true;
+          } else if (!ignoredOk && files != null) {
+            if (!await ask(L.rpCleanupIgnored(files))) return (null, false);
+            ignoredOk = true;
+          } else {
+            rethrow;
+          }
+        }
       }
     },
   );
@@ -600,7 +640,12 @@ class _RightPanelState extends State<RightPanel> {
                     key: const ValueKey('right-panel-new-worktree'),
                     icon: Icons.add,
                     tooltip: L.rpNewWorktree,
-                    onPressed: () => showNewSessionDialog(context, c, projectId: widget.allProjects ? null : widget.projectId),
+                    onPressed: () => showNewSessionDialog(
+                      context,
+                      c,
+                      projectId: widget.allProjects ? null : widget.projectId,
+                      initialLocation: LaunchLocation.newWorktree,
+                    ),
                   ),
                 if (_loading && _onWorktrees)
                   SizedBox(width: 23, child: Center(child: RunSpinner(color: p.muted)))
@@ -1075,7 +1120,8 @@ class _WorktreeRowState extends State<_WorktreeRow> {
   Future<void> _openExplorer() async {
     try {
       // git은 `C:/git/x`처럼 `/`로 주는데 explorer.exe는 그 경로를 받지 못하고 기본 폴더를 연다.
-      await openInExplorer(widget.worktree.path.replaceAll('/', '\\'));
+      final path = widget.worktree.path;
+      await openInExplorer(Platform.isWindows ? path.replaceAll('/', '\\') : path);
     } on Object catch (e) {
       widget.onError(L.rpExplorerFailed('$e'));
     }
@@ -1162,6 +1208,9 @@ class _WorktreeRowState extends State<_WorktreeRow> {
               borderRadius: BorderRadius.circular(R.sm),
             ),
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+            // 높이는 줄 끝 아이콘 버튼(여백 4 + 아이콘 15 + 여백 4)에 맞춰 둔다: 마우스를 올려 버튼이 나타나도 아래 줄이 밀리지 않는다.
+            child: SizedBox(
+            height: 23,
             child: Row(
               children: [
                 Icon(
@@ -1212,6 +1261,7 @@ class _WorktreeRowState extends State<_WorktreeRow> {
                     onPressed: widget.onCleanup,
                   ),
               ],
+            ),
             ),
             ),
             ),

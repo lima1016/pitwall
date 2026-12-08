@@ -4,22 +4,27 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import '../api/launch_types.dart' show LaunchLocation;
 import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
 import 'dialog_kit.dart' show InlineError;
+import 'focus_screen.dart' show NewTabMenuButton;
 import 'new_session_dialog.dart';
 
 /// 상단 바 왼쪽: 프로젝트 이름.
+/// 빈 프로젝트 머리 줄: 이름, 그리고 칸 탭 줄처럼 [+](메인 폴더에서 바로 시작)·[v].
 class ProjectHomeHeader extends StatelessWidget {
-  const ProjectHomeHeader({super.key, required this.project});
+  const ProjectHomeHeader({super.key, required this.project, required this.controller});
   final ProjectSummary project;
+  final BoardController controller;
 
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
+    final starting = controller.isQuickStarting(project.id);
     return Row(
       children: [
         const SizedBox(width: S.s2),
@@ -32,6 +37,26 @@ class ProjectHomeHeader extends StatelessWidget {
             softWrap: false,
             overflow: TextOverflow.ellipsis,
             style: F.title(size: 14, weight: 590, color: p.fg),
+          ),
+        ),
+        const SizedBox(width: S.s2),
+        PwIconButton(
+          key: const ValueKey('home-tab-new'),
+          icon: Icons.add,
+          tooltip: L.focusNewTab,
+          onPressed: starting ? null : () => controller.quickStart(project),
+        ),
+        NewTabMenuButton(
+          buttonKey: const ValueKey('home-tab-new-menu'),
+          enabled: !starting,
+          menu: (
+            worktree: () => showNewSessionDialog(
+              context,
+              controller,
+              projectId: project.id,
+              initialLocation: LaunchLocation.newWorktree,
+            ),
+            past: () => controller.openPastConversation(project),
           ),
         ),
       ],
@@ -58,7 +83,7 @@ class _ProjectHomeState extends State<ProjectHome> {
     if (old.project.id != widget.project.id) _error = null;
   }
 
-  /// [바로 시작]: 사이드바 [▶]와 같은 요청(메인 폴더, 첫 지시 없음). 누를 때만 보낸다.
+  /// [바로 시작]: 탭 줄 [+]와 같은 요청(메인 폴더, 첫 지시 없음). 누를 때만 보낸다.
   Future<void> _quickStart() async {
     if (_starting) return;
     setState(() {

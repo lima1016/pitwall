@@ -77,6 +77,9 @@ pub struct Session {
     pub group: Option<String>,
     pub started_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    /// 늦게 온 도구 이벤트를 무시하기 시작한 시각(권한 요청·Stop). 서버 안에서만 쓴다 (state.rs `LATE_TOOL_EVENT`).
+    #[serde(skip)]
+    pub late_guard_at: Option<DateTime<Utc>>,
 }
 
 impl Session {
@@ -97,6 +100,7 @@ impl Session {
             group: None,
             started_at: now,
             updated_at: now,
+            late_guard_at: None,
         }
     }
 }

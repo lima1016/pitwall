@@ -315,6 +315,11 @@ class _SettingsDialogState extends State<SettingsDialog> {
                   ],
                 ),
               ),
+              _SettingRow(
+                icon: Icons.text_fields,
+                title: L.terminalFontLabel,
+                control: _TerminalFontStepper(theme: widget.theme),
+              ),
               if (lang != null)
                 _SettingRow(
                   icon: Icons.translate,
@@ -361,6 +366,15 @@ class _SettingsDialogState extends State<SettingsDialog> {
         title: L.diagBeat,
         hint: L.diagBeatHint,
         control: const BeatSwitch(),
+      ),
+      _SettingRow(
+        icon: Icons.timer_outlined,
+        title: L.diagLaunchTiming,
+        hint: L.diagLaunchTimingHint,
+        control: LaunchTimingSwitch(
+          load: widget.controller.api?.launchTimingLog,
+          set: widget.controller.api?.setLaunchTimingLog,
+        ),
       ),
       // 알림 말풍선 자리 확인용(#273): 버튼 있는 알림 하나, 글자만 있는 알림 둘. 실제로는 아무것도 하지 않는다.
       _SettingRow(
@@ -936,4 +950,41 @@ void sendTestNotices(NoticeCenter? notices) {
   notices.show(
     AppNotice(id: 'test-failed', title: L.updateInstallFailed(L.updateFailDownload), tone: NoticeTone.bad),
   );
+}
+
+/// 세션 터미널 글꼴 크기 `[−] 13 [+]` (#338). 범위 끝이면 그쪽 버튼을 끈다. 터미널 위 Ctrl+휠과 같은 값.
+class _TerminalFontStepper extends StatelessWidget {
+  const _TerminalFontStepper({required this.theme});
+  final ThemeController theme;
+
+  @override
+  Widget build(BuildContext context) {
+    final size = theme.terminalFontSize;
+    return Row(
+      key: const ValueKey('terminal-font-size'),
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        PwIconButton(
+          key: const ValueKey('terminal-font-down'),
+          icon: Icons.remove,
+          tooltip: L.terminalFontSmaller,
+          onPressed: size > terminalFontMin ? () => theme.setTerminalFontSize(theme.terminalFontSize - 1) : null,
+        ),
+        SizedBox(
+          width: 28,
+          child: Text(
+            '$size',
+            textAlign: TextAlign.center,
+            style: F.text(size: 13, weight: 510, color: context.pal.fg),
+          ),
+        ),
+        PwIconButton(
+          key: const ValueKey('terminal-font-up'),
+          icon: Icons.add,
+          tooltip: L.terminalFontLarger,
+          onPressed: size < terminalFontMax ? () => theme.setTerminalFontSize(theme.terminalFontSize + 1) : null,
+        ),
+      ],
+    );
+  }
 }

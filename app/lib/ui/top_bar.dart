@@ -5,8 +5,11 @@
 // 화면 전환([대시보드]·[◆ Jira])은 사이드바 화면 메뉴에 있다(M6.5-J3). 찾기 자리·[+ 새 세션]·앱 단축키는 없다(13장).
 // 빈 곳은 창 끌기 영역이다(WindowDragArea). 세션 수 칩은 사용자가 누를 때만 동작하고, 권한 응답은 하지 않는다.
 
+import 'dart:io' show Platform;
+
 import 'package:material_ui/material_ui.dart';
 
+import '../api/types.dart';
 import '../diag/diag_recorder.dart';
 import '../i18n/strings.dart';
 import '../notify/desktop_shell.dart';
@@ -16,7 +19,7 @@ import '../state/inbox.dart';
 import '../theme/tokens.dart';
 import '../update/update_controller.dart';
 import 'add_project_dialog.dart';
-import 'common.dart' show PwIconButton;
+import 'common.dart' show PwIconButton, StatusGlyph;
 import 'diag_controls.dart';
 import 'new_session_dialog.dart';
 import 'title_bar.dart';
@@ -300,7 +303,8 @@ class WindowStripTrailing extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (recording) ...[const DiagPill(), const SizedBox(width: 10)],
-              if (chrome != null) WindowButtons(chrome: chrome, height: height),
+              // macOS는 기본 제목 표시줄의 신호등 버튼을 쓴다.
+              if (chrome != null && !Platform.isMacOS) WindowButtons(chrome: chrome, height: height),
             ],
           ),
         );
@@ -335,6 +339,8 @@ class _SessionChips extends StatelessWidget {
     final chips = <Widget>[
       _InboxPill(
         count: inbox.length,
+        // 맨 위 세션의 상태 아이콘(방패·말풍선). 없으면 방패를 흐리게.
+        status: inbox.isEmpty ? Status.needsPermission : inbox.first.status,
         compact: compact,
         line: line,
         onPressed: inbox.isEmpty ? null : () => controller.openSession(inbox.first),
@@ -344,6 +350,7 @@ class _SessionChips extends StatelessWidget {
         key: const ValueKey('topbar-working'),
         label: L.chipWorking(counts.working),
         count: counts.working,
+        status: Status.working,
         dot: p.run,
         compact: compact,
         line: line,
@@ -355,6 +362,7 @@ class _SessionChips extends StatelessWidget {
           key: const ValueKey('topbar-ready'),
           label: L.chipReady(counts.ready),
           count: counts.ready,
+          status: Status.starting,
           dot: p.ready,
           compact: compact,
           line: line,
@@ -365,6 +373,7 @@ class _SessionChips extends StatelessWidget {
         key: const ValueKey('topbar-done'),
         label: L.chipDone(counts.done),
         count: counts.done,
+        status: Status.idle,
         dot: p.ok,
         compact: compact,
         line: line,
@@ -401,18 +410,22 @@ TextSpan _countSpan(String label, int n, Color color) {
 /// 한 줄 글자 줄 높이(알약 칩과 같은 26).
 const _lineHeight = 26.0;
 
-/// 작업 중·완료 수 (표시만). 가로 줄이면 알약 없이 글자, 좁으면 점과 수만.
+/// 작업 중·완료 수 (표시만). 가로 줄이면 알약 없이 글자, 좁으면 상태 아이콘과 수만.
 class _CountChip extends StatelessWidget {
   const _CountChip({
     super.key,
     required this.label,
     required this.count,
+    required this.status,
     required this.dot,
     required this.compact,
     this.line = false,
   });
   final String label;
   final int count;
+
+  /// 접힌 띠에서 색 점 대신 그릴 아이콘의 상태 (세션 줄 [StatusGlyph]와 같은 모양).
+  final Status status;
   final Color dot;
   final bool compact;
   final bool line;
@@ -451,12 +464,8 @@ class _CountChip extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            SizedBox(
-              width: 6,
-              height: 6,
-              child: DecoratedBox(decoration: BoxDecoration(color: dot, shape: BoxShape.circle)),
-            ),
-            const SizedBox(width: 6),
+            _ChipIcon(status: status, color: dot),
+            const SizedBox(width: 4),
             Text(compact ? '$count' : label, maxLines: 1, style: _InboxPill.style.copyWith(color: p.fg2)),
           ],
         ),
@@ -465,11 +474,30 @@ class _CountChip extends StatelessWidget {
   }
 }
 
-/// 대기 칩: 점 + "대기 N" (좁으면 점과 "N"). 연결된 동안 늘 보인다. N>0이면 `hot` 색이고 누르면
+/// 칩 안 상태 아이콘. 색만으로는 무슨 수인지 몰라 세션 줄과 같은 모양을 쓴다(2026-12-08 사용자 요청).
+class _ChipIcon extends StatelessWidget {
+  const _ChipIcon({required this.status, required this.color});
+  final Status status;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Icon(StatusGlyph.iconOf(status), size: 13, color: color);
+}
+
+/// 대기 칩: 아이콘 + "대기 N" (좁으면 점과 "N"). 연결된 동안 늘 보인다. N>0이면 `hot` 색이고 누르면
 /// 인박스 맨 위 세션 크게 보기. 0에서 생길 때 한 번만 짧게 커졌다 돌아온다("애니메이션 줄이기"면 생략).
 class _InboxPill extends StatefulWidget {
-  const _InboxPill({required this.count, required this.compact, required this.onPressed, this.line = false});
+  const _InboxPill({
+    required this.count,
+    required this.status,
+    required this.compact,
+    required this.onPressed,
+    this.line = false,
+  });
   final int count;
+
+  /// 알약 안 아이콘의 상태.
+  final Status status;
   final bool compact;
   final VoidCallback? onPressed;
 
@@ -560,14 +588,8 @@ class _InboxPillState extends State<_InboxPill> with SingleTickerProviderStateMi
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            SizedBox(
-              width: 6,
-              height: 6,
-              child: DecoratedBox(
-                decoration: BoxDecoration(color: hot ? p.hot : p.faint, shape: BoxShape.circle),
-              ),
-            ),
-            const SizedBox(width: 6),
+            _ChipIcon(status: widget.status, color: hot ? p.hot : p.faint),
+            const SizedBox(width: 4),
             Text(
               widget.compact ? '${widget.count}' : L.inboxWaiting(widget.count),
               maxLines: 1,

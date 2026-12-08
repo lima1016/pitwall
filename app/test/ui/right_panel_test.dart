@@ -291,6 +291,18 @@ void main() {
       expect(startIn('C:/git/app-login'), findsNothing, reason: '다른 줄은 그대로 숨김');
     });
 
+    testWidgets('마우스를 올려도 줄 높이가 같다 (아래 줄이 밀리지 않는다)', (tester) async {
+      await pumpWithGit(tester, sessions: [session('obsa1111')]);
+      await open(tester, 'obsa1111');
+      await settle(tester);
+      final before = tester.getSize(head('C:/git/app-api')).height;
+      final below = tester.getTopLeft(head('C:/git/app-login')).dy;
+      await hover(tester, card('C:/git/app-api'));
+      expect(startIn('C:/git/app-api'), findsOneWidget);
+      expect(tester.getSize(head('C:/git/app-api')).height, before);
+      expect(tester.getTopLeft(head('C:/git/app-login')).dy, below);
+    });
+
     testWidgets('키보드: 줄 안에 포커스가 있으면 아이콘이 보인다', (tester) async {
       await pumpWithGit(tester, sessions: [session('obsa1111')]);
       await open(tester, 'obsa1111');
@@ -802,6 +814,85 @@ void main() {
         expect(c.worktreeOps, [('remove', 'C:/git/app-api')]);
         expect(message, findsNothing);
       });
+
+      testWidgets('[정리]가 끝나면 다시 읽기를 기다리지 않고 그 줄이 바로 빠진다', (tester) async {
+        final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+        c.onRemove = (path) async => const WorktreeRemoved(branch: 'feat/api', branchDeleted: true);
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        final reload = Completer<GitSummary>();
+        c.onGit = (_) => reload.future; // 다시 읽기가 오래 걸린다.
+        await hover(tester, card('C:/git/app-api'));
+        await tester.tap(cleanupOf('C:/git/app-api'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pump();
+        await tester.pump();
+        expect(card('C:/git/app-api'), findsNothing);
+        expect(card('C:/git/app-login'), findsOneWidget);
+        reload.complete(summary());
+        await tester.pumpAndSettle();
+      });
+
+      testWidgets('[정리]: 링크·정션이 있으면(409 links) 묻고, 누르면 links_ok로, 그다음 무시된 파일도 물어 둘 다 보낸다', (tester) async {
+        final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+        var calls = 0;
+        c.onRemove = (path) => switch (calls++) {
+          0 => Future.error(const ApiException(409, 'links', {'error': 'links', 'links': ['node_modules']})),
+          1 => Future.error(const ApiException(409, 'ignored', {'error': 'ignored', 'ignored': ['.env']})),
+          _ => Future.value(const WorktreeRemoved(branch: 'feat/api', branchDeleted: true)),
+        };
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await hover(tester, card('C:/git/app-api'));
+        await tester.tap(cleanupOf('C:/git/app-api'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pumpAndSettle();
+        expect(find.text(ko.rpCleanupLinks(['node_modules'])), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pumpAndSettle();
+        expect(find.text(ko.rpCleanupIgnored(['.env'])), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pumpAndSettle();
+        expect(c.worktreeOps, [
+          ('remove', 'C:/git/app-api'),
+          ('remove-links-ok', 'C:/git/app-api'),
+          ('remove-ignored-ok-links-ok', 'C:/git/app-api'),
+        ]);
+        expect(find.text(ko.rpCleaned('feat/api')), findsOneWidget);
+      });
+
+      testWidgets('[정리]: 링크 확인에서 취소하면 다시 보내지 않고 줄은 남는다', (tester) async {
+        final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+        c.onRemove = (path) => Future.error(const ApiException(409, 'links', {'error': 'links', 'links': ['node_modules']}));
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await hover(tester, card('C:/git/app-api'));
+        await tester.tap(cleanupOf('C:/git/app-api'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(ko.permCancel));
+        await tester.pumpAndSettle();
+        expect(c.worktreeOps, [('remove', 'C:/git/app-api')]);
+        expect(card('C:/git/app-api'), findsOneWidget);
+      });
+
+      testWidgets('[정리]: 무시된 파일 확인 창에서 취소하면 줄은 남는다', (tester) async {
+        final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+        c.onRemove = (path) => Future.error(const ApiException(409, 'ignored', {'error': 'ignored', 'ignored': ['.env']}));
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await hover(tester, card('C:/git/app-api'));
+        await tester.tap(cleanupOf('C:/git/app-api'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(ko.permCancel));
+        await tester.pumpAndSettle();
+        expect(card('C:/git/app-api'), findsOneWidget);
+      });
     });
 
     group('정리 가능 표시 (M6.1, 2026-12-02)', () {
@@ -934,6 +1025,7 @@ void main() {
       await tester.tap(plus);
       await settle(tester);
       expect(find.text(ko.newTitle), findsOneWidget);
+      expect(find.byKey(const ValueKey('new-branch')), findsOneWidget, reason: '[+]는 새 worktree로 연다');
     });
 
     testWidgets('[파일] 탭에서는 [+]가 없다', (tester) async {

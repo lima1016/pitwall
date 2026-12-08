@@ -8,13 +8,15 @@ import 'dart:io';
 import 'dart:isolate';
 
 import '../i18n/strings.dart';
+import '../notify/desktop_shell.dart' show runnerPick;
 import '../pet/pet_file_picker.dart' show Win32Heap, appOwnerWindow;
 
 /// 고른 폴더 경로. 취소하면 null. 창을 열 수 없으면 예외(Windows가 아니어도).
 typedef PickFolder = Future<String?> Function();
 
-Future<String?> pickFolderWin32() async {
-  if (!Platform.isWindows) throw UnsupportedError('folder picker needs Windows');
+Future<String?> pickFolderNative() async {
+  if (Platform.isMacOS) return runnerPick('pickFolder');
+  if (!Platform.isWindows) throw UnsupportedError('folder picker needs Windows or macOS');
   final owner = appOwnerWindow();
   final title = L.addPickerTitle;
   return Isolate.run(() => _pick(owner, title));

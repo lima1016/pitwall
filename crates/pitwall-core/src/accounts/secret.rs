@@ -1,4 +1,4 @@
-//! 토큰 저장 (DESIGN.md 7.3). Windows는 자격 증명 관리자, 그 밖의 OS는 지원하지 않는다.
+//! 토큰 저장 (DESIGN.md 7.3). Windows는 자격 증명 관리자, macOS는 로그인 키체인, 그 밖의 OS는 지원하지 않는다.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -45,7 +45,7 @@ impl SecretStore for MemorySecrets {
 }
 
 /// 지원하지 않는 OS.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
 struct Unsupported;
 
 impl SecretStore for Unsupported {
@@ -60,47 +60,56 @@ impl SecretStore for Unsupported {
     }
 }
 
-/// 이 OS의 저장소. Windows가 아니면 늘 [`SecretError::Unsupported`].
+/// 이 OS의 저장소. Windows·macOS가 아니면 늘 [`SecretError::Unsupported`].
 pub fn system_secrets() -> Arc<dyn SecretStore> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     {
-        Arc::new(windows::WindowsCredentials::new("pitwall:account:"))
+        Arc::new(os::OsCredentials::new("pitwall:account:"))
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         Arc::new(Unsupported)
     }
 }
 
-#[cfg(windows)]
-pub use windows::WindowsCredentials;
+#[cfg(any(windows, target_os = "macos"))]
+pub use os::OsCredentials;
 
-#[cfg(windows)]
-mod windows {
+#[cfg(any(windows, target_os = "macos"))]
+mod os {
     use uuid::Uuid;
 
     use super::{Secret, SecretError, SecretStore};
 
-    /// Windows 자격 증명 관리자 (일반 자격 증명, `keyring` 크레이트). 대상 이름은 `<prefix><id>`.
-    pub struct WindowsCredentials {
+    /// OS 비밀 저장소 (`keyring` 크레이트). Windows는 자격 증명 관리자의 일반 자격 증명(대상 이름
+    /// `<prefix><id>`), macOS는 로그인 키체인의 일반 암호(서비스 `<prefix><id>`, 계정 `pitwall`).
+    pub struct OsCredentials {
         prefix: String,
     }
 
-    impl WindowsCredentials {
+    impl OsCredentials {
         pub fn new(prefix: &str) -> Self {
-            WindowsCredentials {
+            OsCredentials {
                 prefix: prefix.to_owned(),
             }
         }
 
+        #[cfg(windows)]
         fn entry(&self, id: Uuid) -> Result<keyring::Entry, SecretError> {
             let target = format!("{}{id}", self.prefix);
             keyring::Entry::new_with_target(&target, "pitwall", &id.to_string())
                 .map_err(|_| SecretError::Store)
         }
+
+        /// macOS의 `target`은 키체인 이름(User·System…)이라 쓰지 않는다.
+        #[cfg(target_os = "macos")]
+        fn entry(&self, id: Uuid) -> Result<keyring::Entry, SecretError> {
+            let service = format!("{}{id}", self.prefix);
+            keyring::Entry::new(&service, "pitwall").map_err(|_| SecretError::Store)
+        }
     }
 
-    impl SecretStore for WindowsCredentials {
+    impl SecretStore for OsCredentials {
         fn get(&self, id: Uuid) -> Result<Option<Secret>, SecretError> {
             match self.entry(id)?.get_password() {
                 Ok(v) => Ok(Some(Secret::new(v))),
@@ -146,10 +155,11 @@ mod tests {
     }
 
     /// 실제 자격 증명 관리자. 사용자 항목과 섞이지 않게 테스트 전용 접두사를 쓰고 끝에 지운다.
+    /// macOS는 CI 러너에 잠긴 키체인이 없을 수 있어 Windows에서만 돈다.
     #[cfg(windows)]
     #[test]
     fn windows_credentials_roundtrip() {
-        roundtrip(&WindowsCredentials::new("pitwall-test:"));
+        roundtrip(&OsCredentials::new("pitwall-test:"));
     }
 
     #[test]

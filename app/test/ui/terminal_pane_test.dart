@@ -3,6 +3,7 @@
 import 'dart:convert';
 import 'dart:io' show Platform;
 
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,6 +11,7 @@ import 'package:pitwall_app/api/pty.dart';
 import 'package:pitwall_app/api/types.dart' show SizeMark;
 import 'package:pitwall_app/diag/diag_recorder.dart';
 import 'package:pitwall_app/theme/tokens.dart';
+import 'package:pitwall_app/ui/terminal_faint.dart';
 import 'package:pitwall_app/ui/terminal_pane.dart';
 import 'package:xterm2/xterm.dart';
 
@@ -48,6 +50,21 @@ void main() {
     final text = screen(tester);
     expect(text, contains('abc 한글 끝'));
     expect(text, isNot(contains('�')));
+  });
+
+  testWidgets('세션을 열 때의 reset은 아직 빈 터미널을 그대로 쓴다(새로 만들지 않는다)', (tester) async {
+    final hub = await pump(tester);
+    Terminal terminal() => tester.widget<TerminalView>(find.byType(TerminalView)).terminal;
+    final first = terminal();
+    (tester.state(find.byType(TerminalPane)) as PtyView).reset();
+    await tester.pump();
+    expect(terminal(), same(first));
+    hub.handleOutput('t1', base64Encode(utf8.encode('old')));
+    await tester.pump();
+    (tester.state(find.byType(TerminalPane)) as PtyView).reset();
+    await tester.pump();
+    expect(terminal(), isNot(same(first)));
+    expect(screen(tester), isNot(contains('old')));
   });
 
   group('크기 기록 (DESIGN.md 4.5): 다시 그릴 때 그때 크기로 그린다', () {
@@ -115,7 +132,7 @@ void main() {
     testWidgets('크기 표시가 없으면(지금 크기 하나로 그리면) 겹친다: 위 테스트가 무엇을 막는지', (tester) async {
       final (hub, _) = await pumpSized(tester);
       final terminal = tester.widget<TerminalView>(find.byType(TerminalView)).terminal;
-      terminal.resize(40, 3);
+      (terminal as FaintTerminal).resizeNow(40, 3); // 끌기 미루기(resizeSettle) 없이 바로.
       hub.handleOutput('t1', data);
       await tester.pump();
       expect(countLines(tester, 'a'), greaterThan(1));
@@ -167,6 +184,47 @@ void main() {
     await tester.pump(const Duration(milliseconds: 120));
     final terminal = tester.widget<TerminalView>(find.byType(TerminalView)).terminal;
     expect(resizes(), [(terminal.viewWidth, terminal.viewHeight)]);
+  });
+
+  // 렉 개선 2026-12-08: 칸 수가 바뀔 때마다 스크롤백(1만 줄)을 고쳐 한 번에 수~10 ms. 끄는 동안은 미룬다.
+  testWidgets('끄는 동안의 터미널 크기는 멈춘 뒤 한 번만 바꾸고, 그 크기는 서버에 바로 보낸다', (tester) async {
+    addTearDown(tester.view.reset);
+    final sent = <Map<String, Object?>>[];
+    final hub = PtyHub()
+      ..connected((msg) {
+        sent.add(msg);
+        return true;
+      });
+    tester.view.physicalSize = const Size(800, 600);
+    tester.view.devicePixelRatio = 1;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(extensions: const [Palette.dark]),
+        home: Scaffold(body: TerminalPane(hub: hub, tag: 't1', readOnly: true)),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+    final terminal = tester.widget<TerminalView>(find.byType(TerminalView)).terminal;
+    final start = terminal.viewWidth;
+    final widths = <int>[start];
+    void sample() {
+      if (widths.last != terminal.viewWidth) widths.add(terminal.viewWidth);
+    }
+
+    sent.clear();
+    for (final w in [760.0, 720.0, 680.0, 640.0, 600.0]) {
+      tester.view.physicalSize = Size(w, 600);
+      await tester.pump(const Duration(milliseconds: 16));
+      sample();
+    }
+    final firstStep = terminal.viewWidth;
+    expect(firstStep, lessThan(start), reason: '첫 변경은 바로');
+    await tester.pump(FaintTerminal.resizeSettle);
+    sample();
+    final end = terminal.viewWidth;
+    expect(end, lessThan(firstStep));
+    expect(widths.where((w) => w != start), [firstStep, end], reason: '중간 크기는 건너뛴다');
+    expect([for (final m in sent) if (m['type'] == 'pty.resize') m['cols']], [end], reason: '멈춘 크기만 바로 보낸다');
   });
 
   testWidgets('xterm2 설정: 커서는 깜박이지 않고, Windows에서는 ConPTY 줄바꿈 모드 (DESIGN.md 13장 2026-12-01)', (tester) async {
@@ -294,6 +352,38 @@ void main() {
       expect(sent, [imagePasteKey]);
     });
 
+    testWidgets('복사는 앞 들여쓰기를 빼고 넣는다', (tester) async {
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String?;
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      final hub = PtyHub()..connected((_) => true);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(extensions: const [Palette.dark]),
+          home: Scaffold(body: TerminalPane(hub: hub, tag: 't1')),
+        ),
+      );
+      hub.handleOutput('t1', base64Encode(utf8.encode('  hello\r\n  world')));
+      await tester.pump();
+      final view = tester.getRect(find.byType(TerminalView));
+      // 첫 줄 맨 앞에서 둘째 줄 끝 너머까지 끌어 고른다.
+      final g = await tester.startGesture(view.topLeft + const Offset(9, 7), kind: PointerDeviceKind.mouse);
+      await tester.pump(const Duration(milliseconds: 50));
+      await g.moveTo(view.topLeft + const Offset(400, 30));
+      await g.up();
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(copied, 'hello\nworld');
+    });
+
     test('Ctrl+Insert는 복사 (Windows 터미널 표준 키)', () {
       expect(
         terminalShortcuts[const SingleActivator(LogicalKeyboardKey.insert, control: true)],
@@ -383,6 +473,47 @@ void main() {
 
     int resets(WidgetTester tester) =>
         tester.testTextInput.log.where((c) => c.method == 'TextInput.setEditingState').length;
+
+    /// 스크롤백을 채우고 맨 위로 올린 터미널의 스크롤 위치.
+    Future<ScrollPosition> scrolledUp(WidgetTester tester, PtyHub hub) async {
+      hub.handleOutput('t1', base64Encode(utf8.encode(List.generate(300, (i) => 'line $i').join('\r\n'))));
+      await tester.pump();
+      final pos = tester.state<ScrollableState>(find.descendant(of: find.byType(TerminalView), matching: find.byType(Scrollable))).position;
+      expect(pos.maxScrollExtent, greaterThan(0));
+      pos.jumpTo(0);
+      await tester.pump();
+      return pos;
+    }
+
+    testWidgets('위로 올린 채 글자를 치면 맨 아래(입력칸)로 내려간다. 조합을 시작해도', (tester) async {
+      final hub = await pumpLive(tester);
+      var pos = await scrolledUp(tester, hub);
+      await engine(tester, 'a');
+      expect(pos.pixels, pos.maxScrollExtent);
+
+      pos.jumpTo(0);
+      await tester.pump();
+      await engine(tester, 'aㅎ', composing: 1);
+      expect(pos.pixels, pos.maxScrollExtent, reason: '조합 글자는 커서 자리에 그려지니 보이게');
+    });
+
+    testWidgets('위로 올린 채 Shift+Enter·붙여넣기도 맨 아래로 내려간다', (tester) async {
+      final hub = await pumpLive(tester);
+      final pos = await scrolledUp(tester, hub);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft, platform: 'windows');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter, platform: 'windows');
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft, platform: 'windows');
+      await tester.pump();
+      expect(pos.pixels, pos.maxScrollExtent);
+    });
+
+    testWidgets('위로 올린 채 Shift만 누르면 그대로 둔다', (tester) async {
+      final hub = await pumpLive(tester);
+      final pos = await scrolledUp(tester, hub);
+      await tester.sendKeyEvent(LogicalKeyboardKey.shiftLeft, platform: 'windows');
+      await tester.pump();
+      expect(pos.pixels, 0);
+    });
 
     testWidgets('빨리 치면 엔진 버퍼에 앞 글자가 남아 있어도 새로 늘어난 글자만 보낸다', (tester) async {
       await pumpLive(tester);

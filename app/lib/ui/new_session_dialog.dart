@@ -21,6 +21,7 @@ Future<void> showNewSessionDialog(
   int? intoPane,
   String? initialBranch,
   String? initialPrompt,
+  LaunchLocation initialLocation = LaunchLocation.mainFolder,
 }) => showDialog<void>(
   context: context,
   builder: (_) => NewSessionDialog(
@@ -29,6 +30,7 @@ Future<void> showNewSessionDialog(
     intoPane: intoPane,
     initialBranch: initialBranch,
     initialPrompt: initialPrompt,
+    initialLocation: initialLocation,
   ),
 );
 
@@ -40,6 +42,7 @@ class NewSessionDialog extends StatefulWidget {
     this.intoPane,
     this.initialBranch,
     this.initialPrompt,
+    this.initialLocation = LaunchLocation.mainFolder,
   });
   final BoardController controller;
   final String? projectId;
@@ -48,6 +51,9 @@ class NewSessionDialog extends StatefulWidget {
   /// Jira [worktree에서 시작]이 미리 채우는 브랜치(`issue-<KEY>-<slug>`)와 첫 지시 (M6.5-J2). 사용자가 고칠 수 있다.
   final String? initialBranch;
   final String? initialPrompt;
+
+  /// 처음 고른 위치. 기본은 메인 폴더(새 worktree는 체크아웃 시간·디스크가 든다, DESIGN.md 2장).
+  final LaunchLocation initialLocation;
 
   @override
   State<NewSessionDialog> createState() => _NewSessionDialogState();
@@ -74,7 +80,7 @@ class _TreesFailed extends _Trees {
 
 class _NewSessionDialogState extends State<NewSessionDialog> {
   late String _projectId;
-  LaunchLocation _location = LaunchLocation.newWorktree;
+  late LaunchLocation _location = widget.initialLocation;
   late final TextEditingController _branch;
   final _base = TextEditingController();
   final _worktreeText = TextEditingController();
@@ -418,10 +424,9 @@ class _ProjectPicker extends StatelessWidget {
         const SizedBox(width: S.s2),
         Text(pr.name, style: F.text(size: 13, weight: 510, color: p.fg)),
         const SizedBox(width: S.s2),
-        Flexible(
-          child: Text(pr.path, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.code(size: 12, color: p.muted)),
-        ),
-        if (trailing) ...[const Spacer(), Icon(Icons.unfold_more, size: 15, color: p.muted)],
+        // 펼침 아이콘이 있으면 경로가 남는 자리를 다 가져 아이콘을 오른쪽 끝에 민다(Flexible 옆 Spacer는 자리를 반씩 나눴다).
+        if (trailing) Expanded(child: _path(pr, p)) else Flexible(child: _path(pr, p)),
+        if (trailing) ...[const SizedBox(width: S.s2), Icon(Icons.unfold_more, size: 15, color: p.muted)],
       ],
     );
 
@@ -449,6 +454,9 @@ class _ProjectPicker extends StatelessWidget {
     );
   }
 }
+
+Widget _path(ProjectSummary pr, Palette p) =>
+    Text(pr.path, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.code(size: 12, color: p.muted));
 
 /// [새 worktree] [기존 worktree] [메인 폴더] 세그먼트 (공용 `Segmented`와 같은 모양).
 class _LocationSegments extends StatelessWidget {

@@ -3,6 +3,8 @@
 // 층 그리기와 시간에 따른 변환, 창 포커스를 잃어도(inactive) 3초까지 움직이고 그 뒤·숨김/최소화에서 멈춤,
 // 애니메이션 줄이기면 정지.
 
+import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter_svg/flutter_svg.dart';
@@ -62,11 +64,11 @@ void main() {
     });
 
     test('working/waiting/done은 크기에 비례해 뜬다', () {
-      expect(petPose(PetMood.working, 0.5, size: 100).lift, near(6));
-      expect(petPose(PetMood.working, 0.5, size: 200).lift, near(12));
-      expect(petPose(PetMood.waiting, 0.5, size: 100).lift, near(14));
-      expect(petPose(PetMood.waiting, 0.5, size: 100).scale, near(1.08));
-      expect(petPose(PetMood.done, 0.5, size: 100).lift, near(22));
+      expect(petPose(PetMood.working, 0.5, size: 100).lift, near(4));
+      expect(petPose(PetMood.working, 0.5, size: 200).lift, near(8));
+      expect(petPose(PetMood.waiting, 0.5, size: 100).lift, near(8));
+      expect(petPose(PetMood.waiting, 0.5, size: 100).scale, near(1.04));
+      expect(petPose(PetMood.done, 0.5, size: 100).lift, near(10));
       expect(petPose(PetMood.done, 1, size: 100).lift, near(0)); // 한 번 뛰고 제자리
       for (final m in PetMood.values) {
         expect(petPose(m, 0.5, size: 100).opacity, greaterThanOrEqualTo(0.9));
@@ -74,9 +76,36 @@ void main() {
     });
 
     test('가장 높이 뛴 때 윗변이 올라가는 높이: 뜬 높이 + 커진 만큼 (말풍선 자리)', () {
-      expect(petPeakRise(PetMood.waiting, 100), near(14 + 8));
-      expect(petPeakRise(PetMood.waiting, 200), near(44));
+      expect(petPeakRise(PetMood.waiting, 100), near(8 + 4));
+      expect(petPeakRise(PetMood.waiting, 200), near(24));
       expect(petPeakRise(PetMood.idle, 100), near(3));
+    });
+
+    // 초당 장 수는 그대로 두고(노트북 부담 그대로) 한 장 사이에 튀는 폭을 줄인다. 무거운 PC(초당 6장)는
+    // 폭을 반으로 줄여 한 장 사이 이동이 빠른 PC(초당 12장)와 같다.
+    test('한 장 사이에 움직이는 폭은 크기의 2.5% 이하 (무거운 PC 포함)', () {
+      const size = 152.0;
+      for (final heavy in [false, true]) {
+        for (final m in PetMood.values) {
+          final dt = petFrameInterval(m, animatedSvg: false, heavy: heavy).inMicroseconds /
+              petPeriod(m).inMicroseconds;
+          var worst = 0.0;
+          for (var t = 0.0; t + dt <= 1.0; t += 0.005) {
+            final a = petPose(m, t, size: size, heavy: heavy);
+            final b = petPose(m, t + dt, size: size, heavy: heavy);
+            worst = math.max(worst, (b.lift - a.lift).abs() + (b.scale - a.scale).abs() * size);
+          }
+          expect(worst, lessThanOrEqualTo(0.025 * size), reason: '$m heavy=$heavy');
+        }
+      }
+    });
+
+    test('무거운 PC는 폭이 절반', () {
+      for (final m in PetMood.values) {
+        final full = petPose(m, 0.5, size: 100);
+        final half = petPose(m, 0.5, size: 100, heavy: true);
+        expect(half.lift, near(full.lift / 2), reason: '$m');
+      }
     });
 
     test('SVG가 스스로 움직이면 상태 움직임은 절반으로 얹는다', () {
@@ -325,9 +354,9 @@ void main() {
     testWidgets('위치는 실제 경과 시간으로 계산한다 (Timer가 늦게 깨어나도 움직임이 밀리지 않는다)', (tester) async {
       await pumpFigure(tester, mood: PetMood.working);
       await tester.pump();
-      // 1.2초 주기의 working을 정확히 한 주기 지나서 그리면 처음 자세와 같다(늦게 그려도 진행은 시각대로).
+      // working을 정확히 한 주기 지나서 그리면 처음 자세와 같다(늦게 그려도 진행은 시각대로).
       final start = moodMatrix(tester).clone();
-      await tester.pump(const Duration(milliseconds: 1200));
+      await tester.pump(petPeriod(PetMood.working));
       await tester.pump();
       final m = moodMatrix(tester);
       for (var i = 0; i < 16; i++) {
@@ -500,6 +529,61 @@ void main() {
       expect(images, hasLength(3));
       for (final i in images!) {
         i.dispose();
+      }
+    });
+  });
+
+  group('그림 속 사진은 부드럽게 줄인다 (작게 하면 자글자글해지던 문제)', () {
+    // 1px 검정·흰 체크무늬 160×160 PNG를 넣은 SVG. 20px로 구우면 평균인 회색이어야 한다.
+    // flutter_svg(vector_graphics)는 사진을 보간 없이(가장 가까운 픽셀) 그려서 검정이나 흰색 하나만 남았다.
+    Future<String> checkerSvg() async {
+      const n = 160;
+      final rec = ui.PictureRecorder();
+      final c = Canvas(rec)..drawRect(const Rect.fromLTWH(0, 0, n + 0.0, n + 0.0), Paint()..color = const Color(0xFFFFFFFF));
+      final black = Paint()..color = const Color(0xFF000000);
+      for (var y = 0; y < n; y++) {
+        for (var x = y % 2; x < n; x += 2) {
+          c.drawRect(Rect.fromLTWH(x + 0.0, y + 0.0, 1, 1), black);
+        }
+      }
+      final img = await rec.endRecording().toImage(n, n);
+      final png = await img.toByteData(format: ui.ImageByteFormat.png);
+      img.dispose();
+      final b64 = base64Encode(png!.buffer.asUint8List());
+      return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 $n $n">'
+          '<image width="$n" height="$n" href="data:image/png;base64,$b64"/></svg>';
+    }
+
+    testWidgets('사진이 든 SVG는 크게 그린 뒤 줄여서 평균색이 된다', (tester) async {
+      final grays = await tester.runAsync(() async {
+        final svg = await checkerSvg();
+        expect(petSvgHasRaster(svg), isTrue);
+        final images = await bakePetSvgs([SvgStringLoader(svg)], 16, 1, raster: {0}, nextFrame: () async {});
+        final img = images.single;
+        final data = await img.toByteData();
+        final w = img.width;
+        int at(int x, int y) => data!.getUint8((y * w + x) * 4);
+        final out = [at(w ~/ 2, w ~/ 2), at(w ~/ 4, w ~/ 3), at(3 * w ~/ 4, 2 * w ~/ 3)];
+        img.dispose();
+        return out;
+      });
+      for (final g in grays!) {
+        expect(g, inInclusiveRange(80, 175), reason: '검정(0)·흰색(255)이 아니라 회색');
+      }
+    });
+
+    test('사진이 없는 SVG는 그대로 굽는다(벡터는 크게 그릴 필요 없음)', () {
+      expect(petSvgHasRaster('<svg viewBox="0 0 10 10"><rect width="10" height="10"/><use href="#a"/></svg>'), isFalse);
+      expect(petSvgHasRaster(animatedPetSvg), isTrue, reason: '사용자 펫 모양(base64 PNG)');
+      expect(petSvgHasRaster('<svg><image href="data:image/jpeg;base64,AAAA"/></svg>'), isTrue);
+    });
+
+    test('크게 그리는 배수는 2의 거듭제곱, 임시 캔버스는 petBakeScratchPixels를 넘지 않는다', () {
+      expect(petBakeSupersample(285), 4); // 1140
+      expect(petBakeSupersample(60), 16); // 960
+      expect(petBakeSupersample(1500), 1); // 이미 크다
+      for (final px in [1, 20, 100, 285, 700, 1024]) {
+        expect(px * petBakeSupersample(px), lessThanOrEqualTo(petBakeScratchPixels));
       }
     });
   });

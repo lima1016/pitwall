@@ -192,6 +192,7 @@ abstract class Strings {
   String get rpSessionDeleteObserved;
   String rpCleanupConfirm(String path);
   String rpCleanupIgnored(List<String> files);
+  String rpCleanupLinks(List<String> links);
   String rpCleaned(String branch);
   String rpCleanedKeptBranch(String branch);
   String rpOpFailed(String m);
@@ -268,6 +269,9 @@ abstract class Strings {
   String get themeDark;
   String get themeSystem;
   String get paletteLabel;
+  String get terminalFontLabel;
+  String get terminalFontSmaller;
+  String get terminalFontLarger;
   String get paletteBasic;
   String get paletteMugunghwa;
   String get paletteForest;
@@ -315,7 +319,6 @@ abstract class Strings {
   String get projectsRemove;
   String projectsRemoveConfirm(String name);
   String projectsRemoveFailed(String m);
-  String projectsQuickStart(String name);
   String projectsMore(String name);
   String get projectsNewSessionMenu;
   String get projectsOpenPanelMenu;
@@ -358,6 +361,9 @@ abstract class Strings {
 
   /// 메인 폴더에서 도는 세션·메인 폴더 줄의 짧은 배지 (사이드바 세션 줄, worktree 패널).
   String get mainBadge;
+  String get tabNewMenu;
+  String get tabNewWorktree;
+  String get worktreeBadge;
   String get newBranch;
   String get newBranchPlaceholder;
   String get newBase;
@@ -819,6 +825,8 @@ abstract class Strings {
 
   /// 개발자 칸: 펫·로딩 고리·"N초"가 듣는 박자 끄기 (비교 측정).
   String get diagBeat;
+  String get diagLaunchTiming;
+  String get diagLaunchTimingHint;
   String get diagBeatHint;
   String get diagBeatStop;
   String get diagBeatStart;

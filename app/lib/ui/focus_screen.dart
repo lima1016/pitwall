@@ -9,9 +9,13 @@
 
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart' show GestureBinding, PointerScrollEvent, PointerSignalEvent;
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../api/launch_types.dart';
 import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
@@ -22,11 +26,12 @@ import 'common.dart';
 import 'context_chip.dart';
 import 'dashboard.dart' show ResumeChip;
 import 'focus_footer.dart';
-import 'new_session_dialog.dart' show pwMenuItemStyle, pwMenuStyle;
+import 'new_session_dialog.dart' show pwMenuItemStyle, pwMenuStyle, showNewSessionDialog;
 import 'right_panel.dart';
 import 'session_card.dart' show promptSnippet;
 import 'session_rename_dialog.dart';
 import 'slop_draggable.dart';
+import 'terminal_pane.dart' show tabShortcutDigit;
 import 'title_bar.dart' show WindowDragArea;
 import 'top_bar.dart' show WindowStripScope, WindowStripTrailing;
 
@@ -74,6 +79,7 @@ class _FocusScreenState extends State<FocusScreen> {
     _lastActive = _activeNow();
     // 활동 글자만 바뀐 갱신은 칸을 바꾸지 않는다: content만 듣는다 (DESIGN.md M6.7).
     c.content.addListener(_sync);
+    HardwareKeyboard.instance.addHandler(_onTabKey);
   }
 
   @override
@@ -89,6 +95,7 @@ class _FocusScreenState extends State<FocusScreen> {
   @override
   void dispose() {
     c.content.removeListener(_sync);
+    HardwareKeyboard.instance.removeHandler(_onTabKey);
     _bound?.removeListener(_relayout);
     _focusSink.dispose();
     super.dispose();
@@ -100,6 +107,16 @@ class _FocusScreenState extends State<FocusScreen> {
     if (identical(layout, _bound)) return false;
     _bound?.removeListener(_relayout);
     _bound = layout?..addListener(_relayout);
+    return true;
+  }
+
+  /// Ctrl+1~8은 활성 칸 n번째 탭, Ctrl+9는 마지막 탭 (DESIGN.md 8장). 터미널은 이 키를 보내지 않는다.
+  /// 포커스가 터미널에 있어도 받도록 [HardwareKeyboard]에서 받는다. 창·메뉴가 위에 있으면 두지 않는다.
+  bool _onTabKey(KeyEvent e) {
+    if (e is! KeyDownEvent) return false;
+    final n = tabShortcutDigit(e);
+    if (n == 0 || !mounted || c.split == null || !(ModalRoute.of(context)?.isCurrent ?? true)) return false;
+    c.openTabAt(n);
     return true;
   }
 
@@ -364,8 +381,9 @@ class _FocusScreenState extends State<FocusScreen> {
     final key = layout.activeTabOf(id);
     final project = _projectOf(layout.projectId);
     final active = id == layout.activeId;
-    // 창 줄(끌기·창 버튼)은 한 칸이면 그 칸, 나눈 화면이면 오른쪽 위 칸.
+    // 창 버튼은 한 칸이면 그 칸, 나눈 화면이면 오른쪽 위 칸. 끌기(창 이동·두 번 눌러 최대화)는 맨 위에 닿는 칸 모두.
     final owns = !layout.isSplit || id == layout.topRightPane;
+    final top = !layout.isSplit || layout.topPanes.contains(id);
     return SplitPaneView(
       key: _paneKeys.putIfAbsent(id, GlobalKey.new),
       controller: c,
@@ -377,7 +395,7 @@ class _FocusScreenState extends State<FocusScreen> {
       session: key == null ? null : c.tabSession(key),
       active: active,
       split: layout.isSplit,
-      windowRow: owns ? _windowRow : null,
+      windowRow: top ? _windowRow : null,
       tabsTrailing: owns ? _tabsTrailing : null,
       bodyInset: _bodyInset,
       isNoOpDrop: (s, edge) => layout.isNoOpDrop(s.key, id, edge),
@@ -388,6 +406,18 @@ class _FocusScreenState extends State<FocusScreen> {
       onDropEdge: (s, edge) => c.dropTab(id, s, edge),
       onDropTab: (s, index) => c.moveTab(s, id, index: index),
       onNew: project == null ? null : () => c.quickStartInPane(project, id),
+      newMenu: project == null
+          ? null
+          : (
+              worktree: () => showNewSessionDialog(
+                context,
+                c,
+                projectId: project.id,
+                intoPane: id,
+                initialLocation: LaunchLocation.newWorktree,
+              ),
+              past: () => c.openPastConversation(project, intoPane: id),
+            ),
       starting: project != null && c.isQuickStarting(project.id),
       afterAnswer: active
           ? switch (c.afterAnswer) {
@@ -421,6 +451,7 @@ class _PaneTabs extends StatefulWidget {
     required this.onSplit,
     required this.onDropTab,
     required this.onNew,
+    this.newMenu,
     required this.starting,
     this.afterAnswer,
     this.windowRow,
@@ -454,6 +485,9 @@ class _PaneTabs extends StatefulWidget {
   /// [+]. 시작할 프로젝트가 없으면(미분류) null.
   final VoidCallback? onNew;
 
+  /// [+] 옆 [v] 메뉴 ([NewTabMenu]).
+  final NewTabMenu? newMenu;
+
   /// 그 프로젝트를 보내는 중이면 [+]를 잠깐 끈다.
   final bool starting;
 
@@ -466,6 +500,55 @@ class _PaneTabs extends StatefulWidget {
 
 class _PaneTabsState extends State<_PaneTabs> {
   final _tabKeys = <String, GlobalKey>{};
+
+  /// 탭 줄 가로 스크롤. 탭이 넘치면 그냥 휠로 넘기고, 고른 탭이 보이게 따라간다.
+  final _scroll = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    _revealSoon();
+  }
+
+  @override
+  void didUpdateWidget(_PaneTabs old) {
+    super.didUpdateWidget(old);
+    if (widget.current != old.current || widget.sessions.length != old.sessions.length) _revealSoon();
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// 레이아웃 뒤 고른 탭이 탭 줄에 다 보이게 가장 적게 넘긴다.
+  void _revealSoon() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!mounted || !_scroll.hasClients) return;
+    final tab = _tabKeys[widget.current]?.currentContext?.findRenderObject();
+    if (tab is! RenderBox || !tab.attached) return;
+    final viewport = RenderAbstractViewport.maybeOf(tab);
+    if (viewport == null) return;
+    final pos = _scroll.position;
+    final atStart = viewport.getOffsetToReveal(tab, 0).offset;
+    final atEnd = viewport.getOffsetToReveal(tab, 1).offset;
+    // 탭이 보이는 폭보다 넓으면 앞쪽을 보인다.
+    final want = atEnd <= atStart ? pos.pixels.clamp(atEnd, atStart) : atStart;
+    final to = want.clamp(pos.minScrollExtent, pos.maxScrollExtent);
+    if ((to - pos.pixels).abs() < 0.5) return;
+    _scroll.animateTo(to, duration: const Duration(milliseconds: 150), curve: Curves.easeOut);
+  });
+
+  /// 그냥(세로) 휠을 가로로 넘긴다. Shift+휠(가로)은 원래대로 둔다.
+  void _onWheel(PointerSignalEvent e) {
+    if (e is! PointerScrollEvent || e.scrollDelta.dx != 0 || e.scrollDelta.dy == 0) return;
+    if (!_scroll.hasClients || _scroll.position.maxScrollExtent <= 0) return;
+    GestureBinding.instance.pointerSignalResolver.register(e, (e) {
+      final pos = _scroll.position;
+      final dy = (e as PointerScrollEvent).scrollDelta.dy;
+      pos.jumpTo((pos.pixels + dy).clamp(pos.minScrollExtent, pos.maxScrollExtent));
+    });
+  }
 
   /// 끄는 탭을 놓을 자리(탭 줄 안 x). 끄는 중이 아니면 null.
   double? _insertX;
@@ -535,40 +618,50 @@ class _PaneTabsState extends State<_PaneTabs> {
                   // 창 줄을 겸하면 탭 뒤 빈 곳을 끌어 창을 옮긴다(스크롤 영역은 탭 폭만).
                   Flexible(
                     fit: windowRow ? FlexFit.loose : FlexFit.tight,
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          for (final s in widget.sessions)
-                            Padding(
-                              key: _tabKeys.putIfAbsent(s.key, GlobalKey.new),
-                              padding: const EdgeInsets.only(right: S.s1),
-                              child: _draggable(
-                                s,
-                                _Tab(
-                                  session: s,
-                                  controller: widget.controller,
-                                  unseen: widget.controller.isUnseenDone(s),
-                                  current: s.key == widget.current,
-                                  accent: widget.split && widget.paneActive,
-                                  canMove: canMove,
-                                  canSplitH: widget.canSplitH,
-                                  canSplitV: widget.canSplitV,
-                                  onTap: () => widget.onSelect(s),
-                                  onClose: () => widget.onClose(s),
-                                  onSplit: (edge) => widget.onSplit(s, edge),
+                    child: Listener(
+                      onPointerSignal: _onWheel,
+                      child: SingleChildScrollView(
+                        controller: _scroll,
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            for (final s in widget.sessions)
+                              Padding(
+                                key: _tabKeys.putIfAbsent(s.key, GlobalKey.new),
+                                padding: const EdgeInsets.only(right: S.s1),
+                                child: _draggable(
+                                  s,
+                                  _Tab(
+                                    session: s,
+                                    controller: widget.controller,
+                                    unseen: widget.controller.isUnseenDone(s),
+                                    current: s.key == widget.current,
+                                    accent: widget.split && widget.paneActive,
+                                    canMove: canMove,
+                                    canSplitH: widget.canSplitH,
+                                    canSplitV: widget.canSplitV,
+                                    onTap: () => widget.onSelect(s),
+                                    onClose: () => widget.onClose(s),
+                                    onSplit: (edge) => widget.onSplit(s, edge),
+                                  ),
                                 ),
                               ),
-                            ),
-                          // [+]: 이 프로젝트의 메인 폴더에서 바로 시작하고 이 칸에 연다. 미분류면 없다.
-                          if (widget.onNew case final start?)
-                            PwIconButton(
-                              key: ValueKey('pane-new-${widget.paneId}'),
-                              icon: Icons.add,
-                              tooltip: L.focusNewTab,
-                              onPressed: widget.starting ? null : start,
-                            ),
-                        ],
+                            // [+]: 이 프로젝트의 메인 폴더에서 바로 시작하고 이 칸에 연다. 미분류면 없다.
+                            if (widget.onNew case final start?)
+                              PwIconButton(
+                                key: ValueKey('pane-new-${widget.paneId}'),
+                                icon: Icons.add,
+                                tooltip: L.focusNewTab,
+                                onPressed: widget.starting ? null : start,
+                              ),
+                            if (widget.newMenu case final m?)
+                              NewTabMenuButton(
+                                buttonKey: ValueKey('pane-new-menu-${widget.paneId}'),
+                                menu: m,
+                                enabled: !widget.starting,
+                              ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -986,6 +1079,7 @@ class SplitPaneView extends StatelessWidget {
     required this.onDropEdge,
     required this.onDropTab,
     required this.onNew,
+    this.newMenu,
     this.starting = false,
     this.afterAnswer,
     this.windowRow,
@@ -1029,6 +1123,7 @@ class SplitPaneView extends StatelessWidget {
   /// 탭을 이 칸 탭 줄의 자리에 놓았다.
   final void Function(Session s, int index) onDropTab;
   final VoidCallback? onNew;
+  final NewTabMenu? newMenu;
   final bool starting;
   final Widget? afterAnswer;
 
@@ -1073,6 +1168,7 @@ class SplitPaneView extends StatelessWidget {
                     onSplit: onSplit,
                     onDropTab: onDropTab,
                     onNew: onNew,
+                    newMenu: newMenu,
                     starting: starting,
                     afterAnswer: afterAnswer,
                     windowRow: windowRow,
@@ -1173,3 +1269,40 @@ class _SplitDividerState extends State<SplitDivider> {
 /// 테스트용: 크게 보기 화면이 들고 있는 칸 GlobalKey 수.
 @visibleForTesting
 ({int paneKeys}) debugFocusScreenCaches(State<FocusScreen> s) => (paneKeys: s is _FocusScreenState ? s._paneKeys.length : 0);
+
+/// 탭 줄 [+] 옆 [v] 메뉴의 동작: 새 worktree로 고른 새 세션 창, 이전 대화 열기 (2026-12-08).
+typedef NewTabMenu = ({VoidCallback worktree, VoidCallback past});
+
+/// [+]는 메인 폴더에서 바로 시작한다. 그 밖의 시작 방법은 바로 옆 [v]에 둔다.
+/// [v]: 새 worktree로·이전 대화 열기. 칸 탭 줄과 빈 프로젝트 머리 줄이 쓴다.
+class NewTabMenuButton extends StatelessWidget {
+  const NewTabMenuButton({super.key, required this.buttonKey, required this.menu, required this.enabled});
+  final Key buttonKey;
+  final NewTabMenu menu;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) => MenuAnchor(
+    style: pwMenuStyle(context),
+    menuChildren: [
+      MenuItemButton(
+        style: pwMenuItemStyle(context),
+        leadingIcon: const Icon(Icons.call_split, size: 15),
+        onPressed: menu.worktree,
+        child: Text(L.tabNewWorktree),
+      ),
+      MenuItemButton(
+        style: pwMenuItemStyle(context),
+        leadingIcon: const Icon(Icons.history, size: 15),
+        onPressed: menu.past,
+        child: Text(L.projectsPastConversationMenu),
+      ),
+    ],
+    builder: (context, controller, _) => PwIconButton(
+      key: buttonKey,
+      icon: Icons.keyboard_arrow_down_rounded,
+      tooltip: L.tabNewMenu,
+      onPressed: enabled ? () => controller.isOpen ? controller.close() : controller.open() : null,
+    ),
+  );
+}

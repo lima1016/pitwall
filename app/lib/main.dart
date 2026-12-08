@@ -16,12 +16,14 @@ import 'server/supervisor.dart';
 import 'settings/app_settings.dart';
 import 'settings/error_log.dart';
 import 'state/board_controller.dart';
+import 'state/jira_screen.dart' show JiraScreen;
 import 'state/notices.dart';
 import 'state/sidebar_tree.dart';
 import 'theme/day_phase.dart';
 import 'theme/tokens.dart';
 import 'ui/theme_art.dart';
 import 'ui/board_view.dart';
+import 'ui/terminal_pane.dart' show TerminalFontScope;
 import 'ui/cleanup_offer.dart';
 import 'ui/file_drop.dart';
 import 'ui/jira_view.dart' show JiraScreenScope;
@@ -249,12 +251,7 @@ class PitwallApp extends StatelessWidget {
               api: controller.jiraWorkspaceApi,
               create: jiraOpen(controller) ? () => newJiraScreen(controller) : null,
               builder: (context, jira) {
-                final main = RepaintBoundary(
-                  child: ListenableBuilder(
-                    listenable: controller.content,
-                    builder: (context, _) => MainArea(controller: controller, jira: jira),
-                  ),
-                );
+                final main = _MainSlot(controller: controller, jira: jira);
                 // 상단 바가 없다 (8장 "상단 바 없음", 2026-12-05): 사이드바가 창 높이 전체를 쓰고 맨 위에 로고,
                 // 맨 아래 세션 수 줄. 접으면 좁은 띠. 창 버튼은 가운데 영역 위 줄.
                 final collapsed = tree?.collapsed ?? false;
@@ -370,7 +367,8 @@ class PitwallApp extends StatelessWidget {
           // 테마 전환은 즉시 바꾼다 (보간된 중간 색은 의미가 없다).
           themeAnimationDuration: Duration.zero,
           // 알림 목록은 Navigator 위에 둔다: 설정 창 같은 대화상자에서도 같은 목록에 넣는다 (#273).
-          builder: (context, child) => NoticeHost(child: child!),
+          // 세션 터미널 글꼴 크기도 Navigator 위에 둔다: 설정 창에서 바꾸면 열린 터미널에 바로 보인다 (#338).
+          builder: (context, child) => TerminalFontScope(theme: theme, child: NoticeHost(child: child!)),
           home: Scaffold(
             body: CleanupOfferListener(
               controller: controller,
@@ -388,4 +386,33 @@ class PitwallApp extends StatelessWidget {
     // 언어를 바꾸면 앱 전체(대화상자 포함)를 바로 다시 그린다. 재시작은 필요 없다.
     return lang == null ? app : LanguageScope(controller: lang, child: app);
   }
+}
+
+/// 가운데 영역. [BoardController.content]가 울릴 때만 다시 빌드한다. 사이드바([BoardController.shell]·트리)만
+/// 바뀌어 바깥 빌더가 다시 돌아도 같은 위젯을 돌려주어 터미널 칸까지 다시 빌드하지 않는다 (렉 개선 2026-12-08).
+class _MainSlot extends StatefulWidget {
+  const _MainSlot({required this.controller, required this.jira});
+  final BoardController controller;
+  final JiraScreen? jira;
+
+  @override
+  State<_MainSlot> createState() => _MainSlotState();
+}
+
+class _MainSlotState extends State<_MainSlot> {
+  Widget? _child;
+
+  @override
+  void didUpdateWidget(_MainSlot old) {
+    super.didUpdateWidget(old);
+    if (!identical(old.controller, widget.controller) || !identical(old.jira, widget.jira)) _child = null;
+  }
+
+  @override
+  Widget build(BuildContext context) => _child ??= RepaintBoundary(
+    child: ListenableBuilder(
+      listenable: widget.controller.content,
+      builder: (context, _) => MainArea(controller: widget.controller, jira: widget.jira),
+    ),
+  );
 }

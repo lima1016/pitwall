@@ -16,6 +16,7 @@ LocateResult run(Set<String> files, {String? settings, String? path = pathEnv}) 
   settingsExe: settings,
   pathEnv: path,
   isFile: (p) => files.contains(p.toLowerCase()),
+  windows: true,
 );
 
 Set<String> lower(Iterable<String> s) => s.map((e) => e.toLowerCase()).toSet();
@@ -97,6 +98,42 @@ void main() {
       final exe = File('${other.path}\\pitwall.exe')..writeAsStringSync('MZ');
       final r = locateServerExe(appExe: app, settingsExe: exe.path, pathEnv: '');
       expect((r as ExeFound).path, exe.path);
+    });
+  });
+
+  group('macOS', () {
+    const app = '/Applications/pitwall.app/Contents/MacOS/pitwall_app';
+    const server = '/Applications/pitwall.app/Contents/MacOS/pitwall';
+
+    LocateResult mac(Set<String> files, {String? settings, String? path}) => locateServerExe(
+      appExe: app,
+      settingsExe: settings,
+      pathEnv: path,
+      isFile: files.contains,
+      windows: false,
+    );
+
+    test('이름은 확장자 없는 pitwall', () {
+      expect(serverExeNameFor(windows: false), 'pitwall');
+      expect(serverExeNameFor(windows: true), 'pitwall.exe');
+    });
+
+    test('앱과 같은 번들 폴더의 서버가 먼저', () {
+      final r = mac({server, '/opt/homebrew/bin/pitwall'}, path: '/opt/homebrew/bin');
+      expect(r, isA<ExeFound>().having((f) => f.path, 'path', server).having((f) => f.source, 'src', ExeSource.besideApp));
+    });
+
+    test('PATH는 `:`로 나누고 상대 항목과 Windows 경로는 건너뛴다', () {
+      final r = mac({'/opt/homebrew/bin/pitwall'}, path: r'.:bin:C:	ools:/usr/bin:/opt/homebrew/bin');
+      expect(r, isA<ExeFound>().having((f) => f.path, 'path', '/opt/homebrew/bin/pitwall'));
+      expect(mac({'bin/pitwall'}, path: 'bin'), isA<ExeNotFound>());
+    });
+
+    test('pitwall.exe나 상대 경로 설정은 받지 않는다', () {
+      expect(mac({'/x/pitwall.exe'}, settings: '/x/pitwall.exe'), isA<ExeNotFound>());
+      expect(mac({'pitwall'}, settings: 'pitwall'), isA<ExeNotFound>());
+      final r = mac({'/Users/me/dev/target/release/pitwall'}, settings: '/Users/me/dev/target/release/pitwall');
+      expect((r as ExeFound).source, ExeSource.settings);
     });
   });
 }

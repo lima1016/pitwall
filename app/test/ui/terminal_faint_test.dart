@@ -39,4 +39,44 @@ void main() {
       expect(cell(t, 1), (fg: _dim, faint: false));
     });
   });
+
+  // 회사 PC(Windows 10 19045) 기록의 실제 바이트. ConPTY는 SI(0x0F)를 한 칸 차지한 글자로 보고 Backspace로 돌아온다.
+  group('Windows ConPTY의 SI', () {
+    String row(Terminal t) => t.buffer.lines[0].toString().trimRight();
+
+    test('SI 뒤 Backspace로 쓴 첫 글자가 앞 공백을 덮지 않는다', () {
+      final t = FaintTerminal(maxLines: 10, windowsPtyMode: true)..resize(40, 3);
+      t.write('❯ [?2004h');
+      t.write('[25le[K');
+      expect(row(t), '❯ e');
+    });
+
+    test('질문 입력칸: 지웠다 다시 그린 안내 글자 앞에 남는 글자가 없다', () {
+      final t = FaintTerminal(maxLines: 10, windowsPtyMode: true)..resize(40, 3);
+      t.write('❯ 5. Type something.[1;6H');
+      t.write('[?2004h');
+      t.write('s[K');
+      t.write('b');
+      t.write('[1C'); // 공백
+      expect(row(t), '❯ 5. sb');
+      t.write('');
+      t.write('[K');
+      t.write('[25lType something.[1;6H[?25h');
+      expect(row(t), '❯ 5. Type something.');
+    });
+
+    test('첫 글자가 공백이어도 다음 글자 자리가 맞다', () {
+      final t = FaintTerminal(maxLines: 10, windowsPtyMode: true)..resize(40, 3);
+      t.write('❯ [?2004h');
+      t.write('[1C');
+      t.write('문');
+      expect(row(t), '❯  문');
+    });
+
+    test('Windows가 아니면 SI는 커서를 옮기지 않는다', () {
+      final t = FaintTerminal(maxLines: 10)..resize(40, 3);
+      t.write('abc');
+      expect(row(t), 'abc');
+    });
+  });
 }

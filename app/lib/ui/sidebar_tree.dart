@@ -208,11 +208,15 @@ class SidebarSessionRow extends StatelessWidget {
     required this.tint,
     this.inset = 0,
     this.mainFolder = false,
+    this.worktree = false,
   });
   final Session session;
 
-  /// 메인 폴더(프로젝트 경로)에서 도는 세션: 이름 뒤에 집 아이콘 (2026-12-05). 이름은 서버가 붙인 서킷 이름.
+  /// 메인 폴더(프로젝트 경로)에서 도는 세션: 툴팁에 "메인" (2026-12-07). 이름은 서버가 붙인 서킷 이름.
   final bool mainFolder;
+
+  /// 메인 폴더 밖(worktree)에서 도는 세션: 줄 끝에 갈래 아이콘, 툴팁에 "worktree" (2026-12-08). 메인이 기본이라 드문 쪽에만 단다.
+  final bool worktree;
 
   /// 그룹 안 세션이면 한 단계 들인다 ([SidebarGuide.inset]).
   final double inset;
@@ -285,6 +289,11 @@ class SidebarSessionRow extends StatelessWidget {
             ),
           ),
           if (status != null) ...[const SizedBox(width: S.s1 + 2), status],
+          // 대기 pill이 있으면 자리가 모자라 아이콘은 뺀다(툴팁에는 남는다).
+          if (worktree && status == null) ...[
+            const SizedBox(width: S.s1 + 2),
+            Icon(Icons.call_split, size: 12, color: p.muted, semanticLabel: L.worktreeBadge),
+          ],
         ],
       ),
     );
@@ -310,7 +319,7 @@ class SidebarSessionRow extends StatelessWidget {
         color: tint.withValues(alpha: 0.45),
         inset: inset,
         child: Tooltip(
-          message: [s.name, L.status(s.status), if (mainFolder) L.mainBadge].join(' · '),
+          message: [s.name, L.status(s.status), if (mainFolder) L.mainBadge, if (worktree) L.worktreeBadge].join(' · '),
           waitDuration: const Duration(milliseconds: 500),
           child: row,
         ),

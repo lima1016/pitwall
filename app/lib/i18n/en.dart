@@ -82,7 +82,7 @@ class EnStrings extends Strings {
   final originObserved = 'Started outside pitwall';
 
   @override
-  final focusNewTab = 'New session (start now in a new worktree)';
+  final focusNewTab = 'New session (start now in the main folder)';
   @override
   final detailWorkspace = 'Workspace';
   @override
@@ -266,6 +266,8 @@ class EnStrings extends Strings {
   @override
   String rpCleanupIgnored(List<String> files) => 'Files git ignores will be deleted too.\n\n${files.join('\n')}';
   @override
+  String rpCleanupLinks(List<String> links) => 'Only the links are removed. The folders they point to are kept.\n\n${links.join('\n')}';
+  @override
   String rpCleanupConfirm(String path) =>
       'Delete the folder $path (git worktree remove). A merged branch is deleted too; an unmerged branch is kept.';
   @override
@@ -405,6 +407,12 @@ class EnStrings extends Strings {
   @override
   final paletteLabel = 'Style';
   @override
+  final terminalFontLabel = 'Terminal font';
+  @override
+  final terminalFontSmaller = 'Smaller';
+  @override
+  final terminalFontLarger = 'Larger';
+  @override
   final paletteBasic = 'Default';
   @override
   final paletteMugunghwa = 'Mugunghwa';
@@ -490,8 +498,6 @@ class EnStrings extends Strings {
   @override
   String projectsRemoveFailed(String m) => 'Could not remove the project: $m';
   @override
-  String projectsQuickStart(String name) => '$name: start Claude now in a new worktree';
-  @override
   String projectsMore(String name) => 'More actions for $name';
   @override
   final projectsNewSessionMenu = 'New session';
@@ -559,6 +565,12 @@ class EnStrings extends Strings {
   final newLocMain = 'Main folder';
   @override
   final mainBadge = 'Main';
+  @override
+  final tabNewMenu = 'More ways to start';
+  @override
+  final tabNewWorktree = 'New worktree…';
+  @override
+  final worktreeBadge = 'Worktree';
   @override
   final newBranch = 'Branch';
   @override
@@ -828,7 +840,7 @@ class EnStrings extends Strings {
   @override
   final projectHomeQuickStart = 'Start now';
   @override
-  final projectHomeQuickStartTip = 'Start Claude in a new worktree with no prompt';
+  final projectHomeQuickStartTip = 'Start Claude in the main folder with no prompt';
   @override
   final projectHomeNewWorktreeTip = 'Open the new session dialog to choose the branch, location and first prompt';
 
@@ -1478,6 +1490,10 @@ class EnStrings extends Strings {
   final diagNoticeTestSend = 'Send';
   @override
   final diagBeat = 'Motion';
+  @override
+  final diagLaunchTiming = 'Session start timing';
+  @override
+  final diagLaunchTimingHint = 'Step times to the server log, off after a server restart';
   @override
   final diagBeatHint = 'Freezes pet and loading spinners, for comparison';
   @override

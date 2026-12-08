@@ -3,11 +3,73 @@
 // 그러면 Claude Code 입력칸의 추천 문구가 직접 친 글자처럼 보인다.
 // 기본 글자색의 흐린 글자만 ANSI 8(brightBlack)로 바꾼다. 색 번호로 넣어서 테마를 바꾸면 같이 바뀐다.
 // 색이 정해진 흐린 글자는 xterm2 방식(× 0.66) 그대로 둔다.
+//
+// Windows 10 기본 ConPTY는 빈 입력칸에 첫 글자를 칠 때 SI(0x0F)를 보내고, 그것이 한 칸을 차지한 것으로 보고
+// 다음 출력에서 Backspace로 돌아와 글자를 쓴다. SI에서 커서가 그대로면 한 칸 더 돌아가 앞 공백을 덮는다
+// (회사 PC에서 띄어쓰기가 사라져 보임). Windows에서는 SI에 커서를 한 칸 옮겨 ConPTY와 자리를 맞춘다.
+
+import 'dart:async';
 
 import 'package:xterm2/xterm.dart';
 
 class FaintTerminal extends Terminal {
   FaintTerminal({super.maxLines, super.windowsPtyMode, super.reflowEnabled});
+
+  /// 이 시간 안에 이어 오는 크기 변경은 끌기(분할선·창 크기)로 보고 마지막 것만 적용한다.
+  /// 칸 수가 바뀔 때마다 스크롤백(최대 1만 줄)을 모두 고쳐 한 번에 수 ms~10 ms가 걸린다 (렉 개선 2026-12-08).
+  static const resizeSettle = Duration(milliseconds: 80);
+
+  Timer? _quiet;
+  Timer? _settle;
+  (int, int, int?, int?)? _pending;
+
+  /// 화면 크기 변경. 끌기 중이 아니면 바로, 끌기 중이면 멈춘 뒤 한 번.
+  @override
+  void resize(int newWidth, int newHeight, [int? pixelWidth, int? pixelHeight]) {
+    if (_quiet?.isActive ?? false) {
+      _pending = (newWidth, newHeight, pixelWidth, pixelHeight);
+      _settle?.cancel();
+      _settle = Timer(resizeSettle, flushResize);
+      _quiet!.cancel();
+      _quiet = Timer(resizeSettle, () {});
+      return;
+    }
+    _pending = null;
+    _settle?.cancel();
+    _quiet = Timer(resizeSettle, () {});
+    super.resize(newWidth, newHeight, pixelWidth, pixelHeight);
+  }
+
+  /// 끌기가 아직 이어져 크기 변경을 미뤄 두었다.
+  bool get resizePending => _pending != null;
+
+  /// 미뤄 둔 크기를 적용하는 중. 이미 기다렸으니 서버에도 바로 보낸다(기다림이 두 번 겹치지 않게).
+  bool get settling => _settling;
+  bool _settling = false;
+
+  /// 미뤄 둔 크기 변경이 있으면 지금 적용한다.
+  void flushResize() {
+    _settle?.cancel();
+    final p = _pending;
+    _pending = null;
+    if (p == null) return;
+    _settling = true;
+    try {
+      super.resize(p.$1, p.$2, p.$3, p.$4);
+    } finally {
+      _settling = false;
+    }
+  }
+
+  /// 기다리지 않고 바로 바꾼다(다시 그리기용 크기). 미뤄 둔 것은 그대로 남는다.
+  void resizeNow(int newWidth, int newHeight) => super.resize(newWidth, newHeight);
+
+  /// 미뤄 둔 크기 변경을 버린다(칸이 사라질 때).
+  void cancelResize() {
+    _settle?.cancel();
+    _quiet?.cancel();
+    _pending = null;
+  }
 
   /// ANSI 8(brightBlack).
   static const _dimColor = 8;
@@ -74,5 +136,11 @@ class FaintTerminal extends Terminal {
     super.resetCursorStyle();
     _faint = false;
     _dim = false;
+  }
+
+  @override
+  void shiftIn() {
+    super.shiftIn();
+    if (windowsPtyMode) moveCursorX(1);
   }
 }

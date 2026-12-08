@@ -14,12 +14,14 @@ Running several Claude Code sessions means tab-hopping to find the one that stop
 ## Features
 
 - **One board for every session**: live status (*waiting* / *working* / *done*), grouped by project.
-- **Approve in place**: answer permission prompts with **Allow** / **Deny**. pitwall never approves on its own.
-- **Never miss a prompt**: a "Waiting for you" list and Windows notifications.
-- **Start sessions here**: in the project folder or a new git worktree, with tabs and up to 4 terminals side by side.
+- **Approve in place**: answer permission prompts with **Allow** / **Deny**, on the board or right over the session's terminal. pitwall never approves on its own.
+- **Never miss a prompt**: a "Waiting for you" list and desktop notifications.
+- **Start sessions here**: **+** on the tab bar starts one in the project folder. Pick **New worktree…** or **Open past conversation** from the menu next to it. Tabs (Ctrl+1–9), up to 4 terminals side by side, and a terminal font size you can change with Ctrl+wheel.
 - **Organize**: drag projects and sessions, sort sessions into folders, rename them.
 - **Clean up**: see what Claude Code leaves on disk and remove old files and merged worktrees.
 - **Project memory**: view and edit `CLAUDE.md` and `.claude/` rules.
+- **Jira** (optional): browse your issues and get mention notifications next to your sessions.
+- Themes, from plain dark and light to a forest landscape.
 - A small desk pet that reacts to your sessions (bring your own SVG).
 
 ![pitwall dashboard: disk used by Claude Code and what can be freed](docs/images/dashboard.png)

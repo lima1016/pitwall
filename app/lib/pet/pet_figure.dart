@@ -66,24 +66,26 @@ Duration petFrameInterval(PetMood mood, {required bool animatedSvg, bool heavy =
 int debugPetClocksRunning = 0;
 
 Duration petPeriod(PetMood mood) => switch (mood) {
-  PetMood.working => const Duration(milliseconds: 1200),
-  PetMood.waiting => const Duration(milliseconds: 900),
+  PetMood.working => const Duration(milliseconds: 1600),
+  PetMood.waiting => const Duration(milliseconds: 1400),
   PetMood.idle => const Duration(milliseconds: 3200),
-  PetMood.done => const Duration(milliseconds: 700),
+  PetMood.done => const Duration(milliseconds: 1100),
 };
 
 /// 진행도 [t](0~1)에서 위로 뜬 높이(px), 크기 배율, 불투명도. 높이는 펫 크기 [size]에 비례한다.
 /// [damped]: SVG가 스스로 움직이면 상태 움직임은 절반만 얹는다(둘이 겹쳐 어지럽지 않게).
-({double lift, double scale, double opacity}) petPose(PetMood mood, double t, {required double size, bool damped = false}) {
+/// 초당 장 수(노트북 부담)는 그대로 두고 한 장 사이에 튀는 폭을 크기의 2.5% 이하로 둔다: 폭은 작게, 주기는 길게,
+/// waiting도 바닥에서 꺾이지 않는 물결로. [heavy](무거운 PC, 초당 6장)는 폭을 반으로 해 한 장 사이 이동이 초당 12장과 같다.
+({double lift, double scale, double opacity}) petPose(PetMood mood, double t, {required double size, bool damped = false, bool heavy = false}) {
   final wave = 0.5 - 0.5 * math.cos(2 * math.pi * t); // 0 → 1 → 0
-  final hop = math.sin(math.pi * t); // 0 → 1 → 0 (반주기)
+  final hop = math.sin(math.pi * t); // 0 → 1 → 0 (반주기, done 한 번)
   final (lift, scale, opacity) = switch (mood) {
-    PetMood.working => (0.06 * wave, 1.0, 1.0),
-    PetMood.waiting => (0.14 * hop, 1.08, 1.0),
+    PetMood.working => (0.04 * wave, 1.0, 1.0),
+    PetMood.waiting => (0.08 * wave, 1.04, 1.0),
     PetMood.idle => (0.03 * wave, 0.95 + 0.05 * wave, 0.9),
-    PetMood.done => (0.22 * hop, 1.0, 1.0),
+    PetMood.done => (0.10 * hop, 1.0, 1.0),
   };
-  final k = damped ? 0.5 : 1.0;
+  final k = (damped ? 0.5 : 1.0) * (heavy ? 0.5 : 1.0);
   return (lift: lift * size * k, scale: 1 + (scale - 1) * k, opacity: opacity);
 }
 
@@ -110,41 +112,72 @@ int petBakePixels(double size, double dpr, int count) {
   return math.max(screen, math.min((screen * 1.25).round(), budget));
 }
 
+/// 사진(`<image>`의 `data:image/…`)이 든 SVG를 구울 때 먼저 그리는 임시 캔버스 한 변의 상한(RGBA 약 16MB, 굽는 동안만).
+const petBakeScratchPixels = 2048;
+
+/// 사진이 든 SVG를 [px]로 구울 때 크게 그리는 배수(2의 거듭제곱, 최대 16). flutter_svg(vector_graphics)는
+/// 그림 속 사진을 보간 없이(가장 가까운 픽셀) 그려서, 1080px 사진을 수백 px로 구우면 픽셀을 건너뛰어 자글자글했다.
+/// 사진에 가까운 크기로 그린 뒤 반씩 줄이면(쌍선형 = 2×2 평균) 부드럽다. 결과 비트맵 크기는 같다.
+int petBakeSupersample(int px) {
+  var k = 1;
+  while (k < 16 && px * k * 2 <= petBakeScratchPixels) {
+    k *= 2;
+  }
+  return k;
+}
+
+final _rasterImage = RegExp(r'''href\s*=\s*["']\s*data:image/''', caseSensitive: false);
+
+/// SVG 안에 사진이 있는지.
+bool petSvgHasRaster(String svg) => _rasterImage.hasMatch(svg);
+
 /// 층 SVG를 [size]×[size] 칸에 굽는다 ([bakePetSvgs]).
-Future<List<ui.Image>> bakePetLayers(List<PetArtLayer> layers, double size, double dpr) =>
-    bakePetSvgs([for (final l in layers) SvgStringLoader(l.svg)], size, dpr);
+Future<List<ui.Image>> bakePetLayers(List<PetArtLayer> layers, double size, double dpr) => bakePetSvgs(
+  [for (final l in layers) SvgStringLoader(l.svg)],
+  size,
+  dpr,
+  raster: {for (var i = 0; i < layers.length; i++) if (petSvgHasRaster(layers[i].svg)) i},
+);
 
 /// SVG들을 [size]×[size] 칸(`BoxFit.contain`, 가운데, viewport로 자름 — `SvgPicture`와 같은 배치)에
 /// [petBakePixels] 픽셀 비트맵으로 굽는다. 하나라도 실패하면 만든 것을 버리고 오류를 낸다.
 /// 한 프레임에 한 장: 장 사이마다 [nextFrame](기본 다음 프레임 끝)을 기다린다.
+/// [raster]는 사진이 든 장의 번호: 크게 그린 뒤 줄인다([petBakeSupersample]).
 Future<List<ui.Image>> bakePetSvgs(
   List<SvgLoader<Object?>> loaders,
   double size,
   double dpr, {
+  Set<int> raster = const {},
   Future<void> Function()? nextFrame,
 }) async {
   final px = petBakePixels(size, dpr, loaders.length);
   final out = <ui.Image>[];
   try {
-    for (final loader in loaders) {
+    for (var i = 0; i < loaders.length; i++) {
       if (out.isNotEmpty) await (nextFrame ?? () => SchedulerBinding.instance.endOfFrame)();
-      final info = await vg.loadPicture(loader, null);
+      final info = await vg.loadPicture(loaders[i], null);
       try {
         final w = info.size.width, h = info.size.height;
         if (!(w > 0 && h > 0)) throw StateError('empty pet layer');
-        final s = math.min(px / w, px / h);
+        final big = px * (raster.contains(i) ? petBakeSupersample(px) : 1);
+        final s = math.min(big / w, big / h);
         final rec = ui.PictureRecorder();
         Canvas(rec)
-          ..translate((px - w * s) / 2, (px - h * s) / 2)
+          ..translate((big - w * s) / 2, (big - h * s) / 2)
           ..scale(s)
           ..clipRect(Offset.zero & info.size)
           ..drawPicture(info.picture);
         final pic = rec.endRecording();
-        try {
-          out.add(await pic.toImage(px, px));
-        } finally {
-          pic.dispose();
+        var image = await _toImage(pic, big);
+        // 반씩 줄인다. 쌍선형으로 정확히 반이면 2×2 평균이라 밉맵 없이도 고르다.
+        for (var side = big; side > px; ) {
+          final next = side ~/ 2;
+          final half = _halve(image, next);
+          image.dispose();
+          image = await half;
+          side = next;
         }
+        out.add(image);
       } finally {
         info.picture.dispose();
       }
@@ -156,6 +189,25 @@ Future<List<ui.Image>> bakePetSvgs(
     rethrow;
   }
   return out;
+}
+
+Future<ui.Image> _toImage(ui.Picture pic, int side) async {
+  try {
+    return await pic.toImage(side, side);
+  } finally {
+    pic.dispose();
+  }
+}
+
+Future<ui.Image> _halve(ui.Image image, int side) {
+  final rec = ui.PictureRecorder();
+  Canvas(rec).drawImageRect(
+    image,
+    Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
+    Rect.fromLTWH(0, 0, side.toDouble(), side.toDouble()),
+    Paint()..filterQuality = FilterQuality.low,
+  );
+  return _toImage(rec.endRecording(), side);
 }
 
 /// 펫 위젯 하나가 들고 있는 구운 비트맵 벌 수 상한과 픽셀 합 상한.
@@ -258,16 +310,21 @@ class _PetFigureState extends State<PetFigure> {
     }
     if (_failed.contains(key) || !_baking.add(key)) return;
     final (layered, art, size, dpr) = key;
-    final List<SvgLoader<Object?>> loaders = layered
-        ? [for (final l in art!.layers) SvgStringLoader(l.svg)]
-        : [art == null ? const SvgAssetLoader(builtinPetAsset) : SvgStringLoader(art.svg)];
+    final svgs = layered ? [for (final l in art!.layers) l.svg] : [art?.svg];
+    final List<SvgLoader<Object?>> loaders = [
+      for (final svg in svgs) svg == null ? const SvgAssetLoader(builtinPetAsset) : SvgStringLoader(svg),
+    ];
+    final raster = {
+      for (var i = 0; i < svgs.length; i++)
+        if (svgs[i] case final svg? when petSvgHasRaster(svg)) i,
+    };
     // 위젯이 없어지면 남은 장을 굽지 않는다(구운 장은 bakePetSvgs가 버린다).
     Future<void> nextFrame() async {
       await SchedulerBinding.instance.endOfFrame;
       if (_disposed) throw StateError('pet figure disposed');
     }
 
-    bakePetSvgs(loaders, size, dpr, nextFrame: nextFrame).then(
+    bakePetSvgs(loaders, size, dpr, raster: raster, nextFrame: nextFrame).then(
       (images) {
         _baking.remove(key);
         if (_disposed) {
@@ -540,7 +597,7 @@ class _PetFigureState extends State<PetFigure> {
             child: AnimatedBuilder(
               animation: _clock,
               builder: (context, _) {
-                final pose = petPose(widget.mood, _poseT, size: size, damped: layered);
+                final pose = petPose(widget.mood, _poseT, size: size, damped: layered, heavy: FrameCost.heavy);
                 final alpha = imaged ? pose.opacity : 1.0;
                 final Widget body;
                 if (!layered && imaged) {

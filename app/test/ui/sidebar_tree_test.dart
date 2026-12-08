@@ -13,6 +13,7 @@ import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/state/board_state.dart';
 import 'package:pitwall_app/state/sidebar_tree.dart';
 import 'package:pitwall_app/theme/tokens.dart';
+import 'package:pitwall_app/ui/board_view.dart' show MainArea;
 import 'package:pitwall_app/ui/dialog_kit.dart' show PwPressable;
 import 'package:pitwall_app/ui/focus_screen.dart' show SplitPaneView;
 import 'package:pitwall_app/ui/sidebar.dart' show Sidebar;
@@ -147,6 +148,31 @@ void main() {
       expect(tip('bbbb2222').message, isNot(contains(ko.mainBadge)), reason: 'worktree 세션');
     });
 
+    testWidgets('worktree 세션 줄 끝에만 갈래 아이콘, 메인 폴더(하위 폴더 포함)는 없다 (2026-12-08)', (tester) async {
+      await pumpApp(tester, sessions: [
+        session('aaaa1111', name: 'monza'),
+        session('cccc3333', name: 'spa', workspace: 'C:/git/app/docs'),
+        session('bbbb2222', branch: 'feat/login', workspace: 'C:/git/app-login'),
+      ]);
+      await tapProject(tester, 'p1');
+      Finder fork(String id) => find.descendant(of: sessionRow(id), matching: find.byIcon(Icons.call_split));
+      expect(fork('aaaa1111'), findsNothing, reason: '메인 폴더');
+      expect(fork('cccc3333'), findsNothing, reason: '메인 폴더 안 하위 폴더');
+      expect(fork('bbbb2222'), findsOneWidget, reason: 'worktree');
+      final tip = tester.widget<Tooltip>(find.descendant(of: sessionRow('bbbb2222'), matching: find.byType(Tooltip)).first);
+      expect(tip.message, contains(ko.worktreeBadge));
+    });
+
+    testWidgets('대기 중인 worktree 세션은 pill만, 갈래 아이콘은 툴팁으로 (좁은 사이드바에서 넘치지 않게)', (tester) async {
+      await pumpApp(tester, sessions: [
+        session('bbbb2222', branch: 'feat/login', workspace: 'C:/git/app-login', status: Status.needsPermission),
+      ]);
+      await tapProject(tester, 'p1');
+      expect(find.descendant(of: sessionRow('bbbb2222'), matching: find.byIcon(Icons.call_split)), findsNothing);
+      final tip = tester.widget<Tooltip>(find.descendant(of: sessionRow('bbbb2222'), matching: find.byType(Tooltip)).first);
+      expect(tip.message, contains(ko.worktreeBadge));
+    });
+
     testWidgets('바꾼 이름이 있으면 브랜치 대신 그 이름 (탭과 같은 이름)', (tester) async {
       await pumpApp(tester, sessions: [session('aaaa1111', branch: 'feat/login', name: '로그인 고치기')]);
       await tapProject(tester, 'p1');
@@ -175,6 +201,18 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('tree-chevron-p1')));
       await tester.pumpAndSettle();
       expect(sessionRow('aaaa1111'), findsNothing);
+    });
+
+    testWidgets('꺾쇠로 펼치고 접기만 하면 가운데 영역(터미널 칸)은 다시 빌드하지 않는다 (렉 개선 2026-12-08)', (tester) async {
+      final tree = SidebarTree(SettingsStore(null));
+      addTearDown(tree.dispose);
+      await pumpApp(tester, sessions: [session('aaaa1111'), session('wwww1111', project: 'p2')], tree: tree);
+      await tapProject(tester, 'p1');
+      MainArea.debugBuilds = 0;
+      await tester.tap(find.byKey(const ValueKey('tree-chevron-p2')));
+      await tester.pumpAndSettle();
+      expect(sessionRow('wwww1111'), findsOneWidget, reason: '사이드바는 바뀐다');
+      expect(MainArea.debugBuilds, 0);
     });
 
     testWidgets('펼침 상태는 넘겨준 SidebarTree에 남는다', (tester) async {
@@ -239,7 +277,7 @@ void main() {
       expect(c.focused?.key, 'cccc3333');
     });
 
-    testWidgets('살아 있는 세션이 없으면 빈 화면, [바로 시작]은 새 worktree 요청 1건 후 터미널이 열린다', (tester) async {
+    testWidgets('살아 있는 세션이 없으면 빈 화면, [바로 시작]은 메인 폴더 요청 1건 후 터미널이 열린다', (tester) async {
       final c = await pumpApp(tester, sessions: [session('dddd1111', project: 'p3', status: Status.ended)]);
       await tapProject(tester, 'p3');
       expect(c.focused, isNull);
@@ -249,10 +287,31 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('home-quick-start')));
       await tester.pumpAndSettle();
       expect(c.creates, [
-        const CreateSessionRequest(projectId: 'p3', location: LaunchLocation.newWorktree),
+        const CreateSessionRequest(projectId: 'p3', location: LaunchLocation.mainFolder),
       ]);
       expect(c.focused?.key, 'new11111');
       expect(find.byKey(const ValueKey('project-home')), findsNothing);
+    });
+
+    testWidgets('빈 화면 머리 줄 [▾]에서 새 worktree 창', (tester) async {
+      final c = await pumpApp(tester);
+      await tapProject(tester, 'p2');
+      await tester.tap(find.byKey(const ValueKey('home-tab-new-menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(ko.tabNewWorktree));
+      await tester.pumpAndSettle();
+      expect(find.text(ko.newTitle), findsOneWidget);
+      expect(find.byKey(const ValueKey('new-project-p2')), findsOneWidget);
+      expect(c.creates, isEmpty);
+    });
+
+    testWidgets('빈 화면 머리 줄 [+]는 탭 줄 [+]처럼 그 프로젝트 바로 시작', (tester) async {
+      final c = await pumpApp(tester);
+      await tapProject(tester, 'p2');
+      expect(find.byKey(const ValueKey('project-home')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('home-tab-new')));
+      await tester.pumpAndSettle();
+      expect(c.quick, ['p2']);
     });
 
     testWidgets('빈 화면 [바로 시작] 실패는 그 아래 오류, [새 worktree로…]는 그 프로젝트의 새 세션 창', (tester) async {

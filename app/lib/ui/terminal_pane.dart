@@ -9,7 +9,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
 
-import 'package:flutter/gestures.dart' show kPrimaryButton;
+import 'package:flutter/gestures.dart' show GestureBinding, PointerScrollEvent, PointerSignalEvent, kPrimaryButton;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:xterm2/xterm.dart';
@@ -17,9 +17,13 @@ import 'package:xterm2/xterm.dart';
 import '../api/pty.dart';
 import '../diag/diag_recorder.dart';
 import '../diag/terminal_trace.dart';
+import '../settings/app_settings.dart';
 import '../theme/tokens.dart';
+import 'terminal_copy.dart';
+import 'terminal_drag_select.dart';
 import 'file_drop.dart';
 import 'terminal_faint.dart';
+import 'terminal_keep.dart';
 import 'terminal_links.dart';
 
 /// 터미널 키 (DESIGN.md 13장).
@@ -31,15 +35,40 @@ final Map<ShortcutActivator, Intent> terminalShortcuts = {
   const SingleActivator(LogicalKeyboardKey.insert, control: true): CopySelectionTextIntent.copy,
   const SingleActivator(LogicalKeyboardKey.keyV, control: true, shift: true):
       const PasteTextIntent(SelectionChangedCause.keyboard),
+  // macOS 표준 복사 키. Cmd+V는 [TerminalPane]이 먼저 받는다.
+  if (Platform.isMacOS) const SingleActivator(LogicalKeyboardKey.keyC, meta: true): CopySelectionTextIntent.copy,
 };
+
+const _tabDigits = [
+  LogicalKeyboardKey.digit1,
+  LogicalKeyboardKey.digit2,
+  LogicalKeyboardKey.digit3,
+  LogicalKeyboardKey.digit4,
+  LogicalKeyboardKey.digit5,
+  LogicalKeyboardKey.digit6,
+  LogicalKeyboardKey.digit7,
+  LogicalKeyboardKey.digit8,
+  LogicalKeyboardKey.digit9,
+];
+
+/// 크게 보기 탭 키 Ctrl+1~9면 그 숫자, 아니면 0 (DESIGN.md 8장). Claude Code 기본 키와 겹치지 않는다.
+/// 이 키는 터미널로 보내지 않는다(Ctrl+2는 NUL 같은 제어 문자가 된다).
+int tabShortcutDigit(KeyEvent e) {
+  if (e is KeyUpEvent) return 0;
+  final n = _tabDigits.indexOf(e.logicalKey) + 1;
+  if (n == 0) return 0;
+  final k = HardwareKeyboard.instance;
+  if (!k.isControlPressed || k.isShiftPressed || k.isAltPressed || k.isMetaPressed) return 0;
+  return n;
+}
 
 /// 칸마다 보관하는 스크롤백 줄 수 (DESIGN.md 4.5, 13장 2026-12-05). 서버가 남기는 지난 줄(1 MiB)이 대략
 /// 이만큼이라 다시 붙어도 이만큼 올려 볼 수 있다.
 const terminalScrollback = 10000;
 
-/// Windows용 Claude Code의 "클립보드 이미지 붙여넣기" 키 Alt+V의 VT 표기 (DESIGN.md M6.6).
-/// xterm 패키지는 Alt+글자를 ESC + 대문자로 보내므로(= Alt+Shift+V) 직접 보낸다.
-const imagePasteKey = '\x1bv';
+/// Claude Code의 "클립보드 이미지 붙여넣기" 키 (DESIGN.md M6.6). Windows는 Alt+V의 VT 표기,
+/// macOS는 Ctrl+V(`0x16`). xterm 패키지는 Alt+글자를 ESC + 대문자로 보내므로(= Alt+Shift+V) 직접 보낸다.
+final imagePasteKey = Platform.isMacOS ? '\x16' : '\x1bv';
 
 /// Shift+Enter로 보내는 줄바꿈 (Claude Code 공식 문서 interactive-mode "Multiline input", terminal-config).
 /// 제출하지 않고 줄을 바꾸는 키는 어느 터미널에서나 Ctrl+J(LF)다. xterm 패키지는 Shift+Enter를
@@ -59,6 +88,27 @@ class _TerminalSink implements Sink<String> {
 
   @override
   void close() {}
+}
+
+/// 세션 터미널 글꼴 크기를 내려 준다 (#338). 없으면 기본 크기로 그리고 Ctrl+휠도 하지 않는다.
+class TerminalFontScope extends InheritedNotifier<ThemeController> {
+  const TerminalFontScope({super.key, required ThemeController theme, required super.child}) : super(notifier: theme);
+
+  static ThemeController? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<TerminalFontScope>()?.notifier;
+}
+
+/// Ctrl을 누른 동안은 휠로 버퍼를 스크롤하지 않는다. Ctrl+휠은 글꼴 크기다.
+/// 바깥 Listener보다 안쪽 Scrollable이 휠을 먼저 잡으므로, 스크롤 쪽이 받지 않게 한다.
+class _CtrlWheelPhysics extends ScrollPhysics {
+  const _CtrlWheelPhysics({super.parent});
+
+  @override
+  _CtrlWheelPhysics applyTo(ScrollPhysics? ancestor) => _CtrlWheelPhysics(parent: buildParent(ancestor));
+
+  @override
+  bool shouldAcceptUserOffset(ScrollMetrics position) =>
+      !HardwareKeyboard.instance.isControlPressed && super.shouldAcceptUserOffset(position);
 }
 
 class TerminalPane extends StatefulWidget {
@@ -95,10 +145,20 @@ class TerminalPane extends StatefulWidget {
 }
 
 class _TerminalPaneState extends State<TerminalPane> with TextInputClient implements PtyView, TerminalDropTarget {
-  late Terminal _terminal;
+  late FaintTerminal _terminal;
   late ByteConversionSink _decoder;
   late GlobalKey<TerminalViewState> _viewKey;
   final _controller = TerminalController();
+
+  /// 터미널 스크롤(스크롤백). 입력하면 맨 아래로 내린다([_toBottom]).
+  final _scroll = ScrollController();
+
+  /// 드래그 중 스크롤해도 시작점이 밀리지 않게 하고, 끝 밖으로 끌면 저절로 스크롤한다 ([TerminalDragSelect]).
+  late final _drag = TerminalDragSelect(
+    view: () => _viewKey.currentState,
+    controller: _controller,
+    terminal: () => _terminal,
+  );
   final _focus = FocusNode(debugLabel: 'terminal');
   VoidCallback? _unsubscribe;
 
@@ -119,26 +179,59 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   @override
   void initState() {
     super.initState();
-    _newTerminal();
-    _unsubscribe = widget.hub.subscribe(widget.tag, this);
+    _open();
     _focus.addListener(_syncInput);
     _focusSoon();
     terminalDropTargets.add(this);
     HardwareKeyboard.instance.addHandler(_onModifier);
   }
 
+  /// 허브에 붙인 화면(숨은 탭이 되어도 구독째로 [TerminalKeep]에 넘긴다).
+  TerminalRelay? _relay;
+
+  /// 이 tag의 터미널을 연다. 최근에 숨긴 탭이면 그 터미널을 그대로 이어 쓴다(다시 그리지 않는다).
+  void _open() {
+    final kept = TerminalKeep.of(widget.hub).take(widget.tag);
+    if (kept != null) {
+      _useTerminal(kept.terminal, kept.decoder);
+      _relay = kept.relay..target = this;
+      _unsubscribe = kept.unsubscribe;
+      return;
+    }
+    _newTerminal();
+    final relay = _relay = TerminalRelay(this);
+    _unsubscribe = widget.hub.subscribe(widget.tag, relay);
+  }
+
+  /// 칸이 사라진다. 탭이 열려 있으면 구독째 [TerminalKeep]에 남기고, 아니면 뗀다.
+  void _close(PtyHub hub, String tag) {
+    final relay = _relay, unsubscribe = _unsubscribe;
+    _relay = null;
+    _unsubscribe = null;
+    _terminal.cancelResize();
+    if (relay == null || unsubscribe == null) return;
+    final kept = KeptTerminal(terminal: _terminal, decoder: _decoder, relay: relay, unsubscribe: unsubscribe);
+    if (!TerminalKeep.of(hub).keep(tag, kept)) {
+      relay.target = null;
+      unsubscribe();
+    }
+  }
+
   /// 새 터미널과 UTF-8 스트리밍 디코더. 조각 경계에서 잘린 멀티바이트 문자(한글)를 이어 붙인다.
   void _newTerminal() {
-    _clearLink(rebuild: false); // 밑줄은 지난 터미널 버퍼의 칸을 가리킨다.
-    _hoverCell = null;
     // 서버 PTY는 Windows에서 ConPTY다. 줄 끝을 공백으로 채우고 다음 줄로 가므로 그 줄바꿈을 진짜 줄바꿈으로 본다.
     // reflow 끔: 크기가 바뀌면 ConPTY가 맨 위부터 다시 그리는데, 앞서 줄을 다시 접어 밀어낸 줄이 스크롤백에 겹친다.
     // 흐린 글자(추천 문구)는 테마에서 보이는 색으로 (terminal_faint.dart).
-    final terminal = FaintTerminal(
-      maxLines: terminalScrollback,
-      windowsPtyMode: Platform.isWindows,
-      reflowEnabled: false,
+    _useTerminal(
+      FaintTerminal(maxLines: terminalScrollback, windowsPtyMode: Platform.isWindows, reflowEnabled: false),
+      null,
     );
+  }
+
+  /// [terminal]을 이 칸의 터미널로. [decoder]가 있으면 숨겼던 탭이다(이미 그린 화면이 있다).
+  void _useTerminal(FaintTerminal terminal, ByteConversionSink? decoder) {
+    _clearLink(rebuild: false); // 밑줄은 지난 터미널 버퍼의 칸을 가리킨다.
+    _hoverCell = null;
     terminal.onOutput = (data) {
       if (widget.readOnly) return;
       if (data == '\x7f') diag.backspace(toPty: true);
@@ -149,13 +242,21 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       if (_ownResize) return; // 다시 그리기용 크기 변경은 화면 크기가 아니다.
       _viewSize = (cols, rows);
       _trace?.size(_tracePane, 'view', cols, rows);
-      if (!_replaying) _sendSize(cols, rows);
+      if (!_replaying) {
+        // 끌기가 멈춰 미뤄 둔 크기를 적용한 것이면 이미 기다렸다: 서버에도 바로.
+        if (terminal.settling && _reported != null) {
+          _sendNow(cols, rows);
+        } else {
+          _sendSize(cols, rows);
+        }
+      }
       if (diag.active) {
         diag.terminalSize(cols, rows);
         _watchSize();
       }
     };
     _terminal = terminal;
+    _blank = decoder == null;
     _viewKey = GlobalKey<TerminalViewState>();
     _sizeTimer?.cancel(); // 모아 둔 크기는 지난 터미널(tag) 것이다.
     _sizeTimer = null;
@@ -164,7 +265,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     _replaying = false;
     _viewSize = null;
     // withCallback은 close 때 한 번만 내보내므로 쓰면 안 된다. 터미널 스트림은 닫히지 않는다.
-    _decoder = const Utf8Decoder(
+    _decoder = decoder ?? const Utf8Decoder(
       allowMalformed: true,
     ).startChunkedConversion(StringConversionSink.from(_TerminalSink(terminal)));
   }
@@ -193,8 +294,12 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     return t;
   }
 
+  /// 지금 터미널에 아직 출력이 오지 않았다. 세션을 열 때 오는 [reset]은 이 터미널을 그대로 쓴다.
+  bool _blank = true;
+
   @override
   void write(Uint8List data) {
+    _blank = false;
     _trace?.output(_tracePane, data);
     _decoder.add(data);
     // 분할 화면의 다른 칸 출력은 세지 않는다(입력한 칸의 echo·화면 지우기만).
@@ -215,7 +320,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   void _resizeQuietly(int cols, int rows) {
     _ownResize = true;
     try {
-      _terminal.resize(cols, rows);
+      _terminal.resizeNow(cols, rows);
     } finally {
       _ownResize = false;
     }
@@ -226,6 +331,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   @override
   void replaySize(int cols, int rows) {
     if (!mounted || cols <= 0 || rows <= 0) return;
+    _terminal.flushResize(); // 끌기 중 미뤄 둔 화면 크기가 다시 그리는 도중에 끼어들지 않게 먼저.
     _replaying = true;
     _trace?.size(_tracePane, 'replay', cols, rows);
     _resizeQuietly(cols, rows);
@@ -250,7 +356,11 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     if (!mounted) return;
     diag.terminalReset();
     _trace?.mark(_tracePane, 'reset');
-    setState(_newTerminal);
+    // 세션을 열 때마다 오므로 빈 터미널은 다시 만들지 않는다(TerminalView를 통째로 새로 만들면 그 프레임이 무겁다).
+    if (!_blank) {
+      _terminal.cancelResize();
+      setState(_newTerminal);
+    }
     // 새 터미널도 지금 크기를 서버에 알린다 (첫 레이아웃 뒤).
     WidgetsBinding.instance.addPostFrameCallback((_) => _reportSize());
     _focusSoon();
@@ -277,12 +387,19 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     if ((_pendingSize ?? _reported) == (cols, rows)) return;
     _pendingSize = (cols, rows);
     _sizeTimer?.cancel();
-    _sizeTimer = Timer(TerminalPane.resizeDebounce, () {
-      final size = _pendingSize;
-      _pendingSize = null;
-      _sizeTimer = null;
-      if (size != null && mounted) _sendNow(size.$1, size.$2);
-    });
+    _sizeTimer = Timer(TerminalPane.resizeDebounce, _sendPending);
+  }
+
+  void _sendPending() {
+    // 아직 끄는 중이면 멈출 때까지 미룬다. 멈춘 크기가 다르면 [FaintTerminal.flushResize]가 바로 보내며 이것을 지운다.
+    if (_terminal.resizePending) {
+      _sizeTimer = Timer(FaintTerminal.resizeSettle, _sendPending);
+      return;
+    }
+    final size = _pendingSize;
+    _pendingSize = null;
+    _sizeTimer = null;
+    if (size != null && mounted) _sendNow(size.$1, size.$2);
   }
 
   void _sendNow(int cols, int rows) {
@@ -306,9 +423,8 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   void didUpdateWidget(TerminalPane old) {
     super.didUpdateWidget(old);
     if (old.tag != widget.tag || old.hub != widget.hub) {
-      _unsubscribe?.call();
-      _newTerminal();
-      _unsubscribe = widget.hub.subscribe(widget.tag, this);
+      _close(old.hub, old.tag);
+      _open();
       _focusSoon();
     }
     if (old.readOnly != widget.readOnly) {
@@ -320,12 +436,14 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
 
   @override
   void dispose() {
+    _scroll.dispose();
+    _drag.reset();
     HardwareKeyboard.instance.removeHandler(_onModifier);
     _sizeTimer?.cancel();
     _diagSizeTimer?.cancel();
     _clearLink(rebuild: false);
     terminalDropTargets.remove(this);
-    _unsubscribe?.call();
+    _close(widget.hub, widget.tag);
     _focus.removeListener(_syncInput);
     _closeInput(rebuild: false);
     _focus.dispose();
@@ -482,9 +600,13 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       return KeyEventResult.skipRemainingHandlers;
     }
     if (event is KeyUpEvent) return KeyEventResult.ignored;
+    if (tabShortcutDigit(event) > 0) return KeyEventResult.handled; // 크게 보기가 HardwareKeyboard에서 받는다.
     final kb = HardwareKeyboard.instance;
     if (_isShiftEnter(event, kb)) {
-      if (!widget.readOnly) widget.hub.input(widget.tag, newlineKey);
+      if (!widget.readOnly) {
+        widget.hub.input(widget.tag, newlineKey);
+        _toBottom();
+      }
       return KeyEventResult.handled;
     }
     if (_isTextKey(event, kb)) {
@@ -496,6 +618,10 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       return KeyEventResult.handled;
     }
     if (event.logicalKey != LogicalKeyboardKey.keyV) return KeyEventResult.ignored;
+    if (_isMacPaste(kb)) {
+      if (!widget.readOnly) _pasteOrImage(); // macOS Cmd+V는 Ctrl+V와 같다.
+      return KeyEventResult.handled;
+    }
     if (kb.isShiftPressed || kb.isMetaPressed || kb.isAltPressed == kb.isControlPressed) return KeyEventResult.ignored;
     if (widget.readOnly) return KeyEventResult.handled;
     if (kb.isAltPressed) {
@@ -545,6 +671,14 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       !kb.isAltPressed &&
       !kb.isMetaPressed;
 
+  /// macOS에서 Cmd만 누른 V.
+  static bool _isMacPaste(HardwareKeyboard kb) =>
+      Platform.isMacOS &&
+      kb.isMetaPressed &&
+      !kb.isControlPressed &&
+      !kb.isAltPressed &&
+      !kb.isShiftPressed;
+
   /// Shift만 누른 Enter(숫자패드 Enter 포함). 키 반복도 같다.
   static bool _isShiftEnter(KeyEvent event, HardwareKeyboard kb) {
     final enter = event.logicalKey == LogicalKeyboardKey.enter || event.logicalKey == LogicalKeyboardKey.numpadEnter;
@@ -566,10 +700,26 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     if (!widget.readOnly) widget.hub.input(widget.tag, imagePasteKey);
   }
 
+  /// 위로 올려 둔 터미널을 맨 아래(입력칸)로. 이미 맨 아래면 아무것도 하지 않는다.
+  void _toBottom() {
+    if (!_scroll.hasClients) return;
+    final pos = _scroll.position;
+    if (pos.pixels < pos.maxScrollExtent) pos.jumpTo(pos.maxScrollExtent);
+  }
+
   /// 클립보드에 텍스트가 있으면 텍스트 붙여넣기, 없으면(이미지 등) Claude Code에 이미지 키를 넘긴다.
+  /// 복사(Ctrl+Shift+C·Ctrl+Insert·Cmd+C)는 앞 들여쓰기와 넘어간 줄 사이 공백을 정리해 넣는다([terminalSelectionText]).
+  /// 블록 선택이면 xterm이 만든 글자 그대로.
+  Future<void> _copySelection(String raw) async {
+    final range = _controller.selectionFor(_terminal.buffer);
+    final text = range == null ? raw : terminalSelectionText(_terminal.buffer, range) ?? raw;
+    await Clipboard.setData(ClipboardData(text: text));
+  }
+
   Future<void> _pasteOrImage() async {
     final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
     if (!mounted || widget.readOnly) return;
+    _toBottom();
     if (text == null || text.isEmpty) {
       _sendImageKey();
       return;
@@ -602,7 +752,9 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   static const _resetAfter = 64;
 
   @override
-  void updateEditingValue(TextEditingValue value) {
+  void updateEditingValue(TextEditingValue value) => diag.measure(DiagWork.input, () => _updateEditingValue(value));
+
+  void _updateEditingValue(TextEditingValue value) {
     _value = value;
     final text = value.text;
     final composing = value.composing;
@@ -642,6 +794,9 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       _trace?.text(_tracePane, fresh.runes.length);
       _terminal.textInput(fresh);
     }
+    // 위로 올려 둔 채 치면 입력칸(맨 아래)으로. 조합 글자도 커서 자리에 그려지니 같이.
+    // Enter·화살표 같은 키는 xterm이 스스로 내린다.
+    if (!widget.readOnly && (fresh.isNotEmpty || rewritten > 0 || isComposing)) _toBottom();
 
     if (isComposing) {
       _setComposing(composing.textInside(text));
@@ -825,9 +980,35 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     );
   }
 
+  // 감싼 스크롤 동작은 바깥 설정이 바뀔 때만 새로 만든다. 빌드마다 새로 만들면 ScrollConfiguration이
+  // 바뀐 것으로 알려 Scrollable이 스크롤 위치 객체를 매번 다시 만든다.
+  ScrollBehavior? _scrollOuter;
+  ScrollBehavior? _scrollInner;
+
+  ScrollBehavior _scrollBehavior(BuildContext context) {
+    final outer = ScrollConfiguration.of(context);
+    if (!identical(outer, _scrollOuter) || _scrollInner == null) {
+      _scrollOuter = outer;
+      _scrollInner = outer.copyWith(physics: _CtrlWheelPhysics(parent: outer.getScrollPhysics(context)));
+    }
+    return _scrollInner!;
+  }
+
+  /// Ctrl+휠: 위로 한 칸이면 1 키우고 아래로면 1 줄인다. 칸 수 변경은 [_reportSize]가 모아 보낸다.
+  void _onWheel(PointerSignalEvent e, ThemeController? fonts) {
+    if (fonts == null || e is! PointerScrollEvent || e.scrollDelta.dy == 0) return;
+    if (!HardwareKeyboard.instance.isControlPressed) return;
+    final step = e.scrollDelta.dy < 0 ? 1 : -1;
+    GestureBinding.instance.pointerSignalResolver.register(e, (_) {
+      unawaited(fonts.setTerminalFontSize(fonts.terminalFontSize + step));
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
+    final fonts = TerminalFontScope.maybeOf(context);
+    final fontSize = (fonts?.terminalFontSize ?? terminalFontDefault).toDouble();
     return LayoutBuilder(
       builder: (context, _) {
         // 레이아웃이 끝나면 크기를 서버 PTY에 맞춰 둔다 (fit이 크기를 바꾸지 않았어도).
@@ -851,34 +1032,46 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
             onPointerDown: (e) {
               _downAt = e.buttons == kPrimaryButton ? e.position : null;
               if (!widget.readOnly && e.buttons == kPrimaryButton) _takeFocus();
+              _drag.down(e);
             },
-            onPointerUp: _onPointerUp,
+            onPointerMove: _drag.move,
+            onPointerUp: (e) {
+              _drag.reset();
+              _onPointerUp(e);
+            },
+            onPointerCancel: (_) => _drag.reset(),
+            onPointerSignal: (e) => _onWheel(e, fonts),
             onPointerHover: (e) {
               _hoverAt = e.position;
               _refreshLink();
             },
-            child: TerminalView(
-              _terminal,
-              key: _viewKey,
-              controller: _controller,
-              focusNode: _focus,
-              theme: p.terminal,
-              textStyle: const TerminalStyle(
-                fontSize: 13,
-                fontFamily: F.mono,
-                fontFamilyFallback: [...F.monoFallback, 'Segoe UI Emoji'],
+            child: ScrollConfiguration(
+              behavior: _scrollBehavior(context),
+              child: TerminalView(
+                _terminal,
+                key: _viewKey,
+                controller: _controller,
+                scrollController: _scroll,
+                focusNode: _focus,
+                theme: p.terminal,
+                textStyle: TerminalStyle(
+                  fontSize: fontSize,
+                  fontFamily: F.mono,
+                  fontFamilyFallback: [...F.monoFallback, 'Segoe UI Emoji'],
+                ),
+                padding: const EdgeInsets.fromLTRB(S.s2, S.s1, S.s2, S.s2), // 위는 탭 줄 바로 아래라 4 (2026-12-05)
+                readOnly: widget.readOnly,
+                // 내장 텍스트 입력은 끈다. 글자 키는 키 이벤트의 character로, IME는 위 TextInputClient로 받는다.
+                hardwareKeyboardOnly: true,
+                onKeyEvent: _onKeyEvent,
+                keyboardAppearance: p.brightness,
+                cursorType: _cursorType,
+                // 프로그램이 깜박임을 요청해도 깜박이지 않는다. 깜박일 때마다 터미널을 다시 그린다.
+                cursorBlink: false,
+                shortcuts: terminalShortcuts,
+                onCopy: _copySelection,
+                mouseCursor: _linkCells == null ? SystemMouseCursors.text : SystemMouseCursors.click,
               ),
-              padding: const EdgeInsets.fromLTRB(S.s2, S.s1, S.s2, S.s2), // 위는 탭 줄 바로 아래라 4 (2026-12-05)
-              readOnly: widget.readOnly,
-              // 내장 텍스트 입력은 끈다. 글자 키는 키 이벤트의 character로, IME는 위 TextInputClient로 받는다.
-              hardwareKeyboardOnly: true,
-              onKeyEvent: _onKeyEvent,
-              keyboardAppearance: p.brightness,
-              cursorType: _cursorType,
-              // 프로그램이 깜박임을 요청해도 깜박이지 않는다. 깜박일 때마다 터미널을 다시 그린다.
-              cursorBlink: false,
-              shortcuts: terminalShortcuts,
-              mouseCursor: _linkCells == null ? SystemMouseCursors.text : SystemMouseCursors.click,
             ),
           ),
         );

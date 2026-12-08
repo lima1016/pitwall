@@ -14,6 +14,7 @@ import 'package:pitwall_app/notify/desktop_shell.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/state/sidebar_tree.dart';
+import 'package:pitwall_app/ui/common.dart' show StatusGlyph;
 import 'package:pitwall_app/ui/sidebar.dart' show Sidebar;
 import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/top_bar.dart';
@@ -116,6 +117,33 @@ void main() {
     expect(find.byType(Sidebar), findsNothing);
     expect(find.byKey(const ValueKey('sidebar-rail')), findsOneWidget);
     expect(find.byTooltip(ko.sidebarExpand), findsOneWidget);
+  });
+
+  testWidgets('접힌 띠의 칩은 색 점 대신 세션 줄과 같은 상태 아이콘', (tester) async {
+    final tree = SidebarTree(SettingsStore(null))..toggleCollapsed();
+    addTearDown(tree.dispose);
+    await pumpApp(
+      tester,
+      tree: tree,
+      sessions: [
+        session('work1111'),
+        session('redy1111', status: Status.starting),
+        session('done1111', status: Status.idle),
+        waiting('perm1111', Status.needsPermission, const Duration(minutes: 1)),
+      ],
+    );
+    final rail = find.byKey(const ValueKey('sidebar-rail'));
+    for (final (key, status) in [
+      ('topbar-working', Status.working),
+      ('topbar-ready', Status.starting),
+      ('topbar-done', Status.idle),
+      ('topbar-inbox', Status.needsPermission),
+    ]) {
+      final chip = find.descendant(of: rail, matching: find.byKey(ValueKey(key)));
+      final icons = tester.widgetList<Icon>(find.descendant(of: chip, matching: find.byType(Icon)));
+      expect(icons.map((i) => i.icon), [StatusGlyph.iconOf(status)], reason: key);
+    }
+    expectClean(tester);
   });
 
   testWidgets('tree가 없으면(테스트 셸) 접기 버튼이 없다', (tester) async {

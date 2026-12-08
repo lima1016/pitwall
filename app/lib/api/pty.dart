@@ -354,6 +354,7 @@ class PtyHub {
     _detached.clear();
     _pendingCount = 0;
     _pendingBytes = 0;
+    var resetViews = false;
     for (final tag in _entries.keys.toList()) {
       final entry = _entries[tag]!;
       entry.chunks.clear();
@@ -368,9 +369,12 @@ class PtyHub {
       for (final feed in entry.views.values.toList()) {
         feed.clear(); // 지우기 전 연결의 남은 조각을 새 화면에 그리지 않는다.
         feed.view.reset();
+        resetViews = true;
       }
       _attach(tag, entry);
     }
+    // 진단: 이 reset이 세션 바꾸기가 아니라 다시 연결 때문인 것을 가른다.
+    if (resetViews) diag.ptyReconnect();
   }
 
   void disconnected() {

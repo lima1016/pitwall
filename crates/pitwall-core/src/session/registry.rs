@@ -659,6 +659,11 @@ impl Board {
     fn rebind(inner: &mut Inner, tag: Uuid, new_id: &str, when: Rebind) -> Option<SessionId> {
         let old = Self::rebind_source(inner, tag, when)?;
         let mut session = inner.sessions.remove(&old)?;
+        if old == tag.to_string() && crate::launch::timing_log() {
+            // 띄운 세션의 첫 hook(보통 SessionStart): 등록부터 Claude Code가 hook을 부를 때까지 (세션 시작 시간, 숫자만).
+            let ms = (Utc::now() - session.started_at).num_milliseconds().max(0);
+            tracing::info!(%tag, ms, "owned session first hook");
+        }
         session.id = new_id.to_owned();
         inner.dirty.remove(&old);
         inner.sessions.insert(new_id.to_owned(), session);
@@ -2472,7 +2477,9 @@ mod tests {
             let wait = ask(&b, "s1", dir.path());
             let id = wait.request_id();
             let mut rx = b.subscribe();
-            b.handle_hook(kind, &payload("s1", dir.path()), Utc::now());
+            // 도구 이벤트는 요청 1초 뒤여야 터미널 응답으로 본다(state.rs `LATE_TOOL_EVENT`).
+            let later = Utc::now() + state::LATE_TOOL_EVENT;
+            b.handle_hook(kind, &payload("s1", dir.path()), later);
 
             // 긴 타임아웃이어도 바로 끝난다.
             let got = tokio::time::timeout(Duration::from_secs(5), wait.wait(LONG))

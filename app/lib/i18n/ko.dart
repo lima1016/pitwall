@@ -77,7 +77,7 @@ class KoStrings extends Strings {
   final originObserved = 'pitwall 밖에서 시작';
 
   @override
-  final focusNewTab = '새 세션 (새 worktree에서 바로 시작)';
+  final focusNewTab = '새 세션 (메인 폴더에서 바로 시작)';
   @override
   final detailWorkspace = '작업 위치';
   @override
@@ -259,6 +259,8 @@ class KoStrings extends Strings {
   @override
   String rpCleanupIgnored(List<String> files) => 'git이 무시하는 파일도 지워집니다.\n\n${files.join('\n')}';
   @override
+  String rpCleanupLinks(List<String> links) => '링크만 지우고, 링크가 가리키는 폴더는 그대로 둡니다.\n\n${links.join('\n')}';
+  @override
   String rpCleanupConfirm(String path) => '$path 폴더를 지웁니다(git worktree remove). 합쳐진 브랜치면 브랜치도 지우고, 아니면 브랜치는 남깁니다.';
   @override
   String rpCleaned(String branch) => 'worktree와 $branch 브랜치를 지웠습니다.';
@@ -393,6 +395,12 @@ class KoStrings extends Strings {
   @override
   final paletteLabel = '스타일';
   @override
+  final terminalFontLabel = '터미널 글꼴';
+  @override
+  final terminalFontSmaller = '작게';
+  @override
+  final terminalFontLarger = '크게';
+  @override
   final paletteBasic = '기본';
   @override
   final paletteMugunghwa = '무궁화';
@@ -476,8 +484,6 @@ class KoStrings extends Strings {
   @override
   String projectsRemoveFailed(String m) => '프로젝트를 등록 해제하지 못했습니다: $m';
   @override
-  String projectsQuickStart(String name) => '$name: 새 worktree에서 Claude 바로 시작';
-  @override
   String projectsMore(String name) => '$name 더보기';
   @override
   final projectsNewSessionMenu = '새 세션';
@@ -545,6 +551,12 @@ class KoStrings extends Strings {
   final newLocMain = '메인 폴더';
   @override
   final mainBadge = '메인';
+  @override
+  final tabNewMenu = '다른 방법으로 시작';
+  @override
+  final tabNewWorktree = '새 worktree…';
+  @override
+  final worktreeBadge = 'worktree';
   @override
   final newBranch = '브랜치';
   @override
@@ -802,7 +814,7 @@ class KoStrings extends Strings {
   @override
   final projectHomeQuickStart = '바로 시작';
   @override
-  final projectHomeQuickStartTip = '새 worktree에서 첫 지시 없이 Claude를 시작합니다';
+  final projectHomeQuickStartTip = '메인 폴더에서 첫 지시 없이 Claude를 시작합니다';
   @override
   final projectHomeNewWorktreeTip = '새 세션 창을 열어 브랜치·작업 위치·첫 지시를 정합니다';
 
@@ -1446,6 +1458,10 @@ class KoStrings extends Strings {
   final diagNoticeTestSend = '보내기';
   @override
   final diagBeat = '움직임';
+  @override
+  final diagLaunchTiming = '세션 시작 시간';
+  @override
+  final diagLaunchTimingHint = '단계별 시간을 서버 로그에, 서버를 다시 켜면 꺼짐';
   @override
   final diagBeatHint = '펫·로딩 표시 멈춤, 비교 측정용';
   @override

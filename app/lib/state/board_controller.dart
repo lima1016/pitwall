@@ -201,6 +201,17 @@ class BoardController extends ChangeNotifier {
   /// 크게 보기 중인 프로젝트의 배치. 크게 보기가 아니면 null.
   SplitLayout? get split => _focusKey == null ? null : _layouts[_layoutProject];
 
+  /// 이 터미널(tag)이 어느 프로젝트든 탭 줄에 열려 있는지. 숨은 탭 터미널을 남길지 고른다([TerminalKeep]).
+  bool tagHasTab(String tag) {
+    for (final layout in _layouts.values) {
+      for (final key in layout.allKeys) {
+        final origin = board.byKey(key)?.origin;
+        if (origin is OwnedOrigin && origin.tag == tag) return true;
+      }
+    }
+    return false;
+  }
+
   /// 분할 배치 저장소 (`app_settings.json` `split_layouts`). 없으면(테스트) 저장하지 않는다.
   SplitLayoutsStore? splitStore;
 
@@ -366,6 +377,17 @@ class BoardController extends ChangeNotifier {
     _tabSeen[s.key] = s;
     _layoutFor(s.projectId).show(s.key);
     _focus(s);
+  }
+
+  /// 활성 칸의 [n]번째 탭(1부터, 9는 마지막)을 연다 (Ctrl+숫자). 없는 번호면 아무 일도 없다.
+  void openTabAt(int n) {
+    final layout = split;
+    if (layout == null) return;
+    final tabs = [for (final k in layout.tabsOf(layout.activeId)) ?tabSession(k)];
+    if (tabs.isEmpty) return;
+    final i = n == 9 ? tabs.length - 1 : n - 1;
+    if (i < 0 || i >= tabs.length) return;
+    openSession(tabs[i]);
   }
 
   /// 세션을 [paneId] 칸에 넣고 활성으로 (그 칸 [+]로 만든 새 세션).
@@ -586,10 +608,10 @@ class BoardController extends ChangeNotifier {
     return api.restoreWorktree(projectId, branch);
   }
 
-  Future<WorktreeRemoved> removeWorktree(String projectId, String path, {bool ignoredOk = false}) {
+  Future<WorktreeRemoved> removeWorktree(String projectId, String path, {bool ignoredOk = false, bool linksOk = false}) {
     final api = _api;
     if (api == null) return Future.error(StateError('not connected'));
-    return api.removeWorktree(projectId, path, ignoredOk: ignoredOk);
+    return api.removeWorktree(projectId, path, ignoredOk: ignoredOk, linksOk: linksOk);
   }
 
   // ---- 세션이 끝날 때 정리 안내 ----
@@ -802,6 +824,7 @@ class BoardController extends ChangeNotifier {
           default:
         }
         if (synced) {
+          _holdLiveNotifies();
           _applyLive(e);
         } else {
           early.add(e);
@@ -1032,6 +1055,8 @@ class BoardController extends ChangeNotifier {
         // notifyListeners 구독자)은 상태가 바뀔 때만 필요하다(세션이 많으면 이벤트마다 O(N)으로 돌았다).
         if (_batching) {
           _batchActivity = true; // 스냅샷 끝에서 한 번만
+        } else if (_holdLive) {
+          _heldActivity = true;
         } else {
           _activity.ping();
         }
@@ -1039,6 +1064,37 @@ class BoardController extends ChangeNotifier {
         _notify();
       }
     }
+  }
+
+  /// `/ws`로 몰려온 이벤트(서버가 250ms마다 묶어 보낸다)의 화면 알림을 한 프레임([liveNotifyWindow]) 모았다가
+  /// 한 번 울린다. 이벤트마다 울리면 세션 K개 변경에 가운데 영역·사이드바·펫·데스크톱 알림이 K번 돈다
+  /// (렉 개선 2026-12-08). 소켓은 한 묶음도 여러 차례에 나눠 넘기므로 한 차례만 모아서는 모자랐다.
+  /// 보드 내용은 바로 바뀌고 화면 알림만 최대 한 프레임 늦는다.
+  static const liveNotifyWindow = Duration(milliseconds: 16);
+  bool _holdLive = false;
+  bool _heldAny = false;
+  bool _heldShell = false;
+  bool _heldContent = false;
+  bool _heldActivity = false;
+  Timer? _releaseTimer;
+
+  void _holdLiveNotifies() {
+    if (_holdLive) return;
+    _holdLive = true;
+    _releaseTimer = Timer(liveNotifyWindow, _releaseLiveNotifies);
+  }
+
+  void _releaseLiveNotifies() {
+    _releaseTimer = null;
+    _holdLive = false;
+    final any = _heldAny;
+    final shell = _heldShell;
+    final content = _heldContent;
+    final activity = _heldActivity;
+    _heldAny = _heldShell = _heldContent = _heldActivity = false;
+    if (_disposed) return;
+    if (activity) _activity.ping();
+    if (any) _notify(shell: shell, content: content);
   }
 
   bool _sendWs(Map<String, Object?> msg) {
@@ -1325,6 +1381,12 @@ class BoardController extends ChangeNotifier {
       _batchDirty = true;
       return;
     }
+    if (_holdLive) {
+      _heldAny = true;
+      _heldShell |= shell;
+      _heldContent |= content;
+      return;
+    }
     if (shell) _shell.ping();
     if (content) _content.ping();
     notifyListeners();
@@ -1543,12 +1605,12 @@ class BoardController extends ChangeNotifier {
     return s;
   }
 
-  /// 한 번 누르기 시작(사이드바 [▶], 탭 [+], 프로젝트 빈 화면·분할 칸 [바로 시작])의 요청 (DESIGN.md 2026-12-05):
-  /// 새 worktree, 브랜치·첫 지시 없음: 서버가 서킷 이름 브랜치를 고른다 (orca, 2026-12-05). 메인 폴더는 새 세션 창에서 고른다.
+  /// 한 번 누르기 시작(탭 줄 [+], 프로젝트 빈 화면 [바로 시작])의 요청 (DESIGN.md 2026-12-08):
+  /// 메인 폴더, 첫 지시 없음: 세션 이름은 서버가 서킷 이름으로 짓는다. 새 worktree는 새 세션 창에서 고른다.
   CreateSessionRequest quickRequest(String projectId) =>
-      CreateSessionRequest(projectId: projectId, location: LaunchLocation.newWorktree);
+      CreateSessionRequest(projectId: projectId, location: LaunchLocation.mainFolder);
 
-  /// [▶] 바로 시작. 프로젝트마다 보내는 중에는 다시 보내지 않는다. 실패는 [sidebarError].
+  /// [바로 시작]. 프로젝트마다 보내는 중에는 다시 보내지 않는다. 실패는 [sidebarError].
   Future<void> quickStart(ProjectSummary p) => _quickStart(p, () => quickRequest(p.id));
 
   /// 분할 칸 [+]: [quickStart]와 같고, 만든 세션은 그 칸에 들어간다.
@@ -1557,9 +1619,11 @@ class BoardController extends ChangeNotifier {
 
   /// [⋯] "이전 대화 열기": 메인 폴더에서 `claude --resume`(대화 고르기). orca·herdr 등에서 쓰던 대화를 연다
   /// (DESIGN.md M6.3 "이전 대화 열기").
-  Future<void> openPastConversation(ProjectSummary p) => _quickStart(
+  /// [intoPane]: 탭 줄 [v]에서 골랐으면 그 칸에 연다.
+  Future<void> openPastConversation(ProjectSummary p, {int? intoPane}) => _quickStart(
     p,
     () => CreateSessionRequest(projectId: p.id, location: LaunchLocation.mainFolder, resume: true),
+    intoPane: intoPane,
   );
 
   Future<void> _quickStart(ProjectSummary p, CreateSessionRequest Function() request, {int? intoPane}) async {
@@ -1617,6 +1681,7 @@ class BoardController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _releaseTimer?.cancel();
     _resumableReload?.cancel();
     if (_saveTimer?.isActive ?? false) _saveLayouts();
     _saveTimer?.cancel();

@@ -67,13 +67,16 @@ class JiraDetailPane extends StatelessWidget {
                 JiraTypeSquare(type: d.row.issueType),
                 const SizedBox(width: 6),
                 Text(d.row.key, style: F.code(size: 11.5, color: jiraBlue)),
-                if (d.row.issueType?.name case final type?) ...[
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: Text(type, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.text(size: 11.5, color: p.faint)),
+                const SizedBox(width: 6),
+                // 남는 폭은 종류 글자가 다 가진다. Flexible + Spacer면 폭을 반씩 나눠 아이콘이 가운데로 밀린다.
+                Expanded(
+                  child: Text(
+                    d.row.issueType?.name ?? '',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: F.text(size: 11.5, color: p.faint),
                   ),
-                ],
-                const Spacer(),
+                ),
                 PwIconButton(
                   key: const ValueKey('jira-open-browser'),
                   icon: Icons.open_in_new,

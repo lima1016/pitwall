@@ -5,8 +5,9 @@
 //! 그래서 자식 프로세스는 `Command::new` 대신 항상 [`command`]로 만든다.
 //! claude PTY는 `portable_pty`(ConPTY)로 띄우므로 해당 없다.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::io::{self, Read};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -27,7 +28,7 @@ pub fn creation_flags() -> u32 {
     }
 }
 
-/// `Command::new(program)`과 같되 Windows에서는 콘솔 창을 띄우지 않는다.
+/// `Command::new(program)`과 같되 Windows에서는 콘솔 창을 띄우지 않고, macOS에서는 [`search_path`]를 `PATH`로 준다.
 pub fn command(program: impl AsRef<OsStr>) -> Command {
     #[allow(unused_mut)]
     let mut cmd = Command::new(program);
@@ -36,7 +37,111 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(creation_flags());
     }
+    #[cfg(target_os = "macos")]
+    if let Some(path) = search_path() {
+        // 자식의 PATH를 바꾸면 프로그램도 그 PATH에서 찾는다(`gh` 등).
+        cmd.env("PATH", path);
+    }
     cmd
+}
+
+/// 프로그램을 찾고 자식에게 줄 `PATH` (DESIGN.md 4.5).
+/// macOS에서 Finder·Dock으로 띄운 앱과 그 앱이 띄운 서버는 launchd의 짧은 `PATH`
+/// (`/usr/bin:/bin:/usr/sbin:/sbin`)만 받아 `claude`·`gh`를 못 찾는다. 그래서 로그인 셸의 `PATH`를 한 번
+/// 물어(3초 제한) 앞에 두고, 지금 `PATH`와 흔한 설치 폴더를 뒤에 붙인다. 다른 OS는 환경의 `PATH` 그대로.
+pub fn search_path() -> Option<OsString> {
+    #[cfg(target_os = "macos")]
+    {
+        static PATH: std::sync::OnceLock<Option<OsString>> = std::sync::OnceLock::new();
+        PATH.get_or_init(mac::resolve).clone()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        std::env::var_os("PATH")
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+    use std::process::Command;
+    use std::time::Duration;
+
+    pub fn resolve() -> Option<OsString> {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let login = login_shell_path();
+        let current = std::env::var_os("PATH");
+        super::merge_paths(
+            &[login.as_deref(), current.as_deref()],
+            &super::extra_dirs(home.as_deref()),
+        )
+    }
+
+    /// 사용자 로그인 셸(`$SHELL`, 없으면 zsh)에 `-ilc`로 환경을 물어 `PATH`만 꺼낸다. `.zshrc`의 설정(nvm 등)도
+    /// 들어온다. 셸이 출력을 더 내도 표시 사이만 읽는다. fish도 `env`는 `:`로 이은 값을 낸다.
+    /// [`super::command`]는 이 함수를 다시 부르므로 쓰지 않는다.
+    fn login_shell_path() -> Option<OsString> {
+        let shell = std::env::var_os("SHELL")
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "/bin/zsh".into());
+        let script = format!("echo {MARK}; /usr/bin/env; echo {MARK}");
+        let mut cmd = Command::new(shell);
+        cmd.args(["-ilc", &script]);
+        let out = super::output_with_timeout(&mut cmd, Duration::from_secs(3)).ok()?;
+        super::path_from_env_dump(&String::from_utf8_lossy(&out.stdout), MARK).map(OsString::from)
+    }
+
+    const MARK: &str = "__PITWALL_ENV__";
+}
+
+/// `<mark>`와 `<mark>` 사이 `env` 출력에서 `PATH=` 줄의 값. 없거나 비면 None.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn path_from_env_dump(out: &str, mark: &str) -> Option<String> {
+    let mut parts = out.split(mark);
+    parts.next()?;
+    let body = parts.next()?;
+    parts.next()?;
+    body.lines()
+        .find_map(|l| l.strip_prefix("PATH="))
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(str::to_owned)
+}
+
+/// macOS에서 `claude`·`gh`가 흔히 설치되는 폴더 (네이티브 설치, Homebrew, npm·bun·volta 전역).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn extra_dirs(home: Option<&Path>) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(h) = home {
+        dirs.push(h.join(".local").join("bin"));
+        dirs.push(h.join(".claude").join("local"));
+    }
+    dirs.push(PathBuf::from("/opt/homebrew/bin"));
+    dirs.push(PathBuf::from("/usr/local/bin"));
+    if let Some(h) = home {
+        for d in [".npm-global/bin", ".bun/bin", ".volta/bin"] {
+            dirs.push(h.join(d));
+        }
+    }
+    dirs
+}
+
+/// 앞에서부터 `PATH` 목록들과 `extra`를 잇고, 빈 항목과 겹친 항목을 뺀다. 남는 게 없으면 None.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn merge_paths(lists: &[Option<&OsStr>], extra: &[PathBuf]) -> Option<OsString> {
+    let mut seen = std::collections::HashSet::new();
+    let dirs: Vec<PathBuf> = lists
+        .iter()
+        .flatten()
+        .flat_map(|l| std::env::split_paths(l).collect::<Vec<_>>())
+        .chain(extra.iter().cloned())
+        .filter(|d| !d.as_os_str().is_empty() && seen.insert(d.clone()))
+        .collect();
+    if dirs.is_empty() {
+        return None;
+    }
+    std::env::join_paths(dirs).ok()
 }
 
 /// 끝나기를 기다리며 상태를 다시 보는 간격.
@@ -106,6 +211,50 @@ pub fn output_with_timeout(cmd: &mut Command, timeout: Duration) -> io::Result<O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 로그인 셸 출력에 다른 글(인사말·프롬프트)이 섞여도 표시 사이 `PATH=` 줄만 읽는다.
+    #[test]
+    fn path_is_read_between_marks_only() {
+        let out = "Welcome!\nPATH=/wrong\n__M__\nHOME=/Users/me\nPATH=/opt/homebrew/bin:/usr/bin\n__M__\nbye\n";
+        assert_eq!(
+            path_from_env_dump(out, "__M__").as_deref(),
+            Some("/opt/homebrew/bin:/usr/bin")
+        );
+        assert_eq!(path_from_env_dump("PATH=/x\n", "__M__"), None, "표시 없음");
+        assert_eq!(
+            path_from_env_dump("__M__\nPATH=/x\n", "__M__"),
+            None,
+            "끝 표시 없음"
+        );
+        assert_eq!(
+            path_from_env_dump("__M__\nPATH=\n__M__", "__M__"),
+            None,
+            "빈 값"
+        );
+    }
+
+    /// 로그인 셸 → 지금 PATH → 흔한 폴더 순서, 겹친 것과 빈 것은 뺀다.
+    #[test]
+    fn paths_merge_in_order_without_duplicates() {
+        let a = std::env::join_paths([Path::new("/a"), Path::new("/b")]).unwrap();
+        let b = std::env::join_paths([Path::new("/b"), Path::new("/c")]).unwrap();
+        let merged = merge_paths(
+            &[Some(&a), None, Some(&b)],
+            &[PathBuf::from("/a"), PathBuf::from("/d")],
+        )
+        .unwrap();
+        let dirs: Vec<PathBuf> = std::env::split_paths(&merged).collect();
+        assert_eq!(dirs, ["/a", "/b", "/c", "/d"].map(PathBuf::from).to_vec());
+        assert_eq!(merge_paths(&[None], &[]), None);
+    }
+
+    #[test]
+    fn extra_dirs_include_native_installer_and_homebrew() {
+        let dirs = extra_dirs(Some(Path::new("/Users/me")));
+        assert!(dirs.contains(&Path::new("/Users/me").join(".local").join("bin")));
+        assert!(dirs.contains(&PathBuf::from("/opt/homebrew/bin")));
+        assert!(!extra_dirs(None).is_empty());
+    }
 
     #[cfg(windows)]
     #[test]

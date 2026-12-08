@@ -1,4 +1,6 @@
-// 크게 보기 분할: 칸마다 탭 줄 (orca 방식). 앱 자체 단축키는 없다(13장 2026-12-01).
+// 크게 보기 분할: 칸마다 탭 줄 (orca 방식). 앱 단축키는 탭 Ctrl+숫자뿐이다(8장 2026-12-09).
+
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
 import 'package:flutter/gestures.dart' show PointerDeviceKind, kMiddleMouseButton, kSecondaryButton;
@@ -13,6 +15,7 @@ import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/state/split_layout.dart' show DropEdge, SplitBranch;
 import 'package:pitwall_app/ui/board_view.dart' show TopBar;
 import 'package:pitwall_app/ui/focus_screen.dart';
+import 'package:pitwall_app/ui/terminal_keep.dart' show TerminalKeep;
 import 'package:pitwall_app/ui/terminal_pane.dart';
 import 'package:xterm2/xterm.dart' show TerminalView;
 
@@ -124,7 +127,34 @@ void main() {
       expect(find.byKey(ValueKey('pane-new-${paneWidgets(tester)[0].paneId}')), findsNothing);
     });
 
-    testWidgets('칸 [+]: 지금 프로젝트의 새 worktree에서 바로 시작(첫 지시 없음)', (tester) async {
+    testWidgets('칸 [▾]: "새 worktree…"는 새 worktree로 고른 새 세션 창, "이전 대화 열기"는 그 칸에 대화 고르기', (tester) async {
+      final c = await pumpApp(tester, sessions: [session('obsa1111')]);
+      c.onCreate = (req) => session('newx0000');
+      await open(tester, 'obsa1111');
+      final pane = paneWidgets(tester)[0].paneId;
+      final more = find.byKey(ValueKey('pane-new-menu-$pane'));
+      expect(tester.getTopLeft(more).dx, greaterThan(tester.getTopLeft(find.byKey(ValueKey('pane-new-$pane'))).dx), reason: '[+] 바로 옆');
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(ko.tabNewWorktree));
+      await tester.pumpAndSettle();
+      expect(find.text(ko.newTitle), findsOneWidget);
+      expect(find.byKey(const ValueKey('new-branch')), findsOneWidget, reason: '새 worktree가 골라져 있다');
+      expect(c.creates, isEmpty);
+      await tester.tap(find.text(ko.newCancel));
+      await tester.pumpAndSettle();
+
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(ko.projectsPastConversationMenu));
+      await tester.pump();
+      await tester.pump();
+      expect(c.creates, [
+        (const CreateSessionRequest(projectId: 'p1', location: LaunchLocation.mainFolder, resume: true), pane),
+      ]);
+    });
+
+    testWidgets('칸 [+]: 지금 프로젝트의 메인 폴더에서 바로 시작(첫 지시 없음)', (tester) async {
       final c = await pumpApp(tester, sessions: [session('obsa1111')]);
       c.onCreate = (req) => session('newx0000');
       await open(tester, 'obsa1111');
@@ -135,7 +165,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(c.creates, [
-        (const CreateSessionRequest(projectId: 'p1', location: LaunchLocation.newWorktree), pane),
+        (const CreateSessionRequest(projectId: 'p1', location: LaunchLocation.mainFolder), pane),
       ]);
     });
 
@@ -174,6 +204,118 @@ void main() {
       final typed = inputs(sent, 'taga1111').join();
       expect(typed, contains('j'));
       expect(typed, contains('\x1c'));
+    });
+
+    // 2026-12-09 (DESIGN.md 8장): Claude Code 기본 키와 겹치지 않는 탭 키만 둔다.
+    group('Ctrl+숫자 탭 이동', () {
+      Future<void> ctrl(WidgetTester tester, LogicalKeyboardKey key) async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft, platform: 'windows');
+        await tester.sendKeyEvent(key, platform: 'windows');
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft, platform: 'windows');
+        await tester.pump();
+        await tester.pump();
+      }
+
+      testWidgets('터미널에 포커스가 있어도 Ctrl+n은 n번째 탭, Ctrl+9는 마지막 탭. 키는 터미널로 가지 않는다', (tester) async {
+        windows();
+        final c = await pumpApp(tester, sessions: [owned('taga1111'), owned('tagb2222'), owned('tagc3333')]);
+        final sent = connectFakeSocket(c);
+        await open(tester, 'taga1111');
+        expect(tabsIn(tester, 0), ['taga1111', 'tagb2222', 'tagc3333']);
+
+        await ctrl(tester, LogicalKeyboardKey.digit2);
+        expect(c.focused?.key, 'tagb2222');
+        await ctrl(tester, LogicalKeyboardKey.digit9);
+        expect(c.focused?.key, 'tagc3333');
+        await ctrl(tester, LogicalKeyboardKey.digit1);
+        expect(c.focused?.key, 'taga1111');
+        await ctrl(tester, LogicalKeyboardKey.digit5);
+        expect(c.focused?.key, 'taga1111', reason: '없는 번호는 그대로');
+        await tester.pump(const Duration(milliseconds: 400));
+        for (final t in ['taga1111', 'tagb2222', 'tagc3333']) {
+          expect(inputs(sent, t), isEmpty, reason: 'Ctrl+숫자는 터미널로 보내지 않는다');
+        }
+
+        await typeKey(tester, LogicalKeyboardKey.keyK, 'k');
+        await tester.pump();
+        expect(inputs(sent, 'taga1111'), ['k'], reason: '바꾼 탭 터미널이 키를 받는다');
+      });
+
+      testWidgets('나눈 화면에서는 활성 칸의 탭 순서', (tester) async {
+        windows();
+        final c = await pumpApp(tester, sessions: [owned('taga1111'), owned('tagb2222'), owned('tagc3333')]);
+        await open(tester, 'taga1111');
+        await moveToSplit(tester, 'tagc3333', ko.splitRight);
+        await tester.tap(tabOf('taga1111'));
+        await tester.pump();
+        await tester.pump();
+        expect(tabsIn(tester, 0), ['taga1111', 'tagb2222']);
+
+        await ctrl(tester, LogicalKeyboardKey.digit2);
+        expect(c.focused?.key, 'tagb2222');
+        await ctrl(tester, LogicalKeyboardKey.digit9);
+        expect(c.focused?.key, 'tagb2222', reason: '다른 칸 탭으로 넘어가지 않는다');
+        expect(paneWidgets(tester)[0].active, isTrue);
+      });
+
+      testWidgets('Shift·Alt가 같이 눌리면 아무 일도 없다', (tester) async {
+        windows();
+        final c = await pumpApp(tester, sessions: [owned('taga1111'), owned('tagb2222')]);
+        await open(tester, 'taga1111');
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft, platform: 'windows');
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft, platform: 'windows');
+        await tester.sendKeyEvent(LogicalKeyboardKey.digit2, platform: 'windows');
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft, platform: 'windows');
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft, platform: 'windows');
+        await tester.pump();
+        expect(c.focused?.key, 'taga1111');
+      });
+    });
+  });
+
+  // 렉 개선 2026-12-08 (사용자 결정 "최근 탭 몇 개만 유지"): 탭을 바꿔도 터미널을 다시 그리지 않는다.
+  group('숨은 탭 터미널은 붙여 둔다', () {
+    int attaches(List<Map<String, Object?>> sent, String tag) =>
+        sent.where((m) => m['type'] == 'pty.attach' && m['session_id'] == tag).length;
+
+    testWidgets('탭을 바꿨다 돌아오면 다시 attach하지 않고, 숨은 동안 온 출력도 이어서 보인다', (tester) async {
+      windows();
+      final c = await pumpApp(tester, sessions: [owned('taga1111'), owned('tagc3333')]);
+      final sent = connectFakeSocket(c);
+      c.openSession(c.board.byKey('taga1111')!);
+      await tester.pump();
+      c.pty.handleOutput('taga1111', base64Encode(utf8.encode('first ')));
+      await tester.pump(const Duration(milliseconds: 50));
+      c.openSession(c.board.byKey('tagc3333')!);
+      await tester.pump();
+      expect(TerminalKeep.of(c.pty).keptTags, ['taga1111']);
+      c.pty.handleOutput('taga1111', base64Encode(utf8.encode('while-hidden')));
+      await tester.pump(const Duration(milliseconds: 50));
+      c.openSession(c.board.byKey('taga1111')!);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(attaches(sent, 'taga1111'), 1, reason: '서버가 그려 둔 화면을 다시 받지 않는다');
+      final view = tester.widget<TerminalView>(find.byType(TerminalView));
+      expect(view.terminal.buffer.lines[0].toString().trimRight(), 'first while-hidden');
+    });
+
+    testWidgets('탭을 닫으면 숨은 터미널을 뗀다', (tester) async {
+      windows();
+      final c = await pumpApp(tester, sessions: [owned('taga1111'), owned('tagc3333')]);
+      connectFakeSocket(c);
+      c.openSession(c.board.byKey('taga1111')!);
+      await tester.pump();
+      c.openSession(c.board.byKey('tagc3333')!);
+      await tester.pump();
+      expect(TerminalKeep.of(c.pty).keptTags, ['taga1111']);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.addPointer(location: tester.getCenter(tabOf('taga1111')));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('focus-tab-close-taga1111')));
+      await tester.pump();
+      await tester.pump();
+      expect(TerminalKeep.of(c.pty).keptTags, isEmpty);
     });
   });
 
@@ -546,7 +688,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       final (req, pane) = c.creates.single;
-      expect((req.projectId, req.location, req.prompt), ('p1', LaunchLocation.newWorktree, null));
+      expect((req.projectId, req.location, req.prompt), ('p1', LaunchLocation.mainFolder, null));
       expect(pane, left);
       expect(tabsIn(tester, 0), ['taga1111', 'tagn9999']);
       expect(paneWidgets(tester)[0].active, isTrue);

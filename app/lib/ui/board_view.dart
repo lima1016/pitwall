@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../api/launch_types.dart';
 import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
@@ -26,6 +27,7 @@ import 'live_session.dart';
 import 'permission_actions.dart';
 import 'project_home.dart';
 import 'session_card.dart';
+import 'terminal_keep.dart' show TerminalKeep;
 import 'terminal_pane.dart';
 import 'top_bar.dart' show WindowTopRow, openNewSession;
 
@@ -72,10 +74,22 @@ class MainArea extends StatelessWidget {
   /// Jira 화면 상태. Jira 화면이 열려 있을 때만 있다 ([jiraOpen]). 왼쪽 메뉴는 사이드바가 같은 상태로 그린다.
   final JiraScreen? jira;
 
+  /// 테스트용: 디버그 빌드에서 [build]가 불린 횟수 (렉 개선 2026-12-08: 사이드바만 바뀌면 다시 빌드하지 않는다).
+  @visibleForTesting
+  static int debugBuilds = 0;
+
   @override
   Widget build(BuildContext context) {
+    assert(() {
+      debugBuilds++;
+      return true;
+    }());
     final focused = controller.focused;
     final live = _live(controller);
+    // 탭이 닫힌 숨은 터미널은 뗀다(탭 목록이 바뀌면 이 빌드가 돈다).
+    TerminalKeep.of(controller.pty)
+      ..isOpen = controller.tagHasTab
+      ..retain(controller.tagHasTab);
     final jira = this.jira;
     // 크게 보기는 머리줄 없이 탭 줄부터 (DESIGN.md 13장 2026-12-01). 돌아가기는 사이드바 "전체 세션".
     final Widget? leading;
@@ -106,6 +120,7 @@ class MainArea extends StatelessWidget {
           controller,
           initialBranch: jiraBranchFor(d.row.key, d.row.summary),
           initialPrompt: jiraFirstPrompt(d),
+          initialLocation: LaunchLocation.newWorktree,
         ),
       );
     } else if (controller.view == AppView.dashboard) {
@@ -117,7 +132,7 @@ class MainArea extends StatelessWidget {
       body = FocusScreen(controller: controller, session: focused);
     } else if (homeProjectOf(controller) case final pr?) {
       // 살아 있는 세션이 없는 프로젝트: 터미널 자리에 빈 화면.
-      leading = ProjectHomeHeader(project: pr);
+      leading = ProjectHomeHeader(project: pr, controller: controller);
       body = ProjectHome(key: ValueKey('home-${pr.id}'), controller: controller, project: pr);
     } else {
       // 머리 줄(제목·요약·필터·보기 전환)이 창 맨 위 줄을 겸하고 창 폭 끝까지 간다 (2026-12-05 "맨 위 줄 하나").
@@ -626,25 +641,36 @@ class FocusView extends StatelessWidget {
     final finished = s.status.isFinished;
     final connected = controller.status == ConnectionStatus.open;
 
-    Widget notice(IconData icon, String text, Color color) => Padding(
-      padding: const EdgeInsets.only(bottom: S.s2),
+    // 터미널 위에 겹쳐 뜨는 칸의 그림자. 터미널 글자와 떨어져 보이게.
+    const shadow = [BoxShadow(color: Color(0x59000000), blurRadius: 18, offset: Offset(0, 6))];
+    Widget notice(IconData icon, String text, Color color) => Container(
+      margin: const EdgeInsets.only(bottom: S.s2),
+      padding: const EdgeInsets.symmetric(horizontal: S.s3, vertical: S.s1 + 2),
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(R.md),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
+        boxShadow: shadow,
+      ),
       child: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
           Icon(icon, size: 14, color: color),
           const SizedBox(width: S.s2),
-          Expanded(child: Text(text, style: F.text(size: 12, color: color))),
+          Flexible(child: Text(text, style: F.text(size: 12, color: color))),
         ],
       ),
     );
 
     final permission = s.pending is PermissionPending
         ? Container(
-            margin: const EdgeInsets.only(bottom: S.s3),
+            margin: const EdgeInsets.only(bottom: S.s2),
             padding: const EdgeInsets.all(S.s3),
             decoration: BoxDecoration(
               color: p.surface,
               borderRadius: BorderRadius.circular(R.md),
-              border: Border.all(color: p.hot.withValues(alpha: 0.35)),
+              border: Border.all(color: p.hot.withValues(alpha: 0.45)),
+              boxShadow: shadow,
             ),
             child: PermissionBlock(
               session: s,
@@ -662,6 +688,7 @@ class FocusView extends StatelessWidget {
     if (owned is OwnedOrigin) {
       // 한 칸은 카드·여백 없이 탭 줄 아래부터 오른쪽 패널 선까지 꽉 (2026-12-05). 키 안내는 아래 줄 아이콘 툴팁.
       // 분할 칸은 칸 테두리 안에 작은 여백.
+      // 권한 요청·안내는 터미널 오른쪽 위에 겹쳐 띄운다. 터미널을 줄이면 Claude Code가 화면 전체를 다시 그린다(2026-12-08).
       final banners = [
         ?permission,
         if (finished) notice(Icons.info_outline, L.focusFinished, p.muted),
@@ -682,18 +709,29 @@ class FocusView extends StatelessWidget {
           workspace: s.workspace,
         ),
       );
+      final inset = compact ? S.s2 : S.s3;
       return Padding(
         padding: EdgeInsets.all(compact ? S.s2 : 0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (banners.isNotEmpty)
-              Padding(
-                padding: compact ? EdgeInsets.zero : const EdgeInsets.fromLTRB(S.s3, S.s3, S.s3, 0),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: banners),
-              ),
-            Expanded(child: terminal),
-          ],
+        child: LayoutBuilder(
+          builder: (context, box) => Stack(
+            children: [
+              Positioned.fill(child: terminal),
+              if (banners.isNotEmpty)
+                Positioned(
+                  top: inset,
+                  right: inset + S.s3, // 스크롤 막대를 가리지 않게
+                  child: SizedBox(
+                    key: const ValueKey('focus-overlay'),
+                    width: (box.maxWidth - inset * 2 - S.s3).clamp(0, 380).toDouble(),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: banners,
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       );
     }
