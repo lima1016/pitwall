@@ -61,6 +61,8 @@ enum Busy {
 
 #[derive(Default)]
 struct Slot {
+    /// 마지막으로 본 세션 id. 입력 소식(`on_user_input`)을 Board를 거치지 않고 찾는다.
+    sid: SessionId,
     queue: VecDeque<Item>,
     typing: bool,
     busy: Option<Busy>,
@@ -331,9 +333,14 @@ impl TeamHub {
         }
         let (team, added) = {
             let mut st = self.lock();
+            let project = &st.book.get(team_id).ok_or(TeamError::NotFound)?.project_id;
+            if session.project_id.as_ref() != Some(project) {
+                // 팀은 한 프로젝트의 세션만 묶는다.
+                return Err(TeamError::NotInTeam);
+            }
             let already = st.book.team_of(tag).is_some_and(|t| t.id == team_id);
             st.book.add_member(team_id, tag)?;
-            st.slots.entry(tag).or_default();
+            st.slots.entry(tag).or_default().sid = session.id.clone();
             let team = st.book.get(team_id).cloned().ok_or(TeamError::NotFound)?;
             if !already {
                 self.publish_team(&team);
@@ -345,6 +352,11 @@ impl TeamHub {
             self.leave(tag);
             return Err(TeamError::NotFound);
         };
+        if session.status.is_terminal() {
+            // 그 사이 끝났다.
+            self.leave(tag);
+            return Err(TeamError::Ended);
+        }
         if intro && added {
             let text = team_brief(&self.exe, &team.name);
             self.lock().enqueue(
@@ -487,11 +499,15 @@ impl TeamHub {
             self.leave(tag);
             return;
         }
+        let asking = matches!(s.status, Status::NeedsPermission | Status::NeedsInput);
         let wake = {
             let mut st = self.lock();
             let Some(slot) = st.slots.get_mut(&tag) else {
                 return;
             };
+            if slot.sid != s.id {
+                slot.sid = s.id.clone();
+            }
             if let Some(Busy::Awaiting(at)) = slot.busy {
                 let turned = match s.status {
                     Status::Working | Status::NeedsPermission | Status::NeedsInput => true,
@@ -502,7 +518,22 @@ impl TeamHub {
                     slot.busy = None;
                 }
             }
-            slot.busy.is_none() && !slot.queue.is_empty()
+            let wake = slot.busy.is_none() && !slot.queue.is_empty();
+            // 세션이 묻는 동안 큐의 것은 `held`, 풀리면 다시 `queued` (바뀐 것만 알린다).
+            let waiting: Vec<(TeamId, u64, SessionId)> = slot
+                .queue
+                .iter()
+                .map(|i| (i.team.clone(), i.msg, i.sid.clone()))
+                .collect();
+            let to = if asking {
+                DeliveryState::Held
+            } else {
+                DeliveryState::Queued
+            };
+            for (team, msg, sid) in waiting {
+                st.set_delivery(&self.bus, &team, msg, &sid, to);
+            }
+            wake
         };
         if wake {
             self.pump(tag);
@@ -511,27 +542,36 @@ impl TeamHub {
 
     /// 사용자가 세션 PTY에 친 입력(허브가 넣은 것은 빼고). 치다 만 줄이 있으면 넣지 않는다.
     /// Enter로 끝나면 그 지시의 차례가 지나갈 때까지, Ctrl+C·Esc로 비우면 바로 큐를 본다.
+    /// 팀원이 아닌 세션이면 Board를 보지 않고 바로 돌아간다.
     pub fn on_user_input(self: &Arc<Self>, session_id: &str, data: &[u8]) {
-        let Some(tag) = self.board.owned_tag(session_id) else {
-            return;
-        };
-        let wake = {
+        let (tag, wake) = {
             let mut st = self.lock();
-            let Some(slot) = st.slots.get_mut(&tag) else {
+            let Some((tag, slot)) = st
+                .slots
+                .iter_mut()
+                .find(|(t, s)| s.sid == session_id || t.to_string() == session_id)
+            else {
                 return;
             };
             let prev = slot.typing;
+            // 줄에 글이 있었거나 `\r` 앞에 글이 있으면 제출이다(붙여넣기 안의 `\r`는 아니다).
+            let submitted = !data.starts_with(b"\x1b[200~")
+                && data
+                    .iter()
+                    .position(|&b| b == b'\r')
+                    .is_some_and(|at| prev || at > 0);
             slot.typing = typing_after(prev, data);
-            if !prev || slot.typing {
-                false
-            } else if data.contains(&b'\r') {
+            let wake = if submitted {
                 if slot.busy.is_none() {
                     slot.busy = Some(Busy::Awaiting(Utc::now()));
                 }
                 false
-            } else {
+            } else if prev && !slot.typing {
                 slot.busy.is_none() && !slot.queue.is_empty()
-            }
+            } else {
+                false
+            };
+            (*tag, wake)
         };
         if wake {
             self.pump(tag);
@@ -572,6 +612,9 @@ impl TeamHub {
                 let Some(slot) = st.slots.get_mut(&tag) else {
                     return;
                 };
+                if slot.sid != session.id {
+                    slot.sid = session.id.clone();
+                }
                 let Some(head) = slot.queue.front() else {
                     return;
                 };
@@ -624,25 +667,29 @@ impl TeamHub {
         }
     }
 
-    /// 붙여넣기 뒤의 Enter. 그 사이 세션이 답을 기다리게 됐으면 쓰지 않는다.
+    /// 붙여넣기 뒤의 Enter. 그 사이 세션이 답을 기다리게 됐거나 사용자가 글을 쳤으면 쓰지 않는다.
     fn enter(self: &Arc<Self>, tag: Uuid, sid: &str, item: Item) {
         let writable = self.session_of(tag).is_some_and(|s| {
             s.id == sid
                 && !s.status.is_terminal()
                 && !matches!(s.status, Status::NeedsPermission | Status::NeedsInput)
         });
+        let typing = self.lock().slots.get(&tag).is_some_and(|s| s.typing);
         let at = Utc::now();
+        let mut failed = false;
         let written = writable
+            && !typing
             && match self.input.input(sid, b"\r") {
                 Ok(()) => true,
                 Err(e) => {
                     tracing::warn!(team = %item.team, error = %e, "team delivery failed");
+                    failed = true;
                     false
                 }
             };
         let wake = {
             let mut st = self.lock();
-            if !written {
+            if failed {
                 st.set_delivery(
                     &self.bus,
                     &item.team,
@@ -654,8 +701,19 @@ impl TeamHub {
             let Some(slot) = st.slots.get_mut(&tag) else {
                 return;
             };
-            slot.busy = written.then_some(Busy::Awaiting(at));
-            !written
+            if written {
+                slot.busy = Some(Busy::Awaiting(at));
+                false
+            } else if failed {
+                slot.busy = None;
+                true
+            } else {
+                // Enter를 건너뛰었다: 붙여넣은 글이 입력 줄에 남아 있다(`delivered` 그대로). 입력 중으로 보고
+                // 사용자가 제출하거나 비울 때까지 더 넣지 않는다(뒤에 이어 붙지 않게).
+                slot.typing = true;
+                slot.busy = None;
+                false
+            }
         };
         if wake {
             self.pump(tag);
@@ -699,22 +757,12 @@ fn resolve(
     Ok(targets)
 }
 
-/// [`ENTER_DELAY`] 뒤에 부른다. tokio 런타임 안이면 그 타이머로, 아니면 스레드로.
+/// [`ENTER_DELAY`] 뒤에 부른다. 허브는 늘 tokio 런타임 안에서 돈다.
 fn after_delay(f: impl FnOnce() + Send + 'static) {
-    match tokio::runtime::Handle::try_current() {
-        Ok(rt) => {
-            rt.spawn(async move {
-                tokio::time::sleep(ENTER_DELAY).await;
-                f();
-            });
-        }
-        Err(_) => {
-            std::thread::spawn(move || {
-                std::thread::sleep(ENTER_DELAY);
-                f();
-            });
-        }
-    }
+    tokio::spawn(async move {
+        tokio::time::sleep(ENTER_DELAY).await;
+        f();
+    });
 }
 
 #[cfg(test)]
@@ -1283,5 +1331,88 @@ mod tests {
     async fn create_needs_known_project() {
         let e = Env::new();
         assert_eq!(e.hub.create("nope", "x"), Err(TeamError::NotFound));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn add_member_from_other_project_rejected() {
+        let e = Env::new();
+        let other = e._dir.path().join("elsewhere");
+        std::fs::create_dir_all(&other).unwrap();
+        let tag = Uuid::new_v4();
+        e.board.register_owned(tag, other, None, Utc::now());
+        assert_eq!(
+            e.hub.add_member(&e.team, &tag.to_string()),
+            Err(TeamError::NotInTeam)
+        );
+        assert!(e.hub.team_of(tag).is_none());
+        assert!(e.writes().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn enter_skipped_when_status_changes_keeps_line_blocked() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.user(&["sb"], "one").unwrap();
+        // 붙여넣기와 Enter 사이에 권한 요청이 떴다: Enter를 쓰지 않는다.
+        e.status("sb", b, Status::NeedsPermission);
+        after_enter().await;
+        assert_eq!(e.writes(), vec![("sb".into(), pasted(None, "one"))]);
+        // 입력 줄에 붙여넣은 글이 남아 있으니 사용자가 비우거나 제출할 때까지 더 넣지 않는다.
+        e.status("sb", b, Status::Idle);
+        let m = e.user(&["sb"], "two").unwrap();
+        assert_eq!(m.deliveries["sb"], DeliveryState::Queued);
+        after_enter().await;
+        assert_eq!(e.writes().len(), 1);
+        e.hub.on_user_input("sb", b"\x03");
+        after_enter().await;
+        assert_eq!(e.writes()[1], ("sb".into(), pasted(None, "two")));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn enter_skipped_when_user_types_during_delay() {
+        let e = Env::new();
+        e.member("sb", "spa");
+        e.user(&["sb"], "one").unwrap();
+        e.hub.on_user_input("sb", b"x");
+        after_enter().await;
+        assert_eq!(e.writes().len(), 1, "{:?}", e.writes());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn one_chunk_submit_waits_for_the_turn() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.hub.on_user_input("sb", b"abc\r");
+        let m = e.user(&["sb"], "hi").unwrap();
+        assert_eq!(m.deliveries["sb"], DeliveryState::Queued);
+        assert!(e.writes().is_empty());
+        e.status("sb", b, Status::Working);
+        e.status("sb", b, Status::Idle);
+        assert_eq!(e.writes().len(), 1);
+        // 빈 줄의 Enter는 제출이 아니다.
+        after_enter().await;
+        e.status("sb", b, Status::Working);
+        e.status("sb", b, Status::Idle);
+        e.hub.on_user_input("sb", b"\r");
+        e.user(&["sb"], "again").unwrap();
+        assert_eq!(e.writes().len(), 3);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn queued_flip_to_held_while_session_asks() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.status("sb", b, Status::Working);
+        let m1 = e.user(&["sb"], "one").unwrap();
+        let m2 = e.user(&["sb"], "two").unwrap();
+        e.status("sb", b, Status::NeedsPermission);
+        assert_eq!(e.state(m1.id, "sb"), DeliveryState::Held);
+        assert_eq!(e.state(m2.id, "sb"), DeliveryState::Held);
+        let mut rx = e.board.subscribe();
+        e.hub.on_session(&e.get("sb"));
+        assert!(drain(&mut rx).is_empty(), "바뀐 것이 없으면 알리지 않는다");
+        e.status("sb", b, Status::Idle);
+        assert_eq!(e.state(m1.id, "sb"), DeliveryState::Delivered);
+        assert_eq!(e.state(m2.id, "sb"), DeliveryState::Queued);
     }
 }
