@@ -4,9 +4,9 @@
 import 'dart:convert' show ByteConversionSink;
 
 import 'package:flutter/foundation.dart';
-import 'package:xterm2/xterm.dart' show Terminal;
 
 import '../api/pty.dart';
+import 'terminal_faint.dart';
 
 /// 허브에 붙는 화면. 칸이 있으면 칸에 넘기고, 없으면(숨은 탭) 남겨 둔 터미널에 바로 쓴다.
 class TerminalRelay implements PtyView {
@@ -61,7 +61,7 @@ class TerminalRelay implements PtyView {
 /// 숨은 탭 하나: 터미널, 이어 쓰는 디코더, 허브 구독.
 class KeptTerminal {
   KeptTerminal({required this.terminal, required this.decoder, required this.relay, required this.unsubscribe});
-  final Terminal terminal;
+  final FaintTerminal terminal;
   final ByteConversionSink decoder;
   final TerminalRelay relay;
   final VoidCallback unsubscribe;

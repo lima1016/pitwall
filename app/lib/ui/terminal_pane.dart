@@ -145,7 +145,7 @@ class TerminalPane extends StatefulWidget {
 }
 
 class _TerminalPaneState extends State<TerminalPane> with TextInputClient implements PtyView, TerminalDropTarget {
-  late Terminal _terminal;
+  late FaintTerminal _terminal;
   late ByteConversionSink _decoder;
   late GlobalKey<TerminalViewState> _viewKey;
   final _controller = TerminalController();
@@ -208,6 +208,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     final relay = _relay, unsubscribe = _unsubscribe;
     _relay = null;
     _unsubscribe = null;
+    _terminal.cancelResize();
     if (relay == null || unsubscribe == null) return;
     final kept = KeptTerminal(terminal: _terminal, decoder: _decoder, relay: relay, unsubscribe: unsubscribe);
     if (!TerminalKeep.of(hub).keep(tag, kept)) {
@@ -228,7 +229,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   }
 
   /// [terminal]을 이 칸의 터미널로. [decoder]가 있으면 숨겼던 탭이다(이미 그린 화면이 있다).
-  void _useTerminal(Terminal terminal, ByteConversionSink? decoder) {
+  void _useTerminal(FaintTerminal terminal, ByteConversionSink? decoder) {
     _clearLink(rebuild: false); // 밑줄은 지난 터미널 버퍼의 칸을 가리킨다.
     _hoverCell = null;
     terminal.onOutput = (data) {
@@ -241,7 +242,14 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       if (_ownResize) return; // 다시 그리기용 크기 변경은 화면 크기가 아니다.
       _viewSize = (cols, rows);
       _trace?.size(_tracePane, 'view', cols, rows);
-      if (!_replaying) _sendSize(cols, rows);
+      if (!_replaying) {
+        // 끌기가 멈춰 미뤄 둔 크기를 적용한 것이면 이미 기다렸다: 서버에도 바로.
+        if (terminal.settling && _reported != null) {
+          _sendNow(cols, rows);
+        } else {
+          _sendSize(cols, rows);
+        }
+      }
       if (diag.active) {
         diag.terminalSize(cols, rows);
         _watchSize();
@@ -312,7 +320,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   void _resizeQuietly(int cols, int rows) {
     _ownResize = true;
     try {
-      _terminal.resize(cols, rows);
+      _terminal.resizeNow(cols, rows);
     } finally {
       _ownResize = false;
     }
@@ -323,6 +331,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   @override
   void replaySize(int cols, int rows) {
     if (!mounted || cols <= 0 || rows <= 0) return;
+    _terminal.flushResize(); // 끌기 중 미뤄 둔 화면 크기가 다시 그리는 도중에 끼어들지 않게 먼저.
     _replaying = true;
     _trace?.size(_tracePane, 'replay', cols, rows);
     _resizeQuietly(cols, rows);
@@ -348,7 +357,10 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     diag.terminalReset();
     _trace?.mark(_tracePane, 'reset');
     // 세션을 열 때마다 오므로 빈 터미널은 다시 만들지 않는다(TerminalView를 통째로 새로 만들면 그 프레임이 무겁다).
-    if (!_blank) setState(_newTerminal);
+    if (!_blank) {
+      _terminal.cancelResize();
+      setState(_newTerminal);
+    }
     // 새 터미널도 지금 크기를 서버에 알린다 (첫 레이아웃 뒤).
     WidgetsBinding.instance.addPostFrameCallback((_) => _reportSize());
     _focusSoon();
@@ -375,12 +387,19 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     if ((_pendingSize ?? _reported) == (cols, rows)) return;
     _pendingSize = (cols, rows);
     _sizeTimer?.cancel();
-    _sizeTimer = Timer(TerminalPane.resizeDebounce, () {
-      final size = _pendingSize;
-      _pendingSize = null;
-      _sizeTimer = null;
-      if (size != null && mounted) _sendNow(size.$1, size.$2);
-    });
+    _sizeTimer = Timer(TerminalPane.resizeDebounce, _sendPending);
+  }
+
+  void _sendPending() {
+    // 아직 끄는 중이면 멈출 때까지 미룬다. 멈춘 크기가 다르면 [FaintTerminal.flushResize]가 바로 보내며 이것을 지운다.
+    if (_terminal.resizePending) {
+      _sizeTimer = Timer(FaintTerminal.resizeSettle, _sendPending);
+      return;
+    }
+    final size = _pendingSize;
+    _pendingSize = null;
+    _sizeTimer = null;
+    if (size != null && mounted) _sendNow(size.$1, size.$2);
   }
 
   void _sendNow(int cols, int rows) {
