@@ -26,9 +26,8 @@ import 'title_bar.dart';
 import 'update_dialog.dart';
 
 /// 빈 보드의 [+ 새 세션]이 쓴다. 프로젝트가 하나도 없으면 프로젝트 추가 창.
-Future<void> openNewSession(BuildContext context, BoardController controller) => controller.board.projects.isEmpty
-    ? showAddProjectDialog(context, controller)
-    : showNewSessionDialog(context, controller);
+Future<void> openNewSession(BuildContext context, BoardController controller) =>
+    controller.board.projects.isEmpty ? showAddProjectDialog(context, controller) : showNewSessionDialog(context, controller);
 
 bool _live(BoardController c) => c.status == ConnectionStatus.open || c.status == ConnectionStatus.reconnecting;
 
@@ -128,14 +127,7 @@ class SidebarSessionCounts extends StatelessWidget {
 
 /// 접힌 사이드바 자리의 좁은 띠: 펴기, 세로로 놓은 세션 수 칩(수만), 맨 아래 설정.
 class SidebarRail extends StatelessWidget {
-  const SidebarRail({
-    super.key,
-    required this.controller,
-    this.chrome,
-    this.onOpenSettings,
-    this.onExpand,
-    this.update,
-  });
+  const SidebarRail({super.key, required this.controller, this.chrome, this.onOpenSettings, this.onExpand, this.update});
   final BoardController controller;
   final WindowChrome? chrome;
   final VoidCallback? onOpenSettings;
@@ -206,7 +198,8 @@ class WindowStripScope extends InheritedWidget {
       context.dependOnInheritedWidgetOfExactType<WindowStripScope>();
 
   @override
-  bool updateShouldNotify(WindowStripScope old) => controller != old.controller || chrome != old.chrome;
+  bool updateShouldNotify(WindowStripScope old) =>
+      controller != old.controller || chrome != old.chrome;
 }
 
 /// 화면 맨 위 줄 높이 (보드·대시보드 머리 줄, 크게 보기 탭 줄과 같다).
@@ -235,9 +228,7 @@ class WindowTopRow extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: SizedBox(height: windowTopRowHeight - 1, child: child),
-            ),
+            Expanded(child: SizedBox(height: windowTopRowHeight - 1, child: child)),
             ?trailing,
           ],
         ),
@@ -291,7 +282,12 @@ class WindowStripTrailing extends StatelessWidget {
     required Widget Function(BuildContext context, Widget trailing) builder,
   }) => scope == null
       ? null
-      : WindowStripTrailing(controller: scope.controller, chrome: scope.chrome, height: height, builder: builder);
+      : WindowStripTrailing(
+          controller: scope.controller,
+          chrome: scope.chrome,
+          height: height,
+          builder: builder,
+        );
 
   @override
   Widget build(BuildContext context) {
@@ -405,10 +401,7 @@ TextSpan _countSpan(String label, int n, Color color) {
   return TextSpan(
     children: [
       if (i > 0) TextSpan(text: label.substring(0, i)),
-      TextSpan(
-        text: num,
-        style: TextStyle(color: color, fontWeight: FontWeight.w700),
-      ),
+      TextSpan(text: num, style: TextStyle(color: color, fontWeight: FontWeight.w700)),
       if (i + num.length < label.length) TextSpan(text: label.substring(i + num.length)),
     ],
   );
@@ -577,9 +570,7 @@ class _InboxPillState extends State<_InboxPill> with SingleTickerProviderStateMi
           child: Container(
             padding: EdgeInsets.only(top: 2, bottom: _hover ? 0 : 1),
             decoration: BoxDecoration(
-              border: Border(
-                bottom: BorderSide(color: p.hot, width: _hover ? 2.5 : 1.5),
-              ),
+              border: Border(bottom: BorderSide(color: p.hot, width: _hover ? 2.5 : 1.5)),
             ),
             child: Text(L.inboxWaiting(widget.count), maxLines: 1, style: _InboxPill.style.copyWith(color: p.hot)),
           ),
@@ -711,12 +702,7 @@ class SettingsButton extends StatelessWidget {
                 tooltip: tip,
                 onPressed: onPressed,
               )
-            : PwIconButton(
-                key: const ValueKey('topbar-settings'),
-                icon: Icons.settings_outlined,
-                tooltip: tip,
-                onPressed: onPressed,
-              );
+            : PwIconButton(key: const ValueKey('topbar-settings'), icon: Icons.settings_outlined, tooltip: tip, onPressed: onPressed);
         if (!pending) return button;
         return Stack(
           clipBehavior: Clip.none,
