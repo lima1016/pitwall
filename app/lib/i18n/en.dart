@@ -179,6 +179,38 @@ class EnStrings extends Strings {
   @override
   String groupFailed(String m) => 'Could not change the group: $m';
   @override
+  final teamNew = 'New team';
+  @override
+  final teamName = 'Team name';
+  @override
+  final teamCreate = 'Create';
+  @override
+  final teamAddMember = 'Member';
+  @override
+  final teamDelete = 'Delete team';
+  @override
+  String teamDeleteConfirm(String name) => 'Delete team "$name". Sessions keep running.';
+  @override
+  final teamLeave = 'Remove from team';
+  @override
+  final teamNameInvalid = '1–40 characters';
+  @override
+  final teamNameDuplicate = 'A team with this name exists';
+  @override
+  final teamTooMany = 'Up to 20 teams per project';
+  @override
+  final teamInOther = 'Already in another team';
+  @override
+  final teamNotOwned = 'Only sessions started by pitwall';
+  @override
+  final teamEnded = 'Session has ended';
+  @override
+  final teamNotIn = 'Not in this team';
+  @override
+  final teamJoinFailed = 'Session started but could not join the team';
+  @override
+  String teamFailed(String m) => 'Could not change the team: $m';
+  @override
   final rpNewWorktree = 'New session';
   @override
   final rpStartHere = 'Start here';

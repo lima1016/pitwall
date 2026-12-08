@@ -1,0 +1,238 @@
+// 사이드바 팀 (DESIGN.md 4.8): 프로젝트 안 ◆ 팀 줄, 그 아래 팀원, [+ 팀원] → 새 세션 창(팀 채움),
+// 새 팀 창, 끌어 넣기(observed·끝난 세션은 거부), 팀원 메뉴 "팀에서 빼기", 팀 넣기 실패 알림.
+
+import 'package:flutter/gestures.dart' show kSecondaryMouseButton, PointerDeviceKind;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:pitwall_app/api/client.dart' show ApiException;
+import 'package:pitwall_app/api/launch_types.dart';
+import 'package:pitwall_app/api/runtime.dart';
+import 'package:pitwall_app/api/team_types.dart';
+import 'package:pitwall_app/api/types.dart';
+import 'package:pitwall_app/i18n/ko.dart';
+import 'package:pitwall_app/main.dart';
+import 'package:pitwall_app/settings/app_settings.dart';
+import 'package:pitwall_app/state/board_controller.dart';
+
+class TeamController extends BoardController {
+  TeamController() : super(loadRuntime: () => const RuntimeMissing());
+
+  final added = <(String, String)>[];
+  final removed = <(String, String)>[];
+  final created = <(String, String)>[];
+  final requests = <CreateSessionRequest>[];
+  Object? createTeamError;
+
+  @override
+  Future<Team> createTeam(String projectId, String name) async {
+    if (createTeamError case final e?) throw e;
+    created.add((projectId, name));
+    return Team(id: 'new', projectId: projectId, name: name);
+  }
+
+  @override
+  Future<void> addTeamMember(String teamId, Session s) async => added.add((teamId, s.key));
+
+  @override
+  Future<void> removeTeamMember(String teamId, Session s) async => removed.add((teamId, s.key));
+
+  /// 201이지만 팀에 못 넣었다(`team: null`).
+  @override
+  Future<Session> createSession(CreateSessionRequest req, {int? intoPane}) async {
+    requests.add(req);
+    return session('n1', owned: true);
+  }
+}
+
+Session session(String id, {String project = 'p1', String? team, Status status = Status.working, bool owned = false}) =>
+    Session(
+      id: id,
+      projectId: project,
+      workspace: 'C:\\git\\app-$id',
+      branch: 'b-$id',
+      origin: owned ? OwnedOrigin(id) : const ObservedOrigin(),
+      status: status,
+      currentActivity: null,
+      lastPrompt: null,
+      pending: null,
+      stale: false,
+      startedAt: null,
+      updatedAt: null,
+      team: team,
+    );
+
+const projects = [
+  ProjectSummary(
+    id: 'p1',
+    name: 'app',
+    path: r'C:\git\app',
+    sessionCount: 0,
+    waitingCount: 0,
+    groups: [SessionGroup(id: 'g1', name: '대응')],
+  ),
+];
+
+Future<TeamController> pumpApp(WidgetTester tester, List<Session> sessions) async {
+  tester.view.physicalSize = const Size(1400, 900);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  final c = TeamController();
+  addTearDown(c.dispose);
+  c.board.replace(projects, sessions);
+  c.teams.apply(const TeamUpserted(Team(id: 't1', projectId: 'p1', name: '결제 개편')));
+  c.debugSet(status: ConnectionStatus.open);
+  final themes = ThemeController(SettingsStore(null));
+  await themes.setChoice(ThemeChoice.dark);
+  await tester.pumpWidget(PitwallApp(controller: c, theme: themes));
+  await tester.tap(find.byKey(const ValueKey('tree-chevron-p1')));
+  await tester.pumpAndSettle();
+  return c;
+}
+
+Finder row(String id) => find.byKey(ValueKey('tree-session-$id'));
+final teamHead = find.byKey(const ValueKey('team-head-t1'));
+
+double top(WidgetTester tester, Finder f) => tester.getTopLeft(f).dy;
+
+Future<void> rightClick(WidgetTester tester, Finder f) async {
+  await tester.tap(f, buttons: kSecondaryMouseButton, kind: PointerDeviceKind.mouse);
+  await tester.pumpAndSettle();
+}
+
+Future<void> dragTo(WidgetTester tester, Finder from, Offset to, {Future<void> Function()? whileOver}) async {
+  final g = await tester.startGesture(tester.getCenter(from), kind: PointerDeviceKind.mouse);
+  await tester.pump(const Duration(milliseconds: 50));
+  final start = tester.getCenter(from);
+  for (var i = 1; i <= 10; i++) {
+    await g.moveTo(Offset.lerp(start, to, i / 10)!);
+    await tester.pump(const Duration(milliseconds: 16));
+  }
+  await whileOver?.call();
+  await g.up();
+  await tester.pumpAndSettle();
+}
+
+final sessions = [
+  session('s1', team: 't1', owned: true),
+  session('s2', team: 't1', owned: true),
+  session('s3', owned: true),
+  session('o1'),
+  session('g1s', owned: true),
+];
+
+void main() {
+  testWidgets('team_members_render_under_team_not_in_groups', (tester) async {
+    await pumpApp(tester, sessions);
+    expect(find.descendant(of: teamHead, matching: find.text('결제 개편')), findsOneWidget);
+    expect(find.descendant(of: teamHead, matching: find.text('◆')), findsOneWidget);
+    // 팀원은 팀 줄 아래 한 번만, 그룹·그룹 없음 묶음에는 없다.
+    expect(row('s1'), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('tree-loose-p1')), matching: row('s1')), findsNothing);
+    expect(find.descendant(of: find.byKey(const ValueKey('tree-team-t1')), matching: row('s1')), findsOneWidget);
+    expect(top(tester, row('s1')), greaterThan(top(tester, teamHead)));
+    expect(top(tester, row('s2')), greaterThan(top(tester, row('s1'))));
+    final add = find.byKey(const ValueKey('team-add-t1'));
+    expect(top(tester, add), greaterThan(top(tester, row('s2'))));
+    // 팀원 줄은 팀 줄과 같은 높이 줄, 한 단계 들인다.
+    double left(String id) => tester.getTopLeft(find.descendant(of: row(id), matching: find.text('b-$id'))).dx;
+    expect(left('s1'), greaterThan(left('s3')));
+    expect(tester.getSize(add).height, tester.getSize(teamHead).height);
+    // 접으면 팀원과 [+ 팀원]이 숨는다.
+    await tester.tap(teamHead);
+    await tester.pumpAndSettle();
+    expect(row('s1'), findsNothing);
+    expect(add, findsNothing);
+  });
+
+  testWidgets('unread_badge_shows_count', (tester) async {
+    final c = await pumpApp(tester, sessions);
+    final badge = find.byKey(const ValueKey('team-unread-t1'));
+    expect(badge, findsNothing);
+    for (var i = 1; i <= 3; i++) {
+      c.teams.apply(
+        TeamMessageEvent(
+          TeamMessage(
+            id: i,
+            teamId: 't1',
+            at: null,
+            from: 's1',
+            fromName: 's1',
+            to: const ['s2'],
+            text: 'x',
+            deliveries: const {},
+          ),
+        ),
+      );
+    }
+    await tester.pump();
+    expect(find.descendant(of: badge, matching: find.text('3')), findsOneWidget);
+  });
+
+  testWidgets('observed_drop_is_refused', (tester) async {
+    final c = await pumpApp(tester, sessions);
+    final block = find.byKey(const ValueKey('tree-team-t1'));
+    await dragTo(
+      tester,
+      row('o1'),
+      tester.getCenter(teamHead),
+      whileOver: () async => expect(find.byKey(const ValueKey('team-drop-refused-t1')), findsOneWidget),
+    );
+    expect(c.added, isEmpty);
+    expect(find.byKey(const ValueKey('team-drop-refused-t1')), findsNothing);
+    // owned·살아 있는 세션은 넣는다.
+    await dragTo(tester, row('s3'), tester.getCenter(teamHead));
+    expect(c.added, [('t1', 's3')]);
+    expect(block, findsOneWidget);
+  });
+
+  testWidgets('new_session_dialog_carries_team', (tester) async {
+    final c = await pumpApp(tester, sessions);
+    await tester.tap(find.byKey(const ValueKey('team-add-t1')));
+    await tester.pumpAndSettle();
+    expect(find.text('${ko.newTitle} · ◆ 결제 개편'), findsOneWidget);
+    await tester.tap(find.text(ko.newSubmit));
+    await tester.pumpAndSettle();
+    expect(c.requests.single.team, 't1');
+    expect(c.requests.single.projectId, 'p1');
+    expect(c.requests.single.location, LaunchLocation.mainFolder);
+    // 201인데 team이 비었다: 알림 한 줄.
+    expect(find.text(ko.teamJoinFailed), findsOneWidget);
+  });
+
+  testWidgets('new_team_dialog_shows_server_error_in_one_line', (tester) async {
+    final c = await pumpApp(tester, sessions);
+    c.createTeamError = const ApiException(409, 'duplicate_name');
+    await rightClick(tester, find.text('app').first);
+    await tester.tap(find.text(ko.teamNew));
+    await tester.pumpAndSettle();
+    final field = find.byKey(const ValueKey('team-name-field'));
+    await tester.enterText(field, '결제 개편');
+    await tester.tap(find.byKey(const ValueKey('team-name-save')));
+    await tester.pumpAndSettle();
+    expect(find.text(ko.teamNameDuplicate), findsOneWidget);
+    expect(field, findsOneWidget);
+    // 41자는 보내지 않는다.
+    c.createTeamError = null;
+    await tester.enterText(field, '가' * 41);
+    await tester.tap(find.byKey(const ValueKey('team-name-save')));
+    await tester.pumpAndSettle();
+    expect(find.text(ko.teamNameInvalid), findsOneWidget);
+    expect(c.created, isEmpty);
+    await tester.enterText(field, ' 온보딩 ');
+    await tester.tap(find.byKey(const ValueKey('team-name-save')));
+    await tester.pumpAndSettle();
+    expect(c.created, [('p1', '온보딩')]);
+    expect(field, findsNothing);
+  });
+
+  testWidgets('member_context_menu_removes_from_team', (tester) async {
+    final c = await pumpApp(tester, sessions);
+    await rightClick(tester, row('s2'));
+    await tester.tap(find.text(ko.teamLeave));
+    await tester.pumpAndSettle();
+    expect(c.removed, [('t1', 's2')]);
+    // 팀 밖 세션 메뉴에는 없다.
+    await rightClick(tester, row('s3'));
+    expect(find.text(ko.teamLeave), findsNothing);
+  });
+}

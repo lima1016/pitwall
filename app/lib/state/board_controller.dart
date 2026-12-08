@@ -21,6 +21,7 @@ import '../api/project_types.dart' show CleanableReport, GitSummary, WorktreeRem
 import '../api/pty.dart';
 import '../api/restore_types.dart';
 import '../api/runtime.dart';
+import '../api/team_types.dart' show Team;
 import '../api/types.dart';
 import '../api/ws_decode.dart';
 import '../diag/diag_recorder.dart';
@@ -1270,6 +1271,32 @@ class BoardController extends ChangeNotifier {
     return _groupCall((api) => api.setSessionGroup(s.key, groupId), reload: false);
   }
 
+  // ---- 팀 (DESIGN.md 4.8). 사용자가 누른 버튼에서만 부른다. 실패하면 던진다(화면이 한 줄로 보인다). ----
+
+  /// 팀 만들기. 응답을 바로 넣는다(같은 `team.upserted`가 뒤따라와도 그대로).
+  Future<Team> createTeam(String projectId, String name) async {
+    final t = await _requireApi().createTeam(projectId, name);
+    teams.apply(TeamUpserted(t));
+    return t;
+  }
+
+  Future<Team> renameTeam(String teamId, String name) async {
+    final t = await _requireApi().renameTeam(teamId, name);
+    teams.apply(TeamUpserted(t));
+    return t;
+  }
+
+  /// 팀 지우기. 세션은 그대로.
+  Future<void> deleteTeam(String teamId) async {
+    await _requireApi().deleteTeam(teamId);
+    teams.apply(TeamRemoved(teamId));
+  }
+
+  /// 기존 owned 세션을 팀에 넣는다. 바뀐 세션은 `session.upserted`로 온다.
+  Future<void> addTeamMember(String teamId, Session s) => _requireApi().addMember(teamId, s.key);
+
+  Future<void> removeTeamMember(String teamId, Session s) => _requireApi().removeMember(teamId, s.key);
+
   /// 끝난 세션을 보드에서 지운다. 카드는 서버의 `session.removed`로 사라진다.
   Future<void> dismissSession(Session s) async {
     final key = s.key;
@@ -1640,12 +1667,18 @@ class BoardController extends ChangeNotifier {
     intoPane: intoPane,
   );
 
-  Future<void> _quickStart(ProjectSummary p, CreateSessionRequest Function() request, {int? intoPane}) async {
+  Future<void> _quickStart(
+    ProjectSummary p,
+    CreateSessionRequest Function() request, {
+    int? intoPane,
+    void Function(Session)? onCreated,
+  }) async {
     _quickStarting.update(p.id, (n) => n + 1, ifAbsent: () => 1);
     sidebarError = null;
     _notify();
     try {
-      await createSession(request(), intoPane: intoPane);
+      final s = await createSession(request(), intoPane: intoPane);
+      onCreated?.call(s);
     } on Object catch (e) {
       sidebarError = L.quickStartFailed(p.name, _failure(e));
     } finally {
@@ -1655,8 +1688,13 @@ class BoardController extends ChangeNotifier {
   }
 
   /// 새 세션 창의 [시작]: 창은 바로 닫히고 여기서 응답을 기다린다. 실패는 [sidebarError].
-  Future<void> startInBackground(ProjectSummary p, CreateSessionRequest req, {int? intoPane}) =>
-      _quickStart(p, () => req, intoPane: intoPane);
+  /// [onCreated]: 만든 세션을 받는다(팀 [+ 팀원]이 팀에 들어갔는지 본다).
+  Future<void> startInBackground(
+    ProjectSummary p,
+    CreateSessionRequest req, {
+    int? intoPane,
+    void Function(Session)? onCreated,
+  }) => _quickStart(p, () => req, intoPane: intoPane, onCreated: onCreated);
 
   /// 새 세션 창의 기존 worktree 목록 (메인 폴더와 bare 제외). 실패하면 던진다.
   Future<List<WorktreeEntry>> worktrees(ProjectSummary p) async =>

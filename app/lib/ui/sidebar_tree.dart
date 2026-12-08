@@ -209,8 +209,12 @@ class SidebarSessionRow extends StatelessWidget {
     this.inset = 0,
     this.mainFolder = false,
     this.worktree = false,
+    this.activity,
   });
   final Session session;
+
+  /// 이름 뒤 흐린 짧은 글자 (팀원 줄의 `current_activity`). 없으면 그리지 않는다.
+  final String? activity;
 
   /// 메인 폴더(프로젝트 경로)에서 도는 세션: 툴팁에 "메인" (2026-12-07). 이름은 서버가 붙인 서킷 이름.
   final bool mainFolder;
@@ -279,6 +283,7 @@ class SidebarSessionRow extends StatelessWidget {
           ),
           const SizedBox(width: S.s2 - 1),
           Expanded(
+            flex: 3,
             child: Text(
               label,
               maxLines: 1,
@@ -288,6 +293,19 @@ class SidebarSessionRow extends StatelessWidget {
                   : F.text(size: 12.5, weight: nameWeight, color: nameColor),
             ),
           ),
+          if (activity case final a? when a.isNotEmpty && status == null) ...[
+            const SizedBox(width: S.s1 + 2),
+            Flexible(
+              flex: 2,
+              child: Text(
+                a,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.right,
+                style: F.text(size: 11, color: p.faint),
+              ),
+            ),
+          ],
           if (status != null) ...[const SizedBox(width: S.s1 + 2), status],
           // 대기 pill이 있으면 자리가 모자라 아이콘은 뺀다(툴팁에는 남는다).
           if (worktree && status == null) ...[
@@ -360,9 +378,17 @@ class SidebarGroupHeader extends StatelessWidget {
     this.editing = false,
     this.onSubmitName,
     this.onCancelEdit,
+    this.icon,
+    this.trailing,
   });
   final String label;
   final int live;
+
+  /// 폴더 아이콘 대신 (팀 줄의 ◆).
+  final Widget? icon;
+
+  /// 살아 있는 수 대신 오른쪽 끝에 (팀 줄의 안 읽은 수 배지).
+  final Widget? trailing;
   final Color guideColor;
   final bool expanded;
   final VoidCallback? onToggle;
@@ -401,10 +427,11 @@ class SidebarGroupHeader extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 4),
-        Icon(expanded ? Icons.folder_open_outlined : Icons.folder_outlined, size: 14, color: p.muted),
+        icon ?? Icon(expanded ? Icons.folder_open_outlined : Icons.folder_outlined, size: 14, color: p.muted),
         const SizedBox(width: S.s2 - 2),
         Expanded(child: name),
-        if (!editing && live > 0) ...[
+        if (!editing && trailing != null) ...[const SizedBox(width: S.s1), trailing!, const SizedBox(width: 2)],
+        if (!editing && trailing == null && live > 0) ...[
           const SizedBox(width: S.s1),
           Text(
             '$live',

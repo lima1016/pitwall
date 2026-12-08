@@ -10,6 +10,7 @@ import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
 import '../state/launch_form.dart';
+import '../state/notices.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
 import 'dialog_kit.dart';
@@ -24,6 +25,7 @@ Future<void> showNewSessionDialog(
   String? initialBranch,
   String? initialPrompt,
   LaunchLocation initialLocation = LaunchLocation.mainFolder,
+  String? team,
 }) => showDialog<void>(
   context: context,
   builder: (_) => NewSessionDialog(
@@ -33,6 +35,7 @@ Future<void> showNewSessionDialog(
     initialBranch: initialBranch,
     initialPrompt: initialPrompt,
     initialLocation: initialLocation,
+    team: team,
   ),
 );
 
@@ -45,8 +48,12 @@ class NewSessionDialog extends StatefulWidget {
     this.initialBranch,
     this.initialPrompt,
     this.initialLocation = LaunchLocation.mainFolder,
+    this.team,
   });
   final BoardController controller;
+
+  /// 팀 [+ 팀원]: 띄운 세션을 이 팀에 넣는다(DESIGN.md 4.8). 제목에 `· ◆ 팀 이름`, 프로젝트는 팀 것으로 고정.
+  final String? team;
   final String? projectId;
   final int? intoPane;
 
@@ -216,7 +223,23 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
       setState(() => _error = problem);
       return;
     }
-    unawaited(widget.controller.startInBackground(project, toRequest(form), intoPane: widget.intoPane));
+    final team = widget.team;
+    final notices = NoticeScope.read(context);
+    unawaited(
+      widget.controller.startInBackground(
+        project,
+        toRequest(form, team: team),
+        intoPane: widget.intoPane,
+        // 201인데 팀에 못 넣었다(띄운 뒤 넣기 실패): 세션은 그대로, 알림 한 줄.
+        onCreated: team == null
+            ? null
+            : (s) {
+                if (s.team != team) {
+                  notices?.show(AppNotice(id: 'team-error', title: L.teamJoinFailed, tone: NoticeTone.bad));
+                }
+              },
+      ),
+    );
     Navigator.of(context).pop();
   }
 
@@ -231,9 +254,11 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
         : Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              FieldLabel(L.newProject),
-              _ProjectPicker(projects: _projects, selected: project, onSelect: _chooseProject),
-              gap,
+              if (widget.team == null) ...[
+                FieldLabel(L.newProject),
+                _ProjectPicker(projects: _projects, selected: project, onSelect: _chooseProject),
+                gap,
+              ],
               FieldLabel(L.newLocation),
               _LocationSegments(value: _location, onChanged: _chooseLocation),
               gap,
@@ -265,8 +290,9 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
             ],
           );
 
+    final teamName = widget.team == null ? null : widget.controller.teams.team(widget.team!)?.name;
     return PwDialog(
-      title: L.newTitle,
+      title: teamName == null ? L.newTitle : '${L.newTitle} · ◆ $teamName',
       width: 560,
       onClose: () => Navigator.of(context).pop(),
       closeTooltip: L.newCancel,

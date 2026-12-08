@@ -140,6 +140,25 @@ abstract class Strings {
   String get groupUngroup;
   String groupFailed(String m);
 
+  /// 팀 (DESIGN.md 4.8): 프로젝트 메뉴 "새 팀", 팀 줄 아래 [+ 팀원], 팀 줄 메뉴 "팀 지우기",
+  /// 팀원 메뉴 "팀에서 빼기", 이름 창, 서버 오류 한 줄(코드별), 팀으로 띄웠는데 못 넣었을 때 알림.
+  String get teamNew;
+  String get teamName;
+  String get teamCreate;
+  String get teamAddMember;
+  String get teamDelete;
+  String teamDeleteConfirm(String name);
+  String get teamLeave;
+  String get teamNameInvalid;
+  String get teamNameDuplicate;
+  String get teamTooMany;
+  String get teamInOther;
+  String get teamNotOwned;
+  String get teamEnded;
+  String get teamNotIn;
+  String get teamJoinFailed;
+  String teamFailed(String m);
+
   /// 크게 보기 오른쪽 worktree 패널.
   String get rpNewWorktree;
   String get rpStartHere;

@@ -173,6 +173,38 @@ class KoStrings extends Strings {
   @override
   String groupFailed(String m) => '그룹을 바꾸지 못했습니다: $m';
   @override
+  final teamNew = '새 팀';
+  @override
+  final teamName = '팀 이름';
+  @override
+  final teamCreate = '만들기';
+  @override
+  final teamAddMember = '팀원';
+  @override
+  final teamDelete = '팀 지우기';
+  @override
+  String teamDeleteConfirm(String name) => '"$name" 팀을 지웁니다. 세션은 그대로입니다.';
+  @override
+  final teamLeave = '팀에서 빼기';
+  @override
+  final teamNameInvalid = '1~40자';
+  @override
+  final teamNameDuplicate = '같은 이름의 팀이 있습니다';
+  @override
+  final teamTooMany = '프로젝트당 20개까지';
+  @override
+  final teamInOther = '이미 다른 팀에 있습니다';
+  @override
+  final teamNotOwned = 'pitwall이 띄운 세션만 넣을 수 있습니다';
+  @override
+  final teamEnded = '끝난 세션입니다';
+  @override
+  final teamNotIn = '팀에 없는 세션입니다';
+  @override
+  final teamJoinFailed = '세션은 떴지만 팀에 넣지 못했습니다';
+  @override
+  String teamFailed(String m) => '팀을 바꾸지 못했습니다: $m';
+  @override
   final rpNewWorktree = '새 세션';
   @override
   final rpStartHere = '여기서 세션 시작';
