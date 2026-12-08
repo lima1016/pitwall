@@ -314,6 +314,9 @@ pub struct WorktreeTarget {
     /// git이 무시하는 파일도 지워도 된다고 사용자가 확인했다 (DESIGN.md 6장 `worktrees/remove`).
     #[serde(default)]
     ignored_ok: bool,
+    /// 안의 링크·정션(링크 자체만)을 지워도 된다고 사용자가 확인했다.
+    #[serde(default)]
+    links_ok: bool,
 }
 
 fn worktree_error(e: git::WorktreeOpError) -> Response {
@@ -325,6 +328,11 @@ fn worktree_error(e: git::WorktreeOpError) -> Response {
         E::Ignored(files) => (
             StatusCode::CONFLICT,
             Json(json!({ "error": E::Ignored(files.clone()).to_string(), "ignored": files })),
+        )
+            .into_response(),
+        E::Links(links) => (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": E::Links(links.clone()).to_string(), "links": links })),
         )
             .into_response(),
         e @ (E::NotWorktree | E::MainFolder | E::NoBranch | E::NoSuchBranch) => {
@@ -348,7 +356,13 @@ pub async fn remove_worktree(
         .any(|w| paths::is_within(w, &body.path));
     let board = st.board.clone();
     let result = blocking(move || {
-        let r = git::remove_worktree(&project.path, &body.path, live, body.ignored_ok);
+        let r = git::remove_worktree(
+            &project.path,
+            &body.path,
+            live,
+            body.ignored_ok,
+            body.links_ok,
+        );
         // 실패했어도 일부 지웠을 수 있다. 보드의 worktree 목록(cwd 매칭)도 그 프로젝트만 다시 읽는다.
         board.refresh_project(&project.id);
         r

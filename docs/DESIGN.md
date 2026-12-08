@@ -183,7 +183,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | GET | `/api/projects/:id/files?root=` | `{ root, files, truncated }`. `git ls-files -z --cached --others --exclude-standard`(git 아니면 폴더를 훑음), 최대 20,000 |
 | GET | `/api/projects/:id/files/content?root=&path=` | `{ path, content }` 또는 `{ path, skipped: "binary"\|"too_large" }`. 위반 400, 없음 404 |
 | POST | `/api/projects/:id/worktrees/restore` | `{ branch }` → 201 `{ path, branch }`: 보관된 브랜치를 `<project>-<branch 마지막 조각>`에 `git worktree add -- <dir> <branch>`로 되살린다(`-b` 없음). 브랜치 없음·`-`로 시작 400, 이미 worktree가 있음·폴더 있음 409, 404, git 422 |
-| POST | `/api/projects/:id/worktrees/remove` | `{ path, ignored_ok? }` → `{ branch, branch_deleted }`. 끝나지 않은 세션·커밋 안 된 변경 409. 잠긴 worktree(`git worktree lock`)는 409 `{ error: "locked" }`(풀거나 강제로 지우지 않는다). git이 무시하는 파일(빌드 결과·캐시 제외)이 있고 `ignored_ok`가 아니면 409 `{ error, ignored: [경로, 최대 5개] }`: 앱이 한 번 더 묻고 `ignored_ok: true`로 다시 보낸다. 메인·bare·detached 400, 404, git 422 |
+| POST | `/api/projects/:id/worktrees/remove` | `{ path, ignored_ok?, links_ok? }` → `{ branch, branch_deleted }`. 끝나지 않은 세션·커밋 안 된 변경 409. 안에 링크·정션이 있고 `links_ok`가 아니면 409 `{ error, links: [worktree 기준 경로, 최대 5개] }`: 앱이 한 번 더 묻고 `links_ok: true`로 다시 보내면 링크 자체만 지우고(따라가지 않는다) 다시 훑어 없을 때만 지운다. 다 훑지 못하면 409. 잠긴 worktree(`git worktree lock`)는 409 `{ error: "locked" }`(풀거나 강제로 지우지 않는다). git이 무시하는 파일(빌드 결과·캐시 제외)이 있고 `ignored_ok`가 아니면 409 `{ error, ignored: [경로, 최대 5개] }`: 앱이 한 번 더 묻고 `ignored_ok: true`로 다시 보낸다. 메인·bare·detached 400, 404, git 422 |
 | GET | `/api/projects/:id/worktrees/cleanable` | `{ paths, blocked: [{ path, reason }], archived: [{ branch, date }] }`. `archived` = 보관됨: 어느 worktree에도 없고 기준에 합쳐지지 않은 로컬 브랜치(기준 브랜치 제외), 최근 커밋 순 20개(`date` = 커밋 시각 RFC 3339). 저장하지 않고 읽을 때마다 git에서 본다. `blocked` = 메인 폴더·bare 말고 정리 못 하는 worktree와 첫 이유(`session`\|`locked`\|`base`\|`detached`\|`not_merged`\|`missing`\|`no_commits`\|`changes`\|`link`\|`ignored`, 이 순서로 보고 비싼 검사는 앞을 통과한 것만). 404, git 아님 422. 살아 있는 세션이 같으면 10초 캐시(git 요약과 함께 비움) |
 
 - 경로 검사(`check_rel_path`, 메모리·파일 공용): 상대 경로 `/`. 메모리는 `CLAUDE.md`, `CLAUDE.local.md`, `.claude/` 아래(`.claude/worktrees/` 제외)만. 거부: 절대·드라이브 접두사, `.`/`..`, `\`, `:`, NUL, `.`·공백으로 끝남, 장치 이름. 링크를 풀어 다시 검사. 텍스트만(UTF-8, NUL 없음, 1 MiB 이하).
@@ -336,7 +336,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 - **M5.1+** 서버 자동 실행·종료(7.2), 알림, 펫.
 - **M6** 에이전트 작업 흐름: 화면 읽기 판정·다른 에이전트·모바일·원격 서버는 하지 않는다.
 - **M6.0** UI 개편: 설정 창, 인박스, 글꼴 Pretendard(KS X 1001 한글로 줄인 `Pitwall Sans`)·JetBrains Mono.
-- **M6.1** 작업 = worktree: 기본 위치 새 worktree, 정리(`git::remove_worktree`, force 없음, HEAD·기본 기준·`origin/develop`에 합쳐진 브랜치만 지움, 안에 링크·정션이 있거나 다 훑지 못하면 막고 정리 가능 목록에서 뺌, 목록은 항목 2만 개까지만 훑음, 만든 뒤 커밋 없는 브랜치(reflog 한 줄)는 목록에서 뺌).
+- **M6.1** 작업 = worktree: 기본 위치 새 worktree, 정리(`git::remove_worktree`, force 없음, HEAD·기본 기준·`origin/develop`에 합쳐진 브랜치만 지움, 안에 링크·정션이 있으면 확인을 받아 링크만 먼저 지우고, 다 훑지 못하면 막음. 둘 다 정리 가능 목록에서 뺌, 목록은 항목 2만 개까지만 훑음, 만든 뒤 커밋 없는 브랜치(reflog 한 줄)는 목록에서 뺌).
 - **M6.2** diff 리뷰 루프: 하지 않는다.
 - **M6.3** 세션 복원: [이어서 하기] = 같은 위치에서 `claude --resume <id>`, 크게 보기 [기록] 탭 맨 위 [끊김] 줄(같은 id 기록과 한 줄). 대상: `stopped`·`ended`가 아닌 기록과 이번 실행의 `failed` owned 중 `prompted`, 안전한 id(1~128자 `[A-Za-z0-9_-]`), 살아 있지 않음, 등록된 프로젝트. `.jsonl`은 있는지만 본다(못 읽으면 빼지 않음).
 - **M6.3-2** 세션 기록(예외 3): [기록] 탭. 최근 300개 `.jsonl`의 `cwd`·브랜치·제목·첫 프롬프트(앞 1 MiB·뒤 64 KiB), 등록된 프로젝트 안만. [이어서]는 그 `cwd`에서. 친 글이 없으면 슬래시 명령.
@@ -460,7 +460,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-01 | 코드 서명 없이 릴리스(12-05 유지, 막히면 `install.cmd`) | SignPath 거절, 유료는 매년 비용 |
 | 2026-12-01 | [파일] 탭 읽기 전용, `git ls-files`, [@ 넣기]는 Enter 없이 | 확인 없이 세션에 보내지 않음 |
 | 2026-12-01 | worktree 정리는 `remove_worktree` 하나, 합쳐진 브랜치만 지움 | 커밋 보호 |
-| 2026-12-05 | worktree 안(무시된 폴더 포함)에 심볼릭 링크·정션이 있으면 정리를 막는다 | `worktree remove`가 링크 너머를 지울 수 있다(#198) |
+| 2026-12-08 | worktree 안(무시된 폴더 포함)의 심볼릭 링크·정션은 확인을 받고 링크 자체만 먼저 지운 뒤 정리한다 | `worktree remove`가 링크 너머를 지울 수 있다(#198), 막기만 하면 `node_modules` 정션이 있는 worktree를 못 지웠다 |
 | 2026-12-05 | 정리 가능 목록: 링크 찾기는 항목 2만 개까지(넘으면 뺌), 합쳐짐은 기준마다 `for-each-ref --merged` 한 번 | 큰 `node_modules`를 끝까지 훑고 worktree마다 merge-base 3번 |
 | 2026-12-07 | 정리 가능 목록에서 만든 뒤 커밋한 적 없는 브랜치는 뺀다(직접 정리는 됨), 이미 없는 worktree 정리는 실패로 안 셈 | 다른 세션이 막 만든 worktree가 [모두 정리]에 들어감 |
 | 2026-12-02 | 사용량 API·`usage.rs` 삭제 | 내부 형식 읽기 축소(사용자 결정) |
