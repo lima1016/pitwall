@@ -640,7 +640,12 @@ class _RightPanelState extends State<RightPanel> {
                     key: const ValueKey('right-panel-new-worktree'),
                     icon: Icons.add,
                     tooltip: L.rpNewWorktree,
-                    onPressed: () => showNewSessionDialog(context, c, projectId: widget.allProjects ? null : widget.projectId),
+                    onPressed: () => showNewSessionDialog(
+                      context,
+                      c,
+                      projectId: widget.allProjects ? null : widget.projectId,
+                      initialLocation: LaunchLocation.newWorktree,
+                    ),
                   ),
                 if (_loading && _onWorktrees)
                   SizedBox(width: 23, child: Center(child: RunSpinner(color: p.muted)))

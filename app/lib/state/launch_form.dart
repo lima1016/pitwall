@@ -8,7 +8,7 @@ import '../i18n/strings.dart';
 class LaunchForm {
   const LaunchForm({
     required this.projectId,
-    this.location = LaunchLocation.newWorktree,
+    this.location = LaunchLocation.mainFolder,
     this.branch = '',
     this.base = '',
     this.worktree = '',
