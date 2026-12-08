@@ -834,6 +834,51 @@ void main() {
         await tester.pumpAndSettle();
       });
 
+      testWidgets('[정리]: 링크·정션이 있으면(409 links) 묻고, 누르면 links_ok로, 그다음 무시된 파일도 물어 둘 다 보낸다', (tester) async {
+        final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+        var calls = 0;
+        c.onRemove = (path) => switch (calls++) {
+          0 => Future.error(const ApiException(409, 'links', {'error': 'links', 'links': ['node_modules']})),
+          1 => Future.error(const ApiException(409, 'ignored', {'error': 'ignored', 'ignored': ['.env']})),
+          _ => Future.value(const WorktreeRemoved(branch: 'feat/api', branchDeleted: true)),
+        };
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await hover(tester, card('C:/git/app-api'));
+        await tester.tap(cleanupOf('C:/git/app-api'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pumpAndSettle();
+        expect(find.text(ko.rpCleanupLinks(['node_modules'])), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pumpAndSettle();
+        expect(find.text(ko.rpCleanupIgnored(['.env'])), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pumpAndSettle();
+        expect(c.worktreeOps, [
+          ('remove', 'C:/git/app-api'),
+          ('remove-links-ok', 'C:/git/app-api'),
+          ('remove-ignored-ok-links-ok', 'C:/git/app-api'),
+        ]);
+        expect(find.text(ko.rpCleaned('feat/api')), findsOneWidget);
+      });
+
+      testWidgets('[정리]: 링크 확인에서 취소하면 다시 보내지 않고 줄은 남는다', (tester) async {
+        final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
+        c.onRemove = (path) => Future.error(const ApiException(409, 'links', {'error': 'links', 'links': ['node_modules']}));
+        await open(tester, 'obsa1111');
+        await settle(tester);
+        await hover(tester, card('C:/git/app-api'));
+        await tester.tap(cleanupOf('C:/git/app-api'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(ko.permCancel));
+        await tester.pumpAndSettle();
+        expect(c.worktreeOps, [('remove', 'C:/git/app-api')]);
+        expect(card('C:/git/app-api'), findsOneWidget);
+      });
+
       testWidgets('[정리]: 무시된 파일 확인 창에서 취소하면 줄은 남는다', (tester) async {
         final c = await pumpWithGit(tester, sessions: [session('obsa1111')]);
         c.onRemove = (path) => Future.error(const ApiException(409, 'ignored', {'error': 'ignored', 'ignored': ['.env']}));
