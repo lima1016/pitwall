@@ -107,6 +107,22 @@ class SplitLayout extends ChangeNotifier {
     return (n as SplitLeaf).id;
   }
 
+  /// 탭 줄이 창 맨 위에 닿는 칸들. 좌우로 나눈 곳은 양쪽, 위아래로 나눈 곳은 위쪽만.
+  Set<int> get topPanes {
+    final out = <int>{};
+    void walk(SplitNode n) {
+      if (n is SplitBranch) {
+        walk(n.first);
+        if (n.axis == Axis.horizontal) walk(n.second);
+      } else {
+        out.add((n as SplitLeaf).id);
+      }
+    }
+
+    walk(_root);
+    return out;
+  }
+
   bool get isSplit => _panes.length > 1;
 
   List<String> tabsOf(int pane) => List.unmodifiable(_panes[pane]?.tabs ?? const <String>[]);

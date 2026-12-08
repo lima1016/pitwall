@@ -364,8 +364,9 @@ class _FocusScreenState extends State<FocusScreen> {
     final key = layout.activeTabOf(id);
     final project = _projectOf(layout.projectId);
     final active = id == layout.activeId;
-    // 창 줄(끌기·창 버튼)은 한 칸이면 그 칸, 나눈 화면이면 오른쪽 위 칸.
+    // 창 버튼은 한 칸이면 그 칸, 나눈 화면이면 오른쪽 위 칸. 끌기(창 이동·두 번 눌러 최대화)는 맨 위에 닿는 칸 모두.
     final owns = !layout.isSplit || id == layout.topRightPane;
+    final top = !layout.isSplit || layout.topPanes.contains(id);
     return SplitPaneView(
       key: _paneKeys.putIfAbsent(id, GlobalKey.new),
       controller: c,
@@ -377,7 +378,7 @@ class _FocusScreenState extends State<FocusScreen> {
       session: key == null ? null : c.tabSession(key),
       active: active,
       split: layout.isSplit,
-      windowRow: owns ? _windowRow : null,
+      windowRow: top ? _windowRow : null,
       tabsTrailing: owns ? _tabsTrailing : null,
       bodyInset: _bodyInset,
       isNoOpDrop: (s, edge) => layout.isNoOpDrop(s.key, id, edge),
