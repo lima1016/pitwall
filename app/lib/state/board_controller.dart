@@ -802,6 +802,7 @@ class BoardController extends ChangeNotifier {
           default:
         }
         if (synced) {
+          _holdLiveNotifies();
           _applyLive(e);
         } else {
           early.add(e);
@@ -1032,6 +1033,8 @@ class BoardController extends ChangeNotifier {
         // notifyListeners 구독자)은 상태가 바뀔 때만 필요하다(세션이 많으면 이벤트마다 O(N)으로 돌았다).
         if (_batching) {
           _batchActivity = true; // 스냅샷 끝에서 한 번만
+        } else if (_holdLive) {
+          _heldActivity = true;
         } else {
           _activity.ping();
         }
@@ -1039,6 +1042,37 @@ class BoardController extends ChangeNotifier {
         _notify();
       }
     }
+  }
+
+  /// `/ws`로 몰려온 이벤트(서버가 250ms마다 묶어 보낸다)의 화면 알림을 한 프레임([liveNotifyWindow]) 모았다가
+  /// 한 번 울린다. 이벤트마다 울리면 세션 K개 변경에 가운데 영역·사이드바·펫·데스크톱 알림이 K번 돈다
+  /// (렉 개선 2026-12-08). 소켓은 한 묶음도 여러 차례에 나눠 넘기므로 한 차례만 모아서는 모자랐다.
+  /// 보드 내용은 바로 바뀌고 화면 알림만 최대 한 프레임 늦는다.
+  static const liveNotifyWindow = Duration(milliseconds: 16);
+  bool _holdLive = false;
+  bool _heldAny = false;
+  bool _heldShell = false;
+  bool _heldContent = false;
+  bool _heldActivity = false;
+  Timer? _releaseTimer;
+
+  void _holdLiveNotifies() {
+    if (_holdLive) return;
+    _holdLive = true;
+    _releaseTimer = Timer(liveNotifyWindow, _releaseLiveNotifies);
+  }
+
+  void _releaseLiveNotifies() {
+    _releaseTimer = null;
+    _holdLive = false;
+    final any = _heldAny;
+    final shell = _heldShell;
+    final content = _heldContent;
+    final activity = _heldActivity;
+    _heldAny = _heldShell = _heldContent = _heldActivity = false;
+    if (_disposed) return;
+    if (activity) _activity.ping();
+    if (any) _notify(shell: shell, content: content);
   }
 
   bool _sendWs(Map<String, Object?> msg) {
@@ -1323,6 +1357,12 @@ class BoardController extends ChangeNotifier {
     if (_disposed) return;
     if (_batching) {
       _batchDirty = true;
+      return;
+    }
+    if (_holdLive) {
+      _heldAny = true;
+      _heldShell |= shell;
+      _heldContent |= content;
       return;
     }
     if (shell) _shell.ping();
@@ -1619,6 +1659,7 @@ class BoardController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _releaseTimer?.cancel();
     _resumableReload?.cancel();
     if (_saveTimer?.isActive ?? false) _saveLayouts();
     _saveTimer?.cancel();

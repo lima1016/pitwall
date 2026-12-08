@@ -225,6 +225,27 @@ void main() {
     expect(c.status, ConnectionStatus.open);
   });
 
+  test('한 번에 몰려온 상태 변경은 화면 알림을 이벤트마다 울리지 않고 모아서 울린다 (렉 개선 2026-12-08)', () async {
+    writeRuntime(server.port);
+    final c = make()..start();
+    await until(() => c.status == ConnectionStatus.open && c.board.sessions.isNotEmpty);
+    var content = 0;
+    var all = 0;
+    c.content.addListener(() => content++);
+    c.addListener(() => all++);
+    const n = 40;
+    for (var i = 0; i < n; i++) {
+      server.push({
+        'type': 'session.upserted',
+        'session': {'id': 'b$i', 'project_id': 'p1', 'status': i.isEven ? 'working' : 'idle'},
+      });
+    }
+    await until(() => c.board.sessions.length == n + 1, what: 'all applied');
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(content, inInclusiveRange(1, n ~/ 4), reason: '이벤트 $n개에 가운데 다시 빌드 $content번');
+    expect(all, inInclusiveRange(1, n ~/ 4));
+  });
+
   group('board.snapshot_begin/end 사이의 세션이 서버의 전부다 (유령 카드 지우기)', () {
     const begin = {'type': 'board.snapshot_begin'};
     const end = {'type': 'board.snapshot_end'};
