@@ -1543,10 +1543,10 @@ class BoardController extends ChangeNotifier {
     return s;
   }
 
-  /// 한 번 누르기 시작(사이드바 [▶], 탭 [+], 프로젝트 빈 화면·분할 칸 [바로 시작])의 요청 (DESIGN.md 2026-12-05):
-  /// 새 worktree, 브랜치·첫 지시 없음: 서버가 서킷 이름 브랜치를 고른다 (orca, 2026-12-05). 메인 폴더는 새 세션 창에서 고른다.
+  /// 한 번 누르기 시작(사이드바 [▶], 탭 [+], 프로젝트 빈 화면·분할 칸 [바로 시작])의 요청 (DESIGN.md 2026-12-08):
+  /// 메인 폴더, 첫 지시 없음: 세션 이름은 서버가 서킷 이름으로 짓는다. 새 worktree는 새 세션 창에서 고른다.
   CreateSessionRequest quickRequest(String projectId) =>
-      CreateSessionRequest(projectId: projectId, location: LaunchLocation.newWorktree);
+      CreateSessionRequest(projectId: projectId, location: LaunchLocation.mainFolder);
 
   /// [▶] 바로 시작. 프로젝트마다 보내는 중에는 다시 보내지 않는다. 실패는 [sidebarError].
   Future<void> quickStart(ProjectSummary p) => _quickStart(p, () => quickRequest(p.id));

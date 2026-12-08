@@ -1025,6 +1025,7 @@ void main() {
       await tester.tap(plus);
       await settle(tester);
       expect(find.text(ko.newTitle), findsOneWidget);
+      expect(find.byKey(const ValueKey('new-branch')), findsOneWidget, reason: '[+]는 새 worktree로 연다');
     });
 
     testWidgets('[파일] 탭에서는 [+]가 없다', (tester) async {

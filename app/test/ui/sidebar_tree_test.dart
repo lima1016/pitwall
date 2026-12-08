@@ -239,7 +239,7 @@ void main() {
       expect(c.focused?.key, 'cccc3333');
     });
 
-    testWidgets('살아 있는 세션이 없으면 빈 화면, [바로 시작]은 새 worktree 요청 1건 후 터미널이 열린다', (tester) async {
+    testWidgets('살아 있는 세션이 없으면 빈 화면, [바로 시작]은 메인 폴더 요청 1건 후 터미널이 열린다', (tester) async {
       final c = await pumpApp(tester, sessions: [session('dddd1111', project: 'p3', status: Status.ended)]);
       await tapProject(tester, 'p3');
       expect(c.focused, isNull);
@@ -249,7 +249,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('home-quick-start')));
       await tester.pumpAndSettle();
       expect(c.creates, [
-        const CreateSessionRequest(projectId: 'p3', location: LaunchLocation.newWorktree),
+        const CreateSessionRequest(projectId: 'p3', location: LaunchLocation.mainFolder),
       ]);
       expect(c.focused?.key, 'new11111');
       expect(find.byKey(const ValueKey('project-home')), findsNothing);

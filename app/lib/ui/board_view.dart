@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../api/launch_types.dart';
 import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
@@ -106,6 +107,7 @@ class MainArea extends StatelessWidget {
           controller,
           initialBranch: jiraBranchFor(d.row.key, d.row.summary),
           initialPrompt: jiraFirstPrompt(d),
+          initialLocation: LaunchLocation.newWorktree,
         ),
       );
     } else if (controller.view == AppView.dashboard) {

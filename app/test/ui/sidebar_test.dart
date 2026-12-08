@@ -675,14 +675,27 @@ void main() {
       String id = 'p2',
       Palette palette = Palette.dark,
       DateTime? lastFetch,
+      bool newTree = true,
     }) async {
       final c = await pumpSidebar(tester, palette: palette, make: () => FakeController()..lastFetch = lastFetch);
       await openMenu(tester, id);
       await tester.tap(find.text(ko.projectsNewSessionMenu));
       await tester.pumpAndSettle();
       expect(find.text(ko.newTitle), findsOneWidget);
+      if (newTree) {
+        await tester.tap(find.text(ko.newLocNew));
+        await tester.pumpAndSettle();
+      }
       return c;
     }
+
+    testWidgets('기본 위치는 메인 폴더: 그대로 [시작]하면 메인 폴더 요청', (tester) async {
+      final c = await openNew(tester, newTree: false);
+      expect(find.byKey(const ValueKey('new-branch')), findsNothing, reason: '브랜치 칸은 새 worktree에만');
+      await tester.tap(find.text(ko.newSubmit));
+      await tester.pumpAndSettle();
+      expect(c.created, [const CreateSessionRequest(projectId: 'p2', location: LaunchLocation.mainFolder)]);
+    });
 
     EditableText field(WidgetTester tester, String key) => tester.widget<EditableText>(
       find.descendant(of: find.byKey(ValueKey(key)), matching: find.byType(EditableText)),
