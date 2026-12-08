@@ -1261,7 +1261,7 @@ class _SplitDividerState extends State<SplitDivider> {
 typedef NewTabMenu = ({VoidCallback worktree, VoidCallback past});
 
 /// [+]는 메인 폴더에서 바로 시작한다. 그 밖의 시작 방법은 바로 옆 [v]에 둔다.
-/// [▾]: 새 worktree로·이전 대화 열기. 칸 탭 줄과 빈 프로젝트 머리 줄이 쓴다.
+/// [v]: 새 worktree로·이전 대화 열기. 칸 탭 줄과 빈 프로젝트 머리 줄이 쓴다.
 class NewTabMenuButton extends StatelessWidget {
   const NewTabMenuButton({super.key, required this.buttonKey, required this.menu, required this.enabled});
   final Key buttonKey;
