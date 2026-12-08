@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use chrono::Utc;
 use serde::Deserialize;
@@ -28,6 +29,17 @@ pub enum Location {
     NewWorktree,
     ExistingWorktree,
     MainFolder,
+}
+
+impl Location {
+    /// 로그에 쓰는 이름(요청 JSON과 같다).
+    fn label(self) -> &'static str {
+        match self {
+            Location::NewWorktree => "new_worktree",
+            Location::ExistingWorktree => "existing_worktree",
+            Location::MainFolder => "main_folder",
+        }
+    }
 }
 
 /// `POST /api/sessions` 본문.
@@ -137,13 +149,42 @@ impl Launcher {
     }
 
     /// 세션을 만든다. 실패하면 세션을 남기지 않는다. 블로킹(git, 프로세스 실행).
+    /// [`timing_log`]가 켜져 있으면 단계별 시간을 로그에 남긴다(숫자와 위치 종류만, 경로·브랜치·첫 지시 없음).
     pub fn launch(&self, req: &LaunchRequest) -> Result<Session, LaunchError> {
+        let (session, t) = self.launch_timed(req)?;
+        if !timing_log() {
+            return Ok(session);
+        }
+        tracing::info!(
+            session = %session.id,
+            location = t.location,
+            path_ms = t.path_ms,
+            git_ms = t.git_ms,
+            git_calls = t.git_calls,
+            worktree_add_ms = t.worktree_add_ms,
+            spawn_ms = t.spawn_ms,
+            total_ms = t.total_ms,
+            "session launch timing"
+        );
+        Ok(session)
+    }
+
+    /// [`Self::launch`]와 같고 단계별 시간을 돌려준다.
+    pub(crate) fn launch_timed(
+        &self,
+        req: &LaunchRequest,
+    ) -> Result<(Session, LaunchTiming), LaunchError> {
+        let started = Instant::now();
+        let calls = git::calls_on_this_thread();
+        let mut t = LaunchTiming::default();
         let project = self
             .board
             .project(&req.project_id)
             .ok_or(LaunchError::ProjectNotFound)?;
         // worktree를 만들기 전에 실패할 수 있는 것을 먼저 검사한다.
         let program = self.find_program()?;
+        t.path_ms = ms(started);
+        let git_started = Instant::now();
         let prompt = req
             .prompt
             .as_deref()
@@ -167,17 +208,24 @@ impl Launcher {
         let _one = (location != Location::ExistingWorktree)
             .then(|| self.new_worktree.lock().unwrap_or_else(|e| e.into_inner()));
         let taken = session_names(&self.board, &project.id);
-        let (workspace, branch) = resolve_workspace(&project, location, req, &taken)?;
+        let (workspace, branch) = resolve_workspace(&project, location, req, &taken, &mut t)?;
         // 메인 폴더 세션은 브랜치가 모두 같으니 서킷 이름을 세션 이름으로 붙인다 (DESIGN.md 4.6).
         let name = (location == Location::MainFolder).then(|| auto_branch(&project.path, &taken));
-        self.spawn_owned(
+        t.git_ms = ms(git_started);
+        let spawn_started = Instant::now();
+        let session = self.spawn_owned(
             Some(&project.id),
             program,
             workspace,
             branch,
             name,
             claude_args(prompt, req.resume),
-        )
+        )?;
+        t.spawn_ms = ms(spawn_started);
+        t.location = location.label();
+        t.git_calls = git::calls_on_this_thread().wrapping_sub(calls);
+        t.total_ms = ms(started);
+        Ok((session, t))
     }
 
     /// 이미 정해진 작업 폴더에서 주어진 인자로 claude를 owned로 띄운다 (M6.3 세션 복원).
@@ -399,11 +447,46 @@ fn auto_branch(project: &Path, sessions: &HashSet<String>) -> String {
 
 /// 작업 위치와 브랜치를 정한다. 새 worktree면 여기서 만든다. `taken`은 [`session_names`].
 /// `location`은 [`Launcher::launch`]가 고른 실제 위치(`req.location`과 다를 수 있다).
+/// 세션 시작 시간 로그를 남기는지. 앱 개발자 칸에서 켠다(기본 꺼짐, 서버를 다시 켜면 꺼진다).
+static TIMING_LOG: AtomicBool = AtomicBool::new(false);
+
+/// 세션 시작 시간 로그를 켜고 끈다.
+pub fn set_timing_log(on: bool) {
+    TIMING_LOG.store(on, Ordering::Relaxed);
+}
+
+/// 세션 시작 시간 로그가 켜져 있는지.
+pub fn timing_log() -> bool {
+    TIMING_LOG.load(Ordering::Relaxed)
+}
+
+/// 세션 시작 단계별 시간(ms). 로그에는 이 숫자와 위치 종류만 남긴다.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct LaunchTiming {
+    pub location: &'static str,
+    /// claude 찾기(PATH, npm 심 풀기).
+    pub path_ms: u64,
+    /// 작업 위치·브랜치·이름 정하기(git). 새 worktree면 `worktree add`도 들어 있다.
+    pub git_ms: u64,
+    /// 이 시작에서 띄운 git 수(등록 때 worktree 목록 다시 읽기 포함).
+    pub git_calls: u32,
+    /// 새 worktree의 `git worktree add`(체크아웃).
+    pub worktree_add_ms: Option<u64>,
+    /// 보드 등록과 PTY로 claude 띄우기.
+    pub spawn_ms: u64,
+    pub total_ms: u64,
+}
+
+fn ms(since: Instant) -> u64 {
+    since.elapsed().as_millis().try_into().unwrap_or(u64::MAX)
+}
+
 fn resolve_workspace(
     project: &Project,
     location: Location,
     req: &LaunchRequest,
     taken: &HashSet<String>,
+    t: &mut LaunchTiming,
 ) -> Result<(PathBuf, Option<String>), LaunchError> {
     match location {
         Location::NewWorktree => {
@@ -420,7 +503,9 @@ fn resolve_workspace(
                 None => auto_branch(&project.path, taken),
             };
             let dir = git::default_worktree_dir(&project.path, &branch);
+            let add = Instant::now();
             git::add_worktree_from(&project.path, &dir, &branch, base.as_deref())?;
+            t.worktree_add_ms = Some(ms(add));
             Ok((paths::normalize(&dir), Some(branch)))
         }
         Location::ExistingWorktree => {
@@ -502,6 +587,25 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(15), "{:?}", s.status);
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    #[test]
+    fn launch_timing_counts_git_calls_and_worktree_add_only_for_new_worktree() {
+        let f = fixture(shell());
+        let mut r = req(&f, Location::NewWorktree);
+        r.branch = Some("feat/timing".into());
+        let (_, t) = f.launcher.launch_timed(&r).unwrap();
+        assert_eq!(t.location, "new_worktree");
+        assert!(t.git_calls >= 2, "{}", t.git_calls);
+        assert!(t.worktree_add_ms.is_some());
+
+        let (_, t) = f
+            .launcher
+            .launch_timed(&req(&f, Location::MainFolder))
+            .unwrap();
+        assert_eq!(t.location, "main_folder");
+        assert!(t.git_calls >= 1, "{}", t.git_calls);
+        assert_eq!(t.worktree_add_ms, None);
     }
 
     #[test]

@@ -659,6 +659,11 @@ impl Board {
     fn rebind(inner: &mut Inner, tag: Uuid, new_id: &str, when: Rebind) -> Option<SessionId> {
         let old = Self::rebind_source(inner, tag, when)?;
         let mut session = inner.sessions.remove(&old)?;
+        if old == tag.to_string() && crate::launch::timing_log() {
+            // 띄운 세션의 첫 hook(보통 SessionStart): 등록부터 Claude Code가 hook을 부를 때까지 (세션 시작 시간, 숫자만).
+            let ms = (Utc::now() - session.started_at).num_milliseconds().max(0);
+            tracing::info!(%tag, ms, "owned session first hook");
+        }
         session.id = new_id.to_owned();
         inner.dirty.remove(&old);
         inner.sessions.insert(new_id.to_owned(), session);

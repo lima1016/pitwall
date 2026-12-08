@@ -825,6 +825,8 @@ abstract class Strings {
 
   /// 개발자 칸: 펫·로딩 고리·"N초"가 듣는 박자 끄기 (비교 측정).
   String get diagBeat;
+  String get diagLaunchTiming;
+  String get diagLaunchTimingHint;
   String get diagBeatHint;
   String get diagBeatStop;
   String get diagBeatStart;

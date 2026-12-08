@@ -12,6 +12,7 @@ import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/main.dart' show themeFor;
 import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/beat.dart';
+import 'package:pitwall_app/ui/common.dart' show PwButton;
 import 'package:pitwall_app/ui/diag_controls.dart';
 
 import '../widget_test.dart' show pumpApp;
@@ -122,6 +123,36 @@ void main() {
     await tester.pump();
     expect(Beat.off, isFalse);
   });
+  testWidgets('[세션 시작 시간] 버튼이 서버 상태를 읽고 켜고 끈다. 못 읽으면 눌리지 않는다', (tester) async {
+    const ko = KoStrings();
+    var server = false;
+    final sent = <bool>[];
+    Future<void> pump(LaunchTimingSwitch w) =>
+        tester.pumpWidget(MaterialApp(theme: themeFor(Palette.dark), home: Material(child: w)));
+    await pump(LaunchTimingSwitch(
+      load: () async => server,
+      set: (on) async {
+        sent.add(on);
+        return server = on;
+      },
+    ));
+    await tester.pump();
+    expect(find.text(ko.diagBeatStart), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('diag-launch-timing')));
+    await tester.pump();
+    expect(sent, [true]);
+    expect(find.text(ko.diagBeatStop), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('diag-launch-timing')));
+    await tester.pump();
+    expect(sent, [true, false]);
+    expect(find.text(ko.diagBeatStart), findsOneWidget);
+
+    await pump(LaunchTimingSwitch(key: const ValueKey('fail'), load: () async => throw StateError('x'), set: (on) async => on));
+    await tester.pump();
+    final button = tester.widget<PwButton>(find.byKey(const ValueKey('diag-launch-timing')));
+    expect(button.onPressed, isNull);
+  });
+
   testWidgets('[터미널 출력] 버튼이 다음 기록의 터미널 출력 기록을 켜고 끈다. 기록 중에는 못 바꾼다', (tester) async {
     addTearDown(() {
       diag.stop();

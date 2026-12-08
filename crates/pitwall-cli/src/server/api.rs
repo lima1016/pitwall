@@ -1124,6 +1124,23 @@ pub async fn disk_clean(State(st): State<AppState>, Json(body): Json<DiskClean>)
 }
 
 /// pitwall 자신의 상태. 서버 메모리는 앱이 runner 채널로 잰다(이 API에는 없다).
+/// `GET /api/diag/launch-timing`: 세션 시작 시간 로그가 켜져 있는지.
+pub async fn get_launch_timing() -> Response {
+    Json(json!({ "on": pitwall_core::launch::timing_log() })).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct LaunchTimingBody {
+    on: bool,
+}
+
+/// `PUT /api/diag/launch-timing`: 앱 개발자 칸에서 켜고 끈다. 메모리만.
+pub async fn put_launch_timing(Json(body): Json<LaunchTimingBody>) -> Response {
+    pitwall_core::launch::set_timing_log(body.on);
+    tracing::info!(on = body.on, "launch timing log");
+    Json(json!({ "on": body.on })).into_response()
+}
+
 pub async fn server_status(State(st): State<AppState>) -> Response {
     let sessions = st.board.sessions(None);
     let live = sessions.iter().filter(|s| !s.status.is_terminal()).count();

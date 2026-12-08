@@ -1491,6 +1491,10 @@ class EnStrings extends Strings {
   @override
   final diagBeat = 'Motion';
   @override
+  final diagLaunchTiming = 'Session start timing';
+  @override
+  final diagLaunchTimingHint = 'Step times to the server log, off after a server restart';
+  @override
   final diagBeatHint = 'Freezes pet and loading spinners, for comparison';
   @override
   final diagBeatStop = 'Turn off';

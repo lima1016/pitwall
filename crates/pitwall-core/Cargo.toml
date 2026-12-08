@@ -21,6 +21,8 @@ sha2 = "0.11.1"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["sync", "time"] }
 toml = "1.2.1"
+# 세션 시작 단계별 시간 로그(숫자만). 서버(pitwall-cli)의 구독자가 받는다.
+tracing = "0.1.44"
 ureq = { version = "3.5.1", default-features = false, features = ["native-tls-no-default"] }
 uuid = { version = "1.29.2", features = ["v4", "serde"] }
 vt100 = "0.18.1"
