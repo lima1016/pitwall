@@ -1,5 +1,7 @@
 // 팀 상태 (DESIGN.md 4.8, 6.2): 이벤트로 목록·메시지 갱신, 안 읽은 수, 멤버, 스냅샷.
 
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pitwall_app/api/team_types.dart';
 import 'package:pitwall_app/api/types.dart';
@@ -74,7 +76,7 @@ void main() {
       expect(teams.teams('p1'), isEmpty);
       expect(teams.messages('t1'), isEmpty);
       expect(teams.unread('t1'), 0);
-      expect(teams.lastTarget('t1'), 'all');
+      expect(teams.lastTarget('t1'), isNull);
     });
 
     test('team.paused: 멈춤 표시, 이어가기(upserted paused=false)로 풀린다', () {
@@ -124,6 +126,8 @@ void main() {
   });
 
   group('메시지', () {
+    setUp(() => teams.apply(TeamUpserted(team('t1'))));
+
     test('팀당 300개: 넘으면 오래된 것부터 버린다', () {
       for (var i = 1; i <= 305; i++) {
         teams.apply(TeamMessageEvent(msg(i)));
@@ -163,12 +167,46 @@ void main() {
           return [msg(1)];
         },
       );
+      teams.apply(TeamUpserted(team('t1')));
       await teams.loadMessages('t1');
       expect(teams.messages('t1'), isEmpty);
       fail = false;
       await teams.loadMessages('t1');
       expect(fetches, 2);
       expect(teams.messages('t1'), hasLength(1));
+    });
+
+    test('다시 연결한 뒤 읽으면 서버 값이 이긴다: 끊긴 사이 바뀐 전달 상태가 옛 값으로 남지 않는다', () async {
+      teams.apply(TeamMessageEvent(msg(1)));
+      expect(teams.messages('t1').single.deliveries['s2'], DeliveryState.queued);
+      fetched = [msg(1, d: DeliveryState.delivered)];
+      teams.beginSnapshot();
+      teams.apply(TeamUpserted(team('t1')));
+      teams.endSnapshot();
+      await teams.loadMessages('t1');
+      expect(teams.messages('t1').single.deliveries['s2'], DeliveryState.delivered);
+    });
+
+    test('읽는 동안 이벤트로 받은 메시지는 서버 값보다 새것이라 이긴다', () async {
+      final gate = Completer<List<TeamMessage>>();
+      teams = TeamState(board: board, fetchMessages: (_) => gate.future);
+      teams.apply(TeamUpserted(team('t1')));
+      final done = teams.loadMessages('t1');
+      teams.apply(TeamMessageEvent(msg(1, d: DeliveryState.delivered)));
+      gate.complete([msg(1)]);
+      await done;
+      expect(teams.messages('t1').single.deliveries['s2'], DeliveryState.delivered);
+    });
+
+    test('읽는 사이 팀이 지워지면 버린다', () async {
+      final gate = Completer<List<TeamMessage>>();
+      teams = TeamState(board: board, fetchMessages: (_) => gate.future);
+      teams.apply(TeamUpserted(team('t1')));
+      final done = teams.loadMessages('t1');
+      teams.apply(const TeamRemoved('t1'));
+      gate.complete([msg(1)]);
+      await done;
+      expect(teams.messages('t1'), isEmpty);
     });
 
     test('다시 연결(스냅샷 끝)하면 다음에 열 때 다시 읽는다', () async {
@@ -224,12 +262,12 @@ void main() {
     });
   });
 
-  test('lastTarget: 기본 all, 메모리에만 기억한다', () {
-    expect(teams.lastTarget('t1'), 'all');
+  test('lastTarget: 기본 전체(null), 메모리에만 기억한다', () {
+    expect(teams.lastTarget('t1'), isNull);
     teams.setLastTarget('t1', ['s1', 's2']);
     expect(teams.lastTarget('t1'), ['s1', 's2']);
-    expect(teams.lastTarget('t2'), 'all');
-    teams.setLastTarget('t1', 'all');
-    expect(teams.lastTarget('t1'), 'all');
+    expect(teams.lastTarget('t2'), isNull);
+    teams.setLastTarget('t1', null);
+    expect(teams.lastTarget('t1'), isNull);
   });
 }

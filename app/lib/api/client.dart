@@ -210,7 +210,7 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   }
 
   // ---- 팀 (DESIGN.md 4.8, 6.1 "팀"). 모두 사용자가 누른 버튼에서만 부른다. 오류 코드는 [ApiException.serverMessage]
-  // (`invalid_name`·`duplicate_name`·`too_many`·`in_other_team`·`not_owned`·`ended`·`not_in_team`·`invalid_text`·`team_paused`). ----
+  // (`invalid_name`·`duplicate_name`·`too_many`·`in_other_team`·`not_owned`·`ended`·`not_in_team`·`invalid_text`·`team_paused`, 팀으로 세션 띄우기(`createSession`의 `team`)는 400 `unknown_team`). ----
 
   /// 팀 만들기. 응답은 201 + Team. 못 읽으면 [FormatException].
   Future<Team> createTeam(String projectId, String name) async {
@@ -239,9 +239,9 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   Future<List<TeamMessage>> teamMessages(String teamId) async =>
       parseTeamMessages(await _getJson('/api/teams/${_seg(teamId)}/messages'));
 
-  /// 사용자가 팀에 보낸다. [to]는 `'all'` 또는 세션(id·tag·이름) 목록. 응답은 201 + TeamMessage.
-  Future<TeamMessage> sendTeamMessage(String teamId, Object to, String text) async {
-    final json = await _send('POST', '/api/teams/${_seg(teamId)}/messages', {'to': to, 'text': text});
+  /// 사용자가 팀에 보낸다. [to]는 세션(id·tag·이름) 목록, null이면 전체(`"all"`). 응답은 201 + TeamMessage.
+  Future<TeamMessage> sendTeamMessage(String teamId, List<String>? to, String text) async {
+    final json = await _send('POST', '/api/teams/${_seg(teamId)}/messages', {'to': to ?? 'all', 'text': text});
     return TeamMessage.fromJson(json) ?? (throw const FormatException('team message'));
   }
 

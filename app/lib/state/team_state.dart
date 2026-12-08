@@ -23,7 +23,9 @@ class TeamState extends ChangeNotifier {
   final _teams = <String, Team>{};
   final _messages = <String, List<TeamMessage>>{};
   final _unread = <String, int>{};
-  final _lastTarget = <String, Object>{};
+  final _lastTarget = <String, List<String>>{};
+  // 읽는 중에 이벤트로 받은 메시지 (읽은 값보다 새것이라 이긴다).
+  final _during = <String, Map<int, TeamMessage>>{};
   final _loaded = <String>{};
   final _loading = <String, Future<void>>{};
 
@@ -53,12 +55,15 @@ class TeamState extends ChangeNotifier {
 
   int unread(String teamId) => _unread[teamId] ?? 0;
 
-  /// 보내기 칸의 마지막 받는 사람: `'all'`(기본) 또는 세션 id 목록. 메모리에만 둔다.
-  Object lastTarget(String teamId) => _lastTarget[teamId] ?? 'all';
+  /// 보내기 칸의 마지막 받는 사람: 세션 id 목록, null이면 전체(기본). 메모리에만 둔다.
+  List<String>? lastTarget(String teamId) => _lastTarget[teamId];
 
-  void setLastTarget(String teamId, Object target) {
-    assert(target == 'all' || target is List<String>);
-    _lastTarget[teamId] = target;
+  void setLastTarget(String teamId, List<String>? target) {
+    if (target == null) {
+      _lastTarget.remove(teamId);
+    } else {
+      _lastTarget[teamId] = target;
+    }
   }
 
   /// 지금 화면에 열려 있는 팀 (없으면 null). 열린 팀의 새 메시지는 안 읽은 수에 안 세고, 열 때 읽음 처리한다.
@@ -72,7 +77,7 @@ class TeamState extends ChangeNotifier {
     if (_unread.remove(teamId) != null) notifyListeners();
   }
 
-  /// 팀 메시지를 처음 열 때 한 번 읽어 온 것과 그사이 이벤트로 받은 것을 id 기준으로 합친다.
+  /// 팀 메시지를 처음 열 때(다시 연결한 뒤에도) 읽는다. 서버 값이 이기고, 읽는 동안 이벤트로 받은 것만 그 위에 덮는다.
   /// 실패하면 조용히 두고 다음에 다시 읽는다.
   Future<void> loadMessages(String teamId) {
     final fetch = fetchMessages;
@@ -83,17 +88,22 @@ class TeamState extends ChangeNotifier {
   }
 
   Future<void> _load(String teamId, FetchTeamMessages fetch) async {
+    final during = _during[teamId] = {};
     final List<TeamMessage> got;
     try {
       got = await fetch(teamId);
     } catch (_) {
       return;
+    } finally {
+      _during.remove(teamId);
     }
-    final byId = {for (final m in got) m.id: m};
-    // 이벤트로 먼저 받은 것이 더 새롭다(전달 상태).
-    for (final m in _messages[teamId] ?? const <TeamMessage>[]) {
+    // 읽는 사이 팀이 지워졌다.
+    if (!_teams.containsKey(teamId)) return;
+    final byId = {for (final m in _messages[teamId] ?? const <TeamMessage>[]) m.id: m};
+    for (final m in got) {
       byId[m.id] = m;
     }
+    byId.addAll(during);
     final list = byId.values.toList()..sort((a, b) => a.id.compareTo(b.id));
     _messages[teamId] = list.length > maxTeamMessages ? list.sublist(list.length - maxTeamMessages) : list;
     _loaded.add(teamId);
@@ -151,6 +161,7 @@ class TeamState extends ChangeNotifier {
   }
 
   void _onMessage(TeamMessage m) {
+    _during[m.teamId]?[m.id] = m;
     final list = _messages.putIfAbsent(m.teamId, () => []);
     final at = list.indexWhere((x) => x.id == m.id);
     if (at >= 0) {
@@ -167,6 +178,7 @@ class TeamState extends ChangeNotifier {
     _messages.remove(teamId);
     _unread.remove(teamId);
     _lastTarget.remove(teamId);
+    _during.remove(teamId);
     _loaded.remove(teamId);
     if (_openTeam == teamId) _openTeam = null;
   }

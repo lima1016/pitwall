@@ -217,7 +217,7 @@ void main() {
     test('보내기: to는 "all" 또는 목록 그대로, 응답은 TeamMessage', () async {
       status = HttpStatus.created;
       reply = messageJson(id: 7);
-      expect((await api.sendTeamMessage('t1', 'all', '안녕')).id, 7);
+      expect((await api.sendTeamMessage('t1', null, '안녕')).id, 7);
       await api.sendTeamMessage('t1', ['s1', 's2'], '둘에게');
       expect(seen[0].$3, {'to': 'all', 'text': '안녕'});
       expect(seen[1].$3, {
@@ -231,7 +231,7 @@ void main() {
       status = HttpStatus.conflict;
       reply = {'error': 'team_paused'};
       await expectLater(
-        api.sendTeamMessage('t1', 'all', 'x'),
+        api.sendTeamMessage('t1', null, 'x'),
         throwsA(isA<ApiException>().having((e) => e.serverMessage, 'code', 'team_paused')),
       );
       status = HttpStatus.badRequest;
