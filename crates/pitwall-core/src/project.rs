@@ -95,8 +95,18 @@ pub enum GroupError {
     TooMany,
 }
 
+/// 랜덤 16진 8자 id. `taken`이 참이면 다시 뽑는다.
+pub(crate) fn short_id(taken: impl Fn(&str) -> bool) -> String {
+    loop {
+        let id = uuid::Uuid::new_v4().simple().to_string()[..8].to_owned();
+        if !taken(&id) {
+            return id;
+        }
+    }
+}
+
 /// 앞뒤 공백을 자르고 검사한 그룹 이름.
-fn group_name(name: &str) -> Result<&str, GroupError> {
+pub(crate) fn group_name(name: &str) -> Result<&str, GroupError> {
     let name = name.trim();
     if name.is_empty() {
         return Err(GroupError::Empty);
@@ -305,12 +315,7 @@ impl Config {
         if entry.groups.len() >= MAX_GROUPS {
             return Err(GroupError::TooMany);
         }
-        let id = loop {
-            let id = uuid::Uuid::new_v4().simple().to_string()[..8].to_owned();
-            if !entry.groups.iter().any(|g| g.id == id) {
-                break id;
-            }
-        };
+        let id = short_id(|id| entry.groups.iter().any(|g| g.id == id));
         let group = SessionGroup {
             id,
             name: name.to_owned(),

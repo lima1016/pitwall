@@ -22,6 +22,7 @@ pub mod project;
 pub mod pty;
 pub mod restore;
 pub mod session;
+pub mod team;
 pub mod term_modes;
 pub mod term_screen;
 
