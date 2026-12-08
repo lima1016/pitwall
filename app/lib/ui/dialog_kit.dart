@@ -155,8 +155,11 @@ class FieldLabel extends StatelessWidget {
 
 /// 창 안 오류 한 줄 (아이콘 + 빨간 글자).
 class InlineError extends StatelessWidget {
-  const InlineError(this.message, {super.key});
+  const InlineError(this.message, {super.key, this.maxLines});
   final String message;
+
+  /// 있으면 그 줄 수에서 말줄임.
+  final int? maxLines;
 
   @override
   Widget build(BuildContext context) {
@@ -168,7 +171,14 @@ class InlineError extends StatelessWidget {
         children: [
           Padding(padding: const EdgeInsets.only(top: 1), child: Icon(Icons.error_outline, size: 14, color: p.bad)),
           const SizedBox(width: S.s1 + 2),
-          Expanded(child: Text(message, style: F.text(size: 12, color: p.bad, height: 1.4))),
+          Expanded(
+            child: Text(
+              message,
+              maxLines: maxLines,
+              overflow: maxLines == null ? null : TextOverflow.ellipsis,
+              style: F.text(size: 12, color: p.bad, height: 1.4),
+            ),
+          ),
         ],
       ),
     );

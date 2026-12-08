@@ -1,6 +1,8 @@
 // 오른쪽 패널 [팀] 탭 (DESIGN.md 4.8): 팀원 세션일 때만 보이는 팀 대화, 받는 사람, 멈춤·이어가기, 전달 요약,
 // 접힌 띠의 안 읽은 수, `team.paused` 알림.
 
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -22,9 +24,13 @@ class ChatController extends FakeController {
   Object? sendError;
   int _next = 100;
 
+  /// 있으면 보내기 응답을 이것이 끝날 때까지 미룬다.
+  Future<void>? gate;
+
   @override
   Future<TeamMessage> sendTeamMessage(String teamId, List<String>? to, String text) async {
     if (sendError case final e?) throw e;
+    if (gate case final g?) await g;
     sends.add((teamId, to, text));
     final m = TeamMessage(
       id: _next++,
@@ -62,7 +68,7 @@ Session member(String id, {String? team = 't1'}) => Session(
 
 const projects = [ProjectSummary(id: 'p1', name: 'app', path: r'C:\git\app', sessionCount: 0, waitingCount: 0)];
 
-final sessions = [member('s1'), member('s2'), member('s3'), member('x1', team: null)];
+final sessions = [member('s1'), member('s2'), member('s3'), member('x1', team: null), member('y1', team: 't2')];
 
 TeamMessage msg(
   int id, {
@@ -95,6 +101,7 @@ Future<ChatController> pumpChat(
   addTearDown(c.dispose);
   c.board.replace(projects, sessions);
   c.teams.apply(TeamUpserted(Team(id: 't1', projectId: 'p1', name: '결제 개편', paused: paused)));
+  c.teams.apply(const TeamUpserted(Team(id: 't2', projectId: 'p1', name: '온보딩')));
   c.debugSet(status: ConnectionStatus.open);
   if (teamTab) c.setRightPanelTab(RightPanelTab.team);
   final themes = ThemeController(SettingsStore(null));
@@ -154,7 +161,7 @@ void main() {
     expect(find.descendant(of: chat, matching: find.text('${ko.teamMe} → ${ko.teamAll}')), findsOneWidget);
   });
 
-  testWidgets('shift_enter_inserts_newline_and_does_not_send', (tester) async {
+  testWidgets('shift_enter_does_not_send', (tester) async {
     final c = await pumpChat(tester);
     await tester.enterText(input, '첫 줄');
     await pressEnter(tester, shift: true);
@@ -304,5 +311,26 @@ void main() {
     expect(find.text(ko.teamSendInvalid), findsOneWidget);
     // 실패하면 글은 남는다.
     expect(tester.widget<TextField>(input).controller!.text, '보내기');
+  });
+
+  testWidgets('draft_does_not_carry_to_another_team', (tester) async {
+    final c = await pumpChat(tester);
+    await tester.enterText(input, '결제 팀에게만');
+    await focusSession(tester, c, 'y1');
+    expect(chat, findsOneWidget);
+    expect(tester.widget<TextField>(input).controller!.text, '');
+  });
+
+  testWidgets('text_edited_while_sending_is_kept', (tester) async {
+    final c = await pumpChat(tester);
+    final gate = Completer<void>();
+    c.gate = gate.future;
+    await tester.enterText(input, '첫 메시지');
+    await pressEnter(tester);
+    await tester.enterText(input, '다음 글');
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(c.sends.single.$3, '첫 메시지');
+    expect(tester.widget<TextField>(input).controller!.text, '다음 글');
   });
 }

@@ -160,9 +160,12 @@ class _TeamChatTabState extends State<TeamChatTab> {
       _sending = true;
       _error = null;
     });
+    final team = widget.teamId;
+    final sent = _text.text;
     try {
-      await c.sendTeamMessage(widget.teamId, _target(_members), _text.text.trim());
-      if (mounted) _text.clear();
+      await c.sendTeamMessage(team, _target(_members), sent.trim());
+      // 기다리는 사이 고쳐 쓴 글은 지우지 않는다.
+      if (mounted && widget.teamId == team && _text.text == sent) _text.clear();
     } on Object catch (e) {
       if (mounted) _error = teamSendErrorText(c, e);
     } finally {
@@ -250,7 +253,7 @@ class _TeamChatTabState extends State<TeamChatTab> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (_error case final e?) ...[InlineError(e), const SizedBox(height: 6)],
+              if (_error case final e?) ...[InlineError(e, maxLines: 1), const SizedBox(height: 6)],
               Align(
                 alignment: Alignment.centerLeft,
                 child: _TargetPicker(

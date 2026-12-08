@@ -699,8 +699,8 @@ class _RightPanelState extends State<RightPanel> {
                 _filesOpened || (!_onWorktrees && !onTeam) ? _files(context, pr) : const SizedBox.shrink(),
                 _onWorktrees ? _body(context, pr) : const SizedBox.shrink(),
                 _historyOpened || _onHistory ? _history() : const SizedBox.shrink(),
-                // 보일 때만 둔다: 닫으면 열린 팀이 풀려 안 읽은 수를 다시 센다.
-                onTeam ? TeamChatTab(controller: c, teamId: teamId!) : const SizedBox.shrink(),
+                // 보일 때만 둔다: 닫으면 열린 팀이 풀려 안 읽은 수를 다시 센다. 팀마다 키를 달아 입력 글이 다른 팀으로 넘어가지 않는다.
+                onTeam ? TeamChatTab(key: ValueKey(teamId), controller: c, teamId: teamId!) : const SizedBox.shrink(),
               ]),
             ),
           ),
