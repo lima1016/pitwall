@@ -4,6 +4,7 @@
 // 애니메이션 줄이기면 정지.
 
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter_svg/flutter_svg.dart';
@@ -63,11 +64,11 @@ void main() {
     });
 
     test('working/waiting/done은 크기에 비례해 뜬다', () {
-      expect(petPose(PetMood.working, 0.5, size: 100).lift, near(6));
-      expect(petPose(PetMood.working, 0.5, size: 200).lift, near(12));
-      expect(petPose(PetMood.waiting, 0.5, size: 100).lift, near(14));
-      expect(petPose(PetMood.waiting, 0.5, size: 100).scale, near(1.08));
-      expect(petPose(PetMood.done, 0.5, size: 100).lift, near(22));
+      expect(petPose(PetMood.working, 0.5, size: 100).lift, near(4));
+      expect(petPose(PetMood.working, 0.5, size: 200).lift, near(8));
+      expect(petPose(PetMood.waiting, 0.5, size: 100).lift, near(8));
+      expect(petPose(PetMood.waiting, 0.5, size: 100).scale, near(1.04));
+      expect(petPose(PetMood.done, 0.5, size: 100).lift, near(10));
       expect(petPose(PetMood.done, 1, size: 100).lift, near(0)); // 한 번 뛰고 제자리
       for (final m in PetMood.values) {
         expect(petPose(m, 0.5, size: 100).opacity, greaterThanOrEqualTo(0.9));
@@ -75,9 +76,36 @@ void main() {
     });
 
     test('가장 높이 뛴 때 윗변이 올라가는 높이: 뜬 높이 + 커진 만큼 (말풍선 자리)', () {
-      expect(petPeakRise(PetMood.waiting, 100), near(14 + 8));
-      expect(petPeakRise(PetMood.waiting, 200), near(44));
+      expect(petPeakRise(PetMood.waiting, 100), near(8 + 4));
+      expect(petPeakRise(PetMood.waiting, 200), near(24));
       expect(petPeakRise(PetMood.idle, 100), near(3));
+    });
+
+    // 초당 장 수는 그대로 두고(노트북 부담 그대로) 한 장 사이에 튀는 폭을 줄인다. 무거운 PC(초당 6장)는
+    // 폭을 반으로 줄여 한 장 사이 이동이 빠른 PC(초당 12장)와 같다.
+    test('한 장 사이에 움직이는 폭은 크기의 2.5% 이하 (무거운 PC 포함)', () {
+      const size = 152.0;
+      for (final heavy in [false, true]) {
+        for (final m in PetMood.values) {
+          final dt = petFrameInterval(m, animatedSvg: false, heavy: heavy).inMicroseconds /
+              petPeriod(m).inMicroseconds;
+          var worst = 0.0;
+          for (var t = 0.0; t + dt <= 1.0; t += 0.005) {
+            final a = petPose(m, t, size: size, heavy: heavy);
+            final b = petPose(m, t + dt, size: size, heavy: heavy);
+            worst = math.max(worst, (b.lift - a.lift).abs() + (b.scale - a.scale).abs() * size);
+          }
+          expect(worst, lessThanOrEqualTo(0.025 * size), reason: '$m heavy=$heavy');
+        }
+      }
+    });
+
+    test('무거운 PC는 폭이 절반', () {
+      for (final m in PetMood.values) {
+        final full = petPose(m, 0.5, size: 100);
+        final half = petPose(m, 0.5, size: 100, heavy: true);
+        expect(half.lift, near(full.lift / 2), reason: '$m');
+      }
     });
 
     test('SVG가 스스로 움직이면 상태 움직임은 절반으로 얹는다', () {
@@ -326,9 +354,9 @@ void main() {
     testWidgets('위치는 실제 경과 시간으로 계산한다 (Timer가 늦게 깨어나도 움직임이 밀리지 않는다)', (tester) async {
       await pumpFigure(tester, mood: PetMood.working);
       await tester.pump();
-      // 1.2초 주기의 working을 정확히 한 주기 지나서 그리면 처음 자세와 같다(늦게 그려도 진행은 시각대로).
+      // working을 정확히 한 주기 지나서 그리면 처음 자세와 같다(늦게 그려도 진행은 시각대로).
       final start = moodMatrix(tester).clone();
-      await tester.pump(const Duration(milliseconds: 1200));
+      await tester.pump(petPeriod(PetMood.working));
       await tester.pump();
       final m = moodMatrix(tester);
       for (var i = 0; i < 16; i++) {
