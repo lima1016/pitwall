@@ -642,7 +642,11 @@ class _PaneTabsState extends State<_PaneTabs> {
                                 onPressed: widget.starting ? null : start,
                               ),
                             if (widget.newMenu case final m?)
-                              _NewTabMenuButton(paneId: widget.paneId, menu: m, enabled: !widget.starting),
+                              NewTabMenuButton(
+                                buttonKey: ValueKey('pane-new-menu-${widget.paneId}'),
+                                menu: m,
+                                enabled: !widget.starting,
+                              ),
                           ],
                         ),
                       ),
@@ -1257,9 +1261,10 @@ class _SplitDividerState extends State<SplitDivider> {
 typedef NewTabMenu = ({VoidCallback worktree, VoidCallback past});
 
 /// [+]는 메인 폴더에서 바로 시작한다. 그 밖의 시작 방법은 바로 옆 [v]에 둔다.
-class _NewTabMenuButton extends StatelessWidget {
-  const _NewTabMenuButton({required this.paneId, required this.menu, required this.enabled});
-  final int paneId;
+/// [▾]: 새 worktree로·이전 대화 열기. 칸 탭 줄과 빈 프로젝트 머리 줄이 쓴다.
+class NewTabMenuButton extends StatelessWidget {
+  const NewTabMenuButton({super.key, required this.buttonKey, required this.menu, required this.enabled});
+  final Key buttonKey;
   final NewTabMenu menu;
   final bool enabled;
 
@@ -1281,7 +1286,7 @@ class _NewTabMenuButton extends StatelessWidget {
       ),
     ],
     builder: (context, controller, _) => PwIconButton(
-      key: ValueKey('pane-new-menu-$paneId'),
+      key: buttonKey,
       icon: Icons.keyboard_arrow_down_rounded,
       tooltip: L.tabNewMenu,
       onPressed: enabled ? () => controller.isOpen ? controller.close() : controller.open() : null,

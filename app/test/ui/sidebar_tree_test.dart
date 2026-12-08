@@ -280,6 +280,27 @@ void main() {
       expect(find.byKey(const ValueKey('project-home')), findsNothing);
     });
 
+    testWidgets('빈 화면 머리 줄 [▾]에서 새 worktree 창', (tester) async {
+      final c = await pumpApp(tester);
+      await tapProject(tester, 'p2');
+      await tester.tap(find.byKey(const ValueKey('home-tab-new-menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(ko.tabNewWorktree));
+      await tester.pumpAndSettle();
+      expect(find.text(ko.newTitle), findsOneWidget);
+      expect(find.byKey(const ValueKey('new-project-p2')), findsOneWidget);
+      expect(c.creates, isEmpty);
+    });
+
+    testWidgets('빈 화면 머리 줄 [+]는 탭 줄 [+]처럼 그 프로젝트 바로 시작', (tester) async {
+      final c = await pumpApp(tester);
+      await tapProject(tester, 'p2');
+      expect(find.byKey(const ValueKey('project-home')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('home-tab-new')));
+      await tester.pumpAndSettle();
+      expect(c.quick, ['p2']);
+    });
+
     testWidgets('빈 화면 [바로 시작] 실패는 그 아래 오류, [새 worktree로…]는 그 프로젝트의 새 세션 창', (tester) async {
       final c = await pumpApp(tester);
       c.createError = const NotConnectedException();

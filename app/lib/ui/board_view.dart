@@ -119,7 +119,7 @@ class MainArea extends StatelessWidget {
       body = FocusScreen(controller: controller, session: focused);
     } else if (homeProjectOf(controller) case final pr?) {
       // 살아 있는 세션이 없는 프로젝트: 터미널 자리에 빈 화면.
-      leading = ProjectHomeHeader(project: pr);
+      leading = ProjectHomeHeader(project: pr, controller: controller);
       body = ProjectHome(key: ValueKey('home-${pr.id}'), controller: controller, project: pr);
     } else {
       // 머리 줄(제목·요약·필터·보기 전환)이 창 맨 위 줄을 겸하고 창 폭 끝까지 간다 (2026-12-05 "맨 위 줄 하나").
