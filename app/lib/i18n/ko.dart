@@ -484,8 +484,6 @@ class KoStrings extends Strings {
   @override
   String projectsRemoveFailed(String m) => '프로젝트를 등록 해제하지 못했습니다: $m';
   @override
-  String projectsQuickStart(String name) => '$name: 메인 폴더에서 Claude 바로 시작';
-  @override
   String projectsMore(String name) => '$name 더보기';
   @override
   final projectsNewSessionMenu = '새 세션';
@@ -553,6 +551,10 @@ class KoStrings extends Strings {
   final newLocMain = '메인 폴더';
   @override
   final mainBadge = '메인';
+  @override
+  final tabNewMenu = '다른 방법으로 시작';
+  @override
+  final tabNewWorktree = '새 worktree…';
   @override
   final worktreeBadge = 'worktree';
   @override

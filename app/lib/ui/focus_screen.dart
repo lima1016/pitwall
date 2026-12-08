@@ -15,6 +15,7 @@ import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../api/launch_types.dart';
 import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
@@ -25,7 +26,7 @@ import 'common.dart';
 import 'context_chip.dart';
 import 'dashboard.dart' show ResumeChip;
 import 'focus_footer.dart';
-import 'new_session_dialog.dart' show pwMenuItemStyle, pwMenuStyle;
+import 'new_session_dialog.dart' show pwMenuItemStyle, pwMenuStyle, showNewSessionDialog;
 import 'right_panel.dart';
 import 'session_card.dart' show promptSnippet;
 import 'session_rename_dialog.dart';
@@ -392,6 +393,18 @@ class _FocusScreenState extends State<FocusScreen> {
       onDropEdge: (s, edge) => c.dropTab(id, s, edge),
       onDropTab: (s, index) => c.moveTab(s, id, index: index),
       onNew: project == null ? null : () => c.quickStartInPane(project, id),
+      newMenu: project == null
+          ? null
+          : (
+              worktree: () => showNewSessionDialog(
+                context,
+                c,
+                projectId: project.id,
+                intoPane: id,
+                initialLocation: LaunchLocation.newWorktree,
+              ),
+              past: () => c.openPastConversation(project, intoPane: id),
+            ),
       starting: project != null && c.isQuickStarting(project.id),
       afterAnswer: active
           ? switch (c.afterAnswer) {
@@ -425,6 +438,7 @@ class _PaneTabs extends StatefulWidget {
     required this.onSplit,
     required this.onDropTab,
     required this.onNew,
+    this.newMenu,
     required this.starting,
     this.afterAnswer,
     this.windowRow,
@@ -457,6 +471,9 @@ class _PaneTabs extends StatefulWidget {
 
   /// [+]. 시작할 프로젝트가 없으면(미분류) null.
   final VoidCallback? onNew;
+
+  /// [+] 옆 [v] 메뉴 ([NewTabMenu]).
+  final NewTabMenu? newMenu;
 
   /// 그 프로젝트를 보내는 중이면 [+]를 잠깐 끈다.
   final bool starting;
@@ -624,6 +641,8 @@ class _PaneTabsState extends State<_PaneTabs> {
                                 tooltip: L.focusNewTab,
                                 onPressed: widget.starting ? null : start,
                               ),
+                            if (widget.newMenu case final m?)
+                              _NewTabMenuButton(paneId: widget.paneId, menu: m, enabled: !widget.starting),
                           ],
                         ),
                       ),
@@ -1043,6 +1062,7 @@ class SplitPaneView extends StatelessWidget {
     required this.onDropEdge,
     required this.onDropTab,
     required this.onNew,
+    this.newMenu,
     this.starting = false,
     this.afterAnswer,
     this.windowRow,
@@ -1086,6 +1106,7 @@ class SplitPaneView extends StatelessWidget {
   /// 탭을 이 칸 탭 줄의 자리에 놓았다.
   final void Function(Session s, int index) onDropTab;
   final VoidCallback? onNew;
+  final NewTabMenu? newMenu;
   final bool starting;
   final Widget? afterAnswer;
 
@@ -1130,6 +1151,7 @@ class SplitPaneView extends StatelessWidget {
                     onSplit: onSplit,
                     onDropTab: onDropTab,
                     onNew: onNew,
+                    newMenu: newMenu,
                     starting: starting,
                     afterAnswer: afterAnswer,
                     windowRow: windowRow,
@@ -1230,3 +1252,39 @@ class _SplitDividerState extends State<SplitDivider> {
 /// 테스트용: 크게 보기 화면이 들고 있는 칸 GlobalKey 수.
 @visibleForTesting
 ({int paneKeys}) debugFocusScreenCaches(State<FocusScreen> s) => (paneKeys: s is _FocusScreenState ? s._paneKeys.length : 0);
+
+/// 탭 줄 [+] 옆 [v] 메뉴의 동작: 새 worktree로 고른 새 세션 창, 이전 대화 열기 (2026-12-08).
+typedef NewTabMenu = ({VoidCallback worktree, VoidCallback past});
+
+/// [+]는 메인 폴더에서 바로 시작한다. 그 밖의 시작 방법은 바로 옆 [v]에 둔다.
+class _NewTabMenuButton extends StatelessWidget {
+  const _NewTabMenuButton({required this.paneId, required this.menu, required this.enabled});
+  final int paneId;
+  final NewTabMenu menu;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) => MenuAnchor(
+    style: pwMenuStyle(context),
+    menuChildren: [
+      MenuItemButton(
+        style: pwMenuItemStyle(context),
+        leadingIcon: const Icon(Icons.call_split, size: 15),
+        onPressed: menu.worktree,
+        child: Text(L.tabNewWorktree),
+      ),
+      MenuItemButton(
+        style: pwMenuItemStyle(context),
+        leadingIcon: const Icon(Icons.history, size: 15),
+        onPressed: menu.past,
+        child: Text(L.projectsPastConversationMenu),
+      ),
+    ],
+    builder: (context, controller, _) => PwIconButton(
+      key: ValueKey('pane-new-menu-$paneId'),
+      icon: Icons.keyboard_arrow_down_rounded,
+      tooltip: L.tabNewMenu,
+      onPressed: enabled ? () => controller.isOpen ? controller.close() : controller.open() : null,
+    ),
+  );
+}

@@ -498,8 +498,6 @@ class EnStrings extends Strings {
   @override
   String projectsRemoveFailed(String m) => 'Could not remove the project: $m';
   @override
-  String projectsQuickStart(String name) => '$name: start Claude now in the main folder';
-  @override
   String projectsMore(String name) => 'More actions for $name';
   @override
   final projectsNewSessionMenu = 'New session';
@@ -567,6 +565,10 @@ class EnStrings extends Strings {
   final newLocMain = 'Main folder';
   @override
   final mainBadge = 'Main';
+  @override
+  final tabNewMenu = 'More ways to start';
+  @override
+  final tabNewWorktree = 'New worktree…';
   @override
   final worktreeBadge = 'Worktree';
   @override
