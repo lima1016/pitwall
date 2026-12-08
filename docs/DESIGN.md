@@ -201,13 +201,13 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 
 | | 경로 | 요청 → 응답 |
 |---|---|---|
-| GET | `/api/projects/:id/teams` | 팀 목록. 404 |
+| GET | `/api/projects/:id/teams` | 200 `[Team]`. 404 |
 | POST | `/api/projects/:id/teams` | `{ name }` → 201 Team. 400 `invalid_name`, 409 `duplicate_name`·`too_many` |
 | PATCH | `/api/teams/:id` | `{ name }` → 200 Team. `invalid_name`·`duplicate_name` |
 | DELETE | `/api/teams/:id` | 204, 세션은 그대로 |
-| PUT | `/api/teams/:id/members/:session` | 기존 owned 세션(id 또는 tag) 넣기. 409 `in_other_team`, 400 `not_owned`(observed)·`ended` |
-| DELETE | `/api/teams/:id/members/:session` | 빼기 |
-| GET | `/api/teams/:id/messages` | 최근 300개 |
+| PUT | `/api/teams/:id/members/:session` | 기존 owned 세션(id 또는 tag) 넣기 → 200 `Session`. 409 `in_other_team`, 400 `not_owned`(observed)·`ended` |
+| DELETE | `/api/teams/:id/members/:session` | 빼기 → 204 |
+| GET | `/api/teams/:id/messages` | 200 `[TeamMessage]`(최근 300개) |
 | POST | `/api/teams/:id/messages` | 앱(사용자): `{ to: "all"\|[id], text }` → 201 `TeamMessage`. 400 `invalid_text`·`not_in_team`(대상이 팀 밖), 409 `team_paused` |
 | POST | `/api/team/send` | 세션 CLI: `{ to, text }` + `X-Pitwall-Session-Tag` → 201 `TeamMessage`. 위와 같고 tag 없음·팀원 아님 403 `not_in_team` |
 | POST | `/api/teams/:id/resume` | 멈춤 풀기(앱만) → 204 |
