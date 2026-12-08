@@ -26,6 +26,7 @@ import 'ui/theme_art.dart';
 import 'ui/board_view.dart';
 import 'ui/terminal_pane.dart' show TerminalFontScope;
 import 'ui/cleanup_offer.dart';
+import 'ui/team_chat_tab.dart' show TeamPausedListener;
 import 'ui/file_drop.dart';
 import 'ui/jira_view.dart' show JiraScreenScope;
 import 'ui/language_switcher.dart';
@@ -374,12 +375,15 @@ class PitwallApp extends StatelessWidget {
           home: Scaffold(
             body: CleanupOfferListener(
               controller: controller,
-              child: update == null
-                  ? body
-                  : RecoveredUpdateNotice(
-                      update: update!,
-                      child: UpdateAvailableNotice(update: update!, board: controller, child: body),
-                    ),
+              child: TeamPausedListener(
+                controller: controller,
+                child: update == null
+                    ? body
+                    : RecoveredUpdateNotice(
+                        update: update!,
+                        child: UpdateAvailableNotice(update: update!, board: controller, child: body),
+                      ),
+              ),
             ),
           ),
         );

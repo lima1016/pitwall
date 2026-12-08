@@ -21,7 +21,7 @@ import '../api/project_types.dart' show CleanableReport, GitSummary, WorktreeRem
 import '../api/pty.dart';
 import '../api/restore_types.dart';
 import '../api/runtime.dart';
-import '../api/team_types.dart' show Team;
+import '../api/team_types.dart' show Team, TeamMessage;
 import '../api/types.dart';
 import '../api/ws_decode.dart';
 import '../diag/diag_recorder.dart';
@@ -61,7 +61,7 @@ class NotConnectedException implements Exception {
 enum AppView { board, dashboard, jira }
 
 /// 크게 보기 오른쪽 패널 탭.
-enum RightPanelTab { files, worktrees, history }
+enum RightPanelTab { files, worktrees, history, team }
 
 typedef RuntimeLoader = RuntimeResult Function();
 
@@ -1296,6 +1296,16 @@ class BoardController extends ChangeNotifier {
   Future<void> addTeamMember(String teamId, Session s) => _requireApi().addMember(teamId, s.key);
 
   Future<void> removeTeamMember(String teamId, Session s) => _requireApi().removeMember(teamId, s.key);
+
+  /// 사용자 팀 메시지 보내기 ([to]가 null이면 전체). 응답을 바로 넣는다(같은 `team.message`가 뒤따라와도 그대로).
+  Future<TeamMessage> sendTeamMessage(String teamId, List<String>? to, String text) async {
+    final m = await _requireApi().sendTeamMessage(teamId, to, text);
+    teams.apply(TeamMessageEvent(m));
+    return m;
+  }
+
+  /// 멈춘 팀 이어가기. 풀림은 서버의 `team.upserted`로 온다.
+  Future<void> resumeTeam(String teamId) => _requireApi().resumeTeam(teamId);
 
   /// 끝난 세션을 보드에서 지운다. 카드는 서버의 `session.removed`로 사라진다.
   Future<void> dismissSession(Session s) async {

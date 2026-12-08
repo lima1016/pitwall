@@ -211,6 +211,42 @@ class EnStrings extends Strings {
   @override
   String teamFailed(String m) => 'Could not change the team: $m';
   @override
+  final rpTabTeam = 'Team';
+  @override
+  final teamMe = 'You';
+  @override
+  final teamAll = 'All';
+  @override
+  String teamAllCount(int n) => 'All ($n)';
+  @override
+  String teamTargetLabel(String target) => 'To: $target';
+  @override
+  final teamSendHint = 'Message the team';
+  @override
+  final teamSend = 'Send';
+  @override
+  String teamDelivered(int n) => 'Delivered $n';
+  @override
+  String teamQueued(int n) => 'Queued $n';
+  @override
+  String teamHeld(int n) => 'Held $n';
+  @override
+  String teamDropped(int n) => 'Not sent $n';
+  @override
+  final teamPaused = 'Paused';
+  @override
+  final teamResume = 'Resume';
+  @override
+  String teamPausedNotice(String name) => '◆ $name paused';
+  @override
+  final teamSendInvalid = 'Cannot send';
+  @override
+  String teamSendFailed(String m) => 'Not sent: $m';
+  @override
+  String teamResumeFailed(String m) => 'Could not resume: $m';
+  @override
+  String teamTooLong(int bytes) => '$bytes / 8192 bytes';
+  @override
   final rpNewWorktree = 'New session';
   @override
   final rpStartHere = 'Start here';

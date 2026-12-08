@@ -1,6 +1,8 @@
 // 팀 상태 (DESIGN.md 4.8). 모두 메모리만이다: 팀 목록은 `/ws` 스냅샷·이벤트, 메시지는 팀 화면을 처음 열 때
 // 한 번 읽고 `team.message`로 이어 붙인다. 멤버는 보드 세션의 `team`에서 바로 나온다(저장하지 않는다).
 
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../api/team_types.dart';
@@ -39,6 +41,11 @@ class TeamState extends ChangeNotifier {
   /// 울리지 않는다(그것은 [notifyListeners], 팀 화면이 듣는다).
   Listenable get sidebarChanges => _sidebar;
 
+  final _paused = StreamController<String>.broadcast();
+
+  /// `team.paused`로 막 멈춘 팀 id (이미 멈춘 팀·스냅샷의 멈춤은 보내지 않는다). 앱 알림 한 번에 쓴다.
+  Stream<String> get pausedNow => _paused.stream;
+
   void _changed({bool sidebar = true}) {
     if (sidebar) _sidebar.ping();
     notifyListeners();
@@ -47,6 +54,7 @@ class TeamState extends ChangeNotifier {
   @override
   void dispose() {
     _sidebar.dispose();
+    _paused.close();
     super.dispose();
   }
 
@@ -82,6 +90,8 @@ class TeamState extends ChangeNotifier {
       _lastTarget[teamId] = target;
     }
   }
+
+  String? get openTeam => _openTeam;
 
   /// 지금 화면에 열려 있는 팀 (없으면 null). 열린 팀의 새 메시지는 안 읽은 수에 안 세고, 열 때 읽음 처리한다.
   void setOpenTeam(String? teamId) {
@@ -171,6 +181,7 @@ class TeamState extends ChangeNotifier {
         if (t == null || t.paused) return;
         _teams[teamId] = t.withPaused(true);
         _changed();
+        _paused.add(teamId);
       case TeamMessageEvent(:final message):
         _onMessage(message);
       default:

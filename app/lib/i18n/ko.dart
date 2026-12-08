@@ -205,6 +205,42 @@ class KoStrings extends Strings {
   @override
   String teamFailed(String m) => '팀을 바꾸지 못했습니다: $m';
   @override
+  final rpTabTeam = '팀';
+  @override
+  final teamMe = '나';
+  @override
+  final teamAll = '전체';
+  @override
+  String teamAllCount(int n) => '전체 ($n명)';
+  @override
+  String teamTargetLabel(String target) => '받는 사람: $target';
+  @override
+  final teamSendHint = '팀에게 보내기';
+  @override
+  final teamSend = '보내기';
+  @override
+  String teamDelivered(int n) => '전달 $n';
+  @override
+  String teamQueued(int n) => '대기 $n';
+  @override
+  String teamHeld(int n) => '보류 $n';
+  @override
+  String teamDropped(int n) => '못 보냄 $n';
+  @override
+  final teamPaused = '멈춤';
+  @override
+  final teamResume = '이어가기';
+  @override
+  String teamPausedNotice(String name) => '◆ $name 팀 멈춤';
+  @override
+  final teamSendInvalid = '보낼 수 없음';
+  @override
+  String teamSendFailed(String m) => '보내지 못함: $m';
+  @override
+  String teamResumeFailed(String m) => '이어가지 못함: $m';
+  @override
+  String teamTooLong(int bytes) => '$bytes / 8192바이트';
+  @override
   final rpNewWorktree = '새 세션';
   @override
   final rpStartHere = '여기서 세션 시작';

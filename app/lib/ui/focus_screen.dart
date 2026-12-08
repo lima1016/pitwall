@@ -31,6 +31,7 @@ import 'right_panel.dart';
 import 'session_card.dart' show promptSnippet;
 import 'session_rename_dialog.dart';
 import 'slop_draggable.dart';
+import 'team_chat_tab.dart' show TeamRailIcon;
 import 'terminal_pane.dart' show tabShortcutDigit;
 import 'title_bar.dart' show WindowDragArea;
 import 'top_bar.dart' show WindowStripScope, WindowStripTrailing;
@@ -198,7 +199,12 @@ class _FocusScreenState extends State<FocusScreen> {
             onCollapse: () => _setPanel(false),
             showCollapse: wide,
           );
-          final rail = RightPanelRail(opened: opened, onExpand: () => _setPanel(!opened));
+          final teamId = current.team;
+          final rail = RightPanelRail(
+            opened: opened,
+            onExpand: () => _setPanel(!opened),
+            team: teamId == null ? null : TeamRailIcon(teams: c.teams, teamId: teamId),
+          );
           // 칸들은 _root의 LayoutBuilder 안에서 나중에 만들어진다: 아래 값은 이번 빌드 끝까지 그대로 둔다.
           _bodyInset = 0;
           if (opened && wide) {

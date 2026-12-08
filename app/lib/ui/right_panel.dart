@@ -3,6 +3,7 @@
 // 탭: [파일](지금 세션 worktree의 폴더 트리, files_tab.dart), [worktree](그 프로젝트의 worktree 줄 목록:
 // 지금 칸 · 메인 폴더 · 작업 중 · 정리 가능.
 // [기록](pitwall 밖에서 시작한 것까지 Claude 대화 기록, history_tab.dart, M6.3-2).
+// [팀](팀 대화, team_chat_tab.dart, DESIGN.md 4.8): 크게 보는 세션이 팀원일 때만. 팀원이 아니면 고른 탭은 두고 [파일]로 보인다.
 // Jira 탭은 두지 않는다 (DESIGN.md M6.5-J2, 2026-12-04).
 // 보드에서는 세션이 없어 [worktree]만 보인다. "전체 세션"이면 모든 프로젝트를 묶어 보인다 (M6.1 "모든 프로젝트 보기").
 // worktree 탭은 이미 있는 git 요약(`GET /api/projects/:id/git`)만 쓴다. 탭은 고른 것만 읽는다.
@@ -36,6 +37,7 @@ import 'new_session_dialog.dart';
 import 'sidebar_tree.dart' show MainFolderBadge;
 import '../pet/pet_file_picker.dart' show Win32Heap;
 import 'stop_confirm.dart';
+import 'team_chat_tab.dart';
 
 /// worktree 폴더를 탐색기로 연다. 경로는 서버 git 목록의 worktree 경로뿐이다.
 /// 테스트는 바꿔 끼운다.
@@ -75,9 +77,12 @@ const rightPanelAutoMin = 980.0;
 /// 오른쪽 줄. 접혀 있으면 누를 때 편다([<]). 좁은 창에서 패널이 칸 위에 겹쳐 펴져 있으면([opened])
 /// 화살표가 [>]로 바뀌고 누르면 접는다. 그때 패널 머리줄의 [>]는 숨겨 접기 버튼이 하나만 보인다.
 class RightPanelRail extends StatelessWidget {
-  const RightPanelRail({super.key, required this.onExpand, this.opened = false});
+  const RightPanelRail({super.key, required this.onExpand, this.opened = false, this.team});
   final VoidCallback onExpand;
   final bool opened;
+
+  /// 크게 보는 세션이 팀원이면 팀 표시(안 읽은 수, [TeamRailIcon]).
+  final Widget? team;
 
   @override
   Widget build(BuildContext context) {
@@ -104,6 +109,7 @@ class RightPanelRail extends StatelessWidget {
                 Icon(opened ? Icons.chevron_right : Icons.chevron_left, size: 16, color: p.muted),
                 const SizedBox(height: S.s2),
                 Icon(Icons.account_tree_outlined, size: 15, color: p.muted),
+                if (team case final t?) ...[const SizedBox(height: S.s2), t],
               ],
             ),
           ),
@@ -188,6 +194,16 @@ class _RightPanelState extends State<RightPanel> {
   bool _filesOpened = false;
 
   bool get _onHistory => c.rightPanelTab == RightPanelTab.history;
+
+  /// 크게 보는 세션의 팀 (팀원이 아니거나 팀을 모르면 null). 세션은 보드의 최신 값으로 본다.
+  String? get _teamId {
+    final s = widget.session;
+    if (s == null) return null;
+    final t = (c.board.byKey(s.key) ?? s).team;
+    return t != null && c.teams.team(t) != null ? t : null;
+  }
+
+  bool get _onTeam => c.rightPanelTab == RightPanelTab.team && _teamId != null;
   bool get _onWorktrees => !_onHistory && (widget.session == null || c.rightPanelTab == RightPanelTab.worktrees);
 
   /// [기록] 탭을 한 번이라도 그렸다.
@@ -242,6 +258,7 @@ class _RightPanelState extends State<RightPanel> {
     c.rightPanelTab,
     c.board.projects,
     c.focused?.key,
+    _teamId,
     for (final s in c.board.sessions)
       if (_shown(s.projectId)) (s.key, s.workspace, s.status, s.canStop, c.isStopping(s)),
   ];
@@ -580,7 +597,9 @@ class _RightPanelState extends State<RightPanel> {
     _drawn = _signature();
     final p = context.pal;
     final pr = _project;
-    final tab = _onHistory ? 2 : (_onWorktrees ? 1 : 0);
+    final teamId = _teamId;
+    final onTeam = _onTeam;
+    final tab = onTeam ? 3 : (_onHistory ? 2 : (_onWorktrees ? 1 : 0));
     return Container(
       key: const ValueKey('right-panel'),
       width: rightPanelWidth,
@@ -613,7 +632,9 @@ class _RightPanelState extends State<RightPanel> {
                           height: 35,
                           child: UnderlineTabs<RightPanelTab>(
                             keyPrefix: 'right-panel-tab',
-                            value: _onHistory
+                            value: onTeam
+                                ? RightPanelTab.team
+                                : _onHistory
                                 ? RightPanelTab.history
                                 : (_onWorktrees ? RightPanelTab.worktrees : RightPanelTab.files),
                             onChanged: c.setRightPanelTab,
@@ -626,6 +647,7 @@ class _RightPanelState extends State<RightPanel> {
                                 count: pr == null || _gits[pr.id] == null ? null : _trees(pr).length,
                               ),
                               SegmentOption(RightPanelTab.history, L.rpTabHistory, id: 'history'),
+                              if (teamId != null) SegmentOption(RightPanelTab.team, L.rpTabTeam, id: 'team'),
                             ],
                           ),
                         ),
@@ -649,7 +671,7 @@ class _RightPanelState extends State<RightPanel> {
                   ),
                 if (_loading && _onWorktrees)
                   SizedBox(width: 23, child: Center(child: RunSpinner(color: p.muted)))
-                else if (_key != null || _onHistory)
+                else if (!onTeam && (_key != null || _onHistory))
                   PwIconButton(
                     key: const ValueKey('right-panel-refresh'),
                     icon: Icons.refresh,
@@ -674,9 +696,11 @@ class _RightPanelState extends State<RightPanel> {
               index: tab,
               sizing: StackFit.expand,
               children: tickOnlyVisible(tab, keyPrefix: 'rp-tab-ticker', [
-                _filesOpened || !_onWorktrees ? _files(context, pr) : const SizedBox.shrink(),
+                _filesOpened || (!_onWorktrees && !onTeam) ? _files(context, pr) : const SizedBox.shrink(),
                 _onWorktrees ? _body(context, pr) : const SizedBox.shrink(),
                 _historyOpened || _onHistory ? _history() : const SizedBox.shrink(),
+                // 보일 때만 둔다: 닫으면 열린 팀이 풀려 안 읽은 수를 다시 센다.
+                onTeam ? TeamChatTab(controller: c, teamId: teamId!) : const SizedBox.shrink(),
               ]),
             ),
           ),
