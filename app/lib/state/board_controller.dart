@@ -379,6 +379,17 @@ class BoardController extends ChangeNotifier {
     _focus(s);
   }
 
+  /// 활성 칸의 [n]번째 탭(1부터, 9는 마지막)을 연다 (Ctrl+숫자). 없는 번호면 아무 일도 없다.
+  void openTabAt(int n) {
+    final layout = split;
+    if (layout == null) return;
+    final tabs = [for (final k in layout.tabsOf(layout.activeId)) ?tabSession(k)];
+    if (tabs.isEmpty) return;
+    final i = n == 9 ? tabs.length - 1 : n - 1;
+    if (i < 0 || i >= tabs.length) return;
+    openSession(tabs[i]);
+  }
+
   /// 세션을 [paneId] 칸에 넣고 활성으로 (그 칸 [+]로 만든 새 세션).
   /// 그 칸이 이미 닫혔거나 지금 배치가 다른 프로젝트면 [openSession]과 같다.
   void openInPane(int paneId, Session s) {

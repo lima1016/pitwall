@@ -1,4 +1,4 @@
-// 크게 보기 분할: 칸마다 탭 줄 (orca 방식). 앱 자체 단축키는 없다(13장 2026-12-01).
+// 크게 보기 분할: 칸마다 탭 줄 (orca 방식). 앱 단축키는 탭 Ctrl+숫자뿐이다(8장 2026-12-09).
 
 import 'dart:convert';
 
@@ -204,6 +204,72 @@ void main() {
       final typed = inputs(sent, 'taga1111').join();
       expect(typed, contains('j'));
       expect(typed, contains('\x1c'));
+    });
+
+    // 2026-12-09 (DESIGN.md 8장): Claude Code 기본 키와 겹치지 않는 탭 키만 둔다.
+    group('Ctrl+숫자 탭 이동', () {
+      Future<void> ctrl(WidgetTester tester, LogicalKeyboardKey key) async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft, platform: 'windows');
+        await tester.sendKeyEvent(key, platform: 'windows');
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft, platform: 'windows');
+        await tester.pump();
+        await tester.pump();
+      }
+
+      testWidgets('터미널에 포커스가 있어도 Ctrl+n은 n번째 탭, Ctrl+9는 마지막 탭. 키는 터미널로 가지 않는다', (tester) async {
+        windows();
+        final c = await pumpApp(tester, sessions: [owned('taga1111'), owned('tagb2222'), owned('tagc3333')]);
+        final sent = connectFakeSocket(c);
+        await open(tester, 'taga1111');
+        expect(tabsIn(tester, 0), ['taga1111', 'tagb2222', 'tagc3333']);
+
+        await ctrl(tester, LogicalKeyboardKey.digit2);
+        expect(c.focused?.key, 'tagb2222');
+        await ctrl(tester, LogicalKeyboardKey.digit9);
+        expect(c.focused?.key, 'tagc3333');
+        await ctrl(tester, LogicalKeyboardKey.digit1);
+        expect(c.focused?.key, 'taga1111');
+        await ctrl(tester, LogicalKeyboardKey.digit5);
+        expect(c.focused?.key, 'taga1111', reason: '없는 번호는 그대로');
+        await tester.pump(const Duration(milliseconds: 400));
+        for (final t in ['taga1111', 'tagb2222', 'tagc3333']) {
+          expect(inputs(sent, t), isEmpty, reason: 'Ctrl+숫자는 터미널로 보내지 않는다');
+        }
+
+        await typeKey(tester, LogicalKeyboardKey.keyK, 'k');
+        await tester.pump();
+        expect(inputs(sent, 'taga1111'), ['k'], reason: '바꾼 탭 터미널이 키를 받는다');
+      });
+
+      testWidgets('나눈 화면에서는 활성 칸의 탭 순서', (tester) async {
+        windows();
+        final c = await pumpApp(tester, sessions: [owned('taga1111'), owned('tagb2222'), owned('tagc3333')]);
+        await open(tester, 'taga1111');
+        await moveToSplit(tester, 'tagc3333', ko.splitRight);
+        await tester.tap(tabOf('taga1111'));
+        await tester.pump();
+        await tester.pump();
+        expect(tabsIn(tester, 0), ['taga1111', 'tagb2222']);
+
+        await ctrl(tester, LogicalKeyboardKey.digit2);
+        expect(c.focused?.key, 'tagb2222');
+        await ctrl(tester, LogicalKeyboardKey.digit9);
+        expect(c.focused?.key, 'tagb2222', reason: '다른 칸 탭으로 넘어가지 않는다');
+        expect(paneWidgets(tester)[0].active, isTrue);
+      });
+
+      testWidgets('Shift·Alt가 같이 눌리면 아무 일도 없다', (tester) async {
+        windows();
+        final c = await pumpApp(tester, sessions: [owned('taga1111'), owned('tagb2222')]);
+        await open(tester, 'taga1111');
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft, platform: 'windows');
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft, platform: 'windows');
+        await tester.sendKeyEvent(LogicalKeyboardKey.digit2, platform: 'windows');
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft, platform: 'windows');
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft, platform: 'windows');
+        await tester.pump();
+        expect(c.focused?.key, 'taga1111');
+      });
     });
   });
 

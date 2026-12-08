@@ -31,6 +31,7 @@ import 'right_panel.dart';
 import 'session_card.dart' show promptSnippet;
 import 'session_rename_dialog.dart';
 import 'slop_draggable.dart';
+import 'terminal_pane.dart' show tabShortcutDigit;
 import 'title_bar.dart' show WindowDragArea;
 import 'top_bar.dart' show WindowStripScope, WindowStripTrailing;
 
@@ -78,6 +79,7 @@ class _FocusScreenState extends State<FocusScreen> {
     _lastActive = _activeNow();
     // 활동 글자만 바뀐 갱신은 칸을 바꾸지 않는다: content만 듣는다 (DESIGN.md M6.7).
     c.content.addListener(_sync);
+    HardwareKeyboard.instance.addHandler(_onTabKey);
   }
 
   @override
@@ -93,6 +95,7 @@ class _FocusScreenState extends State<FocusScreen> {
   @override
   void dispose() {
     c.content.removeListener(_sync);
+    HardwareKeyboard.instance.removeHandler(_onTabKey);
     _bound?.removeListener(_relayout);
     _focusSink.dispose();
     super.dispose();
@@ -104,6 +107,16 @@ class _FocusScreenState extends State<FocusScreen> {
     if (identical(layout, _bound)) return false;
     _bound?.removeListener(_relayout);
     _bound = layout?..addListener(_relayout);
+    return true;
+  }
+
+  /// Ctrl+1~8은 활성 칸 n번째 탭, Ctrl+9는 마지막 탭 (DESIGN.md 8장). 터미널은 이 키를 보내지 않는다.
+  /// 포커스가 터미널에 있어도 받도록 [HardwareKeyboard]에서 받는다. 창·메뉴가 위에 있으면 두지 않는다.
+  bool _onTabKey(KeyEvent e) {
+    if (e is! KeyDownEvent) return false;
+    final n = tabShortcutDigit(e);
+    if (n == 0 || !mounted || c.split == null || !(ModalRoute.of(context)?.isCurrent ?? true)) return false;
+    c.openTabAt(n);
     return true;
   }
 
