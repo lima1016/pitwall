@@ -196,11 +196,13 @@ impl TeamHub {
         loop {
             match rx.recv().await {
                 Ok(BoardEvent::SessionUpserted { session }) => self.on_session(&session),
+                Ok(BoardEvent::SessionRemoved { session_id }) => self.on_removed(&session_id),
                 Ok(_) => {}
                 Err(RecvError::Lagged(_)) => {
                     for s in self.board.sessions(None) {
                         self.on_session(&s);
                     }
+                    self.prune();
                 }
                 Err(RecvError::Closed) => return,
             }
@@ -314,10 +316,16 @@ impl TeamHub {
         self.join(team_id, session, true)
     }
 
-    /// 팀과 함께 띄운 세션을 넣는다. 안내는 실행 인자로 이미 받았으므로 소개 메시지는 없다.
-    pub fn join_spawned(self: &Arc<Self>, team_id: &str, tag: Uuid) -> Result<Session, TeamError> {
+    /// 팀과 함께 띄운 세션을 넣는다. 안내를 실행 인자로 이미 넘겼으면 소개 메시지는 없다. 못 넘겼으면
+    /// (claude가 `.cmd`/`.bat`, `Launched::brief_in_args`가 false) `intro`로 소개 한 통을 넣는다.
+    pub fn join_spawned(
+        self: &Arc<Self>,
+        team_id: &str,
+        tag: Uuid,
+        intro: bool,
+    ) -> Result<Session, TeamError> {
         let session = self.session_of(tag);
-        self.join(team_id, session, false)
+        self.join(team_id, session, intro)
     }
 
     fn join(
@@ -537,6 +545,32 @@ impl TeamHub {
         };
         if wake {
             self.pump(tag);
+        }
+    }
+
+    /// 세션이 보드에서 빠졌다. id만 바뀐 것(같은 tag가 보드에 남음)이면 그대로 둔다.
+    fn on_removed(&self, session_id: &str) {
+        let tag = self
+            .lock()
+            .slots
+            .iter()
+            .find(|(t, s)| s.sid == session_id || t.to_string() == session_id)
+            .map(|(t, _)| *t);
+        if let Some(tag) = tag
+            && self.session_of(tag).is_none()
+        {
+            self.leave(tag);
+        }
+    }
+
+    /// 보드에 없는 팀원을 뺀다(이벤트를 놓쳤을 때).
+    fn prune(&self) {
+        let tags: Vec<Uuid> = self.lock().slots.keys().copied().collect();
+        let sessions = self.board.sessions(None);
+        for tag in tags {
+            if !sessions.iter().any(|s| s.origin.tag() == Some(tag)) {
+                self.leave(tag);
+            }
         }
     }
 
@@ -856,7 +890,7 @@ mod tests {
         /// 소개 메시지 없이 팀에 넣는다(팀과 함께 띄운 세션처럼).
         fn member(&self, sid: &str, name: &str) -> Uuid {
             let tag = self.session(sid, Some(name));
-            self.hub.join_spawned(&self.team, tag).unwrap();
+            self.hub.join_spawned(&self.team, tag, false).unwrap();
             tag
         }
 
@@ -1272,7 +1306,7 @@ mod tests {
         e.hub.on_session(&s);
         e.hub.on_session(&s);
         e.hub.on_user_input("sb", b"\r");
-        e.hub.join_spawned(&e.team, b).unwrap();
+        e.hub.join_spawned(&e.team, b, false).unwrap();
         e.board.set_team(b, Some(&e.team));
         e.hub.rename(&e.team, "리뷰").unwrap();
         e.hub.resume(&e.team).unwrap();
@@ -1325,6 +1359,40 @@ mod tests {
         e.hook(HookKind::Stop, "sb", b, |_| {});
         after_enter().await;
         assert_eq!(e.writes().len(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn spawned_member_gets_intro_only_when_asked() {
+        let e = Env::new();
+        let a = e.session("sa", Some("monza"));
+        e.hub.join_spawned(&e.team, a, false).unwrap();
+        assert!(e.writes().is_empty());
+        // claude가 .cmd/.bat이라 안내를 실행 인자로 못 넘겼다: 소개 한 통을 넣는다.
+        let b = e.session("sb", Some("spa"));
+        e.hub.join_spawned(&e.team, b, true).unwrap();
+        let brief = team_brief(&std::env::current_exe().unwrap(), "리뷰");
+        assert_eq!(
+            e.writes(),
+            vec![("sb".into(), pasted(Some("pitwall"), &brief))]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn follow_drops_removed_member_but_keeps_rebound_one() {
+        let e = Env::new();
+        let a = e.member("sa", "monza");
+        let b = e.member("sb", "spa");
+        tokio::spawn(e.hub.clone().follow());
+        tokio::task::yield_now().await;
+        // id가 바뀌면 옛 id는 removed로 오지만 tag는 그대로라 팀원이다.
+        e.hook(HookKind::SessionStart, "sa-2", a, |_| {});
+        tokio::task::yield_now().await;
+        assert!(e.hub.team_of(a).is_some());
+        // 보드에서 빠진 세션은 팀에서도 빠진다.
+        e.board.discard_owned(b);
+        tokio::task::yield_now().await;
+        assert!(e.hub.team_of(b).is_none());
+        assert_eq!(e.hub.snapshot()[0].members, vec![a]);
     }
 
     #[tokio::test(start_paused = true)]

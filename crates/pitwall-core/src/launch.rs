@@ -708,6 +708,22 @@ fn resolve_workspace(
     }
 }
 
+/// 팀 메시지 넣기 (DESIGN.md 4.8): 사용자 입력과 같은 PTY 입력 큐. 오류는 종류만 돌려준다(허브가 로그에
+/// 남기므로 경로·입력 내용을 담지 않는다).
+impl crate::team::Input for Launcher {
+    fn input(&self, session_id: &str, data: &[u8]) -> Result<(), String> {
+        Launcher::input(self, session_id, data).map_err(|e| {
+            match e {
+                PtyAccessError::NotOwned => "not_owned",
+                PtyAccessError::Pty(PtyError::InputBusy) => "input_busy",
+                PtyAccessError::Pty(PtyError::Exited | PtyError::NotFound) => "exited",
+                PtyAccessError::Pty(_) => "pty_error",
+            }
+            .to_owned()
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1252,6 +1268,20 @@ mod tests {
             Err(PtyAccessError::NotOwned)
         ));
         assert_eq!(f.launcher.stop("nope"), Err(StopError::NotFound));
+    }
+
+    /// 팀 허브가 쓰는 입력. 오류는 종류만 말한다(허브가 로그에 남긴다).
+    #[test]
+    fn team_input_writes_to_the_pty_and_reports_only_the_error_kind() {
+        use crate::team::Input;
+        let f = fixture(shell());
+        let s = f.launcher.launch(&req(&f, Location::MainFolder)).unwrap();
+        assert_eq!(Input::input(&f.launcher, &s.id, b"x"), Ok(()));
+        assert_eq!(
+            Input::input(&f.launcher, "C:\\secret\\path", b"secret text"),
+            Err("not_owned".to_owned())
+        );
+        f.launcher.stop(&s.id).unwrap();
     }
 
     #[test]
