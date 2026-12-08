@@ -29,6 +29,10 @@ impl Status {
     }
 }
 
+/// 세션 hook의 도구 이벤트(`PreToolUse`·`PostToolUse`)는 async라 순서가 바뀌어 올 수 있다. 권한 요청·Stop 뒤
+/// 이 시간 안에 온 도구 이벤트는 그 앞 도구의 늦은 이벤트로 본다 (DESIGN.md 4.4, 2026-12-09).
+pub const LATE_TOOL_EVENT: Duration = Duration::seconds(1);
+
 /// hook이 이 시간 동안 오지 않으면 stale.
 pub const STALE_AFTER: Duration = Duration::minutes(30);
 
@@ -91,6 +95,15 @@ pub fn apply(session: &mut Session, event: &SessionEvent, now: DateTime<Utc>) {
         session.stale = false;
         return;
     }
+    // 늦게 온 도구 이벤트: 권한 요청(같은 에이전트) 또는 Stop(idle) 바로 뒤. 아무것도 바꾸지 않는다.
+    if let E::ToolStarting { .. } | E::ToolFinished { .. } = event
+        && matches!(session.status, Status::NeedsPermission | Status::Idle)
+        && session
+            .late_guard_at
+            .is_some_and(|at| now - at < LATE_TOOL_EVENT)
+    {
+        return;
+    }
     let next = transition(session.status, event);
     let changed = next != session.status || !session.status.is_terminal();
     session.status = next;
@@ -126,6 +139,7 @@ pub fn apply(session: &mut Session, event: &SessionEvent, now: DateTime<Utc>) {
             summary,
             agent_id,
         } => {
+            session.late_guard_at = Some(now);
             session.pending = Some(PendingRequest::Permission {
                 request_id: *request_id,
                 tool_name: tool_name.clone(),
@@ -144,6 +158,7 @@ pub fn apply(session: &mut Session, event: &SessionEvent, now: DateTime<Utc>) {
         E::PermissionPrompt { message, agent_id } => {
             // PermissionRequest가 먼저 왔으면 그 상세 내용(과 request_id)을 유지한다.
             if !matches!(session.pending, Some(PendingRequest::Permission { .. })) {
+                session.late_guard_at = Some(now);
                 session.pending = Some(PendingRequest::Permission {
                     request_id: None,
                     tool_name: String::new(),
@@ -163,6 +178,9 @@ pub fn apply(session: &mut Session, event: &SessionEvent, now: DateTime<Utc>) {
             session.current_activity = Some(background_activity(*tasks));
         }
         E::Stopped | E::Ended | E::ProcessExited { .. } | E::StopRequested => {
+            if let E::Stopped = event {
+                session.late_guard_at = Some(now);
+            }
             session.pending = None;
             session.current_activity = None;
         }
@@ -301,8 +319,12 @@ mod tests {
             })
         );
 
-        // 터미널에서 먼저 답한 경우: PostToolUse가 오면 대기 요청을 정리한다.
-        apply(&mut s, &SessionEvent::ToolFinished { agent_id: None }, now);
+        // 터미널에서 먼저 답한 경우: PostToolUse가 오면(요청 1초 뒤) 대기 요청을 정리한다.
+        apply(
+            &mut s,
+            &SessionEvent::ToolFinished { agent_id: None },
+            now + LATE_TOOL_EVENT,
+        );
         assert_eq!(s.status, Working);
         assert_eq!(s.pending, None);
         assert_eq!(s.current_activity, None);
@@ -543,7 +565,7 @@ mod tests {
         ] {
             let mut s = session();
             apply(&mut s, &ev_perm_id(uuid::Uuid::new_v4()), now);
-            apply(&mut s, &e, now);
+            apply(&mut s, &e, now + LATE_TOOL_EVENT);
             assert_eq!(s.pending, None, "{e:?}");
         }
     }
@@ -583,7 +605,7 @@ mod tests {
                 assert_eq!(pending_id(&s), Some(id), "{asker:?} {e:?}");
             }
             // 권한을 건 에이전트의 도구가 끝나면(터미널에서 먼저 답함) 정리한다. None끼리도 같은 에이전트.
-            apply(&mut s, &ev_done_by(asker), now);
+            apply(&mut s, &ev_done_by(asker), now + LATE_TOOL_EVENT);
             assert_eq!(s.status, Working, "{asker:?}");
             assert_eq!(s.pending, None, "{asker:?}");
         }
@@ -596,10 +618,54 @@ mod tests {
         for agent in [None, Some("a")] {
             let mut s = session();
             apply(&mut s, &ev_perm_by(uuid::Uuid::new_v4(), agent), now);
-            apply(&mut s, &ev_tool_by(agent), now);
+            apply(&mut s, &ev_tool_by(agent), now + LATE_TOOL_EVENT);
             assert_eq!(s.status, Working, "{agent:?}");
             assert_eq!(s.pending, None, "{agent:?}");
         }
+    }
+
+    /// 세션 hook의 도구 이벤트는 async라 늦게 올 수 있다(렉 개선 2026-12-09, DESIGN.md 4.4).
+    /// 권한 요청 1초 안에 온 같은 에이전트의 도구 이벤트는 앞 도구의 늦은 이벤트로 보고 대기를 지우지 않는다.
+    #[test]
+    fn tool_events_right_after_permission_keep_pending() {
+        let now = Utc::now();
+        for agent in [None, Some("a")] {
+            let id = uuid::Uuid::new_v4();
+            let mut s = session();
+            apply(&mut s, &ev_perm_by(id, agent), now);
+            for e in [ev_tool_by(agent), ev_done_by(agent)] {
+                apply(&mut s, &e, now + Duration::milliseconds(300));
+                assert_eq!(s.status, NeedsPermission, "{agent:?} {e:?}");
+                assert_eq!(pending_id(&s), Some(id), "{agent:?} {e:?}");
+            }
+            // 알림(Notification)이 와도 요청 시각은 그대로다.
+            apply(
+                &mut s,
+                &SessionEvent::PermissionPrompt {
+                    message: "needs permission".into(),
+                    agent_id: agent.map(Into::into),
+                },
+                now + Duration::milliseconds(900),
+            );
+            apply(&mut s, &ev_done_by(agent), now + LATE_TOOL_EVENT);
+            assert_eq!(s.pending, None, "{agent:?}");
+        }
+    }
+
+    /// Stop 1초 안에 늦게 온 도구 이벤트는 다시 작업 중으로 돌리지 않는다. 그 뒤의 도구 이벤트는 진짜 일이다.
+    #[test]
+    fn late_tool_events_after_stop_stay_idle() {
+        let now = Utc::now();
+        let mut s = session();
+        apply(&mut s, &ev_prompt(), now);
+        apply(&mut s, &SessionEvent::Stopped, now);
+        for e in [ev_tool_by(None), ev_done_by(None)] {
+            apply(&mut s, &e, now + Duration::milliseconds(200));
+            assert_eq!(s.status, Idle, "{e:?}");
+            assert_eq!(s.current_activity, None, "{e:?}");
+        }
+        apply(&mut s, &ev_tool_by(None), now + LATE_TOOL_EVENT);
+        assert_eq!(s.status, Working);
     }
 
     /// 지시 입력과 Stop은 누가 권한을 걸었든 대기를 정리한다(터미널에서 거절하면 PostToolUse가 없다).

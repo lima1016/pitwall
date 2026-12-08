@@ -2477,7 +2477,9 @@ mod tests {
             let wait = ask(&b, "s1", dir.path());
             let id = wait.request_id();
             let mut rx = b.subscribe();
-            b.handle_hook(kind, &payload("s1", dir.path()), Utc::now());
+            // 도구 이벤트는 요청 1초 뒤여야 터미널 응답으로 본다(state.rs `LATE_TOOL_EVENT`).
+            let later = Utc::now() + state::LATE_TOOL_EVENT;
+            b.handle_hook(kind, &payload("s1", dir.path()), later);
 
             // 긴 타임아웃이어도 바로 끝난다.
             let got = tokio::time::timeout(Duration::from_secs(5), wait.wait(LONG))

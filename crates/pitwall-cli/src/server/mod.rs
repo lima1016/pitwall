@@ -2136,6 +2136,8 @@ mod tests {
             async move { send(&st, r).await }
         });
         let id = pending_request_id(&st, "s1").await;
+        // 요청 1초 안의 도구 이벤트는 앞 도구의 늦은 async 이벤트로 본다(state.rs `LATE_TOOL_EVENT`).
+        tokio::time::sleep(Duration::from_millis(1100)).await;
         let r = authed("POST", "/hooks/PostToolUse")
             .body(json_body(json!({"session_id": "s1", "cwd": dir.path()})))
             .unwrap();
