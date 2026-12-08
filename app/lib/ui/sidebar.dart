@@ -1,6 +1,6 @@
 // 왼쪽 사이드바 (DESIGN.md M5.3): 맨 위 화면 메뉴 [세션 · 대시보드 · Jira](M6.5-J3), [프로젝트 추가],
 // 전체 세션·프로젝트·미분류 줄, 연결 상태. Jira 화면에서는 화면 메뉴 아래가 Jira 메뉴다(사이드바 하나).
-// 프로젝트 줄: 꺾쇠 + 이름 + 상태 점(종류별 하나) + 살아 있는 수·대기 배지. 호버/포커스 때 [▶] 바로 시작과 [⋯] 메뉴.
+// 프로젝트 줄: 꺾쇠 + 이름 + 상태 점(종류별 하나) + 살아 있는 수·대기 배지. 호버/포커스 때 [⋯] 메뉴(새 세션은 탭 줄 [+], 2026-12-08).
 // 트리 (8.1 "사이드바 트리와 프로젝트 = 터미널"): 프로젝트 줄을 누르면 펼쳐지고 그 프로젝트 터미널이 열린다
 // (`openProject`). 펼친 프로젝트 아래 세션 줄을 누르면 그 세션 터미널. "전체 세션"·"미분류"는 보드 거르기.
 // 쓰기 동작은 모두 사용자가 누른 버튼에서만 부른다.
@@ -197,7 +197,7 @@ class _SidebarState extends State<Sidebar> {
     super.dispose();
   }
 
-  // Tab 순서는 위젯 순서(위에서 아래)로 한다. 읽기 순서 정책은 줄 안에 꺾쇠·[▶]·[⋯]가 겹친 프로젝트 줄에서
+  // Tab 순서는 위젯 순서(위에서 아래)로 한다. 읽기 순서 정책은 줄 안에 꺾쇠·[⋯]가 겹친 프로젝트 줄에서
   // 같은 줄을 오가며 빠져나오지 못했다.
   @override
   Widget build(BuildContext context) => FocusTraversalGroup(
@@ -407,8 +407,6 @@ class _SidebarState extends State<Sidebar> {
         tree.expand(pr.id);
         controller.openProject(pr.id);
       },
-      quickStarting: controller.isQuickStarting(pr.id),
-      onQuickStart: () => controller.quickStart(pr),
       menu: [
         if (open != null) _MenuEntry(L.projectsOpenPanelMenu, Icons.article_outlined, () => open(pr.id)),
         _MenuEntry(
@@ -447,7 +445,7 @@ class _SidebarState extends State<Sidebar> {
     if (!expanded) return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [row]);
     final list = projectSessions(board.sessions, pr.id);
     final editing = _editing?.projectId == pr.id ? _editing : null;
-    // 세션이 없으면 줄만 (M6.0: "세션 없음 · ▶ 시작" 줄은 없앴다. 줄의 [▶]로 시작한다).
+    // 세션이 없으면 줄만 (M6.0: "세션 없음 · ▶ 시작" 줄은 없앴다. 탭 줄 [+]·프로젝트 빈 화면으로 시작한다).
     if (list.isEmpty && pr.groups.isEmpty && editing == null) {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [row]);
     }
@@ -932,8 +930,6 @@ class _ProjectRow extends StatefulWidget {
     this.leading,
     this.emphasized = false,
     this.tooltip,
-    this.onQuickStart,
-    this.quickStarting = false,
     this.menu,
   });
 
@@ -952,9 +948,7 @@ class _ProjectRow extends StatefulWidget {
   final VoidCallback onTap;
   final String? tooltip;
 
-  /// 있으면 호버/포커스 때 [▶]와 [⋯]를 보인다 (개별 프로젝트 줄만).
-  final VoidCallback? onQuickStart;
-  final bool quickStarting;
+  /// 있으면 호버/포커스 때 [⋯]를 보인다 (개별 프로젝트 줄만).
   final List<_MenuEntry>? menu;
 
 
@@ -1079,14 +1073,6 @@ class _ProjectRowState extends State<_ProjectRow> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  _RowIconButton(
-                    key: ValueKey('quick-${widget.id}'),
-                    icon: Icons.play_arrow_rounded,
-                    tooltip: L.projectsQuickStart(widget.name),
-                    color: p.accent,
-                    onPressed: widget.quickStarting ? null : widget.onQuickStart,
-                  ),
-                  const SizedBox(width: 2),
                   MenuAnchor(
                     controller: _menu,
                     style: pwMenuStyle(context),

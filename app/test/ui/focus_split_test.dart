@@ -124,6 +124,33 @@ void main() {
       expect(find.byKey(ValueKey('pane-new-${paneWidgets(tester)[0].paneId}')), findsNothing);
     });
 
+    testWidgets('칸 [▾]: "새 worktree…"는 새 worktree로 고른 새 세션 창, "이전 대화 열기"는 그 칸에 대화 고르기', (tester) async {
+      final c = await pumpApp(tester, sessions: [session('obsa1111')]);
+      c.onCreate = (req) => session('newx0000');
+      await open(tester, 'obsa1111');
+      final pane = paneWidgets(tester)[0].paneId;
+      final more = find.byKey(ValueKey('pane-new-menu-$pane'));
+      expect(tester.getTopLeft(more).dx, greaterThan(tester.getTopLeft(find.byKey(ValueKey('pane-new-$pane'))).dx), reason: '[+] 바로 옆');
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(ko.tabNewWorktree));
+      await tester.pumpAndSettle();
+      expect(find.text(ko.newTitle), findsOneWidget);
+      expect(find.byKey(const ValueKey('new-branch')), findsOneWidget, reason: '새 worktree가 골라져 있다');
+      expect(c.creates, isEmpty);
+      await tester.tap(find.text(ko.newCancel));
+      await tester.pumpAndSettle();
+
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(ko.projectsPastConversationMenu));
+      await tester.pump();
+      await tester.pump();
+      expect(c.creates, [
+        (const CreateSessionRequest(projectId: 'p1', location: LaunchLocation.mainFolder, resume: true), pane),
+      ]);
+    });
+
     testWidgets('칸 [+]: 지금 프로젝트의 메인 폴더에서 바로 시작(첫 지시 없음)', (tester) async {
       final c = await pumpApp(tester, sessions: [session('obsa1111')]);
       c.onCreate = (req) => session('newx0000');
