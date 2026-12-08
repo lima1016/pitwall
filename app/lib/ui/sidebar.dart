@@ -36,6 +36,7 @@ import 'context_menu.dart';
 import 'hooks_connect.dart' show showHooksConnectDialog;
 import 'jira/jira_common.dart' show JiraMark;
 import 'jira_view.dart' show JiraScreenNav, UnreadBadge;
+import 'live_session.dart';
 import 'new_session_dialog.dart';
 import 'new_team_dialog.dart';
 import 'session_rename_dialog.dart';
@@ -215,7 +216,7 @@ class _SidebarState extends State<Sidebar> {
       onPointerCancel: (_) => _dragEnd(),
       // 팀 이벤트는 사이드바만 다시 그린다(가운데·터미널은 듣지 않는다).
       child: ListenableBuilder(
-        listenable: Listenable.merge([_tree, controller.teams]),
+        listenable: Listenable.merge([_tree, controller.teams.sidebarChanges]),
         builder: (context, _) => _build(context),
       ),
     ),
@@ -503,11 +504,11 @@ class _SidebarState extends State<Sidebar> {
               worktree: !_inFolder(s.workspace, pr.path),
               onTap: () => controller.openSession(s),
             )
-          // 팀원 줄은 활동 글자를 보인다. 사이드바는 활동만 바뀐 것에 다시 그려지지 않으므로 이 줄만 컨트롤러를 듣는다.
-          : ListenableBuilder(
-              listenable: controller,
-              builder: (context, _) {
-                final cur = controller.board.byKey(s.key) ?? s;
+          // 팀원 줄은 활동 글자를 보인다. 사이드바는 활동만 바뀐 것에 다시 그려지지 않으므로 이 줄만 [LiveSession]으로.
+          : LiveSession(
+              session: s,
+              controller: controller,
+              builder: (context, cur) {
                 return SidebarSessionRow(
                   session: cur,
                   selected: cur.key == focusKey,

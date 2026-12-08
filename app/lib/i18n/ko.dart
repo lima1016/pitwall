@@ -183,7 +183,7 @@ class KoStrings extends Strings {
   @override
   final teamDelete = '팀 지우기';
   @override
-  String teamDeleteConfirm(String name) => '"$name" 팀을 지웁니다. 세션은 그대로입니다.';
+  String teamDeleteConfirm(String name) => '"$name" 팀을 지웁니다.';
   @override
   final teamLeave = '팀에서 빼기';
   @override

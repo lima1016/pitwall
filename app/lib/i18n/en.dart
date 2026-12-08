@@ -189,7 +189,7 @@ class EnStrings extends Strings {
   @override
   final teamDelete = 'Delete team';
   @override
-  String teamDeleteConfirm(String name) => 'Delete team "$name". Sessions keep running.';
+  String teamDeleteConfirm(String name) => 'Delete team "$name".';
   @override
   final teamLeave = 'Remove from team';
   @override

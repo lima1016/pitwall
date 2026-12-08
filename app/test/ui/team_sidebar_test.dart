@@ -13,6 +13,7 @@ import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/main.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_controller.dart';
+import 'package:pitwall_app/ui/team_sidebar.dart' show canJoinTeam;
 
 class TeamController extends BoardController {
   TeamController() : super(loadRuntime: () => const RuntimeMissing());
@@ -142,6 +143,44 @@ void main() {
     await tester.pumpAndSettle();
     expect(row('s1'), findsNothing);
     expect(add, findsNothing);
+  });
+
+  testWidgets('member_activity_updates_on_activity_only_change', (tester) async {
+    final c = await pumpApp(tester, sessions);
+    final s1 = sessions.first;
+    Session withActivity(String a) => Session(
+      id: s1.id,
+      projectId: s1.projectId,
+      workspace: s1.workspace,
+      branch: s1.branch,
+      origin: s1.origin,
+      status: s1.status,
+      currentActivity: a,
+      lastPrompt: null,
+      pending: null,
+      stale: false,
+      startedAt: null,
+      updatedAt: null,
+      team: s1.team,
+    );
+    c.debugApplyLive(SessionUpserted(withActivity('Edit a.rs')));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: row('s1'), matching: find.text('Edit a.rs')), findsOneWidget);
+    c.debugApplyLive(SessionUpserted(withActivity('Bash cargo test')));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: row('s1'), matching: find.text('Bash cargo test')), findsOneWidget);
+  });
+
+  testWidgets('member_of_other_team_drop_is_refused', (tester) async {
+    final c = await pumpApp(tester, [...sessions, session('x1', team: 't2', owned: true)]);
+    c.teams.apply(const TeamUpserted(Team(id: 't2', projectId: 'p1', name: '온보딩')));
+    await tester.pumpAndSettle();
+    // t2 팀원 줄은 끌 수 없으므로 판정 함수로 확인한다.
+    expect(
+      canJoinTeam(const Team(id: 't1', projectId: 'p1', name: '결제 개편'), session('x1', team: 't2', owned: true)),
+      isFalse,
+    );
+    expect(canJoinTeam(const Team(id: 't1', projectId: 'p1', name: '결제 개편'), session('s3', owned: true)), isTrue);
   });
 
   testWidgets('unread_badge_shows_count', (tester) async {

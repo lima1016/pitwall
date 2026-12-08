@@ -50,6 +50,23 @@ void main() {
     );
   });
 
+  test('sidebarChanges: 전달 상태만 바뀐 메시지는 안 울리고, 닫힌 팀의 새 메시지(안 읽은 수)는 울린다', () {
+    teams.apply(TeamUpserted(team('t1')));
+    var side = 0;
+    var all = 0;
+    teams.sidebarChanges.addListener(() => side++);
+    teams.addListener(() => all++);
+    teams.apply(TeamMessageEvent(msg(1)));
+    expect((side, all), (1, 1));
+    teams.apply(TeamMessageEvent(msg(1, d: DeliveryState.delivered)));
+    expect((side, all), (1, 2));
+    // 사용자 메시지는 안 읽은 수에 안 세므로 사이드바는 그대로.
+    teams.apply(TeamMessageEvent(msg(2, from: null)));
+    expect((side, all), (1, 3));
+    teams.markRead('t1');
+    expect(side, 2);
+  });
+
   group('팀 목록', () {
     test('team.upserted: 프로젝트별 목록, 같은 id는 바꾼다, 알림은 바뀔 때만', () {
       var n = 0;

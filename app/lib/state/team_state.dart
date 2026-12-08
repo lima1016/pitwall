@@ -33,6 +33,23 @@ class TeamState extends ChangeNotifier {
   Map<String, Team>? _snapshot;
   String? _openTeam;
 
+  final _sidebar = _Signal();
+
+  /// 사이드바가 듣는 알림: 팀 목록·이름·멈춤·안 읽은 수가 바뀔 때만 울린다. 메시지 내용·전달 상태만 바뀐 것에는
+  /// 울리지 않는다(그것은 [notifyListeners], 팀 화면이 듣는다).
+  Listenable get sidebarChanges => _sidebar;
+
+  void _changed({bool sidebar = true}) {
+    if (sidebar) _sidebar.ping();
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _sidebar.dispose();
+    super.dispose();
+  }
+
   /// 그 프로젝트의 팀 (서버가 알려 준 순서: 만든 순).
   List<Team> teams(String projectId) => [
     for (final t in _teams.values)
@@ -74,7 +91,7 @@ class TeamState extends ChangeNotifier {
   }
 
   void markRead(String teamId) {
-    if (_unread.remove(teamId) != null) notifyListeners();
+    if (_unread.remove(teamId) != null) _changed();
   }
 
   /// 팀 메시지를 처음 열 때(다시 연결한 뒤에도) 읽는다. 서버 값이 이기고, 읽는 동안 이벤트로 받은 것만 그 위에 덮는다.
@@ -107,7 +124,7 @@ class TeamState extends ChangeNotifier {
     final list = byId.values.toList()..sort((a, b) => a.id.compareTo(b.id));
     _messages[teamId] = list.length > maxTeamMessages ? list.sublist(list.length - maxTeamMessages) : list;
     _loaded.add(teamId);
-    notifyListeners();
+    _changed(sidebar: false);
   }
 
   /// `/ws` 스냅샷(`board.snapshot_begin`~`end`) 사이의 `team.upserted`는 모았다가 끝에서 목록을 통째로 바꾼다.
@@ -127,7 +144,7 @@ class TeamState extends ChangeNotifier {
         _forget(id);
       }
     }
-    notifyListeners();
+    _changed();
     if (_openTeam case final open? when _teams.containsKey(open)) loadMessages(open);
   }
 
@@ -142,18 +159,18 @@ class TeamState extends ChangeNotifier {
         }
         if (_teams[team.id] == team) return;
         _teams[team.id] = team;
-        notifyListeners();
+        _changed();
       case TeamRemoved(:final teamId):
         final snap = _snapshot;
         snap?.remove(teamId);
         final had = _teams.remove(teamId) != null;
         _forget(teamId);
-        if (had) notifyListeners();
+        if (had) _changed();
       case TeamPausedEvent(:final teamId):
         final t = _teams[teamId];
         if (t == null || t.paused) return;
         _teams[teamId] = t.withPaused(true);
-        notifyListeners();
+        _changed();
       case TeamMessageEvent(:final message):
         _onMessage(message);
       default:
@@ -164,14 +181,18 @@ class TeamState extends ChangeNotifier {
     _during[m.teamId]?[m.id] = m;
     final list = _messages.putIfAbsent(m.teamId, () => []);
     final at = list.indexWhere((x) => x.id == m.id);
+    var counted = false;
     if (at >= 0) {
       list[at] = m; // 전달 상태가 바뀐 메시지
     } else {
       list.add(m);
       if (list.length > maxTeamMessages) list.removeRange(0, list.length - maxTeamMessages);
-      if (!m.fromUser && m.teamId != _openTeam) _unread[m.teamId] = unread(m.teamId) + 1;
+      if (!m.fromUser && m.teamId != _openTeam) {
+        _unread[m.teamId] = unread(m.teamId) + 1;
+        counted = true;
+      }
     }
-    notifyListeners();
+    _changed(sidebar: counted);
   }
 
   void _forget(String teamId) {
@@ -182,4 +203,9 @@ class TeamState extends ChangeNotifier {
     _loaded.remove(teamId);
     if (_openTeam == teamId) _openTeam = null;
   }
+}
+
+/// 값 없이 울리기만 하는 알림.
+class _Signal extends ChangeNotifier {
+  void ping() => notifyListeners();
 }

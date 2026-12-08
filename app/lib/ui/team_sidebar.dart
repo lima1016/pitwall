@@ -13,9 +13,9 @@ import 'jira_view.dart' show UnreadBadge;
 import 'new_session_dialog.dart' show pwMenuItemStyle;
 import 'sidebar_tree.dart';
 
-/// 팀에 넣을 수 있는 세션: 같은 프로젝트, 아직 이 팀이 아니고, pitwall이 띄웠고 살아 있다.
+/// 팀에 넣을 수 있는 세션: 같은 프로젝트, 어느 팀에도 없고, pitwall이 띄웠고 살아 있다.
 bool canJoinTeam(Team team, Session s) =>
-    s.projectId == team.projectId && s.team != team.id && s.isOwned && !s.status.isFinished;
+    s.projectId == team.projectId && s.team == null && s.isOwned && !s.status.isFinished;
 
 /// 팀 하나: 팀 줄, 펼쳤으면 팀원 줄들과 [+ 팀원]. 묶음 전체가 세션을 놓는 자리다.
 class SidebarTeam extends StatelessWidget {
