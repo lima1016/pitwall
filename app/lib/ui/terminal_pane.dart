@@ -644,7 +644,9 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   static const _resetAfter = 64;
 
   @override
-  void updateEditingValue(TextEditingValue value) {
+  void updateEditingValue(TextEditingValue value) => diag.measure(DiagWork.input, () => _updateEditingValue(value));
+
+  void _updateEditingValue(TextEditingValue value) {
     _value = value;
     final text = value.text;
     final composing = value.composing;
