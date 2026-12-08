@@ -58,6 +58,16 @@ impl Conn {
         self.request("POST", path, body, timeout)
     }
 
+    /// 헤더 하나를 더 붙여 POST한다 (`team send`의 세션 tag).
+    pub fn post_with_header(
+        &self,
+        path: &str,
+        body: &Value,
+        header: (&str, &str),
+    ) -> CliResult<Value> {
+        self.request_with("POST", path, Some(body), REQUEST_TIMEOUT, Some(header))
+    }
+
     /// 2xx면 본문 JSON(빈 본문은 Null). 그 밖은 종료 코드로 나눈 오류.
     fn request(
         &self,
@@ -65,6 +75,17 @@ impl Conn {
         path: &str,
         body: Option<&Value>,
         timeout: Duration,
+    ) -> CliResult<Value> {
+        self.request_with(method, path, body, timeout, None)
+    }
+
+    fn request_with(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+        timeout: Duration,
+        extra: Option<(&str, &str)>,
     ) -> CliResult<Value> {
         let agent = agent(timeout);
         let url = format!("http://127.0.0.1:{}{path}", self.port);
@@ -74,7 +95,10 @@ impl Conn {
                 .header("Authorization", self.bearer())
                 .call(),
             _ => {
-                let req = agent.post(&url).header("Authorization", self.bearer());
+                let mut req = agent.post(&url).header("Authorization", self.bearer());
+                if let Some((name, value)) = extra {
+                    req = req.header(name, value);
+                }
                 match body {
                     Some(v) => req
                         .content_type("application/json")
@@ -126,16 +150,23 @@ fn transport_error(e: ureq::Error) -> CliError {
 /// 서버 본문의 `error`만 보여 준다. 없으면 상태 코드.
 pub fn status_error(status: u16, body: &str) -> CliError {
     let exit = match status {
+        403 if error_code(body).as_deref() == Some("not_in_team") => {
+            return CliError::new(Exit::Auth, "this session is not in a team");
+        }
         401 | 403 => return auth_failed(),
         404 => Exit::NotFound,
         400 | 409 | 422 => Exit::Refused,
         _ => Exit::Other,
     };
-    let message = serde_json::from_str::<Value>(body)
-        .ok()
-        .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_owned))
-        .unwrap_or_else(|| format!("the server answered with status {status}"));
+    let message =
+        error_code(body).unwrap_or_else(|| format!("the server answered with status {status}"));
     CliError::new(exit, message)
+}
+
+/// 서버 오류 본문의 `error` 값.
+fn error_code(body: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(body).ok()?;
+    v.get("error").and_then(Value::as_str).map(str::to_owned)
 }
 
 /// URL 경로 조각이나 쿼리 값에 넣을 수 있게 바꾼다 (영숫자와 `-._~` 외에는 `%XX`).

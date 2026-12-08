@@ -95,6 +95,8 @@ impl Server {
         let ctx = Ctx {
             runtime_path,
             cwd: dir.path().to_owned(),
+            session_tag: None,
+            team: None,
         };
         Server {
             st,
@@ -233,6 +235,8 @@ fn without_a_server_every_command_exits_3() {
     let mut ctx = Ctx {
         runtime_path: dir.path().join("runtime.json"),
         cwd: dir.path().to_owned(),
+        session_tag: None,
+        team: None,
     };
     let commands: [&[&str]; 6] = [
         &["sessions"],
@@ -689,4 +693,157 @@ fn team_message_reaches_shell_intact() {
             );
         }
     });
+}
+
+/// 팀 하나에 owned 세션 `n`개를 띄워 넣는다. (팀 id, [(tag, 서킷 이름)]).
+fn team_with(server: &Server, n: usize) -> (String, Vec<(String, String)>) {
+    let ctx = &server.ctx;
+    let tags: Vec<String> = (0..n)
+        .map(|_| {
+            ok(ctx, &["spawn", "--project", "app", "--main"])
+                .trim_end()
+                .to_owned()
+        })
+        .collect();
+    let list = sessions_json(ctx);
+    let project = list[0]["project_id"].as_str().unwrap().to_owned();
+    let _guard = server._rt.enter(); // 팀 허브가 tokio 작업을 띄운다
+    let team = server.st.teams.create(&project, "리뷰").unwrap().id;
+    let members = tags
+        .iter()
+        .map(|tag| {
+            server.st.teams.add_member(&team, tag).unwrap();
+            let s = list
+                .iter()
+                .find(|s| s["origin"]["tag"] == tag.as_str())
+                .unwrap();
+            (tag.clone(), s["name"].as_str().unwrap().to_owned())
+        })
+        .collect();
+    (team, members)
+}
+
+fn as_member(server: &Server, team: &str, tag: &str) -> Ctx {
+    Ctx {
+        runtime_path: server.ctx.runtime_path.clone(),
+        cwd: server.ctx.cwd.clone(),
+        session_tag: Some(tag.to_owned()),
+        team: Some(team.to_owned()),
+    }
+}
+
+#[test]
+fn team_send_without_tag_exits_4_without_calling_the_server() {
+    // 서버가 없어도(3이 아니라) 4다: 서버를 부르지 않는다.
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Ctx {
+        runtime_path: dir.path().join("runtime.json"),
+        cwd: dir.path().to_owned(),
+        session_tag: None,
+        team: None,
+    };
+    for args in [&["team", "send", "all", "hi"][..], &["team", "members"][..]] {
+        let (result, out) = run(&ctx, args);
+        let e = result.unwrap_err();
+        assert_eq!(e.exit, Exit::Auth, "{args:?}");
+        assert!(!e.message.is_empty() && !e.message.contains('\n') && out.is_empty());
+    }
+}
+
+#[test]
+fn team_send_comma_targets_and_all() {
+    let server = Server::start();
+    let (team, m) = team_with(&server, 3);
+    let ctx = as_member(&server, &team, &m[0].0);
+    let to = format!("{},{}", m[1].1, m[2].1);
+    ok(&ctx, &["team", "send", &to, "둘에게"]);
+    ok(&ctx, &["team", "send", "all", "모두에게"]);
+    let log = server.st.teams.messages(&team).unwrap();
+    let sent: Vec<_> = log.iter().filter(|x| x.from.is_some()).collect();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].text, "둘에게");
+    assert_eq!(sent[0].to.len(), 2);
+    assert_eq!(sent[1].to.len(), 2, "all = 보낸 세션 뺀 팀원");
+}
+
+#[test]
+fn team_send_to_unknown_member_is_refused() {
+    let server = Server::start();
+    let (team, m) = team_with(&server, 2);
+    let ctx = as_member(&server, &team, &m[0].0);
+    assert_eq!(
+        exit_of(&ctx, &["team", "send", "nobody", "x"]),
+        Exit::Refused
+    );
+}
+
+#[test]
+fn team_send_from_a_non_member_exits_4_with_a_clear_message() {
+    let server = Server::start();
+    let (team, _) = team_with(&server, 2);
+    let outsider = uuid::Uuid::new_v4().to_string();
+    let ctx = as_member(&server, &team, &outsider);
+    let (result, _) = run(&ctx, &["team", "send", "all", "x"]);
+    let e = result.unwrap_err();
+    assert_eq!(e.exit, Exit::Auth);
+    assert!(!e.message.contains("token"), "{}", e.message);
+}
+
+#[test]
+fn team_send_paused_exits_6_with_message() {
+    let server = Server::start();
+    let (team, m) = team_with(&server, 2);
+    let ctx = as_member(&server, &team, &m[0].0);
+    for _ in 0..21 {
+        ok(&ctx, &["team", "send", "all", "m"]);
+    }
+    let (result, out) = run(&ctx, &["team", "send", "all", "m"]);
+    let e = result.unwrap_err();
+    assert_eq!(e.exit, Exit::Refused);
+    assert_eq!(e.message, "team is paused; the user must resume it");
+    assert_eq!(out, "");
+}
+
+#[test]
+fn team_members_marks_self() {
+    let server = Server::start();
+    let (team, m) = team_with(&server, 2);
+    let ctx = as_member(&server, &team, &m[0].0);
+    let out = ok(&ctx, &["team", "members"]);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 2, "{out}");
+    let me = lines.iter().find(|l| l.starts_with('*')).expect(&out);
+    assert!(me.starts_with(&format!("*{}\t", m[0].1)), "{me}");
+    let other = lines.iter().find(|l| !l.starts_with('*')).unwrap();
+    assert!(other.starts_with(&format!("{}\t", m[1].1)), "{other}");
+    assert_eq!(other.split('\t').count(), 4, "{other}");
+    for secret in [server.st.token.as_str(), m[0].0.as_str(), m[1].0.as_str()] {
+        assert!(!out.contains(secret));
+    }
+}
+
+#[test]
+fn team_text_reads_stdin_for_dash_and_limits_it() {
+    use super::commands::team_text;
+    assert_eq!(team_text("hi", &mut std::io::empty()).unwrap(), "hi");
+    assert_eq!(
+        team_text(
+            "-",
+            &mut "a
+b
+"
+            .as_bytes()
+        )
+        .unwrap(),
+        "a
+b
+"
+    );
+    let big = vec![b'x'; 8193];
+    let e = team_text("-", &mut big.as_slice()).unwrap_err();
+    assert_eq!(e.exit, Exit::Usage);
+    let edge = vec![b'x'; 8192];
+    assert!(team_text("-", &mut edge.as_slice()).is_ok());
+    let e = team_text("-", &mut [0xffu8, 0xfe].as_slice()).unwrap_err();
+    assert_eq!(e.exit, Exit::Usage);
 }
