@@ -14,6 +14,7 @@ import 'package:pitwall_app/notify/desktop_shell.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/state/sidebar_tree.dart';
+import 'package:pitwall_app/ui/common.dart' show StatusGlyph;
 import 'package:pitwall_app/ui/sidebar.dart' show Sidebar;
 import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/top_bar.dart';
@@ -24,7 +25,11 @@ import 'language_test.dart' show expectClean;
 void main() {
   final t0 = DateTime.now().toUtc();
   Session waiting(String id, Status status, Duration ago) {
-    final s = session(id, status: status, pending: status == Status.needsPermission ? answerable : const InputPending('?'));
+    final s = session(
+      id,
+      status: status,
+      pending: status == Status.needsPermission ? answerable : const InputPending('?'),
+    );
     return Session(
       id: s.id,
       projectId: s.projectId,
@@ -118,6 +123,33 @@ void main() {
     expect(find.byTooltip(ko.sidebarExpand), findsOneWidget);
   });
 
+  testWidgets('접힌 띠의 칩은 색 점 대신 세션 줄과 같은 상태 아이콘', (tester) async {
+    final tree = SidebarTree(SettingsStore(null))..toggleCollapsed();
+    addTearDown(tree.dispose);
+    await pumpApp(
+      tester,
+      tree: tree,
+      sessions: [
+        session('work1111'),
+        session('redy1111', status: Status.starting),
+        session('done1111', status: Status.idle),
+        waiting('perm1111', Status.needsPermission, const Duration(minutes: 1)),
+      ],
+    );
+    final rail = find.byKey(const ValueKey('sidebar-rail'));
+    for (final (key, status) in [
+      ('topbar-working', Status.working),
+      ('topbar-ready', Status.starting),
+      ('topbar-done', Status.idle),
+      ('topbar-inbox', Status.needsPermission),
+    ]) {
+      final chip = find.descendant(of: rail, matching: find.byKey(ValueKey(key)));
+      final icons = tester.widgetList<Icon>(find.descendant(of: chip, matching: find.byType(Icon)));
+      expect(icons.map((i) => i.icon), [StatusGlyph.iconOf(status)], reason: key);
+    }
+    expectClean(tester);
+  });
+
   testWidgets('tree가 없으면(테스트 셸) 접기 버튼이 없다', (tester) async {
     await pumpApp(tester);
     expect(find.byKey(const ValueKey('topbar-sidebar')), findsNothing);
@@ -173,8 +205,10 @@ void main() {
       pal.hot,
     );
     // 작업·준비·완료 칩: countByGroup 규칙(작업 = working, 준비 = starting, 완료 = idle+ended).
-    expect(find.descendant(of: find.byKey(const ValueKey('topbar-working')), matching: find.text(ko.chipWorking(1))),
-        findsOneWidget);
+    expect(
+      find.descendant(of: find.byKey(const ValueKey('topbar-working')), matching: find.text(ko.chipWorking(1))),
+      findsOneWidget,
+    );
     final ready = find.byKey(const ValueKey('topbar-ready'));
     expect(find.descendant(of: ready, matching: find.text(ko.chipReady(1))), findsOneWidget);
     expect(ko.chipReady(1), '준비 1');
@@ -191,8 +225,10 @@ void main() {
     ]);
     c.debugSet(status: ConnectionStatus.open);
     await tester.pump();
-    expect(find.descendant(of: find.byKey(const ValueKey('topbar-done')), matching: find.text(ko.chipDone(0))),
-        findsOneWidget);
+    expect(
+      find.descendant(of: find.byKey(const ValueKey('topbar-done')), matching: find.text(ko.chipDone(0))),
+      findsOneWidget,
+    );
     expect(ko.chipWorking(1), '작업 1');
     expect(en.chipDone(3), '3 done');
     await tester.tap(pill);
@@ -207,7 +243,10 @@ void main() {
     expect(find.descendant(of: pill, matching: find.text(ko.inboxWaiting(0))), findsOneWidget);
     final pal = tester.element(pill).pal;
     // 이름은 흐리게, 수는 fg2 (아래 "가로 줄" 테스트).
-    expect(tester.widget<Text>(find.descendant(of: pill, matching: find.text(ko.inboxWaiting(0)))).style?.color, pal.muted);
+    expect(
+      tester.widget<Text>(find.descendant(of: pill, matching: find.text(ko.inboxWaiting(0)))).style?.color,
+      pal.muted,
+    );
     await tester.tap(pill);
     await tester.pump();
     expect(c.focused, isNull);
@@ -218,7 +257,13 @@ void main() {
   });
 
   testWidgets('가로 줄: 작업·준비·완료와 대기 0은 알약 없이 글자, 수에만 상태 색', (tester) async {
-    await pumpApp(tester, sessions: [session('work1111'), session('redy1111', status: Status.starting)]);
+    await pumpApp(
+      tester,
+      sessions: [
+        session('work1111'),
+        session('redy1111', status: Status.starting),
+      ],
+    );
     final pal = tester.element(find.byKey(const ValueKey('topbar-working'))).pal;
     for (final (key, color) in [
       ('topbar-working', pal.run),
@@ -252,8 +297,10 @@ void main() {
     c.board.replace(projects, const []);
     c.debugSet(status: ConnectionStatus.open);
     await tester.pump();
-    expect(find.descendant(of: find.byKey(const ValueKey('topbar-inbox')), matching: find.text(ko.inboxWaiting(0))),
-        findsOneWidget);
+    expect(
+      find.descendant(of: find.byKey(const ValueKey('topbar-inbox')), matching: find.text(ko.inboxWaiting(0))),
+      findsOneWidget,
+    );
     c.board.replace(projects, [waiting('input111', Status.needsInput, const Duration(seconds: 3))]);
     c.debugSet(status: ConnectionStatus.open);
     await tester.pump();
@@ -332,7 +379,10 @@ void main() {
           expectTopBarInvariants(tester, lang == AppLanguage.en ? en : ko, w);
           // 칩은 사이드바 폭 안에서 넘치면 다음 줄로 간다. 창 폭과 상관없이 라벨이 보인다.
           expect(
-            find.descendant(of: find.byKey(const ValueKey('topbar-working')), matching: find.text((lang == AppLanguage.en ? en : ko).chipWorking(0))),
+            find.descendant(
+              of: find.byKey(const ValueKey('topbar-working')),
+              matching: find.text((lang == AppLanguage.en ? en : ko).chipWorking(0)),
+            ),
             findsOneWidget,
           );
         });

@@ -7,6 +7,7 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import '../api/types.dart';
 import '../diag/diag_recorder.dart';
 import '../i18n/strings.dart';
 import '../notify/desktop_shell.dart';
@@ -16,15 +17,16 @@ import '../state/inbox.dart';
 import '../theme/tokens.dart';
 import '../update/update_controller.dart';
 import 'add_project_dialog.dart';
-import 'common.dart' show PwIconButton;
+import 'common.dart' show PwIconButton, StatusGlyph;
 import 'diag_controls.dart';
 import 'new_session_dialog.dart';
 import 'title_bar.dart';
 import 'update_dialog.dart';
 
 /// 빈 보드의 [+ 새 세션]이 쓴다. 프로젝트가 하나도 없으면 프로젝트 추가 창.
-Future<void> openNewSession(BuildContext context, BoardController controller) =>
-    controller.board.projects.isEmpty ? showAddProjectDialog(context, controller) : showNewSessionDialog(context, controller);
+Future<void> openNewSession(BuildContext context, BoardController controller) => controller.board.projects.isEmpty
+    ? showAddProjectDialog(context, controller)
+    : showNewSessionDialog(context, controller);
 
 bool _live(BoardController c) => c.status == ConnectionStatus.open || c.status == ConnectionStatus.reconnecting;
 
@@ -124,7 +126,14 @@ class SidebarSessionCounts extends StatelessWidget {
 
 /// 접힌 사이드바 자리의 좁은 띠: 펴기, 세로로 놓은 세션 수 칩(수만), 맨 아래 설정.
 class SidebarRail extends StatelessWidget {
-  const SidebarRail({super.key, required this.controller, this.chrome, this.onOpenSettings, this.onExpand, this.update});
+  const SidebarRail({
+    super.key,
+    required this.controller,
+    this.chrome,
+    this.onOpenSettings,
+    this.onExpand,
+    this.update,
+  });
   final BoardController controller;
   final WindowChrome? chrome;
   final VoidCallback? onOpenSettings;
@@ -195,8 +204,7 @@ class WindowStripScope extends InheritedWidget {
       context.dependOnInheritedWidgetOfExactType<WindowStripScope>();
 
   @override
-  bool updateShouldNotify(WindowStripScope old) =>
-      controller != old.controller || chrome != old.chrome;
+  bool updateShouldNotify(WindowStripScope old) => controller != old.controller || chrome != old.chrome;
 }
 
 /// 화면 맨 위 줄 높이 (보드·대시보드 머리 줄, 크게 보기 탭 줄과 같다).
@@ -225,7 +233,9 @@ class WindowTopRow extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(child: SizedBox(height: windowTopRowHeight - 1, child: child)),
+            Expanded(
+              child: SizedBox(height: windowTopRowHeight - 1, child: child),
+            ),
             ?trailing,
           ],
         ),
@@ -279,12 +289,7 @@ class WindowStripTrailing extends StatelessWidget {
     required Widget Function(BuildContext context, Widget trailing) builder,
   }) => scope == null
       ? null
-      : WindowStripTrailing(
-          controller: scope.controller,
-          chrome: scope.chrome,
-          height: height,
-          builder: builder,
-        );
+      : WindowStripTrailing(controller: scope.controller, chrome: scope.chrome, height: height, builder: builder);
 
   @override
   Widget build(BuildContext context) {
@@ -335,6 +340,8 @@ class _SessionChips extends StatelessWidget {
     final chips = <Widget>[
       _InboxPill(
         count: inbox.length,
+        // 맨 위 세션의 상태 아이콘(방패·말풍선). 없으면 방패를 흐리게.
+        status: inbox.isEmpty ? Status.needsPermission : inbox.first.status,
         compact: compact,
         line: line,
         onPressed: inbox.isEmpty ? null : () => controller.openSession(inbox.first),
@@ -344,6 +351,7 @@ class _SessionChips extends StatelessWidget {
         key: const ValueKey('topbar-working'),
         label: L.chipWorking(counts.working),
         count: counts.working,
+        status: Status.working,
         dot: p.run,
         compact: compact,
         line: line,
@@ -355,6 +363,7 @@ class _SessionChips extends StatelessWidget {
           key: const ValueKey('topbar-ready'),
           label: L.chipReady(counts.ready),
           count: counts.ready,
+          status: Status.starting,
           dot: p.ready,
           compact: compact,
           line: line,
@@ -365,6 +374,7 @@ class _SessionChips extends StatelessWidget {
         key: const ValueKey('topbar-done'),
         label: L.chipDone(counts.done),
         count: counts.done,
+        status: Status.idle,
         dot: p.ok,
         compact: compact,
         line: line,
@@ -392,7 +402,10 @@ TextSpan _countSpan(String label, int n, Color color) {
   return TextSpan(
     children: [
       if (i > 0) TextSpan(text: label.substring(0, i)),
-      TextSpan(text: num, style: TextStyle(color: color, fontWeight: FontWeight.w700)),
+      TextSpan(
+        text: num,
+        style: TextStyle(color: color, fontWeight: FontWeight.w700),
+      ),
       if (i + num.length < label.length) TextSpan(text: label.substring(i + num.length)),
     ],
   );
@@ -401,18 +414,22 @@ TextSpan _countSpan(String label, int n, Color color) {
 /// 한 줄 글자 줄 높이(알약 칩과 같은 26).
 const _lineHeight = 26.0;
 
-/// 작업 중·완료 수 (표시만). 가로 줄이면 알약 없이 글자, 좁으면 점과 수만.
+/// 작업 중·완료 수 (표시만). 가로 줄이면 알약 없이 글자, 좁으면 상태 아이콘과 수만.
 class _CountChip extends StatelessWidget {
   const _CountChip({
     super.key,
     required this.label,
     required this.count,
+    required this.status,
     required this.dot,
     required this.compact,
     this.line = false,
   });
   final String label;
   final int count;
+
+  /// 접힌 띠에서 색 점 대신 그릴 아이콘의 상태 (세션 줄 [StatusGlyph]와 같은 모양).
+  final Status status;
   final Color dot;
   final bool compact;
   final bool line;
@@ -451,12 +468,8 @@ class _CountChip extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            SizedBox(
-              width: 6,
-              height: 6,
-              child: DecoratedBox(decoration: BoxDecoration(color: dot, shape: BoxShape.circle)),
-            ),
-            const SizedBox(width: 6),
+            _ChipIcon(status: status, color: dot),
+            const SizedBox(width: 4),
             Text(compact ? '$count' : label, maxLines: 1, style: _InboxPill.style.copyWith(color: p.fg2)),
           ],
         ),
@@ -465,11 +478,30 @@ class _CountChip extends StatelessWidget {
   }
 }
 
-/// 대기 칩: 점 + "대기 N" (좁으면 점과 "N"). 연결된 동안 늘 보인다. N>0이면 `hot` 색이고 누르면
+/// 칩 안 상태 아이콘. 색만으로는 무슨 수인지 몰라 세션 줄과 같은 모양을 쓴다(2026-12-08 사용자 요청).
+class _ChipIcon extends StatelessWidget {
+  const _ChipIcon({required this.status, required this.color});
+  final Status status;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Icon(StatusGlyph.iconOf(status), size: 13, color: color);
+}
+
+/// 대기 칩: 아이콘 + "대기 N" (좁으면 점과 "N"). 연결된 동안 늘 보인다. N>0이면 `hot` 색이고 누르면
 /// 인박스 맨 위 세션 크게 보기. 0에서 생길 때 한 번만 짧게 커졌다 돌아온다("애니메이션 줄이기"면 생략).
 class _InboxPill extends StatefulWidget {
-  const _InboxPill({required this.count, required this.compact, required this.onPressed, this.line = false});
+  const _InboxPill({
+    required this.count,
+    required this.status,
+    required this.compact,
+    required this.onPressed,
+    this.line = false,
+  });
   final int count;
+
+  /// 알약 안 아이콘의 상태.
+  final Status status;
   final bool compact;
   final VoidCallback? onPressed;
 
@@ -542,7 +574,9 @@ class _InboxPillState extends State<_InboxPill> with SingleTickerProviderStateMi
           child: Container(
             padding: EdgeInsets.only(top: 2, bottom: _hover ? 0 : 1),
             decoration: BoxDecoration(
-              border: Border(bottom: BorderSide(color: p.hot, width: _hover ? 2.5 : 1.5)),
+              border: Border(
+                bottom: BorderSide(color: p.hot, width: _hover ? 2.5 : 1.5),
+              ),
             ),
             child: Text(L.inboxWaiting(widget.count), maxLines: 1, style: _InboxPill.style.copyWith(color: p.hot)),
           ),
@@ -560,14 +594,8 @@ class _InboxPillState extends State<_InboxPill> with SingleTickerProviderStateMi
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            SizedBox(
-              width: 6,
-              height: 6,
-              child: DecoratedBox(
-                decoration: BoxDecoration(color: hot ? p.hot : p.faint, shape: BoxShape.circle),
-              ),
-            ),
-            const SizedBox(width: 6),
+            _ChipIcon(status: widget.status, color: hot ? p.hot : p.faint),
+            const SizedBox(width: 4),
             Text(
               widget.compact ? '${widget.count}' : L.inboxWaiting(widget.count),
               maxLines: 1,
@@ -680,7 +708,12 @@ class SettingsButton extends StatelessWidget {
                 tooltip: tip,
                 onPressed: onPressed,
               )
-            : PwIconButton(key: const ValueKey('topbar-settings'), icon: Icons.settings_outlined, tooltip: tip, onPressed: onPressed);
+            : PwIconButton(
+                key: const ValueKey('topbar-settings'),
+                icon: Icons.settings_outlined,
+                tooltip: tip,
+                onPressed: onPressed,
+              );
         if (!pending) return button;
         return Stack(
           clipBehavior: Clip.none,
