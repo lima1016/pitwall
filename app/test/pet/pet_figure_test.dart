@@ -3,6 +3,7 @@
 // 층 그리기와 시간에 따른 변환, 창 포커스를 잃어도(inactive) 3초까지 움직이고 그 뒤·숨김/최소화에서 멈춤,
 // 애니메이션 줄이기면 정지.
 
+import 'dart:convert';
 import 'dart:ui' as ui;
 
 import 'package:flutter_svg/flutter_svg.dart';
@@ -500,6 +501,61 @@ void main() {
       expect(images, hasLength(3));
       for (final i in images!) {
         i.dispose();
+      }
+    });
+  });
+
+  group('그림 속 사진은 부드럽게 줄인다 (작게 하면 자글자글해지던 문제)', () {
+    // 1px 검정·흰 체크무늬 160×160 PNG를 넣은 SVG. 20px로 구우면 평균인 회색이어야 한다.
+    // flutter_svg(vector_graphics)는 사진을 보간 없이(가장 가까운 픽셀) 그려서 검정이나 흰색 하나만 남았다.
+    Future<String> checkerSvg() async {
+      const n = 160;
+      final rec = ui.PictureRecorder();
+      final c = Canvas(rec)..drawRect(const Rect.fromLTWH(0, 0, n + 0.0, n + 0.0), Paint()..color = const Color(0xFFFFFFFF));
+      final black = Paint()..color = const Color(0xFF000000);
+      for (var y = 0; y < n; y++) {
+        for (var x = y % 2; x < n; x += 2) {
+          c.drawRect(Rect.fromLTWH(x + 0.0, y + 0.0, 1, 1), black);
+        }
+      }
+      final img = await rec.endRecording().toImage(n, n);
+      final png = await img.toByteData(format: ui.ImageByteFormat.png);
+      img.dispose();
+      final b64 = base64Encode(png!.buffer.asUint8List());
+      return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 $n $n">'
+          '<image width="$n" height="$n" href="data:image/png;base64,$b64"/></svg>';
+    }
+
+    testWidgets('사진이 든 SVG는 크게 그린 뒤 줄여서 평균색이 된다', (tester) async {
+      final grays = await tester.runAsync(() async {
+        final svg = await checkerSvg();
+        expect(petSvgHasRaster(svg), isTrue);
+        final images = await bakePetSvgs([SvgStringLoader(svg)], 16, 1, raster: {0}, nextFrame: () async {});
+        final img = images.single;
+        final data = await img.toByteData();
+        final w = img.width;
+        int at(int x, int y) => data!.getUint8((y * w + x) * 4);
+        final out = [at(w ~/ 2, w ~/ 2), at(w ~/ 4, w ~/ 3), at(3 * w ~/ 4, 2 * w ~/ 3)];
+        img.dispose();
+        return out;
+      });
+      for (final g in grays!) {
+        expect(g, inInclusiveRange(80, 175), reason: '검정(0)·흰색(255)이 아니라 회색');
+      }
+    });
+
+    test('사진이 없는 SVG는 그대로 굽는다(벡터는 크게 그릴 필요 없음)', () {
+      expect(petSvgHasRaster('<svg viewBox="0 0 10 10"><rect width="10" height="10"/><use href="#a"/></svg>'), isFalse);
+      expect(petSvgHasRaster(animatedPetSvg), isTrue, reason: '사용자 펫 모양(base64 PNG)');
+      expect(petSvgHasRaster('<svg><image href="data:image/jpeg;base64,AAAA"/></svg>'), isTrue);
+    });
+
+    test('크게 그리는 배수는 2의 거듭제곱, 임시 캔버스는 petBakeScratchPixels를 넘지 않는다', () {
+      expect(petBakeSupersample(285), 4); // 1140
+      expect(petBakeSupersample(60), 16); // 960
+      expect(petBakeSupersample(1500), 1); // 이미 크다
+      for (final px in [1, 20, 100, 285, 700, 1024]) {
+        expect(px * petBakeSupersample(px), lessThanOrEqualTo(petBakeScratchPixels));
       }
     });
   });
