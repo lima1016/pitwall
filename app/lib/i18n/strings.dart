@@ -362,6 +362,7 @@ abstract class Strings {
 
   /// 메인 폴더에서 도는 세션·메인 폴더 줄의 짧은 배지 (사이드바 세션 줄, worktree 패널).
   String get mainBadge;
+  String get worktreeBadge;
   String get newBranch;
   String get newBranchPlaceholder;
   String get newBase;

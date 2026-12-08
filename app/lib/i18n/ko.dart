@@ -554,6 +554,8 @@ class KoStrings extends Strings {
   @override
   final mainBadge = '메인';
   @override
+  final worktreeBadge = 'worktree';
+  @override
   final newBranch = '브랜치';
   @override
   final newBranchPlaceholder = '자동';

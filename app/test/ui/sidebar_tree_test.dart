@@ -147,6 +147,31 @@ void main() {
       expect(tip('bbbb2222').message, isNot(contains(ko.mainBadge)), reason: 'worktree 세션');
     });
 
+    testWidgets('worktree 세션 줄 끝에만 갈래 아이콘, 메인 폴더(하위 폴더 포함)는 없다 (2026-12-08)', (tester) async {
+      await pumpApp(tester, sessions: [
+        session('aaaa1111', name: 'monza'),
+        session('cccc3333', name: 'spa', workspace: 'C:/git/app/docs'),
+        session('bbbb2222', branch: 'feat/login', workspace: 'C:/git/app-login'),
+      ]);
+      await tapProject(tester, 'p1');
+      Finder fork(String id) => find.descendant(of: sessionRow(id), matching: find.byIcon(Icons.call_split));
+      expect(fork('aaaa1111'), findsNothing, reason: '메인 폴더');
+      expect(fork('cccc3333'), findsNothing, reason: '메인 폴더 안 하위 폴더');
+      expect(fork('bbbb2222'), findsOneWidget, reason: 'worktree');
+      final tip = tester.widget<Tooltip>(find.descendant(of: sessionRow('bbbb2222'), matching: find.byType(Tooltip)).first);
+      expect(tip.message, contains(ko.worktreeBadge));
+    });
+
+    testWidgets('대기 중인 worktree 세션은 pill만, 갈래 아이콘은 툴팁으로 (좁은 사이드바에서 넘치지 않게)', (tester) async {
+      await pumpApp(tester, sessions: [
+        session('bbbb2222', branch: 'feat/login', workspace: 'C:/git/app-login', status: Status.needsPermission),
+      ]);
+      await tapProject(tester, 'p1');
+      expect(find.descendant(of: sessionRow('bbbb2222'), matching: find.byIcon(Icons.call_split)), findsNothing);
+      final tip = tester.widget<Tooltip>(find.descendant(of: sessionRow('bbbb2222'), matching: find.byType(Tooltip)).first);
+      expect(tip.message, contains(ko.worktreeBadge));
+    });
+
     testWidgets('바꾼 이름이 있으면 브랜치 대신 그 이름 (탭과 같은 이름)', (tester) async {
       await pumpApp(tester, sessions: [session('aaaa1111', branch: 'feat/login', name: '로그인 고치기')]);
       await tapProject(tester, 'p1');
