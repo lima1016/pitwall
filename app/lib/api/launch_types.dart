@@ -120,7 +120,10 @@ List<WorktreeEntry> parseLaunchWorktrees(Object? gitSummary, String projectPath)
 }
 
 /// 경로 비교 키: 구분자를 `/`로, 끝 구분자를 떼고, 소문자로 (Windows는 대소문자를 가리지 않는다).
-String pathKey(String path) => path.replaceAll('\\', '/').replaceAll(RegExp(r'/+$'), '').toLowerCase();
+String pathKey(String path) => path.replaceAll('\\', '/').replaceAll(_trailingSlashes, '').toLowerCase();
+
+// 빌드마다 사이드바·오른쪽 패널이 세션 수만큼 부른다: 정규식을 한 번만 만든다 (렉 개선 2026-12-08).
+final _trailingSlashes = RegExp(r'/+$');
 
 /// 경로의 마지막 조각. 없으면 경로 그대로.
 String lastSegment(String path) {

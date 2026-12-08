@@ -13,6 +13,7 @@ import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/state/board_state.dart';
 import 'package:pitwall_app/state/sidebar_tree.dart';
 import 'package:pitwall_app/theme/tokens.dart';
+import 'package:pitwall_app/ui/board_view.dart' show MainArea;
 import 'package:pitwall_app/ui/dialog_kit.dart' show PwPressable;
 import 'package:pitwall_app/ui/focus_screen.dart' show SplitPaneView;
 import 'package:pitwall_app/ui/sidebar.dart' show Sidebar;
@@ -200,6 +201,18 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('tree-chevron-p1')));
       await tester.pumpAndSettle();
       expect(sessionRow('aaaa1111'), findsNothing);
+    });
+
+    testWidgets('꺾쇠로 펼치고 접기만 하면 가운데 영역(터미널 칸)은 다시 빌드하지 않는다 (렉 개선 2026-12-08)', (tester) async {
+      final tree = SidebarTree(SettingsStore(null));
+      addTearDown(tree.dispose);
+      await pumpApp(tester, sessions: [session('aaaa1111'), session('wwww1111', project: 'p2')], tree: tree);
+      await tapProject(tester, 'p1');
+      MainArea.debugBuilds = 0;
+      await tester.tap(find.byKey(const ValueKey('tree-chevron-p2')));
+      await tester.pumpAndSettle();
+      expect(sessionRow('wwww1111'), findsOneWidget, reason: '사이드바는 바뀐다');
+      expect(MainArea.debugBuilds, 0);
     });
 
     testWidgets('펼침 상태는 넘겨준 SidebarTree에 남는다', (tester) async {

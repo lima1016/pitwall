@@ -73,8 +73,16 @@ class MainArea extends StatelessWidget {
   /// Jira 화면 상태. Jira 화면이 열려 있을 때만 있다 ([jiraOpen]). 왼쪽 메뉴는 사이드바가 같은 상태로 그린다.
   final JiraScreen? jira;
 
+  /// 테스트용: 디버그 빌드에서 [build]가 불린 횟수 (렉 개선 2026-12-08: 사이드바만 바뀌면 다시 빌드하지 않는다).
+  @visibleForTesting
+  static int debugBuilds = 0;
+
   @override
   Widget build(BuildContext context) {
+    assert(() {
+      debugBuilds++;
+      return true;
+    }());
     final focused = controller.focused;
     final live = _live(controller);
     final jira = this.jira;
