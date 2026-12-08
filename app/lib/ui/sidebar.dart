@@ -476,6 +476,7 @@ class _SidebarState extends State<Sidebar> {
         tint: tint,
         inset: inset,
         mainFolder: pathKey(s.workspace) == pathKey(pr.path),
+        worktree: !_inFolder(s.workspace, pr.path),
         onTap: () => controller.openSession(s),
       ),
     );
@@ -1395,4 +1396,11 @@ class _SidebarError extends StatelessWidget {
       ],
     ),
   );
+}
+
+/// [path]가 [folder]이거나 그 안인가 (대소문자·구분자 무시). 메인 폴더 안 하위 폴더 세션은 worktree가 아니다.
+bool _inFolder(String path, String folder) {
+  final k = pathKey(path);
+  final f = pathKey(folder);
+  return k == f || k.startsWith('$f/');
 }

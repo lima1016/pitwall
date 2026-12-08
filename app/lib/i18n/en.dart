@@ -568,6 +568,8 @@ class EnStrings extends Strings {
   @override
   final mainBadge = 'Main';
   @override
+  final worktreeBadge = 'Worktree';
+  @override
   final newBranch = 'Branch';
   @override
   final newBranchPlaceholder = 'auto';
