@@ -53,10 +53,15 @@ bool isWorktreeGone(Object e) =>
 bool isWorktreeLocked(Object e) => e is ApiException && e.statusCode == 409 && e.serverMessage == 'locked';
 
 /// worktree 정리 응답이 "git이 무시하는 파일 있음"(409 `ignored`)이면 그 경로들, 아니면 null.
-List<String>? ignoredFiles(Object e) {
+List<String>? ignoredFiles(Object e) => _conflictPaths(e, 'ignored');
+
+/// worktree 정리 응답이 "링크·정션 있음"(409 `links`)이면 그 경로들, 아니면 null.
+List<String>? linkPaths(Object e) => _conflictPaths(e, 'links');
+
+List<String>? _conflictPaths(Object e, String key) {
   if (e is! ApiException || e.statusCode != 409) return null;
   final body = e.body;
-  final list = body is Map ? body['ignored'] : null;
+  final list = body is Map ? body[key] : null;
   if (list is! List) return null;
   final files = [
     for (final f in list)
@@ -329,11 +334,13 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   }
 
   /// git이 무시하는 파일이 있으면 409([ignoredFiles]): 사용자가 확인하면 [ignoredOk]로 다시 보낸다.
-  Future<WorktreeRemoved> removeWorktree(String projectId, String path, {bool ignoredOk = false}) async =>
+  /// 링크·정션이 있으면 409([linkPaths]): 확인하면 [linksOk]로 다시 보내 링크만 지우고 정리한다.
+  Future<WorktreeRemoved> removeWorktree(String projectId, String path, {bool ignoredOk = false, bool linksOk = false}) async =>
       WorktreeRemoved.parse(
         await _json('POST', '/api/projects/${_seg(projectId)}/worktrees/remove', {
           'path': path,
           if (ignoredOk) 'ignored_ok': true,
+          if (linksOk) 'links_ok': true,
         }),
       );
 

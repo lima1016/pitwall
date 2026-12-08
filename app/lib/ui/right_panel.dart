@@ -16,7 +16,7 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
-import '../api/client.dart' show ApiException, ignoredFiles, isWorktreeGone;
+import '../api/client.dart' show ApiException, ignoredFiles, isWorktreeGone, linkPaths;
 import '../api/launch_types.dart';
 import '../api/project_types.dart';
 import '../api/types.dart';
@@ -483,24 +483,32 @@ class _RightPanelState extends State<RightPanel> {
     confirmLabel: L.rpCleanup,
     danger: true,
     run: () async {
-      (String, bool) done(WorktreeRemoved r) => (r.branchDeleted ? L.rpCleaned(r.branch) : L.rpCleanedKeptBranch(r.branch), true);
-      try {
-        return done(await c.removeWorktree(pr.id, w.path));
-      } on Object catch (e) {
-        // 다른 곳에서 이미 지웠다: 알릴 것 없이 다시 읽는다.
-        if (isWorktreeGone(e)) return (null, true);
-        // git이 무시하는 파일(.env 등)이 있다: 한 번 더 묻고 지운다 (#255).
-        final files = ignoredFiles(e);
-        if (files == null || !mounted) rethrow;
-        final ok = await showConfirm(
-          context,
-          title: L.rpCleanup,
-          body: L.rpCleanupIgnored(files),
-          confirmLabel: L.rpCleanup,
-          danger: true,
-        );
-        if (!ok) return (null, false);
-        return done(await c.removeWorktree(pr.id, w.path, ignoredOk: true));
+      Future<bool> ask(String body) =>
+          showConfirm(context, title: L.rpCleanup, body: body, confirmLabel: L.rpCleanup, danger: true);
+      var ignoredOk = false;
+      var linksOk = false;
+      while (true) {
+        try {
+          final r = await c.removeWorktree(pr.id, w.path, ignoredOk: ignoredOk, linksOk: linksOk);
+          return (r.branchDeleted ? L.rpCleaned(r.branch) : L.rpCleanedKeptBranch(r.branch), true);
+        } on Object catch (e) {
+          // 다른 곳에서 이미 지웠다: 알릴 것 없이 다시 읽는다.
+          if (isWorktreeGone(e)) return (null, true);
+          if (!mounted) rethrow;
+          // 링크·정션(node_modules 등)이 있다: 링크만 지워도 되는지 묻는다 (#198).
+          final links = linkPaths(e);
+          // git이 무시하는 파일(.env 등)이 있다: 한 번 더 묻고 지운다 (#255).
+          final files = ignoredFiles(e);
+          if (!linksOk && links != null) {
+            if (!await ask(L.rpCleanupLinks(links))) return (null, false);
+            linksOk = true;
+          } else if (!ignoredOk && files != null) {
+            if (!await ask(L.rpCleanupIgnored(files))) return (null, false);
+            ignoredOk = true;
+          } else {
+            rethrow;
+          }
+        }
       }
     },
   );

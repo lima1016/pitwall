@@ -198,6 +198,51 @@ pub fn contains_link_within(dir: &Path, budget: usize) -> bool {
     link_walk(dir, &mut left).is_some()
 }
 
+/// `dir` 아래(자신 제외)의 링크·재분석 지점을 모두 찾는다. 링크 안으로는 들어가지 않는다.
+/// 다 훑지 못하면(읽을 수 없는 폴더·항목) 그곳을 [`LinkHit::Unreadable`]로 돌려준다.
+pub fn find_links(dir: &Path) -> Result<Vec<PathBuf>, LinkHit> {
+    let mut found = Vec::new();
+    links_walk(dir, &mut found)?;
+    Ok(found)
+}
+
+fn links_walk(dir: &Path, found: &mut Vec<PathBuf>) -> Result<(), LinkHit> {
+    let unreadable = || LinkHit::Unreadable(dir.to_path_buf());
+    let entries = std::fs::read_dir(dir).map_err(|_| unreadable())?;
+    for entry in entries {
+        let entry = entry.map_err(|_| unreadable())?;
+        let path = entry.path();
+        let md = entry
+            .metadata()
+            .map_err(|_| LinkHit::Unreadable(path.clone()))?;
+        if is_link(&md) {
+            found.push(path);
+        } else if md.is_dir() {
+            links_walk(&path, found)?;
+        }
+    }
+    Ok(())
+}
+
+/// 링크·정션 자체만 지운다. 가리키는 곳은 따라가지 않는다. 지우기 직전 다시 보아 링크가 아니면
+/// 지우지 않고 오류를 돌려준다.
+pub fn remove_link(path: &Path) -> std::io::Result<()> {
+    let md = std::fs::symlink_metadata(path)?;
+    if !is_link(&md) {
+        return Err(std::io::Error::other("not a link"));
+    }
+    // Windows: 폴더 링크·정션은 폴더처럼(RemoveDirectory), 파일 링크는 파일처럼 지운다. 둘 다 링크만 없앤다.
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
+        if md.file_attributes() & FILE_ATTRIBUTE_DIRECTORY != 0 {
+            return std::fs::remove_dir(path);
+        }
+    }
+    std::fs::remove_file(path)
+}
+
 fn link_walk(dir: &Path, left: &mut usize) -> Option<LinkHit> {
     let unreadable = || Some(LinkHit::Unreadable(dir.to_path_buf()));
     let Ok(entries) = std::fs::read_dir(dir) else {

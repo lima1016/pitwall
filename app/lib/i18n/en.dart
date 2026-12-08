@@ -266,6 +266,8 @@ class EnStrings extends Strings {
   @override
   String rpCleanupIgnored(List<String> files) => 'Files git ignores will be deleted too.\n\n${files.join('\n')}';
   @override
+  String rpCleanupLinks(List<String> links) => 'Only the links are removed. The folders they point to are kept.\n\n${links.join('\n')}';
+  @override
   String rpCleanupConfirm(String path) =>
       'Delete the folder $path (git worktree remove). A merged branch is deleted too; an unmerged branch is kept.';
   @override

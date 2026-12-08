@@ -259,6 +259,8 @@ class KoStrings extends Strings {
   @override
   String rpCleanupIgnored(List<String> files) => 'git이 무시하는 파일도 지워집니다.\n\n${files.join('\n')}';
   @override
+  String rpCleanupLinks(List<String> links) => '링크만 지우고, 링크가 가리키는 폴더는 그대로 둡니다.\n\n${links.join('\n')}';
+  @override
   String rpCleanupConfirm(String path) => '$path 폴더를 지웁니다(git worktree remove). 합쳐진 브랜치면 브랜치도 지우고, 아니면 브랜치는 남깁니다.';
   @override
   String rpCleaned(String branch) => 'worktree와 $branch 브랜치를 지웠습니다.';

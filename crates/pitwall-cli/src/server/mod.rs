@@ -2784,6 +2784,40 @@ mod tests {
         assert_eq!(s, StatusCode::OK, "{body}");
         assert!(!env.exists());
 
+        // 안에 링크·정션이 있으면 409와 경로, `links_ok`를 보내면 링크만 지우고 정리한다 (#198).
+        let outside = dir.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("keep.txt"), "k").unwrap();
+        let linked = worktree_with_commit(&repo, "linked", "l.txt", "l");
+        #[cfg(windows)]
+        assert!(
+            std::process::Command::new("cmd")
+                .arg("/C")
+                .arg("mklink")
+                .arg("/J")
+                .arg(linked.join("dep"))
+                .arg(&outside)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, linked.join("dep")).unwrap();
+        std::fs::write(repo.join(".git/info/exclude"), "dep\n").unwrap();
+        let (s, _, body) = send(&st, worktree_req(&id, "remove", &linked)).await;
+        assert_eq!(s, StatusCode::CONFLICT, "{body}");
+        assert_eq!(parse(&body)["links"], json!(["dep"]));
+        assert!(linked.join("dep").exists());
+        let r = authed("POST", &format!("/api/projects/{id}/worktrees/remove"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(json_body(json!({ "path": linked, "links_ok": true })))
+            .unwrap();
+        let (s, _, body) = send(&st, r).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert!(!linked.exists());
+        assert!(outside.join("keep.txt").exists());
+
         // 세션 없는 worktree: 지우고, 합쳐졌으니 브랜치도 지운다.
         let other = worktree_with_commit(&repo, "other", "o.txt", "o");
         git_ok(&repo, &["merge", "-q", "--no-edit", "other"]);
