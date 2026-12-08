@@ -3,6 +3,7 @@
 // 빈 곳(로고, 버튼 사이 여백)을 끌면 창이 움직이고 두 번 누르면 최대화/복원. 맨 위 4px는 위쪽 크기 조절.
 // 창 명령은 `WindowChrome`(런너 채널) 하나로만 보낸다. 실제 창 동작은 수동으로 확인한다.
 
+import 'dart:io' show Platform;
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -36,7 +37,8 @@ class WindowDragArea extends StatelessWidget {
             ),
           ),
           child,
-          if (!chrome.maximized)
+          // macOS는 기본 제목 표시줄이 있어 이 줄이 창 가장자리가 아니다.
+          if (!chrome.maximized && !Platform.isMacOS)
             Positioned(
               left: 0,
               right: 0,

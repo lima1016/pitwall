@@ -21,7 +21,7 @@ class AddProjectDialog extends StatefulWidget {
 
   /// 폴더 선택 창. 테스트는 가짜로 바꿔 끼운다(실제 창을 띄우지 않게).
   @visibleForTesting
-  static PickFolder pickFolder = pickFolderWin32;
+  static PickFolder pickFolder = pickFolderNative;
 
   @override
   State<AddProjectDialog> createState() => _AddProjectDialogState();

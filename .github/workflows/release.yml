@@ -10,6 +10,10 @@ name: Release
 # 업데이트 서명(DESIGN.md "코드 서명"의 "업데이트 서명"): zip에 ed25519 서명(.sig)을 붙인다. 비밀 UPDATE_SIGNING_KEY가
 # 없으면 태그 릴리스는 실패하고(새 앱은 서명 없는 릴리스를 받지 않는다), 수동 실행은 서명을 건너뛴다.
 #
+# macOS(Apple Silicon): windows가 릴리스를 만든 뒤 macos가 pitwall.app(앱 + 서버 + hook)을 ad-hoc 서명해
+# pitwall-macos-arm64.zip과 .sha256을 같은 릴리스에 더한다. Apple 공증은 없고 앱 안 업데이트도 없다(다시 설치).
+# 수동 실행은 artifact로만.
+#
 # 빌드 시간: 서버(server)와 앱(app)을 따로 동시에 빌드하고 windows가 모아 묶는다.
 # 태그 실행은 다른 태그가 만든 캐시를 못 읽고 기본 브랜치(main) 캐시만 읽는다. 그래서 main push에서
 # server·app만 돌려 캐시(Rust 의존성 release 빌드, Flutter SDK)를 데워 두고, 묶기·올리기는 하지 않는다.
@@ -254,3 +258,58 @@ jobs:
           path: |
             dist\pitwall-windows-x64.zip
             dist\pitwall-windows-x64.zip.sig
+
+  macos:
+    # server의 "tag is on main" 확인을 거친 태그만 올린다. windows가 릴리스를 만든 뒤에 더한다.
+    needs: [server, windows]
+    if: github.ref != 'refs/heads/main'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - name: server build
+        run: cargo build --profile dist -p pitwall-cli -p pitwall-hook
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+      - name: app build
+        working-directory: app
+        run: flutter build macos --${{ inputs.mode == 'profile' && 'profile' || 'release' }}
+
+      # 앱 번들 안 Contents/MacOS에 서버(pitwall)와 hook(pitwall-hook)을 넣는다. 앱은 자기 옆의 pitwall을 띄운다(DESIGN.md 7.2).
+      # 넣은 뒤 번들 전체를 다시 ad-hoc 서명한다(Apple Silicon은 서명 없는 실행 파일을 띄우지 않는다).
+      - name: package zip
+        env:
+          MODE: ${{ inputs.mode == 'profile' && 'Profile' || 'Release' }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          ditto "app/build/macos/Build/Products/$MODE/pitwall_app.app" dist/pitwall.app
+          cp target/dist/pitwall target/dist/pitwall-hook dist/pitwall.app/Contents/MacOS/
+          cp LICENSE dist/pitwall.app/Contents/Resources/
+          codesign --force --deep --sign - dist/pitwall.app
+          codesign --verify --deep --strict dist/pitwall.app
+          file dist/pitwall.app/Contents/MacOS/*
+          (cd dist && ditto -c -k --keepParent pitwall.app pitwall-macos-arm64.zip)
+          (cd dist && shasum -a 256 pitwall-macos-arm64.zip > pitwall-macos-arm64.zip.sha256)
+          ls -l dist
+
+      - name: add to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.ref_name }}" dist/pitwall-macos-arm64.zip dist/pitwall-macos-arm64.zip.sha256 --clobber
+
+      - name: upload artifact (manual runs)
+        if: "!startsWith(github.ref, 'refs/tags/v')"
+        uses: actions/upload-artifact@v4
+        with:
+          name: pitwall-macos-arm64${{ inputs.mode == 'profile' && '-profile' || '' }}
+          path: |
+            dist/pitwall-macos-arm64.zip
+            dist/pitwall-macos-arm64.zip.sha256

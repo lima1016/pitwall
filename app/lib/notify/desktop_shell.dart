@@ -94,6 +94,18 @@ class WindowChrome extends ChangeNotifier {
   }
 }
 
+/// macOS 런너의 고르기 창(NSOpenPanel): `pickFolder` 또는 `pickFile {extension}`.
+/// 고른 경로, 취소하거나 채널이 없으면 null. Windows는 dart:ffi로 직접 연다(folder_picker.dart).
+Future<String?> runnerPick(String method, [Map<String, Object?>? args]) async {
+  try {
+    return await const MethodChannel(ChannelDesktopShell.channelName).invokeMethod<String>(method, args);
+  } on MissingPluginException {
+    return null;
+  } on PlatformException {
+    return null;
+  }
+}
+
 abstract interface class DesktopShell {
   /// 앱 창이 맨 앞(활성)이고 최소화되지 않았는지. 모르면 false(알리는 쪽으로).
   Future<bool> isForeground();

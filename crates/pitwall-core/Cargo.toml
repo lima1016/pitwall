@@ -32,6 +32,10 @@ keyring = { version = "3.6.3", default-features = false, features = ["windows-na
 win32job = "2.1.0"
 winsafe = { version = "0.0.29", features = ["kernel", "user"] }
 
+# 연결된 계정 토큰은 로그인 키체인에 (DESIGN.md 7.3).
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6.3", default-features = false, features = ["apple-native"] }
+
 [dev-dependencies]
 # 테스트용 가짜 MasterPty (portable-pty 오류 타입).
 anyhow = "1.0.104"

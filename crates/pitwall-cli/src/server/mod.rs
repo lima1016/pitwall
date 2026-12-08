@@ -362,6 +362,8 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
 
     let config_path = opts.config_path.clone();
     let board = tokio::task::spawn_blocking(move || Board::load(config_path)).await??;
+    // macOS는 로그인 셸에 PATH를 묻는다(최대 3초). 첫 세션을 띄울 때 기다리지 않게 미리 해 둔다.
+    tokio::task::spawn_blocking(pitwall_core::process::search_path);
     let board = Arc::new(board);
     if let Some(backup) = board.config_backup() {
         // 내용은 찍지 않는다. 옮긴 위치만 알린다.

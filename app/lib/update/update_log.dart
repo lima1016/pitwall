@@ -5,12 +5,14 @@
 
 import 'dart:io';
 
-/// 기본 위치. APPDATA를 모르면 null(기록하지 않는다).
+import '../settings/app_dir.dart';
+
+/// 기본 위치 `<앱 폴더>/logs/update.log` ([appDataDir]). 폴더를 모르면 null(기록하지 않는다).
 File? updateLogFile(Map<String, String> env) {
-  final appData = env['APPDATA'];
-  if (appData == null || appData.isEmpty) return null;
-  final sep = Platform.pathSeparator;
-  return File('$appData${sep}pitwall${sep}logs${sep}update.log');
+  final dir = appDataDir(env);
+  if (dir == null) return null;
+  final sep = appDataSep();
+  return File('$dir${sep}logs${sep}update.log');
 }
 
 class UpdateLog {

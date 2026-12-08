@@ -30,6 +30,7 @@ import '../state/jira_team.dart';
 import '../state/jira_workspace.dart';
 import '../state/split_layout.dart';
 import '../update/release_notes.dart' show WhatsNewStore;
+import 'app_dir.dart';
 
 enum ThemeChoice {
   light('light', ThemeMode.light),
@@ -89,12 +90,11 @@ AppLanguage resolveLanguage(LanguageChoice choice, Locale system) => switch (cho
   LanguageChoice.system => system.languageCode == 'ko' ? AppLanguage.ko : AppLanguage.en,
 };
 
-/// `%APPDATA%\pitwall\app_settings.json`. APPDATA를 모르면 null (저장하지 않는다).
-File? settingsFile(Map<String, String> env) {
-  final appData = env['APPDATA'];
-  if (appData == null || appData.isEmpty) return null;
-  final sep = Platform.isWindows ? r'\' : '/';
-  return File('$appData${sep}pitwall${sep}app_settings.json');
+/// `<앱 폴더>/app_settings.json` ([appDataDir]). 폴더를 모르면 null (저장하지 않는다).
+File? settingsFile(Map<String, String> env, {bool? macos}) {
+  final dir = appDataDir(env, macos: macos);
+  if (dir == null) return null;
+  return File('$dir${appDataSep(macos: macos)}app_settings.json');
 }
 
 class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore, WhatsNewStore {

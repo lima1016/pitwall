@@ -32,15 +32,17 @@ final Map<ShortcutActivator, Intent> terminalShortcuts = {
   const SingleActivator(LogicalKeyboardKey.insert, control: true): CopySelectionTextIntent.copy,
   const SingleActivator(LogicalKeyboardKey.keyV, control: true, shift: true):
       const PasteTextIntent(SelectionChangedCause.keyboard),
+  // macOS 표준 복사 키. Cmd+V는 [TerminalPane]이 먼저 받는다.
+  if (Platform.isMacOS) const SingleActivator(LogicalKeyboardKey.keyC, meta: true): CopySelectionTextIntent.copy,
 };
 
 /// 칸마다 보관하는 스크롤백 줄 수 (DESIGN.md 4.5, 13장 2026-12-05). 서버가 남기는 지난 줄(1 MiB)이 대략
 /// 이만큼이라 다시 붙어도 이만큼 올려 볼 수 있다.
 const terminalScrollback = 10000;
 
-/// Windows용 Claude Code의 "클립보드 이미지 붙여넣기" 키 Alt+V의 VT 표기 (DESIGN.md M6.6).
-/// xterm 패키지는 Alt+글자를 ESC + 대문자로 보내므로(= Alt+Shift+V) 직접 보낸다.
-const imagePasteKey = '\x1bv';
+/// Claude Code의 "클립보드 이미지 붙여넣기" 키 (DESIGN.md M6.6). Windows는 Alt+V의 VT 표기,
+/// macOS는 Ctrl+V(`0x16`). xterm 패키지는 Alt+글자를 ESC + 대문자로 보내므로(= Alt+Shift+V) 직접 보낸다.
+final imagePasteKey = Platform.isMacOS ? '\x16' : '\x1bv';
 
 /// Shift+Enter로 보내는 줄바꿈 (Claude Code 공식 문서 interactive-mode "Multiline input", terminal-config).
 /// 제출하지 않고 줄을 바꾸는 키는 어느 터미널에서나 Ctrl+J(LF)다. xterm 패키지는 Shift+Enter를
@@ -518,6 +520,10 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       return KeyEventResult.handled;
     }
     if (event.logicalKey != LogicalKeyboardKey.keyV) return KeyEventResult.ignored;
+    if (_isMacPaste(kb)) {
+      if (!widget.readOnly) _pasteOrImage(); // macOS Cmd+V는 Ctrl+V와 같다.
+      return KeyEventResult.handled;
+    }
     if (kb.isShiftPressed || kb.isMetaPressed || kb.isAltPressed == kb.isControlPressed) return KeyEventResult.ignored;
     if (widget.readOnly) return KeyEventResult.handled;
     if (kb.isAltPressed) {
@@ -566,6 +572,14 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       !kb.isControlPressed &&
       !kb.isAltPressed &&
       !kb.isMetaPressed;
+
+  /// macOS에서 Cmd만 누른 V.
+  static bool _isMacPaste(HardwareKeyboard kb) =>
+      Platform.isMacOS &&
+      kb.isMetaPressed &&
+      !kb.isControlPressed &&
+      !kb.isAltPressed &&
+      !kb.isShiftPressed;
 
   /// Shift만 누른 Enter(숫자패드 Enter 포함). 키 반복도 같다.
   static bool _isShiftEnter(KeyEvent event, HardwareKeyboard kb) {
