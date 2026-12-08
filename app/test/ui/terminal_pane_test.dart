@@ -50,6 +50,21 @@ void main() {
     expect(text, isNot(contains('�')));
   });
 
+  testWidgets('세션을 열 때의 reset은 아직 빈 터미널을 그대로 쓴다(새로 만들지 않는다)', (tester) async {
+    final hub = await pump(tester);
+    Terminal terminal() => tester.widget<TerminalView>(find.byType(TerminalView)).terminal;
+    final first = terminal();
+    (tester.state(find.byType(TerminalPane)) as PtyView).reset();
+    await tester.pump();
+    expect(terminal(), same(first));
+    hub.handleOutput('t1', base64Encode(utf8.encode('old')));
+    await tester.pump();
+    (tester.state(find.byType(TerminalPane)) as PtyView).reset();
+    await tester.pump();
+    expect(terminal(), isNot(same(first)));
+    expect(screen(tester), isNot(contains('old')));
+  });
+
   group('크기 기록 (DESIGN.md 4.5): 다시 그릴 때 그때 크기로 그린다', () {
     // ConPTY처럼: 3줄 터미널에 a~e를 찍어 a·b가 스크롤백으로 넘어간 뒤, 6줄로 커지면 맨 위부터 다시 그린다.
     final before = utf8.encode('a\r\nb\r\nc\r\nd\r\ne');

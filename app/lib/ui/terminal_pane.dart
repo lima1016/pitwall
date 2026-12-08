@@ -180,6 +180,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       }
     };
     _terminal = terminal;
+    _blank = true;
     _viewKey = GlobalKey<TerminalViewState>();
     _sizeTimer?.cancel(); // 모아 둔 크기는 지난 터미널(tag) 것이다.
     _sizeTimer = null;
@@ -217,8 +218,12 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     return t;
   }
 
+  /// 지금 터미널에 아직 출력이 오지 않았다. 세션을 열 때 오는 [reset]은 이 터미널을 그대로 쓴다.
+  bool _blank = true;
+
   @override
   void write(Uint8List data) {
+    _blank = false;
     _trace?.output(_tracePane, data);
     _decoder.add(data);
     // 분할 화면의 다른 칸 출력은 세지 않는다(입력한 칸의 echo·화면 지우기만).
@@ -274,7 +279,8 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     if (!mounted) return;
     diag.terminalReset();
     _trace?.mark(_tracePane, 'reset');
-    setState(_newTerminal);
+    // 세션을 열 때마다 오므로 빈 터미널은 다시 만들지 않는다(TerminalView를 통째로 새로 만들면 그 프레임이 무겁다).
+    if (!_blank) setState(_newTerminal);
     // 새 터미널도 지금 크기를 서버에 알린다 (첫 레이아웃 뒤).
     WidgetsBinding.instance.addPostFrameCallback((_) => _reportSize());
     _focusSoon();
