@@ -126,6 +126,9 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   late GlobalKey<TerminalViewState> _viewKey;
   final _controller = TerminalController();
 
+  /// 터미널 스크롤(스크롤백). 입력하면 맨 아래로 내린다([_toBottom]).
+  final _scroll = ScrollController();
+
   /// 드래그 중 스크롤해도 시작점이 밀리지 않게 하고, 끝 밖으로 끌면 저절로 스크롤한다 ([TerminalDragSelect]).
   late final _drag = TerminalDragSelect(
     view: () => _viewKey.currentState,
@@ -359,6 +362,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
 
   @override
   void dispose() {
+    _scroll.dispose();
     _drag.reset();
     HardwareKeyboard.instance.removeHandler(_onModifier);
     _sizeTimer?.cancel();
@@ -524,7 +528,10 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     if (event is KeyUpEvent) return KeyEventResult.ignored;
     final kb = HardwareKeyboard.instance;
     if (_isShiftEnter(event, kb)) {
-      if (!widget.readOnly) widget.hub.input(widget.tag, newlineKey);
+      if (!widget.readOnly) {
+        widget.hub.input(widget.tag, newlineKey);
+        _toBottom();
+      }
       return KeyEventResult.handled;
     }
     if (_isTextKey(event, kb)) {
@@ -618,6 +625,13 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     if (!widget.readOnly) widget.hub.input(widget.tag, imagePasteKey);
   }
 
+  /// 위로 올려 둔 터미널을 맨 아래(입력칸)로. 이미 맨 아래면 아무것도 하지 않는다.
+  void _toBottom() {
+    if (!_scroll.hasClients) return;
+    final pos = _scroll.position;
+    if (pos.pixels < pos.maxScrollExtent) pos.jumpTo(pos.maxScrollExtent);
+  }
+
   /// 클립보드에 텍스트가 있으면 텍스트 붙여넣기, 없으면(이미지 등) Claude Code에 이미지 키를 넘긴다.
   /// 복사(Ctrl+Shift+C·Ctrl+Insert·Cmd+C)는 앞 들여쓰기와 넘어간 줄 사이 공백을 정리해 넣는다([terminalSelectionText]).
   /// 블록 선택이면 xterm이 만든 글자 그대로.
@@ -630,6 +644,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   Future<void> _pasteOrImage() async {
     final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
     if (!mounted || widget.readOnly) return;
+    _toBottom();
     if (text == null || text.isEmpty) {
       _sendImageKey();
       return;
@@ -704,6 +719,9 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       _trace?.text(_tracePane, fresh.runes.length);
       _terminal.textInput(fresh);
     }
+    // 위로 올려 둔 채 치면 입력칸(맨 아래)으로. 조합 글자도 커서 자리에 그려지니 같이.
+    // Enter·화살표 같은 키는 xterm이 스스로 내린다.
+    if (!widget.readOnly && (fresh.isNotEmpty || rewritten > 0 || isComposing)) _toBottom();
 
     if (isComposing) {
       _setComposing(composing.textInside(text));
@@ -958,6 +976,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
                 _terminal,
                 key: _viewKey,
                 controller: _controller,
+                scrollController: _scroll,
                 focusNode: _focus,
                 theme: p.terminal,
                 textStyle: TerminalStyle(

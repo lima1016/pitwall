@@ -432,6 +432,47 @@ void main() {
     int resets(WidgetTester tester) =>
         tester.testTextInput.log.where((c) => c.method == 'TextInput.setEditingState').length;
 
+    /// 스크롤백을 채우고 맨 위로 올린 터미널의 스크롤 위치.
+    Future<ScrollPosition> scrolledUp(WidgetTester tester, PtyHub hub) async {
+      hub.handleOutput('t1', base64Encode(utf8.encode(List.generate(300, (i) => 'line $i').join('\r\n'))));
+      await tester.pump();
+      final pos = tester.state<ScrollableState>(find.descendant(of: find.byType(TerminalView), matching: find.byType(Scrollable))).position;
+      expect(pos.maxScrollExtent, greaterThan(0));
+      pos.jumpTo(0);
+      await tester.pump();
+      return pos;
+    }
+
+    testWidgets('위로 올린 채 글자를 치면 맨 아래(입력칸)로 내려간다. 조합을 시작해도', (tester) async {
+      final hub = await pumpLive(tester);
+      var pos = await scrolledUp(tester, hub);
+      await engine(tester, 'a');
+      expect(pos.pixels, pos.maxScrollExtent);
+
+      pos.jumpTo(0);
+      await tester.pump();
+      await engine(tester, 'aㅎ', composing: 1);
+      expect(pos.pixels, pos.maxScrollExtent, reason: '조합 글자는 커서 자리에 그려지니 보이게');
+    });
+
+    testWidgets('위로 올린 채 Shift+Enter·붙여넣기도 맨 아래로 내려간다', (tester) async {
+      final hub = await pumpLive(tester);
+      final pos = await scrolledUp(tester, hub);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft, platform: 'windows');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter, platform: 'windows');
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft, platform: 'windows');
+      await tester.pump();
+      expect(pos.pixels, pos.maxScrollExtent);
+    });
+
+    testWidgets('위로 올린 채 Shift만 누르면 그대로 둔다', (tester) async {
+      final hub = await pumpLive(tester);
+      final pos = await scrolledUp(tester, hub);
+      await tester.sendKeyEvent(LogicalKeyboardKey.shiftLeft, platform: 'windows');
+      await tester.pump();
+      expect(pos.pixels, 0);
+    });
+
     testWidgets('빨리 치면 엔진 버퍼에 앞 글자가 남아 있어도 새로 늘어난 글자만 보낸다', (tester) async {
       await pumpLive(tester);
       await engine(tester, '안');
