@@ -39,6 +39,29 @@ final Map<ShortcutActivator, Intent> terminalShortcuts = {
   if (Platform.isMacOS) const SingleActivator(LogicalKeyboardKey.keyC, meta: true): CopySelectionTextIntent.copy,
 };
 
+const _tabDigits = [
+  LogicalKeyboardKey.digit1,
+  LogicalKeyboardKey.digit2,
+  LogicalKeyboardKey.digit3,
+  LogicalKeyboardKey.digit4,
+  LogicalKeyboardKey.digit5,
+  LogicalKeyboardKey.digit6,
+  LogicalKeyboardKey.digit7,
+  LogicalKeyboardKey.digit8,
+  LogicalKeyboardKey.digit9,
+];
+
+/// 크게 보기 탭 키 Ctrl+1~9면 그 숫자, 아니면 0 (DESIGN.md 8장). Claude Code 기본 키와 겹치지 않는다.
+/// 이 키는 터미널로 보내지 않는다(Ctrl+2는 NUL 같은 제어 문자가 된다).
+int tabShortcutDigit(KeyEvent e) {
+  if (e is KeyUpEvent) return 0;
+  final n = _tabDigits.indexOf(e.logicalKey) + 1;
+  if (n == 0) return 0;
+  final k = HardwareKeyboard.instance;
+  if (!k.isControlPressed || k.isShiftPressed || k.isAltPressed || k.isMetaPressed) return 0;
+  return n;
+}
+
 /// 칸마다 보관하는 스크롤백 줄 수 (DESIGN.md 4.5, 13장 2026-12-05). 서버가 남기는 지난 줄(1 MiB)이 대략
 /// 이만큼이라 다시 붙어도 이만큼 올려 볼 수 있다.
 const terminalScrollback = 10000;
@@ -558,6 +581,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       return KeyEventResult.skipRemainingHandlers;
     }
     if (event is KeyUpEvent) return KeyEventResult.ignored;
+    if (tabShortcutDigit(event) > 0) return KeyEventResult.handled; // 크게 보기가 HardwareKeyboard에서 받는다.
     final kb = HardwareKeyboard.instance;
     if (_isShiftEnter(event, kb)) {
       if (!widget.readOnly) {
