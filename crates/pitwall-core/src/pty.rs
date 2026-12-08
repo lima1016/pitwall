@@ -79,7 +79,16 @@ fn command(tag: Uuid, spec: &SpawnSpec) -> CommandBuilder {
     for (k, v) in &spec.env {
         cmd.env(k, v);
     }
+    default_python_utf8(&mut cmd);
     cmd
+}
+
+/// Bash 도구가 띄우는 Python의 출력을 UTF-8로. 한국어 Windows에서 Python은 파이프 출력을 cp949로 써서
+/// UTF-8로 읽는 Claude Code에서 한글이 깨진다. 사용자가 `PYTHONUTF8`이나 `PYTHONIOENCODING`을 정했으면 둔다.
+fn default_python_utf8(cmd: &mut CommandBuilder) {
+    if cmd.get_env("PYTHONUTF8").is_none() && cmd.get_env("PYTHONIOENCODING").is_none() {
+        cmd.env("PYTHONUTF8", "1");
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -738,6 +747,31 @@ mod tests {
         assert!(cmd.get_env("CLAUDE_CODE_PLUGIN_DIRS").is_some());
         assert!(PARENT_SESSION_ENV.contains(&"CLAUDE_CODE_CHILD_SESSION"));
         assert!(PARENT_SESSION_ENV.contains(&"CLAUDECODE"));
+    }
+
+    /// 한국어 Windows에서 Python은 파이프 출력을 cp949로 써서 Claude Code(UTF-8로 읽음)에서 한글이 깨진다.
+    /// 사용자가 둘 중 하나라도 정했으면 건드리지 않는다 (DESIGN.md 4.5).
+    #[test]
+    fn python_utf8_only_when_user_did_not_choose() {
+        let fresh = || {
+            let mut cmd = CommandBuilder::new("claude");
+            cmd.env_remove("PYTHONUTF8");
+            cmd.env_remove("PYTHONIOENCODING");
+            cmd
+        };
+        let mut cmd = fresh();
+        default_python_utf8(&mut cmd);
+        assert_eq!(cmd.get_env("PYTHONUTF8"), Some(std::ffi::OsStr::new("1")));
+
+        let mut cmd = fresh();
+        cmd.env("PYTHONUTF8", "0");
+        default_python_utf8(&mut cmd);
+        assert_eq!(cmd.get_env("PYTHONUTF8"), Some(std::ffi::OsStr::new("0")));
+
+        let mut cmd = fresh();
+        cmd.env("PYTHONIOENCODING", "cp949");
+        default_python_utf8(&mut cmd);
+        assert_eq!(cmd.get_env("PYTHONUTF8"), None);
     }
 
     #[test]
