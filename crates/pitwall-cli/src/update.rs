@@ -26,6 +26,8 @@ pub const RETRY_FOR: Duration = Duration::from_secs(30);
 /// 앱·서버가 끝나기를 기다리는 간격과 전체 시간 (1단계 "pitwall 끄기").
 pub const EXIT_POLL: Duration = Duration::from_millis(250);
 pub const EXIT_WAIT: Duration = Duration::from_secs(10);
+/// [`EXIT_WAIT`] 뒤에도 남아 끈 pitwall exe가 사라지기를 기다리는 시간.
+pub const KILL_WAIT: Duration = Duration::from_secs(3);
 
 /// 성공한 뒤 창을 닫기까지.
 pub const CLOSE_AFTER: Duration = Duration::from_millis(1500);
@@ -281,6 +283,8 @@ pub trait Ops {
     fn holders(&mut self, roots: &[PathBuf]) -> Vec<Holder>;
     /// update.log를 둘 폴더. 모르면 None(남기지 않는다).
     fn log_dir(&self) -> Option<PathBuf>;
+    /// 프로세스를 끈다. 끄면 true.
+    fn kill(&mut self, pid: u32) -> bool;
 }
 
 struct SystemOps;
@@ -310,6 +314,10 @@ impl Ops for SystemOps {
 
     fn log_dir(&self) -> Option<PathBuf> {
         progress::logs_dir()
+    }
+
+    fn kill(&mut self, pid: u32) -> bool {
+        crate::procs::kill(pid)
     }
 }
 
@@ -650,18 +658,37 @@ fn apply_with(
     outcome
 }
 
-/// 1단계 "pitwall 끄기": 실행 파일이 `<target>` 아래인 프로세스(끝나 가는 앱, 서버)가 사라지기를
-/// [`EXIT_WAIT`]까지 기다린다. 끄지는 않는다.
+/// 1단계 "pitwall 끄기": 실행 파일이 `<target>` 아래인 pitwall 프로세스(끝나 가는 앱, 서버)가 사라지기를
+/// [`EXIT_WAIT`]까지 기다린다. 그래도 남으면(앱이 끄지 못한 서버, 두 번째 창) 그것만 끄고 [`KILL_WAIT`]까지 더 기다린다.
 fn wait_for_exit(target: &Path, ops: &mut impl Ops, report: &dyn Report, log: &mut Log<'_>) {
     lane(report, STEP_CLOSE, LaneState::Run, "");
-    let tries = (EXIT_WAIT.as_millis() / EXIT_POLL.as_millis()) as u32;
     let roots = [target.to_path_buf()];
+    let tries = (EXIT_WAIT.as_millis() / EXIT_POLL.as_millis()) as u32;
+    let mut left = Vec::new();
     for i in 0..=tries {
-        // 설치 폴더가 공용 폴더일 수 있다. pitwall 실행 파일만 기다린다.
-        let mut left = ops.holders(&roots);
-        left.retain(|h| release_files::is_own_exe(&h.name));
+        left = own_holders(ops, &roots);
         if left.is_empty() {
             log.line(&format!("closed waits={i}"));
+            lane(report, STEP_CLOSE, LaneState::Done, "");
+            return;
+        }
+        if i < tries {
+            ops.sleep(EXIT_POLL);
+        }
+    }
+    for h in left.iter() {
+        let ok = ops.kill(h.pid);
+        log.line(&format!(
+            "{} {} pid={}",
+            if ok { "killed" } else { "kill failed" },
+            clean_name(&h.name),
+            h.pid
+        ));
+    }
+    let tries = (KILL_WAIT.as_millis() / EXIT_POLL.as_millis()) as u32;
+    for i in 0..=tries {
+        if own_holders(ops, &roots).is_empty() {
+            log.line(&format!("closed after-kill waits={i}"));
             lane(report, STEP_CLOSE, LaneState::Done, "");
             return;
         }
@@ -672,6 +699,13 @@ fn wait_for_exit(target: &Path, ops: &mut impl Ops, report: &dyn Report, log: &m
     // 그래도 남으면 이름 바꾸기 단계에서 다시 기다리고, 못 하면 쥔 프로세스로 남긴다.
     log.line("closed timeout");
     lane(report, STEP_CLOSE, LaneState::Done, "");
+}
+
+/// `roots` 아래에서 도는 pitwall 실행 파일. 설치 폴더가 공용 폴더일 수 있어 다른 프로그램은 보지도 끄지도 않는다.
+fn own_holders(ops: &mut impl Ops, roots: &[PathBuf]) -> Vec<Holder> {
+    let mut left = ops.holders(roots);
+    left.retain(|h| release_files::is_own_exe(&h.name));
+    left
 }
 
 /// `moves`를 차례로 옮긴다. 막히면 남은 것을 [`RETRY_FOR`] 동안 [`RETRY_EVERY`]마다 다시 해 본다.
@@ -928,6 +962,9 @@ mod tests {
         /// 이만큼 옮긴 직후 프로세스가 죽은 것처럼 멈춘다(패닉).
         crash_after: Option<u32>,
         moved: u32,
+        /// 끄기 전까지 계속 떠 있는 프로세스.
+        stubborn: Vec<Holder>,
+        killed: Vec<u32>,
     }
 
     impl FakeOps {
@@ -948,6 +985,8 @@ mod tests {
                 log_dir: None,
                 crash_after: None,
                 moved: 0,
+                stubborn: Vec::new(),
+                killed: Vec::new(),
             }
         }
     }
@@ -984,6 +1023,15 @@ mod tests {
             self.launched.push(exe.to_path_buf());
         }
         fn holders(&mut self, roots: &[PathBuf]) -> Vec<Holder> {
+            let left: Vec<Holder> = self
+                .stubborn
+                .iter()
+                .filter(|h| !self.killed.contains(&h.pid))
+                .cloned()
+                .collect();
+            if !left.is_empty() {
+                return left;
+            }
             if self.running_polls > 0 {
                 self.running_polls -= 1;
                 return vec![holder("pitwall_app.exe", 1)];
@@ -993,6 +1041,10 @@ mod tests {
         }
         fn log_dir(&self) -> Option<PathBuf> {
             self.log_dir.clone()
+        }
+        fn kill(&mut self, pid: u32) -> bool {
+            self.killed.push(pid);
+            true
         }
     }
 
@@ -1294,6 +1346,29 @@ mod tests {
         assert_eq!(apply(&target, None, &mut ops, &rec), Outcome::Ok);
         assert_eq!(ops.sleeps, 3);
         assert!(read(&work.join("apply.log")).contains("closed waits=3"));
+    }
+
+    #[test]
+    fn kills_own_exes_left_after_exit_wait() {
+        let (_tmp, target, work) = setup();
+        let mut ops = FakeOps::new(&work);
+        ops.stubborn = vec![holder("pitwall.exe", 7), holder("notepad.exe", 9)];
+        let rec = Rec::default();
+        // notepad는 끄지 않으므로 계속 남는다: 1단계는 pitwall 것만 보고 넘어간다.
+        assert_eq!(apply(&target, None, &mut ops, &rec), Outcome::Ok);
+        assert_eq!(ops.killed, vec![7], "설치 폴더의 pitwall exe만 끈다");
+        let log = read(&work.join("apply.log"));
+        assert!(log.contains("killed pitwall.exe pid=7"), "{log}");
+        assert!(log.contains("closed after-kill"), "{log}");
+    }
+
+    #[test]
+    fn does_not_kill_when_pitwall_exits_in_time() {
+        let (_tmp, target, work) = setup();
+        let mut ops = FakeOps::new(&work);
+        ops.running_polls = 3;
+        assert_eq!(apply(&target, None, &mut ops, &Rec::default()), Outcome::Ok);
+        assert!(ops.killed.is_empty());
     }
 
     #[test]
