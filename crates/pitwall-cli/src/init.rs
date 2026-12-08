@@ -40,7 +40,7 @@ pub fn statusline_command(exe: &Path) -> String {
     format!("\"{exe}\" statusline")
 }
 
-/// owned 세션에 `claude --settings`로 넘기는 설정. 모든 hook을 `--session` 표시와 함께 넣고,
+/// owned 세션에 `claude --settings`로 넘기는 설정. 모든 hook을 `--session` 표시와 함께 넣고(도구 전·후는 async),
 /// 상태 줄은 `pitwall statusline`(컨텍스트 사용률을 보내고 사용자 상태 줄을 이어 실행)으로 둔다.
 /// 사용자 `settings.json`에는 쓰지 않는다.
 pub fn session_settings(exe: &Path) -> Value {
@@ -48,10 +48,12 @@ pub fn session_settings(exe: &Path) -> Value {
         .into_iter()
         .map(|kind| {
             let command = format!("{} {SESSION_FLAG}", hook_command(exe, kind));
-            (
-                kind.as_str().to_owned(),
-                json!([{ "hooks": [{ "type": "command", "command": command }] }]),
-            )
+            let mut hook = json!({ "type": "command", "command": command });
+            // 도구 전·후는 Claude Code가 기다리지 않게(도구마다 두 번이었다). 늦게 와도 state.rs가 거른다.
+            if matches!(kind, HookKind::PreToolUse | HookKind::PostToolUse) {
+                hook["async"] = json!(true);
+            }
+            (kind.as_str().to_owned(), json!([{ "hooks": [hook] }]))
         })
         .collect();
     json!({
@@ -585,6 +587,22 @@ mod tests {
                 format!("{} {SESSION_FLAG}", hook_command(&exe(), kind))
             );
             assert_eq!(hooks[kind.as_str()][0]["hooks"][0]["type"], "command");
+        }
+    }
+
+    /// 도구 전·후 hook만 async: Claude Code가 도구마다 hook 끝을 기다리지 않는다(렉 개선 2026-12-09, DESIGN.md 4.5).
+    /// 권한 요청은 결정을 기다려야 하고, 나머지는 상태 순서가 중요해 그대로 둔다.
+    #[test]
+    fn only_tool_hooks_are_async_in_session_settings() {
+        let v = session_settings(&exe());
+        for kind in HookKind::ALL {
+            let hook = &v["hooks"][kind.as_str()][0]["hooks"][0];
+            let tool = matches!(kind, HookKind::PreToolUse | HookKind::PostToolUse);
+            assert_eq!(
+                hook.get("async").and_then(Value::as_bool),
+                tool.then_some(true),
+                "{kind:?}"
+            );
         }
     }
 
