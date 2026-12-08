@@ -372,6 +372,14 @@ class PitwallApi implements AccountsApi, JiraApi, JiraWorkspaceApi {
   /// 서버 pid·가동 시간·세션·PTY 수.
   Future<ServerStatus> serverStatus() async => ServerStatus.parse(await _json('GET', '/api/status'));
 
+  /// 세션 시작 시간 로그가 켜져 있는지 (개발자 칸).
+  Future<bool> launchTimingLog() async => _on(await _json('GET', '/api/diag/launch-timing'));
+
+  /// 세션 시작 시간 로그를 켜고 끈다. 서버를 다시 켜면 꺼진다.
+  Future<bool> setLaunchTimingLog(bool on) async => _on(await _json('PUT', '/api/diag/launch-timing', {'on': on}));
+
+  static bool _on(Object? json) => json is Map && json['on'] == true;
+
   // ---- Claude Code hook 설치 (#40) ----
 
   /// 설치 상태. 깨진 설정이면 422, 경로를 모르면 503 [ApiException].

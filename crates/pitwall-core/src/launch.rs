@@ -149,9 +149,12 @@ impl Launcher {
     }
 
     /// 세션을 만든다. 실패하면 세션을 남기지 않는다. 블로킹(git, 프로세스 실행).
-    /// 단계별 시간을 로그에 남긴다(숫자와 위치 종류만, 경로·브랜치·첫 지시 없음).
+    /// [`timing_log`]가 켜져 있으면 단계별 시간을 로그에 남긴다(숫자와 위치 종류만, 경로·브랜치·첫 지시 없음).
     pub fn launch(&self, req: &LaunchRequest) -> Result<Session, LaunchError> {
         let (session, t) = self.launch_timed(req)?;
+        if !timing_log() {
+            return Ok(session);
+        }
         tracing::info!(
             session = %session.id,
             location = t.location,
@@ -444,6 +447,19 @@ fn auto_branch(project: &Path, sessions: &HashSet<String>) -> String {
 
 /// 작업 위치와 브랜치를 정한다. 새 worktree면 여기서 만든다. `taken`은 [`session_names`].
 /// `location`은 [`Launcher::launch`]가 고른 실제 위치(`req.location`과 다를 수 있다).
+/// 세션 시작 시간 로그를 남기는지. 앱 개발자 칸에서 켠다(기본 꺼짐, 서버를 다시 켜면 꺼진다).
+static TIMING_LOG: AtomicBool = AtomicBool::new(false);
+
+/// 세션 시작 시간 로그를 켜고 끈다.
+pub fn set_timing_log(on: bool) {
+    TIMING_LOG.store(on, Ordering::Relaxed);
+}
+
+/// 세션 시작 시간 로그가 켜져 있는지.
+pub fn timing_log() -> bool {
+    TIMING_LOG.load(Ordering::Relaxed)
+}
+
 /// 세션 시작 단계별 시간(ms). 로그에는 이 숫자와 위치 종류만 남긴다.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct LaunchTiming {

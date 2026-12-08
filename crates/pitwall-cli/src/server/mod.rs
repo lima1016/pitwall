@@ -316,6 +316,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/maintenance/disk", get(api::disk_scan))
         .route("/api/maintenance/disk/clean", post(api::disk_clean))
         .route("/api/status", get(api::server_status))
+        .route(
+            "/api/diag/launch-timing",
+            get(api::get_launch_timing).put(api::put_launch_timing),
+        )
         .route("/api/accounts", get(accounts::list).post(accounts::add))
         .route("/api/accounts/github/check", post(accounts::check_github))
         .route("/api/accounts/{id}", delete(accounts::remove))
@@ -3408,6 +3412,8 @@ mod tests {
             ("GET", "/api/maintenance/disk"),
             ("POST", "/api/maintenance/disk/clean"),
             ("GET", "/api/status"),
+            ("GET", "/api/diag/launch-timing"),
+            ("PUT", "/api/diag/launch-timing"),
         ] {
             let r = req(method, path).body(Body::empty()).unwrap();
             assert_eq!(send(&st, r).await.0, StatusCode::UNAUTHORIZED, "{path}");
@@ -3647,6 +3653,33 @@ mod tests {
                 .load(std::sync::atomic::Ordering::SeqCst),
             "끝나면 풀린다"
         );
+    }
+
+    #[tokio::test]
+    async fn launch_timing_log_is_off_until_turned_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let get = || {
+            authed("GET", "/api/diag/launch-timing")
+                .body(Body::empty())
+                .unwrap()
+        };
+        let put = |on: bool| {
+            authed("PUT", "/api/diag/launch-timing")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "on": on }).to_string()))
+                .unwrap()
+        };
+        let (status, _, body) = send(&st, get()).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body, r#"{"on":false}"#);
+
+        let (status, _, body) = send(&st, put(true)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(send(&st, get()).await.2, r#"{"on":true}"#);
+
+        send(&st, put(false)).await;
+        assert!(!pitwall_core::launch::timing_log());
     }
 
     #[tokio::test]

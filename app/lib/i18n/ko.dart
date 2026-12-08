@@ -1457,6 +1457,10 @@ class KoStrings extends Strings {
   @override
   final diagBeat = '움직임';
   @override
+  final diagLaunchTiming = '세션 시작 시간';
+  @override
+  final diagLaunchTimingHint = '단계별 시간을 서버 로그에, 서버를 다시 켜면 꺼짐';
+  @override
   final diagBeatHint = '펫·로딩 표시 멈춤, 비교 측정용';
   @override
   final diagBeatStop = '끄기';
