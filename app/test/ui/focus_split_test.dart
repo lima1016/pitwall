@@ -1,5 +1,7 @@
 // 크게 보기 분할: 칸마다 탭 줄 (orca 방식). 앱 자체 단축키는 없다(13장 2026-12-01).
 
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
 import 'package:flutter/gestures.dart' show PointerDeviceKind, kMiddleMouseButton, kSecondaryButton;
 import 'package:flutter/services.dart' show LogicalKeyboardKey, SystemChannels;
@@ -13,6 +15,7 @@ import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/state/split_layout.dart' show DropEdge, SplitBranch;
 import 'package:pitwall_app/ui/board_view.dart' show TopBar;
 import 'package:pitwall_app/ui/focus_screen.dart';
+import 'package:pitwall_app/ui/terminal_keep.dart' show TerminalKeep;
 import 'package:pitwall_app/ui/terminal_pane.dart';
 import 'package:xterm2/xterm.dart' show TerminalView;
 
@@ -201,6 +204,52 @@ void main() {
       final typed = inputs(sent, 'taga1111').join();
       expect(typed, contains('j'));
       expect(typed, contains('\x1c'));
+    });
+  });
+
+  // 렉 개선 2026-12-08 (사용자 결정 "최근 탭 몇 개만 유지"): 탭을 바꿔도 터미널을 다시 그리지 않는다.
+  group('숨은 탭 터미널은 붙여 둔다', () {
+    int attaches(List<Map<String, Object?>> sent, String tag) =>
+        sent.where((m) => m['type'] == 'pty.attach' && m['session_id'] == tag).length;
+
+    testWidgets('탭을 바꿨다 돌아오면 다시 attach하지 않고, 숨은 동안 온 출력도 이어서 보인다', (tester) async {
+      windows();
+      final c = await pumpApp(tester, sessions: [owned('taga1111'), owned('tagc3333')]);
+      final sent = connectFakeSocket(c);
+      c.openSession(c.board.byKey('taga1111')!);
+      await tester.pump();
+      c.pty.handleOutput('taga1111', base64Encode(utf8.encode('first ')));
+      await tester.pump(const Duration(milliseconds: 50));
+      c.openSession(c.board.byKey('tagc3333')!);
+      await tester.pump();
+      expect(TerminalKeep.of(c.pty).keptTags, ['taga1111']);
+      c.pty.handleOutput('taga1111', base64Encode(utf8.encode('while-hidden')));
+      await tester.pump(const Duration(milliseconds: 50));
+      c.openSession(c.board.byKey('taga1111')!);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(attaches(sent, 'taga1111'), 1, reason: '서버가 그려 둔 화면을 다시 받지 않는다');
+      final view = tester.widget<TerminalView>(find.byType(TerminalView));
+      expect(view.terminal.buffer.lines[0].toString().trimRight(), 'first while-hidden');
+    });
+
+    testWidgets('탭을 닫으면 숨은 터미널을 뗀다', (tester) async {
+      windows();
+      final c = await pumpApp(tester, sessions: [owned('taga1111'), owned('tagc3333')]);
+      connectFakeSocket(c);
+      c.openSession(c.board.byKey('taga1111')!);
+      await tester.pump();
+      c.openSession(c.board.byKey('tagc3333')!);
+      await tester.pump();
+      expect(TerminalKeep.of(c.pty).keptTags, ['taga1111']);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.addPointer(location: tester.getCenter(tabOf('taga1111')));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('focus-tab-close-taga1111')));
+      await tester.pump();
+      await tester.pump();
+      expect(TerminalKeep.of(c.pty).keptTags, isEmpty);
     });
   });
 

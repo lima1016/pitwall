@@ -201,6 +201,17 @@ class BoardController extends ChangeNotifier {
   /// 크게 보기 중인 프로젝트의 배치. 크게 보기가 아니면 null.
   SplitLayout? get split => _focusKey == null ? null : _layouts[_layoutProject];
 
+  /// 이 터미널(tag)이 어느 프로젝트든 탭 줄에 열려 있는지. 숨은 탭 터미널을 남길지 고른다([TerminalKeep]).
+  bool tagHasTab(String tag) {
+    for (final layout in _layouts.values) {
+      for (final key in layout.allKeys) {
+        final origin = board.byKey(key)?.origin;
+        if (origin is OwnedOrigin && origin.tag == tag) return true;
+      }
+    }
+    return false;
+  }
+
   /// 분할 배치 저장소 (`app_settings.json` `split_layouts`). 없으면(테스트) 저장하지 않는다.
   SplitLayoutsStore? splitStore;
 

@@ -27,6 +27,7 @@ import 'live_session.dart';
 import 'permission_actions.dart';
 import 'project_home.dart';
 import 'session_card.dart';
+import 'terminal_keep.dart' show TerminalKeep;
 import 'terminal_pane.dart';
 import 'top_bar.dart' show WindowTopRow, openNewSession;
 
@@ -85,6 +86,10 @@ class MainArea extends StatelessWidget {
     }());
     final focused = controller.focused;
     final live = _live(controller);
+    // 탭이 닫힌 숨은 터미널은 뗀다(탭 목록이 바뀌면 이 빌드가 돈다).
+    TerminalKeep.of(controller.pty)
+      ..isOpen = controller.tagHasTab
+      ..retain(controller.tagHasTab);
     final jira = this.jira;
     // 크게 보기는 머리줄 없이 탭 줄부터 (DESIGN.md 13장 2026-12-01). 돌아가기는 사이드바 "전체 세션".
     final Widget? leading;
