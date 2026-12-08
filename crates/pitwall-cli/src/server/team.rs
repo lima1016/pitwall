@@ -1,0 +1,749 @@
+//! 팀 REST (DESIGN.md 4.8, 6.1 "팀"). 허브([`TeamHub`])를 HTTP로 감싼다.
+//!
+//! 오류 본문은 `{ "error": "<code>" }`. 메시지 본문·첫 지시·안내는 로그에 남기지 않는다(허브가 팀 id·글자 수·받는
+//! 수만 남긴다).
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use pitwall_core::launch::{LaunchRequest, Launched, TeamLaunch};
+use pitwall_core::session::Session;
+use pitwall_core::team::{Sender, TeamError, To};
+use serde::Deserialize;
+use uuid::Uuid;
+
+use super::api::error;
+use super::{AppState, TAG_HEADER};
+
+fn team_error(e: TeamError) -> Response {
+    let (status, code) = match e {
+        TeamError::NotFound => (StatusCode::NOT_FOUND, "not_found"),
+        TeamError::InvalidName => (StatusCode::BAD_REQUEST, "invalid_name"),
+        TeamError::InvalidText => (StatusCode::BAD_REQUEST, "invalid_text"),
+        TeamError::NotOwned => (StatusCode::BAD_REQUEST, "not_owned"),
+        TeamError::Ended => (StatusCode::BAD_REQUEST, "ended"),
+        TeamError::NotInTeam => (StatusCode::BAD_REQUEST, "not_in_team"),
+        TeamError::DuplicateName => (StatusCode::CONFLICT, "duplicate_name"),
+        TeamError::TooMany => (StatusCode::CONFLICT, "too_many"),
+        TeamError::InOtherTeam => (StatusCode::CONFLICT, "in_other_team"),
+        TeamError::Paused => (StatusCode::CONFLICT, "team_paused"),
+    };
+    error(status, code)
+}
+
+/// 세션 경로에서 보낸 세션이 팀원이 아니다(tag 없음·모름·팀 밖).
+fn not_member() -> Response {
+    error(StatusCode::FORBIDDEN, "not_in_team")
+}
+
+/// `POST /api/sessions`의 `team`이 그 프로젝트 팀이 아니다: 400 `unknown_team`.
+pub(super) struct UnknownTeam;
+
+impl IntoResponse for UnknownTeam {
+    fn into_response(self) -> Response {
+        error(StatusCode::BAD_REQUEST, "unknown_team")
+    }
+}
+
+#[derive(Deserialize)]
+pub struct TeamName {
+    name: String,
+}
+
+/// `to`: `"all"`, 이름 하나, 또는 목록.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ToBody {
+    One(String),
+    Many(Vec<String>),
+}
+
+impl ToBody {
+    fn into_to(self) -> To {
+        match self {
+            ToBody::One(s) if s == "all" => To::All,
+            ToBody::One(s) => To::Some(vec![s]),
+            ToBody::Many(v) => To::Some(v),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct SendBody {
+    to: ToBody,
+    text: String,
+}
+
+pub async fn list(State(st): State<AppState>, Path(project_id): Path<String>) -> Response {
+    if st.board.project(&project_id).is_none() {
+        return team_error(TeamError::NotFound);
+    }
+    let teams: Vec<_> = st
+        .teams
+        .snapshot()
+        .into_iter()
+        .filter(|t| t.project_id == project_id)
+        .collect();
+    Json(teams).into_response()
+}
+
+pub async fn create(
+    State(st): State<AppState>,
+    Path(project_id): Path<String>,
+    Json(body): Json<TeamName>,
+) -> Response {
+    match st.teams.create(&project_id, &body.name) {
+        Ok(team) => (StatusCode::CREATED, Json(team)).into_response(),
+        Err(e) => team_error(e),
+    }
+}
+
+pub async fn rename(
+    State(st): State<AppState>,
+    Path(team_id): Path<String>,
+    Json(body): Json<TeamName>,
+) -> Response {
+    match st.teams.rename(&team_id, &body.name) {
+        Ok(team) => Json(team).into_response(),
+        Err(e) => team_error(e),
+    }
+}
+
+pub async fn delete(State(st): State<AppState>, Path(team_id): Path<String>) -> Response {
+    match st.teams.delete(&team_id) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => team_error(e),
+    }
+}
+
+pub async fn add_member(
+    State(st): State<AppState>,
+    Path((team_id, session)): Path<(String, String)>,
+) -> Response {
+    match st.teams.add_member(&team_id, &session) {
+        Ok(s) => Json(s).into_response(),
+        Err(e) => team_error(e),
+    }
+}
+
+pub async fn remove_member(
+    State(st): State<AppState>,
+    Path((team_id, session)): Path<(String, String)>,
+) -> Response {
+    match st.teams.remove_member(&team_id, &session) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => team_error(e),
+    }
+}
+
+pub async fn messages(State(st): State<AppState>, Path(team_id): Path<String>) -> Response {
+    match st.teams.messages(&team_id) {
+        Ok(m) => Json(m).into_response(),
+        Err(e) => team_error(e),
+    }
+}
+
+/// 앱(사용자)이 보낸다. 멈춘 팀에도 받아 기록한다([이어가기] 뒤에 넣는다).
+pub async fn send_user(
+    State(st): State<AppState>,
+    Path(team_id): Path<String>,
+    Json(body): Json<SendBody>,
+) -> Response {
+    let to = body.to.into_to();
+    match st.teams.send(Some(&team_id), Sender::User, &to, &body.text) {
+        Ok(m) => (StatusCode::CREATED, Json(m)).into_response(),
+        Err(e) => team_error(e),
+    }
+}
+
+/// 세션 CLI(`pitwall team send`)가 보낸다. `X-Pitwall-Session-Tag`의 tag가 팀원이어야 한다.
+pub async fn send_session(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<SendBody>,
+) -> Response {
+    let tag = headers
+        .get(TAG_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| Uuid::parse_str(v.trim()).ok());
+    let Some(tag) = tag.filter(|t| st.teams.team_of(*t).is_some()) else {
+        return not_member();
+    };
+    let to = body.to.into_to();
+    match st.teams.send(None, Sender::Session(tag), &to, &body.text) {
+        Ok(m) => (StatusCode::CREATED, Json(m)).into_response(),
+        // 그 사이 팀에서 빠졌다.
+        Err(TeamError::NotInTeam) if st.teams.team_of(tag).is_none() => not_member(),
+        Err(e) => team_error(e),
+    }
+}
+
+pub async fn resume(State(st): State<AppState>, Path(team_id): Path<String>) -> Response {
+    match st.teams.resume(&team_id) {
+        Ok(_) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => team_error(e),
+    }
+}
+
+/// `POST /api/sessions`의 `team`을 띄우기 전에 확인한다: 그 프로젝트의 팀이어야 하고 이전 대화 열기가 아니어야
+/// 한다. 아니면 400 `unknown_team`(worktree를 만들지 않는다).
+pub(super) fn team_for_launch(
+    st: &AppState,
+    req: &LaunchRequest,
+) -> Result<Option<TeamLaunch>, UnknownTeam> {
+    let Some(id) = req.team.as_deref() else {
+        return Ok(None);
+    };
+    if req.resume {
+        return Err(UnknownTeam);
+    }
+    st.teams
+        .snapshot()
+        .into_iter()
+        .find(|t| t.id == id && t.project_id == req.project_id)
+        .map(|t| {
+            Some(TeamLaunch {
+                id: t.id,
+                name: t.name,
+            })
+        })
+        .ok_or(UnknownTeam)
+}
+
+/// 팀과 함께 띄운 세션을 팀에 넣는다. 안내를 실행 인자로 못 넘겼으면 소개 메시지를 넣는다.
+/// 넣지 못해도(그 사이 팀이 지워짐 등) 세션은 그대로 돌려준다.
+pub(super) fn join_launched(st: &AppState, team: &TeamLaunch, launched: Launched) -> Session {
+    let session = launched.session;
+    let Some(tag) = session.origin.tag() else {
+        return session;
+    };
+    match st
+        .teams
+        .join_spawned(&team.id, tag, !launched.brief_in_args)
+    {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::warn!(team = %team.id, "spawned session could not join its team: {e}");
+            session
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use futures_util::StreamExt;
+    use pitwall_core::launch::{LaunchRequest, Location};
+    use pitwall_core::session::Session;
+    use serde_json::{Value, json};
+
+    use super::super::AppState;
+    use super::super::tests::{
+        Ws, authed, connect_ws, create, json_req, parse, repo_project, send, serve_on_random_port,
+        state, ws_send,
+    };
+
+    /// 진짜 포트에 띄운다. 돌려준 상태는 테스트 요청(`Host: 127.0.0.1:7311`)용 포트를 쓴다(나머지는 공유).
+    async fn serve(dir: &std::path::Path) -> (AppState, u16) {
+        let (mut st, port) = serve_on_random_port(dir).await;
+        st.port = 7311;
+        (st, port)
+    }
+
+    async fn launch(st: &AppState, project_id: &str) -> Session {
+        let launcher = st.launcher.clone();
+        let project_id = project_id.to_owned();
+        tokio::task::spawn_blocking(move || {
+            launcher.launch(&LaunchRequest {
+                project_id,
+                location: Location::MainFolder,
+                branch: None,
+                base: None,
+                worktree: None,
+                prompt: None,
+                resume: false,
+                team: None,
+            })
+        })
+        .await
+        .unwrap()
+        .unwrap()
+    }
+
+    fn tag_of(s: &Session) -> String {
+        s.origin.tag().unwrap().to_string()
+    }
+
+    async fn new_team(st: &AppState, project_id: &str, name: &str) -> String {
+        let (s, _, body) = send(
+            st,
+            json_req(
+                "POST",
+                &format!("/api/projects/{project_id}/teams"),
+                json!({ "name": name }),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{body}");
+        parse(&body)["id"].as_str().unwrap().to_owned()
+    }
+
+    async fn join(st: &AppState, team: &str, session: &Session) {
+        let (s, _, body) = send(
+            st,
+            json_req(
+                "PUT",
+                &format!("/api/teams/{team}/members/{}", session.id),
+                json!({}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+    }
+
+    fn session_send(tag: Option<&str>, body: Value) -> Request<Body> {
+        let mut r = authed("POST", "/api/team/send").header("content-type", "application/json");
+        if let Some(tag) = tag {
+            r = r.header(super::TAG_HEADER, tag);
+        }
+        r.body(Body::from(body.to_string())).unwrap()
+    }
+
+    fn stop_all(st: &AppState) {
+        for s in st.board.sessions(None) {
+            let _ = st.launcher.stop(&s.id);
+        }
+    }
+
+    #[tokio::test]
+    async fn create_rename_delete_team_http() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (_, project) = repo_project(&st, dir.path());
+
+        let id = new_team(&st, &project, "리뷰").await;
+        let (s, _, body) = send(
+            &st,
+            json_req(
+                "POST",
+                &format!("/api/projects/{project}/teams"),
+                json!({"name": "리뷰"}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CONFLICT);
+        assert_eq!(parse(&body), json!({"error": "duplicate_name"}));
+        let (s, _, body) = send(
+            &st,
+            json_req(
+                "POST",
+                &format!("/api/projects/{project}/teams"),
+                json!({"name": "가".repeat(41)}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        assert_eq!(parse(&body), json!({"error": "invalid_name"}));
+        let (s, _, body) = send(
+            &st,
+            json_req("POST", "/api/projects/nope/teams", json!({"name": "x"})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+        assert_eq!(parse(&body), json!({"error": "not_found"}));
+
+        let (s, _, body) = send(
+            &st,
+            authed("GET", &format!("/api/projects/{project}/teams"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(parse(&body)[0]["id"], id);
+        let (s, _, _) = send(
+            &st,
+            authed("GET", "/api/projects/nope/teams")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+
+        let (s, _, body) = send(
+            &st,
+            json_req(
+                "PATCH",
+                &format!("/api/teams/{id}"),
+                json!({"name": "빌드"}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(parse(&body)["name"], "빌드");
+
+        let del = || {
+            authed("DELETE", &format!("/api/teams/{id}"))
+                .body(Body::empty())
+                .unwrap()
+        };
+        assert_eq!(send(&st, del()).await.0, StatusCode::NO_CONTENT);
+        let (s, _, body) = send(&st, del()).await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+        assert_eq!(parse(&body), json!({"error": "not_found"}));
+        let (s, _, _) = send(
+            &st,
+            authed("GET", &format!("/api/teams/{id}/messages"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+    }
+
+    /// 새 라우트도 토큰이 필요하다(인증 미들웨어가 모든 라우트에 걸린다).
+    #[tokio::test]
+    async fn team_routes_require_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        for (method, path) in [
+            ("GET", "/api/projects/p/teams"),
+            ("POST", "/api/team/send"),
+            ("POST", "/api/teams/t/messages"),
+            ("DELETE", "/api/teams/t"),
+        ] {
+            let r = super::super::tests::req(method, path)
+                .body(Body::empty())
+                .unwrap();
+            assert_eq!(send(&st, r).await.0, StatusCode::UNAUTHORIZED, "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn session_send_requires_member_tag() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (_, project) = repo_project(&st, dir.path());
+        let a = launch(&st, &project).await;
+        let b = launch(&st, &project).await;
+        let c = launch(&st, &project).await;
+        let team = new_team(&st, &project, "리뷰").await;
+        join(&st, &team, &a).await;
+        join(&st, &team, &b).await;
+
+        let body = json!({"to": "all", "text": "hi"});
+        for tag in [None, Some(tag_of(&c)), Some("garbage".to_owned())] {
+            let (s, _, out) = send(&st, session_send(tag.as_deref(), body.clone())).await;
+            assert_eq!(s, StatusCode::FORBIDDEN, "{tag:?}");
+            assert_eq!(parse(&out), json!({"error": "not_in_team"}));
+        }
+        // 받는 쪽이 팀 밖이면 400(보낸 세션은 팀원).
+        let (s, _, out) = send(
+            &st,
+            session_send(Some(&tag_of(&a)), json!({"to": [c.id], "text": "hi"})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        assert_eq!(parse(&out), json!({"error": "not_in_team"}));
+        let (s, _, out) = send(
+            &st,
+            session_send(Some(&tag_of(&a)), json!({"to": "all", "text": ""})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        assert_eq!(parse(&out), json!({"error": "invalid_text"}));
+
+        let (s, _, out) = send(&st, session_send(Some(&tag_of(&a)), body)).await;
+        assert_eq!(s, StatusCode::CREATED, "{out}");
+        let m = parse(&out);
+        assert_eq!(m["from"], a.id.as_str());
+        assert_eq!(m["to"], json!([b.id]));
+        stop_all(&st);
+    }
+
+    #[tokio::test]
+    async fn member_routes_map_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (_, project) = repo_project(&st, dir.path());
+        let a = launch(&st, &project).await;
+        let t1 = new_team(&st, &project, "a").await;
+        let t2 = new_team(&st, &project, "b").await;
+        join(&st, &t1, &a).await;
+        let (s, _, out) = send(
+            &st,
+            json_req(
+                "PUT",
+                &format!("/api/teams/{t2}/members/{}", a.id),
+                json!({}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CONFLICT);
+        assert_eq!(parse(&out), json!({"error": "in_other_team"}));
+        let (s, _, out) = send(
+            &st,
+            json_req("PUT", &format!("/api/teams/{t2}/members/nope"), json!({})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+        assert_eq!(parse(&out), json!({"error": "not_found"}));
+        let rm = |team: &str| {
+            authed("DELETE", &format!("/api/teams/{team}/members/{}", a.id))
+                .body(Body::empty())
+                .unwrap()
+        };
+        let (s, _, out) = send(&st, rm(&t2)).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        assert_eq!(parse(&out), json!({"error": "not_in_team"}));
+        assert_eq!(send(&st, rm(&t1)).await.0, StatusCode::NO_CONTENT);
+        stop_all(&st);
+    }
+
+    #[tokio::test]
+    async fn paused_team_returns_409_for_sessions_but_accepts_user() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (_, project) = repo_project(&st, dir.path());
+        let a = launch(&st, &project).await;
+        let b = launch(&st, &project).await;
+        let team = new_team(&st, &project, "리뷰").await;
+        join(&st, &team, &a).await;
+        join(&st, &team, &b).await;
+        let from_a = || session_send(Some(&tag_of(&a)), json!({"to": "all", "text": "m"}));
+        // 세션끼리 20개를 넘으면 멈춘다(넘은 21번째는 기록되고 그 뒤부터 409).
+        for _ in 0..21 {
+            assert_eq!(send(&st, from_a()).await.0, StatusCode::CREATED);
+        }
+        let (s, _, out) = send(&st, from_a()).await;
+        assert_eq!(s, StatusCode::CONFLICT);
+        assert_eq!(parse(&out), json!({"error": "team_paused"}));
+        let (s, _, out) = send(
+            &st,
+            json_req(
+                "POST",
+                &format!("/api/teams/{team}/messages"),
+                json!({"to": "all", "text": "그만"}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{out}");
+        assert_eq!(parse(&out)["from"], Value::Null);
+        let (s, _, _) = send(
+            &st,
+            json_req("POST", &format!("/api/teams/{team}/resume"), json!({})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NO_CONTENT);
+        assert_eq!(send(&st, from_a()).await.0, StatusCode::CREATED);
+        let (s, _, out) = send(
+            &st,
+            authed("GET", &format!("/api/teams/{team}/messages"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        // 넣을 때 소개 2 + 세션 21 + 사용자 1 + 이어간 뒤 1.
+        assert_eq!(parse(&out).as_array().unwrap().len(), 25);
+        stop_all(&st);
+    }
+
+    async fn next_json(ws: &mut Ws) -> Value {
+        loop {
+            let msg = tokio::time::timeout(Duration::from_secs(10), ws.next())
+                .await
+                .expect("no websocket message")
+                .unwrap()
+                .unwrap();
+            if let Ok(text) = msg.to_text()
+                && let Ok(v) = serde_json::from_str::<Value>(text)
+            {
+                return v;
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn snapshot_includes_teams() {
+        let dir = tempfile::tempdir().unwrap();
+        let (st, port) = serve(dir.path()).await;
+        let (_, project) = repo_project(&st, dir.path());
+        let a = launch(&st, &project).await;
+        let team = new_team(&st, &project, "리뷰").await;
+        join(&st, &team, &a).await;
+        let mut ws = connect_ws(port).await;
+        let mut types = Vec::new();
+        loop {
+            let v = next_json(&mut ws).await;
+            let ty = v["type"].as_str().unwrap().to_owned();
+            if ty == "team.upserted" {
+                assert_eq!(v["team"]["id"], team.as_str());
+                assert_eq!(v["team"]["members"], json!([tag_of(&a)]));
+            }
+            let end = ty == "board.snapshot_end";
+            types.push(ty);
+            if end {
+                break;
+            }
+        }
+        assert_eq!(
+            types,
+            [
+                "board.snapshot_begin",
+                "session.upserted",
+                "team.upserted",
+                "board.snapshot_end"
+            ]
+        );
+        stop_all(&st);
+    }
+
+    #[tokio::test]
+    async fn team_message_event_on_send() {
+        let dir = tempfile::tempdir().unwrap();
+        let (st, port) = serve(dir.path()).await;
+        let (_, project) = repo_project(&st, dir.path());
+        let b = launch(&st, &project).await;
+        let team = new_team(&st, &project, "리뷰").await;
+        join(&st, &team, &b).await;
+        let mut ws = connect_ws(port).await;
+        super::super::tests::read_snapshot(&mut ws).await;
+        let (s, _, _) = send(
+            &st,
+            json_req(
+                "POST",
+                &format!("/api/teams/{team}/messages"),
+                json!({"to": "all", "text": "안녕"}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED);
+        loop {
+            let v = next_json(&mut ws).await;
+            if v["type"] == "team.message" {
+                assert_eq!(v["message"]["team_id"], team.as_str());
+                assert_eq!(v["message"]["text"], "안녕");
+                assert_eq!(v["message"]["to"], json!([b.id]));
+                break;
+            }
+        }
+        stop_all(&st);
+    }
+
+    /// 앱 터미널에서 친 글(`/ws` `pty.input`)은 치다 만 줄이다: 그동안 온 메시지는 PTY에 넣지 않고 큐에 둔다.
+    #[tokio::test]
+    async fn user_typing_via_ws_blocks_delivery() {
+        let dir = tempfile::tempdir().unwrap();
+        let (st, port) = serve(dir.path()).await;
+        let (_, project) = repo_project(&st, dir.path());
+        let b = launch(&st, &project).await;
+        let c = launch(&st, &project).await;
+        let team = new_team(&st, &project, "리뷰").await;
+        // 소개 메시지 없이 넣는다(소개를 넣은 뒤의 기다림과 섞이지 않게).
+        for s in [&b, &c] {
+            st.teams
+                .join_spawned(&team, s.origin.tag().unwrap(), false)
+                .unwrap();
+        }
+        let mut ws = connect_ws(port).await;
+        super::super::tests::read_snapshot(&mut ws).await;
+        ws_send(&mut ws, json!({"type": "pty.attach", "session_id": b.id})).await;
+        ws_send(
+            &mut ws,
+            json!({"type": "pty.input", "session_id": b.id, "data": "zq"}),
+        )
+        .await;
+        // 셸이 되돌려 찍은 글이 오면 그 입력은 이미 처리됐다(한 연결의 메시지는 차례로 처리한다).
+        let mut seen = String::new();
+        while !seen.contains("zq") {
+            let v = next_json(&mut ws).await;
+            if v["type"] == "pty.output" {
+                use base64::Engine;
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(v["data"].as_str().unwrap())
+                    .unwrap();
+                seen.push_str(&String::from_utf8_lossy(&bytes));
+            }
+        }
+        let (s, _, out) = send(
+            &st,
+            json_req(
+                "POST",
+                &format!("/api/teams/{team}/messages"),
+                json!({"to": "all", "text": "hi"}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{out}");
+        // 치던 b는 큐에, 안 치던 c는 바로 넣는다.
+        assert_eq!(parse(&out)["deliveries"][&b.id], "queued");
+        assert_eq!(parse(&out)["deliveries"][&c.id], "delivered");
+        stop_all(&st);
+    }
+
+    #[tokio::test]
+    async fn unknown_team_rejected_before_worktree() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (repo, project) = repo_project(&st, dir.path());
+        let other = dir.path().join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        let other = st.board.add_project(&other).unwrap().id;
+        let foreign = new_team(&st, &other, "남의 팀").await;
+        let team = new_team(&st, &project, "리뷰").await;
+
+        for body in [
+            json!({"project_id": project, "location": "new_worktree", "branch": "t1", "team": "nope"}),
+            json!({"project_id": project, "location": "new_worktree", "branch": "t1", "team": foreign}),
+            json!({"project_id": project, "location": "main_folder", "resume": true, "team": team}),
+        ] {
+            let (s, _, out) = send(&st, create(body.clone())).await;
+            assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
+            assert_eq!(parse(&out), json!({"error": "unknown_team"}));
+        }
+        assert!(st.board.sessions(None).is_empty());
+        let branches = pitwall_core::process::command("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(["branch", "--list", "t1"])
+            .output()
+            .unwrap();
+        assert!(branches.stdout.is_empty(), "worktree를 만들지 않는다");
+        assert!(!repo.parent().unwrap().join("t1").exists());
+
+        // 그 프로젝트 팀이면 띄우고 넣는다.
+        let (s, _, out) = send(
+            &st,
+            create(json!({"project_id": project, "location": "main_folder", "team": team})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{out}");
+        let session = parse(&out);
+        assert_eq!(session["team"], team.as_str());
+        let tag = session["origin"]["tag"].as_str().unwrap().parse().unwrap();
+        assert_eq!(st.teams.team_of(tag).unwrap().id, team);
+        stop_all(&st);
+    }
+
+    #[tokio::test]
+    async fn removing_the_project_deletes_its_teams() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (_, project) = repo_project(&st, dir.path());
+        new_team(&st, &project, "리뷰").await;
+        let (s, _, _) = send(
+            &st,
+            authed("DELETE", &format!("/api/projects/{project}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NO_CONTENT);
+        assert!(st.teams.snapshot().is_empty());
+    }
+}

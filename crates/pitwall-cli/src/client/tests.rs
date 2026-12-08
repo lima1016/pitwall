@@ -579,3 +579,114 @@ fn cli_websocket_is_not_counted_as_a_ui_client() {
     assert_eq!(server.st.ws_clients.load(Ordering::SeqCst), 0);
     ws.close();
 }
+
+/// ANSI 제어열과 줄바꿈을 뺀 글. 터미널이 긴 줄을 접거나 커서를 옮겨도 글만 남긴다.
+fn plain_text(raw: &str) -> String {
+    let mut out = String::new();
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\x1b' => match chars.next() {
+                // CSI: 끝 글자(0x40..=0x7e)까지
+                Some('[') => {
+                    for c in chars.by_ref() {
+                        if ('\x40'..='\x7e').contains(&c) {
+                            break;
+                        }
+                    }
+                }
+                // OSC: BEL 또는 ESC \ 까지
+                Some(']') => {
+                    while let Some(c) = chars.next() {
+                        if c == '\x07' {
+                            break;
+                        }
+                        if c == '\x1b' {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            },
+            '\r' | '\n' => {}
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// 팀 메시지가 받는 셸에 그대로 한 번 들어간다: 한글·여러 줄·`$HOME`·4096바이트 (DESIGN.md 4.8).
+/// 셸 출력에서 제어열·줄바꿈을 빼고 본문(줄바꿈 뺀 것)과 각 줄이 한 번씩 보이는지 본다. 셸마다 bracketed paste
+/// 처리가 달라(sh는 표시를 글로 받을 수 있다) 표시 자체는 보지 않는다. 실제 Claude Code의 붙여넣기 처리는 수동 확인 몫이다.
+#[test]
+fn team_message_reaches_shell_intact() {
+    let server = Server::start();
+    let ctx = &server.ctx;
+    let spawn = || {
+        ok(ctx, &["spawn", "--project", "app", "--main"])
+            .trim_end()
+            .to_owned()
+    };
+    let (a, b) = (spawn(), spawn());
+    let st = &server.st;
+    let project = st.board.projects()[0].project.id.clone();
+    let _rt = server._rt.enter();
+    server._rt.spawn(st.teams.clone().follow());
+    let team = st.teams.create(&project, "리뷰").unwrap().id;
+    for tag in [&a, &b] {
+        st.teams
+            .join_spawned(&team, tag.parse().unwrap(), false)
+            .unwrap();
+    }
+
+    let first = "t1 한글 메시지 $HOME 끝";
+    let last = "t3 마지막 줄";
+    let fill = 4096 - first.len() - last.len() - 2 - 3;
+    let middle = format!(
+        "t2 {}",
+        "0123456789".repeat(fill / 10 + 1)[..fill].to_owned()
+    );
+    let body = format!("{first}\n{middle}\n{last}");
+    assert_eq!(body.len(), 4096);
+
+    // 긴 줄을 접지 않을 만큼 넓힌다. 접으면 화면 다시 그리기가 접힌 자리 글자를 한 번 더 찍는다(입력과 무관).
+    st.launcher.resize(&b, 4500, 50).unwrap();
+    std::thread::scope(|scope| {
+        let follower = scope.spawn(|| ok(ctx, &["tail", &b, "--follow"]));
+        std::thread::sleep(Duration::from_millis(500));
+        let conn = super::http::Conn::load(&ctx.runtime_path).unwrap();
+        let agent: ureq::Agent = crate::runtime::loopback_config().build().into();
+        let resp = agent
+            .post(format!("http://127.0.0.1:{}/api/team/send", st.port))
+            .header("Authorization", conn.bearer())
+            .header(crate::server::TAG_HEADER, &a)
+            .content_type("application/json")
+            .send(
+                serde_json::json!({"to": "all", "text": body})
+                    .to_string()
+                    .as_bytes(),
+            )
+            .unwrap();
+        assert_eq!(resp.status().as_u16(), 201);
+        eventually("last line in the terminal", || {
+            plain_text(&ok(ctx, &["tail", &b]))
+                .contains(last)
+                .then_some(())
+        });
+        // Enter까지 들어갈 시간
+        std::thread::sleep(Duration::from_millis(500));
+        ok(ctx, &["stop", &b]);
+        let seen = plain_text(&follower.join().unwrap());
+        assert_eq!(seen.matches(&body.replace('\n', "")).count(), 1, "{seen:?}");
+        for line in [first, middle.as_str(), last] {
+            assert_eq!(
+                seen.matches(line).count(),
+                1,
+                "{:?} in {seen:?}",
+                &line[..line.len().min(40)]
+            );
+        }
+    });
+}

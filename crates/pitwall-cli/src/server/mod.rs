@@ -10,6 +10,7 @@ mod jira_workspace;
 mod pr_chip;
 mod restore;
 pub(crate) mod stop;
+mod team;
 mod ws;
 
 use std::net::{Ipv4Addr, SocketAddr};
@@ -25,6 +26,7 @@ use pitwall_core::launch::Launcher;
 use pitwall_core::memory::watch::MemoryWatcher;
 use pitwall_core::restore::Restore;
 use pitwall_core::session::registry::Board;
+use pitwall_core::team::TeamHub;
 
 use crate::runtime::{self, Runtime, RuntimeFile};
 
@@ -63,6 +65,8 @@ fn session_hooked(
 pub struct AppState {
     pub board: Arc<Board>,
     pub launcher: Arc<Launcher>,
+    /// 팀과 팀 메시지 (DESIGN.md 4.8). 메모리만. Board 이벤트는 `serve`가 띄우는 [`TeamHub::follow`]로 받는다.
+    pub teams: Arc<TeamHub>,
     pub token: String,
     pub port: u16,
     /// 권한 요청에 대한 사용자 응답을 기다리는 최대 시간. 테스트에서만 줄인다.
@@ -109,9 +113,11 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(board: Arc<Board>, launcher: Launcher, token: String, port: u16) -> Self {
+        let launcher = Arc::new(launcher);
         AppState {
+            teams: TeamHub::new(board.clone(), launcher.clone()),
             board,
-            launcher: Arc::new(launcher),
+            launcher,
             token,
             port,
             permission_timeout: pitwall_core::permission::WAIT_TIMEOUT,
@@ -258,6 +264,21 @@ pub fn router(state: AppState) -> Router {
         .route("/api/discover", get(api::discover_projects))
         .route("/api/projects/{id}", delete(api::remove_project))
         .route("/api/projects/{id}/groups", post(api::create_group))
+        .route(
+            "/api/projects/{id}/teams",
+            get(team::list).post(team::create),
+        )
+        .route("/api/teams/{id}", patch(team::rename).delete(team::delete))
+        .route(
+            "/api/teams/{id}/members/{session}",
+            put(team::add_member).delete(team::remove_member),
+        )
+        .route(
+            "/api/teams/{id}/messages",
+            get(team::messages).post(team::send_user),
+        )
+        .route("/api/teams/{id}/resume", post(team::resume))
+        .route("/api/team/send", post(team::send_session))
         .route(
             "/api/projects/{id}/groups/{group}",
             patch(api::update_group).delete(api::delete_group),
@@ -423,6 +444,7 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<()> {
     );
     let mut state = AppState::new(board.clone(), launcher, token, port);
     state.hook_exe = hook_exe;
+    tokio::spawn(state.teams.clone().follow());
     // 감시를 못 붙여도 서버는 뜬다. 패널은 새로 고침으로 볼 수 있다.
     match MemoryWatcher::new(board.events()) {
         Ok(watch) => {
@@ -510,24 +532,24 @@ mod tests {
     /// 테스트에서는 claude 대신 셸을 띄운다.
     const TEST_PROGRAM: &str = if cfg!(windows) { "cmd" } else { "sh" };
 
-    fn state(dir: &std::path::Path) -> AppState {
+    pub(super) fn state(dir: &std::path::Path) -> AppState {
         let board = Arc::new(Board::load(dir.join("config.toml")).unwrap());
         let launcher = Launcher::with_program(board.clone(), TEST_PROGRAM);
         AppState::new(board, launcher, TOKEN.into(), 7311)
     }
 
-    fn req(method: &str, path: &str) -> axum::http::request::Builder {
+    pub(super) fn req(method: &str, path: &str) -> axum::http::request::Builder {
         Request::builder()
             .method(method)
             .uri(path)
             .header(header::HOST, HOST)
     }
 
-    fn authed(method: &str, path: &str) -> axum::http::request::Builder {
+    pub(super) fn authed(method: &str, path: &str) -> axum::http::request::Builder {
         req(method, path).header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
     }
 
-    async fn send(st: &AppState, r: Request<Body>) -> (StatusCode, String, String) {
+    pub(super) async fn send(st: &AppState, r: Request<Body>) -> (StatusCode, String, String) {
         let res = router(st.clone()).oneshot(r).await.unwrap();
         let status = res.status();
         let ct = res
@@ -863,7 +885,10 @@ mod tests {
     }
 
     /// 커밋 하나가 있는 git 저장소 `<dir>/app`을 만들고 프로젝트로 등록한다.
-    fn repo_project(st: &AppState, dir: &std::path::Path) -> (std::path::PathBuf, String) {
+    pub(super) fn repo_project(
+        st: &AppState,
+        dir: &std::path::Path,
+    ) -> (std::path::PathBuf, String) {
         let repo = pitwall_core::paths::normalize(dir).join("app");
         std::fs::create_dir_all(&repo).unwrap();
         for args in [
@@ -895,14 +920,14 @@ mod tests {
         (repo, id)
     }
 
-    fn create(body: serde_json::Value) -> Request<Body> {
+    pub(super) fn create(body: serde_json::Value) -> Request<Body> {
         authed("POST", "/api/sessions")
             .header(header::CONTENT_TYPE, "application/json")
             .body(json_body(body))
             .unwrap()
     }
 
-    fn parse(body: &str) -> serde_json::Value {
+    pub(super) fn parse(body: &str) -> serde_json::Value {
         serde_json::from_str(body).unwrap()
     }
 
@@ -1121,7 +1146,7 @@ mod tests {
         assert_eq!(st.board.sessions(None)[0].name, None);
     }
 
-    fn json_req(method: &str, path: &str, body: serde_json::Value) -> Request<Body> {
+    pub(super) fn json_req(method: &str, path: &str, body: serde_json::Value) -> Request<Body> {
         authed(method, path)
             .header("content-type", "application/json")
             .body(Body::from(body.to_string()))
@@ -1461,11 +1486,11 @@ mod tests {
         assert_eq!(v["session"]["status"], "idle");
     }
 
-    type Ws = tokio_tungstenite::WebSocketStream<
+    pub(super) type Ws = tokio_tungstenite::WebSocketStream<
         tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
     >;
 
-    async fn serve_on_random_port(dir: &std::path::Path) -> (AppState, u16) {
+    pub(super) async fn serve_on_random_port(dir: &std::path::Path) -> (AppState, u16) {
         let listener = tokio::net::TcpListener::bind(bind_addr(0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let mut st = state(dir);
@@ -1475,7 +1500,7 @@ mod tests {
         (st, port)
     }
 
-    async fn connect_ws(port: u16) -> Ws {
+    pub(super) async fn connect_ws(port: u16) -> Ws {
         use tokio_tungstenite::tungstenite::client::IntoClientRequest;
         let mut request = format!("ws://127.0.0.1:{port}/ws")
             .into_client_request()
@@ -1488,7 +1513,7 @@ mod tests {
     }
 
     /// 연결 직후 스냅샷(`board.snapshot_begin` … `board.snapshot_end`)을 읽고 그 사이 세션 id를 돌려준다.
-    async fn read_snapshot(ws: &mut Ws) -> Vec<String> {
+    pub(super) async fn read_snapshot(ws: &mut Ws) -> Vec<String> {
         use futures_util::StreamExt;
         let mut next = async || -> serde_json::Value {
             let msg = tokio::time::timeout(Duration::from_secs(5), ws.next())
@@ -1504,6 +1529,10 @@ mod tests {
             let v = next().await;
             if v == json!({"type": "board.snapshot_end"}) {
                 return ids;
+            }
+            // 팀은 세션 뒤에 온다(DESIGN.md 6.2). 세션 id만 모은다.
+            if v["type"] == "team.upserted" {
+                continue;
             }
             assert_eq!(v["type"], "session.upserted", "{v}");
             ids.push(v["session"]["id"].as_str().unwrap().to_owned());
@@ -1595,7 +1624,7 @@ mod tests {
         panic!("ws client count never reached {n}");
     }
 
-    async fn ws_send(ws: &mut Ws, v: serde_json::Value) {
+    pub(super) async fn ws_send(ws: &mut Ws, v: serde_json::Value) {
         use futures_util::SinkExt;
         use tokio_tungstenite::tungstenite::Message;
         ws.send(Message::text(v.to_string())).await.unwrap();

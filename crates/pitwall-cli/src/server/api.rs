@@ -193,6 +193,7 @@ pub async fn discover_projects(State(st): State<AppState>) -> Response {
 }
 
 pub async fn remove_project(State(st): State<AppState>, Path(id): Path<String>) -> Response {
+    let project_id = id.clone();
     let s = st.clone();
     let result = blocking(move || {
         let r = s.board.remove_project(&id);
@@ -203,7 +204,11 @@ pub async fn remove_project(State(st): State<AppState>, Path(id): Path<String>) 
     })
     .await;
     match result {
-        Some(Ok(true)) => StatusCode::NO_CONTENT.into_response(),
+        Some(Ok(true)) => {
+            // 프로젝트 해제는 그 팀을 지운다 (DESIGN.md 4.8).
+            st.teams.remove_project(&project_id);
+            StatusCode::NO_CONTENT.into_response()
+        }
         Some(Ok(false)) => error(StatusCode::NOT_FOUND, "project not found"),
         Some(Err(e)) => board_error(e),
         None => internal(),
@@ -562,9 +567,21 @@ pub async fn create_session(
     State(st): State<AppState>,
     Json(body): Json<LaunchRequest>,
 ) -> Response {
+    // 팀은 띄우기 전에 확인한다: 틀리면 worktree를 만들지 않는다 (DESIGN.md 4.8).
+    let team = match super::team::team_for_launch(&st, &body) {
+        Ok(team) => team,
+        Err(e) => return e.into_response(),
+    };
     let launcher = st.launcher.clone();
-    let result = blocking(move || launcher.launch(&body)).await;
+    let t = team.clone();
+    let result = blocking(move || launcher.launch_with_team(&body, t.as_ref())).await;
     st.git_cache.clear(); // 새 worktree를 만들었을 수 있다 (#199).
+    let result = result.map(|r| {
+        r.map(|launched| match &team {
+            Some(team) => super::team::join_launched(&st, team, launched),
+            None => launched.session,
+        })
+    });
     match result {
         Some(Ok(session)) => {
             tracing::info!(session = %session.id, "owned session started");
