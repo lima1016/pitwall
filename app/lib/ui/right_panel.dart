@@ -407,15 +407,17 @@ class _RightPanelState extends State<RightPanel> {
     }
   }
 
-  /// [정리]: 확인 창 → 요청 1건 → 결과 말풍선 → git 요약 다시 읽기.
+  /// [정리]: 확인 창 → 요청 1건 → 결과 말풍선 → 그 프로젝트의 git 요약 다시 읽기.
   /// 확인 창에서 누르지 않으면 아무것도 보내지 않는다.
   Future<void> _op(
+    ProjectSummary pr,
     Worktree w, {
     required String title,
     required String body,
     required String confirmLabel,
     required bool danger,
-    required Future<String?> Function() run,
+    /// (알릴 말, 지워졌는지). 지워졌으면 다시 읽기 전에 줄을 뺀다.
+    required Future<(String?, bool)> Function() run,
   }) async {
     final k = pathKey(w.path);
     if (_working.contains(k)) return;
@@ -424,16 +426,40 @@ class _RightPanelState extends State<RightPanel> {
     setState(() => _working.add(k));
     String? message;
     var failed = false;
+    var removed = false;
     try {
-      message = await run();
+      (message, removed) = await run();
     } on Object catch (e) {
       failed = true;
       message = L.rpOpFailed(c.errorText(e));
     }
     if (!mounted) return;
-    setState(() => _working.remove(k));
+    setState(() {
+      _working.remove(k);
+      if (removed) _drop(pr.id, k);
+    });
     if (message != null) _notifyOp(message, failed: failed);
-    await _load();
+    await _load(only: {pr.id});
+  }
+
+  /// 지운 worktree 줄을 다시 읽기 전에 뺀다: 다시 읽기(git 요약·링크 훑기)가 끝날 때까지 남아 있지 않게.
+  void _drop(String projectId, String key) {
+    final git = _gits[projectId];
+    if (git == null) return;
+    _gits = {
+      ..._gits,
+      projectId: GitSummary(
+        branch: git.branch,
+        defaultBase: git.defaultBase,
+        lastFetch: git.lastFetch,
+        worktrees: [for (final t in git.worktrees) if (pathKey(t.path) != key) t],
+        changedFiles: git.changedFiles,
+        recentCommits: git.recentCommits,
+      ),
+    };
+    if (_cleanables[projectId] case final paths?) {
+      _cleanables = {..._cleanables, projectId: [for (final p in paths) if (pathKey(p) != key) p]};
+    }
   }
 
   /// 정리 결과·오류는 펫 말풍선으로 (목록 위에 줄을 끼우면 목록이 밀린다, 2026-12-07).
@@ -445,18 +471,19 @@ class _RightPanelState extends State<RightPanel> {
   }
 
   Future<void> _cleanup(ProjectSummary pr, Worktree w) => _op(
+    pr,
     w,
     title: L.rpCleanup,
     body: L.rpCleanupConfirm(w.path),
     confirmLabel: L.rpCleanup,
     danger: true,
     run: () async {
-      String done(WorktreeRemoved r) => r.branchDeleted ? L.rpCleaned(r.branch) : L.rpCleanedKeptBranch(r.branch);
+      (String, bool) done(WorktreeRemoved r) => (r.branchDeleted ? L.rpCleaned(r.branch) : L.rpCleanedKeptBranch(r.branch), true);
       try {
         return done(await c.removeWorktree(pr.id, w.path));
       } on Object catch (e) {
         // 다른 곳에서 이미 지웠다: 알릴 것 없이 다시 읽는다.
-        if (isWorktreeGone(e)) return null;
+        if (isWorktreeGone(e)) return (null, true);
         // git이 무시하는 파일(.env 등)이 있다: 한 번 더 묻고 지운다 (#255).
         final files = ignoredFiles(e);
         if (files == null || !mounted) rethrow;
@@ -467,7 +494,7 @@ class _RightPanelState extends State<RightPanel> {
           confirmLabel: L.rpCleanup,
           danger: true,
         );
-        if (!ok) return null;
+        if (!ok) return (null, false);
         return done(await c.removeWorktree(pr.id, w.path, ignoredOk: true));
       }
     },
@@ -1162,6 +1189,9 @@ class _WorktreeRowState extends State<_WorktreeRow> {
               borderRadius: BorderRadius.circular(R.sm),
             ),
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+            // 높이는 줄 끝 아이콘 버튼(여백 4 + 아이콘 15 + 여백 4)에 맞춰 둔다: 마우스를 올려 버튼이 나타나도 아래 줄이 밀리지 않는다.
+            child: SizedBox(
+            height: 23,
             child: Row(
               children: [
                 Icon(
@@ -1212,6 +1242,7 @@ class _WorktreeRowState extends State<_WorktreeRow> {
                     onPressed: widget.onCleanup,
                   ),
               ],
+            ),
             ),
             ),
             ),
