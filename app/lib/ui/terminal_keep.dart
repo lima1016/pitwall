@@ -1,0 +1,131 @@
+// 탭을 바꿔 터미널 칸이 사라져도 최근 탭 몇 개의 터미널은 붙여 둔다 (렉 개선 2026-12-08, 사용자 결정).
+// 다시 열 때 서버가 그려 둔 화면(최대 1 MiB)을 처음부터 다시 그리지 않는다. 대신 숨은 탭도 출력을 받아 그린다.
+
+import 'dart:convert' show ByteConversionSink;
+
+import 'package:flutter/foundation.dart';
+import 'package:xterm2/xterm.dart' show Terminal;
+
+import '../api/pty.dart';
+
+/// 허브에 붙는 화면. 칸이 있으면 칸에 넘기고, 없으면(숨은 탭) 남겨 둔 터미널에 바로 쓴다.
+class TerminalRelay implements PtyView {
+  TerminalRelay(this.target);
+
+  /// 지금 보이는 칸. null이면 숨은 탭이다.
+  PtyView? target;
+
+  /// 숨은 탭일 때 쓸 디코더(칸이 넘겨준다).
+  ByteConversionSink? _hidden;
+
+  /// 숨은 탭이 다시 그려야 할 일(다시 연결)을 만났다. 남겨 둔 터미널을 버린다.
+  VoidCallback? onStale;
+
+  @override
+  void write(Uint8List data) {
+    final t = target;
+    if (t != null) {
+      t.write(data);
+    } else {
+      _hidden?.add(data);
+    }
+  }
+
+  @override
+  void reset() {
+    final t = target;
+    if (t != null) {
+      t.reset();
+    } else {
+      onStale?.call();
+    }
+  }
+
+  @override
+  void focus() => target?.focus();
+
+  @override
+  void replaySize(int cols, int rows) {
+    final t = target;
+    if (t != null) {
+      t.replaySize(cols, rows);
+    } else {
+      onStale?.call();
+    }
+  }
+
+  @override
+  void replayDone() => target?.replayDone();
+}
+
+/// 숨은 탭 하나: 터미널, 이어 쓰는 디코더, 허브 구독.
+class KeptTerminal {
+  KeptTerminal({required this.terminal, required this.decoder, required this.relay, required this.unsubscribe});
+  final Terminal terminal;
+  final ByteConversionSink decoder;
+  final TerminalRelay relay;
+  final VoidCallback unsubscribe;
+}
+
+/// 허브마다 숨은 탭을 최근 순으로 [capacity]개까지.
+class TerminalKeep {
+  TerminalKeep._(this._hub);
+  final PtyHub _hub;
+
+  static final _byHub = Expando<TerminalKeep>('terminal keep');
+
+  static TerminalKeep of(PtyHub hub) => _byHub[hub] ??= TerminalKeep._(hub);
+
+  /// 붙여 둘 숨은 탭 수. 탭 하나에 수 MB(스크롤백), 출력이 많을 때 CPU를 조금 더 쓴다.
+  static const capacity = 6;
+
+  /// 탭이 열려 있는 tag. null이면 아무 tag나 남긴다(테스트·처음).
+  bool Function(String tag)? isOpen;
+
+  final _kept = <String, KeptTerminal>{}; // 뒤가 최근
+
+  @visibleForTesting
+  Iterable<String> get keptTags => _kept.keys;
+
+  /// 칸이 사라질 때. 남기면 true(구독은 그대로 둔다), 아니면 false(칸이 직접 뗀다).
+  bool keep(String tag, KeptTerminal k) {
+    if (!(isOpen?.call(tag) ?? true)) return false;
+    _drop(tag);
+    k.relay
+      ..target = null
+      .._hidden = k.decoder
+      ..onStale = () => _drop(tag);
+    // 숨은 동안 키 입력은 없다. 터미널이 스스로 내는 응답(커서 위치 질의 등)은 그대로 보낸다.
+    k.terminal.onOutput = (data) => _hub.input(tag, data);
+    k.terminal.onResize = null;
+    _kept[tag] = k;
+    while (_kept.length > capacity) {
+      _drop(_kept.keys.first);
+    }
+    return true;
+  }
+
+  /// 칸이 다시 열릴 때. 남겨 둔 것이 있으면 꺼내 준다(구독째로).
+  KeptTerminal? take(String tag) {
+    final k = _kept.remove(tag);
+    if (k == null) return null;
+    k.relay
+      .._hidden = null
+      ..onStale = null;
+    return k;
+  }
+
+  /// 탭이 닫힌 tag를 뗀다.
+  void retain(bool Function(String tag) open) {
+    for (final tag in _kept.keys.where((t) => !open(t)).toList()) {
+      _drop(tag);
+    }
+  }
+
+  void _drop(String tag) {
+    final k = _kept.remove(tag);
+    if (k == null) return;
+    k.relay.onStale = null;
+    k.unsubscribe();
+  }
+}

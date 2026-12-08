@@ -23,6 +23,7 @@ import 'terminal_copy.dart';
 import 'terminal_drag_select.dart';
 import 'file_drop.dart';
 import 'terminal_faint.dart';
+import 'terminal_keep.dart';
 import 'terminal_links.dart';
 
 /// 터미널 키 (DESIGN.md 13장).
@@ -155,26 +156,58 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   @override
   void initState() {
     super.initState();
-    _newTerminal();
-    _unsubscribe = widget.hub.subscribe(widget.tag, this);
+    _open();
     _focus.addListener(_syncInput);
     _focusSoon();
     terminalDropTargets.add(this);
     HardwareKeyboard.instance.addHandler(_onModifier);
   }
 
+  /// 허브에 붙인 화면(숨은 탭이 되어도 구독째로 [TerminalKeep]에 넘긴다).
+  TerminalRelay? _relay;
+
+  /// 이 tag의 터미널을 연다. 최근에 숨긴 탭이면 그 터미널을 그대로 이어 쓴다(다시 그리지 않는다).
+  void _open() {
+    final kept = TerminalKeep.of(widget.hub).take(widget.tag);
+    if (kept != null) {
+      _useTerminal(kept.terminal, kept.decoder);
+      _relay = kept.relay..target = this;
+      _unsubscribe = kept.unsubscribe;
+      return;
+    }
+    _newTerminal();
+    final relay = _relay = TerminalRelay(this);
+    _unsubscribe = widget.hub.subscribe(widget.tag, relay);
+  }
+
+  /// 칸이 사라진다. 탭이 열려 있으면 구독째 [TerminalKeep]에 남기고, 아니면 뗀다.
+  void _close(PtyHub hub, String tag) {
+    final relay = _relay, unsubscribe = _unsubscribe;
+    _relay = null;
+    _unsubscribe = null;
+    if (relay == null || unsubscribe == null) return;
+    final kept = KeptTerminal(terminal: _terminal, decoder: _decoder, relay: relay, unsubscribe: unsubscribe);
+    if (!TerminalKeep.of(hub).keep(tag, kept)) {
+      relay.target = null;
+      unsubscribe();
+    }
+  }
+
   /// 새 터미널과 UTF-8 스트리밍 디코더. 조각 경계에서 잘린 멀티바이트 문자(한글)를 이어 붙인다.
   void _newTerminal() {
-    _clearLink(rebuild: false); // 밑줄은 지난 터미널 버퍼의 칸을 가리킨다.
-    _hoverCell = null;
     // 서버 PTY는 Windows에서 ConPTY다. 줄 끝을 공백으로 채우고 다음 줄로 가므로 그 줄바꿈을 진짜 줄바꿈으로 본다.
     // reflow 끔: 크기가 바뀌면 ConPTY가 맨 위부터 다시 그리는데, 앞서 줄을 다시 접어 밀어낸 줄이 스크롤백에 겹친다.
     // 흐린 글자(추천 문구)는 테마에서 보이는 색으로 (terminal_faint.dart).
-    final terminal = FaintTerminal(
-      maxLines: terminalScrollback,
-      windowsPtyMode: Platform.isWindows,
-      reflowEnabled: false,
+    _useTerminal(
+      FaintTerminal(maxLines: terminalScrollback, windowsPtyMode: Platform.isWindows, reflowEnabled: false),
+      null,
     );
+  }
+
+  /// [terminal]을 이 칸의 터미널로. [decoder]가 있으면 숨겼던 탭이다(이미 그린 화면이 있다).
+  void _useTerminal(Terminal terminal, ByteConversionSink? decoder) {
+    _clearLink(rebuild: false); // 밑줄은 지난 터미널 버퍼의 칸을 가리킨다.
+    _hoverCell = null;
     terminal.onOutput = (data) {
       if (widget.readOnly) return;
       if (data == '\x7f') diag.backspace(toPty: true);
@@ -192,7 +225,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
       }
     };
     _terminal = terminal;
-    _blank = true;
+    _blank = decoder == null;
     _viewKey = GlobalKey<TerminalViewState>();
     _sizeTimer?.cancel(); // 모아 둔 크기는 지난 터미널(tag) 것이다.
     _sizeTimer = null;
@@ -201,7 +234,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     _replaying = false;
     _viewSize = null;
     // withCallback은 close 때 한 번만 내보내므로 쓰면 안 된다. 터미널 스트림은 닫히지 않는다.
-    _decoder = const Utf8Decoder(
+    _decoder = decoder ?? const Utf8Decoder(
       allowMalformed: true,
     ).startChunkedConversion(StringConversionSink.from(_TerminalSink(terminal)));
   }
@@ -348,9 +381,8 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   void didUpdateWidget(TerminalPane old) {
     super.didUpdateWidget(old);
     if (old.tag != widget.tag || old.hub != widget.hub) {
-      _unsubscribe?.call();
-      _newTerminal();
-      _unsubscribe = widget.hub.subscribe(widget.tag, this);
+      _close(old.hub, old.tag);
+      _open();
       _focusSoon();
     }
     if (old.readOnly != widget.readOnly) {
@@ -369,7 +401,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     _diagSizeTimer?.cancel();
     _clearLink(rebuild: false);
     terminalDropTargets.remove(this);
-    _unsubscribe?.call();
+    _close(widget.hub, widget.tag);
     _focus.removeListener(_syncInput);
     _closeInput(rebuild: false);
     _focus.dispose();
