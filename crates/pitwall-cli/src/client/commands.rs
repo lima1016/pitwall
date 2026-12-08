@@ -5,6 +5,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use base64::Engine;
+use pitwall_core::team::ENTER_DELAY;
 use serde_json::{Value, json};
 
 use super::format::{Until, is_terminal, session_table, str_field, tag_of};
@@ -17,8 +18,6 @@ use super::{CliError, CliResult, Ctx, Exit, SpawnArgs};
 const REMOVED_GRACE: Duration = Duration::from_secs(3);
 /// `spawn --wait-start`의 기본 시간 제한.
 const START_TIMEOUT: Duration = Duration::from_secs(60);
-/// `send --enter`: 글자와 Enter 사이 간격. 한 덩어리로 가면 붙여넣기로 보일 수 있다.
-const ENTER_DELAY: Duration = Duration::from_millis(200);
 /// `tail --follow`: 세션이 끝난 뒤 남은 출력을 기다리는 시간.
 const DRAIN_QUIET: Duration = Duration::from_millis(300);
 

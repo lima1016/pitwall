@@ -14,6 +14,7 @@ use super::{Origin, PendingRequest, Session, SessionEvent, SessionId, state};
 use crate::events::{BoardEvent, EventBus};
 use crate::git;
 use crate::hooks::{HookKind, HookPayload};
+use crate::names;
 use crate::permission::{Decision, PermissionWait, Resolution};
 use crate::project::{
     AddProjectError, Config, ConfigError, GroupError, Project, ProjectRoots, SessionGroup,
@@ -835,6 +836,53 @@ impl Board {
                 group: Some(group.map(str::to_owned)),
             },
         )
+    }
+
+    /// owned 세션의 팀을 정한다 (DESIGN.md 4.8). 이름이 없으면 같은 팀 안에서 겹치지 않는 서킷 이름을 붙인다.
+    /// 상태 전환이 아니고 `updated_at`도 건드리지 않는다. 팀이나 이름이 바뀌었을 때만 바로 알린다.
+    /// tag의 세션이 없으면 None.
+    pub fn set_team(&self, tag: Uuid, team: Option<&str>) -> Option<Session> {
+        let (snapshot, changed) = {
+            let mut inner = self.lock();
+            let key = inner
+                .sessions
+                .values()
+                .find(|s| s.origin.tag() == Some(tag))
+                .map(|s| s.id.clone())?;
+            let name = match (team, &inner.sessions[&key].name) {
+                (Some(t), None) => {
+                    let taken: HashSet<&str> = inner
+                        .sessions
+                        .values()
+                        .filter(|s| s.id != key && s.team.as_deref() == Some(t))
+                        .filter_map(|s| s.name.as_deref())
+                        .collect();
+                    Some(names::pick(tag.as_u128() as u64, |n| taken.contains(n)))
+                }
+                _ => None,
+            };
+            let session = inner.sessions.get_mut(&key)?;
+            let mut changed = false;
+            if session.team.as_deref() != team {
+                session.team = team.map(str::to_owned);
+                changed = true;
+            }
+            if let Some(name) = name {
+                session.name = Some(name);
+                changed = true;
+            }
+            let snapshot = session.clone();
+            if changed {
+                inner.dirty.remove(&key);
+            }
+            (snapshot, changed)
+        };
+        if changed {
+            self.bus.publish(BoardEvent::SessionUpserted {
+                session: Box::new(snapshot.clone()),
+            });
+        }
+        Some(snapshot)
     }
 
     /// 이름·그룹을 한꺼번에 바꾼다 (DESIGN.md 6.1 `PATCH /api/sessions/:id`). 검사가 하나라도 실패하면
@@ -3117,5 +3165,35 @@ mod tests {
         let summary = &b.projects()[0];
         assert_eq!(summary.project.id, pid);
         assert!(summary.groups.is_empty());
+    }
+
+    // ---- 팀 (DESIGN.md 4.8) ----
+
+    #[test]
+    fn set_team_names_unique_in_team_and_publishes_only_on_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = board(dir.path());
+        let (t1, t2) = (Uuid::new_v4(), Uuid::new_v4());
+        b.register_owned(t1, dir.path().to_owned(), None, Utc::now());
+        b.register_owned(t2, dir.path().to_owned(), None, Utc::now());
+        b.flush();
+        let mut rx = b.subscribe();
+        let s1 = b.set_team(t1, Some("team1")).unwrap();
+        let s2 = b.set_team(t2, Some("team1")).unwrap();
+        assert_eq!(s1.team.as_deref(), Some("team1"));
+        assert!(s1.name.is_some() && s2.name.is_some());
+        assert_ne!(s1.name, s2.name);
+        assert_eq!(s1.status, Status::Starting);
+        assert_eq!(drain(&mut rx).len(), 2);
+        // 같은 팀으로 다시: 아무것도 안 바뀌어 알리지 않는다.
+        assert_eq!(b.set_team(t1, Some("team1")).unwrap(), s1);
+        assert!(drain(&mut rx).is_empty());
+        let out = b.set_team(t1, None).unwrap();
+        assert_eq!(out.team, None);
+        assert_eq!(out.name, s1.name, "이름은 남긴다");
+        assert_eq!(drain(&mut rx).len(), 1);
+        assert!(b.set_team(Uuid::new_v4(), Some("x")).is_none());
+        let v = serde_json::to_value(&out).unwrap();
+        assert_eq!(v["team"], serde_json::Value::Null);
     }
 }

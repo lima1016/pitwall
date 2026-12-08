@@ -24,6 +24,10 @@ pub fn typing_after(prev: bool, data: &[u8]) -> bool {
     if data.is_empty() {
         return prev;
     }
+    // 붙여넣기(bracketed paste)는 안에 줄 끝이 있어도 제출하지 않는다.
+    if data.starts_with(b"\x1b[200~") {
+        return true;
+    }
     // 줄 끝·Ctrl+C·Esc 단독은 입력 줄을 비운다. 그 밖(ESC 시퀀스 포함)은 글자 입력.
     if data == b"\x1b" || data.iter().any(|&b| b == b'\r' || b == 0x03) {
         return false;
@@ -81,6 +85,8 @@ mod tests {
         assert!(typing_after(true, b"\x1b[A"));
         assert!(typing_after(true, b""));
         assert!(!typing_after(false, b""));
+        // 붙여넣기는 안에 CR이 있어도 제출하지 않는다.
+        assert!(typing_after(false, b"\x1b[200~a\rb\x1b[201~"));
     }
 
     #[test]

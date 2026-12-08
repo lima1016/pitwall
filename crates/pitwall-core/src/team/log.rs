@@ -70,6 +70,10 @@ impl MessageLog {
         Some(&*m)
     }
 
+    pub fn get(&self, team: &str, id: u64) -> Option<&TeamMessage> {
+        self.teams.get(team)?.iter().find(|m| m.id == id)
+    }
+
     pub fn recent(&self, team: &str) -> Vec<TeamMessage> {
         self.teams
             .get(team)
