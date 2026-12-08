@@ -2,6 +2,8 @@
 // (spec §5.3, 2026-12-03 "3줄씩 있으니까 별로" → 한 줄).
 // 표는 보이는 줄만 그린다(ListView.builder). 스크롤 끝에서 다음 페이지, 500개에서 멈춘다.
 
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -280,20 +282,60 @@ class _BodyState extends State<_Body> {
   final _focus = FocusNode(debugLabel: 'jira-table');
   int _cursor = -1;
 
+  /// ↑/↓로 옮긴 뒤 이만큼 멈추면 그 줄 상세를 받는다. 꾹 누를 때 줄마다 Jira 요청이 나가지 않게.
+  static const openDelay = Duration(milliseconds: 200);
+  static const _rowExtent = 34.0;
+  Timer? _openTimer;
+  JiraNav? _nav;
+
   JiraWorkspaceController get ws => widget.ws;
 
   @override
   void initState() {
     super.initState();
     _scroll.addListener(_onScroll);
+    _nav = ws.nav;
+    ws.addListener(_onWs);
+    // 왼쪽 메뉴에서 목록을 고르면 바로 ↑/↓를 쓸 수 있게 목록이 키를 받는다 (메뉴에는 방향키가 없다).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focus.requestFocus();
+    });
+  }
+
+  @override
+  void didUpdateWidget(_Body old) {
+    super.didUpdateWidget(old);
+    if (old.ws != ws) {
+      old.ws.removeListener(_onWs);
+      ws.addListener(_onWs);
+    }
   }
 
   @override
   void dispose() {
+    ws.removeListener(_onWs);
+    _openTimer?.cancel();
     _scroll.dispose();
     _focus.dispose();
     super.dispose();
   }
+
+  /// 다른 목록을 고르면 커서를 지우고 목록이 키를 받는다.
+  void _onWs() {
+    if (identical(ws.nav, _nav)) return;
+    _nav = ws.nav;
+    _openTimer?.cancel();
+    _cursor = -1;
+    _focus.requestFocus();
+  }
+
+  /// 화면에 그리는 차례: 에픽별 묶기면 머리줄(에픽, 줄 번호 -1)과 그 줄들, 아니면 줄 번호만.
+  List<(JiraEpicGroup?, int)> _entries() => [
+    if (ws.epicGroups)
+      for (final g in groupByEpic(ws.rows)) ...[(g, -1), for (final i in g.rows) (null, i)]
+    else
+      for (var i = 0; i < ws.rows.length; i++) (null, i),
+  ];
 
   void _onScroll() {
     if (_scroll.position.extentAfter < 200 && ws.hasMore && !ws.loadingMore) ws.loadMore();
@@ -301,21 +343,55 @@ class _BodyState extends State<_Body> {
 
   void _open(int i) {
     if (i < 0 || i >= ws.rows.length) return;
+    _openTimer?.cancel();
     setState(() => _cursor = i);
     ws.select(ws.rows[i].key);
   }
 
+  /// 화면 차례로 [step]만큼 옮기고, 보이게 굴린 뒤 멈추면 연다.
+  void _move(int step) {
+    final entries = _entries();
+    final order = [
+      for (var n = 0; n < entries.length; n++)
+        if (entries[n].$2 >= 0) n,
+    ];
+    if (order.isEmpty) return;
+    final cur = _cursor >= 0 ? _cursor : ws.rows.indexWhere((r) => r.key == ws.selectedKey);
+    final at = order.indexWhere((n) => entries[n].$2 == cur);
+    final next = at < 0 ? (step > 0 ? 0 : order.length - 1) : (at + step).clamp(0, order.length - 1);
+    final n = order[next];
+    final i = entries[n].$2;
+    if (i == cur) return;
+    setState(() => _cursor = i);
+    _reveal(n);
+    _openTimer?.cancel();
+    _openTimer = Timer(openDelay, () {
+      if (mounted && _cursor == i && i < ws.rows.length && ws.rows[i].key != ws.selectedKey) _open(i);
+    });
+  }
+
+  /// 표의 [n]번째 칸이 보이게 굴린다 (줄 높이가 고정이라 계산으로).
+  void _reveal(int n) {
+    if (!_scroll.hasClients) return;
+    final pos = _scroll.position;
+    final top = n * _rowExtent, bottom = top + _rowExtent;
+    if (top < pos.pixels) {
+      _scroll.jumpTo(top);
+    } else if (bottom > pos.pixels + pos.viewportDimension) {
+      _scroll.jumpTo((bottom - pos.viewportDimension).clamp(pos.minScrollExtent, pos.maxScrollExtent));
+    }
+  }
+
   KeyEventResult _key(FocusNode _, KeyEvent e) {
     if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
-    final n = ws.rows.length;
-    if (n == 0) return KeyEventResult.ignored;
+    if (ws.rows.isEmpty) return KeyEventResult.ignored;
     final cur = _cursor >= 0 ? _cursor : ws.rows.indexWhere((r) => r.key == ws.selectedKey);
     if (e.logicalKey == LogicalKeyboardKey.arrowDown) {
-      setState(() => _cursor = (cur + 1).clamp(0, n - 1));
+      _move(1);
       return KeyEventResult.handled;
     }
     if (e.logicalKey == LogicalKeyboardKey.arrowUp) {
-      setState(() => _cursor = (cur - 1).clamp(0, n - 1));
+      _move(-1);
       return KeyEventResult.handled;
     }
     if (e.logicalKey == LogicalKeyboardKey.enter && cur >= 0) {
@@ -325,8 +401,11 @@ class _BodyState extends State<_Body> {
     return KeyEventResult.ignored;
   }
 
+  // 불러오는 중에도 키를 받을 자리가 있게 화면 전체를 감싼다 (메뉴를 고르자마자 목록에 포커스).
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => Focus(focusNode: _focus, onKeyEvent: _key, child: _content(context));
+
+  Widget _content(BuildContext context) {
     final p = context.pal;
     if (ws.loading && ws.rows.isEmpty) {
       return const Center(child: RunSpinner(size: 18));
@@ -370,17 +449,9 @@ class _BodyState extends State<_Body> {
           sessions: JiraSessionScope.of(context) != null,
         );
         // 에픽별 묶기: 머리줄(에픽)과 줄 번호를 차례로. 끄면 줄 번호만.
-        final entries = <(JiraEpicGroup?, int)>[
-          if (ws.epicGroups)
-            for (final g in groupByEpic(ws.rows)) ...[(g, -1), for (final i in g.rows) (null, i)]
-          else
-            for (var i = 0; i < ws.rows.length; i++) (null, i),
-        ];
+        final entries = _entries();
         final extra = ws.loadingMore || ws.capped ? 1 : 0;
-        return Focus(
-          focusNode: _focus,
-          onKeyEvent: _key,
-          child: Column(
+        return Column(
             children: [
               _HeaderRow(cols: cols),
               Expanded(
@@ -388,7 +459,7 @@ class _BodyState extends State<_Body> {
                   key: const ValueKey('jira-table'),
                   controller: _scroll,
                   itemCount: entries.length + extra,
-                  itemExtent: 34,
+                  itemExtent: _rowExtent,
                   itemBuilder: (context, n) {
                     if (n >= entries.length) {
                       return Center(
@@ -414,7 +485,6 @@ class _BodyState extends State<_Body> {
                 ),
               ),
             ],
-          ),
         );
       },
     );
