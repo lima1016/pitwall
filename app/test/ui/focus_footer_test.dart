@@ -4,10 +4,13 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pitwall_app/api/pr_types.dart';
 import 'package:pitwall_app/api/types.dart';
 import 'package:pitwall_app/i18n/ko.dart';
 import 'package:pitwall_app/i18n/strings.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
+import 'package:pitwall_app/ui/focus_footer.dart';
+import 'package:pitwall_app/ui/new_session_dialog.dart';
 
 import '../widget_test.dart' show answerable, pumpApp;
 import 'focus_split_test.dart' show moveToSplit;
@@ -46,6 +49,53 @@ Finder get footer => find.byKey(const ValueKey('focus-footer'));
 String? item(WidgetTester tester, String id) => tester.widget<Text>(find.byKey(ValueKey('footer-$id'))).data;
 
 void main() {
+  // Flexible 옆 Spacer는 남는 자리를 flex 비율로만 나눠 가져, 오른쪽 끝 것이 줄 가운데쯤에 놓였다.
+  testWidgets('PR 칩은 작업 위치·브랜치가 짧아도 줄 오른쪽 끝에 붙는다', (tester) async {
+    Future<PrChip?> load(String id, {bool refresh = false}) async => const PrChip(
+      number: 7,
+      title: 't',
+      url: 'https://github.com/o/r/pull/7',
+      state: PrState.open,
+      ci: null,
+      failed: 0,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 1200,
+              child: FocusFooter(
+                session: s('tag-9', tag: 'tag-9', workspace: r'C:\w', branch: 'b'),
+                loadPr: load,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final row = tester.getRect(find.byType(FocusFooter));
+    final chip = tester.getRect(find.byKey(const ValueKey('pr-chip')));
+    expect(
+      row.right - chip.right,
+      lessThanOrEqualTo(16),
+      reason: '줄 안쪽 여백(16)만. 칩 오른쪽 ${chip.right}, 줄 오른쪽 ${row.right}',
+    );
+  });
+
+  testWidgets('새 세션 창 프로젝트 고르기의 ▾는 오른쪽 끝에 붙는다', (tester) async {
+    final c = await pumpApp(tester, sessions: [s('tag-8', tag: 'tag-8')]);
+    showNewSessionDialog(tester.element(find.byType(Scaffold).first), c, projectId: 'p1');
+    await tester.pumpAndSettle();
+    final line = tester.getRect(find.byKey(const ValueKey('new-project-p1')));
+    final icon = tester.getRect(
+      find.descendant(of: find.byKey(const ValueKey('new-project-p1')), matching: find.byIcon(Icons.unfold_more)),
+    );
+    expect(line.right - icon.right, lessThan(1), reason: '▾ 오른쪽 ${icon.right}, 줄 오른쪽 ${line.right}');
+  });
+
   testWidgets('아래 정보 줄: 컨텍스트 게이지·작업 위치·브랜치. 시작 시각·하는 일은 없다', (tester) async {
     final c = await pumpApp(
       tester,
