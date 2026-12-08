@@ -20,6 +20,7 @@ import '../diag/terminal_trace.dart';
 import '../settings/app_settings.dart';
 import '../theme/tokens.dart';
 import 'terminal_copy.dart';
+import 'terminal_drag_select.dart';
 import 'file_drop.dart';
 import 'terminal_faint.dart';
 import 'terminal_links.dart';
@@ -124,6 +125,13 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   late ByteConversionSink _decoder;
   late GlobalKey<TerminalViewState> _viewKey;
   final _controller = TerminalController();
+
+  /// 드래그 중 스크롤해도 시작점이 밀리지 않게 하고, 끝 밖으로 끌면 저절로 스크롤한다 ([TerminalDragSelect]).
+  late final _drag = TerminalDragSelect(
+    view: () => _viewKey.currentState,
+    controller: _controller,
+    terminal: () => _terminal,
+  );
   final _focus = FocusNode(debugLabel: 'terminal');
   VoidCallback? _unsubscribe;
 
@@ -351,6 +359,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
 
   @override
   void dispose() {
+    _drag.reset();
     HardwareKeyboard.instance.removeHandler(_onModifier);
     _sizeTimer?.cancel();
     _diagSizeTimer?.cancel();
@@ -930,8 +939,14 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
             onPointerDown: (e) {
               _downAt = e.buttons == kPrimaryButton ? e.position : null;
               if (!widget.readOnly && e.buttons == kPrimaryButton) _takeFocus();
+              _drag.down(e);
             },
-            onPointerUp: _onPointerUp,
+            onPointerMove: _drag.move,
+            onPointerUp: (e) {
+              _drag.reset();
+              _onPointerUp(e);
+            },
+            onPointerCancel: (_) => _drag.reset(),
             onPointerSignal: (e) => _onWheel(e, fonts),
             onPointerHover: (e) {
               _hoverAt = e.position;
