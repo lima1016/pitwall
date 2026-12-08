@@ -268,6 +268,9 @@ abstract class Strings {
   String get themeDark;
   String get themeSystem;
   String get paletteLabel;
+  String get terminalFontLabel;
+  String get terminalFontSmaller;
+  String get terminalFontLarger;
   String get paletteBasic;
   String get paletteMugunghwa;
   String get paletteForest;

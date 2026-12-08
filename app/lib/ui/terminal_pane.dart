@@ -9,7 +9,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
 
-import 'package:flutter/gestures.dart' show kPrimaryButton;
+import 'package:flutter/gestures.dart' show GestureBinding, PointerScrollEvent, PointerSignalEvent, kPrimaryButton;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:xterm2/xterm.dart';
@@ -17,6 +17,7 @@ import 'package:xterm2/xterm.dart';
 import '../api/pty.dart';
 import '../diag/diag_recorder.dart';
 import '../diag/terminal_trace.dart';
+import '../settings/app_settings.dart';
 import '../theme/tokens.dart';
 import 'file_drop.dart';
 import 'terminal_faint.dart';
@@ -59,6 +60,27 @@ class _TerminalSink implements Sink<String> {
 
   @override
   void close() {}
+}
+
+/// 세션 터미널 글꼴 크기를 내려 준다 (#338). 없으면 기본 크기로 그리고 Ctrl+휠도 하지 않는다.
+class TerminalFontScope extends InheritedNotifier<ThemeController> {
+  const TerminalFontScope({super.key, required ThemeController theme, required super.child}) : super(notifier: theme);
+
+  static ThemeController? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<TerminalFontScope>()?.notifier;
+}
+
+/// Ctrl을 누른 동안은 휠로 버퍼를 스크롤하지 않는다. Ctrl+휠은 글꼴 크기다.
+/// 바깥 Listener보다 안쪽 Scrollable이 휠을 먼저 잡으므로, 스크롤 쪽이 받지 않게 한다.
+class _CtrlWheelPhysics extends ScrollPhysics {
+  const _CtrlWheelPhysics({super.parent});
+
+  @override
+  _CtrlWheelPhysics applyTo(ScrollPhysics? ancestor) => _CtrlWheelPhysics(parent: buildParent(ancestor));
+
+  @override
+  bool shouldAcceptUserOffset(ScrollMetrics position) =>
+      !HardwareKeyboard.instance.isControlPressed && super.shouldAcceptUserOffset(position);
 }
 
 class TerminalPane extends StatefulWidget {
@@ -825,9 +847,35 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     );
   }
 
+  // 감싼 스크롤 동작은 바깥 설정이 바뀔 때만 새로 만든다. 빌드마다 새로 만들면 ScrollConfiguration이
+  // 바뀐 것으로 알려 Scrollable이 스크롤 위치 객체를 매번 다시 만든다.
+  ScrollBehavior? _scrollOuter;
+  ScrollBehavior? _scrollInner;
+
+  ScrollBehavior _scrollBehavior(BuildContext context) {
+    final outer = ScrollConfiguration.of(context);
+    if (!identical(outer, _scrollOuter) || _scrollInner == null) {
+      _scrollOuter = outer;
+      _scrollInner = outer.copyWith(physics: _CtrlWheelPhysics(parent: outer.getScrollPhysics(context)));
+    }
+    return _scrollInner!;
+  }
+
+  /// Ctrl+휠: 위로 한 칸이면 1 키우고 아래로면 1 줄인다. 칸 수 변경은 [_reportSize]가 모아 보낸다.
+  void _onWheel(PointerSignalEvent e, ThemeController? fonts) {
+    if (fonts == null || e is! PointerScrollEvent || e.scrollDelta.dy == 0) return;
+    if (!HardwareKeyboard.instance.isControlPressed) return;
+    final step = e.scrollDelta.dy < 0 ? 1 : -1;
+    GestureBinding.instance.pointerSignalResolver.register(e, (_) {
+      unawaited(fonts.setTerminalFontSize(fonts.terminalFontSize + step));
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
+    final fonts = TerminalFontScope.maybeOf(context);
+    final fontSize = (fonts?.terminalFontSize ?? terminalFontDefault).toDouble();
     return LayoutBuilder(
       builder: (context, _) {
         // 레이아웃이 끝나면 크기를 서버 PTY에 맞춰 둔다 (fit이 크기를 바꾸지 않았어도).
@@ -853,32 +901,36 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
               if (!widget.readOnly && e.buttons == kPrimaryButton) _takeFocus();
             },
             onPointerUp: _onPointerUp,
+            onPointerSignal: (e) => _onWheel(e, fonts),
             onPointerHover: (e) {
               _hoverAt = e.position;
               _refreshLink();
             },
-            child: TerminalView(
-              _terminal,
-              key: _viewKey,
-              controller: _controller,
-              focusNode: _focus,
-              theme: p.terminal,
-              textStyle: const TerminalStyle(
-                fontSize: 13,
-                fontFamily: F.mono,
-                fontFamilyFallback: [...F.monoFallback, 'Segoe UI Emoji'],
+            child: ScrollConfiguration(
+              behavior: _scrollBehavior(context),
+              child: TerminalView(
+                _terminal,
+                key: _viewKey,
+                controller: _controller,
+                focusNode: _focus,
+                theme: p.terminal,
+                textStyle: TerminalStyle(
+                  fontSize: fontSize,
+                  fontFamily: F.mono,
+                  fontFamilyFallback: [...F.monoFallback, 'Segoe UI Emoji'],
+                ),
+                padding: const EdgeInsets.fromLTRB(S.s2, S.s1, S.s2, S.s2), // 위는 탭 줄 바로 아래라 4 (2026-12-05)
+                readOnly: widget.readOnly,
+                // 내장 텍스트 입력은 끈다. 글자 키는 키 이벤트의 character로, IME는 위 TextInputClient로 받는다.
+                hardwareKeyboardOnly: true,
+                onKeyEvent: _onKeyEvent,
+                keyboardAppearance: p.brightness,
+                cursorType: _cursorType,
+                // 프로그램이 깜박임을 요청해도 깜박이지 않는다. 깜박일 때마다 터미널을 다시 그린다.
+                cursorBlink: false,
+                shortcuts: terminalShortcuts,
+                mouseCursor: _linkCells == null ? SystemMouseCursors.text : SystemMouseCursors.click,
               ),
-              padding: const EdgeInsets.fromLTRB(S.s2, S.s1, S.s2, S.s2), // 위는 탭 줄 바로 아래라 4 (2026-12-05)
-              readOnly: widget.readOnly,
-              // 내장 텍스트 입력은 끈다. 글자 키는 키 이벤트의 character로, IME는 위 TextInputClient로 받는다.
-              hardwareKeyboardOnly: true,
-              onKeyEvent: _onKeyEvent,
-              keyboardAppearance: p.brightness,
-              cursorType: _cursorType,
-              // 프로그램이 깜박임을 요청해도 깜박이지 않는다. 깜박일 때마다 터미널을 다시 그린다.
-              cursorBlink: false,
-              shortcuts: terminalShortcuts,
-              mouseCursor: _linkCells == null ? SystemMouseCursors.text : SystemMouseCursors.click,
             ),
           ),
         );

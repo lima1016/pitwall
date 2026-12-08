@@ -13,6 +13,7 @@
 // `notifications`(`needs_permission`/`needs_input`/`done` → bool, 사용자가 설정 창에서 바꾼 값만),
 // `split_layouts`(프로젝트 id(미분류 "_") → 크게 보기 분할 배치 `{tree, panes, active_pane}`, 세션 key와 칸 구조만,
 // 앱이 읽고 쓴다,.
+// `terminal_font_size`(세션 터미널 글꼴 크기 10~20 정수, 기본 13이면 넣지 않는다, 앱이 읽고 쓴다, #338).
 // 토큰·포트 같은 값은 절대 넣지 않는다 (runtime.json과 별개). 저장할 때 모르는 필드는 그대로 둔다.
 
 import 'dart:convert';
@@ -169,6 +170,21 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore,
 
   /// `palette`만 바꾼다. 나머지 필드는 [saveTheme]와 같이 그대로 둔다.
   Future<void> savePalette(PaletteChoice choice) => _save('palette', choice.wire);
+
+  /// `terminal_font_size`. 없거나 정수가 아니거나 범위 밖이면 기본.
+  int loadTerminalFontSize() => switch (_read()?['terminal_font_size']) {
+    final int v when v >= terminalFontMin && v <= terminalFontMax => v,
+    _ => terminalFontDefault,
+  };
+
+  /// `terminal_font_size`만 바꾼다. 기본값이면 필드를 뺀다.
+  Future<void> saveTerminalFontSize(int size) => _updateAll(
+    (old) => {
+      for (final e in (old ?? const <String, Object?>{}).entries)
+        if (e.key != 'terminal_font_size') e.key: e.value,
+      if (size != terminalFontDefault) 'terminal_font_size': size,
+    },
+  );
 
   /// `server_exe` 문자열(앞뒤 공백 제거). 없거나 문자열이 아니거나 비었으면 null. 경로 검증은 locate가 한다.
   String? loadServerExe() {
@@ -406,9 +422,17 @@ class SettingsStore implements JiraViewsStore, JiraEasyStore, SplitLayoutsStore,
   }
 }
 
+/// 세션 터미널 글꼴 크기 범위와 기본 (#338).
+const terminalFontMin = 10;
+const terminalFontMax = 20;
+const terminalFontDefault = 13;
+
 /// 테마 선택 상태. 바꾸면 화면에 알리고 설정 파일에 저장한다.
 class ThemeController extends ChangeNotifier {
-  ThemeController(this._store) : _choice = _store.loadTheme(), _palette = _store.loadPalette();
+  ThemeController(this._store)
+    : _choice = _store.loadTheme(),
+      _palette = _store.loadPalette(),
+      _terminalFontSize = _store.loadTerminalFontSize();
 
   final SettingsStore _store;
   ThemeChoice _choice;
@@ -428,6 +452,18 @@ class ThemeController extends ChangeNotifier {
     _choice = c;
     notifyListeners();
     await _store.saveTheme(c);
+  }
+
+  int _terminalFontSize;
+  int get terminalFontSize => _terminalFontSize;
+
+  /// 범위 밖 값은 끝 값으로 맞춘다.
+  Future<void> setTerminalFontSize(int size) async {
+    final v = size.clamp(terminalFontMin, terminalFontMax);
+    if (v == _terminalFontSize) return;
+    _terminalFontSize = v;
+    notifyListeners();
+    await _store.saveTerminalFontSize(v);
   }
 }
 

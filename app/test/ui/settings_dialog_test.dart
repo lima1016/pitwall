@@ -20,6 +20,7 @@ import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/common.dart' show Segmented;
 import 'package:pitwall_app/ui/diag_controls.dart' show diagUnlock;
 import 'package:pitwall_app/ui/settings_dialog.dart';
+import 'package:pitwall_app/ui/terminal_pane.dart' show TerminalFontScope;
 
 import '../pet/fakes.dart' show FakeBoard;
 import '../pet/pet_widget_test.dart' show MemoryStore;
@@ -119,6 +120,30 @@ void main() {
     tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
     await tester.pumpAndSettle();
     expect(paletteOf(tester), same(Palette.light));
+  });
+
+  testWidgets('일반: 터미널 글꼴 [−] [+]는 1씩 바꾸고 범위 끝에서 멈춘다 (#338)', (tester) async {
+    final theme = ThemeController(SettingsStore(null));
+    await pumpApp(tester, theme: theme);
+    expect(find.byType(TerminalFontScope), findsOneWidget, reason: '앱 전체가 이 값으로 터미널을 그린다');
+    await openSettings(tester);
+    expect(find.byKey(const ValueKey('terminal-font-size')), findsOneWidget);
+    expect(find.text('13'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('terminal-font-up')));
+    await tester.pumpAndSettle();
+    expect(theme.terminalFontSize, 14);
+    expect(find.text('14'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('terminal-font-down')));
+    await tester.tap(find.byKey(const ValueKey('terminal-font-down'))); // 다시 그리기 전에 연달아 눌러도 1씩
+    await tester.pumpAndSettle();
+    expect(theme.terminalFontSize, 12);
+
+    await theme.setTerminalFontSize(terminalFontMax);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('terminal-font-up')));
+    await tester.pumpAndSettle();
+    expect(theme.terminalFontSize, terminalFontMax);
   });
 
   testWidgets('일반: 스타일 [기본] [무궁화]를 누르면 색과 바탕 그림이 바로 바뀐다', (tester) async {
