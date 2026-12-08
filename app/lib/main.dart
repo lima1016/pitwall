@@ -22,6 +22,7 @@ import 'theme/day_phase.dart';
 import 'theme/tokens.dart';
 import 'ui/theme_art.dart';
 import 'ui/board_view.dart';
+import 'ui/terminal_pane.dart' show TerminalFontScope;
 import 'ui/cleanup_offer.dart';
 import 'ui/file_drop.dart';
 import 'ui/jira_view.dart' show JiraScreenScope;
@@ -370,7 +371,8 @@ class PitwallApp extends StatelessWidget {
           // 테마 전환은 즉시 바꾼다 (보간된 중간 색은 의미가 없다).
           themeAnimationDuration: Duration.zero,
           // 알림 목록은 Navigator 위에 둔다: 설정 창 같은 대화상자에서도 같은 목록에 넣는다 (#273).
-          builder: (context, child) => NoticeHost(child: child!),
+          // 세션 터미널 글꼴 크기도 Navigator 위에 둔다: 설정 창에서 바꾸면 열린 터미널에 바로 보인다 (#338).
+          builder: (context, child) => TerminalFontScope(theme: theme, child: NoticeHost(child: child!)),
           home: Scaffold(
             body: CleanupOfferListener(
               controller: controller,

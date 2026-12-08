@@ -405,6 +405,12 @@ class EnStrings extends Strings {
   @override
   final paletteLabel = 'Style';
   @override
+  final terminalFontLabel = 'Terminal font';
+  @override
+  final terminalFontSmaller = 'Smaller';
+  @override
+  final terminalFontLarger = 'Larger';
+  @override
   final paletteBasic = 'Default';
   @override
   final paletteMugunghwa = 'Mugunghwa';

@@ -393,6 +393,12 @@ class KoStrings extends Strings {
   @override
   final paletteLabel = '스타일';
   @override
+  final terminalFontLabel = '터미널 글꼴';
+  @override
+  final terminalFontSmaller = '작게';
+  @override
+  final terminalFontLarger = '크게';
+  @override
   final paletteBasic = '기본';
   @override
   final paletteMugunghwa = '무궁화';

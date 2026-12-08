@@ -86,6 +86,52 @@ void main() {
     });
   });
 
+  group('terminal_font_size (#338)', () {
+    late Directory dir;
+    late File file;
+    setUp(() {
+      dir = Directory.systemTemp.createTempSync('pitwall-font');
+      file = File('${dir.path}/pitwall/app_settings.json');
+    });
+    tearDown(() => dir.deleteSync(recursive: true));
+
+    test('없거나 정수가 아니거나 범위 밖이면 기본 13', () {
+      expect(SettingsStore(file).loadTerminalFontSize(), 13);
+      file.parent.createSync(recursive: true);
+      for (final v in ['"15"', '9', '21', '14.5', 'null']) {
+        file.writeAsStringSync('{"terminal_font_size": $v}');
+        expect(SettingsStore(file).loadTerminalFontSize(), 13, reason: v);
+      }
+      file.writeAsStringSync('{"terminal_font_size": 18}');
+      expect(SettingsStore(file).loadTerminalFontSize(), 18);
+    });
+
+    test('ThemeController: 범위 안으로 맞춰 바꾸고 알리며, 기본값이면 파일에서 뺀다', () async {
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync('{"theme": "dark"}');
+      final t = ThemeController(SettingsStore(file));
+      expect(t.terminalFontSize, 13);
+      var told = 0;
+      t.addListener(() => told++);
+
+      await t.setTerminalFontSize(16);
+      expect(t.terminalFontSize, 16);
+      expect(told, 1);
+      expect(jsonDecode(file.readAsStringSync()), {'theme': 'dark', 'terminal_font_size': 16});
+      expect(ThemeController(SettingsStore(file)).terminalFontSize, 16);
+
+      await t.setTerminalFontSize(99);
+      expect(t.terminalFontSize, terminalFontMax);
+      await t.setTerminalFontSize(terminalFontMax);
+      expect(told, 2, reason: '같은 값이면 알리지 않는다');
+      await t.setTerminalFontSize(1);
+      expect(t.terminalFontSize, terminalFontMin);
+
+      await t.setTerminalFontSize(terminalFontDefault);
+      expect(jsonDecode(file.readAsStringSync()), {'theme': 'dark'});
+    });
+  });
+
   test('파일 경로가 없으면 저장은 아무것도 하지 않는다', () async {
     await SettingsStore(null).saveTheme(ThemeChoice.light);
   });
