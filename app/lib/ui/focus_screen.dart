@@ -9,6 +9,9 @@
 
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart' show GestureBinding, PointerScrollEvent, PointerSignalEvent;
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -468,6 +471,55 @@ class _PaneTabs extends StatefulWidget {
 class _PaneTabsState extends State<_PaneTabs> {
   final _tabKeys = <String, GlobalKey>{};
 
+  /// 탭 줄 가로 스크롤. 탭이 넘치면 그냥 휠로 넘기고, 고른 탭이 보이게 따라간다.
+  final _scroll = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    _revealSoon();
+  }
+
+  @override
+  void didUpdateWidget(_PaneTabs old) {
+    super.didUpdateWidget(old);
+    if (widget.current != old.current || widget.sessions.length != old.sessions.length) _revealSoon();
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// 레이아웃 뒤 고른 탭이 탭 줄에 다 보이게 가장 적게 넘긴다.
+  void _revealSoon() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!mounted || !_scroll.hasClients) return;
+    final tab = _tabKeys[widget.current]?.currentContext?.findRenderObject();
+    if (tab is! RenderBox || !tab.attached) return;
+    final viewport = RenderAbstractViewport.maybeOf(tab);
+    if (viewport == null) return;
+    final pos = _scroll.position;
+    final atStart = viewport.getOffsetToReveal(tab, 0).offset;
+    final atEnd = viewport.getOffsetToReveal(tab, 1).offset;
+    // 탭이 보이는 폭보다 넓으면 앞쪽을 보인다.
+    final want = atEnd <= atStart ? pos.pixels.clamp(atEnd, atStart) : atStart;
+    final to = want.clamp(pos.minScrollExtent, pos.maxScrollExtent);
+    if ((to - pos.pixels).abs() < 0.5) return;
+    _scroll.animateTo(to, duration: const Duration(milliseconds: 150), curve: Curves.easeOut);
+  });
+
+  /// 그냥(세로) 휠을 가로로 넘긴다. Shift+휠(가로)은 원래대로 둔다.
+  void _onWheel(PointerSignalEvent e) {
+    if (e is! PointerScrollEvent || e.scrollDelta.dx != 0 || e.scrollDelta.dy == 0) return;
+    if (!_scroll.hasClients || _scroll.position.maxScrollExtent <= 0) return;
+    GestureBinding.instance.pointerSignalResolver.register(e, (e) {
+      final pos = _scroll.position;
+      final dy = (e as PointerScrollEvent).scrollDelta.dy;
+      pos.jumpTo((pos.pixels + dy).clamp(pos.minScrollExtent, pos.maxScrollExtent));
+    });
+  }
+
   /// 끄는 탭을 놓을 자리(탭 줄 안 x). 끄는 중이 아니면 null.
   double? _insertX;
 
@@ -536,40 +588,44 @@ class _PaneTabsState extends State<_PaneTabs> {
                   // 창 줄을 겸하면 탭 뒤 빈 곳을 끌어 창을 옮긴다(스크롤 영역은 탭 폭만).
                   Flexible(
                     fit: windowRow ? FlexFit.loose : FlexFit.tight,
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          for (final s in widget.sessions)
-                            Padding(
-                              key: _tabKeys.putIfAbsent(s.key, GlobalKey.new),
-                              padding: const EdgeInsets.only(right: S.s1),
-                              child: _draggable(
-                                s,
-                                _Tab(
-                                  session: s,
-                                  controller: widget.controller,
-                                  unseen: widget.controller.isUnseenDone(s),
-                                  current: s.key == widget.current,
-                                  accent: widget.split && widget.paneActive,
-                                  canMove: canMove,
-                                  canSplitH: widget.canSplitH,
-                                  canSplitV: widget.canSplitV,
-                                  onTap: () => widget.onSelect(s),
-                                  onClose: () => widget.onClose(s),
-                                  onSplit: (edge) => widget.onSplit(s, edge),
+                    child: Listener(
+                      onPointerSignal: _onWheel,
+                      child: SingleChildScrollView(
+                        controller: _scroll,
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            for (final s in widget.sessions)
+                              Padding(
+                                key: _tabKeys.putIfAbsent(s.key, GlobalKey.new),
+                                padding: const EdgeInsets.only(right: S.s1),
+                                child: _draggable(
+                                  s,
+                                  _Tab(
+                                    session: s,
+                                    controller: widget.controller,
+                                    unseen: widget.controller.isUnseenDone(s),
+                                    current: s.key == widget.current,
+                                    accent: widget.split && widget.paneActive,
+                                    canMove: canMove,
+                                    canSplitH: widget.canSplitH,
+                                    canSplitV: widget.canSplitV,
+                                    onTap: () => widget.onSelect(s),
+                                    onClose: () => widget.onClose(s),
+                                    onSplit: (edge) => widget.onSplit(s, edge),
+                                  ),
                                 ),
                               ),
-                            ),
-                          // [+]: 이 프로젝트의 메인 폴더에서 바로 시작하고 이 칸에 연다. 미분류면 없다.
-                          if (widget.onNew case final start?)
-                            PwIconButton(
-                              key: ValueKey('pane-new-${widget.paneId}'),
-                              icon: Icons.add,
-                              tooltip: L.focusNewTab,
-                              onPressed: widget.starting ? null : start,
-                            ),
-                        ],
+                            // [+]: 이 프로젝트의 메인 폴더에서 바로 시작하고 이 칸에 연다. 미분류면 없다.
+                            if (widget.onNew case final start?)
+                              PwIconButton(
+                                key: ValueKey('pane-new-${widget.paneId}'),
+                                icon: Icons.add,
+                                tooltip: L.focusNewTab,
+                                onPressed: widget.starting ? null : start,
+                              ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
