@@ -36,6 +36,18 @@ void main() {
     expect(find.byKey(const ValueKey('jira-detail-close')), findsOneWidget);
   });
 
+  testWidgets('머리 줄의 [브라우저로 열기]·[닫기]는 이슈 종류가 있어도 오른쪽 끝에 붙는다', (tester) async {
+    await pumpJira(tester, api: FakeWorkspaceApi());
+    await tester.tap(find.byKey(const ValueKey('jira-row-PW-1')));
+    await tester.pumpAndSettle();
+    expect(find.text('Bug'), findsWidgets, reason: '이슈 종류(Flexible)가 머리 줄에 있다');
+    final list = tester.getRect(find.byKey(const ValueKey('jira-detail')));
+    final close = tester.getRect(find.byKey(const ValueKey('jira-detail-close')));
+    final open = tester.getRect(find.byKey(const ValueKey('jira-open-browser')));
+    expect(list.right - close.right, lessThanOrEqualTo(6.5), reason: '닫기는 칸 오른쪽 끝(6)');
+    expect(close.left - open.right, lessThanOrEqualTo(1), reason: '두 아이콘은 붙어 있다');
+  });
+
   testWidgets('있는 속성은 모두 보이고, 설명은 제목·글머리 줄로', (tester) async {
     final api = FakeWorkspaceApi()
       ..details['PW-1'] = JiraIssueDetail(
