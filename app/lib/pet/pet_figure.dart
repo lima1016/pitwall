@@ -66,24 +66,26 @@ Duration petFrameInterval(PetMood mood, {required bool animatedSvg, bool heavy =
 int debugPetClocksRunning = 0;
 
 Duration petPeriod(PetMood mood) => switch (mood) {
-  PetMood.working => const Duration(milliseconds: 1200),
-  PetMood.waiting => const Duration(milliseconds: 900),
+  PetMood.working => const Duration(milliseconds: 1600),
+  PetMood.waiting => const Duration(milliseconds: 1400),
   PetMood.idle => const Duration(milliseconds: 3200),
-  PetMood.done => const Duration(milliseconds: 700),
+  PetMood.done => const Duration(milliseconds: 1100),
 };
 
 /// 진행도 [t](0~1)에서 위로 뜬 높이(px), 크기 배율, 불투명도. 높이는 펫 크기 [size]에 비례한다.
 /// [damped]: SVG가 스스로 움직이면 상태 움직임은 절반만 얹는다(둘이 겹쳐 어지럽지 않게).
-({double lift, double scale, double opacity}) petPose(PetMood mood, double t, {required double size, bool damped = false}) {
+/// 초당 장 수(노트북 부담)는 그대로 두고 한 장 사이에 튀는 폭을 크기의 2.5% 이하로 둔다: 폭은 작게, 주기는 길게,
+/// waiting도 바닥에서 꺾이지 않는 물결로. [heavy](무거운 PC, 초당 6장)는 폭을 반으로 해 한 장 사이 이동이 초당 12장과 같다.
+({double lift, double scale, double opacity}) petPose(PetMood mood, double t, {required double size, bool damped = false, bool heavy = false}) {
   final wave = 0.5 - 0.5 * math.cos(2 * math.pi * t); // 0 → 1 → 0
-  final hop = math.sin(math.pi * t); // 0 → 1 → 0 (반주기)
+  final hop = math.sin(math.pi * t); // 0 → 1 → 0 (반주기, done 한 번)
   final (lift, scale, opacity) = switch (mood) {
-    PetMood.working => (0.06 * wave, 1.0, 1.0),
-    PetMood.waiting => (0.14 * hop, 1.08, 1.0),
+    PetMood.working => (0.04 * wave, 1.0, 1.0),
+    PetMood.waiting => (0.08 * wave, 1.04, 1.0),
     PetMood.idle => (0.03 * wave, 0.95 + 0.05 * wave, 0.9),
-    PetMood.done => (0.22 * hop, 1.0, 1.0),
+    PetMood.done => (0.10 * hop, 1.0, 1.0),
   };
-  final k = damped ? 0.5 : 1.0;
+  final k = (damped ? 0.5 : 1.0) * (heavy ? 0.5 : 1.0);
   return (lift: lift * size * k, scale: 1 + (scale - 1) * k, opacity: opacity);
 }
 
@@ -595,7 +597,7 @@ class _PetFigureState extends State<PetFigure> {
             child: AnimatedBuilder(
               animation: _clock,
               builder: (context, _) {
-                final pose = petPose(widget.mood, _poseT, size: size, damped: layered);
+                final pose = petPose(widget.mood, _poseT, size: size, damped: layered, heavy: FrameCost.heavy);
                 final alpha = imaged ? pose.opacity : 1.0;
                 final Widget body;
                 if (!layered && imaged) {
