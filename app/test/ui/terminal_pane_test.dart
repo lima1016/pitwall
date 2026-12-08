@@ -3,6 +3,7 @@
 import 'dart:convert';
 import 'dart:io' show Platform;
 
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -307,6 +308,38 @@ void main() {
       clipboard = null;
       await shiftInsert(tester);
       expect(sent, [imagePasteKey]);
+    });
+
+    testWidgets('복사는 앞 들여쓰기를 빼고 넣는다', (tester) async {
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String?;
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      final hub = PtyHub()..connected((_) => true);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(extensions: const [Palette.dark]),
+          home: Scaffold(body: TerminalPane(hub: hub, tag: 't1')),
+        ),
+      );
+      hub.handleOutput('t1', base64Encode(utf8.encode('  hello\r\n  world')));
+      await tester.pump();
+      final view = tester.getRect(find.byType(TerminalView));
+      // 첫 줄 맨 앞에서 둘째 줄 끝 너머까지 끌어 고른다.
+      final g = await tester.startGesture(view.topLeft + const Offset(9, 7), kind: PointerDeviceKind.mouse);
+      await tester.pump(const Duration(milliseconds: 50));
+      await g.moveTo(view.topLeft + const Offset(400, 30));
+      await g.up();
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(copied, 'hello\nworld');
     });
 
     test('Ctrl+Insert는 복사 (Windows 터미널 표준 키)', () {

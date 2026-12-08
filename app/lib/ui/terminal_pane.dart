@@ -19,6 +19,7 @@ import '../diag/diag_recorder.dart';
 import '../diag/terminal_trace.dart';
 import '../settings/app_settings.dart';
 import '../theme/tokens.dart';
+import 'terminal_copy.dart';
 import 'file_drop.dart';
 import 'terminal_faint.dart';
 import 'terminal_links.dart';
@@ -609,6 +610,14 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   }
 
   /// 클립보드에 텍스트가 있으면 텍스트 붙여넣기, 없으면(이미지 등) Claude Code에 이미지 키를 넘긴다.
+  /// 복사(Ctrl+Shift+C·Ctrl+Insert·Cmd+C)는 앞 들여쓰기와 넘어간 줄 사이 공백을 정리해 넣는다([terminalSelectionText]).
+  /// 블록 선택이면 xterm이 만든 글자 그대로.
+  Future<void> _copySelection(String raw) async {
+    final range = _controller.selectionFor(_terminal.buffer);
+    final text = range == null ? raw : terminalSelectionText(_terminal.buffer, range) ?? raw;
+    await Clipboard.setData(ClipboardData(text: text));
+  }
+
   Future<void> _pasteOrImage() async {
     final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
     if (!mounted || widget.readOnly) return;
@@ -951,6 +960,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
                 // 프로그램이 깜박임을 요청해도 깜박이지 않는다. 깜박일 때마다 터미널을 다시 그린다.
                 cursorBlink: false,
                 shortcuts: terminalShortcuts,
+                onCopy: _copySelection,
                 mouseCursor: _linkCells == null ? SystemMouseCursors.text : SystemMouseCursors.click,
               ),
             ),
