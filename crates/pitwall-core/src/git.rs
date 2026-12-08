@@ -33,9 +33,20 @@ const REPO_ENV_VARS: &[&str] = &[
     "GIT_COMMON_DIR",
 ];
 
+thread_local! {
+    /// 이 스레드에서 띄운 git 수. 세션 시작 시간 기록이 git 몫을 센다(회사 PC는 프로세스 띄우기가 느리다).
+    static CALLS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// 이 스레드에서 지금까지 띄운 git 수. 차이로 센다.
+pub fn calls_on_this_thread() -> u32 {
+    CALLS.with(|c| c.get())
+}
+
 /// 모든 git 실행이 거치는 곳. 물려받은 저장소 변수를 지우고,
 /// 시간 제한을 걸어 넘으면 프로세스를 죽인다.
 fn run_git(cmd: &mut Command, timeout: Duration) -> std::io::Result<Output> {
+    CALLS.with(|c| c.set(c.get().wrapping_add(1)));
     for var in REPO_ENV_VARS {
         cmd.env_remove(var);
     }
@@ -1215,6 +1226,15 @@ pub fn remove_worktree(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn counts_git_runs_on_this_thread() {
+        let dir = tempfile::tempdir().unwrap();
+        let before = calls_on_this_thread();
+        let _ = current_branch(dir.path());
+        let _ = current_branch(dir.path());
+        assert_eq!(calls_on_this_thread() - before, 2);
+    }
 
     #[test]
     fn parses_porcelain_output() {
