@@ -11,6 +11,7 @@ import 'package:pitwall_app/api/pty.dart';
 import 'package:pitwall_app/api/types.dart' show SizeMark;
 import 'package:pitwall_app/diag/diag_recorder.dart';
 import 'package:pitwall_app/theme/tokens.dart';
+import 'package:pitwall_app/ui/terminal_faint.dart';
 import 'package:pitwall_app/ui/terminal_pane.dart';
 import 'package:xterm2/xterm.dart';
 
@@ -131,7 +132,7 @@ void main() {
     testWidgets('크기 표시가 없으면(지금 크기 하나로 그리면) 겹친다: 위 테스트가 무엇을 막는지', (tester) async {
       final (hub, _) = await pumpSized(tester);
       final terminal = tester.widget<TerminalView>(find.byType(TerminalView)).terminal;
-      terminal.resize(40, 3);
+      (terminal as FaintTerminal).resizeNow(40, 3); // 끌기 미루기(resizeSettle) 없이 바로.
       hub.handleOutput('t1', data);
       await tester.pump();
       expect(countLines(tester, 'a'), greaterThan(1));
@@ -183,6 +184,47 @@ void main() {
     await tester.pump(const Duration(milliseconds: 120));
     final terminal = tester.widget<TerminalView>(find.byType(TerminalView)).terminal;
     expect(resizes(), [(terminal.viewWidth, terminal.viewHeight)]);
+  });
+
+  // 렉 개선 2026-12-08: 칸 수가 바뀔 때마다 스크롤백(1만 줄)을 고쳐 한 번에 수~10 ms. 끄는 동안은 미룬다.
+  testWidgets('끄는 동안의 터미널 크기는 멈춘 뒤 한 번만 바꾸고, 그 크기는 서버에 바로 보낸다', (tester) async {
+    addTearDown(tester.view.reset);
+    final sent = <Map<String, Object?>>[];
+    final hub = PtyHub()
+      ..connected((msg) {
+        sent.add(msg);
+        return true;
+      });
+    tester.view.physicalSize = const Size(800, 600);
+    tester.view.devicePixelRatio = 1;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(extensions: const [Palette.dark]),
+        home: Scaffold(body: TerminalPane(hub: hub, tag: 't1', readOnly: true)),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+    final terminal = tester.widget<TerminalView>(find.byType(TerminalView)).terminal;
+    final start = terminal.viewWidth;
+    final widths = <int>[start];
+    void sample() {
+      if (widths.last != terminal.viewWidth) widths.add(terminal.viewWidth);
+    }
+
+    sent.clear();
+    for (final w in [760.0, 720.0, 680.0, 640.0, 600.0]) {
+      tester.view.physicalSize = Size(w, 600);
+      await tester.pump(const Duration(milliseconds: 16));
+      sample();
+    }
+    final firstStep = terminal.viewWidth;
+    expect(firstStep, lessThan(start), reason: '첫 변경은 바로');
+    await tester.pump(FaintTerminal.resizeSettle);
+    sample();
+    final end = terminal.viewWidth;
+    expect(end, lessThan(firstStep));
+    expect(widths.where((w) => w != start), [firstStep, end], reason: '중간 크기는 건너뛴다');
+    expect([for (final m in sent) if (m['type'] == 'pty.resize') m['cols']], [end], reason: '멈춘 크기만 바로 보낸다');
   });
 
   testWidgets('xterm2 설정: 커서는 깜박이지 않고, Windows에서는 ConPTY 줄바꿈 모드 (DESIGN.md 13장 2026-12-01)', (tester) async {
