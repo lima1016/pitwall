@@ -18,6 +18,7 @@ use crate::project::Project;
 use crate::pty::{self, Attachment, PtyError, PtyManager, SpawnSpec};
 use crate::session::Session;
 use crate::session::registry::{Board, DismissError, StopError};
+use crate::team::team_brief;
 
 /// 처음 띄울 때 터미널 크기. 클라이언트가 붙으면 resize로 맞춘다.
 const INITIAL_COLS: u16 = 120;
@@ -60,6 +61,25 @@ pub struct LaunchRequest {
     /// 이전 대화 열기: id 없이 `claude --resume`(대화 고르기). DESIGN.md 6.1 "`resume: true`".
     #[serde(default)]
     pub resume: bool,
+    /// 합류할 팀 id (DESIGN.md 4.8). core는 검사하지 않는다. 서버가 허브에서 확인해 [`TeamLaunch`]로 넘긴다.
+    #[serde(default)]
+    pub team: Option<String>,
+}
+
+/// 서버가 확인한 팀. 새 세션을 팀원으로 띄울 때 [`Launcher::launch_with_team`]에 넘긴다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TeamLaunch {
+    pub id: String,
+    pub name: String,
+}
+
+/// [`Launcher::launch_with_team`] 결과.
+#[derive(Debug, Clone)]
+pub struct Launched {
+    pub session: Session,
+    /// 팀 안내(`--append-system-prompt`)를 실행 인자로 넘겼는지. 팀원이 아니거나 `false`면
+    /// (claude가 `.cmd`/`.bat`이라 인자를 못 넘김) 부르는 쪽이 안내를 첫 입력으로 따로 보내야 한다.
+    pub brief_in_args: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -112,6 +132,8 @@ pub struct Launcher {
     worktree_add: Mutex<()>,
     /// 서버 정상 종료 중([`Launcher::end_all`]). 그 뒤 끝난 세션은 보드에 알리지 않는다.
     shutting_down: Arc<AtomicBool>,
+    /// 팀원에게 `PITWALL_EXE`로 알려 줄 이 서버의 exe. 없으면 `current_exe()`.
+    exe: Option<PathBuf>,
 }
 
 impl Launcher {
@@ -128,7 +150,21 @@ impl Launcher {
             reserved: Mutex::new(HashSet::new()),
             worktree_add: Mutex::new(()),
             shutting_down: Arc::new(AtomicBool::new(false)),
+            exe: None,
         }
+    }
+
+    /// 팀원 안내·환경에 쓸 exe 경로를 정한다(테스트용). 기본은 `std::env::current_exe()`.
+    pub fn with_exe(mut self, exe: PathBuf) -> Self {
+        self.exe = Some(exe);
+        self
+    }
+
+    fn pitwall_exe(&self) -> PathBuf {
+        self.exe
+            .clone()
+            .or_else(|| std::env::current_exe().ok())
+            .unwrap_or_else(|| PathBuf::from("pitwall"))
     }
 
     /// 세션 hook을 켠다. 경로에 cmd가 다시 해석하는 문자가 있으면 켜지 않는다
@@ -156,12 +192,26 @@ impl Launcher {
     /// 세션을 만든다. 실패하면 세션을 남기지 않는다. 블로킹(git, 프로세스 실행).
     /// [`timing_log`]가 켜져 있으면 단계별 시간을 로그에 남긴다(숫자와 위치 종류만, 경로·브랜치·첫 지시 없음).
     pub fn launch(&self, req: &LaunchRequest) -> Result<Session, LaunchError> {
-        let (session, t) = self.launch_timed(req)?;
+        Ok(self.launch_with_team(req, None)?.session)
+    }
+
+    /// [`Self::launch`]에 팀 합류를 더한다. `team`이 있고 이전 대화 열기(`resume`)가 아니면 팀원으로 띄운다
+    /// (DESIGN.md 4.5, 4.8): 팀 인자와 `PITWALL_EXE`·`PITWALL_TEAM` 환경. 팀 확인은 부르는 쪽 몫이다.
+    pub fn launch_with_team(
+        &self,
+        req: &LaunchRequest,
+        team: Option<&TeamLaunch>,
+    ) -> Result<Launched, LaunchError> {
+        let (session, t, brief_in_args) = self.launch_inner(req, team)?;
+        let launched = Launched {
+            session,
+            brief_in_args,
+        };
         if !timing_log() {
-            return Ok(session);
+            return Ok(launched);
         }
         tracing::info!(
-            session = %session.id,
+            session = %launched.session.id,
             location = t.location,
             path_ms = t.path_ms,
             git_ms = t.git_ms,
@@ -171,14 +221,24 @@ impl Launcher {
             total_ms = t.total_ms,
             "session launch timing"
         );
-        Ok(session)
+        Ok(launched)
     }
 
     /// [`Self::launch`]와 같고 단계별 시간을 돌려준다.
+    #[cfg(test)]
     pub(crate) fn launch_timed(
         &self,
         req: &LaunchRequest,
     ) -> Result<(Session, LaunchTiming), LaunchError> {
+        let (session, t, _) = self.launch_inner(req, None)?;
+        Ok((session, t))
+    }
+
+    fn launch_inner(
+        &self,
+        req: &LaunchRequest,
+        team: Option<&TeamLaunch>,
+    ) -> Result<(Session, LaunchTiming, bool), LaunchError> {
         let started = Instant::now();
         let calls = git::calls_on_this_thread();
         let mut t = LaunchTiming::default();
@@ -230,19 +290,31 @@ impl Launcher {
         let name = auto_name.filter(|_| location == Location::MainFolder);
         t.git_ms = ms(git_started);
         let spawn_started = Instant::now();
+        // 이전 대화 열기는 팀원이 아니다(서버가 team+resume을 거절한다). 여기서는 팀 인자를 붙이지 않는다.
+        let member = team.filter(|_| !req.resume);
+        let exe = self.pitwall_exe();
+        let (mut args, mut env, mut brief_in_args) = (Vec::new(), Vec::new(), false);
+        if let Some(team) = member {
+            let (a, in_args) = team_launch_args(&program, &exe, &team.name);
+            args = a;
+            brief_in_args = in_args;
+            env = team_env(&exe, &team.id);
+        }
+        args.extend(claude_args(prompt, req.resume));
         let session = self.spawn_owned(
             Some(&project.id),
             program,
             workspace,
             branch,
             name,
-            claude_args(prompt, req.resume),
+            args,
+            env,
         )?;
         t.spawn_ms = ms(spawn_started);
         t.location = location.label();
         t.git_calls = git::calls_on_this_thread().wrapping_sub(calls);
         t.total_ms = ms(started);
-        Ok((session, t))
+        Ok((session, t, brief_in_args))
     }
 
     /// 이미 정해진 작업 폴더에서 주어진 인자로 claude를 owned로 띄운다 (M6.3 세션 복원).
@@ -250,12 +322,13 @@ impl Launcher {
     pub fn launch_in(&self, workspace: PathBuf, args: Vec<String>) -> Result<Session, LaunchError> {
         let program = self.find_program()?;
         let branch = git::current_branch(&workspace);
-        self.spawn_owned(None, program, workspace, branch, None, args)
+        self.spawn_owned(None, program, workspace, branch, None, args, Vec::new())
     }
 
     /// 보드에 등록하고 PTY로 띄운다. 실패하면 세션을 남기지 않는다.
     /// `project_id`를 알면 새 worktree를 찾을 때 그 프로젝트의 worktree 목록만 다시 읽는다.
     /// `name`이 있으면 등록하면서 세션 이름으로 붙인다(탭 이름 바꾸기와 같은 값). `project_id`가 있을 때만 쓴다.
+    #[allow(clippy::too_many_arguments)]
     fn spawn_owned(
         &self,
         project_id: Option<&str>,
@@ -264,6 +337,7 @@ impl Launcher {
         branch: Option<String>,
         name: Option<String>,
         args: Vec<String>,
+        env: Vec<(String, String)>,
     ) -> Result<Session, LaunchError> {
         let tag = Uuid::new_v4();
         let now = Utc::now();
@@ -277,7 +351,13 @@ impl Launcher {
         };
         let board = self.board.clone();
         let shutting_down = self.shutting_down.clone();
-        let spec = owned_spec(program, workspace, self.session_settings.as_deref(), args);
+        let spec = owned_spec(
+            program,
+            workspace,
+            self.session_settings.as_deref(),
+            args,
+            env,
+        );
         let spawned = self.ptys.spawn(
             tag,
             spec,
@@ -365,6 +445,45 @@ fn claude_args(prompt: Option<&str>, resume: bool) -> Vec<String> {
     }
 }
 
+/// 팀원 실행 인자와, 팀 안내(`--append-system-prompt`)까지 인자로 넘겼는지 (DESIGN.md 4.5).
+/// claude가 `.cmd`/`.bat`이면 cmd가 `" ( )`를 다시 해석하므로 안전한 `--disallowedTools`만 주고
+/// 허용 규칙과 안내는 뺀다(`false`). 그때 안내는 부르는 쪽이 첫 입력으로 보낸다.
+fn team_launch_args(program: &Path, exe: &Path, team_name: &str) -> (Vec<String>, bool) {
+    let allow_rules = !is_batch(program);
+    let brief = if allow_rules {
+        team_brief(exe, team_name)
+    } else {
+        String::new()
+    };
+    (team_args(exe, &brief, allow_rules), allow_rules)
+}
+
+/// 팀원 인자: 기본 팀 도구 막기, 허용 규칙(`team send`·`team members`만), 안내 덧붙이기.
+fn team_args(exe: &Path, brief: &str, allow_rules: bool) -> Vec<String> {
+    let mut args = vec![
+        "--disallowedTools".to_owned(),
+        "SendMessage".to_owned(),
+        "ListAgents".to_owned(),
+    ];
+    if allow_rules {
+        let exe = exe.display();
+        args.push("--allowedTools".to_owned());
+        args.push(format!("Bash(\"{exe}\" team send:*)"));
+        args.push(format!("Bash(\"{exe}\" team members)"));
+        args.push("--append-system-prompt".to_owned());
+        args.push(brief.to_owned());
+    }
+    args
+}
+
+/// 팀원에게만 심는 환경.
+fn team_env(exe: &Path, team_id: &str) -> Vec<(String, String)> {
+    vec![
+        ("PITWALL_EXE".to_owned(), exe.to_string_lossy().into_owned()),
+        ("PITWALL_TEAM".to_owned(), team_id.to_owned()),
+    ]
+}
+
 /// 세션 hook: `--settings <파일>`을 다른 인자(첫 지시, `--resume <id>`)보다 앞에 둔다 (DESIGN.md 4.5 "세션 hook").
 /// 새 세션과 [이어서 하기](M6.3) 둘 다 이 길로 띄운다. 빠지면 서버가 그 세션의 hook을 버린다.
 fn with_settings(settings: Option<&Path>, rest: Vec<String>) -> Vec<String> {
@@ -385,12 +504,14 @@ fn owned_spec(
     cwd: PathBuf,
     settings: Option<&Path>,
     args: Vec<String>,
+    extra_env: Vec<(String, String)>,
 ) -> SpawnSpec {
-    let env = if settings.is_some() {
+    let mut env = if settings.is_some() {
         vec![(pty::SESSION_HOOKS_ENV.to_owned(), "1".to_owned())]
     } else {
         Vec::new()
     };
+    env.extend(extra_env);
     SpawnSpec {
         program,
         args: with_settings(settings, args),
@@ -409,7 +530,13 @@ fn spawn_spec(
     prompt: Option<&str>,
 ) -> SpawnSpec {
     // 첫 지시는 `claude -- "<prompt>"` 실행 인자로 넘긴다 (13장).
-    owned_spec(program, cwd, settings, claude_args(prompt, false))
+    owned_spec(
+        program,
+        cwd,
+        settings,
+        claude_args(prompt, false),
+        Vec::new(),
+    )
 }
 
 /// Windows 배치 파일은 인자를 cmd.exe가 다시 해석한다 (DESIGN.md 4.5, 13장).
@@ -623,6 +750,7 @@ mod tests {
             worktree: None,
             prompt: None,
             resume: false,
+            team: None,
         }
     }
 
@@ -894,6 +1022,7 @@ mod tests {
             worktree: None,
             prompt: None,
             resume: false,
+            team: None,
         };
         let s = launcher.launch(&r).unwrap();
         assert_eq!(
@@ -925,6 +1054,7 @@ mod tests {
             worktree: None,
             prompt: None,
             resume: false,
+            team: None,
         };
         let s = launcher.launch(&r).unwrap();
         assert_eq!(
@@ -1141,6 +1271,107 @@ mod tests {
                 .args
                 .is_empty()
         );
+    }
+
+    fn team_spec(exe: &Path, settings: Option<&Path>, prompt: Option<&str>) -> SpawnSpec {
+        let (mut args, _) = team_launch_args(Path::new("claude.exe"), exe, "결제(개편)&");
+        args.extend(claude_args(prompt, false));
+        owned_spec(
+            "claude.exe".into(),
+            "/w".into(),
+            settings,
+            args,
+            team_env(exe, "t1"),
+        )
+    }
+
+    #[test]
+    fn team_args_order() {
+        let settings = Path::new("/h/s.json");
+        let spec = team_spec(Path::new("/x/pitwall"), Some(settings), Some("go"));
+        let a = &spec.args;
+        assert_eq!(&a[..2], ["--settings", "/h/s.json"]);
+        assert_eq!(&a[2..5], ["--disallowedTools", "SendMessage", "ListAgents"]);
+        assert_eq!(a[5], "--allowedTools");
+        assert_eq!(a[8], "--append-system-prompt");
+        assert_eq!(&a[10..], ["--", "go"]);
+        assert_eq!(a.len(), 12);
+    }
+
+    #[test]
+    fn team_brief_arg_follows_append_system_prompt_and_contains_exe() {
+        let exe = Path::new("/x/pitwall");
+        let spec = team_spec(exe, None, None);
+        let i = spec
+            .args
+            .iter()
+            .position(|a| a == "--append-system-prompt")
+            .unwrap();
+        assert!(spec.args[i + 1].contains("/x/pitwall"));
+    }
+
+    #[test]
+    fn exe_path_with_space_and_parens_is_quoted_in_both_rules() {
+        let exe = Path::new(r"C:\Users\홍 길동\Program Files (x86)\pitwall.exe");
+        let args = team_args(exe, "b", true);
+        assert_eq!(
+            args[4],
+            r#"Bash("C:\Users\홍 길동\Program Files (x86)\pitwall.exe" team send:*)"#
+        );
+        assert_eq!(
+            args[5],
+            r#"Bash("C:\Users\홍 길동\Program Files (x86)\pitwall.exe" team members)"#
+        );
+        assert_eq!(args[7], "b");
+    }
+
+    #[test]
+    fn without_allow_rules_only_disallowed_tools_remain() {
+        let args = team_args(Path::new("/x/pitwall"), "b", false);
+        assert_eq!(args, ["--disallowedTools", "SendMessage", "ListAgents"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn batch_program_gets_only_disallowed_tools_and_reports_brief_not_passed() {
+        let exe = Path::new(r"C:\Program Files (x86)\pitwall.exe");
+        let (args, in_args) = team_launch_args(Path::new(r"C:\n\claude.cmd"), exe, "팀");
+        assert!(!in_args);
+        assert_eq!(args, ["--disallowedTools", "SendMessage", "ListAgents"]);
+        let (args, in_args) = team_launch_args(Path::new(r"C:\n\claude.exe"), exe, "팀");
+        assert!(in_args);
+        assert!(args.iter().any(|a| a == "--allowedTools"));
+    }
+
+    #[test]
+    fn team_env_set_only_for_members() {
+        let exe = Path::new("/x/pitwall");
+        let member = team_spec(exe, None, None);
+        assert!(
+            member
+                .env
+                .contains(&("PITWALL_TEAM".to_owned(), "t1".to_owned()))
+        );
+        assert!(
+            member
+                .env
+                .contains(&("PITWALL_EXE".to_owned(), "/x/pitwall".to_owned()))
+        );
+        let other = spawn_spec("claude".into(), "/w".into(), None, None);
+        assert!(other.env.is_empty());
+    }
+
+    #[test]
+    fn launch_with_team_ignores_team_when_resuming() {
+        let f = fixture(shell());
+        let mut r = req(&f, Location::MainFolder);
+        r.resume = true;
+        let team = TeamLaunch {
+            id: "t1".into(),
+            name: "팀".into(),
+        };
+        let l = f.launcher.launch_with_team(&r, Some(&team)).unwrap();
+        assert!(!l.brief_in_args);
     }
 
     #[test]
