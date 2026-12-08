@@ -35,6 +35,7 @@ import 'memory_revisions.dart';
 import 'project_nav.dart';
 import 'split_layout.dart';
 import 'status_groups.dart';
+import 'team_state.dart';
 
 enum ConnectionStatus { connecting, open, reconnecting, serverDown }
 
@@ -94,6 +95,12 @@ class BoardController extends ChangeNotifier {
 
   /// 프로젝트별 `memory.changed` 번호. 메모리/Git 패널(M5.5)이 듣는다.
   final memory = MemoryRevisions();
+
+  /// 팀 (DESIGN.md 4.8): 팀 목록·메시지·안 읽은 수. 팀 이벤트는 `/ws`에서 바로 적용한다(보드 알림과 따로 울린다).
+  late final teams = TeamState(
+    board: board,
+    fetchMessages: (id) => (_api ?? (throw const NotConnectedException())).teamMessages(id),
+  );
 
   /// Jira 알림 (DESIGN.md M6.5-J1). Jira 계정이 없으면 [JiraNotices.hasJira]가 false다.
   late final jira = JiraNotices()..addListener(_onJira);
@@ -795,10 +802,15 @@ class BoardController extends ChangeNotifier {
           case JiraUnreadEvent(:final count, :final seq, :final sites):
             jira.onUnread(count, seq: seq, sites: sites);
             return;
+          case TeamUpserted() || TeamRemoved() || TeamMessageEvent() || TeamPausedEvent():
+            teams.apply(e);
+            return;
           case BoardSnapshotBegin():
             snapshot = {};
+            teams.beginSnapshot();
             return;
           case BoardSnapshotEnd():
+            teams.endSnapshot();
             final got = snapshot?.values.toList();
             snapshot = null;
             if (got == null) return;
@@ -1698,6 +1710,7 @@ class BoardController extends ChangeNotifier {
     _teardown();
     memory.dispose();
     jira.dispose();
+    teams.dispose();
     _shell.dispose();
     _content.dispose();
     _activity.dispose();

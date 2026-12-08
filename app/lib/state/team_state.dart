@@ -1,0 +1,173 @@
+// 팀 상태 (DESIGN.md 4.8). 모두 메모리만이다: 팀 목록은 `/ws` 스냅샷·이벤트, 메시지는 팀 화면을 처음 열 때
+// 한 번 읽고 `team.message`로 이어 붙인다. 멤버는 보드 세션의 `team`에서 바로 나온다(저장하지 않는다).
+
+import 'package:flutter/foundation.dart';
+
+import '../api/team_types.dart';
+import '../api/types.dart';
+import 'board_state.dart';
+
+/// 팀당 보관할 메시지 수 (서버와 같다).
+const maxTeamMessages = 300;
+
+typedef FetchTeamMessages = Future<List<TeamMessage>> Function(String teamId);
+
+class TeamState extends ChangeNotifier {
+  TeamState({required this.board, this.fetchMessages});
+
+  final BoardState board;
+
+  /// 팀 메시지를 읽는다 (`GET /api/teams/:id/messages`). 없으면 [loadMessages]는 아무것도 안 한다.
+  final FetchTeamMessages? fetchMessages;
+
+  final _teams = <String, Team>{};
+  final _messages = <String, List<TeamMessage>>{};
+  final _unread = <String, int>{};
+  final _lastTarget = <String, Object>{};
+  final _loaded = <String>{};
+  final _loading = <String, Future<void>>{};
+
+  /// 스냅샷 중에 모은 팀 (끝에서 통째로 바꾼다). 스냅샷 밖이면 null.
+  Map<String, Team>? _snapshot;
+  String? _openTeam;
+
+  /// 그 프로젝트의 팀 (서버가 알려 준 순서: 만든 순).
+  List<Team> teams(String projectId) => [
+    for (final t in _teams.values)
+      if (t.projectId == projectId) t,
+  ];
+
+  Team? team(String teamId) => _teams[teamId];
+
+  bool paused(String teamId) => _teams[teamId]?.paused ?? false;
+
+  /// 팀원: 보드 세션 중 `team == teamId` (보드 순서). 끝난 세션은 서버가 `team`을 지워 빠진다.
+  /// 보드가 바뀔 때는 보드를 듣는다(이 객체는 알리지 않는다).
+  List<Session> members(String teamId) => [
+    for (final s in board.sessions)
+      if (s.team == teamId) s,
+  ];
+
+  /// 팀 메시지 (오래된 것부터, 최대 [maxTeamMessages]).
+  List<TeamMessage> messages(String teamId) => _messages[teamId] ?? const [];
+
+  int unread(String teamId) => _unread[teamId] ?? 0;
+
+  /// 보내기 칸의 마지막 받는 사람: `'all'`(기본) 또는 세션 id 목록. 메모리에만 둔다.
+  Object lastTarget(String teamId) => _lastTarget[teamId] ?? 'all';
+
+  void setLastTarget(String teamId, Object target) {
+    assert(target == 'all' || target is List<String>);
+    _lastTarget[teamId] = target;
+  }
+
+  /// 지금 화면에 열려 있는 팀 (없으면 null). 열린 팀의 새 메시지는 안 읽은 수에 안 세고, 열 때 읽음 처리한다.
+  void setOpenTeam(String? teamId) {
+    if (_openTeam == teamId) return;
+    _openTeam = teamId;
+    if (teamId != null) markRead(teamId);
+  }
+
+  void markRead(String teamId) {
+    if (_unread.remove(teamId) != null) notifyListeners();
+  }
+
+  /// 팀 메시지를 처음 열 때 한 번 읽어 온 것과 그사이 이벤트로 받은 것을 id 기준으로 합친다.
+  /// 실패하면 조용히 두고 다음에 다시 읽는다.
+  Future<void> loadMessages(String teamId) {
+    final fetch = fetchMessages;
+    if (fetch == null || _loaded.contains(teamId)) return Future.value();
+    return _loading[teamId] ??= _load(teamId, fetch).whenComplete(() {
+      _loading.remove(teamId);
+    });
+  }
+
+  Future<void> _load(String teamId, FetchTeamMessages fetch) async {
+    final List<TeamMessage> got;
+    try {
+      got = await fetch(teamId);
+    } catch (_) {
+      return;
+    }
+    final byId = {for (final m in got) m.id: m};
+    // 이벤트로 먼저 받은 것이 더 새롭다(전달 상태).
+    for (final m in _messages[teamId] ?? const <TeamMessage>[]) {
+      byId[m.id] = m;
+    }
+    final list = byId.values.toList()..sort((a, b) => a.id.compareTo(b.id));
+    _messages[teamId] = list.length > maxTeamMessages ? list.sublist(list.length - maxTeamMessages) : list;
+    _loaded.add(teamId);
+    notifyListeners();
+  }
+
+  /// `/ws` 스냅샷(`board.snapshot_begin`~`end`) 사이의 `team.upserted`는 모았다가 끝에서 목록을 통째로 바꾼다.
+  void beginSnapshot() => _snapshot = {};
+
+  void endSnapshot() {
+    final got = _snapshot;
+    _snapshot = null;
+    // 끊긴 사이 놓친 메시지가 있을 수 있다: 열린 팀은 바로, 나머지는 다음에 열 때 다시 읽는다.
+    _loaded.clear();
+    if (got != null) {
+      final gone = _teams.keys.where((id) => !got.containsKey(id)).toList();
+      _teams
+        ..clear()
+        ..addAll(got);
+      for (final id in gone) {
+        _forget(id);
+      }
+    }
+    notifyListeners();
+    if (_openTeam case final open? when _teams.containsKey(open)) loadMessages(open);
+  }
+
+  /// 팀 이벤트 하나를 적용한다. 팀 이벤트가 아니면 무시한다.
+  void apply(BoardEvent e) {
+    switch (e) {
+      case TeamUpserted(:final team):
+        final snap = _snapshot;
+        if (snap != null) {
+          snap[team.id] = team;
+          return;
+        }
+        if (_teams[team.id] == team) return;
+        _teams[team.id] = team;
+        notifyListeners();
+      case TeamRemoved(:final teamId):
+        final snap = _snapshot;
+        snap?.remove(teamId);
+        final had = _teams.remove(teamId) != null;
+        _forget(teamId);
+        if (had) notifyListeners();
+      case TeamPausedEvent(:final teamId):
+        final t = _teams[teamId];
+        if (t == null || t.paused) return;
+        _teams[teamId] = t.withPaused(true);
+        notifyListeners();
+      case TeamMessageEvent(:final message):
+        _onMessage(message);
+      default:
+    }
+  }
+
+  void _onMessage(TeamMessage m) {
+    final list = _messages.putIfAbsent(m.teamId, () => []);
+    final at = list.indexWhere((x) => x.id == m.id);
+    if (at >= 0) {
+      list[at] = m; // 전달 상태가 바뀐 메시지
+    } else {
+      list.add(m);
+      if (list.length > maxTeamMessages) list.removeRange(0, list.length - maxTeamMessages);
+      if (!m.fromUser && m.teamId != _openTeam) _unread[m.teamId] = unread(m.teamId) + 1;
+    }
+    notifyListeners();
+  }
+
+  void _forget(String teamId) {
+    _messages.remove(teamId);
+    _unread.remove(teamId);
+    _lastTarget.remove(teamId);
+    _loaded.remove(teamId);
+    if (_openTeam == teamId) _openTeam = null;
+  }
+}

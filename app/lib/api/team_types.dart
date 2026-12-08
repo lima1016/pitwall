@@ -1,0 +1,115 @@
+// 팀 API 타입 (DESIGN.md 4.8, 6.1 "팀", 6.2 `team.*`). Rust 정의: crates/pitwall-core/src/team/{book,log}.rs
+// 파싱 원칙은 types.dart와 같다: 모르는 필드·상태값에 크래시하지 않고, 못 읽는 항목만 건너뛴다.
+
+T? _as<T>(Object? v) => v is T ? v : null;
+
+/// 한 프로젝트 안의 팀. 멤버는 `Session.team`으로 안다(서버 `members`(tag 목록)는 쓰지 않는다).
+class Team {
+  const Team({required this.id, required this.projectId, required this.name, this.paused = false});
+  final String id;
+  final String projectId;
+  final String name;
+
+  /// 반복 방지로 멈췄다 (`resume`으로만 풀린다).
+  final bool paused;
+
+  /// id가 없으면 null (이 항목만 건너뛴다).
+  static Team? fromJson(Object? json) {
+    final m = _as<Map>(json);
+    final id = _as<String>(m?['id']);
+    if (m == null || id == null || id.isEmpty) return null;
+    return Team(
+      id: id,
+      projectId: _as<String>(m['project_id']) ?? '',
+      name: _as<String>(m['name']) ?? '',
+      paused: _as<bool>(m['paused']) ?? false,
+    );
+  }
+
+  Team withPaused(bool v) => Team(id: id, projectId: projectId, name: name, paused: v);
+
+  @override
+  bool operator ==(Object other) =>
+      other is Team && other.id == id && other.projectId == projectId && other.name == name && other.paused == paused;
+
+  @override
+  int get hashCode => Object.hash(id, projectId, name, paused);
+
+  @override
+  String toString() => 'Team($id, $projectId, $name${paused ? ', paused' : ''})';
+}
+
+List<Team> parseTeams(Object? json) => (_as<List>(json) ?? const []).map(Team.fromJson).whereType<Team>().toList();
+
+/// 받는 세션 하나에 대한 전달 상태. 모르는 값은 [unknown].
+enum DeliveryState {
+  delivered('delivered'),
+  queued('queued'),
+  held('held'),
+  dropped('dropped'),
+  unknown('');
+
+  const DeliveryState(this.wire);
+  final String wire;
+
+  static DeliveryState parse(Object? v) {
+    for (final s in values) {
+      if (s != unknown && s.wire == v) return s;
+    }
+    return unknown;
+  }
+}
+
+/// 팀 메시지. 세션 id는 보낼 때의 id다.
+class TeamMessage {
+  const TeamMessage({
+    required this.id,
+    required this.teamId,
+    required this.at,
+    required this.from,
+    required this.fromName,
+    required this.to,
+    required this.text,
+    required this.deliveries,
+  });
+  final int id;
+  final String teamId;
+  final DateTime? at;
+
+  /// 보낸 세션 id. null = 사용자.
+  final String? from;
+  final String? fromName;
+  final List<String> to;
+  final String text;
+  final Map<String, DeliveryState> deliveries;
+
+  bool get fromUser => from == null;
+
+  /// id·team_id가 없으면 null.
+  static TeamMessage? fromJson(Object? json) {
+    final m = _as<Map>(json);
+    final id = _as<int>(m?['id']);
+    final teamId = _as<String>(m?['team_id']);
+    if (m == null || id == null || teamId == null || teamId.isEmpty) return null;
+    final at = _as<String>(m['at']);
+    return TeamMessage(
+      id: id,
+      teamId: teamId,
+      at: at == null ? null : DateTime.tryParse(at),
+      from: _as<String>(m['from']),
+      fromName: _as<String>(m['from_name']),
+      to: [
+        for (final t in _as<List>(m['to']) ?? const [])
+          if (t is String) t,
+      ],
+      text: _as<String>(m['text']) ?? '',
+      deliveries: {
+        for (final e in (_as<Map>(m['deliveries']) ?? const {}).entries)
+          if (e.key is String) e.key as String: DeliveryState.parse(e.value),
+      },
+    );
+  }
+}
+
+List<TeamMessage> parseTeamMessages(Object? json) =>
+    (_as<List>(json) ?? const []).map(TeamMessage.fromJson).whereType<TeamMessage>().toList();

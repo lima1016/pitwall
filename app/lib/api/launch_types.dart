@@ -42,6 +42,7 @@ class CreateSessionRequest {
     this.worktree,
     this.prompt,
     this.resume = false,
+    this.team,
   });
   final String projectId;
   final LaunchLocation location;
@@ -57,6 +58,9 @@ class CreateSessionRequest {
   /// 이전 대화 열기: id 없이 `claude --resume`(대화 고르기). DESIGN.md 6.1 "`resume: true`".
   final bool resume;
 
+  /// 이 프로젝트의 팀 id. 있으면 서버가 띄운 세션을 그 팀에 넣는다 (DESIGN.md 4.8). 이전 대화 열기와는 같이 못 쓴다.
+  final String? team;
+
   Map<String, Object?> toJson() => {
     'project_id': projectId,
     'location': location.wire,
@@ -65,6 +69,7 @@ class CreateSessionRequest {
     'worktree': ?worktree,
     'prompt': ?prompt,
     if (resume) 'resume': true,
+    'team': ?team,
   };
 
   @override
@@ -76,10 +81,11 @@ class CreateSessionRequest {
       other.base == base &&
       other.worktree == worktree &&
       other.prompt == prompt &&
-      other.resume == resume;
+      other.resume == resume &&
+      other.team == team;
 
   @override
-  int get hashCode => Object.hash(projectId, location, branch, base, worktree, prompt, resume);
+  int get hashCode => Object.hash(projectId, location, branch, base, worktree, prompt, resume, team);
 
   @override
   String toString() => 'CreateSessionRequest(${toJson()})';
