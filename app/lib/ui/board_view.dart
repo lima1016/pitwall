@@ -628,25 +628,36 @@ class FocusView extends StatelessWidget {
     final finished = s.status.isFinished;
     final connected = controller.status == ConnectionStatus.open;
 
-    Widget notice(IconData icon, String text, Color color) => Padding(
-      padding: const EdgeInsets.only(bottom: S.s2),
+    // 터미널 위에 겹쳐 뜨는 칸의 그림자. 터미널 글자와 떨어져 보이게.
+    const shadow = [BoxShadow(color: Color(0x59000000), blurRadius: 18, offset: Offset(0, 6))];
+    Widget notice(IconData icon, String text, Color color) => Container(
+      margin: const EdgeInsets.only(bottom: S.s2),
+      padding: const EdgeInsets.symmetric(horizontal: S.s3, vertical: S.s1 + 2),
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(R.md),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
+        boxShadow: shadow,
+      ),
       child: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
           Icon(icon, size: 14, color: color),
           const SizedBox(width: S.s2),
-          Expanded(child: Text(text, style: F.text(size: 12, color: color))),
+          Flexible(child: Text(text, style: F.text(size: 12, color: color))),
         ],
       ),
     );
 
     final permission = s.pending is PermissionPending
         ? Container(
-            margin: const EdgeInsets.only(bottom: S.s3),
+            margin: const EdgeInsets.only(bottom: S.s2),
             padding: const EdgeInsets.all(S.s3),
             decoration: BoxDecoration(
               color: p.surface,
               borderRadius: BorderRadius.circular(R.md),
-              border: Border.all(color: p.hot.withValues(alpha: 0.35)),
+              border: Border.all(color: p.hot.withValues(alpha: 0.45)),
+              boxShadow: shadow,
             ),
             child: PermissionBlock(
               session: s,
@@ -664,6 +675,7 @@ class FocusView extends StatelessWidget {
     if (owned is OwnedOrigin) {
       // 한 칸은 카드·여백 없이 탭 줄 아래부터 오른쪽 패널 선까지 꽉 (2026-12-05). 키 안내는 아래 줄 아이콘 툴팁.
       // 분할 칸은 칸 테두리 안에 작은 여백.
+      // 권한 요청·안내는 터미널 오른쪽 위에 겹쳐 띄운다. 터미널을 줄이면 Claude Code가 화면 전체를 다시 그린다(2026-12-08).
       final banners = [
         ?permission,
         if (finished) notice(Icons.info_outline, L.focusFinished, p.muted),
@@ -684,18 +696,29 @@ class FocusView extends StatelessWidget {
           workspace: s.workspace,
         ),
       );
+      final inset = compact ? S.s2 : S.s3;
       return Padding(
         padding: EdgeInsets.all(compact ? S.s2 : 0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (banners.isNotEmpty)
-              Padding(
-                padding: compact ? EdgeInsets.zero : const EdgeInsets.fromLTRB(S.s3, S.s3, S.s3, 0),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: banners),
-              ),
-            Expanded(child: terminal),
-          ],
+        child: LayoutBuilder(
+          builder: (context, box) => Stack(
+            children: [
+              Positioned.fill(child: terminal),
+              if (banners.isNotEmpty)
+                Positioned(
+                  top: inset,
+                  right: inset + S.s3, // 스크롤 막대를 가리지 않게
+                  child: SizedBox(
+                    key: const ValueKey('focus-overlay'),
+                    width: (box.maxWidth - inset * 2 - S.s3).clamp(0, 380).toDouble(),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: banners,
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       );
     }

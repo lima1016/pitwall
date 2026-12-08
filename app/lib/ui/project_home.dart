@@ -15,7 +15,7 @@ import 'focus_screen.dart' show NewTabMenuButton;
 import 'new_session_dialog.dart';
 
 /// 상단 바 왼쪽: 프로젝트 이름.
-/// 빈 프로젝트 머리 줄: 이름, 그리고 칸 탭 줄처럼 [+](메인 폴더에서 바로 시작)·[▾].
+/// 빈 프로젝트 머리 줄: 이름, 그리고 칸 탭 줄처럼 [+](메인 폴더에서 바로 시작)·[v].
 class ProjectHomeHeader extends StatelessWidget {
   const ProjectHomeHeader({super.key, required this.project, required this.controller});
   final ProjectSummary project;
