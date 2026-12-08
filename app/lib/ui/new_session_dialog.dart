@@ -424,10 +424,9 @@ class _ProjectPicker extends StatelessWidget {
         const SizedBox(width: S.s2),
         Text(pr.name, style: F.text(size: 13, weight: 510, color: p.fg)),
         const SizedBox(width: S.s2),
-        Flexible(
-          child: Text(pr.path, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.code(size: 12, color: p.muted)),
-        ),
-        if (trailing) ...[const Spacer(), Icon(Icons.unfold_more, size: 15, color: p.muted)],
+        // 펼침 아이콘이 있으면 경로가 남는 자리를 다 가져 아이콘을 오른쪽 끝에 민다(Flexible 옆 Spacer는 자리를 반씩 나눴다).
+        if (trailing) Expanded(child: _path(pr, p)) else Flexible(child: _path(pr, p)),
+        if (trailing) ...[const SizedBox(width: S.s2), Icon(Icons.unfold_more, size: 15, color: p.muted)],
       ],
     );
 
@@ -455,6 +454,9 @@ class _ProjectPicker extends StatelessWidget {
     );
   }
 }
+
+Widget _path(ProjectSummary pr, Palette p) =>
+    Text(pr.path, maxLines: 1, overflow: TextOverflow.ellipsis, style: F.code(size: 12, color: p.muted));
 
 /// [새 worktree] [기존 worktree] [메인 폴더] 세그먼트 (공용 `Segmented`와 같은 모양).
 class _LocationSegments extends StatelessWidget {

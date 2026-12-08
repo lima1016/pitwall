@@ -13,11 +13,14 @@ import 'live_session.dart';
 import 'pr_chip.dart';
 
 class FocusFooter extends StatelessWidget {
-  const FocusFooter({super.key, required this.session, this.controller});
+  const FocusFooter({super.key, required this.session, this.controller, this.loadPr});
   final Session session;
 
   /// 있으면 사용률만 바뀐 갱신에도 다시 그린다 (M6.7: 그런 갱신은 크게 보기를 다시 빌드하지 않는다).
   final BoardController? controller;
+
+  /// PR 칩을 묻는 곳. 없으면 [controller]의 API (테스트가 바꾼다).
+  final PrLoader? loadPr;
 
   static const height = 28.0;
 
@@ -36,7 +39,7 @@ class FocusFooter extends StatelessWidget {
         session: session,
         controller: controller,
         builder: (context, s) {
-          final api = controller?.api;
+          final load = loadPr ?? controller?.api?.sessionPr;
           return Row(
             children: [
               // 컨텍스트 사용률: 맨 앞, 긴 막대 (2026-12-02 시작 시각 대신).
@@ -46,14 +49,24 @@ class FocusFooter extends StatelessWidget {
                 ContextChip(session: s, controller: controller, barWidth: 64),
                 const SizedBox(width: S.s4),
               ],
-              Flexible(flex: 3, child: _Item('workspace', L.detailWorkspace, s.workspace, mono: true)),
-              const SizedBox(width: S.s4),
-              Flexible(
-                flex: 2,
-                child: _Item('branch', L.detailBranch, s.branch ?? L.cardNoBranch, mono: s.branch != null),
+              // 작업 위치·브랜치를 한 칸에 묶어 남는 자리를 다 갖게 한다. 그래야 PR 칩이 오른쪽 끝에 붙는다
+              // (Flexible 옆 Spacer는 남는 자리를 flex 비율로만 나눠 가져 칩이 가운데쯤에 놓였다).
+              Expanded(
+                child: Row(
+                  children: [
+                    Flexible(flex: 3, child: _Item('workspace', L.detailWorkspace, s.workspace, mono: true)),
+                    const SizedBox(width: S.s4),
+                    Flexible(
+                      flex: 2,
+                      child: _Item('branch', L.detailBranch, s.branch ?? L.cardNoBranch, mono: s.branch != null),
+                    ),
+                  ],
+                ),
               ),
-              if (api != null && s.branch != null) ...[const Spacer(), const SizedBox(width: S.s4)],
-              if (api != null && s.branch != null) PrChipView(sessionId: s.id, load: api.sessionPr),
+              if (load != null && s.branch != null) ...[
+                const SizedBox(width: S.s4),
+                PrChipView(sessionId: s.id, load: load),
+              ],
             ],
           );
         },
