@@ -18,11 +18,13 @@ pub enum HookKind {
     PostToolUse,
     Notification,
     Stop,
+    /// API 오류로 끝난 차례. 이때는 `Stop`이 오지 않는다.
+    StopFailure,
     PermissionRequest,
 }
 
 impl HookKind {
-    pub const ALL: [HookKind; 8] = [
+    pub const ALL: [HookKind; 9] = [
         HookKind::SessionStart,
         HookKind::SessionEnd,
         HookKind::UserPromptSubmit,
@@ -30,6 +32,7 @@ impl HookKind {
         HookKind::PostToolUse,
         HookKind::Notification,
         HookKind::Stop,
+        HookKind::StopFailure,
         HookKind::PermissionRequest,
     ];
 
@@ -42,6 +45,7 @@ impl HookKind {
             HookKind::PostToolUse => "PostToolUse",
             HookKind::Notification => "Notification",
             HookKind::Stop => "Stop",
+            HookKind::StopFailure => "StopFailure",
             HookKind::PermissionRequest => "PermissionRequest",
         }
     }
@@ -125,6 +129,7 @@ impl HookPayload {
                 0 => SessionEvent::Stopped,
                 tasks => SessionEvent::WaitingOnBackground { tasks },
             },
+            HookKind::StopFailure => SessionEvent::Stopped,
             HookKind::Notification => {
                 let message = self.message.clone().unwrap_or_default();
                 match self.notification_type.as_deref() {
@@ -227,7 +232,20 @@ mod tests {
     }
 
     #[test]
-    fn stop_with_background_tasks_keeps_working() {
+    fn stop_failure_ends_the_turn() {
+        assert_eq!(
+            "StopFailure".parse::<HookKind>().unwrap(),
+            HookKind::StopFailure
+        );
+        let p = HookPayload::parse(br#"{"session_id":"x","error":"rate_limit"}"#).unwrap();
+        assert_eq!(
+            p.to_event(HookKind::StopFailure),
+            Some(SessionEvent::Stopped)
+        );
+    }
+
+    #[test]
+    fn stop_with_background_tasks_counts_them() {
         assert_eq!(
             fixture("Stop").to_event(HookKind::Stop),
             Some(SessionEvent::Stopped)

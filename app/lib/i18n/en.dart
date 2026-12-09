@@ -342,7 +342,7 @@ class EnStrings extends Strings {
   final hooksCardBody =
       'To get session status and permission requests, add the pitwall hooks to your Claude Code settings once. Your settings are backed up and nothing else is changed.';
   @override
-  final hooksCardOutdated = 'The pitwall executable moved, so the hook paths need updating.';
+  final hooksCardOutdated = 'The hooks differ from this pitwall and need reconnecting.';
   @override
   final hooksConnect = 'Connect';
   @override
@@ -1672,7 +1672,7 @@ class EnStrings extends Strings {
   @override
   final hooksSidebarMissing = 'Hooks not connected';
   @override
-  final hooksSidebarOutdated = 'Hook path outdated';
+  final hooksSidebarOutdated = 'Reconnect hooks';
   @override
   final projectsPastConversationMenu = 'Open past conversation';
   @override

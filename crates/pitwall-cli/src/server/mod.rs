@@ -2424,7 +2424,10 @@ mod tests {
         let (s, _, body) = send(&st, get("/api/hooks/preview")).await;
         assert_eq!(s, StatusCode::OK, "{body}");
         let p = parse(&body);
-        assert_eq!(p["changes"].as_array().unwrap().len(), 8);
+        assert_eq!(
+            p["changes"].as_array().unwrap().len(),
+            pitwall_core::hooks::HookKind::ALL.len()
+        );
         assert_eq!(p["changes"][0]["action"], "add");
         assert!(
             p["changes"][0]["command"]
