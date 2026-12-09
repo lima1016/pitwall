@@ -83,7 +83,8 @@ class TeamMessage {
   final String text;
   final Map<String, DeliveryState> deliveries;
 
-  bool get fromUser => from == null;
+  /// `from`이 null이어도 `from_name`이 있으면 pitwall 안내(소개 메시지)다.
+  bool get fromUser => from == null && fromName == null;
 
   /// id·team_id가 없으면 null.
   static TeamMessage? fromJson(Object? json) {

@@ -69,6 +69,9 @@ void main() {
       expect(m.fromUser, isTrue);
       final s = TeamMessage.fromJson(messageJson(from: 's9'))!;
       expect((s.from, s.fromName, s.fromUser), ('s9', '리뷰어', false));
+      // from null + from_name = pitwall 안내(소개 메시지), 사용자가 아니다.
+      final intro = TeamMessage.fromJson({...messageJson(), 'from_name': 'pitwall'})!;
+      expect((intro.from, intro.fromName, intro.fromUser), (null, 'pitwall', false));
     });
 
     test('모르는 전달 상태는 unknown, 모르는 필드는 무시', () {
