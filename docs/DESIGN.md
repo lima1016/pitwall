@@ -123,7 +123,7 @@ M6.3·M6.9가 쓰는 위치:
 
 | 받는 세션 | 처리 |
 |---|---|
-| `idle`, 첫 hook을 받은 `starting` | 바로 `delivered` |
+| `idle`, 첫 hook을 받은 `starting` | 바로 `delivered`. [확인 필요] 폴더 신뢰·`.mcp.json` 승인 대화상자가 SessionStart hook보다 먼저 끝나는지 |
 | 첫 hook 전 `starting`(id = tag, 시작 대화상자일 수 있음) | `queued`, hook이 오면 위 규칙. hook이 없는 세션엔 넣지 않는다 |
 | `working` | `queued`, `idle`이 되면 한 번에 하나(세션당 50개, 넘으면 오래된 것 `dropped`) |
 | `needs_permission`, `needs_input` | `held`, PTY에 아무것도 안 씀, 풀리면 위 규칙 |
