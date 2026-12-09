@@ -331,7 +331,7 @@ class KoStrings extends Strings {
   @override
   final hooksCardBody = '세션 상태와 권한 요청을 받으려면 Claude Code 설정에 pitwall hook을 한 번 추가해야 합니다. 기존 설정은 백업하고 다른 항목은 바꾸지 않습니다.';
   @override
-  final hooksCardOutdated = 'pitwall 실행 파일 위치가 바뀌어 hook 경로를 고쳐야 합니다.';
+  final hooksCardOutdated = 'hook 설정이 지금 pitwall과 달라 다시 연결해야 합니다.';
   @override
   final hooksConnect = '연결하기';
   @override
@@ -1637,7 +1637,7 @@ class KoStrings extends Strings {
   @override
   final hooksSidebarMissing = 'hook 미연결';
   @override
-  final hooksSidebarOutdated = 'hook 경로 낡음';
+  final hooksSidebarOutdated = 'hook 다시 연결';
   @override
   final projectsPastConversationMenu = '이전 대화 열기';
   @override
