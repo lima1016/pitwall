@@ -734,6 +734,18 @@ pub async fn receive_hook(
             Some(parse())
         };
         return match parsed {
+            // 질문은 허용/거부가 아니다: 기다리지 않고 needs_input만 반영, 답은 터미널에서.
+            Some(Ok(payload)) if payload.is_question() => {
+                let board = st.board.clone();
+                match blocking(move || {
+                    board.handle_hook_tagged(kind, &payload, tag, chrono::Utc::now())
+                })
+                .await
+                {
+                    Some(_) => StatusCode::NO_CONTENT.into_response(),
+                    None => internal(),
+                }
+            }
             Some(Ok(payload)) => wait_for_permission(st, payload, tag).await,
             Some(Err(e)) => error(StatusCode::BAD_REQUEST, e),
             None => internal(),
