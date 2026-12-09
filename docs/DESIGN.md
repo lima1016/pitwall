@@ -102,7 +102,7 @@ M6.3·M6.9가 쓰는 위치:
 
 ### 4.6 새 세션 만들기
 - 위치: 새 worktree = `git -C <project> worktree add -b <branch> -- <dir> [<base>]`, `<dir>` = `<project>-<branch 마지막 조각>`(있으면 오류). 기존 worktree = `git worktree list`에 있는 경로만. 메인 폴더 = 프로젝트 루트, 세션 이름은 서킷. 프로젝트가 git 맨 위 폴더가 아니면(저장소 아님, 더 큰 저장소의 하위 폴더) 새 worktree도 메인 폴더로 띄운다.
-- 브랜치: 공백 없음, `git check-ref-format --branch` 통과. 비면 `names.rs`의 서킷 이름(로컬 브랜치·폴더·세션 이름과 겹치면 빼고, 다 쓰면 `-2`, `-3`…). 고르기와 `worktree add`는 한 번에 하나.
+- 브랜치: 공백 없음, `git check-ref-format --branch` 통과. 비면 `names.rs`의 서킷 이름(로컬 브랜치·폴더·세션 이름과 겹치면 빼고, 다 쓰면 `-2`, `-3`…). 이름은 고를 때 등록까지 잡아 두고(동시에 시작한 세션끼리 겹치지 않게), `worktree add`만 한 번에 하나(`.git/config` 잠금). 그 밖의 시작은 서로 기다리지 않는다.
 - 기준: `base` 없으면 `origin/HEAD` → `origin/main` → `origin/master` → `main` → `master` → 메인 폴더 HEAD(`fetch` 없음). `base`는 `-`로 시작하지 않고 `rev-parse --verify --quiet <base>^{commit}` 통과(아니면 400 `invalid base`).
 - 응답 201 + 세션. 입력 400, 프로젝트 없음 404, git 실패 422(`error`에 stderr), 실행 실패 500.
 
