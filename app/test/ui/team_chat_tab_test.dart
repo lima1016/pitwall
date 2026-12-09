@@ -108,6 +108,8 @@ Future<ChatController> pumpChat(
   await themes.setChoice(ThemeChoice.dark);
   await tester.pumpWidget(PitwallApp(controller: c, theme: themes));
   c.openSession(c.board.byKey(focus)!);
+  // 팀원에 포커스하면 [팀]이 골라진다: 다른 탭에서 시작하는 테스트는 [파일]로 되돌린다.
+  if (!teamTab) c.setRightPanelTab(RightPanelTab.files);
   await tester.pumpAndSettle();
   return c;
 }
@@ -227,6 +229,23 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.descendant(of: chat, matching: find.text('**굵게**\n둘째 줄')), findsOneWidget);
     expect(find.descendant(of: chat, matching: find.text('b-s2 → b-s1')), findsOneWidget);
+  });
+
+  testWidgets('focus_member_selects_team_tab', (tester) async {
+    final c = await pumpChat(tester, focus: 'x1', teamTab: false);
+    expect(c.rightPanelTab, RightPanelTab.files);
+    // 팀원에 포커스하면 [팀]을 고른 채로 보인다.
+    await focusSession(tester, c, 's1');
+    expect(c.rightPanelTab, RightPanelTab.team);
+    expect(chat, findsOneWidget);
+    // 그 세션에서 고른 다른 탭은 그대로 둔다.
+    c.setRightPanelTab(RightPanelTab.files);
+    await focusSession(tester, c, 's1');
+    expect(c.rightPanelTab, RightPanelTab.files);
+    // 팀원 아닌 세션은 고른 탭을 바꾸지 않는다.
+    await focusSession(tester, c, 'x1');
+    expect(c.rightPanelTab, RightPanelTab.files);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('tab_only_for_team_members', (tester) async {

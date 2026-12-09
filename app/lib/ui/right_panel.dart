@@ -3,7 +3,7 @@
 // 탭: [파일](지금 세션 worktree의 폴더 트리, files_tab.dart), [worktree](그 프로젝트의 worktree 줄 목록:
 // 지금 칸 · 메인 폴더 · 작업 중 · 정리 가능.
 // [기록](pitwall 밖에서 시작한 것까지 Claude 대화 기록, history_tab.dart, M6.3-2).
-// [팀](팀 대화, team_chat_tab.dart, DESIGN.md 4.8): 크게 보는 세션이 팀원일 때만. 팀원이 아니면 고른 탭은 두고 [파일]로 보인다.
+// [팀](팀 대화, team_chat_tab.dart, DESIGN.md 4.8): 크게 보는 세션이 팀원일 때만, 팀원으로 옮기면 이 탭을 고른다. 팀원이 아니면 고른 탭은 두고 [파일]로 보인다.
 // Jira 탭은 두지 않는다 (DESIGN.md M6.5-J2, 2026-12-04).
 // 보드에서는 세션이 없어 [worktree]만 보인다. "전체 세션"이면 모든 프로젝트를 묶어 보인다 (M6.1 "모든 프로젝트 보기").
 // worktree 탭은 이미 있는 git 요약(`GET /api/projects/:id/git`)만 쓴다. 탭은 고른 것만 읽는다.

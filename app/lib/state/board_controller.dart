@@ -490,6 +490,8 @@ class BoardController extends ChangeNotifier {
     if (_focusKey != s.key) {
       if (_focusKey != null) _previousKey = _focusKey;
       _answeredKey = null;
+      // 팀원으로 옮기면 오른쪽 패널은 팀 대화. 그 세션에서 사용자가 고른 탭은 그대로 둔다.
+      if ((board.byKey(s.key) ?? s).team != null) _rightPanelTab = RightPanelTab.team;
     }
     if (_projectHome != null) {
       // 빈 화면에서 시작한 세션: [← 전체 보기]가 그 프로젝트가 아니라 전체로 가게 한다.
