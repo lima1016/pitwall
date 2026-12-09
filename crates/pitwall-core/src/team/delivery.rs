@@ -231,4 +231,10 @@ mod tests {
         let out = render_input(None, "@inje 해줘 @all, me@x.com @okay", &names);
         assert!(out.contains("inje 해줘 all, me@x.com @okay"), "{out}");
     }
+
+    #[test]
+    fn render_input_keeps_at_when_name_continues_or_follows_a_letter() {
+        let out = render_input(None, "@inje_x @inje-x a@inje", &["inje"]);
+        assert!(out.contains("@inje_x @inje-x a@inje"), "{out}");
+    }
 }

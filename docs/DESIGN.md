@@ -117,8 +117,7 @@ M6.3·M6.9가 쓰는 위치:
 
 ### 4.8 팀 메시지
 - `Team { id(16진 8자), project_id, name, members: [tag], paused, created_at }`, 메모리만(재시작 = 팀 없음). 이름 1~40자·제어 문자·프로젝트 안 중복 금지, 프로젝트당 20개. 팀원 = owned 세션의 tag(id가 바뀌어도 유지), 세션은 팀 하나에만, 끝난·지워진 세션은 빠진다. 프로젝트 해제는 팀을 지운다. `POST /api/sessions`의 `team`은 서버가 먼저 검사(그 프로젝트 팀이 아니면 400 `unknown_team`)하고 띄운 세션을 넣는다.
-- `TeamMessage { id, team_id, at, kind: message|reply, from: 세션 id|null(사용자, `from_name`이 있으면 pitwall 안내), from_name, to: [세션 id], text, deliveries: { 세션 id: delivered|queued|held|dropped } }`, 세션 id는 보낼 때의 id. 본문 1~8 KiB, 제어 문자는 `\n`·`\t`만. 팀마다 최근 300개, 메모리만, 로그는 팀 id·글자 수·받는 수만. `to` = `all`(보낸 세션 뺀 팀원, 사용자는 전체) 또는 이름·tag·세션 id 목록(보낸 세션 자신은 뺀다), 팀 밖이나 겹치는 이름이 하나라도 있으면 전부 거절. 사용자는 `[]`(아무도 안 부름)도 된다: 채널에만 남고 전달 없음, 반복 방지 수를 0으로 되돌리지 않음, 멈춘 팀에도 받음. 세션의 빈 목록은 거절. `reply`: `from` = 답한 세션 id, `to` = [], `deliveries` = {}, 본문 = `Stop`의 `last_assistant_message`(8 KiB 넘으면 잘라 끝에 `…`, `
-`·`	` 밖 제어 문자 제거), 아무도 깨우지 않고 반복 방지에 세지 않음.
+- `TeamMessage { id, team_id, at, kind: message|reply, from: 세션 id|null(사용자, `from_name`이 있으면 pitwall 안내), from_name, to: [세션 id], text, deliveries: { 세션 id: delivered|queued|held|dropped } }`, 세션 id는 보낼 때의 id. 본문 1~8 KiB, 제어 문자는 `\n`·`\t`만. 팀마다 최근 300개, 메모리만, 로그는 팀 id·글자 수·받는 수만. `to` = `all`(보낸 세션 뺀 팀원, 사용자는 전체) 또는 이름·tag·세션 id 목록(보낸 세션 자신은 뺀다), 팀 밖이나 겹치는 이름이 하나라도 있으면 전부 거절. 사용자의 `[]`는 채널에만 남고(전달 없음, 반복 방지 수 유지, 멈춘 팀도 받음) 세션의 `[]`는 거절. `reply`: `from` = 답한 세션 id, `to` = [], `deliveries` = {}, 본문 = `Stop`의 `last_assistant_message`(8 KiB 넘으면 잘라 끝에 `…`, `\n`·`\t` 밖 제어 문자 제거), 아무도 깨우지 않고 반복 방지에 안 센다.
 - 보낸 세션은 `X-Pitwall-Session-Tag`(`PITWALL_SESSION_TAG`)로 tag → owned 세션 → 팀을 확인한다. tag 흉내는 막지 않는다(토큰이 이미 모든 PTY 입력 권한).
 - 전달(받는 세션마다, 상태가 바뀔 때만 큐를 본다, 타이머 없음, 보안은 7장 11항):
 
@@ -134,7 +133,7 @@ M6.3·M6.9가 쓰는 위치:
 - 제출 뒤 hook이 오지 않는 입력(예: hook 없는 슬래시 명령)이면 그 세션 큐는 다음 hook까지 기다린다(타이머 없음).
 
 - 입력: 세션이 보낸 것은 `[팀 · <보낸 이름>에게서] <본문>`, 사용자는 앞머리 없이. 터미널에 넣을 때만 팀원 이름·`all` 앞 `@`를 뺀다(`@inje` → `inje`, Claude Code가 파일 참조로 읽지 않게), 채널 본문은 그대로. bracketed paste + `ENTER_DELAY` 뒤 `\r`, 기존 PTY 입력 큐(4.5)만. [확인 필요] 긴 입력·`$`·한글이 잘리지 않는지.
-- 답 올리기: 팀원마다 "답 기다림"(메모리). 켜기 = 허브가 팀 메시지를 넣고 Enter를 쓴 때, 또는 허브가 Enter를 건너뛴 붙여넣기를 사용자가 제출한 때. 켜진 세션의 `Stop`: 본문이 있으면 `reply` 하나(고쳐 쓰지 않음), `background_tasks`가 비면 끔. 끄기만: `StopFailure`·`SessionEnd`·세션 끝·팀에서 빠짐·짝 없는 `UserPromptSubmit`(사용자가 직접 친 입력). 꺼진 세션의 `Stop`은 무시. 하위 claude(같은 tag, 다른 `session_id`)의 hook은 무시.
+- 답 올리기: 팀원마다 "답 기다림"(메모리). 켜기 = 허브가 팀 메시지를 넣고 Enter를 쓴 때, 또는 허브가 Enter를 건너뛴 붙여넣기를 사용자가 제출한 때. 켜진 세션의 `Stop`: 본문이 있으면 `reply` 하나, `background_tasks`가 비면 끔. 끄기만: `StopFailure`·`SessionEnd`·세션 끝·팀에서 빠짐·짝 없는 `UserPromptSubmit`(사용자가 직접 친 입력). 꺼진 세션의 `Stop`은 무시. 하위 claude(같은 tag, 다른 `session_id`)의 hook은 무시.
 - 반복 방지: 사용자 메시지 없이 세션끼리 보낸 메시지 20개(여러 명에게 보낸 하나는 1개) 또는 팀 전체 60초 30개면 멈춘다. 사용자 메시지로 수가 0이 된다. 멈추면 `team send`는 409 `team_paused`, `queued`·`held`는 얼린다. 사용자 메시지는 받아 기록하지만 [이어가기] 뒤에 넣는다. 멈춤은 `resume`([이어가기])으로만 풀린다.
 - 기존 세션을 넣으면 안내·exe 경로 소개 메시지 한 통을 위 규칙으로 넣는다(`--disallowedTools`를 못 넣어 자체 `SendMessage`는 기록에서 빠질 수 있다). 안내 문구는 답을 pitwall이 채널에 올린다는 것도 알린다.
 
