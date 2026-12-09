@@ -87,13 +87,40 @@ fn report_len(data: &[u8]) -> Option<usize> {
     }
 }
 
-pub fn render_input(from_name: Option<&str>, text: &str) -> String {
+/// 터미널에 넣을 글. 팀원 이름·`all` 앞 `@`는 뺀다(Claude Code가 파일 참조로 읽지 않게). 채널 본문은 그대로 둔다.
+pub fn render_input(from_name: Option<&str>, text: &str, member_names: &[&str]) -> String {
     // 본문이 bracketed paste를 일찍 닫지 못하게 끝 표시를 지운다.
-    let body = text.replace("\x1b[201~", "");
+    let body = strip_mentions(&text.replace("\x1b[201~", ""), member_names);
     match from_name {
         Some(n) => format!("\x1b[200~[팀 · {n}에게서] {body}\x1b[201~"),
         None => format!("\x1b[200~{body}\x1b[201~"),
     }
+}
+
+/// `@이름`·`@all`에서 `@`만 뺀다: `@` 앞이 글자·숫자가 아니고 이름 뒤가 글자·숫자·`_`·`-`가 아닐 때.
+fn strip_mentions(text: &str, member_names: &[&str]) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut prev: Option<char> = None;
+    for (i, c) in text.char_indices() {
+        if c == '@' && !prev.is_some_and(char::is_alphanumeric) {
+            let rest = &text[i + 1..];
+            let hit = member_names.iter().copied().chain(["all"]).any(|n| {
+                !n.is_empty()
+                    && rest.starts_with(n)
+                    && !rest[n.len()..]
+                        .chars()
+                        .next()
+                        .is_some_and(|x| x.is_alphanumeric() || x == '_' || x == '-')
+            });
+            if hit {
+                prev = Some(c);
+                continue;
+            }
+        }
+        out.push(c);
+        prev = Some(c);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -188,13 +215,20 @@ mod tests {
     #[test]
     fn render_input_wraps_and_strips_end_marker() {
         assert_eq!(
-            render_input(Some("리뷰어"), "안녕 $HOME\n둘째 줄"),
+            render_input(Some("리뷰어"), "안녕 $HOME\n둘째 줄", &[]),
             "\x1b[200~[팀 · 리뷰어에게서] 안녕 $HOME\n둘째 줄\x1b[201~"
         );
-        assert_eq!(render_input(None, "hi"), "\x1b[200~hi\x1b[201~");
+        assert_eq!(render_input(None, "hi", &[]), "\x1b[200~hi\x1b[201~");
         assert_eq!(
-            render_input(None, "a\x1b[201~b\x1b[201~\x1b[201~c"),
+            render_input(None, "a\x1b[201~b\x1b[201~\x1b[201~c", &[]),
             "\x1b[200~abc\x1b[201~"
         );
+    }
+
+    #[test]
+    fn render_input_drops_at_before_member_names() {
+        let names = ["inje", "okayama"];
+        let out = render_input(None, "@inje 해줘 @all, me@x.com @okay", &names);
+        assert!(out.contains("inje 해줘 all, me@x.com @okay"), "{out}");
     }
 }

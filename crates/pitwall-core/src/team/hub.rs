@@ -18,8 +18,8 @@ use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use super::{
-    Action, DeliveryState, ENTER_DELAY, Limiter, MessageLog, Sender, Team, TeamBook, TeamError,
-    TeamId, TeamMessage, decide, render_input, team_brief, typing_after, validate_text,
+    Action, DeliveryState, ENTER_DELAY, Limiter, MessageKind, MessageLog, Sender, Team, TeamBook,
+    TeamError, TeamId, TeamMessage, decide, render_input, team_brief, typing_after, validate_text,
 };
 use crate::events::{BoardEvent, EventBus};
 use crate::session::registry::Board;
@@ -132,6 +132,7 @@ impl State {
             id,
             team_id: team.to_owned(),
             at: Utc::now(),
+            kind: MessageKind::Message,
             from: from.0,
             from_name: from.1,
             to: targets.iter().map(|(_, s)| s.id.clone()).collect(),
@@ -464,7 +465,13 @@ impl TeamHub {
             }
             Sender::User => (None, None),
         };
-        let targets = resolve(&members, from, to)?;
+        // 사용자의 빈 `to`는 채널에만 남긴다: 전달·반복 방지 수 변화 없음.
+        let channel_only = from == Sender::User && matches!(to, To::Some(k) if k.is_empty());
+        let targets = if channel_only {
+            Vec::new()
+        } else {
+            resolve(&members, from, to)?
+        };
         let message = {
             let mut st = self.lock();
             let st = &mut *st;
@@ -472,7 +479,7 @@ impl TeamHub {
             if t.paused && from != Sender::User {
                 return Err(TeamError::Paused);
             }
-            if st.limiter.record(&team.id, &from, Instant::now()) {
+            if !channel_only && st.limiter.record(&team.id, &from, Instant::now()) {
                 // 반복 방지에 걸린 메시지도 기록·큐에는 남고, 이어가기 전까지 넣지 않는다.
                 t.paused = true;
                 let t = t.clone();
@@ -637,6 +644,20 @@ impl TeamHub {
             .collect()
     }
 
+    /// 팀원 세션 이름들(붙여넣기에서 `@이름`의 `@`를 빼는 데 쓴다).
+    fn member_names(&self, team: &str) -> Vec<String> {
+        let members = self
+            .lock()
+            .book
+            .get(team)
+            .map(|t| t.members.clone())
+            .unwrap_or_default();
+        self.member_sessions(&members)
+            .into_iter()
+            .filter_map(|(_, s)| s.name)
+            .collect()
+    }
+
     /// tag의 큐 맨 앞을 넣을 수 있으면 넣는다. 붙여넣기는 바로, Enter는 [`ENTER_DELAY`] 뒤에 쓴다.
     fn pump(self: &Arc<Self>, tag: Uuid) {
         loop {
@@ -674,7 +695,9 @@ impl TeamHub {
                 slot.busy = Some(Busy::Writing);
                 item
             };
-            let data = render_input(item.from_name.as_deref(), &item.text);
+            let names = self.member_names(&item.team);
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            let data = render_input(item.from_name.as_deref(), &item.text, &names);
             if let Err(e) = self.input.input(&session.id, data.as_bytes()) {
                 tracing::warn!(team = %item.team, error = %e, "team delivery failed");
                 let mut st = self.lock();
@@ -952,7 +975,7 @@ mod tests {
     }
 
     fn pasted(from: Option<&str>, text: &str) -> String {
-        render_input(from, text)
+        render_input(from, text, &[])
     }
 
     async fn after_enter() {
@@ -1176,6 +1199,83 @@ mod tests {
             .send(Some(&e.team), Sender::User, &To::All, "u")
             .unwrap();
         assert_eq!(m.to.len(), 3);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn user_message_without_mentions_stays_in_channel() {
+        let e = Env::new();
+        e.member("sb", "spa");
+        let m = e
+            .hub
+            .send(Some(&e.team), Sender::User, &To::Some(vec![]), "메모")
+            .unwrap();
+        assert_eq!(m.kind, MessageKind::Message);
+        assert!(m.to.is_empty());
+        assert!(m.deliveries.is_empty());
+        after_enter().await;
+        assert!(e.writes().is_empty());
+        assert_eq!(e.hub.messages(&e.team).unwrap().len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn empty_user_message_does_not_reset_chain_and_is_taken_while_paused() {
+        let e = Env::new();
+        let a = e.member("sa", "monza");
+        let b = e.member("sb", "spa");
+        e.status("sb", b, Status::Working);
+        let to = To::Some(vec!["spa".into()]);
+        for i in 0..20 {
+            e.hub
+                .send(None, Sender::Session(a), &to, &format!("m{i}"))
+                .unwrap();
+        }
+        let none = To::Some(vec![]);
+        e.hub
+            .send(Some(&e.team), Sender::User, &none, "메모")
+            .unwrap();
+        // 빈 to가 수를 되돌렸다면 21번째도 멈추지 않는다.
+        e.hub.send(None, Sender::Session(a), &to, "m20").unwrap();
+        assert!(e.hub.snapshot()[0].paused);
+        // 멈춘 팀에도 빈 to 사용자 메시지는 받는다.
+        let m = e
+            .hub
+            .send(Some(&e.team), Sender::User, &none, "또 메모")
+            .unwrap();
+        assert!(
+            e.hub
+                .messages(&e.team)
+                .unwrap()
+                .iter()
+                .any(|x| x.id == m.id)
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn session_cannot_send_to_nobody() {
+        let e = Env::new();
+        let a = e.member("sa", "monza");
+        e.member("sb", "spa");
+        assert_eq!(
+            e.hub
+                .send(None, Sender::Session(a), &To::Some(vec![]), "hi"),
+            Err(TeamError::NotInTeam)
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn terminal_paste_drops_at_but_channel_keeps_it() {
+        let e = Env::new();
+        e.member("sb", "spa");
+        let m = e.user(&["spa"], "@spa 봐줘").unwrap();
+        after_enter().await;
+        let w = e.writes();
+        assert_eq!(w.len(), 2);
+        assert!(
+            w[0].1.contains("spa 봐줘") && !w[0].1.contains("@spa"),
+            "{w:?}"
+        );
+        assert_eq!(e.hub.messages(&e.team).unwrap()[0].text, "@spa 봐줘");
+        assert_eq!(m.text, "@spa 봐줘");
     }
 
     #[tokio::test(start_paused = true)]

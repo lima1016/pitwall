@@ -126,6 +126,7 @@ mod tests {
             id: 1,
             team_id: "ab12cd34".into(),
             at: chrono::DateTime::UNIX_EPOCH,
+            kind: crate::team::MessageKind::Message,
             from: None,
             from_name: None,
             to: vec!["s1".into()],

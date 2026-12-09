@@ -20,11 +20,21 @@ pub enum DeliveryState {
     Dropped,
 }
 
+/// 채널 메시지 종류. `reply`는 세션이 시킨 일을 마치고 올린 답이다 (DESIGN.md 4.8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageKind {
+    #[default]
+    Message,
+    Reply,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TeamMessage {
     pub id: u64,
     pub team_id: TeamId,
     pub at: DateTime<Utc>,
+    pub kind: MessageKind,
     /// None = 사용자.
     pub from: Option<SessionId>,
     pub from_name: Option<String>,
@@ -95,6 +105,7 @@ mod tests {
             id,
             team_id: team.to_string(),
             at: Utc::now(),
+            kind: MessageKind::Message,
             from: None,
             from_name: None,
             to: vec!["a".into()],
