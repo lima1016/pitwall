@@ -636,6 +636,9 @@ fn team_message_reaches_shell_intact() {
     let (a, b) = (spawn(), spawn());
     let st = &server.st;
     let project = st.board.projects()[0].project.id.clone();
+    // 셸은 hook을 보내지 않는다: 첫 hook이 온 것처럼 묶어야 넣는다(4.8).
+    server.hook(HookKind::SessionStart, "sa", Some(&a));
+    server.hook(HookKind::SessionStart, "sb", Some(&b));
     let _rt = server._rt.enter();
     server._rt.spawn(st.teams.clone().follow());
     let team = st.teams.create(&project, "리뷰").unwrap().id;

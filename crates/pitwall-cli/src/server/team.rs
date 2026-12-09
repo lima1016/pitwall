@@ -274,6 +274,27 @@ mod tests {
         .unwrap()
     }
 
+    /// 첫 hook(SessionStart)이 온 것처럼 묶는다. 묶이기 전 `starting` 세션에는 팀 메시지를 넣지 않는다(4.8).
+    fn bind(st: &AppState, s: &Session, sid: &str) -> Session {
+        use pitwall_core::hooks::{HookKind, HookPayload};
+        let p = HookPayload {
+            session_id: sid.into(),
+            cwd: Some(s.workspace.clone()),
+            ..Default::default()
+        };
+        st.board.handle_hook_tagged(
+            HookKind::SessionStart,
+            &p,
+            s.origin.tag(),
+            chrono::Utc::now(),
+        );
+        st.board
+            .sessions(None)
+            .into_iter()
+            .find(|x| x.id == sid)
+            .unwrap()
+    }
+
     fn tag_of(s: &Session) -> String {
         s.origin.tag().unwrap().to_string()
     }
@@ -641,8 +662,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (st, port) = serve(dir.path()).await;
         let (_, project) = repo_project(&st, dir.path());
-        let b = launch(&st, &project).await;
-        let c = launch(&st, &project).await;
+        let b = bind(&st, &launch(&st, &project).await, "sb");
+        let c = bind(&st, &launch(&st, &project).await, "sc");
         let team = new_team(&st, &project, "리뷰").await;
         // 소개 메시지 없이 넣는다(소개를 넣은 뒤의 기다림과 섞이지 않게).
         for s in [&b, &c] {
