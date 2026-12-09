@@ -79,6 +79,17 @@ Session owned(String id, String tag) => Session(
 );
 
 void main() {
+  test('붙어 있는 터미널 화면 수를 센다 (뗀 것은 빼고)', () {
+    final hub = PtyHub();
+    expect(hub.liveViews, 0);
+    final a = hub.subscribe('t1', FakeView());
+    hub.subscribe('t1', FakeView());
+    hub.subscribe('t2', FakeView());
+    expect(hub.liveViews, 3);
+    a();
+    expect(hub.liveViews, 2);
+  });
+
   test('화면이 남아 있는 동안은 pty.attach를 다시 보내지 않는다', () {
     final hub = PtyHub();
     final wire = Wire();

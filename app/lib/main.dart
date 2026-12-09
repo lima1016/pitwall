@@ -6,6 +6,7 @@ import 'dart:io' show Platform;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'diag/diag_recorder.dart';
 import 'i18n/strings.dart';
 import 'notify/desktop_notifier.dart';
 import 'notify/desktop_shell.dart';
@@ -56,6 +57,7 @@ Future<void> main() async {
     ..jiraViews = settings
     ..splitStore = settings
     ..start();
+  diag.liveTerminals = () => controller.pty.liveViews;
   // 붙었던 서버가 죽으면 다시 띄운다 (DESIGN.md 7.2). 다시 붙으면 [이어서 하기]가 끊긴 세션을 보인다.
   supervisor.superviseConnection(
     changes: controller,

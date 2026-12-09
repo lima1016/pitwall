@@ -6,6 +6,7 @@ import 'dart:convert' show ByteConversionSink;
 import 'package:flutter/foundation.dart';
 
 import '../api/pty.dart';
+import '../diag/diag_recorder.dart';
 import 'terminal_faint.dart';
 
 /// 허브에 붙는 화면. 칸이 있으면 칸에 넘기고, 없으면(숨은 탭) 남겨 둔 터미널에 바로 쓴다.
@@ -25,6 +26,7 @@ class TerminalRelay implements PtyView {
   void write(Uint8List data) {
     final t = target;
     if (t != null) {
+      diag.cause(DiagCause.term);
       t.write(data);
     } else {
       _hidden?.add(data);

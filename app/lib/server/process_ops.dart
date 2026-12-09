@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
+import '../diag/diag_recorder.dart';
 import '../notify/desktop_shell.dart';
 
 abstract class ProcessOps {
@@ -46,7 +47,10 @@ class SystemProcessOps implements ProcessOps {
     // 런너: OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION) + QueryFullProcessImageNameW.
     // 채널이 없거나 오류면 null이다. null이면 끄지 않으므로 안전한 쪽이다.
     try {
-      final path = await _channel.invokeMethod<String>('processImageName', {'pid': pid});
+      final path = await diag.measureAsync(
+        DiagWork.native,
+        () => _channel.invokeMethod<String>('processImageName', {'pid': pid}),
+      );
       if (path == null || path.isEmpty) return null;
       final name = path.split(RegExp(r'[\\/]')).last;
       return name.isEmpty ? null : name;
@@ -61,7 +65,7 @@ class SystemProcessOps implements ProcessOps {
   Future<int?> processMemory(int pid) async {
     // 런너: OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION) + GetProcessMemoryInfo의 WorkingSetSize.
     try {
-      return await _channel.invokeMethod<int>('processMemory', {'pid': pid});
+      return await diag.measureAsync(DiagWork.native, () => _channel.invokeMethod<int>('processMemory', {'pid': pid}));
     } on MissingPluginException {
       return null;
     } on PlatformException {

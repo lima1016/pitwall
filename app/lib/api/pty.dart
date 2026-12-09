@@ -448,6 +448,9 @@ class PtyHub {
     _pendingBytes += bytes.length;
   }
 
+  /// 붙어 있는 터미널 화면 수(보이는 칸과 숨은 탭으로 남긴 것). 진단 기록이 메모리와 함께 본다.
+  int get liveViews => _entries.values.fold(0, (n, e) => n + e.views.length);
+
   /// 터미널 화면을 붙인다. 보관한 출력을 먼저 그려 준다. 반환값으로 뗀다.
   VoidCallback subscribe(String tag, PtyView view) {
     _detached.remove(tag);
