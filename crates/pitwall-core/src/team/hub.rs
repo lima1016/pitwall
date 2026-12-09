@@ -108,7 +108,7 @@ impl State {
         let mut items = Vec::new();
         for (tag, s) in targets {
             let typing = self.slots.get(tag).is_some_and(|slot| slot.typing);
-            let state = match decide(s.status, typing) {
+            let state = match action_for(*tag, s, typing) {
                 Action::Drop => DeliveryState::Dropped,
                 Action::Hold => DeliveryState::Held,
                 // 바로 넣을 수 있어도 먼저 큐에 넣고 pump가 넣으면서 `delivered`로 바꾼다.
@@ -664,7 +664,7 @@ impl TeamHub {
                         continue;
                     }
                 }
-                if decide(session.status, slot.typing) != Action::Deliver {
+                if action_for(tag, &session, slot.typing) != Action::Deliver {
                     return;
                 }
                 let item = slot.queue.pop_front().expect("head가 있다");
@@ -753,6 +753,15 @@ impl TeamHub {
             self.pump(tag);
         }
     }
+}
+
+/// [`decide`]와 같되, 첫 hook 전(`id`가 아직 tag)의 `starting`은 큐에 둔다. 그때 화면은 폴더 신뢰 같은 시작
+/// 대화상자일 수 있고, hook이 없는 세션은 권한 질문을 보드가 모른다(DESIGN.md 4.8, 7장 11).
+fn action_for(tag: Uuid, s: &Session, typing: bool) -> Action {
+    if s.status == Status::Starting && s.id == tag.to_string() {
+        return Action::Queue;
+    }
+    decide(s.status, typing)
 }
 
 /// 받는 세션을 고른다. 하나라도 팀 밖이면 전부 거절한다.
@@ -1370,6 +1379,30 @@ mod tests {
         // claude가 .cmd/.bat이라 안내를 실행 인자로 못 넘겼다: 소개 한 통을 넣는다.
         let b = e.session("sb", Some("spa"));
         e.hub.join_spawned(&e.team, b, true).unwrap();
+        let brief = team_brief(&std::env::current_exe().unwrap(), "리뷰");
+        assert_eq!(
+            e.writes(),
+            vec![("sb".into(), pasted(Some("pitwall"), &brief))]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn unbound_starting_member_gets_nothing_until_first_hook() {
+        let e = Env::new();
+        // 띄웠지만 첫 hook 전: id가 아직 tag이고 화면이 시작 대화상자일 수 있다.
+        let b = Uuid::new_v4();
+        e.board.register_owned(b, e.proj.clone(), None, Utc::now());
+        e.hub.join_spawned(&e.team, b, true).unwrap();
+        let m = e.user(&[&b.to_string()], "hi").unwrap();
+        assert_eq!(m.deliveries[&b.to_string()], DeliveryState::Queued);
+        e.hub.on_session(&e.get(&b.to_string()));
+        after_enter().await;
+        assert!(e.writes().is_empty(), "{:?}", e.writes());
+        // 첫 hook으로 묶이면 소개부터 넣는다.
+        e.hook(HookKind::SessionStart, "sb", b, |_| {});
+        let s = e.get("sb");
+        assert_eq!(s.status, Status::Starting);
+        e.hub.on_session(&s);
         let brief = team_brief(&std::env::current_exe().unwrap(), "리뷰");
         assert_eq!(
             e.writes(),
