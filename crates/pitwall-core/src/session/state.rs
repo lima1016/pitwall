@@ -51,13 +51,13 @@ pub fn transition(current: Status, event: &SessionEvent) -> Status {
         E::PromptSubmitted { .. }
         | E::ToolStarting { .. }
         | E::ToolFinished { .. }
-        | E::PermissionAnswered { .. }
-        | E::WaitingOnBackground { .. } => Status::Working,
+        | E::PermissionAnswered { .. } => Status::Working,
         // 터미널이 계속 묻고 있다. 상태는 그대로.
         E::PermissionExpired { .. } => current,
         E::PermissionRequested { .. } | E::PermissionPrompt { .. } => Status::NeedsPermission,
         E::InputRequested { .. } => Status::NeedsInput,
-        E::Stopped => Status::Idle,
+        // 백그라운드 작업이 남아도 차례는 끝났다. 남은 개수는 현재 작업 칸에만 보인다.
+        E::Stopped | E::WaitingOnBackground { .. } => Status::Idle,
         E::Ended | E::ProcessExited { success: true } => Status::Ended,
         E::ProcessExited { success: false } => Status::Failed,
         E::StopRequested => Status::Stopped,
@@ -174,6 +174,7 @@ pub fn apply(session: &mut Session, event: &SessionEvent, now: DateTime<Utc>) {
         }
         // 차례는 끝났지만 일은 남았다. 대기 요청은 끝났고, 현재 작업 칸에 남은 개수를 보인다.
         E::WaitingOnBackground { tasks } => {
+            session.late_guard_at = Some(now);
             session.pending = None;
             session.current_activity = Some(background_activity(*tasks));
         }
@@ -271,7 +272,7 @@ mod tests {
             assert_eq!(transition(s, &ev_input()), NeedsInput, "{s:?}");
             assert_eq!(transition(s, &SessionEvent::Stopped), Idle, "{s:?}");
             let bg = SessionEvent::WaitingOnBackground { tasks: 1 };
-            assert_eq!(transition(s, &bg), Working, "{s:?}");
+            assert_eq!(transition(s, &bg), Idle, "{s:?}");
             assert_eq!(transition(s, &SessionEvent::Ended), Ended, "{s:?}");
         }
     }
@@ -448,12 +449,13 @@ mod tests {
     }
 
     #[test]
-    fn stop_with_background_tasks_stays_working_and_shows_count() {
+    fn stop_with_background_tasks_goes_idle_and_shows_count() {
         let now = Utc::now();
         let mut s = session();
         apply(&mut s, &ev_input(), now);
         apply(&mut s, &SessionEvent::WaitingOnBackground { tasks: 2 }, now);
-        assert_eq!(s.status, Working);
+        // 차례는 끝났다. 계속 도는 작업(개발 서버 등)이 있어도 working에 남지 않는다.
+        assert_eq!(s.status, Idle);
         assert_eq!(s.pending, None);
         assert_eq!(s.current_activity.as_deref(), Some("background: 2 tasks"));
         assert_eq!(background_activity(1), "background: 1 task");

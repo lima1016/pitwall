@@ -47,10 +47,10 @@ M6.3·M6.9가 쓰는 위치:
 
 ### 4.1 hook 설치 (`pitwall init`)
 - 대상은 전역 `settings.json`만(`CLAUDE_CONFIG_DIR`가 있으면 그 아래, 없으면 `~/.claude/`). `settings.json.pitwall-backup-<timestamp>` 백업(최근 3개) → **병합**(기존 hook은 지우거나 바꾸지 않음) → diff 확인(y/N, `--yes`) → 다시 읽어 바뀌었으면 멈춤 → 원자적 쓰기. 앞 BOM은 읽고 그대로 두고, 링크면 가리키는 파일에 쓴다.
-- 이벤트 8개, matcher 없음: `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Notification`, `Stop`, `PermissionRequest`. 명령 `"<hook exe 절대 경로>" hook <EventName>`(PATH 의존 없음).
+- 이벤트 9개, matcher 없음: `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Notification`, `Stop`, `StopFailure`, `PermissionRequest`. 명령 `"<hook exe 절대 경로>" hook <EventName>`(PATH 의존 없음).
 - `--uninstall`: 명령에 `pitwall`/`pitwall.exe`/`pitwall-hook`/`pitwall-hook.exe`와 ` hook `이 함께 든 항목만 지운다(`is_pitwall_command`).
 - hook exe는 pitwall 홈의 사본 `bin/pitwall-hook.exe`(Windows 밖 `pitwall-hook`). 원본은 서버 exe 옆 `pitwall-hook.exe`(릴리스 zip에 함께)가 같은 빌드 표시(`BUILD_MARKER`, 소스 해시)를 가질 때, 아니면 서버 exe. 서버 시작·`init` 때 다르면 `.new`를 쓰고 이름 바꾸기 한 번으로 덮는다(빈 순간 없음). 사본이 실행 중이라 0.3초 안에 안 되면 실행 중인 사본을 `.old`로 옮기고 놓는다(`.old`는 다음 시작 때 지움). 못 만들면 서버 exe 경로.
-- `/api/hooks/*`도 `init.rs`를 쓴다. 테스트 빌드는 대상이 없어 503. 앱은 미리 보기의 [추가]를 눌러야만 쓴다. `installed` = 8개 모두 지금 경로, `missing` = pitwall 명령 없음, `outdated` = 일부 빠짐·경로 다름. JSON이 아니면 쓰지 않고 422 `{ error }`.
+- `/api/hooks/*`도 `init.rs`를 쓴다. 테스트 빌드는 대상이 없어 503. 앱은 미리 보기의 [추가]를 눌러야만 쓴다. `installed` = 9개 모두 지금 경로, `missing` = pitwall 명령 없음, `outdated` = 일부 빠짐·경로 다름. JSON이 아니면 쓰지 않고 422 `{ error }`.
 
 ### 4.2 `pitwall hook <event>`
 - stdin의 hook JSON을 그대로 `POST http://127.0.0.1:<port>/hooks/<event>`. 포트·토큰은 `runtime.json`.
@@ -69,8 +69,9 @@ M6.3·M6.9가 쓰는 위치:
 | `PreToolUse` | `tool_name`, `tool_input` | `working`, `current_activity`(예: `Bash: ./gradlew test`) |
 | `PostToolUse` | `tool_name` | `current_activity` 지움 |
 | `Notification` | `message`, `title`?, `notification_type` | `permission_prompt` → `needs_permission`(보조), `elicitation_dialog`/`agent_needs_input` → `needs_input`, `idle_prompt` 무시 |
-| `PermissionRequest` | `tool_name`, `tool_input` | `needs_permission`, 대기(4.4) |
-| `Stop` | `last_assistant_message`, `background_tasks` | `idle`. `background_tasks`가 있으면 `working` + `background: N task(s)` |
+| `PermissionRequest` | `tool_name`, `tool_input` | `needs_permission`, 대기(4.4). `AskUserQuestion`이면 `needs_input`(첫 질문), 대기 없음 |
+| `Stop` | `last_assistant_message`, `background_tasks` | `idle`. `background_tasks`가 있으면 `current_activity` = `background: N task(s)`. 사용자 중단(Esc)에는 오지 않아 다음 hook까지 그대로 |
+| `StopFailure` | (없음) | API 오류로 끝난 차례. `Stop`과 같이 `idle` |
 | `SessionEnd` | `reason` | `ended` |
 
 - 공통 필드 `agent_id`?: 하위 에이전트 안에서 난 이벤트에만 있다(메인은 없음, [hooks](https://code.claude.com/docs/en/hooks)). 권한 대기를 누가 걸었는지 가리는 데만 쓴다(4.4).
@@ -80,6 +81,7 @@ M6.3·M6.9가 쓰는 위치:
 
 ### 4.4 권한 승인 흐름
 - observed·owned 모두 `POST /hooks/PermissionRequest`가 기다리고, 앱이 `POST /api/sessions/:id/permission`으로 답한다. 요청마다 `oneshot`.
+- `tool_name`이 `AskUserQuestion`이면 질문이지 권한이 아니다: 대기·카드 없이 바로 204, 답은 터미널에서.
 - 출력: `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}`. 거부는 `"deny"` + `"message"`(기본 `"Denied by the user in pitwall."`). `interrupt`, `updatedInput`, `updatedPermissions`는 쓰지 않는다.
 - **결정 없이 exit 0 하면 Claude Code가 터미널에서 묻는다. pitwall은 사용자 응답 없이 절대 허용하지 않는다.**
 - 서버 대기 `permission::WAIT_TIMEOUT` 50초. 결정이 있으면 200 + 출력 JSON, 없으면 204. `pitwall hook`은 HTTP 타임아웃 55초, 200이고 올바른 결정일 때만 `hookEventName`·`decision.behavior`·`decision.message`로 다시 만들어 쓴다.
@@ -102,7 +104,7 @@ M6.3·M6.9가 쓰는 위치:
 
 ### 4.6 새 세션 만들기
 - 위치: 새 worktree = `git -C <project> worktree add -b <branch> -- <dir> [<base>]`, `<dir>` = `<project>-<branch 마지막 조각>`(있으면 오류). 기존 worktree = `git worktree list`에 있는 경로만. 메인 폴더 = 프로젝트 루트, 세션 이름은 서킷. 프로젝트가 git 맨 위 폴더가 아니면(저장소 아님, 더 큰 저장소의 하위 폴더) 새 worktree도 메인 폴더로 띄운다.
-- 브랜치: 공백 없음, `git check-ref-format --branch` 통과. 비면 `names.rs`의 서킷 이름(로컬 브랜치·폴더·세션 이름과 겹치면 빼고, 다 쓰면 `-2`, `-3`…). 고르기와 `worktree add`는 한 번에 하나.
+- 브랜치: 공백 없음, `git check-ref-format --branch` 통과. 비면 `names.rs`의 서킷 이름(로컬 브랜치·폴더·세션 이름과 겹치면 빼고, 다 쓰면 `-2`, `-3`…). 이름은 고를 때 등록까지 잡아 두고(동시에 시작한 세션끼리 겹치지 않게), `worktree add`만 한 번에 하나(`.git/config` 잠금). 그 밖의 시작은 서로 기다리지 않는다.
 - 기준: `base` 없으면 `origin/HEAD` → `origin/main` → `origin/master` → `main` → `master` → 메인 폴더 HEAD(`fetch` 없음). `base`는 `-`로 시작하지 않고 `rev-parse --verify --quiet <base>^{commit}` 통과(아니면 400 `invalid base`).
 - 응답 201 + 세션. 입력 400, 프로젝트 없음 404, git 실패 422(`error`에 stderr), 실행 실패 500.
 
@@ -128,7 +130,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | `accounts.json` | 연결된 계정의 비밀 아닌 정보. 계정이 없으면 파일도 없다. 토큰은 Windows 자격 증명 관리자·macOS 로그인 키체인(서비스) `pitwall:account:<id>` |
 | `jira_seen.json` | 사이트별 마지막 확인 시각, 알린 키 최근 500개. 키가 바뀌었거나 시각이 1시간 넘게 지났을 때만 쓴다. Jira 계정을 지우면 그 사이트 항목을 빼고, 사이트가 없으면 파일도 없다 |
 | `jira_notify.json` | `{ enabled, interval_minutes }`(기본 켬, 5분) |
-| `logs/server.log` | 5MB, `server.log.1` 하나. 기본 `info`, `RUST_LOG`. 세션 시작 단계별 시간(숫자·위치 종류만)은 앱 개발자 칸에서 켤 때만, 서버를 다시 켜면 꺼진다 |
+| `logs/server.log` | 5MB, `server.log.1` 하나. 기본 `info`, `RUST_LOG`. 세션 시작 단계별 시간과 claude 첫 `SessionStart` hook까지 시간(숫자·위치 종류만)은 앱 개발자 칸에서 켤 때만, 서버를 다시 켜면 꺼진다 |
 
 - `config.toml`·`session-hooks.json`은 `<이름>.<pid>-<n>.tmp` → fsync → `rename`으로 쓴다(1분 넘은 남은 임시 파일은 다음 쓰기가 지움). `config.toml`이 깨졌으면 `.bak`(`.bak.N`, 최근 3개)로 옮기고 기본값.
 - 서버는 먼저 `server.lock`을 독점으로 연다(Windows: 쓰기로 열고 읽기만 공유, 공유 위반은 50ms × 5 다시). 못 열거나 기존 서버가 health 200이면 "이미 실행 중"(exit 1). `runtime.json`은 시작 때 덮어쓰고(`port`는 실제 포트) 종료 때 `pid`가 자기 것일 때만 지운다. 끝날 때는 `server stopped reason=ctrl_c|ctrl_break|console_close|logoff|shutdown|error`를 먼저 로그에 쓰고 그다음 지우고 세션 프로세스를 끝낸다(4.5, Windows 콘솔 닫기·로그오프·종료도 같은 길, 약 5초 안). 남은 파일은 읽는 쪽이 지우지 않는다(hook은 pid, 앱은 health로 판정).
@@ -409,6 +411,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-11-30 | 알림 문구는 이름·상태만 | 잠금 화면에 프롬프트를 남기지 않음 |
 | 2026-11-30 | 앱 종료는 앱이 띄운 서버만, pid·이미지 이름 확인 | 몰래 죽이지 않음, pid 재사용 |
 | 2026-11-30 | 자식 프로세스는 `CREATE_NO_WINDOW` 한 곳 | 콘솔 창 번쩍임 |
+| 2026-12-09 | 릴리스 앱은 부모 콘솔에 붙지 않음(`AttachConsole`은 디버그만) | 앱만 닫아도 그 콘솔과 서버가 같이 꺼졌다(#335) |
 | 2026-11-30 | hook 설치는 미리 보기 → [추가]로만, `init.rs` 한 곳 | 사용자 설정을 확인 없이 안 씀 |
 | 2026-12-05 | `settings.json`: BOM 허용, 쓰기 직전 다시 읽기, 링크는 대상에 쓰기, 백업·`.bak`·`broken` 최근 3개 | BOM이면 hook을 못 지웠다, 백업이 끝없이 쌓였다 |
 | 2026-11-30 | CLI에 권한 응답 없음, `send`는 `needs_permission` 거절 | 권한은 사람만 답한다 |
@@ -429,7 +432,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | 2026-12-05 | hook 사본은 이름 바꾸기 한 번으로 교체, 계속 실행 중이면 `.old`로 옮긴 뒤 | 두 번 바꾸는 사이 hook이 파일을 못 찾았다, 옛 사본이 남으면 고친 hook이 안 쓰인다 |
 | 2026-12-05 | hook 사본은 전용 작은 exe(`pitwall-hook`, 9.5 → 1.1 MB) | 이벤트마다 서버 exe 전체를 띄워 첫 실행 544 ms → 118 ms |
 | 2026-12-09 | 세션 hook `PreToolUse`·`PostToolUse`만 async, 늦게 온 도구 이벤트는 권한 1초·`idle`에서 무시 | 도구마다 hook 두 번을 기다렸다(회사 PC는 더 김). 순서가 바뀌어도 권한 카드·끝남이 지워지지 않게 |
-| 2026-12-01 | `Stop`의 `background_tasks`면 `working` | 공식 필드 |
+| 2026-12-09 | `Stop`의 `background_tasks`가 있어도 `idle`(개수만 표시) | 계속 도는 작업(개발 서버 등)이 있으면 차례가 끝나도 `working`에 남았다 |
 | 2026-12-01 | 지운 tag 64개 기억, `source = clear`면 다시 묶음 | 유령 observed, hook 순서 비보장 |
 | 2026-12-01 | `last_prompt` 300자, 툴팁에만 | upsert 크기 |
 | 2026-12-01 | PTY 입력 큐 256, 차면 버림 | 막힌 쓰기가 연결 전체를 멈춤 |

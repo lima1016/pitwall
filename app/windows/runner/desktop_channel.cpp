@@ -9,6 +9,7 @@
 #include <iterator>
 #include <utility>
 
+#include "msg_watch.h"
 #include "resource.h"
 #include "utils.h"
 
@@ -322,6 +323,11 @@ void DesktopChannel::HandleMethodCall(
     }
     const auto bytes = ProcessMemory(pid->LongValue());
     result->Success(bytes ? EncodableValue(*bytes) : EncodableValue());
+  } else if (method == "diagMessagesStart") {
+    msg_watch::Start();
+    result->Success();
+  } else if (method == "diagMessagesStop") {
+    result->Success(msg_watch::Stop());
   } else {
     result->NotImplemented();
   }

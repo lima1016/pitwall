@@ -1387,6 +1387,7 @@ class BoardController extends ChangeNotifier {
       _heldContent |= content;
       return;
     }
+    diag.cause(DiagCause.board);
     if (shell) _shell.ping();
     if (content) _content.ping();
     notifyListeners();
@@ -1411,7 +1412,8 @@ class BoardController extends ChangeNotifier {
 
   // ---- 사이드바·새 세션·프로젝트 관리 (DESIGN.md M5.3). 모두 사용자가 누른 버튼에서만 부른다. ----
 
-  final _quickStarting = <String>{};
+  /// 프로젝트마다 응답을 기다리는 한 번 누르기 시작 수. 기다리는 중에도 또 누르면 또 보낸다.
+  final _quickStarting = <String, int>{};
 
   /// 사이드바 프로젝트 목록 아래 오류 (바로 시작·등록 해제 실패).
   String? sidebarError;
@@ -1421,7 +1423,7 @@ class BoardController extends ChangeNotifier {
     _notify();
   }
 
-  bool isQuickStarting(String projectId) => _quickStarting.contains(projectId);
+  bool isQuickStarting(String projectId) => _quickStarting.containsKey(projectId);
 
   /// 화면에 보일 오류 문구: 서버 오류 본문, 아니면 "연결되어 있지 않습니다".
   String errorText(Object e) => _failure(e);
@@ -1610,7 +1612,7 @@ class BoardController extends ChangeNotifier {
   CreateSessionRequest quickRequest(String projectId) =>
       CreateSessionRequest(projectId: projectId, location: LaunchLocation.mainFolder);
 
-  /// [바로 시작]. 프로젝트마다 보내는 중에는 다시 보내지 않는다. 실패는 [sidebarError].
+  /// [바로 시작]. 누를 때마다 하나씩 보낸다(앞 세션을 기다리지 않는다). 실패는 [sidebarError].
   Future<void> quickStart(ProjectSummary p) => _quickStart(p, () => quickRequest(p.id));
 
   /// 분할 칸 [+]: [quickStart]와 같고, 만든 세션은 그 칸에 들어간다.
@@ -1627,8 +1629,7 @@ class BoardController extends ChangeNotifier {
   );
 
   Future<void> _quickStart(ProjectSummary p, CreateSessionRequest Function() request, {int? intoPane}) async {
-    if (_quickStarting.contains(p.id)) return;
-    _quickStarting.add(p.id);
+    _quickStarting.update(p.id, (n) => n + 1, ifAbsent: () => 1);
     sidebarError = null;
     _notify();
     try {
@@ -1636,10 +1637,14 @@ class BoardController extends ChangeNotifier {
     } on Object catch (e) {
       sidebarError = L.quickStartFailed(p.name, _failure(e));
     } finally {
-      _quickStarting.remove(p.id);
+      if (_quickStarting.update(p.id, (n) => n - 1) <= 0) _quickStarting.remove(p.id);
       _notify();
     }
   }
+
+  /// 새 세션 창의 [시작]: 창은 바로 닫히고 여기서 응답을 기다린다. 실패는 [sidebarError].
+  Future<void> startInBackground(ProjectSummary p, CreateSessionRequest req, {int? intoPane}) =>
+      _quickStart(p, () => req, intoPane: intoPane);
 
   /// 새 세션 창의 기존 worktree 목록 (메인 폴더와 bare 제외). 실패하면 던진다.
   Future<List<WorktreeEntry>> worktrees(ProjectSummary p) async =>

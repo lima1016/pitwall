@@ -3,15 +3,19 @@
 #include <windows.h>
 
 #include "flutter_window.h"
+#include "msg_watch.h"
 #include "utils.h"
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
-  // Attach to console when present (e.g., 'flutter run') or create a
-  // new console when running with a debugger.
+  // 디버그 빌드('flutter run')만 부모 콘솔에 붙는다. 릴리스가 붙으면 그 콘솔이 닫힐 때 같이
+  // 꺼지고, 먼저 붙은 프로세스가 끝나면 콘솔 창이 앱의 주 창으로 잡혀 앱만 닫으려 해도 콘솔과
+  // 거기 붙은 서버까지 닫힌다(#335).
+#ifndef NDEBUG
   if (!::AttachConsole(ATTACH_PARENT_PROCESS) && ::IsDebuggerPresent()) {
     CreateAndAttachConsole();
   }
+#endif
 
   // Initialize COM, so that it is available for use in the library and/or
   // plugins.
@@ -38,7 +42,9 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   ::MSG msg;
   while (::GetMessage(&msg, nullptr, 0, 0)) {
     ::TranslateMessage(&msg);
+    msg_watch::DispatchBegin(msg);
     ::DispatchMessage(&msg);
+    msg_watch::DispatchEnd();
   }
 
   ::CoUninitialize();

@@ -53,7 +53,7 @@ class WindowChrome extends ChangeNotifier {
 
   Future<T?> _call<T>(String method) async {
     try {
-      return await _channel.invokeMethod<T>(method);
+      return await diag.measureAsync(DiagWork.native, () => _channel.invokeMethod<T>(method));
     } on MissingPluginException {
       return null;
     } on PlatformException {
@@ -141,7 +141,7 @@ class ChannelDesktopShell implements DesktopShell {
 
   Future<T?> _call<T>(String method, [Object? args]) async {
     try {
-      return await _channel.invokeMethod<T>(method, args);
+      return await diag.measureAsync(DiagWork.native, () => _channel.invokeMethod<T>(method, args));
     } on MissingPluginException {
       return null;
     } on PlatformException {

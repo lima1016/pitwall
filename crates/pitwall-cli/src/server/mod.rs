@@ -1942,6 +1942,34 @@ mod tests {
         assert_eq!(v[0]["pending"]["request_id"], serde_json::Value::Null);
     }
 
+    /// `AskUserQuestion`도 `PermissionRequest`로 온다. 허용/거부 카드를 만들지 않고 바로 204,
+    /// 세션은 `needs_input`. 질문 답은 Claude Code 터미널에서 고른다.
+    #[tokio::test]
+    async fn ask_user_question_is_not_a_permission_card() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = with_app(state(dir.path()));
+        let hook = authed("POST", "/hooks/PermissionRequest")
+            .body(json_body(json!({
+                "session_id": "s1",
+                "cwd": dir.path(),
+                "hook_event_name": "PermissionRequest",
+                "tool_name": "AskUserQuestion",
+                "tool_input": {"questions": [{"question": "어느 쪽으로 할까요?", "options": []}]}
+            })))
+            .unwrap();
+        let (s, _, body) = tokio::time::timeout(Duration::from_secs(5), send(&st, hook))
+            .await
+            .expect("앱이 있어도 기다리지 않는다");
+        assert_eq!(s, StatusCode::NO_CONTENT);
+        assert!(body.is_empty(), "{body}");
+        let s = st.board.sessions(None).pop().unwrap();
+        assert_eq!(s.status, pitwall_core::session::Status::NeedsInput);
+        assert!(matches!(
+            s.pending,
+            Some(pitwall_core::session::PendingRequest::Input { ref message }) if message == "어느 쪽으로 할까요?"
+        ));
+    }
+
     /// 앱이 없으면(서버만 켜 둠, `pitwall serve`) 기다리지 않고 바로 204. 터미널이 묻는다.
     #[tokio::test]
     async fn permission_without_any_ui_returns_204_at_once() {
@@ -2396,7 +2424,10 @@ mod tests {
         let (s, _, body) = send(&st, get("/api/hooks/preview")).await;
         assert_eq!(s, StatusCode::OK, "{body}");
         let p = parse(&body);
-        assert_eq!(p["changes"].as_array().unwrap().len(), 8);
+        assert_eq!(
+            p["changes"].as_array().unwrap().len(),
+            pitwall_core::hooks::HookKind::ALL.len()
+        );
         assert_eq!(p["changes"][0]["action"], "add");
         assert!(
             p["changes"][0]["command"]

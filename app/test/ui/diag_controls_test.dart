@@ -50,6 +50,22 @@ void main() {
       return null;
     });
     addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    // 런너: 기록을 시작하면 느린 Windows 메시지 재기를 켜고, 끝내면 받아 요약에 붙인다.
+    const desktop = MethodChannel('pitwall/desktop');
+    final runner = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(desktop, (call) async {
+      runner.add(call.method);
+      if (call.method == 'diagMessagesStop') {
+        return [
+          1,
+          [
+            [5000, 2380, 0xA1, 1, 0],
+          ],
+        ];
+      }
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(desktop, null));
     Future<void> settle() async {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
@@ -95,6 +111,8 @@ void main() {
     expect(diag.active, isFalse);
     expect(find.text(const KoStrings().diagSummaryTitle), findsOneWidget);
     expect(find.textContaining('ime commits 0'), findsOneWidget);
+    expect(runner, containsAllInOrder(['diagMessagesStart', 'diagMessagesStop']));
+    expect(find.textContaining('win32 slow 1 · 2380ms WM_NCLBUTTONDOWN win @00:05'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('diag-copy')));
     await tester.pump();
     expect(copied, startsWith('pitwall diag '));

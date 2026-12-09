@@ -18,11 +18,13 @@ pub enum HookKind {
     PostToolUse,
     Notification,
     Stop,
+    /// API 오류로 끝난 차례. 이때는 `Stop`이 오지 않는다.
+    StopFailure,
     PermissionRequest,
 }
 
 impl HookKind {
-    pub const ALL: [HookKind; 8] = [
+    pub const ALL: [HookKind; 9] = [
         HookKind::SessionStart,
         HookKind::SessionEnd,
         HookKind::UserPromptSubmit,
@@ -30,6 +32,7 @@ impl HookKind {
         HookKind::PostToolUse,
         HookKind::Notification,
         HookKind::Stop,
+        HookKind::StopFailure,
         HookKind::PermissionRequest,
     ];
 
@@ -42,6 +45,7 @@ impl HookKind {
             HookKind::PostToolUse => "PostToolUse",
             HookKind::Notification => "Notification",
             HookKind::Stop => "Stop",
+            HookKind::StopFailure => "StopFailure",
             HookKind::PermissionRequest => "PermissionRequest",
         }
     }
@@ -89,6 +93,12 @@ impl HookPayload {
         serde_json::from_slice(json)
     }
 
+    /// `AskUserQuestion`의 `PermissionRequest`인지. 허용/거부가 아니라 질문이라 카드를 만들지 않는다
+    /// (DESIGN.md 4.4).
+    pub fn is_question(&self) -> bool {
+        self.tool_name.as_deref() == Some(ASK_USER_QUESTION)
+    }
+
     /// 세션 상태 머신에 넣을 이벤트로 바꾼다. 상태에 영향이 없는 hook이면 None.
     pub fn to_event(&self, kind: HookKind) -> Option<SessionEvent> {
         let tool = || self.tool_name.clone().unwrap_or_else(|| "tool".into());
@@ -105,6 +115,9 @@ impl HookPayload {
             HookKind::PostToolUse => SessionEvent::ToolFinished {
                 agent_id: self.agent_id.clone(),
             },
+            HookKind::PermissionRequest if self.is_question() => SessionEvent::InputRequested {
+                message: self.first_question().unwrap_or_else(tool),
+            },
             // request_id는 응답을 기다리는 쪽(Board::request_permission)이 채운다.
             HookKind::PermissionRequest => SessionEvent::PermissionRequested {
                 request_id: None,
@@ -116,6 +129,7 @@ impl HookPayload {
                 0 => SessionEvent::Stopped,
                 tasks => SessionEvent::WaitingOnBackground { tasks },
             },
+            HookKind::StopFailure => SessionEvent::Stopped,
             HookKind::Notification => {
                 let message = self.message.clone().unwrap_or_default();
                 match self.notification_type.as_deref() {
@@ -131,8 +145,21 @@ impl HookPayload {
             }
         })
     }
+
+    /// `AskUserQuestion` 입력의 첫 질문 한 줄.
+    fn first_question(&self) -> Option<String> {
+        let q = self
+            .tool_input
+            .as_ref()?
+            .get("questions")?
+            .get(0)?
+            .get("question")?;
+        let line = q.as_str()?.lines().next()?;
+        Some(truncate(line, SUMMARY_MAX))
+    }
 }
 
+const ASK_USER_QUESTION: &str = "AskUserQuestion";
 const SUMMARY_MAX: usize = 120;
 /// 마지막 지시(`last_prompt`)로 남기는 최대 글자 수. 세션 upsert마다 UI로 나가므로 앞부분만 둔다.
 const PROMPT_MAX: usize = 300;
@@ -205,7 +232,20 @@ mod tests {
     }
 
     #[test]
-    fn stop_with_background_tasks_keeps_working() {
+    fn stop_failure_ends_the_turn() {
+        assert_eq!(
+            "StopFailure".parse::<HookKind>().unwrap(),
+            HookKind::StopFailure
+        );
+        let p = HookPayload::parse(br#"{"session_id":"x","error":"rate_limit"}"#).unwrap();
+        assert_eq!(
+            p.to_event(HookKind::StopFailure),
+            Some(SessionEvent::Stopped)
+        );
+    }
+
+    #[test]
+    fn stop_with_background_tasks_counts_them() {
         assert_eq!(
             fixture("Stop").to_event(HookKind::Stop),
             Some(SessionEvent::Stopped)
@@ -252,6 +292,30 @@ mod tests {
                 agent_id: None,
             })
         );
+    }
+
+    /// `AskUserQuestion` 권한 요청은 질문 대기(`needs_input`). 메시지는 첫 질문.
+    #[test]
+    fn ask_user_question_permission_is_input_request() {
+        let p = HookPayload::parse(
+            r#"{"session_id":"x","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"A or B?"},{"question":"C?"}]}}"#.as_bytes(),
+        )
+        .unwrap();
+        assert!(p.is_question());
+        assert_eq!(
+            p.to_event(HookKind::PermissionRequest),
+            Some(SessionEvent::InputRequested {
+                message: "A or B?".into()
+            })
+        );
+        let p = HookPayload::parse(br#"{"session_id":"x","tool_name":"AskUserQuestion"}"#).unwrap();
+        assert_eq!(
+            p.to_event(HookKind::PermissionRequest),
+            Some(SessionEvent::InputRequested {
+                message: "AskUserQuestion".into()
+            })
+        );
+        assert!(!fixture("PermissionRequest").is_question());
     }
 
     /// 공통 필드 `agent_id`: 하위 에이전트 이벤트에만 있고, 없으면 None (메인 에이전트).
