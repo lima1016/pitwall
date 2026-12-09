@@ -45,7 +45,10 @@ enum DiagWork {
   io,
 
   /// 마우스·키 이벤트와 IME 값 처리(프레임 밖에서 도는 입력).
-  input;
+  input,
+
+  /// Windows 런너 호출(알림·트레이·창). 런너가 UI와 같은 스레드에서 처리하므로 답이 올 때까지가 멈춘 몫이다.
+  native;
 
   String get label => name;
 }
@@ -206,6 +209,13 @@ class DiagSummary {
   int? memStartMb;
   int? memMaxMb;
   int? memEndMb;
+  int memMaxAtMs = 0;
+
+  /// 메모리가 마지막으로 남긴 값보다 100MB 넘게 오를 때마다 (때 ms, MB, 붙어 있던 터미널 수).
+  final memRise = <(int, int, int?)>[];
+
+  /// raster가 100ms 넘은 프레임 (raster ms, 때 ms). 긴 순으로 [_keepSpikes]개.
+  final rasterSpikes = <(int, int)>[];
 
   /// 100ms 넘은 멈춤 전부에서 종류별로 잰 일의 합(µs)과 못 잰 몫(ms).
   final stallWorkUs = List.filled(DiagWork.values.length, 0);
@@ -241,7 +251,18 @@ class DiagSummary {
     String two(int n) => n.toString().padLeft(2, '0');
     final t = '${two(elapsed.inMinutes)}:${two(elapsed.inSeconds % 60)}';
     final max = frames == 0 ? '-' : '${maxFrameMs}ms';
-    final mem = memStartMb == null ? '-' : '$memStartMb→$memMaxMb→${memEndMb}MB';
+    String at(int ms) {
+      final d = Duration(milliseconds: ms);
+      return '${two(d.inMinutes)}:${two(d.inSeconds % 60)}';
+    }
+
+    final rise = [
+      for (final (ms, mb, terms) in memRise) '$mb@${at(ms)}${terms == null ? '' : ' (terms $terms)'}',
+    ];
+    final mem = memStartMb == null
+        ? '-'
+        : '$memStartMb→$memMaxMb@${at(memMaxAtMs)}→${memEndMb}MB${rise.isEmpty ? '' : ' · rise ${rise.join(' · ')}'}';
+    final spikes = [for (final (ms, atMs) in rasterSpikes) '$ms@${at(atMs)}'];
     final kb = keyboards.isEmpty ? '-' : keyboards.join('/');
     final stall = maxStallMs == null ? '-' : '${maxStallMs}ms';
     return [
@@ -257,7 +278,8 @@ class DiagSummary {
       'size-mismatch $sizeMismatch',
       'frames $frames · slow(>16ms) $slowFrames · max $max · stall max $stall (>100ms $stalls)',
       'memory $mem',
-      'raster ${_raster()} · build ${_build()} · fps ${_fps()} · beats $beats · heavy ${_heavy()}',
+      'raster ${_raster()} · build ${_build()} · fps ${_fps()} · beats $beats · heavy ${_heavy()}'
+          '${spikes.isEmpty ? '' : ' · spikes ${spikes.join(' ')}'}',
       'stall work ${_stallWork()}',
       for (final st in stallLog) st.toText(),
       ?traceNote,
@@ -328,6 +350,9 @@ class DiagRecorder extends ChangeNotifier {
   final int Function() _displays;
   final double Function() _viewDpr;
   final Duration memoryEvery;
+
+  /// 지금 화면이나 숨은 탭으로 붙어 있는 터미널 수. 메모리가 오를 때 함께 남긴다(앱이 연결한다).
+  int Function()? liveTerminals;
   final VoidCallback Function(void Function(int us) onFrame) _hookFrames;
   final VoidCallback Function(void Function(DiagEvent) on) _watchWindow;
   final VoidCallback Function(void Function(int us) onInput) _hookInput;
@@ -491,6 +516,17 @@ class DiagRecorder extends ChangeNotifier {
     _win.us[i] += us;
     _win.count[i]++;
     _win.bytes[i] += bytes;
+  }
+
+  /// [f]를 기다리고, 기록 중이면 답이 오기까지 걸린 시간을 [kind]로 알린다.
+  Future<T> measureAsync<T>(DiagWork kind, Future<T> Function() f) async {
+    if (_s == null) return f();
+    final from = _clock();
+    try {
+      return await f();
+    } finally {
+      work(kind, _clock().difference(from).inMicroseconds);
+    }
   }
 
   /// [f]를 부르고, 기록 중이면 걸린 시간을 [kind]로 알린다.
@@ -756,6 +792,13 @@ class DiagRecorder extends ChangeNotifier {
     if (heavy) s.heavyFrames++;
     s.rasterUs += raster.inMicroseconds;
     if (raster.inMicroseconds > s.maxRasterUs) s.maxRasterUs = raster.inMicroseconds;
+    final rasterMs = raster.inMilliseconds;
+    if (rasterMs > _spikeOver) {
+      s.rasterSpikes
+        ..add((rasterMs, elapsed.inMilliseconds))
+        ..sort((a, b) => b.$1.compareTo(a.$1));
+      if (s.rasterSpikes.length > _keepSpikes) s.rasterSpikes.removeLast();
+    }
     s.buildUs += build.inMicroseconds;
     if (build.inMicroseconds > s.maxBuildUs) s.maxBuildUs = build.inMicroseconds;
     if (total > _slowFrame) s.slowFrames++;
@@ -767,11 +810,24 @@ class DiagRecorder extends ChangeNotifier {
     final s = _s;
     if (s == null || rssBytes <= 0) return; // 0 이하는 잴 수 없음
     final mb = (rssBytes / (1024 * 1024)).round();
+    final atMs = elapsed.inMilliseconds;
     s.memStartMb ??= mb;
-    if (s.memMaxMb == null || mb > s.memMaxMb!) s.memMaxMb = mb;
+    if (s.memMaxMb == null || mb > s.memMaxMb!) {
+      s.memMaxMb = mb;
+      s.memMaxAtMs = atMs;
+    }
     s.memEndMb = mb;
+    final base = s.memRise.isEmpty ? s.memStartMb! : s.memRise.last.$2;
+    if (mb - base >= _riseStepMb && s.memRise.length < _keepRises) {
+      s.memRise.add((atMs, mb, liveTerminals?.call()));
+    }
   }
 }
+
+const _riseStepMb = 100;
+const _keepRises = 12;
+const _spikeOver = 100;
+const _keepSpikes = 5;
 
 /// 앱 전체에서 하나.
 final diag = DiagRecorder();

@@ -254,7 +254,47 @@ void main() {
     r.frame(const Duration(milliseconds: 30));
     final lines = r.stop()!.toText().split('\n');
     expect(lines[10], 'frames 1 · slow(>16ms) 1 · max 30ms · stall max - (>100ms 0)');
-    expect(lines[11], 'memory 180→260→240MB');
+    expect(lines[11], 'memory 180→260@00:00→240MB');
+  });
+
+  test('메모리: 가장 컸던 때와, 100MB 오를 때마다 그때 붙어 있던 터미널 수', () {
+    const mb = 1024 * 1024;
+    var terms = 2;
+    r.liveTerminals = () => terms;
+    r.start(_env);
+    r.memory(300 * mb);
+    later(60 * 1000);
+    r.memory(390 * mb); // 100MB 안 됨
+    later(10 * 1000);
+    terms = 5;
+    r.memory(410 * mb);
+    later(50 * 1000);
+    terms = 7;
+    r.memory(620 * mb); // 두 칸을 한 번에 올라도 한 번
+    later(60 * 1000);
+    r.memory(500 * mb);
+    final lines = r.stop()!.toText().split('\n');
+    expect(lines[11], 'memory 300→620@02:00→500MB · rise 410@01:10 (terms 5) · 620@02:00 (terms 7)');
+  });
+
+  test('메모리: 터미널 수를 모르면 오른 값과 때만', () {
+    const mb = 1024 * 1024;
+    r.start(_env);
+    r.memory(300 * mb);
+    later(1000);
+    r.memory(400 * mb);
+    final lines = r.stop()!.toText().split('\n');
+    expect(lines[11], 'memory 300→400@00:01→400MB · rise 400@00:01');
+  });
+
+  test('raster가 100ms 넘은 프레임은 긴 순으로 5개까지 그 때를 남긴다', () {
+    r.start(_env);
+    for (final (sec, ms) in [(1, 120), (2, 90), (3, 768), (4, 101), (5, 300), (6, 200), (7, 150)]) {
+      now = DateTime(2026, 12, 5, 16, 0, sec);
+      r.frame(Duration(milliseconds: ms), raster: Duration(milliseconds: ms));
+    }
+    final lines = r.stop()!.toText().split('\n');
+    expect(lines[12], endsWith('· heavy 0% · spikes 768@00:03 300@00:05 200@00:06 150@00:07 120@00:01'));
   });
 
   test('요약 글: GPU 그리기(raster)·UI 스레드(build) 평균·최대, 기록 동안 초당 프레임과 박자 수', () {
@@ -396,7 +436,7 @@ void main() {
       final s = r.stop()!;
       expect(s.stalls, 1);
       final lines = s.toText().split('\n');
-      expect(lines[13], 'stall work frame 300ms · ws 15ms · term 50ms · http 0ms · io 0ms · input 0ms · other 35ms · iso max 0ms (>100ms 0)');
+      expect(lines[13], 'stall work frame 300ms · ws 15ms · term 50ms · http 0ms · io 0ms · input 0ms · native 0ms · other 35ms · iso max 0ms (>100ms 0)');
       expect(lines[14], 'stall 400ms @00:01 · frame 300ms · ws 15ms (2, 3KB) · term 50ms (1, 2.0MB) · drag 1 · focus 1 · other 35ms · mem +40MB');
       expect(lines.length, 15);
     });
@@ -516,6 +556,20 @@ void main() {
       expect(unhooked, 1);
       expect(lines[13], contains('input 100ms'));
       expect(lines[14], 'stall 250ms @00:00 · input 100ms · other 150ms');
+    });
+
+    test('Windows 런너 호출(알림·트레이·창)에 걸린 시간을 native로 붙인다', () async {
+      r.start(_env);
+      r.debugTick();
+      final v = await r.measureAsync(DiagWork.native, () async {
+        later(300);
+        return 7;
+      });
+      expect(v, 7);
+      later(500);
+      r.debugTick();
+      final lines = r.stop()!.toText().split('\n');
+      expect(lines[14], 'stall 550ms @00:00 · native 300ms · other 250ms');
     });
   });
 
