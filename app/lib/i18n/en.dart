@@ -610,7 +610,6 @@ class EnStrings extends Strings {
   @override
   final newSubmit = 'Start session';
   @override
-  final newSubmitting = 'Starting…';
   @override
   final newCancel = 'Cancel';
   @override

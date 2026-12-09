@@ -24,7 +24,6 @@ class ProjectHomeHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    final starting = controller.isQuickStarting(project.id);
     return Row(
       children: [
         const SizedBox(width: S.s2),
@@ -44,11 +43,10 @@ class ProjectHomeHeader extends StatelessWidget {
           key: const ValueKey('home-tab-new'),
           icon: Icons.add,
           tooltip: L.focusNewTab,
-          onPressed: starting ? null : () => controller.quickStart(project),
+          onPressed: () => controller.quickStart(project),
         ),
         NewTabMenuButton(
           buttonKey: const ValueKey('home-tab-new-menu'),
-          enabled: !starting,
           menu: (
             worktree: () => showNewSessionDialog(
               context,
@@ -74,7 +72,6 @@ class ProjectHome extends StatefulWidget {
 }
 
 class _ProjectHomeState extends State<ProjectHome> {
-  bool _starting = false;
   String? _error;
 
   @override
@@ -85,17 +82,11 @@ class _ProjectHomeState extends State<ProjectHome> {
 
   /// [바로 시작]: 탭 줄 [+]와 같은 요청(메인 폴더, 첫 지시 없음). 누를 때만 보낸다.
   Future<void> _quickStart() async {
-    if (_starting) return;
-    setState(() {
-      _starting = true;
-      _error = null;
-    });
+    setState(() => _error = null);
     try {
       await widget.controller.createSession(widget.controller.quickRequest(widget.project.id));
     } on Object catch (e) {
       if (mounted) setState(() => _error = L.newFailed(widget.controller.errorText(e)));
-    } finally {
-      if (mounted) setState(() => _starting = false);
     }
   }
 
@@ -128,9 +119,9 @@ class _ProjectHomeState extends State<ProjectHome> {
                     waitDuration: const Duration(milliseconds: 600),
                     child: PwButton(
                       key: const ValueKey('home-quick-start'),
-                      label: _starting ? L.newSubmitting : L.projectHomeQuickStart,
+                      label: L.projectHomeQuickStart,
                       icon: Icons.play_arrow_rounded,
-                      onPressed: _starting ? null : _quickStart,
+                      onPressed: _quickStart,
                     ),
                   ),
                   Tooltip(
@@ -141,7 +132,7 @@ class _ProjectHomeState extends State<ProjectHome> {
                       label: L.paneNewWorktree,
                       icon: Icons.call_split,
                       kind: ButtonKind.secondary,
-                      onPressed: _starting ? null : _newWorktree,
+                      onPressed: _newWorktree,
                     ),
                   ),
                 ],

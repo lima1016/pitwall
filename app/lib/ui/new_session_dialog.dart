@@ -1,6 +1,8 @@
 // 새 세션 창 (DESIGN.md 4.6, M5.3).
 // 기존 worktree는 경로 입력 대신 GET /api/projects/:id/git 목록에서 고른다(없거나 실패하면 직접 입력).
 
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../api/launch_types.dart';
@@ -87,7 +89,6 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
   late final _prompt = TextEditingController(text: widget.initialPrompt ?? '');
   String? _pickedWorktree;
   String? _error;
-  bool _submitting = false;
   final _trees = <String, _Trees>{};
 
   /// 프로젝트별 기본 기준 (`GET /api/projects/:id/git`의 `default_base`). 기준 칸 안내 글자.
@@ -204,29 +205,19 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
     if (_location == LaunchLocation.existingWorktree) _loadTrees();
   }
 
-  Future<void> _submit() async {
-    if (_project == null || _submitting) return;
+  /// 응답을 기다리지 않고 창을 닫는다: 시작하는 동안에도 다음 세션을 만들 수 있게.
+  /// 만들어지면 컨트롤러가 크게 보기를 열고, 실패는 사이드바 오류로 보인다.
+  void _submit() {
+    final project = _project;
+    if (project == null) return;
     final form = _form;
     final problem = validateLaunch(form);
     if (problem != null) {
       setState(() => _error = problem);
       return;
     }
-    setState(() {
-      _submitting = true;
-      _error = null;
-    });
-    try {
-      await widget.controller.createSession(toRequest(form), intoPane: widget.intoPane);
-      if (mounted) Navigator.of(context).pop();
-    } on Object catch (e) {
-      if (mounted) {
-        setState(() {
-          _error = L.newFailed(widget.controller.errorText(e));
-          _submitting = false;
-        });
-      }
-    }
+    unawaited(widget.controller.startInBackground(project, toRequest(form), intoPane: widget.intoPane));
+    Navigator.of(context).pop();
   }
 
   @override
@@ -282,9 +273,9 @@ class _NewSessionDialogState extends State<NewSessionDialog> {
       actions: [
         PwButton(label: L.newCancel, kind: ButtonKind.secondary, onPressed: () => Navigator.of(context).pop()),
         PwButton(
-          label: _submitting ? L.newSubmitting : L.newSubmit,
+          label: L.newSubmit,
           icon: Icons.play_arrow_rounded,
-          onPressed: project == null || _submitting ? null : _submit,
+          onPressed: project == null ? null : _submit,
         ),
       ],
       child: body,

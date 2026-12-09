@@ -297,18 +297,20 @@ void main() {
     expect(c.focused, isNull);
   });
 
-  test('quickStart: 메인 폴더(세션 이름은 서버가 서킷 이름), 첫 지시 없음. 보내는 중엔 그 프로젝트를 다시 보내지 않고, 끝나면 크게 보기', () async {
+  test('quickStart: 메인 폴더(세션 이름은 서버가 서킷 이름), 첫 지시 없음. 보내는 중에도 또 누르면 또 보내고, 끝나면 크게 보기', () async {
     final c = await connected();
     server.holdWrites = Completer<void>();
     server.onWrite = (m, p, b) => (status: 201, body: owned('tag-q', 'tag-q'));
     final first = c.quickStart(c.board.projects.first);
     await until(() => server.writes.isNotEmpty);
     expect(c.isQuickStarting('p1'), isTrue);
-    await c.quickStart(c.board.projects.first);
+    final second = c.quickStart(c.board.projects.first);
+    await until(() => server.writes.length == 2);
     server.holdWrites!.complete();
     await first;
-    expect(server.writes.length, 1);
-    expect(server.writes.single.body, {'project_id': 'p1', 'location': 'main_folder'});
+    await second;
+    expect(server.writes.length, 2);
+    expect(server.writes.map((w) => w.body), everyElement({'project_id': 'p1', 'location': 'main_folder'}));
     expect(c.isQuickStarting('p1'), isFalse);
     expect(c.focused?.key, 'tag-q');
   });

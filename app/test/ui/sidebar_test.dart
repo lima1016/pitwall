@@ -800,15 +800,17 @@ void main() {
       expect(c.created, [const CreateSessionRequest(projectId: 'p2', location: LaunchLocation.mainFolder)]);
     });
 
-    testWidgets('서버 오류는 창 안에 보이고 창은 남는다. [취소]는 아무것도 보내지 않는다', (tester) async {
+    testWidgets('[시작]은 응답을 기다리지 않고 창을 닫고, 서버 오류는 사이드바에. [취소]는 아무것도 보내지 않는다', (tester) async {
       final c = await openNew(tester);
       c.createError = const ApiException(400, 'invalid reference');
       await tester.tap(find.text(ko.newSubmit));
       await tester.pumpAndSettle();
-      expect(find.text(ko.newFailed('invalid reference')), findsOneWidget);
-      expect(find.text(ko.newTitle), findsOneWidget);
-      c.createError = null;
-      c.created.clear();
+      expect(find.text(ko.newTitle), findsNothing);
+      expect(c.sidebarError, contains('invalid reference'));
+    });
+
+    testWidgets('[취소]는 아무것도 보내지 않는다', (tester) async {
+      final c = await openNew(tester);
       await tester.tap(find.text(ko.newCancel));
       await tester.pumpAndSettle();
       expect(find.text(ko.newTitle), findsNothing);

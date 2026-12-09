@@ -744,7 +744,11 @@ pub async fn receive_hook(
     let board = st.board.clone();
     match blocking(move || {
         let payload = parse()?;
-        board.handle_hook_tagged(kind, &payload, tag, chrono::Utc::now());
+        let now = chrono::Utc::now();
+        let id = board.handle_hook_tagged(kind, &payload, tag, now);
+        if kind == HookKind::SessionStart && tag.is_some() && pitwall_core::launch::timing_log() {
+            log_claude_start(&board, id.as_deref(), now);
+        }
         Ok::<(), serde_json::Error>(())
     })
     .await
@@ -753,6 +757,20 @@ pub async fn receive_hook(
         Some(Err(e)) => error(StatusCode::BAD_REQUEST, e),
         None => internal(),
     }
+}
+
+/// owned 세션 등록부터 claude의 첫 `SessionStart` hook까지(claude가 뜨는 시간). 세션 시작 시간 로그가 켜졌을 때만.
+/// 숫자만 남긴다. 다시 시작(`/clear` 등)한 hook도 남지만 세션 시작 시각과 크게 떨어져 구분된다.
+fn log_claude_start(
+    board: &pitwall_core::session::registry::Board,
+    id: Option<&str>,
+    now: chrono::DateTime<chrono::Utc>,
+) {
+    let Some(s) = id.and_then(|id| board.sessions(None).into_iter().find(|s| s.id == id)) else {
+        return;
+    };
+    let ms = (now - s.started_at).num_milliseconds().max(0);
+    tracing::info!(session = %s.id, first_hook_ms = ms, "claude start timing");
 }
 
 /// 이보다 큰 hook 본문은 blocking 스레드에서 파싱한다.

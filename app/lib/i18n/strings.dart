@@ -385,7 +385,6 @@ abstract class Strings {
   String get newPromptPlaceholder;
   String get newPreview;
   String get newSubmit;
-  String get newSubmitting;
   String get newCancel;
   String newFailed(String m);
 
