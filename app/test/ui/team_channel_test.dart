@@ -452,6 +452,87 @@ void main() {
     expect(tester.widget<TextField>(input).controller!.text, '');
   });
 
+  Session waiting(String id, Status status, PendingRequest? pending) => Session(
+    id: id,
+    projectId: 'p1',
+    workspace: 'C:\\git\\app-$id',
+    branch: 'b-$id',
+    origin: OwnedOrigin(id),
+    status: status,
+    currentActivity: null,
+    lastPrompt: null,
+    pending: pending,
+    stale: false,
+    startedAt: null,
+    updatedAt: null,
+    team: 't1',
+  );
+  const permPending = PermissionPending(requestId: 'r1', toolName: 'Bash', summary: 'cargo test');
+
+  testWidgets('permission_card_answers_only_on_click', (tester) async {
+    final c = await pumpChat(tester);
+    c.debugApplyLive(SessionUpserted(waiting('s2', Status.needsPermission, permPending)));
+    await tester.pumpAndSettle();
+    final card = find.byKey(const ValueKey('team-perm-s2'));
+    expect(card, findsOneWidget);
+    expect(find.descendant(of: card, matching: find.textContaining('Bash')), findsOneWidget);
+    expect(c.answers, isEmpty);
+    await tester.tap(find.descendant(of: card, matching: find.text(ko.permAllow)));
+    await tester.pumpAndSettle();
+    expect(c.answers, [('s2', Decision.allow, null)]);
+  });
+
+  testWidgets('permission_without_request_offers_terminal', (tester) async {
+    final c = await pumpChat(tester);
+    c.debugApplyLive(
+      SessionUpserted(
+        waiting('s2', Status.needsPermission, const PermissionPending(requestId: null, toolName: 'Bash', summary: 'ls')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final card = find.byKey(const ValueKey('team-perm-s2'));
+    expect(find.descendant(of: card, matching: find.text(ko.permAllow)), findsNothing);
+    await tester.tap(find.descendant(of: card, matching: find.text(ko.teamAnswerInTerminal)));
+    await tester.pumpAndSettle();
+    expect(c.focused?.key, 's2');
+    expect(backChip, findsOneWidget);
+    expect(c.answers, isEmpty);
+  });
+
+  testWidgets('question_row_opens_terminal', (tester) async {
+    final c = await pumpChat(tester);
+    c.debugApplyLive(SessionUpserted(waiting('s2', Status.needsInput, const InputPending('어느 쪽?'))));
+    await tester.pumpAndSettle();
+    final row = find.byKey(const ValueKey('team-ask-s2'));
+    expect(row, findsOneWidget);
+    expect(find.descendant(of: row, matching: find.textContaining(ko.teamAsking)), findsOneWidget);
+    await tester.tap(find.descendant(of: row, matching: find.text(ko.teamAnswerInTerminal)));
+    await tester.pumpAndSettle();
+    expect(c.focused?.key, 's2');
+  });
+
+  testWidgets('working_row_lists_waiting_members_only', (tester) async {
+    final c = await pumpChat(tester);
+    c.debugApplyLive(SessionUpserted(waiting('s1', Status.working, null)));
+    c.teams.apply(
+      TeamMessageEvent(msg(1, from: null, to: const ['s1'], deliveries: {'s1': DeliveryState.delivered})),
+    );
+    await tester.pumpAndSettle();
+    final row = find.byKey(const ValueKey('team-working'));
+    expect(row, findsOneWidget);
+    expect(tester.widget<Text>(row).data, ko.teamWorking('b-s1'));
+    c.teams.apply(TeamMessageEvent(msg(2, from: 's1', to: const [], kind: TeamMessageKind.reply)));
+    await tester.pumpAndSettle();
+    expect(row, findsNothing);
+  });
+
+  testWidgets('no_live_rows_when_all_idle', (tester) async {
+    await pumpChat(tester);
+    expect(find.byKey(const ValueKey('team-perm-s2')), findsNothing);
+    expect(find.byKey(const ValueKey('team-ask-s2')), findsNothing);
+    expect(find.byKey(const ValueKey('team-working')), findsNothing);
+  });
+
   testWidgets('text_edited_while_sending_is_kept', (tester) async {
     final c = await pumpChat(tester);
     final gate = Completer<void>();

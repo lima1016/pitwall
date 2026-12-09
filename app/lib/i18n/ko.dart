@@ -236,6 +236,12 @@ class KoStrings extends Strings {
   @override
   String teamPausedNotice(String name) => '◆ $name 팀 멈춤';
   @override
+  final teamAsking = '묻는 중';
+  @override
+  final teamAnswerInTerminal = '터미널에서 답하기';
+  @override
+  String teamWorking(String names) => '$names 작업 중';
+  @override
   final teamSendInvalid = '보낼 수 없음';
   @override
   String teamSendFailed(String m) => '보내지 못함: $m';

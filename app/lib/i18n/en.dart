@@ -242,6 +242,12 @@ class EnStrings extends Strings {
   @override
   String teamPausedNotice(String name) => '◆ $name paused';
   @override
+  final teamAsking = 'asking';
+  @override
+  final teamAnswerInTerminal = 'Answer in terminal';
+  @override
+  String teamWorking(String names) => '$names working';
+  @override
   final teamSendInvalid = 'Cannot send';
   @override
   String teamSendFailed(String m) => 'Not sent: $m';

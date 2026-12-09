@@ -21,6 +21,7 @@ import '../state/team_state.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
 import 'dialog_kit.dart' show InlineError;
+import 'permission_actions.dart' show PermissionActions;
 import 'team_message_row.dart';
 import 'top_bar.dart' show WindowTopRow;
 
@@ -156,6 +157,85 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
   /// 보낸 사람 표시: 사용자는 "나", pitwall 안내는 그 이름, 그 밖은 세션 이름.
   String _from(TeamMessage m) => m.fromUser ? L.teamMe : (m.fromName ?? _nameOf(m.from!));
 
+  /// 피드 아래 고정 줄: 권한 카드, 질문 줄, 작업 중 줄. 터미널이 아니라 크기 규칙과 상관없다.
+  /// 자동 포커스·자동 응답은 없다: 응답은 [PermissionActions] 버튼을 눌렀을 때만 간다.
+  Widget _liveRows(Palette p, List<Session> members) {
+    final rows = <Widget>[];
+    for (final s in members) {
+      final pending = s.pending;
+      if (pending is PermissionPending && s.status == Status.needsPermission) {
+        final requestId = s.answerableRequestId;
+        rows.add(
+          Container(
+            key: ValueKey('team-perm-${s.key}'),
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: S.s2, vertical: S.s1 + 2),
+            decoration: BoxDecoration(color: p.hotBg, borderRadius: BorderRadius.circular(R.sm)),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${s.name}: ${pending.toolName}${pending.summary.isEmpty ? '' : ' ${pending.summary.replaceAll(RegExp(r'\s+'), ' ')}'}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: F.code(color: p.fg),
+                ),
+                const SizedBox(height: S.s1 + 2),
+                if (requestId != null)
+                  PermissionActions(
+                    key: ValueKey(requestId),
+                    busy: c.isAnswering(s),
+                    onAnswer: (d, m) => c.answerPermission(s, d, message: m),
+                  )
+                else
+                  _TerminalButton(onPressed: () => c.peekMember(s)),
+              ],
+            ),
+          ),
+        );
+      } else if (pending is InputPending || s.status == Status.needsInput) {
+        rows.add(
+          Row(
+            key: ValueKey('team-ask-${s.key}'),
+            children: [
+              Flexible(
+                child: Text(
+                  '${s.name} ${L.teamAsking}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: F.text(size: 12, color: p.hot),
+                ),
+              ),
+              const SizedBox(width: S.s2),
+              _TerminalButton(onPressed: () => c.peekMember(s)),
+            ],
+          ),
+        );
+      }
+    }
+    final working = teams.working(widget.teamId);
+    if (working.isNotEmpty) {
+      rows.add(
+        Text(
+          L.teamWorking(working.map((s) => s.name).join(', ')),
+          key: const ValueKey('team-working'),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: F.text(size: 12, color: p.run),
+        ),
+      );
+    }
+    if (rows.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(S.s2 + 2, S.s1, S.s2 + 2, S.s2),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [for (var i = 0; i < rows.length; i++) ...[if (i > 0) const SizedBox(height: S.s1 + 2), rows[i]]],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
@@ -213,6 +293,7 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
             },
           ),
         ),
+        _liveRows(p, members),
         Container(
           padding: const EdgeInsets.all(S.s2),
           decoration: BoxDecoration(
@@ -285,6 +366,15 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
       ],
     );
   }
+}
+
+class _TerminalButton extends StatelessWidget {
+  const _TerminalButton({required this.onPressed});
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) =>
+      PwButton(label: L.teamAnswerInTerminal, icon: Icons.terminal, kind: ButtonKind.secondary, onPressed: onPressed);
 }
 
 /// 머리줄 팀원 점: 작업 중 = run, 승인·입력 대기 = hot, 그 밖 = 흐림. 누르면 터미널을 잠깐 연다.

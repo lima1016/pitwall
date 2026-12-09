@@ -174,6 +174,9 @@ abstract class Strings {
   String get teamPaused;
   String get teamResume;
   String teamPausedNotice(String name);
+  String get teamAsking;
+  String get teamAnswerInTerminal;
+  String teamWorking(String names);
   String get teamSendInvalid;
   String teamSendFailed(String m);
   String teamResumeFailed(String m);
