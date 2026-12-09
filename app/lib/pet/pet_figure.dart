@@ -20,6 +20,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../diag/diag_recorder.dart';
 import '../theme/tokens.dart';
 import '../ui/beat.dart';
 import '../ui/frame_cost.dart';
@@ -495,6 +496,7 @@ class _PetFigureState extends State<PetFigure> {
   /// 다음 프레임 하나를 요청하고 그 프레임 시각으로 시계를 옮긴다.
   void _requestFrame() {
     if (!_running || _frameCallback != null) return;
+    diag.cause(DiagCause.pet);
     _frameCallback = SchedulerBinding.instance.scheduleFrameCallback(_onFrame);
   }
 

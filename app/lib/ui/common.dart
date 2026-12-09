@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
+import '../diag/diag_recorder.dart';
 import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../theme/tokens.dart';
@@ -127,6 +128,7 @@ class _SpinClock extends Animation<double>
 
   void _tick(int _) {
     _step = (_step + 1) % RunSpinner.steps;
+    diag.cause(DiagCause.spinner);
     notifyListeners();
   }
 
@@ -915,6 +917,7 @@ abstract final class _AgoSecondClock {
 
   static void _tick(int beat) {
     if (beat % Beat.perSecond != 0) return;
+    diag.cause(DiagCause.clock);
     for (final l in [..._listeners]) {
       l();
     }

@@ -22,6 +22,7 @@ void main() {
       keyboard: () => '',
       displays: () => 1,
       viewDpr: () => 1.5,
+      viewSize: () => (1920, 1080),
       hookFrames: (_) => () {},
       watchWindow: (_) => () {},
       hookInput: (_) => () {},
@@ -152,7 +153,9 @@ void main() {
       'frames 0 · slow(>16ms) 0 · max - · stall max - (>100ms 0)\n'
       'memory -\n'
       'raster - · build - · fps 0.0 · beats 0 · heavy -\n'
-      'stall work -',
+      'stall work -\n'
+      'draw pet 0 · spinner 0 · clock 0 · term 0 · board 0 · input 0 · none 0 · window 1920x1080\n'
+      'traffic ws 0 (0B) · term 0B · http 0 (0B)',
     );
   });
 
@@ -297,6 +300,78 @@ void main() {
     expect(lines[12], endsWith('· heavy 0% · spikes 768@00:03 300@00:05 200@00:06 150@00:07 120@00:01'));
   });
 
+  test('프레임마다 앞 프레임 뒤로 알린 것(그리게 만든 것)을 세고, 알린 것이 없으면 none', () {
+    r.start(_env);
+    r.cause(DiagCause.pet);
+    r.cause(DiagCause.pet);
+    r.debugFrameDone(1000); // pet
+    r.cause(DiagCause.term);
+    r.cause(DiagCause.board);
+    r.debugFrameDone(1000); // term + board
+    r.debugFrameDone(1000); // none
+    r.cause(DiagCause.input);
+    r.debugFrameDone(1000);
+    final lines = r.stop()!.toText().split('\n');
+    expect(lines[14], 'draw pet 1 · spinner 0 · clock 0 · term 1 · board 1 · input 1 · none 1 · window 1920x1080');
+  });
+
+  test('기록 동안 받은 서버 메시지·터미널 출력·REST 응답의 양 전부', () {
+    r.start(_env);
+    r.work(DiagWork.ws, 10, bytes: 2048);
+    r.work(DiagWork.ws, 10, bytes: 1024);
+    r.work(DiagWork.term, 10, bytes: 3 * 1024 * 1024);
+    r.work(DiagWork.http, 10, bytes: 100);
+    final lines = r.stop()!.toText().split('\n');
+    expect(lines[15], 'traffic ws 2 (3KB) · term 3.0MB · http 1 (100B)');
+  });
+
+  test('런너가 잰 느린 Windows 메시지를 이름·창 종류·보냄과 함께 붙이고, 모양이 틀리면 버린다', () {
+    r.start(_env);
+    final s = r.stop()!;
+    DiagRecorder.attachWinMessages(s, [
+      3,
+      [
+        [188000, 2380, 0xA1, 1, 0],
+        [42000, 646, 0xC123, 0, 0],
+        [1000, 120, 0x3D, 1, 1],
+        ['bad'],
+      ],
+    ]);
+    final lines = s.toText().split('\n');
+    expect(
+      lines[16],
+      'win32 slow 3 · 2380ms WM_NCLBUTTONDOWN win @03:08 · 646ms 0xc123 task @00:42 · 120ms WM_GETOBJECT win sent @00:01',
+    );
+    final none = r..start(_env);
+    final s2 = none.stop()!;
+    DiagRecorder.attachWinMessages(s2, null);
+    expect(s2.toText().split('\n'), hasLength(16));
+  });
+
+  test('창 크기는 기록 동안 가장 넓었던 것', () {
+    var size = (1280, 720);
+    r = DiagRecorder(
+      clock: () => now,
+      addTimings: (_) {},
+      removeTimings: (_) {},
+      rss: () => 0,
+      keyboard: () => '',
+      displays: () => 1,
+      viewDpr: () => 1.5,
+      viewSize: () => size,
+      hookFrames: (_) => () {},
+      watchWindow: (_) => () {},
+      hookInput: (_) => () {},
+      isolateBeat: (_) => () {},
+    );
+    r.start(_env);
+    size = (3840, 2100);
+    r.debugSample();
+    size = (1000, 700);
+    final lines = r.stop()!.toText().split('\n');
+    expect(lines[14], endsWith('· window 3840x2100'));
+  });
+
   test('요약 글: GPU 그리기(raster)·UI 스레드(build) 평균·최대, 기록 동안 초당 프레임과 박자 수', () {
     r.start(_env);
     for (var i = 0; i < 12; i++) {
@@ -438,7 +513,7 @@ void main() {
       final lines = s.toText().split('\n');
       expect(lines[13], 'stall work frame 300ms · ws 15ms · term 50ms · http 0ms · io 0ms · input 0ms · native 0ms · other 35ms · iso max 0ms (>100ms 0)');
       expect(lines[14], 'stall 400ms @00:01 · frame 300ms · ws 15ms (2, 3KB) · term 50ms (1, 2.0MB) · drag 1 · focus 1 · other 35ms · mem +40MB');
-      expect(lines.length, 15);
+      expect(lines.length, 17);
     });
 
     test('잰 일이 멈춤보다 길면 other는 0', () {
@@ -474,7 +549,7 @@ void main() {
       expect(s.stalls, 12);
       final lines = s.toText().split('\n');
       expect(lines[13], startsWith('stall work frame 2400ms · '));
-      expect(lines.length, 14 + 10);
+      expect(lines.length, 14 + 10 + 2);
       expect(lines[14], startsWith('stall 220ms '));
       expect(lines[23], startsWith('stall 130ms '));
     });

@@ -18,6 +18,8 @@
 //             notify {key?, title, body} -> bool,
 //             processImageName {pid} -> string? (실행 파일 이름, DESIGN.md 7.2),
 //             processMemory {pid} -> int? (working set 바이트, DESIGN.md M6.9)
+//             diagMessagesStart, diagMessagesStop -> [slow 수, [[at, ms, msg, 창, 보냄], ...]]
+//             (진단 기록 중 100ms 넘게 걸린 Windows 메시지, msg_watch.h)
 // 런너 -> 앱: notificationClicked {key?}
 // 알림은 트레이 아이콘 풍선(Shell_NotifyIconW NIF_INFO)이다. Windows 10/11에서는 토스트로 보인다.
 // 알림 패키지(플러그인)를 쓰지 않는 이유는 DESIGN.md 13장.

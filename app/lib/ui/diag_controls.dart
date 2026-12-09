@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api/runtime.dart' show runtimeFile;
 import '../diag/diag_recorder.dart';
 import '../i18n/strings.dart';
+import '../notify/desktop_shell.dart' show ChannelDesktopShell;
 import '../theme/tokens.dart';
 import '../update/version.dart';
 import 'beat.dart';
@@ -52,6 +53,21 @@ void startDiag(BuildContext context) {
       dpr: MediaQuery.devicePixelRatioOf(context),
     ),
   );
+  unawaited(_runnerDiag('diagMessagesStart'));
+}
+
+/// 런너의 느린 Windows 메시지 재기(msg_watch.h). 런너가 없거나(테스트·macOS) 실패하면 null.
+Future<Object?> _runnerDiag(String method) async {
+  try {
+    // 답이 없어도 요약은 띄운다.
+    return await const MethodChannel(
+      ChannelDesktopShell.channelName,
+    ).invokeMethod<Object?>(method).timeout(const Duration(seconds: 2), onTimeout: () => null);
+  } on MissingPluginException {
+    return null;
+  } on PlatformException {
+    return null;
+  }
 }
 
 /// 기록 중 위 줄 알약: ● 경과 시간 · [끝내기].
@@ -85,6 +101,7 @@ class _DiagPillState extends State<DiagPill> {
     final host = Navigator.of(context, rootNavigator: true).context;
     final s = diag.stop();
     if (s == null) return;
+    DiagRecorder.attachWinMessages(s, await _runnerDiag('diagMessagesStop'));
     await saveTerminalTrace(s);
     if (host.mounted) unawaited(showDiagSummary(host, s));
   }

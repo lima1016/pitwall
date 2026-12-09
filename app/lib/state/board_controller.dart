@@ -1387,6 +1387,7 @@ class BoardController extends ChangeNotifier {
       _heldContent |= content;
       return;
     }
+    diag.cause(DiagCause.board);
     if (shell) _shell.ping();
     if (content) _content.ping();
     notifyListeners();

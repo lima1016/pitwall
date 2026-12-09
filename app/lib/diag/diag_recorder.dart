@@ -53,6 +53,79 @@ enum DiagWork {
   String get label => name;
 }
 
+/// 프레임을 그리게 만든 것. 앞 프레임 뒤로 알린 것을 다음 프레임에 붙인다.
+/// Windows Flutter는 프레임마다 창 전체를 다시 그리므로, 그리기가 무거운 PC에서는 프레임 수를 줄여야 한다.
+enum DiagCause {
+  /// 움직이는 펫 한 장.
+  pet,
+
+  /// 불러오는 중·작업 중 고리 한 단계.
+  spinner,
+
+  /// "N초 전" 같은 시간 표시(1초마다).
+  clock,
+
+  /// 보이는 터미널에 출력을 씀.
+  term,
+
+  /// 보드 상태가 바뀌어 다시 빌드(서버 이벤트·REST 응답).
+  board,
+
+  /// 마우스·키 입력(호버 포함).
+  input,
+}
+
+/// Windows 메시지 번호 → 이름(진단 요약에 쓰는 것만). 나머지는 16진수.
+const _winMessages = {
+  0x0005: 'WM_SIZE',
+  0x0006: 'WM_ACTIVATE',
+  0x000F: 'WM_PAINT',
+  0x001A: 'WM_SETTINGCHANGE',
+  0x001C: 'WM_ACTIVATEAPP',
+  0x003D: 'WM_GETOBJECT',
+  0x004A: 'WM_COPYDATA',
+  0x0051: 'WM_INPUTLANGCHANGE',
+  0x007E: 'WM_DISPLAYCHANGE',
+  0x0086: 'WM_NCACTIVATE',
+  0x00A1: 'WM_NCLBUTTONDOWN',
+  0x010D: 'WM_IME_STARTCOMPOSITION',
+  0x010E: 'WM_IME_ENDCOMPOSITION',
+  0x010F: 'WM_IME_COMPOSITION',
+  0x0100: 'WM_KEYDOWN',
+  0x0102: 'WM_CHAR',
+  0x0112: 'WM_SYSCOMMAND',
+  0x0113: 'WM_TIMER',
+  0x0200: 'WM_MOUSEMOVE',
+  0x0201: 'WM_LBUTTONDOWN',
+  0x0216: 'WM_MOVING',
+  0x0218: 'WM_POWERBROADCAST',
+  0x0219: 'WM_DEVICECHANGE',
+  0x0231: 'WM_ENTERSIZEMOVE',
+  0x0281: 'WM_IME_SETCONTEXT',
+  0x0282: 'WM_IME_NOTIFY',
+  0x02E0: 'WM_DPICHANGED',
+  0x0400: 'WM_USER',
+};
+
+/// 런너가 잰, 100ms 넘게 걸린 Windows 메시지 하나.
+class DiagWinMessage {
+  const DiagWinMessage({required this.atMs, required this.ms, required this.msg, required this.window, required this.sent});
+  final int atMs;
+  final int ms;
+  final int msg;
+
+  /// 앱 창(true)인지 엔진 작업 창(false, Dart 일·GC)인지.
+  final bool window;
+
+  /// 다른 곳이 보낸 메시지(SendMessage: IME·접근성·다른 프로그램)인지.
+  final bool sent;
+
+  String toText(String Function(int ms) at) {
+    final name = _winMessages[msg] ?? '0x${msg.toRadixString(16)}';
+    return '${ms}ms $name ${window ? 'win' : 'task'}${sent ? ' sent' : ''} @${at(atMs)}';
+  }
+}
+
 /// 멈춤 창 안에서 센 사건(횟수만).
 enum DiagEvent {
   /// 위 줄을 끌어 창 옮기기·위 가장자리 크기 바꾸기 시작(Windows가 그동안 메시지 루프를 잡는다).
@@ -217,6 +290,22 @@ class DiagSummary {
   /// raster가 100ms 넘은 프레임 (raster ms, 때 ms). 긴 순으로 [_keepSpikes]개.
   final rasterSpikes = <(int, int)>[];
 
+  /// 프레임을 그리게 만든 것별 프레임 수([DiagCause] 순서)와, 알린 것이 없던 프레임 수.
+  final causeFrames = List.filled(DiagCause.values.length, 0);
+  int noCauseFrames = 0;
+
+  /// 앱 창의 가장 큰 물리 픽셀 크기. 프레임마다 창 전체를 다시 그리므로 그리기 비용이 이 넓이에 비례한다.
+  int windowW = 0;
+  int windowH = 0;
+
+  /// 기록 동안 받은 양 전부([DiagWork] 순서): 횟수와 바이트. 많을수록 GC가 치울 것도 많다.
+  final totalCount = List.filled(DiagWork.values.length, 0);
+  final totalBytes = List.filled(DiagWork.values.length, 0);
+
+  /// 런너가 잰 100ms 넘은 Windows 메시지 수와 긴 것 몇 개. 런너가 없으면(테스트·macOS) null.
+  int? winSlow;
+  List<DiagWinMessage> winMessages = const [];
+
   /// 100ms 넘은 멈춤 전부에서 종류별로 잰 일의 합(µs)과 못 잰 몫(ms).
   final stallWorkUs = List.filled(DiagWork.values.length, 0);
   int stallOtherMs = 0;
@@ -282,6 +371,11 @@ class DiagSummary {
           '${spikes.isEmpty ? '' : ' · spikes ${spikes.join(' ')}'}',
       'stall work ${_stallWork()}',
       for (final st in stallLog) st.toText(),
+      'draw ${_causes()} · window ${windowW}x$windowH',
+      'traffic ws ${totalCount[DiagWork.ws.index]} (${DiagStall._size(totalBytes[DiagWork.ws.index])})'
+          ' · term ${DiagStall._size(totalBytes[DiagWork.term.index])}'
+          ' · http ${totalCount[DiagWork.http.index]} (${DiagStall._size(totalBytes[DiagWork.http.index])})',
+      if (winSlow case final n?) 'win32 slow $n${[for (final m in winMessages) ' · ${m.toText(at)}'].join()}',
       ?traceNote,
     ].join('\n');
   }
@@ -294,6 +388,11 @@ class DiagSummary {
       if (isoMaxMs != null) 'iso max ${isoMaxMs}ms (>100ms $isoOver)',
     ].join(' · ');
   }
+
+  String _causes() => [
+    for (final c in DiagCause.values) '${c.name} ${causeFrames[c.index]}',
+    'none $noCauseFrames',
+  ].join(' · ');
 
   String _heavy() => frames == 0 ? '-' : '${heavyFrames * 100 ~/ frames}%';
   String _raster() => _avgMax(rasterUs, maxRasterUs);
@@ -325,6 +424,7 @@ class DiagRecorder extends ChangeNotifier {
     String Function()? keyboard,
     int Function()? displays,
     double Function()? viewDpr,
+    (int, int) Function()? viewSize,
     VoidCallback Function(void Function(int us) onFrame)? hookFrames,
     VoidCallback Function(void Function(DiagEvent) on)? watchWindow,
     VoidCallback Function(void Function(int us) onInput)? hookInput,
@@ -338,6 +438,7 @@ class DiagRecorder extends ChangeNotifier {
        _keyboard = keyboard ?? keyboardLayout,
        _displays = displays ?? (() => PlatformDispatcher.instance.displays.length),
        _viewDpr = viewDpr ?? (() => PlatformDispatcher.instance.views.firstOrNull?.devicePixelRatio ?? 0),
+       _viewSize = viewSize ?? _firstViewSize,
        _addTimings = addTimings ?? ((c) => SchedulerBinding.instance.addTimingsCallback(c)),
        _removeTimings = removeTimings ?? ((c) => SchedulerBinding.instance.removeTimingsCallback(c)),
        _rss = rss ?? (() => ProcessInfo.currentRss);
@@ -349,6 +450,15 @@ class DiagRecorder extends ChangeNotifier {
   final String Function() _keyboard;
   final int Function() _displays;
   final double Function() _viewDpr;
+  final (int, int) Function() _viewSize;
+
+  static (int, int) _firstViewSize() {
+    final s = PlatformDispatcher.instance.views.firstOrNull?.physicalSize;
+    return s == null ? (0, 0) : (s.width.round(), s.height.round());
+  }
+
+  /// 앞 프레임 뒤로 알린 것([DiagCause] 비트).
+  int _causes = 0;
   final Duration memoryEvery;
 
   /// 지금 화면이나 숨은 탭으로 붙어 있는 터미널 수. 메모리가 오를 때 함께 남긴다(앱이 연결한다).
@@ -428,9 +538,13 @@ class DiagRecorder extends ChangeNotifier {
     _lastTick = _clock();
     _win.clear(_rssMb());
     _stallTimer = Timer.periodic(_stallEvery, (_) => _tick());
-    _unhookFrames = _hookFrames((us) => work(DiagWork.frame, us));
+    _causes = 0;
+    _unhookFrames = _hookFrames(_frameDone);
     _unwatchWindow = _watchWindow(event);
-    _unhookInput = _hookInput((us) => work(DiagWork.input, us));
+    _unhookInput = _hookInput((us) {
+      cause(DiagCause.input);
+      work(DiagWork.input, us);
+    });
     _isoLags.clear();
     _isoMaxMs = 0;
     _isoOver = 0;
@@ -516,6 +630,49 @@ class DiagRecorder extends ChangeNotifier {
     _win.us[i] += us;
     _win.count[i]++;
     _win.bytes[i] += bytes;
+    _s!.totalCount[i]++;
+    _s!.totalBytes[i] += bytes;
+  }
+
+  /// 다음 프레임을 그리게 만들 일을 했다. 기록 중이 아니면 아무것도 하지 않는다.
+  void cause(DiagCause c) {
+    if (_s == null) return;
+    _causes |= 1 << c.index;
+  }
+
+  /// 프레임 하나를 다 그렸다(UI 스레드 몫 [us]). 앞 프레임 뒤로 알린 것에 붙인다.
+  void _frameDone(int us) {
+    final s = _s;
+    if (s == null) return;
+    work(DiagWork.frame, us);
+    if (_causes == 0) {
+      s.noCauseFrames++;
+    } else {
+      for (final c in DiagCause.values) {
+        if (_causes & (1 << c.index) != 0) s.causeFrames[c.index]++;
+      }
+    }
+    _causes = 0;
+  }
+
+  @visibleForTesting
+  void debugFrameDone(int us) => _frameDone(us);
+
+  /// 런너가 잰 느린 Windows 메시지([끝내기] 뒤 런너에서 받아 붙인다). 모양이 다르면 버린다.
+  static void attachWinMessages(DiagSummary s, Object? raw) {
+    if (raw is! List || raw.length != 2 || raw[0] is! int || raw[1] is! List) return;
+    s.winSlow = raw[0] as int;
+    s.winMessages = [
+      for (final m in raw[1] as List)
+        if (m is List && m.length == 5 && m.every((v) => v is int))
+          DiagWinMessage(
+            atMs: m[0] as int,
+            ms: m[1] as int,
+            msg: m[2] as int,
+            window: m[3] == 1,
+            sent: m[4] == 1,
+          ),
+    ];
   }
 
   /// [f]를 기다리고, 기록 중이면 답이 오기까지 걸린 시간을 [kind]로 알린다.
@@ -548,6 +705,9 @@ class DiagRecorder extends ChangeNotifier {
   @visibleForTesting
   void debugTick() => _tick();
 
+  @visibleForTesting
+  void debugSample() => _sample();
+
   /// 지금 창에 쌓인 [kind] 횟수(테스트: 잰 곳이 이어졌는지).
   @visibleForTesting
   int debugWorkCount(DiagWork kind) => _win.count[kind.index];
@@ -563,6 +723,11 @@ class DiagRecorder extends ChangeNotifier {
     final kb = _keyboard();
     if (kb.isNotEmpty && !s.keyboards.contains(kb)) s.keyboards.add(kb);
     final dpr = _viewDpr();
+    final (w, h) = _viewSize();
+    if (w * h > s.windowW * s.windowH) {
+      s.windowW = w;
+      s.windowH = h;
+    }
     final last = _dpr;
     if (last != null && dpr != last) s.dprChanges++;
     _dpr = dpr;
@@ -759,7 +924,11 @@ class DiagRecorder extends ChangeNotifier {
   }
 
   /// 공용 박자가 한 번 뛰었다.
-  void beat() => _s?.beats++;
+  void beat() {
+    final s = _s;
+    if (s == null) return;
+    s.beats++;
+  }
 
   /// 터미널을 지우고 새로 받았다(다시 연결 등).
   void terminalReset() {
