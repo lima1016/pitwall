@@ -17,11 +17,14 @@ use std::time::Instant;
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
+use super::reply::ReplyWait;
 use super::{
     Action, DeliveryState, ENTER_DELAY, Limiter, MessageKind, MessageLog, Sender, Team, TeamBook,
-    TeamError, TeamId, TeamMessage, decide, render_input, team_brief, typing_after, validate_text,
+    TeamError, TeamId, TeamMessage, decide, render_input, reply_text, team_brief, typing_after,
+    validate_text,
 };
 use crate::events::{BoardEvent, EventBus};
+use crate::hooks::{HookKind, HookPayload};
 use crate::session::registry::Board;
 use crate::session::{Session, SessionId, Status};
 
@@ -66,6 +69,8 @@ struct Slot {
     queue: VecDeque<Item>,
     typing: bool,
     busy: Option<Busy>,
+    /// 채널에서 시킨 차례의 답을 기다린다(DESIGN.md 4.8 "답 올리기"). 팀에서 빠지면 슬롯과 함께 사라진다.
+    reply: ReplyWait,
 }
 
 #[derive(Default)]
@@ -154,6 +159,33 @@ impl State {
         for old in overflow {
             self.set_delivery(bus, &old.team, old.msg, &old.sid, DeliveryState::Dropped);
         }
+        message
+    }
+
+    /// 세션의 답을 채널에 남긴다. 받는 이·전달이 없고 반복 방지 수에도 들지 않는다(멈춘 팀에서도 올린다).
+    fn push_reply(
+        &mut self,
+        bus: &EventBus,
+        team: &str,
+        sid: SessionId,
+        name: String,
+        text: String,
+    ) -> TeamMessage {
+        let message = TeamMessage {
+            id: self.log.next_id(),
+            team_id: team.to_owned(),
+            at: Utc::now(),
+            kind: MessageKind::Reply,
+            from: Some(sid),
+            from_name: Some(name),
+            to: Vec::new(),
+            text,
+            deliveries: BTreeMap::new(),
+        };
+        self.log.push(message.clone());
+        bus.publish(BoardEvent::TeamMessage {
+            message: Box::new(message.clone()),
+        });
         message
     }
 }
@@ -605,6 +637,11 @@ impl TeamHub {
                     .position(|&b| b == b'\r')
                     .is_some_and(|at| prev || at > 0);
             slot.typing = typing_after(prev, data);
+            if submitted {
+                slot.reply.user_submit();
+            } else if prev && !slot.typing {
+                slot.reply.line_cleared();
+            }
             let wake = if submitted {
                 if slot.busy.is_none() {
                     slot.busy = Some(Busy::Awaiting(Utc::now()));
@@ -620,6 +657,66 @@ impl TeamHub {
         if wake {
             self.pump(tag);
         }
+    }
+
+    /// hook 소식(Board가 먼저 받은 뒤). "답 기다림"을 켜고 끄고, 켜진 세션의 `Stop` 답을 채널에 올린다.
+    /// 팀원이 아니면 허브 잠금 한 번으로 돌아간다. tag의 현재 세션 id와 다른 `session_id`(하위 claude)는 무시.
+    pub fn on_hook(self: &Arc<Self>, tag: Uuid, kind: HookKind, payload: &HookPayload) {
+        if !matches!(
+            kind,
+            HookKind::UserPromptSubmit
+                | HookKind::Stop
+                | HookKind::StopFailure
+                | HookKind::SessionEnd
+        ) {
+            return;
+        }
+        if !self.lock().slots.contains_key(&tag) {
+            return;
+        }
+        // 잠금 밖에서 Board를 읽는다.
+        let Some(session) = self.session_of(tag) else {
+            return;
+        };
+        if session.id != payload.session_id {
+            return;
+        }
+        let posted = {
+            let mut st = self.lock();
+            let st = &mut *st;
+            let Some(slot) = st.slots.get_mut(&tag) else {
+                return;
+            };
+            match kind {
+                HookKind::UserPromptSubmit => slot.reply.prompt_submitted(),
+                HookKind::StopFailure | HookKind::SessionEnd => slot.reply.off(),
+                HookKind::Stop => {
+                    let background = payload.background_tasks.as_ref().map_or(0, Vec::len);
+                    if !slot.reply.stop(background) {
+                        return;
+                    }
+                }
+                _ => {}
+            }
+            if kind != HookKind::Stop {
+                return;
+            }
+            let Some(text) = payload
+                .last_assistant_message
+                .as_deref()
+                .and_then(reply_text)
+            else {
+                return;
+            };
+            let Some(team) = st.book.team_of(tag).map(|t| t.id.clone()) else {
+                return;
+            };
+            let chars = text.chars().count();
+            let name = session.name.clone().unwrap_or_else(|| session.id.clone());
+            st.push_reply(&self.bus, &team, session.id, name, text);
+            (team, chars)
+        };
+        tracing::info!(team = %posted.0, chars = posted.1, "team reply");
     }
 
     // ---- 넣기 ----
@@ -763,6 +860,7 @@ impl TeamHub {
             };
             if written {
                 slot.busy = Some(Busy::Awaiting(at));
+                slot.reply.entered();
                 false
             } else if failed {
                 slot.busy = None;
@@ -772,6 +870,7 @@ impl TeamHub {
                 // 사용자가 제출하거나 비울 때까지 더 넣지 않는다(뒤에 이어 붙지 않게).
                 slot.typing = true;
                 slot.busy = None;
+                slot.reply.paste_left();
                 false
             }
         };
@@ -971,6 +1070,53 @@ mod tests {
         fn state(&self, id: u64, sid: &str) -> DeliveryState {
             let m = self.hub.messages(&self.team).unwrap();
             m.iter().find(|m| m.id == id).unwrap().deliveries[sid]
+        }
+
+        /// hook을 Board에 넣은 뒤 허브에도 알린다(서버 순서).
+        fn hooked(&self, kind: HookKind, sid: &str, tag: Uuid, f: impl FnOnce(&mut HookPayload)) {
+            let mut p = HookPayload {
+                session_id: sid.into(),
+                cwd: Some(self.proj.clone()),
+                ..Default::default()
+            };
+            f(&mut p);
+            self.board
+                .handle_hook_tagged(kind, &p, Some(tag), Utc::now());
+            self.board.flush();
+            self.hub.on_hook(tag, kind, &p);
+        }
+
+        fn stop(&self, sid: &str, tag: Uuid, text: Option<&str>, background: usize) {
+            self.hooked(HookKind::Stop, sid, tag, |p| {
+                p.last_assistant_message = text.map(Into::into);
+                p.background_tasks = Some(vec![serde_json::json!({}); background]);
+            });
+        }
+
+        fn prompt(&self, sid: &str, tag: Uuid) {
+            self.hooked(HookKind::UserPromptSubmit, sid, tag, |p| {
+                p.prompt = Some("x".into())
+            });
+        }
+
+        fn replies(&self) -> Vec<TeamMessage> {
+            self.hub
+                .messages(&self.team)
+                .unwrap()
+                .into_iter()
+                .filter(|m| m.kind == MessageKind::Reply)
+                .collect()
+        }
+
+        fn reply_texts(&self) -> Vec<String> {
+            self.replies().into_iter().map(|m| m.text).collect()
+        }
+
+        /// 사용자가 sb에 일을 시키고 허브가 Enter까지 쓴 뒤 그 차례가 시작됐다.
+        async fn channel_task(&self, b: Uuid) {
+            self.user(&["sb"], "일").unwrap();
+            after_enter().await;
+            self.prompt("sb", b);
         }
     }
 
@@ -1648,5 +1794,205 @@ mod tests {
         e.status("sb", b, Status::Idle);
         assert_eq!(e.state(m1.id, "sb"), DeliveryState::Delivered);
         assert_eq!(e.state(m2.id, "sb"), DeliveryState::Queued);
+    }
+
+    // ---- 답 올리기 ----
+
+    #[tokio::test(start_paused = true)]
+    async fn channel_task_reply_posted_once_per_stop() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.channel_task(b).await;
+        e.stop("sb", b, Some("끝났습니다"), 0);
+        let r = e.replies();
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].from.as_deref(), Some("sb"));
+        assert_eq!(r[0].from_name.as_deref(), Some("spa"));
+        assert!(r[0].to.is_empty());
+        assert!(r[0].deliveries.is_empty());
+        assert_eq!(r[0].text, "끝났습니다");
+        e.stop("sb", b, Some("또"), 0);
+        assert_eq!(e.replies().len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stop_without_channel_message_is_ignored() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.prompt("sb", b);
+        e.stop("sb", b, Some("x"), 0);
+        assert!(e.replies().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn own_terminal_prompt_turns_wait_off() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.channel_task(b).await;
+        e.prompt("sb", b);
+        e.stop("sb", b, Some("x"), 0);
+        assert!(e.replies().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn background_tasks_keep_wait_for_next_stop() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.channel_task(b).await;
+        e.stop("sb", b, Some("a"), 2);
+        e.stop("sb", b, Some("b"), 0);
+        assert_eq!(e.reply_texts(), vec!["a".to_string(), "b".into()]);
+        e.stop("sb", b, Some("c"), 0);
+        assert_eq!(e.replies().len(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn empty_last_message_posts_nothing_but_turns_off() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.channel_task(b).await;
+        e.stop("sb", b, None, 0);
+        e.stop("sb", b, Some("x"), 0);
+        assert!(e.replies().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stop_failure_and_session_end_turn_off() {
+        for kind in [HookKind::StopFailure, HookKind::SessionEnd] {
+            let e = Env::new();
+            let b = e.member("sb", "spa");
+            e.channel_task(b).await;
+            e.hooked(kind, "sb", b, |_| {});
+            e.stop("sb", b, Some("x"), 0);
+            assert!(e.replies().is_empty(), "{kind:?}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn skipped_enter_then_user_enter_arms() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.user(&["sb"], "one").unwrap();
+        e.hub.on_user_input("sb", b"x");
+        after_enter().await;
+        assert_eq!(e.writes().len(), 1, "Enter를 건너뛰었다");
+        e.hub.on_user_input("sb", b"\r");
+        e.prompt("sb", b);
+        e.stop("sb", b, Some("ok"), 0);
+        assert_eq!(e.reply_texts(), vec!["ok".to_string()]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cleared_paste_then_own_prompt_does_not_reply() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.user(&["sb"], "one").unwrap();
+        e.hub.on_user_input("sb", b"x");
+        after_enter().await;
+        e.hub.on_user_input("sb", b"\x03");
+        e.hub.on_user_input("sb", "내 일\r".as_bytes());
+        e.prompt("sb", b);
+        e.stop("sb", b, Some("x"), 0);
+        assert!(e.replies().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn reply_posts_while_paused_and_is_not_counted() {
+        let e = Env::new();
+        let a = e.member("sa", "monza");
+        let b = e.member("sb", "spa");
+        let to = To::Some(vec!["spa".into()]);
+        e.hub.send(None, Sender::Session(a), &to, "m0").unwrap();
+        after_enter().await;
+        e.prompt("sb", b);
+        for i in 1..=20 {
+            e.hub
+                .send(None, Sender::Session(a), &to, &format!("m{i}"))
+                .unwrap();
+        }
+        assert!(e.hub.snapshot()[0].paused);
+        e.stop("sb", b, Some("x"), 0);
+        assert_eq!(e.replies().len(), 1);
+        assert!(e.hub.snapshot()[0].paused);
+
+        // 답은 세션끼리 메시지 수에 들지 않는다.
+        let e = Env::new();
+        let a = e.member("sa", "monza");
+        let b = e.member("sb", "spa");
+        for _ in 0..25 {
+            e.channel_task(b).await;
+            e.hub.on_session(&e.get("sb"));
+            e.stop("sb", b, Some("x"), 0);
+        }
+        assert_eq!(e.replies().len(), 25);
+        e.status("sb", b, Status::Working);
+        for i in 0..20 {
+            e.hub
+                .send(None, Sender::Session(a), &to, &format!("n{i}"))
+                .unwrap();
+        }
+        assert!(!e.hub.snapshot()[0].paused);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn member_to_member_message_reply_also_posted() {
+        let e = Env::new();
+        let a = e.member("sa", "monza");
+        let b = e.member("sb", "spa");
+        let to = To::Some(vec!["spa".into()]);
+        e.hub.send(None, Sender::Session(a), &to, "봐줘").unwrap();
+        after_enter().await;
+        e.prompt("sb", b);
+        let before = e.writes().len();
+        e.stop("sb", b, Some("y"), 0);
+        let r = e.replies();
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].from.as_deref(), Some("sb"));
+        assert_eq!(e.writes().len(), before);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn nested_claude_stop_with_same_tag_is_ignored() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.channel_task(b).await;
+        let child = HookPayload {
+            session_id: "child".into(),
+            cwd: Some(e.proj.clone()),
+            last_assistant_message: Some("하위".into()),
+            background_tasks: Some(vec![]),
+            ..Default::default()
+        };
+        e.hub.on_hook(b, HookKind::Stop, &child);
+        assert!(e.replies().is_empty());
+        e.stop("sb", b, Some("위"), 0);
+        assert_eq!(e.reply_texts(), vec!["위".to_string()]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn leave_clears_wait() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        e.channel_task(b).await;
+        e.hub.remove_member(&e.team, "sb").unwrap();
+        e.hub.join_spawned(&e.team, b, false).unwrap();
+        e.stop("sb", b, Some("x"), 0);
+        assert!(e.replies().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn reply_event_published() {
+        let e = Env::new();
+        let b = e.member("sb", "spa");
+        let mut rx = e.board.subscribe();
+        e.channel_task(b).await;
+        e.stop("sb", b, Some("끝"), 0);
+        let replies: Vec<BoardEvent> = drain(&mut rx)
+            .into_iter()
+            .filter(|ev| {
+                matches!(ev, BoardEvent::TeamMessage { message } if message.kind == MessageKind::Reply)
+            })
+            .collect();
+        assert_eq!(replies.len(), 1);
     }
 }

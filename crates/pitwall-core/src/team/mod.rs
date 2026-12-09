@@ -5,6 +5,7 @@ mod delivery;
 mod hub;
 mod limit;
 mod log;
+mod reply;
 
 use std::path::Path;
 use std::time::Duration;
@@ -14,6 +15,7 @@ pub use delivery::{Action, decide, render_input, typing_after};
 pub use hub::{Input, TeamHub, To};
 pub use limit::{Limiter, Sender};
 pub use log::{DeliveryState, MessageKind, MessageLog, TeamMessage};
+pub use reply::{REPLY_MAX_BYTES, reply_text};
 
 /// 글자와 Enter 사이 간격. 한 덩어리로 가면 붙여넣기로 보일 수 있다 (CLI `send --enter`도 쓴다).
 pub const ENTER_DELAY: Duration = Duration::from_millis(200);
