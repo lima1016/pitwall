@@ -550,11 +550,12 @@ impl TeamHub {
 
     /// 세션이 보드에서 빠졌다. id만 바뀐 것(같은 tag가 보드에 남음)이면 그대로 둔다.
     fn on_removed(&self, session_id: &str) {
+        let as_tag = Uuid::parse_str(session_id).ok();
         let tag = self
             .lock()
             .slots
             .iter()
-            .find(|(t, s)| s.sid == session_id || t.to_string() == session_id)
+            .find(|(t, s)| s.sid == session_id || Some(**t) == as_tag)
             .map(|(t, _)| *t);
         if let Some(tag) = tag
             && self.session_of(tag).is_none()
@@ -578,12 +579,14 @@ impl TeamHub {
     /// Enter로 끝나면 그 지시의 차례가 지나갈 때까지, Ctrl+C·Esc로 비우면 바로 큐를 본다.
     /// 팀원이 아닌 세션이면 Board를 보지 않고 바로 돌아간다.
     pub fn on_user_input(self: &Arc<Self>, session_id: &str, data: &[u8]) {
+        // 첫 hook 전이면 세션 id가 tag다. 슬롯마다 문자열을 만들지 않게 한 번만 읽는다.
+        let as_tag = Uuid::parse_str(session_id).ok();
         let (tag, wake) = {
             let mut st = self.lock();
             let Some((tag, slot)) = st
                 .slots
                 .iter_mut()
-                .find(|(t, s)| s.sid == session_id || t.to_string() == session_id)
+                .find(|(t, s)| s.sid == session_id || Some(**t) == as_tag)
             else {
                 return;
             };
