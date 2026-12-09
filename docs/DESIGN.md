@@ -128,7 +128,7 @@ DB는 없다. pitwall 홈은 `pitwall_home()`(기본 `~/.pitwall`, `PITWALL_HOME
 | `accounts.json` | 연결된 계정의 비밀 아닌 정보. 계정이 없으면 파일도 없다. 토큰은 Windows 자격 증명 관리자·macOS 로그인 키체인(서비스) `pitwall:account:<id>` |
 | `jira_seen.json` | 사이트별 마지막 확인 시각, 알린 키 최근 500개. 키가 바뀌었거나 시각이 1시간 넘게 지났을 때만 쓴다. Jira 계정을 지우면 그 사이트 항목을 빼고, 사이트가 없으면 파일도 없다 |
 | `jira_notify.json` | `{ enabled, interval_minutes }`(기본 켬, 5분) |
-| `logs/server.log` | 5MB, `server.log.1` 하나. 기본 `info`, `RUST_LOG`. 세션 시작 단계별 시간(숫자·위치 종류만)은 앱 개발자 칸에서 켤 때만, 서버를 다시 켜면 꺼진다 |
+| `logs/server.log` | 5MB, `server.log.1` 하나. 기본 `info`, `RUST_LOG`. 세션 시작 단계별 시간과 claude 첫 `SessionStart` hook까지 시간(숫자·위치 종류만)은 앱 개발자 칸에서 켤 때만, 서버를 다시 켜면 꺼진다 |
 
 - `config.toml`·`session-hooks.json`은 `<이름>.<pid>-<n>.tmp` → fsync → `rename`으로 쓴다(1분 넘은 남은 임시 파일은 다음 쓰기가 지움). `config.toml`이 깨졌으면 `.bak`(`.bak.N`, 최근 3개)로 옮기고 기본값.
 - 서버는 먼저 `server.lock`을 독점으로 연다(Windows: 쓰기로 열고 읽기만 공유, 공유 위반은 50ms × 5 다시). 못 열거나 기존 서버가 health 200이면 "이미 실행 중"(exit 1). `runtime.json`은 시작 때 덮어쓰고(`port`는 실제 포트) 종료 때 `pid`가 자기 것일 때만 지운다. 끝날 때는 `server stopped reason=ctrl_c|ctrl_break|console_close|logoff|shutdown|error`를 먼저 로그에 쓰고 그다음 지우고 세션 프로세스를 끝낸다(4.5, Windows 콘솔 닫기·로그오프·종료도 같은 길, 약 5초 안). 남은 파일은 읽는 쪽이 지우지 않는다(hook은 pid, 앱은 health로 판정).
