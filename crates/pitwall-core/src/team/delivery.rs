@@ -35,7 +35,7 @@ pub fn typing_after(prev: bool, data: &[u8]) -> bool {
     true
 }
 
-/// 터미널이 사용자 키 없이 스스로 보내는 바이트로만 이뤄졌는지: 포커스(`ESC[I`·`ESC[O`), 질의 응답(CSI `R`·`c`·`n`·`$y`),
+/// 터미널이 사용자 키 없이 스스로 보내는 바이트로만 이뤄졌는지: 포커스(`ESC[I`·`ESC[O`), 질의 응답(CSI `R`·`c`·`n`·`t`·`$y`, kitty `?…u`),
 /// OSC·DCS 응답, 마우스. 입력 줄을 바꾸지 않으니 치다 만 입력으로 보지 않는다. 화살표 같은 키는 여기 들지 않는다.
 pub fn is_terminal_report(data: &[u8]) -> bool {
     let mut rest = data;
@@ -67,7 +67,9 @@ fn report_len(data: &[u8]) -> Option<usize> {
                 .position(|&x| !(x.is_ascii_digit() || x == b';'))?
                 + p;
             match &tail[n..] {
-                [b'R' | b'c' | b'n', ..] => Some(2 + n + 1),
+                [b'R' | b'c' | b'n' | b't', ..] => Some(2 + n + 1),
+                // kitty 키보드 모드 응답은 `CSI ? 모드 u`. `?` 없는 `CSI 코드 u`는 kitty 모드의 키다.
+                [b'u', ..] if p == 1 && tail[0] == b'?' => Some(2 + n + 1),
                 [b'$', b'y', ..] => Some(2 + n + 2),
                 _ => None,
             }
@@ -142,7 +144,11 @@ mod tests {
     #[test]
     fn terminal_reports_do_not_change_typing() {
         // 터미널이 스스로 보내는 것: 포커스, 질의 응답(커서 위치·장치 속성·상태·모드), OSC·DCS 응답, 마우스.
-        let reports: [&[u8]; 12] = [
+        let reports: [&[u8]; 15] = [
+            // kitty 키보드 모드 응답(Claude Code가 시작할 때 묻는다), 창 크기 응답.
+            b"\x1b[?0u",
+            b"\x1b[8;30;120t",
+            b"\x1b[4;600;800t",
             b"\x1b[I",
             b"\x1b[O",
             b"\x1b[12;40R",
@@ -161,11 +167,13 @@ mod tests {
             assert!(!typing_after(false, r), "{r:?}");
             assert!(typing_after(true, r), "{r:?}");
         }
-        // 키는 보고가 아니다: 화살표·Delete·Shift+Tab, 글자가 섞인 것.
+        // 키는 보고가 아니다: 화살표·Delete·Shift+Tab, kitty 모드 키(`CSI 코드 u`), 글자가 섞인 것.
         for k in [
             &b"\x1b[A"[..],
             b"\x1b[3~",
             b"\x1b[Z",
+            b"\x1b[97u",
+            b"\x1b[13;2u",
             b"\x1bOP",
             b"\x1b[Ia",
             b"a\x1b[I",
