@@ -596,7 +596,6 @@ class KoStrings extends Strings {
   @override
   final newSubmit = '세션 시작';
   @override
-  final newSubmitting = '시작하는 중…';
   @override
   final newCancel = '취소';
   @override

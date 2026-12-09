@@ -418,7 +418,6 @@ class _FocusScreenState extends State<FocusScreen> {
               ),
               past: () => c.openPastConversation(project, intoPane: id),
             ),
-      starting: project != null && c.isQuickStarting(project.id),
       afterAnswer: active
           ? switch (c.afterAnswer) {
               (:final session, :final next) => ResumeChip(
@@ -452,7 +451,6 @@ class _PaneTabs extends StatefulWidget {
     required this.onDropTab,
     required this.onNew,
     this.newMenu,
-    required this.starting,
     this.afterAnswer,
     this.windowRow,
     this.trailing,
@@ -487,9 +485,6 @@ class _PaneTabs extends StatefulWidget {
 
   /// [+] 옆 [v] 메뉴 ([NewTabMenu]).
   final NewTabMenu? newMenu;
-
-  /// 그 프로젝트를 보내는 중이면 [+]를 잠깐 끈다.
-  final bool starting;
 
   /// 권한에 답한 뒤 "다음 대기 / 이전 세션" 칩. 활성 칸 탭 줄 오른쪽 끝.
   final Widget? afterAnswer;
@@ -652,13 +647,12 @@ class _PaneTabsState extends State<_PaneTabs> {
                                 key: ValueKey('pane-new-${widget.paneId}'),
                                 icon: Icons.add,
                                 tooltip: L.focusNewTab,
-                                onPressed: widget.starting ? null : start,
+                                onPressed: start,
                               ),
                             if (widget.newMenu case final m?)
                               NewTabMenuButton(
                                 buttonKey: ValueKey('pane-new-menu-${widget.paneId}'),
                                 menu: m,
-                                enabled: !widget.starting,
                               ),
                           ],
                         ),
@@ -1080,7 +1074,6 @@ class SplitPaneView extends StatelessWidget {
     required this.onDropTab,
     required this.onNew,
     this.newMenu,
-    this.starting = false,
     this.afterAnswer,
     this.windowRow,
     this.tabsTrailing,
@@ -1124,7 +1117,6 @@ class SplitPaneView extends StatelessWidget {
   final void Function(Session s, int index) onDropTab;
   final VoidCallback? onNew;
   final NewTabMenu? newMenu;
-  final bool starting;
   final Widget? afterAnswer;
 
   @override
@@ -1169,7 +1161,6 @@ class SplitPaneView extends StatelessWidget {
                     onDropTab: onDropTab,
                     onNew: onNew,
                     newMenu: newMenu,
-                    starting: starting,
                     afterAnswer: afterAnswer,
                     windowRow: windowRow,
                     trailing: tabsTrailing,
@@ -1276,10 +1267,9 @@ typedef NewTabMenu = ({VoidCallback worktree, VoidCallback past});
 /// [+]는 메인 폴더에서 바로 시작한다. 그 밖의 시작 방법은 바로 옆 [v]에 둔다.
 /// [v]: 새 worktree로·이전 대화 열기. 칸 탭 줄과 빈 프로젝트 머리 줄이 쓴다.
 class NewTabMenuButton extends StatelessWidget {
-  const NewTabMenuButton({super.key, required this.buttonKey, required this.menu, required this.enabled});
+  const NewTabMenuButton({super.key, required this.buttonKey, required this.menu});
   final Key buttonKey;
   final NewTabMenu menu;
-  final bool enabled;
 
   @override
   Widget build(BuildContext context) => MenuAnchor(
@@ -1302,7 +1292,7 @@ class NewTabMenuButton extends StatelessWidget {
       key: buttonKey,
       icon: Icons.keyboard_arrow_down_rounded,
       tooltip: L.tabNewMenu,
-      onPressed: enabled ? () => controller.isOpen ? controller.close() : controller.open() : null,
+      onPressed: () => controller.isOpen ? controller.close() : controller.open(),
     ),
   );
 }
