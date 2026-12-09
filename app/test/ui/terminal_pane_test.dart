@@ -580,9 +580,12 @@ void main() {
       final before = resets(tester);
       final long = 'a' * 64;
       await engine(tester, 'a' * 10);
+      await tester.pump(TerminalPane.inputResetIdle);
       expect(resets(tester), before, reason: '짧으면 비우지 않는다');
       await engine(tester, long);
-      expect(resets(tester), before + 1, reason: '64자면 비운다');
+      expect(resets(tester), before, reason: '치는 중에는 비우지 않는다');
+      await tester.pump(TerminalPane.inputResetIdle);
+      expect(resets(tester), before + 1, reason: '64자면 입력이 멈춘 뒤 비운다');
       expect(sent.join(), long);
       // 비우기가 아직 엔진에 닿지 않았다: 옛 버퍼에 덧붙은 값.
       await engine(tester, '${long}b');
@@ -591,6 +594,22 @@ void main() {
       await engine(tester, 'c');
       await engine(tester, 'ca');
       expect(sent.join(), '${long}bca');
+    });
+
+    // 조합 중에 비우기가 엔진에 닿으면 엔진은 조합이 끝난 줄 알고 이어지는 조합 글자를 덧붙인다("세요요요").
+    testWidgets('버퍼 비우기는 확정 직후가 아니라 입력이 멈춘 뒤에 하고, 그 사이 조합이 오면 미룬다', (tester) async {
+      await pumpLive(tester);
+      final before = resets(tester);
+      final long = 'a' * 64;
+      await engine(tester, long);
+      await tester.pump(TerminalPane.inputResetIdle ~/ 2);
+      await engine(tester, '$longㅎ', composing: 1);
+      await tester.pump(TerminalPane.inputResetIdle);
+      expect(resets(tester), before, reason: '조합 중에는 비우지 않는다');
+      await engine(tester, '$long하');
+      await tester.pump(TerminalPane.inputResetIdle);
+      expect(resets(tester), before + 1);
+      expect(sent.join(), '$long하');
     });
 
     testWidgets('글자 키는 텍스트 입력으로만 들어간다 (키 이벤트와 두 번 가지 않는다)', (tester) async {
