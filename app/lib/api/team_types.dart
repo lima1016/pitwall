@@ -60,6 +60,25 @@ enum DeliveryState {
   }
 }
 
+/// 메시지 종류. 필드가 없으면 [message], 모르는 값은 [unknown].
+/// [reply]는 팀원 세션이 일을 마치고 남긴 한 줄 답이다 (`from` = 그 세션, `to` 없음).
+enum TeamMessageKind {
+  message('message'),
+  reply('reply'),
+  unknown('');
+
+  const TeamMessageKind(this.wire);
+  final String wire;
+
+  static TeamMessageKind parse(Object? v) {
+    if (v == null) return message;
+    for (final k in values) {
+      if (k != unknown && k.wire == v) return k;
+    }
+    return unknown;
+  }
+}
+
 /// 팀 메시지. 세션 id는 보낼 때의 id다.
 class TeamMessage {
   const TeamMessage({
@@ -71,6 +90,7 @@ class TeamMessage {
     required this.to,
     required this.text,
     required this.deliveries,
+    this.kind = TeamMessageKind.message,
   });
   final int id;
   final String teamId;
@@ -82,6 +102,9 @@ class TeamMessage {
   final List<String> to;
   final String text;
   final Map<String, DeliveryState> deliveries;
+  final TeamMessageKind kind;
+
+  bool get isReply => kind == TeamMessageKind.reply;
 
   /// `from`이 null이어도 `from_name`이 있으면 pitwall 안내(소개 메시지)다.
   bool get fromUser => from == null && fromName == null;
@@ -108,6 +131,7 @@ class TeamMessage {
         for (final e in (_as<Map>(m['deliveries']) ?? const {}).entries)
           if (e.key is String) e.key as String: DeliveryState.parse(e.value),
       },
+      kind: TeamMessageKind.parse(m['kind']),
     );
   }
 }

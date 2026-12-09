@@ -211,10 +211,6 @@ class KoStrings extends Strings {
   @override
   final teamAll = '전체';
   @override
-  String teamAllCount(int n) => '전체 ($n명)';
-  @override
-  String teamTargetLabel(String target) => '받는 사람: $target';
-  @override
   final teamSendHint = '팀에게 보내기';
   @override
   final teamSend = '보내기';

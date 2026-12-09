@@ -217,10 +217,6 @@ class EnStrings extends Strings {
   @override
   final teamAll = 'All';
   @override
-  String teamAllCount(int n) => 'All ($n)';
-  @override
-  String teamTargetLabel(String target) => 'To: $target';
-  @override
   final teamSendHint = 'Message the team';
   @override
   final teamSend = 'Send';

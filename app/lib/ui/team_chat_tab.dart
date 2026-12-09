@@ -15,12 +15,12 @@ import '../api/types.dart';
 import '../i18n/strings.dart';
 import '../state/board_controller.dart';
 import '../state/notices.dart';
+import '../state/team_mentions.dart';
 import '../state/team_state.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
-import 'dialog_kit.dart' show InlineError, PwPressable;
+import 'dialog_kit.dart' show InlineError;
 import 'jira_view.dart' show UnreadBadge;
-import 'new_session_dialog.dart' show pwMenuItemStyle, pwMenuStyle;
 
 /// 본문 한도 (서버와 같다, UTF-8 바이트).
 const teamTextMaxBytes = 8192;
@@ -124,32 +124,6 @@ class _TeamChatTabState extends State<TeamChatTab> {
 
   List<Session> get _members => teams.members(widget.teamId);
 
-  /// 기억한 받는 사람 중 아직 팀원인 것. 없으면 null(전체).
-  List<String>? _target(List<Session> members) {
-    final ids = {for (final s in members) s.id};
-    final kept = [
-      for (final id in teams.lastTarget(widget.teamId) ?? const <String>[])
-        if (ids.contains(id)) id,
-    ];
-    return kept.isEmpty ? null : kept;
-  }
-
-  void _toggle(String id, List<Session> members) {
-    final now = {...?_target(members)};
-    if (!now.remove(id)) now.add(id);
-    final all = now.isEmpty || now.length == members.length;
-    teams.setLastTarget(
-      widget.teamId,
-      all
-          ? null
-          : [
-              for (final s in members)
-                if (now.contains(s.id)) s.id,
-            ],
-    );
-    setState(() {});
-  }
-
   int get _bytes => utf8.encode(_text.text).length;
 
   bool get _canSend => !_sending && _text.text.trim().isNotEmpty && _bytes <= teamTextMaxBytes;
@@ -163,7 +137,7 @@ class _TeamChatTabState extends State<TeamChatTab> {
     final team = widget.teamId;
     final sent = _text.text;
     try {
-      await c.sendTeamMessage(team, _target(_members), sent.trim());
+      await c.sendTeamMessage(team, mentionTargets(sent, _members), sent.trim());
       // 기다리는 사이 고쳐 쓴 글은 지우지 않는다.
       if (mounted && widget.teamId == team && _text.text == sent) _text.clear();
     } on Object catch (e) {
@@ -254,19 +228,6 @@ class _TeamChatTabState extends State<TeamChatTab> {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (_error case final e?) ...[InlineError(e, maxLines: 1), const SizedBox(height: 6)],
-              Align(
-                alignment: Alignment.centerLeft,
-                child: _TargetPicker(
-                  members: members,
-                  target: _target(members),
-                  onAll: () {
-                    teams.setLastTarget(widget.teamId, null);
-                    setState(() {});
-                  },
-                  onToggle: (id) => _toggle(id, members),
-                ),
-              ),
-              const SizedBox(height: 6),
               ListenableBuilder(
                 listenable: _text,
                 builder: (context, _) {
@@ -423,75 +384,6 @@ class _DashPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_DashPainter old) => old.color != color;
-}
-
-/// 받는 사람: `받는 사람: 전체 (N명)` + 펼침 화살표. 메뉴는 전체 한 줄 + 팀원마다 체크(여럿 고를 수 있다).
-class _TargetPicker extends StatelessWidget {
-  const _TargetPicker({required this.members, required this.target, required this.onAll, required this.onToggle});
-  final List<Session> members;
-  final List<String>? target;
-  final VoidCallback onAll;
-  final ValueChanged<String> onToggle;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.pal;
-    final t = target;
-    final label = t == null
-        ? L.teamAllCount(members.length)
-        : [
-            for (final s in members)
-              if (t.contains(s.id)) s.name,
-          ].join(', ');
-    Widget check(bool on) => Icon(Icons.check, size: 14, color: on ? p.accent : const Color(0x00000000));
-    return MenuAnchor(
-      style: pwMenuStyle(context, minWidth: 180),
-      alignmentOffset: const Offset(0, 4),
-      menuChildren: [
-        MenuItemButton(
-          key: const ValueKey('team-chat-target-all'),
-          style: pwMenuItemStyle(context),
-          leadingIcon: check(t == null),
-          onPressed: onAll,
-          child: Text(L.teamAllCount(members.length)),
-        ),
-        for (final s in members)
-          MenuItemButton(
-            key: ValueKey('team-chat-target-${s.id}'),
-            style: pwMenuItemStyle(context),
-            closeOnActivate: false,
-            leadingIcon: check(t?.contains(s.id) ?? false),
-            onPressed: () => onToggle(s.id),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 220),
-              child: Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-            ),
-          ),
-      ],
-      builder: (context, menu, _) => PwPressable(
-        key: const ValueKey('team-chat-target'),
-        onPressed: () => menu.isOpen ? menu.close() : menu.open(),
-        color: p.surface,
-        radius: R.pill,
-        padding: const EdgeInsets.symmetric(horizontal: S.s2, vertical: 2),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 230),
-              child: Text(
-                L.teamTargetLabel(label),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: F.text(size: 11, color: p.fg2),
-              ),
-            ),
-            Icon(Icons.arrow_drop_down, size: 14, color: p.muted),
-          ],
-        ),
-      ),
-    );
-  }
 }
 
 /// 접힌 띠의 팀 표시: ◆ + 안 읽은 수 배지. `sidebarChanges`만 듣는다(메시지 내용·전달 상태에는 다시 그리지 않는다).

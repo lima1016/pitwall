@@ -60,6 +60,12 @@ void main() {
   });
 
   group('TeamMessage', () {
+    test('kind_defaults_to_message_and_parses_reply', () {
+      expect(TeamMessage.fromJson({'id': 1, 'team_id': 't'})!.kind, TeamMessageKind.message);
+      expect(TeamMessage.fromJson({'id': 1, 'team_id': 't', 'kind': 'reply'})!.isReply, isTrue);
+      expect(TeamMessage.fromJson({'id': 1, 'team_id': 't', 'kind': 'zzz'})!.kind, TeamMessageKind.unknown);
+    });
+
     test('읽기: from null = 사용자, 전달 상태 맵', () {
       final m = TeamMessage.fromJson(messageJson())!;
       expect((m.id, m.teamId, m.from, m.fromName, m.text), (1, 'ab12cd34', null, null, '안녕'));

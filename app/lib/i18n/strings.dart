@@ -164,8 +164,6 @@ abstract class Strings {
   String get rpTabTeam;
   String get teamMe;
   String get teamAll;
-  String teamAllCount(int n);
-  String teamTargetLabel(String target);
   String get teamSendHint;
   String get teamSend;
   String teamDelivered(int n);

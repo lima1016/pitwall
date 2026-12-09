@@ -25,7 +25,6 @@ class TeamState extends ChangeNotifier {
   final _teams = <String, Team>{};
   final _messages = <String, List<TeamMessage>>{};
   final _unread = <String, int>{};
-  final _lastTarget = <String, List<String>>{};
   // 읽는 중에 이벤트로 받은 메시지 (읽은 값보다 새것이라 이긴다).
   final _during = <String, Map<int, TeamMessage>>{};
   final _loaded = <String>{};
@@ -80,15 +79,22 @@ class TeamState extends ChangeNotifier {
 
   int unread(String teamId) => _unread[teamId] ?? 0;
 
-  /// 보내기 칸의 마지막 받는 사람: 세션 id 목록, null이면 전체(기본). 메모리에만 둔다.
-  List<String>? lastTarget(String teamId) => _lastTarget[teamId];
+  /// 일하는 중인 팀원: 받은(delivered) 메시지가 있고, 그 뒤로 자기 reply가 아직 없는 working 세션 (보드 순서).
+  List<Session> working(String teamId) {
+    final list = messages(teamId);
+    return [
+      for (final s in members(teamId))
+        if (s.status == Status.working && _awaitingReply(list, s.id)) s,
+    ];
+  }
 
-  void setLastTarget(String teamId, List<String>? target) {
-    if (target == null) {
-      _lastTarget.remove(teamId);
-    } else {
-      _lastTarget[teamId] = target;
+  static bool _awaitingReply(List<TeamMessage> list, String id) {
+    for (var i = list.length - 1; i >= 0; i--) {
+      final m = list[i];
+      if (m.isReply && m.from == id) return false;
+      if (m.kind == TeamMessageKind.message && m.deliveries[id] == DeliveryState.delivered) return true;
     }
+    return false;
   }
 
   String? get openTeam => _openTeam;
@@ -209,7 +215,6 @@ class TeamState extends ChangeNotifier {
   void _forget(String teamId) {
     _messages.remove(teamId);
     _unread.remove(teamId);
-    _lastTarget.remove(teamId);
     _during.remove(teamId);
     _loaded.remove(teamId);
     if (_openTeam == teamId) _openTeam = null;

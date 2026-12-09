@@ -84,16 +84,14 @@ void main() {
       expect(n, 4, reason: '같은 내용은 알리지 않는다');
     });
 
-    test('team.removed: 팀과 그 메시지·안 읽은 수·마지막 대상을 지운다', () {
+    test('team.removed: 팀과 그 메시지·안 읽은 수를 지운다', () {
       teams.apply(TeamUpserted(team('t1')));
       teams.apply(TeamMessageEvent(msg(1)));
-      teams.setLastTarget('t1', ['s2']);
       expect(teams.unread('t1'), 1);
       teams.apply(const TeamRemoved('t1'));
       expect(teams.teams('p1'), isEmpty);
       expect(teams.messages('t1'), isEmpty);
       expect(teams.unread('t1'), 0);
-      expect(teams.lastTarget('t1'), isNull);
     });
 
     test('team.paused: 멈춤 표시, 이어가기(upserted paused=false)로 풀린다', () {
@@ -279,12 +277,37 @@ void main() {
     });
   });
 
-  test('lastTarget: 기본 전체(null), 메모리에만 기억한다', () {
-    expect(teams.lastTarget('t1'), isNull);
-    teams.setLastTarget('t1', ['s1', 's2']);
-    expect(teams.lastTarget('t1'), ['s1', 's2']);
-    expect(teams.lastTarget('t2'), isNull);
-    teams.setLastTarget('t1', null);
-    expect(teams.lastTarget('t1'), isNull);
+  test('working_is_member_with_delivered_message_and_no_reply_yet', () {
+    Session w(String id, String status) => Session.fromJson({
+      'id': id,
+      'project_id': 'p1',
+      'workspace': r'C:\gitpp',
+      'team': 't1',
+      'status': status,
+    })!;
+    board.replace(const [], [w('s1', 'working'), w('s2', 'working'), w('s3', 'idle')]);
+    teams.apply(TeamUpserted(team('t1')));
+    TeamMessage m(int id, {String? from, TeamMessageKind kind = TeamMessageKind.message, Map<String, DeliveryState>? d}) =>
+        TeamMessage(
+          id: id,
+          teamId: 't1',
+          at: null,
+          from: from,
+          fromName: null,
+          to: const [],
+          text: '',
+          deliveries: d ?? const {},
+          kind: kind,
+        );
+    expect(teams.working('t1'), isEmpty);
+    teams.apply(TeamMessageEvent(m(1, d: {'s1': DeliveryState.delivered, 's3': DeliveryState.delivered})));
+    expect(teams.working('t1').map((s) => s.id), ['s1']);
+    // 대기 중인 전달은 아직 아니다.
+    teams.apply(TeamMessageEvent(m(2, d: {'s2': DeliveryState.queued})));
+    expect(teams.working('t1').map((s) => s.id), ['s1']);
+    teams.apply(TeamMessageEvent(m(3, from: 's1', kind: TeamMessageKind.reply)));
+    expect(teams.working('t1'), isEmpty);
+    teams.apply(TeamMessageEvent(m(4, d: {'s1': DeliveryState.delivered})));
+    expect(teams.working('t1').map((s) => s.id), ['s1']);
   });
 }

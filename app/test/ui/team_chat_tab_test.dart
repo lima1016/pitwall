@@ -118,7 +118,6 @@ final teamTab = find.byKey(const ValueKey('right-panel-tab-team'));
 final chat = find.byKey(const ValueKey('team-chat'));
 final input = find.byKey(const ValueKey('team-chat-input'));
 final sendButton = find.byKey(const ValueKey('team-chat-send'));
-final target = find.byKey(const ValueKey('team-chat-target'));
 
 Future<void> focusSession(WidgetTester tester, ChatController c, String id) async {
   c.openSession(c.board.byKey(id)!);
@@ -151,16 +150,22 @@ void main() {
     expect(notices.pending, 0);
   });
 
-  testWidgets('default_target_is_all_with_count', (tester) async {
+  testWidgets('send_uses_mentions', (tester) async {
     final c = await pumpChat(tester);
     expect(chat, findsOneWidget);
-    expect(find.descendant(of: target, matching: find.text(ko.teamTargetLabel(ko.teamAllCount(3)))), findsOneWidget);
-    await tester.enterText(input, '다들 결제 쪽부터');
+    await tester.enterText(input, '@b-s2 hi');
     await pressEnter(tester);
-    expect(c.sends, [('t1', null, '다들 결제 쪽부터')]);
+    expect(c.sends.last.$2, ['s2']);
+    expect((c.sends.last.$1, c.sends.last.$3), ('t1', '@b-s2 hi'));
     expect(tester.widget<TextField>(input).controller!.text, '');
-    // 보낸 메시지는 "나 → 전체"로 보인다.
-    expect(find.descendant(of: chat, matching: find.text('${ko.teamMe} → ${ko.teamAll}')), findsOneWidget);
+    await tester.enterText(input, '그냥 메모');
+    await pressEnter(tester);
+    expect(c.sends.last.$2, isEmpty);
+    expect(c.sends.last.$3, '그냥 메모');
+    await tester.enterText(input, '@all 다들 결제 쪽부터');
+    await pressEnter(tester);
+    expect(c.sends.last.$2, isNull);
+    expect(c.sends.last.$3, '@all 다들 결제 쪽부터');
   });
 
   testWidgets('shift_enter_does_not_send', (tester) async {
@@ -168,24 +173,6 @@ void main() {
     await tester.enterText(input, '첫 줄');
     await pressEnter(tester, shift: true);
     expect(c.sends, isEmpty);
-  });
-
-  testWidgets('last_target_is_remembered', (tester) async {
-    final c = await pumpChat(tester);
-    await tester.tap(target);
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('team-chat-target-s2')));
-    await tester.pumpAndSettle();
-    await tester.tapAt(const Offset(5, 5));
-    await tester.pumpAndSettle();
-    expect(c.teams.lastTarget('t1'), ['s2']);
-    expect(find.descendant(of: target, matching: find.text(ko.teamTargetLabel('b-s2'))), findsOneWidget);
-    await tester.enterText(input, '너만');
-    await pressEnter(tester);
-    expect(c.sends.single.$2, ['s2']);
-    // 다른 팀원으로 옮겨도 같은 대상.
-    await focusSession(tester, c, 's3');
-    expect(find.descendant(of: target, matching: find.text(ko.teamTargetLabel('b-s2'))), findsOneWidget);
   });
 
   testWidgets('paused_row_resume_calls_api', (tester) async {
