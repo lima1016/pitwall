@@ -159,9 +159,9 @@ abstract class Strings {
   String get teamJoinFailed;
   String teamFailed(String m);
 
-  /// 오른쪽 패널 [팀] 탭 (팀 대화): 탭 이름, 보낸 사람 "나", 받는 사람 고르기, 입력칸, 전달 요약(0인 조각은 뺀다),
+  /// 가운데 팀 채널: 잠깐 연 팀원 터미널의 [← 채널], 보낸 사람 "나", 받는 사람, 입력칸, 전달 요약(0인 조각은 뺀다),
   /// 멈춤 줄·[이어가기], 보내기 실패·바이트 한도 한 줄, `team.paused` 알림(팀 이름만).
-  String get rpTabTeam;
+  String get teamBackToChannel;
   String get teamMe;
   String get teamAll;
   String get teamSendHint;

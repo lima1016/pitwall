@@ -205,7 +205,7 @@ class KoStrings extends Strings {
   @override
   String teamFailed(String m) => '팀을 바꾸지 못했습니다: $m';
   @override
-  final rpTabTeam = '팀';
+  final teamBackToChannel = '채널';
   @override
   final teamMe = '나';
   @override

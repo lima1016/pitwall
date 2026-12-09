@@ -1,4 +1,4 @@
-// 사이드바 팀 (DESIGN.md 4.8): 프로젝트 안, 그룹과 같은 높이의 ◆ 팀 줄 + 그 아래 팀원 줄 + [+ 팀원].
+// 사이드바 팀 (DESIGN.md 4.8): 프로젝트 안, 그룹과 같은 높이의 ◆ 팀 줄(누르면 가운데에 채널) + 그 아래 팀원 줄 + [+ 팀원].
 // 줄 모양은 그룹 줄(`SidebarGroupHeader`)·세션 줄(`SidebarSessionRow`)을 그대로 쓴다. 동작은 사이드바가 잇는다.
 // 사이드바 세션을 팀 위에 놓으면 넣는다. observed·끝난 세션은 거부 표시만 하고 놓이지 않는다.
 
@@ -27,6 +27,8 @@ class SidebarTeam extends StatelessWidget {
     required this.expanded,
     required this.guideColor,
     required this.onToggle,
+    required this.onOpen,
+    this.selected = false,
     required this.onAddMember,
     required this.onRename,
     required this.onDelete,
@@ -39,6 +41,12 @@ class SidebarTeam extends StatelessWidget {
   final bool expanded;
   final Color guideColor;
   final VoidCallback onToggle;
+
+  /// 팀 줄 누르기: 가운데에 팀 채널을 연다. 화살표만 [onToggle].
+  final VoidCallback onOpen;
+
+  /// 지금 가운데에 이 팀 채널이 보인다.
+  final bool selected;
   final VoidCallback onAddMember;
   final VoidCallback onRename;
   final VoidCallback onDelete;
@@ -57,6 +65,8 @@ class SidebarTeam extends StatelessWidget {
       guideColor: guideColor,
       expanded: expanded,
       onToggle: onToggle,
+      onOpen: onOpen,
+      selected: selected,
       icon: SizedBox(
         width: 14,
         child: Text(

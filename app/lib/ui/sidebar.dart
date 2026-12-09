@@ -248,7 +248,7 @@ class _SidebarState extends State<Sidebar> {
     final tree = _tree;
     // 크게 보기·빈 화면이 아닐 때만 범위 줄(전체·미분류·거른 프로젝트)을 강조한다.
     final focusKey = controller.focusKey;
-    final scoped = focusKey == null;
+    final scoped = focusKey == null && controller.teamChannel == null;
     final layout = controller.split;
     final openKeys = layout == null ? const <String>{} : {...layout.visibleKeys};
     final inbox = inboxSessions(board.sessions);
@@ -519,7 +519,8 @@ class _SidebarState extends State<Sidebar> {
                   mainFolder: pathKey(cur.workspace) == pathKey(pr.path),
                   worktree: !_inFolder(cur.workspace, pr.path),
                   activity: cur.currentActivity,
-                  onTap: () => controller.openSession(cur),
+                  // 팀원 터미널은 잠깐 연다: [← 채널]로 돌아간다.
+                  onTap: () => controller.peekMember(cur),
                 );
               },
             ),
@@ -638,6 +639,8 @@ class _SidebarState extends State<Sidebar> {
           expanded: !_teamClosed.contains(t.id),
           guideColor: guide,
           onToggle: () => setState(() => _teamClosed.contains(t.id) ? _teamClosed.remove(t.id) : _teamClosed.add(t.id)),
+          onOpen: () => controller.openTeamChannel(t.id),
+          selected: controller.teamChannel == t.id && controller.view == AppView.board,
           onAddMember: () => _addMember(context, pr, t),
           onRename: () => showTeamNameDialog(context, controller, projectId: pr.id, team: t),
           onDelete: () => _confirmDeleteTeam(context, t),

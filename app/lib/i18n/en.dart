@@ -211,7 +211,7 @@ class EnStrings extends Strings {
   @override
   String teamFailed(String m) => 'Could not change the team: $m';
   @override
-  final rpTabTeam = 'Team';
+  final teamBackToChannel = 'Channel';
   @override
   final teamMe = 'You';
   @override

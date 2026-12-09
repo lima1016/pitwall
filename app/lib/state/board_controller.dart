@@ -61,7 +61,7 @@ class NotConnectedException implements Exception {
 enum AppView { board, dashboard, jira }
 
 /// 크게 보기 오른쪽 패널 탭.
-enum RightPanelTab { files, worktrees, history, team }
+enum RightPanelTab { files, worktrees, history }
 
 typedef RuntimeLoader = RuntimeResult Function();
 
@@ -80,7 +80,9 @@ const serverGoneAfter = 3;
 class BoardController extends ChangeNotifier {
   BoardController({RuntimeLoader? loadRuntime, Duration Function(int attempt)? backoff, this.ensureServer})
     : _loadRuntime = loadRuntime ?? readRuntime,
-      _backoff = backoff ?? defaultBackoff;
+      _backoff = backoff ?? defaultBackoff {
+    teams.sidebarChanges.addListener(_onTeams);
+  }
 
   /// 연결 전에 서버를 준비한다(없으면 띄운다, DESIGN.md 9장 M5.1+). 준비되면 true.
   /// [start]와 [retry]마다 부른다. 없으면 바로 연결한다.
@@ -171,6 +173,8 @@ class BoardController extends ChangeNotifier {
     _filter = f;
     _focusKey = null;
     _projectHome = null;
+    _teamChannel = null;
+    _channelBack = null;
     _view = AppView.board;
     _notify();
   }
@@ -194,6 +198,8 @@ class BoardController extends ChangeNotifier {
     _focusKey = null;
     _lastFocused = null;
     _projectHome = projectId;
+    _teamChannel = null;
+    _channelBack = null;
     _view = AppView.board;
     _notify();
   }
@@ -380,6 +386,12 @@ class BoardController extends ChangeNotifier {
   /// 세션 크게 보기를 연다 (카드, 사이드바, 알림 클릭, 새 세션).
   /// 그 프로젝트 배치(없으면 복원, 그것도 없으면 한 칸)를 열고, 그 탭이 있는 칸·탭을 활성으로(없으면 활성 칸에 붙인다).
   void openSession(Session s) {
+    _channelBack = null;
+    _peekAdded = null;
+    _openSession(s);
+  }
+
+  void _openSession(Session s) {
     _closedTabs.remove(s.key);
     _layoutProject = s.projectId;
     _tabSeen[s.key] = s;
@@ -490,9 +502,8 @@ class BoardController extends ChangeNotifier {
     if (_focusKey != s.key) {
       if (_focusKey != null) _previousKey = _focusKey;
       _answeredKey = null;
-      // 팀원으로 옮기면 오른쪽 패널은 팀 대화. 그 세션에서 사용자가 고른 탭은 그대로 둔다.
-      if ((board.byKey(s.key) ?? s).team != null) _rightPanelTab = RightPanelTab.team;
     }
+    _teamChannel = null;
     if (_projectHome != null) {
       // 빈 화면에서 시작한 세션: [← 전체 보기]가 그 프로젝트가 아니라 전체로 가게 한다.
       _projectHome = null;
@@ -504,6 +515,76 @@ class BoardController extends ChangeNotifier {
     _notify();
   }
 
+  // ---- 팀 채널 (DESIGN.md 4.8). 가운데 전체가 채널이 된다. 저장하지 않는다. ----
+
+  String? _teamChannel;
+
+  /// 가운데에 보이는 팀 채널 id. 팀이 없어졌으면 null.
+  String? get teamChannel {
+    final t = _teamChannel;
+    return t != null && teams.team(t) != null ? t : null;
+  }
+
+  /// 사이드바 팀 줄: 크게 보기를 닫고 가운데를 그 팀 채널로. 잠깐 연 팀원 탭이 있으면 다시 뺀다.
+  void openTeamChannel(String teamId) {
+    final peek = _peekAdded;
+    _peekAdded = null;
+    _channelBack = null;
+    if (peek != null) {
+      _closedTabs.add(peek);
+      for (final layout in _layouts.values) {
+        if (layout.paneOf(peek) != null) layout.remove(peek);
+      }
+      _tabSeen.remove(peek);
+    }
+    _teamChannel = teamId;
+    _focusKey = null;
+    _previousKey = null;
+    _answeredKey = null;
+    _lastFocused = null;
+    _projectHome = null;
+    _view = AppView.board;
+    _notify();
+  }
+
+  /// [← 채널]이 돌아갈 팀. 잠깐 연 팀원을 보는 동안만 있다.
+  String? _channelBack;
+
+  /// 잠깐 열기 전에는 탭 줄에 없던 세션 key. 채널로 돌아가면 탭을 다시 뺀다.
+  String? _peekAdded;
+
+  /// 팀원 줄·머리줄 팀원 점: 그 팀원 터미널을 잠깐 연다. 팀원이 아니면 [openSession]과 같다.
+  void peekMember(Session s) {
+    final team = s.team;
+    if (team == null) return openSession(s);
+    final layout = _layouts[s.projectId];
+    _peekAdded = layout == null || layout.paneOf(s.key) == null || _closedTabs.contains(s.key) ? s.key : null;
+    _channelBack = team;
+    _openSession(s);
+  }
+
+  /// 크게 보는 세션이 아직 그 팀원이고 팀이 있으면 [← 채널]이 돌아갈 팀 id.
+  String? get channelBack {
+    final t = _channelBack;
+    if (t == null || teams.team(t) == null) return null;
+    return focused?.team == t ? t : null;
+  }
+
+  /// 팀 목록이 바뀌었다: 보던 채널·돌아갈 채널의 팀이 지워졌으면 보드로(빈 화면·죽은 칩 없음).
+  void _onTeams() {
+    var changed = false;
+    if (_teamChannel case final t? when teams.team(t) == null) {
+      _teamChannel = null;
+      changed = true;
+    }
+    if (_channelBack case final t? when teams.team(t) == null) {
+      _channelBack = null;
+      _peekAdded = null;
+      changed = true;
+    }
+    if (changed) _notify();
+  }
+
   AppView _view = AppView.board;
 
   /// 대시보드가 크게 보기보다 우선한다. 대시보드에 가도 크게 보던 세션(`focused`)은 남는다(돌아가기 칩).
@@ -511,8 +592,9 @@ class BoardController extends ChangeNotifier {
 
   /// 이미 보드 쪽인데 [보드]를 다시 누르면(크게 보기·프로젝트 빈 화면) 보드로 돌아간다 ([← 전체 보기]와 같다).
   void setView(AppView v) {
+    _channelBack = null;
     if (v == _view) {
-      if (v == AppView.board && (_focusKey != null || _projectHome != null)) closeSession();
+      if (v == AppView.board && (_focusKey != null || _projectHome != null || _teamChannel != null)) closeSession();
       return;
     }
     _view = v;
@@ -690,6 +772,9 @@ class BoardController extends ChangeNotifier {
   /// 크게 보기를 닫고 보드로 ([← 전체 보기]). 분할 배치는 남는다(프로젝트마다).
   void closeSession() {
     _focusKey = null;
+    _teamChannel = null;
+    _channelBack = null;
+    _peekAdded = null;
     _previousKey = null;
     _answeredKey = null;
     _lastFocused = null;

@@ -1,5 +1,5 @@
-// 오른쪽 패널 [팀] 탭 (DESIGN.md 4.8): 팀원 세션일 때만 보이는 팀 대화, 받는 사람, 멈춤·이어가기, 전달 요약,
-// 접힌 띠의 안 읽은 수, `team.paused` 알림.
+// 가운데 팀 채널 (DESIGN.md 4.8): 사이드바 팀 줄로 열기, 팀원 터미널 잠깐 열기와 [← 채널], 받는 사람(@멘션),
+// 멈춤·이어가기, 전달 요약, `team.paused` 알림.
 
 import 'dart:async';
 
@@ -15,6 +15,7 @@ import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/state/notices.dart';
 import 'package:pitwall_app/ui/common.dart' show PwIconButton;
+import 'package:pitwall_app/ui/focus_screen.dart' show FocusScreen;
 
 import '../widget_test.dart' show FakeController;
 
@@ -91,8 +92,7 @@ Future<ChatController> pumpChat(
   WidgetTester tester, {
   Size size = const Size(1400, 900),
   bool paused = false,
-  String focus = 's1',
-  bool teamTab = true,
+  String? focus,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -103,18 +103,17 @@ Future<ChatController> pumpChat(
   c.teams.apply(TeamUpserted(Team(id: 't1', projectId: 'p1', name: '결제 개편', paused: paused)));
   c.teams.apply(const TeamUpserted(Team(id: 't2', projectId: 'p1', name: '온보딩')));
   c.debugSet(status: ConnectionStatus.open);
-  if (teamTab) c.setRightPanelTab(RightPanelTab.team);
   final themes = ThemeController(SettingsStore(null));
   await themes.setChoice(ThemeChoice.dark);
   await tester.pumpWidget(PitwallApp(controller: c, theme: themes));
-  c.openSession(c.board.byKey(focus)!);
-  // 팀원에 포커스하면 [팀]이 골라진다: 다른 탭에서 시작하는 테스트는 [파일]로 되돌린다.
-  if (!teamTab) c.setRightPanelTab(RightPanelTab.files);
+  c.openTeamChannel('t1');
+  if (focus != null) c.openSession(c.board.byKey(focus)!);
   await tester.pumpAndSettle();
   return c;
 }
 
 final teamTab = find.byKey(const ValueKey('right-panel-tab-team'));
+final backChip = find.byKey(const ValueKey('channel-back-chip'));
 final chat = find.byKey(const ValueKey('team-chat'));
 final input = find.byKey(const ValueKey('team-chat-input'));
 final sendButton = find.byKey(const ValueKey('team-chat-send'));
@@ -133,7 +132,7 @@ Future<void> pressEnter(WidgetTester tester, {bool shift = false}) async {
 
 void main() {
   testWidgets('paused_event_notifies_once_without_text', (tester) async {
-    final c = await pumpChat(tester, teamTab: false);
+    final c = await pumpChat(tester, focus: 'x1');
     c.teams.apply(TeamMessageEvent(msg(1, text: '비밀 본문')));
     c.teams.apply(const TeamPausedEvent('t1'));
     c.teams.apply(const TeamPausedEvent('t1'));
@@ -218,67 +217,132 @@ void main() {
     expect(find.descendant(of: chat, matching: find.text('b-s2 → b-s1')), findsOneWidget);
   });
 
-  testWidgets('focus_member_selects_team_tab', (tester) async {
-    final c = await pumpChat(tester, focus: 'x1', teamTab: false);
-    expect(c.rightPanelTab, RightPanelTab.files);
-    // 팀원에 포커스하면 [팀]을 고른 채로 보인다.
-    await focusSession(tester, c, 's1');
-    expect(c.rightPanelTab, RightPanelTab.team);
-    expect(chat, findsOneWidget);
-    // 그 세션에서 고른 다른 탭은 그대로 둔다.
-    c.setRightPanelTab(RightPanelTab.files);
-    await focusSession(tester, c, 's1');
-    expect(c.rightPanelTab, RightPanelTab.files);
-    // 팀원 아닌 세션은 고른 탭을 바꾸지 않는다.
-    await focusSession(tester, c, 'x1');
-    expect(c.rightPanelTab, RightPanelTab.files);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('tab_only_for_team_members', (tester) async {
-    final c = await pumpChat(tester, focus: 'x1', teamTab: false);
-    expect(teamTab, findsNothing);
-    await focusSession(tester, c, 's1');
-    expect(teamTab, findsOneWidget);
-    await tester.tap(teamTab);
-    await tester.pumpAndSettle();
-    expect(chat, findsOneWidget);
-    expect(c.rightPanelTab, RightPanelTab.team);
-    // 팀원이 아닌 세션: [팀] 탭이 없고 기본 탭으로 보인다.
-    await focusSession(tester, c, 'x1');
-    expect(teamTab, findsNothing);
-    expect(chat, findsNothing);
-    expect(tester.takeException(), isNull);
-    // 다시 팀원에 포커스하면 [팀] 탭이 그대로 골라져 있다.
-    await focusSession(tester, c, 's2');
-    expect(chat, findsOneWidget);
-  });
-
-  testWidgets('visible_tab_marks_read_and_counts_nothing_while_open', (tester) async {
-    final c = await pumpChat(tester, teamTab: false);
+  testWidgets('visible_channel_marks_read_and_counts_nothing_while_open', (tester) async {
+    final c = await pumpChat(tester, focus: 'x1');
     c.teams.apply(TeamMessageEvent(msg(1)));
     expect(c.teams.unread('t1'), 1);
-    await tester.tap(teamTab);
+    c.openTeamChannel('t1');
     await tester.pumpAndSettle();
     expect(c.teams.unread('t1'), 0);
     c.teams.apply(TeamMessageEvent(msg(2)));
     expect(c.teams.unread('t1'), 0);
-    await tester.tap(find.byKey(const ValueKey('right-panel-tab-files')));
+    c.openSession(c.board.byKey('x1')!);
     await tester.pumpAndSettle();
     c.teams.apply(TeamMessageEvent(msg(3)));
     expect(c.teams.unread('t1'), 1);
   });
 
-  testWidgets('rail_shows_unread', (tester) async {
-    // 좁은 창: 패널은 접혀 있고 띠만 보인다.
-    final c = await pumpChat(tester, size: const Size(900, 800));
-    final badge = find.byKey(const ValueKey('rail-team-unread'));
-    expect(find.byKey(const ValueKey('right-panel-rail')), findsOneWidget);
-    expect(badge, findsNothing);
-    c.teams.apply(TeamMessageEvent(msg(1)));
-    c.teams.apply(TeamMessageEvent(msg(2)));
-    await tester.pump();
-    expect(find.descendant(of: badge, matching: find.text('2')), findsOneWidget);
+  testWidgets('team_head_opens_channel_in_center', (tester) async {
+    final c = await pumpChat(tester, focus: 'x1');
+    expect(chat, findsNothing);
+    final head = find.byKey(const ValueKey('team-head-t1'));
+    if (head.evaluate().isEmpty) {
+      await tester.tap(find.byKey(const ValueKey('tree-chevron-p1')));
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(head);
+    await tester.pumpAndSettle();
+    expect(chat, findsOneWidget);
+    expect(c.focused, isNull);
+    expect(c.teamChannel, 't1');
+    // 터미널 탭 줄도 오른쪽 패널도 없다.
+    expect(find.byKey(const ValueKey('right-panel')), findsNothing);
+    expect(find.byKey(const ValueKey('right-panel-rail')), findsNothing);
+    // 화살표는 팀원 줄만 접는다(채널은 그대로).
+    c.openSession(c.board.byKey('x1')!);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('tree-session-s1')), findsOneWidget);
+    await tester.tap(find.descendant(of: head, matching: find.byIcon(Icons.chevron_right_rounded)));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('tree-session-s1')), findsNothing);
+    expect(c.teamChannel, isNull);
+    expect(c.focused?.key, 'x1');
+  });
+
+  testWidgets('member_row_peeks_terminal_with_back_chip', (tester) async {
+    final c = await pumpChat(tester);
+    c.peekMember(c.board.byKey('s1')!);
+    await tester.pumpAndSettle();
+    expect(find.byType(FocusScreen), findsOneWidget);
+    expect(chat, findsNothing);
+    expect(c.channelBack, 't1');
+    expect(backChip, findsOneWidget);
+    expect(find.descendant(of: backChip, matching: find.text(ko.teamBackToChannel)), findsOneWidget);
+    await tester.tap(backChip);
+    await tester.pumpAndSettle();
+    expect(c.teamChannel, 't1');
+    expect(c.focused, isNull);
+    expect(chat, findsOneWidget);
+    // 잠깐 연 탭은 배치에서 빠진다.
+    expect(c.split?.paneOf('s1'), isNull);
+    expect(c.tagHasTab('s1'), isFalse);
+    expect(c.channelBack, isNull);
+  });
+
+  testWidgets('member_row_tap_peeks', (tester) async {
+    final c = await pumpChat(tester);
+    final row = find.byKey(const ValueKey('tree-session-s1'));
+    if (row.evaluate().isEmpty) {
+      await tester.tap(find.byKey(const ValueKey('tree-chevron-p1')));
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(c.focused?.key, 's1');
+    expect(backChip, findsOneWidget);
+  });
+
+  testWidgets('opening_non_member_hides_back_chip', (tester) async {
+    final c = await pumpChat(tester);
+    c.peekMember(c.board.byKey('s1')!);
+    await tester.pumpAndSettle();
+    expect(backChip, findsOneWidget);
+    c.openSession(c.board.byKey('x1')!);
+    await tester.pumpAndSettle();
+    expect(backChip, findsNothing);
+    expect(c.channelBack, isNull);
+  });
+
+  testWidgets('left_member_hides_channel_back_chip', (tester) async {
+    final c = await pumpChat(tester);
+    c.peekMember(c.board.byKey('s1')!);
+    await tester.pumpAndSettle();
+    expect(backChip, findsOneWidget);
+    c.debugApplyLive(SessionUpserted(member('s1', team: null)));
+    await tester.pumpAndSettle();
+    expect(backChip, findsNothing);
+    expect(c.channelBack, isNull);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('removed_team_falls_back_to_board', (tester) async {
+    final c = await pumpChat(tester);
+    expect(chat, findsOneWidget);
+    c.teams.apply(const TeamRemoved('t1'));
+    await tester.pumpAndSettle();
+    expect(chat, findsNothing);
+    expect(c.teamChannel, isNull);
+    expect(find.byKey(const ValueKey('board-head')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('removed_team_hides_back_chip', (tester) async {
+    final c = await pumpChat(tester);
+    c.peekMember(c.board.byKey('s1')!);
+    await tester.pumpAndSettle();
+    c.teams.apply(const TeamRemoved('t1'));
+    await tester.pumpAndSettle();
+    expect(backChip, findsNothing);
+    expect(c.focused?.key, 's1');
+  });
+
+  testWidgets('focus_member_keeps_right_panel_tab', (tester) async {
+    final c = await pumpChat(tester, focus: 'x1');
+    c.setRightPanelTab(RightPanelTab.history);
+    await focusSession(tester, c, 's1');
+    expect(c.rightPanelTab, RightPanelTab.history);
+    expect(teamTab, findsNothing);
+    expect(chat, findsNothing);
   });
 
   testWidgets('ime_composing_enter_is_not_sent', (tester) async {
@@ -322,7 +386,8 @@ void main() {
   testWidgets('draft_does_not_carry_to_another_team', (tester) async {
     final c = await pumpChat(tester);
     await tester.enterText(input, '결제 팀에게만');
-    await focusSession(tester, c, 'y1');
+    c.openTeamChannel('t2');
+    await tester.pumpAndSettle();
     expect(chat, findsOneWidget);
     expect(tester.widget<TextField>(input).controller!.text, '');
   });

@@ -380,9 +380,17 @@ class SidebarGroupHeader extends StatelessWidget {
     this.onCancelEdit,
     this.icon,
     this.trailing,
+    this.onOpen,
+    this.selected = false,
   });
   final String label;
   final int live;
+
+  /// 있으면 줄 누르기 = 열기(팀 채널), 화살표 칸만 [onToggle].
+  final VoidCallback? onOpen;
+
+  /// 사이드바 선택 줄 배경 (지금 가운데에 보이는 팀).
+  final bool selected;
 
   /// 폴더 아이콘 대신 (팀 줄의 ◆).
   final Widget? icon;
@@ -416,16 +424,24 @@ class SidebarGroupHeader extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: F.text(size: 12.5, weight: 590, color: p.fg2),
           );
+    Widget arrow = SizedBox(
+      width: 12,
+      child: AnimatedRotation(
+        turns: expanded ? 0.25 : 0,
+        duration: const Duration(milliseconds: 140),
+        child: Icon(Icons.chevron_right_rounded, size: 12, color: p.faint),
+      ),
+    );
+    if (onOpen != null && !editing) {
+      // 줄 누르기는 열기: 화살표 칸만 접고 편다.
+      arrow = MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: onToggle, child: arrow),
+      );
+    }
     final content = Row(
       children: [
-        SizedBox(
-          width: 12,
-          child: AnimatedRotation(
-            turns: expanded ? 0.25 : 0,
-            duration: const Duration(milliseconds: 140),
-            child: Icon(Icons.chevron_right_rounded, size: 12, color: p.faint),
-          ),
-        ),
+        arrow,
         const SizedBox(width: 4),
         icon ?? Icon(expanded ? Icons.folder_open_outlined : Icons.folder_outlined, size: 14, color: p.muted),
         const SizedBox(width: S.s2 - 2),
@@ -444,9 +460,10 @@ class SidebarGroupHeader extends StatelessWidget {
     Widget row = editing
         ? Padding(padding: const EdgeInsets.fromLTRB(S.s2, 3, 6, 3), child: content)
         : PwPressable(
-            onPressed: onToggle,
+            onPressed: onOpen ?? onToggle,
             semanticLabel: label,
-            color: const Color(0x00000000),
+            selected: selected,
+            color: selected ? Color.alphaBlend(p.fillHover, p.panel) : const Color(0x00000000),
             padding: const EdgeInsets.fromLTRB(S.s2, 5, 6, 5),
             child: content,
           );

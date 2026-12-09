@@ -1,6 +1,7 @@
-// 오른쪽 패널 [팀] 탭 (DESIGN.md 4.8): 팀 대화. 크게 보는 세션이 팀원일 때만 보인다(right_panel.dart).
-// 메시지 줄(보낸 사람 → 받는 사람, 본문 그대로, 전달 요약), 멈춤 점선 줄 + [이어가기], 받는 사람 고르기 + 입력칸.
-// 이 탭만 TeamState 전체 알림을 듣는다. 접힌 띠([TeamRailIcon])는 `sidebarChanges`만 듣는다.
+// 가운데 팀 채널 (DESIGN.md 4.8): 사이드바에서 팀을 고르면 가운데 전체가 이 화면이다(board_view.dart).
+// 머리줄(창 맨 위 줄을 겸한다), 메시지 줄(보낸 사람 → 받는 사람, 본문 그대로, 전달 요약),
+// 멈춤 점선 줄 + [이어가기], 입력칸(받는 사람은 본문의 @멘션). 팀원 터미널은 띄우지 않는다(잠깐 열기는 [BoardController.peekMember]).
+// 이 화면만 TeamState 전체 알림을 듣는다.
 // `team.paused`는 앱 알림 한 번([TeamPausedListener], 팀 이름만, 본문 없음). 일반 메시지는 알리지 않는다.
 
 import 'dart:async';
@@ -20,7 +21,7 @@ import '../state/team_state.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
 import 'dialog_kit.dart' show InlineError;
-import 'jira_view.dart' show UnreadBadge;
+import 'top_bar.dart' show WindowTopRow;
 
 /// 본문 한도 (서버와 같다, UTF-8 바이트).
 const teamTextMaxBytes = 8192;
@@ -57,16 +58,16 @@ String deliverySummary(Map<String, DeliveryState> deliveries) {
   ].join(' · ');
 }
 
-class TeamChatTab extends StatefulWidget {
-  const TeamChatTab({super.key, required this.controller, required this.teamId});
+class TeamChannelScreen extends StatefulWidget {
+  const TeamChannelScreen({super.key, required this.controller, required this.teamId});
   final BoardController controller;
   final String teamId;
 
   @override
-  State<TeamChatTab> createState() => _TeamChatTabState();
+  State<TeamChannelScreen> createState() => _TeamChannelScreenState();
 }
 
-class _TeamChatTabState extends State<TeamChatTab> {
+class _TeamChannelScreenState extends State<TeamChannelScreen> {
   final _text = TextEditingController();
   final _focus = FocusNode();
   bool _sending = false;
@@ -84,7 +85,7 @@ class _TeamChatTabState extends State<TeamChatTab> {
   }
 
   @override
-  void didUpdateWidget(TeamChatTab old) {
+  void didUpdateWidget(TeamChannelScreen old) {
     super.didUpdateWidget(old);
     if (old.controller != widget.controller) {
       old.controller.teams.removeListener(_changed);
@@ -196,10 +197,31 @@ class _TeamChatTabState extends State<TeamChatTab> {
     final messages = teams.messages(widget.teamId);
     final paused = teams.paused(widget.teamId);
     final extra = paused ? 1 : 0;
+    final name = teams.team(widget.teamId)?.name ?? '';
     return Column(
       key: const ValueKey('team-chat'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        WindowTopRow(
+          // 이름은 누를 수 없다: 끌기·두 번 누르기가 아래 창 끌기 층으로 간다.
+          child: IgnorePointer(
+            child: Row(
+              children: [
+                const SizedBox(width: 14),
+                Text('◆', style: F.text(size: 11, color: p.muted).copyWith(height: 1)),
+                const SizedBox(width: S.s2),
+                Flexible(
+                  child: Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: F.title(size: 14, weight: 650, color: p.fg),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
         Expanded(
           // 아래부터 쌓는다: 맨 아래에 있으면 새 메시지에 붙어 내려간다.
           child: ListView.builder(
@@ -384,37 +406,6 @@ class _DashPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_DashPainter old) => old.color != color;
-}
-
-/// 접힌 띠의 팀 표시: ◆ + 안 읽은 수 배지. `sidebarChanges`만 듣는다(메시지 내용·전달 상태에는 다시 그리지 않는다).
-class TeamRailIcon extends StatelessWidget {
-  const TeamRailIcon({super.key, required this.teams, required this.teamId});
-  final TeamState teams;
-  final String teamId;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.pal;
-    return ListenableBuilder(
-      listenable: teams.sidebarChanges,
-      builder: (context, _) {
-        final n = teams.unread(teamId);
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text('◆', style: F.text(size: 11, color: p.muted).copyWith(height: 1)),
-            if (n > 0) ...[
-              const SizedBox(height: 3),
-              KeyedSubtree(
-                key: const ValueKey('rail-team-unread'),
-                child: UnreadBadge(count: n),
-              ),
-            ],
-          ],
-        );
-      },
-    );
-  }
 }
 
 /// `team.paused`가 오면 앱 알림 한 번 (팀 이름만). 이미 멈춘 팀에 다시 와도 TeamState가 보내지 않는다.

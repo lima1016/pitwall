@@ -138,8 +138,8 @@ void main() {
     double left(String id) => tester.getTopLeft(find.descendant(of: row(id), matching: find.text('b-$id'))).dx;
     expect(left('s1'), greaterThan(left('s3')));
     expect(tester.getSize(add).height, tester.getSize(teamHead).height);
-    // 접으면 팀원과 [+ 팀원]이 숨는다.
-    await tester.tap(teamHead);
+    // 화살표로 접으면 팀원과 [+ 팀원]이 숨는다(줄을 누르면 채널이 열린다).
+    await tester.tap(find.descendant(of: teamHead, matching: find.byIcon(Icons.chevron_right_rounded)));
     await tester.pumpAndSettle();
     expect(row('s1'), findsNothing);
     expect(add, findsNothing);
