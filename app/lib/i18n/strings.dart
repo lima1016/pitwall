@@ -5,6 +5,7 @@
 import '../api/accounts_types.dart';
 import '../api/maintenance.dart';
 import '../api/project_types.dart' show CleanBlock;
+import '../api/team_types.dart' show DeliveryState;
 import '../api/types.dart';
 import 'en.dart';
 import 'ko.dart';
@@ -163,13 +164,13 @@ abstract class Strings {
   /// 멈춤 줄·[이어가기], 보내기 실패·바이트 한도 한 줄, `team.paused` 알림(팀 이름만).
   String get teamBackToChannel;
   String get teamMe;
-  String get teamAll;
   String get teamSendHint;
   String get teamSend;
-  String teamDelivered(int n);
-  String teamQueued(int n);
-  String teamHeld(int n);
-  String teamDropped(int n);
+  String teamDeliveryOf(String name, DeliveryState s);
+  String get teamReplyTag;
+  String get teamToMember;
+  String get teamExpand;
+  String get teamCollapse;
   String get teamPaused;
   String get teamResume;
   String teamPausedNotice(String name);

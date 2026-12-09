@@ -4,6 +4,7 @@
 import '../api/accounts_types.dart';
 import '../api/maintenance.dart';
 import '../api/project_types.dart' show CleanBlock;
+import '../api/team_types.dart' show DeliveryState;
 import '../api/types.dart';
 import 'ko.dart';
 import 'strings.dart';
@@ -215,19 +216,25 @@ class EnStrings extends Strings {
   @override
   final teamMe = 'You';
   @override
-  final teamAll = 'All';
-  @override
   final teamSendHint = 'Message the team';
   @override
   final teamSend = 'Send';
   @override
-  String teamDelivered(int n) => 'Delivered $n';
+  String teamDeliveryOf(String name, DeliveryState s) => switch (s) {
+    DeliveryState.delivered => '$name delivered',
+    DeliveryState.queued => '$name queued',
+    DeliveryState.held => '$name held',
+    DeliveryState.dropped => '$name dropped',
+    DeliveryState.unknown => name,
+  };
   @override
-  String teamQueued(int n) => 'Queued $n';
+  final teamReplyTag = 'reply';
   @override
-  String teamHeld(int n) => 'Held $n';
+  final teamToMember = 'to member';
   @override
-  String teamDropped(int n) => 'Not sent $n';
+  final teamExpand = 'Expand';
+  @override
+  final teamCollapse = 'Collapse';
   @override
   final teamPaused = 'Paused';
   @override

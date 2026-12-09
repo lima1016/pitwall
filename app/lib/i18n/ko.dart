@@ -4,6 +4,7 @@
 import '../api/accounts_types.dart';
 import '../api/maintenance.dart';
 import '../api/project_types.dart' show CleanBlock;
+import '../api/team_types.dart' show DeliveryState;
 import '../api/types.dart';
 import 'strings.dart';
 
@@ -209,19 +210,25 @@ class KoStrings extends Strings {
   @override
   final teamMe = '나';
   @override
-  final teamAll = '전체';
-  @override
   final teamSendHint = '팀에게 보내기';
   @override
   final teamSend = '보내기';
   @override
-  String teamDelivered(int n) => '전달 $n';
+  String teamDeliveryOf(String name, DeliveryState s) => switch (s) {
+    DeliveryState.delivered => '$name 전달됨',
+    DeliveryState.queued => '$name 대기',
+    DeliveryState.held => '$name 보류',
+    DeliveryState.dropped => '$name 버림',
+    DeliveryState.unknown => name,
+  };
   @override
-  String teamQueued(int n) => '대기 $n';
+  final teamReplyTag = '답';
   @override
-  String teamHeld(int n) => '보류 $n';
+  final teamToMember = '팀원에게';
   @override
-  String teamDropped(int n) => '못 보냄 $n';
+  final teamExpand = '펼치기';
+  @override
+  final teamCollapse = '접기';
   @override
   final teamPaused = '멈춤';
   @override

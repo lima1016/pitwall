@@ -1,5 +1,5 @@
 // 가운데 팀 채널 (DESIGN.md 4.8): 사이드바에서 팀을 고르면 가운데 전체가 이 화면이다(board_view.dart).
-// 머리줄(창 맨 위 줄을 겸한다), 메시지 줄(보낸 사람 → 받는 사람, 본문 그대로, 전달 요약),
+// 머리줄(창 맨 위 줄을 겸한다, 팀원 점), 메시지 줄([TeamMessageRow]),
 // 멈춤 점선 줄 + [이어가기], 입력칸(받는 사람은 본문의 @멘션). 팀원 터미널은 띄우지 않는다(잠깐 열기는 [BoardController.peekMember]).
 // 이 화면만 TeamState 전체 알림을 듣는다.
 // `team.paused`는 앱 알림 한 번([TeamPausedListener], 팀 이름만, 본문 없음). 일반 메시지는 알리지 않는다.
@@ -21,6 +21,7 @@ import '../state/team_state.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
 import 'dialog_kit.dart' show InlineError;
+import 'team_message_row.dart';
 import 'top_bar.dart' show WindowTopRow;
 
 /// 본문 한도 (서버와 같다, UTF-8 바이트).
@@ -33,30 +34,6 @@ String teamSendErrorText(BoardController c, Object e) => switch (e is ApiExcepti
   'team_paused' => L.teamPaused,
   _ => L.teamSendFailed(c.errorText(e)),
 };
-
-/// 전달 요약: `전달 3 · 대기 1 · 보류 1` (0인 조각은 뺀다). 받는 세션이 없으면 빈 문자열.
-String deliverySummary(Map<String, DeliveryState> deliveries) {
-  var delivered = 0, queued = 0, held = 0, dropped = 0;
-  for (final d in deliveries.values) {
-    switch (d) {
-      case DeliveryState.delivered:
-        delivered++;
-      case DeliveryState.queued:
-        queued++;
-      case DeliveryState.held:
-        held++;
-      case DeliveryState.dropped:
-        dropped++;
-      case DeliveryState.unknown:
-    }
-  }
-  return [
-    if (delivered > 0) L.teamDelivered(delivered),
-    if (queued > 0) L.teamQueued(queued),
-    if (held > 0) L.teamHeld(held),
-    if (dropped > 0) L.teamDropped(dropped),
-  ].join(' · ');
-}
 
 class TeamChannelScreen extends StatefulWidget {
   const TeamChannelScreen({super.key, required this.controller, required this.teamId});
@@ -176,24 +153,14 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
     return id.length > 8 ? id.substring(0, 8) : id;
   }
 
+  /// 보낸 사람 표시: 사용자는 "나", pitwall 안내는 그 이름, 그 밖은 세션 이름.
   String _from(TeamMessage m) => m.fromUser ? L.teamMe : (m.fromName ?? _nameOf(m.from!));
-
-  /// 받는 사람: 보낸 이를 뺀 팀원 모두면 "전체", 아니면 이름들.
-  String _to(TeamMessage m, List<Session> members) {
-    if (m.to.isEmpty) return L.teamAll;
-    final others = {
-      for (final s in members)
-        if (s.id != m.from) s.id,
-    };
-    final to = m.to.toSet();
-    if (others.isNotEmpty && to.length == others.length && to.containsAll(others)) return L.teamAll;
-    return m.to.map(_nameOf).join(', ');
-  }
 
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
     final members = _members;
+    final memberNames = [for (final s in members) s.name];
     final messages = teams.messages(widget.teamId);
     final paused = teams.paused(widget.teamId);
     final extra = paused ? 1 : 0;
@@ -203,14 +170,15 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         WindowTopRow(
-          // 이름은 누를 수 없다: 끌기·두 번 누르기가 아래 창 끌기 층으로 간다.
-          child: IgnorePointer(
-            child: Row(
-              children: [
-                const SizedBox(width: 14),
-                Text('◆', style: F.text(size: 11, color: p.muted).copyWith(height: 1)),
-                const SizedBox(width: S.s2),
-                Flexible(
+          // 이름은 누를 수 없다: 끌기·두 번 누르기가 아래 창 끌기 층으로 간다. 점만 누른다.
+          child: Row(
+            key: const ValueKey('team-channel-head'),
+            children: [
+              const SizedBox(width: 14),
+              IgnorePointer(child: Text('◆', style: F.text(size: 11, color: p.muted).copyWith(height: 1))),
+              const SizedBox(width: S.s2),
+              Flexible(
+                child: IgnorePointer(
                   child: Text(
                     name,
                     maxLines: 1,
@@ -218,8 +186,10 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
                     style: F.title(size: 14, weight: 650, color: p.fg),
                   ),
                 ),
-              ],
-            ),
+              ),
+              const SizedBox(width: S.s2),
+              for (final s in members) _MemberDot(session: s, onTap: () => c.peekMember(s)),
+            ],
           ),
         ),
         Expanded(
@@ -232,10 +202,13 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
             itemBuilder: (context, i) {
               if (paused && i == 0) return _PausedRow(onResume: _resume);
               final m = messages[messages.length - 1 - (i - extra)];
-              return _MessageRow(
+              return TeamMessageRow(
                 key: ValueKey('team-msg-${m.id}'),
                 message: m,
-                head: '${_from(m)} → ${_to(m, members)}',
+                fromLabel: _from(m),
+                toNames: m.from != null && !m.isReply ? m.to.map(_nameOf).toList() : const [],
+                memberNames: memberNames,
+                nameOf: _nameOf,
               );
             },
           ),
@@ -314,42 +287,34 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
   }
 }
 
-/// 메시지 한 줄: 보낸 사람 → 받는 사람, 본문(고를 수 있음, 줄바꿈 그대로, 마크다운 없음), 전달 요약.
-/// 세션끼리는 강조색(보라), 사용자는 ok(초록).
-class _MessageRow extends StatelessWidget {
-  const _MessageRow({super.key, required this.message, required this.head});
-  final TeamMessage message;
-  final String head;
+/// 머리줄 팀원 점: 작업 중 = run, 승인·입력 대기 = hot, 그 밖 = 흐림. 누르면 터미널을 잠깐 연다.
+class _MemberDot extends StatelessWidget {
+  const _MemberDot({required this.session, required this.onTap});
+  final Session session;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    final user = message.fromUser;
-    final summary = deliverySummary(message.deliveries);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: S.s1),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            head,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: F.text(size: 11, weight: 600, color: user ? p.ok : p.accent),
+    final color = switch (session.status) {
+      Status.working => p.run,
+      Status.needsPermission || Status.needsInput => p.hot,
+      _ => p.faint,
+    };
+    return Tooltip(
+      message: session.name,
+      child: GestureDetector(
+        key: ValueKey('team-dot-${session.key}'),
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(4),
+          child: Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
           ),
-          const SizedBox(height: 2),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: S.s2, vertical: 6),
-            decoration: BoxDecoration(color: user ? p.okBg : p.runBg, borderRadius: BorderRadius.circular(R.sm)),
-            child: SelectableText(message.text, style: F.text(size: 12.5, color: p.fg, height: 1.45)),
-          ),
-          if (summary.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: Text(summary, style: F.text(size: 10.5, color: p.faint)),
-            ),
-        ],
+        ),
       ),
     );
   }

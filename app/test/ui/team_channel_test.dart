@@ -14,6 +14,7 @@ import 'package:pitwall_app/main.dart';
 import 'package:pitwall_app/settings/app_settings.dart';
 import 'package:pitwall_app/state/board_controller.dart';
 import 'package:pitwall_app/state/notices.dart';
+import 'package:pitwall_app/theme/tokens.dart';
 import 'package:pitwall_app/ui/common.dart' show PwIconButton;
 import 'package:pitwall_app/ui/focus_screen.dart' show FocusScreen;
 
@@ -76,6 +77,7 @@ TeamMessage msg(
   String? from = 's2',
   List<String> to = const ['s1'],
   String text = '환불은 7일 안',
+  TeamMessageKind kind = TeamMessageKind.message,
   Map<String, DeliveryState> deliveries = const {},
 }) => TeamMessage(
   id: id,
@@ -86,6 +88,7 @@ TeamMessage msg(
   to: to,
   text: text,
   deliveries: deliveries,
+  kind: kind,
 );
 
 Future<ChatController> pumpChat(
@@ -186,35 +189,92 @@ void main() {
     expect(c.sends, hasLength(1));
   });
 
-  testWidgets('delivery_summary_counts', (tester) async {
+  testWidgets('reply_shows_tag_and_collapses_past_four_lines', (tester) async {
     final c = await pumpChat(tester);
-    const d = DeliveryState.delivered;
+    c.teams.apply(
+      TeamMessageEvent(
+        msg(1, to: const [], kind: TeamMessageKind.reply, text: List.generate(8, (i) => 'line$i').join('\n')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(ko.teamReplyTag), findsOneWidget);
+    SelectableText body() => tester.widget<SelectableText>(find.descendant(of: find.byKey(const ValueKey('team-msg-1')), matching: find.byType(SelectableText)));
+    expect(body().maxLines, 4);
+    await tester.tap(find.byKey(const ValueKey('team-expand-1')));
+    await tester.pumpAndSettle();
+    expect(body().maxLines, isNull);
+    expect(find.text(ko.teamCollapse), findsOneWidget);
+  });
+
+  testWidgets('short_reply_has_no_expand', (tester) async {
+    final c = await pumpChat(tester);
+    c.teams.apply(TeamMessageEvent(msg(1, to: const [], kind: TeamMessageKind.reply, text: 'a\nb')));
+    await tester.pumpAndSettle();
+    expect(find.text(ko.teamReplyTag), findsOneWidget);
+    expect(find.byKey(const ValueKey('team-expand-1')), findsNothing);
+  });
+
+  testWidgets('member_to_member_shows_label_and_recipients', (tester) async {
+    final c = await pumpChat(tester);
+    c.teams.apply(TeamMessageEvent(msg(1, from: 's1', to: const ['s2'], text: '봐줘')));
+    await tester.pumpAndSettle();
+    expect(find.text(ko.teamToMember), findsOneWidget);
+    expect(find.textContaining('@b-s2', findRichText: true), findsOneWidget);
+  });
+
+  testWidgets('delivery_line_names_each_member', (tester) async {
+    final c = await pumpChat(tester);
     c.teams.apply(
       TeamMessageEvent(
         msg(
           1,
           from: null,
-          to: ['a', 'b', 'c', 'd', 'e'],
-          deliveries: {'a': d, 'b': d, 'c': d, 'd': DeliveryState.queued, 'e': DeliveryState.held},
+          to: const ['s2', 's3'],
+          deliveries: {'s2': DeliveryState.delivered, 's3': DeliveryState.queued},
         ),
       ),
     );
-    c.teams.apply(
-      TeamMessageEvent(msg(2, to: ['a', 'b'], deliveries: {'a': DeliveryState.dropped, 'b': DeliveryState.dropped})),
-    );
     await tester.pumpAndSettle();
-    expect(find.text('${ko.teamDelivered(3)} · ${ko.teamQueued(1)} · ${ko.teamHeld(1)}'), findsOneWidget);
-    // 0인 조각은 빼고, dropped는 "못 보냄".
-    expect(find.text(ko.teamDropped(2)), findsOneWidget);
-    expect(find.textContaining(ko.teamDelivered(0)), findsNothing);
+    expect(find.text('b-s2 ${'전달됨'} · b-s3 대기'), findsOneWidget);
+  });
+
+  testWidgets('empty_to_user_message_has_no_delivery_line', (tester) async {
+    final c = await pumpChat(tester);
+    c.teams.apply(TeamMessageEvent(msg(1, from: null, to: const [], text: '메모')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('전달됨'), findsNothing);
+  });
+
+  testWidgets('mention_text_is_highlighted', (tester) async {
+    final c = await pumpChat(tester);
+    c.teams.apply(TeamMessageEvent(msg(1, from: null, to: const ['s2'], text: '@b-s2 봐줘')));
+    await tester.pumpAndSettle();
+    final accent = tester.element(chat).pal.accent;
+    final st = tester.widget<SelectableText>(
+      find.descendant(of: find.byKey(const ValueKey('team-msg-1')), matching: find.byType(SelectableText)),
+    );
+    final colors = [
+      for (final s in st.textSpan!.children!.whereType<TextSpan>())
+        if (s.text == '@b-s2') s.style?.color,
+    ];
+    expect(colors, [accent]);
+  });
+
+  testWidgets('head_dot_peeks_member', (tester) async {
+    final c = await pumpChat(tester);
+    expect(find.byKey(const ValueKey('team-channel-head')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('team-dot-s1')));
+    await tester.pumpAndSettle();
+    expect(c.focused?.key, 's1');
+    expect(backChip, findsOneWidget);
   });
 
   testWidgets('message_text_keeps_newlines_without_markdown', (tester) async {
     final c = await pumpChat(tester);
-    c.teams.apply(TeamMessageEvent(msg(1, text: '**굵게**\n둘째 줄')));
+    c.teams.apply(TeamMessageEvent(msg(1, from: null, to: const [], text: '**굵게**\n둘째 줄')));
     await tester.pumpAndSettle();
     expect(find.descendant(of: chat, matching: find.text('**굵게**\n둘째 줄')), findsOneWidget);
-    expect(find.descendant(of: chat, matching: find.text('b-s2 → b-s1')), findsOneWidget);
+    expect(find.descendant(of: chat, matching: find.text(ko.teamMe)), findsNWidgets(2));
   });
 
   testWidgets('visible_channel_marks_read_and_counts_nothing_while_open', (tester) async {
