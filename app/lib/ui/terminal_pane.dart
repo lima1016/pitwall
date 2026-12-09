@@ -124,6 +124,10 @@ class TerminalPane extends StatefulWidget {
   /// 크기 변경을 모으는 시간. 이 안에 다시 바뀌면 마지막 크기만 서버에 보낸다 (#199).
   static const resizeDebounce = Duration(milliseconds: 100);
 
+  /// 입력이 이만큼 멈춘 뒤에만 엔진 입력 버퍼를 비운다. 조합 중에 비우기가 엔진에 닿으면
+  /// 엔진은 조합이 끝난 줄 알고 이어지는 조합 글자를 덧붙여 "세요요요"가 된다.
+  static const inputResetIdle = Duration(seconds: 1);
+
   /// 세션 작업 위치. 경로 Ctrl+클릭에서 상대 경로의 기준이다.
   final String? workspace;
 
@@ -441,6 +445,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     HardwareKeyboard.instance.removeHandler(_onModifier);
     _sizeTimer?.cancel();
     _diagSizeTimer?.cancel();
+    _resetTimer?.cancel();
     _clearLink(rebuild: false);
     terminalDropTargets.remove(this);
     _close(widget.hub, widget.tag);
@@ -511,6 +516,8 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   void _closeInput({bool rebuild = true}) {
     final c = _connection;
     _connection = null;
+    _resetTimer?.cancel();
+    _resetTimer = null;
     if (c != null && c.attached) {
       diag.imeDetach();
       c.close();
@@ -748,7 +755,7 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
   @override
   AutofillScope? get currentAutofillScope => null;
 
-  /// 엔진 입력 버퍼가 이만큼 차면(조합 중이 아닐 때) 비운다. 값마다 버퍼 전체가 오므로 너무 길게 두지 않는다.
+  /// 엔진 입력 버퍼가 이만큼 차면 입력이 멈춘 뒤([TerminalPane.inputResetIdle]) 비운다. 값마다 버퍼 전체가 오므로 너무 길게 두지 않는다.
   static const _resetAfter = 64;
 
   @override
@@ -756,6 +763,8 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
 
   void _updateEditingValue(TextEditingValue value) {
     _value = value;
+    _resetTimer?.cancel();
+    _resetTimer = null;
     final text = value.text;
     final composing = value.composing;
     final isComposing = composing.isValid && !composing.isCollapsed && composing.end <= text.length;
@@ -805,9 +814,18 @@ class _TerminalPaneState extends State<TerminalPane> with TextInputClient implem
     }
     _setComposing(null);
     if (_resetFrom == null && committed.length >= _resetAfter) {
-      _resetFrom = committed;
-      _connection?.setEditingState(TextEditingValue.empty);
+      _resetTimer = Timer(TerminalPane.inputResetIdle, _resetBuffer);
     }
+  }
+
+  Timer? _resetTimer;
+
+  void _resetBuffer() {
+    _resetTimer = null;
+    final c = _connection;
+    if (!mounted || _composing != null || c == null || !c.attached) return;
+    _resetFrom = _sent;
+    c.setEditingState(TextEditingValue.empty);
   }
 
   static int _commonPrefix(String a, String b) {
