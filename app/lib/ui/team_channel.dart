@@ -21,7 +21,7 @@ import '../state/team_state.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
 import 'dialog_kit.dart' show InlineError;
-import 'permission_actions.dart' show PermissionActions;
+import 'permission_actions.dart' show ExpandableCode, PermissionActions;
 import 'team_message_row.dart';
 import 'top_bar.dart' show WindowTopRow;
 
@@ -175,11 +175,21 @@ class _TeamChannelScreenState extends State<TeamChannelScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '${s.name}: ${pending.toolName}${pending.summary.isEmpty ? '' : ' ${pending.summary.replaceAll(RegExp(r'\s+'), ' ')}'}',
+                  '${s.name}: ${pending.toolName}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: F.code(color: p.fg),
+                  style: F.text(size: 12, weight: 600, color: p.fg),
                 ),
+                if (pending.summary.isNotEmpty) ...[
+                  const SizedBox(height: S.s1),
+                  // 길면 [전체 보기]로 펼쳐 전체 명령을 읽고 답한다(읽지 않고 허용하지 않게).
+                  ExpandableCode(
+                    key: ValueKey('team-perm-summary-${s.key}'),
+                    text: pending.summary,
+                    collapsedLines: 3,
+                    style: F.code(color: p.fg),
+                  ),
+                ],
                 const SizedBox(height: S.s1 + 2),
                 if (requestId != null)
                   PermissionActions(

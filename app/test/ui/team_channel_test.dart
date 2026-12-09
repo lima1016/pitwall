@@ -482,6 +482,24 @@ void main() {
     expect(c.answers, [('s2', Decision.allow, null)]);
   });
 
+  testWidgets('long_permission_summary_can_be_expanded_and_actions_keyed_by_request', (tester) async {
+    final c = await pumpChat(tester);
+    final long = List.generate(10, (i) => 'line$i').join('\n');
+    c.debugApplyLive(
+      SessionUpserted(
+        waiting('s2', Status.needsPermission, PermissionPending(requestId: 'r9', toolName: 'Bash', summary: long)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final card = find.byKey(const ValueKey('team-perm-s2'));
+    expect(find.descendant(of: card, matching: find.byKey(const ValueKey('code-toggle'))), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.byKey(const ValueKey('r9'))), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('code-toggle')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('code-full')), findsOneWidget);
+    expect(c.answers, isEmpty);
+  });
+
   testWidgets('permission_without_request_offers_terminal', (tester) async {
     final c = await pumpChat(tester);
     c.debugApplyLive(
