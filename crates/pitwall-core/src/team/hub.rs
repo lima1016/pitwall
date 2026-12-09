@@ -1049,6 +1049,15 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn focus_report_is_not_typing() {
+        let e = Env::new();
+        e.member("sb", "spa");
+        e.hub.on_user_input("sb", b"[I");
+        let m = e.user(&["sb"], "hi").unwrap();
+        assert_eq!(m.deliveries["sb"], DeliveryState::Delivered);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn typing_cleared_on_idle_session_delivers_right_away() {
         let e = Env::new();
         e.member("sb", "spa");

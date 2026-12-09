@@ -128,7 +128,7 @@ M6.3·M6.9가 쓰는 위치:
 | `working` | `queued`, `idle`이 되면 한 번에 하나(세션당 50개, 넘으면 오래된 것 `dropped`) |
 | `needs_permission`, `needs_input` | `held`, PTY에 아무것도 안 씀, 풀리면 위 규칙 |
 | 끝난 세션 | `dropped` |
-| 치다 만 입력(`\r` 없는 입력 뒤 `\r`·Ctrl+C·Esc·`UserPromptSubmit` 전) | `queued` |
+| 치다 만 입력(`\r` 없는 입력 뒤 `\r`·Ctrl+C·Esc·`UserPromptSubmit` 전, 지워 비워도 그대로. 터미널 자동 응답(포커스·질의 응답·마우스)은 입력 아님) | `queued` |
 
 - 제출 뒤 hook이 오지 않는 입력(예: hook 없는 슬래시 명령)이면 그 세션 큐는 다음 hook까지 기다린다(타이머 없음).
 

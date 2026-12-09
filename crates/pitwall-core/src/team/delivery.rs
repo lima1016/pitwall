@@ -21,7 +21,7 @@ pub fn decide(status: Status, typing: bool) -> Action {
 }
 
 pub fn typing_after(prev: bool, data: &[u8]) -> bool {
-    if data.is_empty() {
+    if data.is_empty() || is_terminal_report(data) {
         return prev;
     }
     // 붙여넣기(bracketed paste)는 안에 줄 끝이 있어도 제출하지 않는다.
@@ -33,6 +33,56 @@ pub fn typing_after(prev: bool, data: &[u8]) -> bool {
         return false;
     }
     true
+}
+
+/// 터미널이 사용자 키 없이 스스로 보내는 바이트로만 이뤄졌는지: 포커스(`ESC[I`·`ESC[O`), 질의 응답(CSI `R`·`c`·`n`·`$y`),
+/// OSC·DCS 응답, 마우스. 입력 줄을 바꾸지 않으니 치다 만 입력으로 보지 않는다. 화살표 같은 키는 여기 들지 않는다.
+pub fn is_terminal_report(data: &[u8]) -> bool {
+    let mut rest = data;
+    while !rest.is_empty() {
+        match report_len(rest) {
+            Some(n) => rest = &rest[n..],
+            None => return false,
+        }
+    }
+    !data.is_empty()
+}
+
+/// `data` 맨 앞 보고 하나의 길이. 보고가 아니거나 덜 왔으면 `None`.
+fn report_len(data: &[u8]) -> Option<usize> {
+    match data {
+        [0x1b, b'[', b'I' | b'O', ..] => Some(3),
+        // X10 마우스: 뒤 3바이트는 32 이상.
+        [0x1b, b'[', b'M', a, b, c, ..] if [a, b, c].iter().all(|&&x| x >= 0x20) => Some(6),
+        [0x1b, b'[', b'<', tail @ ..] => {
+            let n = tail
+                .iter()
+                .position(|&x| !(x.is_ascii_digit() || x == b';'))?;
+            matches!(tail[n], b'M' | b'm').then_some(3 + n + 1)
+        }
+        [0x1b, b'[', tail @ ..] => {
+            let p = usize::from(matches!(tail.first(), Some(b'?' | b'>')));
+            let n = tail[p..]
+                .iter()
+                .position(|&x| !(x.is_ascii_digit() || x == b';'))?
+                + p;
+            match &tail[n..] {
+                [b'R' | b'c' | b'n', ..] => Some(2 + n + 1),
+                [b'$', b'y', ..] => Some(2 + n + 2),
+                _ => None,
+            }
+        }
+        // OSC·DCS: BEL 또는 ST(`ESC \`)까지.
+        [0x1b, b']' | b'P', tail @ ..] => {
+            let end = tail.iter().enumerate().find_map(|(i, &x)| match x {
+                0x07 => Some(i + 1),
+                0x1b if tail.get(i + 1) == Some(&b'\\') => Some(i + 2),
+                _ => None,
+            })?;
+            Some(2 + end)
+        }
+        _ => None,
+    }
 }
 
 pub fn render_input(from_name: Option<&str>, text: &str) -> String {
@@ -87,6 +137,44 @@ mod tests {
         assert!(!typing_after(false, b""));
         // 붙여넣기는 안에 CR이 있어도 제출하지 않는다.
         assert!(typing_after(false, b"\x1b[200~a\rb\x1b[201~"));
+    }
+
+    #[test]
+    fn terminal_reports_do_not_change_typing() {
+        // 터미널이 스스로 보내는 것: 포커스, 질의 응답(커서 위치·장치 속성·상태·모드), OSC·DCS 응답, 마우스.
+        let reports: [&[u8]; 12] = [
+            b"\x1b[I",
+            b"\x1b[O",
+            b"\x1b[12;40R",
+            b"\x1b[?1;2c",
+            b"\x1b[>0;276;0c",
+            b"\x1b[0n",
+            b"\x1b[?2004;1$y",
+            b"\x1b]11;rgb:0000/0000/0000\x07",
+            b"\x1b]10;rgb:ffff/ffff/ffff\x1b\\",
+            b"\x1bP1$r0m\x1b\\",
+            b"\x1b[<0;10;5M\x1b[<0;10;5m",
+            b"\x1b[M #!\x1b[I",
+        ];
+        for r in reports {
+            assert!(is_terminal_report(r), "{r:?}");
+            assert!(!typing_after(false, r), "{r:?}");
+            assert!(typing_after(true, r), "{r:?}");
+        }
+        // 키는 보고가 아니다: 화살표·Delete·Shift+Tab, 글자가 섞인 것.
+        for k in [
+            &b"\x1b[A"[..],
+            b"\x1b[3~",
+            b"\x1b[Z",
+            b"\x1bOP",
+            b"\x1b[Ia",
+            b"a\x1b[I",
+            b"\x1b",
+            b"\x1b[",
+            b"\x1b]11;rgb",
+        ] {
+            assert!(!is_terminal_report(k), "{k:?}");
+        }
     }
 
     #[test]
