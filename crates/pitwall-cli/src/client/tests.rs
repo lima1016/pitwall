@@ -96,7 +96,6 @@ impl Server {
             runtime_path,
             cwd: dir.path().to_owned(),
             session_tag: None,
-            team: None,
         };
         Server {
             st,
@@ -236,7 +235,6 @@ fn without_a_server_every_command_exits_3() {
         runtime_path: dir.path().join("runtime.json"),
         cwd: dir.path().to_owned(),
         session_tag: None,
-        team: None,
     };
     let commands: [&[&str]; 6] = [
         &["sessions"],
@@ -726,12 +724,11 @@ fn team_with(server: &Server, n: usize) -> (String, Vec<(String, String)>) {
     (team, members)
 }
 
-fn as_member(server: &Server, team: &str, tag: &str) -> Ctx {
+fn as_member(server: &Server, tag: &str) -> Ctx {
     Ctx {
         runtime_path: server.ctx.runtime_path.clone(),
         cwd: server.ctx.cwd.clone(),
         session_tag: Some(tag.to_owned()),
-        team: Some(team.to_owned()),
     }
 }
 
@@ -743,7 +740,6 @@ fn team_send_without_tag_exits_4_without_calling_the_server() {
         runtime_path: dir.path().join("runtime.json"),
         cwd: dir.path().to_owned(),
         session_tag: None,
-        team: None,
     };
     for args in [&["team", "send", "all", "hi"][..], &["team", "members"][..]] {
         let (result, out) = run(&ctx, args);
@@ -755,10 +751,36 @@ fn team_send_without_tag_exits_4_without_calling_the_server() {
 }
 
 #[test]
+fn team_members_finds_the_team_by_tag_for_a_session_dragged_in() {
+    // 끌어다 넣은 세션에는 PITWALL_TEAM이 없다.
+    let server = Server::start();
+    let (team, m) = team_with(&server, 2);
+    let ctx = as_member(&server, &m[0].0);
+    let out = ok(&ctx, &["team", "members"]);
+    assert_eq!(out.lines().count(), 2, "{out}");
+    // 팀을 옮기면 새 팀을 보인다.
+    let _guard = server._rt.enter();
+    let tag: uuid::Uuid = m[0].0.parse().unwrap();
+    let project = server.st.teams.team_of(tag).unwrap().project_id;
+    let other = server.st.teams.create(&project, "둘").unwrap().id;
+    server.st.teams.remove_member(&team, &m[0].0).unwrap();
+    server.st.teams.add_member(&other, &m[0].0).unwrap();
+    let out = ok(&ctx, &["team", "members"]);
+    assert_eq!(out.lines().count(), 1, "{out}");
+    assert!(out.starts_with('*'), "{out}");
+    // 팀에서 빠지면 4.
+    server.st.teams.remove_member(&other, &m[0].0).unwrap();
+    let (result, _) = run(&ctx, &["team", "members"]);
+    let e = result.unwrap_err();
+    assert_eq!(e.exit, Exit::Auth);
+    assert_eq!(e.message, "this session is not in a team");
+}
+
+#[test]
 fn team_send_comma_targets_and_all() {
     let server = Server::start();
     let (team, m) = team_with(&server, 3);
-    let ctx = as_member(&server, &team, &m[0].0);
+    let ctx = as_member(&server, &m[0].0);
     let to = format!("{},{}", m[1].1, m[2].1);
     ok(&ctx, &["team", "send", &to, "둘에게"]);
     ok(&ctx, &["team", "send", "all", "모두에게"]);
@@ -773,8 +795,8 @@ fn team_send_comma_targets_and_all() {
 #[test]
 fn team_send_to_unknown_member_is_refused() {
     let server = Server::start();
-    let (team, m) = team_with(&server, 2);
-    let ctx = as_member(&server, &team, &m[0].0);
+    let (_, m) = team_with(&server, 2);
+    let ctx = as_member(&server, &m[0].0);
     assert_eq!(
         exit_of(&ctx, &["team", "send", "nobody", "x"]),
         Exit::Refused
@@ -784,9 +806,9 @@ fn team_send_to_unknown_member_is_refused() {
 #[test]
 fn team_send_from_a_non_member_exits_4_with_a_clear_message() {
     let server = Server::start();
-    let (team, _) = team_with(&server, 2);
+    team_with(&server, 2);
     let outsider = uuid::Uuid::new_v4().to_string();
-    let ctx = as_member(&server, &team, &outsider);
+    let ctx = as_member(&server, &outsider);
     let (result, _) = run(&ctx, &["team", "send", "all", "x"]);
     let e = result.unwrap_err();
     assert_eq!(e.exit, Exit::Auth);
@@ -796,8 +818,8 @@ fn team_send_from_a_non_member_exits_4_with_a_clear_message() {
 #[test]
 fn team_send_paused_exits_6_with_message() {
     let server = Server::start();
-    let (team, m) = team_with(&server, 2);
-    let ctx = as_member(&server, &team, &m[0].0);
+    let (_, m) = team_with(&server, 2);
+    let ctx = as_member(&server, &m[0].0);
     for _ in 0..21 {
         ok(&ctx, &["team", "send", "all", "m"]);
     }
@@ -811,8 +833,8 @@ fn team_send_paused_exits_6_with_message() {
 #[test]
 fn team_members_marks_self() {
     let server = Server::start();
-    let (team, m) = team_with(&server, 2);
-    let ctx = as_member(&server, &team, &m[0].0);
+    let (_, m) = team_with(&server, 2);
+    let ctx = as_member(&server, &m[0].0);
     let out = ok(&ctx, &["team", "members"]);
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines.len(), 2, "{out}");

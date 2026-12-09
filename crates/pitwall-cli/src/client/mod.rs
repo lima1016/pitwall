@@ -57,8 +57,6 @@ pub struct Ctx {
     pub cwd: PathBuf,
     /// `PITWALL_SESSION_TAG`: pitwall이 띄운 세션 안에서만 있다 (`team` 명령용, 4.8).
     pub session_tag: Option<String>,
-    /// `PITWALL_TEAM`: 팀원 세션의 팀 id.
-    pub team: Option<String>,
 }
 
 #[derive(Subcommand, Debug)]
@@ -212,7 +210,6 @@ pub fn run(cmd: Command) -> ExitCode {
         runtime_path: crate::runtime::path(),
         cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
         session_tag: env_nonempty(pitwall_core::pty::SESSION_TAG_ENV),
-        team: env_nonempty("PITWALL_TEAM"),
     };
     let stdout = std::io::stdout();
     match execute(cmd, &ctx, &mut stdout.lock()) {
