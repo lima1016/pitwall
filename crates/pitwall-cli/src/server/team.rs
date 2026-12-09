@@ -334,6 +334,48 @@ mod tests {
         r.body(Body::from(body.to_string())).unwrap()
     }
 
+    fn hook_req(event: &str, tag: &str, body: Value) -> Request<Body> {
+        authed("POST", &format!("/hooks/{event}"))
+            .header("content-type", "application/json")
+            .header(super::TAG_HEADER, tag)
+            .header(super::super::SOURCE_HEADER, super::super::SOURCE_SESSION)
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    }
+
+    async fn team_messages(st: &AppState, team: &str) -> Vec<Value> {
+        let (s, _, out) = send(
+            st,
+            authed("GET", &format!("/api/teams/{team}/messages"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        parse(&out).as_array().unwrap().clone()
+    }
+
+    /// a, b를 띄워 묶고 팀에 넣은 뒤 b를 쉬는 상태로 만든다. (팀, a, b)
+    async fn idle_pair(st: &AppState, project: &str) -> (String, Session, Session) {
+        let a = bind(st, &launch(st, project).await, "c-a");
+        let b = bind(st, &launch(st, project).await, "c-b");
+        let team = new_team(st, project, "리뷰").await;
+        join(st, &team, &a).await;
+        join(st, &team, &b).await;
+        let ws = b.workspace.clone();
+        let (s, _, _) = send(
+            st,
+            hook_req(
+                "Stop",
+                &tag_of(&b),
+                json!({"session_id": "c-b", "cwd": ws, "background_tasks": []}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NO_CONTENT);
+        (team, a, b)
+    }
+
     fn stop_all(st: &AppState) {
         for s in st.board.sessions(None) {
             let _ = st.launcher.stop(&s.id);
@@ -653,6 +695,141 @@ mod tests {
                 break;
             }
         }
+        // 빈 `to`(채널 메시지)의 이벤트에도 kind가 실린다.
+        let (s, _, _) = send(
+            &st,
+            json_req(
+                "POST",
+                &format!("/api/teams/{team}/messages"),
+                json!({"to": [], "text": "메모"}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED);
+        loop {
+            let v = next_json(&mut ws).await;
+            if v["type"] == "team.message" && v["message"]["text"] == "메모" {
+                assert_eq!(v["message"]["kind"], "message");
+                break;
+            }
+        }
+        stop_all(&st);
+    }
+
+    #[tokio::test]
+    async fn user_message_with_empty_to_is_201_and_delivers_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (_, project) = repo_project(&st, dir.path());
+        let a = launch(&st, &project).await;
+        let team = new_team(&st, &project, "리뷰").await;
+        join(&st, &team, &a).await;
+        let (s, _, out) = send(
+            &st,
+            json_req(
+                "POST",
+                &format!("/api/teams/{team}/messages"),
+                json!({"to": [], "text": "메모"}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{out}");
+        let m = parse(&out);
+        assert_eq!(m["to"], json!([]));
+        assert_eq!(m["deliveries"], json!({}));
+        assert_eq!(m["kind"], "message");
+        stop_all(&st);
+    }
+
+    #[tokio::test]
+    async fn session_send_with_empty_to_is_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (_, project) = repo_project(&st, dir.path());
+        let a = launch(&st, &project).await;
+        let b = launch(&st, &project).await;
+        let team = new_team(&st, &project, "리뷰").await;
+        join(&st, &team, &a).await;
+        join(&st, &team, &b).await;
+        let (s, _, out) = send(
+            &st,
+            session_send(Some(&tag_of(&a)), json!({"to": [], "text": "x"})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        assert_eq!(parse(&out), json!({"error": "not_in_team"}));
+        stop_all(&st);
+    }
+
+    #[tokio::test]
+    async fn stop_hook_after_channel_message_posts_reply() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (_, project) = repo_project(&st, dir.path());
+        let (team, _a, b) = idle_pair(&st, &project).await;
+        let ws = b.workspace.clone();
+        let (s, _, out) = send(
+            &st,
+            json_req(
+                "POST",
+                &format!("/api/teams/{team}/messages"),
+                json!({"to": ["c-b"], "text": "일"}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{out}");
+        tokio::time::sleep(pitwall_core::team::ENTER_DELAY * 3).await;
+        let (s, _, _) = send(
+            &st,
+            hook_req(
+                "UserPromptSubmit",
+                &tag_of(&b),
+                json!({"session_id": "c-b", "cwd": ws, "prompt": "일"}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NO_CONTENT);
+        let (s, _, _) = send(
+            &st,
+            hook_req(
+                "Stop",
+                &tag_of(&b),
+                json!({"session_id": "c-b", "cwd": ws, "last_assistant_message": "끝", "background_tasks": []}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NO_CONTENT);
+        let last = team_messages(&st, &team).await.pop().unwrap();
+        assert_eq!(last["kind"], "reply");
+        assert_eq!(last["from"], "c-b");
+        assert_eq!(last["text"], "끝");
+        assert_eq!(last["to"], json!([]));
+        assert_eq!(last["deliveries"], json!({}));
+        stop_all(&st);
+    }
+
+    #[tokio::test]
+    async fn stop_hook_without_channel_message_posts_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path());
+        let (_, project) = repo_project(&st, dir.path());
+        let (team, _a, b) = idle_pair(&st, &project).await;
+        let before = team_messages(&st, &team).await.len();
+        let ws = b.workspace.clone();
+        for (ev, body) in [
+            (
+                "UserPromptSubmit",
+                json!({"session_id": "c-b", "cwd": ws, "prompt": "일"}),
+            ),
+            (
+                "Stop",
+                json!({"session_id": "c-b", "cwd": ws, "last_assistant_message": "끝", "background_tasks": []}),
+            ),
+        ] {
+            let (s, _, _) = send(&st, hook_req(ev, &tag_of(&b), body)).await;
+            assert_eq!(s, StatusCode::NO_CONTENT);
+        }
+        assert_eq!(team_messages(&st, &team).await.len(), before);
         stop_all(&st);
     }
 

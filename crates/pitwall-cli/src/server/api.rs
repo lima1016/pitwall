@@ -771,12 +771,17 @@ pub async fn receive_hook(
     // 파싱과 처리를 한 blocking 작업으로: `pitwall hook`이 먼저 끊어 이 future가 버려져도
     // 끝까지 처리된다(spawn_blocking은 취소되지 않는다). DESIGN.md 4.2.
     let board = st.board.clone();
+    let teams = st.teams.clone();
     match blocking(move || {
         let payload = parse()?;
         let now = chrono::Utc::now();
         let id = board.handle_hook_tagged(kind, &payload, tag, now);
         if kind == HookKind::SessionStart && tag.is_some() && pitwall_core::launch::timing_log() {
             log_claude_start(&board, id.as_deref(), now);
+        }
+        // 보드가 반영한 hook만 팀 허브에 넘긴다(답 기다림 갱신, 답 올리기).
+        if let (Some(tag), Some(_)) = (tag, id.as_ref()) {
+            teams.on_hook(tag, kind, &payload);
         }
         Ok::<(), serde_json::Error>(())
     })
