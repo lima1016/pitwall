@@ -69,7 +69,7 @@ M6.3·M6.9가 쓰는 위치:
 | `PreToolUse` | `tool_name`, `tool_input` | `working`, `current_activity`(예: `Bash: ./gradlew test`) |
 | `PostToolUse` | `tool_name` | `current_activity` 지움 |
 | `Notification` | `message`, `title`?, `notification_type` | `permission_prompt` → `needs_permission`(보조), `elicitation_dialog`/`agent_needs_input` → `needs_input`, `idle_prompt` 무시 |
-| `PermissionRequest` | `tool_name`, `tool_input` | `needs_permission`, 대기(4.4) |
+| `PermissionRequest` | `tool_name`, `tool_input` | `needs_permission`, 대기(4.4). `AskUserQuestion`이면 `needs_input`(첫 질문), 대기 없음 |
 | `Stop` | `last_assistant_message`, `background_tasks` | `idle`. `background_tasks`가 있으면 `working` + `background: N task(s)` |
 | `SessionEnd` | `reason` | `ended` |
 
@@ -80,6 +80,7 @@ M6.3·M6.9가 쓰는 위치:
 
 ### 4.4 권한 승인 흐름
 - observed·owned 모두 `POST /hooks/PermissionRequest`가 기다리고, 앱이 `POST /api/sessions/:id/permission`으로 답한다. 요청마다 `oneshot`.
+- `tool_name`이 `AskUserQuestion`이면 질문이지 권한이 아니다: 대기·카드 없이 바로 204, 답은 터미널에서.
 - 출력: `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}`. 거부는 `"deny"` + `"message"`(기본 `"Denied by the user in pitwall."`). `interrupt`, `updatedInput`, `updatedPermissions`는 쓰지 않는다.
 - **결정 없이 exit 0 하면 Claude Code가 터미널에서 묻는다. pitwall은 사용자 응답 없이 절대 허용하지 않는다.**
 - 서버 대기 `permission::WAIT_TIMEOUT` 50초. 결정이 있으면 200 + 출력 JSON, 없으면 204. `pitwall hook`은 HTTP 타임아웃 55초, 200이고 올바른 결정일 때만 `hookEventName`·`decision.behavior`·`decision.message`로 다시 만들어 쓴다.
