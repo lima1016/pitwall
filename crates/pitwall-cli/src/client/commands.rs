@@ -415,7 +415,7 @@ const TEAM_TEXT_MAX: u64 = 8192;
 fn session_tag(ctx: &Ctx) -> CliResult<&str> {
     ctx.session_tag
         .as_deref()
-        .ok_or_else(|| CliError::new(Exit::Auth, "pitwall 팀 세션 안에서만 쓸 수 있습니다"))
+        .ok_or_else(|| CliError::new(Exit::Auth, "not a pitwall team session"))
 }
 
 /// `-`면 stdin에서 읽는다 (최대 8192바이트, UTF-8). 크기·문자 검사는 서버가 한다.

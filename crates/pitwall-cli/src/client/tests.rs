@@ -749,7 +749,8 @@ fn team_send_without_tag_exits_4_without_calling_the_server() {
         let (result, out) = run(&ctx, args);
         let e = result.unwrap_err();
         assert_eq!(e.exit, Exit::Auth, "{args:?}");
-        assert!(!e.message.is_empty() && !e.message.contains('\n') && out.is_empty());
+        assert_eq!(e.message, "not a pitwall team session", "{args:?}");
+        assert!(out.is_empty());
     }
 }
 
