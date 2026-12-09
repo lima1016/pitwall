@@ -779,15 +779,16 @@ fn resolve(
         To::Some(keys) => {
             let mut out: Vec<(Uuid, Session)> = Vec::new();
             for key in keys {
-                let hit = members
-                    .iter()
-                    .find(|(t, s)| {
-                        s.name.as_deref() == Some(key.as_str())
-                            || t.to_string() == *key
-                            || s.id == *key
-                    })
-                    .ok_or(TeamError::NotInTeam)?;
-                if !out.iter().any(|(t, _)| *t == hit.0) {
+                let mut hits = members.iter().filter(|(t, s)| {
+                    s.name.as_deref() == Some(key.as_str()) || t.to_string() == *key || s.id == *key
+                });
+                let hit = hits.next().ok_or(TeamError::NotInTeam)?;
+                if hits.next().is_some() {
+                    // 같은 이름이 둘 이상: 누구인지 모르니 거절한다.
+                    return Err(TeamError::NotInTeam);
+                }
+                // 보낸 세션 자신은 뺀다(자기 입력 줄에 넣지 않는다).
+                if Sender::Session(hit.0) != from && !out.iter().any(|(t, _)| *t == hit.0) {
                     out.push(hit.clone());
                 }
             }
@@ -1132,6 +1133,26 @@ mod tests {
         assert_eq!(e.user(&["nobody"], "hi"), Err(TeamError::NotInTeam));
         assert!(e.hub.messages(&e.team).unwrap().is_empty());
         assert!(e.writes().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ambiguous_name_and_self_target_rejected() {
+        let e = Env::new();
+        let a = e.member("sa", "monza");
+        e.member("sb", "spa");
+        e.member("sc", "fuji");
+        // 합류 뒤 사용자가 같은 이름으로 바꿨다.
+        e.board.rename("sc", Some("spa")).unwrap();
+        let send = |to: &[&str]| {
+            let to = To::Some(to.iter().map(|s| s.to_string()).collect());
+            e.hub.send(None, Sender::Session(a), &to, "hi")
+        };
+        assert_eq!(send(&["spa"]), Err(TeamError::NotInTeam));
+        // 자기 자신만이면 거절, 목록에 섞이면 뺀다.
+        assert_eq!(send(&["monza"]), Err(TeamError::NotInTeam));
+        let m = send(&["monza", "sb"]).unwrap();
+        assert_eq!(m.to, vec!["sb".to_string()]);
+        assert!(e.writes().iter().all(|(sid, _)| sid != "sa"));
     }
 
     #[tokio::test(start_paused = true)]
